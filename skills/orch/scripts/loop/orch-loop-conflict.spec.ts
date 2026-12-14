@@ -18,6 +18,7 @@ import { notifiedKey } from '../lib/pr/conflicts.ts'
 import { loopStatus } from '../lib/coordinator/loop.ts'
 import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
 import { scriptServer } from '../../tests/fixtures/script-server.ts'
+import { prsState, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 import type { FakeBin } from '../../tests/fixtures/fake-bin.ts'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
@@ -26,9 +27,10 @@ import { REPO_CONFIG } from '../../tests/fixtures/multi-mac.ts'
 import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
 
-const SCRIPT = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
 const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
 const NOTIFY = fileURLToPath(new URL('../queue/notify-conflicts.ts', import.meta.url))
+// 머지 큐의 충돌 알림도 같은 메모리 모델 명세로 돈다(github-memory-main.ts)
+const MEMORY_MAIN = fileURLToPath(new URL('../../tests/fixtures/github-memory-main.ts', import.meta.url))
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. orca.json 의 workers 를 내고, workers_fail 이면 worker-list 만 실패한다.
 // worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. 그 함수가 부르는 명령은 send.json 으로 움직인다.
@@ -132,6 +134,8 @@ beforeEach(() => {
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     ORCA: join(binDir, 'orca'),
     GH: gh.path,
+    GITHUB_MEMORY: join(tmp, 'github-memory.json'),
+    GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'),
     // 루프 부모의 모델 감지가 실제 codex 를 부르지 않게 한다
     CODEX_BIN: join(tmp, 'no-codex'),
     CLEANUP_SWEEP: join(binDir, 'sweep.ts'),
@@ -197,10 +201,7 @@ function prs(...rows: [number, string, string][]): void {
     baseRefName: 'main',
     statusCheckRollup: [],
   }))
-  gh.setRules([
-    { args: ['api', 'user'], stdout: 'me\n' },
-    { args: ['pr', 'list'], stdout: `${JSON.stringify(list)}\n` },
-  ])
+  writeMemorySpec(env.GITHUB_MEMORY!, { state: { user: 'me', prs: prsState(list) }, lists: [{ query: {}, rows: list }] })
 }
 
 function workers(rows: { id: string; status: string; path: string }[], extra: Json = {}): void {
@@ -341,7 +342,7 @@ describe('살아 있는 dispatch', () => {
     setupConflict('running')
     once()
     once()
-    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', NOTIFY, '--repo', repo, '--base', 'main', '--run', 'r'], { env, encoding: 'utf8' })
+    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', MEMORY_MAIN, NOTIFY, '--repo', repo, '--base', 'main', '--run', 'r'], { env, encoding: 'utf8' })
     assert.equal(r.status, 1, r.stdout + r.stderr)
     assert.match(r.stdout, /^ {2}이미 알렸다\(d1\)$/m)
     assert.equal(sends().length, 1, JSON.stringify(sends()))
@@ -487,7 +488,7 @@ describe('send-to-worker 의 사용법 오류', () => {
       write(orchFile('state', 'launched-workers', `${id}.json`), JSON.stringify({ dispatch: id, worktree: path, agent: 'claude', model: 'claude-opus-5-5', effort: 'medium', effective: { candidateOverride: { row: 'no-such-row', reason: '테스트용으로 없는 행' } } }))
     }
     write(orchFile('config.json'), JSON.stringify({ queue: { required: ['test'] }, pipeline: { tick_sec: 0.2 } }))
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--run', 'r', '--foreground'], { env, cwd: tmp })
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--run', 'r', '--foreground'], { env, cwd: tmp })
     spawned.push(child)
     const closed = new Promise((resolve) => child.on('close', resolve))
     const deadline = Date.now() + 40_000
@@ -523,8 +524,9 @@ describe('생존 타이머', () => {
   test('send-to-worker 를 기다리는 동안 alive_at 이 바뀌고 loopStatus 가 살아 있다고 낸다', async () => {
     setupConflict('running')
     send({ sleep: 0.6 })
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--run', 'r', '--foreground', '--once'], {
-      env: { ...env, ORCH_LOOP_ALIVE_SEC: '0.05' },
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--run', 'r', '--foreground', '--once'], {
+      // 틱은 운영처럼 자식으로 돈다. send-to-worker 가 같은 프로세스에서 동기로 기다려도 루프의 생존 타이머는 돈다
+      env: { ...env, ORCH_LOOP_ALIVE_SEC: '0.05', LOOP_CHILD_TICK: '1' },
       cwd: tmp,
     })
     spawned.push(child)

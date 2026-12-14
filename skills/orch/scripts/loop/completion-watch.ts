@@ -27,7 +27,7 @@ import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, RE
 import { senderOf } from '../core/message-fields.ts'
 import { mergeNotice } from '../core/merge-notice.ts'
 import { orcaJson } from '../lib/orca.ts'
-import { ghJson } from '../lib/github/gh.ts'
+import { github, jsonResult } from '../lib/github/port.ts'
 import { linkBoardPr, prTaskRef } from '../lib/board/board.ts'
 import { boardPath } from '../lib/board/board-file.ts'
 import { makeParent, pathOf } from '../lib/paths.ts'
@@ -94,7 +94,7 @@ function branchMerged(repo: string, launch: { branch?: string | null; spec?: str
   // 열린 PR 은 따로 조회한다. 머지된 PR 이 많으면 한 번의 --state all 목록에서 열린 PR 이 밀려날 수 있다
   const open = openPrOf(repo, branch)
   if (!open.ok || open.pr) return false
-  const got = ghJson<Json[]>(['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,state,mergedAt', '--limit', '5'], { cwd: repo, prHistory: false })
+  const got = jsonResult<Json[]>(github().pulls.list({ state: 'merged', head: branch, limit: 5, fields: 'number,state,mergedAt', order: 'head-first' }, { cwd: repo, prHistory: false }))
   if (!got.ok || !Array.isArray(got.data)) return false
   return got.data.some(pr => Date.parse(String(pr?.mergedAt ?? '')) >= after)
 }
@@ -180,7 +180,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     const spec = tasks.find(row => row.id === task)?.spec
     const firstLine = typeof spec === 'string' ? spec.split('\n', 1)[0] : ''
     if (!firstLine.startsWith(`PR #${ready.pr} 이 MERGED 됐다`)) return null
-    const got = ghJson<Json>(['pr', 'view', String(ready.pr), '--json', `${PR_FIELDS},mergeCommit`], { cwd: repo })
+    const got = jsonResult<Json>(github().pulls.viewJson(String(ready.pr), `${PR_FIELDS},mergeCommit`, { cwd: repo }))
     if (!got.ok) return null
     const { data } = got
     const commit = data.mergeCommit?.oid
@@ -207,7 +207,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       let v = followUp?.data
       if (followUp) verified = followUp.verified
       if (!v && verified.status === 'ready' && typeof verified.pr === 'number') {
-        const got = ghJson<Json>(['pr', 'view', String(verified.pr), '--json', PR_FIELDS], { cwd: repo })
+        const got = jsonResult<Json>(github().pulls.viewJson(String(verified.pr), PR_FIELDS, { cwd: repo }))
         // 이 저장소가 띄우지 않은 dispatch(기록 없음)의 PR 번호는 다른 저장소의 것일 수 있다. 여러 저장소의 루프가 한 Run 에 있으면
         // 남의 PR 번호로 조회가 실패하므로, 그 dispatch 는 건너뛰고 띄운 저장소의 루프가 맡는다
         if (!got.ok && !launch) { seen.ids.push(id); if (time(message) > seen.last) seen.last = time(message); save(); continue }

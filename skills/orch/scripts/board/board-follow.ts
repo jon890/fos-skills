@@ -40,7 +40,7 @@ import { find, undonePrs } from '../../../../modules/work-board/ops.ts'
 import { transact, type BoardOp, type PurePlan, type TxResult } from '../../../../modules/work-board/store.ts'
 import { peekFollowState, setRecord, updateFollowState, type FollowState, type LinkRecord } from '../lib/board/board-follow-state.ts'
 import { hasFeaturePr, rowChangeLines } from '../lib/board/feature-advance.ts'
-import { ghJson } from '../lib/github/gh.ts'
+import { github, jsonResult } from '../lib/github/port.ts'
 import { defaultBase, git, mainCheckout } from '../lib/git.ts'
 import { pathOf } from '../lib/paths.ts'
 import { pidFileAlive } from '../lib/process.ts'
@@ -215,7 +215,7 @@ function needsRebaseTitles(root: string, sha: string, mergeShas: Set<string>): b
 }
 
 function readCommitTitles(root: string, number: string): string[] | null {
-  const one = ghJson<{ commits?: unknown }>(['pr', 'view', number, '--json', 'commits'], { cwd: root })
+  const one = jsonResult<{ commits?: unknown }>(github().pulls.viewJson(number, 'commits', { cwd: root }))
   if (!one.ok || !Array.isArray(one.data?.commits) || one.data.commits.length === 0) return null
   return one.data.commits.map((commit) => String((commit as { messageHeadline?: unknown })?.messageHeadline ?? ''))
 }
@@ -223,9 +223,8 @@ function readCommitTitles(root: string, number: string): string[] | null {
 // 머지 커밋마다 PR. null 이면 gh 조회가 실패했다
 function mergedPrs(root: string, base: string, tip: string, commits: { sha: string; subject: string }[]): MergedPr[] | null {
   type Row = { number?: unknown; mergedAt?: unknown; mergeCommit?: { oid?: unknown } | null; headRefName?: unknown; body?: unknown; state?: unknown }
-  const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--limit', String(LIST_LIMIT), '--json', LIST_FIELDS],
-    // 공유 캐시(60초)가 새 머지 전의 목록을 돌려주면 번호 없는 rebase PR 이 빠진 채 커서가 넘어간다. 끝 커밋을 열쇠에 넣어 새 커밋마다 새로 읽는다
-    { cwd: root, cacheKey: `board-follow:${tip}`, ttlSeconds: () => 60 })
+  const list = jsonResult<Row[]>(github().pulls.list({ state: 'merged', base: base, limit: LIST_LIMIT, fields: LIST_FIELDS }, // 공유 캐시(60초)가 새 머지 전의 목록을 돌려주면 번호 없는 rebase PR 이 빠진 채 커서가 넘어간다. 끝 커밋을 열쇠에 넣어 새 커밋마다 새로 읽는다
+    { cwd: root, cacheKey: `board-follow:${tip}`, ttlSeconds: () => 60 }))
   if (!list.ok || !Array.isArray(list.data)) return null
   const mergeShas = new Set(list.data.flatMap((row) => typeof row.mergeCommit?.oid === 'string' ? [row.mergeCommit.oid] : []))
   const toPr = (row: Row, sha: string): MergedPr | null => {
@@ -247,7 +246,7 @@ function mergedPrs(root: string, base: string, tip: string, commits: { sha: stri
     if (!number) {
       // 목록이 한도까지 찼으면 목록 밖의 rebase PR 일 수 있어 SHA 로 찾는다. 찾지 못한 커밋(직접 push, rebase 중간 커밋)은 건너뛴다
       if (list.data.length < LIST_LIMIT) continue
-      const search = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--base', base, '--search', sha, '--limit', '5', '--json', LIST_FIELDS], { cwd: root, prHistory: false })
+      const search = jsonResult<Row[]>(github().pulls.list({ state: 'merged', base: base, search: sha, limit: 5, fields: LIST_FIELDS }, { cwd: root, prHistory: false }))
       if (!search.ok || !Array.isArray(search.data)) return null
       const hit = search.data.find((one) => one.mergeCommit?.oid === sha)
       if (!hit) continue
@@ -256,7 +255,7 @@ function mergedPrs(root: string, base: string, tip: string, commits: { sha: stri
       found.push(pr)
       continue
     }
-    const one = ghJson<Row>(['pr', 'view', number, '--json', VIEW_FIELDS], { cwd: root })
+    const one = jsonResult<Row>(github().pulls.viewJson(number, VIEW_FIELDS, { cwd: root }))
     // 제목의 번호가 PR 이 아니면(직접 push 한 커밋이 이슈 번호로 끝난다) 그 커밋만 건너뛴다. 일시 장애만 커서를 멈춘다
     if (!one.ok && NOT_A_PR.test(one.error)) continue
     if (!one.ok) return null

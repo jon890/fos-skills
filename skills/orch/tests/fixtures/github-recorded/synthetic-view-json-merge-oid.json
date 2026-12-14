@@ -1,0 +1,60 @@
+{
+  "name": "view-json-merge-oid",
+  "source": "synthetic",
+  "method": "pulls.viewJson",
+  "params": [
+    5,
+    "mergeCommit",
+    {
+      "cwd": "<REPO>",
+      "killSignal": "SIGKILL",
+      "shape": ".mergeCommit.oid"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "5",
+        "--json",
+        "mergeCommit",
+        "--jq",
+        ".mergeCommit.oid"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "killSignal": "SIGKILL"
+      },
+      "result": {
+        "code": 0,
+        "stdout": "dddddddddddddddddddddddddddddddddddddddd\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "OPEN",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false,
+        "mergeCommit": {
+          "oid": "dddddddddddddddddddddddddddddddddddddddd"
+        }
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "mergeCommit": {
+        "oid": "dddddddddddddddddddddddddddddddddddddddd"
+      }
+    }
+  }
+}

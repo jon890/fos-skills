@@ -1,6 +1,8 @@
+// 압축 뒤 복원 훅(hooks/compact-board-context.ts)을 가짜 orca 와 GitHub 메모리 모델로 띄운다.
+// 훅과 그 두 자식은 board-script-memory-main.ts 실행기로 돌아 GitHub 조회가 메모리 모델에서 답한다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -8,8 +10,11 @@ import { fileURLToPath } from 'node:url'
 import { applyAdd, emptyFile } from '../scripts/core/approvals.ts'
 import { fakeBin, linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { git } from '../../../modules/testkit/git.ts'
+import type { MemorySpec } from '../tests/fixtures/github-memory-main.ts'
+import { memoryCalls, prsState, writeMemorySpec } from '../tests/fixtures/github-spec.ts'
 
 const hook = fileURLToPath(new URL('./compact-board-context.ts', import.meta.url))
+const runner = fileURLToPath(new URL('../tests/fixtures/board-script-memory-main.ts', import.meta.url))
 const run = 'run_test'
 const coordinator = 'term_coord'
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
@@ -24,23 +29,30 @@ function fixture(t: TestContext) {
   const boardFile = join(repo, '.orch', 'board.json')
   const orca = fakeBin(repo, 'orca', [current])
 
-  const gh = fakeBin(repo, 'gh', [])
+  const memory = join(repo, 'github.json')
+  const calls = join(repo, 'github-calls.jsonl')
+  const setGitHub = (spec: MemorySpec) => writeMemorySpec(memory, spec)
+  setGitHub({ state: {} })
 
-  function invoke(options: { handle?: string; source?: string; orcaBin?: string; ghBin?: string } = {}) {
+  // ghDelayMs 를 주면 GitHub 조회마다 그만큼 멈춘다(멈춘 gh)
+  function invoke(options: { handle?: string; source?: string; orcaBin?: string; ghDelayMs?: number } = {}) {
     const env = {
-      ...process.env, ORCA: options.orcaBin ?? orca.path, GH: options.ghBin ?? gh.path, ORCA_TERMINAL_HANDLE: options.handle ?? coordinator,
+      ...process.env, ORCA: options.orcaBin ?? orca.path, ORCA_TERMINAL_HANDLE: options.handle ?? coordinator,
       ORCA_PANE_KEY: '', ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: join(repo, 'machine'),
+      GITHUB_MEMORY: memory, GITHUB_MEMORY_CALLS: calls, FAKE_GH_CALLS: join(repo, 'gh-calls.log'),
+      ...(options.ghDelayMs ? { GITHUB_MEMORY_DELAY_MS: String(options.ghDelayMs) } : {}),
     }
-    const result = spawnSync(process.execPath, [hook], {
+    const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', runner, hook], {
       input: JSON.stringify({ hook_event_name: 'SessionStart', source: options.source ?? 'compact', cwd: repo }),
       encoding: 'utf8', env, timeout: 10_000,
     })
     assert.equal(result.status, 0, result.stderr || String(result.error ?? ''))
     assert.equal(result.stderr, '')
+    assert.equal(existsSync(join(repo, 'gh-calls.log')), false, '포트를 거치지 않은 gh 호출이 없다')
     return result.stdout
   }
 
-  return { repo, state, boardFile, orca, gh, invoke }
+  return { repo, state, boardFile, orca, setGitHub, githubCalls: () => memoryCalls(calls), invoke }
 }
 
 test('compact 이벤트를 코디네이터 문맥에 연결한다', () => {
@@ -148,12 +160,13 @@ test('보드에 반영 안 된 사건을 다른 절보다 먼저 보이고 반�
     { id: 'reflected', status: 'doing', title: '반영 마침', 'merged-pr': '42', details: ['1. PR #42 머지 뒤 정리'] },
     { id: 'closed', status: 'done', title: '닫힘', details: ['1. PR #43 머지'] },
   ] }))
-  f.gh.setRules([{ args: ['list', '--state', 'merged'], stdout: JSON.stringify([
-    { number: 41, mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'a'.repeat(40) } },
-    { number: 42, mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'b'.repeat(40) } },
-    { number: 43, mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'c'.repeat(40) } },
-  ]) }])
+  f.setGitHub({ state: { prs: prsState([
+    { number: 41, state: 'MERGED', mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'a'.repeat(40) } },
+    { number: 42, state: 'MERGED', mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'b'.repeat(40) } },
+    { number: 43, state: 'MERGED', mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'c'.repeat(40) } },
+  ]) } })
   const context: string = JSON.parse(f.invoke()).hookSpecificOutput.additionalContext
+  assert.ok(f.githubCalls().some((call) => call.method === 'pulls.list' && (call.args[0] as { state?: string }).state === 'merged'), '머지한 PR 목록을 읽는다')
   const lines = context.split('\n')
   assert.deepEqual(lines.slice(0, 3), ['압축 직후 orch 상태', '보드에 반영 안 된 사건', '- missed PR #41 머지 → orch board step missed 2 done'])
   assert.equal(lines[3], '진행 중인 보드 항목')
@@ -164,9 +177,8 @@ test('사건 조회가 시간 예산을 넘겨도 기존 복원 목록을 보이
   const f = fixture(t)
   const board = JSON.stringify({ items: [{ id: 'missed', status: 'doing', title: '머지 놓침', details: ['1. PR #41 머지'] }] })
   writeFileSync(f.boardFile, board)
-  const hanging = linkBin(f.repo, 'gh-hanging', 'setInterval(() => {}, 1000)')
   const started = Date.now()
-  const context: string = JSON.parse(f.invoke({ ghBin: hanging })).hookSpecificOutput.additionalContext
+  const context: string = JSON.parse(f.invoke({ ghDelayMs: 60_000 })).hookSpecificOutput.additionalContext
   assert.ok(Date.now() - started < 8_000)
   assert.match(context, /^압축 직후 orch 상태\n진행 중인 보드 항목\n- missed \[doing\] 머지 놓침/)
   assert.doesNotMatch(context, /보드에 반영 안 된 사건/)

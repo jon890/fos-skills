@@ -4,12 +4,14 @@
 // 이 파일은 port.ts 에서 타입만 가져온다. port.ts 가 기본 포트로 이 파일을 import 해서다.
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { execFile } from 'node:child_process'
 import { currentChecks, judgeChecks } from '../../core/checks.ts'
-import { gh, parseNames, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit } from './gh-call.ts'
+import { gh, ghBin, parseNames, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit } from './gh-call.ts'
 import type { GhOptions, GhResult } from './gh-call.ts'
 import { commentRows } from '../private-words.ts'
 import { NO_LIMIT_MS, runAsync } from '../proc.ts'
-import type { CallRead, CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrFilesShape, PrListQuery, PrTextKind, PrViewRead, Read, RepoInfoShape, RepoRef } from './types.ts'
+import type { CallRead, CheckSnapshot, GhFailure, GitHub, Got, ListFlag, PrFacts, PrFilesShape, PrListQuery, PrTextKind, PrViewRead, Read, ReplyKind, RepoInfoShape, RepoRef, TitleKey } from './types.ts'
+import { closedQuery, headsQuery, numbersQuery, parseHeads, parseNumbers, parseTitles, titlesQuery } from './pr-queries.ts'
 import { readReviewPages } from './review-pages.ts'
 import type { ReviewPageRequest } from './review-pages.ts'
 
@@ -25,6 +27,28 @@ export function withGhCall<T>(call: GhCall, action: () => T): T {
 
 function ghCall(args: string[], opts: GhOptions): GhResult {
   return (calls.getStore() ?? gh)(args, opts)
+}
+
+// 대시보드의 비동기 읽기. gh() 의 캐시와 틱을 거치지 않고 실행 파일을 바로 부른다(옛 lib/dashboard-pr-titles.ts 와 같다).
+// 실패해도 stdout 만 본다. 테스트는 withGhExecAsync 로 이 자리를 바꾼다
+export type ExecAsyncOptions = { cwd: string; env: NodeJS.ProcessEnv; timeout: number; killSignal: NodeJS.Signals }
+export type GhExecAsync = (file: string, args: string[], opts: ExecAsyncOptions) => Promise<string>
+const execs = new AsyncLocalStorage<GhExecAsync>()
+
+export function withGhExecAsync<T>(exec: GhExecAsync, action: () => T): T {
+  return execs.run(exec, action)
+}
+
+const realExec: GhExecAsync = (file, args, opts) => new Promise((resolve) => {
+  execFile(file, args, opts, (_error, stdout) => resolve(String(stdout ?? '')))
+})
+
+async function ghJsonAsync(cwd: string, args: string[]): Promise<unknown> {
+  const env = { ...process.env }
+  delete env.GH_REPO
+  delete env.GH_HOST
+  const stdout = await (execs.getStore() ?? realExec)(ghBin(), args, { cwd, env, timeout: 2_500, killSignal: 'SIGKILL' })
+  try { return JSON.parse(stdout) } catch { return null }
 }
 
 const BOT_REVIEW_QUERY = `
@@ -81,15 +105,20 @@ const BOOLEAN_FIELDS = new Set(['isCrossRepository', 'isDraft'])
 const api = (ref: RepoRef, ...rest: string[]) => ['api', '--hostname', ref.host, ...rest]
 const readOpts = (read: Read = {}): GhOptions => ({ ...read })
 // 준 칸만 호출부가 적은 차례 그대로 옮긴다. shape 와 repo 는 gh 인자라 옵션이 아니다
-const CALL_KEYS = new Set(['cwd', 'cache', 'timeoutMs', 'killSignal', 'repoFromCwd', 'prHistory'])
+const CALL_KEYS = new Set(['cwd', 'cache', 'timeoutMs', 'killSignal', 'repoFromCwd', 'prHistory', 'refresh', 'host', 'cacheKey', 'ttlSeconds'])
 const callOpts = (read: CallRead = {}): GhOptions =>
   Object.fromEntries(Object.entries(read).filter(([key, value]) => CALL_KEYS.has(key) && value !== undefined)) as GhOptions
 
+const STATE_FIRST: readonly ListFlag[] = ['state', 'head', 'base', 'search', 'author', 'limit', 'json', 'jq']
+const HEAD_FIRST: readonly ListFlag[] = ['head', 'state', 'json', 'limit', 'jq']
+
 function listArgs(q: PrListQuery): string[] {
-  const head = q.head === undefined ? [] : ['--head', q.head]
-  const limit = q.limit === undefined ? [] : ['--limit', String(q.limit)]
-  if (q.order === 'head-first') return ['pr', 'list', ...head, '--state', q.state, '--json', q.fields, ...limit]
-  return ['pr', 'list', '--state', q.state, ...head, ...(q.base === undefined ? [] : ['--base', q.base]), ...limit, '--json', q.fields]
+  const order = q.order === 'head-first' ? HEAD_FIRST : q.order === undefined || q.order === 'state-first' ? STATE_FIRST : q.order
+  const values: Record<ListFlag, string | undefined> = {
+    state: q.state, head: q.head, base: q.base, search: q.search, author: q.author,
+    limit: q.limit === undefined ? undefined : String(q.limit), json: q.fields, jq: q.jq,
+  }
+  return ['pr', 'list', ...order.flatMap((flag) => values[flag] === undefined ? [] : [`--${flag}`, values[flag]!])]
 }
 
 // 메서드마다 옛 호출부의 인자와 옵션
@@ -125,10 +154,36 @@ export const ghArgv = {
   },
   behindBy: (ref: RepoRef, base: string, head: string): Invocation =>
     ({ args: api(ref, `repos/${ref.slug}/compare/${base}...${head}`, '--jq', '.behind_by'), opts: { cache: false } }),
-  viewJson: (n: number | string | null, fields: string, read: PrViewRead = {}): Invocation => ({
-    args: ['pr', 'view', ...(n === null ? [] : [String(n)]), '--json', fields, ...(read.shape === undefined ? [] : ['--jq', read.shape]), ...(read.repo === undefined ? [] : ['--repo', read.repo])],
-    opts: callOpts(read),
+  viewJson: (n: number | string | null, fields: string, read: PrViewRead = {}): Invocation => {
+    const repo = read.repo === undefined ? [] : ['--repo', read.repo]
+    return {
+      args: ['pr', 'view', ...(n === null ? [] : [String(n)]), ...(read.repoFirst ? repo : []), '--json', fields, ...(read.shape === undefined ? [] : ['--jq', read.shape]), ...(read.repoFirst ? [] : repo)],
+      opts: callOpts(read),
+    }
+  },
+  byHeads: (ref: RepoRef, heads: readonly string[], read: { cwd: string }): Invocation => {
+    const [owner, name] = ref.slug.split('/')
+    return { args: ['api', 'graphql', '--hostname', ref.host, '-f', `query=${headsQuery(owner ?? '', name ?? '', heads)}`], opts: { cwd: read.cwd } }
+  },
+  closedByHeads: (ref: RepoRef, heads: readonly string[], read: { cwd: string }): Invocation => {
+    const [owner, name] = ref.slug.split('/')
+    return { args: ['api', 'graphql', '--hostname', ref.host, '-f', `query=${closedQuery(owner ?? '', name ?? '', heads)}`], opts: { cwd: read.cwd, timeoutMs: 30_000, cache: false } }
+  },
+  byNumbers: (ref: RepoRef, numbers: readonly number[], withHead: boolean, read: { cwd: string }): Invocation => {
+    const [owner, name] = ref.slug.split('/')
+    return { args: ['api', 'graphql', '--hostname', ref.host, '-f', `query=${numbersQuery(owner ?? '', name ?? '', numbers, withHead)}`], opts: { cwd: read.cwd, refresh: true } }
+  },
+  replyRows: (ref: RepoRef, n: number | string, kind: ReplyKind, read: { cwd: string }): Invocation => ({
+    args: ['api', '--hostname', ref.host, '--paginate', `repos/${ref.slug}/${kind === 'comments' ? 'issues' : 'pulls'}/${n}/comments?per_page=100`, '--jq', '.[] | [.user.login, .created_at, .html_url] | @tsv'],
+    opts: { cwd: read.cwd, cache: false },
   }),
+  rest: (host: string, endpoint: string, read: CallRead, paginate: boolean): Invocation =>
+    ({ args: ['api', '--hostname', host, endpoint, ...(paginate ? ['--paginate', '--slurp'] : [])], opts: callOpts(read) }),
+  urlAsync: (): string[] => ['repo', 'view', '--json', 'url'],
+  titlesAsync: (ref: RepoRef, keys: readonly TitleKey[]): string[] => {
+    const [owner, name] = ref.slug.split('/')
+    return ['api', 'graphql', '--hostname', ref.host, '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${titlesQuery(keys)}`]
+  },
   list: (q: PrListQuery, read: CallRead = {}): Invocation => ({ args: listArgs(q), opts: callOpts(read) }),
   merge: (n: number | string, how: { method: string; matchHead: string }): Invocation =>
     ({ args: ['pr', 'merge', String(n), `--${how.method}`, '--match-head-commit', how.matchHead], opts: { timeoutMs: NO_LIMIT_MS } }),
@@ -212,6 +267,8 @@ export function parseShape(shape: string, stdout: string): PrFacts {
   if (shape === '.') return JSON.parse(stdout) as PrFacts
   const text = lineEnd(stdout)
   if (shape === VIEW_SHAPES.mergeCommit) return { mergeCommit: text ? { oid: text } : null }
+  // --jq .mergeCommit.oid 는 머지 커밋이 없으면 빈 줄이나 null 을 낸다
+  if (shape === '.mergeCommit.oid') return { mergeCommit: text && text !== 'null' ? { oid: text } : null }
   if (shape === VIEW_SHAPES.summary) {
     const summary = JSON.parse(text) as { title?: unknown; author?: unknown; isDraft?: unknown }
     return { title: summary.title, author: summary.author === null || summary.author === undefined ? null : { login: summary.author }, isDraft: summary.isDraft }
@@ -244,6 +301,13 @@ export const ghPort: GitHub = {
     },
     behindBy(ref, base, head) {
       return got(read(ghArgv.behindBy(ref, base, head), raw))
+    },
+    rest(host, endpoint, readOpt, paginate) {
+      return got(read(ghArgv.rest(host, endpoint, readOpt, paginate), json))
+    },
+    async urlAsync(cwd) {
+      const info = await ghJsonAsync(cwd, ghArgv.urlAsync()) as { url?: unknown } | null
+      return typeof info?.url === 'string' ? info.url : null
     },
   },
   pulls: {
@@ -301,6 +365,22 @@ export const ghPort: GitHub = {
     },
     comment(ref, n, body, readOpt) {
       return got(read(ghArgv.comment(ref, n, body, readOpt), raw))
+    },
+    byHeads(ref, heads, readOpt) {
+      return got(read(ghArgv.byHeads(ref, heads, readOpt), (stdout) => parseHeads(JSON.parse(stdout), heads)))
+    },
+    closedByHeads(ref, heads, readOpt) {
+      return got(read(ghArgv.closedByHeads(ref, heads, readOpt), json))
+    },
+    byNumbers(ref, numbers, withHead, readOpt) {
+      return got(read(ghArgv.byNumbers(ref, numbers, withHead, readOpt), (stdout) => parseNumbers(JSON.parse(stdout), numbers)))
+    },
+    replyRows(ref, n, kind, readOpt) {
+      return got(read(ghArgv.replyRows(ref, n, kind, readOpt), raw))
+    },
+    async titlesAsync(ref, keys, cwd) {
+      const data = await ghJsonAsync(cwd, ghArgv.titlesAsync(ref, keys))
+      return data === null ? null : parseTitles(data, keys)
     },
   },
   checks: {

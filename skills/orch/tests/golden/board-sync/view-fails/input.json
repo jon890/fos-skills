@@ -1,0 +1,38 @@
+{
+  "script": "board/board-sync.ts",
+  "args": [
+    "--board",
+    "<TMP>/repo/.omc/board.json",
+    "--repo",
+    "<TMP>/repo"
+  ],
+  "files": {
+    "repo/.omc/board.json": "{\"items\":[{\"id\":\"a\",\"status\":\"doing\",\"pr\":\"#7\",\"details\":[\"1. 구현 #7\"]}]}\n",
+    "repo/.orch/config.json": "{}\n"
+  },
+  "rules": {
+    "gh": [
+      {
+        "code": 1,
+        "stderr": "HTTP 502\n"
+      }
+    ],
+    "orca": [
+      {
+        "stdout": "{\"ok\":true,\"result\":{\"workers\":[],\"messages\":[],\"page\":{},\"scope\":{\"source\":\"all\"}}}\n"
+      }
+    ],
+    "git": [
+      {
+        "args": [
+          "--git-common-dir"
+        ],
+        "code": 128
+      },
+      {
+        "code": 0
+      }
+    ]
+  },
+  "inproc": true
+}

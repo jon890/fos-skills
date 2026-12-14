@@ -10,11 +10,10 @@
 //
 // 머지 큐와 상주 루프는 이 모듈에서 필수 체크 규칙을 조회하고 core/checks.ts 에서 롤업을 판단한다.
 
-import type { CiCheck } from '../../core/checks.ts'
 import { loadConfig } from '../config.ts'
 import { readKeys } from '../../core/config-zone.ts'
 import type { RunResult } from '../proc.ts'
-import { apiHostname, GhRateLimit, ghJson } from './gh-call.ts'
+import { apiHostname, GhRateLimit } from './gh-call.ts'
 import { failureText, github } from './port.ts'
 import type { HeadRun } from '../../core/checks.ts'
 import { parseHeadRuns } from '../../core/checks.ts'
@@ -173,25 +172,5 @@ export function readHeadRuns(cwd: string, host: string, slug: string, head: stri
 }
 
 // 체크 이름이 같아도 다른 workflow 일 수 있다. Actions URL 의 run 으로 workflow ID 를 읽고,
-// base 의 최신 완료된 push 실행이 최근에 실패했는지 본다. lib/github/gh-budget.ts 의 REST GET 공유 캐시를 쓴다.
-// 모든 실패 체크가 같은 workflow 의 base 실패로 설명될 때만 worker 전달을 막는다. 6시간이 지난 실패나 시각이 없는 응답은 제외한다.
-export const BASE_FAILURE_MAX_AGE_MS = 6 * 60 * 60 * 1000
-
-export function baseWorkflowFailed(repo: string, host: string, slug: string, base: string, checks: readonly CiCheck[],
-  read: typeof ghJson = ghJson, now = Date.now()): boolean {
-  if (checks.length === 0) return false
-  return checks.every((check) => {
-    let url: URL
-    try { url = new URL(check.url ?? '') } catch { return false }
-    const match = /^\/([^/]+\/[^/]+)\/actions\/runs\/([0-9]+)(?:\/|$)/u.exec(url.pathname)
-    if (url.host !== host || !match || match[1] !== slug) return false
-    const run = read<{ workflow_id?: number }>(['api', '--hostname', host, `repos/${slug}/actions/runs/${match[2]}`], { cwd: repo })
-    if (!run.ok || !Number.isSafeInteger(run.data?.workflow_id) || Number(run.data.workflow_id) <= 0) return false
-    const latest = read<{ workflow_runs?: { status?: string; conclusion?: string; updated_at?: string }[] }>(['api', '--hostname', host,
-      `repos/${slug}/actions/workflows/${run.data.workflow_id}/runs?branch=${encodeURIComponent(base)}&event=push&status=completed&per_page=1`], { cwd: repo })
-    const row = latest.ok ? latest.data?.workflow_runs?.[0] : null
-    const age = now - Date.parse(row?.updated_at ?? '')
-    return row?.status === 'completed' && age >= 0 && age <= BASE_FAILURE_MAX_AGE_MS &&
-      ['failure', 'timed_out', 'action_required', 'startup_failure', 'stale'].includes(row.conclusion ?? '')
-  })
-}
+// base workflow 실패 조회는 포트 밖 직접 호출이라 lib/github/outside.ts 에 있다. 옛 import 를 위해 다시 내보낸다
+export { BASE_FAILURE_MAX_AGE_MS, baseWorkflowFailed } from './outside.ts'

@@ -20,6 +20,8 @@ import { claimBody } from '../lib/distribution/claims.ts'
 import { writeRecord } from '../lib/distribution/handoff-records.ts'
 import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
 import type { FakeBin, FakeRule } from '../../tests/fixtures/fake-bin.ts'
+import { memoryCalls, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
+import type { MemoryFailure, MemoryState } from '../../tests/fixtures/github-memory-model.ts'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { scriptServer } from '../../tests/fixtures/script-server.ts'
 import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
@@ -27,9 +29,7 @@ import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
 import { POLICY, REPO_CONFIG } from '../../tests/fixtures/multi-mac.ts'
 import { BOT, BOT_SETTING, receipt } from '../../tests/fixtures/codex-review.ts'
 
-const SCRIPT = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
 const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
-const RULES_PATH = 'repos/o/r/rules/branches/main'
 const RUN = 'run_t'
 const HEAD_A = 'a'.repeat(40)
 const HEAD_B = 'b'.repeat(40)
@@ -106,6 +106,8 @@ beforeEach(() => {
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     ORCA: join(binDir, 'orca'),
     GH: gh.path,
+    GITHUB_MEMORY: join(tmp, 'github-memory.json'),
+    GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'),
     PS: join(binDir, 'ps'),
     MERGE_WITH_FINISH: join(binDir, 'fake-merge-with-finish.ts'),
     THREADS_CMD: 'f="$FAKE_DIR/threads-$PR"; if [ -f "$f" ]; then cat "$f"; else echo 0; fi',
@@ -208,39 +210,80 @@ function restFiles(count: number, hidden: string): string {
   return `${JSON.stringify(rows)}\n`
 }
 
-// 이번 실행의 gh 답. views 는 PR 마다의 pr view 답, open 은 마이그레이션을 보는 pr list 의 답, rules 는 저장소 규칙 API 의 답이다. failView 는 pr view 가 실패하는 PR 이다.
-// extra 는 pr view 보다 앞에서 맞춘다. 잘린 파일 목록의 repo view 와 api --paginate 를 여기 둔다
-function github(rows: Json[], opts: { views?: Record<number, Json>; open?: Json[]; rules?: FakeRule; botReview?: FakeRule; failView?: number; extra?: FakeRule[] } = {}): void {
-  gh.setRules([
-    { args: ['pr', 'list', '--base'], stdout: '[]\n' },
-    { args: ['pr', 'list', 'number,headRefName,baseRefName,files'], stdout: `${JSON.stringify(opts.open ?? [])}\n` },
-    { args: ['pr', 'list'], stdout: `${JSON.stringify(rows)}\n` },
-    ...(opts.failView ? [{ args: ['pr', 'view', String(opts.failView)], code: 1, stderr: 'HTTP 502\n' }] : []),
-    ...(opts.extra ?? []),
-    // pr view 는 그 PR 의 목록 행과 같은 HEAD 와 롤업을 기본으로 낸다. 루프가 읽은 HEAD 를 틱의 HEAD 와 대조한다
-    ...[...new Set([...rows.map((row) => String(row.number)), ...Object.keys(opts.views ?? {})])].map((n) => {
-      const row = rows.find((one) => String(one.number) === n)
-      const base = { reviews: [], comments: [], files: [], ...(row ? { headRefOid: row.headRefOid, statusCheckRollup: row.statusCheckRollup } : {}) }
-      return { args: ['pr', 'view', n], stdout: `${JSON.stringify({ ...base, ...opts.views?.[Number(n)] })}\n` }
-    }),
-    { args: ['pr', 'view'], stdout: `${JSON.stringify({ reviews: [], comments: [], files: [] })}\n` },
-    { args: ['api', 'user'], stdout: 'me\n' },
-    ...(opts.botReview ? [opts.botReview] : []),
-    { stdout: '["test"]\n', ...opts.rules, args: [RULES_PATH] },
-  ])
+// 이번 실행의 GitHub 메모리 모델 명세. views 는 PR 마다의 pr view 사실, open 은 마이그레이션을 보는 pr list 의 답, rules 는 main 의 필수 체크나 규칙 조회 실패다.
+// failView 는 pr view 가 실패하는 PR 이다. botReview 는 봇 리뷰 GraphQL 의 pullRequest 노드, state 는 더할 메모리 상태(저장소 주소, 파일 목록)다.
+// direct 는 포트 밖 gh 호출(작업 점유 댓글)에 가짜 gh 가 줄 답이다.
+// 명세는 루프를 부를 때 쓴다. 스레드 수는 그때의 threads-<PR> 파일(없으면 0)이다
+type GithubOpts = {
+  views?: Record<number, Json>; open?: Json[]; rules?: string[] | MemoryFailure; botReview?: Json; failView?: number
+  state?: Partial<MemoryState>; direct?: FakeRule[]
+}
+let githubRows: Json[] = []
+let githubOpts: GithubOpts = {}
+function github(rows: Json[], opts: GithubOpts = {}): void {
+  githubRows = rows
+  githubOpts = opts
+  gh.setRules(opts.direct ?? [])
+}
+
+function writeGithub(): void {
+  const rows = githubRows
+  const opts = githubOpts
+  const numbers = [...new Set([...rows.map((row) => String(row.number)), ...Object.keys(opts.views ?? {})])]
+  // pr view 는 그 PR 의 목록 행과 같은 HEAD 와 롤업을 기본으로 낸다. 루프가 읽은 HEAD 를 틱의 HEAD 와 대조한다
+  const prs = Object.fromEntries(numbers.map((n) => {
+    const row = rows.find((one) => String(one.number) === n)
+    const base = { reviews: [], comments: [], files: [], ...(row ? { headRefOid: row.headRefOid, statusCheckRollup: row.statusCheckRollup } : {}) }
+    return [n, { ...base, ...opts.views?.[Number(n)], ...opts.state?.prs?.[n] }]
+  }))
+  const threads = Object.fromEntries(numbers.map((n) => {
+    const file = join(tmp, `threads-${n}`)
+    return [n, existsSync(file) ? readFileSync(file, 'utf8').trim() : '0']
+  }))
+  const review = opts.botReview
+  const connection = (name: string) => ((review?.[name] as { nodes?: Json[] } | undefined)?.nodes ?? [])
+  const failed = opts.rules !== undefined && !Array.isArray(opts.rules)
+  writeMemorySpec(env.GITHUB_MEMORY!, {
+    state: {
+      user: 'me',
+      requiredChecks: failed ? {} : { main: (opts.rules as string[] | undefined) ?? ['test'] },
+      ...opts.state,
+      prs,
+      threads,
+      ...(review ? { reviews: { 1: {
+        pr: Object.fromEntries(Object.entries(review).filter(([key]) => !['comments', 'reviews', 'reviewThreads', 'timelineItems'].includes(key))),
+        comments: connection('comments'), reviews: connection('reviews'), reviewThreads: connection('reviewThreads'), timelineItems: connection('timelineItems'),
+      } } } : {}),
+    },
+    failures: {
+      ...(failed ? { 'repos.requiredChecks': [opts.rules as MemoryFailure] } : {}),
+      ...(opts.failView ? { 'pulls.view': [{ kind: 'exit', code: 1, stderr: 'HTTP 502\n' }], 'pulls.viewJson': [{ kind: 'exit', code: 1, stderr: 'HTTP 502\n' }] } : {}),
+    },
+    lists: [
+      { query: { base: 'main' }, rows: [] },
+      { query: { fields: 'number,headRefName,baseRefName,files' }, rows: (opts.open ?? []) as never },
+      { query: {}, rows: rows as never },
+    ],
+  })
+}
+
+// 포트 호출 가운데 그 메서드의 호출
+function portCalls(method: string): { method: string; args: unknown[] }[] {
+  return memoryCalls(env.GITHUB_MEMORY_CALLS!).filter((call) => call.method === method)
 }
 
 // 파일마다 하나 띄운 서버에서 --foreground --once 를 돈다. 호출마다 node 를 띄우고 루프 모듈을 읽는 시간을 줄인다
 const server = scriptServer(FUNCTION_SCRIPT)
 
-// real 이면 orch-loop.ts 를 띄워 틱 자식도 새 프로세스로 돈다. preload(NODE_OPTIONS)도 실제로 띄운다
+// real 이면 진입점(orch-loop-run.ts)을 띄워 틱 자식도 새 프로세스로 돈다. preload(NODE_OPTIONS)도 실제로 띄운다. GitHub 는 그 자식도 메모리 모델이 답한다
 function loop(extra: NodeJS.ProcessEnv = {}, targetRepo = repo, real = false): { status: number | null; output: string } {
+  writeGithub()
   if (!real && !extra.NODE_OPTIONS) {
     const r = server.call(['--repo', targetRepo, '--foreground', '--once'], { env: { ...env, ...extra }, cwd: tmp })
     return { status: r.code, output: r.stdout + r.stderr }
   }
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', real || extra.NODE_OPTIONS ? SCRIPT : FUNCTION_SCRIPT, '--repo', targetRepo, '--foreground', '--once'], {
-    env: { ...env, ...extra },
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', targetRepo, '--foreground', '--once'], {
+    env: { ...env, LOOP_CHILD_TICK: '1', ...extra },
     cwd: tmp,
     encoding: 'utf8',
     timeout: 60_000,
@@ -281,11 +324,8 @@ function cappedDiff(count: number, extra: string): string {
   return [...Array.from({ length: count }, (_, i) => `M\tnotes/${i}.md`), extra].join('\n') + '\n'
 }
 
-function refView(number: number, branch: string): FakeRule {
-  return {
-    args: ['pr', 'view', String(number), '--json', 'baseRefName,headRefOid,headRefName,isCrossRepository'],
-    stdout: `${JSON.stringify({ baseRefName: 'main', headRefOid: HEAD_A, headRefName: branch, isCrossRepository: false })}\n`,
-  }
+function refView(branch: string): Json {
+  return { baseRefName: 'main', headRefOid: HEAD_A, headRefName: branch, isCrossRepository: false }
 }
 
 function once(extra: NodeJS.ProcessEnv = {}, real = false): string {
@@ -368,11 +408,11 @@ describe('대상 고르기', () => {
     ] }))
     const claim = { id: 1, login: 'me', body: claimBody({ kind: 'claim', mac: self.id }, 'me') }
     github([pr(1), pr(2), pr(3), pr(4), pr(5)], {
-      views: { 5: { body: 'Refs #15' } },
-      extra: [
+      views: { 5: { body: 'Refs #15', createdAt: '2026-12-08T00:00:00Z' } },
+      // 작업 점유 댓글과 권한 읽기(lib/claims.ts)는 포트 밖이라 가짜 gh 가 답한다
+      direct: [
         { args: ['api', 'repos/o/r/issues/15/comments'], stdout: JSON.stringify(claim) + '\n' },
         { args: ['api', 'repos/o/r/collaborators/me/permission'], stdout: 'write\n' },
-        { args: ['pr', 'view', '5', 'createdAt'], stdout: '2026-12-08T00:00:00Z\n' },
       ],
     })
 
@@ -383,13 +423,13 @@ describe('대상 고르기', () => {
   })
 
   test('체크 없는 PR 은 저장소 설정을 켰을 때 자동 머지 큐에 들어간다', async () => {
-    github([pr(1, { statusCheckRollup: [] })], { rules: { stdout: '[]\n' } })
+    github([pr(1, { statusCheckRollup: [] })], { rules: [] })
     assert.match(once({}, true), /AUTO-MERGE-WAIT #1 CI pending/)
     assert.deepEqual(queueCalls(), [])
 
     // 리뷰 체크는 CI 체크와 따로 둔다. 틱의 롤업(CI)은 비었고 PR 조회의 롤업에만 리뷰 체크가 있다
     config({ queue: { allow_no_checks: true, auto_review: { review_checks: ['review'] } } })
-    github([pr(1, { statusCheckRollup: [] })], { rules: { stdout: '[]\n' }, views: { 1: { statusCheckRollup: [{ __typename: 'CheckRun', name: 'review', status: 'COMPLETED', conclusion: 'SUCCESS' }] } } })
+    github([pr(1, { statusCheckRollup: [] })], { rules: [], views: { 1: { statusCheckRollup: [{ __typename: 'CheckRun', name: 'review', status: 'COMPLETED', conclusion: 'SUCCESS' }] } } })
     once()
     assert.deepEqual(await queued(), queueArgs('1'))
   })
@@ -418,7 +458,7 @@ describe('대상 고르기', () => {
     github([pr(1)])
     once()
     spec('specs', 'spec-a.md', ['feat-1'])
-    github([pr(1)], { rules: { code: 1, stderr: 'HTTP 502: Bad Gateway\n' } })
+    github([pr(1)], { rules: { kind: 'exit', code: 1, stderr: 'HTTP 502: Bad Gateway\n' } })
     const output = once()
     assert.match(output, /AUTO-MERGE-WAIT #1 CI 규칙을 읽지 못했다/)
     assert.deepEqual(events('AUTO-MERGE'), [])
@@ -456,7 +496,7 @@ describe('대상 고르기', () => {
     })
     assert.equal(readFileSync(join(tmp, 'thread-calls'), 'utf8'), '1\n')
     assert.match(output, /^LOOP-GH-OFFLINE all \d+$/m)
-    assert.equal(gh.calls().some(({ argv }) => argv[0] === 'pr' && argv[1] === 'view'), false)
+    assert.equal(portCalls('pulls.view').length + portCalls('pulls.viewJson').length, 0)
     assert.deepEqual(queueCalls(), [])
   })
 
@@ -524,7 +564,7 @@ describe('리뷰', () => {
       const page = (nodes: Json[] = []) => ({ nodes, pageInfo: { hasNextPage: false } })
       const pullRequest = { headRefOid: HEAD_A, commits: { nodes: [HEAD_B, HEAD_A].map((oid) => ({ commit: { oid } })) }, comments: page([receipt(commit)]), reviews: page(), reviewThreads: page(threads) }
       Object.assign(pullRequest, { timelineItems: { nodes: [], pageInfo: { hasPreviousPage: false } } })
-      github([pr(1)], { views: { 1: phrases }, botReview: { args: ['api', 'graphql', 'readThreads=true'], stdout: JSON.stringify({ data: { repository: { pullRequest } } }) } })
+      github([pr(1)], { views: { 1: phrases }, botReview: pullRequest })
     }
     const finding = (level: number) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: '2026-01-01T00:02:00Z', body: `**<sub><sub>![P${level} Badge](https://img.shields.io/badge/P${level}-yellow?style=flat)</sub></sub>  제목**`, originalCommit: { oid: HEAD_B } }] } })
     withReceipt(HEAD_B, [finding(1)])
@@ -953,8 +993,8 @@ describe('마이그레이션', () => {
     assert.deepEqual(events('AUTO-MERGE'), [])
   })
 
-  const repoView: FakeRule = { args: ['repo', 'view', '--json', 'url'], stdout: '{"url":"https://github.com/o/r"}\n' }
-  const paginated = (hidden: string): FakeRule => ({ args: ['api', '--paginate', 'repos/o/r/pulls/1/files'], stdout: restFiles(100, hidden) })
+  const repoView: Partial<MemoryState> = { repo: { url: 'https://github.com/o/r' } }
+  const paginated = (hidden: string): Partial<MemoryState> => ({ files: { 1: JSON.parse(restFiles(100, hidden)) } })
 
   test('다른 열린 PR 파일이 100개로 잘리고 101번째가 더 낮은 번호면 기다린다', () => {
     config({ migrations: { dirs } })
@@ -967,12 +1007,12 @@ describe('마이그레이션', () => {
         { number: 1, headRefName: 'feat-1', baseRefName: 'main', files: capped },
         { number: 2, headRefName: 'feat-2', baseRefName: 'main', files: higher },
       ],
-      extra: [repoView, paginated('db/api/V3__hidden.sql')],
+      state: { ...repoView, ...paginated('db/api/V3__hidden.sql') },
     })
     const output = once()
     assert.match(output, /AUTO-MERGE-WAIT #2/)
     assert.deepEqual(events('AUTO-MERGE'), [])
-    assert.equal(gh.calls().some((call) => call.argv.includes('--paginate')), true)
+    assert.equal(portCalls('pulls.files').length > 0, true)
   })
 
   test('다른 열린 PR 파일이 99개면 다시 읽지 않고 숨은 번호를 만들지 않는다', async () => {
@@ -989,7 +1029,7 @@ describe('마이그레이션', () => {
     })
     once()
     assert.deepEqual(await queued(), queueArgs('2'))
-    assert.equal(gh.calls().some((call) => call.argv.includes('--paginate')), false)
+    assert.equal(portCalls('pulls.files').length > 0, false)
   })
 
   test('준비된 PR 파일이 100개로 잘리고 101번째가 base 이하 번호면 걸지 않는다', () => {
@@ -998,7 +1038,7 @@ describe('마이그레이션', () => {
     github([pr(1)], {
       views: { 1: { files: capped } },
       open: [{ number: 1, headRefName: 'feat-1', baseRefName: 'main', files: capped }],
-      extra: [repoView, paginated('db/api/V1__hidden.sql')],
+      state: { ...repoView, ...paginated('db/api/V1__hidden.sql') },
     })
     once()
     assert.deepEqual(
@@ -1006,7 +1046,7 @@ describe('마이그레이션', () => {
       [[1, 'api V1: base 최고 V2 이하']],
     )
     assert.deepEqual(events('AUTO-MERGE'), [])
-    assert.equal(gh.calls().some((call) => call.argv.includes('--paginate')), true)
+    assert.equal(portCalls('pulls.files').length > 0, true)
   })
 
   test('준비된 PR 파일이 99개면 다시 읽지 않고 건다', async () => {
@@ -1018,7 +1058,7 @@ describe('마이그레이션', () => {
     })
     once()
     assert.deepEqual(await queued(), queueArgs('1'))
-    assert.equal(gh.calls().some((call) => call.argv.includes('--paginate')), false)
+    assert.equal(portCalls('pulls.files').length > 0, false)
   })
 
   test('다른 열린 PR 파일이 3000개에서 잘리고 diff 에만 더 낮은 번호가 있으면 기다린다', () => {
@@ -1033,7 +1073,7 @@ describe('마이그레이션', () => {
         { number: 1, headRefName: 'feat-1', baseRefName: 'main', files: capped },
         { number: 2, headRefName: 'feat-2', baseRefName: 'main', files: higher },
       ],
-      extra: [repoView, { args: ['api', '--paginate', 'repos/o/r/pulls/1/files'], stdout: cappedRest(GITHUB_PR_FILES_MAX) }, refView(1, 'feat-1')],
+      state: { ...repoView, files: { 1: JSON.parse(cappedRest(GITHUB_PR_FILES_MAX)) }, prs: { 1: refView('feat-1') } },
     })
     const output = once()
     assert.match(output, /AUTO-MERGE-WAIT #2/)
@@ -1047,7 +1087,7 @@ describe('마이그레이션', () => {
     github([pr(1)], {
       views: { 1: { files: capped } },
       open: [{ number: 1, headRefName: 'feat-1', baseRefName: 'main', files: capped }],
-      extra: [repoView, { args: ['api', '--paginate', 'repos/o/r/pulls/1/files'], stdout: cappedRest(GITHUB_PR_FILES_MAX) }, refView(1, 'feat-1')],
+      state: { ...repoView, files: { 1: JSON.parse(cappedRest(GITHUB_PR_FILES_MAX)) }, prs: { 1: refView('feat-1') } },
     })
     once()
     assert.deepEqual(
@@ -1064,7 +1104,7 @@ describe('마이그레이션', () => {
     github([pr(1)], {
       views: { 1: { files: capped } },
       open: [{ number: 1, headRefName: 'feat-1', baseRefName: 'main', files: capped }],
-      extra: [repoView, { args: ['api', '--paginate', 'repos/o/r/pulls/1/files'], stdout: cappedRest(GITHUB_PR_FILES_MAX) }],
+      state: { ...repoView, files: { 1: JSON.parse(cappedRest(GITHUB_PR_FILES_MAX)) } },
     })
     once()
     assert.deepEqual(events('AUTO-MERGE'), [])
@@ -1249,7 +1289,7 @@ test('리뷰 설정(trusted_bots, review_checks)이 없으면 기능 PR 이 아�
   assert.match(output, /AUTO-MERGE-WAIT #1 자동 머지는 queue\.auto_review 의 trusted_bots 나 review_checks 가 필요하다/)
   assert.doesNotMatch(output, /AUTO-MERGE-WAIT #1 기능 /)
   assert.equal(queueCalls().length, 0)
-  assert.deepEqual(gh.calls().map((call) => call.argv).filter((args) => args[0] === 'pr' && args[1] === 'view' && args[2] === '1'), [])
+  assert.deepEqual([...portCalls('pulls.view'), ...portCalls('pulls.viewJson')].filter((call) => String(call.args[0]) === '1'), [])
 })
 
 test('지시서 없는 PR 은 본문에 근거 블록 표시가 있어도 기능 PR 로 보지 않는다', async () => {

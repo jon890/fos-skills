@@ -1,0 +1,85 @@
+{
+  "name": "by-heads",
+  "source": "synthetic",
+  "method": "pulls.byHeads",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    [
+      "feat"
+    ],
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "graphql",
+        "--hostname",
+        "github.com",
+        "-f",
+        "query=query { repository(owner: \"octo-owner\", name: \"fos-skills\") { h0: pullRequests(headRefName: \"feat\", first: 5, states: [OPEN, CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number state headRefOid headRefName baseRefName isCrossRepository title author { login } isDraft url body } } } }"
+      ],
+      "opts": {
+        "cwd": "<REPO>"
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"data\":{\"repository\":{\"h0\":{\"nodes\":[{\"number\":5,\"state\":\"OPEN\",\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"headRefName\":\"feat\",\"baseRefName\":\"main\",\"isCrossRepository\":false,\"title\":\"example\",\"author\":{\"login\":\"octo-owner\"},\"isDraft\":false,\"url\":\"https://github.com/octo-owner/fos-skills/pull/5\",\"body\":\"\"}]}}}}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "OPEN",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false,
+        "number": 5,
+        "title": "example",
+        "createdAt": "2026-12-01T00:00:00Z",
+        "author": {
+          "login": "octo-owner"
+        },
+        "isDraft": false,
+        "body": ""
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "map": [
+        [
+          "feat",
+          [
+            {
+              "number": 5,
+              "state": "OPEN",
+              "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "headRefName": "feat",
+              "baseRefName": "main",
+              "isCrossRepository": false,
+              "title": "example",
+              "author": {
+                "login": "octo-owner"
+              },
+              "isDraft": false,
+              "url": "https://github.com/octo-owner/fos-skills/pull/5",
+              "body": ""
+            }
+          ]
+        ]
+      ]
+    }
+  }
+}

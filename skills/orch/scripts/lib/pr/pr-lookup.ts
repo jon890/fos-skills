@@ -14,10 +14,12 @@
 //
 // 조회 결과의 PR 은 `gh pr list --json` 과 같은 꼴(author 는 { login })이다. 판정은 부르는 쪽이 한다.
 
+import { github, jsonResult } from '../github/port.ts'
 import { isObject } from '../../core/json.ts'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { apiTarget, gh, ghJson } from '../github/gh.ts'
+import { apiTarget } from '../github/gh.ts'
+import { PR_STATES, validPrs } from '../github/pr-queries.ts'
 import { ensure, pathOf } from '../paths.ts'
 
 export type Pr = Record<string, unknown> & { number: number; state: string }
@@ -25,39 +27,7 @@ export type Listed = { ok: boolean; prs: Pr[] }
 
 export const BATCH = 40
 export const OPEN_LIMIT = 1000
-const PR_STATES = new Set(['MERGED', 'OPEN', 'CLOSED'])
 const MERGED_FILE = 'merged-prs.json'
-// GraphQL 로 읽는 필드. gh pr list 의 --json 이름과 같고 author 만 { login } 으로 고쳐 읽는다
-const NODE_FIELDS = 'number state headRefOid headRefName baseRefName isCrossRepository title author { login } isDraft url body'
-
-function validPrs(value: unknown): Pr[] | null {
-  if (!Array.isArray(value)) return null
-  for (const pr of value) if (!isObject(pr) || !PR_STATES.has(pr.state as string) || !Number.isInteger(pr.number)) return null
-  return value as Pr[]
-}
-
-// 이름 목록으로 GraphQL 질의 하나를 만든다. 이름은 JSON 문자열로 넣는다. GraphQL 문자열의 탈출 규칙이 JSON 과 같다
-export function headsQuery(owner: string, name: string, heads: readonly string[]): string {
-  const parts = heads.map(
-    (head, i) =>
-      `h${i}: pullRequests(headRefName: ${JSON.stringify(head)}, first: 5, states: [OPEN, CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ${NODE_FIELDS} } }`,
-  )
-  return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${parts.join(' ')} } }`
-}
-
-// headsQuery 의 응답에서 이름마다 PR 목록. 그 이름의 별칭이 없거나 꼴이 다르면 그 이름은 담지 않는다
-export function parseHeads(data: unknown, heads: readonly string[]): Map<string, Pr[]> {
-  const found = new Map<string, Pr[]>()
-  const repo = isObject(data) && isObject(data.data) && isObject(data.data.repository) ? data.data.repository : null
-  if (!repo) return found
-  heads.forEach((head, i) => {
-    const field = repo[`h${i}`]
-    if (!isObject(field)) return
-    const prs = validPrs(field.nodes)
-    if (prs) found.set(head, prs)
-  })
-  return found
-}
 
 export class PrLookup {
   private readonly heads = new Map<string, Listed>()
@@ -75,7 +45,7 @@ export class PrLookup {
 
   private repoTarget(): { host: string; owner: string; name: string } | null {
     if (this.target !== undefined) return this.target
-    const view = ghJson<{ url?: unknown }>(['repo', 'view', '--json', 'url'], { cwd: this.repo })
+    const view = jsonResult<{ url?: unknown }>(github().repos.info(null, 'url', { cwd: this.repo }))
     const found = view.ok && isObject(view.data) && typeof view.data.url === 'string' ? apiTarget(view.data.url) : null
     const [owner, name] = found ? found.slug.split('/') : []
     this.target = found && owner && name ? { host: found.host, owner, name } : null
@@ -90,9 +60,9 @@ export class PrLookup {
     if (!target) return
     for (let at = 0; at < todo.length; at += BATCH) {
       const chunk = todo.slice(at, at + BATCH)
-      const done = ghJson<unknown>(['api', 'graphql', '--hostname', target.host, '-f', `query=${headsQuery(target.owner, target.name, chunk)}`], { cwd: this.repo })
+      const done = github().pulls.byHeads({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, { cwd: this.repo })
       if (!done.ok) continue
-      for (const [head, prs] of parseHeads(done.data, chunk)) {
+      for (const [head, prs] of done.value) {
         this.heads.set(head, { ok: true, prs: prs.map((pr) => ({ ...pr, author: isObject(pr.author) ? pr.author : undefined })) })
       }
     }
@@ -103,15 +73,13 @@ export class PrLookup {
   list(name: string): Listed {
     const known = this.heads.get(name)
     if (known) return known
-    const done = gh(['pr', 'list', '--head', name, '--state', 'all', '--limit', '5', '--json', this.fields], { cwd: this.repo })
+    const done = github().pulls.list({ state: 'all', head: name, limit: 5, fields: this.fields, order: ['head', 'state', 'limit', 'json'] }, { cwd: this.repo })
     let listed: Listed = { ok: false, prs: [] }
-    if (done.code === 0) {
-      try {
-        const prs = validPrs(done.stdout.trim() ? JSON.parse(done.stdout) : [])
-        if (prs) listed = { ok: true, prs }
-      } catch {
-        // 아래 실패로 둔다
-      }
+    // 빈 출력은 빈 목록이다. 포트는 빈 출력을 해석 실패로 돌려주므로 그 출력을 보고 가린다
+    const value = done.ok ? done.value : done.failure.kind === 'parse' && !done.failure.stdout.trim() ? [] : undefined
+    if (value !== undefined) {
+      const prs = validPrs(value)
+      if (prs) listed = { ok: true, prs }
     }
     // 실패는 기억하지 않는다. 같은 실행 안에서 다시 물으면 다시 읽는다
     if (listed.ok) this.heads.set(name, listed)
@@ -135,16 +103,12 @@ export class PrLookup {
     const target = todo.length ? this.repoTarget() : null
     for (let at = 0; target && at < todo.length; at += BATCH) {
       const chunk = todo.slice(at, at + BATCH)
-      const query = `query { repository(owner: ${JSON.stringify(target.owner)}, name: ${JSON.stringify(target.name)}) { ${chunk.map((n, i) => `n${i}: pullRequest(number: ${n}) { state${includeHead ? ' headRefName' : ''} }`).join(' ')} } }`
-      const done = ghJson<unknown>(['api', 'graphql', '--hostname', target.host, '-f', `query=${query}`], { cwd: this.repo, refresh: true })
-      const repo = done.ok && isObject(done.data) && isObject(done.data.data) && isObject(done.data.data.repository) ? done.data.data.repository : null
-      chunk.forEach((n, i) => {
-        save(n, repo?.[`n${i}`])
-      })
+      const done = github().pulls.byNumbers({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, includeHead, { cwd: this.repo })
+      if (done.ok) for (const [n, node] of done.value) save(n, node)
     }
     for (const n of todo) {
       if (found.has(n)) continue
-      const done = ghJson<{ state?: unknown }>(['pr', 'view', String(n), '--json', includeHead ? 'state,headRefName' : 'state'], { cwd: this.repo, refresh: true })
+      const done = jsonResult<{ state?: unknown }>(github().pulls.viewJson(String(n), includeHead ? 'state,headRefName' : 'state', { cwd: this.repo, refresh: true }))
       if (done.ok) save(n, done.data)
     }
     return found
@@ -153,7 +117,7 @@ export class PrLookup {
   // 열린 PR 의 base 와 head 를 한 번 읽는다. 읽지 못했거나 목록이 잘렸으면 null 이다
   private openPrs(refresh = false) {
     if (!refresh && this.open !== undefined) return this.open
-    const done = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', String(OPEN_LIMIT), '--json', 'baseRefName,headRefName'], { cwd: this.repo, cache: false })
+    const done = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: OPEN_LIMIT, fields: 'baseRefName,headRefName' }, { cwd: this.repo, cache: false }))
     this.open = null
     if (done.ok && Array.isArray(done.data) && done.data.length < OPEN_LIMIT && done.data.every((pr) => isObject(pr) && typeof pr.baseRefName === 'string')) {
       this.open = done.data

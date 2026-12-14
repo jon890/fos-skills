@@ -1,0 +1,89 @@
+// 정리 테스트의 GitHub 메모리 모델. cleanup-sweep.ts fixture 의 가짜 상태(FAKE_STATE)를 그대로 읽어 답한다.
+// 테스트 본문은 fx.prs 같은 칸을 그대로 쓰고, 이 모델이 옛 가짜 gh 본문(FAKES.gh)과 같은 답을 포트 메서드로 준다.
+//   prs        head 이름마다 [state, headRefOid, isCrossRepository?]. 번호는 늘 1 이다
+//   gh_raw     head 이름마다 pr list --head 의 출력 글. 묶음 조회에서는 그 이름을 빼서 이름마다 다시 읽게 한다
+//   pr_views   PR 번호마다 pr view 의 사실. 번호 묶음 조회의 state, headRefName 도 여기서 준다
+//   pr_commits PR 번호마다 커밋 해시 목록(pr view --json commits)
+//   open_bases, open_heads  열린 PR 의 base 와 head. closed_prs 는 작성자로 고르는 닫힌 PR 이다
+//   gh_user    현재 사용자. 빈 값이면 그 조회가 실패한다
+//   gh_fail    모든 호출이 실패한다. gh_fail_on 은 포트가 만든 gh 명령줄에 그 조각이 들면 실패한다. graphql_fail 은 묶음 조회만 실패한다
+// 호출은 끝난 뒤 `<메서드> <인자>` 줄(github-memory.ts 의 portCallLine)로 FAKE_LOG 에 붙는다.
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
+import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
+import { MemoryGitHub } from './github-memory-model.ts'
+import type { MemoryFailure, MemoryMethod } from './github-memory-model.ts'
+import { withGitHub } from '../../scripts/lib/github/port.ts'
+import type { PrFacts, PrListQuery, PrRow } from '../../scripts/lib/github/types.ts'
+import { portCallLine } from './github-memory.ts'
+
+type Json = Record<string, any>
+const FAIL: MemoryFailure = { kind: 'exit', code: 1 }
+
+export class CleanupGitHub extends MemoryGitHub {
+  private readonly st: Json
+
+  constructor(st: Json) {
+    super({ user: st.gh_user || null, repo: { url: 'https://github.example/owner/repo' } })
+    this.st = st
+    // 처리 기록 훑기의 닫힌 PR 묶음 조회. 옛 가짜 gh 는 별칭에 쪽 정보(pageInfo)를 담지 않아, 부르는 쪽이 이름마다 --head 로 다시 읽었다
+    this.pulls = {
+      ...this.pulls,
+      closedByHeads: (ref, heads, read) => this.answer('pulls.closedByHeads', [ref, heads, read], ghArgv.closedByHeads(ref, heads, read), ref.host,
+        () => ({ data: { repository: Object.fromEntries(heads.flatMap((head, i) => head in (st.gh_raw ?? {}) ? [] : [[`h${i}`, { nodes: this.headRows(head) }]])) } })),
+    }
+  }
+
+  protected override failureOf(method: MemoryMethod, call: Invocation): MemoryFailure | undefined {
+    if (this.st.gh_fail) return FAIL
+    const line = call.args.join(' ')
+    if ((this.st.gh_fail_on ?? []).some((part: string) => line.includes(part))) return FAIL
+    if (this.st.graphql_fail && (method === 'pulls.byHeads' || method === 'pulls.byNumbers' || method === 'pulls.closedByHeads')) return FAIL
+    return undefined
+  }
+
+  private headRows(head: string): PrRow[] {
+    const p = this.st.prs?.[head] as unknown[] | undefined
+    const author = head in (this.st.pr_authors ?? {}) ? { login: this.st.pr_authors[head] } : null
+    return p ? [{ number: 1, state: String(p[0]), headRefOid: p[1], headRefName: head, isCrossRepository: p.length > 2 && p[2], author }] : []
+  }
+
+  protected override byHead(head: string): PrRow[] | undefined {
+    return head in (this.st.gh_raw ?? {}) ? undefined : this.headRows(head)
+  }
+
+  protected override pr(n: number | string): PrFacts | undefined {
+    const view = this.st.pr_views?.[String(n)] as PrFacts | undefined
+    const commits = this.st.pr_commits?.[String(n)] as string[] | undefined
+    if (!view && !commits) return undefined
+    return { ...view, ...(commits ? { commits: commits.map((oid) => ({ oid })) } : {}) }
+  }
+
+  protected override listRows(query: PrListQuery): PrFacts[] | number | undefined {
+    if (query.head !== undefined) {
+      const head = query.head
+      if (head in (this.st.gh_raw ?? {})) return JSON.parse(this.st.gh_raw[head]) as PrFacts[]
+      return this.headRows(head).map(({ author, ...row }) => (author ? { ...row, author } : row))
+    }
+    if (query.base !== undefined) return (this.st.open_bases ?? []).includes(query.base) ? 1 : 0
+    if (query.author !== undefined) {
+      return (this.st.closed_prs ?? []).filter((p: Json) => p.author === query.author).map(({ author: _author, ...rest }: Json) => rest)
+    }
+    if (query.state === 'open') {
+      return [
+        ...(this.st.open_bases ?? []).map((b: string) => ({ baseRefName: b, headRefName: 'open-head' })),
+        ...(this.st.open_heads ?? []).map((h: string) => ({ baseRefName: 'main', headRefName: h })),
+      ]
+    }
+    return super.listRows(query)
+  }
+}
+
+// FAKE_STATE 가 있으면 그 상태의 정리 메모리 모델로 action 을 돌리고, 끝나면 포트 호출을 FAKE_LOG 에 붙인다
+export function withCleanupGitHub<T>(env: NodeJS.ProcessEnv, action: () => Promise<T>): Promise<T> {
+  if (!env.FAKE_STATE || !existsSync(env.FAKE_STATE)) return action()
+  const memory = new CleanupGitHub(JSON.parse(readFileSync(env.FAKE_STATE, 'utf8')) as Json)
+  return withGitHub(memory, action).finally(() => {
+    if (env.FAKE_LOG && memory.calls.length) appendFileSync(env.FAKE_LOG, memory.calls.map((call) => portCallLine(call) + '\n').join(''))
+  })
+}

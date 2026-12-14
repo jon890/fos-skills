@@ -12,7 +12,7 @@ import { isObject } from '../../core/json.ts'
 import { mergeNotice } from '../../core/merge-notice.ts'
 import { SEND_MS } from '../../lib/pr/conflicts.ts'
 import { finishStarted } from '../../lib/queue/finish-marks.ts'
-import { ghJson } from '../../lib/github/gh.ts'
+import { github, jsonResult } from '../../lib/github/port.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
 import { LIVE_DISPATCH, worktreePaths } from '../../lib/worker/workers.ts'
 import type { Context, StepContext, StepResult, StepState } from './context.ts'
@@ -42,7 +42,7 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
   }
   for (const n of gone) {
     if (Object.hasOwn(seen, n)) continue
-    const got = ghJson<Record<string, unknown>>(['pr', 'view', n, '--json', 'state,headRefName,mergeCommit'], { cwd: ctx.repo })
+    const got = jsonResult<Record<string, unknown>>(github().pulls.viewJson(n, 'state,headRefName,mergeCommit', { cwd: ctx.repo }))
     if (!got.ok || !isObject(got.data)) {
       errors.push(`#${n}: ${got.ok ? 'PR 을 읽지 못했다' : oneLine(got.error)}`)
       continue

@@ -34,7 +34,7 @@ import { boardWorkerRows } from '../../core/board-workers.ts'
 import type { WorkerRole } from '../../core/board-workers.ts'
 import { reviewPrOfSpec, isReviewItem, reviewOriginsByItem } from '../review/review.ts'
 import { launchHistory } from '../launch/launch-history.ts'
-import { ghJson } from '../github/gh.ts'
+import { github, jsonResult } from '../github/port.ts'
 import { workerRows } from '../worker/workers.ts'
 import { isLive } from '../worker/worker-state.ts'
 import { workerEnds } from '../../core/board-workers.ts'
@@ -135,7 +135,7 @@ function targetItem(items: BoardItem[], opts: { repo: string; worktree: string; 
     const pr = String(opts.reviewPr)
     const linked = latest(eligible.filter((item) => prNumbers(item.pr).has(pr))) ?? latest(eligible.filter((item) => prNumbers(item['merged-pr']).has(pr)))
     if (linked) return linked
-    const head = ghJson<{ headRefName?: string }>(['pr', 'view', pr, '--json', 'headRefName'], { cwd: opts.repo })
+    const head = jsonResult<{ headRefName?: string }>(github().pulls.viewJson(pr, 'headRefName', { cwd: opts.repo }))
     return head.ok ? byBranch(head.data.headRefName ?? '') : undefined
   }
   if (opts.verify) return byBranch(opts.branch) ?? (opts.ref ? latest(open.filter((item) => item['task-ref'] === opts.ref)) : undefined)

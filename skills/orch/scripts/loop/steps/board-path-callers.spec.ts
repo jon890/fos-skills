@@ -1,3 +1,6 @@
+// 보드 경로 설정(finish.board)을 읽는 호출부들. GitHub 는 작업 폴더 state.json 의 메모리 모델(fixtures/board-github.ts)이 답한다.
+// board-sync 는 fixtures/board-sync-run.ts, board-release 는 fixtures/board-script-memory-main.ts 로 띄우고, 루프가 띄우는 board-sync 와 board-follow 는 같은 프로세스에서 부른다.
+// 그 밖의 자식과 같은 프로세스 호출이 gh 를 직접 띄우면 기록만 남기고 실패하는 가짜 gh 가 받아, 테스트가 끝날 때 기록이 없는지 본다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,8 +13,19 @@ import { collectStages, movementSettings } from '../../lib/advance/movement.ts'
 import { context, initialState } from './context.ts'
 import type { StepContext } from './context.ts'
 import { syncBoard } from './board.ts'
+import { withGitHub } from '../../lib/github/port.ts'
+import { withRunAsync } from '../../lib/proc.ts'
+import { BoardGitHub } from '../../../tests/fixtures/board-github.ts'
+import { inprocAsyncRunner } from '../../../tests/fixtures/orch-script-inproc.ts'
 import { raceWrites } from '../../../tests/fixtures/board-write-race.ts'
 import { writeNodeBin } from '../../../tests/fixtures/merge-queue-fakes.ts'
+
+const SYNC_RUN = fileURLToPath(new URL('../../../tests/fixtures/board-sync-run.ts', import.meta.url))
+const MEMORY_MAIN = fileURLToPath(new URL('../../../tests/fixtures/board-script-memory-main.ts', import.meta.url))
+// PR 7 은 머지됐고 열린 PR 목록과 그 밖의 PR 목록은 비었다
+const GITHUB_STATE = { '7': 'MERGED', list: [], open: [] }
+// 포트를 거치지 않은 gh 호출을 링크 옆 gh-calls.log 에 적고 실패한다
+const GH_TRAP = `const path = require('node:path'); require('node:fs').appendFileSync(path.join(path.dirname(process.argv[1]), 'gh-calls.log'), process.argv.slice(2).join(' ') + '\\n'); process.exit(1)`
 
 let repo: string
 let chosen: string
@@ -28,17 +42,30 @@ beforeEach(() => {
   process.env.GIT_CEILING_DIRECTORIES = repo
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json' } }))
   writeFileSync(fallback, JSON.stringify({ items: [{ id: 'fallback', status: 'doing', details: ['1. 기본 보드'] }] }))
-  writeNodeBin(repo, 'gh', `require('node:fs').writeSync(1, process.argv.includes('body,headRefOid,headRefName') ? '{}' : process.argv.includes('list') ? '[]' : 'MERGED')`)
+  writeFileSync(join(repo, 'state.json'), JSON.stringify(GITHUB_STATE))
+  writeNodeBin(repo, 'gh', GH_TRAP)
   process.env.GH = join(repo, 'gh')
 })
 afterEach(() => {
+  const stray = join(repo, 'gh-calls.log')
+  const calls = existsSync(stray) ? readFileSync(stray, 'utf8') : ''
   for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
   Object.assign(process.env, saved)
   rmSync(repo, { recursive: true, force: true })
+  assert.equal(calls, '', '포트를 거치지 않은 gh 호출이 없다')
 })
 function cli(script: string, args: string[] = []) {
-  return spawnSync(process.execPath, [fileURLToPath(new URL(`../../../scripts/${script}.ts`, import.meta.url)), ...args], { cwd: repo, env: process.env, encoding: 'utf8' })
+  const file = fileURLToPath(new URL(`../../${script}.ts`, import.meta.url))
+  const argv = script === 'board/board-sync' ? [SYNC_RUN] : script === 'board/board-release' ? [MEMORY_MAIN, file] : [file]
+  return spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ...argv, ...args], { cwd: repo, env: process.env, encoding: 'utf8' })
 }
+// 같은 프로세스 호출을 작업 폴더 state.json 의 메모리 모델로 돌린다
+function github<T>(action: () => T): T {
+  return withGitHub(new BoardGitHub(JSON.parse(readFileSync(join(repo, 'state.json'), 'utf8')), repo), action)
+}
+// 루프의 보드 동기화는 board-sync, board-follow 를 runAsync 자식으로 띄운다. 그 main 을 같은 프로세스의 메모리 모델 안에서 부른다
+const loopSync = (ctx: StepContext) => github(() => withRunAsync(inprocAsyncRunner(), () => syncBoard(ctx, initialState())))
+const register = (...args: Parameters<typeof registerBoard>) => github(() => registerBoard(...args))
 function board(items: Record<string, unknown>[]) { writeFileSync(chosen, JSON.stringify({ items })) }
 function items() { return JSON.parse(readFileSync(chosen, 'utf8')).items }
 
@@ -84,7 +111,7 @@ test('기본 보드가 없어도 루프가 지정 보드의 동기화를 실행�
   rmSync(fallback)
   board([{ id: 'a', status: 'doing', pr: '#7', details: ['1. 구현 #7'] }])
   const ctx: StepContext = { ...context(repo, undefined, undefined), tick: 1, runs: [], primary: null, loaded: null, previous: {}, lookup: { runs: [], rows: new Map() }, completions: new Map() }
-  const result = await syncBoard(ctx, initialState())
+  const result = await loopSync(ctx)
   assert.deepEqual(result.errors, { board: null })
   assert.equal(items()[0].status, 'done')
   assert.equal(existsSync(fallback), false)
@@ -93,7 +120,7 @@ test('기본 보드가 없어도 루프가 지정 보드의 동기화를 실행�
 test('루프가 이미 읽은 dispatch 끝남을 보드 줄에 넘긴다', async () => {
   board([{ id: 'a', status: 'done', workers: [{ role: 'review', worktree: 'r', dispatch: 'd', status: 'working', at: '2026-01-01', pr: 7 }] }])
   const ctx: StepContext = { ...context(repo, undefined, undefined), tick: 1, runs: [{ run: 'run1' } as any], primary: null, loaded: null, previous: {}, lookup: { runs: [], rows: new Map([['run1', { ok: true, rows: [{ dispatchId: 'd', projection: { outcome: 'succeeded' } }] }]]) }, completions: new Map() }
-  const result = await syncBoard(ctx, initialState())
+  const result = await loopSync(ctx)
   assert.deepEqual(result.errors, { board: null })
   assert.equal(items()[0].workers[0].status, 'done')
 })
@@ -104,7 +131,7 @@ test('루프가 띄운 직후 잠깐 끊김으로 적은 줄을 다음 틱에 �
   board([{ id: 'a', status: 'doing', details: ['1. 남음'], workers }])
   const tick = async (rows: Record<string, unknown>[]) => {
     const ctx: StepContext = { ...context(repo, undefined, undefined), tick: 1, runs: [{ run: 'run1' } as any], primary: null, loaded: null, previous: {}, lookup: { runs: [], rows: new Map([['run1', { ok: true, rows }]]) }, completions: new Map() }
-    assert.deepEqual((await syncBoard(ctx, initialState())).errors, { board: null })
+    assert.deepEqual((await loopSync(ctx)).errors, { board: null })
     return (items()[0].workers as Record<string, unknown>[]).map((row) => row.status)
   }
   const open = (name: string, verdict: string) => ({ dispatchId: `d-${name}`, dispatchStatus: 'dispatched', workerState: 'ready', projection: { outcome: 'in_progress', liveness: { verdict } } })
@@ -127,10 +154,10 @@ test('루프가 띄운 직후 잠깐 끊김으로 적은 줄을 다음 틱에 �
 test('단계 멈춤 조회와 등록도 지정 보드를 쓰고 기본 보드 글은 보존한다', () => {
   const original = readFileSync(fallback, 'utf8')
   board([{ id: 'a', status: 'doing', branch: 'feat/x', details: [{ text: '1. 구현', done: false }] }])
-  assert.equal(collectStages(repo, new Set(), movementSettings(repo), Date.now())[0].id, 'a')
+  assert.equal(github(() => collectStages(repo, new Set(), movementSettings(repo), Date.now()))[0].id, 'a')
   const spec = join(repo, 'spec.md')
   writeFileSync(spec, '# 다음 작업\n보드 항목 id: a\n')
-  registerBoard(repo, spec, join(repo, 'wt'), 'a', 'feat/x')
+  register(repo, spec, join(repo, 'wt'), 'a', 'feat/x')
   assert.equal(items()[0].worktree, 'wt')
   assert.equal(readFileSync(fallback, 'utf8'), original)
 })
@@ -151,7 +178,7 @@ test('done 항목 다시 열기도 거절 뒤 새 글과 완료 값을 읽어 �
   const spec = join(repo, 'spec.md')
   writeFileSync(spec, '# 다음 PR\n보드 항목 id: a\n')
   const race = raceWrites()
-  try { registerBoard(repo, spec, join(repo, 'wt'), 'a', 'feat/x') } finally { race.restore() }
+  try { register(repo, spec, join(repo, 'wt'), 'a', 'feat/x') } finally { race.restore() }
   assert.match(items()[0].details[0].text, /사용자가 고친 글/)
   assert.equal(items()[0].details[0].done, true)
   assert.equal(items()[0].details[1].text.startsWith('2.'), true)
@@ -162,7 +189,7 @@ test('앞 PR 이 머지돼 단계가 모두 끝난 항목에 새 브랜치 worke
   board([{ id: 'a', status: 'doing', branch: 'feat/pr1', worktree: 'wt1', 'merged-pr': '7', stages: 'pr=1,merge=2', details: [done('1. PR'), done('2. 머지'), '남은 일: PR2'] }])
   const spec = join(repo, 'spec.md')
   writeFileSync(spec, '# PR2\n보드 항목 id: a\n')
-  registerBoard(repo, spec, join(repo, 'wt2'), 'a', 'feat/pr2')
+  register(repo, spec, join(repo, 'wt2'), 'a', 'feat/pr2')
   const row = items()[0]
   assert.equal(row.branch, 'feat/pr2')
   // 다시 연 단계는 지금 기본 단계(「PR 머지」 한 줄)다
@@ -170,7 +197,7 @@ test('앞 PR 이 머지돼 단계가 모두 끝난 항목에 새 브랜치 worke
   assert.deepEqual(row.details.slice(0, 2).map((d: { done: boolean }) => d.done), [true, true])
   assert.equal(row.details.length, 3)
   assert.deepEqual(row.details[2], { text: '3. PR 머지', done: false })
-  registerBoard(repo, spec, join(repo, 'wt2'), 'a', 'feat/pr2')
+  register(repo, spec, join(repo, 'wt2'), 'a', 'feat/pr2')
   assert.equal(items()[0].details.length, 3)
   assert.equal(items()[0].stages, 'merge=3')
 })
@@ -179,16 +206,16 @@ test('끝나지 않은 단계가 남았거나 merged-pr 이 없는 항목은 새
   const spec = join(repo, 'spec.md')
   writeFileSync(spec, '# PR2\n보드 항목 id: a\n')
   board([{ id: 'a', status: 'doing', branch: 'feat/pr1', 'merged-pr': '7', stages: 'pr=1,merge=2', details: [{ text: '1. PR', done: true }, { text: '2. 머지', done: false }] }])
-  registerBoard(repo, spec, join(repo, 'wt2'), 'a', 'feat/pr2')
+  register(repo, spec, join(repo, 'wt2'), 'a', 'feat/pr2')
   assert.equal(items()[0].details.length, 2)
   board([{ id: 'a', status: 'doing', branch: 'feat/pr1', stages: 'pr=1,merge=2', details: [{ text: '1. PR', done: true }, { text: '2. 머지', done: true }] }])
-  registerBoard(repo, spec, join(repo, 'wt2'), 'a', 'feat/pr2')
+  register(repo, spec, join(repo, 'wt2'), 'a', 'feat/pr2')
   assert.equal(items()[0].details.length, 2)
 })
 
 test('sync 는 옛 자동 줄 삭제와 남은 일 줄 변경을 통째 저장 하나로 합친다', () => {
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json', task_pattern: '^\\[(PROJ-[0-9]+)\\]' } }))
-  writeNodeBin(repo, 'gh', `require('node:fs').writeSync(1, process.argv.includes('body,headRefOid,headRefName') ? '{}' : process.argv.some((arg) => arg.startsWith('title,headRefName')) ? '{"title":"[PROJ-1] 작업","headRefName":"feat/a"}' : process.argv.includes('list') ? '[]' : 'MERGED')`)
+  writeFileSync(join(repo, 'state.json'), JSON.stringify({ ...GITHUB_STATE, 'info:7': { title: '[PROJ-1] 작업', headRefName: 'feat/a' } }))
   board([{ id: 'a', status: 'doing', pr: '#7', stages: 'pr=1,merge=2', details: ['1. PR', '2. 머지', '자동: 옛 줄', '남은 일: 옛 줄'] }])
   const done = cli('board/board-sync', ['--repo', repo, '--dry-run'])
   assert.equal(done.status, 0, done.stderr)
@@ -204,7 +231,7 @@ for (const mode of ['once', 'always', 'error'] as const) {
     const spec = join(repo, 'spec.md')
     writeFileSync(spec, '# CI 고침\n중간 과정: PR #7\n')
     const race = raceWrites(mode)
-    const run = () => registerBoard(repo, spec, join(repo, 'wt'), 'a', 'feat/x')
+    const run = () => register(repo, spec, join(repo, 'wt'), 'a', 'feat/x')
     try {
       if (mode === 'once') {
         run()

@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
-import { SCRIPT, binDir, killPid, pidsMatching, tmp, repo, env, spawned, pidAlive, orca, fake, config, events, loopState, logText, waitDead, sampled, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
+import { SCRIPT, FUNCTION_SCRIPT, binDir, killPid, pidsMatching, tmp, repo, env, spawned, pidAlive, orca, fake, config, events, loopState, logText, waitDead, sampled, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
 import type { Json } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
@@ -38,7 +38,8 @@ describe('생존 타이머', () => {
 describe('틱 자식의 실패', () => {
   test('결과 줄 없이 3 으로 끝나면 errors.tick 과 WATCH-ERROR tick 한 줄이고 다음 틱은 그대로 돈다', async () => {
     config({ pipeline: { tick_sec: 0.2 } })
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--run', 'r', '--foreground'], {
+    // 틱 자식도 GitHub 메모리 모델을 읽는 진입점(orch-loop-run.ts)으로 띄운다
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--run', 'r', '--foreground'], {
       env: { ...env, NODE_OPTIONS: `--import=${join(binDir, 'preload.mjs')}`, TICK_FAIL_UNTIL: '2' },
       cwd: tmp,
     })

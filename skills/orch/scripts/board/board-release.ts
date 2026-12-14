@@ -36,7 +36,7 @@ import { mergedOps, opArgs, rewriteFirst, sameLinesPlan } from '../lib/board/boa
 import type { BoardOp } from '../../../../modules/work-board/ops.ts'
 import { ConfigError } from '../lib/config.ts'
 import { git } from '../lib/git.ts'
-import { ghJson } from '../lib/github/gh.ts'
+import { github, jsonResult } from '../lib/github/port.ts'
 import { boardSettings, eventKinds, stagesOf } from '../lib/board/milestones.ts'
 import { boardPath, writeBoard } from '../lib/board/board-file.ts'
 import { parseEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
@@ -79,7 +79,7 @@ function number(value: string): string | null {
 }
 
 function view(repo: string, pr: string): Pr | null {
-  const got = ghJson<Pr>(['pr', 'view', pr, '--json', 'state,mergeCommit,headRefOid'], { cwd: repo, killSignal: 'SIGKILL' })
+  const got = jsonResult<Pr>(github().pulls.viewJson(pr, 'state,mergeCommit,headRefOid', { cwd: repo, killSignal: 'SIGKILL' }))
   return got.ok && isRecord(got.data) ? got.data : null
 }
 

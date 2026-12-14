@@ -3,6 +3,7 @@
 
 import type { HeadRun } from '../../core/checks.ts'
 import type { ReviewPages } from './review-pages.ts'
+import type { GhOptions } from './gh-call.ts'
 
 export type { HeadRun }
 
@@ -34,13 +35,26 @@ export type PrFilesShape = 'lines' | 'all'
 export type PrTextKind = 'comments' | 'reviews' | 'lineComments'
 export type PrText = { id: string; body: string }
 export type RateLimits = Record<string, { remaining?: number; reset?: number }>
-// 옛 호출부가 gh() 에 그대로 넘기던 옵션. 준 칸만 넘긴다
-export type CallRead = { cwd?: string; cache?: false; timeoutMs?: number; killSignal?: NodeJS.Signals; repoFromCwd?: true; prHistory?: false }
-// pr view 를 옛 옵션 그대로 부른다. shape 가 있으면 --jq 꼴, repo 가 있으면 --repo 를 붙인다
-export type PrViewRead = CallRead & { shape?: PrShape; repo?: string }
-// pr list 의 조건. order 는 옛 호출부의 인자 차례다.
-//   state-first: --state, --head, --base, --limit, --json   head-first: --head, --state, --json, --limit
-export type PrListQuery = { state: string; head?: string; base?: string; limit?: number; fields: string; order?: 'state-first' | 'head-first' }
+// 옛 호출부가 gh() 에 그대로 넘기던 옵션. 준 칸만, 준 값 그대로 넘긴다(false 와 true 도 그대로다)
+export type CallRead = Pick<GhOptions, 'cwd' | 'cache' | 'timeoutMs' | 'killSignal' | 'repoFromCwd' | 'prHistory' | 'refresh' | 'host' | 'cacheKey' | 'ttlSeconds'>
+// pr view 를 옛 옵션 그대로 부른다. shape 가 있으면 --jq 꼴, repo 가 있으면 --repo 를 붙인다(repoFirst 면 --json 앞에)
+export type PrViewRead = CallRead & { shape?: PrShape; repo?: string; repoFirst?: true }
+// pr list 의 조건. order 는 옛 호출부의 인자 차례다. 낱말 목록이면 그 차례로 붙이고 값이 없는 낱말은 건너뛴다.
+//   state-first: --state, --head, --base, --search, --author, --limit, --json, --jq   head-first: --head, --state, --json, --limit, --jq
+// jq 는 --jq 식이다(옛 호출의 'length' 처럼). 열린 PR 묶기와 캐시 열쇠가 인자 꼴에 기대서 차례를 바꾸지 않는다
+export type ListFlag = 'state' | 'head' | 'base' | 'search' | 'author' | 'limit' | 'json' | 'jq'
+export type PrListQuery = {
+  state: string; head?: string; base?: string; search?: string; author?: string; limit?: number; fields: string; jq?: string
+  order?: 'state-first' | 'head-first' | readonly ListFlag[]
+}
+// 묶음 조회(GraphQL 별칭)의 PR 행. gh pr list --json 과 같은 꼴이다
+export type PrRow = Record<string, unknown> & { number: number; state: string }
+// PR 번호 묶음 조회의 한 노드. 응답에 없으면 그 번호는 담지 않는다
+export type PrNode = Record<string, unknown>
+// 대시보드 제목 조회의 열쇠. 숫자는 PR 번호, 글은 열린 PR 의 head 브랜치다
+export type TitleKey = number | string
+// 작성자 답글 조회의 대상. comments 는 PR 의 일반 댓글, lineComments 는 줄 댓글이다
+export type ReplyKind = 'comments' | 'lineComments'
 export type GhText = { stdout: string; stderr: string }
 
 export interface GitHub {
@@ -55,6 +69,10 @@ export interface GitHub {
     info(ref: RepoRef | null, shape: RepoInfoShape, read: Read): Got<unknown>
     // base 에서 head 까지 base 가 앞선 커밋 수(compare 의 behind_by). 출력 글 그대로다
     behindBy(ref: RepoRef, base: string, head: string): Got<string>
+    // REST 읽기 한 번. endpoint 는 쿼리까지 든 경로다. paginate 면 끝 쪽까지 쪽마다 읽은 배열이다(--paginate --slurp)
+    rest(host: string, endpoint: string, read: CallRead, paginate: boolean): Got<unknown>
+    // gh 가 SSH 별칭까지 풀어 준 저장소 주소. 캐시 없이 2.5초 안에 비동기로 읽고, 실패나 JSON 아님은 null 이다(대시보드)
+    urlAsync(cwd: string): Promise<string | null>
   }
   pulls: {
     view(n: number | string, fields: string, opts?: { shape?: PrShape; cwd?: string }): Got<PrFacts>
@@ -74,6 +92,16 @@ export interface GitHub {
     editBase(n: number | string, base: string): Got<string>
     // PR 의 일반 댓글(issues/<n>/comments)을 단다
     comment(ref: RepoRef, n: number | string, body: string, read: { cwd: string }): Got<string>
+    // head 이름마다 그 이름을 head 로 둔 PR(만든 시각 역순 5개). 응답에 없는 이름은 담지 않는다(정리의 묶음 조회)
+    byHeads(ref: RepoRef, heads: readonly string[], read: { cwd: string }): Got<Map<string, PrRow[]>>
+    // PR 번호마다 state(withHead 면 headRefName 도). 캐시를 건너뛰고 새로 읽는다
+    byNumbers(ref: RepoRef, numbers: readonly number[], withHead: boolean, read: { cwd: string }): Got<Map<number, PrNode>>
+    // 브랜치마다 닫힌 PR(pr-queries.ts 의 closedQuery) 응답 JSON 그대로. 별칭 h<i> 가 i 번째 브랜치다. 캐시 없이 30초 안에 읽는다(처리 기록 훑기)
+    closedByHeads(ref: RepoRef, heads: readonly string[], read: { cwd: string }): Got<unknown>
+    // PR 의 댓글마다 [작성자, 쓴 시각, 주소] 의 tsv 줄. 출력 글 그대로다
+    replyRows(ref: RepoRef, n: number | string, kind: ReplyKind, read: { cwd: string }): Got<string>
+    // 열쇠마다 { number, title } 이나 null. 캐시 없이 2.5초 안에 비동기로 읽고, 조회가 실패하면 null 이다(대시보드)
+    titlesAsync(ref: RepoRef, keys: readonly TitleKey[], cwd: string): Promise<(Record<string, unknown> | null)[] | null>
   }
   checks: {
     // HEAD 별 공유 스냅샷. ttl 은 체크가 끝났는지에 따라 정한다(lib/github/gh.ts 의 checkSnapshot)

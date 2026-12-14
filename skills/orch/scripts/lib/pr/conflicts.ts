@@ -42,7 +42,7 @@ import type { FireContext } from '../coordinator/events.ts'
 import { loadConfig } from '../config.ts'
 import { contractSettings, mergeContracts, onlyContracts } from './contract-merge.ts'
 import { conflicts, git } from '../git.ts'
-import { ghJson } from '../github/gh.ts'
+import { github, jsonResult } from '../github/port.ts'
 import { makeParent, pathOf } from '../paths.ts'
 import { LIVE_DISPATCH } from '../worker/workers.ts'
 import { readLaunch, type Launch } from '../launch/launched.ts'
@@ -94,7 +94,7 @@ export type Found = { ok: true; baseSha: string; found: { pr: OpenPr; files: str
 export function findConflicts(repo: string, base: string): Found | Failure {
   const head = baseHead(repo, base)
   if (!head.ok) return head
-  const listed = ghJson<OpenPr[]>(['pr', 'list', '--state', 'open', '--base', base, '--limit', '200', '--json', PR_FIELDS], { cwd: repo })
+  const listed = jsonResult<OpenPr[]>(github().pulls.list({ state: 'open', base: base, limit: 200, fields: PR_FIELDS }, { cwd: repo }))
   if (!listed.ok) return listed
   if (!Array.isArray(listed.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
   const found: { pr: OpenPr; files: string[] }[] = []

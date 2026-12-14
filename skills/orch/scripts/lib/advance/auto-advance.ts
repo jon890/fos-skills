@@ -10,7 +10,7 @@ import { parseEvidence } from '../../core/evidence.ts'
 import { boardSteps, prNumbers, readBoard } from '../board/board.ts'
 import { boardPath } from '../board/board-file.ts'
 import { loadConfig } from '../config.ts'
-import { ghJson } from '../github/gh.ts'
+import { github, jsonResult } from '../github/port.ts'
 import { mainCheckout } from '../git.ts'
 import { registeredRuns } from '../coordinator/loop.ts'
 import { eventNumbers, prStages, stagesOf } from '../board/milestones.ts'
@@ -69,7 +69,7 @@ function busyOf(repo: string, item: Record<string, unknown>, launches: ReturnTyp
       live.dispatches.add(String(row.dispatchId))
     }
   }
-  const prs = ghJson<Array<{ number: number; headRefName: string }>>(['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,headRefName'], { cwd: repo, cache: false })
+  const prs = jsonResult<Array<{ number: number; headRefName: string }>>(github().pulls.list({ state: 'open', limit: 200, fields: 'number,headRefName' }, { cwd: repo, cache: false }))
   if (!prs.ok || !Array.isArray(prs.data) || prs.data.some(pr => !pr || !Number.isInteger(pr.number) || pr.number < 1 || typeof pr.headRefName !== 'string' || !pr.headRefName.trim())) return null
   const value = (key: string) => typeof item[key] === 'string' ? (item[key] as string).trim() || null : null
   return itemBusy({ worktree: value('worktree'), branch: value('branch'), pr: [...prNumbers(item.pr)] }, launches, live, worktreePaths(repo), prs.data.map(pr => ({ number: String(pr.number), branch: pr.headRefName })))

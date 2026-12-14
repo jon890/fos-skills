@@ -7,7 +7,7 @@
 
 import { cellsOf, sections } from '../../../../../modules/kit/markdown-tables.ts'
 import { parseDesignPrRows, type DesignPrRow } from '../../../../../modules/kit/design-pr-rows.ts'
-import { ghJson } from '../github/gh.ts'
+import { github, jsonResult } from '../github/port.ts'
 import { git } from '../git.ts'
 
 export type DesignTable =
@@ -47,7 +47,7 @@ function fileAt(repo: string, commit: string, file: string): string | null | und
 export function designTable(repo: string, pr: string, feature: string, known?: string): DesignTable {
   let commit = known
   if (!commit) {
-    const view = ghJson<{ mergeCommit?: { oid?: string } | null }>(['pr', 'view', pr, '--json', 'mergeCommit'], { cwd: repo })
+    const view = jsonResult<{ mergeCommit?: { oid?: string } | null }>(github().pulls.viewJson(pr, 'mergeCommit', { cwd: repo }))
     if (!view.ok) return { kind: 'unreadable', reason: `PR #${pr} 의 머지 커밋을 조회하지 못했다` }
     commit = view.data.mergeCommit?.oid
   }

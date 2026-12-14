@@ -10,9 +10,11 @@ import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { scriptServer } from '../../tests/fixtures/script-server.ts'
 import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
 import { writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { prsState, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 
-const script = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
-const server = scriptServer(fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url)))
+// 실제로 띄우는 틱도 GitHub 메모리 모델을 읽는 루프 진입점(orch-loop-run.ts)이다
+const script = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
+const server = scriptServer(script)
 let spawnedOnce = false
 const NOW = new Date(2026, 10, 12, 12).getTime()
 const MIN = 60_000
@@ -32,18 +34,26 @@ if(args[1]==='send'){ if((st.sendFail && flag('--subject').startsWith('STEP-READ
 else if(args[1]==='worker-list'){ if(st.workerFail)process.exit(1); reply(st.rawWorkers || {workers:st.workers||[],page:{}}) }
 else if(args[0]==='terminal' && args[1]==='read') reply({terminal:{tail:st.screen?st.screen.split('\\n'):[]}})
 else reply({messages:[]});`)
-  writeNodeBin(bin, 'gh', common + `if(st.prFail)process.exit(1); if(args[0]==='api')fs.writeSync(1,'me'); else if(args[1]==='list')fs.writeSync(1,JSON.stringify(st.prs||[])); else if(args[1]==='view' && args.includes('state'))fs.writeSync(1,st.prState||'OPEN'); else fs.writeSync(1,'{}');`)
   let config: Json = { pipeline: { idle_min: 0, idle_exited: false, authors: ['me'] } }
   const configure = (extra: Json = {}) => { config = { ...config, ...extra }; writeFileSync(join(repo, '.orch/config.json'), JSON.stringify(config)) }
   configure()
   const put = (items: Json[]) => writeFileSync(join(repo, '.omc/board.json'), JSON.stringify({ items }))
-  const fake = (value: Json) => writeFileSync(state, JSON.stringify(value))
+  // GitHub 는 메모리 모델이 답한다. prs 는 열린 내 PR 목록(풀리지 않은 스레드 0)이고 prFail 이면 목록과 현재 사용자 읽기가 실패한다
+  const memory = join(root, 'github-memory.json')
+  const fake = (value: Json) => {
+    writeFileSync(state, JSON.stringify(value))
+    const rows = (value.prs ?? []) as Json[]
+    writeMemorySpec(memory, value.prFail
+      ? { state: {}, lists: [{ query: {}, failure: { kind: 'exit', code: 1 } }] }
+      : { state: { user: 'me', prs: prsState(rows.map((row) => ({ state: 'OPEN', ...row }))), threads: Object.fromEntries(rows.map((row) => [String(row.number), '0'])) },
+        lists: [{ query: {}, rows: rows as never }] })
+  }
   fake({})
   let tickNumber = 0
   const tick = (now = NOW, expected = 0, target = repo) => {
     const args = ['--repo', target, '--run', 'R', '--tick', '--tick-number', String(++tickNumber)]
     const tickEnv = { ...process.env, ORCH_DIR: join(target, '.orch'), ORCH_MACHINE_DIR: join(root, 'machine'),
-      ORCH_SCRIPTS_DIR: fileURLToPath(new URL('..', import.meta.url)), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'),
+      ORCH_SCRIPTS_DIR: fileURLToPath(new URL('..', import.meta.url)), ORCA: join(bin, 'orca'), GH: join(bin, 'no-gh'), GITHUB_MEMORY: memory,
       ORCH_GH_CACHE: '0', BOARD_SYNC: '', CLEANUP_SWEEP: join(bin, 'sweep.ts'), ORCH_OUTPUT: '', TEST_NOW: String(now) }
     // 파일의 첫 틱만 실제 진입점과 시계 preload 로 띄워 진입점 계약을 본다. 나머지는 서버에서 같은 시계로 돈다
     const done = !spawnedOnce && (spawnedOnce = true)

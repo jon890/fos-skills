@@ -12,6 +12,7 @@ import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
 import type { FakeBin } from '../../tests/fixtures/fake-bin.ts'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { scriptServer } from '../../tests/fixtures/script-server.ts'
+import { prsState, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
 import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
 
@@ -79,6 +80,8 @@ beforeEach(() => {
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     ORCA: join(binDir, 'orca'),
     GH: gh.path,
+    GITHUB_MEMORY: join(tmp, 'github-memory.json'),
+    GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'),
     PS: join(binDir, 'ps'),
     MERGE_WITH_FINISH: join(binDir, 'fake-merge-with-finish.ts'),
     CLEANUP_SWEEP: join(binDir, 'noop.ts'),
@@ -148,12 +151,9 @@ function pr(number: number, extra: Json = {}): Json {
 }
 
 function github(rows: Json[]): void {
-  gh.setRules([
-    { args: ['pr', 'list'], stdout: `${JSON.stringify(rows)}\n` },
-    { args: ['pr', 'view'], stdout: `${JSON.stringify({ reviews: [], comments: [], files: [] })}\n` },
-    { args: ['api', 'user'], stdout: 'me\n' },
-    { stdout: '[]\n' },
-  ])
+  // pr view 는 빈 리뷰와 댓글, 파일을 낸다. 필수 체크 규칙은 비었다
+  const views = rows.map((row) => ({ ...row, reviews: [], comments: [], files: [] }))
+  writeMemorySpec(env.GITHUB_MEMORY!, { state: { user: 'me', prs: prsState(views), requiredChecks: { main: [] } }, lists: [{ query: {}, rows }] })
 }
 
 const server = scriptServer(FUNCTION_SCRIPT)

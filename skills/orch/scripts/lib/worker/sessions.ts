@@ -3,7 +3,7 @@
 // 모든 Run 을 읽지 못하면 실패시킨다. 현재 Run 에 없다는 이유만으로 다른 worker 를 가져오지 않는다.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve, relative, sep } from 'node:path'
-import { ghJson } from '../github/gh.ts'
+import { github, jsonResult } from '../github/port.ts'
 import { orcaJson } from '../orca.ts'
 import { allWorkers, rowHandles } from '../cleanup/ownership.ts'
 import type { WorkerRow } from '../cleanup/ownership.ts'
@@ -174,7 +174,7 @@ export async function discoverAll(repo: string, recover = true): Promise<{ sessi
   const workers = await allWorkers()
   const active = activeHandles(workers)
   const paths = new Map([...worktreePaths(repo)].map(([branch, directory]) => [resolve(directory), branch]))
-  const prs = ghJson<Json[]>(['pr', 'list', '--state', 'open', '--limit', '1000', '--json', 'number,url,headRefName'], { cwd: repo })
+  const prs = jsonResult<Json[]>(github().pulls.list({ state: 'open', limit: 1000, fields: 'number,url,headRefName' }, { cwd: repo }))
   const sessions: Session[] = []
   for (const terminal of terminals) {
     const handle = terminal.handle

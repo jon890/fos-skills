@@ -58,7 +58,8 @@ else { const r = require('node:child_process').spawnSync(${JSON.stringify(origin
 `)
     chmodSync(wrapper, 0o755)
     fx.env.ORCA = wrapper
-    const originalGh = fx.env.GH!
+    // 실제 스크립트를 띄우므로 메모리 모델이 아니라 가짜 gh 실행 파일로 넘긴다
+    const originalGh = join(fx.bin, 'gh')
     const gh = join(fx.tmp, 'guard-gh.js')
     const pr = { number: 1, state: 'MERGED', mergeCommit: { oid: head }, headRefName: 'feat-legacy-owned', headRefOid: head, baseRefName: 'main', title: 'legacy worker', body: '', author: { login: 'me' }, url: 'https://example.test/pr/1' }
     writeFileSync(gh, `#!${process.execPath}
@@ -293,7 +294,7 @@ describe('PR 없이 끝난 워크트리', () => {
     exists(path, out)
     // 그 터미널이 user_takeover 로 남았고 화면이 작업 중이 아니라 사용자 보유로 본다
     has(out, `남김: 사용자 보유 터미널 (${path}). 근거: 사용자가 넘겨받은 터미널(ctx_o user_takeover`)
-    lacks(calls(), '--head meas-5')
+    lacks(calls(), '"head":"meas-5"')
     lacks(calls(), 'headRefName: "meas-5"')
   })
 

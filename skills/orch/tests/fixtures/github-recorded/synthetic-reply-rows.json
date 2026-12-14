@@ -1,0 +1,54 @@
+{
+  "name": "reply-rows",
+  "source": "synthetic",
+  "method": "pulls.replyRows",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    5,
+    "lineComments",
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "--paginate",
+        "repos/octo-owner/fos-skills/pulls/5/comments?per_page=100",
+        "--jq",
+        ".[] | [.user.login, .created_at, .html_url] | @tsv"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "octo-owner\t2026-12-01T00:00:00Z\thttps://github.com/x\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "replies": {
+      "5:lineComments": [
+        [
+          "octo-owner",
+          "2026-12-01T00:00:00Z",
+          "https://github.com/x"
+        ]
+      ]
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": "octo-owner\t2026-12-01T00:00:00Z\thttps://github.com/x\n"
+  }
+}

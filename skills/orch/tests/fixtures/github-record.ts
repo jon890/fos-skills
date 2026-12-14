@@ -55,11 +55,14 @@ export function callPort(port: GitHub, method: MemoryMethod, params: unknown[]):
   return fn(...params)
 }
 
-// 실패 값의 원래 예외는 비교하지 않는다
+// 실패 값의 원래 예외는 비교하지 않는다. Map 값(묶음 조회)은 JSON 으로 남도록 { map: [열쇠, 값] 목록 } 으로 바꾼다
 export function comparable(value: unknown): unknown {
   if (value && typeof value === 'object' && 'failure' in value) {
     const { error: _error, ...failure } = (value as { failure: Record<string, unknown> }).failure
     return { ...value, failure }
+  }
+  if (value && typeof value === 'object' && 'value' in value && (value as { value: unknown }).value instanceof Map) {
+    return { ...value, value: { map: [...((value as { value: Map<unknown, unknown> }).value)] } }
   }
   return value
 }
@@ -297,6 +300,53 @@ function synthetic(): Scenario[] {
   add('comment', 'pulls.comment', [SYN_REF, 5, '@codex review', { cwd }], [
     { args: ['api', '--hostname', 'github.com', '-X', 'POST', `repos/${slug}/issues/5/comments`, '-f', 'body=@codex review'], opts: { cwd, cache: false }, result: ok('{}\n') },
   ], { prs: { 5: pr5 } })
+  // 상주 루프와 정리(PR3). calls 는 옛 호출부의 리터럴(lib/pr-lookup.ts, board/board-follow.ts, board/board-sync.ts, cleanup/steps/*.ts,
+  // loop/steps/ci.ts, loop/steps/external-prs.ts, lib/routing-log.ts)에서 옮겼다
+  const open5 = { ...pr5, number: 5, title: 'example', createdAt: '2026-12-01T00:00:00Z' }
+  add('list-head-state-limit', 'pulls.list', [{ state: 'all', head: 'feat', limit: 5, fields: 'number,state', order: ['head', 'state', 'limit', 'json'] }, { cwd }], [
+    { args: ['pr', 'list', '--head', 'feat', '--state', 'all', '--limit', '5', '--json', 'number,state'], opts: { cwd }, result: ok(JSON.stringify([{ number: 5, state: 'OPEN' }]) + '\n') },
+  ], { prs: { 5: pr5 } })
+  add('list-search', 'pulls.list', [{ state: 'merged', base: 'main', search: head, limit: 5, fields: 'number,state' }, { cwd, prHistory: false }], [
+    { args: ['pr', 'list', '--state', 'merged', '--base', 'main', '--search', head, '--limit', '5', '--json', 'number,state'], opts: { cwd, prHistory: false }, result: ok(JSON.stringify([{ number: 5, state: 'MERGED' }]) + '\n') },
+  ], { prs: { 5: { ...pr5, state: 'MERGED' } } })
+  add('list-author-closed', 'pulls.list', [{ state: 'closed', author: 'octo-owner', limit: 100, fields: 'number,state' }, { cwd, cache: true }], [
+    { args: ['pr', 'list', '--state', 'closed', '--author', 'octo-owner', '--limit', '100', '--json', 'number,state'], opts: { cwd, cache: true }, result: ok(JSON.stringify([{ number: 5, state: 'MERGED' }]) + '\n') },
+  ], { prs: { 5: { ...pr5, state: 'MERGED', author: { login: 'octo-owner' } } } })
+  add('list-jq-length', 'pulls.list', [{ state: 'open', base: 'main', fields: 'number', jq: 'length' }, { cwd, cache: false }], [
+    { args: ['pr', 'list', '--state', 'open', '--base', 'main', '--json', 'number', '--jq', 'length'], opts: { cwd, cache: false }, result: ok('1\n') },
+  ], { prs: { 5: pr5 } })
+  add('view-json-repo-first', 'pulls.viewJson', [5, 'body,headRefOid', { repo: `github.com/${slug}`, repoFirst: true, cwd, cache: false }], [
+    { args: ['pr', 'view', '5', '--repo', `github.com/${slug}`, '--json', 'body,headRefOid'], opts: { cwd, cache: false }, result: ok(JSON.stringify({ body: 'hold', headRefOid: head }) + '\n') },
+  ], { prs: { 5: { ...pr5, body: 'hold' } } })
+  add('view-json-merge-oid', 'pulls.viewJson', [5, 'mergeCommit', { cwd, killSignal: 'SIGKILL', shape: '.mergeCommit.oid' }], [
+    { args: ['pr', 'view', '5', '--json', 'mergeCommit', '--jq', '.mergeCommit.oid'], opts: { cwd, killSignal: 'SIGKILL' }, result: ok(`${'d'.repeat(40)}\n`) },
+  ], { prs: { 5: { ...pr5, mergeCommit: { oid: 'd'.repeat(40) } } } })
+  add('view-json-cache-true', 'pulls.viewJson', [5, 'state,isDraft', { cwd, killSignal: 'SIGKILL', cache: true }], [
+    { args: ['pr', 'view', '5', '--json', 'state,isDraft'], opts: { cwd, killSignal: 'SIGKILL', cache: true }, result: ok(JSON.stringify({ state: 'OPEN', isDraft: false }) + '\n') },
+  ], { prs: { 5: { ...pr5, isDraft: false } } })
+  const node = { number: 5, state: 'OPEN', headRefOid: head, headRefName: 'feat', baseRefName: 'main', isCrossRepository: false, title: 'example', author: { login: 'octo-owner' }, isDraft: false, url: pr5.url, body: '' }
+  const headsText = `query { repository(owner: "octo-owner", name: "fos-skills") { h0: pullRequests(headRefName: "feat", first: 5, states: [OPEN, CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number state headRefOid headRefName baseRefName isCrossRepository title author { login } isDraft url body } } } }`
+  add('by-heads', 'pulls.byHeads', [SYN_REF, ['feat'], { cwd }], [
+    { args: ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${headsText}`], opts: { cwd }, result: ok(JSON.stringify({ data: { repository: { h0: { nodes: [node] } } } }) + '\n') },
+  ], { prs: { 5: { ...open5, ...node } } })
+  const closedNode = { number: 5, url: pr5.url, headRefName: 'feat', headRefOid: head, createdAt: '2026-12-01T00:00:00Z', closedAt: '2026-12-02T00:00:00Z', mergedAt: '2026-12-02T00:00:00Z', state: 'MERGED' }
+  const closedText = `query { repository(owner: "octo-owner", name: "fos-skills") { h0: pullRequests(headRefName: "feat", first: 100, states: [CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { pageInfo { hasNextPage } nodes { number url headRefName headRefOid createdAt closedAt mergedAt state } } } }`
+  add('closed-by-heads', 'pulls.closedByHeads', [SYN_REF, ['feat'], { cwd }], [
+    { args: ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${closedText}`], opts: { cwd, timeoutMs: 30_000, cache: false }, result: ok(JSON.stringify({ data: { repository: { h0: { pageInfo: { hasNextPage: false }, nodes: [closedNode] } } } }) + '\n') },
+  ], { prs: { 5: { ...pr5, ...closedNode } } })
+  const numbersText = 'query { repository(owner: "octo-owner", name: "fos-skills") { n0: pullRequest(number: 5) { state headRefName } } }'
+  add('by-numbers', 'pulls.byNumbers', [SYN_REF, [5], true, { cwd }], [
+    { args: ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${numbersText}`], opts: { cwd, refresh: true }, result: ok(JSON.stringify({ data: { repository: { n0: { state: 'MERGED', headRefName: 'feat' } } } }) + '\n') },
+  ], { prs: { 5: { ...pr5, state: 'MERGED' } } })
+  add('reply-rows', 'pulls.replyRows', [SYN_REF, 5, 'lineComments', { cwd }], [
+    { args: ['api', '--hostname', 'github.com', '--paginate', `repos/${slug}/pulls/5/comments?per_page=100`, '--jq', '.[] | [.user.login, .created_at, .html_url] | @tsv'], opts: { cwd, cache: false }, result: ok('octo-owner\t2026-12-01T00:00:00Z\thttps://github.com/x\n') },
+  ], { replies: { '5:lineComments': [['octo-owner', '2026-12-01T00:00:00Z', 'https://github.com/x']] } })
+  add('rest-pages', 'repos.rest', ['github.com', `repos/${slug}/pulls/5/commits?per_page=100`, { cwd, timeoutMs: 10_000, cache: false }, true], [
+    { args: ['api', '--hostname', 'github.com', `repos/${slug}/pulls/5/commits?per_page=100`, '--paginate', '--slurp'], opts: { cwd, timeoutMs: 10_000, cache: false }, result: ok(JSON.stringify([[{ sha: head }]]) + '\n') },
+  ], { rest: { [`repos/${slug}/pulls/5/commits?per_page=100`]: [[{ sha: head }]] } })
+  add('rest-one', 'repos.rest', ['github.com', `repos/${slug}/actions/runs/9/attempts/1`, { cwd, timeoutMs: 10_000, cache: false }, false], [
+    { args: ['api', '--hostname', 'github.com', `repos/${slug}/actions/runs/9/attempts/1`], opts: { cwd, timeoutMs: 10_000, cache: false }, result: ok(JSON.stringify({ id: 9, run_attempt: 1 }) + '\n') },
+  ], { rest: { [`repos/${slug}/actions/runs/9/attempts/1`]: { id: 9, run_attempt: 1 } } })
   // 실패 다섯 가지. 같은 PR 필드 읽기에 꾸민다
   const viewCall = (result: GhResult): RecordedCall => ({ args: ['pr', 'view', '5', '--json', 'mergeable', '--jq', '.mergeable'], opts: { cache: false }, result })
   const viewParams = [5, 'mergeable', { shape: '.mergeable' }]

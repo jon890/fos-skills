@@ -1,4 +1,5 @@
 // remove-worktree.ts 를 실제 git 저장소와 가짜 orca, lsof, ps, sleep 으로 본다. 원격은 로컬 bare 저장소다.
+// GitHub 는 메모리 모델이 답한다(fixtures/github-memory-main.ts). PR 사실은 상태의 prViews 다.
 //
 // 가짜 sleep 은 부를 때마다 시계(slept)를 1 올리고, gone 에 이른 프로세스를 지운다.
 // takeoverAt 에 이르면 worker 행의 소유 상태를 user_owned 로 바꾼다. 기다리는 사이에 사용자가 터미널을 넘겨받은 것이다.
@@ -13,8 +14,11 @@ import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { copyRepo, GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 import { recordLaunch } from '../lib/launch/launched.ts'
+import type { PrFacts } from '../lib/github/types.ts'
+import { writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 
 const SCRIPT = fileURLToPath(new URL('./remove-worktree.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../../tests/fixtures/github-memory-main.ts', import.meta.url))
 const HOOK = 'node /x/oh-my-claudecode/dist/hooks/session-end/worker.js --omc-session-end-worker {}'
 
 // terminal 은 그 프로세스를 띄운 Orca 터미널이다. 가짜 orca 가 그 터미널을 닫으면 프로세스도 끝난다
@@ -29,7 +33,7 @@ type State = {
   closed?: string[]
   // terminal close 를 받은 뒤 worker 행의 소유 상태를 이 값으로 바꾼다. 닫기 바로 앞의 다시 읽기를 본다
   takeoverOnList?: boolean
-  // 리뷰 브랜치 판정이 읽는 것. gh pr view 의 응답(PR 번호에서)과 task-list 의 Task
+  // 리뷰 브랜치 판정이 읽는 것. 메모리 모델의 PR 사실(PR 번호에서)과 task-list 의 Task
   prViews?: Record<string, unknown>
   tasks?: unknown[]
   tasksFail?: boolean
@@ -113,10 +117,6 @@ else if (argv.includes('task-list')) {
 else console.log(JSON.stringify({ ok: true, result: {} }))
 `,
   )
-  fake(bin, 'gh', `const n = argv[2]
-if (argv[0] === 'pr' && argv[1] === 'view' && st.prViews && n in st.prViews) console.log(JSON.stringify(st.prViews[n]))
-else process.exit(1)
-`)
   fake(
     bin,
     'docker',
@@ -152,18 +152,26 @@ function proc(pid: number, command: string, opts: { gone?: number; ppid?: number
 
 type Launch = 'node' | 'bash'
 
+// 메모리 모델 실행기로 띄운다. gh 실행 파일을 부른 호출이 있으면 실패한다(PR 조회는 포트를 지난다)
 function removeWorktree(state: State, args: string[] = [], opts: { hookWait?: number; launch?: Launch } = {}) {
   writeFileSync(stateFile, JSON.stringify({ slept: 0, ...state }))
-  const runEnv = { ...env }
+  const spec = join(tmp, 'github.json')
+  const calls = join(tmp, 'github-calls.log')
+  const ghCalls = join(tmp, 'gh-calls.log')
+  writeMemorySpec(spec, { state: { prs: (state.prViews ?? {}) as Record<string, PrFacts> } })
+  rmSync(calls, { force: true })
+  const runEnv = { ...env, GITHUB_MEMORY: spec, GITHUB_MEMORY_CALLS: calls, FAKE_GH_CALLS: ghCalls }
   if (opts.hookWait !== undefined) runEnv.ORCH_HOOK_WAIT = String(opts.hookWait)
-  const node = [process.execPath, '--disable-warning=ExperimentalWarning', SCRIPT, wt, ...args]
+  const node = [process.execPath, '--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, wt, ...args]
   const command =
     opts.launch === 'bash'
       ? ['bash', '-c', 'exec "$@"', 'remove-worktree', ...node]
       : node
   const done = spawnSync(command[0], command.slice(1), { env: runEnv, encoding: 'utf8' })
+  assert.equal(existsSync(ghCalls), false, `포트를 거치지 않은 gh 호출: ${existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : ''}`)
   const after = JSON.parse(readFileSync(stateFile, 'utf8')) as { slept: number; closed?: string[] }
-  return { code: done.status, stdout: done.stdout, out: done.stdout + done.stderr, slept: after.slept, closed: after.closed ?? [] }
+  const portCalls = existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean) : []
+  return { code: done.status, stdout: done.stdout, out: done.stdout + done.stderr, slept: after.slept, closed: after.closed ?? [], portCalls }
 }
 
 function has(text: string, part: string): void {
@@ -493,6 +501,7 @@ describe('detached 워크트리의 브랜치', () => {
     const r = removeWorktree(merged, ['--delete-branch'])
     assert.equal(r.code, 0, r.out)
     has(r.out, 'deleted branch review/pr-7')
+    assert.ok(r.portCalls.some((line) => line.startsWith('pulls.viewJson 7 state,headRefOid ')), `PR 7 의 상태를 포트로 읽는다:\n${r.portCalls.join('\n')}`)
     assert.equal(branchExists('review/pr-7'), false)
   })
 
@@ -517,6 +526,7 @@ describe('detached 워크트리의 브랜치', () => {
     detachToPrHead()
     const r = removeWorktree({}, ['--delete-branch'])
     has(r.out, '브랜치 남김 review/pr-7: PR 을 읽지 못했다')
+    assert.ok(r.portCalls.some((line) => line.startsWith('pulls.viewJson 7 state,headRefOid ')), r.portCalls.join('\n'))
     assert.equal(branchExists('review/pr-7'), true)
   })
 

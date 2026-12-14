@@ -19,6 +19,14 @@ const AREA = [
   'queue/merge-with-finish.ts', 'queue/finish-pr.ts', 'queue/reserve-migration.ts', 'queue/review-request.ts',
   'lib/review/review-request.ts', 'worker/worker-report.ts', 'lib/board/fix-hold.ts', 'spec/review-spec.ts', 'lib/review/review-launch.ts',
   'lib/worker/continue-worker.ts', '../hooks/block-worker-done.ts', '../hooks/block-review-cap-comment.ts',
+  // 상주 루프와 정리, 보드 동기화, 진단, 대시보드 제목(PR3)
+  'loop/completion-watch.ts', 'loop/steps/auto-merge.ts', 'loop/steps/ci.ts', 'loop/steps/merged.ts', 'loop/steps/prs.ts',
+  'loop/steps/queue-turns.ts', 'loop/steps/pr-rows.ts', 'loop/steps/external-prs.ts',
+  'cleanup/handoff-cleanup.ts', 'cleanup/steps/prs.ts', 'cleanup/steps/remote-branches.ts',
+  'board/board-sync.ts', 'board/board-follow.ts', 'board/board-release.ts', 'doctor/orch-doctor.ts',
+  'lib/pr/pr-lookup.ts', 'lib/pr/last-pr.ts', 'lib/coordinator/questions.ts', 'lib/usage/routing-log.ts', 'lib/usage/closed-prs.ts', 'lib/advance/followups.ts', 'lib/usage/dashboard-pr-titles.ts',
+  'lib/worker/sessions.ts', 'lib/pr/conflicts.ts', 'lib/coordinator/main-guard.ts', 'lib/board/board.ts', 'lib/board/board-events.ts', 'lib/advance/auto-advance.ts',
+  'lib/board/feature-advance.ts', 'lib/board/design-table.ts', 'lib/advance/step-checks.ts', 'lib/review/review.ts', 'lib/records/feedback-loop.ts',
 ]
 const FORBIDDEN = new Set(['gh', 'ghJson', 'ghBin'])
 

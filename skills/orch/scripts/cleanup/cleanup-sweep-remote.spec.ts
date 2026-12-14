@@ -259,10 +259,10 @@ describe('원격 브랜치 정리 (--remote-branches)', () => {
     closedPr('feat-theirs', remoteOnly('feat-theirs'), 'MERGED', { author: 'other' })
     const out = runSweep(['--remote-branches', '--apply'])
     assert.ok(remoteBranches().has('feat-theirs'), out)
-    has(calls(), '--author me')
-    lacks(calls(), '--author other')
+    has(calls(), '"author":"me"')
+    lacks(calls(), '"author":"other"')
     // pipeline.authors 가 있으면 gh 현재 사용자를 읽지 않는다
-    lacks(calls(), 'gh api user')
+    lacks(calls(), 'repos.currentUser')
   })
 
   test('열린 PR 의 base 인 브랜치는 남기고 그 PR 의 base 를 바꾸지 않는다', () => {
@@ -365,7 +365,7 @@ describe('원격 브랜치 정리 (--remote-branches)', () => {
     closedPr('feat-m4', remoteOnly('feat-m4'), 'MERGED')
     const out = runSweep(['--apply'])
     assert.ok(remoteBranches().has('feat-m4'), out)
-    lacks(calls(), 'gh api user')
+    lacks(calls(), 'repos.currentUser')
     lacks(calls(), '--author')
   })
 })
@@ -424,7 +424,7 @@ describe('머지 없이 CLOSED 가 된 PR 의 터미널', () => {
     exists(path, out)
     lacks(calls(), 'terminal close')
     lacks(calls(), 'worker-release')
-    lacks(calls(), 'gh api user')
+    lacks(calls(), 'repos.currentUser')
   })
 
   test('다른 작성자의 CLOSED PR 이면 터미널을 남긴다', () => {
@@ -483,7 +483,7 @@ describe('머지 없이 CLOSED 가 된 PR 의 터미널', () => {
     const out = runSweep(['--apply'])
     exists(path, out)
     lacks(calls(), 'terminal close')
-    lacks(calls(), 'gh api user')
+    lacks(calls(), 'repos.currentUser')
   })
 })
 

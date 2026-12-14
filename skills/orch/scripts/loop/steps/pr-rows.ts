@@ -12,7 +12,8 @@ import { readBoard } from '../../lib/board/board.ts'
 import { boardPath, writeBoard } from '../../lib/board/board-file.ts'
 import { context as questionContext } from '../../lib/spec/completion.ts'
 import { isUserDecision } from '../../lib/coordinator/decisions.ts'
-import { currentChecks, gh } from '../../lib/github/gh.ts'
+import { currentChecks } from '../../lib/github/gh.ts'
+import { github } from '../../lib/github/port.ts'
 import { mainCheckout } from '../../lib/git.ts'
 import { checkReadiness, defaultThreadsCmd, type PrTarget } from '../../lib/pr/merge-readiness.ts'
 import { rowFacts } from '../../lib/board/pr-row-sync.ts'
@@ -56,8 +57,8 @@ export async function syncPrRows(ctx: StepContext, state: StepState): Promise<St
     const closed = (number: number): boolean | null => {
       if (ghTickOffline()) return null
       if (!states.has(number)) {
-        const done = gh(['pr', 'view', String(number), '--json', 'state', '--jq', '.state'], { cwd: ctx.repo })
-        const value = done.code === 0 ? done.stdout.trim() : ''
+        const done = github().pulls.viewJson(String(number), 'state', { cwd: ctx.repo, shape: '.state' })
+        const value = done.ok ? String(done.value.state ?? '').trim() : ''
         // 열려 있는데 내 PR 목록에 없으면(다른 사람의 PR) 상태를 판정하지 않는다
         states.set(number, value === 'CLOSED' ? true : value === 'MERGED' ? false : null)
       }

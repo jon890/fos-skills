@@ -6,7 +6,9 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { checkSnapshot, currentUser, ghRepoFacts, GhRateLimit, rateLimitReset, RULES_JQ, ruleChecks, updateBranch } from './gh.ts'
 import type { GhOptions, GhResult } from './gh.ts'
-import { ghPort, withGhCall } from './gh-port.ts'
+import { ghPort, withGhCall, withGhExecAsync } from './gh-port.ts'
+import type { ExecAsyncOptions } from './gh-port.ts'
+import { ghBin } from './gh.ts'
 import { NO_LIMIT_MS } from '../proc.ts'
 import { completePullFiles } from '../pr/pr-files.ts'
 import { readJobLog } from './action-job-log.ts'
@@ -181,5 +183,52 @@ describe('머지 큐 동작이 부르는 PR 조회와 쓰기(PR2)', () => {
     assert.deepEqual(merged.value, { ok: true, value: { stdout: 'merged\n', stderr: 'note\n' } })
     const refused = calls([failed('Head branch was modified\n')], () => ghPort.pulls.merge('1', { method: 'merge', matchHead: 'abc' })).value
     assert.ok(!refused.ok && refused.failure.kind === 'exit' && refused.failure.stderr === 'Head branch was modified\n')
+  })
+
+  test('list 는 낱말 목록 차례와 --search, --author, --jq 를 옛 호출부 그대로 붙이고 캐시 콜백도 그대로 넘긴다', () => {
+    const ttl = () => 60
+    const seen = calls([ok('[]\n'), ok('[]\n'), ok('[]\n'), ok('2\n')], () => [
+      ghPort.pulls.list({ state: 'all', head: 'feat', limit: 5, fields: 'number', order: ['head', 'state', 'limit', 'json'] }, { cwd: '/r' }),
+      ghPort.pulls.list({ state: 'merged', base: 'main', search: 'abc', limit: 5, fields: 'number' }, { cwd: '/r', cacheKey: 'board-follow:abc', ttlSeconds: ttl }),
+      ghPort.pulls.list({ state: 'closed', author: 'me', limit: 100, fields: 'number' }, { cwd: '/r', cache: true }),
+      ghPort.pulls.list({ state: 'open', base: 'main', fields: 'number', jq: 'length' }, { cwd: '/r', cache: false }),
+    ])
+    assert.deepEqual(seen.calls.map((call) => call.args), [
+      ['pr', 'list', '--head', 'feat', '--state', 'all', '--limit', '5', '--json', 'number'],
+      ['pr', 'list', '--state', 'merged', '--base', 'main', '--search', 'abc', '--limit', '5', '--json', 'number'],
+      ['pr', 'list', '--state', 'closed', '--author', 'me', '--limit', '100', '--json', 'number'],
+      ['pr', 'list', '--state', 'open', '--base', 'main', '--json', 'number', '--jq', 'length'],
+    ])
+    assert.equal(seen.calls[1].opts.ttlSeconds, ttl)
+    assert.deepEqual(seen.calls[2].opts, { cwd: '/r', cache: true })
+    assert.deepEqual(seen.value[3], { ok: true, value: 2 })
+  })
+
+  test('viewJson 은 repoFirst 면 --repo 를 --json 앞에 두고 .mergeCommit.oid 꼴은 머지 커밋이 없으면 null 로 읽는다', () => {
+    const seen = calls([ok('{}\n'), ok('null\n')], () => [
+      ghPort.pulls.viewJson(3, 'body,headRefOid', { repo: 'h/o/r', repoFirst: true, cwd: '/r', cache: false }),
+      ghPort.pulls.viewJson(3, 'mergeCommit', { cwd: '/r', killSignal: 'SIGKILL', shape: '.mergeCommit.oid' }),
+    ])
+    assert.deepEqual(seen.calls[0].args, ['pr', 'view', '3', '--repo', 'h/o/r', '--json', 'body,headRefOid'])
+    assert.deepEqual(seen.value[1], { ok: true, value: { mergeCommit: null } })
+  })
+
+  test('대시보드의 비동기 읽기는 gh() 를 거치지 않고 실행 파일을 2.5초 제한, SIGKILL, GH_REPO 와 GH_HOST 없이 부르고 실패는 null 이다', async () => {
+    const seen: { file: string; args: string[]; opts: ExecAsyncOptions }[] = []
+    const answers = ['{"url":"https://github.example/o/r"}', 'not json']
+    process.env.GH_REPO = 'x/y'
+    try {
+      const [url, titles] = await withGhExecAsync(async (file, args, opts) => {
+        seen.push({ file, args, opts })
+        return answers[seen.length - 1] ?? ''
+      }, async () => [await ghPort.repos.urlAsync('/r'), await ghPort.pulls.titlesAsync({ host: 'github.example', slug: 'o/r' }, [3, 'feat'], '/r')])
+      assert.equal(url, 'https://github.example/o/r')
+      assert.equal(titles, null)
+    } finally { delete process.env.GH_REPO }
+    assert.equal(seen[0].file, ghBin())
+    assert.deepEqual(seen[0].args, ['repo', 'view', '--json', 'url'])
+    assert.deepEqual([seen[0].opts.cwd, seen[0].opts.timeout, seen[0].opts.killSignal, seen[0].opts.env.GH_REPO, seen[0].opts.env.GH_HOST], ['/r', 2_500, 'SIGKILL', undefined, undefined])
+    assert.deepEqual(seen[1].args.slice(0, 8), ['api', 'graphql', '--hostname', 'github.example', '-f', 'owner=o', '-f', 'name=r'])
+    assert.match(seen[1].args[9], /^query=query\(\$owner:String!,\$name:String!\)\{ repository\(owner:\$owner,name:\$name\)\{p0:pullRequest\(number:3\)\{number title\} p1:pullRequests\(headRefName:"feat",states:OPEN/)
   })
 })

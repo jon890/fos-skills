@@ -38,7 +38,7 @@ import { deliveryRequestItems } from '../coordinator/requests.ts'
 import { join } from 'node:path'
 import { boardSettings } from './milestones.ts'
 import { deployedNow, followupsFile } from '../advance/followups.ts'
-import { ghJson } from '../github/gh.ts'
+import { github, jsonResult } from '../github/port.ts'
 import { mainCheckout } from '../git.ts'
 import type { RunRow } from '../../core/deploy.ts'
 import { peekFollowState, type FollowState } from './board-follow-state.ts'
@@ -313,11 +313,11 @@ export function unreflectedEvents(repo: string, options: { messages?: () => Json
       const add = (row: Row) => {
         if (typeof row.mergedAt === 'string' && row.mergedAt) found.set(String(row.number), { mergedAt: row.mergedAt, mergeCommit: String(row.mergeCommit?.oid ?? '') })
       }
-      const list = ghJson<Row[]>(['pr', 'list', '--state', 'merged', '--limit', '100', '--json', 'number,mergedAt,mergeCommit'], { cwd: root, prHistory: false })
+      const list = jsonResult<Row[]>(github().pulls.list({ state: 'merged', limit: 100, fields: 'number,mergedAt,mergeCommit' }, { cwd: root, prHistory: false }))
       if (list.ok && Array.isArray(list.data)) for (const row of list.data) if (prs.includes(String(row.number))) add(row)
       for (const pr of prs.filter((one) => !found.has(one))) {
         checkDeadline(deadline)
-        const one = ghJson<Row>(['pr', 'view', pr, '--json', 'number,state,mergedAt,mergeCommit'], { cwd: root })
+        const one = jsonResult<Row>(github().pulls.viewJson(pr, 'number,state,mergedAt,mergeCommit', { cwd: root }))
         if (one.ok && one.data?.state === 'MERGED') add(one.data)
       }
       return found

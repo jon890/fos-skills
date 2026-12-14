@@ -469,7 +469,7 @@ describe('PR 커밋 목록으로 브랜치 인정', () => {
     const out = runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '살아 있는 worker ctx_s')
-    has(calls(), 'pr view 1 --json commits')
+    has(calls(), 'pulls.viewJson 1 commits')
     lacks(calls(), 'terminal close')
   })
 
@@ -648,8 +648,9 @@ describe('PR 찾기', () => {
     assert.ok(!branches().has('dev/proj-topic'))
     assert.ok(!remoteBranches().has('proj/topic'))
     // 이름별 조회는 GraphQL 한 번에 묶는다(lib/pr/pr-lookup.ts). 묶음이 답했으면 이름마다 --head 로 다시 묻지 않는다
-    has(calls(), 'headRefName: "proj/topic"')
-    lacks(calls(), '--head')
+    has(calls(), 'pulls.byHeads')
+    has(calls(), '["proj/topic"')
+    lacks(calls(), '"head":')
   })
 
   test('묶음 조회가 실패하면 이름마다 --head 로 읽고 upstream 이름에서 멈춘다', () => {
@@ -658,8 +659,8 @@ describe('PR 찾기', () => {
     fx.ghFailOn = ['graphql']
     const out = runSweep(['--apply'])
     gone(path, out)
-    has(calls(), '--head proj/topic')
-    lacks(calls(), '--head dev/proj-topic')
+    has(calls(), '"head":"proj/topic"')
+    lacks(calls(), '"head":"dev/proj-topic"')
   })
 
   test('upstream 이 없으면 이름 변형으로 PR 을 찾는다', () => {

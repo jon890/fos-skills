@@ -13,6 +13,9 @@ import { after, afterEach, before, beforeEach } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { fakeBin } from './fake-bin.ts'
+import { memoryCalls, writeMemorySpec } from './github-spec.ts'
+import type { MemoryCall } from './github-spec.ts'
+import type { MemorySpec } from './github-memory-main.ts'
 import { scriptServer } from './script-server.ts'
 import type { FakeBin } from './fake-bin.ts'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
@@ -121,7 +124,7 @@ process.exitCode = Number(process.env.${key} || '0')
 const PRELOAD = `import { writeSync } from 'node:fs'
 const argv = process.argv
 const at = argv.indexOf('--tick-number')
-if (argv.some((a) => a.endsWith('orch-loop.ts')) && argv.includes('--tick') && Number(argv[at + 1]) <= Number(process.env.TICK_FAIL_UNTIL || '0')) {
+if (argv.some((a) => a.endsWith('orch-loop.ts') || a.endsWith('orch-loop-run.ts')) && argv.includes('--tick') && Number(argv[at + 1]) <= Number(process.env.TICK_FAIL_UNTIL || '0')) {
   writeSync(1, '결과 없이 끝난다\\n')
   process.exit(3)
 }
@@ -136,7 +139,12 @@ export let binDir: string
 export let tmp: string
 export let repo: string
 export let env: NodeJS.ProcessEnv
+// 가짜 gh 실행 파일. 루프의 GitHub 읽기와 쓰기는 메모리 모델(GITHUB_MEMORY)이 답하므로 여기 닿지 않는다.
+// gh 실행 자체(틱의 연결 실패 표시를 자식끼리 나누는 것)를 보는 테스트만 규칙을 둔다
 export let gh: FakeBin
+// GitHub 메모리 모델 명세 파일과 포트 호출 기록 파일(fixtures/github-spec.ts)
+export let memorySpec: string
+export let memoryLog: string
 
 export function useRepo(dir: string): void {
   repo = dir
@@ -161,6 +169,8 @@ export function useLoopHarness(): void {
     mkdirSync(join(tmp, 'received'), { recursive: true })
     mkdirSync(repo)
     gh = fakeBin(tmp, 'gh', [])
+    memorySpec = join(tmp, 'github-memory.json')
+    memoryLog = join(tmp, 'github-calls.jsonl')
     env = {
       ...process.env,
       HOME: repo,
@@ -168,6 +178,8 @@ export function useLoopHarness(): void {
       PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
       ORCA: join(binDir, 'orca'),
       GH: gh.path,
+      GITHUB_MEMORY: memorySpec,
+      GITHUB_MEMORY_CALLS: memoryLog,
       CLEANUP_SWEEP: join(binDir, 'sweep.ts'),
       BOARD_SYNC: join(binDir, 'board.ts'),
       FAKE_DIR: tmp,
@@ -258,11 +270,23 @@ export function fake(name: 'sweep' | 'board', state: Json): void {
 export const MINE = { number: 1, author: { login: 'me' }, url: 'https://github.com/o/r/pull/1' }
 export const THEIRS = { number: 2, author: { login: 'other' }, url: 'https://github.com/o/r/pull/2' }
 
+// 모든 pr list 가 rows 로 답한다(code 가 0 이 아니면 그 종료 코드로 실패한다). 현재 사용자는 me 다
 export function prs(rows: Json[], code = 0): void {
-  gh.setRules([
-    { args: ['pr', 'list'], stdout: `${JSON.stringify(rows)}\n`, stderr: code ? 'gh offline\n' : '', code },
-    { args: ['api', 'user'], stdout: 'me\n' },
-  ])
+  github({
+    state: { user: 'me' },
+    lists: [code ? { query: {}, failure: { kind: 'exit', code, stderr: 'gh offline\n' } } : { query: {}, rows }],
+  })
+}
+
+// GitHub 메모리 모델 명세를 통째로 둔다. 다음 루프 호출부터 이 명세로 답한다
+export function github(spec: MemorySpec): void {
+  writeMemorySpec(memorySpec, spec)
+}
+
+// 지금까지 루프가 부른 포트 호출. method 만 고르면 그 메서드의 호출만 준다
+export function portCalls(method?: string): MemoryCall[] {
+  const calls = memoryCalls(memoryLog)
+  return method === undefined ? calls : calls.filter((call) => call.method === method)
 }
 
 export function orchFile(...parts: string[]): string {

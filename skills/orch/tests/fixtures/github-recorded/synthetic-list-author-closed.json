@@ -1,0 +1,67 @@
+{
+  "name": "list-author-closed",
+  "source": "synthetic",
+  "method": "pulls.list",
+  "params": [
+    {
+      "state": "closed",
+      "author": "octo-owner",
+      "limit": 100,
+      "fields": "number,state"
+    },
+    {
+      "cwd": "<REPO>",
+      "cache": true
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "list",
+        "--state",
+        "closed",
+        "--author",
+        "octo-owner",
+        "--limit",
+        "100",
+        "--json",
+        "number,state"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": true
+      },
+      "result": {
+        "code": 0,
+        "stdout": "[{\"number\":5,\"state\":\"MERGED\"}]\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "MERGED",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false,
+        "author": {
+          "login": "octo-owner"
+        }
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": [
+      {
+        "number": 5,
+        "state": "MERGED"
+      }
+    ]
+  }
+}

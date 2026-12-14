@@ -11,13 +11,15 @@ import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../../s
 import type { RunResult } from '../../scripts/lib/proc.ts'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
 import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
-import type { CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrListQuery, PrText, PrTextKind, RateLimits } from '../../scripts/lib/github/types.ts'
+import type { CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrListQuery, PrRow, PrText, PrTextKind, RateLimits } from '../../scripts/lib/github/types.ts'
 import { CONNECTIONS, readReviewPages } from '../../scripts/lib/github/review-pages.ts'
+import { CLOSED_FIELDS, CLOSED_PAGE } from '../../scripts/lib/github/pr-queries.ts'
 import type { Connection, ReviewPageRequest } from '../../scripts/lib/github/review-pages.ts'
 
 export type MemoryMethod =
   | 'repos.requiredChecks' | 'repos.currentUser' | 'repos.permission' | 'repos.info'
-  | 'repos.behindBy'
+  | 'repos.behindBy' | 'repos.rest' | 'repos.urlAsync'
+  | 'pulls.byHeads' | 'pulls.closedByHeads' | 'pulls.byNumbers' | 'pulls.replyRows' | 'pulls.titlesAsync'
   | 'pulls.view' | 'pulls.files' | 'pulls.texts' | 'pulls.reviews' | 'pulls.unresolvedThreads' | 'pulls.updateBranch'
   | 'pulls.viewJson' | 'pulls.list' | 'pulls.merge' | 'pulls.editBase' | 'pulls.comment'
   | 'checks.rollup' | 'checks.headRuns' | 'checks.run' | 'checks.job' | 'checks.runJobs' | 'checks.commitStatuses'
@@ -71,13 +73,17 @@ export type MemoryState = {
   merges: { n: string; method: string }[]
   edits: { n: string; base: string }[]
   comments: { n: string; body: string }[]
+  // PR 번호와 댓글 종류(<n>:comments, <n>:lineComments)마다 [작성자, 쓴 시각, 주소] 줄
+  replies: Record<string, [string, string, string][]>
+  // REST 읽기의 답. 열쇠는 endpoint 그대로다. 쪽 읽기면 쪽 배열을 둔다
+  rest: Record<string, unknown>
 }
 
 export function emptyMemoryState(): MemoryState {
   return {
     requiredChecks: {}, user: null, permissions: {}, repo: {}, prs: {}, threads: {}, files: {}, texts: {}, reviews: {},
     headRuns: {}, runs: {}, jobs: {}, runJobs: {}, commitStatuses: {}, checkRuns: {}, jobLogs: {}, reviewRuns: {},
-    rateLimits: null, updated: [], reruns: [], behind: {}, mergeStdout: '', merges: [], edits: [], comments: [],
+    rateLimits: null, updated: [], reruns: [], behind: {}, mergeStdout: '', merges: [], edits: [], comments: [], replies: {}, rest: {},
   }
 }
 
@@ -120,6 +126,11 @@ export class MemoryGitHub implements GitHub {
     return stored ? reviewPage(stored, request) : undefined
   }
 
+  // 넣어 둔 실패(failNext)가 없을 때 이 호출을 실패시킬지. 테스트 도우미가 명령줄 조각으로 실패를 꾸밀 때 덮어쓴다
+  protected failureOf(_method: MemoryMethod, _call: Invocation): MemoryFailure | undefined {
+    return undefined
+  }
+
   // 호출을 기록하고 꾸민 실패가 있으면 gh() 와 같게 뒤처리한 실패 값을 돌려준다.
   // viaGh 가 false 면 gh() 를 거치지 않는 호출(스레드 명령)이라 틱 오프라인, 연결 기록, 재시도 예외를 건너뛴다
   private enter(method: MemoryMethod, args: unknown[], call: Invocation, host: string, viaGh = true): GhFailure | null {
@@ -130,13 +141,13 @@ export class MemoryGitHub implements GitHub {
     for (const change of this.everyCall) change(method, args)
     const command = `gh ${call.args.join(' ')}`
     if (!viaGh) {
-      const failure = this.failures.get(method)?.shift()
+      const failure = this.failures.get(method)?.shift() ?? this.failureOf(method, call)
       if (!failure) return null
       const { code, stdout, stderr, timedOut } = failedResult(failure)
       return { kind: timedOut ? 'timeout' : 'exit', code, stdout, stderr, command }
     }
     if (ghTickOffline()) return { kind: 'skipped', code: 1, stdout: '', stderr: GH_TICK_SKIPPED, command }
-    const failure = this.failures.get(method)?.shift()
+    const failure = this.failures.get(method)?.shift() ?? this.failureOf(method, call)
     const result = failure ? failedResult(failure) : { code: 0, stdout: '', stderr: '', timedOut: false }
     recordGhNetworkResult(result, host)
     if (!failure) return null
@@ -152,8 +163,8 @@ export class MemoryGitHub implements GitHub {
     return { ok: false, failure: { kind: 'exit', code: result.code, stdout: '', stderr: result.stderr, command: `gh ${call.args.join(' ')}` } }
   }
 
-  // 사실이 있으면 값, 없으면 404 실패다
-  private answer<T>(method: MemoryMethod, args: unknown[], call: Invocation, host: string, value: () => T | undefined): Got<T> {
+  // 사실이 있으면 값, 없으면 404 실패다. 테스트 도우미가 메서드 답을 바꿀 때도 이것으로 호출을 기록하고 실패를 꾸민다
+  protected answer<T>(method: MemoryMethod, args: unknown[], call: Invocation, host: string, value: () => T | undefined): Got<T> {
     const failure = this.enter(method, args, call, host)
     if (failure) return { ok: false, failure }
     const found = value()
@@ -162,18 +173,42 @@ export class MemoryGitHub implements GitHub {
     return { ok: false, failure: { kind: 'exit', code: result.code, stdout: '', stderr: result.stderr, command: `gh ${call.args.join(' ')}` } }
   }
 
-  private pr(n: number | string): PrFacts | undefined {
+  // PR 번호의 사실. 테스트 도우미가 다른 꼴의 상태에서 답할 때 덮어쓴다
+  protected pr(n: number | string): PrFacts | undefined {
     return this.state.prs[String(n)]
   }
 
   // pr list 의 답. state 는 all, open, merged, closed 이고 PR 의 state 칸과 대소문자 없이 비교한다. 테스트 도우미가 다른 목록을 줄 때 덮어쓴다
-  protected listRows(query: PrListQuery): PrFacts[] | undefined {
-    const rows = Object.entries(this.state.prs)
-      .filter(([, pr]) => query.state === 'all' || String(pr.state ?? 'OPEN').toLowerCase() === query.state)
+  // closed 는 gh 처럼 MERGED 와 CLOSED 를 함께 준다. search 는 PR 사실의 글에 그 낱말이 든 것, author 는 작성자 로그인이다. jq 'length' 면 행 수다
+  protected listRows(query: PrListQuery): PrFacts[] | number | undefined {
+    const matches = (state: unknown) => {
+      const value = String(state ?? 'OPEN').toLowerCase()
+      return query.state === 'all' || value === query.state || (query.state === 'closed' && value === 'merged')
+    }
+    const picked = Object.entries(this.state.prs)
+      .filter(([, pr]) => matches(pr.state))
       .filter(([, pr]) => query.head === undefined || pr.headRefName === query.head)
       .filter(([, pr]) => query.base === undefined || pr.baseRefName === query.base)
+      .filter(([, pr]) => query.author === undefined || (pr.author as { login?: unknown } | undefined)?.login === query.author)
+      .filter(([, pr]) => query.search === undefined || JSON.stringify(pr).includes(query.search))
       .map(([n, pr]) => pick({ number: Number(n), ...pr }, query.fields))
-    return query.limit === undefined ? rows : rows.slice(0, query.limit)
+    const rows = query.limit === undefined ? picked : picked.slice(0, query.limit)
+    if (query.jq === undefined) return rows
+    if (query.jq === 'length') return rows.length
+    throw new Error(`메모리 모델이 모르는 pr list --jq: ${query.jq}`)
+  }
+
+  // head 이름으로 고른 PR(만든 시각 역순 5개)의 GraphQL 노드 칸(lib/github/pr-queries.ts 의 headsQuery).
+  // 테스트 도우미가 덮어써 undefined 를 주면 묶음 응답에 그 이름의 별칭이 없는 것으로 답한다
+  protected byHead(head: string): PrRow[] | undefined {
+    return Object.entries(this.state.prs)
+      .filter(([, pr]) => pr.headRefName === head)
+      .sort(([, a], [, b]) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
+      .slice(0, 5)
+      .map(([n, pr]) => {
+        const author = pr.author as { login?: unknown } | null | undefined
+        return { ...pick({ number: Number(n), ...pr, state: String(pr.state ?? 'OPEN') }, HEAD_NODE_FIELDS), author: author ? { login: author.login ?? null } : null } as unknown as PrRow
+      })
   }
 
   repos: GitHub['repos'] = {
@@ -187,6 +222,12 @@ export class MemoryGitHub implements GitHub {
     currentUser: (host, read) => this.answer('repos.currentUser', [host, read], ghArgv.currentUser(host, read), host ?? 'github.com', () => this.state.user ?? undefined),
     permission: (ref, login, read) => this.answer('repos.permission', [ref, login, read], ghArgv.permission(ref, login, read), ref.host,
       () => this.state.permissions[login] ?? null),
+    rest: (host, endpoint, read, paginate) => this.answer('repos.rest', [host, endpoint, read, paginate], ghArgv.rest(host, endpoint, read, paginate), host,
+      () => this.state.rest[endpoint]),
+    urlAsync: async (cwd) => {
+      this.calls.push({ method: 'repos.urlAsync', args: [cwd] })
+      return typeof this.state.repo.url === 'string' ? this.state.repo.url : null
+    },
     info: (ref, shape, read) => this.answer('repos.info', [ref, shape, read], ghArgv.info(ref, shape, read), ref?.host ?? 'github.com', () => {
       if (shape === 'api') return this.state.repo.api
       const value = this.state.repo[shape]
@@ -244,9 +285,42 @@ export class MemoryGitHub implements GitHub {
       const shape = read.shape
       if (shape === undefined) return facts
       const name = /^\.([A-Za-z]\w*)$/.exec(shape)?.[1]
+      if (shape === '.mergeCommit.oid') {
+        const oid = (facts.mergeCommit as { oid?: unknown } | null | undefined)?.oid
+        return { mergeCommit: typeof oid === 'string' && oid ? { oid } : null }
+      }
       if (!name) throw new Error(`메모리 모델이 모르는 PR 필드 꼴: ${shape}`)
       return { [name]: facts[name] ?? null }
     }),
+    byHeads: (ref, heads, read) => this.answer('pulls.byHeads', [ref, heads, read], ghArgv.byHeads(ref, heads, read), ref.host,
+      () => new Map(heads.flatMap((head) => {
+        const rows = this.byHead(head)
+        return rows ? [[head, rows] as const] : []
+      }))),
+    // 브랜치마다 MERGED, CLOSED 인 PR 을 만든 시각 역순으로 별칭 h<i> 에 담는다. 쪽 크기를 넘으면 다음 쪽이 있다고 답한다
+    closedByHeads: (ref, heads, read) => this.answer('pulls.closedByHeads', [ref, heads, read], ghArgv.closedByHeads(ref, heads, read), ref.host,
+      () => ({ data: { repository: Object.fromEntries(heads.map((head, i) => {
+        const rows = Object.entries(this.state.prs)
+          .filter(([, pr]) => pr.headRefName === head && ['MERGED', 'CLOSED'].includes(String(pr.state ?? 'OPEN').toUpperCase()))
+          .sort(([, a], [, b]) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
+          .map(([n, pr]) => pick({ number: Number(n), ...pr }, CLOSED_FIELDS))
+        return [`h${i}`, { pageInfo: { hasNextPage: rows.length > CLOSED_PAGE }, nodes: rows.slice(0, CLOSED_PAGE) }]
+      })) } })),
+    byNumbers: (ref, numbers, withHead, read) => this.answer('pulls.byNumbers', [ref, numbers, withHead, read], ghArgv.byNumbers(ref, numbers, withHead, read), ref.host,
+      () => new Map(numbers.flatMap((n) => {
+        const pr = this.pr(n)
+        return pr ? [[n, { state: pr.state ?? 'OPEN', ...(withHead ? { headRefName: pr.headRefName ?? null } : {}) }] as const] : []
+      }))),
+    replyRows: (ref, n, kind, read) => this.answer('pulls.replyRows', [ref, n, kind, read], ghArgv.replyRows(ref, n, kind, read), ref.host,
+      () => (this.state.replies[`${n}:${kind}`] ?? []).map((row) => row.join('\t') + '\n').join('')),
+    titlesAsync: async (ref, keys, cwd) => {
+      this.calls.push({ method: 'pulls.titlesAsync', args: [ref, keys, cwd] })
+      return keys.map((key) => {
+        const pr = typeof key === 'number' ? this.pr(key) : this.byHead(key)?.find((row) => String(row.state).toUpperCase() === 'OPEN')
+        if (!pr) return null
+        return { number: typeof key === 'number' ? key : (pr as PrRow).number, title: pr.title ?? null }
+      })
+    },
     list: (query, read) => this.answer('pulls.list', [query, read], ghArgv.list(query, read), 'github.com', () => this.listRows(query)),
     merge: (n, how) => {
       const call = ghArgv.merge(n, how)
@@ -296,6 +370,8 @@ export class MemoryGitHub implements GitHub {
     rateLimitReset: (host, read) => this.answer('checks.rateLimitReset', [host, read], ghArgv.rateLimit(host, read), host, () => this.state.rateLimits),
   }
 }
+
+const HEAD_NODE_FIELDS = 'number,state,headRefOid,headRefName,baseRefName,isCrossRepository,title,author,isDraft,url,body'
 
 // fields(쉼표로 이은 이름)의 칸만 고른다. 없는 칸은 gh 처럼 null 이다
 function pick(pr: PrFacts, fields: string): PrFacts {

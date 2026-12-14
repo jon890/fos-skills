@@ -1,0 +1,100 @@
+{
+  "stdout": "ended: d 가 끝났고(None) 터미널도 없다. 후속 지시서를 써서 node --disable-warning=ExperimentalWarning <ORCH>/scripts/worker/launch-worker.ts --spec <지시서> --worktree <워크트리> 로 새로 띄운다\nCI-FAILED #1 Tests: 보내지 못했다(종료 코드 3)\nWORKER-IDLE d exited 0분 worktree term_worker\n{\"tick_at\":\"2026-11-10T00:00:00.000Z\",\"errors\":{\"questions@r\":null,\"prs@r\":null,\"board@r\":null,\"decisions@r\":null,\"cleanup@r\":null,\"ci@r\":null,\"merged@r\":null,\"stalls@r\":null,\"movement@r\":null,\"step-ready@r\":null,\"hook@r\":null,\"queue-turn@r\":null,\"queue-stuck@r\":null,\"conflicts@r\":null,\"heavy-slot@r\":null,\"waiter@r\":null,\"done@r\":null,\"lost@r\":null},\"open_prs\":[1],\"ci\":{\"1\":{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"state\":\"failed\"}},\"stalls\":{}}\n",
+  "stderr": "",
+  "code": 0,
+  "states": {
+    "config.json": "{\"pipeline\":{\"authors\":[\"me\"]}}\n",
+    "state/decision-pending/r.json": "{\"announced\":[],\"notified\":[],\"coordinator\":null,\"retry\":null}",
+    "state/done-seen/r.json": "{\"ids\":[],\"last\":\"2026-11-10T00:00:00.000Z\",\"suspects\":[],\"events\":[]}",
+    "state/gh/logs/2026-11-10.jsonl": "{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr list\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"loop readOpenPrs\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"loop checkCi\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"loop checkCi\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"loop checkCi\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr list\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"loop settleConflicts\"}\n",
+    "state/loop-runs/r.json": "{\"run\":\"r\",\"specs_dir\":null,\"registered_at\":\"2026-01-01T00:00:00Z\"}\n",
+    "state/movement.json": "{\"screens\":{\"d\":{\"hash\":\"e3b0c44298fc1c14\",\"changedAt\":1794268800000}},\"workers\":{\"d\":{\"run\":\"r\",\"reason\":\"exited\",\"movedAt\":1794268800000}},\"stages\":{}}\n",
+    "state/questions-seen.json": "{\"r\": {}}\n",
+    "state/unanswered/r.json": "{\"hash\":\"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\"ids\":[]}",
+    "state/wait-important-lost.json": "{\n \"r\": {}\n}\n"
+  },
+  "ghCalls": [
+    {
+      "args": [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        "200",
+        "--json",
+        "number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "repoFromCwd": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/rules/branches/main",
+        "--jq",
+        "[.[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks[].context] | unique | tojson"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/actions/runs?head_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&per_page=100"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cacheKey": "[\"head-runs\",\"github.example\",\"o/r\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]",
+        "ttlSeconds": "<fn>",
+        "refresh": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/actions/runs/5"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo"
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/actions/workflows/9/runs?branch=main&event=push&status=completed&per_page=1"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo"
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--base",
+        "main",
+        "--limit",
+        "200",
+        "--json",
+        "number,title,headRefName,headRefOid,isCrossRepository,isDraft,author,url"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo"
+      }
+    }
+  ]
+}

@@ -6,11 +6,22 @@ import { beforeEach, afterEach, test } from 'node:test'
 import { registerBoard } from './board.ts'
 import { boardWriteSeam } from './board-file.ts'
 import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
-import { writeNodeBin } from '../../../tests/fixtures/merge-queue-fakes.ts'
 import { recordHistory } from '../launch/launch-history.ts'
 import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
+import { withGitHub } from '../github/port.ts'
+import type { PrFacts } from '../github/types.ts'
 
 let repo: string, file: string, spec: string, saved: NodeJS.ProcessEnv
+// 리뷰 PR 의 head 브랜치. 어느 번호를 물어도 이 브랜치로 답하고, null 이면 조회가 실패한다
+let headRef: string | null
+class AttachGitHub extends MemoryGitHub {
+  protected override pr(): PrFacts | undefined {
+    return headRef === null ? undefined : { headRefName: headRef }
+  }
+}
+// 보드 등록을 GitHub 메모리 모델 안에서 부른다
+const register = (...args: Parameters<typeof registerBoard>) => withGitHub(new AttachGitHub(), () => registerBoard(...args))
 beforeEach(() => {
   saved = { ...process.env }
   repo = realpathSync(mkdtempSync(join(tmpdir(), 'board-attach-')))
@@ -21,8 +32,7 @@ beforeEach(() => {
   process.env.GIT_CEILING_DIRECTORIES = repo
   file = join(repo, '.omc/board.json')
   spec = join(repo, 'spec.md')
-  writeNodeBin(repo, 'gh', 'process.stdout.write(JSON.stringify({headRefName:"feat/a"}))')
-  process.env.GH = join(repo, 'gh')
+  headRef = 'feat/a'
 })
 afterEach(() => {
   for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
@@ -41,7 +51,7 @@ function board(...items: object[]) { writeFileSync(file, JSON.stringify({ items 
 function items(): any[] { return JSON.parse(readFileSync(file, 'utf8')).items }
 function launch(text: string, wt = 'new', branch = 'feat/new', dispatch = 'd1') {
   writeFileSync(spec, '# 테스트\n' + text)
-  return registerBoard(repo, spec, join(repo, wt), wt, branch, dispatch)
+  return register(repo, spec, join(repo, wt), wt, branch, dispatch)
 }
 
 test('PR 없는 지시서는 보드에 보고 단계만 만든다', () => {
@@ -81,8 +91,7 @@ test('PR 필드 우선, 최근 항목 우선, head 브랜치 대체 찾기', () 
   assert.equal(launch('리뷰 PR: #7')?.item, 'a')
   board(base({ pr: null }))
   assert.equal(launch('리뷰 PR: #7')?.item, 'a')
-  writeNodeBin(repo, 'gh-fail', 'process.exit(1)')
-  process.env.GH = join(repo, 'gh-fail')
+  headRef = null
   board(base({ pr: null }))
   assert.equal(launch('리뷰 PR: #99')?.attached, false)
   assert.equal(items().length, 2)
@@ -113,7 +122,7 @@ test('옛 대표를 보존하고 현재 리뷰 이력은 옛 역할 판정에서
   board(legacy)
   writeFileSync(spec, '# 리뷰\n보드 항목 id: a\n리뷰 PR: #7')
   recordHistory(repo, { at: '2026-01-01', dispatch: 'd1', worktree: join(repo, 'new'), spec } as any)
-  registerBoard(repo, spec, join(repo, 'new'), 'new', 'review/pr-7', 'd1')
+  register(repo, spec, join(repo, 'new'), 'new', 'review/pr-7', 'd1')
   assert.equal(items()[0].workers[0].role, 'impl')
   assert.equal(items()[0].workers[0].status, 'done')
   board(legacy)

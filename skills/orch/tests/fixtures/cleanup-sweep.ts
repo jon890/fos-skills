@@ -231,7 +231,8 @@ beforeEach(() => {
     FAKE_LOG: fx.logFile,
     HOOK_LOG: fx.hookLog,
     ORCA: join(fx.bin, 'orca'),
-    GH: join(fx.bin, 'gh'),
+    // GitHub 는 정리 메모리 모델(cleanup-github.ts)이 답한다. gh 실행 파일은 없는 경로다
+    GH: join(fx.bin, 'no-gh'),
     ORCH_GH_CACHE: '0', // 가짜 상태를 매 검사마다 바꾸므로 이전 응답을 재사용하지 않는다.
     ORCH_KILL: join(fx.bin, 'kill'),
     DOCKER: join(fx.bin, 'docker'),

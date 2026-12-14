@@ -16,7 +16,23 @@ import { prReadyCases } from '../../tests/fixtures/pr-ready-cases.ts'
 import { loopFile, registerRun } from '../lib/coordinator/loop.ts'
 import { launchHistory } from '../lib/launch/launch-history.ts'
 import { sendOrca, type SendOrca } from '../../tests/helpers/send-orca-fake.ts'
-let repo: string, bin: FakeBin, send: SendOrca
+import { MemoryGitHub } from '../../tests/fixtures/github-memory-model.ts'
+import type { MemoryFailure } from '../../tests/fixtures/github-memory-model.ts'
+import { withGitHub } from '../lib/github/port.ts'
+import type { PrFacts } from '../lib/github/types.ts'
+import { memoryOf } from '../../tests/fixtures/github-memory-main.ts'
+// GitHub 는 메모리 모델(gh)이 답한다. 테스트는 githubHas 로 PR 사실을 꾸민다. ghBin 은 포트를 거치지 않은 gh 호출을 잡는 가짜 실행 파일이다
+let repo: string, bin: FakeBin, send: SendOrca, gh: MemoryGitHub, ghBin: FakeBin
+// PR 번호마다 사실(headRefName, state, mergedAt 같은 pr view 의 칸). 목록 조회는 이 사실에서 state 와 head 로 고른다
+const githubHas = (prs: Record<string, PrFacts>) => { gh = new MemoryGitHub({ prs }) }
+// 모든 GitHub 호출이 이 글로 실패한다(옛 가짜 gh 가 모든 호출에 낸 실패)
+class FailingGitHub extends MemoryGitHub {
+  protected override failureOf(): MemoryFailure { return { kind: 'exit', code: 1, stderr: 'Could not resolve to a PullRequest' } }
+}
+const watch = async () => {
+  try { return await withGitHub(gh, () => watchCompletions(repo, 'R', 'main')) }
+  finally { assert.deepEqual(ghBin.calls().map(c => c.argv.join(' ')), [], '포트를 거치지 않은 gh 호출') }
+}
 const saved = { ...process.env }
 const envelope = (messages: unknown[]) => JSON.stringify({ ok: true, result: { messages } })
 const done = (id: string, dispatch = id, at = '2026-11-10T00:01:00Z') => ({ id, type: 'worker_done', run_id: 'R', task_id: 'task', dispatch_id: dispatch, from_handle: 'worker', created_at: at })
@@ -31,6 +47,7 @@ beforeEach(t => {
   process.env.ORCH_MACHINE_DIR = join(repo, 'machine')
   // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
   delete process.env.ORCA_TERMINAL_HANDLE
+  ghBin = fakeBin(repo, 'gh', []); process.env.GH = ghBin.path; gh = new MemoryGitHub()
   mkdirSync(join(repo, '.orch', 'state', 'done-seen'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'state', 'done-seen', 'R.json'), JSON.stringify({ ids: ['old'], last: '2026-11-10T00:00:00Z', suspects: [], events: [] }))
 })
@@ -46,15 +63,15 @@ const notices = () => bin.calls().filter(c => c.argv.includes('send'))
 const state = () => JSON.parse(readFileSync(join(repo,'.orch','state','done-seen','R.json'),'utf8'))
 test('의심 완료는 dispatch 별 한 번 보내고 실패 전송은 다음 틱이 다시 시도한다', async () => {
   rules([done('d1')], [], [], true)
-  await assert.rejects(watchCompletions(repo,'R','main'), /NOTICE-FAIL/)
+  await assert.rejects(watch(), /NOTICE-FAIL/)
   assert.deepEqual(state().ids, ['old'])
-  rules([done('d1')]); await watchCompletions(repo,'R','main')
-  rules([done('d1'), done('d2','d1','2026-11-10T00:02:00Z')]); await watchCompletions(repo,'R','main')
+  rules([done('d1')]); await watch()
+  rules([done('d1'), done('d2','d1','2026-11-10T00:02:00Z')]); await watch()
   assert.equal(notices().length, 2); assert.equal(state().ids.length, 3)
 })
 test('PR 없는 작업과 실패 보고는 의심 알림을 보내지 않는다', async () => {
   recordLaunch(repo, { dispatch:'none', terminal:'worker', worktree:repo, run:'R', completion:'none' })
-  rules([done('none'), { ...done('failed'), outcome:'failed' }]); await watchCompletions(repo,'R','main')
+  rules([done('none'), { ...done('failed'), outcome:'failed' }]); await watch()
   assert.equal(notices().length, 0)
 })
 for (const sample of prReadyCases) for (const cleaned of [false, true]) test(`${sample.name}의 준비 보고 없는 완료${cleaned ? '는 정리 뒤 영구 이력' : '는 띄우기 기록'}으로 알림 여부를 정한다`, async () => {
@@ -62,32 +79,32 @@ for (const sample of prReadyCases) for (const cleaned of [false, true]) test(`${
   recordLaunch(repo, launch)
   recordHistory(repo, { ...launch, at: '2026-11-10T00:00:10Z', title: null, row: null, retry_of: null })
   if (cleaned) forgetLaunch(repo, 'd')
-  rules([done('d')]); await watchCompletions(repo, 'R', 'main')
+  rules([done('d')]); await watch()
   assert.equal(notices().length, sample.skip ? 0 : 1)
   assert.deepEqual(state().suspects, sample.skip ? [] : ['d'])
   assert.ok(state().ids.includes('d'))
 })
 test('최초 틱은 기존 보고를 본 것으로만 기록한다', async () => {
   process.env.ORCH_DIR = join(repo,'fresh')
-  rules([done('past')]); await watchCompletions(repo,'R','main')
+  rules([done('past')]); await watch()
   assert.equal(notices().length,0)
 })
 test('100행에 밀린 완료를 inbox 에서 보충하고 도달 못 하면 seen 을 진행하지 않는다', async () => {
   const batch = Array.from({length:100},(_,i)=>done(`d${i}`))
   rules(batch, [], batch)
-  await assert.rejects(watchCompletions(repo,'R','main'), /일부를 읽지 못했다/)
+  await assert.rejects(watch(), /일부를 읽지 못했다/)
   assert.deepEqual(state().ids,['old'])
   rules(batch, [], [done('old','old','2026-11-10T00:00:00Z'), ...batch])
-  await watchCompletions(repo,'R','main'); assert.equal(state().ids.length,101)
+  await watch(); assert.equal(state().ids.length,101)
 })
 test('status 100행 뒤의 준비 상태는 inbox 에서 읽어 ready 이벤트와 보드 PR 연결에 쓴다', async () => {
   const sha = 'a'.repeat(40)
   const ready = { id:'ready', type:'status', run_id:'R', task_id:'task', dispatch_id:'d', from_handle:'worker', body:`준비됨 #7, head ${sha}`, created_at:'2026-11-10T00:00:30Z' }
   rules([done('d')], Array.from({length:100},(_,i)=>({id:`s${i}`,type:'status'})), [ready])
-  const gh = fakeBin(repo,'gh',[{stdout:JSON.stringify({number:7,headRefName:'feat/x',headRefOid:sha,title:'제목',url:'url'})}]); process.env.GH=gh.path; process.env.ORCH_GH_CACHE='0'
+  githubHas({ 7: { headRefName: 'feat/x', headRefOid: sha, title: '제목', url: 'url' } })
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json' } }))
   writeFileSync(join(repo, 'chosen.json'), JSON.stringify({ items: [{ id: 'item', title: '작업', branch: 'feat/x' }] }))
-  await watchCompletions(repo,'R','main')
+  await watch()
   assert.equal(notices().length,0)
   assert.equal(JSON.parse(readFileSync(join(repo, 'chosen.json'), 'utf8')).items[0].pr, 7)
 })
@@ -119,10 +136,8 @@ for (const sample of [
     { args: ['task-list'], stdout: result({ tasks: [{ id: 'task', spec }] }) },
     { args: ['send'], stdout: result({ message: { id: 'notice' } }) },
   ])
-  const gh = fakeBin(repo, 'gh', [{ args: ['view', '7'], stdout: JSON.stringify({ number: 7, headRefName: 'feat/x',
-    headRefOid: head, state: sample.state ?? 'MERGED', mergeCommit: { oid: sample.commit ?? merge } }) }])
-  process.env.GH = gh.path
-  await watchCompletions(repo, 'R', 'main')
+  githubHas({ 7: { headRefName: 'feat/x', headRefOid: head, state: sample.state ?? 'MERGED', mergeCommit: { oid: sample.commit ?? merge } } })
+  await watch()
   assert.deepEqual(state().suspects, sample.accepted ? [] : ['followup'])
   assert.equal(notices().length, sample.accepted ? 0 : 1)
   assert.ok(state().ids.includes('followup'))
@@ -132,7 +147,7 @@ test('띄우기 기록이 지워져도 영구 이력의 리뷰 지시서와 첫 
   recordHistory(repo, { dispatch: 'rv', terminal: 'worker', worktree: repo, run: 'R', spec, at: '2026-11-10T00:00:10Z', title: null, row: null, retry_of: null })
   const verdict = { id: 'v', type: 'status', run_id: 'R', task_id: 'task', dispatch_id: 'rv', from_handle: 'worker', subject: '리뷰 결과', body: '판정: 머지 가능, 차단 0건, 권장 3건', created_at: '2026-11-10T00:00:30Z' }
   const other = { ...verdict, id: 'v2', dispatch_id: 'unknown' }
-  rules([done('rv'), done('unknown')], [verdict, other]); await watchCompletions(repo, 'R', 'main')
+  rules([done('rv'), done('unknown')], [verdict, other]); await watch()
   assert.equal(notices().length, 0)
   assert.deepEqual(state().suspects, [])
 })
@@ -150,7 +165,7 @@ test('지시서가 PR 없는 일로 정한 완료 보고는 첫 줄이 완료일
     recordHistory(repo, { ...launch, at: `2026-11-10T00:00:1${i}Z`, title: null, row: null, retry_of: null })
     return { ...done(dispatch, dispatch), subject: '완료: 결과를 전달했다' }
   })
-  rules(reports); await watchCompletions(repo, 'R', 'main')
+  rules(reports); await watch()
   assert.equal(notices().length, 0)
   assert.deepEqual(state().suspects, [])
 })
@@ -164,7 +179,7 @@ test('다른 저장소에 띄운 dispatch 는 완료 기준에 PR 이 없어도 
   const launch = { dispatch: 'export', terminal: 'worker', worktree: otherRepo, run: 'R', spec }
   recordLaunch(repo, launch)
   recordHistory(repo, { ...launch, at: '2026-11-10T00:00:10Z', title: null, row: null, retry_of: null })
-  rules([{ ...done('export'), subject: '완료: 결과를 내보냈다' }]); await watchCompletions(repo, 'R', 'main')
+  rules([{ ...done('export'), subject: '완료: 결과를 내보냈다' }]); await watch()
   assert.equal(notices().length, 0)
   assert.deepEqual(state().suspects, [])
 })
@@ -172,35 +187,36 @@ test('지시서를 읽지 못한 완료는 의심으로 남기고 원인을 알�
   const launch = { dispatch: 'missing-spec', terminal: 'worker', worktree: repo, run: 'R', spec: join(repo, 'missing.md') }
   recordLaunch(repo, launch)
   recordHistory(repo, { ...launch, at: '2026-11-10T00:00:10Z', title: null, row: null, retry_of: null })
-  rules([done('missing-spec')]); await watchCompletions(repo, 'R', 'main')
+  rules([done('missing-spec')]); await watch()
   assert.equal(notices().length, 1)
   assert.match(notices()[0].argv.join(' '), /지시서를 읽지 못했다/)
   assert.deepEqual(state().suspects, ['missing-spec'])
 })
 test('같은 dispatch 의 의심 알림은 틱과 다시 시작을 지나도 상태 파일의 suspects 로 한 번만 보낸다', async () => {
-  rules([done('d1')]); await watchCompletions(repo, 'R', 'main')
-  for (let tick = 0; tick < 3; tick++) { rules([done('d1'), done(`again${tick}`, 'd1', `2026-11-10T00:0${2 + tick}:00Z`)]); await watchCompletions(repo, 'R', 'main') }
+  rules([done('d1')]); await watch()
+  for (let tick = 0; tick < 3; tick++) { rules([done('d1'), done(`again${tick}`, 'd1', `2026-11-10T00:0${2 + tick}:00Z`)]); await watch() }
   assert.equal(notices().length, 1); assert.deepEqual(state().suspects, ['d1'])
 })
 test('이 저장소가 띄우지 않은 dispatch 의 PR 조회가 실패하면 건너뛰고, 띄운 dispatch 의 실패는 다시 시도한다', async () => {
   const sha = 'b'.repeat(40)
   const ready = (dispatch: string) => ({ id: `r-${dispatch}`, type: 'status', run_id: 'R', task_id: 'task', dispatch_id: dispatch, from_handle: 'worker', body: `준비됨 #414, head ${sha}`, created_at: '2026-11-10T00:00:30Z' })
-  const gh = fakeBin(repo, 'gh', [{ stderr: 'Could not resolve to a PullRequest', code: 1 }]); process.env.GH = gh.path; process.env.ORCH_GH_CACHE = '0'
-  rules([done('foreign')], [ready('foreign')]); await watchCompletions(repo, 'R', 'main')
+  gh = new FailingGitHub()
+  rules([done('foreign')], [ready('foreign')]); await watch()
   assert.ok(state().ids.includes('foreign'))
   recordLaunch(repo, { dispatch: 'mine', terminal: 'worker', worktree: repo, run: 'R' })
   rules([done('mine', 'mine', '2026-11-10T00:02:00Z')], [ready('mine')])
-  await assert.rejects(watchCompletions(repo, 'R', 'main'), /Could not resolve|gh/)
+  await assert.rejects(watch(), /Could not resolve|gh/)
   assert.ok(!state().ids.includes('mine'))
+  assert.deepEqual(gh.calls.map(c => [c.method, c.args[0]]), [['pulls.viewJson', '414'], ['pulls.viewJson', '414']])
 })
 
 for (const urlOnly of [false, true]) test(`준비 보고의 PR 제목 번호를 연결하며 주소만 있는 칸은 지킨다: ${urlOnly}`, async () => {
   const sha = 'a'.repeat(40)
   rules([done('d')], [{ id: 'ready', type: 'merge_ready', run_id: 'R', task_id: 'task', dispatch_id: 'd', from_handle: 'worker', body: `준비됨 #7, head ${sha}`, created_at: '2026-11-10T00:00:30Z' }])
-  const gh = fakeBin(repo, 'gh', [{ stdout: JSON.stringify({ number: 7, headRefName: 'feat/x', headRefOid: sha, title: '[P/458] 제목', url: 'url' }) }]); process.env.GH = gh.path; process.env.ORCH_GH_CACHE = '0'
+  githubHas({ 7: { headRefName: 'feat/x', headRefOid: sha, title: '[P/458] 제목', url: 'url' } })
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json', task_pattern: String.raw`\[([^\]]+)\]` } }))
   writeFileSync(join(repo, 'chosen.json'), JSON.stringify({ items: [{ id: 'item', status: 'wait', branch: 'feat/x', ...(urlOnly ? { task: 'https://x/1' } : {}) }] }))
-  await watchCompletions(repo, 'R', 'main')
+  await watch()
   const row = JSON.parse(readFileSync(join(repo, 'chosen.json'), 'utf8')).items[0]
   assert.equal(row.pr, 7); assert.equal(row['task-ref'], urlOnly ? undefined : 'P/458')
 })
@@ -223,8 +239,7 @@ function bounceSetup(options: { open?: boolean; dispatch?: string; humanMerge?: 
   const launch = { dispatch, terminal: 'worker', worktree: repo, run: 'R', spec, branch: 'feat/x', task: 'task', ...(skipsPrReady(text) ? { completion: 'none' as const } : {}) }
   recordLaunch(repo, launch)
   recordHistory(repo, { ...launch, at: '2026-11-10T00:00:10Z', title: null, row: null, retry_of: null })
-  const gh = fakeBin(repo, 'gh', [{ args: ['list'], stdout: JSON.stringify(options.open === false ? [] : [{ number: 7, title: '제목', url: 'https://x/7', headRefName: 'feat/x' }]) }])
-  process.env.GH = gh.path
+  githubHas(options.open === false ? {} : { 7: { state: 'OPEN', title: '제목', url: 'https://x/7', headRefName: 'feat/x' } })
   if (options.sendFail) dispatches('completed', true)
   return () => send.sent()
 }
@@ -241,7 +256,7 @@ const kinds = () => notices().map(c => c.argv[c.argv.indexOf('--subject') + 1].s
 
 test('사람이 머지할 열린 PR 의 완료 보고는 알림도 후속 작업도 만들지 않는다', async () => {
   const sent = bounceSetup({ humanMerge: true })
-  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1')]); await watch()
   assert.deepEqual(kinds(), [])
   assert.deepEqual(sent(), [])
   assert.deepEqual(state().suspects, [])
@@ -251,14 +266,10 @@ test('사람이 머지할 열린 PR 의 완료 보고는 알림도 후속 작업
 for (const reported of [true, false]) test(`사람이 머지할 열린 PR 에 준비 보고가 필요하면 보고 여부를 확인한다 (${reported})`, async () => {
   const sent = bounceSetup({ humanMerge: true, requireReady: true })
   const sha = 'c'.repeat(40)
-  const gh = fakeBin(repo, 'gh', [
-    { args: ['view'], stdout: JSON.stringify({ number: 7, headRefName: 'feat/x', headRefOid: sha, title: '제목', url: 'u', state: 'OPEN' }) },
-    { args: ['list'], stdout: JSON.stringify([{ number: 7, title: '제목', url: 'u', headRefName: 'feat/x' }]) },
-  ])
-  process.env.GH = gh.path
+  githubHas({ 7: { headRefName: 'feat/x', headRefOid: sha, title: '제목', url: 'u', state: 'OPEN' } })
   const ready = { id: 'r1', type: 'status', run_id: 'R', task_id: 'task', dispatch_id: 'd1', from_handle: 'worker', body: `준비됨 #7, head ${sha}`, created_at: '2026-11-10T00:00:30Z' }
   bounceRules([done('d1')], reported ? [ready] : [])
-  await watchCompletions(repo, 'R', 'main')
+  await watch()
   assert.deepEqual(kinds(), reported ? [] : ['DONE-SUSPECT'])
   assert.deepEqual(sent(), [])
   assert.ok(state().ids.includes('d1'))
@@ -266,7 +277,7 @@ for (const reported of [true, false]) test(`사람이 머지할 열린 PR 에 �
 
 test('PR 이 열린 채 온 근거 없는 완료는 worker 에게 되돌리고 DONE-SUSPECT 대신 DONE-RETURNED 를 알린다', async () => {
   const sent = bounceSetup()
-  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1')]); await watch()
   assert.deepEqual(kinds(), ['DONE-RETURNED'])
   const [message] = sent()
   assert.deepEqual([message.to, message.run], ['dispatch:d1', 'R'])
@@ -277,9 +288,9 @@ test('PR 이 열린 채 온 근거 없는 완료는 worker 에게 되돌리고 D
 })
 test('같은 PR 은 한 번만 되돌리고 이어 맡은 worker 가 또 일찍 끝내면 DONE-SUSPECT 로 알린다', async () => {
   const sent = bounceSetup()
-  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1')]); await watch()
   bounceSetup({ dispatch: 'd2' })
-  bounceRules([done('d1'), { ...done('m2', 'd2', '2026-11-10T00:03:00Z') }]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1'), { ...done('m2', 'd2', '2026-11-10T00:03:00Z') }]); await watch()
   assert.deepEqual(kinds(), ['DONE-RETURNED', 'DONE-SUSPECT'])
   assert.match(notices()[1].argv.join(' '), /이미 한 번 되돌렸다/)
   assert.equal(sent().length, 1, '두 번째 완료는 보내지 않는다')
@@ -287,7 +298,7 @@ test('같은 PR 은 한 번만 되돌리고 이어 맡은 worker 가 또 일찍 
 // 2026-12-04 fos-assistant purchase-pr5, verify-tools-pr2-3: PR 을 열기 전에 worker_done 을 보내 dispatch 가 닫혔다
 test('PR 을 열기 전에 온 근거 없는 완료는 같은 워크트리의 worker 에게 되돌리고 DONE-RETURNED 를 알린다', async () => {
   const sent = bounceSetup({ open: false })
-  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1')]); await watch()
   assert.deepEqual(kinds(), ['DONE-RETURNED'])
   const [message] = sent()
   assert.equal(message.to, 'dispatch:d1')
@@ -303,12 +314,12 @@ test('인계 준비 표시가 있는 기능의 완료 보고는 worker 에게 �
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json' } }))
   writeFileSync(join(repo, 'chosen.json'), JSON.stringify({ items: [{ id: 'feat-x', title: '넘길 기능', status: 'wait', branch: 'feat/x', workers: [{ role: 'impl', dispatch: 'd1', worktree: repo, branch: 'feat/x', status: 'done' }] }] }))
   writeRecord(repo, { version: 1, id: 'ho-20261207000000-abcd', role: 'send', state: 'preparing', issue: '', item: 'feat-x', peer: { id: 'env-b', environment: 'mac-b', coordinator: 'term_b' }, branch: 'feat/x', commit: '', summary: '', messages: [], updatedAt: '' })
-  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1')]); await watch()
   assert.deepEqual(kinds(), ['DONE-HANDOFF'])
   assert.deepEqual(sent(), [], '같은 워크트리에 worker 를 다시 띄우지 않는다')
   assert.match(notices()[0].argv.join(' '), /d1 feat-x 은 인계 준비 중이라\(ho-20261207000000-abcd\) 되돌리지 않았다/)
   assert.deepEqual(state().returned ?? [], [])
-  bounceRules([done('d1'), done('again', 'd1', '2026-11-10T00:02:00Z')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1'), done('again', 'd1', '2026-11-10T00:02:00Z')]); await watch()
   assert.deepEqual(kinds(), ['DONE-HANDOFF'], '같은 dispatch 는 다시 알리지 않는다')
   assert.deepEqual(sent(), [])
 })
@@ -317,15 +328,15 @@ test('끝난 인계 기록만 있는 기능의 완료 보고는 지금처럼 되
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json' } }))
   writeFileSync(join(repo, 'chosen.json'), JSON.stringify({ items: [{ id: 'feat-x', title: '기능', status: 'wait', branch: 'feat/x' }] }))
   writeRecord(repo, { version: 1, id: 'ho-20261207000000-abcd', role: 'send', state: 'done', issue: '', item: 'feat-x', peer: { id: 'env-b', environment: 'mac-b', coordinator: 'term_b' }, branch: 'feat/x', commit: '', summary: '', messages: [], updatedAt: '' })
-  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1')]); await watch()
   assert.deepEqual(kinds(), ['DONE-RETURNED'])
   assert.equal(sent().length, 1)
 })
 test('PR 없이 한 번 되돌린 브랜치의 worker 가 또 PR 없이 끝내면 이유와 수동 명령을 DONE-SUSPECT 로 알린다', async () => {
   const sent = bounceSetup({ open: false })
-  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1')]); await watch()
   bounceSetup({ open: false, dispatch: 'd2' })
-  bounceRules([done('d1'), done('m2', 'd2', '2026-11-10T00:03:00Z')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1'), done('m2', 'd2', '2026-11-10T00:03:00Z')]); await watch()
   assert.deepEqual(kinds(), ['DONE-RETURNED', 'DONE-SUSPECT'])
   assert.match(notices()[1].argv.join(' '), /이미 한 번 되돌렸다.*orch worker continue --dispatch d2/)
   assert.equal(sent().length, 1, '두 번째 완료는 보내지 않는다')
@@ -333,9 +344,9 @@ test('PR 없이 한 번 되돌린 브랜치의 worker 가 또 PR 없이 끝내�
 })
 test('PR 없이 되돌린 worker 가 PR 을 연 뒤 또 일찍 끝내면 그 PR 단계로 한 번 더 되돌린다', async () => {
   const sent = bounceSetup({ open: false })
-  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1')]); await watch()
   bounceSetup({ dispatch: 'd2' })
-  bounceRules([done('d1'), done('m2', 'd2', '2026-11-10T00:03:00Z')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1'), done('m2', 'd2', '2026-11-10T00:03:00Z')]); await watch()
   assert.deepEqual(kinds(), ['DONE-RETURNED', 'DONE-RETURNED'])
   assert.equal(sent().length, 2)
   assert.equal(sent()[1].to, 'dispatch:d2')
@@ -343,38 +354,37 @@ test('PR 없이 되돌린 worker 가 PR 을 연 뒤 또 일찍 끝내면 그 PR 
 })
 test('띄운 뒤 같은 브랜치의 PR 이 머지됐으면 PR 없는 완료를 되돌리지도 알리지도 않는다', async () => {
   const sent = bounceSetup({ open: false })
-  const gh = fakeBin(repo, 'gh', [{ args: ['list', 'open'], stdout: '[]' }, { args: ['list', 'merged'], stdout: JSON.stringify([{ number: 7, headRefName: 'feat/x', state: 'MERGED', mergedAt: '2026-11-10T00:00:50Z' }]) }])
-  process.env.GH = gh.path
-  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  githubHas({ 7: { headRefName: 'feat/x', state: 'MERGED', mergedAt: '2026-11-10T00:00:50Z' } })
+  bounceRules([done('d1')]); await watch()
   assert.deepEqual(kinds(), []); assert.deepEqual(sent(), [])
 })
 test('사람이 머지하는 지시서와 실패 보고는 PR 이 없어도 되돌리지 않는다', async () => {
   const sent = bounceSetup({ open: false, humanMerge: true })
-  bounceRules([done('d1'), { ...done('f2', 'd1', '2026-11-10T00:02:00Z'), outcome: 'failed' }]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1'), { ...done('f2', 'd1', '2026-11-10T00:02:00Z'), outcome: 'failed' }]); await watch()
   assert.deepEqual(sent(), [])
   assert.ok(!kinds().includes('DONE-RETURNED'))
 })
 test('PR 을 열지 않는 지시서는 보고 첫 줄이 완료가 아니어도 되돌리지 않고 DONE-SUSPECT 만 알린다', async () => {
   const sent = bounceSetup({ open: false })
   writeFileSync(join(repo, 'spec-x.md'), '# 작업\n\n브랜치: `feat/x`\n허락: PR 은 열지 않는다.\n')
-  bounceRules([{ ...done('d1'), subject: '설계 결과를 전달했다' }]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([{ ...done('d1'), subject: '설계 결과를 전달했다' }]); await watch()
   assert.deepEqual(kinds(), ['DONE-SUSPECT']); assert.deepEqual(sent(), [])
 })
 test('PR 없이 되돌리기 전송이 실패하면 이유와 orch worker continue 명령을 DONE-SUSPECT 에 적는다', async () => {
   bounceSetup({ open: false, sendFail: true })
-  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1')]); await watch()
   assert.deepEqual(kinds(), ['DONE-SUSPECT'])
   assert.match(notices()[0].argv.join(' '), /이어 맡기지 못했다.*orch worker continue --dispatch d1/)
   assert.equal(state().returned, undefined)
 })
 test('아직 살아 있는 dispatch 는 되돌리지 않는다', async () => {
   const sent = bounceSetup()
-  bounceRules([done('d1')], [], 'running'); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1')], [], 'running'); await watch()
   assert.deepEqual(kinds(), ['DONE-SUSPECT']); assert.deepEqual(sent(), [])
 })
 test('보내기가 실패하면 이유와 orch worker continue 명령을 DONE-SUSPECT 에 적는다', async () => {
   bounceSetup({ sendFail: true })
-  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1')]); await watch()
   assert.deepEqual(kinds(), ['DONE-SUSPECT'])
   assert.match(notices()[0].argv.join(' '), /이어 맡기지 못했다.*orch worker continue --dispatch d1/)
   assert.equal(state().returned, undefined); assert.deepEqual(state().suspects, ['d1'])
@@ -384,10 +394,8 @@ test('준비됨 뒤에도 PR 이 열려 있으면 되돌리고 머지된 PR 이�
   const ready = { id: 'r1', type: 'status', run_id: 'R', task_id: 'task', dispatch_id: 'd1', from_handle: 'worker', body: `준비됨 #7, head ${sha}`, created_at: '2026-11-10T00:00:30Z' }
   const sent = bounceSetup()
   for (const state of ['MERGED', 'OPEN']) {
-    const view = fakeBin(repo, 'gh', [{ args: ['view'], stdout: JSON.stringify({ number: 7, headRefName: 'feat/x', headRefOid: sha, title: '제목', url: 'u', state }) },
-      { args: ['list'], stdout: JSON.stringify([{ number: 7, title: '제목', url: 'u', headRefName: 'feat/x' }]) }])
-    process.env.GH = view.path
-    bounceRules([done(`done-${state}`, 'd1', state === 'MERGED' ? '2026-11-10T00:01:00Z' : '2026-11-10T00:02:00Z')], [ready]); await watchCompletions(repo, 'R', 'main')
+    githubHas({ 7: { headRefName: 'feat/x', headRefOid: sha, title: '제목', url: 'u', state } })
+    bounceRules([done(`done-${state}`, 'd1', state === 'MERGED' ? '2026-11-10T00:01:00Z' : '2026-11-10T00:02:00Z')], [ready]); await watch()
     if (state === 'MERGED') assert.deepEqual(sent(), [])
   }
   assert.equal(sent().length, 1); assert.deepEqual(kinds(), ['DONE-RETURNED'])
@@ -396,13 +404,11 @@ test('한 번 되돌린 PR 의 후속 worker 가 준비됨 뒤 또 일찍 끝내
   const sha = 'd'.repeat(40)
   const ready = (dispatch: string) => ({ id: `r-${dispatch}`, type: 'status', run_id: 'R', task_id: 'task', dispatch_id: dispatch, from_handle: 'worker', body: `준비됨 #7, head ${sha}`, created_at: '2026-11-10T00:00:30Z' })
   const sent = bounceSetup()
-  const gh = fakeBin(repo, 'gh', [])
-  const openRules = [{ args: ['view'], stdout: JSON.stringify({ number: 7, headRefName: 'feat/x', headRefOid: sha, title: '제목', url: 'u', state: 'OPEN' }) },
-    { args: ['list'], stdout: JSON.stringify([{ number: 7, title: '제목', url: 'u', headRefName: 'feat/x' }]) }]
-  gh.setRules(openRules); process.env.GH = gh.path
-  bounceRules([done('d1')], [ready('d1')]); await watchCompletions(repo, 'R', 'main')
-  bounceSetup({ dispatch: 'd2' }); gh.setRules(openRules); process.env.GH = gh.path
-  bounceRules([done('d1'), done('d2', 'd2', '2026-11-10T00:03:00Z')], [ready('d1'), { ...ready('d2'), created_at: '2026-11-10T00:02:30Z' }]); await watchCompletions(repo, 'R', 'main')
+  const open = { 7: { headRefName: 'feat/x', headRefOid: sha, title: '제목', url: 'u', state: 'OPEN' } }
+  githubHas(open)
+  bounceRules([done('d1')], [ready('d1')]); await watch()
+  bounceSetup({ dispatch: 'd2' }); githubHas(open)
+  bounceRules([done('d1'), done('d2', 'd2', '2026-11-10T00:03:00Z')], [ready('d1'), { ...ready('d2'), created_at: '2026-11-10T00:02:30Z' }]); await watch()
   assert.deepEqual(kinds(), ['DONE-RETURNED', 'DONE-SUSPECT'])
   assert.match(notices()[1].argv.join(' '), /PR 이 열린 채 완료 보고가 왔다.*이미 한 번 되돌렸다/)
   assert.equal(sent().length, 1)
@@ -415,9 +421,9 @@ test('DONE-RETURNED 전송이 실패하면 다시 되돌리지 않고 알림만 
     { args: ['worker-show'], stdout: JSON.stringify({ ok: true, result: { dispatch: { id: 'd1', status: 'completed' } } }) },
     { args: ['send'], stdout: '', code: 1 },
   ])
-  await assert.rejects(watchCompletions(repo, 'R', 'main'), /NOTICE-FAIL DONE-RETURNED/)
+  await assert.rejects(watch(), /NOTICE-FAIL DONE-RETURNED/)
   assert.equal(sent().length, 1); assert.ok(!state().ids.includes('d1'))
-  bounceRules([done('d1')]); await watchCompletions(repo, 'R', 'main')
+  bounceRules([done('d1')]); await watch()
   assert.equal(sent().length, 1, '두 번째 틱은 되돌리지 않는다')
   assert.ok(state().ids.includes('d1')); assert.deepEqual(state().returnNotes, {})
   assert.equal(kinds().filter(k => k === 'DONE-RETURNED').length, 2, '실패한 시도 하나와 성공 하나')
@@ -429,10 +435,9 @@ test('DONE-RETURNED 전송이 실패하면 다시 되돌리지 않고 알림만 
 test('dispatch 없이 터미널에서 보낸 준비됨도 같은 Task 와 발신자면 근거로 보고 머지된 PR 은 알리지 않는다', async () => {
   const sha = 'e'.repeat(40)
   const ready = { id: 'r346', type: 'status', run_id: 'R', from_handle: 'worker', payload: { taskId: 'task' }, body: `준비됨 #346, head ${sha}`, created_at: '2026-11-10T00:00:30Z' }
-  const gh = fakeBin(repo, 'gh', [{ args: ['view'], stdout: JSON.stringify({ number: 346, headRefName: 'fix/x', headRefOid: sha, title: '제목', url: 'u', state: 'MERGED' }) }])
-  process.env.GH = gh.path
+  githubHas({ 346: { headRefName: 'fix/x', headRefOid: sha, title: '제목', url: 'u', state: 'MERGED' } })
   recordLaunch(repo, { dispatch: 'd346', terminal: 'worker', worktree: repo, run: 'R', branch: 'fix/x' })
-  rules([done('d346')], [ready]); await watchCompletions(repo, 'R', 'main')
+  rules([done('d346')], [ready]); await watch()
   assert.equal(notices().length, 0)
   assert.deepEqual(state().suspects, [])
 })
@@ -441,66 +446,64 @@ test('지시서를 지운 뒤 온 근거 없는 완료도 띄우기 기록의 �
   recordLaunch(repo, launch)
   recordHistory(repo, { ...launch, at: '2026-11-10T00:00:10Z', title: null, row: null, retry_of: null })
   forgetLaunch(repo, 'merged')
-  const gh = fakeBin(repo, 'gh', [{ args: ['list', 'open'], stdout: '[]' }, { args: ['list', 'merged'], stdout: JSON.stringify([{ number: 785, state: 'MERGED', mergedAt: '2026-11-10T00:00:50Z' }]) }])
-  process.env.GH = gh.path
-  rules([done('merged')]); await watchCompletions(repo, 'R', 'main')
+  githubHas({ 785: { headRefName: 'fix/merged', state: 'MERGED', mergedAt: '2026-11-10T00:00:50Z' } })
+  rules([done('merged')]); await watch()
   assert.equal(notices().length, 0)
   assert.deepEqual(state().suspects, [])
   assert.ok(state().ids.includes('merged'))
 })
 test('같은 브랜치 이름의 옛 PR 이 띄우기 전에 머지됐으면 새 dispatch 의 근거 없는 완료를 알린다', async () => {
   recordHistory(repo, { dispatch: 'reused', terminal: 'worker', worktree: join(repo, 'gone'), run: 'R', spec: join(repo, 'removed.md'), branch: 'fix/reused', at: '2026-11-10T00:00:10Z', title: null, row: null, retry_of: null })
-  const gh = fakeBin(repo, 'gh', [{ args: ['list', 'open'], stdout: '[]' }, { args: ['list', 'merged'], stdout: JSON.stringify([{ number: 1, state: 'MERGED', mergedAt: '2026-08-01T00:00:00Z' }]) }])
-  process.env.GH = gh.path
-  rules([done('reused')]); await watchCompletions(repo, 'R', 'main')
+  githubHas({ 1: { headRefName: 'fix/reused', state: 'MERGED', mergedAt: '2026-08-01T00:00:00Z' } })
+  rules([done('reused')]); await watch()
   assert.deepEqual(state().suspects, ['reused'])
 })
 // 2026-11-29 #687, #689: 머지 직전 worker_done 을 되돌리는 사이에 PR 이 머지돼 mergedAt 이 되돌린 dispatch 의 띄운 시각보다 앞섰다
-function returnedSetup(name: string, origin: 'returned' | null, mergedAt: string, open: unknown[] = []) {
+// open 이면 같은 브랜치에 열린 PR(#6)이 남아 있다
+function returnedSetup(name: string, origin: 'returned' | null, mergedAt: string, open = false) {
   const base = { terminal: 'worker', worktree: join(repo, 'gone'), run: 'R', spec: join(repo, 'removed.md'), branch: `fix/${name}`, title: null, row: null }
   recordHistory(repo, { ...base, dispatch: `${name}-orig`, at: '2026-11-10T00:00:10Z', retry_of: null })
   recordHistory(repo, { ...base, dispatch: name, at: '2026-11-10T00:00:40Z', retry_of: `${name}-orig`, ...(origin ? { origin } : {}) })
   const file = join(repo, '.orch', 'state', 'done-seen', 'R.json')
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), returned: [`${name}-orig`, 'pr:5'] }))
-  const gh = fakeBin(repo, 'gh', [{ args: ['list', 'open'], stdout: JSON.stringify(open) }, { args: ['list', 'merged'], stdout: JSON.stringify([{ number: 5, state: 'MERGED', mergedAt }]) }])
-  process.env.GH = gh.path
+  githubHas({ 5: { headRefName: `fix/${name}`, state: 'MERGED', mergedAt },
+    ...(open ? { 6: { headRefName: `fix/${name}`, state: 'OPEN', title: 't', url: 'u' } } : {}) })
 }
 test('되돌리는 사이에 머지된 PR 은 되돌린 dispatch 의 근거 없는 완료를 알리지 않는다', async () => {
   returnedSetup('back', 'returned', '2026-11-10T00:00:30Z')
-  rules([done('back')]); await watchCompletions(repo, 'R', 'main')
+  rules([done('back')]); await watch()
   assert.equal(notices().length, 0)
   assert.deepEqual(state().suspects, [])
   assert.ok(state().ids.includes('back'))
 })
 test('되돌린 dispatch 라도 PR 이 아직 열려 있으면 근거 없는 완료를 알린다', async () => {
-  returnedSetup('still', 'returned', '2026-11-10T00:00:30Z', [{ number: 5, title: 't', url: 'u', headRefName: 'fix/still' }])
-  rules([done('still')]); await watchCompletions(repo, 'R', 'main')
+  returnedSetup('still', 'returned', '2026-11-10T00:00:30Z', true)
+  rules([done('still')]); await watch()
   assert.deepEqual(state().suspects, ['still'])
 })
 test('이어 맡기기가 아닌 다시 띄우기는 처음 dispatch 의 시각을 쓰지 않는다', async () => {
   returnedSetup('retry', null, '2026-11-10T00:00:30Z')
-  rules([done('retry')]); await watchCompletions(repo, 'R', 'main')
+  rules([done('retry')]); await watch()
   assert.deepEqual(state().suspects, ['retry'])
 })
 test('띄운 시각을 모르면 같은 브랜치의 MERGED PR 이 있어도 근거 없는 완료를 알린다', async () => {
   recordLaunch(repo, { dispatch: 'no-time', terminal: 'worker', worktree: join(repo, 'gone'), run: 'R', spec: join(repo, 'removed.md'), branch: 'fix/no-time' })
-  const gh = fakeBin(repo, 'gh', [{ args: ['list', 'open'], stdout: '[]' }, { args: ['list', 'merged'], stdout: JSON.stringify([{ number: 9, state: 'MERGED', mergedAt: '2026-11-10T00:00:50Z' }]) }])
-  process.env.GH = gh.path
-  rules([done('no-time')]); await watchCompletions(repo, 'R', 'main')
+  githubHas({ 9: { headRefName: 'fix/no-time', state: 'MERGED', mergedAt: '2026-11-10T00:00:50Z' } })
+  rules([done('no-time')]); await watch()
   assert.deepEqual(state().suspects, ['no-time'])
 })
 test('같은 브랜치에 열린 PR 이 남았거나 PR 조회가 실패하면 머지된 PR 이 있어도 알린다', async () => {
-  const merged = { args: ['list', 'merged'], stdout: JSON.stringify([{ number: 1, state: 'MERGED', mergedAt: '2026-11-10T00:00:50Z' }]) }
-  const openRules = (branch: string) => [
-    [{ args: ['list', 'open'], stdout: JSON.stringify([{ number: 2, title: 't', url: 'u', headRefName: branch }]) }, merged],
-    [{ args: ['list', 'open'], stderr: 'boom', code: 1 }, merged],
+  const merged = (branch: string) => ({ 1: { headRefName: branch, state: 'MERGED', mergedAt: '2026-11-10T00:00:50Z' } })
+  // 0 은 같은 브랜치에 열린 PR #2 가 남은 경우, 1 은 열린 PR 목록 조회가 실패하는 경우다
+  const worlds = (branch: string) => [
+    () => githubHas({ ...merged(branch), 2: { headRefName: branch, state: 'OPEN', title: 't', url: 'u' } }),
+    () => { gh = memoryOf({ state: { prs: merged(branch) }, lists: [{ query: { state: 'open' }, failure: { kind: 'exit', code: 1, stderr: 'boom' } }] }) },
   ]
   for (const i of [0, 1]) {
     const dispatch = `still-${i}`
     recordHistory(repo, { dispatch, terminal: 'worker', worktree: join(repo, 'gone'), run: 'R', spec: join(repo, 'removed.md'), branch: `fix/${dispatch}`, at: '2026-11-10T00:00:10Z', title: null, row: null, retry_of: null })
-    const gh = fakeBin(repo, 'gh', openRules(`fix/${dispatch}`)[i])
-    process.env.GH = gh.path
-    rules([done(dispatch, dispatch, `2026-11-10T00:0${i + 1}:00Z`)]); await watchCompletions(repo, 'R', 'main')
+    worlds(`fix/${dispatch}`)[i]()
+    rules([done(dispatch, dispatch, `2026-11-10T00:0${i + 1}:00Z`)]); await watch()
   }
   assert.equal(notices().length, 2)
   assert.deepEqual(state().suspects, ['still-0', 'still-1'])
@@ -527,21 +530,21 @@ function foreignSetup(t: Parameters<Parameters<typeof test>[1]>[0], dispatch: st
 }
 test('띄우기 기록이 없고 Orca 의 worker 워크트리가 이 Run 을 보는 루프가 있는 다른 저장소면 그 루프에 맡기고 알리지 않는다', async t => {
   foreignSetup(t, 'foreign', 'live')
-  await watchCompletions(repo, 'R', 'main')
+  await watch()
   assert.equal(notices().length, 0)
   assert.deepEqual(state().suspects, [])
   assert.ok(state().ids.includes('foreign-done'))
 })
 test('finish 가 다른 저장소의 워크트리를 지웠어도 Orca 저장소 id 로 그 저장소를 찾아 그 루프에 맡긴다', async t => {
   foreignSetup(t, 'foreign-gone', 'live', true)
-  await watchCompletions(repo, 'R', 'main')
+  await watch()
   assert.equal(notices().length, 0)
   assert.ok(state().ids.includes('foreign-gone-done'))
 })
 test('다른 저장소에 이 Run 을 보는 루프가 없거나 죽었으면 이 루프가 알린다', async t => {
   for (const loop of ['none', 'dead'] as const) {
     foreignSetup(t, `foreign-${loop}`, loop)
-    await watchCompletions(repo, 'R', 'main')
+    await watch()
     assert.ok(state().suspects.includes(`foreign-${loop}`), loop)
   }
 })
@@ -558,7 +561,7 @@ test('띄우기 기록이 없어도 Orca 의 워크트리가 이 저장소의 gi
       { args: ['worker-show'], stdout: JSON.stringify({ ok: true, result: { dispatch: { id: dispatch, status: 'completed' }, worker: { worktreeId: `repo::${worktree}` } } }) },
       { args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) },
     ])
-    await watchCompletions(repo, 'R', 'main')
+    await watch()
   }
   assert.deepEqual(state().suspects, ['linked', 'here'])
 })

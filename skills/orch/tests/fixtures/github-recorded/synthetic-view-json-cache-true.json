@@ -1,0 +1,56 @@
+{
+  "name": "view-json-cache-true",
+  "source": "synthetic",
+  "method": "pulls.viewJson",
+  "params": [
+    5,
+    "state,isDraft",
+    {
+      "cwd": "<REPO>",
+      "killSignal": "SIGKILL",
+      "cache": true
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "5",
+        "--json",
+        "state,isDraft"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "killSignal": "SIGKILL",
+        "cache": true
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"state\":\"OPEN\",\"isDraft\":false}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "OPEN",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false,
+        "isDraft": false
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "state": "OPEN",
+      "isDraft": false
+    }
+  }
+}

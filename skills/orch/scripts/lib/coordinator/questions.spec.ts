@@ -9,6 +9,8 @@ import { after, afterEach, before, beforeEach, describe, mock, test } from 'node
 import { ageSeconds, dismissQuestion, poll, readDismissed, REPLY_LIMIT, snapshot, unanswered } from './questions.ts'
 import { clearLimitCheck, recordWorkerLimited } from '../worker/worker-limited.ts'
 import { main as closeQuestion } from '../../question/close-question.ts'
+import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
+import { withGitHub } from '../github/port.ts'
 
 
 // state.json 을 읽어 답한다. raw 가 있으면 그것을 그대로 내고 rc 로 끝난다.
@@ -564,13 +566,15 @@ test('끝난 dispatch 는 같은 Task 의 다른 dispatch PR 로 질문을 닫�
   const q = message('q', 'question', { task_id: 'task', dispatch_id: 'old' })
   const report = message('ready', 'status', { task_id: 'task', dispatch_id: 'new', subject: `준비됨 #123, head ${head}` })
   for (const state of ['MERGED', 'CLOSED', 'OPEN']) {
-    const readPr = (() => ({ ok: true, data: { state, headRefOid: head } })) as typeof import('../github/gh.ts').ghJson
-    const lookup = { rows: { ok: true as const, rows: [{ dispatchId: 'old', dispatchStatus: 'abandoned' }] }, reports: [report], readPr }
-    assert.equal(closedReason(q, 'r', tmp, lookup) !== null, state !== 'OPEN')
-    assert.equal(closedReason(q, 'r', tmp, { ...lookup, reports: [{ ...report, task_id: 'another' }] }), null)
-    assert.equal(closedReason(q, 'r', tmp, { ...lookup, rows: { ok: true, rows: [{ dispatchId: 'old', dispatchStatus: 'running' }] } }), null)
-    const wrongHead = (() => ({ ok: true, data: { state, headRefOid: 'b'.repeat(40) } })) as typeof import('../github/gh.ts').ghJson
-    assert.equal(closedReason(q, 'r', tmp, { ...lookup, readPr: wrongHead }), null)
+    const github = new MemoryGitHub({ prs: { 123: { state, headRefOid: head } } })
+    const lookup = { rows: { ok: true as const, rows: [{ dispatchId: 'old', dispatchStatus: 'abandoned' }] }, reports: [report] }
+    withGitHub(github, () => {
+      assert.equal(closedReason(q, 'r', tmp, lookup) !== null, state !== 'OPEN')
+      assert.equal(closedReason(q, 'r', tmp, { ...lookup, reports: [{ ...report, task_id: 'another' }] }), null)
+      assert.equal(closedReason(q, 'r', tmp, { ...lookup, rows: { ok: true, rows: [{ dispatchId: 'old', dispatchStatus: 'running' }] } }), null)
+    })
+    const wrongHead = new MemoryGitHub({ prs: { 123: { state, headRefOid: 'b'.repeat(40) } } })
+    assert.equal(withGitHub(wrongHead, () => closedReason(q, 'r', tmp, lookup)), null)
   }
 })
 
@@ -578,20 +582,19 @@ test('다른 Task 가 같은 워크트리 브랜치의 PR 을 끝냈으면 질�
   const { closedReason } = await import('./questions.ts')
   const q = message('q', 'question', { task_id: 'old-task', dispatch_id: 'old' })
   for (const state of ['MERGED', 'CLOSED', 'OPEN']) {
-    const calls: string[][] = []
-    const readPr = ((args: string[]) => {
-      calls.push(args)
-      return { ok: true, data: [{ number: 456, state, headRefName: 'retry-feature' }] }
-    }) as typeof import('../github/gh.ts').ghJson
+    const github = new MemoryGitHub({ prs: { 456: { state, headRefName: 'retry-feature' } } })
     const lookup = {
       rows: { ok: true as const, rows: [{ dispatchId: 'old', dispatchStatus: 'abandoned', resource: { worktreeId: 'repo::/work/retry-feature' } }] },
       reports: [{ type: 'status', task_id: 'new-task', dispatch_id: 'new', subject: `준비됨 #456, head ${'a'.repeat(40)}` }],
-      branches: new Map([['retry-feature', '/work/retry-feature']]), readPr,
+      branches: new Map([['retry-feature', '/work/retry-feature']]),
     }
-    assert.equal(closedReason(q, 'r', tmp, lookup) !== null, state !== 'OPEN')
-    assert.ok(calls[0].includes('retry-feature'))
-    assert.equal(closedReason(q, 'r', tmp, { ...lookup, branches: new Map([['other', '/work/other']]) }), null)
-    assert.equal(closedReason(q, 'r', tmp, { ...lookup, readPr: (() => ({ ok: false, error: 'offline' })) as typeof readPr }), null)
+    withGitHub(github, () => {
+      assert.equal(closedReason(q, 'r', tmp, lookup) !== null, state !== 'OPEN')
+      assert.equal((github.calls[0]!.args[0] as { head?: string }).head, 'retry-feature')
+      assert.equal(closedReason(q, 'r', tmp, { ...lookup, branches: new Map([['other', '/work/other']]) }), null)
+      github.failNext('pulls.list', { kind: 'offline' })
+      assert.equal(closedReason(q, 'r', tmp, lookup), null)
+    })
   }
 })
 
@@ -604,9 +607,9 @@ test('워크트리가 지워져도 띄우기 기록의 브랜치로 PR 종료를
   writeFileSync(join(dir, 'old.json'), JSON.stringify(launch))
   const q = message('q', 'question', { task_id: 'old-task', dispatch_id: 'old' })
   for (const state of ['MERGED', 'CLOSED', 'OPEN']) {
-    const readPr = (() => ({ ok: true, data: [{ number: 456, state, headRefName: 'retry-feature' }] })) as typeof import('../github/gh.ts').ghJson
-    const lookup = { rows: { ok: true as const, rows: [{ dispatchId: 'old', dispatchStatus: 'abandoned', resource: { worktreeId: `repo::${worktree}` } }] }, reports: [], branches: new Map<string, string>(), readPr }
-    assert.equal(closedReason(q, 'r', tmp, lookup) !== null, state !== 'OPEN')
+    const github = new MemoryGitHub({ prs: { 456: { state, headRefName: 'retry-feature' } } })
+    const lookup = { rows: { ok: true as const, rows: [{ dispatchId: 'old', dispatchStatus: 'abandoned', resource: { worktreeId: `repo::${worktree}` } }] }, reports: [], branches: new Map<string, string>() }
+    assert.equal(withGitHub(github, () => closedReason(q, 'r', tmp, lookup)) !== null, state !== 'OPEN')
   }
 })
 

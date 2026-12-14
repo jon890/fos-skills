@@ -1,4 +1,5 @@
 import { hasPrRows, rowsItemDone } from '../../../../modules/work-board/pr-rows.ts'
+import { github, jsonResult } from '../lib/github/port.ts'
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { loopCaller } from '../lib/coordinator/main-guard-context.ts'
 import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from '../core/board-workers.ts'
@@ -143,7 +144,7 @@ import { worktreePaths } from '../lib/worker/workers.ts'
 import type { WorkerRow } from '../core/board-workers.ts'
 import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines } from '../lib/board/feature-advance.ts'
 import { featurePlanProblem, finalFeatureStageFinished, isFeatureItem } from '../core/feature-stages.ts'
-import { gh, ghJson } from '../lib/github/gh.ts'
+import { outside } from '../lib/github/outside.ts'
 import { mergeStageHold, type ChangedFile, type MergeStageHold } from '../core/merge-stage.ts'
 import { isObject } from '../core/json.ts'
 import { boardPath } from '../lib/board/board-file.ts'
@@ -296,8 +297,10 @@ function parsePrSnapshot(stdout: string): PrSnapshot {
 function prSnapshot(pr: unknown, repo: string, cache = true): PrSnapshot {
   const num = prNumber(pr)
   if (!num) return { state: null, draft: false }
-  const done = gh(['pr', 'view', num, '--json', 'state,isDraft'], { cwd: repo, killSignal: 'SIGKILL', cache })
-  return done.code === 0 ? parsePrSnapshot(done.stdout) : { state: null, draft: false }
+  const done = github().pulls.viewJson(num, 'state,isDraft', { cwd: repo, killSignal: 'SIGKILL', cache })
+  // JSON 이 아닌 출력도 옛 판정처럼 글자 그대로 본다(parsePrSnapshot)
+  if (done.ok) return parsePrSnapshot(JSON.stringify(done.value))
+  return done.failure.kind === 'parse' ? parsePrSnapshot(done.failure.stdout) : { state: null, draft: false }
 }
 
 // git 워크트리 폴더 이름들. 목록을 읽지 못하면 null 이다
@@ -363,12 +366,13 @@ function humanStatus(
 
 // 머지 커밋이 배포됐는지(core/deploy.ts). 배포 실행 목록은 한 번만 읽어 runs 에 둔다. 머지 커밋을 읽지 못하면 wait 이다
 function deployedNow(repo: string, num: string, deploy: { workflow: string; branch: string }, cache: { runs: RunRow[] | null }): DeployVerdict {
-  const merge = gh(['pr', 'view', num, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid'], { cwd: repo, killSignal: 'SIGKILL' })
-  const oid = merge.code === 0 ? merge.stdout.trim() : ''
+  const merge = github().pulls.viewJson(num, 'mergeCommit', { cwd: repo, killSignal: 'SIGKILL', shape: '.mergeCommit.oid' })
+  const commit = merge.ok ? merge.value.mergeCommit : null
+  const oid = commit && typeof commit === 'object' ? String((commit as { oid?: unknown }).oid ?? '').trim() : ''
   if (!/^[0-9a-f]{7,64}$/.test(oid)) return 'wait'
   if (cache.runs === null) {
     git(repo, ['fetch', '-q', 'origin', deploy.branch])
-    const runs = gh(['run', 'list', '--branch', deploy.branch, '--workflow', deploy.workflow, '--limit', '15', '--json', 'headSha,status,conclusion'], { cwd: repo })
+    const runs = outside().deployRuns({ branch: deploy.branch, workflow: deploy.workflow }, { cwd: repo })
     cache.runs = runs.code === 0 ? parseRuns(runs.stdout) : []
   }
   return deployVerdict(cache.runs, oid, (ancestor, sha) => git(repo, ['merge-base', '--is-ancestor', ancestor, sha]).code === 0).verdict
@@ -388,7 +392,7 @@ function lastPrRules(repo: string): LastPrRules | null {
 // 머지한 PR 의 제목과 브랜치(제목에 업무 번호가 없으면 항목의 task-ref 도)로 마지막 PR 인지 판정한다. 규칙(task_pattern)이 없으면 null 이다. PR 을 읽지 못하면 retry 다
 function judge(repo: string, num: string, rules: LastPrRules | null, taskRef: unknown = null): LastPrVerdict | null {
   if (!rules?.taskPattern) return null
-  const got = ghJson<{ title?: unknown; headRefName?: unknown; headRefOid?: unknown }>(['pr', 'view', num, '--json', 'title,headRefName,headRefOid'], { cwd: repo, killSignal: 'SIGKILL' })
+  const got = jsonResult<{ title?: unknown; headRefName?: unknown; headRefOid?: unknown }>(github().pulls.viewJson(num, 'title,headRefName,headRefOid', { cwd: repo, killSignal: 'SIGKILL' }))
   if (!got.ok || typeof got.data !== 'object' || got.data === null) {
     return { last: null, retry: true, number: null, prs: [], specs: [], reason: `PR ${num} 의 제목과 브랜치를 읽지 못했다` }
   }
@@ -565,18 +569,18 @@ export function main(argv: string[]): number {
         })
       }),
       mergedPrForBranch: (branch: string): Pr | undefined => look.ask(`merged-branch:${branch}`, () => {
-        const got = ghJson<Pr[]>(['pr', 'list', '--state', 'merged', '--head', branch, '--limit', '100', '--json', 'number,headRefName,state,title'], { cwd: repo, prHistory: false })
+        const got = jsonResult<Pr[]>(github().pulls.list({ state: 'merged', head: branch, limit: 100, fields: 'number,headRefName,state,title' }, { cwd: repo, prHistory: false }))
         return got.ok && Array.isArray(got.data) ? got.data.find((pr) => pr.headRefName === branch && pr.state === 'MERGED') : undefined
       }),
       // 이 저장소의 열린 PR 목록. 루프가 준 목록이 없으면 한 번 조회하고, 조회에 실패하면 null 이다
       openPrsKnown: (): Pr[] | null => open ?? look.ask('open-prs', () => {
-        const got = ghJson<Pr[]>(['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,headRefName,title'], { cwd: repo })
+        const got = jsonResult<Pr[]>(github().pulls.list({ state: 'open', limit: 200, fields: 'number,headRefName,title' }, { cwd: repo }))
         return got.ok && Array.isArray(got.data) ? got.data : null
       }),
       // 끊김 줄 정리가 보는 열린 PR 목록. 루프가 주는 목록은 설정한 작성자의 PR 만 담아 남의 PR 을 리뷰하던 줄을 잘못 접으므로 쓰지 않고,
       // 작성자를 가리지 않고 한 번 조회한다. 조회에 실패하면 null 이라 워크트리 기준으로 접지 않는다
       allOpenPrs: (): Pr[] | null => look.ask('all-open-prs', () => {
-        const got = ghJson<Pr[]>(['pr', 'list', '--state', 'open', '--limit', '500', '--json', 'number,headRefName,title'], { cwd: repo })
+        const got = jsonResult<Pr[]>(github().pulls.list({ state: 'open', limit: 500, fields: 'number,headRefName,title' }, { cwd: repo }))
         return got.ok && Array.isArray(got.data) ? got.data : null
       }),
       deploymentFor: (num: string, deploy: { workflow: string; branch: string }): DeployVerdict => look.ask(`deploy:${num}`, () => deployedNow(repo, num, deploy, runs)),
@@ -600,7 +604,7 @@ export function main(argv: string[]): number {
       // 기능 단계 반영은 안에서 gh 와 git 으로 설계 표를 읽는다. 입력이 같으면 결과가 같으므로 입력 전체를 키로 둔다
       // 머지 PR 의 바뀐 파일(core/merge-stage.ts). 읽지 못하면 null 이고 막지 않는다
       prFiles: (pr: string): ChangedFile[] | null => look.ask(`pr-files:${pr}`, () => {
-        const got = ghJson<{ files?: unknown }>(['pr', 'view', pr, '--json', 'files'], { cwd: repo })
+        const got = jsonResult<{ files?: unknown }>(github().pulls.viewJson(pr, 'files', { cwd: repo }))
         return got.ok && Array.isArray(got.data?.files) ? got.data.files.filter((file): file is ChangedFile => isObject(file) && typeof file.path === 'string') : null
       }),
       featureAdvance: (it: BoardItem, steps: BoardStep[], source: string | { report: string }) => {

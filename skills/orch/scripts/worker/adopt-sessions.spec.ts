@@ -1,7 +1,8 @@
 // 가짜 Orca 와 임시 git 저장소로 발견, 읽기 전용 기본값, 명시적 재연결 경계를 검증한다.
+// GitHub 는 메모리 모델이 답한다(fixtures/toplevel-memory-main.ts). 열린 PR 은 feat/old 의 #8 하나다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -10,10 +11,12 @@ import { orchWord } from '../lib/commands.ts'
 import { activeHandles, handover, matchingSpecs } from '../lib/worker/sessions.ts'
 import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
 import type { FakeBin, FakeRule } from '../../tests/fixtures/fake-bin.ts'
+import { writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 
 const SCRIPT = fileURLToPath(new URL('./adopt-sessions.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../../tests/fixtures/toplevel-memory-main.ts', import.meta.url))
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
-let root: string, repo: string, worktree: string, spec: string, orca: FakeBin, gh: FakeBin
+let root: string, repo: string, worktree: string, spec: string, orca: FakeBin
 let rules: FakeRule[]
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'adopt-sessions-')))
@@ -41,16 +44,21 @@ beforeEach(() => {
     { args: ['worker-start'], stdout: envelope({ dispatchId: 'ctx_new', taskId: 'task_new' }) },
   ]
   orca = fakeBin(root, 'orca', rules)
-  gh = fakeBin(root, 'gh', [{ stdout: JSON.stringify([{ number: 8, url: 'https://example.com/pr/8', headRefName: 'feat/old' }]) }])
+  writeMemorySpec(join(root, 'github.json'), { state: { prs: { 8: { url: 'https://example.com/pr/8', headRefName: 'feat/old' } } } })
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 const PATH = `${dirname(process.execPath)}${delimiter}${process.env.PATH}`
+// gh 실행 파일을 부른 호출이 있으면 실패한다(열린 PR 조회는 포트를 지난다)
 function run(args: string[] = []) {
-  return spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, ...args], {
-    encoding: 'utf8', env: { ...process.env, ORCA: orca.path, GH: gh.path, CLAUDE_CONFIG_DIR: join(root, 'config'),
-      PATH, ORCH_GH_CACHE: '0' },
+  const ghCalls = join(root, 'gh-calls.log')
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, '--repo', repo, ...args], {
+    encoding: 'utf8', env: { ...process.env, ORCA: orca.path, GH: join(root, 'gh'), CLAUDE_CONFIG_DIR: join(root, 'config'),
+      PATH, ORCH_GH_CACHE: '0', GITHUB_MEMORY: join(root, 'github.json'), GITHUB_MEMORY_CALLS: join(root, 'github-calls.log'), FAKE_GH_CALLS: ghCalls },
   })
+  assert.equal(existsSync(ghCalls), false, `포트를 거치지 않은 gh 호출: ${existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : ''}`)
+  return done
 }
+const portCalls = () => existsSync(join(root, 'github-calls.log')) ? readFileSync(join(root, 'github-calls.log'), 'utf8').split('\n').filter(Boolean) : []
 test('살아 있는 dispatch, 끝난 dispatch, 사람 셸을 구분하고 기본 실행은 읽기만 한다', () => {
   const r = run(['--json'])
   assert.equal(r.status, 0, r.stderr)
@@ -59,6 +67,7 @@ test('살아 있는 dispatch, 끝난 dispatch, 사람 셸을 구분하고 기본
   assert.equal(sessions[0].branch, 'feat/old'); assert.equal(sessions[0].state, 'idle')
   assert.deepEqual(sessions[0].specs, [spec]); assert.equal(sessions[0].prs[0].number, 8)
   assert.equal(sessions[0].previous[0].dispatch, 'ctx_failed')
+  assert.ok(portCalls().some((line) => line.startsWith('pulls.list {"state":"open","limit":1000,"fields":"number,url,headRefName"}')), portCalls().join('\n'))
   assert.ok(orca.calls().every((c) => ['list', 'read', 'worker-list', 'run-list'].includes(c.argv[1])))
 })
 test('짧은 출력의 SESSION 은 상태, 브랜치, 지시서 후보를 한 줄로 내고 JSON 을 내지 않는다', () => {

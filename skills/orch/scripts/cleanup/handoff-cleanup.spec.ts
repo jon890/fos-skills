@@ -1,7 +1,8 @@
 // handoff-cleanup.ts 를 임시 git 저장소와 가짜 gh, orca 로 돌려 본다. 휴지통 폴더도 임시 폴더라 홈의 휴지통에는 아무것도 옮기지 않는다.
 //
 // 판정(큐 로그가 끝났는지, 지시서가 끝났는지, 폴더를 남길지, 겹친 후보를 한 번만 세는지)은 모두 명령을 돌려
-// 출력과 남은 파일로 본다. 가짜 gh, orca 는 이 테스트를 도는 node 를 shebang 에 박은 실행 파일이다.
+// 출력과 남은 파일로 본다. 가짜 orca, git 은 이 테스트를 도는 node 를 shebang 에 박은 실행 파일이다.
+// GitHub 는 메모리 모델이 답한다(fixtures/toplevel-memory-main.ts 의 HandoffGitHub). gh 실행 파일은 띄우지 않는다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -11,30 +12,13 @@ import { dirname, join } from 'node:path'
 import { after, before, beforeEach, afterEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import type { HandoffModel } from '../../tests/fixtures/toplevel-memory-main.ts'
 import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('./handoff-cleanup.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../../tests/fixtures/toplevel-memory-main.ts', import.meta.url))
 const DAY = 86400
 
-// 열린 PR 의 head 는 FAKE_OPEN(JSON 목록)이다. FAKE_GH_FAILS=1 이면 실패한다
-const FAKE_GH = `const fs = require('node:fs')
-if (process.env.FAKE_GH_FAILS === '1') process.exit(1)
-const args = process.argv.slice(2)
-if (args.includes('view')) {
-  const number = args[args.indexOf('view') + 1]
-  const states = JSON.parse(process.env.FAKE_PR_STATES || '{}')
-  fs.writeSync(1, JSON.stringify({ state: states[number] || 'OPEN' }) + '\\n')
-  process.exit(0)
-}
-if (args.includes('merged')) {
-  const head = args[args.indexOf('--head') + 1]
-  const merged = JSON.parse(process.env.FAKE_MERGED || '{}')
-  fs.writeSync(1, JSON.stringify(merged[head] ? [{ mergedAt: merged[head] }] : []) + '\\n')
-  process.exit(0)
-}
-const heads = JSON.parse(process.env.FAKE_OPEN || '[]')
-fs.writeSync(1, JSON.stringify(heads.map((headRefName) => ({ headRefName }))) + '\\n')
-`
 // git 을 부를 때마다 인자를 FAKE_GIT_LOG 에 한 줄로 남기고 PATH 의 git 으로 넘긴다.
 // FAKE_LS_REMOTE_CODE 가 있으면 ls-remote 는 git 을 부르지 않고 그 코드로 끝난다
 const FAKE_GIT = `const fs = require('node:fs')
@@ -62,7 +46,6 @@ else say({ workers: JSON.parse(process.env.FAKE_WORKERS || '[]').filter(row => !
 let bindir: string
 before(() => {
   bindir = realpathSync(mkdtempSync(join(tmpdir(), 'handoff-cleanup-bin-')))
-  writeNodeBin(bindir, 'gh', FAKE_GH)
   writeNodeBin(bindir, 'orca', FAKE_ORCA)
   writeNodeBin(bindir, 'git', FAKE_GIT)
 })
@@ -95,7 +78,7 @@ beforeEach(() => {
     GH: join(bindir, 'gh'),
     ORCA: join(bindir, 'orca'),
   }
-  for (const key of ['ORCH_DIR', 'GH_HOST', 'GIT', 'FAKE_OPEN', 'FAKE_PR_STATES', 'FAKE_TASKS', 'FAKE_RUN_TASKS', 'FAKE_GH_FAILS', 'FAKE_ORCA_FAILS', 'FAKE_LS_REMOTE_CODE', 'FAKE_WORKERS', 'FAKE_RUN_REQUIRED', 'FAKE_FAILED_RUN']) delete env[key]
+  for (const key of ['ORCH_DIR', 'GH_HOST', 'GIT', 'FAKE_TASKS', 'FAKE_RUN_TASKS', 'FAKE_ORCA_FAILS', 'FAKE_LS_REMOTE_CODE', 'FAKE_WORKERS', 'FAKE_RUN_REQUIRED', 'FAKE_FAILED_RUN']) delete env[key]
   const origin = join(tmp, 'origin.git')
   repo = join(tmp, 'repo')
   sh('git', 'init', '-q', '--bare', '-b', 'main', origin)
@@ -126,18 +109,35 @@ function age(target: string, days: number): void {
   utimesSync(target, stamp, stamp)
 }
 
-function clean(args: string[] = [], extra: Record<string, string> = {}, opts: { noBoard?: boolean } = {}): Result {
-  const base = opts.noBoard ? [] : ['--board', 'board.json']
+// handoff-cleanup.ts 를 메모리 모델 실행기로 띄운다. model 은 GitHub 의 열린 PR, PR 상태, 머지된 PR 과 실패다.
+// gh 실행 파일을 부른 호출이 있으면 실패한다(모든 GitHub 호출은 포트를 지난다)
+function runScript(args: string[], opts: { env?: NodeJS.ProcessEnv; cwd?: string; github?: HandoffModel } = {}): Result {
+  const spec = join(tmp, 'github.json')
+  const ghCalls = join(tmp, 'gh-calls.log')
+  writeFileSync(spec, JSON.stringify({ handoff: opts.github ?? {} }))
+  rmSync(ghCalls, { force: true })
   const done = spawnSync(
     process.execPath,
-    ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--trash', trash, ...base, ...args],
-    { env: { ...env, ...extra }, encoding: 'utf8' },
+    ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, ...args],
+    { env: { ...env, ...opts.env, GITHUB_MEMORY: spec, GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.log'), FAKE_GH_CALLS: ghCalls }, cwd: opts.cwd, encoding: 'utf8' },
   )
+  assert.equal(existsSync(ghCalls), false, `포트를 거치지 않은 gh 호출: ${existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : ''}`)
   return { code: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
-function ok(args: string[] = [], extra: Record<string, string> = {}): Result {
-  const done = clean(args, extra)
+// 마지막 실행의 포트 호출(`<메서드> <인자>` 줄)
+function portCalls(): string[] {
+  const file = join(tmp, 'github-calls.log')
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line) : []
+}
+
+function clean(args: string[] = [], extra: Record<string, string> = {}, opts: { noBoard?: boolean; github?: HandoffModel } = {}): Result {
+  const base = opts.noBoard ? [] : ['--board', 'board.json']
+  return runScript(['--repo', repo, '--trash', trash, ...base, ...args], { env: extra, github: opts.github })
+}
+
+function ok(args: string[] = [], extra: Record<string, string> = {}, github: HandoffModel = {}): Result {
+  const done = clean(args, extra, { github })
   assert.equal(done.code, 0, done.stderr)
   return done
 }
@@ -245,7 +245,7 @@ describe('handoff-cleanup', () => {
     make('.orch/queue/running.out', '진행 중\n', 5)
     make('.orch/queue/mid-word.out', '진행 중 STOP 이라는 말이 줄 가운데 있다\n', 5)
     make('.orch/queue/far.out', 'QUEUE-DONE\n1\n2\n3\n', 5)
-    ok(['--apply'], { FAKE_PR_STATES: JSON.stringify({ 7: 'MERGED', 12: 'CLOSED' }) })
+    ok(['--apply'], {}, { states: { 7: 'MERGED', 12: 'CLOSED' } })
     for (const name of ['done.out', 'finish-7.out', 'stop.out']) assert.equal(existsSync(join(trash, '.orch/queue', name)), true, name)
     for (const name of ['recent.out', 'running.out', 'mid-word.out', 'far.out', 'finish-done.out', 'finish-8.out']) assert.equal(existsSync(join(orch, 'queue', name)), true, name)
   })
@@ -268,7 +268,7 @@ describe('handoff-cleanup', () => {
     make('.orch/specs/spec-unknown-item.md', spec('feat/unknown', 'item-none'))
     make('.orch/specs/spec-no-branch.md', '# 브랜치가 없는 문서\n')
     sh('git', '-C', repo, 'push', '-q', 'origin', 'main:refs/heads/feat/remote')
-    ok(['--apply'], { FAKE_OPEN: JSON.stringify(['feat/open']) })
+    ok(['--apply'], {}, { open: ['feat/open'] })
     assert.equal(existsSync(join(trash, '.orch/specs/spec-finished.md')), true)
     assert.equal(existsSync(join(orch, 'specs/spec-finished.md')), false)
     for (const name of ['spec-common.md', 'spec-not-yet.md', 'spec-open-pr.md', 'spec-remote.md', 'spec-unknown-item.md', 'spec-no-branch.md']) {
@@ -282,7 +282,7 @@ describe('handoff-cleanup', () => {
     const reused = make('.orch/specs/spec-reused.md', spec('feat/reused', 'item-reused'))
     const future = new Date(Date.now() + 3600_000).toISOString()
     const past = new Date(Date.now() - 3600_000 * 24).toISOString()
-    ok(['--apply'], { FAKE_MERGED: JSON.stringify({ 'feat/swept': future, 'feat/reused': past }) })
+    ok(['--apply'], {}, { merged: { 'feat/swept': future, 'feat/reused': past } })
     assert.equal(existsSync(join(trash, '.orch/specs/spec-swept.md')), true)
     assert.equal(existsSync(finished), false)
     assert.equal(existsSync(unlaunched), true)
@@ -292,7 +292,7 @@ describe('handoff-cleanup', () => {
   test('보드를 읽지 못하면 머지된 PR 이 있어도 보드 항목 줄이 있는 지시서를 남긴다', () => {
     writeFileSync(join(repo, 'board.json'), 'not json')
     const target = make('.orch/specs/spec-swept.md', spec('feat/swept', 'item-swept'))
-    ok(['--apply'], { FAKE_MERGED: JSON.stringify({ 'feat/swept': new Date(Date.now() + 3600_000).toISOString() }) })
+    ok(['--apply'], {}, { merged: { 'feat/swept': new Date(Date.now() + 3600_000).toISOString() } })
     assert.equal(existsSync(target), true)
   })
 
@@ -393,8 +393,9 @@ describe('handoff-cleanup', () => {
 
   test('열린 PR 을 읽지 못하면 지시서는 옮기지 않는다', () => {
     make('.orch/specs/spec-finished.md', spec('feat/finished', 'item-done'))
-    const r = ok(['--apply'], { FAKE_GH_FAILS: '1' })
+    const r = ok(['--apply'], {}, { fails: true })
     assert.match(r.stderr, /열린 PR 을 읽지 못해/)
+    assert.ok(portCalls().some((line) => line.startsWith('pulls.list {"state":"open"')), portCalls().join('\n'))
     assert.equal(existsSync(join(orch, 'specs/spec-finished.md')), true)
   })
 
@@ -607,12 +608,8 @@ describe('handoff-cleanup', () => {
 
   test('휴지통 폴더 줄은 --trash 로 준 상대경로를 그대로 낸다', () => {
     make('.orch/queue/q.out', 'QUEUE-DONE\n', 4)
-    const done = spawnSync(
-      process.execPath,
-      ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--board', 'board.json', '--trash', 'rel-trash', '--apply'],
-      { env, cwd: tmp, encoding: 'utf8' },
-    )
-    assert.equal(done.status, 0, done.stderr)
+    const done = runScript(['--repo', repo, '--board', 'board.json', '--trash', 'rel-trash', '--apply'], { cwd: tmp })
+    assert.equal(done.code, 0, done.stderr)
     assert.match(done.stdout, /^휴지통 폴더: rel-trash$/m)
     assert.equal(existsSync(join(tmp, 'rel-trash/.orch/queue/q.out')), true)
   })
@@ -625,14 +622,14 @@ describe('handoff-cleanup', () => {
     make('previews/cfg.html', '<html>', 2)
     const second = join(tmp, 'trash2')
     writeFileSync(join(orch, 'config.json'), JSON.stringify({ cleanup: { folder_days: 1, previews: 'previews', trash: second }, finish: { run: 'r' } }))
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--board', 'board.json', '--apply'], { env, encoding: 'utf8' })
-    assert.equal(done.status, 0, done.stderr)
+    const done = runScript(['--repo', repo, '--board', 'board.json', '--apply'])
+    assert.equal(done.code, 0, done.stderr)
     assert.equal(existsSync(join(second, 'previews/cfg.html')), true)
 
     make('previews/cli.html', '<html>', 2)
     const third = join(tmp, 'trash3')
-    const cli = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--board', 'board.json', '--trash', third, '--apply'], { env, encoding: 'utf8' })
-    assert.equal(cli.status, 0, cli.stderr)
+    const cli = runScript(['--repo', repo, '--board', 'board.json', '--trash', third, '--apply'])
+    assert.equal(cli.code, 0, cli.stderr)
     assert.equal(existsSync(join(third, 'previews/cli.html')), true)
   })
 
@@ -706,8 +703,8 @@ describe('handoff-cleanup', () => {
       const review = make('.orch/from-workers/pr-565-review-3n09s8zy/out.md', '리뷰')
       const reviewPr = make('.orch/from-workers/review-pr-561-Zd4Ck9/A.diff', 'diff')
       const preview = make('.orch/from-workers/pr-600-preview.html', '<p>')
-      const states = JSON.stringify({ '565': 'MERGED', '561': 'CLOSED', '600': 'OPEN' })
-      ok(['--apply'], { FAKE_PR_STATES: states, FAKE_RUN_TASKS: '{}' })
+      const states = { '565': 'MERGED', '561': 'CLOSED', '600': 'OPEN' }
+      ok(['--apply'], { FAKE_RUN_TASKS: '{}' }, { states })
       assert.equal(existsSync(review), false)
       assert.equal(existsSync(reviewPr), false)
       assert.equal(existsSync(preview), true)
@@ -737,13 +734,13 @@ describe('handoff-cleanup', () => {
     test('옛 handoff/ 는 --run 을 줘도 먼저 옮기고, 닫힌 PR 은 휴지통으로, 나머지는 같은 상대 경로로 옮겨 줄마다 대응을 낸다', () => {
       const closed = make('.orch/handoff/pr-77/body.md', '닫힌 PR')
       const live = make('.orch/handoff/pr-78/body.md', '열린 PR')
-      const states = JSON.stringify({ '77': 'CLOSED', '78': 'OPEN' })
-      const dry = ok(['--run', 'R'], { FAKE_PR_STATES: states, ORCH_OUTPUT: 'short' })
+      const states = { '77': 'CLOSED', '78': 'OPEN' }
+      const dry = ok(['--run', 'R'], { ORCH_OUTPUT: 'short' }, { states })
       const moved = join(repo, '.orch/from-workers/pr-78/body.md')
       assert.match(dry.stdout, new RegExp(`^WOULD-MOVE ${live} ${moved}$`, 'm'))
       assert.match(dry.stdout, new RegExp(`^WOULD-TRASH ${join(repo, '.orch/handoff/pr-77')}$`, 'm'))
       assert.equal(existsSync(live), true, '미리 보기는 옮기지 않는다')
-      const r = ok(['--apply', '--run', 'R'], { FAKE_PR_STATES: states, ORCH_OUTPUT: 'short' })
+      const r = ok(['--apply', '--run', 'R'], { ORCH_OUTPUT: 'short' }, { states })
       assert.match(r.stdout, new RegExp(`^MOVED ${live} ${moved}$`, 'm'))
       assert.match(r.stdout, new RegExp(`^TRASHED ${join(repo, '.orch/handoff/pr-77')}$`, 'm'))
       assert.equal(readFileSync(moved, 'utf8'), '열린 PR')
@@ -752,7 +749,7 @@ describe('handoff-cleanup', () => {
       const record = JSON.parse(readFileSync(join(repo, '.orch/state/from-workers-moves.json'), 'utf8')) as { moves: { from: string; to: string }[] }
       assert.deepEqual(record.moves.map(({ from }) => from), [closed, live])
       make('.orch/handoff/pending/late/x.md', '늦게 온 파일')
-      const again = ok(['--apply'], { FAKE_PR_STATES: states, ORCH_OUTPUT: 'short' })
+      const again = ok(['--apply'], { ORCH_OUTPUT: 'short' }, { states })
       assert.match(again.stdout, /^LEGACY-HANDOFF-REAPPEARED$/m)
     })
 
@@ -763,9 +760,10 @@ describe('handoff-cleanup', () => {
       const similar = make('.orch/from-workers/pr-777/body.md', '다른 PR')
       const pending = make('.orch/from-workers/pending/worker/body.md', '대기')
       const measurement = make('.orch/from-workers/measurements/result.tsv', '측정')
-      const states = JSON.stringify({ '77': 'CLOSED', '78': 'OPEN', '79': 'MERGED', '777': 'OPEN' })
-      const r = ok(['--apply'], { FAKE_PR_STATES: states })
+      const states = { '77': 'CLOSED', '78': 'OPEN', '79': 'MERGED', '777': 'OPEN' }
+      const r = ok(['--apply'], {}, { states })
       assert.match(r.stdout, /옮김 \.orch\/from-workers\/pr-77/)
+      for (const n of ['77', '78', '79', '777']) assert.ok(portCalls().some((line) => line.startsWith(`pulls.viewJson ${n} state `)), `PR ${n} 의 상태를 읽는다`)
       assert.equal(existsSync(closed), false)
       assert.equal(existsSync(join(trash, '.orch/from-workers/pr-77/body.md')), true)
       assert.equal(existsSync(merged), false)
@@ -795,7 +793,7 @@ describe('handoff-cleanup', () => {
 
     test('PR 상태를 읽지 못하면 from-workers 폴더를 남긴다', () => {
       const closed = make('.orch/from-workers/pr-77/body.md', '닫힌 PR', 9)
-      const r = ok(['--apply'], { FAKE_GH_FAILS: '1' })
+      const r = ok(['--apply'], {}, { fails: true })
       assert.equal(existsSync(closed), true)
       assert.doesNotMatch(r.stdout, /옮김 .*from-workers/)
     })

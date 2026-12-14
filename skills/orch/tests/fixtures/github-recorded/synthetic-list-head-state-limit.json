@@ -1,0 +1,68 @@
+{
+  "name": "list-head-state-limit",
+  "source": "synthetic",
+  "method": "pulls.list",
+  "params": [
+    {
+      "state": "all",
+      "head": "feat",
+      "limit": 5,
+      "fields": "number,state",
+      "order": [
+        "head",
+        "state",
+        "limit",
+        "json"
+      ]
+    },
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "list",
+        "--head",
+        "feat",
+        "--state",
+        "all",
+        "--limit",
+        "5",
+        "--json",
+        "number,state"
+      ],
+      "opts": {
+        "cwd": "<REPO>"
+      },
+      "result": {
+        "code": 0,
+        "stdout": "[{\"number\":5,\"state\":\"OPEN\"}]\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "OPEN",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": [
+      {
+        "number": 5,
+        "state": "OPEN"
+      }
+    ]
+  }
+}

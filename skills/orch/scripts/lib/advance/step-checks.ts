@@ -35,7 +35,7 @@ import { loadConfig } from '../config.ts'
 import { deployedNow, finishFollowup, loadFollowups } from './followups.ts'
 import type { DeploySettings } from './followups.ts'
 import type { RunRow } from '../../core/deploy.ts'
-import { ghJson } from '../github/gh.ts'
+import { github, jsonResult } from '../github/port.ts'
 import { mainCheckout } from '../git.ts'
 import { boardSettings } from '../board/milestones.ts'
 import { pathOf } from '../paths.ts'
@@ -99,7 +99,7 @@ function readRecords(file: string): Record<string, CheckRecord> {
 
 function defaultMerged(repo: string): (pr: string) => MergeInfo | null {
   return (pr) => {
-    const got = ghJson<{ state?: unknown; mergedAt?: unknown; mergeCommit?: { oid?: unknown } | null }>(['pr', 'view', pr, '--json', 'state,mergedAt,mergeCommit'], { cwd: repo })
+    const got = jsonResult<{ state?: unknown; mergedAt?: unknown; mergeCommit?: { oid?: unknown } | null }>(github().pulls.viewJson(pr, 'state,mergedAt,mergeCommit', { cwd: repo }))
     if (!got.ok || !got.data) return null
     const state = got.data.state
     if (state !== 'MERGED' && state !== 'OPEN' && state !== 'CLOSED') return null

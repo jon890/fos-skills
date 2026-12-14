@@ -14,7 +14,10 @@ import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
 import { scriptServer } from '../../tests/fixtures/script-server.ts'
-import type { FakeBin, FakeRule } from '../../tests/fixtures/fake-bin.ts'
+import type { FakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { memoryCalls, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
+import type { MemorySpec } from '../../tests/fixtures/github-memory-main.ts'
+import type { MemoryFailure, MemoryState } from '../../tests/fixtures/github-memory-model.ts'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
 import { writeRecord } from '../lib/distribution/handoff-records.ts'
@@ -22,9 +25,7 @@ import { REPO_CONFIG } from '../../tests/fixtures/multi-mac.ts'
 import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
 import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
 
-const SCRIPT = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
 const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
-const RULES_PATH = 'repos/o/r/rules/branches/main'
 const HEAD_A = 'a'.repeat(40)
 const HEAD_B = 'b'.repeat(40)
 
@@ -78,7 +79,7 @@ appendFileSync(process.env.RECEIVED_DIR + '/${event}.jsonl', readFileSync(0, 'ut
 }
 
 // 틱 자식(--tick)이 결과 줄을 다 낸 뒤 TICK_EXIT_CODE 로 끝나게 하는 preload. exit 리스너에서 바꾼 종료 코드가 프로세스의 종료 코드가 된다
-const PRELOAD = `if (process.argv.some((a) => a.endsWith('orch-loop.ts')) && process.argv.includes('--tick')) {
+const PRELOAD = `if (process.argv.some((a) => a.endsWith('orch-loop.ts') || a.endsWith('orch-loop-run.ts')) && process.argv.includes('--tick')) {
   process.on('exit', () => {
     process.exitCode = Number(process.env.TICK_EXIT_CODE)
   })
@@ -116,6 +117,8 @@ beforeEach(() => {
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     ORCA: join(binDir, 'orca'),
     GH: gh.path,
+    GITHUB_MEMORY: join(tmp, 'github-memory.json'),
+    GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'),
     CLEANUP_SWEEP: join(binDir, 'sweep.ts'),
     FAKE_DIR: tmp,
     ORCH_MACHINE_DIR: join(tmp, 'machine'),
@@ -177,21 +180,30 @@ function pr(number: number, rollup: Json[], extra: Json = {}): Json {
   }
 }
 
-// 이번 실행의 gh 답. rules 는 저장소 규칙 API 의 답이다(기본은 필수 체크 test 하나)
-function github(rows: Json[], rules: FakeRule = { stdout: '["test"]\n' }, listCode = 0, extra: FakeRule[] = []): void {
-  gh.setRules([
-    { args: ['pr', 'list', '--base'], stdout: '[]\n' },
-    { args: ['pr', 'list'], stdout: `${JSON.stringify(rows)}\n`, stderr: listCode ? 'gh offline\n' : '', code: listCode },
-    { args: ['api', 'user'], stdout: 'me\n' },
-    { ...rules, args: [RULES_PATH] },
-    ...extra,
-  ])
+// 이번 실행의 GitHub 메모리 모델 명세. rules 는 main 의 필수 체크(기본은 test 하나)나 규칙 조회의 실패다.
+// 같은 base 의 열린 PR 조회는 빈 목록, 나머지 pr list 는 rows 로 답한다. extra 는 PR 사실과 check run 같은 상태와 메서드 실패를 더한다
+type Extra = { state?: Partial<MemoryState>; failures?: MemorySpec['failures'] }
+function github(rows: Json[], rules: string[] | 'plan-limited' | MemoryFailure = ['test'], listCode = 0, extra: Extra = {}): void {
+  const failed = !Array.isArray(rules) && rules !== 'plan-limited'
+  writeMemorySpec(env.GITHUB_MEMORY!, {
+    state: { user: 'me', requiredChecks: failed ? {} : { main: rules }, ...extra.state },
+    failures: { ...(failed ? { 'repos.requiredChecks': [rules] } : {}), ...extra.failures },
+    lists: [
+      { query: { base: 'main' }, rows: [] },
+      listCode ? { query: {}, failure: { kind: 'exit', code: listCode, stderr: 'gh offline\n' } } : { query: {}, rows: rows as never },
+    ],
+  })
+}
+
+// 지금까지 부른 포트 호출 가운데 그 메서드의 호출
+function portCalls(method: string): { method: string; args: unknown[] }[] {
+  return memoryCalls(env.GITHUB_MEMORY_CALLS!).filter((call) => call.method === method)
 }
 
 // 파일마다 하나 띄운 서버에서 --foreground --once 를 돈다. 호출마다 node 를 띄우고 루프 모듈을 읽는 시간을 줄인다
 const server = scriptServer(FUNCTION_SCRIPT)
 
-// preload(NODE_OPTIONS)를 쓰면 orch-loop.ts 를 실제로 띄워 틱 자식도 새 프로세스로 돈다
+// preload(NODE_OPTIONS)를 쓰면 진입점(orch-loop-run.ts)을 실제로 띄워 틱 자식도 새 프로세스로 돈다. GitHub 는 그 자식도 메모리 모델이 답한다
 function once(extra: NodeJS.ProcessEnv = {}): void {
   const args = ['--repo', repo, '--run', 'r', '--foreground', '--once']
   if (!extra.NODE_OPTIONS) {
@@ -199,8 +211,8 @@ function once(extra: NodeJS.ProcessEnv = {}): void {
     assert.equal(r.code, 0, r.stdout + r.stderr)
     return
   }
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], {
-    env: { ...env, ...extra },
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, ...args], {
+    env: { ...env, LOOP_CHILD_TICK: '1', ...extra },
     cwd: tmp,
     encoding: 'utf8',
     timeout: 60_000,
@@ -242,7 +254,7 @@ function loopCi(): Json {
 }
 
 function ruleCalls(): number {
-  return gh.calls().filter((call) => call.argv.includes(RULES_PATH)).length
+  return portCalls('repos.requiredChecks').length
 }
 
 // 브랜치 feat-<n> 의 워크트리를 만들고 그 워크트리의 worker-list 행을 가짜 orca 에 둔다
@@ -375,7 +387,7 @@ describe('알림 한 번', () => {
   })
 
   test('체크가 하나도 없는 PR 은 저장소 설정을 켰을 때 ci-passed 를 낸다', () => {
-    github([pr(1, [])], { stdout: '[]\n' })
+    github([pr(1, [])], [])
     once()
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'pending' } })
     assert.deepEqual(received('ci-passed'), [])
@@ -400,7 +412,7 @@ describe('알림 한 번', () => {
   })
 
   test('필수 체크 하나가 아직 나타나지 않았으면 이벤트가 없다', () => {
-    github([pr(1, [check('test', 'SUCCESS')])], { stdout: '["lint","test"]\n' })
+    github([pr(1, [check('test', 'SUCCESS')])], ['lint', 'test'])
     once()
     assert.deepEqual(received('ci-passed'), [])
     assert.deepEqual(received('ci-failed'), [])
@@ -422,12 +434,14 @@ describe('리뷰 계정 한도', () => {
   function reviewCheck(job: number, name = 'claude-review'): Json {
     return { __typename: 'CheckRun', name, status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `https://github.com/o/r/actions/runs/9/job/${job}` }
   }
-  const summary = (job: number, text: string): FakeRule => ({ args: [`repos/o/r/check-runs/${job}`], stdout: `${JSON.stringify({ output: { title: 'Review', summary: text } })}\n` })
+  const summary = (job: number, text: string): Json => ({ [job]: { output: { title: 'Review', summary: text } } })
+  // check run 요약들을 메모리 모델 상태로 묶는다
+  const runs = (...found: Json[]): Extra => ({ state: { checkRuns: Object.assign({}, ...found) } })
   const QUOTA = "You've hit your weekly limit · resets 6am"
 
   test('리뷰 체크가 한도로만 실패하면 worker 에게 고치라고 보내지 않고 한도와 초기화 시각을 알린다', () => {
     worker(1, 'running')
-    github([pr(1, [check('test', 'SUCCESS'), reviewCheck(101)])], undefined, 0, [summary(101, QUOTA)])
+    github([pr(1, [check('test', 'SUCCESS'), reviewCheck(101)])], undefined, 0, runs(summary(101, QUOTA)))
     once()
     assert.deepEqual(sends(), [])
     assert.deepEqual(events().map((line) => [line.kind, line.text]), [
@@ -437,9 +451,9 @@ describe('리뷰 계정 한도', () => {
   })
 
   test('알려진 리뷰 장애로 다른 PR 과 새 HEAD 가 또 한도로 실패하면 다시 알리지 않는다', () => {
-    github([pr(1, [reviewCheck(111)])], undefined, 0, [summary(111, QUOTA)])
+    github([pr(1, [reviewCheck(111)])], undefined, 0, runs(summary(111, QUOTA)))
     once()
-    github([pr(1, [reviewCheck(112)], { headRefOid: HEAD_B }), pr(2, [reviewCheck(113)])], undefined, 0, [summary(112, QUOTA), summary(113, QUOTA)])
+    github([pr(1, [reviewCheck(112)], { headRefOid: HEAD_B }), pr(2, [reviewCheck(113)])], undefined, 0, runs(summary(112, QUOTA), summary(113, QUOTA)))
     once()
     assert.deepEqual(events().map((line) => [line.kind, line.pr]), [['CI-FAILED', 1]])
     assert.equal(received('ci-failed').length, 3)
@@ -447,13 +461,13 @@ describe('리뷰 계정 한도', () => {
   })
 
   test('초기화 시각이 다르거나 기록이 오래되면 새 리뷰 장애로 다시 알린다', () => {
-    github([pr(1, [reviewCheck(121)])], undefined, 0, [summary(121, QUOTA)])
+    github([pr(1, [reviewCheck(121)])], undefined, 0, runs(summary(121, QUOTA)))
     once()
-    github([pr(1, [reviewCheck(122)], { headRefOid: HEAD_B })], undefined, 0, [summary(122, "You've hit your weekly limit · resets 9am")])
+    github([pr(1, [reviewCheck(122)], { headRefOid: HEAD_B })], undefined, 0, runs(summary(122, "You've hit your weekly limit · resets 9am")))
     once()
     const file = orchFile('state', 'review-outage.json')
     writeFileSync(file, JSON.stringify({ key: '9am', at: new Date(Date.now() - 13 * 3600 * 1000).toISOString() }))
-    github([pr(1, [reviewCheck(123)])], undefined, 0, [summary(123, "You've hit your weekly limit · resets 9am")])
+    github([pr(1, [reviewCheck(123)])], undefined, 0, runs(summary(123, "You've hit your weekly limit · resets 9am")))
     once()
     assert.deepEqual(events().map((line) => line.text), [
       'claude-review: 리뷰 계정 한도로 실패했다(초기화 6am). 고칠 실패가 아니다',
@@ -464,7 +478,7 @@ describe('리뷰 계정 한도', () => {
 
   test('한도 실패만 있던 HEAD 에서 뒤에 다른 체크가 실패하면 그 실패를 worker 에게 보낸다', () => {
     worker(1, 'running')
-    const rules = [summary(131, QUOTA)]
+    const rules = runs(summary(131, QUOTA))
     github([pr(1, [check('test', null, 'IN_PROGRESS'), reviewCheck(131)])], undefined, 0, rules)
     once()
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed', required: 'pending', quotaOnly: true } })
@@ -487,7 +501,7 @@ describe('리뷰 계정 한도', () => {
 
   test('한도 실패와 다른 실패가 섞이면 다른 실패만 worker 에게 보내고 알림 끝에 한도를 붙인다', () => {
     worker(1, 'running')
-    github([pr(1, [check('test', 'FAILURE'), reviewCheck(102)])], undefined, 0, [summary(102, QUOTA)])
+    github([pr(1, [check('test', 'FAILURE'), reviewCheck(102)])], undefined, 0, runs(summary(102, QUOTA)))
     once()
     const [{ body }] = sends()
     assert.match(body, /체크가 실패했다: test https:\/\/ci\.example\.com\/test\. 실패를 고치고/)
@@ -497,7 +511,7 @@ describe('리뷰 계정 한도', () => {
 
   test('한도 문구가 없는 리뷰 체크 실패는 지금처럼 worker 에게 고치라고 보낸다', () => {
     worker(1, 'running')
-    github([pr(1, [check('test', 'SUCCESS'), reviewCheck(103)])], undefined, 0, [summary(103, 'Review found blocking issues')])
+    github([pr(1, [check('test', 'SUCCESS'), reviewCheck(103)])], undefined, 0, runs(summary(103, 'Review found blocking issues')))
     once()
     assert.equal(sends().length, 1)
     assert.deepEqual(events().map((line) => line.text), ['claude-review: 보냈다 d1'])
@@ -506,7 +520,7 @@ describe('리뷰 계정 한도', () => {
   test('리뷰 체크 설정이 있으면 이름에 review 가 들어도 설정 밖 체크는 한도로 보지 않는다', () => {
     config({ queue: { auto_review: { review_checks: ['ai-check'] } } })
     worker(1, 'running')
-    github([pr(1, [check('test', 'SUCCESS'), reviewCheck(104)])], undefined, 0, [summary(104, QUOTA)])
+    github([pr(1, [check('test', 'SUCCESS'), reviewCheck(104)])], undefined, 0, runs(summary(104, QUOTA)))
     once()
     assert.equal(sends().length, 1)
     assert.deepEqual(events().map((line) => line.text), ['claude-review: 보냈다 d1'])
@@ -526,10 +540,7 @@ describe('필수 체크 이름', () => {
   })
 
   test('규칙이 플랜 제한(403)이면 나타난 체크 전부로 판정한다', () => {
-    github([pr(1, [check('test', 'SUCCESS'), check('lint', 'FAILURE')])], {
-      code: 1,
-      stderr: 'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)\n',
-    })
+    github([pr(1, [check('test', 'SUCCESS'), check('lint', 'FAILURE')])], 'plan-limited')
     once()
     const inputs = received('ci-failed')
     assert.equal(inputs.length, 1)
@@ -554,14 +565,14 @@ describe('필수 체크 이름', () => {
   test('규칙을 읽지 못한 base 의 PR 은 이전 값을 그대로 옮겨, 다시 읽은 틱에 같은 HEAD 의 실패를 다시 알리지 않는다', () => {
     github([pr(1, [check('test', 'FAILURE')])])
     once()
-    github([pr(1, [check('test', 'FAILURE')])], { code: 1, stderr: 'HTTP 502: Bad Gateway\n' })
+    github([pr(1, [check('test', 'FAILURE')])], { kind: 'exit', code: 1, stderr: 'HTTP 502: Bad Gateway\n' })
     once()
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed' } })
     const errors = events().filter((line) => line.kind === 'WATCH-ERROR')
     assert.equal(errors.length, 1, JSON.stringify(events()))
     assert.match(String(errors[0].text), /^ci: main 의 필수 체크 규칙을 읽지 못했다: .*HTTP 502/)
     // 열린 PR 을 읽지 못한 틱도 이전 값을 둔다
-    github([], { stdout: '["test"]\n' }, 1)
+    github([], ['test'], 1)
     once()
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed' } })
     github([pr(1, [check('test', 'FAILURE')])])
@@ -634,11 +645,10 @@ describe('worker 에게 보내기', () => {
   })
 
   describe('머지 보류 검사', () => {
-    const BODY_ARGS = ['pr', 'view', '1', '--repo', 'github.com/o/r', '--json', 'body,headRefOid']
     const holdBody = '## 확인\n- **머지 보류:** 독립 검증 대기'
     const rollup = [check('test', 'SUCCESS'), check('merge-hold', 'FAILURE')]
-    const bodyView = (body: string, headRefOid = HEAD_A): FakeRule => ({ args: BODY_ARGS, stdout: JSON.stringify({ body, headRefOid }) })
-    const bodyCalls = () => gh.calls().filter((call) => call.argv.includes('body,headRefOid')).length
+    const bodyView = (body: string, headRefOid = HEAD_A): Extra => ({ state: { prs: { 1: { body, headRefOid } } } })
+    const bodyCalls = () => portCalls('pulls.viewJson').filter((call) => call.args[1] === 'body,headRefOid').length
 
     beforeEach(() => {
       config({ queue: { hold_check: 'merge-hold' } })
@@ -646,7 +656,7 @@ describe('worker 에게 보내기', () => {
     })
 
     test('본문에 보류 줄이 있고 보류 검사만 실패하면 CI 상태와 훅은 실패를 기록하고 알림은 보내지 않는다', () => {
-      github([pr(1, rollup)], undefined, 0, [bodyView(holdBody)])
+      github([pr(1, rollup)], undefined, 0, bodyView(holdBody))
       once()
       assert.equal(bodyCalls(), 1)
       assert.deepEqual(loopCi()['1'], { head: HEAD_A, state: 'failed', required: 'passed', holdOnly: true })
@@ -656,9 +666,9 @@ describe('worker 에게 보내기', () => {
     })
 
     test('같은 HEAD 에서 보류 줄이 없어지면 검사 실패를 한 번 보낸다', () => {
-      github([pr(1, rollup)], undefined, 0, [bodyView(holdBody)])
+      github([pr(1, rollup)], undefined, 0, bodyView(holdBody))
       once()
-      github([pr(1, rollup)], undefined, 0, [bodyView('## 확인\n독립 검증 완료')])
+      github([pr(1, rollup)], undefined, 0, bodyView('## 확인\n독립 검증 완료'))
       once()
       once()
       assert.equal(sends().length, 1)
@@ -668,9 +678,9 @@ describe('worker 에게 보내기', () => {
     })
 
     test('같은 HEAD 에서 다른 검사도 실패하면 그 실패만 보낸다', () => {
-      github([pr(1, rollup)], undefined, 0, [bodyView(holdBody)])
+      github([pr(1, rollup)], undefined, 0, bodyView(holdBody))
       once()
-      github([pr(1, [check('test', 'FAILURE'), rollup[1]])], undefined, 0, [bodyView(holdBody)])
+      github([pr(1, [check('test', 'FAILURE'), rollup[1]])], undefined, 0, bodyView(holdBody))
       once()
       assert.equal(sends().length, 1)
       assert.match(sends()[0].body, /test https:\/\/ci\.example\.com\/test/)
@@ -679,9 +689,9 @@ describe('worker 에게 보내기', () => {
     })
 
     test('본문 조회가 실패하거나 조회한 HEAD 가 다르면 기존대로 실패를 보낸다', () => {
-      github([pr(1, rollup)], undefined, 0, [{ args: BODY_ARGS, code: 1 }])
+      github([pr(1, rollup)], undefined, 0, { failures: { 'pulls.viewJson': [{ kind: 'exit', code: 1 }] } })
       once()
-      github([pr(1, rollup, { headRefOid: HEAD_B })], undefined, 0, [bodyView(holdBody)])
+      github([pr(1, rollup, { headRefOid: HEAD_B })], undefined, 0, bodyView(holdBody))
       once()
       assert.equal(sends().length, 2)
       for (const sent of sends()) assert.match(sent.body, /merge-hold/)
@@ -689,7 +699,7 @@ describe('worker 에게 보내기', () => {
 
     test('키가 없거나 설정한 이름의 검사가 실패하지 않으면 본문을 읽지 않는다', () => {
       config({})
-      github([pr(1, rollup)], undefined, 0, [bodyView(holdBody)])
+      github([pr(1, rollup)], undefined, 0, bodyView(holdBody))
       once()
       config({ queue: { hold_check: 'merge-hold' } })
       github([pr(1, [check('test', 'FAILURE'), check('merge-hold', 'SUCCESS')], { headRefOid: HEAD_B })])
@@ -752,12 +762,7 @@ describe('worker 에게 보내기', () => {
 
 describe('머지 알림', () => {
   function merged(number: number, opts: { state?: string } = {}): void {
-    gh.setRules([
-      { args: ['pr', 'list', '--base'], stdout: '[]\n' },
-      { args: ['pr', 'list'], stdout: '[]\n' },
-      { args: ['api', 'user'], stdout: 'me\n' },
-      { args: ['pr', 'view', String(number)], stdout: `${JSON.stringify({ state: opts.state ?? 'MERGED', headRefName: `feat-${number}`, mergeCommit: { oid: 'c0ffee' } })}\n` },
-    ])
+    github([], ['test'], 0, { state: { prs: { [number]: { state: opts.state ?? 'MERGED', headRefName: `feat-${number}`, mergeCommit: { oid: 'c0ffee' } } } } })
   }
 
   test('앞 틱에 본 내 PR 이 MERGED 로 닫히면 그 브랜치의 살아 있는 dispatch 에 한 번 알린다', () => {
@@ -798,7 +803,9 @@ describe('머지 알림', () => {
 test('base 의 같은 workflow 도 실패하면 worker 에게 보내지 않고 코디네이터에게만 알린다', () => {
   worker(1, 'running')
   const failed = { ...check('ci', 'FAILURE'), detailsUrl: 'https://github.com/o/r/actions/runs/123/job/1' }
-  github([pr(1, [failed])], { stdout: '[]' }, 0, [
+  github([pr(1, [failed])], [])
+  // base workflow 조회는 포트 밖 호출(lib/github/outside.ts)이라 가짜 gh 가 답한다
+  gh.setRules([
     { args: ['repos/o/r/actions/runs/123'], stdout: JSON.stringify({ workflow_id: 42 }) },
     { args: ['repos/o/r/actions/workflows/42/runs?branch=main&event=push&status=completed&per_page=1'], stdout: JSON.stringify({ workflow_runs: [{ status: 'completed', updated_at: new Date().toISOString(), conclusion: 'failure' }] }) },
   ])
@@ -810,7 +817,9 @@ test('base 의 같은 workflow 도 실패하면 worker 에게 보내지 않고 �
 test('base CI 판정이 예외로 끝나도 기존 worker 전달을 계속한다', () => {
   worker(1, 'running')
   const failed = { ...check('ci', 'FAILURE'), detailsUrl: 'https://github.com/o/r/actions/runs/123/job/1' }
-  github([pr(1, [failed])], { stdout: '[]' }, 0, [
+  github([pr(1, [failed])], [])
+  // base workflow 조회는 포트 밖 호출(lib/github/outside.ts)이라 가짜 gh 가 답한다
+  gh.setRules([
     { args: ['repos/o/r/actions/runs/123'], stdout: JSON.stringify({ workflow_id: 42 }) },
     { args: ['repos/o/r/actions/workflows/42/runs?branch=main&event=push&status=completed&per_page=1'],
       stdout: JSON.stringify({ workflow_runs: [{ status: 'completed', conclusion: 'failure', updated_at: { valueOf: null, toString: null } }] }) },

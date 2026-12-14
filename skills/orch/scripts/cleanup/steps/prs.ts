@@ -29,7 +29,8 @@ import { BY_PR, git, lines, truthy } from './shared.ts'
 import { ConfigError } from '../../lib/config.ts'
 import type { Log, Owners, Pr } from './shared.ts'
 import { PrLookup, cachedMerged, rememberMerged } from '../../lib/pr/pr-lookup.ts'
-import { apiTarget, gh, ghJson, isOwnPr, ownAuthors } from '../../lib/github/gh.ts'
+import { apiTarget, isOwnPr, ownAuthors } from '../../lib/github/gh.ts'
+import { github, jsonResult } from '../../lib/github/port.ts'
 import { isObject } from '../../core/json.ts'
 
 const MAX_VARIANTS = 4
@@ -99,14 +100,9 @@ function ensureCommit(repo: string, pr: Pr): void {
 // `gh pr view --json commits` 가 돌려주는 PR 의 커밋 해시 집합. 조회가 실패하거나 모양이 다르면 null 이다.
 // update-branch 로 합친 머지 커밋도 목록에 든다. gh 는 커밋을 앞쪽 100 개까지만 준다.
 function prCommitOids(repo: string, pr: Pr): Set<string> | null {
-  const done = gh(['pr', 'view', String(pr.number), '--json', 'commits'], { cwd: repo })
-  if (done.code !== 0) return null
-  let data: unknown
-  try {
-    data = JSON.parse(done.stdout)
-  } catch {
-    return null
-  }
+  const done = github().pulls.viewJson(String(pr.number), 'commits', { cwd: repo })
+  if (!done.ok) return null
+  const data: unknown = done.value
   if (!isObject(data) || !Array.isArray(data.commits)) return null
   const oids = new Set<string>()
   for (const commit of data.commits) if (isObject(commit) && typeof commit.oid === 'string') oids.add(commit.oid)
@@ -214,8 +210,10 @@ export function protectedReason(repo: string, branch: string, base: string): str
   // 열린 PR 의 base 목록을 저장소마다 한 번 읽는다. 읽지 못했거나 잘렸으면 이 이름만 따로 묻는다
   const bases = lookupOf(repo).openBases()
   if (bases) return bases.has(branch) ? '다른 열린 PR 의 base 이거나 조회 실패' : null
-  const done = gh(['pr', 'list', '--state', 'open', '--base', branch, '--json', 'number', '--jq', 'length'], { cwd: repo, cache: false })
-  if (done.code !== 0 || (done.stdout.trim() !== '' && done.stdout.trim() !== '0')) return '다른 열린 PR 의 base 이거나 조회 실패'
+  const done = github().pulls.list({ state: 'open', base: branch, fields: 'number', jq: 'length' }, { cwd: repo, cache: false })
+  // 옛 판정 그대로: 0 이 아닌 종료나 빈 줄도 0 도 아닌 출력이면 막는다. 빈 출력은 해석 실패로 오지만 막지 않는다
+  const out = done.ok ? String(done.value) : done.failure.kind === 'parse' ? done.failure.stdout.trim() : null
+  if (out === null || (out !== '' && out !== '0')) return '다른 열린 PR 의 base 이거나 조회 실패'
   return null
 }
 
@@ -271,7 +269,7 @@ export function ownersOf(repo: string, onFail: (why: string) => void): Owners {
     if (read) return found
     read = true
     try {
-      const view = ghJson<unknown>(['repo', 'view', '--json', 'url'], { cwd: repo })
+      const view = jsonResult<unknown>(github().repos.info(null, 'url', { cwd: repo }))
       const url = view.ok && isObject(view.data) && typeof view.data.url === 'string' ? view.data.url : ''
       const host = apiTarget(url)?.host
       if (!view.ok) onFail(view.error)

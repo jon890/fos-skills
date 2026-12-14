@@ -16,21 +16,22 @@ import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { isObject } from '../../core/json.ts'
-import { apiTarget, GhRateLimit, ghJson } from '../github/gh.ts'
+import { apiTarget, GhRateLimit } from '../github/gh.ts'
+import { github, jsonResult } from '../github/port.ts'
+import { CLOSED_FIELDS, CLOSED_PAGE, closedQuery } from '../github/pr-queries.ts'
 import { ensure, pathOf } from '../paths.ts'
 
 type Json = Record<string, any>
 export type Launch = { dispatch: string; at: string }
 export type ClosedPrs = { found: Map<string, Json[]>; failed: Map<string, string>; limited: boolean }
 
-export const FIELDS = 'number,url,headRefName,headRefOid,createdAt,closedAt,mergedAt,state'
+export const FIELDS = CLOSED_FIELDS
 export const BATCH = 100
-export const PAGE = 100
+export const PAGE = CLOSED_PAGE
 export const LIST_LIMIT = 1000
 export const QUIET_TTL = 1800
 const ENDED_TTL = 86_400
 const CACHE_FILE = 'routing-closed.json'
-const NODE_FIELDS = FIELDS.replaceAll(',', ' ')
 // gh-call.ts 의 throwOnGhRateLimit 과 같은 꼴이다. 그 함수는 머지 전 검사 안에서만 던지므로 여기서는 오류 문장으로 읽는다
 const LIMIT_TEXT = /\b(?:API rate limit (?:already )?exceeded|RATE_LIMITED|HTTP 429|secondary rate limit)\b/i
 const ms = (value: unknown): number => typeof value === 'string' ? Date.parse(value) : NaN
@@ -39,12 +40,7 @@ export function rateLimited(error: unknown): boolean {
   return error instanceof GhRateLimit || LIMIT_TEXT.test(error instanceof Error ? error.message : String(error))
 }
 
-// 브랜치 목록으로 GraphQL 질의 하나를 만든다. 이름은 JSON 문자열로 넣는다. GraphQL 문자열의 탈출 규칙이 JSON 과 같다
-export function closedQuery(owner: string, name: string, branches: readonly string[]): string {
-  const parts = branches.map((branch, i) =>
-    `h${i}: pullRequests(headRefName: ${JSON.stringify(branch)}, first: ${PAGE}, states: [CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { pageInfo { hasNextPage } nodes { ${NODE_FIELDS} } }`)
-  return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${parts.join(' ')} } }`
-}
+export { closedQuery }
 
 // gh-budget.ts 의 budgetGh 처럼 ORCH_GH_CACHE=0 이나 ORCH_GH_CACHE_TTL_SECONDS=0 이면 읽기와 쓰기를 모두 끈다
 function cacheOff(): boolean {
@@ -84,7 +80,7 @@ function writeCache(repo: string, fresh: Record<string, Entry>, now: number): vo
 }
 
 function repoTarget(repo: string): { host: string; owner: string; name: string } | null {
-  const view = ghJson<{ url?: unknown }>(['repo', 'view', '--json', 'url'], { cwd: repo })
+  const view = jsonResult<{ url?: unknown }>(github().repos.info(null, 'url', { cwd: repo }))
   if (!view.ok) { if (rateLimited(view.error)) throw new GhRateLimit('', 'graphql', undefined, false); return null }
   const found = isObject(view.data) && typeof view.data.url === 'string' ? apiTarget(view.data.url) : null
   const [owner, name] = found ? found.slug.split('/') : []
@@ -98,7 +94,7 @@ function aliasPrs(field: unknown): Json[] | null {
 }
 
 function listOne(repo: string, branch: string): Json[] {
-  const got = ghJson<Json[]>(['pr', 'list', '--head', branch, '--state', 'closed', '--limit', String(LIST_LIMIT), '--json', FIELDS], { cwd: repo, timeoutMs: 10_000, cache: false })
+  const got = jsonResult<Json[]>(github().pulls.list({ state: 'closed', head: branch, limit: LIST_LIMIT, fields: FIELDS, order: ['head', 'state', 'limit', 'json'] }, { cwd: repo, timeoutMs: 10_000, cache: false }))
   if (!got.ok) throw new Error(got.error)
   if (!Array.isArray(got.data) || !got.data.every(isObject) || got.data.length >= LIST_LIMIT) throw new Error('종료 PR 조회 한도 도달')
   return got.data
@@ -126,7 +122,7 @@ export function closedPrs(repo: string, launches: Map<string, Launch>, now = Dat
     for (let at = 0; at < todo.length; at += BATCH) {
       const chunk = todo.slice(at, at + BATCH)
       if (!target) { single.push(...chunk); continue }
-      const done = ghJson<unknown>(['api', 'graphql', '--hostname', target.host, '-f', `query=${closedQuery(target.owner, target.name, chunk)}`], { cwd: repo, timeoutMs: 30_000, cache: false })
+      const done = jsonResult<unknown>(github().pulls.closedByHeads({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, { cwd: repo }))
       if (!done.ok && rateLimited(done.error)) throw new GhRateLimit(target.host, 'graphql', undefined, false)
       const data = done.ok && isObject(done.data) && isObject(done.data.data) && isObject(done.data.data.repository) ? done.data.data.repository : null
       chunk.forEach((branch, i) => {

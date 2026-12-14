@@ -56,8 +56,8 @@ test('공유 가짜의 성공·실패·상태 변화·SWEEP pid 가 실행 파�
   fx.processes = [{ pid: 'SWEEP', cwd: fx.repo, command: 'cleanup-sweep' }, { pid: 501, cwd: fx.repo, command: 'zsh' }]
   fx.terminals = [{ handle: 'term_shell', worktreePath: fx.repo }]
   const cases: [string, string[]][] = [
-    [fx.env.GH!, ['repo', 'view']],
-    [fx.env.GH!, ['api', 'user']], // 빈 사용자 조회는 실패한다
+    [join(fx.bin, 'gh'), ['repo', 'view']],
+    [join(fx.bin, 'gh'), ['api', 'user']], // 빈 사용자 조회는 실패한다
     [fx.env.ORCA!, ['terminal', 'list']],
     [fx.env.ORCA!, ['terminal', 'close', '--terminal', 'term_shell']],
     ['lsof', ['-d', 'cwd', '-Fpn']],
