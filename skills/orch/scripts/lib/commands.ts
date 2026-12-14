@@ -58,7 +58,7 @@ export function hasRequestJsonArgs(args: string[]): boolean {
     if (!tokens[i].startsWith('--')) continue
     const [name, value] = tokens[i].slice(2).split('=', 2)
     if (name && ['json', 'delivery-id', 'after-version'].some((option) => option.startsWith(name))) return true
-    if (value === undefined && (name === 'body' || (name.length >= 2 && 'title'.startsWith(name)) || (name.length >= 3 && 'reason'.startsWith(name)))) i++
+    if (value === undefined && (name === 'body' || (name.length >= 2 && 'title'.startsWith(name)) || (name.length >= 3 && 'reason'.startsWith(name)) || name === 'no-knowledge')) i++
   }
   return false
 }
