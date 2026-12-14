@@ -31,7 +31,7 @@ import { context, isReport, payload, readyOf } from '../spec/completion.ts'
 import { finishStarted } from '../queue/finish-marks.ts'
 import { acquireLock, releaseLock } from '../coordinator/events.ts'
 import { apiTarget, ghJson } from '../github/gh.ts'
-import { readTtl } from '../github/gh-budget.ts'
+import { closedPrs, FIELDS, rateLimited } from './closed-prs.ts'
 import { launchHistory, type LaunchHistory } from '../launch/launch-history.ts'
 import { orcaJson } from '../orca.ts'
 import { ensure, pathOf } from '../paths.ts'
@@ -87,7 +87,6 @@ export type QuestionEvent = { at: string; answered_at: string | null }
 export type RoutingEvents = { ready_at: string | null; questions: QuestionEvent[] | null; ci: Array<{ at: string; conclusion: string | null }> | null }
 
 const CI_FAILURES = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE'])
-const FIELDS = 'number,url,headRefName,headRefOid,createdAt,closedAt,mergedAt,state'
 const VIEW_FIELDS = `${FIELDS},title,additions,deletions,changedFiles`
 export const MESSAGE_LIMIT = 200
 export const MAX_MESSAGE_LIMIT = MESSAGE_LIMIT * 32
@@ -547,13 +546,22 @@ export function liveEvents(rows: LaunchHistory[], now = Date.now()): RoutingEven
   return got ? { ready_at: got.ready_at, questions: got.asked, ci: null } : null
 }
 
+// 기록하고 실패 이유를 낸다. 훑기는 한도 오류를 보고 멈춘다
+async function tryRecord(repo: string, pr: number, outcome: Outcome): Promise<Error | null> {
+  try { await collect(repo, pr, outcome); return null }
+  catch (e) { return e instanceof Error ? e : new Error(String(e)) }
+}
+const oneLine = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/\s+/g, ' ')
+
 export async function recordRouting(repo: string, pr: number, outcome: Outcome): Promise<void> {
-  try { await collect(repo, pr, outcome) }
-  catch (e) { process.stderr.write(`ROUTING-LOG-FAIL ${pr} ${String((e as Error).message).replace(/\s+/g, ' ')}\n`) }
+  const error = await tryRecord(repo, pr, outcome)
+  if (error) process.stderr.write(`ROUTING-LOG-FAIL ${pr} ${oneLine(error)}\n`)
 }
 
 // run 지정과 무관하다. 기록 뒤의 새 이력이 있으면 재사용한 브랜치도 다시 조회한다.
+// 닫힌 PR 은 lib/usage/closed-prs.ts 가 묶어 읽고 캐시한다. GitHub API 한도에 걸리면 남은 브랜치를 두고 한 줄만 알린다
 export async function sweepRouting(repo: string, now = Date.now()): Promise<void> {
+  const stop = (left: number) => process.stderr.write(`ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 ${left}개는 다음 훑기에서 읽는다\n`)
   try {
     const records = routingRecords(repo)
     const allHistory = launchHistory(repo)
@@ -565,32 +573,27 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
       // 이력은 추가된 순서다. 시작 시각이 같아도 실행마다 dispatch 가 다르다.
       branches.set(branch, row)
     }
-    for (const [branch, launch] of branches) {
+    if (!branches.size) return
+    const closed = closedPrs(repo, branches, now)
+    if (closed.limited) return stop(branches.size)
+    let left = branches.size
+    for (const branch of branches.keys()) {
+      left--
+      const failed = closed.failed.get(branch)
+      if (failed !== undefined) { process.stderr.write(`ROUTING-LOG-FAIL ${branch} ${oneLine(failed)}\n`); continue }
       try {
-        const args = ['pr', 'list', '--head', branch, '--state', 'closed', '--limit', '1000', '--json', FIELDS]
-        const got = ghJson<Json[]>(args, {
-          cwd: repo, timeoutMs: 10_000, cacheKey: `routing-closed:${launch.dispatch}`,
-          ttlSeconds: (result) => {
-            const rows: unknown = JSON.parse(result.stdout)
-            if (!Array.isArray(rows) || !rows.every(object)) return 0
-            // 이번 실행 뒤에 열린 PR 이 끝났을 때만 오래 기억한다.
-            const started = ms(launch.at)
-            const ended = rows.some(pr => ms(pr.createdAt) >= started && ms(pr.mergedAt ?? pr.closedAt) > started)
-            return readTtl(args, result, ended)
-          },
-        })
-        if (!got.ok) throw new Error(got.error)
-        const prs = got.data
-        if (!Array.isArray(prs) || prs.length >= 1000) throw new Error('종료 PR 조회 한도 도달')
+        const prs = closed.found.get(branch) ?? []
         for (const pr of prs) {
           if (pr.state !== 'CLOSED' && pr.state !== 'MERGED') continue
           if (pr.state === 'MERGED' && finishStarted(repo, pr.number)) continue
           if (!dispatchesFor(pr, prs, allHistory).length) continue
-          await recordRouting(repo, pr.number, pr.state === 'MERGED' ? 'merged' : 'closed')
+          const error = await tryRecord(repo, pr.number, pr.state === 'MERGED' ? 'merged' : 'closed')
+          if (error && rateLimited(error)) return stop(left + 1)
+          if (error) process.stderr.write(`ROUTING-LOG-FAIL ${pr.number} ${oneLine(error)}\n`)
         }
       } catch (e) {
-        process.stderr.write(`ROUTING-LOG-FAIL ${branch} ${String((e as Error).message).replace(/\s+/g, ' ')}\n`)
+        process.stderr.write(`ROUTING-LOG-FAIL ${branch} ${oneLine(e)}\n`)
       }
     }
-  } catch (e) { process.stderr.write(`ROUTING-LOG-FAIL sweep ${String((e as Error).message).replace(/\s+/g, ' ')}\n`) }
+  } catch (e) { process.stderr.write(`ROUTING-LOG-FAIL sweep ${oneLine(e)}\n`) }
 }
