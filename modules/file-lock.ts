@@ -56,6 +56,7 @@ export function replaceStale(lock: string, seen: Seen, token: string): boolean {
     renameSync(tmp, lock)
     return true
   } finally {
+    // oxlint-disable-next-line eslint/no-unsafe-finally -- 임시 파일 삭제 실패는 호출자에게 알려야 한다.
     try { unlinkSync(tmp) } catch (error) { if (!missing(error)) throw error }
   }
 }

@@ -30,7 +30,6 @@ import { POLICY, REPO_CONFIG } from '../../tests/fixtures/multi-mac.ts'
 import { BOT, BOT_SETTING, receipt } from '../../tests/fixtures/codex-review.ts'
 
 const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
-const RULES_PATH = 'repos/o/r/rules/branches/main'
 const RUN = 'run_t'
 const HEAD_A = 'a'.repeat(40)
 const HEAD_B = 'b'.repeat(40)
@@ -689,7 +688,7 @@ describe('보류 표시', () => {
     github([pr(1)])
     once()
     assert.deepEqual(events('AUTO-MERGE'), [])
-    assert.ok(events('WATCH-ERROR').some((row) => /^auto-merge: 지시서를 읽지 못해 머지 보류를 확인할 수 없다/.test(String(row.text))))
+    assert.ok(events('WATCH-ERROR').some((row) => String(row.text).startsWith('auto-merge: 지시서를 읽지 못해 머지 보류를 확인할 수 없다')))
   })
 })
 

@@ -1,7 +1,7 @@
 // 공통 동작의 정의 위치를 확인해 다시 사본이 생기지 않게 한다.
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { join, relative } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 const scripts = fileURLToPath(new URL('../../scripts/', import.meta.url))

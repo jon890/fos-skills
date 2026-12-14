@@ -2,19 +2,16 @@
 // 가짜 orca 는 ORCA 환경 변수로 넣는다. lib/orca.ts 는 ORCA_CLI_COMMAND 를 읽지 않는다.
 
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, mock, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { ageSeconds, dismissQuestion, poll, readDismissed, REPLY_LIMIT, snapshot, unanswered } from './questions.ts'
 import { clearLimitCheck, recordWorkerLimited } from '../worker/worker-limited.ts'
 import { main as closeQuestion } from '../../question/close-question.ts'
 import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
 import { withGitHub } from '../github/port.ts'
 
-const SCRIPT = fileURLToPath(new URL('../../wait/watch-questions.ts', import.meta.url))
 
 // state.json 을 읽어 답한다. raw 가 있으면 그것을 그대로 내고 rc 로 끝난다.
 // check --all 은 부를 때마다 checkSeq 의 다음 값(ok 나 fail)을 따른다. 다 쓰면 마지막 값을 되풀이한다.
@@ -467,14 +464,9 @@ describe('ageSeconds', () => {
   })
 })
 
-type Result = { code: number | null; stdout: string; stderr: string }
 
 function seenFile(): string {
   return join(tmp, '.orch/state/questions-seen.json')
-}
-
-function lines(text: string, prefix: string): string[] {
-  return text.split('\n').filter((line) => line.startsWith(prefix))
 }
 
 describe('poll 기록과 재알림', () => {
@@ -598,7 +590,7 @@ test('다른 Task 가 같은 워크트리 브랜치의 PR 을 끝냈으면 질�
     }
     withGitHub(github, () => {
       assert.equal(closedReason(q, 'r', tmp, lookup) !== null, state !== 'OPEN')
-      assert.equal((github.calls[0]?.args[0] as { head?: string }).head, 'retry-feature')
+      assert.equal((github.calls[0]!.args[0] as { head?: string }).head, 'retry-feature')
       assert.equal(closedReason(q, 'r', tmp, { ...lookup, branches: new Map([['other', '/work/other']]) }), null)
       github.failNext('pulls.list', { kind: 'offline' })
       assert.equal(closedReason(q, 'r', tmp, lookup), null)

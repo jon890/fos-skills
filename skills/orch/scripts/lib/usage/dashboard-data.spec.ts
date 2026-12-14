@@ -281,10 +281,8 @@ test('진행 중인 작업도 띄우기 이력의 이유와 그때의 1등으로
 
 test('모든 토큰과 비용 기록이 빠져도 작업 합계와 개요 평균에 빠진 건수가 남는다', () => {
   const end = new Date(weekStart(NOW) + 3600_000).toISOString()
-  write(a, 'routing-log.jsonl', [
-    ...[1, 2].map(pr => record('test/alpha', pr, end, { tokens: null, tokens_source: 'unavailable' },
-      [{ dispatch: `missing-${pr}`, at: end, effective: opus, opened_pr: true, tokens: null }])),
-  ])
+  write(a, 'routing-log.jsonl', [1, 2].map(pr => record('test/alpha', pr, end, { tokens: null, tokens_source: 'unavailable' },
+    [{ dispatch: `missing-${pr}`, at: end, effective: opus, opened_pr: true, tokens: null }])))
   const context = ctx()
   const data = snapshot(context)
   const missing = { value: null, reason: '토큰 기록 없음', missing: 2 }

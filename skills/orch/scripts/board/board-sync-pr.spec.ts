@@ -97,6 +97,33 @@ describe('board-sync', () => {
     assert.deepEqual(r.board.a.details, [step('1. 구현', true), step('2. 머지 #7', true)])
   })
 
+  test('PR 2466 머지에서 본문에 같은 PR 번호가 있어도 514 10차 비교 대기를 남긴다', () => {
+    states['2466'] = 'MERGED'
+    const waiting = '38. [wait: 514 10차 비교 끝] #2466 머지. dev DB VM 반영은 514 10차 비교 뒤'
+    const r = sync([{ id: 'rotation', status: 'doing', pr: 2466, details: ['37. PR #2466 반영', waiting] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.notEqual(r.board.rotation.status, 'done')
+    assert.deepEqual(r.board.rotation.details, [step('37. PR #2466 반영', true), step(waiting, false)])
+  })
+
+  test('PR 2466 머지에서 같은 PR 머지 조건만 끝내고 다른 PR 과 사건 대기를 남긴다', () => {
+    states['2466'] = 'MERGED'
+    const same = '1. [wait: PR #2466 머지] 다음 단계 준비'
+    const other = '2. [wait: #2467 merge] 후속 PR 반영 준비 (#2466)'
+    const event = '3. [wait: 사건 dev-deploy] PR #2466 배포 확인'
+    const r = sync([{ id: 'merge-wait', status: 'doing', pr: 2466, details: [same, other, event] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(r.board['merge-wait'].details, [step(same, true), step(other, false), step(event, false)])
+  })
+
+  test('merge 사건을 지정한 대기 단계는 지정한 PR 이 머지될 때 끝낸다', () => {
+    states['2466'] = 'MERGED'
+    const waiting = '1. [wait] 다음 단계 준비 (#2466 merge)'
+    const r = sync([{ id: 'tagged-wait', status: 'wait', details: [waiting] }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.deepEqual(r.board['tagged-wait'].details, [step(waiting, true)])
+  })
+
   test('체크박스 단계는 보드 명령이 done 값으로 끝내고 본문에 표시를 저장하지 않는다', () => {
     states['7'] = 'MERGED'
     const r = sync([

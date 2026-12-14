@@ -22,12 +22,12 @@
 | `core/config-zone.ts` (새) | `readKeys`, 오류 메시지 함수 `configError`. 절 꺼내기, 모르는 키 검사, 값 꼴 판정, 기본값 채우기 | `core/config.ts`, `core/config-keys.ts` |
 | `core/config.ts` | `ConfigError`, 절 이름 목록, 옮기지 않은 절의 `*_KEYS` 와 `section`. 옮긴 절의 `*_KEYS` 는 표에서 만든다 | `core/config-keys.ts` 추가 |
 | `core/config-schema.ts` | zod 검사. 옮긴 절은 표의 값 꼴을 먼저 돌리고 엄격한 검사만 더한다. `docOf`, `activeKeys` 와 표에서 옮긴 타입은 지금 이름으로 다시 내보낸다 | `core/config-keys.ts` 추가 |
-| 읽는 명령(`loop/steps/context.ts`, `lib/movement.ts`, `lib/gh.ts`, `core/refresh.ts`, `queue/steps/setup.ts`, `queue/notify-conflicts.ts`) | 자기가 읽는 키를 `readKeys` 로 받는다 | `core/config-zone.ts` |
+| 읽는 명령(`loop/steps/context.ts`, `lib/advance/movement.ts`, `lib/github/gh.ts`, `core/refresh.ts`, `queue/steps/setup.ts`, `queue/notify-conflicts.ts`) | 자기가 읽는 키를 `readKeys` 로 받는다 | `core/config-zone.ts` |
 
 의존 방향은 `config-keys` ← `config` ← `config-zone` ← 명령이고, `config-keys` ← `config-schema` 가 따로 있다.
 `core-boundary.spec.ts` 는 `import type` 도 의존으로 센다. 표가 `config.ts` 의 `Section`, `Config` 를 타입으로만 불러와도 순환으로 실패하므로, 표는 절 이름을 글자로 직접 쓴다. 같은 이유로 표는 `ConfigError` 를 던지지 않고 이유 글을 돌려주며, 기본값 상수를 표가 갖는다.
-지금 `core/loop.ts` 의 `DEFAULT_TICK_SEC`, `DEFAULT_STALL_TICKS`, `core/movement.ts` 의 `DEFAULT_IDLE_MIN`, `lib/notice-digest.ts` 의 `DEFAULT_DIGEST_SEC`, `lib/stall-retry.ts` 의 `DEFAULT_STALL_ERROR_RETRIES`, `loop/steps/context.ts` 의 `DEFAULT_REQUEST_ACK_SEC` 는 표의 값을 다시 내보내는 이름으로 바꾼다. `loop/steps/context.ts` 안에 따로 적은 `const DEFAULT_TICK_SEC = 300` 은 지운다.
-`lib/config-reference.ts` 처럼 검사표에서 `KeyDoc` 타입을 불러오는 곳은 검사표가 다시 내보내므로 바꾸지 않는다.
+지금 `core/loop.ts` 의 `DEFAULT_TICK_SEC`, `DEFAULT_STALL_TICKS`, `core/movement.ts` 의 `DEFAULT_IDLE_MIN`, `lib/coordinator/notice-digest.ts` 의 `DEFAULT_DIGEST_SEC`, `lib/worker/stall-retry.ts` 의 `DEFAULT_STALL_ERROR_RETRIES`, `loop/steps/context.ts` 의 `DEFAULT_REQUEST_ACK_SEC` 는 표의 값을 다시 내보내는 이름으로 바꾼다. `loop/steps/context.ts` 안에 따로 적은 `const DEFAULT_TICK_SEC = 300` 은 지운다.
+`lib/setup/config-reference.ts` 처럼 검사표에서 `KeyDoc` 타입을 불러오는 곳은 검사표가 다시 내보내므로 바꾸지 않는다.
 
 새 서비스나 새 파일 형식은 만들지 않는다. `loadConfig` 의 파일 단위 검사(깨진 JSON, 모르는 절, 지운 절과 키)는 지금 자리에 둔다.
 
@@ -82,7 +82,7 @@ DECISION3 을 지키는 규칙은 넷이다.
 3. **모르는 키 검사는 절 단위로 지금처럼 한다.** 아는 키 목록이 표에서 오므로 명령마다 넘기던 목록이 어긋날 일이 없다.
 4. **값 꼴이 명령마다 다르면 표에 공통 꼴과 명령별 꼴을 함께 둔다.** 다른 명령은 `readKeys(..., { reader: '<명령>' })` 로 자기 꼴을 고른다. 호출 자리에서 꼴을 새로 만들지 않으므로 검사표가 모든 꼴을 알 수 있다.
 
-설정 오류를 아예 내지 않는 읽기는 `readKeys` 로 옮기지 않는다. 지금 `pipeline.main_repos` 를 읽는 `lib/main-coordinator.ts` 의 `coveredRepos` 는 설정 파일이 깨져도 빈 목록으로 넘어가고, 틀린 항목만 빼고 읽는다. 이 함수는 그대로 두고, 표의 `main_repos` 항목 설명에 이 읽기가 표 밖에 있다고 적는다.
+설정 오류를 아예 내지 않는 읽기는 `readKeys` 로 옮기지 않는다. 지금 `pipeline.main_repos` 를 읽는 `lib/coordinator/main-coordinator.ts` 의 `coveredRepos` 는 설정 파일이 깨져도 빈 목록으로 넘어가고, 틀린 항목만 빼고 읽는다. 이 함수는 그대로 두고, 표의 `main_repos` 항목 설명에 이 읽기가 표 밖에 있다고 적는다.
 지금 받아 주던 값은 값 꼴이 계속 받는다. finish 절의 시간 키처럼 글자로 적은 숫자를 받던 키는 `numberLike` 꼴로 옮긴다.
 
 pipeline 절을 읽는 곳의 지금 기준(2026-12-13 코드 대조):
@@ -92,12 +92,12 @@ pipeline 절을 읽는 곳의 지금 기준(2026-12-13 코드 대조):
 | `tick_sec`, `digest_sec`, `request_ack_sec`, `slow_sec` | `loop/steps/context.ts` | 수가 아니거나 0 이하이거나 유한하지 않은 값 | 기본값 | `positiveNumber`. 상한은 검사표만 본다 |
 | `stall_ticks` | `context.ts` 가 `core/loop.ts` 의 `stallTicks` 로 | 객체가 아니거나, 모르는 하위 키, 0 이상 정수가 아닌 하위 값 | 거절 | 판정을 표의 꼴로 옮기고 `stallTicks` 는 그 꼴을 부른다 |
 | `stall_error_retries` | `context.ts` | 0 이상 정수가 아닌 값 | 기본값 | `nonNegativeInt` |
-| `idle_min`, `idle_exited` | `lib/movement.ts` | 0 미만이거나 수가 아닌 값, 참거짓이 아닌 값 | 기본값 | `nonNegativeNumber`, `bool` |
-| `authors` | `lib/gh.ts` 의 `ownAuthors`, `queue/steps/setup.ts`, `queue/notify-conflicts.ts` | 목록이 아니거나 빈 글자, 글자가 아닌 항목. 빈 목록은 받는다 | 거절 | `listOfNonEmptyStrings`. setup 의 gh 호출 생략은 그대로 둔다 |
-| `watch_authors` | `lib/gh.ts` 의 `watchAuthors` | 위와 같고, 공백만 있는 글자도 거절 | 거절 | `listOfTrimmedStrings`. 읽는 곳이 하나다 |
+| `idle_min`, `idle_exited` | `lib/advance/movement.ts` | 0 미만이거나 수가 아닌 값, 참거짓이 아닌 값 | 기본값 | `nonNegativeNumber`, `bool` |
+| `authors` | `lib/github/gh.ts` 의 `ownAuthors`, `queue/steps/setup.ts`, `queue/notify-conflicts.ts` | 목록이 아니거나 빈 글자, 글자가 아닌 항목. 빈 목록은 받는다 | 거절 | `listOfNonEmptyStrings`. setup 의 gh 호출 생략은 그대로 둔다 |
+| `watch_authors` | `lib/github/gh.ts` 의 `watchAuthors` | 위와 같고, 공백만 있는 글자도 거절 | 거절 | `listOfTrimmedStrings`. 읽는 곳이 하나다 |
 | `refresh_slots` | `core/refresh.ts` | 0 이상 정수가 아닌 값 | 기본값 | `nonNegativeInt` |
 | `refresh_worker_paths` | `core/refresh.ts`. slots 가 0 이 아닐 때만 | 비지 않은 글자나 그 목록이 아니거나 정규식 컴파일이 실패한 값 | 거절 | 컴파일까지 값 꼴에 넣는다. slots 를 먼저 읽고 이 키는 따로 읽는다 |
-| `main_repos` | `lib/main-coordinator.ts` | 없음 | 빈 목록 | 옮기지 않는다(위 설명) |
+| `main_repos` | `lib/coordinator/main-coordinator.ts` | 없음 | 빈 목록 | 옮기지 않는다(위 설명) |
 | 옛 키(`enabled`, `ready_slots` 등) | 없음 | 없음 | 받음 | `legacy` 로 둔다(DECISION8) |
 
 `queue/notify-conflicts.ts` 의 첫 `section` 호출은 모르는 키 검사만 한다. `readKeys(config, 'pipeline', [])` 로 바꾸고, 뒤의 `ownAuthors` 호출은 `authors` 를 읽는 위 행을 따른다.
@@ -154,7 +154,7 @@ pipeline: fromKeys(PIPELINE, {
 | --- | --- | --- |
 | REQ1 | 표와 검사표 | 옮긴 절마다 `Object.keys(표)` 와 검사표 키가 같은지, `PIPELINE_KEYS` 가 표에서 왔는지 본다. 타입 검사가 검사 누락을 막는다 |
 | REQ2 | 읽는 함수 | 빈 설정으로 `context`, `movementSettings`, `refreshSettings`, `watchAuthors` 를 불러 표의 기본값과 같은지 본다. `stall_ticks` 처럼 하위 기본값이 있는 키도 본다(지금 `config-defaults.spec.ts` 의 방식) |
-| REQ3 | import 그래프와 실행 | `loop/orch-loop.ts`, `worker/launch-worker.ts`, `lib/config.ts` 에서 따라간 import 가 `config-schema.ts` 에 닿지 않고, `import type` 이 아닌 정적 `zod` import 가 없는지 본다. `lib/spec-frontmatter.ts` 의 `import type` 과 실행 중 불러오기는 지금 허용 목록대로 둔다. 실행 테스트는 zod 해석을 실패시키는 loader 를 걸고 `orch-loop --foreground --once` 를 돌려 설정을 읽고 끝나는지 본다 |
+| REQ3 | import 그래프와 실행 | `loop/orch-loop.ts`, `worker/launch-worker.ts`, `lib/config.ts` 에서 따라간 import 가 `config-schema.ts` 에 닿지 않고, `import type` 이 아닌 정적 `zod` import 가 없는지 본다. `lib/spec/spec-frontmatter.ts` 의 `import type` 과 실행 중 불러오기는 지금 허용 목록대로 둔다. 실행 테스트는 zod 해석을 실패시키는 loader 를 걸고 `orch-loop --foreground --once` 를 돌려 설정을 읽고 끝나는지 본다 |
 | REQ4 | `readKeys` 와 읽는 함수 | 읽는 키의 틀린 값은 한 꼴의 `ConfigError`, 같은 절의 읽지 않는 키의 틀린 값은 통과, 모르는 키는 한 꼴로 멈추는지 본다. 옮긴 키마다 null 을 넣어 옮기기 전과 같은 결과인지 본다. `orch-loop --foreground --once` 를 틀린 설정으로 돌려 종료 코드 2 를 본다 |
 | REQ5 | `show --all` | REQ2 행의 실제 읽는 함수 대조가 기본값을 본다. 기존 `config-show-all.spec.ts` 출력 테스트가 설명, 기본값, null 설명이 그대로인지 본다. 옮긴 절에서 `knownPath` 결과가 옮기기 전과 같은지 본다 |
 | REQ6 | 기존 테스트 | PR 마다 `node scripts/run-tests.ts --changed` 와 CI 전체 테스트가 통과한다. `orch doctor` 가 옮긴 절에 새 안내를 내지 않는지 기존 doctor 테스트가 본다 |
@@ -196,7 +196,7 @@ pipeline: fromKeys(PIPELINE, {
 - 2 는 plugin, hooks, adr, contracts, migrations, review, routing, feedback, worker, issues, distribute, knowledge, docker, test_times 처럼 한두 곳에서만 읽는 절이다. 커지면 둘로 나눈다. `hooks.timeouts` 처럼 하위 경로를 `orch config set` 으로 고치는 키는 `knownPath` 결과를 옮기기 전과 대조한다.
 - 3 은 `slot/` 이 읽는 heavy 와 remote 다. 값 판정(`compileHeavy`, `remoteSettings`)이 이미 core 에 있다.
 - 4 는 finish 와 cleanup 의 명령 옵션 표(`FINISH_KEYS`, `cleanup/handoff-cleanup.ts` 의 `OPTIONS`)와 설정 키가 짝이라, 옵션 표를 키 정의 표에서 만들지 plan 이 정한다. 이 절들은 `nullNote` 를 많이 쓰므로 `show --all` 출력 대조가 핵심이다.
-- 5 는 읽는 곳이 가장 많고 머지 동작에 닿는다. 명령 옵션(`queue/steps/options.ts`)과 설정 기본값(`lib/queue-defaults.ts`)이 합쳐지는 판정을 값 꼴로 옮길 수 있는지 plan 이 먼저 확인한다. 옮기지 못하면 그 절의 표본 테스트 행은 남는다.
-- 6 의 진입 조건은 위 "표본 테스트를 지우는 조건" 과 "다른 도구가 읽는 키 목록" 이다. `section` 을 타입 구역 안으로 숨기고, `check-drift.ts` 가 표를 읽게 바꾼 뒤 `*_KEYS` 를 정리하고, 표 밖 거절이 남지 않은 표본 테스트 행을 지운다. 이때 [설정 명령 설계](../orch-config-cli/design.md)의 "읽는 쪽과 어긋나지 않는지는 표본 테스트가 본다" 는 설명을 표에서 만든 검사로 고친다. 같은 문서의 "검사표는 orch-config 와 doctor 만 부른다" 는 지금 코드(`core/init.ts`, `lib/config-reference.ts`, `lib/init-apply.ts` 도 부른다)와 이미 다르므로 함께 바로잡는다.
+- 5 는 읽는 곳이 가장 많고 머지 동작에 닿는다. 명령 옵션(`queue/steps/options.ts`)과 설정 기본값(`lib/queue/queue-defaults.ts`)이 합쳐지는 판정을 값 꼴로 옮길 수 있는지 plan 이 먼저 확인한다. 옮기지 못하면 그 절의 표본 테스트 행은 남는다.
+- 6 의 진입 조건은 위 "표본 테스트를 지우는 조건" 과 "다른 도구가 읽는 키 목록" 이다. `section` 을 타입 구역 안으로 숨기고, `check-drift.ts` 가 표를 읽게 바꾼 뒤 `*_KEYS` 를 정리하고, 표 밖 거절이 남지 않은 표본 테스트 행을 지운다. 이때 [설정 명령 설계](../orch-config-cli/design.md)의 "읽는 쪽과 어긋나지 않는지는 표본 테스트가 본다" 는 설명을 표에서 만든 검사로 고친다. 같은 문서의 "검사표는 orch-config 와 doctor 만 부른다" 는 지금 코드(`core/init.ts`, `lib/setup/config-reference.ts`, `lib/setup/init-apply.ts` 도 부른다)와 이미 다르므로 함께 바로잡는다.
 
 각 PR 의 확인은 위 "검증 전략" 의 해당 행과 그 절을 읽는 기존 테스트다. 다른 기능의 규칙은 바뀌지 않는다. 사람이 읽는 문서 표 두 곳(`skills/orch/references/overlay.md`, `docs/data-schema.md`)은 스펙 DECISION11 대로 고치지 않는다.

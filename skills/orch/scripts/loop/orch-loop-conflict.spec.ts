@@ -502,7 +502,7 @@ describe('send-to-worker 의 사용법 오류', () => {
     assert.deepEqual(sends(), [])
     assert.ok(Number(loopState()?.ticks ?? 0) >= 2)
     assert.deepEqual(readdirSync(orchFile('specs')).filter((file) => file.startsWith('spec-conflict-')), ['spec-conflict-7.md'])
-    assert.equal((loopState()?.errors as Json)['conflicts@r'], 'send-to-worker 사용법 오류')
+    assert.equal((loopState()?.errors as Json | undefined)?.['conflicts@r'], 'send-to-worker 사용법 오류')
     assert.deepEqual(
       conflictErrors().map((line) => line.text),
       ['conflicts: send-to-worker 사용법 오류'],
@@ -525,7 +525,8 @@ describe('생존 타이머', () => {
     setupConflict('running')
     send({ sleep: 0.6 })
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--run', 'r', '--foreground', '--once'], {
-      env: { ...env, ORCH_LOOP_ALIVE_SEC: '0.05' },
+      // 틱은 운영처럼 자식으로 돈다. send-to-worker 가 같은 프로세스에서 동기로 기다려도 루프의 생존 타이머는 돈다
+      env: { ...env, ORCH_LOOP_ALIVE_SEC: '0.05', LOOP_CHILD_TICK: '1' },
       cwd: tmp,
     })
     spawned.push(child)

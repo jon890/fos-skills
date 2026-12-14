@@ -2,14 +2,13 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const SCRIPT = fileURLToPath(new URL('./nudge-worker.ts', import.meta.url))
-const GUARD_ORCA = fileURLToPath(new URL('../lib/guard/orca', import.meta.url))
 
 const CLAUDE_FOOTER = (input: string) => `───────────────────────────────────────────────────────────────
 ${input}
@@ -90,17 +89,6 @@ fs.writeSync(1, JSON.stringify(reply) + '\\n')
 process.exit(reply.ok ? 0 : 1)
 `
 
-function screen(text: string): unknown {
-  return { ok: true, result: { terminal: { tail: text.split('\n'), source: 'screen' } } }
-}
-
-function receipt(stages: string[], observation = 'observed', request = 'req_1'): unknown {
-  return {
-    ok: true,
-    result: { send: { accepted: true, handle: 'term_w', prompt: { requestId: request, stages, provider: 'claude', observation } } },
-  }
-}
-
 let binDir: string
 let tmp: string
 let stateFile: string
@@ -142,25 +130,12 @@ function nudge(args: string[], input?: string): Result {
   return { code: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
-function withReplies(replies: unknown[], args: string[]): Result {
-  writeFileSync(stateFile, JSON.stringify({ replies }))
-  return nudge(['--terminal', 'term_w', ...args])
-}
-
-function runNudge(replies: unknown[]): Result {
-  return withReplies(replies, ['--msg-id', 'msg_1', '--wait-submit', '5'])
-}
-
 function calls(): string[][] {
   if (!existsSync(log)) return []
   return readFileSync(log, 'utf8')
     .split('\n')
     .filter((line) => line)
     .map((line) => JSON.parse(line) as string[])
-}
-
-function sends(): string[][] {
-  return calls().filter((c) => c[0] === 'terminal' && c[1] === 'send')
 }
 
 describe('화면 판정', () => {
@@ -200,4 +175,5 @@ test('직접 깨우기는 안내로 끝나고 터미널에 입력하지 않는�
   const result = nudge(['--terminal','term_x','--text','old'])
   assert.equal(result.code, 2)
   assert.match(result.stderr, /^RETIRED/)
+  assert.deepEqual(calls(), [])
 })

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { inheritOverride, overrideHash, withInProcessChild } from './main-guard-context.ts'
@@ -188,8 +188,8 @@ test('우회는 가짜 dispatch 없이 이유를 저장하고 메인 Run 에 알
   const files = readdirSync(dir)
   assert.equal(files.length, 1)
   const saved = JSON.parse(readFileSync(join(dir, files[0]), 'utf8'))
-  assert.match(saved.receipt_hash, /^[a-f0-9]{64}$/)
   const { receipt_hash, ...event } = saved
+  assert.match(receipt_hash, /^[a-f0-9]{64}$/)
   assert.deepEqual({ ...event, at: null }, { repo, caller_run: 'other', main_run: 'main', command: 'board set', reason: '긴급 복구', at: null, notified: true })
   assert.ok(Number.isFinite(Date.parse(saved.at)))
   assert.deepEqual(allLaunches(repo), [])

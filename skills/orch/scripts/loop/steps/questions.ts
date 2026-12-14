@@ -52,7 +52,7 @@ function askers(pending: Record<string, unknown>[]): Waiting {
   return { dispatches, terminals }
 }
 
-export async function checkQuestions(ctx: StepContext, state: StepState): Promise<StepResult> {
+export async function checkQuestions(ctx: StepContext, _state: StepState): Promise<StepResult> {
   const { runs } = ctx
   const { report, errors } = reporter(ctx)
   // 1. 질문 확인. Run 마다. 미답변 질문을 보낸 worker 는 멈춤 확인이 idle 로 보지 않는다

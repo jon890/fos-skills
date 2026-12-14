@@ -123,7 +123,7 @@ export function watchQueueStuck(repo: string, run: string | null, nowMs = Date.n
   return problems.length > 0 ? problems.join('; ') : null
 }
 
-export async function relayQueueTurns(ctx: StepContext, state: StepState): Promise<StepResult> {
+export async function relayQueueTurns(ctx: StepContext, _state: StepState): Promise<StepResult> {
   const { primary } = ctx
   const { report, errors } = reporter(ctx)
   // 8-1. 큐 기록. 머지 큐가 뺀 PR 과 이유를 루프 로그에 옮기고 끝난 큐의 기록을 지운다

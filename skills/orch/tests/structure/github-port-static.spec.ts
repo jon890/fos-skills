@@ -17,8 +17,8 @@ const AREA = [
   'queue/steps/review.ts', 'core/checks.ts',
   'queue/steps/merge.ts', 'queue/steps/update.ts', 'queue/steps/setup.ts', 'queue/notify-conflicts.ts',
   'queue/merge-with-finish.ts', 'queue/finish-pr.ts', 'queue/reserve-migration.ts', 'queue/review-request.ts',
-  'lib/review-request.ts', 'worker/worker-report.ts', 'lib/fix-hold.ts', 'spec/review-spec.ts', 'lib/review-launch.ts',
-  'lib/continue-worker.ts', '../../hooks/block-worker-done.ts', '../../hooks/block-review-cap-comment.ts',
+  'lib/review/review-request.ts', 'worker/worker-report.ts', 'lib/board/fix-hold.ts', 'spec/review-spec.ts', 'lib/review/review-launch.ts',
+  'lib/worker/continue-worker.ts', '../hooks/block-worker-done.ts', '../hooks/block-review-cap-comment.ts',
   // 상주 루프와 정리, 보드 동기화, 진단, 대시보드 제목(PR3)
   'loop/completion-watch.ts', 'loop/steps/auto-merge.ts', 'loop/steps/ci.ts', 'loop/steps/merged.ts', 'loop/steps/prs.ts',
   'loop/steps/queue-turns.ts', 'loop/steps/pr-rows.ts', 'loop/steps/external-prs.ts',

@@ -76,9 +76,7 @@ const HIDDEN = new Set(['script', 'style', 'code', 'pre', 'template'])
 const RAW_TEXT = new Set(['script', 'style', 'xmp', 'iframe', 'noembed', 'noframes'])
 const RCDATA = new Set(['title', 'textarea'])
 
-const SPACE = new RegExp(PY_SPACE)
 const SPACES = new RegExp(`${PY_SPACE}+`)
-const isSpace = (ch: string | undefined) => ch !== undefined && SPACE.test(ch)
 // 태그 안의 공백. 옛 html.parser 는 NBSP 같은 글자를 속성 값에 남긴다
 const isTagSpace = (ch: string | undefined) => ch !== undefined && /[\t\n\r\f ]/.test(ch)
 

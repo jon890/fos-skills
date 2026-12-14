@@ -250,7 +250,7 @@ for (const entry of [[cli], [wrapper, '--no-finish']]) test(`${entry.length === 
   process.kill(queuePid, 'SIGTERM')
   await ended
   const secondCode = await secondEnded
-  assert.equal(secondCode, 0)
+  assert.equal(secondCode, 0, secondOutput)
   assert.match(c.log(), /^pr merge 1 /m)
   assert.ok(!existsSync(join(c.dir, '.orch', 'state', 'merge-queue.lock')))
   rmSync(hooks, { recursive: true })

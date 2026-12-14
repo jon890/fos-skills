@@ -41,6 +41,12 @@ test('실패해도 결과 폴더의 node.log 를 짧은 보존 기간으로 arti
   assert.ok(days >= 1 && days <= 14, `보존 기간이 짧다: ${days}`)
 })
 
+test('첫 shard에서만 고정 버전의 Oxlint를 실행하고 경고도 실패로 처리한다', () => {
+  const lint = step('Run Oxlint')
+  assert.match(lint, /if: \$\{\{ !cancelled\(\) && strategy\.job-index == 0 \}\}/)
+  assert.match(lint, /run: npx -y oxlint@\d+\.\d+\.\d+ --deny-warnings\s*$/)
+})
+
 test('npm ci 단계가 두 테스트 단계보다 앞에 있다', () => {
   assert.match(step('Install npm dependencies'), /run: npm ci --ignore-scripts/)
   const at = (name: string) => workflow.indexOf(`- name: ${name}`)

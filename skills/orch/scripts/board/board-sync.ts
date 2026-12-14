@@ -23,6 +23,7 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //
 //     - pr 칸의 PR 이 MERGED 면 업무의 마지막 PR 인지 판정한다(lib/pr/last-pr.ts 의 judgeLastPr, 규칙은 config.json 의 finish 절
 //       task_pattern, spec_task_pattern, specs_dir). 마지막이어도 그 PR 번호의 단계만 끝내고, 남은 단계가 없을 때만 done 으로 바꾼다.
+//       wait 단계는 조건 전체가 그 PR 머지일 때만 끝낸다(lib/board/board-ops.ts 의 mergePrSteps). 줄 끝 사건 꼬리표는 별도 사건 경로가 판정한다.
 //       중간이면 그 PR 번호(#N)가 적힌 단계만 끝내고 pr 칸을 비우고, 하위 항목에 `남은 일: PR #31 #33, 지시서 spec-b.md` 한 줄을 둔다.
 //       그 줄은 단계 줄이 아니라 진행률에 세지 않고, 다음 판정 때 새 줄로 바꾼다
 //     - gh 조회가 실패해 판정하지 못하면 그 항목을 고치지 않고 다음 틱에 다시 판정한다
@@ -121,13 +122,13 @@ import { boardOwnership, readBoard } from '../lib/board/board.ts'
 import type { BoardItem, BoardStep } from '../core/board.ts'
 import { detailLines, isWorkerReportStep, mergeTagsComplete, reflectedPrs } from '../core/board.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { rawSection } from '../core/config-zone.ts'
-import { taggedItemSteps, itemSteps, detailText as textOf, NOTE, noteLine, prNumbers, prSteps, withNote } from '../lib/board/board.ts'
+import { taggedItemSteps, itemSteps, detailText as textOf, NOTE, noteLine, prNumbers, withNote } from '../lib/board/board.ts'
 import type { BoardDetail as Detail } from '../lib/board/board.ts'
 import { deployVerdict, parseRuns } from '../core/deploy.ts'
 import type { DeployVerdict, RunRow } from '../core/deploy.ts'
@@ -135,7 +136,7 @@ import { git, mainCheckout } from '../lib/git.ts'
 import { deliveryRequestItems } from '../lib/coordinator/requests.ts'
 import { closeUnjudged, hasActiveWorker, judgeLastPr, rulesFrom } from '../lib/pr/last-pr.ts'
 import { boardSettings, eventKinds, eventNumbers, hasPrGroup, prStages, stagesOf } from '../lib/board/milestones.ts'
-import { advanceOps, autoExtendable, autoFlag, foldLostOps, mergedOps, opArgs, prMergeOps, rewriteFirst, withAutoOps } from '../lib/board/board-ops.ts'
+import { advanceOps, autoExtendable, autoFlag, foldLostOps, mergePrSteps, mergedOps, opArgs, prMergeOps, rewriteFirst, withAutoOps } from '../lib/board/board-ops.ts'
 import type { BoardSettings } from '../lib/board/milestones.ts'
 import { pidFileAlive } from '../lib/process.ts'
 import type { LastPrRules, LastPrVerdict } from '../lib/pr/last-pr.ts'
@@ -1021,7 +1022,7 @@ export function main(argv: string[]): number {
         if (verdict?.retry) hold = true
         if (!verdict?.retry) {
           const last = verdict?.last !== false
-          const matched = prSteps(steps, num)
+          const matched = mergePrSteps(steps, num)
           finish = last && foreignPending.length === 0 && steps.every((step) => step.done || matched.includes(step.number))
           const note = verdict?.last === false ? noteLine(verdict.prs, verdict.specs) : null
           details = withNote(details, note)

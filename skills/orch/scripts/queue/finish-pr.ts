@@ -150,7 +150,7 @@ import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts
 import { gitBin } from '../lib/git.ts'
 import { mergeNotice } from '../core/merge-notice.ts'
 import { recordRouting } from '../lib/usage/routing-log.ts'
-import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, unlinkSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -160,14 +160,15 @@ import { markFinishStarted } from '../lib/queue/finish-marks.ts'
 import { recordUnmatched } from '../lib/board/board-unmatched.ts'
 import { featureMergePlan, isFeatureItem } from '../core/feature-stages.ts'
 import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines, type FeatureAdvance } from '../lib/board/feature-advance.ts'
-import { prNumbers, prSteps, NOTE, detailText, reflectedPrs } from '../core/board.ts'
+import { prNumbers, NOTE, detailText, reflectedPrs } from '../core/board.ts'
 import { withoutEvidence } from '../core/evidence.ts'
+import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
 import { hasEventTags, findBoardItems, noteLine, readBoard, boardSteps } from '../lib/board/board.ts'
 import { linesRev, prRowsRev } from '../../../../modules/work-board/item.ts'
 import type { BoardOp } from '../../../../modules/work-board/ops.ts'
-import { intermediateOps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from '../lib/board/board-ops.ts'
+import { intermediateOps, mergePrSteps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from '../lib/board/board-ops.ts'
 import { writeBoard, boardPath } from '../lib/board/board-file.ts'
 import type { BoardDetail, BoardStep } from '../lib/board/board.ts'
 import { conflictSpecFiles } from '../lib/pr/conflicts.ts'
@@ -800,17 +801,17 @@ const WRITE_BOARD: BoardFinish = { preview: false, allowClose: true }
 // 판정하지 못했어도 closeUnjudgedItem 이 닫아도 된다고 하면 마지막 PR 로 본다
 // 판정하지 못한 PR 의 옛 단계 항목에서 글에 PR 번호가 없는 이 PR 의 단계. 끝난 단계까지 어느 단계도 PR 번호를 적지 않았고,
 // 남은 단계가 하나뿐일 때만 그 단계다. 끝난 단계에 PR 번호가 있으면 그 항목은 PR 단계를 번호로 적으므로 남은 번호 없는 단계는 수동 단계다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 항목은 단계 글에 PR 번호를 적지 않아
-// 머지 뒤에도 단계가 남고 항목이 doing 으로 남았다(PR #1094). 남은 단계가 둘 이상이면 어느 것인지 알 수 없어 고르지 않는다
+// 머지 뒤에도 단계가 남고 항목이 doing 으로 남았다(PR #1094). 남은 단계가 둘 이상이거나 wait 단계면 추정하지 않는다.
 function soleOpenStep(steps: BoardStep[]): number | null {
   if (steps.some((step) => /#\d/.test(withoutEvidence(step.text)))) return null
   const open = steps.filter((step) => !step.done)
-  return open.length === 1 ? open[0].number : null
+  return open.length === 1 && parseStepMark(open[0].text)?.mark !== 'wait' ? open[0].number : null
 }
 
 function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict, own: Own, managed: boolean, mode: BoardFinish): 'done' | 'doing' | false {
   return updateBoardRows(args, repo, item, (row, steps) => {
     const unjudged = !verdict.known && !verdict.retry
-    const numbered = prSteps(steps, args.pr)
+    const numbered = mergePrSteps(steps, args.pr)
     const sole = unjudged ? soleOpenStep(steps) : null
     const matched = sole === null ? numbered : [sole]
     const stepsDone = steps.every((step) => step.done || matched.includes(step.number))

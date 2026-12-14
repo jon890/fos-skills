@@ -69,7 +69,7 @@ export async function prepare(ctx: StepContext, state: StepState): Promise<StepR
   const checkedOut = new Set([...listed.map(([, branch]) => branch), git(repo, 'branch', '--show-current').out])
   prefetchPrs(repo, [
     ...listed.filter(([path, branch]) => branch && !workersAt(workers, path).some(isLive)).map(([, branch]) => branch),
-    ...locals.filter((branch) => !scoped).filter((branch) => !checkedOut.has(branch) && branch !== base && !branch.startsWith('release/')),
+    ...(scoped ? [] : locals.filter((branch) => !checkedOut.has(branch) && branch !== base && !branch.startsWith('release/'))),
   ])
   return { report, listed, specsDir, owners }
 }

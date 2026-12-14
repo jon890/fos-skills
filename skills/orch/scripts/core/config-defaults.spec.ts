@@ -80,7 +80,9 @@ test('핸들러 시간 제한의 계산 설명은 이벤트 표의 긴 제한 �
   const long = Object.entries(EVENTS).filter(([, spec]) => spec.timeoutSec === 1800).map(([name]) => name)
   const short = new Set(Object.values(EVENTS).map((spec) => spec.timeoutSec).filter((sec) => sec !== 1800))
   assert.deepEqual([...short], [120])
-  const note = (docOf('hooks', 'timeouts')?.default as { note: string }).note
+  const timeout = docOf('hooks', 'timeouts')
+  assert.ok(timeout)
+  const note = (timeout.default as { note: string }).note
   assert.match(note, /120초/)
   for (const name of long) assert.ok(note.includes(name), name)
   assert.equal([...note.matchAll(/[a-z]+-[a-z]+/g)].length, long.length)

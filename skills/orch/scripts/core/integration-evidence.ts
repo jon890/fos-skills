@@ -82,7 +82,7 @@ function verificationLines(lines: string[]): { line: string; inside: boolean }[]
     const heading = /^(#{1,6})\s+(.*)$/.exec(line)
     if (heading) {
       if (level && heading[1].length <= level) level = 0
-      if (!level && /^검증/.test(heading[2].replace(/[*_]/g, '').trim())) {
+      if (!level && heading[2].replace(/[*_]/g, '').trim().startsWith('검증')) {
         level = heading[1].length
       }
     }

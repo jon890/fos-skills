@@ -11,7 +11,7 @@ import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../../s
 import type { RunResult } from '../../scripts/lib/proc.ts'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
 import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
-import type { CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrListQuery, PrRow, PrText, PrTextKind, RateLimits, RepoRef } from '../../scripts/lib/github/types.ts'
+import type { CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrListQuery, PrRow, PrText, PrTextKind, RateLimits } from '../../scripts/lib/github/types.ts'
 import { CONNECTIONS, readReviewPages } from '../../scripts/lib/github/review-pages.ts'
 import type { Connection, ReviewPageRequest } from '../../scripts/lib/github/review-pages.ts'
 

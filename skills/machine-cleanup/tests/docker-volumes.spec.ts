@@ -1,14 +1,14 @@
 // docker_volumes 의 명령 경계 테스트. docker 는 가짜 실행 파일이고 TZ 는 UTC 로 고정한다.
 
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { FakeRule } from '../../../modules/testkit/fake-bin.ts'
 import { Sandbox } from './helpers.ts'
 
 const HOUR = 3600 * 1000
-const [A, B, C, D, E] = ['a', 'b', 'c', 'd', 'e'].map((c) => c.repeat(64))
+const [A, B, C, D] = ['a', 'b', 'c', 'd'].map((c) => c.repeat(64))
 const iso = (ms: number) => `${new Date(ms).toISOString().slice(0, 19)}+00:00`
 const epoch = (text: string) => Date.parse(text) / 1000
 const pad = (text: string) => text.padStart(9)

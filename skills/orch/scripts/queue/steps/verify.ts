@@ -15,7 +15,6 @@ import { remoteBase } from './update.ts'
 // origin/BASE 에 PR HEAD 를 merge 한 임시 사본에서 verify-merged 를 낸다. 통과하지 않으면 멈춘다
 export async function verifyMerged(stepContext: StepContext, state: StepState): Promise<void> {
   const p = state.p
-  const o = state.o
   let parent = ''
   try {
     mkdirSync(state.copyDir, { recursive: true })

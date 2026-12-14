@@ -197,7 +197,7 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
     const dispatch = dispatchOf(m)
     return [...new Set([senderOf(m), ...(dispatch ? [`dispatch:${dispatch}`] : [])])]
   }
-  const threads = new Set([...candidates.keys()])
+  const threads = new Set(candidates.keys())
   const replies: Message[] = []
   const full = new Set<string>()
   for (const handle of new Set([...candidates.values()].flatMap(handlesOf))) {

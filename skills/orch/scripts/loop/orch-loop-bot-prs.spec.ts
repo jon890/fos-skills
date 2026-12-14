@@ -2,7 +2,6 @@
 // 판은 orch-loop-auto-merge.spec.ts 와 같다. 가짜 머지 큐는 받은 인자와 pid 를 적고 FAKE_QUEUE_SAY 를 끝 줄로 낸다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'

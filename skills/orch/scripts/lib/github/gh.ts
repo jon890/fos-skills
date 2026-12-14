@@ -10,12 +10,11 @@
 //
 // 머지 큐와 상주 루프는 이 모듈에서 필수 체크 규칙을 조회하고 core/checks.ts 에서 롤업을 판단한다.
 
-import type { CiCheck } from '../../core/checks.ts'
 import { loadConfig } from '../config.ts'
 import { readKeys } from '../../core/config-zone.ts'
 import { run } from '../proc.ts'
 import type { RunResult } from '../proc.ts'
-import { GhRateLimit, ghJson } from './gh-call.ts'
+import { GhRateLimit } from './gh-call.ts'
 import { failureText, github } from './port.ts'
 import type { HeadRun } from '../../core/checks.ts'
 import { parseHeadRuns } from '../../core/checks.ts'

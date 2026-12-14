@@ -102,7 +102,7 @@ export function claudeModelOf(worktree: string, since: number): string | null {
           try { row = JSON.parse(line) } catch { continue }
           const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
           if (started === null && Number.isFinite(at)) started = at
-          if (row.type === 'assistant' && Number.isFinite(at) && at >= since && typeof row.message?.model === 'string' && /^claude-/.test(row.message.model)) { model = row.message.model; break }
+          if (row.type === 'assistant' && Number.isFinite(at) && at >= since && typeof row.message?.model === 'string' && row.message.model.startsWith('claude-')) { model = row.message.model; break }
         }
         if (started !== null && started >= since) sessions.set(realPathOr(file), model)
       } catch { /* 쓰는 중인 줄이나 지워진 파일은 건너뛴다 */ }

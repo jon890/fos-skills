@@ -86,9 +86,12 @@ test('끝난 단계가 없는 항목, 모두 끝난 항목, done 항목은 건�
     }
     // 묶음은 지울 것이 없는 항목과 done 항목을 알리지 않는다
     const all = tx(t.file, { kind: 'clear-done', all: true })
-    assert.equal(all.ok && all.saved, false)
-    assert.equal(all.ok && all.outcomes.length, 1)
-    assert.deepEqual((all.ok ? all.outcomes[0].value?.skipped as { id: string }[] : []).map((one) => one.id), ['all', 'twice'])
+    assert.ok(all.ok)
+    assert.equal(all.saved, false)
+    assert.equal(all.outcomes.length, 1)
+    const skipped = all.outcomes[0].value?.skipped as { id: string }[] | undefined
+    assert.ok(skipped)
+    assert.deepEqual(skipped.map((one) => one.id), ['all', 'twice'])
     assert.equal(readFileSync(t.file, 'utf8'), before)
     assert.equal(existsSync(`${t.file}.bak`), false)
     assert.equal(kindOf(tx(t.file, { kind: 'clear-done', id: 'missing' })), 'no-item')

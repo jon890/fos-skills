@@ -3,6 +3,18 @@
 버전은 `plugin.json`의 `version`과 같다. main에 머지될 때 GitHub Actions가 버전을 올리고 한 줄을 더한다.
 자동 올림 등급과 직접 번호를 정하는 경우는 [버전과 변경 이력](../docs/contributing.md#버전과-변경-이력)을 따른다.
 
+## 0.406.0 (2026-12-14)
+
+- orch 0.109.8 (#1133)
+
+## 0.405.2 (2026-12-14)
+
+- 바뀐 곳: .github, .oxlintrc.json, docs, export-only-skills, extensions, githooks, modules, scripts, skills (#1135)
+
+## 0.405.1 (2026-12-14)
+
+- 바뀐 곳: docs (#1134)
+
 ## 0.405.0 (2026-12-14)
 
 - orch 0.109.7, test-speed 0.2.2 (#1132)

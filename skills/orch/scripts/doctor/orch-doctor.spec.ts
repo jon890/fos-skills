@@ -1747,7 +1747,7 @@ describe('doctor CLI 와 함수 진입점 대응', () => {
     const skill = join(tmp, 'skill')
     write(join(skill, 'SKILL.md'), '# 스킬\n')
     const broken = join(tmp, 'broken-skill')
-    write(join(broken, 'SKILL.md'), '```bash\nnode \"$SKILL_DIR/scripts/missing.ts\"\n```\n')
+    write(join(broken, 'SKILL.md'), '```bash\nnode "$SKILL_DIR/scripts/missing.ts"\n```\n')
     const psFile = join(tmp, 'ps.txt')
     writeFileSync(psFile, '')
     for (const example of [

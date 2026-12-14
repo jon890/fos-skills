@@ -69,7 +69,7 @@ test('Bash 훅은 공유 임시 폴더 바로 아래의 PR 본문만 막는다',
     'gh pr edit --base main',
     'gh pr create --title "사용법 --body-file /tmp/body.md"',
     'echo "gh pr edit --body-file /tmp/body.md"',
-    "gh pr create --body-file '\$TMPDIR/body.md'",
+    "gh pr create --body-file '$TMPDIR/body.md'",
     'orca orchestration send --body-file /tmp/body.md',
   ]) assert.equal(invoke(command), '', command)
   assert.equal(invoke(`cd "${process.cwd()}" && gh pr create --body-file body.md`, '/tmp'), '')

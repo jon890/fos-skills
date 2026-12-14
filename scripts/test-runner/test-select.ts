@@ -112,7 +112,7 @@ export function knownFiles(cwd: string): string[] {
 }
 
 // `/` 앞에 이 글자나 낱말이 오면 나눗셈이 아니라 정규식 리터럴의 시작이다.
-const REGEX_AFTER_CHAR = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
+const REGEX_AFTER_CHAR = new Set("(,=:[!&|?{};+-*%<>~^");
 const REGEX_AFTER_WORD = /\b(return|typeof|case|in|of|void|yield|await|delete|throw|new|else|do)$/;
 
 // 소스의 문자열에서 경로 후보를 모은다. 주석과 정규식 리터럴은 건너뛰고, 템플릿의 `${...}` 안은 다시 훑는다.

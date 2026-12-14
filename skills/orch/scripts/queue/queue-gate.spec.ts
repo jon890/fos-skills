@@ -15,7 +15,6 @@ import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tes
 import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from '../../tests/fixtures/codex-review.ts'
 
-import { copyRepo, git as templateGit } from '../../../../modules/testkit/git.ts'
 
 const GATE_RUNNER = fileURLToPath(new URL('../../tests/fixtures/gate-memory-run.ts', import.meta.url))
 // 리뷰 요청 댓글을 다는 사례만 가짜 gh 로 돈다. 댓글 쓰기가 포트로 옮겨지는 PR2 에서 지운다
@@ -150,7 +149,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
     const c = setup(t)
     const r = await gate(c, { '1': pr() }, 0)
     assert.equal(r.code, 0, both(r))
-    assert.equal(r.stdout.trim().split('\n').filter((line) => /^GATE-/.test(line)).join('\n'), 'GATE-OK 1')
+    assert.equal(r.stdout.trim().split('\n').filter((line) => line.startsWith('GATE-')).join('\n'), 'GATE-OK 1')
   })
 
   test('제거된 --skipped-is-missing 플래그를 거절한다', async (t) => {

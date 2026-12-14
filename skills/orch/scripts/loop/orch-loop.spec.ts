@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { DECISION_ACK } from '../core/decisions.ts'
 import { runKey } from '../lib/coordinator/loop.ts'
-import { tmp, repo, alive, env, gh, github, portCalls, pidAlive, orca, legacyRun, fake, MINE, THEIRS, prs, orchFile, write, config, hook, board, loop, once, jsonl, events, sentEvents, queuedEvents, received, argsOf, loopState, logText, question, useLoopHarness, useRepo } from '../../tests/fixtures/orch-loop-harness.ts'
+import { tmp, repo, alive, gh, github, portCalls, pidAlive, orca, legacyRun, fake, MINE, THEIRS, prs, orchFile, write, config, hook, board, loop, once, jsonl, events, sentEvents, queuedEvents, received, argsOf, loopState, logText, question, useLoopHarness, useRepo } from '../../tests/fixtures/orch-loop-harness.ts'
 import type { Json } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
@@ -383,7 +383,7 @@ describe('질문 확인', () => {
     assert.equal(logText().match(/^WATCH-ERROR questions: /gm)?.length, 2, logText())
     orca({})
     once()
-    assert.equal(loopState()?.errors && (loopState()?.errors as Json)['questions@r'], null)
+    assert.equal((loopState()?.errors as Json | undefined)?.['questions@r'], null)
     orca({ fail: true })
     once()
     assert.equal(notStalls().length, 2, JSON.stringify(events()))
@@ -535,7 +535,7 @@ describe('정리와 보드 동기화', () => {
       events().map((line) => line.text),
       ['cleanup: 종료 코드 2'],
     )
-    assert.equal((loopState()?.errors as Json)['cleanup@r'], '종료 코드 2')
+    assert.equal((loopState()?.errors as Json | undefined)?.['cleanup@r'], '종료 코드 2')
   })
 })
 
@@ -828,7 +828,7 @@ test('업무 CLI 실패 간격은 틱 프로세스를 다시 띄워도 이어진
   config({ board: { task: { adapter: 'dooray', web_url: 'https://x.dooray.com', project: 'P' } } })
   const cli = join(tmp, 'dooray')
   write(cli, '#!/usr/bin/env node\nconsole.error("offline"); process.exit(1)\n'); chmodSync(cli, 0o755)
-  for (const tick of [1, 2]) {
+  for (let tick = 0; tick < 2; tick++) {
     const result = once({ DOORAY_BIN: cli }, undefined, true)
     assert.equal(result.code, 0, result.stdout + result.stderr)
   }

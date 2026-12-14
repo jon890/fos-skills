@@ -36,7 +36,7 @@ if (answer.stdout) process.stdout.write(answer.stdout)
 process.exit(answer.code || 0)
 `
 
-function setup(t: { after(fn: () => void): void } | null = null) {
+function setup() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'plan-precheck-')))
   roots.push(root)
   const bin = join(root, 'bin')

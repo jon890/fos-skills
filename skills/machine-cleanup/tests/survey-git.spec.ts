@@ -4,7 +4,6 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import type { FakeRule } from '../../../modules/testkit/fake-bin.ts'
 import { Repo, Sandbox } from './helpers.ts'
 
 const short = (tip: string) => tip.slice(0, 8)

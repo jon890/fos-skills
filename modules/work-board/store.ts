@@ -164,6 +164,7 @@ export function saveBoard(path: string, board: unknown, lock: { held(): boolean 
     return true
   } finally {
     for (const one of [tmp, backupTmp]) {
+      // oxlint-disable-next-line eslint/no-unsafe-finally -- 임시 파일 삭제 실패는 호출자에게 알려야 한다.
       try { unlinkSync(one) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
     }
   }
