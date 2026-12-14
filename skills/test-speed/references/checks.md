@@ -29,7 +29,7 @@ SKILL.md 의 4단계(확인)에서 읽는다. 세 가지를 모두 채워야 PR 
 fos-skills 저장소는 아래 명령을 고치기 전과 뒤에 돌린다.
 
 ```bash
-node scripts/check-subcommand-tests.ts
+node scripts/test-runner/check-subcommand-tests.ts
 ```
 
 - `ZERO orch <묶음> <동작>` 은 자식 프로세스 확인이 0 개인 하위 명령이다. 고친 뒤에 새로 생긴 `ZERO` 줄이 있으면 그 하위 명령을 띄우는 테스트를 하나 남긴다.
@@ -37,7 +37,7 @@ node scripts/check-subcommand-tests.ts
 - `--json` 은 하위 명령마다 그것을 띄우는 테스트 경로를 낸다. 지우려는 테스트가 어느 하위 명령의 마지막 확인인지 미리 본다.
 - 종료 코드는 `ZERO` 가 없으면 0, 있으면 1 이다. 원래 있던 `ZERO` 줄 때문에 1 이 나올 수 있으니 고치기 전과 뒤의 목록을 비교한다.
 
-**알려진 한계.** 정적 분석이라 근사치다. 세는 규칙은 `scripts/check-subcommand-tests.ts` 머리 주석이 갖는다.
+**알려진 한계.** 정적 분석이라 근사치다. 세는 규칙은 `scripts/test-runner/check-subcommand-tests.ts` 머리 주석이 갖는다.
 
 - 넉넉하게 세는 경우: 공백이 든 문자열 안의 명령(훅 명령 예시, ps 출력 fixture)도 호출로 센다. 같은 이름의 변수가 여러 범위에 있으면 모두 인자 후보로 본다. 이때 마지막 확인을 지운 PR 을 놓칠 수 있다.
 - 모자라게 세는 경우: `${}` 로 만든 경로, 다른 파일의 도우미가 띄우는 호출은 세지 않는다. 이때는 없는 `ZERO` 가 나온다.

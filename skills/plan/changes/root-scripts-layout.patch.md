@@ -1,0 +1,1 @@
+- 새 JS 파일을 대조하는 실행 정책 파일 경로를 `scripts/repo-checks/runtime-policy.json` 으로 바꿨다. 이 저장소가 정책 파일을 그 폴더로 옮겼다.

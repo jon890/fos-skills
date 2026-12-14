@@ -59,7 +59,7 @@ docs-audit 의 1단계(범위 판정), 2단계(정적 검사), 3단계(의미 �
 ```bash
 # cwd: 저장소 루트
 node .claude/skills/docs-refresh/scripts/check-drift.ts
-node scripts/run-tests.ts scripts/tests .claude/skills/docs-refresh/tests
+node scripts/run-tests.ts scripts/release scripts/repo-checks .claude/skills/docs-refresh/tests
 ```
 
 ### 4. 가독성

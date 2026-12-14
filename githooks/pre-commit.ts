@@ -1,13 +1,13 @@
-// 스테이징된 변경 조각을 scripts/skill_changes.ts 의 같은 검사기로 점검하고, 형식이 틀리면 커밋을 막는다.
+// 스테이징된 변경 조각을 scripts/release/skill_changes.ts 의 같은 검사기로 점검하고, 형식이 틀리면 커밋을 막는다.
 // 작업 트리 파일이 아니라 인덱스에 스테이징된 blob 을 읽으므로 커밋될 내용과 검사 내용이 같다.
 // 변경 조각이 없으면 검사 없이 통과한다.
 //
 // 종료 코드: 0 조각이 없거나 형식이 맞아 커밋한다, 1 조각 형식이 틀리거나 인덱스를 읽지 못해 막는다
-// 설치: node scripts/install-hooks.ts
+// 설치: node githooks/install.ts
 
 import { spawnSync } from 'node:child_process'
 import { basename } from 'node:path'
-import { checkFragment } from '../scripts/skill_changes.ts'
+import { checkFragment } from '../scripts/release/skill_changes.ts'
 
 const CHANGE_FRAGMENT = /(?:^|\/)[^/]+\/changes\/[^/]+\.md$/
 

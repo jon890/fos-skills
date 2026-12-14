@@ -12,7 +12,7 @@ node scripts/run-tests.ts skills/orch/tests/board-edit.spec.ts
 ```
 
 - 기록이 없을 때: `node --test` 를 파일 하나씩 돌려 `duration_ms` 를 본다.
-- 확인 세기: `node scripts/check-subcommand-tests.ts` 를 쓴다(`checks.md`).
+- 확인 세기: `node scripts/test-runner/check-subcommand-tests.ts` 를 쓴다(`checks.md`).
 
 ## Gradle
 

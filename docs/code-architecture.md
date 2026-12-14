@@ -33,8 +33,8 @@
 | `modules/work-board/` | orch 와 work-board 가 사용하는 보드 항목의 형식, 줄 지문, 기본 파일 위치, 보드 저장소(`store.ts`)와 보드 동작(`ops.ts`) |
 | `modules/file-lock.ts` | 보드와 orch 상태 파일에서 함께 쓰는 파일 잠금 |
 | `modules/testkit/` | 테스트용 helper. 이 저장소의 테스트만 쓴다 |
-| `scripts/` | 이 저장소의 설치, 검사, 내보내기, 버전 관리 |
-| `githooks/` | Git pre-commit, commit-msg 와 post-commit. 확장자 없는 node 진입이 같은 이름의 `.ts` 본체를 부른다. Claude 훅이 아님 |
+| `scripts/` | 이 저장소의 설치, 검사, 내보내기, 버전 관리. 맨 위에는 `run-tests.ts` 만 두고, 나머지는 목적별 폴더(`test-runner/`, `release/`, `team-export/`, `repo-checks/`, `docs/`, `lib/`)에 둔다 |
+| `githooks/` | Git pre-commit, commit-msg 와 post-commit. 확장자 없는 node 진입이 같은 이름의 `.ts` 본체를 부른다. 훅을 거는 `install.ts` 도 여기 있다. Claude 훅이 아님 |
 | `docs/` | 이 저장소의 책임 문서와 결정 이력 |
 
 배치의 결정은 [ADR-021](adr/021-skill-directory-layout.md)이 소유한다. 스킬별 자산은 소유 스킬과 함께 이동한다.
@@ -46,7 +46,7 @@
 마켓플레이스 이름과 플러그인 소스는 [`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json) 에서 확인한다. 같은 저장소에서 플러그인을 설치하므로 `source` 는 저장소 루트인 `./` 다.
 
 등록한 스킬의 정확한 목록은 `.claude-plugin/plugin.json` 과 `.codex-plugin/plugin.json` 이 소유한다.
-이 문서에 배열 사본을 두지 않는다. 두 매니페스트의 일치는 `scripts/tests/plugin-manifest.spec.ts` 가 확인한다.
+이 문서에 배열 사본을 두지 않는다. 두 매니페스트의 일치는 `scripts/repo-checks/plugin-manifest.spec.ts` 가 확인한다.
 
 `skills` 배열은 이름순으로 둔다. 스킬을 더하거나 이름을 바꾸면 이 배열을 함께 고친다.
 `export-only-skills/` 아래 스킬도 배열에 등록한다([ADR-034](adr/034-export-only-skills-registered.md)).
@@ -58,8 +58,8 @@
 | --- | --- | --- |
 | `.claude-plugin/marketplace.json` | 마켓플레이스 이름과 플러그인 소스 | `claude plugin marketplace add` |
 | `.claude-plugin/plugin.json` | 플러그인 이름, version, 담을 스킬의 경로 | `claude plugin install`, 세션 시작 |
-| `scripts/bump-plugin-version.ts` | main 트리의 변경 이력 조각을 적용해 스킬 버전을 올리고, push 범위의 스킬 CHANGELOG 와 조각으로 플러그인 version 과 `.claude-plugin/CHANGELOG.md` 를 올린다 | `.github/workflows/plugin-version.yml` |
-| `scripts/skill_changes.ts` | 변경 이력 조각(`<스킬>/changes/<슬러그>.<등급>.md`)의 형식 검사, 머지 순서 정렬, 스킬 버전과 CHANGELOG 절 적용 | `scripts/check-skill-docs.ts`, `scripts/bump-plugin-version.ts` |
+| `scripts/release/bump-plugin-version.ts` | main 트리의 변경 이력 조각을 적용해 스킬 버전을 올리고, push 범위의 스킬 CHANGELOG 와 조각으로 플러그인 version 과 `.claude-plugin/CHANGELOG.md` 를 올린다 | `.github/workflows/plugin-version.yml` |
+| `scripts/release/skill_changes.ts` | 변경 이력 조각(`<스킬>/changes/<슬러그>.<등급>.md`)의 형식 검사, 머지 순서 정렬, 스킬 버전과 CHANGELOG 절 적용 | `scripts/release/check-skill-docs.ts`, `scripts/release/bump-plugin-version.ts` |
 | `skills/orch/hooks/` | PreToolUse 훅. `hooks.json` 이 `<이름>.ts` 를 PATH 의 node 로 부른다. 무엇을 거부하는지와 판정은 각 파일 머리 주석이 소유한다 | 세션의 모든 Bash 호출 |
 | `skills/orch/githooks/dispatch.mjs` | worker 워크트리에 거는 git 훅 본체. `scripts/lib/commit-check.ts` 가 워크트리의 git 관리 폴더에 복사해 건다. 동작과 종료 코드는 머리 주석이 소유한다. Claude 훅이 아니다([ADR-036](adr/036-worker-commit-korean-check.md)) | worker 워크트리의 git |
 | `<스킬>/SKILL.md` | 그 스킬의 절차. 자기 스크립트를 `$SKILL_DIR` 로 부른다 | Claude |
@@ -68,12 +68,12 @@
 | `skills/plan/scripts/{verify_task,check_feature,run_doc_checks,overlay_paths,plan_number,pr_size}.ts` | 계획서 검사, 스펙, 설계 형식 검사, 레포 설정의 문서 검사 명령 실행, 하위 프로젝트 판정과 오버레이 탐색 순서, plan 번호 계산, PR 크기 계산. 옵션, 출력 줄, 종료 코드는 각 머리 주석이 소유한다 | plan, spec, technical-design, implementation, docs-audit, docs-consolidate, review-fix 의 단계, `skills/plan/tests/` |
 | `skills/browser/browser-driver/` | 브라우저 백엔드 중립 계층. 팀 저장소에는 `browser` 스킬과 함께 실린다. 명령 목록은 `help` 가, 백엔드 규칙은 그 폴더의 `README.md` 가 소유한다 | `skills/browser/SKILL.md`, `export-only-skills/content-preview/scripts/show-preview.ts`, `skills/presentation/scripts/check-deck.ts` |
 | `scripts/run-tests.ts` | 저장소의 검증 명령. 사용법과 종료 코드는 머리 주석이 소유한다 | 사람, worker, CI |
-| `scripts/runtime-policy.ts` | 남은 Python, 셸 파일과 허용 진입을 정책 파일과 대조한다. 출력 줄과 종료 코드는 머리 주석이 소유한다 | `scripts/tests/runtime-policy.spec.ts`, CI, worker |
-| `scripts/runtime-policy.json` | TypeScript 이행 상태의 원본 | `scripts/runtime-policy.ts` |
-| `scripts/tests/plugin-manifest.spec.ts` | 스킬 원본 디렉터리와 `skills` 배열이 일치하는지, `version` 이 X.Y.Z 이고 마켓플레이스와 Codex 매니페스트에는 없는지 확인한다 | 사람, 구현 검증 |
-| `scripts/test-plugin-install.ts` | 격리된 `CLAUDE_CONFIG_DIR` 에 설치해 스킬 인식과 캐시 안의 경로 참조를 확인한다 | 사람, 구현 검증 |
-| `scripts/export-to-team.ts` | 공용 스킬을 팀 저장소로 내보낸다. 플러그인 배포와 무관하게 그대로 동작한다. 인자는 스크립트 머리 주석이 소유한다 | 사람, `githooks/post-commit` |
-| `scripts/export-lists.ts` | `export-to-team.ts` 의 내보내는 목록을 그 파일의 글에서 읽는다 | `githooks/post-commit.ts`, `scripts/tests/exported-imports.spec.ts` |
+| `scripts/repo-checks/runtime-policy.ts` | 남은 Python, 셸 파일과 허용 진입을 정책 파일과 대조한다. 출력 줄과 종료 코드는 머리 주석이 소유한다 | `scripts/repo-checks/runtime-policy.spec.ts`, CI, worker |
+| `scripts/repo-checks/runtime-policy.json` | TypeScript 이행 상태의 원본 | `scripts/repo-checks/runtime-policy.ts` |
+| `scripts/repo-checks/plugin-manifest.spec.ts` | 스킬 원본 디렉터리와 `skills` 배열이 일치하는지, `version` 이 X.Y.Z 이고 마켓플레이스와 Codex 매니페스트에는 없는지 확인한다 | 사람, 구현 검증 |
+| `scripts/repo-checks/test-plugin-install.ts` | 격리된 `CLAUDE_CONFIG_DIR` 에 설치해 스킬 인식과 캐시 안의 경로 참조를 확인한다 | 사람, 구현 검증 |
+| `scripts/team-export/export-to-team.ts` | 공용 스킬을 팀 저장소로 내보낸다. 플러그인 배포와 무관하게 그대로 동작한다. 인자는 스크립트 머리 주석이 소유한다 | 사람, `githooks/post-commit` |
+| `scripts/team-export/export-lists.ts` | `export-to-team.ts` 의 내보내는 목록을 그 파일의 글에서 읽는다 | `githooks/post-commit.ts`, `scripts/team-export/exported-imports.spec.ts` |
 
 ## 스킬 사이의 경로 참조
 
@@ -121,7 +121,7 @@
 
 이 플러그인은 `content-preview` 와 `korean-check` 의 원본을 `skills` 배열에 등록한다([ADR-034](adr/034-export-only-skills-registered.md)). 팀 플러그인도 설치하면 두 스킬과 `browser` 가 접두사만 다르게 두 번 보인다.
 
-- 사본은 `scripts/export-to-team.ts` 가 원본과 같은 내용으로 유지한다.
+- 사본은 `scripts/team-export/export-to-team.ts` 가 원본과 같은 내용으로 유지한다.
 - 팀 양식 스킬은 자기 플러그인 안의 사본을 상대 경로로 읽는다. 이 플러그인의 유무와 무관하다.
 - 팀 플러그인은 이 플러그인에 기대지 않는다. 두 플러그인을 함께 켜는 사람은 두 저장소를 모두 쓰는 한 명이다.
 
@@ -140,9 +140,9 @@
 | 명령 | 확인하는 것 |
 | --- | --- |
 | `node scripts/run-tests.ts` | 저장소의 모든 node 테스트와 tsc |
-| `node scripts/runtime-policy.ts --pending` | 허용 목록 밖의 새 Python, 셸 파일과 JS 진입이 없다. 영역마다 남은 파일 수를 낸다 |
-| `node scripts/run-tests.ts scripts/tests` | 스킬 원본 디렉터리와 두 매니페스트의 `skills` 배열이 일치한다. `version` 은 `.claude-plugin/plugin.json` 에 있고 플러그인 CHANGELOG 의 첫 버전과 같다. 마켓플레이스의 소스가 `./` 다. `export-to-team.spec.ts` 가 `export-to-team.ts` 의 인자 처리와 `--source-ref` 를 임시 저장소로 확인한다 |
-| `node scripts/test-plugin-install.ts` | 격리된 설정 폴더에서 `.claude-plugin/plugin.json` 의 `skills` 에 등록한 스킬이 모두 인식된다. 캐시에 원본이 남고 형제 참조와 도구 탐색이 된다 |
+| `node scripts/repo-checks/runtime-policy.ts --pending` | 허용 목록 밖의 새 Python, 셸 파일과 JS 진입이 없다. 영역마다 남은 파일 수를 낸다 |
+| `node scripts/run-tests.ts scripts/repo-checks scripts/team-export` | 스킬 원본 디렉터리와 두 매니페스트의 `skills` 배열이 일치한다. `version` 은 `.claude-plugin/plugin.json` 에 있고 플러그인 CHANGELOG 의 첫 버전과 같다. 마켓플레이스의 소스가 `./` 다. `export-to-team.spec.ts` 가 `export-to-team.ts` 의 인자 처리와 `--source-ref` 를 임시 저장소로 확인한다 |
+| `node scripts/repo-checks/test-plugin-install.ts` | 격리된 설정 폴더에서 `.claude-plugin/plugin.json` 의 `skills` 에 등록한 스킬이 모두 인식된다. 캐시에 원본이 남고 형제 참조와 도구 탐색이 된다 |
 
 설치 테스트는 `claude plugin validate . --json` 이 오류와 경고 없이 통과하는지 확인한다.
 
@@ -158,15 +158,15 @@
 
 | 항목 | 규칙 |
 | --- | --- |
-| Node 버전 | 24 이상. 고른 이유는 [ADR-011](adr/011-node-24-minimum.md) 이 소유한다. 값의 원본은 `scripts/runtime-policy.json` 의 `min_node` 이고, 진입이 줄 머리에 적은 `const MIN_NODE = [a, b]` 를 저장소 검사가 그 값과 대조한다 |
-| 언어 | TypeScript. Python, 셸 파일을 두지 않는다. JS 는 `scripts/runtime-policy.json` 의 `entry_js` 와 `legacy` 에 적은 진입만 둔다. 옮기는 동안 남은 파일은 같은 파일의 `pending` 이 영역별로 허용한다 |
+| Node 버전 | 24 이상. 고른 이유는 [ADR-011](adr/011-node-24-minimum.md) 이 소유한다. 값의 원본은 `scripts/repo-checks/runtime-policy.json` 의 `min_node` 이고, 진입이 줄 머리에 적은 `const MIN_NODE = [a, b]` 를 저장소 검사가 그 값과 대조한다 |
+| 언어 | TypeScript. Python, 셸 파일을 두지 않는다. JS 는 `scripts/repo-checks/runtime-policy.json` 의 `entry_js` 와 `legacy` 에 적은 진입만 둔다. 옮기는 동안 남은 파일은 같은 파일의 `pending` 이 영역별로 허용한다 |
 | 문법 | 타입 제거가 지우는 문법만 쓴다. `enum`, `namespace`, 생성자 매개변수 속성을 쓰지 않는다. 상대 import 에 `.ts` 를 적고, 타입만 가져오면 `import type` 이다 |
-| 의존 | 의존은 루트 `package.json` 에 정확한 버전으로 두고 `package-lock.json` 을 커밋한다. `node_modules` 는 커밋하지 않는다. 사용자 머신은 Claude Code 가 설치하고 체크아웃, 워크트리, CI 는 `npm ci` 로 설치한다. bare import 는 `scripts/runtime-policy.json` 의 `bare_imports` 짝에서만 쓴다([ADR-030](adr/030-plugin-npm-dependencies.md)) |
+| 의존 | 의존은 루트 `package.json` 에 정확한 버전으로 두고 `package-lock.json` 을 커밋한다. `node_modules` 는 커밋하지 않는다. 사용자 머신은 Claude Code 가 설치하고 체크아웃, 워크트리, CI 는 `npm ci` 로 설치한다. bare import 는 `scripts/repo-checks/runtime-policy.json` 의 `bare_imports` 짝에서만 쓴다([ADR-030](adr/030-plugin-npm-dependencies.md)) |
 | import 범위 | 스킬과 도구는 자기 폴더, Node 내장 모듈, `bare_imports` 에 적은 의존만 import 한다. 팀 저장소와 플러그인 캐시가 폴더 밖 배치를 보장하지 않는다 |
 | 호출 꼴 | 문서는 `node "$SKILL_DIR/scripts/<이름>.ts"` 로 부른다 |
-| 테스트 | `node:test` 의 `*.spec.ts` 를 `tests/` 아래 둔다. 돌리는 명령은 `node scripts/run-tests.ts` 이고 묶음 찾기는 그 머리 주석이 소유한다. `*.test.ts` 는 `claude plugin test .` 가 고르므로 쓰지 않는다 |
+| 테스트 | `node:test` 의 `*.spec.ts` 를 대상 스크립트 바로 옆(`scripts/release/bump-plugin-version.spec.ts`)이나 `tests/` 아래 둔다. 루트 `scripts/` 와 `githooks/` 는 스크립트 옆에 둔다. 돌리는 명령은 `node scripts/run-tests.ts` 이고 묶음 찾기는 그 머리 주석이 소유한다. `*.test.ts` 는 `claude plugin test .` 가 고르므로 쓰지 않는다 |
 | 주석 | 한국어로 쓴다. 함정에는 이유 주석을 단다. 머리 주석이 사용법, 옵션, 종료 코드를 소유하고 문서는 그것을 옮겨 적지 않는다 |
-| 저장소 검사 | `node scripts/runtime-policy.ts`. 허용 목록 밖의 새 Python, 셸 파일과 JS 진입을 파일 이름과 함께 낸다. `scripts/tests/runtime-policy.spec.ts` 가 테스트로 돌린다 |
+| 저장소 검사 | `node scripts/repo-checks/runtime-policy.ts`. 허용 목록 밖의 새 Python, 셸 파일과 JS 진입을 파일 이름과 함께 낸다. `scripts/repo-checks/runtime-policy.spec.ts` 가 테스트로 돌린다 |
 
 ## orch 코어와 핸들러
 
@@ -223,7 +223,7 @@ orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board
 
 | 항목 | 규칙 |
 | --- | --- |
-| Node 버전 판정 | 버전은 CommonJS 실행기 `bin/orch` 에서 본다. 저장소 검사가 이 값을 `scripts/runtime-policy.json` 의 `min_node` 와 대조한다. 낮으면 TypeScript 를 부르지 않고 `NODE-TOO-OLD` 줄을 낸다. `.ts` 안에서는 판정하지 않는다. 낮은 node 는 `.ts` 를 읽지 못해 `ERR_UNKNOWN_FILE_EXTENSION` 으로 죽어 그 판정에 닿지 못한다 |
+| Node 버전 판정 | 버전은 CommonJS 실행기 `bin/orch` 에서 본다. 저장소 검사가 이 값을 `scripts/repo-checks/runtime-policy.json` 의 `min_node` 와 대조한다. 낮으면 TypeScript 를 부르지 않고 `NODE-TOO-OLD` 줄을 낸다. `.ts` 안에서는 판정하지 않는다. 낮은 node 는 `.ts` 를 읽지 못해 `ERR_UNKNOWN_FILE_EXTENSION` 으로 죽어 그 판정에 닿지 못한다 |
 | 실행 | `orch <묶음> <동작>`. PATH 의 실행기 `bin/orch`(또는 `~/.local/bin/orch` 사본)가 설치 기록에서 번들을 골라 그 번들의 진입점 `skills/orch/bin/orch.ts` 에 넘기고, 진입점이 명령 표 `scripts/lib/commands.ts` 로 스크립트와 인자를 풀어 `node --disable-warning=ExperimentalWarning` 으로 실행한다. 22.x 의 타입 제거 실험 경고가 hook 출력과 명령 출력에 섞이지 않게 한다. 번들 고르기의 원본은 `scripts/lib/install-record.ts`, 넘기기와 문맥 채우기는 진입점 머리 주석이 소유한다. 스크립트끼리는 진입점을 거치지 않고 파일 경로로 직접 부른다. 진입점은 자식에게 짧은 출력 신호 `ORCH_OUTPUT=short` 를 넘기고(`--full` 이면 넘기지 않는다), 스크립트는 `scripts/lib/output.ts` 로 판정 줄만 낸다. 경로로 직접 부른 스크립트는 지금 출력 그대로다 |
 | 오류 출력 | 조회 실패처럼 코디네이터가 알아야 하는 것은 stdout 에 대문자 접두 줄(`WATCH-ERROR`, `HOOK-FAIL`)로 낸다. 하네스는 stderr 를 알림으로 보내지 않는다 |
 

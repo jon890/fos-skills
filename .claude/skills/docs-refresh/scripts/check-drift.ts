@@ -204,7 +204,7 @@ export function schemaKeys(config: Record<string, unknown>): Map<string, readonl
 // 스킬 README 의 상대 경로는 루트나 그 스킬 폴더 기준이다(pathBases).
 // 전역 문서(루트 README, docs/)는 어느 스킬인지 문맥으로 정하는 경로(`scripts/lib/x.ts`)를 쓰므로 루트와 모든 스킬 폴더 가운데 한 곳에 있으면 있는 것으로 본다.
 // `.claude/`, `.orch/` 는 다른 저장소나 각자의 PC 에 있는 자리를 가리키는 일이 많아 보지 않는다
-// 팀 저장소의 배치를 가리키는 경로는 이 저장소에 없는 것이 맞다(scripts/export-to-team.ts 의 SHARED_TOOLS)
+// 팀 저장소의 배치를 가리키는 경로는 이 저장소에 없는 것이 맞다(scripts/team-export/export-to-team.ts 의 SHARED_TOOLS)
 const ELSEWHERE = ['tools/browser-driver']
 const PREFIXES = ['skills/', 'export-only-skills/', 'extensions/', 'scripts/', 'tools/', 'modules/', 'githooks/', 'bin/', '.claude-plugin/', '.codex-plugin/', '.github/', 'references/', 'templates/', 'hooks/', 'tests/', 'changes/']
 

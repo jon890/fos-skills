@@ -34,7 +34,7 @@ const os = require('node:os')
 const path = require('node:path')
 
 const PLUGIN = 'fos-skills@fos-skills'
-// scripts/runtime-policy.json 의 min_node 와 같은 값이어야 한다.
+// scripts/repo-checks/runtime-policy.json 의 min_node 와 같은 값이어야 한다.
 const MIN_NODE = [24, 0]
 
 function fail(line) {
