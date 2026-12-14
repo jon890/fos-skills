@@ -530,7 +530,9 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
     if (setting === undefined || typeof setting === 'string') {
       const board = setting ? resolveBoardSetting(repo, setting) : defaultBoardPath(repo)
       if (legacyBoardRoot(board)) {
-        lines.push(`OLD-BOARD ${board}: 보드를 쓰는 세션을 멈춘 뒤 ${join(legacyBoardRoot(board) ?? mainCheckout(repo), BOARD_PATHS[0])} 로 직접 옮기고, finish.board 가 옛 경로를 적었으면 그 값을 새 경로로 바꾼다`)
+        lines.push(
+          `OLD-BOARD ${board}: 보드를 쓰는 세션을 멈춘 뒤 ${join(legacyBoardRoot(board) ?? mainCheckout(repo), BOARD_PATHS[0])} 로 직접 옮기고, finish.board 가 옛 경로를 적었으면 그 값을 새 경로로 바꾼다`,
+        )
       }
     }
     lines.push(...missingBoardFiles(repo, config))
