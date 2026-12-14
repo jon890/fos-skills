@@ -1,6 +1,6 @@
 // core 의 의존과 순수 테스트의 실행 환경 경계를 소스에서 검사한다.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -75,6 +75,54 @@ test('core 는 허용한 순수 의존과 입력 값만 쓴다', () => {
   assert.deepEqual(files.flatMap(file => issues(file)), [])
   const specs = readdirSync(tests).filter(name => /^core-.*\.spec\.ts$/.test(name))
   assert.deepEqual(specs.flatMap(name => testIssues(join(tests, name))), [])
+})
+
+// lib 맨 위에는 모든 명령 묶음이 쓰는 실행 기반만 둔다. 폴더 규칙은 docs/code-architecture.md 의 orch 스크립트 구조 절이 소유한다
+const LIB_TOP = ['args', 'bundle', 'commands', 'config', 'config-reference-stamp', 'env', 'flock', 'fs', 'git', 'install-record', 'orca', 'output', 'owner-lock', 'paths', 'private-words', 'proc', 'process', 'py', 'retired', 'stdout-pipe']
+function libTopFiles(lib: string): string[] {
+  return readdirSync(lib, { withFileTypes: true }).filter(entry => entry.isFile() && entry.name.endsWith('.ts')).map(entry => entry.name.slice(0, -3)).sort()
+}
+// lib 맨 위는 하위 폴더를, github/ 는 맨 위와 github/ 밖의 하위 폴더를 import 하지 않는다. lib 밖(core 등)은 이 검사가 보지 않는다
+function libLayerIssues(lib: string): string[] {
+  const found: string[] = []
+  const files = [...libTopFiles(lib).map(name => join(lib, `${name}.ts`)), ...sources(join(lib, 'github'))]
+  for (const file of files) {
+    const own = relative(lib, dirname(file))
+    for (const match of dependencies(readFileSync(file, 'utf8'))) {
+      if (!match[1].startsWith('.')) continue
+      const rel = relative(lib, resolve(dirname(file), match[1]))
+      if (rel.startsWith('..') || isAbsolute(rel)) continue
+      const folder = dirname(rel) === '.' ? '' : rel.split('/')[0]
+      if (folder !== '' && folder !== own) found.push(`${relative(lib, file)}: ${match[1]}`)
+    }
+  }
+  return found
+}
+
+test('lib 맨 위에는 정한 파일만 있다', () => {
+  assert.deepEqual(libTopFiles(join(scripts, 'lib')), [...LIB_TOP].sort())
+})
+
+test('lib 맨 위와 github 는 다른 lib 하위 폴더를 import 하지 않는다', () => {
+  assert.deepEqual(libLayerIssues(join(scripts, 'lib')), [])
+})
+
+test('폴더 규칙 검사는 맨 위의 새 파일과 하위 폴더를 가리키는 import 를 잡는다', () => {
+  const lib = mkdtempSync(join(tmpdir(), 'lib-layers-'))
+  try {
+    mkdirSync(join(lib, 'github'))
+    mkdirSync(join(lib, 'board'))
+    writeFileSync(join(lib, 'args.ts'), "import { x } from '../core/json.ts'\nimport { y } from './proc.ts'\n")
+    writeFileSync(join(lib, 'proc.ts'), 'export const y = 1\n')
+    writeFileSync(join(lib, 'github', 'gh.ts'), "import { y } from '../proc.ts'\nimport type { T } from './types.ts'\n")
+    writeFileSync(join(lib, 'board', 'board.ts'), "import { y } from '../proc.ts'\n")
+    assert.deepEqual(libTopFiles(lib), ['args', 'proc'])
+    assert.deepEqual(libLayerIssues(lib), [])
+    writeFileSync(join(lib, 'new-top.ts'), "export * from './board/board.ts'\n")
+    writeFileSync(join(lib, 'github', 'gh.ts'), "import { b } from '../board/board.ts'\n")
+    assert.deepEqual(libTopFiles(lib), ['args', 'new-top', 'proc'])
+    assert.deepEqual(libLayerIssues(lib), ['new-top.ts: ./board/board.ts', 'github/gh.ts: ../board/board.ts'])
+  } finally { rmSync(lib, { recursive: true, force: true }) }
 })
 
 test('orch 스크립트의 정적 import 는 순환하지 않는다', () => {

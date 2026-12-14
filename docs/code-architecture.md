@@ -210,6 +210,34 @@ skills/orch/tests/                테스트와 테스트 데이터
 
 파일별 책임은 파일 맨 위 설명을 따른다. 옛 Python 출력과 호환되는 규칙은 [`lib/py.ts`](../skills/orch/scripts/lib/py.ts)에 있다.
 
+`lib/` 는 목적별 하위 폴더로 나눈다. 한 가지 일을 고칠 때 볼 파일이 한 폴더에 모이게 하려는 것이다.
+
+| 폴더 | 담는 것 |
+| --- | --- |
+| `lib/` 맨 위 | 모든 명령 묶음이 쓰는 실행 기반(인자, 출력, 프로세스, 파일, 경로, 설정, git 과 Orca 호출, 설치 기록, 잠금). 하위 폴더를 import 하지 않는다 |
+| `github/` | GitHub 호출 한 벌. 맨 위와 `github/` 밖의 하위 폴더를 import 하지 않는다 |
+| `board/` | 보드 파일과 항목, 승인, 이슈, 업무 도구 연결 |
+| `advance/` | 보드 단계의 자동 진행(다음 단계 판정, 멈춤 찾기, 배포 뒤 확인, 사건 대기) |
+| `pr/` | PR 상태 판정(머지 준비, 충돌, 바뀐 파일, 마지막 PR, 번호 예약) |
+| `queue/` | 머지 큐의 실행 기록(차례, 잠금, 실행권, 로그, 마무리 표시) |
+| `review/` | 리뷰 요청과 리뷰 worker |
+| `spec/` | 지시서 읽기와 검사 |
+| `launch/` | worker 띄우기 준비와 띄운 기록 |
+| `accounts/` | 계정, 사용 한도, 모델 |
+| `usage/` | 토큰, 라우팅 관측 기록, 대시보드 자료 |
+| `worker/` | 떠 있는 worker 의 상태 판정 |
+| `coordinator/` | 메인 코디네이터와 Run, 루프 상태, 알림, 질문, 이벤트 핸들러 |
+| `distribution/` | 인스턴스 사이 분배와 인계 |
+| `machine/` | 이 머신의 설정과 여유 |
+| `records/` | 지식, 공부, 개선 후보, 밤사이 기록, 테스트 시간 기록 |
+| `cleanup/` | 정리 대상 판정 |
+| `setup/` | 초기 설정과 설정 참고 파일 |
+
+- `lib/commands.ts`, `lib/install-record.ts`, `lib/config-reference-stamp.ts` 는 다른 버전의 실행기와 진입점이 이 경로로 찾으므로 맨 위에서 옮기지 않는다.
+- `approval-cmd/`, `guard/`, `multi-mac/` 는 훅과 `runtime-policy.json` 이, `board-queries/` 는 work-board 확장이 폴더 경로로 쓰므로 자리를 바꾸지 않는다.
+- 맨 위에 둘 파일 목록과 두 import 규칙은 [경계 검사](../skills/orch/tests/core-boundary.spec.ts)가 막는다. 나머지 하위 폴더끼리는 서로 import 해도 되고, 파일 단위 순환만 같은 검사가 막는다.
+- 이름이 명령 묶음 폴더와 같은 파일(`lib/board/board-events.ts`)은 문서에서 `lib/` 를 붙여 가리킨다.
+
 `skills/orch/scripts/` 의 명령은 외부 조회, 기록에 `lib/`, 값 판정에 `core/` 를 import 한다. core 는 실행 모듈을 import 하지 않는다. 명령끼리는 import 하지 않고 자식 프로세스로 부른다.
 `modules/work-board/` 의 `path.ts` 와 `item.ts` 는 보드 파일의 기본 위치와 항목 형식, 줄 지문을 정의한다. orch 와 보드 편집 명령이 두 파일을 참조한다.
 `store.ts` 는 보드 파일을 읽고 잠금 안에서 동작 목록을 한 번에 저장하는 보드 저장소이고, `ops.ts` 는 메모리 보드에 동작을 적용한다. 보드 파일을 쓰는 코드는 `store.ts` 하나다. 경계는 [`features/board-store/design.md`](features/board-store/design.md) 에 있다.
