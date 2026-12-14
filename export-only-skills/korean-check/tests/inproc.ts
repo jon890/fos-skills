@@ -6,7 +6,8 @@
 //   - 스크립트 옆이나 한 단계 위의 io.ts 에 useIo 로 출력, 표준 입력, 자식 실행을 끼운다. 스크립트가 다시 띄우는 자식도 이 실행기로 온다.
 //   - 환경 변수와 작업 폴더는 부르는 동안만 process.env 와 process.chdir 로 바꾸고 되돌린다.
 //   - main 이 던지면 node 처럼 종료 코드 1 과 stderr 의 스택, 끝의 버전 줄로 낸다.
-// 그 밖의 명령은 commands 에 이름(경로 그대로, 없으면 basename)으로 넣은 가짜가 받는다. 없으면 띄우지 못한 것(ENOENT)이다.
+// 그 밖의 명령은 commands 의 가짜가 받는다. 표면 이름(경로 그대로, 없으면 basename)으로 찾고, 함수면 명령과 환경을 받아 가짜를 고른다.
+// 고른 가짜가 없으면 띄우지 못한 것(ENOENT)이다. 함수는 node 로 부르는 스크립트 경로도 먼저 받아, 가짜 스크립트를 대신 부를 수 있다.
 // 프로세스 경계(shebang, 인자 전달, 실행 권한)는 확인하지 못한다. 그 동작은 운영체제가 맡는다고 본다.
 
 import { existsSync, realpathSync } from 'node:fs'
@@ -18,7 +19,7 @@ export type Result = { code: number | null; stdout: string; stderr: string }
 export type CommandCall = { cwd: string; env: NodeJS.ProcessEnv; input: string }
 export type CommandResult = { status: number | null; stdout?: string | Buffer; stderr?: string | Buffer; signal?: NodeJS.Signals | null }
 export type Command = (args: string[], call: CommandCall) => CommandResult
-export type Commands = Record<string, Command>
+export type Commands = Record<string, Command> | ((command: string, env: NodeJS.ProcessEnv) => Command | undefined)
 
 type Io = { write?: (fd: 1 | 2, text: string) => void; stdin?: () => Buffer; spawnSync?: unknown }
 type IoModule = { useIo(next: Io): Io }
@@ -81,20 +82,20 @@ function fakeSpawn(parent: Frame) {
     let status: number | null
     let signal: NodeJS.Signals | null = null
     let error: Error | undefined
-    if (command === process.execPath && args[0] && !args[0].startsWith('-')) {
-      status = callScript(realpathSync(resolve(call.cwd, args[0])), args.slice(1), { sink, stdin: () => input, commands: parent.commands }, call)
+    const lookup = (name: string) => (typeof parent.commands === 'function' ? parent.commands(name, call.env) : (parent.commands[name] ?? parent.commands[basename(name)]))
+    const script = command === process.execPath && args[0] && !args[0].startsWith('-') ? resolve(call.cwd, args[0]) : null
+    const fake = script ? (typeof parent.commands === 'function' ? lookup(script) : undefined) : lookup(command)
+    if (script && !fake) {
+      status = callScript(realpathSync(script), args.slice(1), { sink, stdin: () => input, commands: parent.commands }, call)
+    } else if (fake) {
+      const done = fake(script ? args.slice(1) : [...args], { ...call, input: input.toString('utf8') })
+      if (done.stdout) sink(1, done.stdout)
+      if (done.stderr) sink(2, done.stderr)
+      status = done.status
+      signal = done.signal ?? null
     } else {
-      const fake = parent.commands[command] ?? parent.commands[basename(command)]
-      if (fake) {
-        const done = fake([...args], { ...call, input: input.toString('utf8') })
-        if (done.stdout) sink(1, done.stdout)
-        if (done.stderr) sink(2, done.stderr)
-        status = done.status
-        signal = done.signal ?? null
-      } else {
-        status = null
-        error = Object.assign(new Error(`spawnSync ${command} ENOENT`), { code: 'ENOENT' })
-      }
+      status = null
+      error = Object.assign(new Error(`spawnSync ${command} ENOENT`), { code: 'ENOENT' })
     }
     const encode = (chunks: Buffer[], mode: Stream) => (mode !== 'pipe' ? null : options.encoding && options.encoding !== 'buffer' ? Buffer.concat(chunks).toString('utf8') : Buffer.concat(chunks))
     const stdout = encode(out, outMode) as string | Buffer
