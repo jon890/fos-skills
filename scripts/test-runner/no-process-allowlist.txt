@@ -191,7 +191,6 @@ skills/orch/scripts/lib/records/knowledge-bundle.spec.ts
 skills/orch/scripts/lib/records/knowledge-send.spec.ts
 skills/orch/scripts/lib/retired.spec.ts
 skills/orch/scripts/lib/setup/init-apply.spec.ts
-skills/orch/scripts/lib/setup/shared-fragments.spec.ts
 skills/orch/scripts/lib/spec/fb-plan-stage.spec.ts
 skills/orch/scripts/lib/spec/template-script-path.spec.ts
 skills/orch/scripts/lib/usage/routing-report.spec.ts
