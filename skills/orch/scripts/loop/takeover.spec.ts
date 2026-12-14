@@ -1,34 +1,57 @@
-// loop/takeover.ts 의 worker 옮기기를 임시 저장소, 실제 git 워크트리, 가짜 orca 로 본다. Orca 에는 닿지 않는다.
+// loop/takeover.ts 의 worker 옮기기를 임시 저장소와 가짜 orca, 가짜 git 으로 본다. 자식 프로세스를 띄우지 않고 Orca 에도 닿지 않는다.
+// 가짜 git 은 저장소 위치와 `worktree list --porcelain` 만 답한다. 워크트리 목록은 setup 이 만든 두 워크트리(a, b)다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
+import { withGitTop } from '../../../../modules/work-board/path.ts'
 import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
+import { withRun } from '../lib/proc.ts'
+import type { RunOptions, RunResult } from '../lib/proc.ts'
+import { repoGit, top } from '../../tests/helpers/repo-git.ts'
 import { moveWorkers, notifyOldWorkers, oldWorkerReports, pendingRuns, settlePending, writePending } from './takeover.ts'
 
-const FAKE_ORCA = `#!/usr/bin/env node
-const fs = require('node:fs')
-const argv = process.argv.slice(2)
-fs.appendFileSync(process.env.FAKE_DIR + '/calls.jsonl', JSON.stringify(argv) + '\\n')
-const st = JSON.parse(fs.readFileSync(process.env.FAKE_DIR + '/orca.json', 'utf8'))
-const say = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
-const value = (flag) => argv[argv.indexOf(flag) + 1]
-if (argv[0] === 'terminal' && argv[1] === 'list') say({ ok: true, result: { terminals: st.terminals } })
-else if (argv[0] === 'terminal' && argv[1] === 'read') say({ ok: true, result: { terminal: { tail: st.screens[value('--terminal')] || [] } } })
-else if (argv[1] === 'worker-list') {
-  const rows = st.workers[value('--run')]
-  if (!rows) { say({ ok: false, error: { code: 'x', message: 'offline' } }); process.exitCode = 1 }
-  else say({ ok: true, result: { workers: rows, page: {} } })
+const out = (value: unknown, code = 0): RunResult => ({ code, stdout: `${JSON.stringify(value)}\n`, stderr: '', timedOut: false })
+// 가짜가 모르는 명령. 테스트마다 비었는지 본다
+let refused: string[][] = []
+const refuse = (argv: string[]): RunResult => (refused.push(argv), { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false })
+
+// orca.json 의 상태로 답하는 가짜 orca. 받은 인자는 calls 에 남긴다
+let orcaCalls: string[][] = []
+function fakeOrca(argv: string[]): RunResult {
+  orcaCalls.push(argv)
+  const st = JSON.parse(readFileSync(join(tmp, 'orca.json'), 'utf8'))
+  const value = (flag: string) => argv[argv.indexOf(flag) + 1]
+  if (argv[0] === 'terminal' && argv[1] === 'list') return out({ ok: true, result: { terminals: st.terminals } })
+  if (argv[0] === 'terminal' && argv[1] === 'read') return out({ ok: true, result: { terminal: { tail: st.screens[value('--terminal')] || [] } } })
+  if (argv[1] === 'worker-list') {
+    const rows = st.workers[value('--run')]
+    return rows ? out({ ok: true, result: { workers: rows, page: {} } }) : out({ ok: false, error: { code: 'x', message: 'offline' } }, 1)
+  }
+  if (argv[1] === 'inbox') return out({ ok: true, result: { messages: (st.inboxes?.[value('--terminal')] || []).slice(0, Number(value('--limit'))) } })
+  if (argv[1] === 'send') return out({ ok: true, result: { message: { id: 'msg_1' } } })
+  if (argv[1] === 'worker-start' && argv.includes('--help')) return { code: 0, stdout: 'Usage: worker-start --terminal <handle> --worktree <sel>\n', stderr: '', timedOut: false }
+  if (argv[1] === 'worker-abandon') return out({ ok: true, result: { dispatch: { id: value('--dispatch'), status: 'abandoned' } } })
+  if (argv[1] === 'worker-start') return out({ ok: true, result: { dispatch: { id: 'new_' + value('--terminal'), taskId: 'task_new' } } })
+  return out({ ok: false, error: { code: 'x', message: argv.join(' ') } }, 1)
 }
-else if (argv[1] === 'inbox') say({ ok: true, result: { messages: (st.inboxes?.[value('--terminal')] || []).slice(0, Number(value('--limit'))) } })
-else if (argv[1] === 'send') say({ ok: true, result: { message: { id: 'msg_1' } } })
-else if (argv[1] === 'worker-start' && argv.includes('--help')) process.stdout.write('Usage: worker-start --terminal <handle> --worktree <sel>\\n')
-else if (argv[1] === 'worker-abandon') say({ ok: true, result: { dispatch: { id: value('--dispatch'), status: 'abandoned' } } })
-else if (argv[1] === 'worker-start') say({ ok: true, result: { dispatch: { id: 'new_' + value('--terminal'), taskId: 'task_new' } } })
-else { say({ ok: false, error: { code: 'x', message: argv.join(' ') } }); process.exitCode = 1 }
-`
+
+function runner(argv: string[], opts: RunOptions = {}): RunResult {
+  if (argv[0] === process.env.ORCA) return fakeOrca(argv.slice(1))
+  const at = argv.indexOf('worktree')
+  if (argv[0] === 'git' && at >= 0 && argv[at + 1] === 'list') {
+    const lines = [`worktree ${repo}`, 'branch refs/heads/main', '']
+    for (const name of ['a', 'b']) lines.push(`worktree ${join(repo, 'worktrees', name)}`, `branch refs/heads/feat/${name}`, '')
+    return { code: 0, stdout: lines.join('\n'), stderr: '', timedOut: false }
+  }
+  return repoGit(refuse)(argv, opts)
+}
+
+// 테스트 본문을 가짜 실행과 보드 위치(.git 폴더로 찾는다) 안에서 돌린다
+function world(body: () => void): () => void {
+  return () => withRun(runner, () => withGitTop((cwd) => top(cwd) ?? '', body))
+}
 
 const IDLE = ['⏺ 끝났다.', '───────────────', '❯', '───────────────', '  ⏵⏵ auto mode on']
 const WORKING = ['⏺ 고치는 중이다.', '✻ Cooking… (12s · esc to interrupt)']
@@ -36,27 +59,21 @@ const WORKING = ['⏺ 고치는 중이다.', '✻ Cooking… (12s · esc to inte
 type Json = Record<string, any>
 let tmp: string
 let repo: string
-const saved = { ORCA: process.env.ORCA, FAKE_DIR: process.env.FAKE_DIR, ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
-
-function git(...args: string[]): void {
-  const done = spawnSync('git', ['-C', repo, ...args], { env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@e', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@e' } })
-  assert.equal(done.status, 0, String(done.stderr))
-}
+const saved = { ORCA: process.env.ORCA, ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'takeover-')))
   repo = join(tmp, 'repo')
-  mkdirSync(repo)
+  mkdirSync(join(repo, '.git'), { recursive: true })
+  for (const name of ['a', 'b']) mkdirSync(join(repo, 'worktrees', name), { recursive: true })
   process.env.GIT_CEILING_DIRECTORIES = tmp
-  git('init', '-q', '-b', 'main')
-  git('commit', '-q', '--allow-empty', '-m', 'init')
-  for (const name of ['a', 'b']) git('worktree', 'add', '-q', join(repo, 'worktrees', name), '-b', `feat/${name}`)
-  writeFileSync(join(tmp, 'orca'), FAKE_ORCA, { mode: 0o755 })
   process.env.ORCA = join(tmp, 'orca')
-  process.env.FAKE_DIR = tmp
+  orcaCalls = []
+  refused = []
   delete process.env.ORCH_DIR
 })
 afterEach(() => {
+  assert.deepEqual(refused, [], '가짜가 모르는 명령을 부르지 않는다')
   rmSync(tmp, { recursive: true, force: true })
   for (const [key, value] of Object.entries(saved)) {
     if (value === undefined) delete process.env[key]
@@ -67,7 +84,7 @@ afterEach(() => {
 const row = (dispatch: string, path: string, handle: string): Json => ({ dispatchId: dispatch, taskId: `task_${dispatch}`, dispatchStatus: 'running', agentTerminalHandle: handle, resource: { worktreeId: `w::${path}` } })
 
 function calls(): string[][] {
-  return readFileSync(join(tmp, 'calls.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  return orcaCalls
 }
 
 function scene(): string {
@@ -87,7 +104,7 @@ function scene(): string {
   return a
 }
 
-test('쉬는 worker 는 앞 dispatch 를 끊고 새 Run 에 이어 붙이며, 작업 중이거나 다른 저장소 worker 는 옮기지 않는다', () => {
+test('쉬는 worker 는 앞 dispatch 를 끊고 새 Run 에 이어 붙이며, 작업 중이거나 다른 저장소 worker 는 옮기지 않는다', world(() => {
   const a = scene()
   const moved = moveWorkers(repo, ['r_old'], 'r_new')
   assert.deepEqual(moved.lines, [
@@ -108,17 +125,17 @@ test('쉬는 worker 는 앞 dispatch 를 끊고 새 Run 에 이어 붙이며, �
   assert.equal(readLaunch(repo, 'new_h1')?.run, 'r_new')
   const item = (JSON.parse(readFileSync(join(repo, '.omc/board.json'), 'utf8')).items as Json[])[0]
   assert.ok(item.workers.some((w: Json) => w.dispatch === 'new_h1' && w.status === 'working'), JSON.stringify(item.workers))
-})
+}))
 
-test('지시서를 모르는 worker 는 끊지 않는다', () => {
+test('지시서를 모르는 worker 는 끊지 않는다', world(() => {
   scene()
   rmSync(join(tmp, 'spec-a.md'))
   const moved = moveWorkers(repo, ['r_old'], 'r_new')
   assert.equal(moved.lines[0], 'WORKER-NOT-MOVED h1 d1 지시서 모름')
   assert.equal(calls().some((argv) => argv[1] === 'worker-abandon'), false)
-})
+}))
 
-test('현재 띄우기 기록이 없으면 같은 브랜치와 워크트리의 이전 지시서를 찾는다', () => {
+test('현재 띄우기 기록이 없으면 같은 브랜치와 워크트리의 이전 지시서를 찾는다', world(() => {
   scene()
   const previous = readLaunch(repo, 'd1')!
   rmSync(join(repo, '.orch/state/launched-workers/d1.json'))
@@ -126,9 +143,9 @@ test('현재 띄우기 기록이 없으면 같은 브랜치와 워크트리의 �
   const moved = moveWorkers(repo, ['r_old'], 'r_new')
   assert.equal(moved.lines[0], 'WORKER-MOVED h1 d1 new_h1')
   assert.equal(readLaunch(repo, 'new_h1')?.spec, previous.spec)
-})
+}))
 
-test('브랜치나 워크트리가 다른 이전 지시서는 사용하지 않는다', () => {
+test('브랜치나 워크트리가 다른 이전 지시서는 사용하지 않는다', world(() => {
   scene()
   const previous = readLaunch(repo, 'd1')!
   rmSync(join(repo, '.orch/state/launched-workers/d1.json'))
@@ -136,9 +153,9 @@ test('브랜치나 워크트리가 다른 이전 지시서는 사용하지 않�
   recordLaunch(repo, { ...previous, dispatch: 'd_wrong_worktree', worktree: join(repo, 'worktrees', 'b') })
   assert.equal(moveWorkers(repo, ['r_old'], 'r_new').lines[0], 'WORKER-NOT-MOVED h1 d1 지시서 모름')
   assert.ok(!calls().some(argv => argv[1] === 'worker-abandon'))
-})
+}))
 
-test('옛 Run 에 남은 worker 의 마지막 보고를 보여 주고 새 메인에 바뀐 보고만 알린다', () => {
+test('옛 Run 에 남은 worker 의 마지막 보고를 보여 주고 새 메인에 바뀐 보고만 알린다', world(() => {
   scene()
   const moved = moveWorkers(repo, ['r_old'], 'r_new')
   settlePending(repo, ['r_old'], moved.remaining, moved.workers)
@@ -174,9 +191,9 @@ test('옛 Run 에 남은 worker 의 마지막 보고를 보여 주고 새 메인
   writeFileSync(file, JSON.stringify(state))
   assert.match(oldWorkerReports(repo).lines[0], /worker_done msg_done 준비됨 #42$/)
   assert.ok(!calls().some(argv => argv[1] === 'check'))
-})
+}))
 
-test('앞 Run 의 worker 목록을 읽지 못하면 그 Run 을 남겨 다시 옮긴다', () => {
+test('앞 Run 의 worker 목록을 읽지 못하면 그 Run 을 남겨 다시 옮긴다', world(() => {
   scene()
   writePending(repo, ['r_gone', 'r_keep'])
   const moved = moveWorkers(repo, ['r_gone'], 'r_new')
@@ -186,4 +203,4 @@ test('앞 Run 의 worker 목록을 읽지 못하면 그 Run 을 남겨 다시 �
   settlePending(repo, ['r_gone'], [])
   assert.deepEqual(pendingRuns(repo), ['r_keep'])
   assert.equal(existsSync(join(repo, '.orch/state/takeover.json')), true)
-})
+}))

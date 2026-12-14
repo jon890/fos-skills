@@ -12,6 +12,7 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { withoutFollowUpTurn } from '../../scripts/core/follow-up-turn.ts'
+import type { RunResult, Runner } from '../../scripts/lib/proc.ts'
 
 // show 가 false 면 worker-show 는 inner 가 받는다(테스트가 따로 정한 응답을 쓸 때). receipt 는 send 의 응답 result 다
 export type FakeDispatch = { status?: string; run?: string; worktree?: string; handle?: string; agent?: string; sendFail?: boolean; show?: boolean; receipt?: unknown }
@@ -93,4 +94,52 @@ export function sendOrca(dir: string, inner: string | null, state: SendState = {
 // 보낸 본문은 send-to-worker 가 끝에 후속 턴 세 줄을 붙인다. 테스트는 앞의 본문만 본다
 export function bodyOf(sent: Sent): string {
   return withoutFollowUpTurn(sent.body)
+}
+
+// sendOrca 와 같은 뜻의 덧씌우기를 프로세스 없이 run 가짜로 준다(lib/proc.ts 의 withRun 에 넣는다).
+// 상태에 적은 dispatch 의 명령만 받고 나머지는 inner 로 넘긴다. argv[0] 이 orca 가 아닌 명령도 inner 로 넘긴다
+export type SendOrcaRun = {
+  runner(inner: Runner): Runner
+  set(state: SendState): void
+  sent(): Sent[]
+}
+
+export function sendOrcaRun(state: SendState = { dispatches: {} }): SendOrcaRun {
+  let current = state
+  const log: Sent[] = []
+  const print = (body: unknown, code = 0): RunResult => ({ code, stdout: `${JSON.stringify(body)}\n`, stderr: '', timedOut: false })
+  const runner = (inner: Runner): Runner => (argv, opts) => {
+    if (argv[0] !== (process.env.ORCA || 'orca')) return inner(argv, opts)
+    const args = argv.slice(1).filter((a) => a !== '--json' && a !== '--full')
+    const opt = (name: string) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] : null }
+    const is = (a: string, b: string) => args[0] === a && args[1] === b
+    const record = (kind: Sent['kind'], to: string | null) => log.push({ kind, to: to ?? '', subject: opt('--subject'), body: opt('--body') ?? '', run: opt('--run'), from: opt('--from'), id: opt('--id') })
+    const dispatchOf = (to: string | null) => to && to.startsWith('dispatch:') && current.dispatches[to.slice(9)] ? to.slice(9) : null
+    const shown = current.dispatches[opt('--dispatch') ?? '']
+    if (is('orchestration', 'worker-show') && shown && shown.show !== false) {
+      return print({ ok: true, result: {
+        dispatch: { id: opt('--dispatch'), status: shown.status, runId: shown.run || '', assigneeHandle: shown.handle || '' },
+        worker: { worktreeId: shown.worktree ? 'repo::' + shown.worktree : '', agentTerminalHandle: shown.handle || '', startOptions: { agent: shown.agent || 'claude' } },
+        terminalResource: {},
+      } })
+    }
+    const target = dispatchOf(opt('--to'))
+    if (is('orchestration', 'send') && target) {
+      const d = current.dispatches[target]
+      if (d.sendFail) return print({ ok: false, error: { code: 'send_failed', message: 'fake send failed' } }, 1)
+      record('send', opt('--to'))
+      return print({ ok: true, result: d.receipt || { message: { id: 'msg_sent' } } })
+    }
+    if (is('orchestration', 'reply') && (current.replyTo || []).some((id) => id === '*' || id === opt('--id'))) {
+      record('reply', opt('--id'))
+      return print({ ok: true, result: { message: { id: 'msg_reply' } } })
+    }
+    if (is('orchestration', 'inbox') && dispatchOf(opt('--terminal'))) return print({ ok: true, result: { messages: [] } })
+    if (is('orchestration', 'run-current') && 'currentRun' in current) return print({ ok: true, result: { runId: current.currentRun } })
+    if (is('terminal', 'list') && Array.isArray(current.terminals)) {
+      return print({ ok: true, result: { terminals: current.terminals.map((handle) => ({ handle, connected: true })) } })
+    }
+    return inner(argv, opts)
+  }
+  return { runner, set: (next) => { current = next }, sent: () => log.slice() }
 }

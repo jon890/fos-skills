@@ -1,13 +1,11 @@
 // 보드 경로 설정(finish.board)을 읽는 호출부들. GitHub 는 작업 폴더 state.json 의 메모리 모델(fixtures/board-github.ts)이 답한다.
-// board-sync 는 fixtures/board-sync-run.ts, board-release 는 fixtures/memory-main.ts 로 띄우고, 루프가 띄우는 board-sync 와 board-follow 는 같은 프로세스에서 부른다.
-// 그 밖의 자식과 같은 프로세스 호출이 gh 를 직접 띄우면 기록만 남기고 실패하는 가짜 gh 가 받아, 테스트가 끝날 때 기록이 없는지 본다.
+// 명령은 모두 테스트 프로세스에서 main 을 부른다(tests/helpers/in-process.ts). 루프가 띄우는 board-sync 와 board-follow 도 같은 프로세스에서 부른다.
+// gh, git, ps 는 프로세스를 띄우지 않는 가짜가 받는다. 포트를 거치지 않은 gh 호출과 가짜가 모르는 명령은 테스트가 끝날 때 없는지 본다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { readBoard, registerBoard } from '../../lib/board/board.ts'
 import { collectStages, movementSettings } from '../../lib/advance/movement.ts'
 import { context, initialState } from './context.ts'
@@ -18,14 +16,23 @@ import { withRunAsync } from '../../lib/proc.ts'
 import { BoardGitHub } from '../../../tests/fixtures/board-github.ts'
 import { inprocAsyncRunner } from '../../../tests/fixtures/orch-script-inproc.ts'
 import { raceWrites } from '../../../tests/fixtures/board-write-race.ts'
-import { writeNodeBin } from '../../../tests/fixtures/merge-queue-fakes.ts'
+import { main as boardSync } from '../../board/board-sync.ts'
+import { main as boardRelease } from '../../board/board-release.ts'
+import { main as orchPaths } from '../../paths/orch_paths.ts'
+import { main as handoffCleanup } from '../../cleanup/handoff-cleanup.ts'
+import { main as orchStatus } from '../../status/orch-status.ts'
+import { withRun } from '../../lib/proc.ts'
+import type { RunOptions, RunResult } from '../../lib/proc.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { fakePs } from '../../../tests/helpers/fake-ps.ts'
+import { repoGit } from '../../../tests/helpers/repo-git.ts'
 
-const SYNC_RUN = fileURLToPath(new URL('../../../tests/fixtures/board-sync-run.ts', import.meta.url))
-const MEMORY_MAIN = fileURLToPath(new URL('../../../tests/fixtures/memory-main.ts', import.meta.url))
 // PR 7 은 머지됐고 열린 PR 목록과 그 밖의 PR 목록은 비었다
 const GITHUB_STATE = { '7': 'MERGED', list: [], open: [] }
-// 포트를 거치지 않은 gh 호출을 링크 옆 gh-calls.log 에 적고 실패한다
-const GH_TRAP = `const path = require('node:path'); require('node:fs').appendFileSync(path.join(path.dirname(process.argv[1]), 'gh-calls.log'), process.argv.slice(2).join(' ') + '\\n'); process.exit(1)`
+// 포트를 거치지 않은 gh 호출과 가짜가 모르는 명령. 테스트가 끝날 때 비었는지 본다
+let stray: string[][] = []
+const trap = (argv: string[]): RunResult => (stray.push(argv), { code: 1, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false })
+const fakes = (argv: string[], opts: RunOptions = {}): RunResult => repoGit(fakePs(trap))(argv, opts)
 
 let repo: string
 let chosen: string
@@ -43,29 +50,32 @@ beforeEach(() => {
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json' } }))
   writeFileSync(fallback, JSON.stringify({ items: [{ id: 'fallback', status: 'doing', details: ['1. 기본 보드'] }] }))
   writeFileSync(join(repo, 'state.json'), JSON.stringify(GITHUB_STATE))
-  writeNodeBin(repo, 'gh', GH_TRAP)
-  process.env.GH = join(repo, 'gh')
+  process.env.GH = 'gh'
+  stray = []
 })
 afterEach(() => {
-  const stray = join(repo, 'gh-calls.log')
-  const calls = existsSync(stray) ? readFileSync(stray, 'utf8') : ''
+  const calls = stray.map((argv) => argv.join(' ')).join('\n')
   for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
   Object.assign(process.env, saved)
   rmSync(repo, { recursive: true, force: true })
-  assert.equal(calls, '', '포트를 거치지 않은 gh 호출이 없다')
+  assert.equal(calls, '', '포트를 거치지 않은 gh 호출과 모르는 명령이 없다')
 })
-function cli(script: string, args: string[] = []) {
-  const file = fileURLToPath(new URL(`../../${script}.ts`, import.meta.url))
-  const argv = script === 'board/board-sync' ? [SYNC_RUN] : script === 'board/board-release' ? [MEMORY_MAIN, file] : [file]
-  return spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ...argv, ...args], { cwd: repo, env: process.env, encoding: 'utf8' })
+const MAINS: Record<string, (argv: string[]) => number | Promise<number>> = {
+  'board/board-sync': boardSync, 'board/board-release': boardRelease,
+  'paths/orch_paths': orchPaths, 'cleanup/handoff-cleanup': handoffCleanup, 'status/orch-status': orchStatus,
+}
+// 명령의 main 을 이 프로세스에서 부른다. GitHub 는 작업 폴더 state.json 의 메모리 모델이 답한다
+async function cli(script: string, args: string[] = []) {
+  const done = await inProcess(() => github(() => MAINS[script](args)), { cwd: repo, runner: (argv, opts) => fakes(argv, opts) })
+  return { status: done.code, stdout: done.stdout, stderr: done.stderr }
 }
 // 같은 프로세스 호출을 작업 폴더 state.json 의 메모리 모델로 돌린다
 function github<T>(action: () => T): T {
   return withGitHub(new BoardGitHub(JSON.parse(readFileSync(join(repo, 'state.json'), 'utf8')), repo), action)
 }
 // 루프의 보드 동기화는 board-sync, board-follow 를 runAsync 자식으로 띄운다. 그 main 을 같은 프로세스의 메모리 모델 안에서 부른다
-const loopSync = (ctx: StepContext) => github(() => withRunAsync(inprocAsyncRunner(), () => syncBoard(ctx, initialState())))
-const register = (...args: Parameters<typeof registerBoard>) => github(() => registerBoard(...args))
+const loopSync = (ctx: StepContext) => github(() => withRun(fakes, () => withRunAsync(inprocAsyncRunner(async (argv, opts) => fakes(argv, opts)), () => syncBoard(ctx, initialState()))))
+const register = (...args: Parameters<typeof registerBoard>) => github(() => withRun(fakes, () => registerBoard(...args)))
 function board(items: Record<string, unknown>[]) { writeFileSync(chosen, JSON.stringify({ items })) }
 function items() { return JSON.parse(readFileSync(chosen, 'utf8')).items }
 
@@ -76,11 +86,11 @@ for (const [script, args, prefix] of [
   ['cleanup/handoff-cleanup', ['--repo'], 'handoff-cleanup'],
 ] as const) {
   for (const invalid of ['number', 'broken'] as const) {
-    test(`${script}: ${invalid} 설정 오류는 한 줄과 종료 코드 2 이며 기본 보드를 고치지 않는다`, () => {
+    test(`${script}: ${invalid} 설정 오류는 한 줄과 종료 코드 2 이며 기본 보드를 고치지 않는다`, async () => {
       const before = readFileSync(fallback, 'utf8')
       writeFileSync(join(repo, '.orch/config.json'), invalid === 'number' ? JSON.stringify({ finish: { board: 3 } }) : '{broken')
       const argv = args.flatMap((arg) => arg === '--repo' ? [arg, repo] : [arg])
-      const done = cli(script, argv)
+      const done = await cli(script, argv)
       assert.equal(done.status, 2, done.stderr)
       assert.equal(done.stderr.trim().split('\n').length, 1, done.stderr)
       assert.match(done.stderr, new RegExp(`^${prefix}: `))
@@ -91,17 +101,17 @@ for (const [script, args, prefix] of [
   }
 }
 
-test('sync, release, paths 는 설정 보드만 읽거나 고친다', () => {
+test('sync, release, paths 는 설정 보드만 읽거나 고친다', async () => {
   const original = readFileSync(fallback, 'utf8')
   board([{ id: 'sync', status: 'doing', pr: '#7', details: ['1. 구현 #7'] }])
-  let done = cli('board/board-sync', ['--repo', repo])
+  let done = await cli('board/board-sync', ['--repo', repo])
   assert.equal(done.status, 0, done.stderr)
   assert.equal(items()[0].status, 'done')
   board([{ id: 'release', status: 'doing', pr: '#7', stages: 'release=1', details: ['1. 릴리스', '남은 일: 옛 줄'] }])
-  done = cli('board/board-release', ['--repo', repo, '--pr', '7'])
+  done = await cli('board/board-release', ['--repo', repo, '--pr', '7'])
   assert.equal(done.status, 0, done.stderr)
   assert.equal(items()[0].status, 'done')
-  done = cli('paths/orch_paths', ['--repo', repo, 'board'])
+  done = await cli('paths/orch_paths', ['--repo', repo, 'board'])
   assert.equal(done.status, 0, done.stderr)
   assert.equal(done.stdout.trim(), chosen)
   assert.equal(readFileSync(fallback, 'utf8'), original)
@@ -162,13 +172,13 @@ test('단계 멈춤 조회와 등록도 지정 보드를 쓰고 기본 보드 �
   assert.equal(readFileSync(fallback, 'utf8'), original)
 })
 
-test('status 는 지정 보드를 세고 잘못된 경로 설정은 SKIP-BOARD 로 알린다', () => {
+test('status 는 지정 보드를 세고 잘못된 경로 설정은 SKIP-BOARD 로 알린다', async () => {
   board([{ id: 'a', status: 'decide', details: ['정할 것'] }])
-  let done = cli('status/orch-status', ['--repo', repo])
+  let done = await cli('status/orch-status', ['--repo', repo])
   assert.equal(done.status, 0, done.stderr)
   assert.match(done.stdout, /BOARD doing=0 decide=1/)
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 42 } }))
-  done = cli('status/orch-status', ['--repo', repo])
+  done = await cli('status/orch-status', ['--repo', repo])
   assert.equal(done.status, 1)
   assert.match(done.stdout, /SKIP-BOARD finish.board 는 문자열이어야 한다/)
 })
@@ -213,11 +223,11 @@ test('끝나지 않은 단계가 남았거나 merged-pr 이 없는 항목은 새
   assert.equal(items()[0].details.length, 2)
 })
 
-test('sync 는 옛 자동 줄 삭제와 남은 일 줄 변경을 통째 저장 하나로 합친다', () => {
+test('sync 는 옛 자동 줄 삭제와 남은 일 줄 변경을 통째 저장 하나로 합친다', async () => {
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 'chosen.json', task_pattern: '^\\[(PROJ-[0-9]+)\\]' } }))
   writeFileSync(join(repo, 'state.json'), JSON.stringify({ ...GITHUB_STATE, 'info:7': { title: '[PROJ-1] 작업', headRefName: 'feat/a' } }))
   board([{ id: 'a', status: 'doing', pr: '#7', stages: 'pr=1,merge=2', details: ['1. PR', '2. 머지', '자동: 옛 줄', '남은 일: 옛 줄'] }])
-  const done = cli('board/board-sync', ['--repo', repo, '--dry-run'])
+  const done = await cli('board/board-sync', ['--repo', repo, '--dry-run'])
   assert.equal(done.status, 0, done.stderr)
   // 잠금 안에서 읽은 줄로 다시 계산하므로 줄 지문(--if-rev)을 붙이지 않는다
   assert.equal(done.stdout.split('--if-rev').length - 1, 0)
@@ -246,14 +256,16 @@ for (const mode of ['once', 'always', 'error'] as const) {
 }
 
 // sync 는 보드 저장소의 트랜잭션으로 옮겨 이 경쟁을 board-sync-pr.spec.ts 의 사람 수정 사례가 본다.
-// 자식 프로세스의 쓰기 앞에서 글을 고치려고 NODE_OPTIONS 로 board-write-race-preload.ts 를 넣는다
+// 쓰기 앞에서 글을 고치려고 raceWrites 를 켠다(첫 통째 저장만 고친다)
 for (const command of ['release']) {
-  test(`${command} 는 오래된 목록을 거절한 항목을 건너뛰고 다음 항목을 처리한다`, () => {
+  test(`${command} 는 오래된 목록을 거절한 항목을 건너뛰고 다음 항목을 처리한다`, async () => {
     const row = (id: string) => ({ id, status: 'doing', pr: '#7', ...(command === 'release' ? { stages: 'release=1' } : {}), details: ['1. 구현 #7', '남은 일: 옛 줄'] })
     board([row('a'), row('b')])
     process.env.ORCH_OUTPUT = 'short'
-    process.env.NODE_OPTIONS = `--import ${new URL('../../../tests/fixtures/board-write-race-preload.ts', import.meta.url).href}`
-    const done = cli(`board/board-${command}`, ['--repo', repo, ...(command === 'release' ? ['--pr', '7'] : [])])
+    const race = raceWrites('once')
+    let done
+    try { done = await cli(`board/board-${command}`, ['--repo', repo, ...(command === 'release' ? ['--pr', '7'] : [])]) }
+    finally { race.restore() }
     assert.equal(done.status, 1, done.stderr)
     assert.match(done.stdout, /BOARD a stale/)
     assert.equal(items()[0].status, 'doing')

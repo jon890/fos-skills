@@ -22,6 +22,9 @@ export type InProcessOptions = {
   now?: number
   // run 과 runAsync 가 부를 가짜. 모르는 명령은 refuse 로 넘기면 거절로 남는다
   runner?: (argv: string[], opts: RunOptions, refuse: Runner) => RunResult
+  // stdout 과 stderr 를 받지 않고 그대로 둔다. 여러 테스트에 걸쳐 오래 도는 호출에 쓴다.
+  // node --test 는 테스트 결과를 자식의 stdout 으로 보내므로, 오래 가로채면 그동안의 결과 보고가 사라진다
+  passOutput?: boolean
 }
 
 const exited = Symbol('in-process-exit')
@@ -57,8 +60,10 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
   }
   if (opts.cwd) process.chdir(opts.cwd)
   if (opts.now !== undefined) Date.now = () => opts.now as number
-  process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => { stdout += text(data); done(rest); return true }) as typeof out
-  process.stderr.write = ((data: string | Uint8Array, ...rest: unknown[]) => { stderr += text(data); done(rest); return true }) as typeof err
+  if (!opts.passOutput) {
+    process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => { stdout += text(data); done(rest); return true }) as typeof out
+    process.stderr.write = ((data: string | Uint8Array, ...rest: unknown[]) => { stderr += text(data); done(rest); return true }) as typeof err
+  }
   process.exitCode = undefined
   process.exit = ((value?: number) => { code = value ?? Number(process.exitCode ?? 0); throw exited }) as typeof process.exit
   resetEntry()
