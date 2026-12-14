@@ -1,0 +1,37 @@
+{
+  "name": "config-zone-pr6",
+  "description": "옛 키 목록과 section 을 정리하고 표본 테스트 행을 줄인다",
+  "pr_scope": "check-drift 가 키 정의 표를 읽게 바꾸고, 절별 *_KEYS 와 section 을 지우고, 표 밖 거절이 없는 표본 테스트 행을 지운다.",
+  "deferred": [],
+  "status": "in_progress",
+  "created_at": "2026-12-14",
+  "spec": "docs/features/config-zone/spec.md",
+  "design": "docs/features/config-zone/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": [
+    "REQ1",
+    "REQ6"
+  ],
+  "total_phases": 2,
+  "current_phase": 2,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ6"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ1",
+        "REQ6"
+      ]
+    }
+  ]
+}

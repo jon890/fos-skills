@@ -9,10 +9,8 @@
 //   - 파일이 없으면 빈 객체다
 //   - JSON 이 깨졌거나, 최상위가 객체가 아니거나, 모르는 최상위 절이 있거나, 절이 객체가 아니면 ConfigError 다
 //     모르는 최상위 절도 막는 것은 절 이름의 오타(queu)가 조용히 무시되지 않게 하려는 것이다
-//   - section 은 known 에 없는 키가 있으면 ConfigError 다. known 은 그 절을 읽는 명령이 넘긴다.
-//     hooks 절은 HOOKS_KEYS, pipeline 절은 PIPELINE_KEYS, heavy 절은 HEAVY_KEYS, migrations 절은 MIGRATIONS_KEYS, queue 절은 QUEUE_KEYS,
-//     adr 절은 ADR_KEYS, contracts 절은 CONTRACTS_KEYS, board 절은 BOARD_KEYS, review 절은 REVIEW_KEYS, worker 절은 WORKER_KEYS 를 쓴다. 여러 명령이 같은 절의 다른 키를 읽으므로
-//     자기가 읽는 키만 넘기면 다른 명령의 키(pipeline.enabled 같은 것)를 둔 저장소에서 사용법 오류로 멈춘다
+//   - 절 안의 키는 명령이 타입 구역(core/config-zone.ts 의 readKeys, rawSection)으로 읽는다. 아는 키는 키 정의 표(core/config-keys.ts)가 갖고,
+//     모르는 키가 있으면 ConfigError 다
 // 명령은 ConfigError 를 사용법 오류(종료 코드 2)로 바꾼다.
 // readConfigFile 은 검사 없이 읽는다(파일 없음, 깨진 JSON 과 값을 구분해 돌려준다). orch doctor 가 쓴다.
 //
@@ -20,7 +18,7 @@
 
 import { isObject } from '../core/json.ts'
 import { SECTIONS } from '../core/config.ts'
-import { ConfigError, RemovedConfigError, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS, section } from '../core/config.ts'
+import { ConfigError, RemovedConfigError, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS } from '../core/config.ts'
 import type { Config } from '../core/config.ts'
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -91,5 +89,5 @@ export function updateConfig(repo: string, change: (value: unknown, exists: bool
   }, opts)
 }
 
-export { ConfigError, RemovedConfigError, CLEANUP_KEYS, DOCKER_KEYS, HOOK_EVENT_NAMES, HOOKS_KEYS, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS, QUEUE_KEYS, PIPELINE_KEYS, PLUGIN_KEYS, HEAVY_KEYS, MIGRATIONS_KEYS, ADR_KEYS, CONTRACTS_KEYS, BOARD_KEYS, REVIEW_KEYS, ROUTING_KEYS, WORKER_KEYS, REMOTE_KEYS, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS, section } from '../core/config.ts'
+export { ConfigError, RemovedConfigError, CLEANUP_KEYS, HOOK_EVENT_NAMES, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS } from '../core/config.ts'
 export type { Section, Config } from '../core/config.ts'

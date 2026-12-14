@@ -32,7 +32,6 @@ import {
   isFeedbackReviewer,
   REMOVED_CONFIG_KEYS,
   REMOVED_SECTIONS,
-  REMOTE_KEYS,
   RETIRED_DRAFT_CI_EVENTS,
   SECTIONS,
 } from './config.ts'
@@ -352,7 +351,7 @@ const filled = (body: Record<string, unknown>, key: string) => typeof body[key] 
 export const PAIRS: Readonly<Partial<Record<Section, readonly Pair[]>>> = {
   remote: [
     {
-      keys: REMOTE_KEYS,
+      keys: Object.keys(REMOTE),
       check: (body) => (Object.keys(body).length > 0 && (!present(body, 'host') || !present(body, 'commands')) ? 'remote 절을 두면 host 와 commands 가 함께 있어야 한다' : null),
     },
   ],
