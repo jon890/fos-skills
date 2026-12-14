@@ -1,39 +1,26 @@
-// board-release.ts 를 임시 git 저장소, 임시 보드, 가짜 gh, 저장소의 실제 extensions/work-board/bin/board.ts 로 돌려 본다. GitHub 에는 닿지 않는다.
+// board-release.ts 를 임시 git 저장소, 임시 보드, GitHub 메모리 모델, 저장소의 실제 extensions/work-board/bin/board.ts 로 돌려 본다. GitHub 에는 닿지 않는다.
 //
-// 가짜 gh 는 작업 폴더의 state.json 에서 `pr view N` 의 JSON 을 state[N] 으로 읽는다. 없는 번호는 조회 실패다.
+// 메모리 모델은 states[N] 을 PR N 의 사실로 둔다. 없는 번호는 조회 실패다. 스크립트는 board-script-memory-main.ts 로 띄운다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
+import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
+import type { PrFacts } from '../scripts/lib/github/types.ts'
+import { memoryCalls, writeMemorySpec } from './fixtures/github-spec.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/board/board-release.ts', import.meta.url))
-
-const FAKE_GH = `const fs = require('node:fs')
-const state = JSON.parse(fs.readFileSync('state.json', 'utf8'))
-const args = process.argv.slice(2)
-fs.appendFileSync('gh-calls.log', args[2] + '\\n')
-if (args[0] === 'pr' && args[1] === 'view' && state[args[2]]) fs.writeSync(1, JSON.stringify(state[args[2]]) + '\\n')
-else process.exit(1)
-`
+const RUNNER = fileURLToPath(new URL('./fixtures/board-script-memory-main.ts', import.meta.url))
 
 type Json = Record<string, unknown>
 type Result = { code: number | null; stdout: string; stderr: string }
 
-let bindir: string
-before(() => {
-  bindir = realpathSync(mkdtempSync(join(tmpdir(), 'board-release-bin-')))
-  writeNodeBin(bindir, 'gh', FAKE_GH)
-})
-after(() => rmSync(bindir, { recursive: true, force: true }))
-
 let tmp: string
 let board: string
-let states: Record<string, unknown>
+let states: Record<string, PrFacts>
 let commits: Record<string, string>
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'board-release-')))
@@ -56,11 +43,13 @@ function git(...args: string[]): string {
 }
 
 function release(items: Json[], args: string[]): { code: number | null; board: Record<string, Json>; result: Result } {
-  writeFileSync(join(tmp, 'state.json'), JSON.stringify(states))
+  writeMemorySpec(join(tmp, 'github.json'), { state: { prs: states } })
   writeFileSync(board, JSON.stringify({ items }))
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: [dirname(process.execPath), process.env.PATH ?? ''].join(delimiter), GH: join(bindir, 'gh'), GIT_CEILING_DIRECTORIES: dirname(tmp) }
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: [dirname(process.execPath), process.env.PATH ?? ''].join(delimiter), GIT_CEILING_DIRECTORIES: dirname(tmp),
+    GITHUB_MEMORY: join(tmp, 'github.json'), GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'), FAKE_GH_CALLS: join(tmp, 'gh-calls.log') }
   delete env.ORCH_DIR
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--board', board, '--repo', tmp, ...args], { env, cwd: tmp, encoding: 'utf8' })
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, '--board', board, '--repo', tmp, ...args], { env, cwd: tmp, encoding: 'utf8' })
+  assert.equal(existsSync(join(tmp, 'gh-calls.log')), false, '포트를 거치지 않은 gh 호출이 없다')
   const result = { code: done.status, stdout: done.stdout, stderr: done.stderr }
   const loaded = (JSON.parse(readFileSync(board, 'utf8')) as { items: Json[] }).items
   return { code: result.code, board: Object.fromEntries(loaded.map((item) => [String(item.id), item])), result }
@@ -81,7 +70,7 @@ describe('board-release', () => {
     assert.equal(r.code, 0, r.result.stderr)
     assert.match(r.result.stdout, /step a 4/)
     assert.match(r.result.stdout, /step b 1/)
-    assert.deepEqual(readFileSync(join(tmp, 'gh-calls.log'), 'utf8').trim().split('\n'), ['100', '7'])
+    assert.deepEqual(memoryCalls(join(tmp, 'github-calls.jsonl')).map((call) => [call.method, call.args[0]]), [['pulls.viewJson', '100'], ['pulls.viewJson', '7']])
   })
   test('릴리스 PR 의 커밋이 품은 PR 의 항목만 [release] 단계까지 끝내고 done 으로 바꾼다', () => {
     states['100'] = { state: 'MERGED', mergeCommit: { oid: commits.release }, headRefOid: commits.release }

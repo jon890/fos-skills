@@ -1,12 +1,14 @@
-// 다른 세션 PR 연결(board/board-follow.ts). 임시 원격에 실제 머지 커밋을 만들고 가짜 gh 로 PR 목록을 준다. 외부 서비스에는 닿지 않는다
+// 다른 세션 PR 연결(board/board-follow.ts). 임시 원격에 실제 머지 커밋을 만들고 GitHub 메모리 모델로 PR 목록을 준다. 외부 서비스에는 닿지 않는다
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { fakeBin, type FakeBin } from '../../../modules/testkit/fake-bin.ts'
+import { MemoryGitHub } from '../scripts/lib/github/memory.ts'
+import { withGitHub } from '../scripts/lib/github/port.ts'
+import { writeMemorySpec } from './fixtures/github-spec.ts'
 import { followTick, linkPlan, redesignPlan } from '../scripts/board/board-follow.ts'
 import { featureLinkOp, redesignOp } from '../scripts/lib/board-ops.ts'
 import { linesRev } from '../../../modules/work-board/item.ts'
@@ -15,6 +17,7 @@ import { peekFollowState } from '../scripts/lib/board-follow-state.ts'
 
 const FEATURE = 'docs/features/demo'
 const editCli = fileURLToPath(new URL('../scripts/board/board-edit.ts', import.meta.url))
+const memoryMain = fileURLToPath(new URL('./fixtures/board-script-memory-main.ts', import.meta.url))
 type Op = [path: string, text: string | null]
 type Pr = { number: number; mergedAt: string; mergeCommit: { oid: string }; headRefName: string; body: string; commits?: { messageHeadline: string }[] }
 
@@ -26,7 +29,7 @@ function sh(cwd: string, ...args: string[]): string {
 
 function setup(t: { after(fn: () => void): void }, items: Record<string, unknown>[] | ((repo: string) => Record<string, unknown>[])) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'board-follow-')))
-  const saved = Object.fromEntries(['ORCH_DIR', 'ORCH_GH_CACHE', 'GH', 'ORCH_MACHINE_DIR'].map((key) => [key, process.env[key]]))
+  const saved = Object.fromEntries(['ORCH_DIR', 'ORCH_GH_CACHE', 'ORCH_MACHINE_DIR'].map((key) => [key, process.env[key]]))
   t.after(() => {
     for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value }
     rmSync(root, { recursive: true, force: true })
@@ -38,19 +41,12 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   sh(dev, 'add', '-A'); sh(dev, 'commit', '-q', '-m', 'init'); sh(dev, 'push', '-q', 'origin', 'HEAD:main')
   sh(root, 'clone', '-q', 'origin.git', 'repo')
   const repo = join(root, 'repo')
-  const gh: FakeBin = fakeBin(root, 'gh', [])
-  Object.assign(process.env, { ORCH_DIR: join(root, 'orch'), ORCH_GH_CACHE: '0', GH: gh.path, ORCH_MACHINE_DIR: join(root, 'machine') })
+  Object.assign(process.env, { ORCH_DIR: join(root, 'orch'), ORCH_GH_CACHE: '0', ORCH_MACHINE_DIR: join(root, 'machine') })
   const board = join(root, 'board.json')
   writeFileSync(board, JSON.stringify({ items: typeof items === 'function' ? items(repo) : items }))
-  const prs: Pr[] = []
-  const extra: { args?: string[]; stdout?: string; stderr?: string; code?: number }[] = []
-  // 목록 응답에는 커밋 제목을 넣지 않는다. rebase 판정은 pr view --json commits 로만 읽는다
-  const publish = () => gh.setRules([
-    ...extra,
-    ...prs.map((pr) => ({ args: ['pr', 'view', String(pr.number), 'commits'], stdout: JSON.stringify({ commits: pr.commits ?? [] }) })),
-    { args: ['pr', 'list'], stdout: JSON.stringify(prs.map(({ commits: _commits, ...rest }) => rest)) },
-  ])
-  publish()
+  // 머지한 PR 은 base main 의 MERGED PR 사실로 둔다. 목록 조회는 필드를 골라 주므로 커밋 제목은 pr view --json commits 로만 읽힌다
+  const github = new MemoryGitHub()
+  const record = (pr: Pr) => { github.state.prs[String(pr.number)] = { state: 'MERGED', baseRefName: 'main', ...pr } }
   const apply = (ops: Op[]) => {
     for (const [path, text] of ops) {
       if (text === null) rmSync(join(dev, path))
@@ -75,15 +71,14 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
     }
     sh(dev, 'push', '-q', 'origin', 'HEAD:main')
     at += 60_000
-    prs.unshift({ number, mergedAt: opts.mergedAt ?? new Date(at).toISOString(), mergeCommit: { oid: sh(dev, 'rev-parse', 'HEAD') }, headRefName: head, body: opts.body ?? '',
+    record({ number, mergedAt: opts.mergedAt ?? new Date(at).toISOString(), mergeCommit: { oid: sh(dev, 'rev-parse', 'HEAD') }, headRefName: head, body: opts.body ?? '',
       commits: commits.map((_, i) => ({ messageHeadline: opts.rebase ? `pr ${number} step ${i}` : `step ${i}` })) })
-    publish()
   }
   const sent: string[] = []
   const lines: string[] = []
   const tick = (extra: { dryRun?: boolean; since?: string; lockWaitMs?: number } = {}) => {
     lines.length = 0
-    const code = followTick({ repo, board, run: 'run-1', send: (_kind, _pr, text) => { sent.push(text) }, out: (line) => lines.push(line), ...extra })
+    const code = withGitHub(github, () => followTick({ repo, board, run: 'run-1', send: (_kind, _pr, text) => { sent.push(text) }, out: (line) => lines.push(line), ...extra }))
     assert.equal(code, 0, lines.join('\n'))
     return [...lines]
   }
@@ -91,7 +86,17 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   const steps = (id: string) => (item(id).details as { text: string; done: boolean }[]).map((line) => `${line.done ? '✓' : '·'} ${line.text}`)
   // PR 없이 기준 브랜치에 직접 들어간 커밋
   const direct = (subject: string, ops: Op[]) => { apply(ops); sh(dev, 'commit', '-q', '-m', subject); sh(dev, 'push', '-q', 'origin', 'HEAD:main') }
-  return { root, repo, dev, board, gh, merge, tick, direct, extra, publish, sent, item, steps, setBoard: (rows: Record<string, unknown>[]) => writeFileSync(board, JSON.stringify({ items: rows })) }
+  // board-edit.ts 를 같은 PR 사실의 메모리 모델로 띄운다. 포트를 거치지 않은 gh 호출은 없어야 한다
+  const edit = (args: string[]) => {
+    const spec = join(root, 'github.json')
+    writeMemorySpec(spec, { state: { prs: github.state.prs } })
+    const env = { ...process.env, GITHUB_MEMORY: spec, FAKE_GH_CALLS: join(root, 'edit-gh.log') }
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', memoryMain, editCli, ...args], { encoding: 'utf8', env })
+    assert.equal(existsSync(join(root, 'edit-gh.log')), false, '포트를 거치지 않은 gh 호출이 없다')
+    return done
+  }
+  const calls = () => github.calls
+  return { root, repo, dev, board, github, calls, edit, merge, tick, direct, sent, item, steps, setBoard: (rows: Record<string, unknown>[]) => writeFileSync(board, JSON.stringify({ items: rows })) }
 }
 
 const featureItem = (repo: string, id: string, lines: [string, boolean][], extra: Record<string, unknown> = {}) => ({
@@ -107,22 +112,22 @@ test('다른 세션의 설계 PR 과 계획을 지운 구현 PR 이 다음 틱�
   assert.ok(peekFollowState(s.repo).cursor, '첫 틱은 지금 끝을 커서로 둔다')
   s.merge(11, designOps)
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #11 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
-  const listed = s.gh.calls().filter((call) => call.argv[1] === 'list')
+  const listed = s.calls().filter((call) => call.method === 'pulls.list')
   assert.ok(listed.length > 0)
   for (const call of listed) {
-    const fields = call.argv[call.argv.indexOf('--json') + 1] ?? ''
+    const fields = (call.args[0] as { fields: string }).fields
     assert.equal(fields.includes('commits'), false, fields)
   }
-  assert.equal(s.gh.calls().some((call) => call.argv[1] === 'view' && call.argv.includes('commits')), false, '머지 커밋은 커밋 제목을 따로 읽지 않는다')
+  assert.equal(s.calls().some((call) => call.method === 'pulls.viewJson' && call.args[1] === 'commits'), false, '머지 커밋은 커밋 제목을 따로 읽지 않는다')
   assert.deepEqual(s.steps('feat'), ['✓ 1. 기능 spec', '✓ 2. [ask] 기능 technical-design', '· 3. [ask] 기능 implementation 1/1'])
   assert.equal(String(s.item('feat')['merged-pr']), '11')
   assert.deepEqual([(s.item('feat')['auto-undo'] as { kind: string }).kind, (s.item('feat')['auto-undo'] as { pr: string }).pr], ['link', '11'])
   s.merge(12, implOps)
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #12 link implementation -> verify', 'BOARD-FOLLOW-DONE 1'])
   assert.equal(s.steps('feat').at(-1), '· 4. [ask] 기능 verify')
-  const calls = s.gh.calls().length
+  const calls = s.calls().length
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW-DONE 0'])
-  assert.equal(s.gh.calls().length, calls, '새 머지 커밋이 없으면 gh 를 부르지 않는다')
+  assert.equal(s.calls().length, calls, '새 머지 커밋이 없으면 GitHub 를 부르지 않는다')
   assert.deepEqual(s.tick({ since: peekFollowState(s.repo).cursor ?? '' }), ['BOARD-FOLLOW-DONE 0'])
   assert.deepEqual(Object.keys(peekFollowState(s.repo).prs.feat), ['11', '12'])
   assert.deepEqual(s.sent, [])
@@ -148,7 +153,7 @@ test('스펙과 설계를 함께 바꾼 PR 은 고치지 않고 한 번 알리�
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #31 held ambiguous spec+technical-design/spec', 'BOARD-FOLLOW-DONE 0'])
   assert.equal(readFileSync(s.board, 'utf8'), before)
   assert.equal(s.sent.length, 1)
-  const ignored = spawnSync(process.execPath, [editCli, 'ignore', 'feat', '31', '--repo', s.repo, '--not-main', '테스트'], { encoding: 'utf8', env: process.env })
+  const ignored = s.edit(['ignore', 'feat', '31', '--repo', s.repo, '--not-main', '테스트'])
   assert.equal(ignored.status, 0, ignored.stderr)
   assert.equal(ignored.stdout.trim(), 'BOARD-IGNORE feat PR #31')
   assert.equal(peekFollowState(s.repo).prs.feat['31'].state, 'ignored')
@@ -202,7 +207,7 @@ test('gh 가 실패하면 커서를 옮기지 않고, dry-run 은 보드와 기�
   s.tick()
   const cursor = peekFollowState(s.repo).cursor
   s.merge(71, designOps)
-  s.gh.setRules([{ args: ['pr', 'list'], code: 1, stderr: 'offline' }])
+  s.github.failNext('pulls.list', { kind: 'exit', code: 1, stderr: 'offline' })
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW-SKIP gh 조회가 실패해 커서를 옮기지 않았다'])
   assert.equal(peekFollowState(s.repo).cursor, cursor)
   s.merge(72, [[[`${FEATURE}/tasks/x/index.json`, '{}\n']]])
@@ -224,12 +229,12 @@ test('제목의 번호가 PR 이 아닌 직접 커밋은 건너뛰고 커서를 
   const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
   s.tick()
   s.direct('설정 고침 (#45)', [['conf.txt', 'a\n']])
-  s.extra.push({ args: ['pr', 'view', '45'], code: 1, stderr: 'GraphQL: Could not resolve to a PullRequest with the number of 45. (repository.pullRequest)' })
+  s.github.failNext('pulls.viewJson', { kind: 'exit', code: 1, stderr: 'GraphQL: Could not resolve to a PullRequest with the number of 45. (repository.pullRequest)' })
   s.merge(91, designOps)
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #91 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
-  s.extra.splice(0, 1, { args: ['pr', 'view'], code: 1, stderr: 'error connecting to api.github.com' })
+  assert.deepEqual(s.calls().filter((call) => call.method === 'pulls.viewJson').map((call) => call.args[0]), ['45'], '번호가 PR 이 아닌 커밋만 PR 을 따로 읽었다')
+  s.github.failNext('pulls.viewJson', { kind: 'exit', code: 1, stderr: 'error connecting to api.github.com' })
   s.direct('또 고침 (#46)', [['conf.txt', 'b\n']])
-  s.publish()
   const cursor = peekFollowState(s.repo).cursor
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW-SKIP gh 조회가 실패해 커서를 옮기지 않았다'])
   assert.equal(peekFollowState(s.repo).cursor, cursor, '일시 장애는 커서를 멈춘다')
@@ -242,7 +247,7 @@ test('보류 알림 전송이 실패하면 다음 틱에 다시 보낸다', (t) 
   let fail = true
   const attempts: string[] = []
   const send = (_kind: string, _pr: number | null, text: string) => { attempts.push(text); if (fail) throw new Error('offline') }
-  const run = () => followTick({ repo: s.repo, board: s.board, run: 'run-1', send, out: () => {} })
+  const run = () => withGitHub(s.github, () => followTick({ repo: s.repo, board: s.board, run: 'run-1', send, out: () => {} }))
   assert.equal(run(), 0)
   assert.equal(peekFollowState(s.repo).prs.feat['101'].notified, null)
   fail = false
@@ -258,9 +263,9 @@ test('rebase 로 머지한 PR 은 마지막 커밋이 아니라 PR 전체 범위
   s.tick()
   s.merge(111, [[[`${FEATURE}/design.md`, '# 설계\n']], [['README.md', 'hi again\n']]], { rebase: true })
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #111 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
-  const viewed = s.gh.calls().filter((call) => call.argv[1] === 'view' && call.argv.includes('111') && call.argv.includes('commits'))
+  const viewed = s.calls().filter((call) => call.method === 'pulls.viewJson' && call.args[0] === '111')
   assert.equal(viewed.length, 1)
-  assert.equal(viewed[0].argv[viewed[0].argv.indexOf('--json') + 1], 'commits')
+  assert.equal(viewed[0].args[1], 'commits')
 })
 
 test('공유 캐시가 켜져 있어도 새 머지 커밋이 생기면 PR 목록을 새로 읽는다', (t) => {
@@ -268,9 +273,14 @@ test('공유 캐시가 켜져 있어도 새 머지 커밋이 생기면 PR 목록
   delete process.env.ORCH_GH_CACHE
   s.tick()
   s.merge(121, designOps)
+  const first = sh(s.dev, 'rev-parse', 'HEAD')
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #121 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
   s.merge(122, [[[`${FEATURE}/tasks/x/index.json`, '{}\n']], [['skills/x.ts', 'x\n']], [[`${FEATURE}/tasks/x/index.json`, null]]], { rebase: true })
+  const second = sh(s.dev, 'rev-parse', 'HEAD')
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #122 link implementation -> verify', 'BOARD-FOLLOW-DONE 1'])
+  // 메모리 모델은 공유 캐시를 흉내 내지 않는다. 목록 조회의 캐시 열쇠가 끝 커밋마다 달라 새로 읽히는지 본다
+  const keys = s.calls().filter((call) => call.method === 'pulls.list').map((call) => (call.args[1] as { cacheKey?: string }).cacheKey)
+  assert.deepEqual(keys, [`board-follow:${first}`, `board-follow:${second}`])
 })
 
 test('한글 기능 폴더도 경로 그대로 찾는다', (t) => {
@@ -286,19 +296,16 @@ test('목록이 한도까지 차면 목록 밖의 rebase PR 을 SHA 로 찾는�
   s.tick()
   s.merge(151, [[[`${FEATURE}/design.md`, '# 설계\n']], [['README.md', 'again\n']]], { rebase: true })
   const sha = sh(s.dev, 'rev-parse', 'HEAD')
-  const rules = JSON.parse(readFileSync(s.gh.path + '.rules.json', 'utf8')).rules as { args?: string[]; stdout: string }[]
-  const target = JSON.parse(rules.at(-1)!.stdout)[0] as Pr
-  const commits = JSON.parse(rules.find((rule) => rule.args?.includes('151') && rule.args.includes('commits'))!.stdout).commits
-  const filler = Array.from({ length: 50 }, (_, i) => ({ number: 1000 + i, mergedAt: target.mergedAt, mergeCommit: { oid: `f${i}`.padEnd(40, '0') }, headRefName: `x${i}`, body: '' }))
-  s.gh.setRules([
-    { args: ['pr', 'view', '151', 'commits'], stdout: JSON.stringify({ commits }) },
-    { args: ['--search', sha], stdout: JSON.stringify([target]) },
-    { args: ['pr', 'list'], stdout: JSON.stringify(filler) },
-  ])
+  const target = s.github.state.prs['151']
+  // 메모리 모델의 목록은 번호 차례라 151 보다 작은 번호 50개로 한도를 채워 151 을 목록 밖으로 민다
+  for (let i = 0; i < 50; i++) {
+    s.github.state.prs[String(100 + i)] = { state: 'MERGED', baseRefName: 'main', mergedAt: target.mergedAt, mergeCommit: { oid: `f${i}`.padEnd(40, '0') }, headRefName: `x${i}`, body: '' }
+  }
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #151 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
-  const search = s.gh.calls().find((call) => call.argv.includes('--search'))
-  assert.equal((search?.argv[search.argv.indexOf('--json') + 1] ?? '').includes('commits'), false)
-  assert.ok(s.gh.calls().some((call) => call.argv[1] === 'view' && call.argv.includes('151') && call.argv.includes('commits')))
+  const search = s.calls().find((call) => call.method === 'pulls.list' && (call.args[0] as { search?: string }).search === sha)
+  assert.ok(search, 'SHA 로 찾았다')
+  assert.equal((search.args[0] as { fields: string }).fields.includes('commits'), false)
+  assert.ok(s.calls().some((call) => call.method === 'pulls.viewJson' && call.args[0] === '151' && call.args[1] === 'commits'))
 })
 
 test('대기 중인 PR 도 연결 직전에 마무리가 돌고 있으면 다음 틱으로 미룬다', (t) => {
@@ -351,7 +358,7 @@ test('다른 세션에서 머지한 설계 PR 에 PR 나눔 표가 있으면 PR 
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW-DONE 0'])
   assert.equal(rowsOf(s.item('feat')).length, 2)
   // 자동 반영을 되돌리면 줄이 사라진다
-  const undone = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', editCli, '--repo', s.repo, '--board', s.board, 'undo', 'feat'], { encoding: 'utf8' })
+  const undone = s.edit(['--repo', s.repo, '--board', s.board, 'undo', 'feat'])
   assert.equal(undone.status, 0, undone.stderr)
   assert.equal(s.item('feat')['pr-rows'], undefined)
 })
