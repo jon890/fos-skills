@@ -65,10 +65,10 @@
 //
 // merge_queue.ts 옵션은 그대로 쓴다(--repo, --required, --require-up-to-date 같은 것). --repo 는 마무리에도 넘어간다.
 // --repo 가 git 작업 트리 안의 디렉터리가 아니면 사용법 오류다(lib/git.ts 의 repoArgProblem). 큐와 마무리 로그 폴더를 만들기 전에 본다.
-// 값을 받는 머지 큐 옵션은 lib/queue-options.ts 의 목록이다. 그 옵션 바로 뒤의 인자는 숫자여도 PR 번호로 읽지 않는다.
+// 값을 받는 머지 큐 옵션은 core/queue-options.ts 의 목록이다. 그 옵션 바로 뒤의 인자는 숫자여도 PR 번호로 읽지 않는다.
 //
 // 머지 큐 기본값: --finish-config 파일(없으면 orch 작업 폴더의 config.json)의 `queue` 절을 읽어
-// 명령줄에 없는 머지 큐 옵션을 채운다. 키와 옵션의 대응은 lib/queue-options.ts 가 소유한다.
+// 명령줄에 없는 머지 큐 옵션을 채운다. 키와 옵션의 대응은 core/queue-options.ts 가 소유한다.
 // required 는 문자열 목록도 받아 이름마다 `--required-check` 로 넘기고(이름에 쉼표가 있어도 나뉘지 않는다), docs_glob 은 목록을 쉼표로 잇고,
 // shared_paths 는 정규식 목록도 받아 `|` 로 잇는다.
 // update_docs_on_overlap, require_up_to_date 는 true 면 같은 이름의 옵션을 붙이는 참거짓 값이다.
@@ -107,7 +107,7 @@ import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import type { Config } from '../lib/config.ts'
 import { eventTimeoutSec, handlerFile } from '../lib/events.ts'
-import { FINISH_OPTIONS } from '../lib/finish-options.ts'
+import { FINISH_OPTIONS } from '../core/finish-options.ts'
 import { readKeys } from '../core/config-zone.ts'
 import { isFile, real } from '../lib/fs.ts'
 import { repoArgProblem } from '../lib/git.ts'
@@ -117,7 +117,7 @@ import type { Claim } from '../lib/pr-claim.ts'
 import { NO_LIMIT_MS, runInherit, scriptCommand, signalCode, stopChildren } from '../lib/proc.ts'
 import { alive, pidFileAlive } from '../lib/process.ts'
 import { queueDefaults } from '../lib/queue-defaults.ts'
-import { QUEUE_VALUE_OPTIONS } from '../lib/queue-options.ts'
+import { QUEUE_VALUE_OPTIONS } from '../core/queue-options.ts'
 import { emit, shortEnv } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
 import { scriptPath } from '../lib/commands.ts'

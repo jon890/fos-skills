@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { ConfigError, RemovedConfigError, readConfigFile, updateConfig, REMOVED_CONFIG_KEYS, ROUTING_KEYS, HEAVY_KEYS, HOOKS_KEYS, loadConfig, PIPELINE_KEYS, QUEUE_KEYS, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS, section } from '../scripts/lib/config.ts'
-import { QUEUE_FLAGS, QUEUE_GROUPS, QUEUE_NAMED, QUEUE_REPEATED, QUEUE_VALUES } from '../scripts/lib/queue-options.ts'
+import { QUEUE_FLAGS, QUEUE_GROUPS, QUEUE_NAMED, QUEUE_REPEATED, QUEUE_VALUES } from '../scripts/core/queue-options.ts'
 import { QUEUE_READINESS_KEYS } from '../scripts/core/config.ts'
 import type { Section } from '../scripts/lib/config.ts'
 

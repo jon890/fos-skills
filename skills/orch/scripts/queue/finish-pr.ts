@@ -36,7 +36,7 @@
 //        cancelled 로 끝나도 뒤 커밋의 실행이 성공하면 성공이다. skipped 만 남으면 배포 브랜치의 원격 끝 커밋으로 판정한다.
 //        끝 커밋이 뒤 커밋이면 `배포 판정: 뒤 커밋 <sha> 에 포함됨, 그 배포를 기다린다` 를 남기고 기다리고,
 //        끝 커밋의 실행도 skipped 면 `배포 실패 <sha> (근거: 배포가 건너뛰어졌다)` 로 끝낸다.
-//        판정은 lib/deploy.ts 의 deployVerdict 가 소유한다
+//        판정은 core/deploy.ts 의 deployVerdict 가 소유한다
 //     6. 이 PR 이 업무의 마지막 PR 인지 판정하고 `마지막 PR 판정: <마지막|중간>(근거)` 한 줄을 낸다(아래 「마지막 PR 판정」).
 //        배포가 실패하거나 시간이 지나도 판정한다
 //     7. --specs-dir 를 줬고 마지막 PR 이면 `브랜치:` 줄이 그 브랜치인 spec-*.md 를 휴지통으로 옮긴다.
@@ -171,13 +171,13 @@ import { intermediateOps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } 
 import { writeBoard, boardPath } from '../lib/board-file.ts'
 import type { BoardDetail, BoardStep } from '../lib/board.ts'
 import { conflictSpecFiles } from '../lib/conflicts.ts'
-import { deployVerdict, parseRuns } from '../lib/deploy.ts'
+import { deployVerdict, parseRuns } from '../core/deploy.ts'
 import { boardSettings, eventKinds, prStages, stagesOf } from '../lib/milestones.ts'
 import type { StageKind, Stages } from '../lib/milestones.ts'
 import { closeUnjudged, dispatchFinished, hasActiveWorker, judgeLastPr, numberPattern, specFiles } from '../lib/last-pr.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { eventTimeoutSec, fire, handlerFile } from '../lib/events.ts'
-import { FINISH_OPTIONS } from '../lib/finish-options.ts'
+import { FINISH_OPTIONS } from '../core/finish-options.ts'
 import { readKeys } from '../core/config-zone.ts'
 import type { Config } from '../core/config.ts'
 import { real, realPath } from '../lib/fs.ts'
@@ -648,7 +648,7 @@ function boardTaskRef(args: Args, repo: string, item: string | null): string | n
   } catch { return null }
 }
 
-// 머리 주석의 단계 5. note 는 lib/deploy.ts 의 판정 근거다. 바뀔 때마다 `배포 판정: <근거>` 한 줄을 남긴다
+// 머리 주석의 단계 5. note 는 core/deploy.ts 의 판정 근거다. 바뀔 때마다 `배포 판정: <근거>` 한 줄을 남긴다
 async function waitDeployed(args: Args, repo: string, merge: string): Promise<{ deploy: Deploy; sha: string; note: string }> {
   const deadline = Date.now() + args.deployTimeout * 60_000
   const branch = args.deployBranch as string

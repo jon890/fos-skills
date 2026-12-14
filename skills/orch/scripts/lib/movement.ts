@@ -1,21 +1,21 @@
 // 움직임으로 멈춘 worker 와 worker 없이 멈춘 보드 단계를 찾는 한 벌이다.
 // 사용처: stalled-workers.ts(코디네이터가 부르는 조회), loop/steps/movement.ts(틱의 「움직임 확인」), extensions/work-board/bin/worker-marks.ts(보드 worker 줄의 멈춤 표시).
 // 판정 함수는 조회하지 않는다.
-// 화면 상태로 보는 멈춤(lib/screen.ts, loop/steps/stalls.ts 의 「멈춤 확인」)과 따로 돈다. Orca 의 structured worker 는 화면이 대화 기록 꼴이라
+// 화면 상태로 보는 멈춤(core/screen.ts, loop/steps/stalls.ts 의 「멈춤 확인」)과 따로 돈다. Orca 의 structured worker 는 화면이 대화 기록 꼴이라
 // 입력란을 찾지 못해 화면 상태가 늘 unknown 이다. 그래서 상태가 아니라 무엇이 바뀌었는지로 본다.
 //
 // 움직임(movedAt): 열린 dispatch 의 워크트리에서 아래 가운데 가장 늦은 시각(ms)이다.
 //   - 워크트리 파일의 마지막 수정 시각(latestMtime). SKIP_DIRS 의 폴더는 들어가지 않고, 파일을 MTIME_BUDGET 개까지만 본다
 //   - 브랜치의 마지막 커밋 시각(lastCommitMs. git log -1 --format=%ct)
-//   - 터미널 화면 끝 줄(lib/screen.ts 의 screenTail)이 마지막으로 바뀐 시각(screen.changedAt). 화면 hash 를 틱마다 적어 두는
+//   - 터미널 화면 끝 줄(core/screen.ts 의 screenTail)이 마지막으로 바뀐 시각(screen.changedAt). 화면 hash 를 틱마다 적어 두는
 //     orch-loop 만 이 값을 안다. stalled-workers 는 루프가 적은 값(movement.json 의 screens)을 읽기만 한다.
-//     같은 기록의 background 는 그 틱 화면의 백그라운드 작업 표시(lib/screen.ts 의 backgroundWork)다. 없으면 빠진다
+//     같은 기록의 background 는 그 틱 화면의 백그라운드 작업 표시(core/screen.ts 의 backgroundWork)다. 없으면 빠진다
 // 멈춤 판정(judgeWorker. 위에서부터 처음 걸린 것):
 //   1. Orca 의 liveness(projection.liveness.verdict)가 exited 이고 settings.exited 가 true 면 exited. 프로세스가 끝났는데 dispatch 가 열려 있다
 //   2. 부르는 쪽이 기다리는 이유(waiting)를 주면 멈춤이 아니다. 루프는 그 Run 의 질문을 읽지 못한 것, 그 dispatch 가 보낸 미답변 질문,
 //      그 워크트리 저장소의 열린 Ready PR 이 CI 를 통과했거나 루프에서 최신화한 뒤 CI 를 기다리는 것을 준다.
 //      이유가 없어도 화면 기록(screen.background)에 백그라운드 작업 표시가 있으면 `백그라운드 작업을 기다린다(<표시>)` 로 멈춤이 아니다.
-//      백그라운드 셸이나 모니터가 끝나면 하네스가 worker 의 턴을 깨운다(lib/screen.ts 의 「백그라운드 작업」). 2026-11-04 에 멈춤 16건 가운데
+//      백그라운드 셸이나 모니터가 끝나면 하네스가 worker 의 턴을 깨운다(core/screen.ts 의 「백그라운드 작업」). 2026-11-04 에 멈춤 16건 가운데
 //      13건이 이런 worker 였다
 //   3. settings.idleMin 이 0 이면 보지 않는다. 멈춘 단계도 보지 않는다
 // 역할과 상관없이 작업 중 worker 줄이 살아 있으면 알리지 않는다.

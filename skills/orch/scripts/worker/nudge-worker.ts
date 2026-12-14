@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { orcaJson } from '../lib/orca.ts'
-import { classify, LINE_BREAK, screenLines } from '../lib/screen.ts'
+import { classify, LINE_BREAK, screenLines } from '../core/screen.ts'
 import { retiredMain } from '../lib/retired.ts'
 
 function main(argv: string[]): number {
