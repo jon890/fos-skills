@@ -44,11 +44,11 @@ function fixture(t: TestContext) {
     spec = next
   }
   // 자식 실행. 훅이 자식에 준 인자와 옵션을 남긴다
-  let children: { mode: string; opts: RunOptions }[] = []
+  let children: { mode: string; argv: string[]; opts: RunOptions }[] = []
 
   // hanging 은 멈춘 orca 다. 시간 한도를 받은 자식은 그 한도에서 끊긴다.
   // slowGitHub 는 GitHub 조회마다 1분이 지나는 GitHub 다(멈춘 gh). 사건 자식이 시간 예산을 넘긴다
-  async function invoke(options: { handle?: string; source?: string; hanging?: boolean; slowGitHub?: boolean } = {}) {
+  async function invoke(options: { handle?: string; source?: string; hanging?: boolean; slowGitHub?: boolean; input?: Record<string, unknown> } = {}) {
     memory = memoryOf(spec)
     children = []
     const realNow = Date.now
@@ -59,11 +59,11 @@ function fixture(t: TestContext) {
       })
     const answer = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
       if (argv[0] === process.execPath && argv[1] === hook) {
-        children.push({ mode: argv[2], opts })
+        children.push({ mode: argv[2], argv: argv.slice(3), opts })
         if (options.hanging) return opts.timeoutMs === undefined ? refuse(argv, opts) : { code: 124, stdout: '', stderr: '', timedOut: true }
         // 자식 프로세스의 main 처럼 실패는 빈 출력과 0 이다
         try {
-          return OK(withRunCwd(opts.cwd!, () => section(argv[2], opts.cwd!, process.env.ORCA_TERMINAL_HANDLE!)))
+          return OK(withRunCwd(opts.cwd!, () => section(argv[2], opts.cwd!, process.env.ORCA_TERMINAL_HANDLE!, argv.slice(3))))
         } catch {
           return OK('')
         }
@@ -76,7 +76,8 @@ function fixture(t: TestContext) {
     let result
     try {
       result = await inProcess(
-        () => withGitExec(gitExec, () => withGitHub(memory, () => main([], () => JSON.stringify({ hook_event_name: 'SessionStart', source: options.source ?? 'compact', cwd: repo })))),
+        () =>
+          withGitExec(gitExec, () => withGitHub(memory, () => main([], () => JSON.stringify({ hook_event_name: 'SessionStart', source: options.source ?? 'compact', cwd: repo, ...options.input })))),
         {
           runner: answer,
           env: {
@@ -214,13 +215,69 @@ test('worker, Run을 모르는 세션, 압축 이외의 시작에는 출력을 �
   assert.equal(await f.invoke(), '')
 })
 
-test('보드가 없거나 깨져도 빈 출력과 종료 코드 0을 반환한다', async (t) => {
+test('보드가 없거나 깨져도 보드 절만 빠지고 지식 점검 절은 나온다', async (t) => {
   const f = fixture(t)
-  assert.equal(await f.invoke(), '')
+  const only = (context: string) => context.split('\n').slice(0, 2)
+  assert.deepEqual(only(JSON.parse(await f.invoke()).hookSpecificOutput.additionalContext), ['압축 직후 orch 상태', '지식 점검'])
   for (const broken of ['{', '{"items":42}', '{"items":[null]}']) {
     writeFileSync(f.boardFile, broken)
-    assert.equal(await f.invoke(), '')
+    const context: string = JSON.parse(await f.invoke()).hookSpecificOutput.additionalContext
+    assert.deepEqual(only(context), ['압축 직후 orch 상태', '지식 점검'], broken)
+    assert.doesNotMatch(context, /진행 중인 보드 항목/)
   }
+})
+
+const KNOWLEDGE_HEAD = ['지식 점검', '- 압축 전 대화에서 적지 않은 지식을 점검한다. 적을 것은 orch knowledge add 로 적는다']
+const SOURCE_LINE = '- 출처 꼴 예: 실측 YYYY-MM-DD <무엇을>, 사용자 확인 YYYY-MM-DD'
+const knowledgeSection = (context: string) => context.slice(context.indexOf('지식 점검\n')).split('\n')
+
+test('압축 직전 기록이 있으면 지식 점검 절에 그 기록 경로와 크기, 출처 꼴 예, 옮기지 않은 지식 파일이 보인다', async (t) => {
+  const f = fixture(t)
+  writeFileSync(f.boardFile, JSON.stringify({ items: [] }))
+  mkdirSync(join(f.state, 'compact'), { recursive: true })
+  writeFileSync(
+    join(f.state, 'compact', 'sess-1.json'),
+    JSON.stringify({ version: 1, session_id: 'sess-1', transcript_path: '/t/before.jsonl', trigger: 'auto', size: 1234, at: '2026-12-14T00:00:00Z' }),
+  )
+  const note = join(f.repo, '.orch', 'from-workers', 'knowledge', 'deploy.md')
+  mkdirSync(join(f.repo, '.orch', 'from-workers', 'knowledge'), { recursive: true })
+  writeFileSync(note, '배포 절차')
+  const context: string = JSON.parse(await f.invoke({ input: { session_id: 'sess-1', transcript_path: '/t/after.jsonl' } })).hookSpecificOutput.additionalContext
+  assert.deepEqual(knowledgeSection(context), [...KNOWLEDGE_HEAD, '- 압축 전 대화 기록: /t/before.jsonl (압축 때 1234 바이트까지)', SOURCE_LINE, `- 옮기지 않은 지식 파일: ${note}`])
+  // 기존 절 자식에만 세션 id 와 대화 기록 경로를 넘긴다
+  assert.deepEqual(
+    f.children().map((child) => [child.mode, child.argv]),
+    [
+      ['--collect', ['--session', 'sess-1', '--transcript', '/t/after.jsonl']],
+      ['--collect-events', []],
+    ],
+  )
+})
+
+test('압축 직전 기록이 없으면 직후 입력의 대화 기록 경로를, 둘 다 없으면 찾지 못했다를 보인다', async (t) => {
+  const f = fixture(t)
+  writeFileSync(f.boardFile, JSON.stringify({ items: [] }))
+  const fallback: string = JSON.parse(await f.invoke({ input: { session_id: 'sess-2', transcript_path: '/t/after.jsonl' } })).hookSpecificOutput.additionalContext
+  assert.deepEqual(knowledgeSection(fallback), [...KNOWLEDGE_HEAD, '- 압축 전 대화 기록: /t/after.jsonl', SOURCE_LINE])
+  const none: string = JSON.parse(await f.invoke()).hookSpecificOutput.additionalContext
+  assert.deepEqual(knowledgeSection(none), [...KNOWLEDGE_HEAD, '- 압축 전 대화 기록: 찾지 못했다', SOURCE_LINE])
+})
+
+test('자식 프로세스의 main 이 --session, --transcript 인자를 절로 넘긴다', async (t) => {
+  const f = fixture(t)
+  writeFileSync(f.boardFile, JSON.stringify({ items: [] }))
+  mkdirSync(join(f.state, 'compact'), { recursive: true })
+  writeFileSync(join(f.state, 'compact', 'sess-3.json'), JSON.stringify({ version: 1, session_id: 'sess-3', transcript_path: '/t/main.jsonl', trigger: 'manual', size: 7, at: '' }))
+  const refuse: Runner = (argv) => ({ code: 127, stdout: '', stderr: argv.join(' '), timedOut: false })
+  const answer: Runner = (argv, opts) => (argv[0] === f.orca.path ? evalNodeBin(argv, { cwd: opts.cwd, env: opts.env }) : repoGit(refuse)(argv, opts))
+  const gitExec = (args: string[], opts: { cwd?: string }) => answer(['git', ...args], { cwd: opts.cwd }, refuse)
+  const result = await inProcess(() => withGitExec(gitExec, () => main(['--collect', '--session', 'sess-3', '--transcript', '/t/other.jsonl'])), {
+    runner: answer,
+    cwd: f.repo,
+    env: { ORCA: f.orca.path, ORCA_TERMINAL_HANDLE: coordinator, ORCH_DIR: join(f.repo, '.orch'), ORCH_MACHINE_DIR: join(f.repo, 'machine'), HOME: join(f.repo, 'home') },
+  })
+  assert.equal(result.code, 0)
+  assert.match(result.stdout, /- 압축 전 대화 기록: \/t\/main\.jsonl \(압축 때 7 바이트까지\)/)
 })
 
 test('Orca 조회가 멈추면 훅 제한 시간 안에 빈 출력으로 끝난다', async (t) => {
