@@ -193,7 +193,6 @@ skills/orch/scripts/lib/retired.spec.ts
 skills/orch/scripts/lib/setup/init-apply.spec.ts
 skills/orch/scripts/lib/spec/fb-plan-stage.spec.ts
 skills/orch/scripts/lib/spec/template-script-path.spec.ts
-skills/orch/scripts/lib/usage/routing-report.spec.ts
 skills/orch/scripts/lib/worker/worker-limited.spec.ts
 skills/orch/scripts/loop/loop-coordinator-replace.spec.ts
 skills/orch/scripts/loop/orch-loop-auto-merge.spec.ts
