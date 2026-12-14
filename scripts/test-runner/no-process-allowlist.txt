@@ -167,7 +167,6 @@ skills/orch/scripts/lib/github/gh-tick.spec.ts
 skills/orch/scripts/lib/github/github-contract.spec.ts
 skills/orch/scripts/lib/github/github-port.spec.ts
 skills/orch/scripts/lib/guard/guard.spec.ts
-skills/orch/scripts/lib/launch/commit-check.spec.ts
 skills/orch/scripts/lib/launch/fb-codex-ssh.spec.ts
 skills/orch/scripts/lib/launch/fb-commit-hook-message.spec.ts
 skills/orch/scripts/lib/launch/resume.spec.ts
@@ -180,8 +179,6 @@ skills/orch/scripts/lib/paths.spec.ts
 skills/orch/scripts/lib/pr/feature-evidence.spec.ts
 skills/orch/scripts/lib/pr/last-pr.spec.ts
 skills/orch/scripts/lib/pr/tell-worker.spec.ts
-skills/orch/scripts/lib/private-words-hook.spec.ts
-skills/orch/scripts/lib/private-words.spec.ts
 skills/orch/scripts/lib/proc.spec.ts
 skills/orch/scripts/lib/process.spec.ts
 skills/orch/scripts/lib/queue/finish-claim.spec.ts
