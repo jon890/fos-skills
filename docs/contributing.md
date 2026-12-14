@@ -32,7 +32,7 @@ claude plugin test .
 npx -y oxlint@1.97.0 --deny-warnings
 ```
 
-커밋할 때도 검사하려면 `node githooks/install.ts`로 훅을 걸고 `npm install -g oxlint@1.97.0`으로 Oxlint를 설치해요. 훅은 스테이징된 `.ts` 파일의 커밋 예정 내용을 검사해요. PATH에서 지정한 버전을 찾지 못하면 설치 방법을 한 줄로 안내하고 커밋을 계속해요.
+커밋할 때도 검사하려면 `node githooks/install.ts`로 훅을 걸어요. 훅은 스테이징된 `.ts` 파일의 커밋 예정 내용을 검사해요. PATH에 지정한 버전이 없으면 CI와 같은 `npx -y oxlint@1.97.0`으로 돌리고, npx도 없을 때만 설치 방법을 한 줄로 안내하고 커밋을 계속해요.
 
 ### Oxfmt 포맷
 
@@ -43,7 +43,7 @@ npx -y oxfmt@0.82.0 --write
 npx -y oxfmt@0.82.0 --check
 ```
 
-`node githooks/install.ts`로 훅을 걸고 `npm install -g oxfmt@0.82.0`으로 설치하면 커밋할 코드만 검사해요. 지정한 버전이 없으면 설치 방법을 한 줄로 안내하고 커밋을 계속해요.
+`node githooks/install.ts`로 훅을 걸면 커밋할 코드만 검사해요. PATH에 지정한 버전이 없으면 CI와 같은 `npx -y oxfmt@0.82.0`으로 돌리고, npx도 없을 때만 설치 방법을 한 줄로 안내하고 커밋을 계속해요.
 
 일괄 포맷 전의 수정 이력을 `git blame`에서 보려면 체크아웃마다 아래 설정을 한 번 실행해요.
 
