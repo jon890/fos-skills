@@ -19,9 +19,16 @@ function decide(command: string, cwd: string): string | null {
   }
 }
 
-const hook = hookInvocation()
-const reason = hook === null ? null : decide(hook.command, hook.cwd)
-if (reason !== null) {
+// 훅 입력 JSON 을 받아 stdout 에 낼 글을 돌려준다. 통과면 빈 글이다. 테스트는 input 을 넘겨 같은 프로세스에서 부른다
+export function hookOutput(input?: string): string {
+  const hook = hookInvocation(input)
+  const reason = hook === null ? null : decide(hook.command, hook.cwd)
+  if (reason === null) return ''
   const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+  return JSON.stringify({ hookSpecificOutput: decision }) + '\n'
+}
+
+if (import.meta.main) {
+  const out = hookOutput()
+  if (out) process.stdout.write(out)
 }

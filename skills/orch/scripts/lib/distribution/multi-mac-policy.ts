@@ -30,6 +30,7 @@
 // 보낸 쪽이 다른 맥 꼴(`<handle> on <장치 이름>`)이거나, 찾지 못했거나, 조회가 실패했거나, --id 가 글자 그대로가 아니면 막고
 // 같은 내용을 send --on 으로 보내는 명령을 보인다. 같은 맥 메일에 하는 reply 는 통과한다. 머신 정책 파일이 없는 맥은 판정하지 않는다
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -199,6 +200,24 @@ export function setRepoCoordinator(cwd: string, peerId: string, coordinator: str
   return true
 }
 
+// 판정이 묻는 외부 명령(git remote, ssh -G, gh repo view, orca inbox)의 실행 자리다.
+// 테스트는 withProbe 로 가짜를 넣어 프로세스를 띄우지 않는다. 넣지 않으면 spawnSync 로 실제 명령을 부른다.
+// 훅이 이 모듈을 쓰므로 proc.ts(설치본 경고를 내는 bundle.ts 를 함께 불러온다)를 거치지 않는다
+export type ProbeOptions = { cwd?: string; timeout: number; maxBuffer?: number }
+export type Probe = (command: string, args: string[], opts: ProbeOptions) => { status: number | null; stdout: string }
+const probes = new AsyncLocalStorage<Probe>()
+
+export function withProbe<T>(fake: Probe, action: () => T): T {
+  return probes.run(fake, action)
+}
+
+function probe(command: string, args: string[], opts: ProbeOptions): { status: number | null; stdout: string } {
+  const fake = probes.getStore()
+  if (fake) return fake(command, args, opts)
+  const done = spawnSync(command, args, { ...opts, encoding: 'utf8' })
+  return { status: done.status, stdout: done.stdout ?? '' }
+}
+
 // 원격 주소를 호스트와 소문자 owner/name 으로 나눈다. git@host:o/r.git, https://host/o/r(.git), ssh://git@host/o/r 꼴만 읽는다
 export function parseRemote(url: string): { host: string; repo: string } | null {
   const m = /^(?:(?:[^@/:\s]+@)?([\w.-]+):(?!\/)|(?:https?|ssh|git):\/\/(?:[^@/]+@)?([\w.-]+)(?::\d+)?\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.trim())
@@ -213,14 +232,14 @@ export function parseGithubRemote(url: string): string | null {
 // ssh 설정의 Host 별칭(예: github-personal)이면 `ssh -G` 가 낸 실제 hostname 으로 GitHub 인지 본다
 function sshHostname(alias: string): string | null {
   if (!/^[\w.-]+$/.test(alias)) return null
-  const done = spawnSync('ssh', ['-G', alias], { encoding: 'utf8', timeout: 3_000 })
+  const done = probe('ssh', ['-G', alias], { timeout: 3_000 })
   if (done.status !== 0) return null
   const line = done.stdout.split('\n').find((l) => l.startsWith('hostname '))
   return line ? line.slice('hostname '.length).trim().toLowerCase() : null
 }
 
 export function repoIdentity(cwd: string, resolveHost: (alias: string) => string | null = sshHostname): string | null {
-  const done = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd, encoding: 'utf8', timeout: 3_000 })
+  const done = probe('git', ['remote', 'get-url', 'origin'], { cwd, timeout: 3_000 })
   if (done.status !== 0) return null
   const parsed = parseRemote(done.stdout)
   if (!parsed) return null
@@ -301,7 +320,7 @@ function single(call: OrcaCall, name: string): Word | null {
 // 훅의 10초 한도 안에 끝나도록 gh 조회를 5초로 끊는다. 결과는 lib/private-words.ts 의 기억을 함께 쓴다
 function quickVisibility(cwd: string): Visibility {
   return repoVisibility(cwd, (dir) => {
-    const done = spawnSync(process.env.GH || 'gh', ['repo', 'view', '--json', 'visibility', '--jq', '.visibility'], { cwd: dir, encoding: 'utf8', timeout: 5_000 })
+    const done = probe(process.env.GH || 'gh', ['repo', 'view', '--json', 'visibility', '--jq', '.visibility'], { cwd: dir, timeout: 5_000 })
     return done.status === 0 ? parseVisibility(done.stdout.trim()) : 'unknown'
   })
 }
@@ -311,7 +330,7 @@ export const INBOX_LOOKUP_LIMIT = 2000
 
 // orca 를 PATH 로 부른다. 래퍼가 앞에 있어도 inbox 는 교차 맥 호출이 아니라 그대로 진짜 orca 로 넘어간다
 export function inboxSender(id: string): string | null {
-  const done = spawnSync(process.env.ORCA || 'orca', ['orchestration', 'inbox', '--json', '--limit', String(INBOX_LOOKUP_LIMIT)], { encoding: 'utf8', timeout: 5_000, maxBuffer: 64 * 1024 * 1024 })
+  const done = probe(process.env.ORCA || 'orca', ['orchestration', 'inbox', '--json', '--limit', String(INBOX_LOOKUP_LIMIT)], { timeout: 5_000, maxBuffer: 64 * 1024 * 1024 })
   if (done.status !== 0) return null
   try {
     const messages = (JSON.parse(done.stdout) as { result?: { messages?: unknown } }).result?.messages
@@ -909,7 +928,7 @@ export function destinations(program: string, argv: Word[]): { hosts: string[]; 
 // 읽지 못하면 빈 목록이다
 export function sshResolved(sshArgs: string[], host: string): string[] {
   if (!host || host.startsWith('-')) return []
-  const done = spawnSync('ssh', ['-G', ...sshArgs, host], { encoding: 'utf8', timeout: 3_000 })
+  const done = probe('ssh', ['-G', ...sshArgs, host], { timeout: 3_000 })
   if (done.status !== 0) return []
   return done.stdout.split('\n').flatMap((line) => {
     const [key, ...rest] = line.trim().split(/\s+/)

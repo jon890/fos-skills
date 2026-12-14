@@ -29,18 +29,30 @@ export function envLines(cwd: string | null, dir = GUARD_DIR): string {
   return cwd ? `${path}export ORCH_SESSION_CWD=${quote(cwd)}\n` : path
 }
 
-function sessionCwd(): string | null {
+function sessionCwd(input: string): string | null {
   try {
-    const data = JSON.parse(readFileSync(0, 'utf8')) as { cwd?: unknown }
+    const data = JSON.parse(input) as { cwd?: unknown }
     return typeof data.cwd === 'string' && data.cwd ? data.cwd : null
   } catch {
     return null
   }
 }
 
-const target = process.env.CLAUDE_ENV_FILE
-try {
-  if (target) appendFileSync(target, envLines(sessionCwd()))
-} catch {
-  // 적지 못하면 PreToolUse 훅만 남는다. multi-mac-check 가 FAIL 로 알린다
+// 훅 입력(stdin 의 JSON)을 받아 CLAUDE_ENV_FILE 에 줄을 더한다. 테스트는 input 을 넘겨 같은 프로세스에서 부른다
+export function writeEnvFile(input?: string, target = process.env.CLAUDE_ENV_FILE): void {
+  try {
+    if (target) appendFileSync(target, envLines(sessionCwd(input ?? readStdin())))
+  } catch {
+    // 적지 못하면 PreToolUse 훅만 남는다. multi-mac-check 가 FAIL 로 알린다
+  }
 }
+
+function readStdin(): string {
+  try {
+    return readFileSync(0, 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+if (import.meta.main) writeEnvFile()

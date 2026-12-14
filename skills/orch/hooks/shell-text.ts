@@ -66,10 +66,11 @@ export function hookCommand(): string | null {
   return hookInvocation()?.command ?? null
 }
 
-export function hookInvocation(): { command: string; cwd: string } | null {
+// 훅 입력(stdin 의 JSON)에서 Bash 명령과 작업 디렉터리를 읽는다. 테스트는 text 를 넘겨 stdin 없이 부른다
+export function hookInvocation(text?: string): { command: string; cwd: string } | null {
   let data: unknown
   try {
-    data = JSON.parse(readFileSync(0, 'utf8'))
+    data = JSON.parse(text ?? readFileSync(0, 'utf8'))
   } catch {
     return null
   }

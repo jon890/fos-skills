@@ -140,10 +140,16 @@ export function check(repoDir: string, env: NodeJS.ProcessEnv = process.env): Li
   return out
 }
 
+// 명령이 낼 줄과 종료 코드. FAIL 이 하나라도 있으면 1 이다
+export function checkReport(repoDir: string, env: NodeJS.ProcessEnv = process.env): { code: number; text: string } {
+  const lines = check(repoDir, env)
+  return { code: lines.every((l) => l.ok) ? 0 : 1, text: lines.map((l) => `${l.ok ? 'OK' : 'FAIL'} ${l.name}: ${l.detail}\n`).join('') }
+}
+
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('multi-mac-check.ts')) {
   const at = process.argv.indexOf('--repo')
   const repoDir = resolve(at > 0 && process.argv[at + 1] ? process.argv[at + 1] : process.cwd())
-  const lines = check(repoDir)
-  for (const l of lines) process.stdout.write(`${l.ok ? 'OK' : 'FAIL'} ${l.name}: ${l.detail}\n`)
-  process.exitCode = lines.every((l) => l.ok) ? 0 : 1
+  const { code, text } = checkReport(repoDir)
+  process.stdout.write(text)
+  process.exitCode = code
 }
