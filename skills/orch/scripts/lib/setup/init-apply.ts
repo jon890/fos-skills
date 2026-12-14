@@ -48,7 +48,7 @@ export function specValues(plan: Plan, ctx: { repo: string; base: string; verify
 // 틀을 채운다. 값이 null 인 칸이 든 줄은 뺀다. 남은 자리표시자가 있으면 그 이름을 돌려준다
 export function fillTemplate(template: string, values: Record<string, string | null>): { text: string; missing: string[] } {
   const kept = template.split('\n').filter((line) => ![...line.matchAll(/\{\{([A-Z_]+)\}\}/g)].some((m) => Object.hasOwn(values, m[1]) && values[m[1]] === null))
-  const text = kept.join('\n').replace(/\{\{([A-Z_]+)\}\}/g, (all, name: string) => (typeof values[name] === 'string' ? values[name] as string : all))
+  const text = kept.join('\n').replace(/\{\{([A-Z_]+)\}\}/g, (all, name: string) => (typeof values[name] === 'string' ? (values[name] as string) : all))
   return { text, missing: [...new Set([...text.matchAll(/\{\{([A-Z_]+)\}\}/g)].map((m) => m[1]))] }
 }
 
@@ -63,7 +63,10 @@ export function withVerify(text: string, template: string, command: string): { t
   if (marked) row = marked.head
   else {
     const rows = verifyCandidates(text)
-    if (rows.length !== 1) return { reason: `verify 표지가 없고 검증 줄 후보가 ${rows.length === 0 ? '없다' : `${rows.length}개다(${rows.map((r) => r + 1).join(', ')}줄)`}. 검증 줄 하나에 <!-- orch-rule: verify --> 를 붙이고 다시 적용한다` }
+    if (rows.length !== 1)
+      return {
+        reason: `verify 표지가 없고 검증 줄 후보가 ${rows.length === 0 ? '없다' : `${rows.length}개다(${rows.map((r) => r + 1).join(', ')}줄)`}. 검증 줄 하나에 <!-- orch-rule: verify --> 를 붙이고 다시 적용한다`,
+      }
     row = rows[0]
     const want = ruleBodies(template).get('verify')
     const probe = [...lines]
@@ -120,7 +123,11 @@ const read = (file: string): string | null => {
   }
 }
 
-export function applyPlan(repo: string, plan: Plan, opts: { state: { config: string; spec: string }; specFile: string; template: string; tracked: string[]; fallbackBase: string | null }): ApplyResult {
+export function applyPlan(
+  repo: string,
+  plan: Plan,
+  opts: { state: { config: string; spec: string }; specFile: string; template: string; tracked: string[]; fallbackBase: string | null },
+): ApplyResult {
   const lines: string[] = []
   // 설정 변경 줄은 updateConfig 가 파일을 바꾼 뒤에 낸다
   const written: string[] = []
@@ -181,20 +188,28 @@ export function applyPlan(repo: string, plan: Plan, opts: { state: { config: str
   ensure('specs', repo)
   const broken = readConfigFile(repo).error
   if (broken) {
-    withFileLock(configFile, () => underSpecLock(() => {
-      if (!fresh()) { stale = true; return }
-      if (plan.changes.length > 0) {
-        lines.push(`INIT-REJECTED config ${configFile}: JSON 을 읽지 못해 설정 변경을 적용하지 않았다: ${broken}`)
-        failed = true
-      }
-      writeSpec()
-    }))
+    withFileLock(configFile, () =>
+      underSpecLock(() => {
+        if (!fresh()) {
+          stale = true
+          return
+        }
+        if (plan.changes.length > 0) {
+          lines.push(`INIT-REJECTED config ${configFile}: JSON 을 읽지 못해 설정 변경을 적용하지 않았다: ${broken}`)
+          failed = true
+        }
+        writeSpec()
+      }),
+    )
   } else {
     // 설정 파일이 없고 바꿀 것도 없으면 빈 config.json 을 만들지 않으려고 updateConfig 를 거치지 않는다
     const work = (raw: unknown) => {
       let out: unknown
       underSpecLock(() => {
-        if (!fresh()) { stale = true; return }
+        if (!fresh()) {
+          stale = true
+          return
+        }
         if (plan.changes.length > 0) {
           const next = nextConfig(raw, plan.changes)
           if ('reason' in next) {
@@ -202,14 +217,20 @@ export function applyPlan(repo: string, plan: Plan, opts: { state: { config: str
             failed = true
           } else {
             out = next.next
-            for (const change of plan.changes) written.push(`INIT-APPLIED config ${change.op === 'set' ? `set ${change.path} ${JSON.stringify(change.value)}` : `unset ${change.path}`} (이전: ${JSON.stringify(getAt(raw, change.path.split('.'))) ?? '없음'})`)
+            for (const change of plan.changes)
+              written.push(
+                `INIT-APPLIED config ${change.op === 'set' ? `set ${change.path} ${JSON.stringify(change.value)}` : `unset ${change.path}`} (이전: ${JSON.stringify(getAt(raw, change.path.split('.'))) ?? '없음'})`,
+              )
           }
         }
         writeSpec()
       })
       return out
     }
-    if (plan.changes.length === 0 && !existsSync(configFile)) withFileLock(configFile, () => { work({}) })
+    if (plan.changes.length === 0 && !existsSync(configFile))
+      withFileLock(configFile, () => {
+        work({})
+      })
     else {
       try {
         updateConfig(repo, (raw) => work(raw))

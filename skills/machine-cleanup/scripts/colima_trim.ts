@@ -142,7 +142,8 @@ function trim(profile: string): number {
 
 export type Deps = { clock?: () => number; sleep?: (seconds: number) => void; out?: (line: string) => void }
 
-const line = (label: string, diskFile: number, used: number, free: number) => `${label}: 디스크 파일 ${fmt(diskFile)}, VM 사용량 ${fmt(used)}, 차이 ${fmt(gapBytes(diskFile, used))}, 호스트 여유 ${fmt(free)}`
+const line = (label: string, diskFile: number, used: number, free: number) =>
+  `${label}: 디스크 파일 ${fmt(diskFile)}, VM 사용량 ${fmt(used)}, 차이 ${fmt(gapBytes(diskFile, used))}, 호스트 여유 ${fmt(free)}`
 
 // gap 이 기준값 이하가 되거나 횟수와 시간 상한에 닿을 때까지 trim 한다. [시도 횟수, 마지막 측정] 을 낸다
 export function trimUntilDone(trimFn: () => number, measureFn: () => Measure, threshold: number, maxAttempts: number, interval: number, maxSeconds: number, deps: Deps = {}): [number, Measure] {
@@ -186,7 +187,14 @@ export function main(argv: string[]): number {
   try {
     before = measure(profile, disk)
     write(1, `${line('전', ...before)}\n`)
-    ;[attempt, after] = trimUntilDone(() => trim(profile), () => measure(profile, disk), threshold, maxAttempts, interval, maxSeconds)
+    ;[attempt, after] = trimUntilDone(
+      () => trim(profile),
+      () => measure(profile, disk),
+      threshold,
+      maxAttempts,
+      interval,
+      maxSeconds,
+    )
   } catch (error) {
     if (!(error instanceof MeasureError)) throw error
     write(2, `${error.message}\n`)

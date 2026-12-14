@@ -26,16 +26,56 @@ useLaunchWorld()
 
 describe('선택 정책과 영구 이력', () => {
   const select = (agent = 'codex', model = 'gpt-6.1-sol', effort = 'medium', extra = '') =>
-    writeFileSync(spec, `# 선택 검사\n허락: push\nworker 선택: \`${agent}\` \`${model}\` effort \`${effort}\`. 행: ${model.startsWith('claude-opus-') ? 'hard-design' : model.startsWith('claude-haiku-') ? 'simple-apply' : 'impl-explore'}. ${extra} 이유: 테스트.\n`)
-  const history = () => readFileSync(join(worktree, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
-  const prior = (extra = {}) => ({ dispatch: 'ctx_old', task: 'task_1', terminal: 'term_old', worktree, branch: 'feat/a', run: null, at: '2026-11-05T00:00:00Z', title: '이전 작업', row: 'impl-explore', agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium', retry_of: null, ...extra })
+    writeFileSync(
+      spec,
+      `# 선택 검사\n허락: push\nworker 선택: \`${agent}\` \`${model}\` effort \`${effort}\`. 행: ${model.startsWith('claude-opus-') ? 'hard-design' : model.startsWith('claude-haiku-') ? 'simple-apply' : 'impl-explore'}. ${extra} 이유: 테스트.\n`,
+    )
+  const history = () =>
+    readFileSync(join(worktree, '.orch/state/launch-history.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+  const prior = (extra = {}) => ({
+    dispatch: 'ctx_old',
+    task: 'task_1',
+    terminal: 'term_old',
+    worktree,
+    branch: 'feat/a',
+    run: null,
+    at: '2026-11-05T00:00:00Z',
+    title: '이전 작업',
+    row: 'impl-explore',
+    agent: 'codex',
+    model: 'gpt-6.1-sol',
+    effort: 'medium',
+    retry_of: null,
+    ...extra,
+  })
 
   test('행 누락, 후보 밖 이유 누락과 effort 불일치는 ack 으로도 새 워크트리를 만들기 전에 거부한다', () => {
     for (const kind of ['row', 'high', 'effort']) {
       select(kind === 'high' ? 'claude' : 'codex', kind === 'high' ? 'claude-opus-5-5' : 'gpt-6.1-sol', kind === 'high' ? 'high' : 'medium')
       if (kind === 'row') writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore.', ''))
       state({ next_ids: ['ctx_1'] })
-      const r = launch(['--repo', tmp, '--name', 'new', '--lint-ack', '의도', '--', '--agent', kind === 'high' ? 'claude' : 'codex', '--model', kind === 'high' ? 'claude-opus-5-5' : 'gpt-6.1-sol', '--effort', 'low'], 'bash', false)
+      const r = launch(
+        [
+          '--repo',
+          tmp,
+          '--name',
+          'new',
+          '--lint-ack',
+          '의도',
+          '--',
+          '--agent',
+          kind === 'high' ? 'claude' : 'codex',
+          '--model',
+          kind === 'high' ? 'claude-opus-5-5' : 'gpt-6.1-sol',
+          '--effort',
+          'low',
+        ],
+        'bash',
+        false,
+      )
       assert.equal(r.code, 1, both(r))
       assert.deepEqual(lines('make'), [])
       assert.deepEqual(lines('orca orchestration worker-start'), [])
@@ -75,18 +115,35 @@ describe('선택 정책과 영구 이력', () => {
     const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'], 'bash', false)
     assert.equal(r.code, 0, both(r))
     assert.equal(history()[1].retry_of, 'ctx_old')
-    assert.equal(history().filter(row => row.experiment === 'continue-trial' && !row.retry_of).length, 1)
+    assert.equal(history().filter((row) => row.experiment === 'continue-trial' && !row.retry_of).length, 1)
   })
 
   test('새 형식으로 옮긴 experiment 지시서도 이어 띄우면 줄 형식과 같은 실험 이름을 이력에 남긴다', () => {
     writeFileSync(join(tmp, 'spec-common.md'), '# 공통\n')
-    writeFileSync(spec, [
-      '---', 'version: 1', 'kind: work', 'branch: feat/a', `common: "${join(tmp, 'spec-common.md')}"`, 'paths: [src/fixture.ts]',
-      'worker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-explore, reason: 테스트}',
-      'experiment:', '  name: continue-trial', '  candidates:',
-      '    - { agent: codex, model: gpt-6.1-sol, effort: medium }', '    - { agent: claude, model: claude-sonnet-5-5, effort: medium }',
-      'board: {none: 테스트}', 'loop: {none: 테스트}', 'permissions: [push]', '---', '# 선택 검사', '## 할 일', '1. 이어 한다.',
-    ].join('\n'))
+    writeFileSync(
+      spec,
+      [
+        '---',
+        'version: 1',
+        'kind: work',
+        'branch: feat/a',
+        `common: "${join(tmp, 'spec-common.md')}"`,
+        'paths: [src/fixture.ts]',
+        'worker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-explore, reason: 테스트}',
+        'experiment:',
+        '  name: continue-trial',
+        '  candidates:',
+        '    - { agent: codex, model: gpt-6.1-sol, effort: medium }',
+        '    - { agent: claude, model: claude-sonnet-5-5, effort: medium }',
+        'board: {none: 테스트}',
+        'loop: {none: 테스트}',
+        'permissions: [push]',
+        '---',
+        '# 선택 검사',
+        '## 할 일',
+        '1. 이어 한다.',
+      ].join('\n'),
+    )
     recordHistory(worktree, prior({ spec, experiment: 'continue-trial' }))
     state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'], 'bash', false)
@@ -104,16 +161,17 @@ describe('선택 정책과 영구 이력', () => {
     assert.deepEqual([history()[1].agent, history()[1].model, history()[1].effort], ['codex', 'gpt-6.1-sol', 'medium'])
   })
 
-  for (const noPr of [false, true]) test(`터미널을 다시 쓰는 구현은 이전 리뷰의 제외 표시 대신 이번 요청을 기록한다(no-pr=${noPr})`, () => {
-    select()
-    recordHistory(worktree, prior({ completion: 'none', row: 'review' }))
-    state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launch(['--worktree', worktree, ...(noPr ? ['--no-pr'] : []), '--', '--terminal', 'term_old'], 'bash', false)
-    assert.equal(r.code, 0, both(r))
-    assert.equal(history()[1].completion, noPr ? 'none' : undefined)
-    const entry = JSON.parse(readFileSync(join(worktree, '.orch/state/launched-workers/ctx_1.json'), 'utf8'))
-    assert.equal(entry.completion, noPr ? 'none' : undefined)
-  })
+  for (const noPr of [false, true])
+    test(`터미널을 다시 쓰는 구현은 이전 리뷰의 제외 표시 대신 이번 요청을 기록한다(no-pr=${noPr})`, () => {
+      select()
+      recordHistory(worktree, prior({ completion: 'none', row: 'review' }))
+      state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
+      const r = launch(['--worktree', worktree, ...(noPr ? ['--no-pr'] : []), '--', '--terminal', 'term_old'], 'bash', false)
+      assert.equal(r.code, 0, both(r))
+      assert.equal(history()[1].completion, noPr ? 'none' : undefined)
+      const entry = JSON.parse(readFileSync(join(worktree, '.orch/state/launched-workers/ctx_1.json'), 'utf8'))
+      assert.equal(entry.completion, noPr ? 'none' : undefined)
+    })
 
   test('같은 Task 재시도는 이력의 워크트리를 쓰고 새 Task 나 배정을 만들지 않는다', () => {
     select()
@@ -219,12 +277,19 @@ describe('선택 정책과 영구 이력', () => {
       delete env[FAKE_LINT_ENV]
       const terminal = mode === 'resume-terminal' ? 'term_new' : 'term_old'
       state({ next_ids: ['ctx_1'], terminals: mode === 'task-retry' ? [] : [{ handle: terminal, worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
-      const args = mode === 'terminal' ? ['--worktree', worktree, '--', '--terminal', terminal]
-        : mode === 'resume-terminal' ? ['--repo', tmp, '--task', 'task_1', '--', '--terminal', terminal]
-        : ['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium']
+      const args =
+        mode === 'terminal'
+          ? ['--worktree', worktree, '--', '--terminal', terminal]
+          : mode === 'resume-terminal'
+            ? ['--repo', tmp, '--task', 'task_1', '--', '--terminal', terminal]
+            : ['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium']
       const r = launch(args, 'bash', false)
       assert.equal(r.code, 0, both(r))
-      const recorded = readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)).at(-1)
+      const recorded = readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+        .at(-1)
       assert.equal(recorded.row, null)
       assert.equal(recorded.retry_of, 'ctx_old')
     })
@@ -236,9 +301,12 @@ describe('선택 정책과 영구 이력', () => {
       writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore.', '행: impl-planned.'))
       recordHistory(mode === 'terminal' ? worktree : tmp, prior({ spec }))
       state({ next_ids: ['ctx_1'], terminals: mode === 'task-retry' ? [] : [{ handle: 'term_old', worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
-      const args = mode === 'terminal' ? ['--worktree', worktree, '--', '--terminal', 'term_old']
-        : mode === 'resume-terminal' ? ['--repo', tmp, '--task', 'task_1', '--', '--terminal', 'term_old']
-        : ['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium']
+      const args =
+        mode === 'terminal'
+          ? ['--worktree', worktree, '--', '--terminal', 'term_old']
+          : mode === 'resume-terminal'
+            ? ['--repo', tmp, '--task', 'task_1', '--', '--terminal', 'term_old']
+            : ['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium']
       const r = launch(args, 'bash', false)
       assert.equal(r.code, 0, both(r))
       assert.match(r.stdout, /LAUNCHED ctx_1/)
@@ -269,7 +337,11 @@ describe('선택 정책과 영구 이력', () => {
       select('codex', 'gpt-6.1-sol', change === 'effort' ? 'high' : 'medium')
       writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore.', ''))
       recordHistory(tmp, prior({ spec: change === 'spec' ? join(tmp, 'previous-spec.md') : spec }))
-      const r = launch(['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', change === 'effort' ? 'high' : 'medium'], 'bash', false)
+      const r = launch(
+        ['--repo', tmp, '--task', 'task_1', '--retry-of', 'ctx_old', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', change === 'effort' ? 'high' : 'medium'],
+        'bash',
+        false,
+      )
       assert.equal(r.code, 1, both(r))
       assert.match(r.stderr, /행/)
       assert.deepEqual(lines('orca orchestration worker-start'), [])
@@ -311,10 +383,21 @@ describe('선택 정책과 영구 이력', () => {
 describe('띄우기', () => {
   function yamlLaunchSpec(task: string): string {
     return [
-      '---', 'version: 1', 'kind: work', 'branch: feat/fake', `common: "${join(tmp, 'spec-common.md')}"`,
-      'paths: [src/fixture.ts]', 'worker: {agent: codex, model: m, effort: 기본, row: impl-planned, outside: 테스트 조합, reason: 테스트}',
-      'board: {id: work-board-id}', 'loop: {none: 테스트}', 'permissions: [pr-create]', 'pr_base: main',
-      '---', '# 시작 경로 확인', '## 할 일', task,
+      '---',
+      'version: 1',
+      'kind: work',
+      'branch: feat/fake',
+      `common: "${join(tmp, 'spec-common.md')}"`,
+      'paths: [src/fixture.ts]',
+      'worker: {agent: codex, model: m, effort: 기본, row: impl-planned, outside: 테스트 조합, reason: 테스트}',
+      'board: {id: work-board-id}',
+      'loop: {none: 테스트}',
+      'permissions: [pr-create]',
+      'pr_base: main',
+      '---',
+      '# 시작 경로 확인',
+      '## 할 일',
+      task,
     ].join('\n')
   }
 
@@ -522,20 +605,21 @@ describe('띄우기', () => {
     { screen: undefined, state: 'unknown', stalled: true },
     { screen: ['• Working (1s • esc to interrupt)'], state: 'working', stalled: false },
     { screen: ['Do you want to proceed?'], state: 'permission', stalled: false },
-  ]) test(`시작 확인 화면 ${sample.state} 의 관측을 남기고 자동 포기하지 않는다`, () => {
-    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: { ...shown('worktree_creating'), worker: { agentTerminalHandle: 'term_wait' } } }, screen: sample.screen })
-    const r = launch(['--worktree', worktree, '--watch', '1', '--', ...CLAUDE])
-    assert.equal(r.code, sample.stalled ? 1 : 0, both(r))
-    if (sample.stalled) {
-      assert.match(r.stdout, new RegExp(`^STALLED-START ctx_1 worktree_creating .*terminal=term_wait screen=${sample.state}$`, 'm'))
-      assert.doesNotMatch(r.stdout, /LAUNCHED/)
-    } else {
-      assert.match(r.stdout, /LAUNCHED ctx_1/)
-      assert.match(r.stdout, new RegExp(`터미널 화면 ${sample.state}`))
-    }
-    assert.deepEqual(lines('orca orchestration worker-abandon'), [])
-    assert.equal(lines('orca orchestration worker-start').length, 1)
-  })
+  ])
+    test(`시작 확인 화면 ${sample.state} 의 관측을 남기고 자동 포기하지 않는다`, () => {
+      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: { ...shown('worktree_creating'), worker: { agentTerminalHandle: 'term_wait' } } }, screen: sample.screen })
+      const r = launch(['--worktree', worktree, '--watch', '1', '--', ...CLAUDE])
+      assert.equal(r.code, sample.stalled ? 1 : 0, both(r))
+      if (sample.stalled) {
+        assert.match(r.stdout, new RegExp(`^STALLED-START ctx_1 worktree_creating .*terminal=term_wait screen=${sample.state}$`, 'm'))
+        assert.doesNotMatch(r.stdout, /LAUNCHED/)
+      } else {
+        assert.match(r.stdout, /LAUNCHED ctx_1/)
+        assert.match(r.stdout, new RegExp(`터미널 화면 ${sample.state}`))
+      }
+      assert.deepEqual(lines('orca orchestration worker-abandon'), [])
+      assert.equal(lines('orca orchestration worker-start').length, 1)
+    })
 
   test('줄인 보기의 stage 키도 단계로 읽는다', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: { flat: 'input_accepted' } } })
@@ -555,15 +639,16 @@ describe('띄우기', () => {
   describe('띄운 worker 의 기록', () => {
     const recordOf = (dispatch: string) => join(worktree, '.orch/state/launched-workers', `${dispatch}.json`)
 
-    for (const sample of prReadyCases) test(`${sample.name}의 PR 준비 필요 여부를 기록한다`, () => {
-      writeFileSync(spec, readFileSync(spec, 'utf8') + '\n' + sample.text)
-      state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-      const r = launch(['--spec', spec, '--worktree', worktree, '--watch', '0', '--', ...CLAUDE])
-      assert.equal(r.code, 0, both(r))
-      const entry = JSON.parse(readFileSync(recordOf('ctx_1'), 'utf8'))
-      assert.equal(entry.completion, sample.skip ? 'none' : undefined)
-      assert.equal(launchHistory(worktree).at(-1)?.completion, entry.completion)
-    })
+    for (const sample of prReadyCases)
+      test(`${sample.name}의 PR 준비 필요 여부를 기록한다`, () => {
+        writeFileSync(spec, readFileSync(spec, 'utf8') + '\n' + sample.text)
+        state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+        const r = launch(['--spec', spec, '--worktree', worktree, '--watch', '0', '--', ...CLAUDE])
+        assert.equal(r.code, 0, both(r))
+        const entry = JSON.parse(readFileSync(recordOf('ctx_1'), 'utf8'))
+        assert.equal(entry.completion, sample.skip ? 'none' : undefined)
+        assert.equal(launchHistory(worktree).at(-1)?.completion, entry.completion)
+      })
 
     test('--no-pr 는 정리 기록과 영구 이력에 PR 없는 작업을 남긴다', () => {
       state({ next_ids: ['ctx_1'], dispatches: { ctx_1: { ...shown('input_accepted'), worker: { agentTerminalHandle: 'term_w' } } } })
@@ -571,7 +656,10 @@ describe('띄우기', () => {
       assert.equal(r.code, 0, r.stderr + r.stdout)
       const entry = JSON.parse(readFileSync(join(worktree, '.orch', 'state', 'launched-workers', 'ctx_1.json'), 'utf8'))
       assert.equal(entry.completion, 'none')
-      const history = readFileSync(join(worktree, '.orch', 'state', 'launch-history.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+      const history = readFileSync(join(worktree, '.orch', 'state', 'launch-history.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
       assert.equal(history.at(-1).completion, 'none')
     })
 
@@ -595,7 +683,11 @@ describe('띄우기', () => {
         worktree,
         run: 'run_a',
         spec: resolve(spec),
-        agent: 'claude', model: 'm', effort: null, effective: { candidateOverride: { row: 'impl-planned', agent: 'claude', model: 'm', effort: '기본', reason: '실행 경로 테스트용 가짜 모델' } }, experiment: null,
+        agent: 'claude',
+        model: 'm',
+        effort: null,
+        effective: { candidateOverride: { row: 'impl-planned', agent: 'claude', model: 'm', effort: '기본', reason: '실행 경로 테스트용 가짜 모델' } },
+        experiment: null,
       })
     })
 
@@ -635,7 +727,8 @@ describe('띄우기', () => {
       state({
         capacity_runs: [{ id: 'other_run' }],
         workers: [{ dispatchId: 'ctx_old', workerState: 'ready', agentTerminalHandle: 'term_old' }],
-        next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: worktree }],
+        next_ids: ['ctx_1'],
+        terminals: [{ handle: 'term_old', worktreePath: worktree }],
         dispatches: { ctx_1: shown('input_accepted') },
       })
       const r = launch(['--worktree', worktree, '--', '--terminal', 'term_old'])

@@ -20,8 +20,20 @@ describe('공통 틀', () => {
   test('스펙 R4 의 컴포넌트가 모두 있다', () => {
     const body = readFileSync(join(SKILL, 'assets', 'template.html'), 'utf8')
     for (const marker of [
-      'class="toc"', 'class="top"', 'class="meta"', 'class="lead"', 'class="concl"', 'class="chip y"', 'class="chip p"', 'class="chip n"', 'class="chip x"',
-      'class="steps"', 'class="callout"', '<details', 'id="srcbox"', 'class="ref"',
+      'class="toc"',
+      'class="top"',
+      'class="meta"',
+      'class="lead"',
+      'class="concl"',
+      'class="chip y"',
+      'class="chip p"',
+      'class="chip n"',
+      'class="chip x"',
+      'class="steps"',
+      'class="callout"',
+      '<details',
+      'id="srcbox"',
+      'class="ref"',
     ]) {
       assert.ok(body.includes(marker), marker)
     }

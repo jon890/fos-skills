@@ -199,7 +199,9 @@ export const plainName = (name: string): boolean => name !== '' && name !== '.' 
 
 const subdirs = (dir: string): string[] => {
   try {
-    return readdirSync(dir).filter((n) => plainName(n) && !n.startsWith('.')).sort(pyStrCompare)
+    return readdirSync(dir)
+      .filter((n) => plainName(n) && !n.startsWith('.'))
+      .sort(pyStrCompare)
   } catch {
     return []
   }

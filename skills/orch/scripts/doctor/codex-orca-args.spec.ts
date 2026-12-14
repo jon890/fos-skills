@@ -18,7 +18,9 @@ beforeEach(() => {
   process.env.ORCA_USER_DATA_PATH = orca
   process.env.CODEX_BIN = linkBin(tmp, 'codex', `console.log('codex-cli 0.171.0')`)
 })
-afterEach(() => { process.env = saved })
+afterEach(() => {
+  process.env = saved
+})
 
 function write(file: string, body: unknown): void {
   mkdirSync(dirname(file), { recursive: true })

@@ -329,11 +329,24 @@ describe('multi-mac-policy 설정과 보조 함수', () => {
       return { status: 0, stdout: 'git@github-personal:jon890/fos-skills.git\n' }
     }
     offline(() => {
-      assert.equal(repoIdentity('/repo', (alias) => (alias === 'github-personal' ? 'github.com' : null)), 'jon890/fos-skills')
-      assert.equal(repoIdentity('/repo', () => 'git.example.com'), null)
+      assert.equal(
+        repoIdentity('/repo', (alias) => (alias === 'github-personal' ? 'github.com' : null)),
+        'jon890/fos-skills',
+      )
+      assert.equal(
+        repoIdentity('/repo', () => 'git.example.com'),
+        null,
+      )
     }, origin)
     assert.deepEqual(asked, ['/repo: git remote get-url origin', '/repo: git remote get-url origin'])
-    assert.equal(offline(() => repoIdentity('/repo'), () => ({ status: 2, stdout: '' })), null, 'origin 이 없거나 git 저장소가 아니면 null 이다')
+    assert.equal(
+      offline(
+        () => repoIdentity('/repo'),
+        () => ({ status: 2, stdout: '' }),
+      ),
+      null,
+      'origin 이 없거나 git 저장소가 아니면 null 이다',
+    )
   })
 
   test('저장소가 상대 여럿을 등록하면 --on 이 가리키는 상대의 규칙으로 판정한다', () => {
@@ -381,7 +394,10 @@ describe('multi-mac-policy 설정과 보조 함수', () => {
   test('match: environment 규칙은 상대의 장치 이름을 요구하고 coordinators 와 함께 두지 못한다', () => {
     const peer = { id: 'env-home-1', names: ['home-server'], addresses: [] as string[] }
     const rule = { repo: 'jon890/fos-skills', peer: 'env-home-1', match: 'environment' }
-    assert.ok(machinePolicyProblems({ ...POLICY, peers: [peer], repos: [rule] }).some((p) => p.includes('devices')), '장치 이름이 없으면 틀린 정책이다')
+    assert.ok(
+      machinePolicyProblems({ ...POLICY, peers: [peer], repos: [rule] }).some((p) => p.includes('devices')),
+      '장치 이름이 없으면 틀린 정책이다',
+    )
     assert.ok(machinePolicyProblems({ ...POLICY, peers: [{ ...peer, devices: ['d'] }], repos: [{ ...rule, coordinators: ['term_x'] }] }).some((p) => p.includes('함께 두지 않는다')))
     assert.ok(machinePolicyProblems({ ...POLICY, peers: [{ ...peer, devices: ['d'] }], repos: [{ ...rule, match: 'device' }] }).some((p) => p.includes('"environment"')))
     assert.ok(machinePolicyProblems({ ...POLICY, peers: [{ ...peer, devices: 'd' }], repos: [] }).some((p) => p.includes('devices')))
@@ -430,10 +446,19 @@ describe('multi-mac-policy 설정과 보조 함수', () => {
     assert.ok(machinePolicyProblems({ ...POLICY, role: 'home' }).length > 0)
     assert.ok(machinePolicyProblems({ ...POLICY, repos: [{ repo: 'jon890/x', peer: 'nope', coordinators: ['t'] }] }).some((p) => p.includes('peers 의 id')))
     assert.ok(repoConfigProblems({ version: 1, peer: { id: 'a' } }).length > 0)
-    assert.ok(repoConfigProblems({ version: 1, peers: [] }).some((p) => p.includes('비지 않은')), '빈 상대 목록은 틀린 설정이다')
-    assert.ok(repoConfigProblems({ version: 1, peers: [REPO_CONFIG.peers[0], REPO_CONFIG.peers[0]] }).some((p) => p.includes('같은 id')), '같은 상대를 두 번 적으면 틀린 설정이다')
+    assert.ok(
+      repoConfigProblems({ version: 1, peers: [] }).some((p) => p.includes('비지 않은')),
+      '빈 상대 목록은 틀린 설정이다',
+    )
+    assert.ok(
+      repoConfigProblems({ version: 1, peers: [REPO_CONFIG.peers[0], REPO_CONFIG.peers[0]] }).some((p) => p.includes('같은 id')),
+      '같은 상대를 두 번 적으면 틀린 설정이다',
+    )
     assert.deepEqual(machinePolicyProblems({ ...POLICY, self: { id: 'env-me-1', name: '이 맥' } }), [], 'self 칸은 선택이고 id, name 이 있으면 통과한다')
-    assert.ok(machinePolicyProblems({ ...POLICY, self: { id: 'env-me-1' } }).some((p) => p.includes('self')), 'self 에 name 이 없으면 틀린 정책이다')
+    assert.ok(
+      machinePolicyProblems({ ...POLICY, self: { id: 'env-me-1' } }).some((p) => p.includes('self')),
+      'self 에 name 이 없으면 틀린 정책이다',
+    )
   })
 
   test('설정 파일은 새 이름 peer-boundary.json 을 먼저 읽고, 새 이름이 없을 때만 옛 이름 multi-mac.json 을 읽는다', () => {
@@ -491,10 +516,8 @@ describe('multi-mac-policy 원격 지정 없는 reply 판정', () => {
   const reply = (command: string, over: Partial<Context> = {}) => shell(command, { sender: lookup, ...over })
 
   test('같은 맥 worker 가 보낸 메일에 하는 reply 는 지금처럼 통과한다', () => {
-    for (const command of [
-      'orca orchestration reply --id msg_local --body 그렇게 한다',
-      'orca orchestration reply --id=msg_local --body-file - --run run_x --from run:run_x',
-    ]) assert.equal(reply(command).allow, true, command)
+    for (const command of ['orca orchestration reply --id msg_local --body 그렇게 한다', 'orca orchestration reply --id=msg_local --body-file - --run run_x --from run:run_x'])
+      assert.equal(reply(command).allow, true, command)
   })
 
   test('다른 맥에서 온 메일에 하는 reply 는 막고 같은 내용을 send --on 으로 보내는 명령을 보인다', () => {
@@ -515,11 +538,8 @@ describe('multi-mac-policy 원격 지정 없는 reply 판정', () => {
   test('--id 가 변수이거나 없거나 두 번 적혀 확인할 수 없으면 막는다', () => {
     let asked = 0
     const counting = (id: string) => (asked++, lookup(id))
-    for (const command of [
-      'orca orchestration reply --id "$MSG" --body b',
-      'orca orchestration reply --body b',
-      'orca orchestration reply --id msg_local --id msg_remote --body b',
-    ]) assert.equal(reply(command, { sender: counting }).allow, false, command)
+    for (const command of ['orca orchestration reply --id "$MSG" --body b', 'orca orchestration reply --body b', 'orca orchestration reply --id msg_local --id msg_remote --body b'])
+      assert.equal(reply(command, { sender: counting }).allow, false, command)
     assert.equal(asked, 0)
   })
 
@@ -553,20 +573,39 @@ describe('multi-mac-policy 원격 지정 없는 reply 판정', () => {
     const previous = process.env.ORCA
     try {
       process.env.ORCA = '/fake/orca'
-      const inbox = JSON.stringify({ ok: true, result: { messages: [{ id: 'msg_a', from: REMOTE }, { id: 'msg_b', from_handle: LOCAL }] } })
+      const inbox = JSON.stringify({
+        ok: true,
+        result: {
+          messages: [
+            { id: 'msg_a', from: REMOTE },
+            { id: 'msg_b', from_handle: LOCAL },
+          ],
+        },
+      })
       const asked: string[] = []
       const answer = (status: number, stdout: string) => (command: string, args: string[]) => {
         asked.push(`${command} ${args.join(' ')}`)
         return { status, stdout }
       }
-      offline(() => {
-        assert.equal(inboxSender('msg_a'), REMOTE)
-        assert.equal(inboxSender('msg_b'), LOCAL)
-        assert.equal(inboxSender('msg_none'), null)
-      }, answer(0, inbox))
+      offline(
+        () => {
+          assert.equal(inboxSender('msg_a'), REMOTE)
+          assert.equal(inboxSender('msg_b'), LOCAL)
+          assert.equal(inboxSender('msg_none'), null)
+        },
+        answer(0, inbox),
+      )
       assert.equal(asked[0], '/fake/orca orchestration inbox --json --limit 2000', 'ORCA 가 가리키는 orca 에 받은편지함을 묻는다')
-      assert.equal(offline(() => inboxSender('msg_a'), answer(1, '')), null, '조회가 실패하면 null 이다')
-      assert.equal(offline(() => inboxSender('msg_a'), answer(0, 'not json')), null, '읽지 못한 응답이면 null 이다')
+      assert.equal(
+        offline(() => inboxSender('msg_a'), answer(1, '')),
+        null,
+        '조회가 실패하면 null 이다',
+      )
+      assert.equal(
+        offline(() => inboxSender('msg_a'), answer(0, 'not json')),
+        null,
+        '읽지 못한 응답이면 null 이다',
+      )
     } finally {
       if (previous === undefined) delete process.env.ORCA
       else process.env.ORCA = previous

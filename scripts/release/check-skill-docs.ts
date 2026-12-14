@@ -71,7 +71,9 @@ export function checkReadme(name: string, text: string): string[] {
 // README 는 에이전트 지침 문서가 아니므로 경로와 상관없이 늘 실패로 판정한다. 폴더 이름이 references 나 .claude 인 곳에 둔 저장소도 같은 결과를 낸다.
 export function checkReadmeSymbols(text: string): string[] {
   const lines = pySplitLines(normalizeNewlines(text))
-  return checkLines('README.md', lines, false).filter(isFailure).map((finding) => `${finding.line}행 [${finding.code}] ${finding.message}`)
+  return checkLines('README.md', lines, false)
+    .filter(isFailure)
+    .map((finding) => `${finding.line}행 [${finding.code}] ${finding.message}`)
 }
 
 // 스킬 폴더의 README.md 와 한 단계 아래 폴더의 README.md 를 (스킬 기준 상대 경로) 로 돌려준다

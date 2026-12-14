@@ -6,15 +6,22 @@ import { identity } from '../process.ts'
 import { isQueueCommand } from './queue-process.ts'
 
 function content(file: string): string | null {
-  try { return readFileSync(file, 'utf8') }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
+  try {
+    return readFileSync(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
 }
 
 function live(file: string, seen: string): boolean {
   if (!seen.trim()) {
     // wx 생성과 내용 쓰기 사이에는 다른 실행이 회수하지 않는다.
-    try { return Date.now() - statSync(file).mtimeMs < 1000 }
-    catch { return false }
+    try {
+      return Date.now() - statSync(file).mtimeMs < 1000
+    } catch {
+      return false
+    }
   }
   // 잠금 도입 초기의 PID 만 든 파일도 실제 큐의 명령줄을 확인한다.
   if (/^\d+$/.test(seen.trim())) {
@@ -22,8 +29,11 @@ function live(file: string, seen: string): boolean {
     return actual !== null && isQueueCommand(actual)
   }
   let saved: { pid?: unknown; identity?: unknown }
-  try { saved = JSON.parse(seen) }
-  catch { return false }
+  try {
+    saved = JSON.parse(seen)
+  } catch {
+    return false
+  }
   if (!saved || !Number.isInteger(saved.pid) || Number(saved.pid) < 1 || typeof saved.identity !== 'string') return false
   return identity(Number(saved.pid)) === saved.identity
 }
@@ -35,8 +45,9 @@ export function acquireQueueLock(file: string): string | null {
   const token = JSON.stringify({ pid: process.pid, identity: own, token: randomUUID() })
   for (;;) {
     let fd: number
-    try { fd = openSync(file, 'wx') }
-    catch (error) {
+    try {
+      fd = openSync(file, 'wx')
+    } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       const seen = content(file)
       if (seen === null) continue
@@ -44,8 +55,11 @@ export function acquireQueueLock(file: string): string | null {
       if (reclaim(file, seen) === 'retry') continue
       return null
     }
-    try { writeSync(fd, token) }
-    finally { closeSync(fd) }
+    try {
+      writeSync(fd, token)
+    } finally {
+      closeSync(fd)
+    }
     return token
   }
 }
@@ -55,8 +69,11 @@ export function ownsQueueLock(file: string, token: string): boolean {
 }
 
 export function releaseQueueLock(file: string, token: string): void {
-  try { if (ownsQueueLock(file, token)) unlinkSync(file) }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+  try {
+    if (ownsQueueLock(file, token)) unlinkSync(file)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
 }
 
 // 잠금을 쥔 프로세스. 잠금이 없거나 pid 를 읽지 못하면 null 이다. PID 만 든 옛 잠금은 identity 가 null 이다.
@@ -66,8 +83,11 @@ export function queueLockOwner(file: string): { pid: number; identity: string | 
   if (!seen) return null
   if (/^\d+$/.test(seen)) return Number(seen) >= 1 ? { pid: Number(seen), identity: null } : null
   let saved: { pid?: unknown; identity?: unknown }
-  try { saved = JSON.parse(seen) }
-  catch { return null }
+  try {
+    saved = JSON.parse(seen)
+  } catch {
+    return null
+  }
   if (!saved || !Number.isInteger(saved.pid) || Number(saved.pid) < 1) return null
   return { pid: Number(saved.pid), identity: typeof saved.identity === 'string' ? saved.identity : null }
 }

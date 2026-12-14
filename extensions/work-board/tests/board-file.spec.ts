@@ -12,16 +12,25 @@ import { callTool } from './tool-io.ts'
 test('창의 보드 파일은 orch 와 같이 finish.board, 기본 위치 순서로 정하고 repo 는 필수다', () => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'board-file-')))
   const shared = join(repo, 'shared', 'board.json')
-  const run = (args: string[]) => withGitTop(() => repo, () => callTool(main, args, { env: { ORCH_DIR: join(repo, '.orch') } }))
+  const run = (args: string[]) =>
+    withGitTop(
+      () => repo,
+      () => callTool(main, args, { env: { ORCH_DIR: join(repo, '.orch') } }),
+    )
   try {
     mkdirSync(join(repo, '.orch'))
     assert.deepEqual(JSON.parse(run(['--repo', repo]).stdout), { path: join(repo, '.orch/board.json'), error: null })
     writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: shared } }))
     assert.deepEqual(JSON.parse(run(['--repo', repo]).stdout), { path: shared, error: null })
     writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: 3 } }))
-    const invalid = run(['--repo', repo]); assert.equal(invalid.code, 0)
-    assert.equal(JSON.parse(invalid.stdout).path, null); assert.match(JSON.parse(invalid.stdout).error, /finish.board/)
+    const invalid = run(['--repo', repo])
+    assert.equal(invalid.code, 0)
+    assert.equal(JSON.parse(invalid.stdout).path, null)
+    assert.match(JSON.parse(invalid.stdout).error, /finish.board/)
     const usage = run([])
-    assert.equal(usage.code, 2); assert.equal(usage.stderr, '사용법: board-file.ts --repo <폴더>\n')
-  } finally { rmSync(repo, { recursive: true, force: true }) }
+    assert.equal(usage.code, 2)
+    assert.equal(usage.stderr, '사용법: board-file.ts --repo <폴더>\n')
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
 })

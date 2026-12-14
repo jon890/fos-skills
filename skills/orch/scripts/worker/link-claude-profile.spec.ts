@@ -105,7 +105,10 @@ describe('연결', () => {
       assert.ok(out.includes('WOULD-COPY settings.json'), r.stdout)
       assert.ok(out.includes('SKIPPED projects state'), r.stdout)
       assert.equal(out.at(-1), 'PROFILE dst 4 dry-run')
-      assert.ok(out.every((l) => /^[A-Z]/.test(l)), r.stdout)
+      assert.ok(
+        out.every((l) => /^[A-Z]/.test(l)),
+        r.stdout,
+      )
     } finally {
       delete process.env.ORCH_OUTPUT
     }

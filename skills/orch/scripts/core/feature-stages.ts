@@ -2,7 +2,7 @@ import { prNumbers, type BoardItem, type BoardStep } from './board-details.ts'
 import { boardWorkerRows } from './board-workers.ts'
 
 export const ORDER = ['spec', 'technical-design', 'plan', 'implementation', 'verify', 'docs-consolidate'] as const
-type StageName = typeof ORDER[number]
+type StageName = (typeof ORDER)[number]
 export type FeatureStage = { name: StageName; part?: number; total?: number }
 
 // plan 은 고를 수 있는 단계다. 설계 다음에 plan 을 거치지 않고 implementation 으로 가도 된다.
@@ -108,24 +108,33 @@ export function openFeatureStageLine<T extends { text: string; done: boolean }>(
 }
 
 export function isFeatureItem(item: Record<string, unknown>): boolean {
-  return Boolean(item.feature || item['feature-final-pr'] || item['feature-final-report']) || [item.details, item.next].some((lines) =>
-    (Array.isArray(lines) ? lines : String(lines ?? '').split('\n')).some((line) =>
-      featureStageOfLine(String(typeof line === 'string' ? line : line?.text ?? '').replace(/^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/, ''))))
+  return (
+    Boolean(item.feature || item['feature-final-pr'] || item['feature-final-report']) ||
+    [item.details, item.next].some((lines) =>
+      (Array.isArray(lines) ? lines : String(lines ?? '').split('\n')).some((line) =>
+        featureStageOfLine(String(typeof line === 'string' ? line : (line?.text ?? '')).replace(/^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/, '')),
+      ),
+    )
+  )
 }
 
 export function finalFeatureStageFinished(item: Record<string, unknown>, steps: BoardStep[]): boolean {
   const merged = prNumbers(item['merged-pr'])
   if (item['feature-final-report'] || merged.has(String(item['feature-final-pr']))) return true
-  return steps.some((step) => step.done && featureStageOfLine(step.text)?.name === 'docs-consolidate' &&
-    boardWorkerRows(item).some((row) => merged.has(String(row.pr)) &&
-      row['feature-steps']?.split(',').includes(String(step.number))))
+  return steps.some(
+    (step) =>
+      step.done &&
+      featureStageOfLine(step.text)?.name === 'docs-consolidate' &&
+      boardWorkerRows(item).some((row) => merged.has(String(row.pr)) && row['feature-steps']?.split(',').includes(String(step.number))),
+  )
 }
 
 // 머지한 PR(source 가 PR 번호) 또는 PR 없는 보고(source.report 가 dispatch)를 맡은 기능 단계 worker 줄과 그 줄이 맡은 단계
 function featureOwner(item: BoardItem, steps: BoardStep[], source: string | { report: string }) {
-  const row = boardWorkerRows(item).find((worker) => worker['feature-steps'] &&
-    (typeof source === 'string' ? !worker['feature-report'] && String(worker.pr) === source :
-      worker.dispatch === source.report && worker['feature-report'] === 'pending'))
+  const row = boardWorkerRows(item).find(
+    (worker) =>
+      worker['feature-steps'] && (typeof source === 'string' ? !worker['feature-report'] && String(worker.pr) === source : worker.dispatch === source.report && worker['feature-report'] === 'pending'),
+  )
   if (!row) return null
   const owned = new Set(row['feature-steps']!.split(',').map(Number))
   const byNumber = new Map(steps.map((step) => [step.number, step]))
@@ -164,9 +173,18 @@ export function advanceLines(steps: BoardStep[], covered: BoardStep[], stages: F
   const add = next ? `[ask] 기능 ${featureStageText(next)}` : null
   const status: 'doing' | 'done' = next || steps.some((step) => !step.done && !owned.has(step.number)) ? 'doing' : 'done'
   return {
-    done: covered.filter((step) => !step.done).map((step) => step.number), status, lastStage: !next,
-    add: add && !steps.some((step) => step.text.replace(/^\s*\d+[.)]?\s+/, '') === add) &&
-      !openFeatureStageLine(steps.filter((step) => !owned.has(step.number)), next!) ? add : null,
+    done: covered.filter((step) => !step.done).map((step) => step.number),
+    status,
+    lastStage: !next,
+    add:
+      add &&
+      !steps.some((step) => step.text.replace(/^\s*\d+[.)]?\s+/, '') === add) &&
+      !openFeatureStageLine(
+        steps.filter((step) => !owned.has(step.number)),
+        next!,
+      )
+        ? add
+        : null,
   }
 }
 

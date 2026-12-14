@@ -9,9 +9,12 @@ import { iterMessages } from '../scripts/session_log.ts'
 test('줄 읽기는 작은 청크에서도 UTF-8 대체와 줄 끝을 유지한다', () => {
   const file = join(tempDir('hc-lines-'), 'session.jsonl')
   const samples = [
-    Buffer.from(''), Buffer.from('\n'), Buffer.from('\r\n\r\n'),
+    Buffer.from(''),
+    Buffer.from('\n'),
+    Buffer.from('\r\n\r\n'),
     Buffer.from('\uFEFF한글😀\r\n둘째\r셋째\n끝'),
-    Buffer.from('a\rb\r\nc\n'), Buffer.from('a\u0085b\u2028c\u2029d'),
+    Buffer.from('a\rb\r\nc\n'),
+    Buffer.from('a\u0085b\u2028c\u2029d'),
     Buffer.from([0xe1, 0x80, 0x0d, 0x0a, 0xff, 0x0a, 0xf0, 0x9f]),
     Buffer.from('긴 줄'.repeat(1000)),
   ]
@@ -57,11 +60,14 @@ test('메시지 반복 안에서 예외가 나도 파일을 닫는다', () => {
   writeFileSync(file, '{"type":"user"}\n{"type":"assistant"}\n')
   const before = readdirSync('/dev/fd').length
   const failure = new Error('stop iteration')
-  assert.throws(() => {
-    for (const record of iterMessages(file)) {
-      assert.equal(record.type, 'user')
-      throw failure
-    }
-  }, (error) => error === failure)
+  assert.throws(
+    () => {
+      for (const record of iterMessages(file)) {
+        assert.equal(record.type, 'user')
+        throw failure
+      }
+    },
+    (error) => error === failure,
+  )
   assert.equal(readdirSync('/dev/fd').length, before)
 })

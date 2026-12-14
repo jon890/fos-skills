@@ -12,7 +12,7 @@ const ORIGIN_HEAD = 'b'.repeat(40)
 const LOCAL_HEAD = 'a'.repeat(40)
 
 for (const scenario of ['clean', 'dirty', 'other-branch', 'diverged'] as const) {
-  test(`뒤처진 로컬 마켓플레이스 갱신 (${scenario})`, async t => {
+  test(`뒤처진 로컬 마켓플레이스 갱신 (${scenario})`, async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'fb-ops-two-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const local = join(root, 'local')
@@ -40,7 +40,7 @@ for (const scenario of ['clean', 'dirty', 'other-branch', 'diverged'] as const) 
       if (args[0] === 'pull') {
         calls.push('pull')
         assert.deepEqual(args, ['pull', '--ff-only', '--no-autostash'])
-        if (copy.diverged) return { code: 128, stdout: '', stderr: 'hint: Diverging branches can\'t be fast-forwarded\nfatal: Not possible to fast-forward, aborting.\n', timedOut: false }
+        if (copy.diverged) return { code: 128, stdout: '', stderr: "hint: Diverging branches can't be fast-forwarded\nfatal: Not possible to fast-forward, aborting.\n", timedOut: false }
         copy.head = ORIGIN_HEAD
         writeFileSync(join(local, manifest), JSON.stringify({ version: '1.1.0' }))
         return ok

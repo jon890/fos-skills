@@ -20,8 +20,8 @@ export const followStateFile = (repo: string): string => join(pathOf('state', re
 function parse(text: string): FollowState {
   const body: unknown = JSON.parse(text)
   if (!isObject(body)) throw new Error('연결 기록이 객체가 아니다')
-  const since = isObject(body.since) ? body.since as Record<string, string> : {}
-  const prs = isObject(body.prs) ? body.prs as FollowState['prs'] : {}
+  const since = isObject(body.since) ? (body.since as Record<string, string>) : {}
+  const prs = isObject(body.prs) ? (body.prs as FollowState['prs']) : {}
   return { cursor: typeof body.cursor === 'string' ? body.cursor : null, since: { ...since }, prs: { ...prs } }
 }
 

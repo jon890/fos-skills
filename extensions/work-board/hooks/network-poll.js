@@ -8,20 +8,28 @@ export function createNetworkPoll() {
   const busy = new Set()
   const active = (at, visible) => Boolean(visible && inputAt !== null && at - inputAt < IDLE_MS)
   return {
-    input(at) { inputAt = at },
+    input(at) {
+      inputAt = at
+    },
     active,
     async poll(at, visible, tasks, force = false, clock = async () => at) {
       if (!force && !active(at, visible)) return
-      await Promise.all(tasks.map(async ({ key, every, read }) => {
-        if (busy.has(key) || (!force && attempts.has(key) && at - attempts.get(key) < every)) return
-        attempts.set(key, at)
-        busy.add(key)
-        try { await read() } finally {
-          // 캐시는 응답이 끝난 뒤 TTL 을 시작한다. 시작 시각으로 재면 다음 주기에 옛 캐시를 다시 읽을 수 있다.
-          try { attempts.set(key, await clock()) } catch {}
-          busy.delete(key)
-        }
-      }))
+      await Promise.all(
+        tasks.map(async ({ key, every, read }) => {
+          if (busy.has(key) || (!force && attempts.has(key) && at - attempts.get(key) < every)) return
+          attempts.set(key, at)
+          busy.add(key)
+          try {
+            await read()
+          } finally {
+            // 캐시는 응답이 끝난 뒤 TTL 을 시작한다. 시작 시각으로 재면 다음 주기에 옛 캐시를 다시 읽을 수 있다.
+            try {
+              attempts.set(key, await clock())
+            } catch {}
+            busy.delete(key)
+          }
+        }),
+      )
     },
   }
 }

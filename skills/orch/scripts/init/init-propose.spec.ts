@@ -12,7 +12,13 @@ const CI = 'name: CI\non: [pull_request]\njobs:\n  test:\n    name: unit\n    ru
 const MARK = 'touch "$PWD/ran-marker"'
 
 function proposal(stdout: string) {
-  return JSON.parse(stdout).proposal as { items: { key: string; status: string; proposed: unknown; candidates: { value: string; evidence: string[] }[]; note: string }[]; suggestions: { topic: string; text: string; change?: unknown }[]; cleanup: { path: string }[]; manual: { path: string; action: string }[]; problems: { path: string }[] }
+  return JSON.parse(stdout).proposal as {
+    items: { key: string; status: string; proposed: unknown; candidates: { value: string; evidence: string[] }[]; note: string }[]
+    suggestions: { topic: string; text: string; change?: unknown }[]
+    cleanup: { path: string }[]
+    manual: { path: string; action: string }[]
+    problems: { path: string }[]
+  }
 }
 const item = (p: ReturnType<typeof proposal>, key: string) => p.items.find((i) => i.key === key)!
 
@@ -60,7 +66,11 @@ test('규칙 조회 실패와 요금제 제한은 CI 없음이 아니라 보류�
     const checks = item(proposal(initScript(repo, ['--json'], rules).stdout), 'required_checks')
     assert.equal(checks.status, 'hold', rules)
     assert.match(checks.note, rules === 'plan' ? /요금제 제한/ : /Bad credentials/)
-    assert.deepEqual(checks.candidates.map((c) => c.value), ['unit'], '워크플로 job 이름은 후보로만 보인다')
+    assert.deepEqual(
+      checks.candidates.map((c) => c.value),
+      ['unit'],
+      '워크플로 job 이름은 후보로만 보인다',
+    )
   }
 })
 
@@ -72,26 +82,36 @@ test('워크플로는 있는데 규칙의 필수 체크가 없으면 job 이름�
 })
 
 test('모듈마다 다른 검증 명령과 기준 브랜치 충돌은 근거와 함께 모두 보이고 선택을 기다린다', () => {
-  const repo = makeRepo({
-    'web/package.json': JSON.stringify({ scripts: { test: 'vitest' } }),
-    'web/pnpm-lock.yaml': '',
-    'api/build.gradle.kts': '',
-    'api/settings.gradle.kts': '',
-    'api/gradlew': '',
-  }, { orch: { config: { finish: { base_branch: 'develop' } } } })
+  const repo = makeRepo(
+    {
+      'web/package.json': JSON.stringify({ scripts: { test: 'vitest' } }),
+      'web/pnpm-lock.yaml': '',
+      'api/build.gradle.kts': '',
+      'api/settings.gradle.kts': '',
+      'api/gradlew': '',
+    },
+    { orch: { config: { finish: { base_branch: 'develop' } } } },
+  )
   const p = proposal(initScript(repo, ['--json'], '[]').stdout)
   const verify = item(p, 'verify_command')
   assert.equal(verify.status, 'choose')
   assert.deepEqual(verify.candidates.map((c) => c.value).sort(), ['cd api && ./gradlew build', 'cd web && pnpm run test'])
   const base = item(p, 'base_branch')
   assert.equal(base.status, 'choose')
-  assert.deepEqual(base.candidates.map((c) => [c.value, c.evidence[0]]), [['main', 'origin/HEAD'], ['develop', 'config.json 의 finish.base_branch']])
+  assert.deepEqual(
+    base.candidates.map((c) => [c.value, c.evidence[0]]),
+    [
+      ['main', 'origin/HEAD'],
+      ['develop', 'config.json 의 finish.base_branch'],
+    ],
+  )
   assert.match(base.note, /git remote set-head origin/)
 })
 
 test('무거운 검사, 리뷰 봇, 보드 단계의 근거와 제안을 보이고 봇 신뢰는 설정에 넣지 않는다', () => {
   const repo = makeRepo({
-    'build.gradle': '', gradlew: '',
+    'build.gradle': '',
+    gradlew: '',
     '.github/workflows/claude-review.yml': 'name: review\njobs:\n  claude-review:\n    runs-on: x\n    steps:\n      - uses: anthropics/claude-code-action@v1\n',
   })
   const p = proposal(initScript(repo, ['--json'], '[]').stdout)
@@ -105,14 +125,24 @@ test('무거운 검사, 리뷰 봇, 보드 단계의 근거와 제안을 보이�
 })
 
 test('정리 후보는 기본값과 같은 값, 생략과 같은 null, 옛 키이고 지운 키는 조치만 안내하며 잘못된 값은 위치를 알린다', () => {
-  const repo = makeRepo({}, { orch: { config: {
-    queue: { method: 'merge', skipped_is_missing: true, before: 'x', poll_min_sec: -1, typo_key: 1 },
-    finish: { pid_file: null, deploy_workflow: 'cd.yml', deploy_branch: 'main' },
-  } } })
+  const repo = makeRepo(
+    {},
+    {
+      orch: {
+        config: {
+          queue: { method: 'merge', skipped_is_missing: true, before: 'x', poll_min_sec: -1, typo_key: 1 },
+          finish: { pid_file: null, deploy_workflow: 'cd.yml', deploy_branch: 'main' },
+        },
+      },
+    },
+  )
   const done = initScript(repo, ['--json'], '[]')
   const p = proposal(done.stdout)
   assert.deepEqual(p.cleanup.map((c) => c.path).sort(), ['finish.pid_file', 'queue.method', 'queue.skipped_is_missing'])
-  assert.deepEqual(p.manual.map((m) => m.path), ['queue.before'])
+  assert.deepEqual(
+    p.manual.map((m) => m.path),
+    ['queue.before'],
+  )
   assert.match(p.manual[0].action, /migrate-hooks/)
   assert.deepEqual(p.problems.map((x) => x.path).sort(), ['queue.poll_min_sec', 'queue.typo_key'])
   const text = initScript(repo, [], '[]').stdout
@@ -126,7 +156,10 @@ test('확인 파일 초안은 고르지 않은 상태로 저장소 밖에만 쓴
   assert.equal(done.status, 0, done.stderr)
   const draft = JSON.parse(readFileSync(out, 'utf8'))
   assert.equal(draft.format, 'orch-init-confirm/1')
-  assert.deepEqual(Object.values(draft.required).map((r: any) => r.choice), [null, null, null])
+  assert.deepEqual(
+    Object.values(draft.required).map((r: any) => r.choice),
+    [null, null, null],
+  )
   assert.deepEqual(draft.state, { config: 'missing', spec: 'missing' })
   const inside = initScript(repo, ['--out', join(repo.dir, 'draft.json')])
   assert.equal(inside.status, 2)

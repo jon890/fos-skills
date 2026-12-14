@@ -22,11 +22,18 @@ import { iso, log, oneLine } from './steps/shared.ts'
 export const STALE_WAIT_MAX_MS = 60 * 60 * 1000
 export const HANDOVER_ENV = 'ORCH_LOOP_HANDOVER'
 export type SelfUpdate = { target: string | null; since: number | null; failed: string | null; waitReason: string | null }
-export function newSelfUpdate(): SelfUpdate { return { target: null, since: null, failed: null, waitReason: null } }
-export function heirEntry(bundle: string): string { return join(bundle, 'skills', 'orch', 'scripts', 'loop', 'orch-loop.ts') }
+export function newSelfUpdate(): SelfUpdate {
+  return { target: null, since: null, failed: null, waitReason: null }
+}
+export function heirEntry(bundle: string): string {
+  return join(bundle, 'skills', 'orch', 'scripts', 'loop', 'orch-loop.ts')
+}
 
 export function observe(s: SelfUpdate, target: string | null, now: number, own: string): string | null {
-  if (target === null) { Object.assign(s, newSelfUpdate()); return null }
+  if (target === null) {
+    Object.assign(s, newSelfUpdate())
+    return null
+  }
   if (target === s.target) return null
   s.target = target
   s.failed = null
@@ -34,7 +41,14 @@ export function observe(s: SelfUpdate, target: string | null, now: number, own: 
   return `LOOP-STALE ${bundleVersion(own) ?? '-'} ${bundleVersion(target) ?? '-'} ${heirEntry(target)}`
 }
 
-export function decide(input: { target: string | null; failed: string | null; since: number | null; now: number; busy: string | null; lastCode: number }): { kind: 'none' } | { kind: 'wait'; reason: string } | { kind: 'go' } {
+export function decide(input: {
+  target: string | null
+  failed: string | null
+  since: number | null
+  now: number
+  busy: string | null
+  lastCode: number
+}): { kind: 'none' } | { kind: 'wait'; reason: string } | { kind: 'go' } {
   if (input.target === null || input.failed === heirEntry(input.target)) return { kind: 'none' }
   if (input.lastCode === 2 || (input.since !== null && input.now - input.since >= STALE_WAIT_MAX_MS)) return { kind: 'go' }
   return input.busy === null ? { kind: 'go' } : { kind: 'wait', reason: input.busy }
@@ -43,8 +57,9 @@ export function decide(input: { target: string | null; failed: string | null; si
 export function busyReason(repo: string): string | null {
   const queue = pathOf('queue', repo)
   let files: string[]
-  try { files = readdirSync(queue).sort() }
-  catch (e) {
+  try {
+    files = readdirSync(queue).sort()
+  } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return '마무리 목록을 읽지 못했다'
     files = []
   }
@@ -71,7 +86,9 @@ export function failedText(repoName: string, oldVersion: string, newVersion: str
 }
 
 let heir: number | null = null
-export function pendingHeir(): number | null { return heir }
+export function pendingHeir(): number | null {
+  return heir
+}
 
 // 틱 실패의 원인 줄(lifecycle.ts 의 tickCause)과 같이, 스택과 런타임 경고는 이유가 아니다.
 const STDERR_NOISE = /^(?:STALE-BUNDLE |Node\.js v|\(node:\d+\) (?:\[[^\]]+\] )?\w*Warning:|\(Use .*--trace-(?:warnings|deprecation|uncaught)\b)/
@@ -83,7 +100,11 @@ function handoverStderr(repo: string): string {
 
 function lastStderrLine(file: string): string | null {
   try {
-    const line = readFileSync(file, 'utf8').split(/\r?\n/).map((item) => item.trim()).filter((item) => item && !/^at\s/.test(item) && !STDERR_NOISE.test(item)).at(-1)
+    const line = readFileSync(file, 'utf8')
+      .split(/\r?\n/)
+      .map((item) => item.trim())
+      .filter((item) => item && !/^at\s/.test(item) && !STDERR_NOISE.test(item))
+      .at(-1)
     return line ? line.slice(0, STDERR_LIMIT) : null
   } catch {
     return null
@@ -92,13 +113,21 @@ function lastStderrLine(file: string): string | null {
 
 function dropStderr(file: string | null): void {
   if (!file) return
-  try { unlinkSync(file) } catch { /* 없거나 자식이 아직 연 파일이다. 디렉터리 항목만 지운다 */ }
+  try {
+    unlinkSync(file)
+  } catch {
+    /* 없거나 자식이 아직 연 파일이다. 디렉터리 항목만 지운다 */
+  }
 }
 
 // 새 루프가 loop.json 을 쓴 뒤에 부른다. 캡처 파일이 아니면(터미널, /dev/null) 그대로 둔다.
 export function releaseHandoverStderr(): void {
   let stat
-  try { stat = fstatSync(2) } catch { return }
+  try {
+    stat = fstatSync(2)
+  } catch {
+    return
+  }
   if (!stat.isFile()) return
   try {
     const opened = openSync('/dev/null', 'w')
@@ -106,7 +135,9 @@ export function releaseHandoverStderr(): void {
     closeSync(opened)
     const again = openSync('/dev/null', 'w')
     if (again !== 2) closeSync(again)
-  } catch { /* 캡처 파일에 계속 써도 루프는 돈다 */ }
+  } catch {
+    /* 캡처 파일에 계속 써도 루프는 돈다 */
+  }
 }
 
 function withStderr(reason: string, file: string | null): string {
@@ -117,12 +148,22 @@ function withStderr(reason: string, file: string | null): string {
 }
 
 type HandoverOptions = {
-  ctx: Context; state: LoopState; lock: string; entry: string; hadRuns: boolean
-  stopTimer: () => void; startTimer: () => void
-  oldVersion: string; newVersion: string; oldBundle: string; newBundle: string
+  ctx: Context
+  state: LoopState
+  lock: string
+  entry: string
+  hadRuns: boolean
+  stopTimer: () => void
+  startTimer: () => void
+  oldVersion: string
+  newVersion: string
+  oldBundle: string
+  newBundle: string
   // 잠금 읽기·만들기와 인자·대기 한도는 lifecycle 의 기존 규칙을 그대로 쓴다.
-  lockPid: (lock: string) => number; createLock: (lock: string) => boolean
-  args: string[]; waitMs: number
+  lockPid: (lock: string) => number
+  createLock: (lock: string) => boolean
+  args: string[]
+  waitMs: number
   noticeSuffix?: string
 }
 
@@ -134,17 +175,30 @@ function replaceLock(lock: string, pid: number): void {
 
 function notices(opts: HandoverOptions, kind: string, text: string): void {
   for (const run of registeredRuns(opts.ctx.repo)) {
-    try { sendNotice(kind, null, text, run.run, opts.ctx.repo) }
-    catch (e) { log(`NOTICE-FAIL ${kind} ${oneLine(e)}`) }
+    try {
+      sendNotice(kind, null, text, run.run, opts.ctx.repo)
+    } catch (e) {
+      log(`NOTICE-FAIL ${kind} ${oneLine(e)}`)
+    }
   }
 }
 
 // 늦게 살아난 자식이 되찾은 잠금 뒤에 loop.json 을 덮지 않도록 종료를 확인한다.
 async function endHeir(pid: number): Promise<void> {
-  try { process.kill(pid, 'SIGTERM') } catch { return }
+  try {
+    process.kill(pid, 'SIGTERM')
+  } catch {
+    return
+  }
   const until = Date.now() + 5000
   while (alive(pid) && Date.now() < until) await sleep(100)
-  if (alive(pid)) { try { process.kill(pid, 'SIGKILL') } catch { /* 이미 끝났다 */ } }
+  if (alive(pid)) {
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      /* 이미 끝났다 */
+    }
+  }
 }
 
 export async function handOver(opts: HandoverOptions): Promise<'handed' | 'failed' | 'lost'> {
@@ -157,23 +211,35 @@ export async function handOver(opts: HandoverOptions): Promise<'handed' | 'faile
   let failed: string | null = null
   let pid: number | undefined
   let stderrFile: string | null = null
-  const lose = (): 'lost' => { dropStderr(stderrFile); stderrFile = null; return 'lost' }
+  const lose = (): 'lost' => {
+    dropStderr(stderrFile)
+    stderrFile = null
+    return 'lost'
+  }
   try {
     if (!existsSync(opts.entry)) reason = '진입점이 없다'
     else {
       const file = handoverStderr(ctx.repo)
       let stderrFd: number | null = null
-      try { stderrFd = openSync(file, 'w'); stderrFile = file } catch { stderrFd = null }
+      try {
+        stderrFd = openSync(file, 'w')
+        stderrFile = file
+      } catch {
+        stderrFd = null
+      }
       try {
         const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', opts.entry, ...opts.args, '--foreground'], {
-          cwd: ctx.repo, detached: true, stdio: ['ignore', 'ignore', stderrFd ?? 'ignore'],
-          env: { ...process.env,
-            ORCH_LOOP_BOUND: JSON.stringify('bound_run' in state ? { run: state.bound_run } : {}),
-            [HANDOVER_ENV]: JSON.stringify({ from: process.pid, had_runs: opts.hadRuns }),
-          },
+          cwd: ctx.repo,
+          detached: true,
+          stdio: ['ignore', 'ignore', stderrFd ?? 'ignore'],
+          env: { ...process.env, ORCH_LOOP_BOUND: JSON.stringify('bound_run' in state ? { run: state.bound_run } : {}), [HANDOVER_ENV]: JSON.stringify({ from: process.pid, had_runs: opts.hadRuns }) },
         })
-        child.on('exit', (code, signal) => { exited = code ?? signalCode(signal ?? 'SIGTERM') })
-        child.on('error', e => { failed = e.message })
+        child.on('exit', (code, signal) => {
+          exited = code ?? signalCode(signal ?? 'SIGTERM')
+        })
+        child.on('error', (e) => {
+          failed = e.message
+        })
         child.unref()
         pid = child.pid
         heir = pid ?? null
@@ -190,16 +256,27 @@ export async function handOver(opts: HandoverOptions): Promise<'handed' | 'faile
             stderrFile = null
             return 'handed'
           }
-          if (failed !== null) { reason = `띄우지 못했다: ${failed}`; break }
-          if (exited !== null) { reason = `종료 코드 ${exited}`; break }
-          if (Date.now() >= until) { reason = `${opts.waitMs / 1000}초 안에 loop.json 을 쓰지 않았다`; break }
+          if (failed !== null) {
+            reason = `띄우지 못했다: ${failed}`
+            break
+          }
+          if (exited !== null) {
+            reason = `종료 코드 ${exited}`
+            break
+          }
+          if (Date.now() >= until) {
+            reason = `${opts.waitMs / 1000}초 안에 loop.json 을 쓰지 않았다`
+            break
+          }
           await sleep(100)
         }
       } finally {
         if (stderrFd !== null) closeSync(stderrFd)
       }
     }
-  } catch (e) { reason = `띄우지 못했다: ${oneLine(e)}` }
+  } catch (e) {
+    reason = `띄우지 못했다: ${oneLine(e)}`
+  }
   if (pid !== undefined) await endHeir(pid)
   heir = null
   if (stopping()) return lose()

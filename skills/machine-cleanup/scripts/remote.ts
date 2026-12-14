@@ -45,11 +45,13 @@ export function importClosure(entry: string, root = SKILL_DIR): string[] {
     const text = readFileSync(file, 'utf8')
     for (const m of text.matchAll(IMPORT_RE)) stack.push(resolve(dirname(file), m[1]))
   }
-  return [...seen].map((f) => {
-    const rel = relative(root, f)
-    if (rel.startsWith('..')) throw new Error(`스킬 폴더 밖의 import 는 보낼 수 없다: ${f}`)
-    return rel
-  }).sort()
+  return [...seen]
+    .map((f) => {
+      const rel = relative(root, f)
+      if (rel.startsWith('..')) throw new Error(`스킬 폴더 밖의 import 는 보낼 수 없다: ${f}`)
+      return rel
+    })
+    .sort()
 }
 
 // 셸 작은따옴표 인용
@@ -62,13 +64,7 @@ export const shPath = (path: string): string => (path.startsWith('~/') ? `"$HOME
 export function remoteScript(script: string, args: string[], lock?: string): string {
   const run = ['node', shq(`scripts/${script}`), ...args.map(shq)].join(' ')
   const wrapped = lock ? `flock -E ${LOCK_FAILED} -w ${LOCK_WAIT_SEC} ${shPath(lock)} env FOS_INFRA_LOCK_HELD=1 ${run}` : run
-  return [
-    `d=$(mktemp -d) || exit ${SETUP_FAILED}`,
-    `trap 'rm -rf "$d"' EXIT`,
-    `tar -xf - -C "$d" || exit ${SETUP_FAILED}`,
-    `cd "$d" || exit ${SETUP_FAILED}`,
-    wrapped,
-  ].join('\n')
+  return [`d=$(mktemp -d) || exit ${SETUP_FAILED}`, `trap 'rm -rf "$d"' EXIT`, `tar -xf - -C "$d" || exit ${SETUP_FAILED}`, `cd "$d" || exit ${SETUP_FAILED}`, wrapped].join('\n')
 }
 
 type Values = { host?: string; lock?: string; input?: string[]; 'json-out'?: string; help?: boolean }

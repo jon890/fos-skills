@@ -176,22 +176,31 @@ describe('orch queue stop', () => {
   test('진입점은 orch queue stop 을 queue-stop.ts 에 같은 인자로 넘긴다', async () => {
     const r = await throughEntry((start) => orch(['queue', 'stop', '--repo', repo, '--pid', '4242'], start), dir)
     assert.equal(r.code, 0, r.stderr)
-    assert.deepEqual(r.started.map((s) => [s.script, s.args]), [['queue/queue-stop.ts', ['--repo', repo, '--pid', '4242']]])
+    assert.deepEqual(
+      r.started.map((s) => [s.script, s.args]),
+      [['queue/queue-stop.ts', ['--repo', repo, '--pid', '4242']]],
+    )
   })
 })
 
 describe('상주 루프의 QUEUE-STUCK 알림', () => {
   test('멈춘 큐를 기록 하나마다 한 번만 알리고, 끝난 큐의 기억은 지운다', (t) => {
     let listing = '4242 1 21:00:00 node /x/merge_queue.ts --repo /x\n4300 4242 20:00:00 git fetch origin\n'
-    const ps: Runner = (argv) => argv[0] === 'ps'
-      ? { code: 0, stdout: listing, stderr: '', timedOut: false }
-      : { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false }
+    const ps: Runner = (argv) =>
+      argv[0] === 'ps' ? { code: 0, stdout: listing, stderr: '', timedOut: false } : { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false }
     const before = process.env.PS
     delete process.env.PS
     const printed: string[] = []
-    t.mock.method(console, 'log', (...args: unknown[]) => { printed.push(args.join(' ')) })
-    t.mock.method(process.stdout, 'write', (chunk: unknown) => { printed.push(String(chunk)); return true })
-    t.after(() => { if (before !== undefined) process.env.PS = before })
+    t.mock.method(console, 'log', (...args: unknown[]) => {
+      printed.push(args.join(' '))
+    })
+    t.mock.method(process.stdout, 'write', (chunk: unknown) => {
+      printed.push(String(chunk))
+      return true
+    })
+    t.after(() => {
+      if (before !== undefined) process.env.PS = before
+    })
     const watch = (now: number, merged: (pr: number) => boolean) => withRun(ps, () => watchQueueStuck(repo, null, now, merged))
 
     const now = Date.parse('2026-12-01T21:00:00Z')
@@ -199,7 +208,10 @@ describe('상주 루프의 QUEUE-STUCK 알림', () => {
     mkdirSync(join(repo, '.orch', 'state', 'queue-turn'), { recursive: true })
     writeFileSync(join(repo, '.orch', 'state', 'queue-turn', '4242.json'), JSON.stringify({ pid: 4242, prs: [961], pr: 961, phase: '머지', since, held: [] }))
     const asked: number[] = []
-    const merged = (pr: number) => { asked.push(pr); return true }
+    const merged = (pr: number) => {
+      asked.push(pr)
+      return true
+    }
 
     assert.equal(watch(now, merged), null)
     const notice = printed.join('\n')

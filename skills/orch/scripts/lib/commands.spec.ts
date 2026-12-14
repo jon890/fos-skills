@@ -102,7 +102,12 @@ describe('표의 행', () => {
 
   test('묶음 이름은 옛 스크립트 이름과 겹치지 않는다', () => {
     // 명령 표의 스크립트(묶음 폴더 아래)와 scripts 바로 아래의 Python 진입점 이름이다
-    const scripts = [...COMMANDS.map((c) => basename(c.script, '.ts')), ...readdirSync(SCRIPTS).filter((f) => f.endsWith('.py')).map((f) => f.slice(0, -3))]
+    const scripts = [
+      ...COMMANDS.map((c) => basename(c.script, '.ts')),
+      ...readdirSync(SCRIPTS)
+        .filter((f) => f.endsWith('.py'))
+        .map((f) => f.slice(0, -3)),
+    ]
     for (const g of GROUPS) assert.ok(!scripts.includes(g), g)
   })
 
@@ -184,7 +189,15 @@ describe('인자 바꾸기', () => {
 
 describe('금지 플래그', () => {
   test('동작으로 바뀐 옛 모드 플래그는 새 꼴에서 받지 않는다', () => {
-    for (const argv of [['loop', '--start'], ['loop', 'status', '--stop'], ['loop', 'start', '--tick'], ['worker', 'nudge', '--state'], ['wait', '--ack-lost', 'd'], ['doctor', 'migrate', '--hooks'], ['queue', 'reserve', '--prune']]) {
+    for (const argv of [
+      ['loop', '--start'],
+      ['loop', 'status', '--stop'],
+      ['loop', 'start', '--tick'],
+      ['worker', 'nudge', '--state'],
+      ['wait', '--ack-lost', 'd'],
+      ['doctor', 'migrate', '--hooks'],
+      ['queue', 'reserve', '--prune'],
+    ]) {
       assert.match(fails(argv), /받지 않는다|동작/, argv.join(' '))
     }
   })
@@ -260,7 +273,10 @@ test('orchWord 는 PATH 의 첫 orch 가 표지 있는 실행기면 orch, 아니
     const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
     const marked = join(tmp, 'marked')
     const other = join(tmp, 'other')
-    for (const [dir, body] of [[marked, '#!/usr/bin/env node\n// fos-skills orch launcher\n'], [other, '#!/bin/sh\n']]) {
+    for (const [dir, body] of [
+      [marked, '#!/usr/bin/env node\n// fos-skills orch launcher\n'],
+      [other, '#!/bin/sh\n'],
+    ]) {
       mkdirSync(dir)
       writeFileSync(join(dir, 'orch'), body)
       chmodSync(join(dir, 'orch'), 0o755)
@@ -278,7 +294,7 @@ test('승인 대기는 add/list/cancel/check 만 명령으로 노출한다', () 
   const result = ok(['board', 'approval', 'add', 'demo'])
   assert.equal(result.command.script, 'board/board-approval.ts')
   assert.deepEqual(result.args, ['add', 'demo'])
-  assert.ok(!COMMANDS.some(c => c.group === 'board' && /approve|revise/.test(c.verb ?? '')))
+  assert.ok(!COMMANDS.some((c) => c.group === 'board' && /approve|revise/.test(c.verb ?? '')))
   assert.match(helpText('queue', 'reserve'), /reserve --module/)
   assert.match(helpText('queue', 'reserve'), /reserve prune/)
   assert.doesNotMatch(helpText('board', 'approval'), /board sync/)

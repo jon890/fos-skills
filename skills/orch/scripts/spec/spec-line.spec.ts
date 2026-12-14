@@ -33,10 +33,7 @@ describe('spec-line', () => {
   test('허락 줄을 첫 지시 줄에 넣는다', () => {
     const r = line('# 지시서\n브랜치: `feature/x`\n허락: push 와 draft PR 생성(base main)은 사용자가 허락했다.\n')
     assert.equal(r.code, 0, r.stderr)
-    assert.equal(
-      r.stdout.trim(),
-      `지시서 ${spec} 를 끝까지 읽고 수행한다. push 와 draft PR 생성(base main)은 사용자가 허락했다. 못 읽으면 escalation 으로 알린다.`,
-    )
+    assert.equal(r.stdout.trim(), `지시서 ${spec} 를 끝까지 읽고 수행한다. push 와 draft PR 생성(base main)은 사용자가 허락했다. 못 읽으면 escalation 으로 알린다.`)
   })
 
   test('목록 기호와 굵은 글씨, 여러 줄을 받고 마침표가 없으면 붙인다', () => {

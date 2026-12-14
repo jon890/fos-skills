@@ -34,7 +34,10 @@ describe('dry-run 과 --apply', () => {
     const folder = session('a', gone)
     const done = run([item(folder, gone, 20, 196)], ['--older-than-days', '14'])
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(done.stdout, `## dry-run (변경 없음, 실제 삭제는 --apply)\n기준: 조사 시각 기준으로 14일 넘은 폴더\n[삭제 예정]    196.0B  ${join(base, 'a')}  ${gone}\n\n## 합계\n   1개    196.0B  삭제 예정\n`)
+    assert.equal(
+      done.stdout,
+      `## dry-run (변경 없음, 실제 삭제는 --apply)\n기준: 조사 시각 기준으로 14일 넘은 폴더\n[삭제 예정]    196.0B  ${join(base, 'a')}  ${gone}\n\n## 합계\n   1개    196.0B  삭제 예정\n`,
+    )
     assert.ok(existsSync(folder))
   })
 
@@ -45,7 +48,10 @@ describe('dry-run 과 --apply', () => {
     // 1280 / 1024 = 1.25 → 1.2, 1792 / 1024 = 1.75 → 1.8, 2.5 MiB 는 정확히 2.5
     const rows = [1280, 1792, 1024 * 1024 * 2.5, 0, 1023, 1024].map((size) => ({ ...item(folder, gone, 20, size) }))
     const done = run(rows, ['--older-than-days', '14'])
-    const sizes = done.stdout.split('\n').filter((l) => l.startsWith('[')).map((l) => /^\[삭제 예정\]\s+(\S+)/.exec(l)![1])
+    const sizes = done.stdout
+      .split('\n')
+      .filter((l) => l.startsWith('['))
+      .map((l) => /^\[삭제 예정\]\s+(\S+)/.exec(l)![1])
     assert.deepEqual(sizes, ['1.2KB', '1.8KB', '2.5MB', '0.0B', '1023.0B', '1.0KB'])
     assert.ok(done.stdout.includes('\n   6개'))
   })
@@ -238,7 +244,15 @@ describe('입력 오류와 옵션', () => {
 
   test('입력 JSON 이 형식과 다르면 2 다', () => {
     const { box } = setup()
-    for (const body of ['{}', '[]', '{"base": 1, "orphans": []}', '{"base": "x", "created": 1, "orphans": [{"path": "p"}]}', '{"base": "x", "orphans": []}', '{"base": "x", "created": "now", "orphans": []}', 'nope']) {
+    for (const body of [
+      '{}',
+      '[]',
+      '{"base": 1, "orphans": []}',
+      '{"base": "x", "created": 1, "orphans": [{"path": "p"}]}',
+      '{"base": "x", "orphans": []}',
+      '{"base": "x", "created": "now", "orphans": []}',
+      'nope',
+    ]) {
       const done = box.run('delete_sessions', [write(join(box.root, 'bad.json'), body), '--older-than-days', '1'])
       assert.equal(done.code, 2, body)
       assert.ok(done.stderr.startsWith('입력을 읽을 수 없다: '), body)
@@ -272,4 +286,3 @@ describe('수정 시각이 숫자가 아닌 항목', () => {
     }
   })
 })
-

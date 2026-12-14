@@ -17,12 +17,14 @@ export type Outside = {
 }
 
 const real: Outside = {
-  deployRuns: (q, read) => gh(['run', 'list', '--branch', q.branch, '--workflow', q.workflow, '--limit', '15', '--json', 'headSha,status,conclusion'], {
-    cwd: read.cwd,
-    ...(read.timeoutMs === undefined ? {} : { timeoutMs: read.timeoutMs }),
-  }),
+  deployRuns: (q, read) =>
+    gh(['run', 'list', '--branch', q.branch, '--workflow', q.workflow, '--limit', '15', '--json', 'headSha,status,conclusion'], {
+      cwd: read.cwd,
+      ...(read.timeoutMs === undefined ? {} : { timeoutMs: read.timeoutMs }),
+    }),
   baseWorkflowFailed,
-  projectItemAdd: (project, url, read) => gh(['project', 'item-add', project.number, '--owner', project.owner, '--url', url, '--format', 'json'], { cwd: read.cwd, cache: false, timeoutMs: NO_LIMIT_MS }),
+  projectItemAdd: (project, url, read) =>
+    gh(['project', 'item-add', project.number, '--owner', project.owner, '--url', url, '--format', 'json'], { cwd: read.cwd, cache: false, timeoutMs: NO_LIMIT_MS }),
 }
 const stubs = new AsyncLocalStorage<Partial<Outside>>()
 
@@ -38,21 +40,25 @@ export function outside(): Outside {
 // 모든 실패 체크가 같은 workflow 의 base 실패로 설명될 때만 worker 전달을 막는다. 6시간이 지난 실패나 시각이 없는 응답은 제외한다.
 export const BASE_FAILURE_MAX_AGE_MS = 6 * 60 * 60 * 1000
 
-export function baseWorkflowFailed(repo: string, host: string, slug: string, base: string, checks: readonly CiCheck[],
-  read: typeof ghJson = ghJson, now = Date.now()): boolean {
+export function baseWorkflowFailed(repo: string, host: string, slug: string, base: string, checks: readonly CiCheck[], read: typeof ghJson = ghJson, now = Date.now()): boolean {
   if (checks.length === 0) return false
   return checks.every((check) => {
     let url: URL
-    try { url = new URL(check.url ?? '') } catch { return false }
+    try {
+      url = new URL(check.url ?? '')
+    } catch {
+      return false
+    }
     const match = /^\/([^/]+\/[^/]+)\/actions\/runs\/([0-9]+)(?:\/|$)/u.exec(url.pathname)
     if (url.host !== host || !match || match[1] !== slug) return false
     const run = read<{ workflow_id?: number }>(['api', '--hostname', host, `repos/${slug}/actions/runs/${match[2]}`], { cwd: repo })
     if (!run.ok || !Number.isSafeInteger(run.data?.workflow_id) || Number(run.data.workflow_id) <= 0) return false
-    const latest = read<{ workflow_runs?: { status?: string; conclusion?: string; updated_at?: string }[] }>(['api', '--hostname', host,
-      `repos/${slug}/actions/workflows/${run.data.workflow_id}/runs?branch=${encodeURIComponent(base)}&event=push&status=completed&per_page=1`], { cwd: repo })
+    const latest = read<{ workflow_runs?: { status?: string; conclusion?: string; updated_at?: string }[] }>(
+      ['api', '--hostname', host, `repos/${slug}/actions/workflows/${run.data.workflow_id}/runs?branch=${encodeURIComponent(base)}&event=push&status=completed&per_page=1`],
+      { cwd: repo },
+    )
     const row = latest.ok ? latest.data?.workflow_runs?.[0] : null
     const age = now - Date.parse(row?.updated_at ?? '')
-    return row?.status === 'completed' && age >= 0 && age <= BASE_FAILURE_MAX_AGE_MS &&
-      ['failure', 'timed_out', 'action_required', 'startup_failure', 'stale'].includes(row.conclusion ?? '')
+    return row?.status === 'completed' && age >= 0 && age <= BASE_FAILURE_MAX_AGE_MS && ['failure', 'timed_out', 'action_required', 'startup_failure', 'stale'].includes(row.conclusion ?? '')
   })
 }

@@ -65,9 +65,7 @@ export function withReservedBlock(text: string, reserved: readonly Reserved[]): 
     const key = ({ kind, module, name }: ReserveRequest) => JSON.stringify([kind, module, name])
     const results = new Map([...(spec.meta.reserve.results ?? []), ...reserved].map((result) => [key(result), result]))
     const updated = [...results.values()]
-    return JSON.stringify(spec.meta.reserve.results ?? []) === JSON.stringify(updated)
-      ? text
-      : updateSpecFrontmatter(text, ['reserve', 'results'], updated)
+    return JSON.stringify(spec.meta.reserve.results ?? []) === JSON.stringify(updated) ? text : updateSpecFrontmatter(text, ['reserve', 'results'], updated)
   }
   const lines = blockless(text).split('\n')
   let last = -1
@@ -75,12 +73,7 @@ export function withReservedBlock(text: string, reserved: readonly Reserved[]): 
     if (REQUEST.test(line)) last = i
   })
   if (last < 0 || reserved.length === 0) return lines.join('\n')
-  const block = [
-    BLOCK_START,
-    '잡아 준 번호(이 경로로 만들고 스스로 고르지 않는다):',
-    ...reserved.map((r) => `- ${r.kind} ${r.module} ${r.name}: ${r.label} \`${r.path}\``),
-    BLOCK_END,
-  ]
+  const block = [BLOCK_START, '잡아 준 번호(이 경로로 만들고 스스로 고르지 않는다):', ...reserved.map((r) => `- ${r.kind} ${r.module} ${r.name}: ${r.label} \`${r.path}\``), BLOCK_END]
   lines.splice(last + 1, 0, ...block)
   return lines.join('\n')
 }

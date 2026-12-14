@@ -16,9 +16,7 @@ export type QueueEvent = (typeof QUEUE_EVENTS)[number]
 export type GhPr = { number: number; author: { login: string } | null; url: string }
 
 // 롤업의 마지막 끝난 시각. 체크 실행은 completedAt, 커밋 상태는 startedAt 이다. 시각이 없는 체크가 하나라도 있으면 빈 값이다
-export const SETTLED_JQ =
-  '[.statusCheckRollup[] | (.completedAt // .startedAt // "")] | ' +
-  'if length == 0 or any(.[]; . == "" or startswith("0001-")) then "" else max end'
+export const SETTLED_JQ = '[.statusCheckRollup[] | (.completedAt // .startedAt // "")] | ' + 'if length == 0 or any(.[]; . == "" or startswith("0001-")) then "" else max end'
 // 도는 체크 가운데 가장 먼저 시작한 시각. 없으면 빈 값이다
 export const RUNNING_SINCE_JQ =
   '[.statusCheckRollup[] | select((.status // "COMPLETED") != "COMPLETED" or (.state // "") == "PENDING") | (.startedAt // "")] | ' +
@@ -218,7 +216,6 @@ export class StepState {
     if (!this.pr) throw new Error('처리 중인 PR 이 없다')
     return this.pr
   }
-
 }
 
 export type StepContext = {

@@ -6,18 +6,35 @@ import { limitShareBreakdown } from './limit-share.ts'
 import type { Prices } from './task-cost.ts'
 
 const NOW = Date.parse('2026-12-12T00:00:00Z')
-const prices: Prices = new Map([['claude-opus-5-5', { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 }], ['gpt-6.2-sol', { input: 2, output: 10, cache_read: 0.2, cache_write: null }]])
+const prices: Prices = new Map([
+  ['claude-opus-5-5', { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 }],
+  ['gpt-6.2-sol', { input: 2, output: 10, cache_read: 0.2, cache_write: null }],
+])
 const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
 const sol = { agent: 'codex', model: 'gpt-6.2-sol', effort: null }
 const M = (input: number) => ({ input, output: 0, cache_read: 0, cache_write: 0 })
 let n = 0
 function pr(extra: Partial<CandidateRecord> = {}, dispatches?: CandidateRecord['dispatches']): CandidateRecord {
   n++
-  return { repo: 'test/a', pr: n, outcome: 'merged', merged_at: '2026-12-10T10:00:00Z', closed_at: null, task_row: 'impl-planned', tokens_reader: 2,
-    minutes_waiting_user_to_end: 0, ci_failures: 0, size: { bucket: 'small' },
-    dispatches: dispatches ?? [{ dispatch: `d${n}`, at: '2026-12-10T08:00:00Z', effective: opus, opened_pr: true, tokens: M(1_000_000) }], ...extra }
+  return {
+    repo: 'test/a',
+    pr: n,
+    outcome: 'merged',
+    merged_at: '2026-12-10T10:00:00Z',
+    closed_at: null,
+    task_row: 'impl-planned',
+    tokens_reader: 2,
+    minutes_waiting_user_to_end: 0,
+    ci_failures: 0,
+    size: { bucket: 'small' },
+    dispatches: dispatches ?? [{ dispatch: `d${n}`, at: '2026-12-10T08:00:00Z', effective: opus, opened_pr: true, tokens: M(1_000_000) }],
+    ...extra,
+  }
 }
-const table = [{ agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }, { agent: 'codex', model: 'gpt-6.2-sol', effort: '기본' }]
+const table = [
+  { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
+  { agent: 'codex', model: 'gpt-6.2-sol', effort: '기본' },
+]
 const values = (records: CandidateRecord[]) => candidateValues(records, table, 'impl-planned', { now: NOW, prices, factor: null })
 
 test('표 후보마다 PR 수, PR 하나 비용, 머지까지 시간 중앙값을 내고 effort 기본은 기록의 null 과 같은 후보다', () => {
@@ -39,8 +56,12 @@ test('머지 없이 닫힌 PR 의 비용도 분자에 들고 PR 수에 세지만
 })
 
 test('다시 띄운 dispatch 비용은 그 dispatch 후보에 붙고 머지는 PR 을 연 후보에 센다', () => {
-  const got = values([pr({}, [{ dispatch: 'a', at: '2026-12-10T07:00:00Z', effective: sol, tokens: M(1_000_000) },
-    { dispatch: 'b', at: '2026-12-10T08:00:00Z', effective: opus, opened_pr: true, tokens: M(1_000_000) }])])
+  const got = values([
+    pr({}, [
+      { dispatch: 'a', at: '2026-12-10T07:00:00Z', effective: sol, tokens: M(1_000_000) },
+      { dispatch: 'b', at: '2026-12-10T08:00:00Z', effective: opus, opened_pr: true, tokens: M(1_000_000) },
+    ]),
+  ])
   assert.deepEqual(got[0].cost_per_pr, { value: 5 })
   assert.equal(got[0].merged, 1)
   assert.equal(got[1].prs, 0)
@@ -49,7 +70,10 @@ test('다시 띄운 dispatch 비용은 그 dispatch 후보에 붙고 머지는 P
 })
 
 test('일부 dispatch 만 토큰이 있는 PR 은 비용 분자와 분모에서 통째로 빠진다', () => {
-  const partial = pr({}, [{ dispatch: 'a', at: '2026-12-10T07:00:00Z', effective: sol, tokens: null }, { dispatch: 'b', at: '2026-12-10T08:00:00Z', effective: opus, opened_pr: true, tokens: M(9_000_000) }])
+  const partial = pr({}, [
+    { dispatch: 'a', at: '2026-12-10T07:00:00Z', effective: sol, tokens: null },
+    { dispatch: 'b', at: '2026-12-10T08:00:00Z', effective: opus, opened_pr: true, tokens: M(9_000_000) },
+  ])
   const [got, earlier] = values([pr(), partial])
   assert.equal(got.prs, 2)
   assert.equal(got.cost_token_missing_prs, 1)
@@ -100,7 +124,7 @@ test('같은 계열의 다른 세대는 별도 후보고 단가 없는 조각은
   const got = candidateValues([priced, partiallyPriced, old], table, 'impl-planned', { now: NOW, prices: partialPrices, factor: null })
   assert.equal(got[1].cost_prs, 1)
   assert.deepEqual(got[1].cost_per_pr, { value: 2, missing: 1 })
-  const oldCandidate = got.find(c => c.model === 'gpt-6-sol')!
+  const oldCandidate = got.find((c) => c.model === 'gpt-6-sol')!
   assert.equal(oldCandidate.in_table, false)
   assert.deepEqual(oldCandidate.cost_per_pr, { value: null, reason: '단가 없음', missing: 1 })
 })
@@ -113,7 +137,7 @@ test('Claude가 연 작업을 Codex가 이어받으면 전체 한도 50%를 후�
   const cycles = [
     { provider: 'claude', account: 'acct-a', limit: '주간', max_used: 20 },
     { provider: 'codex', account: 'acct-b', limit: 'codex 주간', max_used: 30 },
-  ].map(c => ({ ...c, label: '주간', resets_at: '2026-12-12T01:00:00Z' }))
+  ].map((c) => ({ ...c, label: '주간', resets_at: '2026-12-12T01:00:00Z' }))
   const { tasks, dispatches } = limitShareBreakdown([r], cycles, prices)
   const [claude, codex] = candidateValues([r], table, 'impl-planned', { now: NOW, prices, factor: null, dispatchShares: dispatches })
   assert.deepEqual(tasks.get(`${r.repo}#${r.pr}`), { value: 50 })

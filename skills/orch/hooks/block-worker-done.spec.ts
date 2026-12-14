@@ -22,44 +22,71 @@ function fixture(t: TestContext, options: { instruction?: string; state?: string
   writeFileSync(spec, options.instruction ?? '허락: PR 을 연다.')
   const launches = join(cwd, 'state', 'launched-workers')
   mkdirSync(launches, { recursive: true })
-  writeFileSync(join(launches, `${dispatch}.json`), JSON.stringify({
-    dispatch, task: 'task_test', terminal: handle, branch, spec, worktree: cwd,
-  }))
-  const orca = fakeBin(cwd, 'orca', options.orcaFailure ? [{ args: [], code: 1 }] : [{
-    args: ['worker-list'],
-    stdout: JSON.stringify({ result: { workers: [{ agentTerminalHandle: handle, dispatchId: dispatch }], scope: { source: 'all' } } }),
-  }])
+  writeFileSync(
+    join(launches, `${dispatch}.json`),
+    JSON.stringify({
+      dispatch,
+      task: 'task_test',
+      terminal: handle,
+      branch,
+      spec,
+      worktree: cwd,
+    }),
+  )
+  const orca = fakeBin(
+    cwd,
+    'orca',
+    options.orcaFailure
+      ? [{ args: [], code: 1 }]
+      : [
+          {
+            args: ['worker-list'],
+            stdout: JSON.stringify({ result: { workers: [{ agentTerminalHandle: handle, dispatchId: dispatch }], scope: { source: 'all' } } }),
+          },
+        ],
+  )
   // GitHub 은 메모리 모델이다(fixtures/github-memory-main.ts). PR 42 가 맡은 브랜치의 PR 이다
   const memoryFile = join(cwd, 'memory.json')
   const callsFile = join(cwd, 'memory-calls')
   const ghArgv = join(cwd, 'gh-argv')
-  writeFileSync(memoryFile, JSON.stringify({
-    state: { prs: { 42: { state: options.state ?? 'OPEN', headRefName: branch, isCrossRepository: false } } },
-    failures: options.ghFailure ? { 'pulls.list': [{ kind: 'exit', code: 1 }] } : {},
-  }))
+  writeFileSync(
+    memoryFile,
+    JSON.stringify({
+      state: { prs: { 42: { state: options.state ?? 'OPEN', headRefName: branch, isCrossRepository: false } } },
+      failures: options.ghFailure ? { 'pulls.list': [{ kind: 'exit', code: 1 }] } : {},
+    }),
+  )
   // 마지막 실행에서 메모리 모델이 받은 GitHub 호출
-  const gh = { calls: () => existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split('\n').filter(Boolean) : [] }
+  const gh = { calls: () => (existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split('\n').filter(Boolean) : []) }
   function invoke(shell = command, agent: 'claude' | 'codex' = 'claude') {
     const input = { cwd, tool_name: 'Bash', tool_input: { command: shell } }
     // Codex CLI 0.177.3 의 exec_command 호출에서 받은 PreToolUse 필드다.
-    const payload = agent === 'codex' ? {
-      ...input,
-      hook_event_name: 'PreToolUse',
-      session_id: 'session_test',
-      turn_id: 'turn_test',
-      tool_use_id: 'call_test',
-      transcript_path: join(cwd, 'rollout.jsonl'),
-      model: 'test',
-      permission_mode: 'default',
-    } : input
+    const payload =
+      agent === 'codex'
+        ? {
+            ...input,
+            hook_event_name: 'PreToolUse',
+            session_id: 'session_test',
+            turn_id: 'turn_test',
+            tool_use_id: 'call_test',
+            transcript_path: join(cwd, 'rollout.jsonl'),
+            model: 'test',
+            permission_mode: 'default',
+          }
+        : input
     const result = spawnSync(process.execPath, [RUNNER, hook], {
       cwd,
       input: JSON.stringify(payload),
       encoding: 'utf8',
       timeout: 10_000,
       env: {
-        ...process.env, ORCH_DIR: cwd, ORCA: orca.path, ORCA_TERMINAL_HANDLE: '',
-        GITHUB_MEMORY: memoryFile, GITHUB_MEMORY_CALLS: callsFile, FAKE_GH_CALLS: ghArgv,
+        ...process.env,
+        ORCH_DIR: cwd,
+        ORCA: orca.path,
+        ORCA_TERMINAL_HANDLE: '',
+        GITHUB_MEMORY: memoryFile,
+        GITHUB_MEMORY_CALLS: callsFile,
+        FAKE_GH_CALLS: ghArgv,
         PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
       },
     })

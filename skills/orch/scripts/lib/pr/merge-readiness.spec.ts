@@ -41,21 +41,27 @@ function readiness<T>(memory: MemoryGitHub, git: ReturnType<typeof fakeRun>, act
 }
 
 // 메모리 모델이 받은 호출. PR 조회는 읽은 필드를 붙인다
-const portCalls = (memory: MemoryGitHub) => memory.calls.map((c) => c.method === 'pulls.view' ? `pulls.view ${String(c.args[1])}` : c.method)
+const portCalls = (memory: MemoryGitHub) => memory.calls.map((c) => (c.method === 'pulls.view' ? `pulls.view ${String(c.args[1])}` : c.method))
 // git 만 받는 함수 가짜. gh 실행 파일을 띄우려 하면 테스트가 실패한다
 function gitOnly(rules: Parameters<typeof fakeRun>[0][string] = [{ code: 1 }]): ReturnType<typeof fakeRun> {
   const fake = fakeRun({ git: rules })
-  return { ...fake, run: (argv, opts) => {
-    if (argv[0].endsWith('gh')) throw new Error(`gh 실행 파일을 띄우려 했다: ${argv.join(' ')}`)
-    return fake.run(argv, opts)
-  } }
+  return {
+    ...fake,
+    run: (argv, opts) => {
+      if (argv[0].endsWith('gh')) throw new Error(`gh 실행 파일을 띄우려 했다: ${argv.join(' ')}`)
+      return fake.run(argv, opts)
+    },
+  }
 }
 
 test('보류만 물으면 본문, 지시서, 보드를 읽는다. 없는 지시서 폴더와 보드는 보류 없음이다', async (t) => {
   const repo = setup(t)
   const memory = github({ body: '본문\n머지 보류: 배포 대기' })
   const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: 'full', only: ['hold'] }))
-  assert.deepEqual(got.reasons.map((r) => [r.kind, r.text]), [['hold', '배포 대기']])
+  assert.deepEqual(
+    got.reasons.map((r) => [r.kind, r.text]),
+    [['hold', '배포 대기']],
+  )
   assert.deepEqual(portCalls(memory), ['pulls.view body'])
   assert.deepEqual(got.snapshot.facts, {
     holdBody: { ok: true, value: '배포 대기' },
@@ -68,7 +74,10 @@ test('본문 보류를 읽지 못하면 ok: false 이고 그 문구가 lookup �
   const repo = setup(t)
   const memory = github().failNext('pulls.view', { kind: 'exit', stderr: 'boom' })
   const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: 'full', only: ['hold'] }))
-  assert.deepEqual(got.reasons.map((r) => [r.kind, r.stage, r.text]), [['lookup', 'merge', 'PR 본문을 읽지 못해 머지 보류 줄을 확인할 수 없다']])
+  assert.deepEqual(
+    got.reasons.map((r) => [r.kind, r.stage, r.text]),
+    [['lookup', 'merge', 'PR 본문을 읽지 못해 머지 보류 줄을 확인할 수 없다']],
+  )
 })
 
 test('폴더 자리에 파일이 있거나 보드를 파싱하지 못하면 두 조회가 모두 보류 단계에서 걸린다', async (t) => {
@@ -82,16 +91,28 @@ test('폴더 자리에 파일이 있거나 보드를 파싱하지 못하면 두 
   const got = await readiness(github({ body: '머지 보류: 본문 이유' }), gitOnly(), () => checkReadiness(target(repo), { scope: 'full', only: ['hold'] }))
   assert.equal(got.snapshot.facts.specHold?.ok, false)
   assert.equal(got.snapshot.facts.boardItems?.ok, false)
-  assert.deepEqual(got.reasons.map((r) => [r.kind, r.stage]), [['lookup', 'merge'], ['hold', 'merge'], ['lookup', 'merge']])
+  assert.deepEqual(
+    got.reasons.map((r) => [r.kind, r.stage]),
+    [
+      ['lookup', 'merge'],
+      ['hold', 'merge'],
+      ['lookup', 'merge'],
+    ],
+  )
 })
 
 test('HEAD 가 다른 값을 읽으면 뒤 값은 읽지 않는다', async (t) => {
   const repo = setup(t)
   const other = 'b'.repeat(40)
   // 두 번째 PR 조회(본문) 직전에 HEAD 가 바뀐다
-  const memory = github({ statusCheckRollup: [], mergeable: 'MERGEABLE' }).onCall('pulls.view', 2, (state) => { state.prs['7'].headRefOid = other })
+  const memory = github({ statusCheckRollup: [], mergeable: 'MERGEABLE' }).onCall('pulls.view', 2, (state) => {
+    state.prs['7'].headRefOid = other
+  })
   const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: 'full', skip: ['hold'] }, { threadsCmd: 'echo 0', retries: 1, allowNoChecks: true }))
-  assert.deepEqual(got.reasons.map((r) => r.kind), ['head'])
+  assert.deepEqual(
+    got.reasons.map((r) => r.kind),
+    ['head'],
+  )
   assert.equal(got.reasons[0].text, `검사 중 HEAD 가 바뀌었다 checked=${HEAD.slice(0, 8)} now=${other.slice(0, 8)}`)
   // 체크, 스레드, mergeable, 본문 순서로 읽고 본문 뒤에서 멈춘다
   assert.deepEqual(portCalls(memory), ['checks.rollup', 'pulls.unresolvedThreads', 'pulls.view mergeable', 'pulls.view body,headRefOid'])
@@ -112,11 +133,20 @@ test('known 으로 준 읽기 함수는 그 값이 필요할 때 한 번만 불�
   const repo = setup(t)
   const memory = github()
   let called = 0
-  const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: 'light', only: ['threads'] }, {
-    known: { threads: () => (called++, { ok: true, value: '2' }) },
-  }))
+  const got = await readiness(memory, gitOnly(), () =>
+    checkReadiness(
+      target(repo),
+      { scope: 'light', only: ['threads'] },
+      {
+        known: { threads: () => (called++, { ok: true, value: '2' }) },
+      },
+    ),
+  )
   assert.equal(called, 1)
-  assert.deepEqual(got.reasons.map((r) => r.text), ['미해결 리뷰 스레드 2 개'])
+  assert.deepEqual(
+    got.reasons.map((r) => r.text),
+    ['미해결 리뷰 스레드 2 개'],
+  )
   assert.deepEqual(portCalls(memory), [])
 })
 
@@ -145,10 +175,7 @@ function noteFiles(count: number): { path: string; changeType: string }[] {
 test('PR 파일이 100개로 잘리면 101번째 마이그레이션을 다시 읽어 판정에 넣는다', async (t) => {
   const repo = migrationRepo(t)
   const capped = noteFiles(100)
-  const rest = [
-    ...capped.map((file) => ({ filename: file.path, status: 'added' })),
-    { filename: 'db/api/V9__hidden.sql', status: 'added' },
-  ]
+  const rest = [...capped.map((file) => ({ filename: file.path, status: 'added' })), { filename: 'db/api/V9__hidden.sql', status: 'added' }]
   const memory = github({ files: capped }, rest)
   const fake = gitOnly([
     { args: ['fetch'], code: 0 },
@@ -189,9 +216,12 @@ function capRepo(t: Parameters<typeof tempDir>[1]): string {
     else process.env.ORCH_DIR = previous
   })
   mkdirSync(join(repo, '.orch'))
-  writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({
-    queue: { integration_tests: [{ paths: 'src/<모듈>/**', command: './gradlew :<모듈>:integrationTest' }] },
-  }))
+  writeFileSync(
+    join(repo, '.orch', 'config.json'),
+    JSON.stringify({
+      queue: { integration_tests: [{ paths: 'src/<모듈>/**', command: './gradlew :<모듈>:integrationTest' }] },
+    }),
+  )
   return repo
 }
 
@@ -209,53 +239,77 @@ function verifiedBody(): string {
 }
 
 function gitDiffs(fake: ReturnType<typeof fakeRun>): string[][] {
-  return fake.calls().filter((call) => call.argv.includes('diff')).map((call) => call.argv)
+  return fake
+    .calls()
+    .filter((call) => call.argv.includes('diff'))
+    .map((call) => call.argv)
 }
 
 test('PR 파일이 3000개에 닿으면 git diff 의 전체 목록으로 계획 폴더와 통합 테스트 대상을 본다', async (t) => {
   const repo = capRepo(t)
   const fake = gitOnly([{ args: ['diff', '--name-status', '-M', DIFF_ARG], stdout: nameStatus(GITHUB_PR_FILES_MAX, ['R100\tsrc/billing/Old.ts\tsrc/billing/Extra.ts']) }])
-  const got = await readiness(github({ body: verifiedBody() }, apiRows(GITHUB_PR_FILES_MAX)), fake, () => checkReadiness(target(repo), { scope: 'full', only: ['plan', 'evidence'] }, { retries: 1, nap: async () => {} }))
+  const got = await readiness(github({ body: verifiedBody() }, apiRows(GITHUB_PR_FILES_MAX)), fake, () =>
+    checkReadiness(target(repo), { scope: 'full', only: ['plan', 'evidence'] }, { retries: 1, nap: async () => {} }),
+  )
   const files = got.snapshot.facts.integrationFiles
   assert.equal(files?.ok, true)
   assert.equal(files?.ok && files.value.includes('src/billing/Extra.ts'), true)
   assert.equal(files?.ok && files.value.includes('src/billing/Old.ts'), true)
   assert.equal(files?.ok && files.value.length, GITHUB_PR_FILES_MAX + 2)
   assert.deepEqual(got.reasons, [])
-  assert.deepEqual(gitDiffs(fake).map((argv) => argv.filter((arg) => arg === DIFF_ARG)), [[DIFF_ARG]])
+  assert.deepEqual(
+    gitDiffs(fake).map((argv) => argv.filter((arg) => arg === DIFF_ARG)),
+    [[DIFF_ARG]],
+  )
 })
 
 test('git diff 에만 있는 새 계획 폴더는 3000개 목록으로 막지 않고 알린다', async (t) => {
   const repo = capRepo(t)
   const fake = gitOnly([{ args: ['diff', '--name-status', '-M', DIFF_ARG], stdout: nameStatus(GITHUB_PR_FILES_MAX, ['A\ttasks/hidden-plan/note.md']) }])
   const got = await readiness(github({ body: '' }, apiRows(GITHUB_PR_FILES_MAX)), fake, () => checkReadiness(target(repo), { scope: 'full', only: ['plan'] }, { retries: 1, nap: async () => {} }))
-  assert.deepEqual(got.reasons.map((reason) => reason.text), ['tasks/hidden-plan: 계획 폴더는 PR 에 넣지 않는다'])
+  assert.deepEqual(
+    got.reasons.map((reason) => reason.text),
+    ['tasks/hidden-plan: 계획 폴더는 PR 에 넣지 않는다'],
+  )
 })
 
 test('3000개에서 git diff 를 구하지 못하면 잘린 목록으로 통합 테스트 기록을 통과시키지 않는다', async (t) => {
   const repo = capRepo(t)
   const fake = gitOnly([{ args: ['diff', '--name-status', '-M', DIFF_ARG], code: 1 }])
-  const got = await readiness(github({ body: verifiedBody() }, apiRows(GITHUB_PR_FILES_MAX)), fake, () => checkReadiness(target(repo), { scope: 'full', only: ['plan', 'evidence'] }, { retries: 1, nap: async () => {} }))
+  const got = await readiness(github({ body: verifiedBody() }, apiRows(GITHUB_PR_FILES_MAX)), fake, () =>
+    checkReadiness(target(repo), { scope: 'full', only: ['plan', 'evidence'] }, { retries: 1, nap: async () => {} }),
+  )
   assert.equal(got.snapshot.facts.integrationFiles?.ok, false)
   assert.equal(got.snapshot.facts.newPlanDirs?.ok, true)
-  assert.deepEqual(got.reasons.map((reason) => [reason.kind, reason.text]), [['lookup', PLAN_FILES_ERROR]])
+  assert.deepEqual(
+    got.reasons.map((reason) => [reason.kind, reason.text]),
+    [['lookup', PLAN_FILES_ERROR]],
+  )
 })
 
 test('3000개보다 짧은 git diff 도 전체 목록을 구하지 못한 것으로 본다', async (t) => {
   const repo = capRepo(t)
   const fake = gitOnly([{ args: ['diff', '--name-status', '-M', DIFF_ARG], stdout: 'M\tnotes/0.md\n' }])
   const got = await readiness(github({}, apiRows(GITHUB_PR_FILES_MAX)), fake, () => checkReadiness(target(repo), { scope: 'full', only: ['plan'] }, { retries: 1, nap: async () => {} }))
-  assert.deepEqual(got.reasons.map((reason) => reason.text), [PLAN_FILES_ERROR])
+  assert.deepEqual(
+    got.reasons.map((reason) => reason.text),
+    [PLAN_FILES_ERROR],
+  )
 })
 
 test('git diff 의 한글 경로도 통합 테스트 대상에 넣는다', async (t) => {
   const repo = capRepo(t)
   const fake = gitOnly([{ args: ['diff', '--name-status', '-M', DIFF_ARG], stdout: nameStatus(GITHUB_PR_FILES_MAX, ['M\t문서/안내.md']) }])
-  const got = await readiness(github({ body: verifiedBody() }, apiRows(GITHUB_PR_FILES_MAX)), fake, () => checkReadiness(target(repo), { scope: 'full', only: ['plan', 'evidence'] }, { retries: 1, nap: async () => {} }))
+  const got = await readiness(github({ body: verifiedBody() }, apiRows(GITHUB_PR_FILES_MAX)), fake, () =>
+    checkReadiness(target(repo), { scope: 'full', only: ['plan', 'evidence'] }, { retries: 1, nap: async () => {} }),
+  )
   const files = got.snapshot.facts.integrationFiles
   assert.equal(files?.ok, true)
   assert.equal(files?.ok && files.value.includes('문서/안내.md'), true)
-  assert.equal(gitDiffs(fake).some((argv) => argv.includes('-c') && argv.includes('core.quotepath=off')), true)
+  assert.equal(
+    gitDiffs(fake).some((argv) => argv.includes('-c') && argv.includes('core.quotepath=off')),
+    true,
+  )
 })
 
 test('PR 파일이 2999개면 git diff 로 다시 읽지 않는다', async (t) => {
@@ -277,12 +331,20 @@ test('PR 파일이 3000개에 닿으면 git diff 에만 있는 마이그레이�
     { args: ['diff', '--name-status', '-M', DIFF_ARG], stdout: nameStatus(GITHUB_PR_FILES_MAX, ['A\tdb/api/V1__late.sql']) },
     { args: ['ls-tree'], stdout: 'db/api/V2__a.sql\n' },
   ])
-  const got = await readiness(github({ files: noteFiles(100) }, apiRows(GITHUB_PR_FILES_MAX)), fake, () => checkReadiness(target(repo), { scope: 'light', only: ['migration'] }, { retries: 1, nap: async () => {} }))
+  const got = await readiness(github({ files: noteFiles(100) }, apiRows(GITHUB_PR_FILES_MAX)), fake, () =>
+    checkReadiness(target(repo), { scope: 'light', only: ['migration'] }, { retries: 1, nap: async () => {} }),
+  )
   const files = got.snapshot.facts.files
   assert.equal(files?.ok, true)
   assert.equal(files?.ok && files.value.includes('db/api/V1__late.sql'), true)
-  assert.equal(got.reasons.some((reason) => reason.text.includes('api V1: base 최고 V2 이하')), true)
-  assert.deepEqual(gitDiffs(fake).map((argv) => argv.filter((arg) => arg === DIFF_ARG)), [[DIFF_ARG]])
+  assert.equal(
+    got.reasons.some((reason) => reason.text.includes('api V1: base 최고 V2 이하')),
+    true,
+  )
+  assert.deepEqual(
+    gitDiffs(fake).map((argv) => argv.filter((arg) => arg === DIFF_ARG)),
+    [[DIFF_ARG]],
+  )
 })
 
 test('3000개에서 git diff 를 구하지 못하면 잘린 목록으로 마이그레이션 검사를 통과시키지 않는다', async (t) => {
@@ -291,9 +353,14 @@ test('3000개에서 git diff 를 구하지 못하면 잘린 목록으로 마이�
     { args: ['fetch'], code: 0 },
     { args: ['diff', '--name-status', '-M', DIFF_ARG], code: 1 },
   ])
-  const got = await readiness(github({ files: noteFiles(100) }, apiRows(GITHUB_PR_FILES_MAX)), fake, () => checkReadiness(target(repo), { scope: 'light', only: ['migration'] }, { retries: 1, nap: async () => {} }))
+  const got = await readiness(github({ files: noteFiles(100) }, apiRows(GITHUB_PR_FILES_MAX)), fake, () =>
+    checkReadiness(target(repo), { scope: 'light', only: ['migration'] }, { retries: 1, nap: async () => {} }),
+  )
   assert.equal(got.snapshot.facts.files?.ok, false)
-  assert.deepEqual(got.reasons.map((reason) => reason.text), [MIGRATION_FILES_ERROR])
+  assert.deepEqual(
+    got.reasons.map((reason) => reason.text),
+    [MIGRATION_FILES_ERROR],
+  )
 })
 
 test('git diff --name-status 는 이름 변경과 복사만 옛 경로를 남기고, 깨진 줄은 목록 전체를 거절한다', () => {
@@ -319,7 +386,9 @@ function issueRepo(t: Parameters<typeof tempDir>[1], linkedAt: string | null): s
   // 앞 테스트가 남긴 ORCH_DIR 이 있으면 이 임시 저장소의 설정과 이슈 기록을 읽지 않는다
   const previous = process.env.ORCH_DIR
   delete process.env.ORCH_DIR
-  t.after(() => { if (previous !== undefined) process.env.ORCH_DIR = previous })
+  t.after(() => {
+    if (previous !== undefined) process.env.ORCH_DIR = previous
+  })
   const board = join(repo, 'board.json')
   mkdirSync(join(repo, '.orch', 'state'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ finish: { board } }))
@@ -339,9 +408,14 @@ test('PR 을 만든 시각을 읽지 못하면 이슈 참조를 조회 실패로
   const repo = issueRepo(t, null)
   // PR 을 만든 시각 조회만 실패한다
   const memory = github({ body: '이슈: https://github.com/o/r/issues/3' })
-  memory.onEveryCall((method, args) => { if (method === 'pulls.view' && args[1] === 'createdAt') memory.failNext(method, { kind: 'exit', stderr: 'boom' }) })
+  memory.onEveryCall((method, args) => {
+    if (method === 'pulls.view' && args[1] === 'createdAt') memory.failNext(method, { kind: 'exit', stderr: 'boom' })
+  })
   const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: 'light', only: ['issue'] }))
-  assert.deepEqual(got.reasons.map((r) => [r.kind, r.text]), [['lookup', 'PR 을 만든 시각을 읽지 못했다']])
+  assert.deepEqual(
+    got.reasons.map((r) => [r.kind, r.text]),
+    [['lookup', 'PR 을 만든 시각을 읽지 못했다']],
+  )
 })
 
 test('이슈 기록이 없으면 연결 시각이 없어 링크가 빠진 본문을 막는다', async (t) => {

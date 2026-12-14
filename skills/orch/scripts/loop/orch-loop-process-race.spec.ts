@@ -28,7 +28,12 @@ describe('여러 Run 의 --start', () => {
     register('B', '2026-01-02T00:00:00Z')
     // 마지막 경우는 시간 대신 파일 신호로 차례를 정한다. B 를 명의 확인에 멈춰 두고 A 의 루프가 뜬 뒤(앞 루프의 등록을 지운 뒤)에 푼다.
     // CI 에서 150ms 경우가 MAIN-EXISTS 로 끝난 경합이 이 차례다
-    for (const { delay, held } of [{ delay: 0, held: false }, { delay: 50, held: false }, { delay: 150, held: false }, { delay: 0, held: true }]) {
+    for (const { delay, held } of [
+      { delay: 0, held: false },
+      { delay: 50, held: false },
+      { delay: 150, held: false },
+      { delay: 0, held: true },
+    ]) {
       const hold = join(tmp, `hold-${delay}-${held}`)
       const run = (id: string) =>
         new Promise<Result>((resolve) => {
@@ -75,13 +80,26 @@ describe('여러 Run 의 --start', () => {
     const original = JSON.stringify({ run: 'A', specs_dir: null, registered_at: '2026-01-01T00:00:00Z', coordinator_terminal: 't_A' })
     write(fileA, original)
     // A 의 코디네이터 터미널은 끝났다. B 의 터미널이 A 로 --start 하면 명의 확인에서 막힌다
-    orca({ runs: [{ id: 'A', coordinator_handle: 't_A' }, { id: 'B', coordinator_handle: 't_B' }], terminals: [{ handle: 't_B', agentIdentity: 'claude', connected: true }], bound: 'B' })
+    orca({
+      runs: [
+        { id: 'A', coordinator_handle: 't_A' },
+        { id: 'B', coordinator_handle: 't_B' },
+      ],
+      terminals: [{ handle: 't_B', agentIdentity: 'claude', connected: true }],
+      bound: 'B',
+    })
     const fenced = loop(['--run', 'A', '--start'], { ORCA_TERMINAL_HANDLE: 't_B' })
     assert.equal(fenced.code, 5, fenced.stdout + fenced.stderr)
     assert.match(fenced.stdout, /^LOOP-START-FENCED A B$/m)
     assert.deepEqual(JSON.parse(readFileSync(fileA, 'utf8')), JSON.parse(original))
     // 거절된 터미널이 A 의 것으로 남지 않았으므로 A 는 메인이 아니다. 새 Run C 가 루프를 띄운다
-    orca({ runs: [{ id: 'A', coordinator_handle: 't_A' }, { id: 'C', coordinator_handle: 't_C' }], terminals: [{ handle: 't_C', agentIdentity: 'claude', connected: true }] })
+    orca({
+      runs: [
+        { id: 'A', coordinator_handle: 't_A' },
+        { id: 'C', coordinator_handle: 't_C' },
+      ],
+      terminals: [{ handle: 't_C', agentIdentity: 'claude', connected: true }],
+    })
     const started = loop(['--run', 'C', '--start'], { ORCA_TERMINAL_HANDLE: 't_C', FAKE_ORCA_CALLER: 'C' })
     assert.equal(started.code, 0, started.stdout + started.stderr)
     const pid = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])

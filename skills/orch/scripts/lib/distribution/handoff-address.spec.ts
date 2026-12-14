@@ -30,7 +30,10 @@ describe('환경으로 알아보는 상대와 주소 변경', () => {
     byEnvironment(w)
     ok(send(w, { FAKE_ORCA_SELF: 'term_a_old' }))
     // 요청을 보낸 뒤 GitHub 브랜치가 앞으로 가 받는 쪽이 요청을 다음 동기화로 미룬다
-    for (const args of [['commit', '-q', '--allow-empty', '-m', 'more'], ['push', '-q', 'origin', 'feat/x']]) {
+    for (const args of [
+      ['commit', '-q', '--allow-empty', '-m', 'more'],
+      ['push', '-q', 'origin', 'feat/x'],
+    ]) {
       const done = spawnSync('git', args, { cwd: w.worktree, env: w.a.env, encoding: 'utf8' })
       assert.equal(done.status, 0, done.stderr)
     }
@@ -64,8 +67,16 @@ describe('환경으로 알아보는 상대와 주소 변경', () => {
   test('doctor 는 환경으로 알아보는 상대가 있는 저장소의 받은편지함에서 등록되지 않은 장치 이름을 알린다', () => {
     const doctor = fileURLToPath(new URL('../../doctor/orch-doctor.ts', import.meta.url))
     const lines = (mac: Mac) => {
-      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
-        `import { peerDeviceLines } from ${JSON.stringify(doctor)}\nfor (const line of peerDeviceLines(${JSON.stringify(mac.repo)}, 'run_b')) console.log(line)`], { cwd: mac.repo, env: mac.env, encoding: 'utf8' })
+      const done = spawnSync(
+        process.execPath,
+        [
+          '--disable-warning=ExperimentalWarning',
+          '--input-type=module',
+          '-e',
+          `import { peerDeviceLines } from ${JSON.stringify(doctor)}\nfor (const line of peerDeviceLines(${JSON.stringify(mac.repo)}, 'run_b')) console.log(line)`,
+        ],
+        { cwd: mac.repo, env: mac.env, encoding: 'utf8' },
+      )
       assert.equal(done.status, 0, done.stderr)
       return done.stdout.trim().split('\n').filter(Boolean)
     }
@@ -81,11 +92,14 @@ describe('환경으로 알아보는 상대와 주소 변경', () => {
     // 한 저장소에 환경으로 알아보는 상대와 터미널 주소로 대조하는 상대가 함께 있다. 주소로 대조하는 상대는 devices 가 없다
     const mixed = world()
     const policy = JSON.parse(readFileSync(mixed.b.env.ORCH_MULTI_MAC_POLICY!, 'utf8'))
-    writeFileSync(mixed.b.env.ORCH_MULTI_MAC_POLICY!, JSON.stringify({
-      ...policy,
-      peers: [...policy.peers, { id: 'env-h', names: ['home'], addresses: [], devices: ['DEVICE-H'] }],
-      repos: [...policy.repos, { repo: 'jon890/fos-skills', peer: 'env-h', match: 'environment' }],
-    }))
+    writeFileSync(
+      mixed.b.env.ORCH_MULTI_MAC_POLICY!,
+      JSON.stringify({
+        ...policy,
+        peers: [...policy.peers, { id: 'env-h', names: ['home'], addresses: [], devices: ['DEVICE-H'] }],
+        repos: [...policy.repos, { repo: 'jon890/fos-skills', peer: 'env-h', match: 'environment' }],
+      }),
+    )
     ok(send(mixed))
     assert.deepEqual(lines(mixed.b), [], '터미널 주소로 대조하는 상대가 그 주소에서 보낸 메시지는 알리지 않는다')
   })
@@ -136,7 +150,10 @@ describe('환경으로 알아보는 상대와 주소 변경', () => {
     const fromA = notifyAddress(w.a, 'term_a_new', { FAKE_ORCA_SELF: 'term_a_new' })
     assert.equal(String(fromA.stdout).trim(), 'ADDRESS-NOTICE env-b term_a_new')
     const subjects = rawBox(w).messages.map((m) => m.subject)
-    assert.deepEqual(subjects.filter((x) => x.startsWith('[orch 주소 변경]')), ['[orch 주소 변경] env-b', '[orch 주소 변경] env-a'])
+    assert.deepEqual(
+      subjects.filter((x) => x.startsWith('[orch 주소 변경]')),
+      ['[orch 주소 변경] env-b', '[orch 주소 변경] env-a'],
+    )
     ok(syncA(w))
     ok(syncB(w))
     assert.equal(peerConfig(w.a).peers?.[0].coordinator, 'term_b_new')

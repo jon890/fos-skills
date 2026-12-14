@@ -68,7 +68,11 @@ test('환경과 설정은 호출마다 격리되고 중첩·예외 뒤 복원된
   withRuntime(outer, () => {
     assert.equal(a.run(['driver']).stdout, 'orca\n')
     assert.equal(runtimeEnv().BROWSER_DRIVER, 'outer')
-    assert.throws(() => withRuntime({ ...outer, env: {} }, () => { throw new Error('boom') }))
+    assert.throws(() =>
+      withRuntime({ ...outer, env: {} }, () => {
+        throw new Error('boom')
+      }),
+    )
     assert.equal(runtimeEnv().BROWSER_DRIVER, 'outer')
   })
   assert.equal(runtimeEnv(), original)
@@ -97,7 +101,6 @@ test('처리하지 못한 오류도 main의 실제 오류 처리기를 거친다
   assert.equal(cli.code, 1)
   assert.equal(direct.stderr.split('\n').slice(0, 2).join('\n'), cli.stderr.split('\n').slice(0, 2).join('\n'))
 })
-
 
 for (const args of [['help'], ['driver'], ['nav', 'P']]) {
   test(`CLI 대조: 설정 후보 경고를 ${args.join(' ')}의 출력보다 먼저 낸다`, (t) => {

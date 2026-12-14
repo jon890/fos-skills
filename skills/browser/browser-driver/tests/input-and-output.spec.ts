@@ -158,7 +158,11 @@ describe('다른 백엔드', () => {
 
   test('마우스 명령은 거절한다', (t) => {
     const box = orca(t)
-    for (const args of [['click', 'tab1', '1', '2'], ['hover', 'tab1', '1', '2'], ['drag', 'tab1', '1', '2', '3', '4']]) {
+    for (const args of [
+      ['click', 'tab1', '1', '2'],
+      ['hover', 'tab1', '1', '2'],
+      ['drag', 'tab1', '1', '2', '3', '4'],
+    ]) {
       const done = box.run(args)
       assert.equal(done.code, 2, args.join(' '))
       assert.match(done.stderr, /대응 명령을 확인하지 못했다/)
@@ -179,7 +183,12 @@ describe('인자 해석', () => {
 
   test('--timeout 값은 float 으로 읽어 정수로 자른다', (t) => {
     const { box, script } = ego(t, egoOut('2'))
-    for (const [raw, want] of [['1e3', 1000], ['500.9', 500], [' 7 ', 7], ['1_000', 1000]] as const) {
+    for (const [raw, want] of [
+      ['1e3', 1000],
+      ['500.9', 500],
+      [' 7 ', 7],
+      ['1_000', 1000],
+    ] as const) {
       assert.equal(box.run(['js', '9:p2', '1', '--timeout', raw]).code, 0, raw)
       assert.ok(script().includes(`timeout: ${want} }`), raw)
     }
@@ -290,16 +299,38 @@ describe('마우스 스크립트', () => {
     const s = script()
     const order = ['mouse.move(1.0, 2.0)', 'mouse.down', 'mouse.move(30.0, 40.0', 'mouse.up'].map((token) => s.indexOf(token))
     assert.ok(order.every((at) => at >= 0))
-    assert.deepEqual(order, [...order].sort((a, b) => a - b))
+    assert.deepEqual(
+      order,
+      [...order].sort((a, b) => a - b),
+    )
     assert.ok(s.includes('{ steps: 10 }'))
   })
 
   test('좌표는 Python float 의 문자열 꼴로 들어간다', (t) => {
     const { box, script } = ego(t, egoOut(''))
     const cases: [string, string][] = [
-      ['50', '50.0'], ['2.5', '2.5'], ['1e-5', '1e-05'], ['1e16', '1e+16'], ['1_0', '10.0'], [' 5 ', '5.0'], ['.5', '0.5'], ['5.', '5.0'],
-      ['+3', '3.0'], ['-0', '-0.0'], ['inf', 'inf'], ['-Infinity', '-inf'], ['nan', 'nan'], ['١٢', '12.0'], ['0.0001', '0.0001'],
-      ['0.00001', '1e-05'], ['\u00a010\u0085', '10.0'], ['\u300010\u2028', '10.0'], ['123456789012345678', '1.2345678901234568e+17'], ['1e400', 'inf'], ['0.1', '0.1'], ['100', '100.0'],
+      ['50', '50.0'],
+      ['2.5', '2.5'],
+      ['1e-5', '1e-05'],
+      ['1e16', '1e+16'],
+      ['1_0', '10.0'],
+      [' 5 ', '5.0'],
+      ['.5', '0.5'],
+      ['5.', '5.0'],
+      ['+3', '3.0'],
+      ['-0', '-0.0'],
+      ['inf', 'inf'],
+      ['-Infinity', '-inf'],
+      ['nan', 'nan'],
+      ['١٢', '12.0'],
+      ['0.0001', '0.0001'],
+      ['0.00001', '1e-05'],
+      ['\u00a010\u0085', '10.0'],
+      ['\u300010\u2028', '10.0'],
+      ['123456789012345678', '1.2345678901234568e+17'],
+      ['1e400', 'inf'],
+      ['0.1', '0.1'],
+      ['100', '100.0'],
     ]
     for (const [raw, want] of cases) {
       assert.equal(box.run(['hover', '1:p1', raw, '0']).code, 0, raw)
@@ -314,7 +345,10 @@ describe('마우스 스크립트', () => {
       [['click', '1:p1', '0x10', '2'], '숫자여야 한다 (좌표): 0x10'],
       [['click', '1:p1', '1__0', '2'], '숫자여야 한다 (좌표): 1__0'],
       [['click', '1:p1', '1e', '2'], '숫자여야 한다 (좌표): 1e'],
-      ...['\x1c', '\x1d', '\x1e', '\x1f'].flatMap((c): [string[], string][] => [[['click', '1:p1', `${c}10`, '2'], `숫자여야 한다 (좌표): ${c}10`], [['click', '1:p1', `10${c}`, '2'], `숫자여야 한다 (좌표): 10${c}`]]),
+      ...['\x1c', '\x1d', '\x1e', '\x1f'].flatMap((c): [string[], string][] => [
+        [['click', '1:p1', `${c}10`, '2'], `숫자여야 한다 (좌표): ${c}10`],
+        [['click', '1:p1', `10${c}`, '2'], `숫자여야 한다 (좌표): 10${c}`],
+      ]),
       [['click', '1:p1', '', '2'], '숫자여야 한다 (좌표): '],
       [['click', '1:p1', '1'], '인자가 모자란다.\n사용법: click <handle> <x> <y> [--button left|middle|right]\n  CSS 픽셀 좌표를 실제 마우스 입력으로 누른다'],
       [['click', '1:p1', '1', '2', '3'], '인자가 모자라거나 남는다. 핸들 뒤에 좌표 2개가 필요하다 (click)'],
@@ -359,8 +393,18 @@ describe('ego 스크립트 실행', () => {
 
   test('표현식 모양마다 값을 낸다', (t) => {
     const cases: [string, string][] = [
-      ['1 + 1', '2'], ['({a: 1})', '{"a":1}'], ["'text'", 'text'], ['(async () => "x")()', 'x'], ['null', 'null'], ['undefined', ''],
-      ['[1, "a", null]', '[1,"a",null]'], ['true', 'true'], ['"한글"', '한글'], ['({k: "한글"})', '{"k":"한글"}'], ['1.5', '1.5'], ['1e21', '1e+21'],
+      ['1 + 1', '2'],
+      ['({a: 1})', '{"a":1}'],
+      ["'text'", 'text'],
+      ['(async () => "x")()', 'x'],
+      ['null', 'null'],
+      ['undefined', ''],
+      ['[1, "a", null]', '[1,"a",null]'],
+      ['true', 'true'],
+      ['"한글"', '한글'],
+      ['({k: "한글"})', '{"k":"한글"}'],
+      ['1.5', '1.5'],
+      ['1e21', '1e+21'],
     ]
     for (const [code, want] of cases) {
       const done = run(t, code)

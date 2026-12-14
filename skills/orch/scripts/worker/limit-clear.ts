@@ -9,7 +9,10 @@ export function main(args: string[]): number {
   try {
     const options = { run: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
     const { values, positionals } = parseArgs({ args: expandArgs(args, options), allowPositionals: true, options })
-    if (values.help) { console.log('사용법: orch worker limit-clear <제공자> [--run ID]'); return 0 }
+    if (values.help) {
+      console.log('사용법: orch worker limit-clear <제공자> [--run ID]')
+      return 0
+    }
     if (!values.run || positionals.length !== 1 || !positionals[0].trim()) return 2
     clearLimitCheck(values.run, positionals[0])
     console.log(`LIMIT-CLEARED ${positionals[0]}`)

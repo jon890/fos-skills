@@ -21,7 +21,24 @@ import type { Visibility } from '../private-words.ts'
 import { parseVisibility } from '../private-words.ts'
 
 // gh() 한 벌의 몸통은 lib/github/gh-call.ts 에 있다. 호출부는 지금처럼 이 파일에서 import 한다
-export { apiHostname, gh, GH_TICK_SKIPPED, ghBin, ghJson, GhOffline, GhRateLimit, ghResource, ghRetryable, parseNames, remoteHost, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit, withGhRetryableErrors, withGhTrace } from './gh-call.ts'
+export {
+  apiHostname,
+  gh,
+  GH_TICK_SKIPPED,
+  ghBin,
+  ghJson,
+  GhOffline,
+  GhRateLimit,
+  ghResource,
+  ghRetryable,
+  parseNames,
+  remoteHost,
+  RULES_JQ,
+  rulesPlanLimited,
+  throwOnGhRateLimit,
+  withGhRetryableErrors,
+  withGhTrace,
+} from './gh-call.ts'
 export type { GhCallRecord, GhOptions, GhResult } from './gh-call.ts'
 export { FAILED_CONCLUSIONS, FAILED_STATES, cancelledOnly, ciState, currentChecks, failedCheck, requiredCiState } from '../../core/checks.ts'
 export type { CiCheck, CiState } from '../../core/checks.ts'
@@ -128,7 +145,6 @@ export function updateBranch(
 export type Names = { ok: true; names: string[] } | { ok: false; error: string }
 type RuleChecks = { ok: true; names: string[]; planLimited?: true } | { ok: false; error: string; parseError?: unknown }
 
-
 // base 의 저장소 규칙이 정한 필수 체크 이름. 플랜 제한은 빈 목록이다. slug 는 owner/repo 다.
 // 큐는 플랜 제한을 로그에 남기고, 해석 오류는 원래 예외로 전파하므로 둘을 구분해 받는다.
 export function ruleChecks(host: string, slug: string, base: string, { reportDetails = false } = {}): RuleChecks {
@@ -158,9 +174,7 @@ export function requiredNames(repo: string, host: string, slug: string, base: st
 export type CheckSnapshot = { headRefOid: string; statusCheckRollup: unknown }
 
 // HEAD 별 공유 스냅샷. 멈추거나 머지하기 직전에는 refresh 로 재실행도 확인한다.
-export function checkSnapshot(repo: string, number: string, head: string, refresh = false,
-  required: readonly string[] = [],
-): { ok: true; data: CheckSnapshot } | { ok: false; error: string } {
+export function checkSnapshot(repo: string, number: string, head: string, refresh = false, required: readonly string[] = []): { ok: true; data: CheckSnapshot } | { ok: false; error: string } {
   const got = github().checks.rollup(number, head, { cwd: repo, refresh, required })
   return got.ok ? { ok: true, data: got.value } : { ok: false, error: failureText(got.failure) }
 }

@@ -270,7 +270,11 @@ function emit(value: string | Record<string, unknown>): void {
     write(1, `${value}\n`)
     return
   }
-  const sorted = Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key] === undefined ? null : value[key]]))
+  const sorted = Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, value[key] === undefined ? null : value[key]]),
+  )
   write(1, `${JSON.stringify(sorted)}\n`)
 }
 
@@ -400,11 +404,7 @@ export function isHighSeverity(body: string): boolean {
 
 // 리뷰어를 주지 않으면 PR 작성자가 아닌 마지막 리뷰의 작성자를 쓴다.
 // 같은 커밋에 남긴 리뷰 여러 개는 라운드 하나다. 재리뷰는 새 커밋에서 다시 받은 리뷰이기 때문이다.
-export function decideRounds(
-  reviews: RoundReview[],
-  threads: RoundThread[],
-  opts: { reviewer?: string; prAuthor?: string | null; limit?: number } = {},
-): RoundDecision {
+export function decideRounds(reviews: RoundReview[], threads: RoundThread[], opts: { reviewer?: string; prAuthor?: string | null; limit?: number } = {}): RoundDecision {
   const limit = opts.limit ?? DEFAULT_ROUND_LIMIT
   const ordered = [...reviews].sort((a, b) => (a.submittedAt ?? '').localeCompare(b.submittedAt ?? ''))
   const reviewer = opts.reviewer ?? ordered.filter((r) => r.author && r.author !== opts.prAuthor).at(-1)?.author ?? null
@@ -486,10 +486,9 @@ export function splitThreadIds(args: string[], stdin: () => string = readStdin):
 function cmdResolve(host: string, threadIds: string[]): number {
   let failed = 0
   for (const tid of threadIds) {
-    const [code, out, err] = gh(
-      ['api', 'graphql', '-f', `query=${RESOLVE_MUTATION}`, '-f', `threadId=${tid}`, '--jq', '.data.resolveReviewThread.thread | "\\(.id) resolved=\\(.isResolved)"'],
-      { GH_HOST: host },
-    )
+    const [code, out, err] = gh(['api', 'graphql', '-f', `query=${RESOLVE_MUTATION}`, '-f', `threadId=${tid}`, '--jq', '.data.resolveReviewThread.thread | "\\(.id) resolved=\\(.isResolved)"'], {
+      GH_HOST: host,
+    })
     if (code !== 0) {
       failure(err, out)
       failed = 1
@@ -642,11 +641,7 @@ export function main(argv: string[]): number {
   if (cmd === 'show') return rest.length === 1 ? cmdShow(host, rest[0]) : usage(cmd)
   if (cmd === 'reply' || cmd === 'reply-batch') {
     const repo = givenOwner && givenRepo ? `${givenOwner}/${givenRepo}` : undefined
-    const code = replyAsReview(
-      ([api, endpoint, ...callArgs]) => gh([api, endpoint, '--hostname', host, ...callArgs], { GH_HOST: host }),
-      entries,
-      { pr, host, repo, fixCommit, dryRun, withPending },
-    )
+    const code = replyAsReview(([api, endpoint, ...callArgs]) => gh([api, endpoint, '--hostname', host, ...callArgs], { GH_HOST: host }), entries, { pr, host, repo, fixCommit, dryRun, withPending })
     // 이유는 review_reply 가 이미 냈다. 버전과 예시는 그 뒤에 붙인다.
     if (code === 2) write(2, `${scriptVersionLine()}\n${examplesFor(cmd)}\n`)
     return code

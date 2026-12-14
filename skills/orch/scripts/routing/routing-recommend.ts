@@ -24,36 +24,73 @@ import type { Value } from '../core/routing-candidates.ts'
 const USAGE = 'orch routing recommend --row <행> [--json]'
 const options = { row: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } as const
 
-const show = (v: Value, digits: number, scale = 1) => v.value === null ? JSON.stringify(v.reason) : String(Number((v.value * scale).toFixed(digits)))
+const show = (v: Value, digits: number, scale = 1) => (v.value === null ? JSON.stringify(v.reason) : String(Number((v.value * scale).toFixed(digits))))
 
 export function line(row: string, c: Ranked): string {
-  return [`ROUTING-RECOMMEND row=${row}`, `rank=${c.rank ?? '-'}`, `candidate=${JSON.stringify(workerName(c))}`, `verdict=${c.verdict ? JSON.stringify(c.verdict) : '-'}`,
-    `score=${c.score === null ? '-' : Number(c.score.toFixed(3))}`, `prs=${c.prs}`, `merged=${c.merged}`, `cost_per_pr_usd=${show(c.cost_per_pr, 4)}`,
-    `merge_minutes_median=${show(c.merge_minutes_median, 1)}`, `limit_share_pct=${show(c.limit_share_per_pr, 3)}`, `ci_failures_per_pr=${show(c.ci_failures_per_pr, 2)}`,
-    `severe_per_pr=${show(c.severe_per_pr, 2)}`, `redispatch_ratio=${show(c.redispatch_ratio, 2)}`, `limit=${c.limit}`, `top=${c.top ? 'yes' : 'no'}`,
+  return [
+    `ROUTING-RECOMMEND row=${row}`,
+    `rank=${c.rank ?? '-'}`,
+    `candidate=${JSON.stringify(workerName(c))}`,
+    `verdict=${c.verdict ? JSON.stringify(c.verdict) : '-'}`,
+    `score=${c.score === null ? '-' : Number(c.score.toFixed(3))}`,
+    `prs=${c.prs}`,
+    `merged=${c.merged}`,
+    `cost_per_pr_usd=${show(c.cost_per_pr, 4)}`,
+    `merge_minutes_median=${show(c.merge_minutes_median, 1)}`,
+    `limit_share_pct=${show(c.limit_share_per_pr, 3)}`,
+    `ci_failures_per_pr=${show(c.ci_failures_per_pr, 2)}`,
+    `severe_per_pr=${show(c.severe_per_pr, 2)}`,
+    `redispatch_ratio=${show(c.redispatch_ratio, 2)}`,
+    `limit=${c.limit}`,
+    `top=${c.top ? 'yes' : 'no'}`,
     ...(c.cost_token_missing_prs ? [`cost_token_missing_prs=${c.cost_token_missing_prs}`] : []),
-    ...(c.cost_per_pr.missing ? [`cost_missing=${c.cost_per_pr.missing}`] : [])].join(' ')
+    ...(c.cost_per_pr.missing ? [`cost_missing=${c.cost_per_pr.missing}`] : []),
+  ].join(' ')
 }
 
 function main(): number {
   let args: { row?: string; json?: boolean; help?: boolean }
-  try { args = parseArgs({ args: expandArgs(process.argv.slice(2), options), options }).values }
-  catch (e) { process.stderr.write(`${USAGE}\n${(e as Error).message}\n`); return 2 }
-  if (args.help) { process.stdout.write(`${USAGE}\n`); return 0 }
-  if (!args.row) { process.stderr.write(`${USAGE}\n--row 가 필요하다\n`); return 2 }
+  try {
+    args = parseArgs({ args: expandArgs(process.argv.slice(2), options), options }).values
+  } catch (e) {
+    process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
+    return 2
+  }
+  if (args.help) {
+    process.stdout.write(`${USAGE}\n`)
+    return 0
+  }
+  if (!args.row) {
+    process.stderr.write(`${USAGE}\n--row 가 필요하다\n`)
+    return 2
+  }
   let home: string | null = null
-  try { home = mainCheckout(process.cwd()) } catch { home = null }
+  try {
+    home = mainCheckout(process.cwd())
+  } catch {
+    home = null
+  }
   const now = Date.now()
   const ctx: Context = { now, prices: readModelPrices(), home, coordinator: createCoordinatorReader(), limits: limitStateReader(launchLimits(false, now), now) }
   const got = recommendation(snapshot(ctx), ctx, args.row)
-  if (got.row === null) { process.stderr.write(`${USAGE}\n모델 표에 없는 행이다: ${args.row}. 행: ${got.rows.join(', ')}\n`); return 2 }
-  if (args.json) { process.stdout.write(`${JSON.stringify({ row: got.row, candidates: got.candidates, top: got.top }, null, 2)}\n`); return 0 }
+  if (got.row === null) {
+    process.stderr.write(`${USAGE}\n모델 표에 없는 행이다: ${args.row}. 행: ${got.rows.join(', ')}\n`)
+    return 2
+  }
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify({ row: got.row, candidates: got.candidates, top: got.top }, null, 2)}\n`)
+    return 0
+  }
   for (const c of got.candidates) process.stdout.write(`${line(got.row, c)}\n`)
   process.stdout.write(`ROUTING-RECOMMEND-TOP row=${got.row} ${got.top ? `candidate=${JSON.stringify(workerName(got.top))}` : 'none'}\n`)
   return 0
 }
 
 if (import.meta.main) {
-  try { process.exitCode = main() }
-  catch (e) { process.stderr.write(`ROUTING-RECOMMEND-FAIL ${(e as Error).message}\n`); process.exitCode = 1 }
+  try {
+    process.exitCode = main()
+  } catch (e) {
+    process.stderr.write(`ROUTING-RECOMMEND-FAIL ${(e as Error).message}\n`)
+    process.exitCode = 1
+  }
 }

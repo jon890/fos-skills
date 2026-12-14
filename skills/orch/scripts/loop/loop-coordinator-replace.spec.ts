@@ -32,7 +32,10 @@ function startedByOld(lastOutputAt: number | null): number {
   return Number(loopState()?.pid)
 }
 
-const sends = () => jsonl(join(tmp, 'orca-calls.jsonl')).map((call) => call as unknown as string[]).filter((argv) => argv[1] === 'send')
+const sends = () =>
+  jsonl(join(tmp, 'orca-calls.jsonl'))
+    .map((call) => call as unknown as string[])
+    .filter((argv) => argv[1] === 'send')
 
 test('앞 코디네이터가 방금까지 출력했으면 새 터미널이 루프를 옮기지 않고 일하는 코디네이터를 알린다', () => {
   const pid = startedByOld(Date.now() - 60_000)
@@ -79,5 +82,8 @@ test('일하는 코디네이터가 있어도 사용자가 확인한 넘겨받기
   assert.equal(moved.code, 0, moved.stdout + moved.stderr)
   assert.match(moved.stdout, /^LOOP-RESTARTED-HANDLE t_r1 → t_new$/m)
   assert.equal(pidAlive(pid), false)
-  assert.ok(sends().some((argv) => argv[argv.indexOf('--to') + 1] === 't_r1'), '앞 터미널에 옮김 알림을 보내지 않았다')
+  assert.ok(
+    sends().some((argv) => argv[argv.indexOf('--to') + 1] === 't_r1'),
+    '앞 터미널에 옮김 알림을 보내지 않았다',
+  )
 })

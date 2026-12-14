@@ -86,7 +86,10 @@ describe('PLAN_REF', () => {
   ]
   for (const [body, found] of cases) {
     test(`번호로 가리키면 잡는다: ${body}`, () => {
-      assert.deepEqual(lines('docs/a.md', body), found.map((id) => `docs/a.md:1: PLAN_REF 계획서를 번호로 가리킨다 → ${id}`))
+      assert.deepEqual(
+        lines('docs/a.md', body),
+        found.map((id) => `docs/a.md:1: PLAN_REF 계획서를 번호로 가리킨다 → ${id}`),
+      )
     })
   }
 
@@ -194,15 +197,30 @@ describe('파일 수집과 종료 코드', () => {
   })
 })
 
-
 describe('접두사 없는 계획서 이름', () => {
-  for (const body of ['plan: 049-feat-sample', '- plan: 049-feat-sample', '* plan: 049-feat-sample', '> plan: 049-feat-sample', 'plan: `049-feat-sample`', 'plan: [049-feat-sample, 050-fix-cache]', '`tasks/049-feat-sample/` 를 본다.', '[계획](../tasks/049-feat-sample/index.json)']) {
+  for (const body of [
+    'plan: 049-feat-sample',
+    '- plan: 049-feat-sample',
+    '* plan: 049-feat-sample',
+    '> plan: 049-feat-sample',
+    'plan: `049-feat-sample`',
+    'plan: [049-feat-sample, 050-fix-cache]',
+    '`tasks/049-feat-sample/` 를 본다.',
+    '[계획](../tasks/049-feat-sample/index.json)',
+  ]) {
     test(`계획 문맥에서 찾는다: ${body}`, () => {
       const found = lines('docs/retrospective.md', body)
       assert.ok(found.some((line) => line.endsWith('→ 049-feat-sample')))
     })
   }
-  for (const body of ['[ADR](adr/049-feat-sample.md)', 'source: 049-feat-sample', '일반 이름 049-feat-sample 은 계획으로 단정하지 않는다.', 'plan: ADR-049', '```yaml\nplan: 049-feat-sample\n```', 'plan: 049-feat-sample.md']) {
+  for (const body of [
+    '[ADR](adr/049-feat-sample.md)',
+    'source: 049-feat-sample',
+    '일반 이름 049-feat-sample 은 계획으로 단정하지 않는다.',
+    'plan: ADR-049',
+    '```yaml\nplan: 049-feat-sample\n```',
+    'plan: 049-feat-sample.md',
+  ]) {
     test(`계획 문맥 밖이나 파일 이름은 제외한다: ${body}`, () => {
       assert.deepEqual(lines('docs/note.md', body), [])
     })
@@ -211,7 +229,6 @@ describe('접두사 없는 계획서 이름', () => {
     assert.deepEqual(lines('tasks/049-feat-sample/phase-01.md', 'plan: 049-feat-sample'), [])
   })
 })
-
 
 test('tasks 안에서도 다른 계획서 참조는 검출한다', () => {
   const path = 'tasks/049-feat-sample/phase-01.md'

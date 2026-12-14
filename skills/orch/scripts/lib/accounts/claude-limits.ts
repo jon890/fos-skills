@@ -8,9 +8,16 @@ import { run } from '../proc.ts'
 import type { ClaudeAccount } from './worker-account.ts'
 
 const AUTH_ENV = [
-  'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN',
-  'MINIMAX_API_KEY', 'KIMI_API_KEY', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
-  'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_CUSTOM_OAUTH_URL',
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_API_KEY',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'MINIMAX_API_KEY',
+  'KIMI_API_KEY',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'CLAUDE_CODE_CUSTOM_OAUTH_URL',
 ]
 const IDENTITY = /^[0-9a-f]{64}$/i
 
@@ -31,26 +38,33 @@ function identityModule(home: string): string | null {
   if (!isObject(installed?.plugins)) return null
   const entries = Object.entries(installed.plugins)
     .filter(([key]) => key.startsWith('oh-my-claudecode@'))
-    .flatMap(([, values]) => Array.isArray(values) ? values.filter(isObject) : [])
-    .filter(entry => entry.scope === 'user' && typeof entry.installPath === 'string')
-  const locations = new Set(entries.map(entry => entry.installPath as string))
+    .flatMap(([, values]) => (Array.isArray(values) ? values.filter(isObject) : []))
+    .filter((entry) => entry.scope === 'user' && typeof entry.installPath === 'string')
+  const locations = new Set(entries.map((entry) => entry.installPath as string))
   return locations.size === 1 ? join([...locations][0], 'dist', 'hud', 'usage-api.js') : null
 }
 
 export function readClaudeIdentity(account: ClaudeAccount): string | null {
   // 호출한 셸의 별도 인증 환경을 새 worker 에서 쓸 값으로 확인할 수 없다.
-  if (AUTH_ENV.some(key => process.env[key])) return null
+  if (AUTH_ENV.some((key) => process.env[key])) return null
   const module = identityModule(account.home)
   if (!module) return null
-  const env = Object.fromEntries(AUTH_ENV.map(key => [key, undefined]))
-  const result = run([
-    process.execPath, '--input-type=module', '-e',
-    'const { getUsageCredentialIdentity } = await import(process.argv[1]); const id = getUsageCredentialIdentity(); if (typeof id === "string") process.stdout.write(id)',
-    pathToFileURL(module).href,
-  ], {
-    env: { ...env, CLAUDE_CONFIG_DIR: account.configDir, NODE_OPTIONS: undefined, OMC_DEBUG: undefined },
-    timeoutMs: 2500, killSignal: 'SIGKILL', maxBuffer: 4096,
-  })
+  const env = Object.fromEntries(AUTH_ENV.map((key) => [key, undefined]))
+  const result = run(
+    [
+      process.execPath,
+      '--input-type=module',
+      '-e',
+      'const { getUsageCredentialIdentity } = await import(process.argv[1]); const id = getUsageCredentialIdentity(); if (typeof id === "string") process.stdout.write(id)',
+      pathToFileURL(module).href,
+    ],
+    {
+      env: { ...env, CLAUDE_CONFIG_DIR: account.configDir, NODE_OPTIONS: undefined, OMC_DEBUG: undefined },
+      timeoutMs: 2500,
+      killSignal: 'SIGKILL',
+      maxBuffer: 4096,
+    },
+  )
   return result.code === 0 && IDENTITY.test(result.stdout) ? result.stdout : null
 }
 
@@ -92,9 +106,9 @@ export function readClaudeLimits(account: ClaudeAccount, identity: IdentityReade
       if (model) buckets.push(...bucket(`${model} 주간`, raw.percent, raw.resetsAt, model))
     }
   }
-  return model => {
+  return (model) => {
     const family = parseModel(model)?.family
-    const windows = buckets.filter(window => !window.model || window.model === model || window.model === family)
+    const windows = buckets.filter((window) => !window.model || window.model === model || window.model === family)
     return windows.length ? { windows } : { windows, unknown: '이 모델에 적용할 한도 창이 없다' }
   }
 }

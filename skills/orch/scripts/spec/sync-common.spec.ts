@@ -70,7 +70,7 @@ test('번호 예약은 마이그레이션 또는 ADR 설정이 있으면 추가�
 
 test('여러 빠진 항목의 틀 순서와 번호, CRLF, 이어지는 코드 블록을 보존한다', () => {
   const template = rule('a', '처음') + rule('b', '둘째') + rule('c', '셋째') + rule('d', '새것') + '  ```text\n  code\n  ```\n'
-  const copy = ('## 제목\n\n7. 옛것 <!-- orch-rule: d -->\n  예전 코드\n\n- 고유 항목\n').replaceAll('\n', '\r\n')
+  const copy = '## 제목\n\n7. 옛것 <!-- orch-rule: d -->\n  예전 코드\n\n- 고유 항목\n'.replaceAll('\n', '\r\n')
   const result = syncCommon(copy, template, repo)
   assert.ok(result.text.indexOf('orch-rule: a') < result.text.indexOf('orch-rule: b'))
   assert.ok(result.text.indexOf('orch-rule: b') < result.text.indexOf('orch-rule: c'))
@@ -86,9 +86,11 @@ test('실제 진입점은 기본 diff 만 내고 --apply 일 때만 쓰며 오�
   writeFileSync(file, rule('ready', '옛것'))
   writeFileSync(template, rule('ready', '준비 알림'))
   const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
-  const run = (...args: string[]) => spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
-    encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: template },
-  })
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: template },
+    })
   const preview = run()
   assert.equal(preview.status, 0, preview.stderr)
   assert.match(preview.stdout, /SYNC-PREVIEW/)
@@ -109,10 +111,7 @@ test('실제 진입점은 기본 diff 만 내고 --apply 일 때만 쓰며 오�
 test('표지 없는 항목은 틀에만 있는 것과 사본에만 있는 것을 정보 줄로 알리고 채운 자리표시자 줄은 같은 줄로 본다', () => {
   const template = '- 대상 저장소는 {{REPO}} 이다.\n  - 하위 설명\n- 새로 생긴 공통 규칙\n- {{EXTRA_RULE}}\n' + rule('ready', '준비 알림') + '  - 표지 규칙의 하위 줄\n'
   const copy = '- 대상 저장소는 example/app 이다.\n- 저장소에서 더한 규칙\n' + rule('ready', '준비 알림') + '  - 표지 규칙의 하위 줄\n'
-  assert.deepEqual(untaggedDrift(copy, template), [
-    'SYNC-UNTAGGED-MISSING 틀 3줄: 새로 생긴 공통 규칙',
-    'SYNC-COPY-ONLY 사본 2줄: 저장소에서 더한 규칙',
-  ])
+  assert.deepEqual(untaggedDrift(copy, template), ['SYNC-UNTAGGED-MISSING 틀 3줄: 새로 생긴 공통 규칙', 'SYNC-COPY-ONLY 사본 2줄: 저장소에서 더한 규칙'])
   assert.deepEqual(untaggedDrift(template.replace('{{REPO}}', 'example/app').replace('{{EXTRA_RULE}}', '저장소 규칙'), template), [])
 
   const file = join(repo, '.orch', 'specs', 'spec-common.md')
@@ -122,7 +121,8 @@ test('표지 없는 항목은 틀에만 있는 것과 사본에만 있는 것을
   const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
   for (const args of [[], ['--apply']]) {
     const run = spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
-      encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: templateFile },
+      encoding: 'utf8',
+      env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: templateFile },
     })
     assert.equal(run.status, 0, run.stderr)
     assert.match(run.stdout, /SYNC-UNTAGGED-MISSING 틀 3줄: 새로 생긴 공통 규칙\nSYNC-COPY-ONLY 사본 2줄: 저장소에서 더한 규칙\nSYNC-UNCHANGED/)
@@ -139,7 +139,6 @@ test('중복 표지는 수동 확인으로 남기고 겹친 항목은 원문을 
   }
 })
 
-
 test('keep 대소문자와 이유를 받아 보존하고 모르는 뒤꼬리는 적용 전에 거부한다', () => {
   for (const tail of ['KEEP', 'keep 이유: 팀 결정']) {
     const copy = `- 저장소 결정 <!-- orch-rule: a ${tail} -->\n`
@@ -147,7 +146,6 @@ test('keep 대소문자와 이유를 받아 보존하고 모르는 뒤꼬리는 
   }
   assert.throws(() => syncCommon('- 저장소 결정 <!-- orch-rule: a unknown -->\n', rule('a', '새것'), repo), /뒤꼬리/)
 })
-
 
 test('하위 항목에만 붙은 표지는 표지 없는 부모를 수동 확인으로 보존한다', () => {
   const copy = '- 저장소 부모\n  - 하위 <!-- orch-rule: a -->\n'
@@ -177,7 +175,6 @@ test('표지가 붙은 줄 아래의 하위 목록은 그 규칙의 일부로 �
   assert.equal(syncCommon(kept, template, repo).text, kept)
 })
 
-
 test('빠진 표지는 틀의 절 안에 넣고 위치를 알리며 없는 절은 제목과 함께 만든다', () => {
   const template = '## 공통\n' + rule('migration', '예약') + '\n## 판단\n' + rule('ask', '묻기')
   writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ migrations: { dirs: { api: 'db' } } }))
@@ -189,7 +186,6 @@ test('빠진 표지는 틀의 절 안에 넣고 위치를 알리며 없는 절�
   const absent = syncCommon('## 판단\n' + rule('ask', '묻기'), template, repo)
   assert.match(absent.text, /## 공통\n\n- 예약/)
 })
-
 
 test('저장소가 바꾼 절 제목과 실제로 넣은 위치를 알린다', () => {
   const template = '## 공통\n' + rule('first', '처음') + rule('last', '끝')
@@ -223,32 +219,40 @@ test('하위 절 전체가 빠졌으면 상위 절 끝에 제목과 규칙을 �
 
 test('예전 사본의 절과 보존 규칙을 두고 표지 본문만 새 참조로 갱신한다', () => {
   const template = readFileSync(TEMPLATE, 'utf8')
-  const old = template.replace(/^### .+\n\n/gm, '')
+  const old = template
+    .replace(/^### .+\n\n/gm, '')
     .replaceAll('`skills/orch/references/replying.md`', '`references/replying.md`')
     .replace('<!-- orch-rule: no-board-edit -->', '<!-- orch-rule: no-board-edit keep -->')
   const updated = syncCommon(old, template, repo)
-  assert.equal(updated.text, template.replace(/^### .+\n\n/gm, '')
-    .replace('<!-- orch-rule: no-board-edit -->', '<!-- orch-rule: no-board-edit keep -->'))
+  assert.equal(updated.text, template.replace(/^### .+\n\n/gm, '').replace('<!-- orch-rule: no-board-edit -->', '<!-- orch-rule: no-board-edit keep -->'))
   assert.equal(updated.manual, false)
   assert.match(updated.output.join('\n'), /^SYNC-UPDATE review-once$/m)
   assert.match(updated.output.join('\n'), /^SYNC-UPDATE handoff-path$/m)
   assert.match(updated.output.join('\n'), /^SYNC-UPDATE ready-status$/m)
 })
 
-
 test('원자적 쓰기는 이름 변경 실패 때 원본을 지키고 임시 파일을 치우며 성공 때 권한을 유지한다', () => {
   const file = join(repo, 'common.md')
   writeFileSync(file, '원본')
   chmodSync(file, 0o640)
-  assert.throws(() => atomicWrite(file, '새것', () => { throw new Error('rename 실패') }), /rename 실패/)
+  assert.throws(
+    () =>
+      atomicWrite(file, '새것', () => {
+        throw new Error('rename 실패')
+      }),
+    /rename 실패/,
+  )
   assert.equal(readFileSync(file, 'utf8'), '원본')
   assert.deepEqual(readdirSync(repo).sort(), ['.orch', 'common.md'])
   const previousMask = process.umask(0o077)
-  try { atomicWrite(file, '새것') } finally { process.umask(previousMask) }
+  try {
+    atomicWrite(file, '새것')
+  } finally {
+    process.umask(previousMask)
+  }
   assert.equal(readFileSync(file, 'utf8'), '새것')
   assert.equal(statSync(file).mode & 0o777, 0o640)
 })
-
 
 test('변경 범위 밖의 혼합 줄바꿈과 유니코드 줄 구분자를 바이트 그대로 보존한다', () => {
   const before = '## 제목\r\n- 고유 앞\u2028'
@@ -259,7 +263,6 @@ test('변경 범위 밖의 혼합 줄바꿈과 유니코드 줄 구분자를 바
   assert.equal(syncCommon(result.text, rule('a', '새것'), repo).text, result.text)
   assert.equal(syncCommon('- 고유 항목', rule('a', '새것'), repo).text, '- 고유 항목\n' + rule('a', '새것'))
 })
-
 
 test('코드 블록 안의 표지와 절 제목을 규칙이나 삽입 위치로 읽지 않는다', () => {
   for (const fence of ['```md', '~~~md']) {
@@ -272,7 +275,6 @@ test('코드 블록 안의 표지와 절 제목을 규칙이나 삽입 위치로
   }
 })
 
-
 test('파일 첫 줄 앞 삽입은 diff 의 기존 범위를 0줄로 표시한다', () => {
   const result = syncCommon(rule('b', '유지'), rule('a', '추가') + rule('b', '유지'), repo)
   assert.match(result.output.join('\n'), /@@ -0,0 \+1,/)
@@ -281,9 +283,7 @@ test('파일 첫 줄 앞 삽입은 diff 의 기존 범위를 0줄로 표시한�
 test('표지에 딸린 옛 셸 예시를 제거하고 새 명령은 한 번만 남긴다', () => {
   const template = readFileSync(TEMPLATE, 'utf8')
   const marker = '<!-- orch-rule: study-candidates -->'
-  const copy = template.replace(marker, [
-    marker, '', '  ```bash', '  SLUG=""', '  orch study add --slug "$SLUG"', '  ```',
-  ].join('\n'))
+  const copy = template.replace(marker, [marker, '', '  ```bash', '  SLUG=""', '  orch study add --slug "$SLUG"', '  ```'].join('\n'))
   const result = syncCommon(copy, template, repo)
   assert.equal(result.text.split('orch study add').length - 1, 1)
   assert.doesNotMatch(result.text, /--slug/)
@@ -292,11 +292,9 @@ test('표지에 딸린 옛 셸 예시를 제거하고 새 명령은 한 번만 �
   assert.deepEqual(syncCommon(result.text, template, repo).output, [])
 })
 
-
 test('표지 없는 항목 뒤에 별도 목록으로 풀어 쓴 설명도 같은 내용이면 합친다', () => {
   const template = rule('feedback-add', '후보를 남긴다.') + '  `SLUG` 는 이름이다.\n\n  ```bash\n  orch feedback add --slug "$SLUG"\n  ```\n'
-  const copy = template.replace(' <!-- orch-rule: feedback-add -->', '')
-    .replace('  `SLUG` 는', '- `SLUG` 는')
+  const copy = template.replace(' <!-- orch-rule: feedback-add -->', '').replace('  `SLUG` 는', '- `SLUG` 는')
   assert.notEqual(copy, template)
   const result = syncCommon(copy, template, repo)
   assert.equal(result.text, template)
@@ -340,11 +338,9 @@ test('모호한 중복은 수동 확인으로 남기고 다른 안전한 규칙�
   }
 })
 
-
 test('갱신으로 다른 항목과 머리 줄이 같아지면 결과를 거부한다', () => {
   assert.throws(() => syncCommon(rule('a', '옛 항목') + '- 새 항목\n', rule('a', '새 항목'), repo), /같은 머리 줄/)
 })
-
 
 test('옛 항목 옆의 다른 저장소 항목과 코드 예시의 같은 머리 줄은 건드리지 않는다', () => {
   const template = rule('a', '공통 항목')
@@ -354,7 +350,6 @@ test('옛 항목 옆의 다른 저장소 항목과 코드 예시의 같은 머�
   assert.equal(result.text, example + template + '- 저장소 항목\n  ```text\n  keep me\n  ```\n')
 })
 
-
 test('실제 적용은 모호한 중복을 보존하고 안전한 항목을 쓰며 코드 1 로 끝난다', () => {
   const file = join(repo, '.orch', 'specs', 'spec-common.md')
   const template = join(repo, 'template.md')
@@ -363,14 +358,14 @@ test('실제 적용은 모호한 중복을 보존하고 안전한 항목을 쓰�
   writeFileSync(template, rule('a', '같은 항목') + rule('safe', '새것'))
   const entry = fileURLToPath(new URL('./sync-common.ts', import.meta.url))
   const result = spawnSync(process.execPath, [entry, '--repo', repo, '--apply'], {
-    encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(repo, '.orch'), SPEC_TEMPLATE: template },
+    encoding: 'utf8',
+    env: { ...process.env, ORCH_DIR: join(repo, '.orch'), SPEC_TEMPLATE: template },
   })
   assert.equal(result.status, 1, result.stderr)
   assert.match(result.stdout, /SYNC-MANUAL 사본: 중복 머리 줄/)
   assert.match(result.stdout, /SYNC-APPLIED/)
   assert.equal(readFileSync(file, 'utf8'), ambiguous + rule('safe', '새것'))
 })
-
 
 test('중복을 정리해도 keep 본문과 혼합 줄바꿈을 보존한다', () => {
   const kept = rule('a', '같은 항목', true) + '  저장소가 정한 본문\r\n'
@@ -381,14 +376,12 @@ test('중복을 정리해도 keep 본문과 혼합 줄바꿈을 보존한다', (
   assert.match(result.output.join('\n'), /SYNC-KEEP a/)
 })
 
-
 test('오류와 중복 안내는 줄 번호가 사본과 틀 중 어디에 속하는지 밝힌다', () => {
   assert.throws(() => syncCommon(rule('a', '사본'), rule('a', '중복') + rule('b', '중복'), repo), /틀: 같은 머리 줄/)
   assert.throws(() => syncCommon('- 규칙 <!-- orch-rule: a unknown -->\n', rule('a', '새것'), repo), /사본: 표지 a:1 의 뒤꼬리/)
   const result = syncCommon('- 중복\n- 중복\n', rule('a', '중복'), repo)
   assert.match(result.output.join('\n'), /SYNC-MANUAL 사본: 중복 머리 줄 1, 2줄/)
 })
-
 
 test('표지 없는 옛 항목을 덮는 diff 에 keep 으로 보존하는 방법을 안내한다', () => {
   const result = syncCommon('- 같은 첫 줄\n  저장소 본문\n', rule('a', '같은 첫 줄') + '  틀 본문\n', repo)
@@ -400,8 +393,7 @@ test('표지 없는 옛 항목을 덮는 diff 에 keep 으로 보존하는 방�
 test('브라우저 공간 규칙을 갱신하고 프로세스 규칙에 섞인 옛 금지 문구를 걷어낸다', () => {
   const template = readFileSync(TEMPLATE, 'utf8')
   const old = '- 프로세스는 자기가 띄운 PID 로만 끈다. `pkill`, `killall`, `browser-driver reset` 은 다른 worker 의 호스트와 탭까지 닫아 쓰지 않는다. 스폰 프롬프트에 이 줄을 넣는다.\n'
-  const copy = template.replace(/^- 브라우저는 .*\n(?:^  .*\n)*/m, old)
-    .replace(/^- 도구의 긴 출력은 .*\n(?:^  .*\n)*/m, '')
+  const copy = template.replace(/^- 브라우저는 .*\n(?:^  .*\n)*/m, old).replace(/^- 도구의 긴 출력은 .*\n(?:^  .*\n)*/m, '')
   const result = syncCommon(copy, template, repo)
   assert.equal(result.manual, false)
   assert.match(result.text, /orch-rule: browser-space/)
@@ -434,11 +426,15 @@ const OLD_PR_ITEMS = [
 
 function frontmatterTemplate(): string {
   const template = readFileSync(TEMPLATE, 'utf8')
-  const pick = (name: string) => template.split('\n').filter((line, index, lines) => {
-    const head = lines.findIndex((row) => row.includes(`orch-rule: ${name} -->`))
-    if (index < head) return false
-    return index === head || (/^\s+[-*]\s/.test(line) && lines.slice(head + 1, index + 1).every((row) => /^\s+[-*]\s/.test(row)))
-  }).join('\n')
+  const pick = (name: string) =>
+    template
+      .split('\n')
+      .filter((line, index, lines) => {
+        const head = lines.findIndex((row) => row.includes(`orch-rule: ${name} -->`))
+        if (index < head) return false
+        return index === head || (/^\s+[-*]\s/.test(line) && lines.slice(head + 1, index + 1).every((row) => /^\s+[-*]\s/.test(row)))
+      })
+      .join('\n')
   return ['### PR과 리뷰', '', pick('pr-permission'), '', '## 끝내기', '', pick('pr-body-path'), ''].join('\n')
 }
 
@@ -451,7 +447,11 @@ test('옛 틀 그대로인 PR 생성 허락과 PR 본문 위치 항목은 새 �
   assert.match(result.text, /^- \*\*PR 생성은 지시서가 허락한 경우에만 한다\.\*\* .*<!-- orch-rule: pr-permission -->$/m)
   assert.match(result.text, /^ {2}- base 는 main 이고/m, '자리표시자를 채운 사본 줄을 지킨다')
   assert.match(result.text, /^ {2}- 제목과 본문은 저장소 PR 양식 을 따른다\.$/m)
-  assert.match(result.text, /^3\. PR 본문은 시작 메시지가 안내한 위치에 쓴다\..*<!-- orch-rule: pr-body-path -->\n {3}- PR 생성이 허락됐으면 그 파일로 PR을 연다\.$/m, '틀에 새로 생긴 하위 줄을 틀 순서대로 더한다')
+  assert.match(
+    result.text,
+    /^3\. PR 본문은 시작 메시지가 안내한 위치에 쓴다\..*<!-- orch-rule: pr-body-path -->\n {3}- PR 생성이 허락됐으면 그 파일로 PR을 연다\.$/m,
+    '틀에 새로 생긴 하위 줄을 틀 순서대로 더한다',
+  )
   assert.doesNotMatch(result.text, /허락 줄이 PR 을 허락했으면/)
   assert.match(result.text, /`from-workers\/pending\/<워크트리 이름>\/`/, '틀이 바꾼 반환 자리 줄은 새 틀 줄로 바꾼다')
   assert.doesNotMatch(result.text, /handoff\/pending/, '옛 반환 자리 줄을 남기지 않는다')
@@ -483,9 +483,11 @@ test('sync-common 의 마지막 줄은 새 형식 안내의 전환 상태이고 
   writeFileSync(file, OLD_PR_ITEMS.replace('  - 저장소가 더한 하위 규칙.\n', ''))
   writeFileSync(templateFile, frontmatterTemplate())
   const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
-  const sync = (...args: string[]) => spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
-    encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: templateFile },
-  })
+  const sync = (...args: string[]) =>
+    spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: templateFile },
+    })
   const preview = sync()
   assert.equal(preview.status, 0, preview.stderr)
   assert.match(preview.stdout, /SYNC-PREVIEW .*\nSYNC-FRONTMATTER pending: pr-permission, pr-body-path\n$/)

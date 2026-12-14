@@ -19,17 +19,35 @@ const TABLE = JSON.stringify([
 ])
 
 function setup(t: TestContext) {
-  const saved = { ...process.env }, repo = tempDir('pr-rows-flow-', t)
-  t.after(() => { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved) })
-  mkdirSync(join(repo, '.omc')); mkdirSync(join(repo, '.orch'))
+  const saved = { ...process.env },
+    repo = tempDir('pr-rows-flow-', t)
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+    Object.assign(process.env, saved)
+  })
+  mkdirSync(join(repo, '.omc'))
+  mkdirSync(join(repo, '.orch'))
   process.env.ORCH_DIR = join(repo, '.orch')
   process.env.HOME = repo
   process.env.GIT_CEILING_DIRECTORIES = repo
   const file = join(repo, '.omc/board.json')
-  write(file, { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': '/repo', pr: 77,
+  write(file, {
+    id: 'a',
+    status: 'doing',
+    feature: 'docs/features/a',
+    'feature-repo': '/repo',
+    pr: 77,
     workers: [{ worktree: 'd', role: 'impl', pr: 77, 'feature-steps': '2', status: 'done' }],
-    details: [{ text: '1. 기능 spec', done: true }, { text: '2. 기능 technical-design', done: false }] })
-  const ok = (args: string[]) => { const done = run(file, args); assert.equal(done.code, 0, done.stderr); return done.stdout }
+    details: [
+      { text: '1. 기능 spec', done: true },
+      { text: '2. 기능 technical-design', done: false },
+    ],
+  })
+  const ok = (args: string[]) => {
+    const done = run(file, args)
+    assert.equal(done.code, 0, done.stderr)
+    return done.stdout
+  }
   // 루프의 차례 알림 한 틱. 전송에 성공한 알림만 기록에 남긴다
   let records: Record<string, ReadyNotice> = {}
   const tick = (sendOk = true) => {
@@ -120,14 +138,21 @@ test('마지막 PR 줄 머지의 반영 계획은 끝나지 않은 기능 verify
   const repo = tempDir('pr-rows-final-', t)
   const row = { id: 'r1', number: 1, name: '저장', requirements: [], after: [], status: '작업 중', prs: [{ repo: '', number: 101 }] }
   const steps = [
-    { number: 1, done: true, text: '1. 기능 spec' }, { number: 2, done: true, text: '2. 기능 technical-design' },
-    { number: 3, done: false, text: '3. 기능 verify' }]
+    { number: 1, done: true, text: '1. 기능 spec' },
+    { number: 2, done: true, text: '2. 기능 technical-design' },
+    { number: 3, done: false, text: '3. 기능 verify' },
+  ]
   const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo, details: steps.map((one) => ({ text: one.text, done: one.done })), 'pr-rows': [row] }
   const pending = featureAdvance(repo, item, steps, '101')
   assert.ok(pending && !('problem' in pending))
   assert.deepEqual([pending.rows, pending.status, pending.lastStage], ['merge', 'doing', false])
   // 남은 단계가 끝났으면 마지막 PR 머지가 항목을 끝낸다
-  const finished = featureAdvance(repo, { ...item, details: steps.map((one) => ({ text: one.text, done: true })) }, steps.map((one) => ({ ...one, done: true })), '101')
+  const finished = featureAdvance(
+    repo,
+    { ...item, details: steps.map((one) => ({ text: one.text, done: true })) },
+    steps.map((one) => ({ ...one, done: true })),
+    '101',
+  )
   assert.ok(finished && !('problem' in finished))
   assert.deepEqual([finished.status, finished.lastStage], ['done', true])
 })

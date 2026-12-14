@@ -67,13 +67,7 @@ export function verdict(files: ForkFiles, settings: RefreshSettings): Verdict {
 }
 
 // 도는 큐에서 이 PR 보다 앞에 있고 겹치는 PR 의 번호. 없으면 null. queue 는 차례 기록의 남은 PR 이고, changed 는 그 PR 이 바꾼 파일이다
-export function aheadInQueue(
-  number: number,
-  files: ForkFiles,
-  queue: readonly number[],
-  changed: (pr: number) => string[] | null,
-  settings: RefreshSettings,
-): number | null {
+export function aheadInQueue(number: number, files: ForkFiles, queue: readonly number[], changed: (pr: number) => string[] | null, settings: RefreshSettings): number | null {
   const at = queue.indexOf(number)
   const ahead = at >= 0 ? queue.slice(0, at) : queue
   for (const other of ahead) {
@@ -90,10 +84,7 @@ export type RefreshRecord = { base: string; from: string; at: string; action: 'u
 export function isRecord(value: unknown): value is RefreshRecord {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const row = value as Record<string, unknown>
-  return (
-    typeof row.base === 'string' && typeof row.from === 'string' && typeof row.at === 'string' &&
-    (row.action === 'update' || row.action === 'worker') && typeof row.value === 'string'
-  )
+  return typeof row.base === 'string' && typeof row.from === 'string' && typeof row.at === 'string' && (row.action === 'update' || row.action === 'worker') && typeof row.value === 'string'
 }
 
 // 루프가 건 최신화 가운데 CI 가 아직 도는 것으로 셀 기록인지. head 는 그 PR 의 지금 HEAD, ci 는 이번 틱의 CI 상태다.

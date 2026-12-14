@@ -14,7 +14,9 @@ const bodies = new Map<string, Function>()
 
 export class FunctionBox extends Box {
   // 같은 Box에서 CLI 결과를 대조할 때 사용한다.
-  cli(args: string[], extra: EnvChange = {}): Result { return super.run(args, extra) }
+  cli(args: string[], extra: EnvChange = {}): Result {
+    return super.run(args, extra)
+  }
 
   override run(args: string[], extra: EnvChange = {}, opts: { command?: string[]; input?: string; cwd?: string } = {}): Result {
     if (opts.command || opts.input !== undefined || opts.cwd) return super.run(args, extra, opts)
@@ -31,14 +33,20 @@ export class FunctionBox extends Box {
         source = fs.readFileSync(file, 'utf8')
         const rules: FakeRule[] = JSON.parse(fs.readFileSync(`${file}.rules.json`, 'utf8'))
         if (rules.some((rule) => rule.prelude !== undefined)) return spawnSync(command, argv, options)
-      } catch { return spawnSync(command, argv, options) }
+      } catch {
+        return spawnSync(command, argv, options)
+      }
       if (!source.startsWith(`#!${process.execPath}\n`)) return spawnSync(command, argv, options)
       const chunks: Buffer[][] = [[], []]
       const exit = Symbol('exit')
       const fake = {
-        argv: [process.execPath, file, ...argv], env: options.env,
+        argv: [process.execPath, file, ...argv],
+        env: options.env,
         exitCode: 0,
-        exit(code = fake.exitCode): never { fake.exitCode = code; throw exit },
+        exit(code = fake.exitCode): never {
+          fake.exitCode = code
+          throw exit
+        },
       }
       const writeSync = (fd: number, data: string | Uint8Array) => {
         if (fd !== 1 && fd !== 2) throw new Error(`지원하지 않는 fd: ${fd}`)
@@ -46,27 +54,29 @@ export class FunctionBox extends Box {
         chunks[fd - 1].push(bytes)
         return bytes.length
       }
-      const readFileSync = (file: any, ...rest: any[]) => file === 0
-        ? (options.input ?? '')
-        : (fs.readFileSync as Function)(file, ...rest)
+      const readFileSync = (file: any, ...rest: any[]) => (file === 0 ? (options.input ?? '') : (fs.readFileSync as Function)(file, ...rest))
       try {
         let body = bodies.get(source)
         if (!body) {
           body = new Function('require', 'process', source.replace(/^#![^\n]*\n/, ''))
           bodies.set(source, body)
         }
-        body((name: string) => name === 'node:fs' ? { ...fs, readFileSync, writeSync } : require(name), fake)
+        body((name: string) => (name === 'node:fs' ? { ...fs, readFileSync, writeSync } : require(name)), fake)
       } catch (error) {
         if (error !== exit) {
           fake.exitCode = 1
-          chunks[1].push(Buffer.from(`${error instanceof Error ? error.stack ?? error.message : String(error)}\n`))
+          chunks[1].push(Buffer.from(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`))
         }
       }
       return { status: fake.exitCode, signal: null, stdout: Buffer.concat(chunks[0]), stderr: Buffer.concat(chunks[1]) }
     }) as typeof spawnSync
     const code = main(args, {
-      env, spawn,
-      write(fd, text) { if (fd === 1) stdout += text; else stderr += text },
+      env,
+      spawn,
+      write(fd, text) {
+        if (fd === 1) stdout += text
+        else stderr += text
+      },
     })
     return { code, stdout, stderr }
   }

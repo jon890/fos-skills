@@ -118,7 +118,6 @@ export function pendingStep(item: Json): string | null {
   return null
 }
 
-
 export type StageOptions = {
   autoAdvance: boolean
   steps: ReadonlyMap<string, { mark: 'auto' | 'ask' | 'wait' | null; step: string; launches: ReadonlyArray<{ dispatch: string; branch: string | null }> }>
@@ -148,8 +147,7 @@ export function stalledStages(items: Json[], live: ReadonlySet<string>, branches
     const name = worktree ? basename(worktree) : null
     const byBranch = branch ? (branches.get(branch) ?? null) : null
     if (launched) {
-      if (options.openPrs === null || itemBusy({ worktree, branch, pr: [...prNumbers(item.pr)] }, fact.launches,
-        { paths: live, dispatches: options.dispatches }, branches, options.openPrs)) continue
+      if (options.openPrs === null || itemBusy({ worktree, branch, pr: [...prNumbers(item.pr)] }, fact.launches, { paths: live, dispatches: options.dispatches }, branches, options.openPrs)) continue
     } else if (liveWorkerOn({ worktree, branch }, live, branches)) continue
     const path = byBranch ?? (name ? (pathsByName.get(name) ?? null) : null)
     if (path && recent(path)) continue
@@ -231,9 +229,10 @@ export function readRecords(value: unknown): {
     const e = obj(v)
     if (typeof e.run !== 'string' || (e.reason !== 'idle' && e.reason !== 'exited')) continue
     const movedAt = typeof e.movedAt === 'number' ? e.movedAt : null
-    workers[k] = e.reason === 'idle'
-      ? { run: e.run, reason: 'idle', movedAt, nudged: typeof e.nudged === 'boolean' ? e.nudged : true, fired: typeof e.fired === 'boolean' ? e.fired : true }
-      : { run: e.run, reason: 'exited', movedAt }
+    workers[k] =
+      e.reason === 'idle'
+        ? { run: e.run, reason: 'idle', movedAt, nudged: typeof e.nudged === 'boolean' ? e.nudged : true, fired: typeof e.fired === 'boolean' ? e.fired : true }
+        : { run: e.run, reason: 'exited', movedAt }
   }
   const stages: Record<string, StageRecord> = {}
   for (const [k, v] of Object.entries(obj(body.stages))) {

@@ -48,14 +48,16 @@ export function selectedCodexAccount(): CodexAccount {
   if (!selected) return fail('Orca 가 새 worker 에 쓸 Codex 계정을 확인하지 못했')
   const { id, accounts, result } = selected
   const system = isObject(result.systemDefault) ? result.systemDefault : {}
-  const chosen = id === null ? [system] : accounts.filter(a => a.id === id)
-  const home = id === null ? process.env.ORCH_SYSTEM_CODEX_HOME || join(homedir(), '.codex')
-    : join(process.env.ORCA_CODEX_ACCOUNTS || join(homedir(), 'Library/Application Support/Orca/codex-accounts'), id, 'home')
+  const chosen = id === null ? [system] : accounts.filter((a) => a.id === id)
+  const home =
+    id === null
+      ? process.env.ORCH_SYSTEM_CODEX_HOME || join(homedir(), '.codex')
+      : join(process.env.ORCA_CODEX_ACCOUNTS || join(homedir(), 'Library/Application Support/Orca/codex-accounts'), id, 'home')
   if (id !== null && !existsSync(home)) return fail('Orca 의 Codex 계정 홈을 찾지 못했')
   const creator = chosen.length === 1 ? providerId(id === null ? { providerAccountId: chosen[0].providerAccountId } : chosen[0]) : null
   // 하나의 세션 생성 ID 를 둘 이상의 Orca 계정이 쓰면 기록의 실제 계정을 알 수 없다.
-  const others = id === null ? accounts : [...accounts.filter(a => a.id !== id), system]
-  const duplicate = creator !== null && others.some(a => a.workspaceAccountId === creator || a.providerAccountId === creator)
+  const others = id === null ? accounts : [...accounts.filter((a) => a.id !== id), system]
+  const duplicate = creator !== null && others.some((a) => a.workspaceAccountId === creator || a.providerAccountId === creator)
   return { home, id, creatorId: duplicate ? null : creator, failure: null }
 }
 
@@ -63,7 +65,7 @@ export function selectedClaudeAccount(root = profilesRoot()): ClaudeAccount | nu
   const selected = list('claude')
   if (!selected) return null
   const { id, accounts, result } = selected
-  const matches = accounts.filter(a => a.id === id)
+  const matches = accounts.filter((a) => a.id === id)
   const managed = matches.length === 1 ? matches[0] : undefined
   if (id !== null && managed?.authMethod !== 'subscription-oauth') return null
   const home = id === null ? result.systemDefaultHome : managed?.home

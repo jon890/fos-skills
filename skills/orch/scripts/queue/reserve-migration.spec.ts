@@ -28,7 +28,7 @@ let repo: string
 let env: NodeJS.ProcessEnv
 // 메모리 모델의 꾸밈(github 도우미가 쓴다)과 받은 호출(`<메서드> <인자>` 줄)
 let memory: MemorySpec
-const gh = { calls: () => existsSync(join(tmp, 'memory-calls')) ? readFileSync(join(tmp, 'memory-calls'), 'utf8').split('\n').filter(Boolean) : [] }
+const gh = { calls: () => (existsSync(join(tmp, 'memory-calls')) ? readFileSync(join(tmp, 'memory-calls'), 'utf8').split('\n').filter(Boolean) : []) }
 
 function git(args: string[], cwd = repo): void {
   const done = spawnSync('git', args, { cwd, encoding: 'utf8', env })
@@ -102,7 +102,9 @@ function useDiffGit(diff: { stdout?: string; code?: number }): void {
   assert.equal(found.status, 0, found.stderr)
   const bin = join(tmp, 'bin')
   mkdirSync(bin)
-  writeFileSync(join(bin, 'git'), `#!/usr/bin/env node
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process')
 const args = process.argv.slice(2)
 if (args.includes('diff') && args.includes('--name-status') && args.includes('-M')) {
@@ -116,7 +118,9 @@ const done = spawnSync(${JSON.stringify(found.stdout.trim())}, args, { encoding:
 if (done.stdout) process.stdout.write(done.stdout)
 if (done.stderr) process.stderr.write(done.stderr)
 process.exit(done.status === null ? 1 : done.status)
-`, { mode: 0o755 })
+`,
+    { mode: 0o755 },
+  )
   chmodSync(join(bin, 'git'), 0o755)
   env.PATH = `${bin}${delimiter}${env.PATH ?? ''}`
 }
@@ -215,28 +219,49 @@ describe('예약', () => {
     git(['add', '.'])
     git(['commit', '-q', '-m', 'java migration'])
     git(['push', '-q', 'origin', 'main'])
-    write(join(repo, '.orch', 'config.json'), JSON.stringify({ migrations: {
-      dirs: { api: 'db/api' }, watch: { api: ['src/main/java/db/migration'] },
-    } }))
+    write(
+      join(repo, '.orch', 'config.json'),
+      JSON.stringify({
+        migrations: {
+          dirs: { api: 'db/api' },
+          watch: { api: ['src/main/java/db/migration'] },
+        },
+      }),
+    )
     github({ open: [] })
     assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V11 db/api/V11__add_index.sql\n')
   })
 
   test('--kind java 는 watch 폴더에 대소문자를 지킨 .java 경로를 내고 SQL 과 같은 번호 공간을 쓴다', () => {
-    write(join(repo, '.orch', 'config.json'), JSON.stringify({ migrations: {
-      dirs: { api: 'db/api' }, watch: { api: ['src/main/java/db/migration'] },
-    } }))
+    write(
+      join(repo, '.orch', 'config.json'),
+      JSON.stringify({
+        migrations: {
+          dirs: { api: 'db/api' },
+          watch: { api: ['src/main/java/db/migration'] },
+        },
+      }),
+    )
     const java = ['--module', 'api', '--name', 'GroupSettingBackfill', '--kind', 'java', '--branch', 'feat-a']
     assert.equal(ok(reserve(java)), 'RESERVED api V4 src/main/java/db/migration/V4__GroupSettingBackfill.java\n')
     assert.equal(ok(reserve(java)), 'RESERVED api V4 src/main/java/db/migration/V4__GroupSettingBackfill.java reused\n')
     assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-c'])), 'RESERVED api V5 db/api/V5__add_index.sql\n')
-    assert.deepEqual(reservations().map((r) => r.name), ['GroupSettingBackfill', 'add_index'])
+    assert.deepEqual(
+      reservations().map((r) => r.name),
+      ['GroupSettingBackfill', 'add_index'],
+    )
   })
 
   test('--kind java 는 watch 폴더가 여럿이면 --dir 로 고르고 dirs 에 없는 모듈도 받는다', () => {
-    write(join(repo, '.orch', 'config.json'), JSON.stringify({ migrations: {
-      dirs: { api: 'db/api' }, watch: { batch: ['batch/java/db/migration', 'batch/legacy/db/migration'] },
-    } }))
+    write(
+      join(repo, '.orch', 'config.json'),
+      JSON.stringify({
+        migrations: {
+          dirs: { api: 'db/api' },
+          watch: { batch: ['batch/java/db/migration', 'batch/legacy/db/migration'] },
+        },
+      }),
+    )
     const args = ['--module', 'batch', '--name', 'Backfill', '--kind', 'java', '--branch', 'feat-a']
     const missing = reserve(args)
     assert.equal(missing.status, 2, missing.stdout + missing.stderr)
@@ -249,9 +274,15 @@ describe('예약', () => {
 
   test('--kind java 의 설명만 바꾼 --again --rename 은 번호를 유지하고 클래스 이름을 고친다', () => {
     git(['checkout', '-q', '-B', 'feat-a'])
-    write(join(repo, '.orch', 'config.json'), JSON.stringify({ migrations: {
-      dirs: { api: 'db/api' }, watch: { api: ['src/main/java/db/migration'] },
-    } }))
+    write(
+      join(repo, '.orch', 'config.json'),
+      JSON.stringify({
+        migrations: {
+          dirs: { api: 'db/api' },
+          watch: { api: ['src/main/java/db/migration'] },
+        },
+      }),
+    )
     const args = ['--module', 'api', '--name', 'OldTitle', '--kind', 'java', '--branch', 'feat-a']
     const oldPath = 'src/main/java/db/migration/V4__OldTitle.java'
     const newPath = 'src/main/java/db/migration/V4__NewTitle.java'
@@ -263,7 +294,10 @@ describe('예약', () => {
     )
     assert.equal(existsSync(join(repo, oldPath)), false)
     assert.equal(readFileSync(join(repo, newPath), 'utf8'), 'public class V4__NewTitle {}\n// V4__OldTitleExtra\n')
-    assert.deepEqual(reservations().map((r) => [r.label, r.name, r.path]), [['V4', 'NewTitle', newPath]])
+    assert.deepEqual(
+      reservations().map((r) => [r.label, r.name, r.path]),
+      [['V4', 'NewTitle', newPath]],
+    )
   })
 
   test('base 최고와 다른 브랜치의 열린 PR 을 넘는 번호를 작업 디렉터리의 브랜치로 예약한다', () => {
@@ -272,15 +306,18 @@ describe('예약', () => {
     assert.equal(out, 'RESERVED api V4 db/api/V4__add_index.sql\n')
     const [saved, ...rest] = reservations()
     assert.deepEqual(rest, [])
-    assert.deepEqual({ ...saved, at: typeof saved.at }, {
-      module: 'api',
-      version: [4],
-      label: 'V4',
-      branch: 'feat-a',
-      name: 'add_index',
-      path: 'db/api/V4__add_index.sql',
-      at: 'string',
-    })
+    assert.deepEqual(
+      { ...saved, at: typeof saved.at },
+      {
+        module: 'api',
+        version: [4],
+        label: 'V4',
+        branch: 'feat-a',
+        name: 'add_index',
+        path: 'db/api/V4__add_index.sql',
+        at: 'string',
+      },
+    )
     assert.ok(!Number.isNaN(Date.parse(saved.at as string)), `at 이 시각이 아니다: ${saved.at}`)
     assert.equal(existsSync(stateFile('migration-reservations.lock')), false, '잠금이 남았다')
   })
@@ -306,13 +343,15 @@ describe('예약', () => {
   test('두 프로세스가 동시에 다른 브랜치로 예약하면 서로 다른 번호를 받는다', async () => {
     git(['branch', 'feat-x'])
     git(['branch', 'feat-y'])
-    const done = await Promise.all([
-      reserveAsync(['--module', 'api', '--name', 'add index', '--branch', 'feat-x']),
-      reserveAsync(['--module', 'api', '--name', 'add index', '--branch', 'feat-y']),
-    ])
+    const done = await Promise.all([reserveAsync(['--module', 'api', '--name', 'add index', '--branch', 'feat-x']), reserveAsync(['--module', 'api', '--name', 'add index', '--branch', 'feat-y'])])
     const labels = done.map((d) => ok(d).trim().split(' ')[2]).sort()
     assert.deepEqual(labels, ['V4', 'V5'])
-    assert.deepEqual(reservations().map((r) => r.label).sort(), ['V4', 'V5'])
+    assert.deepEqual(
+      reservations()
+        .map((r) => r.label)
+        .sort(),
+      ['V4', 'V5'],
+    )
   })
 
   test('살아 있는 다른 pid 가 잠금을 쥐고 있으면 기다린 뒤 LOCK-TIMEOUT 과 4 다', () => {
@@ -552,7 +591,11 @@ describe('실패', () => {
   })
 
   test('--kind java 인데 그 모듈의 watch 폴더가 없거나, --kind 가 틀리거나, sql 에 --dir 를 주면 사용법 오류 2 다', () => {
-    for (const extra of [['--kind', 'java'], ['--kind', 'kotlin'], ['--dir', 'db/api']]) {
+    for (const extra of [
+      ['--kind', 'java'],
+      ['--kind', 'kotlin'],
+      ['--dir', 'db/api'],
+    ]) {
       const done = reserve(['--module', 'api', '--name', 'Backfill', '--branch', 'feat-a', ...extra])
       assert.equal(done.status, 2, `${extra.join(' ')}: ${done.stdout}${done.stderr}`)
       assert.equal(done.stdout, '')
@@ -603,22 +646,13 @@ describe('실패', () => {
     git(['commit', '-q', '-m', 'timestamp'])
     git(['push', '-q', 'origin', 'main'])
     github({ open: [] })
-    assert.equal(
-      ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])),
-      'RESERVED api V20261201234900 db/api/V20261201234900__add_index.sql\n',
-    )
-    assert.equal(
-      ok(reserve(['--module', 'api', '--name', 'other', '--branch', 'feat-c'])),
-      'RESERVED api V20261201234901 db/api/V20261201234901__other.sql\n',
-    )
+    assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V20261201234900 db/api/V20261201234900__add_index.sql\n')
+    assert.equal(ok(reserve(['--module', 'api', '--name', 'other', '--branch', 'feat-c'])), 'RESERVED api V20261201234901 db/api/V20261201234901__other.sql\n')
   })
 
   test('열린 PR 파일이 100개면 다시 읽어 그 뒤의 마이그레이션 번호를 피한다', () => {
     const filler = Array.from({ length: 100 }, (_, i) => `notes/${i}.md`)
-    const rest = [
-      ...filler.map((filename) => ({ filename, status: 'added' })),
-      { filename: 'db/api/V9__hidden.sql', status: 'added' },
-    ]
+    const rest = [...filler.map((filename) => ({ filename, status: 'added' })), { filename: 'db/api/V9__hidden.sql', status: 'added' }]
     github({
       open: [openPr(7, 'feat-b', ...filler)],
       extra: { url: ACME, files: rest },
@@ -652,7 +686,10 @@ describe('실패', () => {
     assert.equal(done.status, 1, done.stdout + done.stderr)
     assert.match(done.stdout, /^LOOKUP-FAIL /)
     assert.match(done.stdout, /저장소 주소/)
-    assert.equal(gh.calls().some((call) => call.startsWith('pulls.files ')), false)
+    assert.equal(
+      gh.calls().some((call) => call.startsWith('pulls.files ')),
+      false,
+    )
     assert.equal(existsSync(stateFile('migration-reservations.json')), false)
   })
 
@@ -660,7 +697,10 @@ describe('실패', () => {
     const filler = Array.from({ length: 99 }, (_, i) => `notes/${i}.md`)
     github({ open: [openPr(7, 'feat-b', ...filler)] })
     assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V3 db/api/V3__add_index.sql\n')
-    assert.equal(gh.calls().some((call) => call.startsWith('pulls.files ') || call.startsWith('repos.info ')), false)
+    assert.equal(
+      gh.calls().some((call) => call.startsWith('pulls.files ') || call.startsWith('repos.info ')),
+      false,
+    )
   })
 
   test('열린 PR 파일이 3000개에서 잘리면 git diff 의 마이그레이션 번호를 피한다', () => {
@@ -739,10 +779,13 @@ describe('ADR 예약', () => {
     git(['add', '.'])
     git(['commit', '-q', '-m', 'adr'])
     git(['push', '-q', 'origin', 'main'])
-    write(join(repo, '.orch', 'config.json'), JSON.stringify({
-      migrations: { dirs: { api: 'db/api' } },
-      adr: { dirs: { root: 'docs/adr', api: 'modules/api/docs/adr/', empty: 'empty/docs/adr' } },
-    }))
+    write(
+      join(repo, '.orch', 'config.json'),
+      JSON.stringify({
+        migrations: { dirs: { api: 'db/api' } },
+        adr: { dirs: { root: 'docs/adr', api: 'modules/api/docs/adr/', empty: 'empty/docs/adr' } },
+      }),
+    )
     github({ open: [openPr(7, 'feat-b', 'docs/adr/018-x.md', 'db/api/V3__b.sql')] })
   })
 
@@ -751,7 +794,13 @@ describe('ADR 예약', () => {
     assert.equal(ok(reserve(args)), 'RESERVED root ADR-019 docs/adr/019-reserve-adr-number.md\n')
     assert.equal(ok(reserve(args)), 'RESERVED root ADR-019 docs/adr/019-reserve-adr-number.md reused\n')
     assert.equal(ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'other', '--branch', 'feat-c'])), 'RESERVED root ADR-020 docs/adr/020-other.md\n')
-    assert.deepEqual(adrReservations().map((r) => [r.branch, r.label, r.name]), [['feat-a', 'ADR-019', 'reserve-adr-number'], ['feat-c', 'ADR-020', 'other']])
+    assert.deepEqual(
+      adrReservations().map((r) => [r.branch, r.label, r.name]),
+      [
+        ['feat-a', 'ADR-019', 'reserve-adr-number'],
+        ['feat-c', 'ADR-020', 'other'],
+      ],
+    )
     assert.equal(existsSync(stateFile('migration-reservations.json')), false, 'ADR 예약이 마이그레이션 예약 파일에 들어갔다')
   })
 
@@ -779,7 +828,10 @@ describe('ADR 예약', () => {
     assert.equal(ok(reserve([...args, '--again', '--rename'], { cwd: repo })), `RESERVED root ADR-B33 ${newPath} new ADR-B31\nRENAMED ${oldPath} ${newPath}\n`)
     assert.equal(existsSync(join(repo, oldPath)), false)
     assert.equal(readFileSync(join(repo, newPath), 'utf8'), '# ADR-B33\n\nADR-B33-a.md, ADR-B310, ADR-B29, ADR\n')
-    assert.deepEqual(adrReservations().map(({ version, label, path }) => [version, label, path]), [[[33], 'ADR-B33', newPath]])
+    assert.deepEqual(
+      adrReservations().map(({ version, label, path }) => [version, label, path]),
+      [[[33], 'ADR-B33', newPath]],
+    )
   })
 
   test('빈 ADR 폴더는 001 부터 예약한다', () => {
@@ -790,8 +842,14 @@ describe('ADR 예약', () => {
     seed([entry('feat-c', 'V20', '2026-10-27T00:00:00Z')])
     assert.equal(ok(reserve(['--kind', 'adr', '--module', 'api', '--name', 'b', '--branch', 'feat-a'])), 'RESERVED api ADR-004 modules/api/docs/adr/004-b.md\n')
     assert.equal(ok(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a'])), 'RESERVED api V21 db/api/V21__add_index.sql\n')
-    assert.deepEqual(reservations().map((r) => r.label), ['V20', 'V21'])
-    assert.deepEqual(adrReservations().map((r) => r.label), ['ADR-004'])
+    assert.deepEqual(
+      reservations().map((r) => r.label),
+      ['V20', 'V21'],
+    )
+    assert.deepEqual(
+      adrReservations().map((r) => r.label),
+      ['ADR-004'],
+    )
   })
 
   test('ADR 예약은 마이그레이션 예약 파일이 깨져도 받는다', () => {
@@ -801,10 +859,7 @@ describe('ADR 예약', () => {
 
   test('ADR 예약도 브랜치가 사라지면 다음 ADR 예약이 지운다', () => {
     write(stateFile('adr-reservations.json'), JSON.stringify({ reservations: [adrEntry('feat-old', 'ADR-019', OLD)] }))
-    assert.equal(
-      ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'a', '--branch', 'feat-a'])),
-      'PRUNED root ADR-019 feat-old\nRESERVED root ADR-019 docs/adr/019-a.md\n',
-    )
+    assert.equal(ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'a', '--branch', 'feat-a'])), 'PRUNED root ADR-019 feat-old\nRESERVED root ADR-019 docs/adr/019-a.md\n')
   })
 
   test('--prune 은 두 예약 파일을 모두 정리하고 수를 합친다', () => {
@@ -813,7 +868,10 @@ describe('ADR 예약', () => {
     const done = reserve(['--prune'])
     assert.equal(ok(done), 'PRUNED api V4 feat-old\nPRUNED root ADR-019 feat-old\nPRUNED-INVALID 1\nPRUNE-DONE 2\n')
     assert.match(done.stderr, /경고: 형식이 틀린 ADR 예약 1 개를 건너뛴다/)
-    assert.deepEqual(reservations().map((r) => r.branch), ['feat-a'])
+    assert.deepEqual(
+      reservations().map((r) => r.branch),
+      ['feat-a'],
+    )
     assert.deepEqual(adrReservations(), [])
   })
 
@@ -843,7 +901,10 @@ describe('ADR 예약', () => {
     )
     assert.equal(existsSync(join(repo, oldPath)), false)
     assert.equal(readFileSync(join(repo, newPath), 'utf8'), '# ADR-019 old\n')
-    assert.deepEqual(adrReservations().map((r) => [r.label, r.name, r.path]), [['ADR-019', 'new-title', newPath]])
+    assert.deepEqual(
+      adrReservations().map((r) => [r.label, r.name, r.path]),
+      [['ADR-019', 'new-title', newPath]],
+    )
   })
 
   function commitDated(): void {
@@ -864,7 +925,10 @@ describe('ADR 예약', () => {
     assert.equal(clash.status, 2, clash.stdout + clash.stderr)
     assert.match(clash.stderr, /ADR-20261208 \/ cache-key/)
     assert.equal(clash.stdout, '')
-    assert.deepEqual(adrReservations().map((r) => r.name), ['new-decision', 'another-one'])
+    assert.deepEqual(
+      adrReservations().map((r) => r.name),
+      ['new-decision', 'another-one'],
+    )
     assert.equal(
       ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'after reject', '--branch', 'feat-e', '--date', '2026-12-08'])),
       'RESERVED root ADR-20261208 docs/adr/ADR-20261208-after-reject.md\n',
@@ -918,10 +982,7 @@ describe('ADR 예약', () => {
     commitDated()
     const args = ['--kind', 'adr', '--module', 'root', '--name', 'new decision', '--branch', 'feat-a', '--date', '2026-12-08']
     assert.equal(ok(reserve(args)), 'RESERVED root ADR-20261208 docs/adr/ADR-20261208-new-decision.md\n')
-    assert.equal(
-      ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'new decision', '--branch', 'feat-a'])),
-      'RESERVED root ADR-20261208 docs/adr/ADR-20261208-new-decision.md reused\n',
-    )
+    assert.equal(ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'new decision', '--branch', 'feat-a'])), 'RESERVED root ADR-20261208 docs/adr/ADR-20261208-new-decision.md reused\n')
   })
 
   test('날짜 꼴에서 설명만 바꾼 --again 은 날짜를 유지한다', () => {
@@ -929,10 +990,7 @@ describe('ADR 예약', () => {
     git(['checkout', '-q', '-B', 'feat-a'])
     const oldPath = 'docs/adr/ADR-20261208-old-title.md'
     const newPath = 'docs/adr/ADR-20261208-new-title.md'
-    assert.equal(
-      ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'old title', '--branch', 'feat-a', '--date', '2026-12-08'], { cwd: repo })),
-      `RESERVED root ADR-20261208 ${oldPath}\n`,
-    )
+    assert.equal(ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'old title', '--branch', 'feat-a', '--date', '2026-12-08'], { cwd: repo })), `RESERVED root ADR-20261208 ${oldPath}\n`)
     write(join(repo, oldPath), '# ADR-20261208 old\n')
     assert.equal(
       ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'new title', '--branch', 'feat-a', '--again', '--rename'], { cwd: repo })),
@@ -951,16 +1009,16 @@ describe('ADR 예약', () => {
     const done = reserve(['--kind', 'adr', '--module', 'root', '--name', 'cache key', '--branch', 'feat-a', '--again'])
     assert.equal(done.status, 2, done.stdout + done.stderr)
     assert.match(done.stderr, /cache-key/)
-    assert.deepEqual(adrReservations().map((r) => [r.label, r.name]), [['ADR-20261208', 'old-title']])
+    assert.deepEqual(
+      adrReservations().map((r) => [r.label, r.name]),
+      [['ADR-20261208', 'old-title']],
+    )
   })
 
   test('열린 PR 의 같은 날 다른 설명은 받고 같은 설명은 거부한다', () => {
     commitDated()
     github({ open: [openPr(7, 'feat-b', 'docs/adr/ADR-20261208-from-pr.md')] })
-    assert.equal(
-      ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'another', '--branch', 'feat-a', '--date', '2026-12-08'])),
-      'RESERVED root ADR-20261208 docs/adr/ADR-20261208-another.md\n',
-    )
+    assert.equal(ok(reserve(['--kind', 'adr', '--module', 'root', '--name', 'another', '--branch', 'feat-a', '--date', '2026-12-08'])), 'RESERVED root ADR-20261208 docs/adr/ADR-20261208-another.md\n')
     const clash = reserve(['--kind', 'adr', '--module', 'root', '--name', 'from pr', '--branch', 'feat-c', '--date', '2026-12-08'])
     assert.equal(clash.status, 2, clash.stdout + clash.stderr)
     assert.match(clash.stderr, /from-pr/)
@@ -986,7 +1044,12 @@ describe('ADR 예약', () => {
     write(join(repo, 'db', 'api', 'V3__add_index.sql'), 'create index i on t(c);\n')
     const done = reserve(['--module', 'api', '--name', 'add_unique_index', '--branch', 'feat-a', '--again', 'V3', '--rename'], { cwd: repo })
     assert.equal(ok(done), 'RESERVED api V3 db/api/V3__add_unique_index.sql same\nRENAMED db/api/V3__add_index.sql db/api/V3__add_unique_index.sql\n')
-    assert.deepEqual(reservations().map((r) => `${r.label} ${r.name}`).sort(), ['V3 add_unique_index', 'V4 other'])
+    assert.deepEqual(
+      reservations()
+        .map((r) => `${r.label} ${r.name}`)
+        .sort(),
+      ['V3 add_unique_index', 'V4 other'],
+    )
     // 없는 번호는 2 이고 예약을 바꾸지 않는다
     const missing = reserve(['--module', 'api', '--name', 'x', '--branch', 'feat-a', '--again=V9'], { cwd: repo })
     assert.equal(missing.status, 2, missing.stdout + missing.stderr)
@@ -1030,9 +1093,15 @@ describe('ADR 예약', () => {
 
   test('--kind java 의 번호를 바꾼 --again --rename 은 옛 번호를 이름에 가진 리소스 폴더도 옮기고 파일 안에 남은 옛 번호를 경고한다', () => {
     git(['checkout', '-q', '-B', 'feat-a'])
-    write(join(repo, '.orch', 'config.json'), JSON.stringify({ migrations: {
-      dirs: { api: 'db/api' }, watch: { api: ['src/main/java/db/migration'] },
-    } }))
+    write(
+      join(repo, '.orch', 'config.json'),
+      JSON.stringify({
+        migrations: {
+          dirs: { api: 'db/api' },
+          watch: { api: ['src/main/java/db/migration'] },
+        },
+      }),
+    )
     github({ open: [openPr(7, 'feat-b', 'db/api/V20261206142822__b.sql')] })
     const args = ['--module', 'api', '--name', 'PaymentPlaybook', '--kind', 'java', '--branch', 'feat-a']
     const oldPath = 'src/main/java/db/migration/V20261206142823__PaymentPlaybook.java'
@@ -1052,19 +1121,13 @@ describe('ADR 예약', () => {
     github({ open: [openPr(7, 'feat-b', 'db/api/V20261206142823__b.sql'), openPr(8, 'feat-a', oldPath)] })
 
     const done = reserve([...args, '--again', '--rename'], { cwd: repo })
-    assert.equal(
-      ok(done),
-      `RESERVED api V20261206142824 ${newPath} new V20261206142823\nRENAMED ${oldPath} ${newPath}\nRENAMED ${oldDir} ${newDir}\n`,
-    )
+    assert.equal(ok(done), `RESERVED api V20261206142824 ${newPath} new V20261206142823\nRENAMED ${oldPath} ${newPath}\nRENAMED ${oldDir} ${newDir}\n`)
     assert.equal(existsSync(join(repo, newDir, 'PLAYBOOK.md')), true)
     assert.equal(existsSync(join(repo, oldDir)), false)
     assert.equal(existsSync(join(repo, unrelated)), true, '번호 뒤에 숫자가 더 붙은 경로는 같은 번호가 아니라 옮기지 않는다')
     assert.equal(existsSync(join(repo, otherModule)), true, '같은 번호를 쓰는 다른 모듈의 마이그레이션은 그 모듈의 예약이라 옮기지 않는다')
     assert.equal(porcelain([`${oldDir}/PLAYBOOK.md`, `${newDir}/PLAYBOOK.md`], repo), `R  ${oldDir}/PLAYBOOK.md -> ${newDir}/PLAYBOOK.md\n`)
-    assert.equal(
-      readFileSync(join(repo, newPath), 'utf8'),
-      'public class V20261206142824__PaymentPlaybook {\n  static final String SUFFIX = "-20261206142823";\n}\n',
-    )
+    assert.equal(readFileSync(join(repo, newPath), 'utf8'), 'public class V20261206142824__PaymentPlaybook {\n  static final String SUFFIX = "-20261206142823";\n}\n')
     assert.match(done.stderr, /옛 번호 20261206142823 가 파일 안에 남았다/)
     assert.match(done.stderr, new RegExp(`^  ${newPath.replace(/\./g, '\\.')}:2$`, 'm'))
   })

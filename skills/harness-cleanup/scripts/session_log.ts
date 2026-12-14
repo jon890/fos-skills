@@ -115,4 +115,3 @@ export function findSessionFiles(root: string, prefix: string): string[] {
     .filter((p) => !isSubagent(p) && pathStem(p).startsWith(prefix))
     .sort(pyPathCompare)
 }
-

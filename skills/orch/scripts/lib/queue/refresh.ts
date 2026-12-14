@@ -63,7 +63,11 @@ export function readRefresh(file: string): Record<string, RefreshRecord> {
 
 export function writeRefresh(file: string, repo: string, records: Record<string, RefreshRecord>): void {
   makeParent(file, repo)
-  const sorted = Object.fromEntries(Object.keys(records).sort((a, b) => Number(a) - Number(b)).map((key) => [key, records[key]]))
+  const sorted = Object.fromEntries(
+    Object.keys(records)
+      .sort((a, b) => Number(a) - Number(b))
+      .map((key) => [key, records[key]]),
+  )
   const temporary = `${file}.tmp`
   writeFileSync(temporary, `${JSON.stringify(sorted, null, 2)}\n`, 'utf8')
   renameSync(temporary, file)

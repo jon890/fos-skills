@@ -18,14 +18,17 @@ function bin(name: string, body: string, shebang = '#!/usr/bin/env node'): strin
   return file
 }
 
-const FAKE = bin('fake', `const fs = require('node:fs')
+const FAKE = bin(
+  'fake',
+  `const fs = require('node:fs')
 const args = process.argv.slice(2)
 fs.appendFileSync(process.env.FAKE_LOG, args.join(' ') + '\\n')
 if (args[0] === 'fail') { fs.writeSync(2, 'boom\\n'); process.exit(4) }
 if (args[0] === 'stdin') { fs.writeSync(1, fs.readFileSync(0, 'utf8').toUpperCase()); process.exit() }
 if (args[0] === 'code') { process.stdout.write('set\\n'); process.exitCode = 6 }
 else { fs.writeSync(1, JSON.stringify({ ok: true, who: process.env.WHO ?? null }) + '\\n'); process.exit(0) }
-`)
+`,
+)
 
 describe('가짜 실행 파일 평가', () => {
   test('평가 결과가 실제로 띄운 결과와 종료 코드, stdout, stderr 모두 같다', () => {
@@ -65,7 +68,10 @@ describe('가짜 실행 파일 평가', () => {
     assert.equal(isNodeBin(bin('abs', '', `#!${process.execPath}`)), true)
     assert.equal(isNodeBin(shell), false)
     const passed: string[][] = []
-    const run = inprocRunner([FAKE], (argv) => { passed.push(argv); return 'fallback' })
+    const run = inprocRunner([FAKE], (argv) => {
+      passed.push(argv)
+      return 'fallback'
+    })
     assert.equal(run([shell, 'x']), 'fallback')
     assert.equal((run([FAKE, 'ok'], { env: { FAKE_LOG: join(dir, 'run.log') } }) as { code: number }).code, 0)
     assert.deepEqual(passed, [[shell, 'x']])

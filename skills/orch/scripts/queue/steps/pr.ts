@@ -26,14 +26,23 @@ export async function field(stepContext: StepContext, state: StepState, n: strin
 }
 
 export type GatePr = {
-  state: string; headRefOid: string; headRefName: string; baseRefName: string; mergeable: string; mergeCommit?: { oid?: string } | null
+  state: string
+  headRefOid: string
+  headRefName: string
+  baseRefName: string
+  mergeable: string
+  mergeCommit?: { oid?: string } | null
 }
 
 // 대기 앞뒤로 상태와 HEAD 를 같은 응답에서 읽는다. 공유 캐시는 쓰지 않는다.
 export async function gatePr(stepContext: StepContext, state: StepState, n: string): Promise<GatePr> {
   const raw = await field(stepContext, state, n, 'state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit', '.')
   let pr: GatePr | undefined
-  try { pr = JSON.parse(raw) as GatePr } catch { /* 조회 실패는 아래에서 처리한다 */ }
+  try {
+    pr = JSON.parse(raw) as GatePr
+  } catch {
+    /* 조회 실패는 아래에서 처리한다 */
+  }
   if (!pr?.state) stop(`${n} PR 상태 조회 실패`)
   return pr
 }
@@ -43,8 +52,11 @@ export function followedBaseMerge(state: StepState, pr: GatePr): boolean {
   const p = state.p
   if (pr.headRefName !== p.branch || pr.baseRefName !== p.base || !/^[a-f0-9]{40}$/.test(pr.headRefOid)) return false
   const base = baseHead(state.repoDir, p.base)
-  return base.ok && fetchPrHead(state.repoDir, { number: Number(p.n), headRefName: p.branch,
-    headRefOid: pr.headRefOid, isCrossRepository: p.cross }).ok && baseMergesOnly(state.repoDir, pr.headRefOid, p.ph, p.base)
+  return (
+    base.ok &&
+    fetchPrHead(state.repoDir, { number: Number(p.n), headRefName: p.branch, headRefOid: pr.headRefOid, isCrossRepository: p.cross }).ok &&
+    baseMergesOnly(state.repoDir, pr.headRefOid, p.ph, p.base)
+  )
 }
 
 // GitHub 가 PR 의 update-branch 로 만든 커밋의 committer 다(web-flow)

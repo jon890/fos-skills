@@ -16,8 +16,7 @@ function check(spec: string, flags: string[] = [], design = DESIGN) {
 }
 
 test('대리 결정 조회는 사용자와 작성자 결정 없이 결정 ID, 날짜, 답을 출력한다', () => {
-  const spec = VALID_REQ.replace('사용자 2026-11-02', PROXY).replace('| 작성자 |', '| 작성자(위임) |')
-    .replace('확인: 2026-11-02\n', '')
+  const spec = VALID_REQ.replace('사용자 2026-11-02', PROXY).replace('| 작성자 |', '| 작성자(위임) |').replace('확인: 2026-11-02\n', '')
   const regular = check(spec, ['--draft'])
   assert.equal(regular.code, 0, regular.stdout)
   assert.equal(regular.stdout, '')
@@ -69,8 +68,8 @@ test('요구사항·결정 표의 빈 줄이나 머리 행 누락으로 떨어�
 })
 
 test('ADR 표와 결정 표 사이 빈 줄 및 코드 블록의 예시 행을 허용한다', () => {
-  const spec = VALID_REQ.replace('## 결정\n', '## 결정\n| 결정 | 종류 | 근거 |\n| --- | --- | --- |\n| 취소 권한 | 정책 | ADR 참고 |\n\n') +
-    '\n```md\n| DECISION9 | 예시 | 예시 | 작성자 | 예시 |\n```\n'
+  const spec =
+    VALID_REQ.replace('## 결정\n', '## 결정\n| 결정 | 종류 | 근거 |\n| --- | --- | --- |\n| 취소 권한 | 정책 | ADR 참고 |\n\n') + '\n```md\n| DECISION9 | 예시 | 예시 | 작성자 | 예시 |\n```\n'
   const result = check(spec)
   assert.equal(result.code, 0, result.stdout)
 })

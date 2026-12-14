@@ -141,19 +141,20 @@ export type StaleRow = { row: string; from: string; to: string }
 
 // 후보 표(4칸)는 `codex` `모델` `effort` 조합을 후보 칸에 쓴다. 기본 브랜치에 옛 등급 표(5칸)가 남아 있으면 그 꼴로 읽는다.
 function occurrences(line: string): { slug: string; effort: string | null }[] {
-  const cells = line.split('|').slice(1, -1).map(cell => cell.trim())
+  const cells = line
+    .split('|')
+    .slice(1, -1)
+    .map((cell) => cell.trim())
   if (cells.length === 4) {
-    return [...cells[2].matchAll(/`codex` `(gpt-[^`]+)` `([^`]+)`/g)]
-      .map(([, slug, effort]) => ({ slug, effort: effort === '기본' ? null : effort }))
+    return [...cells[2].matchAll(/`codex` `(gpt-[^`]+)` `([^`]+)`/g)].map(([, slug, effort]) => ({ slug, effort: effort === '기본' ? null : effort }))
   }
   if (cells.length !== 5) return []
   if (cells[0] === '`security-review`') return []
   if (!cells[2].includes('`codex`')) {
-    return [...cells[4].matchAll(/`(gpt-[^`]+)`\s+`([^`]+)`/g)]
-      .map(([, slug, effort]) => ({ slug, effort: effort === '기본' ? null : effort }))
+    return [...cells[4].matchAll(/`(gpt-[^`]+)`\s+`([^`]+)`/g)].map(([, slug, effort]) => ({ slug, effort: effort === '기본' ? null : effort }))
   }
-  const efforts = [...cells[4].matchAll(/`([^`]+)`/g)].map(m => (m[1] === '기본' ? null : m[1]))
-  return [...cells[3].matchAll(/`([^`]+)`/g)].map((m, k) => ({ slug: m[1], effort: efforts[k] ?? efforts[0] ?? null })).filter(at => at.slug.startsWith('gpt-'))
+  const efforts = [...cells[4].matchAll(/`([^`]+)`/g)].map((m) => (m[1] === '기본' ? null : m[1]))
+  return [...cells[3].matchAll(/`([^`]+)`/g)].map((m, k) => ({ slug: m[1], effort: efforts[k] ?? efforts[0] ?? null })).filter((at) => at.slug.startsWith('gpt-'))
 }
 
 // 모델 표(「## 모델」 절)에서 옛 세대를 가리키는 행(스펙 REQ3). 띄울 때와 같은 기준(chooseGeneration)이 새 세대로 올리는 자리만 낸다.
@@ -163,12 +164,15 @@ export function staleRows(table: string, models: CodexModel[]): StaleRow[] {
   const found: StaleRow[] = []
   let section = ''
   for (const line of table.split('\n')) {
-    if (/^#{1,6} /.test(line)) { section = line; continue }
+    if (/^#{1,6} /.test(line)) {
+      section = line
+      continue
+    }
     if (section !== '## 모델' || !line.startsWith('|')) continue
     const row = line.split('|')[1]?.trim().replace(/^`|`$/g, '') ?? ''
     for (const at of occurrences(line)) {
       const choice = chooseGeneration(at.slug, at.effort, models)
-      if (choice?.kind === 'upgrade' && !found.some(f => f.row === row && f.from === at.slug && f.to === choice.generation.to)) found.push({ row, from: at.slug, to: choice.generation.to })
+      if (choice?.kind === 'upgrade' && !found.some((f) => f.row === row && f.from === at.slug && f.to === choice.generation.to)) found.push({ row, from: at.slug, to: choice.generation.to })
     }
   }
   return found
@@ -197,8 +201,11 @@ export function pinnedCheck(agent: string | null, model: string | null, effort: 
   const name = parseModel(model)
   if (agent !== 'codex' || !model || !name || name.provider !== 'codex') return { kind: 'none', warning: null }
   const known = (opts.known ?? knownModels()).filter(isCurrent)
-  const list = opts.remote ? { models: null, failure: '원격 worker 라 이 머신의 목록을 쓰지 않았' } as CodexList : readCodexModels(undefined, opts.worker)
-  const outdated = (to: string, why: string) => ({ kind: 'outdated' as const, message: `MODEL-OUTDATED ${model} → ${to}${why}\n지시서를 새 세대로 고친다. \`후보 밖:\` 으로 옛 세대를 고를 수 있는 것은 worker 계정이 새 세대를 받지 못할 때뿐이다` })
+  const list = opts.remote ? ({ models: null, failure: '원격 worker 라 이 머신의 목록을 쓰지 않았' } as CodexList) : readCodexModels(undefined, opts.worker)
+  const outdated = (to: string, why: string) => ({
+    kind: 'outdated' as const,
+    message: `MODEL-OUTDATED ${model} → ${to}${why}\n지시서를 새 세대로 고친다. \`후보 밖:\` 으로 옛 세대를 고를 수 있는 것은 worker 계정이 새 세대를 받지 못할 때뿐이다`,
+  })
   if (list.failure === null) {
     const choice = chooseGeneration(model, effort, list.models)
     if (choice?.kind === 'upgrade') return outdated(choice.generation.to, '')

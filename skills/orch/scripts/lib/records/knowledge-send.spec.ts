@@ -44,7 +44,16 @@ afterEach(() => {
 })
 
 function add(topic: string, more: { repoDoc?: string; fact?: string; source?: string } = {}) {
-  const r = addCandidate(repo, { layer: 'team', topic, fact: more.fact ?? `${topic} 사실`, source: more.source ?? '실측 2026-12-12, 가짜 명령', kind: more.repoDoc ? '저장소 문서' : '새 사실', repoDoc: more.repoDoc, from: '코디네이터', date: '2026-12-11' })
+  const r = addCandidate(repo, {
+    layer: 'team',
+    topic,
+    fact: more.fact ?? `${topic} 사실`,
+    source: more.source ?? '실측 2026-12-12, 가짜 명령',
+    kind: more.repoDoc ? '저장소 문서' : '새 사실',
+    repoDoc: more.repoDoc,
+    from: '코디네이터',
+    date: '2026-12-11',
+  })
   return r.id
 }
 
@@ -76,7 +85,16 @@ function deps(over: Partial<SendDeps> & { number?: number | null; error?: string
 
 async function send(d: SendDeps, more: { version?: number; chat?: boolean; direct?: boolean; run?: string } = {}) {
   const lines: string[] = []
-  const code = await sendBundle(repo, { card: CARD, version: more.chat ? undefined : (more.version ?? 3), chat: more.chat, direct: more.direct, run: more.run ?? 'run-a', out: (l) => lines.push(l), warn: () => {}, deps: d })
+  const code = await sendBundle(repo, {
+    card: CARD,
+    version: more.chat ? undefined : (more.version ?? 3),
+    chat: more.chat,
+    direct: more.direct,
+    run: more.run ?? 'run-a',
+    out: (l) => lines.push(l),
+    warn: () => {},
+    deps: d,
+  })
   return { code, lines }
 }
 
@@ -217,7 +235,9 @@ describe('보낸 결과 읽기', () => {
     await send(deps().deps)
     return ids
   }
-  const reply = (state: string, summary: string | null, reason: string | null = null): ReplyQuery => () => ({ ok: true, state, reason, summary })
+  const reply =
+    (state: string, summary: string | null, reason: string | null = null): ReplyQuery =>
+    () => ({ ok: true, state, reason, summary })
   const next = new Date('2026-12-13T01:00:00Z')
 
   test('완료 회신의 줄대로 넘김과 뺌이 되고, 줄이 없는 후보는 회신 꼴 다름으로 남는다', async () => {
@@ -240,7 +260,10 @@ describe('보낸 결과 읽기', () => {
     const lines = bundle(reply('failed', null, '받는 쪽 검사 실패'), next)
     assert.equal(status(a), '후보')
     assert.match(readFileSync(join(repo, '.orch/knowledge', `${a}.md`), 'utf8'), /  - 메모: 보낸 요청이 실패했다: 받는 쪽 검사 실패/)
-    assert.ok(lines.some((l) => l.startsWith('KNOWLEDGE-BUNDLE 2026-12-13 ')), lines.join('\n'))
+    assert.ok(
+      lines.some((l) => l.startsWith('KNOWLEDGE-BUNDLE 2026-12-13 ')),
+      lines.join('\n'),
+    )
   })
 
   test('거절 회신은 줄이 없는 후보를 모두 뺌과 거절 이유로 바꾼다', async () => {
@@ -317,7 +340,10 @@ describe('기본 함수로 부르기', () => {
     await send(deps().deps)
     const lines: string[] = []
     bundleStep(repo, { now: new Date('2026-12-13T01:00:00Z'), out: (l) => lines.push(l), warn: () => {} })
-    assert.deepEqual(lines.filter((l) => l.startsWith('KNOWLEDGE-REPLY')), ['KNOWLEDGE-REPLY-UNKNOWN R12 받는 저장소 이름 missing-docs 의 후보가 없다'])
+    assert.deepEqual(
+      lines.filter((l) => l.startsWith('KNOWLEDGE-REPLY')),
+      ['KNOWLEDGE-REPLY-UNKNOWN R12 받는 저장소 이름 missing-docs 의 후보가 없다'],
+    )
     assert.match(status(a), /^보냄: R12 /)
   })
 })
@@ -327,7 +353,10 @@ describe('명령', () => {
     rmSync(join(repo, '.orch', 'config.json'))
     const e = { ...process.env }
     delete e.ORCH_DIR
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, 'send', '--card', CARD, '--version', '1', '--run', 'r1', '--repo', repo, '--not-main', '테스트'], { encoding: 'utf8', env: e })
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, 'send', '--card', CARD, '--version', '1', '--run', 'r1', '--repo', repo, '--not-main', '테스트'], {
+      encoding: 'utf8',
+      env: e,
+    })
     assert.equal(done.status, 0, done.stderr)
     assert.match(done.stdout, /^KNOWLEDGE-NO-CONFIG /)
   })

@@ -32,10 +32,7 @@ test('인라인 코드 하나가 명령 하나이고 저장소 루트에서 실�
   assert.equal(done.code, 0, done.stdout)
   assert.ok(ran(r, 'ran-1') && ran(r, 'ran-2'))
   assert.ok(done.stdout.includes('출처: .claude/spec-overlay.md'), done.stdout)
-  assert.equal(
-    done.stdout,
-    '실행: touch ran-1 (출처: .claude/spec-overlay.md)\n통과: touch ran-1\n실행: touch ran-2 (출처: .claude/spec-overlay.md)\n통과: touch ran-2\n문서 검사 2개 중 실패 0개\n',
-  )
+  assert.equal(done.stdout, '실행: touch ran-1 (출처: .claude/spec-overlay.md)\n통과: touch ran-1\n실행: touch ran-2 (출처: .claude/spec-overlay.md)\n통과: touch ran-2\n문서 검사 2개 중 실패 0개\n')
 })
 
 test('인라인 코드가 없으면 칸 전체가 명령 하나다', () => {

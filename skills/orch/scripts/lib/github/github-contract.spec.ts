@@ -19,7 +19,9 @@ import type { RecordedCall, Scenario } from '../../../tests/fixtures/github-reco
 
 process.env.ORCH_GH_CACHE = '0'
 
-const scenarios: Scenario[] = readdirSync(RECORDED_DIR).filter((file) => file.endsWith('.json')).sort()
+const scenarios: Scenario[] = readdirSync(RECORDED_DIR)
+  .filter((file) => file.endsWith('.json'))
+  .sort()
   .map((file) => JSON.parse(readFileSync(join(RECORDED_DIR, file), 'utf8')) as Scenario)
 
 function memoryOf(scenario: Scenario): MemoryGitHub {
@@ -54,8 +56,14 @@ function thrown(action: () => unknown): unknown {
 
 describe('GitHub 포트 계약', () => {
   test('시나리오가 있고 녹화는 읽기만, 쓰기와 실패는 합성이다', () => {
-    assert.ok(scenarios.some((scenario) => scenario.source === 'recorded'), '녹화 시나리오가 없다')
-    assert.ok(scenarios.some((scenario) => scenario.source === 'synthetic'), '합성 시나리오가 없다')
+    assert.ok(
+      scenarios.some((scenario) => scenario.source === 'recorded'),
+      '녹화 시나리오가 없다',
+    )
+    assert.ok(
+      scenarios.some((scenario) => scenario.source === 'synthetic'),
+      '합성 시나리오가 없다',
+    )
     for (const scenario of scenarios) {
       assert.ok(['recorded', 'synthetic'].includes(scenario.source), `${scenario.name}: source 가 recorded 나 synthetic 이 아니다`)
       if (scenario.source !== 'recorded') continue
@@ -118,7 +126,10 @@ describe('GitHub 포트 계약', () => {
       JSON.stringify({ data: { repository: { p0: { number: 5, title: '머지된 PR' }, p1: { nodes: [{ number: 6, title: '열린 PR' }] }, p2: null } } }),
     ]
     let at = 0
-    const fromGh = await withGhExecAsync(async () => answers[at++] ?? '', async () => [await ghPort.repos.urlAsync('/r'), await ghPort.pulls.titlesAsync(ref, [5, 'feat', 7], '/r')])
+    const fromGh = await withGhExecAsync(
+      async () => answers[at++] ?? '',
+      async () => [await ghPort.repos.urlAsync('/r'), await ghPort.pulls.titlesAsync(ref, [5, 'feat', 7], '/r')],
+    )
     const memory = new MemoryGitHub({
       repo: { url: 'https://github.com/octo-owner/fos-skills' },
       prs: { 5: { state: 'MERGED', title: '머지된 PR', headRefName: 'old' }, 6: { state: 'OPEN', title: '열린 PR', headRefName: 'feat' } },

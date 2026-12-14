@@ -54,7 +54,9 @@ if (is('orchestration', 'run-current') && 'currentRun' in state) print({ ok: tru
 if (is('terminal', 'list') && Array.isArray(state.terminals)) {
   print({ ok: true, result: { terminals: state.terminals.map((handle) => ({ handle, connected: true })) } })
 }
-${inner ? `const inner = ${JSON.stringify(inner)}
+${
+  inner
+    ? `const inner = ${JSON.stringify(inner)}
 // inner 가 CommonJS 로 쓴 node 스크립트면 node 를 한 번 더 띄우지 않고 이 프로세스에서 돌린다. 테스트마다 Orca 호출이 수백 번이라 시간이 두 배가 된다
 const source = fs.readFileSync(inner, 'utf8')
 if (/^#!.*\\bnode\\b/.test(source) && !/^import /m.test(source)) {
@@ -63,7 +65,9 @@ if (/^#!.*\\bnode\\b/.test(source) && !/^import /m.test(source)) {
 } else {
   const done = spawnSync(inner, raw, { stdio: 'inherit' })
   process.exit(done.status ?? 1)
-}` : `print({ ok: false, error: { code: 'unknown', message: 'fake orca: ' + args.join(' ') } }, 1)`}
+}`
+    : `print({ ok: false, error: { code: 'unknown', message: 'fake orca: ' + args.join(' ') } }, 1)`
+}
 `
 
 export type SendOrca = {
@@ -87,7 +91,13 @@ export function sendOrca(dir: string, inner: string | null, state: SendState = {
   return {
     orca,
     set,
-    sent: () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Sent) : [],
+    sent: () =>
+      existsSync(log)
+        ? readFileSync(log, 'utf8')
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as Sent)
+        : [],
   }
 }
 
@@ -108,38 +118,53 @@ export function sendOrcaRun(state: SendState = { dispatches: {} }): SendOrcaRun 
   let current = state
   const log: Sent[] = []
   const print = (body: unknown, code = 0): RunResult => ({ code, stdout: `${JSON.stringify(body)}\n`, stderr: '', timedOut: false })
-  const runner = (inner: Runner): Runner => (argv, opts) => {
-    if (argv[0] !== (process.env.ORCA || 'orca')) return inner(argv, opts)
-    const args = argv.slice(1).filter((a) => a !== '--json' && a !== '--full')
-    const opt = (name: string) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] : null }
-    const is = (a: string, b: string) => args[0] === a && args[1] === b
-    const record = (kind: Sent['kind'], to: string | null) => log.push({ kind, to: to ?? '', subject: opt('--subject'), body: opt('--body') ?? '', run: opt('--run'), from: opt('--from'), id: opt('--id') })
-    const dispatchOf = (to: string | null) => to && to.startsWith('dispatch:') && current.dispatches[to.slice(9)] ? to.slice(9) : null
-    const shown = current.dispatches[opt('--dispatch') ?? '']
-    if (is('orchestration', 'worker-show') && shown && shown.show !== false) {
-      return print({ ok: true, result: {
-        dispatch: { id: opt('--dispatch'), status: shown.status, runId: shown.run || '', assigneeHandle: shown.handle || '' },
-        worker: { worktreeId: shown.worktree ? 'repo::' + shown.worktree : '', agentTerminalHandle: shown.handle || '', startOptions: { agent: shown.agent || 'claude' } },
-        terminalResource: {},
-      } })
+  const runner =
+    (inner: Runner): Runner =>
+    (argv, opts) => {
+      if (argv[0] !== (process.env.ORCA || 'orca')) return inner(argv, opts)
+      const args = argv.slice(1).filter((a) => a !== '--json' && a !== '--full')
+      const opt = (name: string) => {
+        const at = args.indexOf(name)
+        return at >= 0 ? args[at + 1] : null
+      }
+      const is = (a: string, b: string) => args[0] === a && args[1] === b
+      const record = (kind: Sent['kind'], to: string | null) =>
+        log.push({ kind, to: to ?? '', subject: opt('--subject'), body: opt('--body') ?? '', run: opt('--run'), from: opt('--from'), id: opt('--id') })
+      const dispatchOf = (to: string | null) => (to && to.startsWith('dispatch:') && current.dispatches[to.slice(9)] ? to.slice(9) : null)
+      const shown = current.dispatches[opt('--dispatch') ?? '']
+      if (is('orchestration', 'worker-show') && shown && shown.show !== false) {
+        return print({
+          ok: true,
+          result: {
+            dispatch: { id: opt('--dispatch'), status: shown.status, runId: shown.run || '', assigneeHandle: shown.handle || '' },
+            worker: { worktreeId: shown.worktree ? 'repo::' + shown.worktree : '', agentTerminalHandle: shown.handle || '', startOptions: { agent: shown.agent || 'claude' } },
+            terminalResource: {},
+          },
+        })
+      }
+      const target = dispatchOf(opt('--to'))
+      if (is('orchestration', 'send') && target) {
+        const d = current.dispatches[target]
+        if (d.sendFail) return print({ ok: false, error: { code: 'send_failed', message: 'fake send failed' } }, 1)
+        record('send', opt('--to'))
+        return print({ ok: true, result: d.receipt || { message: { id: 'msg_sent' } } })
+      }
+      if (is('orchestration', 'reply') && (current.replyTo || []).some((id) => id === '*' || id === opt('--id'))) {
+        record('reply', opt('--id'))
+        return print({ ok: true, result: { message: { id: 'msg_reply' } } })
+      }
+      if (is('orchestration', 'inbox') && dispatchOf(opt('--terminal'))) return print({ ok: true, result: { messages: [] } })
+      if (is('orchestration', 'run-current') && 'currentRun' in current) return print({ ok: true, result: { runId: current.currentRun } })
+      if (is('terminal', 'list') && Array.isArray(current.terminals)) {
+        return print({ ok: true, result: { terminals: current.terminals.map((handle) => ({ handle, connected: true })) } })
+      }
+      return inner(argv, opts)
     }
-    const target = dispatchOf(opt('--to'))
-    if (is('orchestration', 'send') && target) {
-      const d = current.dispatches[target]
-      if (d.sendFail) return print({ ok: false, error: { code: 'send_failed', message: 'fake send failed' } }, 1)
-      record('send', opt('--to'))
-      return print({ ok: true, result: d.receipt || { message: { id: 'msg_sent' } } })
-    }
-    if (is('orchestration', 'reply') && (current.replyTo || []).some((id) => id === '*' || id === opt('--id'))) {
-      record('reply', opt('--id'))
-      return print({ ok: true, result: { message: { id: 'msg_reply' } } })
-    }
-    if (is('orchestration', 'inbox') && dispatchOf(opt('--terminal'))) return print({ ok: true, result: { messages: [] } })
-    if (is('orchestration', 'run-current') && 'currentRun' in current) return print({ ok: true, result: { runId: current.currentRun } })
-    if (is('terminal', 'list') && Array.isArray(current.terminals)) {
-      return print({ ok: true, result: { terminals: current.terminals.map((handle) => ({ handle, connected: true })) } })
-    }
-    return inner(argv, opts)
+  return {
+    runner,
+    set: (next) => {
+      current = next
+    },
+    sent: () => log.slice(),
   }
-  return { runner, set: (next) => { current = next }, sent: () => log.slice() }
 }

@@ -9,22 +9,43 @@ import { readModelPrices } from './model-prices.ts'
 import type { RoutingRecord } from './routing-log.ts'
 
 let dir: string
-beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'routing-report-'))) })
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'routing-report-')))
+})
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 const sol = { agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }
 const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
 function record(pr: number, extra: Partial<RoutingRecord> = {}): RoutingRecord {
-  return { version: 1, recorded_at: '2026-11-06T12:00:00Z', repo: 'test/a', pr, branch: `feat/${pr}`, outcome: 'merged',
-    merged_at: '2026-11-06T12:00:00Z', closed_at: null,
-    dispatches: [{ dispatch: 'd1', at: '2026-11-06T00:00:00Z', agent: 'claude', model: 'requested-other', effort: 'high',
-      effective: sol, row: 'impl-explore', experiment: null, retry_of: null, opened_pr: true }], task_row: 'impl-explore', size_grade: 'B',
-    first_review: { P1: 0, P2: 2 }, fix_commits_after_review: 2, ci_failures: 0, questions: 1, escalations: 0, coordinator_messages: 0,
-    minutes_to_ready: 10, minutes_waiting_user: 0, tokens: { input: 1_000_000, output: 100_000, cache_read: 500_000, cache_write: 0 }, ...extra }
+  return {
+    version: 1,
+    recorded_at: '2026-11-06T12:00:00Z',
+    repo: 'test/a',
+    pr,
+    branch: `feat/${pr}`,
+    outcome: 'merged',
+    merged_at: '2026-11-06T12:00:00Z',
+    closed_at: null,
+    dispatches: [
+      { dispatch: 'd1', at: '2026-11-06T00:00:00Z', agent: 'claude', model: 'requested-other', effort: 'high', effective: sol, row: 'impl-explore', experiment: null, retry_of: null, opened_pr: true },
+    ],
+    task_row: 'impl-explore',
+    size_grade: 'B',
+    first_review: { P1: 0, P2: 2 },
+    fix_commits_after_review: 2,
+    ci_failures: 0,
+    questions: 1,
+    escalations: 0,
+    coordinator_messages: 0,
+    minutes_to_ready: 10,
+    minutes_waiting_user: 0,
+    tokens: { input: 1_000_000, output: 100_000, cache_read: 500_000, cache_write: 0 },
+    ...extra,
+  }
 }
 function repo(name: string, rows: RoutingRecord[], text = ''): string {
   const root = join(dir, name)
   mkdirSync(join(root, '.orch/state'), { recursive: true })
-  writeFileSync(join(root, '.orch/state/routing-log.jsonl'), text + rows.map(row => JSON.stringify(row)).join('\n') + '\n')
+  writeFileSync(join(root, '.orch/state/routing-log.jsonl'), text + rows.map((row) => JSON.stringify(row)).join('\n') + '\n')
   return root
 }
 function cli(args: string[]) {
@@ -34,15 +55,40 @@ function cli(args: string[]) {
 }
 
 test('실제 진입점으로 두 저장소를 모아 중앙값·평균·요청과 다른 effective·비용을 계산한다', () => {
-  const a = repo('a', [record(1), record(2, { minutes_to_ready: 30, questions: 3, first_review: { P1: 2, P2: 4 }, ci_failures: 2,
-    fix_commits_after_review: 4, tokens: { input: 2_000_000, output: 300_000, cache_read: 0, cache_write: 0 } })])
+  const a = repo('a', [
+    record(1),
+    record(2, {
+      minutes_to_ready: 30,
+      questions: 3,
+      first_review: { P1: 2, P2: 4 },
+      ci_failures: 2,
+      fix_commits_after_review: 4,
+      tokens: { input: 2_000_000, output: 300_000, cache_read: 0, cache_write: 0 },
+    }),
+  ])
   const b = repo('b', [record(1, { repo: 'test/b', minutes_to_ready: null, first_review: null, tokens: null, ci_failures: null, questions: null, fix_commits_after_review: null })])
   const result = cli(['--repo', a, '--repo', b, '--json'])
   assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(JSON.parse(result.stdout), [{ ...sol, task_row: 'impl-explore', size: null, samples: 3, small_sample: true, hours_to_ready_median: 1 / 3,
-    first_review: { [UNKNOWN_SOURCE]: { samples: 2, means: { P1: 1, P2: 3 } } }, fix_commits_after_review_mean: 3, ci_failures_mean: 1, questions_mean: 2,
-    returned_mean: null, stopped_mean: null,
-    output_tokens_median: 200_000, estimated_cost_usd_median: 5.025, first_dispatch_samples: 3, retried_pr_ratio: 0 }])
+  assert.deepEqual(JSON.parse(result.stdout), [
+    {
+      ...sol,
+      task_row: 'impl-explore',
+      size: null,
+      samples: 3,
+      small_sample: true,
+      hours_to_ready_median: 1 / 3,
+      first_review: { [UNKNOWN_SOURCE]: { samples: 2, means: { P1: 1, P2: 3 } } },
+      fix_commits_after_review_mean: 3,
+      ci_failures_mean: 1,
+      questions_mean: 2,
+      returned_mean: null,
+      stopped_mean: null,
+      output_tokens_median: 200_000,
+      estimated_cost_usd_median: 5.025,
+      first_dispatch_samples: 3,
+      retried_pr_ratio: 0,
+    },
+  ])
   const full = cli(['--repo', a, '--repo', b, '--full'])
   assert.match(full.stdout, /^\| agent \|/)
   assert.match(full.stdout, /표본 적음/)
@@ -60,8 +106,8 @@ test('품질은 PR을 연 모델에, 재시도 비율만 시각상 첫 모델에
   const first = { ...r.dispatches[0], effective: opus, row: 'hard-design', opened_pr: false }
   r.dispatches = [{ ...r.dispatches[0], at: '2026-11-06T01:00:00Z', dispatch: 'retry', retry_of: 'd1' }, first]
   const rows = reportRows([r, record(2)], readModelPrices())
-  const a = rows.find(row => row.model === sol.model)!
-  const b = rows.find(row => row.model === opus.model)!
+  const a = rows.find((row) => row.model === sol.model)!
+  const b = rows.find((row) => row.model === opus.model)!
   assert.equal(a.samples, 2)
   assert.equal(a.first_dispatch_samples, 1)
   assert.equal(a.retried_pr_ratio, 0)
@@ -82,7 +128,11 @@ test('단가표의 모델 id를 읽고 표에 없는 모델과 단가표 부재�
   const unknownRepo = repo('unknown', [r])
   const full = cli(['--repo', unknownRepo, '--full'])
   assert.equal(full.status, 0, full.stderr)
-  const head = full.stdout.trim().split('\n')[0].split('|').map(cell => cell.trim())
+  const head = full.stdout
+    .trim()
+    .split('\n')[0]
+    .split('|')
+    .map((cell) => cell.trim())
   assert.equal(full.stdout.trim().split('\n')[2].split('|')[head.indexOf('비용 추정 중앙($)')].trim(), '')
   const table = join(dir, 'prices.md')
   writeFileSync(table, '## 단가\n| 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 |\n| --- | --- | --- | --- | --- |\n| `gpt-6.1-sol` | 3 | 15 | 0.15 | - |\n')
@@ -101,7 +151,8 @@ test('깨진 줄과 잘못된 집계 필드를 경고하고 뒤의 정상 줄을
   const malformed = record(3)
   ;(malformed.dispatches[0] as unknown as { opened_pr: string }).opened_pr = 'false'
   const a = repo('a', [record(1), { ...record(2), dispatches: null } as unknown as RoutingRecord, malformed], '\n{PRIVATE broken\n')
-  const file = join(a, '.orch/state/routing-log.jsonl'), original = readFileSync(file, 'utf8')
+  const file = join(a, '.orch/state/routing-log.jsonl'),
+    original = readFileSync(file, 'utf8')
   const result = cli(['--repo', a, '--json'])
   assert.equal(result.status, 0, result.stderr)
   assert.equal(JSON.parse(result.stdout)[0].samples, 1)
@@ -124,7 +175,8 @@ test('종료일 필터는 UTC 경계를 포함하고 중복 저장소·PR을 중
 test('10건부터 표본 적음 표시를 없애며 누락 effective는 요청 모델로 대체하지 않는다', () => {
   const rows = Array.from({ length: 10 }, (_, n) => record(n))
   assert.equal(reportRows(rows, readModelPrices())[0].small_sample, false)
-  const r = record(1); r.dispatches[0].effective = null
+  const r = record(1)
+  r.dispatches[0].effective = null
   const row = reportRows([r], readModelPrices())[0]
   assert.equal(row.model, null)
   assert.equal(row.estimated_cost_usd_median, null)
@@ -138,10 +190,7 @@ test('없는 폴더와 기록 파일마다 경고하며 빈 JSON을 내고 읽�
   const result = cli(['--repo', missing, '--repo', a, '--json'])
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trim(), '[]')
-  assert.deepEqual(result.stderr.trim().split('\n').sort(), [
-    `ROUTING-LOG-WARN ${join(missing, '.orch/state/routing-log.jsonl')}: 기록 없음`,
-    `ROUTING-LOG-WARN ${file}: 기록 없음`,
-  ].sort())
+  assert.deepEqual(result.stderr.trim().split('\n').sort(), [`ROUTING-LOG-WARN ${join(missing, '.orch/state/routing-log.jsonl')}: 기록 없음`, `ROUTING-LOG-WARN ${file}: 기록 없음`].sort())
   mkdirSync(file)
   assert.equal(cli(['--repo', a]).status, 1)
 })
@@ -153,7 +202,6 @@ test('Codex 캐시 쓰기는 단가가 - 라 더하지 않고 캐시 읽기 단�
   r.tokens!.cache_read = 1
   assert.equal(reportRows([r], new Map([['future', { input: 1, output: 5, cache_read: undefined, cache_write: null }]]))[0].estimated_cost_usd_median, null)
 })
-
 
 test('PR을 연 뒤 붙은 후속 dispatch는 다시 띄운 PR로 세지 않는다', () => {
   for (const retry_of of [null, 'd1']) {
@@ -167,10 +215,12 @@ test('PR을 연 뒤 붙은 후속 dispatch는 다시 띄운 PR로 세지 않는�
   }
 })
 
-
 test('JSON과 전체 표 출력을 함께 고르면 진입점에서 사용법 오류로 끝낸다', () => {
   const a = repo('a', [record(1)])
-  for (const flags of [['--json', '--full'], ['--full', '--json']]) {
+  for (const flags of [
+    ['--json', '--full'],
+    ['--full', '--json'],
+  ]) {
     const result = cli(['--repo', a, ...flags])
     assert.equal(result.status, 2)
     assert.equal(result.stdout, '')
@@ -182,21 +232,31 @@ test('계열 이름 기록은 정식 id 로 합치고 단가표에 없는 옛 �
   const prices = readModelPrices()
   assert.equal(canonicalModel('opus'), 'claude-opus-5-5')
   assert.equal(canonicalModel('fable'), 'claude-fable-5-2')
-  const short = record(1); short.dispatches[0].effective = { ...opus, model: 'opus' }
-  const full = record(2); full.dispatches[0].effective = opus
+  const short = record(1)
+  short.dispatches[0].effective = { ...opus, model: 'opus' }
+  const full = record(2)
+  full.dispatches[0].effective = opus
   const rows = reportRows([short, full], prices)
   assert.equal(rows.length, 1)
   assert.equal(rows[0].model, 'claude-opus-5-5')
   assert.equal(rows[0].samples, 2)
   assert.notEqual(rows[0].estimated_cost_usd_median, null)
-  const old = record(3); old.dispatches[0].effective = { ...sol, model: 'gpt-6-sol' }
+  const old = record(3)
+  old.dispatches[0].effective = { ...sol, model: 'gpt-6-sol' }
   assert.equal(reportRows([old], prices)[0].estimated_cost_usd_median, null)
 })
 
 test('첫 리뷰는 출처마다 따로 세고 되돌림·멈춤 평균을 낸다', () => {
-  const a = record(1, { first_review: { P0: 0, P1: 1, P2: 0, P3: 0 }, first_review_source: 'codex[bot]', returned: 1, stopped: 2,
-    first_reviews: [{ source: 'codex[bot]', at: '2026-11-06T01:00:00Z', counts: { P0: 0, P1: 1, P2: 0, P3: 0 } },
-      { source: 'reviewer', at: '2026-11-06T02:00:00Z', counts: { P1: 0, P2: 3, P3: 0, P4: 0, P5: 0 } }] })
+  const a = record(1, {
+    first_review: { P0: 0, P1: 1, P2: 0, P3: 0 },
+    first_review_source: 'codex[bot]',
+    returned: 1,
+    stopped: 2,
+    first_reviews: [
+      { source: 'codex[bot]', at: '2026-11-06T01:00:00Z', counts: { P0: 0, P1: 1, P2: 0, P3: 0 } },
+      { source: 'reviewer', at: '2026-11-06T02:00:00Z', counts: { P1: 0, P2: 3, P3: 0, P4: 0, P5: 0 } },
+    ],
+  })
   const b = record(2, { first_review: { P1: 1, P2: 1 }, returned: 0, stopped: 0 })
   const row = reportRows([a, b], readModelPrices())[0]
   assert.deepEqual(Object.keys(row.first_review).sort(), ['codex[bot]', 'reviewer', UNKNOWN_SOURCE].sort())
@@ -217,10 +277,17 @@ test('--compare 는 지침 행과 크기 구간마다 두 모델을 한 줄에 �
   const json = cli(['--repo', a, '--compare', '--json'])
   assert.equal(json.status, 0, json.stderr)
   const groups = JSON.parse(json.stdout)
-  assert.deepEqual(groups.map((g: { size: string | null; models: unknown[] }) => [g.size, g.models.length]), [['small', 2], ['large', 1], [null, 1]])
+  assert.deepEqual(
+    groups.map((g: { size: string | null; models: unknown[] }) => [g.size, g.models.length]),
+    [
+      ['small', 2],
+      ['large', 1],
+      [null, 1],
+    ],
+  )
   const full = cli(['--repo', a, '--compare', '--full'])
   assert.equal(full.status, 0, full.stderr)
-  const small = full.stdout.split('\n').find(line => line.includes('| 작음 |'))!
+  const small = full.stdout.split('\n').find((line) => line.includes('| 작음 |'))!
   assert.match(small, /claude claude-opus-5-5 medium \/ codex gpt-6\.1-sol medium/)
   assert.match(small, /\| 1 \/ 1 \|/)
   assert.match(full.stdout, /\| 미기록 \|/)

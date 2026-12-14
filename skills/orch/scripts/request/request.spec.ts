@@ -94,7 +94,16 @@ beforeEach(() => {
   git(receiver)
   register(receiver, 'rB')
   // rA 는 보낸 저장소의 코디네이터, rB 는 받는 저장소의 메인이다
-  orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tA', agentIdentity: 'claude', connected: true }, { handle: 'tB', agentIdentity: 'claude', connected: true }] })
+  orca({
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA' },
+      { id: 'rB', coordinator_handle: 'tB' },
+    ],
+    terminals: [
+      { handle: 'tA', agentIdentity: 'claude', connected: true },
+      { handle: 'tB', agentIdentity: 'claude', connected: true },
+    ],
+  })
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
@@ -105,7 +114,12 @@ function request(args: string[]): { code: number; lines: string[]; stderr: strin
 
 function sends(): string[][] {
   const file = join(tmp, 'sends.jsonl')
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+  return existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+    : []
 }
 
 function board(repo: string): Json[] {
@@ -139,13 +153,18 @@ const getArgs = (extra: string[] = []) => ['get', '--to', receiver, '--repo', se
 const receiverArgs = () => ['receiver', '--to', `${receiver}/.`, '--repo', `${sender}/.`]
 
 test('받는 메인 조회는 경로 끝의 점을 정규화하고 파일과 보드와 Orca 상태를 그대로 둔다', () => {
-  const snapshot = () => readdirSync(tmp, { recursive: true, withFileTypes: true }).map(entry => {
-    const file = join(entry.parentPath, entry.name)
-    return [file, entry.isFile() ? readFileSync(file) : null]
-  }).sort(([a], [b]) => String(a).localeCompare(String(b)))
+  const snapshot = () =>
+    readdirSync(tmp, { recursive: true, withFileTypes: true })
+      .map((entry) => {
+        const file = join(entry.parentPath, entry.name)
+        return [file, entry.isFile() ? readFileSync(file) : null]
+      })
+      .sort(([a], [b]) => String(a).localeCompare(String(b)))
   const before = snapshot()
   assert.deepEqual(machine([...receiverArgs(), '--json']), {
-    code: 0, value: { state: 'main', run: 'rB', via: null }, stderr: '',
+    code: 0,
+    value: { state: 'main', run: 'rB', via: null },
+    stderr: '',
   })
   const human = cli(receiverArgs())
   assert.equal(human.status, 0, human.stderr)
@@ -156,7 +175,9 @@ test('받는 메인 조회는 경로 끝의 점을 정규화하고 파일과 보
 test('받는 메인이 없으면 메인 없음 상태를 돌려준다', () => {
   orca({})
   assert.deepEqual(machine([...receiverArgs(), '--json']), {
-    code: 0, value: { state: 'none' }, stderr: '',
+    code: 0,
+    value: { state: 'none' },
+    stderr: '',
   })
 })
 
@@ -173,9 +194,18 @@ test('연동 전송은 송신 연결과 정규화한 내용이 같으면 현재 
   const first = machine(sendArgs())
   assert.equal(first.code, 0, first.stderr)
   assert.deepEqual(first.value, {
-    id: 'R1', delivery_id: 'approved-1', state: 'sent', reason: null, response_version: first.value.response_version,
-    changed: true, delivery_state: 'delivered', board: { to: 'req-receiver-1', from: 'req-receiver-1', pending: [] },
-    result: null, scope_version: 1, scope_body: '로그인 오류를 고쳐 달라', scope_proposals: [],
+    id: 'R1',
+    delivery_id: 'approved-1',
+    state: 'sent',
+    reason: null,
+    response_version: first.value.response_version,
+    changed: true,
+    delivery_state: 'delivered',
+    board: { to: 'req-receiver-1', from: 'req-receiver-1', pending: [] },
+    result: null,
+    scope_version: 1,
+    scope_body: '로그인 오류를 고쳐 달라',
+    scope_proposals: [],
   })
   assert.ok(first.value.response_version > 1)
   const alias = join(tmp, 'sender-alias')
@@ -185,8 +215,7 @@ test('연동 전송은 송신 연결과 정규화한 내용이 같으면 현재 
   assert.deepEqual(machine(sendArgs(['--repo', alias])).value, first.value)
   const found = machine(getArgs(['--delivery-id', 'approved-1']))
   assert.deepEqual(found.value, first.value)
-  assert.deepEqual(machine(getArgs(['--id', 'R1', '--after-version', String(found.value.response_version)])).value,
-    { id: 'R1', response_version: found.value.response_version, changed: false })
+  assert.deepEqual(machine(getArgs(['--id', 'R1', '--after-version', String(found.value.response_version)])).value, { id: 'R1', response_version: found.value.response_version, changed: false })
   const future = machine(getArgs(['--id', 'R1', '--after-version', String(found.value.response_version + 1)]))
   assert.equal(future.code, 3)
   assert.equal(future.value.code, 'REQUEST-VERSION-MISMATCH')
@@ -209,7 +238,10 @@ test('연동 전송은 송신 연결과 정규화한 내용이 같으면 현재 
 test('동시에 같은 전송을 요청하면 번호, 알림, 보드 항목이 한 번만 생긴다', async () => {
   const args = sendArgs()
   const done = await Promise.all(Array.from({ length: 4 }, () => exec(process.execPath, [CLI, 'request', ...args], { env, cwd: sender })))
-  assert.deepEqual(done.map(row => JSON.parse(row.stdout).id), ['R1', 'R1', 'R1', 'R1'])
+  assert.deepEqual(
+    done.map((row) => JSON.parse(row.stdout).id),
+    ['R1', 'R1', 'R1', 'R1'],
+  )
   assert.equal(sends().length, 1)
   assert.equal(board(receiver).length, 1)
   assert.equal(board(sender).length, 1)
@@ -306,8 +338,23 @@ test('같은 요청의 범위 제안은 수락과 적용 뒤에만 완료할 수
   assert.equal(machine(sendArgs()).code, 0)
   const body = join(tmp, 'scope.md')
   writeFileSync(body, '모바일 로그인도 고친다\n')
-  const proposal = (id: string, version = '1') => ['propose-scope', 'R1', '--to', receiver, '--repo', sender, '--run', 'rA',
-    '--proposal-id', id, '--scope-version', version, '--body-file', body, '--json']
+  const proposal = (id: string, version = '1') => [
+    'propose-scope',
+    'R1',
+    '--to',
+    receiver,
+    '--repo',
+    sender,
+    '--run',
+    'rA',
+    '--proposal-id',
+    id,
+    '--scope-version',
+    version,
+    '--body-file',
+    body,
+    '--json',
+  ]
   const answer = (id: string, decision: string) => ['answer-scope', 'R1', '--repo', receiver, '--proposal-id', id, '--decision', decision, '--reason', '검토 결과', '--json']
   assert.equal(machine([...proposal('wrong'), '--run', 'other']).value.code, 'REQUEST-UNKNOWN')
   const first = machine(proposal('a')).value
@@ -322,7 +369,10 @@ test('같은 요청의 범위 제안은 수락과 적용 뒤에만 완료할 수
   const accepted = machine(answer('a', 'accept')).value
   assert.equal(accepted.scope_body, '모바일 로그인도 고친다')
   assert.equal(accepted.scope_version, 2)
-  assert.deepEqual(accepted.scope_proposals.map((p: Json) => p.decision), ['accepted', 'rejected', 'rejected'])
+  assert.deepEqual(
+    accepted.scope_proposals.map((p: Json) => p.decision),
+    ['accepted', 'rejected', 'rejected'],
+  )
   assert.deepEqual(machine(answer('a', 'accept')).value, accepted)
   assert.equal(machine(answer('a', 'reject')).value.code, 'REQUEST-SCOPE-CONFLICT')
   assert.equal(machine(proposal('stale')).value.code, 'REQUEST-SCOPE-VERSION-MISMATCH')
@@ -381,7 +431,10 @@ test('Run 없는 세션도 요청을 보내고, 답 알림 대신 받는 저장�
   assert.ok(r.lines[1].includes('request get'), r.lines.join('\n'))
   assert.equal(record(receiver, 'R1').from.run, null)
   const notice = sends().find((argv) => argv.some((a) => a.startsWith('새 요청 · ')))
-  assert.ok(notice?.some((a) => a.includes('Run 없는 세션')), JSON.stringify(notice))
+  assert.ok(
+    notice?.some((a) => a.includes('Run 없는 세션')),
+    JSON.stringify(notice),
+  )
   assert.match(JSON.stringify(board(receiver)[0]), /Run 없는 세션/)
 })
 
@@ -429,13 +482,19 @@ test('다른 저장소의 메인에게 요청 번호를 붙여 보내고 양쪽 
   assert.match(sent[0][sent[0].indexOf('--body') + 1], /로그인 오류를 고쳐 달라/)
   assert.match(JSON.parse(sent[0][sent[0].indexOf('--payload') + 1]).source, /^orch-request$/)
   const mine = board(receiver)
-  assert.deepEqual(mine.map((item) => [item.id, item.status]), [['req-receiver-1', 'wait']])
+  assert.deepEqual(
+    mine.map((item) => [item.id, item.status]),
+    [['req-receiver-1', 'wait']],
+  )
   assert.equal(mine[0].title, '로그인 고침')
   assert.equal(mine[0]['request-from'], 'sender')
   assert.equal(mine[0].stages, undefined)
   assert.ok(!mine[0].details.some((line: { text: string }) => /^\d+\./.test(line.text)))
   const theirs = board(sender)
-  assert.deepEqual(theirs.map((item) => [item.id, item.status]), [['req-receiver-1', 'wait']])
+  assert.deepEqual(
+    theirs.map((item) => [item.id, item.status]),
+    [['req-receiver-1', 'wait']],
+  )
   assert.equal(theirs[0].title, '로그인 고침')
   assert.equal(theirs[0]['request-to'], 'receiver')
   assert.equal(theirs[0].stages, undefined)
@@ -468,7 +527,14 @@ test('알림 전용 요청(--notice)은 받는 메인에게 메시지만 보내�
 })
 
 test('알림 전용 요청이 거절되면 기록 없이 REQUEST-SEND-FAIL 과 1 로 끝나고, 답 명령과 연동 전송에는 --notice 를 받지 않는다', () => {
-  orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }], send_fails: true })
+  orca({
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA' },
+      { id: 'rB', coordinator_handle: 'tB' },
+    ],
+    terminals: [{ handle: 'tB', agentIdentity: 'claude' }],
+    send_fails: true,
+  })
   const failed = send(['--notice'])
   assert.equal(failed.code, 1)
   assert.match(failed.lines[0], /^REQUEST-SEND-FAIL /)
@@ -483,7 +549,17 @@ test('알림 전용 요청이 거절되면 기록 없이 REQUEST-SEND-FAIL 과 1
 })
 
 test('메인이 곧바로 거절해도 보낸 쪽의 첫 보드 쓰기가 그 답을 덮지 않는다', async () => {
-  orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tA', agentIdentity: 'claude' }, { handle: 'tB', agentIdentity: 'claude' }], reject_on_request: receiver })
+  orca({
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA' },
+      { id: 'rB', coordinator_handle: 'tB' },
+    ],
+    terminals: [
+      { handle: 'tA', agentIdentity: 'claude' },
+      { handle: 'tB', agentIdentity: 'claude' },
+    ],
+    reject_on_request: receiver,
+  })
   const r = send()
   assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
   const deadline = Date.now() + 30_000
@@ -493,16 +569,31 @@ test('메인이 곧바로 거절해도 보낸 쪽의 첫 보드 쓰기가 그 �
   for (const repo of [receiver, sender]) {
     const item = board(repo)[0]
     assert.equal(item.status, 'done', JSON.stringify(item))
-    assert.ok(item.details.some((d: unknown) => /요청 거절: 이미 하는 일/.test(typeof d === 'string' ? d : (d as Json).text)), JSON.stringify(item))
+    assert.ok(
+      item.details.some((d: unknown) => /요청 거절: 이미 하는 일/.test(typeof d === 'string' ? d : (d as Json).text)),
+      JSON.stringify(item),
+    )
   }
 })
 
 test('같은 저장소 안의 요청은 보드 항목 하나만 만든다', () => {
   register(sender, 'rS')
-  orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rS', coordinator_handle: 'tS' }], terminals: [{ handle: 'tA', agentIdentity: 'claude' }, { handle: 'tS', agentIdentity: 'codex' }] })
+  orca({
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA' },
+      { id: 'rS', coordinator_handle: 'tS' },
+    ],
+    terminals: [
+      { handle: 'tA', agentIdentity: 'claude' },
+      { handle: 'tS', agentIdentity: 'codex' },
+    ],
+  })
   const r = request(['send', '--to', sender, '--title', '정리', '--body', '본문', '--repo', sender, '--run', 'rA'])
   assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
-  assert.deepEqual(board(sender).map((item) => item.id), ['req-sender-1'])
+  assert.deepEqual(
+    board(sender).map((item) => item.id),
+    ['req-sender-1'],
+  )
   assert.equal(record(sender, 'R1').board.from, null)
   assert.equal(board(sender)[0].title, '정리')
   assert.equal(board(sender)[0]['request-from'], undefined)
@@ -517,7 +608,10 @@ test('보드를 함께 쓰는 두 저장소의 R1 은 각각 남고 같은 보�
   assert.deepEqual(send().lines, [`REQUEST-SENT R1 repo=${receiver} main=rB 요청 1 「로그인 고침」`])
   const back = request(['send', '--to', sender, '--title', '다른 요청', '--body', '본문', '--repo', receiver, '--run', 'rB'])
   assert.deepEqual(back.lines, [`REQUEST-SENT R1 repo=${sender} main=rA 요청 1 「다른 요청」`])
-  assert.deepEqual(board(sender).map(item => item.id), ['req-receiver-1', 'req-sender-1'])
+  assert.deepEqual(
+    board(sender).map((item) => item.id),
+    ['req-receiver-1', 'req-sender-1'],
+  )
   assert.equal(record(receiver, 'R1').board.from, null)
   assert.equal(record(sender, 'R1').board.from, null)
   assert.equal(request(['done', '--id', 'R1', '--repo', receiver, '--run', 'rB']).code, 0)
@@ -532,11 +626,17 @@ test('같은 id 가 있으면 새 요청과 다음 답의 보드 쓰기가 모�
   const existing = { items: [{ id: 'req-receiver-1', status: 'wait', title: '기존 항목' }] }
   writeFileSync(file, JSON.stringify(existing))
   const sent = send()
-  assert.ok(sent.lines.some(line => line.startsWith(`BOARD-FAIL ${receiver} req-receiver-1`)), sent.lines.join('\n'))
+  assert.ok(
+    sent.lines.some((line) => line.startsWith(`BOARD-FAIL ${receiver} req-receiver-1`)),
+    sent.lines.join('\n'),
+  )
   assert.deepEqual(board(receiver), existing.items)
   assert.deepEqual(record(receiver, 'R1').board.pending, ['to'])
   const answered = request(['done', '--id', 'R1', '--repo', receiver, '--run', 'rB'])
-  assert.ok(answered.lines.some(line => line.startsWith(`BOARD-FAIL ${receiver} req-receiver-1`)), answered.lines.join('\n'))
+  assert.ok(
+    answered.lines.some((line) => line.startsWith(`BOARD-FAIL ${receiver} req-receiver-1`)),
+    answered.lines.join('\n'),
+  )
   assert.deepEqual(board(receiver), existing.items)
   assert.equal(board(sender)[0].status, 'done')
 })
@@ -544,7 +644,7 @@ test('같은 id 가 있으면 새 요청과 다음 답의 보드 쓰기가 모�
 test('보드가 뒤늦게 생기면 다음 답에서 요청 항목을 끝 상태로 만든다', () => {
   const file = join(receiver, '.omc/board.json')
   rmSync(file)
-  assert.ok(send().lines.some(line => line.startsWith('BOARD-SKIP ')))
+  assert.ok(send().lines.some((line) => line.startsWith('BOARD-SKIP ')))
   writeFileSync(file, '{"items":[]}')
   assert.deepEqual(request(['done', '--id', 'R1', '--repo', receiver, '--run', 'rB']).lines, ['REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
   assert.equal(board(receiver)[0].status, 'done')
@@ -559,7 +659,10 @@ test('옛 요청은 기록에 있는 req-<n> 항목으로 답한다', () => {
   writeFileSync(file, JSON.stringify(old))
   writeFileSync(join(receiver, '.omc/board.json'), JSON.stringify({ items: [{ ...board(receiver)[0], id: 'req-1' }] }))
   assert.deepEqual(request(['done', '--id', 'R1', '--repo', receiver]).lines, ['REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
-  assert.deepEqual(board(receiver).map(item => [item.id, item.status]), [['req-1', 'done']])
+  assert.deepEqual(
+    board(receiver).map((item) => [item.id, item.status]),
+    [['req-1', 'done']],
+  )
 })
 
 test('맡는 메인이 없으면 직접 띄우기 안내가 없음', () => {
@@ -567,7 +670,7 @@ test('맡는 메인이 없으면 직접 띄우기 안내가 없음', () => {
   const r = send()
   assert.equal(r.code, 3)
   assert.equal(r.lines[0], `REQUEST-NO-MAIN ${receiver}`)
-  assert.ok(!r.lines.some(line => /worker launch/.test(line)), r.lines.join('\n'))
+  assert.ok(!r.lines.some((line) => /worker launch/.test(line)), r.lines.join('\n'))
   assert.match(r.lines.slice(1).join('\n'), /메인 세션을 열거나/)
   assert.match(r.lines.slice(1).join('\n'), /pipeline\.main_repos/)
   assert.equal(sends().length, 0)
@@ -580,7 +683,17 @@ test('맡은 메인이 연동 요청의 범위 변경에 답함', () => {
   git(hub)
   register(hub, 'rH')
   writeFileSync(join(hub, '.orch/config.json'), JSON.stringify({ pipeline: { main_repos: [receiver] } }))
-  const runs = { runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rH', coordinator_handle: 'tH' }], terminals: [{ handle: 'tA', agentIdentity: 'claude', connected: true }, { handle: 'tH', agentIdentity: 'claude', connected: true }], repos: [{ path: hub }] }
+  const runs = {
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA' },
+      { id: 'rH', coordinator_handle: 'tH' },
+    ],
+    terminals: [
+      { handle: 'tA', agentIdentity: 'claude', connected: true },
+      { handle: 'tH', agentIdentity: 'claude', connected: true },
+    ],
+    repos: [{ path: hub }],
+  }
   orca({ ...runs, caller: 'rA' })
   assert.equal(machine(sendArgs()).code, 0)
   const body = join(tmp, 'scope.md')
@@ -605,7 +718,17 @@ test('두 메인이 같은 저장소를 맡으면 요청을 받은 메인이 범
   register(hub, 'rH')
   register(sender, 'rA')
   for (const repo of [hub, sender]) writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ pipeline: { main_repos: [receiver] } }))
-  const runs = { runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rH', coordinator_handle: 'tH' }], terminals: [{ handle: 'tA', agentIdentity: 'claude', connected: true }, { handle: 'tH', agentIdentity: 'claude', connected: true }], repos: [{ path: hub }, { path: sender }] }
+  const runs = {
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA' },
+      { id: 'rH', coordinator_handle: 'tH' },
+    ],
+    terminals: [
+      { handle: 'tA', agentIdentity: 'claude', connected: true },
+      { handle: 'tH', agentIdentity: 'claude', connected: true },
+    ],
+    repos: [{ path: hub }, { path: sender }],
+  }
   orca({ ...runs, caller: 'rX' })
   const sent = machine(['send', '--to', receiver, '--repo', sender, '--run', 'rX', '--title', '로그인 고침', '--body', '본문', '--delivery-id', 'approved-1', '--json'])
   assert.equal(sent.code, 0, JSON.stringify(sent.value))
@@ -631,9 +754,21 @@ test('맡는 저장소 목록에 있으면 조회와 전송이 같은 위임 메
   register(hub, 'rH')
   mkdirSync(join(hub, '.orch'), { recursive: true })
   writeFileSync(join(hub, '.orch/config.json'), JSON.stringify({ pipeline: { main_repos: ['../receiver'] } }))
-  orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rH', coordinator_handle: 'tH' }], terminals: [{ handle: 'tA', agentIdentity: 'claude', connected: true }, { handle: 'tH', agentIdentity: 'claude', connected: true }], repos: [{ path: hub }] })
+  orca({
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA' },
+      { id: 'rH', coordinator_handle: 'tH' },
+    ],
+    terminals: [
+      { handle: 'tA', agentIdentity: 'claude', connected: true },
+      { handle: 'tH', agentIdentity: 'claude', connected: true },
+    ],
+    repos: [{ path: hub }],
+  })
   assert.deepEqual(machine([...receiverArgs(), '--json']), {
-    code: 0, value: { state: 'main', run: 'rH', via: hub }, stderr: '',
+    code: 0,
+    value: { state: 'main', run: 'rH', via: hub },
+    stderr: '',
   })
   const r = send()
   assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
@@ -737,7 +872,8 @@ test('요청 출력에 번호와 제목이 함께 나옴', () => {
     request(['accept', '--id', 'R1', '--repo', receiver, '--run', 'rB']).lines.at(-1),
     request(['list', '--repo', receiver]).lines[0],
     request(['done', '--id', 'R1', '--repo', receiver]).lines.at(-1),
-  ]) assert.ok(line?.includes('요청 1 「로그인 고침」'), line)
+  ])
+    assert.ok(line?.includes('요청 1 「로그인 고침」'), line)
 })
 
 test('받은 메인은 받음, 보류, 완료를 보내고 보낸 쪽 보드가 따라 바뀐다', () => {
@@ -747,7 +883,10 @@ test('받은 메인은 받음, 보류, 완료를 보내고 보낸 쪽 보드가 
   assert.match(sends().at(-1)!.join(' '), /요청 받음 · receiver 가 받음 · 「로그인 고침」 \(요청 1\)/)
   assert.equal(record(receiver, 'R1').state, 'accepted')
   assert.equal(sends().at(-1)![sends().at(-1)!.indexOf('--to') + 1], 'run:rA')
-  assert.ok(board(sender)[0].details.some((d: unknown) => /요청 받음/.test(typeof d === 'string' ? d : (d as Json).text)), JSON.stringify(board(sender)[0]))
+  assert.ok(
+    board(sender)[0].details.some((d: unknown) => /요청 받음/.test(typeof d === 'string' ? d : (d as Json).text)),
+    JSON.stringify(board(sender)[0]),
+  )
   assert.equal(request(['hold', '--id', 'R1', '--repo', receiver]).code, 2)
   assert.deepEqual(request(['hold', '--id', 'R1', '--reason', '다른 일 먼저', '--repo', receiver]).lines, ['REQUEST-HELD R1 to=rA 요청 1 「로그인 고침」'])
   assert.deepEqual(request(['done', '--id', 'r1', '--repo', receiver]).lines, ['REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
@@ -768,8 +907,18 @@ test('받은 뒤에는 거절할 수 없고 없는 번호는 알린다', () => {
 test('보낸 Run 이 끝났으면 답은 보낸 저장소의 지금 메인에게 간다', () => {
   send()
   register(sender, 'rA2')
-  orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rA2', coordinator_handle: 'tA2' }, { id: 'rB', coordinator_handle: 'tB' }],
-    terminals: [{ handle: 'tA', connected: true }, { handle: 'tA2', agentIdentity: 'claude' }, { handle: 'tB', agentIdentity: 'claude' }] })
+  orca({
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA' },
+      { id: 'rA2', coordinator_handle: 'tA2' },
+      { id: 'rB', coordinator_handle: 'tB' },
+    ],
+    terminals: [
+      { handle: 'tA', connected: true },
+      { handle: 'tA2', agentIdentity: 'claude' },
+      { handle: 'tB', agentIdentity: 'claude' },
+    ],
+  })
   assert.deepEqual(request(['reject', '--id', 'R1', '--reason', '이미 하는 일', '--repo', receiver]).lines, ['REQUEST-REJECTED R1 to=rA2 요청 1 「로그인 고침」'])
 })
 
@@ -778,8 +927,17 @@ test('보낸 Run 이 끝났고 보낸 저장소에 메인도 없으면 보내지
   send()
   assert.equal(request(['accept', '--id', 'R1', '--repo', receiver]).code, 0)
   const before = sends().length
-  orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rB', coordinator_handle: 'tB' }],
-    terminals: [{ handle: 'tA', connected: false }, { handle: 'tB', agentIdentity: 'claude' }], send_fails: true })
+  orca({
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA' },
+      { id: 'rB', coordinator_handle: 'tB' },
+    ],
+    terminals: [
+      { handle: 'tA', connected: false },
+      { handle: 'tB', agentIdentity: 'claude' },
+    ],
+    send_fails: true,
+  })
   const r = request(['done', '--id', 'R1', '--reason', '마침', '--repo', receiver])
   assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
   assert.deepEqual(r.lines, [`REQUEST-NOTIFY-SKIP R1 보낸 Run rA 이 끝났고 sender 에 메인이 없다`, 'REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
@@ -823,7 +981,7 @@ test('보드 줄 규칙에 걸리는 이유(기다림 문장, 줄 안의 ✓)는
   assert.equal(held.code, 0, held.lines.join('\n') + held.stderr)
   assert.ok(!`${held.lines.join('\n')}${held.stderr}`.includes('BOARD-FAIL'), held.lines.join('\n') + held.stderr)
   assert.equal(record(receiver, 'R1').reason, reason)
-  const texts = board(receiver)[0].details.map((d: unknown) => typeof d === 'string' ? d : (d as Json).text) as string[]
+  const texts = board(receiver)[0].details.map((d: unknown) => (typeof d === 'string' ? d : (d as Json).text)) as string[]
   const line = texts.find((text) => text.includes('요청 보류'))
   assert.ok(line, JSON.stringify(texts))
   assert.match(line!, /요청 보류$/)
@@ -838,7 +996,7 @@ test('긴 이유는 보드 줄에서 80자 안으로 줄이고 기록에는 그�
   assert.ok(!`${done.lines.join('\n')}${done.stderr}`.includes('BOARD-FAIL'), done.lines.join('\n') + done.stderr)
   assert.equal(record(receiver, 'R1').reason, reason)
   for (const repo of [receiver, sender]) {
-    const texts = board(repo)[0].details.map((d: unknown) => typeof d === 'string' ? d : (d as Json).text) as string[]
+    const texts = board(repo)[0].details.map((d: unknown) => (typeof d === 'string' ? d : (d as Json).text)) as string[]
     const line = texts.find((text) => text.includes('요청 완료'))
     assert.ok(line, JSON.stringify(texts))
     assert.ok([...line!].length <= 80, line)
@@ -858,14 +1016,24 @@ test('알림 제목은 답마다 받은 저장소를 주어로 쓰고 길면 요
 
 function live(extra: Json = {}): void {
   orca({
-    runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rB', coordinator_handle: 'tB' }],
-    terminals: [{ handle: 'tA', agentIdentity: 'claude', connected: true }, { handle: 'tB', agentIdentity: 'claude', connected: true }],
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA' },
+      { id: 'rB', coordinator_handle: 'tB' },
+    ],
+    terminals: [
+      { handle: 'tA', agentIdentity: 'claude', connected: true },
+      { handle: 'tB', agentIdentity: 'claude', connected: true },
+    ],
     ...extra,
   })
 }
 
 function sendNamed(to: string, cwd = sender) {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, 'send', '--to', to, '--title', '로그인 고침', '--body', '로그인 오류를 고쳐 달라', '--repo', sender, '--run', 'rA'], { env, cwd, encoding: 'utf8' })
+  const done = spawnSync(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', SCRIPT, 'send', '--to', to, '--title', '로그인 고침', '--body', '로그인 오류를 고쳐 달라', '--repo', sender, '--run', 'rA'],
+    { env, cwd, encoding: 'utf8' },
+  )
   return { code: done.status ?? -1, lines: done.stdout.split('\n').filter(Boolean), stderr: done.stderr }
 }
 

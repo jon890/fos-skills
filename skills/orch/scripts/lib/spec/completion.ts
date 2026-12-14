@@ -14,10 +14,11 @@ export function classify(messages: Record<string, unknown>[], history: Record<st
 
 export function prDecisionOf(text: string): { decision: PrDecision; line: number | null } {
   const spec = readSpecFrontmatter(text)
-  if (spec.format === 'frontmatter') return {
-    decision: spec.meta.kind === 'pr' || allows(spec.meta, 'pr-create') ? 'pr' : 'no-pr',
-    line: spec.line(['permissions']),
-  }
+  if (spec.format === 'frontmatter')
+    return {
+      decision: spec.meta.kind === 'pr' || allows(spec.meta, 'pr-create') ? 'pr' : 'no-pr',
+      line: spec.line(['permissions']),
+    }
   if (spec.format === 'invalid') return { decision: 'unknown', line: spec.errors[0].line }
   return legacyPrDecisionOf(text)
 }

@@ -55,13 +55,19 @@ test('기존 지시서에서는 검증 줄의 명령만 바꾸고 sync-common �
 test('표지 없는 옛 검증 줄이 하나면 명령을 바꾸며 표지를 붙이고, 여럿이면 지시서를 그대로 둔다', () => {
   const legacy = '- 끝까지 진행한다. 검증 명령(`make`)을 실제로 실행한다.\n'
   const repo = makeRepo({}, { orch: { spec: legacy } })
-  const file = draftWith(repo, '[]', (d) => { d.required.verify_command.choice = 'input'; d.required.verify_command.value = 'make test' })
+  const file = draftWith(repo, '[]', (d) => {
+    d.required.verify_command.choice = 'input'
+    d.required.verify_command.value = 'make test'
+  })
   assert.equal(initScript(repo, ['--apply', file]).status, 0)
   assert.equal(spec(repo.dir), '- 끝까지 진행한다. 검증 명령(`make test`)을 실제로 실행한다. <!-- orch-rule: verify keep -->\n')
 
   const two = '- 검증 명령(`a`)을 실제로 실행한다.\n- 검증 명령(`b`)을 실제로 실행한다.\n'
   const other = makeRepo({}, { orch: { spec: two } })
-  const otherFile = draftWith(other, '[]', (d) => { d.required.verify_command.choice = 'input'; d.required.verify_command.value = 'c' })
+  const otherFile = draftWith(other, '[]', (d) => {
+    d.required.verify_command.choice = 'input'
+    d.required.verify_command.value = 'c'
+  })
   const done = initScript(other, ['--apply', otherFile])
   assert.equal(done.status, 1)
   assert.match(done.stdout, /INIT-MANUAL spec .*후보가 2개다\(1, 2줄\)/)
@@ -70,7 +76,9 @@ test('표지 없는 옛 검증 줄이 하나면 명령을 바꾸며 표지를 �
 
 test('정리 후보는 고른 것만 지우고 다른 값과 지시서는 보존한다', () => {
   const repo = makeRepo({}, { orch: { config: { queue: { method: 'merge', poll_min_sec: 60 }, finish: { deploy_workflow: 'cd.yml', deploy_branch: 'main' } }, spec: OLD_SPEC } })
-  const file = draftWith(repo, '[]', (d) => { d.changes = [{ op: 'unset', path: 'queue.method' }] })
+  const file = draftWith(repo, '[]', (d) => {
+    d.changes = [{ op: 'unset', path: 'queue.method' }]
+  })
   const done = initScript(repo, ['--apply', file])
   assert.equal(done.status, 0, done.stdout + done.stderr)
   assert.deepEqual(JSON.parse(config(repo.dir)!), { queue: { poll_min_sec: 60 }, finish: { deploy_workflow: 'cd.yml', deploy_branch: 'main' } })
@@ -119,21 +127,27 @@ test('설정에 오류가 있으면 오류 수정과 다른 파일의 변경만 
   assert.deepEqual(JSON.parse(config(repo.dir)!), { queue: { typo_key: 1 } })
   assert.ok(spec(repo.dir)!.includes('검증 명령(`make`)'), '오류 없는 지시서 변경은 적용한다')
 
-  const fix = draftWith(repo, '[]', (d) => { d.changes = [{ op: 'unset', path: 'queue.typo_key' }] })
+  const fix = draftWith(repo, '[]', (d) => {
+    d.changes = [{ op: 'unset', path: 'queue.typo_key' }]
+  })
   assert.equal(initScript(repo, ['--apply', fix]).status, 0)
   assert.deepEqual(JSON.parse(config(repo.dir)!), {})
 })
 
 test('지운 키를 지우는 변경은 핸들러 이행을 안내하며 거절하고 잘못된 값의 설정도 거절한다', () => {
   const repo = makeRepo({}, { orch: { config: { queue: { before: 'backup.sh' } } } })
-  const removed = draftWith(repo, '[]', (d) => { d.changes = [{ op: 'unset', path: 'queue.before' }] })
+  const removed = draftWith(repo, '[]', (d) => {
+    d.changes = [{ op: 'unset', path: 'queue.before' }]
+  })
   const done = initScript(repo, ['--apply', removed])
   assert.equal(done.status, 1)
   assert.match(done.stdout, /migrate-hooks/)
   assert.deepEqual(JSON.parse(config(repo.dir)!), { queue: { before: 'backup.sh' } })
 
   const clean = makeRepo({}, { orch: { config: {} } })
-  const bad = draftWith(clean, '[]', (d) => { d.changes = [{ op: 'set', path: 'queue.poll_min_sec', value: -1 }] })
+  const bad = draftWith(clean, '[]', (d) => {
+    d.changes = [{ op: 'set', path: 'queue.poll_min_sec', value: -1 }]
+  })
   const badDone = initScript(clean, ['--apply', bad])
   assert.equal(badDone.status, 1)
   assert.match(badDone.stdout, /INIT-REJECTED config .*queue\.poll_min_sec/)
@@ -141,7 +155,9 @@ test('지운 키를 지우는 변경은 핸들러 이행을 안내하며 거절�
 
 test('선택이 필요한 항목에 proposed 를 주거나 형식이 틀린 확인 파일은 아무것도 쓰지 않는다', () => {
   const repo = makeRepo({ 'a/package.json': JSON.stringify({ scripts: { test: 'x' } }), 'b/package.json': JSON.stringify({ scripts: { test: 'y' } }) }, { orch: { spec: OLD_SPEC } })
-  const file = draftWith(repo, '[]', (d) => { d.required.verify_command.choice = 'proposed' })
+  const file = draftWith(repo, '[]', (d) => {
+    d.required.verify_command.choice = 'proposed'
+  })
   const done = initScript(repo, ['--apply', file])
   assert.equal(done.status, 2)
   assert.match(done.stdout, /INIT-INVALID required\.verify_command: 상태가 choose 라 proposed 를 받지 않는다/)
@@ -150,7 +166,9 @@ test('선택이 필요한 항목에 proposed 를 주거나 형식이 틀린 확�
 
 test('지운 옛 키가 남아 있어도 관계없는 설정 변경은 적용한다', () => {
   const repo = makeRepo({}, { orch: { config: { queue: { before: 'backup.sh' } } } })
-  const file = draftWith(repo, '[]', (d) => { d.changes = [{ op: 'set', path: 'queue.method', value: 'squash' }] })
+  const file = draftWith(repo, '[]', (d) => {
+    d.changes = [{ op: 'set', path: 'queue.method', value: 'squash' }]
+  })
   const done = initScript(repo, ['--apply', file])
   assert.equal(done.status, 0, done.stdout + done.stderr)
   assert.deepEqual(JSON.parse(config(repo.dir)!), { queue: { before: 'backup.sh', method: 'squash' } })
@@ -172,7 +190,10 @@ test('기준 브랜치를 유지하면 새 공통 지시서에 설정의 브랜�
 test('CRLF 와 유니코드 줄 구분자가 든 지시서에서도 verify 줄만 바꾸고 줄바꿈을 지킨다', () => {
   const text = '- 앞 줄 이어짐\r\n- 검증 명령(`old`)을 실제로 실행한다. <!-- orch-rule: verify -->\r\n- 검증 명령(`other`)을 돈다\r\n'
   const repo = makeRepo({}, { orch: { spec: text } })
-  const file = draftWith(repo, '[]', (d) => { d.required.verify_command.choice = 'input'; d.required.verify_command.value = 'new' })
+  const file = draftWith(repo, '[]', (d) => {
+    d.required.verify_command.choice = 'input'
+    d.required.verify_command.value = 'new'
+  })
   assert.equal(initScript(repo, ['--apply', file]).status, 0)
   assert.equal(spec(repo.dir), text.replace('`old`', '`new`'))
 })
@@ -184,7 +205,10 @@ test('백틱이 든 명령, 잘못된 브랜치 이름, 겹치는 변경 경로�
     d.required.verify_command.value = 'echo `x`'
     d.required.base_branch.choice = 'input'
     d.required.base_branch.value = '-x'
-    d.changes = [{ op: 'set', path: 'queue.auto_review.review_checks', value: ['r'] }, { op: 'set', path: 'queue.auto_review', value: {} }]
+    d.changes = [
+      { op: 'set', path: 'queue.auto_review.review_checks', value: ['r'] },
+      { op: 'set', path: 'queue.auto_review', value: {} },
+    ]
   })
   const done = initScript(repo, ['--apply', file])
   assert.equal(done.status, 2)

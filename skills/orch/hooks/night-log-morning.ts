@@ -42,7 +42,9 @@ function firstPromptToday(repo: string, session: string, now: Date): boolean {
   if (!marker) return true
   try {
     if (nightDate(statSync(marker).mtime) === nightDate(now)) return false
-  } catch { /* 없으면 처음이다 */ }
+  } catch {
+    /* 없으면 처음이다 */
+  }
   mkdirSync(join(marker, '..'), { recursive: true })
   closeSync(openSync(marker, 'a'))
   utimesSync(marker, now, now)
@@ -61,12 +63,16 @@ export function nightNotice(input: Input, now = new Date()): string | null {
   const today = nightDate(now)
   if (!due.ok.length && !knowledge) {
     // 깨진 기록만 남았다. 하루 한 번 알린다
-    const told = withProgress(repo, (io) => {
-      const progress = io.read()
-      if (progress.notifiedOn === today) return true
-      io.write({ ...progress, notifiedOn: today })
-      return false
-    }, 3_000)
+    const told = withProgress(
+      repo,
+      (io) => {
+        const progress = io.read()
+        if (progress.notifiedOn === today) return true
+        io.write({ ...progress, notifiedOn: today })
+        return false
+      },
+      3_000,
+    )
     if (told) return null
     return brokenNotice(due.broken)
   }
@@ -75,11 +81,7 @@ export function nightNotice(input: Input, now = new Date()): string | null {
   const first = session ? firstPromptToday(repo, session, now) : true
   if (event === 'UserPromptSubmit' && !first) return null
   const dates = due.ok.map((r) => r.date).join(', ')
-  return [
-    ...(due.ok.length ? [`${MORNING_NOTICE}. 처리할 기록 날짜: ${dates}`] : []),
-    ...(knowledge ? [KNOWLEDGE_NOTICE] : []),
-    ...(due.broken.length ? [brokenNotice(due.broken)] : []),
-  ].join('\n')
+  return [...(due.ok.length ? [`${MORNING_NOTICE}. 처리할 기록 날짜: ${dates}`] : []), ...(knowledge ? [KNOWLEDGE_NOTICE] : []), ...(due.broken.length ? [brokenNotice(due.broken)] : [])].join('\n')
 }
 
 function brokenNotice(broken: Array<{ path: string; reason: string }>): string {

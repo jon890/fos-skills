@@ -248,7 +248,20 @@ import type { Candidate } from '../lib/spec/spec.ts'
 import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec/spec-reserve.ts'
 import type { Reserved } from '../lib/spec/spec-reserve.ts'
 import { launchSkipsPr } from '../lib/spec/completion.ts'
-import { artifactInstruction, autoStepNumberOf, boardIdOf, boardNewOf, branchesOf, coordinatorCommandWarning, experimentOf, featureStagesOf, launchBranch, liveSpecPaths, SELECTION_FORMAT, selectionsOf } from '../lib/spec/spec.ts'
+import {
+  artifactInstruction,
+  autoStepNumberOf,
+  boardIdOf,
+  boardNewOf,
+  branchesOf,
+  coordinatorCommandWarning,
+  experimentOf,
+  featureStagesOf,
+  launchBranch,
+  liveSpecPaths,
+  SELECTION_FORMAT,
+  selectionsOf,
+} from '../lib/spec/spec.ts'
 import { recordStepLaunch } from '../lib/advance/auto-advance.ts'
 import { workerSpecLine as copiedWorkerSpecLine } from '../lib/launch/worker-spec-copy.ts'
 import { readSpecFrontmatter, specDiagnostics, specOutputPaths } from '../lib/spec/spec-frontmatter.ts'
@@ -343,7 +356,11 @@ export function grokRules(worktree: string, grokHome = process.env.GROK_HOME || 
   const line = existsSync(agents) ? ` 일을 시작하기 전에 ${agents} 를 읽고 따른다.` : ''
   const config = join(grokHome, 'config.toml')
   let text = ''
-  try { text = readFileSync(config, 'utf8') } catch { /* 설정 파일이 없으면 extra_rule_dirs 도 없다 */ }
+  try {
+    text = readFileSync(config, 'utf8')
+  } catch {
+    /* 설정 파일이 없으면 extra_rule_dirs 도 없다 */
+  }
   const ruleDirs = /^\s*extra_rule_dirs\s*=\s*\[\s*["']/m.test(text)
   return { line, warning: ruleDirs ? null : `Grok 이 개인 지침 폴더를 읽지 않는다. ${config} 의 [paths] 에 extra_rule_dirs = ["<개인 지침 폴더>"] 를 더하라고 사용자에게 알린다` }
 }
@@ -352,13 +369,20 @@ export function grokRules(worktree: string, grokHome = process.env.GROK_HOME || 
 // 버전마다 달라 이름으로 깊이 찾는다. 못 찾은 값은 null 이다
 export function failedStartOf(text: string): { dispatch: string | null; task: string | null; run: string | null; terminal: string | null; blockedReason: string | null } {
   let parsed: unknown
-  try { parsed = JSON.parse(text) } catch { return { dispatch: null, task: null, run: null, terminal: null, blockedReason: null } }
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { dispatch: null, task: null, run: null, terminal: null, blockedReason: null }
+  }
   const find = (names: string[]): string | null => {
     const queue: unknown[] = [parsed]
     while (queue.length) {
       const value = queue.shift()
       if (typeof value !== 'object' || value === null) continue
-      if (Array.isArray(value)) { queue.push(...value); continue }
+      if (Array.isArray(value)) {
+        queue.push(...value)
+        continue
+      }
       for (const name of names) {
         const hit = (value as Record<string, unknown>)[name]
         if (typeof hit === 'string' && hit) return hit
@@ -449,7 +473,9 @@ function launchEnvironmentReady(passthru: string[], remote: ReturnType<typeof re
     const root = profilesRoot()
     const profile = selectedReadiness(root)
     if (profile?.missing.length) {
-      err(`거부: 선택된 Orca 의 Claude 프로필 ${profile.id} 에 ${profile.missing.join(', ')} 가 없어 worker 에게 플러그인과 지침이 보이지 않는다. 아래 명령으로 맞춘 뒤 다시 띄운다(--apply 를 빼면 목록만 본다)`)
+      err(
+        `거부: 선택된 Orca 의 Claude 프로필 ${profile.id} 에 ${profile.missing.join(', ')} 가 없어 worker 에게 플러그인과 지침이 보이지 않는다. 아래 명령으로 맞춘 뒤 다시 띄운다(--apply 를 빼면 목록만 본다)`,
+      )
       err(`${orchWord()} worker link-profile ${profile.id} --apply`)
       return false
     }
@@ -489,7 +515,12 @@ export function leftTerminals(worktree: string, reuse = ''): string {
   }
   return rows
     .filter((t) => t?.worktreePath === worktree && t?.handle !== reuse)
-    .map((t) => `${t.handle} ${Array.from(String(t.title ?? '')).slice(0, 60).join('')}`)
+    .map(
+      (t) =>
+        `${t.handle} ${Array.from(String(t.title ?? ''))
+          .slice(0, 60)
+          .join('')}`,
+    )
     .join('\n')
 }
 
@@ -607,8 +638,16 @@ export function lintLaunchLines(findings: Finding[], specPath: string): string {
 
 // --lint-ack 으로도 넘기지 못하는 막을 발견의 종류와 거부 글. 머리 주석의 「1-1」. 앞의 것부터 본다
 const UNACKABLE: [kind: string, refusal: (ack: string | null) => string][] = [
-  ['보드', (ack) => `거부: 보드 항목을 정하지 못한 지시서는 --lint-ack 으로도 넘기지 못한다. 넘기면 워크트리 이름으로 따로 항목이 생긴다. 지시서 머리에 \`보드 항목 id: <id>\`, \`보드 항목: 새로\`, \`보드 항목 없음: <이유>\` 가운데 하나를 적는다${ack === null ? '' : `(받은 --lint-ack: ${ack})`}`],
-  ['전환', (ack) => `거부: 저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 줄 형식 지시서는 --lint-ack 으로도 넘기지 못한다. \`orch spec migrate <지시서>\` 로 YAML 프론트매터로 바꾼 뒤 띄운다${ack === null ? '' : `(받은 --lint-ack: ${ack})`}`],
+  [
+    '보드',
+    (ack) =>
+      `거부: 보드 항목을 정하지 못한 지시서는 --lint-ack 으로도 넘기지 못한다. 넘기면 워크트리 이름으로 따로 항목이 생긴다. 지시서 머리에 \`보드 항목 id: <id>\`, \`보드 항목: 새로\`, \`보드 항목 없음: <이유>\` 가운데 하나를 적는다${ack === null ? '' : `(받은 --lint-ack: ${ack})`}`,
+  ],
+  [
+    '전환',
+    (ack) =>
+      `거부: 저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 줄 형식 지시서는 --lint-ack 으로도 넘기지 못한다. \`orch spec migrate <지시서>\` 로 YAML 프론트매터로 바꾼 뒤 띄운다${ack === null ? '' : `(받은 --lint-ack: ${ack})`}`,
+  ],
   ['원격', () => '거부: 원격 조회를 허락한 Codex 지시서는 --lint-ack 으로도 넘기지 못한다.'],
 ]
 
@@ -707,7 +746,9 @@ function lintGate(a: Args, continuation: boolean, lint: SpecLint, allowFinishWai
     return { stop: 5, acked: null, deferFinish: false }
   }
   if (a.lintAck === null) {
-    err(`거부: spec-lint 가 막을 발견을 냈다. 지시서를 고치거나, 의도한 발견(겹침 같은 것)이면 --lint-ack "<이유>" 로 이유를 적어 넘긴다${others.length > 0 ? `\n함께 본 활성 지시서: ${others.join(', ')}` : ''}`)
+    err(
+      `거부: spec-lint 가 막을 발견을 냈다. 지시서를 고치거나, 의도한 발견(겹침 같은 것)이면 --lint-ack "<이유>" 로 이유를 적어 넘긴다${others.length > 0 ? `\n함께 본 활성 지시서: ${others.join(', ')}` : ''}`,
+    )
     return { stop: 5, acked: null, deferFinish: false }
   }
   out(`lint-ack: ${a.lintAck}`)
@@ -719,28 +760,36 @@ function lintGate(a: Args, continuation: boolean, lint: SpecLint, allowFinishWai
 // 1등이 없거나, 읽기에 실패하거나, 5초를 넘기면 null 이다(lib/usage/dashboard-data.ts 의 topFor)
 function launchTop(specPath: string, repo: string, decided: Decided): Worker | null {
   let text: string
-  try { text = readFileSync(specPath, 'utf8') } catch { return null }
+  try {
+    text = readFileSync(specPath, 'utf8')
+  } catch {
+    return null
+  }
   const row = selectionsOf(text)[0]?.row
   if (!row) return null
   const read = decided.limitRead
-  const seen = new Set(decided.limitReadings().map(r => r.provider))
+  const seen = new Set(decided.limitReadings().map((r) => r.provider))
   const state = read ? limitStateReader({ read: (agent, model) => read(agent as 'claude' | 'codex' | 'grok', model) }, Date.now()) : null
-  return topFor(repo, row, { limits: w => state && w.agent && seen.has(w.agent as never) ? state(w) : 'unknown' })
+  return topFor(repo, row, { limits: (w) => (state && w.agent && seen.has(w.agent as never) ? state(w) : 'unknown') })
 }
 
 // 지시서의 worker.reason. 줄 형식 옛 지시서는 이유를 읽지 않고 null 이다(smart-routing 설계 「다른 기능의 규칙 변경」)
 function workerReason(text: string): string | null {
   const spec = readSpecFrontmatter(text)
-  return spec.format === 'frontmatter' ? spec.meta.worker.reason ?? null : null
+  return spec.format === 'frontmatter' ? (spec.meta.worker.reason ?? null) : null
 }
 
 // WORKER_ARGS 에 --agent, --model, --effort, --terminal 이 모두 없으면 지시서 첫 `worker 선택:` 줄의 값을 넣는다. 머리 주석의 「0」.
 // 같은 값을 지시서와 띄우는 명령 두 곳에 적다 빠뜨려 거부되는 일을 막는다. effort `기본` 은 --effort 를 넣지 않는다.
 // 넣었으면 알림 문구, 넣지 않았으면(인자가 하나라도 있거나, 지시서를 읽지 못하거나, 줄에 에이전트·모델·effort 가 빠짐) null 이다
 export function fillSelectionDefaults(specPath: string, passthru: string[]): string | null {
-  if (['--agent', '--model', '--effort', '--terminal'].some(name => passthru.includes(name))) return null
+  if (['--agent', '--model', '--effort', '--terminal'].some((name) => passthru.includes(name))) return null
   let text: string
-  try { text = readFileSync(specPath, 'utf8') } catch { return null }
+  try {
+    text = readFileSync(specPath, 'utf8')
+  } catch {
+    return null
+  }
   const [selection] = selectionsOf(text)
   if (!selection?.agent || !selection.model || !selection.effort) return null
   const filled = ['--agent', selection.agent, '--model', selection.model, ...(selection.effort === '기본' ? [] : ['--effort', selection.effort])]
@@ -761,7 +810,11 @@ export function selectionReject(specPath: string, passthru: string[], repo: stri
   if (verdict.length) return `${verdict.join('; ')}. 형식: ${SELECTION_FORMAT}`
   const [selection] = selectionsOf(text)
   const mismatched: string[] = []
-  for (const [name, want] of [['--agent', selection.agent], ['--model', selection.model], ['--effort', selection.effort === '기본' ? null : selection.effort]] as const) {
+  for (const [name, want] of [
+    ['--agent', selection.agent],
+    ['--model', selection.model],
+    ['--effort', selection.effort === '기본' ? null : selection.effort],
+  ] as const) {
     const given = passValue(passthru, name)
     if (given !== want) mismatched.push(`${name} ${given ?? '(없음)'}, 지시서 ${want}`)
   }
@@ -769,7 +822,7 @@ export function selectionReject(specPath: string, passthru: string[], repo: stri
   return `지시서 ${selection.no}번 줄의 \`worker 선택:\` 과 띄우는 값이 다르다: ${mismatched.join('; ')}. 지시서를 고치거나 그 값으로 띄운다`
 }
 
-const accountField = (account: string | null): { account?: string } => account ? { account } : {}
+const accountField = (account: string | null): { account?: string } => (account ? { account } : {})
 
 export type Decided = {
   reject: { text: string; code: number } | null
@@ -803,7 +856,11 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   const rejected = selectionReject(specPath, passthru, repo, opts.retry, opts.continuation)
   if (rejected) return reject(rejected, 1)
   let text: string
-  try { text = readFileSync(specPath, 'utf8') } catch { return result } // spec-line 이 파일 오류를 알린다.
+  try {
+    text = readFileSync(specPath, 'utf8')
+  } catch {
+    return result
+  } // spec-line 이 파일 오류를 알린다.
   const [selection] = selectionsOf(text)
   const requested = candidateOf(passthru)
   if (!selection) return result
@@ -819,8 +876,8 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   result.accountsChanged = usage.changed
   result.limitReadings = usage.readings
   result.limitRead = (agent, model) => usage.read(agent, model)
-  result.accountOf = (agent) => agent === 'claude' || agent === 'codex' || agent === 'grok' ? usage.account(agent) : null
-  const codexHome = (agent: string | null) => !remote && agent === 'codex' ? usage.codexHome() : undefined
+  result.accountOf = (agent) => (agent === 'claude' || agent === 'codex' || agent === 'grok' ? usage.account(agent) : null)
+  const codexHome = (agent: string | null) => (!remote && agent === 'codex' ? usage.codexHome() : undefined)
   type Prepared = Candidate & { generation: Generation | null }
   const prepare = (candidate: Candidate): Prepared => {
     const generation = remote && candidate.agent === 'codex' ? null : generationOf(candidate, codexHome(candidate.agent))
@@ -840,7 +897,11 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   // 한도 대체 후보(worker-model-choice 스펙 REQ9). 행 후보는 모델 표의 순서와 그 칸의 effort 를 쓴다
   function* alternatives(): Generator<Prepared> {
     let table: string
-    try { table = readSelectionTable() } catch { return }
+    try {
+      table = readSelectionTable()
+    } catch {
+      return
+    }
     const row = modelPolicies(table).get(selection.row ?? '')?.workers ?? []
     const fromRow = (worker: Candidate) => prepare({ ...worker, effort: worker.effort === '기본' ? null : worker.effort })
     if (initial.agent === 'grok') {
@@ -866,36 +927,49 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
     return hookTrust.pending.length > 0
   }
   let start = initial
-  let rest: () => Iterable<Prepared> = function* () { for (const c of alternatives()) if (!hooksPending(c)) yield c }
+  let rest: () => Iterable<Prepared> = function* () {
+    for (const c of alternatives()) if (!hooksPending(c)) yield c
+  }
   let hookReason: string | null = null
   if (hooksPending(initial)) {
     // Grok 은 한도 대체에서만 후보다(worker-model-choice 설계). hook 대기로는 Grok 으로 바꾸지 않고, 한도 판정의 다음 후보로만 남긴다
     const all = [...rest()]
-    const others = all.filter(c => c.agent !== 'grok')
+    const others = all.filter((c) => c.agent !== 'grok')
     const home = codexHome('codex')?.home ?? '~/.codex'
     const pendingText = pendingSummary(hookTrust!.pending)
     const advice = `사람이 CODEX_HOME="${home}" codex 를 한 번 열어 「Hooks need review」 에서 hook 을 검토하고 신뢰를 고르면 다시 codex 로 띄운다`
     if (others.length === 0) return reject(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) codex 가 시작 화면에서 멈춘다. 같은 등급에 다른 제공자가 없다. ${advice}`, 1)
     ;[start] = others
-    rest = () => all.filter(c => c !== start)
+    rest = () => all.filter((c) => c !== start)
     hookReason = `Codex hook 신뢰 대기: ${pendingText}`
     warnings.push(`Codex 계정 홈의 hook 이 신뢰를 기다려(${pendingText}) 같은 등급 ${start.agent} ${start.model ?? ''} 로 바꿨다. ${advice}`.replace(/ {2,}/g, ' '))
   }
   const unknown = new Set<string>()
-  const choice = chooseWithinLimits(start, rest, ({ agent, model }) => {
-    if ((agent !== 'codex' && agent !== 'claude' && agent !== 'grok') || !model) return { windows: [] }
-    const evidence = usage.read(agent, model)
-    if (evidence.unknown && !unknown.has(agent)) {
-      notices.push(`USAGE-UNKNOWN ${agent} ${evidence.unknown}`)
-      unknown.add(agent)
-    }
-    return evidence
-  }, now)
+  const choice = chooseWithinLimits(
+    start,
+    rest,
+    ({ agent, model }) => {
+      if ((agent !== 'codex' && agent !== 'claude' && agent !== 'grok') || !model) return { windows: [] }
+      const evidence = usage.read(agent, model)
+      if (evidence.unknown && !unknown.has(agent)) {
+        notices.push(`USAGE-UNKNOWN ${agent} ${evidence.unknown}`)
+        unknown.add(agent)
+      }
+      return evidence
+    },
+    now,
+  )
   if ('blocked' in choice) {
     notices.push(...refusalLines(choice.blocked))
-    const grokChecked = choice.blocked.some(entry => entry.model.startsWith('grok'))
-    return reject(initial.agent === 'grok' ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다`
-      : grokChecked ? '같은 등급과 행의 Grok 후보에서 사용 한도가 남은 모델이 없다' : '같은 등급에서 사용 한도가 남은 모델이 없다', 1)
+    const grokChecked = choice.blocked.some((entry) => entry.model.startsWith('grok'))
+    return reject(
+      initial.agent === 'grok'
+        ? `Grok 과 행 ${selection.row} 의 다른 후보 모두 사용 한도가 남지 않았다`
+        : grokChecked
+          ? '같은 등급과 행의 Grok 후보에서 사용 한도가 남은 모델이 없다'
+          : '같은 등급에서 사용 한도가 남은 모델이 없다',
+      1,
+    )
   }
   const { chosen, reason } = choice
   const { agent, model, effort, generation } = chosen
@@ -907,8 +981,14 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
   result.generation = generation
   if (reason || hookReason) {
     result.limitOverride = {
-      row: selection.row, agent, model, effort, reason: reason ?? hookReason!, from: {
-        ...requested, ...(selection.outsideReason ? { outsideReason: selection.outsideReason } : {}),
+      row: selection.row,
+      agent,
+      model,
+      effort,
+      reason: reason ?? hookReason!,
+      from: {
+        ...requested,
+        ...(selection.outsideReason ? { outsideReason: selection.outsideReason } : {}),
       },
     }
   }
@@ -986,7 +1066,7 @@ function remoteSelectorOf(passthru: string[]): { option: string; args: string[] 
   for (const name of ['--on', '--environment', '--pairing-code']) {
     const at = passthru.findIndex((arg) => arg === name || arg.startsWith(`${name}=`))
     if (at < 0) continue
-    const value = passthru[at].startsWith(`${name}=`) ? passthru[at].slice(name.length + 1) : passthru[at + 1] ?? ''
+    const value = passthru[at].startsWith(`${name}=`) ? passthru[at].slice(name.length + 1) : (passthru[at + 1] ?? '')
     return { option: name, args: [name === '--pairing-code' ? '--pairing-code' : '--environment', value] }
   }
   return null
@@ -1043,7 +1123,8 @@ async function remoteOrchProbe(
 function parse(argv: string[]): Args | 'help' {
   const split = argv.includes('--') ? argv.indexOf('--') : argv.length
   const passthru = argv.slice(split + 1)
-  const options = { ...MAIN_GUARD_OPTIONS,
+  const options = {
+    ...MAIN_GUARD_OPTIONS,
     'no-pr': { type: 'boolean', default: false },
     spec: { type: 'string' },
     task: { type: 'string', default: '' },
@@ -1079,7 +1160,8 @@ function parse(argv: string[]): Args | 'help' {
   if (dirtyAck === '') throw usage('--dirty-ack 에는 그대로 띄우는 이유를 적는다')
   const resumeRemote = values['resume-remote'] as boolean
   if (!values.task && values['retry-of']) throw usage('--task 와 --retry-of 를 함께 준다')
-  if (!!values.origin !== !!values['continued-from'] || (values.origin && !['returned', 'stopped'].includes(values.origin as string))) throw usage('--origin(returned 나 stopped)과 --continued-from 을 함께 준다')
+  if (!!values.origin !== !!values['continued-from'] || (values.origin && !['returned', 'stopped'].includes(values.origin as string)))
+    throw usage('--origin(returned 나 stopped)과 --continued-from 을 함께 준다')
   if (values.preflight && !values.task) throw usage('--preflight 는 --task 와 함께 준다')
   if (values.task && (values.worktree || values.name)) throw usage('다시 띄우기의 워크트리는 이력에서 읽는다. --worktree 와 --name 을 빼고 --spec 에 원래 지시서의 절대경로를 준다')
   if (!values.task && values.worktree && (values.repo || values.name || resumeRemote)) throw usage('--worktree 와 --repo/--name/--resume-remote 은 함께 쓰지 않는다')
@@ -1140,12 +1222,23 @@ async function prepareVerify(worktree: string, repo: string, target: { branch: s
     err(`검증 대상 커밋 ${target.head} 이 ${target.branch} 에 없다`)
     return 1
   }
-  return placeAt(worktree, repo, sha, { tag: `VERIFY-CHECKOUT ${target.branch}`, noun: '검증 대상 커밋', place: '검증 워크트리', target: '검증 대상 커밋', who: target.branch, env: { ORCH_VERIFY_BRANCH: target.branch } }, execute)
+  return placeAt(
+    worktree,
+    repo,
+    sha,
+    { tag: `VERIFY-CHECKOUT ${target.branch}`, noun: '검증 대상 커밋', place: '검증 워크트리', target: '검증 대상 커밋', who: target.branch, env: { ORCH_VERIFY_BRANCH: target.branch } },
+    execute,
+  )
 }
 
 // 차례 2-1 과 2-2 가 함께 쓰는 꺼내기와 생성물 준비
-async function placeAt(worktree: string, repo: string, sha: string, what: { tag: string; noun: string; place: string; target: string; who: string; env: Record<string, string> },
-  execute: typeof runAsync): Promise<number | null> {
+async function placeAt(
+  worktree: string,
+  repo: string,
+  sha: string,
+  what: { tag: string; noun: string; place: string; target: string; who: string; env: Record<string, string> },
+  execute: typeof runAsync,
+): Promise<number | null> {
   // 같은 커밋이어도 브랜치에 붙어 있으면 detached 로 옮긴다. 정리가 detached 워크트리만 리뷰나 검증 워크트리로 본다(PR 742 리뷰)
   const attached = git(worktree, ['branch', '--show-current']).stdout.trim() !== ''
   if (!attached && git(worktree, ['rev-parse', 'HEAD']).stdout.trim() === sha) {
@@ -1230,21 +1323,36 @@ export function missingSpecMessage(spec: string, trashRoot = process.env.ORCH_TR
   const name = basename(spec)
   const found: { path: string; mtime: number }[] = []
   let days: string[] = []
-  try { days = readdirSync(trashRoot).filter((dir) => dir.startsWith('orch-cleanup-')) } catch { /* 휴지통을 읽지 못하면 경로만 안내한다 */ }
+  try {
+    days = readdirSync(trashRoot).filter((dir) => dir.startsWith('orch-cleanup-'))
+  } catch {
+    /* 휴지통을 읽지 못하면 경로만 안내한다 */
+  }
   for (const day of days) {
     let files: string[] = []
-    try { files = readdirSync(join(trashRoot, day), { recursive: true }).map(String) } catch { continue }
+    try {
+      files = readdirSync(join(trashRoot, day), { recursive: true }).map(String)
+    } catch {
+      continue
+    }
     for (const rel of files) {
       const file = basename(rel)
       // 같은 이름이 이미 있으면 정리가 `<이름>.2` 처럼 번호를 붙인다(lib/spec/spec.ts 의 uniqueDest)
       if (!file.startsWith(name) || !/^(\.\d+)?$/.test(file.slice(name.length))) continue
       const path = join(trashRoot, day, rel)
-      try { found.push({ path, mtime: statSync(path).mtimeMs }) } catch { /* 사라진 파일은 건너뛴다 */ }
+      try {
+        found.push({ path, mtime: statSync(path).mtimeMs })
+      } catch {
+        /* 사라진 파일은 건너뛴다 */
+      }
     }
   }
   found.sort((x, y) => y.mtime - x.mtime)
   const where = found.length
-    ? `휴지통에 같은 이름이 있다: ${found.slice(0, 3).map((f) => f.path).join(', ')}. 그 파일을 원래 자리로 되돌려 다시 띄운다`
+    ? `휴지통에 같은 이름이 있다: ${found
+        .slice(0, 3)
+        .map((f) => f.path)
+        .join(', ')}. 그 파일을 원래 자리로 되돌려 다시 띄운다`
     : `정리가 옮겼다면 ${join(trashRoot, 'orch-cleanup-<날짜>')} 아래를 찾아 되돌린다`
   return `거부: 지시서 파일이 없다: ${spec}. ${where}`
 }
@@ -1264,21 +1372,31 @@ export async function main(argv: string[], runner?: Runner, asyncRunner: typeof 
 // 지시서에 항목 id 가 없으면 띄울 때의 보드 등록(registerBoard)과 같은 찾기로 기존 항목을 찾는다. 하나로 정해지지 않으면 적지 않는다.
 function waitFields(repo: string, specPath: string, worktree: string): { item?: string; stage?: string } {
   let text = ''
-  try { text = readFileSync(specPath, 'utf8') } catch { text = '' }
-  const item = boardIdOf(text)?.id ?? (() => {
-    try {
-      const board = boardPath(repo)
-      if (!existsSync(board)) return undefined
-      const place = worktree.replace(/^path:/, '')
-      const found = findBoardItem(readBoard(board), boardQuery(repo, text, place ? basename(place) : ''))
-      return 'item' in found && typeof found.item.id === 'string' ? found.item.id : undefined
-    } catch { return undefined }
-  })()
+  try {
+    text = readFileSync(specPath, 'utf8')
+  } catch {
+    text = ''
+  }
+  const item =
+    boardIdOf(text)?.id ??
+    (() => {
+      try {
+        const board = boardPath(repo)
+        if (!existsSync(board)) return undefined
+        const place = worktree.replace(/^path:/, '')
+        const found = findBoardItem(readBoard(board), boardQuery(repo, text, place ? basename(place) : ''))
+        return 'item' in found && typeof found.item.id === 'string' ? found.item.id : undefined
+      } catch {
+        return undefined
+      }
+    })()
   let stage: string | undefined
   try {
     const first = featureStagesOf(text)?.[0]
     if (first) stage = featureStageText(first)
-  } catch { stage = undefined }
+  } catch {
+    stage = undefined
+  }
   return { ...(item ? { item } : {}), ...(stage ? { stage } : {}) }
 }
 
@@ -1286,7 +1404,10 @@ function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: stri
   const fields = waitFields(repo, a.spec, a.worktree)
   const picked = item || fields.item
   return {
-    command: 'launch', spec: realPath(a.spec), args: argv, cwd: process.cwd(),
+    command: 'launch',
+    spec: realPath(a.spec),
+    args: argv,
+    cwd: process.cwd(),
     ...(picked ? { item: picked } : {}),
     ...(fields.stage ? { stage: fields.stage } : {}),
     ...(a.worktree ? { worktree: realPath(a.worktree.replace(/^path:/, '')) } : {}),
@@ -1316,8 +1437,8 @@ export function remoteBranchRefusal(repo: string, specText: string, resumeRemote
   const split = argv.includes('--') ? argv.indexOf('--') : argv.length
   const fixed = remoteExists
     ? [...argv.slice(0, split), '--resume-remote', ...argv.slice(split)]
-    // 고유 접두(--resume-rem 처럼 lib/args.ts 가 받는 줄임)도 같은 옵션이라 함께 뺀다. -- 뒤 전달 인자는 그대로 둔다
-    : argv.filter((word, at) => at >= split || !(word.length > 2 && word.startsWith('--') && '--resume-remote'.startsWith(word)))
+    : // 고유 접두(--resume-rem 처럼 lib/args.ts 가 받는 줄임)도 같은 옵션이라 함께 뺀다. -- 뒤 전달 인자는 그대로 둔다
+      argv.filter((word, at) => at >= split || !(word.length > 2 && word.startsWith('--') && '--resume-remote'.startsWith(word)))
   const reason = remoteExists
     ? `원격 브랜치 origin/${branch} 가 이미 있는데 --resume-remote 가 없다. 그 브랜치를 이어 받으려면 --resume-remote 를 더한다`
     : `이어 받을 원격 브랜치 origin/${branch} 가 없다. 새 브랜치로 시작하려면 --resume-remote 를 뺀다`
@@ -1364,7 +1485,11 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   let retryDispatch: string | null = null
   let retryLaunch: ReturnType<typeof readLaunch> = null
   if (a.task) {
-    const prior = a.retryOf ? launchHistory(retryRepo).find(row => row.dispatch === a.retryOf) ?? readLaunch(retryRepo, a.retryOf) : launchHistory(retryRepo).filter(row => row.task === a.task).at(-1) ?? latestTaskLaunch(retryRepo, a.task)
+    const prior = a.retryOf
+      ? (launchHistory(retryRepo).find((row) => row.dispatch === a.retryOf) ?? readLaunch(retryRepo, a.retryOf))
+      : (launchHistory(retryRepo)
+          .filter((row) => row.task === a.task)
+          .at(-1) ?? latestTaskLaunch(retryRepo, a.task))
     if (!specExists) {
       err(missingSpecMessage(a.spec))
       if (prior?.task === a.task && prior.spec && isFile(prior.spec)) {
@@ -1393,16 +1518,22 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   if (filledNotice) err(filledNotice)
   const reusedTerminal = passValue(passthru, '--terminal')
   const terminalLaunch = reusedTerminal
-    ? latestTerminal(retryRepo, reusedTerminal) ?? launchesAt(retryRepo, a.worktree.replace(/^path:/, '')).filter(row => row.terminal === reusedTerminal).at(-1) ?? null
+    ? (latestTerminal(retryRepo, reusedTerminal) ??
+      launchesAt(retryRepo, a.worktree.replace(/^path:/, ''))
+        .filter((row) => row.terminal === reusedTerminal)
+        .at(-1) ??
+      null)
     : null
   const priorSelection = terminalLaunch ?? retryLaunch
   const sameSpec = !!priorSelection && (!priorSelection.spec || realPath(priorSelection.spec) === realPath(a.spec))
-  const sameSettings = !!priorSelection && ['agent', 'model', 'effort'].every(name => {
-    const previous = (priorSelection.effective?.alternation?.from ?? priorSelection.effective?.candidateOverride?.from ?? priorSelection)[name as 'agent' | 'model' | 'effort'] ?? null
-    // 기록의 모델은 세대를 바꾼 뒤의 값이다(0-0-1). 같은 계열이면 같은 설정으로 본다
-    const given = passValue(passthru, `--${name}`)
-    return reusedTerminal || previous === given || (name === 'model' && sameFamily(previous, given))
-  })
+  const sameSettings =
+    !!priorSelection &&
+    ['agent', 'model', 'effort'].every((name) => {
+      const previous = (priorSelection.effective?.alternation?.from ?? priorSelection.effective?.candidateOverride?.from ?? priorSelection)[name as 'agent' | 'model' | 'effort'] ?? null
+      // 기록의 모델은 세대를 바꾼 뒤의 값이다(0-0-1). 같은 계열이면 같은 설정으로 본다
+      const given = passValue(passthru, `--${name}`)
+      return reusedTerminal || previous === given || (name === 'model' && sameFamily(previous, given))
+    })
   const continuation = sameSpec && sameSettings
   const reuseOpts = passthru.filter((x) => x === '--agent' || x === '--model' || x === '--effort')
   if (passthru.includes('--terminal') && reuseOpts.length > 0) {
@@ -1421,7 +1552,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     for (const notice of decided.notices) out(notice)
     if (!decided.reject) return null
     const message = `거부: ${decided.reject.text}`
-    if (short() && decided.notices.some(line => line.startsWith('USAGE-LIMIT '))) out(message)
+    if (short() && decided.notices.some((line) => line.startsWith('USAGE-LIMIT '))) out(message)
     else err(message)
     return decided.reject.code
   }
@@ -1485,8 +1616,11 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 0
   }
   // 띄우기 판정에서 읽은 한도를 주기 기록에 더한다(lib/usage/limit-cycles.ts). 실패해도 띄우기를 계속한다
-  try { recordLimitCycles(retryRepo, decided.limitReadings()) }
-  catch (e) { err(`LIMIT-CYCLES-FAIL ${(e as Error).message}`) }
+  try {
+    recordLimitCycles(retryRepo, decided.limitReadings())
+  } catch (e) {
+    err(`LIMIT-CYCLES-FAIL ${(e as Error).message}`)
+  }
 
   // 보드 항목의 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/board/issues.ts, docs/features/issue-tracking/design.md 의 "띄우기의 순서").
   // 자동 만들기의 실패와 건너뜀은 알리고 지금처럼 띄운다. 맡음 거절과 지시서가 고른 이슈의 붙이기 실패만 멈춘다
@@ -1500,9 +1634,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     if (!issueInput.noBoard && !issueInput.item) {
       const place = a.worktree.replace(/^path:/, '') || a.name
       const artifact = artifactBoardId(issueRepo, issueSpec, place, a.name)
-      issueInput.item = artifact ?? (boardNewOf(issueSpec)
-        ? newBoardItemId(issueRepo, place, a.name)
-        : waitFields(issueRepo, a.spec, place).item ?? null)
+      issueInput.item = artifact ?? (boardNewOf(issueSpec) ? newBoardItemId(issueRepo, place, a.name) : (waitFields(issueRepo, a.spec, place).item ?? null))
     }
   }
   try {
@@ -1638,8 +1770,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   if (reviewPr !== null || verifyTarget !== null) {
     let stopped: number | null
     try {
-      stopped = reviewPr !== null ? await prepareReview(worktree, repo, reviewPr, execute)
-        : await prepareVerify(worktree, repo, verifyTarget as NonNullable<typeof verifyTarget>, execute)
+      stopped = reviewPr !== null ? await prepareReview(worktree, repo, reviewPr, execute) : await prepareVerify(worktree, repo, verifyTarget as NonNullable<typeof verifyTarget>, execute)
     } catch (e) {
       if (!(e instanceof ConfigError)) throw e
       err(`launch-worker: ${e.message}`)
@@ -1679,7 +1810,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     const callRemote = (args: string[], timeoutMs?: number): Promise<RunResult> => execute([orcaBin(), ...args], { timeoutMs })
     const probed = await remoteOrchProbe(remoteSelector, worktree, callRemote)
     if (probed.kind === 'missing') {
-      err(`거부: 원격 환경(${remoteSelector.option} ${remoteSelector.args[1]})의 worker 터미널 PATH 에서 ${probed.names.join(', ')} 를 찾지 못했다. 지시서가 \`orch …\` 로만 부르므로 worker 가 첫 명령에서 막힌다`)
+      err(
+        `거부: 원격 환경(${remoteSelector.option} ${remoteSelector.args[1]})의 worker 터미널 PATH 에서 ${probed.names.join(', ')} 를 찾지 못했다. 지시서가 \`orch …\` 로만 부르므로 worker 가 첫 명령에서 막힌다`,
+      )
       err('그 머신에서 `orch doctor install-cli` 를 돌리고 ~/.local/bin 을 로그인 셸이 읽는 설정(zsh 는 ~/.zshenv)의 PATH 에 둔다. node 가 없으면 그 머신에 설치한다')
       err(`워크트리는 남아 있다: ${worktree}`)
       return 1
@@ -1688,11 +1821,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   let started = false
   try {
-    const before = await fire(
-      'before-launch',
-      { worker: { task: a.task || null, dispatch: null, terminal: passValue(passthru, '--terminal'), ...worker }, ...common },
-      ctx,
-    )
+    const before = await fire('before-launch', { worker: { task: a.task || null, dispatch: null, terminal: passValue(passthru, '--terminal'), ...worker }, ...common }, ctx)
     if (before.result !== 'pass' && before.result !== 'none') {
       err(`before-launch 가 ${before.result} 로 끝나 worker 를 띄우지 않는다`)
       return 1
@@ -1744,8 +1873,12 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         try {
           const value = JSON.parse(result.stdout)?.result?.launch?.effective
           if (value && typeof value === 'object' && !Array.isArray(value)) effective = value
-        } catch { /* receipt 가 손상돼도 후보 밖 이유는 남긴다 */ }
-        out(`LAUNCH-EFFECTIVE ${JSON.stringify({ ...(limitOverride ? candidateOf(passthru) : {}), ...effective, ...(candidateOverride ? { candidateOverride } : {}), ...(generation ? { generation } : {}) })}`)
+        } catch {
+          /* receipt 가 손상돼도 후보 밖 이유는 남긴다 */
+        }
+        out(
+          `LAUNCH-EFFECTIVE ${JSON.stringify({ ...(limitOverride ? candidateOf(passthru) : {}), ...effective, ...(candidateOverride ? { candidateOverride } : {}), ...(generation ? { generation } : {}) })}`,
+        )
       } else if (short() && result.code === 0) out(`LAUNCH-EFFECTIVE ${jget(result.stdout, 'launch.effective') || '-'}`)
       // 실패한 시작의 receipt(failedStage, 남은 자원, request id)는 다시 불러 볼 수 없다. 다시 부르면 Task 가 하나 더 생긴다.
       // 그래서 짧은 출력에서도 receipt 전체를 한 줄로 남긴다
@@ -1779,15 +1912,24 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
 
     const runArgs = a.run ? ['--run', a.run] : []
     const launchedAt = Date.now()
-    const result = await start([...runArgs, ...(a.task ? ['--task', a.task, ...(a.retryOf ? ['--retry-of', a.retryOf] : [])] : ['--spec', workerSpecLine]), '--worktree', `path:${worktree}`, ...passthru])
+    const result = await start([
+      ...runArgs,
+      ...(a.task ? ['--task', a.task, ...(a.retryOf ? ['--retry-of', a.retryOf] : [])] : ['--spec', workerSpecLine]),
+      '--worktree',
+      `path:${worktree}`,
+      ...passthru,
+    ])
     const failed = result.code !== 0 ? failedStartOf(result.stdout) : null
     const startedDispatch = failed?.dispatch || jget(result.stdout, 'dispatch.id|dispatchId|worker.dispatchId')
     if (startedDispatch) admission.lease?.identify(startedDispatch)
     // 머리 주석의 「사람 대기」. 신뢰 화면 같은 첫 화면 대기는 worker 가 이미 떠 있어 보드와 기록을 남기고 사람에게 넘긴다
     const waiting = failed?.dispatch && failed.blockedReason && PERSON_WAITS.has(failed.blockedReason) ? failed.blockedReason : null
     if (replayed && retryDispatch && startedDispatch && (result.code === 0 || waiting)) {
-      try { releaseRelaunch(repo, retryDispatch) }
-      catch (e) { err(`launch-worker: 다시 띄우기의 보존 표시를 지우지 못했다: ${(e as Error).message}`) }
+      try {
+        releaseRelaunch(repo, retryDispatch)
+      } catch (e) {
+        err(`launch-worker: 다시 띄우기의 보존 표시를 지우지 못했다: ${(e as Error).message}`)
+      }
     }
     if (result.code !== 0 && !waiting) {
       const output = result.stdout + result.stderr
@@ -1799,7 +1941,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         return 3
       }
       if (output.includes('agent-hooks-review-prompt')) {
-        err('Codex 가 hook 신뢰 확인 화면에서 멈췄다. 그 계정 홈의 어떤 플러그인이든 hook 이 바뀌면 다시 묻는다. 사람이 그 홈으로 codex 를 한 번 열어 hook 을 검토하고 신뢰를 고르기 전까지는 같은 등급 claude 로 띄운다(launch.md 「첫 화면에서 멈춤」)')
+        err(
+          'Codex 가 hook 신뢰 확인 화면에서 멈췄다. 그 계정 홈의 어떤 플러그인이든 hook 이 바뀌면 다시 묻는다. 사람이 그 홈으로 codex 를 한 번 열어 hook 을 검토하고 신뢰를 고르기 전까지는 같은 등급 claude 로 띄운다(launch.md 「첫 화면에서 멈춤」)',
+        )
       }
       const reason = startError(result.stdout)
       if (reason) err(`worker-start 오류: ${reason}`)
@@ -1822,46 +1966,58 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     // 사람 대기와 시작 실패는 단계를 보지 않는다. 성공으로 알리지 않는 것은 멈춤과 같다
     const stalled = !!waiting || startFailed || (a.watch > 0 && !(await watch(dispatch)))
     // worker-show 결과의 터미널 키는 send-to-worker 가 읽는 키와 같다.
-    const terminal = jget(lastShow, 'worker.agentTerminalHandle|dispatch.assigneeHandle') || jget(result.stdout, 'worker.agentTerminalHandle|dispatch.assigneeHandle|launch.terminalHandle') || failed?.terminal || passValue(passthru, '--terminal')
+    const terminal =
+      jget(lastShow, 'worker.agentTerminalHandle|dispatch.assigneeHandle') ||
+      jget(result.stdout, 'worker.agentTerminalHandle|dispatch.assigneeHandle|launch.terminalHandle') ||
+      failed?.terminal ||
+      passValue(passthru, '--terminal')
     // 짧은 출력은 터미널을 함께 낸다. 직접 실행(send-to-worker 가 읽는다)은 지금 꼴이다
     if (!stalled) out(short() ? `LAUNCHED ${dispatch} ${terminal || '-'} ${worktree}` : `LAUNCHED ${dispatch} ${worktree}`)
     if (waiting) {
       out(`LAUNCH-WAITING-PERSON ${dispatch} ${terminal || '-'} ${worktree} ${waiting}`)
-      err(`worker 가 첫 화면(${waiting})에서 사람의 선택을 기다린다. 대신 고르지 않는다. launch.md 「첫 화면에서 멈춤」 대로 사용자에게 그 터미널에서 고르게 한다. 고르면 Orca 가 지시를 넣고 일이 이어진다`)
+      err(
+        `worker 가 첫 화면(${waiting})에서 사람의 선택을 기다린다. 대신 고르지 않는다. launch.md 「첫 화면에서 멈춤」 대로 사용자에게 그 터미널에서 고르게 한다. 고르면 Orca 가 지시를 넣고 일이 이어진다`,
+      )
     }
     const text = specText
     let effective: Effective | null = null
     try {
       const value = JSON.parse(result.stdout)?.result?.launch?.effective
       if (value && typeof value === 'object' && !Array.isArray(value)) effective = value
-    } catch { /* receipt 를 읽지 못하면 실행 설정은 null 로 기록한다 */ }
+    } catch {
+      /* receipt 를 읽지 못하면 실행 설정은 null 로 기록한다 */
+    }
     if (candidateOverride) effective = { ...(limitOverride ? candidateOf(passthru) : {}), ...effective, candidateOverride }
     // Claude 를 계열 이름으로 띄웠으면 worker 세션 기록에서 실제 모델 ID 를 읽어 남긴다(머리 주석의 「0-0-1」).
     // 세대를 바꾼 띄우기뿐 아니라 지시서가 처음부터 계열 이름(`--model opus`)이거나 모델을 주지 않은 띄우기도 읽는다.
     // 예전에는 세대를 바꾼 때만 읽어 계열 이름으로 띄운 기록의 모델이 `opus` 로 남고 가격을 찾지 못했다(2026-11-28)
     const claude = passValue(passthru, '--agent') === 'claude'
     const familyOnly = claude && (!passValue(passthru, '--model') || parseModel(passValue(passthru, '--model'))?.generation === null)
-    const modelId = !stalled && (claude && generation || familyOnly) ? await claudeModelId(worktree, launchedAt) : null
+    const modelId = !stalled && ((claude && generation) || familyOnly) ? await claudeModelId(worktree, launchedAt) : null
     if (generation) effective = { ...effective, generation, ...(claude ? { modelId } : {}) }
     else if (familyOnly) effective = { ...effective, modelId }
     const reused = passValue(passthru, '--terminal')
-    const inherited = reused ? terminalLaunch ?? retryLaunch : null
+    const inherited = reused ? (terminalLaunch ?? retryLaunch) : null
     const launch = {
       main_guard: priorSelection?.main_guard ?? (priorSelection || mainGuard.worktrees ? { ...mainGuard.stamp, main: null } : mainGuard.stamp),
       ...(mainGuard.reason ? { not_main: mainGuard.reason } : {}),
       // 허락 줄의 「PR 은 열지 않는다」 도 PR 없는 작업으로 남긴다. 정리가 지시서를 옮긴 뒤 완료 감시가 이 값으로 분류한다
       ...(launchSkipsPr(a.noPr, text) ? { completion: 'none' as const } : {}),
-      dispatch, task: task || null, terminal: terminal || null, worktree, branch: common.branch,
+      dispatch,
+      task: task || null,
+      terminal: terminal || null,
+      worktree,
+      branch: common.branch,
       run: a.run || jget(result.stdout, 'dispatch.runId|task.runId|run.id|worker.runId') || failed?.run || null,
       spec: resolve(a.spec),
-      agent: reused ? inherited?.agent ?? null : common.agent,
+      agent: reused ? (inherited?.agent ?? null) : common.agent,
       // Claude 를 계열 이름으로 띄웠으면 읽은 실제 모델 ID, 못 읽었으면 표의 모델 ID 다. 가격 집계(routing-report)가 모델 ID 로 단가를 찾는다
-      model: reused ? inherited?.model ?? null : modelId ?? (generation && claude ? generation.from : common.model),
-      effort: reused ? inherited?.effort ?? null : common.effort,
+      model: reused ? (inherited?.model ?? null) : (modelId ?? (generation && claude ? generation.from : common.model)),
+      effort: reused ? (inherited?.effort ?? null) : common.effort,
       effective,
       experiment: experimentOf(text)?.name ?? null,
       // 띄울 때 고른 계정 id. 시스템 기본 계정은 system-default 다. 모르면 칸을 두지 않는다. 같은 터미널을 다시 쓰면 앞 기록의 값이다
-      ...accountField(reused ? inherited?.account ?? null : decided.accountOf(common.agent)),
+      ...accountField(reused ? (inherited?.account ?? null) : decided.accountOf(common.agent)),
       ...(gate.acked ? { lint_ack: gate.acked } : {}),
     }
     try {
@@ -1874,16 +2030,21 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     // 멈춤도 정리·재개용 기록은 남긴다. 모델 배정 통계의 성공 이력에는 넣지 않는다.
     // 지시서의 worker.reason 과 띄울 때의 1등(smart-routing REQ20). 줄 형식 지시서는 이유를 읽지 않는다. 실측 기록(lib/usage/routing-log.ts 의 launchNote)이 dispatch 마다 옮긴다
     const note = { reason: workerReason(text), recommended }
-    if (!stalled) try {
-      recordHistory(repo, {
-        ...launch, at: new Date().toISOString(), title: /^#\s+(.+)$/m.exec(text)?.[1] ?? null,
-        row: selectionsOf(text)[0]?.row ?? null, retry_of: a.continuedFrom || retryDispatch || inherited?.dispatch || null, ...specCounts(text),
-        ...note,
-        ...(a.origin ? { origin: a.origin } : {}),
-      })
-    } catch (e) {
-      err(`launch-worker: 띄우기 이력을 기록하지 못했다: ${(e as Error).message}`)
-    }
+    if (!stalled)
+      try {
+        recordHistory(repo, {
+          ...launch,
+          at: new Date().toISOString(),
+          title: /^#\s+(.+)$/m.exec(text)?.[1] ?? null,
+          row: selectionsOf(text)[0]?.row ?? null,
+          retry_of: a.continuedFrom || retryDispatch || inherited?.dispatch || null,
+          ...specCounts(text),
+          ...note,
+          ...(a.origin ? { origin: a.origin } : {}),
+        })
+      } catch (e) {
+        err(`launch-worker: 띄우기 이력을 기록하지 못했다: ${(e as Error).message}`)
+      }
 
     try {
       const id = boardIdOf(text)?.id
@@ -1920,8 +2081,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       const hint = ['node', '--disable-warning=ExperimentalWarning', scriptPath('launch-worker'), '--spec', a.spec, '--worktree', worktree]
       hint.push(...(a.run ? ['--run', a.run] : []), '--', ...passthru)
       err(
-        `워크트리는 남아 있다: ${worktree}\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. ` +
-          `이어 띄우려면 --repo/--name/--base 대신 --worktree 를 준다:\n  ${hint.map(shQuote).join(' ')}`,
+        `워크트리는 남아 있다: ${worktree}\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. ` + `이어 띄우려면 --repo/--name/--base 대신 --worktree 를 준다:\n  ${hint.map(shQuote).join(' ')}`,
       )
       try {
         const left = leftTerminals(worktree)
@@ -1948,8 +2108,7 @@ export function reportError(e: unknown): void {
 }
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
-  main(process.argv.slice(2)).then(
-    (code) => { process.exitCode = code },
-    reportError,
-  )
+  main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code
+  }, reportError)
 }

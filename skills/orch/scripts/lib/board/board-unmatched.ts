@@ -11,11 +11,14 @@ import { notifyRun } from '../coordinator/run-notice.ts'
 
 export type Entry = { at: string; notified: string | null }
 type Store = { items: Record<string, Record<string, Entry>> }
-export const eventReferences = (steps: BoardStep[]) => steps.flatMap((step) => {
-  const tag = parseEventTag(step.text)
-  return tag ? [{ ...tag, done: step.done }] : []
-})
-export function unmatchedResolved(steps: BoardStep[], pr: string): boolean { return resolved(steps, pr, eventReferences(steps)) }
+export const eventReferences = (steps: BoardStep[]) =>
+  steps.flatMap((step) => {
+    const tag = parseEventTag(step.text)
+    return tag ? [{ ...tag, done: step.done }] : []
+  })
+export function unmatchedResolved(steps: BoardStep[], pr: string): boolean {
+  return resolved(steps, pr, eventReferences(steps))
+}
 export const unmatchedLine = (id: string, pr: string): string => `BOARD-UNMATCHED ${id} PR #${pr}`
 const fileOf = (repo: string) => join(pathOf('state', repo), 'board-unmatched.json')
 
@@ -77,21 +80,29 @@ export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | nul
 export function notifyUnmatched(repo: string, run: string | null, send = notifyRun): void {
   if (!run || !existsSync(fileOf(repo))) return
   const candidates = unmatchedRecords(repo)
-  for (const [id, records] of Object.entries(candidates)) for (const pr of Object.keys(records)) {
-    try {
-      withFileLock(`${fileOf(repo)}.notify`, () => {
-        const entry = access(repo, false, (data) => data.items[id]?.[pr])
-        if (!entry || entry.notified) return
-        const sent = send(run, 'BOARD-UNMATCHED', unmatchedLine(id, pr), Number(pr))
-        if (!sent.ok) { console.error(`NOTICE-FAIL BOARD-UNMATCHED ${sent.error}`); return }
-        access(repo, true, (data) => {
-          const current = data.items[id]?.[pr]
-          // 전송 중 풀려 지워졌거나 새로 기록된 것은 건드리지 않는다.
-          if (current?.at === entry.at) current.notified = new Date().toISOString()
-        })
-      }, { waitMs: 0, staleMs: 180_000 })
-    } catch (e) {
-      if (!(e instanceof LockTimeout)) console.error(`NOTICE-FAIL BOARD-UNMATCHED ${(e as Error).message}`)
+  for (const [id, records] of Object.entries(candidates))
+    for (const pr of Object.keys(records)) {
+      try {
+        withFileLock(
+          `${fileOf(repo)}.notify`,
+          () => {
+            const entry = access(repo, false, (data) => data.items[id]?.[pr])
+            if (!entry || entry.notified) return
+            const sent = send(run, 'BOARD-UNMATCHED', unmatchedLine(id, pr), Number(pr))
+            if (!sent.ok) {
+              console.error(`NOTICE-FAIL BOARD-UNMATCHED ${sent.error}`)
+              return
+            }
+            access(repo, true, (data) => {
+              const current = data.items[id]?.[pr]
+              // 전송 중 풀려 지워졌거나 새로 기록된 것은 건드리지 않는다.
+              if (current?.at === entry.at) current.notified = new Date().toISOString()
+            })
+          },
+          { waitMs: 0, staleMs: 180_000 },
+        )
+      } catch (e) {
+        if (!(e instanceof LockTimeout)) console.error(`NOTICE-FAIL BOARD-UNMATCHED ${(e as Error).message}`)
+      }
     }
-  }
 }

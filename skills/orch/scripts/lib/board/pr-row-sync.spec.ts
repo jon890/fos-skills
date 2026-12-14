@@ -7,7 +7,9 @@ import type { BoardItem } from '../../core/board.ts'
 
 const row = (id: string, number: number, extra: Record<string, unknown> = {}) => ({ id, number, name: `줄${number}`, requirements: [], after: [], status: '계획 전', prs: [], ...extra })
 const lookups = (open: Record<number, OpenFact | null>, closed: Record<number, boolean | null> = {}, decisions: string[] | null = []): RowLookups => ({
-  open: async (pr) => open[pr], closed: (pr) => closed[pr] ?? null, decisions: decisions && new Set(decisions),
+  open: async (pr) => open[pr],
+  closed: (pr) => closed[pr] ?? null,
+  decisions: decisions && new Set(decisions),
 })
 const item = (rows: unknown[], workers: unknown[] = []) => ({ id: 'a', status: 'doing', 'pr-rows': rows, workers }) as unknown as BoardItem
 
@@ -34,7 +36,10 @@ test('조회에 실패한 PR 이 있는 줄은 마지막 상태를 두고, 머�
 })
 
 test('결정 대기는 그 줄에 배정된 작업 중 worker 의 질문만 세고, 질문을 읽지 못한 틱에는 고치지 않는다', async () => {
-  const workers = [{ worktree: 'w1', status: 'working', dispatch: 'd1', 'pr-row': 'r1' }, { worktree: 'w2', status: 'done', dispatch: 'd2', 'pr-row': 'r2' }]
+  const workers = [
+    { worktree: 'w1', status: 'working', dispatch: 'd1', 'pr-row': 'r1' },
+    { worktree: 'w2', status: 'done', dispatch: 'd2', 'pr-row': 'r2' },
+  ]
   const board = item([row('r1', 1), row('r2', 2), row('r3', 3, { decision: true })], workers)
   assert.deepEqual(await rowFacts(board, '/repo', lookups({}, {}, ['d1', 'd2'])), { r1: { decision: true }, r3: { decision: false } })
   assert.deepEqual(await rowFacts(board, '/repo', lookups({}, {}, null)), {})

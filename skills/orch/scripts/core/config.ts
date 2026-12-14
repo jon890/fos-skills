@@ -1,10 +1,53 @@
 import { CLEANUP, SWEEP_RETENTION_DAYS } from './config-keys.ts'
 
-export type Section = 'finish' | 'cleanup' | 'queue' | 'hooks' | 'pipeline' | 'plugin' | 'heavy' | 'migrations' | 'adr' | 'contracts' | 'board' | 'review' | 'docker' | 'routing' | 'worker' | 'feedback' | 'test_times' | 'remote' | 'issues' | 'distribute' | 'knowledge'
+export type Section =
+  | 'finish'
+  | 'cleanup'
+  | 'queue'
+  | 'hooks'
+  | 'pipeline'
+  | 'plugin'
+  | 'heavy'
+  | 'migrations'
+  | 'adr'
+  | 'contracts'
+  | 'board'
+  | 'review'
+  | 'docker'
+  | 'routing'
+  | 'worker'
+  | 'feedback'
+  | 'test_times'
+  | 'remote'
+  | 'issues'
+  | 'distribute'
+  | 'knowledge'
 
 export type Config = Partial<Record<Section, Record<string, unknown>>>
 
-export const SECTIONS: readonly Section[] = ['finish', 'cleanup', 'queue', 'hooks', 'pipeline', 'plugin', 'heavy', 'migrations', 'adr', 'contracts', 'board', 'review', 'docker', 'routing', 'worker', 'feedback', 'test_times', 'remote', 'issues', 'distribute', 'knowledge']
+export const SECTIONS: readonly Section[] = [
+  'finish',
+  'cleanup',
+  'queue',
+  'hooks',
+  'pipeline',
+  'plugin',
+  'heavy',
+  'migrations',
+  'adr',
+  'contracts',
+  'board',
+  'review',
+  'docker',
+  'routing',
+  'worker',
+  'feedback',
+  'test_times',
+  'remote',
+  'issues',
+  'distribute',
+  'knowledge',
+]
 
 export class ConfigError extends Error {}
 
@@ -65,9 +108,7 @@ export const SWEEP_RETENTION_KEYS = Object.keys(SWEEP_RETENTION_DAYS)
 export const CLEANUP_KEYS: readonly string[] = Object.keys(CLEANUP)
 
 // 지운 절. 다른 맥의 설정에 남아 있으면 모르는 절이 아니라 지우는 명령을 알린다. 옮길 곳이 없어 unset 은 막지 않는다
-export const REMOVED_SECTIONS: ReadonlyArray<{ section: string; reason: string }> = [
-  { section: 'inbox', reason: '알림함 스킬을 지워 읽는 곳이 없는 절이다. orch config unset inbox 로 지운다' },
-]
+export const REMOVED_SECTIONS: ReadonlyArray<{ section: string; reason: string }> = [{ section: 'inbox', reason: '알림함 스킬을 지워 읽는 곳이 없는 절이다. orch config unset inbox 로 지운다' }]
 
 // event 는 그 키가 하던 일을 옮겨 받을 핸들러의 이벤트 이름이다(<orch 루트>/hooks/<event>.ts).
 export const REMOVED_CONFIG_KEYS: ReadonlyArray<{ section: Section; key: string; event: string }> = [

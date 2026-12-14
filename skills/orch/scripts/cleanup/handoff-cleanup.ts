@@ -109,16 +109,24 @@ import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
 import { emit } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
 
-const USAGE = '사용법: handoff-cleanup.ts [--repo DIR] [--config FILE] [--apply] [--gh-host HOST] [--run RUN] [--orch-dir DIR] [--previews DIR] [--board FILE] [--trash DIR] [--queue-days N] [--folder-days N] [--data-days N] [--data-ext LIST]'
+const USAGE =
+  '사용법: handoff-cleanup.ts [--repo DIR] [--config FILE] [--apply] [--gh-host HOST] [--run RUN] [--orch-dir DIR] [--previews DIR] [--board FILE] [--trash DIR] [--queue-days N] [--folder-days N] [--data-days N] [--data-ext LIST]'
 const BOARD_ID_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?보드 항목 id(?:\*\*)?:(?:\*\*)?\s*`([^`]+)`/m
 // from-workers(NAMES 에 있다), 옛 handoff, data 는 폴더 기한 규칙과 csv 규칙에서 뺀다. from-workers 는 lib/cleanup/folder-retention.ts 의 판정으로 따로 옮기고,
 // 옛 handoff 는 lib/cleanup/legacy-handoff.ts 의 옮기기 단계만 다룬다.
 // data 는 정기 정리가 보드 항목으로 판정한다(references/overlay.md 「orch 작업 폴더」).
-const RESERVED = new Set([...Object.entries(NAMES).filter(([name]) => !FILES.has(name)).map(([, dir]) => dir.split('/')[0]), 'handoff', 'data'])
+const RESERVED = new Set([
+  ...Object.entries(NAMES)
+    .filter(([name]) => !FILES.has(name))
+    .map(([, dir]) => dir.split('/')[0]),
+  'handoff',
+  'data',
+])
 const DAY = 86400
 const RUN_TIMEOUT_MS = 120_000
 
-const OPTIONS = { ...MAIN_GUARD_OPTIONS,
+const OPTIONS = {
+  ...MAIN_GUARD_OPTIONS,
   repo: { type: 'string' },
   config: { type: 'string' },
   'gh-host': { type: 'string' },
@@ -362,7 +370,13 @@ function specRetry(repo: string, run: string | null): string {
 // from-workers 와 옛 handoff 의 판정에 줄 것. 워크트리 목록을 읽지 못하면 null 이라 pending 은 남긴다. 모르는 PR 상태는 빼고 돌려준다
 function handoffHost(args: Args, repo: string, now: number): HandoffHost {
   const listed = runOut([gitBin(), 'worktree', 'list', '--porcelain'], repo)
-  const paths = listed.code === 0 ? listed.out.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length).trim()) : null
+  const paths =
+    listed.code === 0
+      ? listed.out
+          .split('\n')
+          .filter((l) => l.startsWith('worktree '))
+          .map((l) => l.slice('worktree '.length).trim())
+      : null
   return {
     now: now * 1000,
     days: args.handoffDays,
@@ -387,7 +401,9 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
     else err(`남긴다 ${join(basename(root), relative(root, target))}: ${OUT_OF_RUN}`)
   }
   const queueLogs = queueLogCandidates({
-    dir: join(orch, 'queue'), days: args.queueDays, kind: 'handoff',
+    dir: join(orch, 'queue'),
+    days: args.queueDays,
+    kind: 'handoff',
     host: { now: () => now * 1000, openedBy: lsofOpenedBy, prStates: (numbers) => lookupOf(repo).states(numbers) },
   })
   for (const file of queueLogs) push(file, orch)
@@ -406,14 +422,19 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
   let mine: Set<string> | null = null
   if (specFiles.length > 0 && args.run !== null) {
     let reason = ''
-    mine = runSpecPaths(args.run, (message) => { reason = message.replace(/\s+/g, ' ') })
+    mine = runSpecPaths(args.run, (message) => {
+      reason = message.replace(/\s+/g, ' ')
+    })
     if (mine === null) err(`orca 로 Run ${args.run} 의 Task 목록을 읽지 못해 지시서는 옮기지 않는다: ${reason}; ${specRetry(repo, args.run)}`)
   }
-  const ownSpecs = mine === null ? [] : specFiles.filter((spec) => {
-    if ((mine as Set<string>).has(realPath(spec))) return true
-    err(`지시서를 남긴다 ${spec}: Run ${args.run} 의 Task 가 쓴 지시서가 아니다`)
-    return false
-  })
+  const ownSpecs =
+    mine === null
+      ? []
+      : specFiles.filter((spec) => {
+          if ((mine as Set<string>).has(realPath(spec))) return true
+          err(`지시서를 남긴다 ${spec}: Run ${args.run} 의 Task 가 쓴 지시서가 아니다`)
+          return false
+        })
   const judged = args.run === null ? specFiles : ownSpecs
   if (judged.length > 0) {
     const heads = openPrHeads(repo)
@@ -421,7 +442,9 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
       err('gh 로 열린 PR 을 읽지 못해 지시서는 옮기지 않는다')
     } else {
       let reason = 'Task 또는 worker 목록의 범위를 확인하지 못했다'
-      live = liveSpecPaths(args.run, undefined, (message) => { reason = message.replace(/\s+/g, ' ') })
+      live = liveSpecPaths(args.run, undefined, (message) => {
+        reason = message.replace(/\s+/g, ' ')
+      })
       if (live === null) {
         err(`orca 로 살아 있는 dispatch 의 지시서를 읽지 못해 지시서는 옮기지 않는다: ${reason}; ${specRetry(repo, args.run)}`)
       } else {
@@ -452,8 +475,7 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
             for (let i = finished.length - 1; i >= 0; i--) {
               const spec = finished[i]
               const path = realPath(spec)
-              const reason = queued.has(path) ? '띄우기 대기열에 있다'
-                : unsuccessful.has(path) ? 'dispatch 가 성공으로 끝나지 않았다' : null
+              const reason = queued.has(path) ? '띄우기 대기열에 있다' : unsuccessful.has(path) ? 'dispatch 가 성공으로 끝나지 않았다' : null
               if (reason) {
                 err(`지시서를 남긴다 ${spec}: ${reason}`)
                 finished.splice(i, 1)
@@ -469,7 +491,9 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
   }
 
   const entries: { entry: string; root: string }[] = isDir(orch)
-    ? listDir(orch).map((n) => ({ entry: join(orch, n), root: orch })).filter(({ entry }) => isDir(entry) && !RESERVED.has(basename(entry)))
+    ? listDir(orch)
+        .map((n) => ({ entry: join(orch, n), root: orch }))
+        .filter(({ entry }) => isDir(entry) && !RESERVED.has(basename(entry)))
     : []
   // 끝나지 않은 보드 항목이 주인인 이름은 보드 파일에 적혀 있지 않아도 남긴다(옛 보드 꼴 등으로 이름 검색이 놓친 경우)
   const keptByLiveItem = (target: string): boolean => {
@@ -543,7 +567,11 @@ function parse(argv: string[]): Args | null {
   if (values.help) return null
   const cli = (name: string) => values[name] as string | undefined
   const configFile = cli('config') ?? null
-  const given = new Set(Object.keys(values).filter((name) => values[name] !== undefined).map((name) => name.replaceAll('-', '_')))
+  const given = new Set(
+    Object.keys(values)
+      .filter((name) => values[name] !== undefined)
+      .map((name) => name.replaceAll('-', '_')),
+  )
   const config = cleanupSettings(loadConfig(cli('repo') ?? '.', configFile ? { file: configFile } : {}), given)
   const text = (name: string, configured: string | undefined): string | null => cli(name) ?? configured ?? null
   const num = (name: string, configured: number): number => {
@@ -558,14 +586,19 @@ function parse(argv: string[]): Args | null {
     run: text('run', config.run),
     orchDir: text('orch-dir', config.orch_dir),
     // 설정에 null 로 적으면 미리보기 폴더를 보지 않는다. 키가 없으면 기본 폴더다
-    previews: cli('previews') ?? (config.previews === null ? OFF : config.previews ?? null),
+    previews: cli('previews') ?? (config.previews === null ? OFF : (config.previews ?? null)),
     board: text('board', config.board),
     trash: text('trash', config.trash),
     queueDays: num('queue-days', config.queue_days),
     folderDays: num('folder-days', config.folder_days),
     handoffDays: config.handoff_days,
     dataDays: num('data-days', config.data_days),
-    dataExt: new Set((cli('data-ext') ?? config.data_ext).split(',').map((e) => e.trim().toLowerCase().replace(/^\.+/, '')).filter((e) => e)),
+    dataExt: new Set(
+      (cli('data-ext') ?? config.data_ext)
+        .split(',')
+        .map((e) => e.trim().toLowerCase().replace(/^\.+/, ''))
+        .filter((e) => e),
+    ),
     apply: values.apply === true || config.apply,
   }
 }
@@ -612,7 +645,8 @@ export async function main(argv: string[]): Promise<number> {
   // 옛 handoff/ 는 Run 과 상관없이 먼저 옮긴다(lib/cleanup/legacy-handoff.ts). 남긴다 줄은 stderr 다
   if (!args.orchDir || realPath(orch) === realPath(orchDir(repo))) {
     migrateLegacyHandoff(repo, {
-      apply: args.apply, trash,
+      apply: args.apply,
+      trash,
       log: (line) => (line.startsWith('옛 handoff 를 남긴다') ? err(line) : out(line)),
       judge: (dir) => handoffCandidates(dir, handoffHost(args, repo, nowMs / 1000)),
       why: (candidate) => reasonText(candidate, args.handoffDays),

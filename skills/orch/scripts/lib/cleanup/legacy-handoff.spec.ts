@@ -50,10 +50,7 @@ describe('옛 handoff 옮기기', () => {
     const body = make('handoff/pending/wt-a/body.md')
     const closed = make('handoff/pr-77/reply.md')
     const lines = migrate(false)
-    assert.deepEqual(lines, [
-      `옛 handoff 를 휴지통으로 옮길 것 ${dirname(closed)}: PR #77 이 닫혔다`,
-      `옛 handoff 를 옮길 것 ${body} -> ${join(orch, 'from-workers/pending/wt-a/body.md')}`,
-    ])
+    assert.deepEqual(lines, [`옛 handoff 를 휴지통으로 옮길 것 ${dirname(closed)}: PR #77 이 닫혔다`, `옛 handoff 를 옮길 것 ${body} -> ${join(orch, 'from-workers/pending/wt-a/body.md')}`])
     assert.ok(existsSync(body))
     assert.ok(existsSync(closed))
     assert.equal(existsSync(movesFile(root)), false)
@@ -119,7 +116,10 @@ describe('대응 기록 정리', () => {
     migrate(true)
     rmSync(join(orch, 'from-workers/pending/wt-a/a.md'))
     pruneMoves(root)
-    assert.deepEqual(readMoves(root)!.moves.map(({ to }) => to), [join(orch, 'from-workers/pending/wt-a/b.md')])
+    assert.deepEqual(
+      readMoves(root)!.moves.map(({ to }) => to),
+      [join(orch, 'from-workers/pending/wt-a/b.md')],
+    )
     rmSync(join(orch, 'from-workers/pending/wt-a/b.md'))
     pruneMoves(root)
     assert.equal(existsSync(movesFile(root)), false)

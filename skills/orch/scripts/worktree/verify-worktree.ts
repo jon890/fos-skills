@@ -61,7 +61,9 @@ function add(repo: string, name: string, sha: string | undefined): number {
     return 1
   }
   console.log(`VERIFY-WORKTREE ${path} ${full}`)
-  console.log(`의존성은 이 워크트리 안에서 lockfile 로 설치한다(예: cd ${path} && npm ci). 작성자 워크트리의 node_modules 를 링크하거나 빌려 쓰지 않는다. 끝나면 orch worktree verify-remove --name ${name} 로 지운다`)
+  console.log(
+    `의존성은 이 워크트리 안에서 lockfile 로 설치한다(예: cd ${path} && npm ci). 작성자 워크트리의 node_modules 를 링크하거나 빌려 쓰지 않는다. 끝나면 orch worktree verify-remove --name ${name} 로 지운다`,
+  )
   return 0
 }
 

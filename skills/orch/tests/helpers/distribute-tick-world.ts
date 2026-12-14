@@ -24,7 +24,9 @@ export const T0 = Date.now()
 export const FOLDER = 'docs/features/a'
 
 const roots: string[] = []
-after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
+after(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true })
+})
 
 export type Mac = { repo: string; board: string; env: NodeJS.ProcessEnv; machine: string; machineConfig: string }
 export type World = { root: string; a: Mac; b: Mac; gh: string; box: string }
@@ -45,10 +47,15 @@ export function world(): World {
   git(root, 'init', '-q', '--bare', bare)
   const ssh = exe(join(root, 'ssh'), `#!/bin/sh\nfor last; do :; done\nexec sh -c "$(printf '%s' "$last" | sed "s#'jon890/fos-skills.git'#'${bare}'#")"\n`)
   const gh = join(root, 'gh-state.json')
-  writeFileSync(gh, JSON.stringify(issuesState(
-    { [KEY]: { title: '두 맥 인계', state: 'open', comments: [{ id: 1, ...claimMarker('jon890', A) }] } },
-    { repos: { [SLUG]: { visibility: 'public', owner: 'jon890', default_branch: 'main' } }, files: {} },
-  )))
+  writeFileSync(
+    gh,
+    JSON.stringify(
+      issuesState(
+        { [KEY]: { title: '두 맥 인계', state: 'open', comments: [{ id: 1, ...claimMarker('jon890', A) }] } },
+        { repos: { [SLUG]: { visibility: 'public', owner: 'jon890', default_branch: 'main' } }, files: {} },
+      ),
+    ),
+  )
   const box = join(root, 'box.json')
   writeFileSync(box, JSON.stringify({ next: 1, messages: [] }))
   const orcaBin = exe(join(root, 'orca'), `#!/bin/sh\nexec "${process.execPath}" --disable-warning=ExperimentalWarning "${FAKE_ORCA}" "$@"\n`)
@@ -60,20 +67,44 @@ export function world(): World {
     mkdirSync(join(repo, '.orch'))
     writeFileSync(join(repo, '.orch', 'peer-boundary.json'), JSON.stringify({ version: 1, peers: [{ id: peer.id, environment: peer.environment, coordinator: peer.coordinator }] }))
     const policy = join(root, `${name}-policy.json`)
-    writeFileSync(policy, JSON.stringify({
-      version: 1, role: 'personal', owner: 'jon890', self: { id: self.id, name: self.name },
-      peers: [{ id: peer.id, names: [peer.environment], addresses: ['100.64.0.9'] }],
-      repos: [{ repo: SLUG, peer: peer.id, coordinators: [peer.coordinator] }],
-    }))
+    writeFileSync(
+      policy,
+      JSON.stringify({
+        version: 1,
+        role: 'personal',
+        owner: 'jon890',
+        self: { id: self.id, name: self.name },
+        peers: [{ id: peer.id, names: [peer.environment], addresses: ['100.64.0.9'] }],
+        repos: [{ repo: SLUG, peer: peer.id, coordinators: [peer.coordinator] }],
+      }),
+    )
     const board = join(repo, '.orch', 'board.json')
     writeFileSync(board, JSON.stringify({ items: [] }))
     const machine = join(root, `${name}-machine`)
     const machineConfig = join(root, `${name}-machine.json`)
     const env: NodeJS.ProcessEnv = {
-      ...process.env, GH: join(root, 'no-gh'), ORCA: orcaBin, GITHUB_ISSUES_STATE: gh, FAKE_ORCA_BOX: box, FAKE_ORCA_ENV: self.environment, FAKE_ORCA_SELF: self.coordinator, FAKE_ORCA_DEVICE: self.device,
-      ORCH_MULTI_MAC_POLICY: policy, ORCH_OUTPUT: 'short', ORCH_PRIVATE_WORDS: join(root, 'words.txt'), GIT_SSH_COMMAND: ssh, ORCH_GH_CACHE: '0',
-      ORCH_MACHINE_DIR: machine, ORCH_MACHINE_CONFIG: machineConfig, CLAUDECODE: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-      GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
+      ...process.env,
+      GH: join(root, 'no-gh'),
+      ORCA: orcaBin,
+      GITHUB_ISSUES_STATE: gh,
+      FAKE_ORCA_BOX: box,
+      FAKE_ORCA_ENV: self.environment,
+      FAKE_ORCA_SELF: self.coordinator,
+      FAKE_ORCA_DEVICE: self.device,
+      ORCH_MULTI_MAC_POLICY: policy,
+      ORCH_OUTPUT: 'short',
+      ORCH_PRIVATE_WORDS: join(root, 'words.txt'),
+      GIT_SSH_COMMAND: ssh,
+      ORCH_GH_CACHE: '0',
+      ORCH_MACHINE_DIR: machine,
+      ORCH_MACHINE_CONFIG: machineConfig,
+      CLAUDECODE: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 't',
+      GIT_AUTHOR_EMAIL: 't@example.com',
+      GIT_COMMITTER_NAME: 't',
+      GIT_COMMITTER_EMAIL: 't@example.com',
     }
     for (const key of ['ORCA_TERMINAL_HANDLE', 'ORCH_DIR', 'GITHUB_ISSUES_LOGIN', 'FAKE_ORCA_FAIL', 'GIT_DIR', 'ORCH_SESSION_CWD']) delete env[key]
     return { repo, board, env, machine, machineConfig }
@@ -95,7 +126,11 @@ export function gitA(w: World, cwd: string, ...args: string[]): string {
 }
 
 const node = (mac: Mac, script: string, args: string[], extra: NodeJS.ProcessEnv = {}) =>
-  spawnSync(process.execPath, script === DRIVER ? ['--disable-warning=ExperimentalWarning', script, ...args] : viaMemory(script, ...args), { cwd: mac.repo, env: { ...mac.env, ...extra }, encoding: 'utf8' })
+  spawnSync(process.execPath, script === DRIVER ? ['--disable-warning=ExperimentalWarning', script, ...args] : viaMemory(script, ...args), {
+    cwd: mac.repo,
+    env: { ...mac.env, ...extra },
+    encoding: 'utf8',
+  })
 
 export function tick(mac: Mac, minutes: number, extra: NodeJS.ProcessEnv = {}): Tick {
   const done = node(mac, DRIVER, ['tick', mac.repo, 'run_main', String(T0 + minutes * MIN)], extra)
@@ -104,18 +139,33 @@ export function tick(mac: Mac, minutes: number, extra: NodeJS.ProcessEnv = {}): 
 }
 
 export const waitFile = (mac: Mac) => join(mac.repo, '.orch', 'queue', 'launch-wait.json')
-export const waits = (mac: Mac): Wait[] => existsSync(waitFile(mac)) ? JSON.parse(readFileSync(waitFile(mac), 'utf8')) : []
+export const waits = (mac: Mac): Wait[] => (existsSync(waitFile(mac)) ? JSON.parse(readFileSync(waitFile(mac), 'utf8')) : [])
 // 대기 목록에 새 띄우기를 minutes 분에 등록한 것처럼 넣는다
 export function enqueue(mac: Mac, id: string, item: string | undefined, minutes = 0, extra: Record<string, unknown> = {}): void {
   mkdirSync(join(mac.repo, '.orch', 'queue'), { recursive: true })
-  const row = { id, command: 'launch', spec: join(mac.repo, `${id}.md`), args: ['--spec', `${id}.md`], cwd: mac.repo, registeredAt: T0 + minutes * MIN, notifiedAt: null, ...(item ? { item } : {}), ...extra }
+  const row = {
+    id,
+    command: 'launch',
+    spec: join(mac.repo, `${id}.md`),
+    args: ['--spec', `${id}.md`],
+    cwd: mac.repo,
+    registeredAt: T0 + minutes * MIN,
+    notifiedAt: null,
+    ...(item ? { item } : {}),
+    ...extra,
+  }
   writeFileSync(waitFile(mac), JSON.stringify([...waits(mac), row]))
 }
 export const items = (mac: Mac) => JSON.parse(readFileSync(mac.board, 'utf8')).items as Array<Record<string, unknown>>
 export const setItems = (mac: Mac, rows: Array<Record<string, unknown>>) => writeFileSync(mac.board, JSON.stringify({ items: rows }))
 export const box = (w: World) => JSON.parse(readFileSync(w.box, 'utf8')).messages as Array<{ id: string; to: string; subject: string; body: string }>
-export const ghState = (w: World) => JSON.parse(readFileSync(w.gh, 'utf8')) as { issues: Record<string, { title: string; state?: string; body?: string; comments: Array<{ body: string }> }>; calls: string[] }
-export const patchGh = (w: World, edit: (state: ReturnType<typeof ghState>) => void) => { const state = ghState(w); edit(state); writeFileSync(w.gh, JSON.stringify(state)) }
+export const ghState = (w: World) =>
+  JSON.parse(readFileSync(w.gh, 'utf8')) as { issues: Record<string, { title: string; state?: string; body?: string; comments: Array<{ body: string }> }>; calls: string[] }
+export const patchGh = (w: World, edit: (state: ReturnType<typeof ghState>) => void) => {
+  const state = ghState(w)
+  edit(state)
+  writeFileSync(w.gh, JSON.stringify(state))
+}
 export const ledger = (mac: Mac) => {
   try {
     return JSON.parse(readFileSync(join(mac.machine, 'distribute', 'ledger.json'), 'utf8')).rows as Array<Record<string, unknown>>

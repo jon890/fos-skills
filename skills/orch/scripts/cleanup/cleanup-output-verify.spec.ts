@@ -36,7 +36,11 @@ describe('sweepLine 의 검증 워크트리 줄', () => {
   const cases: [string, string, string | null][] = [
     ['기록한 검증 워크트리를 지우면 REMOVED 다', '검증 워크트리 삭제 /w/verify-a (기록 a)', 'REMOVED /w/verify-a'],
     ['기록한 검증 워크트리의 dry-run 은 WOULD-REMOVE 다', '검증 워크트리를 지울 것 /w/verify-a (기록 a)', 'WOULD-REMOVE /w/verify-a'],
-    ['기록한 검증 워크트리를 남기면 KEPT 와 이유다', '남김 검증 워크트리 /w/verify-a (기록 a): 만든 지 6시간이 지나지 않았다(2026-12-07T00:00:00Z)', 'KEPT /w/verify-a 만든 지 6시간이 지나지 않았다(2026-12-07T00:00:00Z)'],
+    [
+      '기록한 검증 워크트리를 남기면 KEPT 와 이유다',
+      '남김 검증 워크트리 /w/verify-a (기록 a): 만든 지 6시간이 지나지 않았다(2026-12-07T00:00:00Z)',
+      'KEPT /w/verify-a 만든 지 6시간이 지나지 않았다(2026-12-07T00:00:00Z)',
+    ],
     ['검증 워크트리의 삭제 실패는 FAILED 가 아니라 남김이다', '남김 검증 워크트리 /w/verify-a (기록 a): 삭제 실패: busy', 'KEPT /w/verify-a 삭제 실패: busy'],
     ['PR 전 검증 worker 워크트리를 지우면 REMOVED 다', '검증 워크트리 삭제 /w/v (verify-x.md)', 'REMOVED /w/v'],
     ['PR 전 검증 worker 워크트리의 dry-run 은 WOULD-REMOVE 다', '검증 워크트리를 지울 것 /w/v (verify-x.md)', 'WOULD-REMOVE /w/v'],
@@ -45,7 +49,11 @@ describe('sweepLine 의 검증 워크트리 줄', () => {
     ['검증 브랜치를 지우면 REMOVED branch 다', '검증 브랜치 삭제 verify/x', 'REMOVED branch:verify/x'],
     ['검증 브랜치를 남기면 KEPT branch 다', '검증 브랜치 남김 verify/x: 원격에 없는 커밋이 있다', 'KEPT branch:verify/x 원격에 없는 커밋이 있다'],
     ['검증 브랜치 삭제가 실패해도 남김이다', '검증 브랜치 남김 verify/x: 삭제 실패 (locked)', 'KEPT branch:verify/x 삭제 실패 (locked)'],
-    ['기록 없는 옛 검증 워크트리는 경로와 함께 KEPT 로 알린다', '옛 검증 워크트리 /w/verify-old: 생성 기록이 없어 지우지 않는다. 쓰지 않는 것을 확인했으면 git worktree remove 로 지운다', 'KEPT /w/verify-old 옛 검증 워크트리: 생성 기록이 없어 지우지 않는다. 쓰지 않는 것을 확인했으면 git worktree remove 로 지운다'],
+    [
+      '기록 없는 옛 검증 워크트리는 경로와 함께 KEPT 로 알린다',
+      '옛 검증 워크트리 /w/verify-old: 생성 기록이 없어 지우지 않는다. 쓰지 않는 것을 확인했으면 git worktree remove 로 지운다',
+      'KEPT /w/verify-old 옛 검증 워크트리: 생성 기록이 없어 지우지 않는다. 쓰지 않는 것을 확인했으면 git worktree remove 로 지운다',
+    ],
     ['워크트리가 사라진 기록을 지우면 REMOVED verify-record 다', '검증 워크트리 기록 정리 a: 워크트리가 없다', 'REMOVED verify-record:a'],
     ['워크트리가 사라진 기록의 dry-run 은 WOULD-REMOVE verify-record 다', '검증 워크트리 기록을 지울 것 a', 'WOULD-REMOVE verify-record:a'],
   ]

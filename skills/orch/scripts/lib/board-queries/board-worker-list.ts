@@ -33,22 +33,20 @@ function isLiveWorker(value: unknown): value is WorkerRow {
 }
 
 function boardWorkers(workers: readonly unknown[]) {
-  return workers
-    .filter(isLiveWorker)
-    .map((w) => {
-      const tree = (w.resource && w.resource.worktreeId) || w.workspace || ''
-      const path = tree.includes('::') ? (tree.split('::').pop() ?? '') : tree
-      const projection = w.projection
-      const fresh = projection?.evidence?.liveStatus === 'fresh' && projection.liveness?.verdict === 'live'
-      return {
-        id: w.dispatchId,
-        terminal: w.agentTerminalHandle || w.terminal || '',
-        state: w.workerState || (w.dispatchStatus === undefined ? w.state : '') || '',
-        worktree: path.split('/').filter(Boolean).pop() || '',
-        ...(fresh && typeof projection.stage?.activity === 'string' ? { activity: projection.stage.activity } : {}),
-        ...(typeof projection?.host?.id === 'string' && projection.host.id ? { host: projection.host.id } : {}),
-      }
-    })
+  return workers.filter(isLiveWorker).map((w) => {
+    const tree = (w.resource && w.resource.worktreeId) || w.workspace || ''
+    const path = tree.includes('::') ? (tree.split('::').pop() ?? '') : tree
+    const projection = w.projection
+    const fresh = projection?.evidence?.liveStatus === 'fresh' && projection.liveness?.verdict === 'live'
+    return {
+      id: w.dispatchId,
+      terminal: w.agentTerminalHandle || w.terminal || '',
+      state: w.workerState || (w.dispatchStatus === undefined ? w.state : '') || '',
+      worktree: path.split('/').filter(Boolean).pop() || '',
+      ...(fresh && typeof projection.stage?.activity === 'string' ? { activity: projection.stage.activity } : {}),
+      ...(typeof projection?.host?.id === 'string' && projection.host.id ? { host: projection.host.id } : {}),
+    }
+  })
 }
 
 // worker-list 는 페이지를 나눌 수 있다. 한 페이지만 읽어 살아 있는 dispatch 를 빠뜨리면 닫힌 질문이 보드에 남는다.

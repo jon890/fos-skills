@@ -2,10 +2,7 @@
 // 스펙: docs/features/instance-distribution/spec.md 의 REQ19(메시지 꼴), REQ20(중복과 다시 보내기), REQ12(질문 검사).
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  answerVerdict, askProblems, bodyHash, formatRelay, isRelaySubject, nextSeq, parseRelay, questionVerdict, relayId, resendAction, RETRY_MS, splitRelayId,
-  type RelayMessage,
-} from './relay.ts'
+import { answerVerdict, askProblems, bodyHash, formatRelay, isRelaySubject, nextSeq, parseRelay, questionVerdict, relayId, resendAction, RETRY_MS, splitRelayId, type RelayMessage } from './relay.ts'
 
 const HO = 'ho-20261212010101-ab12'
 const ID = relayId(HO, 1)

@@ -32,12 +32,22 @@ function markStage(name: string): void {
   if (!dir) return
   try {
     writeFileSync(join(dir, 'stage'), `${name}\n`)
-  } catch { /* 단계 기록은 알림 보조라 정리를 막지 않는다 */ }
+  } catch {
+    /* 단계 기록은 알림 보조라 정리를 막지 않는다 */
+  }
 }
 
 async function sweepRepo(repo: string, args: Args, workers: WorkerRow[], terminals: Terminal[], log: Log): Promise<number> {
   const ctx: StepContext = { repo, args, workers, terminals, log }
-  const state: StepState = { report: { removed: [], skipped: [] }, listed: [], remaining: new Set(), specsDir: null, owners: () => null, workerBranches: new Set(allLaunches(repo).flatMap((launch) => launch.branch ? [launch.branch] : [])), code: 0 }
+  const state: StepState = {
+    report: { removed: [], skipped: [] },
+    listed: [],
+    remaining: new Set(),
+    specsDir: null,
+    owners: () => null,
+    workerBranches: new Set(allLaunches(repo).flatMap((launch) => (launch.branch ? [launch.branch] : []))),
+    code: 0,
+  }
   markStage('prepare')
   Object.assign(state, await prepare(ctx, state))
   markStage('worktrees')
@@ -94,10 +104,7 @@ export function reportError(e: unknown): void {
   process.exitCode = 1
 }
 if (import.meta.main) {
-  main(process.argv.slice(2)).then(
-    (code) => {
-      process.exitCode = code
-    },
-    reportError,
-  )
+  main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code
+  }, reportError)
 }

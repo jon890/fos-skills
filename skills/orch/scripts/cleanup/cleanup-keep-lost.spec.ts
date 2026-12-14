@@ -68,8 +68,20 @@ describe('failed 의 이유', () => {
   })
 
   test('Run 사이의 순서는 믿지 않는다. 다른 Run 의 가장 최근 행이 끊겼으면 남긴다', () => {
-    assert.equal(heldDispatch([{ ...doneRow('/p'), runId: 'run_a' }, { ...lostRow('/p'), runId: 'run_b' }])?.dispatch, 'ctx_lost')
-    assert.equal(heldDispatch([{ ...doneRow('/p'), runId: 'run_b' }, { ...lostRow('/p'), runId: 'run_b' }]), null)
+    assert.equal(
+      heldDispatch([
+        { ...doneRow('/p'), runId: 'run_a' },
+        { ...lostRow('/p'), runId: 'run_b' },
+      ])?.dispatch,
+      'ctx_lost',
+    )
+    assert.equal(
+      heldDispatch([
+        { ...doneRow('/p'), runId: 'run_b' },
+        { ...lostRow('/p'), runId: 'run_b' },
+      ]),
+      null,
+    )
   })
 
   test('살아 있지도 끝나지도 않은 행은 끊김인지 몰라 남긴다', () => {
@@ -235,10 +247,15 @@ describe('PR 본문의 완료 근거', () => {
     const name = 'feat-follow'
     const path = mergedWorktree(name)
     const head = String(fx.prs[name][1])
-    fx.prViews['1'] = { state: 'MERGED', headRefOid: head, headRefName: name, body: `<!-- fos-feature-evidence -->
+    fx.prViews['1'] = {
+      state: 'MERGED',
+      headRefOid: head,
+      headRefName: name,
+      body: `<!-- fos-feature-evidence -->
 검증 커밋: ${head}
 후속 검증: 대기 | 배포 후 smoke
-<!-- /fos-feature-evidence -->` }
+<!-- /fos-feature-evidence -->`,
+    }
     const specs = join(fx.repo, '.orch/specs')
     mkdirSync(specs, { recursive: true })
     const spec = join(specs, `spec-${name}.md`)
@@ -285,12 +302,15 @@ describe('직접 정리(--remove-kept)', () => {
 describe('doctor 의 KEPT-LOST', () => {
   function fakeOrca(list: Row[]): void {
     const file = join(fx.tmp, 'doctor-orca')
-    writeFileSync(file, `#!/usr/bin/env node
+    writeFileSync(
+      file,
+      `#!/usr/bin/env node
 const a = process.argv.slice(2)
 if (a.includes('worker-list')) console.log(JSON.stringify({ ok: true, result: { workers: ${JSON.stringify(list)}, page: { nextCursor: null } } }))
 else if (a.includes('worker-show')) console.log(JSON.stringify({ ok: true, result: { dispatch: { completedAt: '2026-11-18T01:00:00.000Z' } } }))
 else process.exit(1)
-`)
+`,
+    )
     chmodSync(file, 0o755)
     process.env.ORCA = file
   }

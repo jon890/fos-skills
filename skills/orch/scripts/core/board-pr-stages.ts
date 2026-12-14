@@ -25,9 +25,7 @@ export function stagesOf({ stages: value }: { stages?: unknown } | Record<string
 export type MilestoneStep = { kind: StageKind | null; text: string }
 
 // board.steps 가 없을 때의 단계. PR 이 열려도 끝나지 않고 머지 때 끝난다
-export const DEFAULT_STEPS: readonly MilestoneStep[] = [
-  { kind: 'merge', text: 'PR 머지' },
-]
+export const DEFAULT_STEPS: readonly MilestoneStep[] = [{ kind: 'merge', text: 'PR 머지' }]
 // DEFAULT_STEPS 를 board.steps 의 꼴(`[merge] PR 머지`)로 쓴 것. 설정 검사표가 기본값으로 보여 준다
 export const DEFAULT_STEP_LINES: readonly string[] = DEFAULT_STEPS.map((step) => (step.kind ? `[${step.kind}] ${step.text}` : step.text))
 

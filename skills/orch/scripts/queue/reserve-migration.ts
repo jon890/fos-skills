@@ -432,9 +432,7 @@ function moveRelatedPaths(root: string, target: Target, oldLabel: string, newLab
   }
   // 파일 안 문자열은 뜻을 모르고 바꾸면 다른 번호를 깨뜨릴 수 있어 위치만 알린다. git grep 은 찾은 것이 없으면 1 이다
   const found = git(root, ['grep', '-n', '-I', '-F', '-e', oldVersion])
-  const refs = found.code === 0
-    ? found.stdout.split('\n').filter((line) => token().test(line.replace(/^[^:]*:\d+:/, '')))
-    : []
+  const refs = found.code === 0 ? found.stdout.split('\n').filter((line) => token().test(line.replace(/^[^:]*:\d+:/, ''))) : []
   if (refs.length > 0) {
     warn(`옛 번호 ${oldVersion} 가 파일 안에 남았다. 새 번호 ${newVersion} 로 고칠지 확인한다`)
     for (const line of refs.slice(0, RELATED_REF_MAX)) process.stderr.write(`  ${line.replace(/^([^:]*:\d+):.*$/, '$1')}\n`)
@@ -466,7 +464,8 @@ function takeAgainLabel(args: string[]): { args: string[]; label?: string } {
 }
 
 function parse(argv: string[]): { repo: string; prune: boolean; values: Record<string, string | boolean | undefined>; againLabel?: string } {
-  const options = { ...MAIN_GUARD_OPTIONS,
+  const options = {
+    ...MAIN_GUARD_OPTIONS,
     repo: { type: 'string' },
     module: { type: 'string' },
     name: { type: 'string' },
@@ -731,5 +730,7 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
-  main(process.argv.slice(2)).then((code) => { process.exitCode = code })
+  main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code
+  })
 }

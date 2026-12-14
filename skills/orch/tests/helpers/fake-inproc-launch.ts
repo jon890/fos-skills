@@ -35,7 +35,11 @@ function runsWhenImported(file: string): boolean {
   let known = importable.get(file)
   if (known === undefined) {
     let source = ''
-    try { source = readFileSync(file, 'utf8') } catch { /* 읽지 못하면 그대로 띄운다 */ }
+    try {
+      source = readFileSync(file, 'utf8')
+    } catch {
+      /* 읽지 못하면 그대로 띄운다 */
+    }
     known = source !== '' && (!source.includes('import.meta.main') || source.includes('process.argv[1]'))
     importable.set(file, known)
   }
@@ -52,7 +56,11 @@ function scriptAt(argv: string[]): number {
 function launchWorkerArgs(argv: string[]): string[] | null {
   const at = scriptAt(argv)
   if (at < 0) return null
-  try { return realpathSync(argv[at]) === LAUNCH_WORKER ? argv.slice(at + 1) : null } catch { return null }
+  try {
+    return realpathSync(argv[at]) === LAUNCH_WORKER ? argv.slice(at + 1) : null
+  } catch {
+    return null
+  }
 }
 
 // [이 node, 옵션..., <스크립트>.ts, 인자...] 면 스크립트 앞에 이 진입점을 넣는다

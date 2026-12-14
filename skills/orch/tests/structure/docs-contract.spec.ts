@@ -20,9 +20,29 @@ test('자동 진행 표시와 거절 이유, 코디네이터의 다음 단계 �
   const board = section(read('references', 'board.md'), '## 자동 진행 표시').join('\n')
   for (const word of ['[auto]', '[ask]', '[wait]', '(스펙:', '(계획:', '(앞 사건:', 'real', 'feature-loop.md#전이']) assert.ok(board.includes(word), word)
   const featureLoop = section(read('references', 'feature-loop.md'), '## 전이').join('\n')
-  for (const word of ['spec → technical-design → plan → implementation', 'PR 이 머지됐거나', '결정(스펙 확인 등)에 답한 직후', '다음 지시서를 써서 바로 띄운다', '다음 worker 를 띄울지 다시 묻지 않는다', '새로 정해야 할 사용자 결정', '허락 범위 밖']) assert.ok(featureLoop.includes(word), word)
+  for (const word of [
+    'spec → technical-design → plan → implementation',
+    'PR 이 머지됐거나',
+    '결정(스펙 확인 등)에 답한 직후',
+    '다음 지시서를 써서 바로 띄운다',
+    '다음 worker 를 띄울지 다시 묻지 않는다',
+    '새로 정해야 할 사용자 결정',
+    '허락 범위 밖',
+  ])
+    assert.ok(featureLoop.includes(word), word)
   const reply = section(read('references', 'replying.md'), '## 다음 단계 이어 가기').join('\n')
-  for (const word of ['STEP-READY auto', 'STEP-READY ask', 'orch board auto-check', '다음 단계 자동 진행:', '보드 항목 id:', 'board.auto_advance', 'WORKER-LIMITED', '--on', ...Object.values(ADVANCE_REASONS)]) assert.ok(reply.includes(word), word)
+  for (const word of [
+    'STEP-READY auto',
+    'STEP-READY ask',
+    'orch board auto-check',
+    '다음 단계 자동 진행:',
+    '보드 항목 id:',
+    'board.auto_advance',
+    'WORKER-LIMITED',
+    '--on',
+    ...Object.values(ADVANCE_REASONS),
+  ])
+    assert.ok(reply.includes(word), word)
   const waiting = read('references', 'waiting.md')
   for (const word of ['STEP-READY auto', 'STEP-READY ask', '다음 단계 이어 가기']) assert.ok(waiting.includes(word), word)
   assert.equal(read('templates', 'spec-common.md').split('orch-rule: remaining-prs').length - 1, 1)
@@ -77,10 +97,12 @@ test('waiting.md 는 Orca 깨움과 사용자 답 우선 규칙을 설명한다'
 
 test('gh-call-budget.md 의 TTL 표는 gh-budget.ts 의 기본 TTL 과 같다', () => {
   const rows = section(read('references', 'gh-call-budget.md'), '## 공유 캐시').filter((line) => /^\| .*\| \d+초 \|/.test(line))
-  const ttl = new Map(rows.map((line) => {
-    const cells = line.split('|').map((c) => c.trim())
-    return [cells[1], Number(/^(\d+)초$/.exec(cells[2])![1])] as const
-  }))
+  const ttl = new Map(
+    rows.map((line) => {
+      const cells = line.split('|').map((c) => c.trim())
+      return [cells[1], Number(/^(\d+)초$/.exec(cells[2])![1])] as const
+    }),
+  )
   assert.equal(ttl.size, rows.length, '같은 조회가 표에 두 번 있다')
 
   const saved = { cache: process.env.ORCH_GH_CACHE, ttl: process.env.ORCH_GH_CACHE_TTL_SECONDS }
@@ -107,7 +129,10 @@ test('gh-call-budget.md 의 TTL 표는 gh-budget.ts 의 기본 TTL 과 같다', 
     ]
     for (const [row, args, result] of probes) assert.equal(readTtl(args, result), pick(row), `${args.join(' ')} 의 TTL 이 표 「${row}」 행과 다르다`)
   } finally {
-    for (const [key, value] of [['ORCH_GH_CACHE', saved.cache], ['ORCH_GH_CACHE_TTL_SECONDS', saved.ttl]] as const) {
+    for (const [key, value] of [
+      ['ORCH_GH_CACHE', saved.cache],
+      ['ORCH_GH_CACHE_TTL_SECONDS', saved.ttl],
+    ] as const) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
     }
@@ -146,7 +171,10 @@ test('모델 비교 절차는 두 worker 줄, 숨긴 리뷰, 머지, 판단 순�
   const review = section(procedure, '## 숨긴 리뷰').join('\n')
   assert.ok(review.includes('`base=A` 는 `A.diff` 가 지금 모델의 PR'), '순서 파일의 뜻이 없다')
   assert.ok(review.includes('`spec.md`'), '리뷰어에게 모델 줄을 뺀 지시서 사본을 넘기지 않는다')
-  const template = read('templates', 'spec-compare-review.md').split('\n').filter((line) => !line.startsWith('<!--')).join('\n')
+  const template = read('templates', 'spec-compare-review.md')
+    .split('\n')
+    .filter((line) => !line.startsWith('<!--'))
+    .join('\n')
   for (const leak of ['모델 이름', '후보 모델', '지금 모델', '원래 지시서 경로', 'compare-keys']) assert.ok(!template.includes(leak), `숨긴 리뷰 틀 본문에 「${leak}」 가 있다`)
   // 머지: 갈리면 P1·P2, 같으면 준비까지 분(스펙 DECISION34)
   const merge = section(procedure, '## 머지와 건의 결과').join('\n')
@@ -154,7 +182,9 @@ test('모델 비교 절차는 두 worker 줄, 숨긴 리뷰, 머지, 판단 순�
   // 머지 전에는 routing-log 가 없어 준비까지 분을 띄우기 기록과 준비됨 status 에서 읽는다
   for (const word of ['launch-history.jsonl', '`준비됨 #<PR>`']) assert.ok(merge.includes(word), `머지 절에 「${word}」 가 없다`)
   // 판단은 문제 → 시간 → 비용 순서다(스펙 DECISION5). 정의의 원본은 DECISION33 이다
-  const judge = section(procedure, '## 5건 뒤 판단').filter((line) => /^\d\. /.test(line)).map((line) => line.slice(3, 5))
+  const judge = section(procedure, '## 5건 뒤 판단')
+    .filter((line) => /^\d\. /.test(line))
+    .map((line) => line.slice(3, 5))
   assert.deepEqual(judge, ['문제', '시간', '비용'])
   assert.ok(section(procedure, '## 건마다 기록할 값').join('\n').includes('DECISION33'))
   const spec = readFileSync(join(ORCH, '..', '..', 'docs', 'features', 'model-auto-routing', 'spec.md'), 'utf8')

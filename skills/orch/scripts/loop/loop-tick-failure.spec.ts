@@ -13,7 +13,10 @@ test('틱 원인 줄은 경고를 빼고 stderr 마지막 줄, stdout 오류 줄
   assert.equal(tickCause(['ok', 'orch-loop: 실패'], ['STALE-BUNDLE old']), 'orch-loop: 실패')
   assert.equal(tickCause(['ok'], []), null)
   assert.equal(tickCause([], ['Error: first cause', 'Node.js v24.22.1']), 'Error: first cause')
-  assert.equal(tickCause([], ['Error: second cause', '(node:123) ExperimentalWarning: Type Stripping', '(Use `node --trace-warnings ...` to show where the warning was created)', 'Node.js v24.22.1']), 'Error: second cause')
+  assert.equal(
+    tickCause([], ['Error: second cause', '(node:123) ExperimentalWarning: Type Stripping', '(Use `node --trace-warnings ...` to show where the warning was created)', 'Node.js v24.22.1']),
+    'Error: second cause',
+  )
   assert.equal(tickCause(['orch-loop: 원인'], ['(node:123) [DEP0180] DeprecationWarning: fs.Stats', 'Node.js v24.22.1']), 'orch-loop: 원인')
   assert.equal(tickCause([], ['x'.repeat(201)]), 'x'.repeat(200))
   assert.equal(causeKey('pid 123 at 10:20'), causeKey('pid 456 at 11:30'))
@@ -27,7 +30,7 @@ test('Node 크래시의 스택 뒤에서도 오류 메시지를 원인으로 고
   assert.equal(tickCause([], stderr), 'Error: tick crash cause')
 })
 
-test('설정 오류는 세 번째 실패에 한 번 바로 알리고 성공 뒤 다시 센다', async t => {
+test('설정 오류는 세 번째 실패에 한 번 바로 알리고 성공 뒤 다시 센다', async (t) => {
   const root = tempDir('loop-tick-failure-', t)
   const repo = join(root, 'repo')
   const orch = join(root, 'orch')
@@ -35,19 +38,28 @@ test('설정 오류는 세 번째 실패에 한 번 바로 알리고 성공 뒤 
   mkdirSync(orch)
   writeFileSync(join(orch, 'config.json'), JSON.stringify({ pipeline: { tick_sec: 0.2 } }))
   const orca = fakeOrca({})
-  const env = { ORCH_DIR: orch, ORCH_MACHINE_DIR: join(root, 'machine'), CODEX_BIN: join(root, 'no-codex'), CLAUDE_CONFIG_DIR: join(root, 'cfg'), ORCA: 'orca', ORCH_LOOP_BOUND: '{"run":null}', GIT_CEILING_DIRECTORIES: root, ORCA_TERMINAL_HANDLE: undefined }
+  const env = {
+    ORCH_DIR: orch,
+    ORCH_MACHINE_DIR: join(root, 'machine'),
+    CODEX_BIN: join(root, 'no-codex'),
+    CLAUDE_CONFIG_DIR: join(root, 'cfg'),
+    ORCA: 'orca',
+    ORCH_LOOP_BOUND: '{"run":null}',
+    GIT_CEILING_DIRECTORIES: root,
+    ORCA_TERMINAL_HANDLE: undefined,
+  }
   // 틱 자식이 설정 오류로 2 를 내는지(broken) 정상으로 끝나는지를 차례로 정한다
   let broken = false
-  const tick = scriptedTick(() => broken
-    ? { code: 2, stdout: 'orch-loop: 설정 파일에 모르는 절이 있다: unknown_section\n' }
-    : { stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {} })}\n` })
+  const tick = scriptedTick(() =>
+    broken ? { code: 2, stdout: 'orch-loop: 설정 파일에 모르는 절이 있다: unknown_section\n' } : { stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {} })}\n` },
+  )
   const once = async () => {
     const r = await loopCall(['--repo', repo, '--run', 'r', '--foreground', '--once'], { env, tick, runner: chain(orca.runner, repoGit) })
     assert.equal(r.code, 0, r.stdout + r.stderr)
   }
   const stateFile = join(orch, 'state', 'loop.json')
-  const state = () => existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : null
-  const notices = () => orca.sent().filter(n => n.text?.startsWith('repo 루프: tick: 종료 코드 2: orch-loop:'))
+  const state = () => (existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : null)
+  const notices = () => orca.sent().filter((n) => n.text?.startsWith('repo 루프: tick: 종료 코드 2: orch-loop:'))
   await once()
   assert.equal(state()?.ticks, 1)
   broken = true

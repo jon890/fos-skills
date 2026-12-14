@@ -51,10 +51,14 @@ function repoWith(config: Config): string {
 // 갱신을 부르면 true 다
 async function updates(repo: string): Promise<boolean> {
   let called = false
-  await checkPluginUpdates(repo, () => {}, async () => {
-    called = true
-    return null
-  })
+  await checkPluginUpdates(
+    repo,
+    () => {},
+    async () => {
+      called = true
+      return null
+    },
+  )
   return called
 }
 
@@ -141,7 +145,10 @@ test('너그럽게 읽던 값은 설정 오류 없이 옮기기 전과 같은 �
   const set = knowledgeOf(repoWith({ knowledge: { search: ['rg', '-l'], search_timeout_sec: 5, stale_days: 30, layers: [' team ', 'org'] } }))
   assert.deepEqual(set.settings, { repo: null, search: ['rg', '-l'], timeoutSec: 5, staleDays: 30 })
   assert.deepEqual(set.layers, ['team', 'org'])
-  assert.deepEqual(reviewSources({ review_author: 'bot', review_pattern: '', review_sources: [{ author: 'b', kind: 'badges' }] }), [{ author: 'bot', kind: 'table' }, { author: 'b', kind: 'badges' }])
+  assert.deepEqual(reviewSources({ review_author: 'bot', review_pattern: '', review_sources: [{ author: 'b', kind: 'badges' }] }), [
+    { author: 'bot', kind: 'table' },
+    { author: 'b', kind: 'badges' },
+  ])
 })
 
 test('지금 거절하던 값은 한 꼴의 설정 오류다', async () => {

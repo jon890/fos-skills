@@ -238,7 +238,10 @@ describe('dooray-preview 정규식 경계', () => {
 
 describe('dooray-preview task, comment', () => {
   const lookupJson = JSON.stringify({
-    project: { code: 'example' }, number: 18, subject: '[Example] 제목', workflowClass: 'working',
+    project: { code: 'example' },
+    number: 18,
+    subject: '[Example] 제목',
+    workflowClass: 'working',
   })
 
   function preview(mode: string, input: string, state: 'ok' | 'missing' | 'failed' | Record<string, unknown> = 'ok', strict = false) {
@@ -260,7 +263,9 @@ describe('dooray-preview task, comment', () => {
   })
 
   test('업무 모드의 머리', () => {
-    const done = generate(COMMAND, ['--title', '제목 <1>', '--project', '프로젝트', '--tag', 'a', '--tag', 'b&c', '--meta', '담당자:이름', '--meta', '참조', '--meta', 'a:b:c', '--md-file', '-'], { input: '**x**' })
+    const done = generate(COMMAND, ['--title', '제목 <1>', '--project', '프로젝트', '--tag', 'a', '--tag', 'b&c', '--meta', '담당자:이름', '--meta', '참조', '--meta', 'a:b:c', '--md-file', '-'], {
+      input: '**x**',
+    })
     assert.equal(done.code, 0)
     assert.ok(done.html.includes('<div class="dooray-proj">프로젝트</div>'))
     assert.ok(done.html.includes('<div class="dooray-title">제목 &lt;1&gt;</div>'))
@@ -430,11 +435,7 @@ describe('dooray-preview task, comment', () => {
 
   test('표시 글과 주소를 문단이나 목록 항목 너머의 내용과 이어 붙이지 않는다', () => {
     const address = 'dooray://example/tasks/post-example'
-    for (const body of [
-      `[example/20\n\n제목](${address} "working")`,
-      `- [example/20\n- 제목](${address} "working")`,
-      `[example/20 제목](\n\n${address} "working")`,
-    ]) {
+    for (const body of [`[example/20\n\n제목](${address} "working")`, `- [example/20\n- 제목](${address} "working")`, `[example/20 제목](\n\n${address} "working")`]) {
       const done = preview('comment', body)
       assert.equal(done.code, 1, done.stderr)
       assert.match(done.stderr, /주소만 적은 링크를 .*인라인 링크로 바꾸세요/u)
@@ -468,7 +469,11 @@ describe('dooray-preview task, comment', () => {
 
   test('참조식 정의, 자동 링크, HTML 링크, 주소만 적은 링크를 인라인 형식으로 안내한다', () => {
     for (const [kind, makeBody] of unsupportedLinks) {
-      for (const [address, org] of [[internalAddress, 'example'], [webAddress, 'ORG_ID'], [webAddress.slice('https:'.length), 'ORG_ID']]) {
+      for (const [address, org] of [
+        [internalAddress, 'example'],
+        [webAddress, 'ORG_ID'],
+        [webAddress.slice('https:'.length), 'ORG_ID'],
+      ]) {
         const done = preview('comment', makeBody(address))
         assert.equal(done.code, 1, makeBody(address))
         assert.ok(done.stderr.includes(address === internalAddress ? kind : '웹 주소를 dooray:// 링크로'), done.stderr)
@@ -506,13 +511,7 @@ describe('dooray-preview task, comment', () => {
   })
 
   test('업무 ID가 없거나 잘못된 업무 주소는 조회 없이 막는다', () => {
-    for (const target of [
-      'dooray://example/tasks/',
-      'dooray://example/tasks',
-      'dooray://example/tasks/잘못된-ID',
-      'https://example.dooray.com/project/tasks/',
-      '/task/project-example/',
-    ]) {
+    for (const target of ['dooray://example/tasks/', 'dooray://example/tasks', 'dooray://example/tasks/잘못된-ID', 'https://example.dooray.com/project/tasks/', '/task/project-example/']) {
       const body = `[example/18 제목](${target} "working")`
       const done = preview('comment', body)
       assert.equal(done.code, 1, done.stderr)
@@ -560,12 +559,7 @@ describe('dooray-preview task, comment', () => {
   })
 
   test('표시 글의 문자 참조와 이스케이프를 풀어 프로젝트와 업무 번호를 대조한다', () => {
-    for (const label of [
-      'exampl&#101;&sol;18 제목',
-      'example&#x2f;&#x31;&#56; 제목',
-      'example\\/18 \\[예제\\] 제목',
-      'example/18 &lbrack;예제&rbrack; 제목',
-    ]) {
+    for (const label of ['exampl&#101;&sol;18 제목', 'example&#x2f;&#x31;&#56; 제목', 'example\\/18 \\[예제\\] 제목', 'example/18 &lbrack;예제&rbrack; 제목']) {
       const body = `[${label}](${internalAddress} "working")`
       const done = preview('task', body)
       assert.equal(done.code, 0, done.stderr)
@@ -604,7 +598,10 @@ describe('dooray-preview task, comment', () => {
   test('코드 예제와 업무 이외 링크는 검사하지 않는다', () => {
     const link = '[example/18 [제목]](dooray://example/tasks/post-example "working")'
     const body = [
-      '````markdown', '```', link, '````',
+      '````markdown',
+      '```',
+      link,
+      '````',
       '[example](dooray://example/pages/page-example "publish")',
       '[example](https://example.com/project/tasks/post-example)',
       '[example](https://example.dooray.com.example.com/project/tasks/post-example)',
@@ -810,7 +807,14 @@ describe('dooray-preview 옵션과 입력', () => {
   })
 
   test('필수 옵션이 빠지거나 값이 틀리거나 모르는 옵션이면 사용법 오류이고 이전 산출물은 그대로다', () => {
-    const cases = [['--md-file', '-'], ['--title', 't'], ['--title', 't', '--md-file', '-', '--mode', 'bogus'], ['--title', 't', '--md-file', '-', '--bogus'], ['--title', 't', '--md-file', '-', 'extra'], ['--title', 't', '--md-file', '-', '--strict=yes']]
+    const cases = [
+      ['--md-file', '-'],
+      ['--title', 't'],
+      ['--title', 't', '--md-file', '-', '--mode', 'bogus'],
+      ['--title', 't', '--md-file', '-', '--bogus'],
+      ['--title', 't', '--md-file', '-', 'extra'],
+      ['--title', 't', '--md-file', '-', '--strict=yes'],
+    ]
     for (const args of cases) {
       const done = generate(COMMAND, args, { input: 'x', stale: 'STALE' })
       assert.equal(done.code, 2, args.join(' '))
@@ -820,7 +824,10 @@ describe('dooray-preview 옵션과 입력', () => {
   })
 
   test('같은 선택형 옵션을 거듭 주면 앞뒤 어느 값이 틀려도 사용법 오류이고 이전 산출물은 그대로다', () => {
-    for (const modes of [['bogus', 'task'], ['task', 'bogus']]) {
+    for (const modes of [
+      ['bogus', 'task'],
+      ['task', 'bogus'],
+    ]) {
       const done = generate(COMMAND, ['--mode', modes[0], '--mode', modes[1], '--title', 't', '--md-file', '-'], { input: 'x', stale: 'STALE' })
       assert.equal(done.code, 2, modes.join(' '))
       assert.equal(done.html, 'STALE', modes.join(' '))
@@ -834,7 +841,8 @@ describe('dooray-preview 옵션과 입력', () => {
     const done = generate(COMMAND, ['--help'])
     assert.equal(done.code, 0)
     assert.ok(done.stdout.startsWith(`usage: ${PROG} [-h] --title TITLE`))
-    for (const name of ['--mode {task,comment,messenger}', '--author AUTHOR', '--strict', '--project PROJECT', '--tag TAG', '--meta META', '--md-file MD_FILE', '--out OUT']) assert.ok(done.stdout.includes(name), name)
+    for (const name of ['--mode {task,comment,messenger}', '--author AUTHOR', '--strict', '--project PROJECT', '--tag TAG', '--meta META', '--md-file MD_FILE', '--out OUT'])
+      assert.ok(done.stdout.includes(name), name)
     assert.equal(done.html, '')
   })
 

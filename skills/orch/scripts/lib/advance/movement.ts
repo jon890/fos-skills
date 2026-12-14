@@ -153,12 +153,7 @@ export function readRecords(value: unknown) {
   return { ...parsed, workers }
 }
 
-export function idleNotices(
-  previous: Record<string, IdleRecord>,
-  verdicts: WorkerVerdict[],
-  read: ReadonlySet<string>,
-  snapshot: (path: string | null) => string | null = worktreeState,
-) {
+export function idleNotices(previous: Record<string, IdleRecord>, verdicts: WorkerVerdict[], read: ReadonlySet<string>, snapshot: (path: string | null) => string | null = worktreeState) {
   const comparable = { ...previous }
   const states = new Map<string, string>()
   for (const v of verdicts) {
@@ -257,7 +252,13 @@ export function collectWorkers(input: {
 }
 
 // 보드의 멈춘 단계. idleMin 이 0 이거나 보드 파일이 없으면 빈 목록이고, 읽지 못하면 Error 다
-export function collectStages(repo: string, live: ReadonlySet<string>, settings: MovementSettings, now: number, context: { openPrs?: StageOptions['openPrs']; dispatches?: ReadonlySet<string>; branches?: Map<string, string> } = {}): StageVerdict[] {
+export function collectStages(
+  repo: string,
+  live: ReadonlySet<string>,
+  settings: MovementSettings,
+  now: number,
+  context: { openPrs?: StageOptions['openPrs']; dispatches?: ReadonlySet<string>; branches?: Map<string, string> } = {},
+): StageVerdict[] {
   const file = boardPath(repo)
   if (settings.idleMin === 0 || !existsSync(file)) return []
   const rows = readBoard(file) as Json[]
@@ -265,8 +266,9 @@ export function collectStages(repo: string, live: ReadonlySet<string>, settings:
   const root = mainCheckout(repo)
   const owner = boardRepo(repo, file)
   const localBoard = owner === root || (!gitMayFind(owner) && inside(owner, root))
-  const items = rows.filter((item) => ownItems.has(String(item.id)) || (localBoard &&
-    !boardWorkerRows(item).some((row) => row.dispatch) && !foreignWorktrees.has(basename(String(item.worktree ?? '')))))
+  const items = rows.filter(
+    (item) => ownItems.has(String(item.id)) || (localBoard && !boardWorkerRows(item).some((row) => row.dispatch) && !foreignWorktrees.has(basename(String(item.worktree ?? '')))),
+  )
   const recent = (path: string) => {
     const ms = latestMtime(path)
     return ms !== null && now - ms < settings.idleMin * 60_000
@@ -279,7 +281,10 @@ export function collectStages(repo: string, live: ReadonlySet<string>, settings:
     if (step) steps.set(String(item.id), { mark: step.mark, step: step.key, launches: step.mark === 'auto' ? stepLaunches(repo, String(item.id), step.key) : [] })
   }
   return stalledStages(items, live, context.branches ?? worktreePaths(repo), recent, {
-    autoAdvance, steps, openPrs: context.openPrs ?? null, dispatches: context.dispatches ?? new Set(),
+    autoAdvance,
+    steps,
+    openPrs: context.openPrs ?? null,
+    dispatches: context.dispatches ?? new Set(),
   })
 }
 

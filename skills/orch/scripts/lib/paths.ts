@@ -195,8 +195,7 @@ export function requireMigrated(repo: string, script: string, bypass: string | n
     `${script}: orch 작업 폴더를 옮기기 전이다. 옛 위치가 남아 있다: ${left.join(', ')}`,
     `  새 위치(${orchDir(repo)})의 설정과 지시서만 읽으므로 이대로 돌면 저장소 값이 빠진다.`,
     `  머지 큐와 worker 가 돌지 않을 때 옮긴다: ${orchWord()} doctor migrate --repo ${shQuote(mainCheckout(repo))} --apply`,
-    '  이미 옮겼는데 다시 나오면 옮긴 포장 스크립트(bin)나 다른 도구가 옛 폴더를 다시 만든 것이다. ' +
-      '그 스크립트의 옛 경로를 고친 뒤 다시 옮긴다.',
+    '  이미 옮겼는데 다시 나오면 옮긴 포장 스크립트(bin)나 다른 도구가 옛 폴더를 다시 만든 것이다. ' + '그 스크립트의 옛 경로를 고친 뒤 다시 옮긴다.',
   ]
   if (bypass) lines.push(`  옮기기 전에 꼭 돌려야 하면 ${bypass}.`)
   process.stderr.write(`${lines.join('\n')}\n`)
@@ -207,7 +206,5 @@ export function requireMigrated(repo: string, script: string, bypass: string | n
 export function warnLegacy(repo: string, script: string): void {
   const left = legacyPaths(repo)
   if (left.length === 0) return
-  process.stderr.write(
-    `${script}: 옛 위치가 남아 있다(${left.join(', ')}). 대기가 끝나면 ${orchWord()} doctor migrate --repo ${shQuote(mainCheckout(repo))} 로 옮긴다\n`,
-  )
+  process.stderr.write(`${script}: 옛 위치가 남아 있다(${left.join(', ')}). 대기가 끝나면 ${orchWord()} doctor migrate --repo ${shQuote(mainCheckout(repo))} 로 옮긴다\n`)
 }

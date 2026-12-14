@@ -20,21 +20,46 @@ const NEXT = 'b'.repeat(40)
 const COMMAND = '@codex review'
 const REVIEW = { pass: 'PASS', block: 'BLOCK', trusted_bots: [{ ...BOT_SETTING, request_comment: COMMAND }] }
 const PR: OwnPr = {
-  number: 12, head: HEAD, branch: 'fix/example', author: 'worker', draft: false,
-  base: 'main', title: 'example', url: 'https://github.test/o/r/pull/12', host: 'github.test', slug: 'o/r', rollup: [],
+  number: 12,
+  head: HEAD,
+  branch: 'fix/example',
+  author: 'worker',
+  draft: false,
+  base: 'main',
+  title: 'example',
+  url: 'https://github.test/o/r/pull/12',
+  host: 'github.test',
+  slug: 'o/r',
+  rollup: [],
 }
 
 const LOOP_NONE_SPEC = [
-  '---', 'version: 1', 'kind: work', 'branch: "fix/example"', 'common: "common.md"',
+  '---',
+  'version: 1',
+  'kind: work',
+  'branch: "fix/example"',
+  'common: "common.md"',
   'worker: { agent: "claude", model: "m", effort: "medium", row: "small-fix", reason: "작은 고침" }',
-  'board: { new: true }', 'loop: { none: "작은 고침이다" }', 'permissions: []', '---', '# 작은 고침', '', '## 할 일', '', '1. 고친다', '',
+  'board: { new: true }',
+  'loop: { none: "작은 고침이다" }',
+  'permissions: []',
+  '---',
+  '# 작은 고침',
+  '',
+  '## 할 일',
+  '',
+  '1. 고친다',
+  '',
 ].join('\n')
 
 const requestMarker = { author: null, body: `${COMMAND}\n\n<!-- orch-bot-review-request:${HEAD} -->` }
 
 function botState(status: string, { head = HEAD, updatedAt = '2026-01-01T00:03:00Z' } = {}) {
   return {
-    id: 'summary', author: BOT, createdAt: '2026-01-01T00:00:00Z', updatedAt,
+    id: 'summary',
+    author: BOT,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt,
     body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: head, status } })} -->`,
   }
 }
@@ -56,7 +81,17 @@ function setup(t: TestContext, config: Config = { queue: { auto_review: REVIEW }
   const ctx = stepContext({ ...context(repo, undefined, undefined), autoMerge: autoMergeConfig(config) }, 1)
   const snapshot = (head = HEAD, comments: unknown[] = [], overrides = {}, postRule: { code: number; stderr?: string } = { code: 0 }) => {
     const page = (nodes: unknown[] = []) => ({ nodes, pageInfo: { hasNextPage: false } })
-    const pullRequest = { headRefOid: head, state: 'OPEN', isDraft: false, commits: { nodes: [HEAD, NEXT].map((oid) => ({ commit: { oid } })) }, comments: page(comments), reviews: page(), reviewThreads: page(), timelineItems: { nodes: [], pageInfo: { hasPreviousPage: false } }, ...overrides }
+    const pullRequest = {
+      headRefOid: head,
+      state: 'OPEN',
+      isDraft: false,
+      commits: { nodes: [HEAD, NEXT].map((oid) => ({ commit: { oid } })) },
+      comments: page(comments),
+      reviews: page(),
+      reviewThreads: page(),
+      timelineItems: { nodes: [], pageInfo: { hasPreviousPage: false } },
+      ...overrides,
+    }
     github.showReviews(12, pullRequest).failPosts(postRule.code === 0 ? null : { kind: 'exit', code: postRule.code, stderr: postRule.stderr ?? '' })
   }
   const tick = (now: number, pr = PR) => github.run(() => requestMissingBotReviews(ctx, { ...initialState(), prs: { ok: true, mine: [pr] } }, now))
@@ -112,10 +147,7 @@ test('로컬 기록이 없어도 재요청 댓글을 읽어 앞선 실패는 기
 test('결과를 기다리거나 다른 커밋이 실패했거나 현재 커밋이 성공했으면 다시 요청하지 않는다', (t) => {
   const { tick, snapshot, posts, gateRequest } = setup(t)
   tick(0)
-  for (const [index, summary] of [
-    botState('in_progress'), botState('failed', { head: NEXT }), botState('completed'),
-    { ...botState('failed'), author: { ...BOT, __typename: 'User' } },
-  ].entries()) {
+  for (const [index, summary] of [botState('in_progress'), botState('failed', { head: NEXT }), botState('completed'), { ...botState('failed'), author: { ...BOT, __typename: 'User' } }].entries()) {
     snapshot(HEAD, [requestMarker, summary])
     tick(180_000 * (index + 1))
     assert.equal(gateRequest().kind, 'already')
@@ -131,9 +163,10 @@ test('기본 3분이 지나면 현재 HEAD 에 한 번 요청하고 push 뒤 새
   assert.deepEqual(github.calls, [])
   tick(180_000)
   tick(360_000)
-  assert.deepEqual(posts().map(({ argv }) => argv), [
-    ['api', '--hostname', 'github.test', '-X', 'POST', 'repos/o/r/issues/12/comments', '-f', `body=${COMMAND}\n\n<!-- orch-bot-review-request:${HEAD} -->`],
-  ])
+  assert.deepEqual(
+    posts().map(({ argv }) => argv),
+    [['api', '--hostname', 'github.test', '-X', 'POST', 'repos/o/r/issues/12/comments', '-f', `body=${COMMAND}\n\n<!-- orch-bot-review-request:${HEAD} -->`]],
+  )
   // P1·P2 를 고친 push 에만 다시 요청한다(스펙 DECISION15). 앞 리뷰에 P1 이 있었으니 새 HEAD 에 요청한다
   const next = { ...PR, head: NEXT }
   const p1 = { isResolved: true, comments: { nodes: [{ author: BOT, createdAt: '2026-01-01T00:02:00Z', body: '![P1 Badge] 제목', originalCommit: { oid: HEAD } }] } }
@@ -157,7 +190,8 @@ test('앞 커밋의 봇 리뷰에 P1·P2 지적이 없으면 push 뒤에도 다�
 })
 
 const thread = (level: number, isResolved = true) => ({
-  isResolved, comments: { nodes: [{ author: BOT, createdAt: '2026-01-01T00:02:00Z', body: `![P${level} Badge] 제목`, originalCommit: { oid: HEAD } }] },
+  isResolved,
+  comments: { nodes: [{ author: BOT, createdAt: '2026-01-01T00:02:00Z', body: `![P${level} Badge] 제목`, originalCommit: { oid: HEAD } }] },
 })
 const threads = (...nodes: unknown[]) => ({ reviewThreads: { nodes, pageInfo: { hasNextPage: false } } })
 
@@ -187,7 +221,8 @@ test('상한이 3 일 때 앞 회차의 P1 을 이미 재리뷰로 확인했으�
   const third = 'c'.repeat(40)
   const last = { ...PR, head: third }
   const at = (level: number, commit: string, isResolved: boolean) => ({
-    isResolved, comments: { nodes: [{ author: BOT, createdAt: '2026-01-01T00:02:00Z', body: `![P${level} Badge] 제목`, originalCommit: { oid: commit } }] },
+    isResolved,
+    comments: { nodes: [{ author: BOT, createdAt: '2026-01-01T00:02:00Z', body: `![P${level} Badge] 제목`, originalCommit: { oid: commit } }] },
   })
   const commits = { commits: { nodes: [HEAD, NEXT, third].map((oid) => ({ commit: { oid } })) } }
   snapshot(third, [receipt(HEAD), receipt(NEXT)], { ...commits, ...threads(at(1, HEAD, true), at(2, NEXT, false)) })
@@ -229,7 +264,8 @@ test('loop none 지시서의 PR 은 첫 리뷰의 P1 지적을 고친 push 에�
 test('믿는 봇이 남긴 현재 HEAD 의 영수증이나 진행 중 표시가 있으면 요청하지 않는다', (t) => {
   const { tick, snapshot, posts } = setup(t)
   const running = (commit_sha: string) => ({
-    author: BOT, createdAt: '2026-01-01T00:02:00Z',
+    author: BOT,
+    createdAt: '2026-01-01T00:02:00Z',
     body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha, status: 'in_progress' } })} -->`,
   })
   tick(0)
@@ -285,7 +321,10 @@ test('댓글 등록이 실패하면 다시 조회하고 GitHub 에 도착해 있
 // PR 651 리뷰: 믿는 봇이 여럿이면 머지 전 검사처럼 모든 봇을 함께 본다. 한 봇의 앞 리뷰 인정만으로 재요청을 멈추지 않는다
 test('다른 믿는 봇이 막는 지적을 남겼으면 한 봇의 앞 리뷰를 인정해도 다시 요청한다', (t) => {
   const second = { ...BOT, login: 'another-review-app' }
-  const bots = [{ ...BOT_SETTING, request_comment: COMMAND }, { ...BOT_SETTING, login: second.login }]
+  const bots = [
+    { ...BOT_SETTING, request_comment: COMMAND },
+    { ...BOT_SETTING, login: second.login },
+  ]
   const { tick, snapshot, posts } = setup(t, { queue: { auto_review: { trusted_bots: bots } } })
   const blocking = { author: second, state: 'CHANGES_REQUESTED', submittedAt: '2026-01-01T00:03:00Z', body: '', commit: { oid: HEAD } }
   const next = { ...PR, head: NEXT }
@@ -309,7 +348,8 @@ test('요청하지 않거나 이미 요청했으면 까닭을 결과에 담는�
   const { snapshot, bots, repo, github } = setup(t)
   const request = (head = HEAD) => github.run(() => requestBotReview(repo, { ...PR, head }, head, bots, 'loop'))
   const running = {
-    author: BOT, createdAt: '2026-01-01T00:02:00Z',
+    author: BOT,
+    createdAt: '2026-01-01T00:02:00Z',
     body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: HEAD, status: 'in_progress' } })} -->`,
   }
   snapshot(HEAD, [running])

@@ -11,7 +11,9 @@ import { claimFixture, claimMarker, ISSUE, ME, PEER } from '../../../tests/helpe
 import { withIssuesGitHub } from '../../../tests/fixtures/issues-github.ts'
 
 const roots: string[] = []
-after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
+after(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true })
+})
 
 // 판정은 이 프로세스에서 돌아 환경 변수를 잠시 바꾼다
 async function refusal(...args: Parameters<typeof claimFixture>): Promise<{ reason: string | null; repo: string; board: string }> {
@@ -37,7 +39,10 @@ describe('worker 시작 전 맡음 확인', () => {
     const saved = { ...process.env }
     const write = process.stderr.write
     let stderr = ''
-    process.stderr.write = ((chunk: string) => { stderr += chunk; return true }) as typeof process.stderr.write
+    process.stderr.write = ((chunk: string) => {
+      stderr += chunk
+      return true
+    }) as typeof process.stderr.write
     Object.assign(process.env, e.env)
     for (const key of Object.keys(process.env)) if (!(key in e.env)) delete process.env[key]
     let reason: string | null
@@ -97,8 +102,21 @@ describe('worker 시작 전 맡음 확인', () => {
     delete process.env.ORCH_DIR
     try {
       assert.equal(await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a')), null)
-      writeRecord(e.repo, { version: 1, id: 'ho-20261207000000-abcd', role: 'send', state: 'preparing', issue: '', item: 'feat-a', peer: { id: PEER.id, environment: 'peer-mac', coordinator: 'term_peer' }, branch: '', commit: '', summary: '', messages: [], updatedAt: '' })
-      assert.match(await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a')) ?? '', /인계\(ho-20261207000000-abcd\)를 준비하는 중이라 새 작업을 보류한다/)
+      writeRecord(e.repo, {
+        version: 1,
+        id: 'ho-20261207000000-abcd',
+        role: 'send',
+        state: 'preparing',
+        issue: '',
+        item: 'feat-a',
+        peer: { id: PEER.id, environment: 'peer-mac', coordinator: 'term_peer' },
+        branch: '',
+        commit: '',
+        summary: '',
+        messages: [],
+        updatedAt: '',
+      })
+      assert.match((await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a'))) ?? '', /인계\(ho-20261207000000-abcd\)를 준비하는 중이라 새 작업을 보류한다/)
     } finally {
       for (const key of Object.keys(process.env)) delete process.env[key]
       Object.assign(process.env, saved)
@@ -108,12 +126,25 @@ describe('worker 시작 전 맡음 확인', () => {
   test('끝나지 않은 인계 기록이 있으면 이 맥이 맡았어도 보류한다', async () => {
     const e = claimFixture([claimMarker('jon890', ME)])
     roots.push(e.root)
-    writeRecord(e.repo, { version: 1, id: 'ho-20261206000000-abcd', role: 'receive', state: 'claimed', issue: ISSUE, item: 'feat-a', peer: { id: PEER.id, environment: 'peer-mac', coordinator: 'term_peer' }, branch: 'feat/x', commit: 'a'.repeat(40), summary: '요약', messages: [], updatedAt: '' })
+    writeRecord(e.repo, {
+      version: 1,
+      id: 'ho-20261206000000-abcd',
+      role: 'receive',
+      state: 'claimed',
+      issue: ISSUE,
+      item: 'feat-a',
+      peer: { id: PEER.id, environment: 'peer-mac', coordinator: 'term_peer' },
+      branch: 'feat/x',
+      commit: 'a'.repeat(40),
+      summary: '요약',
+      messages: [],
+      updatedAt: '',
+    })
     const saved = { ...process.env }
     Object.assign(process.env, e.env)
     delete process.env.ORCH_DIR
     try {
-      assert.match(await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a')) ?? '', /인계\(ho-20261206000000-abcd\)가 끝나지 않아/)
+      assert.match((await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a'))) ?? '', /인계\(ho-20261206000000-abcd\)가 끝나지 않아/)
     } finally {
       for (const key of Object.keys(process.env)) delete process.env[key]
       Object.assign(process.env, saved)

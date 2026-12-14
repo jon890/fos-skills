@@ -14,28 +14,46 @@ import { APPROVAL_STATES, lookupWorkerTerminals } from '../worker/worker-termina
 
 // 2026-11-10 실제 bound Run: 11089, 10019, 9270ms. 최댓값의 3배와 30초 중 큰 값.
 export const WORKER_LOOKUP_MS = 33_267
-export function approvalsFile(repo: string): string { return join(pathOf('state', repo), 'approvals.json') }
+export function approvalsFile(repo: string): string {
+  return join(pathOf('state', repo), 'approvals.json')
+}
 function readAt(file: string): ApprovalFile {
   let source: string
-  try { source = readFileSync(file, 'utf8') } catch (error) {
+  try {
+    source = readFileSync(file, 'utf8')
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyFile()
     throw error
   }
-  try { return parseFile(source) } catch (error) { throw new Error(`${file}: ${(error as Error).message}`) }
+  try {
+    return parseFile(source)
+  } catch (error) {
+    throw new Error(`${file}: ${(error as Error).message}`)
+  }
 }
-export function readApprovals(repo: string): ApprovalFile { return readAt(approvalsFile(repo)) }
+export function readApprovals(repo: string): ApprovalFile {
+  return readAt(approvalsFile(repo))
+}
 function moveAt(file: string, now: Date): string {
   const moved = `${file}.broken-${now.getTime()}`
   renameSync(file, moved)
   return moved
 }
-export function moveBroken(repo: string, now: Date): string { return moveAt(approvalsFile(repo), now) }
-export function updateApprovals<T>(repo: string, change: (file: ApprovalFile, now: Date) => { file: ApprovalFile; result: T }, options: { recoverBroken?: boolean; onBroken?: (path: string) => void } = {}): T {
+export function moveBroken(repo: string, now: Date): string {
+  return moveAt(approvalsFile(repo), now)
+}
+export function updateApprovals<T>(
+  repo: string,
+  change: (file: ApprovalFile, now: Date) => { file: ApprovalFile; result: T },
+  options: { recoverBroken?: boolean; onBroken?: (path: string) => void } = {},
+): T {
   const target = approvalsFile(repo)
-  return withFileLock(target, lock => {
+  return withFileLock(target, (lock) => {
     const now = new Date()
     let file: ApprovalFile
-    try { file = readAt(target) } catch (error) {
+    try {
+      file = readAt(target)
+    } catch (error) {
       if (!options.recoverBroken) throw error
       // 읽기 권한 오류는 손상으로 취급하지 않는다.
       if ((error as NodeJS.ErrnoException).code) throw error
@@ -51,14 +69,22 @@ export function updateApprovals<T>(repo: string, change: (file: ApprovalFile, no
       if (!lock.held()) throw new Error(`승인 파일 잠금을 잃었다: ${target}`)
       renameSync(tmp, target)
     } finally {
-      // oxlint-disable-next-line eslint/no-unsafe-finally -- 임시 파일 삭제 실패는 호출자에게 알려야 한다.
-      try { unlinkSync(tmp) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+      try {
+        unlinkSync(tmp)
+      } catch (error) {
+        // oxlint-disable-next-line eslint/no-unsafe-finally -- 임시 파일 삭제 실패는 호출자에게 알려야 한다.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
     }
     return next.result
   })
 }
 export function previewSha(file: string): string | null {
-  try { return createHash('sha256').update(readFileSync(file)).digest('hex') } catch { return null }
+  try {
+    return createHash('sha256').update(readFileSync(file)).digest('hex')
+  } catch {
+    return null
+  }
 }
 
 // 함께 복사할 본문 파일의 한도. content-preview 의 본문(body.md)은 몇 KB 라, 넘는 파일은 본문이 아니라고 보고 남긴다
@@ -75,12 +101,16 @@ export function keepPreview(repo: string, id: string, source: string): KeptPrevi
   if (!sha256) return null
   const dir = pathOf('previews', repo)
   if (inside(resolve(source), resolve(dir)) || inside(realPath(source), realPath(dir))) return { path: source, sha256, copied: [], skipped: [] }
-  const bodies: { name: string; data: Buffer }[] = [], skipped: string[] = []
+  const bodies: { name: string; data: Buffer }[] = [],
+    skipped: string[] = []
   const from = dirname(source)
   for (const entry of readdirSync(from, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.name === basename(source) || !entry.name.endsWith('.md')) continue
     const file = join(from, entry.name)
-    if (!entry.isFile() || bodies.length >= BODY_COPY_MAX_FILES || lstatSync(file).size > BODY_COPY_MAX_BYTES) { skipped.push(file); continue }
+    if (!entry.isFile() || bodies.length >= BODY_COPY_MAX_FILES || lstatSync(file).size > BODY_COPY_MAX_BYTES) {
+      skipped.push(file)
+      continue
+    }
     bodies.push({ name: entry.name, data: readFileSync(file) })
   }
   // 폴더 이름은 미리보기와 함께 복사할 본문 전체의 내용으로 정한다. 본문만 바뀌어도 다른 폴더라,
@@ -93,13 +123,13 @@ export function keepPreview(repo: string, id: string, source: string): KeptPrevi
   copyFileSync(source, copy)
   if (previewSha(copy) !== sha256) throw new Error(`미리보기 복사본이 원본과 다르다: ${copy}`)
   for (const body of bodies) writeFileSync(join(target, body.name), body.data)
-  return { path: copy, sha256, copied: bodies.map(body => join(target, body.name)), skipped }
+  return { path: copy, sha256, copied: bodies.map((body) => join(target, body.name)), skipped }
 }
 export function readSignal(entry: Approval): CheckFacts['message'] {
   // inbox 는 최신 메시지부터 돌려준다(core/message-fields.ts 의 실측). 이미 읽은 신호도 소비 없이 읽는다.
   const result = orcaJson<{ messages?: unknown }>(['orchestration', 'inbox', '--terminal', `run:${entry.run}`, '--limit', '200'])
   if (!result.ok || !Array.isArray(result.data?.messages)) return { found: false }
-  const message = result.data.messages.find(m => isObject(m) && signalMatches(payloadOf(m), entry))
+  const message = result.data.messages.find((m) => isObject(m) && signalMatches(payloadOf(m), entry))
   return isObject(message) ? { found: true, sender: senderOf(message) } : { found: false }
 }
 export async function signalWorkers(handles: string[]): Promise<CheckFacts['workers']> {
@@ -121,7 +151,7 @@ export async function checkSelfWorkerRetrying(note: (line: string) => void, chec
   const first = await check()
   if (first.worker !== null || !first.timeout) return { ...first, retried: false }
   note(`worker 판정이 Orca 응답 지연으로 ${Math.round(first.ms / 1000)}초 만에 시간을 넘겼다. 한 번 다시 묻는다`)
-  return { ...await check(), retried: true }
+  return { ...(await check()), retried: true }
 }
 
 export type PressRequest = Pick<PressInput, 'id' | 'version' | 'action' | 'note' | 'origin'>
@@ -146,20 +176,26 @@ export async function recordPress(repo: string, request: PressRequest): Promise<
     })
     if ('refusal' in written) return { ok: false, reason: written.refusal }
     pressed = written.entry
-  } catch (error) { return { ok: false, reason: `승인 파일을 쓰지 못했어요: ${(error as Error).message}` } }
+  } catch (error) {
+    return { ok: false, reason: `승인 파일을 쓰지 못했어요: ${(error as Error).message}` }
+  }
   const subject = `${request.action === 'approve' ? 'APPROVED' : 'REVISE'} ${pressed.id} ${pressed.version}`
   const body = [subject, pressed.title, pressed.then ? `승인 뒤 할 일: ${pressed.then}` : '', pressed.preview ? `미리보기: ${pressed.preview.path}` : '', pressed.note ?? ''].filter(Boolean).join('\n')
   const payload = JSON.stringify({ source: 'board-approval', action: request.action, id: pressed.id, version: pressed.version, nonce })
-  const sent = orcaJson<Record<string, unknown>>(['orchestration', 'send', '--to', `run:${pressed.run}`, '--type', 'status', '--subject', subject, '--body', body, '--payload', payload], { timeoutMs: SEND_TIMEOUT_MS })
+  const sent = orcaJson<Record<string, unknown>>(['orchestration', 'send', '--to', `run:${pressed.run}`, '--type', 'status', '--subject', subject, '--body', body, '--payload', payload], {
+    timeoutMs: SEND_TIMEOUT_MS,
+  })
   const message = sent.ok ? sent.data?.message : null
-  const id = sent.ok ? (isObject(message) ? message.id : undefined) ?? sent.data?.messageId ?? sent.data?.id : null
+  const id = sent.ok ? ((isObject(message) ? message.id : undefined) ?? sent.data?.messageId ?? sent.data?.id) : null
   if (sent.ok && typeof id === 'string' && id) return { ok: true, messageId: id }
   const why = sent.ok ? '신호 영수증에 메시지 id 가 없어요' : sent.error
   try {
-    updateApprovals(repo, file => {
+    updateApprovals(repo, (file) => {
       const back = revertPress(file, pressed.id, pressed.version, nonce)
       return { file: 'file' in back ? back.file : file, result: back }
     })
-  } catch { return { ok: false, reason: REVERT_FAILED } }
+  } catch {
+    return { ok: false, reason: REVERT_FAILED }
+  }
   return { ok: false, reason: `신호를 보내지 못했어요: ${why.split('\n')[0]}` }
 }

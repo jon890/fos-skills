@@ -127,7 +127,10 @@ export function sameKey(a: Key, b: Key): boolean {
 
 // 파일 이름의 바탕. 같은 이름이 있으면 부르는 쪽이 `-2`, `-3` 을 붙인다
 export function idBase(date: string, layer: string, topic: string): string {
-  const hash = createHash('sha256').update(`${layer.trim()}\0${normTopic(topic)}`).digest('hex').slice(0, 8)
+  const hash = createHash('sha256')
+    .update(`${layer.trim()}\0${normTopic(topic)}`)
+    .digest('hex')
+    .slice(0, 8)
   return `${date}-${hash}`
 }
 
@@ -206,7 +209,9 @@ export function factBlocks(candidate: Candidate): FactBlock[] {
 // 머리와 앞 count 개의 사실 묶음만 남긴 글
 export function keepFacts(candidate: Candidate, count: number): string {
   const head = candidate.lines.slice(0, candidate.end + 1)
-  const kept = factBlocks(candidate).slice(0, count).flatMap((b) => b.lines)
+  const kept = factBlocks(candidate)
+    .slice(0, count)
+    .flatMap((b) => b.lines)
   return [...head, ...kept, ''].join('\n')
 }
 
@@ -242,9 +247,7 @@ export function isStale(today: string, verified: string | null, staleDays: numbe
 // 같은 쪽의 고침 후보가 열려 있거나(보류, 후보, 보냄) 뺀 것이면 자동 고침 후보를 만들지 않는다.
 // 사용자가 뺀 고침을 bundle --rebuild 나 다음 묶음이 다시 만들지 않게 하려는 것이다(설계 「겹침 검색」)
 export function fixBlocked(candidates: readonly Candidate[], page: string): boolean {
-  return candidates.some(
-    (c) => kindOf(c) === '기존 쪽 고침' && (c.values['고칠 쪽'] ?? '').trim() === page.trim() && c.status !== null && (OPEN.has(c.status) || c.status === '뺌'),
-  )
+  return candidates.some((c) => kindOf(c) === '기존 쪽 고침' && (c.values['고칠 쪽'] ?? '').trim() === page.trim() && c.status !== null && (OPEN.has(c.status) || c.status === '뺌'))
 }
 
 // 받는 쪽 회신 요약(요청 결과의 summary). 한 줄이 `<후보 id>\t넘김\t<PR 주소>` 나 `<후보 id>\t뺌\t<이유>` 다. 꼴이 다른 줄은 건너뛴다

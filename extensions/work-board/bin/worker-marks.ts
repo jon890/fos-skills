@@ -32,7 +32,14 @@ const USAGE = '사용법: worker-marks.ts --repo DIR [--run ID] [--asking ID]...
 
 // 테스트가 같은 프로세스에서 부를 수 있게 출력을 받는다. 반환은 종료 코드다
 export type MarksIo = { stdout(text: string): void; stderr(text: string): void }
-const processIo: MarksIo = { stdout: (text) => { process.stdout.write(text) }, stderr: (text) => { process.stderr.write(text) } }
+const processIo: MarksIo = {
+  stdout: (text) => {
+    process.stdout.write(text)
+  },
+  stderr: (text) => {
+    process.stderr.write(text)
+  },
+}
 
 export function main(argv: string[], io: MarksIo = processIo): number {
   const options = {

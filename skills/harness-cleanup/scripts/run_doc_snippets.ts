@@ -97,11 +97,18 @@ function listBlocks(text: string): Row[] {
   for (const m of text.matchAll(BLOCK)) {
     number++
     const line = text.slice(0, m.index).split('\n').length
-    const before = pySplitLines(text.slice(0, m.index)).map(pyStrip).filter((x) => x)
+    const before = pySplitLines(text.slice(0, m.index))
+      .map(pyStrip)
+      .filter((x) => x)
     const heading = before.length ? before[before.length - 1] : ''
     const body = m[1]
-    const first = pySplitLines(body).map(pyStrip).find((x) => x) ?? ''
-    const risky = RISKY.map((p) => p.exec(body)).filter((hit) => hit).map((hit) => pyStrip(hit![0]))
+    const first =
+      pySplitLines(body)
+        .map(pyStrip)
+        .find((x) => x) ?? ''
+    const risky = RISKY.map((p) => p.exec(body))
+      .filter((hit) => hit)
+      .map((hit) => pyStrip(hit![0]))
     rows.push([number, line, heading, first, risky])
   }
   return rows

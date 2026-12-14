@@ -36,7 +36,12 @@ test('정리가 읽은 전체 worker 목록으로 지시서를 확인할 때는 
   const before = fake.calls().length
   const paths = allLiveSpecPaths({ runs: ['r'], workers: [{ runId: 'r', taskId: 't', dispatchStatus: 'running' }] })
   assert.ok(paths?.has(file))
-  assert.ok(fake.calls().slice(before).every((call) => call.argv.includes('task-list')))
+  assert.ok(
+    fake
+      .calls()
+      .slice(before)
+      .every((call) => call.argv.includes('task-list')),
+  )
   fake.setRules([{ stdout: envelope({ tasks: [] }) }])
   assert.equal(allLiveSpecPaths({ runs: ['r'], workers: [{ runId: 'r', taskId: 'missing', dispatchStatus: 'running' }] }), null)
 })
@@ -56,16 +61,7 @@ describe('BRANCH_LINE 과 branchesOf', () => {
       '설명에 든 브랜치: `feat/not-head`',
       '브랜치: feat/no-tick',
     ].join('\n')
-    assert.deepEqual(branchesOf(text), [
-      'feat/plain',
-      'feat/dash',
-      'feat/star',
-      'feat/bold-in',
-      'feat/bold-out',
-      'feat/dash-bold-in',
-      'feat/star-bold-out',
-      'feat/indent',
-    ])
+    assert.deepEqual(branchesOf(text), ['feat/plain', 'feat/dash', 'feat/star', 'feat/bold-in', 'feat/bold-out', 'feat/dash-bold-in', 'feat/star-bold-out', 'feat/indent'])
   })
 
   test('같은 줄을 두 번 검사해도 같은 결과다', () => {
@@ -178,7 +174,10 @@ describe('deleteSpecs', () => {
     deleteSpecs({ root, specs: [spec], prBodies: [], live: new Set(), mode: { trash }, apply: true, log })
     assert.equal(existsSync(join(specsDir, 'audit')), false)
     assert.equal(readFileSync(join(trash, '.orch', 'specs', 'audit', 'table.md'), 'utf8'), '감사 표')
-    assert.ok(lines.some((line) => line.startsWith(`지시서 첨부 옮김 ${realpathSync(specsDir)}/audit -> `)), lines.join('\n'))
+    assert.ok(
+      lines.some((line) => line.startsWith(`지시서 첨부 옮김 ${realpathSync(specsDir)}/audit -> `)),
+      lines.join('\n'),
+    )
   })
 
   test('브랜치를 알 수 없는 잘못된 YAML 지시서는 정리 중에 휴지통에 옮기지 않는다', () => {
@@ -311,7 +310,10 @@ describe('liveSpecPaths', () => {
   }
 
   function lastCalls(from: number): string[][] {
-    return fake.calls().slice(from).map((c) => c.argv)
+    return fake
+      .calls()
+      .slice(from)
+      .map((c) => c.argv)
   }
 
   test('살아 있는 Task 와 살아 있는 dispatch 의 Task 의 지시서를 모은다', () => {
@@ -331,8 +333,14 @@ describe('liveSpecPaths', () => {
     const from = fake.calls().length
     assert.deepEqual(liveSpecPaths('run_x'), new Set(['/s/one.md', '/s/common.md', '/s/three.md']))
     const argv = lastCalls(from)
-    assert.ok(argv.some((a) => a.join(' ') === 'orchestration task-list --run run_x --json --full'), JSON.stringify(argv))
-    assert.ok(argv.some((a) => a.join(' ') === 'orchestration worker-list --run run_x --limit 100 --json --full'), JSON.stringify(argv))
+    assert.ok(
+      argv.some((a) => a.join(' ') === 'orchestration task-list --run run_x --json --full'),
+      JSON.stringify(argv),
+    )
+    assert.ok(
+      argv.some((a) => a.join(' ') === 'orchestration worker-list --run run_x --limit 100 --json --full'),
+      JSON.stringify(argv),
+    )
   })
 
   test('worker-list 가 nextCursor 로 두 페이지를 주면 둘째 페이지의 지시서도 살아 있다', () => {
@@ -368,10 +376,7 @@ describe('liveSpecPaths', () => {
   })
 
   test('같은 cursor 가 다시 오면 null 이다', () => {
-    rules(
-      { args: ['task-list'], stdout: envelope({ tasks }) },
-      { args: ['worker-list'], stdout: envelope({ workers: [], page: { nextCursor: 'same' } }) },
-    )
+    rules({ args: ['task-list'], stdout: envelope({ tasks }) }, { args: ['worker-list'], stdout: envelope({ workers: [], page: { nextCursor: 'same' } }) })
     assert.equal(liveSpecPaths('run_x'), null)
   })
 
@@ -383,20 +388,17 @@ describe('liveSpecPaths', () => {
   })
 
   test('run 이 null 이고 scope.source 가 bound 면 null 이다', () => {
-    rules(
-      { args: ['task-list'], stdout: envelope({ tasks }) },
-      { args: ['worker-list'], stdout: envelope({ workers: [], scope: { source: 'bound' } }) },
-    )
+    rules({ args: ['task-list'], stdout: envelope({ tasks }) }, { args: ['worker-list'], stdout: envelope({ workers: [], scope: { source: 'bound' } }) })
     const from = fake.calls().length
     assert.equal(liveSpecPaths(null), null)
-    assert.ok(lastCalls(from).every((a) => !a.includes('--run')), JSON.stringify(lastCalls(from)))
+    assert.ok(
+      lastCalls(from).every((a) => !a.includes('--run')),
+      JSON.stringify(lastCalls(from)),
+    )
   })
 
   test('run 이 null 이고 scope.source 가 all 이면 모든 Run 의 지시서다', () => {
-    rules(
-      { args: ['task-list'], stdout: envelope({ tasks }) },
-      { args: ['worker-list'], stdout: envelope({ workers: [{ taskId: 't3', dispatchStatus: 'running' }], scope: { source: 'all' } }) },
-    )
+    rules({ args: ['task-list'], stdout: envelope({ tasks }) }, { args: ['worker-list'], stdout: envelope({ workers: [{ taskId: 't3', dispatchStatus: 'running' }], scope: { source: 'all' } }) })
     assert.deepEqual(liveSpecPaths(null), new Set(['/s/one.md', '/s/common.md', '/s/three.md']))
   })
 
@@ -467,7 +469,10 @@ describe('liveSpecPaths', () => {
     ]
     const errors: string[] = []
     rules(...base)
-    assert.equal(liveSpecPaths(null, undefined, (message) => errors.push(message)), null)
+    assert.equal(
+      liveSpecPaths(null, undefined, (message) => errors.push(message)),
+      null,
+    )
     assert.match(errors.join(' '), /Run B/)
     rules({ args: ['run-list'], stdout: envelope({ runs: [] }) }, ...base)
     assert.equal(liveSpecPaths(null), null)
@@ -489,7 +494,10 @@ describe('liveSpecPaths', () => {
     for (const { list, reason } of cases) {
       const errors: string[] = []
       rules(...list)
-      assert.equal(liveSpecPaths(null, undefined, (message) => errors.push(message)), null)
+      assert.equal(
+        liveSpecPaths(null, undefined, (message) => errors.push(message)),
+        null,
+      )
       assert.match(errors.at(-1) ?? '', reason)
     }
   })
@@ -500,10 +508,7 @@ describe('liveSpecPaths', () => {
     writeFileSync(spec, 'x')
     // macOS 의 임시 폴더는 /var 가 /private/var 를 가리켜, 실경로가 아닌 꼴로 주어도 같은 파일로 본다.
     const alias = spec.replace(/^\/private\//, '/')
-    rules(
-      { args: ['task-list'], stdout: envelope({ tasks: [{ id: 'tx', status: 'running', spec: `지시서 ${alias} 를 읽는다` }] }) },
-      { args: ['worker-list'], stdout: envelope({ workers: [] }) },
-    )
+    rules({ args: ['task-list'], stdout: envelope({ tasks: [{ id: 'tx', status: 'running', spec: `지시서 ${alias} 를 읽는다` }] }) }, { args: ['worker-list'], stdout: envelope({ workers: [] }) })
     assert.deepEqual(liveSpecPaths('run_x'), new Set([spec]))
   })
 
@@ -513,11 +518,8 @@ describe('liveSpecPaths', () => {
     mkdirSync(worktree)
     writeFileSync(original, '원본')
     const copied = copyWorkerSpec(original, base, worktree)
-    const line = workerSpecLine(`지시서 ${original} 를 끝까지 읽는다.`, original, base, worktree, message => assert.fail(message))
-    rules(
-      { args: ['task-list'], stdout: envelope({ tasks: [{ id: 'tx', status: 'running', spec: line }] }) },
-      { args: ['worker-list'], stdout: envelope({ workers: [] }) },
-    )
+    const line = workerSpecLine(`지시서 ${original} 를 끝까지 읽는다.`, original, base, worktree, (message) => assert.fail(message))
+    rules({ args: ['task-list'], stdout: envelope({ tasks: [{ id: 'tx', status: 'running', spec: line }] }) }, { args: ['worker-list'], stdout: envelope({ workers: [] }) })
     assert.deepEqual(liveSpecPaths('run_x'), new Set([copied, original]))
   })
 })

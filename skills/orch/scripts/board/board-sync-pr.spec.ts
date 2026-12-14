@@ -33,12 +33,15 @@ describe('board-sync', () => {
     states['477'] = 'OPEN'
     states['486'] = 'MERGED'
     states['9'] = 'OPEN'
-    const result = sync([
-      { id: 'review-pr-477-r2', status: 'doing', details: ['1. 리뷰'] },
-      { id: 'review-pr-486-b', status: 'doing', details: ['1. 리뷰'] },
-      { id: 'verify-pr-486', status: 'doing', details: ['1. 검증'] },
-      { id: 'review-pr-9-r2', status: 'doing', details: ['1. 리뷰'] },
-    ], ['--completed-items', '["review-pr-477-r2"]', '--completed-reviews', '[9]'])
+    const result = sync(
+      [
+        { id: 'review-pr-477-r2', status: 'doing', details: ['1. 리뷰'] },
+        { id: 'review-pr-486-b', status: 'doing', details: ['1. 리뷰'] },
+        { id: 'verify-pr-486', status: 'doing', details: ['1. 검증'] },
+        { id: 'review-pr-9-r2', status: 'doing', details: ['1. 리뷰'] },
+      ],
+      ['--completed-items', '["review-pr-477-r2"]', '--completed-reviews', '[9]'],
+    )
     assert.equal(result.code, 0, result.result.stderr)
     assert.equal(result.board['review-pr-477-r2'].status, 'done')
     assert.equal(result.board['review-pr-486-b'].status, 'done')
@@ -162,9 +165,7 @@ describe('board-sync', () => {
 
   test('객체 단계는 옛 줄을 지우고 다시 돌려도 같다', () => {
     states['7'] = 'MERGED'
-    const r = sync([
-      { id: 'a', status: 'doing', pr: '7', details: [step('1. 구현', true), step('2. 머지 #7', false), step('3. 배포', false), step('자동: PR #7 OPEN', false)] },
-    ])
+    const r = sync([{ id: 'a', status: 'doing', pr: '7', details: [step('1. 구현', true), step('2. 머지 #7', false), step('3. 배포', false), step('자동: PR #7 OPEN', false)] }])
     assert.equal(r.code, 0, r.result.stderr)
     assert.deepEqual(r.board.a.details, [step('1. 구현', true), step('2. 머지 #7', true), step('3. 배포', false)])
     const again = sync(Object.values(r.board))
@@ -174,7 +175,10 @@ describe('board-sync', () => {
 
   test('done 항목, 조회에 실패한 PR 은 건너뛴다', () => {
     states['7'] = 'MERGED'
-    const items = [{ id: 'd', status: 'done', pr: '7' }, { id: 'x', status: 'doing', pr: '99', details: ['1. 구현'] }]
+    const items = [
+      { id: 'd', status: 'done', pr: '7' },
+      { id: 'x', status: 'doing', pr: '99', details: ['1. 구현'] },
+    ]
     const before = JSON.stringify({ items })
     const r = sync(items)
     assert.equal(r.code, 0, r.result.stderr)
@@ -214,10 +218,14 @@ describe('board-sync', () => {
     states['7'] = 'MERGED'
     states['8'] = 'MERGED'
     states.editOnce = { board, id: 'a', fields: { pr: '#5, #7' } }
-    const r = sync([
-      { id: 'a', status: 'doing', pr: '#7', stages: 'pr=1,merge=2', details: ['1. PR', '2. 머지'] },
-      { id: 'b', status: 'doing', pr: '#8', details: ['1. 구현 #8'] },
-    ], [], { env: { ORCH_OUTPUT: 'short' } })
+    const r = sync(
+      [
+        { id: 'a', status: 'doing', pr: '#7', stages: 'pr=1,merge=2', details: ['1. PR', '2. 머지'] },
+        { id: 'b', status: 'doing', pr: '#8', details: ['1. 구현 #8'] },
+      ],
+      [],
+      { env: { ORCH_OUTPUT: 'short' } },
+    )
     assert.equal(r.code, 0, r.result.stderr)
     assert.match(r.result.stdout, /BOARD a stale/)
     assert.match(r.result.stderr, /board-sync: a 의 줄이 바뀌어 다음 틱에 다시 읽는다/)
@@ -232,13 +240,20 @@ describe('board-sync', () => {
     // 잡지 않은 예외로 끝나는 실제 진입점의 종료 코드를 본다
     assert.equal(run(['--board', join(tmp, 'none.json')], { spawn: true }).code, 1)
   })
-
 })
-
 
 test('같은 브랜치의 열린 PR 만 연결하고 다음 틱에도 보존한다', () => {
   states['9'] = 'OPEN'
-  const r = sync([{ id: 'a', status: 'doing', branch: 'feat/a', details: ['1. 구현'] }], ['--open-prs', JSON.stringify([{ number: 8, headRefName: 'feat/ab' }, { number: 9, headRefName: 'feat/a' }])])
+  const r = sync(
+    [{ id: 'a', status: 'doing', branch: 'feat/a', details: ['1. 구현'] }],
+    [
+      '--open-prs',
+      JSON.stringify([
+        { number: 8, headRefName: 'feat/ab' },
+        { number: 9, headRefName: 'feat/a' },
+      ]),
+    ],
+  )
   assert.equal(r.code, 0, r.result.stderr)
   // board.ts 가 PR 번호 하나를 숫자로 저장한다
   assert.equal(r.board.a.pr, 9)
@@ -260,7 +275,15 @@ test('pr 칸이 비어도 같은 브랜치의 머지 PR 로 남은 단계를 끝
 
 test('후속 단계가 여럿 남아 비운 PR 은 다음 틱에 다시 연결하지 않는다', () => {
   sync([{ id: 'a', status: 'doing', branch: 'feat/a', details: ['1. PR #9', '2. 검증'] }])
-  writeFileSync(join(tmp, 'state.json'), JSON.stringify({ list: [{ number: 9, headRefName: 'feat/a', state: 'MERGED' }, { number: 8, headRefName: 'feat/a', state: 'MERGED' }] }))
+  writeFileSync(
+    join(tmp, 'state.json'),
+    JSON.stringify({
+      list: [
+        { number: 9, headRefName: 'feat/a', state: 'MERGED' },
+        { number: 8, headRefName: 'feat/a', state: 'MERGED' },
+      ],
+    }),
+  )
   for (let n = 0; n < 3; n++) {
     const r = run(['--board', board, '--repo', tmp, '--open-prs', '[]'])
     assert.equal(r.code, 0, r.stderr)
@@ -269,7 +292,6 @@ test('후속 단계가 여럿 남아 비운 PR 은 다음 틱에 다시 연결�
     assert.deepEqual(load().a.details, [step('1. PR #9', true), step('2. 검증', false)])
   }
 })
-
 
 test('저장한 branch 가 없어도 실제 worktree 브랜치로 PR 을 연결한다', () => {
   const init = spawnSync('git', ['init', '-b', 'feat/a', tmp], { encoding: 'utf8' })
@@ -286,10 +308,7 @@ describe('board-sync 마지막 PR 판정', () => {
   function rules(): void {
     mkdirSync(join(tmp, '.orch'), { recursive: true })
     mkdirSync(join(tmp, 'specs'), { recursive: true })
-    writeFileSync(
-      join(tmp, '.orch', 'config.json'),
-      JSON.stringify({ finish: { task_pattern: '^\\[(PROJ-[0-9]+)\\]', spec_task_pattern: '^업무: (PROJ-[0-9]+)', specs_dir: 'specs' } }),
-    )
+    writeFileSync(join(tmp, '.orch', 'config.json'), JSON.stringify({ finish: { task_pattern: '^\\[(PROJ-[0-9]+)\\]', spec_task_pattern: '^업무: (PROJ-[0-9]+)', specs_dir: 'specs' } }))
   }
 
   test('마지막 PR 이어도 수동 단계는 보존한다', () => {
@@ -348,10 +367,11 @@ describe('board-sync 마지막 PR 판정', () => {
     for (const pr of [7, 8, 9]) states[`info:${pr}`] = { title: `[PROJ-${pr}] 마무리`, headRefName: `feat/pr-${pr}` }
     const dir = join(tmp, '.orch/state/requests')
     mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, 'R1.json'), JSON.stringify({ id: 'R1', number: 1, repo: tmp, title: '연동 요청', state: 'accepted', from: { repo: tmp, run: 'r' },
-      delivery_id: 'approval', board: { to: 'integrated' }, scope_version: 2 }))
-    writeFileSync(join(dir, 'R2.json'), JSON.stringify({ id: 'R2', number: 2, repo: tmp, title: '기존 요청', state: 'accepted', from: { repo: tmp, run: 'r' },
-      board: { to: 'legacy' } }))
+    writeFileSync(
+      join(dir, 'R1.json'),
+      JSON.stringify({ id: 'R1', number: 1, repo: tmp, title: '연동 요청', state: 'accepted', from: { repo: tmp, run: 'r' }, delivery_id: 'approval', board: { to: 'integrated' }, scope_version: 2 }),
+    )
+    writeFileSync(join(dir, 'R2.json'), JSON.stringify({ id: 'R2', number: 2, repo: tmp, title: '기존 요청', state: 'accepted', from: { repo: tmp, run: 'r' }, board: { to: 'legacy' } }))
     const r = sync(['integrated', 'legacy', 'ordinary'].map((id, index) => ({ id, status: 'doing', pr: String(index + 7), details: [`1. PR #${index + 7}`] })))
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.integrated.status, 'doing')
@@ -428,10 +448,7 @@ describe('board-sync 마일스톤 항목', () => {
 
   test('pr 칸이 비면 branch 로 머지된 PR 을 찾고, 판정 규칙이 없으면 마지막 PR 로 보고 기본 done 지점(merge)에서 done 으로 바꾼다', () => {
     states.list = [{ number: 7, headRefName: 'feat/a', state: 'MERGED' }]
-    const r = sync([{ id: 'a', status: 'doing', branch: 'feat/a', stages: 'pr=1,merge=2', details: [step('1. PR', false), step('2. 머지', false)] }], [
-      '--open-prs',
-      '[]',
-    ])
+    const r = sync([{ id: 'a', status: 'doing', branch: 'feat/a', stages: 'pr=1,merge=2', details: [step('1. PR', false), step('2. 머지', false)] }], ['--open-prs', '[]'])
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, 'done')
     assert.deepEqual(r.board.a.details, [step('1. PR', true), step('2. 머지', true)])
@@ -502,8 +519,13 @@ describe('board-sync 마일스톤 항목', () => {
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, 'done')
     assert.deepEqual(r.board.a.details, [step('1. PR', true), step('2. 머지', true)])
-     // worker 생존은 잠금 밖에서 한 번만 묻고, 잠금 안의 다시 계산은 그 결과를 쓴다
-    assert.equal(readFileSync(join(tmp, 'orca-calls.log'), 'utf8').split('\n').filter((line) => line.includes('worker-show')).length, 1)
+    // worker 생존은 잠금 밖에서 한 번만 묻고, 잠금 안의 다시 계산은 그 결과를 쓴다
+    assert.equal(
+      readFileSync(join(tmp, 'orca-calls.log'), 'utf8')
+        .split('\n')
+        .filter((line) => line.includes('worker-show')).length,
+      1,
+    )
   })
 
   test('판정하지 못한 PR 은 살아 있거나 조회하지 못한 worker 줄이 있으면 done 으로 바꾸지 않는다', () => {

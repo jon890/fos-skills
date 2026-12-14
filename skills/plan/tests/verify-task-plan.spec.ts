@@ -135,7 +135,10 @@ test('이미 커밋된 번호를 쓰는 새 계획은 위반이다', () => {
   const repo = numberRepo()
   addPlan(repo, 'plan012-board')
   const r = verify(repo, ['plan012-board', '--audit'])
-  assert.deepEqual(r.warnings.filter((w) => w.includes('계획 번호가 겹친다')), [])
+  assert.deepEqual(
+    r.warnings.filter((w) => w.includes('계획 번호가 겹친다')),
+    [],
+  )
   const found = r.violations.filter((line) => line.includes('계획 번호가 겹친다'))
   assert.equal(found.length, 1, r.violations.join('\n'))
   assert.match(found[0], /계획 번호가 겹친다: plan12-login \(main, 작업 트리, \d{4}-\d{2}-\d{2} 추가\)\. 이 계획은 커밋 전 추가/)
@@ -155,7 +158,10 @@ test('커밋된 계획끼리 같은 번호면 경고만 한다', () => {
   writePlan(repo, 'plan12-login', [oneTest()])
   repo.file('docs/a.md')
   const r = verify(repo, ['plan12-login', '--audit'])
-  assert.deepEqual(r.violations.filter((line) => line.includes('계획 번호가 겹친다')), [])
+  assert.deepEqual(
+    r.violations.filter((line) => line.includes('계획 번호가 겹친다')),
+    [],
+  )
   const found = r.warnings.filter((w) => w.includes('계획 번호가 겹친다'))
   assert.equal(found.length, 1, r.warnings.join('\n'))
   assert.match(found[0], /plan012-board \(other, \d{4}-\d{2}-\d{2} 추가\)\. 이 계획은 \d{4}-\d{2}-\d{2} 추가/)
@@ -184,7 +190,9 @@ function fileEntries(count: number, prefix = 'src'): Entry[] {
 
 function limited(repo: Repo, count: number, tasksDir = 'tasks', prefix = 'src') {
   repo.file('docs/flow.md')
-  writePlan(repo, 'plan1-a', [{ work: '### 1. 문서', command: 'pytest', entries: [...fileEntries(Math.ceil(count / 2), prefix), ...fileEntries(count - Math.ceil(count / 2), `${prefix}b`)] }], { tasksDir })
+  writePlan(repo, 'plan1-a', [{ work: '### 1. 문서', command: 'pytest', entries: [...fileEntries(Math.ceil(count / 2), prefix), ...fileEntries(count - Math.ceil(count / 2), `${prefix}b`)] }], {
+    tasksDir,
+  })
   return verify(repo, ['plan1-a', '--audit', '--tasks-dir', tasksDir])
 }
 
@@ -199,7 +207,10 @@ test('PR 변경 파일 상한은 정수나 JSON 키로 읽는다', () => {
   const repo = new Repo()
   overlay(repo, [['PR 변경 파일 상한', '`20`']])
   const r = limited(repo, 21)
-  assert.ok(r.warnings.some((w) => w.includes('변경 파일이 21개로 저장소의 PR 크기 기준(20개, .claude/plan-overlay.md)을 넘는다') && w.includes('phase 별 변경 파일: phase-01 21개')), r.warnings.join('\n'))
+  assert.ok(
+    r.warnings.some((w) => w.includes('변경 파일이 21개로 저장소의 PR 크기 기준(20개, .claude/plan-overlay.md)을 넘는다') && w.includes('phase 별 변경 파일: phase-01 21개')),
+    r.warnings.join('\n'),
+  )
   assert.ok(!has(limited(repo, 20).warnings, 'PR 크기 기준'))
 
   const json = new Repo()
@@ -238,14 +249,37 @@ test('저장소 상한은 계획 폴더만 빼고 센다', () => {
   overlay(repo, [['PR 변경 파일 상한', '`4`']])
   repo.file('docs/flow.md')
   writePlan(repo, 'plan1-a', [
-    { entries: [['src/f0.py', '신규'], ['docs/a.md', '수정']] },
-    { entries: [['src/f1.py', '신규'], ['src/f2.py', '신규'], ['tasks/plan1-a/extra.md', '신규']] },
+    {
+      entries: [
+        ['src/f0.py', '신규'],
+        ['docs/a.md', '수정'],
+      ],
+    },
+    {
+      entries: [
+        ['src/f1.py', '신규'],
+        ['src/f2.py', '신규'],
+        ['tasks/plan1-a/extra.md', '신규'],
+      ],
+    },
   ])
   const ok = verify(repo, ['plan1-a', '--audit'])
   assert.ok(!has(ok.warnings, 'PR 크기 기준'), ok.warnings.join('\n'))
   writePlan(repo, 'plan1-a', [
-    { entries: [['src/f0.py', '신규'], ['docs/a.md', '수정']] },
-    { entries: [['src/f1.py', '신규'], ['src/f2.py', '신규'], ['src/extra.py', '신규'], ['tasks/plan1-a/extra.md', '신규']] },
+    {
+      entries: [
+        ['src/f0.py', '신규'],
+        ['docs/a.md', '수정'],
+      ],
+    },
+    {
+      entries: [
+        ['src/f1.py', '신규'],
+        ['src/f2.py', '신규'],
+        ['src/extra.py', '신규'],
+        ['tasks/plan1-a/extra.md', '신규'],
+      ],
+    },
   ])
   const over = verify(repo, ['plan1-a', '--audit'])
   const found = over.warnings.find((w) => w.includes('PR 크기 기준'))!
@@ -255,8 +289,18 @@ test('저장소 상한은 계획 폴더만 빼고 센다', () => {
 
 function lengthRepo(): Repo {
   const repo = new Repo()
-  overlay(repo, [['파일 길이 상한', '`600`'], ['파일 길이 대상', '`*.java`, `src/**/*.kt`']])
-  for (const [rel, lines] of [['a/Big.java', 580], ['a/Small.java', 560], ['src/x/Big.kt', 599], ['a/Big.py', 599], ['a/New.java', 599]] as const) repo.file(rel, 'x\n'.repeat(lines))
+  overlay(repo, [
+    ['파일 길이 상한', '`600`'],
+    ['파일 길이 대상', '`*.java`, `src/**/*.kt`'],
+  ])
+  for (const [rel, lines] of [
+    ['a/Big.java', 580],
+    ['a/Small.java', 560],
+    ['src/x/Big.kt', 599],
+    ['a/Big.py', 599],
+    ['a/New.java', 599],
+  ] as const)
+    repo.file(rel, 'x\n'.repeat(lines))
   return repo
 }
 
@@ -265,7 +309,14 @@ test('상한에 가까운 수정 파일만 길이 경고를 낸다', () => {
   repo.file('docs/flow.md')
   writePlan(repo, 'plan1-a', [
     {
-      entries: [['a/Big.java', '수정'], ['a/Small.java', '수정'], ['src/x/Big.kt', '수정'], ['a/Big.py', '수정'], ['a/New.java', '신규'], ['a/*.java', '신규/수정']],
+      entries: [
+        ['a/Big.java', '수정'],
+        ['a/Small.java', '수정'],
+        ['src/x/Big.kt', '수정'],
+        ['a/Big.py', '수정'],
+        ['a/New.java', '신규'],
+        ['a/*.java', '신규/수정'],
+      ],
     },
   ])
   const r = verify(repo, ['plan1-a'])
@@ -283,7 +334,14 @@ test('길이 대상이 없으면 코드 파일 전부에 적용한다', () => {
   repo.file('a.py', 'x\n'.repeat(99))
   repo.file('a.md', 'x\n'.repeat(99))
   repo.file('docs/flow.md')
-  writePlan(repo, 'plan1-a', [{ entries: [['a.py', '수정'], ['a.md', '수정']] }])
+  writePlan(repo, 'plan1-a', [
+    {
+      entries: [
+        ['a.py', '수정'],
+        ['a.md', '수정'],
+      ],
+    },
+  ])
   const found = verify(repo, ['plan1-a']).warnings.filter((w) => w.includes('파일 길이 상한'))
   assert.equal(found.length, 1)
   assert.ok(found[0].includes('a.py 이 99줄'))
@@ -315,8 +373,7 @@ function remote(table: string) {
 
 test('원격 검증 표: 올바른 행은 통과한다', () => {
   // dev 읽기 전용 실측은 push 없이 PR 전에 돌려야 했는데, 양식이 시점을 받지 않아 PR 뒤로만 읽혔던 재현이다
-  const ok =
-    '| 없음 | PR 전 | app | 읽기 전용 측정 절차 | 1 |\n| push 한 뒤 | PR 뒤 | app | `scripts/verify.sh live` | 0 |\n| 배포 | PR 뒤 | app | 상태 확인 절차 | 200 |\n'
+  const ok = '| 없음 | PR 전 | app | 읽기 전용 측정 절차 | 1 |\n| push 한 뒤 | PR 뒤 | app | `scripts/verify.sh live` | 0 |\n| 배포 | PR 뒤 | app | 상태 확인 절차 | 200 |\n'
   assert.deepEqual(remote(REMOTE_HEAD + ok), { violations: [], warnings: [] })
 })
 
@@ -372,7 +429,11 @@ function callerRepo(files: Record<string, string>): Repo {
 }
 
 function callers(repo: Repo, phases: { work: string; entries: Entry[] }[]) {
-  writePlan(repo, 'plan1-a', phases.map((p) => ({ work: p.work, entries: p.entries, command: 'pytest' })))
+  writePlan(
+    repo,
+    'plan1-a',
+    phases.map((p) => ({ work: p.work, entries: p.entries, command: 'pytest' })),
+  )
   return verify(repo, ['plan1-a']).warnings.filter((w) => w.includes('을 쓰는 파일이 plan 의 변경 파일에 없다') || w.includes('너무 흔한 이름'))
 }
 
@@ -488,7 +549,16 @@ test('수정 소스를 import 하는 기존 테스트가 변경 파일 표에서
     'src/unrelated.test.tsx': "import { Other } from './other'\n",
     'tests/screen.tsx': "import { Guide } from '../src/guide'\n",
   })
-  writePlan(repo, 'plan1-a', [{ work: '### 1. 화면 수정과 `src/new.test.tsx` 작성', entries: [['src/guide.tsx', '수정'], ['src/new.test.tsx', '신규']], command: 'node --test src/new.test.tsx' }])
+  writePlan(repo, 'plan1-a', [
+    {
+      work: '### 1. 화면 수정과 `src/new.test.tsx` 작성',
+      entries: [
+        ['src/guide.tsx', '수정'],
+        ['src/new.test.tsx', '신규'],
+      ],
+      command: 'node --test src/new.test.tsx',
+    },
+  ])
   const result = verify(repo, ['plan1-a'])
   assert.equal(result.code, 0, result.stdout)
   const warning = result.warnings.find((line) => line.includes('을 import 하는 테스트가 plan 의 변경 파일에 없다'))
@@ -502,9 +572,21 @@ test('이미 계획한 테스트와 import 하지 않는 테스트는 경고하�
     'src/guide.test.tsx': "import { Guide } from './guide'\n",
     'src/unrelated.test.tsx': "import { Other } from './other'\n",
   })
-  writePlan(repo, 'plan1-a', [{ work: '### 1. 화면 수정', entries: [['src/guide.tsx', '수정'], ['src/guide.test.tsx', '수정']], command: 'pytest' }])
+  writePlan(repo, 'plan1-a', [
+    {
+      work: '### 1. 화면 수정',
+      entries: [
+        ['src/guide.tsx', '수정'],
+        ['src/guide.test.tsx', '수정'],
+      ],
+      command: 'pytest',
+    },
+  ])
   const result = verify(repo, ['plan1-a'])
-  assert.ok(result.warnings.every((line) => !line.includes('을 import 하는 테스트가 plan 의 변경 파일에 없다')), result.stdout)
+  assert.ok(
+    result.warnings.every((line) => !line.includes('을 import 하는 테스트가 plan 의 변경 파일에 없다')),
+    result.stdout,
+  )
 })
 
 test('읽지 못하는 테스트 후보는 건너뛰고 다른 테스트의 경고는 유지한다', () => {
@@ -514,7 +596,16 @@ test('읽지 못하는 테스트 후보는 건너뛰고 다른 테스트의 경�
     'src/screens.test.tsx': "import { Guide } from './guide'\n",
   })
   writeFileSync(join(repo.root, 'src/guide.test.tsx'), Buffer.concat([Buffer.from("import { Guide } from './guide'\n"), Buffer.from([0xff])]))
-  writePlan(repo, 'plan1-a', [{ work: '### 1. 화면 수정과 `src/new.test.tsx` 작성', entries: [['src/guide.tsx', '수정'], ['src/new.test.tsx', '신규']], command: 'node --test src/new.test.tsx' }])
+  writePlan(repo, 'plan1-a', [
+    {
+      work: '### 1. 화면 수정과 `src/new.test.tsx` 작성',
+      entries: [
+        ['src/guide.tsx', '수정'],
+        ['src/new.test.tsx', '신규'],
+      ],
+      command: 'node --test src/new.test.tsx',
+    },
+  ])
   const result = verify(repo, ['plan1-a'])
   assert.equal(result.code, 0, result.stdout)
   assert.ok(has(result.warnings, '읽지 못해 import 대조에서 건너뛴다: src/guide.test.tsx'), result.stdout)
@@ -526,7 +617,16 @@ test('index 파일을 폴더 경로로 import 하는 테스트도 경고한다',
     'src/comp/index.ts': 'export const value = 1\n',
     'src/comp.test.ts': "import { value } from './comp'\n",
   })
-  writePlan(repo, 'plan1-a', [{ work: '### 1. 모듈 수정과 `src/new.test.ts` 작성', entries: [['src/comp/index.ts', '수정'], ['src/new.test.ts', '신규']], command: 'node --test src/new.test.ts' }])
+  writePlan(repo, 'plan1-a', [
+    {
+      work: '### 1. 모듈 수정과 `src/new.test.ts` 작성',
+      entries: [
+        ['src/comp/index.ts', '수정'],
+        ['src/new.test.ts', '신규'],
+      ],
+      command: 'node --test src/new.test.ts',
+    },
+  ])
   const result = verify(repo, ['plan1-a'])
   assert.equal(result.code, 0, result.stdout)
   assert.ok(has(result.warnings, '`src/comp/index.ts` 을 import 하는 테스트가 plan 의 변경 파일에 없다: src/comp.test.ts'), result.stdout)
@@ -583,7 +683,9 @@ test('기능 계약 검사 실패는 check_feature 의 출력을 줄 끝에 붙�
 })
 
 test('인수 검증 계획: 같은 검사를 돌리고 없는 계획을 막는다', () => {
-  const sample = readFileSync(join(SKILL_DIR, 'templates', 'verification-plan.md'), 'utf8').replaceAll('REQ1', 'R1').replaceAll('REQ2', 'R2')
+  const sample = readFileSync(join(SKILL_DIR, 'templates', 'verification-plan.md'), 'utf8')
+    .replaceAll('REQ1', 'R1')
+    .replaceAll('REQ2', 'R2')
   const repo = feature()
   const dir = 'docs/features/cancel/tasks/cancel-api'
   repo.file(`${dir}/verification-plan.md`, sample)
@@ -646,7 +748,6 @@ test('기능 폴더 아래 계획은 스펙과 설계를 함께 검사한다', (
   assert.ok(failed.stdout.includes('기술 설계'))
 })
 
-
 test('PR 크기 추정은 저장소 등급과 신규 파일 추정을 알리고 큰 경우 경고한다', () => {
   const repo = new Repo()
   repo.file('.github/pr-size.json', JSON.stringify({ grades: { A: { core_lines: 2 }, B: { core_lines: 4 }, D: { core_lines: 6 } }, core: [], generated: [], tests: [], docs: [] }))
@@ -680,11 +781,16 @@ test('검증 테스트 경로는 추적 파일과 신규 계획을 허용하고 
   repo.file('tests/existing.test.ts', '')
   repo.git('add', 'tests/existing.test.ts')
   const out: string[] = []
-  checkTestReferences('phase', '`tests/existing.test.ts` `src/test/FooTest.java` `tests/new.test.ts` `tests/missing.test.ts` tests/fixtures/data.json tests/other.pyc tests/a.shx tests/a.javascript', [['tests/new.test.ts', '신규']], repo.root, out)
+  checkTestReferences(
+    'phase',
+    '`tests/existing.test.ts` `src/test/FooTest.java` `tests/new.test.ts` `tests/missing.test.ts` tests/fixtures/data.json tests/other.pyc tests/a.shx tests/a.javascript',
+    [['tests/new.test.ts', '신규']],
+    repo.root,
+    out,
+  )
   assert.equal(out.length, 1)
   assert.match(out[0], /tests\/missing.test.ts/)
 })
-
 
 test('검증에 적은 glob 테스트 이름은 잘린 파일 이름으로 막지 않는다', () => {
   const repo = new Repo('test-glob-ref-', true)
@@ -699,24 +805,43 @@ test('계획 검사는 phase 와 별도 인수 검증의 경로를 확인하고 
   repo.file('docs/flow.md')
   repo.file('svc/src/test/FooTest.java')
   repo.git('add', 'svc/src/test/FooTest.java')
-  const phase = { work: '### 1. 문서', command: 'pytest src/test/FooTest.java tests/missing.test.ts', entries: [['docs/a.md', '수정'], ['tests/new.test.ts', '신규'], ['tests/absent.test.ts', '수정']] as Entry[] }
+  const phase = {
+    work: '### 1. 문서',
+    command: 'pytest src/test/FooTest.java tests/missing.test.ts',
+    entries: [
+      ['docs/a.md', '수정'],
+      ['tests/new.test.ts', '신규'],
+      ['tests/absent.test.ts', '수정'],
+    ] as Entry[],
+  }
   repo.file('docs/a.md', 'hello\n')
   const dir = writePlan(repo, 'plan1-x', [phase], { index: { created_at: '2026-11-13', verification_plan: 'verification.md' } })
   repo.file(`${dir}/verification.md`, '## 인수 검증 계획\n| `tests/new.test.ts` | `tests/absent.test.ts` |\n')
   const result = verify(repo, ['plan1-x', '--audit'])
-  assert.ok(result.violations.some((x) => x.includes('tests/missing.test.ts')), result.stdout)
-  assert.ok(result.violations.some((x) => x.includes('tests/absent.test.ts')), result.stdout)
+  assert.ok(
+    result.violations.some((x) => x.includes('tests/missing.test.ts')),
+    result.stdout,
+  )
+  assert.ok(
+    result.violations.some((x) => x.includes('tests/absent.test.ts')),
+    result.stdout,
+  )
   assert.ok(!result.violations.some((x) => x.includes('FooTest.java') || x.includes('tests/new.test.ts')), result.stdout)
   assert.ok(!result.warnings.some((x) => x.includes('PR 크기 추정')), result.stdout)
   const old = writePlan(repo, 'plan1-x', [phase], { index: { created_at: '2026-10-24', verification_plan: 'verification.md' } })
   repo.file(`${old}/verification.md`, '## 인수 검증 계획\n| `tests/absent.test.ts` |\n')
   const legacy = verify(repo, ['plan1-x', '--audit'])
-  assert.ok(legacy.warnings.some((x) => x.includes('tests/absent.test.ts')), legacy.stdout)
+  assert.ok(
+    legacy.warnings.some((x) => x.includes('tests/absent.test.ts')),
+    legacy.stdout,
+  )
   assert.ok(!legacy.violations.some((x) => x.includes('검증에 적은 테스트 파일')), legacy.stdout)
   const before = verify(repo, ['plan1-x'])
-  assert.ok(before.warnings.some((x) => x.includes('PR 크기 추정')), before.stdout)
+  assert.ok(
+    before.warnings.some((x) => x.includes('PR 크기 추정')),
+    before.stdout,
+  )
 })
-
 
 test('검사 명령은 새 계획의 없는 테스트를 막고 날짜 없는 계획은 경고한다', () => {
   const repo = new Repo('plan-entry-', true)

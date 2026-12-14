@@ -39,7 +39,12 @@ export function git(cwd: string, ...args: string[]): string {
 // 저장소 하나, 보드 항목 feat-a(이슈 연결), GitHub 메모리 모델의 상태 파일, self 가 있는 머신 정책. state 를 주면 그 상태 파일을 함께 쓴다.
 // env 의 GH 는 없는 경로라 포트를 거치지 않은 gh 호출은 실패한다
 export type ClaimFixture = { root: string; repo: string; board: string; state: string; env: NodeJS.ProcessEnv }
-export function claimFixture(comments: Array<{ id?: number; login: string; body: string }> = [], extra: Partial<State> = {}, item: Record<string, unknown> | null = {}, opts: { self?: { id: string; name: string }; state?: string } = {}): ClaimFixture {
+export function claimFixture(
+  comments: Array<{ id?: number; login: string; body: string }> = [],
+  extra: Partial<State> = {},
+  item: Record<string, unknown> | null = {},
+  opts: { self?: { id: string; name: string }; state?: string } = {},
+): ClaimFixture {
   const root = mkdtempSync(join(tmpdir(), 'claims-'))
   const repo = join(root, 'repo')
   mkdirSync(join(repo, '.orch'), { recursive: true })
@@ -54,11 +59,17 @@ export function claimFixture(comments: Array<{ id?: number; login: string; body:
   }
   const policy = join(root, 'peer-boundary.json')
   writeFileSync(policy, JSON.stringify({ ...POLICY, self: opts.self ?? ME }))
-  const env: NodeJS.ProcessEnv = { ...process.env, GH: join(root, 'no-gh'), GITHUB_ISSUES_STATE: state, ORCH_MULTI_MAC_POLICY: policy, ORCH_OUTPUT: 'short', ORCH_PRIVATE_WORDS: join(root, 'no-words.txt') }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GH: join(root, 'no-gh'),
+    GITHUB_ISSUES_STATE: state,
+    ORCH_MULTI_MAC_POLICY: policy,
+    ORCH_OUTPUT: 'short',
+    ORCH_PRIVATE_WORDS: join(root, 'no-words.txt'),
+  }
   for (const key of ['ORCA_TERMINAL_HANDLE', 'ORCH_DIR', 'GITHUB_ISSUES_LOGIN']) delete env[key]
   return { root, repo, board, state, env }
 }
-
 
 // 스크립트를 메모리 모델 실행기로 띄우는 argv 머리. 상태 파일은 env 의 GITHUB_ISSUES_STATE 다
 export const MEMORY_MAIN = fileURLToPath(new URL('../fixtures/memory-main.ts', import.meta.url))

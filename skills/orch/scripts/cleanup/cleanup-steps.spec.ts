@@ -11,9 +11,14 @@ test('진입 파일은 단계 호출을 모으고 단계 구현을 갖지 않는
     assert.doesNotMatch(source, new RegExp(`(?:async )?function ${name}\\(`), name)
   }
   for (const [file, name] of [
-    ['prepare', 'prepare'], ['worktrees', 'cleanupWorktrees'], ['branches', 'cleanupBranches'],
-    ['reviews', 'cleanupReviews'], ['specs', 'cleanupSpecs'], ['remote-branches', 'cleanupRemoteBranches'],
-    ['state', 'cleanupState'], ['docker', 'cleanupDocker'],
+    ['prepare', 'prepare'],
+    ['worktrees', 'cleanupWorktrees'],
+    ['branches', 'cleanupBranches'],
+    ['reviews', 'cleanupReviews'],
+    ['specs', 'cleanupSpecs'],
+    ['remote-branches', 'cleanupRemoteBranches'],
+    ['state', 'cleanupState'],
+    ['docker', 'cleanupDocker'],
   ]) {
     const module = await import(new URL(`../../scripts/cleanup/steps/${file}.ts`, import.meta.url).href)
     assert.equal(typeof module[name], 'function', `${file}: ${name}`)

@@ -41,7 +41,10 @@ export function loadConfig(repo: string, opts: { file?: string } = {}): Config {
   }
   if (!isObject(parsed)) throw new ConfigError(`${file} 의 최상위는 객체여야 한다`)
   const gone = REMOVED_SECTIONS.filter(({ section }) => Object.hasOwn(parsed, section))
-  if (gone.length > 0) throw new RemovedConfigError(`${file} 에 지운 절이 있다: ${gone.map(({ section }) => section).join(', ')}. ${gone.map(({ section }) => `${orchWord()} config unset ${section} --repo ${shQuote(repo)}`).join(', ')} 로 지운다`)
+  if (gone.length > 0)
+    throw new RemovedConfigError(
+      `${file} 에 지운 절이 있다: ${gone.map(({ section }) => section).join(', ')}. ${gone.map(({ section }) => `${orchWord()} config unset ${section} --repo ${shQuote(repo)}`).join(', ')} 로 지운다`,
+    )
   const unknown = Object.keys(parsed)
     .filter((key) => !(SECTIONS as readonly string[]).includes(key))
     .sort()
@@ -72,21 +75,25 @@ export function readConfigFile(repo: string, file = pathOf('config', repo)): { f
 // 검사표를 import 하지 않아 기존 설정 읽기는 npm 의존 없이 계속 돈다.
 export function updateConfig(repo: string, change: (value: unknown, exists: boolean) => unknown, opts: LockOptions & { file?: string } = {}): void {
   const file = opts.file ?? pathOf('config', repo)
-  withFileLock(file, lock => {
-    const read = readConfigFile(repo, file)
-    if (read.error) throw new ConfigError(`설정 파일을 읽지 못했다: ${file}: ${read.error}`)
-    const next = change(read.exists ? read.value : {}, read.exists)
-    if (next === undefined) return
-    if (opts.file === undefined) ensure('config', repo)
-    const temp = `${file}.${process.pid}.tmp`
-    try {
-      writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
-      if (!lock.held()) throw new ConfigError(`설정 파일 잠금을 잃었다: ${file}. 다시 실행한다`)
-      renameSync(temp, file)
-    } finally {
-      rmSync(temp, { force: true })
-    }
-  }, opts)
+  withFileLock(
+    file,
+    (lock) => {
+      const read = readConfigFile(repo, file)
+      if (read.error) throw new ConfigError(`설정 파일을 읽지 못했다: ${file}: ${read.error}`)
+      const next = change(read.exists ? read.value : {}, read.exists)
+      if (next === undefined) return
+      if (opts.file === undefined) ensure('config', repo)
+      const temp = `${file}.${process.pid}.tmp`
+      try {
+        writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+        if (!lock.held()) throw new ConfigError(`설정 파일 잠금을 잃었다: ${file}. 다시 실행한다`)
+        renameSync(temp, file)
+      } finally {
+        rmSync(temp, { force: true })
+      }
+    },
+    opts,
+  )
 }
 
 export { ConfigError, RemovedConfigError, CLEANUP_KEYS, HOOK_EVENT_NAMES, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS } from '../core/config.ts'

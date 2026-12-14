@@ -252,7 +252,21 @@ import type { Verdict } from '../../lib/worker/worker-state.ts'
 import type { WorkerRow } from '../../lib/cleanup/ownership.ts'
 import { allLiveSpecPaths, moveToTrash } from '../../lib/spec/spec.ts'
 import { basename, join } from 'node:path'
-import { closeForClosedPr, closeTerminals, emptyShells, externalLaunched, foreignAt, foreignHandles, idleAgentPath, launchedOwn, liveTerminals, releaseDispatches, takenOverOwn, terminalsAt, workersAt } from './terminals.ts'
+import {
+  closeForClosedPr,
+  closeTerminals,
+  emptyShells,
+  externalLaunched,
+  foreignAt,
+  foreignHandles,
+  idleAgentPath,
+  launchedOwn,
+  liveTerminals,
+  releaseDispatches,
+  takenOverOwn,
+  terminalsAt,
+  workersAt,
+} from './terminals.ts'
 import { closeTerminal as closeOrcaTerminal } from '../../lib/orca.ts'
 import { deleteRemote, merged, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from './prs.ts'
 import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs, unsuccessfulKept } from './specs.ts'
@@ -500,7 +514,10 @@ async function sweepResidue(s: Sweep, terminals: Terminal[]): Promise<void> {
   const root = join(main, 'worktrees', basename(main))
   let names: string[]
   try {
-    names = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
+    names = readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort()
   } catch {
     return
   }
@@ -590,9 +607,7 @@ function closedOwnTerminals(s: Sweep, pr: Pr | null, mine: WorkerRow[], terminal
   const authors = s.owners()
   if (!authors || !ownPr(pr, authors)) return null
   const foreign = s.args.foreign
-  const own = new Set<unknown>(
-    mine.flatMap((w) => (foreign === null ? [w.agentTerminalHandle] : [resourceOf(w).terminalHandle, w.agentTerminalHandle])).filter(truthy),
-  )
+  const own = new Set<unknown>(mine.flatMap((w) => (foreign === null ? [w.agentTerminalHandle] : [resourceOf(w).terminalHandle, w.agentTerminalHandle])).filter(truthy))
   return terminalsAt(terminals, path).filter((h) => own.has(h) && !foreign?.has(h))
 }
 
@@ -645,7 +660,9 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (branch && !protectedReason(repo, branch, args.base)) {
       const previous = merged(repo, branch, args.base)
       if (previous.pr?.state === 'MERGED' && !finishStarted(repo, String(previous.pr.number))) {
-        log(`FINISH-MISSING #${previous.pr.number} ${branch}: ${path} 는 이 Run 의 worker 행이 없고 머지 뒤 마무리 표시가 없다. 코디네이터가 실제 담당 Run 으로 마무리하고 남은 경로를 Run 범위 없는 정리로 확인한다`)
+        log(
+          `FINISH-MISSING #${previous.pr.number} ${branch}: ${path} 는 이 Run 의 worker 행이 없고 머지 뒤 마무리 표시가 없다. 코디네이터가 실제 담당 Run 으로 마무리하고 남은 경로를 Run 범위 없는 정리로 확인한다`,
+        )
       }
     }
     return keep('이 Run 의 워크트리가 아니다', `건너뜀 ${path}: 이 Run 의 워크트리가 아니다`)
@@ -658,19 +675,30 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (mine.some(isLive)) {
     const verdict = judge({ rows: mine, screens: readScreens(screenHandles(mine)) })
     if (verdict.state === 'taken_over') return keep('사용자 보유 터미널', `남김: 사용자 보유 터미널 (${path}). 근거: ${verdict.reason}`)
-    const reason = `살아 있는 worker ${mine.filter(isLive).map((w) => String(w.dispatchId ?? '?')).join(', ')}`
+    const reason = `살아 있는 worker ${mine
+      .filter(isLive)
+      .map((w) => String(w.dispatchId ?? '?'))
+      .join(', ')}`
     return keep(reason, `건너뜀 ${path}: ${reason}. 근거: ${verdict.reason}`)
   }
   // 머리 주석의 「끝난 dispatch 반납」. 워크트리를 남기더라도 Orca 가 거둘 수 있다고 적은 터미널은 먼저 반납한다.
   // 끊긴 worker 로 남길 dispatch 는 반납하지 않는다(「남기는 워크트리」)
   const early = args.removeKept.has(realPath(path)) ? null : heldDispatch(mine)
-  releaseDispatches(mine.filter((w) => isFinished(w) && w.terminalState === 'reclaimable' && w !== early?.row), args.apply, log, '')
+  releaseDispatches(
+    mine.filter((w) => isFinished(w) && w.terminalState === 'reclaimable' && w !== early?.row),
+    args.apply,
+    log,
+    '',
+  )
   const launched = launchedOwn(repo, mine, terminals, path)
   const taken = new Set<unknown>([...takenOverOwn(args, mine, terminals, path), ...launched])
   if (!branch) {
     let fresh: WorkerRow[]
-    try { fresh = await args.worktreeWorkers(path) }
-    catch (e) { return keepDispatchLookupError(e) }
+    try {
+      fresh = await args.worktreeWorkers(path)
+    } catch (e) {
+      return keepDispatchLookupError(e)
+    }
     const rows = workersAt(fresh, path, terminals)
     if (keepLiveDispatch(rows)) return
     // 머리 주석의 「남기는 워크트리」 의 끊긴 worker. 브랜치가 없는 검증, 리뷰 워크트리도 같다
@@ -703,16 +731,19 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   const forced = args.removeKept.has(realPath(path))
   const target = realPath(path)
   const dispatches = new Set(launches.map((launch) => launch.dispatch))
-  const handles = new Set<unknown>(launches.flatMap((launch) => launch.terminal ? [launch.terminal] : []))
+  const handles = new Set<unknown>(launches.flatMap((launch) => (launch.terminal ? [launch.terminal] : [])))
   const related = (row: WorkerRow): boolean => {
     const worktree = workerWorktree(row)
-    return dispatches.has(String(row.dispatchId)) || (worktree !== null && under(worktree, target)) ||
-      [...rowHandles(row)].some((handle) => handles.has(handle))
+    return dispatches.has(String(row.dispatchId)) || (worktree !== null && under(worktree, target)) || [...rowHandles(row)].some((handle) => handles.has(handle))
   }
   const checkOrphanUse = async (): Promise<boolean> => {
     let rows: WorkerRow[]
-    try { rows = (await args.worktreeWorkers(path, related)).filter(related) }
-    catch (e) { keepDispatchLookupError(e); return false }
+    try {
+      rows = (await args.worktreeWorkers(path, related)).filter(related)
+    } catch (e) {
+      keepDispatchLookupError(e)
+      return false
+    }
     if (keepLiveDispatch(rows)) return false
     const held = forced ? null : heldDispatch(rows, { merged: m.pr?.state === 'MERGED' })
     if (held) {
@@ -739,8 +770,11 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (orphan && m.ok && !(await checkOrphanUse())) return
   if (!orphan && (m.ok || m.pr?.state === 'CLOSED')) {
     let fresh: WorkerRow[]
-    try { fresh = await args.worktreeWorkers(path) }
-    catch (e) { return keepDispatchLookupError(e) }
+    try {
+      fresh = await args.worktreeWorkers(path)
+    } catch (e) {
+      return keepDispatchLookupError(e)
+    }
     const rows = workersAt(fresh, path, terminals)
     if (keepLiveDispatch(rows)) return
     // 머리 주석의 「남기는 워크트리」 의 끊긴 worker. 터미널을 닫거나 dispatch 를 반납하기 전에 본다
@@ -749,10 +783,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (args.run) args.foreign = await foreignHandles(args.run, async () => fresh)
     // 원래 user_owned 였던 예외와 기록한 터미널로 이어 쓴 external 터미널만 유지한다. owned 에서 새로 넘어간 터미널은 띄우기 기록이 있어도 닫지 않는다.
     // external 은 삭제 직전에 새로 읽은 행으로 본다. 스냅샷 뒤에 사용자가 넘겨받아 user_owned 가 됐으면 빼지 않아 소유 확인이 막는다
-    const previouslyTaken = new Set([
-      ...mine.filter((row) => resourceOf(row).ownershipState === 'user_owned').flatMap((row) => [...rowHandles(row)]),
-      ...externalLaunched(repo, rows),
-    ])
+    const previouslyTaken = new Set([...mine.filter((row) => resourceOf(row).ownershipState === 'user_owned').flatMap((row) => [...rowHandles(row)]), ...externalLaunched(repo, rows)])
     const ignored = new Set([...taken].filter((handle) => previouslyTaken.has(handle)))
     const owner = await ownershipBlocker(path, ignored, async () => fresh)
     if (owner) return keep(owner, `남김: ${owner} (${path})`)
@@ -848,10 +879,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       log(`  남은 프로세스 ${pids.length} 개가 유휴 셸뿐이면 그 Orca 터미널을 닫고 다시 시도한다`)
     } else if (pids.length && args.killHolders) {
       const blocker = killBlocker(finished, path, false)
-      log(
-        `  터미널을 닫은 뒤에도 프로세스 ${pids.length} 개가 남으면 ` +
-          (blocker ? `다음 실행으로 미룬다. 끄지 않는 이유: ${blocker}` : 'TERM, HUP, KILL 순으로 끈다'),
-      )
+      log(`  터미널을 닫은 뒤에도 프로세스 ${pids.length} 개가 남으면 ` + (blocker ? `다음 실행으로 미룬다. 끄지 않는 이유: ${blocker}` : 'TERM, HUP, KILL 순으로 끈다'))
     } else if (pids.length) {
       log(`  터미널을 닫은 뒤에도 프로세스 ${pids.length} 개가 남으면 다음 실행으로 미룬다`)
     }

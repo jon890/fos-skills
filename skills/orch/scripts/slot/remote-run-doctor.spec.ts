@@ -19,8 +19,14 @@ afterEach(() => {
 })
 
 test('remote 절이 없거나 틀렸으면 아무것도 내지 않는다', () => {
-  assert.deepEqual(remoteLines(repo, {}, () => 'x'), [])
-  assert.deepEqual(remoteLines(repo, { remote: { host: '-bad', commands: ['x'] } }, () => 'x'), [])
+  assert.deepEqual(
+    remoteLines(repo, {}, () => 'x'),
+    [],
+  )
+  assert.deepEqual(
+    remoteLines(repo, { remote: { host: '-bad', commands: ['x'] } }, () => 'x'),
+    [],
+  )
 })
 
 test('별칭이 ssh 설정에 없으면(hostname 이 별칭 그대로) REMOTE-ALIAS-MISSING 을 낸다', () => {
@@ -33,7 +39,10 @@ test('별칭이 풀리면 준비 목록만 내고, node 버전, lockfile 설치,
   writeFileSync(join(repo, 'package-lock.json'), '{}')
   const config = { remote: { host: 'homeserver', commands: ['run-tests\\.ts'], node: '22', secrets: ['GH_TOKEN'], slots: 3 } }
   const lines = remoteLines(repo, config, () => '192.168.0.10')
-  assert.equal(lines.some((line) => line.startsWith('REMOTE-ALIAS-MISSING')), false)
+  assert.equal(
+    lines.some((line) => line.startsWith('REMOTE-ALIAS-MISSING')),
+    false,
+  )
   assert.equal(lines[0].startsWith('REMOTE-READY homeserver(192.168.0.10)'), true)
   const text = lines.join('\n')
   assert.match(text, /node: 22 로 시작하는 버전/)
@@ -67,6 +76,10 @@ test('저장소 루트에 gradlew 가 있으면 Gradle 캐시와 사설 저장�
 
 test('remote.jdk 나 remote.browsers 가 틀리면 준비 목록을 내지 않는다(INVALID-CONFIG 가 알린다)', () => {
   for (const bad of [{ jdk: 21 }, { jdk: '1.8' }, { jdk: 'abc' }, { browsers: 'chromium' }, { browsers: ['Chromium'] }, { browsers: ['chromium;rm'] }]) {
-    assert.deepEqual(remoteLines(repo, { remote: { host: 'homeserver', commands: ['x'], ...bad } }, () => 'h'), [], JSON.stringify(bad))
+    assert.deepEqual(
+      remoteLines(repo, { remote: { host: 'homeserver', commands: ['x'], ...bad } }, () => 'h'),
+      [],
+      JSON.stringify(bad),
+    )
   }
 })

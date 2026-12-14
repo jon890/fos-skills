@@ -102,8 +102,7 @@ export const nonNegativeInt: Form<number> = (raw) => (typeof raw === 'number' &&
 export const bool: Form<boolean> = (raw) => (typeof raw === 'boolean' ? ok(raw) : fail('true 나 false 여야 한다'))
 
 // 빈 글자가 없는 문자열 목록. 빈 목록은 받는다
-export const listOfNonEmptyStrings: Form<string[]> = (raw) =>
-  Array.isArray(raw) && raw.every(isNonEmpty) ? ok([...raw]) : fail('빈 값이 없는 문자열 목록이어야 한다')
+export const listOfNonEmptyStrings: Form<string[]> = (raw) => (Array.isArray(raw) && raw.every(isNonEmpty) ? ok([...raw]) : fail('빈 값이 없는 문자열 목록이어야 한다'))
 
 // 위와 같고 공백만 있는 글자도 거절한다
 export const listOfTrimmedStrings: Form<string[]> = (raw) =>
@@ -125,8 +124,7 @@ export function objectOf(reason: string): Form<Record<string, unknown>> {
 export const trimmedText: Form<string> = (raw) => (typeof raw === 'string' && raw.trim() !== '' ? ok(raw.trim()) : fail('비지 않은 문자열이어야 한다'))
 
 // 빈 글자가 없는 비지 않은 문자열 목록
-export const nonEmptyStringList: Form<string[]> = (raw) =>
-  Array.isArray(raw) && raw.length > 0 && raw.every(isNonEmpty) ? ok([...raw]) : fail('빈 값이 없는 비지 않은 문자열 목록이어야 한다')
+export const nonEmptyStringList: Form<string[]> = (raw) => (Array.isArray(raw) && raw.length > 0 && raw.every(isNonEmpty) ? ok([...raw]) : fail('빈 값이 없는 비지 않은 문자열 목록이어야 한다'))
 
 // 늘 통과한다. 목록이 아니면 빈 목록이고 문자열이 아닌 항목은 뺀다
 export const stringItems: Form<string[]> = (raw) => ok(Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : [])
@@ -149,8 +147,13 @@ export type ReviewSourceConfig = { author: string; kind?: 'table' | 'badges'; pa
 export const reviewSourceList: Form<ReviewSourceConfig[]> = (raw) => {
   if (!Array.isArray(raw)) return fail('목록이어야 한다')
   for (const item of raw) {
-    if (!isObject(item) || typeof item.author !== 'string' || !item.author || !['table', 'badges', undefined].includes(item.kind as string | undefined) ||
-      ['pattern', 'size_pattern', 'clean_pattern'].some((key) => item[key] !== undefined && typeof item[key] !== 'string')) {
+    if (
+      !isObject(item) ||
+      typeof item.author !== 'string' ||
+      !item.author ||
+      !['table', 'badges', undefined].includes(item.kind as string | undefined) ||
+      ['pattern', 'size_pattern', 'clean_pattern'].some((key) => item[key] !== undefined && typeof item[key] !== 'string')
+    ) {
       return fail('{author, kind, pattern, size_pattern, clean_pattern} 항목의 목록이어야 한다')
     }
   }
@@ -192,7 +195,9 @@ export const DEFAULT_STALL_TICKS: Readonly<Record<StallTickState, number>> = Obj
 // {"error": 0 이상의 정수, "idle": 0 이상의 정수}. 빠진 하위 키는 기본값으로 채운다. 모르는 하위 키는 이름 순 첫 키를 알린다
 export const stallTicksForm: Form<Record<StallTickState, number>> = (raw) => {
   if (!isObject(raw)) return fail('{"error": 틱 수, "idle": 틱 수} 객체여야 한다')
-  const unknown = Object.keys(raw).filter((key) => !Object.hasOwn(DEFAULT_STALL_TICKS, key)).sort()
+  const unknown = Object.keys(raw)
+    .filter((key) => !Object.hasOwn(DEFAULT_STALL_TICKS, key))
+    .sort()
   if (unknown.length > 0) return fail('모르는 키다', unknown[0])
   const ticks = { ...DEFAULT_STALL_TICKS }
   for (const key of Object.keys(DEFAULT_STALL_TICKS) as StallTickState[]) {
@@ -274,7 +279,11 @@ export const WORKER = {
 // 읽는 곳: lib/coordinator/events.ts 의 timeoutSec. 표는 객체인지만 보고, 모르는 이벤트와 그 이벤트의 값은 읽는 쪽이 configError 로 판정한다.
 // 표에서 모르는 이벤트를 막으면 검사표가 zod 의 unknown 문제 대신 value 문제를 내기 때문이다
 export const HOOKS = {
-  timeouts: computedBy(objectOf('이벤트 이름에서 초로 가는 객체여야 한다'), '이벤트마다 120초. before-merge, verify-merged, after-queue, after-deploy 는 1800초', '이벤트 이름에서 핸들러 시간 제한(초)으로 가는 객체'),
+  timeouts: computedBy(
+    objectOf('이벤트 이름에서 초로 가는 객체여야 한다'),
+    '이벤트마다 120초. before-merge, verify-merged, after-queue, after-deploy 는 1800초',
+    '이벤트 이름에서 핸들러 시간 제한(초)으로 가는 객체',
+  ),
 } as const satisfies SectionKeys
 
 // 읽는 곳: lib/records/knowledge.ts 의 configuredLayers, knowledgeSettings. 모두 틀린 값을 설정 오류로 막지 않는다.
@@ -282,7 +291,11 @@ export const HOOKS = {
 export const KNOWLEDGE = {
   repo: optional(orAbsent(trimmedText), '지식 후보는 모으기만 하고 넘기지 않는다', '맥락 문서 저장소의 경로나 이름. orch request send --to 와 같은 값이다'),
   layers: optional(anything, '층 값을 검사하지 않는다', '지식 후보에 적을 수 있는 층 이름 목록'),
-  search: optional(orAbsent(nonEmptyStringList), '모든 후보가 겹침 확인 못 함이다', '겹침 검색 argv. 맨 뒤에 주제를 붙여 맥락 문서 저장소 주 checkout 에서 부른다. 출력 한 줄은 `<층>/<파일>\\t<마지막 확인 날짜 또는 ->` 다'),
+  search: optional(
+    orAbsent(nonEmptyStringList),
+    '모든 후보가 겹침 확인 못 함이다',
+    '겹침 검색 argv. 맨 뒤에 주제를 붙여 맥락 문서 저장소 주 checkout 에서 부른다. 출력 한 줄은 `<층>/<파일>\\t<마지막 확인 날짜 또는 ->` 다',
+  ),
   search_timeout_sec: valued(orAbsent(positiveInt), DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_SEC, '겹침 검색 한 번의 시간 한도(초)'),
   stale_days: valued(orAbsent(positiveInt), DEFAULT_KNOWLEDGE_STALE_DAYS, '겹침 검색에 걸린 쪽의 마지막 확인이 이 날수보다 오래면 묶음 단계가 고침 후보를 만든다'),
 } as const satisfies SectionKeys
@@ -397,11 +410,15 @@ export const HEAVY = {
   // 맥 공용 대기열은 쓰지 않지만 heavy-slot 이 고정 자리 수 방식에서 경고에 읽고 틀린 값을 거절한다
   slots: { ...optional(positiveSafeInt, '읽지 않는다', '맥 공용 대기열은 자리 수를 맥 상태와 머신 설정으로 정해 이 값을 읽지 않는다. 지운다'), status: 'legacy' as const },
   // 값은 원본 객체다. 정규식은 꼴이 컴파일해 보고 compileHeavy 가 다시 만든다
-  weights: valued(mapOf('정규식에서 양의 정수로 가는 객체여야 한다', (value, source) => {
-    if (!isSafePositive(value)) return fail('양의 안전한 정수여야 한다')
-    const re = jsRegExp(source)
-    return typeof re === 'string' ? fail(`정규식으로 읽혀야 한다(${re})`) : ok(value)
-  }), {} as Record<string, number>, '정규식에서 그 명령이 쓰는 자리 수로 가는 객체. 맞지 않는 명령은 1 이다'),
+  weights: valued(
+    mapOf('정규식에서 양의 정수로 가는 객체여야 한다', (value, source) => {
+      if (!isSafePositive(value)) return fail('양의 안전한 정수여야 한다')
+      const re = jsRegExp(source)
+      return typeof re === 'string' ? fail(`정규식으로 읽혀야 한다(${re})`) : ok(value)
+    }),
+    {} as Record<string, number>,
+    '정규식에서 그 명령이 쓰는 자리 수로 가는 객체. 맞지 않는 명령은 1 이다',
+  ),
   local_only: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], 'macOS 전용 검사 명령의 JS 정규식 목록. 맞으면 remote.commands 에 맞아도 원격으로 보내지 않는다'),
 } as const satisfies SectionKeys
 
@@ -411,14 +428,30 @@ export const ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
 export type RemoteWhen = 'always' | 'busy'
 
 export const REMOTE = {
-  host: optional(matching(ALIAS_RE, 'ssh 별칭 하나여야 한다(영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 하이픈만 쓴다)'), '원격 실행이 꺼진다', '무거운 검사를 보낼 원격 호스트의 ssh 별칭. commands 와 함께 둔다'),
+  host: optional(
+    matching(ALIAS_RE, 'ssh 별칭 하나여야 한다(영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 하이픈만 쓴다)'),
+    '원격 실행이 꺼진다',
+    '무거운 검사를 보낼 원격 호스트의 ssh 별칭. commands 와 함께 둔다',
+  ),
   commands: optional(jsRegExpList('비지 않은 정규식 문자열의 비지 않은 목록이어야 한다', true), '원격 실행이 꺼진다', '원격으로 보낼 검사 명령의 JS 정규식 목록. host 와 함께 둔다'),
   when: valued(oneOf<RemoteWhen>(['always', 'busy'], 'always 나 busy 여야 한다'), 'always' as RemoteWhen, 'always 면 맥이 한가해도, busy 면 맥 상태가 닫혔을 때만 원격에서 돈다'),
   slots: valued(positiveSafeInt, REMOTE_SLOTS_DEFAULT, '그 호스트의 동시 실행 상한'),
   node: optional(matching(/^\d+(\.\d+){0,2}$/, '22 나 22.12 같은 node 버전 문자열이어야 한다'), '버전을 보지 않는다', '원격에 필요한 node 버전. 앞자리부터 맞지 않으면 맥에서 돈다'),
-  secrets: valued(listMatching(/^[A-Za-z_][A-Za-z0-9_]*$/, '환경 변수 이름 문자열의 목록이어야 한다'), [] as string[], '원격 검사에 필요한 비밀값의 환경 변수 이름 목록. 값은 보내지 않고 orch doctor 준비 목록에만 쓴다'),
-  jdk: optional(matching(/^[1-9]\d*$/, '21 같은 JDK 주 버전 문자열이어야 한다'), 'JDK 버전을 보지 않는다', '원격에 필요한 JDK 주 버전(21 처럼). 원격 java 의 주 버전이 다르거나 java 가 없으면 맥에서 돈다'),
-  browsers: valued(listMatching(/^[a-z][a-z0-9-]*$/, 'chromium 같은 Playwright 브라우저 이름 문자열의 목록이어야 한다'), [] as string[], '원격에 필요한 Playwright 브라우저 이름 목록. 의존성의 playwright-core 가 정한 리비전이 원격에 없으면 맥에서 돈다'),
+  secrets: valued(
+    listMatching(/^[A-Za-z_][A-Za-z0-9_]*$/, '환경 변수 이름 문자열의 목록이어야 한다'),
+    [] as string[],
+    '원격 검사에 필요한 비밀값의 환경 변수 이름 목록. 값은 보내지 않고 orch doctor 준비 목록에만 쓴다',
+  ),
+  jdk: optional(
+    matching(/^[1-9]\d*$/, '21 같은 JDK 주 버전 문자열이어야 한다'),
+    'JDK 버전을 보지 않는다',
+    '원격에 필요한 JDK 주 버전(21 처럼). 원격 java 의 주 버전이 다르거나 java 가 없으면 맥에서 돈다',
+  ),
+  browsers: valued(
+    listMatching(/^[a-z][a-z0-9-]*$/, 'chromium 같은 Playwright 브라우저 이름 문자열의 목록이어야 한다'),
+    [] as string[],
+    '원격에 필요한 Playwright 브라우저 이름 목록. 의존성의 playwright-core 가 정한 리비전이 원격에 없으면 맥에서 돈다',
+  ),
 } as const satisfies SectionKeys
 
 // 읽는 곳: core/reservations.ts 의 adrDirs(orch queue reserve --kind adr, spec-lint)
@@ -428,7 +461,11 @@ export const ADR = {
 
 // 읽는 곳: core/contracts.ts 의 contractSettings(lib/pr/contract-merge.ts). 두 키가 함께 있는지는 그 함수가 본다
 export const CONTRACTS = {
-  merge_command: optional<string>((raw) => (typeof raw === 'string' && raw.trim() !== '' ? ok(raw) : fail('비지 않은 문자열이어야 한다')), '자동으로 합치지 않는다', '계약 머리만 충돌한 PR 을 합치다 멈춘 워크트리에서 돌릴 명령. paths 와 함께 둔다'),
+  merge_command: optional<string>(
+    (raw) => (typeof raw === 'string' && raw.trim() !== '' ? ok(raw) : fail('비지 않은 문자열이어야 한다')),
+    '자동으로 합치지 않는다',
+    '계약 머리만 충돌한 PR 을 합치다 멈춘 워크트리에서 돌릴 명령. paths 와 함께 둔다',
+  ),
   paths: optional(regexpSourceList('|'), '계약 파일이 없다', '계약 파일의 Python 정규식. merge_command 와 함께 둔다'),
 } as const satisfies SectionKeys
 
@@ -439,16 +476,20 @@ const nonEmptyText = (value: unknown): FormResult<string> => (isNonEmpty(value) 
 
 export const MIGRATIONS = {
   dirs: optional(mapOf('객체여야 한다', repoDir), '마이그레이션을 보지 않는다', '모듈 이름에서 SQL 마이그레이션 폴더로 가는 객체. 번호 예약과 자동 머지가 쓴다'),
-  watch: valued(mapOf('객체여야 한다', (value) => {
-    if (!Array.isArray(value) || !value.every(isNonEmpty)) return fail('비지 않은 문자열 목록이어야 한다')
-    const dirs: string[] = []
-    for (const dir of value) {
-      const result = repoDir(dir)
-      if (!result.ok) return result
-      dirs.push(result.value)
-    }
-    return ok(dirs)
-  }), {} as Record<string, string[]>, '모듈 이름에서 추가로 감시할 폴더 목록으로 가는 객체(Java 마이그레이션)'),
+  watch: valued(
+    mapOf('객체여야 한다', (value) => {
+      if (!Array.isArray(value) || !value.every(isNonEmpty)) return fail('비지 않은 문자열 목록이어야 한다')
+      const dirs: string[] = []
+      for (const dir of value) {
+        const result = repoDir(dir)
+        if (!result.ok) return result
+        dirs.push(result.value)
+      }
+      return ok(dirs)
+    }),
+    {} as Record<string, string[]>,
+    '모듈 이름에서 추가로 감시할 폴더 목록으로 가는 객체(Java 마이그레이션)',
+  ),
   before: optional(mapOf('객체여야 한다', nonEmptyText), '머지 전 명령을 붙이지 않는다', '모듈 이름에서 마이그레이션 PR 을 머지하기 전에 돌릴 명령으로 가는 객체'),
   blocked_after_sec: valued(positiveNumber, DEFAULT_BLOCKED_AFTER_SEC, '낮은 번호 마이그레이션에 막혀 기다린 시간이 이 초를 넘으면 MIGRATION-BLOCKED 를 낸다', nullMeans('기본값을 쓴다')),
 } as const satisfies SectionKeys
@@ -472,7 +513,9 @@ function rulesOf<T>(known: readonly string[], item: (raw: Record<string, unknown
     const out: T[] = []
     for (const [i, entry] of raw.entries()) {
       if (!isObject(entry)) return fail('객체여야 한다', `[${i}]`)
-      const extra = Object.keys(entry).filter((key) => !known.includes(key)).sort()
+      const extra = Object.keys(entry)
+        .filter((key) => !known.includes(key))
+        .sort()
       if (extra.length > 0) return fail('모르는 키다', `[${i}].${extra[0]}`)
       const result = item(entry)
       if (!result.ok) return fail(result.reason, result.at === undefined ? `[${i}]` : `[${i}].${result.at}`)
@@ -548,8 +591,7 @@ export const DEFAULT_WAIT_EVENT_TIMEOUT_SEC = 60
 export const MAX_WAIT_EVENT_TIMEOUT_SEC = 600
 export type WaitEvent = { command: string; timeoutSec: number }
 
-export type TaskAdapter = { kind: 'dooray'; name: '두레이'; host: string; webUrl: string; project: string }
-  | { kind: 'url-template'; name: string; host: string; url: string }
+export type TaskAdapter = { kind: 'dooray'; name: '두레이'; host: string; webUrl: string; project: string } | { kind: 'url-template'; name: string; host: string; url: string }
 export const TASK_ADAPTER_KEYS = { dooray: ['adapter', 'web_url', 'project'], 'url-template': ['adapter', 'url', 'name'] } as const
 
 // 생략하면 판정 함수가 기본값을 따로 채우는 키. show --all 에는 그 기본값을 보여 준다
@@ -593,7 +635,9 @@ const taskAdapter: Form<TaskAdapter> = (raw) => {
   const kind = raw.adapter
   if (typeof kind !== 'string' || !Object.hasOwn(TASK_ADAPTER_KEYS, kind)) return fail(`${Object.keys(TASK_ADAPTER_KEYS).join(' 나 ')} 여야 한다`, 'adapter')
   const keys: readonly string[] = TASK_ADAPTER_KEYS[kind as keyof typeof TASK_ADAPTER_KEYS]
-  const extra = Object.keys(raw).filter((key) => !keys.includes(key)).sort()
+  const extra = Object.keys(raw)
+    .filter((key) => !keys.includes(key))
+    .sort()
   if (extra.length > 0) return fail('모르는 키다', extra[0])
   if (kind === 'dooray') {
     const web = adapterText(raw.web_url, 'web_url')
@@ -622,7 +666,9 @@ const waitEvents: Form<Record<string, WaitEvent>> = (raw) => {
   for (const [name, entry] of Object.entries(raw)) {
     if (!WAIT_EVENT_NAME.test(name)) return fail('사건 이름은 영문 소문자나 숫자로 시작하고 영문 소문자, 숫자, 하이픈만 쓰는 32자 이하여야 한다', name)
     if (!isObject(entry)) return fail('객체여야 한다', name)
-    const extra = Object.keys(entry).filter((key) => key !== 'command' && key !== 'timeout_sec').sort()
+    const extra = Object.keys(entry)
+      .filter((key) => key !== 'command' && key !== 'timeout_sec')
+      .sort()
     if (extra.length > 0) return fail('모르는 키다', `${name}.${extra[0]}`)
     if (typeof entry.command !== 'string' || !entry.command.trim()) return fail('비지 않은 문자열이어야 한다', `${name}.command`)
     const timeout = entry.timeout_sec ?? DEFAULT_WAIT_EVENT_TIMEOUT_SEC
@@ -647,7 +693,10 @@ export const BOARD = {
   // 생략하면 판정 함수가 null 을 돌려주고 부르는 쪽이 DEFAULT_STEPS 를 쓴다
   steps: shown(optional(boardSteps, '', '띄울 때 만드는 보드 마일스톤 단계. 지시서의 ## 보드 단계 절이 앞선다'), DEFAULT_STEP_LINES),
   // 생략하면 판정 함수가 null 을 돌려주고 부르는 쪽이 DEFAULT_DONE_AFTER 를 쓴다
-  done_after: shown(optional(oneOf(DONE_KINDS, `${DONE_KINDS.join(', ')} 중 하나여야 한다`), '', '마지막 PR 이 이 사건 단계에 닿으면 보드 항목을 done 으로 바꾼다. merge, deploy, release'), DEFAULT_DONE_AFTER),
+  done_after: shown(
+    optional(oneOf(DONE_KINDS, `${DONE_KINDS.join(', ')} 중 하나여야 한다`), '', '마지막 PR 이 이 사건 단계에 닿으면 보드 항목을 done 으로 바꾼다. merge, deploy, release'),
+    DEFAULT_DONE_AFTER,
+  ),
   task_line: computedBy(taskLine, '"두레이 업무: <프로젝트>/<번호>" 줄을 읽는 내장 정규식', '지시서에서 업무 번호(?<number>)와 제목(?<title>)을 읽는 정규식'),
   auto_advance: valued(bool, true, 'false 면 STEP-READY 를 끄고 orch board auto-check 가 거절한다'),
   wait_events: optional(waitEvents, '사건 대기 줄을 확인하지 않는다', `사건 이름에서 {command, timeout_sec} 로 가는 객체. timeout_sec 기본은 ${DEFAULT_WAIT_EVENT_TIMEOUT_SEC}`),
@@ -855,15 +904,14 @@ const sharedGroups: Form<SharedGroup[]> = (raw) => {
 // 단위 이름이 둘 이상인 문자열 목록의 목록. 이름은 비지 않고 쉼표가 없다. nonEmpty 면 빈 목록을 거절한다
 function unitGroups(nonEmpty: boolean): Form<string[][]> {
   return (raw) => {
-    const ok_ = Array.isArray(raw) && (!nonEmpty || raw.length > 0) &&
-      raw.every((group) => Array.isArray(group) && group.length >= 2 && group.every((member) => isNonEmpty(member) && !member.includes(',')))
+    const ok_ =
+      Array.isArray(raw) && (!nonEmpty || raw.length > 0) && raw.every((group) => Array.isArray(group) && group.length >= 2 && group.every((member) => isNonEmpty(member) && !member.includes(',')))
     return ok_ ? ok((raw as string[][]).map((group) => [...group])) : fail('단위 이름이 둘 이상인 문자열 목록의 목록이어야 한다')
   }
 }
 
 // 비지 않은 한 줄의 체크 이름. 값은 적힌 그대로다
-const holdCheck: Form<string> = (raw) =>
-  typeof raw === 'string' && raw.trim() && !/[\r\n]/.test(raw) ? ok(raw) : fail('비지 않은 한 줄의 체크 이름이어야 한다')
+const holdCheck: Form<string> = (raw) => (typeof raw === 'string' && raw.trim() && !/[\r\n]/.test(raw) ? ok(raw) : fail('비지 않은 한 줄의 체크 이름이어야 한다'))
 
 // queue.bot_prs 의 규칙. 작성자는 core/bot-prs.ts 의 matchesRule 이 비교할 수 있게 다듬는다
 export type BotPrRule = { author: string; head: RegExp; headText: string; afterMin: number }
@@ -871,12 +919,20 @@ const BOT_PR_KEYS = ['author', 'head', 'after_min']
 
 // 앞의 `app/` 와 뒤의 `[bot]` 을 뗀다. gh pr list 는 GitHub App 작성자를 `app/<이름>` 으로, REST 는 `<이름>[bot]` 으로 낸다
 export function botLogin(login: string): string {
-  return login.trim().replace(/^app\//, '').replace(/\[bot\]$/, '')
+  return login
+    .trim()
+    .replace(/^app\//, '')
+    .replace(/\[bot\]$/, '')
 }
 
 // `*` 만 아무 글자로 읽고 나머지 글자는 그대로 비교한다
 function globRegExp(glob: string): RegExp {
-  return new RegExp(`^${glob.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`)
+  return new RegExp(
+    `^${glob
+      .split('*')
+      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+      .join('.*')}$`,
+  )
 }
 
 const botPrRules: Form<BotPrRule[]> = (raw) => {
@@ -884,7 +940,9 @@ const botPrRules: Form<BotPrRule[]> = (raw) => {
   const rules: BotPrRule[] = []
   for (const [i, entry] of raw.entries()) {
     if (!isObject(entry)) return fail('객체여야 한다', `[${i}]`)
-    const extra = Object.keys(entry).filter((key) => !BOT_PR_KEYS.includes(key)).sort()
+    const extra = Object.keys(entry)
+      .filter((key) => !BOT_PR_KEYS.includes(key))
+      .sort()
     if (extra.length > 0) return fail('모르는 키다', `[${i}].${extra[0]}`)
     const { author, head, after_min } = entry
     if (typeof author !== 'string' || !author.trim()) return fail('비지 않은 문자열이어야 한다', `[${i}].author`)
@@ -905,13 +963,14 @@ const INTEGRATION_KEYS = ['paths', 'command', 'modules']
 function globSource(glob: string): string | null {
   const pieces = glob.split(MODULE_MARK)
   if (pieces.length !== 2) return null
-  const part = (value: string): string => value.replace(/\*\*\/|\*\*|[*?]|[.+^${}()|[\]\\]/g, (match) => {
-    if (match === '**/') return '(?:.*/)?'
-    if (match === '**') return '.*'
-    if (match === '*') return '[^/]*'
-    if (match === '?') return '[^/]'
-    return `\\${match}`
-  })
+  const part = (value: string): string =>
+    value.replace(/\*\*\/|\*\*|[*?]|[.+^${}()|[\]\\]/g, (match) => {
+      if (match === '**/') return '(?:.*/)?'
+      if (match === '**') return '.*'
+      if (match === '*') return '[^/]*'
+      if (match === '?') return '[^/]'
+      return `\\${match}`
+    })
   return `^${part(pieces[0])}([^/]+)${part(pieces[1])}$`
 }
 
@@ -920,7 +979,9 @@ const integrationRules: Form<IntegrationRule[]> = (raw) => {
   const rules: IntegrationRule[] = []
   for (const [i, rule] of raw.entries()) {
     if (!isObject(rule)) return fail('{ paths, command, modules? } 객체여야 한다', `[${i}]`)
-    const extra = Object.keys(rule).filter((name) => !INTEGRATION_KEYS.includes(name)).sort()
+    const extra = Object.keys(rule)
+      .filter((name) => !INTEGRATION_KEYS.includes(name))
+      .sort()
     if (extra.length > 0) return fail('모르는 키다', `[${i}].${extra[0]}`)
     const paths = typeof rule.paths === 'string' ? [rule.paths] : rule.paths
     if (!Array.isArray(paths) || paths.length === 0 || !paths.every(isNonEmpty)) return fail('비지 않은 glob 문자열이나 그 목록이어야 한다', `[${i}].paths`)
@@ -953,7 +1014,10 @@ export const QUEUE = {
   verify_merged_when: valued(nonEmptyQueueText, 'overlap', '합친 사본 검사를 언제 할지. overlap, code, always'),
   docs_glob: { ...optional(joinedText(','), '문서 PR 도 다른 PR 과 같게 검사한다', '검사 없이 머지할 문서 파일 glob'), readers: { [REFRESH]: strictJoined(',', false) } },
   method: valued(nonEmptyQueueText, 'merge', '머지 방식. merge, squash, rebase'),
-  up_to_date_when: { ...valued<string>(nonEmptyQueueText, 'always', 'base 최신화를 요구할 때. always 나 overlap(require_up_to_date 가 true 일 때)'), readers: { [REFRESH]: nullAsAbsent(oneOf<UpToDateWhen>(['always', 'overlap'], 'always, overlap 중 하나여야 한다')) } },
+  up_to_date_when: {
+    ...valued<string>(nonEmptyQueueText, 'always', 'base 최신화를 요구할 때. always 나 overlap(require_up_to_date 가 true 일 때)'),
+    readers: { [REFRESH]: nullAsAbsent(oneOf<UpToDateWhen>(['always', 'overlap'], 'always, overlap 중 하나여야 한다')) },
+  },
   shared_paths: { ...optional(joinedText('|'), '공용 파일이 없다', 'overlap 판정에서 모든 단위가 함께 쓰는 파일의 Python 정규식'), readers: { [REFRESH]: strictJoined('|', true) } },
   shared_groups: optional(sharedGroups, '묶음이 없다', '이름에서 정규식으로 가는 객체. PR 과 base 가 같은 묶음을 바꿨을 때만 겹침이다'),
   unit_prefix: { ...valued(nonEmptyQueueText, 'modules/', 'overlap 판정에서 폴더 하나를 단위로 보는 경로 접두'), readers: { [REFRESH]: nullAsAbsent(nonEmptyQueueText) } },
@@ -976,7 +1040,10 @@ export const QUEUE = {
       request_after_sec: { text: '믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초', default: { kind: 'value', value: DEFAULT_REVIEW_REQUEST_AFTER_SEC } },
       gate_request_after_sec: { text: '머지 전 검사가 믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초', default: { kind: 'value', value: DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC } },
       max_rounds: { text: '믿는 봇 영수증으로 세는 리뷰 회차 상한. 첫 리뷰를 포함한다', default: { kind: 'value', value: DEFAULT_REVIEW_MAX_ROUNDS } },
-      on_cap: { text: '상한과 같은 회차에 새 지적이 있을 때 넘기는 쪽. human 은 사람 판단(--review-cap-ack)을 기다리고, coordinator 는 지적을 고치고 스레드를 해결한 뒤 지금 HEAD 를 가리키는 코디네이터 확인 댓글이 있으면 넘긴다', default: { kind: 'value', value: DEFAULT_REVIEW_ON_CAP } },
+      on_cap: {
+        text: '상한과 같은 회차에 새 지적이 있을 때 넘기는 쪽. human 은 사람 판단(--review-cap-ack)을 기다리고, coordinator 는 지적을 고치고 스레드를 해결한 뒤 지금 HEAD 를 가리키는 코디네이터 확인 댓글이 있으면 넘긴다',
+        default: { kind: 'value', value: DEFAULT_REVIEW_ON_CAP },
+      },
     },
   }),
   hold_check: optional(holdCheck, '보류 검사를 따로 보지 않는다', 'PR 본문의 머지 보류 줄과 대조할 검사 이름'),

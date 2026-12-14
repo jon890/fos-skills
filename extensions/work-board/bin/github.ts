@@ -9,8 +9,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
-export const PR_ARGS = ['pr', 'list', '--state', 'open', '--limit', '30', '--json',
-  'number,title,isDraft,mergeStateStatus,headRefName,statusCheckRollup,author']
+export const PR_ARGS = ['pr', 'list', '--state', 'open', '--limit', '30', '--json', 'number,title,isDraft,mergeStateStatus,headRefName,statusCheckRollup,author']
 export const URL_ARGS = ['repo', 'view', '--json', 'url', '--jq', '.url']
 
 const queries: Record<string, string[]> = { prs: PR_ARGS, url: URL_ARGS }
@@ -59,7 +58,14 @@ export function main(argv: string[], io: GithubIo): number {
 
 if (import.meta.main) {
   process.exitCode = main(process.argv.slice(2), {
-    cwd: process.cwd(), env: process.env, gh,
-    stdout: (text) => { process.stdout.write(text) }, stderr: (text) => { process.stderr.write(text) },
+    cwd: process.cwd(),
+    env: process.env,
+    gh,
+    stdout: (text) => {
+      process.stdout.write(text)
+    },
+    stderr: (text) => {
+      process.stderr.write(text)
+    },
   })
 }

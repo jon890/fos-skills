@@ -17,7 +17,10 @@ type Ctr = { image: string; id: string }
 function rules(images: Img[], containers: Ctr[], opts: { resolves?: Record<string, boolean>; inspectContainers?: string } = {}): FakeRule[] {
   const out: FakeRule[] = [
     { args: ['ps', '-a', '--no-trunc', '--format'], stdout: containers.map((c) => JSON.stringify({ Image: c.image })).join('\n') + (containers.length ? '\n' : '') },
-    { args: ['images', '--no-trunc', '--format'], stdout: images.map((i) => JSON.stringify({ Repository: i.repo, Tag: i.tag, ID: i.id, Size: i.size ?? '10MB', CreatedSince: i.since ?? '2 weeks ago' })).join('\n') + (images.length ? '\n' : '') },
+    {
+      args: ['images', '--no-trunc', '--format'],
+      stdout: images.map((i) => JSON.stringify({ Repository: i.repo, Tag: i.tag, ID: i.id, Size: i.size ?? '10MB', CreatedSince: i.since ?? '2 weeks ago' })).join('\n') + (images.length ? '\n' : ''),
+    },
     { args: ['ps', '-aq', '--no-trunc'], stdout: containers.map((c) => c.id).join('\n') + (containers.length ? '\n' : '') },
   ]
   if (containers.length) out.push({ args: ['inspect', ...containers.map((c) => c.id)], stdout: opts.inspectContainers ?? JSON.stringify(containers.map((c) => ({ Image: c.id }))) })
@@ -71,8 +74,21 @@ describe('분류와 출력', () => {
       { repo: 'localhost:5000/app', tag: 'latest', id: sha('b'), created: new Date(now - 90 * 24 * HOUR) },
       { repo: 'a/b', tag: '1', id: sha('c'), created: new Date(now - 90 * 24 * HOUR) },
     ]
-    const { run } = setup(images, [{ image: 'alpine', id: 'x1' }, { image: 'localhost:5000/app', id: 'x2' }, { image: 'a/b@sha256:ff', id: 'x3' }])
-    const got = run().stdout.split('\n').filter(Boolean).map((l) => l.split(/\s{2,}|\s(?=\S+:)/)[0].trim().split(' ')[0])
+    const { run } = setup(images, [
+      { image: 'alpine', id: 'x1' },
+      { image: 'localhost:5000/app', id: 'x2' },
+      { image: 'a/b@sha256:ff', id: 'x3' },
+    ])
+    const got = run()
+      .stdout.split('\n')
+      .filter(Boolean)
+      .map(
+        (l) =>
+          l
+            .split(/\s{2,}|\s(?=\S+:)/)[0]
+            .trim()
+            .split(' ')[0],
+      )
     assert.deepEqual(got, ['사용', '사용', '미사용'])
   })
 
@@ -159,7 +175,16 @@ describe('--json-out', () => {
     const data = JSON.parse(readFileSync(out, 'utf8'))
     assert.equal(data.context, 'orbstack')
     assert.equal(data.recent_hours, 24)
-    assert.deepEqual(data.images[0], { class: '사용 중', size: '8MB', size_bytes: 8_000_000, ref: 'alpine:latest', rmi: 'alpine:latest', id: 'a'.repeat(12), created: '2026-01-02T03:04:05.123456789Z', created_since: '2 weeks ago' })
+    assert.deepEqual(data.images[0], {
+      class: '사용 중',
+      size: '8MB',
+      size_bytes: 8_000_000,
+      ref: 'alpine:latest',
+      rmi: 'alpine:latest',
+      id: 'a'.repeat(12),
+      created: '2026-01-02T03:04:05.123456789Z',
+      created_since: '2 weeks ago',
+    })
     assert.equal(data.images[1].class, '미사용')
     assert.equal(data.images[1].rmi, 'c'.repeat(12))
     assert.equal(data.images[1].size_bytes, 1_200_000_000)
@@ -202,7 +227,10 @@ describe('docker 상태와 옵션', () => {
   test('컨테이너가 없으면 docker inspect 를 컨테이너 ID 로 부르지 않는다', () => {
     const { run, docker } = setup([{ repo: 'a', tag: '1', id: sha('a'), created: new Date(0) }])
     run()
-    assert.deepEqual(docker.calls().map((c) => c.argv.slice(0, 2).join(' ')), ['ps -a', 'images --no-trunc', 'ps -aq', 'inspect sha256:' + 'a'.repeat(64), 'image inspect'])
+    assert.deepEqual(
+      docker.calls().map((c) => c.argv.slice(0, 2).join(' ')),
+      ['ps -a', 'images --no-trunc', 'ps -aq', 'inspect sha256:' + 'a'.repeat(64), 'image inspect'],
+    )
   })
 
   test('모르는 옵션과 실수가 아닌 값은 사용법 오류 2 다', () => {

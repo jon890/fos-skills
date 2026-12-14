@@ -69,7 +69,12 @@ export function notifyAddress(repo: string, terminal: string | undefined, closed
     if (state === true) known.add(issue)
     return state
   }
-  const targets = addressTargets(repo, config.value.peers.map((p) => p.id), isClosed, (id) => memo.told[id] === terminal)
+  const targets = addressTargets(
+    repo,
+    config.value.peers.map((p) => p.id),
+    isClosed,
+    (id) => memo.told[id] === terminal,
+  )
   const lines: string[] = []
   for (const id of targets) {
     const peer = config.value.peers.find((p) => p.id === id)

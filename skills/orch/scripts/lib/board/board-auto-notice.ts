@@ -35,13 +35,15 @@ const isLine = (value: unknown): value is Line => isObject(value) && typeof valu
 export function autoNoticeLine(id: string, record: AutoRecord): string {
   const before = record.before?.lines ?? {}
   const after = record.after?.lines ?? {}
-  const numbers = Object.keys(after).filter((key) => !key.startsWith('rest')).sort((a, b) => Number(a) - Number(b))
+  const numbers = Object.keys(after)
+    .filter((key) => !key.startsWith('rest'))
+    .sort((a, b) => Number(a) - Number(b))
   const closed = numbers.flatMap((key) => {
     const was = before[key]
     const now = after[key]
     return isLine(was) && isLine(now) && !was.done && now.done ? [now.text] : []
   })
-  const added = numbers.flatMap((key) => (before[key] === null || before[key] === undefined) && isLine(after[key]) ? [(after[key] as Line).text] : [])
+  const added = numbers.flatMap((key) => ((before[key] === null || before[key] === undefined) && isLine(after[key]) ? [(after[key] as Line).text] : []))
   // PR 줄(되돌리기 기록의 칸 `pr-row:<줄 id>`)도 같은 자리에 적는다. 머지됨이 된 줄은 끝낸 쪽, 새로 생긴 줄은 더한 쪽이다
   const rowsBefore = record.before?.fields ?? {}
   const rowsAfter = record.after?.fields ?? {}
@@ -87,33 +89,40 @@ export function notifyAuto(repo: string, board: string, run: string | null, send
   }
   mkdirSync(dirname(file), { recursive: true })
   const sent: string[] = []
-  withFileLock(file, () => {
-    const notified = readNotified(file)
-    const ids = new Set(items.map((item) => String(item.id)))
-    let changed = false
-    for (const key of Object.keys(notified)) {
-      if (key.startsWith(`${real}#`) && !ids.has(key.slice(real.length + 1))) { delete notified[key]; changed = true }
-    }
-    for (const item of recorded) {
-      const id = String(item.id)
-      const record = item['auto-undo'] as AutoRecord
-      const key = `${real}#${id}`
-      const stamp = `${record.kind}:${record.pr}@${record.at}`
-      if (notified[key] === stamp || !mine(item)) continue
-      try {
-        send('BOARD-AUTO', Number(record.pr) || null, autoNoticeLine(id, record), run)
-      } catch {
-        continue
+  withFileLock(
+    file,
+    () => {
+      const notified = readNotified(file)
+      const ids = new Set(items.map((item) => String(item.id)))
+      let changed = false
+      for (const key of Object.keys(notified)) {
+        if (key.startsWith(`${real}#`) && !ids.has(key.slice(real.length + 1))) {
+          delete notified[key]
+          changed = true
+        }
       }
-      notified[key] = stamp
-      sent.push(id)
-      changed = true
-    }
-    if (changed) {
-      const tmp = `${file}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify(notified))
-      renameSync(tmp, file)
-    }
-  }, { waitMs: 0, staleMs: 180_000 })
+      for (const item of recorded) {
+        const id = String(item.id)
+        const record = item['auto-undo'] as AutoRecord
+        const key = `${real}#${id}`
+        const stamp = `${record.kind}:${record.pr}@${record.at}`
+        if (notified[key] === stamp || !mine(item)) continue
+        try {
+          send('BOARD-AUTO', Number(record.pr) || null, autoNoticeLine(id, record), run)
+        } catch {
+          continue
+        }
+        notified[key] = stamp
+        sent.push(id)
+        changed = true
+      }
+      if (changed) {
+        const tmp = `${file}.${process.pid}.tmp`
+        writeFileSync(tmp, JSON.stringify(notified))
+        renameSync(tmp, file)
+      }
+    },
+    { waitMs: 0, staleMs: 180_000 },
+  )
   return sent
 }

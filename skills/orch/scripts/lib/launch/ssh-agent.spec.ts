@@ -78,7 +78,9 @@ describe('configureSshAgent', () => {
   test('공백이 든 소켓 경로도 ssh 가 읽는 한 낱말이 된다', () => {
     configureSshAgent(wt, '/tmp/a b/agent.sock')
     const cmd = g(wt, 'config', '--get', 'core.sshCommand').stdout.trim()
-    const words = spawnSync('sh', ['-c', `printf '%s\\n' ${cmd}`], { encoding: 'utf8' }).stdout.trim().split('\n')
+    const words = spawnSync('sh', ['-c', `printf '%s\\n' ${cmd}`], { encoding: 'utf8' })
+      .stdout.trim()
+      .split('\n')
     assert.deepEqual(words, ['ssh', '-o', 'IdentityAgent="/tmp/a b/agent.sock"'])
   })
 
@@ -118,7 +120,11 @@ describe('shellSshAgentLines', () => {
     assert.match(lines.join('\n'), /SSH-AGENT-MISSING/)
     assert.match(lines.join('\n'), /core.sshCommand/)
   })
-  for (const [code, marker] of [[0, ''], [1, 'SSH-AGENT-NO-KEY'], [2, 'SSH-AGENT-UNAVAILABLE']] as const) {
+  for (const [code, marker] of [
+    [0, ''],
+    [1, 'SSH-AGENT-NO-KEY'],
+    [2, 'SSH-AGENT-UNAVAILABLE'],
+  ] as const) {
     test(`ssh-add 종료 코드 ${code} 를 구분하고 키 정보는 내보내지 않는다`, () => {
       const fake = fakeBin(tmp, 'ssh-add', [{ args: ['-l'], code, stdout: 'PRIVATE-KEY-DETAIL', stderr: 'PRIVATE-ERROR' }])
       const lines = shellSshAgentLines({ ...process.env, PATH: `${tmp}:${process.env.PATH}`, SSH_AUTH_SOCK: '/tmp/test.sock' })

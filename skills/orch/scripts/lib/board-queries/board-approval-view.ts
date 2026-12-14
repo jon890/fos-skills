@@ -3,8 +3,10 @@
 import { httpsLink } from '../../core/approvals.ts'
 import type { Approval } from '../../core/approvals.ts'
 
-type BoardApproval = Pick<Approval, 'id' | 'version' | 'kind' | 'title' | 'createdAt' |
-  'terminal' | 'item' | 'step' | 'then' | 'real' | 'command' | 'links'> & { preview: { path: string } | null; run?: string }
+type BoardApproval = Pick<Approval, 'id' | 'version' | 'kind' | 'title' | 'createdAt' | 'terminal' | 'item' | 'step' | 'then' | 'real' | 'command' | 'links'> & {
+  preview: { path: string } | null
+  run?: string
+}
 type ApprovalView = { open: BoardApproval[]; error?: never } | { open?: never; error: string }
 
 function openApprovals(source: string): ApprovalView {
@@ -21,7 +23,17 @@ function openApprovals(source: string): ApprovalView {
     .filter((e): e is Approval => e && e.state === 'open' && typeof e.id === 'string' && Number.isInteger(e.version) && typeof e.title === 'string')
     .sort((a, b) => a.version - b.version)
     .map(({ id, version, kind, title, createdAt, run, terminal, item, step, then, real, command, preview, links }) => ({
-      id, version, kind, title, createdAt, terminal, item, step, then, real, command,
+      id,
+      version,
+      kind,
+      title,
+      createdAt,
+      terminal,
+      item,
+      step,
+      then,
+      real,
+      command,
       // 창은 저장 검사를 거치지 않은 파일도 읽으므로 https 주소만 링크로 넘긴다. 링크 칸이 없는 옛 기록은 빈 배열이다
       links: Array.isArray(links) ? links.filter((link): link is string => typeof link === 'string' && httpsLink(link)) : [],
       ...(id.startsWith('decision-') && typeof run === 'string' ? { run } : {}),
@@ -36,14 +48,8 @@ type BoardFiles = {
 }
 
 // 주 checkout 을 바꾸거나 창을 열 때 만든다. 파일을 읽는 동안에는 같은 경로를 쓴다.
-export async function boardApprovalReader(
-  repo: string,
-  pluginRoot: string,
-  run: (argv: string[]) => Promise<string>,
-  files: BoardFiles,
-): Promise<() => Promise<ApprovalView>> {
-  const file = (await run(['node', '--disable-warning=ExperimentalWarning',
-    pluginRoot + '/skills/orch/scripts/lib/board-queries/board-approvals.ts', repo])).trim()
+export async function boardApprovalReader(repo: string, pluginRoot: string, run: (argv: string[]) => Promise<string>, files: BoardFiles): Promise<() => Promise<ApprovalView>> {
+  const file = (await run(['node', '--disable-warning=ExperimentalWarning', pluginRoot + '/skills/orch/scripts/lib/board-queries/board-approvals.ts', repo])).trim()
   if (!file.startsWith('/')) throw new Error('승인 파일 경로를 찾지 못했어요')
-  return async () => await files.exists(file) ? openApprovals(await files.read(file)) : { open: [] }
+  return async () => ((await files.exists(file)) ? openApprovals(await files.read(file)) : { open: [] })
 }

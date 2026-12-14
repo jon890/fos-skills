@@ -67,8 +67,38 @@ const CSS_COMMENT = /\/\*[\s\S]*?\*\//g
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*\.html$/
 // --text 에서 줄을 나누는 요소
 const BLOCK = new Set([
-  'address', 'article', 'aside', 'blockquote', 'caption', 'dd', 'details', 'div', 'dl', 'dt', 'figcaption', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header',
-  'li', 'main', 'nav', 'ol', 'p', 'section', 'summary', 'table', 'td', 'th', 'tr', 'ul', 'br',
+  'address',
+  'article',
+  'aside',
+  'blockquote',
+  'caption',
+  'dd',
+  'details',
+  'div',
+  'dl',
+  'dt',
+  'figcaption',
+  'footer',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'header',
+  'li',
+  'main',
+  'nav',
+  'ol',
+  'p',
+  'section',
+  'summary',
+  'table',
+  'td',
+  'th',
+  'tr',
+  'ul',
+  'br',
 ])
 const HIDDEN = new Set(['script', 'style', 'code', 'pre', 'template'])
 // 안쪽을 태그로 읽지 않는 요소. script, style, xmp, iframe, noembed, noframes 는 원문 그대로, title, textarea 는 문자 참조만 푼다.
@@ -100,7 +130,10 @@ function write(fd: 1 | 2, text: string): void {
 
 // ── 문자 참조 ──
 
-const CP1252 = [0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f, 0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178]
+const CP1252 = [
+  0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f, 0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122,
+  0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178,
+]
 
 function invalidCodepoint(num: number): boolean {
   return (num >= 0x1 && num <= 0x8) || num === 0xb || (num >= 0xe && num <= 0x1f) || (num >= 0x7f && num <= 0x9f) || (num >= 0xfdd0 && num <= 0xfdef) || (num & 0xfffe) === 0xfffe
@@ -328,9 +361,7 @@ class Checker {
     for (const [key, value] of attrs) a.set(key, value ?? '')
     let names = RESOURCE_ATTRS[tag] ?? []
     const inSvg = tag === 'svg' || this.stack.some((element) => element.tag === 'svg')
-    const stylesheetLink = tag === 'link' && !inSvg
-      && /^[\t\n\r\f ]*stylesheet[\t\n\r\f ]*$/i.test(a.get('rel') ?? '')
-      && attrs.filter(([name]) => name === 'href' || name === 'rel').length === 2
+    const stylesheetLink = tag === 'link' && !inSvg && /^[\t\n\r\f ]*stylesheet[\t\n\r\f ]*$/i.test(a.get('rel') ?? '') && attrs.filter(([name]) => name === 'href' || name === 'rel').length === 2
     if (inSvg && tag !== 'a') names = [...new Set([...names, 'href', 'xlink:href'])]
     if (tag === 'input' && (a.get('type') ?? '').toLowerCase() === 'image') names = ['src']
     if (tag === 'meta' && (a.get('http-equiv') ?? '').toLowerCase() === 'refresh' && (a.get('content') ?? '').toLowerCase().includes('url=')) {
@@ -490,7 +521,12 @@ export function mdSafe(line: string): string {
 
 function findKoreanCheck(): string | null {
   const here = resolve(import.meta.dirname, '..')
-  for (const base of [process.env.KOREAN_CHECK ?? '', join(here, '..', 'korean-check'), join(here, '..', '..', 'export-only-skills', 'korean-check'), join(homedir(), '.claude', 'skills', 'korean-check')]) {
+  for (const base of [
+    process.env.KOREAN_CHECK ?? '',
+    join(here, '..', 'korean-check'),
+    join(here, '..', '..', 'export-only-skills', 'korean-check'),
+    join(homedir(), '.claude', 'skills', 'korean-check'),
+  ]) {
     const script = join(base, 'scripts', 'check.ts')
     if (base && existsSync(script) && statSync(script).isFile()) return script
   }

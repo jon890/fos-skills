@@ -14,10 +14,13 @@ function session(stored: Map<string, unknown>, where: { root?: string | (() => n
   return {
     state: {
       get: async (ref) => ({ value: stored.get(ref.plugin + '/' + ref.key), version: 1 }),
-      set: async (ref, value) => { stored.set(ref.plugin + '/' + ref.key, value); return { isSet: true, version: 2 } },
+      set: async (ref, value) => {
+        stored.set(ref.plugin + '/' + ref.key, value)
+        return { isSet: true, version: 2 }
+      },
     },
     session: {
-      root: async () => typeof where.root === 'function' ? where.root() : where.root,
+      root: async () => (typeof where.root === 'function' ? where.root() : where.root),
       cwd: async () => where.cwd,
     },
   }
@@ -44,6 +47,8 @@ test('/clear 나 압축으로 세션 상태가 비어도 cd 한 폴더가 아니
 
 test('root 를 주지 않는 host 에서는 작업 폴더로 정한다', async () => {
   const { startFolder } = await freshStartFolder()
-  const failing = () => { throw new TypeError('root is not a function') }
+  const failing = () => {
+    throw new TypeError('root is not a function')
+  }
   assert.equal(await startFolder(session(new Map(), { root: failing, cwd: '/b' })), '/b')
 })

@@ -116,9 +116,9 @@ export function fragmentDoctorLines(dir: string): string[] {
   try {
     const { text, edits } = inspectFragments(file)
     if (text !== null) updatedText(text, edits)
-    return edits.flatMap((edit) => edit.before === edit.after
-      ? [`FRAGMENT-OK ${fragmentLocation(file, edit)}`]
-      : [`FRAGMENT-STALE ${fragmentLocation(file, edit)}`, `  ${orchWord()} fragments sync --repo ${shQuote(root)}`])
+    return edits.flatMap((edit) =>
+      edit.before === edit.after ? [`FRAGMENT-OK ${fragmentLocation(file, edit)}`] : [`FRAGMENT-STALE ${fragmentLocation(file, edit)}`, `  ${orchWord()} fragments sync --repo ${shQuote(root)}`],
+    )
   } catch (error) {
     return [fragmentError(file, error)]
   }

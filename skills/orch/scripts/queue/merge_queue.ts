@@ -337,12 +337,15 @@ async function claimedMain(argv: string[]): Promise<number> {
     const opts = parseArgs(argv)
     const repoProblem = repoArgProblem(opts.repo)
     if (repoProblem) throw new Usage(repoProblem)
-    const mainGuard = guardWrite(opts.repo, 'queue run', opts.notMain, { prs: opts.items.map(item => item.split(':')[0]) })
+    const mainGuard = guardWrite(opts.repo, 'queue run', opts.notMain, { prs: opts.items.map((item) => item.split(':')[0]) })
     if (mainGuard.code !== 0) return mainGuard.code
     if (mainGuard.ownerRun) {
       const scoped: string[] = []
       for (let i = 0; i < opts.sweepArgs.length; i++) {
-        if (opts.sweepArgs[i] === '--run') { i++; continue }
+        if (opts.sweepArgs[i] === '--run') {
+          i++
+          continue
+        }
         if (!opts.sweepArgs[i].startsWith('--run=')) scoped.push(opts.sweepArgs[i])
       }
       opts.sweepArgs = [...scoped, '--run', mainGuard.ownerRun]
@@ -352,7 +355,12 @@ async function claimedMain(argv: string[]): Promise<number> {
     const inherit = process.env.ORCH_QUEUE_CLAIM_TOKEN
     delete process.env.ORCH_QUEUE_CLAIM_TOKEN
     const run = opts.sweepArgs.includes('--run') ? opts.sweepArgs[opts.sweepArgs.indexOf('--run') + 1] : undefined
-    const claimed = claimPrs(opts.repo, 'queue', opts.items.map(item => item.split(':')[0]), { inherit, note: `queue run${run ? ` run=${run}` : ''}` })
+    const claimed = claimPrs(
+      opts.repo,
+      'queue',
+      opts.items.map((item) => item.split(':')[0]),
+      { inherit, note: `queue run${run ? ` run=${run}` : ''}` },
+    )
     if (claimed.kind !== 'ok') {
       const refused = refusal(claimed)
       for (const line of refused.lines) out(line)
@@ -363,7 +371,7 @@ async function claimedMain(argv: string[]): Promise<number> {
     // 머리 주석의 「넘김」. 자식 명령이 물려받지 않게 환경에서 지운다
     queue.joinDir = process.env[JOIN_DIR_ENV] ?? ''
     delete process.env[JOIN_DIR_ENV]
-    queue.claimTokens = [...new Set([inherit, ...claims.map(claim => claim.token)].filter((t): t is string => Boolean(t)))]
+    queue.claimTokens = [...new Set([inherit, ...claims.map((claim) => claim.token)].filter((t): t is string => Boolean(t)))]
     active = queue
     const prepared = await setup(stepContext, queue)
     Object.assign(queue, prepared.changes)
@@ -406,5 +414,4 @@ if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realp
       process.exitCode = 1
     },
   )
-
 }

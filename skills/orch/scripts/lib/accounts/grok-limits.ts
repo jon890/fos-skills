@@ -25,7 +25,7 @@ function dateMs(value: unknown): number {
 }
 
 function versionKey(name: string): number[] {
-  return name.split('.').map(part => Number.parseInt(part, 10) || 0)
+  return name.split('.').map((part) => Number.parseInt(part, 10) || 0)
 }
 
 function newerFirst(a: string, b: string): number {
@@ -40,7 +40,12 @@ function onPath(name: string): string | null {
   for (const dir of (process.env.PATH ?? '').split(delimiter)) {
     if (!dir) continue
     const file = join(dir, name)
-    try { accessSync(file, constants.X_OK); return file } catch { /* 다음 폴더 */ }
+    try {
+      accessSync(file, constants.X_OK)
+      return file
+    } catch {
+      /* 다음 폴더 */
+    }
   }
   return null
 }
@@ -57,14 +62,20 @@ export function grokBin(home = homedir()): string {
       const bin = join(runtimes, version, 'bin', 'grok')
       if (existsSync(bin)) return bin
     }
-  } catch { /* Orca 가 grok 을 설치하지 않은 머신 */ }
+  } catch {
+    /* Orca 가 grok 을 설치하지 않은 머신 */
+  }
   return 'grok'
 }
 
 // 확인한 성공 응답만 창으로 옮긴다. 필요한 값이 빠졌거나 유효하지 않으면 미확인이다
 export function parseGrokUsage(stdout: string): LimitEvidence {
   let data: unknown
-  try { data = JSON.parse(stdout) } catch { return unknown('grok usage 응답이 JSON 이 아니다') }
+  try {
+    data = JSON.parse(stdout)
+  } catch {
+    return unknown('grok usage 응답이 JSON 이 아니다')
+  }
   if (!isObject(data) || data.status !== 'ok') return unknown('grok usage 응답이 성공 상태가 아니다')
   const { period, usedPercent, resetsAt } = data
   if (typeof period !== 'string' || !period.trim()) return unknown('grok usage 응답에 한도 기간이 없다')
@@ -115,9 +126,11 @@ type BillingConfig = Record<string, unknown>
 
 function requestBilling(url: string, headers: string): { config: BillingConfig } | { error: string } {
   // curl 설정과 리다이렉트를 사용하지 않고, 인증 헤더는 인자 대신 표준 입력으로 넘긴다.
-  const result = run(['curl', '--disable', '--silent', '--globoff', '--proto', '=https,http',
-    '--header', '@-', '--write-out', '\n%{http_code}', '--url', url],
-  { input: headers, timeoutMs: BILLING_TIMEOUT_MS, maxBuffer: 1024 * 1024 })
+  const result = run(['curl', '--disable', '--silent', '--globoff', '--proto', '=https,http', '--header', '@-', '--write-out', '\n%{http_code}', '--url', url], {
+    input: headers,
+    timeoutMs: BILLING_TIMEOUT_MS,
+    maxBuffer: 1024 * 1024,
+  })
   if (result.timedOut) return { error: 'Grok 결제 API 가 10초 안에 응답하지 않았다' }
   if (result.code !== 0) return { error: 'Grok 결제 API 에 접속하지 못했다' }
   const end = result.stdout.lastIndexOf('\n')
@@ -125,7 +138,11 @@ function requestBilling(url: string, headers: string): { config: BillingConfig }
   if (status === '401' || status === '403') return { error: 'Grok 결제 API 인증에 실패했다(grok 을 한 번 실행)' }
   if (!/^2[0-9]{2}$/.test(status)) return { error: 'Grok 결제 API 요청에 실패했다' }
   let data: unknown
-  try { data = JSON.parse(result.stdout.slice(0, end)) } catch { return { error: 'Grok 결제 API 응답이 JSON 이 아니다' } }
+  try {
+    data = JSON.parse(result.stdout.slice(0, end))
+  } catch {
+    return { error: 'Grok 결제 API 응답이 JSON 이 아니다' }
+  }
   if (!isObject(data)) return { error: 'Grok 결제 API 응답에 요금제 정보가 없다' }
   return { config: isObject(data.config) ? data.config : data }
 }
@@ -145,10 +162,9 @@ function amount(value: unknown): number {
 
 function emptyWeeklyLimit(config: BillingConfig): LimitEvidence | null {
   const period = config.currentPeriod
-  return isObject(period) && period.type === 'USAGE_PERIOD_TYPE_WEEKLY'
-    && dateMs(period.start) === dateMs(config.billingPeriodStart)
-    && dateMs(period.end) === dateMs(config.billingPeriodEnd)
-    ? billingWindow('주간', 0, config) : null
+  return isObject(period) && period.type === 'USAGE_PERIOD_TYPE_WEEKLY' && dateMs(period.start) === dateMs(config.billingPeriodStart) && dateMs(period.end) === dateMs(config.billingPeriodEnd)
+    ? billingWindow('주간', 0, config)
+    : null
 }
 
 export function readGrokBillingLimits(grokHome = process.env.GROK_HOME || join(homedir(), '.grok')): LimitEvidence {
@@ -167,7 +183,7 @@ export function readGrokBillingLimits(grokHome = process.env.GROK_HOME || join(h
   const limit = amount(billing.config.monthlyLimit)
   const used = amount(billing.config.used)
   if (Number.isFinite(limit) && limit > 0 && Number.isFinite(used)) {
-    return billingWindow('월간', used / limit * 100, billing.config) ?? unknown('Grok 결제 API 응답에 월간 초기화 시각이 없다')
+    return billingWindow('월간', (used / limit) * 100, billing.config) ?? unknown('Grok 결제 API 응답에 월간 초기화 시각이 없다')
   }
   const emptyWeek = percent === undefined ? emptyWeeklyLimit(credits.config) : null
   return emptyWeek ?? unknown('Grok 결제 API 응답에 사용률이 없다')

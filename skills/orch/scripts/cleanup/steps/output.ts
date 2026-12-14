@@ -7,7 +7,6 @@
 //     기준 브랜치 fast-forward 는 UPDATED base:<브랜치>(dry-run 은 WOULD-UPDATE) 다. FINISH-MISSING 같은 판정 줄은 그대로다.
 //     끝 줄은 SWEEP <지운 수> <남긴 수>, dry-run 은 SWEEP-DRY <지울 수> <남길 수> 다. 줄 규칙은 sweepLine 이 소유한다
 
-
 import { dockerShortLine } from '../../lib/cleanup/docker.ts'
 import { isVerdict } from '../../lib/output.ts'
 

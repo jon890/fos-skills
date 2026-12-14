@@ -46,25 +46,31 @@ describe('integrationNeeds', () => {
   })
 
   test('**/ 는 시작과 경로 중간에서 폴더 0개 이상과 맞는다', () => {
-    const nested = integrationRules({ queue: { integration_tests: [{
-      ...RULE,
-      paths: ['**/<모듈>/src/main/**', 'modules/**/<모듈>/x/**'],
-    }] } })
+    const nested = integrationRules({
+      queue: {
+        integration_tests: [
+          {
+            ...RULE,
+            paths: ['**/<모듈>/src/main/**', 'modules/**/<모듈>/x/**'],
+          },
+        ],
+      },
+    })
     const files = ['core/src/main/A.kt', 'apps/deep/api/src/main/A.kt', 'modules/data/x/A.kt', 'modules/apps/deep/web/x/A.kt', 'modules/ignored/y/A.kt']
     assert.deepEqual(integrationNeeds(files, nested), [need('api'), need('core'), need('data'), need('web')])
   })
 
   test('모듈 목록은 그 규칙에만 적용하고 이름 전체를 비교한다', () => {
-    const scoped = integrationRules({ queue: { integration_tests: [
-      { ...RULE, modules: ['core'] },
-      { ...RULE, command: 'make verify-<모듈>' },
-    ] } })
+    const scoped = integrationRules({
+      queue: {
+        integration_tests: [
+          { ...RULE, modules: ['core'] },
+          { ...RULE, command: 'make verify-<모듈>' },
+        ],
+      },
+    })
     const files = ['modules/core/src/main/A.kt', 'modules/core-web/src/main/B.ts']
-    assert.deepEqual(integrationNeeds(files, scoped), [
-      need('core'),
-      { module: 'core', command: 'make verify-core' },
-      { module: 'core-web', command: 'make verify-core-web' },
-    ])
+    assert.deepEqual(integrationNeeds(files, scoped), [need('core'), { module: 'core', command: 'make verify-core' }, { module: 'core-web', command: 'make verify-core-web' }])
   })
 })
 
@@ -117,10 +123,7 @@ describe('integrationProblems', () => {
   })
 
   test('칸의 백틱, 번호와 체크박스 목록, 굵은 제목을 받는다', () => {
-    const lines = [
-      `1. 통합 테스트 통과: \`core\` | \`./gradlew :core:integrationTest\` | \`${HEAD}\``,
-      `- [x] 통합 테스트 통과: api | ./gradlew :api:integrationTest | ${HEAD}`,
-    ]
+    const lines = [`1. 통합 테스트 통과: \`core\` | \`./gradlew :core:integrationTest\` | \`${HEAD}\``, `- [x] 통합 테스트 통과: api | ./gradlew :api:integrationTest | ${HEAD}`]
     const text = `## **검증**\n${lines.join('\n')}\n`
     assert.deepEqual(integrationProblems(text, HEAD, [need('api'), need('core')]).reasons, [])
   })

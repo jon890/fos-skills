@@ -114,7 +114,13 @@ export async function main(argv: string[]): Promise<number> {
 
       // 임시 경로를 그대로 보이면 사용자가 열 수 없는 경로가 출력에 남는다.
       const style = runScript(STYLE, [tmp], ['inherit', 'pipe', 'inherit'])
-      write(1, style.stdout.split('\n').map((row) => (row.startsWith(tmp) ? `(문자열)${row.slice(tmp.length)}` : row)).join('\n'))
+      write(
+        1,
+        style.stdout
+          .split('\n')
+          .map((row) => (row.startsWith(tmp) ? `(문자열)${row.slice(tmp.length)}` : row))
+          .join('\n'),
+      )
       worst(style.code)
       worst(runScript(READABILITY, ['--text', words.join(' ')]).code)
     } finally {

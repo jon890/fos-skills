@@ -9,13 +9,20 @@ const entry = (run: string, terminal: string | null = null, at = '2026-11-17T00:
 const fact = (handle: string, agent: boolean, connected = true): [string, TerminalFact] => [handle, { handle, agent, connected }]
 
 test('메인은 등록 순서로 첫 Run 가운데 코디네이터 터미널에서 에이전트가 실행 중인 Run 이다', () => {
-  const coordinators = new Map([['r1', 't1'], ['r2', 't2']])
+  const coordinators = new Map([
+    ['r1', 't1'],
+    ['r2', 't2'],
+  ])
   const terminals = new Map([fact('t1', false), fact('t2', true)])
   assert.deepEqual(judgeMain([entry('r1'), entry('r2')], coordinators, terminals), { kind: 'main', run: 'r2', terminal: 't2', alive: ['r2'] })
 })
 
 test('셸만 남은 터미널, 끊긴 터미널, 목록에 없는 터미널은 살아 있지 않다', () => {
-  const coordinators = new Map([['r1', 't1'], ['r2', 't2'], ['r3', 't3']])
+  const coordinators = new Map([
+    ['r1', 't1'],
+    ['r2', 't2'],
+    ['r3', 't3'],
+  ])
   const terminals = new Map([fact('t1', false), fact('t2', true, false)])
   assert.deepEqual(judgeMain([entry('r1'), entry('r2'), entry('r3')], coordinators, terminals), { kind: 'none', stale: ['r1', 'r2', 'r3'] })
 })
@@ -27,7 +34,10 @@ test('같은 Run 에 묶인 다른 터미널(등록 파일의 코디네이터 �
 })
 
 test('살아 있는 Run 이 여럿이면 앞 Run 이 메인이고 alive 에 모두 담는다', () => {
-  const coordinators = new Map([['r1', 't1'], ['r2', 't2']])
+  const coordinators = new Map([
+    ['r1', 't1'],
+    ['r2', 't2'],
+  ])
   const terminals = new Map([fact('t1', true), fact('t2', true)])
   assert.deepEqual(judgeMain([entry('r1'), entry('r2')], coordinators, terminals), { kind: 'main', run: 'r1', terminal: 't1', alive: ['r1', 'r2'] })
 })
@@ -52,7 +62,10 @@ test('요청 상태 전이와 이유가 필요한 동작', () => {
     assert.equal(isClosed(closed), true)
     assert.equal(nextRequestState(closed, 'done'), null)
   }
-  assert.deepEqual(['accept', 'hold', 'reject', 'done', 'fail'].filter((a) => needsReason(a as never)), ['hold', 'reject', 'fail'])
+  assert.deepEqual(
+    ['accept', 'hold', 'reject', 'done', 'fail'].filter((a) => needsReason(a as never)),
+    ['hold', 'reject', 'fail'],
+  )
   assert.equal(replyKind('held'), 'REQUEST-HELD')
 })
 

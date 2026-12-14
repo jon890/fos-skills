@@ -26,38 +26,43 @@ export type PendingStep = { number: number; mark: 'auto' | 'ask' | 'wait' | null
 // 표시가 없으면 루프가 단계 조회 프로세스를 생략한다. 실제 단계 선택과 표시는 보드 도구·파서가 확인한다.
 export function mayHaveStepMark(item: Record<string, unknown>): boolean {
   const text = JSON.stringify([item.details, item.next])
-  return ['[auto', '[ask', '[wait'].some(mark => text.includes(mark))
+  return ['[auto', '[ask', '[wait'].some((mark) => text.includes(mark))
 }
 
 export function firstPendingStep(file: string, item: Record<string, unknown>): PendingStep | null {
   const steps = boardSteps(String(item.id), file)
   if (!steps) throw new Error(`단계 목록을 읽지 못했다: ${item.id}`)
-  const step = steps.find(row => !row.done)
+  const step = steps.find((row) => !row.done)
   if (!step) return null
   const parsed = parseStepMark(step.text)
   const event = eventNumbers(item).has(step.number) || stageTag(step.text) !== null
-  return { number: step.number, mark: event ? null : parsed?.mark ?? null, condition: event ? null : parsed?.condition ?? null,
-    text: step.text, key: hideEventTag(step.text), body: parsed?.body ?? step.text }
+  return {
+    number: step.number,
+    mark: event ? null : (parsed?.mark ?? null),
+    condition: event ? null : (parsed?.condition ?? null),
+    text: step.text,
+    key: hideEventTag(step.text),
+    body: parsed?.body ?? step.text,
+  }
 }
 
 function boardViews(file: string, items: Record<string, unknown>[], pr: string): BoardView[] {
   // 단계 고르기는 보드 도구가 맡되, 해당 PR 의 근거가 될 수 있는 항목만 조회한다.
-  const related = items.filter(item => prNumbers(item.pr).has(pr) || prNumbers(item['merged-pr']).has(pr) ||
-    JSON.stringify([item.details, item.next]).includes(`(#${pr} `))
-  return related.map(item => ({
-    pr: [...prNumbers(item.pr)], mergedPr: [...prNumbers(item['merged-pr'])], stages: stagesOf(item),
-    groups: [...new Set([...prNumbers(item.pr), ...prNumbers(item['merged-pr'])])].flatMap(number => {
+  const related = items.filter((item) => prNumbers(item.pr).has(pr) || prNumbers(item['merged-pr']).has(pr) || JSON.stringify([item.details, item.next]).includes(`(#${pr} `))
+  return related.map((item) => ({
+    pr: [...prNumbers(item.pr)],
+    mergedPr: [...prNumbers(item['merged-pr'])],
+    stages: stagesOf(item),
+    groups: [...new Set([...prNumbers(item.pr), ...prNumbers(item['merged-pr'])])].flatMap((number) => {
       const stages = prStages(item, number)
       return stages ? [{ pr: number, stages }] : []
     }),
-    steps: (stagesOf(item) || JSON.stringify([item.details, item.next]).includes('(#') ?
-      boardSteps(String(item.id), file) ?? [] : [])
-      .map(step => ({ ...step, tag: parseEventTag(step.text) })),
+    steps: (stagesOf(item) || JSON.stringify([item.details, item.next]).includes('(#') ? (boardSteps(String(item.id), file) ?? []) : []).map((step) => ({ ...step, tag: parseEventTag(step.text) })),
   }))
 }
 
 function busyOf(repo: string, item: Record<string, unknown>, launches: ReturnType<typeof stepLaunches>, run?: string): boolean | null {
-  const runs = new Set([...registeredRuns(repo).map(row => row.run), ...(run ? [run] : [])])
+  const runs = new Set([...registeredRuns(repo).map((row) => row.run), ...(run ? [run] : [])])
   if (!runs.size) return null
   const live = { paths: new Set<string>(), dispatches: new Set<string>() }
   for (const id of runs) {
@@ -70,20 +75,33 @@ function busyOf(repo: string, item: Record<string, unknown>, launches: ReturnTyp
     }
   }
   const prs = jsonResult<Array<{ number: number; headRefName: string }>>(github().pulls.list({ state: 'open', limit: 200, fields: 'number,headRefName' }, { cwd: repo, cache: false }))
-  if (!prs.ok || !Array.isArray(prs.data) || prs.data.some(pr => !pr || !Number.isInteger(pr.number) || pr.number < 1 || typeof pr.headRefName !== 'string' || !pr.headRefName.trim())) return null
-  const value = (key: string) => typeof item[key] === 'string' ? (item[key] as string).trim() || null : null
-  return itemBusy({ worktree: value('worktree'), branch: value('branch'), pr: [...prNumbers(item.pr)] }, launches, live, worktreePaths(repo), prs.data.map(pr => ({ number: String(pr.number), branch: pr.headRefName })))
+  if (!prs.ok || !Array.isArray(prs.data) || prs.data.some((pr) => !pr || !Number.isInteger(pr.number) || pr.number < 1 || typeof pr.headRefName !== 'string' || !pr.headRefName.trim())) return null
+  const value = (key: string) => (typeof item[key] === 'string' ? (item[key] as string).trim() || null : null)
+  return itemBusy(
+    { worktree: value('worktree'), branch: value('branch'), pr: [...prNumbers(item.pr)] },
+    launches,
+    live,
+    worktreePaths(repo),
+    prs.data.map((pr) => ({ number: String(pr.number), branch: pr.headRefName })),
+  )
 }
 
-export function checkAdvance(repo: string, id: string, opts: { board?: string; run?: string } = {}): { verdict: AdvanceVerdict; step: PendingStep | null; checks: Array<{ text: string; problem: string | null }> } {
+export function checkAdvance(
+  repo: string,
+  id: string,
+  opts: { board?: string; run?: string } = {},
+): { verdict: AdvanceVerdict; step: PendingStep | null; checks: Array<{ text: string; problem: string | null }> } {
   const autoAdvance = autoAdvanceOf(loadConfig(repo))
   const file = boardPath(repo, opts.board)
   let items: Record<string, unknown>[] = []
   if (existsSync(file)) {
-    try { items = readBoard(file) }
-    catch (e) { throw new Error(`보드를 읽지 못했다: ${file}: ${(e as Error).message}`) }
+    try {
+      items = readBoard(file)
+    } catch (e) {
+      throw new Error(`보드를 읽지 못했다: ${file}: ${(e as Error).message}`)
+    }
   }
-  const item = items.find(row => row.id === id)
+  const item = items.find((row) => row.id === id)
   const step = item ? firstPendingStep(file, item) : null
   const input: AdvanceInput = { autoAdvance, status: item ? String(item.status ?? '') : null, step, busy: null, launched: false, evidence: [] }
   if (autoAdvance && item && ['doing', 'wait'].includes(input.status!) && step?.mark === 'auto') {
@@ -93,7 +111,7 @@ export function checkAdvance(repo: string, id: string, opts: { board?: string; r
     input.limited = limitedAt !== null && Date.now() - limitedAt < LIMITED_PAUSE_MS
     input.busy = busyOf(repo, item, launches, opts.run)
     const views = new Map<string, BoardView[]>()
-    input.evidence = parseEvidence(step.body).map(evidence => {
+    input.evidence = parseEvidence(step.body).map((evidence) => {
       let problem: string | null = null
       if (evidence.kind === 'event') {
         if (!views.has(evidence.pr)) views.set(evidence.pr, boardViews(file, items, evidence.pr))
@@ -102,13 +120,20 @@ export function checkAdvance(repo: string, id: string, opts: { board?: string; r
         const expanded = evidence.path.startsWith('~/') ? join(homedir(), evidence.path.slice(2)) : evidence.path
         const target = isAbsolute(expanded) ? expanded : join(mainCheckout(repo), expanded)
         let stat
-        try { stat = statSync(target) } catch { /* 읽을 수 없는 경로는 근거가 아니다 */ }
+        try {
+          stat = statSync(target)
+        } catch {
+          /* 읽을 수 없는 경로는 근거가 아니다 */
+        }
         if (evidence.kind === 'plan') {
           if (!stat || (!stat.isFile() && !stat.isDirectory())) problem = R.noPlan
         } else if (!stat?.isFile()) problem = R.noSpec
         else {
-          try { if (confirmProblem(readFileSync(target, 'utf8'))) problem = R.unconfirmed }
-          catch { problem = R.noSpec }
+          try {
+            if (confirmProblem(readFileSync(target, 'utf8'))) problem = R.unconfirmed
+          } catch {
+            problem = R.noSpec
+          }
         }
       }
       return { text: evidence.text, problem }
@@ -122,7 +147,7 @@ export function recordStepLaunch(repo: string, item: string, dispatch: string, b
   if (number === null) return false
   const file = boardPath(repo)
   if (!existsSync(file)) return false
-  const found = readBoard(file).find(row => row.id === item)
+  const found = readBoard(file).find((row) => row.id === item)
   const step = found ? firstPendingStep(file, found) : null
   if (step?.mark !== 'auto' || step.number !== number) return false
   appendStepLaunch(repo, { item, number: step.number, step: step.key, dispatch, branch })

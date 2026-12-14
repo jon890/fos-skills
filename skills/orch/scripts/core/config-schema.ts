@@ -28,16 +28,33 @@
 
 import * as z from 'zod'
 import { autoMergeConfig, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
-import {
-  HOOK_EVENT_NAMES,
-  isFeedbackReviewer,
-  REMOVED_CONFIG_KEYS,
-  REMOVED_SECTIONS,
-  RETIRED_DRAFT_CI_EVENTS,
-  SECTIONS,
-} from './config.ts'
+import { HOOK_EVENT_NAMES, isFeedbackReviewer, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS, RETIRED_DRAFT_CI_EVENTS, SECTIONS } from './config.ts'
 import type { Section } from './config.ts'
-import { ADR, atPath, BOARD, CLEANUP, CONTRACTS, FINISH, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, QUEUE, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
+import {
+  ADR,
+  atPath,
+  BOARD,
+  CLEANUP,
+  CONTRACTS,
+  FINISH,
+  DISTRIBUTE,
+  DOCKER,
+  FEEDBACK,
+  HEAVY,
+  HOOKS,
+  ISSUES,
+  keyDocOf,
+  KNOWLEDGE,
+  MIGRATIONS,
+  PIPELINE,
+  PLUGIN,
+  QUEUE,
+  REMOTE,
+  REVIEW,
+  ROUTING,
+  TEST_TIMES,
+  WORKER,
+} from './config-keys.ts'
 import type { Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
 import { isObject } from './json.ts'
 import { groupMap } from './overlap.ts'
@@ -47,9 +64,7 @@ export type ProblemKind = 'structure' | 'unknown' | 'removed' | 'value' | 'pair'
 export type Problem = { path: string; reason: string; kind: ProblemKind }
 
 // forms 는 키 정의 표(config-keys.ts)에서 온 꼴이다. 있으면 zod 보다 먼저 돌린다(fromKeys)
-export type Check =
-  | { kind: 'zod'; schema: z.ZodType; doc: KeyDoc; forms?: TableForms }
-  | { kind: 'core'; check: (value: unknown) => Problem[]; names?: readonly string[] | 'free'; doc: KeyDoc }
+export type Check = { kind: 'zod'; schema: z.ZodType; doc: KeyDoc; forms?: TableForms } | { kind: 'core'; check: (value: unknown) => Problem[]; names?: readonly string[] | 'free'; doc: KeyDoc }
 
 // 표의 공통 꼴과 명령별 꼴. passNull 이면 null 을 꼴과 zod 없이 통과시킨다
 type TableForms = { path: string; list: readonly Form<unknown>[]; passNull: boolean }
@@ -95,25 +110,31 @@ const stringList = z.array(nonEmptyText)
 function numberLike(name: string, min: 'positive' | 'nonnegative', max?: number): z.ZodType {
   const ok = (n: number) => Number.isFinite(n) && (min === 'positive' ? n > 0 : n >= 0) && (max === undefined || n <= max)
   const word = min === 'positive' ? '양수' : '0 이상의 수'
-  return leaf((value) => {
-    if (value === null) return true
-    if (typeof value === 'number') return ok(value)
-    return typeof value === 'string' && value.trim() !== '' && ok(Number(value))
-  }, `${name} 는 null 이거나 ${word}(수 그대로나 그렇게 읽히는 문자열)여야 한다${max === undefined ? '' : `. ${max} 이하`}`)
+  return leaf(
+    (value) => {
+      if (value === null) return true
+      if (typeof value === 'number') return ok(value)
+      return typeof value === 'string' && value.trim() !== '' && ok(Number(value))
+    },
+    `${name} 는 null 이거나 ${word}(수 그대로나 그렇게 읽히는 문자열)여야 한다${max === undefined ? '' : `. ${max} 이하`}`,
+  )
 }
 
 // 캡처 묶음이 minGroups 개 이상인 정규식. finish 의 업무 번호 정규식은 파이썬 꼴(pyRegExp)이고 null 과 빈 문자열이 「없음」 이다.
 // routing 의 정규식은 JS 정규식(m 플래그)이다
 function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'js'): z.ZodType {
-  return leaf((value) => {
-    if (mode === 'py-or-none' && (value === null || value === '')) return true
-    if (typeof value !== 'string' || value === '') return false
-    try {
-      return groupCount(mode === 'js' ? new RegExp(value, 'm') : pyRegExp(value)) >= minGroups
-    } catch {
-      return false
-    }
-  }, `${name} 는 정규식이어야 하고 캡처 묶음이 ${minGroups}개 이상이어야 한다${mode === 'py-or-none' ? '(null 이나 빈 문자열은 쓰지 않는다는 뜻이다)' : ''}`)
+  return leaf(
+    (value) => {
+      if (mode === 'py-or-none' && (value === null || value === '')) return true
+      if (typeof value !== 'string' || value === '') return false
+      try {
+        return groupCount(mode === 'js' ? new RegExp(value, 'm') : pyRegExp(value)) >= minGroups
+      } catch {
+        return false
+      }
+    },
+    `${name} 는 정규식이어야 하고 캡처 묶음이 ${minGroups}개 이상이어야 한다${mode === 'py-or-none' ? '(null 이나 빈 문자열은 쓰지 않는다는 뜻이다)' : ''}`,
+  )
 }
 
 // ---- 키 설명과 기본값 ---------------------------------------------------------------------------------------
@@ -129,7 +150,6 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
 
 // 타입은 키 정의 표(config-keys.ts)가 갖고 지금 이름으로 다시 내보낸다(lib/setup/config-reference.ts 가 여기서 불러온다)
 export type { DefaultInfo, FieldDoc, KeyDoc } from './config-keys.ts'
-
 
 // ---- 기존 core 판정을 키 하나에 거는 꼴 -----------------------------------------------------------------------
 
@@ -181,16 +201,20 @@ function fromKeys<T extends SectionKeys>(name: Section, table: T, strict: { read
       const schema = strict[key as keyof T]
       const info = keyDocOf(def)
       if (isJudge(schema)) {
-        const check: Check = { kind: 'core', doc: info, ...(schema.names === undefined ? {} : { names: schema.names }), check: (value) => {
-          const own = formProblems(forms, value)
-          return own.length > 0 ? own : schema.judge(value)
-        } }
+        const check: Check = {
+          kind: 'core',
+          doc: info,
+          ...(schema.names === undefined ? {} : { names: schema.names }),
+          check: (value) => {
+            const own = formProblems(forms, value)
+            return own.length > 0 ? own : schema.judge(value)
+          },
+        }
         return [key, check]
       }
       const names = schema === FREE ? FREE : def.fields ? Object.keys(def.fields) : undefined
-      const check: Check = schema && schema !== FREE
-        ? { kind: 'zod', schema, doc: info, forms }
-        : { kind: 'core', doc: info, ...(names === undefined ? {} : { names }), check: (value) => formProblems(forms, value) }
+      const check: Check =
+        schema && schema !== FREE ? { kind: 'zod', schema, doc: info, forms } : { kind: 'core', doc: info, ...(names === undefined ? {} : { names }), check: (value) => formProblems(forms, value) }
       return [key, check]
     }),
   )
@@ -281,29 +305,57 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     review_author: nonEmptyText,
     review_pattern: capturePattern('routing.review_pattern', 5, 'js'),
     size_pattern: capturePattern('routing.size_pattern', 1, 'js'),
-    review_sources: z.array(z.strictObject({
-      author: nonEmptyText, kind: z.enum(['table', 'badges']).optional(),
-      pattern: capturePattern('routing.review_sources[].pattern', 5, 'js').optional(),
-      size_pattern: capturePattern('routing.review_sources[].size_pattern', 1, 'js').optional(),
-      clean_pattern: leaf((value) => typeof value === 'string' && validRegExp(value) === null, 'routing.review_sources[].clean_pattern 는 정규식이어야 한다').optional(),
-    })),
+    review_sources: z.array(
+      z.strictObject({
+        author: nonEmptyText,
+        kind: z.enum(['table', 'badges']).optional(),
+        pattern: capturePattern('routing.review_sources[].pattern', 5, 'js').optional(),
+        size_pattern: capturePattern('routing.review_sources[].size_pattern', 1, 'js').optional(),
+        clean_pattern: leaf((value) => typeof value === 'string' && validRegExp(value) === null, 'routing.review_sources[].clean_pattern 는 정규식이어야 한다').optional(),
+      }),
+    ),
     usage_boost: null,
   }),
   docker: fromKeys('docker', DOCKER, { containers: null, images: null }),
   finish: fromKeys('finish', FINISH, {
-    repo: textOrNull, gh_host: textOrNull, base_branch: textOrNull, board_id: textOrNull, board_bin: textOrNull, pid_file: textOrNull, run: textOrNull,
-    deploy_workflow: textOrNull, deploy_branch: textOrNull,
-    task_pattern: capturePattern('finish.task_pattern', 1, 'py-or-none'), spec_task_pattern: capturePattern('finish.spec_task_pattern', 1, 'py-or-none'),
-    specs_dir: text, board: text, sweep_arg: null, complete: null, intermediate: null,
-    merge_timeout: numberLike('finish.merge_timeout', 'positive'), deploy_timeout: numberLike('finish.deploy_timeout', 'positive'),
-    poll_interval: numberLike('finish.poll_interval', 'positive', TIMER_MAX_SEC), worker_done_timeout: numberLike('finish.worker_done_timeout', 'nonnegative'),
+    repo: textOrNull,
+    gh_host: textOrNull,
+    base_branch: textOrNull,
+    board_id: textOrNull,
+    board_bin: textOrNull,
+    pid_file: textOrNull,
+    run: textOrNull,
+    deploy_workflow: textOrNull,
+    deploy_branch: textOrNull,
+    task_pattern: capturePattern('finish.task_pattern', 1, 'py-or-none'),
+    spec_task_pattern: capturePattern('finish.spec_task_pattern', 1, 'py-or-none'),
+    specs_dir: text,
+    board: text,
+    sweep_arg: null,
+    complete: null,
+    intermediate: null,
+    merge_timeout: numberLike('finish.merge_timeout', 'positive'),
+    deploy_timeout: numberLike('finish.deploy_timeout', 'positive'),
+    poll_interval: numberLike('finish.poll_interval', 'positive', TIMER_MAX_SEC),
+    worker_done_timeout: numberLike('finish.worker_done_timeout', 'nonnegative'),
   }),
   cleanup: fromKeys('cleanup', CLEANUP, {
-    repo: textOrNull, gh_host: textOrNull, run: textOrNull, orch_dir: textOrNull, previews: textOrNull, trash: textOrNull, board: textOrNull, data_ext: textOrNull,
-    state_days: numberLike('cleanup.state_days', 'nonnegative'), gh_log_days: numberLike('cleanup.gh_log_days', 'nonnegative'),
-    handoff_days: numberLike('cleanup.handoff_days', 'nonnegative'), specs_days: numberLike('cleanup.specs_days', 'nonnegative'),
-    queue_days: numberLike('cleanup.queue_days', 'nonnegative'), folder_days: numberLike('cleanup.folder_days', 'nonnegative'),
-    data_days: numberLike('cleanup.data_days', 'nonnegative'), apply: null,
+    repo: textOrNull,
+    gh_host: textOrNull,
+    run: textOrNull,
+    orch_dir: textOrNull,
+    previews: textOrNull,
+    trash: textOrNull,
+    board: textOrNull,
+    data_ext: textOrNull,
+    state_days: numberLike('cleanup.state_days', 'nonnegative'),
+    gh_log_days: numberLike('cleanup.gh_log_days', 'nonnegative'),
+    handoff_days: numberLike('cleanup.handoff_days', 'nonnegative'),
+    specs_days: numberLike('cleanup.specs_days', 'nonnegative'),
+    queue_days: numberLike('cleanup.queue_days', 'nonnegative'),
+    folder_days: numberLike('cleanup.folder_days', 'nonnegative'),
+    data_days: numberLike('cleanup.data_days', 'nonnegative'),
+    apply: null,
   }),
   worker: fromKeys('worker', WORKER, {
     commit_check: bool,
@@ -326,7 +378,10 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
   }),
   knowledge: fromKeys('knowledge', KNOWLEDGE, {
     repo: z.string().trim().min(1, 'knowledge.repo 는 비지 않은 문자열이다'),
-    layers: z.array(z.string().trim().min(1)).min(1).refine((names) => new Set(names).size === names.length, 'knowledge.layers 에 같은 층이 두 번 있다'),
+    layers: z
+      .array(z.string().trim().min(1))
+      .min(1)
+      .refine((names) => new Set(names).size === names.length, 'knowledge.layers 에 같은 층이 두 번 있다'),
     search: z.array(z.string().min(1)).min(1),
     search_timeout_sec: wholeSec,
     stale_days: z.number().int().min(1),
@@ -342,7 +397,11 @@ export function docOf(section: Section, key: string): KeyDoc | undefined {
 
 // 참고 파일과 show --all 이 보여 줄 활성 키. 절 순서는 SECTIONS, 키 순서는 KEYS 의 선언 순서다
 export function activeKeys(): { section: Section; key: string; doc: KeyDoc }[] {
-  return SECTIONS.flatMap((section) => Object.entries(KEYS[section]).filter(([, check]) => check.doc.status !== 'legacy').map(([key, check]) => ({ section, key, doc: check.doc })))
+  return SECTIONS.flatMap((section) =>
+    Object.entries(KEYS[section])
+      .filter(([, check]) => check.doc.status !== 'legacy')
+      .map(([key, check]) => ({ section, key, doc: check.doc })),
+  )
 }
 
 // ---- 짝 규칙 ----------------------------------------------------------------------------------------------

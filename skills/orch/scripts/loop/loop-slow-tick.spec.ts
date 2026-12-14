@@ -31,14 +31,27 @@ function setup(t: TestContext, pipeline: Record<string, unknown>, extraEnv: Reco
   mkdirSync(orch)
   writeFileSync(join(orch, 'config.json'), JSON.stringify({ pipeline }))
   const env = {
-    ORCH_DIR: orch, ORCH_MACHINE_DIR: join(root, 'machine'), CODEX_BIN: join(root, 'no-codex'), CLAUDE_CONFIG_DIR: join(root, 'cfg'),
-    ORCH_PLUGIN_UPDATE_HOME: join(root, 'claude'), ORCA_CLAUDE_PROFILES: join(root, 'profiles'), ORCH_PLUGIN_UPDATE_STATE_DIR: join(root, 'plugin-update-state'),
-    ORCA: 'orca', GH: join(root, 'no-gh'), ORCH_LOOP_BOUND: '{"run":null}', GIT_CEILING_DIRECTORIES: root, ORCA_TERMINAL_HANDLE: undefined, ...extraEnv,
+    ORCH_DIR: orch,
+    ORCH_MACHINE_DIR: join(root, 'machine'),
+    CODEX_BIN: join(root, 'no-codex'),
+    CLAUDE_CONFIG_DIR: join(root, 'cfg'),
+    ORCH_PLUGIN_UPDATE_HOME: join(root, 'claude'),
+    ORCA_CLAUDE_PROFILES: join(root, 'profiles'),
+    ORCH_PLUGIN_UPDATE_STATE_DIR: join(root, 'plugin-update-state'),
+    ORCA: 'orca',
+    GH: join(root, 'no-gh'),
+    ORCH_LOOP_BOUND: '{"run":null}',
+    GIT_CEILING_DIRECTORIES: root,
+    ORCA_TERMINAL_HANDLE: undefined,
+    ...extraEnv,
   }
   const stateFile = join(orch, 'state', 'loop.json')
-  const state = () => existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : null
+  const state = () => (existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : null)
   // WATCH-ERROR 는 모아 보내기(DIGEST)로 쌓인다(lib/coordinator/notice-digest.ts)
-  const notices = () => queuedNotices(orch).filter((row) => row.kind === 'WATCH-ERROR').map((row) => String(row.text))
+  const notices = () =>
+    queuedNotices(orch)
+      .filter((row) => row.kind === 'WATCH-ERROR')
+      .map((row) => String(row.text))
   return { root, repo, orch, env, state, notices, stops }
 }
 
@@ -53,8 +66,9 @@ function startLoop(t: TestContext, loop: Loop, slow: (opts: RunOptions) => Promi
     return ok()
   }
   let ended = false
-  const done = loopCall(['--repo', loop.repo, '--run', 'r', '--foreground'], { env: loop.env, tick, runner: chain(fakeOrca().runner, repoGit) })
-    .finally(() => { ended = true })
+  const done = loopCall(['--repo', loop.repo, '--run', 'r', '--foreground'], { env: loop.env, tick, runner: chain(fakeOrca().runner, repoGit) }).finally(() => {
+    ended = true
+  })
   const stop = async () => {
     rmSync(join(loop.orch, 'state', 'loop-runs', 'r.json'), { force: true })
     return done
@@ -73,11 +87,13 @@ function startLoop(t: TestContext, loop: Loop, slow: (opts: RunOptions) => Promi
 
 function gate() {
   let open = () => {}
-  const opened = new Promise<void>((resolve) => { open = resolve })
+  const opened = new Promise<void>((resolve) => {
+    open = resolve
+  })
   return { opened, open }
 }
 
-test('느린 정리가 도는 동안에도 빠른 틱이 계속 돌고, 정리는 slow_sec 안에 한 번만 돈다', async t => {
+test('느린 정리가 도는 동안에도 빠른 틱이 계속 돌고, 정리는 slow_sec 안에 한 번만 돈다', async (t) => {
   const loop = setup(t, { tick_sec: 0.05, slow_sec: 3600 })
   const sweeps: string[] = []
   const release = gate()
@@ -103,31 +119,39 @@ test('느린 정리가 도는 동안에도 빠른 틱이 계속 돌고, 정리�
   assert.equal(loop.state().errors['cleanup@r'], null)
 })
 
-test('slow_sec 이 지나면 정리를 다시 돈다', async t => {
+test('slow_sec 이 지나면 정리를 다시 돈다', async (t) => {
   const loop = setup(t, { tick_sec: 0.05, slow_sec: 1 })
   let sweeps = 0
-  const run = startLoop(t, loop, async () => { sweeps += 1; return ok() })
+  const run = startLoop(t, loop, async () => {
+    sweeps += 1
+    return ok()
+  })
   await run.wait(() => sweeps >= 2, '정리가 다시 돌지 않았다')
 })
 
-test('느린 틱이 시간 상한을 넘기면 끊고 WATCH-ERROR slow-tick 을 알린다', async t => {
+test('느린 틱이 시간 상한을 넘기면 끊고 WATCH-ERROR slow-tick 을 알린다', async (t) => {
   const loop = setup(t, { tick_sec: 0.05, slow_sec: 3600 }, { ORCH_SLOW_TICK_LIMIT_SEC: '1' })
   const limits: (number | undefined)[] = []
   // 상한을 넘긴 자식을 끊는 것은 lib/proc.ts 의 runAsync 가 맡는다. 여기서는 끊긴 결과를 돌려준다
-  const run = startLoop(t, loop, async (opts) => { limits.push(opts.timeoutMs); return { code: null, stdout: '', stderr: '', timedOut: true } })
+  const run = startLoop(t, loop, async (opts) => {
+    limits.push(opts.timeoutMs)
+    return { code: null, stdout: '', stderr: '', timedOut: true }
+  })
   await run.wait(() => typeof loop.state()?.errors?.['slow-tick@r'] === 'string', '끊긴 느린 틱이 기록되지 않았다')
   assert.equal(limits[0], 1000, '느린 틱에 ORCH_SLOW_TICK_LIMIT_SEC 의 상한을 준다')
   assert.match(loop.state().errors['slow-tick@r'], /^1초를 넘겨 끊었다$/)
   await run.wait(() => loop.notices().some((body) => body.startsWith('slow-tick: 1초를 넘겨 끊었다')), 'WATCH-ERROR slow-tick 을 모아 보내기에 쌓지 않았다')
 })
 
-test('열린 PR 목록 읽기가 연결 실패로 끝나면 같은 틱의 남은 GitHub 호출은 실행 없이 건너뛴다', async t => {
+test('열린 PR 목록 읽기가 연결 실패로 끝나면 같은 틱의 남은 GitHub 호출은 실행 없이 건너뛴다', async (t) => {
   const loop = setup(t, { tick_sec: 0.2, slow_sec: 3600 })
   // 틱의 첫 목록 읽기가 연결 실패다. 호출마다 그때 틱의 연결 실패 표시가 있었는지 남긴다
   const memory = new MemoryGitHub({ user: 'me' })
   for (let i = 0; i < 5; i++) memory.failNext('pulls.list', { kind: 'offline' })
   const skipped: boolean[] = []
-  memory.onEveryCall(() => { skipped[memory.calls.length - 1] = ghTickOffline() })
+  memory.onEveryCall(() => {
+    skipped[memory.calls.length - 1] = ghTickOffline()
+  })
   // 빠른 틱 하나를 이 프로세스에서 돌린다
   const r = await withGitHub(memory, () => loopCall(['--repo', loop.repo, '--run', 'r', '--tick', '--tick-number', '1', '--fast'], { env: loop.env, runner: chain(fakeOrca().runner, repoGit) }))
   assert.ok(r.stdout.trim().split('\n').at(-1)?.includes('tick_at'), r.stdout + r.stderr)
@@ -135,5 +159,8 @@ test('열린 PR 목록 읽기가 연결 실패로 끝나면 같은 틱의 남은
   const failed = seen.findIndex((call) => call.method === 'pulls.list' && !call.skipped)
   assert.ok(failed >= 0, JSON.stringify(seen))
   // 목록 읽기가 실패한 뒤 같은 틱의 GitHub 호출은 모두 연결 실패 표시를 본 채로 불렸다
-  assert.deepEqual(seen.slice(failed + 1).filter((call) => !call.skipped && call.method !== 'pulls.unresolvedThreads'), [])
+  assert.deepEqual(
+    seen.slice(failed + 1).filter((call) => !call.skipped && call.method !== 'pulls.unresolvedThreads'),
+    [],
+  )
 })

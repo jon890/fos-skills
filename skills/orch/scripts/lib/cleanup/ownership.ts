@@ -141,10 +141,7 @@ export async function workerRuns(): Promise<RunInfo[]> {
 
 // 모든 Run 의 worker 행. 읽지 못하면 LookupError 를 던진다.
 // Run 마다 읽을 때 JOBS 개까지 동시에 띄운다. 한 Run 이라도 실패하면 새로 띄우지 않고, 띄운 것이 끝난 뒤 그 실패를 던진다.
-export async function allWorkers(
-  onRuns?: (runs: RunInfo[]) => void,
-  known: ReadonlyMap<string, WorkerRow[]> = new Map(),
-): Promise<WorkerRow[]> {
+export async function allWorkers(onRuns?: (runs: RunInfo[]) => void, known: ReadonlyMap<string, WorkerRow[]> = new Map()): Promise<WorkerRow[]> {
   let ids: RunInfo[]
   try {
     ids = await workerRuns()
@@ -158,11 +155,11 @@ export async function allWorkers(
   onRuns?.(ids)
   const terminals = (await query(['terminal', 'list'])).terminals
   if (!Array.isArray(terminals)) throw new LookupError('터미널 목록 형식 오류')
-  const live = new Set(terminals.map((t) => isObject(t) ? t.handle : undefined))
+  const live = new Set(terminals.map((t) => (isObject(t) ? t.handle : undefined)))
   const cache = new WorkerRunCache()
   return readRuns(ids, async (run) => {
     const remembered = known.get(run.id) ?? cache.read(run, live)
-    const workers = remembered ?? await runWorkers(run.id)
+    const workers = remembered ?? (await runWorkers(run.id))
     if (remembered === null) cache.remember(run, workers)
     return workers
   })
@@ -208,11 +205,18 @@ export function workerSnapshot(file?: string): {
       let value: unknown
       try {
         value = JSON.parse(readFileSync(file, 'utf8'))
-      } catch { /* 이번 틱의 다른 정리에서 아직 쓰지 않았다 */ }
+      } catch {
+        /* 이번 틱의 다른 정리에서 아직 쓰지 않았다 */
+      }
       if (isObject(value)) {
         if (typeof value.error === 'string') throw new LookupError(value.error)
-        if (Array.isArray(value.runs) && value.runs.every((r: unknown) => isObject(r) && typeof r.id === 'string') &&
-          Array.isArray(value.rows) && value.rows.every(isObject) && typeof value.listed === 'boolean') {
+        if (
+          Array.isArray(value.runs) &&
+          value.runs.every((r: unknown) => isObject(r) && typeof r.id === 'string') &&
+          Array.isArray(value.rows) &&
+          value.rows.every(isObject) &&
+          typeof value.listed === 'boolean'
+        ) {
           runs = value.runs
           listed = value.listed
           return value.rows as WorkerRow[]
@@ -221,7 +225,10 @@ export function workerSnapshot(file?: string): {
     }
     let rows: WorkerRow[]
     try {
-      rows = await allWorkers((ids) => { runs = ids; listed = true }, known)
+      rows = await allWorkers((ids) => {
+        runs = ids
+        listed = true
+      }, known)
     } catch (e) {
       // 다른 Run 이 같은 틱에 다시 실패한 전체 조회를 반복하지 않는다. 다음 틱은 새 파일로 재시도한다.
       if (e instanceof LookupError) save({ error: e.message })
@@ -232,35 +239,46 @@ export function workerSnapshot(file?: string): {
   })
   return {
     all,
-    async runIds() { await all(); return listed ? runs.map((run) => run.id) : null },
+    async runIds() {
+      await all()
+      return listed ? runs.map((run) => run.id) : null
+    },
     // all() 을 부르기 전에 이미 읽은 자기 Run 을 넣는다. 이 행은 뒤에 읽는 Run 갱신 시각보다 오래될 수 있다.
     // forWorktree 는 갱신 시각이 같아도 경로·handle 로 관련 Run 을 골라 다시 읽으므로 삭제 전 확인은 생략되지 않는다.
-    seedRun: (run, rows) => { known.set(run, rows.map((row) => ({ ...row, runId: run }))) },
+    seedRun: (run, rows) => {
+      known.set(
+        run,
+        rows.map((row) => ({ ...row, runId: run })),
+      )
+    },
     async forWorktree(path, related) {
       const rows = await all()
       const target = realPath(path)
       const terminals = (await query(['terminal', 'list'])).terminals
       if (!Array.isArray(terminals)) throw new LookupError('터미널 목록 형식 오류')
-      const handles = new Set(terminals.filter((t) => isObject(t) && typeof t.worktreePath === 'string' &&
-        inside(realPath(t.worktreePath), target)).map((t) => t.handle))
-      const relevant = new Set(rows.filter((row) => {
-        if (related?.(row)) return true
-        if ([...rowHandles(row)].some((handle) => handles.has(handle))) return true
-        const worktree = workerWorktree(row)
-        return worktree !== null && inside(worktree, target)
-      }).map((row) => row.runId))
+      const handles = new Set(terminals.filter((t) => isObject(t) && typeof t.worktreePath === 'string' && inside(realPath(t.worktreePath), target)).map((t) => t.handle))
+      const relevant = new Set(
+        rows
+          .filter((row) => {
+            if (related?.(row)) return true
+            if ([...rowHandles(row)].some((handle) => handles.has(handle))) return true
+            const worktree = workerWorktree(row)
+            return worktree !== null && inside(worktree, target)
+          })
+          .map((row) => row.runId),
+      )
       const previous = new Map(runs.map((run) => [run.id, run.updated_at]))
       let current: RunInfo[]
-      try { current = await workerRuns() }
-      catch (e) {
+      try {
+        current = await workerRuns()
+      } catch (e) {
         if (!(e instanceof LookupError)) throw e
         // run-list 가 없는 옛 Orca 도 삭제 전에는 all 범위의 새 응답을 확인해야 한다.
         const fresh = await workerPages([], 'all')
         if (fresh === null) throw e
         return fresh
       }
-      const selected = current.filter((run) => known.has(run.id) || relevant.has(run.id) || !previous.has(run.id) ||
-        !run.updated_at || previous.get(run.id) !== run.updated_at)
+      const selected = current.filter((run) => known.has(run.id) || relevant.has(run.id) || !previous.has(run.id) || !run.updated_at || previous.get(run.id) !== run.updated_at)
       return readRuns(selected, (run) => runWorkers(run.id))
     },
   }
@@ -273,10 +291,14 @@ export function cached<T>(fn: () => Promise<T>, maxAge: number = MAX_AGE): () =>
   let box: { at: number; value: T } | null = null
   return async () => {
     if (box !== null && (performance.now() - box.at) / 1000 <= maxAge) return box.value
-    return pending ??= fn().then((value) => {
-      box = { at: performance.now(), value }
-      return value
-    }).finally(() => { pending = null })
+    return (pending ??= fn()
+      .then((value) => {
+        box = { at: performance.now(), value }
+        return value
+      })
+      .finally(() => {
+        pending = null
+      }))
   }
 }
 
@@ -288,11 +310,7 @@ export function rowHandles(row: WorkerRow): Set<unknown> {
 // 안전하면 빈 문자열, 사용자 보유 또는 조회 실패면 남길 이유를 돌려준다.
 // ignore 에 든 handle 은 호출자가 닫아도 된다고 판정한 터미널이라 소유 상태를 보지 않는다.
 // workers 는 모든 Run 의 worker 행을 돌려주는 함수다. 여러 경로를 볼 때는 cached(allWorkers) 를 넘긴다.
-export async function blocker(
-  worktree: string,
-  ignore: ReadonlySet<unknown> = new Set(),
-  workers: () => Promise<WorkerRow[]> = allWorkers,
-): Promise<string> {
+export async function blocker(worktree: string, ignore: ReadonlySet<unknown> = new Set(), workers: () => Promise<WorkerRow[]> = allWorkers): Promise<string> {
   try {
     const target = realPath(worktree)
     const terminals = (await query(['terminal', 'list'])).terminals

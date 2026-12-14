@@ -5,11 +5,20 @@ import { linesRev, prRowsRev } from '../../../../../modules/work-board/item.ts'
 import type { Board } from '../../../../../modules/work-board/store.ts'
 import { autoExtendable, opArgs, rewriteFirst, sameLinesPlan, withAutoOps } from './board-ops.ts'
 
-const board = (items: Record<string, unknown>[]): Board => ({ items } as unknown as Board)
+const board = (items: Record<string, unknown>[]): Board => ({ items }) as unknown as Board
 
 test('머지 반영 묶음의 모든 동작에 되돌리기 표시를 붙이고 명령 꼴의 맨 끝에 --auto 로 보인다', () => {
-  const ops = withAutoOps([{ kind: 'step', id: 'a', number: '1' }, { kind: 'set', id: 'a', status: 'done', fields: { worktree: '' } }], 'merge:77')
-  assert.deepEqual(ops.map(opArgs), [['step', 'a', '1', '--auto', 'merge:77'], ['set', 'a', 'done', '--worktree', '', '--auto', 'merge:77']])
+  const ops = withAutoOps(
+    [
+      { kind: 'step', id: 'a', number: '1' },
+      { kind: 'set', id: 'a', status: 'done', fields: { worktree: '' } },
+    ],
+    'merge:77',
+  )
+  assert.deepEqual(ops.map(opArgs), [
+    ['step', 'a', '1', '--auto', 'merge:77'],
+    ['set', 'a', 'done', '--worktree', '', '--auto', 'merge:77'],
+  ])
 })
 
 test('기록에 더할 수 있는 동작은 상태나 worktree 칸만 바꾸는 set 이다', () => {
@@ -23,8 +32,15 @@ test('기록에 더할 수 있는 동작은 상태나 worktree 칸만 바꾸는 
 })
 
 test('통째 저장은 마지막 하나만 맨 앞에 두고 나머지 순서는 지킨다', () => {
-  const ops = rewriteFirst([{ kind: 'step', id: 'a', number: '1' }, { kind: 'set', id: 'a', detail: ['옛'] }, { kind: 'set', id: 'a', detail: ['새'] }])
-  assert.deepEqual(ops.map(opArgs), [['set', 'a', '--detail', '새'], ['step', 'a', '1']])
+  const ops = rewriteFirst([
+    { kind: 'step', id: 'a', number: '1' },
+    { kind: 'set', id: 'a', detail: ['옛'] },
+    { kind: 'set', id: 'a', detail: ['새'] },
+  ])
+  assert.deepEqual(ops.map(opArgs), [
+    ['set', 'a', '--detail', '새'],
+    ['step', 'a', '1'],
+  ])
 })
 
 test('줄 지문이 같으면 동작을 그대로 넘기고, 다르거나 항목이 없으면 retry-later 로 거절한다', () => {
@@ -47,7 +63,19 @@ test('PR 줄 지문을 주면 적용 설계가 바뀌는 따위로 PR 줄 지문
 })
 
 test('명령 꼴은 글이 아닌 값을 JSON 으로 보이고 지문(guard)은 보이지 않는다', () => {
-  assert.deepEqual(opArgs({ kind: 'feature-advance', id: 'a', pr: '7', done: '1', status: 'doing', prRows: [{ number: 1 }], design: 'c1', guard: {} }),
-    ['feature-advance', 'a', '--pr', '7', '--done', '1', '--status', 'doing', '--pr-rows', '[{"number":1}]', '--design', 'c1'])
+  assert.deepEqual(opArgs({ kind: 'feature-advance', id: 'a', pr: '7', done: '1', status: 'doing', prRows: [{ number: 1 }], design: 'c1', guard: {} }), [
+    'feature-advance',
+    'a',
+    '--pr',
+    '7',
+    '--done',
+    '1',
+    '--status',
+    'doing',
+    '--pr-rows',
+    '[{"number":1}]',
+    '--design',
+    'c1',
+  ])
   assert.deepEqual(opArgs({ kind: 'set', id: 'a', fields: { 'task-ref': 'PROJ-1' }, fill: true }), ['set', 'a', '--task-ref', 'PROJ-1', '--fill'])
 })

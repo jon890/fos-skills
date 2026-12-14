@@ -75,7 +75,11 @@ export async function notifyUnacked(ctx: StepContext, _state: StepState): Promis
     try {
       if (findMain(repo).kind !== 'none') continue
       let heir: boolean | null = null
-      const isHeir = () => heir ??= (() => { const chosen = findReceivingMain(repo, repo).main; return chosen.kind === 'main' && chosen.run === ctx.primary })()
+      const isHeir = () =>
+        (heir ??= (() => {
+          const chosen = findReceivingMain(repo, repo).main
+          return chosen.kind === 'main' && chosen.run === ctx.primary
+        })())
       sweepRepo(ctx, repo, now, (toRun) => toRun === ctx.primary || (runAlive(toRun) === false && isHeir()))
     } catch (e) {
       log(`orch-loop: 맡은 저장소 ${repoName(repo)} 의 요청 기록을 읽지 못했다: ${oneLine(e)}`)

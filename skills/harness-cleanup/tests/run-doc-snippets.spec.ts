@@ -43,7 +43,23 @@ describe('--list', () => {
   })
 
   test('위험 명령 패턴과 안 걸리는 낱말', () => {
-    const risky = ['git commit -m x', 'git -C /x checkout main', 'git reset --hard', 'git clean -fd', 'git merge a', 'git rebase main', 'gh pr list', 'orca worktree ls', 'nhncloud configure x', 'foo --apply', 'rm -rf /tmp/x', 'rm -f a', 'kill 1', 'killall x', 'pkill x']
+    const risky = [
+      'git commit -m x',
+      'git -C /x checkout main',
+      'git reset --hard',
+      'git clean -fd',
+      'git merge a',
+      'git rebase main',
+      'gh pr list',
+      'orca worktree ls',
+      'nhncloud configure x',
+      'foo --apply',
+      'rm -rf /tmp/x',
+      'rm -f a',
+      'kill 1',
+      'killall x',
+      'pkill x',
+    ]
     const safe = ['git status', 'git log', 'ghost run', 'rm file', 'skill x', 'echo --apply한글', 'orcax a', 'mygh a', 'nhncloud list', 'git pushx']
     const d = doc([...risky, ...safe].map((c) => fence(c)).join('\n'))
     const lines = d.snip('--list').stdout.split('\n').filter(Boolean)
@@ -244,7 +260,10 @@ describe('실행', () => {
   test('임시 스크립트 파일을 남기지 않는다', () => {
     const d = doc(fence('echo "$0"'))
     const done = d.snip('--block', '1')
-    const script = done.stdout.split('\n').find((l) => l.startsWith('    /'))!.trim()
+    const script = done.stdout
+      .split('\n')
+      .find((l) => l.startsWith('    /'))!
+      .trim()
     assert.ok(!existsSync(script), script)
   })
 

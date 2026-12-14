@@ -13,7 +13,10 @@ test('보드의 완료 사건을 꼬리표와 마일스톤, 머지 기록에서 
   row.mergedPr = ['665']
   assert.equal(eventDone([row], '665', 'merge'), true)
   row.stages = { pr: 1, merge: 2, deploy: 3 }
-  row.steps = [{ number: 1, done: true, tag: null }, { number: 3, done: true, tag: null }]
+  row.steps = [
+    { number: 1, done: true, tag: null },
+    { number: 3, done: true, tag: null },
+  ]
   assert.equal(eventDone([row], '665', 'pr'), true)
   assert.equal(eventDone([row], '665', 'deploy'), true)
   row.mergedPr.push('664')
@@ -22,9 +25,19 @@ test('보드의 완료 사건을 꼬리표와 마일스톤, 머지 기록에서 
 
 test('후속 묶음이 있는 항목은 그 PR 의 묶음 번호로 pr 와 merge 사건을 본다', () => {
   const row: BoardView = {
-    pr: ['7', '9'], mergedPr: [], stages: { pr: 1, merge: 2, deploy: 3 },
-    groups: [{ pr: '7', stages: { pr: 1, merge: 2, deploy: 3 } }, { pr: '9', stages: { pr: 4, merge: 5, deploy: 3 } }],
-    steps: [{ number: 1, done: true, tag: null }, { number: 2, done: false, tag: null }, { number: 4, done: false, tag: null }, { number: 5, done: false, tag: null }],
+    pr: ['7', '9'],
+    mergedPr: [],
+    stages: { pr: 1, merge: 2, deploy: 3 },
+    groups: [
+      { pr: '7', stages: { pr: 1, merge: 2, deploy: 3 } },
+      { pr: '9', stages: { pr: 4, merge: 5, deploy: 3 } },
+    ],
+    steps: [
+      { number: 1, done: true, tag: null },
+      { number: 2, done: false, tag: null },
+      { number: 4, done: false, tag: null },
+      { number: 5, done: false, tag: null },
+    ],
   }
   assert.equal(eventDone([row], '7', 'pr'), true)
   assert.equal(eventDone([row], '9', 'pr'), false)
@@ -47,13 +60,27 @@ test('worker 와 열린 PR, 보드 잇기 실패 뒤 남은 기록으로 진행 
   assert.equal(itemBusy({ ...empty, worktree: 'work' }, [], live, branches, []), true)
   assert.equal(itemBusy({ ...empty, branch: 'feat/a' }, [], live, branches, []), true)
   assert.equal(itemBusy(empty, [{ dispatch: 'ctx_9', branch: null }], live, branches, []), true)
-  for (const item of [{ ...empty, pr: ['5'] }, { ...empty, branch: 'feat/a' }, { ...empty, worktree: 'work' }])
+  for (const item of [
+    { ...empty, pr: ['5'] },
+    { ...empty, branch: 'feat/a' },
+    { ...empty, worktree: 'work' },
+  ])
     assert.equal(itemBusy(item, [], { paths: new Set(), dispatches: new Set() }, branches, [{ number: '5', branch: 'feat/a' }]), true)
   assert.equal(itemBusy(empty, [{ dispatch: 'done', branch: 'feat/a' }], live, branches, [{ number: '5', branch: 'feat/a' }]), true)
 })
 
 test('자동 진행 거절 순서와 근거를 확인한다', () => {
-  const input: AdvanceInput = { autoAdvance: true, status: 'doing', step: { number: 2, mark: 'auto' }, busy: false, launched: false, evidence: [{ text: '계획: a', problem: null }, { text: '앞 사건: #665 merge', problem: null }] }
+  const input: AdvanceInput = {
+    autoAdvance: true,
+    status: 'doing',
+    step: { number: 2, mark: 'auto' },
+    busy: false,
+    launched: false,
+    evidence: [
+      { text: '계획: a', problem: null },
+      { text: '앞 사건: #665 merge', problem: null },
+    ],
+  }
   const cases: Array<[Partial<AdvanceInput>, string, number | null]> = [
     [{ autoAdvance: false, evidence: [] }, R.off, null],
     [{ status: null }, R.noItem, null],

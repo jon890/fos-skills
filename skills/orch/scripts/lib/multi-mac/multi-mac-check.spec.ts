@@ -28,7 +28,13 @@ describe('두 맥 경계 설치 점검', () => {
     const done = check()
     // 테스트는 ORCH_MULTI_MAC_POLICY 로 합성 정책을 읽으므로 정책 경로 줄만 FAIL 이다
     assert.equal(done.code, 1, done.text)
-    assert.deepEqual(done.text.split('\n').filter((l) => l.startsWith('FAIL')).map((l) => l.split(':')[0]), ['FAIL 정책 경로'])
+    assert.deepEqual(
+      done.text
+        .split('\n')
+        .filter((l) => l.startsWith('FAIL'))
+        .map((l) => l.split(':')[0]),
+      ['FAIL 정책 경로'],
+    )
     assert.match(done.text, /^OK 허용 판정/m)
     assert.match(done.text, /^OK 차단 판정/m)
   })

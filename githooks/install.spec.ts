@@ -13,7 +13,18 @@ import { missingHooks } from './install.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMAND = ['node', 'githooks/install.ts']
-const FILES = ['githooks/install.ts', 'scripts/lib/is-main.ts', 'scripts/lib/skill_paths.ts', 'modules/kit/py.ts', 'githooks/commit-msg', 'githooks/commit-msg.ts', 'githooks/pre-commit', 'githooks/pre-commit.ts', 'githooks/post-commit', 'githooks/post-commit.ts']
+const FILES = [
+  'githooks/install.ts',
+  'scripts/lib/is-main.ts',
+  'scripts/lib/skill_paths.ts',
+  'modules/kit/py.ts',
+  'githooks/commit-msg',
+  'githooks/commit-msg.ts',
+  'githooks/pre-commit',
+  'githooks/pre-commit.ts',
+  'githooks/post-commit',
+  'githooks/post-commit.ts',
+]
 // git 이 부르는 훅 이름
 const HOOKS = ['commit-msg', 'post-commit', 'pre-commit']
 // ──

@@ -62,7 +62,7 @@ export function machineDistributeProblems(body: unknown): string[] {
 // 검사를 지난 머신 설정 distribute 절을 읽는다. 절이 없으면 인스턴스가 없다. 그 머신은 넘기지 않고 받기만 한다
 export function machineDistribute(body: unknown): MachineDistribute {
   const section = isObject(body) ? body : {}
-  const rows = Array.isArray(section.instances) ? section.instances as Array<Record<string, unknown>> : []
+  const rows = Array.isArray(section.instances) ? (section.instances as Array<Record<string, unknown>>) : []
   return {
     instances: rows.map((row) => ({ id: String(row.id), max: positive(row.max) ? row.max : DEFAULT_INSTANCE_MAX })),
     waitMin: positive(section.wait_min) ? section.wait_min : DEFAULT_WAIT_MIN,
@@ -77,9 +77,10 @@ export function repoDistribute(body: unknown): { value: RepoDistribute; problems
   const problems: string[] = []
   if (body.enabled !== undefined && typeof body.enabled !== 'boolean') problems.push('distribute.enabled: true 나 false 여야 한다')
   const picked = body.instances
-  if (picked !== undefined && (!Array.isArray(picked) || !picked.every(text) || new Set(picked).size !== picked.length)) problems.push('distribute.instances: 겹치지 않는 인스턴스 id 의 배열이어야 한다')
+  if (picked !== undefined && (!Array.isArray(picked) || !picked.every(text) || new Set(picked).size !== picked.length))
+    problems.push('distribute.instances: 겹치지 않는 인스턴스 id 의 배열이어야 한다')
   if (problems.length > 0) return { value: off, problems }
-  return { value: { enabled: body.enabled === true, instances: Array.isArray(picked) ? picked as string[] : null }, problems: [] }
+  return { value: { enabled: body.enabled === true, instances: Array.isArray(picked) ? (picked as string[]) : null }, problems: [] }
 }
 
 // 후보 인스턴스를 볼 순서대로 낸다. dropped 는 고르거나 머신 설정에 적었지만 쓸 수 없는 id 와 이유다
@@ -160,7 +161,8 @@ export function eligibility(waiting: Waiting, facts: Facts): Refusal | null {
   if (facts.working) return { reason: 'working', text: '그 기능에 이 맥에서 일하는 worker 가 있다' }
   if (facts.dirty) return { reason: 'dirty', text: '기능 워크트리에 커밋하지 않은 변경이 있다' }
   // 넘겨받은 기능은 다시 넘기지 않는다. 이 맥이 넘겼다가 되돌아온 기능도 같다. PR4 부터 되돌아오는 일은 사용자가 가져온 때뿐이다(설계 DECISION19)
-  if (facts.received.length > 0) return { reason: 'received', text: facts.received.some((row) => row.returned) ? '사용자가 가져온 기능이라 다시 넘기지 않는다' : '다른 인스턴스에서 넘겨받은 기능이라 다시 넘기지 않는다' }
+  if (facts.received.length > 0)
+    return { reason: 'received', text: facts.received.some((row) => row.returned) ? '사용자가 가져온 기능이라 다시 넘기지 않는다' : '다른 인스턴스에서 넘겨받은 기능이라 다시 넘기지 않는다' }
   if (facts.holder === 'other') return { reason: 'not-ours', text: '이슈를 다른 인스턴스가 맡았다' }
   return null
 }

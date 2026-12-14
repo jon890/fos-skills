@@ -242,7 +242,9 @@ function manifest(path: string, text: string, out: string[], warnings: string[])
     const files = [...cells[0].matchAll(/`([^`]+)`/g)].map((m) => m[1])
     const action = pyre(/^\s*(신규[·/]수정|신규|수정|삭제)(?:\s|$|\()/).exec(cells[1])
     if (files.length !== 1 || !action) {
-      out.push(`${path} — 변경 파일 행의 경로 또는 변경 종류가 잘못됐다. 변경 칸은 신규, 수정, 삭제, 신규/수정(glob 행) 중 하나로 시작하고 설명은 \`수정 (설명)\` 처럼 괄호나 공백 뒤에 붙인다: ${line}`)
+      out.push(
+        `${path} — 변경 파일 행의 경로 또는 변경 종류가 잘못됐다. 변경 칸은 신규, 수정, 삭제, 신규/수정(glob 행) 중 하나로 시작하고 설명은 \`수정 (설명)\` 처럼 괄호나 공백 뒤에 붙인다: ${line}`,
+      )
       continue
     }
     const rel = files[0].startsWith('./') ? files[0].slice(2) : files[0]
@@ -279,7 +281,11 @@ const accepts = (kind: string, action: string) => kind === action || (kind === M
 export const omitted = (rel: string) => rel.split('/').some((part) => (part.includes('...') || part.includes('…')) && !literalSegment(part))
 
 // 동적 라우트 조각을 escape 해 glob 으로 넘긴다
-const globPattern = (rel: string) => rel.split('/').map((part) => (literalSegment(part) ? part.replaceAll('[', '[[]') : part)).join('/')
+const globPattern = (rel: string) =>
+  rel
+    .split('/')
+    .map((part) => (literalSegment(part) ? part.replaceAll('[', '[[]') : part))
+    .join('/')
 
 // * 는 한 경로 조각, ** 는 0개 이상의 디렉터리를 나타낸다. 동적 라우트 조각은 문자 그대로 대조한다
 export function matches(rel: string, pattern: string): boolean {
@@ -361,11 +367,13 @@ const NOT_WRAPPERS = new Set(['echo', 'printf', 'cat', 'true', ':', 'grep', 'git
 export function slotInner(command: Command, configured = process.env.PLAN_COMMAND_WRAPPERS ?? ''): Command | null {
   if (!command.length) return null
   const head = pathName(command[0])
-  const extra = configured.split(',').map((prefix) => prefix.trim()).filter(Boolean).map((prefix) => prefix.split(/\s+/))
-  const wrapper = [...DEFAULT_WRAPPERS, ...extra].find((prefix) =>
-    prefix.length < command.length && prefix.every((word, index) =>
-      word === '*' ? index !== 0 || !NOT_WRAPPERS.has(head) : word === (index === 0 ? head : command[index]),
-    ),
+  const extra = configured
+    .split(',')
+    .map((prefix) => prefix.trim())
+    .filter(Boolean)
+    .map((prefix) => prefix.split(/\s+/))
+  const wrapper = [...DEFAULT_WRAPPERS, ...extra].find(
+    (prefix) => prefix.length < command.length && prefix.every((word, index) => (word === '*' ? index !== 0 || !NOT_WRAPPERS.has(head) : word === (index === 0 ? head : command[index]))),
   )
   if (!wrapper) return null
   const dash = command.indexOf('--', wrapper.length)
@@ -421,10 +429,55 @@ const VALUE_OPTIONS = new Map<string, Set<string>>([
 const TEST_RUNNERS = new Set(['pytest', 'pytest-3', 'tox', 'nox', 'jest', 'vitest', 'mocha', 'rspec', 'phpunit', 'ctest'])
 // 테스트를 실행하지 않는다고 알려진 명령이다. 여기에도 실행기에도 없는 명령은 판정하지 못해 경고로 둔다
 const NON_TEST = new Set([
-  'echo', 'printf', 'cat', 'ls', 'cd', 'pwd', 'git', 'grep', 'rg', 'egrep', 'sed', 'awk', 'find', 'jq', 'curl',
-  'wc', 'head', 'tail', 'diff', 'cmp', 'mkdir', 'rm', 'cp', 'mv', 'touch', 'export', 'source', '.', 'set',
-  'sleep', 'exit', 'true', 'false', ':', 'test', '[', 'ruff', 'flake8', 'pylint', 'mypy', 'black', 'isort',
-  'eslint', 'prettier', 'tsc', 'shellcheck', 'shfmt', 'docker', 'kubectl',
+  'echo',
+  'printf',
+  'cat',
+  'ls',
+  'cd',
+  'pwd',
+  'git',
+  'grep',
+  'rg',
+  'egrep',
+  'sed',
+  'awk',
+  'find',
+  'jq',
+  'curl',
+  'wc',
+  'head',
+  'tail',
+  'diff',
+  'cmp',
+  'mkdir',
+  'rm',
+  'cp',
+  'mv',
+  'touch',
+  'export',
+  'source',
+  '.',
+  'set',
+  'sleep',
+  'exit',
+  'true',
+  'false',
+  ':',
+  'test',
+  '[',
+  'ruff',
+  'flake8',
+  'pylint',
+  'mypy',
+  'black',
+  'isort',
+  'eslint',
+  'prettier',
+  'tsc',
+  'shellcheck',
+  'shfmt',
+  'docker',
+  'kubectl',
 ])
 const KNOWN = new Set([...TEST_RUNNERS, ...VALUE_OPTIONS.keys(), 'python', 'python3', 'gradlew', 'gradle', 'mvn', 'mvnw', 'go', 'cargo', 'deno', 'dotnet', 'make', 'gmake', 'bash', 'sh'])
 // node 에서 값을 따로 받는 옵션이다. `--test` 가 스크립트 이름보다 앞에 있는지 볼 때 건너뛴다
@@ -503,7 +556,7 @@ function packageScriptIsTest(script: string, entries: Entry[], repo: string, cwd
 
 export type Kind = 'test' | 'other' | 'unknown'
 
-const repoRelativePath = (file: string, cwd: string) => file.startsWith('/') ? file : posixNormpath(posixJoin(cwd, file))
+const repoRelativePath = (file: string, cwd: string) => (file.startsWith('/') ? file : posixNormpath(posixJoin(cwd, file)))
 
 // test, other, unknown 중 하나를 낸다. unknown 은 판정하지 못한 실행기다.
 //
@@ -515,7 +568,8 @@ export function classify(commandIn: Command, entries: Entry[], repo: string, cwd
   if (repoRunner(command, entries, repo)) return 'test'
   const program = pathName(command[0])
   const args = command.slice(1)
-  if (args.some((a) => ['--skipTests', '-DskipTests', '-Dmaven.test.skip=true', '--collect-only', '--help', '--dry-run'].includes(a) || (a.startsWith('-DskipTests=') && a !== '-DskipTests=false'))) return 'other'
+  if (args.some((a) => ['--skipTests', '-DskipTests', '-Dmaven.test.skip=true', '--collect-only', '--help', '--dry-run'].includes(a) || (a.startsWith('-DskipTests=') && a !== '-DskipTests=false')))
+    return 'other'
   if (program === 'gradlew' || program === 'gradle') {
     const excluded: string[] = []
     args.slice(0, -1).forEach((arg, i) => {
@@ -557,8 +611,7 @@ export function classify(commandIn: Command, entries: Entry[], repo: string, cwd
   const pythonTest = (program === 'python' || program === 'python3') && rooted.endsWith('.py') && runnableTest(rooted)
   if (!pythonTest && !['scripts/', 'tests/', 'test/'].some((p) => script.startsWith(p))) return KNOWN.has(program) || script.includes('/') ? 'other' : 'unknown'
   const named = isTest(script) || /(?:^|\/)(?:check|verify|test)[_.-]/.test(script) || isRepoTestRunner(script)
-  const available = !/^(?:\/|\.\.(?:\/|$))/.test(rooted) &&
-    (isFile(`${repo}/${rooted}`) || entries.some(([rel, action]) => matches(rooted, rel) && action !== '삭제'))
+  const available = !/^(?:\/|\.\.(?:\/|$))/.test(rooted) && (isFile(`${repo}/${rooted}`) || entries.some(([rel, action]) => matches(rooted, rel) && action !== '삭제'))
   return (pythonTest || named) && available ? 'test' : 'other'
 }
 
@@ -583,7 +636,11 @@ function repoRunner(command: Command, entries: Entry[], repo: string): { args: s
     if (!value) continue
     for (const prefixText of overlayValues.codes(value)) {
       let prefix: string[]
-      try { prefix = shlexSplit(prefixText) } catch { continue }
+      try {
+        prefix = shlexSplit(prefixText)
+      } catch {
+        continue
+      }
       prefix = slotInner(prefix) ?? prefix
       if (prefix.length && command.length >= prefix.length && prefix.every((arg, i) => command[i] === arg)) {
         return { args: command.slice(prefix.length) }
@@ -601,10 +658,24 @@ const DIRECTORY_RUNNERS = new Set(['jest', 'vitest', 'pytest', 'pytest-3', 'bun'
 const DIRECTORY_PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn'])
 // 패키지 스크립트로 실행하는 Jest/Vitest 의 값 옵션이다. 값은 테스트 디렉터리가 아니다
 const PACKAGE_TEST_VALUE_OPTIONS = new Set([
-  '-t', '--testNamePattern', '--test-name-pattern', '--testPathPattern', '--testPathPatterns',
-  '--coverageDirectory', '--coverage-dir', '--coverage.reportsDirectory',
-  '--outputFile', '--output-file', '--reporter', '--reporters',
-  '--maxWorkers', '-w', '--config', '-c', '--testTimeout', '--test-timeout',
+  '-t',
+  '--testNamePattern',
+  '--test-name-pattern',
+  '--testPathPattern',
+  '--testPathPatterns',
+  '--coverageDirectory',
+  '--coverage-dir',
+  '--coverage.reportsDirectory',
+  '--outputFile',
+  '--output-file',
+  '--reporter',
+  '--reporters',
+  '--maxWorkers',
+  '-w',
+  '--config',
+  '-c',
+  '--testTimeout',
+  '--test-timeout',
 ])
 
 // `claude plugin test [dir]` 은 dir(기본은 cwd) 아래의 `*.test.ts` 와 `*.test.tsx` 를 모두 실행한다. 파일 하나를 지정할 수 없다
@@ -630,7 +701,21 @@ export function recursiveDirectoryRunner(commandIn: Command, entries: Entry[] = 
 }
 
 // bun test 에서 값을 따로 받는 옵션이다. 값은 테스트 경로 인자가 아니다
-const BUN_TEST_VALUE_OPTIONS = new Set(['-t', '--test-name-pattern', '--timeout', '--rerun-each', '--preload', '-r', '--reporter', '--reporter-outfile', '--coverage-dir', '--coverage-reporter', '--seed', '--bail', '--max-concurrency'])
+const BUN_TEST_VALUE_OPTIONS = new Set([
+  '-t',
+  '--test-name-pattern',
+  '--timeout',
+  '--rerun-each',
+  '--preload',
+  '-r',
+  '--reporter',
+  '--reporter-outfile',
+  '--coverage-dir',
+  '--coverage-reporter',
+  '--seed',
+  '--bail',
+  '--max-concurrency',
+])
 // git grep 에서 값을 따로 받는 옵션이다. 패턴과 경로를 찾을 때 건너뛴다
 const GIT_GREP_VALUE_OPTIONS = new Set(['-e', '-f', '-A', '-B', '-C', '-m', '--max-count', '--max-depth', '--threads', '--open-files-in-pager', '-O'])
 
@@ -914,7 +999,9 @@ function directPythonPaths(commandIn: Command, cwd: string): string[] {
     args = args.slice(2)
   } else if (program === 'python' || program === 'python3') args = args.slice(0, 1)
   else if (program !== 'pytest' && program !== 'pytest-3') return []
-  return args.map((arg) => arg.split('::')[0]).filter((arg) => !arg.startsWith('-') && arg.endsWith('.py'))
+  return args
+    .map((arg) => arg.split('::')[0])
+    .filter((arg) => !arg.startsWith('-') && arg.endsWith('.py'))
     .map((arg) => repoRelativePath(arg, cwd))
 }
 
@@ -968,8 +1055,7 @@ function checkNewJsPolicy(path: string, entries: Entry[], repo: string, out: str
   let allowed: Set<string>
   try {
     const policy = JSON.parse(text) as { entry_js?: unknown; legacy?: unknown } | null
-    if (!policy || !Array.isArray(policy.entry_js) || !Array.isArray(policy.legacy) ||
-        ![...policy.entry_js, ...policy.legacy].every((value) => typeof value === 'string')) throw new Error()
+    if (!policy || !Array.isArray(policy.entry_js) || !Array.isArray(policy.legacy) || ![...policy.entry_js, ...policy.legacy].every((value) => typeof value === 'string')) throw new Error()
     allowed = new Set([...policy.entry_js, ...policy.legacy])
   } catch {
     warnings.push(`${path} — ${policyPath} 의 JS 허용 목록을 읽지 못해 대조를 건너뛴다`)
@@ -1041,7 +1127,8 @@ function checkIndex(path: string, planName: string, phaseFiles: string[], out: s
     return
   }
   // 다른 이름 폴더로 복사한 계획이 옛 name 을 남긴 경우가 많아 고칠 명령을 함께 낸다(scripts/plan_copy.ts)
-  if (data.name !== planName) out.push(`${path} — name 이 디렉터리명과 다르다: ${pyRepr(data.name)} != ${pyRepr(planName)}. 계획을 옮겼다면 \`node <plan 스킬>/scripts/plan_copy.ts --rename ${posix.dirname(path)}\` 로 맞춘다`)
+  if (data.name !== planName)
+    out.push(`${path} — name 이 디렉터리명과 다르다: ${pyRepr(data.name)} != ${pyRepr(planName)}. 계획을 옮겼다면 \`node <plan 스킬>/scripts/plan_copy.ts --rename ${posix.dirname(path)}\` 로 맞춘다`)
   const phases = data.phases as unknown[]
   if (data.total_phases !== phases.length) out.push(`${path} — total_phases(${pyStrAny(data.total_phases)}) 가 phases 길이(${phases.length})와 다르다`)
   for (const key of FORBIDDEN_KEYS) if (key in data) out.push(`${path} — 스키마에 없는 키: ${key}`)
@@ -1105,13 +1192,17 @@ export function checkChangedFileCount(path: string, entries: Set<string>, warnin
     const files = new Set([...entries].filter((rel) => !(planDir && under(rel, planDir))))
     if (files.size > cap) {
       const split = phases.map(([phase, rels]) => `${pathStem(phase)} ${rels.size}개`).join(', ')
-      warnings.push(`${path} — 변경 파일이 ${files.size}개로 저장소의 PR 크기 기준(${cap}개, ${source})을 넘는다. phase 별 변경 파일: ${split}. 나눌 선을 정해 plan 을 나누거나, 저장소의 크기 예외 규칙을 따른다`)
+      warnings.push(
+        `${path} — 변경 파일이 ${files.size}개로 저장소의 PR 크기 기준(${cap}개, ${source})을 넘는다. phase 별 변경 파일: ${split}. 나눌 선을 정해 plan 을 나누거나, 저장소의 크기 예외 규칙을 따른다`,
+      )
     }
     return
   }
   const files = new Set([...entries].filter((rel) => !(rel.startsWith('docs/') || rel.startsWith('tasks/')) && !rel.includes('/docs/')))
   if (files.size > MAX_CHANGED_FILES) {
-    warnings.push(`${path} — 변경 파일이 ${files.size}개로 PR 하나의 크기(${MAX_CHANGED_FILES}개)를 넘는다. 디렉터리 이동 같은 일괄 이동이 아니면 plan 을 나눈다. 일괄 이동이면 pr_scope 에 그렇게 적는다`)
+    warnings.push(
+      `${path} — 변경 파일이 ${files.size}개로 PR 하나의 크기(${MAX_CHANGED_FILES}개)를 넘는다. 디렉터리 이동 같은 일괄 이동이 아니면 plan 을 나눈다. 일괄 이동이면 pr_scope 에 그렇게 적는다`,
+    )
   }
 }
 
@@ -1124,7 +1215,13 @@ export function checkChangedFileCount(path: string, entries: Set<string>, warnin
 export function checkEstimatedSize(path: string, entries: Set<string>, repo: string, warnings: string[], phases: [string, Entry[]][] = [], coreGlobs: string[] = []): Estimate | null {
   const configPath = pjoin(repo, '.github/pr-size.json')
   try {
-    const config = (isFile(configPath) ? JSON.parse(readTextFile(configPath)) : {}) as { grades?: Record<string, Record<string, number>>; core?: string[]; generated?: string[]; tests?: string[]; docs?: string[] }
+    const config = (isFile(configPath) ? JSON.parse(readTextFile(configPath)) : {}) as {
+      grades?: Record<string, Record<string, number>>
+      core?: string[]
+      generated?: string[]
+      tests?: string[]
+      docs?: string[]
+    }
     const match = (rel: string, patterns: string[] = []) => patterns.some((pattern) => fnmatchcase(rel, pattern))
     // 저장소 크기 검사(fos-assistant `pr-size.mjs` 의 `category()`)와 같은 순서로 운영 코드 경로, 문서, 테스트를 본다
     const kindOf = (rel: string): SizeKind => {
@@ -1142,10 +1239,16 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
     const onlyDeleted = (action: string) => action.includes('삭제') && !action.includes('신규') && !action.includes('수정')
     const onlyAdded = (action: string) => action.includes('신규') && !action.includes('삭제')
     const names = (keep: (action: string) => boolean) => new Set([...files].filter(([, action]) => keep(action)).map(([rel]) => pathName(rel)))
-    const deletedNames = names(onlyDeleted), addedNames = names(onlyAdded)
+    const deletedNames = names(onlyDeleted),
+      addedNames = names(onlyAdded)
     const coreLines = new Map<string, number>()
     const byKind: Record<SizeKind, number> = { production: 0, tests: 0, docs: 0 }
-    let total = 0, count = 0, unknown = 0, added = 0, moved = 0, removed = 0
+    let total = 0,
+      count = 0,
+      unknown = 0,
+      added = 0,
+      moved = 0,
+      removed = 0
     for (const [rel, action] of files) {
       if (!match(rel, config.core) && !matchAny(rel, coreGlobs) && (match(rel, config.generated) || excludedByDefault(rel))) continue
       count++
@@ -1171,7 +1274,12 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
     }
     const core = byKind.production
     const metrics: Record<string, number> = { core_lines: core, total_lines: total, files: count }
-    if (config.grades && !['A', 'B', 'D'].every((name) => config.grades![name] && Object.entries(config.grades![name]).every(([key, value]) => key in metrics && typeof value === 'number' && Number.isFinite(value) && value >= 0))) {
+    if (
+      config.grades &&
+      !['A', 'B', 'D'].every(
+        (name) => config.grades![name] && Object.entries(config.grades![name]).every(([key, value]) => key in metrics && typeof value === 'number' && Number.isFinite(value) && value >= 0),
+      )
+    ) {
       warnings.push(`${configPath} — PR 크기 등급 설정은 A, B, D 기준과 유효한 수치가 필요하다`)
       return null
     }
@@ -1182,8 +1290,12 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
       moved ? `이동 ${moved}개는 0줄로 셌다` : '',
       removed ? `파일째 지우는 운영 코드 ${removed}줄은 운영 코드에서 뺐다` : '',
       unknown ? `줄 수 미상 ${unknown}개는 빼고 셌다` : '',
-    ].filter(Boolean).join(', ')
-    warnings.push(`${path} — PR 크기 추정${grade ? ` ${grade}등급` : ''}: 운영 코드 ${core}줄, 테스트 ${byKind.tests}줄, 문서 ${byKind.docs}줄, 전체 ${total}줄, ${count}개 파일${notes ? ` (${notes})` : ''}.${grade === 'D' && unknown === 0 ? ' PR 나눔 검토' : ''}`)
+    ]
+      .filter(Boolean)
+      .join(', ')
+    warnings.push(
+      `${path} — PR 크기 추정${grade ? ` ${grade}등급` : ''}: 운영 코드 ${core}줄, 테스트 ${byKind.tests}줄, 문서 ${byKind.docs}줄, 전체 ${total}줄, ${count}개 파일${notes ? ` (${notes})` : ''}.${grade === 'D' && unknown === 0 ? ' PR 나눔 검토' : ''}`,
+    )
     const seen = new Set<string>()
     const byPhase = phases.map(([phase, rels]): [string, number] => {
       let sum = 0
@@ -1212,7 +1324,7 @@ export function checkTestReferences(path: string, text: string, entries: Entry[]
   const planned = entries.filter(([, action]) => action === '신규').map(([rel]) => rel)
   for (const ref of new Set(refs)) {
     const rel = ref.replace(/^\.\//, '')
-    if (!isTest(rel) || isGlob(rel) || [...tracked].some((p) => p === rel || p.endsWith(`/${rel}`)) || planned.some((p) => isGlob(p) ? matches(rel, p) : p === rel || p.endsWith(`/${rel}`))) continue
+    if (!isTest(rel) || isGlob(rel) || [...tracked].some((p) => p === rel || p.endsWith(`/${rel}`)) || planned.some((p) => (isGlob(p) ? matches(rel, p) : p === rel || p.endsWith(`/${rel}`)))) continue
     out.push(`${path} — 검증에 적은 테스트 파일이 git 추적 파일이나 신규 계획에 없다: ${rel}`)
   }
 }
@@ -1272,7 +1384,9 @@ export function checkPackageSize(path: string, entries: Set<string>, repo: strin
   for (const dir of [...dirs.keys()].sort(pyStrCompare)) {
     let current: string[] = []
     try {
-      current = readdirSync(`${repo}/${dir}`).map((name) => (dir ? `${dir}/${name}` : name)).filter((rel) => target(rel) && !isDirectory(`${repo}/${rel}`))
+      current = readdirSync(`${repo}/${dir}`)
+        .map((name) => (dir ? `${dir}/${name}` : name))
+        .filter((rel) => target(rel) && !isDirectory(`${repo}/${rel}`))
     } catch {
       // 아직 없는 폴더다
     }
@@ -1282,7 +1396,9 @@ export function checkPackageSize(path: string, entries: Set<string>, repo: strin
     const total = now + planned - gone
     if (total > cap) {
       const minus = gone ? `를 더하고 삭제 ${gone}개를 빼면` : '를 더하면'
-      warnings.push(`${path} — ${dir || '.'} 바로 아래 클래스 파일이 지금 ${now}개에 계획의 신규 ${planned}개${minus} ${total}개로 저장소의 패키지 클래스 상한(${cap}개, ${source})을 넘는다. 값과 인터페이스를 하위 패키지로 옮기거나 클래스를 묶을지 계획에서 정한다`)
+      warnings.push(
+        `${path} — ${dir || '.'} 바로 아래 클래스 파일이 지금 ${now}개에 계획의 신규 ${planned}개${minus} ${total}개로 저장소의 패키지 클래스 상한(${cap}개, ${source})을 넘는다. 값과 인터페이스를 하위 패키지로 옮기거나 클래스를 묶을지 계획에서 정한다`,
+      )
     }
   }
 }
@@ -1468,7 +1584,16 @@ export function testException(text: string): string | null {
   return null
 }
 
-export function checkPhasePrompt(path: string, text: string, out: string[], entries: Entry[] = [], repo: string = process.cwd(), warnings: string[] = [], isLastPhase = true, deferredSlowE2e: Set<string> = new Set()): void {
+export function checkPhasePrompt(
+  path: string,
+  text: string,
+  out: string[],
+  entries: Entry[] = [],
+  repo: string = process.cwd(),
+  warnings: string[] = [],
+  isLastPhase = true,
+  deferredSlowE2e: Set<string> = new Set(),
+): void {
   const context = section(text, '컨텍스트') || text
   const evidence = pyre(/\*\*근거 문서\*\*\s*:([\s\S]*?)(?=\n\s*\n|$)/).exec(context)
   const docs = evidence ? [...evidence[1].matchAll(DOC_PATH)].map((m) => m[1]) : []
@@ -1523,13 +1648,17 @@ export function checkPhasePrompt(path: string, text: string, out: string[], entr
   }
   const changedCode = entries.filter(([rel, action]) => action !== '삭제' && CODE_SUFFIXES.has(pathSuffix(rel)) && !isTest(rel)).map(([rel]) => rel)
   const changedTests = entries.filter(([rel, action]) => action !== '삭제' && isTest(rel)).map(([rel]) => rel)
-  const prose = iterProse(`## 작업 항목\n${work}`).map(([, line]) => line).join('\n')
+  const prose = iterProse(`## 작업 항목\n${work}`)
+    .map(([, line]) => line)
+    .join('\n')
   const references = [...prose.matchAll(/`([^`\n]+)`/g)].map((m) => m[1])
   const testReferences = references.filter((ref) => isTest(ref) || /(?:Test|Tests|Spec)$/.test(ref))
   const declaredTests = changedTests.filter((rel) => references.some((ref) => ref === rel || [pathName(rel), pathStem(rel)].includes(pathName(ref))) || (isGlob(rel) && testReferences.length > 0))
   // 인자 경로는 같은 줄의 `cd <dir> &&` 를 반영한 저장소 루트 기준으로도 변경 파일과 대조한다
   const checkedScript = runners.some((command, i) =>
-    command.some((arg) => !/^[/-]/.test(arg) && work.includes(arg) && (changedCode.includes(arg.startsWith('./') ? arg.slice(2) : arg) || changedCode.includes(posixNormpath(posixJoin(runnerCwds[i], arg))))),
+    command.some(
+      (arg) => !/^[/-]/.test(arg) && work.includes(arg) && (changedCode.includes(arg.startsWith('./') ? arg.slice(2) : arg) || changedCode.includes(posixNormpath(posixJoin(runnerCwds[i], arg)))),
+    ),
   )
   if (changedCode.length && declaredTests.length === 0 && !checkedScript) {
     // 어느 변경 파일 때문에 걸렸는지 보여 준다. glob 이 코드로 잡혔는지 테스트로 안 잡혔는지 가려야 한다
@@ -1575,7 +1704,11 @@ export function checkPhasePrompt(path: string, text: string, out: string[], entr
   })
   // 마지막 phase 의 변경 표에 다시 적지 않아도 앞 phase 에서 실행을 미룬 테스트를 대조한다.
   if (isLastPhase) runnable.push(...[...deferredSlowE2e].filter((rel) => !runnable.includes(rel)))
-  if (runnable.length && (targeted.length || pythonTargets.length || directories.length || pluginDirs.length) && !runners.some((command) => ['gradle', 'gradlew', 'mvn', 'mvnw'].includes(pathName(command[0])))) {
+  if (
+    runnable.length &&
+    (targeted.length || pythonTargets.length || directories.length || pluginDirs.length) &&
+    !runners.some((command) => ['gradle', 'gradlew', 'mvn', 'mvnw'].includes(pathName(command[0])))
+  ) {
     for (const rel of runnable) {
       if (
         !targeted.some((arg) => matches(rel, arg) || pathName(rel) === pathName(arg) || rel.startsWith(`${arg.replace(/\/+$/, '')}/`)) &&
@@ -1589,7 +1722,8 @@ export function checkPhasePrompt(path: string, text: string, out: string[], entr
   }
   for (const command of runners) {
     if (repoTestRunnerArgs(unwrap(command)) !== null) continue
-    if (command.some((arg) => (arg.startsWith('./') ? arg.slice(2) : arg).startsWith('scripts/'))) warnings.push(`${path} — 저장소 스크립트의 테스트 범위와 실패 종료 코드는 직접 확인한다: ${command.join(' ')}`)
+    if (command.some((arg) => (arg.startsWith('./') ? arg.slice(2) : arg).startsWith('scripts/')))
+      warnings.push(`${path} — 저장소 스크립트의 테스트 범위와 실패 종료 코드는 직접 확인한다: ${command.join(' ')}`)
   }
 }
 
@@ -1616,14 +1750,16 @@ function checkContractCommands(path: string, commands: Command[], cwds: string[]
         if (parsed.length !== 1 || !parsed[0].length) throw new ValueError(`${config}: commands 의 값 하나에는 명령 하나를 적는다`)
         return parsed[0]
       })
-      const present = commands.some((command, i) => expected.some((wanted) => {
-        const actual = unwrap(command).slice()
-        // cd 로 옮겨 실행한 상대 스크립트도 루트 기준 명령과 대조한다.
-        if (actual[0]?.includes('/') && !isAbsolutePath(actual[0])) actual[0] = posixNormpath(posixJoin(cwds[i], actual[0]))
-        const target = unwrap(wanted).slice()
-        if (target[0]?.startsWith('./')) target[0] = target[0].slice(2)
-        return actual.length === target.length && actual.every((arg, j) => arg === target[j])
-      }))
+      const present = commands.some((command, i) =>
+        expected.some((wanted) => {
+          const actual = unwrap(command).slice()
+          // cd 로 옮겨 실행한 상대 스크립트도 루트 기준 명령과 대조한다.
+          if (actual[0]?.includes('/') && !isAbsolutePath(actual[0])) actual[0] = posixNormpath(posixJoin(cwds[i], actual[0]))
+          const target = unwrap(wanted).slice()
+          if (target[0]?.startsWith('./')) target[0] = target[0].slice(2)
+          return actual.length === target.length && actual.every((arg, j) => arg === target[j])
+        }),
+      )
       if (!present) out.push(`${path} — 계약 파일 변경에 필요한 검증 명령이 없다: ${affected.join(', ')} (${rule.commands.join(' 또는 ')})`)
     }
   }
@@ -1641,25 +1777,32 @@ function checkIntegrationFilters(path: string, commands: Command[], entries: Ent
   }
   if (![...markers.values()].some((values) => values.length)) return
   const listed = capture(['git', '-C', repo, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'])
-  const files = listed.code === 0 ? listed.stdout.split('\0') : entries.flatMap(([rel]) => isGlob(rel) ? globRel(repo, globPattern(rel)) : [rel])
+  const files = listed.code === 0 ? listed.stdout.split('\0') : entries.flatMap(([rel]) => (isGlob(rel) ? globRel(repo, globPattern(rel)) : [rel]))
   for (const rel of new Set(files.filter((rel) => /\.(?:java|kt)$/.test(rel) && isFile(pjoin(repo, rel))))) {
     const first = rel.split('/')[0]
     const configured = markers.get(markers.has(first) ? first : null)!
     if (!configured.length) continue
     const source = readTextFile(pjoin(repo, rel)).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
-    if (!configured.some((marker) => source.split('\n').some((line) => {
-      const trimmed = pyStrip(line)
-      return trimmed.startsWith(marker) && !/[\p{L}\p{N}_$]/u.test(trimmed.slice(marker.length, marker.length + 1))
-    }))) continue
+    if (
+      !configured.some((marker) =>
+        source.split('\n').some((line) => {
+          const trimmed = pyStrip(line)
+          return trimmed.startsWith(marker) && !/[\p{L}\p{N}_$]/u.test(trimmed.slice(marker.length, marker.length + 1))
+        }),
+      )
+    )
+      continue
     const packageName = /^\s*package\s+([\w.]+)/m.exec(source)?.[1]
     const name = pathStem(rel)
     const fullName = packageName ? `${packageName}.${name}` : name
     for (const command of filtered) {
-      const filters = command.flatMap((arg, i) => arg === '--tests' ? [command[i + 1] ?? ''] : arg.startsWith('--tests=') ? [arg.slice(8)] : [])
-      if (filters.some((filter) => {
-        const classFilter = filter.includes('.') ? filter.slice(0, filter.lastIndexOf('.')) : filter
-        return fnmatchcase(name, filter) || fnmatchcase(fullName, filter) || fnmatchcase(name, classFilter) || fnmatchcase(fullName, classFilter)
-      })) {
+      const filters = command.flatMap((arg, i) => (arg === '--tests' ? [command[i + 1] ?? ''] : arg.startsWith('--tests=') ? [arg.slice(8)] : []))
+      if (
+        filters.some((filter) => {
+          const classFilter = filter.includes('.') ? filter.slice(0, filter.lastIndexOf('.')) : filter
+          return fnmatchcase(name, filter) || fnmatchcase(fullName, filter) || fnmatchcase(name, classFilter) || fnmatchcase(fullName, classFilter)
+        })
+      ) {
         warnings.push(`${path} — 통합 테스트 표지가 있는 ${rel} 을 일반 test 필터로 실행하면 제외되어 0건일 수 있다. 통합 테스트 실행 명령을 확인한다: ${command.join(' ')}`)
       }
     }
@@ -1724,11 +1867,58 @@ const COMMON_CALLER_COUNT = 30
 // 어느 저장소에나 있는 이름이라 호출자 경고가 거의 모든 파일을 가리킨다(실측: 경고 28건 중 23건).
 // 낱말로 grep 하는 한 어느 함수의 호출자인지 가릴 수 없어 건너뛴다. 저장소 고유 이름은 넣지 않는다
 const COMMON_CALL_NAMES = new Set([
-  'print', 'println', 'printf', 'len', 'str', 'int', 'float', 'bool', 'list', 'dict', 'set', 'get',
-  'map', 'filter', 'reduce', 'forEach', 'push', 'pop', 'append', 'join', 'split', 'keys', 'values',
-  'items', 'open', 'close', 'read', 'write', 'log', 'format', 'init', 'main', 'run', 'test',
-  'then', 'catch', 'parse', 'toString', 'equals', 'hashCode', 'size', 'length', 'min', 'max',
-  'range', 'sorted', 'sort', 'isinstance', 'super', 'require', 'assert', 'expect',
+  'print',
+  'println',
+  'printf',
+  'len',
+  'str',
+  'int',
+  'float',
+  'bool',
+  'list',
+  'dict',
+  'set',
+  'get',
+  'map',
+  'filter',
+  'reduce',
+  'forEach',
+  'push',
+  'pop',
+  'append',
+  'join',
+  'split',
+  'keys',
+  'values',
+  'items',
+  'open',
+  'close',
+  'read',
+  'write',
+  'log',
+  'format',
+  'init',
+  'main',
+  'run',
+  'test',
+  'then',
+  'catch',
+  'parse',
+  'toString',
+  'equals',
+  'hashCode',
+  'size',
+  'length',
+  'min',
+  'max',
+  'range',
+  'sorted',
+  'sort',
+  'isinstance',
+  'super',
+  'require',
+  'assert',
+  'expect',
 ])
 
 // name 을 낱말로 담은 코드 파일을 낸다. git 저장소가 아니면 빈 목록이다
@@ -1758,10 +1948,7 @@ function jsMembers(source: string, opening: number): Set<string> {
     depth += Number('{(['.includes(char)) - Number('})]'.includes(char))
   }
   const members = new Set<string>()
-  const pattern = new PyRegExp(
-    '(?:(?<![^])|[;,\\n}])\\s*(?:(?:public|static|async|get|set|readonly|abstract|declare)\\s+)*([A-Za-z_$][\\p{L}\\p{N}_$]*)\\s*(?=[(:=,]|(?![^]))',
-    'dgu',
-  )
+  const pattern = new PyRegExp('(?:(?<![^])|[;,\\n}])\\s*(?:(?:public|static|async|get|set|readonly|abstract|declare)\\s+)*([A-Za-z_$][\\p{L}\\p{N}_$]*)\\s*(?=[(:=,]|(?![^]))', 'dgu')
   for (const match of body.matchAll(pattern)) {
     if (depths[match.indices![1][0]] === 0) members.add(match[1])
   }
@@ -1781,7 +1968,9 @@ export function ownsCallName(file: string, name: string): boolean {
   }
   // 주석과 문자열 속 export 예시는 공개 선언이 아니다. 템플릿 문자열도 함께 뺀다
   const source = raw.replace(pyre(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|(?<![\p{L}\p{N}_$])'(?:\\[^\n]|[^'\\\n])*'|"(?:\\[^\n]|[^"\\\n])*"|`(?:\\[^\n]|[^`\\])*`/gu), ' ')
-  const declarations = [...source.matchAll(new PyRegExp(`${WORD_BEFORE}export\\s+(?:default\\s+)?(?:(?:async|abstract|declare)\\s+)*(?:function\\s*\\*?\\s*|const\\s+|let\\s+|var\\s+|class\\s+)(${IDENTIFIER})`, 'gu'))].map((m) => m[1])
+  const declarations = [
+    ...source.matchAll(new PyRegExp(`${WORD_BEFORE}export\\s+(?:default\\s+)?(?:(?:async|abstract|declare)\\s+)*(?:function\\s*\\*?\\s*|const\\s+|let\\s+|var\\s+|class\\s+)(${IDENTIFIER})`, 'gu')),
+  ].map((m) => m[1])
   const defaults = [...source.matchAll(new PyRegExp(`${WORD_BEFORE}export\\s+default\\s+(${IDENTIFIER})\\s*(?=;|${LINE_END})`, 'gu'))].map((m) => m[1])
   const exported = new Set([...declarations, ...defaults])
   const commonjs = '(?<![\\p{L}\\p{N}_$.])(?:module\\s*\\.\\s*exports|exports)'
@@ -1843,7 +2032,23 @@ export function checkCallers(phaseEntries: [string, string, Entry[]][], repo: st
 // Git 추적 테스트만 한 번 grep 한다. 파일 이름이 나온 후보만 읽고, 후보가 많으면 수동 확인으로 돌려
 // 큰 저장소의 모든 소스나 모든 테스트 본문을 매 phase 마다 읽지 않는다.
 const IMPORT_TEST_LIMIT = 200
-const IMPORT_TEST_PATHS = ['*.test.*', '*.spec.*', 'test_*', 'test-*', '*Test.*', 'test/*', 'tests/*', '__tests__/*', 'spec/*', 'specs/*', '*/test/*', '*/tests/*', '*/__tests__/*', '*/spec/*', '*/specs/*']
+const IMPORT_TEST_PATHS = [
+  '*.test.*',
+  '*.spec.*',
+  'test_*',
+  'test-*',
+  '*Test.*',
+  'test/*',
+  'tests/*',
+  '__tests__/*',
+  'spec/*',
+  'specs/*',
+  '*/test/*',
+  '*/tests/*',
+  '*/__tests__/*',
+  '*/spec/*',
+  '*/specs/*',
+]
 
 function importedModules(code: string): string[] {
   const modules = [...code.matchAll(/\b(?:from\s+|import\s*|require\s*\(\s*|import\s*\(\s*)['"]([^'"\n]+)['"]/g)].map((match) => match[1])
@@ -1867,15 +2072,21 @@ export function checkImportedTests(phaseEntries: [string, string, Entry[]][], re
   const planned = new Set(phaseEntries.flatMap(([, , entries]) => entries.map(([rel]) => rel)))
   const prefixes = excludePrefixes(planned.add(tasksDir))
   const plannedGlobs = [...planned].filter(isGlob)
-  const modified = [...new Set(phaseEntries.flatMap(([, , entries]) => entries
-    .filter(([rel, action]) => action === '수정' && CODE_SUFFIXES.has(pathSuffix(rel)) && !isTest(rel) && !isGlob(rel) && isFile(`${repo}/${rel}`))
-    .map(([rel]) => rel)))]
+  const modified = [
+    ...new Set(
+      phaseEntries.flatMap(([, , entries]) =>
+        entries.filter(([rel, action]) => action === '수정' && CODE_SUFFIXES.has(pathSuffix(rel)) && !isTest(rel) && !isGlob(rel) && isFile(`${repo}/${rel}`)).map(([rel]) => rel),
+      ),
+    ),
+  ]
   if (!modified.length) return
   // index 파일을 폴더 경로로 import 할 수 있으므로 부모 폴더 이름도 검색한다.
-  const names = [...new Set(modified.flatMap((rel) => pathStem(rel) === 'index' ? ['index', posix.basename(posix.dirname(rel))] : [pathStem(rel)]))]
+  const names = [...new Set(modified.flatMap((rel) => (pathStem(rel) === 'index' ? ['index', posix.basename(posix.dirname(rel))] : [pathStem(rel)])))]
   const found = capture(['git', '-C', repo, 'grep', '-l', '-F', ...names.flatMap((name) => ['-e', name]), '--', ...IMPORT_TEST_PATHS])
   if (found.code !== 0 && found.code !== 1) return
-  const candidates = pySplitLines(found.stdout).filter((rel) => isTest(rel) && CODE_SUFFIXES.has(pathSuffix(rel)) && !planned.has(rel) && !plannedGlobs.some((glob) => matches(rel, glob)) && !prefixes.some((p) => rel.startsWith(p)))
+  const candidates = pySplitLines(found.stdout).filter(
+    (rel) => isTest(rel) && CODE_SUFFIXES.has(pathSuffix(rel)) && !planned.has(rel) && !plannedGlobs.some((glob) => matches(rel, glob)) && !prefixes.some((p) => rel.startsWith(p)),
+  )
   if (candidates.length > IMPORT_TEST_LIMIT) {
     warnings.push(`${phaseEntries[0][0]} — 수정 파일을 import 하는 테스트 후보가 ${IMPORT_TEST_LIMIT}개를 넘어 자동 대조를 건너뛴다. 테스트 경로를 직접 찾아 변경 파일 표와 비교한다`)
     return
@@ -2031,7 +2242,16 @@ export function main(argv: string[]): number {
       }
       const planRel = `${tasksDir.replace(/\/+$/, '')}/${plan}`
       const [fileLimit, lengthLimit, lineLimit, coreGlobs, classLimit] = repoLimits(repo, planRel, warnings)
-      const estimate = audit ? null : checkEstimatedSize(`${planDir}/index.json`, allEntries, repo, warnings, phaseEntries.map(([phase, , entries]) => [phase, entries]), coreGlobs)
+      const estimate = audit
+        ? null
+        : checkEstimatedSize(
+            `${planDir}/index.json`,
+            allEntries,
+            repo,
+            warnings,
+            phaseEntries.map(([phase, , entries]) => [phase, entries]),
+            coreGlobs,
+          )
       if (estimate && lineLimit) {
         const found = lineLimitFinding(`${planDir}/index.json`, estimate, ...lineLimit)
         // 이 날짜 전에 만든 계획은 진행 중일 수 있어 상한을 넘어도 경고로만 낸다
@@ -2041,7 +2261,14 @@ export function main(argv: string[]): number {
         if (found && found[0] === 'violation' && exception) warnings.push(`${found[1]}. size_exception 으로 경고로 낮췄다: ${exception}`)
         else if (found) (found[0] === 'violation' && current ? out : warnings).push(found[1])
       }
-      checkChangedFileCount(`${planDir}/index.json`, allFiles, warnings, fileLimit, phaseEntries.map(([phase, , rels]) => [phase, new Set(rels.map(([rel]) => rel))] as [string, Set<string>]), planRel)
+      checkChangedFileCount(
+        `${planDir}/index.json`,
+        allFiles,
+        warnings,
+        fileLimit,
+        phaseEntries.map(([phase, , rels]) => [phase, new Set(rels.map(([rel]) => rel))] as [string, Set<string>]),
+        planRel,
+      )
       if (lengthLimit && !audit) checkFileLength(`${planDir}/index.json`, allEntries, repo, lengthLimit, warnings)
       if (classLimit && !audit) checkPackageSize(`${planDir}/index.json`, allEntries, repo, classLimit, warnings)
       if (!audit) {

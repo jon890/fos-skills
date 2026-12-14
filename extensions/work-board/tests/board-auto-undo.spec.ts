@@ -9,7 +9,10 @@ import { itemOf, kindOf, seed, tx, txWith, valueOf, type BoardOp } from './board
 
 const step = (text: string, done = false) => ({ text, done })
 const featureItem = () => ({
-  id: 'a', status: 'doing', feature: 'docs/features/a', pr: 77,
+  id: 'a',
+  status: 'doing',
+  feature: 'docs/features/a',
+  pr: 77,
   workers: [{ worktree: 'w', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
   details: [step('1. 기능 technical-design')],
 })
@@ -17,7 +20,11 @@ const merge = (pr: string) => ({ kind: 'merge', pr, extend: false })
 const extend = (pr: string) => ({ kind: 'merge', pr, extend: true })
 const rev = (file: string, id: string) => linesRev(itemOf(file, id))
 const row = (file: string, id: string) => itemOf(file, id) as Record<string, any>
-const ok = (file: string, ...ops: BoardOp[]) => { const r = tx(file, ...ops); assert.equal(kindOf(r), 'ok', JSON.stringify(r)); return r }
+const ok = (file: string, ...ops: BoardOp[]) => {
+  const r = tx(file, ...ops)
+  assert.equal(kindOf(r), 'ok', JSON.stringify(r))
+  return r
+}
 // 기록과 되돌린 PR, 시각 칸을 뺀 항목. 되돌리기 뒤 반영 전과 비교한다
 const plain = (one: Record<string, unknown>) => {
   const { stepAt: _s, updatedAt: _a, 'auto-undo': _u, 'auto-undone': _d, ...rest } = one
@@ -49,7 +56,9 @@ test('기능 머지 반영 직후 되돌리면 줄, 상태, pr, merged-pr 이 �
     const saved = readFileSync(b.file, 'utf8')
     assert.equal(kindOf(tx(b.file, { kind: 'step', id: 'a', number: 1, auto: merge('77') })), 'invalid')
     assert.equal(readFileSync(b.file, 'utf8'), saved)
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('되돌린 PR 로 다시 반영하려는 거절 글은 되돌린 PR 이라고 알린다', () => {
@@ -59,7 +68,9 @@ test('되돌린 PR 로 다시 반영하려는 거절 글은 되돌린 PR 이라�
     const refused = runIn(b.file, ['step', 'a', '1', '--auto', 'merge:77'])
     assert.equal(refused.code, 1)
     assert.match(refused.stderr, /되돌린 PR/)
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('여러 명령의 같은 반영은 처음 값만 before 에 남기고 한 번에 되돌린다', () => {
@@ -76,7 +87,9 @@ test('여러 명령의 같은 반영은 처음 값만 before 에 남기고 한 �
     ok(b.file, { kind: 'undo', id: 'a' })
     const { pr: _pr, ...expected } = before
     assert.deepEqual(plain(row(b.file, 'a')), expected)
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('같은 반영 여러 동작을 한 트랜잭션으로 넘겨도 동작마다 따로 넘긴 것과 같은 기록을 남긴다', () => {
@@ -87,9 +100,11 @@ test('같은 반영 여러 동작을 한 트랜잭션으로 넘겨도 동작마�
     { kind: 'set', id: 'a', status: 'doing', fields: { pr: '', 'merged-pr': '5' }, auto: merge('5') },
   ]
   const seeded = () => ({ id: 'a', status: 'doing', pr: 5, details: [step('1. 구현 #5'), step('2. 확인')] })
-  const apart = tempBoard(), together = tempBoard()
+  const apart = tempBoard(),
+    together = tempBoard()
   try {
-    seed(apart.file, seeded()); seed(together.file, seeded())
+    seed(apart.file, seeded())
+    seed(together.file, seeded())
     for (const op of ops) assert.equal(kindOf(txWith(apart.file, { now: () => at }, op)), 'ok')
     const result = txWith(together.file, { now: () => at }, ...ops)
     assert.equal(kindOf(result), 'ok', JSON.stringify(result))
@@ -100,7 +115,10 @@ test('같은 반영 여러 동작을 한 트랜잭션으로 넘겨도 동작마�
     ok(together.file, { kind: 'undo', id: 'a' })
     const { pr: _pr, ...expected } = plain(seeded())
     assert.deepEqual(plain(row(together.file, 'a')), expected)
-  } finally { apart.cleanup(); together.cleanup() }
+  } finally {
+    apart.cleanup()
+    together.cleanup()
+  }
 })
 
 test('단계 칸을 통째로 지운 반영을 되돌리면 줄이 원래 칸으로 돌아가고 다른 칸의 참고 줄은 그대로다', () => {
@@ -113,7 +131,9 @@ test('단계 칸을 통째로 지운 반영을 되돌리면 줄이 원래 칸으
     ok(b.file, { kind: 'undo', id: 'a' })
     const { pr: _pr, ...expected } = before
     assert.deepEqual(plain(row(b.file, 'a')), expected)
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('다른 PR 의 표시는 앞 기록을 버리고 새로 쓴다', () => {
@@ -125,7 +145,9 @@ test('다른 PR 의 표시는 앞 기록을 버리고 새로 쓴다', () => {
     const record = row(b.file, 'a')['auto-undo']
     assert.equal(record.pr, '6')
     assert.deepEqual(Object.keys(record.after.lines), ['2'])
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('1시간 안의 --auto-extend 상태 맞추기는 기록에 들어가고 지난 기록은 늘리지 않는다', () => {
@@ -150,7 +172,9 @@ test('1시간 안의 --auto-extend 상태 맞추기는 기록에 들어가고 �
     // 다른 PR 의 확장도 기록하지 않는다
     ok(b.file, { kind: 'set', id: 'a', status: 'doing', auto: extend('7') })
     assert.equal(row(b.file, 'a')['auto-undo'].pr, '6')
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('기록에 없는 줄을 고친 뒤에는 되돌리고, 기록한 단계 줄을 고친 뒤에는 거절한다', () => {
@@ -171,7 +195,9 @@ test('기록에 없는 줄을 고친 뒤에는 되돌리고, 기록한 단계 �
     const refused = runIn(b.file, ['undo', 'a'])
     assert.equal(refused.code, 1)
     assert.match(refused.stderr, /1 번 줄/)
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('기록이 없으면 되돌리지 않는다', () => {
@@ -184,7 +210,9 @@ test('기록이 없으면 되돌리지 않는다', () => {
     const refused = runIn(b.file, ['undo', 'a'])
     assert.equal(refused.code, 1)
     assert.match(refused.stderr, /되돌릴 자동 반영이 없다/)
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('표시 값과 쓸 수 없는 명령은 사용법 오류다', () => {
@@ -195,7 +223,9 @@ test('표시 값과 쓸 수 없는 명령은 사용법 오류다', () => {
     assert.equal(runIn(b.file, ['step', 'a', '1', '--auto', 'merge:5', '--auto-extend', 'merge:5']).code, 2)
     assert.equal(runIn(b.file, ['undo', 'a', '--auto', 'merge:5']).code, 2)
     assert.equal(runIn(b.file, ['list', '--auto', 'merge:5']).code, 2)
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('항목을 만드는 set 과 worker-add 는 createdAt 을 남기고 item 이 그 칸을 낸다', () => {
@@ -208,5 +238,7 @@ test('항목을 만드는 set 과 worker-add 는 createdAt 을 남기고 item �
     const shown = runIn(b.file, ['item', 'a'])
     assert.equal(shown.code, 0, shown.stderr)
     assert.equal(JSON.parse(shown.stdout).createdAt, row(b.file, 'a').createdAt)
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })

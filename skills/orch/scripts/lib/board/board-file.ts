@@ -30,8 +30,11 @@ export function writeBoard(file: string, plan: BoardOp[] | PurePlan, opts: { wai
   const waitMs = opts.waitMs ?? (given !== undefined && /^\d+$/.test(given) && Number.isSafeInteger(Number(given)) ? Number(given) : 5000)
   let result: TxResult
   // 보드 파일이 깨졌거나 읽지 못하는 예외는 CLI 처럼 「board.ts: <이유>」 거절 글과 종료 코드 1 로 돌려준다
-  try { result = transact(file, Array.isArray(plan) ? () => plan : plan, { waitMs }) }
-  catch (e) { result = { ok: false, refusal: { kind: 'invalid', message: `board.ts: ${(e as Error).message}` }, warnings: [] } }
+  try {
+    result = transact(file, Array.isArray(plan) ? () => plan : plan, { waitMs })
+  } catch (e) {
+    result = { ok: false, refusal: { kind: 'invalid', message: `board.ts: ${(e as Error).message}` }, warnings: [] }
+  }
   return { result, ...boardText(result) }
 }
 
@@ -42,7 +45,7 @@ export function boardText(result: TxResult): { code: number; stdout: string; std
     const message = result.refusal.kind === 'busy' ? result.refusal.message.replace('파일 잠금을', '보드 잠금을') : result.refusal.message
     return { code: 1, stdout: '', stderr: `${warnings}${message}\n` }
   }
-  const stdout = result.outcomes.flatMap((one) => one.value ? [`${JSON.stringify(one.value)}\n`] : []).join('')
+  const stdout = result.outcomes.flatMap((one) => (one.value ? [`${JSON.stringify(one.value)}\n`] : [])).join('')
   return { code: 0, stdout, stderr: warnings }
 }
 
@@ -55,7 +58,7 @@ export function boardPath(repo: string, explicit?: string | null): string {
   }
   if (!value) return defaultBoardPath(real(repo))
   const path = resolveBoardSetting(repo, value)
-  return explicit ? path : movedBoard(path) ?? path
+  return explicit ? path : (movedBoard(path) ?? path)
 }
 
 // 옛 위치의 보드 파일이 없고 같은 루트에 새 위치(BOARD_PATHS[0]) 파일이 있으면 그 경로, 아니면 null

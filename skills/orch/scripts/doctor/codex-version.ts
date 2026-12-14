@@ -75,7 +75,9 @@ async function latestVersion(now: number): Promise<string | null> {
       mkdirSync(dirname(cache), { recursive: true })
       writeFileSync(`${cache}.${process.pid}.tmp`, JSON.stringify({ version, at: now }))
       renameSync(`${cache}.${process.pid}.tmp`, cache)
-    } catch { /* 캐시를 못 쓰면 다음에 다시 읽는다 */ }
+    } catch {
+      /* 캐시를 못 쓰면 다음에 다시 읽는다 */
+    }
   }
   return version
 }

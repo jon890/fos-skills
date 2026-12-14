@@ -23,13 +23,12 @@ const MAX_PAGES = 5
 
 // 머리 주석의 「같은 PR 의 실행」 과 「끝나지 않은 실행」
 export function activeRunsOf(workflow: string, runs: readonly WorkflowRun[], head: string, title: string | null): ActiveRun[] {
-  return runs.filter((run) => ACTIVE.has(run.status ?? '') &&
-    (run.head_sha === head || (run.event === 'issue_comment' && title !== null && title !== '' && run.display_title === title)))
+  return runs
+    .filter((run) => ACTIVE.has(run.status ?? '') && (run.head_sha === head || (run.event === 'issue_comment' && title !== null && title !== '' && run.display_title === title)))
     .map((run) => ({ workflow, id: typeof run.id === 'number' ? run.id : null, status: run.status ?? '' }))
 }
 
-export function activeReviewRuns(repo: string, target: { host: string; slug: string }, head: string, title: string | null,
-  workflows: readonly string[]): { runs: ActiveRun[]; errors: string[] } {
+export function activeReviewRuns(repo: string, target: { host: string; slug: string }, head: string, title: string | null, workflows: readonly string[]): { runs: ActiveRun[]; errors: string[] } {
   const runs: ActiveRun[] = []
   const errors: string[] = []
   for (const workflow of new Set(workflows)) {
@@ -48,10 +47,13 @@ export function activeReviewRuns(repo: string, target: { host: string; slug: str
     }
   }
   const seen = new Set<string>()
-  return { runs: runs.filter((run) => {
-    const key = `${run.workflow}:${run.id ?? ''}:${run.status}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  }), errors: [...new Set(errors)] }
+  return {
+    runs: runs.filter((run) => {
+      const key = `${run.workflow}:${run.id ?? ''}:${run.status}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    }),
+    errors: [...new Set(errors)],
+  }
 }

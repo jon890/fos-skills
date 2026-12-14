@@ -17,7 +17,14 @@ beforeEach(() => {
   repo = join(dir, 'repo')
   mkdirSync(repo)
   file = join(dir, 'conf', 'config.json')
-  env = { ...process.env, ORCH_SCRIPTS_DIR: join(root, 'skills/orch/scripts'), ORCH_MACHINE_CONFIG: file, CLAUDE_CONFIG_DIR: join(dir, 'claude'), ORCA: join(dir, 'no-orca'), GIT_CEILING_DIRECTORIES: dir }
+  env = {
+    ...process.env,
+    ORCH_SCRIPTS_DIR: join(root, 'skills/orch/scripts'),
+    ORCH_MACHINE_CONFIG: file,
+    CLAUDE_CONFIG_DIR: join(dir, 'claude'),
+    ORCA: join(dir, 'no-orca'),
+    GIT_CEILING_DIRECTORIES: dir,
+  }
   for (const key of ['ORCH_DIR', 'ORCH_CONTEXT', 'ORCH_ENTRY_HOP', 'ORCH_OUTPUT', 'GH_HOST']) delete env[key]
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
@@ -95,7 +102,10 @@ test('머신 설정의 distribute 절이 틀려도 worker 상한은 그대로 �
   writeFileSync(file, JSON.stringify({ capacity: { worker_max: 5 }, distribute: { instances: 'env-b' } }))
   const saved = process.env.ORCH_MACHINE_CONFIG
   process.env.ORCH_MACHINE_CONFIG = file
-  t.after(() => { if (saved === undefined) delete process.env.ORCH_MACHINE_CONFIG; else process.env.ORCH_MACHINE_CONFIG = saved })
+  t.after(() => {
+    if (saved === undefined) delete process.env.ORCH_MACHINE_CONFIG
+    else process.env.ORCH_MACHINE_CONFIG = saved
+  })
   assert.equal(workerMax(), 5)
   assert.throws(() => distributeSettings(), /distribute\.instances: 배열이어야 한다/)
   assert.throws(() => loadMachineConfig(file), /distribute\.instances/, '파일 전체 검사(orch config --machine)는 지금처럼 알린다')
@@ -119,7 +129,10 @@ test('사람 없는 인스턴스로 적은 머신은 worker 상한 기본값이 
   mkdirSync(join(dir, 'conf'), { recursive: true })
   const saved = process.env.ORCH_MACHINE_CONFIG
   process.env.ORCH_MACHINE_CONFIG = file
-  t.after(() => { if (saved === undefined) delete process.env.ORCH_MACHINE_CONFIG; else process.env.ORCH_MACHINE_CONFIG = saved })
+  t.after(() => {
+    if (saved === undefined) delete process.env.ORCH_MACHINE_CONFIG
+    else process.env.ORCH_MACHINE_CONFIG = saved
+  })
   writeFileSync(file, JSON.stringify({}))
   assert.equal(unattended(), false)
   assert.equal(workerMax(), 10, '기본은 사람이 있는 맥이다')

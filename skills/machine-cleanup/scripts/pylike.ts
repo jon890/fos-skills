@@ -199,7 +199,9 @@ const signOf = (x: number) => (x < 0 || Object.is(x, -0) ? '-' : '')
 export function pyFixed(x: number, digits: number): string {
   if (Number.isNaN(x)) return 'nan'
   if (!Number.isFinite(x)) return x < 0 ? '-inf' : 'inf'
-  const text = scaledInteger(x, digits).toString().padStart(digits + 1, '0')
+  const text = scaledInteger(x, digits)
+    .toString()
+    .padStart(digits + 1, '0')
   const body = digits === 0 ? text : `${text.slice(0, -digits)}.${text.slice(-digits)}`
   return signOf(x) + body
 }

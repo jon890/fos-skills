@@ -81,10 +81,12 @@ function watch(repo: string, now: number, file = join(tmp, 'machine', 'model-wat
   return notices
 }
 
-
 describe('새 모델', () => {
   test('첫 목록을 기준점으로 두고 FIRST_COMPARE 만 새 모델로 알린다', () => {
-    const state = newModels({ checked_at: null, baseline: null, models: null, found: [], decided: {}, repos: {} }, TODAY.map(m => ({ slug: m.slug, visibility: m.visibility, description: m.description, efforts: ['low'] })))
+    const state = newModels(
+      { checked_at: null, baseline: null, models: null, found: [], decided: {}, repos: {} },
+      TODAY.map((m) => ({ slug: m.slug, visibility: m.visibility, description: m.description, efforts: ['low'] })),
+    )
     assert.deepEqual(FIRST_COMPARE, ['gpt-6.2-astra'])
     assert.ok(!state.baseline!.includes('gpt-6.2-astra'))
     assert.ok(state.baseline!.includes('gpt-6.2-sol'))
@@ -97,7 +99,10 @@ describe('새 모델', () => {
     mkdirSync(repo)
     codexList(TODAY)
     const t0 = Date.parse('2026-11-20T00:00:00Z')
-    assert.deepEqual(watch(repo, t0).map(n => n.kind), ['MODEL-NEW'])
+    assert.deepEqual(
+      watch(repo, t0).map((n) => n.kind),
+      ['MODEL-NEW'],
+    )
     // 24시간 안에는 목록을 다시 읽지 않는다
     codexList([...TODAY, entry('gpt-6.2-nova', 'New family.')])
     assert.deepEqual(watch(repo, t0 + DAY - 1), [])
@@ -118,7 +123,10 @@ describe('새 모델', () => {
     assert.equal(readWatch(file).baseline, null)
     codexList(TODAY)
     assert.deepEqual(watch(repo, 2000, file), [])
-    assert.deepEqual(watch(repo, 1000 + DAY, file).map(n => n.kind), ['MODEL-NEW'])
+    assert.deepEqual(
+      watch(repo, 1000 + DAY, file).map((n) => n.kind),
+      ['MODEL-NEW'],
+    )
   })
 
   // 2026-11-22 이 머신의 감지 기록을 덮은 목록이다. codex-cli 0.166.0 이 서버 목록을 받지 못할 때 내는 실행 파일의 기본 목록과 같다
@@ -141,20 +149,29 @@ describe('새 모델', () => {
     watch(repo, t0, file)
     codexList(BUILT_IN_0166)
     const notices = watch(repo, t0 + DAY, file)
-    assert.deepEqual(notices.map(n => n.kind), ['MODEL-LIST-OLDER'])
+    assert.deepEqual(
+      notices.map((n) => n.kind),
+      ['MODEL-LIST-OLDER'],
+    )
     assert.match(notices[0].text, /gpt-6\.2-(sol|astra) 에서 gpt-6(\.1)?-(sol|astra) 로 낮아진/)
     const kept = readWatch(file)
     assert.equal(kept.checked_at, t0 + DAY, '읽은 시각은 써서 하루 한 번을 지킨다')
-    assert.deepEqual(kept.models!.map(m => m.slug), TODAY.map(m => m.slug))
+    assert.deepEqual(
+      kept.models!.map((m) => m.slug),
+      TODAY.map((m) => m.slug),
+    )
     // 24시간 안에는 다시 알리지 않고, 다음 날 지금 목록을 읽으면 그대로 덮는다
     assert.deepEqual(watch(repo, t0 + DAY + 1, file), [])
     codexList([...TODAY, entry('gpt-6.3-sol', 'Next sol.')])
-    assert.deepEqual(watch(repo, t0 + 2 * DAY, file).filter(n => n.kind === 'MODEL-LIST-OLDER'), [])
-    assert.ok(readWatch(file).models!.some(m => m.slug === 'gpt-6.3-sol'))
+    assert.deepEqual(
+      watch(repo, t0 + 2 * DAY, file).filter((n) => n.kind === 'MODEL-LIST-OLDER'),
+      [],
+    )
+    assert.ok(readWatch(file).models!.some((m) => m.slug === 'gpt-6.3-sol'))
   })
 
   test('감지 기록이 이미 낡은 목록이어도 기준점과 found 의 세대보다 낮으면 막는다. 목록에서 사라진 계열은 보지 않는다', () => {
-    const models = (list: ReturnType<typeof entry>[]) => list.map(m => ({ slug: m.slug, visibility: m.visibility, description: m.description, efforts: ['medium'] }))
+    const models = (list: ReturnType<typeof entry>[]) => list.map((m) => ({ slug: m.slug, visibility: m.visibility, description: m.description, efforts: ['medium'] }))
     // 이 머신의 기록: 기준점에 gpt-6.2-sol, found 에 gpt-6.2-astra, models 는 이미 0.166.0 의 기본 목록
     const machine = { checked_at: 1, baseline: ['gpt-6.2-sol', 'gpt-6.1-sol'], models: models(BUILT_IN_0166), found: ['gpt-6.2-astra'], repos: {} }
     assert.match(olderList(machine, models(BUILT_IN_0166)) ?? '', /gpt-6\.2-/)
@@ -175,11 +192,20 @@ describe('보드와 여러 저장소', () => {
     mkdirSync(b)
     codexList(TODAY)
     const written: string[] = []
-    const board = (id: string, title: string) => { written.push(`${id} ${title}`); return null }
-    assert.deepEqual(watch(a, 0, undefined, board).map(n => n.kind), ['MODEL-NEW'])
+    const board = (id: string, title: string) => {
+      written.push(`${id} ${title}`)
+      return null
+    }
+    assert.deepEqual(
+      watch(a, 0, undefined, board).map((n) => n.kind),
+      ['MODEL-NEW'],
+    )
     // 다른 저장소의 루프는 목록을 다시 읽지 않고 저장된 목록으로 자기 보드에 알린다
     process.env.CODEX_BIN = join(tmp, 'missing-codex')
-    assert.deepEqual(watch(b, 1000, undefined, board).map(n => n.kind), ['MODEL-NEW'])
+    assert.deepEqual(
+      watch(b, 1000, undefined, board).map((n) => n.kind),
+      ['MODEL-NEW'],
+    )
     assert.deepEqual(written, ['model-new-gpt-6-2-astra 새 모델 gpt-6.2-astra', 'model-new-gpt-6-2-astra 새 모델 gpt-6.2-astra'])
     assert.deepEqual(watch(a, 2000, undefined, board), [])
     assert.equal(written.length, 2)
@@ -190,7 +216,10 @@ describe('보드와 여러 저장소', () => {
     mkdirSync(a)
     codexList(TODAY)
     const notices = watch(a, 0, undefined, () => 'locked')
-    assert.deepEqual(notices.map(n => n.kind), ['MODEL-NEW', 'MODEL-BOARD-FAIL'])
+    assert.deepEqual(
+      notices.map((n) => n.kind),
+      ['MODEL-NEW', 'MODEL-BOARD-FAIL'],
+    )
     assert.equal(notices[1].text, 'gpt-6.2-astra: locked')
   })
 
@@ -199,14 +228,19 @@ describe('보드와 여러 저장소', () => {
     const file = join(repo, '.omc', 'board.json')
     mkdirSync(join(repo, '.omc'))
     writeFileSync(file, JSON.stringify({ updatedAt: new Date(0).toISOString(), items: [] }))
-    assert.equal(boarded(() => boardWriter(repo)('model-new-gpt-6-3-sol', '새 모델 gpt-6.3-sol')), null)
+    assert.equal(
+      boarded(() => boardWriter(repo)('model-new-gpt-6-3-sol', '새 모델 gpt-6.3-sol')),
+      null,
+    )
     const item = JSON.parse(readFileSync(file, 'utf8')).items.find((i: { id: string }) => i.id === 'model-new-gpt-6-3-sol')
     assert.deepEqual([item?.status, item?.title], ['decide', '새 모델 gpt-6.3-sol'])
     const bare = join(tmp, 'bare')
     mkdirSync(bare)
-    assert.equal(boarded(() => boardWriter(bare)('x', 'y')), BOARD_SKIPPED)
+    assert.equal(
+      boarded(() => boardWriter(bare)('x', 'y')),
+      BOARD_SKIPPED,
+    )
   })
-
 })
 
 describe('결정 기록', () => {
@@ -218,7 +252,10 @@ describe('결정 기록', () => {
     codexList(TODAY)
     const file = join(tmp, 'machine', 'model-watch.json')
     const written: string[] = []
-    const board = (id: string) => { written.push(id); return null }
+    const board = (id: string) => {
+      written.push(id)
+      return null
+    }
     let done = new Set<string>()
     const run = (repo: string, now: number) => {
       const notices: Notice[] = []
@@ -243,12 +280,21 @@ describe('결정 기록', () => {
     const repo = boardRepo()
     const file = join(repo, '.omc', 'board.json')
     mkdirSync(join(repo, '.omc'))
-    writeFileSync(file, JSON.stringify({ updatedAt: new Date(0).toISOString(), items: [
-      { id: 'model-new-gpt-6-2-astra', title: '새 모델 gpt-6.2-astra', status: 'done' },
-      { id: 'model-new-gpt-6-3-sol', title: '새 모델 gpt-6.3-sol', status: 'decide' },
-    ] }))
+    writeFileSync(
+      file,
+      JSON.stringify({
+        updatedAt: new Date(0).toISOString(),
+        items: [
+          { id: 'model-new-gpt-6-2-astra', title: '새 모델 gpt-6.2-astra', status: 'done' },
+          { id: 'model-new-gpt-6-3-sol', title: '새 모델 gpt-6.3-sol', status: 'decide' },
+        ],
+      }),
+    )
     assert.deepEqual([...boarded(() => boardDecisions(repo)).ids], ['model-new-gpt-6-2-astra'])
-    assert.equal(boarded(() => boardWriter(repo)('model-new-gpt-6-2-astra', '새 모델 gpt-6.2-astra')), null)
+    assert.equal(
+      boarded(() => boardWriter(repo)('model-new-gpt-6-2-astra', '새 모델 gpt-6.2-astra')),
+      null,
+    )
     const item = JSON.parse(readFileSync(file, 'utf8')).items.find((i: { id: string }) => i.id === 'model-new-gpt-6-2-astra')
     assert.equal(item.status, 'done')
     assert.deepEqual([...boarded(() => boardDecisions(join(tmp, 'none'))).ids], [])
@@ -262,8 +308,15 @@ describe('보드 다시 쓰기', () => {
     codexList(TODAY)
     const written: string[] = []
     let fail = true
-    const board = (id: string) => { if (fail) return 'locked'; written.push(id); return null }
-    assert.deepEqual(watch(a, 0, undefined, board).map(n => n.kind), ['MODEL-NEW', 'MODEL-BOARD-FAIL'])
+    const board = (id: string) => {
+      if (fail) return 'locked'
+      written.push(id)
+      return null
+    }
+    assert.deepEqual(
+      watch(a, 0, undefined, board).map((n) => n.kind),
+      ['MODEL-NEW', 'MODEL-BOARD-FAIL'],
+    )
     fail = false
     assert.deepEqual(watch(a, DAY, undefined, board), [])
     assert.deepEqual(written, ['model-new-gpt-6-2-astra'])
@@ -274,19 +327,32 @@ describe('보드 다시 쓰기', () => {
 
 describe('낡은 표 행', () => {
   const NEXT = [...TODAY, entry('gpt-6.3-sol', 'Fast, go-to model for coding.')]
-  const SOL_ROWS = (readFileSync(join(import.meta.dirname, '..', '..', 'references', 'agent-selection.md'), 'utf8').split('\n## 모델\n')[1].split('\n#')[0])
-    .split('\n').filter(line => line.startsWith('| `') && !line.startsWith('| `security-review`') && line.includes('`gpt-6.2-sol`')).map(line => line.split('|')[1].trim().replace(/`/g, ''))
+  const SOL_ROWS = readFileSync(join(import.meta.dirname, '..', '..', 'references', 'agent-selection.md'), 'utf8')
+    .split('\n## 모델\n')[1]
+    .split('\n#')[0]
+    .split('\n')
+    .filter((line) => line.startsWith('| `') && !line.startsWith('| `security-review`') && line.includes('`gpt-6.2-sol`'))
+    .map((line) => line.split('|')[1].trim().replace(/`/g, ''))
 
   test('옛 세대를 가리키는 행마다 MODEL-TABLE-STALE 을 한 번 보내고 새 세대마다 보드 항목 하나를 더한다', () => {
     const repo = join(tmp, 'other')
     mkdirSync(repo)
     codexList(NEXT)
     const written: string[] = []
-    const board = (id: string, title: string) => { written.push(`${id} ${title}`); return null }
-    const stale = watch(repo, 0, undefined, board).filter(n => n.kind === 'MODEL-TABLE-STALE')
+    const board = (id: string, title: string) => {
+      written.push(`${id} ${title}`)
+      return null
+    }
+    const stale = watch(repo, 0, undefined, board).filter((n) => n.kind === 'MODEL-TABLE-STALE')
     assert.ok(SOL_ROWS.length > 0)
-    assert.deepEqual(stale.map(n => n.text), SOL_ROWS.map(row => `${row} gpt-6.2-sol → gpt-6.3-sol`))
-    assert.deepEqual(written.filter(w => w.startsWith('model-table-')), ['model-table-gpt-6-3-sol 모델 표를 gpt-6.3-sol 로 바꿀 때'])
+    assert.deepEqual(
+      stale.map((n) => n.text),
+      SOL_ROWS.map((row) => `${row} gpt-6.2-sol → gpt-6.3-sol`),
+    )
+    assert.deepEqual(
+      written.filter((w) => w.startsWith('model-table-')),
+      ['model-table-gpt-6-3-sol 모델 표를 gpt-6.3-sol 로 바꿀 때'],
+    )
     // 같은 내용은 다시 알리지 않는다
     assert.deepEqual(watch(repo, DAY, undefined, board), [])
     assert.equal(written.length, 2)
@@ -299,15 +365,18 @@ describe('낡은 표 행', () => {
     writeFileSync(join(repo, TABLE_PATH), table)
     originTable = table
     codexList(NEXT)
-    assert.equal(watch(repo, 0, undefined, () => null).filter(n => n.kind === 'MODEL-TABLE-STALE').length, SOL_ROWS.length)
+    assert.equal(watch(repo, 0, undefined, () => null).filter((n) => n.kind === 'MODEL-TABLE-STALE').length, SOL_ROWS.length)
     // 루프는 기본 브랜치를 받고 읽기만 한다. 커밋, 브랜치, push 를 하지 않는다
-    const writes = calls.filter(argv => argv[0] === 'git' && argv.some(a => ['add', 'commit', 'push', 'branch', 'checkout', 'switch', 'worktree'].includes(a)))
+    const writes = calls.filter((argv) => argv[0] === 'git' && argv.some((a) => ['add', 'commit', 'push', 'branch', 'checkout', 'switch', 'worktree'].includes(a)))
     assert.deepEqual(writes, [])
-    assert.ok(calls.some(argv => argv[0] === 'git' && argv.includes('fetch')))
+    assert.ok(calls.some((argv) => argv[0] === 'git' && argv.includes('fetch')))
     // 다른 체크아웃이 옛 세대를 쓰는 행을 기본 브랜치에 더했다. 이 체크아웃의 파일은 그대로다
-    const row = table.split('\n').find(line => line.startsWith('| `impl-explore` |'))!
+    const row = table.split('\n').find((line) => line.startsWith('| `impl-explore` |'))!
     originTable = table.replace(row, `${row}\n${row.replace('`impl-explore`', '`impl-new`')}`)
-    assert.deepEqual(watch(repo, DAY, undefined, () => null), [{ kind: 'MODEL-TABLE-STALE', text: 'impl-new gpt-6.2-sol → gpt-6.3-sol' }])
+    assert.deepEqual(
+      watch(repo, DAY, undefined, () => null),
+      [{ kind: 'MODEL-TABLE-STALE', text: 'impl-new gpt-6.2-sol → gpt-6.3-sol' }],
+    )
   })
 
   test('작업 브랜치만 받은 체크아웃도 기본 브랜치를 받아 그 표를 본다', () => {
@@ -316,13 +385,15 @@ describe('낡은 표 행', () => {
     mkdirSync(join(repo, 'skills/orch/references'), { recursive: true })
     writeFileSync(join(repo, TABLE_PATH), table)
     // 기본 브랜치에만 옛 세대 행이 더해졌다
-    const row = table.split('\n').find(line => line.startsWith('| `impl-explore` |'))!
+    const row = table.split('\n').find((line) => line.startsWith('| `impl-explore` |'))!
     originTable = table.replace(row, `${row}\n${row.replace('`impl-explore`', '`impl-new`')}`)
     codexList(NEXT)
-    const stale = watch(repo, 0, undefined, () => null).filter(n => n.kind === 'MODEL-TABLE-STALE').map(n => n.text)
+    const stale = watch(repo, 0, undefined, () => null)
+      .filter((n) => n.kind === 'MODEL-TABLE-STALE')
+      .map((n) => n.text)
     assert.ok(stale.includes('impl-new gpt-6.2-sol → gpt-6.3-sol'))
     // refspec 를 적어 받아야 --single-branch 체크아웃에도 origin/main 이 생긴다. 생기는 것은 git 이 맡는다
-    const fetch = calls.find(argv => argv[0] === 'git' && argv[3] === 'fetch')
+    const fetch = calls.find((argv) => argv[0] === 'git' && argv[3] === 'fetch')
     assert.deepEqual(fetch, ['git', '-C', repo, 'fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
   })
 
@@ -332,8 +403,12 @@ describe('낡은 표 행', () => {
     codexList(NEXT)
     const written: string[] = []
     let ready = false
-    const board = (id: string) => { if (!ready) return BOARD_SKIPPED; written.push(id); return null }
-    assert.ok(watch(repo, 0, undefined, board).some(n => n.kind === 'MODEL-TABLE-STALE'))
+    const board = (id: string) => {
+      if (!ready) return BOARD_SKIPPED
+      written.push(id)
+      return null
+    }
+    assert.ok(watch(repo, 0, undefined, board).some((n) => n.kind === 'MODEL-TABLE-STALE'))
     assert.deepEqual(written, [])
     ready = true
     assert.deepEqual(watch(repo, DAY, undefined, board), [])

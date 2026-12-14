@@ -31,15 +31,24 @@ test('워크트리와 브랜치 단계는 worker 줄의 브랜치도 보고, 둘
 })
 
 test('업무 번호는 task-ref 다음 제목이고, 같은 값이 둘이면 many 다', () => {
-  const byRef: BoardItem[] = [{ id: 'ref', status: 'doing', 'task-ref': 'P/1' }, { id: 'title', status: 'doing', title: 'P/1 일' }]
+  const byRef: BoardItem[] = [
+    { id: 'ref', status: 'doing', 'task-ref': 'P/1' },
+    { id: 'title', status: 'doing', title: 'P/1 일' },
+  ]
   assert.equal((found(byRef, { branch: '', ref: 'P/1', taskNumber: 'P/1' }) as { item: BoardItem }).item.id, 'ref')
   assert.equal((found([byRef[1]], { branch: '', ref: 'P/1', taskNumber: 'P/1' }) as { item: BoardItem }).item.id, 'title')
-  const twice: BoardItem[] = [{ id: 'a', status: 'doing', 'task-ref': 'P/1' }, { id: 'b', status: 'todo', 'task-ref': 'P/1' }]
+  const twice: BoardItem[] = [
+    { id: 'a', status: 'doing', 'task-ref': 'P/1' },
+    { id: 'b', status: 'todo', 'task-ref': 'P/1' },
+  ]
   assert.deepEqual(found(twice, { branch: '', ref: 'P/1' }), { many: ['a', 'b'] })
 })
 
 test('기능 폴더로 찾고, 같은 상대경로라도 다른 저장소의 항목은 고르지 않는다', () => {
-  const items: BoardItem[] = [{ id: 'other-repo', status: 'doing', feature: A.path, 'feature-repo': '/other' }, { id: 'mine', status: 'doing', feature: A.path, 'feature-repo': A.repo }]
+  const items: BoardItem[] = [
+    { id: 'other-repo', status: 'doing', feature: A.path, 'feature-repo': '/other' },
+    { id: 'mine', status: 'doing', feature: A.path, 'feature-repo': A.repo },
+  ]
   assert.equal((found(items, { branch: '', feature: A }) as { item: BoardItem }).item.id, 'mine')
   assert.deepEqual(found([items[0]], { branch: '', feature: A }), { none: true })
   assert.deepEqual(found([items[1], { ...items[1], id: 'twin' }], { branch: '', feature: A }), { many: ['mine', 'twin'] })
@@ -52,19 +61,31 @@ test('같은 업무에 걸린 다른 기능의 항목은 어느 단계에서도 
 })
 
 test('done, decide 항목은 보지 않고, 아무것도 없으면 none 이다', () => {
-  const items: BoardItem[] = [{ id: 'done', status: 'done', branch: 'feat/x' }, { id: 'decide', status: 'decide', branch: 'feat/x' }]
+  const items: BoardItem[] = [
+    { id: 'done', status: 'done', branch: 'feat/x' },
+    { id: 'decide', status: 'decide', branch: 'feat/x' },
+  ]
   assert.deepEqual(found(items), { none: true })
 })
 
 test('지시서 id 는 순서를 보지 않고, 다른 기능 폴더면 conflict, 보드에 없으면 none 이다', () => {
-  const items: BoardItem[] = [{ id: 'b', status: 'done', feature: B.path, 'feature-repo': B.repo }, { id: 'a', status: 'done', feature: A.path }]
+  const items: BoardItem[] = [
+    { id: 'b', status: 'done', feature: B.path, 'feature-repo': B.repo },
+    { id: 'a', status: 'done', feature: A.path },
+  ]
   assert.deepEqual(found(items, { explicit: 'b', feature: A }), { conflict: 'b' })
   assert.deepEqual(found(items, { explicit: 'a', feature: A }), { item: items[1] })
   assert.deepEqual(found(items, { explicit: 'new', feature: A }), { none: true })
 })
 
 test('시작 단계는 끝나지 않은 [ask] 기능 줄과 차수까지 같아야 한다', () => {
-  const item: BoardItem = { id: 'f', details: [{ text: '1. 기능 technical-design', done: true }, { text: '2. [ask] 기능 implementation 2/3', done: false }] }
+  const item: BoardItem = {
+    id: 'f',
+    details: [
+      { text: '1. 기능 technical-design', done: true },
+      { text: '2. [ask] 기능 implementation 2/3', done: false },
+    ],
+  }
   const opts = { id: 'f', newSpec: false, hasDesign: true, adopts }
   assert.equal(startStageProblem(steps(item), { name: 'implementation', part: 2, total: 3 }, opts), null)
   const mismatched = startStageProblem(steps(item), { name: 'implementation', part: 1, total: 3 }, opts)
@@ -89,25 +110,52 @@ test('끝나지 않은 기능 줄은 같은 단계의 재시도만 받고, 모�
   assert.match(startStageProblem(steps(inNext), { name: 'technical-design' }, opts)!, /다음 단계는 implementation 1\/1 인데 지시서는 technical-design 부터/)
   assert.match(startStageProblem(steps({ id: 'f', next: ['✓ 1. 기능 technical-design'] }), { name: 'technical-design' }, opts)!, /모두 끝났고/)
   // details 에 단계 줄이 있으면 next 에 남은 [ask] 줄은 보지 않는다(보드 명령의 stepSource 와 같다)
-  const leftover: BoardItem = { id: 'f', details: [{ text: '1. 기능 technical-design', done: true }, { text: '2. 기능 implementation 1/1', done: false }], next: ['3. [ask] 기능 technical-design'] }
+  const leftover: BoardItem = {
+    id: 'f',
+    details: [
+      { text: '1. 기능 technical-design', done: true },
+      { text: '2. 기능 implementation 1/1', done: false },
+    ],
+    next: ['3. [ask] 기능 technical-design'],
+  }
   assert.match(startStageProblem(steps(leftover), { name: 'technical-design' }, opts)!, /다음 단계는 implementation 1\/1 인데 지시서는 technical-design 부터/)
 })
 
 test('단계가 맞지 않거나 모두 끝났다고 막을 때 기능 단계로 읽지 못한 열린 줄을 그대로 보인다', () => {
   const opts = { id: 'f', newSpec: false, hasDesign: true, adopts }
   // 구현 줄을 단계 꼴로 적지 않아 verify 만 다음 단계로 읽힌 경우
-  const mixed: BoardItem = { id: 'f', details: [{ text: '3. 기능 technical-design', done: true }, { text: '4. 구현 PR(파일 읽기)', done: false }, { text: '6. 기능 verify', done: false }] }
+  const mixed: BoardItem = {
+    id: 'f',
+    details: [
+      { text: '3. 기능 technical-design', done: true },
+      { text: '4. 구현 PR(파일 읽기)', done: false },
+      { text: '6. 기능 verify', done: false },
+    ],
+  }
   const message = startStageProblem(steps(mixed), { name: 'implementation', part: 1, total: 1 }, opts)!
   assert.match(message, /다음 단계는 verify 인데/)
   assert.match(message, /기능 단계로 읽지 못한 줄: "4\. 구현 PR\(파일 읽기\)"\. 기능 단계라면 `<번호>\. 기능 <단계> \[N\/M\]`/)
   assert.equal(isNextStageMismatch(message), true)
   // 끝난 단계 줄만 읽히고 남은 줄을 읽지 못한 경우
-  const finished: BoardItem = { id: 'f', details: [{ text: '2. 기능 implementation 1/3', done: true }, { text: '3. 기능 implementation 2/3 PR2 설명', done: false }, { text: '1. 기능 spec 메모', done: true }] }
+  const finished: BoardItem = {
+    id: 'f',
+    details: [
+      { text: '2. 기능 implementation 1/3', done: true },
+      { text: '3. 기능 implementation 2/3 PR2 설명', done: false },
+      { text: '1. 기능 spec 메모', done: true },
+    ],
+  }
   const ended = startStageProblem(steps(finished), { name: 'implementation', part: 2, total: 3 }, opts)!
   assert.match(ended, /모두 끝났고 .*읽지 못한 줄: "3\. 기능 implementation 2\/3 PR2 설명"\./)
   assert.doesNotMatch(ended, /기능 spec 메모/)
   // 괄호 꼬리는 이제 단계로 읽혀 막지 않는다
-  const paren: BoardItem = { id: 'f', details: [{ text: '2. 기능 implementation 1/3', done: true }, { text: '3. [ask] 기능 implementation 2/3 (PR2 설명)', done: false }] }
+  const paren: BoardItem = {
+    id: 'f',
+    details: [
+      { text: '2. 기능 implementation 1/3', done: true },
+      { text: '3. [ask] 기능 implementation 2/3 (PR2 설명)', done: false },
+    ],
+  }
   // spec-lint 처럼 [ask] 줄의 머리(featureStageLineHead)로 이어받기를 본다
   const headOpts = { ...opts, adopts: (stage: string, line: string) => adopts(stage, featureStageLineHead(line)) }
   assert.equal(startStageProblem(steps(paren), { name: 'implementation', part: 2, total: 3 }, headOpts), null)
@@ -141,7 +189,10 @@ test('비슷한 열린 항목은 제목, 브랜치의 낱말 겹침이 많은 �
 })
 
 test('PR 줄이 있는 항목은 미머지 줄이 있으면 구현 단계를 받고, 단계 줄이 모두 끝났어도 재설계를 받는다', () => {
-  const done = [{ text: '1. 기능 spec', done: true }, { text: '2. 기능 technical-design', done: true }]
+  const done = [
+    { text: '1. 기능 spec', done: true },
+    { text: '2. 기능 technical-design', done: true },
+  ]
   const opts = { id: 'f', newSpec: false, hasDesign: true, adopts: () => false }
   // PR 줄이 없으면 단계 줄이 모두 끝난 항목에 새 단계를 띄우지 못한다
   assert.match(startStageProblem(done, { name: 'implementation', part: 2, total: 3 }, opts)!, /기능 단계 줄이 모두 끝났고/)
@@ -158,9 +209,16 @@ test('PR 줄이 있는 항목은 미머지 줄이 있으면 구현 단계를 받
 })
 
 test('PR 줄이 모두 머지된 항목도 끝나지 않은 기능 verify, docs-consolidate 단계 줄이 있으면 그 단계를 받는다', () => {
-  const done = [{ text: '1. 기능 spec', done: true }, { text: '2. 기능 technical-design', done: true }]
+  const done = [
+    { text: '1. 기능 spec', done: true },
+    { text: '2. 기능 technical-design', done: true },
+  ]
   const opts = { id: 'f', newSpec: false, hasDesign: true, adopts: () => false }
-  const later = [{ text: '3. 기능 implementation 1/2', done: true }, { text: '4. 기능 verify', done: true }, { text: '5. [ask] 기능 docs-consolidate', done: false }]
+  const later = [
+    { text: '3. 기능 implementation 1/2', done: true },
+    { text: '4. 기능 verify', done: true },
+    { text: '5. [ask] 기능 docs-consolidate', done: false },
+  ]
   // 마지막 PR 머지 뒤 남은 docs-consolidate 줄로 기능 전체 문서 정리를 띄운다. [ask] 가 붙은 줄도 같다
   assert.equal(startStageProblem(done, { name: 'docs-consolidate' }, { ...opts, rows: { open: 0, later } }), null)
   // verify 줄은 이미 끝났으니 다시 띄우지 못하고, 단계 줄을 더하라고 안내한다

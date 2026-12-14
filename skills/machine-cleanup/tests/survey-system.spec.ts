@@ -18,12 +18,19 @@ type Setup = { ps?: string; psRss?: string; du?: FakeRule[]; extra?: (box: Sandb
 function setup(opts: Setup = {}) {
   const box = new Sandbox('mc-', [])
   box.fake('df', [{ stdout: 'Filesystem   Size Used Avail Capacity\n/dev/disk3s5 460Gi 300Gi 120Gi 72% /System/Volumes/Data\n' }])
-  box.fake('sysctl', [{ args: ['hw.memsize'], stdout: '17179869184\n' }, { args: ['vm.swapusage'], stdout: 'vm.swapusage: total = 2048.00M  used = 1024.50M  free = 1023.50M  (encrypted)\n' }])
+  box.fake('sysctl', [
+    { args: ['hw.memsize'], stdout: '17179869184\n' },
+    { args: ['vm.swapusage'], stdout: 'vm.swapusage: total = 2048.00M  used = 1024.50M  free = 1023.50M  (encrypted)\n' },
+  ])
   box.fake('memory_pressure', [{ stdout: 'The system has 17179869184 (1048576 pages with a page size of 16384).\nSystem-wide memory free percentage: 42%\n' }])
   box.fake('vm_stat', [{ stdout: 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1.\nPages occupied by compressor:   123456.\n' }])
   box.fake('uptime', [{ stdout: ' 9:41  up 3 days, 2:10, 4 users, load averages: 1.00 2.00 3.00\n' }])
   box.fake('tmutil', [{ stdout: 'Snapshots for disk /:\ncom.apple.TimeMachine.2026-11-08-094100.local\n' }])
-  box.fake('ps', [{ args: ['rss=,command='], stdout: opts.psRss ?? '' }, { args: ['command='], stdout: opts.ps ?? '' }, { args: ['pid='], stdout: '' }])
+  box.fake('ps', [
+    { args: ['rss=,command='], stdout: opts.psRss ?? '' },
+    { args: ['command='], stdout: opts.ps ?? '' },
+    { args: ['pid='], stdout: '' },
+  ])
   box.fake('du', opts.du ?? [])
   opts.extra?.(box)
   const run = (env: Record<string, string | undefined> = {}) => box.run('survey_system', [], { env: box.env(env) })
@@ -77,16 +84,32 @@ describe('절 순서와 앞 절', () => {
     const { run } = setup()
     const done = run()
     assert.equal(done.code, 0, done.stderr)
-    const titles = done.stdout.split('\n').filter((l) => l.startsWith('## ')).map((l) => l.slice(3))
+    const titles = done.stdout
+      .split('\n')
+      .filter((l) => l.startsWith('## '))
+      .map((l) => l.slice(3))
     assert.deepEqual(titles, TITLES)
     assert.ok(done.stdout.startsWith('\n## 디스크'))
   })
 
   test('디스크, 메모리와 스왑, 앱별 RSS', () => {
-    const { run } = setup({ psRss: ['2097152 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --x', '1048576 /Applications/Google Chrome.app/Contents/Helper', ' 524288 /usr/bin/python3 script.py', '12', 'x /bin/ls', '300 /bin/sh'].join('\n') + '\n' })
+    const { run } = setup({
+      psRss:
+        [
+          '2097152 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --x',
+          '1048576 /Applications/Google Chrome.app/Contents/Helper',
+          ' 524288 /usr/bin/python3 script.py',
+          '12',
+          'x /bin/ls',
+          '300 /bin/sh',
+        ].join('\n') + '\n',
+    })
     const out = run().stdout
     assert.equal(section(out, '디스크 (APFS 데이터 볼륨)'), 'Filesystem   Size Used Avail Capacity\n/dev/disk3s5 460Gi 300Gi 120Gi 72% /System/Volumes/Data\n')
-    assert.equal(section(out, '메모리와 스왑'), '실제 메모리: 16GB\nvm.swapusage: total = 2048.00M  used = 1024.50M  free = 1023.50M  (encrypted)\nSystem-wide memory free percentage: 42%\n압축 메모리: 1929MB\n 9:41  up 3 days, 2:10, 4 users, load averages: 1.00 2.00 3.00\n')
+    assert.equal(
+      section(out, '메모리와 스왑'),
+      '실제 메모리: 16GB\nvm.swapusage: total = 2048.00M  used = 1024.50M  free = 1023.50M  (encrypted)\nSystem-wide memory free percentage: 42%\n압축 메모리: 1929MB\n 9:41  up 3 days, 2:10, 4 users, load averages: 1.00 2.00 3.00\n',
+    )
     assert.equal(section(out, '앱별 RSS 합계 상위 15'), '   3.00GB  Google Chrome\n   0.50GB  python3\n   0.00GB  sh\n')
   })
 
@@ -130,13 +153,29 @@ describe('큰 디렉터리와 도구 캐시', () => {
         mkdirSync(join(b.home, 'Library/Application Support'), { recursive: true })
         const home = b.home
         b.fake('du', [
-          duDirs(home, [[100, join(home, 'a')], [900, home], [900, join(home, '.cache')], [20480, join(home, 'big dir')], [5242880, join(home, 'huge')]]),
-          duDirs(join(home, 'Library/Caches'), [[10, join(home, 'Library/Caches/x')], [3000, join(home, 'Library/Caches')]]),
+          duDirs(home, [
+            [100, join(home, 'a')],
+            [900, home],
+            [900, join(home, '.cache')],
+            [20480, join(home, 'big dir')],
+            [5242880, join(home, 'huge')],
+          ]),
+          duDirs(join(home, 'Library/Caches'), [
+            [10, join(home, 'Library/Caches/x')],
+            [3000, join(home, 'Library/Caches')],
+          ]),
         ])
       },
     })
     const sec = section(run().stdout, '큰 디렉터리').split('\n')
-    assert.deepEqual(sec.slice(0, 6), ['-- ~ (상위 15)', `  5.0G  ${join(home, 'huge')}`, `   20M  ${join(home, 'big dir')}`, `  900K  ${home}`, `  900K  ${join(home, '.cache')}`, `  100K  ${join(home, 'a')}`])
+    assert.deepEqual(sec.slice(0, 6), [
+      '-- ~ (상위 15)',
+      `  5.0G  ${join(home, 'huge')}`,
+      `   20M  ${join(home, 'big dir')}`,
+      `  900K  ${home}`,
+      `  900K  ${join(home, '.cache')}`,
+      `  100K  ${join(home, 'a')}`,
+    ])
     assert.equal(sec[6], '-- ~/Library/Caches (상위 10)')
     assert.equal(sec[7], `  2.9M  ${join(home, 'Library/Caches')}`)
     assert.equal(sec[9], '-- ~/Library/Application Support (상위 10)')
@@ -146,10 +185,23 @@ describe('큰 디렉터리와 도구 캐시', () => {
     const { run } = setup({
       extra: (b) => {
         const h = b.home
-        b.fake('du', [duDirs(h, [[1, join(h, 'k1')], [1536, join(h, 'm15')], [1792, join(h, 'm175')], [1280, join(h, 'm125')], [10240 + 512, join(h, 'm105')], [11, join(h, 'k11')], [1024 * 1024 * 1024 * 5, join(h, 't')]])])
+        b.fake('du', [
+          duDirs(h, [
+            [1, join(h, 'k1')],
+            [1536, join(h, 'm15')],
+            [1792, join(h, 'm175')],
+            [1280, join(h, 'm125')],
+            [10240 + 512, join(h, 'm105')],
+            [11, join(h, 'k11')],
+            [1024 * 1024 * 1024 * 5, join(h, 't')],
+          ]),
+        ])
       },
     })
-    const rows = section(run().stdout, '큰 디렉터리').split('\n').slice(1, 8).map((l) => l.trim().split(/\s+/)[0])
+    const rows = section(run().stdout, '큰 디렉터리')
+      .split('\n')
+      .slice(1, 8)
+      .map((l) => l.trim().split(/\s+/)[0])
     assert.deepEqual(rows, ['5.0T', '10M', '1.8M', '1.5M', '1.2M', '11K', '1K'])
   })
 
@@ -157,11 +209,35 @@ describe('큰 디렉터리와 도구 캐시', () => {
     const { home, run } = setup({
       extra: (b) => {
         const h = b.home
-        for (const d of ['.npm', '.npm/_npx', '.gradle', '.cache/uv', '.cache/fos-skills/node-compile-cache', 'Library/Caches/ms-playwright', 'Library/Caches/ms-playwright-1', 'Library/Caches/other', 'pnpm-store', 'pipcache', 'brewcache']) mkdirSync(join(h, d), { recursive: true })
+        for (const d of [
+          '.npm',
+          '.npm/_npx',
+          '.gradle',
+          '.cache/uv',
+          '.cache/fos-skills/node-compile-cache',
+          'Library/Caches/ms-playwright',
+          'Library/Caches/ms-playwright-1',
+          'Library/Caches/other',
+          'pnpm-store',
+          'pipcache',
+          'brewcache',
+        ])
+          mkdirSync(join(h, d), { recursive: true })
         b.fake('pnpm', [{ args: ['store', 'path'], stdout: `${join(h, 'pnpm-store')}\n` }])
         b.fake('pip3', [{ args: ['cache', 'dir'], stdout: `${join(h, 'pipcache')}\n` }])
         b.fake('brew', [{ args: ['--cache'], stdout: `${join(h, 'brewcache')}\n` }])
-        b.fake('du', [duSize(join(h, '.npm'), 3000), duSize(join(h, '.npm/_npx'), 2900), duSize(join(h, '.gradle'), 40960), duSize(join(h, '.cache/uv'), 100), duSize(join(h, '.cache/fos-skills/node-compile-cache'), 4 * 1024 * 1024), duSize(join(h, 'pnpm-store'), 2048), duSize(join(h, 'pipcache'), 12), duSize(join(h, 'brewcache'), 8), duSize(join(h, 'Library/Caches/ms-playwright'), 1100), duSize(join(h, 'Library/Caches/ms-playwright-1'), 1200)])
+        b.fake('du', [
+          duSize(join(h, '.npm'), 3000),
+          duSize(join(h, '.npm/_npx'), 2900),
+          duSize(join(h, '.gradle'), 40960),
+          duSize(join(h, '.cache/uv'), 100),
+          duSize(join(h, '.cache/fos-skills/node-compile-cache'), 4 * 1024 * 1024),
+          duSize(join(h, 'pnpm-store'), 2048),
+          duSize(join(h, 'pipcache'), 12),
+          duSize(join(h, 'brewcache'), 8),
+          duSize(join(h, 'Library/Caches/ms-playwright'), 1100),
+          duSize(join(h, 'Library/Caches/ms-playwright-1'), 1200),
+        ])
       },
     })
     const rows = section(run().stdout, '도구 캐시').split('\n').filter(Boolean)
@@ -214,7 +290,10 @@ describe('업데이트 캐시', () => {
       },
     })
     const caches = join(home, 'Library/Caches')
-    assert.equal(section(run().stdout, '업데이트 캐시 (*-updater, *.ShipIt)'), `  256M  ${caches}/app-updater  유지(설치 대기 업데이트)  대기=pending,update.zip\n    4K  ${caches}/other.ShipIt  안전(대기 표시 없음)\n     ?  ${caches}/z-updater  유지(설치 대기 업데이트)  대기=update-info.json\n`)
+    assert.equal(
+      section(run().stdout, '업데이트 캐시 (*-updater, *.ShipIt)'),
+      `  256M  ${caches}/app-updater  유지(설치 대기 업데이트)  대기=pending,update.zip\n    4K  ${caches}/other.ShipIt  안전(대기 표시 없음)\n     ?  ${caches}/z-updater  유지(설치 대기 업데이트)  대기=update-info.json\n`,
+    )
   })
 
   test('이름이 비슷하지만 해당하지 않는 폴더는 뺀다', () => {
@@ -243,7 +322,14 @@ describe('~/.cache, Codex, Cursor', () => {
           utimesSync(join(root, name), old, old)
         }
         b.fake('ps', [{ args: ['rss=,command='] }, { args: ['command='], stdout: `node ${join(root, 'puppeteer')}/chrome/run\n` }])
-        b.fake('du', [duDirs(root, [[1000000, root], [204800, join(root, 'big')], [409600, join(root, 'puppeteer')], [102399, join(root, 'small')]])])
+        b.fake('du', [
+          duDirs(root, [
+            [1000000, root],
+            [204800, join(root, 'big')],
+            [409600, join(root, 'puppeteer')],
+            [102399, join(root, 'small')],
+          ]),
+        ])
       },
     })
     const rows = section(run().stdout, '~/.cache 하위 (큰 것)').split('\n').filter(Boolean)
@@ -266,7 +352,14 @@ describe('~/.cache, Codex, Cursor', () => {
         for (const v of ['0.1', '0.2', '0.3']) mkdirSync(join(rel, v), { recursive: true })
         symlinkSync(join(rel, '0.3'), join(b.home, '.codex/packages/standalone/current'))
         b.fake('ps', [{ args: ['rss=,command='] }, { args: ['command='], stdout: `${join(rel, '0.2')}/bin/codex serve\n/other/path/0.1/bin/codex\n` }])
-        b.fake('du', [duDirs(rel, [[300, join(rel, '0.3')], [100, join(rel, '0.1')], [900, rel], [200, join(rel, '0.2')]])])
+        b.fake('du', [
+          duDirs(rel, [
+            [300, join(rel, '0.3')],
+            [100, join(rel, '0.1')],
+            [900, rel],
+            [200, join(rel, '0.2')],
+          ]),
+        ])
       },
     })
     assert.equal(section(run().stdout, 'Codex 이전 버전'), `  100K  0.1\n  200K  0.2 실행중\n  300K  0.3 current\n버전 3개, 합계 600K, 남길 것(current 또는 실행중) 2개\n`)
@@ -280,7 +373,12 @@ describe('~/.cache, Codex, Cursor', () => {
         locked = join(rel, 'locked')
         mkdirSync(locked, { recursive: true })
         chmodSync(locked, 0)
-        b.fake('du', [duDirs(rel, [[100, join(locked, '0.1')], [100, rel]])])
+        b.fake('du', [
+          duDirs(rel, [
+            [100, join(locked, '0.1')],
+            [100, rel],
+          ]),
+        ])
       },
     })
     ctx.after(() => chmodSync(locked, 0o755))
@@ -294,7 +392,12 @@ describe('~/.cache, Codex, Cursor', () => {
       extra: (b) => {
         const rel = join(b.home, '.codex/packages/standalone/releases')
         mkdirSync(join(rel, '0.1'), { recursive: true })
-        b.fake('du', [duDirs(rel, [[100, join(rel, '0.1')], [100, rel]])])
+        b.fake('du', [
+          duDirs(rel, [
+            [100, join(rel, '0.1')],
+            [100, rel],
+          ]),
+        ])
       },
     })
     assert.equal(section(run().stdout, 'Codex 이전 버전'), '  100K  0.1\n버전 1개, 합계 100K, 남길 것(current 또는 실행중) 0개\n이 경로를 실행 중인 프로세스 없음(실행 중 codex 는 다른 경로를 쓴다)\n')
@@ -355,7 +458,10 @@ describe('mise 와 스냅샷', () => {
       },
     })
     const out = section(run().stdout, 'mise prune --dry-run')
-    assert.equal(out, '  208K  gradle 9.5.0\n    없음  gradle 9.7.1\n    없음  maven 3.9.11\n  3.0G  node 20.1.0  실행중\n버전 4개, 남길 것(실행중) 1개\nmise prune 을 그대로 돌리지 않는다. 사용자가 고른 도구만 `mise uninstall 도구@버전` 으로 지운다. 실행중 표시가 붙은 버전은 남긴다\n')
+    assert.equal(
+      out,
+      '  208K  gradle 9.5.0\n    없음  gradle 9.7.1\n    없음  maven 3.9.11\n  3.0G  node 20.1.0  실행중\n버전 4개, 남길 것(실행중) 1개\nmise prune 을 그대로 돌리지 않는다. 사용자가 고른 도구만 `mise uninstall 도구@버전` 으로 지운다. 실행중 표시가 붙은 버전은 남긴다\n',
+    )
   })
 
   test('MISE_DATA_DIR 이 데이터 폴더를 바꾼다', () => {
@@ -368,7 +474,10 @@ describe('mise 와 스냅샷', () => {
       },
     })
     const out = section(run({ MISE_DATA_DIR: join(box.root, 'custom-mise') }).stdout, 'mise prune --dry-run')
-    assert.equal(out, '  3.0G  node 20.1.0\n버전 1개, 남길 것(실행중) 0개\nmise prune 을 그대로 돌리지 않는다. 사용자가 고른 도구만 `mise uninstall 도구@버전` 으로 지운다. 실행중 표시가 붙은 버전은 남긴다\n')
+    assert.equal(
+      out,
+      '  3.0G  node 20.1.0\n버전 1개, 남길 것(실행중) 0개\nmise prune 을 그대로 돌리지 않는다. 사용자가 고른 도구만 `mise uninstall 도구@버전` 으로 지운다. 실행중 표시가 붙은 버전은 남긴다\n',
+    )
   })
 
   test('mise 가 없거나 실패하거나 후보가 없을 때의 한 줄', () => {
@@ -448,10 +557,16 @@ describe('mise 와 스냅샷', () => {
     assert.ok(done.stdout.includes(`휴지통 목록 2개를 ${out} 에 썼다\n`), done.stdout)
     const data = JSON.parse(readFileSync(out, 'utf8'))
     assert.equal(data.base, trash)
-    assert.deepEqual(data.items.map((i: any) => i.name), ['.DS_Store', 'photo.png'])
+    assert.deepEqual(
+      data.items.map((i: any) => i.name),
+      ['.DS_Store', 'photo.png'],
+    )
     assert.equal(data.items[1].size_bytes, 3 * 1024)
     const st = lstatSync(join(trash, 'photo.png'), { bigint: true })
-    assert.deepEqual({ dev: data.items[1].dev, ino: data.items[1].ino, mtime_ms: data.items[1].mtime_ms, birthtime_ns: data.items[1].birthtime_ns }, { dev: String(st.dev), ino: String(st.ino), mtime_ms: Number(st.mtimeMs), birthtime_ns: String(st.birthtimeNs) })
+    assert.deepEqual(
+      { dev: data.items[1].dev, ino: data.items[1].ino, mtime_ms: data.items[1].mtime_ms, birthtime_ns: data.items[1].birthtime_ns },
+      { dev: String(st.dev), ino: String(st.ino), mtime_ms: Number(st.mtimeMs), birthtime_ns: String(st.birthtimeNs) },
+    )
   })
 
   test('--trash-json-out 이 없으면 목록 파일을 쓰지 않는다', () => {

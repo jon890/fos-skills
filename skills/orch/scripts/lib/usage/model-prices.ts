@@ -12,11 +12,19 @@ export function parseModelPrices(text: string): Prices {
   const lines = text.split('\n')
   const start = lines.indexOf('## 단가')
   if (start < 0) return prices
-  const rows = lines.slice(start + 1).filter(line => line.startsWith('|')).map(line => line.split('|').slice(1, -1).map(s => s.trim()))
+  const rows = lines
+    .slice(start + 1)
+    .filter((line) => line.startsWith('|'))
+    .map((line) =>
+      line
+        .split('|')
+        .slice(1, -1)
+        .map((s) => s.trim()),
+    )
   const header = rows[0] ?? []
   const col = (name: string) => header.indexOf(name)
   const [id, input, output, read, write] = ['모델 id', '입력', '출력', '캐시 읽기', '캐시 쓰기'].map(col)
-  if ([id, input, output, read, write].some(i => i < 0)) return prices
+  if ([id, input, output, read, write].some((i) => i < 0)) return prices
   const value = (cell: string | undefined): number | null | undefined => {
     const text = (cell ?? '').trim()
     if (text === '-') return null
@@ -33,5 +41,9 @@ export function parseModelPrices(text: string): Prices {
 }
 
 export function readModelPrices(file = pricesFile()): Prices {
-  try { return parseModelPrices(readFileSync(file, 'utf8')) } catch { return new Map() }
+  try {
+    return parseModelPrices(readFileSync(file, 'utf8'))
+  } catch {
+    return new Map()
+  }
 }

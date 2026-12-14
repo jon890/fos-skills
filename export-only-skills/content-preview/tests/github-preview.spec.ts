@@ -34,7 +34,16 @@ describe('github-preview', () => {
 
   test('치환 결과가 템플릿 표기의 자리를 정확히 채운다', () => {
     const done = generate(COMMAND, ['--type', 'pr', '--title', 'T', '--repo', 'o/r', '--md-file', '-'], { input: 'BODY' })
-    assert.equal(done.html, fill([['{{TITLE}}', 'T'], ['{{REPO}}', 'o/r'], ['{{TYPE_CLASS}}', 'pr'], ['{{TYPE_LABEL}}', 'Pull Request'], ['{{MD_BODY}}', 'BODY']]))
+    assert.equal(
+      done.html,
+      fill([
+        ['{{TITLE}}', 'T'],
+        ['{{REPO}}', 'o/r'],
+        ['{{TYPE_CLASS}}', 'pr'],
+        ['{{TYPE_LABEL}}', 'Pull Request'],
+        ['{{MD_BODY}}', 'BODY'],
+      ]),
+    )
   })
 
   test('생성한 HTML 의 head 에 content-preview 표지가 있어 보드 승인 카드가 산출물로 알아본다', () => {
@@ -45,13 +54,31 @@ describe('github-preview', () => {
 
   test('저장소를 주지 않으면 빈 칸이다', () => {
     const done = generate(COMMAND, ['--title', 'T', '--md-file', '-'], { input: 'x' })
-    assert.equal(done.html, fill([['{{TITLE}}', 'T'], ['{{REPO}}', ''], ['{{TYPE_CLASS}}', 'issue'], ['{{TYPE_LABEL}}', 'Issue'], ['{{MD_BODY}}', 'x']]))
+    assert.equal(
+      done.html,
+      fill([
+        ['{{TITLE}}', 'T'],
+        ['{{REPO}}', ''],
+        ['{{TYPE_CLASS}}', 'issue'],
+        ['{{TYPE_LABEL}}', 'Issue'],
+        ['{{MD_BODY}}', 'x'],
+      ]),
+    )
   })
 
   test('연쇄 치환이라 제목 안의 표기도 뒤 단계에서 바뀌고 본문은 마지막에 넣어 그대로 남는다', () => {
     const done = generate(COMMAND, ['--type', 'pr', '--title', '{{REPO}} {{TYPE_LABEL}}', '--repo', 'zz/repo', '--md-file', '-'], { input: '{{REPO}} {{TITLE}} {{TYPE_LABEL}} $& $1' })
     const body = '{{REPO}} {{TITLE}} {{TYPE_LABEL}} $& $1'
-    assert.equal(done.html, fill([['{{TITLE}}', '{{REPO}} {{TYPE_LABEL}}'], ['{{REPO}}', 'zz/repo'], ['{{TYPE_CLASS}}', 'pr'], ['{{TYPE_LABEL}}', 'Pull Request'], ['{{MD_BODY}}', body]]))
+    assert.equal(
+      done.html,
+      fill([
+        ['{{TITLE}}', '{{REPO}} {{TYPE_LABEL}}'],
+        ['{{REPO}}', 'zz/repo'],
+        ['{{TYPE_CLASS}}', 'pr'],
+        ['{{TYPE_LABEL}}', 'Pull Request'],
+        ['{{MD_BODY}}', body],
+      ]),
+    )
     assert.ok(done.html.includes(`>${body}</script>`))
   })
 
@@ -85,7 +112,13 @@ describe('github-preview', () => {
   })
 
   test('여러 옵션의 접두, 필수 빠짐, 잘못된 값, 모르는 옵션은 사용법 오류이고 이전 산출물은 그대로다', () => {
-    const cases = [['--t', 'x', '--title', 't', '--md-file', '-'], ['--md-file', '-'], ['--title', 't', '--md-file', '-', '--type', 'bogus'], ['--title', 't', '--md-file', '-', '--bogus'], ['--title', 't', '--md-file', '-', 'extra']]
+    const cases = [
+      ['--t', 'x', '--title', 't', '--md-file', '-'],
+      ['--md-file', '-'],
+      ['--title', 't', '--md-file', '-', '--type', 'bogus'],
+      ['--title', 't', '--md-file', '-', '--bogus'],
+      ['--title', 't', '--md-file', '-', 'extra'],
+    ]
     for (const args of cases) {
       const done = generate(COMMAND, args, { input: 'x', stale: 'STALE' })
       assert.equal(done.code, 2, args.join(' '))
@@ -95,7 +128,10 @@ describe('github-preview', () => {
   })
 
   test('같은 선택형 옵션을 거듭 주면 앞뒤 어느 값이 틀려도 사용법 오류이고 이전 산출물은 그대로다', () => {
-    for (const types of [['bogus', 'pr'], ['pr', 'bogus']]) {
+    for (const types of [
+      ['bogus', 'pr'],
+      ['pr', 'bogus'],
+    ]) {
       const done = generate(COMMAND, ['--type', types[0], '--type', types[1], '--title', 't', '--md-file', '-'], { input: 'x', stale: 'STALE' })
       assert.equal(done.code, 2, types.join(' '))
       assert.equal(done.html, 'STALE', types.join(' '))

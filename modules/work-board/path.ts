@@ -19,8 +19,16 @@ export function withGitTop<T>(finder: (cwd: string) => string, action: () => T):
   const before = topOf
   topOf = finder
   let result: T
-  try { result = action() } catch (e) { topOf = before; throw e }
-  if (result instanceof Promise) return result.finally(() => { topOf = before }) as T
+  try {
+    result = action()
+  } catch (e) {
+    topOf = before
+    throw e
+  }
+  if (result instanceof Promise)
+    return result.finally(() => {
+      topOf = before
+    }) as T
   topOf = before
   return result
 }
@@ -32,8 +40,8 @@ export function boardRoot(cwd: string, home: string = homedir()): string {
 
 // 루트 아래 보드 파일. BOARD_PATHS 순서로 있는 첫 파일이고, 없으면 새 위치다
 export function boardPathIn(root: string): string {
-  const paths = BOARD_PATHS.map(path => join(root, path))
-  return paths.find(path => existsSync(path)) ?? paths[0]
+  const paths = BOARD_PATHS.map((path) => join(root, path))
+  return paths.find((path) => existsSync(path)) ?? paths[0]
 }
 
 export function defaultBoardPath(cwd: string, home?: string): string {

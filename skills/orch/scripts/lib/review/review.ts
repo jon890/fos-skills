@@ -67,7 +67,7 @@ export function reviewPrOfSpecName(name: string): number | null {
 export function reviewPrOfSpec(text: string): number | null {
   const spec = readSpecFrontmatter(text)
   if (spec.format === 'invalid') return null
-  if (spec.format === 'frontmatter') return ['review', 'verify'].includes(spec.meta.kind) ? spec.meta.pr ?? null : null
+  if (spec.format === 'frontmatter') return ['review', 'verify'].includes(spec.meta.kind) ? (spec.meta.pr ?? null) : null
   for (const line of text.split(LINE_BREAK)) {
     const m = REVIEW_LINE.exec(line)
     if (m) return number(m[1])
@@ -109,7 +109,11 @@ export function verifyTargetOfSpec(text: string): { branch: string; head: string
 export function liveVerify(live: Set<string> | null, spec: string): boolean | null {
   if (live === null) return null
   const real = (path: string) => {
-    try { return realpathSync(path) } catch { return path }
+    try {
+      return realpathSync(path)
+    } catch {
+      return path
+    }
   }
   const target = real(spec)
   return [...live].some((path) => real(path) === target)
@@ -120,7 +124,11 @@ export function verifySpecAt(repo: string, worktree: string): string | null {
   for (const launch of launchesAt(repo, worktree)) {
     if (!launch.spec) continue
     let text: string | null
-    try { text = readFileSync(launch.spec, 'utf8') } catch { text = null }
+    try {
+      text = readFileSync(launch.spec, 'utf8')
+    } catch {
+      text = null
+    }
     if (verifySpecOf(text)) return launch.spec
   }
   return null
@@ -223,15 +231,20 @@ export function reviewOriginsByItem(repo: string, items: Record<string, unknown>
     try {
       const text = readFileSync(row.spec, 'utf8')
       const explicit = boardIdOf(text)?.id
-      const ids = explicit ? [explicit] : items.filter((item) => item.id === basename(row.worktree) ||
-        item.worktree === basename(row.worktree) || boardWorkerRows(item).some((worker) => worker.dispatch === row.dispatch)).map((item) => String(item.id))
+      const ids = explicit
+        ? [explicit]
+        : items
+            .filter((item) => item.id === basename(row.worktree) || item.worktree === basename(row.worktree) || boardWorkerRows(item).some((worker) => worker.dispatch === row.dispatch))
+            .map((item) => String(item.id))
       const review = reviewPrOfSpec(text) !== null || workerRoleOf(text) === 'verify'
       for (const id of ids) {
         const prior = origins.get(id)
         if (!prior) origins.set(id, { review, at: row.at })
         else if (!review) origins.set(id, { ...prior, review: false })
       }
-    } catch { /* 읽지 못한 이력으로 생성 목적을 추측하지 않는다 */ }
+    } catch {
+      /* 읽지 못한 이력으로 생성 목적을 추측하지 않는다 */
+    }
   }
   return origins
 }
@@ -267,7 +280,9 @@ export function reviewPrsByItem(repo: string, excludeDispatch = ''): Map<string,
       const text = readFileSync(row.spec, 'utf8')
       const item = boardIdOf(text)?.id
       if (item) byItem.set(item, reviewPrOfSpec(text))
-    } catch { /* 지시서가 지워졌으면 id 꼴로 읽는다 */ }
+    } catch {
+      /* 지시서가 지워졌으면 id 꼴로 읽는다 */
+    }
   }
   return byItem
 }
@@ -276,5 +291,9 @@ export function reviewPrsByItem(repo: string, excludeDispatch = ''): Map<string,
 export function boardItemOfDispatch(repo: string, dispatch: string, history?: ReadonlyMap<string, { spec?: string | null }>): string | null {
   const spec = (readLaunch(repo, dispatch) ?? (history ? history.get(dispatch) : launchHistory(repo).find((row) => row.dispatch === dispatch)))?.spec
   if (!spec) return null
-  try { return boardIdOf(readFileSync(spec, 'utf8'))?.id ?? null } catch { return null }
+  try {
+    return boardIdOf(readFileSync(spec, 'utf8'))?.id ?? null
+  } catch {
+    return null
+  }
 }

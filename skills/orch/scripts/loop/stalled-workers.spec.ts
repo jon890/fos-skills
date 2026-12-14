@@ -33,13 +33,15 @@ afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 const reply = (stdout: unknown, code = 0): RunResult => ({ code, stdout: `${JSON.stringify(stdout)}\n`, stderr: '', timedOut: false })
 
 // worker-list 만 답하는 가짜 orca. 나머지 명령은 저장소 위치를 묻는 git 으로 넘긴다
-const fakeOrca = (refuse: Runner): Runner => (argv, opts) => {
-  if (argv[0] !== 'orca') return repoGit(refuse)(argv, opts)
-  const run = argv.includes('--run') ? argv[argv.indexOf('--run') + 1] : ''
-  const rows = workersByRun[run]
-  if (argv[2] === 'worker-list' && rows) return reply({ ok: true, result: { workers: rows, page: {} } })
-  return reply({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } }, 1)
-}
+const fakeOrca =
+  (refuse: Runner): Runner =>
+  (argv, opts) => {
+    if (argv[0] !== 'orca') return repoGit(refuse)(argv, opts)
+    const run = argv.includes('--run') ? argv[argv.indexOf('--run') + 1] : ''
+    const rows = workersByRun[run]
+    if (argv[2] === 'worker-list' && rows) return reply({ ok: true, result: { workers: rows, page: {} } })
+    return reply({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } }, 1)
+  }
 
 // 파일 하나를 둔 워크트리 폴더. 수정 시각은 지금에서 minutes 분 전이다. git 저장소가 아니라 커밋 시각은 없다
 function worktree(name: string, minutes: number): string {
@@ -66,8 +68,23 @@ function board(items: Json[]): void {
 
 async function run(...args: string[]) {
   // 보드 위치는 work-board 가 git 으로 찾는다. git 을 띄우지 않고 `.git` 폴더로 정한다
-  const done = await inProcess(() => withGitTop((cwd) => top(cwd) ?? '', () => main(['--repo', repo, ...args])), { env, cwd: tmp, runner: (argv, opts, refuse) => fakeOrca(refuse)(argv, opts) })
-  return { code: done.code, lines: done.stdout.split('\n').filter(Boolean).map((line) => line.split('\t')), stderr: done.stderr, stdout: done.stdout }
+  const done = await inProcess(
+    () =>
+      withGitTop(
+        (cwd) => top(cwd) ?? '',
+        () => main(['--repo', repo, ...args]),
+      ),
+    { env, cwd: tmp, runner: (argv, opts, refuse) => fakeOrca(refuse)(argv, opts) },
+  )
+  return {
+    code: done.code,
+    lines: done.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => line.split('\t')),
+    stderr: done.stderr,
+    stdout: done.stdout,
+  }
 }
 
 describe('stalled-workers', async () => {
@@ -159,6 +176,9 @@ describe('stalled-workers', async () => {
   test('진입점은 orch loop stalled 를 stalled-workers.ts 에 같은 인자로 넘긴다', async () => {
     const r = await throughEntry((start) => orch(['loop', 'stalled', '--repo', repo, '--run', 'A'], start), repo)
     assert.equal(r.code, 0, r.stderr)
-    assert.deepEqual(r.started.map((s) => [s.script, s.args.slice(0, 4)]), [['loop/stalled-workers.ts', ['--repo', repo, '--run', 'A']]])
+    assert.deepEqual(
+      r.started.map((s) => [s.script, s.args.slice(0, 4)]),
+      [['loop/stalled-workers.ts', ['--repo', repo, '--run', 'A']]],
+    )
   })
 })

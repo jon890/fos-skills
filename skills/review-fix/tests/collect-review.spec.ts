@@ -15,7 +15,29 @@ const COMMENT_JQ = '[.[] | {id, path, line, body: .body[0:500], author: .user.lo
 const THREAD_LINE = '{"author":"bot","head":"x","id":"T0","line":0,"outdated":false,"path":"a.py","resolved":false}\n'
 
 const CARRIED = JSON.stringify({
-  data: { repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ id: 'T9', isResolved: true, path: 'b.py', line: 4, comments: { nodes: [{ author: { login: 'bot' }, body: '지적', url: 'u0' }, { author: { login: 'me' }, body: '다음 PR 에서 반영한다', url: 'u1' }] } }] } } } },
+  data: {
+    repository: {
+      pullRequest: {
+        reviewThreads: {
+          totalCount: 1,
+          nodes: [
+            {
+              id: 'T9',
+              isResolved: true,
+              path: 'b.py',
+              line: 4,
+              comments: {
+                nodes: [
+                  { author: { login: 'bot' }, body: '지적', url: 'u0' },
+                  { author: { login: 'me' }, body: '다음 PR 에서 반영한다', url: 'u1' },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    },
+  },
 })
 
 function baseRules(): Rule[] {
@@ -49,7 +71,10 @@ describe('collect_review', () => {
     assert.deepEqual(calls[3].argv.slice(0, 2), ['api', 'graphql'])
     // origin 이 대상 저장소와 같아 호스트를 구하려고 gh 를 따로 부르지 않았다
     assert.equal(calls.length, 4)
-    assert.deepEqual(calls.map((c) => c.ghHost), ['github.com', 'github.com', 'github.com', 'github.com'])
+    assert.deepEqual(
+      calls.map((c) => c.ghHost),
+      ['github.com', 'github.com', 'github.com', 'github.com'],
+    )
   })
 
   test('PR URL 은 그 호스트를 모든 호출에 준다', (t) => {

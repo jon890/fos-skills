@@ -21,25 +21,41 @@ let root: string, repo: string, worktree: string, spec: string, orca: FakeBin
 let rules: FakeRule[]
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'adopt-sessions-')))
-  repo = join(root, 'my repo'); mkdirSync(repo)
-  const git = (...args: string[]) => { const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr) }
-  git('init', '-b', 'main'); git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'initial')
+  repo = join(root, 'my repo')
+  mkdirSync(repo)
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+  }
+  git('init', '-b', 'main')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'initial')
   worktree = join(repo, 'worktrees', 'my repo', 'old')
   git('worktree', 'add', '-b', 'feat/old', worktree)
   mkdirSync(join(repo, '.orch', 'specs'), { recursive: true })
   spec = join(repo, '.orch', 'specs', 'old.md')
   writeFileSync(spec, '브랜치: `feat/old`\n허락: 커밋과 push.\n')
   rules = [
-    { args: ['terminal', 'list'], stdout: envelope({ terminals: [
-      { handle: 'term_live', worktreePath: worktree, agentIdentity: 'codex' },
-      { handle: 'term_old', worktreePath: worktree, agentIdentity: 'claude' },
-      { handle: 'term_human', worktreePath: worktree, agentIdentity: null },
-      { handle: 'term_other', worktreePath: join(root, 'other'), agentIdentity: 'codex' },
-    ] }) },
-    { args: ['worker-list'], stdout: envelope({ scope: { source: 'all' }, workers: [
-      { agentTerminalHandle: 'term_live', dispatchStatus: 'running', dispatchId: 'ctx_live' },
-      { agentTerminalHandle: 'term_old', dispatchStatus: 'failed', dispatchId: 'ctx_failed', taskId: 'task_old' },
-    ] }) },
+    {
+      args: ['terminal', 'list'],
+      stdout: envelope({
+        terminals: [
+          { handle: 'term_live', worktreePath: worktree, agentIdentity: 'codex' },
+          { handle: 'term_old', worktreePath: worktree, agentIdentity: 'claude' },
+          { handle: 'term_human', worktreePath: worktree, agentIdentity: null },
+          { handle: 'term_other', worktreePath: join(root, 'other'), agentIdentity: 'codex' },
+        ],
+      }),
+    },
+    {
+      args: ['worker-list'],
+      stdout: envelope({
+        scope: { source: 'all' },
+        workers: [
+          { agentTerminalHandle: 'term_live', dispatchStatus: 'running', dispatchId: 'ctx_live' },
+          { agentTerminalHandle: 'term_old', dispatchStatus: 'failed', dispatchId: 'ctx_failed', taskId: 'task_old' },
+        ],
+      }),
+    },
     { args: ['terminal', 'read'], stdout: envelope({ terminal: { source: 'screen', tail: ['승인 대기', '❯'] } }) },
     { args: ['worker-start', '--help'], stdout: 'worker-start --terminal HANDLE --worktree SELECTOR' },
     { args: ['worker-start'], stdout: envelope({ dispatchId: 'ctx_new', taskId: 'task_new' }) },
@@ -55,22 +71,46 @@ function run(args: string[] = []) {
   // 실행기는 포트 호출을 붙여 쓴다. 마지막 실행의 호출만 보게 지운다
   rmSync(join(root, 'github-calls.log'), { force: true })
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, '--repo', repo, ...args], {
-    encoding: 'utf8', env: { ...process.env, ORCA: orca.path, GH: join(root, 'gh'), CLAUDE_CONFIG_DIR: join(root, 'config'),
-      PATH, ORCH_GH_CACHE: '0', GITHUB_MEMORY: join(root, 'github.json'), GITHUB_MEMORY_CALLS: join(root, 'github-calls.log'), FAKE_GH_CALLS: ghCalls },
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      ORCA: orca.path,
+      GH: join(root, 'gh'),
+      CLAUDE_CONFIG_DIR: join(root, 'config'),
+      PATH,
+      ORCH_GH_CACHE: '0',
+      GITHUB_MEMORY: join(root, 'github.json'),
+      GITHUB_MEMORY_CALLS: join(root, 'github-calls.log'),
+      FAKE_GH_CALLS: ghCalls,
+    },
   })
   assert.equal(existsSync(ghCalls), false, `포트를 거치지 않은 gh 호출: ${existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : ''}`)
   return done
 }
-const portCalls = () => existsSync(join(root, 'github-calls.log')) ? readFileSync(join(root, 'github-calls.log'), 'utf8').split('\n').filter(Boolean).map((line) => portCallLine(JSON.parse(line) as { method: string; args: unknown[] })) : []
+const portCalls = () =>
+  existsSync(join(root, 'github-calls.log'))
+    ? readFileSync(join(root, 'github-calls.log'), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => portCallLine(JSON.parse(line) as { method: string; args: unknown[] }))
+    : []
 test('살아 있는 dispatch, 끝난 dispatch, 사람 셸을 구분하고 기본 실행은 읽기만 한다', () => {
   const r = run(['--json'])
   assert.equal(r.status, 0, r.stderr)
   const sessions = JSON.parse(r.stdout).sessions
-  assert.deepEqual(sessions.map((s: { terminal: string }) => s.terminal), ['term_old', 'term_human'])
-  assert.equal(sessions[0].branch, 'feat/old'); assert.equal(sessions[0].state, 'idle')
-  assert.deepEqual(sessions[0].specs, [spec]); assert.equal(sessions[0].prs[0].number, 8)
+  assert.deepEqual(
+    sessions.map((s: { terminal: string }) => s.terminal),
+    ['term_old', 'term_human'],
+  )
+  assert.equal(sessions[0].branch, 'feat/old')
+  assert.equal(sessions[0].state, 'idle')
+  assert.deepEqual(sessions[0].specs, [spec])
+  assert.equal(sessions[0].prs[0].number, 8)
   assert.equal(sessions[0].previous[0].dispatch, 'ctx_failed')
-  assert.ok(portCalls().some((line) => line.startsWith('pulls.list {"state":"open","limit":1000,"fields":"number,url,headRefName"}')), portCalls().join('\n'))
+  assert.ok(
+    portCalls().some((line) => line.startsWith('pulls.list {"state":"open","limit":1000,"fields":"number,url,headRefName"}')),
+    portCalls().join('\n'),
+  )
   assert.ok(orca.calls().every((c) => ['list', 'read', 'worker-list', 'run-list'].includes(c.argv[1])))
 })
 test('짧은 출력의 SESSION 은 상태, 브랜치, 지시서 후보를 한 줄로 내고 JSON 을 내지 않는다', () => {
@@ -87,7 +127,15 @@ test('짧은 출력의 SESSION 은 상태, 브랜치, 지시서 후보를 한 �
 test('브랜치 줄로만 지시서를 짝짓고 resource handle 의 살아 있는 dispatch 도 제외한다', () => {
   writeFileSync(join(dirname(spec), 'spec-old.md'), '브랜치: `feat/other`\n')
   assert.deepEqual(matchingSpecs(dirname(spec), 'feat/old'), [spec])
-  assert.deepEqual([...activeHandles([{ dispatchStatus: 'pending', resource: { terminalHandle: 'term_resource' } }, { dispatchStatus: 'failed', agentTerminalHandle: 'term_dead' }])], ['term_resource'])
+  assert.deepEqual(
+    [
+      ...activeHandles([
+        { dispatchStatus: 'pending', resource: { terminalHandle: 'term_resource' } },
+        { dispatchStatus: 'failed', agentTerminalHandle: 'term_dead' },
+      ]),
+    ],
+    ['term_resource'],
+  )
 })
 test('apply 만 기존 에이전트 터미널과 정확한 워크트리를 새 Run 에 연결한다', () => {
   const r = run(['--apply', 'term_old', '--run', 'run_new'])
@@ -105,17 +153,26 @@ test('apply 만 기존 에이전트 터미널과 정확한 워크트리를 새 R
   rmSync(dirname(handoverPath), { recursive: true })
 })
 test('사람 셸, 살아 있는 worker, 잘못된 지시서, Run 누락은 연결하지 않는다', () => {
-  for (const args of [ ['--apply', 'term_human', '--run', 'r'], ['--apply', 'term_live', '--run', 'r'], ['--apply', 'term_old', '--run', 'r', '--spec', '/missing.md'], ['--apply', 'term_old'] ]) {
+  for (const args of [
+    ['--apply', 'term_human', '--run', 'r'],
+    ['--apply', 'term_live', '--run', 'r'],
+    ['--apply', 'term_old', '--run', 'r', '--spec', '/missing.md'],
+    ['--apply', 'term_old'],
+  ]) {
     assert.notEqual(run(args).status, 0)
   }
   assert.ok(!orca.calls().some((c) => c.argv.includes('worker-start')))
 })
 test('다른 Run 의 살아 있는 dispatch 와 둘째 페이지의 worker 도 가져오지 않는다', () => {
   orca.setRules([
-    { args: ['worker-list', '--run', 'run_old', '--cursor', 'page2'], stdout: envelope({ scope: { source: 'flag' }, workers: [{ dispatchStatus: 'running', resource: { terminalHandle: 'term_old' } }] }) },
+    {
+      args: ['worker-list', '--run', 'run_old', '--cursor', 'page2'],
+      stdout: envelope({ scope: { source: 'flag' }, workers: [{ dispatchStatus: 'running', resource: { terminalHandle: 'term_old' } }] }),
+    },
     { args: ['worker-list', '--run', 'run_old'], stdout: envelope({ scope: { source: 'flag' }, workers: [], page: { nextCursor: 'page2' } }) },
     { args: ['worker-list'], stdout: envelope({ scope: { source: 'bound' }, workers: [] }) },
-    { args: ['run-list'], stdout: envelope({ runs: [{ id: 'run_old' }] }) }, ...rules,
+    { args: ['run-list'], stdout: envelope({ runs: [{ id: 'run_old' }] }) },
+    ...rules,
   ])
   const r = run(['--json'])
   assert.equal(r.status, 0, r.stderr)
@@ -125,7 +182,9 @@ test('apply 직전에 다른 dispatch 가 생기면 재검증으로 멈춘다', 
   const original = orca.path
   const wrapper = join(root, 'racy-orca')
   const counter = join(root, 'count')
-  writeFileSync(wrapper, `#!/usr/bin/env node
+  writeFileSync(
+    wrapper,
+    `#!/usr/bin/env node
 const fs = require('node:fs')
 const cp = require('node:child_process')
 const args = process.argv.slice(2)
@@ -140,7 +199,8 @@ if (args.includes('worker-list')) {
   }
 }
 process.stdout.write(output)
-`)
+`,
+  )
   chmodSync(wrapper, 0o755)
   orca = { ...orca, path: wrapper }
   assert.equal(run(['--apply', 'term_old', '--run', 'r']).status, 3)
@@ -184,8 +244,15 @@ test('이어받기 문서의 화면 백틱이 코드 블록을 깨지 않는다'
   assert.match(doc, /````\n```\n기록\n````/)
 })
 test('살아 있는 dispatch 의 화면이 사용 한도 안내면 LIMITED 와 다시 띄울 명령을 낸다', () => {
-  const live = { agentTerminalHandle: 'term_live', dispatchStatus: 'running', dispatchId: 'ctx_live', taskId: 'task_live', runId: 'run_a',
-    resource: { worktreeId: `ws::${worktree}`, terminalHandle: 'term_live' }, projection: { provider: { id: 'claude', model: 'claude-opus-5-5' } } }
+  const live = {
+    agentTerminalHandle: 'term_live',
+    dispatchStatus: 'running',
+    dispatchId: 'ctx_live',
+    taskId: 'task_live',
+    runId: 'run_a',
+    resource: { worktreeId: `ws::${worktree}`, terminalHandle: 'term_live' },
+    projection: { provider: { id: 'claude', model: 'claude-opus-5-5' } },
+  }
   orca.setRules([
     { args: ['worker-list'], stdout: envelope({ scope: { source: 'all' }, workers: [live] }) },
     { args: ['terminal', 'read', '--terminal', 'term_live'], stdout: envelope({ terminal: { source: 'screen', tail: ["⎿ You've hit your weekly limit · resets 9am", '❯'] } }) },
@@ -199,7 +266,10 @@ test('살아 있는 dispatch 의 화면이 사용 한도 안내면 LIMITED 와 �
   assert.equal(out[at + 1], `  ${orchWord(PATH)} worker resume --dispatch ctx_live`)
   assert.ok(!out[at + 2]?.startsWith('  '), '들여 쓴 명령 줄은 하나다')
   // 한도 안내가 없거나 작업 중이면 내지 않는다
-  for (const tail of [['⏺ 고친다.', '❯'], ['Usage limit reached', '✳ Thinking… (4s · esc to interrupt)']]) {
+  for (const tail of [
+    ['⏺ 고친다.', '❯'],
+    ['Usage limit reached', '✳ Thinking… (4s · esc to interrupt)'],
+  ]) {
     orca.setRules([
       { args: ['worker-list'], stdout: envelope({ scope: { source: 'all' }, workers: [live] }) },
       { args: ['terminal', 'read', '--terminal', 'term_live'], stdout: envelope({ terminal: { source: 'screen', tail } }) },
@@ -212,11 +282,21 @@ test('살아 있는 dispatch 의 화면이 사용 한도 안내면 LIMITED 와 �
   assert.ok(!orca.calls().some((c) => c.argv.includes('worker-abandon') || c.argv.includes('close') || (c.argv.includes('worker-start') && !c.argv.includes('--help'))))
 })
 test('Grok worker 가 주간 한도 화면에서 멈추면 resume 대신 제공자나 모델을 바꿔 relaunch 할 명령을 낸다', () => {
-  const live = { agentTerminalHandle: 'term_live', dispatchStatus: 'running', dispatchId: 'ctx_live', taskId: 'task_live', runId: 'run_a',
-    resource: { worktreeId: `ws::${worktree}`, terminalHandle: 'term_live' }, projection: { provider: { id: 'grok', model: 'grok-4.7' } } }
+  const live = {
+    agentTerminalHandle: 'term_live',
+    dispatchStatus: 'running',
+    dispatchId: 'ctx_live',
+    taskId: 'task_live',
+    runId: 'run_a',
+    resource: { worktreeId: `ws::${worktree}`, terminalHandle: 'term_live' },
+    projection: { provider: { id: 'grok', model: 'grok-4.7' } },
+  }
   orca.setRules([
     { args: ['worker-list'], stdout: envelope({ scope: { source: 'all' }, workers: [live] }) },
-    { args: ['terminal', 'read', '--terminal', 'term_live'], stdout: envelope({ terminal: { source: 'screen', tail: ['  You hit your weekly limit', '  ❯ 1. Upgrade tier', '    2. Buy more credits', '    3. Try Again'] } }) },
+    {
+      args: ['terminal', 'read', '--terminal', 'term_live'],
+      stdout: envelope({ terminal: { source: 'screen', tail: ['  You hit your weekly limit', '  ❯ 1. Upgrade tier', '    2. Buy more credits', '    3. Try Again'] } }),
+    },
     ...rules,
   ])
   const r = run()
@@ -227,14 +307,29 @@ test('Grok worker 가 주간 한도 화면에서 멈추면 resume 대신 제공�
   assert.equal(out[at + 1], `  ${orchWord(PATH)} worker relaunch --dispatch ctx_live -- --agent <에이전트> --model <모델> --effort <effort>`)
 })
 test('Task 가 ready 이고 마지막 dispatch 가 failed 면 RESTART 와 --retry-of 없는 명령을 낸다', () => {
-  const failed = { agentTerminalHandle: 'term_gone', dispatchStatus: 'failed', dispatchId: 'ctx_f2', taskId: 'task_r', runId: 'run_a',
-    resource: { worktreeId: `ws::${worktree}` }, projection: { provider: { id: 'codex', model: 'gpt-6.1-sol' } } }
+  const failed = {
+    agentTerminalHandle: 'term_gone',
+    dispatchStatus: 'failed',
+    dispatchId: 'ctx_f2',
+    taskId: 'task_r',
+    runId: 'run_a',
+    resource: { worktreeId: `ws::${worktree}` },
+    projection: { provider: { id: 'codex', model: 'gpt-6.1-sol' } },
+  }
   const older = { ...failed, dispatchId: 'ctx_f1' }
   const other = { ...failed, dispatchId: 'ctx_x', taskId: 'task_blocked' }
   const workers = [older, failed, other]
   orca.setRules([
     { args: ['worker-list'], stdout: envelope({ scope: { source: 'all' }, workers }) },
-    { args: ['task-list', '--run', 'run_a'], stdout: envelope({ tasks: [{ id: 'task_r', status: 'ready' }, { id: 'task_blocked', status: 'failed' }] }) },
+    {
+      args: ['task-list', '--run', 'run_a'],
+      stdout: envelope({
+        tasks: [
+          { id: 'task_r', status: 'ready' },
+          { id: 'task_blocked', status: 'failed' },
+        ],
+      }),
+    },
     { args: ['dispatch-show', '--task', 'task_r'], stdout: envelope({ dispatch: { id: 'ctx_f2', status: 'failed' } }) },
     ...rules,
   ])
@@ -246,10 +341,7 @@ test('Task 가 ready 이고 마지막 dispatch 가 failed 면 RESTART 와 --retr
   assert.deepEqual(found[0].commands, [`${orchWord(PATH)} worker resume --dispatch ctx_f2`])
   assert.equal(orca.calls().filter((c) => c.argv.includes('task-list')).length, 1)
   // 같은 Task 에 살아 있는 dispatch 가 있으면 다시 띄우지 않는다
-  orca.setRules([
-    { args: ['worker-list'], stdout: envelope({ scope: { source: 'all' }, workers: [failed, { ...failed, dispatchId: 'ctx_live2', dispatchStatus: 'running' }] }) },
-    ...rules,
-  ])
+  orca.setRules([{ args: ['worker-list'], stdout: envelope({ scope: { source: 'all' }, workers: [failed, { ...failed, dispatchId: 'ctx_live2', dispatchStatus: 'running' }] }) }, ...rules])
   const text = run()
   assert.equal(text.status, 0, text.stderr)
   assert.doesNotMatch(text.stdout, /^RESTART/m)

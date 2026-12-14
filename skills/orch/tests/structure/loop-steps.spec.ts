@@ -11,7 +11,9 @@ const loop = fileURLToPath(new URL('../../scripts/loop/', import.meta.url))
 const entry = readFileSync(join(loop, 'orch-loop.ts'), 'utf8')
 // 단계가 아닌 공통 파일. 단계가 주고받는 값, 오류 기록, 로그와 worker 찾기를 둔다
 const COMMON = ['context.ts', 'errors.ts', 'shared.ts']
-const stepFiles = readdirSync(join(loop, 'steps')).filter((name) => !COMMON.includes(name) && !name.endsWith('.spec.ts')).sort()
+const stepFiles = readdirSync(join(loop, 'steps'))
+  .filter((name) => !COMMON.includes(name) && !name.endsWith('.spec.ts'))
+  .sort()
 
 test('tick 은 머리 주석 「틱」 에 적은 순서대로 단계 파일을 모두 한 번씩 부른다', async () => {
   // 머리 주석의 순서: `// 틱:` 절의 번호 줄에 적힌 steps/<파일>.ts
@@ -46,13 +48,28 @@ test('진입 파일은 단계 호출과 인자 해석만 갖고 구현 함수를
 test('lifecycle 은 공통 파일만, 단계 파일은 lifecycle 을 import 하지 않고 아무도 진입 파일을 import 하지 않는다', async () => {
   const imports = (text: string) => [...text.matchAll(/^import [^'\n]*'([^']+)'/gm)].map((m) => m[1])
   const lifecycle = readFileSync(join(loop, 'lifecycle.ts'), 'utf8')
-  assert.deepEqual(imports(lifecycle).filter((from) => from.startsWith('./')).sort(), [...COMMON.map((name) => `./steps/${name}`), './model-watch.ts', './plugin-auto-update.ts', './self-update.ts', './takeover.ts'].sort())
+  assert.deepEqual(
+    imports(lifecycle)
+      .filter((from) => from.startsWith('./'))
+      .sort(),
+    [...COMMON.map((name) => `./steps/${name}`), './model-watch.ts', './plugin-auto-update.ts', './self-update.ts', './takeover.ts'].sort(),
+  )
   for (const file of [...stepFiles, ...COMMON]) {
     const from = imports(readFileSync(join(loop, 'steps', file), 'utf8'))
-    assert.deepEqual(from.filter((path) => /lifecycle|orch-loop/.test(path)), [], file)
+    assert.deepEqual(
+      from.filter((path) => /lifecycle|orch-loop/.test(path)),
+      [],
+      file,
+    )
   }
-  assert.deepEqual(imports(lifecycle).filter((path) => path.includes('orch-loop')), [])
-  assert.deepEqual(imports(readFileSync(join(loop, 'self-update.ts'), 'utf8')).filter(path => /lifecycle|orch-loop/.test(path)), [])
+  assert.deepEqual(
+    imports(lifecycle).filter((path) => path.includes('orch-loop')),
+    [],
+  )
+  assert.deepEqual(
+    imports(readFileSync(join(loop, 'self-update.ts'), 'utf8')).filter((path) => /lifecycle|orch-loop/.test(path)),
+    [],
+  )
   const api = await import(new URL('../../scripts/loop/lifecycle.ts', import.meta.url).href)
   for (const name of ['start', 'stop', 'status', 'foreground']) assert.equal(typeof api[name], 'function', name)
 })
@@ -66,7 +83,15 @@ test('자동 머지의 기본 스레드 명령이 가리키는 스크립트가 �
 
 test('옮겨 간 절을 옛 이름으로 가리키는 주석이 남아 있지 않다', () => {
   // 정리의 머리 주석은 cleanup/steps/ 로, 「대기 확인」 은 「미답변 질문 확인」 으로 바뀌었다
-  const files = [join(loop, 'orch-loop.ts'), join(loop, 'lifecycle.ts'), ...readdirSync(join(loop, 'steps')).filter((name) => !name.endsWith('.spec.ts')).map((name) => join(loop, 'steps', name)), resolve(loop, '..', 'lib', 'review', 'review.ts'), resolve(loop, '..', 'lib', 'coordinator', 'waiters.ts')]
+  const files = [
+    join(loop, 'orch-loop.ts'),
+    join(loop, 'lifecycle.ts'),
+    ...readdirSync(join(loop, 'steps'))
+      .filter((name) => !name.endsWith('.spec.ts'))
+      .map((name) => join(loop, 'steps', name)),
+    resolve(loop, '..', 'lib', 'review', 'review.ts'),
+    resolve(loop, '..', 'lib', 'coordinator', 'waiters.ts'),
+  ]
   for (const file of files) {
     const text = readFileSync(file, 'utf8')
     for (const old of ['cleanup-sweep 머리 주석', 'cleanup-sweep 의 「', '「대기 확인」', '대기 없음']) assert.ok(!text.includes(old), `${file}: ${old}`)

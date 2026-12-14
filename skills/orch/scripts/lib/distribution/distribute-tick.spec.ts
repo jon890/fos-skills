@@ -28,7 +28,10 @@ describe('기다린 기능을 다른 인스턴스로 넘긴다', () => {
     assert.equal(mail.to, B.environment)
     assert.match(mail.body, /\n---\n자동 인계: 이 맥 대기 10분\. 다음 단계 implementation 1\/2\.$/)
     assert.deepEqual(waits(w.a), [], '넘긴 기능의 대기 항목을 지운다')
-    assert.deepEqual(ledger(w.a).map((row) => [row.instance, row.item, row.handoff]), [[B.id, 'feat-a', record.id]])
+    assert.deepEqual(
+      ledger(w.a).map((row) => [row.instance, row.item, row.handoff]),
+      [[B.id, 'feat-a', record.id]],
+    )
 
     // 받는 인스턴스는 두 맥 인계 절차로 보드에 올리고 맡는다. 이 맥은 회신을 받으면 원본을 내린다
     const received = syncB(w)

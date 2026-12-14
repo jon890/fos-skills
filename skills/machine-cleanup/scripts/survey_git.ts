@@ -69,7 +69,11 @@ type Json = Record<string, any>
 export function collectCwds(): Set<string> {
   const done = runText(['lsof', '-d', 'cwd', '-Fn'], { timeoutSec: 60 })
   if (done.failure) return new Set()
-  return new Set(pySplitLines(done.stdout).filter((l) => l.startsWith('n')).map((l) => l.slice(1)))
+  return new Set(
+    pySplitLines(done.stdout)
+      .filter((l) => l.startsWith('n'))
+      .map((l) => l.slice(1)),
+  )
 }
 
 export function orcaPaths(): Set<string> | null {
@@ -96,7 +100,9 @@ export function formatReport(shown: Json[], repoCount: number, checkPrs: boolean
     for (const w of r.worktrees) {
       if (w.class !== '유지') totals.set(`워크트리 ${w.class}`, (totals.get(`워크트리 ${w.class}`) ?? 0) + 1)
       const orcaMark = w.orca === null ? '' : w.orca ? ' orca' : ' 비-orca'
-      lines.push(`  [워크트리 ${w.class}]${orcaMark} ${w.path}  브랜치=${py(w.branch)} 변경=${w.dirty} stash=${w.stash} 앞섬=${py(w.ahead)} 경과=${py(w.age_days)}일 사용중=${py(w.in_use)} 끝=${short(w.tip)}${w.pr_state === 'error' ? ' gh확인실패' : ''}`)
+      lines.push(
+        `  [워크트리 ${w.class}]${orcaMark} ${w.path}  브랜치=${py(w.branch)} 변경=${w.dirty} stash=${w.stash} 앞섬=${py(w.ahead)} 경과=${py(w.age_days)}일 사용중=${py(w.in_use)} 끝=${short(w.tip)}${w.pr_state === 'error' ? ' gh확인실패' : ''}`,
+      )
     }
     for (const b of r.branches) {
       if (b.class !== '유지') totals.set(`브랜치 ${b.class}`, (totals.get(`브랜치 ${b.class}`) ?? 0) + 1)

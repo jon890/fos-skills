@@ -30,7 +30,7 @@ export type InProcessOptions = {
 const exited = Symbol('in-process-exit')
 let queue: Promise<unknown> = Promise.resolve()
 
-const text = (data: string | Uint8Array) => typeof data === 'string' ? data : Buffer.from(data).toString()
+const text = (data: string | Uint8Array) => (typeof data === 'string' ? data : Buffer.from(data).toString())
 
 // write(data, cb) 꼴의 콜백을 부른다
 function done(rest: unknown[]): void {
@@ -53,7 +53,7 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
     spawned.push(argv)
     return { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false }
   }
-  const runner: Runner = (argv, runOpts = {}) => opts.runner ? opts.runner(argv, runOpts, refuse) : refuse(argv)
+  const runner: Runner = (argv, runOpts = {}) => (opts.runner ? opts.runner(argv, runOpts, refuse) : refuse(argv))
   for (const [key, value] of Object.entries(opts.env ?? {})) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
@@ -61,11 +61,22 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
   if (opts.cwd) process.chdir(opts.cwd)
   if (opts.now !== undefined) Date.now = () => opts.now as number
   if (!opts.passOutput) {
-    process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => { stdout += text(data); done(rest); return true }) as typeof out
-    process.stderr.write = ((data: string | Uint8Array, ...rest: unknown[]) => { stderr += text(data); done(rest); return true }) as typeof err
+    process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => {
+      stdout += text(data)
+      done(rest)
+      return true
+    }) as typeof out
+    process.stderr.write = ((data: string | Uint8Array, ...rest: unknown[]) => {
+      stderr += text(data)
+      done(rest)
+      return true
+    }) as typeof err
   }
   process.exitCode = undefined
-  process.exit = ((value?: number) => { code = value ?? Number(process.exitCode ?? 0); throw exited }) as typeof process.exit
+  process.exit = ((value?: number) => {
+    code = value ?? Number(process.exitCode ?? 0)
+    throw exited
+  }) as typeof process.exit
   resetEntry()
   try {
     code = await withRun(runner, () => withRunAsync(async (argv, runOpts) => runner(argv, runOpts), action))
@@ -81,7 +92,11 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
     Date.now = savedNow
     for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key]
     Object.assign(process.env, savedEnv)
-    try { process.chdir(savedCwd) } catch { process.chdir('/') }
+    try {
+      process.chdir(savedCwd)
+    } catch {
+      process.chdir('/')
+    }
     // 진입 신호를 되돌린 환경으로 다시 읽는다. 이 호출의 ORCH_OUTPUT 이 뒤의 테스트에 남지 않게 한다
     resetEntry()
   }

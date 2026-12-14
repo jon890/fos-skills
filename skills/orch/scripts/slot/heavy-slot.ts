@@ -308,9 +308,7 @@ export class Queue {
       const ahead = waiting.slice(0, index)
       if (held.some((row) => row.exclusive)) return false
       if (own.worktree && [...held, ...ahead].some((row) => row.worktree === own.worktree)) return false
-      const ready = own.exclusive
-        ? held.length === 0 && ahead.length === 0
-        : !ahead.some((row) => row.exclusive) && ahead.length < limit - held.length
+      const ready = own.exclusive ? held.length === 0 && ahead.length === 0 : !ahead.some((row) => row.exclusive) && ahead.length < limit - held.length
       if (ready) {
         own.held = true
         own.held_at = this.now()
@@ -386,8 +384,7 @@ export class Queue {
         const mineIfOpen = this.weightOf(own)
         const aheadIfOpen = aheadActive.reduce((sum, row) => sum + this.weightOf(row), 0)
         const stateOnly =
-          heldWeight + aheadIfOpen + mineIfOpen <= Math.min(allowance.capacity, this.slotMax) ||
-          (head && this.now() - allowance.raisedAt >= this.raiseMs && heldWeight + mineIfOpen <= this.slotMax)
+          heldWeight + aheadIfOpen + mineIfOpen <= Math.min(allowance.capacity, this.slotMax) || (head && this.now() - allowance.raisedAt >= this.raiseMs && heldWeight + mineIfOpen <= this.slotMax)
         if (allowance.capacity !== heldWeight || allowance.warmUntil !== undefined) this.writeAllowance({ capacity: heldWeight, raisedAt: allowance.raisedAt })
         this.waitAhead = ahead.length
         this.waitReason = '맥이 바쁘다'
@@ -581,7 +578,12 @@ export function launchArgv(argv: string[], platform: NodeJS.Platform, taskpolicy
 
 // 명령 실행 파일을 PATH 에서 푼다. taskpolicy 와 지킴이가 없는 명령을 다른 코드로 내므로 띄우기 전에 heavy-slot 이 본다
 export function resolveCommand(name: string, pathEnv = process.env.PATH ?? ''): { path: string } | { missing: true } | { noexec: true } {
-  const candidates = name.includes('/') ? [name] : pathEnv.split(':').filter(Boolean).map((dir) => join(dir, name))
+  const candidates = name.includes('/')
+    ? [name]
+    : pathEnv
+        .split(':')
+        .filter(Boolean)
+        .map((dir) => join(dir, name))
   let seen = false
   for (const file of candidates) {
     try {
@@ -723,12 +725,15 @@ function watchCaller(pollMs: number): void {
   }
   const watched = findWatched(rows, process.pid)
   if (!watched) return
-  watchTimer = setInterval(() => {
-    if (alive(watched.pid)) return
-    clearInterval(watchTimer)
-    process.stderr.write(`heavy-slot: 부른 쪽(${watched.label} ${watched.pid})이 사라져 끝낸다\n`)
-    onSignal('SIGHUP')
-  }, Math.max(pollMs, 100))
+  watchTimer = setInterval(
+    () => {
+      if (alive(watched.pid)) return
+      clearInterval(watchTimer)
+      process.stderr.write(`heavy-slot: 부른 쪽(${watched.label} ${watched.pid})이 사라져 끝낸다\n`)
+      onSignal('SIGHUP')
+    },
+    Math.max(pollMs, 100),
+  )
   watchTimer.unref()
 }
 
@@ -773,11 +778,18 @@ async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): P
       return 'fallback'
     }
     if (stopSignal) return stopCode()
-    const result = await runRemote(plan.worktree, now, plan.argv, plan.dir, (child) => {
-      running = child
-      // 띄우는 사이에 신호가 왔으면 onSignal 이 끌 프로세스가 없었다. 바로 끈다
-      if (stopSignal && child.pid !== undefined) killGroup(child.pid, 'SIGTERM')
-    }, guarded)
+    const result = await runRemote(
+      plan.worktree,
+      now,
+      plan.argv,
+      plan.dir,
+      (child) => {
+        running = child
+        // 띄우는 사이에 신호가 왔으면 onSignal 이 끌 프로세스가 없었다. 바로 끈다
+        if (stopSignal && child.pid !== undefined) killGroup(child.pid, 'SIGTERM')
+      },
+      guarded,
+    )
     running = null
     if (!stopSignal) clearTimeout(killTimer)
     if (stopSignal) {
@@ -959,8 +971,14 @@ export function recordLocalCheck(cwd: string, queuedAt: number, ranAt: number, e
     const branch = git(cwd, ['symbolic-ref', '--short', '-q', 'HEAD'])
     if (top.code !== 0) return
     const worktree = real(top.stdout.trim())
-    const line = { at: new Date(endedAt).toISOString(), worktree, branch: branch.code === 0 ? branch.stdout.trim() || null : null,
-      ran_sec: Math.round((endedAt - ranAt) / 1000), waited_sec: Math.round((ranAt - queuedAt) / 1000), code }
+    const line = {
+      at: new Date(endedAt).toISOString(),
+      worktree,
+      branch: branch.code === 0 ? branch.stdout.trim() || null : null,
+      ran_sec: Math.round((endedAt - ranAt) / 1000),
+      waited_sec: Math.round((ranAt - queuedAt) / 1000),
+      code,
+    }
     // orch 를 쓰지 않는 저장소에는 폴더를 만들지 않는다. state 폴더가 이미 있을 때만 남긴다
     const state = pathOf('state', worktree)
     if (!existsSync(state)) return

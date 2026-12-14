@@ -46,10 +46,18 @@ export function publishWaiting(repo: string, head: WaitingHead | null, now = Dat
   }
   mkdirSync(waitingDir(), { recursive: true })
   const entry: Waiting = {
-    repo, registeredAt: head.registeredAt, seenAt: now, id: head.id,
-    ...(head.lastTry ? {
-      triedAt: head.lastTry.at, reason: head.lastTry.reason, cause: head.lastTry.cause, busySince: head.lastTry.busySince,
-    } : {}),
+    repo,
+    registeredAt: head.registeredAt,
+    seenAt: now,
+    id: head.id,
+    ...(head.lastTry
+      ? {
+          triedAt: head.lastTry.at,
+          reason: head.lastTry.reason,
+          cause: head.lastTry.cause,
+          busySince: head.lastTry.busySince,
+        }
+      : {}),
   }
   const temp = `${file}.${randomUUID()}.tmp`
   try {

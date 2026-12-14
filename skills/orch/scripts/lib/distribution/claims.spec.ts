@@ -30,7 +30,10 @@ describe('맡음 판정', () => {
     // 차례는 댓글 id 로 정한다. 배열 순서가 뒤바뀌어도 같은 답이다
     const state = judgeClaims([second, first], writers)
     assert.equal(state.holder?.mac, PEER.id)
-    assert.deepEqual(state.lost.map((l) => l.comment), [second.id])
+    assert.deepEqual(
+      state.lost.map((l) => l.comment),
+      [second.id],
+    )
     assert.equal(claimText(state), '맡음: jon890 / 회사 맥')
   })
 
@@ -87,8 +90,14 @@ describe('맡음 판정', () => {
 // ---- 명령 ----
 
 const roots: string[] = []
-after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
-const setup = (...args: Parameters<typeof claimFixture>) => { const e = claimFixture(...args); roots.push(e.root); return e }
+after(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true })
+})
+const setup = (...args: Parameters<typeof claimFixture>) => {
+  const e = claimFixture(...args)
+  roots.push(e.root)
+  return e
+}
 
 // 맡음 명령의 main 을 같은 프로세스에서 부른다. GitHub 는 상태 파일의 메모리 모델이다
 const runClaim = (e: Env, ...args: string[]) => callMain(SCRIPT, [...args, '--repo', e.repo, '--board', e.board], { cwd: e.repo, env: e.env })

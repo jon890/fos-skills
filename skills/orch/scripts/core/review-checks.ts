@@ -23,7 +23,9 @@ const started = (row: Record<string, unknown>) => {
 // 이름이 check 인 체크 가운데 가장 늦게 시작한 것. 시각이 같으면 목록에서 뒤의 것이다. 없으면 null 이다
 function latestRun(rollup: unknown, check: string): Record<string, unknown> | null {
   if (!Array.isArray(rollup)) return null
-  const rows = rollup.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null && (field(row as Record<string, unknown>, 'name') ?? field(row as Record<string, unknown>, 'context')) === check)
+  const rows = rollup.filter(
+    (row): row is Record<string, unknown> => typeof row === 'object' && row !== null && (field(row as Record<string, unknown>, 'name') ?? field(row as Record<string, unknown>, 'context')) === check,
+  )
   return rows.reduce<Record<string, unknown> | null>((best, row) => (best === null || started(row) >= started(best) ? row : best), null)
 }
 

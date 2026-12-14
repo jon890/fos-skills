@@ -115,8 +115,23 @@ describe('judge', () => {
   })
 
   test('한 단위가 두 묶음에 들면 오류다. 같은 묶음을 두 번 적은 것은 모호하지 않다', () => {
-    assert.throws(() => groupMap([['a', 'b'], ['b', 'c']]), /단위 b 가 묶음 둘에 들어 있다/)
-    assert.deepEqual(Object.fromEntries(groupMap([['a', 'b'], ['a', 'b']])), { a: 'a+b', b: 'a+b' })
+    assert.throws(
+      () =>
+        groupMap([
+          ['a', 'b'],
+          ['b', 'c'],
+        ]),
+      /단위 b 가 묶음 둘에 들어 있다/,
+    )
+    assert.deepEqual(
+      Object.fromEntries(
+        groupMap([
+          ['a', 'b'],
+          ['a', 'b'],
+        ]),
+      ),
+      { a: 'a+b', b: 'a+b' },
+    )
   })
 
   test('공용 묶음은 PR 과 base 가 둘 다 그 묶음을 바꿨을 때만 갱신 필요다', () => {
@@ -230,7 +245,10 @@ describe('overlap_units 명령', () => {
 
   test('짧은 출력은 MERGE-NOW, UPDATE-NEEDED 다', () => {
     diverge('modules/api/B.java', 'modules/api/C.java')
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--base', 'main', '--head', 'feature', '--shared-paths', SHARED], { encoding: 'utf8', env: { ...GIT_ENV, ORCH_OUTPUT: 'short' } })
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--base', 'main', '--head', 'feature', '--shared-paths', SHARED], {
+      encoding: 'utf8',
+      env: { ...GIT_ENV, ORCH_OUTPUT: 'short' },
+    })
     assert.equal(done.status, 1, done.stderr)
     assert.match(done.stdout, /^UPDATE-NEEDED \S/)
   })

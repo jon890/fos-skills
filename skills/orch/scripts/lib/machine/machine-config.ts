@@ -11,7 +11,15 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ConfigError } from '../../core/config.ts'
 import { machineDistribute, type MachineDistribute } from '../../core/distribute.ts'
-import { capacityPairProblem, DEFAULT_GROW_INTERVAL_SEC, DEFAULT_SLOT_MAX, DEFAULT_UNATTENDED_WORKER_MAX, DEFAULT_WORKER_MAX, machineSectionProblems, machineValueProblems } from '../../core/machine-config.ts'
+import {
+  capacityPairProblem,
+  DEFAULT_GROW_INTERVAL_SEC,
+  DEFAULT_SLOT_MAX,
+  DEFAULT_UNATTENDED_WORKER_MAX,
+  DEFAULT_WORKER_MAX,
+  machineSectionProblems,
+  machineValueProblems,
+} from '../../core/machine-config.ts'
 import { isObject } from '../../core/json.ts'
 
 export function machineConfigPath(): string {

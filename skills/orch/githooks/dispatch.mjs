@@ -128,7 +128,9 @@ function koreanCheck() {
 // 목록에 낱말이 한 줄이라도 있는가. 읽는 규칙은 private-words.ts 의 readListedWords 와 같다
 function hasListedWords() {
   try {
-    return readFileSync(process.env.ORCH_PRIVATE_WORDS || join(homedir(), '.config', 'orch', 'private-words.txt'), 'utf8').split(/\r?\n/).some((line) => line.trim() && !line.trim().startsWith('#'))
+    return readFileSync(process.env.ORCH_PRIVATE_WORDS || join(homedir(), '.config', 'orch', 'private-words.txt'), 'utf8')
+      .split(/\r?\n/)
+      .some((line) => line.trim() && !line.trim().startsWith('#'))
   } catch {
     return false
   }

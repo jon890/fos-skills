@@ -19,30 +19,57 @@ import { real } from '../lib/fs.ts'
 import { join } from 'node:path'
 
 const USAGE = 'orch routing report [--repo DIR]... [--since YYYY-MM-DD] [--by-size | --compare] [--json | --full]'
-const options = { repo: { type: 'string', multiple: true }, since: { type: 'string' }, json: { type: 'boolean' }, full: { type: 'boolean' },
-  'by-size': { type: 'boolean' }, compare: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } as const
-function show(v: unknown): string { return v == null ? '' : typeof v === 'number' ? String(Number(v.toFixed(6))) : String(v).replace(/[|\r\n]/g, ' ') }
+const options = {
+  repo: { type: 'string', multiple: true },
+  since: { type: 'string' },
+  json: { type: 'boolean' },
+  full: { type: 'boolean' },
+  'by-size': { type: 'boolean' },
+  compare: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+} as const
+function show(v: unknown): string {
+  return v == null ? '' : typeof v === 'number' ? String(Number(v.toFixed(6))) : String(v).replace(/[|\r\n]/g, ' ')
+}
 const SIZES: Record<string, string> = { small: '작음', medium: '중간', large: '큼' }
-const sizeName = (size: string | null): string => size ? SIZES[size] ?? size : '미기록'
+const sizeName = (size: string | null): string => (size ? (SIZES[size] ?? size) : '미기록')
 type Cell = (row: ReportRow) => unknown
-const before: Array<[string, Cell]> = [['agent', r => r.agent], ['모델', r => r.model], ['effort', r => r.effort], ['지침 행', r => r.task_row]]
+const before: Array<[string, Cell]> = [
+  ['agent', (r) => r.agent],
+  ['모델', (r) => r.model],
+  ['effort', (r) => r.effort],
+  ['지침 행', (r) => r.task_row],
+]
 const metrics: Array<[string, Cell]> = [
-  ['표본 수', r => r.samples], ['준비 중앙(시간)', r => r.hours_to_ready_median],
-  ['리뷰 뒤 커밋 평균', r => r.fix_commits_after_review_mean], ['CI 실패 평균', r => r.ci_failures_mean], ['질문 평균', r => r.questions_mean],
-  ['되돌림 평균', r => r.returned_mean], ['보고 없이 멈춤 평균', r => r.stopped_mean],
-  ['출력 토큰 중앙', r => r.output_tokens_median], ['비용 추정 중앙($)', r => r.estimated_cost_usd_median],
-  ['첫 dispatch 표본 수', r => r.first_dispatch_samples], ['다시 띄운 PR 비율', r => r.retried_pr_ratio],
+  ['표본 수', (r) => r.samples],
+  ['준비 중앙(시간)', (r) => r.hours_to_ready_median],
+  ['리뷰 뒤 커밋 평균', (r) => r.fix_commits_after_review_mean],
+  ['CI 실패 평균', (r) => r.ci_failures_mean],
+  ['질문 평균', (r) => r.questions_mean],
+  ['되돌림 평균', (r) => r.returned_mean],
+  ['보고 없이 멈춤 평균', (r) => r.stopped_mean],
+  ['출력 토큰 중앙', (r) => r.output_tokens_median],
+  ['비용 추정 중앙($)', (r) => r.estimated_cost_usd_median],
+  ['첫 dispatch 표본 수', (r) => r.first_dispatch_samples],
+  ['다시 띄운 PR 비율', (r) => r.retried_pr_ratio],
 ]
 // 출처마다 한 칸. 값은 `P1 0.5, P2 1 (3건)` 꼴이다
 function reviewColumns(rows: ReportRow[]): Array<[string, Cell]> {
-  const sources = [...new Set(rows.flatMap(row => Object.keys(row.first_review)))].sort()
-  return sources.map(source => [`첫 리뷰 ${source}`, (row: ReportRow) => {
-    const got = row.first_review[source]
-    return got ? `${Object.entries(got.means).map(([key, value]) => `${key} ${show(value)}`).join(', ')} (${got.samples}건)` : null
-  }])
+  const sources = [...new Set(rows.flatMap((row) => Object.keys(row.first_review)))].sort()
+  return sources.map((source) => [
+    `첫 리뷰 ${source}`,
+    (row: ReportRow) => {
+      const got = row.first_review[source]
+      return got
+        ? `${Object.entries(got.means)
+            .map(([key, value]) => `${key} ${show(value)}`)
+            .join(', ')} (${got.samples}건)`
+        : null
+    },
+  ])
 }
 function table(head: string[], body: string[][]): string {
-  return [`| ${head.join(' | ')} |`, `| ${head.map(() => '---').join(' | ')} |`, ...body.map(cells => `| ${cells.join(' | ')} |`)].join('\n') + '\n'
+  return [`| ${head.join(' | ')} |`, `| ${head.map(() => '---').join(' | ')} |`, ...body.map((cells) => `| ${cells.join(' | ')} |`)].join('\n') + '\n'
 }
 type Compare = { task_row: string | null; size: string | null; models: ReportRow[] }
 function compare(rows: ReportRow[]): Compare[] {
@@ -52,7 +79,7 @@ function compare(rows: ReportRow[]): Compare[] {
     if (!groups.has(key)) groups.set(key, { task_row: row.task_row, size: row.size, models: [] })
     groups.get(key)!.models.push(row)
   }
-  const order = (size: string | null) => size === 'small' ? 0 : size === 'medium' ? 1 : size === 'large' ? 2 : 3
+  const order = (size: string | null) => (size === 'small' ? 0 : size === 'medium' ? 1 : size === 'large' ? 2 : 3)
   return [...groups.values()].sort((a, b) => String(a.task_row).localeCompare(String(b.task_row)) || order(a.size) - order(b.size))
 }
 const modelName = (row: ReportRow) => [row.agent, row.model, row.effort].filter(Boolean).join(' ') || '-'
@@ -62,26 +89,37 @@ function main(): number {
     args = parseArgs({ args: expandArgs(process.argv.slice(2), options), options }).values
     if (args.json && (args.full || fullAsked())) throw new Error('--json 과 --full 은 함께 쓸 수 없다')
     if (args['by-size'] && args.compare) throw new Error('--by-size 와 --compare 는 함께 쓸 수 없다')
-    if (args.since && (!/^\d{4}-\d{2}-\d{2}$/.test(args.since) || !Number.isFinite(Date.parse(args.since)) || new Date(args.since).toISOString().slice(0, 10) !== args.since)) throw new Error('--since 는 YYYY-MM-DD 날짜다')
-  } catch (e) { process.stderr.write(`${USAGE}\n${(e as Error).message}\n`); return 2 }
-  if (args.help) { process.stdout.write(`${USAGE}\n`); return 0 }
+    if (args.since && (!/^\d{4}-\d{2}-\d{2}$/.test(args.since) || !Number.isFinite(Date.parse(args.since)) || new Date(args.since).toISOString().slice(0, 10) !== args.since))
+      throw new Error('--since 는 YYYY-MM-DD 날짜다')
+  } catch (e) {
+    process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
+    return 2
+  }
+  if (args.help) {
+    process.stdout.write(`${USAGE}\n`)
+    return 0
+  }
   const records = new Map<string, RoutingRecord>()
-  const repos = new Set((args.repo ?? [process.cwd()]).map(repo => mainCheckout(real(repo))))
+  const repos = new Set((args.repo ?? [process.cwd()]).map((repo) => mainCheckout(real(repo))))
   for (const repo of repos) {
     const warn = (e: Error) => process.stderr.write(`ROUTING-LOG-WARN ${e.message}\n`)
     const file = join(pathOf('state', repo), 'routing-log.jsonl')
-    try { statSync(file) }
-    catch (e) {
+    try {
+      statSync(file)
+    } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
       warn(new Error(`${file}: 기록 없음`))
       continue
     }
     for (const record of routingRecords(repo, warn)) {
-      if (!reportable(record)) { warn(new Error(`${file}: PR ${record.pr}: 집계 필드 형식 오류`)); continue }
+      if (!reportable(record)) {
+        warn(new Error(`${file}: PR ${record.pr}: 집계 필드 형식 오류`))
+        continue
+      }
       if (args.since && Date.parse(record.merged_at ?? record.closed_at!) < Date.parse(args.since)) continue
       const key = JSON.stringify([record.repo, record.pr])
       const previous = records.get(key)
-      if (!previous || previous.outcome !== 'merged' && record.outcome === 'merged') records.set(key, record)
+      if (!previous || (previous.outcome !== 'merged' && record.outcome === 'merged')) records.set(key, record)
     }
   }
   const rows = reportRows([...records.values()], readModelPrices(), { bySize: args['by-size'] || args.compare, codexFactor: codexTokenFactor([...repos][0]) })
@@ -91,16 +129,41 @@ function main(): number {
     if (args.json) process.stdout.write(`${JSON.stringify(groups, null, 2)}\n`)
     else if (full) {
       const cells = [...metrics, ...reviewColumns(rows)]
-      process.stdout.write(table(['지침 행', '크기', '모델', ...cells.map(([title]) => title)], groups.map(g => [show(g.task_row), sizeName(g.size),
-        g.models.map(modelName).join(' / '), ...cells.map(([, cell]) => g.models.map(row => show(cell(row)) || '-').join(' / '))])))
-    } else for (const g of groups) process.stdout.write(`ROUTING-COMPARE task_row=${JSON.stringify(g.task_row)} size=${JSON.stringify(g.size)} models=${JSON.stringify(g.models.map(modelName))} samples=${JSON.stringify(g.models.map(row => row.samples))}\n`)
+      process.stdout.write(
+        table(
+          ['지침 행', '크기', '모델', ...cells.map(([title]) => title)],
+          groups.map((g) => [show(g.task_row), sizeName(g.size), g.models.map(modelName).join(' / '), ...cells.map(([, cell]) => g.models.map((row) => show(cell(row)) || '-').join(' / '))]),
+        ),
+      )
+    } else
+      for (const g of groups)
+        process.stdout.write(
+          `ROUTING-COMPARE task_row=${JSON.stringify(g.task_row)} size=${JSON.stringify(g.size)} models=${JSON.stringify(g.models.map(modelName))} samples=${JSON.stringify(g.models.map((row) => row.samples))}\n`,
+        )
     return 0
   }
   const columns = [...before, ...(args['by-size'] ? [['크기', (r: ReportRow) => sizeName(r.size)] as [string, Cell]] : []), ...metrics, ...reviewColumns(rows)]
   if (args.json) process.stdout.write(`${JSON.stringify(rows, null, 2)}\n`)
-  else if (full) process.stdout.write(table([...columns.map(([title]) => title), '비고'], rows.map(row => [...columns.map(([, cell]) => show(cell(row))), row.small_sample ? '표본 적음' : ''])))
-  else for (const row of rows) process.stdout.write(`ROUTING-ROW ${Object.entries(row).filter(([key]) => key !== 'small_sample' && (key !== 'size' || args['by-size'])).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join(' ')}${row.small_sample ? ' 표본 적음' : ''}\n`)
+  else if (full)
+    process.stdout.write(
+      table(
+        [...columns.map(([title]) => title), '비고'],
+        rows.map((row) => [...columns.map(([, cell]) => show(cell(row))), row.small_sample ? '표본 적음' : '']),
+      ),
+    )
+  else
+    for (const row of rows)
+      process.stdout.write(
+        `ROUTING-ROW ${Object.entries(row)
+          .filter(([key]) => key !== 'small_sample' && (key !== 'size' || args['by-size']))
+          .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+          .join(' ')}${row.small_sample ? ' 표본 적음' : ''}\n`,
+      )
   return 0
 }
-try { process.exitCode = main() }
-catch (e) { process.stderr.write(`ROUTING-REPORT-FAIL ${(e as Error).message}\n`); process.exitCode = 1 }
+try {
+  process.exitCode = main()
+} catch (e) {
+  process.stderr.write(`ROUTING-REPORT-FAIL ${(e as Error).message}\n`)
+  process.exitCode = 1
+}

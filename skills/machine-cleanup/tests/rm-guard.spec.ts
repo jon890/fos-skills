@@ -29,7 +29,13 @@ function unguardedRmTargets(text: string): [number, string][] {
 
 describe('문서의 rm -rf', () => {
   test('스킬 문서는 변수 대상을 ${VAR:?} 형식으로 보호한다', () => {
-    const docs = ['SKILL.md', ...readdirSync(join(SKILL_DIR, 'references')).filter((n) => n.endsWith('.md')).sort().map((n) => join('references', n))]
+    const docs = [
+      'SKILL.md',
+      ...readdirSync(join(SKILL_DIR, 'references'))
+        .filter((n) => n.endsWith('.md'))
+        .sort()
+        .map((n) => join('references', n)),
+    ]
     const violations: string[] = []
     for (const doc of docs) for (const [number, line] of unguardedRmTargets(readFileSync(join(SKILL_DIR, doc), 'utf8'))) violations.push(`${doc}:${number}: ${line}`)
     assert.deepEqual(violations, [])

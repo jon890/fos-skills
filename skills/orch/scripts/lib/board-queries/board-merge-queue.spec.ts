@@ -12,7 +12,6 @@ import { inProcess } from '../../../tests/helpers/in-process.ts'
 import { repoRunner } from '../../../tests/helpers/repo-git.ts'
 import { autoMergeOn, clockAt, queueRows, readView, turnRows, waitRows } from './board-merge-queue.ts'
 
-
 let tmp: string
 let state: string
 
@@ -114,10 +113,14 @@ test('살아 있는 차례 기록이 루프의 큐 기록보다 앞서고, 큐 �
 test('차례 기록이 없으면 루프가 건 큐를 쓰고, 그 큐의 명령줄 표시를 본다', () => {
   writeFileSync(join(state, 'auto-merge.json'), JSON.stringify({ queue: { pid: 97, log: join(state, 'none.log'), prs: [12, 13], at: 'A' } }))
   const markers: string[] = []
-  const view = readView(state, (_pid, marker) => {
-    markers.push(marker)
-    return marker === 'merge-with-finish.'
-  }, true)
+  const view = readView(
+    state,
+    (_pid, marker) => {
+      markers.push(marker)
+      return marker === 'merge-with-finish.'
+    },
+    true,
+  )
   assert.deepEqual(markers, ['merge-with-finish.'])
   assert.deepEqual(view.prs, {
     12: { place: 'turn', rank: 1, reason: '차례 시작', at: 'A' },
@@ -125,13 +128,19 @@ test('차례 기록이 없으면 루프가 건 큐를 쓰고, 그 큐의 명령�
   })
   assert.equal(view.activePrs, undefined)
   // 큐 프로세스가 끝났으면 도는 큐가 없다
-  assert.deepEqual(readView(state, () => false, true), { enabled: true, running: false, prs: {}, error: null })
+  assert.deepEqual(
+    readView(state, () => false, true),
+    { enabled: true, running: false, prs: {}, error: null },
+  )
 })
 
 test('자동 머지가 꺼지고 차례 기록도 없으면 큐를 쓰지 않는 저장소라 줄이 하나도 없다', () => {
   writeFileSync(join(state, 'loop.log'), LOOP_LOG)
   writeFileSync(join(state, 'auto-merge.json'), JSON.stringify({ queue: { pid: 97, log: join(state, 'none.log'), prs: [12], at: 'A' } }))
-  assert.deepEqual(readView(state, () => true, false), { enabled: false, running: false, prs: {}, error: null })
+  assert.deepEqual(
+    readView(state, () => true, false),
+    { enabled: false, running: false, prs: {}, error: null },
+  )
 })
 
 test('자동 머지가 꺼져도 코디네이터가 건 큐의 차례 기록이 살아 있으면 큐 안 PR 만 보인다', () => {
@@ -147,7 +156,10 @@ test('자동 머지가 꺼져도 코디네이터가 건 큐의 차례 기록이 
 test('차례 시작 전과 끝 단계에는 살아 있는 큐라도 작업 중인 PR이 없다', () => {
   mkdirSync(join(state, 'queue-turn'))
   const file = join(state, 'queue-turn', '99.json')
-  for (const [pr, phase] of [[null, '차례 시작'], [20, '끝']]) {
+  for (const [pr, phase] of [
+    [null, '차례 시작'],
+    [20, '끝'],
+  ]) {
     writeFileSync(file, JSON.stringify({ pid: 99, prs: [20, 21], pr, phase, since: 'S' }))
     const view = readView(state, () => true, false)
     assert.equal(view.running, true)
@@ -202,13 +214,19 @@ test('큐 명령은 고정 루프 로그에서 기존 JSON 한 줄을 낸다', a
   assert.equal(got.code, 0)
   assert.deepEqual(got.spawned, [])
   assert.equal(got.stderr, '')
-  assert.equal(got.stdout, JSON.stringify({
-    enabled: true, running: false, prs: {
-      10: { place: 'out', rank: null, reason: '리뷰 보류', at: '2026-11-04T04:10:00.000Z' },
-      11: { place: 'out', rank: null, reason: '미해결 스레드 2', at: '2026-11-04T04:00:00.000Z' },
-      12: { place: 'out', rank: null, reason: '보드 보류', at: '2026-11-04T04:10:00.000Z' },
-    }, error: null,
-  }) + '\n')
+  assert.equal(
+    got.stdout,
+    JSON.stringify({
+      enabled: true,
+      running: false,
+      prs: {
+        10: { place: 'out', rank: null, reason: '리뷰 보류', at: '2026-11-04T04:10:00.000Z' },
+        11: { place: 'out', rank: null, reason: '미해결 스레드 2', at: '2026-11-04T04:00:00.000Z' },
+        12: { place: 'out', rank: null, reason: '보드 보류', at: '2026-11-04T04:10:00.000Z' },
+      },
+      error: null,
+    }) + '\n',
+  )
 })
 
 test('--repo 가 없으면 사용법 오류로 2 를 낸다', async () => {

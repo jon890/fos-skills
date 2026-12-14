@@ -4,7 +4,10 @@ import { isObject } from '../../core/json.ts'
 import type { LimitEvidence, LimitWindow } from '../../core/model-limits.ts'
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
-const WINDOW_LABELS = new Map([[300, '5시간'], [10080, '주간']])
+const WINDOW_LABELS = new Map([
+  [300, '5시간'],
+  [10080, '주간'],
+])
 const END_TURN = new Set(['task_started', 'task_complete', 'turn_aborted'])
 
 type Observation = LimitWindow & { id: string; model: string | null; minutes: number; at: number }
@@ -81,9 +84,9 @@ function observationTarget(limits: Record<string, unknown>): { id: string; model
 function observations(limits: Record<string, unknown>, at: number): Observation[] {
   const target = observationTarget(limits)
   if (!target) return []
-  const slots = [limits.primary, limits.secondary].filter(slot => slot != null)
-  return slots.filter(isObject).flatMap(raw => {
-    const minutes = Number.isInteger(raw.window_minutes) ? raw.window_minutes as number : 0
+  const slots = [limits.primary, limits.secondary].filter((slot) => slot != null)
+  return slots.filter(isObject).flatMap((raw) => {
+    const minutes = Number.isInteger(raw.window_minutes) ? (raw.window_minutes as number) : 0
     const label = WINDOW_LABELS.get(minutes)
     const resetsAt = typeof raw.resets_at === 'number' && Number.isSafeInteger(raw.resets_at) ? raw.resets_at * 1000 : 0
     const used = typeof raw.used_percent === 'number' && Number.isFinite(raw.used_percent) && raw.used_percent >= 0 ? raw.used_percent : null
@@ -94,9 +97,7 @@ function observations(limits: Record<string, unknown>, at: number): Observation[
   })
 }
 
-function readFirstTurn(
-  source: Iterable<string>, creatorId: string, found: Map<string, Observation>, now: number,
-): void {
+function readFirstTurn(source: Iterable<string>, creatorId: string, found: Map<string, Observation>, now: number): void {
   let first = true
   let started = false
   for (const line of source) {
@@ -127,9 +128,7 @@ function readFirstTurn(
 
 const commonModel = (model: string) => /^gpt-\d+(?:\.\d+)*(?:-(?:sol|astra|terra|luna|codex|max|mini|nano|pro))?$/.test(model)
 
-export function readCodexLimits(
-  home: string, creatorId: string, now: number, limits = { milliseconds: 3000, bytes: 64 * 1024 * 1024 },
-): (model: string) => LimitEvidence {
+export function readCodexLimits(home: string, creatorId: string, now: number, limits = { milliseconds: 3000, bytes: 64 * 1024 * 1024 }): (model: string) => LimitEvidence {
   const deadline = performance.now() + limits.milliseconds
   const budget = {
     left: limits.bytes,
@@ -147,9 +146,9 @@ export function readCodexLimits(
     const unknown = error instanceof ScanLimit ? '세션 기록 탐색 한도 초과' : '세션 기록을 읽지 못했다'
     return () => ({ windows: [], unknown })
   }
-  return model => {
+  return (model) => {
     const windows = [...found.values()]
-      .filter(window => window.model ? model === window.model : commonModel(model))
+      .filter((window) => (window.model ? model === window.model : commonModel(model)))
       .map(({ label, used, resetsAt, reached, id }) => ({ label, used, resetsAt, reached, limit: id }))
     return windows.length ? { windows } : { windows, unknown: '이 계정과 모델에 적용할 한도 창이 없다' }
   }

@@ -21,10 +21,28 @@ import { expandArgs } from '../lib/args.ts'
 import { checkSelfWorkerRetrying, keepPreview, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from '../lib/board/approvals.ts'
 import { fullAsked } from '../lib/output.ts'
 import { postPreviewHint } from '../lib/board/preview-generators.ts'
-const OPTIONS = { ...MAIN_GUARD_OPTIONS,
-  repo: { type: 'string' }, run: { type: 'string' }, title: { type: 'string' }, kind: { type: 'string' }, preview: { type: 'string' },
-  item: { type: 'string' }, step: { type: 'string' }, then: { type: 'string' }, target: { type: 'string' }, change: { type: 'string' }, rollback: { type: 'string' },
-  command: { type: 'string' }, link: { type: 'string', multiple: true }, reason: { type: 'string' }, version: { type: 'string' }, 'keep-open': { type: 'boolean' }, replace: { type: 'boolean' }, 'replace-kind': { type: 'boolean' }, full: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+const OPTIONS = {
+  ...MAIN_GUARD_OPTIONS,
+  repo: { type: 'string' },
+  run: { type: 'string' },
+  title: { type: 'string' },
+  kind: { type: 'string' },
+  preview: { type: 'string' },
+  item: { type: 'string' },
+  step: { type: 'string' },
+  then: { type: 'string' },
+  target: { type: 'string' },
+  change: { type: 'string' },
+  rollback: { type: 'string' },
+  command: { type: 'string' },
+  link: { type: 'string', multiple: true },
+  reason: { type: 'string' },
+  version: { type: 'string' },
+  'keep-open': { type: 'boolean' },
+  replace: { type: 'boolean' },
+  'replace-kind': { type: 'boolean' },
+  full: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
 } as const
 // content-preview 의 github-preview, dooray-preview 템플릿이 head 에 넣는 표지다. 본문은 head 밖에 들어가므로 head 안에서만 찾는다
 const CONTENT_PREVIEW_MARK = '<meta name="generator" content="content-preview">'
@@ -36,24 +54,47 @@ function madeByContentPreview(path: string): boolean {
 const USAGE = '사용법: board-approval.ts add|list|cancel|check [id] [--kind 종류 --title 제목 --preview 파일 --run Run] [--keep-open] [--replace] [--replace-kind]'
 const out = (line: string) => process.stdout.write(line + '\n')
 const err = (line: string) => process.stderr.write(line + '\n')
-const reject = (id: string, reason: CheckReason) => { out(`APPROVAL-REJECT ${id} ${reason}`); return 1 }
+const reject = (id: string, reason: CheckReason) => {
+  out(`APPROVAL-REJECT ${id} ${reason}`)
+  return 1
+}
 const kindRefusal = (openKind: string, next: string) => `열린 ${openKind} 대기가 있다. 다른 종류(${next})로 바꾸려면 --replace-kind 를 준다`
 // worker 판정이 Orca 조회 시간 초과로 끝나면 한 번 다시 묻는다(lib/board/approvals.ts 의 checkSelfWorkerRetrying)
 async function coordinatorAllowed(): Promise<boolean> {
   const check = await checkSelfWorkerRetrying(err)
   if (check.worker === false) return true
-  err(check.worker === true ? 'worker 터미널에서는 승인 대기를 올리거나 거두지 않는다'
-    : check.timeout ? 'worker 판정이 다시 물어도 Orca 응답 지연으로 시간을 넘겼다. 잠시 뒤 다시 부른다' : 'worker 터미널인지 판정하지 못했다. 잠시 뒤 다시 부른다')
+  err(
+    check.worker === true
+      ? 'worker 터미널에서는 승인 대기를 올리거나 거두지 않는다'
+      : check.timeout
+        ? 'worker 판정이 다시 물어도 Orca 응답 지연으로 시간을 넘겼다. 잠시 뒤 다시 부른다'
+        : 'worker 터미널인지 판정하지 못했다. 잠시 뒤 다시 부른다',
+  )
   return false
 }
 async function main(argv: string[]): Promise<number> {
   let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>
-  try { parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true }) } catch (error) { err((error as Error).message); return 2 }
+  try {
+    parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true })
+  } catch (error) {
+    err((error as Error).message)
+    return 2
+  }
   const { values: v, positionals } = parsed
-  if (v.help) { out(USAGE); return 0 }
+  if (v.help) {
+    out(USAGE)
+    return 0
+  }
   const [action, id] = positionals
-  if (!['add', 'list', 'cancel', 'check'].includes(action) || (action === 'list' ? positionals.length !== 1 : positionals.length !== 2 || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id))) { err(USAGE); return 2 }
-  for (const key of ['step', 'version'] as const) if (v[key] !== undefined && (!/^\d+$/.test(v[key]!) || !Number.isSafeInteger(Number(v[key])) || Number(v[key]) < 1)) { err(`--${key} 은 양의 정수다`); return 2 }
+  if (!['add', 'list', 'cancel', 'check'].includes(action) || (action === 'list' ? positionals.length !== 1 : positionals.length !== 2 || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id))) {
+    err(USAGE)
+    return 2
+  }
+  for (const key of ['step', 'version'] as const)
+    if (v[key] !== undefined && (!/^\d+$/.test(v[key]!) || !Number.isSafeInteger(Number(v[key])) || Number(v[key]) < 1)) {
+      err(`--${key} 은 양의 정수다`)
+      return 2
+    }
   const repo = resolve(v.repo ?? process.cwd())
   if (action !== 'list') {
     const mainGuard = guardWrite(repo, 'board approval ' + action, v['not-main'])
@@ -63,37 +104,79 @@ async function main(argv: string[]): Promise<number> {
     const preview = v.preview ? resolve(v.preview) : null
     // 옛 handoff/ 는 더 읽지 않는다. 옮긴 곳을 알리고 2 로 끝난다(lib/cleanup/legacy-handoff.ts)
     const legacy = preview ? legacyHandoffRefusal(preview, repo) : null
-    if (legacy) { err(legacy); return 2 }
-    const input: AddInput = { id, title: v.title ?? '', kind: (v.kind ?? '') as ApprovalKind, run: v.run ?? '', terminal: process.env.ORCA_TERMINAL_HANDLE || null,
-      preview: preview ? { path: preview, sha256: '' } : null, item: v.item ?? null, step: v.step ? Number(v.step) : null, then: v.then ?? null,
-      real: v.kind === 'real' ? { target: v.target ?? '', change: v.change ?? '', rollback: v.rollback ?? '' } : null, command: v.command ?? null, links: v.link ?? [], keepOpen: v['keep-open'], replaceKind: v['replace-kind'], replace: v.replace }
+    if (legacy) {
+      err(legacy)
+      return 2
+    }
+    const input: AddInput = {
+      id,
+      title: v.title ?? '',
+      kind: (v.kind ?? '') as ApprovalKind,
+      run: v.run ?? '',
+      terminal: process.env.ORCA_TERMINAL_HANDLE || null,
+      preview: preview ? { path: preview, sha256: '' } : null,
+      item: v.item ?? null,
+      step: v.step ? Number(v.step) : null,
+      then: v.then ?? null,
+      real: v.kind === 'real' ? { target: v.target ?? '', change: v.change ?? '', rollback: v.rollback ?? '' } : null,
+      command: v.command ?? null,
+      links: v.link ?? [],
+      keepOpen: v['keep-open'],
+      replaceKind: v['replace-kind'],
+      replace: v.replace,
+    }
     const valid = validateAdd(input)
-    if (!valid.ok) { err('missing' in valid ? `필수 인자가 빠졌다: ${valid.missing.map(name => `--${name}`).join(', ')}` : valid.error); return 2 }
-    if (input.keepOpen && input.replaceKind) { err('--keep-open 과 --replace-kind 는 함께 쓰지 않는다'); return 2 }
-    if (input.keepOpen && input.replace) { err('--keep-open 과 --replace 는 함께 쓰지 않는다'); return 2 }
-    if (!input.run.trim()) { err('지금 Run 을 찾지 못했다'); return 1 }
-    if (input.kind === 'command' && !input.terminal) { err('command 종류는 Orca 터미널에서 올린다'); return 1 }
+    if (!valid.ok) {
+      err('missing' in valid ? `필수 인자가 빠졌다: ${valid.missing.map((name) => `--${name}`).join(', ')}` : valid.error)
+      return 2
+    }
+    if (input.keepOpen && input.replaceKind) {
+      err('--keep-open 과 --replace-kind 는 함께 쓰지 않는다')
+      return 2
+    }
+    if (input.keepOpen && input.replace) {
+      err('--keep-open 과 --replace 는 함께 쓰지 않는다')
+      return 2
+    }
+    if (!input.run.trim()) {
+      err('지금 Run 을 찾지 못했다')
+      return 1
+    }
+    if (input.kind === 'command' && !input.terminal) {
+      err('command 종류는 Orca 터미널에서 올린다')
+      return 1
+    }
     if (input.kind === 'command') input.preview = null
     if (input.preview) {
       const sha256 = previewSha(input.preview.path)
-      if (!sha256) { err(`미리보기 파일을 읽지 못했다: ${input.preview.path}`); return 1 }
+      if (!sha256) {
+        err(`미리보기 파일을 읽지 못했다: ${input.preview.path}`)
+        return 1
+      }
       input.preview.sha256 = sha256
     }
-    if (input.kind === 'post' && input.preview && !madeByContentPreview(input.preview.path)) { err(postPreviewHint()); return 1 }
-    if (!await coordinatorAllowed()) return 1
-    const added = updateApprovals(repo, (file, now) => {
-      const result = applyAdd(file, input, now)
-      // 잠금 안에서 교체 여부를 확인한 뒤 새 카드의 미리보기만 복사한다.
-      if (!('error' in result) && !result.kept && input.preview) {
-        const kept = keepPreview(repo, id, input.preview.path)
-        if (!kept) throw new Error(`미리보기 파일을 읽지 못했다: ${input.preview.path}`)
-        if (kept.sha256 !== input.preview.sha256) throw new Error('등록하는 동안 미리보기가 바뀌었다. 파일을 확인하고 다시 올린다')
-        if (kept.path !== input.preview.path) err(`미리보기를 복사했다: ${kept.path}${kept.copied.length ? ` (본문 ${kept.copied.length}개 함께)` : ''}`)
-        for (const skipped of kept.skipped) err(`본문 후보를 복사하지 않았다(링크, 폴더, 한도 초과): ${skipped}`)
-        result.entry.preview = { path: kept.path, sha256: kept.sha256 }
-      }
-      return { file: result.file, result }
-    }, { recoverBroken: true, onBroken: path => err(`깨진 승인 파일을 옮겼다: ${path}`) })
+    if (input.kind === 'post' && input.preview && !madeByContentPreview(input.preview.path)) {
+      err(postPreviewHint())
+      return 1
+    }
+    if (!(await coordinatorAllowed())) return 1
+    const added = updateApprovals(
+      repo,
+      (file, now) => {
+        const result = applyAdd(file, input, now)
+        // 잠금 안에서 교체 여부를 확인한 뒤 새 카드의 미리보기만 복사한다.
+        if (!('error' in result) && !result.kept && input.preview) {
+          const kept = keepPreview(repo, id, input.preview.path)
+          if (!kept) throw new Error(`미리보기 파일을 읽지 못했다: ${input.preview.path}`)
+          if (kept.sha256 !== input.preview.sha256) throw new Error('등록하는 동안 미리보기가 바뀌었다. 파일을 확인하고 다시 올린다')
+          if (kept.path !== input.preview.path) err(`미리보기를 복사했다: ${kept.path}${kept.copied.length ? ` (본문 ${kept.copied.length}개 함께)` : ''}`)
+          for (const skipped of kept.skipped) err(`본문 후보를 복사하지 않았다(링크, 폴더, 한도 초과): ${skipped}`)
+          result.entry.preview = { path: kept.path, sha256: kept.sha256 }
+        }
+        return { file: result.file, result }
+      },
+      { recoverBroken: true, onBroken: (path) => err(`깨진 승인 파일을 옮겼다: ${path}`) },
+    )
     if ('error' in added) {
       err(added.error === 'kind' ? kindRefusal(added.openKind, input.kind) : '제목이나 미리보기 내용이 다른 승인 대기가 열려 있다. 다른 항목에 올리거나 --replace 를 준다')
       return 1
@@ -103,14 +186,21 @@ async function main(argv: string[]): Promise<number> {
   }
   if (action === 'list') {
     const file = readApprovals(repo)
-    for (const entry of file.entries.filter(e => v.full || fullAsked() || e.state === 'open').sort((a, b) => a.version - b.version)) out(formatLine(entry, new Date(), !!v.full || fullAsked()))
+    for (const entry of file.entries.filter((e) => v.full || fullAsked() || e.state === 'open').sort((a, b) => a.version - b.version)) out(formatLine(entry, new Date(), !!v.full || fullAsked()))
     return 0
   }
   if (action === 'cancel') {
-    if (!await coordinatorAllowed()) return 1
-    const result = updateApprovals(repo, (file, now) => { const next = applyCancel(file, id, v.reason ?? null, now); return { file: 'file' in next ? next.file : file, result: next } })
-    if ('error' in result) { err(result.error); return 1 }
-    out(`APPROVAL-CANCEL ${id}`); return 0
+    if (!(await coordinatorAllowed())) return 1
+    const result = updateApprovals(repo, (file, now) => {
+      const next = applyCancel(file, id, v.reason ?? null, now)
+      return { file: 'file' in next ? next.file : file, result: next }
+    })
+    if ('error' in result) {
+      err(result.error)
+      return 1
+    }
+    out(`APPROVAL-CANCEL ${id}`)
+    return 0
   }
   const entry = latest(readApprovals(repo), id)
   const reason = stateReason(entry)
@@ -133,11 +223,17 @@ async function main(argv: string[]): Promise<number> {
     return { file: 'file' in next ? next.file : file, result: next }
   })
   if ('reason' in result) return reject(id, result.reason)
-  out(`APPROVAL-OK ${id}`); return 0
+  out(`APPROVAL-OK ${id}`)
+  return 0
 }
 // 명령의 마지막 예외 처리까지 포함한 종료 코드다. CLI 와 함수 호출(boardApproval)이 함께 쓴다
 async function entry(argv: string[]): Promise<number> {
-  try { return await main(argv) } catch (error) { err((error as Error).message); return 1 }
+  try {
+    return await main(argv)
+  } catch (error) {
+    err((error as Error).message)
+    return 1
+  }
 }
 // 다른 orch 스크립트가 자식 프로세스 대신 부르는 함수다. 인자는 CLI 와 같고 결과는 자식 실행과 같은 꼴이다(lib/coordinator/captured-call.ts)
 export function boardApproval(argv: string[], opts: { timeoutMs: number }): Promise<RunResult> {

@@ -59,7 +59,10 @@ test('잡고 놓으면 실행권이 없어지고 묘비만 남는다. 같은 tok
   assert.equal(takeClaim(file, { inherit: 'tok' }).kind, 'mine')
   if (taken.kind === 'taken') releaseClaim(taken.claim)
   assert.equal(existsSync(file), false)
-  assert.deepEqual(readdirSync(join(base, 'pr-claims')).filter((name) => !name.startsWith('queue-1.dead-')), [])
+  assert.deepEqual(
+    readdirSync(join(base, 'pr-claims')).filter((name) => !name.startsWith('queue-1.dead-')),
+    [],
+  )
 })
 
 test('여러 프로세스가 같은 PR 을 동시에 잡으려 하면 하나만 잡고 나머지는 쥔 쪽을 알려 준다', async (t) => {
@@ -191,7 +194,11 @@ test('한 시간 넘게 남은 묘비는 지우고 죽은 실행권은 묘비로
   const left = readdirSync(base)
   assert.equal(left.length, 2, left.join(' '))
   assert.equal(left.includes('queue-1'), true, left.join(' '))
-  assert.equal(left.some((name) => name.startsWith('queue-9.dead-')), true, left.join(' '))
+  assert.equal(
+    left.some((name) => name.startsWith('queue-9.dead-')),
+    true,
+    left.join(' '),
+  )
 })
 
 test('claimPrs 는 인자 순서와 상관없이 낮은 번호부터 잡는다. 순서가 다른 두 호출이 하나씩 잡고 서로 막히지 않는다', async (t) => {
@@ -202,7 +209,11 @@ test('claimPrs 는 인자 순서와 상관없이 낮은 번호부터 잡는다. 
   assert.equal(other.result.kind, 'taken')
   const claimed = claimPrs(repo, 'queue', ['2', '1'])
   assert.equal(claimed.kind, 'held')
-  if (claimed.kind === 'held') assert.deepEqual(claimed.held.map((one) => one.pr), ['1'])
+  if (claimed.kind === 'held')
+    assert.deepEqual(
+      claimed.held.map((one) => one.pr),
+      ['1'],
+    )
   assert.deepEqual(readdirSync(claims), ['queue-1'])
 })
 
@@ -218,7 +229,10 @@ test('claimPrs 는 하나라도 다른 쪽이 쥐었으면 아무것도 잡지 �
   assert.equal(refused.code, 4)
   assert.equal(refused.lines.length, 1)
   assert.match(refused.lines[0], new RegExp(`^QUEUE-DUP 2 이미 진행 중이다: pid ${other.result.pid} \\S+ queue merge run=run_b$`))
-  assert.deepEqual(readdirSync(claims).filter((name) => !name.includes('.dead-')), ['queue-2'])
+  assert.deepEqual(
+    readdirSync(claims).filter((name) => !name.includes('.dead-')),
+    ['queue-2'],
+  )
   await killed(other.child)
   const again = claimPrs(repo, 'queue', ['1', '2', '2', '3'])
   assert.equal(again.kind, 'ok')

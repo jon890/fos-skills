@@ -50,36 +50,43 @@ before(() => {
   writeNodeBin(bin, 'pgrep', FAKE_PGREP)
 })
 
-for (const hooks of [false, true]) test(`설정 잠금 대기 뒤 최신 값을 보존한다: ${hooks ? 'migrate-hooks' : 'migrate'}`, async t => {
-  const c = setup(t)
-  const old = hooks ? { queue: { before: 'echo old' } } : { finish: { specs_dir: '.omc/handoffs/specs' }, cleanup: { handoffs: 'old' } }
-  const config = c.write('.orch/config.json', JSON.stringify(old))
-  if (!hooks) c.write('.omc/handoffs/specs/a.md', 'old spec')
-  const lock = `${config}.lock`
-  writeFileSync(lock, 'parent')
-  const signal = join(c.tmp, 'reached')
-  let settled = false
-  const pending = c.migrate([...(hooks ? ['--hooks'] : []), '--apply'], { env: { FAKE_PGREP_SIGNAL: signal } }).finally(() => { settled = true })
-  const deadline = Date.now() + 10000
-  while (!existsSync(signal) && !settled && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10))
-  assert.equal(existsSync(signal), true, '설정을 읽은 뒤 이전 시작 지점에 도달해야 한다')
-  await new Promise(resolve => setTimeout(resolve, 250))
-  // 잠금이 없는 옛 쓰기는 여기서 먼저 끝나거나 원본을 바꾼다.
-  assert.equal(settled, false, '부모가 쥔 잠금을 기다려야 한다')
-  assert.deepEqual(readJson(config), old)
-  writeFileSync(config, JSON.stringify({ ...old, routing: { review_author: 'new' } }))
-  const setter = spawnDone([process.execPath, CONFIG_ENTRY, 'config', 'set', 'pipeline.tick_sec', '60', '--json', '--repo', c.repo], {
-    env: { ...c.env, ORCH_SCRIPTS_DIR: OWN_SCRIPTS }, cwd: c.repo,
+for (const hooks of [false, true])
+  test(`설정 잠금 대기 뒤 최신 값을 보존한다: ${hooks ? 'migrate-hooks' : 'migrate'}`, async (t) => {
+    const c = setup(t)
+    const old = hooks ? { queue: { before: 'echo old' } } : { finish: { specs_dir: '.omc/handoffs/specs' }, cleanup: { handoffs: 'old' } }
+    const config = c.write('.orch/config.json', JSON.stringify(old))
+    if (!hooks) c.write('.omc/handoffs/specs/a.md', 'old spec')
+    const lock = `${config}.lock`
+    writeFileSync(lock, 'parent')
+    const signal = join(c.tmp, 'reached')
+    let settled = false
+    const pending = c.migrate([...(hooks ? ['--hooks'] : []), '--apply'], { env: { FAKE_PGREP_SIGNAL: signal } }).finally(() => {
+      settled = true
+    })
+    const deadline = Date.now() + 10000
+    while (!existsSync(signal) && !settled && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(existsSync(signal), true, '설정을 읽은 뒤 이전 시작 지점에 도달해야 한다')
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    // 잠금이 없는 옛 쓰기는 여기서 먼저 끝나거나 원본을 바꾼다.
+    assert.equal(settled, false, '부모가 쥔 잠금을 기다려야 한다')
+    assert.deepEqual(readJson(config), old)
+    writeFileSync(config, JSON.stringify({ ...old, routing: { review_author: 'new' } }))
+    const setter = spawnDone([process.execPath, CONFIG_ENTRY, 'config', 'set', 'pipeline.tick_sec', '60', '--json', '--repo', c.repo], {
+      env: { ...c.env, ORCH_SCRIPTS_DIR: OWN_SCRIPTS },
+      cwd: c.repo,
+    })
+    unlinkSync(lock)
+    const [, done] = await Promise.all([pending, setter])
+    assert.equal(done.code, 0, done.stderr)
+    const fresh = readJson(config)
+    assert.deepEqual(fresh.routing, { review_author: 'new' })
+    assert.deepEqual(fresh.pipeline, { tick_sec: 60 })
+    if (hooks) assert.equal(fresh.queue.before, undefined)
+    else {
+      assert.equal(fresh.finish.specs_dir, '.orch/specs')
+      assert.equal(fresh.cleanup, undefined)
+    }
   })
-  unlinkSync(lock)
-  const [, done] = await Promise.all([pending, setter])
-  assert.equal(done.code, 0, done.stderr)
-  const fresh = readJson(config)
-  assert.deepEqual(fresh.routing, { review_author: 'new' })
-  assert.deepEqual(fresh.pipeline, { tick_sec: 60 })
-  if (hooks) assert.equal(fresh.queue.before, undefined)
-  else { assert.equal(fresh.finish.specs_dir, '.orch/specs'); assert.equal(fresh.cleanup, undefined) }
-})
 after(() => {
   if (savedOrchDir !== undefined) process.env.ORCH_DIR = savedOrchDir
   rmSync(bin, { recursive: true, force: true })
@@ -140,10 +147,7 @@ function setup(t: TestContext): Ctx {
 // 오버레이와 설정은 .claude, 지시서와 큐는 .omc/handoffs 에 둔 옛 구조
 function handoffsLayout(c: Ctx): void {
   c.write('.claude/orch-overlay.md', '- 지시서: `.omc/handoffs/specs/`\n- 큐: `.omc/handoffs/queue/q.out`\n')
-  c.write(
-    '.claude/orch-finish.json',
-    JSON.stringify({ finish: { run: 'run_x', board: '.omc/handoffs/board.json', specs_dir: '.omc/handoffs/specs' }, cleanup: { omc: '.omc' } }),
-  )
+  c.write('.claude/orch-finish.json', JSON.stringify({ finish: { run: 'run_x', board: '.omc/handoffs/board.json', specs_dir: '.omc/handoffs/specs' }, cleanup: { omc: '.omc' } }))
   c.write('.omc/handoffs/specs/spec-common.md', '공통\n')
   c.write('.omc/handoffs/specs/spec-a.md', `먼저 \`${c.repo}/.omc/handoffs/specs/spec-common.md\` 를 읽는다.\n`)
   c.write('.omc/handoffs/queue/q.out', 'QUEUE-DONE\n')
@@ -156,7 +160,10 @@ function handoffsLayout(c: Ctx): void {
 
 function listing(root: string): string[] {
   const found = spawnSync('find', [root, '-not', '-path', '*/.git*'], { encoding: 'utf8' }).stdout
-  return found.split('\n').filter((line) => line).sort()
+  return found
+    .split('\n')
+    .filter((line) => line)
+    .sort()
 }
 
 function readJson(target: string): unknown {
@@ -179,15 +186,22 @@ describe('migrate-orch-dir 폴더 옮기기', { concurrency: 4 }, () => {
     const env = {
       ORCH_OUTPUT: 'short',
       FAKE_REPOS: JSON.stringify([{ path: peer }, { path: separate }]),
-      FAKE_WORKERS: JSON.stringify([{
-        dispatchStatus: 'completed', terminalState: 'active', resource: { ownershipState: 'owned', worktreeId: `repo::${separate}` },
-      }]),
+      FAKE_WORKERS: JSON.stringify([
+        {
+          dispatchStatus: 'completed',
+          terminalState: 'active',
+          resource: { ownershipState: 'owned', worktreeId: `repo::${separate}` },
+        },
+      ]),
     }
-    const before = [mainConfig, ownConfig, peerConfig, otherConfig, source].map(file => readFileSync(file, 'utf8'))
+    const before = [mainConfig, ownConfig, peerConfig, otherConfig, source].map((file) => readFileSync(file, 'utf8'))
     const preview = await c.migrate([], { env })
     assert.match(preview.stdout, /WOULD-MOVE .*owner with space\/.omc\/handoffs\/board.json .*owner with space\/.orch\/board.json/)
     assert.equal(preview.stdout.match(/^WOULD-BOARD-CONFIG /gm)?.length, 3)
-    assert.deepEqual([mainConfig, ownConfig, peerConfig, otherConfig, source].map(file => readFileSync(file, 'utf8')), before)
+    assert.deepEqual(
+      [mainConfig, ownConfig, peerConfig, otherConfig, source].map((file) => readFileSync(file, 'utf8')),
+      before,
+    )
     assert.equal(existsSync(target), false)
     const applied = await c.migrate(['--apply'], { env })
     assert.equal(applied.stdout.match(/^BOARD-CONFIG /gm)?.length, 3, applied.stdout)
@@ -327,7 +341,10 @@ describe('migrate-orch-dir 폴더 옮기기', { concurrency: 4 }, () => {
     const lines = stdout.trim().split('\n')
     assert.ok(lines.includes('WOULD-MOVE .claude/orch-overlay.md .orch/overlay.md'), stdout)
     assert.ok(lines.includes('WOULD-MOVE .omc/handoffs/specs .orch/specs'), stdout)
-    assert.ok(lines.every((l) => /^[A-Z]/.test(l)), stdout)
+    assert.ok(
+      lines.every((l) => /^[A-Z]/.test(l)),
+      stdout,
+    )
     assert.ok(!stdout.includes('옛 경로 참조'), stdout)
     // 고칠 참조는 위치만 남긴다
     assert.ok(lines.includes('WOULD-REWRITE .omc/handoffs/specs/spec-a.md:1'), stdout)
@@ -536,13 +553,7 @@ describe('migrate-orch-dir 폴더 옮기기', { concurrency: 4 }, () => {
     const wt = join(c.tmp, 'linked')
     c.sh('git', '-C', c.repo, 'worktree', 'add', '-q', '-b', 'linked', wt)
     const ts = 'node --disable-warning=ExperimentalWarning /skill/scripts/finish-pr.ts'
-    const busy = [
-      `31 ${ts} 683 --repo ${c.repo}`,
-      `32 ${ts} 683 --repo=${c.repo}/`,
-      `33 ${ts} 683 --repo ${wt}`,
-      `34 ${ts} 683 --repo repo`,
-      '35 bash /skill/scripts/merge-queue.sh 101',
-    ]
+    const busy = [`31 ${ts} 683 --repo ${c.repo}`, `32 ${ts} 683 --repo=${c.repo}/`, `33 ${ts} 683 --repo ${wt}`, `34 ${ts} 683 --repo repo`, '35 bash /skill/scripts/merge-queue.sh 101']
     for (const line of busy) {
       const { stderr } = await c.migrate(['--apply'], { code: 3, env: { FAKE_PS: line } })
       assert.ok(stderr.includes(`머지 큐나 마무리가 돌고 있다: ${line}`), `${line} 을 막지 않았다\n${stderr}`)
@@ -604,7 +615,7 @@ describe('migrate-orch-dir 폴더 옮기기', { concurrency: 4 }, () => {
     assert.equal(again.stdout.trim().split('\n').at(-1), '옮길 것이 없다')
   })
 
-  test('깨진 설정은 한 줄로 알리고 설정 변경만 건너뛴다', async t => {
+  test('깨진 설정은 한 줄로 알리고 설정 변경만 건너뛴다', async (t) => {
     const c = setup(t)
     const config = c.write('.orch/config.json', '{bad')
     c.write('.omc/handoffs/specs/spec-a.md', 'old spec\n')
@@ -627,7 +638,7 @@ describe('migrate-orch-dir 폴더 옮기기', { concurrency: 4 }, () => {
     assert.match(preview.stderr, /config\.json 을 고친 뒤 다시 돌린다/)
   })
 
-  test('깨진 설정 말고 옮길 것이 없으면 「옮길 것이 없다」 대신 다시 돌리라고 알린다', async t => {
+  test('깨진 설정 말고 옮길 것이 없으면 「옮길 것이 없다」 대신 다시 돌리라고 알린다', async (t) => {
     const c = setup(t)
     const config = c.write('.orch/config.json', '{bad')
     for (const args of [[], ['--apply']]) {
@@ -642,7 +653,7 @@ describe('migrate-orch-dir 폴더 옮기기', { concurrency: 4 }, () => {
     assert.doesNotMatch(fixed.stderr, /다시 돌린다/)
   })
 
-  test('설정 잠금을 시간 안에 잡지 못하면 건너뛰지 않고 실패한다', async t => {
+  test('설정 잠금을 시간 안에 잡지 못하면 건너뛰지 않고 실패한다', async (t) => {
     const c = setup(t)
     const config = c.write('.orch/config.json', '{"finish":{"specs_dir":".omc/handoffs/specs"}}')
     c.write('.omc/handoffs/specs/spec-a.md', 'old spec\n')
@@ -951,11 +962,12 @@ describe('migrate-orch-dir --hooks', { concurrency: 4 }, () => {
     const c = setup(t)
     const spec = c.write('.orch/specs/spec-a.md', '작업 중\n')
     const config = writeConfig(c, { queue: { before: 'echo hi' } })
-    await c.migrate(['--hooks', '--apply'], { env: {
-      FAKE_TASKS: JSON.stringify([{ id: 't1', status: 'running', spec: `지시서 ${spec} 를 읽는다.` }]),
-      FAKE_WORKERS: JSON.stringify([{ dispatchId: 'ctx_1', dispatchStatus: 'running', terminalState: 'active',
-        resource: { ownershipState: 'owned', worktreeId: `wt::${c.repo}` } }]),
-    } })
+    await c.migrate(['--hooks', '--apply'], {
+      env: {
+        FAKE_TASKS: JSON.stringify([{ id: 't1', status: 'running', spec: `지시서 ${spec} 를 읽는다.` }]),
+        FAKE_WORKERS: JSON.stringify([{ dispatchId: 'ctx_1', dispatchStatus: 'running', terminalState: 'active', resource: { ownershipState: 'owned', worktreeId: `wt::${c.repo}` } }]),
+      },
+    })
     assert.ok(existsSync(hookPath(c, 'before-merge')))
     assert.deepEqual(readJson(config), { queue: {} })
     assert.equal(readFileSync(spec, 'utf8'), '작업 중\n')

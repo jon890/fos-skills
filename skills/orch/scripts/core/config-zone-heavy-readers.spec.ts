@@ -57,13 +57,27 @@ test('show --all 의 value 기본값은 판정 함수가 빈 설정에서 쓰는
   const merge = autoMergeConfig({})
   const times = testTimesSettings({})
   const actual: Record<string, unknown> = {
-    'heavy.exclusive': heavy.exclusive, 'heavy.normal': heavy.normal, 'heavy.light': heavy.light, 'heavy.wait_idle': heavy.wait_idle, 'heavy.local_only': heavy.local_only,
+    'heavy.exclusive': heavy.exclusive,
+    'heavy.normal': heavy.normal,
+    'heavy.light': heavy.light,
+    'heavy.wait_idle': heavy.wait_idle,
+    'heavy.local_only': heavy.local_only,
     'heavy.weights': Object.fromEntries(heavy.weights.map(([re, n]) => [re.source, n])),
-    'remote.when': remote.when, 'remote.slots': remote.slots, 'remote.secrets': remote.secrets, 'remote.browsers': remote.browsers,
-    'migrations.watch': merge.watch, 'migrations.blocked_after_sec': merge.blockedAfterSec,
-    'docker.containers': dockerRules({}).containers, 'docker.images': dockerRules({}).images,
-    'test_times.artifact': times.artifact, 'test_times.format': times.format, 'test_times.file_sec': times.fileSec, 'test_times.total_sec': times.totalSec,
-    'test_times.slowdown_pct': times.slowdownPct, 'test_times.samples': times.samples, 'test_times.min_samples': times.minSamples,
+    'remote.when': remote.when,
+    'remote.slots': remote.slots,
+    'remote.secrets': remote.secrets,
+    'remote.browsers': remote.browsers,
+    'migrations.watch': merge.watch,
+    'migrations.blocked_after_sec': merge.blockedAfterSec,
+    'docker.containers': dockerRules({}).containers,
+    'docker.images': dockerRules({}).images,
+    'test_times.artifact': times.artifact,
+    'test_times.format': times.format,
+    'test_times.file_sec': times.fileSec,
+    'test_times.total_sec': times.totalSec,
+    'test_times.slowdown_pct': times.slowdownPct,
+    'test_times.samples': times.samples,
+    'test_times.min_samples': times.minSamples,
   }
   for (const section of MOVED) {
     for (const [key, def] of Object.entries(CONFIG_KEYS[section])) {
@@ -122,8 +136,13 @@ test('show --all 과 참고 파일이 읽는 설명과 기본값은 옮기기 �
   const before = JSON.parse(readFileSync(fileURLToPath(new URL('../../tests/fixtures/config-zone-pr3-docs.json', import.meta.url)), 'utf8')) as Record<string, Record<string, Record<string, unknown>>>
   // 옮기기 전 판정 함수가 null 을 생략으로 봐 검사표도 받던 키다. 지금 뜻을 적는다
   const notes: Record<string, string> = {
-    'migrations.blocked_after_sec': '기본값을 쓴다', 'docker.containers': '빈 목록과 같다', 'docker.images': '빈 목록과 같다',
-    'test_times.workflow': '기록 단계가 꺼진다', 'test_times.branch': '저장소 기본 브랜치를 쓴다', 'test_times.artifact': '기본값을 쓴다', 'test_times.format': '기본값을 쓴다',
+    'migrations.blocked_after_sec': '기본값을 쓴다',
+    'docker.containers': '빈 목록과 같다',
+    'docker.images': '빈 목록과 같다',
+    'test_times.workflow': '기록 단계가 꺼진다',
+    'test_times.branch': '저장소 기본 브랜치를 쓴다',
+    'test_times.artifact': '기본값을 쓴다',
+    'test_times.format': '기본값을 쓴다',
   }
   for (const section of MOVED) {
     assert.deepEqual(Object.keys(CONFIG_KEYS[section]), Object.keys(before[section]), section)

@@ -32,8 +32,20 @@ import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { captured, handoffCommit, handoffEnv, Refused, runRelayFollowups, sendHandoff, syncHandoffs, type Env } from '../../board/board-handoff.ts'
 import { boardWorkerRows } from '../../core/board-workers.ts'
 import {
-  candidates, dueFeatures, eligibility, pickInstance, repoDistribute, retryAction, specLocalRefs, summaryHead, summaryText,
-  type Facts, type Instance, type MachineDistribute, type Refusal, type Waiting,
+  candidates,
+  dueFeatures,
+  eligibility,
+  pickInstance,
+  repoDistribute,
+  retryAction,
+  specLocalRefs,
+  summaryHead,
+  summaryText,
+  type Facts,
+  type Instance,
+  type MachineDistribute,
+  type Refusal,
+  type Waiting,
 } from '../../core/distribute.ts'
 import { specGoal } from '../../core/issue-text.ts'
 import { notifyAddress } from './address-notice.ts'
@@ -66,7 +78,10 @@ export type Deps = { now?: () => number }
 export const CHECK_MS = 60_000
 
 const words = (...xs: string[]) => xs.map((text) => ({ text, dynamic: false }))
-const oneLine = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/\s*\n\s*/g, ' ').trim()
+const oneLine = (e: unknown) =>
+  String(e instanceof Error ? e.message : e)
+    .replace(/\s*\n\s*/g, ' ')
+    .trim()
 
 // ---- 저장소마다 기억하는 값 ----------------------------------------------------------------------------
 
@@ -93,10 +108,7 @@ function writeMemo(repo: string, patch: Memo): void {
 
 // ---- 설정 -----------------------------------------------------------------------------------------------
 
-export type Plan =
-  | { state: 'off' }
-  | { state: 'problem'; text: string }
-  | { state: 'on'; machine: MachineDistribute; list: Instance[]; dropped: Array<{ id: string; why: string }>; peers: RepoPeer[] }
+export type Plan = { state: 'off' } | { state: 'problem'; text: string } | { state: 'on'; machine: MachineDistribute; list: Instance[]; dropped: Array<{ id: string; why: string }>; peers: RepoPeer[] }
 
 // 분배 설정과 경계 설정을 읽어 후보 인스턴스를 정한다. 틀린 설정은 problem 으로 돌려준다(그 절만 쓰지 않는다)
 export function distributePlan(repo: string): Plan {
@@ -179,11 +191,13 @@ export function closeLedgerRows(now: number, repo?: string): number {
   }
   // 다른 저장소의 루프가 먼저 잡았으면 이슈 조회는 건너뛴다. 조회는 잠금 밖에서 한다
   const due = !before.checkedAt || now - Date.parse(before.checkedAt) >= CHECK_MS
-  const mine = due && editLedger((ledger) => {
-    if (ledger.checkedAt && now - Date.parse(ledger.checkedAt) < CHECK_MS) return false
-    ledger.checkedAt = new Date(now).toISOString()
-    return true
-  })
+  const mine =
+    due &&
+    editLedger((ledger) => {
+      if (ledger.checkedAt && now - Date.parse(ledger.checkedAt) < CHECK_MS) return false
+      ledger.checkedAt = new Date(now).toISOString()
+      return true
+    })
   if (mine) {
     const ended = new Set(ends.map((end) => end.handoff))
     for (const row of openRows(readLedger())) {
@@ -224,8 +238,22 @@ export function rebuildLedger(repo: string): void {
 
 // 주 Run 에 알리는 줄의 첫 낱말
 const NOTICE_KINDS = new Set([
-  'HANDOFF-RECEIVED', 'HANDOFF-DONE', 'HANDOFF-ADDRESS', 'HANDOFF-RETURN-FAILED', 'HANDOFF-PULL-RECEIVED', 'HANDOFF-PULL-RESENT', 'HANDOFF-PULL-UNANSWERED',
-  'RELAY-QUESTION', 'RELAY-ANSWER', 'RELAY-FOLLOWUP', 'RELAY-CLOSED', 'RELAY-LATE', 'RELAY-UNREACHABLE', 'RELAY-UNACKED', 'RELAY-DELIVERED', 'RELAY-WAIT',
+  'HANDOFF-RECEIVED',
+  'HANDOFF-DONE',
+  'HANDOFF-ADDRESS',
+  'HANDOFF-RETURN-FAILED',
+  'HANDOFF-PULL-RECEIVED',
+  'HANDOFF-PULL-RESENT',
+  'HANDOFF-PULL-UNANSWERED',
+  'RELAY-QUESTION',
+  'RELAY-ANSWER',
+  'RELAY-FOLLOWUP',
+  'RELAY-CLOSED',
+  'RELAY-LATE',
+  'RELAY-UNREACHABLE',
+  'RELAY-UNACKED',
+  'RELAY-DELIVERED',
+  'RELAY-WAIT',
 ])
 
 function collectLines(lines: string[], notices: Notice[], log: (line: string) => void): void {
@@ -241,7 +269,12 @@ async function syncInbox(env: Env, run: string, relayOnly: boolean, notices: Not
   const done = await locked(lockFile(env.repo), () => captured(() => syncHandoffs(env, run, { relayOnly })))
   collectLines(done.lines, notices, log)
   const followed: string[] = []
-  await runRelayFollowups(env, run, { relayOnly, out: (line) => { followed.push(line) } })
+  await runRelayFollowups(env, run, {
+    relayOnly,
+    out: (line) => {
+      followed.push(line)
+    },
+  })
   collectLines(followed, notices, log)
 }
 
@@ -292,8 +325,10 @@ export async function relaySyncTick(repo: string, run: string, deps: Deps & { of
 // 루프가 넘긴 인계에 회신이 없으면 한 번 다시 보내고, 그래도 없으면 한 번 알린다. 시각 칸은 저장소 인계 잠금 안에서 다시 읽고 고친다
 async function retrySends(env: Env, now: number, notices: Notice[], log: (line: string) => void): Promise<void> {
   const time = (value: string | undefined) => (value ? Date.parse(value) : null)
-  const due = (record: HandoffRecord) => record.role !== 'send' || record.state === 'preparing' ? null
-    : retryAction({ auto: record.auto === true, done: record.state === 'done', recordedAt: recordedAtOf(record), retriedAt: time(record.retriedAt), noticedAt: time(record.noticedAt) }, now)
+  const due = (record: HandoffRecord) =>
+    record.role !== 'send' || record.state === 'preparing'
+      ? null
+      : retryAction({ auto: record.auto === true, done: record.state === 'done', recordedAt: recordedAtOf(record), retriedAt: time(record.retriedAt), noticedAt: time(record.noticedAt) }, now)
   for (const seen of readRecords(env.repo)) {
     if (!due(seen)) continue
     await locked(lockFile(env.repo), () => {
@@ -304,7 +339,10 @@ async function retrySends(env: Env, now: number, notices: Notice[], log: (line: 
       if (action === 'notice') {
         record.noticedAt = stamp
         writeRecord(env.repo, record)
-        notices.push({ kind: 'DISTRIBUTE-NO-REPLY', text: `${record.item} ${record.id} ${record.peer.environment} 가 다시 보낸 인계에도 회신하지 않았다. 자동으로 풀지 않는다. 상대 코디네이터를 확인한다` })
+        notices.push({
+          kind: 'DISTRIBUTE-NO-REPLY',
+          text: `${record.item} ${record.id} ${record.peer.environment} 가 다시 보낸 인계에도 회신하지 않았다. 자동으로 풀지 않는다. 상대 코디네이터를 확인한다`,
+        })
         return
       }
       record.retriedAt = stamp
@@ -313,7 +351,10 @@ async function retrySends(env: Env, now: number, notices: Notice[], log: (line: 
         const sent = captured(() => sendHandoff(env, record.item, record.peer.id, undefined, { auto: true }))
         for (const line of sent.lines) log(line)
         const failed = sent.lines.find((line) => line.startsWith('HANDOFF-REFUSED '))
-        notices.push({ kind: 'DISTRIBUTE-RESENT', text: `${record.item} ${record.id}${failed ? ` 다시 보내지 못했다: ${failed.slice('HANDOFF-REFUSED '.length)}` : ' 회신이 없어 같은 인계를 다시 보냈다'}` })
+        notices.push({
+          kind: 'DISTRIBUTE-RESENT',
+          text: `${record.item} ${record.id}${failed ? ` 다시 보내지 못했다: ${failed.slice('HANDOFF-REFUSED '.length)}` : ' 회신이 없어 같은 인계를 다시 보냈다'}`,
+        })
       } catch (e) {
         if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
         notices.push({ kind: 'DISTRIBUTE-RESENT', text: `${record.item} ${record.id} 다시 보내지 못했다: ${oneLine(e)}` })
@@ -367,7 +408,11 @@ function factsOf(repo: string, id: string, item: Item, waiting: Waiting): Facts 
   return {
     working: boardWorkerRows(item).some((row) => row.status === 'working'),
     dirty: dirty(repo, item, waiting),
-    received: issue ? readRecords(repo).filter((r) => r.role === 'receive' && r.issue === issue).map((r) => ({ returned: r.returned === true, at: recordedAtOf(r) })) : [],
+    received: issue
+      ? readRecords(repo)
+          .filter((r) => r.role === 'receive' && r.issue === issue)
+          .map((r) => ({ returned: r.returned === true, at: recordedAtOf(r) }))
+      : [],
     holder,
     handoff: activeHandoff(repo, id, issue ?? undefined),
   }
@@ -458,7 +503,7 @@ async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting:
   const repo = env.repo
   const held = (reason: string, text: string): Attempt => ({ sent: false, refusal: { reason, text } })
   const id = waiting.item
-  const item = id ? readBoard(env.board).find((row) => row.id === id) as Item | undefined : undefined
+  const item = id ? (readBoard(env.board).find((row) => row.id === id) as Item | undefined) : undefined
   if (!id || !item) return { sent: false, refusal: eligibility({ ...waiting, item: null }, { working: false, dirty: false, received: [], holder: 'none', handoff: null })! }
   // 인계는 이 저장소의 origin 에 있는 이슈만 넘긴다. 기능 폴더가 다른 저장소면 이슈를 만들기 전에 멈춘다
   if (repoKey(featureRepoOf(repo, item)) !== repoKey(repo)) return held('other-repo', '기능 폴더가 다른 저장소에 있어 넘기지 않는다. 그 저장소의 코디네이터가 넘긴다')
@@ -483,7 +528,11 @@ async function handOver(env: Env, plan: Extract<Plan, { state: 'on' }>, waiting:
   // 받는 쪽은 지시서 본문만 받는다. 이 맥에만 있는 파일을 가리키면 받는 worker 가 읽지 못하므로 예약과 이슈보다 먼저 멈춘다
   const isLocal = localPathCheck(repo)
   const local = [...new Set(texts.flatMap((text) => specLocalRefs(text, isLocal)))]
-  if (local.length > 0) return held('local-file', `지시서가 이 맥에만 있는 파일(${local[0]}${local.length > 1 ? ` 외 ${local.length - 1}개` : ''})을 가리켜 넘기지 않는다. 내용을 지시서에 옮기거나 저장소에 커밋하면 다음 틱에 다시 본다`)
+  if (local.length > 0)
+    return held(
+      'local-file',
+      `지시서가 이 맥에만 있는 파일(${local[0]}${local.length > 1 ? ` 외 ${local.length - 1}개` : ''})을 가리켜 넘기지 않는다. 내용을 지시서에 옮기거나 저장소에 커밋하면 다음 틱에 다시 본다`,
+    )
   // 기준 브랜치의 스펙은 요약의 목표 문장에만 쓴다. 사람 없는 인스턴스도 단계와 관계없이 넘긴다(스펙 REQ18)
   const spec = baseSpec(repo, item)
   const stage = waiting.rows.find((row) => row.stage)?.stage ?? null

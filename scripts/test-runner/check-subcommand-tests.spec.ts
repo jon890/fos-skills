@@ -32,17 +32,19 @@ const forms = (source: string) => [...scanTest(source, ROWS, SCRIPTS).rows].map(
 
 describe('문자열 리터럴', () => {
   test('주석 안의 문자열은 리터럴로 내지 않는다', () => {
-    const source = [
-      "import { x } from '../scripts/demo/demo-sync.ts'",
-      "// 'demo', 'set'",
-      "spawnSync(process.execPath, [ENTRY, 'demo', 'set', '--id', id])",
-    ].join('\n')
-    assert.deepEqual(scanLiterals(source).map((lit) => lit.value), ['../scripts/demo/demo-sync.ts', 'demo', 'set', '--id'])
+    const source = ["import { x } from '../scripts/demo/demo-sync.ts'", "// 'demo', 'set'", "spawnSync(process.execPath, [ENTRY, 'demo', 'set', '--id', id])"].join('\n')
+    assert.deepEqual(
+      scanLiterals(source).map((lit) => lit.value),
+      ['../scripts/demo/demo-sync.ts', 'demo', 'set', '--id'],
+    )
   })
 
   test('${} 가 든 템플릿을 건너뛰고 그 뒤의 리터럴을 제대로 읽는다', () => {
     const source = "const a = `x ${f('in')} y`\nrun('set', 'z')"
-    assert.deepEqual(scanLiterals(source).map((lit) => lit.value), ['in', 'set', 'z'])
+    assert.deepEqual(
+      scanLiterals(source).map((lit) => lit.value),
+      ['in', 'set', 'z'],
+    )
   })
 })
 
@@ -63,7 +65,8 @@ describe('하위 명령 세기', () => {
   })
 
   test('진입점에 묶음과 동작을 넘긴 호출을 센다(두 낱말 동작 포함)', () => {
-    const source = "const ENTRY = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))\nspawnSync(process.execPath, [ENTRY, 'demo', 'del', '--id', 'x'])\nspawnSync(process.execPath, [ENTRY, 'demo', 'pick', 'list'])"
+    const source =
+      "const ENTRY = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))\nspawnSync(process.execPath, [ENTRY, 'demo', 'del', '--id', 'x'])\nspawnSync(process.execPath, [ENTRY, 'demo', 'pick', 'list'])"
     assert.deepEqual(forms(source), ['demo del', 'demo pick list'])
   })
 
@@ -85,11 +88,11 @@ describe('하위 명령 세기', () => {
   test('도우미에 넘긴 인자를 변수, 배열을 만드는 함수, 객체 안 도우미로 따라간다', () => {
     const source = [
       "const SCRIPT = fileURLToPath(new URL('../scripts/demo/demo-edit.ts', import.meta.url))",
-      "function edit(args: string[]): { code: number } {",
+      'function edit(args: string[]): { code: number } {',
       "  return spawnSync(process.execPath, [SCRIPT, ...args, '--repo', repo])",
-      "}",
+      '}',
       "const delArgs = ['del', '--id', 'x']",
-      "edit(delArgs)",
+      'edit(delArgs)',
       "const ctx = { run: (args) => { return spawnSync(process.execPath, ['../scripts/cycle/cycle-run.ts', ...args]) } }",
       "const status = (id: string) => ['--status', '--id', id]",
       "ctx.run(status('a'))",
@@ -213,13 +216,18 @@ describe('명령 경계', () => {
     const root = repo(t, { 'skills/orch/tests/a.spec.ts': "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\nspawnSync(process.execPath, ['../scripts/tool/tool-helper.ts'])\n" })
     const done = runCommand(nodeScript(CHECKER, ['--repo', root]))
     assert.equal(done.code, 1, done.stderr)
-    assert.equal(done.stdout, 'ZERO orch demo set\nPROCESS-ONLY orch demo sync\nUNMAPPED tool/tool-helper.ts <- skills/orch/tests/a.spec.ts\n결과: 하위 명령 2개 가운데 확인이 0개인 것 1개, 자식 프로세스 확인만 있는 것 1개, 명령 표에 없는 스크립트 1개\n')
+    assert.equal(
+      done.stdout,
+      'ZERO orch demo set\nPROCESS-ONLY orch demo sync\nUNMAPPED tool/tool-helper.ts <- skills/orch/tests/a.spec.ts\n결과: 하위 명령 2개 가운데 확인이 0개인 것 1개, 자식 프로세스 확인만 있는 것 1개, 명령 표에 없는 스크립트 1개\n',
+    )
     const json = runCommand(nodeScript(CHECKER, ['--repo', root, '--json']))
     assert.deepEqual(JSON.parse(json.stdout).unmapped, [{ script: 'tool/tool-helper.ts', tests: ['skills/orch/tests/a.spec.ts'] }])
   })
 
   test('모든 하위 명령에 확인이 있으면 종료 코드 0 이고 --json 은 명령마다 테스트 경로를 낸다', (t) => {
-    const root = repo(t, { 'skills/orch/tests/a.spec.ts': "const S = '../scripts/demo/demo-edit.ts'\nspawnSync(process.execPath, [S, 'set'])\nspawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n" })
+    const root = repo(t, {
+      'skills/orch/tests/a.spec.ts': "const S = '../scripts/demo/demo-edit.ts'\nspawnSync(process.execPath, [S, 'set'])\nspawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n",
+    })
     const done = runCommand(nodeScript(CHECKER, ['--repo', root, '--json']))
     assert.equal(done.code, 0, done.stderr)
     const out = JSON.parse(done.stdout)

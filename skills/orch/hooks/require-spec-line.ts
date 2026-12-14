@@ -58,10 +58,14 @@ function rawRetry(command: string): boolean {
   return pieces(masked).some(({ start, end }) => {
     if (!masked.slice(start, end).trim()) return false
     // 명령과 옵션의 리터럴 인용은 풀되 shell 확장이나 eval 은 실행하지 않는다.
-    const words = (text.slice(start, end).match(/[()]|(?:[^\s()"'\\]|\\.|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? [])
-      .map(word => word.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (_, single, double) => single ?? double).replace(/\\(.)/g, '$1'))
+    const words = (text.slice(start, end).match(/[()]|(?:[^\s()"'\\]|\\.|"(?:\\.|[^"\\])*"|'[^']*')+/g) ?? []).map((word) =>
+      word.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (_, single, double) => single ?? double).replace(/\\(.)/g, '$1'),
+    )
     while (words.length) {
-      if (/^[A-Za-z_]\w*=/.test(words[0])) { words.shift(); continue }
+      if (/^[A-Za-z_]\w*=/.test(words[0])) {
+        words.shift()
+        continue
+      }
       if (['(', ')', 'if', 'then', 'elif', 'else', '!', 'time', 'env', 'command', 'exec'].includes(words[0])) {
         words.shift()
         while (words[0]?.startsWith('-')) words.shift()
@@ -73,7 +77,7 @@ function rawRetry(command: string): boolean {
     const orca = /(?:^|\/)orca(?:-dev|-ide)?$/.test(executable) || /^\$\{?ORCA(?:_CLI_COMMAND)?\}?$/.test(executable)
     const args = words.slice(1)
     while (args[0]?.startsWith('-')) args.shift()
-    return orca && args[0] === 'orchestration' && args[1] === 'worker-start' && args.slice(2).some(word => word === '--task' || word.startsWith('--task='))
+    return orca && args[0] === 'orchestration' && args[1] === 'worker-start' && args.slice(2).some((word) => word === '--task' || word.startsWith('--task='))
   })
 }
 
@@ -88,6 +92,12 @@ function rawSpec(command: string): boolean {
 
 const command = hookCommand()
 if (command !== null && (rawSpec(command) || rawRetry(command))) {
-  const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: rawRetry(command) ? 'orch: 다시 띄우기는 선택 검사와 이력 기록을 거치는 `orch worker launch --spec FILE --repo DIR --task ID [--retry-of ID] -- ...` 를 쓴다. failed·blocked Task 만 --retry-of 를 주고 ready Task 는 생략한다.' : REASON }
+  const decision = {
+    hookEventName: 'PreToolUse',
+    permissionDecision: 'deny',
+    permissionDecisionReason: rawRetry(command)
+      ? 'orch: 다시 띄우기는 선택 검사와 이력 기록을 거치는 `orch worker launch --spec FILE --repo DIR --task ID [--retry-of ID] -- ...` 를 쓴다. failed·blocked Task 만 --retry-of 를 주고 ready Task 는 생략한다.'
+      : REASON,
+  }
   process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
 }

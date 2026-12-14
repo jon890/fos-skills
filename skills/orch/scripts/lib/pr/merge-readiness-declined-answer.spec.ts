@@ -11,13 +11,21 @@ const finding = 'PRRT_declined'
 const worker = 'dispatch:ctx_worker'
 const url = 'https://github.com/o/r/pull/1'
 const original = {
-  id: question, thread_id: question, run_id: run, sequence: 10, type: 'question', from_handle: worker, to_handle: `run:${run}`,
+  id: question,
+  thread_id: question,
+  run_id: run,
+  sequence: 10,
+  type: 'question',
+  from_handle: worker,
+  to_handle: `run:${run}`,
   body: `결정: ${url} 봇 지적 ${finding} 처리\n배경: 봇이 두 가지를 제안했다\n선택지:\n- 반영: 고친다\n- 반영하지 않음: 지금 동작을 유지한다\n권장: 반영하지 않음`,
 }
-const answer = (body: string) => declinedAnswer(
-  [original, { id: 'msg_answer', thread_id: question, run_id: run, sequence: 11, type: 'status', from_handle: `run:${run}`, to_handle: worker, body }],
-  'term_coordinator', url, { finding, run, question },
-)
+const answer = (body: string) =>
+  declinedAnswer([original, { id: 'msg_answer', thread_id: question, run_id: run, sequence: 11, type: 'status', from_handle: `run:${run}`, to_handle: worker, body }], 'term_coordinator', url, {
+    finding,
+    run,
+    question,
+  })
 
 test('send-to-worker 가 끝에 안내 세 줄을 붙인 답도 반영하지 않음으로 인정한다', () => {
   assert.equal(answer(withFollowUpTurn('반영하지 않음')), 'msg_answer')

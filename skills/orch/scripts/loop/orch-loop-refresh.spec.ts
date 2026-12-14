@@ -236,7 +236,13 @@ function updates(): [number, string][] {
 // worker 에게 보낸 것. 본문 끝에 send-to-worker 가 붙인 후속 턴 줄은 뗀다
 function sends(): { to: string; body: string; run: string }[] {
   const file = join(tmp, 'send.jsonl')
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { to: string; body: string; run: string }).map((row) => ({ ...row, body: withoutFollowUpTurn(row.body) })) : []
+  return existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { to: string; body: string; run: string })
+        .map((row) => ({ ...row, body: withoutFollowUpTurn(row.body) }))
+    : []
 }
 
 function records(): Record<string, Json> {
@@ -245,7 +251,15 @@ function records(): Record<string, Json> {
 }
 
 function events(): Json[] {
-  const sent = (existsSync(join(tmp, 'orca-calls.jsonl')) ? readFileSync(join(tmp, 'orca-calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : []).flatMap((args: any) => {
+  const sent = (
+    existsSync(join(tmp, 'orca-calls.jsonl'))
+      ? readFileSync(join(tmp, 'orca-calls.jsonl'), 'utf8')
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      : []
+  ).flatMap((args: any) => {
     if (args[1] !== 'send' || !args.includes('--payload')) return []
     return [{ ...JSON.parse(args[args.indexOf('--payload') + 1]), text: args[args.indexOf('--body') + 1] }]
   })

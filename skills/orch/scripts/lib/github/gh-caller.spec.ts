@@ -13,7 +13,10 @@ test('단계 안의 호출은 그 단계 이름이고, 단계가 끝나면 자�
   const saved = process.env[GH_CALLER_ENV]
   process.env[GH_CALLER_ENV] = 'loop'
   try {
-    assert.equal(withGhCaller('loop prs', () => [ghCaller(), process.env[GH_CALLER_ENV]].join('|')), 'loop prs|loop prs')
+    assert.equal(
+      withGhCaller('loop prs', () => [ghCaller(), process.env[GH_CALLER_ENV]].join('|')),
+      'loop prs|loop prs',
+    )
     assert.equal(ghCaller(), 'loop')
     const inner = await withGhCaller('loop board', async () => {
       await new Promise((resolve) => setTimeout(resolve, 1))
@@ -21,7 +24,13 @@ test('단계 안의 호출은 그 단계 이름이고, 단계가 끝나면 자�
     })
     assert.equal(inner, 'loop board')
     assert.equal(process.env[GH_CALLER_ENV], 'loop')
-    assert.throws(() => withGhCaller('loop broken', () => { throw new Error('boom') }), /boom/)
+    assert.throws(
+      () =>
+        withGhCaller('loop broken', () => {
+          throw new Error('boom')
+        }),
+      /boom/,
+    )
     assert.equal(process.env[GH_CALLER_ENV], 'loop')
   } finally {
     if (saved === undefined) delete process.env[GH_CALLER_ENV]

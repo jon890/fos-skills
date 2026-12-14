@@ -127,7 +127,9 @@ export function main(argv: string[]): number {
     out(`MAIN ${main.run} terminal=${main.terminal}`)
     const terminal = registered.find((entry) => entry.run === main.run)?.coordinator_terminal
     if (terminal && terminal !== main.terminal) {
-      out(`LOOP-TERMINAL-MISMATCH ${main.run} registered=${shQuote(terminal)} MAIN=${shQuote(main.terminal)} 메인 터미널에서 다시 띄운다. ${orchWord()} loop start --repo ${shQuote(repo)} --run ${shQuote(main.run)}`)
+      out(
+        `LOOP-TERMINAL-MISMATCH ${main.run} registered=${shQuote(terminal)} MAIN=${shQuote(main.terminal)} 메인 터미널에서 다시 띄운다. ${orchWord()} loop start --repo ${shQuote(repo)} --run ${shQuote(main.run)}`,
+      )
     }
   } else if (main.kind === 'none') {
     out(`MAIN-NONE stale=${main.stale.join(',') || '-'}`)
@@ -137,8 +139,7 @@ export function main(argv: string[]): number {
       out(`MAIN-REBIND ${run} ${runRebindCommand(repo, run, shown, process.env.ORCA_TERMINAL_HANDLE?.trim(), true)}`)
       if (shown.kind === 'unknown') out(RUN_LOOKUP_NOTICE)
     }
-  }
-  else {
+  } else {
     out(`MAIN-UNKNOWN ${main.error.replace(/\s+/g, ' ').slice(0, 200)}`)
   }
   const old = oldWorkerReports(repo)
@@ -183,7 +184,9 @@ export function main(argv: string[]): number {
   try {
     const handed = distributeSummary()
     if (handed) out(`DISTRIBUTE ${handed}`)
-  } catch { /* 장부나 머신 설정을 읽지 못했다 */ }
+  } catch {
+    /* 장부나 머신 설정을 읽지 못했다 */
+  }
   for (const v of workers.verdicts) if (v.reason) out(workerLine(v))
   try {
     for (const s of collectStages(repo, workers.live, settings, now)) out(stageLine(s))

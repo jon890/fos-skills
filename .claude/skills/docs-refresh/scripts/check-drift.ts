@@ -183,8 +183,7 @@ export function checkConfig(schema: string, keys: Map<string, readonly string[]>
       if (!known.includes(key)) out.push({ line: row.line, message: `키 ${section}.${key} 가 키 정의 표에 없다` })
     }
   }
-  for (const [section, known] of keys)
-    for (const key of known) if (!seen.has(`${section}.${key}`)) out.push({ line: table.headingLine, message: `표에 ${section}.${key} 가 없다(키 정의 표에 있다)` })
+  for (const [section, known] of keys) for (const key of known) if (!seen.has(`${section}.${key}`)) out.push({ line: table.headingLine, message: `표에 ${section}.${key} 가 없다(키 정의 표에 있다)` })
   return out
 }
 
@@ -213,7 +212,24 @@ export function schemaKeys(source: SchemaSource): Map<string, readonly string[]>
 // `.claude/`, `.orch/` 는 다른 저장소나 각자의 PC 에 있는 자리를 가리키는 일이 많아 보지 않는다
 // 팀 저장소의 배치를 가리키는 경로는 이 저장소에 없는 것이 맞다(scripts/team-export/export-to-team.ts 의 SHARED_TOOLS)
 const ELSEWHERE = ['tools/browser-driver']
-const PREFIXES = ['skills/', 'export-only-skills/', 'extensions/', 'scripts/', 'tools/', 'modules/', 'githooks/', 'bin/', '.claude-plugin/', '.codex-plugin/', '.github/', 'references/', 'templates/', 'hooks/', 'tests/', 'changes/']
+const PREFIXES = [
+  'skills/',
+  'export-only-skills/',
+  'extensions/',
+  'scripts/',
+  'tools/',
+  'modules/',
+  'githooks/',
+  'bin/',
+  '.claude-plugin/',
+  '.codex-plugin/',
+  '.github/',
+  'references/',
+  'templates/',
+  'hooks/',
+  'tests/',
+  'changes/',
+]
 
 export function checkPaths(md: string, bases: string[], exists: (path: string) => boolean): Omit<Drift, 'doc'>[] {
   const out: Omit<Drift, 'doc'>[] = []
@@ -300,7 +316,10 @@ export async function collect(root: string): Promise<Drift[]> {
   for (const doc of targetDocs(root)) {
     const md = read(doc)
     add(doc, checkOrchCommands(md, table))
-    add(doc, checkPaths(md, pathBases(doc, components), (p) => existsSync(join(root, p))))
+    add(
+      doc,
+      checkPaths(md, pathBases(doc, components), (p) => existsSync(join(root, p))),
+    )
   }
   return drifts
 }

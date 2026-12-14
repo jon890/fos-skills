@@ -97,7 +97,13 @@ describe('키별 표본', () => {
 
   test('hooks.timeouts 의 모르는 이벤트 이름은 키마다 unknown 문제 하나다', () => {
     const found = problems({ hooks: { timeouts: { foo: 1, bar: 2, tick: 3 } } })
-    assert.deepEqual(found.map((problem) => [problem.path, problem.kind]), [['hooks.timeouts.foo', 'unknown'], ['hooks.timeouts.bar', 'unknown']])
+    assert.deepEqual(
+      found.map((problem) => [problem.path, problem.kind]),
+      [
+        ['hooks.timeouts.foo', 'unknown'],
+        ['hooks.timeouts.bar', 'unknown'],
+      ],
+    )
   })
 })
 
@@ -129,10 +135,34 @@ describe('짝 규칙', () => {
     { name: 'contracts 한쪽만', section: 'contracts', bad: { merge_command: 'make' }, good: { merge_command: 'make', paths: 'a' }, path: 'contracts.merge_command' },
     { name: 'finish 배포 한쪽만', section: 'finish', bad: { deploy_workflow: 'deploy.yml' }, good: { deploy_workflow: 'deploy.yml', deploy_branch: 'main' }, path: 'finish.deploy_workflow' },
     { name: 'finish complete 와 intermediate', section: 'finish', bad: { complete: true, intermediate: true }, good: { complete: true, intermediate: false }, path: 'finish.complete' },
-    { name: 'queue overlap 과 require_up_to_date', section: 'queue', bad: { up_to_date_when: 'overlap' }, good: { up_to_date_when: 'overlap', require_up_to_date: true }, path: 'queue.up_to_date_when' },
-    { name: 'queue shared_paths 는 overlap 일 때만', section: 'queue', bad: { shared_paths: '^a/' }, good: { shared_paths: '^a/', up_to_date_when: 'overlap', require_up_to_date: true }, path: 'queue.shared_paths' },
-    { name: 'queue shared_groups 는 overlap 일 때만', section: 'queue', bad: { shared_groups: { m: '^a/' } }, good: { shared_groups: { m: '^a/' }, up_to_date_when: 'overlap', require_up_to_date: true }, path: 'queue.shared_groups' },
-    { name: 'queue update_docs_on_overlap 에 docs_glob', section: 'queue', bad: { update_docs_on_overlap: true }, good: { update_docs_on_overlap: true, docs_glob: 'docs/**' }, path: 'queue.update_docs_on_overlap' },
+    {
+      name: 'queue overlap 과 require_up_to_date',
+      section: 'queue',
+      bad: { up_to_date_when: 'overlap' },
+      good: { up_to_date_when: 'overlap', require_up_to_date: true },
+      path: 'queue.up_to_date_when',
+    },
+    {
+      name: 'queue shared_paths 는 overlap 일 때만',
+      section: 'queue',
+      bad: { shared_paths: '^a/' },
+      good: { shared_paths: '^a/', up_to_date_when: 'overlap', require_up_to_date: true },
+      path: 'queue.shared_paths',
+    },
+    {
+      name: 'queue shared_groups 는 overlap 일 때만',
+      section: 'queue',
+      bad: { shared_groups: { m: '^a/' } },
+      good: { shared_groups: { m: '^a/' }, up_to_date_when: 'overlap', require_up_to_date: true },
+      path: 'queue.shared_groups',
+    },
+    {
+      name: 'queue update_docs_on_overlap 에 docs_glob',
+      section: 'queue',
+      bad: { update_docs_on_overlap: true },
+      good: { update_docs_on_overlap: true, docs_glob: 'docs/**' },
+      path: 'queue.update_docs_on_overlap',
+    },
     { name: 'queue poll_min_sec 가 poll_max_sec 이하', section: 'queue', bad: { poll_min_sec: 400 }, good: { poll_min_sec: 10, poll_max_sec: 20 }, path: 'queue.poll_min_sec' },
     { name: 'test_times min_samples 가 samples 이하', section: 'test_times', bad: { min_samples: 6 }, good: { samples: 10, min_samples: 6 }, path: 'test_times.samples' },
     { name: 'remote 는 host 와 commands 를 함께 둔다', section: 'remote', bad: { when: 'busy' }, good: { host: 'homeserver', commands: ['run-tests'] }, path: 'remote.host' },
@@ -143,7 +173,11 @@ describe('짝 규칙', () => {
   for (const rule of rules) {
     test(rule.name, () => {
       const bad = problems({ [rule.section]: rule.bad })
-      assert.deepEqual(bad.map((problem) => [problem.path, problem.kind]), [[rule.path, 'pair']], JSON.stringify(bad))
+      assert.deepEqual(
+        bad.map((problem) => [problem.path, problem.kind]),
+        [[rule.path, 'pair']],
+        JSON.stringify(bad),
+      )
       assert.deepEqual(problems({ [rule.section]: rule.good }), [])
     })
   }
@@ -155,7 +189,10 @@ describe('짝 규칙', () => {
 
   test('규칙의 키가 자기 검사에서 틀렸으면 그 규칙은 건너뛴다', () => {
     const found = problems({ queue: { poll_min_sec: 'x', poll_max_sec: 3 } })
-    assert.deepEqual(found.map((problem) => `${problem.kind} ${problem.path}`), ['value queue.poll_min_sec'])
+    assert.deepEqual(
+      found.map((problem) => `${problem.kind} ${problem.path}`),
+      ['value queue.poll_min_sec'],
+    )
   })
 })
 
@@ -228,7 +265,10 @@ test('루프를 다시 띄워야 반영되는 키', () => {
 
 test('config-schema.ts 를 가져오는 파일은 doctor, config, init 명령의 모듈뿐이다(정적 import 와 동적 import 모두)', () => {
   const scripts = join(dirname(fileURLToPath(import.meta.url)), '../../scripts')
-  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(join(dir, entry.name)) : entry.name.endsWith('.ts') && !entry.name.endsWith('.spec.ts') ? [join(dir, entry.name)] : []))
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+      entry.isDirectory() ? walk(join(dir, entry.name)) : entry.name.endsWith('.ts') && !entry.name.endsWith('.spec.ts') ? [join(dir, entry.name)] : [],
+    )
   // from '…', import('…'), new URL('…', import.meta.url) 의 경로 문자열에 config-schema 가 든 파일
   const pattern = /(?:\bfrom\s*|\bimport\s*\(\s*|\bnew\s+URL\s*\(\s*)(['"`])[^'"`\n]*config-schema(?:\.ts)?\1/
   const importers = walk(scripts)
@@ -241,6 +281,12 @@ test('config-schema.ts 를 가져오는 파일은 doctor, config, init 명령의
     ['core/init.ts', 'doctor/orch-doctor.ts', 'lib/setup/config-reference.ts', 'lib/setup/init-apply.ts'],
   )
   const initModules = /(?:\bfrom\s*)(['"`])[^'"`\n]*(?:core\/init|init-apply|init-evidence)(?:\.ts)?\1/
-  assert.deepEqual(walk(scripts).filter((file) => initModules.test(readFileSync(file, 'utf8'))).map((file) => relative(scripts, file).split(sep).join('/')).sort(),
-    ['lib/setup/init-apply.ts', 'lib/setup/init-evidence.ts'], 'orch init 의 모듈은 서로만 정적으로 읽고 명령은 동적으로 읽는다')
+  assert.deepEqual(
+    walk(scripts)
+      .filter((file) => initModules.test(readFileSync(file, 'utf8')))
+      .map((file) => relative(scripts, file).split(sep).join('/'))
+      .sort(),
+    ['lib/setup/init-apply.ts', 'lib/setup/init-evidence.ts'],
+    'orch init 의 모듈은 서로만 정적으로 읽고 명령은 동적으로 읽는다',
+  )
 })

@@ -79,7 +79,11 @@ test('기존 show 는 저장된 값만 JSON 으로 낸다', () => {
 
 test('--all 을 --machine 과 함께 쓰면 사용법 오류다', () => {
   const repo = repoWith({})
-  const result = spawnSync(process.execPath, [join(SCRIPTS, 'config', 'orch-config.ts'), 'show', '--all', '--machine'], { cwd: repo, env: { ...process.env, ORCH_MACHINE_CONFIG: join(repo, 'machine.json') }, encoding: 'utf8' })
+  const result = spawnSync(process.execPath, [join(SCRIPTS, 'config', 'orch-config.ts'), 'show', '--all', '--machine'], {
+    cwd: repo,
+    env: { ...process.env, ORCH_MACHINE_CONFIG: join(repo, 'machine.json') },
+    encoding: 'utf8',
+  })
   assert.equal(result.status, 2)
   assert.match(result.stderr, /--all 은 저장소 설정에만 쓴다/)
 })

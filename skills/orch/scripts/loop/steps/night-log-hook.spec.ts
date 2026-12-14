@@ -43,10 +43,13 @@ afterEach(() => {
 
 // 훅을 이 프로세스에서 부른다. 홈과 기계 설정은 가짜 홈의 것이다
 async function hook(input: Record<string, unknown>): Promise<string> {
-  const done = await inProcess(() => {
-    process.stdout.write(hookOutput(input))
-    return 0
-  }, { env: { HOME: home, ORCH_MACHINE_CONFIG: join(home, 'machine.json'), ORCH_DIR: undefined }, runner: (argv, opts, refuse) => repoGit(refuse)(argv, opts) })
+  const done = await inProcess(
+    () => {
+      process.stdout.write(hookOutput(input))
+      return 0
+    },
+    { env: { HOME: home, ORCH_MACHINE_CONFIG: join(home, 'machine.json'), ORCH_DIR: undefined }, runner: (argv, opts, refuse) => repoGit(refuse)(argv, opts) },
+  )
   assert.equal(done.code, 0, done.stderr)
   if (!done.stdout.trim()) return ''
   const out = JSON.parse(done.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } }
@@ -147,7 +150,10 @@ describe('상주 루프 알림', () => {
   test('처리할 기록이 있으면 주 Run 에 NIGHT-LOG 를 날짜마다 한 번 보낸다', () => {
     process.env.ORCH_DIR = join(repo, '.orch')
     const sent: Array<{ run: string; text: string }> = []
-    const send = (run: string, text: string) => { sent.push({ run, text }); return { ok: true as const } }
+    const send = (run: string, text: string) => {
+      sent.push({ run, text })
+      return { ok: true as const }
+    }
     assert.deepEqual(nightLogTick(repo, 'R', new Date(), send), { sent: false })
     writeRecord(yesterday(), ['질문'])
     assert.deepEqual(nightLogTick(repo, 'R', new Date(), send), { sent: true })
@@ -171,7 +177,12 @@ describe('상주 루프 알림', () => {
     process.env.ORCH_DIR = join(repo, '.orch')
     writeFileSync(join(home, 'machine.json'), JSON.stringify({ machine: { unattended: true } }))
     writeRecord(yesterday())
-    assert.deepEqual(nightLogTick(repo, 'R', new Date(), () => { throw new Error('보내면 안 된다') }), { sent: false })
+    assert.deepEqual(
+      nightLogTick(repo, 'R', new Date(), () => {
+        throw new Error('보내면 안 된다')
+      }),
+      { sent: false },
+    )
   })
 })
 
@@ -185,7 +196,10 @@ describe('doctor 줄', () => {
     assert.equal(lines[0], `NIGHT-LOG ${yesterday()}`)
     // orch 실행기가 PATH 에 없으면(CI) 진입점 경로로 쓴다
     assert.match(lines[1], /^  \S.* night morning$/)
-    assert.ok(lines.some((l) => l.startsWith(`NIGHT-BROKEN ${broken} `)), lines.join('\n'))
+    assert.ok(
+      lines.some((l) => l.startsWith(`NIGHT-BROKEN ${broken} `)),
+      lines.join('\n'),
+    )
     writeFileSync(join(home, 'machine.json'), JSON.stringify({ machine: { unattended: true } }))
     assert.deepEqual(nightLogLines(repo), [])
   })
@@ -208,7 +222,10 @@ describe('지식 묶음 할 일', () => {
     process.env.ORCH_DIR = join(repo, '.orch')
     addCandidate(repo, { layer: 'team', topic: '출처 없음', fact: '사실', source: '', kind: '새 사실', from: '코디네이터' })
     assert.equal(await hook({ hook_event_name: 'SessionStart', cwd: repo, session_id: 's1' }), '')
-    assert.deepEqual(nightLogTick(repo, 'R', new Date(), () => assert.fail('보내면 안 된다')), { sent: false })
+    assert.deepEqual(
+      nightLogTick(repo, 'R', new Date(), () => assert.fail('보내면 안 된다')),
+      { sent: false },
+    )
     assert.deepEqual(nightLogLines(repo), [])
   })
 
@@ -216,7 +233,10 @@ describe('지식 묶음 할 일', () => {
     process.env.ORCH_DIR = join(repo, '.orch')
     addKnowledge()
     const sent: string[] = []
-    const send = (_run: string, text: string) => { sent.push(text); return { ok: true as const } }
+    const send = (_run: string, text: string) => {
+      sent.push(text)
+      return { ok: true as const }
+    }
     assert.deepEqual(nightLogTick(repo, 'R', new Date(), send), { sent: true })
     assert.deepEqual(nightLogTick(repo, 'R', new Date(), send), { sent: false })
     assert.match(sent[0], /^아침 지식 묶음 할 일이 있다/)
@@ -235,11 +255,11 @@ describe('정리', () => {
     const old = new Date(Date.now() - 30 * DAY)
     for (const target of [file, join(repo, '.orch', 'night-log'), join(other, 'a.md'), other]) utimesSync(target, old, old)
     const done = await inProcess(() => handoffCleanup(['--repo', repo, '--apply', '--folder-days', '0']), {
-      cwd: repo, env: { HOME: home, ORCH_TRASH_ROOT: join(sandbox, 'trash'), ORCH_DIR: undefined },
+      cwd: repo,
+      env: { HOME: home, ORCH_TRASH_ROOT: join(sandbox, 'trash'), ORCH_DIR: undefined },
       // 워크트리는 주 checkout 하나뿐이다
-      runner: (argv, opts, refuse) => argv.includes('worktree') && argv.includes('list')
-        ? { code: 0, stdout: `worktree ${repo}\nbranch refs/heads/main\n\n`, stderr: '', timedOut: false }
-        : repoGit(refuse)(argv, opts),
+      runner: (argv, opts, refuse) =>
+        argv.includes('worktree') && argv.includes('list') ? { code: 0, stdout: `worktree ${repo}\nbranch refs/heads/main\n\n`, stderr: '', timedOut: false } : repoGit(refuse)(argv, opts),
     })
     assert.equal(done.code, 0, done.stderr)
     assert.deepEqual(done.spawned, [])
@@ -248,10 +268,12 @@ describe('정리', () => {
     assert.ok(existsSync(file))
   })
 
-
   test('진입점은 orch cleanup handoff 를 handoff-cleanup.ts 에 같은 인자로 넘긴다', async () => {
     const r = await throughEntry((start) => orch(['cleanup', 'handoff', '--repo', repo, '--apply', '--folder-days', '0'], start), repo)
     assert.equal(r.code, 0, r.stderr)
-    assert.deepEqual(r.started.map((s) => [s.script, s.args]), [['cleanup/handoff-cleanup.ts', ['--repo', repo, '--apply', '--folder-days', '0']]])
+    assert.deepEqual(
+      r.started.map((s) => [s.script, s.args]),
+      [['cleanup/handoff-cleanup.ts', ['--repo', repo, '--apply', '--folder-days', '0']]],
+    )
   })
 })

@@ -41,7 +41,9 @@ worker 선택: \`claude\` \`claude-opus-5-5\` effort \`medium\`. 행: impl-explo
 `
 
 let tmp: string
-before(() => { tmp = realpathSync(mkdtempSync(join(tmpdir(), 'spec-migrate-'))) })
+before(() => {
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'spec-migrate-')))
+})
 after(() => rmSync(tmp, { recursive: true, force: true }))
 
 function run(file: string, ...args: string[]) {
@@ -50,7 +52,10 @@ function run(file: string, ...args: string[]) {
 }
 
 describe('migrateSpec', () => {
-  for (const [label, written] of [['숫자로 적은', '2'], ['백틱으로 감싼', '`2`']]) {
+  for (const [label, written] of [
+    ['숫자로 적은', '2'],
+    ['백틱으로 감싼', '`2`'],
+  ]) {
     test(`${label} 옛 PR 줄을 YAML로 바꿔도 같은 줄에 배정한다`, () => {
       const old = WORK.replace('보드 항목 id: spec-frontmatter', `보드 항목 id: spec-frontmatter\nPR 줄: ${written}`)
       const migrated = migrateSpec(old)
@@ -141,13 +146,16 @@ describe('migrateSpec', () => {
   })
 
   test('번호 예약 요청과 결과 블록은 reserve 로 옮기고 블록은 본문에서 지운다', () => {
-    const text = WORK.replace('머지 보류: 사용자 확인 대기', [
-      '번호 예약: sql core add user table',
-      '<!-- orch-reserved: launch-worker 가 잡은 번호다. 손으로 고치지 않는다 -->',
-      '잡아 준 번호(이 경로로 만들고 스스로 고르지 않는다):',
-      '- sql core add user table: V12 `db/V12__add_user_table.sql`',
-      '<!-- /orch-reserved -->',
-    ].join('\n'))
+    const text = WORK.replace(
+      '머지 보류: 사용자 확인 대기',
+      [
+        '번호 예약: sql core add user table',
+        '<!-- orch-reserved: launch-worker 가 잡은 번호다. 손으로 고치지 않는다 -->',
+        '잡아 준 번호(이 경로로 만들고 스스로 고르지 않는다):',
+        '- sql core add user table: V12 `db/V12__add_user_table.sql`',
+        '<!-- /orch-reserved -->',
+      ].join('\n'),
+    )
     const migrated = migrateSpec(text, { permissions: [] })
     assert.deepEqual(migrated.problems, [])
     assert.deepEqual(reserveRequestsOf(migrated.text!).requests, [{ kind: 'sql', module: 'core', name: 'add user table' }])
@@ -163,9 +171,14 @@ describe('migrateSpec', () => {
     const read = readSpecFrontmatter(migrated.text!)
     assert.equal(read.format, 'frontmatter')
     assert.deepEqual(read.format === 'frontmatter' && read.meta.experiment, {
-      name: 'cmp', candidates: [{ agent: 'claude', model: 'a', effort: 'low' }, { agent: 'codex', model: 'b', effort: 'low' }],
+      name: 'cmp',
+      candidates: [
+        { agent: 'claude', model: 'a', effort: 'low' },
+        { agent: 'codex', model: 'b', effort: 'low' },
+      ],
     })
-    const before = experimentOf(text)!, after = experimentOf(migrated.text!)!
+    const before = experimentOf(text)!,
+      after = experimentOf(migrated.text!)!
     assert.deepEqual([after.name, after.candidates, after.problems], [before.name, before.candidates, before.problems])
     assert.doesNotMatch(migrated.text!.split('---').slice(2).join('---'), /experiment/)
   })
@@ -174,7 +187,10 @@ describe('migrateSpec', () => {
     const text = WORK.replace('머지 보류: 사용자 확인 대기', 'experiment: cmp. 후보: `claude` `a` effort `low`.')
     const migrated = migrateSpec(text, { permissions: ['push', 'pr-create'] })
     assert.equal(migrated.text, null)
-    assert.ok(migrated.problems.some((problem) => /experiment 후보는 둘 이상/.test(problem)), migrated.problems.join('\n'))
+    assert.ok(
+      migrated.problems.some((problem) => /experiment 후보는 둘 이상/.test(problem)),
+      migrated.problems.join('\n'),
+    )
   })
 
   test('루프 선택이나 보드 줄이 없으면 무엇을 적을지 알려 주고 바꾸지 않는다', () => {

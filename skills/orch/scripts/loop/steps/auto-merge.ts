@@ -210,8 +210,15 @@ function readAutoMerge(file: string): AutoMergeState {
 }
 
 function isJoinRecord(value: unknown): value is JoinRecord {
-  return isObject(value) && Number.isInteger(value.pid) && Number.isInteger(value.pr) && typeof value.log === 'string' &&
-    typeof value.run === 'string' && typeof value.head === 'string' && typeof value.at === 'string'
+  return (
+    isObject(value) &&
+    Number.isInteger(value.pid) &&
+    Number.isInteger(value.pr) &&
+    typeof value.log === 'string' &&
+    typeof value.run === 'string' &&
+    typeof value.head === 'string' &&
+    typeof value.at === 'string'
+  )
 }
 
 // lib/coordinator/loop.ts 의 replace 와 같다. 옆 파일에 쓰고 rename 한다
@@ -411,13 +418,17 @@ async function judgeTarget(
   const dirs = watchedDirs(ctx.autoMerge.dirs, ctx.autoMerge.watch)
   const basis = readiness.basis ?? 'queue.auto_review 없음'
   if (!view?.ok) return { migrations: addedMigrations(undefined, dirs), basis }
-  const completed = completePullFiles(ctx.repo, {
-    number: pr.number,
-    files: view.data.files,
-    baseRefName: pr.base,
-    headRefOid: pr.head,
-    headRefName: pr.branch,
-  }, { current: { slug: pr.slug, host: pr.host } })
+  const completed = completePullFiles(
+    ctx.repo,
+    {
+      number: pr.number,
+      files: view.data.files,
+      baseRefName: pr.base,
+      headRefOid: pr.head,
+      headRefName: pr.branch,
+    },
+    { current: { slug: pr.slug, host: pr.host } },
+  )
   if (!completed.ok) return { error: completed.error }
   return { migrations: addedMigrations(completed.files, dirs), basis }
 }
@@ -464,9 +475,14 @@ function migrationContext(
     }
     baseMax.set(base, maxByModule(paths, dirs))
   }
-  const got = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: MIGRATION_PR_LIMIT, fields: 'number,headRefName,baseRefName,files' }, {
-    cwd: ctx.repo,
-  }))
+  const got = jsonResult<unknown>(
+    github().pulls.list(
+      { state: 'open', limit: MIGRATION_PR_LIMIT, fields: 'number,headRefName,baseRefName,files' },
+      {
+        cwd: ctx.repo,
+      },
+    ),
+  )
   if (!got.ok) return { ok: false, error: oneLine(got.error) }
   if (!Array.isArray(got.data)) return { ok: false, error: '열린 PR 의 파일 목록이 목록이 아니다' }
   // 잘린 목록에서 빠진 PR 의 번호를 놓친 채 걸지 않는다
@@ -532,7 +548,8 @@ function notifyAutoMerge(ctx: Context, kind: string, pr: number | null, text: st
 // 준비된 PR 을 도는 큐에 넘긴다(머리 주석의 「넘김」)
 async function joinRunning(ctx: Context, state: AutoMergeState, queue: QueueRecord, ready: Candidate[], logs: string, errors: Set<string>): Promise<void> {
   for (const c of ready) if (c.migrations.length > 0) log(`AUTO-MERGE-WAIT #${c.pr.number} 마이그레이션을 더해 도는 큐에 넘기지 않는다`)
-  const plain = ready.filter((c) => c.migrations.length === 0)
+  const plain = ready
+    .filter((c) => c.migrations.length === 0)
     .sort((a, b) => (state.ready[String(a.pr.number)]?.at ?? '').localeCompare(state.ready[String(b.pr.number)]?.at ?? '') || a.pr.number - b.pr.number)
   if (plain.length === 0) return
   // 판정하는 사이 큐가 끝났으면 넘기지 않는다. 다음 틱이 새 큐로 건다
@@ -591,7 +608,7 @@ async function autoMergeStep(
   if (state.queue) {
     const queue = state.queue
     if (queue.announced === false) {
-      if (!notifyAutoMerge(ctx, 'AUTO-MERGE', null, `${queue.prs.map(n => `#${n}`).join(' ')} run=${queue.run} log=${queue.log}`, queue.run)) return
+      if (!notifyAutoMerge(ctx, 'AUTO-MERGE', null, `${queue.prs.map((n) => `#${n}`).join(' ')} run=${queue.run} log=${queue.log}`, queue.run)) return
       queue.announced = true
     }
     if (listed.some((p) => p.pid === queue.pid && p.command.includes('merge-with-finish.'))) {
@@ -668,10 +685,7 @@ async function autoMergeStep(
     } else {
       for (const c of migrating) {
         const reserved = reservedFor(c.pr.branch, read.reserved, read.openByBranch)
-        judgements.set(
-          c.pr.number,
-          judgeMigrations(c.pr.number, c.migrations, read.baseMax.get(c.pr.base) ?? new Map(), read.others.get(c.pr.base) ?? [], reserved),
-        )
+        judgements.set(c.pr.number, judgeMigrations(c.pr.number, c.migrations, read.baseMax.get(c.pr.base) ?? new Map(), read.others.get(c.pr.base) ?? [], reserved))
       }
     }
   }
@@ -690,8 +704,7 @@ async function autoMergeStep(
 
   // 걸 후보에 없는 더 낮은 번호의 PR 과 예약. 예약은 PR 이 없어 걸 후보에 들 수 없으므로 늘 기다린다
   const byNumber = new Map(clean.map((c) => [c.pr.number, c]))
-  const waitsFor = (c: Candidate, set: Set<number>) =>
-    (judgements.get(c.pr.number)?.lower ?? []).filter((lower) => lower.pr === null || !set.has(lower.pr))
+  const waitsFor = (c: Candidate, set: Set<number>) => (judgements.get(c.pr.number)?.lower ?? []).filter((lower) => lower.pr === null || !set.has(lower.pr))
   let set = new Set(byNumber.keys())
   const first = new Set(set)
   for (const c of clean) {

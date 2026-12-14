@@ -24,7 +24,7 @@ test('쓰기가 성공하면 종료 코드 0 이고 결과 값이 있는 동작�
   assert.equal(done.code, 0, done.stderr)
   assert.equal(done.result.ok, true)
   assert.equal(items()[0].title, '제목')
-  assert.equal(done.stdout, done.result.ok ? done.result.outcomes.flatMap((one) => one.value ? [`${JSON.stringify(one.value)}\n`] : []).join('') : '')
+  assert.equal(done.stdout, done.result.ok ? done.result.outcomes.flatMap((one) => (one.value ? [`${JSON.stringify(one.value)}\n`] : [])).join('') : '')
 })
 
 test('거절이면 종료 코드 1 이고 거절 글을 stderr 에 내며 보드를 고치지 않는다', () => {
@@ -53,7 +53,14 @@ test('보드 파일이 깨졌으면 「board.ts: 」 로 시작하는 거절 글
 })
 
 test('경고는 줄마다 stderr 에 내고, 거절 글은 경고 뒤에 둔다', () => {
-  const text = boardText({ ok: false, refusal: { kind: 'condition', message: '거절' }, warnings: [{ kind: 'note', message: '경고 하나' }, { kind: 'note', message: '경고 둘' }] } as never)
+  const text = boardText({
+    ok: false,
+    refusal: { kind: 'condition', message: '거절' },
+    warnings: [
+      { kind: 'note', message: '경고 하나' },
+      { kind: 'note', message: '경고 둘' },
+    ],
+  } as never)
   assert.deepEqual(text, { code: 1, stdout: '', stderr: '경고 하나\n경고 둘\n거절\n' })
 })
 

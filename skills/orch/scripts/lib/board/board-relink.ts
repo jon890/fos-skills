@@ -13,7 +13,11 @@ export function relinkBoard(repo: string, worktree: string, branch: string | nul
   const file = boardPath(repo)
   if (!existsSync(file)) return null
   let items
-  try { items = readBoard(file) } catch (e) { return `보드를 읽지 못했다: ${oneLine(String(e))}` }
+  try {
+    items = readBoard(file)
+  } catch (e) {
+    return `보드를 읽지 못했다: ${oneLine(String(e))}`
+  }
   for (const item of items) {
     const row = boardWorkerRows(item).find((r) => r.dispatch === before)
     if (!row) continue

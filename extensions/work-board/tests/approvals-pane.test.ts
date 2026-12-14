@@ -11,14 +11,40 @@ const PANE = {
 } as const
 
 const entry = (over: Record<string, unknown>) => ({
-  id: 'post-1', version: 3, kind: 'post', title: '361 마무리 댓글 등록', state: 'open', run: 'R', terminal: 'term_c',
-  preview: { path: '/p/361.html', sha256: 'x' }, item: null, step: null, then: '두레이 361 에 댓글 등록', real: null, command: null,
-  createdAt: '2026-11-10T11:30:00+09:00', closedAt: null, press: null, note: null, reason: null, ...over,
+  id: 'post-1',
+  version: 3,
+  kind: 'post',
+  title: '361 마무리 댓글 등록',
+  state: 'open',
+  run: 'R',
+  terminal: 'term_c',
+  preview: { path: '/p/361.html', sha256: 'x' },
+  item: null,
+  step: null,
+  then: '두레이 361 에 댓글 등록',
+  real: null,
+  command: null,
+  createdAt: '2026-11-10T11:30:00+09:00',
+  closedAt: null,
+  press: null,
+  note: null,
+  reason: null,
+  ...over,
 })
 const file = (...entries: unknown[]) => JSON.stringify({ seq: 9, entries })
 
 type Calls = { argv: string[] }[]
-async function start($, on, opts: { approvals?: string; selfResult?: { exitCode: number; stdout: string; stderr: string }; self?: { terminal: string | null; worker: boolean | null; timeout?: boolean }; selves?: { terminal: string | null; worker: boolean | null; timeout?: boolean }[]; press?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } } = {}) {
+async function start(
+  $,
+  on,
+  opts: {
+    approvals?: string
+    selfResult?: { exitCode: number; stdout: string; stderr: string }
+    self?: { terminal: string | null; worker: boolean | null; timeout?: boolean }
+    selves?: { terminal: string | null; worker: boolean | null; timeout?: boolean }[]
+    press?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string }
+  } = {},
+) {
   const calls: Calls = []
   const filled: string[] = []
   const toasts: string[] = []
@@ -48,11 +74,26 @@ async function start($, on, opts: { approvals?: string; selfResult?: { exitCode:
   on('fs.exists', (_, e) => ({ value: e.path === APPROVALS }))
   on('fs.read', (_, e) => ({ value: e.path === APPROVALS ? state.approvals : '' }))
   on('clock.now', () => ({ value: NOW }))
-  on('clock.every', (_, e) => { timers.push(e); return { value: undefined } })
-  on('clock.after', (_, e) => { timers.push(e); return { value: undefined } })
-  on('ui.status', (_, e) => { statuses.push(e.text); return { value: undefined } })
-  on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
-  on('prompt.fill', (_, e) => { filled.push(e.text); return { isFilled: true } })
+  on('clock.every', (_, e) => {
+    timers.push(e)
+    return { value: undefined }
+  })
+  on('clock.after', (_, e) => {
+    timers.push(e)
+    return { value: undefined }
+  })
+  on('ui.status', (_, e) => {
+    statuses.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    return { isFilled: true }
+  })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   return { calls, filled, toasts, statuses, state, timers }
 }
@@ -82,8 +123,7 @@ test('worker 는 첫 판정만 하고 보드를 직접 열어도 실시간 조�
   expect(h.statuses).toEqual([])
   expect(h.timers).toEqual([])
   expect(h.calls.filter(({ argv }) => argv.includes('self'))).toHaveLength(1)
-  expect(h.calls.filter(({ argv }) => argv[0] === 'orca' || argv[0] === 'gh' ||
-    argv.some((arg) => /\/(worker-marks|github|merge-queue)\.ts$/.test(arg)))).toEqual([])
+  expect(h.calls.filter(({ argv }) => argv[0] === 'orca' || argv[0] === 'gh' || argv.some((arg) => /\/(worker-marks|github|merge-queue)\.ts$/.test(arg)))).toEqual([])
 })
 
 test('열린 대기가 있으면 상자와 상태 줄에 보이고 24시간 넘은 대기의 시간은 노랑이다', async ($, on) => {
@@ -122,7 +162,10 @@ test('worker 가 아닌 창은 「승인」, 「고쳐 달라」 를 그리고 w
   await ui.unmount()
 })
 
-for (const self of [{ terminal: 'term_w', worker: true }, { terminal: 'term_w', worker: null }]) {
+for (const self of [
+  { terminal: 'term_w', worker: true },
+  { terminal: 'term_w', worker: null },
+]) {
   test(`worker ${self.worker === null ? '여부를 모르는' : '터미널의'} 창은 승인 대기와 안내만 보이고 버튼이 없다`, async ($, on) => {
     const h = await start($, on, { self })
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -156,7 +199,12 @@ test('worker 판정이 Orca 지연으로 모름이면 걸린 시간과 곧 다�
 })
 
 test('Orca 지연으로 모르던 창이 다시 확인에서 worker 가 아니면 「승인」 을 그린다', async ($, on) => {
-  const h = await start($, on, { selves: [{ terminal: 'term_c', worker: null, timeout: true }, { terminal: 'term_c', worker: false, timeout: false }] })
+  const h = await start($, on, {
+    selves: [
+      { terminal: 'term_c', worker: null, timeout: true },
+      { terminal: 'term_c', worker: false, timeout: false },
+    ],
+  })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(h.timers.filter((t) => (t as { ms?: number }).ms === 10000)).toHaveLength(1)
   expect(await ui.find({ type: 'Button', key: 'approval:post-1:3:approve' })).toBeTruthy()
@@ -179,7 +227,12 @@ for (const { result, reason } of [
 
 test('「승인」 을 누르면 press 를 부르고 성공하면 상자에서 빠진다', async ($, on) => {
   let h: Awaited<ReturnType<typeof start>>
-  h = await start($, on, { press: () => { h.state.approvals = file(entry({ state: 'approved' })); return { exitCode: 0, stdout: 'PRESS-OK msg_1\n', stderr: '' } } })
+  h = await start($, on, {
+    press: () => {
+      h.state.approvals = file(entry({ state: 'approved' }))
+      return { exitCode: 0, stdout: 'PRESS-OK msg_1\n', stderr: '' }
+    },
+  })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'approval:post-1:3:approve' })
   expect(presses(h.calls)).toEqual([['press', 'post-1', '3', 'approve', '--origin', 'engine', '--repo', '/repo']])

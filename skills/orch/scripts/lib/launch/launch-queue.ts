@@ -49,13 +49,24 @@ export type LaunchWait = LaunchRequest & {
 function list(file: string): LaunchWait[] {
   try {
     const rows = JSON.parse(readFileSync(file, 'utf8'))
-    if (!Array.isArray(rows) || !rows.every((row) =>
-      row && typeof row.id === 'string' && (row.command === 'launch' || row.command === 'resume') &&
-      typeof row.cwd === 'string' && Array.isArray(row.args) && row.args.every((arg: unknown) => typeof arg === 'string') &&
-      (row.worktree === undefined || typeof row.worktree === 'string') &&
-      (row.item === undefined || typeof row.item === 'string') && (row.stage === undefined || typeof row.stage === 'string') &&
-      (row.distributeNote === undefined || typeof row.distributeNote === 'string') &&
-      (row.spec === null || typeof row.spec === 'string') && Number.isFinite(row.registeredAt))) {
+    if (
+      !Array.isArray(rows) ||
+      !rows.every(
+        (row) =>
+          row &&
+          typeof row.id === 'string' &&
+          (row.command === 'launch' || row.command === 'resume') &&
+          typeof row.cwd === 'string' &&
+          Array.isArray(row.args) &&
+          row.args.every((arg: unknown) => typeof arg === 'string') &&
+          (row.worktree === undefined || typeof row.worktree === 'string') &&
+          (row.item === undefined || typeof row.item === 'string') &&
+          (row.stage === undefined || typeof row.stage === 'string') &&
+          (row.distributeNote === undefined || typeof row.distributeNote === 'string') &&
+          (row.spec === null || typeof row.spec === 'string') &&
+          Number.isFinite(row.registeredAt),
+      )
+    ) {
       throw new Error('띄우기 대기 목록 형식이 틀렸다')
     }
     return rows
@@ -71,19 +82,17 @@ export function launchWaits(repo: string): LaunchWait[] {
 }
 
 export function launchClaimActive(row: LaunchWait): boolean {
-  return row.claimedBy !== undefined && row.claimedIdentity !== undefined &&
-    identity(row.claimedBy) === row.claimedIdentity
+  return row.claimedBy !== undefined && row.claimedIdentity !== undefined && identity(row.claimedBy) === row.claimedIdentity
 }
 
 function waitingReason(repo: string, reason: string): string {
-  return loopStatus(repo, Date.now()).alive ? reason :
-    `${reason}. 상주 루프가 꺼져 있으면 자동으로 다시 띄우지 못한다. orch loop status 로 확인하고 다시 시작한다`
+  return loopStatus(repo, Date.now()).alive ? reason : `${reason}. 상주 루프가 꺼져 있으면 자동으로 다시 띄우지 못한다. orch loop status 로 확인하고 다시 시작한다`
 }
 
 // 이 저장소에서 차례를 아직 못 받은 가장 이른 요청을 맥 공용 등록부에 적는다. 없으면 지운다
 export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.now()): void {
   const waiting = rows.filter((row) => !row.outcome && row.claimedAt === undefined)
-  const head = waiting.reduce<LaunchWait | null>((best, row) => best === null || row.registeredAt < best.registeredAt ? row : best, null)
+  const head = waiting.reduce<LaunchWait | null>((best, row) => (best === null || row.registeredAt < best.registeredAt ? row : best), null)
   publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now)
 }
 
@@ -125,11 +134,7 @@ function recordTry(row: LaunchWait, failure: Pick<LastTry, 'reason' | 'cause' | 
   row.lastTry = { ...failure, at, ...(lockBusy ? { busySince: row.lastTry?.busySince ?? at } : {}) }
 }
 
-export async function admitLaunch(
-  repo: string,
-  request: LaunchRequest,
-  reserve = reserveWorker,
-): Promise<{ lease: WorkerLease | null; replayed: boolean } | { id: string; reason: string }> {
+export async function admitLaunch(repo: string, request: LaunchRequest, reserve = reserveWorker): Promise<{ lease: WorkerLease | null; replayed: boolean } | { id: string; reason: string }> {
   const replay = process.env[REPLAY_ID]
   delete process.env[REPLAY_ID]
   // 차례는 등록 시각 순이다. 다시 시도하는 요청은 등록했던 시각을, 새 요청은 지금을 쓴다
@@ -138,8 +143,7 @@ export async function admitLaunch(
     const head = rows.find((row) => !row.outcome)
     if (replay) {
       const own = rows.find((row) => row.id === replay)
-      if (!own || own.outcome || own.claimedAt !== undefined ||
-          own.command !== request.command || JSON.stringify(own.args) !== JSON.stringify(request.args)) {
+      if (!own || own.outcome || own.claimedAt !== undefined || own.command !== request.command || JSON.stringify(own.args) !== JSON.stringify(request.args)) {
         throw new Error(`대기 목록의 ${replay} 항목을 띄울 수 없다`)
       }
       // 앞 항목이 아직 띄울 차례를 넘기지 않았다. 앞 실행이 끝나 결과를 정리하는 중일 수 있어 실패로 끝내지 않고 다시 대기한다
@@ -160,11 +164,13 @@ export async function admitLaunch(
       return null
     }
     if (!failure && !head) return null
-    const same = rows.find((row) => !row.outcome && row.command === request.command &&
-      (request.command === 'launch' ? row.spec === request.spec : row.resumeDispatch === request.resumeDispatch))
+    const same = rows.find((row) => !row.outcome && row.command === request.command && (request.command === 'launch' ? row.spec === request.spec : row.resumeDispatch === request.resumeDispatch))
     if (same) return { id: same.id, reason: waitingReason(repo, '이미 같은 요청을 등록했다') }
     const row: LaunchWait = {
-      ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null,
+      ...request,
+      id: randomUUID(),
+      registeredAt: Date.now(),
+      notifiedAt: null,
     }
     if (failure) recordTry(row, failure)
     rows.push(row)
@@ -196,26 +202,20 @@ export async function admitLaunch(
 
 // 자리를 잡지 않고 대기 목록에만 넣는다. 같은 지시서의 미완료 줄이 있으면 그 줄의 이유만 갱신한다.
 // 다시 시도(REPLAY_ID)는 그 줄만 갱신하고 새 줄을 만들지 않는다. retryAt 을 두지 않아 루프는 다음 틱에 한 번 다시 본다.
-export async function deferLaunch(
-  repo: string,
-  request: LaunchRequest,
-  reason = FINISH_WAIT_REASON,
-): Promise<{ id: string; reason: string }> {
+export async function deferLaunch(repo: string, request: LaunchRequest, reason = FINISH_WAIT_REASON): Promise<{ id: string; reason: string }> {
   const replay = process.env[REPLAY_ID]
   delete process.env[REPLAY_ID]
   const failure = { reason, cause: 'other' as const }
   const queued = await editLaunchWaits(repo, (rows) => {
     if (replay) {
       const own = rows.find((row) => row.id === replay)
-      if (!own || own.outcome || own.claimedAt !== undefined ||
-          own.command !== request.command || JSON.stringify(own.args) !== JSON.stringify(request.args)) {
+      if (!own || own.outcome || own.claimedAt !== undefined || own.command !== request.command || JSON.stringify(own.args) !== JSON.stringify(request.args)) {
         throw new Error(`대기 목록의 ${replay} 항목을 띄울 수 없다`)
       }
       recordTry(own, failure)
       return { id: replay, reason: failure.reason }
     }
-    const same = rows.find((row) => !row.outcome && row.command === request.command &&
-      (request.command === 'launch' ? row.spec === request.spec : row.resumeDispatch === request.resumeDispatch))
+    const same = rows.find((row) => !row.outcome && row.command === request.command && (request.command === 'launch' ? row.spec === request.spec : row.resumeDispatch === request.resumeDispatch))
     if (same) {
       if (same.claimedAt === undefined) recordTry(same, failure)
       return { id: same.id, reason: same.claimedAt === undefined ? failure.reason : '이미 같은 요청을 등록했다' }

@@ -25,7 +25,10 @@ describe('REQ1 런타임별 줄', () => {
       dockerDesktop: { kb: 6 * GIB_KB },
       contexts: ({ unix }) => [{ name: 'desktop-linux', endpoint: unix(PATHS.dockerDesktopSocket), responds: true, df: DF }],
     })
-    assert.equal(t.text, `## 컨테이너 런타임\ndocker-desktop  Docker Desktop  켜짐\n  context: desktop-linux\n  VM 디스크 파일: ${join(t.home, PATHS.dockerDesktopDisk)}  6.0G\n    TYPE TOTAL\n    Images 3\n`)
+    assert.equal(
+      t.text,
+      `## 컨테이너 런타임\ndocker-desktop  Docker Desktop  켜짐\n  context: desktop-linux\n  VM 디스크 파일: ${join(t.home, PATHS.dockerDesktopDisk)}  6.0G\n    TYPE TOTAL\n    Images 3\n`,
+    )
   })
 
   test('--json-out 은 같은 결과를 런타임 필드로 쓴다', () => {
@@ -35,22 +38,31 @@ describe('REQ1 런타임별 줄', () => {
     })
     assert.equal(rows.length, 1)
     const [row] = rows
-    assert.deepEqual([row.id, row.kind, row.state, row.local, row.context, row.disk_bytes, row.reclaim], ['docker-desktop', 'docker-desktop', 'running', true, 'desktop-linux', 2048 * 1024, 'disk-size'])
+    assert.deepEqual(
+      [row.id, row.kind, row.state, row.local, row.context, row.disk_bytes, row.reclaim],
+      ['docker-desktop', 'docker-desktop', 'running', true, 'desktop-linux', 2048 * 1024, 'disk-size'],
+    )
     assert.deepEqual(row.start_command, ['open', '-a', 'Docker'])
   })
 
   test('Colima 프로필 둘은 런타임 둘이고 꺼진 프로필만 켜는 명령과 켜서 조사하기 후보가 나온다', () => {
     const t = survey({
-      colima: [{ profile: 'default', kb: 50 * GIB_KB }, { profile: 'work', kb: 8 * GIB_KB }],
+      colima: [
+        { profile: 'default', kb: 50 * GIB_KB },
+        { profile: 'work', kb: 8 * GIB_KB },
+      ],
       contexts: ({ unix }) => [
         { name: 'colima', endpoint: unix(PATHS.colimaSocket('default')), responds: false },
         { name: 'colima-work', endpoint: unix(PATHS.colimaSocket('work')), responds: true, df: DF },
       ],
     })
-    assert.deepEqual(t.rows.map((r) => [r.id, r.state, r.context, r.reclaim, r.profile]), [
-      ['colima:default', 'stopped', 'colima', 'fstrim', 'default'],
-      ['colima:work', 'running', 'colima-work', 'fstrim', 'work'],
-    ])
+    assert.deepEqual(
+      t.rows.map((r) => [r.id, r.state, r.context, r.reclaim, r.profile]),
+      [
+        ['colima:default', 'stopped', 'colima', 'fstrim', 'default'],
+        ['colima:work', 'running', 'colima-work', 'fstrim', 'work'],
+      ],
+    )
     assert.deepEqual(t.rows[0].start_command, ['colima', 'start', '-p', 'default'])
     assert.deepEqual(t.rows[1].start_command, ['colima', 'start', '-p', 'work'])
     assert.ok(t.text.includes('colima:default  Colima 프로필 default  꺼짐\n'))
@@ -62,7 +74,10 @@ describe('REQ1 런타임별 줄', () => {
 
   test('context 가 없어도 디스크 디렉터리만 있는 Colima 프로필은 꺼진 런타임으로 감지한다', () => {
     const t = survey({ colima: [{ profile: 'old', kb: 3 * GIB_KB }] })
-    assert.deepEqual(t.rows.map((r) => [r.id, r.state, r.context]), [['colima:old', 'stopped', 'colima-old']])
+    assert.deepEqual(
+      t.rows.map((r) => [r.id, r.state, r.context]),
+      [['colima:old', 'stopped', 'colima-old']],
+    )
     assert.ok(t.text.includes('  켜는 명령: colima start -p old\n'))
   })
 
@@ -71,14 +86,20 @@ describe('REQ1 런타임별 줄', () => {
       orbstack: { kb: 4 * GIB_KB },
       contexts: ({ unix }) => [{ name: 'orbstack', endpoint: unix(PATHS.orbstackSocket), responds: true, df: DF }],
     })
-    assert.deepEqual(t.rows.map((r) => [r.id, r.state, r.reclaim]), [['orbstack', 'running', 'disk-size']])
+    assert.deepEqual(
+      t.rows.map((r) => [r.id, r.state, r.reclaim]),
+      [['orbstack', 'running', 'disk-size']],
+    )
     assert.ok(t.text.includes('orbstack  OrbStack  켜짐\n'))
     assert.ok(t.text.includes('4.0G'))
   })
 
   test('설치됐지만 꺼진 Docker Desktop 은 context 가 응답하지 않아도 데이터 디렉터리로 감지하고 켜는 명령을 보인다', () => {
     const t = survey({ dockerDesktop: { kb: 9 * GIB_KB } })
-    assert.deepEqual(t.rows.map((r) => [r.id, r.state, r.context]), [['docker-desktop', 'stopped', 'desktop-linux']])
+    assert.deepEqual(
+      t.rows.map((r) => [r.id, r.state, r.context]),
+      [['docker-desktop', 'stopped', 'desktop-linux']],
+    )
     assert.ok(t.text.includes('  켜는 명령: open -a Docker\n  켜서 조사하기: 승인 묶음 후보(VM 디스크 9.0G)\n'), t.text)
   })
 
@@ -117,7 +138,10 @@ describe('REQ2 알 수 없는 런타임과 원격 엔진', () => {
     assert.ok(t.text.includes('unknown:podman  알 수 없는 런타임  켜짐\n'), t.text)
     assert.ok(t.text.includes('  디스크 회수는 사용자 몫이다. 이 스킬은 하지 않는다. docker CLI 로 조사와 정리는 한다\n'))
     assert.ok(!t.text.includes('켜는 명령'))
-    assert.deepEqual(t.rows.map((r) => [r.id, r.kind, r.local, r.reclaim, r.start_command, r.disk_bytes]), [['unknown:podman', 'unknown', true, 'none', null, null]])
+    assert.deepEqual(
+      t.rows.map((r) => [r.id, r.kind, r.local, r.reclaim, r.start_command, r.disk_bytes]),
+      [['unknown:podman', 'unknown', true, 'none', null, null]],
+    )
   })
 
   test('ssh 와 tcp 엔드포인트는 이 맥 밖의 엔진이고 크기만 보이며 켜는 명령이 없다', () => {
@@ -127,10 +151,13 @@ describe('REQ2 알 수 없는 런타임과 원격 엔진', () => {
         { name: 'lab', endpoint: 'tcp://10.0.0.5:2376', responds: false },
       ],
     })
-    assert.deepEqual(t.rows.map((r) => [r.id, r.kind, r.local, r.state, r.start_command, r.reclaim]), [
-      ['remote:prod', 'remote', false, 'running', null, 'none'],
-      ['remote:lab', 'remote', false, 'unresponsive', null, 'none'],
-    ])
+    assert.deepEqual(
+      t.rows.map((r) => [r.id, r.kind, r.local, r.state, r.start_command, r.reclaim]),
+      [
+        ['remote:prod', 'remote', false, 'running', null, 'none'],
+        ['remote:lab', 'remote', false, 'unresponsive', null, 'none'],
+      ],
+    )
     assert.ok(t.text.includes('remote:prod  이 맥 밖의 엔진  켜짐\n  context: prod\n  엔드포인트: ssh://deploy@prod.example.com\n'), t.text)
     assert.ok(t.text.includes('  이 맥 밖의 엔진이다. 크기만 보이고 승인 묶음과 삭제 대상에 넣지 않는다\n    TYPE TOTAL\n    Images 9\n'))
     assert.ok(!t.text.includes('켜서 조사하기'))
@@ -138,7 +165,10 @@ describe('REQ2 알 수 없는 런타임과 원격 엔진', () => {
 
   test('이름만 colima 로 시작하는 ssh context 는 Colima 프로필이 아니라 맥 밖의 엔진이다', () => {
     const t = survey({ contexts: () => [{ name: 'colima-prod', endpoint: 'ssh://deploy@prod.example.com', responds: true, df: DF }] })
-    assert.deepEqual(t.rows.map((r) => [r.id, r.kind]), [['remote:colima-prod', 'remote']])
+    assert.deepEqual(
+      t.rows.map((r) => [r.id, r.kind]),
+      [['remote:colima-prod', 'remote']],
+    )
     assert.ok(!t.text.includes('colima start'))
   })
 
@@ -149,7 +179,10 @@ describe('REQ2 알 수 없는 런타임과 원격 엔진', () => {
         { name: 'prod-alias', endpoint: 'ssh://deploy@prod.example.com', responds: true, df: DF },
       ],
     })
-    assert.deepEqual(t.rows.map((r) => [r.id, r.contexts]), [['remote:prod', ['prod', 'prod-alias']]])
+    assert.deepEqual(
+      t.rows.map((r) => [r.id, r.contexts]),
+      [['remote:prod', ['prod', 'prod-alias']]],
+    )
     assert.equal(t.docker.calls().filter((c) => c.argv.includes('system')).length, 1)
   })
 
@@ -158,10 +191,13 @@ describe('REQ2 알 수 없는 런타임과 원격 엔진', () => {
       dockerDesktop: { kb: GIB_KB },
       contexts: () => [{ name: 'desktop-linux', endpoint: 'ssh://prod.example', responds: true, df: DF }],
     })
-    assert.deepEqual(t.rows.map((r) => [r.id, r.kind, r.local, r.state, r.context, r.start_command]), [
-      ['docker-desktop', 'docker-desktop', true, 'stopped', null, null],
-      ['remote:desktop-linux', 'remote', false, 'running', 'desktop-linux', null],
-    ])
+    assert.deepEqual(
+      t.rows.map((r) => [r.id, r.kind, r.local, r.state, r.context, r.start_command]),
+      [
+        ['docker-desktop', 'docker-desktop', true, 'stopped', null, null],
+        ['remote:desktop-linux', 'remote', false, 'running', 'desktop-linux', null],
+      ],
+    )
     assert.equal(t.rows.flatMap((r) => r.contexts).filter((c) => c === 'desktop-linux').length, 1, '같은 context 가 두 런타임에 나오지 않는다')
     assert.ok(t.text.includes('  주의: 기대한 context desktop-linux 가 이 런타임의 소켓이 아닌 ssh://prod.example 를 가리켜 조사하지 않는다\n'), t.text)
     assert.ok(!t.text.includes('켜는 명령'))
@@ -173,7 +209,13 @@ describe('REQ2 알 수 없는 런타임과 원격 엔진', () => {
       files: ['.other/docker.sock'],
       contexts: ({ unix }) => [{ name: 'desktop-linux', endpoint: unix('.other/docker.sock'), responds: true, df: DF }],
     })
-    assert.deepEqual(t.rows.map((r) => [r.id, r.kind, r.context]), [['docker-desktop', 'docker-desktop', null], ['unknown:desktop-linux', 'unknown', 'desktop-linux']])
+    assert.deepEqual(
+      t.rows.map((r) => [r.id, r.kind, r.context]),
+      [
+        ['docker-desktop', 'docker-desktop', null],
+        ['unknown:desktop-linux', 'unknown', 'desktop-linux'],
+      ],
+    )
     assert.equal(t.rows[0].state, 'stopped')
     assert.equal(t.rows[0].start_command, null)
   })
@@ -222,8 +264,18 @@ describe('여러 런타임과 현재 context', () => {
     const before = readFileSync(t.dockerConfig, 'utf8')
     const done = t.box.run('container_runtimes', [], { env: t.env() })
     assert.equal(done.code, 0, done.stderr)
-    const heads = done.stdout.split('\n').filter((l) => /^\S/.test(l) && !l.startsWith('##')).map((l) => l.split('  ').join('|'))
-    assert.deepEqual(heads, ['docker-desktop|Docker Desktop|켜짐', 'orbstack|OrbStack|켜짐', 'colima:default|Colima 프로필 default|꺼짐', 'colima:work|Colima 프로필 work|꺼짐', 'unknown:podman|알 수 없는 런타임|켜짐', 'remote:prod|이 맥 밖의 엔진|켜짐'])
+    const heads = done.stdout
+      .split('\n')
+      .filter((l) => /^\S/.test(l) && !l.startsWith('##'))
+      .map((l) => l.split('  ').join('|'))
+    assert.deepEqual(heads, [
+      'docker-desktop|Docker Desktop|켜짐',
+      'orbstack|OrbStack|켜짐',
+      'colima:default|Colima 프로필 default|꺼짐',
+      'colima:work|Colima 프로필 work|꺼짐',
+      'unknown:podman|알 수 없는 런타임|켜짐',
+      'remote:prod|이 맥 밖의 엔진|켜짐',
+    ])
     assert.equal(readFileSync(t.dockerConfig, 'utf8'), before)
     assert.ok(t.docker.calls().every((c) => !(c.argv[0] === 'context' && c.argv[1] === 'use')))
   })

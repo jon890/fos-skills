@@ -23,7 +23,10 @@ function plant(lock: string, owner: string): void {
 test('잡고 일한 뒤 내 잠금만 지운다', (t) => {
   const base = dir(t)
   const lock = join(base, 'a.lock')
-  assert.equal(withOwnerLock(lock, () => readFileSync(join(lock, 'owner'), 'utf8').startsWith(`${process.pid} `)), true)
+  assert.equal(
+    withOwnerLock(lock, () => readFileSync(join(lock, 'owner'), 'utf8').startsWith(`${process.pid} `)),
+    true,
+  )
   assert.deepEqual(readdirSync(base), [])
 })
 
@@ -44,7 +47,11 @@ test('쥔 프로세스가 죽었거나 깨졌거나 옛 파일 잠금이면 회�
   mkdirSync(join(base, 'broken.lock'))
   writeFileSync(join(base, 'legacy.lock'), '12345-abcdef')
   for (const name of ['dead.lock', 'broken.lock', 'legacy.lock']) {
-    assert.equal(withOwnerLock(join(base, name), () => 'ran', { waitMs: 200 }), 'ran', name)
+    assert.equal(
+      withOwnerLock(join(base, name), () => 'ran', { waitMs: 200 }),
+      'ran',
+      name,
+    )
     assert.equal(existsSync(join(base, name)), false, name)
   }
 })
@@ -54,15 +61,23 @@ test('같은 죽은 잠금을 늦게 회수하는 쪽은 새 주인의 잠금을
   const lock = join(dir(t), 'a.lock')
   plant(lock, '999999 dead-token')
   const seenByA = peek(lock)!
-  const inside = withOwnerLock(lock, () => {
-    // B 가 일하는 중이다. A 가 처음 본 죽은 잠금으로 회수를 이어 간다
-    const moved = reclaimDead(lock, seenByA)
-    const owner = readFileSync(join(lock, 'owner'), 'utf8')
-    // C 는 B 가 쥔 동안 잡지 못한다
-    let third = 'entered'
-    try { withOwnerLock(lock, () => null, { waitMs: 200 }) } catch (e) { third = e instanceof OwnerLockBusy ? 'busy' : String(e) }
-    return { moved, owner, third }
-  }, { waitMs: 200 })
+  const inside = withOwnerLock(
+    lock,
+    () => {
+      // B 가 일하는 중이다. A 가 처음 본 죽은 잠금으로 회수를 이어 간다
+      const moved = reclaimDead(lock, seenByA)
+      const owner = readFileSync(join(lock, 'owner'), 'utf8')
+      // C 는 B 가 쥔 동안 잡지 못한다
+      let third = 'entered'
+      try {
+        withOwnerLock(lock, () => null, { waitMs: 200 })
+      } catch (e) {
+        third = e instanceof OwnerLockBusy ? 'busy' : String(e)
+      }
+      return { moved, owner, third }
+    },
+    { waitMs: 200 },
+  )
   assert.equal(inside.moved, false)
   assert.match(inside.owner, new RegExp(`^${process.pid} `))
   assert.equal(inside.third, 'busy')
@@ -74,12 +89,20 @@ test('한 시간 넘게 남은 죽은 잠금도 묘비는 회수한 시각부터
   const old = new Date(Date.now() - 61 * 60 * 1000)
   utimesSync(lock, old, old)
   const seenByA = peek(lock)!
-  const inside = withOwnerLock(lock, () => {
-    const moved = reclaimDead(lock, seenByA)
-    let third = 'entered'
-    try { withOwnerLock(lock, () => null, { waitMs: 200 }) } catch (e) { third = e instanceof OwnerLockBusy ? 'busy' : String(e) }
-    return { moved, third }
-  }, { waitMs: 200 })
+  const inside = withOwnerLock(
+    lock,
+    () => {
+      const moved = reclaimDead(lock, seenByA)
+      let third = 'entered'
+      try {
+        withOwnerLock(lock, () => null, { waitMs: 200 })
+      } catch (e) {
+        third = e instanceof OwnerLockBusy ? 'busy' : String(e)
+      }
+      return { moved, third }
+    },
+    { waitMs: 200 },
+  )
   assert.deepEqual(inside, { moved: false, third: 'busy' })
 })
 

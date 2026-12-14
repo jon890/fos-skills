@@ -10,7 +10,27 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
-import { SCRIPT, FUNCTION_SCRIPT, binDir, killPid, pidsMatching, tmp, repo, env, spawned, pidAlive, orca, fake, config, events, loopState, logText, waitDead, sampled, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
+import {
+  SCRIPT,
+  FUNCTION_SCRIPT,
+  binDir,
+  killPid,
+  pidsMatching,
+  tmp,
+  repo,
+  env,
+  spawned,
+  pidAlive,
+  orca,
+  fake,
+  config,
+  events,
+  loopState,
+  logText,
+  waitDead,
+  sampled,
+  useLoopHarness,
+} from '../../tests/fixtures/orch-loop-harness.ts'
 import type { Json } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
@@ -77,8 +97,10 @@ describe('틱 자식의 실패', () => {
   // 감지 자체는 model-watch.spec.ts 가 본다. 여기서는 루프 부모가 틱 뒤에 watchModels 를 부르고 알림을 loop.log 에 남기는지 본다
   test('--once 가 아닌 루프는 틱 뒤에 모델 감지를 불러 새 모델을 MODEL-NEW 로 남긴다', async () => {
     config({ pipeline: { tick_sec: 0.2 } })
-    const models = [{ slug: 'gpt-6.2-sol', visibility: 'list', description: 'Fast.', supported_reasoning_levels: [{ effort: 'medium' }] },
-      { slug: 'gpt-6.2-astra', visibility: 'list', description: 'Most capable.', supported_reasoning_levels: [{ effort: 'medium' }] }]
+    const models = [
+      { slug: 'gpt-6.2-sol', visibility: 'list', description: 'Fast.', supported_reasoning_levels: [{ effort: 'medium' }] },
+      { slug: 'gpt-6.2-astra', visibility: 'list', description: 'Most capable.', supported_reasoning_levels: [{ effort: 'medium' }] },
+    ]
     const codex = linkBin(join(tmp, 'codex-bin'), 'codex', `console.log(${JSON.stringify(JSON.stringify({ models }))})`)
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--run', 'r', '--foreground'], { env: { ...env, CODEX_BIN: codex }, cwd: tmp })
     spawned.push(child)
@@ -161,8 +183,12 @@ describe('대상 폴더', () => {
     let stderr = ''
     child.stdout?.setEncoding('utf8')
     child.stderr?.setEncoding('utf8')
-    child.stdout?.on('data', (chunk) => { stdout += chunk })
-    child.stderr?.on('data', (chunk) => { stderr += chunk })
+    child.stdout?.on('data', (chunk) => {
+      stdout += chunk
+    })
+    child.stderr?.on('data', (chunk) => {
+      stderr += chunk
+    })
     const closed = new Promise<number | null>((resolve) => child.on('close', (code) => resolve(code)))
     return { child, closed, text: () => `${stdout}\n${stderr}` }
   }
@@ -187,10 +213,7 @@ describe('대상 폴더', () => {
     })
     // 지우는 사이 루프의 생존 타이머가 상태 폴더에 쓰면 ENOTEMPTY 가 난다(부하가 높을 때 실측). 다시 지운다
     rmSync(repo, { recursive: true, force: true, maxRetries: 5 })
-    const code = await Promise.race([
-      closed,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 15_000)),
-    ])
+    const code = await Promise.race([closed, new Promise<null>((resolve) => setTimeout(() => resolve(null), 15_000))])
     assert.equal(code, 143, text())
     assert.ok(text().includes(`LOOP-REPO-GONE ${repo}`), text())
     await waitDead([sweepPid, tickPid, child.pid ?? 0], 2_000)
@@ -205,10 +228,7 @@ describe('대상 폴더', () => {
     const { closed, text } = startForeground({ ORCH_LOOP_ALIVE_SEC: '60' })
     await until(() => Number(loopState()?.ticks) >= 1, '첫 틱이 끝나지 않았다')
     rmSync(repo, { recursive: true, force: true, maxRetries: 5 })
-    const code = await Promise.race([
-      closed,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000)),
-    ])
+    const code = await Promise.race([closed, new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000))])
     assert.equal(code, 143, text())
     assert.ok(text().includes(`LOOP-REPO-GONE ${repo}`), text())
     assert.equal(existsSync(repo), false, '사라진 저장소를 다시 만들었다')

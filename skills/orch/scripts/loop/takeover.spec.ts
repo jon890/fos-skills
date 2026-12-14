@@ -81,7 +81,13 @@ afterEach(() => {
   }
 })
 
-const row = (dispatch: string, path: string, handle: string): Json => ({ dispatchId: dispatch, taskId: `task_${dispatch}`, dispatchStatus: 'running', agentTerminalHandle: handle, resource: { worktreeId: `w::${path}` } })
+const row = (dispatch: string, path: string, handle: string): Json => ({
+  dispatchId: dispatch,
+  taskId: `task_${dispatch}`,
+  dispatchStatus: 'running',
+  agentTerminalHandle: handle,
+  resource: { worktreeId: `w::${path}` },
+})
 
 function calls(): string[][] {
   return orcaCalls
@@ -94,113 +100,157 @@ function scene(): string {
   const b = join(repo, 'worktrees', 'b')
   recordLaunch(repo, { dispatch: 'd1', task: 'task_d1', terminal: 'h1', worktree: a, run: 'r_old', spec, branch: 'feat/a' })
   mkdirSync(join(repo, '.omc'), { recursive: true })
-  writeFileSync(join(repo, '.omc/board.json'), JSON.stringify({ items: [{ id: 'item-a', status: 'doing', title: 'a', progress: '0/1',
-    workers: [{ role: 'impl', dispatch: 'd1', worktree: 'a', branch: 'feat/a', pr: null, status: 'working', at: '2026-11-17T00:00:00Z', endedAt: null }] }] }))
-  writeFileSync(join(tmp, 'orca.json'), JSON.stringify({
-    terminals: [{ handle: 'h1', agentIdentity: 'claude' }, { handle: 'h2', agentIdentity: 'claude' }, { handle: 'h3', agentIdentity: 'codex' }],
-    screens: { h1: IDLE, h2: WORKING, h3: IDLE },
-    workers: { r_old: [row('d1', a, 'h1'), row('d2', b, 'h2'), row('d3', join(tmp, 'other', 'wt'), 'h3'), { ...row('d4', a, 'h1'), dispatchStatus: 'completed' }] },
-  }))
+  writeFileSync(
+    join(repo, '.omc/board.json'),
+    JSON.stringify({
+      items: [
+        {
+          id: 'item-a',
+          status: 'doing',
+          title: 'a',
+          progress: '0/1',
+          workers: [{ role: 'impl', dispatch: 'd1', worktree: 'a', branch: 'feat/a', pr: null, status: 'working', at: '2026-11-17T00:00:00Z', endedAt: null }],
+        },
+      ],
+    }),
+  )
+  writeFileSync(
+    join(tmp, 'orca.json'),
+    JSON.stringify({
+      terminals: [
+        { handle: 'h1', agentIdentity: 'claude' },
+        { handle: 'h2', agentIdentity: 'claude' },
+        { handle: 'h3', agentIdentity: 'codex' },
+      ],
+      screens: { h1: IDLE, h2: WORKING, h3: IDLE },
+      workers: { r_old: [row('d1', a, 'h1'), row('d2', b, 'h2'), row('d3', join(tmp, 'other', 'wt'), 'h3'), { ...row('d4', a, 'h1'), dispatchStatus: 'completed' }] },
+    }),
+  )
   return a
 }
 
-test('쉬는 worker 는 앞 dispatch 를 끊고 새 Run 에 이어 붙이며, 작업 중이거나 다른 저장소 worker 는 옮기지 않는다', world(() => {
-  const a = scene()
-  const moved = moveWorkers(repo, ['r_old'], 'r_new')
-  assert.deepEqual(moved.lines, [
-    'WORKER-MOVED h1 d1 new_h1',
-    'WORKER-NOT-MOVED h2 d2 작업 중(working)',
-    `WORKER-OTHER-REPO h3 d3 ${join(tmp, 'other', 'wt')}`,
-  ])
-  assert.deepEqual(moved.remaining, ['r_old'])
-  const all = calls()
-  const abandon = all.filter((argv) => argv[1] === 'worker-abandon')
-  assert.deepEqual(abandon.map((argv) => argv[argv.indexOf('--dispatch') + 1]), ['d1'])
-  const start = all.find((argv) => argv[1] === 'worker-start' && !argv.includes('--help'))!
-  assert.equal(start[start.indexOf('--terminal') + 1], 'h1')
-  assert.equal(start[start.indexOf('--worktree') + 1], `path:${a}`)
-  assert.equal(start[start.indexOf('--run') + 1], 'r_new')
-  // 띄우기 기록과 보드의 worker 줄이 새 dispatch 를 가리킨다
-  assert.equal(readLaunch(repo, 'd1'), null)
-  assert.equal(readLaunch(repo, 'new_h1')?.run, 'r_new')
-  const item = (JSON.parse(readFileSync(join(repo, '.omc/board.json'), 'utf8')).items as Json[])[0]
-  assert.ok(item.workers.some((w: Json) => w.dispatch === 'new_h1' && w.status === 'working'), JSON.stringify(item.workers))
-}))
+test(
+  '쉬는 worker 는 앞 dispatch 를 끊고 새 Run 에 이어 붙이며, 작업 중이거나 다른 저장소 worker 는 옮기지 않는다',
+  world(() => {
+    const a = scene()
+    const moved = moveWorkers(repo, ['r_old'], 'r_new')
+    assert.deepEqual(moved.lines, ['WORKER-MOVED h1 d1 new_h1', 'WORKER-NOT-MOVED h2 d2 작업 중(working)', `WORKER-OTHER-REPO h3 d3 ${join(tmp, 'other', 'wt')}`])
+    assert.deepEqual(moved.remaining, ['r_old'])
+    const all = calls()
+    const abandon = all.filter((argv) => argv[1] === 'worker-abandon')
+    assert.deepEqual(
+      abandon.map((argv) => argv[argv.indexOf('--dispatch') + 1]),
+      ['d1'],
+    )
+    const start = all.find((argv) => argv[1] === 'worker-start' && !argv.includes('--help'))!
+    assert.equal(start[start.indexOf('--terminal') + 1], 'h1')
+    assert.equal(start[start.indexOf('--worktree') + 1], `path:${a}`)
+    assert.equal(start[start.indexOf('--run') + 1], 'r_new')
+    // 띄우기 기록과 보드의 worker 줄이 새 dispatch 를 가리킨다
+    assert.equal(readLaunch(repo, 'd1'), null)
+    assert.equal(readLaunch(repo, 'new_h1')?.run, 'r_new')
+    const item = (JSON.parse(readFileSync(join(repo, '.omc/board.json'), 'utf8')).items as Json[])[0]
+    assert.ok(
+      item.workers.some((w: Json) => w.dispatch === 'new_h1' && w.status === 'working'),
+      JSON.stringify(item.workers),
+    )
+  }),
+)
 
-test('지시서를 모르는 worker 는 끊지 않는다', world(() => {
-  scene()
-  rmSync(join(tmp, 'spec-a.md'))
-  const moved = moveWorkers(repo, ['r_old'], 'r_new')
-  assert.equal(moved.lines[0], 'WORKER-NOT-MOVED h1 d1 지시서 모름')
-  assert.equal(calls().some((argv) => argv[1] === 'worker-abandon'), false)
-}))
+test(
+  '지시서를 모르는 worker 는 끊지 않는다',
+  world(() => {
+    scene()
+    rmSync(join(tmp, 'spec-a.md'))
+    const moved = moveWorkers(repo, ['r_old'], 'r_new')
+    assert.equal(moved.lines[0], 'WORKER-NOT-MOVED h1 d1 지시서 모름')
+    assert.equal(
+      calls().some((argv) => argv[1] === 'worker-abandon'),
+      false,
+    )
+  }),
+)
 
-test('현재 띄우기 기록이 없으면 같은 브랜치와 워크트리의 이전 지시서를 찾는다', world(() => {
-  scene()
-  const previous = readLaunch(repo, 'd1')!
-  rmSync(join(repo, '.orch/state/launched-workers/d1.json'))
-  recordLaunch(repo, { ...previous, dispatch: 'd_before' })
-  const moved = moveWorkers(repo, ['r_old'], 'r_new')
-  assert.equal(moved.lines[0], 'WORKER-MOVED h1 d1 new_h1')
-  assert.equal(readLaunch(repo, 'new_h1')?.spec, previous.spec)
-}))
+test(
+  '현재 띄우기 기록이 없으면 같은 브랜치와 워크트리의 이전 지시서를 찾는다',
+  world(() => {
+    scene()
+    const previous = readLaunch(repo, 'd1')!
+    rmSync(join(repo, '.orch/state/launched-workers/d1.json'))
+    recordLaunch(repo, { ...previous, dispatch: 'd_before' })
+    const moved = moveWorkers(repo, ['r_old'], 'r_new')
+    assert.equal(moved.lines[0], 'WORKER-MOVED h1 d1 new_h1')
+    assert.equal(readLaunch(repo, 'new_h1')?.spec, previous.spec)
+  }),
+)
 
-test('브랜치나 워크트리가 다른 이전 지시서는 사용하지 않는다', world(() => {
-  scene()
-  const previous = readLaunch(repo, 'd1')!
-  rmSync(join(repo, '.orch/state/launched-workers/d1.json'))
-  recordLaunch(repo, { ...previous, dispatch: 'd_wrong_branch', branch: 'feat/b' })
-  recordLaunch(repo, { ...previous, dispatch: 'd_wrong_worktree', worktree: join(repo, 'worktrees', 'b') })
-  assert.equal(moveWorkers(repo, ['r_old'], 'r_new').lines[0], 'WORKER-NOT-MOVED h1 d1 지시서 모름')
-  assert.ok(!calls().some(argv => argv[1] === 'worker-abandon'))
-}))
+test(
+  '브랜치나 워크트리가 다른 이전 지시서는 사용하지 않는다',
+  world(() => {
+    scene()
+    const previous = readLaunch(repo, 'd1')!
+    rmSync(join(repo, '.orch/state/launched-workers/d1.json'))
+    recordLaunch(repo, { ...previous, dispatch: 'd_wrong_branch', branch: 'feat/b' })
+    recordLaunch(repo, { ...previous, dispatch: 'd_wrong_worktree', worktree: join(repo, 'worktrees', 'b') })
+    assert.equal(moveWorkers(repo, ['r_old'], 'r_new').lines[0], 'WORKER-NOT-MOVED h1 d1 지시서 모름')
+    assert.ok(!calls().some((argv) => argv[1] === 'worker-abandon'))
+  }),
+)
 
-test('옛 Run 에 남은 worker 의 마지막 보고를 보여 주고 새 메인에 바뀐 보고만 알린다', world(() => {
-  scene()
-  const moved = moveWorkers(repo, ['r_old'], 'r_new')
-  settlePending(repo, ['r_old'], moved.remaining, moved.workers)
-  const file = join(tmp, 'orca.json')
-  const state = JSON.parse(readFileSync(file, 'utf8'))
-  // 마무리 직후에도 옛 Run 에 남은 완료 보고를 읽는다.
-  state.workers.r_old = state.workers.r_old.filter((worker: Json) => worker.dispatchId !== 'd1')
-  state.workers.r_old[0].dispatchStatus = 'completed'
-  state.inboxes = { 'run:r_old': [
-    ...Array.from({ length: 200 }, () => ({ type: 'status', dispatch_id: 'd3', body: '다른 저장소' })),
-    { id: 'msg_stop_idle', type: 'escalation', dispatch_id: 'd2', payload: { stopReason: 'finished' }, body: 'Orca 가 만든 대기 알림' },
-    { type: 'heartbeat', dispatch_id: 'd2', body: '보고가 아님' },
-    { id: 'msg_done', type: 'worker_done', payload: { dispatchId: 'd2' }, body: '준비됨 #42' },
-    { type: 'status', dispatch_id: 'd2', body: '오래된 보고' },
-  ] }
-  writeFileSync(file, JSON.stringify(state))
-  const report = oldWorkerReports(repo)
-  assert.deepEqual(report.errors, [])
-  assert.equal(report.lines.length, 1)
-  assert.match(report.lines[0], /^OLD-RUN-WORKER run=r_old dispatch=d2 worktree=.*\/b" 마지막 보고=worker_done msg_done 준비됨 #42$/)
-  assert.deepEqual(notifyOldWorkers(repo, 'r_new'), [])
-  assert.deepEqual(notifyOldWorkers(repo, 'r_new'), [])
-  assert.equal(calls().filter(argv => argv[1] === 'send').length, 1)
-  state.inboxes['run:r_old'].unshift({ id: 'msg_ready', type: 'status', from_handle: 'h2', body: '새 보고' })
-  writeFileSync(file, JSON.stringify(state))
-  assert.deepEqual(notifyOldWorkers(repo, 'r_new'), [])
-  const sends = calls().filter(argv => argv[1] === 'send')
-  assert.equal(sends.length, 2)
-  assert.equal(sends[1][sends[1].indexOf('--to') + 1], 'run:r_new')
-  assert.match(sends[1][sends[1].indexOf('--body') + 1], /msg_ready 새 보고/)
-  // 같은 터미널을 앞 dispatch 가 썼다면 id 가 빠진 보고를 어느 쪽에도 붙이지 않는다.
-  state.workers.r_old.push({ ...row('d_before', join(repo, 'worktrees', 'b'), 'h2'), dispatchStatus: 'completed' })
-  writeFileSync(file, JSON.stringify(state))
-  assert.match(oldWorkerReports(repo).lines[0], /worker_done msg_done 준비됨 #42$/)
-  assert.ok(!calls().some(argv => argv[1] === 'check'))
-}))
+test(
+  '옛 Run 에 남은 worker 의 마지막 보고를 보여 주고 새 메인에 바뀐 보고만 알린다',
+  world(() => {
+    scene()
+    const moved = moveWorkers(repo, ['r_old'], 'r_new')
+    settlePending(repo, ['r_old'], moved.remaining, moved.workers)
+    const file = join(tmp, 'orca.json')
+    const state = JSON.parse(readFileSync(file, 'utf8'))
+    // 마무리 직후에도 옛 Run 에 남은 완료 보고를 읽는다.
+    state.workers.r_old = state.workers.r_old.filter((worker: Json) => worker.dispatchId !== 'd1')
+    state.workers.r_old[0].dispatchStatus = 'completed'
+    state.inboxes = {
+      'run:r_old': [
+        ...Array.from({ length: 200 }, () => ({ type: 'status', dispatch_id: 'd3', body: '다른 저장소' })),
+        { id: 'msg_stop_idle', type: 'escalation', dispatch_id: 'd2', payload: { stopReason: 'finished' }, body: 'Orca 가 만든 대기 알림' },
+        { type: 'heartbeat', dispatch_id: 'd2', body: '보고가 아님' },
+        { id: 'msg_done', type: 'worker_done', payload: { dispatchId: 'd2' }, body: '준비됨 #42' },
+        { type: 'status', dispatch_id: 'd2', body: '오래된 보고' },
+      ],
+    }
+    writeFileSync(file, JSON.stringify(state))
+    const report = oldWorkerReports(repo)
+    assert.deepEqual(report.errors, [])
+    assert.equal(report.lines.length, 1)
+    assert.match(report.lines[0], /^OLD-RUN-WORKER run=r_old dispatch=d2 worktree=.*\/b" 마지막 보고=worker_done msg_done 준비됨 #42$/)
+    assert.deepEqual(notifyOldWorkers(repo, 'r_new'), [])
+    assert.deepEqual(notifyOldWorkers(repo, 'r_new'), [])
+    assert.equal(calls().filter((argv) => argv[1] === 'send').length, 1)
+    state.inboxes['run:r_old'].unshift({ id: 'msg_ready', type: 'status', from_handle: 'h2', body: '새 보고' })
+    writeFileSync(file, JSON.stringify(state))
+    assert.deepEqual(notifyOldWorkers(repo, 'r_new'), [])
+    const sends = calls().filter((argv) => argv[1] === 'send')
+    assert.equal(sends.length, 2)
+    assert.equal(sends[1][sends[1].indexOf('--to') + 1], 'run:r_new')
+    assert.match(sends[1][sends[1].indexOf('--body') + 1], /msg_ready 새 보고/)
+    // 같은 터미널을 앞 dispatch 가 썼다면 id 가 빠진 보고를 어느 쪽에도 붙이지 않는다.
+    state.workers.r_old.push({ ...row('d_before', join(repo, 'worktrees', 'b'), 'h2'), dispatchStatus: 'completed' })
+    writeFileSync(file, JSON.stringify(state))
+    assert.match(oldWorkerReports(repo).lines[0], /worker_done msg_done 준비됨 #42$/)
+    assert.ok(!calls().some((argv) => argv[1] === 'check'))
+  }),
+)
 
-test('앞 Run 의 worker 목록을 읽지 못하면 그 Run 을 남겨 다시 옮긴다', world(() => {
-  scene()
-  writePending(repo, ['r_gone', 'r_keep'])
-  const moved = moveWorkers(repo, ['r_gone'], 'r_new')
-  assert.match(moved.lines[0], /^WORKER-LIST-FAIL r_gone /)
-  settlePending(repo, ['r_gone'], moved.remaining)
-  assert.deepEqual(pendingRuns(repo).sort(), ['r_gone', 'r_keep'])
-  settlePending(repo, ['r_gone'], [])
-  assert.deepEqual(pendingRuns(repo), ['r_keep'])
-  assert.equal(existsSync(join(repo, '.orch/state/takeover.json')), true)
-}))
+test(
+  '앞 Run 의 worker 목록을 읽지 못하면 그 Run 을 남겨 다시 옮긴다',
+  world(() => {
+    scene()
+    writePending(repo, ['r_gone', 'r_keep'])
+    const moved = moveWorkers(repo, ['r_gone'], 'r_new')
+    assert.match(moved.lines[0], /^WORKER-LIST-FAIL r_gone /)
+    settlePending(repo, ['r_gone'], moved.remaining)
+    assert.deepEqual(pendingRuns(repo).sort(), ['r_gone', 'r_keep'])
+    settlePending(repo, ['r_gone'], [])
+    assert.deepEqual(pendingRuns(repo), ['r_keep'])
+    assert.equal(existsSync(join(repo, '.orch/state/takeover.json')), true)
+  }),
+)

@@ -3,6 +3,18 @@
 버전은 `plugin.json`의 `version`과 같다. main에 머지될 때 GitHub Actions가 버전을 올리고 한 줄을 더한다.
 자동 올림 등급과 직접 번호를 정하는 경우는 [버전과 변경 이력](../docs/contributing.md#버전과-변경-이력)을 따른다.
 
+## 0.420.3 (2026-12-14)
+
+- 바뀐 곳: docs (#1156)
+
+## 0.420.2 (2026-12-14)
+
+- 바뀐 곳: docs (#1154)
+
+## 0.420.1 (2026-12-14)
+
+- 바뀐 곳: .claude, .git-blame-ignore-revs, .github, .oxfmtrc.json, docs, export-only-skills, extensions, githooks, modules, scripts, skills (#1150)
+
 ## 0.420.0 (2026-12-14)
 
 - orch 0.110.6 (#1153)

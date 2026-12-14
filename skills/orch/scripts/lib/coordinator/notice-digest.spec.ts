@@ -7,13 +7,27 @@ import { deliverNotice, sendNotice, setNoticeOwner } from './run-notice.ts'
 import { flushDigest, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from './notice-digest.ts'
 let repo: string, bin: FakeBin
 const saved = { ...process.env }
-beforeEach(t => {
-  repo = tempDir('notice-digest-', t); process.env.ORCH_DIR = join(repo, '.orch'); process.env.GIT_CEILING_DIRECTORIES = repo
-  bin = fakeBin(repo, 'orca', [{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) }]); process.env.ORCA = bin.path
+beforeEach((t) => {
+  repo = tempDir('notice-digest-', t)
+  process.env.ORCH_DIR = join(repo, '.orch')
+  process.env.GIT_CEILING_DIRECTORIES = repo
+  bin = fakeBin(repo, 'orca', [{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) }])
+  process.env.ORCA = bin.path
 })
-afterEach(() => { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved) })
-const bodies = () => bin.calls().filter(c => c.argv.includes('send')).map(c => c.argv[c.argv.indexOf('--body') + 1])
-const kinds = () => bin.calls().filter(c => c.argv.includes('send')).map(c => c.argv[c.argv.indexOf('--subject') + 1].split(' ')[0])
+afterEach(() => {
+  for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+  Object.assign(process.env, saved)
+})
+const bodies = () =>
+  bin
+    .calls()
+    .filter((c) => c.argv.includes('send'))
+    .map((c) => c.argv[c.argv.indexOf('--body') + 1])
+const kinds = () =>
+  bin
+    .calls()
+    .filter((c) => c.argv.includes('send'))
+    .map((c) => c.argv[c.argv.indexOf('--subject') + 1].split(' ')[0])
 test('할 일이 있는 kind 는 그 틱에 바로 간다', () => {
   for (const kind of ['CI-FAILED', 'WORKER-STALLED', 'UNANSWERED', 'FINISH-MISSING', 'HEAVY-SLOT-HELD']) sendNotice(kind, null, 'x', 'R', repo)
   assert.deepEqual(kinds(), ['CI-FAILED', 'WORKER-STALLED', 'UNANSWERED', 'FINISH-MISSING', 'HEAVY-SLOT-HELD'])
@@ -38,19 +52,29 @@ test('DIGEST 전송이 실패하면 쌓아 둔 것을 지우지 않고 다음에
   assert.equal(flushDigest(repo, 'R', 1, Date.now() + 5000), true)
 })
 test('같은 WATCH-ERROR 가 연속 세 번째 틱에 한 번 바로 보내고 풀리면 다시 센다', () => {
-  assert.deepEqual([1, 2, 3].map(() => watchStreak(repo, 'q@R', 'offline')), [false, false, true])
+  assert.deepEqual(
+    [1, 2, 3].map(() => watchStreak(repo, 'q@R', 'offline')),
+    [false, false, true],
+  )
   markStreakSent(repo, 'q@R')
   assert.equal(watchStreak(repo, 'q@R', 'offline'), false)
   assert.equal(watchStreak(repo, 'q@R', null), false)
-  assert.deepEqual([1, 2, 3].map(() => watchStreak(repo, 'q@R', 'offline')), [false, false, true])
+  assert.deepEqual(
+    [1, 2, 3].map(() => watchStreak(repo, 'q@R', 'offline')),
+    [false, false, true],
+  )
 })
-test('한 Run 에 등록된 다른 저장소의 루프가 보낸 같은 알림은 보내지 않는다', t => {
+test('한 Run 에 등록된 다른 저장소의 루프가 보낸 같은 알림은 보내지 않는다', (t) => {
   process.env.ORCH_MACHINE_DIR = join(repo, 'machine')
   t.after(() => setNoticeOwner(null))
-  setNoticeOwner('/repo/a'); sendNotice('DECISION-PENDING', null, '같은 결정', 'R')
-  setNoticeOwner('/repo/b'); sendNotice('DECISION-PENDING', null, '같은 결정', 'R')
+  setNoticeOwner('/repo/a')
+  sendNotice('DECISION-PENDING', null, '같은 결정', 'R')
+  setNoticeOwner('/repo/b')
+  sendNotice('DECISION-PENDING', null, '같은 결정', 'R')
   assert.equal(kinds().length, 1, '다른 저장소의 루프는 이미 보낸 같은 알림을 건너뛴다')
-  setNoticeOwner('/repo/a'); sendNotice('DECISION-PENDING', null, '같은 결정', 'R'); sendNotice('DECISION-PENDING', null, '다른 결정', 'R')
+  setNoticeOwner('/repo/a')
+  sendNotice('DECISION-PENDING', null, '같은 결정', 'R')
+  sendNotice('DECISION-PENDING', null, '다른 결정', 'R')
   assert.equal(kinds().length, 3, '같은 저장소의 되풀이 억제는 호출한 쪽이 맡고 다른 본문은 보낸다')
 })
 test('연속 오류의 바로 보내기가 실패하면 다음 틱도 다시 시도하고 성공을 확정한 뒤에는 멈춘다', () => {
@@ -62,8 +86,7 @@ test('연속 오류의 바로 보내기가 실패하면 다음 틱도 다시 시
 })
 
 test('서로 다른 호스트나 틱 종류의 성공으로 진행 중인 연결 장애를 풀지 않고, 장애와 회복은 DIGEST 로 모은다', () => {
-  const report = (tick: 'fast' | 'slow', host: string, failed: boolean) =>
-    reportNetworkChanges(repo, 'R', tick, [{ host, failed }])
+  const report = (tick: 'fast' | 'slow', host: string, failed: boolean) => reportNetworkChanges(repo, 'R', tick, [{ host, failed }])
   const host = 'github.example.com'
   report('slow', host, true)
   report('fast', host, false)
@@ -74,7 +97,13 @@ test('서로 다른 호스트나 틱 종류의 성공으로 진행 중인 연결
   assert.deepEqual(kinds(), [], '연결 장애와 회복은 코디네이터를 깨우지 않는다')
   assert.equal(flushDigest(repo, 'R', 1, Date.now() + 5000), true)
   const body = bodies().at(-1)!
-  assert.deepEqual(body.split('\n').slice(1).map(line => line.split(' ').slice(2).join(' ')), [`NETWORK-DOWN ${host}`, `NETWORK-UP ${host}`])
+  assert.deepEqual(
+    body
+      .split('\n')
+      .slice(1)
+      .map((line) => line.split(' ').slice(2).join(' ')),
+    [`NETWORK-DOWN ${host}`, `NETWORK-UP ${host}`],
+  )
 })
 
 test('할 일 없는 루프 알림 일곱 종류는 바로 가지 않고 DIGEST 로 모인다', () => {

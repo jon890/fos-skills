@@ -30,7 +30,7 @@ export function main(argv: string[]): number {
   let pr = ''
   let tries = '10'
   let interval = '3'
-  for (let i = 0; i < argv.length; ) {
+  for (let i = 0; i < argv.length;) {
     const arg = argv[i]
     if (arg === '--tries') {
       tries = argv[i + 1] ?? ''

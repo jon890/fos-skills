@@ -5,7 +5,25 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
-import { type Row, branches, calls, exists, fx, git, gone, has, hook, idleShell, lacks, mergedWorkerWithTerminal, remoteBranches, runSweep, runSweepFull, squashMerge, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
+import {
+  type Row,
+  branches,
+  calls,
+  exists,
+  fx,
+  git,
+  gone,
+  has,
+  hook,
+  idleShell,
+  lacks,
+  mergedWorkerWithTerminal,
+  remoteBranches,
+  runSweep,
+  runSweepFull,
+  squashMerge,
+  worktree,
+} from '../../tests/fixtures/cleanup-sweep.ts'
 
 type TakeOver = { row?: Row; entry?: Row; child?: boolean; otherRun?: boolean }
 
@@ -487,5 +505,4 @@ describe('머지 없이 CLOSED 가 된 PR 의 터미널', () => {
   })
 })
 
-describe('옛 경로', () => {
-})
+describe('옛 경로', () => {})

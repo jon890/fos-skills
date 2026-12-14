@@ -77,7 +77,7 @@ export function registerRun(repo: string, run: string, specsDir: string | null, 
     run,
     specs_dir: specsDir ?? before?.specs_dir ?? null,
     registered_at: when,
-    coordinator_terminal: coordinatorTerminal === undefined ? before?.coordinator_terminal ?? null : coordinatorTerminal,
+    coordinator_terminal: coordinatorTerminal === undefined ? (before?.coordinator_terminal ?? null) : coordinatorTerminal,
   }
   replace(file, `${JSON.stringify(entry)}\n`, repo)
   return before === null
@@ -107,7 +107,10 @@ export function registeredRuns(repo: string): RunEntry[] {
   } catch {
     return []
   }
-  const entries = names.filter((name) => name.endsWith('.json')).map((name) => readRunFile(join(dir, name))).filter((e): e is RunEntry => e !== null)
+  const entries = names
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => readRunFile(join(dir, name)))
+    .filter((e): e is RunEntry => e !== null)
   return entries.sort((a, b) => (a.registered_at < b.registered_at ? -1 : a.registered_at > b.registered_at ? 1 : a.run < b.run ? -1 : a.run > b.run ? 1 : 0))
 }
 

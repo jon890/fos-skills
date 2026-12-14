@@ -90,7 +90,10 @@ describe('대상과 인자', () => {
     const done = r.run('check_rename_drift', [r.root])
     assert.equal(done.code, 2)
     assert.equal(done.stdout, '')
-    assert.match(done.stderr, /^검사 대상 없음 — 기준 'HEAD' 대비 변경된 SKILL\.md 가 하나도 없다\.\n기준을 바꾸거나 변경을 커밋한 뒤 다시 돌린다\.\n다른 지침의 절 참조는 check_references\.(py|ts) 가 본다\.\n$/)
+    assert.match(
+      done.stderr,
+      /^검사 대상 없음 — 기준 'HEAD' 대비 변경된 SKILL\.md 가 하나도 없다\.\n기준을 바꾸거나 변경을 커밋한 뒤 다시 돌린다\.\n다른 지침의 절 참조는 check_references\.(py|ts) 가 본다\.\n$/,
+    )
   })
 
   test('references 폴더가 없는 스킬은 건너뛴다', () => {
@@ -147,7 +150,10 @@ describe('대상과 인자', () => {
     r.commitAll('more')
     for (const n of ['z', 'a', 's']) r.file(`skills/${n}/SKILL.md`, '---\nname: x\n---\n\n## 새 절\n')
     const done = r.run('check_rename_drift', [r.root])
-    const order = done.stdout.split('\n').filter(Boolean).map((l) => l.split(' ')[1])
+    const order = done.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => l.split(' ')[1])
     assert.deepEqual(order, ['./skills/a/SKILL.md', './skills/s/SKILL.md', './skills/z/SKILL.md'])
   })
 })

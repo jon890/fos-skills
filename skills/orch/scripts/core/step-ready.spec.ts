@@ -27,7 +27,11 @@ test('조회 실패는 auto 기록을 그대로 두고 ask 는 worker·PR 에 �
   const unknown = { ...step, busy: null, step: '2. [auto] 바뀐 글' }
   assert.deepEqual(readyNotices({ a: notice }, [unknown], now, null), { records: { a: notice }, fire: [] })
   for (const busy of [true, null]) assert.equal(readyNotices({}, [{ ...step, mark: 'ask', busy }], now, null).fire.length, 1)
-  for (const row of [{ ...step, active: false }, { ...step, mark: 'wait' as const }, { ...step, mark: null }])
+  for (const row of [
+    { ...step, active: false },
+    { ...step, mark: 'wait' as const },
+    { ...step, mark: null },
+  ])
     assert.equal(readyNotices({}, [row], now, null).fire.length, 0)
 })
 
@@ -49,8 +53,7 @@ test('시각은 로컬 시간으로 읽으며 자동 보정된 날짜와 글 조
   const parsed = waitTimeMs('2026-11-12 19:05')!
   const local = new Date(parsed)
   assert.deepEqual([local.getFullYear(), local.getMonth(), local.getDate(), local.getHours(), local.getMinutes()], [2026, 10, 12, 19, 5])
-  for (const value of [null, '내일 아침', '2026-02-30 19:00', '2026-13-01 19:00', '2026-11-12 24:00', '2026-11-12 19:60', '2026-1-12 19:00'])
-    assert.equal(waitTimeMs(value), null, String(value))
+  for (const value of [null, '내일 아침', '2026-02-30 19:00', '2026-13-01 19:00', '2026-11-12 24:00', '2026-11-12 19:60', '2026-1-12 19:00']) assert.equal(waitTimeMs(value), null, String(value))
 })
 
 test('사람 차례는 ask 와 시각도 사건도 아닌 wait 다', () => {
@@ -76,11 +79,21 @@ test('한 항목의 PR 줄 알림은 줄마다 따로 기록해 병렬로 차례
   const row = (key: string, text: string, kind?: string): ReadyStep => ({ id: 'a', key, kind, active: true, done: false, step: text, mark: 'ask', busy: null, launched: false })
   const rows = [row('a#r2', 'PR2 화면'), row('a#r3', 'PR3 알림'), row('a#r9#kept', '옛 줄 #102', 'BOARD-PR-ROW-KEPT')]
   const first = readyNotices({}, rows, now, null)
-  assert.deepEqual(first.fire.map((one) => [one.id, one.key, one.kind, one.notice.step]), [['a', 'a#r2', 'STEP-READY', 'PR2 화면'], ['a', 'a#r3', 'STEP-READY', 'PR3 알림'], ['a', 'a#r9#kept', 'BOARD-PR-ROW-KEPT', '옛 줄 #102']])
+  assert.deepEqual(
+    first.fire.map((one) => [one.id, one.key, one.kind, one.notice.step]),
+    [
+      ['a', 'a#r2', 'STEP-READY', 'PR2 화면'],
+      ['a', 'a#r3', 'STEP-READY', 'PR3 알림'],
+      ['a', 'a#r9#kept', 'BOARD-PR-ROW-KEPT', '옛 줄 #102'],
+    ],
+  )
   // 전송에 성공한 줄만 기록한다. 실패한 줄은 다음 틱에 다시 나온다
   const sent = { 'a#r2': first.fire[0].notice }
   const next = readyNotices(sent, rows, now + 1, null)
-  assert.deepEqual(next.fire.map((one) => one.key), ['a#r3', 'a#r9#kept'])
+  assert.deepEqual(
+    next.fire.map((one) => one.key),
+    ['a#r3', 'a#r9#kept'],
+  )
   assert.deepEqual(Object.keys(next.records), ['a#r2'])
   // PR2 가 머지돼 목록에서 빠지면 그 기록만 지운다
   assert.deepEqual(readyNotices({ ...sent, 'a#r3': first.fire[1].notice }, [rows[1]], now + 2, null), { records: { 'a#r3': first.fire[1].notice }, fire: [] })

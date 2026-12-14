@@ -43,7 +43,10 @@ export function runCoordinators(timeoutMs?: number): Map<string, string> | strin
   const seen = new Set<string>()
   let cursor: string | null = null
   for (;;) {
-    const got: { ok: true; data: Json } | { ok: false; error: string } = orcaJson<Json>(['orchestration', 'run-list', '--limit', PAGE_LIMIT, ...(cursor ? ['--cursor', cursor] : [])], timeoutMs === undefined ? undefined : { timeoutMs })
+    const got: { ok: true; data: Json } | { ok: false; error: string } = orcaJson<Json>(
+      ['orchestration', 'run-list', '--limit', PAGE_LIMIT, ...(cursor ? ['--cursor', cursor] : [])],
+      timeoutMs === undefined ? undefined : { timeoutMs },
+    )
     if (!got.ok) return got.error
     const runs = got.data?.runs
     if (!Array.isArray(runs)) return 'run-list 의 runs 가 배열이 아니다'
@@ -194,9 +197,13 @@ export function resolveRepoArg(value: string): { ok: true; repo: string } | { ok
   }
   const candidates = [...new Map(found.map((path) => [real(path), path])).values()]
   if (candidates.length === 1) return { ok: true, repo: candidates[0] }
-  return { ok: false, error: candidates.length === 0
-    ? `--repo ${value} 는 git 저장소 루트가 아니고, Orca 에 그 이름으로 등록된 저장소도 없다`
-    : `--repo ${value} 이름의 Orca 저장소가 여럿이다: ${candidates.join(', ')}. 경로로 준다` }
+  return {
+    ok: false,
+    error:
+      candidates.length === 0
+        ? `--repo ${value} 는 git 저장소 루트가 아니고, Orca 에 그 이름으로 등록된 저장소도 없다`
+        : `--repo ${value} 이름의 Orca 저장소가 여럿이다: ${candidates.join(', ')}. 경로로 준다`,
+  }
 }
 
 // 설정 pipeline.main_repos 에 적힌 저장소 경로를 주 checkout 의 실경로로 푼다. 없는 경로는 뺀다
@@ -226,9 +233,17 @@ export function findReceivingMain(repo: string, fromRepo: string): ReceivingMain
   if (own.kind !== 'none') return { main: own, via: null }
   const target = real(mainCheckout(repo))
   const listed = listedRepos()
-  const paths = [fromRepo, ...(listed.ok ? listed.repos.filter(r => r.kind === undefined || r.kind === 'git').map(r => r.path).filter((p): p is string => typeof p === 'string' && !!p) : [])]
+  const paths = [
+    fromRepo,
+    ...(listed.ok
+      ? listed.repos
+          .filter((r) => r.kind === undefined || r.kind === 'git')
+          .map((r) => r.path)
+          .filter((p): p is string => typeof p === 'string' && !!p)
+      : []),
+  ]
   let unknown: string | null = null
-  for (const via of uniqueCheckouts(paths.filter(pathExists).map(p => mainCheckout(p)))) {
+  for (const via of uniqueCheckouts(paths.filter(pathExists).map((p) => mainCheckout(p)))) {
     if (via === target || !coveredRepos(via).includes(target)) continue
     const main = findMain(via)
     if (main.kind === 'main') return { main, via }

@@ -14,13 +14,12 @@ export type BoardView = {
 }
 
 export function eventDone(items: BoardView[], pr: string, event: StageKind): boolean {
-  return items.some(item => {
-    if (item.steps.some(step => step.done && step.tag?.pr === pr && step.tag.event === event)) return true
-    const group = event === 'pr' || event === 'merge' ? item.groups?.find(one => one.pr === pr)?.stages : undefined
-    if (event === 'merge') return item.mergedPr.includes(pr) || (group?.merge !== undefined && item.steps.some(step => step.done && step.number === group.merge))
+  return items.some((item) => {
+    if (item.steps.some((step) => step.done && step.tag?.pr === pr && step.tag.event === event)) return true
+    const group = event === 'pr' || event === 'merge' ? item.groups?.find((one) => one.pr === pr)?.stages : undefined
+    if (event === 'merge') return item.mergedPr.includes(pr) || (group?.merge !== undefined && item.steps.some((step) => step.done && step.number === group.merge))
     const prs = new Set([...item.pr, ...item.mergedPr])
-    return prs.has(pr) && (event === 'pr' || prs.size === 1) &&
-      item.steps.some(step => step.done && step.number === (group ?? item.stages)?.[event])
+    return prs.has(pr) && (event === 'pr' || prs.size === 1) && item.steps.some((step) => step.done && step.number === (group ?? item.stages)?.[event])
   })
 }
 
@@ -31,10 +30,10 @@ export function itemBusy(
   branches: ReadonlyMap<string, string>,
   openPrs: ReadonlyArray<{ number: string; branch: string }>,
 ): boolean {
-  if (liveWorkerOn(item, live.paths, branches) || launches.some(row => live.dispatches.has(row.dispatch))) return true
-  const names = new Set([item.branch, ...launches.map(row => row.branch)])
+  if (liveWorkerOn(item, live.paths, branches) || launches.some((row) => live.dispatches.has(row.dispatch))) return true
+  const names = new Set([item.branch, ...launches.map((row) => row.branch)])
   for (const [branch, path] of branches) if (item.worktree && basename(path) === basename(item.worktree)) names.add(branch)
-  return openPrs.some(pr => item.pr.includes(pr.number) || names.has(pr.branch))
+  return openPrs.some((pr) => item.pr.includes(pr.number) || names.has(pr.branch))
 }
 
 export const ADVANCE_REASONS = {
@@ -62,9 +61,7 @@ export type AdvanceInput = {
   limited?: boolean
   evidence: Array<{ text: string; problem: string | null }>
 }
-export type AdvanceVerdict =
-  | { ok: true; number: number; evidence: string }
-  | { ok: false; number: number | null; reason: string }
+export type AdvanceVerdict = { ok: true; number: number; evidence: string } | { ok: false; number: number | null; reason: string }
 
 export function judgeAdvance(input: AdvanceInput): AdvanceVerdict {
   const reject = (reason: string, number: number | null = input.step?.number ?? null): AdvanceVerdict => ({ ok: false, number, reason })
@@ -76,10 +73,10 @@ export function judgeAdvance(input: AdvanceInput): AdvanceVerdict {
   if (input.busy) return reject(ADVANCE_REASONS.busy)
   if (input.launched) return reject(ADVANCE_REASONS.launched)
   if (!input.evidence.length) return reject(ADVANCE_REASONS.noEvidence)
-  const bad = input.evidence.find(row => row.problem !== null)
+  const bad = input.evidence.find((row) => row.problem !== null)
   if (bad) return reject(bad.problem!)
   if (input.limited) return reject(ADVANCE_REASONS.limited)
-  return { ok: true, number: input.step.number, evidence: input.evidence.map(row => row.text).join(', ') }
+  return { ok: true, number: input.step.number, evidence: input.evidence.map((row) => row.text).join(', ') }
 }
 
 // 값 꼴과 기본값(true)은 키 정의 표(config-keys.ts 의 BOARD)가 정한다

@@ -8,7 +8,10 @@ test('루프를 import 하면 CLI 를 실행하거나 신호 처리기를 걸지
   const exitCode = process.exitCode
   const { main } = await import('./orch-loop.ts')
   assert.equal(typeof main, 'function')
-  assert.deepEqual(events.map((event) => process.listenerCount(event)), before)
+  assert.deepEqual(
+    events.map((event) => process.listenerCount(event)),
+    before,
+  )
   assert.equal(process.exitCode, exitCode)
 })
 

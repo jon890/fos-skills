@@ -19,10 +19,7 @@ import { git } from '../git.ts'
 import { shQuote } from '../py.ts'
 import { enableWorktreeConfig, setGitConfig } from './worktree-config.ts'
 
-export type SshAgentResult =
-  | { status: 'set'; command: string }
-  | { status: 'skipped'; reason: string }
-  | { status: 'failed'; reason: string }
+export type SshAgentResult = { status: 'set'; command: string } | { status: 'skipped'; reason: string } | { status: 'failed'; reason: string }
 
 const OURS = /^ssh -o IdentityAgent=/
 const SHELL_SOCKET_KEY = 'orch.sshAgentSocket'
@@ -76,8 +73,11 @@ export function configureShellSshAgent(worktree: string, sock: string | undefine
 }
 
 function isSocket(path: string): boolean | undefined {
-  try { return statSync(path, { throwIfNoEntry: false })?.isSocket() ?? false }
-  catch { return undefined }
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isSocket() ?? false
+  } catch {
+    return undefined
+  }
 }
 
 export function worktreeSshAgentLines(repo: string, apply: boolean, sock = process.env.SSH_AUTH_SOCK): string[] {

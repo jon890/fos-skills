@@ -25,44 +25,73 @@ function fixture(t: { after: (fn: () => void) => void }) {
     writeFileSync(join(cache, name, 'file.bin'), 'x'.repeat(bytes))
     return join(cache, name)
   }
-  const record = (name: string) => writeFileSync(join(plugins, 'installed_plugins.json'), JSON.stringify({
-    version: 2, plugins: { 'fos-skills@fos-skills': [{ scope: 'user', version: name, installPath: join(cache, name) }] },
-  }))
+  const record = (name: string) =>
+    writeFileSync(
+      join(plugins, 'installed_plugins.json'),
+      JSON.stringify({
+        version: 2,
+        plugins: { 'fos-skills@fos-skills': [{ scope: 'user', version: name, installPath: join(cache, name) }] },
+      }),
+    )
   // 갱신 명령은 설치 기록을 main 버전으로 바꾸고 그 폴더를 만든다
   const exec = (main: string) => async (argv: string[]) => {
     if (argv[0] === 'git') return { code: 0, stdout: `${SHA}\trefs/heads/main\n`, stderr: '', timedOut: false }
     if (argv[0] === 'curl') return { code: 0, stdout: JSON.stringify({ version: main }), stderr: '', timedOut: false }
-    if (argv[2] === 'update' && argv[1] === 'plugin') { version(main); record(main) }
+    if (argv[2] === 'update' && argv[1] === 'plugin') {
+      version(main)
+      record(main)
+    }
     return { code: 0, stdout: '', stderr: '', timedOut: false }
   }
   // 실제 판정을 쓰되 이 맥의 설치 기록과 ps 대신 임시 설정 폴더와 가짜 ps 를 본다
   // sessions 는 실행 중인 Claude 세션의 시작 시각(초)이다. 기본은 세션 없음
-  const prune = (ps: () => string, sessions: () => number[]): Prune => (dirs, retiredFile, installedBefore) => pruneOldVersions(dirs, { marketplace: 'fos-skills', plugin: 'fos-skills', allRoots: dirs, readPs: ps, sessions, retiredFile, installedBefore })
-  const run = (main: string, ps: () => string, custom?: Prune, sessions: () => number[] = () => []) => updatePlugins({
-    home, profiles: join(root, 'profiles'), stateDir, repository: 'https://github.com/jon890/fos-skills', exec: exec(main), now: 1000, prune: custom ?? prune(ps, sessions),
-  })
+  const prune =
+    (ps: () => string, sessions: () => number[]): Prune =>
+    (dirs, retiredFile, installedBefore) =>
+      pruneOldVersions(dirs, { marketplace: 'fos-skills', plugin: 'fos-skills', allRoots: dirs, readPs: ps, sessions, retiredFile, installedBefore })
+  const run = (main: string, ps: () => string, custom?: Prune, sessions: () => number[] = () => []) =>
+    updatePlugins({
+      home,
+      profiles: join(root, 'profiles'),
+      stateDir,
+      repository: 'https://github.com/jon890/fos-skills',
+      exec: exec(main),
+      now: 1000,
+      prune: custom ?? prune(ps, sessions),
+    })
   const recorded = () => JSON.parse(readFileSync(join(plugins, 'installed_plugins.json'), 'utf8')).plugins['fos-skills@fos-skills'][0].version
   // 사용자 범위와 프로젝트 범위가 서로 다른 버전을 가리키는 설치 기록
-  const scopes = (user: string, project: string) => writeFileSync(join(plugins, 'installed_plugins.json'), JSON.stringify({
-    version: 2, plugins: { 'fos-skills@fos-skills': [
-      { scope: 'user', version: user, installPath: join(cache, user) },
-      { scope: 'project', projectPath: join(root, 'app'), version: project, installPath: join(cache, project) },
-    ] },
-  }))
+  const scopes = (user: string, project: string) =>
+    writeFileSync(
+      join(plugins, 'installed_plugins.json'),
+      JSON.stringify({
+        version: 2,
+        plugins: {
+          'fos-skills@fos-skills': [
+            { scope: 'user', version: user, installPath: join(cache, user) },
+            { scope: 'project', projectPath: join(root, 'app'), version: project, installPath: join(cache, project) },
+          ],
+        },
+      }),
+    )
   const retiredFile = join(stateDir, 'plugin-cache-retired.json')
   // 갱신 없이 정리만 now 시각에 부른다
-  const pruneAt = (now: number, sessions: number[]) => pruneOldVersions([plugins], { marketplace: 'fos-skills', plugin: 'fos-skills', allRoots: [plugins], readPs: () => '', sessions: () => sessions, retiredFile, now })
+  const pruneAt = (now: number, sessions: number[]) =>
+    pruneOldVersions([plugins], { marketplace: 'fos-skills', plugin: 'fos-skills', allRoots: [plugins], readPs: () => '', sessions: () => sessions, retiredFile, now })
   return { cache, version, record, run, recorded, scopes, retiredFile, pruneAt }
 }
 
-test('갱신 뒤 설치 기록의 새 버전과 실행 중 프로세스가 쓰는 버전은 남고, 나머지 옛 버전 폴더만 지운다', async t => {
+test('갱신 뒤 설치 기록의 새 버전과 실행 중 프로세스가 쓰는 버전은 남고, 나머지 옛 버전 폴더만 지운다', async (t) => {
   const f = fixture(t)
   const kept = f.version('1.0.0')
   const running = f.version('1.1.0')
   const old = [f.version('0.9.0', 300), f.version('0.8.0', 700)]
   f.record('1.0.0')
   const report = await f.run('1.2.0', () => `  501 node ${running}/hooks/run.js\n`)
-  assert.deepEqual(report?.results.map(row => row.result), ['success'])
+  assert.deepEqual(
+    report?.results.map((row) => row.result),
+    ['success'],
+  )
   assert.ok(existsSync(join(f.cache, '1.2.0')), '설치 기록이 가리키는 새 버전은 남아야 한다')
   assert.ok(existsSync(running), '실행 중 프로세스가 쓰는 버전은 남아야 한다')
   assert.ok(!existsSync(kept), '갱신 전 설치 버전은 이제 기록에 없어 지워져야 한다')
@@ -72,43 +101,63 @@ test('갱신 뒤 설치 기록의 새 버전과 실행 중 프로세스가 쓰�
   assert.match(updateSummary(report!), /\n옛 버전 폴더 3개 1\.\dKB 지움$/)
 })
 
-test('ps 로 실행 중 프로세스를 확인하지 못하면 아무것도 지우지 않고, 갱신 결과는 성공 그대로다', async t => {
+test('ps 로 실행 중 프로세스를 확인하지 못하면 아무것도 지우지 않고, 갱신 결과는 성공 그대로다', async (t) => {
   const f = fixture(t)
   const dirs = [f.version('1.0.0'), f.version('0.9.0')]
   f.record('1.0.0')
-  const report = await f.run('1.2.0', () => { throw new Error('ps 를 실행하지 못했다: 종료 코드 1') })
-  assert.deepEqual(report?.results.map(row => row.result), ['success'])
+  const report = await f.run('1.2.0', () => {
+    throw new Error('ps 를 실행하지 못했다: 종료 코드 1')
+  })
+  assert.deepEqual(
+    report?.results.map((row) => row.result),
+    ['success'],
+  )
   for (const dir of dirs) assert.ok(existsSync(dir), `${dir} 는 남아야 한다`)
   assert.deepEqual(report?.prune, { error: 'ps 를 실행하지 못했다: 종료 코드 1' })
   assert.match(updateSummary(report!), /\n옛 버전 폴더 정리 안 함: ps 를 실행하지 못했다/)
 })
 
-test('갱신하지 않은 설정 폴더(이미 최신)는 정리하지 않고 알림 줄도 내지 않는다', async t => {
+test('갱신하지 않은 설정 폴더(이미 최신)는 정리하지 않고 알림 줄도 내지 않는다', async (t) => {
   const f = fixture(t)
   const old = f.version('0.9.0')
   f.version('1.2.0')
   f.record('1.2.0')
   let called = false
-  const report = await f.run('1.2.0', () => { called = true; return '' })
-  assert.deepEqual(report?.results.map(row => row.result), ['skipped'])
+  const report = await f.run('1.2.0', () => {
+    called = true
+    return ''
+  })
+  assert.deepEqual(
+    report?.results.map((row) => row.result),
+    ['skipped'],
+  )
   assert.equal(called, false)
   assert.ok(existsSync(old))
   assert.equal(report?.prune, undefined)
   assert.ok(!updateSummary(report!).includes('옛 버전 폴더'))
 })
 
-test('정리 판정이 던져도 갱신 결과와 설치 기록은 바뀌지 않는다', async t => {
+test('정리 판정이 던져도 갱신 결과와 설치 기록은 바뀌지 않는다', async (t) => {
   const f = fixture(t)
   const dir = f.version('1.0.0')
   f.record('1.0.0')
-  const report = await f.run('1.2.0', () => '', () => { throw new Error('판정 실패\n둘째 줄') })
-  assert.deepEqual(report?.results.map(row => row.result), ['success'])
+  const report = await f.run(
+    '1.2.0',
+    () => '',
+    () => {
+      throw new Error('판정 실패\n둘째 줄')
+    },
+  )
+  assert.deepEqual(
+    report?.results.map((row) => row.result),
+    ['success'],
+  )
   assert.deepEqual(report?.prune, { error: '판정 실패' })
   assert.equal(f.recorded(), '1.2.0')
   assert.ok(existsSync(dir))
 })
 
-test('프로젝트 범위가 아직 쓰던 버전은 설치 기록에서 빠진 뒤 시작한 세션만 남았을 때 지운다(범위마다 버전이 달라도)', t => {
+test('프로젝트 범위가 아직 쓰던 버전은 설치 기록에서 빠진 뒤 시작한 세션만 남았을 때 지운다(범위마다 버전이 달라도)', (t) => {
   const f = fixture(t)
   const older = f.version('1.0.0')
   f.version('1.1.0')
@@ -131,7 +180,7 @@ test('프로젝트 범위가 아직 쓰던 버전은 설치 기록에서 빠진 
   assert.deepEqual(JSON.parse(readFileSync(f.retiredFile, 'utf8')), {})
 })
 
-test('빠진 시각 기록이 없는 기존 옛 버전은 처음 본 시각에 빠진 것으로 보아, 그 전에 뜬 세션이 있으면 남긴다', t => {
+test('빠진 시각 기록이 없는 기존 옛 버전은 처음 본 시각에 빠진 것으로 보아, 그 전에 뜬 세션이 있으면 남긴다', (t) => {
   const f = fixture(t)
   const old = f.version('0.9.0')
   f.version('1.0.0')
@@ -146,7 +195,7 @@ test('빠진 시각 기록이 없는 기존 옛 버전은 처음 본 시각에 �
   assert.equal(f.pruneAt(400, [350]).removed, 1)
 })
 
-test('한 번 빠졌다가 다시 설치한 버전은 갱신 때 옛 빠진 시각을 버려, 재설치 뒤에 뜬 세션이 읽는 폴더를 남긴다', async t => {
+test('한 번 빠졌다가 다시 설치한 버전은 갱신 때 옛 빠진 시각을 버려, 재설치 뒤에 뜬 세션이 읽는 폴더를 남긴다', async (t) => {
   const f = fixture(t)
   const reinstalled = f.version('1.0.0')
   // 시각 100 에 1.0.0 이 빠진 기록이 남아 있고, 그 뒤 사용자가 1.0.0 을 다시 설치했다
@@ -154,19 +203,37 @@ test('한 번 빠졌다가 다시 설치한 버전은 갱신 때 옛 빠진 시�
   f.record('1.0.0')
   // 재설치 뒤(시각 100 보다 늦게) 뜬 세션이 1.0.0 을 읽고 있다
   const started = Date.now() / 1000 - 10
-  const report = await f.run('1.2.0', () => '', undefined, () => [started])
-  assert.deepEqual(report?.results.map(row => row.result), ['success'])
+  const report = await f.run(
+    '1.2.0',
+    () => '',
+    undefined,
+    () => [started],
+  )
+  assert.deepEqual(
+    report?.results.map((row) => row.result),
+    ['success'],
+  )
   assert.ok(existsSync(reinstalled), '갱신 직전 설치 기록에 있던 1.0.0 은 이번 갱신으로 빠진 것으로 다시 세어 남아야 한다')
   const at = JSON.parse(readFileSync(f.retiredFile, 'utf8'))[reinstalled]
   assert.ok(at > started, `빠진 시각은 이번 갱신 시각이어야 한다: ${at}`)
 })
 
-test('Claude 세션의 시작 시각을 읽지 못하면 아무것도 지우지 않는다', async t => {
+test('Claude 세션의 시작 시각을 읽지 못하면 아무것도 지우지 않는다', async (t) => {
   const f = fixture(t)
   const dirs = [f.version('1.0.0'), f.version('0.9.0')]
   f.record('1.0.0')
-  const report = await f.run('1.2.0', () => '', undefined, () => { throw new Error('ps 로 Claude 세션을 읽지 못했다: 종료 코드 1') })
-  assert.deepEqual(report?.results.map(row => row.result), ['success'])
+  const report = await f.run(
+    '1.2.0',
+    () => '',
+    undefined,
+    () => {
+      throw new Error('ps 로 Claude 세션을 읽지 못했다: 종료 코드 1')
+    },
+  )
+  assert.deepEqual(
+    report?.results.map((row) => row.result),
+    ['success'],
+  )
   for (const dir of dirs) assert.ok(existsSync(dir), `${dir} 는 남아야 한다`)
   assert.deepEqual(report?.prune, { error: 'ps 로 Claude 세션을 읽지 못했다: 종료 코드 1' })
 })

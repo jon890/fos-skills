@@ -7,18 +7,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { tempDir } from '../../modules/testkit/temp.ts'
 import { REPO_ROOT } from '../lib/boundary.ts'
-import {
-  ALLOWLIST,
-  compare,
-  directReasons,
-  findSpawning,
-  isHelper,
-  listSources,
-  localImports,
-  parseAllowlist,
-  pruneAllowlist,
-  render,
-} from './check-no-process-tests.ts'
+import { ALLOWLIST, compare, directReasons, findSpawning, isHelper, listSources, localImports, parseAllowlist, pruneAllowlist, render } from './check-no-process-tests.ts'
 
 describe('직접 띄우는지', () => {
   test('node:child_process 를 값으로 import 하거나 require 하면 띄운다고 본다', () => {
@@ -60,11 +49,7 @@ describe('도우미를 거쳐 띄우는지', () => {
 
   test('상대 경로 import 를 저장소 경로로 풀고 타입만 받는 import 는 뺀다', () => {
     const source = "import { a } from '../helpers/world.ts'\nimport type { B } from './types.ts'\nexport * from './more.ts'\nimport '../setup.ts'\nimport x from 'node:fs'"
-    assert.deepEqual(localImports('skills/orch/tests/flows/a.spec.ts', source), [
-      'skills/orch/tests/helpers/world.ts',
-      'skills/orch/tests/flows/more.ts',
-      'skills/orch/tests/setup.ts',
-    ])
+    assert.deepEqual(localImports('skills/orch/tests/flows/a.spec.ts', source), ['skills/orch/tests/helpers/world.ts', 'skills/orch/tests/flows/more.ts', 'skills/orch/tests/setup.ts'])
   })
 
   test('띄우는 도우미를 import 한 테스트와 도우미를 그 도우미 경로와 함께 낸다', () => {
@@ -75,11 +60,14 @@ describe('도우미를 거쳐 띄우는지', () => {
       { path: 'x/tests/clean.spec.ts', source: "import { h } from './pure.ts'" },
       { path: 'x/tests/pure.ts', source: 'export const h = 1' },
     ])
-    assert.deepEqual([...found], [
-      ['x/tests/inner.ts', ['node:child_process']],
-      ['x/tests/outer.ts', ['x/tests/inner.ts']],
-      ['x/tests/a.spec.ts', ['x/tests/outer.ts']],
-    ])
+    assert.deepEqual(
+      [...found],
+      [
+        ['x/tests/inner.ts', ['node:child_process']],
+        ['x/tests/outer.ts', ['x/tests/inner.ts']],
+        ['x/tests/a.spec.ts', ['x/tests/outer.ts']],
+      ],
+    )
   })
 
   test('제품 코드를 거쳐 띄우는 것은 따라가지 않는다', () => {
@@ -101,7 +89,10 @@ describe('도우미를 거쳐 띄우는지', () => {
 
 describe('허용 목록 대조', () => {
   test('목록에 없는 파일이 띄우면 NEW, 목록의 파일이 더는 띄우지 않으면 STALE 로 낸다', () => {
-    const found = new Map([['a.spec.ts', ['node:child_process']], ['b.spec.ts', ['x/tests/h.ts']]])
+    const found = new Map([
+      ['a.spec.ts', ['node:child_process']],
+      ['b.spec.ts', ['x/tests/h.ts']],
+    ])
     const allowed = parseAllowlist('# 주석\n\nb.spec.ts\ngone.spec.ts\n')
     const verdict = compare(found, allowed)
     assert.deepEqual(verdict, { added: [['a.spec.ts', ['node:child_process']]], stale: ['gone.spec.ts'] })
@@ -131,7 +122,10 @@ describe('허용 목록 대조', () => {
       mkdirSync(dirname(join(root, path)), { recursive: true })
       writeFileSync(join(root, path), text)
     }
-    assert.deepEqual(listSources(root).map((f) => f.path), ['.claude/skills/b/tests/b.spec.ts', 'skills/a/tests/a.spec.ts'])
+    assert.deepEqual(
+      listSources(root).map((f) => f.path),
+      ['.claude/skills/b/tests/b.spec.ts', 'skills/a/tests/a.spec.ts'],
+    )
   })
 })
 

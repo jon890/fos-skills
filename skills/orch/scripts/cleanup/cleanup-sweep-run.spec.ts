@@ -53,7 +53,10 @@ test('실제 cleanup CLI 의 예상하지 못한 출력 예외는 종료 코드 
 })
 
 test('공유 가짜의 성공·실패·상태 변화·SWEEP pid 가 실행 파일과 같다', () => {
-  fx.processes = [{ pid: 'SWEEP', cwd: fx.repo, command: 'cleanup-sweep' }, { pid: 501, cwd: fx.repo, command: 'zsh' }]
+  fx.processes = [
+    { pid: 'SWEEP', cwd: fx.repo, command: 'cleanup-sweep' },
+    { pid: 501, cwd: fx.repo, command: 'zsh' },
+  ]
   fx.terminals = [{ handle: 'term_shell', worktreePath: fx.repo }]
   const cases: [string, string[]][] = [
     [join(fx.bin, 'gh'), ['repo', 'view']],
@@ -66,15 +69,30 @@ test('공유 가짜의 성공·실패·상태 변화·SWEEP pid 가 실행 파�
     [fx.env.DOCKER!, ['ps']],
   ]
   for (const [command, args] of cases) {
-    const reset = () => { save(); rmSync(fx.logFile, { force: true }) }
+    const reset = () => {
+      save()
+      rmSync(fx.logFile, { force: true })
+    }
     reset()
     const real = runProcess([command, ...args], { env: fx.env })
     const realState = readFileSync(fx.env.FAKE_STATE!, 'utf8')
-    const realCalls = (() => { try { return readFileSync(fx.logFile, 'utf8') } catch { return '' } })()
+    const realCalls = (() => {
+      try {
+        return readFileSync(fx.logFile, 'utf8')
+      } catch {
+        return ''
+      }
+    })()
     reset()
     assert.deepEqual(statefulRun([command, ...args], { env: fx.env }), real, command)
     assert.equal(readFileSync(fx.env.FAKE_STATE!, 'utf8'), realState, command)
-    const fakeCalls = (() => { try { return readFileSync(fx.logFile, 'utf8') } catch { return '' } })()
+    const fakeCalls = (() => {
+      try {
+        return readFileSync(fx.logFile, 'utf8')
+      } catch {
+        return ''
+      }
+    })()
     assert.equal(fakeCalls, realCalls, command)
   }
 })
@@ -133,12 +151,16 @@ test('같은 가짜 본문은 링크 경로가 달라도 같은 inode 를 쓴다
   assert.equal(statSync(a).ino, statSync(b).ino)
 })
 
-
 test('실제 CLI 와 함수 fixture 는 같은 예외 출력·종료 코드를 낸다', () => {
   const config = new URL('../lib/config.ts', import.meta.url).href
   const entries = [
     { script: SCRIPT, fixture: fileURLToPath(new URL('../../tests/fixtures/cleanup-sweep-run.ts', import.meta.url)), code: 1, prefix: 'cleanup-sweep' },
-    { script: fileURLToPath(new URL('../queue/notify-conflicts.ts', import.meta.url)), fixture: fileURLToPath(new URL('../../tests/fixtures/notify-conflicts-run.ts', import.meta.url)), code: 2, prefix: 'notify-conflicts' },
+    {
+      script: fileURLToPath(new URL('../queue/notify-conflicts.ts', import.meta.url)),
+      fixture: fileURLToPath(new URL('../../tests/fixtures/notify-conflicts-run.ts', import.meta.url)),
+      code: 2,
+      prefix: 'notify-conflicts',
+    },
   ]
   for (const name of ['Error', 'ConfigError']) {
     const preload = join(fx.tmp, `error-${name}.mjs`)
@@ -157,11 +179,15 @@ test('실제 CLI 와 함수 fixture 는 같은 예외 출력·종료 코드를 �
   }
 })
 
-
 test('실제 삭제 자식과 함수 가짜 자식의 0·1·2 출력과 종료가 같다', () => {
   const dirty = worktree('dirty-remove')
   writeFileSync(join(dirty, 'untracked.txt'), 'keep')
-  const cases: [string[], number][] = [[['--help'], 0], [[join(fx.tmp, 'missing')], 1], [['--unknown-option'], 2], [[dirty, '--wait', '0'], 1]]
+  const cases: [string[], number][] = [
+    [['--help'], 0],
+    [[join(fx.tmp, 'missing')], 1],
+    [['--unknown-option'], 2],
+    [[dirty, '--wait', '0'], 1],
+  ]
   for (const [args, code] of cases) {
     save()
     const argv = [process.execPath, '--disable-warning=ExperimentalWarning', REMOVE, ...args]

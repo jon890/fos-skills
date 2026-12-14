@@ -18,7 +18,10 @@ function node(code: string): string[] {
 test('실행 여러 개가 공유하는 한도가 긴 단독 시간 제한보다 먼저 끝난다', async () => {
   const slow = node('setTimeout(() => {}, 10000)')
   assert.throws(() => withRunDeadline(performance.now() + 100, () => run(slow)), RunDeadline)
-  await assert.rejects(withRunDeadline(performance.now() + 100, () => runAsync(slow)), RunDeadline)
+  await assert.rejects(
+    withRunDeadline(performance.now() + 100, () => runAsync(slow)),
+    RunDeadline,
+  )
   assert.equal(run(node('')).code, 0)
 })
 
@@ -45,13 +48,15 @@ describe('run', () => {
     process.env.ORCH_SPEC_KEEP = 'keep'
     process.env.ORCH_SPEC_DROP = 'drop'
     try {
-      const r = run(
-        node('const e = process.env; process.stdout.write(JSON.stringify({ keep: e.ORCH_SPEC_KEEP, drop: "ORCH_SPEC_DROP" in e, add: e.ORCH_SPEC_ADD }))'),
-        { env: { ORCH_SPEC_ADD: 'add', ORCH_SPEC_DROP: undefined } },
-      )
+      const r = run(node('const e = process.env; process.stdout.write(JSON.stringify({ keep: e.ORCH_SPEC_KEEP, drop: "ORCH_SPEC_DROP" in e, add: e.ORCH_SPEC_ADD }))'), {
+        env: { ORCH_SPEC_ADD: 'add', ORCH_SPEC_DROP: undefined },
+      })
       assert.deepEqual(JSON.parse(r.stdout), { keep: 'keep', drop: false, add: 'add' })
     } finally {
-      for (const [key, value] of [['ORCH_SPEC_KEEP', saved.keep], ['ORCH_SPEC_DROP', saved.drop]] as const) {
+      for (const [key, value] of [
+        ['ORCH_SPEC_KEEP', saved.keep],
+        ['ORCH_SPEC_DROP', saved.drop],
+      ] as const) {
         if (value === undefined) delete process.env[key]
         else process.env[key] = value
       }
@@ -140,10 +145,7 @@ describe('runAsync', () => {
     process.env.ORCH_KILL_GRACE_SEC = '1'
     t.after(() => delete process.env.ORCH_KILL_GRACE_SEC)
     const started = Date.now()
-    const r = await runAsync(
-      node('process.on("SIGTERM", () => {}); process.stdout.write("ready"); setInterval(() => {}, 1000)'),
-      { timeoutMs: 500 },
-    )
+    const r = await runAsync(node('process.on("SIGTERM", () => {}); process.stdout.write("ready"); setInterval(() => {}, 1000)'), { timeoutMs: 500 })
     const elapsed = Date.now() - started
     assert.equal(r.code, 124)
     assert.equal(r.timedOut, true)
@@ -282,16 +284,19 @@ describe('runGroup', () => {
     writeFileSync(ignore, "trap '' TERM\nsleep 30\n")
     const script = join(tmp, 'stop.mjs')
     const command = `echo $$ > ${pidFile}; sh ${ignore} >/dev/null 2>&1 & exit 0`
-    writeFileSync(script, [
-      "import { existsSync } from 'node:fs'",
-      `import { runGroup, stopChildren } from ${JSON.stringify(proc)}`,
-      `runGroup(['sh', '-c', ${JSON.stringify(command)}], { timeoutMs: 20_000 })`,
-      `while (!existsSync(${JSON.stringify(pidFile)})) await new Promise((r) => setTimeout(r, 20))`,
-      // 셸은 끝났고 runGroup 은 KILL 유예를 기다리는 중이다
-      'await new Promise((r) => setTimeout(r, 500))',
-      "await stopChildren('SIGTERM', 300)",
-      'process.exit(0)',
-    ].join('\n'))
+    writeFileSync(
+      script,
+      [
+        "import { existsSync } from 'node:fs'",
+        `import { runGroup, stopChildren } from ${JSON.stringify(proc)}`,
+        `runGroup(['sh', '-c', ${JSON.stringify(command)}], { timeoutMs: 20_000 })`,
+        `while (!existsSync(${JSON.stringify(pidFile)})) await new Promise((r) => setTimeout(r, 20))`,
+        // 셸은 끝났고 runGroup 은 KILL 유예를 기다리는 중이다
+        'await new Promise((r) => setTimeout(r, 500))',
+        "await stopChildren('SIGTERM', 300)",
+        'process.exit(0)',
+      ].join('\n'),
+    )
     const done = spawnSync(NODE, [script], { encoding: 'utf8', env: { ...process.env, ORCH_KILL_GRACE_SEC: '10' }, timeout: 20_000 })
     assert.equal(done.status, 0, done.stderr)
     const group = Number(readFileSync(pidFile, 'utf8').trim())

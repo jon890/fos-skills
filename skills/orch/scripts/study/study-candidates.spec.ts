@@ -193,8 +193,7 @@ describe('worker 가 워크트리에서 적을 때', () => {
     const wtB = join(repo, 'wt-b')
     git(repo, 'worktree', 'add', '-q', '-b', 'a', wtA)
     git(repo, 'worktree', 'add', '-q', '-b', 'b', wtB)
-    const add = (cwd: string, slug: string, topic: string) =>
-      runAt(cwd, 'add', '--slug', slug, '--topic', topic, '--question', 'q', '--origin', 'o', '--memo', '네 기준 근거')
+    const add = (cwd: string, slug: string, topic: string) => runAt(cwd, 'add', '--slug', slug, '--topic', topic, '--question', 'q', '--origin', 'o', '--memo', '네 기준 근거')
 
     let r = add(wtA, 'optimistic-locking', '낙관적 잠금')
     assert.equal(r.code, 0, r.stderr)
@@ -219,7 +218,12 @@ describe('migrate', () => {
   }
 
   test('줄마다 파일을 만들고 상태는 그대로, 적은 날은 옛 파일의 수정 날짜로 적고 옛 파일을 휴지통으로 옮긴다', () => {
-    const legacy = seed('candidates.md', readFileSync(FIXTURE, 'utf8').replace('| shadow 비교 배포 | ', '| shadow 비교 배포 \\| 대조 | ').replace(/\| 후보 \|\n\| 여러 서버/, '| 리뷰함: 다시 나온다 |\n| 여러 서버'))
+    const legacy = seed(
+      'candidates.md',
+      readFileSync(FIXTURE, 'utf8')
+        .replace('| shadow 비교 배포 | ', '| shadow 비교 배포 \\| 대조 | ')
+        .replace(/\| 후보 \|\n\| 여러 서버/, '| 리뷰함: 다시 나온다 |\n| 여러 서버'),
+    )
     const mtime = new Date(2026, 10, 1, 12, 0, 0)
     utimesSync(legacy, mtime, mtime)
     const r = run('migrate', ...slugArgs(), '--trash', trash)

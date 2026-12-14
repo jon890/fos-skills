@@ -17,7 +17,9 @@ beforeEach(() => {
   // 이 머신의 Codex 계정 폴더 설정이 갱신 명령을 바꾸지 않게 지운다
   delete process.env.CODEX_HOME
 })
-afterEach(() => { process.env = saved })
+afterEach(() => {
+  process.env = saved
+})
 
 function installed(version: string): void {
   process.env.CODEX_BIN = linkBin(tmp, 'codex', `console.log('codex-cli ${version}')`)

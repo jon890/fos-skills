@@ -43,7 +43,12 @@ export function ghTickOffline(): boolean {
 const serverResponse = (text: string): boolean => /\bHTTP(?:\/\d(?:\.\d)?)?\s+[1-5]\d{2}\b|(?:^|:\s+)GraphQL:/im.test(text)
 
 export function ghTransportError(text: string): boolean {
-  return !serverResponse(text) && /(?:^|:\s+)(?:error connecting to\s+\S+|dial (?:tcp|udp)\b|proxyconnect tcp\b|lookup \S+.*(?:no such host|server misbehaving)|connect: (?:connection refused|no route to host|network is unreachable)|(?:i\/o|TLS handshake) timeout|context deadline exceeded\b|net\/http: request canceled.*Timeout|connection reset\b|read tcp.*connection reset by peer)/im.test(text)
+  return (
+    !serverResponse(text) &&
+    /(?:^|:\s+)(?:error connecting to\s+\S+|dial (?:tcp|udp)\b|proxyconnect tcp\b|lookup \S+.*(?:no such host|server misbehaving)|connect: (?:connection refused|no route to host|network is unreachable)|(?:i\/o|TLS handshake) timeout|context deadline exceeded\b|net\/http: request canceled.*Timeout|connection reset\b|read tcp.*connection reset by peer)/im.test(
+      text,
+    )
+  )
 }
 
 export function ghTransportFailed(result: RunResult): boolean {
@@ -57,8 +62,13 @@ export function ghNetworkObservations(): GhNetworkObservation[] {
   const marker = failureMarker()
   if (!marker) return []
   try {
-    return readFileSync(`${marker}.jsonl`, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line))
-  } catch { return [] }
+    return readFileSync(`${marker}.jsonl`, 'utf8')
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+  } catch {
+    return []
+  }
 }
 
 export function recordGhNetworkResult(result: RunResult, host: string): void {
@@ -67,10 +77,18 @@ export function recordGhNetworkResult(result: RunResult, host: string): void {
   const error = result.stderr || result.stdout
   const failed = ghTransportFailed(result)
   if (failed) {
-    try { mkdirSync(marker) } catch { /* 이미 표시했거나 틱이 끝나 폴더가 사라졌다. */ }
+    try {
+      mkdirSync(marker)
+    } catch {
+      /* 이미 표시했거나 틱이 끝나 폴더가 사라졌다. */
+    }
   }
   if (failed || result.code === 0 || serverResponse(error)) {
     const observation: GhNetworkObservation = { host: host.toLowerCase(), failed }
-    try { appendFileSync(`${marker}.jsonl`, JSON.stringify(observation) + '\n') } catch { /* 틱이 끝났다 */ }
+    try {
+      appendFileSync(`${marker}.jsonl`, JSON.stringify(observation) + '\n')
+    } catch {
+      /* 틱이 끝났다 */
+    }
   }
 }

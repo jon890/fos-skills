@@ -213,7 +213,13 @@ function tableRows(rules: string): { terms: string[]; advice: string }[] {
     if (TABLE_RULE_ROW.test(line) || TABLE_HEADER_ROW.test(line)) continue
     const cells = line.split('|')
     const column = cells[1].replace(PARENTHESIZED, ' ')
-    rows.push({ terms: column.split('/').map((part) => pyStrip(part)).filter(Boolean), advice: pyStrip(cells[3] ?? '') })
+    rows.push({
+      terms: column
+        .split('/')
+        .map((part) => pyStrip(part))
+        .filter(Boolean),
+      advice: pyStrip(cells[3] ?? ''),
+    })
   }
   return rows
 }
@@ -351,7 +357,10 @@ function loadAllow(path: string): string[] {
       entries.add(text)
     }
     // 길이는 코드 포인트 수다. 같은 길이는 먼저 들어온 차례를 지킨다
-    allowCache.set(allowFile, [...entries].sort((a, b) => pyLen(b) - pyLen(a)))
+    allowCache.set(
+      allowFile,
+      [...entries].sort((a, b) => pyLen(b) - pyLen(a)),
+    )
   }
   return allowCache.get(allowFile) as string[]
 }

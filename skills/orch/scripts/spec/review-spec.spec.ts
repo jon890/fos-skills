@@ -23,17 +23,36 @@ let repo: string, specs: string, memory: MemorySpec, env: NodeJS.ProcessEnv
 const VIEW = { number: 262, title: 'fix: 변경 조각 형식을 검사한다', url: 'https://github.com/o/r/pull/262', headRefName: 'fix/precommit', state: 'OPEN' }
 
 const row = (dispatch: string, branch: string, agent: string, at: string, extra: Partial<LaunchHistory> = {}): LaunchHistory => ({
-  dispatch, terminal: null, worktree: repo, run: 'R', branch, agent, model: agent === 'codex' ? 'gpt-6.1-sol' : 'claude-sonnet-5-5', effort: 'medium',
-  at, title: null, row: null, retry_of: null, ...extra,
+  dispatch,
+  terminal: null,
+  worktree: repo,
+  run: 'R',
+  branch,
+  agent,
+  model: agent === 'codex' ? 'gpt-6.1-sol' : 'claude-sonnet-5-5',
+  effort: 'medium',
+  at,
+  title: null,
+  row: null,
+  retry_of: null,
+  ...extra,
 })
 
-beforeEach(t => {
+beforeEach((t) => {
   repo = tempDir('review-spec-', t)
-  specs = join(repo, 'specs'); mkdirSync(specs)
+  specs = join(repo, 'specs')
+  mkdirSync(specs)
   spawnSync('git', ['init', '-q', repo])
   memory = { state: { prs: { 262: VIEW } } }
-  env = { ...process.env, ORCH_DIR: join(repo, '.orch'), GIT_CEILING_DIRECTORIES: repo, ORCH_GH_CACHE: '0',
-    GITHUB_MEMORY: join(repo, 'memory.json'), GITHUB_MEMORY_CALLS: join(repo, 'memory-calls'), FAKE_GH_CALLS: join(repo, 'gh-argv') }
+  env = {
+    ...process.env,
+    ORCH_DIR: join(repo, '.orch'),
+    GIT_CEILING_DIRECTORIES: repo,
+    ORCH_GH_CACHE: '0',
+    GITHUB_MEMORY: join(repo, 'memory.json'),
+    GITHUB_MEMORY_CALLS: join(repo, 'memory-calls'),
+    FAKE_GH_CALLS: join(repo, 'gh-argv'),
+  }
 })
 afterEach(() => {})
 
@@ -45,7 +64,7 @@ function make(...args: string[]) {
   return { code: done.status, stdout: done.stdout.trim(), stderr: done.stderr }
 }
 // 마지막 실행에서 메모리 모델이 받은 GitHub 호출
-const ghCalls = () => existsSync(env.GITHUB_MEMORY_CALLS!) ? readFileSync(env.GITHUB_MEMORY_CALLS!, 'utf8') : ''
+const ghCalls = () => (existsSync(env.GITHUB_MEMORY_CALLS!) ? readFileSync(env.GITHUB_MEMORY_CALLS!, 'utf8') : '')
 const file = () => join(specs, 'spec-review-pr-262.md')
 
 test('믿는 봇을 설정하면 봇 이름을 보여 주며 코디네이터가 요청하면 리뷰 지시서를 만든다', () => {
@@ -101,11 +120,22 @@ test('구현 worker 가 Codex 면 Claude 리뷰이고 가장 늦은 구현 행�
 })
 test('REQ6: 리뷰는 지시서나 차례의 제공자 대신 실제 구현 제공자의 반대쪽을 고른다', () => {
   const from = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
-  recordHistory(repo, row('d1', 'fix/precommit', 'codex', '2026-11-10T00:00:00Z', {
-    effective: { agent: 'claude', model: 'opus', modelId: 'claude-opus-5-5', alternation: {
-      grade: 'opus', agent: 'codex', reason: '번갈아: opus 차례', from,
-    } },
-  }))
+  recordHistory(
+    repo,
+    row('d1', 'fix/precommit', 'codex', '2026-11-10T00:00:00Z', {
+      effective: {
+        agent: 'claude',
+        model: 'opus',
+        modelId: 'claude-opus-5-5',
+        alternation: {
+          grade: 'opus',
+          agent: 'codex',
+          reason: '번갈아: opus 차례',
+          from,
+        },
+      },
+    }),
+  )
   const r = make('262')
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /impl=claude\/claude-opus-5-5 review=codex\/gpt-6\.2-sol\/medium/)
@@ -138,11 +168,13 @@ test('만든 지시서는 spec-lint 가 막지 않고 남은 자리표시는 채
   assert.equal((lint.stderr + lint.stdout).match(/채움: 자리표시가 남았다/g)?.length, 2)
   writeFileSync(file(), readFileSync(file(), 'utf8').replace(/\{\{채울 것:[^}]*\}\}/g, '채웠다'))
   const filled = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', LINT, '--repo', repo, file()], { env, encoding: 'utf8' })
-  assert.equal(filled.status, 0); assert.doesNotMatch(filled.stderr + filled.stdout, /채움:/)
+  assert.equal(filled.status, 0)
+  assert.doesNotMatch(filled.stderr + filled.stdout, /채움:/)
 })
 test('이력에 구현 worker 가 없으면 만들지 않고 --impl-agent 로 알리면 만든다', () => {
   const missing = make('262')
-  assert.equal(missing.code, 1); assert.match(missing.stdout, /^REVIEW-SPEC-FAIL 구현 worker 를 이력에서 찾지 못했다.*--impl-agent/)
+  assert.equal(missing.code, 1)
+  assert.match(missing.stdout, /^REVIEW-SPEC-FAIL 구현 worker 를 이력에서 찾지 못했다.*--impl-agent/)
   assert.equal(existsSync(file()), false)
   const given = make('262', '--impl-agent', 'claude')
   assert.equal(given.code, 0, given.stdout + given.stderr)
@@ -154,7 +186,8 @@ test('있는 파일은 --force 없이 덮지 않는다', () => {
   assert.equal(make('262').code, 0)
   writeFileSync(file(), '채운 배경')
   const again = make('262')
-  assert.equal(again.code, 1); assert.match(again.stdout, new RegExp(`^REVIEW-SPEC-EXISTS ${file()}$`))
+  assert.equal(again.code, 1)
+  assert.match(again.stdout, new RegExp(`^REVIEW-SPEC-EXISTS ${file()}$`))
   assert.equal(readFileSync(file(), 'utf8'), '채운 배경')
   assert.equal(make('262', '--force').code, 0)
   assert.equal(reviewPrOfSpec(readFileSync(file(), 'utf8')), 262)
@@ -165,9 +198,11 @@ test('닫힌 PR 은 경고하고, PR 을 읽지 못하거나 번호가 틀리면
   assert.match(make('262', '--out', join(specs, 'spec-review-pr-262-2.md')).stdout, /^REVIEW-SPEC-WARN PR #262 의 상태가 MERGED 다$/m)
   memory = { state: { prs: {} }, failures: { 'pulls.viewJson': [{ kind: 'exit', code: 1, stderr: 'no pull requests found' }] } }
   const failed = make('262', '--force')
-  assert.equal(failed.code, 1); assert.match(failed.stdout, /^REVIEW-SPEC-FAIL PR #262 를 읽지 못했다/)
+  assert.equal(failed.code, 1)
+  assert.match(failed.stdout, /^REVIEW-SPEC-FAIL PR #262 를 읽지 못했다/)
   const bad = make('abc')
-  assert.equal(bad.code, 2); assert.match(bad.stderr, /PR 번호 하나를 준다/)
+  assert.equal(bad.code, 2)
+  assert.match(bad.stderr, /PR 번호 하나를 준다/)
 })
 test('지원하지 않는 제공자는 고르지 않고 틀에 모르는 자리표시가 있으면 만들지 않는다', () => {
   assert.equal(reviewerFor('cursor'), null)

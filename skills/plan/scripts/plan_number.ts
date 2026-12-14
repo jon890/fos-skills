@@ -77,7 +77,7 @@ function parseArgs(argv: string[]): Args | number {
     }
     return value
   }
-  for (let i = 0; i < argv.length; ) {
+  for (let i = 0; i < argv.length;) {
     const arg = argv[i]
     if (arg === '--tasks-dir' || arg === '--prefix' || arg === '--name-regex') {
       const value = valueOf(arg, argv[i + 1])

@@ -93,7 +93,8 @@ function trashDir(given: string | undefined): string {
 
 type Session = { repos: string[]; args: Args; workers: WorkerRow[]; terminals: Terminal[]; log: Log; brief: boolean; tally: { removed: number; kept: number } }
 export async function prepareSession(argv: string[]): Promise<Session | { code: number }> {
-  const options = { ...MAIN_GUARD_OPTIONS,
+  const options = {
+    ...MAIN_GUARD_OPTIONS,
     repo: { type: 'string', multiple: true },
     base: { type: 'string' },
     run: { type: 'string' },
@@ -147,12 +148,13 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
   }
   const repos = [...new Set<string>(values.repo.map((repo) => realPath(repo)))]
   const guardWorktrees = new Map<string, Set<string>>()
-  if (values.apply) for (const repo of repos) {
-    const gate = guardWrite(repo, 'cleanup sweep', values['not-main'], { sweepRun: values.run })
-    if (gate.code !== 0) return { code: gate.code }
-    if (gate.worktrees) guardWorktrees.set(repo, gate.worktrees)
-    if (gate.ownerRun && !values.run) run = gate.ownerRun
-  }
+  if (values.apply)
+    for (const repo of repos) {
+      const gate = guardWrite(repo, 'cleanup sweep', values['not-main'], { sweepRun: values.run })
+      if (gate.code !== 0) return { code: gate.code }
+      if (gate.worktrees) guardWorktrees.set(repo, gate.worktrees)
+      if (gate.ownerRun && !values.run) run = gate.ownerRun
+    }
   // 짧은 출력은 줄마다 sweepLine 으로 바꾸고 끝에 SWEEP 줄을 낸다(output.ts 파일 맨 위 설명의 「짧은 출력」)
   const brief = short()
   const tally = { removed: 0, kept: 0 }
@@ -183,8 +185,7 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
   } catch (e) {
     err(`cleanup-sweep: 띄우기 대기 목록을 읽지 못해 지시서와 PR 본문을 남긴다: ${(e as Error).message}`)
   }
-  const protectQueued = (live: Set<string> | null): Set<string> | null =>
-    live === null || queued === null ? null : new Set([...live, ...queued])
+  const protectQueued = (live: Set<string> | null): Set<string> | null => (live === null || queued === null ? null : new Set([...live, ...queued]))
   // 루프가 만든 임시 폴더는 같은 틱의 Run 정리끼리만 공유한다. 삭제 직전 forWorktree 는 여전히 새로 조회한다.
   const cacheDir = process.env.ORCH_SWEEP_CACHE
   const snapshot = workerSnapshot(cacheDir ? join(cacheDir, 'workers.json') : undefined)
@@ -200,33 +201,38 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
           }
         }
       }
-    } catch { /* 틱 목록이 없으면 필요한 Run 을 직접 읽는다 */ }
+    } catch {
+      /* 틱 목록이 없으면 필요한 Run 을 직접 읽는다 */
+    }
   }
   let globalSpecs: Promise<Set<string> | null> | undefined
-  const allLiveWorkerSpecs = () => globalSpecs ??= (async () => {
-    const file = cacheDir ? join(cacheDir, 'specs.json') : null
-    if (file) {
+  const allLiveWorkerSpecs = () =>
+    (globalSpecs ??= (async () => {
+      const file = cacheDir ? join(cacheDir, 'specs.json') : null
+      if (file) {
+        try {
+          const value: unknown = JSON.parse(readFileSync(file, 'utf8'))
+          if (value === null) return null
+          if (Array.isArray(value) && value.every((path) => typeof path === 'string')) return new Set<string>(value)
+        } catch {
+          /* 같은 틱에서 처음 확인한다 */
+        }
+      }
+      let live: Set<string> | null
       try {
-        const value: unknown = JSON.parse(readFileSync(file, 'utf8'))
-        if (value === null) return null
-        if (Array.isArray(value) && value.every((path) => typeof path === 'string')) return new Set<string>(value)
-      } catch { /* 같은 틱에서 처음 확인한다 */ }
-    }
-    let live: Set<string> | null
-    try {
-      const workers = await snapshot.all()
-      const runs = await snapshot.runIds()
-      live = allLiveSpecPaths(runs ? { runs, workers } : undefined)
-    } catch (e) {
-      if (!(e instanceof LookupError)) throw e
-      live = null
-    }
-    if (file) {
-      writeFileSync(`${file}.tmp`, JSON.stringify(live === null ? null : [...live]))
-      renameSync(`${file}.tmp`, file)
-    }
-    return live
-  })()
+        const workers = await snapshot.all()
+        const runs = await snapshot.runIds()
+        live = allLiveSpecPaths(runs ? { runs, workers } : undefined)
+      } catch (e) {
+        if (!(e instanceof LookupError)) throw e
+        live = null
+      }
+      if (file) {
+        writeFileSync(`${file}.tmp`, JSON.stringify(live === null ? null : [...live]))
+        renameSync(`${file}.tmp`, file)
+      }
+      return live
+    })())
   const args: Args = {
     base: values.base ?? '',
     guardWorktrees,
@@ -254,7 +260,7 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
   let workersKnown = !run
   if (run) {
     try {
-      workers = supplied ?? await runWorkers(run)
+      workers = supplied ?? (await runWorkers(run))
       workersKnown = true
       snapshot.seedRun(run, workers)
     } catch (e) {

@@ -55,7 +55,10 @@ describe('block-cross-mac 훅', () => {
   })
 
   test('원격 지정 없는 reply 는 받은편지함의 보낸 쪽이 다른 맥이면 막고 같은 맥이면 통과한다', () => {
-    fx.inbox = [{ id: 'msg_local', from: 'term_worker' }, { id: 'msg_remote', from: 'term_far on peer-device' }]
+    fx.inbox = [
+      { id: 'msg_local', from: 'term_worker' },
+      { id: 'msg_remote', from: 'term_far on peer-device' },
+    ]
     try {
       assert.equal(decide('orca orchestration reply --id msg_local --body 그렇게 한다').decision, 'pass')
       const blocked = decide('orca orchestration reply --id msg_remote --body 회사자료')
@@ -92,14 +95,24 @@ describe('block-cross-mac 훅', () => {
   })
 
   test('Bash 가 아닌 도구와 읽지 못한 입력은 통과한다', () => {
-    assert.equal(inFixture(fx, {}, () => hookOutput('not json')), '')
-    assert.equal(inFixture(fx, {}, () => hookOutput(JSON.stringify({ tool_name: 'Write', tool_input: { file_path: 'x' }, cwd: fx.repo }))), '')
+    assert.equal(
+      inFixture(fx, {}, () => hookOutput('not json')),
+      '',
+    )
+    assert.equal(
+      inFixture(fx, {}, () => hookOutput(JSON.stringify({ tool_name: 'Write', tool_input: { file_path: 'x' }, cwd: fx.repo }))),
+      '',
+    )
   })
 
   test('hooks.json 의 PreToolUse(Bash) 와 SessionStart 에 등록돼 있다', () => {
     const data = JSON.parse(readFileSync(HOOKS_JSON, 'utf8'))
     const bash = data.hooks.PreToolUse.find((g: { matcher: string }) => g.matcher === 'Bash')
     assert.ok(bash.hooks.some((h: { command: string }) => h.command.includes('skills/orch/hooks/block-cross-mac.ts')))
-    assert.ok(data.hooks.SessionStart.some((g: { matcher?: string; hooks: Array<{ command: string }> }) => g.matcher === undefined && g.hooks.some((h) => h.command.includes('skills/orch/hooks/multi-mac-env.ts'))))
+    assert.ok(
+      data.hooks.SessionStart.some(
+        (g: { matcher?: string; hooks: Array<{ command: string }> }) => g.matcher === undefined && g.hooks.some((h) => h.command.includes('skills/orch/hooks/multi-mac-env.ts')),
+      ),
+    )
   })
 })

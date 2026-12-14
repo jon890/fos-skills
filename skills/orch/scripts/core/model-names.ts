@@ -15,7 +15,10 @@ export const CLAUDE_FAMILIES: readonly string[] = ['opus', 'sonnet', 'haiku', 'f
 export type ModelName = { provider: 'codex' | 'claude'; family: string; generation: number[] | null }
 
 export const FAMILY_IDS: Readonly<Record<string, string>> = {
-  opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5', fable: 'claude-fable-5-2',
+  opus: 'claude-opus-5-5',
+  sonnet: 'claude-sonnet-5-5',
+  haiku: 'claude-haiku-5-5',
+  fable: 'claude-fable-5-2',
 }
 
 export function canonicalModel(model: string | null | undefined): string | null {
@@ -53,19 +56,16 @@ export function sameFamily(a: string | null | undefined, b: string | null | unde
   return !!left && !!right && left.provider === right.provider && left.family === right.family
 }
 
-export const canonicalEffort = (effort: string | null | undefined): string | null =>
-  !effort || effort === '기본' ? null : effort
+export const canonicalEffort = (effort: string | null | undefined): string | null => (!effort || effort === '기본' ? null : effort)
 
 type CandidateWorker = { agent: string | null; model: string | null; effort: string | null }
 
 export function sameCandidate(a: CandidateWorker, b: CandidateWorker): boolean {
-  return a.agent === b.agent && canonicalModel(a.model) === canonicalModel(b.model)
-    && canonicalEffort(a.effort) === canonicalEffort(b.effort)
+  return a.agent === b.agent && canonicalModel(a.model) === canonicalModel(b.model) && canonicalEffort(a.effort) === canonicalEffort(b.effort)
 }
 
 // 모델은 같은 계열이면 세대가 달라도 같은 worker 로 본다. 띄울 때 launch-worker 가 그 계열의 최신 세대로 바꾼다(lib/accounts/model-generation.ts).
 // 계열을 모르는 모델(grok 같은 것)은 모델 ID 가 같아야 한다
-export function sameWorker(a: { agent: string | null; model: string | null; effort: string | null },
-  b: { agent: string | null; model: string | null; effort: string | null }): boolean {
+export function sameWorker(a: { agent: string | null; model: string | null; effort: string | null }, b: { agent: string | null; model: string | null; effort: string | null }): boolean {
   return a.agent === b.agent && sameFamily(a.model, b.model) && a.effort === b.effort
 }

@@ -62,7 +62,8 @@ export function pyReadText(path: string): string {
 }
 
 // str.isdigit: 십진 숫자(Nd)와 위첨자·원문자처럼 숫자 성질이 Digit 인 글자. 뒤쪽은 int() 가 못 읽는다
-const DIGIT_ONLY = '\\u00b2\\u00b3\\u00b9\\u2070\\u2074-\\u2079\\u2080-\\u2089\\u2460-\\u2468\\u2474-\\u247c\\u2488-\\u2490\\u24ea\\u24f5-\\u24fd\\u24ff\\u2776-\\u277e\\u2780-\\u2788\\u278a-\\u2792\\u1369-\\u1371'
+const DIGIT_ONLY =
+  '\\u00b2\\u00b3\\u00b9\\u2070\\u2074-\\u2079\\u2080-\\u2089\\u2460-\\u2468\\u2474-\\u247c\\u2488-\\u2490\\u24ea\\u24f5-\\u24fd\\u24ff\\u2776-\\u277e\\u2780-\\u2788\\u278a-\\u2792\\u1369-\\u1371'
 const IS_DIGIT = new RegExp(`^[\\p{Nd}${DIGIT_ONLY}]+$`, 'u')
 
 export const isDigit = (text: string): boolean => IS_DIGIT.test(text)

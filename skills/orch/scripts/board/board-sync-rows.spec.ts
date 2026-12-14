@@ -55,13 +55,39 @@ describe('사람 차례만 남은 항목', () => {
     ])
     assert.equal(got.code, 0, got.result.stderr)
     const expectStatus: Record<string, string> = {
-      ask: 'wait', user: 'wait', reply: 'wait', bare: 'wait', baddate: 'wait', badevent: 'wait',
-      openpr: 'doing', closedpr: 'wait', unknown: 'doing', working: 'doing', plain: 'doing', auto: 'doing',
-      future: 'doing', event: 'doing', mixed: 'doing',
-      stay: 'wait', 'back-worker': 'doing', 'back-tree': 'doing', 'back-plain': 'doing', 'back-auto': 'doing',
-      'stay-future': 'wait', 'stay-event': 'wait', 'stay-merge': 'wait',
-      decide: 'decide', tagged: 'doing', finished: 'done', todo: 'todo', goal: 'wait',
-      noprogress: 'wait', progress: 'doing', 'unknown-wait': 'wait', closing: 'wait', 'only-past': 'doing',
+      ask: 'wait',
+      user: 'wait',
+      reply: 'wait',
+      bare: 'wait',
+      baddate: 'wait',
+      badevent: 'wait',
+      openpr: 'doing',
+      closedpr: 'wait',
+      unknown: 'doing',
+      working: 'doing',
+      plain: 'doing',
+      auto: 'doing',
+      future: 'doing',
+      event: 'doing',
+      mixed: 'doing',
+      stay: 'wait',
+      'back-worker': 'doing',
+      'back-tree': 'doing',
+      'back-plain': 'doing',
+      'back-auto': 'doing',
+      'stay-future': 'wait',
+      'stay-event': 'wait',
+      'stay-merge': 'wait',
+      decide: 'decide',
+      tagged: 'doing',
+      finished: 'done',
+      todo: 'todo',
+      goal: 'wait',
+      noprogress: 'wait',
+      progress: 'doing',
+      'unknown-wait': 'wait',
+      closing: 'wait',
+      'only-past': 'doing',
     }
     for (const [id, status] of Object.entries(expectStatus)) assert.equal(got.board[id].status, status, id)
     assert.match(got.result.stdout, /ask 는 열린 단계가 모두 사람 차례이고 살아 있는 worker 와 열린 PR 이 없어 wait 로 바꾼다/)
@@ -178,9 +204,7 @@ describe('사람 차례만 남은 항목', () => {
 
   test('살아 있는 worker 가 있으면 doing', () => {
     states['11'] = { state: 'OPEN', isDraft: true }
-    const got = sync([
-      { id: 'live', status: 'wait', pr: 11, details: [step('1. [wait: 회신] 답', false), step('2. 구현', false)], workers: [worker('impl', 'w', 'd-live')] },
-    ])
+    const got = sync([{ id: 'live', status: 'wait', pr: 11, details: [step('1. [wait: 회신] 답', false), step('2. 구현', false)], workers: [worker('impl', 'w', 'd-live')] }])
     assert.equal(got.code, 0, got.result.stderr)
     assert.equal(got.board.live.status, 'doing')
   })
@@ -201,13 +225,19 @@ describe('사람 차례만 남은 항목', () => {
   test('목록에 draft 가 없는 새로 연결한 PR 은 pr view 의 draft 를 따른다', () => {
     states['21'] = { state: 'OPEN', isDraft: true }
     states['22'] = { state: 'OPEN', isDraft: false }
-    const got = sync([
-      { id: 'draft', status: 'wait', branch: 'feat/draft', details: line('1. [wait: 회신] 답') },
-      { id: 'ready', status: 'wait', branch: 'feat/ready', details: line('1. [wait: 회신] 답') },
-    ], ['--open-prs', JSON.stringify([
-      { number: 21, headRefName: 'feat/draft', title: '초안' },
-      { number: 22, headRefName: 'feat/ready', title: '준비' },
-    ])])
+    const got = sync(
+      [
+        { id: 'draft', status: 'wait', branch: 'feat/draft', details: line('1. [wait: 회신] 답') },
+        { id: 'ready', status: 'wait', branch: 'feat/ready', details: line('1. [wait: 회신] 답') },
+      ],
+      [
+        '--open-prs',
+        JSON.stringify([
+          { number: 21, headRefName: 'feat/draft', title: '초안' },
+          { number: 22, headRefName: 'feat/ready', title: '준비' },
+        ]),
+      ],
+    )
     assert.equal(got.code, 0, got.result.stderr)
     assert.equal(got.board.draft.pr, 21, 'draft-pr')
     assert.equal(got.board.ready.pr, 22, 'ready-pr')
@@ -218,9 +248,15 @@ describe('사람 차례만 남은 항목', () => {
   test('기능 머지 틱은 doing 으로 남고, 다음 틱에 사람 차례만 남으면 wait 가 된다', () => {
     states['77'] = 'MERGED'
     mergeCommit('77')
-    const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
+    const item = {
+      id: 'a',
+      status: 'doing',
+      feature: 'docs/features/a',
+      'feature-repo': tmp,
+      pr: 77,
       workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
-      details: [step('1. 기능 technical-design', false)] }
+      details: [step('1. 기능 technical-design', false)],
+    }
     const first = sync([item])
     assert.equal(first.code, 0, first.result.stderr)
     assert.equal(first.board.a.status, 'doing')
@@ -236,9 +272,15 @@ describe('사람 차례만 남은 항목', () => {
 // 여기부터 PR 줄(docs/features/board-feature-pr-rows 의 REQ2, REQ6). 설계 머지의 PR 나눔 표로 줄을 만들고 줄의 PR 머지를 반영한다
 const ROW_SPEC = ['# 기능', '', '## 요구사항과 인수 조건', '', '| ID | 요구사항 | 인수 조건 |', '| --- | --- | --- |', '| REQ1 | 저장 | 저장된다 |', '| REQ2 | 화면 | 보인다 |', ''].join('\n')
 const rowDesign = (...rows: string[]) => ['# 설계', '', '## PR 나눔', '', '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', ...rows, ''].join('\n')
-const designWorkerItem = () => ({ id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
+const designWorkerItem = () => ({
+  id: 'a',
+  status: 'doing',
+  feature: 'docs/features/a',
+  'feature-repo': tmp,
+  pr: 77,
   workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
-  details: [step('1. 기능 technical-design', false)] })
+  details: [step('1. 기능 technical-design', false)],
+})
 const rowsOf = (item: Json) => (item['pr-rows'] ?? []) as { id: string; number: number | null; name: string; status: string; prs: { number: number; merged?: boolean }[] }[]
 // 설계 PR #77 이 머지돼 PR 줄 둘(저장, 화면)이 생긴 보드
 function boardWithRows(): Json {
@@ -255,7 +297,13 @@ test('PR 나눔 표가 있는 설계 PR 이 머지되면 표의 PR 마다 줄이
   const got = sync([designWorkerItem()])
   assert.equal(got.code, 0, got.result.stderr)
   assert.match(got.result.stdout, /^BOARD-PR-ROWS a created PR1 저장, PR2 화면$/m)
-  assert.deepEqual(rowsOf(got.board.a).map((row) => [row.number, row.name, row.status]), [[1, '저장', '계획 전'], [2, '화면', '차례 전']])
+  assert.deepEqual(
+    rowsOf(got.board.a).map((row) => [row.number, row.name, row.status]),
+    [
+      [1, '저장', '계획 전'],
+      [2, '화면', '차례 전'],
+    ],
+  )
   assert.deepEqual(got.board.a.details, [step('1. 기능 technical-design', true)])
   assert.equal(got.board.a['pr-rows-design'], commit)
   assert.equal(got.board.a['merged-pr'], 77)
@@ -270,7 +318,10 @@ test('표가 하나짜리여도 PR 줄 하나가 생기고, 표가 없는 설계
   states['77'] = 'MERGED'
   mergeCommit('77', { 'docs/features/a/spec.md': ROW_SPEC, 'docs/features/a/design.md': rowDesign('| 1 | 전체 | REQ1, REQ2 | - |') })
   const one = sync([designWorkerItem()])
-  assert.deepEqual(rowsOf(one.board.a).map((row) => row.name), ['전체'])
+  assert.deepEqual(
+    rowsOf(one.board.a).map((row) => row.name),
+    ['전체'],
+  )
   states['78'] = 'MERGED'
   mergeCommit('78', { 'docs/features/b/spec.md': ROW_SPEC, 'docs/features/b/design.md': '# 설계\n\n## 검증 전략\n\n본다.\n' })
   const none = sync([{ ...designWorkerItem(), id: 'b', feature: 'docs/features/b', pr: 78, workers: [{ worktree: 'old', role: 'impl', pr: 78, 'feature-steps': '1', status: 'done' }] }])
@@ -294,7 +345,10 @@ for (const scenario of [
     const result = sync([entry])
     assert.equal(result.code, 0, result.result.stderr)
     const saved = result.board.a
-    assert.deepEqual(rowsOf(saved).map((row) => row.status), scenario.second ? ['머지됨', '계획 전'] : ['머지됨'])
+    assert.deepEqual(
+      rowsOf(saved).map((row) => row.status),
+      scenario.second ? ['머지됨', '계획 전'] : ['머지됨'],
+    )
     assert.deepEqual(rowsOf(saved)[0].prs, [{ repo: tmp, number: 77, merged: true }])
     assert.equal(saved.status, scenario.status)
     assert.equal(saved['feature-final-pr'], scenario.status === 'done' ? 77 : undefined)
@@ -317,7 +371,10 @@ test('PR 나눔 표가 깨졌거나 머지 커밋을 읽지 못하면 그 항목
   // 다음 틱에 정상으로 읽으면 줄이 생긴다
   mergeCommit('77', { 'docs/features/a/design.md': rowDesign('| 1 | 저장 | REQ1, REQ2 | - |') })
   const fixed = sync([designWorkerItem()])
-  assert.deepEqual(rowsOf(fixed.board.a).map((row) => row.name), ['저장'])
+  assert.deepEqual(
+    rowsOf(fixed.board.a).map((row) => row.name),
+    ['저장'],
+  )
 })
 
 test('PR 줄에 배정된 worker 의 브랜치에 열린 PR 은 그 줄에 걸리고, 머지되면 줄이 머지됨이 되고 다음 줄의 차례가 온다', () => {
@@ -327,13 +384,19 @@ test('PR 줄에 배정된 worker 의 브랜치에 열린 PR 은 그 줄에 걸�
   states.list = [{ number: 101, headRefName: 'feat/save', state: 'OPEN' }]
   const linked = sync([item], ['--open-prs', JSON.stringify([{ number: 101, headRefName: 'feat/save', title: 'x' }])])
   assert.equal(linked.code, 0, linked.result.stderr)
-  assert.deepEqual(rowsOf(linked.board.a)[0].prs.map((pr) => pr.number), [101])
+  assert.deepEqual(
+    rowsOf(linked.board.a)[0].prs.map((pr) => pr.number),
+    [101],
+  )
   states['101'] = 'MERGED'
   states.list = []
   const merged = sync([linked.board.a])
   assert.equal(merged.code, 0, merged.result.stderr)
   const rows = rowsOf(merged.board.a)
-  assert.deepEqual(rows.map((row) => row.status), ['머지됨', '계획 전'])
+  assert.deepEqual(
+    rows.map((row) => row.status),
+    ['머지됨', '계획 전'],
+  )
   assert.equal(merged.board.a['merged-pr'], '77, 101')
   assert.equal(merged.board.a.status, 'doing')
   assert.equal((merged.board.a['auto-undo'] as Json).pr, '101')
@@ -347,7 +410,10 @@ test('항목의 pr 칸에 먼저 적힌 PR 도 PR 줄에 배정된 worker 의 �
   states.list = [{ number: 101, headRefName: 'feat/save', state: 'OPEN' }]
   const linked = sync([item], ['--open-prs', JSON.stringify([{ number: 101, headRefName: 'feat/save', title: 'x' }])])
   assert.equal(linked.code, 0, linked.result.stderr)
-  assert.deepEqual(rowsOf(linked.board.a)[0].prs.map((pr) => pr.number), [101])
+  assert.deepEqual(
+    rowsOf(linked.board.a)[0].prs.map((pr) => pr.number),
+    [101],
+  )
 })
 
 test('PR 줄 worker 의 PR 을 처음 찾았을 때 이미 머지돼 있어도 항목을 끝내지 않고, 다음 실행에서 그 줄만 머지됨으로 바꾼다', () => {
@@ -358,10 +424,16 @@ test('PR 줄 worker 의 PR 을 처음 찾았을 때 이미 머지돼 있어도 �
   const first = sync([item])
   assert.equal(first.code, 0, first.result.stderr)
   assert.equal(first.board.a.status, 'doing')
-  assert.deepEqual(rowsOf(first.board.a)[0].prs.map((pr) => pr.number), [101])
+  assert.deepEqual(
+    rowsOf(first.board.a)[0].prs.map((pr) => pr.number),
+    [101],
+  )
   const second = sync([first.board.a])
   assert.equal(second.code, 0, second.result.stderr)
-  assert.deepEqual(rowsOf(second.board.a).map((row) => row.status), ['머지됨', '계획 전'])
+  assert.deepEqual(
+    rowsOf(second.board.a).map((row) => row.status),
+    ['머지됨', '계획 전'],
+  )
   assert.equal(second.board.a.status, 'doing')
 })
 
@@ -375,7 +447,10 @@ test('표에서 줄이 빠져 배정이 풀린 worker 의 PR 이 머지돼도 �
   got = sync([got.board.a])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a.status, 'doing')
-  assert.deepEqual(rowsOf(got.board.a).map((row) => row.status), ['계획 전', '차례 전'])
+  assert.deepEqual(
+    rowsOf(got.board.a).map((row) => row.status),
+    ['계획 전', '차례 전'],
+  )
   assert.match(got.result.stdout, /^BOARD-SYNC-SKIP a pr-row-unlinked: 머지된 PR #101 /m)
 })
 
@@ -384,13 +459,19 @@ test('어느 줄에도 걸리지 않은 머지 PR 이 앞에 있어도 PR 줄에
   const rows = rowsOf(item)
   rows[0].prs = [{ number: 102 }]
   item.pr = '101, 102'
-  item.workers = [...(item.workers as Json[]), { ...worker('impl', 'w0', 'd0', { branch: 'feat/old', pr: 101, status: 'done' }), 'pr-row-lost': true },
-    { ...worker('impl', 'w1', 'd1', { branch: 'feat/save', pr: 102, status: 'done' }), 'pr-row': 'r1' }]
+  item.workers = [
+    ...(item.workers as Json[]),
+    { ...worker('impl', 'w0', 'd0', { branch: 'feat/old', pr: 101, status: 'done' }), 'pr-row-lost': true },
+    { ...worker('impl', 'w1', 'd1', { branch: 'feat/save', pr: 102, status: 'done' }), 'pr-row': 'r1' },
+  ]
   states['101'] = 'MERGED'
   states['102'] = 'MERGED'
   const got = sync([item])
   assert.equal(got.code, 0, got.result.stderr)
-  assert.deepEqual(rowsOf(got.board.a).map((row) => row.status), ['머지됨', '계획 전'])
+  assert.deepEqual(
+    rowsOf(got.board.a).map((row) => row.status),
+    ['머지됨', '계획 전'],
+  )
   assert.match(got.result.stdout, /BOARD-SYNC-SKIP a pr-row-unlinked: 머지된 PR #101/)
   assert.equal(got.board.a.status, 'doing')
 })
@@ -407,7 +488,10 @@ test('마지막 PR 줄의 PR 이 머지되면 항목이 done 이 된다', () => 
   states['102'] = 'MERGED'
   const got = sync([item])
   assert.equal(got.code, 0, got.result.stderr)
-  assert.deepEqual(rowsOf(got.board.a).map((row) => row.status), ['머지됨', '머지됨'])
+  assert.deepEqual(
+    rowsOf(got.board.a).map((row) => row.status),
+    ['머지됨', '머지됨'],
+  )
   assert.equal(got.board.a.status, 'done')
 })
 
@@ -424,7 +508,10 @@ test('마지막 PR 줄이 머지될 때 일반 단계가 남아 있으면 doing 
   states['102'] = 'MERGED'
   const merged = sync([item])
   assert.equal(merged.code, 0, merged.result.stderr)
-  assert.deepEqual(rowsOf(merged.board.a).map((row) => row.status), ['머지됨', '머지됨'])
+  assert.deepEqual(
+    rowsOf(merged.board.a).map((row) => row.status),
+    ['머지됨', '머지됨'],
+  )
   assert.equal(merged.board.a.status, 'doing')
   const left = merged.board.a
   left.details = (left.details as Json[]).map((one) => ({ ...one, done: true }))

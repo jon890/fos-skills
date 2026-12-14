@@ -49,28 +49,32 @@ export function fakeOrca(state: OrcaState = {}): FakeOrca {
   const fake: FakeOrca = {
     state,
     calls,
-    runner: (refuse) => (argv, opts = {}) => {
-      if (basename(argv[0]) !== 'orca' && argv[0] !== process.env.ORCA) return refuse(argv, opts)
-      const args = argv.slice(1)
-      calls.push(args)
-      const st = fake.state
-      if (st.fail) return fail('offline\n')
-      const sub = args[1]
-      if (sub === 'send') return st.send_fail ? fail('send offline\n') : reply({ message: { id: 'notice' } })
-      if (sub === 'run-current') return reply({ run: st.bound ? { id: st.bound } : null })
-      if (sub === 'check' && args.includes('--all') && args.some((a) => a.split(',').includes('status'))) return reply({ messages: st.statuses ?? [] })
-      if (sub === 'check' && args.includes('--all')) return reply({ messages: st.messages ?? [] })
-      if (sub === 'check') return reply({ messages: [] })
-      if (sub === 'task-list') return reply({ tasks: st.tasks ?? [] })
-      if (sub === 'worker-list') return reply({ workers: st.workers ?? [], page: {} })
-      if (sub === 'run-list') return reply({ runs: st.runs ?? [] })
-      if (args[0] === 'repo' && sub === 'list') return reply({ repos: st.repos ?? [] })
-      if (args[0] === 'terminal' && sub === 'list') return reply({ terminals: st.terminals ?? [] })
-      return reply({})
-    },
+    runner:
+      (refuse) =>
+      (argv, opts = {}) => {
+        if (basename(argv[0]) !== 'orca' && argv[0] !== process.env.ORCA) return refuse(argv, opts)
+        const args = argv.slice(1)
+        calls.push(args)
+        const st = fake.state
+        if (st.fail) return fail('offline\n')
+        const sub = args[1]
+        if (sub === 'send') return st.send_fail ? fail('send offline\n') : reply({ message: { id: 'notice' } })
+        if (sub === 'run-current') return reply({ run: st.bound ? { id: st.bound } : null })
+        if (sub === 'check' && args.includes('--all') && args.some((a) => a.split(',').includes('status'))) return reply({ messages: st.statuses ?? [] })
+        if (sub === 'check' && args.includes('--all')) return reply({ messages: st.messages ?? [] })
+        if (sub === 'check') return reply({ messages: [] })
+        if (sub === 'task-list') return reply({ tasks: st.tasks ?? [] })
+        if (sub === 'worker-list') return reply({ workers: st.workers ?? [], page: {} })
+        if (sub === 'run-list') return reply({ runs: st.runs ?? [] })
+        if (args[0] === 'repo' && sub === 'list') return reply({ repos: st.repos ?? [] })
+        if (args[0] === 'terminal' && sub === 'list') return reply({ terminals: st.terminals ?? [] })
+        return reply({})
+      },
     // orca send 로 보낸 알림. payload 의 kind 와 본문
-    sent: () => calls.flatMap((args) => args[1] === 'send' && args.includes('--payload')
-      ? [{ kind: (JSON.parse(args[args.indexOf('--payload') + 1]) as Json).kind, text: args[args.indexOf('--body') + 1] }] : []),
+    sent: () =>
+      calls.flatMap((args) =>
+        args[1] === 'send' && args.includes('--payload') ? [{ kind: (JSON.parse(args[args.indexOf('--payload') + 1]) as Json).kind, text: args[args.indexOf('--body') + 1] }] : [],
+      ),
   }
   return fake
 }
@@ -115,13 +119,21 @@ export const inProcessTick: TickRunner = async (args) => {
   const err = process.stderr.write
   let stdout = ''
   let stderr = ''
-  const text = (data: string | Uint8Array) => typeof data === 'string' ? data : Buffer.from(data).toString()
+  const text = (data: string | Uint8Array) => (typeof data === 'string' ? data : Buffer.from(data).toString())
   const done = (rest: unknown[]) => {
     const callback = rest.find((value) => typeof value === 'function') as (() => void) | undefined
     if (callback) queueMicrotask(callback)
   }
-  process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => { stdout += text(data); done(rest); return true }) as typeof out
-  process.stderr.write = ((data: string | Uint8Array, ...rest: unknown[]) => { stderr += text(data); done(rest); return true }) as typeof err
+  process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => {
+    stdout += text(data)
+    done(rest)
+    return true
+  }) as typeof out
+  process.stderr.write = ((data: string | Uint8Array, ...rest: unknown[]) => {
+    stderr += text(data)
+    done(rest)
+    return true
+  }) as typeof err
   const savedExitCode = process.exitCode
   let code: number
   try {
@@ -134,7 +146,9 @@ export const inProcessTick: TickRunner = async (args) => {
     process.stderr.write = err
     process.exitCode = savedExitCode
     setLogFile(savedLog)
-    process.env.ORCH_CONTEXT = Object.entries(savedContext).map(([key, value]) => `${key}=${value}`).join(' ')
+    process.env.ORCH_CONTEXT = Object.entries(savedContext)
+      .map(([key, value]) => `${key}=${value}`)
+      .join(' ')
     process.env.ORCH_OUTPUT = savedOutput
     takeEntrySignals()
   }

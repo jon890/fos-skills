@@ -68,12 +68,7 @@ function explicit(command: Command, args: string[], name: ContextName): boolean 
   return (command.explicit[name] ?? []).some((re) => joined.some((a) => re.test(a)))
 }
 
-export function fillContext(
-  command: Command,
-  args: string[],
-  cwd: string,
-  opts: { orcaTimeoutMs?: number; ackTimeoutMs?: number } = {},
-): Filled | { error: string } {
+export function fillContext(command: Command, args: string[], cwd: string, opts: { orcaTimeoutMs?: number; ackTimeoutMs?: number } = {}): Filled | { error: string } {
   const wanted = command.context.filter((c) => !command.skip(args).includes(c))
   if (command.passthrough || wanted.length === 0) return { args, note: null, sources: {} }
   for (const token of beforeDashes(args)) {

@@ -5,17 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
-import {
-  ensure,
-  FILES,
-  legacyPaths,
-  makeParent,
-  NAMES,
-  orchDir,
-  pathOf,
-  requireMigrated,
-  warnLegacy,
-} from './paths.ts'
+import { ensure, FILES, legacyPaths, makeParent, NAMES, orchDir, pathOf, requireMigrated, warnLegacy } from './paths.ts'
 import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 // CI 에는 git 작성자 설정이 없어 커밋이 실패하고, 로컬의 전역 설정은 결과를 바꿀 수 있어 둘 다 고정한다.
@@ -191,7 +181,12 @@ describe('ensure 와 makeParent', () => {
     ensure('queue', repo)
     const file = join(repo, '.git/info/exclude')
     // 줄을 지워도 다시 더하지 않으면 git 에 다시 묻지 않은 것이다. 다음 명령이 더한다(lib/paths.ts 의 ensureIgnored 위 주석)
-    writeFileSync(file, exclude().filter((line) => line !== '/.orch/').join('\n'))
+    writeFileSync(
+      file,
+      exclude()
+        .filter((line) => line !== '/.orch/')
+        .join('\n'),
+    )
     ensure('state', repo)
     assert.ok(!exclude().includes('/.orch/'))
   })

@@ -9,7 +9,10 @@ test('한 프로세스에서 모델 목록을 한 번만 조회하고 읽을 수
   const dir = tempDir('model-check-', t)
   const bin = join(dir, 'codex')
   const count = join(dir, 'calls')
-  writeFileSync(bin, `#!/bin/sh\necho called >> '${count}'\nprintf '%s' '{"models":[{"slug":"bad","visibility":"hide"},{"slug":"gpt-6-sol","visibility":"list","supported_reasoning_levels":[{"effort":"low"}]}]}'\n`)
+  writeFileSync(
+    bin,
+    `#!/bin/sh\necho called >> '${count}'\nprintf '%s' '{"models":[{"slug":"bad","visibility":"hide"},{"slug":"gpt-6-sol","visibility":"list","supported_reasoning_levels":[{"effort":"low"}]}]}'\n`,
+  )
   chmodSync(bin, 0o755)
   const previous = process.env.CODEX_BIN
   process.env.CODEX_BIN = bin

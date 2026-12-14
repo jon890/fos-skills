@@ -28,9 +28,10 @@ export function openPrSelection(args: string[]) {
 function snapshotRows(stdout: string) {
   try {
     const rows: unknown = JSON.parse(stdout)
-    if (Array.isArray(rows) && rows.every((row) => isObject(row) && Number.isSafeInteger(row.number) &&
-        typeof row.headRefName === 'string' && typeof row.baseRefName === 'string')) return rows
-  } catch { /* 형식이 다르면 기존 인자로 다시 조회한다. */ }
+    if (Array.isArray(rows) && rows.every((row) => isObject(row) && Number.isSafeInteger(row.number) && typeof row.headRefName === 'string' && typeof row.baseRefName === 'string')) return rows
+  } catch {
+    /* 형식이 다르면 기존 인자로 다시 조회한다. */
+  }
   return null
 }
 
