@@ -1,7 +1,8 @@
 // remote.ts 가 스크립트와 입력을 묶어 보내고, 잠금 실패와 접속 실패를 스크립트 실패와 나누는지 본다(스펙 REQ5, REQ7, REQ12).
 // 프로세스를 띄우지 않는다. 가짜 tar 는 묶을 폴더의 파일을 JSON 으로 내고, 가짜 ssh 는 그 묶음을 받아 홈서버 쪽 동작을 흉내 낸다.
 //   - 받은 셸 본문을 읽어 remoteScript 로 다시 만든 것과 같은지 확인한다(본문 꼴은 '잠금이 있으면...' 테스트가 따로 본다)
-//   - 묶음을 임시 폴더에 풀고 그 폴더에서 스크립트의 main 을 부른다. 잠금이 있으면 FOS_INFRA_LOCK_HELD=1 을 준다
+//   - 묶음에 스크립트가 import 를 따라간 파일이 모두 원본과 같은 내용으로 있는지 본다
+//   - 묶음을 임시 폴더에 풀고 그 폴더에서 스크립트의 main 을 부른다(모듈은 체크아웃 원본이다). 잠금이 있으면 FOS_INFRA_LOCK_HELD=1 을 준다
 //   - FAKE_SSH_CODE 가 있으면 접속하지 못한 것처럼 그 코드로 끝나고, FAKE_FLOCK_BUSY=1 이면 잠금을 얻지 못해 75 로 끝난다
 // mktemp, trap, flock 같은 셸과 운영체제 동작 자체는 확인하지 않는다.
 
@@ -11,7 +12,7 @@ import { dirname, join, relative } from 'node:path'
 import { describe, test } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { Sandbox, write } from './helpers.ts'
-import { runMain, type BuiltinCall, type BuiltinReply } from './host.ts'
+import { runMain, SCRIPTS_DIR, type BuiltinCall, type BuiltinReply } from './host.ts'
 import { okClearance } from './hs-helpers.ts'
 import { importClosure, LOCK_FAILED, remoteScript } from '../scripts/remote.ts'
 
@@ -61,7 +62,13 @@ function fakeSsh({ args, env, input }: BuiltinCall): BuiltinReply {
       mkdirSync(dirname(join(dir, rel)), { recursive: true })
       writeFileSync(join(dir, rel), text)
     }
-    assert.ok(existsSync(join(dir, 'scripts', script)), '보낸 묶음에 스크립트가 있다')
+    // 스크립트는 체크아웃 원본으로 부르므로, 홈서버에서 풀린 사본이 상대 import 를 모두 묶음 안에서 찾는지 여기서 본다
+    const skillDir = join(SCRIPTS_DIR, '..')
+    for (const rel of importClosure(join(SCRIPTS_DIR, script))) {
+      assert.ok(existsSync(join(dir, rel)), `보낸 묶음에 ${rel} 이 있다`)
+      assert.equal(readFileSync(join(dir, rel), 'utf8'), readFileSync(join(skillDir, rel), 'utf8'), `보낸 ${rel} 이 원본과 같다`)
+    }
+    assert.equal(readFileSync(join(dir, 'package.json'), 'utf8'), '{ "type": "module" }\n', '묶음이 ES module 로 읽힌다')
     const done = runMain(script.replace(/\.ts$/, ''), last.slice(2), { cwd: dir, env: { ...env, ...(lock ? { FOS_INFRA_LOCK_HELD: '1' } : {}) } })
     return { code: done.code ?? 1, stdout: done.stdout, stderr: done.stderr }
   } finally {
