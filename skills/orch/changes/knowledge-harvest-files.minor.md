@@ -1,1 +1,0 @@
-- `from-workers/knowledge/` 에 파일로 남은 지식을 세션 마무리 점검에 보이고, `orch knowledge moved` 와 `orch knowledge harvest` 로 옮김을 표시하고 조회한다. 옮기지 않은 파일이 있는 동안 정리가 그 폴더를 옮기지 않는다.
