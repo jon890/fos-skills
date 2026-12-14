@@ -1,1 +1,0 @@
-- design 행에 `gpt-6.3-astra` `medium` 을 Codex 후보로 더해 머지 기록으로 지금 후보와 비교합니다.
