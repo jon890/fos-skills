@@ -23,7 +23,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, posix, resolve } from 'node:path'
 import { isMainModule } from '../lib/is-main.ts'
-import { scanLiterals } from './check-subcommand-tests.ts'
+import { scanLiterals } from './scan-literals.ts'
 
 export const ALLOWLIST = 'scripts/test-runner/no-process-allowlist.txt'
 
