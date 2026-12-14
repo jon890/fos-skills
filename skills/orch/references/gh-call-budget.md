@@ -50,8 +50,9 @@ GraphQL 은 인자에 직접 쓴 query 만 캐시한다. mutation 이거나 quer
 
 ## 한도 초과 공유 표시
 
-한 호출이 GitHub API 한도 초과로 실패하면 orch 작업 폴더의 `state/gh/rate-limit.json` 에 호스트와 자원(`graphql`, `core`, `search`)마다 초기화 시각을 적는다.
-그 시각까지 같은 저장소의 orch 프로세스는 같은 호스트와 자원의 gh 호출을 실행하지 않고 `RATE-LIMITED <ISO 시각>` 으로 시작하는 오류로 바로 끝낸다.
+한 호출이 GitHub API 한도 초과로 실패하면 orch 작업 폴더의 `state/gh/rate-limit.json` 에 인증 주체, 호스트, 자원(`graphql`, `core`, `search`)마다 초기화 시각을 적는다.
+인증 주체는 `GH_TOKEN`, `GH_CONFIG_DIR` 같은 인증 환경 변수의 해시라, 다른 계정으로 바꾼 호출은 표시에 걸리지 않는다.
+그 시각까지 같은 저장소의 orch 프로세스는 같은 인증 주체, 호스트, 자원의 gh 호출을 실행하지 않고 `RATE-LIMITED <ISO 시각>` 으로 시작하는 오류로 바로 끝낸다.
 한도가 바닥난 뒤에도 루프, 머지 큐, 예약이 계속 불러 한도가 풀리자마자 다시 바닥나는 일을 막고, 부른 쪽에 다시 시도할 시각을 주려는 것이다.
 
 - 캐시 적중은 표시가 있어도 그대로 돌려준다. GraphQL 한도가 바닥나도 REST(`core`) 조회는 부른다.

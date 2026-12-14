@@ -122,9 +122,9 @@ export type BudgetOptions = {
   refresh?: boolean
   // 지금 막 끝난 PR 을 찾는 목록은 과거 이력 TTL 을 쓰지 않는다.
   prHistory?: boolean
-  // 한도 초과 공유 표시(lib/github/gh-rate-limit.ts)의 키. host 는 API 호스트 이름이다.
+  // 한도 초과 공유 표시(lib/github/gh-rate-limit.ts)의 키. account 는 accountKey, host 는 API 호스트 이름이다.
   // resetLookup 은 오류에 초기화 시각이 없을 때 자원의 초기화 시각을 읽는다(`gh api rate_limit`). 주지 않으면 표시를 읽지도 쓰지도 않는다
-  limit?: { host: string; resource: string; resetLookup?: (resource: string) => number | undefined }
+  limit?: { account: string; host: string; resource: string; resetLookup?: (resource: string) => number | undefined }
 }
 
 export function budgetGh(args: string[], repo: string, identity: unknown, execute: () => RunResult, options: BudgetOptions = {}): RateLimitedResult {
@@ -182,7 +182,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       } catch { /* 없거나 깨진 캐시는 새로 읽는다. */ }
     }
     // 실행하지 않을 쓰기는 캐시를 비우지 않는다. 비우면 표시가 풀릴 때까지 캐시로 답하던 조회까지 실패한다
-    const mark = limit ? activeMark(readMarks(root), limit.host, limit.resource, Date.now()) : null
+    const mark = limit ? activeMark(readMarks(root), limit.account, limit.host, limit.resource, Date.now()) : null
     if (mark) {
       limited = true
       return result = rateLimitedResult(mark)
@@ -229,6 +229,6 @@ function markRateLimit(root: string, limit: NonNullable<BudgetOptions['limit']>,
   const now = Date.now()
   const resource = headerResource(text) ?? limit.resource
   const until = markUntil(headerResetAt(text, now) ?? limit.resetLookup?.(resource), now)
-  recordMark(root, { host: limit.host, resource, until, at: now }, now)
+  recordMark(root, { account: limit.account, host: limit.host, resource, until, at: now }, now)
   return { ...result, stderr: `${rateLimitedLine(until)}\n${result.stderr}`, rateLimitedUntil: until }
 }

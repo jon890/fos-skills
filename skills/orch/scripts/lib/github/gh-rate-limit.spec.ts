@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
-  activeMark, exemptFromMark, headerResetAt, headerResource, markUntil, MAX_MARK_MS, mergeMarks, rateLimitApiReset, rateLimitedAt,
+  accountKey, activeMark, exemptFromMark, headerResetAt, headerResource, markUntil, MAX_MARK_MS, mergeMarks, rateLimitApiReset, rateLimitedAt,
   rateLimitedResult, rateLimitOutput, readMarks, recordMark, UNKNOWN_RESET_MS,
 } from './gh-rate-limit.ts'
 
@@ -39,18 +39,19 @@ test('초기화 시각을 모르면 짧게, 너무 멀면 한 시간까지만 �
   assert.equal(markUntil(NOW + 1000, NOW), NOW + 1000)
 })
 
-test('표시는 같은 호스트와 자원에만 걸리고 지난 표시는 합칠 때 빠진다', () => {
-  const graphql = { host: 'github.com', resource: 'graphql', until: NOW + 1000, at: NOW }
-  const old = { host: 'github.com', resource: 'core', until: NOW - 1, at: NOW - 5000 }
+test('표시는 같은 인증 주체, 호스트, 자원에만 걸리고 지난 표시는 합칠 때 빠진다', () => {
+  const graphql = { account: 'a', host: 'github.com', resource: 'graphql', until: NOW + 1000, at: NOW }
+  const old = { account: 'a', host: 'github.com', resource: 'core', until: NOW - 1, at: NOW - 5000 }
   const marks = mergeMarks([old], { ...graphql, host: 'GitHub.com' }, NOW)
   assert.deepEqual(marks, [graphql])
-  assert.deepEqual(activeMark(marks, 'GITHUB.COM', 'graphql', NOW), graphql)
-  assert.equal(activeMark(marks, 'github.com', 'core', NOW), null)
-  assert.equal(activeMark(marks, 'github.com', 'graphql', NOW + 1000), null)
+  assert.deepEqual(activeMark(marks, 'a', 'GITHUB.COM', 'graphql', NOW), graphql)
+  assert.equal(activeMark(marks, 'a', 'github.com', 'core', NOW), null)
+  assert.equal(activeMark(marks, 'a', 'github.com', 'graphql', NOW + 1000), null)
+  assert.equal(activeMark(marks, 'b', 'github.com', 'graphql', NOW), null, '다른 계정은 표시에 걸리지 않는다')
 })
 
 test('건너뛴 호출의 결과는 RATE-LIMITED 시각을 첫 낱말로 내고 기존 한도 판정도 한도 초과로 읽는다', () => {
-  const result = rateLimitedResult({ host: 'github.com', resource: 'graphql', until: NOW + 1000, at: NOW })
+  const result = rateLimitedResult({ account: 'a', host: 'github.com', resource: 'graphql', until: NOW + 1000, at: NOW })
   assert.equal(result.code, 1)
   assert.equal(result.rateLimitedUntil, NOW + 1000)
   assert.match(result.stderr, /^RATE-LIMITED 2026-12-14T02:03:01\.000Z graphql: /)
@@ -68,8 +69,16 @@ test('표시 파일은 프로세스 사이에 나눠 읽고 깨진 파일은 빈
   const root = mkdtempSync(join(tmpdir(), 'gh-rate-limit-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   assert.deepEqual(readMarks(root), [])
-  const mark = { host: 'github.com', resource: 'graphql', until: NOW + 1000, at: NOW }
+  const mark = { account: 'a', host: 'github.com', resource: 'graphql', until: NOW + 1000, at: NOW }
   recordMark(root, mark, NOW)
   recordMark(root, { ...mark, resource: 'core' }, NOW)
   assert.deepEqual(readMarks(root), [mark, { ...mark, resource: 'core' }])
+})
+
+test('인증 주체 식별자는 토큰이 다르면 다르고 토큰 원문을 담지 않는다', () => {
+  const one = accountKey({ GH_TOKEN: 'secret-one' })
+  assert.notEqual(one, accountKey({ GH_TOKEN: 'secret-two' }))
+  assert.notEqual(one, accountKey({ GH_CONFIG_DIR: '/other' }))
+  assert.equal(one, accountKey({ GH_TOKEN: 'secret-one', PATH: '/bin' }))
+  assert.doesNotMatch(one, /secret/)
 })

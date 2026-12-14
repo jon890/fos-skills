@@ -330,7 +330,7 @@ test('한도 초과를 받으면 초기화 시각까지 같은 자원 호출을 
   delete process.env.ORCH_GH_CACHE_TTL_SECONDS
   const reset = Date.now() + 20 * 60_000
   const lookups: string[] = []
-  const limit = { host: 'github.com', resource: 'graphql', resetLookup: (resource: string) => { lookups.push(resource); return reset } }
+  const limit = { account: 'me', host: 'github.com', resource: 'graphql', resetLookup: (resource: string) => { lookups.push(resource); return reset } }
   let calls = 0
   const list = (stdout: string) => budgetGh(['pr', 'list', '--json', 'number'], repo, 'same', () => {
     calls++
@@ -364,11 +364,17 @@ test('한도 초과를 받으면 초기화 시각까지 같은 자원 호출을 
   }, { limit: { ...limit, resource: 'core' } })
   assert.equal(rest.code, 0, 'GraphQL 한도가 바닥나도 REST(core)는 부른다')
   assert.equal(calls, 3)
+  const other = budgetGh(['pr', 'view', '8', '--json', 'state'], repo, 'other', () => {
+    calls++
+    return { code: 0, stdout: '{}', stderr: '', timedOut: false }
+  }, { limit: { ...limit, account: 'other' } })
+  assert.equal(other.code, 0, '다른 계정의 호출은 표시에 걸리지 않는다')
+  assert.equal(calls, 4)
 
   const logs = readdirSync(join(repo, '.orch/state/gh/logs'))
   const rows = logs.flatMap((file) => readFileSync(join(repo, '.orch/state/gh/logs', file), 'utf8').trim().split('\n').map((line) => JSON.parse(line)))
   assert.ok(rows.every((row) => row.caller === 'queue reserve'), JSON.stringify(rows))
-  assert.deepEqual(rows.map((row) => row.rateLimited === true), [false, false, true, false, true, false, false])
+  assert.deepEqual(rows.map((row) => row.rateLimited === true), [false, false, true, false, true, false, false, false])
 
   process.env.ORCH_GH_CACHE = '0'
   calls = 0
