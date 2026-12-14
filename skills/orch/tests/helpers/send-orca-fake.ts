@@ -9,7 +9,7 @@
 //     orchestration inbox --terminal dispatch:<d>    그 dispatch 의 답 메일함. 비어 있다
 //     orchestration run-current                      currentRun 을 적었을 때만 받는다
 //     terminal list                                   terminals 를 적었을 때만 받는다
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { withoutFollowUpTurn } from '../../scripts/core/follow-up-turn.ts'
 
@@ -68,6 +68,8 @@ if (/^#!.*\\bnode\\b/.test(source) && !/^import /m.test(source)) {
 export type SendOrca = {
   // ORCA 로 줄 실행 파일
   orca: string
+  // 같은 뜻을 이 프로세스에서 답한다. 덧씌우기가 받지 않는 명령이면 null 이다(inner 로 넘길 자리). 프로세스를 띄우지 않는 테스트가 쓴다
+  answer(argv: string[]): { code: number; stdout: string; stderr: string; timedOut: false } | null
   // 상태를 바꾼다. dispatches 는 통째로 바뀐다
   set(state: SendState): void
   // 받은 send 와 reply
@@ -85,6 +87,7 @@ export function sendOrca(dir: string, inner: string | null, state: SendState = {
   set(state)
   return {
     orca,
+    answer: (argv) => answer(JSON.parse(readFileSync(file, 'utf8')) as SendState, argv, (line) => appendFileSync(log, JSON.stringify(line) + '\n')),
     set,
     sent: () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Sent) : [],
   }
@@ -93,4 +96,38 @@ export function sendOrca(dir: string, inner: string | null, state: SendState = {
 // 보낸 본문은 send-to-worker 가 끝에 후속 턴 세 줄을 붙인다. 테스트는 앞의 본문만 본다
 export function bodyOf(sent: Sent): string {
   return withoutFollowUpTurn(sent.body)
+}
+
+// 위 script 와 같은 뜻의 함수. 둘을 함께 고친다
+function answer(state: SendState, raw: string[], record: (sent: Sent) => void): { code: number; stdout: string; stderr: string; timedOut: false } | null {
+  const args = raw.filter((a) => a !== '--json' && a !== '--full')
+  const opt = (name: string) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] : null }
+  const is = (a: string, b: string) => args[0] === a && args[1] === b
+  const print = (body: unknown, code = 0) => ({ code, stdout: JSON.stringify(body) + '\n', stderr: '', timedOut: false as const })
+  const sent = (kind: Sent['kind'], to: string | null) => record({ kind, to: to ?? '', subject: opt('--subject'), body: opt('--body') ?? '', run: opt('--run'), from: opt('--from'), id: opt('--id') })
+  const dispatchOf = (to: string | null) => to && to.startsWith('dispatch:') && state.dispatches[to.slice(9)] ? to.slice(9) : null
+  const shown = opt('--dispatch')
+  if (is('orchestration', 'worker-show') && shown && state.dispatches[shown] && state.dispatches[shown].show !== false) {
+    const d = state.dispatches[shown]
+    return print({ ok: true, result: {
+      dispatch: { id: shown, status: d.status, runId: d.run || '', assigneeHandle: d.handle || '' },
+      worker: { worktreeId: d.worktree ? 'repo::' + d.worktree : '', agentTerminalHandle: d.handle || '', startOptions: { agent: d.agent || 'claude' } },
+      terminalResource: {},
+    } })
+  }
+  const target = dispatchOf(opt('--to'))
+  if (is('orchestration', 'send') && target) {
+    const d = state.dispatches[target]
+    if (d.sendFail) return print({ ok: false, error: { code: 'send_failed', message: 'fake send failed' } }, 1)
+    sent('send', opt('--to'))
+    return print({ ok: true, result: d.receipt || { message: { id: 'msg_sent' } } })
+  }
+  if (is('orchestration', 'reply') && (state.replyTo || []).some((id) => id === '*' || id === opt('--id'))) {
+    sent('reply', opt('--id'))
+    return print({ ok: true, result: { message: { id: 'msg_reply' } } })
+  }
+  if (is('orchestration', 'inbox') && dispatchOf(opt('--terminal'))) return print({ ok: true, result: { messages: [] } })
+  if (is('orchestration', 'run-current') && 'currentRun' in state) return print({ ok: true, result: { runId: state.currentRun } })
+  if (is('terminal', 'list') && Array.isArray(state.terminals)) return print({ ok: true, result: { terminals: state.terminals.map((handle) => ({ handle, connected: true })) } })
+  return null
 }
