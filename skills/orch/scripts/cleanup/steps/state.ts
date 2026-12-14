@@ -19,6 +19,7 @@ import { readRecords } from '../../lib/distribution/handoff-records.ts'
 import { relayCleanupCandidates } from '../../lib/distribution/relay-records.ts'
 import { LookupError } from '../../lib/cleanup/ownership.ts'
 import { orchDir, pathOf } from '../../lib/paths.ts'
+import { harvestKeep } from '../../lib/records/knowledge-harvest.ts'
 import { claimFile } from '../../lib/queue/pr-claim.ts'
 import { pruneMerged } from '../../lib/pr/pr-lookup.ts'
 import { pidFileAlive } from '../../lib/process.ts'
@@ -160,8 +161,11 @@ function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDa
   if (!directory(dir)) return
   const lookup = lookupOf(repo)
   const worktrees = new Set(state.listed.map(([worktree]) => basename(worktree)))
+  // 옮기지 않은 지식 파일이 있으면 from-workers/knowledge 를 남긴다(docs/features/knowledge-harvest/design.md 「지식 파일 거두기」)
+  const { keep, warning } = harvestKeep(orchDir(repo))
+  if (warning) log(warning)
   try {
-    const candidates = handoffCandidates(dir, { now, days: handoffDays, worktrees, prStates: (numbers) => lookup.states(numbers) })
+    const candidates = handoffCandidates(dir, { now, days: handoffDays, worktrees, prStates: (numbers) => lookup.states(numbers), keep })
     trashRetained(ctx, candidates, 'from-workers 산출물', 'from-workers 산출물을', 'from-workers', handoffDays)
   } catch (e) {
     if (!(e instanceof LookupError)) throw e
