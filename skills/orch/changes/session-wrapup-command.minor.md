@@ -1,0 +1,2 @@
+- 새 명령 `orch session wrapup [--force]` 가 끝난 워크트리를 정리하고, 이 Run 에 남은 worker, 머지 큐, 마무리가 없으면 이 Run 의 상주 루프를 끈다
+- 출력은 남은 일, 오류와 끊김 worker, 정리 결과, 루프 상태, 다른 Run 의 남은 일 묶음이고 종료 코드로 BUSY(3), UNBOUND(4)를 구분한다
