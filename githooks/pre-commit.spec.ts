@@ -53,6 +53,24 @@ if (args[0] === '--version') {
 `, { mode: 0o755 })
 }
 
+function fakeOxfmt() {
+  writeFileSync(join(bin, 'oxfmt'), `#!${process.execPath}
+const { readFileSync } = process.getBuiltinModule('node:fs')
+const args = process.argv.slice(2)
+if (args[0] === '--version') {
+  console.log('Version: 0.82.0')
+} else {
+  const expected = ['--config', '.oxfmtrc.json', '--check', '--no-error-on-unmatched-pattern', '--', './nested/has space.mjs']
+  if (JSON.stringify(args) !== JSON.stringify(expected)) process.exit(2)
+  if (JSON.parse(readFileSync(args[1], 'utf8')).semi !== false) process.exit(2)
+  if (readFileSync(args.at(-1), 'utf8') === 'export const value=1;\\n') {
+    console.error('스테이징된 파일의 포맷이 맞지 않는다')
+    process.exitCode = 1
+  }
+}
+`, { mode: 0o755 })
+}
+
 describe('pre-commit 훅', () => {
   beforeEach(() => {
     repo = tempDir('pre-commit-')
@@ -122,6 +140,37 @@ describe('pre-commit 훅', () => {
     assert.equal(write('nested/has space.ts', '수정한 내용\n').code, 0)
     writeFileSync(join(repo, 'nested/has space.ts'), '경고가 있는 내용\n')
     writeFileSync(join(repo, 'unstaged.ts'), '경고가 있는 내용\n')
+    const done = commit()
+    assert.equal(done.code, 0, done.stderr)
+  })
+
+  test('Oxfmt가 없으면 설치 안내 한 줄을 내고 커밋한다', () => {
+    assert.equal(write('.oxfmtrc.json', '{"semi":false}\n').code, 0)
+    assert.equal(write('example.mjs', 'export const value = 1\n').code, 0)
+    const done = commit()
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(done.stderr, /npm install -g oxfmt@0\.82\.0/)
+    assert.equal(done.stderr.trim().split('\n').length, 1)
+  })
+
+  test('Oxfmt는 작업 트리에 고쳐 둔 파일도 인덱스에서 읽어 포맷이 다르면 커밋을 막는다', () => {
+    fakeOxfmt()
+    assert.equal(write('.oxfmtrc.json', '{"semi":false}\n').code, 0)
+    assert.equal(write('nested/has space.mjs', 'export const value=1;\n').code, 0)
+    writeFileSync(join(repo, 'nested/has space.mjs'), 'export const value = 1\n')
+    const done = commit()
+    assert.equal(done.code, 1)
+    assert.match(done.stderr, /스테이징된 파일의 포맷이 맞지 않는다/)
+  })
+
+  test('Oxfmt는 스테이징된 포맷 설정과 파일을 검사해 작업 트리의 수정과 상관없이 커밋한다', () => {
+    fakeOxfmt()
+    assert.equal(write('.oxfmtrc.json', '{"semi":false}\n').code, 0)
+    assert.equal(write('nested/has space.mjs', 'export const value = 1\n').code, 0)
+    assert.equal(write('notes.md', '스테이징된 문서\n').code, 0)
+    writeFileSync(join(repo, '.oxfmtrc.json'), '{"semi":true}\n')
+    writeFileSync(join(repo, 'nested/has space.mjs'), 'export const value=1;\n')
+    writeFileSync(join(repo, 'unstaged.mjs'), 'export const value=1;\n')
     const done = commit()
     assert.equal(done.code, 0, done.stderr)
   })
