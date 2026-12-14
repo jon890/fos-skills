@@ -13,6 +13,8 @@ import { gateCases } from './golden-gate-cases.ts'
 import { queueCases } from './golden-queue-cases.ts'
 import { loopCases } from './golden-loop-cases.ts'
 
+const ORCH_DIR = fileURLToPath(new URL('../../', import.meta.url))
+
 // inproc 이면 명령을 golden-inproc.ts 로 같은 프로세스에서 부르고 rules 를 함수 응답으로 준다. 결과에 gh() 호출 차례(ghCalls)가 붙는다.
 // env 는 실행 환경에 더할 값이다
 export type Input = { script: string; args: string[]; files: Record<string, string>; rules: Record<string, GoldenRule[]>; queue?: Record<string, unknown>; inproc?: true; env?: Record<string, string> }
@@ -116,7 +118,8 @@ export function runGolden(record = false, selected?: string, set: GoldenSet = { 
     if (prefix ? !name.startsWith(prefix) : selected && name !== selected) continue
     const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-golden-')))
     const expand = (text: string) => text.replaceAll('<TMP>', tmp)
-    const normalize = (text: string) => text.replaceAll(tmp, '<TMP>')
+    // 안내문에 든 이 체크아웃의 orch 경로도 바꾼다. 기록이 체크아웃 위치에 묶이지 않게 한다
+    const normalize = (text: string) => text.replaceAll(tmp, '<TMP>').replaceAll(ORCH_DIR, '<ORCH>/')
     try {
       const bin = join(tmp, 'bin')
       mkdirSync(bin)
