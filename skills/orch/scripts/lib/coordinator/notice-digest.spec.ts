@@ -186,3 +186,13 @@ test('LOOP-UPDATED 가 한 건이면 DIGEST 줄 모양이 그대로다', () => {
   ]
   assert.equal(digestBody(items), [RELOAD_HINT, '2건', '- 02:47 LOOP-UPDATED a', '- 02:50 BOARD-AUTO b'].join('\n'))
 })
+
+test('repo 없이 부르는 바로 보내는 알림도 상주 루프의 저장소에서 들고 있던 LOOP-UPDATED 를 붙인다', (t) => {
+  process.env.ORCH_MACHINE_DIR = join(repo, 'machine')
+  t.after(() => setNoticeOwner(null))
+  sendNotice('LOOP-UPDATED', null, '1.0.0 → 2.0.0', 'R', repo)
+  setNoticeOwner(repo)
+  sendNotice('CI-FAILED', 7, 'CI 실패', 'R')
+  assert.match(bodies().at(-1)!, /LOOP-UPDATED 1\.0\.0 → 2\.0\.0$/, 'CI 실패처럼 repo 를 넘기지 않는 호출자에서도 갱신 안내가 붙어야 한다')
+  assert.equal(heldLoopUpdates(repo, 'R'), null)
+})

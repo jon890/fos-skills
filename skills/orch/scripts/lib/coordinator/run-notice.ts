@@ -1,4 +1,4 @@
-import { notifyRun, type NoticeResult } from './notice-transport.ts'
+import { noticeOwnerRepo, notifyRun, type NoticeResult } from './notice-transport.ts'
 import { DIGEST_KINDS, dropLoopUpdates, heldLoopUpdates, queueDigest } from './notice-digest.ts'
 
 export { NOTICE_PEER_SEC, notifyRun, setNoticeOwner } from './notice-transport.ts'
@@ -31,8 +31,10 @@ export function deliverNotice(run: string, kind: string, text: string, pr: numbe
   return withHeldUpdates(options.repo ?? null, run, text, (body) => notifyRun(run, kind, body, pr, options))
 }
 
-// 바로 보내는 알림 끝에 들고 있던 LOOP-UPDATED 한 줄을 붙인다(lib/coordinator/notice-digest.ts). 보낸 뒤에만 들고 있던 것을 지운다
-function withHeldUpdates(repo: string | null, run: string, text: string, send: (body: string) => NoticeResult): NoticeResult {
+// 바로 보내는 알림 끝에 들고 있던 LOOP-UPDATED 한 줄을 붙인다(lib/coordinator/notice-digest.ts). 보낸 뒤에만 들고 있던 것을 지운다.
+// 호출자가 repo 를 넘기지 않으면 상주 루프가 정한 저장소(setNoticeOwner)에서 찾는다. CI 실패, worker 정체 알림이 repo 없이 부른다
+function withHeldUpdates(given: string | null, run: string, text: string, send: (body: string) => NoticeResult): NoticeResult {
+  const repo = given ?? noticeOwnerRepo()
   const held = repo ? heldLoopUpdates(repo, run) : null
   const sent = send(held ? `${text}\n${held.line}` : text)
   if (sent.ok && held && repo) dropLoopUpdates(repo, run, held.count)
