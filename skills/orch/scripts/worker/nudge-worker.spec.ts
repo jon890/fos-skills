@@ -4,6 +4,9 @@
 // 진입점(bin/orch.ts)이 `orch worker screen` 을 nudge-worker.ts --state 로 푸는지 함수로 본다.
 
 import assert from 'node:assert/strict'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { main as orch } from '../../bin/orch.ts'
 import { throughEntry } from '../../tests/helpers/entry-start.ts'
@@ -128,7 +131,9 @@ test('직접 깨우기는 안내로 끝나고 터미널에 입력하지 않는�
 })
 
 test('orch worker screen 은 nudge-worker.ts 를 --state 와 터미널로 부른다', async () => {
-  const r = await throughEntry((start) => orch(['worker', 'screen', 'term_x'], start), process.cwd())
+  // 이 체크아웃은 orch 루트가 있어 진입점이 설정 참고 파일 생성기를 띄우려 한다. orch 루트가 없는 빈 폴더에서 부른다
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'nudge-entry-')))
+  const r = await throughEntry((start) => orch(['worker', 'screen', 'term_x'], start), dir).finally(() => rmSync(dir, { recursive: true, force: true }))
   assert.equal(r.code, 0, r.stderr)
   assert.deepEqual(
     r.started.map((s) => [s.script, s.args]),

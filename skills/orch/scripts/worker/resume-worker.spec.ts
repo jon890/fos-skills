@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import { after, afterEach, beforeEach, test } from 'node:test'
 import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
 import { LAUNCHER_MARK } from '../lib/commands.ts'
+import { type Locker, withLocker } from '../lib/flock.ts'
 import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
 import { workerPathWithOrch } from '../../tests/fixtures/worker-orch.ts'
 import { main as orch } from '../../bin/orch.ts'
@@ -165,6 +166,9 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   return gitRunner(argv, opts, refuse)
 }
 
+// 띄우기 대기열의 flock(lib/flock.ts)은 운영체제가 맡는다. 테스트는 잠금 없이 차례로 부른다
+const inOrder: Locker = async (_file, fn) => fn()
+
 async function run(args: string[] = ['--dispatch', 'ctx_old'], extra: Record<string, string> = {}) {
   rmSync(join(root, 'machine', 'worker-launch'), { recursive: true, force: true })
   // lib/proc.ts 를 거치지 않는 git(modules/kit/git-exec.ts, 보드 위치 찾기)은 저장소 최상위만 답하고 나머지는 기록해 실패로 본다
@@ -175,7 +179,7 @@ async function run(args: string[] = ['--dispatch', 'ctx_old'], extra: Record<str
     direct.push(argv)
     return { code: 128, stdout: '', stderr: 'not a git repository' }
   }
-  const r = await inProcess(() => withGitExec(gitExec, () => resumeMain(['--repo', repo, ...args])), {
+  const r = await inProcess(() => withLocker(inOrder, () => withGitExec(gitExec, () => resumeMain(['--repo', repo, ...args]))), {
     runner,
     env: {
       ORCH_WORKER_CODEX_HOME: '',
