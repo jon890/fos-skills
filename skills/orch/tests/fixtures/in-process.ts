@@ -11,7 +11,8 @@ export type Called = { status: number; stdout: string; stderr: string }
 
 const exited = Symbol('in-process-exit')
 
-let loads = 0
+// 호출마다 새 모듈 주소를 만드는 번호
+const loads = { count: 0 }
 
 // main 을 내보내는 스크립트는 main(argv) 를 부른다. 내보내지 않고 import 되자마자 도는 스크립트(board-edit.ts 같은 것)는
 // process.argv 를 `node <스크립트> [인자...]` 로 바꾸고 호출마다 새 주소(?call=N)로 다시 불러 최상위 코드를 돌린다
@@ -25,7 +26,7 @@ export async function callMain(script: string, argv: string[], opts: { env: Node
       const savedArgv = process.argv
       process.argv = [process.argv[0], script, ...argv]
       try {
-        await import(`${href}?call=${++loads}`)
+        await import(`${href}?call=${++loads.count}`)
       } finally {
         process.argv = savedArgv
       }
