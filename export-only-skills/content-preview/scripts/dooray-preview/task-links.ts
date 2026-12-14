@@ -1,5 +1,4 @@
-import { spawnSync } from 'node:child_process'
-import { write } from '../io.ts'
+import { spawnSync, write } from '../io.ts'
 import { maskedBlocks } from './markdown-code.ts'
 // CommonMark 에서 참조하는 https://html.spec.whatwg.org/entities.json 의 세미콜론이 있는 이름.
 import namedReferences from './named-character-references.json' with { type: 'json' }

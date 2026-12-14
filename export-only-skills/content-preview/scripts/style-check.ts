@@ -21,12 +21,11 @@
 // 찾는 순서는 KOREAN_CHECK 환경 변수, 이 스킬의 형제 디렉터리, 개인 스킬 디렉터리(~/.claude/skills/korean-check)다.
 // korean-check 의 check.ts 를 node 로 부른다. 실행 권한은 필요 없다.
 
-import { spawnSync } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { constants as osConstants, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { reportTaskLinks } from './dooray-preview/task-links.ts'
-import { isMain, write } from './io.ts'
+import { isMain, spawnSync, write } from './io.ts'
 import { pyReadText } from './kit/py.ts'
 
 const isFile = (path: string) => {
