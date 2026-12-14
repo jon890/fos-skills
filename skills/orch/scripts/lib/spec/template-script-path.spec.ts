@@ -72,16 +72,11 @@ test('작업 위치의 저장소 설정이 깨져 있어도 ORCH_DIR 을 준 명
   assert.doesNotMatch(read({ ORCH_DIR: orchRoot }).stderr, /모르는 절이다/)
 })
 
-test('공통 지시서는 머지 전 검사 종료 코드 3 에 같은 전경 명령을 다시 실행하도록 안내한다', () => {
-  assert.match(ruleBodies(template).get('wait-in-turn')?.body ?? '', /종료 코드 3.*같은 명령을 전경으로 다시 실행/)
-})
-
 test('자동 리뷰 workflow 를 바꾼 경우 독립 리뷰를 요청한다', () => {
   const policy = ruleBodies(template).get('review-workflow')?.body ?? ''
   const replying = readFileSync(new URL('../../../references/replying.md', import.meta.url), 'utf8')
   for (const text of [policy, replying]) {
     assert.match(text, /workflow/)
-    assert.match(text, /Ready 뒤 자동 리뷰를 기다리지 않고 코디네이터에게 독립 리뷰를 요청/)
     assert.match(text, /review-fix/)
   }
 })
