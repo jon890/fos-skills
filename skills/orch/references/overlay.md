@@ -292,28 +292,11 @@ ORCH=$(node -e 'const fs=require("node:fs"),os=require("node:os"),p=require("nod
 오버레이와 설정을 저장소에 커밋해 함께 쓰려면 `git add -f .orch/overlay.md` 로 추적한다.
 공개 저장소에 올리면 안 되는 값(서버 이름, 접속 설정 경로, 호스트 이름, 프로젝트 코드)이 있으면 추적하지 않는다.
 
-## 옛 구조에서 옮기기
+## 옛 구조가 남았을 때
 
 `.claude/orch-overlay.md`, `.claude/orch-finish.json`, `.omc/orch/`, `.omc/handoffs/specs/` 에 파일이 남은 저장소에서는
-설정, 오버레이, 지시서 폴더를 읽는 진입점이 옮기는 명령을 알리고 종료 코드 2 로 멈춘다. 옛 위치는 읽지 않는다.
-
-머지 큐와 worker 가 모두 끝난 때에 옮긴다. 먼저 미리보기로 옮길 것과 옛 경로를 적은 파일을 본다.
-`$REPO` 는 대상 저장소의 주 checkout 이다.
-
-```bash
-orch doctor migrate --repo "$REPO"
-orch doctor migrate --repo "$REPO" --apply
-```
-
-- 옮기는 쌍, `--move`, `--apply` 를 거부하는 조건과 종료 코드는 `scripts/doctor/migrate-orch-dir.ts` 머리 주석이 소유한다
-- `OLD-REF <파일>:<줄>` 로 나온 파일(포장 스크립트, 추적 문서, 로컬 설정)은 스크립트가 바꾸지 않는다. 그 저장소가 고친다
-- `TRACKED <명령>` 으로 나온 추적 파일은 보인 `git mv` 명령으로 옮겨 커밋한다
-- `OLD-REF-SCRIPT` 로 나온 스크립트는 옮긴 뒤 바로 고친다. 그 스크립트가 옛 폴더를 다시 만들면 진입점이 다시 멈춘다
-- 폴더를 옮긴 뒤 `config.json` 에 지운 칸이 남았으면 [`hooks.md`](hooks.md) 의 「옛 설정 칸 옮기기」 를 따른다
-
-옛 위치의 보드는 평소대로 읽고 쓴다. `orch doctor`의 `OLD-BOARD` 안내가 보이면 보드를 쓰는 세션을 멈춘 뒤 위 명령으로 옮긴다. Git 밖에서 실행하면 홈 보드를 옮긴다.
-같은 보드를 가리키는 `finish.board`는 보드가 있는 저장소와 Orca 등록 저장소에서 찾아 함께 바꾼다. 미리보기의 `WOULD-BOARD-CONFIG` 줄에서 갱신할 설정을 확인한다. 새 경로에 별개 보드가 있으면 `CONFLICT`가 표시되고 두 파일이 남는다.
-Git이 추적하는 보드는 `TRACKED` 줄의 명령으로 직접 옮기고, `MANUAL-BOARD-CONFIG` 줄에 나오는 설정 값을 함께 바꾼다.
+설정, 오버레이, 지시서 폴더를 읽는 진입점이 종료 코드 2 로 멈추고 옛 위치마다 옮길 새 자리를 알린다. 옛 위치는 읽지 않고, 옮기는 명령도 없다.
+머지 큐와 worker 가 모두 끝난 때에 알린 자리로 직접 옮긴다. `orch paths check` 가 같은 안내를 낸다.
 
 ## 예시
 

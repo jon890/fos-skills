@@ -27,7 +27,7 @@
 | `ADR-RESERVE-MISSING` | ADR 색인이나 번호 붙은 `docs/adr` 파일이 있는데 번호 예약 폴더 설정이 없다. 다음 줄의 `orch config set adr.dirs '{"docs":"docs/adr"}' --json` 을 저장소에 맞게 실행한다. 진행을 막지 않는다 |
 | `FRAGMENT-STALE`, `FRAGMENT-INVALID` | [저장소 공통 지침 조각](shared-fragments.md)을 따른다. 새 조각을 도입할 때도 같다 |
 | `OLD-CALL`, `DIRECT-PATH` | 그 저장소의 오버레이, 공통 지시서, 핸들러가 옛 꼴로 orch 를 부른다. 진행을 막지 않으니 다음 줄의 새 꼴로 그 저장소 worker 에게 고치게 한다 |
-| `OLD-BOARD` | 옛 위치의 보드다. 보드를 쓰는 세션을 멈춘 뒤 [`overlay.md`](overlay.md) 의 「옛 구조에서 옮기기」 로 옮긴다 |
+| `OLD-BOARD` | 옛 위치의 보드다. 보드를 쓰는 세션을 멈춘 뒤 안내한 새 경로로 직접 옮기고, `finish.board` 가 옛 경로면 그 키를 지운다 |
 | `SSH-SOCKET-STALE <워크트리> <옛 경로>` | orch 가 기록한 소켓 경로를 찾지 못했다. 에이전트에 연결된 셸에서 `orch doctor --apply` 를 실행하거나 `orch loop start` 로 갱신한다 |
 | `SSH-SOCKET-UPDATED <워크트리> <새 경로>` | 워크트리 소켓을 현재 `SSH_AUTH_SOCK` 으로 갱신했다 |
 | `SSH-SOCKET-UPDATE-FAIL <워크트리> <이유>` | 갱신에 실패했다. 출력에 나온 Git 설정 오류를 확인한 뒤 `orch doctor --apply` 를 다시 실행한다 |

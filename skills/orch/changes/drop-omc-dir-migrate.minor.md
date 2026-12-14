@@ -1,0 +1,4 @@
+- 호환성: `orch doctor migrate` 를 없앴다. 부르면 `RETIRED` 안내 한 줄과 종료 코드 2 로 끝난다 <!-- orch-compat -->
+- 옛 위치(`.omc`, `.claude`)가 남은 저장소는 진입점과 `orch paths check` 가 옛 위치마다 옮길 새 자리를 알린다. 그 자리로 직접 옮긴다
+- `orch doctor` 가 옛 미리보기 폴더를 더는 알리지 않고, `OLD-BOARD` 는 옮길 새 경로를 직접 알린다
+- `orch doctor migrate-hooks` 는 그대로 쓴다
