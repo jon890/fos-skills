@@ -9,7 +9,8 @@
 // 묶음 (인자가 없을 때)
 //   git 이 추적하거나 무시하지 않는 파일 가운데 *.spec.ts 를 `node --test` 한 번으로 돌고, tsc 도 함께 돈다.
 //   테스트는 tests/ 폴더 아래에 두어도, 스크립트 옆에 두어도 모은다. 판정은 test-select.ts 의 TEST_FILE 이 소유한다.
-//   node 테스트와 그 자식 프로세스는 실행별 임시 홈을 쓴다. 실행 전후 원래 홈 보드의 내용이나 수정 시각이 달라지면 실패로 센다.
+//   node 테스트와 그 자식 프로세스는 실행별 임시 홈을 쓰고, 실행한 세션의 ORCA, ORCA_*, ORCH_* 변수를 받지 않는다(testEnv).
+//   실행 전후 원래 홈 보드의 내용이나 수정 시각이 달라지면 한 줄로 알리되 실패로 세지 않는다. 다른 세션이 고친 경우가 흔하다.
 //   인자를 주면 그 파일이나 glob, 폴더만 돈다(tsc 는 돌지 않는다). 폴더는 그 아래 *.spec.ts, 나머지는 node 파일이다.
 //   --tsc-only 는 반대로 tsc 만 돌고 테스트는 돌지 않는다. 타입만 확인할 때 쓴다. tsc 줄과 종료 코드는 전체 실행의 tsc 단계와 같다.
 //   --shard I/N 은 정렬한 node 파일을 N 개로 번갈아 나눠 I 번째(1부터)만 돈다. tsc 는 1번 shard 만 돈다.
@@ -21,6 +22,7 @@
 //   전체, 플러그인 테스트, 고른 파일이 많을 때는 HEAVY_SLOT_HELD 가 없으면 `orch slot heavy -- node run-tests.ts --with-tsc ... <고른 파일>` 로
 //   스스로 다시 띄운다. 다시 띄운 실행은 고른 목록을 인자로 받아 기준 브랜치 없이 돈다. 대기열이 원격 임시 폴더(커밋 없는 새 git 저장소)로 보내도 같은 것을 돈다.
 //   먼저 돌리는 테스트는 한 파일씩 실행한다.
+//   플러그인 검사가 들었거나 --local 을 주면 대기열에 HEAVY_LOCAL=1 을 넘겨 원격 인스턴스로 보내지 않고 이 맥에서 돈다.
 //   --with-tsc, --with-plugin 은 파일 인자 실행에 tsc 와 플러그인 테스트를 더한다. 이 다시 띄우기가 쓴다.
 //   --list 는 돌지 않고 고른 목록만 낸다(대기열도 거치지 않는다).
 //
@@ -48,7 +50,7 @@
 // 의존 설치 확인:
 //   저장소 루트(지금 폴더)에 package-lock.json 이 있으면 node_modules/.package-lock.json 의 각 패키지 version 이 lock 과 같은지 본다.
 //   워크트리는 주 checkout 아래에 만들어져 설치가 없으면 Node 가 주 checkout 의 node_modules 를 찾으므로, 있는지가 아니라
-//   lock 과 맞는지를 본다. 다르면 아무것도 돌지 않고 2 다. --wait 는 확인하지 않는다.
+//   lock 과 맞는지를 본다. 다르면 아무것도 돌지 않고 표준 출력에 `결과: 테스트를 돌지 않았다` 줄을 내고 2 다. --wait 는 확인하지 않는다.
 //
 // 사용법 (cwd: 저장소 루트)
 //   node scripts/run-tests.ts                              모든 묶음과 tsc 를 전경으로 돌린다
@@ -70,6 +72,7 @@
 //   --base REF        --changed 의 기준 (기본 origin/main). 찾지 못하면 2
 //   --list            --changed 와 함께 고른 목록만 낸다
 //   --changed-all     부하와 목록 크기에 관계없이 --changed 로 고른 검사를 모두 돈다
+//   --local           --changed 가 대기열을 거쳐도 원격 인스턴스로 보내지 않는다. 이 맥의 시간이나 캐시를 재는 검증에 쓴다
 //   --with-tsc        파일 인자 실행에 tsc 를 더한다. --changed, --tsc-only, --shard 와 함께 쓰지 않는다(2). 준 파일이 없으면 2
 //   --with-plugin     파일 인자 실행에 `claude plugin test .` 를 더한다. --with-tsc 와 같은 제약이다
 //   --out DIR         결과 폴더 (기본: 임시 폴더 아래 새 폴더)
@@ -85,10 +88,11 @@
 // `결과: 통과 P, 실패 F, 전체 T, 걸린 시간 Ss` 끝 줄을 쓴다. --shard 로 돌았으면 끝 줄 뒤에 `, shard I/N` 을 붙인다.
 //
 // 종료 코드
-//   0  모두 통과했다 (--background 는 띄우는 데 성공했다)
+//   0  모두 통과했다 (--background 는 띄우는 데 성공했다). --changed 가 고른 것이 없으면 「CI 에 맡긴다」 줄과 함께 0 이다
 //   1  실패한 것이 있다. 시작 검사에서 변경 이력 조각 형식이 틀렸다
 //   2  실행하지 못했다. 인자 오류, 대상 없음, 인자 없이 git 저장소 밖, 결과 폴더 없음, 실행기가 끝 줄 없이 멈췄다,
-//      SIGINT·SIGTERM 으로 중단됐다, 의존 설치가 package-lock.json 과 다르다(저장소 루트에서 npm ci),
+//      SIGINT·SIGTERM 으로 중단됐다, 하나도 돌지 않았다,
+//      의존 설치가 package-lock.json 과 다르다(표준 출력에 `결과: 테스트를 돌지 않았다` 줄을 낸다. 저장소 루트에서 npm ci --ignore-scripts),
 //      --changed 의 기준을 찾지 못했다, 대기열을 거쳐야 하는데 orch 가 없다
 //   그 밖  --changed 가 대기열로 다시 띄운 실행의 종료 코드를 그대로 낸다
 //   3  --wait 가 최대 시간까지 끝 줄을 보지 못했다. 같은 명령으로 다시 기다린다
@@ -134,6 +138,7 @@ type Options = {
   list: boolean
   withTsc: boolean
   withPlugin: boolean
+  local: boolean
   patterns: string[]
   // 로컬 기록을 남길 실행인가(머리 주석의 「로컬 기록」). main 이 정한다
   record?: boolean
@@ -154,6 +159,7 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
     list: false,
     withTsc: false,
     withPlugin: false,
+    local: false,
     patterns: [],
   }
   let baseGiven = false
@@ -181,6 +187,7 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
     else if (arg === '--list') opts.list = true
     else if (arg === '--with-tsc') opts.withTsc = true
     else if (arg === '--with-plugin') opts.withPlugin = true
+    else if (arg === '--local') opts.local = true
     else if (arg === '--base') {
       opts.base = value(++i, arg)
       baseGiven = true
@@ -189,7 +196,7 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
   }
   if (opts.tscOnly && opts.patterns.length) throw new Error(`--tsc-only 는 파일 인자와 함께 쓰지 않는다: ${opts.patterns.join(' ')}`)
   if (opts.tscOnly && opts.shard) throw new Error('--tsc-only 는 --shard 와 함께 쓰지 않는다')
-  if (!opts.changed && (baseGiven || opts.list || opts.changedAll)) throw new Error('--base, --list, --changed-all 은 --changed 와 함께 쓴다')
+  if (!opts.changed && (baseGiven || opts.list || opts.changedAll || opts.local)) throw new Error('--base, --list, --changed-all, --local 은 --changed 와 함께 쓴다')
   if (opts.list && opts.background) throw new Error('--list 는 --background 와 함께 쓰지 않는다')
   if (opts.changed && (opts.patterns.length || opts.tscOnly || opts.shard)) throw new Error('--changed 는 파일 인자, --tsc-only, --shard 와 함께 쓰지 않는다')
   if ((opts.withTsc || opts.withPlugin) && (opts.changed || opts.tscOnly || opts.shard)) throw new Error('--with-tsc 와 --with-plugin 은 --changed, --tsc-only, --shard 와 함께 쓰지 않는다')
@@ -258,13 +265,15 @@ function childEnv(extra: Record<string, string> = {}) {
   return env
 }
 
-// node --test 에 넘기는 환경. 실행한 터미널의 Orca 창 신원을 빼고 등록 저장소 목록을 비운다.
-// 이 둘이 있으면 orch 의 run-current 조회가 매번 `orca terminal list` 로 핸들을 먼저 확인해, 테스트의 가짜 orca 를 한 번씩 더 띄운다.
-// Orca 터미널에서 돈 실행(상주 루프)과 CI 의 테스트 환경도 같아진다. 이 값이 필요한 테스트는 스스로 넣는다.
-export const TERMINAL_IDENTITY_ENV = ['ORCA_TERMINAL_HANDLE', 'ORCA_PANE_KEY']
+// node --test 에 넘기는 환경. 실행한 세션의 Orca, orch 변수(ORCA, ORCA_*, ORCH_*)와 대기열 지시(HEAVY_LOCAL)를 모두 빼고 등록 저장소 목록을 비운다.
+// 이 값이 남으면 orch 의 run-current 조회가 `orca terminal list` 로 핸들을 먼저 확인해 가짜 orca 를 한 번 더 부르거나,
+// ORCH_DIR 같은 값이 테스트를 이 맥의 실제 orch 폴더로 보낸다. Orca 터미널, 상주 루프, CI 에서 돈 테스트 환경이 같아진다.
+// 이 값이 필요한 테스트는 스스로 넣는다.
+export const SESSION_ENV = /^(ORCA|ORCA_.*|ORCH_.*|HEAVY_LOCAL)$/
 export function testEnv(base: Record<string, string | undefined>): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...base, ORCH_DASHBOARD_REPOS: '' }
-  for (const key of TERMINAL_IDENTITY_ENV) delete env[key]
+  const env: Record<string, string | undefined> = {}
+  for (const [key, value] of Object.entries(base)) if (!SESSION_ENV.test(key)) env[key] = value
+  env.ORCH_DASHBOARD_REPOS = ''
   return env
 }
 
@@ -599,16 +608,27 @@ async function run(opts: Options, cwd: string, preset?: Targets): Promise<number
   } finally {
     if (testHome) rmSync(testHome, { recursive: true, force: true })
   }
-  if (boardSnapshot(homeBoard) !== before) {
-    record(false, '홈 보드 검사', 0, `${homeBoard}의 내용이나 수정 시각이 바뀌었다`)
-  }
+  const boardNote = homeBoardNote(homeBoard, before, boardSnapshot(homeBoard))
+  if (boardNote) console.log(boardNote)
   if (process.env.HEAVY_SLOT_HELD === 'remote') for (const log of failedLogs) console.log(remoteLog(log).join('\n'))
   // shard 로 돌았으면 끝 줄에 몫을 붙인다. 상주 루프가 모든 shard 의 요약을 받았는지 센다(skills/orch/scripts/lib/records/test-times.ts)
   const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ''}`
   appendFileSync(summary, end + '\n')
   console.log(end)
   if (opts.record) recordLocal(cwd, summary, machine)
-  return failed ? 1 : 0
+  return exitCode(passed, failed)
+}
+
+// 실패가 있으면 1, 하나도 돌지 않았으면 2 다. 돌린 것 없이 0 으로 끝나 통과로 읽히지 않게 한다
+export function exitCode(passed: number, failed: number): number {
+  return failed ? 1 : passed ? 0 : 2
+}
+
+// 홈 보드 검사. 테스트는 실행별 임시 홈을 쓰고 세션 변수(ORCH_DIR 등)도 받지 않아 실제 홈 보드에 닿지 않는다.
+// 그래도 실행 중에 보드가 바뀌었으면 코디네이터 같은 다른 세션이 고친 경우가 흔해 실패로 세지 않고 한 줄로 알린다
+export function homeBoardNote(file: string, before: string | undefined, after: string | undefined): string | null {
+  if (before === after) return null
+  return `홈 보드 검사: 실행 중에 ${file} 가 바뀌었다. 다른 세션이 고쳤을 수 있어 실패로 세지 않는다. 테스트가 썼는지 의심되면 그 파일을 혼자 다시 돌려 본다`
 }
 
 // 머리 주석의 「원격에서 돌 때」. 머리 줄과 로그의 실패 부분이다
@@ -740,6 +760,11 @@ export function installMismatch(root: string): string | null {
   return null
 }
 
+// 테스트를 돌기 전에 멈춘 실행의 끝 줄. 표준 출력에 쓴다. `| tail` 로 받아 종료 코드를 잃어도 통과로 읽히지 않게 한다
+export function notRunLine(reason: string): string {
+  return `${END_PREFIX}테스트를 돌지 않았다(종료 코드 2). ${reason}`
+}
+
 // 고른 것이 없는 --changed 실행의 결과 폴더. 첫 줄과 끝 줄만 남긴다.
 export function writeNothingRun(dir: string, line: string) {
   const out = resolve(dir)
@@ -770,13 +795,13 @@ export async function startChecks(cwd: string, env: Record<string, string | unde
   return { problems, warning }
 }
 
-export type ChangedAction = { kind: 'list' | 'none' | 'wrap' | 'run' | 'staged'; lines: string[]; targets: Targets }
+export type ChangedAction = { kind: 'list' | 'none' | 'wrap' | 'run' | 'staged'; lines: string[]; targets: Targets; local?: boolean }
 
 export const CHANGED_TEST_LIMIT = 60
 export const CHANGED_LOAD_PER_CPU = 1
 
 // --changed 의 다음 할 일. 결과 폴더를 만들기 전에 정한다. --list 는 대기열을 거치지 않는다.
-export function changedAction(selection: Selection, opts: { list: boolean; changedAll?: boolean }, env: Record<string, string | undefined>, loadPerCpu = 0): ChangedAction {
+export function changedAction(selection: Selection, opts: { list: boolean; changedAll?: boolean; local?: boolean }, env: Record<string, string | undefined>, loadPerCpu = 0): ChangedAction {
   const targets: Targets = { node: selection.tests, tsc: selection.tsc, plugin: selection.plugin }
   const lines = [headline(selection)]
   if (opts.list) {
@@ -801,7 +826,11 @@ export function changedAction(selection: Selection, opts: { list: boolean; chang
   }
   if (needsHeavy(selection) && !env.HEAVY_SLOT_HELD) {
     lines.push('골라 돌리기: 무거운 검사 대기열(orch slot heavy)을 거친다')
-    return { kind: 'wrap', lines, targets }
+    // 플러그인 검사는 claude 실행 파일이 있는 이 맥에서 돈다. 원격 인스턴스에는 claude 가 없을 수 있다.
+    // --local 은 시간 측정처럼 이 맥에서 돌아야 하는 검증에 쓴다. 대기열에 HEAVY_LOCAL=1 로 알린다
+    const local = targets.plugin ? '플러그인 검사가 있어' : opts.local ? '--local 이라' : ''
+    if (local) lines.push(`골라 돌리기: ${local} 원격 인스턴스로 보내지 않고 이 맥에서 돈다`)
+    return { kind: 'wrap', lines, targets, local: Boolean(local) }
   }
   return { kind: 'run', lines, targets }
 }
@@ -810,7 +839,7 @@ export function changedAction(selection: Selection, opts: { list: boolean; chang
 export function wrappedArgs(argv: string[], targets: Targets): string[] {
   const rest: string[] = []
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--changed' || argv[i] === '--changed-all') continue
+    if (argv[i] === '--changed' || argv[i] === '--changed-all' || argv[i] === '--local') continue
     if (argv[i] === '--base') {
       i++
       continue
@@ -822,12 +851,21 @@ export function wrappedArgs(argv: string[], targets: Targets): string[] {
   return [...rest, ...targets.node]
 }
 
+// 대기열에 넘기는 환경. local 이면 HEAVY_LOCAL=1 로 원격 인스턴스로 보내지 말라고 알린다(heavy-slot.ts 머리 주석)
+export function heavyEnv(base: Record<string, string | undefined>, local: boolean): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...base }
+  delete env.NODE_TEST_CONTEXT
+  if (local) env.HEAVY_LOCAL = '1'
+  else delete env.HEAVY_LOCAL
+  return env
+}
+
 // 고른 목록을 명시한 인자로 orch slot heavy 아래에서 다시 띄우고 그 종료 코드를 낸다.
-function wrapHeavy(argv: string[], targets: Targets): Promise<number> {
+function wrapHeavy(argv: string[], targets: Targets, local: boolean): Promise<number> {
   const self = fileURLToPath(import.meta.url)
   const inner = wrappedArgs(argv, targets)
   return new Promise((done) => {
-    const child = spawn('orch', ['slot', 'heavy', '--', process.execPath, self, ...inner], { stdio: 'inherit', env: childEnv() })
+    const child = spawn('orch', ['slot', 'heavy', '--', process.execPath, self, ...inner], { stdio: 'inherit', env: heavyEnv(process.env, local) })
     // 바깥 실행기만 신호를 받아도(runner.pid 로 끄는 경우) 대기열 자리를 쥔 안쪽 실행이 남지 않게 넘긴다.
     const forward = (signal: NodeJS.Signals) => child.kill(signal)
     process.on('SIGINT', forward)
@@ -869,7 +907,7 @@ async function runChanged(argv: string[], opts: Options, cwd: string): Promise<n
     if (opts.out) writeNothingRun(opts.out, action.lines[0])
     return 0
   }
-  if (action.kind === 'wrap') return wrapHeavy(argv, action.targets)
+  if (action.kind === 'wrap') return wrapHeavy(argv, action.targets, Boolean(action.local))
   return run(action.kind === 'staged' ? { ...opts, concurrency: 1 } : opts, cwd, action.targets)
 }
 
@@ -884,7 +922,7 @@ async function main(argv: string[]): Promise<number> {
   if (opts.wait) return wait(opts.wait, opts.maxWait)
   const mismatch = installMismatch(process.cwd())
   if (mismatch) {
-    console.error(`run-tests: 의존 설치가 lock 과 다르다(${mismatch}). 저장소 루트에서 npm ci 를 돈다`)
+    console.log(notRunLine(`의존 설치가 lock 과 다르다(${mismatch}). 저장소 루트에서 npm ci --ignore-scripts 를 돌린 뒤 다시 실행한다`))
     return 2
   }
   const start = await startChecks(process.cwd(), process.env)

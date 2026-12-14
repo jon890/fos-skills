@@ -68,6 +68,7 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 - `.claude-plugin/` 아래나 `SKILL.md` 를 바꿨으면 `claude plugin test .` 도 같은 결과 폴더에서 돌아요.
 - 고른 테스트가 60개를 넘거나 1분 평균 부하가 사용 가능한 CPU 수 이상이면 대기열을 건너뛰고 직접 관련 테스트를 한 파일씩 돌리면서 타입 검사도 해요. 나머지 검사는 CI 에 맡겨요.
 - 전체를 돌거나, 플러그인 테스트를 돌거나, 실행할 파일이 20개 이상이면 스스로 `orch slot heavy` 대기열을 거쳐요. 밖에서 감싸지 않아도 돼요.
+- 플러그인 테스트가 들었거나 `--local` 을 주면 대기열이 원격 인스턴스로 보내지 않고 이 맥에서 돌아요. 원격에는 `claude` 가 없을 수 있고, 시간이나 캐시를 재는 검증은 이 맥에서 해야 하기 때문이에요.
 - 고른 테스트가 0개면 `CI 에 맡긴다` 를 쓰고 종료 코드 0 으로 끝나요. 테스트가 통과했다는 뜻이 아니라 돌린 테스트가 없다는 뜻이에요.
 - 표에 없고 파일 이름으로 연결할 수 없는 검사는 CI 의 전체 테스트에서 확인해요.
 
@@ -78,8 +79,13 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 | 바뀐 것만 | `node scripts/run-tests.ts --changed` | 기준은 `--base REF` 로 바꿔요. 커밋하지 않은 변경만 보려면 `--base HEAD` 예요 |
 | 한 파일이나 폴더만 | `node scripts/run-tests.ts skills/machine-cleanup/tests` | tsc 는 돌지 않아요 |
 | 타입만 | `node scripts/run-tests.ts --tsc-only` | 테스트는 돌지 않고, 파일 인자와 함께 줄 수 없어요 |
+| 이 맥에서만 | `node scripts/run-tests.ts --changed --local` | 대기열을 거쳐도 원격 인스턴스로 보내지 않아요. 시간이나 캐시를 잴 때 써요 |
 | 동시 수 낮추기 | `node scripts/run-tests.ts --concurrency 4` | 기본은 CPU 수 이하, 최대 8이에요. worker 여럿이 함께 검증할 때 낮춰요 |
 | 오래 걸릴 때 | `--background` 로 띄우고 `--wait` 로 기다리기 | 한 번의 `--wait` 는 Bash 도구의 600초 안에 끝나요 |
+
+테스트는 실행별 임시 홈에서 돌고, 실행한 세션의 `ORCA`, `ORCA_*`, `ORCH_*` 변수를 받지 않아요. Orca 터미널에서 돌려도 CI 와 같은 환경이 되게 하려는 거예요. 이 값이 필요한 테스트는 스스로 넣어요.
+테스트를 하나도 돌지 않았으면(의존 설치가 lock 과 다를 때 등) 표준 출력에 `결과: 테스트를 돌지 않았다` 줄을 내고 종료 코드 2 로 끝나요.
+실행 중에 홈 보드(`~/.orch/board.json`)가 바뀌면 다른 세션이 고쳤을 수 있어 실패로 세지 않고 한 줄로 알려요.
 
 ### 테스트에서 프로세스를 띄우지 않기
 
