@@ -141,7 +141,7 @@ test(
     try {
       const answer = changeRequestScope(repo, 1, accept)
       assert.equal(!answer.ok && answer.code, 'REQUEST-FINISHING')
-      const failed = answerRequest(repo, 1, 'fail', '중단', 'rB', at)
+      const failed = answerRequest(repo, 1, 'fail', '중단', 'rB', at, { knowledge: { mode: 'person', ids: [], none: '점검했다' } })
       assert.equal(!failed.ok && failed.line, 'REQUEST-FINISHING R1')
     } finally {
       finishing.release()
@@ -227,7 +227,25 @@ test(
     const saved = JSON.parse(readFileSync(file, 'utf8'))
     assert.equal(saved.state, 'done')
     assert.equal(saved.pending_done, null)
+    assert.equal(saved.result.summary, '지식 후보:\n- 지식 후보 기록 없음')
     assert.match(sends()[0][sends()[0].indexOf('--payload') + 1], /REQUEST-DONE/)
+  }),
+)
+
+test(
+  '보드 파일이 깨졌고 후보 폴더에 깨진 파일만 있어도 루프의 자동 완료는 닫히고 지식 후보 기록 없음이 남는다',
+  world(async () => {
+    const at = new Date().toISOString()
+    const file = record({ created_at: at, state: 'accepted', pending_done: { reason: 'PR #7 마무리 FINISH-DONE', at } })
+    const boardFile = join(repo, '.omc/board.json')
+    mkdirSync(dirname(boardFile), { recursive: true })
+    writeFileSync(boardFile, '{ 깨진 json')
+    mkdirSync(join(repo, '.orch/knowledge'), { recursive: true })
+    writeFileSync(join(repo, '.orch/knowledge/2026-12-14-aaaaaaaa.md'), '머리 없는 파일\n')
+    await notifyUnacked(ctx(), state)
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(saved.state, 'done')
+    assert.equal(saved.result.summary, '지식 후보:\n- 지식 후보 기록 없음')
   }),
 )
 
@@ -291,6 +309,7 @@ test(
     const done = answerRequest(repo, 1, 'done', '처리 끝', 'rB', at, {
       scopeVersion: 1,
       result: { merged_prs: [], deployment: 'not_required', summary: '설정을 확인했다' },
+      knowledge: { mode: 'person', ids: [], none: '점검했다' },
     })
     assert.equal(done.ok, true)
     assert.match(done.ok ? (done.pending ?? '') : '', /offline/)
@@ -319,9 +338,9 @@ test(
     const boardFile = join(repo, '.omc/board.json')
     mkdirSync(dirname(boardFile), { recursive: true })
     writeFileSync(boardFile, '{"items":[]}')
-    assert.equal(answerRequest(repo, 1, 'hold', '검토 중', 'rB', at).ok, true)
-    assert.equal(answerRequest(repo, 1, 'accept', null, 'rB', at).ok, true)
-    assert.equal(answerRequest(repo, 1, 'hold', '검토 중', 'rB', at).ok, true)
+    assert.equal(answerRequest(repo, 1, 'hold', '검토 중', 'rB', at, { knowledge: { mode: 'person', ids: [], none: '점검했다' } }).ok, true)
+    assert.equal(answerRequest(repo, 1, 'accept', null, 'rB', at, { knowledge: { mode: 'person', ids: [], none: '점검했다' } }).ok, true)
+    assert.equal(answerRequest(repo, 1, 'hold', '검토 중', 'rB', at, { knowledge: { mode: 'person', ids: [], none: '점검했다' } }).ok, true)
     assert.match(JSON.parse(readFileSync(boardFile, 'utf8')).items[0].details.at(-1).text, /요청 보류: 검토 중$/)
   }),
 )

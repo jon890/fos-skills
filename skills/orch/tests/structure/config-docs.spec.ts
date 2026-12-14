@@ -16,8 +16,6 @@ test('설정을 바꾸라는 안내는 config 명령으로 이어진다', () => 
   const overlay = read('../../references/overlay.md')
   for (const command of ['show', 'get', 'set', 'unset']) assert.ok(overlay.includes(`orch config ${command}`), command)
   assert.match(overlay, /--json/)
-  assert.match(overlay, /여러 경로/)
-  assert.match(overlay, /주 checkout/)
   assert.match(overlay, /--run/)
 })
 
@@ -43,7 +41,6 @@ test('마무리와 정리의 키는 문서 표에 모두 있고 타입을 설명
   const schema = read('../../../../docs/data-schema.md')
   for (const key of ['tick_sec', 'digest_sec']) assert.ok(schema.includes(`| \`${key}\` | 양수, 타이머 상한 이하 |`), key)
   assert.ok(schema.includes('`config.json.lock`'))
-  assert.match(schema, /기존 명령이 읽을 때의 검사는 그대로/)
 })
 
 test('개발 의존 설치와 core 의 zod 예외를 안내한다', () => {

@@ -5,6 +5,7 @@
 //     orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run> [--notice]
 //     orch-request.ts receiver --to <받는 저장소 경로 또는 이름> --repo <보낸 저장소> [--json]
 //     orch-request.ts (accept | hold | reject | done | fail) --id <번호> [--reason <이유>] --repo <받는 저장소> [--run <답한 Run>]
+//     orch-request.ts (done | fail) ... (--knowledge <후보 id>[,<후보 id>] | --no-knowledge <이유>)
 //     orch-request.ts list [--open] --repo <받는 저장소>
 //
 //     연동: send --delivery-id <식별자> --json, get --repo <저장소> --id <번호> --json.
@@ -39,10 +40,16 @@
 //             보내기가 실패하면 기록과 보드를 바꾸지 않고 REQUEST-SEND-FAIL 과 1.
 //             보낸 Run 이 끝났고 보낸 저장소에 메인도 없으면 보내지 않고 기록과 보드를 바꾼 뒤 REQUEST-NOTIFY-SKIP <번호> <이유> 경고를
 //             먼저 내고 REQUEST-<상태> 줄과 0. Orca 조회가 실패해 살아 있는지 모르면 이 예외를 쓰지 않는다.
+//     done, fail 의 지식 점검(docs/features/knowledge-harvest/design.md 의 「요청 닫기」)
+//             --knowledge 는 쉼표로 나눈 후보 id, --no-knowledge 는 후보가 없는 이유다. 둘을 함께 주거나 값이 비면 2.
+//             보드 항목의 worker 가 일한 기간에 적은 후보가 있으면 옵션 없이도 닫힌다. 셋 다 없으면 기록과 보드를 바꾸지 않고
+//             REQUEST-KNOWLEDGE-REQUIRED <번호> 와 고치는 방법 줄, 4. 없는 후보나 뺀 후보 id 는 REQUEST-KNOWLEDGE-UNKNOWN <번호> <id> 와 2.
+//             후보 줄이 있는데 --no-knowledge 도 주면 이유는 쓰지 않고 REQUEST-KNOWLEDGE-WARN <번호> <내용> 을 낸다(--json 이면 stderr).
+//             닫으면 결과 요약 끝에 `지식 후보:` 절을 고정한다. 지식 묶음 요청(전송 ID knowledge-<날짜>-<버전>)은 점검하지 않는다.
 //     list    REQUEST <번호> <상태> from=<보낸 저장소 이름> <요청 이름> 줄을 번호 순으로 낸다. --open 은 끝나지 않은 것만이다. 0.
 //     보드를 쓰지 못하면 BOARD-SKIP <저장소> <항목>(보드 파일 없음)이나 BOARD-FAIL <저장소> <항목> <이유> 를 더 낸다. 종료 코드는 바꾸지 않는다.
 //
-// 종료 코드: 0 성공, 1 조회나 전송 실패, 2 사용법 오류, 3 보낼 수 없거나 받을 수 없는 요청
+// 종료 코드: 0 성공, 1 조회나 전송 실패, 2 사용법 오류, 3 보낼 수 없거나 받을 수 없는 요청, 4 done, fail 에 지식 점검이 빠짐
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
 import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
@@ -73,6 +80,7 @@ import {
   readDelivery,
   readRequestStrict,
   changeRequestScope,
+  type KnowledgeInput,
   registerDelivery,
   repoName,
   requestId,
@@ -89,6 +97,7 @@ const USAGE = [
   '사용법: orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run> [--notice]',
   '        orch-request.ts receiver --to <받는 저장소 경로 또는 이름> --repo <보낸 저장소> [--json]',
   '        orch-request.ts (accept | hold | reject | done | fail) --id <번호> [--reason <이유>] --repo <받는 저장소> [--run <답한 Run>]',
+  '        orch-request.ts (done | fail) ... (--knowledge <후보 id>[,<후보 id>] | --no-knowledge <이유>)',
   '        orch-request.ts list [--open] --repo <받는 저장소>',
 ].join('\n')
 
@@ -105,11 +114,11 @@ const FULL_USAGE = [
 
 class Usage extends Error {}
 class RequestFailure extends Error {
-  readonly status: 1 | 2 | 3
+  readonly status: 1 | 2 | 3 | 4
   readonly code: string
   readonly id?: string
 
-  constructor(status: 1 | 2 | 3, code: string, reason: string, id?: string) {
+  constructor(status: 1 | 2 | 3 | 4, code: string, reason: string, id?: string) {
     super(reason)
     this.status = status
     this.code = code
@@ -136,7 +145,7 @@ const OPTIONS = {
 } as const
 const SCOPE_VERBS = ['propose-scope', 'answer-scope', 'mark-scope-applied']
 const VERSION_OPTION = { 'scope-version': { type: 'string' } } as const
-const FINISH_OPTIONS = { ...VERSION_OPTION, 'result-file': { type: 'string' } } as const
+const FINISH_OPTIONS = { ...VERSION_OPTION, 'result-file': { type: 'string' }, knowledge: { type: 'string' }, 'no-knowledge': { type: 'string' } } as const
 const SCOPE_OPTIONS = { ...VERSION_OPTION, 'proposal-id': { type: 'string' }, decision: { type: 'string' } } as const
 
 function out(line: string): void {
@@ -177,6 +186,8 @@ type Values = Partial<Record<keyof typeof OPTIONS | keyof typeof FINISH_OPTIONS 
   'proposal-id'?: string
   decision?: string
   reason?: string
+  knowledge?: string
+  'no-knowledge'?: string
 }
 
 function required(value: string | undefined, name: string): string {
@@ -440,13 +451,27 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     }
     if (!validResult(resultFile)) throw new Usage('--result-file 에 merged_prs, deployment, summary 를 준다')
   }
+  const knowledge = knowledgeInput(values)
   const config = action === 'done' && resultFile ? rawSection(loadConfig(repo), 'finish') : {}
   const result = answerRequest(repo, number, action, reason, values.run ?? null, new Date().toISOString(), {
     scopeVersion: version,
     result: resultFile,
     deploymentRequired: Boolean(config.deploy_workflow || config.deploy_branch),
+    knowledge,
   })
   if (!result.ok) {
+    const code = result.line.split(' ')[0]
+    if (code === 'REQUEST-KNOWLEDGE-UNKNOWN') {
+      if (machine) throw new RequestFailure(2, code, result.line, requestId(number))
+      out(result.line)
+      return 2
+    }
+    if (code === 'REQUEST-KNOWLEDGE-REQUIRED') {
+      if (machine) throw new RequestFailure(4, code, result.line, requestId(number))
+      out(result.line)
+      out(`  지식 점검이 빠졌다. --knowledge <후보 id> 나 --no-knowledge "<이유>" 를 붙여 다시 부른다`)
+      return 4
+    }
     if (result.code === 2) {
       const reason = result.line.split(' ').slice(2).join(' ')
       // 기계용 오류는 기록이 있으면 id 를 담는다(references/requests.md)
@@ -457,15 +482,34 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     out(result.line)
     return result.code
   }
+  const warning = result.warning ? `REQUEST-KNOWLEDGE-WARN ${result.record.id} ${oneLine(result.warning)}` : null
   if (machine) {
-    for (const line of [result.skipped, result.pending, ...boardLines(result.boards)]) if (line) process.stderr.write(`${oneLine(line)}\n`)
+    for (const line of [warning, result.skipped, result.pending, ...boardLines(result.boards)]) if (line) process.stderr.write(`${oneLine(line)}\n`)
     return json(requestResponse(result.record))
   }
+  if (warning) out(warning)
   if (result.skipped) out(`REQUEST-NOTIFY-SKIP ${result.record.id} ${result.skipped}`)
   if (result.pending) out(`REQUEST-NOTIFY-PENDING ${result.record.id} ${oneLine(result.pending)}`)
   out(`REQUEST-${result.record.state.toUpperCase()} ${result.record.id} to=${result.target ?? '-'} ${requestName(result.record)}`)
   for (const line of boardLines(result.boards)) out(line)
   return 0
+}
+
+// done, fail 의 지식 점검 옵션. 받음, 보류, 거절은 이 값을 읽지 않는다(lib/coordinator/requests.ts 의 closingKnowledge)
+function knowledgeInput(values: Values): KnowledgeInput {
+  const ids = values.knowledge
+  const none = values['no-knowledge']
+  if (ids !== undefined && none !== undefined) throw new Usage('--knowledge 와 --no-knowledge 는 함께 주지 않는다')
+  if (none !== undefined && !oneLine(none)) throw new Usage('--no-knowledge 에는 지식 후보가 없는 이유를 준다')
+  const list =
+    ids === undefined
+      ? []
+      : ids
+          .split(',')
+          .map((id) => id.trim())
+          .filter((id) => id !== '')
+  if (ids !== undefined && list.length === 0) throw new Usage('--knowledge 에는 후보 id 를 쉼표로 나눠 준다')
+  return { mode: 'person', ids: list, none: none === undefined ? null : oneLine(none) }
 }
 
 function list(values: Record<string, unknown>): number {
@@ -485,7 +529,7 @@ export function main(argv: string[]): number {
   let machine = argv[0] === 'get' || scopeCommand || hasRequestJsonArgs(argv)
   let parsed
   try {
-    parsed = parseArgs({ args: expandArgs(argv, options, ['title', 'body', 'reason']), options, allowPositionals: true })
+    parsed = parseArgs({ args: expandArgs(argv, options, ['title', 'body', 'reason', 'no-knowledge']), options, allowPositionals: true })
   } catch (e) {
     if (machine) return jsonError(new Usage((e as Error).message))
     process.stderr.write(`${USAGE}\norch-request: ${(e as Error).message}\n`)

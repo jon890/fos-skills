@@ -25,8 +25,7 @@ export function raceWrites(mode: RaceMode = 'once', log?: string): { calls: Boar
     if (mode === 'error') return { ok: false, refusal: { kind: 'invalid', message: '일반 쓰기 실패' }, warnings: [] }
     if (mode === 'always' || writes === 0) {
       const board = JSON.parse(readFileSync(file, 'utf8'))
-      const rows = Array.isArray(board.items) ? board.items : Object.values(board.items)
-      const item = rows.find((row: { id: string }) => row.id === rewrite.id)
+      const item = board.items.find((row: { id: string }) => row.id === rewrite.id)
       const line = item.details[0]
       const text = `1. 사용자가 고친 글 ${writes}`
       item.details[0] = typeof line === 'string' ? text : { ...line, text }

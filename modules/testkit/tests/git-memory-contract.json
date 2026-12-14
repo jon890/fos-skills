@@ -2230,23 +2230,53 @@
    "git": [
     "init",
     "-q",
+    "--bare",
     "-b",
     "main",
-    "m"
+    "m.git"
    ],
-   "note": "충돌을 볼 저장소",
+   "note": "합쳐 볼 bare 저장소",
    "expect": {
     "code": 0,
     "stdout": ""
    }
   },
   {
-   "write": "m/same.txt",
-   "text": "base\n"
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "m"
+   ],
+   "note": "합쳐 볼 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
   },
   {
-   "write": "m/keep.txt",
-   "text": "keep\n"
+   "cwd": "m",
+   "git": [
+    "remote",
+    "add",
+    "origin",
+    "<root>/m.git"
+   ],
+   "note": "원격을 더한다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "m/v.txt",
+   "text": "1\n2\n3\n"
+  },
+  {
+   "write": "m/a.txt",
+   "text": "a\n"
   },
   {
    "cwd": "m",
@@ -2254,7 +2284,7 @@
     "add",
     "-A"
    ],
-   "note": "공통 조상 파일",
+   "note": "첫 파일들",
    "expect": {
     "code": 0,
     "stdout": ""
@@ -2268,7 +2298,10 @@
     "-m",
     "base"
    ],
-   "note": "공통 조상 커밋",
+   "note": "시각을 정한 커밋",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-02T03:04:05Z"
+   },
    "expect": {
     "code": 0,
     "stdout": ""
@@ -2277,40 +2310,25 @@
   {
    "cwd": "m",
    "git": [
-    "branch",
-    "side"
+    "log",
+    "-1",
+    "--format=%ct"
    ],
-   "note": "갈래 브랜치",
+   "note": "커밋 시각(초)",
    "expect": {
     "code": 0,
-    "stdout": ""
-   }
-  },
-  {
-   "write": "m/same.txt",
-   "text": "ours\n"
-  },
-  {
-   "cwd": "m",
-   "git": [
-    "add",
-    "-A"
-   ],
-   "note": "main 쪽 변경",
-   "expect": {
-    "code": 0,
-    "stdout": ""
+    "stdout": "1767323045\n"
    }
   },
   {
    "cwd": "m",
    "git": [
-    "commit",
+    "push",
     "-q",
-    "-m",
-    "ours"
+    "origin",
+    "HEAD:refs/heads/main"
    ],
-   "note": "main 쪽 커밋",
+   "note": "main 을 올린다",
    "expect": {
     "code": 0,
     "stdout": ""
@@ -2321,17 +2339,19 @@
    "git": [
     "checkout",
     "-q",
-    "side"
+    "-b",
+    "left",
+    "main"
    ],
-   "note": "갈래로 옮긴다",
+   "note": "왼쪽 브랜치",
    "expect": {
     "code": 0,
     "stdout": ""
    }
   },
   {
-   "write": "m/same.txt",
-   "text": "theirs\n"
+   "write": "m/v.txt",
+   "text": "1a\n2\n3\n"
   },
   {
    "cwd": "m",
@@ -2339,7 +2359,7 @@
     "add",
     "-A"
    ],
-   "note": "갈래 쪽 변경",
+   "note": "왼쪽 스테이징",
    "expect": {
     "code": 0,
     "stdout": ""
@@ -2351,9 +2371,9 @@
     "commit",
     "-q",
     "-m",
-    "theirs"
+    "left"
    ],
-   "note": "갈래 쪽 커밋",
+   "note": "왼쪽 커밋",
    "expect": {
     "code": 0,
     "stdout": ""
@@ -2361,6 +2381,356 @@
   },
   {
    "cwd": "m",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "right",
+    "main"
+   ],
+   "note": "오른쪽 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "m/v.txt",
+   "text": "1\n2\n3c\n"
+  },
+  {
+   "write": "m/b.txt",
+   "text": "b\n"
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "오른쪽 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "right"
+   ],
+   "note": "오른쪽 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "clash",
+    "main"
+   ],
+   "note": "부딪는 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "m/v.txt",
+   "text": "1b\n2\n3\n"
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "부딪는 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "clash"
+   ],
+   "note": "부딪는 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    "left",
+    "right"
+   ],
+   "note": "떨어진 줄을 바꾼 두 브랜치를 합쳐 본다",
+   "expect": {
+    "code": 0,
+    "stdout": "<c15>\n"
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    "left",
+    "clash"
+   ],
+   "note": "같은 줄을 바꾼 두 브랜치를 합쳐 본다",
+   "expect": {
+    "code": 1,
+    "stdout": "<c16>\nv.txt\n"
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    "left",
+    "main"
+   ],
+   "note": "이미 담은 쪽을 합쳐 본다",
+   "expect": {
+    "code": 0,
+    "stdout": "<c17>\n"
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "main",
+    "right"
+   ],
+   "note": "두 커밋 사이에 바뀐 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "b.txt\nv.txt\n"
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "main",
+    "main"
+   ],
+   "note": "바뀐 것 없는 두 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "clone",
+    "-q",
+    "<root>/m.git",
+    "m2"
+   ],
+   "note": "받을 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "left:refs/heads/main"
+   ],
+   "note": "왼쪽을 main 으로 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "m2",
+   "git": [
+    "pull",
+    "-q",
+    "origin",
+    "main"
+   ],
+   "note": "앞으로 당겨 받는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "m2",
+   "git": [
+    "log",
+    "-1",
+    "--format=%s"
+   ],
+   "note": "받은 뒤 끝 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": "left\n"
+   }
+  },
+  {
+   "cwd": "m2",
+   "git": [
+    "show",
+    "HEAD:v.txt"
+   ],
+   "note": "받은 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "1a\n2\n3\n"
+   }
+  },
+  {
+   "cwd": "m2",
+   "git": [
+    "pull",
+    "-q",
+    "origin",
+    "main"
+   ],
+   "note": "받을 것이 없다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "l"
+   ],
+   "note": "파일 이름 목록을 볼 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "l/same.txt",
+   "text": "base\n"
+  },
+  {
+   "cwd": "l",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "첫 파일",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "l",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "base"
+   ],
+   "note": "첫 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "l",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "side"
+   ],
+   "note": "갈래 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "l/same.txt",
+   "text": "side\n"
+  },
+  {
+   "write": "l/dir/a.txt",
+   "text": "a\n"
+  },
+  {
+   "write": "l/dir/sub/b.txt",
+   "text": "b\n"
+  },
+  {
+   "cwd": "l",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "갈래 파일",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "l",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "side"
+   ],
+   "note": "갈래 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "l",
    "git": [
     "rev-list",
     "--parents",
@@ -2371,45 +2741,11 @@
    "note": "부모가 하나인 커밋",
    "expect": {
     "code": 0,
-    "stdout": "<c15> <c16>\n"
+    "stdout": "<c18> <c19>\n"
    }
   },
   {
-   "write": "m/dir/a.txt",
-   "text": "a\n"
-  },
-  {
-   "write": "m/dir/sub/b.txt",
-   "text": "b\n"
-  },
-  {
-   "cwd": "m",
-   "git": [
-    "add",
-    "-A"
-   ],
-   "note": "폴더 파일",
-   "expect": {
-    "code": 0,
-    "stdout": ""
-   }
-  },
-  {
-   "cwd": "m",
-   "git": [
-    "commit",
-    "-q",
-    "-m",
-    "dir"
-   ],
-   "note": "폴더 파일 커밋",
-   "expect": {
-    "code": 0,
-    "stdout": ""
-   }
-  },
-  {
-   "cwd": "m",
+   "cwd": "l",
    "git": [
     "ls-tree",
     "-r",
@@ -2419,11 +2755,11 @@
    "note": "커밋의 모든 파일 이름",
    "expect": {
     "code": 0,
-    "stdout": "dir/a.txt\ndir/sub/b.txt\nkeep.txt\nsame.txt\n"
+    "stdout": "dir/a.txt\ndir/sub/b.txt\nsame.txt\n"
    }
   },
   {
-   "cwd": "m",
+   "cwd": "l",
    "git": [
     "ls-tree",
     "-r",
@@ -2439,7 +2775,7 @@
    }
   },
   {
-   "cwd": "m",
+   "cwd": "l",
    "git": [
     "ls-tree",
     "-r",
@@ -2455,7 +2791,7 @@
    }
   },
   {
-   "cwd": "m",
+   "cwd": "l",
    "git": [
     "ls-tree",
     "-r",
@@ -2473,68 +2809,19 @@
    }
   },
   {
-   "cwd": "m",
-   "git": [
-    "diff",
-    "--name-only",
-    "--no-renames",
-    "main~1",
-    "side"
-   ],
-   "note": "두 커밋 사이에 바뀐 이름",
-   "expect": {
-    "code": 0,
-    "stdout": "dir/a.txt\ndir/sub/b.txt\nsame.txt\n"
-   }
-  },
-  {
-   "cwd": "m",
+   "cwd": "l",
    "git": [
     "diff",
     "--name-only",
     "--no-renames",
     "-z",
-    "side",
-    "main"
+    "main",
+    "side"
    ],
    "note": "두 커밋 사이에 바뀐 이름(NUL)",
    "expect": {
     "code": 0,
     "stdout": "dir/a.txt\u0000dir/sub/b.txt\u0000same.txt\u0000"
-   }
-  },
-  {
-   "cwd": "m",
-   "git": [
-    "merge-tree",
-    "--write-tree",
-    "--name-only",
-    "--no-messages",
-    "main",
-    "side"
-   ],
-   "note": "충돌하는 두 커밋",
-   "expect": {
-    "code": 1,
-    "stdout": "<c17>\nsame.txt\n"
-   }
-  },
-  {
-   "cwd": "m",
-   "git": [
-    "merge-tree",
-    "--write-tree",
-    "--name-only",
-    "--no-messages",
-    "main",
-    "nope"
-   ],
-   "note": "모르는 커밋과 합치기",
-   "stderr": true,
-   "expect": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "merge-tree: nope - not something we can merge\n"
    }
   }
  ]

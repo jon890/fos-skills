@@ -102,7 +102,10 @@ function viaRun<T>(action: () => T): T {
 
 // 루프 main 을 한 번 부른다. env 는 지금 환경 위에 덮고, runner 는 run 과 runAsync 가 부를 가짜다(기본은 저장소 위치만 답한다).
 // --once 없는 --foreground 는 테스트가 Run 등록을 지울 때까지 돈다. 그동안 출력을 가로채지 않는다(in-process.ts 의 passOutput)
-export async function loopCall(argv: string[], opts: { env?: InProcessOptions['env']; cwd?: string; runner?: CallRunner; tick?: TickRunner; now?: number } = {}): Promise<InProcessResult> {
+export async function loopCall(
+  argv: string[],
+  opts: { env?: InProcessOptions['env']; cwd?: string; runner?: CallRunner; asyncRunner?: InProcessOptions['asyncRunner']; tick?: TickRunner; now?: number } = {},
+): Promise<InProcessResult> {
   const before = new Map(PROCESS_EVENTS.map((event) => [event, new Set(process.listeners(event))]))
   try {
     return await inProcess(() => viaRun(() => main(argv, undefined, LOOP_SCRIPT, opts.tick)), {
@@ -111,6 +114,7 @@ export async function loopCall(argv: string[], opts: { env?: InProcessOptions['e
       now: opts.now,
       passOutput: argv.includes('--foreground') && !argv.includes('--once'),
       runner: opts.runner ?? ((args, runOpts, refuse) => repoGit(refuse)(args, runOpts)),
+      asyncRunner: opts.asyncRunner,
     })
   } finally {
     for (const event of PROCESS_EVENTS) {

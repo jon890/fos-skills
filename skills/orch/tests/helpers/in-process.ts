@@ -22,6 +22,8 @@ export type InProcessOptions = {
   now?: number
   // run 과 runAsync 가 부를 가짜. 모르는 명령은 refuse 로 넘기면 거절로 남는다
   runner?: (argv: string[], opts: RunOptions, refuse: Runner) => RunResult
+  // runAsync 만 부를 가짜. 다른 orch 스크립트의 main 을 같은 프로세스에서 기다릴 때 쓴다(fixtures/orch-script-inproc.ts). 없으면 runner 로 간다
+  asyncRunner?: (argv: string[], opts: RunOptions, sync: Runner) => Promise<RunResult>
   // stdout 과 stderr 를 받지 않고 그대로 둔다. 여러 테스트에 걸쳐 오래 도는 호출에 쓴다.
   // node --test 는 테스트 결과를 자식의 stdout 으로 보내므로, 오래 가로채면 그동안의 결과 보고가 사라진다
   passOutput?: boolean
@@ -88,7 +90,8 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
   }) as typeof process.exit
   resetEntry()
   try {
-    code = await withRun(runner, () => withRunAsync(async (argv, runOpts) => runner(argv, runOpts), action))
+    const asyncRunner = opts.asyncRunner
+    code = await withRun(runner, () => withRunAsync(async (argv, runOpts = {}) => (asyncRunner ? asyncRunner(argv, runOpts, runner) : runner(argv, runOpts)), action))
   } catch (error) {
     if (error !== exited) {
       code = 1

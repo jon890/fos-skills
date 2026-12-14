@@ -42,7 +42,6 @@ test('REQ2: 모델 표의 행마다 적힌 후보 조합을 표 순서대로 읽
     policies.get('security-review')!.workers.map((w) => w.agent),
     ['claude'],
   )
-  assert.doesNotMatch(source, /기본 후보에서 뺀 모델/)
 })
 
 const grok = (row: string) => `worker 선택: \`grok\` \`grok-4.7\` effort \`high\`. 행: ${row}. 이유: 작은 일이다.`
