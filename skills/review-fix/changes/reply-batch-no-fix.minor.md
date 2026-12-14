@@ -1,0 +1,1 @@
+- `reply-batch` 와 `reply` 가 `--resolve --no-fix` 를 받아, 고치지 않고 근거를 회신한 스레드를 수정 커밋 확인 없이 닫는다
