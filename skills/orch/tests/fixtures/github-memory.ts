@@ -13,8 +13,8 @@
 // 호출마다 가짜 상태를 가짜 gh 와 같은 차례로 바꾼 뒤 메모리 모델의 상태를 다시 만든다.
 // 끝난 뒤 바뀐 가짜 상태는 fakeStateFromMemory 로 받아 상태 파일에 되돌려 쓴다.
 
-import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { rulesPlanLimited } from '../../scripts/lib/github/gh.ts'
 import { emptyMemoryState, MemoryGitHub } from './github-memory-model.ts'
 import type { MemoryFailure, MemoryMethod, MemoryState } from './github-memory-model.ts'
@@ -287,7 +287,7 @@ export class FakeStateGitHub extends MemoryGitHub {
     const pr = this.fakePr(args[0])
     if (!pr) return null
     if (typeof pr.head_from === 'string') {
-      const real = spawnSync('git', ['--git-dir', pr.head_from, 'rev-parse', `refs/heads/${String(pr.headRefName)}`], { encoding: 'utf8' }).stdout.trim()
+      const real = refOf(pr.head_from, `refs/heads/${String(pr.headRefName)}`)
       if (real && real !== pr.headRefOid) {
         pr.headRefOid = real
         this.fake._behind = 0
@@ -304,6 +304,16 @@ export class FakeStateGitHub extends MemoryGitHub {
     }
     return null
   }
+}
+
+// git 폴더에서 참조가 가리키는 커밋. `git rev-parse <참조>` 대신 낱개 참조 파일과 packed-refs 를 읽는다. 없으면 빈 글자다
+function refOf(gitDir: string, ref: string): string {
+  const loose = join(gitDir, ref)
+  if (existsSync(loose)) return readFileSync(loose, 'utf8').trim()
+  const packed = join(gitDir, 'packed-refs')
+  if (!existsSync(packed)) return ''
+  const line = readFileSync(packed, 'utf8').split('\n').find((row) => row.endsWith(` ${ref}`))
+  return line ? line.split(' ')[0] : ''
 }
 
 // fb-gate-wait-state.spec.ts 의 error.at 은 gh 의 --json 필드나 REST 경로다. 그 호출에 맞는 메서드인지 본다

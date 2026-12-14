@@ -106,7 +106,6 @@ skills/machine-cleanup/tests/survey-system.spec.ts
 skills/orch/hooks/block-background-wait.spec.ts
 skills/orch/hooks/block-review-cap-comment.spec.ts
 skills/orch/hooks/block-worker-done.spec.ts
-skills/orch/hooks/compact-board-context.spec.ts
 skills/orch/hooks/coordinator-hooks.spec.ts
 skills/orch/hooks/run-unbound.spec.ts
 skills/orch/hooks/shared-pr-body.spec.ts
@@ -170,7 +169,6 @@ skills/orch/scripts/lib/coordinator/captured-call.spec.ts
 skills/orch/scripts/lib/coordinator/context.spec.ts
 skills/orch/scripts/lib/coordinator/events.spec.ts
 skills/orch/scripts/lib/coordinator/loop.spec.ts
-skills/orch/scripts/lib/coordinator/main-guard.spec.ts
 skills/orch/scripts/lib/distribution/claims-start.spec.ts
 skills/orch/scripts/lib/distribution/claims.spec.ts
 skills/orch/scripts/lib/distribution/distribute-tick-blocked.spec.ts
@@ -269,7 +267,6 @@ skills/orch/scripts/status/orch-status.spec.ts
 skills/orch/scripts/study/study-candidates.spec.ts
 skills/orch/scripts/test-times/test-times-lib.spec.ts
 skills/orch/scripts/test-times/test-times-loop.spec.ts
-skills/orch/scripts/worker/adopt-sessions.spec.ts
 skills/orch/scripts/worker/continue-worker.spec.ts
 skills/orch/scripts/worker/fb-worker-default-ids.spec.ts
 skills/orch/scripts/worker/launch-worker-board.spec.ts
@@ -293,15 +290,12 @@ skills/orch/tests/cli/orch-entry.spec.ts
 skills/orch/tests/cli/orch-launcher.spec.ts
 skills/orch/tests/cli/worker-doctor-import.spec.ts
 skills/orch/tests/cli/worker-doctor-run.spec.ts
-skills/orch/tests/fixtures/cleanup-github.ts
 skills/orch/tests/fixtures/cleanup-stateful-run.ts
 skills/orch/tests/fixtures/cleanup-sweep-run.ts
 skills/orch/tests/fixtures/cleanup-sweep.ts
 skills/orch/tests/fixtures/finish-pr-run.ts
 skills/orch/tests/fixtures/gate-memory-run.ts
 skills/orch/tests/fixtures/github-memory-main.ts
-skills/orch/tests/fixtures/github-memory.ts
-skills/orch/tests/fixtures/github-spec.ts
 skills/orch/tests/fixtures/golden-inproc.ts
 skills/orch/tests/fixtures/golden-run.ts
 skills/orch/tests/fixtures/launch-worker-run.ts

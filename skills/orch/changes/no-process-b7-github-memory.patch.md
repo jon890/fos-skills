@@ -1,0 +1,1 @@
+- worker worktree, worker resume, worker adopt, worker continue, request 명령과 압축 뒤 복원 훅을 테스트가 함수로 부를 수 있게 main 과 훅 출력 함수를 내보내고 직접 실행할 때만 스스로 돈다. 동작과 출력은 그대로다

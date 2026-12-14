@@ -477,7 +477,8 @@ function list(values: Record<string, unknown>): number {
   return 0
 }
 
-function main(argv: string[]): number {
+// 진입점(bin/orch.ts)을 함수로 부르는 테스트가 부른다. 직접 실행과 orchRequest 는 마지막 예외 처리를 더한 entry 를 쓴다
+export function main(argv: string[]): number {
   const scopeCommand = SCOPE_VERBS.includes(argv[0])
   const completionCommand = argv[0] === 'done' || argv[0] === 'fail'
   const options = { ...OPTIONS, ...(scopeCommand ? SCOPE_OPTIONS : completionCommand ? FINISH_OPTIONS : {}) }

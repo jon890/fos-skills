@@ -1,53 +1,143 @@
-// 임시 저장소와 가짜 Orca 로 실제 명령 경계의 거절·우회·기존 기록 호환을 본다.
+// 임시 저장소와 가짜 Orca 로 명령 경계의 거절, 우회, 기존 기록 호환을 본다.
+// 프로세스를 띄우지 않는다. 가짜 Orca 와 git, ps 는 함수로 답하고(lib/proc.ts 의 withRun), 명령은 진입점(bin/orch.ts)의 main 을
+// 이 프로세스에서 불러 진입점이 고른 스크립트의 main 까지 돈다(tests/helpers/entry-start.ts 의 startScript).
+// 자식 프로세스로 우회를 넘기는 체인은 같은 프로세스 경계(withInProcessChild)로 부른다. 다른 pid 의 영수증 확인은 "자식 우회는 비밀값" 테스트가 본다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { inheritOverride, overrideHash, withInProcessChild } from './main-guard-context.ts'
+import { inheritOverride, overrideHash, withInProcessChild, withLoopCaller } from './main-guard-context.ts'
 import { callerRun, guardWrite, mainDoctorLines } from './main-guard.ts'
 import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from '../launch/launched.ts'
 import { recordHistory } from '../launch/launch-history.ts'
-import { registerRun } from './loop.ts'
+import { registerRun, writeLoop } from './loop.ts'
 import { pathOf } from '../paths.ts'
+import { withRun, withRunAsync } from '../proc.ts'
+import type { RunOptions, RunResult, Runner } from '../proc.ts'
 import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
+import { portCallLine } from '../../../tests/fixtures/github-memory.ts'
+import { memoryOf } from '../../../tests/fixtures/github-spec.ts'
 import { withGitHub } from '../github/port.ts'
 import type { PrFacts } from '../github/port.ts'
-import { writeMemorySpec } from '../../../tests/fixtures/github-spec.ts'
+import { main as orch } from '../../../bin/orch.ts'
+import { main as boardEdit } from '../../board/board-edit.ts'
+import { main as boardSync } from '../../board/board-sync.ts'
+import { freshReference, SCRIPTS, startScript } from '../../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import type { InProcessResult } from '../../../tests/helpers/in-process.ts'
+import { repoGit } from '../../../tests/helpers/repo-git.ts'
+import { withGitExec } from '../../../../../modules/kit/git-exec.ts'
+import type { GitExecOptions } from '../../../../../modules/kit/git-exec.ts'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'orch-main-guard-')))
-const source = fileURLToPath(new URL('../../..', import.meta.url))
-const memoryMain = fileURLToPath(new URL('../../../tests/fixtures/github-memory-main.ts', import.meta.url))
 const originalEnv = { ...process.env }
 const orca = join(root, 'orca')
 const state = join(root, 'state.json')
 const log = join(root, 'calls.jsonl')
-writeFileSync(
-  orca,
-  `#!/usr/bin/env node
-const fs = require('node:fs')
-const a = process.argv.slice(2)
-const s = JSON.parse(fs.readFileSync(process.env.GUARD_STATE, 'utf8'))
-fs.appendFileSync(process.env.GUARD_LOG, JSON.stringify(a) + '\\n')
-if (a[1] === 'worker-show' && s.showFailOnce) { s.showFailOnce = false; fs.writeFileSync(process.env.GUARD_STATE, JSON.stringify(s)); fs.writeSync(1, JSON.stringify({ ok: false, error: 'transient' })); process.exit(1) }
-let result = {}
-if (a[1] === 'run-list') result = { runs: s.runs ?? [{ id: 'main', coordinator_handle: 'tm' }, { id: 'other', coordinator_handle: 'to' }] }
-else if (a[0] === 'terminal' && a[1] === 'list') result = { terminals: s.terminals ?? [{ handle: 'tm', agentIdentity: 'codex' }, { handle: 'to', agentIdentity: 'codex' }] }
-else if (a[1] === 'run-current' && s.mismatch) { console.error('TERMINAL-HANDLE-MISMATCH 현재 창: focused. export ORCA_TERMINAL_HANDLE=focused'); process.exit(1) }
-else if (a[1] === 'run-current' && s.slowOnce) { s.slowOnce = false; fs.writeFileSync(process.env.GUARD_STATE, JSON.stringify(s)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000); result = {} }
-else if (a[1] === 'run-current') result = { run: s.caller === null ? null : { id: s.caller } }
-else if (a[1] === 'send') result = { message: { id: 'notice' } }
-else if (a[1] === 'worker-show') result = { dispatch: { id: 'old', runId: 'other', status: 'running' }, worker: { worktreeId: s.worktree, agentTerminalHandle: 'tw' } }
-if (s.offline || s.fail === a[1]) { fs.writeSync(1, JSON.stringify({ ok: false, error: 'fake failure' })); process.exit(1) }
-fs.writeSync(1, JSON.stringify({ ok: true, result }))
-`,
-)
-chmodSync(orca, 0o755)
+// 진입점이 부르는 명령의 홈. 보드 위치를 찾지 못해도 사용자의 홈 보드에 닿지 않는다
+const home = join(root, 'home')
+
+type GuardState = {
+  caller?: string | null
+  worktree?: string
+  runs?: unknown[]
+  terminals?: unknown[]
+  mismatch?: boolean
+  slowOnce?: boolean
+  showFailOnce?: boolean
+  offline?: boolean
+  fail?: string
+}
+
+// 가짜 Orca. 받은 인자를 log 에 남기고 state 파일의 설정대로 답한다.
+// slowOnce 는 run-current 가 한 번 3초 멈추는 Orca 다. 호출자가 그보다 짧은 시간 한도를 주면 시간 초과로 답한다
+function fakeOrca(argv: string[], opts: RunOptions): RunResult {
+  const a = argv.slice(1)
+  const s = JSON.parse(readFileSync(state, 'utf8')) as GuardState
+  writeFileSync(log, JSON.stringify(a) + '\n', { flag: 'a' })
+  const reply = (code: number, body: unknown, stderr = ''): RunResult => ({ code, stdout: body === undefined ? '' : JSON.stringify(body), stderr, timedOut: false })
+  if (a[1] === 'worker-show' && s.showFailOnce) {
+    writeFileSync(state, JSON.stringify({ ...s, showFailOnce: false }))
+    return reply(1, { ok: false, error: 'transient' })
+  }
+  let result: unknown = {}
+  if (a[1] === 'run-list')
+    result = {
+      runs: s.runs ?? [
+        { id: 'main', coordinator_handle: 'tm' },
+        { id: 'other', coordinator_handle: 'to' },
+      ],
+    }
+  else if (a[0] === 'terminal' && a[1] === 'list')
+    result = {
+      terminals: s.terminals ?? [
+        { handle: 'tm', agentIdentity: 'codex' },
+        { handle: 'to', agentIdentity: 'codex' },
+      ],
+    }
+  else if (a[1] === 'run-current' && s.mismatch) return reply(1, undefined, 'TERMINAL-HANDLE-MISMATCH 현재 창: focused. export ORCA_TERMINAL_HANDLE=focused\n')
+  else if (a[1] === 'run-current' && s.slowOnce) {
+    writeFileSync(state, JSON.stringify({ ...s, slowOnce: false }))
+    if (opts.timeoutMs !== undefined && opts.timeoutMs < 3_000) return { code: 124, stdout: '', stderr: '', timedOut: true }
+  } else if (a[1] === 'run-current') result = { run: s.caller === null ? null : { id: s.caller } }
+  else if (a[1] === 'send') result = { message: { id: 'notice' } }
+  else if (a[1] === 'worker-show') result = { dispatch: { id: 'old', runId: 'other', status: 'running' }, worker: { worktreeId: s.worktree, agentTerminalHandle: 'tw' } }
+  if (s.offline || s.fail === a[1]) return reply(1, { ok: false, error: 'fake failure' })
+  return reply(0, { ok: true, result })
+}
+
+// 루프 프로세스로 보이는 pid. 정해 두면 ps 가 그 pid 를 부모 없는 orch-loop 프로세스로 답한다(main-guard-context.ts 의 loopAncestor)
+let loopPid: number | null = null
+const LOOP_IDENTITY = 'Mon Dec 14 00:00:00 2026 node fake-orch-loop.ts'
+
+// 가짜 Orca, 저장소 위치를 묻는 git, 브랜치 이름 검사, 루프 pid 의 ps 에 답한다. 나머지는 refuse 로 넘긴다
+function answer(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
+  if (argv[0] === orca) return fakeOrca(argv, opts)
+  const name = basename(argv[0])
+  if (name === 'git' && argv[1] === 'check-ref-format') return { code: 0, stdout: `${argv.at(-1)}\n`, stderr: '', timedOut: false }
+  if (name === 'ps' && loopPid !== null && argv[argv.indexOf('-p') + 1] === String(loopPid)) return { code: 0, stdout: `1 ${LOOP_IDENTITY}\n`, stderr: '', timedOut: false }
+  return repoGit(refuse)(argv, opts)
+}
+
+// 거절한 자식 실행. 제품 코드가 몰래 프로세스를 띄우려 하면 남는다
+let refused: string[][] = []
+const refuse: Runner = (argv) => {
+  refused.push(argv)
+  return { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false }
+}
+const runner: Runner = (argv, opts = {}) => answer(argv, opts, refuse)
+// 보드 위치를 찾는 가벼운 git(modules/kit/git-exec.ts)도 같은 가짜로 답한다. 실제 git 이 가짜 저장소를 밖으로 읽어 사용자의 홈 보드를 쓰지 않게 한다
+const gitExec = (args: string[], opts: GitExecOptions) => runner(['git', ...args], { cwd: opts.cwd })
+const faked = <T>(action: () => T): T => withGitExec(gitExec, () => withRun(runner, () => withRunAsync(async (argv, opts) => runner(argv, opts), action)))
+
+// 테스트 몸통을 가짜 실행 안에서 부른다
+function it(name: string, body: () => unknown): void {
+  test(name, async () => {
+    await faked(body)
+    assert.deepEqual(refused, [], '제품 코드가 프로세스를 띄우려 하지 않는다')
+  })
+}
+
+// 진입점의 main 을 이 프로세스에서 부르고 진입점이 고른 스크립트의 main 까지 돈다.
+// 작업 폴더는 --repo 의 저장소(없으면 이 테스트의 저장소)다. 진입점은 작업 폴더의 설정으로 문맥을 채우므로 실제 checkout 에서 부르지 않는다
+async function cli(args: string[]): Promise<InProcessResult> {
+  const at = args.indexOf('--repo')
+  const cwd = at >= 0 ? args[at + 1] : repo
+  // 진입점은 설정 참고 파일이 없으면 생성기를 자식 프로세스로 띄운다. 지금 번들의 참고 파일을 미리 둔다
+  freshReference(join(cwd, '.orch'))
+  const r = await inProcess(() => withGitExec(gitExec, () => orch(args, startScript)), {
+    cwd: at >= 0 ? args[at + 1] : repo,
+    runner: answer,
+    env: { HOME: home, ORCH_SCRIPTS_DIR: SCRIPTS, ORCH_ENTRY_HOP: undefined, ORCH_CONTEXT: undefined, ORCH_OUTPUT: undefined },
+  })
+  assert.deepEqual(r.spawned, [], `${args.slice(0, 2).join(' ')} 가 프로세스를 띄우려 하지 않는다`)
+  return r
+}
+
 let repo: string
 let counter = 0
-const settings = (extra: Record<string, unknown> = {}) => writeFileSync(state, JSON.stringify({ caller: 'other', worktree: repo, ...extra }))
+const settings = (extra: GuardState = {}) => writeFileSync(state, JSON.stringify({ caller: 'other', worktree: repo, ...extra }))
 const calls = () =>
   existsSync(log)
     ? readFileSync(log, 'utf8')
@@ -56,34 +146,31 @@ const calls = () =>
         .filter(Boolean)
         .map((line) => JSON.parse(line) as string[])
     : []
+// git init 대신 .git 폴더 하나로 저장소를 만든다(tests/helpers/repo-git.ts)
+const gitRepo = (dir: string) => mkdirSync(join(dir, '.git'), { recursive: true })
 
 beforeEach(() => {
   repo = join(root, `repo-${counter++}`)
-  mkdirSync(repo)
-  assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0)
+  gitRepo(repo)
   registerRun(repo, 'main', null, false, 'tm', '2026-11-17T00:00:00Z')
   registerRun(repo, 'other', null, false, 'to', '2026-11-17T01:00:00Z')
   settings()
   writeFileSync(log, '')
+  refused = []
+  loopPid = null
   delete process.env.ORCH_MAIN_GUARD_RECEIPT
   delete process.env.ORCH_LOOP_CALLER
   delete process.env.ORCA_AGENT_PANE
   delete process.env.ORCA_PANE_KEY
   process.env.ORCA_TERMINAL_HANDLE = 'bound-coordinator'
   process.env.ORCA = orca
-  process.env.GUARD_STATE = state
-  process.env.GUARD_LOG = log
 })
 after(() => {
   process.env = originalEnv
   rmSync(root, { recursive: true, force: true })
 })
 
-function cli(script: string, args: string[]) {
-  return spawnSync(process.execPath, [join(source, 'scripts', script), ...args], { encoding: 'utf8', env: process.env, timeout: 20_000 })
-}
-
-test('다른 Run 의 쓰기는 메인과 요청 명령을 알리고 쓰기 없이 거절한다', () => {
+it('다른 Run 의 쓰기는 메인과 요청 명령을 알리고 쓰기 없이 거절한다', () => {
   const gate = guardWrite(repo, 'worker launch', undefined)
   assert.equal(gate.code, 1)
   assert.equal(
@@ -93,7 +180,7 @@ test('다른 Run 의 쓰기는 메인과 요청 명령을 알리고 쓰기 없�
   assert.deepEqual(allLaunches(repo), [])
 })
 
-test('메인과 Run 없는 사람 셸은 통과하며 메인 조회 실패도 사람 셸은 막지 않는다', () => {
+it('메인과 Run 없는 사람 셸은 통과하며 메인 조회 실패도 사람 셸은 막지 않는다', () => {
   for (const caller of ['main', null]) {
     settings({ caller })
     assert.equal(guardWrite(repo, 'board set', undefined).code, 0)
@@ -102,7 +189,7 @@ test('메인과 Run 없는 사람 셸은 통과하며 메인 조회 실패도 �
   assert.equal(guardWrite(repo, 'board set', undefined).code, 0)
 })
 
-test('등록 없는 저장소는 Orca 조회 없이 허용하고 새 기록 표지의 main 은 null 이다', () => {
+it('등록 없는 저장소는 Orca 조회 없이 허용하고 새 기록 표지의 main 은 null 이다', () => {
   const empty = join(root, 'empty')
   mkdirSync(empty, { recursive: true })
   const gate = guardWrite(empty, 'worker launch', undefined)
@@ -111,7 +198,7 @@ test('등록 없는 저장소는 Orca 조회 없이 허용하고 새 기록 표�
   assert.deepEqual(calls(), [])
 })
 
-test('Run 이 묶인 세션의 메인 조회 실패와 호출자 조회 실패는 쓰기를 막는다', () => {
+it('Run 이 묶인 세션의 메인 조회 실패와 호출자 조회 실패는 쓰기를 막는다', () => {
   settings({ fail: 'run-list' })
   assert.equal(guardWrite(repo, 'board set', undefined).code, 1)
   settings({ fail: 'run-current' })
@@ -120,7 +207,7 @@ test('Run 이 묶인 세션의 메인 조회 실패와 호출자 조회 실패�
 
 const paneRow = (handle: string, tabId: string, leafId: string, worktreePath: string) => ({ handle, tabId, leafId, worktreePath, connected: true, agentIdentity: 'codex' })
 
-test('핸들이 어긋나면 화면의 창 대신 이 세션의 탭과 pane 에 맞는 핸들을 안내한다', () => {
+it('핸들이 어긋나면 화면의 창 대신 이 세션의 탭과 pane 에 맞는 핸들을 안내한다', () => {
   process.env.ORCA_AGENT_PANE = 'agent-tab:agent-leaf'
   process.env.ORCA_PANE_KEY = 'screen-tab:agent-leaf'
   settings({ terminals: [paneRow('focused', 'screen-tab', 'agent-leaf', repo), paneRow('own', 'agent-tab', 'agent-leaf', repo)] })
@@ -135,7 +222,7 @@ test('핸들이 어긋나면 화면의 창 대신 이 세션의 탭과 pane 에 
   )
 })
 
-test('이 세션의 pane 을 확인할 수 없으면 다른 터미널로 Run 을 옮기기 전에 사람에게 확인하도록 안내한다', () => {
+it('이 세션의 pane 을 확인할 수 없으면 다른 터미널로 Run 을 옮기기 전에 사람에게 확인하도록 안내한다', () => {
   process.env.ORCA_AGENT_PANE = 'agent-tab:agent-leaf'
   process.env.ORCA_PANE_KEY = 'screen-tab:agent-leaf'
   settings({ terminals: [paneRow('focused', 'screen-tab', 'agent-leaf', repo)] })
@@ -150,7 +237,7 @@ test('이 세션의 pane 을 확인할 수 없으면 다른 터미널로 Run 을
   )
 })
 
-test('Orca 가 핸들 어긋남을 직접 반환해도 화면의 핸들을 복구 안내에 옮기지 않는다', () => {
+it('Orca 가 핸들 어긋남을 직접 반환해도 화면의 핸들을 복구 안내에 옮기지 않는다', () => {
   settings({ mismatch: true })
   const caller = callerRun()
   assert.equal(caller.kind, 'unknown')
@@ -159,9 +246,9 @@ test('Orca 가 핸들 어긋남을 직접 반환해도 화면의 핸들을 복�
   assert.doesNotMatch(caller.error, /focused|export/)
 })
 
-test('이 세션의 핸들이 다른 Run 의 메인이면 그 Run 과 저장소를 알리고 쓰기를 멈춘다', () => {
+it('이 세션의 핸들이 다른 Run 의 메인이면 그 Run 과 저장소를 알리고 쓰기를 멈춘다', () => {
   const foreignRepo = join(root, 'foreign-repo')
-  assert.equal(spawnSync('git', ['init', '-q', foreignRepo]).status, 0)
+  gitRepo(foreignRepo)
   process.env.ORCA_AGENT_PANE = 'agent-tab:agent-leaf'
   settings({
     terminals: [paneRow('own', 'agent-tab', 'agent-leaf', foreignRepo)],
@@ -175,7 +262,7 @@ test('이 세션의 핸들이 다른 Run 의 메인이면 그 Run 과 저장소�
   assert.equal(guardWrite(repo, 'board set', undefined).code, 1)
 })
 
-test('run-current 가 시간 초과로 한 번 느려도 다시 조회해 쓰기를 통과시킨다', () => {
+it('run-current 가 시간 초과로 한 번 느려도 다시 조회해 쓰기를 통과시킨다', () => {
   process.env.ORCH_RUN_CURRENT_TIMEOUT_SEC = '1'
   settings({ caller: 'main', slowOnce: true })
   try {
@@ -186,7 +273,7 @@ test('run-current 가 시간 초과로 한 번 느려도 다시 조회해 쓰기
   }
 })
 
-test('Orca 가 꺼져도 터미널 handle 없는 사람 셸의 쓰기는 통과한다', () => {
+it('Orca 가 꺼져도 터미널 handle 없는 사람 셸의 쓰기는 통과한다', async () => {
   delete process.env.ORCA_TERMINAL_HANDLE
   settings({ offline: true })
   assert.equal(guardWrite(repo, 'board set', undefined).code, 0)
@@ -194,17 +281,17 @@ test('Orca 가 꺼져도 터미널 handle 없는 사람 셸의 쓰기는 통과�
   const board = join(repo, '.omc', 'board.json')
   mkdirSync(dirname(board), { recursive: true })
   writeFileSync(board, JSON.stringify({ items: [{ id: 'item', title: '일', status: 'wait', details: [], next: [] }] }))
-  const done = cli('board/board-edit.ts', ['set', 'item', 'done', '--repo', repo])
-  assert.equal(done.status, 0, done.stderr)
+  const done = await cli(['board', 'set', 'item', 'done', '--repo', repo])
+  assert.equal(done.code, 0, done.stderr)
   assert.equal(JSON.parse(readFileSync(board, 'utf8')).items[0].status, 'done')
 })
 
-test('공백 이유와 다음 옵션을 이유로 준 우회는 거절한다', () => {
+it('공백 이유와 다음 옵션을 이유로 준 우회는 거절한다', () => {
   for (const reason of ['', '   ', '--repo']) assert.equal(guardWrite(repo, 'board set', reason).code, 2)
   assert.deepEqual(calls(), [])
 })
 
-test('우회는 가짜 dispatch 없이 이유를 저장하고 메인 Run 에 알린다', () => {
+it('우회는 가짜 dispatch 없이 이유를 저장하고 메인 Run 에 알린다', () => {
   const gate = guardWrite(repo, 'board set', '긴급 복구')
   assert.equal(gate.code, 0)
   const dir = join(pathOf('state', repo), 'launched-workers', 'not-main')
@@ -221,7 +308,7 @@ test('우회는 가짜 dispatch 없이 이유를 저장하고 메인 Run 에 알
   assert.match(sent[sent.indexOf('--body') + 1], /긴급 복구/)
 })
 
-test('메인에게 알림을 보내지 못하면 기록을 남기고 쓰기는 거절한다', () => {
+it('메인에게 알림을 보내지 못하면 기록을 남기고 쓰기는 거절한다', () => {
   settings({ fail: 'send' })
   assert.equal(guardWrite(repo, 'queue merge', '복구').code, 1)
   const dir = join(pathOf('state', repo), 'launched-workers', 'not-main')
@@ -240,7 +327,7 @@ function launch(dispatch: string, run = 'other', main?: string | null) {
   })
 }
 
-test('옛 worker 와 메인 없을 때 띄운 worker 의 원래 Run 만 지시·정리할 수 있다', () => {
+it('옛 worker 와 메인 없을 때 띄운 worker 의 원래 Run 만 지시·정리할 수 있다', () => {
   launch('old')
   assert.equal(guardWrite(repo, 'worker send', undefined, { dispatch: 'old' }).code, 0)
   assert.equal(guardWrite(repo, 'cleanup worktree', undefined, { worktree: repo }).code, 0)
@@ -252,7 +339,7 @@ test('옛 worker 와 메인 없을 때 띄운 worker 의 원래 Run 만 지시·
   assert.equal(guardWrite(repo, 'worker send', undefined, { dispatch: 'new' }).code, 1)
 })
 
-test('worker 예외는 보드 쓰기와 새 worker 생성 권한이 되지 않는다', () => {
+it('worker 예외는 보드 쓰기와 새 worker 생성 권한이 되지 않는다', () => {
   launch('old')
   assert.equal(guardWrite(repo, 'board set', undefined).code, 1)
   assert.equal(guardWrite(repo, 'worker launch', undefined).code, 1)
@@ -265,7 +352,7 @@ test('worker 예외는 보드 쓰기와 새 worker 생성 권한이 되지 않�
   if (implicit.code === 0) assert.equal(implicit.ownerRun, 'other')
 })
 
-test('PR 예외는 지정한 모든 PR 의 브랜치가 원래 Run worker 여야 한다', () => {
+it('PR 예외는 지정한 모든 PR 의 브랜치가 원래 Run worker 여야 한다', () => {
   launch('owned')
   // PR 1 은 원래 Run worker 의 브랜치, PR 2 는 남의 브랜치다
   const memory = new MemoryGitHub({ prs: { 1: { headRefName: 'owned' }, 2: { headRefName: 'foreign' } } })
@@ -283,15 +370,15 @@ test('PR 예외는 지정한 모든 PR 의 브랜치가 원래 Run worker 여야
   )
 })
 
-test('실제 보드 명령은 --run 사칭 대신 실제 호출 Run 을 보고 읽기는 통과한다', () => {
-  const denied = cli('board/board-edit.ts', ['set', 'item', 'doing', '--repo', repo])
-  assert.equal(denied.status, 1, denied.stderr)
+it('실제 보드 명령은 --run 사칭 대신 실제 호출 Run 을 보고 읽기는 통과한다', async () => {
+  const denied = await cli(['board', 'set', 'item', 'doing', '--repo', repo])
+  assert.equal(denied.code, 1, denied.stderr)
   assert.match(denied.stderr, /NOT-MAIN main=main caller=other/)
   assert.match(denied.stderr, /orch request send --to/)
-  const request = cli('request/orch-request.ts', ['accept', '--id', 'R1', '--run', 'main', '--repo', repo])
-  assert.equal(request.status, 1, request.stderr)
+  const request = await cli(['request', 'accept', '--id', 'R1', '--run', 'main', '--repo', repo])
+  assert.equal(request.code, 1, request.stderr)
   assert.match(request.stderr, /caller=other/)
-  const read = cli('board/board-edit.ts', ['list', '--repo', repo])
+  const read = await cli(['board', 'list', '--repo', repo])
   assert.doesNotMatch(read.stderr, /NOT-MAIN/)
   assert.equal(
     calls().some((a) => a[1] === 'send'),
@@ -299,44 +386,44 @@ test('실제 보드 명령은 --run 사칭 대신 실제 호출 Run 을 보고 �
   )
 })
 
-test('직접 스크립트의 빈 우회·이유 없는 우회와 help 는 사용법 경계를 지킨다', () => {
+// 진입점을 거치지 않고 스크립트의 main 을 부른다
+it('직접 스크립트의 빈 우회·이유 없는 우회와 help 는 사용법 경계를 지킨다', async () => {
   for (const args of [['--not-main'], ['--not-main='], ['--not-main', '   ']]) {
-    assert.equal(cli('board/board-edit.ts', ['set', 'item', 'doing', '--repo', repo, ...args]).status, 2)
+    assert.equal((await inProcess(() => withGitExec(gitExec, () => boardEdit(['set', 'item', 'doing', '--repo', repo, ...args])), { runner: answer, env: { HOME: home } })).code, 2)
   }
-  const help = cli('board/board-edit.ts', ['--help'])
-  assert.equal(help.status, 0)
+  const help = await inProcess(() => boardEdit(['--help']), { runner: answer, env: { HOME: home } })
+  assert.equal(help.code, 0)
   assert.doesNotMatch(help.stderr, /NOT-MAIN/)
 })
 
-test('worker·큐·정리·보드 쓰기의 실제 진입점은 부수 효과 전에 거절한다', () => {
+it('worker·큐·정리·보드 쓰기의 실제 진입점은 부수 효과 전에 거절한다', async () => {
   const spec = join(repo, 'spec.md')
   writeFileSync(spec, '# 테스트\n브랜치: `feat/test`\n허락: 고치기\n')
-  const cases: [string, string[]][] = [
-    ['worker/launch-worker.ts', ['--repo', repo, '--name', 'test', '--spec', spec]],
-    ['worker/make-worktree.ts', ['--repo', repo, '--name', 'test', '--spec', spec]],
-    ['worker/send-to-worker.ts', ['--dispatch', 'old', '--body', '지시']],
-    ['worker/continue-worker.ts', ['--repo', repo, '--dispatch', 'old']],
-    ['worker/resume-worker.ts', ['--repo', repo, '--dispatch', 'old']],
-    ['worker/adopt-sessions.ts', ['--repo', repo, '--apply', 'tw', '--run', 'other']],
-    ['queue/merge-with-finish.ts', ['--repo', repo, '123']],
-    ['queue/merge_queue.ts', ['--repo', repo, '123']],
-    ['queue/queue-stop.ts', ['--repo', repo]],
-    ['queue/finish-pr.ts', ['--repo', repo, '123']],
-    ['queue/notify-conflicts.ts', ['--repo', repo]],
-    ['queue/reserve-migration.ts', ['--repo', repo, '--prune']],
-    ['cleanup/cleanup-sweep.ts', ['--repo', repo, '--apply']],
-    ['cleanup/remove-worktree.ts', [repo]],
-    ['cleanup/handoff-cleanup.ts', ['--repo', repo, '--apply']],
-    ['board/board-sync.ts', ['--repo', repo]],
-    ['board/board-follow.ts', ['--repo', repo]],
-    ['board/board-edit.ts', ['ignore', 'item', '5', '--repo', repo]],
-    ['board/board-release.ts', ['--repo', repo, '--pr', '123']],
-    ['board/board-approval.ts', ['add', 'id', '--repo', repo]],
+  const cases = [
+    await cli(['worker', 'launch', '--repo', repo, '--name', 'test', '--spec', spec]),
+    await cli(['worker', 'worktree', '--repo', repo, '--name', 'test', '--spec', spec]),
+    await cli(['worker', 'send', '--dispatch', 'old', '--body', '지시']),
+    await cli(['worker', 'continue', '--repo', repo, '--dispatch', 'old']),
+    await cli(['worker', 'resume', '--repo', repo, '--dispatch', 'old']),
+    await cli(['worker', 'adopt', '--repo', repo, '--apply', 'tw', '--run', 'other']),
+    await cli(['queue', 'merge', '--repo', repo, '123']),
+    await cli(['queue', 'run', '--repo', repo, '123']),
+    await cli(['queue', 'stop', '--repo', repo]),
+    await cli(['queue', 'finish', '--repo', repo, '123']),
+    await cli(['queue', 'conflicts', '--repo', repo]),
+    await cli(['queue', 'reserve', 'prune', '--repo', repo]),
+    await cli(['cleanup', 'sweep', '--repo', repo, '--apply']),
+    await cli(['cleanup', 'worktree', repo]),
+    await cli(['cleanup', 'handoff', '--repo', repo, '--apply']),
+    await cli(['board', 'sync', '--repo', repo]),
+    await cli(['board', 'follow', '--repo', repo]),
+    await cli(['board', 'ignore', 'item', '5', '--repo', repo]),
+    await cli(['board', 'release', '--repo', repo, '--pr', '123']),
+    await cli(['board', 'approval', 'add', 'id', '--repo', repo]),
   ]
-  for (const [script, args] of cases) {
-    const done = cli(script, args)
-    assert.equal(done.status, 1, `${script}\n${done.stderr}\n${done.stdout}`)
-    assert.match(done.stderr, /NOT-MAIN main=main caller=other/, script)
+  for (const [i, done] of cases.entries()) {
+    assert.equal(done.code, 1, `${i}\n${done.stderr}\n${done.stdout}`)
+    assert.match(done.stderr, /NOT-MAIN main=main caller=other/, String(i))
   }
   assert.equal(
     calls().some((a) => ['send', 'worker-start', 'reply', 'close', 'release'].includes(a[1])),
@@ -345,23 +432,14 @@ test('worker·큐·정리·보드 쓰기의 실제 진입점은 부수 효과 �
   assert.deepEqual(allLaunches(repo), [])
 })
 
-test('새 CLI 와 옛 CLI 이름도 같은 스크립트에서 거절한다', () => {
-  const entry = join(source, 'bin', 'orch.ts')
-  for (const args of [
-    ['board', 'set'],
-    ['board-edit', 'set'],
-  ]) {
-    const done = spawnSync(process.execPath, [entry, ...args, 'id', 'doing', '--repo', repo], {
-      encoding: 'utf8',
-      env: { ...process.env, ORCH_SCRIPTS_DIR: join(source, 'scripts') },
-      timeout: 20_000,
-    })
-    assert.equal(done.status, 1, done.stderr)
+it('새 CLI 와 옛 CLI 이름도 같은 스크립트에서 거절한다', async () => {
+  for (const done of [await cli(['board', 'set', 'id', 'doing', '--repo', repo]), await cli(['board-edit', 'set', 'id', 'doing', '--repo', repo])]) {
+    assert.equal(done.code, 1, done.stderr)
     assert.match(done.stderr, /NOT-MAIN main=main caller=other/)
   }
 })
 
-test('doctor 는 Run 옵션 없이 비메인 등록과 옛·다른 저장소 worker 의 경로를 알린다', () => {
+it('doctor 는 Run 옵션 없이 비메인 등록과 옛·다른 저장소 worker 의 경로를 알린다', () => {
   launch('old')
   launch('cross', 'main', null)
   const lines = mainDoctorLines(repo).join('\n')
@@ -375,31 +453,30 @@ test('doctor 는 Run 옵션 없이 비메인 등록과 옛·다른 저장소 wor
   assert.match(mainDoctorLines(repo).join('\n'), /SKIP-MAIN/)
 })
 
-test('명시한 repo 보다 실제 dispatch 대상과 명시·설정 보드의 소유 저장소를 검사한다', () => {
+it('명시한 repo 보다 실제 dispatch 대상과 명시·설정 보드의 소유 저장소를 검사한다', async () => {
   const other = join(root, 'other-repo')
   mkdirSync(other, { recursive: true })
-  assert.equal(spawnSync('git', ['init', '-q', other]).status, 0)
+  gitRepo(other)
   launch('old', 'main', 'main')
-  for (const script of ['worker/resume-worker.ts', 'worker/continue-worker.ts']) {
-    const done = cli(script, ['--repo', other, '--dispatch', 'old'])
-    assert.equal(done.status, 1, done.stderr + done.stdout)
+  for (const done of [await cli(['worker', 'resume', '--repo', other, '--dispatch', 'old']), await cli(['worker', 'continue', '--repo', other, '--dispatch', 'old'])]) {
+    assert.equal(done.code, 1, done.stderr + done.stdout)
     assert.match(done.stderr, /NOT-MAIN main=main caller=other/)
   }
   const board = join(repo, '.omc', 'board.json')
-  const explicit = cli('board/board-edit.ts', ['set', 'id', 'doing', '--repo', other, '--board', board])
-  assert.equal(explicit.status, 1)
+  const explicit = await cli(['board', 'set', 'id', 'doing', '--repo', other, '--board', board])
+  assert.equal(explicit.code, 1)
   assert.match(explicit.stderr, /NOT-MAIN main=main/)
   mkdirSync(join(other, '.orch'), { recursive: true })
   writeFileSync(join(other, '.orch', 'config.json'), JSON.stringify({ finish: { board } }))
-  const configured = cli('board/board-edit.ts', ['set', 'id', 'doing', '--repo', other])
-  assert.equal(configured.status, 1)
+  const configured = await cli(['board', 'set', 'id', 'doing', '--repo', other])
+  assert.equal(configured.code, 1)
   assert.match(configured.stderr, /NOT-MAIN main=main/)
 })
 
-test('worker-show 의 첫 조회가 실패하면 repo 로 대신하지 않고 재개를 거절한다', () => {
+it('worker-show 의 첫 조회가 실패하면 repo 로 대신하지 않고 재개를 거절한다', async () => {
   settings({ showFailOnce: true })
-  const done = cli('worker/resume-worker.ts', ['--repo', root, '--dispatch', 'old'])
-  assert.equal(done.status, 1)
+  const done = await cli(['worker', 'resume', '--repo', root, '--dispatch', 'old'])
+  assert.equal(done.code, 1)
   assert.match(done.stderr, /MAIN-TARGET-UNKNOWN/)
   assert.equal(calls().filter((a) => a[1] === 'worker-show').length, 1)
   assert.equal(
@@ -408,7 +485,7 @@ test('worker-show 의 첫 조회가 실패하면 repo 로 대신하지 않고 �
   )
 })
 
-test('깨진 최신 main_guard 표지가 같은 워크트리의 옛 소유 예외를 되살리지 않는다', () => {
+it('깨진 최신 main_guard 표지가 같은 워크트리의 옛 소유 예외를 되살리지 않는다', () => {
   launch('old')
   const file = join(pathOf('state', repo), 'launched-workers', 'newer.json')
   writeFileSync(file, JSON.stringify({ dispatch: 'newer', worktree: repo, run: 'other', main_guard: { version: 1 } }))
@@ -417,14 +494,14 @@ test('깨진 최신 main_guard 표지가 같은 워크트리의 옛 소유 예�
   assert.equal(guardWrite(repo, 'worker send', undefined, { dispatch: 'newer' }).code, 1)
 })
 
-test('띄우기 기록의 표지와 우회 이유는 다시 읽어도 보존된다', () => {
+it('띄우기 기록의 표지와 우회 이유는 다시 읽어도 보존된다', () => {
   const stamp = { version: 1 as const, main: 'main', caller_repo: root, target_repo: repo }
   recordLaunch(repo, { dispatch: 'd', run: 'other', terminal: null, worktree: repo, main_guard: stamp, not_main: '승인받은 복구' })
   assert.deepEqual(readLaunch(repo, 'd')?.main_guard, stamp)
   assert.equal(readLaunch(repo, 'd')?.not_main, '승인받은 복구')
 })
 
-test('루프 밖에서 만든 표시는 등록된 메인이나 다른 Run 도 신뢰하지 않는다', () => {
+it('루프 밖에서 만든 표시는 등록된 메인이나 다른 Run 도 신뢰하지 않는다', () => {
   settings({ offline: true })
   for (const marker of [
     { repo: root, run: 'main' },
@@ -437,38 +514,23 @@ test('루프 밖에서 만든 표시는 등록된 메인이나 다른 Run 도 �
   }
 })
 
-test('머지 명령의 자식 체인은 바깥 우회 기록과 알림을 한 번만 남긴다', () => {
-  const script = join(root, 'override-chain.ts')
-  const module = new URL('./main-guard.ts', import.meta.url).href
-  writeFileSync(
-    script,
-    `import { appendFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
-import { guardWrite } from ${JSON.stringify(module)}
-const n = Number(process.argv[2] ?? '0')
-const commands = ['queue merge', 'queue finish', 'cleanup sweep', 'cleanup worktree']
-const result = guardWrite(${JSON.stringify(repo)}, commands[n], n === 0 ? '긴급 복구' : undefined)
-appendFileSync(${JSON.stringify(join(root, 'override-chain-results.jsonl'))}, JSON.stringify({ command: commands[n], code: result.code }) + '\\n')
-if (result.code) process.exitCode = result.code
-else if (n + 1 < commands.length) process.exitCode = spawnSync(process.execPath, [process.argv[1], String(n + 1)], { stdio: 'inherit', env: process.env }).status ?? 1
-`,
-  )
-  const done = spawnSync(process.execPath, [script], { env: process.env, encoding: 'utf8', timeout: 20_000 })
-  assert.equal(done.status, 0, done.stdout + done.stderr)
+// 바깥 명령이 우회로 통과하면 다음 명령을 자식으로 부르는 체인이다. 자식은 같은 프로세스 경계(withInProcessChild)에서 부른다
+it('머지 명령의 자식 체인은 바깥 우회 기록과 알림을 한 번만 남긴다', () => {
+  const commands = ['queue merge', 'queue finish', 'cleanup sweep', 'cleanup worktree']
+  const codes: number[] = []
+  const step = (n: number): void => {
+    const result = guardWrite(repo, commands[n], n === 0 ? '긴급 복구' : undefined)
+    codes.push(result.code)
+    if (result.code === 0 && n + 1 < commands.length) withInProcessChild(() => step(n + 1))
+  }
+  step(0)
   const dir = join(pathOf('state', repo), 'launched-workers', 'not-main')
   assert.equal(readdirSync(dir).length, 1)
   assert.equal(calls().filter((args) => args[1] === 'send').length, 1)
-  const results = readFileSync(join(root, 'override-chain-results.jsonl'), 'utf8')
-    .trim()
-    .split('\n')
-    .map((line) => JSON.parse(line))
-  assert.deepEqual(
-    results.map((row) => row.code),
-    [0, 0, 0, 0],
-  )
+  assert.deepEqual(codes, [0, 0, 0, 0])
 })
 
-test('자식 우회는 비밀값과 같은 저장소·이유·명령 체인이 맞아야 한다', () => {
+it('자식 우회는 비밀값과 같은 저장소·이유·명령 체인이 맞아야 한다', () => {
   const dir = join(pathOf('state', repo), 'launched-workers', 'not-main')
   mkdirSync(dir, { recursive: true })
   const file = join(dir, 'receipt.json')
@@ -500,7 +562,7 @@ test('자식 우회는 비밀값과 같은 저장소·이유·명령 체인이 �
   }
 })
 
-test('자식 프로세스 대신 함수로 부르는 경계 안에서는 같은 프로세스가 남긴 영수증도 승계한다', () => {
+it('자식 프로세스 대신 함수로 부르는 경계 안에서는 같은 프로세스가 남긴 영수증도 승계한다', () => {
   const dir = join(pathOf('state', repo), 'launched-workers', 'not-main')
   mkdirSync(dir, { recursive: true })
   const file = join(dir, 'receipt-inproc.json')
@@ -528,7 +590,7 @@ test('자식 프로세스 대신 함수로 부르는 경계 안에서는 같은 
   )
 })
 
-test('이미 허용된 호출의 이유는 우회 기록과 알림을 만들지 않는다', () => {
+it('이미 허용된 호출의 이유는 우회 기록과 알림을 만들지 않는다', () => {
   for (const caller of ['main', null]) {
     settings({ caller })
     const result = guardWrite(repo, 'board set', '복구')
@@ -547,60 +609,51 @@ test('이미 허용된 호출의 이유는 우회 기록과 알림을 만들지 
   )
 })
 
-// 보드를 다른 저장소(shared)에 두고, 루프 밖과 루프 한 틱 안에서 board-sync 를 한 번씩 부른다.
-// board-sync 자식은 github-memory-main.ts 로 띄워 GitHub 를 prs 의 메모리 모델이 답한다. 포트 호출은 루프 안 호출의 것이 남는다
-function sharedBoardSync(items: unknown[], prs: Record<string, PrFacts> = {}) {
+// 보드를 다른 저장소(shared)에 두고, 루프 밖과 루프 한 틱 안에서 board-sync 의 main 을 한 번씩 부른다.
+// 루프는 이 프로세스의 pid 를 루프 상태에 적고 ps 가 그 pid 를 orch-loop 프로세스로 답한다. GitHub 는 prs 의 메모리 모델이 답한다.
+// 포트 호출은 루프 안 호출의 것이 남는다
+async function sharedBoardSync(items: unknown[], prs: Record<string, PrFacts> = {}) {
   const shared = join(root, `shared-board-${counter++}`)
   mkdirSync(join(shared, '.omc'), { recursive: true })
-  assert.equal(spawnSync('git', ['init', '-q', shared]).status, 0)
+  gitRepo(shared)
   registerRun(shared, 'other', null, false, 'to', '2026-11-17T00:00:00Z')
   const board = join(shared, '.omc', 'board.json')
   writeFileSync(board, JSON.stringify({ items }))
   mkdirSync(join(repo, '.orch'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ finish: { board } }))
   settings({ caller: 'main' })
-  const loopModule = new URL('./loop.ts', import.meta.url).href
-  const contextModule = new URL('./main-guard-context.ts', import.meta.url).href
-  const script = join(root, `fake-orch-loop-${counter++}.ts`)
-  writeFileSync(
-    script,
-    `import { spawnSync } from 'node:child_process'
-import { writeLoop } from ${JSON.stringify(loopModule)}
-import { withLoopCaller } from ${JSON.stringify(contextModule)}
-const repo = ${JSON.stringify(repo)}
-const now = new Date().toISOString()
-writeLoop(repo, { pid: process.pid, run: 'main', repo, tick_sec: 60, started_at: now, alive_at: now, last_tick: null, ticks: 0, errors: {} })
-const child = () => spawnSync(process.execPath, [${JSON.stringify(memoryMain)}, ${JSON.stringify(join(source, 'scripts', 'board', 'board-sync.ts'))}, '--repo', repo], { encoding: 'utf8', env: process.env, timeout: 20_000 })
-const outside = child()
-const inside = await withLoopCaller(repo, 'main', async () => child())
-process.stdout.write(JSON.stringify({ outside: [outside.status, outside.stderr], inside: [inside.status, inside.stderr] }))
-`,
-  )
-  const spec = join(root, `memory-${counter++}.json`)
-  const portCalls = join(root, `memory-calls-${counter++}`)
-  const ghCalls = join(root, `gh-calls-${counter++}`)
-  writeMemorySpec(spec, { state: { prs } })
-  const done = spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, GITHUB_MEMORY: spec, GITHUB_MEMORY_CALLS: portCalls, FAKE_GH_CALLS: ghCalls }, timeout: 60_000 })
-  assert.equal(done.status, 0, done.stderr)
+  loopPid = process.pid
+  const now = new Date().toISOString()
+  writeLoop(repo, { pid: process.pid, run: 'main', repo, tick_sec: 60, started_at: now, alive_at: now, last_tick: null, ticks: 0, errors: {} })
+  let memory = memoryOf({ state: { prs } })
+  const child = () => {
+    memory = memoryOf({ state: { prs } })
+    return inProcess(() => withGitExec(gitExec, () => withGitHub(memory, () => boardSync(['--repo', repo]))), { runner: answer, env: { HOME: home } })
+  }
+  const outside = await child()
+  const inside = await withRun(runner, () => withLoopCaller(repo, 'main', () => child()))
   // 포트를 거치지 않은 gh 호출이 없어야 한다
-  assert.equal(existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : '', '')
-  const portLines = existsSync(portCalls) ? readFileSync(portCalls, 'utf8').split('\n').filter(Boolean) : []
-  return { ...(JSON.parse(done.stdout) as { outside: [number, string]; inside: [number, string] }), portLines }
+  for (const done of [outside, inside])
+    assert.deepEqual(
+      done.spawned.filter((argv) => basename(argv[0]) === 'gh'),
+      [],
+    )
+  return { outside: [outside.code, outside.stderr], inside: [inside.code, inside.stderr], portLines: memory.calls.map(portCallLine) }
 }
 
 // 2026-11-18 오탐: 보드를 나눠 쓰는 저장소의 루프가 보드 저장소의 메인과 Run 이 달라 board sync 가 틱마다 NOT-MAIN 이었다
-test('루프 한 틱의 보드 동기화는 보드 파일이 다른 저장소에 있어도 루프 저장소의 메인으로 본다', () => {
-  const { outside, inside } = sharedBoardSync([])
+it('루프 한 틱의 보드 동기화는 보드 파일이 다른 저장소에 있어도 루프 저장소의 메인으로 본다', async () => {
+  const { outside, inside } = await sharedBoardSync([])
   assert.equal(outside[0], 1, '루프 밖 호출은 보드 저장소의 메인 기준 그대로 거절한다')
   assert.match(outside[1], /NOT-MAIN main=other caller=main/)
   assert.equal(inside[0], 0, inside[1])
 })
 
-test('나눠 쓰는 보드에서 루프는 이 저장소가 띄운 worker 의 항목만 PR 상태를 조회한다', () => {
+it('나눠 쓰는 보드에서 루프는 이 저장소가 띄운 worker 의 항목만 PR 상태를 조회한다', async () => {
   // 항목의 PR 번호는 루프 저장소 기준으로 조회한다. 남의 항목 번호가 이 저장소 PR 과 겹치면 done 으로 잘못 닫을 수 있다
   recordHistory(repo, { dispatch: 'dmine', terminal: 'tw', worktree: join(repo, 'wt-mine'), run: 'main', at: '2026-11-17T00:00:00Z', title: null, row: null, retry_of: null })
   const row = (dispatch: string) => ({ role: 'impl', worktree: `wt-${dispatch}`, dispatch, status: 'working' })
-  const { inside, portLines } = sharedBoardSync(
+  const { inside, portLines } = await sharedBoardSync(
     [
       { id: 'mine', title: '내 일', status: 'doing', pr: '5', workers: [row('dmine')] },
       { id: 'theirs', title: '남의 일', status: 'doing', pr: '7', workers: [row('dtheirs')] },

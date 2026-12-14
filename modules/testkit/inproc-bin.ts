@@ -62,7 +62,11 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
   }
   const fakeFs = Object.create(fs, {
     writeSync: {
-      value: (fd: number, data: unknown, ...rest: unknown[]) => (fd === 1 || fd === 2 ? (write(fd, data), String(data).length) : (fs.writeSync as (...a: unknown[]) => number)(fd, data, ...rest)),
+      // 쓴 바이트 수를 돌려준다. 가짜가 바이트 단위로 나눠 쓰는 꼴(buf.subarray(writeSync(fd, buf)))이면 글자 수로는 한글을 다시 쓴다
+      value: (fd: number, data: unknown, ...rest: unknown[]) =>
+        fd === 1 || fd === 2
+          ? (write(fd, data), typeof data === 'string' ? Buffer.byteLength(data) : (data as Uint8Array).byteLength)
+          : (fs.writeSync as (...a: unknown[]) => number)(fd, data, ...rest),
     },
     readFileSync: {
       value: (target: unknown, ...rest: unknown[]) => (target === 0 || target === '/dev/stdin' ? (opts.input ?? '') : (fs.readFileSync as (...a: unknown[]) => unknown)(target, ...rest)),
