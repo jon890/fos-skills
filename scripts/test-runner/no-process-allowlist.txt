@@ -356,7 +356,6 @@ skills/orch/tests/cli/orch-entry.spec.ts
 skills/orch/tests/cli/orch-launcher.spec.ts
 skills/orch/tests/cli/worker-doctor-import.spec.ts
 skills/orch/tests/cli/worker-doctor-run.spec.ts
-skills/orch/tests/fixtures/board-script-memory-main.ts
 skills/orch/tests/fixtures/cleanup-github.ts
 skills/orch/tests/fixtures/cleanup-stateful-run.ts
 skills/orch/tests/fixtures/cleanup-sweep-run.ts
@@ -368,9 +367,11 @@ skills/orch/tests/fixtures/github-memory-main.ts
 skills/orch/tests/fixtures/github-memory.ts
 skills/orch/tests/fixtures/github-spec.ts
 skills/orch/tests/fixtures/golden-inproc.ts
+skills/orch/tests/fixtures/golden-issue-cases.ts
 skills/orch/tests/fixtures/golden-run.ts
 skills/orch/tests/fixtures/launch-worker-run.ts
 skills/orch/tests/fixtures/loop-order-run.ts
+skills/orch/tests/fixtures/memory-main.ts
 skills/orch/tests/fixtures/merge-queue-fakes.ts
 skills/orch/tests/fixtures/merge-queue-run.ts
 skills/orch/tests/fixtures/multi-mac.ts
@@ -382,10 +383,9 @@ skills/orch/tests/fixtures/orch-loop-run.ts
 skills/orch/tests/fixtures/remove-worktree-run.ts
 skills/orch/tests/fixtures/script-server.ts
 skills/orch/tests/fixtures/stateful-run.ts
-skills/orch/tests/fixtures/toplevel-memory-main.ts
 skills/orch/tests/helpers/board-edit-world.ts
 skills/orch/tests/helpers/board-sync-world.ts
-skills/orch/tests/helpers/claims-fake-gh.ts
+skills/orch/tests/helpers/claims-fixture.ts
 skills/orch/tests/helpers/distribute-driver.ts
 skills/orch/tests/helpers/distribute-tick-world.ts
 skills/orch/tests/helpers/fake-inproc-launch.ts
