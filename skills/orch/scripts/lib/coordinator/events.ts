@@ -421,14 +421,21 @@ type Outcome = { timedOut: boolean; code: number | null; error: string | null; l
 // 핸들러를 띄우는 자리. 테스트는 withHookExec 로 같은 프로세스의 함수를 끼운다(테스트에서 프로세스를 띄우지 않는다, 사용자 결정 2026-12-14).
 // 끼운 함수는 핸들러 파일(argv 의 마지막), 작업 폴더, 환경, stdin 입력을 받아 종료 코드와 출력을 낸다. 줄 나누기와 접두는 실제와 같게 여기서 한다.
 // 시간 제한, 그룹 신호, 파이프 대기는 실제 실행으로만 본다.
-export type HookExec = (argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number }) => Promise<{ code: number; stdout: string; stderr: string; timedOut?: boolean }>
+export type HookExec = (
+  argv: string[],
+  opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number },
+) => Promise<{ code: number; stdout: string; stderr: string; timedOut?: boolean }>
 const hookExecs = new AsyncLocalStorage<HookExec>()
 
 export function withHookExec<T>(exec: HookExec, action: () => T): T {
   return hookExecs.run(exec, action)
 }
 
-async function executeInjected(exec: HookExec, argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number; prefix: string; out: (line: string) => void }): Promise<Outcome> {
+async function executeInjected(
+  exec: HookExec,
+  argv: string[],
+  opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number; prefix: string; out: (line: string) => void },
+): Promise<Outcome> {
   const done = await exec(argv, { cwd: opts.cwd, env: opts.env, input: opts.input, timeoutMs: opts.timeoutMs })
   let lastLine = ''
   const outLines = lines((line) => {

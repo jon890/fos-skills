@@ -333,7 +333,10 @@ else process.exit(1)
       has(text, `cleanup sweep --repo ${fx.repo} --run run_x --remove-kept ${path} --apply`)
       lacks(text, 'ctx_new')
       // 하루가 지나지 않았으면 내지 않는다
-      assert.deepEqual(inWorld(() => checkHeldWorktrees(null, fx.repo, since + 1000)), [])
+      assert.deepEqual(
+        inWorld(() => checkHeldWorktrees(null, fx.repo, since + 1000)),
+        [],
+      )
     } finally {
       if (old === undefined) delete process.env.ORCA
       else process.env.ORCA = old

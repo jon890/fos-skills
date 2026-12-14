@@ -63,7 +63,10 @@ class RepoGit {
     const blocks = this.run(['worktree', 'list', '--porcelain']).split('\n\n')
     const key = existsSync(path) ? realpathSync(path) : path
     const block = blocks.find((b) => b.split('\n')[0] === `worktree ${key}` && key !== this.main)
-    return block?.split('\n').find((line) => line.startsWith('HEAD '))?.slice('HEAD '.length)
+    return block
+      ?.split('\n')
+      .find((line) => line.startsWith('HEAD '))
+      ?.slice('HEAD '.length)
   }
 
   runner(refuse: Runner): Runner {

@@ -298,7 +298,17 @@ export class MemoryGit {
 
   private newRepo(dir: string, common: string, bare: boolean, initial: string): Repo {
     mkdirSync(join(common, 'info'), { recursive: true })
-    const repo: Repo = { dir, common: realish(common), bare, objects: new Set(), refs: new Map(), symrefs: new Map(), remotes: new Map(), config: new Map([['core.bare', String(bare)]]), worktrees: [] }
+    const repo: Repo = {
+      dir,
+      common: realish(common),
+      bare,
+      objects: new Set(),
+      refs: new Map(),
+      symrefs: new Map(),
+      remotes: new Map(),
+      config: new Map([['core.bare', String(bare)]]),
+      worktrees: [],
+    }
     if (bare) repo.refs.set('HEAD', `refs/heads/${initial}`)
     else repo.worktrees.push({ dir, head: { branch: initial }, index: {}, reflog: [] })
     this.repos.push(repo)
@@ -409,7 +419,9 @@ export class MemoryGit {
     if (args.some((a) => a.startsWith('-'))) return unsupported(all)
     // 경로마다 디스크의 내용을 색인에 넣는다. 디스크에 없으면 색인에서 뺀다
     for (const arg of args) {
-      const rel = relative(tree.dir, realish(isAbsolute(arg) ? arg : join(cwd, arg))).split(sep).join('/')
+      const rel = relative(tree.dir, realish(isAbsolute(arg) ? arg : join(cwd, arg)))
+        .split(sep)
+        .join('/')
       if (rel in files) tree.index[rel] = files[rel]
       else if (rel in tree.index) delete tree.index[rel]
       else return fail(128, `fatal: pathspec '${arg}' did not match any files\n`)
@@ -470,7 +482,7 @@ export class MemoryGit {
       if (repo.refs.has(`refs/heads/${to}`)) return fail(128, `fatal: a branch named '${to}' already exists\n`)
       repo.refs.delete(`refs/heads/${from}`)
       repo.refs.set(`refs/heads/${to}`, sha)
-      for (const [key, value] of [...repo.config]) {
+      for (const [key, value] of Array.from(repo.config)) {
         if (!key.startsWith(`branch.${from}.`)) continue
         repo.config.delete(key)
         repo.config.set(`branch.${to}.${key.slice(`branch.${from}.`.length)}`, value)
@@ -507,7 +519,7 @@ export class MemoryGit {
   }
 
   private dropBranchConfig(repo: Repo, branch: string): void {
-    for (const key of [...repo.config.keys()]) if (key.startsWith(`branch.${branch}.`)) repo.config.delete(key)
+    for (const key of Array.from(repo.config.keys())) if (key.startsWith(`branch.${branch}.`)) repo.config.delete(key)
   }
 
   // 브랜치가 따라가는 원격 추적 참조. 설정이 없으면 null 이다
@@ -762,9 +774,7 @@ export class MemoryGit {
     const { repo } = this.locate(cwd)
     const { remote } = this.remoteRepo(repo, rest[0])
     const patterns = rest.slice(1)
-    const rows = [...remote.refs].filter(
-      ([name]) => name.startsWith(heads ? 'refs/heads/' : 'refs/') && (patterns.length === 0 || patterns.some((p) => name === p || name.endsWith(`/${p}`))),
-    )
+    const rows = [...remote.refs].filter(([name]) => name.startsWith(heads ? 'refs/heads/' : 'refs/') && (patterns.length === 0 || patterns.some((p) => name === p || name.endsWith(`/${p}`))))
     return ok(
       rows
         .sort(([x], [y]) => (x < y ? -1 : 1))
@@ -813,7 +823,7 @@ export class MemoryGit {
     for (const item of lease) {
       const [ref, expect] = item.split(':')
       const name = ref.startsWith('refs/') ? ref : `refs/heads/${ref}`
-      if (expect !== undefined && (remote.refs.get(name) ?? '') !== (expect ? this.resolveRev(repo, tree, expect) ?? expect : '')) {
+      if (expect !== undefined && (remote.refs.get(name) ?? '') !== (expect ? (this.resolveRev(repo, tree, expect) ?? expect) : '')) {
         return fail(1, `To ${url}\n ! [rejected]        ${name.replace(/^refs\/heads\//, '')} (stale info)\nerror: failed to push some refs to '${url}'\n`)
       }
     }
@@ -851,7 +861,14 @@ export class MemoryGit {
     remote.refs.set(dst, src)
     if (dst.startsWith('refs/heads/')) repo.refs.set(`refs/remotes/${rest[0]}/${short}`, src)
     // -u 는 보낸 로컬 브랜치가 그 원격 브랜치를 따라가게 한다
-    const local = srcName === 'HEAD' ? (tree && 'branch' in tree.head ? tree.head.branch : null) : repo.refs.has(`refs/heads/${srcName.replace(/^refs\/heads\//, '')}`) ? srcName.replace(/^refs\/heads\//, '') : null
+    const local =
+      srcName === 'HEAD'
+        ? tree && 'branch' in tree.head
+          ? tree.head.branch
+          : null
+        : repo.refs.has(`refs/heads/${srcName.replace(/^refs\/heads\//, '')}`)
+          ? srcName.replace(/^refs\/heads\//, '')
+          : null
     if (upstream && local && dst.startsWith('refs/heads/')) {
       repo.config.set(`branch.${local}.remote`, rest[0])
       repo.config.set(`branch.${local}.merge`, dst)
@@ -873,7 +890,7 @@ export class MemoryGit {
         this.copyObjects(remote, repo, sha)
         repo.refs.set(`${prefix}${name.slice('refs/heads/'.length)}`, sha)
       }
-      if (prune) for (const name of [...repo.refs.keys()]) if (name.startsWith(prefix) && !remote.refs.has(`refs/heads/${name.slice(prefix.length)}`)) repo.refs.delete(name)
+      if (prune) for (const name of Array.from(repo.refs.keys())) if (name.startsWith(prefix) && !remote.refs.has(`refs/heads/${name.slice(prefix.length)}`)) repo.refs.delete(name)
       return ok()
     }
     const [srcSpec, dstSpec] = rest[1].includes(':') ? rest[1].split(':') : [rest[1], null]
@@ -1282,7 +1299,12 @@ export class MemoryGit {
   cmdReflog(args: string[], cwd: string, all: string[]): GitResult {
     if (args.length !== 3 || args[0] !== 'show' || args[1] !== '--format=%gs' || args[2] !== 'HEAD') return unsupported(all)
     const { tree } = this.worktreeOf(cwd)
-    return ok([...tree.reflog].reverse().map((line) => `${line}\n`).join(''))
+    return ok(
+      [...tree.reflog]
+        .reverse()
+        .map((line) => `${line}\n`)
+        .join(''),
+    )
   }
 
   cmdClone(args: string[], cwd: string, all: string[]): GitResult {
@@ -1395,7 +1417,9 @@ function gitTreeHash(tree: Tree): string {
 }
 
 function blobId(text: string): string {
-  return createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0${text}`).digest('hex')
+  return createHash('sha1')
+    .update(`blob ${Buffer.byteLength(text)}\0${text}`)
+    .digest('hex')
 }
 
 function blob(text: string): string {
