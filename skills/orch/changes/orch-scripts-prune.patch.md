@@ -1,1 +1,0 @@
-- 옛 Python doctor 진입 파일을 정리한다. 옛 호출이 남아 있으면 `orch doctor` 가 새 명령을 안내한다.
