@@ -3,7 +3,7 @@
 
 import { readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { pyStrCompare } from '../modules/kit/py.ts'
+import { pyStrCompare } from '../../modules/kit/py.ts'
 
 export const SKILL_ROOTS = ['skills', 'export-only-skills'] as const
 

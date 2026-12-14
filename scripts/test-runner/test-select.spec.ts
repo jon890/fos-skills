@@ -1,4 +1,4 @@
-// scripts/test-select.ts 의 경로 후보 모으기, 역방향 그래프, 고르기 규칙을 순수 함수와 임시 git 저장소로 본다.
+// scripts/test-runner/test-select.ts 의 경로 후보 모으기, 역방향 그래프, 고르기 규칙을 순수 함수와 임시 git 저장소로 본다.
 // 자식 프로세스로 실행기를 띄우는 확인은 run-tests.spec.ts 의 --changed --list 한 번뿐이다.
 
 import { spawnSync } from "node:child_process";
@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
-import { changedFiles, extractRefs, headline, isRuntime, knownFiles, needsHeavy, select, SELECT_HEAVY_MIN, selectInRepo, type Selection } from "../test-select.ts";
+import { changedFiles, extractRefs, headline, isRuntime, knownFiles, needsHeavy, select, SELECT_HEAVY_MIN, selectInRepo, type Selection } from "./test-select.ts";
 
 const roots: string[] = [];
 after(() => {
@@ -110,8 +110,8 @@ describe("extractRefs", () => {
   });
 
   test("백틱이 든 정규식 리터럴을 템플릿으로 읽지 않아 뒤 문자열을 잃지 않는다", () => {
-    const refs = extractRefs("const re = /`([^`]+)`/g;\nconst n = a / 2 / b;\nconst f = \"scripts/runtime-policy.json\";").map((ref) => ref.text);
-    assert.deepEqual(refs, ["scripts/runtime-policy.json"]);
+    const refs = extractRefs("const re = /`([^`]+)`/g;\nconst n = a / 2 / b;\nconst f = \"scripts/repo-checks/runtime-policy.json\";").map((ref) => ref.text);
+    assert.deepEqual(refs, ["scripts/repo-checks/runtime-policy.json"]);
   });
 
   test("주석 안의 경로는 내지 않는다", () => {
@@ -254,14 +254,14 @@ describe("select", { concurrency: true }, () => {
 });
 
 describe("폴더를 훑는 검사 선택", () => {
-  const runtime = "scripts/tests/runtime-policy.spec.ts";
+  const runtime = "scripts/repo-checks/runtime-policy.spec.ts";
   const core = "skills/orch/tests/core-boundary.spec.ts";
   const steps = "skills/orch/tests/loop-steps.spec.ts";
   const folders = "skills/orch/tests/script-folders.spec.ts";
-  const wording = "scripts/tests/exported-neutral-wording.spec.ts";
+  const wording = "scripts/team-export/exported-neutral-wording.spec.ts";
   const dependency = "skills/orch/tests/sample.spec.ts";
   const guard = "skills/machine-cleanup/tests/rm-guard.spec.ts";
-  const docs = "scripts/tests/doc-script-refs.spec.ts";
+  const docs = "scripts/docs/doc-script-refs.spec.ts";
   const tests = [wording, folders, steps, core, runtime, dependency, guard, docs];
   const cases = [
     { name: "스킬 진입 스크립트를 고치면 실행 정책을 검사한다", changed: ["skills/plan/scripts/plan.ts"], expected: [runtime] },
@@ -307,7 +307,7 @@ describe("needsHeavy", () => {
 });
 
 test("실행기와 고르기 모듈 자신, lock 파일, 루트의 tsconfig 는 실행 설정이고 하위 폴더의 같은 이름은 아니다", () => {
-  for (const file of ["scripts/run-tests.ts", "scripts/run-tests-reporter.ts", "scripts/test-select.ts", "package-lock.json", "tsconfig.json"]) {
+  for (const file of ["scripts/run-tests.ts", "scripts/test-runner/run-tests-reporter.ts", "scripts/test-runner/test-select.ts", "package-lock.json", "tsconfig.json"]) {
     assert.equal(isRuntime(file), true, file);
   }
   assert.equal(isRuntime("bin/package.json"), false);

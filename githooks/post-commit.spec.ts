@@ -3,15 +3,15 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { runCommand } from '../../modules/testkit/command.ts'
-import { git, gitEnv } from '../../modules/testkit/git.ts'
-import { tempDir } from '../../modules/testkit/temp.ts'
-import { copyFromRepo, REPO_ROOT } from './boundary.ts'
+import { runCommand } from '../modules/testkit/command.ts'
+import { git, gitEnv } from '../modules/testkit/git.ts'
+import { tempDir } from '../modules/testkit/temp.ts'
+import { copyFromRepo, REPO_ROOT } from '../scripts/lib/boundary.ts'
 
 const HOOK = join(REPO_ROOT, 'githooks/post-commit')
-const SYNC = 'scripts/export-to-team.ts'
-const INSTALL = ['node', 'scripts/install-hooks.ts']
-const HOOK_FILES = ['scripts/install-hooks.ts', 'scripts/is-main.ts', 'scripts/skill_paths.ts', 'scripts/export-lists.ts', 'modules/kit/py.ts', 'githooks/post-commit', 'githooks/post-commit.ts']
+const SYNC = 'scripts/team-export/export-to-team.ts'
+const INSTALL = ['node', 'githooks/install.ts']
+const HOOK_FILES = ['githooks/install.ts', 'scripts/lib/is-main.ts', 'scripts/lib/skill_paths.ts', 'scripts/team-export/export-lists.ts', 'modules/kit/py.ts', 'githooks/post-commit', 'githooks/post-commit.ts']
 const PENDING = '    수정 skills/alpha/SKILL.md\n'
 
 function setup(t: { after(fn: () => void): void }, code = 3): string {

@@ -1,19 +1,19 @@
-// 훅 설치 명령(scripts/install-hooks)의 명령 경계 테스트.
+// 훅 설치 명령(githooks/install.ts)의 명령 경계 테스트.
 // .git/hooks 는 워크트리끼리 공유하므로, 워크트리에서 불러도 원본 체크아웃의 githooks/ 를 가리켜야 한다.
 
 import assert from 'node:assert/strict'
 import { lstatSync, readlinkSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { runCommand } from '../../modules/testkit/command.ts'
-import { git, gitEnv } from '../../modules/testkit/git.ts'
-import { tempDir } from '../../modules/testkit/temp.ts'
-import { copyFromRepo } from './boundary.ts'
-import { missingHooks } from '../install-hooks.ts'
+import { runCommand } from '../modules/testkit/command.ts'
+import { git, gitEnv } from '../modules/testkit/git.ts'
+import { tempDir } from '../modules/testkit/temp.ts'
+import { copyFromRepo } from '../scripts/lib/boundary.ts'
+import { missingHooks } from './install.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', 'scripts/install-hooks.ts']
-const FILES = ['scripts/install-hooks.ts', 'scripts/is-main.ts', 'scripts/skill_paths.ts', 'modules/kit/py.ts', 'githooks/commit-msg', 'githooks/commit-msg.ts', 'githooks/pre-commit', 'githooks/pre-commit.ts', 'githooks/post-commit', 'githooks/post-commit.ts']
+const COMMAND = ['node', 'githooks/install.ts']
+const FILES = ['githooks/install.ts', 'scripts/lib/is-main.ts', 'scripts/lib/skill_paths.ts', 'modules/kit/py.ts', 'githooks/commit-msg', 'githooks/commit-msg.ts', 'githooks/pre-commit', 'githooks/pre-commit.ts', 'githooks/post-commit', 'githooks/post-commit.ts']
 // git 이 부르는 훅 이름
 const HOOKS = ['commit-msg', 'post-commit', 'pre-commit']
 // ──
@@ -39,7 +39,7 @@ function assertLinked(main: string): void {
   }
 }
 
-describe('install-hooks 명령', () => {
+describe('githooks/install.ts 명령', () => {
   test('githooks/ 의 훅마다 .git/hooks 에 링크를 걸고 이름을 낸다', (t) => {
     const main = repo(t)
     const done = install(main)
@@ -82,10 +82,13 @@ describe('install-hooks 명령', () => {
     assert.deepEqual(missingHooks(tempDir('install-hooks-plain-', t)), [])
   })
 
-  test('githooks/ 가 없으면 2 다', (t) => {
+  test('원본 체크아웃에 githooks/ 가 없으면 2 다', (t) => {
+    // 설치기도 githooks/ 안에 있으므로 워크트리의 설치기로 githooks/ 를 지운 원본 체크아웃을 본다
     const main = repo(t)
+    const worktree = join(main, '..', 'wt')
+    git(main, ['worktree', 'add', '-q', worktree])
     rmSync(join(main, 'githooks'), { recursive: true })
-    const done = install(main)
+    const done = install(worktree)
     assert.equal(done.code, 2)
     assert.match(done.stderr, /githooks\/ 가 없다: /)
   })

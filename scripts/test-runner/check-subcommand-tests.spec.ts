@@ -7,10 +7,10 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { nodeScript, runCommand } from '../../modules/testkit/command.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { countCoverage, render, scanLiterals, scanTest, type Row } from '../check-subcommand-tests.ts'
-import { REPO_ROOT } from './boundary.ts'
+import { countCoverage, render, scanLiterals, scanTest, type Row } from './check-subcommand-tests.ts'
+import { REPO_ROOT } from '../lib/boundary.ts'
 
-const CHECKER = join(REPO_ROOT, 'scripts', 'check-subcommand-tests.ts')
+const CHECKER = join(REPO_ROOT, 'scripts', 'test-runner', 'check-subcommand-tests.ts')
 
 const row = (group: string, verb: string | null, script: string, prepend: string[] = [], extra: Partial<Row> = {}): Row => ({ group, verb, script, prepend, legacy: null, ...extra })
 

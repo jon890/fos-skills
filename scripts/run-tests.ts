@@ -24,9 +24,9 @@
 //   --list 는 돌지 않고 고른 목록만 낸다(대기열도 거치지 않는다).
 //
 // 시작 검사 (--wait 는 하지 않는다):
-//   변경 이력 조각(<스킬 폴더>/changes/*.md)의 형식을 scripts/skill_changes.ts 의 checkChanges 로 먼저 보고, 틀리면 테스트를 돌지 않고 1 이다.
+//   변경 이력 조각(<스킬 폴더>/changes/*.md)의 형식을 scripts/release/skill_changes.ts 의 checkChanges 로 먼저 보고, 틀리면 테스트를 돌지 않고 1 이다.
 //   조각 160자 초과 같은 실수가 긴 테스트 끝의 skill-changes.spec.ts 실패로 늦게 드러나지 않게 하려는 것이다.
-//   githooks/ 를 둔 저장소인데 .git/hooks 에 그 훅이 걸려 있지 않으면 install-hooks.ts 를 돌라는 한 줄을 표준 오류에 내고 계속 돈다.
+//   githooks/ 를 둔 저장소인데 .git/hooks 에 그 훅이 걸려 있지 않으면 githooks/install.ts 를 돌라는 한 줄을 표준 오류에 내고 계속 돈다.
 //
 // 로컬 기록:
 //   인자 없는 전체 실행(--shard, --changed, 파일 인자 없음)을 저장소 루트에서 돌면, 시작할 때 `orch test-times record --probe` 로 맥 상태를 재 두고
@@ -114,8 +114,8 @@ import { availableParallelism, homedir, loadavg, tmpdir } from "node:os";
 import { basename, dirname, join, normalize, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./is-main.ts";
-import { headline, needsHeavy, selectInRepo, type Selection } from "./test-select.ts";
+import { isMainModule } from "./lib/is-main.ts";
+import { headline, needsHeavy, selectInRepo, type Selection } from "./test-runner/test-select.ts";
 
 // tsc 단계의 버전. 범위(@24)로 두면 로컬 캐시와 CI 가 어긋난다. 올릴 때는 이 두 값만 고친다.
 export const TYPESCRIPT = "typescript@5.9.3";
@@ -124,7 +124,7 @@ export const END_PREFIX = "결과: ";
 const SUMMARY = "summary.txt";
 export const REMOTE_LOG_LINES = 400;
 const PID_FILE = "runner.pid";
-const REPORTER = fileURLToPath(new URL("./run-tests-reporter.ts", import.meta.url));
+const REPORTER = fileURLToPath(new URL("./test-runner/run-tests-reporter.ts", import.meta.url));
 // Node 컴파일 캐시 항목 수의 상한. 항목은 하나에 평균 10KB 쯤이라 상한까지 차도 200MB 안이다.
 // 같은 checkout 에서 테스트 30개를 다시 돌릴 때마다 임시 폴더 스크립트의 항목이 554개 늘었다(2026-12-13 실측).
 export const COMPILE_CACHE_MAX_ENTRIES = 20000;
@@ -767,8 +767,8 @@ export function writeNothingRun(dir: string, line: string) {
 }
 
 // 조각 검사기와 훅 설치기는 이 저장소에만 있다. 실행기만 복사한 임시 저장소(원격 대기열 테스트)에서는 그 검사를 건너뛴다
-const FRAGMENT_CHECKER = new URL("./skill_changes.ts", import.meta.url);
-const HOOK_INSTALLER = new URL("./install-hooks.ts", import.meta.url);
+const FRAGMENT_CHECKER = new URL("./release/skill_changes.ts", import.meta.url);
+const HOOK_INSTALLER = new URL("../githooks/install.ts", import.meta.url);
 
 export type StartChecks = { problems: string[]; warning: string | null };
 
@@ -777,14 +777,14 @@ export type StartChecks = { problems: string[]; warning: string | null };
 export async function startChecks(cwd: string, env: Record<string, string | undefined>): Promise<StartChecks> {
   let problems: string[] = [];
   if (existsSync(FRAGMENT_CHECKER)) {
-    const { checkChanges } = (await import(FRAGMENT_CHECKER.href)) as typeof import("./skill_changes.ts");
+    const { checkChanges } = (await import(FRAGMENT_CHECKER.href)) as typeof import("./release/skill_changes.ts");
     problems = checkChanges(cwd);
   }
   let warning: string | null = null;
   if (!env.CI && !env.HEAVY_SLOT_HELD && existsSync(HOOK_INSTALLER)) {
-    const { missingHooks } = (await import(HOOK_INSTALLER.href)) as typeof import("./install-hooks.ts");
+    const { missingHooks } = (await import(HOOK_INSTALLER.href)) as typeof import("../githooks/install.ts");
     const missing = missingHooks(cwd);
-    if (missing.length) warning = `run-tests: 커밋 훅이 걸려 있지 않다(${missing.join(", ")}). node scripts/install-hooks.ts 로 건다`;
+    if (missing.length) warning = `run-tests: 커밋 훅이 걸려 있지 않다(${missing.join(", ")}). node githooks/install.ts 로 건다`;
   }
   return { problems, warning };
 }

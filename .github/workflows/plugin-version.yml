@@ -37,7 +37,7 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
-        run: node scripts/bump-plugin-version.ts --base "$BEFORE" --head "$AFTER"
+        run: node scripts/release/bump-plugin-version.ts --base "$BEFORE" --head "$AFTER"
       - name: Commit and push
         run: |
           if git diff --quiet; then

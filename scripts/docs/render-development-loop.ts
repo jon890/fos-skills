@@ -2,7 +2,7 @@
 // README 의 Mermaid 원본에서 손그림 SVG(docs/images/development-loop.svg)를 다시 만든다. 원본은 README 한곳에만 둔다.
 //
 // 의존성: @mermaid-js/mermaid-cli 12.2.0 (mmdc), 해당 CLI 가 지원하는 Chrome.
-// 사용: node scripts/render-development-loop.ts [--mmdc /path/to/mmdc] [--puppeteer-config 설정.json] [--preview /tmp/loop.png]
+// 사용: node scripts/docs/render-development-loop.ts [--mmdc /path/to/mmdc] [--puppeteer-config 설정.json] [--preview /tmp/loop.png]
 //   --mmdc              mmdc 실행 파일 (기본 mmdc)
 //   --puppeteer-config  컨테이너의 브라우저 설정. 절대 경로로 바꿔 mmdc 의 -p 로 넘긴다
 //   --preview           시각 검토용 PNG 도 만든다
@@ -15,11 +15,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { expandArgs } from '../modules/kit/args.ts'
-import { pyReadText } from '../modules/kit/py.ts'
-import { isMainModule } from './is-main.ts'
+import { expandArgs } from '../../modules/kit/args.ts'
+import { pyReadText } from '../../modules/kit/py.ts'
+import { isMainModule } from '../lib/is-main.ts'
 
-const ROOT = join(import.meta.dirname, '..')
+const ROOT = join(import.meta.dirname, '..', '..')
 const USAGE = 'usage: render-development-loop.ts [-h] [--mmdc MMDC] [--puppeteer-config PUPPETEER_CONFIG] [--preview PREVIEW]'
 const OPTIONS = {
   help: { type: 'boolean', short: 'h' },

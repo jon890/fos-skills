@@ -3,15 +3,15 @@
 //
 // 왜 복사본을 두나: 스킬의 .ts 는 자기 폴더와 Node 내장 모듈만 import 한다. 팀 저장소와 플러그인 설치 캐시에서
 //   폴더 밖 경로가 깨지기 때문이다(docs/features/node-runtime/design.md 「공통 꼴 모듈 kit」). 원본은 modules/kit/ 한 곳이다.
-//   원본의 위치는 scripts/runtime-policy.json 의 kit_sources 가 갖는다.
+//   원본의 위치는 scripts/repo-checks/runtime-policy.json 의 kit_sources 가 갖는다.
 //
 // 복사본의 자리: skills/<이름>/scripts/kit/, export-only-skills/<이름>/scripts/kit/, tools/<이름>/scripts/kit/ 아래의 .ts.
 //   복사본은 필요한 파일만 가진다. 이름이 같은 원본이 없으면 오류다.
 //
 // 사용법 (cwd: 저장소 안 어디서나)
-//   node scripts/sync-kit.ts                         모든 복사본을 원본으로 덮어쓴다. 바꾼 파일을 한 줄씩 낸다
-//   node scripts/sync-kit.ts --check                 다른 복사본을 낸다. 있으면 1
-//   node scripts/sync-kit.ts --add <단위 폴더> <파일>...   복사본이 없던 파일을 그 단위의 scripts/kit/ 에 만든다
+//   node scripts/repo-checks/sync-kit.ts                         모든 복사본을 원본으로 덮어쓴다. 바꾼 파일을 한 줄씩 낸다
+//   node scripts/repo-checks/sync-kit.ts --check                 다른 복사본을 낸다. 있으면 1
+//   node scripts/repo-checks/sync-kit.ts --add <단위 폴더> <파일>...   복사본이 없던 파일을 그 단위의 scripts/kit/ 에 만든다
 //                                                    예: --add skills/implementation args.ts
 //
 // 출력 줄
@@ -26,18 +26,18 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import { isMainModule } from './is-main.ts'
+import { isMainModule } from '../lib/is-main.ts'
 
-const REPO_ROOT = join(import.meta.dirname, '..')
+const REPO_ROOT = join(import.meta.dirname, '..', '..')
 const UNIT_ROOTS = ['skills', 'export-only-skills', 'tools']
 
 export type KitCopy = { copy: string; source: string }
 
 // 정책 파일의 kit_sources(원본 폴더, 저장소 상대 경로)
 export function kitSources(root: string): string[] {
-  const policy = JSON.parse(readFileSync(join(root, 'scripts/runtime-policy.json'), 'utf8')) as { kit_sources?: unknown }
+  const policy = JSON.parse(readFileSync(join(root, 'scripts/repo-checks/runtime-policy.json'), 'utf8')) as { kit_sources?: unknown }
   if (!Array.isArray(policy.kit_sources) || policy.kit_sources.length === 0 || policy.kit_sources.some((s) => typeof s !== 'string')) {
-    throw new Error('scripts/runtime-policy.json 의 kit_sources 가 문자열 배열이 아니다')
+    throw new Error('scripts/repo-checks/runtime-policy.json 의 kit_sources 가 문자열 배열이 아니다')
   }
   return policy.kit_sources as string[]
 }
@@ -107,7 +107,7 @@ export function main(argv: string[], root: string = REPO_ROOT): number {
       for (const copy of addCopies(root, argv[1].replace(/\/+$/, ''), argv.slice(2))) process.stdout.write(`추가 ${copy}\n`)
       return 0
     }
-    process.stderr.write('사용법: node scripts/sync-kit.ts [--check | --add <단위 폴더> <파일>...]\n')
+    process.stderr.write('사용법: node scripts/repo-checks/sync-kit.ts [--check | --add <단위 폴더> <파일>...]\n')
     return 2
   } catch (error) {
     process.stderr.write(`sync-kit: ${(error as Error).message}\n`)

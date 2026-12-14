@@ -6,8 +6,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, relative, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { sharedSkills } from '../export-lists.ts'
-import { SKILL_ROOTS } from '../skill_paths.ts'
+import { sharedSkills } from './export-lists.ts'
+import { SKILL_ROOTS } from '../lib/skill_paths.ts'
 
 const EXTENSIONS = /\.(?:ts|mts|cts|js|mjs|cjs)$/
 const SKIP_DIRS = new Set(['node_modules', '.git'])
@@ -51,9 +51,9 @@ export function outsideImports(root: string, folders: string[]): string[] {
   return outside
 }
 
-// scripts/export-to-team.ts 의 SHARED_SKILLS 를 읽어 폴더로 바꾼다. 찾지 못한 이름이 있으면 던진다
+// scripts/team-export/export-to-team.ts 의 SHARED_SKILLS 를 읽어 폴더로 바꾼다. 찾지 못한 이름이 있으면 던진다
 export function exportedFolders(root: string): string[] {
-  const names = sharedSkills(readFileSync(join(root, 'scripts/export-to-team.ts'), 'utf8'))
+  const names = sharedSkills(readFileSync(join(root, 'scripts/team-export/export-to-team.ts'), 'utf8'))
   if (!names) throw new Error('export-to-team.ts 에서 SHARED_SKILLS 를 찾지 못했다')
   const folders: string[] = []
   for (const name of names) {
@@ -111,7 +111,7 @@ describe('내보내는 폴더의 바깥 import', () => {
 
   it('exportedFolders 는 목록의 폴더를 고른다', () => {
     const root = tempDir()
-    write(root, 'scripts/export-to-team.ts', "export const SHARED_SKILLS = ['alpha', 'beta']\n")
+    write(root, 'scripts/team-export/export-to-team.ts', "export const SHARED_SKILLS = ['alpha', 'beta']\n")
     mkdirSync(join(root, 'skills/alpha'), { recursive: true })
     mkdirSync(join(root, 'export-only-skills/beta'), { recursive: true })
     assert.deepEqual(exportedFolders(root), ['skills/alpha', 'export-only-skills/beta'])
@@ -119,7 +119,7 @@ describe('내보내는 폴더의 바깥 import', () => {
 
   it('목록의 폴더가 없으면 exportedFolders 가 던진다', () => {
     const root = tempDir()
-    write(root, 'scripts/export-to-team.ts', "export const SHARED_SKILLS = ['missing']\n")
+    write(root, 'scripts/team-export/export-to-team.ts', "export const SHARED_SKILLS = ['missing']\n")
     assert.throws(() => exportedFolders(root), /missing/)
   })
 })

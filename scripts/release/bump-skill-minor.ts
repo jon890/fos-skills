@@ -5,13 +5,13 @@
 import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { pyReadText } from '../modules/kit/py.ts'
+import { pyReadText } from '../../modules/kit/py.ts'
 import { checkChangelog } from './check-skill-docs.ts'
-import { isMainModule } from './is-main.ts'
+import { isMainModule } from '../lib/is-main.ts'
 import { CHANGES_DIR, currentVersion, nextVersion, prependSection, SKILL_VERSION_LINE, todaySeoul } from './skill_changes.ts'
-import { isDir, sourcePath } from './skill_paths.ts'
+import { isDir, sourcePath } from '../lib/skill_paths.ts'
 
-const ROOT = join(import.meta.dirname, '..')
+const ROOT = join(import.meta.dirname, '..', '..')
 
 export type BumpOptions = { notes: string[]; date?: string }
 export type BumpPlan = { from: string; to: string; skillMd: string; changelog: string; pending: string[]; problems: string[] }
@@ -68,7 +68,7 @@ export function main(argv: string[], root: string = ROOT): number {
   }
   const { values, positionals } = parsed
   if (positionals.length !== 1) {
-    process.stderr.write('사용: node scripts/bump-skill-minor.ts <스킬> --note "<호환성 항목>" [--date YYYY-MM-DD] [--apply]\n')
+    process.stderr.write('사용: node scripts/release/bump-skill-minor.ts <스킬> --note "<호환성 항목>" [--date YYYY-MM-DD] [--apply]\n')
     return 2
   }
   if (values.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(values.date)) {

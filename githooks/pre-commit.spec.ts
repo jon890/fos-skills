@@ -4,14 +4,14 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
-import { runCommand } from '../../modules/testkit/command.ts'
-import { gitEnv } from '../../modules/testkit/git.ts'
-import { tempDir } from '../../modules/testkit/temp.ts'
-import { copyFromRepo, REPO_ROOT } from './boundary.ts'
+import { runCommand } from '../modules/testkit/command.ts'
+import { gitEnv } from '../modules/testkit/git.ts'
+import { tempDir } from '../modules/testkit/temp.ts'
+import { copyFromRepo, REPO_ROOT } from '../scripts/lib/boundary.ts'
 
-const INSTALL = ['node', 'scripts/install-hooks.ts']
+const INSTALL = ['node', 'githooks/install.ts']
 const FILES = [
-  'scripts/install-hooks.ts', 'scripts/is-main.ts', 'scripts/skill_paths.ts', 'scripts/skill_changes.ts',
+  'githooks/install.ts', 'scripts/lib/is-main.ts', 'scripts/lib/skill_paths.ts', 'scripts/release/skill_changes.ts',
   'modules/kit/py.ts', 'githooks/pre-commit', 'githooks/pre-commit.ts',
 ]
 const FRAGMENT = 'skills/example/changes/update.patch.md'

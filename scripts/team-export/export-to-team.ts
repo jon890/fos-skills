@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // 공용 스킬을 팀 저장소로 내보낸다. 원본 저장소도 팀 저장소도 커밋하지 않는다.
 //
-// node scripts/export-to-team.ts                           작업 트리의 파일 차이 (읽기 전용)
-// node scripts/export-to-team.ts --source-ref <커밋>        해당 원본 커밋과 팀 작업 트리의 파일 차이
-// node scripts/export-to-team.ts --team-changes             최신 팀 main의 미반영 변경과 팀 PR
-// node scripts/export-to-team.ts --first-review <JSON>      스킬별 마지막 내보내기 뒤의 양쪽 차이
+// node scripts/team-export/export-to-team.ts                           작업 트리의 파일 차이 (읽기 전용)
+// node scripts/team-export/export-to-team.ts --source-ref <커밋>        해당 원본 커밋과 팀 작업 트리의 파일 차이
+// node scripts/team-export/export-to-team.ts --team-changes             최신 팀 main의 미반영 변경과 팀 PR
+// node scripts/team-export/export-to-team.ts --first-review <JSON>      스킬별 마지막 내보내기 뒤의 양쪽 차이
 //   팀 기준이 main 의 첫 부모 이력에 없으면 스킬 내용이 같은 편입 머지부터 본다.
 //   그런 머지가 없거나 내용이 다르면 종료 코드 2 로 안내하고, 최신 커밋의 변경처럼 출력하지 않는다.
-// node scripts/export-to-team.ts --apply                    승인된 원본 main을 깨끗한 팀 워크트리에 적용
+// node scripts/team-export/export-to-team.ts --apply                    승인된 원본 main을 깨끗한 팀 워크트리에 적용
 //
 // --apply 에 --source-ref 를 주면 원본 main에 머지된 그 커밋을 쓴다. 기본값은 origin/main이다.
 // --team-changes 에 --cached 를 주면 가져오기와 PR 조회 없이 로컬 origin/main을 읽는다. 커밋 훅에서 쓴다.
@@ -18,17 +18,17 @@
 import { lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, posix } from 'node:path'
-import { pyDecode, pyPathCompare, pySplitLines } from '../modules/kit/py.ts'
-import { isDir, SKILL_ROOTS } from './skill_paths.ts'
-import { isMainModule } from './is-main.ts'
-import { ancestor, changes, commit, entries, equal, excluded, EXPORT_RECORD, ExportError, fileContent, git, gitResult, MAIN, readBlobs, teamReader, type Snapshot } from './lib/team-skill-content.ts'
-import { checkSource, reportTeamChanges, reviewPoint } from './lib/team-skill-records.ts'
-import { applyExport, validateTeamRoot } from './lib/team-skill-worktree.ts'
+import { pyDecode, pyPathCompare, pySplitLines } from '../../modules/kit/py.ts'
+import { isDir, SKILL_ROOTS } from '../lib/skill_paths.ts'
+import { isMainModule } from '../lib/is-main.ts'
+import { ancestor, changes, commit, entries, equal, excluded, EXPORT_RECORD, ExportError, fileContent, git, gitResult, MAIN, readBlobs, teamReader, type Snapshot } from './team-skill-content.ts'
+import { checkSource, reportTeamChanges, reviewPoint } from './team-skill-records.ts'
+import { applyExport, validateTeamRoot } from './team-skill-worktree.ts'
 
-// 훅과 테스트가 scripts/export-lists.ts 로 이 목록을 읽는다.
+// 훅과 테스트가 scripts/team-export/export-lists.ts 로 이 목록을 읽는다.
 export const SHARED_SKILLS = ['content-preview', 'spec', 'technical-design', 'plan', 'implementation', 'verify', 'docs-consolidate', 'docs-audit', 'review-fix', 'korean-check', 'presentation', 'browser']
-const REPO_DIR = join(import.meta.dirname, '..')
-const SELF = 'scripts/export-to-team.ts'
+const REPO_DIR = join(import.meta.dirname, '..', '..')
+const SELF = 'scripts/team-export/export-to-team.ts'
 
 type Pair = [source: string, target: string]
 

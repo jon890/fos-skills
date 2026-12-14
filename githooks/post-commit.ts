@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isFile } from '../scripts/skill_paths.ts'
-import { sharedSkills } from '../scripts/export-lists.ts'
+import { isFile } from '../scripts/lib/skill_paths.ts'
+import { sharedSkills } from '../scripts/team-export/export-lists.ts'
 
-const SYNC_NAME = 'scripts/export-to-team.ts'
+const SYNC_NAME = 'scripts/team-export/export-to-team.ts'
 
 // 이번 커밋의 공용 스킬 변경을 계기로 로컬에 받아 둔 팀 main을 조회한다. 훅은 Git에 늘 성공으로 돌아간다.
 export function main(): number {

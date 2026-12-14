@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 저장소에 남은 Python·셸 파일과 JS 진입을 정책 파일(scripts/runtime-policy.json)과 대조한다.
+// 저장소에 남은 Python·셸 파일과 JS 진입을 정책 파일(scripts/repo-checks/runtime-policy.json)과 대조한다.
 //
 // 왜 필요한가:
 //   이 저장소의 스크립트와 테스트는 TypeScript(Node 24) 하나로 둔다(docs/code-architecture.md 「저장소 실행 규칙」).
@@ -22,8 +22,8 @@
 //   지웠지만 아직 커밋하지 않은 파일은 뺀다.
 //
 // 사용법 (cwd: 저장소 안 어디서나. 저장소 루트는 git rev-parse --show-toplevel 로 찾는다)
-//   node scripts/runtime-policy.ts             위반을 찾는다
-//   node scripts/runtime-policy.ts --pending   영역마다 남은 파일 수도 낸다
+//   node scripts/repo-checks/runtime-policy.ts             위반을 찾는다
+//   node scripts/repo-checks/runtime-policy.ts --pending   영역마다 남은 파일 수도 낸다
 //
 // 판정 (classify)
 //   .ts 는 shebang 과 상관없이 대상이 아니다.
@@ -61,7 +61,7 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { isMainModule } from "./is-main.ts";
+import { isMainModule } from "../lib/is-main.ts";
 
 export type Kind = "python" | "shell" | "js-entry";
 export type PendingEntry = { area: string; prefix: string };
@@ -362,7 +362,7 @@ function main(argv: string[]) {
   let showPending = false;
   for (const arg of argv) {
     if (arg === "--pending") showPending = true;
-    else fail(`모르는 인자: ${arg} (사용법: node scripts/runtime-policy.ts [--pending])`);
+    else fail(`모르는 인자: ${arg} (사용법: node scripts/repo-checks/runtime-policy.ts [--pending])`);
   }
   const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
   if (top.error || top.status !== 0) fail("git 저장소 안에서 실행해야 한다");
@@ -370,9 +370,9 @@ function main(argv: string[]) {
 
   let policy: Policy;
   try {
-    policy = parsePolicy(readFileSync(join(root, "scripts/runtime-policy.json"), "utf8"), rootDependencies(root));
+    policy = parsePolicy(readFileSync(join(root, "scripts/repo-checks/runtime-policy.json"), "utf8"), rootDependencies(root));
   } catch (error) {
-    fail(`scripts/runtime-policy.json 을 읽지 못했다: ${(error as Error).message}`);
+    fail(`scripts/repo-checks/runtime-policy.json 을 읽지 못했다: ${(error as Error).message}`);
   }
 
   const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });

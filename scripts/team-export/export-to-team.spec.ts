@@ -5,14 +5,14 @@ import { describe, test } from 'node:test'
 import { runCommand } from '../../modules/testkit/command.ts'
 import { git, gitEnv } from '../../modules/testkit/git.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { sharedSkills } from '../export-lists.ts'
-import { EXPORT_RECORD, fileContent, hashSnapshot, IMPORT_RECORD, type Snapshot } from '../lib/team-skill-content.ts'
-import { copyFromRepo, REPO_ROOT } from './boundary.ts'
+import { sharedSkills } from './export-lists.ts'
+import { EXPORT_RECORD, fileContent, hashSnapshot, IMPORT_RECORD, type Snapshot } from './team-skill-content.ts'
+import { copyFromRepo, REPO_ROOT } from '../lib/boundary.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const INTERPRETER = ['node']
-const SCRIPT = 'scripts/export-to-team.ts'
-const FILES = ['scripts/export-to-team.ts', 'scripts/export-lists.ts', 'scripts/is-main.ts', 'scripts/skill_paths.ts', 'modules/kit/py.ts', 'scripts/lib/team-skill-content.ts', 'scripts/lib/team-skill-records.ts', 'scripts/lib/team-skill-worktree.ts']
+const SCRIPT = 'scripts/team-export/export-to-team.ts'
+const FILES = ['scripts/team-export/export-to-team.ts', 'scripts/team-export/export-lists.ts', 'scripts/lib/is-main.ts', 'scripts/lib/skill_paths.ts', 'modules/kit/py.ts', 'scripts/team-export/team-skill-content.ts', 'scripts/team-export/team-skill-records.ts', 'scripts/team-export/team-skill-worktree.ts']
 // 내보내는 목록을 명령 파일에서 읽는다. 목록을 테스트에 다시 적지 않는다
 const parsedNames = sharedSkills(readFileSync(join(REPO_ROOT, SCRIPT), 'utf8'))
 assert.ok(parsedNames, 'SHARED_SKILLS 를 찾지 못했다')

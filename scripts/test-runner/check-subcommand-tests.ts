@@ -2,7 +2,7 @@
 // orch 하위 명령마다 명령 전체를 자식 프로세스로 띄워 확인하는 테스트가 몇 개인지 센다(test-speed 스펙 REQ6, DECISION20).
 // 테스트를 가볍게 하는 PR 이 하위 명령의 마지막 자식 프로세스 확인을 지우지 않았는지 보는 데 쓴다.
 //
-// 사용: node scripts/check-subcommand-tests.ts [--repo DIR] [--json]
+// 사용: node scripts/test-runner/check-subcommand-tests.ts [--repo DIR] [--json]
 // 저장소 기본값은 이 파일의 상위 폴더다. 테스트 파일은 실행기와 같은 기준(`tests/` 아래 `*.spec.ts`)으로 고른다.
 // 명령 표는 skills/orch/scripts/lib/commands.ts 의 COMMANDS 다(은퇴한 행은 뺀다).
 //
@@ -27,8 +27,8 @@
 
 import { globSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { isMainModule } from './is-main.ts'
-import { discover } from './run-tests.ts'
+import { isMainModule } from '../lib/is-main.ts'
+import { discover } from '../run-tests.ts'
 
 // retired 가 있는 행은 세지 않지만, 그 스크립트를 명령 표에 없는 것으로 보이지도 않는다
 export type Row = {
@@ -391,13 +391,13 @@ export function render(coverage: Coverage): { lines: string[]; zero: string[] } 
 }
 
 async function main(argv: string[]): Promise<number> {
-  let repo = join(import.meta.dirname, '..')
+  let repo = join(import.meta.dirname, '..', '..')
   let json = false
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--json') json = true
     else if (argv[i] === '--repo' && argv[i + 1] !== undefined) repo = resolve(argv[++i])
     else {
-      process.stderr.write('사용: node scripts/check-subcommand-tests.ts [--repo DIR] [--json]\n')
+      process.stderr.write('사용: node scripts/test-runner/check-subcommand-tests.ts [--repo DIR] [--json]\n')
       return 2
     }
   }

@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { isMainModule } from '../is-main.ts'
+import { isMainModule } from './is-main.ts'
 
 describe('isMainModule', () => {
-  const real = realpathSync(join(import.meta.dirname, '..', 'sync-kit.ts'))
+  const real = realpathSync(join(import.meta.dirname, '..', 'repo-checks', 'sync-kit.ts'))
   const url = pathToFileURL(real).href
   const withArgv = (value: string | undefined, fn: () => void) => {
     const saved = process.argv[1]
@@ -34,7 +34,7 @@ describe('isMainModule', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
-  test('다른 파일이 진입이면 false', () => withArgv(join(import.meta.dirname, '..', 'is-main.ts'), () => assert.equal(isMainModule(url, false), false)))
+  test('다른 파일이 진입이면 false', () => withArgv(join(import.meta.dirname, 'is-main.ts'), () => assert.equal(isMainModule(url, false), false)))
   test('진입 경로가 없으면 false', () => withArgv(undefined, () => assert.equal(isMainModule(url, false), false)))
   test('진입 경로가 없는 파일이면 false', () => withArgv('/no/such/entry.ts', () => assert.equal(isMainModule(url, false), false)))
 })

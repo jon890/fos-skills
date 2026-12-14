@@ -9,8 +9,8 @@
 import { spawnSync } from 'node:child_process'
 import { readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, sep } from 'node:path'
-import { normalizeNewlines, pyHead, pyInt, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from '../modules/kit/py.ts'
-import { isDir, isFile, SKILL_ROOTS, sortedChildren } from './skill_paths.ts'
+import { normalizeNewlines, pyHead, pyInt, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from '../../modules/kit/py.ts'
+import { isDir, isFile, SKILL_ROOTS, sortedChildren } from '../lib/skill_paths.ts'
 
 export const UNIT_ROOTS = [...SKILL_ROOTS, 'extensions'] as const
 export const CHANGES_DIR = 'changes'

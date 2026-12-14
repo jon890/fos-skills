@@ -7,8 +7,8 @@
 // Claude Code 가 npm 의존을 설치할 때는 레지스트리 네트워크를 쓸 수 있다.
 //
 // 사용법:
-//   node scripts/test-plugin-install.ts           점검하고 임시 디렉터리를 지운다
-//   node scripts/test-plugin-install.ts --keep    임시 디렉터리를 지우지 않고 경로를 출력한다
+//   node scripts/repo-checks/test-plugin-install.ts           점검하고 임시 디렉터리를 지운다
+//   node scripts/repo-checks/test-plugin-install.ts --keep    임시 디렉터리를 지우지 않고 경로를 출력한다
 //
 // 출력: 점검마다 `ok: <내용>` 또는 `FAIL: <내용>` 줄, 끝에 `통과` 또는 `실패 N 건`.
 // 종료 코드: 0 통과, 1 점검 실패, 2 실행 불가(모르는 인자, claude·git·bash 없음, 격리 실패)
@@ -30,10 +30,10 @@ import {
   symlinkSync,
 } from 'node:fs'
 import { basename, delimiter, dirname, join } from 'node:path'
-import { isDir } from './skill_paths.ts'
-import { isMainModule } from './is-main.ts'
+import { isDir } from '../lib/skill_paths.ts'
+import { isMainModule } from '../lib/is-main.ts'
 
-const REPO_DIR = join(import.meta.dirname, '..')
+const REPO_DIR = join(import.meta.dirname, '..', '..')
 const FAKE_URL = 'https://marketplace.test/fos-skills.git'
 const PLUGIN_ID = 'fos-skills@fos-skills'
 
@@ -163,7 +163,7 @@ function check(T: string): number {
   const expected = skills.length
 
   // 스킬 디렉터리와 매니페스트의 일치를 설치 전에 잡는다
-  let r = run([process.execPath, '--test', join(src, 'scripts/tests/plugin-manifest.spec.ts')], { cwd: src, env })
+  let r = run([process.execPath, '--test', join(src, 'scripts/repo-checks/plugin-manifest.spec.ts')], { cwd: src, env })
   if (r.rc === 0) ok('매니페스트 시험: 스킬 디렉터리와 매니페스트가 같다')
   else fail('매니페스트 시험이 실패했다', r.out)
 

@@ -19,7 +19,8 @@ import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/slot/heavy-slot.ts', import.meta.url))
 const NODE = process.execPath
-const RUN_TESTS_FILES = ['run-tests.ts', 'run-tests-reporter.ts', 'test-select.ts', 'is-main.ts'].map((name) => fileURLToPath(new URL(`../../../scripts/${name}`, import.meta.url)))
+// 저장소 루트 기준 경로. 임시 저장소에도 같은 자리에 둔다
+const RUN_TESTS_FILES = ['scripts/run-tests.ts', 'scripts/test-runner/run-tests-reporter.ts', 'scripts/test-runner/test-select.ts', 'scripts/lib/is-main.ts']
 const CLEAR = ['XDG_CACHE_HOME', 'JAVA_HOME', 'JAVA_TOOL_OPTIONS', 'GRADLE_OPTS', 'GRADLE_USER_HOME', 'PLAYWRIGHT_BROWSERS_PATH', 'FAKE_REMOTE_PATH', 'HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'HEAVY_STATE_WAIT', 'HEAVY_RAISE_SEC', 'MEM_GATE', 'ORCH_DIR', 'ORCH_MACHINE_DIR', 'ORCH_MACHINE_CONFIG', 'ORCH_CAPACITY_FORCE', 'FAKE_SSH_MODE']
 const GIT_ENV = { ...GIT_ISOLATION, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' }
 
@@ -477,8 +478,8 @@ describe('run-tests.ts 가 스스로 대기열을 거쳐 원격으로 갈 때', 
   // 실제 run-tests.ts 를 임시 저장소에 두고 --changed-all 로 부하와 관계없이 대기열 경로를 검사한다. orch 는 heavy-slot.ts 를 부르는 가짜다
   function setupRunTests(spec: string): Record<string, string> {
     for (const file of RUN_TESTS_FILES) {
-      mkdirSync(join(repo, 'scripts'), { recursive: true })
-      writeFileSync(join(repo, 'scripts', file.split('/').at(-1)!), readFileSync(file))
+      mkdirSync(dirname(join(repo, file)), { recursive: true })
+      writeFileSync(join(repo, file), readFileSync(fileURLToPath(new URL(`../../../${file}`, import.meta.url))))
     }
     mkdirSync(join(repo, 'tests'), { recursive: true })
     writeFileSync(join(repo, 'tests', 'ok.spec.ts'), spec)

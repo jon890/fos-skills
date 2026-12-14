@@ -1,4 +1,4 @@
-// 스킬 변경 이력 조각(scripts/skill_changes.ts)의 검사와 버전 상향을 임시 git 저장소로 본다.
+// 스킬 변경 이력 조각(scripts/release/skill_changes.ts)의 검사와 버전 상향을 임시 git 저장소로 본다.
 // 명령으로 보는 사례는 bump-plugin-version.spec.ts, check-skill-docs.spec.ts 에 있다. 여기는 함수의 세부 판정이다.
 
 import assert from 'node:assert/strict'
@@ -7,9 +7,9 @@ import { dirname, join } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
 import { git } from '../../modules/testkit/git.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { checkChangelog } from '../check-skill-docs.ts'
-import { applyFragments, checkChanges, checkFragment, nextVersion, todaySeoul } from '../skill_changes.ts'
-import { REPO_ROOT } from './boundary.ts'
+import { checkChangelog } from './check-skill-docs.ts'
+import { applyFragments, checkChanges, checkFragment, nextVersion, todaySeoul } from './skill_changes.ts'
+import { REPO_ROOT } from '../lib/boundary.ts'
 
 const SKILL_MD = '---\nname: orch\nmetadata:\n  version: "5.15.0"\n---\n본문\n'
 const CHANGELOG = '# CHANGELOG: orch\n\n## 5.15.0 (2026-11-01)\n\n- 앞 변경\n'

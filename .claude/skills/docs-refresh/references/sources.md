@@ -28,7 +28,7 @@
 | 「저장소 구조」 표의 경로 | 저장소의 실제 폴더 | 자동(`checkPaths`) |
 | 「공용 도구」 의 `scripts/` 표 | 각 `scripts/*.ts` 의 머리 주석 | 경로는 자동(`checkPaths`), 설명은 의미 |
 | 「테스트」 의 명령과 옵션 | `scripts/run-tests.ts` 머리 주석, `.github/workflows/` 의 CI 정의(Claude Code CLI 버전, Node 버전) | 의미 |
-| 「버전과 변경 이력」 | `scripts/skill_changes.ts`, `scripts/bump-plugin-version.ts`, `.github/workflows/plugin-version.yml` | 의미 |
+| 「버전과 변경 이력」 | `scripts/release/skill_changes.ts`, `scripts/release/bump-plugin-version.ts`, `.github/workflows/plugin-version.yml` | 의미 |
 
 ## docs/
 
@@ -36,7 +36,7 @@
 | --- | --- | --- |
 | `docs/flow.md` 「이벤트 목록」 의 이벤트와 「거부」 칸 | `skills/orch/scripts/lib/events.ts` 의 `EVENTS` | 자동(`checkEvents`) |
 | `docs/flow.md` 「이벤트 목록」 의 「내는 명령」 칸 | `skills/orch/references/hooks.md` 「이벤트 고르기」 표, 각 명령의 `fire(` 호출 | 의미 |
-| `docs/flow.md` 「설치」, 「갱신」 | `scripts/test-plugin-install.ts`, `.claude-plugin/marketplace.json` | 의미 |
+| `docs/flow.md` 「설치」, 「갱신」 | `scripts/repo-checks/test-plugin-install.ts`, `.claude-plugin/marketplace.json` | 의미 |
 | `docs/code-architecture.md` 「디렉터리 배치」, 「모듈 책임」 의 경로 | 저장소의 실제 폴더와 파일 | 자동(`checkPaths`) |
 | `docs/code-architecture.md` 「매니페스트」 의 JSON | `.claude-plugin/marketplace.json` | 의미 |
 | `docs/data-schema.md` 「config.json 에 더하는 절」 의 절과 키 | `skills/orch/scripts/core/config.ts` 의 `SECTIONS` 와 절별 `*_KEYS`(queue 는 `QUEUE_SCHEMA_KEYS`) | 자동(`checkConfig`) |
@@ -50,7 +50,7 @@
 | --- | --- | --- |
 | `skills/<이름>/README.md` 의 사용 예시와 「받는 것」 | 그 스킬의 `SKILL.md` 단계와 출력 | 의미 |
 | `skills/<이름>/README.md` 전체 | 그 스킬의 `CHANGELOG.md` 가운데 README 를 마지막으로 고친 뒤 생긴 절 | 의미. 범위는 `.claude/docs-audit-overlay.md` 의 「코드 대조 grep」 명령으로 고른다 |
-| `skills/<이름>/README.md` 의 형식 | `docs/contributing.md` 「스킬 README」 | `scripts/check-skill-docs.ts` 가 본다. 이 스킬에서 다시 보지 않는다 |
+| `skills/<이름>/README.md` 의 형식 | `docs/contributing.md` 「스킬 README」 | `scripts/release/check-skill-docs.ts` 가 본다. 이 스킬에서 다시 보지 않는다 |
 | `skills/<이름>/README.md` 의 경로 | 그 스킬 폴더의 실제 파일 | 자동(`checkPaths`) |
 | `extensions/work-board/README.md` 「단축키」 표와 본문의 한 글자 키 | `extensions/work-board/hooks/register.js` 의 `Button` `hotkey` | 자동(`checkBoardHotkeys`) |
 | `extensions/work-board/README.md` 「화면 읽기」 표 | `register.js` 의 상자 렌더링 | 의미 |

@@ -5,14 +5,14 @@ import assert from 'node:assert/strict'
 import { cpSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
-import { runCommand } from '../../modules/testkit/command.ts'
-import { gitEnv } from '../../modules/testkit/git.ts'
-import { tempDir } from '../../modules/testkit/temp.ts'
-import { copyFromRepo, REPO_ROOT } from './boundary.ts'
+import { runCommand } from '../modules/testkit/command.ts'
+import { gitEnv } from '../modules/testkit/git.ts'
+import { tempDir } from '../modules/testkit/temp.ts'
+import { copyFromRepo, REPO_ROOT } from '../scripts/lib/boundary.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const INSTALL = ['node', 'scripts/install-hooks.ts']
-const FILES = ['scripts/install-hooks.ts', 'scripts/is-main.ts', 'scripts/skill_paths.ts', 'modules/kit/py.ts', 'githooks/commit-msg', 'githooks/commit-msg.ts']
+const INSTALL = ['node', 'githooks/install.ts']
+const FILES = ['githooks/install.ts', 'scripts/lib/is-main.ts', 'scripts/lib/skill_paths.ts', 'modules/kit/py.ts', 'githooks/commit-msg', 'githooks/commit-msg.ts']
 // ──
 
 const KOREAN_CHECK = 'export-only-skills/korean-check'

@@ -1,6 +1,6 @@
 // modules/kit 이 원본으로 삼은 orch 의 lib/args.ts, lib/py.ts 와 같은 입력에 같은 글자를 내는지 본다.
 // orch 는 이번에 kit 을 쓰지 않는다(docs/features/node-runtime/design.md DECISION9). 두 벌이 갈라지면 여기서 걸린다.
-// 스킬·도구의 kit 복사본은 scripts/sync-kit.ts 가 원본과 맞추고, 아래 마지막 묶음이 바이트까지 같은지 본다.
+// 스킬·도구의 kit 복사본은 scripts/repo-checks/sync-kit.ts 가 원본과 맞추고, 아래 마지막 묶음이 바이트까지 같은지 본다.
 
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -11,7 +11,7 @@ import * as kitPy from '../../modules/kit/py.ts'
 import * as orchArgs from '../../skills/orch/scripts/lib/args.ts'
 import * as orchPy from '../../skills/orch/scripts/lib/py.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { addCopies, differing, kitCopies, syncKit } from '../sync-kit.ts'
+import { addCopies, differing, kitCopies, syncKit } from './sync-kit.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..', '..')
 
@@ -57,8 +57,8 @@ describe('스킬·도구의 kit 복사본', () => {
 
   function fixture(t: { after(fn: () => void): void }, copyText = 'export const a = 1\n') {
     const root = tempDir('kit-copies-', t)
-    mkdirSync(join(root, 'scripts'), { recursive: true })
-    writeFileSync(join(root, 'scripts/runtime-policy.json'), policy(['modules/kit/']))
+    mkdirSync(join(root, 'scripts/repo-checks'), { recursive: true })
+    writeFileSync(join(root, 'scripts/repo-checks/runtime-policy.json'), policy(['modules/kit/']))
     mkdirSync(join(root, 'modules/kit'), { recursive: true })
     writeFileSync(join(root, 'modules/kit/args.ts'), 'export const a = 1\n')
     mkdirSync(join(root, 'skills/demo/scripts/kit'), { recursive: true })
@@ -100,7 +100,7 @@ describe('스킬·도구의 kit 복사본', () => {
 
   test('kit_sources 가 없으면 던진다', (t) => {
     const root = fixture(t)
-    writeFileSync(join(root, 'scripts/runtime-policy.json'), '{}')
+    writeFileSync(join(root, 'scripts/repo-checks/runtime-policy.json'), '{}')
     assert.throws(() => kitCopies(root), /kit_sources/)
   })
 })

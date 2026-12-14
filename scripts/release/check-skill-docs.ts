@@ -2,22 +2,22 @@
 // 스킬 README 와 CHANGELOG 가 docs/contributing.md 의 「스킬 README」, 「버전과 변경 이력」 형식을 따르는지 검사한다.
 // README 는 사람이 읽는 글이라 낫표와 가운뎃점 같은 AI 기호도 실패로 막는다(korean-check 의 check-readability.ts 와 같은 판정).
 //
-// 사용: node scripts/check-skill-docs.ts [스킬 이름 ...]
+// 사용: node scripts/release/check-skill-docs.ts [스킬 이름 ...]
 // 저장소는 이 파일의 상위 폴더다. 인자가 없으면 SKILL.md 가 있는 모든 디렉터리(옛 배치의 저장소 루트 포함)와
-// 모든 변경 이력 조각(`<단위>/changes/`, scripts/skill_changes.ts)을 본다. 이름을 주면 그 스킬과 그 스킬의 조각만 본다.
+// 모든 변경 이력 조각(`<단위>/changes/`, scripts/release/skill_changes.ts)을 본다. 이름을 주면 그 스킬과 그 스킬의 조각만 본다.
 //
 // 출력: 위반마다 한 줄. 스킬 문서는 `<이름>/README.md: <이유>`, `<이름>/CHANGELOG.md: <이유>`,
 //       조각은 `<저장소 상대 경로>: <이유>` 다.
 // 종료 코드: 0 위반 없음, 1 위반이 있거나 스킬·README·CHANGELOG 를 읽지 못했다
 
 import { join } from 'node:path'
-import { PY_SPACE, normalizeNewlines, pyHead, pyInt, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip } from '../modules/kit/py.ts'
-import { checkLines, isFailure } from '../export-only-skills/korean-check/scripts/check-readability.ts'
+import { PY_SPACE, normalizeNewlines, pyHead, pyInt, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip } from '../../modules/kit/py.ts'
+import { checkLines, isFailure } from '../../export-only-skills/korean-check/scripts/check-readability.ts'
 import { checkChanges } from './skill_changes.ts'
-import { isFile, skillDirs, sortedChildren, sourcePath } from './skill_paths.ts'
-import { isMainModule } from './is-main.ts'
+import { isFile, skillDirs, sortedChildren, sourcePath } from '../lib/skill_paths.ts'
+import { isMainModule } from '../lib/is-main.ts'
 
-const ROOT = join(import.meta.dirname, '..')
+const ROOT = join(import.meta.dirname, '..', '..')
 export const README_SECTIONS = ['이럴 때 쓴다', '사용 예시', '받는 것', '함께 쓰는 스킬']
 const README_FORBIDDEN = ['구성']
 export const MAX_VERSION_BULLETS = 5

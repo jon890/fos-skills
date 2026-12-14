@@ -29,10 +29,10 @@ import {
   wait,
   wrappedArgs,
   writeNothingRun,
-} from "../run-tests.ts";
-import type { Selection } from "../test-select.ts";
+} from "./run-tests.ts";
+import type { Selection } from "./test-runner/test-select.ts";
 
-const RUNNER = fileURLToPath(new URL("../run-tests.ts", import.meta.url));
+const RUNNER = fileURLToPath(new URL("./run-tests.ts", import.meta.url));
 
 const PASS = "import test from 'node:test';\ntest('ok', () => {});\n";
 const FAIL = "import test from 'node:test';\nimport assert from 'node:assert';\ntest('no', () => { assert.equal(1, 2); });\n";
@@ -351,7 +351,7 @@ test('release', async () => { while (!existsSync(${JSON.stringify(release)})) aw
     const root = gitRepo({
       "skills/a/scripts/lib.ts": "export const x = 1;\n",
       "skills/a/tests/lib.spec.ts": 'import "../scripts/lib.ts";\n',
-      "scripts/tests/runtime-policy.spec.ts": PASS,
+      "scripts/repo-checks/runtime-policy.spec.ts": PASS,
       "b/tests/other.spec.ts": PASS,
     });
     git(root, "add", "-A");
@@ -361,7 +361,7 @@ test('release', async () => { while (!existsSync(${JSON.stringify(release)})) aw
     assert.equal(done.code, 0, done.out + done.err);
     assert.deepEqual(done.out.trim().split("\n"), [
       "골라 돌리기: 바뀐 파일 1개, 고른 테스트 2개",
-      "scripts/tests/runtime-policy.spec.ts",
+      "scripts/repo-checks/runtime-policy.spec.ts",
       "skills/a/tests/lib.spec.ts",
       "tsc",
     ]);
@@ -572,11 +572,11 @@ describe("시작 검사", () => {
     assert.match(done.out, /^통과 t\/a\.spec\.mjs/m);
   });
 
-  test("githooks/ 를 둔 저장소에 훅이 안 걸려 있으면 install-hooks 를 돌라는 한 줄을 내고 테스트는 그대로 돈다", async () => {
+  test("githooks/ 를 둔 저장소에 훅이 안 걸려 있으면 githooks/install.ts 를 돌라는 한 줄을 내고 테스트는 그대로 돈다", async () => {
     const root = gitRepo({ "githooks/pre-commit": "#!/bin/sh\n", "githooks/pre-commit.ts": "", "t/a.spec.mjs": PASS });
     const done = await runner(root, ["t/a.spec.mjs"], { CI: "", HEAVY_SLOT_HELD: "" });
     assert.equal(done.code, 0, done.out + done.err);
-    assert.match(done.err, /^run-tests: 커밋 훅이 걸려 있지 않다\(pre-commit\)\. node scripts\/install-hooks\.ts 로 건다$/m);
+    assert.match(done.err, /^run-tests: 커밋 훅이 걸려 있지 않다\(pre-commit\)\. node githooks\/install\.ts 로 건다$/m);
     assert.match(done.out, /^통과 t\/a\.spec\.mjs/m);
   });
 

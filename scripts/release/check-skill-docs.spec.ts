@@ -7,12 +7,12 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { runCommand } from '../../modules/testkit/command.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { checkChangelog, checkReadme, checkReadmeSymbols, MAX_BULLET_CHARS, MAX_VERSION_BULLETS } from '../check-skill-docs.ts'
-import { copyFromRepo, REPO_ROOT } from './boundary.ts'
+import { checkChangelog, checkReadme, checkReadmeSymbols, MAX_BULLET_CHARS, MAX_VERSION_BULLETS } from './check-skill-docs.ts'
+import { copyFromRepo, REPO_ROOT } from '../lib/boundary.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', 'scripts/check-skill-docs.ts']
-const FILES = ['scripts/check-skill-docs.ts', 'scripts/is-main.ts', 'scripts/skill_changes.ts', 'scripts/skill_paths.ts', 'modules/kit/args.ts', 'modules/kit/py.ts', 'export-only-skills/korean-check/scripts/check-readability.ts', 'export-only-skills/korean-check/scripts/io.ts', 'export-only-skills/korean-check/scripts/kit/py.ts']
+const COMMAND = ['node', 'scripts/release/check-skill-docs.ts']
+const FILES = ['scripts/release/check-skill-docs.ts', 'scripts/lib/is-main.ts', 'scripts/release/skill_changes.ts', 'scripts/lib/skill_paths.ts', 'modules/kit/args.ts', 'modules/kit/py.ts', 'export-only-skills/korean-check/scripts/check-readability.ts', 'export-only-skills/korean-check/scripts/io.ts', 'export-only-skills/korean-check/scripts/kit/py.ts']
 // ──
 
 const README = (name: string) =>

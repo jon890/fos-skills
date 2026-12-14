@@ -10,7 +10,7 @@
 //   - .git/hooks 는 워크트리끼리 공유하므로, 링크 대상도 워크트리가 아닌 원본 체크아웃이어야 한다.
 //     임시 워크트리를 가리키면 그것을 지우는 순간 훅이 끊긴다.
 //
-// 사용: node scripts/install-hooks.ts
+// 사용: node githooks/install.ts
 // 출력: 건 훅마다 `  걸었다: <이름>`
 // missingHooks 는 테스트 실행기(run-tests.ts)가 훅이 안 걸린 상태를 알릴 때 쓴다.
 // 종료 코드: 0 걸었다, 2 원본 체크아웃에 githooks/ 가 없다, 그 밖은 git 이 공용 폴더를 알려 주지 못했을 때 git 의 종료 코드
@@ -18,8 +18,8 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { isDir, isFile } from './skill_paths.ts'
-import { isMainModule } from './is-main.ts'
+import { isDir, isFile } from '../scripts/lib/skill_paths.ts'
+import { isMainModule } from '../scripts/lib/is-main.ts'
 
 const HERE = join(import.meta.dirname, '..')
 

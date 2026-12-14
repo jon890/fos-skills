@@ -11,7 +11,7 @@ import { ISSUE } from './claims-fake-gh.ts'
 import { DRIVER, B, MIN, T0, world, tick, waits, enqueue, items, box, ledger, kinds, syncB } from './distribute-tick-world.ts'
 import type { Mac } from './distribute-tick-world.ts'
 
-// 스크립트를 띄우는 도우미는 파일마다 둔다. scripts/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
+// 스크립트를 띄우는 도우미는 파일마다 둔다. scripts/test-runner/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
 const HANDOFF = fileURLToPath(new URL('../scripts/board/board-handoff.ts', import.meta.url))
 const STATUS = fileURLToPath(new URL('../scripts/distribute/distribute-status.ts', import.meta.url))
 const node = (mac: Mac, script: string, args: string[], extra: NodeJS.ProcessEnv = {}) =>

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // main 에 들어온 변경으로 플러그인 version 을 올리고 플러그인 CHANGELOG 에 한 줄을 더한다.
 //
-// 사용: node scripts/bump-plugin-version.ts --base <push 전 커밋> --head <push 뒤 커밋> [--date YYYY-MM-DD]
+// 사용: node scripts/release/bump-plugin-version.ts --base <push 전 커밋> --head <push 뒤 커밋> [--date YYYY-MM-DD]
 // `.github/workflows/plugin-version.yml` 이 main push 마다 부른다. 규칙의 근거는 docs/adr/038-pre-release-versions.md 다.
 // 저장소는 이 파일의 상위 폴더다. 긴 옵션은 고유 접두로 줄여 쓸 수 있고 `--이름=값` 도 받는다.
 //
@@ -14,7 +14,7 @@
 // - `- 호환성:` 줄 또는 새 버전 절(`## X.Y.Z (날짜)`)이 있으면 minor
 // - 그 밖의 변경은 patch
 //
-// 먼저 main 트리의 변경 이력 조각(`<단위>/changes/*.patch.md`, `*.minor.md`)으로 스킬 버전을 올린다(scripts/skill_changes.ts,
+// 먼저 main 트리의 변경 이력 조각(`<단위>/changes/*.patch.md`, `*.minor.md`)으로 스킬 버전을 올린다(scripts/release/skill_changes.ts,
 // docs/adr/023-version-at-merge.md). 조각이 있었으면 플러그인 등급은 minor 이고 요약 줄에 그 새 스킬 버전이 든다.
 // 조각 검사에 걸려 건너뛴 것은 stderr 에 `경고: ` 줄로 낸다.
 //
@@ -32,12 +32,12 @@ import { spawnSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { expandArgs } from '../modules/kit/args.ts'
-import { normalizeNewlines, PY_SPACE, pyReadText, pySplitLines, pyStrCompare } from '../modules/kit/py.ts'
+import { expandArgs } from '../../modules/kit/args.ts'
+import { normalizeNewlines, PY_SPACE, pyReadText, pySplitLines, pyStrCompare } from '../../modules/kit/py.ts'
 import { applyFragments, type Applied, CHANGES_DIR, nextVersion, todaySeoul, UNIT_ROOTS } from './skill_changes.ts'
-import { isMainModule } from './is-main.ts'
+import { isMainModule } from '../lib/is-main.ts'
 
-const ROOT = join(import.meta.dirname, '..')
+const ROOT = join(import.meta.dirname, '..', '..')
 const MANIFEST = '.claude-plugin/plugin.json'
 const CHANGELOG = '.claude-plugin/CHANGELOG.md'
 const OWN_FILES = new Set([MANIFEST, CHANGELOG])

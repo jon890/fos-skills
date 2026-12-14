@@ -6,10 +6,10 @@ import { delimiter, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { runCommand } from '../../modules/testkit/command.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { REPO_ROOT } from './boundary.ts'
+import { REPO_ROOT } from '../lib/boundary.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = [process.execPath, join(REPO_ROOT, 'scripts/test-plugin-install.ts')]
+const COMMAND = [process.execPath, join(REPO_ROOT, 'scripts/repo-checks/test-plugin-install.ts')]
 // ──
 
 function which(name: string): string {

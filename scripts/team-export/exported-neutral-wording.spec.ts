@@ -7,9 +7,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { sharedSkills } from '../export-lists.ts'
-import { excluded } from '../lib/team-skill-content.ts'
-import { SKILL_ROOTS } from '../skill_paths.ts'
+import { sharedSkills } from './export-lists.ts'
+import { excluded } from './team-skill-content.ts'
+import { SKILL_ROOTS } from '../lib/skill_paths.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..', '..')
 
@@ -64,7 +64,7 @@ function neutralViolations(root: string, folders: string[], shared: string[]): s
 }
 
 function exportedList(root: string): { shared: string[]; folders: string[] } {
-  const shared = sharedSkills(readFileSync(join(root, 'scripts/export-to-team.ts'), 'utf8'))
+  const shared = sharedSkills(readFileSync(join(root, 'scripts/team-export/export-to-team.ts'), 'utf8'))
   if (!shared) throw new Error('export-to-team.ts 에서 SHARED_SKILLS 를 찾지 못했다')
   const folders = shared.map((name) => {
     const found = SKILL_ROOTS.map((r) => `${r}/${name}`).find((p) => existsSync(join(root, p)))

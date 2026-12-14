@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { checkDocs, checkImports, checkMinNode, checkPackages, checkPolicy, classify, isSourceFile, parsePolicy, type Policy } from '../runtime-policy.ts'
+import { checkDocs, checkImports, checkMinNode, checkPackages, checkPolicy, classify, isSourceFile, parsePolicy, type Policy } from './runtime-policy.ts'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -407,7 +407,7 @@ describe('parsePolicy', () => {
 
 describe('저장소 전체', () => {
   test('추적 파일이 정책 파일과 맞는다', () => {
-    const run = spawnSync(process.execPath, ['scripts/runtime-policy.ts'], { cwd: ROOT, encoding: 'utf8' })
+    const run = spawnSync(process.execPath, ['scripts/repo-checks/runtime-policy.ts'], { cwd: ROOT, encoding: 'utf8' })
     const output = `stdout:\n${run.stdout}\nstderr:\n${run.stderr}`
     assert.equal(run.status, 0, output)
     assert.match(run.stdout, /^OK pending \d+$/m, output)

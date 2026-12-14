@@ -38,22 +38,22 @@ export const RUNTIME_FILES = [
   "package.json",
   "package-lock.json",
   "scripts/run-tests.ts",
-  "scripts/run-tests-reporter.ts",
-  "scripts/test-select.ts",
+  "scripts/test-runner/run-tests-reporter.ts",
+  "scripts/test-runner/test-select.ts",
 ];
 const RUNTIME_PATTERN = /^tsconfig[^/]*\.json$/;
 
 // 파일 이름을 직접 참조하지 않는 검사를 바뀐 경로로 고른다.
 const STRUCTURAL_CHECKS = [
-  { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ["scripts/tests/runtime-policy.spec.ts"] },
+  { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ["scripts/repo-checks/runtime-policy.spec.ts"] },
   { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ["skills/orch/tests/core-boundary.spec.ts"] },
   { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ["skills/machine-cleanup/tests/rm-guard.spec.ts"] },
-  { path: /^(?:README\.md|(?:skills|export-only-skills|docs|extensions)\/.+\.md)$/, tests: ["scripts/tests/doc-script-refs.spec.ts"] },
+  { path: /^(?:README\.md|(?:skills|export-only-skills|docs|extensions)\/.+\.md)$/, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
   { path: /^skills\/report\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },
   { path: /^skills\/orch\/references\/.+\.md$|^docs\/.+\.md$/, tests: ["skills/orch/tests/script-folders.spec.ts"] },
   { path: /^skills\/orch\/scripts\/loop\//, tests: ["skills/orch/tests/loop-steps.spec.ts", "skills/orch/tests/script-folders.spec.ts"] },
   // 내보내는 스킬 목록에 맞는지는 검사 자체가 판단한다.
-  { path: /^(?:skills|export-only-skills)\/[^/]+\/.+\.md$/, tests: ["scripts/tests/exported-neutral-wording.spec.ts"] },
+  { path: /^(?:skills|export-only-skills)\/[^/]+\/.+\.md$/, tests: ["scripts/team-export/exported-neutral-wording.spec.ts"] },
 ];
 
 // 고른 파일이 이 수 이상이면 대기열을 거친다(설계 DECISION3, 2026-12-06 실측 파일 평균 19초).

@@ -9,11 +9,11 @@ import { describe, test } from 'node:test'
 import { runCommand } from '../../modules/testkit/command.ts'
 import { git, gitEnv } from '../../modules/testkit/git.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { copyFromRepo } from './boundary.ts'
+import { copyFromRepo } from '../lib/boundary.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', 'scripts/bump-plugin-version.ts']
-const FILES = ['scripts/bump-plugin-version.ts', 'scripts/is-main.ts', 'scripts/skill_changes.ts', 'scripts/skill_paths.ts', 'modules/kit/args.ts', 'modules/kit/py.ts']
+const COMMAND = ['node', 'scripts/release/bump-plugin-version.ts']
+const FILES = ['scripts/release/bump-plugin-version.ts', 'scripts/lib/is-main.ts', 'scripts/release/skill_changes.ts', 'scripts/lib/skill_paths.ts', 'modules/kit/args.ts', 'modules/kit/py.ts']
 // ──
 
 const MANIFEST = '{\n  "name": "demo",\n  "version": "0.21.0",\n  "skills": ["./orch"]\n}\n'

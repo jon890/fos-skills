@@ -1,12 +1,12 @@
 // 스킬 디렉터리와 매니페스트를 대조하고 버전 자리를 본다.
-// scripts/test-plugin-install.ts 가 설치 전에 이 파일 하나를 node --test 로 돌린다.
+// scripts/repo-checks/test-plugin-install.ts 가 설치 전에 이 파일 하나를 node --test 로 돌린다.
 
 import assert from 'node:assert/strict'
 import { accessSync, constants, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, test } from 'node:test'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { skillDirs } from '../skill_paths.ts'
+import { skillDirs } from '../lib/skill_paths.ts'
 
 const ROOT = join(import.meta.dirname, '..', '..')
 const PLUGIN = join(ROOT, '.claude-plugin/plugin.json')

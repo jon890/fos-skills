@@ -955,7 +955,7 @@ function checkForbiddenGrepPaths(path: string, commands: Command[], entries: Ent
 
 // 실행 정책이 있는 저장소에서만 새 JS 경로를 대조한다. staged 검사는 index 의 정책을 읽는다.
 function checkNewJsPolicy(path: string, entries: Entry[], repo: string, out: string[], warnings: string[], staged = false): void {
-  const policyPath = 'scripts/runtime-policy.json'
+  const policyPath = 'scripts/repo-checks/runtime-policy.json'
   let text: string
   if (staged) {
     const result = capture(['git', 'show', `:${policyPath}`], { cwd: repo })
@@ -2004,7 +2004,7 @@ export function main(argv: string[]): number {
           allFiles.add(rel)
           allEntries.add(`${rel}\0${action}`)
         }
-        policyPlanned ||= entries.some(([rel, action]) => rel === 'scripts/runtime-policy.json' && (action === '수정' || action === '신규'))
+        policyPlanned ||= entries.some(([rel, action]) => rel === 'scripts/repo-checks/runtime-policy.json' && (action === '수정' || action === '신규'))
         if (audit || !policyPlanned) checkNewJsPolicy(path, entries, repo, out, warnings)
         if (!audit) checkFileState(path, entries, repo, virtual, out, warnings, legacyManifest(text), created)
         checkBashCwd(path, text, out)
