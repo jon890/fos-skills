@@ -10,8 +10,8 @@
 // 호출은 끝난 뒤 `<메서드> <인자>` 줄(github-memory.ts 의 portCallLine)로 FAKE_LOG 에 붙는다.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
-import { MemoryGitHub } from '../../scripts/lib/github/memory.ts'
-import type { MemoryFailure, MemoryMethod } from '../../scripts/lib/github/memory.ts'
+import { MemoryGitHub } from './github-memory-model.ts'
+import type { MemoryFailure, MemoryMethod } from './github-memory-model.ts'
 import { withGitHub } from '../../scripts/lib/github/port.ts'
 import type { PrFacts, PrListQuery, PrRow } from '../../scripts/lib/github/types.ts'
 import { portCallLine } from './github-memory.ts'

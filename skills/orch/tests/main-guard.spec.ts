@@ -12,7 +12,7 @@ import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from '../scripts/
 import { recordHistory } from '../scripts/lib/launch-history.ts'
 import { registerRun } from '../scripts/lib/loop.ts'
 import { pathOf } from '../scripts/lib/paths.ts'
-import { MemoryGitHub } from '../scripts/lib/github/memory.ts'
+import { MemoryGitHub } from './fixtures/github-memory-model.ts'
 import { withGitHub } from '../scripts/lib/github/port.ts'
 import type { PrFacts } from '../scripts/lib/github/port.ts'
 import { writeMemorySpec } from './fixtures/github-spec.ts'

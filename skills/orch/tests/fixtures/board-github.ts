@@ -10,7 +10,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
-import { MemoryGitHub } from '../../scripts/lib/github/memory.ts'
+import { MemoryGitHub } from './github-memory-model.ts'
 import { withOutside } from '../../scripts/lib/github/outside.ts'
 import { withGitHub } from '../../scripts/lib/github/port.ts'
 import type { PrFacts } from '../../scripts/lib/github/types.ts'

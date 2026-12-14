@@ -8,7 +8,7 @@ import { boardWriteSeam } from '../scripts/lib/board-file.ts'
 import type { BoardOp } from '../../../modules/work-board/ops.ts'
 import { recordHistory } from '../scripts/lib/launch-history.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
-import { MemoryGitHub } from '../scripts/lib/github/memory.ts'
+import { MemoryGitHub } from './fixtures/github-memory-model.ts'
 import { withGitHub } from '../scripts/lib/github/port.ts'
 import type { PrFacts } from '../scripts/lib/github/types.ts'
 

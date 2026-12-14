@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { ageSeconds, dismissQuestion, poll, readDismissed, REPLY_LIMIT, snapshot, unanswered } from '../scripts/lib/questions.ts'
 import { clearLimitCheck, recordWorkerLimited } from '../scripts/lib/worker-limited.ts'
 import { main as closeQuestion } from '../scripts/question/close-question.ts'
-import { MemoryGitHub } from '../scripts/lib/github/memory.ts'
+import { MemoryGitHub } from './fixtures/github-memory-model.ts'
 import { withGitHub } from '../scripts/lib/github/port.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/wait/watch-questions.ts', import.meta.url))
