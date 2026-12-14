@@ -22,6 +22,7 @@
 //                    MAIN-EXISTS 뒤에는 MAIN-REQUEST <요청 명령> 과 TAKEOVER-WITH <넘겨받기 명령> 판정 줄이, TAKEOVER-CONFIRM 뒤에는 TAKEOVER-WITH 줄이 따른다.
 //                    넘겨받기는 도는 루프를 멈추고 이 Run 을 등록한 뒤 앞 Run 등록을 지우고 MAIN-TAKEN <Run> from=<앞 Run 목록>, REQUEST-OPEN <번호> <상태> <제목> 줄을 낸다.
 //                    그다음 아래처럼 띄우고, LOOP-STARTED 뒤에 WORKER-MOVED, WORKER-NOT-MOVED, WORKER-OTHER-REPO, WORKER-MOVE-FAIL, WORKER-LIST-FAIL 줄을 낸다.
+//                    루프를 띄우거나 합류하기 전에 orch 가 기록한 낡은 워크트리 소켓을 현재 SSH_AUTH_SOCK 으로 갱신한다(lib/ssh-agent.ts).
 //                    그다음 등록한다(lib/loop.ts 의 registerRun). 살아 있는 루프가 없으면 자기 자신을 --foreground 로
 //                    분리해(detached, stdio ignore) 띄우고, 자식이 loop.json 에 자기 pid 를 쓸 때까지 10초까지 기다린다.
 //                    하네스의 백그라운드 명령이 아니라 시간 한도에 묶이지 않는다.

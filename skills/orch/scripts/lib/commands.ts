@@ -199,7 +199,7 @@ const ROWS: Row[] = [
   ].map(([verb, args]): Row => ({
     group: 'board', verb, script: 'board/board-edit.ts', prepend: [verb], context: ['repo'], usage: `orch board ${verb} ${args}`,
   })),
-  { group: 'board', verb: 'approval add', script: 'board/board-approval.ts', prepend: ['add'], context: ['repo', 'run'], runFrom: 'run-current', usage: 'orch board approval add <id> --title <제목> --kind <post|spec|step|real|command> [--keep-open] [--replace-kind] [...]' },
+  { group: 'board', verb: 'approval add', script: 'board/board-approval.ts', prepend: ['add'], context: ['repo', 'run'], runFrom: 'run-current', usage: 'orch board approval add <id> --title <제목> --kind <post|spec|step|real|command> [--keep-open] [--replace] [--replace-kind] [...]' },
   { group: 'board', verb: 'approval list', script: 'board/board-approval.ts', prepend: ['list'], context: ['repo'], usage: 'orch board approval list [--full]' },
   { group: 'board', verb: 'approval cancel', script: 'board/board-approval.ts', prepend: ['cancel'], context: ['repo'], usage: 'orch board approval cancel <id> [--reason <이유>]' },
   { group: 'board', verb: 'approval check', script: 'board/board-approval.ts', prepend: ['check'], context: ['repo'], usage: 'orch board approval check <id> [--version <버전>]' },
@@ -304,7 +304,7 @@ const ROWS: Row[] = [
   { group: 'fragments', verb: 'sync', script: 'fragments/sync.ts', usage: 'orch fragments sync [--repo DIR] [--apply]' },
   { group: 'spec', verb: 'line', script: 'spec/spec-line.ts', legacy: { name: 'spec-line', flags: [] }, usage: 'orch spec line <지시서> [--require-permission]' },
   // doctor. Run 은 문맥으로 채우지 않는다(스펙 DECISION23)
-  { group: 'doctor', verb: null, script: 'doctor/orch-doctor.ts', context: ['repo'], legacy: { name: 'orch-doctor', flags: [] }, usage: 'orch doctor [--run <Run>] [--dry-run]' },
+  { group: 'doctor', verb: null, script: 'doctor/orch-doctor.ts', context: ['repo'], legacy: { name: 'orch-doctor', flags: [] }, usage: 'orch doctor [--run <Run>] [--dry-run | --apply]' },
   {
     group: 'doctor', verb: 'migrate', script: 'doctor/migrate-orch-dir.ts', context: ['repo', 'run'], forbid: ['--hooks'],
     legacy: { name: 'migrate-orch-dir', flags: [] }, usage: 'orch doctor migrate [--apply]',

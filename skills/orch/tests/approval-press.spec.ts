@@ -36,7 +36,7 @@ test('고쳐 달라는 글을 trim 해 남기고 공백뿐인 글은 거절한�
 })
 
 test('지금 버전이 아닌 누름은 이유를 돌려주고 파일을 바꾸지 않는다(예전 화면의 버튼)', () => {
-  const file = applyAdd(withOpen(), base({ title: '바뀐 제목' }), T0).file
+  const file = applyAdd(withOpen(), { ...base({ title: '바뀐 제목' }), replace: true }, T0).file
   assert.deepEqual(applyPress(file, press(1), T0), { refusal: '내용이 바뀌었어요' })
   assert.deepEqual(applyPress(file, { ...press(2), id: 'none' }, T0), { refusal: '대기가 없어요' })
 })

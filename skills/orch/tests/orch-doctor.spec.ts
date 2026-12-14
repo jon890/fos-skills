@@ -7,6 +7,8 @@ import { render as renderFeedback } from '../scripts/lib/feedback.ts'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +19,7 @@ import { tempDir } from '../../../modules/testkit/temp.ts'
 import { cleanupDoctorTemp } from './fixtures/doctor-temp-cleanup.ts'
 import { scriptServer } from './fixtures/script-server.ts'
 import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
+import { sshCommandFor } from '../scripts/lib/ssh-agent.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/doctor/orch-doctor.ts', import.meta.url))
 const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/orch-doctor-run.ts', import.meta.url))
@@ -366,6 +369,45 @@ describe('설치본 판정', () => {
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^SSH-AGENT-MISSING /m)
     assert.match(r.stdout, /core.sshCommand 는 일반 ssh 에 적용되지 않는다/)
+  })
+
+  test('doctor 는 낡은 소켓을 알리고 apply 에서만 유효한 소켓으로 고치며 사용자 SSH 명령을 보존한다', async (t) => {
+    const old = join(tmp, 'old.sock')
+    const current = join(tmp, 'new sock')
+    const server = createServer().listen(current)
+    t.after(() => server[Symbol.asyncDispose]())
+    await once(server, 'listening')
+
+    const managed = join(tmp, 'managed worktree')
+    const custom = join(tmp, 'custom')
+    const unmarked = join(tmp, 'unmarked')
+    const usable = join(tmp, 'usable')
+    const customCommand = 'ssh -o BatchMode=yes -i /my/key'
+    git('-C', dev, 'config', 'extensions.worktreeConfig', 'true')
+    const set = (worktree: string, key: string, value: string) => git('-C', worktree, 'config', '--worktree', key, value)
+    const get = (worktree: string, key: string) => git('-C', worktree, 'config', '--worktree', '--get', key)
+    for (const worktree of [managed, custom, unmarked, usable]) git('-C', dev, 'worktree', 'add', '-q', '--detach', worktree)
+    for (const worktree of [managed, custom]) set(worktree, 'orch.sshAgentSocket', old)
+    set(usable, 'orch.sshAgentSocket', current)
+    for (const worktree of [managed, unmarked]) set(worktree, 'core.sshCommand', sshCommandFor(old)!)
+    set(custom, 'core.sshCommand', customCommand)
+    const check = (sock: string | undefined, ...opts: string[]) => doctor(['--repo', dev, '--skill-dir', skill, '--skip-version', '--skip-questions', ...opts], { env: { SSH_AUTH_SOCK: sock } })
+    const stale = (out: string) => out.split('\n').filter(line => line.startsWith('SSH-SOCKET-STALE ')).sort()
+    const expected = [managed, custom].map(worktree => `SSH-SOCKET-STALE ${worktree} ${old}`).sort()
+    for (const result of [check(current), check(undefined, '--apply'), check(join(tmp, 'missing.sock'), '--apply')]) {
+      assert.equal(result.code, 0, result.stdout + result.stderr)
+      assert.deepEqual(stale(result.stdout), expected)
+      assert.doesNotMatch(result.stdout, /SSH-SOCKET-UPDATED/)
+    }
+    assert.equal(get(managed, 'orch.sshAgentSocket'), old)
+    const applied = check(current, '--apply')
+    assert.equal(applied.code, 0, applied.stdout + applied.stderr)
+    assert.ok(applied.stdout.includes(`SSH-SOCKET-UPDATED ${managed} ${current}`))
+    assert.equal(get(managed, 'core.sshCommand'), sshCommandFor(current))
+    for (const worktree of [managed, custom, usable]) assert.equal(get(worktree, 'orch.sshAgentSocket'), current)
+    assert.equal(get(custom, 'core.sshCommand'), customCommand)
+    assert.equal(get(unmarked, 'core.sshCommand'), sshCommandFor(old))
+    assert.deepEqual(stale(check(current).stdout), [])
   })
 
   test('같은 커밋이면 OK-VERSION 이다', () => {
