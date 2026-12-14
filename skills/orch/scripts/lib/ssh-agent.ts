@@ -6,12 +6,14 @@
 //
 //     configureSshAgent(worktree, sock)   워크트리 단위 설정(`git config --worktree`)에 core.sshCommand 를 둔다
 //     configureShellSshAgent(worktree, sock)   일반 ssh 명령이 읽을 orch.sshAgentSocket 을 둔다
+//     worktreeSshAgentLines(repo, apply, sock)   doctor 와 loop start 에서 낡은 워크트리 소켓을 찾고 갱신한다
 //
 // 공유 설정(.git/config)에는 sshCommand 를 쓰지 않는다. 다른 워크트리와 주 checkout 의 ssh 가 바뀌면 안 된다.
 // 워크트리 단위 설정은 `extensions.worktreeConfig` 가 켜져 있어야 해서, 꺼져 있으면 공유 설정에서 켠다(lib/worktree-config.ts 의 enableWorktreeConfig).
 // 사용자가 이미 core.sshCommand 를 정했으면(어느 범위든) 덮지 않는다. 이 함수가 앞서 둔 값(`ssh -o IdentityAgent=` 로 시작)만 새 소켓으로 갱신한다.
 // core.bare 나 core.worktree 가 공유 설정에 있으면 extensions.worktreeConfig 를 켜지 않고 건너뛴다. 그 판정은 lib/worktree-config.ts 가 소유한다.
 
+import { statSync } from 'node:fs'
 import { run } from './proc.ts'
 import { git } from './git.ts'
 import { shQuote } from './py.ts'
@@ -71,6 +73,44 @@ export function configureShellSshAgent(worktree: string, sock: string | undefine
   const done = setGitConfig(worktree, ['--worktree', '--replace-all', SHELL_SOCKET_KEY, sock])
   if (done.code !== 0) return { status: 'failed', reason: `${SHELL_SOCKET_KEY} 를 쓰지 못했다: ${done.stderr.trim()}` }
   return { status: 'set', command: SHELL_SSH_AGENT_ENV }
+}
+
+function isSocket(path: string): boolean | undefined {
+  try { return statSync(path, { throwIfNoEntry: false })?.isSocket() ?? false }
+  catch { return undefined }
+}
+
+export function worktreeSshAgentLines(repo: string, apply: boolean, sock = process.env.SSH_AUTH_SOCK): string[] {
+  const enabled = git(repo, ['config', '--local', '--type=bool', '--get', 'extensions.worktreeConfig'])
+  if (enabled.stdout.trim() !== 'true') return []
+  const listed = git(repo, ['worktree', 'list', '--porcelain', '-z'])
+  if (listed.code !== 0) return []
+  const command = apply && sock && isSocket(sock) ? sshCommandFor(sock) : null
+  const lines: string[] = []
+  for (const field of listed.stdout.split('\0')) {
+    if (!field.startsWith('worktree ')) continue
+    const worktree = field.slice('worktree '.length)
+    const saved = git(worktree, ['config', '--worktree', '--get', SHELL_SOCKET_KEY])
+    const old = saved.stdout.replace(/\r?\n$/, '')
+    if (saved.code !== 0 || !old || isSocket(old) !== false) continue
+    if (!command || !sock) {
+      lines.push(`SSH-SOCKET-STALE ${worktree} ${old}`)
+      continue
+    }
+    // orch 가 저장한 소켓과 정확히 짝이 맞는 명령만 갱신한다. 사용자가 지정한 명령은 그대로 둔다.
+    const current = git(worktree, ['config', '--worktree', '--get', 'core.sshCommand'])
+    if (current.code === 0 && current.stdout.replace(/\r?\n$/, '') === sshCommandFor(old)) {
+      const updated = setGitConfig(worktree, ['--worktree', 'core.sshCommand', command])
+      if (updated.code !== 0) {
+        lines.push(`SSH-SOCKET-UPDATE-FAIL ${worktree} core.sshCommand ${updated.stderr.trim()}`)
+        continue
+      }
+    }
+    const updated = configureShellSshAgent(worktree, sock)
+    if (updated.status === 'set') lines.push(`SSH-SOCKET-UPDATED ${worktree} ${sock}`)
+    else lines.push(`SSH-SOCKET-UPDATE-FAIL ${worktree} ${updated.reason}`)
+  }
+  return lines
 }
 
 // doctor 를 실행한 셸에서 일반 ssh 가 쓰는 에이전트를 확인한다. git 의 core.sshCommand 는 이 검사에 영향을 주지 않는다.

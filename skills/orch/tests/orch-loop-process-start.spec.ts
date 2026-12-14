@@ -8,11 +8,37 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
+import { git } from '../../../modules/testkit/git.ts'
+import { sshCommandFor } from '../scripts/lib/ssh-agent.ts'
 import { tmp, repo, pidAlive, orca, alive, legacyRun, orchFile, write, config, loop, jsonl, loopState, fakeLoop, useLoopHarness } from './fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
 
 describe('--start, --status, --stop', () => {
+  test('루프 시작 때 워크트리의 낡은 SSH 소켓을 현재 소켓으로 갱신한다', async (t) => {
+    config({ pipeline: { tick_sec: 3600 } })
+    git(repo, ['init', '-q'])
+    git(repo, ['commit', '-q', '--allow-empty', '-m', 'init'])
+    git(repo, ['config', 'extensions.worktreeConfig', 'true'])
+    const worktree = join(tmp, 'worker')
+    git(repo, ['worktree', 'add', '-q', '--detach', worktree])
+    const old = join(tmp, 'old.sock')
+    git(worktree, ['config', '--worktree', 'orch.sshAgentSocket', old])
+    git(worktree, ['config', '--worktree', 'core.sshCommand', sshCommandFor(old)!])
+
+    const current = join(tmp, 'new.sock')
+    const server = createServer().listen(current)
+    t.after(() => server[Symbol.asyncDispose]())
+    await once(server, 'listening')
+    const result = loop(['--run', 'r1', '--start'], { SSH_AUTH_SOCK: current })
+    assert.equal(result.code, 0, result.stdout + result.stderr)
+    assert.ok(result.stdout.includes(`SSH-SOCKET-UPDATED ${worktree} ${current}`))
+    assert.equal(git(worktree, ['config', '--worktree', '--get', 'orch.sshAgentSocket']), current)
+    assert.equal(git(worktree, ['config', '--worktree', '--get', 'core.sshCommand']), sshCommandFor(current))
+  })
+
   test('띄우고, 다른 Run 을 더하고, 자기 Run 만 빼고, 마지막 Run 이 빠지면 멈춘다', async () => {
     config({ pipeline: { tick_sec: 3600 } })
     const started = loop(['--run', 'r1', '--start'])
