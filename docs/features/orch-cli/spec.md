@@ -77,6 +77,7 @@
 | | `orch doctor trust-hooks` | (새로) | Codex 홈마다 설치된 플러그인과 홈 `hooks.json` 의 hook 을 신뢰로 기록한다. `--dry-run` 은 보기만 한다 |
 | | `orch paths <이름>`, `orch paths check` | `orch_paths` | 묶음 없이 한 단어 |
 | `status` | `orch status` | (새로) | 사람용 요약. 루프 상태, 멈춘 worker 와 단계, 보드 항목 수를 읽기만 한다(DECISION12) |
+| `session` | `orch session wrapup [--force]` | (새로) | 세션 마무리. 정리, 남은 일 확인, 부른 세션 Run 의 루프 종료를 한다. `--repo` 만 문맥에서 읽는다([세션 마무리](../coordinator-session-wrapup/spec.md)) |
 | `slot` | `orch slot heavy -- <명령>`, `orch slot mem -- <명령>` | `heavy-slot`, `mem-gate` | 없음 |
 | `ci` | `orch ci log [<PR> \| <job 주소>] [--job <번호>] [--rerun]` | (새로) | 실패 job 로그를 실행이 끝나기 전에도 받는다. 저장소 문맥을 쓰지 않는다([orch-ci-log](../orch-ci-log/spec.md)) |
 | `pr` | `orch pr reply --pr <N> <회신 map> [--resolve --fix-commit <SHA>] [--dry-run]` | (새로) | worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결한다. 안에서 review-fix 의 `reply-batch` 를 부른다. 워크트리 권한 설정이 허용한다 |
