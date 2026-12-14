@@ -45,6 +45,8 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
+import { existsSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { findSecret } from '../core/knowledge-secrets.ts'
 import { textProblem } from '../core/knowledge.ts'
@@ -254,7 +256,7 @@ async function send(repo: string, values: Values): Promise<number> {
   return code
 }
 
-async function main(argv: string[]): Promise<number> {
+export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['layer', 'topic', 'fact', 'source', 'repo-doc', 'fix', 'note']), options: OPTIONS, allowPositionals: true })
@@ -288,4 +290,7 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
-process.exitCode = await main(process.argv.slice(2))
+// 테스트는 main 을 함수로 부른다. 직접 실행할 때만 스스로 부른다
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = await main(process.argv.slice(2))
+}

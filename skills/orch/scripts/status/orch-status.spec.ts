@@ -1,16 +1,22 @@
 // orch-status.ts(사람용 요약 orch status)를 가짜 orca 와 임시 저장소로 본다. 읽기만 하는지도 본다. Orca 에는 닿지 않는다.
 // 가짜 orca 는 orca.json 의 workers_by_run(Run 마다의 worker-list 행)으로 답하고, 없는 Run 은 실패로 답한다.
+// 프로세스를 띄우지 않는다. main 을 in-process.ts 의 inProcess 로 부르고, 가짜 orca 와 가짜 ps 는 inproc-bin.ts 의 evalNodeBin 으로
+// 이 프로세스에서 평가한다. 저장소는 `.git` 폴더 하나이고 위치를 묻는 git 은 repo-git.ts 의 가짜가 답한다(보드 위치는 withGitTop).
+// 진입점(bin/orch.ts)이 `orch status` 를 이 스크립트로 풀며 저장소를 채우고 Run 은 채우지 않는지 함수로 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-
-const SCRIPT = fileURLToPath(new URL('./orch-status.ts', import.meta.url))
-const ENTRY = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
+import { evalNodeBin } from '../../../../modules/testkit/inproc-bin.ts'
+import { main as orch } from '../../bin/orch.ts'
+import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { repoGit, repoRunner, repoTop } from '../../tests/helpers/repo-git.ts'
+import { withGitTop } from '../../../../modules/work-board/path.ts'
+import type { RunOptions, Runner } from '../lib/proc.ts'
+import { main } from './orch-status.ts'
 
 // 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
 const FAKE_ORCA = `#!/usr/bin/env node
@@ -38,19 +44,16 @@ type Json = Record<string, unknown>
 
 let tmp: string
 let repo: string
-let env: NodeJS.ProcessEnv
+let env: Record<string, string | undefined>
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-status-')))
   repo = join(tmp, 'repo')
-  mkdirSync(repo)
+  mkdirSync(join(repo, '.git'), { recursive: true })
   writeFileSync(join(tmp, 'orca'), FAKE_ORCA)
-  chmodSync(join(tmp, 'orca'), 0o755)
-  env = { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`, ORCA: join(tmp, 'orca'), FAKE_DIR: tmp, GIT_CEILING_DIRECTORIES: tmp }
-  for (const key of ['ORCH_DIR', 'NODE_OPTIONS', 'ORCH_OUTPUT', 'ORCH_SCRIPTS_DIR']) delete env[key]
   // 넘김 장부는 머신 폴더에 있다. 이 맥의 실제 장부를 읽지 않게 임시 폴더로 돌린다
-  env.ORCH_MACHINE_DIR = join(tmp, 'machine')
-  assert.equal(spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: repo, env }).status, 0)
+  env = { ORCA: join(tmp, 'orca'), FAKE_DIR: tmp, ORCH_MACHINE_DIR: join(tmp, 'machine'), ORCA_TERMINAL_HANDLE: undefined, PS: undefined, CLAUDE_CONFIG_DIR: undefined }
+  for (const key of ['ORCH_DIR', 'NODE_OPTIONS', 'ORCH_OUTPUT', 'ORCH_SCRIPTS_DIR']) env[key] = undefined
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
@@ -103,9 +106,23 @@ function scene(): void {
   )
 }
 
-function status(args: string[] = []) {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, ...args], { env, cwd: tmp, encoding: 'utf8' })
-  return { code: done.status, lines: done.stdout.split('\n').filter(Boolean), stdout: done.stdout, stderr: done.stderr }
+// 가짜 orca 와 가짜 ps(env.PS)는 평가하고, 저장소 위치를 묻는 git 은 가짜가 답한다. 다른 명령은 거절한다
+function runner(argv: string[], opts: RunOptions, refuse: Runner) {
+  if (argv[0] === env.ORCA || (env.PS && argv[0] === env.PS)) return evalNodeBin(argv, { cwd: opts.cwd, input: opts.input })
+  return repoGit(refuse)(argv, opts)
+}
+
+async function status(args: string[] = [], extra: Record<string, string | undefined> = {}) {
+  // 보드 기본 위치를 찾는 git(modules/work-board/path.ts)도 같은 저장소로 답해 사용자의 홈 보드를 읽지 않게 한다
+  const done = await inProcess(
+    () =>
+      withGitTop(
+        (cwd) => repoTop(cwd) ?? '',
+        () => main(['--repo', repo, ...args]),
+      ),
+    { env: { ...env, ...extra }, cwd: tmp, runner },
+  )
+  return { code: done.code, lines: done.stdout.split('\n').filter(Boolean), stdout: done.stdout, stderr: done.stderr }
 }
 
 // 저장소 안 파일의 경로와 수정 시각. 읽기만 하는지 본다
@@ -125,31 +142,31 @@ function snapshot(): string[] {
 }
 
 describe('orch status', () => {
-  test('루프, 등록된 Run 마다의 worker, 보드, 멈춘 worker 를 한 번에 내고 아무것도 쓰지 않는다', () => {
+  test('루프, 등록된 Run 마다의 worker, 보드, 멈춘 worker 를 한 번에 내고 아무것도 쓰지 않는다', async () => {
     scene()
     const before = snapshot()
-    const r = status()
+    const r = await status()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.lines[0], new RegExp(`^LOOP-ALIVE ${process.pid} runs=r1,r2 last_tick=\\S+ bundle=-$`))
     assert.deepEqual(r.lines.slice(1), ['MAIN r1 terminal=term_c1', 'RUN r1 workers=2 stalled=1', 'RUN r2 workers=0 stalled=0', 'BOARD doing=2 decide=1', 'STALLED\td1\tidle\t45\twt-old\tr1'])
     assert.deepEqual(snapshot(), before)
   })
 
-  test('살아 있는 루프의 등록 터미널이 메인 터미널과 다르면 다시 띄울 명령을 한 줄로 낸다', () => {
+  test('살아 있는 루프의 등록 터미널이 메인 터미널과 다르면 다시 띄울 명령을 한 줄로 낸다', async () => {
     scene()
     const file = '.orch/state/loop-runs/r1.json'
     const entry = JSON.parse(readFileSync(join(repo, file), 'utf8'))
     write(file, { ...entry, coordinator_terminal: 'term_old' })
-    const r = status()
+    const r = await status()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.lines[1], 'MAIN r1 terminal=term_c1')
     assert.match(r.lines[2], /^LOOP-TERMINAL-MISMATCH r1 registered=term_old MAIN=term_c1 .*\borch(?:\.ts)? loop start --repo .* --run r1$/)
 
     write(file, { ...entry, coordinator_terminal: 'term_c1' })
-    assert.doesNotMatch(status().stdout, /LOOP-TERMINAL-MISMATCH/)
+    assert.doesNotMatch((await status()).stdout, /LOOP-TERMINAL-MISMATCH/)
   })
 
-  test('다른 인스턴스로 넘겨 두고 끝나지 않은 기능이 있으면 DISTRIBUTE 줄에 인스턴스마다의 수를 낸다. 끝난 줄은 세지 않는다', () => {
+  test('다른 인스턴스로 넘겨 두고 끝나지 않은 기능이 있으면 DISTRIBUTE 줄에 인스턴스마다의 수를 낸다. 끝난 줄은 세지 않는다', async () => {
     scene()
     const at = new Date().toISOString()
     mkdirSync(join(tmp, 'machine', 'distribute'), { recursive: true })
@@ -164,13 +181,13 @@ describe('orch status', () => {
         ],
       }),
     )
-    const r = status()
+    const r = await status()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const line = r.lines.find((l) => l.startsWith('DISTRIBUTE '))
     assert.match(String(line), /^DISTRIBUTE env-b 2\/(\d+|\?)$/)
   })
 
-  test('끝나지 않은 배포 뒤 할 일이 있으면 개수와 항목마다 한 줄을 낸다. 끝난 항목은 내지 않는다', () => {
+  test('끝나지 않은 배포 뒤 할 일이 있으면 개수와 항목마다 한 줄을 낸다. 끝난 항목은 내지 않는다', async () => {
     scene()
     const item = (pr: number, extra: Json = {}) => ({
       pr,
@@ -185,7 +202,7 @@ describe('orch status', () => {
       ...extra,
     })
     write('.orch/state/followups.json', { items: [item(787), item(789, { deploy: 'timeout' }), item(793, { done_at: '2026-11-20T01:00:00Z' })] })
-    const r = status()
+    const r = await status()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const at = r.lines.indexOf('FOLLOWUPS open=2')
     assert.ok(at > 0, r.stdout)
@@ -193,12 +210,12 @@ describe('orch status', () => {
     assert.doesNotMatch(r.stdout, /#793/)
   })
 
-  test('상태에 기록된 번들 버전을 줄 끝에 보인다', () => {
+  test('상태에 기록된 번들 버전을 줄 끝에 보인다', async () => {
     scene()
     const file = join(repo, '.orch/state/loop.json')
     const state = JSON.parse(readFileSync(file, 'utf8'))
     writeFileSync(file, JSON.stringify({ ...state, bundle_version: 'test-version' }))
-    assert.match(status().lines[0], / bundle=test-version$/)
+    assert.match((await status()).lines[0], / bundle=test-version$/)
   })
 
   for (const [name, bundle, scope, expectStale] of [
@@ -208,7 +225,7 @@ describe('orch status', () => {
     ['project 행과 같은 옛 번들', '5.12.0', 'project', true],
     ['개발 checkout', 'checkout', 'user', false],
   ] as const) {
-    test(`${name}: 살아 있는 루프의 번들도 판정한다`, () => {
+    test(`${name}: 살아 있는 루프의 번들도 판정한다`, async () => {
       scene()
       if (name.startsWith('문자열')) {
         const state = JSON.parse(readFileSync(join(repo, '.orch', 'state', 'loop.json'), 'utf8'))
@@ -225,33 +242,31 @@ describe('orch status', () => {
       const script = bundle === 'checkout' ? join(tmp, 'repo', 'skills', 'orch', 'scripts', 'loop', 'orch-loop.ts') : join(bundleOf(bundle), 'skills', 'orch', 'scripts', 'loop', 'orch-loop.ts')
       const ps = join(tmp, 'ps')
       writeFileSync(ps, `#!${process.execPath}\nconsole.log(${JSON.stringify(` ${process.pid} node ${script} --repo ${repo} --foreground`)})\n`)
-      chmodSync(ps, 0o755)
       env.PS = ps
       env.CLAUDE_CONFIG_DIR = profile
-      const r = status()
+      const r = await status()
       assert.equal(r.code, 0, r.stdout + r.stderr)
       assert.match(r.stdout, /^LOOP-ALIVE /m)
       assert.equal(r.lines.includes(`LOOP-STALE ${repo} ${process.pid} ${bundle}`), expectStale, r.stdout)
     })
   }
 
-  test('같은 Run 이 다른 저장소의 worker 도 맡아도 이 저장소의 worker 만 센다', () => {
+  test('같은 Run 이 다른 저장소의 worker 도 맡아도 이 저장소의 worker 만 센다', async () => {
     scene()
     const other = join(tmp, 'other')
-    mkdirSync(other)
-    assert.equal(spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: other, env }).status, 0)
+    mkdirSync(join(other, '.git'), { recursive: true })
     const rows = JSON.parse(readFileSync(join(tmp, 'orca.json'), 'utf8')) as { workers_by_run: Record<string, Json[]> }
     rows.workers_by_run.r1.push(row('d9', worktree('wt-b', 50, join(other, 'worktrees'))))
     writeFileSync(join(tmp, 'orca.json'), JSON.stringify(rows))
-    const r = status(['--run', 'r1'])
+    const r = await status(['--run', 'r1'])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.ok(r.lines.includes('RUN r1 workers=2 stalled=1'), r.stdout)
     assert.ok(!r.stdout.includes('d9'), r.stdout)
   })
 
-  test('--run 을 주면 그 Run 만 본다', () => {
+  test('--run 을 주면 그 Run 만 본다', async () => {
     scene()
-    const r = status(['--run', 'r2'])
+    const r = await status(['--run', 'r2'])
     assert.equal(r.code, 0, r.stderr)
     assert.deepEqual(
       r.lines.filter((l) => l.startsWith('RUN ')),
@@ -260,79 +275,69 @@ describe('orch status', () => {
     assert.ok(!r.stdout.includes('STALLED'), r.stdout)
   })
 
-  test('루프가 없으면 LOOP-DEAD, Run 이 없으면 Run 줄 없이 보드만 낸다', () => {
-    const r = status()
+  test('루프가 없으면 LOOP-DEAD, Run 이 없으면 Run 줄 없이 보드만 낸다', async () => {
+    const r = await status()
     assert.equal(r.code, 0, r.stderr)
     assert.deepEqual(r.lines, [`LOOP-DEAD ${repo} 없음`, 'MAIN-NONE stale=-', 'BOARD doing=0 decide=0'])
   })
 
-  test('계정 전환으로 메인 터미널이 바뀌어 MAIN-NONE 이면 이 터미널을 그 Run 에 다시 묶고 루프를 띄우는 명령을 낸다', () => {
+  test('계정 전환으로 메인 터미널이 바뀌어 MAIN-NONE 이면 이 터미널을 그 Run 에 다시 묶고 루프를 띄우는 명령을 낸다', async () => {
     scene()
     // 두 Run 의 코디네이터 터미널이 모두 사라졌다(옛 식별값)
     const file = join(tmp, 'orca.json')
     const state = JSON.parse(readFileSync(file, 'utf8'))
     state.terminals = []
     writeFileSync(file, JSON.stringify(state))
-    const run = (terminal: string) => {
-      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo], { env: { ...env, ORCA_TERMINAL_HANDLE: terminal }, cwd: tmp, encoding: 'utf8' })
-      return done.stdout.split('\n').filter(Boolean)
-    }
-    const lines = run('term_new')
+    const lines = (await status([], { ORCA_TERMINAL_HANDLE: 'term_new' })).lines
     const at = lines.indexOf('MAIN-NONE stale=r1,r2')
     assert.ok(at >= 0, lines.join('\n'))
     assert.match(lines[at + 1], new RegExp(`^MAIN-REBIND r1 orca orchestration run-use --id r1 --from term_new && \\S+ loop start --repo ${repo}$`))
     // 터미널 식별값을 모르면 --from 없이 낸다
-    const bare = { ...env }
-    delete bare.ORCA_TERMINAL_HANDLE
-    const unknown = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo], { env: bare, cwd: tmp, encoding: 'utf8' })
+    const unknown = await status([], { ORCA_TERMINAL_HANDLE: undefined })
     assert.match(unknown.stdout, new RegExp(`^MAIN-REBIND r1 orca orchestration run-use --id r1 && \\S+ loop start --repo ${repo}$`, 'm'))
   })
 
-  test('등록된 Run 이 없는 MAIN-NONE 에는 다시 묶을 Run 이 없어 MAIN-REBIND 를 내지 않는다', () => {
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo], { env: { ...env, ORCA_TERMINAL_HANDLE: 'term_new' }, cwd: tmp, encoding: 'utf8' })
+  test('등록된 Run 이 없는 MAIN-NONE 에는 다시 묶을 Run 이 없어 MAIN-REBIND 를 내지 않는다', async () => {
+    const done = await status([], { ORCA_TERMINAL_HANDLE: 'term_new' })
     assert.match(done.stdout, /^MAIN-NONE stale=-$/m)
     assert.doesNotMatch(done.stdout, /MAIN-REBIND/)
   })
 
-  test('메인 Run 이 사라지면 새 Run 안내를 내고 Orca 조회가 실패하면 기존 안내에 확인 실패를 덧붙인다', () => {
+  test('메인 Run 이 사라지면 새 Run 안내를 내고 Orca 조회가 실패하면 기존 안내에 확인 실패를 덧붙인다', async () => {
     scene()
     const file = join(tmp, 'orca.json')
     const state = JSON.parse(readFileSync(file, 'utf8'))
     state.terminals = []
     state.runs = []
     writeFileSync(file, JSON.stringify(state))
-    const missing = status([])
+    const missing = await status([])
     assert.match(missing.lines.join('\n'), /^MAIN-REBIND r1 orca orchestration run-create --objective .* 메인.* && .* loop start --repo /m)
     assert.doesNotMatch(missing.lines.join('\n'), /run-use/)
     state.lookup_error = true
     writeFileSync(file, JSON.stringify(state))
-    const offline = status([])
+    const offline = await status([])
     assert.match(offline.lines.join('\n'), /^MAIN-REBIND r1 orca orchestration run-use --id r1 .*loop start --repo /m)
     assert.ok(offline.lines.includes('RUN-LOOKUP-UNKNOWN Orca 에서 Run 이 있는지 확인하지 못했다.'))
   })
 
-  test('worker 목록을 읽지 못한 Run 은 SKIP-WORKERS 이고 1 이다', () => {
+  test('worker 목록을 읽지 못한 Run 은 SKIP-WORKERS 이고 1 이다', async () => {
     scene()
-    const r = status(['--run', 'gone'])
+    const r = await status(['--run', 'gone'])
     assert.equal(r.code, 1, r.stdout)
     assert.match(r.stdout, /^SKIP-WORKERS gone /m)
   })
 
-  test('진입점의 orch status 는 작업 폴더 저장소를 채우고 Run 은 채우지 않는다', () => {
-    scene()
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ENTRY, 'status'], {
-      env: { ...env, ORCH_SCRIPTS_DIR: dirname(dirname(SCRIPT)), HOME: join(tmp, 'home') },
-      cwd: repo,
-      encoding: 'utf8',
-    })
-    assert.equal(done.status, 0, done.stdout + done.stderr)
-    assert.match(done.stdout, /^RUN r1 workers=2 stalled=1$/m)
-    assert.match(done.stdout, /^RUN r2 /m)
-    assert.doesNotMatch(done.stderr, /run=/)
+  test('진입점의 orch status 는 작업 폴더 저장소를 채우고 Run 은 채우지 않는다', async () => {
+    // 채운 --repo 로 Run 마다의 줄을 내는 것은 위의 테스트들이 main 으로 본다
+    const r = await throughEntry((start) => orch(['status'], start), repo, repoRunner)
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.started.length, 1, r.stderr)
+    assert.equal(r.started[0].script, 'status/orch-status.ts')
+    assert.deepEqual(r.started[0].args, ['--repo', repo])
   })
 })
 
-test('status 는 옛 Run 에 남은 worker 의 마지막 보고를 읽기만 한다', () => {
+test('status 는 옛 Run 에 남은 worker 의 마지막 보고를 읽기만 한다', async () => {
   scene()
   const path = join(repo, 'worktrees', 'old-run')
   write('.orch/state/takeover.json', { from: ['r_old'], workers: { r_old: [{ dispatch: 'd_old', worktree: path }] } })
@@ -342,7 +347,7 @@ test('status 는 옛 Run 에 남은 worker 의 마지막 보고를 읽기만 한
   state.inboxes = { 'run:r_old': [{ type: 'status', dispatch_id: 'd_old', body: '준비됨 #42' }] }
   writeFileSync(file, JSON.stringify(state))
   const before = snapshot()
-  const result = status()
+  const result = await status()
   assert.equal(result.code, 0, result.stderr)
   assert.ok(result.lines.includes(`OLD-RUN-WORKER run=r_old dispatch=d_old worktree=${JSON.stringify(path)} 마지막 보고=status 준비됨 #42`), result.stdout)
   assert.deepEqual(snapshot(), before)

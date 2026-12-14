@@ -34,9 +34,10 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { ensure, pathOf } from '../lib/paths.ts'
@@ -228,7 +229,7 @@ function migrate(dir: string, values: Values): void {
   process.stdout.write(`TRASHED ${legacy} ${dest}\n`)
 }
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   let parsed
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['topic', 'question', 'origin', 'ref', 'memo', 'note']), options: OPTIONS, allowPositionals: true })
@@ -269,4 +270,7 @@ function main(argv: string[]): number {
   return 0
 }
 
-process.exitCode = main(process.argv.slice(2))
+// 테스트는 main 을 함수로 부른다. 직접 실행할 때만 스스로 부른다
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = main(process.argv.slice(2))
+}

@@ -63,10 +63,17 @@ export function allowedHost(host: string | undefined, port: number): boolean {
   return host === `127.0.0.1:${port}` || host === `localhost:${port}`
 }
 
-function main(): Promise<number> | number {
+// 서버를 끄는 함수를 받는 자리. 기본은 Ctrl+C(SIGINT)와 SIGTERM 에 건다. 테스트는 받은 함수를 직접 부른다
+export type OnStop = (stop: () => void) => void
+const onSignals: OnStop = (stop) => {
+  process.once('SIGINT', stop)
+  process.once('SIGTERM', stop)
+}
+
+export function main(argv: string[], onStop: OnStop = onSignals): Promise<number> | number {
   let port: number
   try {
-    const { values } = parseArgs({ args: process.argv.slice(2), options: { port: { type: 'string' }, help: { type: 'boolean', short: 'h' } } })
+    const { values } = parseArgs({ args: argv, options: { port: { type: 'string' }, help: { type: 'boolean', short: 'h' } } })
     if (values.help) {
       process.stdout.write(`${USAGE}\n`)
       return 0
@@ -170,17 +177,18 @@ function main(): Promise<number> | number {
       const stop = () => {
         server.close()
         server.closeAllConnections()
+        // 토큰 판독 스레드도 끝낸다. 직접 실행하면 곧 process.exit 로 끝나고, 함수로 부르면 스레드가 남아 프로세스가 끝나지 않는다
+        void tokenWorker?.terminate()
         resolveCode(0)
       }
-      process.once('SIGINT', stop)
-      process.once('SIGTERM', stop)
+      onStop(stop)
     })
   })
 }
 
 if (import.meta.main) {
   // 열린 연결이 남아도 끄도록 바로 끝낸다
-  Promise.resolve(main()).then(
+  Promise.resolve(main(process.argv.slice(2))).then(
     (code) => {
       setImmediate(() => process.exit(code))
     },

@@ -12,14 +12,15 @@ import type { EntryStart } from '../../bin/orch.ts'
 import { referenceStamp, stampLine } from '../../scripts/lib/config-reference-stamp.ts'
 import { resetEntry } from '../fixtures/entry-reset.ts'
 import { inProcess } from './in-process.ts'
-import type { InProcessResult } from './in-process.ts'
+import type { InProcessOptions, InProcessResult } from './in-process.ts'
 
 export const SCRIPTS = fileURLToPath(new URL('../../scripts', import.meta.url))
 
 // script 는 scripts 폴더 기준 경로(queue/queue-stop.ts)다. env 는 진입점이 스크립트 자식에 넘길 환경의 orch 칸만 담는다
 export type Started = { script: string; args: string[]; env: { ORCH_OUTPUT?: string; ORCH_GH_CALLER?: string; ORCH_CONTEXT?: string } }
 
-export async function throughEntry(call: (start: EntryStart) => Promise<number>, cwd: string): Promise<InProcessResult & { started: Started[] }> {
+// runner 를 주면 진입점이 부르는 명령(저장소 위치를 묻는 git 같은 것)에 그 가짜가 답한다. 예: repo-git.ts 의 repoRunner
+export async function throughEntry(call: (start: EntryStart) => Promise<number>, cwd: string, runner?: InProcessOptions['runner']): Promise<InProcessResult & { started: Started[] }> {
   const started: Started[] = []
   const start: EntryStart = async (file, args, env) => {
     started.push({ script: relative(SCRIPTS, file), args, env: { ORCH_OUTPUT: env.ORCH_OUTPUT, ORCH_GH_CALLER: env.ORCH_GH_CALLER, ORCH_CONTEXT: env.ORCH_CONTEXT } })
@@ -28,6 +29,7 @@ export async function throughEntry(call: (start: EntryStart) => Promise<number>,
   const result = await inProcess(() => call(start), {
     cwd,
     env: { ORCH_SCRIPTS_DIR: SCRIPTS, ORCH_ENTRY_HOP: undefined, ORCH_CONTEXT: undefined, ORCH_OUTPUT: undefined, ORCH_DIR: undefined },
+    runner,
   })
   return { ...result, started }
 }

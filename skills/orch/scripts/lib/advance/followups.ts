@@ -27,8 +27,6 @@
 //     같은 PR 의 마무리가 이미 돌면 다시 돌기 표시(lib/queue/finish-claim.ts 의 askRerun)만 남긴다.
 //     다시 띄우는 마무리에는 처음 마무리의 옵션(finish_args)을 그대로 주고, run 을 주면 그 값이 앞선다
 
-import { spawn } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
 import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { withOwnerLock } from '../owner-lock.ts'
@@ -42,7 +40,7 @@ import type { RunRow } from '../../core/deploy.ts'
 import { outside } from '../github/outside.ts'
 import { git } from '../git.ts'
 import { makeParent, pathOf } from '../paths.ts'
-import { scriptCommand } from '../proc.ts'
+import { launchDetached, scriptCommand } from '../proc.ts'
 import { scriptPath } from '../commands.ts'
 import { askRerun } from '../queue/finish-claim.ts'
 import { pidFileAlive } from '../process.ts'
@@ -287,17 +285,6 @@ export async function finishFollowup(repo: string, pr: number, options: FinishOp
   return { result, board, lines: [...lines, finish.line], ok: finish.ok }
 }
 
-// 띄운 마무리가 실제로 시작했는지 기다린다. 띄운 뒤 부른 쪽이 끝나도 마무리는 이어 돈다
-function started(child: ChildProcess, name: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    child.once('error', (e) => resolve(`${name} 를 실행하지 못했다: ${e.message}`))
-    child.once('spawn', () => {
-      child.unref()
-      resolve(null)
-    })
-  })
-}
-
 // 처음 마무리의 옵션(finish_args)에서 --run 을 뺀다. --run 을 주면 그 값이 앞선다
 function withoutRun(args: string[]): string[] {
   const out: string[] = []
@@ -327,14 +314,14 @@ async function restartFinish(repo: string, pr: number, runId: string | undefined
   const replay = runId ? withoutRun(finishArgs) : finishArgs
   const args = [String(pr), '--repo', repo, '--pid-file', pidFile, ...replay, ...(runId ? ['--run', runId] : []), ...(notMain !== undefined ? ['--not-main', notMain] : [])]
   const cmd = scriptCommand(process.env.FINISH_PR || scriptPath('finish-pr'), args)
+  // 새 세션으로 띄우고 시작만 기다린다. 띄운 뒤 부른 쪽이 끝나도 마무리는 이어 돈다. 테스트는 lib/proc.ts 의 withDetached 로 바꿔 넣는다
   const fd = openSync(outFile, 'w')
-  let child: ChildProcess
+  let launched
   try {
-    child = spawn(cmd[0], cmd.slice(1), { stdio: ['ignore', fd, fd], detached: true })
+    launched = await launchDetached(cmd, process.cwd(), fd)
   } finally {
     closeSync(fd)
   }
-  const error = await started(child, cmd[0])
-  if (error) return { ok: false, line: `FINISH-START-FAIL ${pr} ${error.replace(/\s+/g, ' ')}` }
+  if (!launched.ok) return { ok: false, line: `FINISH-START-FAIL ${pr} ${`${cmd[0]} 를 실행하지 못했다: ${launched.error}`.replace(/\s+/g, ' ')}` }
   return { ok: true, line: `FINISH-STARTED ${pr} ${outFile}` }
 }
