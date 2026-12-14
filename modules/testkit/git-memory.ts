@@ -1086,6 +1086,12 @@ export class MemoryGit {
 
   cmdRevList(args: string[], cwd: string, all: string[]): GitResult {
     const { repo, tree } = this.locate(cwd)
+    // 커밋 하나와 그 부모들(rev-list --parents -n 1 <커밋>)
+    if (args[0] === '--parents') {
+      if (args.length !== 4 || args[1] !== '-n' || args[2] !== '1') return unsupported(all)
+      const sha = this.mustResolve(repo, tree, args[3])
+      return ok(`${[sha, ...this.commit(sha).parents].join(' ')}\n`)
+    }
     const count = args.includes('--count')
     const { include, exclude } = this.revRange(
       repo,
@@ -1279,6 +1285,40 @@ export class MemoryGit {
     return ok()
   }
 
+  // merge-tree --write-tree --name-only --no-messages <a> <b>. 충돌이 없으면 합친 트리 id 와 0 이다.
+  // 충돌하면 트리 id 와 충돌 파일 이름(한 줄에 하나)과 1 이다. 충돌한 파일 내용은 실제 git 의 충돌 표시 대신 양쪽 내용을 이은 글이라
+  // 충돌 때의 트리 id 는 실제 git 과 다르다. 모르는 커밋은 실제 git 처럼 트리 id 없이 1 로 끝난다
+  cmdMergeTree(args: string[], cwd: string, all: string[]): GitResult {
+    if (args.length !== 5 || args[0] !== '--write-tree' || args[1] !== '--name-only' || args[2] !== '--no-messages') return unsupported(all)
+    const { repo, tree } = this.locate(cwd)
+    const ours = this.resolveRev(repo, tree, args[3])
+    const theirs = this.resolveRev(repo, tree, args[4])
+    for (const [rev, sha] of [
+      [args[3], ours],
+      [args[4], theirs],
+    ] as const) {
+      if (!sha) return fail(1, `merge-tree: ${rev} - not something we can merge\n`)
+    }
+    const base = this.treeOf(this.mergeBase(repo, ours!, theirs!))
+    const left = this.treeOf(ours)
+    const right = this.treeOf(theirs)
+    const merged: Tree = {}
+    const conflicted: string[] = []
+    for (const path of [...new Set([...Object.keys(base), ...Object.keys(left), ...Object.keys(right)])].sort()) {
+      const [b, o, t] = [base[path], left[path], right[path]]
+      if (o === b || t === o) {
+        if (t !== undefined) merged[path] = t
+      } else if (t === b) {
+        if (o !== undefined) merged[path] = o
+      } else {
+        conflicted.push(path)
+        merged[path] = `${o ?? ''}${t ?? ''}`
+      }
+    }
+    const id = this.treeId(merged)
+    return conflicted.length ? fail(1, '', `${id}\n${conflicted.map((path) => `${path}\n`).join('')}`) : ok(`${id}\n`)
+  }
+
   cmdCommitTree(args: string[], cwd: string, all: string[]): GitResult {
     const { repo, tree } = this.locate(cwd)
     let message: string | undefined
@@ -1381,6 +1421,7 @@ const COMMANDS: Record<string, Handler> = {
   checkout: MemoryGit.prototype.cmdCheckout,
   merge: MemoryGit.prototype.cmdMerge,
   'commit-tree': MemoryGit.prototype.cmdCommitTree,
+  'merge-tree': MemoryGit.prototype.cmdMergeTree,
   reflog: MemoryGit.prototype.cmdReflog,
   clone: MemoryGit.prototype.cmdClone,
 }
