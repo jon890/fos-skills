@@ -11,6 +11,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { main } from './reserve-migration.ts'
 import { localDateDigits } from '../lib/pr/reservations.ts'
 import { GITHUB_PR_FILES_MAX } from '../lib/pr/pr-files.ts'
 import type { ListAnswer, MemorySpec } from '../../tests/fixtures/github-memory-main.ts'
@@ -212,6 +213,30 @@ beforeEach(() => {
 })
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
+
+for (const { scenario, kind, modules } of [
+  { scenario: 'SQL 예약에서 알 수 없는 모듈을 주면 모듈 이름과 폴더를 보여준다', kind: 'sql', modules: 'api=db/api, common=db/common' },
+  { scenario: 'Java 예약에서 알 수 없는 모듈을 주면 모듈에 연결된 폴더를 모두 보여준다', kind: 'java', modules: 'api=java/api, api=java/legacy' },
+  { scenario: 'ADR 예약에서 알 수 없는 모듈을 주면 모듈 이름과 폴더를 보여준다', kind: 'adr', modules: 'common=common/docs/adr, root=docs/adr' },
+]) {
+  test(scenario, async (t) => {
+    const orchDir = process.env.ORCH_DIR
+    delete process.env.ORCH_DIR
+    t.after(() => {
+      if (orchDir !== undefined) process.env.ORCH_DIR = orchDir
+    })
+    write(
+      join(repo, '.orch', 'config.json'),
+      JSON.stringify({
+        migrations: { dirs: { common: 'db/common', api: 'db/api' }, watch: { api: ['java/api', 'java/legacy'] } },
+        adr: { dirs: { root: 'docs/adr', common: 'common/docs/adr' } },
+      }),
+    )
+    const error = t.mock.method(process.stderr, 'write', () => true)
+    assert.equal(await main(['--repo', repo, '--kind', kind, '--module', 'missing', '--name', 'a']), 2)
+    assert.ok(error.mock.calls.some((call) => String(call.arguments[0]).endsWith(`있는 모듈: ${modules}\n`)))
+  })
+}
 
 describe('예약', () => {
   test('watch 전용 Java 폴더의 번호도 피하지만 예약 파일 경로는 dirs 에 둔다', () => {
@@ -875,10 +900,7 @@ describe('ADR 예약', () => {
     assert.deepEqual(adrReservations(), [])
   })
 
-  test('adr.dirs 에 없는 모듈, --dir, adr 절이 없는 설정은 사용법 오류 2 다', () => {
-    const missing = reserve(['--kind', 'adr', '--module', 'web', '--name', 'a', '--branch', 'feat-a'])
-    assert.equal(missing.status, 2, missing.stdout + missing.stderr)
-    assert.match(missing.stderr, /adr\.dirs 의 폴더에 만든다. 모듈 web 이 없다. 있는 모듈: api, empty, root/)
+  test('ADR 예약에 --dir 을 주거나 설정에 adr 절이 없으면 사용법 오류 2 다', () => {
     const dir = reserve(['--kind', 'adr', '--module', 'root', '--name', 'a', '--branch', 'feat-a', '--dir', 'docs/adr'])
     assert.equal(dir.status, 2, dir.stdout + dir.stderr)
     write(join(repo, '.orch', 'config.json'), JSON.stringify({ migrations: { dirs: { api: 'db/api' } } }))
