@@ -1,18 +1,23 @@
 // 승인된 지식 묶음 보내기(lib/records/knowledge.ts 의 sendBundle)와 보낸 결과 읽기(syncReplies)를 본다(스펙 REQ9, REQ10).
-// 임시 git 저장소의 .orch 를 쓰고 카드 확인, 받는 메인 확인, 요청 보내기, 회신 조회는 가짜 함수로 바꾼다. 실제 맥락 저장소로 보내지 않는다.
+// 임시 저장소의 .orch 를 쓰고 카드 확인, 받는 메인 확인, 요청 보내기, 회신 조회는 가짜 함수로 바꾼다. 실제 맥락 저장소로 보내지 않는다.
+// 프로세스를 띄우지 않는다. 저장소는 `.git` 폴더 하나이고 저장소 위치를 묻는 git 은 repo-git.ts 의 가짜가, orca 저장소 목록은 runner 가 답한다.
+// 테스트 본문은 in-process.ts 의 inProcess 안에서 돌아, 그 밖의 명령을 띄우려 하면 실패로 알린다.
 
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { afterEach, beforeEach, describe, test as nodeTest } from 'node:test'
+import { main as orch } from '../../../bin/orch.ts'
+import { freshReference, throughEntry } from '../../../tests/helpers/entry-start.ts'
 import { addCandidate, bundleStep, type Deliver, type ReplyQuery, sendBundle, type SendDeps, setStatus } from './knowledge.ts'
 import { bundleDue, readKnowledgeState } from './knowledge-due.ts'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import type { InProcessOptions } from '../../../tests/helpers/in-process.ts'
+import { repoRunner } from '../../../tests/helpers/repo-git.ts'
+import { main as knowledgeCandidates } from '../../knowledge/knowledge-candidates.ts'
+import { callCaptured } from '../coordinator/captured-call.ts'
 
-const SCRIPT = fileURLToPath(new URL('../../knowledge/knowledge-candidates.ts', import.meta.url))
 const NOW = new Date('2026-12-12T01:00:00Z')
 const CARD = 'knowledge-2026-12-12'
 let sandbox: string
@@ -20,18 +25,45 @@ let repo: string
 let context: string
 const savedOrchDir = process.env.ORCH_DIR
 
-function git(cwd: string, ...args: string[]) {
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...args], { cwd, stdio: 'pipe' })
+// orca repo list 의 답. null 이면 orca 호출을 거절로 남긴다
+let orcaRepos: unknown[] | null = null
+const runner: InProcessOptions['runner'] = (argv, opts, refuse) => {
+  if (argv[0] === 'orca' && argv[1] === 'repo' && argv[2] === 'list' && orcaRepos) return { code: 0, stdout: JSON.stringify({ ok: true, result: { repos: orcaRepos } }), stderr: '', timedOut: false }
+  return repoRunner(argv, opts, refuse)
 }
+// captured-call.ts 는 처음 부를 때 stdout 가로채기를 한 번 설치한다. inProcess 는 호출이 끝나면 stdout.write 를 호출 전 값으로 되돌리므로,
+// inProcess 안에서 처음 설치되면 끝날 때 가로채기가 빠져 다음 기본 함수의 출력이 비어 보인다. 테스트 전에 한 번 설치해 둔다
+callCaptured(() => 0, { timeoutMs: 1_000 })
+const ENV = { ORCH_DIR: undefined, ORCA: undefined, ORCA_TERMINAL_HANDLE: undefined }
+
+// 테스트 본문을 같은 프로세스 실행 안에서 돌린다. 저장소 위치를 묻는 git 과 orca 저장소 목록 말고는 띄우려 하면 실패한다
+async function inRepo(body: () => void | Promise<void>): Promise<void> {
+  let thrown: unknown
+  const done = await inProcess(
+    async () => {
+      try {
+        await body()
+      } catch (error) {
+        thrown = error
+      }
+      return 0
+    },
+    // 기본 함수(orch-request, board-approval)는 lib/coordinator/captured-call.ts 가 stdout 을 가로채 결과로 읽는다.
+    // inProcess 가 stdout 을 바꿔 두면 그 가로채기가 빠지므로 출력은 그대로 둔다. 본문은 out 함수로 줄을 받아 stdout 에 쓰지 않는다
+    { runner, env: ENV, passOutput: true },
+  )
+  if (thrown) throw thrown
+  assert.equal(done.code, 0, done.stderr)
+  assert.deepEqual(done.spawned, [], '알려 둔 명령 말고는 부르지 않는다')
+}
+const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => inRepo(body))
 
 beforeEach(() => {
   sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'knowledge-send-')))
   repo = join(sandbox, 'repo')
   context = join(sandbox, 'context-docs')
   for (const dir of [repo, context]) {
-    mkdirSync(dir)
-    git(dir, 'init', '-q')
-    git(dir, 'commit', '-q', '--allow-empty', '-m', 'init')
+    mkdirSync(join(dir, '.git'), { recursive: true })
   }
   delete process.env.ORCH_DIR
   mkdirSync(join(repo, '.orch'), { recursive: true })
@@ -97,6 +129,20 @@ async function send(d: SendDeps, more: { version?: number; chat?: boolean; direc
   })
   return { code, lines }
 }
+
+// 진입점 확인은 파일 앞쪽에 둔다(check-subcommand-tests.ts 가 테스트 파일의 호출을 센다)
+describe('진입점', () => {
+  nodeTest('orch knowledge send 는 knowledge-candidates.ts 에 같은 인자로 넘긴다', async () => {
+    // 저장소에 .orch 가 있어 진입점이 설정 참고 파일 생성기를 띄우지 않게 지금 번들의 참고 파일을 둔다
+    freshReference(join(repo, '.orch'))
+    const r = await throughEntry((start) => orch(['knowledge', 'send', '--card', 'knowledge-2026-12-12', '--version', '1', '--run', 'r1'], start), repo)
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(
+      r.started.map((s) => [s.script, s.args]),
+      [['knowledge/knowledge-candidates.ts', ['send', '--card', 'knowledge-2026-12-12', '--version', '1', '--run', 'r1']]],
+    )
+  })
+})
 
 describe('보내기', () => {
   test('승인된 카드면 빼지 않은 새 사실 후보만 요청 하나로 보내고 보냄: R<번호> 로 바꾼다. 저장소 문서 후보는 본문에 없다', async () => {
@@ -300,19 +346,13 @@ describe('보낸 결과 읽기', () => {
 
 describe('기본 함수로 부르기', () => {
   // 카드 확인, 요청 보내기, 회신 조회의 기본값은 board-approval 과 orch-request 를 같은 프로세스에서 부른다. 가짜 없이 그 결과 해석을 본다
-  // 받는 저장소 찾기가 이 머신의 Orca 에 기대지 않게, 등록 저장소가 없는 가짜 orca 로 고정한다
-  const savedHandle = process.env.ORCA_TERMINAL_HANDLE
-  const savedOrca = process.env.ORCA
+  // 받는 저장소 찾기가 이 머신의 Orca 에 기대지 않게, orca 저장소 목록을 등록 저장소가 없는 답으로 고정한다(터미널 핸들은 ENV 가 지운다)
   beforeEach(() => {
-    delete process.env.ORCA_TERMINAL_HANDLE
-    process.env.ORCA = fakeBin(sandbox, 'orca', [{ stdout: JSON.stringify({ ok: true, result: { repos: [] } }) }]).path
+    orcaRepos = []
     writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ knowledge: { repo: join(sandbox, 'missing-docs') } }))
   })
   afterEach(() => {
-    if (savedHandle === undefined) delete process.env.ORCA_TERMINAL_HANDLE
-    else process.env.ORCA_TERMINAL_HANDLE = savedHandle
-    if (savedOrca === undefined) delete process.env.ORCA
-    else process.env.ORCA = savedOrca
+    orcaRepos = null
   })
 
   test('기록 없는 카드는 board-approval 확인이 거절해 APPROVAL-REJECT 와 1 로 끝나고 요청을 보내지 않는다', async () => {
@@ -349,22 +389,20 @@ describe('기본 함수로 부르기', () => {
 })
 
 describe('명령', () => {
-  test('설정이 없는 저장소의 send 는 KNOWLEDGE-NO-CONFIG 와 0 으로 끝나고 카드와 상태를 바꾸지 않는다', () => {
+  // knowledge-candidates.ts 의 main 을 같은 프로세스에서 부른다
+  const command = (args: string[]) => inProcess(() => knowledgeCandidates(args), { runner, env: ENV })
+
+  nodeTest('설정이 없는 저장소의 send 는 KNOWLEDGE-NO-CONFIG 와 0 으로 끝나고 카드와 상태를 바꾸지 않는다', async () => {
     rmSync(join(repo, '.orch', 'config.json'))
-    const e = { ...process.env }
-    delete e.ORCH_DIR
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, 'send', '--card', CARD, '--version', '1', '--run', 'r1', '--repo', repo, '--not-main', '테스트'], {
-      encoding: 'utf8',
-      env: e,
-    })
-    assert.equal(done.status, 0, done.stderr)
+    const done = await command(['send', '--card', CARD, '--version', '1', '--run', 'r1', '--repo', repo, '--not-main', '테스트'])
+    assert.equal(done.code, 0, done.stderr)
     assert.match(done.stdout, /^KNOWLEDGE-NO-CONFIG /)
+    assert.deepEqual(done.spawned, [])
   })
 
-  test('send 는 --version 과 --chat 가운데 하나만 받는다', () => {
-    const e = { ...process.env }
-    delete e.ORCH_DIR
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, 'send', '--card', CARD, '--run', 'r1', '--repo', repo], { encoding: 'utf8', env: e })
-    assert.equal(done.status, 2)
+  nodeTest('send 는 --version 과 --chat 가운데 하나만 받는다', async () => {
+    const done = await command(['send', '--card', CARD, '--run', 'r1', '--repo', repo])
+    assert.equal(done.code, 2)
+    assert.deepEqual(done.spawned, [])
   })
 })

@@ -1,12 +1,18 @@
 // 지식 후보의 아침 묶음 단계(lib/records/knowledge.ts 의 bundleStep)와 할 일 판정(lib/records/knowledge-due.ts 의 bundleDue), 오래된 쪽 고침 후보를 본다(스펙 REQ6~REQ8, REQ11).
-// 임시 git 저장소의 .orch 를 쓰고, 겹침 검색은 가짜 맥락 폴더와 TSV 를 내는 가짜 검색 스크립트나 가짜 검색 함수로 돈다. 실제 맥락 저장소는 읽지 않는다.
+// 임시 저장소의 .orch 를 쓰고, 겹침 검색은 가짜 맥락 폴더와 TSV 를 내는 가짜 검색 함수로 돈다. 실제 맥락 저장소는 읽지 않는다.
+// 프로세스를 띄우지 않는다. 저장소는 `.git` 폴더 하나이고 저장소 위치를 묻는 git 은 repo-git.ts 의 가짜가 답한다.
+// 테스트 본문은 in-process.ts 의 inProcess 안에서 돌아, 그 밖의 명령을 띄우려 하면 실패로 알린다.
+// 설정한 검색 명령을 실제로 띄우는 일(knowledge.ts 의 runSearch, spawnSync)은 운영체제의 동작이라 보지 않고, 그 명령에 넘기는 인자와 폴더를 본다.
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
+import { afterEach, beforeEach, describe, test as nodeTest } from 'node:test'
+import { main as orch } from '../../../bin/orch.ts'
+import { throughEntry } from '../../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { repoRunner } from '../../../tests/helpers/repo-git.ts'
 import { applyAdd, latest } from '../../core/approvals.ts'
 import { readApprovals, updateApprovals } from '../board/approvals.ts'
 import { addCandidate, bundleStep, type BundleDeps, setStatus } from './knowledge.ts'
@@ -18,18 +24,32 @@ let repo: string
 let context: string
 const savedOrchDir = process.env.ORCH_DIR
 
-function git(cwd: string, ...args: string[]) {
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...args], { cwd, stdio: 'pipe' })
+// 테스트 본문을 같은 프로세스 실행 안에서 돌린다. 저장소 위치를 묻는 git 밖의 명령을 띄우려 하면 실패한다
+async function inRepo(body: () => void | Promise<void>): Promise<void> {
+  let thrown: unknown
+  const done = await inProcess(
+    async () => {
+      try {
+        await body()
+      } catch (error) {
+        thrown = error
+      }
+      return 0
+    },
+    { runner: repoRunner, env: { ORCH_DIR: undefined } },
+  )
+  if (thrown) throw thrown
+  assert.equal(done.code, 0, done.stderr)
+  assert.deepEqual(done.spawned, [], '저장소 위치를 묻는 git 말고는 부르지 않는다')
 }
+const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => inRepo(body))
 
 beforeEach(() => {
   sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'knowledge-bundle-')))
   repo = join(sandbox, 'repo')
   context = join(sandbox, 'context-docs')
   for (const dir of [repo, context]) {
-    mkdirSync(dir)
-    git(dir, 'init', '-q')
-    git(dir, 'commit', '-q', '--allow-empty', '-m', 'init')
+    mkdirSync(join(dir, '.git'), { recursive: true })
   }
   delete process.env.ORCH_DIR
 })
@@ -83,6 +103,18 @@ const fakeSearch = (hits: Record<string, string>): BundleDeps => ({
   },
 })
 
+// 진입점 확인은 파일 앞쪽에 둔다(check-subcommand-tests.ts 가 테스트 파일의 호출을 센다)
+describe('진입점', () => {
+  nodeTest('orch knowledge bundle 은 knowledge-candidates.ts 에 같은 인자로 넘긴다', async () => {
+    const r = await throughEntry((start) => orch(['knowledge', 'bundle', '--rebuild'], start), repo)
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(
+      r.started.map((s) => [s.script, s.args]),
+      [['knowledge/knowledge-candidates.ts', ['bundle', '--rebuild']]],
+    )
+  })
+})
+
 describe('묶음 본문과 겹침 검색', () => {
   test('후보마다 TSV 검색 결과의 층 경로가 겹침에, 빈 출력은 새 쪽, 실패와 시간 초과는 겹침 확인 못 함과 이유로 보이고 묶음은 만들어진다', () => {
     config({ repo: context, search: ['find'], layers: ['team', 'company'] })
@@ -120,13 +152,13 @@ describe('묶음 본문과 겹침 검색', () => {
     assert.equal(body.match(/겹침 확인 못 함: 검색 시간 한도/g)?.length, 2)
   })
 
-  test('가짜 맥락 폴더에서 설정한 검색 명령을 주제를 맨 뒤 인자로 붙여 실제로 부르고 TSV 를 읽는다', () => {
-    const find = join(sandbox, 'find.mjs')
-    writeFileSync(find, "import { writeFileSync } from 'node:fs'\nwriteFileSync('called.txt', process.argv.slice(2).join('|'))\nconsole.log('team/a.md\\t2026-01-01')\n")
-    config({ repo: context, search: [process.execPath, find, '--tsv'] })
+  test('설정한 검색 명령에 주제를 맨 뒤 인자로 붙여 맥락 저장소 주 checkout 에서 부르고 TSV 를 읽는다', () => {
+    config({ repo: context, search: ['node', 'find.mjs', '--tsv'] })
     const id = add('team', '배포 절차')
-    bundle({})
-    assert.equal(readFileSync(join(context, 'called.txt'), 'utf8'), '--tsv|배포 절차')
+    const calls: Array<{ argv: string[]; cwd: string }> = []
+    // 맥락 폴더는 기본 찾기(설정 knowledge.repo 의 경로)로 둔다
+    bundle({ search: (argv, cwd) => (calls.push({ argv, cwd }), { code: 0, stdout: 'team/a.md\t2026-01-01\n', timedOut: false }) })
+    assert.deepEqual(calls, [{ argv: ['node', 'find.mjs', '--tsv', '배포 절차'], cwd: context }])
     assert.match(readFileSync(join(repo, '.orch/knowledge', `${id}.md`), 'utf8'), /^겹침: team\/a.md$/m)
   })
 

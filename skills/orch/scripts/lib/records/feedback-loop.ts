@@ -1,5 +1,4 @@
 // 여러 저장소의 피드백 조회와 알림 조건. collect는 읽기 전용, notify만 원래 파일을 고친다.
-import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -11,6 +10,7 @@ import { orcaJson } from '../orca.ts'
 import { findMain } from '../coordinator/main-coordinator.ts'
 import { notifyRun } from '../coordinator/run-notice.ts'
 import { moveToTrash } from '../spec/spec.ts'
+import { run } from '../proc.ts'
 
 export type FeedbackRepo = { name: string; path: string }
 export type FeedbackRow = { repo: FeedbackRepo; candidate: Candidate; group: string; detail?: string; pr?: number; version?: string; resultStatus?: string }
@@ -116,8 +116,11 @@ export function feedbackRepos(): FeedbackRepo[] {
   return got.data.repos.filter((row) => typeof row.path === 'string' && typeof row.displayName === 'string').map((row) => ({ path: row.path as string, name: row.displayName as string }))
 }
 
+// lib/proc 의 run 으로 부른다(테스트가 runner 로 답한다). 0 이 아니면 execFileSync 처럼 명령과 stderr 를 담은 오류를 던진다
 function command(bin: string, args: string[], cwd: string): string {
-  return execFileSync(bin, args, { cwd, encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  const done = run([bin, ...args], { cwd, timeoutMs: 15_000 })
+  if (done.code !== 0) throw new Error(`Command failed: ${[bin, ...args].join(' ')}\n${done.stderr}`)
+  return done.stdout.trim()
 }
 
 // 셸의 GH_HOST 가 다른 호스트를 가리켜도 저장소 origin 의 호스트로 조회한다. GH_REPO 도 따르지 않는다.

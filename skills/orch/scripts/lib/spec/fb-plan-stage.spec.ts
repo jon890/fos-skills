@@ -1,14 +1,18 @@
 // plan 을 고를 수 있는 기능 단계로 받는 동작과, 띄울 때 보드의 같은 단계 줄을 겹치지 않게 쓰는 동작을 본다(스킬 개선 후보 plan-stage-not-in-loop-stages).
-// 단계 판정은 값으로, 지시서 검사는 spec-lint 명령으로, 보드 줄은 저장소 interface(transact)로 본다.
+// 단계 판정은 값으로, 지시서 검사는 spec-lint 의 main 으로, 보드 줄은 저장소 interface(transact)로 본다.
+// 프로세스를 띄우지 않는다. spec-lint 의 main 은 in-process.ts 의 inProcess 로 부르고, git 은 modules/testkit/git-memory.ts 의 MemoryGit 이 답한다.
+// 추천 1등 조회(liveRecommend 의 자식 프로세스)는 고정값(없음)으로 둔다. 단계 검사는 추천과 상관없다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
+import { withGitExec } from '../../../../../modules/kit/git-exec.ts'
+import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { fixedRecommend, main as specLint } from '../../spec/spec-lint.ts'
 import { adoptsAskStage as adopts, stepSource } from '../../../../../modules/work-board/item.ts'
 import { readBoard, transact, type BoardOp } from '../../../../../modules/work-board/store.ts'
 import { startStageProblem } from '../../core/board-find.ts'
@@ -17,8 +21,6 @@ import { prDecisionOf } from './completion.ts'
 import { featureStagesOf } from './spec.ts'
 import { readSpecFrontmatter } from './spec-frontmatter.ts'
 import { advanceLines, featureStageOfLine, featureStageText, nextFeatureStage, parseFeatureStages, prlessStages, sameFeatureStage, unreadFeatureStageLine } from '../../core/feature-stages.ts'
-
-const lintScript = fileURLToPath(new URL('../../spec/spec-lint.ts', import.meta.url))
 
 test('plan 은 설계와 구현 사이의 고를 수 있는 단계로 읽고, 설계 다음 차례는 여전히 구현이다', () => {
   assert.deepEqual(parseFeatureStages('plan')?.map(featureStageText), ['plan'])
@@ -43,11 +45,11 @@ test('같은 단계 판정은 구현 차수까지 보고 구현 전체 수는 �
   assert.equal(sameFeatureStage({ name: 'plan' }, { name: 'plan' }), true)
 })
 
-function lint(t: TestContext, head: string[]) {
-  const folder = mkdtempSync(join(tmpdir(), 'fb-plan-stage-'))
+async function lint(t: TestContext, head: string[]) {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'fb-plan-stage-')))
   t.after(() => rmSync(folder, { recursive: true, force: true }))
-  const env = { ...process.env, ...GIT_ISOLATION }
-  assert.equal(spawnSync('git', ['init', '-q', folder], { env, encoding: 'utf8' }).status, 0)
+  const fake = new MemoryGit()
+  assert.equal(fake.run(['init', '-q', folder]).code, 0)
   const file = join(folder, 'plan.md')
   writeFileSync(
     file,
@@ -66,17 +68,21 @@ function lint(t: TestContext, head: string[]) {
       '',
     ].join('\n'),
   )
-  return spawnSync(process.execPath, [lintScript, '--repo', folder, file], { env, encoding: 'utf8' })
+  const done = await inProcess(() => withGitExec(fake.exec, () => specLint(['--repo', folder, file], fixedRecommend(null))), {
+    runner: (argv, opts, refuse) => (argv[0] === 'git' ? fake.run(argv.slice(1), { cwd: opts.cwd }) : refuse(argv, opts)),
+  })
+  assert.deepEqual(done.spawned, [], 'spec-lint 는 git 말고 다른 명령을 띄우지 않는다')
+  return { status: done.code, stdout: done.stdout, stderr: done.stderr }
 }
 
-test('plan 단계만 맡는 지시서는 단계 검사를 통과하고, PR 을 연다고 정하면 단계 발견으로 막는다', (t) => {
-  const plain = lint(t, ['기능 단계: plan', '허락: push 와 PR 은 열지 않는다.'])
+test('plan 단계만 맡는 지시서는 단계 검사를 통과하고, PR 을 연다고 정하면 단계 발견으로 막는다', async (t) => {
+  const plain = await lint(t, ['기능 단계: plan', '허락: push 와 PR 은 열지 않는다.'])
   assert.doesNotMatch(plain.stdout, /: 단계: /, plain.stdout)
-  const opens = lint(t, ['기능 단계: plan', '허락: push, PR 생성을 허락한다.'])
+  const opens = await lint(t, ['기능 단계: plan', '허락: push, PR 생성을 허락한다.'])
   assert.equal(opens.status, 1, opens.stderr || opens.stdout)
   assert.match(opens.stdout, /^plan\.md:5: 단계: plan 단계는 PR 없이 끝나는데 지시서가 PR 을 연다/m)
   // plan 과 구현을 함께 맡으면 PR 을 여는 일이라 막지 않는다
-  const both = lint(t, ['기능 단계: plan implementation 1/1', '허락: push, PR 생성을 허락한다.'])
+  const both = await lint(t, ['기능 단계: plan implementation 1/1', '허락: push, PR 생성을 허락한다.'])
   assert.doesNotMatch(both.stdout, /: 단계: /, both.stdout)
 })
 
