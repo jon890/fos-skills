@@ -16,6 +16,9 @@ const FILES = [
   'scripts/lib/is-main.ts',
   'scripts/lib/skill_paths.ts',
   'scripts/release/skill_changes.ts',
+  'scripts/team-export/neutral-wording.ts',
+  'scripts/team-export/export-lists.ts',
+  'scripts/team-export/team-skill-content.ts',
   'modules/kit/py.ts',
   'githooks/pre-commit',
   'githooks/pre-commit.ts',
@@ -130,7 +133,7 @@ describe('pre-commit 훅', () => {
     assert.match(done.stderr, new RegExp(`${FRAGMENT}: 목록 항목`))
   })
 
-  test('Oxlint가 없으면 설치 안내 한 줄을 내고 커밋한다', () => {
+  test('전역 Oxlint도 npx도 없으면 설치 안내 한 줄을 내고 커밋한다', () => {
     assert.equal(write('example.ts', 'export const value = 1\n').code, 0)
     const done = commit()
     assert.equal(done.code, 0, done.stderr)
