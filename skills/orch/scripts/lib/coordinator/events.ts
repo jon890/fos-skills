@@ -48,7 +48,7 @@
 // 환경: process.env 위에 아래를 둔다.
 //   ORCH_EVENT, ORCH_REPO(주 checkout), ORCH_DIR(orch 루트 절대경로)
 //   ORCH_CHECKOUT  ctx.repo 로 받은 경로의 실경로. 부른 명령이 --repo 로 받은 checkout 이고, 연결된 워크트리면 그 워크트리다.
-//                  명령이 호출된 작업 디렉터리다. migrate-orch-dir --hooks 가 만든 핸들러가 옛 명령을 이 경로에서 부른다
+//                  명령이 호출된 작업 디렉터리다. orch doctor migrate-hooks 가 만든 핸들러가 옛 명령을 이 경로에서 부른다
 //   PATH        맨 앞에 가드 폴더(lib/guard)
 //   ORCA, GH    가드 폴더의 shim 절대경로
 //   ORCH_REAL_ORCA, ORCH_REAL_GH  진짜 실행 파일의 절대경로. 찾지 못하면 넘기지 않는다

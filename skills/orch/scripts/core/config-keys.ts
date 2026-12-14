@@ -765,7 +765,7 @@ export const FINISH = {
 // 읽는 곳: cleanup/handoff-cleanup.ts 의 cleanupSettings(명령줄 값이 있는 키는 지금처럼 설정 값을 보지 않는다),
 // cleanup/steps/state.ts 의 sweepRetention(queue_days, state_days, gh_log_days, handoff_days, folder_days), cleanup/steps/specs.ts 의 cleanupSpecs(specs_days).
 // 일수 키는 정기 정리(state.ts)가 0 이상만 받고, handoff-cleanup 은 음수도 받는다(읽는 명령 꼴 handoff-cleanup).
-// 표 밖 읽기(모르는 키를 보지 않고 원본 값을 바로 읽는다): lib/board/board.ts 의 보드 절 안내, doctor/orch-doctor.ts, doctor/migrate-orch-dir.ts
+// 표 밖 읽기(모르는 키를 보지 않고 원본 값을 바로 읽는다): lib/board/board.ts 의 보드 절 안내, doctor/orch-doctor.ts
 
 // 정기 정리가 읽는 일수 키의 기본값. core/config.ts 가 지금 이름으로 다시 내보낸다
 export const SWEEP_RETENTION_DAYS = { state_days: 3, gh_log_days: 1, handoff_days: 3, specs_days: 3 } as const
@@ -819,7 +819,7 @@ export const CLEANUP = {
 // core/bot-prs.ts 의 botPrRules, core/integration-evidence.ts 의 integrationRules.
 // auto_review 의 하위 키는 표 밖에서 판정한다. 표는 객체인지만 보고 core/auto-merge.ts 의 reviewRule 이 configError 로 판정한다.
 // 옛 문구 판정 키를 하위 경로로 받는 knownPath 결과를 지키려고 검사표도 autoMergeConfig 를 그대로 부른다.
-// 표 밖 읽기(모르는 키를 보지 않고 원본 값을 바로 읽는다): doctor/orch-doctor.ts, doctor/migrate-orch-dir.ts, core/init.ts,
+// 표 밖 읽기(모르는 키를 보지 않고 원본 값을 바로 읽는다): doctor/orch-doctor.ts, doctor/migrate-hooks.ts, core/init.ts,
 // lib/board-queries/board-merge-queue.ts. loop/steps/context.ts 는 sweep_args 를 rawSection 으로 원본 그대로 넘긴다.
 // queue/steps/options.ts 가 머지 큐 옵션과 설정을 합쳐 다시 판정하므로(method 의 이름 같은 것) 공통 꼴은 그 판정을 옮기지 않는다.
 

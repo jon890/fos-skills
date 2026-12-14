@@ -614,21 +614,6 @@ describe('merge-with-finish queue 절', { skip: !HAS_BASH && 'bash 가 필요하
     assert.equal(existsSync(join(repo, '.omc')), false)
   })
 
-  test('옛 구조가 남아 있으면 --finish-config 를 주지 않는 한 머지 큐를 걸지 않는다', async (t) => {
-    const c = setup(t)
-    mkdirSync(join(c.tmp, '.claude'))
-    const old = join(c.tmp, '.claude', 'orch-finish.json')
-    writeFileSync(old, JSON.stringify({ queue: { before: './backup.sh' } }))
-    let r = await c.wrap(['--repo', c.tmp, '449'])
-    assert.equal(r.code, 2, both(r))
-    has(r.stderr, 'doctor migrate')
-    assert.equal(existsSync(c.logFile), false)
-    r = await c.wrap(['--repo', c.tmp, '--finish-config', old, '--no-finish', '449'])
-    assert.equal(r.code, 2, both(r))
-    has(r.stderr, 'queue.before')
-    has(r.stderr, 'doctor migrate')
-  })
-
   test('삭제한 finish.complete_cmd 가 있으면 마무리도 머지 큐도 걸지 않고 2 로 끝난다', async (t) => {
     const c = setup(t)
     c.writeConfig({ finish: { complete_cmd: 'task-cli complete {number}', task_pattern: '(PROJ-[0-9]+)' } })

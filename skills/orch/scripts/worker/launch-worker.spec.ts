@@ -145,16 +145,6 @@ describe('거부와 사용법', () => {
     assert.equal(r.code, 1, both(r))
   })
 
-  test('옮기기 전의 orch 폴더가 있으면 orca 전에 2 로 멈춘다', () => {
-    const legacy = join(worktree, '.omc/orch')
-    mkdirSync(legacy, { recursive: true })
-    writeFileSync(join(legacy, 'old.json'), '{}')
-    const r = launch(['--worktree', `path:${worktree}`, '--', ...CODEX])
-    assert.equal(r.code, 2, both(r))
-    assert.match(r.stderr, /옮기기 전/)
-    assert.deepEqual(lines('orca orchestration worker-start'), [])
-  })
-
   test('사용법 오류는 2 다', () => {
     for (const args of [[], ['--worktree', 'x', '--name', 'y'], ['--repo', 'x'], ['--worktree', 'x', '--agent', 'c'], ['--worktree', 'x', '--watch', '1.5']]) {
       assert.equal(launch(args).code, 2, JSON.stringify(args))
