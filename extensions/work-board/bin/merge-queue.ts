@@ -7,7 +7,8 @@ import { readBoardMergeQueue } from '../../../skills/orch/scripts/lib/board-quer
 
 const USAGE = '사용법: merge-queue.ts --repo DIR'
 
-function main(argv: string[]): number {
+// 테스트는 main 을 함수로 부른다
+export function main(argv: string[]): number {
   let values
   try {
     ;({ values } = parseArgs({ args: argv, options: { repo: { type: 'string' }, help: { type: 'boolean', short: 'h' } }, allowPositionals: false }))

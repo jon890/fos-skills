@@ -1,18 +1,22 @@
-// 실제 기록 파일과 CLI 를 임시 폴더에서 검증한다. 외부 서비스에는 닿지 않는다.
+// 실제 기록 파일과 명령 main 을 임시 폴더에서 검증한다. 외부 서비스에 닿지 않고 프로세스를 띄우지 않는다.
+// board-sync, board-follow 스크립트와 orca 는 가짜 실행기(withRun, withRunAsync)가 답한다.
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import type { TestContext } from 'node:test'
 import { notifyUnmatched, recordUnmatched, unmatchedRecords, pruneUnmatched } from './board-unmatched.ts'
 import { syncBoard } from '../../loop/steps/board.ts'
 import type { StepContext, StepState } from '../../loop/steps/context.ts'
-import { writeNodeBin } from '../../../tests/fixtures/merge-queue-fakes.ts'
+import type { RunOptions, RunResult } from '../proc.ts'
+import { withRun, withRunAsync } from '../proc.ts'
+import { main as boardEdit } from '../../board/board-edit.ts'
+import { main as orch } from '../../../bin/orch.ts'
+import { throughEntry } from '../../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { repoGit, repoRunner } from '../../../tests/helpers/repo-git.ts'
 
-const moduleFile = fileURLToPath(new URL('./board-unmatched.ts', import.meta.url))
-const cli = fileURLToPath(new URL('../../board/board-edit.ts', import.meta.url))
 const pending = [{ number: 1, done: false, text: '1. 수동 확인' }]
 
 function fixture(t: { after(fn: () => void): void }): string {
@@ -73,40 +77,50 @@ test('사라진 항목·끝난 단계·해당 PR 의 끝난 꼬리표만 기록�
   assert.deepEqual(Object.keys(records.failed), ['70', '71'])
 })
 
-test('show 는 풀린 기록을 숨기고 파일을 쓰지 않는다', (t) => {
+test('show 는 풀린 기록을 숨기고 파일을 쓰지 않는다', async (t) => {
   const repo = fixture(t)
   recordUnmatched(repo, { id: 'a' }, pending, '70')
   const board = join(repo, 'board.json')
-  const run = () => spawnSync(process.execPath, [cli, 'show', 'a', '--repo', repo, '--board', board], { encoding: 'utf8' })
+  const run = async () => {
+    const r = await inProcess(() => boardEdit(['show', 'a', '--repo', repo, '--board', board]), { runner: repoRunner })
+    assert.deepEqual(r.spawned, [])
+    return { status: r.code, stdout: r.stdout, stderr: r.stderr }
+  }
   writeFileSync(board, JSON.stringify({ items: [{ id: 'a', status: 'doing', details: ['1. 수동 확인'] }] }))
   const before = readFileSync(join(repo, '.orch/state/board-unmatched.json'), 'utf8')
-  let result = run()
+  let result = await run()
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /BOARD-UNMATCHED a PR #70/)
   writeFileSync(board, JSON.stringify({ items: [{ id: 'a', status: 'doing', details: [{ text: '1. 머지 (#70 merge)', done: true }, '2. 수동 확인'] }] }))
-  result = run()
+  result = await run()
   assert.equal(result.status, 0, result.stderr)
   assert.doesNotMatch(result.stdout, /BOARD-UNMATCHED/)
   assert.equal(readFileSync(join(repo, '.orch/state/board-unmatched.json'), 'utf8'), before)
 })
 
-test('별도 프로세스의 동시 기록과 알림 확정이 기존 항목·PR 을 보존한다', async (t) => {
+test('진입점은 orch board show 를 board-edit.ts 의 show 로 넘긴다', async (t) => {
+  const repo = fixture(t)
+  const r = await throughEntry((start) => orch(['board', 'show', 'a', '--repo', repo], start), repo)
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(r.started.map((s) => s.script), ['board/board-edit.ts'])
+  assert.deepEqual(r.started[0].args.slice(0, 2), ['show', 'a'])
+})
+
+// 다른 프로세스가 전송 중에 기록하는 경우를 전송 함수 안에서 기록해 재현한다. 파일 잠금 자체의 다툼은 운영체제가 맡는다.
+// 전송이 기록 잠금을 쥐고 있으면 전송 중의 기록이 잠금을 기다려 늦거나 실패한다
+test('전송 중의 동시 기록과 알림 확정이 기존 항목·PR 을 보존한다', (t) => {
   const repo = fixture(t)
   recordUnmatched(repo, { id: 'a' }, pending, '70')
-  const started = join(repo, 'sending')
-  const waitForSend = `while (!existsSync(${JSON.stringify(started)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);`
-  const run = (source: string) => new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, ['--input-type=module', '-e', `import { existsSync, writeFileSync } from 'node:fs'; import { recordUnmatched, notifyUnmatched } from ${JSON.stringify(moduleFile)}; ${source}`], { stdio: ['ignore', 'ignore', 'pipe'] })
-    let error = ''
-    child.stderr.on('data', (data) => { error += data })
-    child.on('error', reject)
-    child.on('exit', (code) => code === 0 ? resolve() : reject(new Error(error)))
+  let waited = -1
+  notifyUnmatched(repo, 'run', () => {
+    const start = Date.now()
+    recordUnmatched(repo, { id: 'a' }, pending, '70')
+    recordUnmatched(repo, { id: 'b' }, pending, '71')
+    recordUnmatched(repo, { id: 'a' }, pending, '72')
+    waited = Date.now() - start
+    return { ok: true as const, id: 's' }
   })
-  await Promise.all([
-    run(`notifyUnmatched(${JSON.stringify(repo)}, 'run', () => { writeFileSync(${JSON.stringify(started)}, 'sending'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5500); return {ok:true,id:'s'} })`),
-    run(`${waitForSend} const start = Date.now(); recordUnmatched(${JSON.stringify(repo)}, {id:'a'}, ${JSON.stringify(pending)}, '70'); recordUnmatched(${JSON.stringify(repo)}, {id:'b'}, ${JSON.stringify(pending)}, '71'); if (Date.now() - start > 4000) throw new Error('전송이 기록을 막았다')`),
-    run(`${waitForSend} recordUnmatched(${JSON.stringify(repo)}, {id:'a'}, ${JSON.stringify(pending)}, '72')`),
-  ])
+  assert.ok(waited >= 0 && waited < 4000, `전송이 기록을 막았다: ${waited}ms`)
   const records = unmatchedRecords(repo)
   assert.ok(records.a['70'].notified)
   assert.ok(records.a['72'])
@@ -120,27 +134,49 @@ test('기록 실패는 머지 반영 호출을 실패로 바꾸지 않는다', (
   assert.equal(recordUnmatched(repo, { id: 'a' }, pending, '70'), null)
 })
 
+// 루프 보드 단계가 띄우는 스크립트(BOARD_SYNC, BOARD_FOLLOW)와 orca 를 가짜 실행기로 답한다. scripts 는 스크립트 경로마다 { 종료 코드, 출력 } 이다.
+// 부른 인자는 calls 에 스크립트 경로와 함께 남는다. 저장소 위치를 묻는 git 은 repo-git.ts 가 답하고, 그 밖의 명령은 strays 에 남긴다
+function loopWorld(t: TestContext, scripts: Record<string, { code: number; stdout: string }>) {
+  const calls: { script: string; args: string[] }[] = []
+  const strays: string[][] = []
+  const runner = (argv: string[], opts: RunOptions = {}): RunResult => {
+    const at = argv.findIndex((word) => word in scripts)
+    if (at >= 0) {
+      calls.push({ script: argv[at], args: argv.slice(at + 1) })
+      return { ...scripts[argv[at]], stderr: '', timedOut: false }
+    }
+    return repoGit((stray) => { strays.push(stray); return { code: 127, stdout: '', stderr: 'unexpected call', timedOut: false } })(argv, opts)
+  }
+  t.after(() => assert.deepEqual(strays, [], '가짜가 모르는 명령을 띄우려 했다'))
+  const loop = <T>(action: () => Promise<T>) => withRun(runner, () => withRunAsync(async (argv, opts) => runner(argv, opts), action))
+  return { calls, loop }
+}
+
 test('루프 보드 단계는 다음 틱에 주 Run 으로 한 번 보내고 새 상태에서도 다시 보내지 않는다', async (t) => {
   const repo = fixture(t)
-  assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0)
+  mkdirSync(join(repo, '.git'))
   mkdirSync(join(repo, '.omc'), { recursive: true })
   writeFileSync(join(repo, '.omc/board.json'), '{"items":[]}')
+  // 기본 보드 위치는 modules/work-board/path.ts 가 git 을 직접 띄워 찾는다. 설정으로 같은 자리를 주어 그 호출을 건너뛴다
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: '.omc/board.json' } }))
   const sync = join(repo, 'sync.ts')
-  writeFileSync(sync, "console.log('BOARD-SYNC 0')")
-  const log = join(repo, 'sent.jsonl')
-  writeNodeBin(repo, 'orca', `const fs = require('node:fs')
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n')
-fs.writeSync(1, JSON.stringify({ok:true,result:{id:'message'}}))`)
-  const previous = { ORCA: process.env.ORCA, BOARD_SYNC: process.env.BOARD_SYNC }
-  process.env.ORCA = join(repo, 'orca')
-  process.env.BOARD_SYNC = sync
+  const follow = join(repo, 'follow.ts')
+  const orca = join(repo, 'orca')
+  const world = loopWorld(t, {
+    [sync]: { code: 0, stdout: 'BOARD-SYNC 0\n' },
+    [follow]: { code: 0, stdout: 'BOARD-FOLLOW-DONE 0\n' },
+    [orca]: { code: 0, stdout: JSON.stringify({ ok: true, result: { id: 'message' } }) },
+  })
+  const previous = { ORCA: process.env.ORCA, BOARD_SYNC: process.env.BOARD_SYNC, BOARD_FOLLOW: process.env.BOARD_FOLLOW }
+  Object.assign(process.env, { ORCA: orca, BOARD_SYNC: sync, BOARD_FOLLOW: follow })
   t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value } })
   recordUnmatched(repo, { id: 'a' }, pending, '70')
   const context = { repo, primary: 'primary-run', previous: {}, completions: new Map() } as StepContext
   const state = { prs: { ok: false } } as StepState
-  await syncBoard(context, state)
-  await syncBoard({ ...context, previous: {} }, state)
-  const sent = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  await world.loop(() => syncBoard(context, state))
+  await world.loop(() => syncBoard({ ...context, previous: {} }, state))
+  const sent = world.calls.filter((call) => call.script === orca).map((call) => call.args)
   assert.equal(sent.length, 1)
   assert.equal(sent[0][sent[0].indexOf('--to') + 1], 'run:primary-run')
   assert.equal(sent[0][sent[0].indexOf('--body') + 1], 'BOARD-UNMATCHED a PR #70')
@@ -149,24 +185,26 @@ fs.writeSync(1, JSON.stringify({ok:true,result:{id:'message'}}))`)
 
 test('루프 보드 단계는 board-sync 가 성공한 뒤에만 다른 세션 PR 연결을 주 Run 과 함께 부른다', async (t) => {
   const repo = fixture(t)
-  assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0)
+  mkdirSync(join(repo, '.git'))
   mkdirSync(join(repo, '.omc'), { recursive: true })
   writeFileSync(join(repo, '.omc/board.json'), '{"items":[]}')
-  const log = join(repo, 'follow.jsonl')
+  // 기본 보드 위치는 modules/work-board/path.ts 가 git 을 직접 띄워 찾는다. 설정으로 같은 자리를 주어 그 호출을 건너뛴다
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: '.omc/board.json' } }))
   const sync = join(repo, 'sync.ts')
   const follow = join(repo, 'follow.ts')
-  writeFileSync(follow, `require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n'); console.log('BOARD-FOLLOW-DONE 0')`)
+  const scripts = { [sync]: { code: 1, stdout: '' }, [follow]: { code: 0, stdout: 'BOARD-FOLLOW-DONE 0\n' } }
+  const world = loopWorld(t, scripts)
   const previous = { BOARD_SYNC: process.env.BOARD_SYNC, BOARD_FOLLOW: process.env.BOARD_FOLLOW }
   Object.assign(process.env, { BOARD_SYNC: sync, BOARD_FOLLOW: follow })
   t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value } })
   const context = { repo, primary: 'primary-run', previous: {}, completions: new Map() } as StepContext
   const state = { prs: { ok: false } } as StepState
-  writeFileSync(sync, 'process.exitCode = 1')
-  await syncBoard(context, state)
-  assert.throws(() => readFileSync(log, 'utf8'))
-  writeFileSync(sync, "console.log('BOARD-SYNC 0')")
-  const result = await syncBoard(context, state)
-  const calls = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  await world.loop(() => syncBoard(context, state))
+  assert.deepEqual(world.calls.filter((call) => call.script === follow), [])
+  scripts[sync] = { code: 0, stdout: 'BOARD-SYNC 0\n' }
+  const result = await world.loop(() => syncBoard(context, state))
+  const calls = world.calls.filter((call) => call.script === follow).map((call) => call.args)
   assert.deepEqual(calls, [['--repo', repo, '--run', 'primary-run']])
   assert.ok(Object.values(result.errors).every((error) => error === null), JSON.stringify(result.errors))
 })

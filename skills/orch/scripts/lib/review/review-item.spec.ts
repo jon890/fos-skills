@@ -2,11 +2,13 @@
 
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
-import { writeNodeBin } from '../../../tests/fixtures/merge-queue-fakes.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { withBoardGitHub } from '../../../tests/fixtures/board-github.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { repoRunner } from '../../../tests/helpers/repo-git.ts'
+import { main as boardSync } from '../../board/board-sync.ts'
 import { boardItemOfDispatch, reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from './review.ts'
 
 let tmp: string
@@ -69,15 +71,17 @@ test('리뷰 생성 이력과 구현 증거로 항목의 목적을 정한다', (
   assert.equal(isReviewItem({ id: 'unknown', stages: 'pr=1,merge=2' }, origins), false)
 })
 
-test('명시한 항목에 붙은 리뷰 이력이 구현 항목을 닫지 않는다', () => {
+test('명시한 항목에 붙은 리뷰 이력이 구현 항목을 닫지 않는다', async () => {
   const review = spec('attached-review.md', '# 리뷰\n보드 항목 id: attached\n리뷰 PR: #7')
   writeFileSync(join(tmp, 'orch/state/launch-history.jsonl'), JSON.stringify({ dispatch: 'attached-review', at: '2026-11-13T03:00:00Z', worktree: 'r', spec: review }) + '\n')
-  const gh = writeNodeBin(tmp, 'gh', "process.stdout.write(process.argv.includes('list') ? '[]' : 'MERGED')")
+  // 보드 맞추기(board-sync.ts)는 함수로 부른다. GitHub 은 메모리 모델이 답한다. PR 7 은 MERGED 이고 열린 PR 목록은 비었다
+  writeFileSync(join(tmp, 'state.json'), JSON.stringify({ 7: 'MERGED', open: [], list: [] }))
   const file = join(tmp, 'board.json')
   for (const role of ['impl', null, 'review']) {
     writeFileSync(file, JSON.stringify({ items: [{ id: 'attached', status: 'doing', details: ['1. 구현'], ...(role ? { workers: [{ role, worktree: 'w', status: 'done', at: '2026-01-01', pr: 7 }] } : {}) }] }))
-    const r = spawnSync(process.execPath, [new URL('../../board/board-sync.ts', import.meta.url).pathname, '--repo', tmp, '--board', file, '--completed-items', '["attached"]'], { env: { ...process.env, GH: gh, GIT_CEILING_DIRECTORIES: tmp }, encoding: 'utf8' })
-    assert.equal(r.status, 0, r.stderr)
+    const r = await inProcess(() => withBoardGitHub(tmp, () => boardSync(['--repo', tmp, '--board', file, '--completed-items', '["attached"]'])), { runner: repoRunner })
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(r.spawned, [])
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, role === 'impl' ? 'doing' : 'done')
   }
 })

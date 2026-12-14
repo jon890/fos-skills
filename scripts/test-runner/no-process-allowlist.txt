@@ -190,12 +190,10 @@ skills/orch/scripts/lib/advance/step-checks.spec.ts
 skills/orch/scripts/lib/advance/wait-events.spec.ts
 skills/orch/scripts/lib/approval-cmd/approval-cmd.spec.ts
 skills/orch/scripts/lib/board-queries/board-approvals-bin.spec.ts
-skills/orch/scripts/lib/board-queries/board-merge-queue.spec.ts
 skills/orch/scripts/lib/board/approval-press.spec.ts
 skills/orch/scripts/lib/board/board-auto-notice.spec.ts
 skills/orch/scripts/lib/board/board-events.spec.ts
 skills/orch/scripts/lib/board/board-file.spec.ts
-skills/orch/scripts/lib/board/board-unmatched.spec.ts
 skills/orch/scripts/lib/board/design-table.spec.ts
 skills/orch/scripts/lib/board/distribute-issue.spec.ts
 skills/orch/scripts/lib/board/fb-merge-before-fix.spec.ts
@@ -255,7 +253,6 @@ skills/orch/scripts/lib/records/feedback-loop.spec.ts
 skills/orch/scripts/lib/records/knowledge-bundle.spec.ts
 skills/orch/scripts/lib/records/knowledge-send.spec.ts
 skills/orch/scripts/lib/retired.spec.ts
-skills/orch/scripts/lib/review/review-item.spec.ts
 skills/orch/scripts/lib/setup/init-apply.spec.ts
 skills/orch/scripts/lib/setup/shared-fragments.spec.ts
 skills/orch/scripts/lib/spec/fb-plan-stage.spec.ts
@@ -306,10 +303,7 @@ skills/orch/scripts/queue/overlap-units.spec.ts
 skills/orch/scripts/queue/queue-gate-integration.spec.ts
 skills/orch/scripts/queue/queue-gate.spec.ts
 skills/orch/scripts/queue/queue-migrations.spec.ts
-skills/orch/scripts/queue/queue-stop.spec.ts
 skills/orch/scripts/queue/reserve-migration.spec.ts
-skills/orch/scripts/queue/review-cap-coordinator.spec.ts
-skills/orch/scripts/queue/review-round-cap.spec.ts
 skills/orch/scripts/relay/relay-flow.spec.ts
 skills/orch/scripts/relay/relay-race.spec.ts
 skills/orch/scripts/request/request.spec.ts
