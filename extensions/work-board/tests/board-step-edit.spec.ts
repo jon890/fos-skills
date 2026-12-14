@@ -124,7 +124,10 @@ test('단계를 세는 쪽에 새 번호를 붙이고 끝나지 않은 줄을 �
     result = tx(t.file, add('12. 건너뛴 번호')); assert.equal(view(result).number, 12)
     for (const [extra, key, number] of [[{ next: ['4. 다음'], details: ['참고'] }, 'next', 5], [{ details: ['참고'] }, 'details', 1], [{}, 'details', 1]] as const) {
       seed(t.file, { id: 'a', ...extra }); result = tx(t.file, add('✓ 정리'))
-      assert.equal(kindOf(result), 'ok'); assert.deepEqual((itemOf(t.file, 'a')?.[key] as unknown[]).at(-1), { text: `${number}. 정리`, done: false })
+      assert.equal(kindOf(result), 'ok')
+      const steps = itemOf(t.file, 'a')?.[key]
+      assert.ok(Array.isArray(steps))
+      assert.deepEqual(steps.at(-1), { text: `${number}. 정리`, done: false })
     }
     seed(t.file, { id: 'a', status: 'done' }); const closed = readFileSync(t.file, 'utf8')
     assert.equal(kindOf(tx(t.file, add('글'))), 'invalid'); assert.equal(readFileSync(t.file, 'utf8'), closed)

@@ -24,7 +24,7 @@ test('예약이 없으면 예약 구역을 그리지 않는다', async ($, on) =
 
 test('성공한 CronCreate 뒤 예약 구역에 일정과 할 일을 그린다', async ($, on) => {
   const at = Date.parse('2026-10-22T10:05:00+09:00')
-  on('tool.call', (_, e) => ({ result: { id: 'job-1', humanSchedule: '5분마다', recurring: true,
+  on('tool.call', () => ({ result: { id: 'job-1', humanSchedule: '5분마다', recurring: true,
     nextFireAt: at + 5 * 60 * 1000 } }))
   await start($, on, undefined, BOARD, [], at)
   const created = await $.tool.call({ tool: 'CronCreate', cron: '*/5 * * * *', prompt: 'CI 확인\n상세', recurring: true })
@@ -138,7 +138,11 @@ const BAR_BOARD = JSON.stringify({ updatedAt: '2026-10-22T10:00:00+09:00', items
 ] })
 
 // 항목 Box 의 자식 key 를 위에서 아래로
-const keys = async (ui, id) => ((await ui.find({ type: 'Box', key: 'item-' + id }))?.children as Drawn[]).map((child) => child.props.key)
+const keys = async (ui, id) => {
+  const box = await ui.find({ type: 'Box', key: 'item-' + id })
+  expect(box).toBeDefined()
+  return (box.children as Drawn[]).map((child) => child.props.key)
+}
 // 누르기 전에 단추가 그려질 때까지 기다린다. 보드를 읽는 동안에는 단추가 아직 없다
 const pressDrawn = async (ui, key) => {
   const until = Date.now() + 3000
@@ -709,7 +713,7 @@ const texts = async (ui, id) => ((await ui.find({ type: 'Box', key: 'item-' + id
 test('접힌 보기는 작업 중 worker 를 한 줄씩, 끊김을 빨간 줄로, 끝난 worker 를 개수 한 줄로 그린다', async ($, on) => {
   await start($, on, liveWorkers, WORKER_BOARD([{ id: 'a', title: 'w', status: 'doing', worktree: 'wa', details: [{ text: '1. 구현', done: false }], workers: ROWS }]))
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const got = (await texts(ui, 'a')).filter((line) => /^w/.test(line))
+  const got = (await texts(ui, 'a')).filter((line) => line.startsWith('w'))
   expect(got).toEqual(['w-0:⚙ 구현 wa', 'w-1:⚙ 리뷰 wr  PR #7  busy', 'wl-0:⚠ 끊김 검증 wl', 'wd:✓ 끝난 worker 2'])
   const lost = (await ui.find({ type: 'Box', key: 'item-a' })).children.find((child) => child.props.key === 'wl-0') as Drawn
   expect((lost.children[0] as Drawn).props.color).toBe('red')
@@ -736,7 +740,7 @@ test('완료 항목은 작업 중 줄만 그리고 끝난 줄과 끊김 줄은 �
   await start($, on, liveWorkers, WORKER_BOARD([done]))
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await pressDrawn(ui, 'done-open')
-  const got = (await texts(ui, 'x')).filter((line) => /^w/.test(line))
+  const got = (await texts(ui, 'x')).filter((line) => line.startsWith('w'))
   expect(got).toEqual(['w-0:⚙ 리뷰 wr  PR #7  busy'])
   await ui.unmount()
 })
@@ -826,14 +830,14 @@ test('끝난 worker 를 펼치면 끝난 줄만 단추 아래에 생기고 작�
   const lost = row({ role: 'verify', worktree: 'wl', dispatch: 'd5', status: 'lost', pr: 7, at: '2026-11-13T05:00:00Z', endedAt: '2026-11-13T05:10:00Z' })
   await start($, on, liveWorkers, WORKER_BOARD([{ id: 'a', title: 'w', status: 'doing', worktree: 'wa', details: FOLD_STEPS, workers: [...FOLD_ROWS, lost] }]))
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const before = (await texts(ui, 'a')).filter((line) => /^w/.test(line))
+  const before = (await texts(ui, 'a')).filter((line) => line.startsWith('w'))
   expect(before).toEqual(['w-0:⚙ 구현 wa', 'wl-0:⚠ 끊김 검증 wl', 'wd:✓ 끝난 worker 2'])
   await ui.press({ key: 'fold-a-workers' })
-  expect((await texts(ui, 'a')).filter((line) => /^w/.test(line))).toEqual([
+  expect((await texts(ui, 'a')).filter((line) => line.startsWith('w'))).toEqual([
     'w-0:⚙ 구현 wa', 'wl-0:⚠ 끊김 검증 wl', 'wd:✓ 끝난 worker 2 접기',
     'wd-0:✓ 후속 wf', 'wd-1:✓ 리뷰 wg  PR #7'])
   await ui.press({ key: 'fold-a-workers' })
-  expect((await texts(ui, 'a')).filter((line) => /^w/.test(line))).toEqual(before)
+  expect((await texts(ui, 'a')).filter((line) => line.startsWith('w'))).toEqual(before)
   await ui.unmount()
 })
 
