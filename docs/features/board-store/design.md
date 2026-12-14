@@ -187,8 +187,8 @@ board-sync 의 항목 루프는 판정 중에 외부를 그때그때 부르고(�
 | --- | --- |
 | 보드 상태가 어떻게 바뀌는지(규칙, 거절, 단계 번호, PR 줄, worker 줄, 자동 반영 기록) | 저장소 interface 테스트. `transact` 에 동작을 넘기고 돌려받은 값과 파일을 본다 |
 | 출력 글의 꼴(`list` 의 칸, 결과 JSON 의 키, 경고와 거절의 글, 종료 코드) | adapter 테스트. board.ts 의 `main(argv, io)` 를 프로세스 안에서 부르고 io 에 모인 글을 본다 |
-| 프로세스로서의 계약(`--help` 와 종료 코드 0, 사용법 오류 2, 거절 1, 빈 조회 4, `import.meta.main` 밖에서 돌지 않음, 설치 테스트의 `--help`) | 실제로 띄우는 계약 테스트. 몇 개만 남긴다 |
-| 잠금 경쟁(여러 프로세스가 함께 쓰기, 넘겨받기) | 지금 `board-lock.spec.ts`, `file-lock.spec.ts` 를 그대로 둔다. 프로세스가 여럿이어야 재현된다 |
+| 프로세스로서의 계약(`--help` 와 종료 코드 0, 사용법 오류 2, 거절 1, 빈 조회 4, `import.meta.main` 밖에서 돌지 않음, 설치 테스트의 `--help`) | adapter 테스트. 종료 코드는 `main` 의 반환값으로 보고, `import.meta.main` 블록은 소스의 꼴로 본다. 테스트에서 프로세스를 띄우지 않는 규칙(test-speed 스펙 DECISION20, [기여 안내](../../contributing.md))을 따른다 |
+| 잠금 경쟁(여러 프로세스가 함께 쓰기, 넘겨받기) | `board-lock.spec.ts`, `file-lock.spec.ts`. 잠금을 기다리는 함수(`TxOptions.pause`)를 주입해 기다리는 사이에 다른 쓰기가 끼어드는 순서를 한 프로세스 안에서 만든다 |
 
 orch 쪽(PR2, PR3)은 가짜 board 명령(`--board-bin`, `BOARD_BIN`, `board-race.ts`, `board.py`)을 쓰던 테스트를 실제 저장소와 임시 보드 파일로 바꾼다. 가짜 명령이 흉내 내던 "읽은 뒤의 수정" 과 "일반 쓰기 실패" 는 PR3 부터 `lib/board-file.ts` 의 테스트용 쓰기 자리(`boardWriteSeam.before`)로 재현한다.
 그 자리는 `writeBoard` 가 저장소에 쓰기 직전에 불러, 테스트가 보드 파일을 고치거나 거절 결과를 돌려준다. 자식 프로세스에서는 `NODE_OPTIONS=--import` 로 켠다.

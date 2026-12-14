@@ -1,11 +1,11 @@
-// board.ts CLI adapter 의 출력 꼴(프로세스 안 main)과 프로세스 계약(실제로 띄우기)을 본다.
+// board.ts CLI adapter 의 출력 꼴과 종료 코드를 프로세스 안 main 으로 본다.
+// 프로세스 경계(import.meta.main 블록이 main 의 반환값을 process.exitCode 로 두는 것)는 그렇게 동작한다고 보고 소스의 꼴만 본다.
 // 보드 상태 규칙은 board-store.spec.ts 와 board-ops.spec.ts 가 본다(docs/features/board-store/design.md 「테스트 옮기기」)
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runIn } from './board-main-run.ts'
-import { BOARD, run, tempBoard, write } from './board-run.ts'
+import { BOARD, tempBoard, write } from './board-run.ts'
 
 const withBoard = (body: (file: string) => void, ...items: Record<string, unknown>[]) => {
   const t = tempBoard()
@@ -56,22 +56,25 @@ test('steps 는 pyJson 꼴의 단계 목록을 stdout 에, 단계 밖 줄은 mar
   assert.equal(result.stderr, '단계 밖의 줄(mark 번호):\n    2   다음 할 일\n')
 }, { id: 'a', status: 'doing', details: [{ text: '1. 구현', done: true }], next: ['다음 할 일'] }))
 
-test('실제 프로세스: --help 는 0, 모르는 명령은 사용법과 2, 없는 항목 step 은 1, 빈 보드 get 은 4 다', () => withBoard((file) => {
-  const help = run(file, ['--help'])
+test('--help 는 0, 모르는 명령은 사용법과 2, 없는 항목 step 은 1, 빈 보드 get 은 4 다', () => withBoard((file) => {
+  const help = runIn(file, ['--help'])
   assert.equal(help.code, 0)
   assert.match(help.stdout, /^사용법: board\.ts/)
-  const unknown = run(file, ['nope'])
+  const unknown = runIn(file, ['nope'])
   assert.equal(unknown.code, 2)
   assert.match(unknown.stderr, /^사용법: board\.ts[\s\S]*board\.ts: error: cmd 는/)
-  assert.equal(run(file, ['step', 'missing', '1']).code, 1)
-  const empty = run(file, ['get', 'a', 'owner'])
+  assert.equal(runIn(file, ['step', 'missing', '1']).code, 1)
+  const empty = runIn(file, ['get', 'a', 'owner'])
   assert.equal(empty.code, 4)
   assert.deepEqual(JSON.parse(empty.stdout), { id: 'a', field: 'owner', value: null })
 }, { id: 'a', status: 'wait' }))
 
-test('실제 프로세스: board.ts 를 import 해도 명령이 돌지 않는다', () => withBoard((file) => {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `await import(${JSON.stringify(BOARD)})`, '--', 'set', 'x', 'wait', '--file', `${file}.new`], { encoding: 'utf8' })
-  assert.equal(done.status, 0, done.stderr)
-  assert.equal(done.stdout, '')
-  assert.equal(existsSync(`${file}.new`), false)
-}))
+test('board.ts 를 import 해도 명령이 돌지 않고, 명령은 import.meta.main 블록에서만 main 의 반환값을 종료 코드로 둔다', async () => {
+  const before = process.exitCode
+  await import(BOARD)
+  assert.equal(process.exitCode, before)
+  const source = readFileSync(BOARD, 'utf8')
+  const block = source.slice(source.indexOf('if (import.meta.main) {'))
+  assert.match(block, /^if \(import\.meta\.main\) \{\n {2}try \{\n {4}process\.exitCode = main\(process\.argv\.slice\(2\)\)/)
+  assert.equal(source.match(/main\(process\.argv/g)?.length, 1)
+})

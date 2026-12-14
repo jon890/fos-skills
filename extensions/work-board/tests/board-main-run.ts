@@ -1,5 +1,5 @@
 // board.ts 의 main(argv, io) 를 프로세스 안에서 불러 board-run.ts 의 run 과 같은 꼴로 결과를 돌려준다.
-// 출력 꼴을 보는 테스트가 프로세스를 띄우지 않게 하려는 것이다. 프로세스 계약은 board-run.ts 의 run 으로 본다
+// 출력 꼴과 종료 코드를 보는 테스트가 프로세스를 띄우지 않게 하려는 것이다. board-run.ts 의 run 도 이 함수를 부른다
 import { main } from '../bin/board.ts'
 import type { Result } from './board-run.ts'
 
