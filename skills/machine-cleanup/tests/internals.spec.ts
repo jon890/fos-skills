@@ -799,7 +799,7 @@ describe('survey_system 내부', () => {
 // `~/.gradle/caches/` 와 `~/.gradle/daemon/` 폴더 전체를 지우는 rm -rf 줄을 냈다
 describe('survey_gradle', () => {
   test('버전 이름을 읽지 못한 dists 폴더는 후보와 표에 올리지 않는다', () => {
-    const box = new Sandbox('mc-gradle-', ['mktemp', 'find', 'grep', 'head', 'sort', 'awk', 'du', 'basename', 'rm', 'cat'])
+    const box = new Sandbox('mc-gradle-', ['du'])
     const root = join(box.root, 'projects')
     mkdirSync(root)
     write(join(box.home, '.gradle/wrapper/dists/gradle-abc-bin/f'), 'x')

@@ -15,7 +15,10 @@
 //   - 같은 파일 안의 호출만 센다. 다른 파일의 도우미가 부르는 진입점은 세지 않는다
 //
 // 옛 확인(자식 프로세스)을 세는 법:
-//   - 파일에 자식 프로세스 호출(node:child_process 와 lib/proc.ts 의 도우미)이 없으면 세지 않는다
+//   - 파일에 자식 프로세스 호출(node:child_process 와 lib/proc.ts 의 도우미)이 없으면 세지 않는다.
+//     `git.run(`, `/re/.exec(` 같은 메서드 호출은 호출로 보지 않는다
+//   - check-no-process-tests.ts 가 프로세스를 띄운다고 보지 않는 파일(child_process, 늘 띄우는 proc.ts 함수, 띄우는 도우미를
+//     import 하지 않는 파일)도 세지 않는다. 메모리 git 이나 함수 가짜로 옮긴 파일이 옛 확인으로 남지 않게 한다
 //   - 스크립트 경로: 문자열(또는 쉼표로 이어진 문자열 묶음을 `/` 로 이은 것)이 `scripts/<묶음>/<이름>.ts` 로 끝나는 것.
 //     스크립트는 명령 표의 스크립트와 스스로 실행되는 진입 파일(ENTRY_FILE)이다.
 //     스크립트 옆에 둔 테스트(skills/orch/scripts/ 아래 *.spec.ts)는 `./`, `../` 로 시작하는 경로를 자기 폴더에서 먼저 푼다
@@ -41,6 +44,11 @@ import { globSync, readFileSync } from 'node:fs'
 import { join, posix, resolve } from 'node:path'
 import { isMainModule } from '../lib/is-main.ts'
 import { discover } from '../run-tests.ts'
+import { findSpawning, listSources } from './check-no-process-tests.ts'
+import { scanLiterals } from './scan-literals.ts'
+import type { Literal } from './scan-literals.ts'
+
+export { scanLiterals }
 
 // retired 가 있는 행은 세지 않지만, 그 스크립트를 명령 표에 없는 것으로 보이지도 않는다
 export type Row = {
@@ -56,8 +64,9 @@ export type TestFile = { path: string; source: string }
 // counts 는 옛 확인(자식 프로세스), calls 는 함수 확인을 하는 테스트 경로다
 export type Coverage = { counts: Map<string, string[]>; calls: Map<string, string[]>; unmapped: Map<string, string[]> }
 
-// node:child_process 의 호출과 orch 의 프로세스 도우미(lib/proc.ts)
-const SPAWN = /\b(?:spawn|spawnSync|execFile|execFileSync|fork|exec|execSync|run|runProcess|runAsync|runGroup|runInherit|scriptCommand)\s*\(/
+// node:child_process 의 호출과 orch 의 프로세스 도우미(lib/proc.ts).
+// run, exec, runAsync 처럼 흔한 이름은 메서드 호출(git.run(, /re/.exec()이 아닐 때만 센다
+const SPAWN = /\b(?:spawn|spawnSync|execFile|execFileSync|fork|execSync|runProcess|runGroup|runInherit|scriptCommand)\s*\(|(?<![.\w$])(?:exec|run|runAsync)\s*\(/
 // 리터럴 바로 앞이 이 꼴이면 import 경로다
 const IMPORT_PATH = /(?:\bfrom\s*|\bimport\s*\(\s*|(?:^|\n)\s*import\s+)$/
 // 스스로 실행되는 파일. shebang, isMainModule, import.meta.main, 맨 앞에서 부르는 main()
@@ -68,63 +77,6 @@ const ENTRY_MODULE = /(?:^|\/)bin\/orch\.ts$/
 
 export function formOf(row: Row): string {
   return row.verb ? `orch ${row.group} ${row.verb}` : `orch ${row.group}`
-}
-
-type Literal = { value: string; start: number; end: number }
-
-// 주석을 건너뛰며 문자열 리터럴을 차례로 낸다. `${}` 가 든 템플릿은 값이 정해지지 않아 내지 않고,
-// 그 식 안의 리터럴은 코드로 읽는다. 정규식 리터럴은 가리지 않는다(테스트 파일에서 따옴표가 든 정규식은 드물다)
-export function scanLiterals(source: string): Literal[] {
-  const out: Literal[] = []
-  // 템플릿 식 안의 중괄호 깊이. 0 이 되면 템플릿 본문으로 돌아간다
-  const templates: number[] = []
-  let i = 0
-  const template = (from: number): number => {
-    // from 은 템플릿 본문의 첫 글자. 끝 백틱 다음이나 `${` 다음 위치를 낸다
-    let j = from
-    while (j < source.length) {
-      const c = source[j]
-      if (c === '\\') j += 2
-      else if (c === '`') return j + 1
-      else if (c === '$' && source[j + 1] === '{') {
-        templates.push(0)
-        return j + 2
-      } else j++
-    }
-    return j
-  }
-  while (i < source.length) {
-    const c = source[i]
-    if (c === '/' && source[i + 1] === '/') {
-      const nl = source.indexOf('\n', i)
-      i = nl < 0 ? source.length : nl
-    } else if (c === '/' && source[i + 1] === '*') {
-      const close = source.indexOf('*/', i + 2)
-      i = close < 0 ? source.length : close + 2
-    } else if (c === "'" || c === '"') {
-      let j = i + 1
-      while (j < source.length && source[j] !== c && source[j] !== '\n') j += source[j] === '\\' ? 2 : 1
-      out.push({ value: source.slice(i + 1, j), start: i, end: j + 1 })
-      i = j + 1
-    } else if (c === '`') {
-      const before = templates.length
-      const next = template(i + 1)
-      if (templates.length === before) out.push({ value: source.slice(i + 1, next - 1), start: i, end: next })
-      i = next
-    } else if (templates.length > 0 && c === '{') {
-      templates[templates.length - 1]++
-      i++
-    } else if (templates.length > 0 && c === '}') {
-      if (templates[templates.length - 1] === 0) {
-        templates.pop()
-        i = template(i + 1)
-      } else {
-        templates[templates.length - 1]--
-        i++
-      }
-    } else i++
-  }
-  return out
 }
 
 // 낱말 하나나 묶음의 이은 꼴이 orch 스크립트를 가리키면 그 스크립트(scripts 폴더 기준 상대 경로)를 낸다.
@@ -440,7 +392,8 @@ export function scriptsBase(path: string): string | null {
   return path.startsWith(ORCH_SCRIPTS) ? posix.dirname(path.slice(ORCH_SCRIPTS.length)) : null
 }
 
-export function countCoverage(files: TestFile[], rows: Row[], scripts: Set<string>): Coverage {
+// spawning 을 주면 그 안의 파일만 옛 확인을 센다(check-no-process-tests.ts 의 findSpawning)
+export function countCoverage(files: TestFile[], rows: Row[], scripts: Set<string>, spawning?: Set<string>): Coverage {
   const counts = new Map<string, string[]>()
   const calls = new Map<string, string[]>()
   for (const r of rows) {
@@ -454,6 +407,7 @@ export function countCoverage(files: TestFile[], rows: Row[], scripts: Set<strin
       const list = calls.get(formOf(r)) as string[]
       if (!list.includes(file.path)) list.push(file.path)
     }
+    if (spawning && !spawning.has(file.path)) continue
     const hit = scanTest(file.source, rows, scripts, scriptsBase(file.path))
     for (const r of hit.rows) {
       if (r.retired) continue
@@ -511,7 +465,8 @@ async function main(argv: string[]): Promise<number> {
   const entries = globSync('**/*.ts', { cwd: scriptsDir }).filter((f) => ENTRY_FILE.test(readFileSync(join(scriptsDir, f), 'utf8')))
   const scripts = new Set([...rows.map((r) => r.script), ...entries])
   const files = targets.node.map((path) => ({ path, source: readFileSync(join(repo, path), 'utf8') }))
-  const coverage = countCoverage(files, rows, scripts)
+  const spawning = new Set(findSpawning(listSources(repo)).keys())
+  const coverage = countCoverage(files, rows, scripts, spawning)
   const { lines, zero, processOnly } = render(coverage)
   if (json) {
     const commands = [...coverage.counts].map(([command, processes]) => ({ command, calls: coverage.calls.get(command) ?? [], processes }))

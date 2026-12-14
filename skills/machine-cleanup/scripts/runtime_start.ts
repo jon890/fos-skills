@@ -15,7 +15,7 @@
 
 import { readArgs, type Entry } from './cli.ts'
 import { dockerResponds, readRuntimesFile } from './container_runtimes.ts'
-import { isMain, runText, sleep, write } from './io.ts'
+import { clock, isMain, runText, sleep, write } from './io.ts'
 import { osErrorMessage, parsePyFloat, pyFixed } from './pylike.ts'
 
 const USAGE = `usage: runtime_start.ts [-h] --runtime RUNTIME [--timeout TIMEOUT]
@@ -75,7 +75,6 @@ export function main(argv: string[]): number {
     write(2, `${rt.label}(${rt.id}) 는 이 스킬이 켜지 않는다. 켜는 명령이 정해져 있지 않다\n`)
     return 2
   }
-  const clock = () => performance.now() / 1000
   const began = clock()
   if (dockerResponds(rt.context, 10)) {
     write(1, `이미 켜져 있다: ${rt.label}(${rt.id})\n`)

@@ -83,10 +83,10 @@ function compare(rows: ReportRow[]): Compare[] {
   return [...groups.values()].sort((a, b) => String(a.task_row).localeCompare(String(b.task_row)) || order(a.size) - order(b.size))
 }
 const modelName = (row: ReportRow) => [row.agent, row.model, row.effort].filter(Boolean).join(' ') || '-'
-function main(): number {
+function report(argv: string[]): number {
   let args: { repo?: string[]; since?: string; json?: boolean; full?: boolean; 'by-size'?: boolean; compare?: boolean; help?: boolean }
   try {
-    args = parseArgs({ args: expandArgs(process.argv.slice(2), options), options }).values
+    args = parseArgs({ args: expandArgs(argv, options), options }).values
     if (args.json && (args.full || fullAsked())) throw new Error('--json 과 --full 은 함께 쓸 수 없다')
     if (args['by-size'] && args.compare) throw new Error('--by-size 와 --compare 는 함께 쓸 수 없다')
     if (args.since && (!/^\d{4}-\d{2}-\d{2}$/.test(args.since) || !Number.isFinite(Date.parse(args.since)) || new Date(args.since).toISOString().slice(0, 10) !== args.since))
@@ -161,9 +161,14 @@ function main(): number {
       )
   return 0
 }
-try {
-  process.exitCode = main()
-} catch (e) {
-  process.stderr.write(`ROUTING-REPORT-FAIL ${(e as Error).message}\n`)
-  process.exitCode = 1
+// 테스트는 main 을 같은 프로세스에서 부른다. 명령줄로 불렸을 때만 지금 인자로 돈다
+export function main(argv: string[] = process.argv.slice(2)): number {
+  try {
+    return report(argv)
+  } catch (e) {
+    process.stderr.write(`ROUTING-REPORT-FAIL ${(e as Error).message}\n`)
+    return 1
+  }
 }
+
+if (import.meta.main) process.exitCode = main()

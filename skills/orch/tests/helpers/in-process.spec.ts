@@ -1,0 +1,89 @@
+// in-process.ts 가 lib/proc 밖의 실행도 막는지 본다. 프로세스를 띄우지 않는다.
+// child_process 감싸기는 실제 실행 앞에서 예외를 던지고, git-exec 는 runner 로 가므로 어느 테스트도 자식을 만들지 않는다.
+
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { promisify } from 'node:util'
+
+import { gitExec, withGitExec } from '../../../../modules/kit/git-exec.ts'
+import { boardRoot } from '../../../../modules/work-board/path.ts'
+import { inProcess } from './in-process.ts'
+
+// 제품 코드처럼 child_process 를 직접 부르는 자리다. 이 파일의 호출은 감싸기가 막거나 인자 오류로 끝나 띄우지 않는다
+const { execFile, spawnSync } = process.getBuiltinModule('node:child_process')
+
+test('같은 프로세스 호출 안에서 child_process 를 직접 부르면 띄우지 않고 inProcess 가 실패한다', async () => {
+  await assert.rejects(
+    inProcess(() => {
+      try {
+        // 제품 코드가 예외를 삼켜도 호출이 끝난 뒤 실패로 알린다
+        spawnSync('git', ['status'])
+      } catch {}
+      return 0
+    }),
+    (error: Error) => error.message.includes('lib/proc 밖에서') && error.message.includes('git status'),
+  )
+})
+
+test('promisify 한 execFile 도 호출 안에서는 띄우지 않고 실패한다', async () => {
+  const run = promisify(execFile)
+  await assert.rejects(
+    inProcess(async () => {
+      await run('perl', ['-e', '1']).catch(() => undefined)
+      return 0
+    }),
+    /perl -e 1/,
+  )
+})
+
+test('보드 위치를 찾는 git 은 runner 로 가고, 답하면 그 작업 트리를 보드 자리로 쓴다', async () => {
+  const seen: string[][] = []
+  const result = await inProcess(
+    () => {
+      process.stdout.write(boardRoot('/work/sub', '/home/me'))
+      return 0
+    },
+    {
+      runner: (argv, opts, refuse) => {
+        seen.push(argv)
+        if (argv.join(' ') === 'git rev-parse --show-toplevel' && opts.cwd === '/work/sub') return { code: 0, stdout: '/work\n', stderr: '', timedOut: false }
+        return refuse(argv)
+      },
+    },
+  )
+  assert.equal(result.stdout, '/work')
+  assert.deepEqual(seen, [['git', 'rev-parse', '--show-toplevel']])
+  assert.deepEqual(result.spawned, [])
+})
+
+test('runner 가 답하지 않은 git 은 거절로 spawned 에 남고 실제 git 을 띄우지 않는다', async () => {
+  const result = await inProcess(() => {
+    const done = gitExec(['rev-parse', '--show-toplevel'], { cwd: '/nowhere' })
+    process.stdout.write(String(done.code))
+    return 0
+  })
+  assert.equal(result.stdout, '127')
+  assert.deepEqual(result.spawned, [['git', 'rev-parse', '--show-toplevel']])
+})
+
+test('테스트가 withGitExec 로 먼저 준 git 실행은 inProcess 가 덮지 않는다', async () => {
+  const result = await withGitExec(
+    () => ({ code: 0, stdout: '/given\n', stderr: '' }),
+    () =>
+      inProcess(() => {
+        process.stdout.write(boardRoot('/any', '/home/me'))
+        return 0
+      }),
+  )
+  assert.equal(result.stdout, '/given')
+  assert.deepEqual(result.spawned, [])
+})
+
+test('호출 밖의 child_process 는 감싸기가 막지 않는다', async () => {
+  await inProcess(() => 0)
+  // 실행 파일 이름이 비면 node 가 띄우기 전에 인자 오류를 던진다. 감싸기가 막았다면 다른 오류 문구가 나온다
+  assert.throws(
+    () => spawnSync(''),
+    (error: Error) => !error.message.includes('lib/proc 밖에서'),
+  )
+})
