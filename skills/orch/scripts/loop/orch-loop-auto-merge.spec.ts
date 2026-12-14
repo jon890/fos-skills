@@ -19,7 +19,7 @@ import { GITHUB_PR_FILES_MAX } from '../lib/pr/pr-files.ts'
 import { claimBody } from '../lib/distribution/claims.ts'
 import { writeRecord } from '../lib/distribution/handoff-records.ts'
 import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
-import type { FakeBin, FakeRule } from '../../tests/fixtures/fake-bin.ts'
+import type { FakeBin } from '../../tests/fixtures/fake-bin.ts'
 import { memoryCalls, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 import type { MemoryFailure, MemoryState } from '../../tests/fixtures/github-memory-model.ts'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
@@ -212,18 +212,16 @@ function restFiles(count: number, hidden: string): string {
 
 // 이번 실행의 GitHub 메모리 모델 명세. views 는 PR 마다의 pr view 사실, open 은 마이그레이션을 보는 pr list 의 답, rules 는 main 의 필수 체크나 규칙 조회 실패다.
 // failView 는 pr view 가 실패하는 PR 이다. botReview 는 봇 리뷰 GraphQL 의 pullRequest 노드, state 는 더할 메모리 상태(저장소 주소, 파일 목록)다.
-// direct 는 포트 밖 gh 호출(작업 점유 댓글)에 가짜 gh 가 줄 답이다.
 // 명세는 루프를 부를 때 쓴다. 스레드 수는 그때의 threads-<PR> 파일(없으면 0)이다
 type GithubOpts = {
   views?: Record<number, Json>; open?: Json[]; rules?: string[] | MemoryFailure; botReview?: Json; failView?: number
-  state?: Partial<MemoryState>; direct?: FakeRule[]
+  state?: Partial<MemoryState>
 }
 let githubRows: Json[] = []
 let githubOpts: GithubOpts = {}
 function github(rows: Json[], opts: GithubOpts = {}): void {
   githubRows = rows
   githubOpts = opts
-  gh.setRules(opts.direct ?? [])
 }
 
 function writeGithub(): void {
@@ -409,11 +407,8 @@ describe('대상 고르기', () => {
     const claim = { id: 1, login: 'me', body: claimBody({ kind: 'claim', mac: self.id }, 'me') }
     github([pr(1), pr(2), pr(3), pr(4), pr(5)], {
       views: { 5: { body: 'Refs #15', createdAt: '2026-12-08T00:00:00Z' } },
-      // 작업 점유 댓글과 권한 읽기(lib/claims.ts)는 포트 밖이라 가짜 gh 가 답한다
-      direct: [
-        { args: ['api', 'repos/o/r/issues/15/comments'], stdout: JSON.stringify(claim) + '\n' },
-        { args: ['api', 'repos/o/r/collaborators/me/permission'], stdout: 'write\n' },
-      ],
+      // 작업 점유 댓글과 권한 읽기(lib/distribution/claims.ts)도 메모리 모델의 이슈와 권한이 답한다
+      state: { issues: { 'o/r#15': { title: 'item', comments: [claim], assignees: [] } }, permissions: { me: 'write' } },
     })
 
     const output = once({ ORCH_MULTI_MAC_POLICY: policy })
