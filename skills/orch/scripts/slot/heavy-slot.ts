@@ -95,10 +95,11 @@
 //       127 명령이 없다, 126 명령을 실행할 수 없다, 129 HUP 이나 부른 쪽이 사라짐. 대기열을 건너뛰는 명령이 실행 파일 형식이 아니면 1 이다(lib/proc.ts 의 execCommand)
 //
 // 테스트가 Queue, classify, compileHeavy, weightOf, launchArgv, findWatched, waitProgressLine, progressMinute 를 import 한다.
-// 명령으로 실행했을 때만 main 을 부른다.
+// 테스트는 main 을 함수로 부르고, 운영체제가 맡는 것(잠금, 띄우기, 그룹 신호, 프로세스 교체, 신호 받기, 원격 실행)을 SlotDeps 로 바꿔 넣는다.
+// 명령으로 실행했을 때만 main 을 스스로 부른다.
 
 import { spawn } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
+import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { accessSync, appendFileSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { constants } from 'node:os'
 import { basename, join } from 'node:path'
@@ -113,6 +114,7 @@ import { execCommand, killGroup, run, scriptCommand, signalCode } from '../lib/p
 import { alive } from '../lib/process.ts'
 import { scriptPath } from '../lib/commands.ts'
 import { locked as lockedFile } from '../lib/flock.ts'
+import type { LockStop } from '../lib/flock.ts'
 import { describe, observe } from '../lib/machine/machine-capacity.ts'
 import { slotMax } from '../lib/machine/machine-config.ts'
 import { machineDir, machineSlotDir } from '../lib/machine/machine.ts'
@@ -191,9 +193,12 @@ export function classify(argv: string[], heavy: Heavy): Kind {
   return light ? 'light' : 'normal'
 }
 
+// 파일 잠금 아래에서 동기 함수를 부른다. 기본은 lib/flock.ts 의 locked 다
+export type Lock = <T>(lockFile: string, fn: () => T, stop?: LockStop) => Promise<T>
+
 // queue.lock 을 잡은 채로 fn 을 부른다(lib/flock.ts). 기다리는 중에 INT, TERM, HUP 을 받으면 Stopped 를 던진다
-function locked<T>(lockFile: string, fn: () => T): Promise<T> {
-  return lockedFile(lockFile, fn, {
+function locked<T>(lockFile: string, fn: () => T, lock: Lock = deps.lock): Promise<T> {
+  return lock(lockFile, fn, {
     stopped: () => stopSignal !== null,
     add: (wake) => wakers.add(wake),
     remove: (wake) => wakers.delete(wake),
@@ -218,11 +223,23 @@ export class Queue {
   readonly weight: number
   readonly slotMax: number
   private readonly raiseMs: number
+  private readonly lockWith?: Lock
 
   constructor(
     root: string,
     slots: number,
-    opts: { pid?: number; alive?: (pid: number) => boolean; command?: string; now?: () => number; worktree?: string; mode?: Mode; weight?: number; slotMax?: number; raiseMs?: number } = {},
+    opts: {
+      pid?: number
+      alive?: (pid: number) => boolean
+      command?: string
+      now?: () => number
+      worktree?: string
+      mode?: Mode
+      weight?: number
+      slotMax?: number
+      raiseMs?: number
+      lock?: Lock
+    } = {},
   ) {
     mkdirSync(root, { recursive: true, mode: 0o700 })
     this.root = real(root)
@@ -236,11 +253,12 @@ export class Queue {
     this.weight = opts.weight ?? 1
     this.slotMax = opts.slotMax ?? slots
     this.raiseMs = opts.raiseMs ?? 120_000
+    this.lockWith = opts.lock
     this.entry = join(this.root, `${this.pid}.json`)
   }
 
   private lock<T>(fn: () => T): Promise<T> {
-    return locked(join(this.root, 'queue.lock'), fn)
+    return locked(join(this.root, 'queue.lock'), fn, this.lockWith ?? deps.lock)
   }
 
   // 등록된 pid. 등록 파일을 읽지 않고 이름만 본다. wait_idle 이 대상에서 뺄 프로세스를 고를 때 쓴다
@@ -527,6 +545,43 @@ function parse(argv: string[]): Parsed | 'help' {
   return { exclusive, slotDir, slots, slotSource, command }
 }
 
+// 바꿔 넣는 자리 -------------------------------------------------------------
+
+// 운영체제가 맡는 동작. 테스트가 main 의 둘째 인자로 바꿔 넣는다. 판단은 이 파일에 남고, 여기에는 동작만 둔다
+export type SlotDeps = {
+  // queue.lock 의 flock
+  lock: Lock
+  // 지킴이(perl)를 새 세션으로 띄운다
+  spawn: (command: string, args: string[], options: SpawnOptions) => ChildProcess
+  // 명령의 프로세스 그룹에 신호를 보낸다
+  killGroup: (pid: number, signal: NodeJS.Signals) => void
+  // 이 프로세스를 명령으로 바꾼다(중첩 호출과 가벼운 명령). 바꾸지 못하면 종료 코드다
+  exec: (argv: string[], label: string) => number
+  // pid 가 살아 있는지. 등록 회수와 부른 쪽 감시가 쓴다
+  alive: (pid: number) => boolean
+  // INT, TERM, HUP 을 받으면 handler 를 부르게 건다
+  onSignals: (handler: (signal: NodeJS.Signals) => void) => void
+  runRemote: typeof runRemote
+  sshHostname: typeof sshHostname
+}
+
+const REAL: SlotDeps = {
+  lock: lockedFile,
+  spawn: (command, args, options) => spawn(command, args, options),
+  killGroup,
+  exec: execCommand,
+  alive: (pid) => alive(pid),
+  onSignals: (handler) => {
+    process.on('SIGINT', handler)
+    process.on('SIGTERM', handler)
+    process.on('SIGHUP', handler)
+  },
+  runRemote,
+  sshHostname,
+}
+
+let deps: SlotDeps = REAL
+
 // 신호 처리 ---------------------------------------------------------------
 
 let stopSignal: NodeJS.Signals | null = null
@@ -541,8 +596,8 @@ function onSignal(signal: NodeJS.Signals): void {
   // 명령이 정말 멈출 때까지 자리를 쥔다. 그룹 전체에 TERM 을 보내고 KILL 유예 뒤에도 남았으면 KILL 을 보낸다
   const pid = running?.pid
   if (pid !== undefined) {
-    killGroup(pid, 'SIGTERM')
-    killTimer = setTimeout(() => killGroup(pid, 'SIGKILL'), killGraceMs())
+    deps.killGroup(pid, 'SIGTERM')
+    killTimer = setTimeout(() => deps.killGroup(pid, 'SIGKILL'), killGraceMs())
   }
 }
 
@@ -645,7 +700,7 @@ function runChild(argv: string[], env: NodeJS.ProcessEnv, qos = false): Promise<
   const target = qos ? launchArgv(argv, process.platform, existsSync(TASKPOLICY) ? TASKPOLICY : null, nice && 'path' in nice ? nice.path : null) : argv
   const graceSec = String(Math.max(1, Math.ceil(killGraceMs() / 1000)))
   return new Promise((resolve) => {
-    const child = spawn('perl', ['-e', GUARD, graceSec, ...target], { stdio: ['inherit', 'inherit', 'inherit', 'pipe'], detached: true, env })
+    const child = deps.spawn('perl', ['-e', GUARD, graceSec, ...target], { stdio: ['inherit', 'inherit', 'inherit', 'pipe'], detached: true, env })
     child.once('error', (e: NodeJS.ErrnoException) => {
       if (child.pid !== undefined) return
       running = null
@@ -728,7 +783,7 @@ function watchCaller(pollMs: number): void {
   if (!watched) return
   watchTimer = setInterval(
     () => {
-      if (alive(watched.pid)) return
+      if (deps.alive(watched.pid)) return
       clearInterval(watchTimer)
       process.stderr.write(`heavy-slot: 부른 쪽(${watched.label} ${watched.pid})이 사라져 끝낸다\n`)
       onSignal('SIGHUP')
@@ -745,11 +800,11 @@ type RemotePlan = { remote: Remote; worktree: string; cwd: string; argv: string[
 // 원격 실행을 한 번 시도한다(머리 주석의 "원격 실행"). 숫자면 그 종료 코드로 끝내고, fallback 이면 맥 대기열로 돌아간다
 async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): Promise<number | 'fallback'> {
   const alias = plan.remote.host
-  const hostname = sshHostname(alias)
+  const hostname = deps.sshHostname(alias)
   const base = () => recordBase(plan.worktree, alias, hostname, plan.argv)
   // 자리는 별칭이 가리키는 실제 호스트마다 센다. 다른 별칭으로 같은 호스트를 써도 상한을 함께 센다(스펙 REQ18)
   const key = (hostname ?? alias).toLowerCase().replace(/[^a-z0-9._-]/g, '_')
-  const queue = new Queue(join(machineDir(), 'remote-slot', key), plan.remote.slots, { mode: 'remote', command: command.join(' ') })
+  const queue = new Queue(join(machineDir(), 'remote-slot', key), plan.remote.slots, { mode: 'remote', command: command.join(' '), alive: deps.alive })
   try {
     await queue.register(false)
     let said = ''
@@ -779,7 +834,7 @@ async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): P
       return 'fallback'
     }
     if (stopSignal) return stopCode()
-    const result = await runRemote(
+    const result = await deps.runRemote(
       plan.worktree,
       now,
       plan.argv,
@@ -787,7 +842,7 @@ async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): P
       (child) => {
         running = child
         // 띄우는 사이에 신호가 왔으면 onSignal 이 끌 프로세스가 없었다. 바로 끈다
-        if (stopSignal && child.pid !== undefined) killGroup(child.pid, 'SIGTERM')
+        if (stopSignal && child.pid !== undefined) deps.killGroup(child.pid, 'SIGTERM')
       },
       guarded,
     )
@@ -989,7 +1044,14 @@ export function recordLocalCheck(cwd: string, queuedAt: number, ranAt: number, e
   }
 }
 
-async function main(argv: string[]): Promise<number> {
+// given 은 테스트가 바꿔 넣는 동작이다(SlotDeps). 부를 때마다 신호 상태를 비우고 시작한다
+export async function main(argv: string[], given: Partial<SlotDeps> = {}): Promise<number> {
+  deps = { ...REAL, ...given }
+  stopSignal = null
+  running = null
+  clearTimeout(killTimer)
+  clearInterval(watchTimer)
+  wakers.clear()
   let args: Parsed | 'help'
   try {
     args = parse(argv)
@@ -1003,7 +1065,7 @@ async function main(argv: string[]): Promise<number> {
     return 0
   }
   if (process.platform === 'darwin') process.env.TMPDIR = `${realPath(process.env.TMPDIR || '/tmp')}/`
-  if (process.env.HEAVY_SLOT_HELD) return execCommand(args.command, 'heavy-slot')
+  if (process.env.HEAVY_SLOT_HELD) return deps.exec(args.command, 'heavy-slot')
   let heavy: Heavy
   try {
     heavy = compileHeavy(loadConfig(process.cwd()).heavy)
@@ -1014,7 +1076,7 @@ async function main(argv: string[]): Promise<number> {
   }
   const kind = classify(args.command, heavy)
   const exclusive = args.exclusive || process.env.HEAVY_EXCLUSIVE === '1' || kind === 'exclusive'
-  if (!exclusive && kind === 'light') return execCommand(args.command, 'heavy-slot')
+  if (!exclusive && kind === 'light') return deps.exec(args.command, 'heavy-slot')
   const shared = machineSlotDir()
   mkdirSync(shared, { recursive: true, mode: 0o700 })
   const dir = args.slotDir || shared
@@ -1069,16 +1131,16 @@ async function main(argv: string[]): Promise<number> {
     weight,
     slotMax: slotMaxValue,
     raiseMs: seconds('HEAVY_RAISE_SEC', RAISE_SEC) * 1000,
+    alive: deps.alive,
   })
-  process.on('SIGINT', onSignal)
-  process.on('SIGTERM', onSignal)
-  process.on('SIGHUP', onSignal)
+  deps.onSignals(onSignal)
   try {
     return await waitAndRun(queue, exclusive, heavy, args.command, plan)
   } catch (e) {
     if (e instanceof Stopped) return stopCode()
     throw e
   } finally {
+    clearInterval(watchTimer)
     await queue.cleanup()
   }
 }

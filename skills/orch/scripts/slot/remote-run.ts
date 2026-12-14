@@ -374,6 +374,44 @@ export function recordBase(worktree: string, host: string, hostname: string | nu
   return { at: new Date().toISOString(), repo: mainCheckout(worktree), worktree, host, hostname: hostname ?? host, command: argv.join(' ') }
 }
 
+// ssh 의 표준 오류를 읽어 끝 표시(머리 주석의 원격 셸 7)를 찾는다. 표시 줄은 write 로 내지 않고, 나머지 줄은 그대로 낸다.
+// 검사가 줄바꿈 없이 끝낸 표준 오류 뒤에 표시가 붙을 수 있다. 줄 안의 표시를 찾고 앞부분은 그대로 낸다
+export function markerReader(nonce: string, write: (text: string) => void) {
+  const marker = `orch-remote: ${nonce} `
+  let started = false
+  let exitCode: number | null = null
+  let rest = ''
+  const take = (line: string) => {
+    const at = line.indexOf(marker)
+    if (at >= 0) {
+      if (at > 0) write(`${line.slice(0, at)}\n`)
+      const word = line.slice(at + marker.length).trim()
+      if (word === 'start') started = true
+      else if (/^exit \d+$/.test(word)) exitCode = Number(word.slice('exit '.length))
+      return
+    }
+    write(`${line}\n`)
+  }
+  return {
+    feed(chunk: string): void {
+      rest += chunk
+      let at = rest.indexOf('\n')
+      while (at >= 0) {
+        take(rest.slice(0, at))
+        rest = rest.slice(at + 1)
+        at = rest.indexOf('\n')
+      }
+    },
+    // 끝에 줄바꿈 없이 남은 조각을 처리한다
+    end(): void {
+      if (rest) take(rest)
+      rest = ''
+    },
+    started: () => started,
+    exitCode: () => exitCode,
+  }
+}
+
 // 원격에서 명령을 돌린다. onSpawn 으로 ssh 프로세스를 넘겨 부르는 쪽이 신호를 받으면 그룹을 끄게 한다.
 // guard 는 ssh 명령줄을 감싸는 지킴이(heavy-slot 의 GUARD)다. 지킴이는 fd 3 파이프가 닫히면(부른 쪽이 KILL 로 죽어도) ssh 그룹을 끈다
 // argv 는 remoteArgv 로 바꾼 명령줄이고 dir 는 그 하위 폴더다
@@ -402,43 +440,20 @@ export function runRemote(
     gradleHash: gradleHash(worktree, files),
     dir,
   })
-  const marker = `orch-remote: ${nonce} `
   return new Promise((resolve) => {
     const [cmd, ...args] = guard(['ssh', ...SSH_OPTIONS, remote.host, `sh -c ${shq(script)}`])
     const child = spawn(cmd, args, { stdio: ['pipe', 'inherit', 'pipe', 'pipe'], detached: true })
     onSpawn(child)
-    let started = false
-    let exitCode: number | null = null
-    let rest = ''
-    // 검사가 줄바꿈 없이 끝낸 표준 오류 뒤에 표시가 붙을 수 있다. 줄 안의 표시를 찾고 앞부분은 그대로 낸다
-    const take = (line: string) => {
-      const at = line.indexOf(marker)
-      if (at >= 0) {
-        if (at > 0) process.stderr.write(`${line.slice(0, at)}\n`)
-        const word = line.slice(at + marker.length).trim()
-        if (word === 'start') started = true
-        else if (/^exit \d+$/.test(word)) exitCode = Number(word.slice('exit '.length))
-        return
-      }
-      process.stderr.write(`${line}\n`)
-    }
+    const reader = markerReader(nonce, (text) => process.stderr.write(text))
     child.stderr?.setEncoding('utf8')
-    child.stderr?.on('data', (chunk: string) => {
-      rest += chunk
-      let at = rest.indexOf('\n')
-      while (at >= 0) {
-        take(rest.slice(0, at))
-        rest = rest.slice(at + 1)
-        at = rest.indexOf('\n')
-      }
-    })
+    child.stderr?.on('data', (chunk: string) => reader.feed(chunk))
     // ssh 가 표준 입력을 다 읽기 전에 끝나면(접속 실패) EPIPE 가 온다. 종료 코드로 판단한다
     child.stdin?.on('error', () => {})
     child.stdin?.end(body)
     child.once('error', (e) => resolve({ kind: 'unavailable', reason: `ssh 를 돌리지 못했다: ${e.message}` }))
     child.once('close', (code, signal) => {
-      if (rest) take(rest)
-      resolve(judge(code ?? (signal ? 128 : 1), started, exitCode))
+      reader.end()
+      resolve(judge(code ?? (signal ? 128 : 1), reader.started(), reader.exitCode()))
     })
   })
 }
