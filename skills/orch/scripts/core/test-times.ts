@@ -20,7 +20,6 @@
 
 import { DEFAULT_TEST_TIMES as TABLE_DEFAULT } from './config-keys.ts'
 import type { TimesFormat } from './config-keys.ts'
-import { TEST_TIMES_KEYS } from './config.ts'
 import { configError, readKeys } from './config-zone.ts'
 import type { Config } from './config.ts'
 import { isObject } from './json.ts'
@@ -30,8 +29,6 @@ export const DAY_MS = 24 * 60 * 60 * 1000
 export const KEEP_DAYS = 56
 export const COMPARE_DAYS = 28
 export const TOP_LIMIT = 10
-
-export { TEST_TIMES_KEYS }
 
 export type { TimesFormat }
 

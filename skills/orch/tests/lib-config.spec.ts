@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { ConfigError, RemovedConfigError, readConfigFile, updateConfig, REMOVED_CONFIG_KEYS, ROUTING_KEYS, HEAVY_KEYS, HOOKS_KEYS, loadConfig, PIPELINE_KEYS, QUEUE_KEYS, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS, section } from '../scripts/lib/config.ts'
+import { ConfigError, RemovedConfigError, readConfigFile, updateConfig, REMOVED_CONFIG_KEYS, loadConfig, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS } from '../scripts/lib/config.ts'
+import { CONFIG_KEYS } from '../scripts/core/config-keys.ts'
+import { rawSection } from '../scripts/core/config-zone.ts'
 import { QUEUE_FLAGS, QUEUE_GROUPS, QUEUE_NAMED, QUEUE_REPEATED, QUEUE_VALUES } from '../scripts/core/queue-options.ts'
 import { QUEUE_READINESS_KEYS } from '../scripts/core/config.ts'
 import type { Section } from '../scripts/lib/config.ts'
@@ -59,8 +61,8 @@ describe('loadConfig', () => {
   test('폐기된 draft CI 키는 설정을 열거나 절을 읽을 때 오류가 아니다', () => {
     const body = { queue: { skipped_is_missing: true }, pipeline: { ready_slots: 0 } }
     const config = loadConfig(repo, { file: file(JSON.stringify(body)) })
-    assert.deepEqual(section(config, 'queue', QUEUE_KEYS), body.queue)
-    assert.deepEqual(section(config, 'pipeline', PIPELINE_KEYS), body.pipeline)
+    assert.deepEqual(rawSection(config, 'queue'), body.queue)
+    assert.deepEqual(rawSection(config, 'pipeline'), body.pipeline)
   })
 
   test('file 을 주지 않으면 <orch 루트>/config.json 을 읽는다', () => {
@@ -106,34 +108,34 @@ describe('loadConfig', () => {
   })
 })
 
-describe('section', () => {
+describe('rawSection(절 하나 꺼내기)', () => {
   test('아는 키만 있으면 그 절을 낸다', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ cleanup: { trash: '/t', queue_days: 1 } })) })
-    assert.deepEqual(section(config, 'cleanup', ['trash', 'queue_days', 'folder_days']), { trash: '/t', queue_days: 1 })
+    assert.deepEqual(rawSection(config, 'cleanup'), { trash: '/t', queue_days: 1 })
   })
 
   test('절이 없으면 빈 객체다', () => {
-    assert.deepEqual(section({}, 'pipeline', ['enabled']), {})
+    assert.deepEqual(rawSection({}, 'pipeline'), {})
   })
 
-  test('hooks.timeouts 는 HOOKS_KEYS 로 통과한다', () => {
+  test('hooks.timeouts 는 아는 키로 통과한다', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ hooks: { timeouts: { 'after-deploy': 60 } } })) })
-    assert.deepEqual(section(config, 'hooks', HOOKS_KEYS), { timeouts: { 'after-deploy': 60 } })
+    assert.deepEqual(rawSection(config, 'hooks'), { timeouts: { 'after-deploy': 60 } })
   })
 
-  test('pipeline 절은 PIPELINE_KEYS 로 enabled 와 authors 가 함께 통과하고 모르는 키(authorz)는 ConfigError 다', () => {
+  test('pipeline 절은 enabled 와 authors 가 함께 통과하고 모르는 키(authorz)는 ConfigError 다', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ pipeline: { enabled: true, authors: ['octo'] } })) })
-    assert.deepEqual(section(config, 'pipeline', PIPELINE_KEYS), { enabled: true, authors: ['octo'] })
+    assert.deepEqual(rawSection(config, 'pipeline'), { enabled: true, authors: ['octo'] })
     const typo = loadConfig(repo, { file: file(JSON.stringify({ pipeline: { enabled: true, authorz: ['octo'] } })) })
-    assert.throws(() => section(typo, 'pipeline', PIPELINE_KEYS), (e: unknown) => e instanceof ConfigError && /pipeline 절에 모르는 키가 있다: authorz$/.test(e.message))
+    assert.throws(() => rawSection(typo, 'pipeline'), (e: unknown) => e instanceof ConfigError && /^설정 파일의 pipeline\.authorz 는 모르는 키다: /.test(e.message))
   })
 
-  test('heavy 절은 HEAVY_KEYS 로 자리 수와 분류 키가 함께 통과하고 모르는 키(exclusiv)는 ConfigError 다', () => {
+  test('heavy 절은 자리 수와 분류 키가 함께 통과하고 모르는 키(exclusiv)는 ConfigError 다', () => {
     const body = { slots: 2, exclusive: ['local-ci'], normal: ['scenario'], light: ['^git(\\s|$)'], wait_idle: ['image-build'] }
     const config = loadConfig(repo, { file: file(JSON.stringify({ heavy: body })) })
-    assert.deepEqual(section(config, 'heavy', HEAVY_KEYS), body)
+    assert.deepEqual(rawSection(config, 'heavy'), body)
     const typo = loadConfig(repo, { file: file(JSON.stringify({ heavy: { exclusiv: ['local-ci'] } })) })
-    assert.throws(() => section(typo, 'heavy', HEAVY_KEYS), (e: unknown) => e instanceof ConfigError && /heavy 절에 모르는 키가 있다: exclusiv$/.test(e.message))
+    assert.throws(() => rawSection(typo, 'heavy'), (e: unknown) => e instanceof ConfigError && /^설정 파일의 heavy\.exclusiv 는 모르는 키다: /.test(e.message))
   })
 
   test('다른 맥에 남은 지운 inbox 절은 모르는 절이 아니라 RemovedConfigError 로 config unset inbox 를 안내한다', () => {
@@ -145,8 +147,8 @@ describe('section', () => {
 
   test('모르는 키는 ConfigError 이고 그 키 이름을 알린다', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ hooks: { timeout: {} }, finish: { run: 'r', bogus: 1 } })) })
-    assert.throws(() => section(config, 'hooks', HOOKS_KEYS), (e: unknown) => e instanceof ConfigError && /hooks 절에 모르는 키.*timeout/.test(e.message))
-    assert.throws(() => section(config, 'finish', ['run']), (e: unknown) => e instanceof ConfigError && /finish 절에 모르는 키가 있다: bogus$/.test(e.message))
+    assert.throws(() => rawSection(config, 'hooks'), (e: unknown) => e instanceof ConfigError && /^설정 파일의 hooks\.timeout 는 모르는 키다: /.test(e.message))
+    assert.throws(() => rawSection(config, 'finish'), (e: unknown) => e instanceof ConfigError && /^설정 파일의 finish\.bogus 는 모르는 키다: 1$/.test(e.message))
   })
 })
 
@@ -163,7 +165,8 @@ describe('삭제한 설정', () => {
   })
 })
 
-describe('QUEUE_KEYS', () => {
+describe('queue 절의 키', () => {
+  const QUEUE_KEYS = Object.keys(CONFIG_KEYS.queue)
   test('overlay.md 「마무리 설정 파일」 표의 queue 행 둘째 열의 키 집합과 같다', () => {
     const text = readFileSync(OVERLAY, 'utf8')
     const start = text.indexOf('## 마무리 설정 파일')
@@ -187,18 +190,18 @@ describe('QUEUE_KEYS', () => {
     assert.deepEqual([...union].sort(), QUEUE_KEYS.filter((key) => key !== 'skipped_is_missing' && !QUEUE_LOOP_KEYS.includes(key) && !QUEUE_GATE_KEYS.includes(key) && !QUEUE_READINESS_KEYS.includes(key)).sort())
   })
 
-  test('queue 절은 QUEUE_KEYS 로 required, method, docs_glob 이 함께 통과하고 모르는 키(requird)는 ConfigError 다', () => {
+  test('queue 절은 required, method, docs_glob 이 함께 통과하고 모르는 키(requird)는 ConfigError 다', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ queue: { required: ['test'], method: 'squash', docs_glob: 'docs/**' } })) })
-    assert.deepEqual(section(config, 'queue', QUEUE_KEYS), { required: ['test'], method: 'squash', docs_glob: 'docs/**' })
+    assert.deepEqual(rawSection(config, 'queue'), { required: ['test'], method: 'squash', docs_glob: 'docs/**' })
     const typo = loadConfig(repo, { file: file(JSON.stringify({ queue: { requird: 'test' } })) })
-    assert.throws(() => section(typo, 'queue', QUEUE_KEYS), (e: unknown) => e instanceof ConfigError && /queue 절에 모르는 키가 있다: requird$/.test(e.message))
+    assert.throws(() => rawSection(typo, 'queue'), (e: unknown) => e instanceof ConfigError && /^설정 파일의 queue\.requird 는 모르는 키다: /.test(e.message))
   })
 })
 
 test('routing 절의 알려진 키만 읽는다', () => {
   const body = { review_author: 'bot', review_pattern: '(1)(2)(3)(4)(5)', size_pattern: '([A-D])' }
-  assert.deepEqual(section({ routing: body }, 'routing', ROUTING_KEYS), body)
-  assert.throws(() => section({ routing: { typo: true } }, 'routing', ROUTING_KEYS), ConfigError)
+  assert.deepEqual(rawSection({ routing: body }, 'routing'), body)
+  assert.throws(() => rawSection({ routing: { typo: true } }, 'routing'), ConfigError)
 })
 
 describe('readConfigFile', () => {

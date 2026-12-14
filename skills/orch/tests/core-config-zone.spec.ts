@@ -17,7 +17,6 @@ import {
   orAbsent,
   positiveInt,
   reviewSourceList,
-  PIPELINE,
   positiveNumber,
   regexpSourceList,
   stallTicksForm,
@@ -28,8 +27,7 @@ import {
   valued,
 } from '../scripts/core/config-keys.ts'
 import type { Form } from '../scripts/core/config-keys.ts'
-import { ADR_KEYS, BOARD_KEYS, CLEANUP_KEYS, ConfigError, CONTRACTS_KEYS, DISTRIBUTE_KEYS, DOCKER_KEYS, FEEDBACK_KEYS, HEAVY_KEYS, HOOKS_KEYS, ISSUES_KEYS, KNOWLEDGE_KEYS, MIGRATIONS_KEYS, PIPELINE_KEYS, PLUGIN_KEYS, QUEUE_KEYS, REMOTE_KEYS, REVIEW_KEYS, ROUTING_KEYS, TEST_TIMES_KEYS, WORKER_KEYS } from '../scripts/core/config.ts'
-import { FINISH_KEYS } from '../scripts/core/finish-options.ts'
+import { ConfigError, SECTIONS } from '../scripts/core/config.ts'
 import { configError, readFrom, readKeys } from '../scripts/core/config-zone.ts'
 
 const accepted = <T>(form: Form<T>, raw: unknown) => form(raw).ok
@@ -111,11 +109,8 @@ test('메시지 꼴은 경로, 이유, 적힌 값의 JSON 순이다', () => {
   assert.equal(configError('pipeline.tick_sec', '양수여야 한다', -1).message, '설정 파일의 pipeline.tick_sec 는 양수여야 한다: -1')
 })
 
-test('옮긴 절의 아는 키 목록은 표의 키와 그 순서다', () => {
-  const lists: Record<string, readonly string[]> = { queue: QUEUE_KEYS, board: BOARD_KEYS, finish: FINISH_KEYS, cleanup: CLEANUP_KEYS, heavy: HEAVY_KEYS, remote: REMOTE_KEYS, adr: ADR_KEYS, contracts: CONTRACTS_KEYS, migrations: MIGRATIONS_KEYS, docker: DOCKER_KEYS, test_times: TEST_TIMES_KEYS, hooks: HOOKS_KEYS, pipeline: PIPELINE_KEYS, plugin: PLUGIN_KEYS, review: REVIEW_KEYS, feedback: FEEDBACK_KEYS, routing: ROUTING_KEYS, worker: WORKER_KEYS, issues: ISSUES_KEYS, distribute: DISTRIBUTE_KEYS, knowledge: KNOWLEDGE_KEYS }
-  assert.deepEqual(Object.keys(CONFIG_KEYS), Object.keys(lists))
-  for (const [section, table] of Object.entries(CONFIG_KEYS)) assert.deepEqual(lists[section], Object.keys(table), section)
-  assert.deepEqual(PIPELINE_KEYS, Object.keys(PIPELINE))
+test('키 정의 표는 설정 파일의 모든 절을 갖는다', () => {
+  assert.deepEqual(Object.keys(CONFIG_KEYS).sort(), [...SECTIONS].sort())
 })
 
 test('작은 절의 값 꼴은 읽는 쪽이 지금 받는 값과 거절하는 값을 따른다', () => {
