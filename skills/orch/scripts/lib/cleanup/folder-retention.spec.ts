@@ -13,8 +13,12 @@ const NOW = Date.parse('2026-12-12T03:00:00Z')
 const host = { now: NOW, graceMs: PREVIEW_GRACE_MS, folderDays: 3 }
 let dir: string
 
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'folder-retention-')) })
-afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'folder-retention-'))
+})
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true })
+})
 
 // previews/ 아래 파일 하나. days 일 전에 바뀐 것으로 둔다. 폴더도 같은 시각으로 맞춘다
 function file(rel: string, days: number): string {
@@ -32,10 +36,25 @@ function card(id: string, state: Approval['state'], preview: string, opts: { pre
   const pressed = opts.pressedDays === undefined ? null : new Date(NOW - opts.pressedDays * DAY).toISOString()
   const closed = opts.closedMin === undefined ? pressed : new Date(NOW - opts.closedMin * 60_000).toISOString()
   return {
-    id, version: 1, kind: 'post', title: `${id} 제목`, state, run: 'run-1', terminal: null, preview: { path: preview, sha256: 'x' },
-    item: null, step: null, then: null, real: null, command: null, links: [], createdAt: new Date(NOW - 9 * DAY).toISOString(),
-    closedAt: closed, press: pressed ? { action: state === 'revise' ? 'revise' : 'approve', terminal: null, origin: 'human', at: pressed, nonce: 'n' } : null,
-    note: null, reason: null,
+    id,
+    version: 1,
+    kind: 'post',
+    title: `${id} 제목`,
+    state,
+    run: 'run-1',
+    terminal: null,
+    preview: { path: preview, sha256: 'x' },
+    item: null,
+    step: null,
+    then: null,
+    real: null,
+    command: null,
+    links: [],
+    createdAt: new Date(NOW - 9 * DAY).toISOString(),
+    closedAt: closed,
+    press: pressed ? { action: state === 'revise' ? 'revise' : 'approve', terminal: null, origin: 'human', at: pressed, nonce: 'n' } : null,
+    note: null,
+    reason: null,
   }
 }
 
@@ -60,21 +79,36 @@ test('누른 지 3일이 지난 승인됨과 고쳐 달라 카드는 닫힌 카�
   ]
   const r = previewCandidates(dir, entries, new Map(), new Set(), host)
   assert.deepEqual(rels(r), ['item-approved:approval-closed', 'item-revise:approval-closed'])
-  assert.deepEqual(r.expired.map(({ entry, names }) => [entry.id, names]), [['item-approved', ['item-approved']], ['item-revise', ['item-revise']]])
+  assert.deepEqual(
+    r.expired.map(({ entry, names }) => [entry.id, names]),
+    [
+      ['item-approved', ['item-approved']],
+      ['item-revise', ['item-revise']],
+    ],
+  )
 })
 
 test('2026-12-11 꼴: 승인된 카드 하나만 가리키고 기한이 지난 폴더와 끝난 보드 항목의 폴더를 옮긴다', () => {
   const pinned = file('item-1208/body.md', 4)
   file('item-finished/deck.html', 4)
   const entries = [card('item-1208', 'approved', pinned, { pressedDays: 4 })]
-  const statuses = new Map<unknown, unknown>([['item-1208', 'doing'], ['item-finished', 'done']])
+  const statuses = new Map<unknown, unknown>([
+    ['item-1208', 'doing'],
+    ['item-finished', 'done'],
+  ])
   const r = previewCandidates(dir, entries, new Map([['item-finished', 'done']]), new Set(), host)
   assert.deepEqual(rels(r), ['item-1208:approval-closed', 'item-finished:preview-stale'])
   // 끝나지 않은 항목의 폴더는 카드가 만료돼도 남기고, 카드는 만료 목록에 그대로 둔다(폴더가 다른 이유로 남아도 카드는 닫는다)
   const live = previewCandidates(dir, entries, statuses, new Set(), host)
   assert.deepEqual(rels(live), ['item-finished:preview-stale'])
-  assert.deepEqual(live.live.map(({ rel, id }) => [rel, id]), [['item-1208', 'item-1208']])
-  assert.deepEqual(live.expired.map(({ entry }) => entry.id), ['item-1208'])
+  assert.deepEqual(
+    live.live.map(({ rel, id }) => [rel, id]),
+    [['item-1208', 'item-1208']],
+  )
+  assert.deepEqual(
+    live.expired.map(({ entry }) => entry.id),
+    ['item-1208'],
+  )
 })
 
 test('끝나지 않은 항목은 그 id 와 같거나 id 로 시작하는 이름만 지키고 다른 항목 설명에 적힌 이름은 지키지 않는다', () => {
@@ -82,10 +116,16 @@ test('끝나지 않은 항목은 그 id 와 같거나 id 로 시작하는 이름
   file('item-a.md', 4)
   file('mentioned-elsewhere/deck.html', 4)
   file('item-ab/deck.html', 4)
-  const statuses = new Map<unknown, unknown>([['item-a', 'wait'], ['other', 'doing']])
+  const statuses = new Map<unknown, unknown>([
+    ['item-a', 'wait'],
+    ['other', 'doing'],
+  ])
   const r = previewCandidates(dir, [], statuses, new Set(), host)
   assert.deepEqual(rels(r), ['item-ab:preview-stale', 'mentioned-elsewhere:preview-stale'])
-  assert.deepEqual(r.live.map(({ rel }) => rel), ['item-a-x', 'item-a.md'])
+  assert.deepEqual(
+    r.live.map(({ rel }) => rel),
+    ['item-a-x', 'item-a.md'],
+  )
 })
 
 test('열린 카드, 닫힌 지 30분이 안 된 카드, .keep 의 이름은 기한이 지나도 남긴다', () => {
@@ -105,12 +145,18 @@ test('보드를 읽지 못하면(statuses 가 null) 후보를 내지 않지만 �
   file('stale/body.md', 9)
   const r = previewCandidates(dir, [card('item-p', 'approved', pressed, { pressedDays: 5 })], null, new Set(), host)
   assert.deepEqual(r.candidates, [])
-  assert.deepEqual(r.expired.map(({ entry }) => entry.id), ['item-p'])
+  assert.deepEqual(
+    r.expired.map(({ entry }) => entry.id),
+    ['item-p'],
+  )
 })
 
 test('previews 밖을 가리키는 만료 카드도 이름 없이 만료 목록에 든다', () => {
   const r = previewCandidates(dir, [card('item-out', 'revise', '/elsewhere/body.md', { pressedDays: 5 })], new Map(), new Set(), host)
-  assert.deepEqual(r.expired.map(({ entry, names }) => [entry.id, names]), [['item-out', []]])
+  assert.deepEqual(
+    r.expired.map(({ entry, names }) => [entry.id, names]),
+    [['item-out', []]],
+  )
 })
 
 test('미리보기가 없는 command 카드는 누른 지 오래돼도 만료 목록에 넣지 않는다', () => {

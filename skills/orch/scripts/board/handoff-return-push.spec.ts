@@ -15,13 +15,23 @@ describe('넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     const wtFollow = join(w.root, 'wt-follow')
     const made = spawnSync('git', ['worktree', 'add', '-q', '-b', 'feat/x-follow', wtFollow, 'feat/x'], { cwd: w.b.repo, env: w.b.env, encoding: 'utf8' })
     assert.equal(made.status, 0, made.stderr)
-    const added = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', BOARD, 'worker-add', 'issue-7', 'follow', '--worktree', 'wt-follow', '--branch', 'feat/x-follow', '--file', w.b.board], { env: w.b.env, encoding: 'utf8' })
+    const added = spawnSync(
+      process.execPath,
+      ['--disable-warning=ExperimentalWarning', BOARD, 'worker-add', 'issue-7', 'follow', '--worktree', 'wt-follow', '--branch', 'feat/x-follow', '--file', w.b.board],
+      { env: w.b.env, encoding: 'utf8' },
+    )
     assert.equal(added.status, 0, added.stderr)
     writeFileSync(join(w.wtB, 'unfinished.txt'), '구현 worker 가 하던 일\n')
     writeFileSync(join(wtFollow, 'follow.txt'), '후속 worker 가 하던 일\n')
     const back = giveBack(w)
     ok(back)
-    assert.equal(String(back.stdout).split('\n').filter((line) => line.startsWith('HANDOFF-WIP ')).length, 2, String(back.stdout))
+    assert.equal(
+      String(back.stdout)
+        .split('\n')
+        .filter((line) => line.startsWith('HANDOFF-WIP ')).length,
+      2,
+      String(back.stdout),
+    )
     assert.equal(remoteLog(w), 'wip: issue-7 원래 맥으로 되돌림')
     const follow = spawnSync('git', ['ls-remote', 'origin', 'refs/heads/feat/x-follow'], { cwd: w.a.repo, env: w.a.env, encoding: 'utf8' })
     assert.match(follow.stdout, /refs\/heads\/feat\/x-follow/, '다른 브랜치도 GitHub 에 있다')
@@ -46,7 +56,10 @@ describe('넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
   test('worker 가 이미 커밋해 둔 push 전 커밋도 비공개 낱말 검사에 걸리면 push 하지 않는다', () => {
     const w = handedOver()
     writeFileSync(join(w.wtB, 'config.txt'), 'secretword 설정\n')
-    for (const args of [['add', '-A'], ['commit', '-q', '--no-verify', '-m', 'worker commit']]) {
+    for (const args of [
+      ['add', '-A'],
+      ['commit', '-q', '--no-verify', '-m', 'worker commit'],
+    ]) {
       const done = spawnSync('git', args, { cwd: w.wtB, env: w.b.env, encoding: 'utf8' })
       assert.equal(done.status, 0, done.stderr)
     }
@@ -61,7 +74,10 @@ describe('넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
   test('push 가 거절되면 되돌리지 않고 넘긴 맥에 push 실패를 알리며, 준비 표시는 남긴다', () => {
     const w = handedOver()
     // 그 사이 GitHub 브랜치에 다른 커밋이 올라가 이 워크트리의 push 가 거절된다
-    for (const args of [['commit', '-q', '--allow-empty', '-m', 'other'], ['push', '-q', 'origin', 'feat/x']]) {
+    for (const args of [
+      ['commit', '-q', '--allow-empty', '-m', 'other'],
+      ['push', '-q', 'origin', 'feat/x'],
+    ]) {
       const done = spawnSync('git', args, { cwd: w.worktree, env: w.a.env, encoding: 'utf8' })
       assert.equal(done.status, 0, done.stderr)
     }

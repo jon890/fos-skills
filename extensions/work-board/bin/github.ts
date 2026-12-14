@@ -9,8 +9,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
-export const PR_ARGS = ['pr', 'list', '--state', 'open', '--limit', '30', '--json',
-  'number,title,isDraft,mergeStateStatus,headRefName,statusCheckRollup,author']
+export const PR_ARGS = ['pr', 'list', '--state', 'open', '--limit', '30', '--json', 'number,title,isDraft,mergeStateStatus,headRefName,statusCheckRollup,author']
 export const URL_ARGS = ['repo', 'view', '--json', 'url', '--jq', '.url']
 
 const args = process.argv.slice(2)

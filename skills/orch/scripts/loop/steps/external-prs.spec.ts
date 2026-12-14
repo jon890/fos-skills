@@ -19,8 +19,15 @@ const HEAD_B = 'b'.repeat(40)
 
 function pr(number: number, more: Partial<OtherPr> = {}): OtherPr {
   return {
-    number, author: 'alice', branch: `feat/${number}`, head: HEAD_A, draft: false,
-    createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z', url: `https://github.com/o/r/pull/${number}`, ...more,
+    number,
+    author: 'alice',
+    branch: `feat/${number}`,
+    head: HEAD_A,
+    draft: false,
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+    url: `https://github.com/o/r/pull/${number}`,
+    ...more,
   }
 }
 
@@ -49,11 +56,17 @@ describe('감시할 외부 PR 고르기', () => {
   })
 
   test('목록에 있는 작성자의 PR 만 대소문자를 가리지 않고 고른다', () => {
-    assert.deepEqual(watchedPrs(others, ['alice']).map((p) => p.number), [1])
+    assert.deepEqual(
+      watchedPrs(others, ['alice']).map((p) => p.number),
+      [1],
+    )
   })
 
   test('별표는 봇을 뺀 모든 외부 작성자를 고른다', () => {
-    assert.deepEqual(watchedPrs(others, ['*']).map((p) => p.number), [1, 2])
+    assert.deepEqual(
+      watchedPrs(others, ['*']).map((p) => p.number),
+      [1, 2],
+    )
   })
 
   test('봇 로그인을 목록에 적어도 고르지 않는다', () => {
@@ -116,7 +129,10 @@ describe('외부 PR 의 변화 알림', () => {
     watchStep([row], state, deps({ 7: [{ at: 't', url: 'x' }] }, sent, false))
     assert.deepEqual(state.prs['7'], { head: HEAD_A, updated_at: 'u1', reply_at: null })
     watchStep([row], state, deps({ 7: [{ at: 't', url: 'x' }] }, sent))
-    assert.deepEqual(sent.map((s) => s.kind), ['EXTERNAL-PR-PUSHED', 'EXTERNAL-PR-REPLY', 'EXTERNAL-PR-PUSHED', 'EXTERNAL-PR-REPLY'])
+    assert.deepEqual(
+      sent.map((s) => s.kind),
+      ['EXTERNAL-PR-PUSHED', 'EXTERNAL-PR-REPLY', 'EXTERNAL-PR-PUSHED', 'EXTERNAL-PR-REPLY'],
+    )
     assert.deepEqual(state.prs['7'], { head: HEAD_B, updated_at: 'u2', reply_at: 't' })
   })
 
@@ -137,7 +153,9 @@ describe('외부 PR 의 변화 알림', () => {
 
 describe('기록 파일과 설정', () => {
   let dir: string
-  beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'external-prs-'))) })
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'external-prs-')))
+  })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
   test('기록이 없거나 깨졌으면 빈 기록이고 형식이 틀린 항목은 버린다', () => {
@@ -181,7 +199,10 @@ describe('작성자 답글 읽기', () => {
       { args: ['repos/o/r/pulls/7/comments?per_page=100'], stdout: 'alice\t2026-12-01T03:00:00Z\thttps://c/3\n' },
     ])
     process.env.GH = gh.path
-    assert.deepEqual(authorReplies(dir, pr(7)), [{ at: '2026-12-01T01:00:00Z', url: 'https://c/1' }, { at: '2026-12-01T03:00:00Z', url: 'https://c/3' }])
+    assert.deepEqual(authorReplies(dir, pr(7)), [
+      { at: '2026-12-01T01:00:00Z', url: 'https://c/1' },
+      { at: '2026-12-01T03:00:00Z', url: 'https://c/3' },
+    ])
     assert.ok(gh.calls().every((call) => call.argv.includes('--hostname') && call.argv.includes('github.com')))
   })
 

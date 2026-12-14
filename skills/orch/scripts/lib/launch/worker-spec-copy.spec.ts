@@ -50,7 +50,10 @@ test('복사에 실패하면 원본 지시 줄로 계속 띄우고 경고한다'
     writeFileSync(join(worktree, '.orch'), '폴더를 만들 수 없음')
     const line = `지시서 ${spec} 를 끝까지 읽는다.`
     const warnings: string[] = []
-    assert.equal(workerSpecLine(line, spec, root, worktree, message => warnings.push(message)), line)
+    assert.equal(
+      workerSpecLine(line, spec, root, worktree, (message) => warnings.push(message)),
+      line,
+    )
     assert.match(warnings[0], /지시서 복사에 실패해 원본 경로로 띄운다/)
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -144,14 +147,17 @@ test('계획과 인계 파일을 .orch/ 상대 경로로 적어도 worker 가 �
     writeFileSync(join(planDir, 'phase-1.md'), '# phase 1')
     writeFileSync(handoff, '검증 결과')
     const spec = join(specs, 'spec-task.md')
-    writeFileSync(spec, [
-      '계획 phase: `.orch/data/item/plan/p/phase-1.md`',
-      '계획 폴더: .orch/data/item/plan/p/',
-      '검증 결과: ./.orch/from-workers/pending/task/verify-result.md 를 읽는다.',
-      '새로 쓸 곳: .orch/from-workers/pending/<워크트리 이름>/next.md',
-      '화면은 워크트리의 `.orch/scratch/` 에 둔다.',
-      '',
-    ].join('\n'))
+    writeFileSync(
+      spec,
+      [
+        '계획 phase: `.orch/data/item/plan/p/phase-1.md`',
+        '계획 폴더: .orch/data/item/plan/p/',
+        '검증 결과: ./.orch/from-workers/pending/task/verify-result.md 를 읽는다.',
+        '새로 쓸 곳: .orch/from-workers/pending/<워크트리 이름>/next.md',
+        '화면은 워크트리의 `.orch/scratch/` 에 둔다.',
+        '',
+      ].join('\n'),
+    )
     const body = readFileSync(copyWorkerSpec(spec, root, worktree), 'utf8')
     const phase = /계획 phase: `(\S+)`/.exec(body)?.[1]
     assert.ok(phase?.startsWith(join(worktree, '.orch', 'worker-specs')), body)

@@ -126,7 +126,7 @@ describe('open 의 공간 이름', () => {
   test('open 의 준비 시간 인자를 스크립트에 넣는다', (t) => {
     const { fake, box } = setup(t)
     assert.equal(box.run(['open', 'about:blank', '1234']).code, 0)
-    assert.ok(fake.calls().at(-1)!.stdin.includes("{ timeout: 1234 }"))
+    assert.ok(fake.calls().at(-1)!.stdin.includes('{ timeout: 1234 }'))
   })
 })
 
@@ -150,12 +150,7 @@ describe('pages 와 reset', () => {
   })
 
   test('pages 와 reset 은 고른 이름과 프로필의 공간만 대상으로 한다', (t) => {
-    const spaces = [
-      space('browser-driver/Default', { id: 1 }),
-      space('作業', { profile: 'Other', id: 2 }),
-      space('作業 #2', { id: 3 }),
-      space('다른 작업', { id: 4 }),
-    ]
+    const spaces = [space('browser-driver/Default', { id: 1 }), space('作業', { profile: 'Other', id: 2 }), space('作業 #2', { id: 3 }), space('다른 작업', { id: 4 })]
     for (const cmd of ['pages', 'reset']) {
       const { done } = exec(t, [cmd, 'Personal'], { BROWSER_EGO_SPACE: '作業' }, spaces)
       assert.equal(done.code, 0, `${cmd}: ${done.stderr}`)
@@ -170,7 +165,10 @@ describe('pages 와 reset', () => {
   })
 
   test('reset 은 사용자 탭이 남으면 공간을 남긴다', (t) => {
-    const tabs: Tab[] = [{ label: 'p1', openedBy: 'agent', url: 'https://a' }, { openedBy: 'user', url: 'https://user' }]
+    const tabs: Tab[] = [
+      { label: 'p1', openedBy: 'agent', url: 'https://a' },
+      { openedBy: 'user', url: 'https://user' },
+    ]
     const { done } = exec(t, ['reset'], { BROWSER_EGO_SPACE: '작업' }, [space('작업', { id: 3 })], tabs)
     assert.equal(done.stdout, '3:p1\thttps://a\n')
     assert.ok(done.stderr.includes('공간 3 는 닫지 않았다: 사용자 탭 1개'))
@@ -179,7 +177,10 @@ describe('pages 와 reset', () => {
   })
 
   test('reset 은 소유를 모르는 page 를 남긴다', (t) => {
-    const tabs: Tab[] = [{ label: 'p1', openedBy: 'agent', url: 'https://a' }, { label: 'p2', openedBy: 'unknown', url: 'https://u' }]
+    const tabs: Tab[] = [
+      { label: 'p1', openedBy: 'agent', url: 'https://a' },
+      { label: 'p2', openedBy: 'unknown', url: 'https://u' },
+    ]
     const { done } = exec(t, ['reset'], { BROWSER_EGO_SPACE: '작업' }, [space('작업', { id: 3 })], tabs)
     assert.equal(done.stdout, '3:p1\thttps://a\n')
     assert.ok(done.stderr.includes('소유를 판정하지 못한 page p2'))
@@ -233,7 +234,10 @@ describe('pages 와 reset', () => {
 
 describe('spaces', () => {
   const spaces = [space('fos 확인', { id: 3 }), space('fos 다른', { ownership: 'user', id: 4 }), space('다른 저장소', { id: 5 })]
-  const tabs: Tab[] = [{ label: 'p1', openedBy: 'agent', url: 'a' }, { label: 'p2', openedBy: 'agent', url: 'b' }]
+  const tabs: Tab[] = [
+    { label: 'p1', openedBy: 'agent', url: 'a' },
+    { label: 'p2', openedBy: 'agent', url: 'b' },
+  ]
 
   test('에이전트 공간만 탭 수와 함께 낸다', (t) => {
     assert.equal(exec(t, ['spaces'], {}, spaces, tabs).done.stdout, '3\tfos 확인\t2\n5\t다른 저장소\t2\n')

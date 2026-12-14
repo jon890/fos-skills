@@ -15,7 +15,10 @@ test('틱 원인 줄은 경고를 빼고 stderr 마지막 줄, stdout 오류 줄
   assert.equal(tickCause(['ok', 'orch-loop: 실패'], ['STALE-BUNDLE old']), 'orch-loop: 실패')
   assert.equal(tickCause(['ok'], []), null)
   assert.equal(tickCause([], ['Error: first cause', 'Node.js v24.22.1']), 'Error: first cause')
-  assert.equal(tickCause([], ['Error: second cause', '(node:123) ExperimentalWarning: Type Stripping', '(Use `node --trace-warnings ...` to show where the warning was created)', 'Node.js v24.22.1']), 'Error: second cause')
+  assert.equal(
+    tickCause([], ['Error: second cause', '(node:123) ExperimentalWarning: Type Stripping', '(Use `node --trace-warnings ...` to show where the warning was created)', 'Node.js v24.22.1']),
+    'Error: second cause',
+  )
   assert.equal(tickCause(['orch-loop: 원인'], ['(node:123) [DEP0180] DeprecationWarning: fs.Stats', 'Node.js v24.22.1']), 'orch-loop: 원인')
   assert.equal(tickCause([], ['x'.repeat(201)]), 'x'.repeat(200))
   assert.equal(causeKey('pid 123 at 10:20'), causeKey('pid 456 at 11:30'))
@@ -28,7 +31,7 @@ test('실제 Node 크래시의 스택 뒤에서도 오류 메시지를 원인으
   assert.equal(tickCause([], crashed.stderr.split(/\r?\n/)), 'Error: tick crash cause')
 })
 
-test('설정 오류는 세 번째 실패에 한 번 바로 알리고 성공 뒤 다시 센다', { timeout: 120_000 }, async t => {
+test('설정 오류는 세 번째 실패에 한 번 바로 알리고 성공 뒤 다시 센다', { timeout: 120_000 }, async (t) => {
   // t.after 는 등록한 차례로 돈다. 루프를 멈추는 정리를 임시 폴더 정리보다 먼저 등록해야 한다.
   // 거꾸로면 루프가 상태 파일을 쓰는 동안 폴더를 지우다 ENOTEMPTY 로 테스트가 가끔 실패한다
   let stop = async () => {}
@@ -53,13 +56,28 @@ test('설정 오류는 세 번째 실패에 한 번 바로 알리고 성공 뒤 
   const noop = join(root, 'noop.ts')
   writeFileSync(noop, '')
   const script = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
-  const env = { ...process.env, ORCH_DIR: orch, ORCH_MACHINE_DIR: join(root, 'machine'), CODEX_BIN: join(root, 'no-codex'), CLAUDE_CONFIG_DIR: join(root, 'cfg'), ORCA: orca.path, GH: gh.path, CLEANUP_SWEEP: noop, BOARD_SYNC: noop, ORCH_LOOP_BOUND: '{"run":null}', GIT_CEILING_DIRECTORIES: root }
+  const env = {
+    ...process.env,
+    ORCH_DIR: orch,
+    ORCH_MACHINE_DIR: join(root, 'machine'),
+    CODEX_BIN: join(root, 'no-codex'),
+    CLAUDE_CONFIG_DIR: join(root, 'cfg'),
+    ORCA: orca.path,
+    GH: gh.path,
+    CLEANUP_SWEEP: noop,
+    BOARD_SYNC: noop,
+    ORCH_LOOP_BOUND: '{"run":null}',
+    GIT_CEILING_DIRECTORIES: root,
+  }
   delete env.NODE_OPTIONS
   const child = spawn(process.execPath, [script, '--repo', repo, '--run', 'r', '--foreground'], { env, stdio: 'ignore' })
-  const closed = new Promise<void>(resolve => child.once('close', () => resolve()))
-  stop = async () => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); await closed }
+  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
+  stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
+    await closed
+  }
   const stateFile = join(orch, 'state', 'loop.json')
-  const state = () => existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : null
+  const state = () => (existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : null)
   const wait = async (predicate: () => boolean) => {
     const until = Date.now() + 40_000
     while (!predicate()) {
@@ -68,7 +86,7 @@ test('설정 오류는 세 번째 실패에 한 번 바로 알리고 성공 뒤 
       await sleep(50)
     }
   }
-  const notices = () => orca.calls().filter(c => c.argv.includes('send') && c.argv[c.argv.indexOf('--body') + 1]?.startsWith('repo 루프: tick: 종료 코드 2: orch-loop:'))
+  const notices = () => orca.calls().filter((c) => c.argv.includes('send') && c.argv[c.argv.indexOf('--body') + 1]?.startsWith('repo 루프: tick: 종료 코드 2: orch-loop:'))
   await wait(() => state()?.ticks >= 1)
   writeFileSync(config, JSON.stringify({ ...good, unknown_section: {} }))
   await wait(() => notices().length === 1)

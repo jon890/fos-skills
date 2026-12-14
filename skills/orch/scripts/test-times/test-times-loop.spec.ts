@@ -17,7 +17,9 @@ import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 const NOW = Date.parse('2026-12-06T12:00:00Z')
 const FIXTURES = fileURLToPath(new URL('../../tests/fixtures/test-times/', import.meta.url))
 const dirs: string[] = []
-after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }) })
+after(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+})
 
 // 시나리오 파일을 읽어 답하는 가짜 gh. 부른 인자를 calls.txt 에 한 줄씩 남긴다
 const FAKE_GH = `#!/usr/bin/env node
@@ -73,11 +75,20 @@ function setup(scenario: Partial<Scenario> = {}, config: Record<string, unknown>
   process.env.FAKE_GH_DIR = bin
   process.env.ORCH_DIR = join(repo, '.orch')
   const sent: Sent[] = []
-  const tick = (now = NOW, force = true) => testTimesTick(repo, (kind, text) => { sent.push({ kind, text }) }, now, force)
+  const tick = (now = NOW, force = true) =>
+    testTimesTick(
+      repo,
+      (kind, text) => {
+        sent.push({ kind, text })
+      },
+      now,
+      force,
+    )
   const item = () => (JSON.parse(readFileSync(board, 'utf8')).items as Record<string, unknown>[]).find((entry) => entry.id === BOARD_ITEM_ID)
   const lines = () => ((item()?.details ?? []) as { text: string }[]).map((line) => line.text)
   const calls = () => (existsSync(join(bin, 'calls.txt')) ? readFileSync(join(bin, 'calls.txt'), 'utf8') : '')
-  const setItem = (patch: Record<string, unknown>) => writeFileSync(board, JSON.stringify({ items: [{ id: BOARD_ITEM_ID, title: '느린 테스트 줄이기', details: [{ text: '맡은 worker 의 단계', done: false }], ...patch }] }))
+  const setItem = (patch: Record<string, unknown>) =>
+    writeFileSync(board, JSON.stringify({ items: [{ id: BOARD_ITEM_ID, title: '느린 테스트 줄이기', details: [{ text: '맡은 worker 의 단계', done: false }], ...patch }] }))
   return { repo, board, sent, tick, item, lines, calls, setItem, setScenario }
 }
 
@@ -103,24 +114,30 @@ beforeEach(() => {
 
 describe('CI 기록 모으기', () => {
   test('push와 정기 실행에 건너뛴 job이 있어도 실행된 job의 시간을 각각 기록한다', () => {
-    const t = setup({
-      runs: [ciRun(1, -1000)],
-      scheduledRuns: [ciRun(2)],
-      jobs: {
-        1: [{ name: 'browser', conclusion: 'skipped' }],
-        2: [{ name: 'unit', conclusion: 'skipped' }],
+    const t = setup(
+      {
+        runs: [ciRun(1, -1000)],
+        scheduledRuns: [ciRun(2)],
+        jobs: {
+          1: [{ name: 'browser', conclusion: 'skipped' }],
+          2: [{ name: 'unit', conclusion: 'skipped' }],
+        },
+        artifacts: {
+          1: { 'test-times-unit-attempt-1': junit('unit', 2) },
+          2: { 'test-times-browser-chromium-1-attempt-1': junit('browser', 3) },
+        },
       },
-      artifacts: {
-        1: { 'test-times-unit-attempt-1': junit('unit', 2) },
-        2: { 'test-times-browser-chromium-1-attempt-1': junit('browser', 3) },
-      },
-    }, { workflow: 'ci.yml', format: 'junit' })
+      { workflow: 'ci.yml', format: 'junit' },
+    )
     // 이전 수집기가 건너뛴 실행도 읽는다
     const state = join(t.repo, '.orch', 'state')
     mkdirSync(state)
     writeFileSync(join(state, 'test-times-skipped.json'), JSON.stringify({ 1: new Date(NOW).toISOString() }))
     assert.deepEqual(t.tick().collected?.recorded, ['1', '2'])
-    assert.deepEqual(readRecords(t.repo).map((r) => r.files), [{ unit: 2 }, { browser: 3 }])
+    assert.deepEqual(
+      readRecords(t.repo).map((r) => r.files),
+      [{ unit: 2 }, { browser: 3 }],
+    )
     assert.match(t.calls(), /^run list --workflow ci\.yml --branch main --event schedule --status completed/m)
   })
 
@@ -157,7 +174,8 @@ describe('CI 기록 모으기', () => {
 
   test('보존 기간이 지난 정기 실행이 많아도 최신 push 실행의 시간을 바로 기록한다', () => {
     const old = [60, 61, 62].map((days, i) => ({
-      ...ciRun(i + 2, -days * DAY_MS), conclusion: 'cancelled',
+      ...ciRun(i + 2, -days * DAY_MS),
+      conclusion: 'cancelled',
     }))
     const t = setup({
       runs: [ciRun(1)],
@@ -179,7 +197,12 @@ describe('CI 기록 모으기', () => {
         { databaseId: 105, headSha: 'e', conclusion: 'success', updatedAt: at(1) },
         { databaseId: 106, headSha: 'f', conclusion: 'failure', updatedAt: at(0.5) },
       ],
-      jobs: { 102: [{ name: 'Tests shard 1', conclusion: 'success' }, { name: 'Tests shard 2', conclusion: 'cancelled' }] },
+      jobs: {
+        102: [
+          { name: 'Tests shard 1', conclusion: 'success' },
+          { name: 'Tests shard 2', conclusion: 'cancelled' },
+        ],
+      },
       artifacts: { 101: ['summary-shard1.txt', 'summary-shard2.txt'], 102: ['summary-shard1.txt'], 104: ['summary-shard1.txt', 'summary-cut.txt'], 106: ['summary-shard1.txt'] },
     })
     // 한 번 조회에 세 실행까지만 본다
@@ -193,9 +216,18 @@ describe('CI 기록 모으기', () => {
     assert.match(t.calls(), /^run list --workflow ci\.yml --branch main --event push --status completed/m)
     // artifact 내려받기는 저장소 gh 캐시를 비우지 않는다(쓰기로 세면 캐시 세대 파일이 생긴다)
     assert.equal(existsSync(join(t.repo, '.orch', 'state', 'gh', 'generation')), false)
-    const before = t.calls().split('\n').filter((line) => line.startsWith('run download')).length
+    const before = t
+      .calls()
+      .split('\n')
+      .filter((line) => line.startsWith('run download')).length
     assert.deepEqual(t.tick().collected, { recorded: [], skipped: [], error: null })
-    assert.equal(t.calls().split('\n').filter((line) => line.startsWith('run download')).length, before)
+    assert.equal(
+      t
+        .calls()
+        .split('\n')
+        .filter((line) => line.startsWith('run download')).length,
+      before,
+    )
   })
 
   test('설정에 workflow 가 없으면 gh 를 부르지 않고 아무것도 하지 않는다(REQ4)', () => {
@@ -219,7 +251,10 @@ describe('보드 항목', () => {
     assert.equal(t.tick().board?.action, 'created')
     assert.equal(t.item()?.status, 'wait')
     assert.deepEqual(t.lines(), [BOARD_FIRST_LINE, 'slow.spec.ts 중앙값 150s (120초 초과)'])
-    assert.deepEqual(t.sent.filter((s) => s.kind === 'TEST-TIMES-SLOW'), [{ kind: 'TEST-TIMES-SLOW', text: `1개, 항목 ${BOARD_ITEM_ID}` }])
+    assert.deepEqual(
+      t.sent.filter((s) => s.kind === 'TEST-TIMES-SLOW'),
+      [{ kind: 'TEST-TIMES-SLOW', text: `1개, 항목 ${BOARD_ITEM_ID}` }],
+    )
     assert.equal(t.tick().board?.action, 'kept')
     assert.equal(t.sent.filter((s) => s.kind === 'TEST-TIMES-SLOW').length, 1)
   })
@@ -273,9 +308,23 @@ describe('보드 항목', () => {
   test('TEST-TIMES-SLOW 를 보내지 못하면 다음 조회가 다시 보낸다', () => {
     const t = setup()
     seed(t.repo, [slowRecord(3), slowRecord(2), slowRecord(1)])
-    assert.throws(() => testTimesTick(t.repo, (kind) => { if (kind === 'TEST-TIMES-SLOW') throw new Error('전송 실패') }, NOW, true), /전송 실패/)
+    assert.throws(
+      () =>
+        testTimesTick(
+          t.repo,
+          (kind) => {
+            if (kind === 'TEST-TIMES-SLOW') throw new Error('전송 실패')
+          },
+          NOW,
+          true,
+        ),
+      /전송 실패/,
+    )
     t.tick()
-    assert.deepEqual(t.sent.filter((s) => s.kind === 'TEST-TIMES-SLOW'), [{ kind: 'TEST-TIMES-SLOW', text: `1개, 항목 ${BOARD_ITEM_ID}` }])
+    assert.deepEqual(
+      t.sent.filter((s) => s.kind === 'TEST-TIMES-SLOW'),
+      [{ kind: 'TEST-TIMES-SLOW', text: `1개, 항목 ${BOARD_ITEM_ID}` }],
+    )
     t.tick()
     assert.equal(t.sent.filter((s) => s.kind === 'TEST-TIMES-SLOW').length, 1)
   })

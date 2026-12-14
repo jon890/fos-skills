@@ -103,7 +103,17 @@ export function load(): Record<string, Json> {
 
 export const step = (text: string, done: boolean): Json => ({ text, done })
 
-export const worker = (role: string, worktree: string, dispatch: string, extra = {}) => ({ role, worktree, dispatch, branch: 'feat/a', pr: null, at: '2026-01-01', status: 'working', endedAt: null, ...extra })
+export const worker = (role: string, worktree: string, dispatch: string, extra = {}) => ({
+  role,
+  worktree,
+  dispatch,
+  branch: 'feat/a',
+  pr: null,
+  at: '2026-01-01',
+  status: 'working',
+  endedAt: null,
+  ...extra,
+})
 
 // 테스트가 가짜 gh 의 상태를 통째로 바꿀 때 쓴다. 다른 파일에서 불러온 let 에는 대입할 수 없다
 export function setStates(value: Record<string, unknown>) {

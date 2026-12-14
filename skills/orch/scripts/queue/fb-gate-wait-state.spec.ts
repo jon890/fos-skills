@@ -24,22 +24,36 @@ function setup(t: TestContext) {
   const portLog = join(tmp, 'port-calls.txt')
   const ghLog = join(tmp, 'gh-calls.txt')
   const state = join(tmp, 'state.json')
-  const env = gitEnv({ ...process.env, ORCH_DIR: undefined, FAKE_STATE: state, FAKE_PORT_CALLS: portLog, FAKE_GH_CALLS: ghLog,
-    GATE_REAL_GIT: '1', MERGE_QUEUE_SLEEP_SCALE: '0' })
+  const env = gitEnv({ ...process.env, ORCH_DIR: undefined, FAKE_STATE: state, FAKE_PORT_CALLS: portLog, FAKE_GH_CALLS: ghLog, GATE_REAL_GIT: '1', MERGE_QUEUE_SLEEP_SCALE: '0' })
   async function gate(fixture: Record<string, unknown>, flags: string[] = ['--wait'], threadsCmd = 'echo 0') {
     writeFileSync(portLog, '')
     writeFileSync(ghLog, '')
-    writeFileSync(state, JSON.stringify({ ...fixture, '1': {
-      state: 'OPEN', headRefOid: head, headRefName: 'feat', baseRefName: 'main', mergeable: 'MERGEABLE',
-      isCrossRepository: false, url: 'https://github.com/test/repo/pull/1',
-      statusCheckRollup: RUNNING, ...fixture['1'] as object,
-    } }))
+    writeFileSync(
+      state,
+      JSON.stringify({
+        ...fixture,
+        '1': {
+          state: 'OPEN',
+          headRefOid: head,
+          headRefName: 'feat',
+          baseRefName: 'main',
+          mergeable: 'MERGEABLE',
+          isCrossRepository: false,
+          url: 'https://github.com/test/repo/pull/1',
+          statusCheckRollup: RUNNING,
+          ...(fixture['1'] as object),
+        },
+      }),
+    )
     const result = await spawnDone([process.execPath, RUNNER, '1', '--repo', dir, '--required', 'Tests', '--threads-cmd', threadsCmd, ...flags], { env })
     assert.equal(readFileSync(ghLog, 'utf8'), '', `머지 전 검사가 gh 실행 파일을 띄웠다:\n${result.stdout}${result.stderr}`)
-    const calls: Call[] = readFileSync(portLog, 'utf8').split('\n').filter(Boolean).map((line) => {
-      const [method, args] = line.split('\t')
-      return { method, args: JSON.parse(args) as unknown[] }
-    })
+    const calls: Call[] = readFileSync(portLog, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [method, args] = line.split('\t')
+        return { method, args: JSON.parse(args) as unknown[] }
+      })
     return { ...result, calls }
   }
   return { dir, gate }
@@ -84,7 +98,10 @@ test('기다릴 때 기준 브랜치 합치기만 따라가고 새 작업 커밋
 test('충돌이면 CI 조회 전에 충돌 파일을 알린다', { skip: !HAS_TOOLS }, async (t) => {
   const { dir, gate } = setup(t)
   git(dir, ['branch', 'feat'])
-  for (const [branch, contents] of [['main', 'base'], ['feat', 'head']]) {
+  for (const [branch, contents] of [
+    ['main', 'base'],
+    ['feat', 'head'],
+  ]) {
     git(dir, ['switch', branch])
     writeFileSync(join(dir, 'conflicting.txt'), contents)
     git(dir, ['add', 'conflicting.txt'])
@@ -142,9 +159,11 @@ for (const [label, stderr] of [
 test('GraphQL 한도는 초기화 시각을 내고 --wait 에서는 다시 조회한다', { skip: !HAS_TOOLS }, async (t) => {
   const { gate } = setup(t)
   const reset = Math.floor(Date.now() / 1000) + 90
-  const fixture = { '1': { statusCheckRollup: PASSED },
+  const fixture = {
+    '1': { statusCheckRollup: PASSED },
     error: { at: 'statusCheckRollup,headRefOid', stderr: 'GraphQL: API rate limit already exceeded', once: true },
-    resources: { core: { remaining: 7, reset: reset + 10 }, graphql: { remaining: 0, reset } } }
+    resources: { core: { remaining: 7, reset: reset + 10 }, graphql: { remaining: 0, reset } },
+  }
   const immediate = await gate(fixture, [])
   assert.equal(immediate.code, 3, immediate.stderr)
   assert.match(immediate.stdout, /^GATE-PENDING 1\n  GitHub API 한도 초과/)
@@ -168,8 +187,7 @@ test('리뷰 스레드와 REST 의 한도 오류를 일반 조회 실패와 구�
   assert.equal(threads.code, 3, threads.stdout + threads.stderr)
   assert.match(threads.stdout, /^GATE-PENDING 1/m)
 
-  const rest = await gate({ ...passed, error: { at: 'repos/test/repo/pulls/1/files?per_page=100',
-    stderr: 'gh: secondary rate limit (HTTP 403)\nRetry-After: 120' } }, [])
+  const rest = await gate({ ...passed, error: { at: 'repos/test/repo/pulls/1/files?per_page=100', stderr: 'gh: secondary rate limit (HTTP 403)\nRetry-After: 120' } }, [])
   assert.equal(rest.code, 3, rest.stdout + rest.stderr)
   assert.match(rest.stdout, /^GATE-PENDING 1\n  .*초기화 시각/m)
   assert.ok(!called(rest.calls, 'checks.rateLimitReset'), '초기화 시각이 오류에 있는데 한도 조회를 했다')

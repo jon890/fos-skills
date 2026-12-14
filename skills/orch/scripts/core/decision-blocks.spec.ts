@@ -23,8 +23,14 @@ describe('결정 블록', () => {
 
   test('선택지와 권장 줄이 모자란 블록은 번호를 붙여 알린다', () => {
     const problems = decisionProblems(`${block('A')}\n결정: B\n- 하나`, noFile)
-    assert.ok(problems.some((p) => p.startsWith('결정 블록 2: `- ` 로 시작하는 선택지 줄이 둘 이상')), problems.join('\n'))
-    assert.ok(problems.some((p) => p.startsWith('결정 블록 2: `권장:` 줄이 정확히 하나')), problems.join('\n'))
+    assert.ok(
+      problems.some((p) => p.startsWith('결정 블록 2: `- ` 로 시작하는 선택지 줄이 둘 이상')),
+      problems.join('\n'),
+    )
+    assert.ok(
+      problems.some((p) => p.startsWith('결정 블록 2: `권장:` 줄이 정확히 하나')),
+      problems.join('\n'),
+    )
   })
 
   test('화면 결정의 시안 파일은 넘긴 판정으로만 확인한다', () => {

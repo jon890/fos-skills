@@ -15,6 +15,6 @@ export function boardRoot(cwd: string): string {
 
 export function defaultBoardPath(cwd: string): string {
   const root = boardRoot(cwd)
-  const paths = BOARD_PATHS.map(path => join(root, path))
-  return paths.find(path => existsSync(path)) ?? paths[0]
+  const paths = BOARD_PATHS.map((path) => join(root, path))
+  return paths.find((path) => existsSync(path)) ?? paths[0]
 }

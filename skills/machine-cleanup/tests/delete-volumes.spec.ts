@@ -32,7 +32,11 @@ function setup(opts: { ryuk?: boolean; dangling?: string[]; fail?: string[]; dow
       ]
   const docker = box.fake('docker', rules)
   const file = (volumes: object[]) => write(join(box.root, 'v.json'), JSON.stringify({ volumes }))
-  const removed = () => docker.calls().filter((c) => c.argv[0] === 'volume' && c.argv[1] === 'rm').map((c) => c.argv)
+  const removed = () =>
+    docker
+      .calls()
+      .filter((c) => c.argv[0] === 'volume' && c.argv[1] === 'rm')
+      .map((c) => c.argv)
   const run = (volumes: object[], args: string[] = []) => box.run('delete_volumes', [file(volumes), ...args])
   return { box, docker, file, removed, run }
 }
@@ -45,7 +49,10 @@ describe('삭제 대상 판정', () => {
     const { removed, run } = setup()
     const done = run([vol(PG, 'postgres')])
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(done.stdout, `## dry-run (변경 없음, 실제 삭제는 --apply)\n대상 종류: postgres, mysql\n[삭제 예정] ${pad('1.0KB')}  ${PG}  docker volume rm (postgres)\n\n## 합계\n   1개 ${pad('1.0KB')}  삭제 예정\n`)
+    assert.equal(
+      done.stdout,
+      `## dry-run (변경 없음, 실제 삭제는 --apply)\n대상 종류: postgres, mysql\n[삭제 예정] ${pad('1.0KB')}  ${PG}  docker volume rm (postgres)\n\n## 합계\n   1개 ${pad('1.0KB')}  삭제 예정\n`,
+    )
     assert.deepEqual(removed(), [])
   })
 
@@ -53,7 +60,10 @@ describe('삭제 대상 판정', () => {
     const { removed, run } = setup()
     const done = run(all, ['--apply'])
     assert.equal(done.code, 0)
-    assert.deepEqual(removed(), [['volume', 'rm', PG], ['volume', 'rm', MY]])
+    assert.deepEqual(removed(), [
+      ['volume', 'rm', PG],
+      ['volume', 'rm', MY],
+    ])
     assert.ok(done.stdout.startsWith('## 실행\n대상 종류: postgres, mysql\n'))
     assert.ok(done.stdout.includes(`[삭제] ${pad('1.0KB')}  ${PG}  (postgres)\n`))
     assert.ok(done.stdout.includes(`[유지] ${pad('1.0KB')}  ${OT}  종류 other 는 --kind 에 없다\n`))
@@ -63,7 +73,10 @@ describe('삭제 대상 판정', () => {
   test('--kind 는 거듭 주거나 여러 값으로 주면 모두 모으고 대상 종류는 postgres, mysql, other 순서로 보인다', () => {
     const { removed, run } = setup()
     const done = run(all, ['--apply', '--kind', 'other', '--kind', 'postgres'])
-    assert.deepEqual(removed(), [['volume', 'rm', PG], ['volume', 'rm', OT]])
+    assert.deepEqual(removed(), [
+      ['volume', 'rm', PG],
+      ['volume', 'rm', OT],
+    ])
     assert.ok(done.stdout.includes('대상 종류: postgres, other\n'))
     const many = setup()
     const multi = many.run(all, ['--kind', 'other', 'mysql'])
@@ -109,7 +122,10 @@ describe('삭제 대상 판정', () => {
     const done = run(all, ['--apply'])
     assert.equal(done.code, 1)
     assert.ok(done.stdout.includes(`[실패] ${pad('1.0KB')}  ${PG}  Error: volume is in use\n`), done.stdout)
-    assert.deepEqual(removed(), [['volume', 'rm', PG], ['volume', 'rm', MY]])
+    assert.deepEqual(removed(), [
+      ['volume', 'rm', PG],
+      ['volume', 'rm', MY],
+    ])
   })
 })
 
@@ -119,7 +135,10 @@ describe('크기 서식', () => {
     const rows = sizes.map((size, i) => vol(String(i).repeat(64), 'postgres', '후보', { size_bytes: size }))
     const { run } = setup({ dangling: rows.map((r) => r.name) })
     const done = run(rows)
-    const got = done.stdout.split('\n').filter((l) => l.startsWith('[삭제 예정]')).map((l) => /^\[삭제 예정\]\s+(\S+)/.exec(l)![1])
+    const got = done.stdout
+      .split('\n')
+      .filter((l) => l.startsWith('[삭제 예정]'))
+      .map((l) => /^\[삭제 예정\]\s+(\S+)/.exec(l)![1])
     assert.deepEqual(got, ['0B', '999B', '1.0KB', '1.2KB', '1.8KB', '1.5MB', '2.5GB', '1.2TB', '12.5KB'])
   })
 
@@ -176,7 +195,14 @@ describe('ryuk 와 docker 상태', () => {
     const { box, docker } = setup()
     const done = box.run('delete_volumes', ['-'], { input: JSON.stringify({ volumes: [vol(PG, 'postgres')] }) })
     assert.equal(done.code, 0)
-    assert.deepEqual(docker.calls().map((c) => c.argv), [['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], ['ps', '--format', '{{.Image}}'], ['volume', 'ls', '-f', 'dangling=true', '-q']])
+    assert.deepEqual(
+      docker.calls().map((c) => c.argv),
+      [
+        ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
+        ['ps', '--format', '{{.Image}}'],
+        ['volume', 'ls', '-f', 'dangling=true', '-q'],
+      ],
+    )
   })
 })
 
@@ -204,7 +230,10 @@ describe('context 와 원격 엔진(REQ2, REQ4)', () => {
     const viaFlag = box.run('delete_volumes', [flagOnly, '--context', 'lab', '--apply'])
     assert.equal(viaFlag.code, 5)
     assert.deepEqual(removes(docker.calls()), [])
-    assert.ok(docker.calls().every((c) => c.argv[0] === 'context'), '엔드포인트를 읽는 호출 말고는 docker 를 부르지 않는다')
+    assert.ok(
+      docker.calls().every((c) => c.argv[0] === 'context'),
+      '엔드포인트를 읽는 호출 말고는 docker 를 부르지 않는다',
+    )
   })
 
   test('DOCKER_HOST 가 원격이고 context 를 안 줬으면 5 이고, 엔드포인트가 비거나 읽히지 않아도 5 나 4 로 닫는다', () => {
@@ -248,7 +277,12 @@ describe('context 와 원격 엔진(REQ2, REQ4)', () => {
     assert.equal(done.code, 0, done.stderr)
     assert.ok(done.stdout.startsWith('## 실행\ncontext: desktop\n'), done.stdout)
     assert.deepEqual(removes(docker.calls()), [['--context', 'desktop', 'volume', 'rm', PG]])
-    assert.ok(docker.calls().slice(1).every((c) => c.argv[0] === '--context' && c.argv[1] === 'desktop'))
+    assert.ok(
+      docker
+        .calls()
+        .slice(1)
+        .every((c) => c.argv[0] === '--context' && c.argv[1] === 'desktop'),
+    )
   })
 
   test('--context 가 조사 파일의 context 와 다르면 docker 를 부르기 전에 2 다', () => {

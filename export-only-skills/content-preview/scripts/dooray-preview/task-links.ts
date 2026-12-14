@@ -15,8 +15,10 @@ const POST_REF = /^[^\s/]+\/\d+(?=\s|$)/u
 const BRACKET = /\\[^\r\n]|[[\]]/gu
 const WORKFLOW = /^(registered|working|closed|backlog)$/
 // 짝을 이룬 백슬래시 뒤에서는 링크를 시작할 수 있다. 대괄호 검사를 위해 표시 글의 원문을 읽는다.
-const INLINE_LINK = /(?<!\\)(?:\\\\)*\[((?:\\[^\r\n]|(?!\]\()[^\\])*?)\]\([ \t\r\n]*(<[^\s<>]+>|[^\s<>()]+)(?:[ \t\r\n]+(?:"((?:\\[^\r\n]|[^"\\])*)"|'((?:\\[^\r\n]|[^'\\])*)'|\(((?:\\[^\r\n]|[^()\\])*)\)))?[ \t\r\n]*\)/gu
-const OTHER_LINK = /^(?:[ \t]*\[(?:\\[^\r\n]|[^[\]\\])+\]:[ \t\r\n]*)(?<reference><[^\s<>]+>|[^\s<>`]+)|(?<anchor><a\b(?:[^>"']|"[^"]*"|'[^']*')*>)|<(?<auto>(?:(?:dooray|https?):)?\/\/[^\s<>]+)>|(?<address>(?:(?:dooray|https?):|(?<![\w:/]))\/\/[^\s<>()[\]"`']+|(?<![\w/])\/(?:project\/tasks|task)\/[^\s<>()[\]"`']+)/gimu
+const INLINE_LINK =
+  /(?<!\\)(?:\\\\)*\[((?:\\[^\r\n]|(?!\]\()[^\\])*?)\]\([ \t\r\n]*(<[^\s<>]+>|[^\s<>()]+)(?:[ \t\r\n]+(?:"((?:\\[^\r\n]|[^"\\])*)"|'((?:\\[^\r\n]|[^'\\])*)'|\(((?:\\[^\r\n]|[^()\\])*)\)))?[ \t\r\n]*\)/gu
+const OTHER_LINK =
+  /^(?:[ \t]*\[(?:\\[^\r\n]|[^[\]\\])+\]:[ \t\r\n]*)(?<reference><[^\s<>]+>|[^\s<>`]+)|(?<anchor><a\b(?:[^>"']|"[^"]*"|'[^']*')*>)|<(?<auto>(?:(?:dooray|https?):)?\/\/[^\s<>]+)>|(?<address>(?:(?:dooray|https?):|(?<![\w:/]))\/\/[^\s<>()[\]"`']+|(?<![\w/])\/(?:project\/tasks|task)\/[^\s<>()[\]"`']+)/gimu
 const HTML_ATTRIBUTE = /\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/gu
 const CHARACTER_REFERENCE = String.raw`&(#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6})|[A-Za-z][A-Za-z0-9]*);`
 const MARKDOWN_ADDRESS = new RegExp(String.raw`\\([\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])|` + CHARACTER_REFERENCE, 'gu')
@@ -39,9 +41,7 @@ function lookupPost(id: string): Lookup {
     const post = JSON.parse(result.stdout) as CliPost | null
     const code = post?.project?.code
     const number = post?.number
-    const fromFields = typeof code === 'string' && (typeof number === 'string' || typeof number === 'number')
-      ? `${code}/${number}`
-      : undefined
+    const fromFields = typeof code === 'string' && (typeof number === 'string' || typeof number === 'number') ? `${code}/${number}` : undefined
     for (const ref of [fromFields, post?.taskNumber]) {
       if (typeof ref !== 'string' || POST_REF.exec(ref)?.[0] !== ref) continue
       return {
@@ -65,7 +65,7 @@ function decodePath(pathname: string): string {
 }
 
 function escapeBrackets(label: string): string {
-  return label.replace(BRACKET, (token) => token === '[' ? '&#91;' : token === ']' ? '&#93;' : token)
+  return label.replace(BRACKET, (token) => (token === '[' ? '&#91;' : token === ']' ? '&#93;' : token))
 }
 
 function labelStart(candidate: string): number {
@@ -202,12 +202,10 @@ function checkBody(md: string, cache: Cache): { errors: string[]; warnings: stri
 
     const ref = typeof post === 'string' ? undefined : post.ref
     const mismatch = shown !== undefined && ref !== undefined && shown !== ref
-    const actualLabel = ref && typeof post !== 'string'
-      ? escapeBrackets(`${ref}${typeof post.subject === 'string' ? ` ${post.subject.replace(/\s+/gu, ' ').trim()}` : ''}`)
-      : undefined
+    const actualLabel = ref && typeof post !== 'string' ? escapeBrackets(`${ref}${typeof post.subject === 'string' ? ` ${post.subject.replace(/\s+/gu, ' ').trim()}` : ''}`) : undefined
     const actualWorkflow = typeof post !== 'string' ? post.workflowClass : undefined
     const workflow = actualWorkflow && WORKFLOW.test(actualWorkflow) ? actualWorkflow : fallbackWorkflow
-    const replacement = shown && !mismatch ? fixedLabel : actualLabel ?? fallbackLabel
+    const replacement = shown && !mismatch ? fixedLabel : (actualLabel ?? fallbackLabel)
     const fix = correctedLink(replacement, internal?.[1] ?? 'ORG_ID', id, workflow)
     if (fixedLabel !== label) errors.push(`오류: 업무 링크 표시 글 "${label}"의 대괄호를 &#91; 과 &#93; 으로 바꾸세요.${fix}`)
     if (inline && !shown) errors.push(`오류: 두레이 업무 링크 표시 글은 프로젝트/업무번호로 시작해야 합니다.${fix}`)

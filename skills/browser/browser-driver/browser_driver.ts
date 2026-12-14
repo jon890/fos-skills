@@ -140,11 +140,12 @@ function run(argv: string[]): number {
 // 명령 하나를 돌리고 종료 코드를 낸다. 오류는 여기서 stderr 로 쓰고 종료 코드로 바꾼다.
 // 처리하지 못한 오류는 Python 의 traceback 처럼 stderr 에 적고 1 이다.
 export function main(argv: string[], runtime?: Runtime): number {
-  if (runtime) return withRuntime(runtime, () => {
-    // CLI의 import 시점처럼 명령 검사보다 먼저 설정 경고를 낸다.
-    configResolution()
-    return main(argv)
-  })
+  if (runtime)
+    return withRuntime(runtime, () => {
+      // CLI의 import 시점처럼 명령 검사보다 먼저 설정 경고를 낸다.
+      configResolution()
+      return main(argv)
+    })
   try {
     return run(argv)
   } catch (error) {

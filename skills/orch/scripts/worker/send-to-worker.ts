@@ -168,7 +168,10 @@ let streamsCaptured = false
 function captureStreams(): void {
   if (streamsCaptured) return
   streamsCaptured = true
-  for (const [stream, key] of [[process.stdout, 'stdout'], [process.stderr, 'stderr']] as const) {
+  for (const [stream, key] of [
+    [process.stdout, 'stdout'],
+    [process.stderr, 'stderr'],
+  ] as const) {
     const write = stream.write.bind(stream) as (...args: unknown[]) => boolean
     stream.write = ((chunk: unknown, ...rest: unknown[]) => {
       const call = calls.getStore()
@@ -182,7 +185,7 @@ function captureStreams(): void {
 }
 
 function rows(value: unknown): Json[] {
-  return Array.isArray(value) ? value.map(value => objectOr(value)) : []
+  return Array.isArray(value) ? value.map((value) => objectOr(value)) : []
 }
 function workerOrcaJson(args: string[]): Json {
   return orcaJsonOrThrow(args, { failure: (message, structured) => new OrcaFailed(message, structured) })
@@ -224,10 +227,7 @@ function runMessages(run: string, checks: string[][]): Json[] {
       noteOnce(`check --run ${run} 이 막혀 inbox 로 읽는다: ${oneLine(e.message)}`)
     }
   }
-  return [
-    ...rows(workerOrcaJson(['orchestration', 'inbox', '--terminal', `run:${run}`, '--limit', '200']).messages),
-    ...rows(workerOrcaJson(['orchestration', 'inbox', '--limit', '200']).messages),
-  ]
+  return [...rows(workerOrcaJson(['orchestration', 'inbox', '--terminal', `run:${run}`, '--limit', '200']).messages), ...rows(workerOrcaJson(['orchestration', 'inbox', '--limit', '200']).messages)]
 }
 
 function noteOnce(text: string): void {
@@ -240,13 +240,16 @@ function noteOnce(text: string): void {
 // reply 할 후보 메시지 id. 앞이 우선이다. heartbeat 는 뒤로 미루고, 답이 보이는 question 은 뺀다.
 function candidates(dispatchId: string, handle: string, kinds?: Set<string>, run?: string): string[] {
   // 질문은 status/heartbeat 에 밀리지 않게 따로 읽는다. 전역 inbox 를 읽지 않는다.
-  const history = run ? runMessages(run, [
-    ['orchestration', 'check', '--run', run, '--all'],
-    ['orchestration', 'check', '--run', run, '--all', '--types', 'question,escalation'],
-    ['orchestration', 'check', '--run', run, '--peek', '--types', 'question,escalation'],
-  ]) : rows(workerOrcaJson(['orchestration', 'inbox', '--limit', '200']).messages)
+  const history = run
+    ? runMessages(run, [
+        ['orchestration', 'check', '--run', run, '--all'],
+        ['orchestration', 'check', '--run', run, '--all', '--types', 'question,escalation'],
+        ['orchestration', 'check', '--run', run, '--peek', '--types', 'question,escalation'],
+      ])
+    : rows(workerOrcaJson(['orchestration', 'inbox', '--limit', '200']).messages)
   const replies = [...new Set([`dispatch:${dispatchId}`, handle].filter(Boolean))].flatMap((terminal) =>
-    rows(workerOrcaJson(['orchestration', 'inbox', '--terminal', terminal, '--limit', '200']).messages))
+    rows(workerOrcaJson(['orchestration', 'inbox', '--terminal', terminal, '--limit', '200']).messages),
+  )
   const messages = [...new Map([...history, ...replies].filter((m) => !run || !m.run_id || m.run_id === run).map((m) => [m.id, m])).values()]
   const fromWorker = (row: Json) => senderOf(row) === `dispatch:${dispatchId}` || (!!handle && senderOf(row) === handle)
   // 같은 thread 에 worker 가 아닌 쪽이 쓴 글이 있으면 그 question 은 이미 답했다
@@ -279,7 +282,11 @@ function candidates(dispatchId: string, handle: string, kinds?: Set<string>, run
 }
 
 function liveHandles(): Set<string> {
-  return new Set(rows(workerOrcaJson(['terminal', 'list']).terminals).map((t) => String(t.handle || '')).filter(Boolean))
+  return new Set(
+    rows(workerOrcaJson(['terminal', 'list']).terminals)
+      .map((t) => String(t.handle || ''))
+      .filter(Boolean),
+  )
 }
 
 // `--from run:<run>` 을 붙여 보내고, consumer_fenced 로 거부되면 빼고 한 번 다시 보낸다. 보낸 메시지 id 를 낸다
@@ -302,7 +309,9 @@ function sendAs(base: string[], run: string): string {
 
 // inbox 에서 본 그 메시지의 종류. 못 찾으면 빈 문자열이다
 function typeOf(msgId: string, run: string): string {
-  const messages = run ? runMessages(run, [['orchestration', 'check', '--run', run, '--all', '--types', 'question,escalation']]) : rows(workerOrcaJson(['orchestration', 'inbox', '--limit', '200']).messages)
+  const messages = run
+    ? runMessages(run, [['orchestration', 'check', '--run', run, '--all', '--types', 'question,escalation']])
+    : rows(workerOrcaJson(['orchestration', 'inbox', '--limit', '200']).messages)
   const row = messages.find((m) => m.id === msgId)
   return String(row?.type ?? '')
 }
@@ -330,21 +339,7 @@ function reply(msgId: string, body: string, run: string, dispatchId: string): st
       }
     }
     if (typeOf(msgId, run) !== 'question') throw e
-    const base = [
-      'orchestration',
-      'send',
-      ...(run ? ['--run', run] : []),
-      '--type',
-      'status',
-      '--thread-id',
-      msgId,
-      '--to',
-      `dispatch:${dispatchId}`,
-      '--subject',
-      answerSubject(body),
-      '--body',
-      body,
-    ]
+    const base = ['orchestration', 'send', ...(run ? ['--run', run] : []), '--type', 'status', '--thread-id', msgId, '--to', `dispatch:${dispatchId}`, '--subject', answerSubject(body), '--body', body]
     const sent = sendAs(base, run)
     out(`fallback: reply 가 ${NO_PANE[0]} 로 거부돼 ${msgId} 스레드에 status answer 로 보냈다 (${sent || 'None'})`)
     return sent
@@ -354,8 +349,8 @@ function reply(msgId: string, body: string, run: string, dispatchId: string): st
 function acknowledgeDecision(id: string, run: string, dispatch: string, handle: string, hold: string): number {
   const lock = join(machineDir(), 'decision-ack-locks', hash(id))
   return withOwnerLock(lock, () => {
-    const replies = [...new Set([`dispatch:${dispatch}`, handle].filter(Boolean))].flatMap((terminal) =>
-      rows(workerOrcaJson(['orchestration', 'inbox', '--terminal', terminal, '--limit', '200']).messages))
+    const replies = [...new Set([`dispatch:${dispatch}`, handle].filter(Boolean))]
+      .flatMap((terminal) => rows(workerOrcaJson(['orchestration', 'inbox', '--terminal', terminal, '--limit', '200']).messages))
       .filter((m) => threadOf(m) === id && m.id !== id && recipientOf(m) && recipientOf(m) !== `run:${run}`)
     if (replies.some((m) => !isDecisionAck(m.body))) return 3
     if (replies.length) return 0
@@ -366,8 +361,11 @@ function acknowledgeDecision(id: string, run: string, dispatch: string, handle: 
       if (e instanceof OrcaFailed && [INACTIVE, ANSWER_CONFLICT, ANSWERED].some((reason) => e.message.includes(reason))) return 3
       throw e
     }
-    try { recordWorkerHold(dispatch, hold) }
-    catch (e) { out(`warning: 메시지는 전달했으나 대기 기록을 갱신하지 못했다: ${oneLine(String(e))}`) }
+    try {
+      recordWorkerHold(dispatch, hold)
+    } catch (e) {
+      out(`warning: 메시지는 전달했으나 대기 기록을 갱신하지 못했다: ${oneLine(String(e))}`)
+    }
     out(`replied: ${id} 에 답했다 (${sent || 'None'})`)
     return 0
   })
@@ -451,7 +449,9 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
   const dispatch = String(receipt.dispatchId || '')
   const task = String(receipt.taskId || '')
   if (!['follow_up', 'reopened'].includes(String(receipt.delivery)) || !dispatch || !task) {
-    out(`note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다: ${JSON.stringify({ delivery: receipt.delivery ?? null, dispatchId: dispatch, taskId: task })}. 중복 전송하지 말고 worker-show 로 확인한다`)
+    out(
+      `note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다: ${JSON.stringify({ delivery: receipt.delivery ?? null, dispatchId: dispatch, taskId: task })}. 중복 전송하지 말고 worker-show 로 확인한다`,
+    )
     return 5
   }
   const repo = prior.worktree || current().cwd
@@ -479,27 +479,51 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
   const launch = {
     ...(inherited?.main_guard ? { main_guard: inherited.main_guard } : {}),
     ...(a.notMain ? { not_main: a.notMain } : inherited?.not_main ? { not_main: inherited.not_main } : {}),
-    dispatch, task, terminal, worktree: prior.worktree, run: run || null, spec: real(a.spec!),
+    dispatch,
+    task,
+    terminal,
+    worktree: prior.worktree,
+    run: run || null,
+    spec: real(a.spec!),
     branch: branchesOf(spec.text)[0] ?? null,
-    ...actual, effective: actual,
+    ...actual,
+    effective: actual,
   }
-  try { recordLaunch(repo, launch) }
-  catch (e) { err(`send-to-worker: 후속 worker 기록을 쓰지 못했다: ${(e as Error).message}`) }
+  try {
+    recordLaunch(repo, launch)
+  } catch (e) {
+    err(`send-to-worker: 후속 worker 기록을 쓰지 못했다: ${(e as Error).message}`)
+  }
   // origin 은 이어 맡기기(lib/worker/continue-worker.ts)가 준 까닭이다. routing 기록이 이 dispatch 를 다시 띄운 것으로 세지 않고 앞 dispatch 에 PR 을 붙인다
-  try { recordHistory(repo, { ...launch, at: new Date().toISOString(), title: spec.title, row: choice.row, retry_of: a.dispatch, ...(a.origin ? { origin: a.origin } : {}) }) }
-  catch (e) { err(`send-to-worker: 후속 worker 이력을 쓰지 못했다: ${(e as Error).message}`) }
+  try {
+    recordHistory(repo, { ...launch, at: new Date().toISOString(), title: spec.title, row: choice.row, retry_of: a.dispatch, ...(a.origin ? { origin: a.origin } : {}) })
+  } catch (e) {
+    err(`send-to-worker: 후속 worker 이력을 쓰지 못했다: ${(e as Error).message}`)
+  }
   try {
     const id = boardIdOf(spec.text)?.id
     if (id) recordStepLaunch(repo, id, dispatch, launch.branch || null, autoStepNumberOf(spec.text))
-  } catch (e) { err(`send-to-worker: 띄운 단계 기록을 남기지 못했다: ${(e as Error).message}`) }
-  try { registerBoard(repo, a.spec!, prior.worktree, '', launch.branch || '', dispatch) }
-  catch (e) { err(`send-to-worker: 보드를 갱신하지 못했다: ${(e as Error).message}`) }
+  } catch (e) {
+    err(`send-to-worker: 띄운 단계 기록을 남기지 못했다: ${(e as Error).message}`)
+  }
   try {
-    await fire('worker-launched', {
-      worker: { task, dispatch, terminal, worktree: prior.worktree, spec: launch.spec },
-      branch: launch.branch, ...actual,
-    }, { repo, base: (defaultBase(repo) || '').replace(/^origin\//, ''), run: run || null, out })
-  } catch (e) { err(`send-to-worker: worker-launched 를 내지 못했다: ${(e as Error).message}`) }
+    registerBoard(repo, a.spec!, prior.worktree, '', launch.branch || '', dispatch)
+  } catch (e) {
+    err(`send-to-worker: 보드를 갱신하지 못했다: ${(e as Error).message}`)
+  }
+  try {
+    await fire(
+      'worker-launched',
+      {
+        worker: { task, dispatch, terminal, worktree: prior.worktree, spec: launch.spec },
+        branch: launch.branch,
+        ...actual,
+      },
+      { repo, base: (defaultBase(repo) || '').replace(/^origin\//, ''), run: run || null, out },
+    )
+  } catch (e) {
+    err(`send-to-worker: worker-launched 를 내지 못했다: ${(e as Error).message}`)
+  }
   out(`FOLLOW-UP ${a.dispatch} ${dispatch} ${task}`)
   return 0
 }
@@ -524,7 +548,12 @@ type Args = {
 
 function parse(argv: string[]): Args | 'help' | null {
   const names = ['dispatch', 'body', 'body-file', 'reply-to', 'fix-pr', 'hold', 'spec', 'note', 'origin', 'run', ...SETTING_KEYS]
-  const options = { ...MAIN_GUARD_OPTIONS, ...Object.fromEntries(names.map((name) => [name, { type: 'string' as const }])), 'no-reply': { type: 'boolean' as const }, help: { type: 'boolean' as const, short: 'h' } }
+  const options = {
+    ...MAIN_GUARD_OPTIONS,
+    ...Object.fromEntries(names.map((name) => [name, { type: 'string' as const }])),
+    'no-reply': { type: 'boolean' as const },
+    help: { type: 'boolean' as const, short: 'h' },
+  }
   let values
   try {
     // `--body "-x"` 처럼 값이 - 로 시작해도 값으로 받는다
@@ -635,22 +664,20 @@ async function send(argv: string[]): Promise<number> {
     run = described.runId || a.run || ''
     if (a.run && described.runId && a.run !== described.runId) out(`note: --run ${a.run} 이 아니라 ${a.dispatch} 가 속한 Run ${described.runId} 로 보낸다`)
     const own = coordinatorRun()
-    const crossRun = current().crossRun = !!run && !!own && own !== run
+    const crossRun = (current().crossRun = !!run && !!own && own !== run)
     if (crossRun) out(`note: ${a.dispatch} 는 다른 Run ${run} 의 worker 다(이 코디네이터는 ${own}). 그 Run 으로 보내고 --from 은 붙이지 않는다`)
     if (decisionAck) return acknowledgeDecision(decisionAck, run, a.dispatch, handle, a.hold ?? DECISION_HOLD)
     if (ACTIVE.has(String(status))) {
       if (!body) {
-        err(
-          `send-to-worker: ${a.dispatch} 는 아직 살아 있어(${pyStr(status)}) --spec 만으로는 보낼 글이 없다. ` +
-            '--body 나 --body-file 을 준다. --spec 은 끝난 dispatch 를 이어 쓸 때만 쓴다',
-        )
+        err(`send-to-worker: ${a.dispatch} 는 아직 살아 있어(${pyStr(status)}) --spec 만으로는 보낼 글이 없다. ` + '--body 나 --body-file 을 준다. --spec 은 끝난 dispatch 를 이어 쓸 때만 쓴다')
         return 2
       }
       if (a.spec) out('note: 살아 있는 dispatch 에는 본문만 보낸다. --spec 은 끝난 dispatch 의 후속 지시에만 쓰므로 무시했다')
       const targets = a.noReply ? [] : a.replyTo ? [a.replyTo] : candidates(a.dispatch, handle, undefined, run)
       if (a.fixPr) {
-        try { holdForFix(described.worktree, a.fixPr, a.dispatch) }
-        catch (e) {
+        try {
+          holdForFix(described.worktree, a.fixPr, a.dispatch)
+        } catch (e) {
           err(`send-to-worker: 수정 요청을 보내기 전에 머지 보류를 걸지 못했다: ${(e as Error).message}`)
           return 1
         }
@@ -672,14 +699,21 @@ async function send(argv: string[]): Promise<number> {
         }
         wake = sent
       }
-      try { recordWorkerHold(a.dispatch, a.hold) }
-      catch (e) { out(`warning: 메시지는 전달했으나 대기 기록을 갱신하지 못했다: ${oneLine(String(e))}`) }
+      try {
+        recordWorkerHold(a.dispatch, a.hold)
+      } catch (e) {
+        out(`warning: 메시지는 전달했으나 대기 기록을 갱신하지 못했다: ${oneLine(String(e))}`)
+      }
       out(`delivered: Orca 가 ${wake} 로 깨운다. 터미널에 입력하지 않았다`)
       return 0
     }
     if (a.spec) {
-      try { spec = followUpSpec(a.spec, described.worktree || current().cwd, a.note?.trim()) }
-      catch (e) { err(`send-to-worker: ${(e as Error).message}`); return 2 }
+      try {
+        spec = followUpSpec(a.spec, described.worktree || current().cwd, a.note?.trim())
+      } catch (e) {
+        err(`send-to-worker: ${(e as Error).message}`)
+        return 2
+      }
       const inherited = readLaunch(described.worktree || current().cwd, a.dispatch)
       if ((described.settings.agent || inherited?.agent || inherited?.effective?.agent) === 'claude') {
         spec.line = copiedWorkerSpecLine(spec.line, a.spec, mainCheckout(described.worktree || current().cwd), described.worktree, (message) => err(`경고: ${message}`))
@@ -722,8 +756,7 @@ async function send(argv: string[]): Promise<number> {
   const { status, handle, worktree, settings } = described
   if (!alive && !a.spec) {
     out(
-      `ended: ${a.dispatch} 가 끝났고(${pyStr(status)}) 터미널도 없다. ` +
-        `후속 지시서를 써서 ${LAUNCH_HINT} --spec <지시서> --worktree ${worktree ? shQuote(worktree) : '<워크트리>'} 로 새로 띄운다`,
+      `ended: ${a.dispatch} 가 끝났고(${pyStr(status)}) 터미널도 없다. ` + `후속 지시서를 써서 ${LAUNCH_HINT} --spec <지시서> --worktree ${worktree ? shQuote(worktree) : '<워크트리>'} 로 새로 띄운다`,
     )
     return 3
   }
@@ -745,10 +778,7 @@ async function send(argv: string[]): Promise<number> {
       out(`send-to-worker: ${e.message}`)
       return 5
     }
-    out(
-      `ended: ${a.dispatch} 가 끝났다(${pyStr(status)}). 닫힌 dispatch 에는 reply 가 가지 않는다. ` +
-        `후속 지시를 지시서로 써서 --spec 으로 다시 부르면 터미널 ${handle} 을 이어 쓴다`,
-    )
+    out(`ended: ${a.dispatch} 가 끝났다(${pyStr(status)}). 닫힌 dispatch 에는 reply 가 가지 않는다. ` + `후속 지시를 지시서로 써서 --spec 으로 다시 부르면 터미널 ${handle} 을 이어 쓴다`)
     return 3
   }
   if (!worktree) {
@@ -760,7 +790,17 @@ async function send(argv: string[]): Promise<number> {
   const originArgs = a.origin ? ['--origin', a.origin, '--continued-from', a.dispatch] : []
   out(`relaunch: 끝난 ${a.dispatch} 의 터미널 ${handle} 에 새 Task 로 띄운다`)
   const code = await passThrough(
-    scriptCommand(launchWorker(), ['--spec', a.spec, '--worktree', worktree, ...runArgs, ...originArgs, ...(a.notMain !== undefined ? ['--not-main', a.notMain] : []), '--', ...(alive ? ['--terminal', handle] : SETTING_KEYS.flatMap(key => a[key] || settings[key] ? [`--${key}`, String(a[key] || settings[key])] : []))]),
+    scriptCommand(launchWorker(), [
+      '--spec',
+      a.spec,
+      '--worktree',
+      worktree,
+      ...runArgs,
+      ...originArgs,
+      ...(a.notMain !== undefined ? ['--not-main', a.notMain] : []),
+      '--',
+      ...(alive ? ['--terminal', handle] : SETTING_KEYS.flatMap((key) => (a[key] || settings[key] ? [`--${key}`, String(a[key] || settings[key])] : []))),
+    ]),
     LAUNCH_MS,
   )
   if (code !== 3) return code === 0 ? 0 : 1
@@ -853,13 +893,15 @@ export async function sendToWorker(args: string[], options: SendOptions): Promis
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
   const cli: Call = { capture: false, short: short(), cwd: process.cwd(), stdout: '', stderr: '', crossRun: false, noted: false }
-  calls.run(cli, () => main(process.argv.slice(2))).then(
-    (code) => {
-      process.exitCode = code
-    },
-    (e: unknown) => {
-      calls.run(cli, () => err(`send-to-worker: ${(e as Error)?.stack ?? String(e)}`))
-      process.exitCode = 1
-    },
-  )
+  calls
+    .run(cli, () => main(process.argv.slice(2)))
+    .then(
+      (code) => {
+        process.exitCode = code
+      },
+      (e: unknown) => {
+        calls.run(cli, () => err(`send-to-worker: ${(e as Error)?.stack ?? String(e)}`))
+        process.exitCode = 1
+      },
+    )
 }

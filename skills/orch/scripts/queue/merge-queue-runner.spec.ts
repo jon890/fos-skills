@@ -21,29 +21,43 @@ import { statefulRun } from '../../tests/fixtures/merge-queue-run.ts'
 test('주입은 비동기 호출 범위에만 남고 실제 실행으로 넘길 수 있다', async () => {
   const left = fakeRun({ probe: [{ stdout: 'left' }] })
   const right = fakeRun({ probe: [{ stdout: 'right' }] })
-  const invoke = (runner: typeof run) => withRun(runner, async () => {
-    await new Promise((resolve) => setImmediate(resolve))
-    return run(['probe']).stdout
-  })
+  const invoke = (runner: typeof run) =>
+    withRun(runner, async () => {
+      await new Promise((resolve) => setImmediate(resolve))
+      return run(['probe']).stdout
+    })
   assert.deepEqual(await Promise.all([invoke(left.run), invoke(right.run)]), ['left', 'right'])
-  const actual = withRun(() => runProcess([process.execPath, '-e', 'process.stdout.write("actual")']), () => run(['probe']))
+  const actual = withRun(
+    () => runProcess([process.execPath, '-e', 'process.stdout.write("actual")']),
+    () => run(['probe']),
+  )
   assert.equal(actual.stdout, 'actual')
   assert.equal(run(['probe']).code, 127)
 })
 
 test('큐를 import 하면 CLI 와 신호 처리기를 실행하지 않는다', () => {
   assert.equal(typeof main, 'function')
-  assert.equal(process.listeners('SIGTERM').some((listener) => listener.name === 'onSignal'), false)
-  assert.equal(process.listeners('SIGINT').some((listener) => listener.name === 'onSignal'), false)
+  assert.equal(
+    process.listeners('SIGTERM').some((listener) => listener.name === 'onSignal'),
+    false,
+  )
+  assert.equal(
+    process.listeners('SIGINT').some((listener) => listener.name === 'onSignal'),
+    false,
+  )
 })
-
 
 const script = fileURLToPath(new URL('./merge_queue.ts', import.meta.url))
 const RUNNER = fileURLToPath(new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url))
 const open = {
-  state: 'OPEN', headRefOid: 'abc', headRefName: 'feat', baseRefName: 'main',
-  url: 'https://git.example.com/owner/repo/pull/1', isCrossRepository: false,
-  mergeable: 'MERGEABLE', statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
+  state: 'OPEN',
+  headRefOid: 'abc',
+  headRefName: 'feat',
+  baseRefName: 'main',
+  url: 'https://git.example.com/owner/repo/pull/1',
+  isCrossRepository: false,
+  mergeable: 'MERGEABLE',
+  statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
 }
 
 for (const example of [
@@ -57,16 +71,24 @@ for (const example of [
     const state = join(dir, 'state.json')
     const log = join(dir, 'calls.txt')
     const env = { ...process.env, FAKE_STATE: state, FAKE_LOG: log }
-    const reset = () => { writeFileSync(state, JSON.stringify(example.state)); writeFileSync(log, '') }
+    const reset = () => {
+      writeFileSync(state, JSON.stringify(example.state))
+      writeFileSync(log, '')
+    }
     const snapshot = () => [readFileSync(state, 'utf8'), readFileSync(log, 'utf8')]
     reset()
     const command = runCommand([bin, ...example.args], { env })
     const expected = snapshot()
     reset()
     const result = statefulRun(true)([example.command, ...example.args], { env })
-    assert.deepEqual({ code: result.code, stdout: result.stdout, stderr: result.stderr }, {
-      code: command.code, stdout: command.stdout, stderr: command.stderr,
-    })
+    assert.deepEqual(
+      { code: result.code, stdout: result.stdout, stderr: result.stderr },
+      {
+        code: command.code,
+        stdout: command.stdout,
+        stderr: command.stderr,
+      },
+    )
     assert.deepEqual(snapshot(), expected)
   })
 }
@@ -84,8 +106,13 @@ for (const [label, fields, args, code, output] of [
     const state = join(dir, 'state.json')
     writeFileSync(state, JSON.stringify({ '1': { ...open, ...fields } }))
     const env = {
-      ...process.env, PATH: `${dir}:${process.env.PATH}`, FAKE_STATE: state,
-      FAKE_LOG: join(dir, 'calls.txt'), FAKE_REMOTE_HEAD: 'abc', MERGE_QUEUE_SLEEP_SCALE: '0', MERGE_QUEUE_FAKE_GIT: '1',
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      FAKE_STATE: state,
+      FAKE_LOG: join(dir, 'calls.txt'),
+      FAKE_REMOTE_HEAD: 'abc',
+      MERGE_QUEUE_SLEEP_SCALE: '0',
+      MERGE_QUEUE_FAKE_GIT: '1',
     }
     if (code === 3) {
       mkdirSync(join(dir, '.orch', 'hooks'), { recursive: true })
@@ -102,7 +129,6 @@ for (const [label, fields, args, code, output] of [
   })
 }
 
-
 test('링크 경로로 직접 실행해도 사용법 오류를 반환한다', (t) => {
   const dir = tempDir('queue-link-', t)
   const linked = join(dir, 'queue.ts')
@@ -113,7 +139,6 @@ test('링크 경로로 직접 실행해도 사용법 오류를 반환한다', (t
     assert.equal(result.stderr, '모르는 옵션: --unknown\n')
   }
 })
-
 
 test('가짜 본문의 예외도 실행 파일처럼 종료 코드와 stderr로 반환한다', { skip: !HAS_TOOLS }, (t) => {
   const dir = tempDir('queue-exception-', t)
@@ -132,10 +157,11 @@ test('가짜 본문의 예외도 실행 파일처럼 종료 코드와 stderr로 
   assert.equal(result.stderr.match(error)?.[0], command.stderr.match(error)?.[0])
 })
 
-
 test('단계 파일을 각각 import 해도 실행 환경과 신호 처리기를 바꾸지 않는다', () => {
   const folder = new URL('./steps/', import.meta.url)
-  const urls = readdirSync(folder).filter((name) => name.endsWith('.ts')).map((name) => new URL(name, folder).href)
+  const urls = readdirSync(folder)
+    .filter((name) => name.endsWith('.ts'))
+    .map((name) => new URL(name, folder).href)
   const code = `
     const before = { cwd: process.cwd(), term: process.listenerCount('SIGTERM'), int: process.listenerCount('SIGINT') }
     for (const url of ${JSON.stringify(urls)}) await import(url)
@@ -180,7 +206,6 @@ for (const [error, kind, conflict, retryable] of [
     assert.ok(calls.some((argv) => argv.join(' ') === 'git worktree prune'))
   })
 }
-
 
 test('준비 단계의 사용법 오류를 결과로 받고 작업 폴더는 유지한다', async (t) => {
   const missing = join(tempDir('queue-missing-repo-', t), 'missing')

@@ -38,12 +38,17 @@ afterEach(() => {
 })
 
 const request = (name: string, cwd = repo): LaunchRequest => ({
-  command: 'launch', spec: join(cwd, `${name}.md`), args: ['--spec', `${name}.md`, '--name', name], cwd,
+  command: 'launch',
+  spec: join(cwd, `${name}.md`),
+  args: ['--spec', `${name}.md`, '--name', name],
+  cwd,
 })
 
 const waitingFiles = (): Waiting[] => {
   const dir = join(process.env.ORCH_MACHINE_DIR!, 'worker-launch', 'waiting')
-  return readdirSync(dir).filter((name) => name.endsWith('.json')).map((name) => JSON.parse(readFileSync(join(dir, name), 'utf8')))
+  return readdirSync(dir)
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => JSON.parse(readFileSync(join(dir, name), 'utf8')))
 }
 
 test('맥 상태가 아닌 이유로 뜨지 못한 앞 요청은 다른 저장소의 차례를 막지 않는다', () => {
@@ -116,7 +121,9 @@ test('다른 실행이 맥 잠금을 쥐었어도 뒤 요청은 먼저 양보하
         if ('id' in result) return { code: 0, stdout: `LAUNCH-QUEUED ${result.id} ${result.reason}`, stderr: '', timedOut: false }
         result.lease?.finish()
         // 자식 프로세스는 결과를 반환할 때 이미 끝난 상태다.
-        await editLaunchWaits(repo, (rows) => { rows[0].claimedIdentity = '끝난 재시도' })
+        await editLaunchWaits(repo, (rows) => {
+          rows[0].claimedIdentity = '끝난 재시도'
+        })
         return { code: 0, stdout: 'LAUNCHED ctx_first /worktree', stderr: '', timedOut: false }
       },
     })
@@ -195,7 +202,10 @@ test('증원 간격으로 대기하면 다음 틱 전에 남은 시간만 기다
     const sleeps: number[] = []
     let attempts = 0
     await retryLaunchWaits(repo, 'run_a', {
-      sleep: async (ms) => { sleeps.push(ms); now += ms },
+      sleep: async (ms) => {
+        sleeps.push(ms)
+        now += ms
+      },
       notify: () => ({ ok: true, id: 'sent' }),
       replay: async (row) => {
         attempts++
@@ -203,7 +213,9 @@ test('증원 간격으로 대기하면 다음 틱 전에 남은 시간만 기다
         const result = await admitLaunch(repo, second, (deps) => reserveWorker({ ...deps, workers: async () => [] }))
         if ('id' in result) return { code: 0, stdout: `LAUNCH-QUEUED ${result.id} ${result.reason}`, stderr: '', timedOut: false }
         result.lease?.finish()
-        await editLaunchWaits(repo, (rows) => { rows[0].claimedIdentity = '끝난 재시도' })
+        await editLaunchWaits(repo, (rows) => {
+          rows[0].claimedIdentity = '끝난 재시도'
+        })
         return { code: 0, stdout: 'LAUNCHED ctx_second /worktree', stderr: '', timedOut: false }
       },
     })
@@ -281,7 +293,9 @@ test('맥이 열려 있으면 한 틱에 여러 건을 등록 순서대로 증�
   const calls: string[] = []
   const sleeps: number[] = []
   await retryLaunchWaits(repo, 'run_a', {
-    sleep: async (ms) => { if (ms > 1000) sleeps.push(ms) },
+    sleep: async (ms) => {
+      if (ms > 1000) sleeps.push(ms)
+    },
     notify: () => ({ ok: true, id: 'sent' }),
     replay: async (row: LaunchWait) => {
       calls.push(row.id)
@@ -315,7 +329,10 @@ test('띄우는 도중 다시 대기로 끝나거나 맥이 닫히면 거기서 
   }
   await retryLaunchWaits(repo, 'run_a', deps)
   assert.deepEqual(calls, [ids[0], ids[1]], '상한으로 다시 대기하면 셋째를 시도하지 않는다')
-  assert.deepEqual(launchWaits(repo).map((row) => row.id), [ids[1], ids[2]])
+  assert.deepEqual(
+    launchWaits(repo).map((row) => row.id),
+    [ids[1], ids[2]],
+  )
 
   let opened = 0
   await retryLaunchWaits(repo, 'run_a', {
@@ -342,11 +359,16 @@ test('30분 대기 알림은 막는 것을 적는다', async () => {
   const a = await admitLaunch(repo, request('a'))
   const b = await admitLaunch(repo, request('b'))
   assert.ok('id' in a && 'id' in b)
-  await editLaunchWaits(repo, (rows) => { for (const row of rows) row.registeredAt = now - WAIT_NOTICE_MS })
+  await editLaunchWaits(repo, (rows) => {
+    for (const row of rows) row.registeredAt = now - WAIT_NOTICE_MS
+  })
   const notices: string[] = []
   await retryLaunchWaits(repo, 'run_a', {
     now: () => now,
-    notify: (_run: string, kind: string, text: string) => { notices.push(`${kind} ${text}`); return { ok: true as const, id: 'sent' } },
+    notify: (_run: string, kind: string, text: string) => {
+      notices.push(`${kind} ${text}`)
+      return { ok: true as const, id: 'sent' }
+    },
   })
   assert.equal(notices.length, 2)
   assert.match(notices[0], new RegExp(`^LAUNCH-WAIT-LONG worker 띄우기 대기 30분 ${a.id} .*\\n막는 것: CPU 여유`))
@@ -362,7 +384,10 @@ test('이번 틱에 띄운 실행은 프로세스가 끝나고 결과 처리가 
   const notices: string[] = []
   await retryLaunchWaits(repo, 'run_a', {
     sleep: async () => {},
-    notify: (_run: string, kind: string, text: string) => { notices.push(`${kind} ${text}`); return { ok: true as const, id: 'sent' } },
+    notify: (_run: string, kind: string, text: string) => {
+      notices.push(`${kind} ${text}`)
+      return { ok: true as const, id: 'sent' }
+    },
     replay: async (row: LaunchWait) => {
       if (row.id !== a.id) return { code: 0, stdout: `LAUNCH-QUEUED ${row.id} 맥 전체 worker 상한 1/1`, stderr: '', timedOut: false }
       // 끝난 프로세스의 선점처럼 남긴다. 결과는 선점을 본 루프가 다음 항목을 보는 동안 늦게 온다
@@ -375,7 +400,10 @@ test('이번 틱에 띄운 실행은 프로세스가 끝나고 결과 처리가 
       return { code: 0, stdout: 'LAUNCHED ctx_a /worktree', stderr: '', timedOut: false }
     },
   })
-  assert.ok(notices.some((line) => line.startsWith(`LAUNCH-WAIT-STARTED ${a.id} `)), notices.join('\n'))
+  assert.ok(
+    notices.some((line) => line.startsWith(`LAUNCH-WAIT-STARTED ${a.id} `)),
+    notices.join('\n'),
+  )
   assert.ok(!notices.some((line) => line.startsWith('LAUNCH-WAIT-UNKNOWN')), notices.join('\n'))
 })
 
@@ -393,7 +421,9 @@ test('다음 항목을 띄우는 사이 앞 실행이 끝나 선점만 남으면
   process.env.ORCH_LAUNCH_WAIT_ID = b.id
   const result = await admitLaunch(repo, request('b'), async () => {
     // 자리를 확인하는 사이 앞 실행이 끝났다. 결과 정리 전이라 선점만 남는다
-    await editLaunchWaits(repo, (rows) => { rows[0].claimedIdentity = '끝난 재시도' })
+    await editLaunchWaits(repo, (rows) => {
+      rows[0].claimedIdentity = '끝난 재시도'
+    })
     return { lease: null }
   })
   assert.ok('reason' in result && result.id === b.id, JSON.stringify(result))

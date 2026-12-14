@@ -25,7 +25,15 @@ test('피드백 버튼은 개수가 있을 때만 보이고 f가 요청문을 �
 const read = (path: string) => readFileSync(new URL('../../../' + path, import.meta.url), 'utf8')
 
 test('오늘 시작 요청문은 보드 갱신, 정리, 감시, 보고, 확인 단계 확인을 담는다', () => {
-  for (const text of ['orch cleanup handoff --apply', 'done 항목은 orch board del --done 으로 비워', 'cleanup-sweep 이 맡는다', 'wait-important', '정할 것은 바로 물어봐', '확인 단계', '사람이 할 확인만']) {
+  for (const text of [
+    'orch cleanup handoff --apply',
+    'done 항목은 orch board del --done 으로 비워',
+    'cleanup-sweep 이 맡는다',
+    'wait-important',
+    '정할 것은 바로 물어봐',
+    '확인 단계',
+    '사람이 할 확인만',
+  ]) {
     assert.ok(START_PROMPT.includes(text), text)
   }
 })
@@ -50,8 +58,14 @@ test('시작과 결정 요청문은 질문 스레드 답장을 안내하고 별�
     assert.match(prompt, /--no-reply/)
   }
   const lines = DECIDE_PROMPT.split('\n')
-  assert.match(lines.find((line) => line.startsWith('4. '))!, /--reply-to <질문 id>/)
-  assert.match(lines.find((line) => line.startsWith('8. '))!, /4번.*스레드/)
+  assert.match(
+    lines.find((line) => line.startsWith('4. '))!,
+    /--reply-to <질문 id>/,
+  )
+  assert.match(
+    lines.find((line) => line.startsWith('8. '))!,
+    /4번.*스레드/,
+  )
 })
 
 test('정할 것 묻기 요청문은 직접 올린 막힘과 Orca 자동 알림을 다루는 방법을 담는다 (docs/features/board-decision-box R7)', () => {
@@ -61,12 +75,27 @@ test('정할 것 묻기 요청문은 직접 올린 막힘과 Orca 자동 알림�
 })
 
 test('오늘 마무리 요청문은 밤새 이어 가기, 대신 결정과 기록, 사람 결정 미루기, 승인 필요한 일 보류, 막힘 처리를 담는다', () => {
-  for (const text of ['자러 갈게', '병렬로', '오늘 내가 정한 원칙과 결정', '근거와 함께 기록', '사람만 정할 수 있는 결정', '결정 필요(decide)', '배경, 선택지, 권장안', '오늘 시작', '머지, 정리, 다음 PR 띄우기', '운영 쓰기와 외부 게시', '아침 목록']) {
+  for (const text of [
+    '자러 갈게',
+    '병렬로',
+    '오늘 내가 정한 원칙과 결정',
+    '근거와 함께 기록',
+    '사람만 정할 수 있는 결정',
+    '결정 필요(decide)',
+    '배경, 선택지, 권장안',
+    '오늘 시작',
+    '머지, 정리, 다음 PR 띄우기',
+    '운영 쓰기와 외부 게시',
+    '아침 목록',
+  ]) {
     assert.ok(NIGHT_PROMPT.includes(text), text)
   }
   assert.match(NIGHT_PROMPT, /orch worker send --dispatch <id> --reply-to <질문 id>/)
   const lines = NIGHT_PROMPT.split('\n')
-  assert.deepEqual(lines.slice(1, 9).map((line) => line.slice(0, 3)), ['1. ', '2. ', '3. ', '4. ', '5. ', '6. ', '7. ', '8. '])
+  assert.deepEqual(
+    lines.slice(1, 9).map((line) => line.slice(0, 3)),
+    ['1. ', '2. ', '3. ', '4. ', '5. ', '6. ', '7. ', '8. '],
+  )
 })
 
 test('오늘 마무리 요청문은 정할 것 묻기를 보내지 않은 대화에서도 막힘과 자동 알림 규칙을 그대로 담는다', () => {

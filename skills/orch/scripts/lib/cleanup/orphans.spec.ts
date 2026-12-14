@@ -57,7 +57,13 @@ test('lsof 가 1 로 끝나고 프로세스 줄 없이 오류만 냈으면(옵�
 
 test('알림 글은 PID, 명령줄, kill 명령을 적고 남은 프로세스가 없으면 비어 있다', () => {
   assert.equal(orphanNote({ ok: true, orphans: [] }), '')
-  const note = orphanNote({ ok: true, orphans: [{ pid: 42, command: 'node server.js', cwd: '/w' }, { pid: 43, command: 'x'.repeat(300), cwd: '/w' }] })
+  const note = orphanNote({
+    ok: true,
+    orphans: [
+      { pid: 42, command: 'node server.js', cwd: '/w' },
+      { pid: 43, command: 'x'.repeat(300), cwd: '/w' },
+    ],
+  })
   assert.match(note, /남은 프로세스 2 개\(부모 없음, 루프는 끄지 않는다\): 42 node server\.js \(끄기: kill 42\); 43 x+… \(끄기: kill 43\)/)
 })
 
@@ -68,7 +74,13 @@ test('실제로 부모를 잃은 sleep 을 그 워크트리의 남은 프로세�
   const started = spawnSync('sh', ['-c', 'sleep 60 >/dev/null 2>&1 & echo $!'], { cwd: dir, encoding: 'utf8' })
   const pid = Number(started.stdout.trim())
   assert.ok(pid > 0, started.stderr)
-  t.after(() => { try { process.kill(pid, 'SIGKILL') } catch { /* 이미 끝났다 */ } })
+  t.after(() => {
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      /* 이미 끝났다 */
+    }
+  })
   const ppid = spawnSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim()
   const found = orphansAt(dir)
   assert.ok(found.ok, found.ok ? '' : found.error)

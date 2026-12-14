@@ -11,7 +11,17 @@ import { importClosure } from '../scripts/remote.ts'
 
 const SKILL = join(import.meta.dirname, '..')
 const REMOTE_SCRIPTS = ['hs_survey.ts', 'hs_delete.ts', 'delete_branches.ts', 'delete_sessions.ts']
-const MAC_ONLY = ['container_runtimes.ts', 'survey_system.ts', 'docker_volumes.ts', 'docker_images.ts', 'colima_trim.ts', 'runtime_reclaim.ts', 'runtime_start.ts', 'survey_docker.ts', 'docker_cleanup.ts']
+const MAC_ONLY = [
+  'container_runtimes.ts',
+  'survey_system.ts',
+  'docker_volumes.ts',
+  'docker_images.ts',
+  'colima_trim.ts',
+  'runtime_reclaim.ts',
+  'runtime_start.ts',
+  'survey_docker.ts',
+  'docker_cleanup.ts',
+]
 
 describe('홈서버에서 도는 스크립트', () => {
   for (const script of REMOTE_SCRIPTS) {
@@ -50,7 +60,10 @@ describe('홈서버 고유 값(REQ11)', () => {
 
   const wordsFile = process.env.MACHINE_CLEANUP_PRIVATE_WORDS
   test('커밋하지 않는 실제 값 목록의 낱말이 없다', { skip: wordsFile ? false : 'MACHINE_CLEANUP_PRIVATE_WORDS 가 없다' }, () => {
-    const words = readFileSync(wordsFile!, 'utf8').split('\n').map((w) => w.trim()).filter(Boolean)
+    const words = readFileSync(wordsFile!, 'utf8')
+      .split('\n')
+      .map((w) => w.trim())
+      .filter(Boolean)
     for (const f of skillFiles()) {
       const text = readFileSync(f, 'utf8')
       for (const w of words) assert.ok(!new RegExp(`(?<![\\w-])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(text), `${relative(SKILL, f)} 에 비공개 낱말이 있다`)

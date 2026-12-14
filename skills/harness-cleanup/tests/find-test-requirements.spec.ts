@@ -43,7 +43,11 @@ describe('테스트가 요구하는 문자열', () => {
     r.file('.github/workflows/readme.md', '## 표본 제목\n')
     r.file('scripts/build.sh', '## 표본 제목\n')
     const done = find(r, '## 표본 제목')
-    const lines = done.stdout.split('\n').filter((l) => l.includes('테스트가 요구')).map((l) => l.split('  ')[1].replace('테스트가 요구: ', '').split(':')[0]).sort()
+    const lines = done.stdout
+      .split('\n')
+      .filter((l) => l.includes('테스트가 요구'))
+      .map((l) => l.split('  ')[1].replace('테스트가 요구: ', '').split(':')[0])
+      .sort()
     assert.deepEqual(lines, ['.github/workflows/b.yaml', '.github/workflows/ci.yml', 'scripts/validate-all.ts', 'scripts/validate.sh', 'tests/data/expected.txt'])
   })
 
@@ -231,7 +235,10 @@ describe('대상 문서를 읽는 테스트 후보', () => {
     r.file('skills/b/tests/reader.spec.ts', `readFileSync('rules.md', 'utf8')`)
     const done = find(r, '없는 문장', '--document', 'skills/a/references/rules.md')
     assert.equal(done.code, 0, done.stderr)
-    const candidates = done.stdout.split('단언 확인: ').slice(1).map((part) => part.split('\n')[0])
+    const candidates = done.stdout
+      .split('단언 확인: ')
+      .slice(1)
+      .map((part) => part.split('\n')[0])
     assert.deepEqual(candidates, ['skills/a/tests/reader.spec.ts'])
     assert.ok(done.stdout.includes('변수만으로 만든 경로는 찾지 못한다.'), done.stdout)
   })
@@ -239,27 +246,29 @@ describe('대상 문서를 읽는 테스트 후보', () => {
   test('다른 스킬이 경로를 이어 읽으면 후보에 포함하고 변수만인 경로는 빼며 한계를 알린다', () => {
     const r = base()
     r.file('export-only-skills/content-preview/SKILL.md', '# 미리보기\n')
-    r.file('skills/orch/tests/structure/docs-contract.spec.ts', `
+    r.file(
+      'skills/orch/tests/structure/docs-contract.spec.ts',
+      `
       const callers = [
         ['content-preview', join(ORCH, '..', '..', 'export-only-skills', 'content-preview', 'SKILL.md'), '\`--kind post\`'],
       ]
       const doc = readFileSync(file, 'utf8')
-    `)
+    `,
+    )
     r.file('skills/c/tests/concat.spec.ts', `readFileSync(root + '/export-only-skills/' + 'content-preview/SKILL.md', 'utf8')`)
     r.file('skills/d/tests/whole.spec.ts', `readFileSync(root + '/export-only-skills/content-preview/SKILL.md', 'utf8')`)
-    r.file('skills/e/tests/template.spec.ts', 'readFileSync(`${root}/export-only-skills/content-preview/SKILL.md`, \'utf8\')')
+    r.file('skills/e/tests/template.spec.ts', "readFileSync(`${root}/export-only-skills/content-preview/SKILL.md`, 'utf8')")
     r.file('skills/f/tests/name-only.spec.ts', `readFileSync('SKILL.md', 'utf8')`)
     r.file('skills/g/tests/variable.spec.ts', `readFileSync(file, 'utf8')`)
     r.file('skills/h/tests/no-read.spec.ts', `join(root, 'export-only-skills', 'content-preview', 'SKILL.md')`)
     const done = find(r, '없는 문장', '--document', 'export-only-skills/content-preview/SKILL.md')
     assert.equal(done.code, 0, done.stderr)
-    const candidates = done.stdout.split('단언 확인: ').slice(1).map((part) => part.split('\n')[0]).sort()
-    assert.deepEqual(candidates, [
-      'skills/c/tests/concat.spec.ts',
-      'skills/d/tests/whole.spec.ts',
-      'skills/e/tests/template.spec.ts',
-      'skills/orch/tests/structure/docs-contract.spec.ts',
-    ])
+    const candidates = done.stdout
+      .split('단언 확인: ')
+      .slice(1)
+      .map((part) => part.split('\n')[0])
+      .sort()
+    assert.deepEqual(candidates, ['skills/c/tests/concat.spec.ts', 'skills/d/tests/whole.spec.ts', 'skills/e/tests/template.spec.ts', 'skills/orch/tests/structure/docs-contract.spec.ts'])
     assert.ok(done.stdout.includes('변수만으로 만든 경로는 찾지 못한다.'), done.stdout)
     assert.ok(!done.stdout.includes('skills/f/'), done.stdout)
     assert.ok(!done.stdout.includes('skills/g/'), done.stdout)
@@ -292,9 +301,7 @@ describe('대상 문서를 읽는 테스트 후보', () => {
 
   test('잘못된 문서 옵션은 종료 코드 2 다', () => {
     const r = base()
-    for (const args of [
-      ['--document'], ['--document', '--loose'], ['--document', 'missing.md'],
-      ['--document', '../outside.md'], ['--document', 'skills/a'],
-    ]) assert.equal(find(r, '문장', ...args).code, 2, args.join(' '))
+    for (const args of [['--document'], ['--document', '--loose'], ['--document', 'missing.md'], ['--document', '../outside.md'], ['--document', 'skills/a']])
+      assert.equal(find(r, '문장', ...args).code, 2, args.join(' '))
   })
 })

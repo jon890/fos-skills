@@ -29,19 +29,43 @@ test('요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령�
   assert.equal(bodyMatchesRequest(`please ${REQUEST}`, [REQUEST]), false)
   assert.equal(bodyMatchesRequest(`${REQUEST} please`, [REQUEST]), false)
   const posts = (command: string) => reviewCommentPosts(command, cwd)
-  assert.deepEqual(posts(`gh pr comment --body '${REQUEST}' 12`).map((post) => ({ pr: post.pr, bodies: post.bodies })), [{ pr: '12', bodies: [REQUEST] }])
-  assert.deepEqual(posts(`gh pr comment 12 --body '${REQUEST}'`).map((post) => post.pr), ['12'])
+  assert.deepEqual(
+    posts(`gh pr comment --body '${REQUEST}' 12`).map((post) => ({ pr: post.pr, bodies: post.bodies })),
+    [{ pr: '12', bodies: [REQUEST] }],
+  )
+  assert.deepEqual(
+    posts(`gh pr comment 12 --body '${REQUEST}'`).map((post) => post.pr),
+    ['12'],
+  )
   const fromFile = posts(`gh pr comment --body-file ${bodyFile} 12`)
-  assert.deepEqual(fromFile.map((post) => post.bodies), [[`${REQUEST}\n`]])
+  assert.deepEqual(
+    fromFile.map((post) => post.bodies),
+    [[`${REQUEST}\n`]],
+  )
   assert.equal(bodyMatchesRequest(fromFile[0].bodies[0], [REQUEST]), true)
   assert.deepEqual(posts(`echo gh pr comment 12 --body '${REQUEST}'`), [])
   assert.deepEqual(posts('gh api repos/o/r/issues/12/comments'), [])
-  assert.deepEqual(posts(`gh api -X POST repos/o/r/issues/12/comments -f body='${REQUEST}'`).map((post) => ({ pr: post.pr, bodies: post.bodies })), [{ pr: '12', bodies: [REQUEST] }])
-  assert.deepEqual(posts(`gh api --method POST repos/o/r/pulls/12/comments -f 'body=${REQUEST}'`).map((post) => post.bodies), [[REQUEST]])
-  assert.deepEqual(posts(`gh api -X POST -fbody='${REQUEST}' https://github.test/repos/o/r/issues/12/comments`).map((post) => post.pr), ['12'])
+  assert.deepEqual(
+    posts(`gh api -X POST repos/o/r/issues/12/comments -f body='${REQUEST}'`).map((post) => ({ pr: post.pr, bodies: post.bodies })),
+    [{ pr: '12', bodies: [REQUEST] }],
+  )
+  assert.deepEqual(
+    posts(`gh api --method POST repos/o/r/pulls/12/comments -f 'body=${REQUEST}'`).map((post) => post.bodies),
+    [[REQUEST]],
+  )
+  assert.deepEqual(
+    posts(`gh api -X POST -fbody='${REQUEST}' https://github.test/repos/o/r/issues/12/comments`).map((post) => post.pr),
+    ['12'],
+  )
   // 메서드를 적지 않아도 필드 인자가 있으면 gh api 는 POST 로 보낸다. GET 을 적으면 댓글을 달지 않는다.
-  assert.deepEqual(posts(`gh api repos/o/r/issues/12/comments -f body='${REQUEST}'`).map((post) => post.pr), ['12'])
-  assert.deepEqual(posts(`gh api repos/o/r/issues/12/comments -fbody='${REQUEST}'`).map((post) => post.pr), ['12'])
+  assert.deepEqual(
+    posts(`gh api repos/o/r/issues/12/comments -f body='${REQUEST}'`).map((post) => post.pr),
+    ['12'],
+  )
+  assert.deepEqual(
+    posts(`gh api repos/o/r/issues/12/comments -fbody='${REQUEST}'`).map((post) => post.pr),
+    ['12'],
+  )
   assert.deepEqual(posts(`gh api -X GET repos/o/r/issues/12/comments -f body='${REQUEST}'`), [])
   // 다른 저장소에 다는 댓글은 그 저장소를 남겨 같은 PR 의 회차를 조회하게 한다.
   const repoOf = (command: string) => posts(command).map((post) => ({ pr: post.pr, repo: post.repo }))
@@ -56,8 +80,14 @@ test('요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령�
   // --input 파일로 보내는 요청 본문도 JSON 의 body 를 읽어 검사한다.
   const inputFile = join(cwd, 'body.json')
   writeFileSync(inputFile, JSON.stringify({ body: REQUEST }))
-  assert.deepEqual(posts(`gh api -X POST repos/o/r/issues/12/comments --input ${inputFile}`).map((post) => ({ pr: post.pr, bodies: post.bodies })), [{ pr: '12', bodies: [REQUEST] }])
-  assert.deepEqual(posts(`gh api repos/o/r/issues/12/comments --input=${inputFile}`).map((post) => post.bodies), [[REQUEST]])
+  assert.deepEqual(
+    posts(`gh api -X POST repos/o/r/issues/12/comments --input ${inputFile}`).map((post) => ({ pr: post.pr, bodies: post.bodies })),
+    [{ pr: '12', bodies: [REQUEST] }],
+  )
+  assert.deepEqual(
+    posts(`gh api repos/o/r/issues/12/comments --input=${inputFile}`).map((post) => post.bodies),
+    [[REQUEST]],
+  )
   const stdinInput = posts('gh api repos/o/r/issues/12/comments --input -')
   assert.equal(stdinInput.length, 1)
   assert.equal(stdinInput[0].uncertain, true)
@@ -65,8 +95,14 @@ test('요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령�
   mkdirSync(join(cwd, 'repo'))
   writeFileSync(join(cwd, 'repo', 'req.txt'), `${REQUEST}\n`)
   const moved = posts('cd repo && gh pr comment 12 --body-file req.txt')
-  assert.deepEqual(moved.map((post) => ({ bodies: post.bodies, cwd: post.cwd })), [{ bodies: [`${REQUEST}\n`], cwd: join(cwd, 'repo') }])
-  assert.deepEqual(posts(`cd ${join(cwd, 'repo')}; gh pr comment 12 --body-file req.txt`).map((post) => post.bodies), [[`${REQUEST}\n`]])
+  assert.deepEqual(
+    moved.map((post) => ({ bodies: post.bodies, cwd: post.cwd })),
+    [{ bodies: [`${REQUEST}\n`], cwd: join(cwd, 'repo') }],
+  )
+  assert.deepEqual(
+    posts(`cd ${join(cwd, 'repo')}; gh pr comment 12 --body-file req.txt`).map((post) => post.bodies),
+    [[`${REQUEST}\n`]],
+  )
   const unknownDir = posts('cd "$DIR" && gh pr comment 12 --body-file req.txt')
   assert.equal(unknownDir.length, 1)
   assert.deepEqual(unknownDir[0].bodies, [])
@@ -82,14 +118,18 @@ test('요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령�
 
 test('재리뷰 상한 댓글 훅을 Bash 훅에 등록한다', () => {
   const config = JSON.parse(readFileSync(new URL('./hooks.json', import.meta.url), 'utf8'))
-  assert.ok(config.hooks.PreToolUse.some((entry: { matcher?: string; hooks?: { command?: string }[] }) =>
-    entry.matcher === 'Bash' && entry.hooks?.some((hook) => hook.command?.includes('block-review-cap-comment.ts'))))
+  assert.ok(
+    config.hooks.PreToolUse.some(
+      (entry: { matcher?: string; hooks?: { command?: string }[] }) => entry.matcher === 'Bash' && entry.hooks?.some((hook) => hook.command?.includes('block-review-cap-comment.ts')),
+    ),
+  )
 })
 
 // 회차는 앞 영수증에 P1 지적이 있던 재리뷰만 센다. 마지막 영수증을 뺀 커밋마다 고친 P1 스레드를 둔다
 function fixedFindings(commits: string[]) {
   return commits.slice(0, -1).map((oid, index) => ({
-    id: `T${index}`, isResolved: true,
+    id: `T${index}`,
+    isResolved: true,
     comments: { nodes: [{ id: `T${index}-c`, author: BOT, createdAt: '2026-01-01T00:00:00Z', body: '![P1 Badge] 고칠 것', originalCommit: { oid } }] },
   }))
 }
@@ -99,7 +139,10 @@ function snapshot(head: string, commits: string[]) {
   const comments = commits.map((oid, index) => receipt(oid, `2026-01-0${index + 1}T00:00:00Z`))
   return {
     pr: { headRefOid: head, state: 'OPEN', isDraft: false, commits: { nodes: commits.map((oid) => ({ commit: { oid } })) } },
-    comments, reviews: [], reviewThreads: fixedFindings(commits), timelineItems: [],
+    comments,
+    reviews: [],
+    reviewThreads: fixedFindings(commits),
+    timelineItems: [],
   }
 }
 
@@ -111,9 +154,12 @@ function harness(t: TestContext, rounds: number) {
   const head = commits[commits.length - 1]
   const orch = join(cwd, '.orch')
   mkdirSync(orch, { recursive: true })
-  writeFileSync(join(orch, 'config.json'), JSON.stringify({
-    queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, request_comment: REQUEST }], max_rounds: 4 } },
-  }))
+  writeFileSync(
+    join(orch, 'config.json'),
+    JSON.stringify({
+      queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, request_comment: REQUEST }], max_rounds: 4 } },
+    }),
+  )
   // GitHub 은 메모리 모델이다(fixtures/github-memory-main.ts). 번호 없는 pr view 는 PR 12 를 고른다
   const memory: MemorySpec = {
     state: { prs: { 12: { headRefOid: head, url: 'https://github.test/o/r/pull/12' } }, reviews: { 12: snapshot(head, commits) } },
@@ -121,7 +167,7 @@ function harness(t: TestContext, rounds: number) {
   }
   const callsFile = join(cwd, 'memory-calls')
   // 마지막 실행에서 메모리 모델이 받은 GitHub 호출(`<메서드> <인자>` 줄)
-  const gh = { calls: () => existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split('\n').filter(Boolean) : [] }
+  const gh = { calls: () => (existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split('\n').filter(Boolean) : []) }
   const orca = fakeBin(cwd, 'orca', [
     { args: ['worker-list'], stdout: JSON.stringify({ ok: true, result: { workers: [{ agentTerminalHandle: HANDLE, dispatchId: 'ctx', runId: 'run' }], page: {}, scope: { source: 'all' } } }) },
     { code: 1, stderr: 'unexpected orca' },
@@ -134,8 +180,7 @@ function invoke(command: string, bin: Bin, handle: string | null = HANDLE) {
   const ghArgv = join(bin.cwd, 'gh-argv')
   writeFileSync(memoryFile, JSON.stringify(bin.memory))
   rmSync(join(bin.cwd, 'memory-calls'), { force: true })
-  const env: NodeJS.ProcessEnv = { ...process.env, ORCA: bin.orca.path, ORCH_DIR: bin.orch,
-    GITHUB_MEMORY: memoryFile, GITHUB_MEMORY_CALLS: join(bin.cwd, 'memory-calls'), FAKE_GH_CALLS: ghArgv }
+  const env: NodeJS.ProcessEnv = { ...process.env, ORCA: bin.orca.path, ORCH_DIR: bin.orch, GITHUB_MEMORY: memoryFile, GITHUB_MEMORY_CALLS: join(bin.cwd, 'memory-calls'), FAKE_GH_CALLS: ghArgv }
   if (handle) env.ORCA_TERMINAL_HANDLE = handle
   else delete env.ORCA_TERMINAL_HANDLE
   const result = spawnSync(process.execPath, [RUNNER, fileURLToPath(HOOK)], {
@@ -155,7 +200,10 @@ test('훅은 상한에 닿은 PR의 요청 댓글을 막는다', (t) => {
   assert.equal(output.permissionDecision, 'deny')
   assert.match(output.permissionDecisionReason, /재리뷰 4\/4회차가 상한에 닿았다/)
   assert.match(output.permissionDecisionReason, /ask 로 넘기고/)
-  assert.ok(bin.gh.calls().some((call) => call.startsWith('pulls.reviews ')), bin.gh.calls().join('\n'))
+  assert.ok(
+    bin.gh.calls().some((call) => call.startsWith('pulls.reviews ')),
+    bin.gh.calls().join('\n'),
+  )
 })
 
 test('훅은 다른 저장소에 다는 요청 댓글이면 그 저장소의 PR 회차를 조회한다', (t) => {

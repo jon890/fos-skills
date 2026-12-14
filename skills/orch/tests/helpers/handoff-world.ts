@@ -24,7 +24,9 @@ export const B = { id: 'env-b', name: '회사 맥', environment: 'mac-b', coordi
 export const SUMMARY = '맡음 판정과 보드 표시를 끝냈다. 다음은 인계 명령의 실패 처리다.'
 
 const roots: string[] = []
-after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
+after(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true })
+})
 
 export type Mac = { repo: string; board: string; env: NodeJS.ProcessEnv }
 export type World = { root: string; a: Mac; b: Mac; gh: string; box: string; worktree: string }
@@ -58,13 +60,26 @@ export function world(): World {
     const board = join(repo, '.orch', 'board.json')
     writeFileSync(board, JSON.stringify({ items: [] }))
     const env: NodeJS.ProcessEnv = {
-      ...process.env, GH: join(root, 'no-gh'), ORCA: orcaBin, GITHUB_ISSUES_STATE: gh, FAKE_ORCA_BOX: box, FAKE_ORCA_ENV: self.environment, FAKE_ORCA_SELF: self.coordinator, FAKE_ORCA_DEVICE: self.device,
-      ORCH_MULTI_MAC_POLICY: policy, ORCH_OUTPUT: 'short', ORCH_PRIVATE_WORDS: join(root, 'words.txt'), GIT_SSH_COMMAND: ssh,
+      ...process.env,
+      GH: join(root, 'no-gh'),
+      ORCA: orcaBin,
+      GITHUB_ISSUES_STATE: gh,
+      FAKE_ORCA_BOX: box,
+      FAKE_ORCA_ENV: self.environment,
+      FAKE_ORCA_SELF: self.coordinator,
+      FAKE_ORCA_DEVICE: self.device,
+      ORCH_MULTI_MAC_POLICY: policy,
+      ORCH_OUTPUT: 'short',
+      ORCH_PRIVATE_WORDS: join(root, 'words.txt'),
+      GIT_SSH_COMMAND: ssh,
       // 넘김 장부는 머신 폴더에 쓴다. 맥마다 따로 둔다
       ORCH_MACHINE_DIR: join(root, `${name}-machine`),
       // 이 PC 의 실제 머신 설정을 읽지 않게 한다. 사람 없는 인스턴스 테스트만 이 파일을 쓴다
       ORCH_MACHINE_CONFIG: join(root, `${name}-machine-config.json`),
-      GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
+      GIT_AUTHOR_NAME: 't',
+      GIT_AUTHOR_EMAIL: 't@example.com',
+      GIT_COMMITTER_NAME: 't',
+      GIT_COMMITTER_EMAIL: 't@example.com',
     }
     for (const key of ['ORCA_TERMINAL_HANDLE', 'ORCH_DIR', 'GITHUB_ISSUES_LOGIN', 'FAKE_ORCA_FAIL', 'GIT_DIR']) delete env[key]
     return { repo, board, env }
@@ -87,7 +102,8 @@ export function world(): World {
   return { root, a, b, gh, box, worktree }
 }
 
-export const handoff = (mac: Mac, ...args: string[]) => spawnSync(process.execPath, viaMemory(SCRIPT, ...args, '--repo', mac.repo, '--board', mac.board), { cwd: mac.repo, env: mac.env, encoding: 'utf8' })
+export const handoff = (mac: Mac, ...args: string[]) =>
+  spawnSync(process.execPath, viaMemory(SCRIPT, ...args, '--repo', mac.repo, '--board', mac.board), { cwd: mac.repo, env: mac.env, encoding: 'utf8' })
 export const send = (w: World, extra: NodeJS.ProcessEnv = {}, summary = SUMMARY) => handoff({ ...w.a, env: { ...w.a.env, ...extra } }, 'feat-a', '--on', B.environment, '--summary', summary)
 export const syncB = (w: World, extra: NodeJS.ProcessEnv = {}) => handoff({ ...w.b, env: { ...w.b.env, ...extra } }, '--sync', '--run', 'run_b')
 export const syncA = (w: World) => handoff(w.a, '--sync', '--run', 'run_a')
@@ -97,11 +113,13 @@ export const box = (w: World) => JSON.parse(readFileSync(w.box, 'utf8')).message
 export const ok = (done: ReturnType<typeof spawnSync>) => assert.equal(done.status, 0, `${done.stdout}${done.stderr}`)
 export const holder = (w: World) => judgeClaims(issue(w).comments, () => true)
 
-
 // 두 맥이 서로를 환경과 장치 이름으로 알아보게 머신 정책을 바꾼다(match: "environment")
 export function byEnvironment(w: World): void {
   const policy = (self: typeof A, peer: typeof A) => ({
-    version: 1, role: 'personal', owner: 'jon890', self: { id: self.id, name: self.name },
+    version: 1,
+    role: 'personal',
+    owner: 'jon890',
+    self: { id: self.id, name: self.name },
     peers: [{ id: peer.id, names: [peer.environment], addresses: [], devices: [peer.device] }],
     repos: [{ repo: 'jon890/fos-skills', peer: peer.id, match: 'environment' }],
   })
@@ -109,8 +127,10 @@ export function byEnvironment(w: World): void {
   writeFileSync(w.b.env.ORCH_MULTI_MAC_POLICY!, JSON.stringify(policy(B, A)))
 }
 
-export const rawBox = (w: World) => JSON.parse(readFileSync(w.box, 'utf8')) as { next: number; messages: Array<{ id: string; to: string; target?: string; subject: string; body: string }>; workers?: unknown[]; closed?: string[] }
-export const peerConfig = (mac: Mac) => JSON.parse(readFileSync(join(mac.repo, '.orch', 'peer-boundary.json'), 'utf8')) as { peers?: Array<{ id: string; coordinator: string }>; peer?: { coordinator: string } }
+export const rawBox = (w: World) =>
+  JSON.parse(readFileSync(w.box, 'utf8')) as { next: number; messages: Array<{ id: string; to: string; target?: string; subject: string; body: string }>; workers?: unknown[]; closed?: string[] }
+export const peerConfig = (mac: Mac) =>
+  JSON.parse(readFileSync(join(mac.repo, '.orch', 'peer-boundary.json'), 'utf8')) as { peers?: Array<{ id: string; coordinator: string }>; peer?: { coordinator: string } }
 export const orcaSend = (mac: Mac, on: string, to: string, text: { subject: string; body: string }, extra: NodeJS.ProcessEnv = {}) =>
   spawnSync(mac.env.ORCA!, ['orchestration', 'send', '--on', on, '--to', to, '--subject', text.subject, '--body', text.body, '--json'], { env: { ...mac.env, ...extra }, encoding: 'utf8' })
 export const notifyAddress = (mac: Mac, terminal: string, extra: NodeJS.ProcessEnv = {}) =>
@@ -129,7 +149,11 @@ export function handedOver(): World & { wtB: string } {
   }
   run(w.b.repo, 'fetch', '-q', 'origin', 'feat/x')
   run(w.b.repo, 'worktree', 'add', '-q', '-b', 'feat/x', wtB, 'FETCH_HEAD')
-  const added = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', BOARD, 'worker-add', 'issue-7', 'impl', '--worktree', 'wt-b', '--branch', 'feat/x', '--dispatch', 'ctx_1', '--file', w.b.board], { env: w.b.env, encoding: 'utf8' })
+  const added = spawnSync(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', BOARD, 'worker-add', 'issue-7', 'impl', '--worktree', 'wt-b', '--branch', 'feat/x', '--dispatch', 'ctx_1', '--file', w.b.board],
+    { env: w.b.env, encoding: 'utf8' },
+  )
   assert.equal(added.status, 0, added.stderr)
   const raw = rawBox(w)
   writeFileSync(w.box, JSON.stringify({ ...raw, workers: [{ dispatchId: 'ctx_1', dispatchStatus: 'running', agentTerminalHandle: 'term_worker' }] }))
@@ -144,5 +168,10 @@ export function pullAsked(w: World): void {
   }
 }
 export const giveBack = (w: World, ...args: string[]) => (pullAsked(w), handoff(w.b, 'issue-7', '--return', ...args))
-export const remoteLog = (w: World) => spawnSync('git', ['log', '-1', '--format=%s', 'FETCH_HEAD'], { cwd: (spawnSync('git', ['fetch', '-q', 'origin', 'feat/x'], { cwd: w.a.repo, env: w.a.env }), w.a.repo), env: w.a.env, encoding: 'utf8' }).stdout.trim()
+export const remoteLog = (w: World) =>
+  spawnSync('git', ['log', '-1', '--format=%s', 'FETCH_HEAD'], {
+    cwd: (spawnSync('git', ['fetch', '-q', 'origin', 'feat/x'], { cwd: w.a.repo, env: w.a.env }), w.a.repo),
+    env: w.a.env,
+    encoding: 'utf8',
+  }).stdout.trim()
 export const ledger = (mac: Mac) => JSON.parse(readFileSync(join(mac.env.ORCH_MACHINE_DIR!, 'distribute', 'ledger.json'), 'utf8')).rows as Array<{ endReason?: string }>

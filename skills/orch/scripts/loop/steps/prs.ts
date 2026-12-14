@@ -34,7 +34,17 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
     const login = isObject(pr.author) && typeof pr.author.login === 'string' ? pr.author.login : ''
     const text = (value: unknown) => (typeof value === 'string' ? value : '')
     if (!login || !isOwnPr({ author: { login } }, authors.get(host) ?? [])) {
-      if (login) others.push({ number: pr.number as number, author: login, branch: text(pr.headRefName), head: text(pr.headRefOid), draft: pr.isDraft === true, createdAt: text(pr.createdAt), updatedAt: text(pr.updatedAt), url })
+      if (login)
+        others.push({
+          number: pr.number as number,
+          author: login,
+          branch: text(pr.headRefName),
+          head: text(pr.headRefOid),
+          draft: pr.isDraft === true,
+          createdAt: text(pr.createdAt),
+          updatedAt: text(pr.updatedAt),
+          url,
+        })
       continue
     }
     mine.push({

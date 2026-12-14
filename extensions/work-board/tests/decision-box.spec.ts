@@ -6,33 +6,61 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  alertNoteText, autoAlertKind, ciPassed, errorSummary, idleStepMinutes, marksArgv, mergingIds, parseMarks, parseQuestions, queryQuestions, spanText, statusLine, stepRows, workerNoneText, workerNotes,
+  alertNoteText,
+  autoAlertKind,
+  ciPassed,
+  errorSummary,
+  idleStepMinutes,
+  marksArgv,
+  mergingIds,
+  parseMarks,
+  parseQuestions,
+  queryQuestions,
+  spanText,
+  statusLine,
+  stepRows,
+  workerNoneText,
+  workerNotes,
 } from '../hooks/register.js'
 
 type Json = Record<string, unknown>
 
 const RUN = 'r'
 const ask = (id: string, type: string, at: string, extra: Json = {}): Json => ({
-  id, type, run_id: RUN, to_handle: 'run:' + RUN, from_handle: 'structworker_w', thread_id: id, created_at: at,
-  payload: JSON.stringify({ dispatchId: 'open' }), ...extra,
-})
-const stop = (id: string, at: string, reason = 'finished') => ask(id, 'escalation', at, {
-  subject: 'Worker stopped without reporting', body: 'Worker structworker_w ended its turn without sending worker_done',
-  payload: JSON.stringify({ dispatchId: 'open', handle: 'structworker_w', stopReason: reason }),
-})
-const chatError = (id: string, at: string, extra: Json = {}) => ask(id, 'escalation', at, {
-  subject: 'Agent hit an error: Claude hit its session limit.',
-  body: 'Worker structworker_w hit an error while running task "x".\nError: Claude hit its session limit.',
-  payload: JSON.stringify({ dispatchId: 'open', handle: 'structworker_w', failureKind: 'usageLimitReached',
-    error: 'Claude hit its session limit.', detail: "You've hit your 5-hour limit · resets 8:50pm (Asia/Seoul)" }),
+  id,
+  type,
+  run_id: RUN,
+  to_handle: 'run:' + RUN,
+  from_handle: 'structworker_w',
+  thread_id: id,
+  created_at: at,
+  payload: JSON.stringify({ dispatchId: 'open' }),
   ...extra,
 })
+const stop = (id: string, at: string, reason = 'finished') =>
+  ask(id, 'escalation', at, {
+    subject: 'Worker stopped without reporting',
+    body: 'Worker structworker_w ended its turn without sending worker_done',
+    payload: JSON.stringify({ dispatchId: 'open', handle: 'structworker_w', stopReason: reason }),
+  })
+const chatError = (id: string, at: string, extra: Json = {}) =>
+  ask(id, 'escalation', at, {
+    subject: 'Agent hit an error: Claude hit its session limit.',
+    body: 'Worker structworker_w hit an error while running task "x".\nError: Claude hit its session limit.',
+    payload: JSON.stringify({
+      dispatchId: 'open',
+      handle: 'structworker_w',
+      failureKind: 'usageLimitReached',
+      error: 'Claude hit its session limit.',
+      detail: "You've hit your 5-hour limit · resets 8:50pm (Asia/Seoul)",
+    }),
+    ...extra,
+  })
 const answer = (thread: string) => ({ id: 'a-' + thread, type: 'status', run_id: RUN, thread_id: thread, from_handle: 'term_c', to_handle: 'dispatch:open' })
 
 // check 는 rows, inbox 는 replies 를 내는 가짜 $ 다
 function fake(rows: Json[], replies: Json[] = []) {
-  return { process: { run: async (argv: string[]) => ({ exitCode: 0, stderr: '',
-    stdout: JSON.stringify({ messages: argv.includes('check') ? rows : replies }) }) } }
+  return { process: { run: async (argv: string[]) => ({ exitCode: 0, stderr: '', stdout: JSON.stringify({ messages: argv.includes('check') ? rows : replies }) }) } }
 }
 const ACTIVE = [{ id: 'open', terminal: 'structworker_w' }]
 const ids = (list: Json[]) => list.map((m) => m.id)
@@ -57,7 +85,10 @@ test('결정 필요 상자에는 worker 의 question 과 직접 보낸 escalatio
   ]
   const result = await queryQuestions(fake(rows), RUN, ACTIVE)
   // 같은 worker 의 질문과 막힘은 늦은 하나로 묶인다. 더 늦은 자동 알림이 그것을 가리지 않는다
-  assert.deepEqual(result.questions.map((q: Json) => [q.id, q.repeats]), [['msg_e1', 1]])
+  assert.deepEqual(
+    result.questions.map((q: Json) => [q.id, q.repeats]),
+    [['msg_e1', 1]],
+  )
   assert.deepEqual(ids(result.alerts), ['msg_stop_aa', 'msg_chaterr_bb'])
 })
 
@@ -117,10 +148,18 @@ test('턴 종료 알림은 앞선 상태 보고와 관계없이 실제 질문을
 test('턴 종료 알림뿐이면 worker 답변 기록을 읽지 않는다', async () => {
   const finished = stop('msg_stop_aa', '2026-11-02T10:00:00Z')
   const source = fake([finished])
-  const result = await queryQuestions({ process: { run: async (argv: string[]) => {
-    assert.ok(argv.includes('check'), argv.join(' '))
-    return source.process.run(argv)
-  } } }, RUN, ACTIVE)
+  const result = await queryQuestions(
+    {
+      process: {
+        run: async (argv: string[]) => {
+          assert.ok(argv.includes('check'), argv.join(' '))
+          return source.process.run(argv)
+        },
+      },
+    },
+    RUN,
+    ACTIVE,
+  )
   assert.deepEqual(result.questions, [])
   assert.deepEqual(result.asking, [])
 })
@@ -167,7 +206,8 @@ test('멈춤 보고는 이유마다 worker 줄 글이 되고, 턴만 끝낸 것�
 test('오류 요약은 분류어이고, 분류하지 못하면 오류 첫 줄이다 (R5)', () => {
   assert.equal(errorSummary(chatError('msg_chaterr_1', '2026-11-02T11:00:00Z')), '계정 한도')
   const capacity = chatError('msg_chaterr_2', '2026-11-02T11:00:00Z', {
-    payload: JSON.stringify({ dispatchId: 'open', error: 'Selected model is at capacity. Please try a different model.' }) })
+    payload: JSON.stringify({ dispatchId: 'open', error: 'Selected model is at capacity. Please try a different model.' }),
+  })
   assert.equal(errorSummary(capacity), '모델 용량 부족')
   const weekly = chatError('msg_chaterr_3', '2026-11-02T11:00:00Z', { payload: { error: "You've hit your weekly limit" } })
   assert.equal(errorSummary(weekly), '계정 한도')
@@ -196,7 +236,10 @@ test('같은 worker 의 오류는 늦은 하나로 묶고, 답을 기다리는 w
   // 입력을 기다리는 멈춤 보고는 상자에 없고 worker 줄 글이 된다
   const waitingPrompt = await queryQuestions(fake([stop('msg_stop_np', '2026-11-02T11:00:00Z', 'needs-input')]), RUN, ACTIVE)
   assert.deepEqual(waitingPrompt.questions, [])
-  assert.deepEqual(waitingPrompt.notes.map((n: Json) => n.text), ['입력 대기'])
+  assert.deepEqual(
+    waitingPrompt.notes.map((n: Json) => n.text),
+    ['입력 대기'],
+  )
   // 턴만 끝낸 멈춤 보고만 남으면 답을 기다리는 것이 아니다
   assert.deepEqual((await queryQuestions(fake([stop('msg_stop_aa', '2026-11-02T09:00:00Z')]), RUN, ACTIVE)).asking, [])
   // 오류로 멈춘 보고(errored)는 루프처럼 답을 기다리는 것이다
@@ -221,7 +264,10 @@ test('CI 를 통과한 PR 의 worker 만 머지를 기다린다. 판정은 루�
   assert.equal(ciPassed(pr({ pending: 1 })), false)
   assert.equal(ciPassed(pr({ fail: 1, failed: ['claude-review'] })), false)
   assert.equal(ciPassed(pr({ pass: 0 })), false)
-  const workers = [{ id: 'd1', worktree: 'wt-a' }, { id: 'd2', worktree: 'wt-b' }]
+  const workers = [
+    { id: 'd1', worktree: 'wt-a' },
+    { id: 'd2', worktree: 'wt-b' },
+  ]
   assert.deepEqual(mergingIds(workers, [pr({})]), ['d1'])
   assert.deepEqual(mergingIds(workers, [pr({ fail: 1 })]), [])
   assert.deepEqual(mergingIds(workers, []), [])
@@ -230,8 +276,20 @@ test('CI 를 통과한 PR 의 worker 만 머지를 기다린다. 판정은 루�
 
 test('판정 명령의 인자와 출력 읽기 (R4)', () => {
   assert.deepEqual(marksArgv('/p/worker-marks.ts', '/repo', 'r', ['d1', 't1'], ['d2'], true), [
-    'node', '--disable-warning=ExperimentalWarning', '/p/worker-marks.ts', '--repo', '/repo', '--run', 'r',
-    '--asking', 'd1', '--asking', 't1', '--merging', 'd2', '--questions-unknown',
+    'node',
+    '--disable-warning=ExperimentalWarning',
+    '/p/worker-marks.ts',
+    '--repo',
+    '/repo',
+    '--run',
+    'r',
+    '--asking',
+    'd1',
+    '--asking',
+    't1',
+    '--merging',
+    'd2',
+    '--questions-unknown',
   ])
   assert.deepEqual(marksArgv('/p/w.ts', '/repo', '', [], [], false), ['node', '--disable-warning=ExperimentalWarning', '/p/w.ts', '--repo', '/repo'])
   const out = { settings: { idleMin: 30, exited: true }, workers: [{ dispatch: 'd1', reason: 'idle', idleMin: 45 }], error: null }
@@ -245,7 +303,17 @@ test('판정 명령의 인자와 출력 읽기 (R4)', () => {
 test('doing 항목의 끝나지 않은 단계가 stepAt 부터 idle_min 넘게 worker 없이 남으면 경과 분을 낸다 (R6)', () => {
   const at = Date.parse('2026-11-02T12:00:00+09:00')
   const ago = (minutes: number) => new Date(at - minutes * 60_000).toISOString()
-  const item = (extra: Json) => ({ id: 'a', status: 'doing', worktree: 'wt-a', next: [{ text: '1. 구현', done: true }, { text: '2. 리뷰', done: false }], stepAt: ago(40), ...extra })
+  const item = (extra: Json) => ({
+    id: 'a',
+    status: 'doing',
+    worktree: 'wt-a',
+    next: [
+      { text: '1. 구현', done: true },
+      { text: '2. 리뷰', done: false },
+    ],
+    stepAt: ago(40),
+    ...extra,
+  })
   const minutes = (value: Json, idleMin = 30) => idleStepMinutes(value, stepRows(value), at, idleMin)
   assert.equal(minutes(item({})), 40)
   assert.equal(minutes(item({ status: 'wait' })), null)

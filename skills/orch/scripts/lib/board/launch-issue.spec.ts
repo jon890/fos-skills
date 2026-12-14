@@ -75,7 +75,10 @@ test('지시서의 이슈 줄을 다른 쪽이 맡았으면 준비가 거절되�
   const f = issueFixture({ gh: { issues: { [`${SLUG}#7`]: { title: '있던 이슈', comments: [{ id: 1, ...claimMarker('jon890', PEER) }], assignees: [], state: 'open' } } } })
   const prepared = await inEnv(f, () => prepareIssue(f.repo, input(f, { ref: '7' })))
   assert.equal(prepared.ok, false)
-  assert.ok(prepared.lines.some((line) => line.startsWith('CLAIM-REFUSED feat-a ')), prepared.lines.join('\n'))
+  assert.ok(
+    prepared.lines.some((line) => line.startsWith('CLAIM-REFUSED feat-a ')),
+    prepared.lines.join('\n'),
+  )
   assert.equal(boardItems(f)[0].issue, undefined)
 })
 
@@ -98,7 +101,10 @@ test('스펙이 기본 브랜치에 아직 없으면 띄울 때 만들지 않고
 test('지시서가 항목 id 를 정하지 않으면 같은 기능 폴더의 열린 항목으로 보고 설정 전 항목에는 만들지 않는다', async () => {
   const f = issueFixture()
   const prepared = await inEnv(f, () => prepareIssue(f.repo, input(f, { item: null })))
-  assert.ok(prepared.lines.some((line) => line.startsWith('ISSUE-BASELINE ')), prepared.lines.join('\n'))
+  assert.ok(
+    prepared.lines.some((line) => line.startsWith('ISSUE-BASELINE ')),
+    prepared.lines.join('\n'),
+  )
   assert.equal(prepared.issue, null)
   assert.equal(creates(f).length, 0)
 })

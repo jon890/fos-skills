@@ -15,11 +15,17 @@ export function recordAccountSwitch(repo: string, row: AccountSwitch): void {
 
 export function accountSwitches(repo: string): AccountSwitch[] {
   let text: string
-  try { text = readFileSync(join(pathOf('state', repo), FILE), 'utf8') } catch { return [] }
-  return text.split('\n').flatMap(line => {
+  try {
+    text = readFileSync(join(pathOf('state', repo), FILE), 'utf8')
+  } catch {
+    return []
+  }
+  return text.split('\n').flatMap((line) => {
     try {
       const row = JSON.parse(line)
       return row && typeof row.at === 'string' && Number.isFinite(Date.parse(row.at)) && typeof row.worktree === 'string' && typeof row.account === 'string' ? [row as AccountSwitch] : []
-    } catch { return [] }
+    } catch {
+      return []
+    }
   })
 }

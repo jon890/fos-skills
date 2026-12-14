@@ -127,7 +127,13 @@ export function runText(argv: string[], opts: RunOptions = {}): RunResult {
     if (code === 'ETIMEDOUT') {
       return { code: -9, stdout: '', stderr: '', failure: 'timeout', message: `Command '[${argv.map(pyRepr).join(', ')}]' timed out after ${opts.timeoutSec} seconds` }
     }
-    return { code: 127, stdout: '', stderr: '', failure: 'oserror', message: osErrorMessage(done.error, opts.cwd !== undefined && code === 'ENOENT' && opts.cwd !== '' && !statOk(opts.cwd) ? opts.cwd : argv[0]) }
+    return {
+      code: 127,
+      stdout: '',
+      stderr: '',
+      failure: 'oserror',
+      message: osErrorMessage(done.error, opts.cwd !== undefined && code === 'ENOENT' && opts.cwd !== '' && !statOk(opts.cwd) ? opts.cwd : argv[0]),
+    }
   }
   return {
     code: returncode(done),

@@ -4,7 +4,7 @@ export type LimitWindow = { label: string; used: number | null; resetsAt: number
 export type LimitEvidence = { windows: LimitWindow[]; unknown?: string }
 
 export function exhaustedWindows(windows: readonly LimitWindow[], now: number): LimitWindow[] {
-  return windows.filter(w => w.resetsAt > now && (w.reached || (w.used !== null && w.used >= 100)))
+  return windows.filter((w) => w.resetsAt > now && (w.reached || (w.used !== null && w.used >= 100)))
 }
 
 export type BlockedModel = { model: string; windows: LimitWindow[] }
@@ -24,13 +24,13 @@ export function chooseWithinLimits<T extends { model: string | null }>(
     if (!candidate.model) return false
     const windows = exhaustedWindows(evidence(candidate).windows, now)
     if (!windows.length) return false
-    if (!blocked.some(entry => entry.model === candidate.model)) blocked.push({ model: candidate.model, windows })
+    if (!blocked.some((entry) => entry.model === candidate.model)) blocked.push({ model: candidate.model, windows })
     return true
   }
   if (!isBlocked(initial)) return { chosen: initial, reason: null }
   for (const candidate of alternatives()) {
     if (!isBlocked(candidate)) {
-      const latest = blocked[0].windows.reduce((a, b) => b.resetsAt > a.resetsAt ? b : a)
+      const latest = blocked[0].windows.reduce((a, b) => (b.resetsAt > a.resetsAt ? b : a))
       return { chosen: candidate, reason: limitReason(blocked[0].model, latest) }
     }
   }
@@ -38,10 +38,7 @@ export function chooseWithinLimits<T extends { model: string | null }>(
 }
 
 export function refusalLines(blocked: BlockedModel[]): string[] {
-  const windows = blocked.flatMap(entry => entry.windows.map(window => ({ model: entry.model, window })))
-  const earliest = Math.min(...windows.map(entry => entry.window.resetsAt))
-  return [
-    ...windows.map(({ model, window }) => `USAGE-LIMIT ${limitReason(model, window)}`),
-    `USAGE-RESET 가장 먼저 풀리는 시각 ${new Date(earliest).toISOString()}`,
-  ]
+  const windows = blocked.flatMap((entry) => entry.windows.map((window) => ({ model: entry.model, window })))
+  const earliest = Math.min(...windows.map((entry) => entry.window.resetsAt))
+  return [...windows.map(({ model, window }) => `USAGE-LIMIT ${limitReason(model, window)}`), `USAGE-RESET 가장 먼저 풀리는 시각 ${new Date(earliest).toISOString()}`]
 }

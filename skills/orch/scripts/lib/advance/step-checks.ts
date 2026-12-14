@@ -89,8 +89,12 @@ const emptyRecord = (): CheckRecord => ({ deployedAt: null, lastRunAt: null, las
 
 function readRecords(file: string): Record<string, CheckRecord> {
   let body: unknown
-  try { body = JSON.parse(readFileSync(file, 'utf8')) }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}; throw error }
+  try {
+    body = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw error
+  }
   if (!isObject(body) || !isObject(body.checks)) throw new Error('배포 뒤 확인 상태가 객체가 아니다')
   const records: Record<string, CheckRecord> = {}
   for (const [key, value] of Object.entries(body.checks)) if (isObject(value)) records[key] = { ...emptyRecord(), ...(value as Partial<CheckRecord>) }
@@ -140,7 +144,10 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
     const owner = ownerOf(item as Record<string, unknown>)
     if (owner === 'other') continue
     const steps = boardSteps(id, board)
-    if (steps === null) { result.errors.push(`단계 목록을 읽지 못했다: ${id}`); continue }
+    if (steps === null) {
+      result.errors.push(`단계 목록을 읽지 못했다: ${id}`)
+      continue
+    }
     for (const def of stepChecksOf(item as Record<string, unknown>)) {
       const key = `${prefix}${id}#${def.attachedAt}`
       const step = steps.find((one) => one.number === def.step)
@@ -184,7 +191,9 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
       rec.refused = target.refusal
       result.refused.push(label)
       deps.log(`STEP-CHECK-REFUSED ${label}: ${target.refusal}`)
-    } catch (e) { result.errors.push(`STEP-CHECK-REFUSED ${label} 알림을 보내지 못했다: ${oneLine(e)}`) }
+    } catch (e) {
+      result.errors.push(`STEP-CHECK-REFUSED ${label} 알림을 보내지 못했다: ${oneLine(e)}`)
+    }
   }
 
   // 2. 배포 보기
@@ -192,8 +201,15 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   if (deps.deploy !== undefined) deploy = deps.deploy
   else {
     // 배포 설정을 읽지 못하면 머지를 배포로 잘못 보지 않게 그 틱은 배포를 보지 않는다
-    try { deploy = boardSettings(repo).deploy }
-    catch (e) { result.errors.push(`배포 설정을 읽지 못해 이번 틱은 배포를 보지 않았다: ${oneLine(e)}`); targets.forEach((one) => { if (one.argv) one.argv = null }); deploy = null }
+    try {
+      deploy = boardSettings(repo).deploy
+    } catch (e) {
+      result.errors.push(`배포 설정을 읽지 못해 이번 틱은 배포를 보지 않았다: ${oneLine(e)}`)
+      targets.forEach((one) => {
+        if (one.argv) one.argv = null
+      })
+      deploy = null
+    }
   }
   const cache = { runs: null as RunRow[] | null }
   const deployed = deps.deployed ?? ((merge: string) => deploy !== null && deployedNow(repo, merge, deploy, cache))
@@ -214,7 +230,9 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
           rec.stopped = true
           rec.notified = iso()
           result.failed.push(label)
-        } catch (e) { result.errors.push(`STEP-CHECK-FAIL ${label} 알림을 보내지 못했다: ${oneLine(e)}`) }
+        } catch (e) {
+          result.errors.push(`STEP-CHECK-FAIL ${label} 알림을 보내지 못했다: ${oneLine(e)}`)
+        }
         continue
       }
       if (info.state !== 'MERGED') continue
@@ -228,7 +246,9 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
 
   // 3. 실행. 정의마다 동시에, 셸 없이
   const execute = deps.execute ?? ((argv: string[], dir: string) => runGroup(argv, { cwd: dir, timeoutMs: STEP_CHECK_TIMEOUT_MS, maxBuffer: WAIT_EVENT_MAX_OUTPUT }))
-  const runs = await Promise.all(due.map(async (target) => ({ target, done: await execute(target.argv!, cwd).catch((e) => ({ outcome: { kind: 'spawn' as const, reason: oneLine(e) }, stdout: '', stderr: '' })) })))
+  const runs = await Promise.all(
+    due.map(async (target) => ({ target, done: await execute(target.argv!, cwd).catch((e) => ({ outcome: { kind: 'spawn' as const, reason: oneLine(e) }, stdout: '', stderr: '' })) })),
+  )
 
   // 4, 5. 판정
   for (const { target, done } of runs) {
@@ -240,11 +260,16 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
     rec.lastCode = code
     rec.lastOutput = output.slice(-OUTPUT_KEEP)
     if (checkPassed(code, done.stdout, target.def.expect)) {
-      const step = writeBoard(board, (fresh) => stillOpen(find(fresh, target.id), target)
-        ? [{ kind: 'step', id: target.id, number: String(target.number), exact: true, auto: { kind: 'check', pr: target.def.pr, extend: false } }]
-        : { refuse: { kind: 'retry-later', message: `${label} 단계가 바뀌었다` } })
+      const step = writeBoard(board, (fresh) =>
+        stillOpen(find(fresh, target.id), target)
+          ? [{ kind: 'step', id: target.id, number: String(target.number), exact: true, auto: { kind: 'check', pr: target.def.pr, extend: false } }]
+          : { refuse: { kind: 'retry-later', message: `${label} 단계가 바뀌었다` } },
+      )
       if (!step.result.ok && step.result.refusal.kind === 'retry-later') continue
-      if (step.code !== 0) { result.errors.push(`${label} 단계를 끝내지 못했다: ${step.stderr.trim() || `종료 코드 ${step.code}`}`); continue }
+      if (step.code !== 0) {
+        result.errors.push(`${label} 단계를 끝내지 못했다: ${step.stderr.trim() || `종료 코드 ${step.code}`}`)
+        continue
+      }
       rec.passed = true
       result.passed.push(label)
       deps.log(`STEP-CHECK-PASS ${label}`)
@@ -257,7 +282,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
     }
     const window = checkWindow({ deployedAt: Date.parse(rec.deployedAt!), attachedAt: Date.parse(target.def.attachedAt), lastRunAt: null, now: nowMs() })
     if (!window.expired) continue
-    const reason = code === null ? (done.outcome as { reason?: string }).reason ?? done.outcome.kind : `종료 코드 ${code}`
+    const reason = code === null ? ((done.outcome as { reason?: string }).reason ?? done.outcome.kind) : `종료 코드 ${code}`
     const tail = output.trim().split('\n').at(-1)?.trim().slice(0, 300) || '출력 없음'
     try {
       deps.notify('STEP-CHECK-FAIL', `${label}: 30분 동안 통과하지 못해 확인을 멈췄다(${reason}). 마지막 출력: ${tail}`)
@@ -265,15 +290,19 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
       rec.notified = iso()
       result.failed.push(label)
       deps.log(`STEP-CHECK-FAIL ${label} ${reason}`)
-    } catch (e) { result.errors.push(`STEP-CHECK-FAIL ${label} 알림을 보내지 못했다: ${oneLine(e)}`) }
+    } catch (e) {
+      result.errors.push(`STEP-CHECK-FAIL ${label} 알림을 보내지 못했다: ${oneLine(e)}`)
+    }
   }
 
   // 통과한 미러 줄의 할 일 끝내기
-  const finish = deps.finishFollowup ?? (async (pr: number, boardItem: string) => {
-    // 이 저장소 목록의 그 PR 이 이 보드 항목에 미러된 할 일일 때만 끝낸다. 같은 보드를 나눠 쓰는 다른 저장소의 같은 번호를 끝내지 않는다
-    if (!loadFollowups(repo).some((one) => one.pr === pr && one.board_item === boardItem)) return { ok: true, lines: [`FOLLOWUP-SKIP #${pr} ${boardItem} 의 할 일이 이 저장소 목록에 없다`] }
-    return finishFollowup(repo, pr)
-  })
+  const finish =
+    deps.finishFollowup ??
+    (async (pr: number, boardItem: string) => {
+      // 이 저장소 목록의 그 PR 이 이 보드 항목에 미러된 할 일일 때만 끝낸다. 같은 보드를 나눠 쓰는 다른 저장소의 같은 번호를 끝내지 않는다
+      if (!loadFollowups(repo).some((one) => one.pr === pr && one.board_item === boardItem)) return { ok: true, lines: [`FOLLOWUP-SKIP #${pr} ${boardItem} 의 할 일이 이 저장소 목록에 없다`] }
+      return finishFollowup(repo, pr)
+    })
   for (const { key, pr, id } of pendingFollowups) {
     const rec = record(key)
     try {
@@ -282,23 +311,29 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
       // 목록이 이미 끝났어도(ALREADY) 마무리를 띄우지 못했으면 다음 틱에 다시 부른다. 목록에 없으면(MISSING) 끝낼 것이 없다
       if (got.ok || got.lines.some((line) => line.startsWith('FOLLOWUP-MISSING'))) rec.followup = 'done'
       else result.errors.push(`PR #${pr} 배포 뒤 할 일을 끝내지 못했다: ${got.lines.join(' ')}`)
-    } catch (e) { result.errors.push(`PR #${pr} 배포 뒤 할 일을 끝내지 못했다: ${oneLine(e)}`) }
+    } catch (e) {
+      result.errors.push(`PR #${pr} 배포 뒤 할 일을 끝내지 못했다: ${oneLine(e)}`)
+    }
   }
 
   // 기록 쓰기. 다른 루프가 그 사이 쓴 값 위에 이번 틱의 기록만 덮고, 이 보드에서 사라진 정의의 기록은 지운다
-  withFileLock(file, () => {
-    const current = readRecords(file)
-    const next: Record<string, CheckRecord> = {}
-    for (const [key, value] of Object.entries({ ...current, ...updates })) {
-      if (key.startsWith(prefix) && !live.has(key)) continue
-      next[key] = value
-    }
-    // 바뀐 것이 없으면 쓰지 않는다
-    if (JSON.stringify(next) === JSON.stringify(current) && existsSync(file)) return
-    const tmp = `${file}.${process.pid}.tmp`
-    writeFileSync(tmp, JSON.stringify({ checks: next }) + '\n')
-    renameSync(tmp, file)
-  }, { waitMs: 15_000, staleMs: 10 * 60_000 })
+  withFileLock(
+    file,
+    () => {
+      const current = readRecords(file)
+      const next: Record<string, CheckRecord> = {}
+      for (const [key, value] of Object.entries({ ...current, ...updates })) {
+        if (key.startsWith(prefix) && !live.has(key)) continue
+        next[key] = value
+      }
+      // 바뀐 것이 없으면 쓰지 않는다
+      if (JSON.stringify(next) === JSON.stringify(current) && existsSync(file)) return
+      const tmp = `${file}.${process.pid}.tmp`
+      writeFileSync(tmp, JSON.stringify({ checks: next }) + '\n')
+      renameSync(tmp, file)
+    },
+    { waitMs: 15_000, staleMs: 10 * 60_000 },
+  )
   return result
 }
 

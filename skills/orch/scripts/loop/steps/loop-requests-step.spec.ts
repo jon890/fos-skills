@@ -48,14 +48,36 @@ afterEach(() => {
 function record(fields: Json): string {
   const file = join(repo, '.orch/state/requests/R1.json')
   mkdirSync(join(file, '..'), { recursive: true })
-  writeFileSync(file, JSON.stringify({ id: 'R1', number: 1, repo, title: '정리', body: 'b', state: 'sent', reason: null, from: { repo, run: 'rA', terminal: null },
-    to_run: 'rB', updated_at: fields.created_at, ack_notice_at: null, board: { to: 'req-1', from: null }, history: [{ at: fields.created_at, state: 'sent', reason: null, run: 'rA' }], ...fields }))
+  writeFileSync(
+    file,
+    JSON.stringify({
+      id: 'R1',
+      number: 1,
+      repo,
+      title: '정리',
+      body: 'b',
+      state: 'sent',
+      reason: null,
+      from: { repo, run: 'rA', terminal: null },
+      to_run: 'rB',
+      updated_at: fields.created_at,
+      ack_notice_at: null,
+      board: { to: 'req-1', from: null },
+      history: [{ at: fields.created_at, state: 'sent', reason: null, run: 'rA' }],
+      ...fields,
+    }),
+  )
   return file
 }
 
 function sends(): string[][] {
   const file = join(tmp, 'sends.jsonl')
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+  return existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+    : []
 }
 
 const ctx = () => ({ repo, requestAckSec: 1800, primary: 'rB', previous: {} }) as unknown as StepContext
@@ -72,7 +94,10 @@ test('마무리가 본 범위를 바꾼 뒤에는 옛 마무리가 보드를 닫
   assert.match(stale && !stale.ok ? stale.line : '', /REQUEST-SCOPE-VERSION-MISMATCH/)
   await notifyUnacked(ctx(), state)
   await notifyUnacked(ctx(), state)
-  assert.deepEqual(sends().map(message => message[message.indexOf('--to') + 1]), ['run:rB', 'run:rA'])
+  assert.deepEqual(
+    sends().map((message) => message[message.indexOf('--to') + 1]),
+    ['run:rB', 'run:rA'],
+  )
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).state, 'accepted')
 })
 
@@ -161,8 +186,7 @@ test('마무리가 보내지 못한 자동 완료는 다음 틱에 다시 보낸
 
 test('현재 메인이 미발송 요청과 늦게 생긴 보드를 같은 번호로 복구한다', async () => {
   const at = new Date().toISOString()
-  const file = record({ created_at: at, delivery_id: 'approval', delivery_state: 'pending', response_version: 1,
-    board: { to: 'req-repo-1', from: null, pending: ['to'] } })
+  const file = record({ created_at: at, delivery_id: 'approval', delivery_state: 'pending', response_version: 1, board: { to: 'req-repo-1', from: null, pending: ['to'] } })
   const boardFile = join(repo, '.omc/board.json')
   const running = { runs: [{ id: 'rA', coordinator_handle: 'tA' }], terminals: [{ handle: 'tA', agentIdentity: 'claude' }] }
   writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ ...running, send_fails: true }))
@@ -184,7 +208,10 @@ test('현재 메인이 미발송 요청과 늦게 생긴 보드를 같은 번호
   await notifyUnacked(ctx(), state)
   await notifyUnacked(ctx(), state)
   const items: Json[] = JSON.parse(readFileSync(boardFile, 'utf8')).items
-  assert.deepEqual(items.map(item => item.id), ['req-repo-1'])
+  assert.deepEqual(
+    items.map((item) => item.id),
+    ['req-repo-1'],
+  )
   assert.equal(items[0].details.filter((line: Json) => line.text.includes('요청 보냄')).length, 1)
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).board.pending, [])
   assert.equal(sends().length, 1)
@@ -193,25 +220,28 @@ test('현재 메인이 미발송 요청과 늦게 생긴 보드를 같은 번호
   const last = JSON.parse(readFileSync(file, 'utf8'))
   writeFileSync(file, JSON.stringify({ ...last, delivery_state: 'pending' }))
   await notifyUnacked({ ...ctx(), primary: 'rNew' }, state)
-  assert.deepEqual(sends().map(args => JSON.parse(args[args.indexOf('--payload') + 1]).request), ['R1', 'R1'])
+  assert.deepEqual(
+    sends().map((args) => JSON.parse(args[args.indexOf('--payload') + 1]).request),
+    ['R1', 'R1'],
+  )
   assert.equal(JSON.parse(readFileSync(boardFile, 'utf8')).items.length, 1)
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).delivery_state, 'delivered')
 })
 
 test('받는 메인의 답은 Orca 장애 중에도 저장되고 닫힌 요청의 알림을 다음 틱에 보낸다', async () => {
   const at = new Date().toISOString()
-  const file = record({ created_at: at, delivery_id: 'approval', delivery_state: 'pending', response_version: 1,
-    board: { to: 'req-repo-1', from: null, pending: ['to'] } })
+  const file = record({ created_at: at, delivery_id: 'approval', delivery_state: 'pending', response_version: 1, board: { to: 'req-repo-1', from: null, pending: ['to'] } })
   const boardFile = join(repo, '.omc/board.json')
   mkdirSync(dirname(boardFile), { recursive: true })
   writeFileSync(boardFile, '{"items":[]}')
   const running = { runs: [{ id: 'rA', coordinator_handle: 'tA' }], terminals: [{ handle: 'tA', agentIdentity: 'claude' }] }
   writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ ...running, send_fails: true }))
   const done = answerRequest(repo, 1, 'done', '처리 끝', 'rB', at, {
-    scopeVersion: 1, result: { merged_prs: [], deployment: 'not_required', summary: '설정을 확인했다' },
+    scopeVersion: 1,
+    result: { merged_prs: [], deployment: 'not_required', summary: '설정을 확인했다' },
   })
   assert.equal(done.ok, true)
-  assert.match(done.ok ? done.pending ?? '' : '', /offline/)
+  assert.match(done.ok ? (done.pending ?? '') : '', /offline/)
   const saved = JSON.parse(readFileSync(file, 'utf8'))
   assert.equal(saved.state, 'done')
   assert.equal(saved.delivery_state, 'delivered')
@@ -230,8 +260,7 @@ test('받는 메인의 답은 Orca 장애 중에도 저장되고 닫힌 요청�
 
 test('같은 분에 같은 이유로 다시 보류해도 보드의 마지막 요청 상태가 보류로 남는다', () => {
   const at = new Date().toISOString()
-  record({ created_at: at, delivery_id: 'approval', delivery_state: 'delivered', response_version: 1,
-    board: { to: 'req-repo-1', from: null, pending: ['to'] } })
+  record({ created_at: at, delivery_id: 'approval', delivery_state: 'delivered', response_version: 1, board: { to: 'req-repo-1', from: null, pending: ['to'] } })
   const boardFile = join(repo, '.omc/board.json')
   mkdirSync(dirname(boardFile), { recursive: true })
   writeFileSync(boardFile, '{"items":[]}')

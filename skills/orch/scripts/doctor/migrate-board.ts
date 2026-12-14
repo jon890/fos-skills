@@ -36,8 +36,9 @@ function filePath(file: string): string {
 }
 
 function probe(file: string) {
-  try { return lstatSync(file, { bigint: true }) }
-  catch (error) {
+  try {
+    return lstatSync(file, { bigint: true })
+  } catch (error) {
     if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return null
     throw error
   }
@@ -56,10 +57,14 @@ function sourceFor(repo: string, value: string): string | undefined {
     const owner = dirname(dirname(to))
     if (join(owner, BOARD_PATHS[0]) !== to) return
     const fresh = probe(to)
-    return BOARD_PATHS.slice(1).map(path => filePath(join(owner, path))).find(path => sameFile(probe(path), fresh))
+    return BOARD_PATHS.slice(1)
+      .map((path) => filePath(join(owner, path)))
+      .find((path) => sameFile(probe(path), fresh))
   }
   const owner = boardRoot(repo)
-  return BOARD_PATHS.slice(1).map(path => filePath(join(owner, path))).find(path => probe(path) !== null)
+  return BOARD_PATHS.slice(1)
+    .map((path) => filePath(join(owner, path)))
+    .find((path) => probe(path) !== null)
 }
 
 export function planBoardMove(repo: string): BoardMove | null {
@@ -82,9 +87,10 @@ export function planBoardMove(repo: string): BoardMove | null {
   const listed = orcaJson<{ repos?: unknown }>(['repo', 'list'], { cwd: repo, timeoutMs: 5_000 })
   if (!listed.ok) blocked.push(`공유 보드 설정을 찾을 저장소 목록을 읽지 못했다: ${listed.error}`)
   else if (!Array.isArray(listed.data?.repos)) blocked.push('공유 보드 설정을 찾을 저장소 목록이 올바르지 않다')
-  else for (const row of listed.data.repos) {
-    if (isObject(row) && typeof row.path === 'string' && isAbsolute(row.path)) repos.add(mainCheckout(row.path))
-  }
+  else
+    for (const row of listed.data.repos) {
+      if (isObject(row) && typeof row.path === 'string' && isAbsolute(row.path)) repos.add(mainCheckout(row.path))
+    }
   const affected = new Set([configRoot, ownerConfigRoot])
   const otherRefs = new Set<string>()
   for (const candidate of repos) {
@@ -120,28 +126,34 @@ function nextValue(repo: string, old: string, to: string): string {
 }
 
 export function applyBoardMove(move: BoardMove, configPath: (file: string) => string, configured: (file: string, value: string) => void): void {
-  withFileLock(move.from, oldLock => withFileLock(move.to, newLock => {
-    const old = probe(move.from)
-    if (!old?.isFile()) throw new Error(`옛 보드 파일이 바뀌었다: ${move.from}`)
-    const target = probe(move.to)
-    if (target && !sameFile(old, target)) throw new Error(`새 위치에 이미 다른 보드가 있다: ${move.to}`)
-    if (!target) linkSync(move.from, move.to)
-    for (const { repo, file } of move.configs) {
-      const destination = configPath(file)
-      let updated: string | undefined
-      updateConfig(repo, raw => {
-        const setting = boardValue(raw)
-        if (!setting) return
-        const path = resolveBoardSetting(repo, setting)
-        if (filePath(path) !== move.from && realPath(path) !== move.from) return
-        if (!isObject(raw) || !isObject(raw.finish)) return
-        updated = nextValue(repo, setting, move.to)
-        return { ...raw, finish: { ...raw.finish, board: updated } }
-      }, { file: destination })
-      if (updated !== undefined) configured(destination, updated)
-    }
-    if (!oldLock.held() || !newLock.held()) throw new Error('보드 잠금을 잃었다. 보드를 쓰는 세션을 멈춘 뒤 다시 이전한다')
-    ensureIgnored(move.owner, '.orch')
-    unlinkSync(move.from)
-  }))
+  withFileLock(move.from, (oldLock) =>
+    withFileLock(move.to, (newLock) => {
+      const old = probe(move.from)
+      if (!old?.isFile()) throw new Error(`옛 보드 파일이 바뀌었다: ${move.from}`)
+      const target = probe(move.to)
+      if (target && !sameFile(old, target)) throw new Error(`새 위치에 이미 다른 보드가 있다: ${move.to}`)
+      if (!target) linkSync(move.from, move.to)
+      for (const { repo, file } of move.configs) {
+        const destination = configPath(file)
+        let updated: string | undefined
+        updateConfig(
+          repo,
+          (raw) => {
+            const setting = boardValue(raw)
+            if (!setting) return
+            const path = resolveBoardSetting(repo, setting)
+            if (filePath(path) !== move.from && realPath(path) !== move.from) return
+            if (!isObject(raw) || !isObject(raw.finish)) return
+            updated = nextValue(repo, setting, move.to)
+            return { ...raw, finish: { ...raw.finish, board: updated } }
+          },
+          { file: destination },
+        )
+        if (updated !== undefined) configured(destination, updated)
+      }
+      if (!oldLock.held() || !newLock.held()) throw new Error('보드 잠금을 잃었다. 보드를 쓰는 세션을 멈춘 뒤 다시 이전한다')
+      ensureIgnored(move.owner, '.orch')
+      unlinkSync(move.from)
+    }),
+  )
 }

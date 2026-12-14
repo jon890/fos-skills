@@ -41,7 +41,16 @@ const STRIP = new RegExp(`^${SPACE}+|${SPACE}+$`, 'g')
 const strip = (text: string) => text.replace(STRIP, '')
 const lines = (text: string) => text.split('\n')
 // Python 의 참·거짓. 빈 목록과 빈 객체도 거짓이다
-const truthy = (value: unknown) => !(value === undefined || value === null || value === false || value === 0 || value === '' || (Array.isArray(value) && value.length === 0) || (typeof value === 'object' && !Array.isArray(value) && Object.keys(value as object).length === 0))
+const truthy = (value: unknown) =>
+  !(
+    value === undefined ||
+    value === null ||
+    value === false ||
+    value === 0 ||
+    value === '' ||
+    (Array.isArray(value) && value.length === 0) ||
+    (typeof value === 'object' && !Array.isArray(value) && Object.keys(value as object).length === 0)
+  )
 const fmt = (value: unknown) => (value === undefined || value === null ? 'None' : String(value))
 
 type Facts = {
@@ -146,9 +155,7 @@ export function normalizeBase(base: string | null | undefined): string | null | 
 
 // 명시 인자, 저장소 Git 설정, 원격 기본 브랜치 순으로 정한다.
 export function resolveBase(repo: string, explicit?: string | null): string {
-  let base = normalizeBase(
-    explicit || tryRun(['git', 'config', '--local', '--get', 'implementation.baseBranch'], repo),
-  )
+  let base = normalizeBase(explicit || tryRun(['git', 'config', '--local', '--get', 'implementation.baseBranch'], repo))
   if (!base) {
     const remote = run(['git', 'ls-remote', '--symref', 'origin', 'HEAD'], repo)
     for (const line of lines(remote)) {

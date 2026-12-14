@@ -133,7 +133,10 @@ function checkOverview(file: string, lines: Line[], ov: Overview): Warning[] {
     out.push({ file, line: ov.header.line, rule: 'overview-late', message: `개요 표가 본문 ${index + 1}째 줄에 있다. 앞 ${OVERVIEW_LINES}줄 안으로 옮긴다` })
   }
 
-  const headings = lines.filter((l) => !l.code).map((l) => ({ l, m: HEADING.exec(l.text) })).filter((h) => h.m)
+  const headings = lines
+    .filter((l) => !l.code)
+    .map((l) => ({ l, m: HEADING.exec(l.text) }))
+    .filter((h) => h.m)
   if (!headings.length && ov.rows.length) {
     out.push({ file, line: ov.header.line, rule: 'section', message: `개요 표의 ${ov.rows.length}단계에 맞는 \`## N. 이름\` 절이 하나도 없다` })
   } else {

@@ -5,8 +5,14 @@ export type ReadyNotice = { step: string; mark: 'auto' | 'ask'; at: number; agai
 // kind 는 알림 종류다. 없으면 STEP-READY 다
 export type ReadyStep = { id: string; key?: string; kind?: string; active: boolean; done: boolean; step: string | null; mark: 'auto' | 'ask' | 'wait' | null; busy: boolean | null; launched: boolean }
 
-export function readyNotices(previous: Record<string, ReadyNotice>, steps: ReadyStep[], now: number, limitedAt: number | null): {
-  records: Record<string, ReadyNotice>; fire: Array<{ id: string; key: string; kind: string; notice: ReadyNotice }>
+export function readyNotices(
+  previous: Record<string, ReadyNotice>,
+  steps: ReadyStep[],
+  now: number,
+  limitedAt: number | null,
+): {
+  records: Record<string, ReadyNotice>
+  fire: Array<{ id: string; key: string; kind: string; notice: ReadyNotice }>
 } {
   const records: Record<string, ReadyNotice> = {}
   const fire: Array<{ id: string; key: string; kind: string; notice: ReadyNotice }> = []
@@ -23,8 +29,7 @@ export function readyNotices(previous: Record<string, ReadyNotice>, steps: Ready
     if (!row.active || !row.step || (row.mark !== 'auto' && row.mark !== 'ask')) continue
     if (row.mark === 'auto' && row.busy) continue
     const same = before?.step === row.step
-    const again = same && row.mark === 'auto' && !row.launched && limitedAt !== null &&
-      now - limitedAt >= LIMITED_PAUSE_MS && before.at < limitedAt + LIMITED_PAUSE_MS && before.again !== limitedAt
+    const again = same && row.mark === 'auto' && !row.launched && limitedAt !== null && now - limitedAt >= LIMITED_PAUSE_MS && before.at < limitedAt + LIMITED_PAUSE_MS && before.again !== limitedAt
     if (same && !again) continue
     fire.push({ id: row.id, key, kind: row.kind ?? 'STEP-READY', notice: { step: row.step, mark: row.mark, at: now, again: again ? limitedAt : null } })
   }
@@ -40,8 +45,7 @@ export function waitTimeMs(condition: string | null): number | null {
   const date = new Date(0)
   date.setFullYear(year, month - 1, day)
   date.setHours(hour, minute, 0, 0)
-  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day &&
-    date.getHours() === hour && date.getMinutes() === minute ? date.getTime() : null
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day && date.getHours() === hour && date.getMinutes() === minute ? date.getTime() : null
 }
 
 // 사건 대기 줄의 조건 `사건 <이름>` 에서 이름을 읽는다. 이름 규칙이 틀리면 null 이다(사람이 끝내는 글 조건으로 본다)

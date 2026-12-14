@@ -91,18 +91,36 @@ describe('aheadInQueue', () => {
   const changed: Record<number, string[] | null> = { 1: ['modules/web/W.java'], 2: ['modules/api/C.java'], 3: null }
 
   test('큐에 든 PR 은 앞선 PR 가운데 겹치는 것을 낸다', () => {
-    assert.equal(aheadInQueue(9, files, [1, 2, 9], (n) => changed[n] ?? [], settings()), 2)
-    assert.equal(aheadInQueue(9, files, [1, 9, 2], (n) => changed[n] ?? [], settings()), null)
+    assert.equal(
+      aheadInQueue(9, files, [1, 2, 9], (n) => changed[n] ?? [], settings()),
+      2,
+    )
+    assert.equal(
+      aheadInQueue(9, files, [1, 9, 2], (n) => changed[n] ?? [], settings()),
+      null,
+    )
   })
 
   test('큐에 없는 PR 은 남은 PR 전부와 겹치는지 본다. 읽지 못한 PR 은 겹친 것으로 본다', () => {
-    assert.equal(aheadInQueue(9, files, [1], (n) => changed[n] ?? [], settings()), null)
-    assert.equal(aheadInQueue(9, files, [1, 3], (n) => changed[n] ?? null, settings()), 3)
+    assert.equal(
+      aheadInQueue(9, files, [1], (n) => changed[n] ?? [], settings()),
+      null,
+    )
+    assert.equal(
+      aheadInQueue(9, files, [1, 3], (n) => changed[n] ?? null, settings()),
+      3,
+    )
   })
 
   test('always 는 앞 PR 이 하나라도 있으면 미룬다', () => {
-    assert.equal(aheadInQueue(9, files, [1], (n) => changed[n] ?? [], settings({ queue: { up_to_date_when: 'always' } })), 1)
-    assert.equal(aheadInQueue(9, files, [9, 1], (n) => changed[n] ?? [], settings({ queue: { up_to_date_when: 'always' } })), null)
+    assert.equal(
+      aheadInQueue(9, files, [1], (n) => changed[n] ?? [], settings({ queue: { up_to_date_when: 'always' } })),
+      1,
+    )
+    assert.equal(
+      aheadInQueue(9, files, [9, 1], (n) => changed[n] ?? [], settings({ queue: { up_to_date_when: 'always' } })),
+      null,
+    )
   })
 })
 

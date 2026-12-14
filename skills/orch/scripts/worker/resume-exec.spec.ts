@@ -13,13 +13,22 @@ const SCRIPT = fileURLToPath(new URL('./resume-exec.ts', import.meta.url))
 let root: string, worktree: string, dir: string, view: string
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'resume-exec-')))
-  worktree = join(root, 'wt'); mkdirSync(worktree)
-  dir = join(root, 'req'); mkdirSync(dir)
-  view = join(root, 'agent view', 'orca-agent-view'); mkdirSync(view, { recursive: true })
+  worktree = join(root, 'wt')
+  mkdirSync(worktree)
+  dir = join(root, 'req')
+  mkdirSync(dir)
+  view = join(root, 'agent view', 'orca-agent-view')
+  mkdirSync(view, { recursive: true })
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-const orcaEnv = (): Record<string, string> => ({ ORCA_USER_DATA_PATH: join(root, 'orca'), ORCA_WORKSPACE_ID: 'ws::/w', ORCA_WORKTREE_ID: 'ws::/w', ORCA_PANE_KEY: 'pane', ORCA_TERMINAL_HANDLE: 'term_new' })
+const orcaEnv = (): Record<string, string> => ({
+  ORCA_USER_DATA_PATH: join(root, 'orca'),
+  ORCA_WORKSPACE_ID: 'ws::/w',
+  ORCA_WORKTREE_ID: 'ws::/w',
+  ORCA_PANE_KEY: 'pane',
+  ORCA_TERMINAL_HANDLE: 'term_new',
+})
 
 // 호스트가 Orca 터미널이어도 결과가 같게 ORCA_* 와 기록 폴더 변수를 지운 환경
 function cleanEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
@@ -54,7 +63,9 @@ function exec(env: NodeJS.ProcessEnv, onFound?: () => void): Promise<{ code: num
   return new Promise((done) => {
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, dir], { env })
     let stderr = ''
-    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk
+    })
     const timer = setInterval(() => {
       if (onFound && existsSync(join(dir, 'found.json'))) {
         const fire = onFound
@@ -62,7 +73,10 @@ function exec(env: NodeJS.ProcessEnv, onFound?: () => void): Promise<{ code: num
         fire()
       }
     }, 50)
-    child.on('exit', (code) => { clearInterval(timer); done({ code, stderr }) })
+    child.on('exit', (code) => {
+      clearInterval(timer)
+      done({ code, stderr })
+    })
   })
 }
 
@@ -88,7 +102,8 @@ test('Codex 세션을 찾고 go 뒤에 codex resume 줄을 쓴다. ORCA_* 가 �
   const r = await exec(cleanEnv({ CODEX_HOME: codexHome(), ...orcaEnv() }), () => writeFileSync(join(dir, 'go'), 'n1'))
   assert.equal(r.code, 0, r.stderr)
   assert.ok(launch().startsWith("exec 'codex' 'resume' 'thread-9'"), launch())
-  rmSync(join(dir, 'launch.sh')); rmSync(join(dir, 'go'))
+  rmSync(join(dir, 'launch.sh'))
+  rmSync(join(dir, 'go'))
   const partial: Record<string, string> = { ...orcaEnv() }
   delete partial.ORCA_PANE_KEY
   const missing = await exec(cleanEnv({ CODEX_HOME: codexHome(), ...partial }))

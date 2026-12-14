@@ -15,7 +15,9 @@ test('orch paths tmp 는 호출마다 다른 폴더를 만든다', (t) => {
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const create = () => {
     const r = spawnSync(process.execPath, [fileURLToPath(ORCH), 'paths', 'tmp'], {
-      cwd: root, env: { ...process.env, TMPDIR: root, ORCH_SCRIPTS_DIR: fileURLToPath(SCRIPTS) }, encoding: 'utf8',
+      cwd: root,
+      env: { ...process.env, TMPDIR: root, ORCH_SCRIPTS_DIR: fileURLToPath(SCRIPTS) },
+      encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
     const directory = r.stdout.trim()
@@ -30,7 +32,8 @@ test('orch paths tmp 는 호출마다 다른 폴더를 만든다', (t) => {
 test('Bash 훅은 공유 임시 폴더 바로 아래의 PR 본문만 막는다', () => {
   const invoke = (command: string, cwd = '/tmp/shared temp/worktree') => {
     const r = spawnSync(process.execPath, [fileURLToPath(HOOK)], {
-      env: { ...process.env, TMPDIR: '/tmp/shared temp' }, encoding: 'utf8',
+      env: { ...process.env, TMPDIR: '/tmp/shared temp' },
+      encoding: 'utf8',
       input: JSON.stringify({ cwd, tool_name: 'Bash', tool_input: { command } }),
     })
     assert.equal(r.status, 0, r.stderr)
@@ -71,12 +74,12 @@ test('Bash 훅은 공유 임시 폴더 바로 아래의 PR 본문만 막는다',
     'echo "gh pr edit --body-file /tmp/body.md"',
     "gh pr create --body-file '$TMPDIR/body.md'",
     'orca orchestration send --body-file /tmp/body.md',
-  ]) assert.equal(invoke(command), '', command)
+  ])
+    assert.equal(invoke(command), '', command)
   assert.equal(invoke(`cd "${process.cwd()}" && gh pr create --body-file body.md`, '/tmp'), '')
 })
 
 test('PR 본문 검사를 Bash 훅에 등록한다', () => {
   const config = JSON.parse(readFileSync(new URL('./hooks.json', import.meta.url), 'utf8'))
-  assert.ok(config.hooks.PreToolUse.some((entry) =>
-    entry.matcher === 'Bash' && entry.hooks.some((hook) => hook.command.includes('block-shared-pr-body.ts'))))
+  assert.ok(config.hooks.PreToolUse.some((entry) => entry.matcher === 'Bash' && entry.hooks.some((hook) => hook.command.includes('block-shared-pr-body.ts'))))
 })

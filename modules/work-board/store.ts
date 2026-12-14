@@ -40,9 +40,7 @@ export type Plan = BoardOp[] | { refuse: Refusal }
 export type PurePlan = (board: Board) => Plan
 export type TxOptions = { waitMs?: number; recompute?: boolean; now?: () => Date }
 export type OpOutcome = { op: BoardOp; changed: boolean; value?: OpValue }
-export type TxResult =
-  | { ok: true; saved: boolean; outcomes: OpOutcome[]; warnings: Warning[] }
-  | { ok: false; refusal: Refusal; warnings: Warning[] }
+export type TxResult = { ok: true; saved: boolean; outcomes: OpOutcome[]; warnings: Warning[] } | { ok: false; refusal: Refusal; warnings: Warning[] }
 
 // 다시 하기 한도. 처음 시도 뒤 두 번까지 다시 한다
 const RETRIES = 2
@@ -67,12 +65,14 @@ export function readBoardOrEmpty(file: string): Board {
 }
 
 function bytesOf(file: string): Buffer | null {
-  try { return readFileSync(file) } catch (error) {
+  try {
+    return readFileSync(file)
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
   }
 }
-const hashOf = (bytes: Buffer | null): string => bytes === null ? '없음' : createHash('sha256').update(bytes).digest('hex')
+const hashOf = (bytes: Buffer | null): string => (bytes === null ? '없음' : createHash('sha256').update(bytes).digest('hex'))
 
 const AGAIN = Symbol('again')
 
@@ -103,7 +103,11 @@ export function transact(file: string, plan: PurePlan, opts: TxOptions = {}): Tx
     if (!saved && made) {
       let current = dir
       for (;;) {
-        try { rmdirSync(current) } catch { break }
+        try {
+          rmdirSync(current)
+        } catch {
+          break
+        }
         if (current === made) break
         current = dirname(current)
       }
@@ -138,7 +142,9 @@ function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now:
   for (const item of board.items) if (before.get(item) !== stepKey(item)) item.stepAt = stamp
   const backup = outcomes.some((one) => backsUp(one.op, one.value))
   if (recompute && (hashOf(bytesOf(file)) !== hash || !lock.held())) return AGAIN
-  const onWarning = (warning: Warning) => { warnings.push(warning) }
+  const onWarning = (warning: Warning) => {
+    warnings.push(warning)
+  }
   if (!saveBoard(file, board, lock, backup, onWarning)) {
     if (recompute) return AGAIN
     return { ok: false, refusal: { kind: 'lost', message: `보드 잠금을 다른 프로세스가 넘겨받아 쓰지 않았다: ${lock.file}` }, warnings }
@@ -158,8 +164,11 @@ export function saveBoard(path: string, board: unknown, lock: { held(): boolean 
     if (hasBackup) copyFileSync(path, backupTmp)
     renameSync(tmp, path)
     if (hasBackup) {
-      try { renameSync(backupTmp, `${path}.bak`) }
-      catch (error) { onWarning({ kind: 'backup', message: `보드는 저장했지만 사본을 옮기지 못했다: ${(error as Error).message}` }) }
+      try {
+        renameSync(backupTmp, `${path}.bak`)
+      } catch (error) {
+        onWarning({ kind: 'backup', message: `보드는 저장했지만 사본을 옮기지 못했다: ${(error as Error).message}` })
+      }
     }
     return true
   } finally {

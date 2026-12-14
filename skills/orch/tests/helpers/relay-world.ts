@@ -30,19 +30,23 @@ export function relayWorld(): RelayWorld {
 
 export const relay = (mac: Mac, ...args: string[]) =>
   spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RELAY, ...args, '--repo', mac.repo, '--board', mac.board], { cwd: mac.repo, env: mac.env, encoding: 'utf8' })
-export const ask = (w: RelayWorld, body = DECISION, ...extra: string[]) => relay(w.b, 'ask', 'issue-7', '--kind', 'decision', '--question', body, '--dispatch', 'ctx_1', '--message', 'q_1', '--run', 'run_b', ...extra)
+export const ask = (w: RelayWorld, body = DECISION, ...extra: string[]) =>
+  relay(w.b, 'ask', 'issue-7', '--kind', 'decision', '--question', body, '--dispatch', 'ctx_1', '--message', 'q_1', '--run', 'run_b', ...extra)
 export const relays = (mac: Mac): RelayRecord[] => readRelays(mac.repo)
 export const cards = (mac: Mac) => readApprovals(mac.repo).entries.filter((row) => row.id.startsWith('relay-'))
 export const subjects = (w: World, prefix: string) => rawBox(w).messages.filter((m) => m.subject.startsWith(prefix))
 // worker 에게 보낸 것. 새 메시지(send)와 질문에 단 답(reply)이다
 export const sent = (w: RelayWorld): Sent[] => w.worker.sent()
-export const board = (mac: Mac, ...args: string[]) =>
-  spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', BOARD, ...args, '--file', mac.board], { env: mac.env, encoding: 'utf8' })
+export const board = (mac: Mac, ...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', BOARD, ...args, '--file', mac.board], { env: mac.env, encoding: 'utf8' })
 export const DRIVER = fileURLToPath(new URL('./distribute-driver.ts', import.meta.url))
 export const MIN = 60_000
 // 상주 루프의 질문 전달 틱(relaySyncTick)을 지금부터 minutes 분 뒤의 시각으로 한 번 돌린다
 export function relayTick(mac: Mac, run: string, minutes: number, opts: { offline?: boolean; env?: NodeJS.ProcessEnv } = {}): { notices: Array<{ kind: string; text: string }>; log: string[] } {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', DRIVER, 'relay', mac.repo, run, String(Date.now() + minutes * MIN), ...(opts.offline ? ['offline'] : [])], { cwd: mac.repo, env: { ...mac.env, ...opts.env }, encoding: 'utf8' })
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', DRIVER, 'relay', mac.repo, run, String(Date.now() + minutes * MIN), ...(opts.offline ? ['offline'] : [])], {
+    cwd: mac.repo,
+    env: { ...mac.env, ...opts.env },
+    encoding: 'utf8',
+  })
   if (done.status !== 0) throw new Error(`${done.stdout}${done.stderr}`)
   return JSON.parse(done.stdout)
 }

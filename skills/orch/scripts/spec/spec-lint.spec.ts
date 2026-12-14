@@ -133,8 +133,14 @@ function runInProcess(args: string[], extra?: NodeJS.ProcessEnv, recommend: Reco
   const write = { out: process.stdout.write, err: process.stderr.write }
   let stdout = ''
   let stderr = ''
-  process.stdout.write = ((data: string | Uint8Array) => { stdout += String(data); return true }) as typeof process.stdout.write
-  process.stderr.write = ((data: string | Uint8Array) => { stderr += String(data); return true }) as typeof process.stderr.write
+  process.stdout.write = ((data: string | Uint8Array) => {
+    stdout += String(data)
+    return true
+  }) as typeof process.stdout.write
+  process.stderr.write = ((data: string | Uint8Array) => {
+    stderr += String(data)
+    return true
+  }) as typeof process.stderr.write
   try {
     return { code: withEnv(extra, () => main(args, recommend)), stdout, stderr }
   } finally {
@@ -156,9 +162,17 @@ function lint(files: string[], over?: string, extra?: NodeJS.ProcessEnv): { code
 test('같은 출력 경로 지시를 새 형식에서는 오류로, 옛 형식에서는 경고로 보여 준다', () => {
   const handWritten = 'PR 본문을 `pr-body-manual.md`에 쓴다.'
   const header = [
-    '---', 'version: 1', 'kind: work', 'branch: feat/path-check', `common: "${join(specs, 'spec-common.md')}"`,
-    'paths: [src/net/client.ts]', 'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
-    'board: {none: 테스트}', 'loop: {none: 테스트}', 'permissions: [pr-create]', '---',
+    '---',
+    'version: 1',
+    'kind: work',
+    'branch: feat/path-check',
+    `common: "${join(specs, 'spec-common.md')}"`,
+    'paths: [src/net/client.ts]',
+    'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+    'board: {none: 테스트}',
+    'loop: {none: 테스트}',
+    'permissions: [pr-create]',
+    '---',
   ]
   const body = ['# 경로 검사', '## 할 일', '> PR 본문을 `pr-body-example.md`에 쓴다.', '이전 `pr-body-old.md`를 읽는다.']
   const fresh = write(join(specs, 'new.md'), [...header, ...body, handWritten].join('\n'))
@@ -202,8 +216,13 @@ test('설정 worker.require_frontmatter 를 켠 저장소에서도 비교 리뷰
   write(join(repo, '.orch', 'config.json'), JSON.stringify({ worker: { require_frontmatter: true } }))
   write(join(specs, 'spec-common.md'), readFileSync(TEMPLATE, 'utf8'))
   const filled = readFileSync(fileURLToPath(new URL('../../templates/spec-compare-review.md', import.meta.url)), 'utf8')
-    .replaceAll('{{SPECS_DIR}}', specs).replaceAll('{{비교 id}}', 'compare-design-20261207-1').replaceAll('{{건 번호}}', '1')
-    .replaceAll('{{claude 또는 codex}}', 'codex').replaceAll('{{에이전트}}', 'codex').replaceAll('{{모델}}', 'gpt-6.2-sol').replaceAll('{{effort}}', 'medium')
+    .replaceAll('{{SPECS_DIR}}', specs)
+    .replaceAll('{{비교 id}}', 'compare-design-20261207-1')
+    .replaceAll('{{건 번호}}', '1')
+    .replaceAll('{{claude 또는 codex}}', 'codex')
+    .replaceAll('{{에이전트}}', 'codex')
+    .replaceAll('{{모델}}', 'gpt-6.2-sol')
+    .replaceAll('{{effort}}', 'medium')
     .replaceAll('{{리뷰 폴더 절대경로}}', join(tmp, 'review'))
   assert.doesNotMatch(filled, /\{\{/, '틀의 자리를 모두 채워야 한다')
   const file = write(join(specs, 'spec-compare-review.md'), filled)
@@ -260,7 +279,13 @@ describe('지시서 검사', () => {
     const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, a, b], { env: { ...ENV, ORCH_OUTPUT: 'short' }, encoding: 'utf8' })
     assert.equal(done.status, 1, done.stdout)
     assert.match(done.stdout, /^SPEC-ERROR .*spec-net\.md:1: 겹침: /m)
-    assert.ok(done.stdout.split('\n').filter(Boolean).every((l) => /^SPEC-(?:ERROR|WARN) /.test(l)), done.stdout)
+    assert.ok(
+      done.stdout
+        .split('\n')
+        .filter(Boolean)
+        .every((l) => /^SPEC-(?:ERROR|WARN) /.test(l)),
+      done.stdout,
+    )
   })
 
   test('따로인 담당 경로는 통과한다', () => {
@@ -338,10 +363,7 @@ describe('지시서 검사', () => {
   })
 
   test('없는 경로는 경고뿐이다', () => {
-    const a = spec(
-      'spec-a',
-      '`src/net/new-file.ts` 를 만든다. `src/net/client.ts` 와 `panel.ts` 를 고친다\n브랜치: `fix/net-retry`. 접두는 `feature/` 를 쓴다\n',
-    )
+    const a = spec('spec-a', '`src/net/new-file.ts` 를 만든다. `src/net/client.ts` 와 `panel.ts` 를 고친다\n브랜치: `fix/net-retry`. 접두는 `feature/` 를 쓴다\n')
     const r = lint([a])
     assert.equal(r.code, 0, r.stdout)
     assert.match(r.stdout, /경로: `src\/net\/new-file\.ts`/)
@@ -353,23 +375,30 @@ describe('지시서 검사', () => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'spec-lint-home-')))
     try {
       write(join(home, 'tools', 'check.ts'), '')
-      const a = spec('spec-a', [
-        '측정 도구는 `src/net/experiments/` 의 것을 다시 쓴다.',
-        '점검은 `node ~/tools/check.ts <파일>` 과 `node ~/tools/gone.ts` 로 한다.',
-        '근거는 `/Users/nonexistent-orch-lint/gone/` 에 있다.',
-        // 있는 폴더와 파일, 저장소 밖 첫 마디(접두, 로컬 폴더), 자리표시는 조용하다
-        '`src/net/` 와 `docs/adr/` 를 본다. 브랜치 접두는 `feature/`, 화면은 `.orch/scratch/` 에 둔다. `docs/<기능>/` 도 있다.',
-        `실행기는 \`${process.execPath}\` 이다.`,
-        '`src/net/bench/` 를 새로 만든다.',
-        '반환은 `/Users/nonexistent-orch-lint/.orch/from-workers/pending/a/` 에 둔다.',
-        '```bash',
-        'node ~/tools/fenced-gone.ts src/net/fenced/',
-        '`node ~/tools/fenced-tick.ts`',
-        '```',
-      ].join('\n'))
+      const a = spec(
+        'spec-a',
+        [
+          '측정 도구는 `src/net/experiments/` 의 것을 다시 쓴다.',
+          '점검은 `node ~/tools/check.ts <파일>` 과 `node ~/tools/gone.ts` 로 한다.',
+          '근거는 `/Users/nonexistent-orch-lint/gone/` 에 있다.',
+          // 있는 폴더와 파일, 저장소 밖 첫 마디(접두, 로컬 폴더), 자리표시는 조용하다
+          '`src/net/` 와 `docs/adr/` 를 본다. 브랜치 접두는 `feature/`, 화면은 `.orch/scratch/` 에 둔다. `docs/<기능>/` 도 있다.',
+          `실행기는 \`${process.execPath}\` 이다.`,
+          '`src/net/bench/` 를 새로 만든다.',
+          '반환은 `/Users/nonexistent-orch-lint/.orch/from-workers/pending/a/` 에 둔다.',
+          '```bash',
+          'node ~/tools/fenced-gone.ts src/net/fenced/',
+          '`node ~/tools/fenced-tick.ts`',
+          '```',
+        ].join('\n'),
+      )
       const r = run(['--repo', repo, a], { HOME: home }, true)
       const found = r.stdout.split('\n').filter((line) => line.includes(': 경로: '))
-      assert.deepEqual(found.map((line) => /경로: (?:폴더 )?`([^`]+)`/.exec(line)?.[1]), ['src/net/experiments/', '~/tools/gone.ts', '/Users/nonexistent-orch-lint/gone/'], r.stdout)
+      assert.deepEqual(
+        found.map((line) => /경로: (?:폴더 )?`([^`]+)`/.exec(line)?.[1]),
+        ['src/net/experiments/', '~/tools/gone.ts', '/Users/nonexistent-orch-lint/gone/'],
+        r.stdout,
+      )
       assert.match(found[0], /spec-a\.md:1: 경로: 폴더 `src\/net\/experiments\/` 가 저장소에 없다/)
       assert.match(found[1], /spec-a\.md:2: 경로: `~\/tools\/gone\.ts` 가 디스크에 없다/)
       // 경고라 띄우기를 막지 않는다. 반환 자리는 「인계」 가 따로 본다
@@ -388,13 +417,20 @@ describe('지시서 검사', () => {
     const r = lint([a])
     assert.equal(r.code, 0, r.stdout)
     const found = r.stdout.split('\n').filter((line) => line.includes(': 경로: 담당'))
-    assert.deepEqual(found.map((line) => /담당 `([^`]+)`/.exec(line)?.[1]), ['src/net/gone.ts', 'src/db/**', missingAbs], r.stdout)
+    assert.deepEqual(
+      found.map((line) => /담당 `([^`]+)`/.exec(line)?.[1]),
+      ['src/net/gone.ts', 'src/db/**', missingAbs],
+      r.stdout,
+    )
     assert.match(found[0], /spec-a\.md:1: 경로: 담당 `src\/net\/gone\.ts` 에 맞는 파일이 저장소에 없다\(새 파일이면 무시\)/)
   })
 
   test('담당 경로가 orch scripts 폴더 규칙 밖 폴더면 허용 목록과 함께 경고하고, 묶음과 lib 는 조용하며 막지 않는다', () => {
     // 담당 `skills/orch/scripts/guard/**` 가 폴더 규칙을 어겨 전체 테스트에서야 실패한 사례(PR #833)를 띄우기 전에 알린다
-    const a = spec('spec-folder', '담당: `skills/orch/scripts/guard/**`, `skills/orch/scripts/spec/spec-lint.ts`, `skills/orch/scripts/lib/new.ts`\n담당: `skills/orch/scripts/*/x.ts`, `skills/orch/scripts/doctor/orch-doctor.ts`\n')
+    const a = spec(
+      'spec-folder',
+      '담당: `skills/orch/scripts/guard/**`, `skills/orch/scripts/spec/spec-lint.ts`, `skills/orch/scripts/lib/new.ts`\n담당: `skills/orch/scripts/*/x.ts`, `skills/orch/scripts/doctor/orch-doctor.ts`\n',
+    )
     const r = run(['--repo', repo, a])
     assert.equal(r.code, 0, `폴더 경고는 막을 발견이 아니라 종료 코드 0 이어야 한다\n${r.stdout}`)
     const found = r.stdout.split('\n').filter((line) => line.includes(': 폴더: '))
@@ -420,7 +456,19 @@ describe('지시서 검사', () => {
   })
 
   test('프론트매터 paths 의 없는 경로도 그 줄 번호로 경고하고, 활성 지시서로만 넘긴 것은 보지 않는다', () => {
-    const header = ['---', 'version: 1', 'kind: work', 'branch: "fix/a"', `common: "${join(specs, 'spec-common.md')}"`, 'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}', 'board: {new: true}', 'loop: {none: 테스트}', 'permissions: []', 'paths: ["src/net/client.ts", "src/net/missing.ts"]', '---']
+    const header = [
+      '---',
+      'version: 1',
+      'kind: work',
+      'branch: "fix/a"',
+      `common: "${join(specs, 'spec-common.md')}"`,
+      'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
+      'board: {new: true}',
+      'loop: {none: 테스트}',
+      'permissions: []',
+      'paths: ["src/net/client.ts", "src/net/missing.ts"]',
+      '---',
+    ]
     const file = write(join(specs, 'new.md'), [...header, '# 담당 경로', '## 할 일', '- 고친다'].join('\n') + '\n')
     const r = run(['--repo', repo, file], undefined, true)
     assert.match(r.stdout, /new\.md:\d+: 경로: 담당 `src\/net\/missing\.ts`/, r.stdout)
@@ -431,14 +479,17 @@ describe('지시서 검사', () => {
   })
 
   test('from-workers 의 두 꼴 밖 경로와 한 번 쓰는 파일은 오류다', () => {
-    const a = spec('spec-handoff', [
-      'PR 답변을 `from-workers/review-reply.md` 에 둔다',
-      '측정은 `from-workers/measure.tsv` 에 둔다',
-      '미리보기는 `from-workers/pr-77/preview.html` 에 둔다',
-      'PR 파일은 `from-workers/pr-77/review-reply.md` 에 둔다',
-      '대신 게시할 본문은 `from-workers/pending/<워크트리 이름>/body.md` 와 `from-workers/pr-<PR 번호>/body.md` 에 둔다',
-      '옛 자리 `.omc/handoffs/specs/` 는 옮긴다',
-    ].join('\n') + '\n')
+    const a = spec(
+      'spec-handoff',
+      [
+        'PR 답변을 `from-workers/review-reply.md` 에 둔다',
+        '측정은 `from-workers/measure.tsv` 에 둔다',
+        '미리보기는 `from-workers/pr-77/preview.html` 에 둔다',
+        'PR 파일은 `from-workers/pr-77/review-reply.md` 에 둔다',
+        '대신 게시할 본문은 `from-workers/pending/<워크트리 이름>/body.md` 와 `from-workers/pr-<PR 번호>/body.md` 에 둔다',
+        '옛 자리 `.omc/handoffs/specs/` 는 옮긴다',
+      ].join('\n') + '\n',
+    )
     const r = lint([a])
     assert.equal(r.code, 1, r.stdout)
     assert.match(r.stdout, /인계: `from-workers\/review-reply\.md` 는 `pr-<번호>\/` 나/)
@@ -448,12 +499,15 @@ describe('지시서 검사', () => {
   })
 
   test('orch 루트 밖 from-workers 경로는 인계 오류이고 orch 루트 안은 꼴만 본다', () => {
-    const bad = spec('spec-root', [
-      '보고는 `/Users/nhn/personal/fos-skills/from-workers/pending/review/report.md` 에 둔다',
-      '워크트리는 `worktrees/foo/from-workers/pending/review/report.md` 에 둔다',
-      '상대는 `../from-workers/pending/review/report.md` 와 `./from-workers/pending/review/report.md` 에 둔다',
-      '홈은 `~/repo/from-workers/pending/review/report.md` 에 둔다',
-    ].join('\n') + '\n')
+    const bad = spec(
+      'spec-root',
+      [
+        '보고는 `/Users/nhn/personal/fos-skills/from-workers/pending/review/report.md` 에 둔다',
+        '워크트리는 `worktrees/foo/from-workers/pending/review/report.md` 에 둔다',
+        '상대는 `../from-workers/pending/review/report.md` 와 `./from-workers/pending/review/report.md` 에 둔다',
+        '홈은 `~/repo/from-workers/pending/review/report.md` 에 둔다',
+      ].join('\n') + '\n',
+    )
     const badRun = lint([bad])
     assert.equal(badRun.code, 1, badRun.stdout)
     for (const shown of [
@@ -468,14 +522,17 @@ describe('지시서 검사', () => {
     assert.ok(badRun.stdout.includes(`${join(orchDir(repo), 'from-workers')}/`), badRun.stdout)
     assert.equal(count(badRun.stdout, '인계:'), 5, badRun.stdout)
 
-    const good = spec('spec-ok', [
-      '짧은 경로는 `from-workers/pending/<워크트리 이름>/body.md` 다',
-      'orch 안은 `.orch/from-workers/pending/review/report.md` 다',
-      '절대 orch 는 `/Users/nhn/personal/fos-skills/.orch/from-workers/pr-7/review-reply.md` 다',
-      '명령 치환은 `$(orch paths root)/from-workers/pending/review/report.md` 와 `$( orch paths root )/from-workers/pending/review/report.md` 다',
-      '한 번 쓰는 파일은 `.orch/from-workers/pr-7/preview.html` 이다',
-      '다른 명령은 `$(not orch)/from-workers/pending/review/report.md` 다',
-    ].join('\n') + '\n')
+    const good = spec(
+      'spec-ok',
+      [
+        '짧은 경로는 `from-workers/pending/<워크트리 이름>/body.md` 다',
+        'orch 안은 `.orch/from-workers/pending/review/report.md` 다',
+        '절대 orch 는 `/Users/nhn/personal/fos-skills/.orch/from-workers/pr-7/review-reply.md` 다',
+        '명령 치환은 `$(orch paths root)/from-workers/pending/review/report.md` 와 `$( orch paths root )/from-workers/pending/review/report.md` 다',
+        '한 번 쓰는 파일은 `.orch/from-workers/pr-7/preview.html` 이다',
+        '다른 명령은 `$(not orch)/from-workers/pending/review/report.md` 다',
+      ].join('\n') + '\n',
+    )
     const goodRun = lint([good])
     assert.equal(goodRun.code, 1, goodRun.stdout)
     assert.match(goodRun.stdout, /인계: `from-workers\/pr-7\/preview\.html` 는 한 번 쓰는 파일/)
@@ -504,12 +561,15 @@ describe('지시서 검사', () => {
   })
 
   test('Markdown 링크와 문장 괄호는 from-workers 접두가 아니다', () => {
-    const file = spec('spec-md', [
-      '링크는 [본문](.orch/from-workers/pending/worker/body.md) 다',
-      '명령 링크는 [본문]($(orch paths root)/from-workers/pending/worker/body.md) 다',
-      '괄호는 본문(from-workers/pending/worker/body.md) 다',
-      '나쁜 링크는 [본문](/Users/nhn/personal/fos-skills/from-workers/pending/worker/body.md) 다',
-    ].join('\n'))
+    const file = spec(
+      'spec-md',
+      [
+        '링크는 [본문](.orch/from-workers/pending/worker/body.md) 다',
+        '명령 링크는 [본문]($(orch paths root)/from-workers/pending/worker/body.md) 다',
+        '괄호는 본문(from-workers/pending/worker/body.md) 다',
+        '나쁜 링크는 [본문](/Users/nhn/personal/fos-skills/from-workers/pending/worker/body.md) 다',
+      ].join('\n'),
+    )
     const r = lint([file])
     assert.equal(r.code, 1, r.stdout)
     assert.ok(r.stdout.includes('인계: `/Users/nhn/personal/fos-skills/from-workers/pending/worker/body.md` 는 orch 루트 밖에 있다'), r.stdout)
@@ -531,11 +591,16 @@ describe('지시서 검사', () => {
   })
 
   test('따옴표로 감싼 orch paths root 는 통과하고 다른 명령은 인계 오류다', () => {
-    const ok = lint([spec('spec-quote-ok', [
-      '큰따옴표는 `"$(orch paths root)"/from-workers/pending/worker/report.md` 다',
-      '공백은 `"$( orch paths root )"/from-workers/pending/worker/report.md` 다',
-      '작은따옴표는 `\'$(orch paths root)\'/from-workers/pending/worker/report.md` 다',
-    ].join('\n'))])
+    const ok = lint([
+      spec(
+        'spec-quote-ok',
+        [
+          '큰따옴표는 `"$(orch paths root)"/from-workers/pending/worker/report.md` 다',
+          '공백은 `"$( orch paths root )"/from-workers/pending/worker/report.md` 다',
+          "작은따옴표는 `'$(orch paths root)'/from-workers/pending/worker/report.md` 다",
+        ].join('\n'),
+      ),
+    ])
     assert.equal(ok.code, 0, ok.stdout)
     const bad = lint([spec('spec-quote-bad', '다른 명령은 `"$(not orch)"/from-workers/pending/worker/report.md` 다')])
     assert.equal(bad.code, 1, bad.stdout)
@@ -569,7 +634,10 @@ describe('지시서 검사', () => {
     write(join(orch, 'from-workers', 'pending', 'fake', 'result.md'), '앞 worker 결과')
     const input = lint([spec('spec-input', '감사 표는 `.orch/from-workers/pending/other/audit.md` 를 읽는다')])
     assert.equal(input.code, 1, input.stdout)
-    assert.ok(input.stdout.includes(`인계: \`from-workers/pending/other/audit.md\` 는 이미 있는 파일이라 코디네이터 입력으로 본다. worker 에게 줄 입력은 \`${join(orch, 'specs', 'input')}/\` 에 두고`), input.stdout)
+    assert.ok(
+      input.stdout.includes(`인계: \`from-workers/pending/other/audit.md\` 는 이미 있는 파일이라 코디네이터 입력으로 본다. worker 에게 줄 입력은 \`${join(orch, 'specs', 'input')}/\` 에 두고`),
+      input.stdout,
+    )
     // 브랜치 feat/fake 의 워크트리 이름(fake)이 자기 반환 자리다
     const own = lint([spec('spec-own', '앞 결과는 `.orch/from-workers/pending/fake/result.md` 다')])
     assert.equal(own.code, 0, own.stdout)
@@ -587,7 +655,10 @@ describe('지시서 검사', () => {
   })
 
   test('data 경로는 지시서의 보드 항목 id 폴더여야 한다', () => {
-    const a = spec('spec-data', '보드 항목 id: `item-a`\n기준값은 `.orch/data/item-a/base.json` 에 둔다\n도구는 `.orch/data/tools/run.ts` 에 둔다\n자리는 `$(orch paths root)/data/<보드 항목 id>/` 다\n')
+    const a = spec(
+      'spec-data',
+      '보드 항목 id: `item-a`\n기준값은 `.orch/data/item-a/base.json` 에 둔다\n도구는 `.orch/data/tools/run.ts` 에 둔다\n자리는 `$(orch paths root)/data/<보드 항목 id>/` 다\n',
+    )
     const r = lint([a])
     assert.equal(r.code, 1, r.stdout)
     assert.match(r.stdout, /자료: `data\/tools` 는 `data\/item-a\/` 로 둔다/)
@@ -628,21 +699,28 @@ describe('지시서 검사', () => {
   test('공통 지시서 사본이 옛 handoff/ 자리를 적으면 줄마다 인계 오류로 띄우기를 막고, 새 자리로 바꾸면 통과한다', () => {
     const a = spec('spec-a', '담당: `src/a/**`')
     const common = join(specs, 'spec-common.md')
-    write(common, [
-      '## 공통 규칙',
-      '- 코디네이터가 읽을 파일만 `orch paths root` 아래 `handoff/` 에 둔다.',
-      '- PR 을 못 열면 본문을 `handoff/pending/<워크트리 이름>/` 에 둔다.',
-      // 다른 낱말에 붙은 handoff/ 와 handoff-path 표지 이름, 코드 블록 안 예시는 보지 않는다
-      '- 두 맥 인계는 `board-handoff/` 와 상관없다. <!-- orch-rule: handoff-path -->',
-      '```',
-      'handoff/pending/example/',
-      '```',
-      '',
-    ].join('\n'))
+    write(
+      common,
+      [
+        '## 공통 규칙',
+        '- 코디네이터가 읽을 파일만 `orch paths root` 아래 `handoff/` 에 둔다.',
+        '- PR 을 못 열면 본문을 `handoff/pending/<워크트리 이름>/` 에 둔다.',
+        // 다른 낱말에 붙은 handoff/ 와 handoff-path 표지 이름, 코드 블록 안 예시는 보지 않는다
+        '- 두 맥 인계는 `board-handoff/` 와 상관없다. <!-- orch-rule: handoff-path -->',
+        '```',
+        'handoff/pending/example/',
+        '```',
+        '',
+      ].join('\n'),
+    )
     const blocked = run(['--repo', repo, a])
     assert.equal(blocked.code, 1, blocked.stdout)
     const found = blocked.stdout.split('\n').filter((line) => line.includes(': 인계: '))
-    assert.deepEqual(found.map((line) => /spec-common\.md:(\d+):/.exec(line)?.[1]), ['2', '3'], blocked.stdout)
+    assert.deepEqual(
+      found.map((line) => /spec-common\.md:(\d+):/.exec(line)?.[1]),
+      ['2', '3'],
+      blocked.stdout,
+    )
     assert.match(found[0], /옛 `handoff\/` 자리를 가리킨다.*orch spec sync-common --apply/)
     write(common, readFileSync(common, 'utf8').replaceAll('`handoff/', '`from-workers/'))
     const fixed = run(['--repo', repo, a])
@@ -655,30 +733,37 @@ describe('지시서 검사', () => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'spec-lint-home-')))
     try {
       write(join(home, 'tools', 'check.ts'), '')
-      write(join(specs, 'spec-common.md'), [
-        '## 공통 규칙',
-        '',
-        '- 문서는 `python3 ~/tools/korean-style-check.py <파일>` 로 점검한다.',
-        `- 검사는 \`node ~/tools/check.ts <파일>\` 와 \`${process.execPath} --version\` 로 한다.`,
-        // 임시 폴더 아래 경로는 「임시」 몫이라 경로 검사에서 빼므로, 없는 절대경로는 임시 폴더 밖에서 고른다
-        '- 옛 경로 `/Users/nonexistent-orch-lint/gone/old.ts` 도 적혀 있다.',
-        '- `/orch` 명령, `{{ROOT}}/a/b.ts`, `$HOME/x/y.ts`, `/tmp/claude-1/a.md`, `<경로>/a.ts` 는 보지 않는다.',
-        // API 주소, 줄 번호와 앵커가 붙은 있는 파일, 새로 만들 출력 파일, 들여쓴 코드 블록은 조용하다
-        '- API 는 `/v1/runs` 와 `GET /api/agents/1` 이다.',
-        '- 근거는 `~/tools/check.ts:12`, `~/tools/check.ts:12-20`, `~/tools/check.ts#L3` 이다.',
-        '- 결과는 `node ~/tools/check.ts --out ~/reports/new-report.md` 와 `node ~/tools/check.ts > ~/logs/new.log` 로 남긴다.',
-        '',
-        '    node ~/tools/indented-missing.ts',
-        '',
-        '```bash',
-        'node ~/tools/fenced-missing.ts',
-        '```',
-        '',
-      ].join('\n'))
+      write(
+        join(specs, 'spec-common.md'),
+        [
+          '## 공통 규칙',
+          '',
+          '- 문서는 `python3 ~/tools/korean-style-check.py <파일>` 로 점검한다.',
+          `- 검사는 \`node ~/tools/check.ts <파일>\` 와 \`${process.execPath} --version\` 로 한다.`,
+          // 임시 폴더 아래 경로는 「임시」 몫이라 경로 검사에서 빼므로, 없는 절대경로는 임시 폴더 밖에서 고른다
+          '- 옛 경로 `/Users/nonexistent-orch-lint/gone/old.ts` 도 적혀 있다.',
+          '- `/orch` 명령, `{{ROOT}}/a/b.ts`, `$HOME/x/y.ts`, `/tmp/claude-1/a.md`, `<경로>/a.ts` 는 보지 않는다.',
+          // API 주소, 줄 번호와 앵커가 붙은 있는 파일, 새로 만들 출력 파일, 들여쓴 코드 블록은 조용하다
+          '- API 는 `/v1/runs` 와 `GET /api/agents/1` 이다.',
+          '- 근거는 `~/tools/check.ts:12`, `~/tools/check.ts:12-20`, `~/tools/check.ts#L3` 이다.',
+          '- 결과는 `node ~/tools/check.ts --out ~/reports/new-report.md` 와 `node ~/tools/check.ts > ~/logs/new.log` 로 남긴다.',
+          '',
+          '    node ~/tools/indented-missing.ts',
+          '',
+          '```bash',
+          'node ~/tools/fenced-missing.ts',
+          '```',
+          '',
+        ].join('\n'),
+      )
       const r = run(['--repo', repo, a], { HOME: home }, true)
       assert.equal(r.code, 0, r.stdout)
       const found = r.stdout.split('\n').filter((line) => line.includes(': 경로: '))
-      assert.deepEqual(found.map((line) => /경로: `([^`]+)`/.exec(line)?.[1]), ['~/tools/korean-style-check.py', '/Users/nonexistent-orch-lint/gone/old.ts'], r.stdout)
+      assert.deepEqual(
+        found.map((line) => /경로: `([^`]+)`/.exec(line)?.[1]),
+        ['~/tools/korean-style-check.py', '/Users/nonexistent-orch-lint/gone/old.ts'],
+        r.stdout,
+      )
       assert.match(found[0], /spec-common\.md:3: 경로: /)
       assert.match(r.stderr, /경로 경고 2건/)
     } finally {
@@ -687,17 +772,18 @@ describe('지시서 검사', () => {
   })
 
   test('REQ5: Grok 을 고른 지시서 본문에 결제나 잠금 낱말이 있으면 첫 줄에 Grok 경고 한 줄을 내고 막지는 않는다', () => {
-    const spec = (agent: string, body: string) => [
-      '# 작은 수정',
-      '허락: push 와 PR 생성을 사용자가 허락했다.',
-      agent === 'grok'
-        ? 'worker 선택: `grok` `grok-4.7` effort `high`. 행: small-fix. 이유: 정해진 작은 수정.'
-        : 'worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: small-fix. 이유: 정해진 작은 수정.',
-      BRANCH,
-      NO_LOOP,
-      body,
-      '',
-    ].join('\n')
+    const spec = (agent: string, body: string) =>
+      [
+        '# 작은 수정',
+        '허락: push 와 PR 생성을 사용자가 허락했다.',
+        agent === 'grok'
+          ? 'worker 선택: `grok` `grok-4.7` effort `high`. 행: small-fix. 이유: 정해진 작은 수정.'
+          : 'worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: small-fix. 이유: 정해진 작은 수정.',
+        BRANCH,
+        NO_LOOP,
+        body,
+        '',
+      ].join('\n')
     const risky = write(join(specs, 'spec-grok.md'), spec('grok', '결제 취소 뒤 잠금 해제 순서를 고친다.\n환불도 본다.'))
     const r = run(['--repo', repo, risky])
     assert.equal(r.code, 0, r.stdout + r.stderr)
@@ -711,17 +797,26 @@ describe('지시서 검사', () => {
   })
 
   test('원격 조회를 허락하고 Codex 를 고른 지시서는 실행을 막고 Claude 선택을 안내한다', () => {
-    const header = (permission: string, agent: string) => [
-      '# 원격',
-      `허락: ${permission}`,
-      agent === 'codex'
-        ? 'worker 선택: `codex` `gpt-6.1-sol` effort `medium`. 행: impl-explore. 이유: 탐색.'
-        : 'worker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 원격 조회. 후보 밖: ssh 가 필요하다.',
-      BRANCH,
-      NO_LOOP,
-      '',
-    ].join('\n')
-    for (const permission of ['`ssh homeserver` 읽기 전용 조회를 허락했다.', '홈서버 조회를 허락했다.', '원격 조회와 PR 생성을 허락했다.', '홈서버 접속을 허락했다, 배포는 하지 않는다.', '홈서버 접속하고 배포는 하지 않는다.', '홈서버 접속, 다만 배포는 하지 않는다.', '홈서버 접속은 하지 않는다. 원격 조회를 허락했다.']) {
+    const header = (permission: string, agent: string) =>
+      [
+        '# 원격',
+        `허락: ${permission}`,
+        agent === 'codex'
+          ? 'worker 선택: `codex` `gpt-6.1-sol` effort `medium`. 행: impl-explore. 이유: 탐색.'
+          : 'worker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 원격 조회. 후보 밖: ssh 가 필요하다.',
+        BRANCH,
+        NO_LOOP,
+        '',
+      ].join('\n')
+    for (const permission of [
+      '`ssh homeserver` 읽기 전용 조회를 허락했다.',
+      '홈서버 조회를 허락했다.',
+      '원격 조회와 PR 생성을 허락했다.',
+      '홈서버 접속을 허락했다, 배포는 하지 않는다.',
+      '홈서버 접속하고 배포는 하지 않는다.',
+      '홈서버 접속, 다만 배포는 하지 않는다.',
+      '홈서버 접속은 하지 않는다. 원격 조회를 허락했다.',
+    ]) {
       const file = write(join(specs, 'spec-remote.md'), header(permission, 'codex'))
       const r = run(['--repo', repo, file])
       assert.equal(r.code, 1, r.stdout)
@@ -734,8 +829,17 @@ describe('지시서 검사', () => {
       write(join(specs, 'spec-claude.md'), header('`ssh homeserver` 조회를 허락했다.', 'claude')),
       write(join(specs, 'spec-elsewhere.md'), header('PR 생성을 허락했다.', 'codex').replace('## 할 일', 'ssh 키는 건드리지 않는다.\n## 할 일')),
       // 원격 조회를 막거나, 원격 낱말이 있어도 조회·접속이 아닌 허락이다
-      ...['홈서버에는 접속하지 않는다.', 'ssh 는 쓰지 않는다.', '원격 조회는 하지 않는다.', '홈서버 저장소 문서 수정을 허락했다.', 'git push(SSH remote)를 허락했다.', '홈서버 접속, 배포는 하지 않는다.', '홈서버 접속, 로그 조회, 배포는 하지 않는다.', '홈서버 접속, 배포는 하지 않는다, PR 생성을 허락했다.', '원격 조회는 코디네이터가 하고 worker 는 하지 않는다.']
-        .map((permission, at) => write(join(specs, `spec-deny-${at}.md`), header(permission, 'codex'))),
+      ...[
+        '홈서버에는 접속하지 않는다.',
+        'ssh 는 쓰지 않는다.',
+        '원격 조회는 하지 않는다.',
+        '홈서버 저장소 문서 수정을 허락했다.',
+        'git push(SSH remote)를 허락했다.',
+        '홈서버 접속, 배포는 하지 않는다.',
+        '홈서버 접속, 로그 조회, 배포는 하지 않는다.',
+        '홈서버 접속, 배포는 하지 않는다, PR 생성을 허락했다.',
+        '원격 조회는 코디네이터가 하고 worker 는 하지 않는다.',
+      ].map((permission, at) => write(join(specs, `spec-deny-${at}.md`), header(permission, 'codex'))),
       write(join(specs, 'spec-deny-object.md'), header('홈서버 접속, 로그 조회를 금지한다.', 'codex')),
       write(join(specs, 'spec-deny-no-particle.md'), header('홈서버 접속, 배포 금지.', 'codex')),
     ]
@@ -794,7 +898,10 @@ describe('지시서 검사', () => {
   test('옛 review-subagents, wait-subagent 표지가 남은 공통 지시서는 은퇴 안내를 받는다', () => {
     const template = readFileSync(TEMPLATE, 'utf8')
     const a = spec('spec-a', '담당: `src/a/**`')
-    const old = template.replace('## 스킬 개선 후보 보고', '- critic 검토는 하위 에이전트에 맡긴다. <!-- orch-rule: review-subagents -->\n- 기다린다. <!-- orch-rule: wait-subagent -->\n\n## 스킬 개선 후보 보고')
+    const old = template.replace(
+      '## 스킬 개선 후보 보고',
+      '- critic 검토는 하위 에이전트에 맡긴다. <!-- orch-rule: review-subagents -->\n- 기다린다. <!-- orch-rule: wait-subagent -->\n\n## 스킬 개선 후보 보고',
+    )
     write(join(specs, 'spec-common.md'), old)
     const r = run(['--repo', repo, a])
     assert.equal(r.code, 0, r.stdout)
@@ -832,9 +939,7 @@ describe('지시서 검사', () => {
     const ask = /^- .*<!-- orch-rule: worker-ask -->$/m.exec(template)
     const board = /^- .*<!-- orch-rule: no-board-edit -->$/m.exec(template)
     assert.ok(ask && board)
-    const old = template
-      .replace(ask[0], ask[0] + '\n  옛 설명을 이어 쓴다.')
-      .replace(board[0], '- phase 가 끝나면 `board.ts step` 으로 보드 단계를 체크한다. <!-- orch-rule: no-board-edit -->')
+    const old = template.replace(ask[0], ask[0] + '\n  옛 설명을 이어 쓴다.').replace(board[0], '- phase 가 끝나면 `board.ts step` 으로 보드 단계를 체크한다. <!-- orch-rule: no-board-edit -->')
     const common = write(join(specs, 'spec-common.md'), old)
     const r = run(['--repo', repo, a])
     assert.equal(r.code, 0, r.stdout)
@@ -976,12 +1081,7 @@ describe('지시서 검사', () => {
   test('PR 본문 파일을 작업 이름 없는 고정 이름으로 적으면 본문 경고를 내고 종료 코드는 0 이다', () => {
     const a = spec(
       'spec-body',
-      [
-        'PR 본문은 `$TMPDIR/pr-body.md` 에 쓴다.',
-        '본문 파일 body.md 를 만든다.',
-        'PR 본문은 pr-body-fb1109-spec-sweep.md 로 쓴다.',
-        '예외: 옛 이름 pr-body.md 는 안 쓴다',
-      ].join('\n'),
+      ['PR 본문은 `$TMPDIR/pr-body.md` 에 쓴다.', '본문 파일 body.md 를 만든다.', 'PR 본문은 pr-body-fb1109-spec-sweep.md 로 쓴다.', '예외: 옛 이름 pr-body.md 는 안 쓴다'].join('\n'),
     )
     const r = run(['--repo', repo, a])
     assert.equal(r.code, 0, r.stdout)
@@ -1010,10 +1110,7 @@ describe('지시서 검사', () => {
   test('완료 기준이 PR 하나이거나, 뒤 PR 이 완료 기준 밖 참고 절에만 있으면 경고하지 않는다', () => {
     const one = spec('spec-one', '## 완료 기준\n\n- PR #12 가 MERGED 됐다. 같은 PR #12 에서 CI 가 통과한다.\n')
     assert.deepEqual(lint([one]), { code: 0, stdout: '' })
-    const later = spec(
-      'spec-later',
-      '## 범위\n\n이 지시서는 PR1 만 맡는다. 뒤 PR(참고): PR2 문서, PR3 정리\n\n## 완료 기준\n\n- PR 하나가 MERGED 됐다.\n\n## 참고\n\nPR2, PR3',
-    )
+    const later = spec('spec-later', '## 범위\n\n이 지시서는 PR1 만 맡는다. 뒤 PR(참고): PR2 문서, PR3 정리\n\n## 완료 기준\n\n- PR 하나가 MERGED 됐다.\n\n## 참고\n\nPR2, PR3')
     assert.deepEqual(lint([later]), { code: 0, stdout: '' })
   })
 
@@ -1047,8 +1144,7 @@ describe('지시서 검사', () => {
     }
     const valid = write(join(specs, 'spec-valid.md'), source(opus + ' 후보 밖: 사용자 지정.'))
     assert.equal(lint([valid]).code, 0)
-    const paired = write(join(specs, 'spec-paired.md'), source(SELECTED
-      .replace('`codex` `gpt-6.1-sol` effort `low`', '`claude` `claude-opus-5-5` effort `medium`')))
+    const paired = write(join(specs, 'spec-paired.md'), source(SELECTED.replace('`codex` `gpt-6.1-sol` effort `low`', '`claude` `claude-opus-5-5` effort `medium`')))
     assert.equal(lint([paired]).code, 0)
   })
 
@@ -1111,13 +1207,22 @@ describe('지시서 검사', () => {
   // 프론트매터 work 의 PR 흐름 허락. permissions 줄은 이 배열에서 10번째다
   function workSpec(name: string, permissions: string, body: { stages?: string; done: string[]; fence?: boolean }): string {
     const lines = [
-      '---', 'version: 1', 'kind: work', `branch: "fix/${name}"`, `common: "${join(specs, 'spec-common.md')}"`,
+      '---',
+      'version: 1',
+      'kind: work',
+      `branch: "fix/${name}"`,
+      `common: "${join(specs, 'spec-common.md')}"`,
       'paths: [src/net/client.ts]',
       'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
       'board: {none: 조사}',
       body.stages ? `loop: {none: 테스트, stages: ${body.stages}}` : 'loop: {none: 테스트}',
       `permissions: ${permissions}`,
-      '---', `# ${name}`, '## 할 일', '- 고친다.', '## 완료 기준', ...body.done,
+      '---',
+      `# ${name}`,
+      '## 할 일',
+      '- 고친다.',
+      '## 완료 기준',
+      ...body.done,
     ]
     if (body.fence) lines.push('```', 'PR 을 연다', '```')
     return write(join(specs, `${name}.md`), `${lines.join('\n')}\n`)
@@ -1145,7 +1250,12 @@ describe('지시서 검사', () => {
   })
 
   test('리뷰 PR, PR 없이 끝나거나 뒤에서 부정한 완료 기준은 지금처럼 PR 없는 일로 둔다', () => {
-    const done = [['- 리뷰 PR 이 머지됐는지 확인하고 리뷰를 단다.'], ['- PR 없이 조사 결과를 전달한다.'], ['- PR 이 없어 CI 통과를 보지 않는다.'], ['- PR 이 머지되지 않았음을 확인하고 조사 결과만 전달한다.']]
+    const done = [
+      ['- 리뷰 PR 이 머지됐는지 확인하고 리뷰를 단다.'],
+      ['- PR 없이 조사 결과를 전달한다.'],
+      ['- PR 이 없어 CI 통과를 보지 않는다.'],
+      ['- PR 이 머지되지 않았음을 확인하고 조사 결과만 전달한다.'],
+    ]
     for (const lines of done) {
       const file = workSpec('pr-none', '[]', { done: lines })
       const result = lint([file])
@@ -1200,7 +1310,11 @@ describe('지시서 검사', () => {
     const refused = workSpec('no-pr', '[]', { done: ['- 이 지시서는 PR 을 열지 않는다.'] })
     const needless = workSpec('no-need', '[]', { done: ['- 문서만 확인하므로 PR 을 열 필요가 없다.'] })
     // 세 지시서가 같은 paths 를 쓰므로 겹침 검사를 피해 하나씩 검사한다
-    for (const [file, name] of [[quiet, 'read-only'], [refused, 'no-pr'], [needless, 'no-need']]) {
+    for (const [file, name] of [
+      [quiet, 'read-only'],
+      [refused, 'no-pr'],
+      [needless, 'no-need'],
+    ]) {
       const result = lint([file])
       assert.equal(result.code, 0, result.stdout)
       assert.match(result.stdout, new RegExp(`^${name}\\.md:10: 완료 보고:`, 'm'))
@@ -1260,8 +1374,7 @@ describe('할 일 첫 줄의 루프 선택', () => {
   })
 
   test('기능 단계가 없거나 순서와 구현 차수가 맞지 않으면 막는다', () => {
-    for (const line of ['', '기능 단계: implementation 4/3', '기능 단계: verify implementation',
-      '기능 단계: implementation 1/2 verify docs-consolidate', '기능 단계: spec implementation']) {
+    for (const line of ['', '기능 단계: implementation 4/3', '기능 단계: verify implementation', '기능 단계: implementation 1/2 verify docs-consolidate', '기능 단계: spec implementation']) {
       const r = lint([task('spec-stage', `${line}\n## 할 일\n루프를 쓴다(스펙: 새로 쓴다)`)])
       assert.equal(r.code, 1, r.stdout)
       assert.match(r.stdout, /: 단계: /)
@@ -1279,7 +1392,10 @@ describe('할 일 첫 줄의 루프 선택', () => {
     // 테스트 스펙은 OS 임시 폴더에 있어 임시 경고가 붙는다. 그 밖의 발견이 없어야 한다
     const passed = lint([task('spec-good', `기능 단계: implementation\n## 할 일\n루프를 쓴다(스펙: \`${good}\`). plan 부터 한다`)])
     assert.equal(passed.code, 0, passed.stdout)
-    assert.deepEqual(passed.stdout.split('\n').filter((line) => line && !line.includes(': 임시: ')), [])
+    assert.deepEqual(
+      passed.stdout.split('\n').filter((line) => line && !line.includes(': 임시: ')),
+      [],
+    )
     const r = lint([
       task('spec-draft', `## 할 일\n루프를 쓴다(스펙: ${draft})`),
       task('spec-date', `## 할 일\n루프를 쓴다(스펙: ${badDate})`),
@@ -1423,7 +1539,6 @@ test('keep 표지의 의도적 변경은 공통 본문 경고를 내지 않는�
   assert.doesNotMatch(done.stdout, /공통:/)
 })
 
-
 test('중복 표지를 공통 경고로 알리고 표지 이름과 모든 줄 번호를 보인다', () => {
   const template = write(join(tmp, 'duplicate-template.md'), '- 새 규칙 <!-- orch-rule: local -->\n')
   write(join(specs, 'spec-common.md'), '- 하나 <!-- orch-rule: local -->\n- 둘 <!-- orch-rule: local -->\n')
@@ -1431,7 +1546,6 @@ test('중복 표지를 공통 경고로 알리고 표지 이름과 모든 줄 �
   assert.equal(done.code, 0, done.stderr)
   assert.match(done.stdout, /공통: 같은 표지 local 가 둘 이상 있다: 1, 2줄/)
 })
-
 
 test('머지 조건은 보류 줄이 없으면 경고하되 막지 않는다', () => {
   for (const text of ['머지는 real 확인 뒤에 한다', 'DB 백업 전에는 머지하지 않는다', '머지는 배포 이후에 한다']) {
@@ -1442,7 +1556,18 @@ test('머지 조건은 보류 줄이 없으면 경고하되 막지 않는다', (
 })
 
 test('완료 담당 문장과 코드 예시, 보류 줄이 있는 조건은 경고하지 않는다', () => {
-  for (const text of ['머지는 코디네이터가 한다', '머지는 하지 않는다', 'PR 머지를 확인한 뒤에 worker_done 을 보낸다', '머지는 코디네이터가 하고, 그 뒤에 정리를 보낸다', '머지는 하지 않고 push 후에 status 를 보낸다', '머지를 기다리지 않고 뒤에 이어간다', '머지 뒤에 브랜치를 정리한다', 'PR 을 머지한 뒤에 완료를 보낸다', '머지는 확인 뒤에 한다\n- **머지 보류:** 확인 대기', '```text\n머지는 확인 뒤에 한다\n```']) {
+  for (const text of [
+    '머지는 코디네이터가 한다',
+    '머지는 하지 않는다',
+    'PR 머지를 확인한 뒤에 worker_done 을 보낸다',
+    '머지는 코디네이터가 하고, 그 뒤에 정리를 보낸다',
+    '머지는 하지 않고 push 후에 status 를 보낸다',
+    '머지를 기다리지 않고 뒤에 이어간다',
+    '머지 뒤에 브랜치를 정리한다',
+    'PR 을 머지한 뒤에 완료를 보낸다',
+    '머지는 확인 뒤에 한다\n- **머지 보류:** 확인 대기',
+    '```text\n머지는 확인 뒤에 한다\n```',
+  ]) {
     const r = lint([spec('no-hold-warning', text)])
     assert.equal(r.code, 0, r.stdout)
     assert.doesNotMatch(r.stdout, /: 머지 보류:/)
@@ -1457,7 +1582,6 @@ test('새 항목 요청과 항목 id 를 함께 쓰면 보드 오류다', () => 
   assert.equal(good.code, 0)
   assert.doesNotMatch(good.stdout, /보드:/)
 })
-
 
 test('공통 지시서에서 표지 없는 항목과 표지 항목의 같은 머리 줄을 경고한다', () => {
   write(join(specs, 'spec-common.md'), '- 같은 항목\n- 같은 항목 <!-- orch-rule: example -->\n')
@@ -1490,7 +1614,9 @@ describe('붙일 보드 항목', () => {
     board([{ id: 'other', status: 'doing', branch: 'feat/other' }])
     const r = lint([boardSpec('missing', '두레이 업무: P/7')])
     assert.equal(r.code, 1, r.stdout)
-    assert.deepEqual(findings(r.stdout), ['missing.md:1: 보드: 붙일 보드 항목을 찾지 못했다(브랜치 feat/missing, 업무 P/7, 기능 폴더 없음). 지시서 머리에 `보드 항목 id: <id>`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나를 적는다'])
+    assert.deepEqual(findings(r.stdout), [
+      'missing.md:1: 보드: 붙일 보드 항목을 찾지 못했다(브랜치 feat/missing, 업무 P/7, 기능 폴더 없음). 지시서 머리에 `보드 항목 id: <id>`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나를 적는다',
+    ])
   })
 
   test('붙일 항목이 없으면 머리의 세 줄과 비슷한 열린 항목을 함께 알린다', () => {
@@ -1513,7 +1639,10 @@ describe('붙일 보드 항목', () => {
   })
 
   test('같은 업무의 열린 항목이 둘이면 고르지 않고 막는다', () => {
-    board([{ id: 'a', status: 'doing', 'task-ref': 'P/7' }, { id: 'b', status: 'todo', 'task-ref': 'P/7' }])
+    board([
+      { id: 'a', status: 'doing', 'task-ref': 'P/7' },
+      { id: 'b', status: 'todo', 'task-ref': 'P/7' },
+    ])
     const r = lint([boardSpec('twice', '두레이 업무: P/7')])
     assert.equal(r.code, 1, r.stdout)
     assert.deepEqual(findings(r.stdout), ['twice.md:1: 보드: 붙일 보드 항목이 둘 이상이다(a, b). 지시서 머리에 `보드 항목 id: <id>` 를 적는다'])
@@ -1531,7 +1660,10 @@ describe('붙일 보드 항목', () => {
   })
 
   test('`보드 항목 없음:` 이유의 기존 항목 id 는 명시해서 연결하도록 안내한다', () => {
-    board([{ id: 'req-board', status: 'doing' }, { id: 'feat/v1.2', status: 'doing' }])
+    board([
+      { id: 'req-board', status: 'doing' },
+      { id: 'feat/v1.2', status: 'doing' },
+    ])
     for (const reason of ['보드 항목 `req-board` 의 단계는 코디네이터가 고친다', '관련 항목(req-board).']) {
       const r = lint([boardSpec('none-linked', `보드 항목 없음: ${reason}`)])
       assert.equal(r.code, 1, r.stdout)
@@ -1574,16 +1706,39 @@ describe('붙일 보드 항목', () => {
 
   test('PR 줄이 있는 항목은 구현 단계와 재설계 지시서를 받고, 없는 PR 줄 번호와 머지된 줄은 띄우기 전에 막는다', () => {
     const a = feature('a', true)
-    const row = (id: string, number: number, name: string, merged = false) => ({ id, number, name, requirements: [], after: [], status: merged ? '머지됨' : '계획 전', prs: merged ? [{ repo: '', number: 90 + number, merged: true }] : [] })
-    board([{ id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo,
-      details: [{ text: '1. 기능 technical-design', done: true }, { text: '2. [ask] 기능 implementation 1/1', done: false }],
-      'pr-rows': [row('r1', 1, '저장', true), row('r2', 2, '화면')] }])
+    const row = (id: string, number: number, name: string, merged = false) => ({
+      id,
+      number,
+      name,
+      requirements: [],
+      after: [],
+      status: merged ? '머지됨' : '계획 전',
+      prs: merged ? [{ repo: '', number: 90 + number, merged: true }] : [],
+    })
+    board([
+      {
+        id: 'feature-a',
+        status: 'doing',
+        feature: 'docs/features/a',
+        'feature-repo': repo,
+        details: [
+          { text: '1. 기능 technical-design', done: true },
+          { text: '2. [ask] 기능 implementation 1/1', done: false },
+        ],
+        'pr-rows': [row('r1', 1, '저장', true), row('r2', 2, '화면')],
+      },
+    ])
     const loop = `루프를 쓴다(스펙: ${a})`
-    const ok = lint([boardSpec('impl-two', '보드 항목 id: feature-a\n기능 단계: implementation 2/2 verify\nPR 줄: 2', loop), boardSpec('redesign', '보드 항목 id: feature-a\n기능 단계: technical-design', loop)])
+    const ok = lint([
+      boardSpec('impl-two', '보드 항목 id: feature-a\n기능 단계: implementation 2/2 verify\nPR 줄: 2', loop),
+      boardSpec('redesign', '보드 항목 id: feature-a\n기능 단계: technical-design', loop),
+    ])
     assert.deepEqual(findings(ok.stdout), [])
-    const bad = lint([boardSpec('none', '보드 항목 id: feature-a\n기능 단계: implementation 2/2\nPR 줄: 9', loop),
+    const bad = lint([
+      boardSpec('none', '보드 항목 id: feature-a\n기능 단계: implementation 2/2\nPR 줄: 9', loop),
       boardSpec('merged', '보드 항목 id: feature-a\n기능 단계: implementation 1/2\nPR 줄: 1', loop),
-      boardSpec('word', '보드 항목 id: feature-a\n기능 단계: implementation 2/2\nPR 줄: 화면', loop)])
+      boardSpec('word', '보드 항목 id: feature-a\n기능 단계: implementation 2/2\nPR 줄: 화면', loop),
+    ])
     assert.equal(bad.code, 1, bad.stdout)
     assert.deepEqual(findings(bad.stdout), [
       'none.md:6: 보드: 항목 feature-a 에 PR 줄 9 가 없다. 있는 줄: 1 저장, 2 화면',
@@ -1595,9 +1750,20 @@ describe('붙일 보드 항목', () => {
   test('PR 줄이 모두 머지된 항목은 끝나지 않은 숨긴 기능 docs-consolidate 줄로 기능 전체 문서 정리를 띄우고, 끝난 verify 는 막는다', () => {
     const a = feature('a', true)
     const merged = (id: string, number: number, name: string) => ({ id, number, name, requirements: [], after: [], status: '머지됨', prs: [{ repo: '', number: 90 + number, merged: true }] })
-    board([{ id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo,
-      details: [{ text: '1. 기능 technical-design', done: true }, { text: '2. 기능 verify', done: true }, { text: '3. 기능 docs-consolidate', done: false }],
-      'pr-rows': [merged('r1', 1, '저장'), merged('r2', 2, '화면')] }])
+    board([
+      {
+        id: 'feature-a',
+        status: 'doing',
+        feature: 'docs/features/a',
+        'feature-repo': repo,
+        details: [
+          { text: '1. 기능 technical-design', done: true },
+          { text: '2. 기능 verify', done: true },
+          { text: '3. 기능 docs-consolidate', done: false },
+        ],
+        'pr-rows': [merged('r1', 1, '저장'), merged('r2', 2, '화면')],
+      },
+    ])
     const loop = `루프를 쓴다(스펙: ${a})`
     const ok = lint([boardSpec('docs', '보드 항목 id: feature-a\n기능 단계: docs-consolidate', loop)])
     assert.deepEqual(findings(ok.stdout), [])
@@ -1608,33 +1774,63 @@ describe('붙일 보드 항목', () => {
 
   test('YAML로 지정한 PR 줄이 없거나 이미 머지됐으면 번호가 적힌 줄에서 이유를 알린다', () => {
     const target = feature('a', true)
-    board([{ id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo,
-      details: [{ text: '1. 기능 technical-design', done: true }],
-      'pr-rows': [
-        { id: 'r1', number: 1, name: '저장', requirements: [], after: [], prs: [{ repo: '', number: 91, merged: true }] },
-        { id: 'r2', number: 2, name: '화면', requirements: [], after: [], prs: [] },
-      ] }])
-    const yaml = (number: number) => write(join(specs, `yaml-${number}.md`), [
-      '---', 'version: 1', 'kind: work', `branch: feat/yaml-${number}`, `common: "${join(specs, 'spec-common.md')}"`,
-      'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
-      'board:', '  id: feature-a', `  pr_row: ${number}`,
-      `loop: {spec: "${target}", stages: implementation 2/2}`,
-      'permissions: [push, pr-create, review-comment]', 'paths: [src/net/client.ts]', '---', '# 구현', '## 할 일', '화면을 고친다.', '',
-    ].join('\n'))
+    board([
+      {
+        id: 'feature-a',
+        status: 'doing',
+        feature: 'docs/features/a',
+        'feature-repo': repo,
+        details: [{ text: '1. 기능 technical-design', done: true }],
+        'pr-rows': [
+          { id: 'r1', number: 1, name: '저장', requirements: [], after: [], prs: [{ repo: '', number: 91, merged: true }] },
+          { id: 'r2', number: 2, name: '화면', requirements: [], after: [], prs: [] },
+        ],
+      },
+    ])
+    const yaml = (number: number) =>
+      write(
+        join(specs, `yaml-${number}.md`),
+        [
+          '---',
+          'version: 1',
+          'kind: work',
+          `branch: feat/yaml-${number}`,
+          `common: "${join(specs, 'spec-common.md')}"`,
+          'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+          'board:',
+          '  id: feature-a',
+          `  pr_row: ${number}`,
+          `loop: {spec: "${target}", stages: implementation 2/2}`,
+          'permissions: [push, pr-create, review-comment]',
+          'paths: [src/net/client.ts]',
+          '---',
+          '# 구현',
+          '## 할 일',
+          '화면을 고친다.',
+          '',
+        ].join('\n'),
+      )
     const accepted = lint([yaml(2)])
     assert.equal(accepted.code, 0, accepted.stdout)
     const result = lint([yaml(9), yaml(1)])
     assert.equal(result.code, 1, result.stdout)
-    assert.deepEqual(findings(result.stdout), [
-      'yaml-9.md:9: 보드: 항목 feature-a 에 PR 줄 9 가 없다. 있는 줄: 1 저장, 2 화면',
-      'yaml-1.md:9: 보드: 항목 feature-a 의 PR 줄 1 저장 은 이미 머지됐다',
-    ])
+    assert.deepEqual(findings(result.stdout), ['yaml-9.md:9: 보드: 항목 feature-a 에 PR 줄 9 가 없다. 있는 줄: 1 저장, 2 화면', 'yaml-1.md:9: 보드: 항목 feature-a 의 PR 줄 1 저장 은 이미 머지됐다'])
   })
 
   test('설계 머지 뒤의 구현 자리 줄 1/1 은 구현 PR 이 여럿인 1/n 지시서를 받는다', () => {
     const a = feature('a', true)
-    board([{ id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo,
-      details: [{ text: '1. 기능 technical-design', done: true }, { text: '2. [ask] 기능 implementation 1/1: 기존 응답 확인', done: false }] }])
+    board([
+      {
+        id: 'feature-a',
+        status: 'doing',
+        feature: 'docs/features/a',
+        'feature-repo': repo,
+        details: [
+          { text: '1. 기능 technical-design', done: true },
+          { text: '2. [ask] 기능 implementation 1/1: 기존 응답 확인', done: false },
+        ],
+      },
+    ])
     const loop = `루프를 쓴다(스펙: ${a})`
     const first = lint([boardSpec('impl-first', '보드 항목 id: feature-a\n기능 단계: implementation 1/3', loop)])
     assert.deepEqual(findings(first.stdout), [])
@@ -1658,9 +1854,7 @@ describe('붙일 보드 항목', () => {
 
 test('공통 지시서의 브라우저와 도구 출력 규칙이 낡았으면 sync-common 을 안내한다', () => {
   const template = readFileSync(TEMPLATE, 'utf8')
-  write(join(specs, 'spec-common.md'), template
-    .replace(' <!-- orch-rule: browser-space -->', '')
-    .replace('같은 명령의 출력 범위를 줄여 다시 실행한다', '저장한 파일을 읽는다'))
+  write(join(specs, 'spec-common.md'), template.replace(' <!-- orch-rule: browser-space -->', '').replace('같은 명령의 출력 범위를 줄여 다시 실행한다', '저장한 파일을 읽는다'))
   const result = lint([spec('common', '')])
   assert.equal(result.code, 0)
   assert.match(result.stdout, /공통: 틀의 규칙 표지 .*browser-space/)
@@ -1685,7 +1879,10 @@ test('추천: 고른 후보가 그 행의 1등이 아니면 이유 칸을 채우
   const claude = JSON.stringify({ agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' })
   const other = run(['--repo', repo, '--recommended', claude, file])
   assert.equal(other.code, 0, other.stdout + other.stderr)
-  assert.match(other.stdout, /recommend\.md:\d+: 추천: 행 impl-planned 의 1등은 `claude claude-opus-5-5 medium` 다\(orch routing recommend --row impl-planned\)\. 고른 `codex gpt-6\.1-sol low` 로 띄우려면 worker 선택의 이유 칸에 1등이 아닌 이유를 적는다/)
+  assert.match(
+    other.stdout,
+    /recommend\.md:\d+: 추천: 행 impl-planned 의 1등은 `claude claude-opus-5-5 medium` 다\(orch routing recommend --row impl-planned\)\. 고른 `codex gpt-6\.1-sol low` 로 띄우려면 worker 선택의 이유 칸에 1등이 아닌 이유를 적는다/,
+  )
   assert.match(other.stderr, /추천 경고 1건/)
   assert.doesNotMatch(other.stderr, /경로 경고 [1-9]/)
 })
@@ -1727,15 +1924,34 @@ test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있�
   const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
   const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
   const sonnet = { ...opus, model: 'claude-sonnet-5-5' }
-  const record = (pr: number, worker: typeof opus, hours: number) => ({ version: 1, recorded_at: ago(pr), repo: 'test/a', pr, branch: `f/${pr}`, outcome: 'merged', merged_at: ago(pr), closed_at: null,
-    task_row: 'impl-planned', tokens_reader: 2, tokens_source: 'session', tokens, minutes_waiting_user_to_end: 0,
-    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: 'claude', effective: worker, opened_pr: true, tokens }] })
-  const rows = [1, 2, 3, 4, 5, 6].flatMap(pr => [record(pr, opus, 2), record(pr + 6, sonnet, 1)])
-  write(join(root, '.orch', 'state', 'routing-log.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n')
+  const record = (pr: number, worker: typeof opus, hours: number) => ({
+    version: 1,
+    recorded_at: ago(pr),
+    repo: 'test/a',
+    pr,
+    branch: `f/${pr}`,
+    outcome: 'merged',
+    merged_at: ago(pr),
+    closed_at: null,
+    task_row: 'impl-planned',
+    tokens_reader: 2,
+    tokens_source: 'session',
+    tokens,
+    minutes_waiting_user_to_end: 0,
+    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: 'claude', effective: worker, opened_pr: true, tokens }],
+  })
+  const rows = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, opus, 2), record(pr + 6, sonnet, 1)])
+  write(join(root, '.orch', 'state', 'routing-log.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
   const file = spec('recommend-live', '보드 항목 없음: 테스트')
   // 한도 판독이 실제 계정을 읽지 않게 Orca 와 Grok 실행 파일을 없는 경로로 둔다(한도 모름은 쓸 수 있는 후보다)
-  const r = spawnLint(['--repo', repo, file], { ORCH_DASHBOARD_REPOS: root, ORCA: join(tmp, 'no-orca'), GROK_BIN: join(tmp, 'no-grok'), HOME: tmp,
-    ORCA_CLAUDE_PROFILES: join(tmp, 'profiles'), ORCA_CODEX_ACCOUNTS: join(tmp, 'codex') })
+  const r = spawnLint(['--repo', repo, file], {
+    ORCH_DASHBOARD_REPOS: root,
+    ORCA: join(tmp, 'no-orca'),
+    GROK_BIN: join(tmp, 'no-grok'),
+    HOME: tmp,
+    ORCA_CLAUDE_PROFILES: join(tmp, 'profiles'),
+    ORCA_CODEX_ACCOUNTS: join(tmp, 'codex'),
+  })
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /추천: 행 impl-planned 의 1등은 `claude claude-opus-5-5 medium` 다/)
 })
@@ -1760,7 +1976,10 @@ describe('발견 목록(lintSpecs)', () => {
     assert.deepEqual(overlap && { ...overlap, text: undefined }, { kind: '겹침', blocking: true, file: 'spec-net.md', line: 1, text: undefined }, JSON.stringify(findings))
     const recommends = findings.filter((f) => f.kind === '추천')
     assert.equal(recommends.length, 2, JSON.stringify(findings))
-    assert.ok(recommends.every((f) => !f.blocking), '추천은 경고다')
+    assert.ok(
+      recommends.every((f) => !f.blocking),
+      '추천은 경고다',
+    )
     assert.deepEqual(asked, [`${repo} impl-planned`, `${repo} impl-planned`], '지시서마다 받은 조회기에 행을 묻는다')
     assert.ok(findings.findIndex((f) => !f.blocking) > findings.findIndex((f) => f.blocking), '막을 발견이 경고보다 앞이다')
   })

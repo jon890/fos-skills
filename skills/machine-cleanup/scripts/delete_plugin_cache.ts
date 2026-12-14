@@ -23,7 +23,26 @@ import { readArgs, type Entry } from './cli.ts'
 import { isMain, readInput, rjust, write } from './io.ts'
 import { pyStrCompare } from './kit/py.ts'
 import { isSymlink, loadJson, osErrorMessage, osJoin, pyResolve, pyTime } from './pylike.ts'
-import { installedKeys, isCandidate, maybeLoaded, readSessionStarts, type Item, type RetiredSeen, updateRetired, plainName, recentTmp, sizeAndLatest, pluginCaches, pluginRoots, protectedPaths, readPs, recordFiles, runningKeys, scanCache, toItem } from './lib/plugin_cache.ts'
+import {
+  installedKeys,
+  isCandidate,
+  maybeLoaded,
+  readSessionStarts,
+  type Item,
+  type RetiredSeen,
+  updateRetired,
+  plainName,
+  recentTmp,
+  sizeAndLatest,
+  pluginCaches,
+  pluginRoots,
+  protectedPaths,
+  readPs,
+  recordFiles,
+  runningKeys,
+  scanCache,
+  toItem,
+} from './lib/plugin_cache.ts'
 import { human } from './lib/session_survey.ts'
 import { entryId } from './survey_system.ts'
 
@@ -54,7 +73,10 @@ type Result = { path: string; status: string; detail: string; size_bytes: number
 const result = (item: Json, status: string, detail = ''): Result => ({ path: item.path, status, detail, size_bytes: item.size_bytes || 0 })
 
 const validItem = (i: Json): boolean =>
-  i !== null && typeof i === 'object' && ['path', 'cache', 'marketplace', 'plugin', 'name', 'dev', 'ino', 'birthtime_ns'].every((k) => typeof i[k] === 'string') && (i.size_bytes === undefined || (typeof i.size_bytes === 'number' && Number.isFinite(i.size_bytes)))
+  i !== null &&
+  typeof i === 'object' &&
+  ['path', 'cache', 'marketplace', 'plugin', 'name', 'dev', 'ino', 'birthtime_ns'].every((k) => typeof i[k] === 'string') &&
+  (i.size_bytes === undefined || (typeof i.size_bytes === 'number' && Number.isFinite(i.size_bytes)))
 
 // 지우기 직전 재확인. 문제가 있으면 이유 문장, 없으면 null
 export function recheck(item: Json, caches: Set<string>, guarded: Set<string>): string | null {
@@ -116,7 +138,11 @@ export type PruneSummary = { removed: number; bytes: number; failed: number }
 function readRetired(file: string | undefined): RetiredSeen {
   if (!file) return {}
   let value: unknown
-  try { value = JSON.parse(readFileSync(file, 'utf8')) } catch { return {} }
+  try {
+    value = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return {}
+  }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   return Object.fromEntries(Object.entries(value).filter(([, at]) => typeof at === 'number' && Number.isFinite(at)))
 }
@@ -147,7 +173,13 @@ export function pruneOldVersions(roots: string[], options: PruneOptions): PruneS
   const versions = targets.flatMap(scanCache).filter((e) => e.marketplace === options.marketplace && e.plugin === options.plugin && e.kind === 'version')
   const known = versions.map(toItem).filter((i) => i !== null)
   const recorded = protectedPaths(cacheDirs, installed)
-  const retired = updateRetired(forget(readRetired(options.retiredFile), options.installedBefore ?? []), versions.map((e) => pyResolve(e.path)), recorded, now, existsSync)
+  const retired = updateRetired(
+    forget(readRetired(options.retiredFile), options.installedBefore ?? []),
+    versions.map((e) => pyResolve(e.path)),
+    recorded,
+    now,
+    existsSync,
+  )
   // 지우기 전에 남긴다. 남기지 못하면 다음 실행이 빠진 시각을 잃으므로 아무것도 지우지 않는다
   if (options.retiredFile) writeRetired(options.retiredFile, retired)
   const items = versions
@@ -173,7 +205,8 @@ export function main(argv: string[]): number {
   let items: Json[]
   try {
     const data = loadJson(readInput(args.positionals.cache_json as string)) as Json
-    if (data === null || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.items) || !data.items.every(validItem)) throw new Error('survey_plugin_cache.ts --json-out 형식이 아니다')
+    if (data === null || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.items) || !data.items.every(validItem))
+      throw new Error('survey_plugin_cache.ts --json-out 형식이 아니다')
     items = data.items
   } catch (error) {
     write(2, `입력을 읽을 수 없다: ${(error as Error).message}\n`)

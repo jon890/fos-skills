@@ -163,7 +163,9 @@ function main(argv: string[]): number {
       const failCell = parts.length ? parts.join('; ') : '0'
       rows.push(`| ${file} | ${fmt(median(times.before))} | ${fmt(median(times.after))} | ${spawns.before.count} | ${spawns.after.count} | ${failCell} |`)
     }
-    const load = loadavg().map((v) => v.toFixed(2)).join(' ')
+    const load = loadavg()
+      .map((v) => v.toFixed(2))
+      .join(' ')
     console.log(`전 ${shortBefore}, 후 ${shortAfter}, load average ${load}, 실행 ${args.runs}회`)
     console.log('')
     console.log('| 파일 | 전 시간(s) | 후 시간(s) | 전 기동 수 | 후 기동 수 | 실패 |')

@@ -37,8 +37,7 @@ function checkFragments(fragments: string[]): number {
 
 function checkVersion(tool: string, name: string, expected: string): 'available' | 'missing' | 'error' {
   const version = spawnSync(tool, ['--version'], { encoding: 'utf8' })
-  if ((version.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
-      || (version.status === 0 && version.stdout.trim() !== `Version: ${expected}`)) {
+  if ((version.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT' || (version.status === 0 && version.stdout.trim() !== `Version: ${expected}`)) {
     process.stderr.write(`pre-commit: ${name} ${expected} 설치 방법 npm install -g ${tool}@${expected}\n`)
     return 'missing'
   }

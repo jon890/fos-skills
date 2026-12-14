@@ -61,47 +61,46 @@ function scene(t: TestContext) {
 type Scene = ReturnType<typeof scene>
 const liveTerminal = (handle: string) => ({ handle, agentIdentity: 'claude', connected: true })
 const worker = (handle: string, runId: string) => ({
-  agentTerminalHandle: handle, dispatchId: 'ctx_a', taskId: 'task_a', runId, projection: { host: { kind: 'local' } },
+  agentTerminalHandle: handle,
+  dispatchId: 'ctx_a',
+  taskId: 'task_a',
+  runId,
+  projection: { host: { kind: 'local' } },
 })
 
-function arm({ orca, envelope }: Scene, {
-  coordinator = null,
-  current = null,
-  terminals = [liveTerminal('term_now')],
-  workers = [],
-  dispatch = null,
-  lookupError = null,
-  useError = false,
-  workerError = false,
-  terminalError = false,
-}: {
-  coordinator?: string | null
-  current?: string | null
-  terminals?: Record<string, unknown>[]
-  workers?: ReturnType<typeof worker>[]
-  dispatch?: string | null
-  lookupError?: string | null
-  useError?: boolean
-  workerError?: boolean
-  terminalError?: boolean
-} = {}) {
+function arm(
+  { orca, envelope }: Scene,
+  {
+    coordinator = null,
+    current = null,
+    terminals = [liveTerminal('term_now')],
+    workers = [],
+    dispatch = null,
+    lookupError = null,
+    useError = false,
+    workerError = false,
+    terminalError = false,
+  }: {
+    coordinator?: string | null
+    current?: string | null
+    terminals?: Record<string, unknown>[]
+    workers?: ReturnType<typeof worker>[]
+    dispatch?: string | null
+    lookupError?: string | null
+    useError?: boolean
+    workerError?: boolean
+    terminalError?: boolean
+  } = {},
+) {
   const failure = (code: string) => JSON.stringify({ ok: false, error: { code } })
   orca.setRules([
     { args: ['run-current'], stdout: envelope({ run: current ? { id: current } : null }) },
     { args: ['run-list'], stdout: envelope({ runs: [{ id: 'run_a', coordinator_handle: coordinator }] }) },
-    lookupError
-      ? { args: ['run-show'], stdout: failure(lookupError), code: 1 }
-      : { args: ['run-show'], stdout: envelope({ run: { id: 'run_a', coordinator_handle: coordinator } }) },
-    terminalError
-      ? { args: ['terminal', 'list'], stdout: failure('runtime_unavailable'), code: 1 }
-      : { args: ['terminal', 'list'], stdout: envelope({ terminals }) },
-    workerError
-      ? { args: ['worker-list', 'run_a'], stdout: failure('runtime_unavailable'), code: 1 }
-      : { args: ['worker-list', 'run_a'], stdout: envelope({ workers, page: {} }) },
+    lookupError ? { args: ['run-show'], stdout: failure(lookupError), code: 1 } : { args: ['run-show'], stdout: envelope({ run: { id: 'run_a', coordinator_handle: coordinator } }) },
+    terminalError ? { args: ['terminal', 'list'], stdout: failure('runtime_unavailable'), code: 1 } : { args: ['terminal', 'list'], stdout: envelope({ terminals }) },
+    workerError ? { args: ['worker-list', 'run_a'], stdout: failure('runtime_unavailable'), code: 1 } : { args: ['worker-list', 'run_a'], stdout: envelope({ workers, page: {} }) },
     { args: ['check', '--terminal', 'term_now', '--peek'], stdout: envelope({ dispatchId: dispatch, runId: dispatch ? 'run_other' : current }) },
-    useError
-      ? { args: ['run-use'], stdout: failure('consumer_fenced'), code: 1 }
-      : { args: ['run-use'], stdout: envelope({ run: { id: 'run_a' } }) },
+    useError ? { args: ['run-use'], stdout: failure('consumer_fenced'), code: 1 } : { args: ['run-use'], stdout: envelope({ run: { id: 'run_a' } }) },
   ])
 }
 
@@ -111,7 +110,10 @@ test('doctor 는 풀린 등록 Run 을 알리고, 이 터미널이 코디네이�
   registerRun(repo, 'run_a', null, false, null)
   arm(env, { current: 'run_a' })
   assert.ok(mainDoctorLines(repo).join('\n').includes(rebound('run_a')))
-  assert.equal(orca.calls().some(call => call.argv.includes('run-use')), false)
+  assert.equal(
+    orca.calls().some((call) => call.argv.includes('run-use')),
+    false,
+  )
   registerRun(repo, 'run_a', null, false, 'term_now')
   arm(env, { current: 'run_a', coordinator: 'term_now' })
   assert.doesNotMatch(mainDoctorLines(repo).join('\n'), /RUN-UNBOUND/)
@@ -136,7 +138,10 @@ function sessionStart(repo: string): string {
 }
 
 function useCalls({ orca }: Scene) {
-  return orca.calls().map(call => call.argv).filter(args => args.includes('run-use'))
+  return orca
+    .calls()
+    .map((call) => call.argv)
+    .filter((args) => args.includes('run-use'))
 }
 
 test('코디네이터가 죽었고 기존 명의가 없으면 세션 시작 때 다시 묶는다', (t) => {
@@ -221,7 +226,10 @@ test('Run 이 사라졌으면 새 Run 을 안내하고 조회나 실행에 실�
 test('같은 저장소에서 세션 두 개가 함께 시작해도 한 터미널만 Run 에 묶인다', async (t) => {
   const { repo } = scene(t)
   registerRun(repo, 'run_a', null)
-  const orca = linkBin(repo, 'stateful-orca', String.raw`
+  const orca = linkBin(
+    repo,
+    'stateful-orca',
+    String.raw`
 const { appendFileSync, readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const dir = process.env.FAKE_REBIND_REPO
@@ -245,21 +253,27 @@ switch (argv[1]) {
     break
 }
 process.stdout.write(JSON.stringify({ ok: true, result }))
-`)
-  const start = (terminal: string) => new Promise<string>((resolve, reject) => {
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', hook], {
-      env: { ...process.env, ORCA: orca, ORCA_TERMINAL_HANDLE: terminal, FAKE_REBIND_REPO: repo },
+`,
+  )
+  const start = (terminal: string) =>
+    new Promise<string>((resolve, reject) => {
+      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', hook], {
+        env: { ...process.env, ORCA: orca, ORCA_TERMINAL_HANDLE: terminal, FAKE_REBIND_REPO: repo },
+      })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk
+      })
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk
+      })
+      child.on('error', reject)
+      child.on('close', (code) => (code === 0 ? resolve(stdout) : reject(new Error(stderr))))
+      child.stdin.end(hookInput(repo))
     })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.on('data', chunk => { stdout += chunk })
-    child.stderr.on('data', chunk => { stderr += chunk })
-    child.on('error', reject)
-    child.on('close', code => code === 0 ? resolve(stdout) : reject(new Error(stderr)))
-    child.stdin.end(hookInput(repo))
-  })
   const results = await Promise.all([start('term_first'), start('term_second')])
-  assert.equal(results.filter(line => line.includes('RUN-REBOUND run_a')).length, 1)
-  assert.equal(results.filter(line => line.includes('RUN-UNBOUND run_a')).length, 1)
+  assert.equal(results.filter((line) => line.includes('RUN-REBOUND run_a')).length, 1)
+  assert.equal(results.filter((line) => line.includes('RUN-UNBOUND run_a')).length, 1)
   assert.match(readFileSync(join(repo, 'run-use'), 'utf8'), /^term_(first|second)\n$/)
 })

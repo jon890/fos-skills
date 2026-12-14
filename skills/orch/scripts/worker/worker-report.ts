@@ -96,7 +96,7 @@ function sentIdOf(output: string): string {
 // base 는 PR 의 기준 브랜치다. 못 읽으면 null
 type ReadyHead = { head: string; base: string | null }
 type PrRefs = { headRefOid?: unknown; headRefName?: unknown; baseRefName?: unknown }
-const baseOf = (data: PrRefs): string | null => typeof data.baseRefName === 'string' && data.baseRefName.trim() ? data.baseRefName.trim() : null
+const baseOf = (data: PrRefs): string | null => (typeof data.baseRefName === 'string' && data.baseRefName.trim() ? data.baseRefName.trim() : null)
 
 function resolveReadyHead(pr: string): ReadyHead | { error: string } {
   const rev = run(['git', 'rev-parse', 'HEAD'])
@@ -139,7 +139,10 @@ const PLAN_LINE = /^(.+): 계획 폴더는 PR 에 넣지 않는다$/
 function leftPlanFolders(repo: string, base: string): { left: string[] } | { error: string } {
   const done = run([process.execPath, '--disable-warning=ExperimentalWarning', PLAN_FOLDERS, '--base', base, '--repo', repo])
   if (done.code === 0) return { left: [] }
-  const left = done.stdout.split('\n').map(line => PLAN_LINE.exec(line.trim())?.[1]).filter((dir): dir is string => Boolean(dir))
+  const left = done.stdout
+    .split('\n')
+    .map((line) => PLAN_LINE.exec(line.trim())?.[1])
+    .filter((dir): dir is string => Boolean(dir))
   if (done.code === 1 && left.length) return { left }
   return { error: (done.stderr || done.stdout).trim().split('\n')[0] || `종료 코드 ${done.code}` }
 }
@@ -176,7 +179,7 @@ function planRefusal(pr: string, base: string | null, head: string): string[] | 
   if (found.left.length === 0) return null
   return [
     `worker-report: PR #${pr} 에 기준 브랜치(${base})에 없는 계획 폴더가 남아 준비됨을 보내지 않는다. 머지 전 검사가 막는다`,
-    ...found.left.map(dir => `worker-report: 지울 계획 폴더: ${dir}`),
+    ...found.left.map((dir) => `worker-report: 지울 계획 폴더: ${dir}`),
     `worker-report: 폴더를 지우는 커밋을 push 하고 plan_folders.ts --base ${base} 가 「계획 폴더 없음」 으로 끝난 뒤 다시 보고한다`,
   ]
 }
@@ -200,7 +203,7 @@ function orcaDispatchOf(terminal: string): { dispatch: string; run: string | nul
 function taskFromRun(run: string, dispatch: string): string | null {
   const got = workerRows(run, { timeoutMs: LOOKUP_TIMEOUT_MS })
   if (!got.ok) return null
-  const row = got.rows.find(r => r.dispatchId === dispatch)
+  const row = got.rows.find((r) => r.dispatchId === dispatch)
   return typeof row?.taskId === 'string' && row.taskId ? row.taskId : null
 }
 
@@ -226,10 +229,13 @@ function fillIds(given: { from?: string; task?: string; dispatch?: string }): { 
   const repo = process.cwd()
   const here = worktreeHere()
   let launches: Launch[]
-  try { launches = allLaunches(repo) }
-  catch (e) { return { error: [missingLine, `worker-report: 띄운 기록을 읽지 못했다: ${(e as Error).message}`] } }
-  const records = launches.filter(l => l.terminal === from)
-  const recordOf = (dispatch: string) => records.find(l => l.dispatch === dispatch) ?? readLaunch(repo, dispatch)
+  try {
+    launches = allLaunches(repo)
+  } catch (e) {
+    return { error: [missingLine, `worker-report: 띄운 기록을 읽지 못했다: ${(e as Error).message}`] }
+  }
+  const records = launches.filter((l) => l.terminal === from)
+  const recordOf = (dispatch: string) => records.find((l) => l.dispatch === dispatch) ?? readLaunch(repo, dispatch)
   let candidates: Candidate[]
   let source: string
   const live = orcaDispatchOf(from)
@@ -239,15 +245,14 @@ function fillIds(given: { from?: string; task?: string; dispatch?: string }): { 
     candidates = [{ dispatch: live.dispatch, task, worktree: record?.worktree ?? null }]
     source = 'Orca 조회'
   } else {
-    candidates = records.map(l => ({ dispatch: l.dispatch, task: l.task ?? null, worktree: l.worktree }))
+    candidates = records.map((l) => ({ dispatch: l.dispatch, task: l.task ?? null, worktree: l.worktree }))
     source = '띄운 기록'
   }
   const found = candidates
   // Task 를 모르는 후보는 준 --task-id 와 비교하지 않고 남긴다
-  candidates = candidates.filter(c => (!given.dispatch || c.dispatch === given.dispatch) && (!given.task || !c.task || c.task === given.task))
+  candidates = candidates.filter((c) => (!given.dispatch || c.dispatch === given.dispatch) && (!given.task || !c.task || c.task === given.task))
   const tail = (why: string): { error: string[] } => ({
-    error: [missingLine, `worker-report: 터미널 ${from} 의 ${source}에서 ${why}`,
-      ...(found.length ? [`worker-report: 찾은 후보: ${found.map(describe).join(', ')}`] : [])],
+    error: [missingLine, `worker-report: 터미널 ${from} 의 ${source}에서 ${why}`, ...(found.length ? [`worker-report: 찾은 후보: ${found.map(describe).join(', ')}`] : [])],
   })
   if (candidates.length === 0) return tail('맞는 dispatch 를 찾지 못했다')
   if (candidates.length > 1) return tail(`dispatch 가 ${candidates.length}개라 하나로 정하지 못했다`)
@@ -257,7 +262,7 @@ function fillIds(given: { from?: string; task?: string; dispatch?: string }): { 
   }
   // 띄운 기록에서 골랐으면 같은 워크트리의 더 새 기록이 없어야 한다. 있으면 resume 등으로 대체된 옛 dispatch 다
   if (!live && pick.worktree) {
-    const newest = launches.find(l => l.worktree === pick.worktree || realPath(l.worktree) === realPath(pick.worktree!))
+    const newest = launches.find((l) => l.worktree === pick.worktree || realPath(l.worktree) === realPath(pick.worktree!))
     if (newest && newest.dispatch !== pick.dispatch) {
       return tail(`찾은 dispatch 보다 새 dispatch ${newest.dispatch} 가 같은 워크트리에 있다. 터미널 handle 이 옛 값일 수 있다`)
     }
@@ -352,8 +357,11 @@ export function main(argv: string[]): number {
       for (const line of refusal) err(line)
       return 2
     }
-    try { releaseFix = prepareFixRelease(process.cwd(), values.ready, ids.dispatch, readyHead) }
-    catch (e) { err(`worker-report: 수정 요청 보류를 확인하지 못했다: ${(e as Error).message}`) }
+    try {
+      releaseFix = prepareFixRelease(process.cwd(), values.ready, ids.dispatch, readyHead)
+    } catch (e) {
+      err(`worker-report: 수정 요청 보류를 확인하지 못했다: ${(e as Error).message}`)
+    }
     body = [`준비됨 #${values.ready}, head ${readyHead}`, body].filter(Boolean).join('\n')
   } else if (values.head !== undefined) {
     err(`${USAGE}\nworker-report: --head 는 --ready 와 함께 준다`)
@@ -365,8 +373,10 @@ export function main(argv: string[]): number {
   }
   const subject = (values.subject as string) || body.split(/\r?\n/)[0].trim()
   const type = values.ready !== undefined ? 'merge_ready' : 'question'
-  const sent = run([orcaBin(), ...withFull(['orchestration', 'send', '--from', ids.from, '--type', type, '--subject', subject,
-    '--body', body, '--task-id', ids.task, '--dispatch-id', ids.dispatch, '--json'])])
+  const sent = run([
+    orcaBin(),
+    ...withFull(['orchestration', 'send', '--from', ids.from, '--type', type, '--subject', subject, '--body', body, '--task-id', ids.task, '--dispatch-id', ids.dispatch, '--json']),
+  ])
   const output = `${sent.stdout}${sent.stderr}`
   if (sent.code !== 0) {
     err(output.trim())
@@ -384,8 +394,11 @@ export function main(argv: string[]): number {
     err('worker-report: 응답에 메시지 ID 가 없어 메일로 갔는지 알 수 없다. orch worker ask 로 같은 내용을 묻는다')
     return 4
   }
-  try { releaseFix?.() }
-  catch (e) { err(`worker-report: 준비 보고는 보냈지만 수정 요청 보류를 풀지 못했다: ${(e as Error).message}`) }
+  try {
+    releaseFix?.()
+  } catch (e) {
+    err(`worker-report: 준비 보고는 보냈지만 수정 요청 보류를 풀지 못했다: ${(e as Error).message}`)
+  }
   process.stdout.write(short() ? `REPORTED ${id}\n` : `REPORTED ${id}\n${output}\n`)
   return 0
 }

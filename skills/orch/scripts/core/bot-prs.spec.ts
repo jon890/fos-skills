@@ -37,12 +37,14 @@ describe('규칙 맞춤과 넣을 PR 고르기', () => {
   })
 
   test('after_min 을 넘긴 열린 봇 PR 만 고르고 draft, 덜 오래된 PR, 열린 시각을 모르는 PR 은 넣지 않는다', () => {
-    const due = dueBotPrs(
-      [row(4), row(2, { createdAt: '2026-12-11T11:30:00Z' }), row(3, { draft: true }), row(5, { createdAt: '' }), row(1, { createdAt: '2026-12-11T11:00:00Z' })],
-      rules,
-      NOW,
+    const due = dueBotPrs([row(4), row(2, { createdAt: '2026-12-11T11:30:00Z' }), row(3, { draft: true }), row(5, { createdAt: '' }), row(1, { createdAt: '2026-12-11T11:00:00Z' })], rules, NOW)
+    assert.deepEqual(
+      due.map((d) => [d.row.number, d.openMin]),
+      [
+        [1, 60],
+        [4, 120],
+      ],
     )
-    assert.deepEqual(due.map((d) => [d.row.number, d.openMin]), [[1, 60], [4, 120]])
   })
 })
 

@@ -19,7 +19,22 @@ import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('./heavy-slot.ts', import.meta.url))
 const NODE = process.execPath
-const CLEAR = ['HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'HEAVY_STATE_WAIT', 'HEAVY_PROGRESS_SEC', 'HEAVY_RAISE_SEC', 'MEM_GATE', 'ORCH_DIR', 'ORCH_MACHINE_DIR', 'ORCH_MACHINE_CONFIG', 'ORCH_CAPACITY_FORCE']
+const CLEAR = [
+  'HEAVY_SLOT_DIR',
+  'HEAVY_SLOT_HELD',
+  'HEAVY_SLOTS',
+  'HEAVY_EXCLUSIVE',
+  'HEAVY_POLL',
+  'HEAVY_IDLE_WAIT',
+  'HEAVY_STATE_WAIT',
+  'HEAVY_PROGRESS_SEC',
+  'HEAVY_RAISE_SEC',
+  'MEM_GATE',
+  'ORCH_DIR',
+  'ORCH_MACHINE_DIR',
+  'ORCH_MACHINE_CONFIG',
+  'ORCH_CAPACITY_FORCE',
+]
 const GIT_ENV = {
   ...GIT_ISOLATION,
   GIT_AUTHOR_NAME: 't',
@@ -70,10 +85,7 @@ function slotEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 }
 
 // 명령을 띄우고 끝날 때까지의 결과를 돌려준다. 끝내지 못한 프로세스는 afterEach 가 끝낸다
-function launch(
-  args: string[],
-  opts: { env: NodeJS.ProcessEnv; cwd?: string },
-): { child: ChildProcess; done: Promise<Result>; stderr: () => string } {
+function launch(args: string[], opts: { env: NodeJS.ProcessEnv; cwd?: string }): { child: ChildProcess; done: Promise<Result>; stderr: () => string } {
   const child = spawn(NODE, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], { env: opts.env, cwd: opts.cwd ?? tmp })
   started.push(child)
   let stdout = ''
@@ -385,8 +397,7 @@ describe('설정', () => {
 describe('명령 수명', () => {
   test('Gradle 의 JAVA_HOME 이 잘못되면 자리가 찼어도 기다리지 않고 실패한다', { timeout: 5000 }, async () => {
     const marker = join(tmp, 'slot-held')
-    const holder = launch(['--slots', '1', '--', NODE, '-e',
-      'require("node:fs").writeFileSync(process.argv[1], ""); setInterval(() => {}, 1000)', marker], { env: slotEnv() })
+    const holder = launch(['--slots', '1', '--', NODE, '-e', 'require("node:fs").writeFileSync(process.argv[1], ""); setInterval(() => {}, 1000)', marker], { env: slotEnv() })
     try {
       await until(() => existsSync(marker), '자리 선점')
       const r = await slot(['--slots', '1', '--', './gradlew', 'test'], { env: slotEnv({ JAVA_HOME: './missing-jdk' }) })
@@ -402,11 +413,11 @@ describe('명령 수명', () => {
   test('Gradle 실행과 사전 확인에 같은 작업 폴더와 env 의 JAVA_HOME 을 쓴다', async () => {
     const cwd = join(tmp, 'project')
     mkdirSync(join(cwd, 'jdk home', 'bin'), { recursive: true })
-    writeFileSync(join(cwd, 'jdk home', 'bin', 'java'),
-      '#!/bin/sh\n[ "$JAVA_HOME" = "./jdk home" ] && [ "$1" = "-version" ] || exit 71\nprintf "%s\\n" "$1" >> java-ran\n', { mode: 0o755 })
+    writeFileSync(join(cwd, 'jdk home', 'bin', 'java'), '#!/bin/sh\n[ "$JAVA_HOME" = "./jdk home" ] && [ "$1" = "-version" ] || exit 71\nprintf "%s\\n" "$1" >> java-ran\n', { mode: 0o755 })
     writeFileSync(join(cwd, 'gradlew'), '#!/bin/sh\n[ -s java-ran ] || exit 72\n"$JAVA_HOME/bin/java" -version\n', { mode: 0o755 })
     const r = await slot(['--', '/usr/bin/env', 'JAVA_HOME=./jdk home', './gradlew', 'test'], {
-      cwd, env: slotEnv({ JAVA_HOME: '/missing-parent-jdk' }),
+      cwd,
+      env: slotEnv({ JAVA_HOME: '/missing-parent-jdk' }),
     })
     assert.equal(r.code, 0, r.stderr)
     assert.equal(readFileSync(join(cwd, 'java-ran'), 'utf8'), '-version\n-version\n')
@@ -452,10 +463,7 @@ describe('명령 수명', () => {
 describe('신호', () => {
   test('명령을 돌리는 중에 SIGINT 를 받으면 명령을 끝내고 130 으로 끝난다', async () => {
     const marker = join(tmp, 'child-pid')
-    const run = launch(
-      ['--exclusive', '--', NODE, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, String(process.pid)); setInterval(() => {}, 1000)`],
-      { env: slotEnv() },
-    )
+    const run = launch(['--exclusive', '--', NODE, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, String(process.pid)); setInterval(() => {}, 1000)`], { env: slotEnv() })
     await until(() => existsSync(marker) && readFileSync(marker, 'utf8') !== '', '명령 시작')
     run.child.kill('SIGINT')
     const r = await run.done
@@ -478,12 +486,7 @@ describe('신호', () => {
   // queue.lock 을 먼저 쥐는 도우미. 옛 heavy-slot.py 의 fcntl.flock 과 새 heavy-slot.ts 의 perl 도우미 둘 다로 쥔다
   const holders: Record<string, (lock: string) => string[]> = {
     perl: (lock) => ['perl', '-e', 'use Fcntl qw(:flock); open(my $f, ">>", $ARGV[0]) or die; flock($f, LOCK_EX) or die; $| = 1; print "locked\\n"; <STDIN>;', lock],
-    'python3 fcntl': (lock) => [
-      'python3',
-      '-c',
-      'import fcntl, sys\nf = open(sys.argv[1], "a")\nfcntl.flock(f, fcntl.LOCK_EX)\nprint("locked", flush=True)\nsys.stdin.read()',
-      lock,
-    ],
+    'python3 fcntl': (lock) => ['python3', '-c', 'import fcntl, sys\nf = open(sys.argv[1], "a")\nfcntl.flock(f, fcntl.LOCK_EX)\nprint("locked", flush=True)\nsys.stdin.read()', lock],
   }
 
   // heavy-slot 의 자식 가운데 perl(잠금 도우미)이 있는지. 있으면 잠금을 기다리는 중이다
@@ -576,10 +579,7 @@ describe('wait_idle', () => {
     const holderDir = join(tmp, 'holder')
     mkdirSync(holderDir)
     const startedFile = join(tmp, 'holder-started')
-    const holder = launch(
-      ['--', NODE, '-e', `require('node:fs').writeFileSync(${JSON.stringify(startedFile)}, 'x'); setInterval(() => {}, 1000)`, marker],
-      { env: slotEnv(), cwd: holderDir },
-    )
+    const holder = launch(['--', NODE, '-e', `require('node:fs').writeFileSync(${JSON.stringify(startedFile)}, 'x'); setInterval(() => {}, 1000)`, marker], { env: slotEnv(), cwd: holderDir })
     await until(() => existsSync(startedFile), '자리를 쥔 명령 시작')
     config(tmp, { wait_idle: [marker] })
     const r = await slot(['--', NODE, '-e', ''], { env: slotEnv({ HEAVY_POLL: '0.1', HEAVY_IDLE_WAIT: '1' }) })
@@ -828,10 +828,7 @@ describe('맥 상태 방식의 자리 잡기', () => {
   })
 
   test('진행 줄에 기다린 분, 앞에 있는 개수, 이유를 적는다', () => {
-    assert.equal(
-      waitProgressLine(2, 1, '맥이 바쁘다(CPU 여유 5%, 메모리 free 50%)'),
-      'heavy-slot: 2분째 차례를 기다린다(앞 1개, 맥이 바쁘다(CPU 여유 5%, 메모리 free 50%))',
-    )
+    assert.equal(waitProgressLine(2, 1, '맥이 바쁘다(CPU 여유 5%, 메모리 free 50%)'), 'heavy-slot: 2분째 차례를 기다린다(앞 1개, 맥이 바쁘다(CPU 여유 5%, 메모리 free 50%))')
   })
 
   test('자리를 못 잡으면 진행 줄에 쓸 앞 개수와 이유를 남긴다', async () => {
@@ -951,7 +948,10 @@ describe('맥 상태 방식의 실행', () => {
     const done = await launch(['--', 'sh', '-c', 'exit 3'], { env, cwd: repo }).done
     assert.equal(done.code, 3, done.stderr)
     const file = join(repo, '.orch', 'state', 'local-checks.jsonl')
-    const rows = readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    const rows = readFileSync(file, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
     assert.equal(rows.length, 1)
     assert.equal(rows[0].code, 3)
     assert.equal(rows[0].branch, 'main')
@@ -970,7 +970,13 @@ describe('맥 상태 방식의 실행', () => {
     try {
       await until(() => run.stderr().includes(line(1)), '1분째 진행 줄')
       await until(() => run.stderr().includes(line(2)), '2분째 진행 줄')
-      assert.equal(run.stderr().split('\n').filter((row) => row.includes(line(1))).length, 1)
+      assert.equal(
+        run
+          .stderr()
+          .split('\n')
+          .filter((row) => row.includes(line(1))).length,
+        1,
+      )
       assert.match(run.stderr(), /heavy-slot: 맥이 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
     } finally {
       run.child.kill('SIGTERM')
@@ -1023,7 +1029,7 @@ describe('맥 상태 방식의 실행', () => {
   })
 
   test('heavy.weights 에 맞는 명령은 등록에 무게를 적는다', async () => {
-    config(tmp, { weights: { 'sleep': 2 } })
+    config(tmp, { weights: { sleep: 2 } })
     const env = baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: 'open' })
     const run = launch(['--', 'sleep', '1'], { env })
     await until(() => entries(machineSlots()).length === 1, '등록')
@@ -1152,8 +1158,14 @@ describe('자리 보유 상한', () => {
 
   test('상한과 같은 시간만 쥐었으면 넘긴 것이 아니고, 폴더가 없으면 빈 목록이다', () => {
     entry(11, { held: true, held_at: 0, command: 'x' })
-    assert.deepEqual(overHeld(dir, 1800, 1_800_000, () => true), [])
-    assert.deepEqual(overHeld(join(dir, 'missing'), 1800, 1_800_000, () => true), [])
+    assert.deepEqual(
+      overHeld(dir, 1800, 1_800_000, () => true),
+      [],
+    )
+    assert.deepEqual(
+      overHeld(join(dir, 'missing'), 1800, 1_800_000, () => true),
+      [],
+    )
   })
 
   test('worktrees 를 주면 그 워크트리의 등록만 낸다', () => {
@@ -1161,7 +1173,10 @@ describe('자리 보유 상한', () => {
     writeFileSync(join(dir, '101.json'), JSON.stringify({ pid: 101, held: true, held_at: 0, command: 'a', worktree: '/repo/a' }))
     writeFileSync(join(dir, '102.json'), JSON.stringify({ pid: 102, held: true, held_at: 0, command: 'b', worktree: '/other/b' }))
     const got = overHeld(dir, 60, now, () => true, new Set(['/repo/a']))
-    assert.deepEqual(got.map((h) => h.pid), [101])
+    assert.deepEqual(
+      got.map((h) => h.pid),
+      [101],
+    )
   })
 
   test('HEAVY_HOLD_MAX 가 양수가 아니면 기본 30분이다', () => {

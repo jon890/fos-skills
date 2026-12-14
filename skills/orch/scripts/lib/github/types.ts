@@ -44,7 +44,14 @@ export type PrViewRead = CallRead & { shape?: PrShape; repo?: string; repoFirst?
 // jq 는 --jq 식이다(옛 호출의 'length' 처럼). 열린 PR 묶기와 캐시 열쇠가 인자 꼴에 기대서 차례를 바꾸지 않는다
 export type ListFlag = 'state' | 'head' | 'base' | 'search' | 'author' | 'limit' | 'json' | 'jq'
 export type PrListQuery = {
-  state: string; head?: string; base?: string; search?: string; author?: string; limit?: number; fields: string; jq?: string
+  state: string
+  head?: string
+  base?: string
+  search?: string
+  author?: string
+  limit?: number
+  fields: string
+  jq?: string
   order?: 'state-first' | 'head-first' | readonly ListFlag[]
 }
 // 묶음 조회(GraphQL 별칭)의 PR 행. gh pr list --json 과 같은 꼴이다

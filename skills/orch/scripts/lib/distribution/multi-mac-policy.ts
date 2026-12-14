@@ -107,16 +107,22 @@ export function machinePolicyProblems(data: unknown): string[] {
     else if (p.devices !== undefined && !isTextList(p.devices)) out.push(`peers[${i}].devices 는 장치 이름 문자열의 배열이다`)
   })
   const ids = new Set((peers ?? []).filter(isObj).map((p) => p.id))
-  const withDevices = new Set((peers ?? []).filter(isObj).filter((p) => isTextList(p.devices) && p.devices.length > 0).map((p) => p.id))
+  const withDevices = new Set(
+    (peers ?? [])
+      .filter(isObj)
+      .filter((p) => isTextList(p.devices) && p.devices.length > 0)
+      .map((p) => p.id),
+  )
   if (!Array.isArray(data.repos)) out.push('repos 는 배열이다')
-  else data.repos.forEach((r, i) => {
-    const byEnvironment = isObj(r) && r.match !== undefined
-    if (!isObj(r) || !isText(r.repo) || !/^[\w.-]+\/[\w.-]+$/.test(r.repo) || !isText(r.peer)) out.push(`repos[${i}] 는 repo(owner/name), peer 와 coordinators 나 match 를 둔다`)
-    else if (byEnvironment && (r.match !== 'environment' || r.coordinators !== undefined)) out.push(`repos[${i}].match 는 "environment" 이고 coordinators 와 함께 두지 않는다`)
-    else if (!byEnvironment && (!isTextList(r.coordinators) || r.coordinators.length === 0)) out.push(`repos[${i}] 는 repo(owner/name), peer, coordinators 를 둔다`)
-    else if (!ids.has(r.peer)) out.push(`repos[${i}].peer 가 peers 의 id 가 아니다`)
-    else if (byEnvironment && !withDevices.has(r.peer)) out.push(`repos[${i}] 는 match: "environment" 라 peers 의 그 상대에 devices(장치 이름)가 있어야 한다`)
-  })
+  else
+    data.repos.forEach((r, i) => {
+      const byEnvironment = isObj(r) && r.match !== undefined
+      if (!isObj(r) || !isText(r.repo) || !/^[\w.-]+\/[\w.-]+$/.test(r.repo) || !isText(r.peer)) out.push(`repos[${i}] 는 repo(owner/name), peer 와 coordinators 나 match 를 둔다`)
+      else if (byEnvironment && (r.match !== 'environment' || r.coordinators !== undefined)) out.push(`repos[${i}].match 는 "environment" 이고 coordinators 와 함께 두지 않는다`)
+      else if (!byEnvironment && (!isTextList(r.coordinators) || r.coordinators.length === 0)) out.push(`repos[${i}] 는 repo(owner/name), peer, coordinators 를 둔다`)
+      else if (!ids.has(r.peer)) out.push(`repos[${i}].peer 가 peers 의 id 가 아니다`)
+      else if (byEnvironment && !withDevices.has(r.peer)) out.push(`repos[${i}] 는 match: "environment" 라 peers 의 그 상대에 devices(장치 이름)가 있어야 한다`)
+    })
   return out
 }
 
@@ -129,7 +135,9 @@ export function repoConfigProblems(data: unknown): string[] {
     if (data.peer !== undefined) out.push('peers 와 옛 꼴 peer 를 함께 두지 않는다')
     if (!Array.isArray(data.peers) || data.peers.length === 0) out.push('peers 는 비지 않은 배열이다')
     else {
-      data.peers.forEach((peer, i) => { if (!isPeer(peer)) out.push(`peers[${i}] 는 id, environment, coordinator 를 둔다`) })
+      data.peers.forEach((peer, i) => {
+        if (!isPeer(peer)) out.push(`peers[${i}] 는 id, environment, coordinator 를 둔다`)
+      })
       const ids = data.peers.filter(isObj).map((peer) => peer.id)
       if (new Set(ids).size !== ids.length) out.push('peers 에 같은 id 가 두 번 있다')
     }
@@ -340,7 +348,10 @@ function replyGuide(why: string, ctx: Context, policy: MachinePolicy, device: st
     // 저장소 설정을 읽지 못하면 자리 표시만 보인다
   }
   const send = `orca orchestration send --on ${target.environment} --to ${target.coordinator} --subject "<제목>" --body "<reply 로 보내려던 본문>"`
-  return { allow: false, reason: `orch 두 맥 경계: ${why}. 다른 맥 메일에는 reply 대신 같은 내용을 send 로 보낸다: ${send}. 질문에 답했으면 orch question close <질문 id> --reason <이유> 로 닫는다. 설정과 점검은 skills/orch/references/multi-mac.md 를 따른다` }
+  return {
+    allow: false,
+    reason: `orch 두 맥 경계: ${why}. 다른 맥 메일에는 reply 대신 같은 내용을 send 로 보낸다: ${send}. 질문에 답했으면 orch question close <질문 id> --reason <이유> 로 닫는다. 설정과 점검은 skills/orch/references/multi-mac.md 를 따른다`,
+  }
 }
 
 function judgeLocalReply(call: OrcaCall, ctx: Context): Verdict {
@@ -365,7 +376,8 @@ export function judgeOrca(call: OrcaCall, ctx: Context): Verdict {
   const policy = ctx.policy ?? loadMachinePolicy()
   if (!policy.ok) return deny(`${policy.error}. 머신 정책이 없거나 틀리면 교차 맥 호출은 모두 닫힌다`)
   const [group, action] = call.positionals
-  if (group !== 'orchestration' || action !== 'send') return deny(`상대 맥에는 \`orchestration send\` 만 보낸다. \`${call.positionals.slice(0, 2).join(' ')}\` 처럼 상대 맥의 터미널, 화면, 검색, 파일을 읽거나 실행하는 호출은 막는다`)
+  if (group !== 'orchestration' || action !== 'send')
+    return deny(`상대 맥에는 \`orchestration send\` 만 보낸다. \`${call.positionals.slice(0, 2).join(' ')}\` 처럼 상대 맥의 터미널, 화면, 검색, 파일을 읽거나 실행하는 호출은 막는다`)
   if (call.remotes !== 1 || call.remote.via !== '--on') return deny('교차 맥 send 의 대상은 `--on` 하나로만 지정한다')
   if (call.positionals.length > 2) return deny(`교차 맥 send 에 위치 인자(${call.positionals.slice(2).join(' ')})를 더 적지 않는다`)
   for (const [name, values] of call.options) {
@@ -427,7 +439,7 @@ const isAssign = (w: Word) => !w.quoted || w.text.indexOf('=') < (w.plain ?? 0)
 const MAX_DEPTH = 5
 
 // 작은따옴표의 끝. $'...' 는 역슬래시 뒤의 따옴표를 인용의 끝으로 보지 않는다. 일반 작은따옴표는 역슬래시를 글자로 둔다.
-function closeQuote(text: string, i: number, ansiC: boolean): { end: number, closed: boolean } {
+function closeQuote(text: string, i: number, ansiC: boolean): { end: number; closed: boolean } {
   while (i < text.length) {
     if (ansiC && text[i] === '\\' && i + 1 < text.length) {
       i += 2
@@ -717,10 +729,7 @@ function blankMaskedRedirectTargets(original: string, piece: string): string {
   return out.join('')
 }
 
-export type ShellFinding =
-  | { kind: 'orca'; argv: Word[]; env: Record<string, Word> }
-  | { kind: 'deny'; reason: string }
-  | { kind: 'remote-shell'; program: string; argv: Word[] }
+export type ShellFinding = { kind: 'orca'; argv: Word[]; env: Record<string, Word> } | { kind: 'deny'; reason: string } | { kind: 'remote-shell'; program: string; argv: Word[] }
 
 const basename = (s: string) => s.slice(s.lastIndexOf('/') + 1)
 
@@ -749,7 +758,10 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
     // 괄호와 중괄호 묶음은 조각 머리와 꼬리에서 떼어 낸다
     // 가린 글에서 공백이 된 자리(주석, 리다이렉션)는 원문에서도 지운다. `&>` 뒤에 남은 파일 이름도 지운다.
     const slice = text.slice(start, end)
-    const piece = slice.split('').map((c, k) => (masked[start + k] === ' ' ? ' ' : c)).join('')
+    const piece = slice
+      .split('')
+      .map((c, k) => (masked[start + k] === ' ' ? ' ' : c))
+      .join('')
     const visible = blankMaskedRedirectTargets(slice, piece)
     const raw = visible.replace(/^[\s({]+/, '').replace(/[)}\s]+$/, '')
     const words = shellWords(raw)
@@ -801,8 +813,7 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
       }
       // 인자 사이의 리다이렉트와 그 대상(> $파일, 2> err)은 orca 인자가 아니다
       found = { kind: 'orca', argv: withoutRedirects(words.slice(at + 1)), env }
-    }
-    else if (remoteAt >= 0) continue
+    } else if (remoteAt >= 0) continue
     else if (first.dynamic && REMOTE_MARK.test(raw)) out.push({ kind: 'deny', reason: '실행 파일 자리가 변수나 명령 치환이라 orca 원격 호출인지 확인할 수 없다. 실행 파일 이름을 글자 그대로 적는다' })
     else if (SHELLS.has(basename(first.text)) && /\borca\b/.test(raw) && REMOTE_MARK.test(raw)) {
       out.push({ kind: 'deny', reason: `\`${basename(first.text)}\` 를 거친 orca 원격 호출은 인자를 확인할 수 없다. orca 를 직접 부른다` })
@@ -860,7 +871,13 @@ function optionHosts(argv: Word[]): string[] {
     if (value.dynamic) out.push(DYNAMIC_TARGET)
     // ProxyCommand 는 명령 글이라 낱말마다 본다. 그 밖은 쉼표로 이은 [user@]host[:port] 목록이다
     const parts = m[1].toLowerCase() === 'proxycommand' ? m[2].split(/\s+/) : m[2].split(',')
-    for (const part of parts) out.push(part.replace(/^[^@]*@/, '').replace(/:\d+$/, '').replace(/^\[|\]$/g, ''))
+    for (const part of parts)
+      out.push(
+        part
+          .replace(/^[^@]*@/, '')
+          .replace(/:\d+$/, '')
+          .replace(/^\[|\]$/g, ''),
+      )
   }
   return out
 }
@@ -914,7 +931,10 @@ export function sshResolved(sshArgs: string[], host: string): string[] {
   return done.stdout.split('\n').flatMap((line) => {
     const [key, ...rest] = line.trim().split(/\s+/)
     if (key !== 'hostname' && key !== 'proxyjump') return []
-    return rest.join(' ').split(',').map((h) => h.replace(/^[^@]*@/, '').replace(/:\d+$/, ''))
+    return rest
+      .join(' ')
+      .split(',')
+      .map((h) => h.replace(/^[^@]*@/, '').replace(/:\d+$/, ''))
   })
 }
 

@@ -3,12 +3,29 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { utimesSync } from 'node:fs'
 import { afterEach, beforeEach, test } from 'node:test'
-import { MAX_MESSAGE_LIMIT, MESSAGE_LIMIT, continuedFrom, liveEvents, dispatchesFor, moduleOf, recordRouting, routingRecords, reviewCounts, reviewSources, sizeBucket, writeRoutingRecord } from './routing-log.ts'
+import {
+  MAX_MESSAGE_LIMIT,
+  MESSAGE_LIMIT,
+  continuedFrom,
+  liveEvents,
+  dispatchesFor,
+  moduleOf,
+  recordRouting,
+  routingRecords,
+  reviewCounts,
+  reviewSources,
+  sizeBucket,
+  writeRoutingRecord,
+} from './routing-log.ts'
 import { specCounts } from '../launch/launch-history.ts'
 import { fixture, launch, msg, PR } from '../../../tests/fixtures/routing-fakes.ts'
 
 let f: ReturnType<typeof fixture>
-beforeEach(() => { f = fixture(); f.history(launch()); f.config() })
+beforeEach(() => {
+  f = fixture()
+  f.history(launch())
+  f.config()
+})
 afterEach(() => f.close())
 
 test('필수 관측값과 PR 제목, 요청·effective·행을 보존하며 본문과 비용은 남기지 않는다', async () => {
@@ -37,13 +54,15 @@ test('필수 관측값과 PR 제목, 요청·effective·행을 보존하며 본�
 })
 
 test('같은 결과는 수집도 반복하지 않고 closed 다음 merged는 한 줄을 바꾼다', async () => {
-  Object.assign(f.state.pr, { state: 'CLOSED', mergedAt: null, closedAt: PR.mergedAt }); f.save()
+  Object.assign(f.state.pr, { state: 'CLOSED', mergedAt: null, closedAt: PR.mergedAt })
+  f.save()
   await recordRouting(f.dir, 7, 'closed')
   const count = f.calls().length
   await recordRouting(f.dir, 7, 'closed')
   assert.equal(f.calls().length, count)
   assert.equal(f.rows()[0].merged_at, null)
-  Object.assign(f.state.pr, PR); f.save()
+  Object.assign(f.state.pr, PR)
+  f.save()
   await recordRouting(f.dir, 7, 'merged')
   assert.equal(f.rows().length, 1)
   assert.equal(f.rows()[0].outcome, 'merged')
@@ -52,7 +71,8 @@ test('같은 결과는 수집도 반복하지 않고 closed 다음 merged는 한
 })
 
 test('수집기 실패는 그 키만 null이고 리뷰와 CI를 보존한다', async () => {
-  f.state.fail = 'inbox'; f.save()
+  f.state.fail = 'inbox'
+  f.save()
   await recordRouting(f.dir, 7, 'merged')
   assert.equal(f.rows()[0].questions, null)
   assert.equal(f.rows()[0].tokens, null)
@@ -62,7 +82,8 @@ test('수집기 실패는 그 키만 null이고 리뷰와 CI를 보존한다', a
 })
 
 test('리뷰 조회 실패는 CI 수집을 막지 않는다', async () => {
-  f.state.fail = '/comments'; f.save()
+  f.state.fail = '/comments'
+  f.save()
   await recordRouting(f.dir, 7, 'merged')
   const row = f.rows()[0]
   assert.equal(row.first_review, null)
@@ -84,7 +105,8 @@ test('처리 로그 시각으로 질문과 답, 준비, CI 실행을 남기고 �
   f.state.inbox['run:run_a'] = [question, msg('ready', { body: `준비됨 #7, head ${'a'.repeat(40)}` }), late]
   f.state.inbox['dispatch:ctx_a'] = [
     msg('r1', { from_handle: 'term_coordinator', to_handle: 'dispatch:ctx_a', thread_id: 'q1', created_at: '2026-11-06T01:15:00Z' }),
-    msg('r2', { from_handle: 'term_coordinator', to_handle: 'dispatch:ctx_a', thread_id: 'q2', created_at: '2026-11-06T01:45:00Z' })]
+    msg('r2', { from_handle: 'term_coordinator', to_handle: 'dispatch:ctx_a', thread_id: 'q2', created_at: '2026-11-06T01:45:00Z' }),
+  ]
   f.state.runs = { head1: [{ id: 1, conclusion: 'failure', created_at: '2026-11-06T01:11:00Z' }], head2: [{ id: 2, conclusion: 'success', created_at: '2026-11-06T01:41:00Z' }] }
   f.save()
   await recordRouting(f.dir, 7, 'merged')
@@ -92,7 +114,10 @@ test('처리 로그 시각으로 질문과 답, 준비, CI 실행을 남기고 �
   assert.equal(row.minutes_waiting_user, 10)
   assert.equal(row.minutes_waiting_user_to_end, 15)
   assert.equal(row.events?.ready_at, '2026-11-06T01:30:00Z')
-  assert.deepEqual(row.events?.questions, [{ at: '2026-11-06T01:05:00Z', answered_at: '2026-11-06T01:15:00Z' }, { at: '2026-11-06T01:40:00Z', answered_at: '2026-11-06T01:45:00Z' }])
+  assert.deepEqual(row.events?.questions, [
+    { at: '2026-11-06T01:05:00Z', answered_at: '2026-11-06T01:15:00Z' },
+    { at: '2026-11-06T01:40:00Z', answered_at: '2026-11-06T01:45:00Z' },
+  ])
   assert.ok(row.events?.ci?.length)
   assert.ok(row.events!.ci!.every((run, i, all) => i === 0 || Date.parse(all[i - 1].at) <= Date.parse(run.at)))
 })
@@ -112,19 +137,32 @@ test('진행 중인 작업은 메일함에서 같은 꼴의 처리 로그를 읽
   const events = liveEvents([launch()], Date.parse('2026-11-06T02:00:00Z'))
   assert.equal(events?.ready_at, '2026-11-06T01:30:00Z')
   assert.deepEqual(events?.questions, [{ at: '2026-11-06T01:05:00Z', answered_at: null }])
-  f.state.fail = 'inbox'; f.save()
+  f.state.fail = 'inbox'
+  f.save()
   assert.equal(liveEvents([launch()], Date.parse('2026-11-06T02:00:00Z')), null)
 })
 
 test('브랜치 재사용과 종료 뒤 dispatch는 제외하고 PR 뒤 재시도는 포함한다', () => {
   const previous = { ...PR, number: 6, createdAt: '2026-11-05T00:00:00Z', mergedAt: '2026-11-06T00:59:00Z' }
-  const rows = dispatchesFor(PR, [previous, PR], [launch({ dispatch: 'old', at: '2026-11-05T00:00:00Z' }), launch(),
-    launch({ dispatch: 'fix', at: '2026-11-06T01:45:00Z', retry_of: 'ctx_a' }), launch({ dispatch: 'future', at: '2026-11-06T02:01:00Z' })])
-  assert.deepEqual(rows.map(row => row.dispatch), ['ctx_a', 'fix'])
+  const rows = dispatchesFor(
+    PR,
+    [previous, PR],
+    [
+      launch({ dispatch: 'old', at: '2026-11-05T00:00:00Z' }),
+      launch(),
+      launch({ dispatch: 'fix', at: '2026-11-06T01:45:00Z', retry_of: 'ctx_a' }),
+      launch({ dispatch: 'future', at: '2026-11-06T02:01:00Z' }),
+    ],
+  )
+  assert.deepEqual(
+    rows.map((row) => row.dispatch),
+    ['ctx_a', 'fix'],
+  )
 })
 
 test('사람이 연 PR과 앞 PR만 만든 이력은 기록하지 않는다', async () => {
-  f.state.pr.headRefName = 'human'; f.save()
+  f.state.pr.headRefName = 'human'
+  f.save()
   await recordRouting(f.dir, 7, 'merged')
   assert.deepEqual(f.rows(), [])
 })
@@ -149,13 +187,15 @@ test('각 dispatch의 Run을 읽고 준비를 처음 알린 dispatch의 행을 �
 })
 
 test('메시지 한도 안에 창 밖의 과거 시각이 있으면 그대로 쓴다', async () => {
-  f.state.inbox['run:run_a'] = [msg('ready', { body: `준비됨 #7, head ${'a'.repeat(40)}` }),
-    ...Array.from({ length: MESSAGE_LIMIT - 1 }, (_, i) => msg(`old_${i}`, { created_at: '2026-11-05T00:00:00Z' }))]
+  f.state.inbox['run:run_a'] = [
+    msg('ready', { body: `준비됨 #7, head ${'a'.repeat(40)}` }),
+    ...Array.from({ length: MESSAGE_LIMIT - 1 }, (_, i) => msg(`old_${i}`, { created_at: '2026-11-05T00:00:00Z' })),
+  ]
   f.save()
   await recordRouting(f.dir, 7, 'merged')
   assert.equal(f.rows()[0].questions, 0)
   assert.equal(f.rows()[0].minutes_to_ready, 30)
-  const reads = f.calls().filter(args => args.includes('run:run_a'))
+  const reads = f.calls().filter((args) => args.includes('run:run_a'))
   assert.equal(reads.length, 1)
 })
 
@@ -169,10 +209,12 @@ test('창 안에서 메시지 한도에 닿으면 넓혀서 오래된 질문과 
   await recordRouting(f.dir, 7, 'merged')
   assert.equal(f.rows()[0].questions, 1)
   assert.equal(f.rows()[0].minutes_to_ready, 30)
-  const limits = f.calls().filter(args => args.includes('run:run_a')).map(args => Number(args[args.indexOf('--limit') + 1]))
+  const limits = f
+    .calls()
+    .filter((args) => args.includes('run:run_a'))
+    .map((args) => Number(args[args.indexOf('--limit') + 1]))
   assert.deepEqual(limits, [MESSAGE_LIMIT, MESSAGE_LIMIT * 2])
 })
-
 
 test('사용량의 알려지지 않은 형식과 위치 혼합은 null이다', async () => {
   f.usage('codex', [{ firstTimestamp: '2026-11-06T01:01:00Z', primaryWorktreeId: 'wt_a', hasMixedLocations: true, totalInputTokens: 100, totalCachedInputTokens: 40, totalOutputTokens: 30 }])
@@ -184,7 +226,13 @@ test('동시 저장은 다른 PR을 보존하고 잠금을 반납한다', async 
   await recordRouting(f.dir, 7, 'merged')
   const row = f.rows()[0]
   await Promise.all([writeRoutingRecord(f.dir, { ...row, pr: 8 }), writeRoutingRecord(f.dir, { ...row, pr: 9 })])
-  assert.deepEqual(f.rows().map(row => row.pr).sort(), [7, 8, 9])
+  assert.deepEqual(
+    f
+      .rows()
+      .map((row) => row.pr)
+      .sort(),
+    [7, 8, 9],
+  )
   assert.equal(existsSync(join(f.dir, '.orch/state/routing-log.lock')), false)
 })
 
@@ -200,7 +248,7 @@ test('이전 CI head와 실패 뒤 성공한 재실행의 앞 시도도 센다',
   f.save()
   await recordRouting(f.dir, 7, 'merged')
   assert.equal(f.rows()[0].ci_failures, 2)
-  assert.ok(f.calls().some(args => args.some(arg => arg.includes('branch=feat%2Fa') && arg.includes('created='))))
+  assert.ok(f.calls().some((args) => args.some((arg) => arg.includes('branch=feat%2Fa') && arg.includes('created='))))
 })
 
 test('잘못된 크기 정규식은 첫 리뷰 집계를 지우지 않는다', async () => {
@@ -230,8 +278,7 @@ test('대기 구간은 합집합이고 문자열 payload 공지는 코디네이�
 
 test('Claude 사용량은 다음 dispatch 시작 전 세션만 합친다', async () => {
   // 현재 PR 종료 뒤 같은 워크트리에서 띄운 세션은 다른 PR의 것이다.
-  f.history(launch({ dispatch: 'ctx_claude', at: '2026-11-06T01:10:00Z', agent: 'claude', effective: { agent: 'claude' } }),
-    launch({ dispatch: 'ctx_next', at: '2026-11-06T02:01:00Z' }))
+  f.history(launch({ dispatch: 'ctx_claude', at: '2026-11-06T01:10:00Z', agent: 'claude', effective: { agent: 'claude' } }), launch({ dispatch: 'ctx_next', at: '2026-11-06T02:01:00Z' }))
   f.usage('codex', [])
   f.usage('claude', [
     { firstTimestamp: '2026-11-06T01:11:00Z', lastCwd: '/temp/worktree', totalInputTokens: 10, totalOutputTokens: 20, totalCacheReadTokens: 30, totalCacheWriteTokens: 40 },
@@ -257,7 +304,11 @@ test('effective 응답에 추가 필드가 있어도 실행 설정만 기록한�
 })
 
 test('계열 이름으로 띄운 Claude 는 세션에서 읽은 모델 ID 로 기록해 보고서가 모델을 나눈다', async () => {
-  const row = launch({ agent: 'claude', model: 'claude-opus-5-6', effective: { agent: 'claude', model: 'opus', effort: 'medium', modelId: 'claude-opus-5-6', generation: { from: 'claude-opus-5-5', to: 'opus', reason: '계열 이름으로 최신' } } })
+  const row = launch({
+    agent: 'claude',
+    model: 'claude-opus-5-6',
+    effective: { agent: 'claude', model: 'opus', effort: 'medium', modelId: 'claude-opus-5-6', generation: { from: 'claude-opus-5-5', to: 'opus', reason: '계열 이름으로 최신' } },
+  })
   writeFileSync(join(f.dir, '.orch/state/launch-history.jsonl'), JSON.stringify(row) + '\n')
   await recordRouting(f.dir, 7, 'merged')
   assert.equal(f.rows()[0].dispatches[0].effective!.model, 'claude-opus-5-6')
@@ -278,7 +329,6 @@ test('push에 밀려 취소되거나 stale인 실행은 CI 실패에서 뺀다',
   assert.equal(f.rows()[0].ci_failures, 3)
 })
 
-
 test('읽기 보고서는 손상 줄을 건너뛰고 쓰기는 경로와 줄 번호로 실패하며 원본을 보존한다', async () => {
   await recordRouting(f.dir, 7, 'merged')
   const file = join(f.dir, '.orch/state/routing-log.jsonl')
@@ -286,7 +336,7 @@ test('읽기 보고서는 손상 줄을 건너뛰고 쓰기는 경로와 줄 번
   const original = '\n{PRIVATE broken\n' + JSON.stringify(row) + '\n'
   writeFileSync(file, original)
   const warnings: string[] = []
-  assert.equal(routingRecords(f.dir, e => warnings.push(e.message)).length, 1)
+  assert.equal(routingRecords(f.dir, (e) => warnings.push(e.message)).length, 1)
   assert.deepEqual(warnings, [`${file}:2: routing 기록 형식 오류`])
   await assert.rejects(writeRoutingRecord(f.dir, { ...row, pr: 8 }), { message: `${file}:2: routing 기록 형식 오류` })
   assert.equal(readFileSync(file, 'utf8'), original)
@@ -304,9 +354,11 @@ test('Claude 세션 기록의 usage 를 기간 안에서 message.id 별로 한 �
   f.history(launch({ agent: 'claude', effective: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } }))
   const u = { input_tokens: 2, output_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 5 }
   f.claudeSession('/temp/worktree', [
-    assistant('m1', '2026-11-06T01:05:00Z', u), assistant('m1', '2026-11-06T01:05:01Z', u),
+    assistant('m1', '2026-11-06T01:05:00Z', u),
+    assistant('m1', '2026-11-06T01:05:01Z', u),
     assistant('m2', '2026-11-06T01:20:00Z', u),
-    assistant('before', '2026-11-06T00:30:00Z', u), assistant('after', '2026-11-06T03:00:00Z', u),
+    assistant('before', '2026-11-06T00:30:00Z', u),
+    assistant('after', '2026-11-06T03:00:00Z', u),
   ])
   await recordRouting(f.dir, 7, 'merged')
   const row = f.rows()[0]
@@ -316,15 +368,22 @@ test('Claude 세션 기록의 usage 를 기간 안에서 message.id 별로 한 �
 
 test('dispatch 마다 읽은 토큰과 판독 버전을 남기고 하나라도 못 읽으면 PR 합만 비운다', async () => {
   writeFileSync(join(f.dir, '.orch/state/launch-history.jsonl'), '')
-  f.history(launch({ agent: 'claude', effective: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } }),
-    launch({ dispatch: 'ctx_b', at: '2026-11-06T01:30:00Z', agent: 'codex', effective: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } }))
+  f.history(
+    launch({ agent: 'claude', effective: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } }),
+    launch({ dispatch: 'ctx_b', at: '2026-11-06T01:30:00Z', agent: 'codex', effective: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } }),
+  )
   const u = { input_tokens: 2, output_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 5 }
   f.claudeSession('/temp/worktree', [assistant('m1', '2026-11-06T01:05:00Z', u)])
   await recordRouting(f.dir, 7, 'merged')
   const row = f.rows()[0]
   assert.equal(row.tokens_reader, 2)
-  assert.deepEqual(row.dispatches.map(d => [d.dispatch, d.tokens, d.tokens_source]), [
-    ['ctx_a', { input: 2, output: 10, cache_read: 100, cache_write: 5 }, 'session'], ['ctx_b', null, null]])
+  assert.deepEqual(
+    row.dispatches.map((d) => [d.dispatch, d.tokens, d.tokens_source]),
+    [
+      ['ctx_a', { input: 2, output: 10, cache_read: 100, cache_write: 5 }, 'session'],
+      ['ctx_b', null, null],
+    ],
+  )
   assert.equal(row.tokens, null)
   assert.equal(row.tokens_source, 'unavailable')
 })
@@ -332,16 +391,39 @@ test('dispatch 마다 읽은 토큰과 판독 버전을 남기고 하나라도 �
 test('dispatch 기간을 한도 초기화와 계정 바뀐 시각에서 나눠 조각마다 토큰을 남기고 계정을 옮긴다', async () => {
   writeFileSync(join(f.dir, '.orch/state/launch-history.jsonl'), '')
   f.history(launch({ agent: 'claude', account: 'acct-a', effective: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } }))
-  writeFileSync(join(f.dir, '.orch/state/limit-cycles.json'), JSON.stringify({ k: { provider: 'claude', account: 'acct-a', limit: '주간', label: '주간',
-    max_used: 10, first_at: '2026-11-06T00:00:00.000Z', last_at: '2026-11-06T00:00:00.000Z', resets_at: '2026-11-06T01:15:00.000Z' } }))
-  writeFileSync(join(f.dir, '.orch/state/account-switches.jsonl'), JSON.stringify({ at: '2026-11-06T01:30:00.000Z', dispatch: 'ctx_new', from: 'ctx_a', worktree: '/temp/worktree', account: 'acct-b' }) + '\n')
+  writeFileSync(
+    join(f.dir, '.orch/state/limit-cycles.json'),
+    JSON.stringify({
+      k: {
+        provider: 'claude',
+        account: 'acct-a',
+        limit: '주간',
+        label: '주간',
+        max_used: 10,
+        first_at: '2026-11-06T00:00:00.000Z',
+        last_at: '2026-11-06T00:00:00.000Z',
+        resets_at: '2026-11-06T01:15:00.000Z',
+      },
+    }),
+  )
+  writeFileSync(
+    join(f.dir, '.orch/state/account-switches.jsonl'),
+    JSON.stringify({ at: '2026-11-06T01:30:00.000Z', dispatch: 'ctx_new', from: 'ctx_a', worktree: '/temp/worktree', account: 'acct-b' }) + '\n',
+  )
   const u = { input_tokens: 1, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
   f.claudeSession('/temp/worktree', [assistant('m1', '2026-11-06T01:05:00Z', u), assistant('m2', '2026-11-06T01:20:00Z', u), assistant('m3', '2026-11-06T01:40:00Z', u)])
   await recordRouting(f.dir, 7, 'merged')
   const d = f.rows()[0].dispatches[0]
   assert.equal(d.account, 'acct-a')
   assert.deepEqual(d.accounts, [{ at: '2026-11-06T01:30:00.000Z', account: 'acct-b' }])
-  assert.deepEqual(d.segments?.map(x => [x.until, x.tokens?.input]), [['2026-11-06T01:15:00.000Z', 1], ['2026-11-06T01:30:00.000Z', 1], [d.segments!.at(-1)!.until, 1]])
+  assert.deepEqual(
+    d.segments?.map((x) => [x.until, x.tokens?.input]),
+    [
+      ['2026-11-06T01:15:00.000Z', 1],
+      ['2026-11-06T01:30:00.000Z', 1],
+      [d.segments!.at(-1)!.until, 1],
+    ],
+  )
 })
 
 test('Codex 세션 기록의 마지막 누적값을 읽고 입력에서 캐시 읽기를 뺀다', async () => {
@@ -391,8 +473,10 @@ test('Codex 세션의 종료 시각 뒤 누적값은 세지 않는다', async ()
 test('Codex 봇의 첫 리뷰 인라인 배지를 출처와 함께 남기고 리뷰 뒤 커밋을 그 시각으로 센다', async () => {
   writeFileSync(join(f.dir, '.orch/config.json'), JSON.stringify({ routing: { review_sources: [{ author: 'codex[bot]', kind: 'badges' }] } }))
   f.state.comments = []
-  f.state.reviews = [{ id: 11, user: { login: 'codex[bot]' }, body: 'review', submitted_at: '2026-11-06T01:15:00Z' },
-    { id: 12, user: { login: 'codex[bot]' }, body: 'later', submitted_at: '2026-11-06T01:50:00Z' }]
+  f.state.reviews = [
+    { id: 11, user: { login: 'codex[bot]' }, body: 'review', submitted_at: '2026-11-06T01:15:00Z' },
+    { id: 12, user: { login: 'codex[bot]' }, body: 'later', submitted_at: '2026-11-06T01:50:00Z' },
+  ]
   f.state.inline = [
     { pull_request_review_id: 11, user: { login: 'codex[bot]' }, body: '**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange)</sub></sub>** a' },
     { pull_request_review_id: 11, user: { login: 'codex[bot]' }, body: '![P2 Badge](x) b' },
@@ -411,13 +495,18 @@ test('Codex 봇의 첫 리뷰 인라인 배지를 출처와 함께 남기고 리
 })
 
 test('리뷰 출처가 여럿이면 출처마다 남기고 가장 이른 것을 첫 리뷰로 쓰며 「문제 없음」 댓글은 0 이다', async () => {
-  writeFileSync(join(f.dir, '.orch/config.json'), JSON.stringify({ routing: { review_author: 'review-bot', size_pattern: 'PR 크기 등급: \\**([A-D])',
-    review_sources: [{ author: 'codex[bot]', kind: 'badges' }] } }))
+  writeFileSync(
+    join(f.dir, '.orch/config.json'),
+    JSON.stringify({ routing: { review_author: 'review-bot', size_pattern: 'PR 크기 등급: \\**([A-D])', review_sources: [{ author: 'codex[bot]', kind: 'badges' }] } }),
+  )
   f.state.comments.push({ user: { login: 'codex[bot]' }, body: "Codex Review: Didn't find any major issues.", created_at: '2026-11-06T01:12:00Z' })
   f.save()
   await recordRouting(f.dir, 7, 'merged')
   const row = f.rows()[0]
-  assert.deepEqual(row.first_reviews?.map(r => r.source), ['codex[bot]', 'review-bot'])
+  assert.deepEqual(
+    row.first_reviews?.map((r) => r.source),
+    ['codex[bot]', 'review-bot'],
+  )
   assert.deepEqual(row.first_review, { P0: 0, P1: 0, P2: 0, P3: 0 })
   assert.equal(row.first_review_source, 'codex[bot]')
   assert.equal(row.size_grade, 'B')
@@ -426,19 +515,28 @@ test('리뷰 출처가 여럿이면 출처마다 남기고 가장 이른 것을 
 })
 
 test('같은 커밋에 두 번 받은 리뷰도 각각 한 회차로 세고 모든 출처를 합친다', async () => {
-  writeFileSync(join(f.dir, '.orch/config.json'), JSON.stringify({ routing: { review_author: 'review-bot', size_pattern: 'PR 크기 등급: \\**([A-D])',
-    review_sources: [{ author: 'codex[bot]', kind: 'badges' }] } }))
-  f.state.reviews = [{ id: 11, user: { login: 'codex[bot]' }, body: 'review', submitted_at: '2026-11-06T01:15:00Z', commit_id: 'head1' },
-    { id: 12, user: { login: 'codex[bot]' }, body: 'again', submitted_at: '2026-11-06T01:16:00Z', commit_id: 'head1' }]
-  f.state.comments.push({ user: { login: 'review-bot' }, body: '| P1 | P2 | P3 | P4 | P5 |\n| --- | --- | --- | --- | --- |\n| 0 | 0 | 0 | 0 | 0 |', created_at: '2026-11-06T01:45:00Z' },
-    { user: { login: 'review-bot' }, body: '표 없는 답글', created_at: '2026-11-06T01:46:00Z' })
+  writeFileSync(
+    join(f.dir, '.orch/config.json'),
+    JSON.stringify({ routing: { review_author: 'review-bot', size_pattern: 'PR 크기 등급: \\**([A-D])', review_sources: [{ author: 'codex[bot]', kind: 'badges' }] } }),
+  )
+  f.state.reviews = [
+    { id: 11, user: { login: 'codex[bot]' }, body: 'review', submitted_at: '2026-11-06T01:15:00Z', commit_id: 'head1' },
+    { id: 12, user: { login: 'codex[bot]' }, body: 'again', submitted_at: '2026-11-06T01:16:00Z', commit_id: 'head1' },
+  ]
+  f.state.comments.push(
+    { user: { login: 'review-bot' }, body: '| P1 | P2 | P3 | P4 | P5 |\n| --- | --- | --- | --- | --- |\n| 0 | 0 | 0 | 0 | 0 |', created_at: '2026-11-06T01:45:00Z' },
+    { user: { login: 'review-bot' }, body: '표 없는 답글', created_at: '2026-11-06T01:46:00Z' },
+  )
   f.save()
   await recordRouting(f.dir, 7, 'merged')
   const row = f.rows()[0]
   assert.equal(row.review_rounds, 4)
   assert.deepEqual(row.reviews, [
-    { source: 'codex[bot]', at: '2026-11-06T01:15:00Z', commit: 'head1' }, { source: 'codex[bot]', at: '2026-11-06T01:16:00Z', commit: 'head1' },
-    { source: 'review-bot', at: '2026-11-06T01:20:00Z', commit: null }, { source: 'review-bot', at: '2026-11-06T01:45:00Z', commit: null }])
+    { source: 'codex[bot]', at: '2026-11-06T01:15:00Z', commit: 'head1' },
+    { source: 'codex[bot]', at: '2026-11-06T01:16:00Z', commit: 'head1' },
+    { source: 'review-bot', at: '2026-11-06T01:20:00Z', commit: null },
+    { source: 'review-bot', at: '2026-11-06T01:45:00Z', commit: null },
+  ])
   assert.deepEqual(row.first_review, { P0: 0, P1: 0, P2: 0, P3: 0 })
 })
 
@@ -464,8 +562,20 @@ test('리뷰 봇과 무관하게 바뀐 줄, 파일, 모듈 수와 크기 구간
 })
 
 test('되돌림으로 이어 맡은 dispatch 가 준비를 알려도 PR 은 첫 dispatch 의 것이고 되돌림과 멈춤 수를 남긴다', async () => {
-  f.history(launch({ dispatch: 'ctx_b', terminal: 'term_b', run: 'run_a', at: '2026-11-06T01:40:00Z', row: 'small-fix', retry_of: 'ctx_a', origin: 'returned',
-    agent: 'claude', model: 'claude-opus-5-5', effective: { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' } }))
+  f.history(
+    launch({
+      dispatch: 'ctx_b',
+      terminal: 'term_b',
+      run: 'run_a',
+      at: '2026-11-06T01:40:00Z',
+      row: 'small-fix',
+      retry_of: 'ctx_a',
+      origin: 'returned',
+      agent: 'claude',
+      model: 'claude-opus-5-5',
+      effective: { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
+    }),
+  )
   f.state.inbox['run:run_a'] = [
     msg('ready', { dispatch_id: 'ctx_b', from_handle: 'term_b', created_at: '2026-11-06T01:45:00Z', body: `준비됨 #7, head ${'a'.repeat(40)}` }),
     msg('msg_stop_1', { type: 'escalation', subject: 'Worker stopped without reporting', payload: { dispatchId: 'ctx_a', stopReason: 'finished' }, created_at: '2026-11-06T01:20:00Z' }),
@@ -473,19 +583,24 @@ test('되돌림으로 이어 맡은 dispatch 가 준비를 알려도 PR 은 첫 
   f.save()
   await recordRouting(f.dir, 7, 'merged')
   const row = f.rows()[0]
-  assert.equal(row.dispatches.find(d => d.opened_pr)?.dispatch, 'ctx_a')
+  assert.equal(row.dispatches.find((d) => d.opened_pr)?.dispatch, 'ctx_a')
   assert.equal(row.task_row, 'impl-explore')
   assert.equal(row.returned, 1)
   assert.equal(row.stopped, 1)
   assert.equal(row.escalations, 0)
   assert.equal(row.dispatches[1].origin, 'returned')
-  const chain = [{ dispatch: 'a', retry_of: null }, { dispatch: 'b', retry_of: 'a', origin: 'stopped' }, { dispatch: 'c', retry_of: 'b', origin: 'returned' }]
+  const chain = [
+    { dispatch: 'a', retry_of: null },
+    { dispatch: 'b', retry_of: 'a', origin: 'stopped' },
+    { dispatch: 'c', retry_of: 'b', origin: 'returned' },
+  ]
   assert.equal(continuedFrom(chain, chain[2]).dispatch, 'a')
   assert.equal(continuedFrom(chain, { dispatch: 'd', retry_of: 'a' }).dispatch, 'd')
 })
 
 test('지시서의 할 일 번호와 가리키는 파일을 센다', () => {
-  const text = '# 일\n`skills/a.ts` 와 `gpt-6.2-sol`\n\n## 할 일\n\n1. `docs/b.md:12` 를 본다\n   1. 안쪽\n2. `https://x.y/z` 와 `.orch/config.json`\n3. `orch routing report` 를 돈다\n\n## 끝\n4. 밖\n'
+  const text =
+    '# 일\n`skills/a.ts` 와 `gpt-6.2-sol`\n\n## 할 일\n\n1. `docs/b.md:12` 를 본다\n   1. 안쪽\n2. `https://x.y/z` 와 `.orch/config.json`\n3. `orch routing report` 를 돈다\n\n## 끝\n4. 밖\n'
   assert.deepEqual(specCounts(text), { spec_todos: 3, spec_files: 3 })
   assert.equal(specCounts('할 일 없음').spec_todos, null)
 })

@@ -1,7 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { nextCron, updateSchedules, visibleSchedules, scheduleLine, scheduleDetail, scheduleSoon, sortSchedules,
-  cronText, promptTitle, whenText } from '../hooks/schedules.js'
+import { nextCron, updateSchedules, visibleSchedules, scheduleLine, scheduleDetail, scheduleSoon, sortSchedules, cronText, promptTitle, whenText } from '../hooks/schedules.js'
 
 let moduleIndex = 0
 async function freshWatchSchedule() {
@@ -13,8 +12,7 @@ const at = new Date(2026, 10, 20, 10, 0).getTime()
 // Claude Code 2.1.329 plugin-authoring/types/claude-code.d.ts:
 // ToolEnvelope(17695)와 CronCreate 인자(21879)는 한 객체에 펼쳐지고,
 // ToolCallResult(17335)의 성공 값은 result 안에 든다.
-const create = { tool: 'CronCreate', tool_use_id: 'test-create', cron: '*/5 * * * *',
-  prompt: 'CI 결과를 확인한다\n자세한 안내', recurring: true }
+const create = { tool: 'CronCreate', tool_use_id: 'test-create', cron: '*/5 * * * *', prompt: 'CI 결과를 확인한다\n자세한 안내', recurring: true }
 const remove = { tool: 'CronDelete', tool_use_id: 'test-delete', id: 'job-1' }
 const answer = { result: { id: 'job-1', humanSchedule: '5분마다', recurring: true, nextFireAt: at + 300000 } }
 
@@ -63,15 +61,21 @@ test('도구 훅은 원래 결과를 돌려주고 세션 상태만 갱신한다'
   const watchSchedule = await freshWatchSchedule()
   let stored = []
   let conflicts = 1
-  const $ = { state: { get: async () => ({ value: stored, version: 1 }), set: async (ref, rows, options) => {
-    assert.equal(ref.plugin, 'fos-skills')
-    assert.equal(ref.key, 'board-schedules')
-    assert.equal(options.ifVersion, 1)
-    if (conflicts-- > 0) return { isSet: false }
-    stored = rows
-    return { isSet: true }
-  } },
-    clock: { now: async () => at }, ui: { invalidate: () => {} } }
+  const $ = {
+    state: {
+      get: async () => ({ value: stored, version: 1 }),
+      set: async (ref, rows, options) => {
+        assert.equal(ref.plugin, 'fos-skills')
+        assert.equal(ref.key, 'board-schedules')
+        assert.equal(options.ifVersion, 1)
+        if (conflicts-- > 0) return { isSet: false }
+        stored = rows
+        return { isSet: true }
+      },
+    },
+    clock: { now: async () => at },
+    ui: { invalidate: () => {} },
+  }
   const result = await watchSchedule($, create, async () => answer)
   assert.equal(result, answer)
   assert.equal(stored[0].id, 'job-1')
@@ -87,10 +91,17 @@ test('세션 상태 갱신이 계속 충돌하면 화면의 예약 목록은 유
   const $ = {
     state: {
       get: async () => ({ value: [], version: attempts }),
-      set: async () => { attempts++; return { isSet: false } },
+      set: async () => {
+        attempts++
+        return { isSet: false }
+      },
     },
     clock: { now: async () => at },
-    ui: { invalidate: () => { invalidations++ } },
+    ui: {
+      invalidate: () => {
+        invalidations++
+      },
+    },
   }
   assert.equal(await watchFresh($, create, async () => answer), answer)
   assert.equal(attempts, 3)
@@ -101,14 +112,17 @@ test('세션 상태 갱신이 계속 충돌하면 화면의 예약 목록은 유
 
 test('다음 도구 이벤트에서 실행이 끝난 예약을 세션 상태에서 지운다', async () => {
   const watchSchedule = await freshWatchSchedule()
-  const oneShot = updateSchedules([], { ...create, recurring: false },
-    { result: { ...answer.result, recurring: false } }, at)
+  const oneShot = updateSchedules([], { ...create, recurring: false }, { result: { ...answer.result, recurring: false } }, at)
   let stored = oneShot
   let writes = 0
   const $ = {
     state: {
       get: async () => ({ value: stored, version: 1 }),
-      set: async (_ref, rows) => { stored = rows; writes++; return { isSet: true } },
+      set: async (_ref, rows) => {
+        stored = rows
+        writes++
+        return { isSet: true }
+      },
     },
     clock: { now: async () => at + 300000 },
     ui: { invalidate: () => {} },
@@ -118,8 +132,17 @@ test('다음 도구 이벤트에서 실행이 끝난 예약을 세션 상태에�
   assert.equal(writes, 1)
 })
 
-const row = (over = {}) => ({ id: 'job', cron: '47 7,19 * * *', prompt: '[회차 뒤 점검, 한국어로만 보고] 방금 끝난 회차를 본다\n둘째 줄',
-  schedule: '47 7,19 * * *', recurring: true, next: at + 3600000, offset: 0, expires: at + 7 * 86400000, ...over })
+const row = (over = {}) => ({
+  id: 'job',
+  cron: '47 7,19 * * *',
+  prompt: '[회차 뒤 점검, 한국어로만 보고] 방금 끝난 회차를 본다\n둘째 줄',
+  schedule: '47 7,19 * * *',
+  recurring: true,
+  next: at + 3600000,
+  offset: 0,
+  expires: at + 7 * 86400000,
+  ...over,
+})
 
 test('줄은 다음 실행, 반복 표시, [...] 제목, 읽는 주기 순이고 본문 앞부분은 빠진다', () => {
   assert.equal(scheduleLine(row(), at), '오늘 11:00  ↻ 회차 뒤 점검, 한국어로만 보고 · 매일 07:47, 19:47')
@@ -147,9 +170,18 @@ test('cron 식은 매일 시각과 한 번만 읽는 말로 바꾸고 그 밖은
 
 test('다음 실행 순서로 세우고 한 시간 안에 도는 줄만 가깝다고 본다', () => {
   const rows = [row({ id: 'late', next: at + 7200000 }), row({ id: 'soon', next: at + 600000 }), row({ id: 'edge', next: at + 3600000 })]
-  assert.deepEqual(sortSchedules(rows).map((r) => r.id), ['soon', 'edge', 'late'])
-  assert.deepEqual(rows.map((r) => r.id), ['late', 'soon', 'edge'])
-  assert.deepEqual(rows.map((r) => scheduleSoon(r, at)), [false, true, true])
+  assert.deepEqual(
+    sortSchedules(rows).map((r) => r.id),
+    ['soon', 'edge', 'late'],
+  )
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    ['late', 'soon', 'edge'],
+  )
+  assert.deepEqual(
+    rows.map((r) => scheduleSoon(r, at)),
+    [false, true, true],
+  )
 })
 
 test('펼친 자리에는 원래 식, 만료, 세션 한정 안내, 프롬프트 전문이 있다', () => {

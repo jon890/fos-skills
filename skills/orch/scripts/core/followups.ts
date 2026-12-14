@@ -53,14 +53,23 @@ export function parseFollowups(data: unknown): Followup[] {
     const row = raw as Record<string, unknown>
     const pr = Number(row.pr)
     if (!Number.isInteger(pr) || pr < 1 || !str(row.text)) return []
-    const deploy = FOLLOWUP_DEPLOYS.includes(row.deploy as FollowupDeploy) ? row.deploy as FollowupDeploy : 'timeout'
-    return [{
-      pr, title: str(row.title), text: str(row.text), merge_commit: str(row.merge_commit), deploy,
-      added_at: str(row.added_at), notified_at: optional(row.notified_at), done_at: optional(row.done_at), note: optional(row.note),
-      finish_args: Array.isArray(row.finish_args) ? row.finish_args.filter((arg): arg is string => typeof arg === 'string') : [],
-      pid_file: optional(row.pid_file),
-      ...(typeof row.board_item === 'string' && row.board_item ? { board_item: row.board_item } : {}),
-    }]
+    const deploy = FOLLOWUP_DEPLOYS.includes(row.deploy as FollowupDeploy) ? (row.deploy as FollowupDeploy) : 'timeout'
+    return [
+      {
+        pr,
+        title: str(row.title),
+        text: str(row.text),
+        merge_commit: str(row.merge_commit),
+        deploy,
+        added_at: str(row.added_at),
+        notified_at: optional(row.notified_at),
+        done_at: optional(row.done_at),
+        note: optional(row.note),
+        finish_args: Array.isArray(row.finish_args) ? row.finish_args.filter((arg): arg is string => typeof arg === 'string') : [],
+        pid_file: optional(row.pid_file),
+        ...(typeof row.board_item === 'string' && row.board_item ? { board_item: row.board_item } : {}),
+      },
+    ]
   })
 }
 
@@ -74,7 +83,14 @@ export function upsertFollowup(items: Followup[], entry: Entry, at: string): Ups
   const found = items.find((item) => item.pr === entry.pr)
   if (found?.done_at) return { items, result: 'done' }
   if (found) {
-    return { items: items.map((item) => (item.pr === entry.pr ? { ...item, ...entry, finish_args: entry.finish_args ?? item.finish_args, pid_file: entry.pid_file ?? item.pid_file, deploy: deployedValue(item.deploy) ? item.deploy : entry.deploy } : item)), result: 'updated' }
+    return {
+      items: items.map((item) =>
+        item.pr === entry.pr
+          ? { ...item, ...entry, finish_args: entry.finish_args ?? item.finish_args, pid_file: entry.pid_file ?? item.pid_file, deploy: deployedValue(item.deploy) ? item.deploy : entry.deploy }
+          : item,
+      ),
+      result: 'updated',
+    }
   }
   return { items: [...items, { ...entry, finish_args: entry.finish_args ?? [], pid_file: entry.pid_file ?? null, added_at: at, notified_at: null, done_at: null, note: null }], result: 'added' }
 }
@@ -107,7 +123,8 @@ export function followupStepPr(text: string): number | null {
 function boardLines(value: unknown): { text: string; done: boolean }[] {
   const lines = Array.isArray(value) ? value : typeof value === 'string' ? value.split('\n') : []
   return lines.flatMap((line) => {
-    if (line !== null && typeof line === 'object' && typeof (line as { text?: unknown }).text === 'string') return [{ text: String((line as { text: string }).text).replace(/^\s*(✓|\[[xX ]\]|▶|◇)\s*/, ''), done: (line as { done?: unknown }).done === true }]
+    if (line !== null && typeof line === 'object' && typeof (line as { text?: unknown }).text === 'string')
+      return [{ text: String((line as { text: string }).text).replace(/^\s*(✓|\[[xX ]\]|▶|◇)\s*/, ''), done: (line as { done?: unknown }).done === true }]
     if (typeof line !== 'string') return []
     const mark = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/.exec(line)
     return [{ text: line.replace(/^\s*(✓|\[[xX ]\]|▶|◇)\s*/, ''), done: Boolean(mark && ['✓', '[x]', '[X]'].includes(mark[1])) }]
@@ -168,7 +185,12 @@ const flat = (text: string, max = 120): string => {
 export function noticeText(items: Followup[]): string {
   const lines = items.map((item) => `- #${item.pr} ${flat(item.title, 60)}${item.deploy === 'none' ? '(머지됨, 배포는 확인하지 않음: 배포 설정 없음)' : ''}: ${flat(item.text)}`)
   const unchecked = items.filter((item) => item.deploy === 'none').length
-  const head = unchecked === 0 ? `배포 뒤 할 일 ${items.length}건이 배포까지 끝났다.` : unchecked === items.length ? `배포 뒤 할 일 ${items.length}건이 머지됐다. 배포 설정이 없어 배포는 확인하지 않았다.` : `배포 뒤 할 일 ${items.length}건이 머지됐다. ${items.length - unchecked}건은 배포까지 끝났고 ${unchecked}건은 배포 설정이 없어 배포를 확인하지 않았다.`
+  const head =
+    unchecked === 0
+      ? `배포 뒤 할 일 ${items.length}건이 배포까지 끝났다.`
+      : unchecked === items.length
+        ? `배포 뒤 할 일 ${items.length}건이 머지됐다. 배포 설정이 없어 배포는 확인하지 않았다.`
+        : `배포 뒤 할 일 ${items.length}건이 머지됐다. ${items.length - unchecked}건은 배포까지 끝났고 ${unchecked}건은 배포 설정이 없어 배포를 확인하지 않았다.`
   return [`${head} 확인한 뒤 PR 마다 orch followup done <PR> 로 끝내면 업무 완료와 보드 done 이 이어서 돈다.`, ...lines].join('\n')
 }
 

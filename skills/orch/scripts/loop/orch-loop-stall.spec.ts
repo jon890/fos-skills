@@ -186,8 +186,9 @@ function runEvents(run: string): Json[] {
 }
 
 function sentRunEvents(run: string): Json[] {
-  return jsonl(join(tmp, 'orca-calls.jsonl')).flatMap((args: any) => args[1] === 'send' && args[args.indexOf('--to') + 1] === `run:${run}`
-    ? [{ ...JSON.parse(args[args.indexOf('--payload') + 1]), text: args[args.indexOf('--body') + 1] }] : [])
+  return jsonl(join(tmp, 'orca-calls.jsonl')).flatMap((args: any) =>
+    args[1] === 'send' && args[args.indexOf('--to') + 1] === `run:${run}` ? [{ ...JSON.parse(args[args.indexOf('--payload') + 1]), text: args[args.indexOf('--body') + 1] }] : [],
+  )
 }
 
 function stalledEvents(run: string): Json[] {
@@ -353,7 +354,10 @@ describe('error 멈춤', () => {
     for (let i = 0; i < 6; i++) tick()
     assert.equal(sends().length, 3)
     assert.deepEqual(stalledEvents('A'), [])
-    for (const argv of sends()) { assert.equal(argv[argv.indexOf('--to') + 1], 'dispatch:d1'); assert.match(argv[argv.indexOf('--body') + 1], /^계속 진행해\n\n할 일: /) }
+    for (const argv of sends()) {
+      assert.equal(argv[argv.indexOf('--to') + 1], 'dispatch:d1')
+      assert.match(argv[argv.indexOf('--body') + 1], /^계속 진행해\n\n할 일: /)
+    }
     tick()
     const result = tick()
     assert.equal(stallOf(result, 'd1')?.fired, true)
@@ -476,7 +480,10 @@ describe('구조화 worker', () => {
     const result = tick()
     assert.deepEqual(screenReads(), [])
     assert.equal(stallOf(result, 'd1')?.fired, true)
-    assert.deepEqual(stalledEvents('A').map((row) => row.text), ['d1 error 2틱 structworker_a'])
+    assert.deepEqual(
+      stalledEvents('A').map((row) => row.text),
+      ['d1 error 2틱 structworker_a'],
+    )
     assert.equal((result.errors as Json)['stalls@A'], null)
   })
 
@@ -500,7 +507,10 @@ describe('구조화 worker', () => {
     assert.match(String(limited[0].text), /agent-selection\.md/)
     assert.deepEqual(stalledEvents('A'), [])
     // 토큰 절약 진단의 「한도 멈춤 뒤 이어 받음」 이 읽는 기록도 알림과 같이 한 번만 남는다
-    const stops = readFileSync(join(repo, '.orch', 'state', 'limit-stops.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    const stops = readFileSync(join(repo, '.orch', 'state', 'limit-stops.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
     assert.equal(stops.length, 1)
     assert.equal(stops[0].dispatch, 'd1')
     assert.ok(Number.isFinite(Date.parse(stops[0].at)))
@@ -611,7 +621,10 @@ describe('idle 멈춤', () => {
     tick()
     const result = tick()
     assert.equal(stallOf(result, 'd1'), undefined)
-    assert.deepEqual(stalledEvents('A').map((row) => row.text), ['d2 idle 2틱 tB'])
+    assert.deepEqual(
+      stalledEvents('A').map((row) => row.text),
+      ['d2 idle 2틱 tB'],
+    )
   })
 
   test('질문을 읽지 못한 틱은 idle 을 세지도 지우지도 않는다', () => {
@@ -677,9 +690,15 @@ describe('움직임 확인', () => {
 
   function openPr(number: number, branch: string, extra: Json = {}): Json {
     return {
-      number, headRefName: branch, headRefOid: 'a'.repeat(40), isDraft: false,
-      baseRefName: 'main', author: { login: 'me' }, url: `https://github.com/test/repo/pull/${number}`,
-      statusCheckRollup: [{ name: 'Tests', status: 'IN_PROGRESS' }], ...extra,
+      number,
+      headRefName: branch,
+      headRefOid: 'a'.repeat(40),
+      isDraft: false,
+      baseRefName: 'main',
+      author: { login: 'me' },
+      url: `https://github.com/test/repo/pull/${number}`,
+      statusCheckRollup: [{ name: 'Tests', status: 'IN_PROGRESS' }],
+      ...extra,
     }
   }
 
@@ -695,17 +714,20 @@ describe('움직임 확인', () => {
     ]
     writeMemorySpec(env.GITHUB_MEMORY!, { state: {}, lists: [{ query: {}, rows: prs }] })
     const updated = { action: 'update', value: 'updated', base: 'c'.repeat(40), from: 'b'.repeat(40), at: new Date().toISOString() }
-    write(orchFile('state', 'refresh.json'), JSON.stringify({
-      1: updated, 2: { ...updated, from: prs[1].headRefOid }, 3: updated, 4: updated,
-      6: { ...updated, at: new Date(Date.now() - 4 * 60 * MIN).toISOString() },
-    }))
+    write(
+      orchFile('state', 'refresh.json'),
+      JSON.stringify({
+        1: updated,
+        2: { ...updated, from: prs[1].headRefOid },
+        3: updated,
+        4: updated,
+        6: { ...updated, at: new Date(Date.now() - 4 * 60 * MIN).toISOString() },
+      }),
+    )
     orca({ workers_by_run: { A: prs.map((pr) => moving(`d${pr.number}`, `t${pr.number}`, idleBranch(repo, String(pr.headRefName)))) } })
     tick()
     tick()
-    assert.deepEqual(idleEvents('A'), [
-      'd2 idle N분 same-head t2', 'd3 idle N분 draft t3', 'd4 idle N분 failed t4',
-      'd5 idle N분 no-refresh t5', 'd6 idle N분 expired t6',
-    ])
+    assert.deepEqual(idleEvents('A'), ['d2 idle N분 same-head t2', 'd3 idle N분 draft t3', 'd4 idle N분 failed t4', 'd5 idle N분 no-refresh t5', 'd6 idle N분 expired t6'])
   })
 
   test('다른 저장소 worker 는 자기 저장소의 열린 PR 과 CI 로 머지 대기를 판정한다', () => {
@@ -715,25 +737,34 @@ describe('움직임 확인', () => {
     env.GH_REPO = 'test/repo'
     write(orchFile('config.json'), JSON.stringify({ pipeline: { authors: ['me'] }, queue: { required: 'Tests' } }))
     write(join(foreign, '.orch', 'config.json'), JSON.stringify({ pipeline: { authors: ['them'] }, queue: { required: 'Foreign tests' } }))
-    write(orchFile('state', 'refresh.json'), JSON.stringify({
-      2: { action: 'update', value: 'updated', base: 'c'.repeat(40), from: 'b'.repeat(40), at: new Date().toISOString() },
-    }))
+    write(
+      orchFile('state', 'refresh.json'),
+      JSON.stringify({
+        2: { action: 'update', value: 'updated', base: 'c'.repeat(40), from: 'b'.repeat(40), at: new Date().toISOString() },
+      }),
+    )
     const passed = { statusCheckRollup: [{ name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS' }] }
     const author = { login: 'them' }
     // 열린 PR 은 부른 저장소 폴더마다 다르다
-    writeMemorySpec(env.GITHUB_MEMORY!, { state: {}, lists: [
-      { query: {}, cwd: foreign, rows: [
-        openPr(1, 'foreign-ready', { author, statusCheckRollup: [{ name: 'Foreign tests', status: 'COMPLETED', conclusion: 'SUCCESS' }] }),
-        openPr(2, 'foreign-work', { author, statusCheckRollup: [{ name: 'Foreign tests', status: 'IN_PROGRESS' }] }),
-      ] },
-      { query: {}, rows: [openPr(1, 'local', passed), openPr(2, 'foreign-work', passed)] },
-    ] })
+    writeMemorySpec(env.GITHUB_MEMORY!, {
+      state: {},
+      lists: [
+        {
+          query: {},
+          cwd: foreign,
+          rows: [
+            openPr(1, 'foreign-ready', { author, statusCheckRollup: [{ name: 'Foreign tests', status: 'COMPLETED', conclusion: 'SUCCESS' }] }),
+            openPr(2, 'foreign-work', { author, statusCheckRollup: [{ name: 'Foreign tests', status: 'IN_PROGRESS' }] }),
+          ],
+        },
+        { query: {}, rows: [openPr(1, 'local', passed), openPr(2, 'foreign-work', passed)] },
+      ],
+    })
     // ORCH_DIR 이 등록 Run 을 보이게 한다. run-current 가 빈 객체면 터미널 핸들이 있어 호출자를 몰라 worker send 가 거절된다.
-    orca({ workers_by_run: { A: [
-      moving('d1', 't1', idleBranch(repo, 'local')),
-      moving('d2', 't2', idleBranch(foreign, 'foreign-ready')),
-      moving('d3', 't3', idleBranch(foreign, 'foreign-work')),
-    ] }, run_current: { run: null } })
+    orca({
+      workers_by_run: { A: [moving('d1', 't1', idleBranch(repo, 'local')), moving('d2', 't2', idleBranch(foreign, 'foreign-ready')), moving('d3', 't3', idleBranch(foreign, 'foreign-work'))] },
+      run_current: { run: null },
+    })
     tick()
     tick()
     assert.deepEqual(idleEvents('A'), ['d3 idle N분 foreign-work t3'])
@@ -748,7 +779,10 @@ describe('움직임 확인', () => {
     sameScreenSince('d1', CLAUDE_WORKING, 40)
     tick()
     assert.deepEqual(idleEvents('A'), [])
-    assert.deepEqual(idleNudges().map((body) => body.split('\n')[0]), ['지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다'])
+    assert.deepEqual(
+      idleNudges().map((body) => body.split('\n')[0]),
+      ['지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다'],
+    )
     const nudged = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as { workers: Record<string, Json> }
     assert.deepEqual([nudged.workers.d1.nudged, nudged.workers.d1.fired], [true, false])
     tick()
@@ -765,8 +799,7 @@ describe('움직임 확인', () => {
   test('결정 수락 답이 건 대기가 있으면 질문 조회 범위에서 빠진 뒤에도 재촉과 멈춤 알림을 보내지 않는다', () => {
     const path = worktree('wt-a', 45)
     const idle = { workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_WORKING }, run_current: { run: null } }
-    const decision = { id: 'decision', type: 'question', run_id: 'A', from_handle: 'dispatch:d1', to_handle: 'run:A',
-      body: '결정: 저장 형식\n권장: JSON' }
+    const decision = { id: 'decision', type: 'question', run_id: 'A', from_handle: 'dispatch:d1', to_handle: 'run:A', body: '결정: 저장 형식\n권장: JSON' }
     orca({ ...idle, questions_by_run: { A: [decision] } })
     sameScreenSince('d1', CLAUDE_WORKING, 40)
     tick()
@@ -860,7 +893,10 @@ describe('움직임 확인', () => {
     write(join(repo, '.omc', 'board.json'), JSON.stringify({ items: [{ id: 'eval', status: 'doing', worktree: 'wt-gone', details: [{ text: '평가 결과 확인', done: false }] }] }))
     orca({ workers_by_run: { A: [] } })
     tick()
-    assert.deepEqual(runEvents('A').filter((row) => row.kind === 'STAGE-STALLED'), [])
+    assert.deepEqual(
+      runEvents('A').filter((row) => row.kind === 'STAGE-STALLED'),
+      [],
+    )
     const saved = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as { stages: Record<string, Json> }
     saved.stages.eval.since = Date.now() - 31 * MIN
     write(orchFile('state', 'movement.json'), JSON.stringify(saved))
@@ -881,22 +917,39 @@ describe('움직임 확인', () => {
       const board = join(boardRepo, '.omc', 'board.json')
       write(orchFile('config.json'), JSON.stringify({ finish: { board } }))
       const item = (id: string) => ({
-        id, status: 'doing', worktree: id, details: [{ text: '결과 확인', done: false }],
+        id,
+        status: 'doing',
+        worktree: id,
+        details: [{ text: '결과 확인', done: false }],
         workers: [{ dispatch: `d-${id}`, worktree: id, status: 'done' }],
       })
       write(board, JSON.stringify({ items: [item('mine'), item('theirs')] }))
-      write(orchFile('state', 'launch-history.jsonl'), JSON.stringify({
-        dispatch: 'd-mine', worktree: join(tmp, 'mine'), at: new Date().toISOString(),
-      }) + '\n')
+      write(
+        orchFile('state', 'launch-history.jsonl'),
+        JSON.stringify({
+          dispatch: 'd-mine',
+          worktree: join(tmp, 'mine'),
+          at: new Date().toISOString(),
+        }) + '\n',
+      )
       const since = Date.now() - 31 * MIN
-      write(orchFile('state', 'movement.json'), JSON.stringify({ stages: {
-        mine: { step: '결과 확인', since, fired: false }, theirs: { step: '결과 확인', since, fired: false },
-      } }))
+      write(
+        orchFile('state', 'movement.json'),
+        JSON.stringify({
+          stages: {
+            mine: { step: '결과 확인', since, fired: false },
+            theirs: { step: '결과 확인', since, fired: false },
+          },
+        }),
+      )
       orca({ workers_by_run: { A: [] } })
       tick()
       tick()
       const notices = runEvents('A').filter((row) => row.kind === 'STAGE-STALLED')
-      assert.deepEqual(notices.map((row) => String(row.text).replace(/ \d+분 /, ' N분 ')), ['mine mine N분 결과 확인'])
+      assert.deepEqual(
+        notices.map((row) => String(row.text).replace(/ \d+분 /, ' N분 ')),
+        ['mine mine N분 결과 확인'],
+      )
       const saved = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8'))
       assert.deepEqual(Object.keys(saved.stages), ['mine'])
     })

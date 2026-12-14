@@ -55,7 +55,10 @@ export function findings(bytes: Uint8Array): Finding[] {
     }
     if (inFence) return
     const line = raw.replace(CODE_SPAN, '')
-    for (const [kind, pattern] of [['재트리거 토큰', TRIGGER], ['auto-link', AUTOLINK]] as const) {
+    for (const [kind, pattern] of [
+      ['재트리거 토큰', TRIGGER],
+      ['auto-link', AUTOLINK],
+    ] as const) {
       for (const m of line.matchAll(pattern)) out.push([lineno, kind, m[0]])
     }
   })

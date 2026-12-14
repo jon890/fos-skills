@@ -42,8 +42,17 @@ test('approvalControls: worker 가 아닌 창만 press, worker 면 guide, 모르
 test('approvalArgv: 인자 순서와 - 로 시작하는 글', () => {
   const root = '/plugin'
   assert.deepEqual(approvalArgv(root, '/repo', entry(), 'approve', '', 'person'), [
-    'node', '--disable-warning=ExperimentalWarning', '/plugin/extensions/work-board/bin/approvals.ts',
-    'press', 'post-1', '3', 'approve', '--origin', 'person', '--repo', '/repo',
+    'node',
+    '--disable-warning=ExperimentalWarning',
+    '/plugin/extensions/work-board/bin/approvals.ts',
+    'press',
+    'post-1',
+    '3',
+    'approve',
+    '--origin',
+    'person',
+    '--repo',
+    '/repo',
   ])
   const argv = approvalArgv(root, '/repo', entry(), 'revise', '-제목을 짧게', undefined)
   assert.deepEqual(argv.slice(-2), ['/repo', '--note=-제목을 짧게'])

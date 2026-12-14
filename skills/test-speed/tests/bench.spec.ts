@@ -105,7 +105,12 @@ describe('순서와 표', () => {
     assert.equal(typeof parseArgs(['--runs', '2']), 'string')
     assert.equal(typeof parseArgs(['--runs', '0', '--', 'true']), 'string')
     assert.deepEqual(parseArgs(['--base', 'HEAD~1', '--runs', '2', '--no-slot', '--', 'node', '-v']), {
-      base: 'HEAD~1', runs: 2, repo: null, keep: false, slot: false, command: ['node', '-v'],
+      base: 'HEAD~1',
+      runs: 2,
+      repo: null,
+      keep: false,
+      slot: false,
+      command: ['node', '-v'],
     })
   })
 })
@@ -140,9 +145,15 @@ describe('명령 경계', () => {
     assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), ['before', 'after', 'before', 'after'])
     const rows = done.stdout.trim().split('\n')
     assert.equal(rows[0], '| 순서 | 쪽 | 시간(초) | 부하(1분) | 통과 | 종료 코드 |')
-    assert.deepEqual(rows.slice(2, 6).map((row) => row.split(' | ').slice(1, 2).concat(row.split(' | ').slice(4))), [
-      ['before', '3', '0 |'], ['after', '3', '0 |'], ['before', '3', '0 |'], ['after', '3', '0 |'],
-    ])
+    assert.deepEqual(
+      rows.slice(2, 6).map((row) => row.split(' | ').slice(1, 2).concat(row.split(' | ').slice(4))),
+      [
+        ['before', '3', '0 |'],
+        ['after', '3', '0 |'],
+        ['before', '3', '0 |'],
+        ['after', '3', '0 |'],
+      ],
+    )
     assert.match(rows[6], /^before: 가장 작은 값 \d+\.\ds, 가운데 값 \d+\.\ds$/)
     const logs = /^로그: (\S+)$/.exec(rows[8])?.[1]
     assert.ok(logs, done.stdout)
@@ -155,7 +166,11 @@ describe('명령 경계', () => {
 
   test('실패한 실행이 있으면 종료 코드 1 이다', () => {
     const { root, base } = repo()
-    const done = spawnSync(process.execPath, [SCRIPT, '--base', base, '--runs', '1', '--no-slot', '--', 'node', '-e', "process.exit(require('node:fs').readFileSync('side.txt','utf8') === 'after' ? 1 : 0)"], { cwd: root, env: ENV, encoding: 'utf8' })
+    const done = spawnSync(
+      process.execPath,
+      [SCRIPT, '--base', base, '--runs', '1', '--no-slot', '--', 'node', '-e', "process.exit(require('node:fs').readFileSync('side.txt','utf8') === 'after' ? 1 : 0)"],
+      { cwd: root, env: ENV, encoding: 'utf8' },
+    )
     assert.equal(done.status, 1, done.stderr)
     assert.match(done.stdout, /\| 2 \| after \| [\d.]+ \| [\d.]+ \| - \| 1 \|/)
   })
@@ -165,14 +180,18 @@ describe('명령 경계', () => {
     const bin = temp()
     const seen = join(bin, 'argv.json')
     // 가짜 orch: 받은 인자를 적고, -- 뒤 명령을 대기열을 쥔 것처럼 HEAVY_SLOT_HELD 를 주어 실행한다
-    writeFileSync(join(bin, 'orch'), `#!/usr/bin/env node
+    writeFileSync(
+      join(bin, 'orch'),
+      `#!/usr/bin/env node
 const { writeFileSync } = require('node:fs')
 const { spawnSync } = require('node:child_process')
 const args = process.argv.slice(2)
 writeFileSync(${JSON.stringify(seen)}, JSON.stringify(args))
 const cmd = args.slice(args.indexOf('--') + 1)
 process.exit(spawnSync(cmd[0], cmd.slice(1), { stdio: 'inherit', env: { ...process.env, HEAVY_SLOT_HELD: '1' } }).status ?? 2)
-`, { mode: 0o755 })
+`,
+      { mode: 0o755 },
+    )
     const env = { ...ENV, PATH: `${bin}:${ENV.PATH}` }
     const done = spawnSync(process.execPath, [SCRIPT, '--base', base, '--runs', '1', '--', 'node', 'run-tests.ts-marker.js'], { cwd: root, env, encoding: 'utf8' })
     const args = JSON.parse(readFileSync(seen, 'utf8')) as string[]

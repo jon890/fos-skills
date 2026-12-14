@@ -20,14 +20,19 @@ describe('이미지 판정(homeserver-cleanup 에서 옮김)', () => {
   test('Compose 기본값, Dockerfile 의 FROM, settings 의 image, 내용 해시 태그를 지금 쓰는 이미지로 본다', () => {
     const box = new Sandbox('hss-')
     const root = join(box.root, 'checkout')
-    write(join(root, 'services/app/compose.yaml'), 'services:\n  app:\n    image: ${APP_IMAGE:-ghcr.io/me/app:1}\n  job:\n    image: ghcr.io/me/job:${JOB_TAG:?태그}\n  gone:\n    image: ${GONE_IMAGE:?없음}\n')
+    write(
+      join(root, 'services/app/compose.yaml'),
+      'services:\n  app:\n    image: ${APP_IMAGE:-ghcr.io/me/app:1}\n  job:\n    image: ghcr.io/me/job:${JOB_TAG:?태그}\n  gone:\n    image: ${GONE_IMAGE:?없음}\n',
+    )
     write(join(root, 'services/app/.env'), 'JOB_TAG=abc\n')
     write(join(root, 'services/app/Dockerfile'), 'FROM --platform=linux/amd64 python:3.12@sha256:aaa AS base\n')
     write(join(root, 'services/app/settings.json'), '{"image": "browser:v2"}')
     write(join(root, 'services/ci/Dockerfile'), 'FROM alpine\n')
     write(join(root, 'services/ci/start.sh'), 'a\n')
     const refs = configuredRefs(root, {
-      compose: ['services/*/compose.yaml'], dockerfile: ['services/*/Dockerfile'], settings: ['services/*/settings.json'],
+      compose: ['services/*/compose.yaml'],
+      dockerfile: ['services/*/Dockerfile'],
+      settings: ['services/*/settings.json'],
       content_tags: [{ name: 'ci-image', files: ['services/ci/Dockerfile', 'services/ci/start.sh'], length: 12 }],
     })
     const ci = createHash('sha256').update('FROM alpine\na\n').digest('hex').slice(0, 12)
@@ -42,7 +47,8 @@ describe('이미지 판정(homeserver-cleanup 에서 옮김)', () => {
 })
 
 describe('백업 규칙(homeserver-cleanup 에서 옮김)', () => {
-  const md = '## 백업\n\n| 용도 | 무엇을 담나 | 만드는 것 | 보관 |\n| --- | --- | --- | --- |\n' +
+  const md =
+    '## 백업\n\n| 용도 | 무엇을 담나 | 만드는 것 | 보관 |\n| --- | --- | --- | --- |\n' +
     '| `db/` | 덤프 | backup-db.sh | 최신 7개 |\n| `deploy-{서비스}/` | 구성 | deploy.sh | 서비스별 최신 5개 |\n' +
     '| `deploy-web/` | 구성 | deploy-web.sh | 매일 정리가 최신 5개 |\n| `{서비스}-full-upgrade/` | 사본 | 사람 | 사람이 지운다 |\n\n## 다음 절\n| `other/` | a | b | c |\n'
 
@@ -63,7 +69,12 @@ describe('백업 규칙(homeserver-cleanup 에서 옮김)', () => {
 
 describe('메모리와 기타 해석', () => {
   test('meminfo 에서 여유 메모리와 스왑 사용량을 바이트로 읽는다', () => {
-    assert.deepEqual(parseMeminfo('MemTotal: 1000 kB\nMemAvailable: 400 kB\nSwapTotal: 200 kB\nSwapFree: 50 kB\n'), { mem_total: 1024000, mem_available: 409600, swap_total: 204800, swap_used: 153600 })
+    assert.deepEqual(parseMeminfo('MemTotal: 1000 kB\nMemAvailable: 400 kB\nSwapTotal: 200 kB\nSwapFree: 50 kB\n'), {
+      mem_total: 1024000,
+      mem_available: 409600,
+      swap_total: 204800,
+      swap_used: 153600,
+    })
   })
 
   test('docker stats 와 inspect 한도를 이름으로 합친다', () => {
@@ -131,7 +142,11 @@ function homeserver(opts: { worktreeBusy?: boolean; unreadable?: boolean; linked
   write(join(box.home, 'notes.bak/a'), 'a')
   for (let i = 0; i < 12; i++) write(join(box.home, `big-${String(i).padStart(2, '0')}/f`), 'x'.repeat(8192 * (i + 2)))
   const old = nowSec() - 40 * DAY
-  hermesDb(join(cfg.hermes.data, 'state.db'), [['root-old', null, 'cron', old], ['child-old', 'root-old', 'cron', old], ['linked-1', null, 'api', old]])
+  hermesDb(join(cfg.hermes.data, 'state.db'), [
+    ['root-old', null, 'cron', old],
+    ['child-old', 'root-old', 'cron', old],
+    ['linked-1', null, 'api', old],
+  ])
   hermesDb(join(cfg.hermes.data, 'profiles/p1/state.db'), [['recent', null, 'discord', nowSec()]])
   const uid = process.getuid!()
   fakeProc(box.root, [
@@ -157,10 +172,22 @@ describe('hs_survey 명령', () => {
     assert.equal(s.memory.mem_available, 2000000 * 1024)
     assert.equal(s.memory.swap_used, 1000000 * 1024)
     assert.deepEqual(s.memory.containers[0], { name: 'app', usage: 380 * 1024 ** 2, limit: 402653184, swap_limit: 805306368 })
-    assert.deepEqual(s.memory.swap_top.map((p: any) => p.name), ['other', 'shell'])
+    assert.deepEqual(
+      s.memory.swap_top.map((p: any) => p.name),
+      ['other', 'shell'],
+    )
     assert.equal(s.journal, '1.2G')
-    assert.deepEqual(s.docker.unused_images.map((i: any) => [i.id, i.configured, i.running_other_version]), [['sha256:old', false, true], ['sha256:conf', true, false]])
-    assert.deepEqual(s.backups.rows.map((r: any) => [r.label, r.rule]).sort(), [['db', '최신 1개'], ['oneoff-20261001', null]])
+    assert.deepEqual(
+      s.docker.unused_images.map((i: any) => [i.id, i.configured, i.running_other_version]),
+      [
+        ['sha256:old', false, true],
+        ['sha256:conf', true, false],
+      ],
+    )
+    assert.deepEqual(s.backups.rows.map((r: any) => [r.label, r.rule]).sort(), [
+      ['db', '최신 1개'],
+      ['oneoff-20261001', null],
+    ])
     assert.ok(s.paths.some((p: any) => p.path === '~/ci/logs' && p.owner === 'CI 실행 스크립트'))
     assert.equal(s.trash[0].moved, '2026-11-01T10:00:00')
   })
@@ -168,9 +195,15 @@ describe('hs_survey 명령', () => {
   test('홈 아래 큰 폴더 상위와, 순위 밖이어도 사본 이름(.failed-, .bak)을 낸다(묶음 8)', () => {
     const s = survey(homeserver(), ['--no-fetch'])
     const rows = s.home_dirs.rows
-    assert.deepEqual(rows.slice(0, 3).map((r: any) => r.name), ['big-11', 'big-10', 'big-09'])
+    assert.deepEqual(
+      rows.slice(0, 3).map((r: any) => r.name),
+      ['big-11', 'big-10', 'big-09'],
+    )
     assert.ok(rows.slice(0, 10).every((r: any) => r.size > 0))
-    const copies = rows.filter((r: any) => r.copy).map((r: any) => r.name).sort()
+    const copies = rows
+      .filter((r: any) => r.copy)
+      .map((r: any) => r.name)
+      .sort()
     assert.deepEqual(copies, ['.hermes.failed-20261118T042930Z', 'notes.bak'])
     assert.equal(rows.length, 12)
   })
@@ -182,7 +215,21 @@ describe('hs_survey 명령', () => {
     assert.equal(s.docker.error, 'docker ps 가 실패했다')
     const file = write(join(h.box.root, 'survey.json'), JSON.stringify(s))
     const out = (n: string) => join(h.box.root, n)
-    const c = h.box.run('hs_classify', [file, '--config', h.cfgFile, '--images-out', out('images.tsv'), '--git-out', out('git.json'), '--hermes-out', out('hermes.tsv'), '--orphans-out', out('orphans.json'), '--clearance-out', out('clear.json')])
+    const c = h.box.run('hs_classify', [
+      file,
+      '--config',
+      h.cfgFile,
+      '--images-out',
+      out('images.tsv'),
+      '--git-out',
+      out('git.json'),
+      '--hermes-out',
+      out('hermes.tsv'),
+      '--orphans-out',
+      out('orphans.json'),
+      '--clearance-out',
+      out('clear.json'),
+    ])
     assert.equal(c.code, 3, c.stderr)
     assert.match(c.stdout, /## 실행 차단 \(필수 조사가 실패했다\. 홈서버는 아무것도 지우지 않는다\)\n- Docker 이미지: docker ps 가 실패했다/)
     // 다른 범주의 삭제 입력도 비어 있고, clearance 가 차단을 담아 hs_delete --apply 가 거부한다
@@ -198,7 +245,11 @@ describe('hs_survey 명령', () => {
   test('조사 전후로 파일 목록이 같다(REQ5)', () => {
     const h = homeserver()
     // 가짜 실행 파일의 호출 기록은 뺀다
-    const list = () => readdirSync(h.box.root, { recursive: true }).map(String).filter((p) => !p.startsWith('fakes')).sort()
+    const list = () =>
+      readdirSync(h.box.root, { recursive: true })
+        .map(String)
+        .filter((p) => !p.startsWith('fakes'))
+        .sort()
     const before = list()
     survey(h, ['--no-fetch'])
     assert.deepEqual(list(), before)
@@ -210,7 +261,13 @@ describe('hs_survey 명령', () => {
     assert.deepEqual(s.sessions.logs, [])
     assert.deepEqual(s.sessions.orphans.orphans, [])
     assert.deepEqual(s.hermes.linked, ['linked-1'])
-    assert.deepEqual(s.hermes.profiles.map((p: any) => [p.profile, p.sessions.length]), [['default', 3], ['p1', 1]])
+    assert.deepEqual(
+      s.hermes.profiles.map((p: any) => [p.profile, p.sessions.length]),
+      [
+        ['default', 3],
+        ['p1', 1],
+      ],
+    )
   })
 
   test('연결 조회가 실패하면 그 사실을 적는다', () => {
@@ -222,8 +279,14 @@ describe('hs_survey 명령', () => {
     const s = survey(homeserver(), ['--no-fetch'])
     const repo = s.git.repos[0]
     assert.equal(repo.ops, true)
-    assert.deepEqual(repo.branches.map((b: any) => [b.name, b.class]), [['merged-one', '삭제 후보(-d)']])
-    assert.deepEqual(repo.worktrees.map((w: any) => w.class), ['제거 후보'])
+    assert.deepEqual(
+      repo.branches.map((b: any) => [b.name, b.class]),
+      [['merged-one', '삭제 후보(-d)']],
+    )
+    assert.deepEqual(
+      repo.worktrees.map((w: any) => w.class),
+      ['제거 후보'],
+    )
   })
 
   test('워크트리 안에서 도는 프로세스가 있으면 후보에서 빠진다(REQ9)', () => {

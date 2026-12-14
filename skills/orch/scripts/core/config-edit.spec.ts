@@ -6,9 +6,17 @@ test('경로 문법과 서로 겹치는 경로를 거절한다', () => {
   assert.deepEqual(parsePath('hooks.timeouts.after-queue'), ['hooks', 'timeouts', 'after-queue'])
   for (const path of ['queue', '.queue.a', 'queue..a', 'queue.a.']) assert.throws(() => parsePath(path))
   assert.deepEqual(parsePath('queu', 1), ['queu'])
-  assert.throws(() => distinctPaths([['queue', 'a'], ['queue', 'a']]))
+  assert.throws(() =>
+    distinctPaths([
+      ['queue', 'a'],
+      ['queue', 'a'],
+    ]),
+  )
   assert.throws(() => distinctPaths([['queue'], ['queue', 'a']]))
-  distinctPaths([['queue', 'a'], ['queue', 'ab']])
+  distinctPaths([
+    ['queue', 'a'],
+    ['queue', 'ab'],
+  ])
 })
 
 test('객체만 따라가고 빈 부모를 지우며 프로토타입 속성은 다루지 않는다', () => {

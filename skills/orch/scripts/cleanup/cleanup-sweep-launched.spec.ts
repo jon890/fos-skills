@@ -36,62 +36,81 @@ function ownTerminal(path: string, opts: Own = {}): void {
 }
 
 describe('launch-worker 가 기록한 user_owned 터미널', () => {
-  for (const command of ['finish', 'sweep']) test(`Run 옵션 없는 legacy ${command} 는 자기 worker 만 치우고 전역 단계는 생략한다`, () => {
-    const owned = worktree('feat-legacy-owned')
-    const head = squashMerge('feat-legacy-owned', owned)
-    const foreign = worktree('feat-legacy-foreign')
-    squashMerge('feat-legacy-foreign', foreign)
-    ownTerminal(owned, { record: { branch: 'feat-legacy-owned' } })
-    fx.terminals.push({ handle: 'tm', agentIdentity: 'codex' })
-    fx.runs = { main: [], run_x: fx.workers }
-    const entries = join(fx.repo, '.orch', 'state', 'loop-runs')
-    mkdirSync(entries, { recursive: true })
-    writeFileSync(join(entries, 'main.json'), JSON.stringify({ run: 'main', registered_at: '2026-11-17T00:00:00Z', coordinator_terminal: 'tm' }))
-    const original = fx.env.ORCA!
-    const wrapper = join(fx.tmp, 'guard-orca.js')
-    writeFileSync(wrapper, `#!${process.execPath}
+  for (const command of ['finish', 'sweep'])
+    test(`Run 옵션 없는 legacy ${command} 는 자기 worker 만 치우고 전역 단계는 생략한다`, () => {
+      const owned = worktree('feat-legacy-owned')
+      const head = squashMerge('feat-legacy-owned', owned)
+      const foreign = worktree('feat-legacy-foreign')
+      squashMerge('feat-legacy-foreign', foreign)
+      ownTerminal(owned, { record: { branch: 'feat-legacy-owned' } })
+      fx.terminals.push({ handle: 'tm', agentIdentity: 'codex' })
+      fx.runs = { main: [], run_x: fx.workers }
+      const entries = join(fx.repo, '.orch', 'state', 'loop-runs')
+      mkdirSync(entries, { recursive: true })
+      writeFileSync(join(entries, 'main.json'), JSON.stringify({ run: 'main', registered_at: '2026-11-17T00:00:00Z', coordinator_terminal: 'tm' }))
+      const original = fx.env.ORCA!
+      const wrapper = join(fx.tmp, 'guard-orca.js')
+      writeFileSync(
+        wrapper,
+        `#!${process.execPath}
 const a = process.argv.slice(2)
 const fs = require('node:fs')
 if (a[1] === 'run-current') fs.writeSync(1, JSON.stringify({ ok: true, result: { run: { id: 'run_x' } } }))
 else if (a[1] === 'run-list') fs.writeSync(1, JSON.stringify({ ok: true, result: { runs: [{ id: 'main', coordinator_handle: 'tm' }, { id: 'run_x' }] } }))
 else { const r = require('node:child_process').spawnSync(${JSON.stringify(original)}, a, { env: process.env, encoding: 'utf8' }); fs.writeSync(1, r.stdout || ''); fs.writeSync(2, r.stderr || ''); process.exitCode = r.status }
-`)
-    chmodSync(wrapper, 0o755)
-    fx.env.ORCA = wrapper
-    // 실제 스크립트를 띄우므로 메모리 모델이 아니라 가짜 gh 실행 파일로 넘긴다
-    const originalGh = join(fx.bin, 'gh')
-    const gh = join(fx.tmp, 'guard-gh.js')
-    const pr = { number: 1, state: 'MERGED', mergeCommit: { oid: head }, headRefName: 'feat-legacy-owned', headRefOid: head, baseRefName: 'main', title: 'legacy worker', body: '', author: { login: 'me' }, url: 'https://example.test/pr/1' }
-    writeFileSync(gh, `#!${process.execPath}
+`,
+      )
+      chmodSync(wrapper, 0o755)
+      fx.env.ORCA = wrapper
+      // 실제 스크립트를 띄우므로 메모리 모델이 아니라 가짜 gh 실행 파일로 넘긴다
+      const originalGh = join(fx.bin, 'gh')
+      const gh = join(fx.tmp, 'guard-gh.js')
+      const pr = {
+        number: 1,
+        state: 'MERGED',
+        mergeCommit: { oid: head },
+        headRefName: 'feat-legacy-owned',
+        headRefOid: head,
+        baseRefName: 'main',
+        title: 'legacy worker',
+        body: '',
+        author: { login: 'me' },
+        url: 'https://example.test/pr/1',
+      }
+      writeFileSync(
+        gh,
+        `#!${process.execPath}
 const a = process.argv.slice(2)
 const fs = require('node:fs')
 if (a[0] === 'pr' && a[1] === 'view') fs.writeSync(1, JSON.stringify(${JSON.stringify(pr)}))
 else { const r = require('node:child_process').spawnSync(${JSON.stringify(originalGh)}, a, { env: process.env, encoding: 'utf8' }); fs.writeSync(1, r.stdout || ''); fs.writeSync(2, r.stderr || ''); process.exitCode = r.status }
-`)
-    chmodSync(gh, 0o755)
-    fx.env.GH = gh
-    const trace = join(fx.tmp, 'git-trace.log')
-    fx.env.GIT_TRACE = trace
-    const marker = join(fx.tmp, 'after-cleanup-called')
-    mkdirSync(join(fx.repo, '.orch', 'hooks'), { recursive: true })
-    writeFileSync(join(fx.repo, '.orch', 'hooks', 'after-cleanup.ts'), `import { writeFileSync, symlinkSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'called')`)
-    save()
-    const finish = fileURLToPath(new URL('../queue/finish-pr.ts', import.meta.url))
-    const sweep = fileURLToPath(new URL('./cleanup-sweep.ts', import.meta.url))
-    const argv = command === 'finish'
-      ? [finish, '1', '--repo', fx.repo, '--poll-interval', '0.01', '--merge-timeout', '0.005', '--deploy-timeout', '0.005']
-      : [sweep, '--repo', fx.repo, '--apply', '--wait', '0', '--poll-interval', '0.01']
-    const done = spawnSync(process.execPath, argv, { env: fx.env, encoding: 'utf8', timeout: 60_000 })
-    assert.equal(done.status, 0, done.stdout + done.stderr)
-    const out = done.stdout
-    if (command === 'finish') assert.match(out, /FINISH-DONE/)
-    gone(owned, out)
-    exists(foreign, out)
-    assert.ok(branches().has('feat-legacy-foreign'))
-    assert.equal(existsSync(marker), false)
-    const traced = readFileSync(trace, 'utf8')
-    assert.doesNotMatch(traced, /built-in: git (?:fetch|worktree prune)/)
-  })
+`,
+      )
+      chmodSync(gh, 0o755)
+      fx.env.GH = gh
+      const trace = join(fx.tmp, 'git-trace.log')
+      fx.env.GIT_TRACE = trace
+      const marker = join(fx.tmp, 'after-cleanup-called')
+      mkdirSync(join(fx.repo, '.orch', 'hooks'), { recursive: true })
+      writeFileSync(join(fx.repo, '.orch', 'hooks', 'after-cleanup.ts'), `import { writeFileSync, symlinkSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'called')`)
+      save()
+      const finish = fileURLToPath(new URL('../queue/finish-pr.ts', import.meta.url))
+      const sweep = fileURLToPath(new URL('./cleanup-sweep.ts', import.meta.url))
+      const argv =
+        command === 'finish'
+          ? [finish, '1', '--repo', fx.repo, '--poll-interval', '0.01', '--merge-timeout', '0.005', '--deploy-timeout', '0.005']
+          : [sweep, '--repo', fx.repo, '--apply', '--wait', '0', '--poll-interval', '0.01']
+      const done = spawnSync(process.execPath, argv, { env: fx.env, encoding: 'utf8', timeout: 60_000 })
+      assert.equal(done.status, 0, done.stdout + done.stderr)
+      const out = done.stdout
+      if (command === 'finish') assert.match(out, /FINISH-DONE/)
+      gone(owned, out)
+      exists(foreign, out)
+      assert.ok(branches().has('feat-legacy-foreign'))
+      assert.equal(existsSync(marker), false)
+      const traced = readFileSync(trace, 'utf8')
+      assert.doesNotMatch(traced, /built-in: git (?:fetch|worktree prune)/)
+    })
 
   test('끝난 dispatch 면 닫고 PR 상태로 정리한다', () => {
     const path = worktree('feat-l1')
@@ -112,7 +131,9 @@ else { const r = require('node:child_process').spawnSync(${JSON.stringify(origin
     const spec = join(fx.tmp, 'follow.md')
     writeFileSync(spec, '# 후속 작업\n허락: 로컬 검증.\nworker 선택: `codex` `gpt-6.1-sol` effort `medium`. 행: impl-explore. 이유: 구현.\n')
     const fake = join(fx.tmp, 'follow-orca.js')
-    writeFileSync(fake, `#!${process.execPath}
+    writeFileSync(
+      fake,
+      `#!${process.execPath}
 const args = process.argv.slice(2)
 const result = args[1] === 'send'
   ? { delivery: 'reopened', dispatchId: 'ctx_o', taskId: 'task_new' }
@@ -120,11 +141,13 @@ const result = args[1] === 'send'
     ? { dispatch: { status: 'completed', runId: 'run_x' }, worker: { worktreeId: ${JSON.stringify(path)}, agentTerminalHandle: 'term_old' } }
     : { worker: { agentTerminalHandle: 'term_o' } }
 console.log(JSON.stringify({ ok: true, result }))
-`)
+`,
+    )
     chmodSync(fake, 0o755)
     const script = fileURLToPath(new URL('../worker/send-to-worker.ts', import.meta.url))
     const sent = spawnSync(process.execPath, [script, '--dispatch', 'ctx_old', '--spec', spec], {
-      env: { ...fx.env, ORCA: fake, ORCH_DIR: join(fx.repo, '.orch') }, encoding: 'utf8',
+      env: { ...fx.env, ORCA: fake, ORCH_DIR: join(fx.repo, '.orch') },
+      encoding: 'utf8',
     })
     assert.equal(sent.status, 0, sent.stdout + sent.stderr)
     assert.match(sent.stdout, /FOLLOW-UP ctx_old ctx_o task_new/)
@@ -313,8 +336,14 @@ describe('PR 없이 끝난 워크트리', () => {
     mkdirSync(queue, { recursive: true })
     const file = join(queue, 'launch-wait.json')
     const row = {
-      id: 'resume-wait', command: 'resume', spec: null, args: [], cwd: fx.repo, worktree: path,
-      registeredAt: Date.now(), notifiedAt: null,
+      id: 'resume-wait',
+      command: 'resume',
+      spec: null,
+      args: [],
+      cwd: fx.repo,
+      worktree: path,
+      registeredAt: Date.now(),
+      notifiedAt: null,
     }
     writeFileSync(file, JSON.stringify([row]))
     const pending = runSweep(['--run', 'run_x', '--apply'])
@@ -467,8 +496,7 @@ describe('상태 파일 보존 기한', () => {
 
   test('미리 본 파일만 휴지통으로 옮기고 보관 대상은 남긴다', () => {
     const trash = join(fx.tmp, 'retention trash')
-    const launch = (dispatch: string, branch: string, days?: number, cwd = fx.wts) => file(
-      `state/launched-workers/${dispatch}.json`, JSON.stringify({ dispatch, branch, worktree: cwd }), days)
+    const launch = (dispatch: string, branch: string, days?: number, cwd = fx.wts) => file(`state/launched-workers/${dispatch}.json`, JSON.stringify({ dispatch, branch, worktree: cwd }), days)
     const activeAutoLog = file('state/auto-merge/20261001T100100Z.log', 'MERGED 41\nQUEUE-DONE\n')
     file('state/auto-merge.json', JSON.stringify({ queue: { log: activeAutoLog } }))
     const expired = [
@@ -633,9 +661,24 @@ describe('상태 파일 보존 기한', () => {
   function card(version: number, id: string, state: string, preview: string, closedMin: number | null) {
     const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
     return {
-      id, version, kind: 'post', title: id, state, run: 'run-1', terminal: null, preview: { path: preview, sha256: 'x' },
-      item: null, step: null, then: null, real: null, command: null, createdAt: at(300), closedAt: closedMin === null ? null : at(closedMin),
-      press: null, note: null, reason: null,
+      id,
+      version,
+      kind: 'post',
+      title: id,
+      state,
+      run: 'run-1',
+      terminal: null,
+      preview: { path: preview, sha256: 'x' },
+      item: null,
+      step: null,
+      then: null,
+      real: null,
+      command: null,
+      createdAt: at(300),
+      closedAt: closedMin === null ? null : at(closedMin),
+      press: null,
+      note: null,
+      reason: null,
     }
   }
 
@@ -702,7 +745,10 @@ describe('상태 파일 보존 기한', () => {
       pressedCard(4, 'item-live', 'approved', live, 5),
     ]
     file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
-    const states = () => (JSON.parse(readFileSync(join(fx.repo, '.orch', 'state', 'approvals.json'), 'utf8')).entries as { id: string; state: string; reason: string | null }[]).map((e) => `${e.id}:${e.state}:${e.reason}`)
+    const states = () =>
+      (JSON.parse(readFileSync(join(fx.repo, '.orch', 'state', 'approvals.json'), 'utf8')).entries as { id: string; state: string; reason: string | null }[]).map(
+        (e) => `${e.id}:${e.state}:${e.reason}`,
+      )
     const dry = runSweep(['--trash', trash])
     has(dry, 'APPROVAL-EXPIRED item-approved run-1 item-approved')
     assert.deepEqual(states(), ['item-approved:approved:null', 'item-revise:revise:null', 'item-young:approved:null', 'item-live:approved:null'])
@@ -784,9 +830,16 @@ describe('상태 파일 보존 기한', () => {
 
   test('승인 카드가 모두 닫혀도 끝나지 않은 보드 항목의 미리보기 폴더는 남기고 끝난 항목의 것은 휴지통으로 옮긴다', () => {
     const trash = join(fx.tmp, 'trash')
-    writeFileSync(join(fx.repo, 'board.json'), JSON.stringify({ items: [
-      { id: 'item-doing', status: 'doing' }, { id: 'item-wait', status: 'wait' }, { id: 'item-finished', status: 'done' },
-    ] }))
+    writeFileSync(
+      join(fx.repo, 'board.json'),
+      JSON.stringify({
+        items: [
+          { id: 'item-doing', status: 'doing' },
+          { id: 'item-wait', status: 'wait' },
+          { id: 'item-finished', status: 'done' },
+        ],
+      }),
+    )
     file('config.json', JSON.stringify({ finish: { board: 'board.json' } }))
     const doing = file('previews/item-doing/deck.html', '<p>', 0)
     const waiting = file('previews/item-wait/deck.pptx', 'x', 0)
@@ -837,11 +890,7 @@ describe('상태 파일 보존 기한', () => {
 
   test('저장소 설정으로 보존 기한을 바꾼다', () => {
     file('config.json', JSON.stringify({ cleanup: { queue_days: 6, state_days: '5', gh_log_days: 3, folder_days: 2 } }))
-    const kept = [
-      file('queue/finish-51.out', 'FINISH-DONE\n', 5),
-      file('state/finish-started/51', '2026-10-01T10:00:00Z\n', 4),
-      file('state/gh/logs/2026-10-01.jsonl', '{}\n', 2),
-    ]
+    const kept = [file('queue/finish-51.out', 'FINISH-DONE\n', 5), file('state/finish-started/51', '2026-10-01T10:00:00Z\n', 4), file('state/gh/logs/2026-10-01.jsonl', '{}\n', 2)]
     const old = file('state/gh/logs/2026-10-02.jsonl', '{}\n', 4)
     fx.prViews['51'] = { state: 'CLOSED' }
     const out = runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])

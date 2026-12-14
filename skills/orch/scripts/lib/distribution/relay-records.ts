@@ -94,7 +94,7 @@ export function readRelays(repo: string): RelayRecord[] {
 export function readRelay(repo: string, id: string): RelayRecord | null {
   if (!isRelayId(id)) return null
   const file = join(relayDir(repo), `${id}.json`)
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as RelayRecord : null
+  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as RelayRecord) : null
 }
 
 export function writeRelay(repo: string, record: RelayRecord): void {
@@ -128,7 +128,11 @@ export function writeNoticeRun(repo: string, run: string): void {
 
 // 정기 정리가 옮길 기록. 원격 쪽은 그 보드 항목이 끝났거나(없거나 done) 가져오기로 넘어갔고, 맥 쪽은 넘김 장부의 그 인계 줄이 끝났으며,
 // 기록을 마지막으로 바꾼 지 cutoff 가 지난 것이다. 열린 질문은 옮기지 않는다
-export function relayCleanupCandidates(repo: string, cutoff: number, facts: { itemDone: (item: string) => boolean; pulled: (handoff: string) => boolean; handoffEnded: (handoff: string) => boolean }): string[] {
+export function relayCleanupCandidates(
+  repo: string,
+  cutoff: number,
+  facts: { itemDone: (item: string) => boolean; pulled: (handoff: string) => boolean; handoffEnded: (handoff: string) => boolean },
+): string[] {
   const out: string[] = []
   for (const record of readRelays(repo)) {
     if (record.state === 'open' || Date.parse(record.updatedAt) > cutoff) continue

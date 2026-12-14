@@ -23,9 +23,15 @@ test('SKIPPED 를 나타난 체크로 세고 EXPECTED 는 진행 중으로 센�
   assert.equal(result.state, 'pending')
   assert.equal(result.pending, 1)
   assert.deepEqual(result.missing, [])
-  assert.deepEqual(result.checks.map(({ name }) => name), ['Tests', 'commit status'])
+  assert.deepEqual(
+    result.checks.map(({ name }) => name),
+    ['Tests', 'commit status'],
+  )
   assert.equal(judgeChecks([skipped], options).state, 'passed')
-  assert.deepEqual(ciState([skipped, expected], options.required).checks.map(({ name }) => name), ['Tests', 'commit status'])
+  assert.deepEqual(
+    ciState([skipped, expected], options.required).checks.map(({ name }) => name),
+    ['Tests', 'commit status'],
+  )
 })
 
 test('빈 롤업을 허용해도 필수 이름이 빠지면 기다린다', () => {

@@ -1,8 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import {
-  ancestor, changes, commit, equal, EXPORT_RECORD, ExportError, git, gitResult, hashSnapshot, IMPORT_RECORD,
-  type Snapshot,
-} from './team-skill-content.ts'
+import { ancestor, changes, commit, equal, EXPORT_RECORD, ExportError, git, gitResult, hashSnapshot, IMPORT_RECORD, type Snapshot } from './team-skill-content.ts'
 
 export type ExportRecord = {
   sourceCommit: string
@@ -39,16 +36,26 @@ function importRecord(source: string, sourceMain: string, skills: string[]): Imp
   const value = objectAt(source, sourceMain, IMPORT_RECORD)
   if (!value) return undefined
   const { teamCommit, reviewed } = value
-  if (typeof teamCommit !== 'string' || !COMMIT.test(teamCommit) || !Array.isArray(reviewed) ||
-    !reviewed.every((entry) => entry && skills.includes(entry.skill) &&
-      ['imported', 'equivalent', 'team-only'].includes(entry.disposition) && typeof entry.reason === 'string' && entry.reason.trim() &&
-      (entry.disposition !== 'team-only' || (Array.isArray(entry.paths) && entry.paths.length > 0 &&
-        entry.paths.every((path: unknown) => typeof path === 'string' &&
-          path.split('/').every((part) => part && part !== '.' && part !== '..')))))) {
+  if (
+    typeof teamCommit !== 'string' ||
+    !COMMIT.test(teamCommit) ||
+    !Array.isArray(reviewed) ||
+    !reviewed.every(
+      (entry) =>
+        entry &&
+        skills.includes(entry.skill) &&
+        ['imported', 'equivalent', 'team-only'].includes(entry.disposition) &&
+        typeof entry.reason === 'string' &&
+        entry.reason.trim() &&
+        (entry.disposition !== 'team-only' ||
+          (Array.isArray(entry.paths) &&
+            entry.paths.length > 0 &&
+            entry.paths.every((path: unknown) => typeof path === 'string' && path.split('/').every((part) => part && part !== '.' && part !== '..')))),
+    )
+  ) {
     throw new ExportError(`팀 변경 반영 기록의 형식을 확인한다: ${IMPORT_RECORD}`)
   }
-  const teamOnlyPaths = reviewed.filter((entry) => entry.disposition === 'team-only')
-    .flatMap((entry) => (entry.paths as string[]).map((path) => `${entry.skill}/${path}`))
+  const teamOnlyPaths = reviewed.filter((entry) => entry.disposition === 'team-only').flatMap((entry) => (entry.paths as string[]).map((path) => `${entry.skill}/${path}`))
   return { teamCommit, sourceMerge: recordMerge(source, sourceMain, IMPORT_RECORD), teamOnlyPaths }
 }
 
@@ -58,13 +65,27 @@ function exportRecord(team: string, teamMain: string, readTeam: TeamReader): (Ex
   const value = objectAt(team, teamMain, EXPORT_RECORD)
   if (!value) throw new ExportError(`팀 갱신 기록이 삭제됐다: ${EXPORT_RECORD}`)
   const { sourceCommit, teamBase, beforeHash, afterHash } = value
-  if (typeof sourceCommit !== 'string' || !COMMIT.test(sourceCommit) || typeof teamBase !== 'string' || !COMMIT.test(teamBase) ||
-    typeof beforeHash !== 'string' || !HASH.test(beforeHash) || typeof afterHash !== 'string' || !HASH.test(afterHash)) {
+  if (
+    typeof sourceCommit !== 'string' ||
+    !COMMIT.test(sourceCommit) ||
+    typeof teamBase !== 'string' ||
+    !COMMIT.test(teamBase) ||
+    typeof beforeHash !== 'string' ||
+    !HASH.test(beforeHash) ||
+    typeof afterHash !== 'string' ||
+    !HASH.test(afterHash)
+  ) {
     throw new ExportError(`팀 갱신 기록의 형식을 확인한다: ${EXPORT_RECORD}`)
   }
-  const parent = git(team, ['rev-parse', `${merge}^1`]).toString().trim()
-  if (!ancestor(team, teamBase, parent) || hashSnapshot(readTeam(teamBase).files) !== beforeHash ||
-    hashSnapshot(readTeam(parent).files) !== beforeHash || hashSnapshot(readTeam(merge).files) !== afterHash) {
+  const parent = git(team, ['rev-parse', `${merge}^1`])
+    .toString()
+    .trim()
+  if (
+    !ancestor(team, teamBase, parent) ||
+    hashSnapshot(readTeam(teamBase).files) !== beforeHash ||
+    hashSnapshot(readTeam(parent).files) !== beforeHash ||
+    hashSnapshot(readTeam(merge).files) !== afterHash
+  ) {
     throw new ExportError(`팀 main에 적용된 내용과 갱신 기록이 다르다: ${EXPORT_RECORD} (${merge})`)
   }
   return { sourceCommit, teamBase, beforeHash, afterHash, merge }
@@ -102,9 +123,11 @@ function teamRepoSlug(repo: string): { host: string; slug: string } | undefined 
 function pullRequests(repo: string, sha: string): string[] {
   const origin = teamRepoSlug(repo)
   if (!origin) return []
-  const result = spawnSync('gh', ['api', '--hostname', origin.host, '--paginate', `repos/${origin.slug}/commits/${sha}/pulls`,
-    '--jq', '.[] | select(.base.ref == "main" and .merged_at != null) | .html_url'],
-  { cwd: repo, encoding: 'utf8', timeout: 10000 })
+  const result = spawnSync(
+    'gh',
+    ['api', '--hostname', origin.host, '--paginate', `repos/${origin.slug}/commits/${sha}/pulls`, '--jq', '.[] | select(.base.ref == "main" and .merged_at != null) | .html_url'],
+    { cwd: repo, encoding: 'utf8', timeout: 10000 },
+  )
   return result.status === 0 ? [...new Set(result.stdout.trim().split('\n').filter(Boolean))] : []
 }
 
@@ -138,8 +161,13 @@ function baselineOnMain(team: string, baseline: string, main: string, readTeam: 
 }
 
 export function reportTeamChanges(
-  team: string, baseline: string, main: string, readTeam: TeamReader, lookupPRs: boolean,
-  include = (_path: string) => true, heading = '아직 반영하지 않은 팀 변경',
+  team: string,
+  baseline: string,
+  main: string,
+  readTeam: TeamReader,
+  lookupPRs: boolean,
+  include = (_path: string) => true,
+  heading = '아직 반영하지 않은 팀 변경',
 ): boolean {
   const start = baselineOnMain(team, baseline, main, readTeam)
   const before = readTeam(start).files
@@ -148,7 +176,10 @@ export function reportTeamChanges(
   if (!pending.length) return false
 
   const commits = git(team, ['log', '--first-parent', '--reverse', '--format=%H', `--ancestry-path=${start}`, `${start}..${main}`])
-    .toString().trim().split('\n').filter(Boolean)
+    .toString()
+    .trim()
+    .split('\n')
+    .filter(Boolean)
   const history = commits.map((sha) => ({ sha, files: readTeam(sha).files }))
   const byCommit = new Map<string, string[]>()
   for (const path of pending) {

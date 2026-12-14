@@ -24,18 +24,22 @@ export function nightLogTick(repo: string, run: string, now: Date, send: Send): 
   const knowledge = bundleDue(repo, now)
   if (!due.ok.length && !due.broken.length && !knowledge) return { sent: false }
   const today = nightDate(now)
-  return withProgress(repo, (io) => {
-    const progress = io.read()
-    if (progress.loopNotifiedOn === today) return { sent: false }
-    const lines = due.ok.length || due.broken.length ? [NIGHT_LOG_TEXT] : []
-    if (due.ok.length) lines.push(`처리할 기록 날짜: ${due.ok.map((r) => r.date).join(', ')}`)
-    if (knowledge) lines.push(KNOWLEDGE_TEXT)
-    for (const b of due.broken) lines.push(`읽지 못한 기록: ${b.path} ${b.reason}`)
-    const sent = send(run, lines.join('\n'))
-    if (!sent.ok) return { sent: false, error: sent.error }
-    io.write({ ...progress, loopNotifiedOn: today })
-    return { sent: true }
-  }, 3_000)
+  return withProgress(
+    repo,
+    (io) => {
+      const progress = io.read()
+      if (progress.loopNotifiedOn === today) return { sent: false }
+      const lines = due.ok.length || due.broken.length ? [NIGHT_LOG_TEXT] : []
+      if (due.ok.length) lines.push(`처리할 기록 날짜: ${due.ok.map((r) => r.date).join(', ')}`)
+      if (knowledge) lines.push(KNOWLEDGE_TEXT)
+      for (const b of due.broken) lines.push(`읽지 못한 기록: ${b.path} ${b.reason}`)
+      const sent = send(run, lines.join('\n'))
+      if (!sent.ok) return { sent: false, error: sent.error }
+      io.write({ ...progress, loopNotifiedOn: today })
+      return { sent: true }
+    },
+    3_000,
+  )
 }
 
 export async function notifyNightLog(ctx: StepContext, _state: StepState): Promise<StepResult> {

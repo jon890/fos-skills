@@ -35,13 +35,16 @@ afterEach(() => {
 // 이름에 merge_queue. 가 든 가짜 큐. SIGTERM 을 받으면 143 으로 끝난다. block 이면 동기 자식(sleep)에 걸려 신호 처리기가 늦게 돈다
 async function fakeQueue(repoArg: string, opts: { name?: string; block?: boolean } = {}): Promise<ChildProcess> {
   const script = join(dir, opts.name ?? 'merge_queue.fake.mjs')
-  writeFileSync(script, [
-    "import { spawnSync } from 'node:child_process'",
-    "process.on('SIGTERM', () => process.exit(143))",
-    "console.log('ready')",
-    "if (process.argv.includes('--block')) spawnSync('sleep', ['30'])",
-    'setInterval(() => {}, 1000)',
-  ].join('\n'))
+  writeFileSync(
+    script,
+    [
+      "import { spawnSync } from 'node:child_process'",
+      "process.on('SIGTERM', () => process.exit(143))",
+      "console.log('ready')",
+      "if (process.argv.includes('--block')) spawnSync('sleep', ['30'])",
+      'setInterval(() => {}, 1000)',
+    ].join('\n'),
+  )
   const child = spawn(process.execPath, [script, '--repo', repoArg, ...(opts.block ? ['--block'] : [])], { stdio: ['ignore', 'pipe', 'ignore'] })
   started.push(child)
   await new Promise<void>((resolve) => child.stdout!.once('data', () => resolve()))
@@ -64,8 +67,12 @@ async function stop(...args: string[]): Promise<{ code: number | null; stdout: s
   delete env.ORCH_DIR
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', STOP, '--repo', repo, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   let stdout = ''
-  child.stdout!.on('data', (chunk) => { stdout += String(chunk) })
-  child.stderr!.on('data', (chunk) => { stdout += String(chunk) })
+  child.stdout!.on('data', (chunk) => {
+    stdout += String(chunk)
+  })
+  child.stderr!.on('data', (chunk) => {
+    stdout += String(chunk)
+  })
   const code = await new Promise<number | null>((resolve) => child.once('close', (c) => resolve(c)))
   return { code, stdout }
 }
@@ -157,16 +164,27 @@ describe('상주 루프의 QUEUE-STUCK 알림', () => {
     const before = process.env.PS
     process.env.PS = fake
     const printed: string[] = []
-    t.mock.method(console, 'log', (...args: unknown[]) => { printed.push(args.join(' ')) })
-    t.mock.method(process.stdout, 'write', (chunk: unknown) => { printed.push(String(chunk)); return true })
-    t.after(() => { if (before === undefined) delete process.env.PS; else process.env.PS = before })
+    t.mock.method(console, 'log', (...args: unknown[]) => {
+      printed.push(args.join(' '))
+    })
+    t.mock.method(process.stdout, 'write', (chunk: unknown) => {
+      printed.push(String(chunk))
+      return true
+    })
+    t.after(() => {
+      if (before === undefined) delete process.env.PS
+      else process.env.PS = before
+    })
 
     const now = Date.parse('2026-12-01T21:00:00Z')
     const since = new Date(now - 1260 * 60_000).toISOString()
     mkdirSync(join(repo, '.orch', 'state', 'queue-turn'), { recursive: true })
     writeFileSync(join(repo, '.orch', 'state', 'queue-turn', '4242.json'), JSON.stringify({ pid: 4242, prs: [961], pr: 961, phase: '머지', since, held: [] }))
     const asked: number[] = []
-    const merged = (pr: number) => { asked.push(pr); return true }
+    const merged = (pr: number) => {
+      asked.push(pr)
+      return true
+    }
 
     assert.equal(watchQueueStuck(repo, null, now, merged), null)
     const notice = printed.join('\n')

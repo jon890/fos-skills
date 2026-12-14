@@ -27,12 +27,30 @@ import { discoverAll, discoverSessions, handover } from '../lib/worker/sessions.
 
 const USAGE = '사용법: adopt-sessions.ts [--repo DIR] [--json] [--apply TERMINAL --run RUN [--spec FILE]]'
 async function main(): Promise<number> {
-  const options = { ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, json: { type: 'boolean' }, apply: { type: 'string' }, run: { type: 'string' }, spec: { type: 'string' }, help: { type: 'boolean' } } as const
+  const options = {
+    ...MAIN_GUARD_OPTIONS,
+    repo: { type: 'string' },
+    json: { type: 'boolean' },
+    apply: { type: 'string' },
+    run: { type: 'string' },
+    spec: { type: 'string' },
+    help: { type: 'boolean' },
+  } as const
   let values
-  try { values = parseArgs({ args: expandArgs(process.argv.slice(2), options), options }).values }
-  catch (error) { process.stderr.write(`${USAGE}\n${(error as Error).message}\n`); return 2 }
-  if (values.help) { console.log(USAGE); return 0 }
-  if ((!values.apply && (values.run || values.spec)) || (values.apply && !values.run)) { console.error(USAGE); return 2 }
+  try {
+    values = parseArgs({ args: expandArgs(process.argv.slice(2), options), options }).values
+  } catch (error) {
+    process.stderr.write(`${USAGE}\n${(error as Error).message}\n`)
+    return 2
+  }
+  if (values.help) {
+    console.log(USAGE)
+    return 0
+  }
+  if ((!values.apply && (values.run || values.spec)) || (values.apply && !values.run)) {
+    console.error(USAGE)
+    return 2
+  }
   const repo = mainCheckout(values.repo ?? process.cwd())
   if (values.apply) {
     const mainGuard = guardWrite(repo, 'worker adopt', values['not-main'])
@@ -45,7 +63,11 @@ async function main(): Promise<number> {
       else {
         if (!sessions.length) emit('NO-SESSIONS 살아 있는 dispatch 에서 떨어진 터미널이 없다')
         for (const session of sessions) {
-          emit(short() ? `SESSION ${session.terminal} ${session.state} ${session.branch || '-'} specs=${session.specs.join(',') || '-'}` : `SESSION ${session.terminal}\n${JSON.stringify(session, null, 2)}`)
+          emit(
+            short()
+              ? `SESSION ${session.terminal} ${session.state} ${session.branch || '-'} specs=${session.specs.join(',') || '-'}`
+              : `SESSION ${session.terminal}\n${JSON.stringify(session, null, 2)}`,
+          )
         }
         for (const stuck of [...limited, ...restartable]) {
           const head = stuck.kind === 'limited' ? `LIMITED ${stuck.terminal}` : 'RESTART'
@@ -59,10 +81,14 @@ async function main(): Promise<number> {
     await discoverSessions(repo)
     const selected = (await discoverSessions(repo)).find((session) => session.terminal === values.apply)
     if (!selected || typeof selected.agent !== 'string' || !selected.agent || !['idle', 'error', 'interrupted'].includes(selected.state)) {
-      console.error('ADOPT-REFUSED 대상이 없거나 살아 있는 dispatch, 사람의 셸, 작업/권한/초안 대기 화면이다'); return 3
+      console.error('ADOPT-REFUSED 대상이 없거나 살아 있는 dispatch, 사람의 셸, 작업/권한/초안 대기 화면이다')
+      return 3
     }
     const spec = values.spec ? resolve(values.spec) : selected.specs.length === 1 ? selected.specs[0] : null
-    if (!spec || !selected.specs.includes(spec)) { console.error('ADOPT-REFUSED 해당 브랜치의 지시서를 --spec 으로 고른다'); return 3 }
+    if (!spec || !selected.specs.includes(spec)) {
+      console.error('ADOPT-REFUSED 해당 브랜치의 지시서를 --spec 으로 고른다')
+      return 3
+    }
     const help = orca(['orchestration', 'worker-start', '--help'])
     if (help.code !== 0) throw new Error('worker-start 기능을 확인하지 못했다')
     const file = join(mkdtempSync(join(tmpdir(), 'orch-adopt-')), 'handover.md')
@@ -72,13 +98,27 @@ async function main(): Promise<number> {
       return 3
     }
     // 실패 receipt 의 잔여 자원과 request id 를 자르지 않는다. 연결이 이미 일어났을 수도 있어 자동 재시도하지 않는다.
-    const result = orca(['orchestration', 'worker-start', '--spec', `지시서 ${JSON.stringify(file)} 를 끝까지 읽고 수행한다.`,
-      '--terminal', selected.terminal, '--worktree', `path:${selected.worktree}`, '--run', values.run!, '--json'])
+    const result = orca([
+      'orchestration',
+      'worker-start',
+      '--spec',
+      `지시서 ${JSON.stringify(file)} 를 끝까지 읽고 수행한다.`,
+      '--terminal',
+      selected.terminal,
+      '--worktree',
+      `path:${selected.worktree}`,
+      '--run',
+      values.run!,
+      '--json',
+    ])
     if (result.code !== 0) throw new Error(`${result.stdout}\n${result.stderr}\n이어받기 지시서: ${file}. 자동 재시도하지 않고 receipt 를 확인한다`)
     const receipt = JSON.parse(result.stdout)
     if (receipt?.ok !== true || !receipt.result) throw new Error(`연결 결과를 확인하지 못했다: ${result.stdout}. 자동 재시도하지 않는다. 지시서: ${file}`)
     emit(short() ? `ADOPTED ${selected.terminal} ${spec}` : `ADOPTED ${selected.terminal} ${file}\n${JSON.stringify(receipt.result)}`)
     return 0
-  } catch (error) { console.error(`ADOPT-ERROR ${(error as Error).message}`); return 1 }
+  } catch (error) {
+    console.error(`ADOPT-ERROR ${(error as Error).message}`)
+    return 1
+  }
 }
 process.exitCode = await main()

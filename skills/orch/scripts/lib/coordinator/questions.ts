@@ -82,10 +82,10 @@ function readTaskStates(run: string, cache?: Map<string, TaskStates | null>): Ta
   if (cache?.has(run)) return cache.get(run) ?? null
   try {
     const tasks = orca(['task-list', '--run', run, '--brief']).tasks
-    if (!Array.isArray(tasks) || tasks.some(task => typeof task !== 'object' || task === null || Array.isArray(task) || typeof task.id !== 'string' || typeof task.status !== 'string')) {
+    if (!Array.isArray(tasks) || tasks.some((task) => typeof task !== 'object' || task === null || Array.isArray(task) || typeof task.id !== 'string' || typeof task.status !== 'string')) {
       throw new Error('Task 종료 상태를 읽지 못했다')
     }
-    const states: TaskStates = new Map(tasks.map(task => [task.id, task.status]))
+    const states: TaskStates = new Map(tasks.map((task) => [task.id, task.status]))
     cache?.set(run, states)
     return states
   } catch (e) {
@@ -154,10 +154,19 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
   const candidates = new Map<unknown, Message>()
   const dismissed = readDismissed()
   const refreshClosed = lookup.refreshClosed ?? true
-  const ended = new Set((lookup.rows?.ok ? lookup.rows.rows : [])
-    .filter((row) => SETTLED.has(String(row.dispatchStatus)) || row.dispatchStatus === 'released' || row.dispatchStatus === 'dispatch_inactive' ||
-      row.terminalState === 'released' || objectOr(row.resource).ownershipState === 'released' || objectOr(row.resource).releaseState === 'released')
-    .map((row) => String(row.dispatchId)))
+  const ended = new Set(
+    (lookup.rows?.ok ? lookup.rows.rows : [])
+      .filter(
+        (row) =>
+          SETTLED.has(String(row.dispatchStatus)) ||
+          row.dispatchStatus === 'released' ||
+          row.dispatchStatus === 'dispatch_inactive' ||
+          row.terminalState === 'released' ||
+          objectOr(row.resource).ownershipState === 'released' ||
+          objectOr(row.resource).releaseState === 'released',
+      )
+      .map((row) => String(row.dispatchId)),
+  )
   for (const message of lookup.done ?? []) {
     if (message.type === 'worker_done' && (message.run_id ?? message.runId) === run && dispatchOf(message)) ended.add(String(dispatchOf(message)))
   }
@@ -170,8 +179,16 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
       continue
     }
     // 턴만 끝낸 멈춤 보고(core/stop-reports.ts 의 quiet)는 답할 질문이 아니다. 답이 없어 600초마다 재알림되던 소음이었다
-    if (m.id && !Object.hasOwn(dismissed, String(m.id)) && m.run_id === run && isQuestionCandidate(m) && recipientOf(m) === `run:${run}` &&
-      !ended.has(String(dispatchOf(m))) && !sharedClosedReason(run, String(m.id), refreshClosed)) candidates.set(m.id, m)
+    if (
+      m.id &&
+      !Object.hasOwn(dismissed, String(m.id)) &&
+      m.run_id === run &&
+      isQuestionCandidate(m) &&
+      recipientOf(m) === `run:${run}` &&
+      !ended.has(String(dispatchOf(m))) &&
+      !sharedClosedReason(run, String(m.id), refreshClosed)
+    )
+      candidates.set(m.id, m)
   }
   // Task 종료가 dispatch 상태보다 먼저 반영될 수 있다. 남은 질문에 Task 가 있을 때만 Run 의 목록을 한 번 읽는다.
   if ([...candidates.values()].some((m) => context(m)[0])) {
@@ -210,13 +227,11 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
   const answers = replies.filter((m) => {
     const thread = threadOf(m)
     const question = candidates.get(thread)
-    if (!question || !isUserDecision(question) || m.run_id !== run || m.id === thread ||
-      !recipientOf(m) || recipientOf(m) === `run:${run}` || !isDecisionAck(m.body)) return true
+    if (!question || !isUserDecision(question) || m.run_id !== run || m.id === thread || !recipientOf(m) || recipientOf(m) === `run:${run}` || !isDecisionAck(m.body)) return true
     acknowledged.add(thread)
     return false
   })
-  const pending = withoutDismissed(unanswered([...candidates.values(), ...answers], run), dismissed)
-    .filter((m) => !sharedClosedReason(run, String(m.id), refreshClosed))
+  const pending = withoutDismissed(unanswered([...candidates.values(), ...answers], run), dismissed).filter((m) => !sharedClosedReason(run, String(m.id), refreshClosed))
   // 다른 handle 에서 답이 확인되면 한도에 닿은 handle 의 질문이라도 오류가 아니다
   if (pending.some((m) => handlesOf(m).some((h) => full.has(h)))) {
     throw new Error('답변 기록 한도에 닿아 질문의 답변 여부를 확인할 수 없다')
@@ -381,18 +396,16 @@ export function closedReason(message: Message, run: string, repo: string, lookup
       }
     }
     if (!branch) return null
-    const got = jsonResult<{ number: number; state: string; headRefName: string }[]>(github().pulls.list(
-      { state: 'all', head: branch, fields: 'number,state,headRefName', limit: 100, order: ['state', 'head', 'json', 'limit'] }, { cwd: repo },
-    ))
+    const got = jsonResult<{ number: number; state: string; headRefName: string }[]>(
+      github().pulls.list({ state: 'all', head: branch, fields: 'number,state,headRefName', limit: 100, order: ['state', 'head', 'json', 'limit'] }, { cwd: repo }),
+    )
     if (!got.ok || !Array.isArray(got.data) || got.data.length === 0 || got.data.length >= 100) return null
     if (!got.data.every((pr) => pr.headRefName === branch && CLOSED_PR.has(pr.state))) return null
     return `dispatch ${dispatch} ${status}, branch ${branch}, PR ${got.data.map((pr) => `#${pr.number} ${pr.state}`).join(', ')}`
   }
   const states: string[] = []
   for (const [pr, head] of heads) {
-    const got = jsonResult<{ state?: unknown; headRefOid?: unknown; commits?: { oid?: unknown }[] }>(
-      github().pulls.viewJson(String(pr), 'state,headRefOid,commits', { cwd: repo }),
-    )
+    const got = jsonResult<{ state?: unknown; headRefOid?: unknown; commits?: { oid?: unknown }[] }>(github().pulls.viewJson(String(pr), 'state,headRefOid,commits', { cwd: repo }))
     if (!got.ok) return null
     const state = String(got.data.state ?? '')
     const ours = String(got.data.headRefOid ?? '').toLowerCase() === head || (got.data.commits ?? []).some((c) => String(c.oid ?? '').toLowerCase() === head)
@@ -404,7 +417,9 @@ export function closedReason(message: Message, run: string, repo: string, lookup
 
 // 질문별 파일로 써서 다른 저장소 루프의 동시 쓰기가 다른 질문의 종료 근거를 덮지 않게 한다.
 function sharedClosedFile(run: string, id: string): string {
-  const key = createHash('sha256').update(JSON.stringify([run, id])).digest('hex')
+  const key = createHash('sha256')
+    .update(JSON.stringify([run, id]))
+    .digest('hex')
   return join(machineDir(), 'questions-closed', `${key}.json`)
 }
 

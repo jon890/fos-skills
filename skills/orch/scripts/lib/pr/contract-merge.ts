@@ -36,11 +36,7 @@ export type { ContractSettings }
 
 export type ContractTarget = { number: number; branch: string; head: string; base: string; baseSha: string }
 
-export type ContractMerge =
-  | { kind: 'pushed'; head: string; output: string }
-  | { kind: 'clean' }
-  | { kind: 'other'; files: string[] }
-  | { kind: 'failed'; reason: string; output: string }
+export type ContractMerge = { kind: 'pushed'; head: string; output: string } | { kind: 'clean' } | { kind: 'other'; files: string[] } | { kind: 'failed'; reason: string; output: string }
 
 export const MERGE_COMMAND_MS = 300_000
 const MARKER = /^(?:<{7}|>{7}|\|{7})(?: |$)/m

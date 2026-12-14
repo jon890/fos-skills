@@ -17,8 +17,11 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 const ORCA_ENV = {
-  ORCA_USER_DATA_PATH: '/Users/u/Library/Application Support/orca', ORCA_WORKSPACE_ID: 'ws::/w', ORCA_WORKTREE_ID: 'ws::/w',
-  ORCA_PANE_KEY: '1234', ORCA_TERMINAL_HANDLE: 'term_new',
+  ORCA_USER_DATA_PATH: '/Users/u/Library/Application Support/orca',
+  ORCA_WORKSPACE_ID: 'ws::/w',
+  ORCA_WORKTREE_ID: 'ws::/w',
+  ORCA_PANE_KEY: '1234',
+  ORCA_TERMINAL_HANDLE: 'term_new',
 }
 
 test('claudeProjectDir 는 실경로의 영숫자 밖 글자를 - 로 바꾼다', () => {
@@ -94,7 +97,8 @@ test('findCodexSession 은 threads 에서 rollout 에 dispatch 가 든 행을 �
 test('pickPluginDir 은 환경 값, 요청 값 순으로 있는 폴더만 고른다', () => {
   const env = join(root, 'env-view')
   const req = join(root, 'req-view')
-  mkdirSync(env); mkdirSync(req)
+  mkdirSync(env)
+  mkdirSync(req)
   assert.equal(pickPluginDir(env, req), env)
   assert.equal(pickPluginDir(undefined, req), req)
   assert.equal(pickPluginDir(join(root, 'missing'), req), req)
@@ -103,8 +107,19 @@ test('pickPluginDir 은 환경 값, 요청 값 순으로 있는 폴더만 고른
 })
 
 test('claudeResumeArgv 는 Orca 의 실행 줄에 --resume 을 더하고 effort 가 없으면 뺀다', () => {
-  assert.deepEqual(claudeResumeArgv('s1', { model: 'claude-haiku-5-5', effort: 'medium' }, '/p/orca-agent-view'),
-    ['claude', '--plugin-dir', '/p/orca-agent-view', '--permission-mode', 'auto', '--model', 'claude-haiku-5-5', '--effort', 'medium', '--resume', 's1'])
+  assert.deepEqual(claudeResumeArgv('s1', { model: 'claude-haiku-5-5', effort: 'medium' }, '/p/orca-agent-view'), [
+    'claude',
+    '--plugin-dir',
+    '/p/orca-agent-view',
+    '--permission-mode',
+    'auto',
+    '--model',
+    'claude-haiku-5-5',
+    '--effort',
+    'medium',
+    '--resume',
+    's1',
+  ])
   assert.ok(!claudeResumeArgv('s1', { model: 'm', effort: null }, '/p').includes('--effort'))
 })
 
@@ -112,9 +127,21 @@ test('codexResumeArgv 는 ORCA_* 다섯을 -c 로 넘기고 하나라도 없으�
   const argv = codexResumeArgv('t1', { model: 'gpt-6-luna', effort: 'high' }, ORCA_ENV)!
   assert.deepEqual(argv.slice(0, 4), ['codex', 'resume', 't1', '--no-daemon'])
   const sets = argv.filter((word, i) => argv[i - 1] === '-c' && word.startsWith('shell_environment_policy.set.'))
-  assert.deepEqual(sets, Object.entries(ORCA_ENV).map(([k, v]) => `shell_environment_policy.set.${k}=${JSON.stringify(v)}`))
-  assert.deepEqual(argv.slice(-9), ['-c', 'check_for_update_on_startup=false', '-c', 'disable_paste_burst=true',
-    '--dangerously-bypass-approvals-and-sandbox', '-m', 'gpt-6-luna', '-c', 'model_reasoning_effort=high'])
+  assert.deepEqual(
+    sets,
+    Object.entries(ORCA_ENV).map(([k, v]) => `shell_environment_policy.set.${k}=${JSON.stringify(v)}`),
+  )
+  assert.deepEqual(argv.slice(-9), [
+    '-c',
+    'check_for_update_on_startup=false',
+    '-c',
+    'disable_paste_burst=true',
+    '--dangerously-bypass-approvals-and-sandbox',
+    '-m',
+    'gpt-6-luna',
+    '-c',
+    'model_reasoning_effort=high',
+  ])
   assert.equal(argv.length, 4 + 10 + 9)
   assert.ok(!codexResumeArgv('t1', { model: 'm', effort: null }, ORCA_ENV)!.some((w) => w.startsWith('model_reasoning_effort')))
   for (const name of Object.keys(ORCA_ENV)) {

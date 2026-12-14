@@ -197,11 +197,16 @@ export function memorySuggestions(memory: Json): string[] {
   const out: string[] = []
   if (!memory || memory.error) return out
   for (const c of memory.containers ?? []) {
-    if (c.limit && c.usage && c.usage / c.limit >= 0.9) out.push(`${c.name}: 메모리 사용이 한도의 ${Math.round((c.usage / c.limit) * 100)}% 다. 한도 조정이나 원인 확인을 fos-home-infra 변경으로 검토한다`)
+    if (c.limit && c.usage && c.usage / c.limit >= 0.9)
+      out.push(`${c.name}: 메모리 사용이 한도의 ${Math.round((c.usage / c.limit) * 100)}% 다. 한도 조정이나 원인 확인을 fos-home-infra 변경으로 검토한다`)
   }
-  if (memory.mem_total && memory.mem_available !== null && memory.mem_available / memory.mem_total < 0.1) out.push('여유 메모리가 전체의 10% 아래다. 상위 컨테이너의 한도와 사용량을 fos-home-infra 에서 검토한다')
+  if (memory.mem_total && memory.mem_available !== null && memory.mem_available / memory.mem_total < 0.1)
+    out.push('여유 메모리가 전체의 10% 아래다. 상위 컨테이너의 한도와 사용량을 fos-home-infra 에서 검토한다')
   if (memory.swap_used && memory.swap_used > 0 && (memory.swap_top ?? []).length) {
-    const top = memory.swap_top.slice(0, 3).map((p: Json) => `${p.name}(${human(p.swap)})`).join(', ')
+    const top = memory.swap_top
+      .slice(0, 3)
+      .map((p: Json) => `${p.name}(${human(p.swap)})`)
+      .join(', ')
     out.push(`스왑 ${human(memory.swap_used)} 사용 중. 많이 쓰는 프로세스: ${top}. 재시작이나 한도 변경은 운영 서비스가 끊기므로 fos-home-infra 변경으로 정한다`)
   }
   return out
@@ -231,7 +236,7 @@ export function blockedOf(survey: Json): { category: string; reason: string }[] 
   add('git 저장소', isErr(git) ?? (git ? null : '조사 결과가 없다'))
   for (const r of git?.repos ?? []) add(`git 저장소 ${r.path}`, r.error ?? null)
   const h = survey.hermes
-  add('Hermes 세션', isErr(h) ?? (h ? h.linked_error ?? null : '조사 결과가 없다'))
+  add('Hermes 세션', isErr(h) ?? (h ? (h.linked_error ?? null) : '조사 결과가 없다'))
   for (const p of h?.profiles ?? []) add(`Hermes 세션 ${p.profile}`, p.error ?? null)
   return out
 }
@@ -281,10 +286,18 @@ export function report(survey: Json, cfg: Json, c: Json): string {
     out.push('')
   }
   out.push('## 정리 전 수치')
-  out.push(`디스크 여유 ${human(survey.host?.disk_free)} / ${human(survey.host?.disk_total)}, 메모리 available ${human(mem.mem_available)} / ${human(mem.mem_total)}, 스왑 사용 ${human(mem.swap_used)} / ${human(mem.swap_total)}`)
+  out.push(
+    `디스크 여유 ${human(survey.host?.disk_free)} / ${human(survey.host?.disk_total)}, 메모리 available ${human(mem.mem_available)} / ${human(mem.mem_total)}, 스왑 사용 ${human(mem.swap_used)} / ${human(mem.swap_total)}`,
+  )
   for (const row of survey.docker?.summary ?? []) out.push(`Docker ${row.Type}: ${row.Size} (회수 가능 ${row.Reclaimable})`)
   // 정리 뒤 여유가 예상과 다를 때 원인을 찾도록 홈 아래 큰 폴더를 남긴다
-  if (c.home_dirs.length) out.push(`홈 아래 큰 폴더: ${c.home_dirs.slice(0, 5).map((d: Json) => `~/${d.name} ${human(d.size)}`).join(', ')}`)
+  if (c.home_dirs.length)
+    out.push(
+      `홈 아래 큰 폴더: ${c.home_dirs
+        .slice(0, 5)
+        .map((d: Json) => `~/${d.name} ${human(d.size)}`)
+        .join(', ')}`,
+    )
 
   out.push('\n## 메모리와 스왑 (진단만)')
   if (err(mem)) out.push(`읽지 못함: ${err(mem)}`)
@@ -293,7 +306,8 @@ export function report(survey: Json, cfg: Json, c: Json): string {
     if (mem.containers_error) out.push(`컨테이너: ${mem.containers_error}`)
     out.push('| 컨테이너 | 사용 | 한도 | 메모리+스왑 한도 |')
     out.push('| --- | --- | --- | --- |')
-    for (const ct of mem.containers ?? []) out.push(`| ${ct.name} | ${human(ct.usage)} | ${ct.limit ? human(ct.limit) : '없음'} | ${ct.swap_limit && ct.swap_limit > 0 ? human(ct.swap_limit) : '없음'} |`)
+    for (const ct of mem.containers ?? [])
+      out.push(`| ${ct.name} | ${human(ct.usage)} | ${ct.limit ? human(ct.limit) : '없음'} | ${ct.swap_limit && ct.swap_limit > 0 ? human(ct.swap_limit) : '없음'} |`)
     out.push('스왑을 많이 쓰는 프로세스:')
     for (const p of mem.swap_top ?? []) out.push(`- ${p.pid} ${p.name}: ${human(p.swap)}`)
     if (!(mem.swap_top ?? []).length) out.push('- 없음')
@@ -308,7 +322,8 @@ export function report(survey: Json, cfg: Json, c: Json): string {
     out.push(`dangling volume ${survey.docker.dangling_volumes ?? '읽지 못함'}${survey.docker.dangling_volumes === null ? '' : '개'}`)
     out.push('| 등급 | 이미지 | 이름 | 만든 날 | 크기 | 이유 |')
     out.push('| --- | --- | --- | --- | --- | --- |')
-    for (const i of c.images) out.push(`| ${i.grade} | ${String(i.id).slice(7, 19)} | ${(i.tags.length ? i.tags : i.repos).join(', ') || '<none>'} | ${String(i.created).slice(0, 10)} | ${human(i.size)} | ${i.reason} |`)
+    for (const i of c.images)
+      out.push(`| ${i.grade} | ${String(i.id).slice(7, 19)} | ${(i.tags.length ? i.tags : i.repos).join(', ') || '<none>'} | ${String(i.created).slice(0, 10)} | ${human(i.size)} | ${i.reason} |`)
     for (const o of c.image_over) out.push(`규칙보다 많음: ${o.pattern} ${o.count}개(규칙 ${o.keep}개) → ${o.verdict}`)
   }
 
@@ -318,7 +333,10 @@ export function report(survey: Json, cfg: Json, c: Json): string {
     if (!survey.backups.rules_found) out.push('보관 규칙 표를 읽지 못했다. 모든 용도가 「표에 없음」 으로 나온다. 오버레이의 backup.rules 와 section 을 확인한다')
     out.push('| 등급 | 용도 | 항목 | 크기 | 「백업」 표의 보관 | 판정 |')
     out.push('| --- | --- | --- | --- | --- | --- |')
-    for (const b of c.backups) out.push(`| ${b.grade} | ${b.label} | ${b.entries.length} | ${human(b.size)}${b.complete ? '' : ' (일부)'} | ${b.rule ?? '표에 없음'} | ${b.over ?? (b.keep ? `최신 ${b.keep}개를 남긴다: hs_delete.ts backup --keep ${b.keep}` : '')} |`)
+    for (const b of c.backups)
+      out.push(
+        `| ${b.grade} | ${b.label} | ${b.entries.length} | ${human(b.size)}${b.complete ? '' : ' (일부)'} | ${b.rule ?? '표에 없음'} | ${b.over ?? (b.keep ? `최신 ${b.keep}개를 남긴다: hs_delete.ts backup --keep ${b.keep}` : '')} |`,
+      )
   }
   out.push('표에 올릴 용도(지울지와 함께 표에 올릴지 묻는다):')
   for (const t of c.to_table) out.push(`- ${t}`)
@@ -326,7 +344,8 @@ export function report(survey: Json, cfg: Json, c: Json): string {
 
   out.push('\n## 경로')
   if (err(survey.paths)) out.push(`읽지 못함: ${err(survey.paths)}`)
-  for (const p of c.paths) out.push(`- [${p.grade}${p.sudo ? ', sudo' : ''}] ${p.path}: ${human(p.size)}${p.complete ? '' : ' (권한 없는 곳 제외)'}. ${p.reason}${p.command && !p.sudo ? `. 명령: ${p.command}` : ''}`)
+  for (const p of c.paths)
+    out.push(`- [${p.grade}${p.sudo ? ', sudo' : ''}] ${p.path}: ${human(p.size)}${p.complete ? '' : ' (권한 없는 곳 제외)'}. ${p.reason}${p.command && !p.sudo ? `. 명령: ${p.command}` : ''}`)
   out.push('\n## 홈 아래 큰 폴더 (확인 필요. sudo 없이 잰 크기다)')
   if (err(survey.home_dirs)) out.push(`읽지 못함: ${err(survey.home_dirs)}`)
   else if (survey.home_dirs && !survey.home_dirs.complete) out.push('읽지 못한 곳이 있어 실제보다 작을 수 있다')
@@ -355,9 +374,11 @@ export function report(survey: Json, cfg: Json, c: Json): string {
       continue
     }
     out.push(`fetch: ${r.fetch}, 기준 ${r.base}`)
-    for (const w of r.worktrees ?? []) out.push(`  [워크트리 ${w.class}] ${w.path}  브랜치=${w.branch} 변경=${w.dirty} 사용중=${w.in_use} 경과=${w.age_days}일${w.pr_state === 'error' ? ' gh확인실패' : ''}`)
+    for (const w of r.worktrees ?? [])
+      out.push(`  [워크트리 ${w.class}] ${w.path}  브랜치=${w.branch} 변경=${w.dirty} 사용중=${w.in_use} 경과=${w.age_days}일${w.pr_state === 'error' ? ' gh확인실패' : ''}`)
     for (const b of r.branches ?? []) out.push(`  [브랜치 ${b.class}] ${b.name}${b.pr_state === 'error' ? ' gh확인실패' : ''}`)
-    if (r.build_worktrees_found.length) out.push(`  원인 수정 제안: 빌드 스크립트가 남긴 워크트리 ${r.build_worktrees_found.length}개(${r.build_worktrees_found.join(', ')}). 만든 스크립트가 끝날 때 지우게 고친다`)
+    if (r.build_worktrees_found.length)
+      out.push(`  원인 수정 제안: 빌드 스크립트가 남긴 워크트리 ${r.build_worktrees_found.length}개(${r.build_worktrees_found.join(', ')}). 만든 스크립트가 끝날 때 지우게 고친다`)
   }
 
   const s = survey.sessions ?? {}
@@ -390,9 +411,24 @@ export function report(survey: Json, cfg: Json, c: Json): string {
 export function main(argv: string[]): number {
   let parsed
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: { config: { type: 'string' }, 'json-out': { type: 'string' }, 'git-out': { type: 'string' }, 'orphans-out': { type: 'string' }, 'hermes-out': { type: 'string' }, 'images-out': { type: 'string' }, 'clearance-out': { type: 'string' } } })
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        config: { type: 'string' },
+        'json-out': { type: 'string' },
+        'git-out': { type: 'string' },
+        'orphans-out': { type: 'string' },
+        'hermes-out': { type: 'string' },
+        'images-out': { type: 'string' },
+        'clearance-out': { type: 'string' },
+      },
+    })
   } catch (error) {
-    write(2, `usage: hs_classify.ts SURVEY --config CONFIG [--json-out FILE] [--git-out FILE] [--orphans-out FILE] [--hermes-out FILE] [--images-out FILE] [--clearance-out FILE]\n${(error as Error).message}\n`)
+    write(
+      2,
+      `usage: hs_classify.ts SURVEY --config CONFIG [--json-out FILE] [--git-out FILE] [--orphans-out FILE] [--hermes-out FILE] [--images-out FILE] [--clearance-out FILE]\n${(error as Error).message}\n`,
+    )
     return 2
   }
   const { values, positionals } = parsed
@@ -414,11 +450,22 @@ export function main(argv: string[]): number {
   const blocked = c.blocked.length > 0
   if (values['clearance-out']) writeFileSync(values['clearance-out'], `${JSON.stringify({ survey_now: survey.now, blocked: c.blocked })}\n`)
   if (values['git-out']) {
-    const repos = blocked ? [] : c.repos.filter((r: Json) => !r.survey_only && !r.error).map((r: Json) => ({ repo: r.repo, base: r.base, gh_errors: r.gh_errors, worktrees: r.worktrees, branches: r.branches }))
+    const repos = blocked
+      ? []
+      : c.repos.filter((r: Json) => !r.survey_only && !r.error).map((r: Json) => ({ repo: r.repo, base: r.base, gh_errors: r.gh_errors, worktrees: r.worktrees, branches: r.branches }))
     writeFileSync(values['git-out'], `${JSON.stringify(repos, null, 2)}\n`)
   }
-  if (values['images-out']) writeFileSync(values['images-out'], blocked ? '' : imageItems(c.images).map(([g, item]) => `${g}\t${item}\n`).join(''))
-  if (values['hermes-out']) writeFileSync(values['hermes-out'], !blocked && 'candidates' in c.hermes ? c.hermes.candidates.map((h: HermesCandidate) => `${h.source}\t${h.profile}:${h.root}\n`).join('') : '')
+  if (values['images-out'])
+    writeFileSync(
+      values['images-out'],
+      blocked
+        ? ''
+        : imageItems(c.images)
+            .map(([g, item]) => `${g}\t${item}\n`)
+            .join(''),
+    )
+  if (values['hermes-out'])
+    writeFileSync(values['hermes-out'], !blocked && 'candidates' in c.hermes ? c.hermes.candidates.map((h: HermesCandidate) => `${h.source}\t${h.profile}:${h.root}\n`).join('') : '')
   if (values['orphans-out'] && survey.sessions?.orphans) writeFileSync(values['orphans-out'], JSON.stringify(blocked ? { ...survey.sessions.orphans, orphans: [] } : survey.sessions.orphans))
   write(1, `${report(survey, cfg, c)}\n`)
   return c.blocked.length ? 3 : 0

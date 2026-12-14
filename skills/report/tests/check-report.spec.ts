@@ -69,13 +69,20 @@ describe('개인 오버레이의 외부 스타일시트', () => {
   test('목록의 주소라도 HTML 스타일시트 링크 밖에서 쓰면 위반이다', (t) => {
     const s = setup(t)
     s.writeOverlay(overlayLine)
-    const done = s.run(s.write(OK_BODY.replace('</head>', `
+    const done = s.run(
+      s.write(
+        OK_BODY.replace(
+          '</head>',
+          `
       <script src="${FONT_CSS}"></script>
       <style>@import "${FONT_CSS}";</style>
       <link rel="preload" as="style" href="${FONT_CSS}">
       <link rel="preload" rel="stylesheet" href="${FONT_CSS}">
       <link rel="stylesheet" href="https://example.com/other.css" href="${FONT_CSS}">
-    </head>`)))
+    </head>`,
+        ),
+      ),
+    )
     assert.equal(done.code, 1)
     assert.match(done.stdout, /위반 5건/)
   })
@@ -139,13 +146,16 @@ describe('검사', () => {
 
   test('흐름도의 인라인 SVG 와 아래 설명을 허용한다', (t) => {
     const s = setup(t)
-    const body = OK_BODY.replace('</section>', `
+    const body = OK_BODY.replace(
+      '</section>',
+      `
       <figure class="diagram">
         <svg><defs><marker id="arrow"><path d="M0 0"/></marker></defs>
           <path d="M0 0" marker-end="url(#arrow)"/><text>요청</text>
         </svg>
         <figcaption><strong>서비스</strong>가 요청을 처리한다.</figcaption>
-      </figure></section>`)
+      </figure></section>`,
+    )
     const done = s.run(s.write(body))
     assert.equal(done.code, 0, done.stdout)
   })
@@ -166,9 +176,16 @@ describe('검사', () => {
 
   test('흐름도의 SVG 속성이 외부 파일을 가리키면 실패한다', (t) => {
     const s = setup(t)
-    const done = s.run(s.write(OK_BODY.replace('</section>', `
+    const done = s.run(
+      s.write(
+        OK_BODY.replace(
+          '</section>',
+          `
       <figure class="diagram"><svg><path marker-end="url(arrows.svg#end)"/></svg>
-        <figcaption>요청을 보내는 흐름이다.</figcaption></figure></section>`)))
+        <figcaption>요청을 보내는 흐름이다.</figcaption></figure></section>`,
+        ),
+      ),
+    )
     assert.equal(done.code, 1, done.stdout)
     assert.match(done.stdout, /: external: .*arrows\.svg#end/)
   })
@@ -218,7 +235,7 @@ describe('검사', () => {
 
   test('대소문자를 섞은 태그, 따옴표 없는 속성, 홑따옴표, 자체 닫힘은 같게 읽는다', (t) => {
     const s = setup(t)
-    const body = OK_BODY.replace('<nav><a href="#concl">', "<NAV><A HREF=#concl>").replace('</nav>', '</Nav><br/><div/><input disabled><hr>').replace('<section id="concl">', "<section id='concl'>")
+    const body = OK_BODY.replace('<nav><a href="#concl">', '<NAV><A HREF=#concl>').replace('</nav>', '</Nav><br/><div/><input disabled><hr>').replace('<section id="concl">', "<section id='concl'>")
     const done = s.run(s.write(body))
     assert.equal(done.code, 0, done.stdout)
   })
@@ -353,11 +370,14 @@ describe('--korean', () => {
       const s = setup(t)
       const koreanCheck = join(s.dir, 'korean-check')
       mkdirSync(join(koreanCheck, 'scripts'), { recursive: true })
-      writeFileSync(join(koreanCheck, 'scripts', 'check.ts'), `
+      writeFileSync(
+        join(koreanCheck, 'scripts', 'check.ts'),
+        `
         process.stdout.write('경고: 문맥을 확인한다\\n')
         process.stderr.write('검사기 진단\\n')
         process.exitCode = ${status}
-      `)
+      `,
+      )
       const done = runCommand([...COMMAND, '--korean', s.write(OK_BODY)], { env: { ...process.env, KOREAN_CHECK: koreanCheck } })
       assert.equal(done.code, status)
       assert.ok(done.stdout.startsWith('경고: 문맥을 확인한다\n'))

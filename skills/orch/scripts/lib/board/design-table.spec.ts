@@ -38,10 +38,13 @@ test('스펙의 요구사항 표에서 요구사항 ID 를 읽는다', () => {
 })
 
 test('설계 문서의 PR 나눔 표를 줄 목록으로 읽고, 절이 없으면 표가 없다고 알린다', () => {
-  assert.deepEqual(tableOfDocs(TWO, SPEC), { kind: 'valid', rows: [
-    { number: 1, name: '저장', requirements: ['REQ1'], predecessors: [] },
-    { number: 2, name: '화면', requirements: ['REQ2'], predecessors: [1] },
-  ] })
+  assert.deepEqual(tableOfDocs(TWO, SPEC), {
+    kind: 'valid',
+    rows: [
+      { number: 1, name: '저장', requirements: ['REQ1'], predecessors: [] },
+      { number: 2, name: '화면', requirements: ['REQ2'], predecessors: [1] },
+    ],
+  })
   assert.deepEqual(tableOfDocs('# 설계\n\n## 검증 전략\n\n본다.\n', SPEC), { kind: 'absent' })
 })
 
@@ -55,7 +58,10 @@ test('설계 문서가 따로 없으면 스펙의 기술 설계 절 아래 PR �
   const inline = `${SPEC}\n## 기술 설계\n\n### PR 나눔\n\n| 번호 | 이름 | 맡는 요구사항 | 앞 PR |\n| --- | --- | --- | --- |\n| 1 | 전체 | REQ1, REQ2 | - |\n`
   const got = tableOfDocs(null, inline)
   assert.equal(got.kind, 'valid')
-  assert.deepEqual((got as { rows: { name: string; requirements: string[] }[] }).rows.map((row) => [row.name, row.requirements]), [['전체', ['REQ1', 'REQ2']]])
+  assert.deepEqual(
+    (got as { rows: { name: string; requirements: string[] }[] }).rows.map((row) => [row.name, row.requirements]),
+    [['전체', ['REQ1', 'REQ2']]],
+  )
 })
 
 test('작업 폴더가 아니라 머지 커밋의 문서에서 표를 읽는다', () => {
@@ -64,7 +70,10 @@ test('작업 폴더가 아니라 머지 커밋의 문서에서 표를 읽는다'
   writeFileSync(join(repo, 'docs/features/a/design.md'), design(['| 1 | 다른 이름 | REQ1, REQ2 | - |']))
   const got = designTable(repo, '77', 'docs/features/a/', merged)
   assert.equal(got.kind, 'valid')
-  assert.deepEqual((got as { rows: { name: string }[]; commit: string }).rows.map((row) => row.name), ['저장', '화면'])
+  assert.deepEqual(
+    (got as { rows: { name: string }[]; commit: string }).rows.map((row) => row.name),
+    ['저장', '화면'],
+  )
   assert.equal((got as { commit: string }).commit, merged)
 })
 

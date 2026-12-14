@@ -82,7 +82,10 @@ describe('--again 의 번호 표시', () => {
   test('설명만 바꿔 번호를 유지하면 same 을 붙인다', () => {
     assert.equal(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a']), 'RESERVED api V3 db/api/V3__add_index.sql\n')
     assert.equal(reserve(['--module', 'api', '--name', 'add key', '--branch', 'feat-a', '--again']), 'RESERVED api V3 db/api/V3__add_key.sql same\n')
-    assert.ok(portCalls().some((line) => line.startsWith('pulls.list {"state":"open"')), `열린 PR 을 포트로 읽는다:\n${portCalls().join('\n')}`)
+    assert.ok(
+      portCalls().some((line) => line.startsWith('pulls.list {"state":"open"')),
+      `열린 PR 을 포트로 읽는다:\n${portCalls().join('\n')}`,
+    )
   })
 
   test('새 번호를 받으면 new 와 옛 번호를 붙인다', () => {

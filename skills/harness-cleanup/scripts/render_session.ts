@@ -64,7 +64,11 @@ function parts(content: unknown): [string, string][] {
       out.push(['tool', `${pyStr(c.name)} ${pyHead(pyJson(c.input ?? null), 400)}`])
     } else if (kind === 'tool_result' && c.is_error) {
       let body = c.content
-      if (Array.isArray(body)) body = body.filter(isDict).map((x) => x.text ?? '').join(' ')
+      if (Array.isArray(body))
+        body = body
+          .filter(isDict)
+          .map((x) => x.text ?? '')
+          .join(' ')
       out.push(['error', pyHead(pyStr(body), 500)])
     }
   }

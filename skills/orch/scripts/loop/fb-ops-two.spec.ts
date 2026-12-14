@@ -9,7 +9,7 @@ import { run } from '../lib/proc.ts'
 import type { RunOptions } from '../lib/proc.ts'
 
 for (const scenario of ['clean', 'dirty', 'other-branch', 'diverged'] as const) {
-  test(`뒤처진 로컬 마켓플레이스 갱신 (${scenario})`, async t => {
+  test(`뒤처진 로컬 마켓플레이스 갱신 (${scenario})`, async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'fb-ops-two-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const origin = join(root, 'origin')

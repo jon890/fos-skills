@@ -97,11 +97,16 @@ describe('queue 키: 머지 큐 옵션과 사용법 검사', () => {
       }
     })
   }
-
 })
 
 function childEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, GH: join(tmp, 'no-gh'), GITHUB_MEMORY: join(tmp, 'github.json'), GIT_CEILING_DIRECTORIES: tmp, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}` }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GH: join(tmp, 'no-gh'),
+    GITHUB_MEMORY: join(tmp, 'github.json'),
+    GIT_CEILING_DIRECTORIES: tmp,
+    PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
+  }
   delete env.ORCH_DIR
   delete env.GH_HOST
   return env

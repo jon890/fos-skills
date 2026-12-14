@@ -7,8 +7,16 @@ import { workerOf, type Worker } from './routing-candidates.ts'
 
 export type Step = { at: string; kind: 'launch' | 'relaunch' | 'model-change' | 'question' | 'answer' | 'review' | 'ci' | 'ready' | 'merged' | 'closed'; text: string }
 type TimelineRecord = {
-  merged_at?: string | null; closed_at?: string | null
-  dispatches: Array<{ dispatch: string; at: string; agent?: string | null; model?: string | null; effort?: string | null; effective?: { agent?: string | null; model?: string | null; effort?: string | null } | null }>
+  merged_at?: string | null
+  closed_at?: string | null
+  dispatches: Array<{
+    dispatch: string
+    at: string
+    agent?: string | null
+    model?: string | null
+    effort?: string | null
+    effective?: { agent?: string | null; model?: string | null; effort?: string | null } | null
+  }>
   reviews?: Array<{ source: string; at: string }> | null
   events?: { ready_at?: string | null; questions?: Array<{ at: string; answered_at: string | null }> | null; ci?: Array<{ at: string; conclusion: string | null }> | null } | null
 }
@@ -19,7 +27,7 @@ const valid = (at: string | null | undefined): at is string => typeof at === 'st
 
 export function timeline(record: TimelineRecord): Step[] {
   const steps: Step[] = []
-  const dispatches = [...record.dispatches].filter(d => valid(d.at)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  const dispatches = [...record.dispatches].filter((d) => valid(d.at)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
   let previous: Worker | null = null
   for (const d of dispatches) {
     const w = workerOf(d)
@@ -32,7 +40,7 @@ export function timeline(record: TimelineRecord): Step[] {
     if (valid(q.at)) steps.push({ at: q.at, kind: 'question', text: '질문' })
     if (valid(q.answered_at)) steps.push({ at: q.answered_at, kind: 'answer', text: '답' })
   }
-  ;(record.reviews ?? []).filter(r => valid(r.at)).forEach((r, i) => steps.push({ at: r.at, kind: 'review', text: `리뷰 ${i + 1}회차 (${r.source})` }))
+  ;(record.reviews ?? []).filter((r) => valid(r.at)).forEach((r, i) => steps.push({ at: r.at, kind: 'review', text: `리뷰 ${i + 1}회차 (${r.source})` }))
   for (const run of record.events?.ci ?? []) if (valid(run.at)) steps.push({ at: run.at, kind: 'ci', text: `CI ${run.conclusion ?? '진행 중'}` })
   if (valid(record.events?.ready_at)) steps.push({ at: record.events!.ready_at!, kind: 'ready', text: '준비됨' })
   if (valid(record.merged_at)) steps.push({ at: record.merged_at, kind: 'merged', text: '머지' })

@@ -4,9 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import {
-  allShards, boardLines, DAY_MS, DEFAULT_TEST_TIMES, judge, mergeShards, parseJunit, parseRecord, parseRunTestsSummary, prune, testTimesSettings, topFiles, weeklyText,
-} from './test-times.ts'
+import { allShards, boardLines, DAY_MS, DEFAULT_TEST_TIMES, judge, mergeShards, parseJunit, parseRecord, parseRunTestsSummary, prune, testTimesSettings, topFiles, weeklyText } from './test-times.ts'
 import type { TestTimesSettings, TimesRecord } from './test-times.ts'
 import { ConfigError } from './config.ts'
 import { problems } from './config-schema.ts'
@@ -36,7 +34,12 @@ describe('결과 파일 해석', () => {
   })
 
   test('shard 둘을 합치면 전체 시간은 shard 마다 걸린 시간의 합이고 실패한 파일은 files 에 없다', () => {
-    const record = mergeShards([parseRunTestsSummary(fixture('summary-shard1.txt')), parseRunTestsSummary(fixture('summary-shard2.txt'))], { source: 'ci', run: '1', sha: 'abc', at: '2026-12-06T09:00:00Z' })
+    const record = mergeShards([parseRunTestsSummary(fixture('summary-shard1.txt')), parseRunTestsSummary(fixture('summary-shard2.txt'))], {
+      source: 'ci',
+      run: '1',
+      sha: 'abc',
+      at: '2026-12-06T09:00:00Z',
+    })
     assert.equal(record.totalSec, 712.4)
     assert.equal(Object.keys(record.files).length, 3)
     assert.deepEqual(record.failed, ['skills/orch/tests/flaky.spec.ts'])
@@ -82,7 +85,10 @@ describe('결과 파일 해석', () => {
 
   test('8주보다 오래된 기록만 지운다(REQ10)', () => {
     const kept = prune([rec(57, {}), rec(55, {}), rec(1, {})], NOW)
-    assert.deepEqual(kept.map((r) => r.run), ['55', '1'])
+    assert.deepEqual(
+      kept.map((r) => r.run),
+      ['55', '1'],
+    )
   })
 })
 
@@ -107,7 +113,11 @@ describe('판단', () => {
   })
 
   test('전체 시간 중앙값이 15분을 넘으면 전체 기준으로 걸린다', () => {
-    const j = judge([1, 2, 3].map((d) => rec(d, { 'a.spec.ts': 10 }, 1000)), S, NOW)
+    const j = judge(
+      [1, 2, 3].map((d) => rec(d, { 'a.spec.ts': 10 }, 1000)),
+      S,
+      NOW,
+    )
     assert.deepEqual(j.total, { medianSec: 1000, reasons: ['total_sec'] })
     assert.deepEqual(boardLines(j, S), ['test-speed 스킬로 원인을 분류하고 줄인다', '전체 중앙값 1000s (전체 900초 초과)'])
   })
@@ -160,7 +170,10 @@ describe('판단', () => {
 describe('상위 목록과 주간 알림', () => {
   test('최근 중앙값이 큰 순서로 상위 목록을 내고 기록 수가 모자라도 낸다', () => {
     const top = topFiles([rec(2, { 'a.spec.ts': 10, 'b.spec.ts': 30 }), rec(1, { 'a.spec.ts': 12, 'b.spec.ts': 20 })], S, 10)
-    assert.deepEqual(top, [{ path: 'b.spec.ts', medianSec: 25, count: 2 }, { path: 'a.spec.ts', medianSec: 11, count: 2 }])
+    assert.deepEqual(top, [
+      { path: 'b.spec.ts', medianSec: 25, count: 2 },
+      { path: 'a.spec.ts', medianSec: 11, count: 2 },
+    ])
   })
 
   test('주간 알림 끝에 마지막 로컬 전체 실행의 걸린 시간과 맥 상태를 한 줄로 붙인다(DECISION17)', () => {
@@ -185,6 +198,9 @@ describe('설정', () => {
 
   test('설정 검사표는 samples 보다 큰 min_samples 를 짝 규칙으로 막고 각 키는 따로 통과시킨다', () => {
     assert.deepEqual(problems({ test_times: { samples: 10, min_samples: 6 } }), [])
-    assert.deepEqual(problems({ test_times: { min_samples: 6 } }).map((p) => p.kind), ['pair'])
+    assert.deepEqual(
+      problems({ test_times: { min_samples: 6 } }).map((p) => p.kind),
+      ['pair'],
+    )
   })
 })

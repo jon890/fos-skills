@@ -50,24 +50,39 @@ const defaultPrune: Prune = async (dirs, retiredFile, installedBefore) => {
 // 머리 주석의 「정리」. 실패는 이유만 남긴다
 export async function pruneAfterUpdate(configDirs: string[], stateDir: string, installedBefore: string[], prune: Prune = defaultPrune): Promise<PruneReport | undefined> {
   if (configDirs.length === 0) return undefined
-  try { return await prune(configDirs.map(dir => join(dir, 'plugins')), join(stateDir, 'plugin-cache-retired.json'), installedBefore) }
-  catch (e) { return { error: (e instanceof Error ? e.message : String(e)).split('\n')[0] } }
+  try {
+    return await prune(
+      configDirs.map((dir) => join(dir, 'plugins')),
+      join(stateDir, 'plugin-cache-retired.json'),
+      installedBefore,
+    )
+  } catch (e) {
+    return { error: (e instanceof Error ? e.message : String(e)).split('\n')[0] }
+  }
 }
 
 export { comparePluginVersion }
 
 export function configDirs(home: string, profiles: string): string[] {
   let ids: string[] = []
-  try { ids = readdirSync(profiles) } catch { /* Orca 미설치 */ }
-  return [...new Set([home, ...ids.map(id => join(profiles, id, 'home'))].map(dir => resolve(dir)))]
+  try {
+    ids = readdirSync(profiles)
+  } catch {
+    /* Orca 미설치 */
+  }
+  return [...new Set([home, ...ids.map((id) => join(profiles, id, 'home'))].map((dir) => resolve(dir)))]
 }
 
 // plugins 폴더의 실제 경로가 같은 설정 폴더를 하나로 묶는다(머리 주석의 「대상」). plugins 가 없으면 설정 폴더 경로로 센다
 export function distinctConfigDirs(dirs: string[]): string[] {
   const seen = new Set<string>()
-  return dirs.filter(dir => {
+  return dirs.filter((dir) => {
     let key: string
-    try { key = realpathSync(join(dir, 'plugins')) } catch { key = dir }
+    try {
+      key = realpathSync(join(dir, 'plugins'))
+    } catch {
+      key = dir
+    }
     if (seen.has(key)) return false
     seen.add(key)
     return true
@@ -81,9 +96,15 @@ export function localMarketplace(configDir: string): { path: string; version: st
     const source = known?.source
     if (source?.source !== 'directory' || typeof source.path !== 'string') return null
     let version = '-'
-    try { version = String(JSON.parse(readFileSync(join(source.path, '.claude-plugin', 'plugin.json'), 'utf8')).version ?? '-') } catch { /* 폴더가 없으면 - */ }
+    try {
+      version = String(JSON.parse(readFileSync(join(source.path, '.claude-plugin', 'plugin.json'), 'utf8')).version ?? '-')
+    } catch {
+      /* 폴더가 없으면 - */
+    }
     return { path: source.path, version }
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
 // 갱신 뒤 기록이 main 보다 낮을 때의 이유(머리 주석의 「성공」)
@@ -97,12 +118,14 @@ function records(dir: string): Entry[] {
   try {
     const rows: unknown = JSON.parse(readFileSync(join(dir, 'plugins', 'installed_plugins.json'), 'utf8')).plugins?.[PLUGIN]
     return Array.isArray(rows) ? rows.filter((row): row is Entry => row !== null && typeof row === 'object') : []
-  } catch { return [] }
+  } catch {
+    return []
+  }
 }
 
 function cacheEntry(entry: Entry, configDirs: string[]): entry is Entry & { installPath: string; scope: 'user' | 'project' | 'local' } {
   const installPath = entry.installPath
-  if (typeof installPath !== 'string' || !configDirs.some(dir => installPath.startsWith(join(dir, 'plugins', 'cache', 'fos-skills', 'fos-skills') + '/'))) return false
+  if (typeof installPath !== 'string' || !configDirs.some((dir) => installPath.startsWith(join(dir, 'plugins', 'cache', 'fos-skills', 'fos-skills') + '/'))) return false
   if (!['user', 'project', 'local'].includes(String(entry.scope))) return false
   return entry.scope === 'user' || (typeof entry.projectPath === 'string' && entry.projectPath.length > 0)
 }
@@ -112,16 +135,24 @@ function installedVersion(entry: Entry): string {
   try {
     const manifest = JSON.parse(readFileSync(join(String(entry.installPath), '.claude-plugin', 'plugin.json'), 'utf8'))
     return typeof manifest.version === 'string' ? manifest.version : ''
-  } catch { return '' }
+  } catch {
+    return ''
+  }
 }
 
-function stateFile(dir: string): string { return join(dir, 'plugin-auto-update.json') }
-export function updateStateDir(): string { return process.env.ORCH_PLUGIN_UPDATE_STATE_DIR ?? join(homedir(), '.cache', 'fos-skills') }
+function stateFile(dir: string): string {
+  return join(dir, 'plugin-auto-update.json')
+}
+export function updateStateDir(): string {
+  return process.env.ORCH_PLUGIN_UPDATE_STATE_DIR ?? join(homedir(), '.cache', 'fos-skills')
+}
 export function readUpdateReport(dir: string): UpdateReport | null {
   try {
     const value = JSON.parse(readFileSync(stateFile(dir), 'utf8'))
     return typeof value.version === 'string' && typeof value.checkedAt === 'number' && Array.isArray(value.results) ? value : null
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
 function saveReport(dir: string, report: UpdateReport): void {
@@ -142,7 +173,12 @@ function identity(pid: number): string | null {
 }
 
 function lockContent(file: string): string | null {
-  try { return readFileSync(file, 'utf8') } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e }
+  try {
+    return readFileSync(file, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw e
+  }
 }
 
 export function acquireUpdateLock(file: string): string | null {
@@ -151,19 +187,28 @@ export function acquireUpdateLock(file: string): string | null {
   const token = JSON.stringify({ pid: process.pid, identity: own, nonce: randomUUID() })
   for (;;) {
     let fd: number
-    try { fd = openSync(file, 'wx') }
-    catch (e) {
+    try {
+      fd = openSync(file, 'wx')
+    } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
       const seen = lockContent(file)
       if (seen === null) continue
       if (!seen.trim() && Date.now() - statSync(file).mtimeMs < 1000) return null
       let holder: { pid?: unknown; identity?: unknown } = {}
-      try { holder = JSON.parse(seen) } catch { /* 깨진 잠금은 회수한다 */ }
+      try {
+        holder = JSON.parse(seen)
+      } catch {
+        /* 깨진 잠금은 회수한다 */
+      }
       if (Number.isInteger(holder.pid) && identity(Number(holder.pid)) === holder.identity) return null
       if (reclaim(file, seen) === 'retry') continue
       return null
     }
-    try { writeSync(fd, token) } finally { closeSync(fd) }
+    try {
+      writeSync(fd, token)
+    } finally {
+      closeSync(fd)
+    }
     return token
   }
 }
@@ -218,13 +263,18 @@ export async function updatePlugins(options: Options = {}): Promise<UpdateReport
     const previous = readUpdateReport(stateDir)
     if (previous && now - previous.checkedAt < UPDATE_MS) return null
     const dirs = configDirs(home, profiles)
-    const targets = distinctConfigDirs(dirs).flatMap(configDir => records(configDir).filter(entry => cacheEntry(entry, dirs)).map(entry => ({ configDir, entry })))
+    const targets = distinctConfigDirs(dirs).flatMap((configDir) =>
+      records(configDir)
+        .filter((entry) => cacheEntry(entry, dirs))
+        .map((entry) => ({ configDir, entry })),
+    )
     if (targets.length === 0) return null
     const manifestFile = fileURLToPath(new URL('../../../../.claude-plugin/plugin.json', import.meta.url))
     const repository = options.repository ?? JSON.parse(readFileSync(manifestFile, 'utf8')).repository
     let version: string
-    try { version = await mainVersion(repository, exec) }
-    catch (e) {
+    try {
+      version = await mainVersion(repository, exec)
+    } catch (e) {
       saveReport(stateDir, { version: previous?.version ?? '', checkedAt: now, results: previous?.results ?? [], failureNotified: previous?.failureNotified })
       throw e
     }
@@ -242,9 +292,10 @@ export async function updatePlugins(options: Options = {}): Promise<UpdateReport
         continue
       }
       if (comparison >= 0) {
-        const earlier = comparison === 0 && previous?.version === version
-          ? previous.results.find(row => row.configDir === configDir && row.scope === entry.scope && row.projectPath === projectPath && row.result === 'success')
-          : undefined
+        const earlier =
+          comparison === 0 && previous?.version === version
+            ? previous.results.find((row) => row.configDir === configDir && row.scope === entry.scope && row.projectPath === projectPath && row.result === 'success')
+            : undefined
         results.push(earlier ?? { configDir, scope: entry.scope, projectPath, oldVersion, result: 'skipped', reason: comparison === 0 ? '이미 최신' : 'main 보다 높음' })
         continue
       }
@@ -252,7 +303,10 @@ export async function updatePlugins(options: Options = {}): Promise<UpdateReport
       if (!marketplace.has(configDir)) {
         const pullFailure = await pullLocalMarketplace(configDir, version, exec)
         const refreshed = await exec(['claude', 'plugin', 'marketplace', 'update', MARKETPLACE], {
-          cwd: configDir, env: { CLAUDE_CONFIG_DIR: configDir }, timeoutMs: COMMAND_MS, group: true,
+          cwd: configDir,
+          env: { CLAUDE_CONFIG_DIR: configDir },
+          timeoutMs: COMMAND_MS,
+          group: true,
         })
         const failures = [pullFailure, refreshed.code === 0 ? undefined : '마켓플레이스 갱신 실패: ' + lastLine(refreshed)]
         marketplace.set(configDir, failures.filter(Boolean).join('. ') || undefined)
@@ -260,9 +314,12 @@ export async function updatePlugins(options: Options = {}): Promise<UpdateReport
       const marketplaceFailure = marketplace.get(configDir)
       const cwd = entry.scope === 'user' ? configDir : String(entry.projectPath)
       const command = await exec(['claude', 'plugin', 'update', PLUGIN, '--scope', entry.scope, '--yes'], {
-        cwd, env: { CLAUDE_CONFIG_DIR: configDir }, timeoutMs: COMMAND_MS, group: true,
+        cwd,
+        env: { CLAUDE_CONFIG_DIR: configDir },
+        timeoutMs: COMMAND_MS,
+        group: true,
       })
-      const row = records(configDir).find(found => found.scope === entry.scope && found.projectPath === entry.projectPath)
+      const row = records(configDir).find((found) => found.scope === entry.scope && found.projectPath === entry.projectPath)
       const recorded = typeof row?.version === 'string' ? row.version : undefined
       const reached = recorded !== undefined && (comparePluginVersion(recorded, version) ?? -1) >= 0
       if (command.code === 0 && reached) {
@@ -273,23 +330,33 @@ export async function updatePlugins(options: Options = {}): Promise<UpdateReport
         results.push({ configDir, scope: entry.scope, projectPath, oldVersion, result: 'failed', reason: marketplaceFailure ? `${reason} (${marketplaceFailure})` : reason })
       }
     }
-    const notifyFailure = results.some(row => row.result === 'failed') && previous?.failureNotified !== version
+    const notifyFailure = results.some((row) => row.result === 'failed') && previous?.failureNotified !== version
     const prune = stopping() ? undefined : await pruneAfterUpdate([...updated], stateDir, installedBefore, options.prune)
-    const report: UpdateReport = { version, checkedAt: now, results,
+    const report: UpdateReport = {
+      version,
+      checkedAt: now,
+      results,
       failureNotified: notifyFailure ? version : previous?.failureNotified,
       ...(notifyFailure ? { notifyFailure: true } : {}),
       ...(prune ? { prune } : {}),
     }
     saveReport(stateDir, report)
     return report
-  } finally { releaseUpdateLock(lock, token) }
+  } finally {
+    releaseUpdateLock(lock, token)
+  }
 }
 
 export function updateSummary(report: UpdateReport): string {
-  const lines = report.results.map(row => `${row.configDir} ${row.scope}${row.projectPath ? ' ' + row.projectPath : ''}: ${row.oldVersion} → ${row.result === 'success' ? report.version + ' 성공' : row.result === 'skipped' ? row.reason : '실패: ' + row.reason}`)
-  const headline = report.results.some(row => row.result === 'success')
+  const lines = report.results.map(
+    (row) =>
+      `${row.configDir} ${row.scope}${row.projectPath ? ' ' + row.projectPath : ''}: ${row.oldVersion} → ${row.result === 'success' ? report.version + ' 성공' : row.result === 'skipped' ? row.reason : '실패: ' + row.reason}`,
+  )
+  const headline = report.results.some((row) => row.result === 'success')
     ? `fos-skills ${report.version} 설치됨, 세션은 쉴 때 다시 읽는다`
-    : report.results.some(row => row.result === 'failed') ? `fos-skills ${report.version} 설치 실패` : `fos-skills ${report.version} 변경 없음`
+    : report.results.some((row) => row.result === 'failed')
+      ? `fos-skills ${report.version} 설치 실패`
+      : `fos-skills ${report.version} 변경 없음`
   const prune = pruneLine(report.prune)
   return [headline, ...lines, ...(prune ? [prune] : [])].join('\n')
 }

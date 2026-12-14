@@ -50,9 +50,11 @@ export async function main(argv: string[]): Promise<number> {
   const repo = dispatchRepo(fallbackRepo, values.dispatch)
   if (!repo) {
     if (!readLaunch(fallbackRepo, values.dispatch)) {
-      process.stdout.write(`CONTINUE-SKIP ${values.dispatch} 이 dispatch 가 없다\n`); return 3
+      process.stdout.write(`CONTINUE-SKIP ${values.dispatch} 이 dispatch 가 없다\n`)
+      return 3
     }
-    process.stderr.write('MAIN-TARGET-UNKNOWN 실제 worker 저장소를 확인하지 못했다\n'); return 1
+    process.stderr.write('MAIN-TARGET-UNKNOWN 실제 worker 저장소를 확인하지 못했다\n')
+    return 1
   }
   const mainGuard = guardWrite(repo, 'worker continue', values['not-main'], { dispatch: values.dispatch })
   if (mainGuard.code !== 0) return mainGuard.code
@@ -72,7 +74,9 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 main(process.argv.slice(2)).then(
-  (code) => { process.exitCode = code },
+  (code) => {
+    process.exitCode = code
+  },
   (e: unknown) => {
     process.stderr.write(`continue-worker: ${(e as Error)?.stack ?? String(e)}\n`)
     process.exitCode = 1

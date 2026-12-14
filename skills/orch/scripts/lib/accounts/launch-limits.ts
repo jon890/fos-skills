@@ -17,7 +17,7 @@ export function launchLimits(remote: boolean, now: number) {
   const accounts: Accounts = {}
   const readers = new Map<LimitProvider, (model: string) => LimitEvidence>()
   function codexAccount(): CodexAccount {
-    return accounts.codex ??= selectedCodexAccount()
+    return (accounts.codex ??= selectedCodexAccount())
   }
   function claudeAccount(): ClaudeAccount | null {
     if (!Object.hasOwn(accounts, 'claude')) accounts.claude = selectedClaudeAccount()
@@ -46,16 +46,18 @@ export function launchLimits(remote: boolean, now: number) {
     if (provider === 'grok') return SYSTEM_ACCOUNT
     if (provider === 'claude') {
       const got = claudeAccount()
-      return got ? got.id ?? SYSTEM_ACCOUNT : null
+      return got ? (got.id ?? SYSTEM_ACCOUNT) : null
     }
     const got = codexAccount()
-    return got.home ? got.id ?? SYSTEM_ACCOUNT : null
+    return got.home ? (got.id ?? SYSTEM_ACCOUNT) : null
   }
 
   return {
     account,
     // 읽은 한도 창을 제공자와 계정마다 낸다. 같은 창은 한 번만 낸다
-    readings(): LimitReading[] { return readings },
+    readings(): LimitReading[] {
+      return readings
+    },
     codexHome() {
       const fixed = process.env.ORCH_WORKER_CODEX_HOME
       return fixed === undefined ? codexAccount() : { home: fixed || null, failure: null }

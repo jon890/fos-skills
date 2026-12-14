@@ -37,8 +37,10 @@ export function otherFeature(item: Record<string, unknown>, feature: FeatureRef 
 }
 
 function latest(rows: BoardItem[]): BoardItem | undefined {
-  return rows.map((row, index) => ({ row, index }))
-    .sort((a, b) => String(a.row.stepAt ?? '').localeCompare(String(b.row.stepAt ?? '')) || a.index - b.index).at(-1)?.row
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => String(a.row.stepAt ?? '').localeCompare(String(b.row.stepAt ?? '')) || a.index - b.index)
+    .at(-1)?.row
 }
 
 export function findBoardItem(items: BoardItem[], q: BoardQuery): BoardFind {
@@ -55,8 +57,9 @@ export function findBoardItem(items: BoardItem[], q: BoardQuery): BoardFind {
   }
   const ownRow = q.worktree ? recent(open.filter((item) => boardWorkerRows(item).some((row) => row.worktree === q.worktree))) : null
   if (ownRow) return ownRow
-  const byPlace = recent(open.filter((item) => (q.worktree && item.worktree === q.worktree) ||
-    (q.branch && (item.branch === q.branch || boardWorkerRows(item).some((row) => row.branch === q.branch)))))
+  const byPlace = recent(
+    open.filter((item) => (q.worktree && item.worktree === q.worktree) || (q.branch && (item.branch === q.branch || boardWorkerRows(item).some((row) => row.branch === q.branch)))),
+  )
   if (byPlace) return byPlace
   if (q.ref) {
     const byRef = one(open.filter((item) => item['task-ref'] === q.ref))
@@ -140,7 +143,11 @@ function unreadStageHint(steps: { text: string; done: boolean }[]): string {
   return unread.length ? `. 기능 단계로 읽지 못한 줄: ${unread.join(', ')}. 기능 단계라면 ${FEATURE_STAGE_FORM}으로 고친다` : ''
 }
 
-export function startStageProblem(steps: { text: string; done: boolean }[], first: FeatureStage, opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: StageRows | null }): string | null {
+export function startStageProblem(
+  steps: { text: string; done: boolean }[],
+  first: FeatureStage,
+  opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: StageRows | null },
+): string | null {
   const problem = stageProblem(steps, first, opts)
   return problem && problem + unreadStageHint(steps)
 }
@@ -151,7 +158,11 @@ export type StageRows = { open: number; later?: { text: string; done: boolean }[
 // PR 줄이 모두 머지된 뒤에 따로 띄울 수 있는 기능 전체 단계
 const AFTER_ROWS_STAGES = new Set(['verify', 'docs-consolidate'])
 
-function stageProblem(steps: { text: string; done: boolean }[], first: FeatureStage, opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: StageRows | null }): string | null {
+function stageProblem(
+  steps: { text: string; done: boolean }[],
+  first: FeatureStage,
+  opts: { id: string; newSpec: boolean; hasDesign: boolean; adopts: AdoptsAskStage; rows?: StageRows | null },
+): string | null {
   const want = featureStageText(first)
   if (opts.rows && first.name !== 'spec' && first.name !== 'technical-design') {
     if (opts.rows.open > 0) return null

@@ -68,13 +68,24 @@ describe('분류와 출력', () => {
       { name: C, created: OLD1, size: null },
       { name: D, created: OLD1, size: 'N/A' },
     ])
-    const rows = run().stdout.split('\n').filter((l) => l.includes('2026-10-14'))
-    assert.deepEqual(rows.map((l) => l.trim().split(/\s+/)[0]), ['1.0MB', '1.0MB', '0B', '0B'].map((s, i) => (i >= 2 ? '?' : s)))
-    assert.deepEqual(rows.map((l) => l.slice(-64)), [A, B, C, D])
+    const rows = run()
+      .stdout.split('\n')
+      .filter((l) => l.includes('2026-10-14'))
+    assert.deepEqual(
+      rows.map((l) => l.trim().split(/\s+/)[0]),
+      ['1.0MB', '1.0MB', '0B', '0B'].map((s, i) => (i >= 2 ? '?' : s)),
+    )
+    assert.deepEqual(
+      rows.map((l) => l.slice(-64)),
+      [A, B, C, D],
+    )
   })
 
   test('생성 시각을 모르면 최근이고 - 로 보인다', () => {
-    const { run } = setup([{ name: A, created: null, size: '1kB' }, { name: B, created: 'not a date', size: '1kB' }])
+    const { run } = setup([
+      { name: A, created: null, size: '1kB' },
+      { name: B, created: 'not a date', size: '1kB' },
+    ])
     const out = run().stdout
     assert.ok(out.includes('## 후보(하루 넘은 dangling 익명 volume)\n## 최근(24시간 안, 후보에서 뺀다)\n'))
     assert.ok(out.includes(`  -  ${A}\n`))
@@ -92,8 +103,17 @@ describe('분류와 출력', () => {
   })
 
   test('이름이 64자 소문자 hex 가 아닌 volume 은 빼고 대문자 hex 도 뺀다', () => {
-    const { run } = setup([{ name: 'A'.repeat(64), created: OLD1 }, { name: 'a'.repeat(63), created: OLD1 }, { name: A, created: OLD1 }])
-    assert.equal(run().stdout.split('\n').filter((l) => l.includes('2026-10')).length, 1)
+    const { run } = setup([
+      { name: 'A'.repeat(64), created: OLD1 },
+      { name: 'a'.repeat(63), created: OLD1 },
+      { name: A, created: OLD1 },
+    ])
+    assert.equal(
+      run()
+        .stdout.split('\n')
+        .filter((l) => l.includes('2026-10')).length,
+      1,
+    )
   })
 
   test('익명 volume 이 없으면 volume inspect 를 부르지 않는다', () => {
@@ -128,7 +148,10 @@ describe('--peek', () => {
     const done = run(['--peek', '2'])
     assert.equal(done.code, 0, done.stderr)
     const runs = docker.calls().filter((c) => c.argv[0] === 'run')
-    assert.deepEqual(runs.map((c) => c.argv), [A, B].map((n) => ['run', '--rm', '--pull=never', '--network', 'none', '-v', `${n}:/v:ro`, '--entrypoint', 'ls', 'alpine:3.20', '-A', '/v']))
+    assert.deepEqual(
+      runs.map((c) => c.argv),
+      [A, B].map((n) => ['run', '--rm', '--pull=never', '--network', 'none', '-v', `${n}:/v:ro`, '--entrypoint', 'ls', 'alpine:3.20', '-A', '/v']),
+    )
     assert.ok(done.stdout.includes(`${A}\n           내용: [postgres] PG_VERSION base global\n`))
     assert.ok(done.stdout.includes(`${B}\n           내용: [mysql] ibdata1 mysql\n`))
     assert.ok(!done.stdout.includes(`${C}\n           내용:`))
@@ -203,7 +226,10 @@ describe('--peek', () => {
 })
 
 describe('JSON', () => {
-  const volumes: Vol[] = [{ name: A, created: OLD1, size: '5GB' }, { name: B, created: OLD2, size: '4GB' }]
+  const volumes: Vol[] = [
+    { name: A, created: OLD1, size: '5GB' },
+    { name: B, created: OLD2, size: '4GB' },
+  ]
   const peeks = { [A]: { out: 'PG_VERSION\n' } }
 
   test('--json 은 들여쓴 JSON 이고 실수는 1.0 꼴이다', () => {

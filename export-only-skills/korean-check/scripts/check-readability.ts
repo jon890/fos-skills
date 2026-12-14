@@ -488,7 +488,10 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
 
   const flush = () => {
     if (para.length) {
-      const text = para.map(([, body]) => body).join(' ').replaceAll('\\~', '')
+      const text = para
+        .map(([, body]) => body)
+        .join(' ')
+        .replaceAll('\\~', '')
       const counted = text.replace(HOME_PATH, '')
       const tildes = counted.split('~').length - 1
       if (tildes >= 2) found.push({ path, line: para[0][0], code: 'TILDE', message: tildeMessage(counted) })

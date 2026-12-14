@@ -50,7 +50,11 @@ const ENTRY: Entry = {
   usage: USAGE,
   help: HELP,
   spec: {
-    options: [{ name: 'only', value: true, plus: true, choices: Object.keys(CLASS_BY_OPTION).sort(pyStrCompare) }, { name: 'branch', value: true, append: true }, { name: 'apply', value: false }],
+    options: [
+      { name: 'only', value: true, plus: true, choices: Object.keys(CLASS_BY_OPTION).sort(pyStrCompare) },
+      { name: 'branch', value: true, append: true },
+      { name: 'apply', value: false },
+    ],
     positionals: [{ name: 'survey_json', nargs: 1 }],
   },
 }
@@ -146,7 +150,25 @@ export function main(argv: string[]): number {
   let survey: Json[]
   try {
     const loaded = loadJson(readInput(args.positionals.survey_json as string))
-    if (!Array.isArray(loaded) || loaded.some((r) => r === null || typeof r !== 'object' || !('repo' in r) || !('base' in r) || !('branches' in r) || typeof r.repo !== 'string' || typeof r.base !== 'string' || !Array.isArray(r.branches) || r.branches.some((b: unknown) => b === null || typeof b !== 'object' || typeof (b as Json).name !== 'string' || ((b as Json).tip !== undefined && (b as Json).tip !== null && typeof (b as Json).tip !== 'string')))) throw new Error('survey_git.ts --json 형식이 아니다')
+    if (
+      !Array.isArray(loaded) ||
+      loaded.some(
+        (r) =>
+          r === null ||
+          typeof r !== 'object' ||
+          !('repo' in r) ||
+          !('base' in r) ||
+          !('branches' in r) ||
+          typeof r.repo !== 'string' ||
+          typeof r.base !== 'string' ||
+          !Array.isArray(r.branches) ||
+          r.branches.some(
+            (b: unknown) =>
+              b === null || typeof b !== 'object' || typeof (b as Json).name !== 'string' || ((b as Json).tip !== undefined && (b as Json).tip !== null && typeof (b as Json).tip !== 'string'),
+          ),
+      )
+    )
+      throw new Error('survey_git.ts --json 형식이 아니다')
     survey = loaded
   } catch (error) {
     write(2, `입력을 읽을 수 없다: ${(error as Error).message}\n`)
@@ -154,7 +176,12 @@ export function main(argv: string[]): number {
   }
 
   write(1, apply ? '## 실행\n' : '## dry-run (변경 없음, 실제 삭제는 --apply)\n')
-  const results = run(survey, only, apply, pairs?.map((p) => p.pair!))
+  const results = run(
+    survey,
+    only,
+    apply,
+    pairs?.map((p) => p.pair!),
+  )
   for (const r of results) write(1, `${rstrip(`[${r.status}] ${r.repo}  ${r.branch}  ${r.detail}`)}\n`)
   const counts = new Map<string, number>()
   for (const r of results) counts.set(r.status, (counts.get(r.status) ?? 0) + 1)

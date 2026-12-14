@@ -12,15 +12,21 @@ import { machineDir } from '../machine/machine.ts'
 //   같은 저장소의 기록이거나 오래된 기록이면 보낸다. 같은 저장소의 되풀이 억제는 호출한 쪽의 기록이 맡는다. 보내지 못하면 기록을 지운다.
 export const NOTICE_PEER_SEC = 600
 let noticeOwner: string | null = null
-export function setNoticeOwner(owner: string | null): void { noticeOwner = owner }
+export function setNoticeOwner(owner: string | null): void {
+  noticeOwner = owner
+}
 function claim(run: string, kind: string, text: string, owner: string, repo?: string): { peer: boolean; file: string } {
-  const hash = createHash('sha1').update(`${run}\0${kind}\0${text}${repo ? `\0${repo}` : ''}`).digest('hex')
+  const hash = createHash('sha1')
+    .update(`${run}\0${kind}\0${text}${repo ? `\0${repo}` : ''}`)
+    .digest('hex')
   const file = join(machineDir(), 'run-notices', run.replace(/[^A-Za-z0-9_.-]/g, '_'), hash)
   try {
     if (existsSync(file) && Date.now() - statSync(file).mtimeMs < NOTICE_PEER_SEC * 1000 && readFileSync(file, 'utf8') !== owner) return { peer: true, file }
     mkdirSync(join(file, '..'), { recursive: true })
     writeFileSync(file, owner)
-  } catch { /* 기록을 못 쓰면 중복 억제 없이 보낸다. 알림을 잃는 쪽이 더 나쁘다 */ }
+  } catch {
+    /* 기록을 못 쓰면 중복 억제 없이 보낸다. 알림을 잃는 쪽이 더 나쁘다 */
+  }
   return { peer: false, file }
 }
 
@@ -42,12 +48,29 @@ export function noticeOutcome(sent: NoticeDelivery): NoticeResult {
 
 // options.source 는 payload 의 source 다. 기본 orch-loop 이고 요청 메시지(lib/coordinator/requests.ts)는 orch-request 를 준다. options.extra 는 payload 에 더할 칸이다
 // 확정 실패와 미확인 모두 중복 억제 기록을 지운다. 미확인을 보낸 것으로 보면 다른 저장소가 재전송을 건너뛴다.
-export function notifyRun(run: string, kind: string, text: string, pr: number | null = null, options: { subject?: string; repo?: string; source?: string; extra?: Record<string, unknown> } = {}): NoticeResult {
+export function notifyRun(
+  run: string,
+  kind: string,
+  text: string,
+  pr: number | null = null,
+  options: { subject?: string; repo?: string; source?: string; extra?: Record<string, unknown> } = {},
+): NoticeResult {
   const mine = noticeOwner ? claim(run, kind, text, noticeOwner, options.repo) : null
   if (mine?.peer) return { ok: true, id: 'peer' }
-  const args = ['orchestration', 'send', '--to', `run:${run}`, '--type', 'status',
-    '--subject', options.subject ?? `${kind} ${text.replace(/\s+/g, ' ').slice(0, 80)}`, '--body', text,
-    '--payload', JSON.stringify({ source: options.source ?? 'orch-loop', kind, pr, ...(options.repo ? { repo: options.repo } : {}), ...options.extra })]
+  const args = [
+    'orchestration',
+    'send',
+    '--to',
+    `run:${run}`,
+    '--type',
+    'status',
+    '--subject',
+    options.subject ?? `${kind} ${text.replace(/\s+/g, ' ').slice(0, 80)}`,
+    '--body',
+    text,
+    '--payload',
+    JSON.stringify({ source: options.source ?? 'orch-loop', kind, pr, ...(options.repo ? { repo: options.repo } : {}), ...options.extra }),
+  ]
   let sent = orcaJson<Json>([...args, '--from', `run:${run}`])
   if (!sent.ok && sent.error.includes('consumer_fenced')) sent = orcaJson<Json>(args)
   const outcome = noticeOutcome(sent)

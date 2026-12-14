@@ -72,8 +72,25 @@ export type Readiness = { reasons: Reason[]; notes: string[]; summary: string; b
 
 // 값을 읽는 순서. core 가 여럿을 달라고 하면 이 순서로 앞의 것부터 하나씩 읽는다
 export const READ_ORDER: readonly FactName[] = [
-  'checks', 'threads', 'mergeable', 'reviewRollup', 'reviewQuota', 'inheritedReviewQuota', 'reviewQuotaConfirmed', 'receipts', 'body', 'integrationFiles', 'acceptedCommits', 'newPlanDirs',
-  'files', 'baseMigrations', 'privateWords', 'holdBody', 'specHold', 'boardItems', 'issueLink',
+  'checks',
+  'threads',
+  'mergeable',
+  'reviewRollup',
+  'reviewQuota',
+  'inheritedReviewQuota',
+  'reviewQuotaConfirmed',
+  'receipts',
+  'body',
+  'integrationFiles',
+  'acceptedCommits',
+  'newPlanDirs',
+  'files',
+  'baseMigrations',
+  'privateWords',
+  'holdBody',
+  'specHold',
+  'boardItems',
+  'issueLink',
 ]
 
 type PrFile = { filename: string; previous_filename: string | null; status: string | null }
@@ -92,24 +109,39 @@ const git = (...args: string[]): RunResult => run(['git', ...args], { timeoutMs:
 export function declinedAnswer(records: Record<string, unknown>[], coordinator: string, url: string, decision: DeclinedBotDecision): string | null {
   const run = `run:${decision.run}`
   const question = records.find((row) => row.id === decision.question)
-  if (!question || question.type !== 'question' || question.run_id !== decision.run ||
-    recipientOf(question) !== run || (threadOf(question) && threadOf(question) !== decision.question) || !isUserDecision(question)) return null
-  const text = String(payloadOf(question).question || question.body || '').trim().split(/\r?\n/)
-  if (text[0] !== `결정: ${url} 봇 지적 ${decision.finding} 처리` ||
-    !text.some((line) => /^- 반영하지 않음:\s*\S/.test(line))) return null
+  if (
+    !question ||
+    question.type !== 'question' ||
+    question.run_id !== decision.run ||
+    recipientOf(question) !== run ||
+    (threadOf(question) && threadOf(question) !== decision.question) ||
+    !isUserDecision(question)
+  )
+    return null
+  const text = String(payloadOf(question).question || question.body || '')
+    .trim()
+    .split(/\r?\n/)
+  if (text[0] !== `결정: ${url} 봇 지적 ${decision.finding} 처리` || !text.some((line) => /^- 반영하지 않음:\s*\S/.test(line))) return null
   const sender = senderOf(question)
   const dispatch = dispatchOf(question)
   if (!sender || sender === run || sender === coordinator || typeof question.sequence !== 'number') return null
   const after = question.sequence
-  const answer = records.filter((row) => {
-    const from = senderOf(row)
-    const to = recipientOf(row)
-    return row.run_id === decision.run && row.type === 'status' && threadOf(row) === decision.question &&
-      (from === run || from === coordinator) && (to === sender || (dispatch && to === `dispatch:${dispatch}`)) &&
-      typeof row.sequence === 'number' && row.sequence > after
-  }).sort((a, b) => Number(b.sequence) - Number(a.sequence))[0]
-  return typeof answer?.id === 'string' && /^msg_[a-zA-Z0-9]+$/.test(answer.id) &&
-    typeof answer.body === 'string' && withoutFollowUpTurn(answer.body) === '반영하지 않음' ? answer.id : null
+  const answer = records
+    .filter((row) => {
+      const from = senderOf(row)
+      const to = recipientOf(row)
+      return (
+        row.run_id === decision.run &&
+        row.type === 'status' &&
+        threadOf(row) === decision.question &&
+        (from === run || from === coordinator) &&
+        (to === sender || (dispatch && to === `dispatch:${dispatch}`)) &&
+        typeof row.sequence === 'number' &&
+        row.sequence > after
+      )
+    })
+    .sort((a, b) => Number(b.sequence) - Number(a.sequence))[0]
+  return typeof answer?.id === 'string' && /^msg_[a-zA-Z0-9]+$/.test(answer.id) && typeof answer.body === 'string' && withoutFollowUpTurn(answer.body) === '반영하지 않음' ? answer.id : null
 }
 
 function readDecisionRun(id: string): { coordinator: string; messages: Record<string, unknown>[] } | null {
@@ -188,8 +220,7 @@ function reviewActionsIds(host: string, slug: string, row: Record<string, unknow
 
 // 행 가운데 한도로 실패한 체크의 이름과 초기화 시각. 같은 이름의 실패 행 모두에 근거가 필요하다.
 export function readReviewQuotaDetail(cwd: string, host: string, slug: string, rows: readonly Record<string, unknown>[]): { names: string[]; resets: string[] } {
-  const failed = rows.filter((row) =>
-    FAILED_CONCLUSIONS.includes(String(row.conclusion ?? '')) || FAILED_STATES.includes(String(row.state ?? row.status ?? '')))
+  const failed = rows.filter((row) => FAILED_CONCLUSIONS.includes(String(row.conclusion ?? '')) || FAILED_STATES.includes(String(row.state ?? row.status ?? '')))
   const byName = new Map<string, Record<string, unknown>[]>()
   const jobsByRun = new Map<number, Record<string, unknown>[]>()
   for (const row of failed) {
@@ -217,8 +248,7 @@ export function readReviewQuotaDetail(cwd: string, host: string, slug: string, r
     const ids = reviewActionsIds(host, slug, row)
     const name = checkName(row)
     if (!ids || ids.job === null || !name) return [own]
-    const replacement = [...statuses].find(([candidate, status]) => name === `${checkName(candidate)}-run` &&
-      status.run > ids.run && status.reads.every((got) => got.hit))?.[1]
+    const replacement = [...statuses].find(([candidate, status]) => name === `${checkName(candidate)}-run` && status.run > ids.run && status.reads.every((got) => got.hit))?.[1]
     if (!replacement) return [own]
     const readWorkflowId = (run: number): number | undefined => {
       const got = github().checks.run({ host, slug }, run, { cwd })
@@ -241,11 +271,17 @@ export function readReviewQuotaDetail(cwd: string, host: string, slug: string, r
 
 function failedReviewRunJobs(cwd: string, host: string, slug: string, run: number, check: string): Record<string, unknown>[] {
   const got = github().checks.runJobs({ host, slug }, run, { cwd })
-  const data = got.ok ? got.value as { jobs?: unknown; total_count?: number } | null : null
+  const data = got.ok ? (got.value as { jobs?: unknown; total_count?: number } | null) : null
   if (!data || !Array.isArray(data.jobs) || (data.total_count ?? 0) > data.jobs.length) return []
-  return data.jobs.filter((row) => isObject(row) && [check, `${check}-run`].includes(String(row.name)) &&
-    row.conclusion === 'failure' && typeof row.html_url === 'string' &&
-    reviewActionsIds(host, slug, { detailsUrl: row.html_url })?.run === run)
+  return data.jobs
+    .filter(
+      (row) =>
+        isObject(row) &&
+        [check, `${check}-run`].includes(String(row.name)) &&
+        row.conclusion === 'failure' &&
+        typeof row.html_url === 'string' &&
+        reviewActionsIds(host, slug, { detailsUrl: row.html_url })?.run === run,
+    )
     .map((row) => ({ detailsUrl: row.html_url }))
 }
 
@@ -260,14 +296,16 @@ function quotaStillActive(reset: string, recorded: string, now: number): boolean
   if (!match || !Number.isFinite(stamp) || stamp > now) return false
   const [, monthName, dayText, hourText, minuteText, meridiem, timeZone] = match
   const month = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(monthName.toLowerCase())
-  const day = Number(dayText), hour = Number(hourText), minute = Number(minuteText ?? 0)
+  const day = Number(dayText),
+    hour = Number(hourText),
+    minute = Number(minuteText ?? 0)
   if (month < 0 || day < 1 || day > 31 || hour < 1 || hour > 12 || minute > 59) return false
   try {
     const time = new Intl.DateTimeFormat('sv-SE', { timeZone, dateStyle: 'short', timeStyle: 'medium' })
     const local = (ms: number) => Date.parse(`${time.format(ms).replace(' ', 'T')}Z`)
     const from = local(stamp)
     const year = new Date(from).getUTCFullYear()
-    const resetHour = hour % 12 + (meridiem.toLowerCase() === 'pm' ? 12 : 0)
+    const resetHour = (hour % 12) + (meridiem.toLowerCase() === 'pm' ? 12 : 0)
     let until = Date.UTC(year, month, day, resetHour, minute)
     if (until < from && month === 0 && new Date(from).getUTCMonth() === 11) until = Date.UTC(year + 1, month, day, resetHour, minute)
     return new Date(until).getUTCDate() === day && until > from && until - from <= 7 * 24 * 60 * 60 * 1000 && local(now) < until
@@ -282,7 +320,7 @@ function inheritedReviewQuota(c: ReadContext): Fact<Facts['inheritedReviewQuota'
   const cwd = c.read.ghRepo ?? target.repo
   const remaining = new Set(missingReviewChecks(c.snapshot.facts, c.policy))
   const got = github().pulls.view(target.number, 'commits,headRefOid', { cwd })
-  const pr = got.ok ? got.value as { commits?: unknown; headRefOid?: unknown } | null : null
+  const pr = got.ok ? (got.value as { commits?: unknown; headRefOid?: unknown } | null) : null
   if (typeof pr?.headRefOid !== 'string' || !Array.isArray(pr.commits)) return fail('이전 커밋의 리뷰 상태 조회 실패')
   const head = pr.headRefOid
   if (head !== target.head) return { ok: true, value: [], head }
@@ -313,9 +351,7 @@ export function readReadinessBoard(repo: string): Fact<Facts['boardItems']> {
   try {
     return { ok: true, value: readBoard(file).filter(isObject) }
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT'
-      ? { ok: true, value: [] }
-      : fail(`보드를 읽지 못했다: ${oneLine((error as Error).message)}`)
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { ok: true, value: [] } : fail(`보드를 읽지 못했다: ${oneLine((error as Error).message)}`)
   }
 }
 
@@ -340,15 +376,15 @@ async function field(c: ReadContext, jsonField: string, jq: string): Promise<str
 function changedFiles(c: ReadContext): PrFile[] | null {
   if (c.files !== undefined) return c.files
   const apiFiles = apiChangedFiles(c)
-  if (apiFiles === null) return c.files = null
-  if (apiFiles.length < GITHUB_PR_FILES_MAX) return c.files = apiFiles
+  if (apiFiles === null) return (c.files = null)
+  if (apiFiles.length < GITHUB_PR_FILES_MAX) return (c.files = apiFiles)
   // pulls files 는 3000개에서 잘린다. 같은 목록을 계획 폴더, 통합 테스트, 마이그레이션 검사가 쓴다.
   const full = diffChangedFiles(c)
   if (full === null) {
     c.filesCapped = true
-    return c.files = null
+    return (c.files = null)
   }
-  return c.files = full
+  return (c.files = full)
 }
 
 function apiChangedFiles(c: ReadContext): PrFile[] | null {
@@ -356,9 +392,16 @@ function apiChangedFiles(c: ReadContext): PrFile[] | null {
   if (!done.ok) return null
   {
     const files = done.value as unknown[]
-    if (!files.every((file) => isObject(file) && typeof file.filename === 'string' &&
-      (file.previous_filename === null || typeof file.previous_filename === 'string') &&
-      (file.status === null || typeof file.status === 'string'))) return null
+    if (
+      !files.every(
+        (file) =>
+          isObject(file) &&
+          typeof file.filename === 'string' &&
+          (file.previous_filename === null || typeof file.previous_filename === 'string') &&
+          (file.status === null || typeof file.status === 'string'),
+      )
+    )
+      return null
     return files as PrFile[]
   }
 }
@@ -377,7 +420,10 @@ async function planCandidates(repo: string, files: PrFile[]): Promise<string[]> 
   if (added.length === 0) return []
   // 루프와 config 같은 진입점은 계획 경로를 읽지 않으므로 plan 번들을 시작할 때 불러오지 않는다.
   const { planFolderCandidates } = await import('../../../../plan/scripts/plan_folders.ts')
-  return planFolderCandidates(mainCheckout(repo), added.map((file) => file.filename))
+  return planFolderCandidates(
+    mainCheckout(repo),
+    added.map((file) => file.filename),
+  )
 }
 
 // 단일 브랜치 clone 이어도 origin/BASE 가 갱신되도록 대상 ref 를 명시한다
@@ -451,8 +497,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     if (!snapshot.ok) return fail(snapshot.wait)
     const marker = reviewCapConfirmMarker(target.head)
     const canConfirm = repoWriter(target.repo, reviewTarget)
-    return { ok: true, value: snapshot.data.comments.some((comment) => comment.author?.__typename === 'User' &&
-      comment.body.includes(marker) && canConfirm(comment.author.login)), head: target.head }
+    return { ok: true, value: snapshot.data.comments.some((comment) => comment.author?.__typename === 'User' && comment.body.includes(marker) && canConfirm(comment.author.login)), head: target.head }
   },
   // 조회 실패는 ok: false, 봇이 남긴 거절은 rejected 값이다
   async receipts(c) {
@@ -463,7 +508,11 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const snapshot = loadBotReviewSnapshot(c.target.repo, target, c.target.head, decisions.length > 0)
     if (!snapshot.ok) return fail(snapshot.wait, snapshot.wait)
     const notes: string[] = []
-    const { allowed, missing } = declinedFindingIds(snapshot.data, bots, decisions.map((decision) => decision.finding))
+    const { allowed, missing } = declinedFindingIds(
+      snapshot.data,
+      bots,
+      decisions.map((decision) => decision.finding),
+    )
     if (missing.length > 0) return fail(`이 PR 에서 반영하지 않기로 한 봇 지적을 확인할 수 없다: ${missing.join(', ')}`)
     const runs = new Map<string, ReturnType<typeof readDecisionRun>>()
     for (const decision of decisions) {
@@ -482,7 +531,11 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const counted = reviewRounds(snapshot.data, bots, maxRounds, allowed)
     if (ack && counted.capped) notes.push(reviewCapAckLine(target.number, ack))
     else if (counted.rounds > counted.limit) notes.push(reviewCapExceededLine(target.number, counted.rounds, counted.limit))
-    const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots, allowed, maxRounds, Boolean(ack), { onCap: c.policy.review?.onCap, pr: target.number, canConfirm: repoWriter(c.target.repo, target) })
+    const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots, allowed, maxRounds, Boolean(ack), {
+      onCap: c.policy.review?.onCap,
+      pr: target.number,
+      canConfirm: repoWriter(c.target.repo, target),
+    })
     if (judged.ok && judged.receipts.some((note) => note.capConfirmed)) notes.push(reviewCapAckLine(target.number, `코디네이터 확인 댓글(${c.target.head.slice(0, 8)})`))
     const value = judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait }
     return { ok: true, value: notes.length > 0 ? { ...value, notes } : value }
@@ -497,8 +550,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   integrationFiles(c) {
     const files = changedFiles(c)
     if (c.filesCapped) return fail(PLAN_FILES_ERROR)
-    return files === null ? fail('통합 테스트 대상 파일 조회 실패')
-      : { ok: true, value: files.flatMap((file) => file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]) }
+    return files === null ? fail('통합 테스트 대상 파일 조회 실패') : { ok: true, value: files.flatMap((file) => (file.previous_filename ? [file.filename, file.previous_filename] : [file.filename])) }
   },
   async newPlanDirs(c) {
     const files = changedFiles(c)
@@ -518,8 +570,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   // 통합 테스트 기록의 커밋은 그 뒤에 base 만 합친 merge, 계획 폴더 삭제, 규칙의 paths 밖 변경만 있으면 받는다
   acceptedCommits(c) {
     const rules = c.policy.integrationRules
-    const accepted = acceptedCandidates(c.snapshot, c.policy).filter((commit) =>
-      fetchPrRefs(c.target) && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base, { rules }))
+    const accepted = acceptedCandidates(c.snapshot, c.policy).filter((commit) => fetchPrRefs(c.target) && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base, { rules }))
     return { ok: true, value: accepted }
   },
   // gh pr view 의 files 는 100개까지다. 그 개수면 completePullFiles 가 나머지를 다시 읽는다.
@@ -648,8 +699,7 @@ async function readFact(name: FactName, c: ReadContext): Promise<Fact<unknown>> 
 export async function checkReadiness(target: PrTarget, ask: ReadinessAsk, read: ReadOptions = {}): Promise<Readiness> {
   const policy = readinessPolicy(target.repo, read)
   const snapshot: ReadinessSnapshot = {
-    pr: { number: target.number, head: target.head, base: target.base, branch: target.branch, draft: target.draft,
-      repository: `${target.host}/${target.slug}`.toLowerCase() },
+    pr: { number: target.number, head: target.head, base: target.base, branch: target.branch, draft: target.draft, repository: `${target.host}/${target.slug}`.toLowerCase() },
     facts: {},
   }
   const c: ReadContext = { target, ask, read, policy, snapshot }

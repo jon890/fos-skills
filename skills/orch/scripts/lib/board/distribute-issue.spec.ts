@@ -90,7 +90,11 @@ test('비공개이고 다른 사람이 소유한 저장소에는 만들지 않�
 })
 
 test('이미 이슈가 있는 항목은 새로 만들지 않고 맡음과 기록만 맞춘다', () => {
-  const f = issueFixture({ config: {}, items: [{ id: 'feat-a', title: '기능 A', status: 'wait', feature: FOLDER, issue: URL1 }], gh: { issues: { [`${SLUG}#1`]: { title: '기능 A', comments: [], assignees: [], state: 'open' } } } })
+  const f = issueFixture({
+    config: {},
+    items: [{ id: 'feat-a', title: '기능 A', status: 'wait', feature: FOLDER, issue: URL1 }],
+    gh: { issues: { [`${SLUG}#1`]: { title: '기능 A', comments: [], assignees: [], state: 'open' } } },
+  })
   const done = ensure(f)
   assert.equal(done.ok, true, done.lines.join('\n'))
   assert.equal(done.issue, URL1)
@@ -101,7 +105,11 @@ test('이미 이슈가 있는 항목은 새로 만들지 않고 맡음과 기록
 
 test('보드에 다른 저장소의 이슈가 적혀 있으면 그 이슈에 맡음 댓글을 달지 않고 실패로 돌려준다', () => {
   const other = 'https://github.com/acme/internal/issues/1'
-  const f = issueFixture({ config: {}, items: [{ id: 'feat-a', title: '기능 A', status: 'wait', feature: FOLDER, issue: other }], gh: { issues: { 'acme/internal#1': { title: '남의 이슈', comments: [], assignees: [], state: 'open' } } } })
+  const f = issueFixture({
+    config: {},
+    items: [{ id: 'feat-a', title: '기능 A', status: 'wait', feature: FOLDER, issue: other }],
+    gh: { issues: { 'acme/internal#1': { title: '남의 이슈', comments: [], assignees: [], state: 'open' } } },
+  })
   const done = ensure(f)
   assert.equal(done.ok, false)
   assert.match(done.lines.join('\n'), /이슈 저장소\(acme\/internal\)가 기능 폴더 저장소/)

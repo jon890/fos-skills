@@ -7,7 +7,29 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { SCRIPT, tmp, repo, env, spawned, pidAlive, orca, alive, legacyRun, orchFile, write, config, loop, once, jsonl, argsOf, loopState, fakeLoop, otherProcess, failingPs, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
+import {
+  SCRIPT,
+  tmp,
+  repo,
+  env,
+  spawned,
+  pidAlive,
+  orca,
+  alive,
+  legacyRun,
+  orchFile,
+  write,
+  config,
+  loop,
+  once,
+  jsonl,
+  argsOf,
+  loopState,
+  fakeLoop,
+  otherProcess,
+  failingPs,
+  useLoopHarness,
+} from '../../tests/fixtures/orch-loop-harness.ts'
 import type { Json } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
@@ -45,10 +67,12 @@ describe('--start, --status, --stop', () => {
     assert.equal(taken.code, 0, taken.stdout + taken.stderr)
     assert.match(taken.stdout, /^MAIN-TAKEN r2 from=r1$/m)
     assert.equal(pidAlive(old), false)
-    const notice = jsonl(join(tmp, 'orca-calls.jsonl')).map((argv) => argv as unknown as string[]).find((argv) => {
-      const payload = argv.indexOf('--payload')
-      return argv[1] === 'send' && argv.includes('run:r1') && payload !== -1 && JSON.parse(argv[payload + 1]).kind === 'MAIN-TAKEN'
-    })
+    const notice = jsonl(join(tmp, 'orca-calls.jsonl'))
+      .map((argv) => argv as unknown as string[])
+      .find((argv) => {
+        const payload = argv.indexOf('--payload')
+        return argv[1] === 'send' && argv.includes('run:r1') && payload !== -1 && JSON.parse(argv[payload + 1]).kind === 'MAIN-TAKEN'
+      })
     assert.ok(notice, '앞 메인에게 알리지 않았다')
     assert.match(notice[notice.indexOf('--body') + 1], /사용자가 넘기라고 했다/)
     assert.equal(loop(['--run', 'r2', '--stop'], { FAKE_ORCA_CALLER: 'r2' }).code, 0)
@@ -111,7 +135,11 @@ describe('--start, --status, --stop', () => {
     const started = loop(['--run', 'r1', '--start'])
     const pid = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])
     // 다른 저장소의 코디네이터가 doctor 안내를 복사해 돌린 경우(2026-11-27): 묶이지 않은 세션과 다른 Run 의 세션
-    for (const [args, caller, shown] of [[['--stop', '--all'], '', '-'], [['--stop', '--all'], 'other', 'other'], [['--run', 'r1', '--stop'], 'other', 'other']] as const) {
+    for (const [args, caller, shown] of [
+      [['--stop', '--all'], '', '-'],
+      [['--stop', '--all'], 'other', 'other'],
+      [['--run', 'r1', '--stop'], 'other', 'other'],
+    ] as const) {
       const r = loop([...args], { FAKE_ORCA_CALLER: caller })
       assert.equal(r.code, 5, r.stdout + r.stderr)
       assert.match(r.stdout, new RegExp(`^LOOP-STOP-FOREIGN ${pid} runs=r1 caller=${shown}$`, 'm'))
@@ -121,7 +149,14 @@ describe('--start, --status, --stop', () => {
     }
     // 짧은 출력에도 알리는 명령이 판정 줄로 남는다
     const brief = loop(['--stop', '--all'], { FAKE_ORCA_CALLER: '', ORCH_OUTPUT: 'short' })
-    assert.deepEqual(brief.stdout.trim().split('\n').map((line) => line.split(' ')[0]), ['LOOP-STOP-FOREIGN', 'LOOP-STOP-NOTIFY'], brief.stdout)
+    assert.deepEqual(
+      brief.stdout
+        .trim()
+        .split('\n')
+        .map((line) => line.split(' ')[0]),
+      ['LOOP-STOP-FOREIGN', 'LOOP-STOP-NOTIFY'],
+      brief.stdout,
+    )
     // Run 없는 세션은 request send 를 부르지 못하므로 그 Run 에 바로 보내는 명령이다
     assert.match(brief.stdout, /^LOOP-STOP-NOTIFY orca orchestration send --to '?run:r1'? --type status /m, brief.stdout)
     // 그 Run 에 묶인 세션은 멈춘다

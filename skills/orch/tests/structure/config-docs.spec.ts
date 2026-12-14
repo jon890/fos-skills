@@ -31,9 +31,12 @@ test('공통 지시서는 worker 의 설정 변경 명령 호출을 금지한다
 
 test('마무리와 정리의 키는 문서 표에 모두 있고 타입을 설명한다', () => {
   const overlay = read('../../references/overlay.md').split('## 마무리 설정 파일')[1].split('```json')[0]
-  for (const [section, keys] of [['finish', FINISH_KEYS], ['cleanup', CLEANUP_KEYS]] as const) {
-    const lines = overlay.split('\n').filter(line => line.startsWith(`| \`${section}\` |`))
-    const documented = lines.flatMap(line => [...line.split('|')[2].matchAll(/`([a-z_]+)`/g)].map(match => match[1]))
+  for (const [section, keys] of [
+    ['finish', FINISH_KEYS],
+    ['cleanup', CLEANUP_KEYS],
+  ] as const) {
+    const lines = overlay.split('\n').filter((line) => line.startsWith(`| \`${section}\` |`))
+    const documented = lines.flatMap((line) => [...line.split('|')[2].matchAll(/`([a-z_]+)`/g)].map((match) => match[1]))
     assert.deepEqual([...new Set(documented)].sort(), [...keys].sort(), section)
     for (const line of lines) assert.match(line, /문자열|참거짓|유한한 수/, line)
   }

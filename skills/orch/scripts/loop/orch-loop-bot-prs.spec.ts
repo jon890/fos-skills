@@ -165,7 +165,12 @@ function once(extra: NodeJS.ProcessEnv = {}): string {
 }
 
 function jsonl(file: string): Json[] {
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line) as Json) : []
+  return existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => line.trim())
+        .map((line) => JSON.parse(line) as Json)
+    : []
 }
 
 function events(kind: string): Json[] {
@@ -206,13 +211,7 @@ async function finished(n = 1): Promise<string[]> {
 
 describe('봇 PR 을 머지 큐에 넣기', () => {
   test('after_min 을 넘긴 봇 PR 만 머지 큐에 넣고 코디네이터에게 한 번 알린다. 덜 오래된 PR, draft, 다른 작성자, 다른 브랜치는 넣지 않는다', async () => {
-    github([
-      pr(7),
-      pr(8, { createdAt: minutesAgo(10) }),
-      pr(9, { isDraft: true }),
-      pr(10, { author: { login: 'someone' } }),
-      pr(11, { headRefName: 'feat-x' }),
-    ])
+    github([pr(7), pr(8, { createdAt: minutesAgo(10) }), pr(9, { isDraft: true }), pr(10, { author: { login: 'someone' } }), pr(11, { headRefName: 'feat-x' })])
     const output = once()
     const args = await finished()
     assert.deepEqual(args, ['--repo', repo, '--run', RUN, '--continue-on-hold', '7~'], output)
@@ -261,7 +260,10 @@ describe('봇 PR 을 머지 큐에 넣기', () => {
     assert.match(once(), /BOT-PR-WAIT #7 queue\.auto_review 가 없어 넣지 않는다/)
     assert.deepEqual(queueCalls(), [])
     const errors = events('WATCH-ERROR').map((row) => String(row.text))
-    assert.ok(errors.some((text) => text.includes('queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다')), JSON.stringify(errors))
+    assert.ok(
+      errors.some((text) => text.includes('queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다')),
+      JSON.stringify(errors),
+    )
   })
 
   test('queue.bot_prs 가 없으면 오래 열린 봇 PR 도 넣지 않는다', () => {

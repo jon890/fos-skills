@@ -16,8 +16,18 @@ describe('포트 고르기', () => {
   test('withGitHub 밖이면 gh 구현, 안이면 준 포트를 쓴다', async () => {
     assert.equal(github(), ghPort)
     const memory = new MemoryGitHub()
-    assert.equal(withGitHub(memory, () => github()), memory)
-    assert.equal(await withGitHub(memory, async () => { await Promise.resolve(); return github() }), memory, 'await 뒤에도 준 포트가 남아야 한다')
+    assert.equal(
+      withGitHub(memory, () => github()),
+      memory,
+    )
+    assert.equal(
+      await withGitHub(memory, async () => {
+        await Promise.resolve()
+        return github()
+      }),
+      memory,
+      'await 뒤에도 준 포트가 남아야 한다',
+    )
     assert.equal(github(), ghPort)
   })
 
@@ -46,8 +56,7 @@ describe('옛 글', () => {
     assert.equal(renderShape('.url', {}), 'null')
     assert.equal(renderShape('.mergeCommit.oid // ""', { mergeCommit: null }), '')
     assert.equal(renderShape('.mergeCommit.oid // ""', { mergeCommit: { oid: 'abc' } }), 'abc')
-    assert.equal(renderShape('{title, author: .author.login, isDraft} | tojson', { title: 't', author: { login: 'octo' }, isDraft: true }),
-      '{"title":"t","author":"octo","isDraft":true}')
+    assert.equal(renderShape('{title, author: .author.login, isDraft} | tojson', { title: 't', author: { login: 'octo' }, isDraft: true }), '{"title":"t","author":"octo","isDraft":true}')
     assert.equal(renderShape('.', { state: 'OPEN' }), '{"state":"OPEN"}')
     assert.throws(() => renderShape('.a.b', {}), /알 수 없는 PR 필드 꼴/)
   })
@@ -59,9 +68,15 @@ describe('미해결 스레드 명령의 실패', () => {
   const limited = 'gh: API rate limit already exceeded'
 
   test('재시도 모드에서 한도 오류면 gh 구현과 메모리 모델 모두 GhRateLimit 을 던진다', async () => {
-    await assert.rejects(withGhRetryableErrors(() => ghPort.pulls.unresolvedThreads(ref, pr, `echo "${limited}" >&2; exit 1`)), GhRateLimit)
+    await assert.rejects(
+      withGhRetryableErrors(() => ghPort.pulls.unresolvedThreads(ref, pr, `echo "${limited}" >&2; exit 1`)),
+      GhRateLimit,
+    )
     const memory = new MemoryGitHub().failNext('pulls.unresolvedThreads', { kind: 'exit', stderr: `${limited}\n` })
-    await assert.rejects(withGhRetryableErrors(() => memory.pulls.unresolvedThreads(ref, pr, 'echo 0')), GhRateLimit)
+    await assert.rejects(
+      withGhRetryableErrors(() => memory.pulls.unresolvedThreads(ref, pr, 'echo 0')),
+      GhRateLimit,
+    )
   })
 
   test('한도가 아닌 실패는 두 구현 모두 bash -c 명령 이름의 exit 실패다', async () => {

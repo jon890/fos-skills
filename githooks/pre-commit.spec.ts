@@ -12,8 +12,13 @@ import { copyFromRepo } from '../scripts/lib/boundary.ts'
 const INSTALL = ['node', 'githooks/install.ts']
 const FILES = [
   '.oxlintrc.json',
-  'githooks/install.ts', 'scripts/lib/is-main.ts', 'scripts/lib/skill_paths.ts', 'scripts/release/skill_changes.ts',
-  'modules/kit/py.ts', 'githooks/pre-commit', 'githooks/pre-commit.ts',
+  'githooks/install.ts',
+  'scripts/lib/is-main.ts',
+  'scripts/lib/skill_paths.ts',
+  'scripts/release/skill_changes.ts',
+  'modules/kit/py.ts',
+  'githooks/pre-commit',
+  'githooks/pre-commit.ts',
 ]
 const FRAGMENT = 'skills/example/changes/update.patch.md'
 let repo = ''
@@ -36,7 +41,9 @@ function commit() {
 }
 
 function fakeOxlint() {
-  writeFileSync(join(bin, 'oxlint'), `#!${process.execPath}
+  writeFileSync(
+    join(bin, 'oxlint'),
+    `#!${process.execPath}
 const { readFileSync } = process.getBuiltinModule('node:fs')
 const args = process.argv.slice(2)
 if (args[0] === '--version') {
@@ -50,11 +57,15 @@ if (args[0] === '--version') {
     process.exitCode = 1
   }
 }
-`, { mode: 0o755 })
+`,
+    { mode: 0o755 },
+  )
 }
 
 function fakeOxfmt() {
-  writeFileSync(join(bin, 'oxfmt'), `#!${process.execPath}
+  writeFileSync(
+    join(bin, 'oxfmt'),
+    `#!${process.execPath}
 const { readFileSync } = process.getBuiltinModule('node:fs')
 const args = process.argv.slice(2)
 if (args[0] === '--version') {
@@ -68,7 +79,9 @@ if (args[0] === '--version') {
     process.exitCode = 1
   }
 }
-`, { mode: 0o755 })
+`,
+    { mode: 0o755 },
+  )
 }
 
 describe('pre-commit 훅', () => {

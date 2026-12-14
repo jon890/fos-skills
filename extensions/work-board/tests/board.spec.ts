@@ -68,14 +68,18 @@ test('같은 id 를 동시에 만들면 먼저 쓴 항목 하나만 남는다', 
   write()
   const execute = promisify(execFile)
   const titles = ['첫 요청', '둘째 요청']
-  const results = await Promise.allSettled(titles.map(title => execute(process.execPath,
-    ['--disable-warning=ExperimentalWarning', BOARD, 'set', 'req-repo-1', 'wait', '--create-only', '--title', title, '--file', file])))
-  const winner = results.findIndex(result => result.status === 'fulfilled')
+  const results = await Promise.allSettled(
+    titles.map((title) => execute(process.execPath, ['--disable-warning=ExperimentalWarning', BOARD, 'set', 'req-repo-1', 'wait', '--create-only', '--title', title, '--file', file])),
+  )
+  const winner = results.findIndex((result) => result.status === 'fulfilled')
   assert.ok(winner >= 0)
   const loser = results[1 - winner]
   assert.equal(loser.status, 'rejected')
   assert.match(loser.reason.stderr, /이미 있는 항목이다: req-repo-1/)
-  assert.deepEqual(items().map(({ id, title }) => [id, title]), [['req-repo-1', titles[winner]]])
+  assert.deepEqual(
+    items().map(({ id, title }) => [id, title]),
+    [['req-repo-1', titles[winner]]],
+  )
 })
 
 describe('step 과 steps', () => {
@@ -255,10 +259,7 @@ describe('set', () => {
   })
 
   test('섞인 형식은 쓸 때 옮기고 객체의 done 값은 지킨다', () => {
-    write(
-      { id: 'a', status: 'doing', details: ['[x] 1 a', { text: '2 b', done: false }, { text: '3 c', done: true }, '참고'] },
-      { id: 'b', status: 'wait', next: '✓ 1 d' },
-    )
+    write({ id: 'a', status: 'doing', details: ['[x] 1 a', { text: '2 b', done: false }, { text: '3 c', done: true }, '참고'] }, { id: 'b', status: 'wait', next: '✓ 1 d' })
     let before = readFileSync(file)
     assert.ok(cli('list').stdout.split('\n')[0].endsWith('2/3 (67%)'))
     assert.deepEqual(readFileSync(file), before)
@@ -471,9 +472,12 @@ describe('기본 보드 위치', () => {
     const plain = join(tmp, 'plain')
     const home = join(tmp, 'home')
     mkdirSync(plain)
-    const set = (id: string) => spawnSync(process.execPath, [BOARD, 'set', id, 'wait'], {
-      cwd: plain, encoding: 'utf8', env: { ...process.env, HOME: home, GIT_CEILING_DIRECTORIES: tmp },
-    })
+    const set = (id: string) =>
+      spawnSync(process.execPath, [BOARD, 'set', id, 'wait'], {
+        cwd: plain,
+        encoding: 'utf8',
+        env: { ...process.env, HOME: home, GIT_CEILING_DIRECTORIES: tmp },
+      })
     assert.equal(set('new').status, 0)
     assert.ok(existsSync(join(home, '.orch/board.json')))
     rmSync(join(home, '.orch/board.json'))
@@ -510,7 +514,11 @@ describe('stepAt', () => {
   })
 
   test('step 과 mark 와 status 바꾸기는 stepAt 을 새로 남긴다 (R6)', () => {
-    const ops: BoardOp[] = [{ kind: 'step', id: 'n', number: 1 }, { kind: 'mark', id: 'n', number: 1 }, { kind: 'set', id: 'n', status: 'wait' }]
+    const ops: BoardOp[] = [
+      { kind: 'step', id: 'n', number: 1 },
+      { kind: 'mark', id: 'n', number: 1 },
+      { kind: 'set', id: 'n', status: 'wait' },
+    ]
     for (const op of ops) {
       write({ id: 'n', status: 'doing', next: rows(['1. a', false], ['2. b', false]), stepAt: OLD })
       ok(op)
@@ -634,8 +642,7 @@ test('feature-advance 는 더할 단계를 맡은 열린 줄이 있으면 줄을
 })
 
 test('clear-done 은 worker 의 남은 기능 단계 번호를 맞춘다', () => {
-  write({ id: 'a', status: 'doing', details: rows(['1. 기능 spec', true], ['2. 기능 technical-design', false]),
-    workers: [{ worktree: 'wt', 'feature-steps': '1,2' }] })
+  write({ id: 'a', status: 'doing', details: rows(['1. 기능 spec', true], ['2. 기능 technical-design', false]), workers: [{ worktree: 'wt', 'feature-steps': '1,2' }] })
   ok({ kind: 'clear-done', id: 'a' })
   assert.deepEqual(item('a').workers, [{ worktree: 'wt', 'feature-steps': '1' }])
   assert.deepEqual(item('a').details, rows(['1. 기능 technical-design', false]))

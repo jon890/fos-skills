@@ -173,11 +173,24 @@ describe('spec-lint 검사', () => {
     const previous = { ...codex, model: 'gpt-6.1-sol' }
     const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
     mkdirSync(join(records, '.orch', 'state'), { recursive: true })
-    const record = (pr: number, worker: typeof codex, hours: number) => ({ version: 1, recorded_at: ago(pr), repo: 'test/a', pr,
-      branch: `f/${pr}`, outcome: 'merged', merged_at: ago(pr), closed_at: null, task_row: 'impl-planned', tokens_reader: 2, tokens_source: 'session', tokens,
-      minutes_waiting_user_to_end: 0, dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: 'codex', effective: worker, opened_pr: true, tokens }] })
-    const rows = [1, 2, 3, 4, 5, 6].flatMap(pr => [record(pr, codex, 2), record(pr + 6, previous, 1)])
-    writeFileSync(join(records, '.orch', 'state', 'routing-log.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n')
+    const record = (pr: number, worker: typeof codex, hours: number) => ({
+      version: 1,
+      recorded_at: ago(pr),
+      repo: 'test/a',
+      pr,
+      branch: `f/${pr}`,
+      outcome: 'merged',
+      merged_at: ago(pr),
+      closed_at: null,
+      task_row: 'impl-planned',
+      tokens_reader: 2,
+      tokens_source: 'session',
+      tokens,
+      minutes_waiting_user_to_end: 0,
+      dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: 'codex', effective: worker, opened_pr: true, tokens }],
+    })
+    const rows = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, codex, 2), record(pr + 6, previous, 1)])
+    writeFileSync(join(records, '.orch', 'state', 'routing-log.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
     env.ORCH_DASHBOARD_REPOS = records
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--repo', tmp, '--name', 'x', '--', ...CLAUDE])
@@ -276,7 +289,10 @@ describe('spec-lint 검사', () => {
     assert.match(shown, /spec-mine\.md:4: 제목/)
     assert.doesNotMatch(shown, /spec-other|spec-common/)
     assert.match(shown, /spec-lint: 그 밖 경고 2건\(orch spec lint \/tmp\/spec-mine\.md 로 전부 본다\)/)
-    const blocked = lintLaunchLines([{ kind: '보드', blocking: true, file: 'other.md', line: 1, text: '없다' }, warn('mine.md', 2, '제목', '짧다'), warn('common.md', 1, '공통', '낡음')], '/repo/mine.md')
+    const blocked = lintLaunchLines(
+      [{ kind: '보드', blocking: true, file: 'other.md', line: 1, text: '없다' }, warn('mine.md', 2, '제목', '짧다'), warn('common.md', 1, '공통', '낡음')],
+      '/repo/mine.md',
+    )
     assert.match(blocked, /^other\.md:1: 보드: 없다/m)
     assert.match(blocked, /mine\.md:2: 제목/)
     assert.match(blocked, /그 밖 경고 1건\(orch spec lint \/repo\/mine\.md 로 전부 본다\)/)
@@ -351,10 +367,14 @@ describe('spec-lint 검사', () => {
     const second = join(tmp, 'spec-second.md')
     for (const file of [first, second]) writeFileSync(file, '# 앞\n담당: `shared.txt`\n')
     writeFileSync(spec, '# 리뷰\n허락: push 는 허락했다.\n브랜치: `feat/x`\n## 할 일\n루프 없이: 테스트 지시서다\n')
-    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, tasks: [
-      { id: 't1', status: 'running', spec: first },
-      { id: 't2', status: 'running', spec: second },
-    ] })
+    state({
+      next_ids: ['ctx_1'],
+      dispatches: { ctx_1: shown('input_accepted') },
+      tasks: [
+        { id: 't1', status: 'running', spec: first },
+        { id: 't2', status: 'running', spec: second },
+      ],
+    })
     const r = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
     assert.match(r.stderr, /spec-lint: 그 밖 경고 \d+건\(orch spec lint .*spec\.md 로 전부 본다\)/)
@@ -372,9 +392,7 @@ describe('spec-lint 검사', () => {
     const target = '# 일\n허락: push 는 허락했다.\n브랜치: `feat/x`\n## 할 일\n루프 없이: 테스트 지시서다\n'
     writeFileSync(other, '# 앞\n' + oldPath)
     writeFileSync(spec, target)
-    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, tasks: [
-      { id: 't1', status: 'running', spec: other },
-    ] })
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, tasks: [{ id: 't1', status: 'running', spec: other }] })
 
     const args = ['--repo', proj, '--name', 'x', '--', ...CLAUDE]
     const allowed = launch(args)
@@ -481,16 +499,36 @@ describe('spec-lint 검사', () => {
     test('PR 줄이 있는 기능 항목에 구현 worker 를 띄우면 붙은 PR 줄을 출력한다', () => {
       const row = (id: string, number: number, name: string, after: string[] = []) => ({ id, number, name, requirements: [], after, status: after.length ? '차례 전' : '계획 전', prs: [] })
       mkdirSync(join(proj, '.omc'), { recursive: true })
-      writeFileSync(join(proj, '.omc', 'board.json'), JSON.stringify({ items: [{ id: 'feat-a', title: '기능', status: 'doing', feature: 'docs/features/a', 'feature-repo': realpathSync(proj),
-        details: [{ text: '1. 기능 technical-design', done: true }], 'pr-rows': [row('r1', 1, '저장'), row('r2', 2, '화면', ['r1'])] }] }))
+      writeFileSync(
+        join(proj, '.omc', 'board.json'),
+        JSON.stringify({
+          items: [
+            {
+              id: 'feat-a',
+              title: '기능',
+              status: 'doing',
+              feature: 'docs/features/a',
+              'feature-repo': realpathSync(proj),
+              details: [{ text: '1. 기능 technical-design', done: true }],
+              'pr-rows': [row('r1', 1, '저장'), row('r2', 2, '화면', ['r1'])],
+            },
+          ],
+        }),
+      )
       // 번호를 정하지 않으면 가장 앞 미머지 줄에 붙고 그 줄이 출력에 보인다
-      writeFileSync(spec, '# 일\n허락: push 는 허락했다.\n보드 항목 id: feat-a\n기능 단계: implementation 1/2\n브랜치: `feat/x`\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md). plan 부터 한다\n')
+      writeFileSync(
+        spec,
+        '# 일\n허락: push 는 허락했다.\n보드 항목 id: feat-a\n기능 단계: implementation 1/2\n브랜치: `feat/x`\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md). plan 부터 한다\n',
+      )
       const r = launch(['--repo', proj, '--name', 'x', '--base', 'main', '--', ...CLAUDE])
       assert.equal(r.code, 0, both(r))
       assert.match(r.stdout, /^BOARD-PR-ROW feat-a PR1 저장$/m)
       // 없는 줄 번호는 워크트리를 만들기 전에 막는다
       resetLog()
-      writeFileSync(spec, '# 일\n허락: push 는 허락했다.\n보드 항목 id: feat-a\n기능 단계: implementation 2/2\nPR 줄: 9\n브랜치: `feat/y`\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md). plan 부터 한다\n')
+      writeFileSync(
+        spec,
+        '# 일\n허락: push 는 허락했다.\n보드 항목 id: feat-a\n기능 단계: implementation 2/2\nPR 줄: 9\n브랜치: `feat/y`\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md). plan 부터 한다\n',
+      )
       const none = launch(['--repo', proj, '--name', 'y', '--base', 'main', '--', ...CLAUDE])
       assert.equal(none.code, 5, both(none))
       assert.match(none.stderr, /보드: 항목 feat-a 에 PR 줄 9 가 없다\. 있는 줄: 1 저장, 2 화면/)
@@ -524,13 +562,22 @@ describe('spec-lint 검사', () => {
       writeFileSync(spec, `${head}보드 항목 id: fix-typo\n\n## 할 일\n루프 없이: 오타만 고친다\n`)
       const given = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
       assert.equal(given.code, 0, both(given))
-      assert.deepEqual(JSON.parse(readFileSync(board, 'utf8')).items.map((item: { id: string }) => item.id), ['fix-typo'])
+      assert.deepEqual(
+        JSON.parse(readFileSync(board, 'utf8')).items.map((item: { id: string }) => item.id),
+        ['fix-typo'],
+      )
     })
   })
 })
 
 describe('같은 항목의 정리가 도는 동안 단계가 맞지 않으면 기다린다', () => {
-  const STAGE: Finding = { kind: '보드', blocking: true, file: 'spec.md', line: 5, text: '항목 feature-a 의 다음 단계는 technical-design 인데 지시서는 implementation 1/1 부터 시작한다. 같은 항목의 정리(finish)가 끝났는지 확인한다' }
+  const STAGE: Finding = {
+    kind: '보드',
+    blocking: true,
+    file: 'spec.md',
+    line: 5,
+    text: '항목 feature-a 의 다음 단계는 technical-design 인데 지시서는 implementation 1/1 부터 시작한다. 같은 항목의 정리(finish)가 끝났는지 확인한다',
+  }
 
   function localEnv(): void {
     delete env.ORCA_ENVIRONMENT
@@ -612,8 +659,20 @@ describe('같은 항목의 정리가 도는 동안 단계가 맞지 않으면 �
     finishPid(proj, '289', String(process.pid))
     stageLint([STAGE])
     recordHistory(proj, {
-      dispatch: 'ctx_old', task: 'task_1', terminal: 'term_old', worktree, branch: 'feat/a', run: null,
-      at: '2026-11-05T00:00:00Z', title: '이전 작업', row: 'impl-planned', agent: 'claude', model: 'm', effort: null, retry_of: null, spec,
+      dispatch: 'ctx_old',
+      task: 'task_1',
+      terminal: 'term_old',
+      worktree,
+      branch: 'feat/a',
+      run: null,
+      at: '2026-11-05T00:00:00Z',
+      title: '이전 작업',
+      row: 'impl-planned',
+      agent: 'claude',
+      model: 'm',
+      effort: null,
+      retry_of: null,
+      spec,
     })
     state({ next_ids: ['ctx_1'] })
     const r = launch(['--repo', proj, '--task', 'task_1', '--preflight', '--', ...CLAUDE])
@@ -668,7 +727,13 @@ describe('같은 항목의 정리가 도는 동안 단계가 맞지 않으면 �
     assert.equal(itemFinishRunning(proj, specPath, ''), true)
 
     clear()
-    writeItem({ id: 'feature-a', workers: [{ worktree: 'wt', pr: 300 }, { worktree: 'other', pr: 'nope' }] })
+    writeItem({
+      id: 'feature-a',
+      workers: [
+        { worktree: 'wt', pr: 300 },
+        { worktree: 'other', pr: 'nope' },
+      ],
+    })
     mark('300', alive)
     assert.equal(itemFinishRunning(proj, specPath, ''), true)
 
@@ -757,7 +822,10 @@ describe('한국어 커밋 검사 걸기', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
   })
 
-  for (const [name, agent] of [['claude', CLAUDE], ['codex', CODEX]] as const) {
+  for (const [name, agent] of [
+    ['claude', CLAUDE],
+    ['codex', CODEX],
+  ] as const) {
     test(`${name} 로 띄워도 그 워크트리에만 훅 폴더를 걸고 진행 줄을 낸다`, () => {
       const r = launch(['--worktree', wt, '--', ...agent])
       assert.equal(r.code, 0, both(r))
@@ -844,9 +912,14 @@ describe('짧은 출력', () => {
     env.ORCH_OUTPUT = 'short'
     const r = launch(['--worktree', worktree, '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    const out = r.stdout.trim().split('\n').filter(line => !line.startsWith('USAGE-UNKNOWN '))
+    const out = r.stdout
+      .trim()
+      .split('\n')
+      .filter((line) => !line.startsWith('USAGE-UNKNOWN '))
     assert.equal(out.length, 2, r.stdout)
-    assert.deepEqual(JSON.parse(out[0].slice('LAUNCH-EFFECTIVE '.length)), { candidateOverride: { row: 'impl-planned', agent: 'claude', model: 'm', effort: '기본', reason: '실행 경로 테스트용 가짜 모델' } })
+    assert.deepEqual(JSON.parse(out[0].slice('LAUNCH-EFFECTIVE '.length)), {
+      candidateOverride: { row: 'impl-planned', agent: 'claude', model: 'm', effort: '기본', reason: '실행 경로 테스트용 가짜 모델' },
+    })
     assert.match(out[1], new RegExp(`^LAUNCHED ctx_1 \\S+ ${worktree.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))
   })
 
@@ -922,15 +995,19 @@ describe('CLI 와 함수 진입점 대응', () => {
   }
 })
 
-
 describe('실제 spec-lint의 CLI와 함수 판정 대응', () => {
-  for (const example of [{ name: '막음', code: 5 }, { name: '경로 경고', code: 0 }]) {
+  for (const example of [
+    { name: '막음', code: 5 },
+    { name: '경로 경고', code: 0 },
+  ]) {
     test(`${example.name}의 launch 출력·종료·상태·호출 기록이 같다`, () => {
       assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', worktree], { env }).status, 0)
       assert.equal(spawnSync('git', ['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'], { env }).status, 0)
       delete env[FAKE_LINT_ENV]
-      writeFileSync(spec, '# 일\n허락: push는 허락했다.\n브랜치: `feat/x`\n## 할 일\n' +
-        (example.code === 5 ? '화면에 취소 단추를 더한다\n' : '루프 없이: 테스트 지시서다\n`src/not-found.ts`를 만든다\n'))
+      writeFileSync(
+        spec,
+        '# 일\n허락: push는 허락했다.\n브랜치: `feat/x`\n## 할 일\n' + (example.code === 5 ? '화면에 취소 단추를 더한다\n' : '루프 없이: 테스트 지시서다\n`src/not-found.ts`를 만든다\n'),
+      )
       const args = ['--worktree', worktree, '--watch', '0', '--', ...CLAUDE]
       const values = { next_ids: ['ctx_spec'], dispatches: { ctx_spec: shown('input_accepted') } }
       state(values)
@@ -1003,7 +1080,6 @@ describe('번호 미리 잡기', () => {
     assert.equal(lines('orca orchestration worker-start').length, 0)
   })
 })
-
 
 test('메인이 아닌 Run 의 이유 있는 띄우기는 알림 뒤 dispatch 기록에도 이유를 남긴다', () => {
   const entries = join(worktree, '.orch', 'state', 'loop-runs')
@@ -1144,7 +1220,10 @@ describe('--repo 를 저장소 루트로 풀기', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, repos: [{ path: proj, displayName: 'fos-assistant' }] })
     const r = launch(['--repo', 'fos-assistant', '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.ok(lines('make ').some((line) => line.includes(`--repo ${proj} `)), lines('make ').join('\n'))
+    assert.ok(
+      lines('make ').some((line) => line.includes(`--repo ${proj} `)),
+      lines('make ').join('\n'),
+    )
     assert.equal(existsSync(join(process.cwd(), 'fos-assistant')), false)
   })
 
@@ -1164,7 +1243,12 @@ describe('--repo 를 저장소 루트로 풀기', () => {
     const two = join(tmp, 'elsewhere', 'dup')
     mkdirSync(two, { recursive: true })
     spawnSync('git', ['init', '-q', '-b', 'main', two], { env })
-    state({ repos: [{ path: one, displayName: 'dup' }, { path: two, displayName: 'dup' }] })
+    state({
+      repos: [
+        { path: one, displayName: 'dup' },
+        { path: two, displayName: 'dup' },
+      ],
+    })
     const r = launch(['--repo', 'dup', '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 2, both(r))
     assert.match(both(r), /이름의 Orca 저장소가 여럿이다/)

@@ -49,20 +49,23 @@ function lint(t: TestContext, head: string[]) {
   const env = { ...process.env, ...GIT_ISOLATION }
   assert.equal(spawnSync('git', ['init', '-q', folder], { env, encoding: 'utf8' }).status, 0)
   const file = join(folder, 'plan.md')
-  writeFileSync(file, [
-    '# 계획 단계',
-    '브랜치: `plan/sample`',
-    '보드 항목: 새로',
-    'worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: 검사 표본이다.',
-    ...head,
-    '## 할 일',
-    '루프를 쓴다(스펙: 새로 쓴다)',
-    '',
-    '## 완료 기준',
-    '',
-    '- worker_done 첫 줄을 `완료:` 로 쓰고 계획 경로를 적는다.',
-    '',
-  ].join('\n'))
+  writeFileSync(
+    file,
+    [
+      '# 계획 단계',
+      '브랜치: `plan/sample`',
+      '보드 항목: 새로',
+      'worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: 검사 표본이다.',
+      ...head,
+      '## 할 일',
+      '루프를 쓴다(스펙: 새로 쓴다)',
+      '',
+      '## 완료 기준',
+      '',
+      '- worker_done 첫 줄을 `완료:` 로 쓰고 계획 경로를 적는다.',
+      '',
+    ].join('\n'),
+  )
   return spawnSync(process.execPath, [lintScript, '--repo', folder, file], { env, encoding: 'utf8' })
 }
 
@@ -81,7 +84,13 @@ const steps = (item: BoardItem) => stepSource(item)[1]
 const opts = { id: 'f', newSpec: false, hasDesign: true, adopts }
 
 test('설계 머지 뒤 [ask] 구현 줄이 있거나 단계 줄 없이 설계가 있으면 plan 지시서를 받는다', () => {
-  const asked: BoardItem = { id: 'f', details: [{ text: '1. 기능 technical-design', done: true }, { text: '2. [ask] 기능 implementation 1/1', done: false }] }
+  const asked: BoardItem = {
+    id: 'f',
+    details: [
+      { text: '1. 기능 technical-design', done: true },
+      { text: '2. [ask] 기능 implementation 1/1', done: false },
+    ],
+  }
   assert.equal(startStageProblem(steps(asked), { name: 'plan' }, opts), null)
   assert.equal(startStageProblem([], { name: 'plan' }, opts), null)
   // 설계가 아직 끝나지 않았으면 막는다
@@ -105,8 +114,15 @@ function board(t: TestContext, details: { text: string; done: boolean }[]) {
   return { apply, item, texts: () => (item().details as { text: string; done: boolean }[]).map((line) => `${line.done ? '✓' : ' '} ${line.text}`) }
 }
 
-const add = (worktree: string, featureStages: string[], extra: Partial<Extract<BoardOp, { kind: 'worker-add' }>> = {}): BoardOp =>
-  ({ kind: 'worker-add', id: 'f', role: 'follow', fields: { worktree, branch: `b-${worktree}` }, dispatch: `d-${worktree}`, featureStages, ...extra })
+const add = (worktree: string, featureStages: string[], extra: Partial<Extract<BoardOp, { kind: 'worker-add' }>> = {}): BoardOp => ({
+  kind: 'worker-add',
+  id: 'f',
+  role: 'follow',
+  fields: { worktree, branch: `b-${worktree}` },
+  dispatch: `d-${worktree}`,
+  featureStages,
+  ...extra,
+})
 
 test('코디네이터가 먼저 적은 같은 단계 줄이 있으면 띄울 때 새 줄을 더하지 않고, 기다리던 [ask] 줄은 지운다', (t) => {
   const b = board(t, [
@@ -135,8 +151,7 @@ test('plan worker 는 [ask] 구현 줄 옆에 plan 줄을 더하고, 완료 보�
   const lines = (b.item().details as { text: string; done: boolean }[]).map((line, i) => ({ ...line, number: i + 1 }))
   const plan = advanceLines(lines, [lines[2]], [{ name: 'plan' }])
   assert.deepEqual({ done: plan.done, add: plan.add, status: plan.status }, { done: [3], add: null, status: 'doing' })
-  b.apply({ kind: 'worker-end', id: 'f', result: 'done', dispatch: 'd-plan' },
-    { kind: 'feature-advance', id: 'f', status: plan.status, done: plan.done.join(','), report: 'd-plan', guard: {} })
+  b.apply({ kind: 'worker-end', id: 'f', result: 'done', dispatch: 'd-plan' }, { kind: 'feature-advance', id: 'f', status: plan.status, done: plan.done.join(','), report: 'd-plan', guard: {} })
   assert.deepEqual(b.texts(), ['✓ 1. 기능 technical-design', '  2. [ask] 기능 implementation 1/1', '✓ 3. 기능 plan'])
 })
 

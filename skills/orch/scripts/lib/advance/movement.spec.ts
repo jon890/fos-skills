@@ -149,7 +149,10 @@ describe('워크트리 움직임', () => {
     const env = { ...process.env, GIT_CEILING_DIRECTORIES: tmp, GIT_COMMITTER_DATE: '2026-11-02T11:00:00Z', GIT_AUTHOR_DATE: '2026-11-02T11:00:00Z' }
     const repo = join(tmp, 'repo')
     mkdirSync(repo)
-    for (const args of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'init']]) {
+    for (const args of [
+      ['init', '-q'],
+      ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'init'],
+    ]) {
       assert.equal(spawnSync('git', args, { cwd: repo, env }).status, 0)
     }
     assert.equal(lastCommitMs(repo), Date.parse('2026-11-02T11:00:00Z'))
@@ -194,10 +197,13 @@ describe('collectWorkers', () => {
       now: NOW,
       waiting: (_run, r) => (r.dispatchId === 'd3' ? '질문의 답을 기다린다' : null),
     })
-    assert.deepEqual(got.verdicts.map((v) => [v.dispatch, v.reason, v.idleMin, v.waiting]), [
-      ['d1', 'idle', 45, null],
-      ['d3', null, null, '질문의 답을 기다린다'],
-    ])
+    assert.deepEqual(
+      got.verdicts.map((v) => [v.dispatch, v.reason, v.idleMin, v.waiting]),
+      [
+        ['d1', 'idle', 45, null],
+        ['d3', null, null, '질문의 답을 기다린다'],
+      ],
+    )
     assert.deepEqual([...got.read], ['A'])
     assert.deepEqual([...got.errors], [['B', 'offline']])
     assert.deepEqual([...got.live], [path])
@@ -215,7 +221,15 @@ describe('stalledStages', () => {
       }
     }
   })
-  const item = (id: string, extra: Json): Json => ({ id, status: 'doing', details: [{ text: '구현', done: true }, { text: '평가 결과 확인', done: false }], ...extra })
+  const item = (id: string, extra: Json): Json => ({
+    id,
+    status: 'doing',
+    details: [
+      { text: '구현', done: true },
+      { text: '평가 결과 확인', done: false },
+    ],
+    ...extra,
+  })
   const none = () => false
 
   test('doing 항목의 worktree 나 branch 에 살아 있는 worker 가 없으면 끝나지 않은 첫 단계를 낸다', () => {
@@ -249,7 +263,15 @@ describe('stalledStages', () => {
   })
 
   test('pendingStep 은 done 이 아닌 첫 글이고, 없으면 null 이다', () => {
-    assert.equal(pendingStep({ details: [{ text: ' ', done: false }, { text: '다음', done: false }] }), '다음')
+    assert.equal(
+      pendingStep({
+        details: [
+          { text: ' ', done: false },
+          { text: '다음', done: false },
+        ],
+      }),
+      '다음',
+    )
     assert.equal(pendingStep({ details: 'x' }), null)
   })
 })
@@ -259,13 +281,19 @@ describe('알림 기록', () => {
     const getState = () => 'same'
     const read = new Set(['A'])
     const first = idleNotices({}, [verdict('d1', 'idle', NOW)], read, getState)
-    assert.deepEqual(first.nudge.map((v) => v.dispatch), ['d1'])
+    assert.deepEqual(
+      first.nudge.map((v) => v.dispatch),
+      ['d1'],
+    )
     const answered = idleNotices(first.records, [verdict('d1', null, NOW + MIN)], read, getState)
     const previous = readRecords(JSON.parse(JSON.stringify({ workers: answered.records }))).workers
     const idle = [verdict('d1', 'idle', NOW + MIN)]
     const notified = idleNotices(previous, idle, read, getState)
     assert.deepEqual(notified.nudge, [])
-    assert.deepEqual(notified.fire.map((v) => v.dispatch), ['d1'])
+    assert.deepEqual(
+      notified.fire.map((v) => v.dispatch),
+      ['d1'],
+    )
     const again = idleNotices(notified.records, [verdict('d1', 'idle', NOW + 2 * MIN)], read, getState)
     assert.deepEqual(again.nudge, [])
     assert.deepEqual(again.fire, [])
@@ -277,7 +305,10 @@ describe('알림 기록', () => {
     const read = new Set(['A'])
     const first = idleNotices({}, idle, read, () => 'before')
     const changed = idleNotices(first.records, idle, read, () => 'after')
-    assert.deepEqual(changed.nudge.map((v) => v.dispatch), ['d1'])
+    assert.deepEqual(
+      changed.nudge.map((v) => v.dispatch),
+      ['d1'],
+    )
     assert.deepEqual(changed.fire, [])
   })
 
@@ -313,25 +344,33 @@ describe('알림 기록', () => {
 
   test('idle 은 첫 멈춤에 재촉만 하고 그대로면 다음에 알린다. exited 와 옛 기록은 바로 알리거나 다시 알리지 않는다', () => {
     const first = idleNotices({}, [verdict('d1', 'idle', NOW - 40 * MIN)], new Set(['A']))
-    assert.deepEqual(first.nudge.map((v) => v.dispatch), ['d1'])
+    assert.deepEqual(
+      first.nudge.map((v) => v.dispatch),
+      ['d1'],
+    )
     assert.deepEqual(first.fire, [])
     assert.deepEqual([first.records.d1.nudged, first.records.d1.fired], [true, false])
     const same = idleNotices(first.records, [verdict('d1', 'idle', NOW - 40 * MIN)], new Set(['A']))
     assert.deepEqual(same.nudge, [])
-    assert.deepEqual(same.fire.map((v) => v.dispatch), ['d1'])
+    assert.deepEqual(
+      same.fire.map((v) => v.dispatch),
+      ['d1'],
+    )
     assert.equal(same.records.d1.fired, true)
     assert.deepEqual(idleNotices(same.records, [verdict('d1', 'idle', NOW - 40 * MIN)], new Set(['A'])).fire, [])
     const exited = idleNotices(same.records, [verdict('d1', 'exited', NOW - 40 * MIN)], new Set(['A']))
     assert.deepEqual(exited.nudge, [])
-    assert.deepEqual(exited.fire.map((v) => v.reason), ['exited'])
-    const moved = idleNotices(same.records, [verdict('d1', 'idle', NOW - 31 * MIN)], new Set(['A']))
-    assert.deepEqual(moved.nudge.map((v) => v.dispatch), ['d1'])
-    assert.deepEqual(moved.fire, [])
-    const legacy = idleNotices(
-      { d1: { run: 'A', reason: 'idle', movedAt: NOW - 40 * MIN } },
-      [verdict('d1', 'idle', NOW - 40 * MIN)],
-      new Set(['A']),
+    assert.deepEqual(
+      exited.fire.map((v) => v.reason),
+      ['exited'],
     )
+    const moved = idleNotices(same.records, [verdict('d1', 'idle', NOW - 31 * MIN)], new Set(['A']))
+    assert.deepEqual(
+      moved.nudge.map((v) => v.dispatch),
+      ['d1'],
+    )
+    assert.deepEqual(moved.fire, [])
+    const legacy = idleNotices({ d1: { run: 'A', reason: 'idle', movedAt: NOW - 40 * MIN } }, [verdict('d1', 'idle', NOW - 40 * MIN)], new Set(['A']))
     assert.deepEqual(legacy.nudge, [])
     assert.deepEqual(legacy.fire, [])
   })
@@ -347,7 +386,10 @@ describe('알림 기록', () => {
     const seen = stageNotices({}, [stage], NOW, 30)
     assert.deepEqual(seen.fire, [])
     const later = stageNotices(seen.records, [stage], NOW + 30 * MIN, 30)
-    assert.deepEqual(later.fire.map((s) => [s.id, s.minutes]), [['a', 30]])
+    assert.deepEqual(
+      later.fire.map((s) => [s.id, s.minutes]),
+      [['a', 30]],
+    )
     assert.deepEqual(stageNotices(later.records, [stage], NOW + 90 * MIN, 30).fire, [])
     const changed = stageNotices(later.records, [{ ...stage, step: '배포 확인' }], NOW + 90 * MIN, 30)
     assert.deepEqual(changed.fire, [])
@@ -379,11 +421,16 @@ describe('알림 기록', () => {
   })
 })
 
-
 describe('자동 진행 표시의 멈춘 단계', () => {
   const base = { id: 'a', status: 'doing', worktree: 'wt', details: [{ text: '참고: 단계 아님' }, { text: '2. 다음', done: false }] }
-  const judge = (mark: 'auto' | 'ask' | 'wait' | null, launches: Array<{ dispatch: string; branch: string | null }> = [],
-    extra: Json = {}, openPrs: StageOptions['openPrs'] = [], autoAdvance = true, dispatches = new Set<string>()) => {
+  const judge = (
+    mark: 'auto' | 'ask' | 'wait' | null,
+    launches: Array<{ dispatch: string; branch: string | null }> = [],
+    extra: Json = {},
+    openPrs: StageOptions['openPrs'] = [],
+    autoAdvance = true,
+    dispatches = new Set<string>(),
+  ) => {
     const options: StageOptions = { autoAdvance, steps: new Map([['a', { mark, step: '2. 다음', launches }]]), openPrs, dispatches }
     return stalledStages([{ ...base, ...extra }], new Set(), new Map(), () => false, options)
   }
@@ -401,9 +448,7 @@ describe('자동 진행 표시의 멈춘 단계', () => {
   })
   test('실행한 auto 는 연결 필드가 비어도 doing 과 wait 에서 찾고 dispatch·PR·모름은 보류한다', () => {
     const launches = [{ dispatch: 'd', branch: 'feat/a' }]
-    for (const status of ['doing', 'wait']) assert.deepEqual(judge('auto', launches, { worktree: '', status }), [
-      { id: 'a', step: '2. 다음', worktree: null, branch: null },
-    ])
+    for (const status of ['doing', 'wait']) assert.deepEqual(judge('auto', launches, { worktree: '', status }), [{ id: 'a', step: '2. 다음', worktree: null, branch: null }])
     assert.equal(judge('auto', launches, {}, null).length, 0)
     assert.equal(judge('auto', launches, {}, [], true, new Set(['d'])).length, 0)
     assert.equal(judge('auto', launches, {}, [{ number: '7', branch: 'feat/a' }]).length, 0)

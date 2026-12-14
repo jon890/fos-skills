@@ -97,12 +97,7 @@ describe('block-background-wait', () => {
     const manifest = JSON.parse(readFileSync(PLUGIN, 'utf8'))
     assert.ok(manifest.hooks.includes('./skills/orch/hooks/hooks.json'), JSON.stringify(manifest.hooks))
     const entries = JSON.parse(readFileSync(HOOKS_JSON, 'utf8')).hooks.PreToolUse
-    const commands: string[] = entries
-      .filter((e: { matcher: string }) => e.matcher === 'Bash')
-      .flatMap((e: { hooks: { command: string }[] }) => e.hooks.map((h) => h.command))
-    assert.ok(
-      commands.includes('node --disable-warning=ExperimentalWarning "${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-background-wait.ts"'),
-      commands.join('\n'),
-    )
+    const commands: string[] = entries.filter((e: { matcher: string }) => e.matcher === 'Bash').flatMap((e: { hooks: { command: string }[] }) => e.hooks.map((h) => h.command))
+    assert.ok(commands.includes('node --disable-warning=ExperimentalWarning "${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-background-wait.ts"'), commands.join('\n'))
   })
 })

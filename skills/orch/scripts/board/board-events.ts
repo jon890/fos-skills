@@ -11,19 +11,37 @@ const USAGE = '사용법: orch board events [--json] [--repo <폴더>] [--board 
 function main(argv: string[]): number {
   let values
   try {
-    values = parseArgs({ args: argv, allowPositionals: false, options: {
-      json: { type: 'boolean' }, repo: { type: 'string' }, board: { type: 'string' }, run: { type: 'string' }, help: { type: 'boolean', short: 'h' },
-    } }).values
+    values = parseArgs({
+      args: argv,
+      allowPositionals: false,
+      options: {
+        json: { type: 'boolean' },
+        repo: { type: 'string' },
+        board: { type: 'string' },
+        run: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    }).values
   } catch (e) {
     process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
     return 2
   }
-  if (values.help) { console.log(USAGE); return 0 }
+  if (values.help) {
+    console.log(USAGE)
+    return 0
+  }
   const run = values.run
   let found
-  try { found = unreflectedEvents(values.repo ?? process.cwd(), { board: values.board, messages: run ? () => completionMessages(run) : undefined, onError: (text) => process.stderr.write(`${text}\n`) }) }
-  catch (e) { process.stderr.write(`사건을 읽지 못했다: ${(e as Error).message}\n`); return 1 }
-  if (values.json) { console.log(JSON.stringify(found)); return 0 }
+  try {
+    found = unreflectedEvents(values.repo ?? process.cwd(), { board: values.board, messages: run ? () => completionMessages(run) : undefined, onError: (text) => process.stderr.write(`${text}\n`) })
+  } catch (e) {
+    process.stderr.write(`사건을 읽지 못했다: ${(e as Error).message}\n`)
+    return 1
+  }
+  if (values.json) {
+    console.log(JSON.stringify(found))
+    return 0
+  }
   console.log(found.length ? found.map((event) => `BOARD-EVENT ${event.item} ${event.kind} ${event.text} → ${event.fix}`).join('\n') : 'BOARD-EVENTS-NONE')
   return 0
 }

@@ -41,15 +41,17 @@ function headerSections(text: string): string[] {
 }
 
 function hasSection(text: string, section: string): boolean {
-  return headerSections(text).some((row) => row.startsWith(section)
-    && /^(?:[:：(]|\s{2,}|$)/.test(row.slice(section.length)))
+  return headerSections(text).some((row) => row.startsWith(section) && /^(?:[:：(]|\s{2,}|$)/.test(row.slice(section.length)))
 }
 
 function headerPointerErrors(source: string, text: string, scripts: Map<string, string>): string[] {
   const errors: string[] = []
   const pointer = /(?:`([^`\s]+\.ts)`|([\w./-]+\.ts))\s+머리 주석의\s+((?:「[^」]+」)(?:\s*(?:와|과|,)\s*「[^」]+」)*)/g
   // 줄바꿈은 남겨 매치가 시작한 원래 줄을 알린다. 주석 기호만 빼야 다음 줄의 절도 읽힌다.
-  const content = text.split('\n').map((row) => row.replace(/^\s*\/\/[^\S\n]*/, '')).join('\n')
+  const content = text
+    .split('\n')
+    .map((row) => row.replace(/^\s*\/\/[^\S\n]*/, ''))
+    .join('\n')
   for (const match of content.matchAll(pointer)) {
     const line = content.slice(0, match.index).split('\n').length
     const target = match[1] ?? match[2]
@@ -80,7 +82,10 @@ describe('스크립트 폴더', () => {
 
   test('scripts 바로 아래에는 .ts 가 없고 폴더는 묶음, core, lib, handlers 뿐이다', () => {
     const entries = readdirSync(SCRIPTS)
-    assert.deepEqual(entries.filter((n) => n.endsWith('.ts')), [])
+    assert.deepEqual(
+      entries.filter((n) => n.endsWith('.ts')),
+      [],
+    )
     // 로컬 흔적(.omc, __pycache__ 등)은 빼고 본다. 에이전트 세션이 남긴 폴더가 있어도 이 규칙은 깨지지 않아야 한다.
     const dirs = entries.filter((n) => !isLocalLeftover(n) && statSync(join(SCRIPTS, n)).isDirectory()).sort()
     assert.deepEqual(dirs, [...GROUPS, 'core', 'handlers', 'lib'].sort())
@@ -113,7 +118,11 @@ describe('스크립트 폴더', () => {
       'worker/resume-exec.ts': 'worker/resume-worker.ts 가 연 새 터미널의 셸이 부르는 실행기다. 코디네이터가 직접 부르지 않는다',
     }
     // 스크립트 옆에 둔 테스트(*.spec.ts)는 진입 스크립트가 아니다
-    const found = GROUPS.flatMap((g) => readdirSync(join(SCRIPTS, g)).filter((n) => n.endsWith('.ts') && !n.endsWith('.spec.ts')).map((n) => `${g}/${n}`)).sort()
+    const found = GROUPS.flatMap((g) =>
+      readdirSync(join(SCRIPTS, g))
+        .filter((n) => n.endsWith('.ts') && !n.endsWith('.spec.ts'))
+        .map((n) => `${g}/${n}`),
+    ).sort()
     assert.deepEqual(found, [...FILES, ...Object.keys(helpers)].sort())
   })
 
@@ -164,17 +173,25 @@ describe('스크립트 폴더', () => {
 
   test('파일 맨 위 설명의 절을 가리키는 코드와 문서의 참조가 유효하다', () => {
     const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean)
-    const scripts = new Map(tracked.filter((f) => /^skills\/orch\/scripts\/.*\.ts$/.test(f))
-      .map((f) => [f, readFileSync(join(ROOT, f), 'utf8')]))
-    const sources = tracked.filter((f) => (!SKIP.some((re) => re.test(f)) || f.startsWith('docs/adr/'))
-      && (/^skills\/orch\/(?:scripts|references)\//.test(f) || f.startsWith('docs/'))
-      && /\.(?:md|ts|js|py|sh)$/.test(f))
+    const scripts = new Map(tracked.filter((f) => /^skills\/orch\/scripts\/.*\.ts$/.test(f)).map((f) => [f, readFileSync(join(ROOT, f), 'utf8')]))
+    const sources = tracked.filter(
+      (f) => (!SKIP.some((re) => re.test(f)) || f.startsWith('docs/adr/')) && (/^skills\/orch\/(?:scripts|references)\//.test(f) || f.startsWith('docs/')) && /\.(?:md|ts|js|py|sh)$/.test(f),
+    )
     const errors = sources.flatMap((f) => {
       const raw = readFileSync(join(ROOT, f), 'utf8')
       const text = f.startsWith('docs/adr/')
-        ? raw.split('\n').map((row) => row.includes('**적용 범위**') ? row : '').join('\n') : raw
+        ? raw
+            .split('\n')
+            .map((row) => (row.includes('**적용 범위**') ? row : ''))
+            .join('\n')
+        : raw
       // 스크립트에서는 주석만 본다. 문자열 입력은 참조가 아니다.
-      const comments = f.endsWith('.md') ? text : text.split('\n').map((row) => /^\s*\/\//.test(row) ? row : '').join('\n')
+      const comments = f.endsWith('.md')
+        ? text
+        : text
+            .split('\n')
+            .map((row) => (/^\s*\/\//.test(row) ? row : ''))
+            .join('\n')
       return headerPointerErrors(f, comments, scripts)
     })
     assert.deepEqual(errors, [])
@@ -186,7 +203,8 @@ describe('스크립트 폴더', () => {
       ['skills/orch/scripts/core/sample.ts', '// 옮긴 곳의 설명이다. 「사라진 절」 을 참조한다\n'],
     ])
     const source = 'skills/orch/scripts/lib/caller.ts'
-    const text = '// sample.ts 머리 주석의 「실제 절」 와 「세부 함수」\n// lib/sample.ts 머리 주석의 「사라진 절」\n// `missing.ts` 머리 주석의 「없는 절」\n// `../lib/sample.ts` 머리 주석의 「실제 절」'
+    const text =
+      '// sample.ts 머리 주석의 「실제 절」 와 「세부 함수」\n// lib/sample.ts 머리 주석의 「사라진 절」\n// `missing.ts` 머리 주석의 「없는 절」\n// `../lib/sample.ts` 머리 주석의 「실제 절」'
     assert.deepEqual(headerPointerErrors(source, text, scripts), [
       `${source}:2: lib/sample.ts 의 「사라진 절」 절을 파일 맨 위 설명에서 찾을 수 없다`,
       `${source}:3: missing.ts 의 「없는 절」 절을 파일 맨 위 설명에서 찾을 수 없다`,
@@ -200,12 +218,9 @@ describe('스크립트 폴더', () => {
     const scripts = new Map([['skills/orch/scripts/lib/sample.ts', '// 실제 절: 설명\n']])
     for (const prefix of ['// ', '']) {
       const text = `${prefix}설명\n${prefix}lib/sample.ts 머리 주석의\n${prefix}「없는 절」 와\n${prefix}「실제 절」`
-      assert.deepEqual(headerPointerErrors('docs/example.md', text, scripts), [
-        'docs/example.md:2: lib/sample.ts 의 「없는 절」 절을 파일 맨 위 설명에서 찾을 수 없다',
-      ])
+      assert.deepEqual(headerPointerErrors('docs/example.md', text, scripts), ['docs/example.md:2: lib/sample.ts 의 「없는 절」 절을 파일 맨 위 설명에서 찾을 수 없다'])
     }
   })
-
 
   test('같은 이름의 파일이 겹치면 후보 경로와 고치는 방법을 알린다', () => {
     const scripts = new Map([
@@ -218,5 +233,4 @@ describe('스크립트 폴더', () => {
     assert.deepEqual(headerPointerErrors('skills/orch/scripts/lib/caller.ts', 'sample.ts 머리 주석의 「lib 절」', scripts), [])
     assert.deepEqual(headerPointerErrors('docs/example.md', 'core/sample.ts 머리 주석의 「core 절」', scripts), [])
   })
-
 })

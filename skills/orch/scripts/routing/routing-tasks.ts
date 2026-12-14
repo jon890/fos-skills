@@ -31,39 +31,70 @@ function main(): number {
   let args: { repo?: string[]; since?: string; json?: boolean; help?: boolean }
   try {
     args = parseArgs({ args: expandArgs(process.argv.slice(2), options), options }).values
-    if (args.since && (!/^\d{4}-\d{2}-\d{2}$/.test(args.since) || !Number.isFinite(Date.parse(args.since)) || new Date(args.since).toISOString().slice(0, 10) !== args.since)) throw new Error('--since 는 YYYY-MM-DD 날짜다')
-  } catch (e) { process.stderr.write(`${USAGE}\n${(e as Error).message}\n`); return 2 }
-  if (args.help) { process.stdout.write(`${USAGE}\n`); return 0 }
-  const repos = [...new Set((args.repo ?? [process.cwd()]).map(repo => mainCheckout(real(repo))))]
+    if (args.since && (!/^\d{4}-\d{2}-\d{2}$/.test(args.since) || !Number.isFinite(Date.parse(args.since)) || new Date(args.since).toISOString().slice(0, 10) !== args.since))
+      throw new Error('--since 는 YYYY-MM-DD 날짜다')
+  } catch (e) {
+    process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
+    return 2
+  }
+  if (args.help) {
+    process.stdout.write(`${USAGE}\n`)
+    return 0
+  }
+  const repos = [...new Set((args.repo ?? [process.cwd()]).map((repo) => mainCheckout(real(repo))))]
   const warn = (e: Error) => process.stderr.write(`ROUTING-LOG-WARN ${e.message}\n`)
   const records = new Map<string, RoutingRecord>()
-  for (const repo of repos) for (const record of routingRecords(repo, warn)) {
-    if (!reportable(record)) { warn(new Error(`${join(pathOf('state', repo), 'routing-log.jsonl')}: PR ${record.pr}: 집계 필드 형식 오류`)); continue }
-    const key = JSON.stringify([record.repo, record.pr])
-    const previous = records.get(key)
-    if (!previous || previous.outcome !== 'merged' && record.outcome === 'merged') records.set(key, record)
-  }
+  for (const repo of repos)
+    for (const record of routingRecords(repo, warn)) {
+      if (!reportable(record)) {
+        warn(new Error(`${join(pathOf('state', repo), 'routing-log.jsonl')}: PR ${record.pr}: 집계 필드 형식 오류`))
+        continue
+      }
+      const key = JSON.stringify([record.repo, record.pr])
+      const previous = records.get(key)
+      if (!previous || (previous.outcome !== 'merged' && record.outcome === 'merged')) records.set(key, record)
+    }
   const prices = readModelPrices()
   const factor = codexTokenFactor(repos[0])
   const all = [...records.values()]
   const shares = limitShares(all, Object.values(combineCycles(repos.map(readLimitCycles))), prices, factor)
   const ended = (r: RoutingRecord) => r.merged_at ?? r.closed_at!
-  const rows = all.filter(r => !args.since || Date.parse(ended(r)) >= Date.parse(args.since)).sort((a, b) => Date.parse(ended(a)) - Date.parse(ended(b))).map(r => {
-    const opener = r.dispatches.find(d => d.opened_pr)!
-    const tokens = recordTokens(r, factor)
-    const cost = recordCost(r, factor, prices)
-    const share = shares.get(`${r.repo}#${r.pr}`) ?? { value: null, reason: NO_TOKENS }
-    return { repo: r.repo, pr: r.pr, outcome: r.outcome, ended: ended(r), model: canonicalModel(opener.effective?.model),
-      tokens: tokens ?? { value: null, reason: NO_TOKENS }, cost_usd: cost, limit_share_pct: share }
-  })
-  if (args.json) { process.stdout.write(`${JSON.stringify({ tasks: rows, note: COORDINATOR_NOTE }, null, 2)}\n`); return 0 }
-  const show = (v: { value: number | null; reason?: string }, digits: number) => v.value === null ? JSON.stringify(v.reason) : String(Number(v.value.toFixed(digits)))
+  const rows = all
+    .filter((r) => !args.since || Date.parse(ended(r)) >= Date.parse(args.since))
+    .sort((a, b) => Date.parse(ended(a)) - Date.parse(ended(b)))
+    .map((r) => {
+      const opener = r.dispatches.find((d) => d.opened_pr)!
+      const tokens = recordTokens(r, factor)
+      const cost = recordCost(r, factor, prices)
+      const share = shares.get(`${r.repo}#${r.pr}`) ?? { value: null, reason: NO_TOKENS }
+      return {
+        repo: r.repo,
+        pr: r.pr,
+        outcome: r.outcome,
+        ended: ended(r),
+        model: canonicalModel(opener.effective?.model),
+        tokens: tokens ?? { value: null, reason: NO_TOKENS },
+        cost_usd: cost,
+        limit_share_pct: share,
+      }
+    })
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify({ tasks: rows, note: COORDINATOR_NOTE }, null, 2)}\n`)
+    return 0
+  }
+  const show = (v: { value: number | null; reason?: string }, digits: number) => (v.value === null ? JSON.stringify(v.reason) : String(Number(v.value.toFixed(digits))))
   for (const row of rows) {
     const tokens = 'reason' in row.tokens ? JSON.stringify(row.tokens.reason) : JSON.stringify(row.tokens)
-    process.stdout.write(`ROUTING-TASK repo=${row.repo} pr=${row.pr} outcome=${row.outcome} ended=${row.ended} model=${row.model ?? '-'} tokens=${tokens} cost_usd=${show(row.cost_usd, 4)} limit_share_pct=${show(row.limit_share_pct, 3)}\n`)
+    process.stdout.write(
+      `ROUTING-TASK repo=${row.repo} pr=${row.pr} outcome=${row.outcome} ended=${row.ended} model=${row.model ?? '-'} tokens=${tokens} cost_usd=${show(row.cost_usd, 4)} limit_share_pct=${show(row.limit_share_pct, 3)}\n`,
+    )
   }
   process.stdout.write(`ROUTING-TASKS-NOTE ${COORDINATOR_NOTE}\n`)
   return 0
 }
-try { process.exitCode = main() }
-catch (e) { process.stderr.write(`ROUTING-TASKS-FAIL ${(e as Error).message}\n`); process.exitCode = 1 }
+try {
+  process.exitCode = main()
+} catch (e) {
+  process.stderr.write(`ROUTING-TASKS-FAIL ${(e as Error).message}\n`)
+  process.exitCode = 1
+}

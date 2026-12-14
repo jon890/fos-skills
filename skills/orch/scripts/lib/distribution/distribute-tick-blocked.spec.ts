@@ -13,10 +13,13 @@ import type { Mac, World } from '../../../tests/helpers/distribute-tick-world.ts
 // 스크립트를 띄우는 도우미는 파일마다 둔다. GitHub 는 메모리 모델 실행기(viaMemory)가 상태 파일로 답한다. scripts/test-runner/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
 const HANDOFF = fileURLToPath(new URL('../../board/board-handoff.ts', import.meta.url))
 const node = (mac: Mac, script: string, args: string[], extra: NodeJS.ProcessEnv = {}) =>
-  spawnSync(process.execPath, script === DRIVER ? ['--disable-warning=ExperimentalWarning', script, ...args] : viaMemory(script, ...args), { cwd: mac.repo, env: { ...mac.env, ...extra }, encoding: 'utf8' })
+  spawnSync(process.execPath, script === DRIVER ? ['--disable-warning=ExperimentalWarning', script, ...args] : viaMemory(script, ...args), {
+    cwd: mac.repo,
+    env: { ...mac.env, ...extra },
+    encoding: 'utf8',
+  })
 
 describe('기다린 기능을 다른 인스턴스로 넘긴다', () => {
-
   test('인스턴스가 상한에 차면 넘기지 않고 기다리다가, 넘긴 기능의 이슈가 닫히면 다음 기능을 넘긴다', () => {
     const w = world()
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, max: 1 }] } }))
@@ -32,7 +35,9 @@ describe('기다린 기능을 다른 인스턴스로 넘긴다', () => {
     assert.deepEqual(tick(w.a, 22).notices, [], '상한에 찬 동안 같은 이유를 다시 알리지 않는다')
     assert.equal(box(w).length, 1)
 
-    patchGh(w, (state) => { state.issues[KEY].state = 'closed' })
+    patchGh(w, (state) => {
+      state.issues[KEY].state = 'closed'
+    })
     const next = tick(w.a, 30)
     assert.deepEqual(kinds(next), ['DISTRIBUTED'])
     assert.match(next.notices[0].text, /^feat-b env-b /)
@@ -42,13 +47,20 @@ describe('기다린 기능을 다른 인스턴스로 넘긴다', () => {
 
   test('두 저장소의 루프가 같은 인스턴스를 동시에 골라도 상한을 넘겨 예약하지 않는다', async () => {
     const w = world()
-    const picks = await Promise.all(['repo-1', 'repo-2', 'repo-3', 'repo-4', 'repo-5', 'repo-6'].map((key) => new Promise<string>((resolve, reject) => {
-      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', DRIVER, 'reserve', key, 'feat-a', '2'], { env: w.a.env })
-      let out = ''
-      child.stdout.on('data', (chunk) => { out += String(chunk) })
-      child.on('error', reject)
-      child.on('close', () => resolve(out.trim()))
-    })))
+    const picks = await Promise.all(
+      ['repo-1', 'repo-2', 'repo-3', 'repo-4', 'repo-5', 'repo-6'].map(
+        (key) =>
+          new Promise<string>((resolve, reject) => {
+            const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', DRIVER, 'reserve', key, 'feat-a', '2'], { env: w.a.env })
+            let out = ''
+            child.stdout.on('data', (chunk) => {
+              out += String(chunk)
+            })
+            child.on('error', reject)
+            child.on('close', () => resolve(out.trim()))
+          }),
+      ),
+    )
     assert.deepEqual(picks.sort(), ['env-b', 'env-b', 'full', 'full', 'full', 'full'])
     assert.equal(ledger(w.a).length, 2)
   })
@@ -57,12 +69,24 @@ describe('기다린 기능을 다른 인스턴스로 넘긴다', () => {
     const w = world()
     mkdirSync(join(w.a.machine, 'distribute'), { recursive: true })
     const at = new Date(T0 - 60 * MIN).toISOString()
-    writeFileSync(join(w.a.machine, 'distribute', 'ledger.json'), JSON.stringify({ id: 'g1', rows: [
-      { instance: B.id, repo: w.b.repo, item: 'other-a', handoff: 'ho-other', recordedAt: at },
-      { instance: B.id, repo: w.b.repo, item: 'other-b', recordedAt: at },
-    ] }))
+    writeFileSync(
+      join(w.a.machine, 'distribute', 'ledger.json'),
+      JSON.stringify({
+        id: 'g1',
+        rows: [
+          { instance: B.id, repo: w.b.repo, item: 'other-a', handoff: 'ho-other', recordedAt: at },
+          { instance: B.id, repo: w.b.repo, item: 'other-b', recordedAt: at },
+        ],
+      }),
+    )
     tick(w.a, 15)
-    assert.deepEqual(ledger(w.a).map((row) => [row.item, row.endedAt ?? null]), [['other-a', null], ['other-b', null]])
+    assert.deepEqual(
+      ledger(w.a).map((row) => [row.item, row.endedAt ?? null]),
+      [
+        ['other-a', null],
+        ['other-b', null],
+      ],
+    )
   })
 
   test('죽은 프로세스가 오래전에 남긴 장부 잠금은 회수하고 예약한다', () => {
@@ -79,11 +103,43 @@ describe('기다린 기능을 다른 인스턴스로 넘긴다', () => {
 
   const refusals: Array<[string, (w: World) => void, RegExp]> = [
     ['이 맥에서 일하는 worker 가 있는 기능', (w) => setItems(w.a, [{ ...items(w.a)[0], workers: [{ worktree: join(w.root, 'none'), role: 'impl', status: 'working' }] }]), /^feat-a working /],
-    ['push 하지 않은 로컬 브랜치가 있는 기능', (w) => { gitA(w, w.a.repo, 'branch', 'feat/local'); setItems(w.a, [{ ...items(w.a)[0], branch: 'feat/local' }]) }, /^feat-a unpushed GitHub 에 feat\/local 브랜치가 없다/],
-    ['다른 인스턴스가 이슈를 맡은 기능', (w) => patchGh(w, (state) => { state.issues[KEY].comments = [{ id: 1, ...claimMarker('jon890', B) }] as never }), /^feat-a not-ours /],
-    ['이어 띄우는 요청', (w) => { writeFileSync(waitFile(w.a), JSON.stringify(waits(w.a).map((row) => ({ ...row, command: 'resume', resumeDispatch: 'ctx_1' })))) }, /^feat-a not-new /],
-    ['보드 항목을 찾지 못한 띄우기', (w) => { writeFileSync(waitFile(w.a), JSON.stringify(waits(w.a).map(({ item: _item, ...row }) => row))) }, /^w1 no-item /],
-    ['인계 준비 표시가 있는 기능', (w) => { assert.equal(node(w.a, HANDOFF, ['feat-a', '--on', B.environment, '--prepare', '--repo', w.a.repo, '--board', w.a.board]).status, 0) }, /^feat-a handoff /],
+    [
+      'push 하지 않은 로컬 브랜치가 있는 기능',
+      (w) => {
+        gitA(w, w.a.repo, 'branch', 'feat/local')
+        setItems(w.a, [{ ...items(w.a)[0], branch: 'feat/local' }])
+      },
+      /^feat-a unpushed GitHub 에 feat\/local 브랜치가 없다/,
+    ],
+    [
+      '다른 인스턴스가 이슈를 맡은 기능',
+      (w) =>
+        patchGh(w, (state) => {
+          state.issues[KEY].comments = [{ id: 1, ...claimMarker('jon890', B) }] as never
+        }),
+      /^feat-a not-ours /,
+    ],
+    [
+      '이어 띄우는 요청',
+      (w) => {
+        writeFileSync(waitFile(w.a), JSON.stringify(waits(w.a).map((row) => ({ ...row, command: 'resume', resumeDispatch: 'ctx_1' }))))
+      },
+      /^feat-a not-new /,
+    ],
+    [
+      '보드 항목을 찾지 못한 띄우기',
+      (w) => {
+        writeFileSync(waitFile(w.a), JSON.stringify(waits(w.a).map(({ item: _item, ...row }) => row)))
+      },
+      /^w1 no-item /,
+    ],
+    [
+      '인계 준비 표시가 있는 기능',
+      (w) => {
+        assert.equal(node(w.a, HANDOFF, ['feat-a', '--on', B.environment, '--prepare', '--repo', w.a.repo, '--board', w.a.board]).status, 0)
+      },
+      /^feat-a handoff /,
+    ],
     ['기능 폴더가 다른 저장소에 있는 기능', (w) => setItems(w.a, [{ ...items(w.a)[0], 'feature-repo': w.b.repo }]), /^feat-a other-repo /],
   ]
   for (const [name, arrange, expected] of refusals) {

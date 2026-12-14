@@ -17,5 +17,12 @@ export function taskFirstLine(text: string): { text: string; line: number } | nu
   let index = at + 1
   while (index < lines.length && !lines[index].trim()) index++
   const raw = index < lines.length && !/^#{1,6}\s/.test(lines[index]) ? lines[index] : ''
-  return { text: raw.trim().replace(/^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '').replaceAll('**', '').trim(), line: raw ? index + 1 : at + 1 }
+  return {
+    text: raw
+      .trim()
+      .replace(/^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
+      .replaceAll('**', '')
+      .trim(),
+    line: raw ? index + 1 : at + 1,
+  }
 }

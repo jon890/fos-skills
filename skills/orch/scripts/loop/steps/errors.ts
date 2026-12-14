@@ -22,7 +22,28 @@ import type { StepContext } from './context.ts'
 import { log, oneLine } from './shared.ts'
 
 // 저장소 공유 일의 오류 출처. 알림이 주 Run 에 가므로 키에 주 Run 을 붙인다(머리 주석의 「오류 줄 억제」)
-const SHARED_SOURCES: ReadonlySet<string> = new Set(['prs', 'board', 'ci', 'merged', 'movement', 'step-ready', 'auto-merge', 'bot-prs', 'external-prs', 'conflicts', 'refresh', 'queue-turn', 'tick', 'slow-tick', 'heavy-slot', 'review-request', 'wait-events', 'test-times', 'issues', 'distribute'])
+const SHARED_SOURCES: ReadonlySet<string> = new Set([
+  'prs',
+  'board',
+  'ci',
+  'merged',
+  'movement',
+  'step-ready',
+  'auto-merge',
+  'bot-prs',
+  'external-prs',
+  'conflicts',
+  'refresh',
+  'queue-turn',
+  'tick',
+  'slow-tick',
+  'heavy-slot',
+  'review-request',
+  'wait-events',
+  'test-times',
+  'issues',
+  'distribute',
+])
 
 // 지난 오류 키를 지운다(머리 주석의 「오류 줄 억제」). runs 는 등록된 Run, primary 는 주 Run 이다
 export function dropStaleErrors(errors: Record<string, string | null>, runs: string[], primary: string | null): void {
@@ -53,13 +74,22 @@ export function reporter(ctx: StepContext): { report: Report; errors: Record<str
     const kind = opts.kind ?? 'WATCH-ERROR'
     const text = opts.text ?? `${source}: ${reason}`
     const diagnostic = `${reason ?? ''}\n${opts.output ?? ''}`
-    const network = kind === 'WATCH-ERROR' && reason !== null && ghTickOffline() &&
+    const network =
+      kind === 'WATCH-ERROR' &&
+      reason !== null &&
+      ghTickOffline() &&
       (source === 'prs' || ghTransportError(diagnostic) || /이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다|gh .+ 종료 코드 124/.test(diagnostic))
     // 연결 장애의 전송은 틱 끝에서 호스트마다 한 번만 한다. 이 줄은 로그용이다.
     const streak = kind === 'WATCH-ERROR' && run ? watchStreak(ctx.repo, key, network ? null : reason) : false
-    if (reason === null) { errors[key] = null; return }
+    if (reason === null) {
+      errors[key] = null
+      return
+    }
     if (!opts.logged) log(`${kind} ${text}`)
-    if (network) { errors[key] = null; return }
+    if (network) {
+      errors[key] = null
+      return
+    }
     errors[key] = previous[key] === reason ? reason : null
     if (previous[key] === reason && !streak) return
     try {

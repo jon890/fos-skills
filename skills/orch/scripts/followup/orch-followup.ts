@@ -32,8 +32,12 @@ const USAGE = `사용법:
   orch followup done <PR> [--note 글] [--no-finish] [--run RUN] [--repo DIR]`
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
-  repo: { type: 'string' }, run: { type: 'string' }, note: { type: 'string' },
-  all: { type: 'boolean' }, 'no-finish': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+  repo: { type: 'string' },
+  run: { type: 'string' },
+  note: { type: 'string' },
+  all: { type: 'boolean' },
+  'no-finish': { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
 } as const
 
 function list(repo: string, all: boolean): number {
@@ -86,7 +90,9 @@ async function main(argv: string[]): Promise<number> {
 }
 
 main(process.argv.slice(2)).then(
-  (code) => { process.exitCode = code },
+  (code) => {
+    process.exitCode = code
+  },
   (e) => {
     process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
     process.exitCode = 1

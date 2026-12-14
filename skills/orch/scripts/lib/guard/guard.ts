@@ -190,6 +190,5 @@ export function main(tool: Tool, argv: string[]): number {
   }
   // 코어 gh() 에서 넘어온 shim 은 이미 측정 중이다. 핸들러의 직접 호출만 기록한다.
   if (tool !== 'gh' || process.env.ORCH_GH_BUDGET_PARENT === String(process.ppid)) return execute()
-  return budgetGh(argv, process.env.ORCH_REPO ?? process.cwd(), bin.path,
-    () => ({ code: execute(), stdout: '', stderr: '', timedOut: false }), { passthrough: true }).code
+  return budgetGh(argv, process.env.ORCH_REPO ?? process.cwd(), bin.path, () => ({ code: execute(), stdout: '', stderr: '', timedOut: false }), { passthrough: true }).code
 }

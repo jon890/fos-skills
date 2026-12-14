@@ -1,10 +1,39 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyAdd, applyCancel, applyExpire, applyUsed, checkVerdict, COMMAND_STEP_HINT, commandStepRefusal, emptyFile, formatLine, latest, parseFile, pressExpired, prune, signalMatches, validateAdd, waitedText } from './approvals.ts'
+import {
+  applyAdd,
+  applyCancel,
+  applyExpire,
+  applyUsed,
+  checkVerdict,
+  COMMAND_STEP_HINT,
+  commandStepRefusal,
+  emptyFile,
+  formatLine,
+  latest,
+  parseFile,
+  pressExpired,
+  prune,
+  signalMatches,
+  validateAdd,
+  waitedText,
+} from './approvals.ts'
 import type { AddInput, Approval, ApprovalKind, CheckFacts } from './approvals.ts'
 const now = new Date('2026-11-10T12:00:00Z')
 function input(kind: ApprovalKind = 'post'): AddInput {
-  return { id: 'demo', kind, title: '제목', run: 'R', terminal: 'term_c', preview: kind === 'command' ? null : { path: '/preview', sha256: 'hash' }, item: 'item', step: 2, then: null, real: { target: '대상', change: '변경', rollback: '복구' }, command: 'echo yes' }
+  return {
+    id: 'demo',
+    kind,
+    title: '제목',
+    run: 'R',
+    terminal: 'term_c',
+    preview: kind === 'command' ? null : { path: '/preview', sha256: 'hash' },
+    item: 'item',
+    step: 2,
+    then: null,
+    real: { target: '대상', change: '변경', rollback: '복구' },
+    command: 'echo yes',
+  }
 }
 function approved(): Approval {
   return { ...added(emptyFile()).entry, state: 'approved', closedAt: now.toISOString(), press: { action: 'approve', terminal: 'term_c', origin: 'human', at: now.toISOString(), nonce: 'nonce' } }
@@ -36,7 +65,10 @@ test('열린 대기만 바꾸고 keep-open 은 버전과 파일을 그대로 둔
   assert.equal(kept.kept, true)
   const b = added(a.file)
   assert.equal(b.replaced, true)
-  assert.deepEqual(b.file.entries.map(e => e.state), ['replaced', 'open'])
+  assert.deepEqual(
+    b.file.entries.map((e) => e.state),
+    ['replaced', 'open'],
+  )
   const done = { ...a.entry, state: 'revise' as const }
   const c = added({ seq: 1, entries: [done] })
   assert.equal(c.replaced, false)
@@ -76,10 +108,14 @@ test('check 는 상태부터 검사하고 각 거절 이유와 통과를 구분�
   const a = approved()
   assert.deepEqual(checkVerdict(a, facts()), { ok: true })
   const cases: [Approval | null, CheckFacts, string][] = [
-    [null, facts(), '기록 없음'], [{ ...a, state: 'open' }, facts(), '아직 누르지 않음'],
-    [{ ...a, state: 'used' }, facts(), '이미 사용함'], [{ ...a, state: 'revise' }, facts(), '고쳐 달라'],
-    [{ ...a, state: 'cancelled' }, facts(), '취소됨'], [a, { ...facts(), previewSha: null }, '미리보기가 바뀜'],
-    [a, { ...facts(), askedVersion: 9 }, '버전이 다름'], [a, { ...facts(), message: { found: false } }, '신호를 읽지 못함'],
+    [null, facts(), '기록 없음'],
+    [{ ...a, state: 'open' }, facts(), '아직 누르지 않음'],
+    [{ ...a, state: 'used' }, facts(), '이미 사용함'],
+    [{ ...a, state: 'revise' }, facts(), '고쳐 달라'],
+    [{ ...a, state: 'cancelled' }, facts(), '취소됨'],
+    [a, { ...facts(), previewSha: null }, '미리보기가 바뀜'],
+    [a, { ...facts(), askedVersion: 9 }, '버전이 다름'],
+    [a, { ...facts(), message: { found: false } }, '신호를 읽지 못함'],
     [a, { ...facts(), workers: { ok: false } }, '신호를 읽지 못함'],
     [a, { ...facts(), workers: { ok: true, workerHandles: new Set(['term_c']) } }, 'worker 가 보냄'],
   ]
@@ -104,13 +140,24 @@ test('신호는 nonce 와 버전을 확인하고 한 번만 쓴다', () => {
 })
 test('7일 정리는 끝난 기록에만 적용하고 출력 시간 경계를 지킨다', () => {
   const a = approved()
-  const file = { seq: 3, entries: [
-    { ...a, closedAt: '2026-11-02T12:00:00Z' },
-    { ...a, version: 2, closedAt: '2026-11-04T12:00:00Z' },
-    { ...a, version: 3, state: 'open' as const, createdAt: '2026-11-09T06:00:00Z', closedAt: null },
-  ] }
-  assert.deepEqual(prune(file, now).entries.map(e => e.version), [2, 3])
-  for (const [minutes, value] of [[59, '59분'], [61, '1시간'], [1500, '1일'], [2880, '2일']] as const) {
+  const file = {
+    seq: 3,
+    entries: [
+      { ...a, closedAt: '2026-11-02T12:00:00Z' },
+      { ...a, version: 2, closedAt: '2026-11-04T12:00:00Z' },
+      { ...a, version: 3, state: 'open' as const, createdAt: '2026-11-09T06:00:00Z', closedAt: null },
+    ],
+  }
+  assert.deepEqual(
+    prune(file, now).entries.map((e) => e.version),
+    [2, 3],
+  )
+  for (const [minutes, value] of [
+    [59, '59분'],
+    [61, '1시간'],
+    [1500, '1일'],
+    [2880, '2일'],
+  ] as const) {
     const createdAt = new Date(now.getTime() - minutes * 60000).toISOString()
     assert.equal(waitedText(createdAt, now), value)
     assert.equal(formatLine({ ...a, state: 'open', createdAt }, now, false), `APPROVAL demo post ${value} 제목`)
@@ -157,17 +204,43 @@ test('누른 지 기한이 지난 승인됨과 고쳐 달라 카드만 expired �
   const day = 86400000
   const pressedAt = (days: number) => new Date(now.getTime() - days * day).toISOString()
   const card = (version: number, state: Approval['state'], days: number): Approval => ({
-    ...approved(), id: `c${version}`, version, state, closedAt: pressedAt(days),
+    ...approved(),
+    id: `c${version}`,
+    version,
+    state,
+    closedAt: pressedAt(days),
     press: { action: state === 'revise' ? 'revise' : 'approve', terminal: null, origin: 'human', at: pressedAt(days), nonce: 'n' },
   })
-  const file = { seq: 6, entries: [card(1, 'approved', 4), card(2, 'revise', 3.1), card(3, 'approved', 0.5), card(4, 'used', 9), card(5, 'cancelled', 9), { ...card(6, 'open', 9), press: null, closedAt: null }] }
-  assert.deepEqual(file.entries.map(e => pressExpired(e, now.getTime(), 3)), [true, true, false, false, false, false])
+  const file = {
+    seq: 6,
+    entries: [card(1, 'approved', 4), card(2, 'revise', 3.1), card(3, 'approved', 0.5), card(4, 'used', 9), card(5, 'cancelled', 9), { ...card(6, 'open', 9), press: null, closedAt: null }],
+  }
+  assert.deepEqual(
+    file.entries.map((e) => pressExpired(e, now.getTime(), 3)),
+    [true, true, false, false, false, false],
+  )
   const all = applyExpire(file, now, 3)
-  assert.deepEqual(all.expired.map(e => e.id), ['c1', 'c2'])
-  assert.deepEqual(all.file.entries.map(e => [e.state, e.reason]), [['cancelled', 'expired'], ['cancelled', 'expired'], ['approved', null], ['used', null], ['cancelled', null], ['open', null]])
+  assert.deepEqual(
+    all.expired.map((e) => e.id),
+    ['c1', 'c2'],
+  )
+  assert.deepEqual(
+    all.file.entries.map((e) => [e.state, e.reason]),
+    [
+      ['cancelled', 'expired'],
+      ['cancelled', 'expired'],
+      ['approved', null],
+      ['used', null],
+      ['cancelled', null],
+      ['open', null],
+    ],
+  )
   assert.equal(all.file.entries[0].closedAt, pressedAt(4))
   const only = applyExpire(file, now, 3, new Set(['c2@2', 'c3@3']))
-  assert.deepEqual(only.expired.map(e => e.id), ['c2'])
+  assert.deepEqual(
+    only.expired.map((e) => e.id),
+    ['c2'],
+  )
   assert.equal(applyExpire(file, now, 3, new Set(['c1@9'])).expired.length, 0)
   // folder_days 가 0 이어도 누른 지 하루 안 된 카드는 닫지 않는다
   assert.equal(pressExpired(file.entries[2], now.getTime(), 0), false)

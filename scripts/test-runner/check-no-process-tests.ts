@@ -95,7 +95,9 @@ export function directReasons(source: string, path = ''): string[] {
 // 상대 경로로 import 한 파일(저장소 상대 경로). 타입만 받는 import 는 뺀다
 export function localImports(path: string, source: string): string[] {
   const dir = posix.dirname(path)
-  const specs = importsOf(source).filter(({ clause }) => clause === null || !/^\s*type\s/.test(clause)).map(({ from }) => from)
+  const specs = importsOf(source)
+    .filter(({ clause }) => clause === null || !/^\s*type\s/.test(clause))
+    .map(({ from }) => from)
   return [...new Set(specs.filter((s) => /^\.\.?\//.test(s)).map((s) => posix.normalize(posix.join(dir, s))))]
 }
 
@@ -106,7 +108,7 @@ export function findSpawning(files: SourceFile[]): Spawning {
   const deps = new Map(scanned.map((f) => [f.path, localImports(f.path, f.source).filter((dep) => isHelper(dep) && direct.has(dep))]))
   // 띄우는 도우미 집합을 더 늘지 않을 때까지 넓힌다. 도우미끼리 서로 import 해도 끝난다
   const spawning = new Set([...direct].filter(([path, reasons]) => isHelper(path) && reasons.length > 0).map(([path]) => path))
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false
     for (const [path, list] of deps) {
       if (isHelper(path) && !spawning.has(path) && list.some((dep) => spawning.has(dep))) {
@@ -125,7 +127,10 @@ export function findSpawning(files: SourceFile[]): Spawning {
 
 // 허용 목록 파일의 경로들. `#` 줄과 빈 줄은 건너뛴다
 export function parseAllowlist(text: string): string[] {
-  return text.split('\n').map((line) => line.trim()).filter((line) => line !== '' && !line.startsWith('#'))
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'))
 }
 
 export function compare(found: Spawning, allowed: string[]): Verdict {
@@ -147,7 +152,10 @@ export function render(found: Spawning, allowed: string[], verdict: Verdict): st
 // 허용 목록에서 지울 경로를 뺀 글. 주석과 순서는 그대로 둔다
 export function pruneAllowlist(text: string, stale: string[]): string {
   const drop = new Set(stale)
-  return text.split('\n').filter((line) => !drop.has(line.trim())).join('\n')
+  return text
+    .split('\n')
+    .filter((line) => !drop.has(line.trim()))
+    .join('\n')
 }
 
 // 저장소 안의 테스트 파일과 도우미. 다른 워크트리(`.git` 이 든 하위 폴더)와 SKIP_DIRS 는 건너뛴다
@@ -182,7 +190,13 @@ function main(argv: string[]): number {
   }
   const found = findSpawning(listSources(repo))
   if (json) {
-    process.stdout.write(`${JSON.stringify([...found].map(([path, reasons]) => ({ path, reasons })), null, 2)}\n`)
+    process.stdout.write(
+      `${JSON.stringify(
+        [...found].map(([path, reasons]) => ({ path, reasons })),
+        null,
+        2,
+      )}\n`,
+    )
     return 0
   }
   const listFile = join(repo, ALLOWLIST)

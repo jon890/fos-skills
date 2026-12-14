@@ -135,11 +135,55 @@ import { FIELDS, GET_FIELDS } from '../../../modules/work-board/item.ts'
 import { rowViews } from '../../../modules/work-board/pr-rows.ts'
 import { defaultBoardPath } from '../../../modules/work-board/path.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
-import { PR_LIST, PROGRESS, ROW_STAGES, STAGES, STATUSES, checkMark, checksOf, find, lineText, parseStep, progressText, stepSource, type BoardOp, type GetField, type Line } from '../../../modules/work-board/ops.ts'
+import {
+  PR_LIST,
+  PROGRESS,
+  ROW_STAGES,
+  STAGES,
+  STATUSES,
+  checkMark,
+  checksOf,
+  find,
+  lineText,
+  parseStep,
+  progressText,
+  stepSource,
+  type BoardOp,
+  type GetField,
+  type Line,
+} from '../../../modules/work-board/ops.ts'
 import { fieldOf, itemObject, itemView, readBoardOrEmpty, stepsOf, transact, type Board, type Item } from '../../../modules/work-board/store.ts'
 
-
-const COMMANDS = ['undo', 'step-check', 'set', 'detail-edit', 'detail-add', 'step', 'steps', 'mark', 'del', 'list', 'step-edit', 'step-add', 'step-mark', 'view', 'get', 'item', 'items', 'del-done', 'clear-done', 'worker-add', 'worker-end', 'worker-set', 'worker-link', 'feature-advance', 'pr-rows-apply', 'pr-row', 'pr-row-sync', 'pr-row-merge']
+const COMMANDS = [
+  'undo',
+  'step-check',
+  'set',
+  'detail-edit',
+  'detail-add',
+  'step',
+  'steps',
+  'mark',
+  'del',
+  'list',
+  'step-edit',
+  'step-add',
+  'step-mark',
+  'view',
+  'get',
+  'item',
+  'items',
+  'del-done',
+  'clear-done',
+  'worker-add',
+  'worker-end',
+  'worker-set',
+  'worker-link',
+  'feature-advance',
+  'pr-rows-apply',
+  'pr-row',
+  'pr-row-sync',
+  'pr-row-merge',
+]
 const ROLES = ['impl', 'follow', 'review', 'verify']
 const MARKS = ['auto', 'ask', 'wait', 'plain']
 const AUTO_FLAG = /^(merge|link|check):([1-9]\d*)$/
@@ -392,14 +436,28 @@ function parse(argv: string[]): Args | 'help' {
   // PR 줄 옵션은 온 이름으로만 받아 기존 줄임말(--w 는 --worktree, --d 는 여러 옵션)을 지킨다
   const ROW_OPTIONS = ['pr-rows', 'design', 'links', 'if-design', 'if-pr-rev', 'facts', 'pr-row', 'row-pr', 'repo', 'row-id', 'wait', 'assign', 'drop', 'detach', 'move']
   // feature-advance 옵션은 온 이름으로 받아 기존 줄임말(예: --s 는 --stages)을 지킨다.
-  const args = expand(argv, [...Object.keys(options), 'help'], ['undo', 'exact', 'all', 'fill', 'help', 'clear', 'create-only', 'final', 'feature-report', 'drop'], ['done', 'add', 'status', 'final', 'report', 'feature-report', ...ROW_OPTIONS])
+  const args = expand(
+    argv,
+    [...Object.keys(options), 'help'],
+    ['undo', 'exact', 'all', 'fill', 'help', 'clear', 'create-only', 'final', 'feature-report', 'drop'],
+    ['done', 'add', 'status', 'final', 'report', 'feature-report', ...ROW_OPTIONS],
+  )
   // argparse 처럼 다른 인자가 틀려도 -h 나 --help(줄임 포함)가 `--` 앞에 있으면 도움말이 먼저다
   const end = args.indexOf('--')
   const head = end < 0 ? args : args.slice(0, end)
   if (head.includes('-h') || head.includes('--help')) return 'help'
   const { values, positionals } = parseArgs({ args, options, allowPositionals: true, strict: true })
   if (positionals.length === 0) throw new Error('cmd 가 필요하다')
-  const limit = positionals[0] === 'undo' ? 2 : positionals[0] === 'step-mark' ? 5 : ['detail-edit', 'step-edit', 'get'].includes(positionals[0]) ? 4 : (['item', 'items', 'del-done', 'clear-done'].includes(positionals[0]) || (positionals[0] === 'del' && values.exact)) ? 2 : 3
+  const limit =
+    positionals[0] === 'undo'
+      ? 2
+      : positionals[0] === 'step-mark'
+        ? 5
+        : ['detail-edit', 'step-edit', 'get'].includes(positionals[0])
+          ? 4
+          : ['item', 'items', 'del-done', 'clear-done'].includes(positionals[0]) || (positionals[0] === 'del' && values.exact)
+            ? 2
+            : 3
   if (positionals.length > limit) throw new Error(`모르는 인자: ${positionals.slice(limit).join(' ')}`)
   const [cmd, id, status, text, condition] = positionals
   if (!COMMANDS.includes(cmd)) throw new Error(`cmd 는 ${COMMANDS.join(', ')} 중 하나다: ${cmd}`)
@@ -407,65 +465,107 @@ function parse(argv: string[]): Args | 'help' {
   if ((values.fill !== undefined || values['if-task-ref'] !== undefined) && cmd !== 'set') throw new Error('--fill, --if-task-ref 는 set 에만 쓴다')
   if (values.fill && (values.task === '' || values['task-ref'] === '')) throw new Error('--fill 과 빈 업무 값은 함께 쓰지 않는다')
   if (cmd === 'worker-add' && values.stages !== undefined && !ROW_STAGES.test(values.stages)) throw new Error(`worker-add 의 --stages 는 merge=M 이나 pr=N,merge=M 꼴이다: ${values.stages}`)
-  if (cmd === 'worker-link' && (!id || status !== undefined || !values.worktree?.trim() || !PR_LIST.test(values.pr ?? '') || (values.pr!.match(/\d+/g) ?? []).length !== 1)) throw new Error('worker-link 에는 id, --worktree, PR 번호 하나(--pr)가 필요하다')
+  if (cmd === 'worker-link' && (!id || status !== undefined || !values.worktree?.trim() || !PR_LIST.test(values.pr ?? '') || (values.pr!.match(/\d+/g) ?? []).length !== 1))
+    throw new Error('worker-link 에는 id, --worktree, PR 번호 하나(--pr)가 필요하다')
   if (cmd === 'worker-set' && (!id || status !== undefined || !values.worktree?.trim())) throw new Error('worker-set 에는 id 와 --worktree 가 필요하다')
   if (values.dispatch !== undefined && !['worker-add', 'worker-end'].includes(cmd)) throw new Error('--dispatch 는 worker-add, worker-end 에만 쓴다')
   if ((values['keep-current'] !== undefined || values['keep-dispatch'] !== undefined) && cmd !== 'worker-add') throw new Error('--keep-current, --keep-dispatch 는 worker-add 에만 쓴다')
   if (values.clear !== undefined && !['worker-end', 'step-check'].includes(cmd)) throw new Error('--clear 는 worker-end, step-check 에만 쓴다')
   if ((values.run !== undefined || values.expect !== undefined) && cmd !== 'step-check') throw new Error('--run, --expect 는 step-check 에만 쓴다')
-  if (cmd === 'step-check' && (!id || !/^[1-9]\d*$/.test(status ?? '') || (values.clear
-    ? [values.run, values.expect, values.pr].some((value) => value !== undefined)
-    : !values.run?.trim() || !values.expect || !/^#?[1-9]\d*$/.test(values.pr ?? '')))) {
+  if (
+    cmd === 'step-check' &&
+    (!id ||
+      !/^[1-9]\d*$/.test(status ?? '') ||
+      (values.clear ? [values.run, values.expect, values.pr].some((value) => value !== undefined) : !values.run?.trim() || !values.expect || !/^#?[1-9]\d*$/.test(values.pr ?? '')))
+  ) {
     throw new Error('step-check 에는 id, 단계 번호와 --run, --expect, --pr(PR 번호 하나)가 필요하다. 떼려면 --clear 만 준다')
   }
-  if (cmd === 'worker-add' && (!id || !ROLES.includes(status ?? '') || !values.worktree?.trim() || (values['keep-current'] !== undefined && !ROLES.includes(values['keep-current'])))) throw new Error('worker-add 에는 id, 역할(impl|follow|review|verify), --worktree 가 필요하다')
-  if (cmd === 'worker-end' && (!id || !['done', 'lost'].includes(status ?? '') || (values.dispatch !== undefined) === (values.worktree !== undefined) || !(values.dispatch ?? values.worktree)?.trim())) throw new Error('worker-end 에는 id, done|lost 와 --dispatch 또는 --worktree 하나가 필요하다')
+  if (cmd === 'worker-add' && (!id || !ROLES.includes(status ?? '') || !values.worktree?.trim() || (values['keep-current'] !== undefined && !ROLES.includes(values['keep-current']))))
+    throw new Error('worker-add 에는 id, 역할(impl|follow|review|verify), --worktree 가 필요하다')
+  if (cmd === 'worker-end' && (!id || !['done', 'lost'].includes(status ?? '') || (values.dispatch !== undefined) === (values.worktree !== undefined) || !(values.dispatch ?? values.worktree)?.trim()))
+    throw new Error('worker-end 에는 id, done|lost 와 --dispatch 또는 --worktree 하나가 필요하다')
   if (values.all && (!['del-done', 'clear-done'].includes(cmd) || id !== undefined)) throw new Error('--all 은 del-done, clear-done 에만 id 없이 쓴다')
   if (['del-done', 'clear-done'].includes(cmd) && id === undefined && !values.all) throw new Error(`${cmd} 에는 id 또는 --all 이 필요하다`)
   if (values.except !== undefined && (cmd !== 'clear-done' || !values.all)) throw new Error('--except 는 clear-done --all 에만 쓴다')
   if (values.exact !== undefined && !['set', 'step', 'del'].includes(cmd)) throw new Error('--exact 는 set, step, del 에만 쓴다')
   if (values['create-only'] && (cmd !== 'set' || values.exact || values['if-rev'] !== undefined)) throw new Error('--create-only 는 --exact, --if-rev 없이 set 에만 쓴다')
   const numbered = /^[1-9]\d*(?:,[1-9]\d*)*$/
-  if (values['todo-steps'] !== undefined && (cmd !== 'worker-add' || !/^[1-9]\d*=[1-9]\d*(?:,[1-9]\d*=[1-9]\d*)*$/.test(values['todo-steps']))) throw new Error('--todo-steps 는 worker-add 에 「할 일 번호=단계 번호」 목록(1=3,2=4)을 받는다')
+  if (values['todo-steps'] !== undefined && (cmd !== 'worker-add' || !/^[1-9]\d*=[1-9]\d*(?:,[1-9]\d*=[1-9]\d*)*$/.test(values['todo-steps'])))
+    throw new Error('--todo-steps 는 worker-add 에 「할 일 번호=단계 번호」 목록(1=3,2=4)을 받는다')
   if (values['feature-steps'] !== undefined && (cmd !== 'worker-add' || !numbered.test(values['feature-steps']))) throw new Error('--feature-steps 는 worker-add 에 단계 번호 목록을 받는다')
-  if (values['feature-stage'] && (cmd !== 'worker-add' || !['impl', 'follow'].includes(status) || values['feature-steps'] !== undefined || values['feature-stage'].some((line) => !line.startsWith('기능 ')))) throw new Error('--feature-stage 는 worker-add 에 기능 단계 글을 받는다')
+  if (
+    values['feature-stage'] &&
+    (cmd !== 'worker-add' || !['impl', 'follow'].includes(status) || values['feature-steps'] !== undefined || values['feature-stage'].some((line) => !line.startsWith('기능 ')))
+  )
+    throw new Error('--feature-stage 는 worker-add 에 기능 단계 글을 받는다')
   if (values['feature-report'] && !values['feature-stage']) throw new Error('--feature-report 는 worker-add --feature-stage 와 함께 쓴다')
-  if (cmd === 'feature-advance' && (!id || status !== undefined ||
+  if (
+    cmd === 'feature-advance' &&
+    (!id ||
+      status !== undefined ||
       (values.report === undefined ? !/^[1-9]\d*$/.test(values.pr ?? '') : !values.report.trim() || values.pr !== undefined || values.feature !== undefined) ||
-      !['doing', 'done'].includes(values.status ?? '') || !values['if-rev'] || values.done === undefined ||
-      (values.done !== '' && !numbered.test(values.done)) || (values.add !== undefined && (values.status !== 'doing' || !values.add.startsWith('[ask] 기능 '))) ||
-      Boolean(values.feature) !== Boolean(values['feature-repo']) || (values.final && values.add !== undefined))) throw new Error('feature-advance 에는 id, --pr, --done, --status, --if-rev 가 필요하다')
-  if ((values['pr-rows'] !== undefined) !== (values.design !== undefined) || (values['pr-rows'] !== undefined && !['feature-advance', 'pr-rows-apply'].includes(cmd)) ||
-      (values['pr-rows'] !== undefined && values.add !== undefined) || (values.design !== undefined && !values.design.trim())) throw new Error('--pr-rows 와 --design 은 feature-advance(--add 없이)와 pr-rows-apply 에 함께 준다')
-  if (cmd === 'pr-rows-apply' && (!id || status !== undefined || values['pr-rows'] === undefined || (values.pr !== undefined && !/^[1-9]\d*$/.test(values.pr)))) throw new Error('pr-rows-apply 에는 id, --pr-rows, --design 이 필요하다')
+      !['doing', 'done'].includes(values.status ?? '') ||
+      !values['if-rev'] ||
+      values.done === undefined ||
+      (values.done !== '' && !numbered.test(values.done)) ||
+      (values.add !== undefined && (values.status !== 'doing' || !values.add.startsWith('[ask] 기능 '))) ||
+      Boolean(values.feature) !== Boolean(values['feature-repo']) ||
+      (values.final && values.add !== undefined))
+  )
+    throw new Error('feature-advance 에는 id, --pr, --done, --status, --if-rev 가 필요하다')
+  if (
+    (values['pr-rows'] !== undefined) !== (values.design !== undefined) ||
+    (values['pr-rows'] !== undefined && !['feature-advance', 'pr-rows-apply'].includes(cmd)) ||
+    (values['pr-rows'] !== undefined && values.add !== undefined) ||
+    (values.design !== undefined && !values.design.trim())
+  )
+    throw new Error('--pr-rows 와 --design 은 feature-advance(--add 없이)와 pr-rows-apply 에 함께 준다')
+  if (cmd === 'pr-rows-apply' && (!id || status !== undefined || values['pr-rows'] === undefined || (values.pr !== undefined && !/^[1-9]\d*$/.test(values.pr))))
+    throw new Error('pr-rows-apply 에는 id, --pr-rows, --design 이 필요하다')
   if (values['if-design'] !== undefined && cmd !== 'pr-rows-apply') throw new Error('--if-design 은 pr-rows-apply 에만 쓴다')
   if (values.links !== undefined && cmd !== 'pr-rows-apply') throw new Error('--links 는 pr-rows-apply 에만 쓴다')
   if (values['if-pr-rev'] !== undefined && !['feature-advance', 'pr-row-merge'].includes(cmd)) throw new Error('--if-pr-rev 는 feature-advance, pr-row-merge 에만 쓴다')
   if (cmd === 'pr-row-merge' && (!id || status !== undefined || !/^[1-9]\d*$/.test(values.pr ?? ''))) throw new Error('pr-row-merge 에는 id 와 PR 번호 하나(--pr)가 필요하다')
   if (cmd === 'pr-row-sync' && (!id || status !== undefined || values.facts === undefined)) throw new Error('pr-row-sync 에는 id 와 --facts 가 필요하다')
   if (values.facts !== undefined && cmd !== 'pr-row-sync') throw new Error('--facts 는 pr-row-sync 에만 쓴다')
-  if (cmd === 'pr-row' && (!id || (status === undefined) === (values['row-id'] === undefined) || (status !== undefined && !/^[1-9]\d*$/.test(status)) ||
-      [values.progress, values.wait, values.assign, values.drop, values.detach, values.move].every((value) => value === undefined))) throw new Error('pr-row 에는 id, 줄 번호(표에서 빠진 줄은 --row-id)와 --progress, --wait, --assign, --drop, --detach, --move 가운데 하나가 필요하다')
-  if ((values.detach !== undefined || values.move !== undefined) && (cmd !== 'pr-row' || (values.detach !== undefined && values.move !== undefined) || !/^#?[1-9]\d*$/.test(values.detach ?? values.move ?? '') ||
-      [values.progress, values.wait, values.assign, values.drop].some((value) => value !== undefined))) throw new Error('--detach, --move 는 pr-row 에 PR 번호 하나를 주고 다른 고침 옵션과 함께 쓰지 않는다')
-  if (values.drop && (cmd !== 'pr-row' || values['row-id'] === undefined || [values.progress, values.wait, values.assign].some((value) => value !== undefined))) throw new Error('--drop 은 pr-row 에 --row-id 와만 쓴다')
+  if (
+    cmd === 'pr-row' &&
+    (!id ||
+      (status === undefined) === (values['row-id'] === undefined) ||
+      (status !== undefined && !/^[1-9]\d*$/.test(status)) ||
+      [values.progress, values.wait, values.assign, values.drop, values.detach, values.move].every((value) => value === undefined))
+  )
+    throw new Error('pr-row 에는 id, 줄 번호(표에서 빠진 줄은 --row-id)와 --progress, --wait, --assign, --drop, --detach, --move 가운데 하나가 필요하다')
+  if (
+    (values.detach !== undefined || values.move !== undefined) &&
+    (cmd !== 'pr-row' ||
+      (values.detach !== undefined && values.move !== undefined) ||
+      !/^#?[1-9]\d*$/.test(values.detach ?? values.move ?? '') ||
+      [values.progress, values.wait, values.assign, values.drop].some((value) => value !== undefined))
+  )
+    throw new Error('--detach, --move 는 pr-row 에 PR 번호 하나를 주고 다른 고침 옵션과 함께 쓰지 않는다')
+  if (values.drop && (cmd !== 'pr-row' || values['row-id'] === undefined || [values.progress, values.wait, values.assign].some((value) => value !== undefined)))
+    throw new Error('--drop 은 pr-row 에 --row-id 와만 쓴다')
   if ([values['row-id'], values.wait, values.assign].some((value) => value !== undefined) && cmd !== 'pr-row') throw new Error('--row-id, --wait, --assign 은 pr-row 에만 쓴다')
   if (values['row-pr'] !== undefined && (cmd !== 'worker-add' || !/^[1-9]\d*$/.test(values['row-pr']))) throw new Error('--row-pr 은 worker-add 에 번호 하나를 준다')
   const designPr = cmd === 'feature-advance' && values['pr-rows'] !== undefined && values.pr !== undefined
   if (values['pr-row'] !== undefined && (!/^[1-9]\d*$/.test(values['pr-row']) || (cmd !== 'worker-add' && !(designPr && values.repo?.trim())))) {
     throw new Error('--pr-row 는 worker-add 나 새 PR 줄과 --repo 를 주는 feature-advance 에 번호 하나를 준다')
   }
-  if (values.repo !== undefined && !['worker-add', 'worker-link', 'pr-row-merge', 'pr-row'].includes(cmd) && !(designPr && values['pr-row'] !== undefined)) throw new Error('--repo 는 PR 줄에 저장소를 연결하는 명령에만 쓴다')
-  if (cmd !== 'feature-advance' && [values.done, values.add, values.status, values.final, values.report].some((value) => value !== undefined)) throw new Error('--done, --add, --status, --final, --report 는 feature-advance 에만 쓴다')
+  if (values.repo !== undefined && !['worker-add', 'worker-link', 'pr-row-merge', 'pr-row'].includes(cmd) && !(designPr && values['pr-row'] !== undefined))
+    throw new Error('--repo 는 PR 줄에 저장소를 연결하는 명령에만 쓴다')
+  if (cmd !== 'feature-advance' && [values.done, values.add, values.status, values.final, values.report].some((value) => value !== undefined))
+    throw new Error('--done, --add, --status, --final, --report 는 feature-advance 에만 쓴다')
   const autoValue = values.auto ?? values['auto-extend']
   if (values.auto !== undefined && values['auto-extend'] !== undefined) throw new Error('--auto 와 --auto-extend 는 함께 쓰지 않는다')
-  if (autoValue !== undefined && (!AUTO_FLAG.test(autoValue) || ['undo', 'del', 'del-done', 'clear-done', 'list', 'steps', 'view', 'get', 'item', 'items'].includes(cmd))) throw new Error('--auto, --auto-extend 는 쓰기 명령에 <merge|link|check>:<PR> 로 준다')
+  if (autoValue !== undefined && (!AUTO_FLAG.test(autoValue) || ['undo', 'del', 'del-done', 'clear-done', 'list', 'steps', 'view', 'get', 'item', 'items'].includes(cmd)))
+    throw new Error('--auto, --auto-extend 는 쓰기 명령에 <merge|link|check>:<PR> 로 준다')
   if (cmd === 'undo' && !id) throw new Error('undo 에는 id 가 필요하다')
   if (values['if-handoff'] !== undefined && (cmd !== 'del' || values.exact)) throw new Error('--if-handoff 는 del 에만 쓴다')
   if (values['if-rev'] !== undefined && !['set', 'feature-advance'].includes(cmd)) throw new Error('--if-rev 는 set, feature-advance 에만 쓴다')
   if (values.event !== undefined && !['step-edit', 'step-add'].includes(cmd)) throw new Error('--event 는 step-edit, step-add 에만 쓴다')
   if (cmd === 'get') {
-    if (!GET_FIELDS.includes(status as typeof GET_FIELDS[number])) throw new Error(`get 의 칸은 ${GET_FIELDS.join(', ')} 중 하나다: ${status ?? ''}`)
+    if (!GET_FIELDS.includes(status as (typeof GET_FIELDS)[number])) throw new Error(`get 의 칸은 ${GET_FIELDS.join(', ')} 중 하나다: ${status ?? ''}`)
     if (status === 'step' ? !/^\d+$/.test(text ?? '') : text !== undefined) throw new Error('get step 에는 단계 번호가 필요하고 다른 칸에는 번호를 주지 않는다')
   }
   if (cmd === 'step-mark') {
@@ -476,11 +576,62 @@ function parse(argv: string[]): Args | 'help' {
   const fields: Args['fields'] = {}
   for (const key of FIELDS) if (values[key] !== undefined) fields[key] = values[key]
   const auto = autoValue === undefined ? undefined : { kind: AUTO_FLAG.exec(autoValue)![1], pr: AUTO_FLAG.exec(autoValue)![2], extend: values['auto-extend'] !== undefined }
-  return { auto, cmd, id, status: values.status ?? status, text, featureSteps: values['feature-steps'], todoSteps: values['todo-steps'], featureStages: values['feature-stage'], advanceDone: values.done, advanceAdd: values.add, advanceFinal: values.final, report: values.report, featureReport: values['feature-report'], dispatch: values.dispatch, keepCurrent: values['keep-current'], keepDispatch: values['keep-dispatch'], clear: values.clear, run: values.run, expect: values.expect, fill: values.fill, ifTaskRef: values['if-task-ref'], undo: values.undo ?? false, exact: values.exact ?? false, all: values.all ?? false, except: values.except?.split(',').map((one) => one.trim()).filter(Boolean), ifRev: values['if-rev'], ifHandoff: values['if-handoff'], createOnly: values['create-only'], event: values.event, condition, fields, priority: values.priority, detail: values.detail, next: values.next, file: values.file,
-    prRows: values['pr-rows'], design: values.design, links: values.links, ifDesign: values['if-design'], ifPrRev: values['if-pr-rev'], facts: values.facts, prRow: values['pr-row'], rowPr: values['row-pr'], repo: values.repo, rowId: values['row-id'], wait: values.wait, assign: values.assign, drop: values.drop === true,
-    detach: values.detach?.replace('#', ''), move: values.move?.replace('#', '') }
+  return {
+    auto,
+    cmd,
+    id,
+    status: values.status ?? status,
+    text,
+    featureSteps: values['feature-steps'],
+    todoSteps: values['todo-steps'],
+    featureStages: values['feature-stage'],
+    advanceDone: values.done,
+    advanceAdd: values.add,
+    advanceFinal: values.final,
+    report: values.report,
+    featureReport: values['feature-report'],
+    dispatch: values.dispatch,
+    keepCurrent: values['keep-current'],
+    keepDispatch: values['keep-dispatch'],
+    clear: values.clear,
+    run: values.run,
+    expect: values.expect,
+    fill: values.fill,
+    ifTaskRef: values['if-task-ref'],
+    undo: values.undo ?? false,
+    exact: values.exact ?? false,
+    all: values.all ?? false,
+    except: values.except
+      ?.split(',')
+      .map((one) => one.trim())
+      .filter(Boolean),
+    ifRev: values['if-rev'],
+    ifHandoff: values['if-handoff'],
+    createOnly: values['create-only'],
+    event: values.event,
+    condition,
+    fields,
+    priority: values.priority,
+    detail: values.detail,
+    next: values.next,
+    file: values.file,
+    prRows: values['pr-rows'],
+    design: values.design,
+    links: values.links,
+    ifDesign: values['if-design'],
+    ifPrRev: values['if-pr-rev'],
+    facts: values.facts,
+    prRow: values['pr-row'],
+    rowPr: values['row-pr'],
+    repo: values.repo,
+    rowId: values['row-id'],
+    wait: values.wait,
+    assign: values.assign,
+    drop: values.drop === true,
+    detach: values.detach?.replace('#', ''),
+    move: values.move?.replace('#', ''),
+  }
 }
-
 
 // 인자를 보드 동작 하나로 옮긴다. --pr-rows, --links, --facts 는 글 그대로 넘기고 해석은 동작 적용이 지금 자리에서 한다
 function toOp(a: Args): BoardOp {
@@ -488,28 +639,97 @@ function toOp(a: Args): BoardOp {
   const auto = a.auto
   const f = a.fields
   switch (a.cmd) {
-    case 'set': return { kind: 'set', id, auto, status: a.status, fields: f, priority: a.priority, detail: a.detail, next: a.next, exact: a.exact, createOnly: a.createOnly, fill: a.fill, ifTaskRef: a.ifTaskRef, guard: a.ifRev === undefined ? undefined : { rev: a.ifRev } }
-    case 'detail-edit': return { kind: 'detail-edit', id, auto, number: a.status as string, text: a.text as string }
-    case 'detail-add': return { kind: 'detail-add', id, auto, text: a.status as string }
-    case 'step': return { kind: 'step', id, auto, number: a.status as string, undo: a.undo, exact: a.exact }
-    case 'mark': return { kind: 'mark', id, auto, number: a.status as string, undo: a.undo }
-    case 'del': return { kind: 'del', id, exact: a.exact, ifHandoff: a.ifHandoff }
-    case 'del-done': return { kind: 'del-done', id: a.id, all: a.all }
-    case 'clear-done': return { kind: 'clear-done', id: a.id, all: a.all, except: a.except }
-    case 'step-edit': return { kind: 'step-edit', id, auto, number: a.status as string, text: a.text as string, event: a.event }
-    case 'step-add': return { kind: 'step-add', id, auto, text: a.status as string, event: a.event }
-    case 'step-mark': return { kind: 'step-mark', id, auto, number: a.status as string, mark: a.text as 'auto' | 'ask' | 'wait' | 'plain', condition: a.condition }
-    case 'undo': return { kind: 'undo', id }
-    case 'step-check': return { kind: 'step-check', id, auto, number: a.status as string, clear: a.clear, run: a.run, expect: a.expect, pr: f.pr }
-    case 'worker-add': return { kind: 'worker-add', id, auto, role: a.status as string, fields: f as BoardOpFields, dispatch: a.dispatch, keepCurrent: a.keepCurrent, keepDispatch: a.keepDispatch, featureSteps: a.featureSteps, todoSteps: a.todoSteps, featureStages: a.featureStages, featureReport: a.featureReport, prRow: a.prRow, rowPr: a.rowPr, repo: a.repo }
-    case 'worker-end': return { kind: 'worker-end', id, auto, result: a.status as 'done' | 'lost', dispatch: a.dispatch, worktree: f.worktree, clear: a.clear }
-    case 'worker-set': return { kind: 'worker-set', id, auto, worktree: f.worktree as string, pr: f.pr }
-    case 'worker-link': return { kind: 'worker-link', id, auto, worktree: f.worktree as string, pr: f.pr as string, repo: a.repo }
-    case 'feature-advance': return { kind: 'feature-advance', id, auto, status: a.status as string, done: a.advanceDone as string, pr: f.pr, report: a.report, add: a.advanceAdd, final: a.advanceFinal, feature: f.feature, featureRepo: f['feature-repo'], prRows: a.prRows, design: a.design, prRow: a.prRow, repo: a.repo, guard: { rev: a.ifRev, prRev: a.ifPrRev } }
-    case 'pr-rows-apply': return { kind: 'pr-rows-apply', id, auto, prRows: a.prRows, design: a.design as string, pr: f.pr, links: a.links, guard: a.ifDesign === undefined ? undefined : { design: a.ifDesign } }
-    case 'pr-row': return { kind: 'pr-row', id, auto, number: a.status, rowId: a.rowId, progress: f.progress, wait: a.wait, assign: a.assign, drop: a.drop, detach: a.detach, move: a.move, repo: a.repo }
-    case 'pr-row-sync': return { kind: 'pr-row-sync', id, auto, facts: a.facts }
-    case 'pr-row-merge': return { kind: 'pr-row-merge', id, auto, pr: f.pr as string, repo: a.repo, guard: a.ifPrRev === undefined ? undefined : { prRev: a.ifPrRev } }
+    case 'set':
+      return {
+        kind: 'set',
+        id,
+        auto,
+        status: a.status,
+        fields: f,
+        priority: a.priority,
+        detail: a.detail,
+        next: a.next,
+        exact: a.exact,
+        createOnly: a.createOnly,
+        fill: a.fill,
+        ifTaskRef: a.ifTaskRef,
+        guard: a.ifRev === undefined ? undefined : { rev: a.ifRev },
+      }
+    case 'detail-edit':
+      return { kind: 'detail-edit', id, auto, number: a.status as string, text: a.text as string }
+    case 'detail-add':
+      return { kind: 'detail-add', id, auto, text: a.status as string }
+    case 'step':
+      return { kind: 'step', id, auto, number: a.status as string, undo: a.undo, exact: a.exact }
+    case 'mark':
+      return { kind: 'mark', id, auto, number: a.status as string, undo: a.undo }
+    case 'del':
+      return { kind: 'del', id, exact: a.exact, ifHandoff: a.ifHandoff }
+    case 'del-done':
+      return { kind: 'del-done', id: a.id, all: a.all }
+    case 'clear-done':
+      return { kind: 'clear-done', id: a.id, all: a.all, except: a.except }
+    case 'step-edit':
+      return { kind: 'step-edit', id, auto, number: a.status as string, text: a.text as string, event: a.event }
+    case 'step-add':
+      return { kind: 'step-add', id, auto, text: a.status as string, event: a.event }
+    case 'step-mark':
+      return { kind: 'step-mark', id, auto, number: a.status as string, mark: a.text as 'auto' | 'ask' | 'wait' | 'plain', condition: a.condition }
+    case 'undo':
+      return { kind: 'undo', id }
+    case 'step-check':
+      return { kind: 'step-check', id, auto, number: a.status as string, clear: a.clear, run: a.run, expect: a.expect, pr: f.pr }
+    case 'worker-add':
+      return {
+        kind: 'worker-add',
+        id,
+        auto,
+        role: a.status as string,
+        fields: f as BoardOpFields,
+        dispatch: a.dispatch,
+        keepCurrent: a.keepCurrent,
+        keepDispatch: a.keepDispatch,
+        featureSteps: a.featureSteps,
+        todoSteps: a.todoSteps,
+        featureStages: a.featureStages,
+        featureReport: a.featureReport,
+        prRow: a.prRow,
+        rowPr: a.rowPr,
+        repo: a.repo,
+      }
+    case 'worker-end':
+      return { kind: 'worker-end', id, auto, result: a.status as 'done' | 'lost', dispatch: a.dispatch, worktree: f.worktree, clear: a.clear }
+    case 'worker-set':
+      return { kind: 'worker-set', id, auto, worktree: f.worktree as string, pr: f.pr }
+    case 'worker-link':
+      return { kind: 'worker-link', id, auto, worktree: f.worktree as string, pr: f.pr as string, repo: a.repo }
+    case 'feature-advance':
+      return {
+        kind: 'feature-advance',
+        id,
+        auto,
+        status: a.status as string,
+        done: a.advanceDone as string,
+        pr: f.pr,
+        report: a.report,
+        add: a.advanceAdd,
+        final: a.advanceFinal,
+        feature: f.feature,
+        featureRepo: f['feature-repo'],
+        prRows: a.prRows,
+        design: a.design,
+        prRow: a.prRow,
+        repo: a.repo,
+        guard: { rev: a.ifRev, prRev: a.ifPrRev },
+      }
+    case 'pr-rows-apply':
+      return { kind: 'pr-rows-apply', id, auto, prRows: a.prRows, design: a.design as string, pr: f.pr, links: a.links, guard: a.ifDesign === undefined ? undefined : { design: a.ifDesign } }
+    case 'pr-row':
+      return { kind: 'pr-row', id, auto, number: a.status, rowId: a.rowId, progress: f.progress, wait: a.wait, assign: a.assign, drop: a.drop, detach: a.detach, move: a.move, repo: a.repo }
+    case 'pr-row-sync':
+      return { kind: 'pr-row-sync', id, auto, facts: a.facts }
+    case 'pr-row-merge':
+      return { kind: 'pr-row-merge', id, auto, pr: f.pr as string, repo: a.repo, guard: a.ifPrRev === undefined ? undefined : { prRev: a.ifPrRev } }
   }
   throw new Error(`쓰기 명령이 아니다: ${a.cmd}`)
 }
@@ -578,7 +798,16 @@ function refuse(io: BoardIo, message: string): number {
 
 // 테스트가 같은 프로세스에서 여러 번 불러도 process.env 와 cwd 를 바꾸지 않게 출력과 환경을 받는다
 export type BoardIo = { stdout(text: string): void; stderr(text: string): void; env: Record<string, string | undefined>; cwd: string }
-const processIo = (): BoardIo => ({ stdout: (text) => { process.stdout.write(text) }, stderr: (text) => { process.stderr.write(text) }, env: process.env, cwd: process.cwd() })
+const processIo = (): BoardIo => ({
+  stdout: (text) => {
+    process.stdout.write(text)
+  },
+  stderr: (text) => {
+    process.stderr.write(text)
+  },
+  env: process.env,
+  cwd: process.cwd(),
+})
 
 // 반환은 종료 코드다. 예상하지 못한 예외는 던진다(import.meta.main 블록이 글로 바꾼다)
 export function main(argv: string[], io: BoardIo = processIo()): number {
@@ -608,14 +837,13 @@ export function main(argv: string[], io: BoardIo = processIo()): number {
   if (['list', 'steps', 'view', 'get', 'item', 'items'].includes(a.cmd)) return read(a, readBoardOrEmpty(path), io)
   const given = io.env.BOARD_LOCK_WAIT_MS
   const waitMs = given !== undefined && /^\d+$/.test(given) && Number.isSafeInteger(Number(given)) ? Number(given) : 5000
-  const result = transact(path, () => a.id || a.cmd === 'del-done' || a.cmd === 'clear-done' ? [toOp(a)] : { refuse: { kind: 'invalid', message: 'id 가 필요하다' } }, { recompute: false, waitMs })
+  const result = transact(path, () => (a.id || a.cmd === 'del-done' || a.cmd === 'clear-done' ? [toOp(a)] : { refuse: { kind: 'invalid', message: 'id 가 필요하다' } }), { recompute: false, waitMs })
   for (const warning of result.warnings) io.stderr(`${warning.message}\n`)
   if (!result.ok) return refuse(io, result.refusal.kind === 'busy' ? result.refusal.message.replace('파일 잠금을', '보드 잠금을') : result.refusal.message)
   const value = result.outcomes[0]?.value
   if (value) io.stdout(`${JSON.stringify(value)}\n`)
   return 0
 }
-
 
 if (import.meta.main) {
   try {

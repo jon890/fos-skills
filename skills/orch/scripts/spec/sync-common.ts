@@ -38,9 +38,7 @@ export const LEGACY_ITEMS: Readonly<Record<string, readonly string[]>> = {
 function sameLegacyItem(old: readonly string[], mine: string[]): boolean {
   const rows = mine.filter((line) => line.trim())
   const strip = (line: string) => line.replace(/^(?:[-*]|\d+\.)\s+/, '')
-  return rows.length === old.length && rows.every((line, index) => index === 0
-    ? sameBody(strip(old[0]), strip(line).trimEnd())
-    : sameBody(old[index], line.trimEnd()))
+  return rows.length === old.length && rows.every((line, index) => (index === 0 ? sameBody(strip(old[0]), strip(line).trimEnd()) : sameBody(old[index], line.trimEnd())))
 }
 
 // 새 형식 지시서를 안내하는 표지. 사본에 모두 틀과 같은 본문(또는 keep)으로 있으면 그 저장소의 공통 지시서는 전환을 마친 것이다
@@ -81,7 +79,10 @@ function aliasReplacement(want: RuleBody, mineLines: string[], legacyRows: reado
 
 // 목록 기호와 표지를 제외한 첫 줄로 옛 항목과 중복을 찾는다. 코드 예시는 제외한다.
 function ruleHead(line: string): string {
-  return line.replace(/^(?:[-*]|\d+\.)\s+/, '').replace(/<!--\s*orch-rule:[^>]*-->/g, '').trimEnd()
+  return line
+    .replace(/^(?:[-*]|\d+\.)\s+/, '')
+    .replace(/<!--\s*orch-rule:[^>]*-->/g, '')
+    .trimEnd()
 }
 
 function ruleHeadRows(text: string): Map<string, number[]> {
@@ -95,8 +96,7 @@ function ruleHeadRows(text: string): Map<string, number[]> {
 }
 
 export function duplicateRuleHeads(text: string): { no: number; message: string }[] {
-  return [...ruleHeadRows(text).entries()].filter(([, rows]) => rows.length > 1)
-    .map(([head, rows]) => ({ no: rows[0], message: `같은 머리 줄의 항목이 둘 이상 있다: ${rows.join(', ')}줄 (${head})` }))
+  return [...ruleHeadRows(text).entries()].filter(([, rows]) => rows.length > 1).map(([head, rows]) => ({ no: rows[0], message: `같은 머리 줄의 항목이 둘 이상 있다: ${rows.join(', ')}줄 (${head})` }))
 }
 
 // 옛 틀에서 설명을 별도 목록으로 나눈 경우까지 기존 파서로 범위를 구한다.
@@ -105,9 +105,11 @@ function legacyItem(lines: string[], head: number, name: string, templateRaw = '
   marked[head] += ` <!-- orch-rule: ${name} -->`
   const mine = ruleBodies(marked.join('\n')).get(name)!
   const next = mine.end
-  const continuation = templateRaw.split('\n').slice(1).find((line) => line.trim())
-  if (continuation && /^(?:[-*]|\d+\.)\s+/.test(lines[next] ?? '')
-    && !/<!--\s*orch-rule:/.test(lines[next]) && ruleHead(lines[next]) === continuation.trim()) {
+  const continuation = templateRaw
+    .split('\n')
+    .slice(1)
+    .find((line) => line.trim())
+  if (continuation && /^(?:[-*]|\d+\.)\s+/.test(lines[next] ?? '') && !/<!--\s*orch-rule:/.test(lines[next]) && ruleHead(lines[next]) === continuation.trim()) {
     const tail = [...lines]
     tail[next] += ` <!-- orch-rule: ${name} -->`
     const span = ruleBodies(tail.join('\n')).get(name)!
@@ -124,8 +126,9 @@ function legacyItem(lines: string[], head: number, name: string, templateRaw = '
 function untaggedHeads(text: string): { no: number; head: string }[] {
   const lines = text.split(/\r\n|[\n\r\u2028\u2029]/)
   const spans = [...ruleBodies(text).values()]
-  return outsideFences(lines).flatMap((line, index) => /^(?:[-*]|\d+\.)\s+/.test(line) && !/<!--\s*orch-rule:/.test(line)
-    && !spans.some((span) => index >= span.head && index < span.end) ? [{ no: index + 1, head: ruleHead(line) }] : [])
+  return outsideFences(lines).flatMap((line, index) =>
+    /^(?:[-*]|\d+\.)\s+/.test(line) && !/<!--\s*orch-rule:/.test(line) && !spans.some((span) => index >= span.head && index < span.end) ? [{ no: index + 1, head: ruleHead(line) }] : [],
+  )
 }
 
 // 틀의 {{...}} 는 저장소가 채운 값이라 아무 글자에나 맞춘다.
@@ -136,22 +139,25 @@ function headPattern(head: string): RegExp {
 
 // 표지 없는 항목은 고치지 않고 첫 줄만 비교해 알린다. 종료 코드에는 반영하지 않는다.
 export function untaggedDrift(copy: string, template: string): string[] {
-  const rows = (text: string) => outsideFences(text.split(/\r\n|[\n\r\u2028\u2029]/))
-    .flatMap((line, index) => /^(?:[-*]|\d+\.)\s+/.test(line) ? [{ no: index + 1, head: ruleHead(line) }] : [])
+  const rows = (text: string) => outsideFences(text.split(/\r\n|[\n\r\u2028\u2029]/)).flatMap((line, index) => (/^(?:[-*]|\d+\.)\s+/.test(line) ? [{ no: index + 1, head: ruleHead(line) }] : []))
   const copyRows = rows(copy)
   const templateRows = rows(template)
   const placeholderOnly = (head: string) => !head.replace(/\{\{[^}]*\}\}/g, '').trim()
   // `- {{RULE}}` 처럼 자리표시자만 있는 줄은 모든 줄과 맞으므로, 바로 앞 틀 항목에 맞는 사본 줄의 다음 줄만 채운 값으로 본다.
-  const filled = new Set(templateRows.flatMap((row, i) => {
-    if (!placeholderOnly(row.head) || i === 0) return []
-    const before = headPattern(templateRows[i - 1].head)
-    return copyRows.flatMap((mine, j) => before.test(mine.head) && copyRows[j + 1] ? [copyRows[j + 1].no] : [])
-  }))
+  const filled = new Set(
+    templateRows.flatMap((row, i) => {
+      if (!placeholderOnly(row.head) || i === 0) return []
+      const before = headPattern(templateRows[i - 1].head)
+      return copyRows.flatMap((mine, j) => (before.test(mine.head) && copyRows[j + 1] ? [copyRows[j + 1].no] : []))
+    }),
+  )
   const templatePatterns = templateRows.filter(({ head }) => !placeholderOnly(head)).map(({ head }) => headPattern(head))
   return [
-    ...untaggedHeads(template).filter(({ head }) => !copyRows.some((mine) => headPattern(head).test(mine.head)))
+    ...untaggedHeads(template)
+      .filter(({ head }) => !copyRows.some((mine) => headPattern(head).test(mine.head)))
       .map(({ no, head }) => `SYNC-UNTAGGED-MISSING 틀 ${no}줄: ${head}`),
-    ...untaggedHeads(copy).filter(({ no, head }) => !filled.has(no) && !templatePatterns.some((pattern) => pattern.test(head)))
+    ...untaggedHeads(copy)
+      .filter(({ no, head }) => !filled.has(no) && !templatePatterns.some((pattern) => pattern.test(head)))
       .map(({ no, head }) => `SYNC-COPY-ONLY 사본 ${no}줄: ${head}`),
   ]
 }
@@ -177,8 +183,9 @@ export function withVerifyCommand(line: string, command: string): string | null 
 export function verifyCandidates(text: string): number[] {
   const lines = text.split(/\r\n|[\n\r\u2028\u2029]/)
   const spans = [...ruleBodies(text).values()]
-  return outsideFences(lines).flatMap((line, index) => /^(?:[-*]|\d+\.)\s+/.test(line) && verifyCommandOf(line) !== null && !/<!--\s*orch-rule:/.test(line)
-    && !spans.some((span) => index >= span.head && index < span.end) ? [index] : [])
+  return outsideFences(lines).flatMap((line, index) =>
+    /^(?:[-*]|\d+\.)\s+/.test(line) && verifyCommandOf(line) !== null && !/<!--\s*orch-rule:/.test(line) && !spans.some((span) => index >= span.head && index < span.end) ? [index] : [],
+  )
 }
 
 export function syncCommon(copy: string, template: string, repo: string): { text: string; output: string[]; manual: boolean } {
@@ -204,9 +211,11 @@ export function syncCommon(copy: string, template: string, repo: string): { text
       const mine = legacyItem(lines, unmarked, '__orch_legacy_candidate', wanted.get(name)?.raw)
       if (!blockedNames.has(name) && !mine.unsafe) {
         deletions.push({ head: mine.head, end: mine.end })
-        output.push(`SYNC-UPDATE ${name}: 중복된 표지 없는 사본 항목 제거`,
+        output.push(
+          `SYNC-UPDATE ${name}: 중복된 표지 없는 사본 항목 제거`,
           `@@ -${mine.head + 1},${mine.end - mine.head} +${mine.head},0 @@`,
-          ...lines.slice(mine.head, mine.end).map((line) => `-${line}`))
+          ...lines.slice(mine.head, mine.end).map((line) => `-${line}`),
+        )
         continue
       }
     }
@@ -225,7 +234,10 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
   const wanted = ruleBodies(template)
   const existing = ruleBodies(copy)
   // 한 항목에 표지가 여럿이면 keep 항목까지 함께 교체할 수 있어 쓰기 전에 거부한다.
-  for (const [source, rules] of [['틀', wanted], ['사본', existing]] as const) {
+  for (const [source, rules] of [
+    ['틀', wanted],
+    ['사본', existing],
+  ] as const) {
     const spans = [...rules.values()].sort((a, b) => a.head - b.head)
     if (spans.some((span, i) => i > 0 && span.head < spans[i - 1].end)) throw new Error(`${source}: 표지 항목의 범위가 겹친다`)
   }
@@ -242,10 +254,11 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
   let manual = false
   const addedSections = new Set<string>()
   const visible = outsideFences(lines)
-  const readHeadings = (rows: string[]) => rows.flatMap((line, head) => {
-    const match = /^(#{1,6})\s+/.exec(line)
-    return match ? [{ title: line.trim(), head, depth: match[1].length }] : []
-  })
+  const readHeadings = (rows: string[]) =>
+    rows.flatMap((line, head) => {
+      const match = /^(#{1,6})\s+/.exec(line)
+      return match ? [{ title: line.trim(), head, depth: match[1].length }] : []
+    })
   const headings = readHeadings(visible)
   const templateHeadings = readHeadings(outsideFences(template.split(/\r\n|[\n\r\u2028\u2029]/)))
   for (const name of existing.keys()) {
@@ -256,12 +269,10 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
   }
   for (const [name, want] of wanted) {
     let mine = existing.get(name)
-    if (blockedNames.has(name) || blockedHeads.has(ruleHead(want.raw.split('\n')[0]))
-      || (mine && blockedHeads.has(ruleHead(mine.raw.split('\n')[0])))) continue
+    if (blockedNames.has(name) || blockedHeads.has(ruleHead(want.raw.split('\n')[0])) || (mine && blockedHeads.has(ruleHead(mine.raw.split('\n')[0])))) continue
     let legacy = false
     if (!mine) {
-      const head = visible.findIndex((line) => /^(?:[-*]|\d+\.)\s+/.test(line)
-        && !/<!--\s*orch-rule:/.test(line) && ruleHead(line) === ruleHead(want.raw.split('\n')[0]))
+      const head = visible.findIndex((line) => /^(?:[-*]|\d+\.)\s+/.test(line) && !/<!--\s*orch-rule:/.test(line) && ruleHead(line) === ruleHead(want.raw.split('\n')[0]))
       if (head >= 0) {
         mine = legacyItem(lines, head, name, want.raw)
         legacy = true
@@ -284,8 +295,12 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
         }
         replacement.push(...Array(Math.max(0, trailing)).fill(''))
         edits.push({ head: old.head, end: old.end, lines: replacement })
-        output.push(`SYNC-UPDATE ${name}: 옛 틀 항목을 새 형식 안내로 바꾼다`, `@@ -${old.head + 1},${old.end - old.head} +${old.head + 1},${replacement.length} @@`,
-          ...mineLines.map((line) => `-${line}`), ...replacement.map((line) => `+${line}`))
+        output.push(
+          `SYNC-UPDATE ${name}: 옛 틀 항목을 새 형식 안내로 바꾼다`,
+          `@@ -${old.head + 1},${old.end - old.head} +${old.head + 1},${replacement.length} @@`,
+          ...mineLines.map((line) => `-${line}`),
+          ...replacement.map((line) => `+${line}`),
+        )
         continue
       }
     }
@@ -294,7 +309,9 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
     if (!mine && name === 'verify') {
       const rows = verifyCandidates(copy)
       if (rows.length !== 1) {
-        output.push(`SYNC-MANUAL verify: 백틱 명령이 든 표지 없는 검증 줄(\`검증 명령(\`...\`)\`) 후보가 ${rows.length === 0 ? '없다' : `${rows.length}개다(${rows.map((row) => row + 1).join(', ')}줄)`}. 검증 줄 하나에 <!-- orch-rule: verify --> 를 붙인다`)
+        output.push(
+          `SYNC-MANUAL verify: 백틱 명령이 든 표지 없는 검증 줄(\`검증 명령(\`...\`)\`) 후보가 ${rows.length === 0 ? '없다' : `${rows.length}개다(${rows.map((row) => row + 1).join(', ')}줄)`}. 검증 줄 하나에 <!-- orch-rule: verify --> 를 붙인다`,
+        )
         manual = true
         continue
       }
@@ -304,7 +321,12 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
       const same = sameBody(want.body, ruleBodies(probe.join('\n')).get('verify')!.body)
       const marked = `${lines[row]} <!-- orch-rule: verify${same ? '' : ' keep'} -->`
       edits.push({ head: row, end: row + 1, lines: [marked] })
-      output.push(`SYNC-UPDATE verify: 기존 검증 줄에 표지를 붙인다${same ? '' : '. 틀과 문장이 달라 keep 으로 저장소 문장을 지킨다'}`, `@@ -${row + 1},1 +${row + 1},1 @@`, `-${lines[row]}`, `+${marked}`)
+      output.push(
+        `SYNC-UPDATE verify: 기존 검증 줄에 표지를 붙인다${same ? '' : '. 틀과 문장이 달라 keep 으로 저장소 문장을 지킨다'}`,
+        `@@ -${row + 1},1 +${row + 1},1 @@`,
+        `-${lines[row]}`,
+        `+${marked}`,
+      )
       continue
     }
     if (!mine && Object.hasOwn(CONDITIONAL_RULES, name) && !CONDITIONAL_RULES[name](repo)) continue
@@ -336,14 +358,17 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
       }
       // 같은 절의 기존 표지가 한 절에 모여 있으면 저장소가 붙인 그 제목을 쓴다.
       const peers = [...wanted.entries()].filter(([, rule]) => rule.section === want.section)
-      const peerHeadings = new Set(peers.flatMap(([key]) => {
-        const peer = existing.get(key)
-        return peer ? [headings.findLast((heading) => heading.head < peer.head)] : []
-      }))
+      const peerHeadings = new Set(
+        peers.flatMap(([key]) => {
+          const peer = existing.get(key)
+          return peer ? [headings.findLast((heading) => heading.head < peer.head)] : []
+        }),
+      )
       const section = sections[0] ?? (peerHeadings.size === 1 ? [...peerHeadings][0] : undefined)
-      const sectionEnd = section ? headings.find((heading) => heading.head > section.head)?.head ?? lines.length : lines.length
-      const next = peers.find(([key, rule]) => rule.head > want.head && existing.has(key) &&
-        (!want.section || (section && existing.get(key)!.head > section.head && existing.get(key)!.head < sectionEnd)))
+      const sectionEnd = section ? (headings.find((heading) => heading.head > section.head)?.head ?? lines.length) : lines.length
+      const next = peers.find(
+        ([key, rule]) => rule.head > want.head && existing.has(key) && (!want.section || (section && existing.get(key)!.head > section.head && existing.get(key)!.head < sectionEnd)),
+      )
       head = end = next ? existing.get(next[0])!.head : sectionEnd
       if (want.section && !section) {
         const own = templateHeadings.findLast((heading) => heading.head < want.head)!
@@ -375,11 +400,17 @@ function syncUniqueCommon(copy: string, template: string, repo: string, blockedH
     const raw = prefix ? want.raw.replace(/^(?:[-*]|\d+\.)\s+/, prefix) : want.raw
     const replacement = [...sectionPrefix, ...raw.replace(/\n+$/, '').split('\n')]
     if (mine) {
-      const trailing = lines.slice(mine.head, mine.end).reverse().findIndex((line) => line.trim() !== '')
+      const trailing = lines
+        .slice(mine.head, mine.end)
+        .reverse()
+        .findIndex((line) => line.trim() !== '')
       replacement.push(...Array(Math.max(0, trailing)).fill(''))
     } else replacement.push('')
     edits.push({ head, end, lines: replacement })
-    output.push(`SYNC-${mine ? 'UPDATE' : 'ADD'} ${name}${legacy ? `: 저장소가 일부러 바꾼 항목이면 <!-- orch-rule: ${name} keep --> 을 붙인다` : ''}`, `@@ -${head === end ? head : head + 1},${end - head} +${head + 1},${replacement.length} @@`)
+    output.push(
+      `SYNC-${mine ? 'UPDATE' : 'ADD'} ${name}${legacy ? `: 저장소가 일부러 바꾼 항목이면 <!-- orch-rule: ${name} keep --> 을 붙인다` : ''}`,
+      `@@ -${head === end ? head : head + 1},${end - head} +${head + 1},${replacement.length} @@`,
+    )
     if (mine) output.push(...lines.slice(head, end).map((line) => `-${line}`))
     output.push(...replacement.map((line) => `+${line}`))
   }
@@ -432,7 +463,7 @@ export function main(argv: string[]): number {
       for (const line of [...result.output, ...untaggedDrift(result.text, template)]) console.log(line)
       const changed = result.text !== original
       if (values.apply && changed) atomicWrite(realpathSync(file), result.text)
-      console.log(`SYNC-${changed ? values.apply ? 'APPLIED' : 'PREVIEW' : 'UNCHANGED'} ${file}`)
+      console.log(`SYNC-${changed ? (values.apply ? 'APPLIED' : 'PREVIEW') : 'UNCHANGED'} ${file}`)
       // 새 형식 안내의 전환 상태. 적용하면 적용한 사본, 미리보기면 지금 사본 기준이다. 틀에 그 표지가 없으면 내지 않는다
       if (FRONTMATTER_RULES.some((name) => ruleBodies(template).has(name))) {
         const pending = frontmatterPending(values.apply ? result.text : original, template)

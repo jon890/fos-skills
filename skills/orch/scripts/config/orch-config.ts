@@ -15,14 +15,20 @@ import { orchContext } from '../lib/bundle.ts'
 import { loopStatus } from '../lib/coordinator/loop.ts'
 import { requireMigrated } from '../lib/paths.ts'
 
-const USAGE = '사용법: orch config show [--all] [<절>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더> | --machine]\n--machine 은 저장소 대신 이 맥의 머신 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)을 읽고 쓴다.\nshow --all 은 저장소의 모든 활성 키를 설정 키, 현재 값, 기본값, 재정의 여부, 설명 열로 보인다.\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.'
+const USAGE =
+  '사용법: orch config show [--all] [<절>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더> | --machine]\n--machine 은 저장소 대신 이 맥의 머신 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)을 읽고 쓴다.\nshow --all 은 저장소의 모든 활성 키를 설정 키, 현재 값, 기본값, 재정의 여부, 설명 열로 보인다.\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.'
 const warn = (text: string) => process.stderr.write(`orch config: ${text}\n`)
 class UsageError extends Error {}
 
 function parse(args: string[]) {
   const [verb, ...rest] = args
   if (!['show', 'get', 'set', 'unset'].includes(verb)) throw new UsageError('동작은 show, get, set, unset 중 하나다')
-  let repo = process.cwd(), json = false, literal = false, machine = false, repoGiven = false, all = false
+  let repo = process.cwd(),
+    json = false,
+    literal = false,
+    machine = false,
+    repoGiven = false,
+    all = false
   const values: string[] = []
   for (let i = 0; i < rest.length; i++) {
     const word = rest[i]
@@ -43,13 +49,16 @@ function parse(args: string[]) {
   // 진입점은 사람이 --repo 를 주면 채우지 않으므로, 이 신호가 있으면 받은 --repo 는 모두 진입점이 붙인 것이다
   if (machine && repoGiven && orchContext().repo !== 'cwd') throw new UsageError('--machine 과 --repo 는 함께 쓰지 않는다')
   if (machine && all) throw new UsageError('--all 은 저장소 설정에만 쓴다')
-  if (verb === 'show' ? values.length > 1 : verb === 'get' ? values.length !== 1 : verb === 'set' ? values.length < 2 || values.length % 2 !== 0 : values.length < 1) throw new UsageError('동작에 맞는 인자를 준다')
+  if (verb === 'show' ? values.length > 1 : verb === 'get' ? values.length !== 1 : verb === 'set' ? values.length < 2 || values.length % 2 !== 0 : values.length < 1)
+    throw new UsageError('동작에 맞는 인자를 준다')
   const texts = verb === 'set' ? values.filter((_, i) => i % 2 === 0) : verb === 'show' ? [] : values
   let paths: string[][]
   try {
-    paths = texts.map(text => parsePath(text, verb === 'unset' ? 1 : 2))
+    paths = texts.map((text) => parsePath(text, verb === 'unset' ? 1 : 2))
     distinctPaths(paths)
-  } catch (error) { throw new UsageError((error as Error).message) }
+  } catch (error) {
+    throw new UsageError((error as Error).message)
+  }
   return { verb, repo, json, values, paths, machine, all }
 }
 
@@ -75,28 +84,36 @@ function runMachine(verb: string, values: string[], paths: string[][], json: boo
   const changes: { names: string[]; old: unknown; value: unknown }[] = []
   let created = false
   mkdirSync(dirname(file), { recursive: true })
-  updateConfig(dirname(file), (raw, exists) => {
-    if (!isObject(raw)) throw new ConfigError('머신 설정의 최상위는 객체여야 한다')
-    const next = structuredClone(raw)
-    for (const [i, names] of paths.entries()) {
-      if (!machineKnown(names)) throw new ConfigError(`모르는 키: ${names.join('.')}`)
-      const old = getAt(raw, names)
-      if (verb === 'set') {
-        const text = values[i * 2 + 1]
-        let input: unknown = text
-        if (json || /^\d+$/.test(text) || text === 'true' || text === 'false') {
-          try { input = JSON.parse(text) } catch (error) { throw new ConfigError(`값의 JSON 을 읽지 못했다: ${(error as Error).message}`) }
-        }
-        setAt(next, names, input)
-      } else unsetAt(next, names)
-      changes.push({ names, old, value: getAt(next, names) })
-    }
-    const problems = machineProblems(next)
-    if (problems.length > 0) throw new ConfigError(problems.join('\n'))
-    if (verb === 'unset' && changes.every(change => jsonEqual(change.old, change.value))) return
-    created = !exists
-    return next
-  }, { file })
+  updateConfig(
+    dirname(file),
+    (raw, exists) => {
+      if (!isObject(raw)) throw new ConfigError('머신 설정의 최상위는 객체여야 한다')
+      const next = structuredClone(raw)
+      for (const [i, names] of paths.entries()) {
+        if (!machineKnown(names)) throw new ConfigError(`모르는 키: ${names.join('.')}`)
+        const old = getAt(raw, names)
+        if (verb === 'set') {
+          const text = values[i * 2 + 1]
+          let input: unknown = text
+          if (json || /^\d+$/.test(text) || text === 'true' || text === 'false') {
+            try {
+              input = JSON.parse(text)
+            } catch (error) {
+              throw new ConfigError(`값의 JSON 을 읽지 못했다: ${(error as Error).message}`)
+            }
+          }
+          setAt(next, names, input)
+        } else unsetAt(next, names)
+        changes.push({ names, old, value: getAt(next, names) })
+      }
+      const problems = machineProblems(next)
+      if (problems.length > 0) throw new ConfigError(problems.join('\n'))
+      if (verb === 'unset' && changes.every((change) => jsonEqual(change.old, change.value))) return
+      created = !exists
+      return next
+    },
+    { file },
+  )
   for (const change of changes) {
     const old = change.old === undefined ? '없음' : JSON.stringify(change.old)
     console.log(verb === 'set' ? `CONFIG-SET ${change.names.join('.')} ${JSON.stringify(change.value)} (이전: ${old})` : `CONFIG-UNSET ${change.names.join('.')} (이전: ${old})`)
@@ -123,7 +140,9 @@ async function main(): Promise<number> {
     if (options.machine) return runMachine(verb, values, paths, json)
     if (!requireMigrated(repo, 'orch-config')) return 2
     let schema: typeof import('../core/config-schema.ts')
-    try { schema = await import('../core/config-schema.ts') } catch (error) {
+    try {
+      schema = await import('../core/config-schema.ts')
+    } catch (error) {
       throw new ConfigError(`의존을 읽지 못했다. 플러그인을 다시 설치하거나 플러그인 폴더에서 npm ci 를 돈다: ${(error as Error).message}`)
     }
     const report = (issues: ReturnType<typeof schema.problems>) => {
@@ -155,17 +174,24 @@ async function main(): Promise<number> {
       }
       return 0
     }
-    const inputs = verb === 'set' ? paths.map((_, i) => {
-      if (!json) return values[i * 2 + 1]
-      try { return JSON.parse(values[i * 2 + 1]) as unknown } catch (error) { throw new ConfigError(`값의 JSON 을 읽지 못했다: ${(error as Error).message}`) }
-    }) : []
+    const inputs =
+      verb === 'set'
+        ? paths.map((_, i) => {
+            if (!json) return values[i * 2 + 1]
+            try {
+              return JSON.parse(values[i * 2 + 1]) as unknown
+            } catch (error) {
+              throw new ConfigError(`값의 JSON 을 읽지 못했다: ${(error as Error).message}`)
+            }
+          })
+        : []
     const changes: { names: string[]; old: unknown; value: unknown; changed: boolean }[] = []
     let created = false
     let existing: ReturnType<typeof schema.problems> = []
     updateConfig(repo, (raw, exists) => {
       if (!isObject(raw)) throw new ConfigError('설정 파일의 최상위는 객체여야 한다')
       const before = schema.problems(raw)
-      existing = before.filter(problem => !touched(problem, paths, schema.PAIRS))
+      existing = before.filter((problem) => !touched(problem, paths, schema.PAIRS))
       const next = structuredClone(raw)
       for (const [i, names] of paths.entries()) {
         const text = names.join('.')
@@ -173,27 +199,34 @@ async function main(): Promise<number> {
           const known = schema.knownPath(names)
           if (known === 'removed') throw removed()
           if (known === 'unknown') throw new ConfigError(`모르는 키: ${text}`)
-        } else if (before.some(problem => problem.kind === 'removed' && within(problem.path, text)) || REMOVED_CONFIG_KEYS.some(entry => within(text, `${entry.section}.${entry.key}`) && getAt(raw, [entry.section, entry.key]) !== undefined)) throw removed()
+        } else if (
+          before.some((problem) => problem.kind === 'removed' && within(problem.path, text)) ||
+          REMOVED_CONFIG_KEYS.some((entry) => within(text, `${entry.section}.${entry.key}`) && getAt(raw, [entry.section, entry.key]) !== undefined)
+        )
+          throw removed()
         const old = getAt(raw, names)
         if (verb === 'set') setAt(next, names, inputs[i])
         else unsetAt(next, names)
         const value = getAt(next, names)
         changes.push({ names, old, value, changed: !jsonEqual(old, value) })
       }
-      if (verb === 'unset' && changes.every(change => !change.changed)) return
+      if (verb === 'unset' && changes.every((change) => !change.changed)) return
       const rejected = rejectedProblems(before, schema.problems(next), paths, schema.PAIRS)
       if (rejected.length > 0) {
         let hint = false
-        if (verb === 'set' && !json) for (const [i, names] of paths.entries()) {
-          if (!rejected.some(problem => problem.kind !== 'pair' && within(problem.path, names.slice(0, 2).join('.')))) continue
-          try {
-            const alternative = structuredClone(next)
-            setAt(alternative, names, JSON.parse(values[i * 2 + 1]))
-            const key = names[1]
-            if (!schema.problems({ [names[0]]: { [key]: getAt(alternative, names.slice(0, 2)) } }).some(problem => problem.kind !== 'pair')) hint = true
-          } catch { /* JSON 로 읽을 수 없는 글자는 타입 안내를 더하지 않는다. */ }
-        }
-        throw new ConfigError(rejected.map(problem => `${problem.path}: ${problem.reason}`).join('\n') + (hint ? '\n숫자·참거짓·목록·객체 값은 --json 을 붙인다' : ''))
+        if (verb === 'set' && !json)
+          for (const [i, names] of paths.entries()) {
+            if (!rejected.some((problem) => problem.kind !== 'pair' && within(problem.path, names.slice(0, 2).join('.')))) continue
+            try {
+              const alternative = structuredClone(next)
+              setAt(alternative, names, JSON.parse(values[i * 2 + 1]))
+              const key = names[1]
+              if (!schema.problems({ [names[0]]: { [key]: getAt(alternative, names.slice(0, 2)) } }).some((problem) => problem.kind !== 'pair')) hint = true
+            } catch {
+              /* JSON 로 읽을 수 없는 글자는 타입 안내를 더하지 않는다. */
+            }
+          }
+        throw new ConfigError(rejected.map((problem) => `${problem.path}: ${problem.reason}`).join('\n') + (hint ? '\n숫자·참거짓·목록·객체 값은 --json 을 붙인다' : ''))
       }
       created = !exists
       return next
@@ -205,7 +238,7 @@ async function main(): Promise<number> {
     report(existing)
     if (created) warn('설정 파일을 새로 만듦')
     // 이슈 기능을 켜는 순간의 기능 항목은 기존 항목으로 남겨 자동으로 만들지 않는다(docs/features/issue-tracking/design.md 의 baseline)
-    const issueChange = changes.find(change => change.changed && within('issues.enabled', change.names.join('.')))
+    const issueChange = changes.find((change) => change.changed && within('issues.enabled', change.names.join('.')))
     if (issueChange) {
       const issues = await import('../lib/board/issues.ts')
       const enabled = issueChange.names.length === 1 ? getAt(issueChange.value, ['enabled']) : issueChange.value
@@ -215,7 +248,7 @@ async function main(): Promise<number> {
         warn(`지금 있는 기능 항목 ${count}개는 기존 항목으로 보고 이슈를 자동으로 만들지 않는다. 필요하면 orch board issue <항목> 로 만든다`)
       } else if (enabled !== true) await issues.dropBaseline(repo)
     }
-    const restart = schema.RESTART_KEYS.filter(key => changes.some(change => change.changed && within(key, change.names.join('.'))))
+    const restart = schema.RESTART_KEYS.filter((key) => changes.some((change) => change.changed && within(key, change.names.join('.'))))
     if (restart.length > 0) {
       const status = loopStatus(repo, Date.now())
       if (status.alive || status.recheck) {
@@ -225,7 +258,11 @@ async function main(): Promise<number> {
     }
     return 0
   } catch (error) {
-    if (error instanceof UsageError) { warn(error.message); process.stderr.write(`${USAGE}\n`); return 2 }
+    if (error instanceof UsageError) {
+      warn(error.message)
+      process.stderr.write(`${USAGE}\n`)
+      return 2
+    }
     warn((error as Error).message)
     return 1
   }

@@ -62,7 +62,16 @@ describe('pylike', () => {
   })
 
   test('parsePyInt 는 int() 가 받는 꼴만 받는다', () => {
-    for (const [text, value] of [['5', 5], [' 5 ', 5], ['+5', 5], ['-5', -5], ['1_0', 10], ['٥', 5], ['０５', 5]] as const) assert.equal(parsePyInt(text), value, text)
+    for (const [text, value] of [
+      ['5', 5],
+      [' 5 ', 5],
+      ['+5', 5],
+      ['-5', -5],
+      ['1_0', 10],
+      ['٥', 5],
+      ['０５', 5],
+    ] as const)
+      assert.equal(parsePyInt(text), value, text)
     for (const text of ['', 'x', '1.5', '1__0', '_1', '1_', '- 1', '5x']) assert.throws(() => parsePyInt(text), Error, text)
   })
 
@@ -115,7 +124,15 @@ describe('session_log', () => {
 })
 
 describe('cli', () => {
-  const spec = { help: false, options: [{ name: 'skill', value: true, append: true }, { name: 'n', value: true, int: true }, { name: 'flag', value: false }], positionals: [] }
+  const spec = {
+    help: false,
+    options: [
+      { name: 'skill', value: true, append: true },
+      { name: 'n', value: true, int: true },
+      { name: 'flag', value: false },
+    ],
+    positionals: [],
+  }
 
   test('append 옵션은 값을 모두 모으고 접두로 줄여 쓸 수 있다', () => {
     assert.deepEqual(parseCli(['--sk', 'a', '--skill=b', '--skill', 'c'], spec).options.skill, ['a', 'b', 'c'])
@@ -175,7 +192,10 @@ describe('target_files', () => {
     assert.equal(countScripts(join(dir, 'e.ts')), 0)
     write(join(dir, 'AGENTS.md'), 'x')
     write(join(dir, 'tasks/AGENTS.md'), 'x')
-    assert.deepEqual(iterTargets(dir).map((p) => relativeTo(p, dir)), ['AGENTS.md'])
+    assert.deepEqual(
+      iterTargets(dir).map((p) => relativeTo(p, dir)),
+      ['AGENTS.md'],
+    )
   })
 
   test('resolveScope 는 링크로 저장소 밖을 가리키는 범위를 거부한다', () => {

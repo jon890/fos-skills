@@ -8,7 +8,21 @@ import { promisify } from 'node:util'
 import { claimBody } from '../distribution/claims.ts'
 import { ensureIssueForDistribution, featureKey, launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues } from './issues.ts'
 import { ME, PEER } from '../../../tests/helpers/claims-fixture.ts'
-import { boardIssue, boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, orch, patchGh, SLUG, SPEC_TEXT, type IssueFixture } from '../../../tests/helpers/issues-fixture.ts'
+import {
+  boardIssue,
+  boardItems,
+  creates,
+  emptyBaseline,
+  FOLDER,
+  ghState,
+  issueFixture,
+  issueRecords,
+  orch,
+  patchGh,
+  SLUG,
+  SPEC_TEXT,
+  type IssueFixture,
+} from '../../../tests/helpers/issues-fixture.ts'
 import { withIssuesGitHub } from '../../../tests/fixtures/issues-github.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
@@ -39,13 +53,21 @@ const item = (f: IssueFixture, extra: Record<string, unknown> = {}) => ({ ...boa
 const issue1 = (f: IssueFixture) => ghState(f).issues[`${SLUG}#1`]
 
 test('상주 루프는 완료와 결정 대기 항목을 건너뛰고 진행 대기 항목에 이슈를 만든다', async () => {
-  const f = issueFixture({ items: ['done', 'decide', 'wait'].map((status) => ({
-    id: `feature-${status}`, title: '기능 A', status, feature: FOLDER,
-  })) })
+  const f = issueFixture({
+    items: ['done', 'decide', 'wait'].map((status) => ({
+      id: `feature-${status}`,
+      title: '기능 A',
+      status,
+      feature: FOLDER,
+    })),
+  })
   emptyBaseline(f)
   const lines = await tick(f)
   assert.ok(lines.includes(`ISSUE-CREATED feature-wait ${URL1}`), lines.join('\n'))
-  assert.deepEqual(boardItems(f).map(({ issue }) => issue), [undefined, undefined, URL1])
+  assert.deepEqual(
+    boardItems(f).map(({ issue }) => issue),
+    [undefined, undefined, URL1],
+  )
   assert.equal(creates(f).length, 1)
 })
 
@@ -81,7 +103,23 @@ test('인계로 내린 항목의 이슈는 닫지 않는다', async () => {
   const f = await linked()
   const dir = join(f.repo, '.orch', 'state', 'handoffs')
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'ho-20261207000000-ab.json'), JSON.stringify({ version: 1, id: 'ho-20261207000000-ab', role: 'send', state: 'done', issue: URL1, item: 'feat-a', peer: { id: PEER.id, environment: 'peer', coordinator: 'term' }, branch: 'b', commit: 'c'.repeat(40), summary: '요약', messages: [], updatedAt: '' }))
+  writeFileSync(
+    join(dir, 'ho-20261207000000-ab.json'),
+    JSON.stringify({
+      version: 1,
+      id: 'ho-20261207000000-ab',
+      role: 'send',
+      state: 'done',
+      issue: URL1,
+      item: 'feat-a',
+      peer: { id: PEER.id, environment: 'peer', coordinator: 'term' },
+      branch: 'b',
+      commit: 'c'.repeat(40),
+      summary: '요약',
+      messages: [],
+      updatedAt: '',
+    }),
+  )
   setBoard(f, [])
   await tick(f)
   assert.deepEqual(await tick(f), [])
@@ -95,14 +133,12 @@ test('인계한 일이 새 항목으로 되돌아오면 맡은 뒤 이전 머지
   await tick(f)
   const dir = join(f.repo, '.orch', 'state', 'handoffs')
   mkdirSync(dir, { recursive: true })
-  const sent = { version: 1, id: 'ho-20261207000000-ab', role: 'send', state: 'done', issue: URL1, item: 'feat-a',
-    peer: { id: PEER.id }, recordedAt: '2026-12-07T00:00:00.000Z' }
+  const sent = { version: 1, id: 'ho-20261207000000-ab', role: 'send', state: 'done', issue: URL1, item: 'feat-a', peer: { id: PEER.id }, recordedAt: '2026-12-07T00:00:00.000Z' }
   writeFileSync(join(dir, `${sent.id}.json`), JSON.stringify(sent))
   setBoard(f, [])
   await tick(f)
   assert.equal(issue1(f).state, 'open')
-  const received = { ...sent, id: 'ho-20261208000000-ab', role: 'receive', state: 'registered', item: 'issue-1',
-    returned: true, recordedAt: '2026-12-08T00:00:00.000Z' }
+  const received = { ...sent, id: 'ho-20261208000000-ab', role: 'receive', state: 'registered', item: 'issue-1', returned: true, recordedAt: '2026-12-08T00:00:00.000Z' }
   const receivedFile = join(dir, `${received.id}.json`)
   writeFileSync(receivedFile, JSON.stringify(received))
   setBoard(f, [{ id: received.item, title: '되돌아온 작업', issue: URL1, status: 'done', 'merged-pr': '15' }])
@@ -116,7 +152,11 @@ test('인계한 일이 새 항목으로 되돌아오면 맡은 뒤 이전 머지
 test('다른 맥이 맡았거나 넘기는 중인 이슈는 항목이 사라져도 닫지 않고 알린다', async () => {
   const f = await linked()
   const state = JSON.parse(readFileSync(f.state, 'utf8'))
-  state.issues[`${SLUG}#1`].comments.push({ id: 900, login: 'jon890', body: claimBody({ kind: 'handoff', mac: ME.id, name: ME.name, to: PEER.id, toName: PEER.name, handoff: 'ho-20261207000000-cd' }, 'jon890') })
+  state.issues[`${SLUG}#1`].comments.push({
+    id: 900,
+    login: 'jon890',
+    body: claimBody({ kind: 'handoff', mac: ME.id, name: ME.name, to: PEER.id, toName: PEER.name, handoff: 'ho-20261207000000-cd' }, 'jon890'),
+  })
   writeFileSync(f.state, JSON.stringify(state))
   setBoard(f, [])
   await tick(f)
@@ -254,7 +294,10 @@ test('다른 저장소 이슈라 제외한 항목은 orch board issue 로도 검
   const f = issueFixture()
   setBoard(f, [item(f, { issue: other })])
   const lines = await tick(f)
-  assert.ok(lines.some((line) => line.startsWith('ISSUE-SKIP feat-a: 보드의 이슈')), lines.join('\n'))
+  assert.ok(
+    lines.some((line) => line.startsWith('ISSUE-SKIP feat-a: 보드의 이슈')),
+    lines.join('\n'),
+  )
   const done = await boardIssue(f, 'feat-a')
   assert.equal(done.code, 1)
   assert.match(done.stdout, /ISSUE-ATTACH-REFUSED feat-a: 이슈 저장소\(other\/repo\)/)
@@ -278,7 +321,10 @@ test('대소문자가 다른 이슈 주소를 같은 연결로 묶고 모든 항
   setBoard(f, [item(f), { ...second, status: 'done', 'merged-pr': '2, 12' }])
   await tick(f)
   assert.equal(issue1(f).state, 'closed')
-  assert.deepEqual(completionComments(f).map(({ body }) => body.split('\n')[0]), ['머지된 PR: #2, #12, #15'])
+  assert.deepEqual(
+    completionComments(f).map(({ body }) => body.split('\n')[0]),
+    ['머지된 PR: #2, #12, #15'],
+  )
   assert.equal(Object.keys(issueRecords(f).closures).length, 1)
 })
 
@@ -307,7 +353,10 @@ test('완료 댓글 응답을 잃고 PR 목록이 바뀌면 같은 댓글을 고
   setBoard(f, [item(f, { 'merged-pr': '12, 15' })])
   await tick(f)
   assert.equal(issue1(f).state, 'closed')
-  assert.deepEqual(completionComments(f).map(({ body }) => body.split('\n')[0]), ['머지된 PR: #12, #15'])
+  assert.deepEqual(
+    completionComments(f).map(({ body }) => body.split('\n')[0]),
+    ['머지된 PR: #12, #15'],
+  )
 })
 
 test('완료 댓글 작성이 실패하고 조회로도 찾을 수 없으면 닫기와 재작성을 보류한다', async () => {
@@ -328,7 +377,11 @@ test('같은 보드를 두 프로세스에서 마무리해도 완료 댓글과 �
   const run = promisify(execFile)
   const moduleUrl = new URL('./issues.ts', import.meta.url).href
   const memoryUrl = new URL('../../../tests/fixtures/issues-github.ts', import.meta.url).href
-  const args = ['--input-type=module', '--eval', `import { syncIssues } from ${JSON.stringify(moduleUrl)}; import { withIssuesGitHub } from ${JSON.stringify(memoryUrl)}; await withIssuesGitHub(process.env.GITHUB_ISSUES_STATE, () => syncIssues(process.cwd()))`]
+  const args = [
+    '--input-type=module',
+    '--eval',
+    `import { syncIssues } from ${JSON.stringify(moduleUrl)}; import { withIssuesGitHub } from ${JSON.stringify(memoryUrl)}; await withIssuesGitHub(process.env.GITHUB_ISSUES_STATE, () => syncIssues(process.cwd()))`,
+  ]
   await Promise.all([run(process.execPath, args, { cwd: f.repo, env: f.env }), run(process.execPath, args, { cwd: f.repo, env: f.env })])
   assert.equal(completionComments(f).length, 1)
   assert.equal(writes(f).filter((call) => call.includes('issue close')).length, 1)
@@ -366,16 +419,26 @@ test('과거에 댓글을 단 기록은 기존 댓글을 이어 쓰고 종료 �
 })
 
 test('업무 주소를 기능 폴더 없이 연결하고 설정을 끄면 같은 이슈의 명시 연결도 닫지 않는다', async () => {
-  const f = issueFixture({ config: taskSettings, gh: { issues: open7 }, items: [
-    { id: 'from-task', title: '업무 연결', status: 'wait', task: URL7 },
-    { id: 'explicit', title: '명시 연결', status: 'doing', issue: URL7 },
-  ] })
+  const f = issueFixture({
+    config: taskSettings,
+    gh: { issues: open7 },
+    items: [
+      { id: 'from-task', title: '업무 연결', status: 'wait', task: URL7 },
+      { id: 'explicit', title: '명시 연결', status: 'doing', issue: URL7 },
+    ],
+  })
   await tick(f)
-  assert.deepEqual(boardItems(f).map((row) => row.issue), [URL7, URL7])
+  assert.deepEqual(
+    boardItems(f).map((row) => row.issue),
+    [URL7, URL7],
+  )
   assert.equal(issueRecords(f).items['from-task'].source, 'task')
   assert.equal(issueRecords(f).items.explicit.source, 'explicit')
   writeFileSync(f.config, JSON.stringify({ issues: { link_from_task: false } }))
-  setBoard(f, boardItems(f).map((row) => ({ ...row, status: 'done' })))
+  setBoard(
+    f,
+    boardItems(f).map((row) => ({ ...row, status: 'done' })),
+  )
   const calls = writes(f).length
   assert.match((await tick(f)).join('\n'), /ISSUE-CLOSE-HOLD.*link_from_task/)
   assert.equal(writes(f).length, calls)
@@ -383,9 +446,7 @@ test('업무 주소를 기능 폴더 없이 연결하고 설정을 끄면 같은
 })
 
 test('지시서 업무 번호가 같은 두 지시서는 각각 준비하고 기존 명시 연결을 우선한다', async () => {
-  const f = issueFixture({ config: taskSettings, gh: { issues: open7 }, items: [
-    { id: 'existing', title: '이미 연결한 항목', status: 'doing', issue: URL1, task: URL7 },
-  ] })
+  const f = issueFixture({ config: taskSettings, gh: { issues: open7 }, items: [{ id: 'existing', title: '이미 연결한 항목', status: 'doing', issue: URL1, task: URL7 }] })
   const prepare = (file: string, extra = '') => prepareIssue(f.repo, launchIssueInput(f.repo, `${extra}업무: #7\n## 할 일\n`, join(f.root, file)))
   await inFixture(f, async () => {
     const first = await prepare('one.md')
@@ -402,8 +463,14 @@ test('지시서 업무 번호가 같은 두 지시서는 각각 준비하고 기
     await linkPreparedIssue(f.repo, 'one', first.key)
     await linkPreparedIssue(f.repo, 'two', second.key)
   })
-  assert.deepEqual(boardItems(f).map((row) => row.issue), [URL7, URL7])
-  assert.deepEqual(Object.values(issueRecords(f).items).map((row) => row.source), ['task', 'task'])
+  assert.deepEqual(
+    boardItems(f).map((row) => row.issue),
+    [URL7, URL7],
+  )
+  assert.deepEqual(
+    Object.values(issueRecords(f).items).map((row) => row.source),
+    ['task', 'task'],
+  )
 })
 
 test('보류한 지시서 업무 후보가 보드 등록 뒤 남아 권한을 되찾으면 다시 연결된다', async () => {
@@ -445,8 +512,7 @@ for (const [name, task, gh, repo] of [
   ['머신 정책의 소유자 이름과 같은 조직의 비공개 저장소', URL7, { issues: open7 }, { visibility: 'private', owner: 'jon890', ownerType: 'Organization', default_branch: 'main' }],
 ] as const) {
   test(`${name}이면 업무 기록의 연결을 보류하고 GitHub에 쓰지 않는다`, async () => {
-    const f = issueFixture({ config: { issues: { enabled: true, link_from_task: true } }, gh, repo,
-      items: [{ id: 'feat-a', title: '업무', status: 'doing', task, feature: FOLDER }] })
+    const f = issueFixture({ config: { issues: { enabled: true, link_from_task: true } }, gh, repo, items: [{ id: 'feat-a', title: '업무', status: 'doing', task, feature: FOLDER }] })
     assert.match((await tick(f)).join('\n'), /ISSUE-SKIP feat-a/)
     assert.equal(boardItems(f)[0].issue, undefined)
     assert.deepEqual(writes(f), [])
@@ -456,8 +522,7 @@ for (const [name, task, gh, repo] of [
 }
 
 test('지시서와 보드가 다른 이슈를 가리키면 새 이슈 생성 없이 보류한다', async () => {
-  const f = issueFixture({ config: { issues: { enabled: true, link_from_task: true } }, gh: { issues: open7 },
-    items: [{ id: 'feat-a', title: '업무', status: 'doing', task: URL7, feature: FOLDER }] })
+  const f = issueFixture({ config: { issues: { enabled: true, link_from_task: true } }, gh: { issues: open7 }, items: [{ id: 'feat-a', title: '업무', status: 'doing', task: URL7, feature: FOLDER }] })
   const input = launchIssueInput(f.repo, '보드 항목 id: feat-a\n업무: #8\n## 할 일\n')
   const result = await inFixture(f, () => prepareIssue(f.repo, input))
   assert.equal(result.ok, true)
@@ -496,10 +561,7 @@ test('완료 항목만 있어도 쓰기 권한이나 이슈 상태를 읽지 못
 
 test('보드의 이슈가 기록과 달라지면 두 이슈 모두 닫지 않는다', async () => {
   const f = await linked()
-  setBoard(f, [
-    item(f, { status: 'done', issue: URL7 }),
-    { id: 'explicit', title: '다른 연결', status: 'done', issue: URL7 },
-  ])
+  setBoard(f, [item(f, { status: 'done', issue: URL7 }), { id: 'explicit', title: '다른 연결', status: 'done', issue: URL7 }])
   patchGh(f, { issues: { ...ghState(f).issues, ...open7 } })
   const before = writes(f).length
   await tick(f)
@@ -509,11 +571,13 @@ test('보드의 이슈가 기록과 달라지면 두 이슈 모두 닫지 않는
 })
 
 test('인계에서 받은 업무 연결은 설정이 꺼진 받는 보드에서도 자동으로 닫지 않는다', async () => {
-  const f = issueFixture({ config: {}, gh: { issues: open7 },
-    items: [{ id: 'inbound', title: '받은 업무', status: 'done', issue: URL7 }] })
+  const f = issueFixture({ config: {}, gh: { issues: open7 }, items: [{ id: 'inbound', title: '받은 업무', status: 'done', issue: URL7 }] })
   const dir = join(f.repo, '.orch', 'state', 'handoffs')
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'ho-20261207000000-ab.json'), JSON.stringify({ version: 1, id: 'ho-20261207000000-ab', role: 'receive', state: 'claimed', item: 'inbound', issue: URL7, issueSource: 'task' }))
+  writeFileSync(
+    join(dir, 'ho-20261207000000-ab.json'),
+    JSON.stringify({ version: 1, id: 'ho-20261207000000-ab', role: 'receive', state: 'claimed', item: 'inbound', issue: URL7, issueSource: 'task' }),
+  )
   assert.match((await tick(f)).join('\n'), /ISSUE-CLOSE-HOLD.*link_from_task/)
   assert.equal(issueRecords(f).items.inbound.source, 'task')
   assert.deepEqual(writes(f), [])
@@ -534,8 +598,9 @@ test('전체 범위는 이미 있던 항목을 건너뛰고 직접 올린 새 �
 test('스펙 인터뷰는 먼저 이슈를 만들고 스펙 머지 뒤 같은 본문에 링크를 한 번만 더한다', async () => {
   const f = issueFixture({ config: allIssues, items: [], spec: null })
   const directive = join(f.root, 'directive.md')
-  const prepared = await inFixture(f, () => prepareIssue(f.repo, launchIssueInput(f.repo,
-    '# 새 기능을 정한다\n\n## 배경\n첫 화면에서 선택이 어렵다.\n\n## 할 일\n\n루프를 쓴다(스펙: 새로 쓴다)\n', directive)))
+  const prepared = await inFixture(f, () =>
+    prepareIssue(f.repo, launchIssueInput(f.repo, '# 새 기능을 정한다\n\n## 배경\n첫 화면에서 선택이 어렵다.\n\n## 할 일\n\n루프를 쓴다(스펙: 새로 쓴다)\n', directive)),
+  )
   assert.equal(prepared.issue, URL1)
   assert.doesNotMatch(issue1(f).body!, /스펙:/)
   setBoard(f, [{ id: 'interview', title: '새 기능을 정한다', status: 'doing', details: ['1. 기능 spec'] }])

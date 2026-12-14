@@ -14,7 +14,9 @@ import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 const NOW = Date.parse('2026-12-06T12:00:00Z')
 const dirs: string[] = []
-after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }) })
+after(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+})
 
 function repo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'test-times-lib-'))
@@ -33,7 +35,10 @@ describe('기록 파일', () => {
     appendRecord(dir, rec(63, '1'), NOW - 63 * DAY_MS)
     appendRecord(dir, rec(21, '2'), NOW - 21 * DAY_MS)
     appendRecord(dir, rec(0, '3'), NOW)
-    assert.deepEqual(readRecords(dir).map((r) => r.run), ['2', '3'])
+    assert.deepEqual(
+      readRecords(dir).map((r) => r.run),
+      ['2', '3'],
+    )
   })
 
   test('같은 run 의 CI 기록은 두 번 쓰지 않고 false 를 낸다. 로컬 기록은 run 이 없어 늘 더한다', () => {

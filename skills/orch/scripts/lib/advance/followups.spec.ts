@@ -39,7 +39,14 @@ function notifier(sent: Sent[], ok = true) {
 test('목록 파일이 없으면 배포도 알림도 보지 않는다', (t) => {
   const dir = repo(t)
   const sent: Sent[] = []
-  const got = followupTick(dir, { deploy: { workflow: 'deploy.yml', branch: 'main' }, run: 'run_1', notify: notifier(sent), deployed: () => { throw new Error('부르면 안 된다') } })
+  const got = followupTick(dir, {
+    deploy: { workflow: 'deploy.yml', branch: 'main' },
+    run: 'run_1',
+    notify: notifier(sent),
+    deployed: () => {
+      throw new Error('부르면 안 된다')
+    },
+  })
   assert.deepEqual(got, { deployed: [], notified: [], error: null })
   assert.equal(sent.length, 0)
   assert.equal(existsSync(followupsFile(dir)), false)
@@ -69,12 +76,18 @@ test('배포 설정이 있으면 확인하지 못한 항목의 배포를 다시 
   add(dir, 794, 'failure')
   const sent: Sent[] = []
   const got = followupTick(dir, {
-    deploy: { workflow: 'deploy.yml', branch: 'main' }, run: 'run_1', notify: notifier(sent), now: () => AT,
+    deploy: { workflow: 'deploy.yml', branch: 'main' },
+    run: 'run_1',
+    notify: notifier(sent),
+    now: () => AT,
     deployed: (merge) => merge === 'b'.repeat(40) && sent.length === 0,
   })
   assert.deepEqual(got.deployed, [793, 794])
   assert.deepEqual(got.notified, [793, 794])
-  assert.deepEqual(loadFollowups(dir).map((item) => item.deploy), ['success', 'success'])
+  assert.deepEqual(
+    loadFollowups(dir).map((item) => item.deploy),
+    ['success', 'success'],
+  )
 })
 
 test('배포 설정이 없으면 확인하지 못한 항목을 다시 보지 않고 알리지도 않는다', (t) => {
@@ -158,9 +171,16 @@ test('늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다', async (t) => {
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', WAITER(lib, seam), dir, board], { env, stdio: ['ignore', 'ignore', 'pipe'] })
   t.after(() => child.kill('SIGKILL'))
   let errors = ''
-  child.stderr.on('data', (chunk) => { errors += chunk })
+  child.stderr.on('data', (chunk) => {
+    errors += chunk
+  })
   let closed = false
-  const ended = new Promise((done) => child.on('close', () => { closed = true; done(null) }))
+  const ended = new Promise((done) =>
+    child.on('close', () => {
+      closed = true
+      done(null)
+    }),
+  )
   const deadline = Date.now() + 10_000
   while (!existsSync(started) && !closed && Date.now() < deadline) await sleep(20)
   assert.equal(existsSync(started), true, errors)
@@ -168,8 +188,12 @@ test('늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다', async (t) => {
   const lock = `${followupsFile(dir)}.lock`
   const old = new Date(Date.now() - 31_000)
   utimesSync(lock, old, old)
-  boardWriteSeam.before = (_file, plan) => { appendFileSync(log, `${Array.isArray(plan) ? plan[0]?.status : null}\n`) }
-  t.after(() => { delete boardWriteSeam.before })
+  boardWriteSeam.before = (_file, plan) => {
+    appendFileSync(log, `${Array.isArray(plan) ? plan[0]?.status : null}\n`)
+  }
+  t.after(() => {
+    delete boardWriteSeam.before
+  })
   const done = updateWithBoard(dir, 787, (items) => ({ items: markDone(items, 787, AT, null).items, value: null }), { file: board })
   await ended
   assert.equal(done.board, '보드 followup-787 done')
@@ -183,7 +207,10 @@ test('목록 파일이 JSON 이 아니면 옮겨 두고 빈 목록으로 다시 
   mkdirSync(join(file, '..'), { recursive: true })
   writeFileSync(file, '{')
   const warned: string[] = []
-  t.mock.method(process.stderr, 'write', (text: string) => { warned.push(text); return true })
+  t.mock.method(process.stderr, 'write', (text: string) => {
+    warned.push(text)
+    return true
+  })
   assert.deepEqual(loadFollowups(dir), [])
   assert.equal(existsSync(file), false)
   const moved = readdirSync(join(file, '..')).filter((name) => name.startsWith('followups.json.broken-'))
@@ -192,5 +219,8 @@ test('목록 파일이 JSON 이 아니면 옮겨 두고 빈 목록으로 다시 
   assert.match(warned.join(''), /배포 뒤 할 일 목록이 JSON 이 아니라 .*broken-/)
   writeFileSync(file, '{')
   add(dir, 787, 'success')
-  assert.deepEqual(loadFollowups(dir).map((item) => item.pr), [787])
+  assert.deepEqual(
+    loadFollowups(dir).map((item) => item.pr),
+    [787],
+  )
 })

@@ -138,7 +138,11 @@ function secretIn(fields: ReadonlyArray<[string, string | undefined]>): [string,
 }
 
 function add(repo: string, values: Values): number {
-  const required: Array<[string, string | undefined]> = [['층', values.layer], ['주제', values.topic], ['사실', values.fact]]
+  const required: Array<[string, string | undefined]> = [
+    ['층', values.layer],
+    ['주제', values.topic],
+    ['사실', values.fact],
+  ]
   for (const [name, value] of required) {
     if (value === undefined || value.trim() === '') {
       out(`KNOWLEDGE-MISSING ${name}`)
@@ -154,7 +158,14 @@ function add(repo: string, values: Values): number {
   const fix = values.fix?.trim()
   if (fix !== undefined && fix === '') throw new Usage('--fix 에는 고칠 쪽 경로를 준다')
   if (fix !== undefined && repoDoc !== undefined) throw new Usage('--repo-doc 과 --fix 는 함께 주지 않는다')
-  const fields: Array<[string, string | undefined]> = [['층', layer], ['주제', topic], ['사실', fact], ['출처', source], ['원본 문서', repoDoc], ['고칠 쪽', fix]]
+  const fields: Array<[string, string | undefined]> = [
+    ['층', layer],
+    ['주제', topic],
+    ['사실', fact],
+    ['출처', source],
+    ['원본 문서', repoDoc],
+    ['고칠 쪽', fix],
+  ]
   checked(fields)
   const secret = secretIn(fields)
   if (secret) {

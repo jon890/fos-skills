@@ -23,7 +23,6 @@
 //     열린 PR 의 base 인 브랜치는 base 를 옮기지 않고 남긴다. 머지 큐의 deleteBranch 는 머지 직후에 그 브랜치를 base 로 둔
 //     내 PR 의 base 를 옮기지만, 이 정리는 머지 직후가 아닌 뒤늦은 정리라 열린 PR 의 base 를 바꾸는 판단을 하지 않는다.
 
-
 //
 //       차례  조건                                                         걸리면
 //       1     그 이름의 PR 가운데 isCrossRepository 가 true 인 것이 있다   `fork 의 브랜치다` 로 남긴다

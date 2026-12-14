@@ -32,7 +32,10 @@ const existing = (paths: string[]) => paths.filter((p) => !p.startsWith('(없음
 
 test('이름이 바뀐 스킬은 옛 오버레이를 무시하고 새 이름만 읽는다', () => {
   // 삭제한 이름은 조각으로 구성해 현재 사용법 검색과 회귀 사례를 구분한다.
-  for (const [name, old] of [['plan', 'planning'], ['implementation', ['build', 'with', 'teams'].join('-')]]) {
+  for (const [name, old] of [
+    ['plan', 'planning'],
+    ['implementation', ['build', 'with', 'teams'].join('-')],
+  ]) {
     for (const scope of [null, 'backend']) {
       const r = repo()
       const directory = scope ? `${scope}/.claude` : '.claude'
@@ -70,7 +73,12 @@ test('docs-audit 는 옛 이름 docs-check 오버레이를 읽지 않는다', ()
 })
 
 test('docs-consolidate 는 자기 오버레이가 없을 때만 docs-audit 오버레이를 읽는다', () => {
-  const cases: [boolean, boolean][] = [[false, false], [false, true], [true, false], [true, true]]
+  const cases: [boolean, boolean][] = [
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ]
   for (const [own, audit] of cases) {
     const r = repo()
     if (own) r.file('.claude/docs-consolidate-overlay.md', '설정')
@@ -83,7 +91,11 @@ test('docs-consolidate 는 자기 오버레이가 없을 때만 docs-audit 오�
     const label = JSON.stringify({ own, audit })
     assert.equal(here.includes('.claude/docs-consolidate-overlay.md'), own, label)
     assert.equal(here.includes('.claude/docs-audit-overlay.md'), audit && !own, label)
-    assert.equal(paths.some((p) => p.includes('docs-audit-overlay.md')), !own, label)
+    assert.equal(
+      paths.some((p) => p.includes('docs-audit-overlay.md')),
+      !own,
+      label,
+    )
     assert.ok(!paths.some((p) => p.includes('docs-check')), label)
     assert.equal(result.stderr, '', label)
   }

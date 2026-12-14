@@ -15,7 +15,8 @@ export function isQuestionCandidate(message: Message): boolean {
 // Orca 가 답을 받지 못한 질문 스레드에 코디네이터 Run 명의로 보내는 안내 본문이다.
 // 셋 다 같은 안내 함수가 내고, 본문 끝은 "Decide it yourself and say what you chose when you report." 이다
 // (2026-12-11 설치본 실측). 이 안내를 답으로 세면 결정 질문이 대기에서 빠지고, 수락 답과 결정 카드가 나가지 않으며 재촉이 질문을 덮는다.
-const ORCA_STOPPED_NOTICE = 'Your coordinator stopped without answering your question and has no worker running for it. Decide it yourself and say what you chose when you report. If an answer comes later, it still reaches you.'
+const ORCA_STOPPED_NOTICE =
+  'Your coordinator stopped without answering your question and has no worker running for it. Decide it yourself and say what you chose when you report. If an answer comes later, it still reaches you.'
 const ORCA_WITHDRAWN_NOTICE = 'Your question was removed before your coordinator read it. Decide it yourself and say what you chose when you report.'
 
 function orcaNoReaderNotice(run: string): string {
@@ -33,14 +34,10 @@ function isOrcaDecideNotice(message: Message, run: string): boolean {
 // Orca 자동 안내는 코디네이터가 답하지 않고 턴을 끝냈다는 뜻이라 답으로 세지 않는다.
 export function unanswered(rows: Message[], run: string): Message[] {
   const scoped = rows.filter((m) => m.run_id === run)
-  const answered = new Set(
-    scoped.filter((r) => threadOf(r) && r.id !== threadOf(r) && recipientOf(r) && recipientOf(r) !== `run:${run}` && !isOrcaDecideNotice(r, run)).map((r) => threadOf(r)),
-  )
-  const asked = [...new Map(scoped.filter((m) => isQuestionCandidate(m) && recipientOf(m) === `run:${run}` && m.id)
-    .map((m) => [m.id, m])).values()]
+  const answered = new Set(scoped.filter((r) => threadOf(r) && r.id !== threadOf(r) && recipientOf(r) && recipientOf(r) !== `run:${run}` && !isOrcaDecideNotice(r, run)).map((r) => threadOf(r)))
+  const asked = [...new Map(scoped.filter((m) => isQuestionCandidate(m) && recipientOf(m) === `run:${run}` && m.id).map((m) => [m.id, m])).values()]
   const key = (m: Message) => dispatchOf(m) || senderOf(m) || m.id
-  const later = (a: Message, b: Message) => String(a.created_at || '') === String(b.created_at || '')
-    ? asked.indexOf(a) > asked.indexOf(b) : String(a.created_at || '') > String(b.created_at || '')
+  const later = (a: Message, b: Message) => (String(a.created_at || '') === String(b.created_at || '') ? asked.indexOf(a) > asked.indexOf(b) : String(a.created_at || '') > String(b.created_at || ''))
   const latestAnswered = new Map<unknown, Message>()
   for (const message of asked.filter((m) => answered.has(String(m.id)))) {
     const previous = latestAnswered.get(key(message))
@@ -73,7 +70,12 @@ export function approvalOf(message: Message): { id: string; state: string } | nu
 
 // 결과가 난 권한 요청의 approvalId. 요청 자신의 state 와 결과 status 를 함께 본다
 export function settledApprovals(messages: Message[]): Set<string> {
-  return new Set(messages.map(approvalOf).filter((a) => a && APPROVAL_SETTLED.has(a.state)).map((a) => a!.id))
+  return new Set(
+    messages
+      .map(approvalOf)
+      .filter((a) => a && APPROVAL_SETTLED.has(a.state))
+      .map((a) => a!.id),
+  )
 }
 
 // 다른 맥에서 온 질문은 보낸 쪽이 `<handle> on <장치 이름>` 꼴이다. 거기에 보낸 reply 는 상대 맥 서버에만 남아
@@ -117,7 +119,11 @@ export function expiryTime(value: string): number | null {
 
 // 질문 본문의 마지막 `만료:` 줄이 가리키는 epoch 밀리초. 줄이 없거나 읽지 못하면 null 이다
 export function expiresAt(message: Message): number | null {
-  const line = String(message.body || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith(EXPIRY_PREFIX)).pop()
+  const line = String(message.body || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith(EXPIRY_PREFIX))
+    .pop()
   return line === undefined ? null : expiryTime(line.slice(EXPIRY_PREFIX.length))
 }
 
@@ -129,7 +135,10 @@ export function isExpired(message: Message, now: number): boolean {
 
 export type Notice = { line: string; message: Message; reminder: boolean }
 export function brief(body: unknown): string {
-  const flat = String(body || '').split(/\s+/).filter(Boolean).join(' ')
+  const flat = String(body || '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(' ')
   return Array.from(flat).slice(0, 160).join('')
 }
 

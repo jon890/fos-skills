@@ -15,7 +15,11 @@ test('창에 도구 이름과 설정 오류를 내고 repo 는 필수다', () =>
     writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ board: { task: { adapter: 'dooray', web_url: 'https://x.dooray.com', project: 'P' } } }))
     assert.deepEqual(JSON.parse(run(['--repo', repo]).stdout), { name: '두레이', error: null })
     writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ board: { task: { adapter: 'unknown' } } }))
-    const invalid = run(['--repo', repo]); assert.equal(invalid.status, 0); assert.match(JSON.parse(invalid.stdout).error, /board.task/)
+    const invalid = run(['--repo', repo])
+    assert.equal(invalid.status, 0)
+    assert.match(JSON.parse(invalid.stdout).error, /board.task/)
     assert.equal(run([]).status, 2)
-  } finally { rmSync(repo, { recursive: true, force: true }) }
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
 })

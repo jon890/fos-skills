@@ -128,7 +128,7 @@ describe('install', () => {
     assert.equal(
       out,
       '=== 브라우저 드라이버 설치 ===\n\n  ✓ <ROOT0>/home/.claude/scripts/browser-driver → <TARGET>\n\n백엔드 확인\n  ✓ orca (자동 감지)\n\n설정을 바꾸려면 예시를 복사해 고친다.\n' +
-        "  mkdir -p <ROOT0>\n  cp <EXAMPLE> <ROOT0>/browser.config.json\n",
+        '  mkdir -p <ROOT0>\n  cp <EXAMPLE> <ROOT0>/browser.config.json\n',
     )
     assert.equal(done.stderr, '')
   })
@@ -233,7 +233,7 @@ describe('install', () => {
 
   test('설정 예시를 복사하라는 안내는 mkdir 이 cp 보다 앞이고 공백이 있는 경로를 따옴표로 감싼다', (t) => {
     const box = setup(t, { orca: [] })
-    const config = join(box.root, "con fig", "it's.json")
+    const config = join(box.root, 'con fig', "it's.json")
     const done = box.run(['install', '--dst', join(box.root, 'd')], { BROWSER_CONFIG: config })
     const lines = done.stdout.split('\n')
     const mkdir = lines.findIndex((line) => line.startsWith('  mkdir -p '))

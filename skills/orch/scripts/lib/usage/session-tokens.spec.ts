@@ -13,12 +13,12 @@ let dir: string
 let saved: Record<string, string | undefined>
 const worktree = '/temp/wt-tokens'
 const window = { worktree, from: Date.parse('2026-12-11T01:00:00Z'), until: Date.parse('2026-12-11T02:00:00Z') }
-const lines = (rows: unknown[]) => rows.map(r => JSON.stringify(r)).join('\n') + '\n'
+const lines = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n'
 const assistant = (id: string, at: string, usage: Record<string, number>) => ({ type: 'assistant', timestamp: at, message: { id, model: 'claude-opus-5-5', usage } })
 const u = { input_tokens: 1, output_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 5 }
 
 beforeEach(() => {
-  saved = Object.fromEntries(KEYS.map(k => [k, process.env[k]]))
+  saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]))
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'session-tokens-')))
   for (const k of KEYS) delete process.env[k]
   process.env.HOME = join(dir, 'home')
@@ -30,7 +30,9 @@ beforeEach(() => {
   mkdirSync(process.env.HOME, { recursive: true })
 })
 afterEach(() => {
-  for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+  for (const [k, v] of Object.entries(saved))
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -60,10 +62,11 @@ test('Orca 프로필의 projects 가 같은 폴더를 가리키는 링크여도 
   assert.deepEqual(sessionTokens('claude', window), { input: 1, output: 10, cache_read: 100, cache_write: 5 })
 })
 
-const rollout = (cwd: string, start: string, total: Record<string, number>) => lines([
-  { type: 'session_meta', payload: { cwd, timestamp: start } },
-  { type: 'event_msg', timestamp: '2026-12-11T01:30:00Z', payload: { type: 'token_count', info: { total_token_usage: total } } },
-])
+const rollout = (cwd: string, start: string, total: Record<string, number>) =>
+  lines([
+    { type: 'session_meta', payload: { cwd, timestamp: start } },
+    { type: 'event_msg', timestamp: '2026-12-11T01:30:00Z', payload: { type: 'token_count', info: { total_token_usage: total } } },
+  ])
 
 test('Codex 홈 넷의 sessions 가 같은 실제 폴더여도 같은 rollout 을 한 번만 센다', () => {
   const sessions = join(dir, 'home', '.codex', 'sessions')
@@ -71,7 +74,10 @@ test('Codex 홈 넷의 sessions 가 같은 실제 폴더여도 같은 rollout �
   writeFileSync(join(sessions, '2026/12/11', 'rollout-a.jsonl'), rollout(worktree, '2026-12-11T01:01:00Z', { input_tokens: 1000, cached_input_tokens: 900, output_tokens: 50 }))
   const homes = [join(dir, 'shell-codex')]
   for (const id of ['a1', 'a2']) homes.push(join(dir, 'codex-accounts', id, 'home'))
-  for (const home of homes) { mkdirSync(home, { recursive: true }); symlinkSync(sessions, join(home, 'sessions')) }
+  for (const home of homes) {
+    mkdirSync(home, { recursive: true })
+    symlinkSync(sessions, join(home, 'sessions'))
+  }
   process.env.CODEX_HOME = homes[0]
   assert.deepEqual(sessionTokens('codex', window), { input: 100, output: 50, cache_read: 900, cache_write: 0 })
   assert.equal(measureCodexFactor(), 4)

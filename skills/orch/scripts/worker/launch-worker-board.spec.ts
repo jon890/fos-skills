@@ -50,7 +50,12 @@ describe('before-launch 와 worker-launched', () => {
   function order(): string[] {
     return lines('')
       .filter((line) => line)
-      .map((line) => line.split(' ').slice(0, line.startsWith('orca ') ? 3 : 2).join(' '))
+      .map((line) =>
+        line
+          .split(' ')
+          .slice(0, line.startsWith('orca ') ? 3 : 2)
+          .join(' '),
+      )
   }
 
   test('핸들러가 없으면 호출 순서가 그대로이고 0 이다', () => {
@@ -58,10 +63,19 @@ describe('before-launch 와 worker-launched', () => {
     const r = launchNew()
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(order(), [
-      'orca account list', 'orca orchestration worker-list', 'orca orchestration task-list', 'orca account list',
+      'orca account list',
+      'orca orchestration worker-list',
+      'orca orchestration task-list',
+      'orca account list',
       // 워크트리를 만들기 전에 저장소가 Orca 에 등록됐는지 본다
-      'orca repo show', 'orca orchestration run-list', 'orca terminal list',
-      'make --repo', 'orca worktree list', 'orca account list', 'orca orchestration worker-start', 'orca orchestration worker-show',
+      'orca repo show',
+      'orca orchestration run-list',
+      'orca terminal list',
+      'make --repo',
+      'orca worktree list',
+      'orca account list',
+      'orca orchestration worker-start',
+      'orca orchestration worker-show',
     ])
     assert.doesNotMatch(r.stdout, /HOOK-/)
   })
@@ -155,8 +169,16 @@ describe('before-launch 와 worker-launched', () => {
 
   // Orca 실패 receipt 의 꼴. 사람 대기면 blockedReason 이 붙는다
   const failedReceipt = (blockedReason: string | null) => ({
-    runId: 'run_1', taskId: 'task_9', dispatchId: 'ctx_9', state: 'failed', stage: 'awaiting_agent', failedStage: 'awaiting_agent',
-    ...(blockedReason ? { blockedReason } : {}), launch: { terminalHandle: 'term_9' }, effects: [], residualResources: [],
+    runId: 'run_1',
+    taskId: 'task_9',
+    dispatchId: 'ctx_9',
+    state: 'failed',
+    stage: 'awaiting_agent',
+    failedStage: 'awaiting_agent',
+    ...(blockedReason ? { blockedReason } : {}),
+    launch: { terminalHandle: 'term_9' },
+    effects: [],
+    residualResources: [],
   })
 
   test('첫 화면의 신뢰 대기로 끝난 시작은 사람 대기로 알리고 기록과 worker-launched 를 남긴다', () => {
@@ -259,7 +281,6 @@ describe('before-launch 와 worker-launched', () => {
   })
 })
 
-
 test('LAUNCHED 뒤 지시서의 id, 제목과 마일스톤 단계로 항목을 만들고 할 일 줄은 올리지 않으며 기존 단계는 보존한다', () => {
   const file = join(worktree, '.omc', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
@@ -283,7 +304,6 @@ test('LAUNCHED 뒤 지시서의 id, 제목과 마일스톤 단계로 항목을 �
   assert.equal(item.details[0].done, true)
 })
 
-
 for (const mode of ['auto', 'ask', 'none', 'no-id', 'no-board', 'board-fails', 'record-fails', 'stalled', 'unrelated', 'other-step']) {
   test(`단계 띄운 기록은 보드 갱신과 별개로 남긴다: ${mode}`, () => {
     const init = spawnSync('git', ['init', '-b', 'feat/next', worktree], { env, encoding: 'utf8' })
@@ -293,9 +313,26 @@ for (const mode of ['auto', 'ask', 'none', 'no-id', 'no-board', 'board-fails', '
     const step = `2. ${mode === 'ask' ? '[ask] ' : mode === 'none' ? '' : '[auto] '}PR2 (계획: docs/p)`
     if (mode !== 'no-board') {
       mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, JSON.stringify({ items: [{ id: 'board-id', status: 'doing', details: [{ text: '1. PR1', done: true }, { text: step, done: false }] }] }))
+      writeFileSync(
+        file,
+        JSON.stringify({
+          items: [
+            {
+              id: 'board-id',
+              status: 'doing',
+              details: [
+                { text: '1. PR1', done: true },
+                { text: step, done: false },
+              ],
+            },
+          ],
+        }),
+      )
     }
-    writeFileSync(spec, `# 다음 일\n허락: push\n브랜치: feat/next\n${mode === 'no-id' ? '' : '보드 항목 id: board-id\n'}${mode === 'unrelated' ? '' : `자동 진행 단계: ${mode === 'other-step' ? 3 : 2}\n`}\n## 할 일\n1. 구현\n`)
+    writeFileSync(
+      spec,
+      `# 다음 일\n허락: push\n브랜치: feat/next\n${mode === 'no-id' ? '' : '보드 항목 id: board-id\n'}${mode === 'unrelated' ? '' : `자동 진행 단계: ${mode === 'other-step' ? 3 : 2}\n`}\n## 할 일\n1. 구현\n`,
+    )
     const record = join(worktree, '.orch/state/step-launches.jsonl')
     if (mode === 'record-fails') mkdirSync(record, { recursive: true })
     if (mode === 'board-fails') {
@@ -306,9 +343,15 @@ for (const mode of ['auto', 'ask', 'none', 'no-id', 'no-board', 'board-fails', '
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown(mode === 'stalled' ? 'worktree_creating' : 'input_accepted') } })
     const r = launch(['--worktree', worktree, '--watch', mode === 'stalled' ? '1' : '0', '--', ...CODEX])
     assert.equal(r.code, ['stalled', 'no-id'].includes(mode) ? 1 : 0, both(r))
-    if (mode === 'no-id') { assert.match(r.stderr, /보드 항목 id/); assert.deepEqual(lines('orca orchestration worker-start'), []) }
+    if (mode === 'no-id') {
+      assert.match(r.stderr, /보드 항목 id/)
+      assert.deepEqual(lines('orca orchestration worker-start'), [])
+    }
     if (['auto', 'board-fails', 'stalled'].includes(mode)) {
-      const rows = readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+      const rows = readFileSync(record, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
       assert.equal(rows.length, 1)
       assert.deepEqual({ ...rows[0], at: undefined }, { at: undefined, item: 'board-id', number: 2, step, dispatch: 'ctx_1', branch: 'feat/next' })
     } else if (mode === 'record-fails') {
@@ -354,14 +397,26 @@ test('항목 id 가 없으면 --name 을 쓰고 단계가 없으면 기본 단�
 test('지시서에 항목 id 가 없으면 같은 워크트리의 끝나지 않은 항목을 이어 쓰고 새 항목을 만들지 않는다', () => {
   const file = join(worktree, '.omc', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
-  const first = { id: 'first', title: '처음 일', status: 'doing', worktree: 'wt', details: [{ text: '1. 구현', done: true }, { text: '2. 머지', done: false }] }
+  const first = {
+    id: 'first',
+    title: '처음 일',
+    status: 'doing',
+    worktree: 'wt',
+    details: [
+      { text: '1. 구현', done: true },
+      { text: '2. 머지', done: false },
+    ],
+  }
   writeFileSync(file, JSON.stringify({ items: [{ id: 'old', status: 'done', worktree: 'wt' }, first] }))
   writeFileSync(spec, '# 충돌 풀기\n허락: push\n\n## 할 일\n1. base 합치기\n')
   state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
   const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
   assert.equal(r.code, 0, both(r))
   const items = JSON.parse(readFileSync(file, 'utf8')).items
-  assert.deepEqual(items.map((i: { id: string }) => i.id), ['old', 'first'])
+  assert.deepEqual(
+    items.map((i: { id: string }) => i.id),
+    ['old', 'first'],
+  )
   assert.deepEqual(items[1].details, first.details)
   assert.equal(items[1].worktree, 'wt')
   assert.equal(items[1].title, '처음 일')
@@ -370,7 +425,16 @@ test('지시서에 항목 id 가 없으면 같은 워크트리의 끝나지 않�
 test('보드 항목 id 가 가리키는 끝나지 않은 항목은 제목과 단계를 그대로 두고 워크트리와 브랜치만 바꾼다', () => {
   const file = join(worktree, '.omc', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
-  const milestone = { id: 'chart', title: '차트 코드별 분리', status: 'doing', worktree: 'old-wt', details: [{ text: '1. 구현', done: true }, { text: '2. 머지', done: false }] }
+  const milestone = {
+    id: 'chart',
+    title: '차트 코드별 분리',
+    status: 'doing',
+    worktree: 'old-wt',
+    details: [
+      { text: '1. 구현', done: true },
+      { text: '2. 머지', done: false },
+    ],
+  }
   writeFileSync(file, JSON.stringify({ items: [milestone] }))
   writeFileSync(spec, '# PR #9 를 develop 과 합친다\n허락: push\n보드 항목 id: chart\n\n## 할 일\n1. develop 합치기\n2. push\n')
   state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
@@ -388,7 +452,16 @@ test('보드 항목 id 가 가리키는 끝나지 않은 항목은 제목과 단
 test('보드 항목 id 뒤에 설명이 붙어도 공백 앞 첫 토큰의 항목을 이어 쓰고 가짜 항목을 만들지 않는다', () => {
   const file = join(worktree, '.omc', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
-  const milestone = { id: '326-eval-resume', title: '평가 이어하기', status: 'doing', worktree: 'old-wt', details: [{ text: '1. 구현', done: true }, { text: '2. 머지', done: false }] }
+  const milestone = {
+    id: '326-eval-resume',
+    title: '평가 이어하기',
+    status: 'doing',
+    worktree: 'old-wt',
+    details: [
+      { text: '1. 구현', done: true },
+      { text: '2. 머지', done: false },
+    ],
+  }
   writeFileSync(file, JSON.stringify({ items: [milestone] }))
   writeFileSync(spec, '# 5단계\n허락: push\n보드 항목 id: 326-eval-resume (이 PR 은 5단계)\n\n## 할 일\n1. 구현\n')
   state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
@@ -396,7 +469,10 @@ test('보드 항목 id 뒤에 설명이 붙어도 공백 앞 첫 토큰의 항�
   assert.equal(r.code, 0, both(r))
   assert.doesNotMatch(r.stderr, /보드를 갱신하지 못했다/)
   const items = JSON.parse(readFileSync(file, 'utf8')).items
-  assert.deepEqual(items.map((i: { id: string }) => i.id), ['326-eval-resume'])
+  assert.deepEqual(
+    items.map((i: { id: string }) => i.id),
+    ['326-eval-resume'],
+  )
   assert.equal(items[0].worktree, 'wt')
   assert.deepEqual(items[0].details, milestone.details)
 })

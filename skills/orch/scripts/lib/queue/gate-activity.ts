@@ -29,13 +29,21 @@ export function recordGateWait(repo: string, pr: string, terminal: string): (() 
   } catch {
     return
   }
-  return () => { try { rmSync(file, { force: true }) } catch { /* 종료 뒤 PID로 걸러진다 */ } }
+  return () => {
+    try {
+      rmSync(file, { force: true })
+    } catch {
+      /* 종료 뒤 PID로 걸러진다 */
+    }
+  }
 }
 
 export function readGateActivity(repo: string, processIdentity = identity): string[] {
   const dir = activityDir(repo)
   let files: string[]
-  try { files = readdirSync(dir) } catch (error) {
+  try {
+    files = readdirSync(dir)
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw error
   }
@@ -44,11 +52,12 @@ export function readGateActivity(repo: string, processIdentity = identity): stri
     if (!/^\d+\.json$/.test(file)) continue
     try {
       const row = JSON.parse(readFileSync(join(dir, file), 'utf8')) as GateActivity
-      if (!Number.isSafeInteger(row.pid) || row.pid < 1 || file !== `${row.pid}.json`
-        || !/^term_[a-z0-9_-]+$/i.test(row.terminal) || !/^[1-9]\d*$/.test(row.pr)) continue
+      if (!Number.isSafeInteger(row.pid) || row.pid < 1 || file !== `${row.pid}.json` || !/^term_[a-z0-9_-]+$/i.test(row.terminal) || !/^[1-9]\d*$/.test(row.pr)) continue
       const current = processIdentity(row.pid)
       if (current && fingerprint(current) === row.identity) terminals.add(row.terminal)
-    } catch { /* 실행이 끝나 기록이 사라졌거나 읽을 수 없다 */ }
+    } catch {
+      /* 실행이 끝나 기록이 사라졌거나 읽을 수 없다 */
+    }
   }
   return [...terminals]
 }

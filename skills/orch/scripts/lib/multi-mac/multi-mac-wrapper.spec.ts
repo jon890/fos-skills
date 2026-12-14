@@ -74,7 +74,15 @@ describe('orca 래퍼', () => {
     const bin = join(fx.root, 'reply-bin')
     mkdirSync(bin, { recursive: true })
     const replies = join(fx.root, 'reply.log')
-    const inbox = JSON.stringify({ ok: true, result: { messages: [{ id: 'msg_local', from: 'term_worker' }, { id: 'msg_remote', from: 'term_far on peer-device' }] } })
+    const inbox = JSON.stringify({
+      ok: true,
+      result: {
+        messages: [
+          { id: 'msg_local', from: 'term_worker' },
+          { id: 'msg_remote', from: 'term_far on peer-device' },
+        ],
+      },
+    })
     writeFileSync(join(bin, 'orca'), `#!/bin/sh\nif [ "$1 $2" = "orchestration inbox" ]; then printf '%s' '${inbox}'; exit 0; fi\nprintf '%s\\n' "$*" >> '${replies}'\nexit 0\n`)
     chmodSync(join(bin, 'orca'), 0o755)
     const env = { ...fx.env, PATH: `${GUARD}:${bin}:${process.env.PATH}`, CLAUDECODE: '1' }
@@ -97,7 +105,13 @@ describe('orca 래퍼', () => {
     })
     // 테스트는 ORCH_MULTI_MAC_POLICY 로 합성 정책을 읽으므로 정책 경로 줄만 FAIL 이다
     assert.equal(done.status, 1, done.stdout + done.stderr)
-    assert.deepEqual(done.stdout.split('\n').filter((l) => l.startsWith('FAIL')).map((l) => l.split(':')[0]), ['FAIL 정책 경로'])
+    assert.deepEqual(
+      done.stdout
+        .split('\n')
+        .filter((l) => l.startsWith('FAIL'))
+        .map((l) => l.split(':')[0]),
+      ['FAIL 정책 경로'],
+    )
     assert.match(done.stdout, /^OK 허용 판정/m)
     assert.match(done.stdout, /^OK 차단 판정/m)
   })

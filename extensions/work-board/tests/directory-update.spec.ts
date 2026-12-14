@@ -11,8 +11,14 @@ import { after, before, test } from 'node:test'
 import { installOf, updatePlugin } from '../hooks/register.js'
 
 const ENV = {
-  ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
-  GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid',
+  ...process.env,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_AUTHOR_NAME: 'T',
+  GIT_AUTHOR_EMAIL: 't@example.invalid',
+  GIT_COMMITTER_NAME: 'T',
+  GIT_COMMITTER_EMAIL: 't@example.invalid',
 }
 const git = (...args: string[]) => {
   const r = spawnSync('git', args, { encoding: 'utf8', env: ENV })
@@ -65,8 +71,12 @@ after(async () => {
 })
 
 const REFUSAL: Record<string, RegExp> = {
-  dirty: /고치는 중인 파일/, staged: /고치는 중인 파일/, branch: /main 이 아니라서/, detached: /main 이 아니라서/,
-  diverged: /fast-forward 할 수 없어서/, ahead: /fast-forward 할 수 없어서/,
+  dirty: /고치는 중인 파일/,
+  staged: /고치는 중인 파일/,
+  branch: /main 이 아니라서/,
+  detached: /main 이 아니라서/,
+  diverged: /fast-forward 할 수 없어서/,
+  ahead: /fast-forward 할 수 없어서/,
 }
 
 for (const name of NAMES) {
@@ -78,17 +88,28 @@ for (const name of NAMES) {
     const before = git('-C', dir, 'rev-parse', 'HEAD')
     const $ = {
       plugin: { root: dir, name: 'fos-skills' },
-      process: { run: async (argv: string[]) => {
-        calls.push(argv)
-        assert.equal(argv[0], 'git')
-        assert.equal(argv[1], '-C')
-        assert.equal(argv[2], dir)
-        const r = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', env: ENV })
-        return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr }
-      } },
+      process: {
+        run: async (argv: string[]) => {
+          calls.push(argv)
+          assert.equal(argv[0], 'git')
+          assert.equal(argv[1], '-C')
+          assert.equal(argv[2], dir)
+          const r = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', env: ENV })
+          return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr }
+        },
+      },
       fs: { read: (path: string) => readFile(path, 'utf8') },
-      prompt: { fill: async ({ text }: { text: string }) => { fills.push(text) } },
-      ui: { toast: (text: string) => { toasts.push(text) }, invalidate: () => {} },
+      prompt: {
+        fill: async ({ text }: { text: string }) => {
+          fills.push(text)
+        },
+      },
+      ui: {
+        toast: (text: string) => {
+          toasts.push(text)
+        },
+        invalidate: () => {},
+      },
     }
     await updatePlugin($, { kind: 'directory', version: '1.4.0', dir, commit: old } as never)
     const pulled = calls.some((argv) => argv[3] === 'pull')
@@ -116,17 +137,31 @@ test('등록된 폴더를 --plugin-dir 로 읽어도 directory 이고, 변경이
   const before = git('-C', dir, 'rev-parse', 'HEAD')
   const $ = {
     plugin: { root: dir, name: 'fos-skills' },
-    process: { run: async (argv: string[]) => {
-      calls.push(argv)
-      const r = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', env: ENV })
-      return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr }
-    } },
+    process: {
+      run: async (argv: string[]) => {
+        calls.push(argv)
+        const r = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', env: ENV })
+        return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr }
+      },
+    },
     fs: { read: (path: string) => readFile(path, 'utf8') },
-    prompt: { fill: async ({ text }: { text: string }) => { fills.push(text) } },
-    ui: { toast: (text: string) => { toasts.push(text) }, invalidate: () => {} },
+    prompt: {
+      fill: async ({ text }: { text: string }) => {
+        fills.push(text)
+      },
+    },
+    ui: {
+      toast: (text: string) => {
+        toasts.push(text)
+      },
+      invalidate: () => {},
+    },
   }
   await updatePlugin($, install as never)
-  assert.equal(calls.some((argv) => argv[3] === 'pull'), false)
+  assert.equal(
+    calls.some((argv) => argv[3] === 'pull'),
+    false,
+  )
   assert.equal(git('-C', dir, 'rev-parse', 'HEAD'), before)
   assert.deepEqual(fills, [])
   assert.match(toasts.at(-1) || '', /고치는 중인 파일/)

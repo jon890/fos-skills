@@ -23,7 +23,10 @@ describe('hs_overlay 내부 함수', () => {
     delete cfg.lock
     cfg.daily_prune = '3시'
     cfg.hermes.delete = ['x']
-    assert.throws(() => validate(cfg), (e: Error) => /lock/.test(e.message) && /daily_prune/.test(e.message) && /\{session\}/.test(e.message))
+    assert.throws(
+      () => validate(cfg),
+      (e: Error) => /lock/.test(e.message) && /daily_prune/.test(e.message) && /\{session\}/.test(e.message),
+    )
   })
 })
 

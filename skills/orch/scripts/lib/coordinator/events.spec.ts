@@ -181,7 +181,12 @@ writeFileSync('received.json', JSON.stringify({ input: JSON.parse(readFileSync(0
   })
 
   test('합치기를 받지 않는 이벤트의 11 은 거부할 수 있는 이벤트여도 fail 이다', async () => {
-    assert.deepEqual(Object.entries(EVENTS).filter(([, v]) => v.updatable).map(([k]) => k), ['before-merge'])
+    assert.deepEqual(
+      Object.entries(EVENTS)
+        .filter(([, v]) => v.updatable)
+        .map(([k]) => k),
+      ['before-merge'],
+    )
     for (const event of ['before-cleanup', 'verify-merged', 'after-merge']) {
       const repo = makeRepo()
       handler(repo, event, `console.log('이유')\nprocess.exit(11)\n`)
@@ -228,7 +233,6 @@ writeFileSync('received.json', JSON.stringify({ input: JSON.parse(readFileSync(0
     assert.equal(lines.at(-1), 'HOOK-FAIL before-cleanup 1')
     assert.equal(existsSync(lockFile(repo, 'before-cleanup')), false)
   })
-
 
   test('hooks.timeouts 에 모르는 이벤트나 양수가 아닌 값이 있으면 ConfigError 다', async () => {
     const repo = makeRepo()
@@ -365,8 +369,6 @@ console.log(JSON.stringify({ merge: merge.status, view: view.status, out: view.s
       '거부한 gh pr merge 가 진짜 gh 로 갔다',
     )
   })
-
-
 })
 
 describe('시간 제한', { concurrency: true }, () => {
@@ -571,10 +573,7 @@ describe('출력과 기록', () => {
     const { ctx: c, lines } = ctx(repo)
     const r = await fire('worker-lost', {}, c)
     assert.equal(r.result, 'pass')
-    assert.deepEqual(
-      [...lines].sort(),
-      [PREFIXED('worker-lost', '첫 줄'), PREFIXED('worker-lost', '둘째 줄'), PREFIXED('worker-lost', '오류 줄'), PREFIXED('worker-lost', '끝 줄바꿈 없음')].sort(),
-    )
+    assert.deepEqual([...lines].sort(), [PREFIXED('worker-lost', '첫 줄'), PREFIXED('worker-lost', '둘째 줄'), PREFIXED('worker-lost', '오류 줄'), PREFIXED('worker-lost', '끝 줄바꿈 없음')].sort())
   })
 
   test('기록을 쓰지 못하면 예외 없이 stderr 에 경고 한 줄을 내고 결과와 HOOK 줄은 그대로다', async (t) => {

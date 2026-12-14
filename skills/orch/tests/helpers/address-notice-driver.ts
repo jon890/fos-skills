@@ -5,7 +5,9 @@ import { notifyAddress } from '../../scripts/lib/distribution/address-notice.ts'
 import { withIssuesGitHub } from '../fixtures/issues-github.ts'
 
 const [repo, terminal, closed] = process.argv.slice(2)
-const print = () => { for (const line of notifyAddress(repo, terminal, () => closed === 'closed')) process.stdout.write(line + '\n') }
+const print = () => {
+  for (const line of notifyAddress(repo, terminal, () => closed === 'closed')) process.stdout.write(line + '\n')
+}
 // GitHub 는 GITHUB_ISSUES_STATE 상태 파일의 메모리 모델이다(tests/fixtures/issues-github.ts)
 const state = process.env.GITHUB_ISSUES_STATE
 if (state) withIssuesGitHub(state, print)

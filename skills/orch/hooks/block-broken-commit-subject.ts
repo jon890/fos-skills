@@ -16,22 +16,24 @@ function broken(message: string): boolean {
   if (!/^(?:python3?|gh)\s/.test(subject)) return false
   if (/[가-힣ㄱ-ㅎㅏ-ㅣ]/.test(subject)) return false
   // 도구 이름만으로는 코드가 아니다. 셸 문법, Python 파일, gh 의 하위 명령을 본다.
-  return /<<|\$\(|[|<>]|\s--?[A-Za-z]/.test(subject) ||
+  return (
+    /<<|\$\(|[|<>]|\s--?[A-Za-z]/.test(subject) ||
     /^python3?\s+\S+\.py(?:\s|$)/.test(subject) ||
     /^gh\s+(?:pr|issue|repo|auth|run|workflow|release|config)\s+[a-z][a-z-]*(?:\s|$)/.test(subject) ||
     /^gh\s+api\s+[A-Za-z0-9_./{}-]+(?:\s|$)/.test(subject)
+  )
 }
 
 // 동적인 값은 제목 첫 줄의 글자 \n\n 만 읽는다. 단일 인용의 $ 와 역슬래시는 그대로다.
 function words(text: string): (string | null)[] {
-  return (text.match(/(?:[^\s()"'\\]|\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*')+/g) ?? []).map(raw => {
+  return (text.match(/(?:[^\s()"'\\]|\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*')+/g) ?? []).map((raw) => {
     let value = ''
     let dynamic = false
     for (const part of raw.matchAll(/'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])|([^'"\\]+)/g)) {
       if (part[1] !== undefined) value += part[1]
       else if (part[2] !== undefined) {
         if (/(?<!\\)[$`]/.test(part[2])) dynamic = true
-        value += part[2].replace(/\\([$`"\\\n])/g, (_, ch) => ch === '\n' ? '' : ch)
+        value += part[2].replace(/\\([$`"\\\n])/g, (_, ch) => (ch === '\n' ? '' : ch))
       } else if (part[3] !== undefined) value += part[3]
       else {
         if (/[$`]/.test(part[4])) dynamic = true
@@ -58,7 +60,10 @@ function pushSources(args: (string | null)[]): string[] | null {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
     if (arg === null) return null
-    if (options && arg === '--') { options = false; continue }
+    if (options && arg === '--') {
+      options = false
+      continue
+    }
     if (options && arg.startsWith('-')) {
       if (['--delete', '-d', '--tags', '--all', '--mirror', '--follow-tags', '--prune'].includes(arg)) return null
       if (['-o', '--push-option', '--receive-pack', '--exec'].includes(arg)) {
@@ -66,7 +71,11 @@ function pushSources(args: (string | null)[]): string[] | null {
         continue
       }
       if (/^(?:--push-option|--receive-pack|--exec)=/.test(arg)) continue
-      if (/^--force-with-lease(?:=|$)/.test(arg) || ['-u', '--set-upstream', '-f', '--force', '--atomic', '--dry-run', '-n', '--porcelain', '--verbose', '-v', '--quiet', '-q', '--no-verify', '--progress'].includes(arg)) continue
+      if (
+        /^--force-with-lease(?:=|$)/.test(arg) ||
+        ['-u', '--set-upstream', '-f', '--force', '--atomic', '--dry-run', '-n', '--porcelain', '--verbose', '-v', '--quiet', '-q', '--no-verify', '--progress'].includes(arg)
+      )
+        continue
       return null
     }
     positional.push(arg)
@@ -95,18 +104,20 @@ function unpushedBroken(cwd: string, prefix: string[], sources: string[]): boole
 
 function messageText(command: string): { text: string; literals: Map<string, string> } {
   const literals = new Map<string, string>()
-  const quoteStarts = new Set([...command.matchAll(QUOTED)].filter(match => match[0][0] === '"').map(match => match.index))
+  const quoteStarts = new Set([...command.matchAll(QUOTED)].filter((match) => match[0][0] === '"').map((match) => match.index))
   // -m 값 하나가 따옴표 구분자의 cat heredoc 이면 셸 확장 없이 메시지를 알 수 있다.
-  const knownHeredocs = command.replace(/"\$\([ \t]*cat[ \t]+<<[ \t]*(['"])([^'"\r\n]+)\1[ \t]*\r?\n([\s\S]*?)^\2\r?\n[ \t]*\)"/gm,
+  const knownHeredocs = command.replace(
+    /"\$\([ \t]*cat[ \t]+<<[ \t]*(['"])([^'"\r\n]+)\1[ \t]*\r?\n([\s\S]*?)^\2\r?\n[ \t]*\)"/gm,
     (all, _quote: string, delimiter: string, body: string, index: number) => {
       if (!quoteStarts.has(index) || body.split(/\r?\n/).includes(delimiter)) return all
       const marker = `\0heredoc${literals.size}\0`
       literals.set(marker, body.replace(/\n+$/, ''))
       return marker
-    })
+    },
+  )
   // 리터럴 메시지 안의 << 만 잠시 가린다. $(cat <<EOF ...) 는 기존 도우미가 처리한다.
   // NUL 은 실제 셸 인자에 쓸 수 없어 임시 표지로 쓰고, 도우미를 지난 뒤 원문으로 돌린다.
-  const protectedText = knownHeredocs.replace(QUOTED, quoted => {
+  const protectedText = knownHeredocs.replace(QUOTED, (quoted) => {
     if (quoted[0] === '"' && /(?<!\\)[$`]/.test(quoted)) return quoted
     return quoted.replaceAll('<<', '\0\0')
   })
@@ -136,16 +147,21 @@ function rejection(command: string, initialCwd: string): string | null {
         gitCwd = gitCwd && dir !== null && dir !== undefined ? resolve(gitCwd, dir) : null
       } else if (flag === '-c' || flag === '--git-dir' || flag === '--work-tree') {
         const value = args.shift()
-        if (value == null) { gitCwd = null; break }
+        if (value == null) {
+          gitCwd = null
+          break
+        }
         prefix.push(flag, value)
       } else if (/^(?:--git-dir|--work-tree)=/.test(flag)) prefix.push(flag)
-      else { gitCwd = null; break }
+      else {
+        gitCwd = null
+        break
+      }
     }
     const action = args.shift()
     const sources = action === 'push' ? pushSources(args) : null
     if (sources && gitCwd && unpushedBroken(gitCwd, prefix, sources)) {
-      return 'orch: 미전송 커밋의 제목에 글자 \\n\\n 이나 셸·파이썬 코드가 있다. ' +
-        '메시지를 파일로 쓰고 `git commit --amend -F <파일>` 이나 `git rebase` 로 고친 뒤 push 한다.'
+      return 'orch: 미전송 커밋의 제목에 글자 \\n\\n 이나 셸·파이썬 코드가 있다. ' + '메시지를 파일로 쓰고 `git commit --amend -F <파일>` 이나 `git rebase` 로 고친 뒤 push 한다.'
     }
     if (action !== 'commit') continue
     for (let i = 0; i < args.length; i++) {
@@ -164,7 +180,11 @@ function rejection(command: string, initialCwd: string): string | null {
       if (flag === '-F' || flag === '--file' || flag?.startsWith('--file=') || flag?.startsWith('-F')) {
         const file = flag!.startsWith('--file=') ? flag!.slice(7) : flag === '-F' || flag === '--file' ? args[i + 1] : flag!.slice(2)
         if (file && file !== '-' && gitCwd) {
-          try { if (broken(readFileSync(resolve(gitCwd, file), 'utf8'))) return commitReason } catch { /* 실행 전 읽을 수 없는 파일은 건너뛴다 */ }
+          try {
+            if (broken(readFileSync(resolve(gitCwd, file), 'utf8'))) return commitReason
+          } catch {
+            /* 실행 전 읽을 수 없는 파일은 건너뛴다 */
+          }
         }
         break
       }
@@ -181,5 +201,7 @@ try {
   if (input?.tool_name === 'Bash' && typeof input.tool_input?.command === 'string') {
     reason = rejection(input.tool_input.command, typeof input.cwd === 'string' ? input.cwd : process.cwd())
   }
-} catch { /* 읽지 못한 입력이나 조회 오류는 호출을 막지 않는다 */ }
+} catch {
+  /* 읽지 못한 입력이나 조회 오류는 호출을 막지 않는다 */
+}
 if (reason) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }) + '\n')

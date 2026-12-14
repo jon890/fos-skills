@@ -29,7 +29,6 @@ import type { StepContext, StepResult, StepState } from './context.ts'
 import { lookupOf, prCandidates } from './prs.ts'
 import { git, lines } from './shared.ts'
 
-
 // 현재 큐의 종료 알림이 아직 로그를 읽을 수 있다. 기록을 읽지 못한 경우에는 로그 폴더 전체를 남긴다.
 function activeAutoLog(stateDir: string): string | null | undefined {
   try {
@@ -79,8 +78,16 @@ async function launchCandidates(ctx: StepContext, state: StepState, dir: string,
 function finishCandidates(repo: string, base: string, state: StepState, dir: string, cutoff: number): string[] {
   const oldMarks = oldFiles(dir, /^[1-9]\d*$/, cutoff)
   if (!oldMarks.length) return []
-  const branches = new Set(state.listed.map(([, branch]) => branch).filter((branch) => branch && branch !== base).flatMap((branch) => prCandidates(repo, branch).map(([head]) => head)))
-  const prs = lookupOf(repo).details(oldMarks.map(({ name }) => Number(name)), branches.size > 0)
+  const branches = new Set(
+    state.listed
+      .map(([, branch]) => branch)
+      .filter((branch) => branch && branch !== base)
+      .flatMap((branch) => prCandidates(repo, branch).map(([head]) => head)),
+  )
+  const prs = lookupOf(repo).details(
+    oldMarks.map(({ name }) => Number(name)),
+    branches.size > 0,
+  )
   return oldMarks.flatMap(({ file, name }) => {
     const pr = prs.get(Number(name))
     if (!pr || !closedPr(pr.state)) return []
@@ -92,7 +99,11 @@ function finishCandidates(repo: string, base: string, state: StepState, dir: str
 }
 
 function directory(dir: string): boolean {
-  try { return lstatSync(dir).isDirectory() } catch { return false }
+  try {
+    return lstatSync(dir).isDirectory()
+  } catch {
+    return false
+  }
 }
 
 // 옮길 것을 알리거나(미리 보기) 휴지통으로 옮긴다. label 은 로그의 대상 이름(주격), object 는 목적격, folder 는 휴지통 안의 폴더다.
@@ -125,7 +136,9 @@ function sweepLegacyHandoff(ctx: StepContext, state: StepState, now: number, han
   const lookup = lookupOf(repo)
   const worktrees = new Set(state.listed.map(([worktree]) => basename(worktree)))
   migrateLegacyHandoff(repo, {
-    apply: args.apply, trash: args.trash, log,
+    apply: args.apply,
+    trash: args.trash,
+    log,
     judge: (dir) => {
       try {
         return handoffCandidates(dir, { now, days: handoffDays, worktrees, prStates: (numbers) => lookup.states(numbers) })

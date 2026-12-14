@@ -50,7 +50,10 @@ describe('--start, --status, --stop', () => {
     const status = loop(['--status'])
     assert.equal(status.code, 0, status.stdout + status.stderr)
     assert.match(status.stdout, new RegExp(`^LOOP-ALIVE ${pid} run=r1 last_tick=\\S+ alive_at=\\S+ bundle=\\S+$`, 'm'))
-    assert.equal(JSON.parse(readFileSync(orchFile('state', 'loop.json'), 'utf8')).bundle_version, JSON.parse(readFileSync(fileURLToPath(new URL('../../../../.claude-plugin/plugin.json', import.meta.url)), 'utf8')).version)
+    assert.equal(
+      JSON.parse(readFileSync(orchFile('state', 'loop.json'), 'utf8')).bundle_version,
+      JSON.parse(readFileSync(fileURLToPath(new URL('../../../../.claude-plugin/plugin.json', import.meta.url)), 'utf8')).version,
+    )
     // 메인이 없는 저장소의 루프에는 묶인 터미널만 합류한다. 띄운 r1 의 터미널로 부른다
     const same = loop(['--run', 'r1', '--start'], { FAKE_ORCA_CALLER: 'r1' })
     assert.equal(same.code, 4, same.stdout + same.stderr)
@@ -65,7 +68,14 @@ describe('--start, --status, --stop', () => {
     // 짧은 출력(진입점)에서도 요청 명령과 넘겨받기 명령이 판정 줄로 남는다
     const brief = loop(['--run', 'r2', '--start'], { ORCH_OUTPUT: 'short' })
     assert.equal(brief.code, 6)
-    assert.deepEqual(brief.stdout.trim().split('\n').map((line) => line.split(' ')[0]), ['MAIN-EXISTS', 'MAIN-REQUEST', 'TAKEOVER-WITH'], brief.stdout)
+    assert.deepEqual(
+      brief.stdout
+        .trim()
+        .split('\n')
+        .map((line) => line.split(' ')[0]),
+      ['MAIN-EXISTS', 'MAIN-REQUEST', 'TAKEOVER-WITH'],
+      brief.stdout,
+    )
     const confirm = loop(['--run', 'r2', '--start', '--take-over'])
     assert.equal(confirm.code, 6, confirm.stdout + confirm.stderr)
     assert.match(confirm.stdout, /^TAKEOVER-CONFIRM r1 terminal=t_r1$/m)
@@ -94,10 +104,11 @@ describe('--start, --status, --stop', () => {
   test('같은 Run 의 코디네이터가 바뀌면 Run 목록이 옛 터미널을 가리켜도 루프를 다시 띄운다', () => {
     config({ pipeline: { tick_sec: 3600 } })
     const run = 'r1'
-    const start = (terminal: string) => loop(['--run', run, '--start'], {
-      ORCA_TERMINAL_HANDLE: terminal,
-      ORCH_OUTPUT: 'short',
-    })
+    const start = (terminal: string) =>
+      loop(['--run', run, '--start'], {
+        ORCA_TERMINAL_HANDLE: terminal,
+        ORCH_OUTPUT: 'short',
+      })
     orca({ ...alive(run), bound: run })
     const started = start('t_r1')
     assert.equal(started.code, 0, started.stdout + started.stderr)
@@ -139,20 +150,22 @@ describe('--start, --status, --stop', () => {
     assert.equal(pidAlive(newPid), true)
     assert.equal(loopState()?.terminal_handle, 't_new')
     assert.equal(loopState()?.bound_run, run)
-    assert.deepEqual(restarted.stdout.trim().split('\n'), [
-      `LOOP-STOPPED ${pid}`,
-      `LOOP-STARTED ${newPid} run=r1`,
-      'LOOP-RESTARTED-HANDLE t_r1 → t_new',
-    ])
+    assert.deepEqual(restarted.stdout.trim().split('\n'), [`LOOP-STOPPED ${pid}`, `LOOP-STARTED ${newPid} run=r1`, 'LOOP-RESTARTED-HANDLE t_r1 → t_new'])
     assert.deepEqual(JSON.parse(readFileSync(registration, 'utf8')), { ...entry, coordinator_terminal: 't_new' })
     assert.equal(readFileSync(otherRegistration, 'utf8'), otherEntry)
 
     // 걸리는 표본: Run 목록이 다른 Run(r2)을 살아 있는 메인으로 보여도 이 Run 이 주 Run 인 루프면 다시 띄운다
     orca({
       bound: run,
-      runs: [{ id: run, coordinator_handle: 't_new' }, { id: 'r2', coordinator_handle: 't_r2' }],
+      runs: [
+        { id: run, coordinator_handle: 't_new' },
+        { id: 'r2', coordinator_handle: 't_r2' },
+      ],
       run_details: [{ id: run, coordinator_handle: 't_third' }],
-      terminals: [{ handle: 't_new', agentIdentity: 'claude', connected: false }, { handle: 't_r2', agentIdentity: 'claude', connected: true }],
+      terminals: [
+        { handle: 't_new', agentIdentity: 'claude', connected: false },
+        { handle: 't_r2', agentIdentity: 'claude', connected: true },
+      ],
     })
     const again = start('t_third')
     assert.equal(again.code, 0, again.stdout + again.stderr)
@@ -186,7 +199,14 @@ describe('--start, --status, --stop', () => {
     write(registration, before)
     execFileSync('git', ['init', '-q', other])
     write(join(other, '.orch', 'state', 'loop.json'), JSON.stringify({ pid: process.pid, alive_at: new Date().toISOString() }))
-    orca({ ...alive('r1'), bound: 'r1', repos: [{ kind: 'git', path: repo }, { kind: 'git', path: other }] })
+    orca({
+      ...alive('r1'),
+      bound: 'r1',
+      repos: [
+        { kind: 'git', path: repo },
+        { kind: 'git', path: other },
+      ],
+    })
 
     const out = loop(['--run', 'r1', '--start'], { ORCA_TERMINAL_HANDLE: 't_r1', ORCH_DIR: '.orch-local', ORCH_OUTPUT: 'short' })
 

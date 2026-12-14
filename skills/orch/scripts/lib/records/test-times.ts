@@ -30,8 +30,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { withFileLock } from '../../../../../modules/file-lock.ts'
 import {
-  allShards, BOARD_ITEM_ID, BOARD_TITLE, boardLines, DAY_MS, isEmpty, judge, KEEP_DAYS, mergeShards, parseJunit, parseRecord, parseRunTestsSummary, prune, testTimesSettings,
-  topFiles, weeklyText,
+  allShards,
+  BOARD_ITEM_ID,
+  BOARD_TITLE,
+  boardLines,
+  DAY_MS,
+  isEmpty,
+  judge,
+  KEEP_DAYS,
+  mergeShards,
+  parseJunit,
+  parseRecord,
+  parseRunTestsSummary,
+  prune,
+  testTimesSettings,
+  topFiles,
+  weeklyText,
 } from '../../core/test-times.ts'
 import type { Judgement, Machine, Shard, TestTimesSettings, TimesRecord } from '../../core/test-times.ts'
 import { boardPath, writeBoard } from '../board/board-file.ts'
@@ -65,7 +79,10 @@ function writeAtomic(file: string, text: string): void {
 }
 
 function parseLines(text: string): TimesRecord[] {
-  return text.split('\n').map((line) => (line.trim() ? parseRecord(line) : null)).filter((r): r is TimesRecord => r !== null)
+  return text
+    .split('\n')
+    .map((line) => (line.trim() ? parseRecord(line) : null))
+    .filter((r): r is TimesRecord => r !== null)
 }
 
 export function readRecords(repo: string): TimesRecord[] {
@@ -84,11 +101,11 @@ export function appendRecord(repo: string, record: TimesRecord, now = Date.now()
     let records: TimesRecord[] = []
     try {
       records = parseLines(readFileSync(file, 'utf8'))
-    } catch { /* 처음 쓴다 */ }
+    } catch {
+      /* 처음 쓴다 */
+    }
     records = prune(records, now)
-    const index = record.source === 'ci' && record.run !== null
-      ? records.findIndex((r) => r.source === 'ci' && r.run === record.run)
-      : -1
+    const index = record.source === 'ci' && record.run !== null ? records.findIndex((r) => r.source === 'ci' && r.run === record.run) : -1
     const added = index === -1 || (refresh && Date.parse(record.at) > Date.parse(records[index].at))
     if (index === -1) records.push(record)
     else if (added) records[index] = record
@@ -184,7 +201,10 @@ export function collectCi(repo: string, s: TestTimesSettings, now = Date.now()):
   const cutoff = now - KEEP_DAYS * DAY_MS
   const rows: RunRow[] = []
   for (const event of ['push', 'schedule']) {
-    const list = ghJson<RunRow[]>(['run', 'list', '--workflow', s.workflow as string, '--branch', branch, '--event', event, '--status', 'completed', '--limit', '10', '--json', 'databaseId,headSha,conclusion,updatedAt'], { cwd: repo })
+    const list = ghJson<RunRow[]>(
+      ['run', 'list', '--workflow', s.workflow as string, '--branch', branch, '--event', event, '--status', 'completed', '--limit', '10', '--json', 'databaseId,headSha,conclusion,updatedAt'],
+      { cwd: repo },
+    )
     if (list.ok) rows.push(...list.data.filter((row) => Date.parse(row.updatedAt) >= cutoff))
     else got.error = list.error
   }
@@ -192,11 +212,14 @@ export function collectCi(repo: string, s: TestTimesSettings, now = Date.now()):
   const recordedAt = new Map(records.map((r) => [r.run, Date.parse(r.at)]))
   const skipped = readSkipped(repo, now)
   // 한 번 조회에서 내려받는 실행 수를 줄여 빠른 틱을 오래 막지 않는다. 남은 실행은 다음 조회가 받는다
-  const fresh = rows.filter((row) => {
-    const id = String(row.databaseId)
-    const updatedAt = Date.parse(row.updatedAt)
-    return updatedAt > (recordedAt.get(id) ?? -Infinity) && updatedAt > (skipped[id] ? Date.parse(skipped[id].updatedAt) : -Infinity)
-  }).sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt)).slice(0, RUNS_PER_POLL)
+  const fresh = rows
+    .filter((row) => {
+      const id = String(row.databaseId)
+      const updatedAt = Date.parse(row.updatedAt)
+      return updatedAt > (recordedAt.get(id) ?? -Infinity) && updatedAt > (skipped[id] ? Date.parse(skipped[id].updatedAt) : -Infinity)
+    })
+    .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt))
+    .slice(0, RUNS_PER_POLL)
   for (const row of fresh) {
     const id = String(row.databaseId)
     const skip = (reason: string) => {
@@ -266,7 +289,13 @@ export function applyBoard(repo: string, j: Judgement, records: TimesRecord[], s
     return { action: 'none', count: 0, error: `보드 경로를 정하지 못했다: ${(e as Error).message}` }
   }
   if (!existsSync(file)) return { action: 'no-board', count: 0, error: null }
-  const set = (lines: string[], extra: { status?: string; title?: string } = {}): BoardOp => ({ kind: 'set', id: BOARD_ITEM_ID, ...(extra.status ? { status: extra.status } : {}), fields: extra.title ? { title: extra.title } : {}, detail: lines.length ? lines : undefined })
+  const set = (lines: string[], extra: { status?: string; title?: string } = {}): BoardOp => ({
+    kind: 'set',
+    id: BOARD_ITEM_ID,
+    ...(extra.status ? { status: extra.status } : {}),
+    fields: extra.title ? { title: extra.title } : {},
+    detail: lines.length ? lines : undefined,
+  })
   const write = (op: BoardOp, action: BoardAction, count: number): BoardResult => {
     const done = writeBoard(file, [op])
     return done.code === 0 ? { action, count, error: null } : { action: 'none', count: 0, error: `보드 ${BOARD_ITEM_ID}: ${done.stderr.replace(/\s+/g, ' ').trim()}` }
@@ -339,4 +368,3 @@ export function recordLocal(repo: string, summary: string, machine: Machine, now
   appendRecord(repo, mergeShards([shard], { source: 'local', run: null, sha: sha.code === 0 ? sha.stdout.trim() : null, at: new Date(now).toISOString(), machine }), now)
   return 'recorded'
 }
-

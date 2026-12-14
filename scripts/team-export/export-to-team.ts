@@ -46,9 +46,7 @@ function relpath(target: string, start: string): string {
 
 // 문서의 링크 주소만 옮긴다. 코드와 명령 예시의 경로는 실행 의미를 갖는다
 const LINK_OR_CODE = new RegExp(
-  '(?<ticks>`+)(?!`)[\\s\\S]*?(?<!`)\\k<ticks>(?!`)' +
-    '|(?<leader>\\]\\([ \\t]*<?|(?<![^\\n])[ \\t]{0,3}\\[[^\\]\\n]+\\]:[ \\t]*<?)' +
-    '(?<destination>(?:\\.{1,2}/)+(?:[A-Za-z0-9_.*-]+/?)+)',
+  '(?<ticks>`+)(?!`)[\\s\\S]*?(?<!`)\\k<ticks>(?!`)' + '|(?<leader>\\]\\([ \\t]*<?|(?<![^\\n])[ \\t]{0,3}\\[[^\\]\\n]+\\]:[ \\t]*<?)' + '(?<destination>(?:\\.{1,2}/)+(?:[A-Za-z0-9_.*-]+/?)+)',
   'g',
 )
 
@@ -120,7 +118,7 @@ function sourceSnapshot(sha?: string, skill?: string): Snapshot {
   const paths = tree ? [...tree.keys()] : []
   const pairs = SHARED_SKILLS.flatMap((name): Pair[] => {
     const roots = [...SKILL_ROOTS.map((prefix) => `${prefix}/${name}`), name]
-    const source = roots.find((root) => tree ? paths.some((path) => path.startsWith(`${root}/`)) : isDir(join(REPO_DIR, root)))
+    const source = roots.find((root) => (tree ? paths.some((path) => path.startsWith(`${root}/`)) : isDir(join(REPO_DIR, root))))
     if (!source) {
       if (skill && name !== skill) return []
       throw new ExportError(`그 원본에 내보낼 스킬 디렉터리가 없다: ${name}`)
@@ -129,14 +127,21 @@ function sourceSnapshot(sha?: string, skill?: string): Snapshot {
   })
   const files: Snapshot = new Map()
   if (tree) {
-    const selected = pairs.filter(([, target]) => !skill || target === `skills/${skill}`)
-      .flatMap(([root, target]) => paths.filter((path) => path.startsWith(`${root}/`))
-      .map((path) => ({ path, rel: path.slice(root.length + 1), entry: tree.get(path)!, target }))
-      .filter(({ rel }) => !excluded(rel)))
+    const selected = pairs
+      .filter(([, target]) => !skill || target === `skills/${skill}`)
+      .flatMap(([root, target]) =>
+        paths
+          .filter((path) => path.startsWith(`${root}/`))
+          .map((path) => ({ path, rel: path.slice(root.length + 1), entry: tree.get(path)!, target }))
+          .filter(({ rel }) => !excluded(rel)),
+      )
     for (const { path, entry } of selected) {
       if (!['100644', '100755'].includes(entry.mode)) throw new ExportError(`원본 스킬에 일반 파일이 아닌 경로가 있다: ${path}`)
     }
-    const blobs = readBlobs(REPO_DIR, selected.map(({ entry }) => entry))
+    const blobs = readBlobs(
+      REPO_DIR,
+      selected.map(({ entry }) => entry),
+    )
     for (const { path, rel, entry, target } of selected) {
       const key = `${posix.basename(target)}/${rel}`
       files.set(key, fileContent(key, rendered(pairs, path, rel, blobs.get(entry.oid)!), entry.mode === '100755'))
@@ -164,8 +169,11 @@ function previewTeam(team: string): Snapshot {
     if (!info) continue
     if (info.isSymbolicLink()) {
       const target = readlinkSync(dir)
-      if (posix.isAbsolute(target) || posix.normalize(posix.join(posix.dirname(dir), target)) !== canonical ||
-        ['plugins', 'plugins/nhn-dev', 'plugins/nhn-dev/skills'].some((path) => !lstatSync(join(team, path), { throwIfNoEntry: false })?.isDirectory())) {
+      if (
+        posix.isAbsolute(target) ||
+        posix.normalize(posix.join(posix.dirname(dir), target)) !== canonical ||
+        ['plugins', 'plugins/nhn-dev', 'plugins/nhn-dev/skills'].some((path) => !lstatSync(join(team, path), { throwIfNoEntry: false })?.isDirectory())
+      ) {
         throw new ExportError(`팀 스킬 링크가 정해진 본체를 가리키지 않는다: skills/${name}`)
       }
       dir = canonical
@@ -182,10 +190,14 @@ function previewTeam(team: string): Snapshot {
 
 function driftLines(before: Snapshot, after: Snapshot): string[] {
   const paths = changes(before, after).sort(pyPathCompare)
-  return SHARED_SKILLS.flatMap((name) => paths.filter((key) => key.startsWith(`${name}/`)).map((key) => {
-    const kind = !before.has(key) ? '없음' : !after.has(key) ? '남음' : '다름'
-    return `  ${kind}   skills/${key}`
-  }))
+  return SHARED_SKILLS.flatMap((name) =>
+    paths
+      .filter((key) => key.startsWith(`${name}/`))
+      .map((key) => {
+        const kind = !before.has(key) ? '없음' : !after.has(key) ? '남음' : '다름'
+        return `  ${kind}   skills/${key}`
+      }),
+  )
 }
 
 function preview(team: string, sourceRef: string, sourceSha?: string): number {
@@ -222,8 +234,7 @@ function firstReview(file: string, sourceMain: string, team: string, teamMain: s
   const seen = new Set<string>()
   let pending = false
   for (const point of points) {
-    if (!point || !SHARED_SKILLS.includes(point.skill) || seen.has(point.skill) ||
-      typeof point.sourceCommit !== 'string' || typeof point.teamCommit !== 'string') {
+    if (!point || !SHARED_SKILLS.includes(point.skill) || seen.has(point.skill) || typeof point.sourceCommit !== 'string' || typeof point.teamCommit !== 'string') {
       throw new ExportError('첫 대조 파일의 각 항목에 서로 다른 skill, sourceCommit, teamCommit을 적는다')
     }
     const oldSource = commit(REPO_DIR, point.sourceCommit)
@@ -247,8 +258,7 @@ function firstReview(file: string, sourceMain: string, team: string, teamMain: s
       const same = equal(source, theirs)
       const baselineDiffers = !equal(sourceBefore.get(path), teamBefore.get(path))
       if (teamChanged) teamPaths.add(path)
-      const label = same ? '양쪽 동일' : baselineDiffers ? '기존 차이 검토' : teamChanged && sourceChanged ? '양쪽 변경' :
-        teamChanged ? '팀 변경' : '원본 변경'
+      const label = same ? '양쪽 동일' : baselineDiffers ? '기존 차이 검토' : teamChanged && sourceChanged ? '양쪽 변경' : teamChanged ? '팀 변경' : '원본 변경'
       if (!same && (teamChanged || baselineDiffers)) pending = true
       review.push(`  ${label} skills/${path}`)
     }
@@ -277,8 +287,7 @@ export function main(argv: string[]): number {
       else firstReviewFile = value
     } else throw new ExportError(`알 수 없는 인자: ${arg}`)
   }
-  if (Number(apply) + Number(report) + Number(Boolean(firstReviewFile)) > 1 || (cached && !report) ||
-    (sourceRef && (firstReviewFile || report))) {
+  if (Number(apply) + Number(report) + Number(Boolean(firstReviewFile)) > 1 || (cached && !report) || (sourceRef && (firstReviewFile || report))) {
     throw new ExportError('조회와 적용 방식을 하나만 고른다. --cached는 --team-changes에서 쓴다')
   }
 

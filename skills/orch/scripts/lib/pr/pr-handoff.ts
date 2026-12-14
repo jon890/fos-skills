@@ -8,8 +8,10 @@ import { pathOf } from '../paths.ts'
 export type PrHandoffResult = { moved: boolean; legacy: number; trash: string | null }
 
 function taken(target: string): boolean {
-  try { lstatSync(target); return true }
-  catch (e) {
+  try {
+    lstatSync(target)
+    return true
+  } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false
     throw e
   }

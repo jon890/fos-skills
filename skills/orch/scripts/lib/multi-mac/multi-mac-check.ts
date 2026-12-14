@@ -114,7 +114,15 @@ export function check(repoDir: string, env: NodeJS.ProcessEnv = process.env): Li
   if (!policy.ok) return out
   const secretWords = readListedWords()
   const needWords = policy.value.role === 'company'
-  add(!needWords || secretWords.length > 0, '비공개 낱말', secretWords.length > 0 ? `${secretWords.length}개로 보낼 제목과 본문을 검사한다` : needWords ? '회사 맥인데 비공개 낱말 목록이 없거나 비었다. ~/.config/orch/private-words.txt 를 채운다' : '목록이 없어 제목과 본문의 낱말 검사를 건너뛴다')
+  add(
+    !needWords || secretWords.length > 0,
+    '비공개 낱말',
+    secretWords.length > 0
+      ? `${secretWords.length}개로 보낼 제목과 본문을 검사한다`
+      : needWords
+        ? '회사 맥인데 비공개 낱말 목록이 없거나 비었다. ~/.config/orch/private-words.txt 를 채운다'
+        : '목록이 없어 제목과 본문의 낱말 검사를 건너뛴다',
+  )
   const repo = repoIdentity(repoDir)
   const configFile = repoConfigFile(repoDir)
   const configNotice = legacyNotice(configFile)

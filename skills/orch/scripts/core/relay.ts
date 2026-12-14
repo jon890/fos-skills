@@ -77,7 +77,10 @@ export function nextSeq(ids: string[], handoff: string): number {
 
 // 본문 sha256 의 앞 12자. 줄 끝 공백 차이는 같은 본문으로 본다
 export function bodyHash(body: string): string {
-  return createHash('sha256').update(body.replace(/[ \t]+$/gm, '').trim(), 'utf8').digest('hex').slice(0, 12)
+  return createHash('sha256')
+    .update(body.replace(/[ \t]+$/gm, '').trim(), 'utf8')
+    .digest('hex')
+    .slice(0, 12)
 }
 
 export function isRelaySubject(subject: string): boolean {
@@ -92,15 +95,70 @@ function head(fields: Array<[string, string | number]>): string[] {
 export function formatRelay(m: RelayMessage): { subject: string; body: string } {
   switch (m.type) {
     case 'question':
-      return { subject: `${RELAY_SUBJECT.question} ${m.id}`, body: [...head([['id', m.id], ['rev', m.rev], ['handoff', m.handoff], ['issue', m.issue], ['from', m.from], ['to', m.to], ['kind', m.kind], ['hash', m.hash]]), '---', m.body].join('\n') }
+      return {
+        subject: `${RELAY_SUBJECT.question} ${m.id}`,
+        body: [
+          ...head([
+            ['id', m.id],
+            ['rev', m.rev],
+            ['handoff', m.handoff],
+            ['issue', m.issue],
+            ['from', m.from],
+            ['to', m.to],
+            ['kind', m.kind],
+            ['hash', m.hash],
+          ]),
+          '---',
+          m.body,
+        ].join('\n'),
+      }
     case 'answer':
-      return { subject: `${RELAY_SUBJECT.answer} ${m.id}`, body: [...head([['id', m.id], ['rev', m.rev], ['from', m.from], ['to', m.to], ['type', m.answerType], ['hash', m.hash]]), '---', m.body].join('\n') }
+      return {
+        subject: `${RELAY_SUBJECT.answer} ${m.id}`,
+        body: [
+          ...head([
+            ['id', m.id],
+            ['rev', m.rev],
+            ['from', m.from],
+            ['to', m.to],
+            ['type', m.answerType],
+            ['hash', m.hash],
+          ]),
+          '---',
+          m.body,
+        ].join('\n'),
+      }
     case 'ack':
-      return { subject: `${RELAY_SUBJECT.ack} ${m.id}`, body: head([['id', m.id], ['rev', m.rev], ['from', m.from], ['to', m.to], ['of', m.of], ['result', m.result]]).join('\n') }
+      return {
+        subject: `${RELAY_SUBJECT.ack} ${m.id}`,
+        body: head([
+          ['id', m.id],
+          ['rev', m.rev],
+          ['from', m.from],
+          ['to', m.to],
+          ['of', m.of],
+          ['result', m.result],
+        ]).join('\n'),
+      }
     case 'closed':
-      return { subject: `${RELAY_SUBJECT.closed} ${m.id}`, body: head([['id', m.id], ['from', m.from], ['to', m.to], ['by', m.by]]).join('\n') }
+      return {
+        subject: `${RELAY_SUBJECT.closed} ${m.id}`,
+        body: head([
+          ['id', m.id],
+          ['from', m.from],
+          ['to', m.to],
+          ['by', m.by],
+        ]).join('\n'),
+      }
     case 'pull':
-      return { subject: `${RELAY_SUBJECT.pull} ${m.id}`, body: head([['id', m.id], ['from', m.from], ['to', m.to]]).join('\n') }
+      return {
+        subject: `${RELAY_SUBJECT.pull} ${m.id}`,
+        body: head([
+          ['id', m.id],
+          ['from', m.from],
+          ['to', m.to],
+        ]).join('\n'),
+      }
   }
 }
 

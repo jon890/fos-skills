@@ -54,10 +54,7 @@ function gitLines(repo: string, args: string[]): string[] {
 function changedFiles(repo: string, base: string, head: string): [string[], string[]] {
   const mb = gitLines(repo, ['merge-base', base, head])[0]
   if (!mb) throw new Error(`git merge-base ${base} ${head} 가 커밋을 내지 않았다`)
-  return [
-    gitLines(repo, ['diff', '--name-only', '--no-renames', mb, head]),
-    gitLines(repo, ['diff', '--name-only', '--no-renames', mb, base]),
-  ]
+  return [gitLines(repo, ['diff', '--name-only', '--no-renames', mb, head]), gitLines(repo, ['diff', '--name-only', '--no-renames', mb, base])]
 }
 
 function main(argv: string[]): number {

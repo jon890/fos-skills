@@ -47,7 +47,14 @@
 //   - sweepArgs        queue.sweep_args 의 --run 을 큐의 Run 으로 맞춘다. merge-with-finish 는 설정의 --run 과 --run 옵션이 다르면 사용법 오류다
 
 import { isObject } from './json.ts'
-import { DEFAULT_AUTO_MERGE, DEFAULT_BLOCKED_AFTER_SEC, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_ON_CAP, DEFAULT_REVIEW_REQUEST_AFTER_SEC } from './config-keys.ts'
+import {
+  DEFAULT_AUTO_MERGE,
+  DEFAULT_BLOCKED_AFTER_SEC,
+  DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC,
+  DEFAULT_REVIEW_MAX_ROUNDS,
+  DEFAULT_REVIEW_ON_CAP,
+  DEFAULT_REVIEW_REQUEST_AFTER_SEC,
+} from './config-keys.ts'
 import type { ReviewCapHandling } from './config-keys.ts'
 import { configError, readKeys } from './config-zone.ts'
 import { detailText } from './board.ts'
@@ -59,7 +66,15 @@ export type TrustedReviewBot = { login: string; receiptMarker: string; reviewedC
 // trustedBots 와 checks 가운데 하나 이상이 있다. 둘 다 없으면 autoMergeConfig 의 review 는 null 이다.
 // review 가 null 이 아니면 maxRounds 가 있다. 설정을 빼면 기본 2 다
 // onCap 은 상한과 같은 회차에 새 지적이 있을 때 누가 넘길지다. 없으면 human(사람 판단, --review-cap-ack)이다
-export type ReviewConfig = { checks: string[]; workflows?: Record<string, string>; trustedBots?: TrustedReviewBot[]; requestAfterSec?: number; gateRequestAfterSec?: number; maxRounds?: number; onCap?: ReviewCapHandling }
+export type ReviewConfig = {
+  checks: string[]
+  workflows?: Record<string, string>
+  trustedBots?: TrustedReviewBot[]
+  requestAfterSec?: number
+  gateRequestAfterSec?: number
+  maxRounds?: number
+  onCap?: ReviewCapHandling
+}
 export type AutoMergeConfig = {
   enabled: boolean
   review: ReviewConfig | null
@@ -172,7 +187,9 @@ function reviewRule(value: unknown): { review: ReviewConfig | null; ignored: str
     .filter((key) => !REVIEW_CONFIG_KEYS.includes(key) && !LEGACY_REVIEW_KEYS.includes(key))
     .sort()
   if (unknown.length > 0) throw configError(`${name}.${unknown[0]}`, '모르는 키다', value[unknown[0]])
-  const ignored = Object.keys(value).filter((key) => LEGACY_REVIEW_KEYS.includes(key)).sort()
+  const ignored = Object.keys(value)
+    .filter((key) => LEGACY_REVIEW_KEYS.includes(key))
+    .sort()
   const requestDelay = (key: string, fallback: number): number => {
     const seconds = value[key]
     if (seconds === undefined) return fallback
@@ -191,7 +208,13 @@ function reviewRule(value: unknown): { review: ReviewConfig | null; ignored: str
   const workflows = reviewWorkflows(value.review_workflows, checks)
   if (!trustedBots && checks.length === 0) return { review: null, ignored }
   return {
-    review: { checks, maxRounds, ...(onCap === DEFAULT_REVIEW_ON_CAP ? {} : { onCap }), ...(workflows ? { workflows } : {}), ...(trustedBots ? { trustedBots, requestAfterSec, gateRequestAfterSec } : {}) },
+    review: {
+      checks,
+      maxRounds,
+      ...(onCap === DEFAULT_REVIEW_ON_CAP ? {} : { onCap }),
+      ...(workflows ? { workflows } : {}),
+      ...(trustedBots ? { trustedBots, requestAfterSec, gateRequestAfterSec } : {}),
+    },
     ignored,
   }
 }
@@ -268,16 +291,18 @@ export function boardHold(item: BoardItem, pr?: number, repository?: string, lin
 export type ReviewNote = { body: string; at: string; commit?: string | null; id?: string; receiptBot?: string; earlier?: boolean; capAck?: boolean; capConfirmed?: boolean }
 
 // missing 은 영수증도 리뷰 체크 성공도 없어 멈췄다는 뜻이다. 루프가 AUTO-MERGE-NO-REVIEW 로 알린다
-export type ReviewJudgement =
-  | { ok: true; basis: string[] }
-  | { ok: false; wait: string; missing: boolean }
+export type ReviewJudgement = { ok: true; basis: string[] } | { ok: false; wait: string; missing: boolean }
 
 export const REVIEW_WAIT = '리뷰 대기'
 
 // 머리 주석의 「judgeReview」. passedChecks 는 지금 HEAD 에서 success 인 review_checks 의 이름이다
 export function judgeReview(input: { receipts: ReviewNote[]; passedChecks: string[] }, config: ReviewConfig): ReviewJudgement {
   const basis = [
-    ...input.receipts.map((note) => note.capAck ? `${note.capConfirmed ? '코디네이터 확인 댓글로' : '사람 판단으로'} 재리뷰 상한 넘김 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)})` : `봇 영수증 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)}, ${note.at || '시각 없음'}${note.earlier ? ', 앞 리뷰 인정(재리뷰할 지적 없음)' : ''})`),
+    ...input.receipts.map((note) =>
+      note.capAck
+        ? `${note.capConfirmed ? '코디네이터 확인 댓글로' : '사람 판단으로'} 재리뷰 상한 넘김 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)})`
+        : `봇 영수증 ${note.receiptBot ?? '?'}(커밋 ${(note.commit ?? '').slice(0, 8)}, ${note.at || '시각 없음'}${note.earlier ? ', 앞 리뷰 인정(재리뷰할 지적 없음)' : ''})`,
+    ),
     ...config.checks.filter((name) => input.passedChecks.includes(name)).map((name) => `리뷰 체크 ${name} success`),
   ]
   return basis.length > 0 ? { ok: true, basis } : { ok: false, wait: REVIEW_WAIT, missing: true }
@@ -351,19 +376,10 @@ function sameVersion(a: Migration, b: Migration): boolean {
 }
 
 // 이 PR 의 마이그레이션마다 본다. base 최고 이하면 그 이유 하나만 낸다. 다른 PR 이나 예약과 같은 번호여도 base 를 넘기는 번호로 다시 정해야 하는 것은 같다
-export function judgeMigrations(
-  pr: number,
-  mine: Migration[],
-  baseMax: Map<string, Migration>,
-  others: OpenMigrations[],
-  reserved: ReservedMigrations[] = [],
-): MigrationJudgement {
+export function judgeMigrations(pr: number, mine: Migration[], baseMax: Map<string, Migration>, others: OpenMigrations[], reserved: ReservedMigrations[] = []): MigrationJudgement {
   const judgement: MigrationJudgement = { clashes: [], lower: [] }
   const rest = others.filter((other) => other.pr !== pr)
-  const holders = [
-    ...rest.map((other) => ({ pr: other.pr, branch: null, migrations: other.migrations })),
-    ...reserved.map((r) => ({ pr: null, branch: r.branch, migrations: r.migrations })),
-  ]
+  const holders = [...rest.map((other) => ({ pr: other.pr, branch: null, migrations: other.migrations })), ...reserved.map((r) => ({ pr: null, branch: r.branch, migrations: r.migrations }))]
   for (const m of mine) {
     const base = baseMax.get(m.module)
     if (base && compareVersion(m.version, base.version) <= 0) {
@@ -399,10 +415,7 @@ export function reservedFor(branch: string, reserved: ReservedMigrations[], open
 }
 
 // before 의 `*` 는 규칙이 없는 나머지 모듈의 명령이고 `{module}` 이 모듈 이름으로 바뀐다
-export function beforeCommand(
-  modules: string[],
-  before: Record<string, string> | null,
-): { ok: true; command: string | null } | { ok: false; module: string } {
+export function beforeCommand(modules: string[], before: Record<string, string> | null): { ok: true; command: string | null } | { ok: false; module: string } {
   if (before === null || modules.length === 0) return { ok: true, command: null }
   const commands: string[] = []
   for (const module of [...new Set(modules)].sort()) {

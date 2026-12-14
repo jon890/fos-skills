@@ -67,13 +67,19 @@ type Json = Record<string, unknown>
 // 지시서를 읽어 낸다. 없거나 못 읽으면 null
 function readSpec(path: string | null | undefined): string | null {
   if (!path) return null
-  try { return readFileSync(path, 'utf8') } catch { return null }
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return null
+  }
 }
 
 function launchOf(repo: string, dispatch: string): Launch | null {
   const recorded = readLaunch(repo, dispatch)
   if (recorded) return recorded
-  const found = launchHistory(repo).filter(row => row.dispatch === dispatch).at(-1)
+  const found = launchHistory(repo)
+    .filter((row) => row.dispatch === dispatch)
+    .at(-1)
   return found ?? null
 }
 
@@ -97,40 +103,46 @@ export function openPrOf(repo: string, branch: string): { ok: true; pr: OpenPr |
   if (!listed.ok) return { ok: false, error: failureText(listed.failure) }
   const got = { data: listed.value as Json[] }
   if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
-  const row = got.data.find(item => item && typeof item.number === 'number' && item.headRefName === branch)
+  const row = got.data.find((item) => item && typeof item.number === 'number' && item.headRefName === branch)
   if (!row) return { ok: true, pr: null }
   return { ok: true, pr: { number: row.number as number, title: String(row.title ?? ''), url: String(row.url ?? ''), branch } }
 }
 
 // worker 에게 되돌려 보내는 글. 지시서의 후속 지시 줄 뒤에 붙는다
 export function continueNote(pr: number): string {
-  return `PR #${pr} 이 아직 열려 있다. 앞서 보낸 worker_done 은 취소한다. 머지될 때까지 이 worker 가 맡는다. ` +
+  return (
+    `PR #${pr} 이 아직 열려 있다. 앞서 보낸 worker_done 은 취소한다. 머지될 때까지 이 worker 가 맡는다. ` +
     `CI 실패, 충돌, 리뷰 스레드를 직접 처리한다. 고쳐 push 한 뒤 머지 전 검사가 통과하면 orch worker report --ready ${pr} 로 알린다. ` +
     'PR 이 MERGED 인 것을 확인한 뒤에만 worker_done 을 다시 보낸다.'
+  )
 }
 
 // PR 을 열기 전에 worker_done 을 보낸 worker 에게 보내는 글. 할 일을 첫머리에 둔다
 export function earlyNote(): string {
-  return '앞서 보낸 worker_done 은 취소한다. 아직 PR 이 없어 지시서의 완료 기준을 채우지 않았다. ' +
+  return (
+    '앞서 보낸 worker_done 은 취소한다. 아직 PR 이 없어 지시서의 완료 기준을 채우지 않았다. ' +
     '이 턴에서 바로 지시서의 남은 할 일을 이어 한다. 계획이나 「이어 가겠다」 만 쓰고 턴을 끝내지 않는다. ' +
     'PR 을 열고 머지될 때까지 맡으며, 지시서의 완료 기준을 채운 뒤에만 worker_done 을 보낸다. ' +
     '판단이 필요하면 ask 로 묻고, 의도한 대기는 orca orchestration task-update --note 로 기록한다. 끝낼 수 없으면 worker_done --outcome failed 로 이유를 알린다.'
+  )
 }
 
 // 보고 없이 턴을 끝낸 worker 에게 보내는 글. 할 일을 첫머리에 둔다
 export function stoppedNote(pr: number | null): string {
   const head = '앞 턴이 보고 없이 끝났다. 이 턴에서 바로 지시서의 남은 할 일을 이어 한다. 계획이나 「이어 가겠다」 만 쓰고 턴을 끝내지 않는다. '
-  const tail = pr === null
-    ? '아직 PR 이 없다. 구현과 검증을 마쳐 PR 을 열고 지시서의 완료 조건을 채운 뒤 worker_done 을 보낸다.'
-    : `PR #${pr} 이 열려 있다. 머지될 때까지 맡고, PR 이 MERGED 인 것을 확인한 뒤에만 worker_done 을 보낸다.`
+  const tail =
+    pr === null
+      ? '아직 PR 이 없다. 구현과 검증을 마쳐 PR 을 열고 지시서의 완료 조건을 채운 뒤 worker_done 을 보낸다.'
+      : `PR #${pr} 이 열려 있다. 머지될 때까지 맡고, PR 이 MERGED 인 것을 확인한 뒤에만 worker_done 을 보낸다.`
   return `${head}${tail} 판단이 필요하면 ask 로 묻고, 의도한 대기는 orca orchestration task-update --note 로 기록한다.`
 }
 
 // 같은 지시서와 브랜치로 처음 띄운 시각(ms). 이력에 없으면 null
 function launchedSince(repo: string, spec: string, branch: string): number | null {
   const times = launchHistory(repo)
-    .filter(row => row.spec === spec && (row.branch || branch) === branch)
-    .map(row => Date.parse(row.at)).filter(Number.isFinite)
+    .filter((row) => row.spec === spec && (row.branch || branch) === branch)
+    .map((row) => Date.parse(row.at))
+    .filter(Number.isFinite)
   return times.length > 0 ? Math.min(...times) : null
 }
 
@@ -140,13 +152,19 @@ function mergedPrOf(repo: string, branch: string, since: number | null): { ok: t
   if (!listed.ok) return { ok: false, error: failureText(listed.failure) }
   const got = { data: listed.value as Json[] }
   if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
-  return { ok: true, merged: got.data.some(item => item && typeof item.number === 'number' && item.headRefName === branch &&
-    (since === null || Date.parse(String(item.mergedAt ?? '')) >= since)) }
+  return { ok: true, merged: got.data.some((item) => item && typeof item.number === 'number' && item.headRefName === branch && (since === null || Date.parse(String(item.mergedAt ?? '')) >= since)) }
 }
 
 // 이어 맡길 대상인지 본다. 대상이 아니면 이유를 낸다. noPr 이면 아직 PR 을 열지 않은 브랜치도 대상이다(pr null)
 // excludeBranches 에 든 브랜치는 PR 없는 대상에서 뺀다(머리 주석의 「PR 을 열기 전에 온 완료 보고 되돌리기」)
-export function continueTarget(repo: string, dispatch: string, knownPr: number | null = null, exclude: readonly number[] = [], noPr = false, excludeBranches: readonly string[] = []): { target: Target } | { skip: string } | { error: string } {
+export function continueTarget(
+  repo: string,
+  dispatch: string,
+  knownPr: number | null = null,
+  exclude: readonly number[] = [],
+  noPr = false,
+  excludeBranches: readonly string[] = [],
+): { target: Target } | { skip: string } | { error: string } {
   const spec = specOf(repo, dispatch)
   if (typeof spec === 'string') return { skip: spec }
   const open = openPrOf(repo, spec.branch)
@@ -208,7 +226,11 @@ function countStop(repo: string, key: string): number {
 // 대상이면 send-to-worker 로 후속 지시를 보낸다. run 은 지정이 우선이고 없으면 띄우기 기록의 Run 이다
 // stopped 는 `orch worker continue` 가 켠다. PR 없는 브랜치와, 살아 있지만 턴을 끝낸 dispatch 도 이어 보낸다(머리 주석의 「멈춘 worker 이어 보내기」)
 // early 는 상주 루프가 근거 없는 worker_done 에 켠다. 끝난 dispatch 의 PR 없는 브랜치도 한 번 되돌린다(머리 주석의 「PR 을 열기 전에 온 완료 보고 되돌리기」)
-export async function continueWorker(repo: string, dispatch: string, options: { notMain?: string; run?: string | null; knownPr?: number | null; exclude?: readonly number[]; excludeBranches?: readonly string[]; stopped?: boolean; early?: boolean } = {}): Promise<Continued> {
+export async function continueWorker(
+  repo: string,
+  dispatch: string,
+  options: { notMain?: string; run?: string | null; knownPr?: number | null; exclude?: readonly number[]; excludeBranches?: readonly string[]; stopped?: boolean; early?: boolean } = {},
+): Promise<Continued> {
   const stopped = options.stopped === true
   const early = options.early === true && !stopped
   const found = continueTarget(repo, dispatch, options.knownPr ?? null, options.exclude ?? [], stopped || early, options.excludeBranches ?? [])

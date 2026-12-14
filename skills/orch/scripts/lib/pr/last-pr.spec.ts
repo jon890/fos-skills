@@ -8,7 +8,10 @@ import { branchRefs, judgeLastPr, specDeclaresFollowUp, taskNumberOf } from './l
 import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
 
 function git(repo: string, ...args: string[]): string {
-  const done = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: { ...process.env, ...GIT_ISOLATION, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' } })
+  const done = spawnSync('git', ['-C', repo, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, ...GIT_ISOLATION, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' },
+  })
   assert.equal(done.status, 0, done.stderr)
   return done.stdout.trim()
 }
@@ -17,27 +20,43 @@ test('현재 PR 뒤 로컬 커밋과 같은 브랜치의 후속 PR 지시서는 
   const repo = mkdtempSync(join(tmpdir(), 'last-pr-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   git(repo, 'init', '-q', '-b', 'main')
-  writeFileSync(join(repo, 'base'), 'base\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', 'base')
+  writeFileSync(join(repo, 'base'), 'base\n')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'base')
   const head = git(repo, 'rev-parse', 'HEAD')
   git(repo, 'update-ref', 'refs/remotes/origin/main', head)
   git(repo, 'checkout', '-q', '-b', 'work')
-  writeFileSync(join(repo, 'local'), 'later\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', 'local after PR')
-  const specDir = join(repo, '.orch', 'specs'); mkdirSync(specDir, { recursive: true })
+  writeFileSync(join(repo, 'local'), 'later\n')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'local after PR')
+  const specDir = join(repo, '.orch', 'specs')
+  mkdirSync(specDir, { recursive: true })
   writeFileSync(join(specDir, 'spec-next.md'), '업무: PROJ-1\n브랜치: `work`\n다음 PR 에서 남은 구현을 한다.\n')
   const fake = join(repo, 'gh')
-  writeFileSync(fake, '#!/bin/sh\nprintf \'[]\\n\'\n'); chmodSync(fake, 0o755)
-  const oldGh = process.env.GH, oldCache = process.env.ORCH_GH_CACHE
-  process.env.GH = fake; process.env.ORCH_GH_CACHE = '0'
+  writeFileSync(fake, "#!/bin/sh\nprintf '[]\\n'\n")
+  chmodSync(fake, 0o755)
+  const oldGh = process.env.GH,
+    oldCache = process.env.ORCH_GH_CACHE
+  process.env.GH = fake
+  process.env.ORCH_GH_CACHE = '0'
   try {
-    const verdict = judgeLastPr(repo, { number: '10', title: 'PROJ-1 변경', branch: 'work', head }, {
-      taskPattern: /(PROJ-\d+)/, specTaskPattern: /(PROJ-\d+)/, specsDir: specDir,
-    })
+    const verdict = judgeLastPr(
+      repo,
+      { number: '10', title: 'PROJ-1 변경', branch: 'work', head },
+      {
+        taskPattern: /(PROJ-\d+)/,
+        specTaskPattern: /(PROJ-\d+)/,
+        specsDir: specDir,
+      },
+    )
     assert.equal(verdict.last, false)
     assert.match(verdict.reason, /로컬 브랜치에 PR 뒤 커밋 1 개/)
     assert.ok(verdict.specs.includes('spec-next.md'))
   } finally {
-    if (oldGh === undefined) delete process.env.GH; else process.env.GH = oldGh
-    if (oldCache === undefined) delete process.env.ORCH_GH_CACHE; else process.env.ORCH_GH_CACHE = oldCache
+    if (oldGh === undefined) delete process.env.GH
+    else process.env.GH = oldGh
+    if (oldCache === undefined) delete process.env.ORCH_GH_CACHE
+    else process.env.ORCH_GH_CACHE = oldCache
   }
 })
 
@@ -45,24 +64,38 @@ function judgePhrase(t: { after: (fn: () => void) => void }, body: string, taskL
   const repo = mkdtempSync(join(tmpdir(), 'last-pr-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   git(repo, 'init', '-q', '-b', 'main')
-  writeFileSync(join(repo, 'base'), 'base\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', 'base')
+  writeFileSync(join(repo, 'base'), 'base\n')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'base')
   const head = git(repo, 'rev-parse', 'HEAD')
   git(repo, 'update-ref', 'refs/remotes/origin/main', head)
   git(repo, 'checkout', '-q', '-b', 'work')
-  const specDir = join(repo, '.orch', 'specs'); mkdirSync(specDir, { recursive: true })
+  const specDir = join(repo, '.orch', 'specs')
+  mkdirSync(specDir, { recursive: true })
   const task = taskLine ? '업무: PROJ-1\n' : ''
   writeFileSync(join(specDir, 'spec-next.md'), body.startsWith('---\n') ? body : `${task}브랜치: \`work\`\n${body}\n`)
   const fake = join(repo, 'gh')
-  writeFileSync(fake, '#!/bin/sh\nprintf \'[]\\n\'\n'); chmodSync(fake, 0o755)
-  const oldGh = process.env.GH, oldCache = process.env.ORCH_GH_CACHE
-  process.env.GH = fake; process.env.ORCH_GH_CACHE = '0'
+  writeFileSync(fake, "#!/bin/sh\nprintf '[]\\n'\n")
+  chmodSync(fake, 0o755)
+  const oldGh = process.env.GH,
+    oldCache = process.env.ORCH_GH_CACHE
+  process.env.GH = fake
+  process.env.ORCH_GH_CACHE = '0'
   try {
-    return judgeLastPr(repo, { number: '10', title: 'PROJ-1 변경', branch: 'work', head }, {
-      taskPattern: /(PROJ-\d+)/, specTaskPattern: /(PROJ-\d+)/, specsDir: specDir,
-    })
+    return judgeLastPr(
+      repo,
+      { number: '10', title: 'PROJ-1 변경', branch: 'work', head },
+      {
+        taskPattern: /(PROJ-\d+)/,
+        specTaskPattern: /(PROJ-\d+)/,
+        specsDir: specDir,
+      },
+    )
   } finally {
-    if (oldGh === undefined) delete process.env.GH; else process.env.GH = oldGh
-    if (oldCache === undefined) delete process.env.ORCH_GH_CACHE; else process.env.ORCH_GH_CACHE = oldCache
+    if (oldGh === undefined) delete process.env.GH
+    else process.env.GH = oldGh
+    if (oldCache === undefined) delete process.env.ORCH_GH_CACHE
+    else process.env.ORCH_GH_CACHE = oldCache
   }
 }
 
@@ -99,8 +132,14 @@ test('같은 브랜치 지시서를 남은 일로 보는 표현만 맞춘다', (
     '참고: 뒤 PR.',
     '참고로 뒤 PR 을 적는다',
   ]
-  assert.deepEqual(hits.filter((text) => !specDeclaresFollowUp(text)), [])
-  assert.deepEqual(misses.filter((text) => specDeclaresFollowUp(text)), [])
+  assert.deepEqual(
+    hits.filter((text) => !specDeclaresFollowUp(text)),
+    [],
+  )
+  assert.deepEqual(
+    misses.filter((text) => specDeclaresFollowUp(text)),
+    [],
+  )
 })
 
 test('로컬 커밋이 없어도 알아보는 표현이 있으면 마지막 PR 로 보지 않는다', (t) => {
@@ -161,25 +200,45 @@ test('제목에 업무 번호가 없어도 브랜치 이름으로 마지막 PR �
   const repo = mkdtempSync(join(tmpdir(), 'last-pr-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   const fake = join(repo, 'gh')
-  writeFileSync(fake, '#!/bin/sh\nprintf \'[]\\n\'\n'); chmodSync(fake, 0o755)
-  const oldGh = process.env.GH, oldCache = process.env.ORCH_GH_CACHE
-  process.env.GH = fake; process.env.ORCH_GH_CACHE = '0'
+  writeFileSync(fake, "#!/bin/sh\nprintf '[]\\n'\n")
+  chmodSync(fake, 0o755)
+  const oldGh = process.env.GH,
+    oldCache = process.env.ORCH_GH_CACHE
+  process.env.GH = fake
+  process.env.ORCH_GH_CACHE = '0'
   try {
-    const verdict = judgeLastPr(repo, { number: '2198', title: '(SHIP) 어드민 문구 정리', branch: 'feature/AI-프로젝트/587-wording' }, {
-      taskPattern: /^#AI-프로젝트\/([0-9]+)/, specTaskPattern: null, specsDir: null,
-    })
+    const verdict = judgeLastPr(
+      repo,
+      { number: '2198', title: '(SHIP) 어드민 문구 정리', branch: 'feature/AI-프로젝트/587-wording' },
+      {
+        taskPattern: /^#AI-프로젝트\/([0-9]+)/,
+        specTaskPattern: null,
+        specsDir: null,
+      },
+    )
     assert.equal(verdict.last, true)
     assert.equal(verdict.number, '587')
     assert.match(verdict.reason, /업무 587\(브랜치 이름에서 찾음\)/)
     // 제목에 번호가 없는 같은 업무의 열린 PR 도 브랜치 이름으로 찾아 마지막으로 보지 않는다
-    writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' '[{"number":2199,"title":"(SHIP) 두 번째","headRefName":"feature/AI-프로젝트/587-second"},{"number":2200,"title":"(SHIP) 다른 일","headRefName":"feature/AI-프로젝트/600-x"}]'\n`)
-    const sibling = judgeLastPr(repo, { number: '2198', title: '(SHIP) 첫 번째', branch: 'feature/AI-프로젝트/587-first' }, {
-      taskPattern: /^#AI-프로젝트\/([0-9]+)/, specTaskPattern: null, specsDir: null,
-    })
+    writeFileSync(
+      fake,
+      `#!/bin/sh\nprintf '%s\\n' '[{"number":2199,"title":"(SHIP) 두 번째","headRefName":"feature/AI-프로젝트/587-second"},{"number":2200,"title":"(SHIP) 다른 일","headRefName":"feature/AI-프로젝트/600-x"}]'\n`,
+    )
+    const sibling = judgeLastPr(
+      repo,
+      { number: '2198', title: '(SHIP) 첫 번째', branch: 'feature/AI-프로젝트/587-first' },
+      {
+        taskPattern: /^#AI-프로젝트\/([0-9]+)/,
+        specTaskPattern: null,
+        specsDir: null,
+      },
+    )
     assert.equal(sibling.last, false)
     assert.deepEqual(sibling.prs, ['#2199'])
   } finally {
-    if (oldGh === undefined) delete process.env.GH; else process.env.GH = oldGh
-    if (oldCache === undefined) delete process.env.ORCH_GH_CACHE; else process.env.ORCH_GH_CACHE = oldCache
+    if (oldGh === undefined) delete process.env.GH
+    else process.env.GH = oldGh
+    if (oldCache === undefined) delete process.env.ORCH_GH_CACHE
+    else process.env.ORCH_GH_CACHE = oldCache
   }
 })

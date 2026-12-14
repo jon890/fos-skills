@@ -62,7 +62,15 @@ describe('block-cross-mac 훅', () => {
 
   test('원격 지정 없는 reply 는 받은편지함의 보낸 쪽이 다른 맥이면 막고 같은 맥이면 통과한다', () => {
     const fake = join(fx.root, 'inbox-orca')
-    const inbox = JSON.stringify({ ok: true, result: { messages: [{ id: 'msg_local', from: 'term_worker' }, { id: 'msg_remote', from: 'term_far on peer-device' }] } })
+    const inbox = JSON.stringify({
+      ok: true,
+      result: {
+        messages: [
+          { id: 'msg_local', from: 'term_worker' },
+          { id: 'msg_remote', from: 'term_far on peer-device' },
+        ],
+      },
+    })
     writeFileSync(fake, `#!/bin/sh\nprintf '%s' '${inbox}'\n`, { mode: 0o755 })
     const env = { ...fx.env, ORCA: fake }
     assert.equal(decide('orca orchestration reply --id msg_local --body 그렇게 한다', fx.repo, env).decision, 'pass')
@@ -106,6 +114,10 @@ describe('block-cross-mac 훅', () => {
     const data = JSON.parse(readFileSync(HOOKS_JSON, 'utf8'))
     const bash = data.hooks.PreToolUse.find((g: { matcher: string }) => g.matcher === 'Bash')
     assert.ok(bash.hooks.some((h: { command: string }) => h.command.includes('skills/orch/hooks/block-cross-mac.ts')))
-    assert.ok(data.hooks.SessionStart.some((g: { matcher?: string; hooks: Array<{ command: string }> }) => g.matcher === undefined && g.hooks.some((h) => h.command.includes('skills/orch/hooks/multi-mac-env.ts'))))
+    assert.ok(
+      data.hooks.SessionStart.some(
+        (g: { matcher?: string; hooks: Array<{ command: string }> }) => g.matcher === undefined && g.hooks.some((h) => h.command.includes('skills/orch/hooks/multi-mac-env.ts')),
+      ),
+    )
   })
 })

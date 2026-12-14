@@ -82,14 +82,18 @@ describe('플러그인 매니페스트', () => {
     assert.equal(codex.hooks, './skills/orch/hooks/codex-hooks.json')
     assert.deepEqual(load(join(ROOT, codex.hooks)), {
       hooks: {
-        PreToolUse: [{
-          matcher: 'Bash',
-          hooks: [{
-            type: 'command',
-            command: 'node --disable-warning=ExperimentalWarning "${PLUGIN_ROOT}/skills/orch/hooks/block-worker-done.ts"',
-            timeout: 10,
-          }],
-        }],
+        PreToolUse: [
+          {
+            matcher: 'Bash',
+            hooks: [
+              {
+                type: 'command',
+                command: 'node --disable-warning=ExperimentalWarning "${PLUGIN_ROOT}/skills/orch/hooks/block-worker-done.ts"',
+                timeout: 10,
+              },
+            ],
+          },
+        ],
       },
     })
     accessSync(join(ROOT, 'skills/orch/hooks/block-worker-done.ts'))
@@ -106,7 +110,9 @@ describe('플러그인 매니페스트', () => {
     const marketplace = load(MARKETPLACE)
     assert.ok(!('version' in marketplace))
     assert.ok(!('version' in marketplace.plugins[0]))
-    const first = readFileSync(CHANGELOG, 'utf8').split('\n').find((line) => line.startsWith('## '))
+    const first = readFileSync(CHANGELOG, 'utf8')
+      .split('\n')
+      .find((line) => line.startsWith('## '))
     assert.ok(first?.startsWith(`## ${version} (`), first)
   })
 

@@ -30,15 +30,18 @@ export async function launchInProcess(argv: string[], opts: InProcessLaunch): Pr
     resetEntry()
     const lint = opts.lint ?? specLintFromEnv(opts.env)
     const execute = (opts.asyncRunner ?? runAsync) as typeof runAsync
-    return await callCapturedAsync(async () => {
-      process.exitCode = undefined
-      try {
-        return await main(argv, opts.runner, execute, lint)
-      } catch (error) {
-        reportError(error)
-        return Number(process.exitCode ?? 1)
-      }
-    }, { timeoutMs: opts.timeoutMs ?? 120_000 })
+    return await callCapturedAsync(
+      async () => {
+        process.exitCode = undefined
+        try {
+          return await main(argv, opts.runner, execute, lint)
+        } catch (error) {
+          reportError(error)
+          return Number(process.exitCode ?? 1)
+        }
+      },
+      { timeoutMs: opts.timeoutMs ?? 120_000 },
+    )
   } finally {
     process.exitCode = savedExitCode
     for (const key of Object.keys(process.env)) delete process.env[key]

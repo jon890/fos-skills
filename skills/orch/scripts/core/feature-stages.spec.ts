@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { featureMergePlan, featurePlanProblem, openFeatureStageLine, featureStageLineHead, featureStageOfLine, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages, unreadFeatureStageLine } from './feature-stages.ts'
+import {
+  featureMergePlan,
+  featurePlanProblem,
+  openFeatureStageLine,
+  featureStageLineHead,
+  featureStageOfLine,
+  featureStageText,
+  isFeatureItem,
+  nextFeatureStage,
+  parseFeatureStages,
+  unreadFeatureStageLine,
+} from './feature-stages.ts'
 import { featureFolderOf, featureStageLine } from '../lib/spec/spec.ts'
 
 test('보드 기능 단계의 설명은 단계 판정에 쓰지 않는다', () => {
@@ -40,12 +51,19 @@ test('기능 단계를 적으려 했지만 읽지 못하는 줄만 골라낸다'
 })
 
 test('지시서의 기능 단계는 순서와 구현 차수를 검사한다', () => {
-  for (const invalid of ['', 'unknown', 'spec implementation', 'verify implementation', 'implementation 0/2',
-    'implementation 2/1', 'implementation 1/2 verify docs-consolidate', 'implementation 1/9007199254740992']) {
+  for (const invalid of [
+    '',
+    'unknown',
+    'spec implementation',
+    'verify implementation',
+    'implementation 0/2',
+    'implementation 2/1',
+    'implementation 1/2 verify docs-consolidate',
+    'implementation 1/9007199254740992',
+  ]) {
     assert.equal(parseFeatureStages(invalid), null, invalid)
   }
-  assert.deepEqual(parseFeatureStages('implementation 3/3 verify docs-consolidate')?.map(featureStageText),
-    ['implementation 3/3', 'verify', 'docs-consolidate'])
+  assert.deepEqual(parseFeatureStages('implementation 3/3 verify docs-consolidate')?.map(featureStageText), ['implementation 3/3', 'verify', 'docs-consolidate'])
   assert.deepEqual(nextFeatureStage(parseFeatureStages('implementation 2/3 verify')!), { name: 'implementation', part: 3, total: 3 })
   assert.deepEqual(nextFeatureStage(parseFeatureStages('implementation 3/3 verify')!), { name: 'docs-consolidate' })
   assert.equal(nextFeatureStage(parseFeatureStages('docs-consolidate')!), null)
@@ -55,22 +73,28 @@ test('지시서의 기능 단계는 순서와 구현 차수를 검사한다', ()
 })
 
 test('스펙 PR 에서 기능 폴더 하나를 찾고 다른 단계는 그대로 둔다', () => {
-  const item = { id: 'a', details: ['1. 기능 spec', '2. 수동 확인'],
-    workers: [{ worktree: 'wt', pr: 77, 'feature-steps': '1' }] }
+  const item = { id: 'a', details: ['1. 기능 spec', '2. 수동 확인'], workers: [{ worktree: 'wt', pr: 77, 'feature-steps': '1' }] }
   const steps = item.details.map((text, i) => ({ number: i + 1, done: false, text }))
   assert.equal(isFeatureItem(item), true)
   assert.equal(featureMergePlan(item, steps, '78', []), null)
   assert.deepEqual(featureMergePlan(item, steps, '77', ['docs/features/a/spec.md']), {
-    done: [1], status: 'doing', lastStage: false, add: '[ask] 기능 technical-design',
-    feature: 'docs/features/a', featureUnknown: false, design: false,
+    done: [1],
+    status: 'doing',
+    lastStage: false,
+    add: '[ask] 기능 technical-design',
+    feature: 'docs/features/a',
+    featureUnknown: false,
+    design: false,
   })
   assert.equal(featureMergePlan(item, steps, '77', ['docs/features/a/spec.md', 'docs/features/b/spec.md'])?.featureUnknown, true)
 })
 
 test('기능 단계를 확인하지 못한 이유를 꼬리표로 구분한다', () => {
-  const steps = [{ number: 1, text: '1. 기능 spec', done: false }, { number: 2, text: '2. 수동 확인', done: false }]
-  const item = (feature: string) => ({ id: 'a', feature: 'docs/features/a', 'merged-pr': 70,
-    workers: [{ worktree: 'w', role: 'impl', pr: 77, 'feature-steps': feature, status: 'done' }] })
+  const steps = [
+    { number: 1, text: '1. 기능 spec', done: false },
+    { number: 2, text: '2. 수동 확인', done: false },
+  ]
+  const item = (feature: string) => ({ id: 'a', feature: 'docs/features/a', 'merged-pr': 70, workers: [{ worktree: 'w', role: 'impl', pr: 77, 'feature-steps': feature, status: 'done' }] })
   assert.equal(featurePlanProblem(item('1'), steps, '77'), null)
   assert.match(featurePlanProblem(item('1,2'), steps, '77')!, /^stage-count: /)
   assert.match(featurePlanProblem(item('1'), steps, '78')!, /^worker-row-missing: /)
@@ -80,8 +104,7 @@ test('기능 단계를 확인하지 못한 이유를 꼬리표로 구분한다',
 })
 
 test('머지 뒤 후속 단계는 보드 번호가 아닌 worker가 맡은 순서로 정한다', () => {
-  const item = { id: 'a', feature: 'docs/features/a',
-    workers: [{ worktree: 'wt', pr: 77, 'feature-steps': '2,1' }] }
+  const item = { id: 'a', feature: 'docs/features/a', workers: [{ worktree: 'wt', pr: 77, 'feature-steps': '2,1' }] }
   const steps = [
     { number: 1, done: false, text: '1. 기능 verify' },
     { number: 2, done: false, text: '2. 기능 implementation 1/1' },

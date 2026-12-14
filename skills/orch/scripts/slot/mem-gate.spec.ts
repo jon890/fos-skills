@@ -49,10 +49,7 @@ beforeEach(() => {
   bin = join(tmp, 'bin')
   mkdirSync(bin)
   state = join(tmp, 'free')
-  tool(
-    'memory_pressure',
-    `v=$(head -1 "${state}"); [ "$(wc -l < "${state}")" -gt 1 ] && sed -i.bak 1d "${state}"\necho "System-wide memory free percentage: \${v}%"`,
-  )
+  tool('memory_pressure', `v=$(head -1 "${state}"); [ "$(wc -l < "${state}")" -gt 1 ] && sed -i.bak 1d "${state}"\necho "System-wide memory free percentage: \${v}%"`)
   tool('sleep', `echo slept >> "${tmp}/sleeps"`)
 })
 

@@ -33,47 +33,51 @@ async function fetchBatch(repo: string, target: Target | null, keys: Lookup[]): 
 }
 
 export function createPrTitleReader() {
-  const repos = new Map<string, { cache: Map<Lookup, CacheEntry>; pending: Set<Lookup>;
-    target?: { until: number; value: Promise<Target | null> } }>()
+  const repos = new Map<string, { cache: Map<Lookup, CacheEntry>; pending: Set<Lookup>; target?: { until: number; value: Promise<Target | null> } }>()
   const workers = Array.from({ length: 4 }, () => Promise.resolve())
   let nextWorker = 0
   return (groups: ReturnType<typeof tasksJson>): boolean => {
     let reading = false
     for (const group of groups) {
-      const done = group.done.filter(task => task.pr && !task.pr_title)
-      const active = group.active.filter(task => task.branch)
-      const keys = new Set<Lookup>([...done.map(task => task.pr!), ...active.map(task => task.branch)])
+      const done = group.done.filter((task) => task.pr && !task.pr_title)
+      const active = group.active.filter((task) => task.branch)
+      const keys = new Set<Lookup>([...done.map((task) => task.pr!), ...active.map((task) => task.branch)])
       if (!keys.size) continue
       let state = repos.get(group.repo)
-      if (!state) { state = { cache: new Map(), pending: new Set() }; repos.set(group.repo, state) }
+      if (!state) {
+        state = { cache: new Map(), pending: new Set() }
+        repos.set(group.repo, state)
+      }
       const { cache, pending } = state
       const now = Date.now()
-      const missing = [...keys].filter(key => (cache.get(key)?.until ?? 0) <= now && !pending.has(key))
+      const missing = [...keys].filter((key) => (cache.get(key)?.until ?? 0) <= now && !pending.has(key))
       // 같은 저장소의 동시 요청도 이미 시작한 조회를 함께 기다린다.
       for (let i = 0; i < missing.length; i += BATCH_SIZE) {
         const batch = missing.slice(i, i + BATCH_SIZE)
         const worker = nextWorker++ % workers.length
         const repoState = state
-        const job = workers[worker].then(async () => {
-          if (!repoState.target || Date.now() >= repoState.target.until) {
-            const entry = { until: Infinity, value: repositoryTarget(group.repo) }
-            repoState.target = entry
-            entry.until = Date.now() + (await entry.value ? FAILED_TTL_MS : ACTIVE_TTL_MS)
-          }
-          return fetchBatch(group.repo, await repoState.target.value, batch)
-        }).then(pulls => {
-          const at = Date.now()
-          batch.forEach((key, index) => {
-            const pull = pulls[index]
-            const ttl = typeof key === 'string' ? ACTIVE_TTL_MS : pull ? Infinity : FAILED_TTL_MS
-            cache.set(key, { pull, until: at + ttl })
-            pending.delete(key)
+        const job = workers[worker]
+          .then(async () => {
+            if (!repoState.target || Date.now() >= repoState.target.until) {
+              const entry = { until: Infinity, value: repositoryTarget(group.repo) }
+              repoState.target = entry
+              entry.until = Date.now() + ((await entry.value) ? FAILED_TTL_MS : ACTIVE_TTL_MS)
+            }
+            return fetchBatch(group.repo, await repoState.target.value, batch)
           })
-        })
+          .then((pulls) => {
+            const at = Date.now()
+            batch.forEach((key, index) => {
+              const pull = pulls[index]
+              const ttl = typeof key === 'string' ? ACTIVE_TTL_MS : pull ? Infinity : FAILED_TTL_MS
+              cache.set(key, { pull, until: at + ttl })
+              pending.delete(key)
+            })
+          })
         workers[worker] = job
         for (const key of batch) pending.add(key)
       }
-      if ([...keys].some(key => pending.has(key))) reading = true
+      if ([...keys].some((key) => pending.has(key))) reading = true
       for (const task of [...done, ...active]) {
         const hit = cache.get(task.pr ?? task.branch)
         if (hit?.pull && hit.until > now) {

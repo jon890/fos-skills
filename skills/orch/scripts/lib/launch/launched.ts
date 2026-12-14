@@ -28,11 +28,27 @@ import { join } from 'node:path'
 import { realPath } from '../fs.ts'
 import { ensure, pathOf } from '../paths.ts'
 
-export type CandidateOverride = { row: string | null; agent: string | null; model: string | null; effort: string | null; reason: string; effortLimit?: string | null; from?: { agent: string | null; model: string | null; effort: string | null; outsideReason?: string } }
+export type CandidateOverride = {
+  row: string | null
+  agent: string | null
+  model: string | null
+  effort: string | null
+  reason: string
+  effortLimit?: string | null
+  from?: { agent: string | null; model: string | null; effort: string | null; outsideReason?: string }
+}
 // 옛 교대(model-alternation)가 남긴 기록. 새 띄우기는 쓰지 않고, 앞서 띄운 worker 의 이어하기와 재시도가 처음 선택을 찾을 때만 읽는다
 export type Alternation = { grade: string; agent: 'claude' | 'codex'; reason: string; from: NonNullable<CandidateOverride['from']> }
 // generation 은 띄울 때 바꾼 모델 세대(lib/accounts/model-generation.ts), modelId 는 Claude 를 계열 이름으로 띄웠을 때 세션 기록에서 읽은 실제 모델 ID 다
-export type Effective = { agent?: string | null; model?: string | null; effort?: string | null; candidateOverride?: CandidateOverride; alternation?: Alternation; generation?: Generation; modelId?: string | null }
+export type Effective = {
+  agent?: string | null
+  model?: string | null
+  effort?: string | null
+  candidateOverride?: CandidateOverride
+  alternation?: Alternation
+  generation?: Generation
+  modelId?: string | null
+}
 export type MainGuardStamp = { version: 1; main: string | null; caller_repo: string; target_repo: string }
 
 export type Launch = {
@@ -41,10 +57,20 @@ export type Launch = {
   main_guard?: MainGuardStamp
   not_main?: string | null
   // PR 준비 보고를 요구하지 않는 dispatch. --no-pr, 리뷰 행, 머지하지 않는 지시서에서 정한다.
-  completion?: "none" | null
-  branch?: string | null; dispatch: string; task?: string | null; terminal: string | null; worktree: string; run: string | null; spec?: string | null; lint_ack?: string | null
-  agent?: string | null; model?: string | null; effort?: string | null
-  effective?: Effective | null; experiment?: string | null
+  completion?: 'none' | null
+  branch?: string | null
+  dispatch: string
+  task?: string | null
+  terminal: string | null
+  worktree: string
+  run: string | null
+  spec?: string | null
+  lint_ack?: string | null
+  agent?: string | null
+  model?: string | null
+  effort?: string | null
+  effective?: Effective | null
+  experiment?: string | null
   // 띄울 때 고른 계정 id(smart-routing 설계 「계정 기록」). 시스템 기본은 system-default, null 은 모름. 옛 기록에 없다
   account?: string | null
 }
@@ -77,30 +103,78 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
     if (v.dispatch !== dispatch || typeof v.worktree !== 'string') return null
     const text = (x: unknown) => (typeof x === 'string' && x ? x : null)
     const stamp = v.main_guard as MainGuardStamp | undefined
-    const invalidStamp = Object.hasOwn(v, 'main_guard') && (!stamp || typeof stamp !== 'object' || Array.isArray(stamp) || stamp.version !== 1 || !(stamp.main === null || typeof stamp.main === 'string') || typeof stamp.caller_repo !== 'string' || typeof stamp.target_repo !== 'string')
-    const extras = { ...(invalidStamp || v.invalid_main_guard === true ? { invalid_main_guard: true as const } : stamp ? { main_guard: stamp } : {}), ...(typeof v.not_main === 'string' ? { not_main: v.not_main } : {}) }
-    const raw = typeof v.effective === 'object' && v.effective !== null ? v.effective as Effective : null
+    const invalidStamp =
+      Object.hasOwn(v, 'main_guard') &&
+      (!stamp ||
+        typeof stamp !== 'object' ||
+        Array.isArray(stamp) ||
+        stamp.version !== 1 ||
+        !(stamp.main === null || typeof stamp.main === 'string') ||
+        typeof stamp.caller_repo !== 'string' ||
+        typeof stamp.target_repo !== 'string')
+    const extras = {
+      ...(invalidStamp || v.invalid_main_guard === true ? { invalid_main_guard: true as const } : stamp ? { main_guard: stamp } : {}),
+      ...(typeof v.not_main === 'string' ? { not_main: v.not_main } : {}),
+    }
+    const raw = typeof v.effective === 'object' && v.effective !== null ? (v.effective as Effective) : null
     const override = raw?.candidateOverride
-    const candidateOverride = override && typeof override === 'object' && typeof override.reason === 'string' && override.reason.trim()
-      ? { row: text(override.row), agent: text(override.agent), model: text(override.model), effort: text(override.effort), reason: override.reason,
-          ...(override.from && typeof override.from === 'object' ? { from: {
-            agent: text(override.from.agent), model: text(override.from.model), effort: text(override.from.effort),
-            ...(typeof override.from.outsideReason === 'string' ? { outsideReason: override.from.outsideReason } : {}),
-          } } : {}),
-          ...(override.effortLimit !== undefined ? { effortLimit: text(override.effortLimit) } : {}) }
-      : null
+    const candidateOverride =
+      override && typeof override === 'object' && typeof override.reason === 'string' && override.reason.trim()
+        ? {
+            row: text(override.row),
+            agent: text(override.agent),
+            model: text(override.model),
+            effort: text(override.effort),
+            reason: override.reason,
+            ...(override.from && typeof override.from === 'object'
+              ? {
+                  from: {
+                    agent: text(override.from.agent),
+                    model: text(override.from.model),
+                    effort: text(override.from.effort),
+                    ...(typeof override.from.outsideReason === 'string' ? { outsideReason: override.from.outsideReason } : {}),
+                  },
+                }
+              : {}),
+            ...(override.effortLimit !== undefined ? { effortLimit: text(override.effortLimit) } : {}),
+          }
+        : null
     const gen = raw?.generation
-    const generation = gen && typeof gen === 'object' && typeof gen.from === 'string' && typeof gen.to === 'string' ? { from: gen.from, to: gen.to, reason: typeof gen.reason === 'string' ? gen.reason : '' } : null
+    const generation =
+      gen && typeof gen === 'object' && typeof gen.from === 'string' && typeof gen.to === 'string' ? { from: gen.from, to: gen.to, reason: typeof gen.reason === 'string' ? gen.reason : '' } : null
     const turn = raw?.alternation
-    const alternation = turn && typeof turn.grade === 'string' && (turn.agent === 'claude' || turn.agent === 'codex') &&
-      typeof turn.reason === 'string' && turn.from && typeof turn.from === 'object'
-      ? { grade: turn.grade, agent: turn.agent, reason: turn.reason,
-          from: { agent: text(turn.from.agent), model: text(turn.from.model), effort: text(turn.from.effort) } }
+    const alternation =
+      turn && typeof turn.grade === 'string' && (turn.agent === 'claude' || turn.agent === 'codex') && typeof turn.reason === 'string' && turn.from && typeof turn.from === 'object'
+        ? { grade: turn.grade, agent: turn.agent, reason: turn.reason, from: { agent: text(turn.from.agent), model: text(turn.from.model), effort: text(turn.from.effort) } }
+        : null
+    const effective = raw
+      ? {
+          agent: text(raw.agent),
+          model: text(raw.model),
+          effort: text(raw.effort),
+          ...(candidateOverride ? { candidateOverride } : {}),
+          ...(alternation ? { alternation } : {}),
+          ...(generation ? { generation } : {}),
+          ...(raw.modelId !== undefined ? { modelId: text(raw.modelId) } : {}),
+        }
       : null
-    const effective = raw ? { agent: text(raw.agent), model: text(raw.model), effort: text(raw.effort), ...(candidateOverride ? { candidateOverride } : {}),
-      ...(alternation ? { alternation } : {}),
-      ...(generation ? { generation } : {}), ...(raw.modelId !== undefined ? { modelId: text(raw.modelId) } : {}) } : null
-    return { ...extras, ...(v.completion === "none" ? { completion: "none" as const } : {}), dispatch, branch: text(v.branch), task: text(v.task), terminal: text(v.terminal), worktree: v.worktree, run: text(v.run), spec: text(v.spec), lint_ack: text(v.lint_ack), agent: text(v.agent), model: text(v.model), effort: text(v.effort), effective, experiment: text(v.experiment) }
+    return {
+      ...extras,
+      ...(v.completion === 'none' ? { completion: 'none' as const } : {}),
+      dispatch,
+      branch: text(v.branch),
+      task: text(v.task),
+      terminal: text(v.terminal),
+      worktree: v.worktree,
+      run: text(v.run),
+      spec: text(v.spec),
+      lint_ack: text(v.lint_ack),
+      agent: text(v.agent),
+      model: text(v.model),
+      effort: text(v.effort),
+      effective,
+      experiment: text(v.experiment),
+    }
   } catch {
     return null
   }
@@ -132,9 +206,13 @@ export function launchesAt(repo: string, worktree: string): Launch[] {
 export function latestTaskLaunch(repo: string, task: string): Launch | null {
   const dir = join(pathOf('state', repo), DIR)
   try {
-    return readdirSync(dir).filter(name => name.endsWith('.json'))
-      .map(name => ({ launch: readLaunch(repo, name.slice(0, -5)), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
-      .filter(row => row.launch?.task === task).sort((a, b) => b.at - a.at)[0]?.launch ?? null
+    return (
+      readdirSync(dir)
+        .filter((name) => name.endsWith('.json'))
+        .map((name) => ({ launch: readLaunch(repo, name.slice(0, -5)), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+        .filter((row) => row.launch?.task === task)
+        .sort((a, b) => b.at - a.at)[0]?.launch ?? null
+    )
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw e
@@ -143,11 +221,17 @@ export function latestTaskLaunch(repo: string, task: string): Launch | null {
 
 // 저장소의 띄우기 기록만 최신순으로 읽는다. 우회 전용 하위 폴더는 worker 가 아니다.
 export function allLaunches(repo: string): Launch[] {
-  const dir = join(pathOf("state", repo), DIR)
+  const dir = join(pathOf('state', repo), DIR)
   let names: string[]
-  try { names = readdirSync(dir) } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e }
-  return names.filter(name => name.endsWith(".json"))
-    .map(name => ({ launch: readLaunch(repo, name.slice(0, -5)), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+  try {
+    names = readdirSync(dir)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw e
+  }
+  return names
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => ({ launch: readLaunch(repo, name.slice(0, -5)), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
     .sort((a, b) => b.at - a.at)
-    .flatMap(row => row.launch ? [row.launch] : [])
+    .flatMap((row) => (row.launch ? [row.launch] : []))
 }

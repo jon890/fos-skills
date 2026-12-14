@@ -49,8 +49,7 @@ export function featureFolders(input: LinkInput, known: string[]): { folders: st
   const named = new Set(bodyFolders(input.body))
   const byBody = folders.filter((folder) => named.has(folder))
   if (fromFiles) {
-    const touched = folders.filter((folder) => input.finalFiles.some((file) => under(file.path, folder)) ||
-      input.commitFiles.some((file) => planOf(file.path, folder) !== null))
+    const touched = folders.filter((folder) => input.finalFiles.some((file) => under(file.path, folder)) || input.commitFiles.some((file) => planOf(file.path, folder) !== null))
     // 커밋을 합친 구현 PR 이 기능 폴더 문서도 고쳤으면 파일로 찾은 폴더에 본문 줄의 폴더를 더한다. 단계는 linkStages 가 본문 줄로 정한다
     const all = [...new Set([...touched, ...byBody])]
     return { folders: all, source: all.length ? 'files' : null }
@@ -67,7 +66,7 @@ function designSection(text: string): [number, number] | null {
   return [start + 1, rest < 0 ? lines.length : start + 1 + rest]
 }
 
-const confirmLines = (text: string): number[] => text.split('\n').flatMap((line, index) => line.startsWith('확인:') ? [index + 1] : [])
+const confirmLines = (text: string): number[] => text.split('\n').flatMap((line, index) => (line.startsWith('확인:') ? [index + 1] : []))
 
 // 폴더 하나에 대해 PR 이 끝낸 기능 단계 목록(겹치지 않게, 순서대로)
 export function linkStages(input: LinkInput, folder: string, source: 'files' | 'body'): StageName[] {
@@ -90,10 +89,14 @@ export function linkStages(input: LinkInput, folder: string, source: 'files' | '
   }
   if (final.some((file) => !file.status.startsWith('D') && [`${folder}/design.md`, `${folder}/technical-design.md`].includes(file.path))) found.add('technical-design')
   const finalPlans = new Set(final.flatMap((file) => planOf(file.path, folder) ?? []))
-  const createdThenRemoved = input.commitFiles.some((file) => file.status.startsWith('A') && (() => {
-    const plan = planOf(file.path, folder)
-    return plan !== null && !finalPlans.has(plan)
-  })())
+  const createdThenRemoved = input.commitFiles.some(
+    (file) =>
+      file.status.startsWith('A') &&
+      (() => {
+        const plan = planOf(file.path, folder)
+        return plan !== null && !finalPlans.has(plan)
+      })(),
+  )
   // 구현 근거가 있으면 함께 고친 설계 문서와 스펙은 구현 뒤 문서 맞추기로 보고 implementation 하나로 정한다(스펙 DECISION42)
   if (createdThenRemoved || final.some((file) => file.status.startsWith('D') && planOf(file.path, folder) !== null)) return ['implementation']
   return (['spec', 'technical-design', 'implementation'] as StageName[]).filter((stage) => found.has(stage))
@@ -109,8 +112,7 @@ export function firstOpenFeatureStep(steps: BoardStep[]): { step: BoardStep; sta
   return null
 }
 
-export const stageLabel = (stage: FeatureStage | null | undefined): string | null =>
-  stage ? (stage.name === 'implementation' ? `implementation ${stage.part}/${stage.total}` : stage.name) : null
+export const stageLabel = (stage: FeatureStage | null | undefined): string | null => (stage ? (stage.name === 'implementation' ? `implementation ${stage.part}/${stage.total}` : stage.name) : null)
 
 // hasRows 는 항목에 PR 줄이 있는가다. 그런 항목은 설계 단계 줄이 끝난 뒤에도 설계 문서만 고친 머지를 재설계로 받는다
 export function linkVerdict(stages: StageName[], steps: BoardStep[], hasRows = false): LinkVerdict {

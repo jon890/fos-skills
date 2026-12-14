@@ -34,7 +34,7 @@ const ENDED_TTL = 86_400
 const CACHE_FILE = 'routing-closed.json'
 // gh-call.ts 의 throwOnGhRateLimit 과 같은 꼴이다. 그 함수는 머지 전 검사 안에서만 던지므로 여기서는 오류 문장으로 읽는다
 const LIMIT_TEXT = /\b(?:API rate limit (?:already )?exceeded|RATE_LIMITED|HTTP 429|secondary rate limit)\b/i
-const ms = (value: unknown): number => typeof value === 'string' ? Date.parse(value) : NaN
+const ms = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : NaN)
 
 export function rateLimited(error: unknown): boolean {
   return error instanceof GhRateLimit || LIMIT_TEXT.test(error instanceof Error ? error.message : String(error))
@@ -55,7 +55,7 @@ function ttl(prs: Json[], launch: Launch): number {
   const override = Number(raw)
   if (raw !== undefined && Number.isFinite(override) && override >= 0) return override
   const started = ms(launch.at)
-  return prs.some(pr => ms(pr.createdAt) >= started && ms(pr.mergedAt ?? pr.closedAt) > started) ? ENDED_TTL : QUIET_TTL
+  return prs.some((pr) => ms(pr.createdAt) >= started && ms(pr.mergedAt ?? pr.closedAt) > started) ? ENDED_TTL : QUIET_TTL
 }
 
 type Entry = { expires: number; prs: Json[] }
@@ -64,8 +64,10 @@ const keyOf = (branch: string, launch: Launch) => `${launch.dispatch}\n${branch}
 function readCache(repo: string): Record<string, Entry> {
   try {
     const data: unknown = JSON.parse(readFileSync(join(pathOf('state', repo), CACHE_FILE), 'utf8'))
-    return isObject(data) ? data as Record<string, Entry> : {}
-  } catch { return {} }
+    return isObject(data) ? (data as Record<string, Entry>) : {}
+  } catch {
+    return {}
+  }
 }
 
 // 만료된 항목을 지우고 새 결과를 더한다. 동시에 쓴 결과가 사라지면 다음 훑기가 다시 읽을 뿐이다
@@ -76,12 +78,21 @@ function writeCache(repo: string, fresh: Record<string, Entry>, now: number): vo
     const kept = Object.fromEntries(Object.entries({ ...readCache(repo), ...fresh }).filter(([, entry]) => isObject(entry) && entry.expires > now))
     writeFileSync(temp, JSON.stringify(kept))
     renameSync(temp, join(dir, CACHE_FILE))
-  } catch { try { unlinkSync(temp) } catch { /* 임시 파일이 없다 */ } }
+  } catch {
+    try {
+      unlinkSync(temp)
+    } catch {
+      /* 임시 파일이 없다 */
+    }
+  }
 }
 
 function repoTarget(repo: string): { host: string; owner: string; name: string } | null {
   const view = jsonResult<{ url?: unknown }>(github().repos.info(null, 'url', { cwd: repo }))
-  if (!view.ok) { if (rateLimited(view.error)) throw new GhRateLimit('', 'graphql', undefined, false); return null }
+  if (!view.ok) {
+    if (rateLimited(view.error)) throw new GhRateLimit('', 'graphql', undefined, false)
+    return null
+  }
   const found = isObject(view.data) && typeof view.data.url === 'string' ? apiTarget(view.data.url) : null
   const [owner, name] = found ? found.slug.split('/') : []
   return found && owner && name ? { host: found.host, owner, name } : null
@@ -94,7 +105,9 @@ function aliasPrs(field: unknown): Json[] | null {
 }
 
 function listOne(repo: string, branch: string): Json[] {
-  const got = jsonResult<Json[]>(github().pulls.list({ state: 'closed', head: branch, limit: LIST_LIMIT, fields: FIELDS, order: ['head', 'state', 'limit', 'json'] }, { cwd: repo, timeoutMs: 10_000, cache: false }))
+  const got = jsonResult<Json[]>(
+    github().pulls.list({ state: 'closed', head: branch, limit: LIST_LIMIT, fields: FIELDS, order: ['head', 'state', 'limit', 'json'] }, { cwd: repo, timeoutMs: 10_000, cache: false }),
+  )
   if (!got.ok) throw new Error(got.error)
   if (!Array.isArray(got.data) || !got.data.every(isObject) || got.data.length >= LIST_LIMIT) throw new Error('종료 PR 조회 한도 도달')
   return got.data
@@ -121,7 +134,10 @@ export function closedPrs(repo: string, launches: Map<string, Launch>, now = Dat
     const target = todo.length ? repoTarget(repo) : null
     for (let at = 0; at < todo.length; at += BATCH) {
       const chunk = todo.slice(at, at + BATCH)
-      if (!target) { single.push(...chunk); continue }
+      if (!target) {
+        single.push(...chunk)
+        continue
+      }
       const done = jsonResult<unknown>(github().pulls.closedByHeads({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, { cwd: repo }))
       if (!done.ok && rateLimited(done.error)) throw new GhRateLimit(target.host, 'graphql', undefined, false)
       const data = done.ok && isObject(done.data) && isObject(done.data.data) && isObject(done.data.data.repository) ? done.data.data.repository : null
@@ -132,8 +148,9 @@ export function closedPrs(repo: string, launches: Map<string, Launch>, now = Dat
       })
     }
     for (const branch of single) {
-      try { keep(branch, listOne(repo, branch)) }
-      catch (e) {
+      try {
+        keep(branch, listOne(repo, branch))
+      } catch (e) {
         if (rateLimited(e)) throw e
         result.failed.set(branch, String((e as Error).message))
       }

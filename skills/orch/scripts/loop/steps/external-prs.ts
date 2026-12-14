@@ -95,7 +95,10 @@ export function authorReplies(repo: string, pr: OtherPr): Reply[] | string {
   if (!target) return `PR URL 을 읽지 못했다: ${pr.url}`
   const login = pr.author.toLowerCase()
   const found: Reply[] = []
-  for (const [kind, path] of [['comments', `repos/${target.slug}/issues/${pr.number}/comments`], ['lineComments', `repos/${target.slug}/pulls/${pr.number}/comments`]] as const) {
+  for (const [kind, path] of [
+    ['comments', `repos/${target.slug}/issues/${pr.number}/comments`],
+    ['lineComments', `repos/${target.slug}/pulls/${pr.number}/comments`],
+  ] as const) {
     const done = github().pulls.replyRows(target, pr.number, kind, { cwd: repo })
     if (!done.ok) return `gh api ${path} 가 종료 코드 ${done.failure.code} 로 끝났다: ${oneLine(done.failure.stderr || done.failure.stdout)}`
     for (const line of done.value.split('\n')) {
@@ -142,19 +145,21 @@ export async function watchExternalPrs(ctx: StepContext, state: StepState): Prom
   const found: string[] = []
   try {
     const watched = watchedPrs(prs.others ?? [], ctx.watchAuthors).filter((pr) => !ctx.skipPeerPr(pr.number, pr.branch))
-    found.push(...watchStep(watched, record, {
-      replies: (pr) => authorReplies(ctx.repo, pr),
-      notify: (kind, pr, text) => {
-        log(`${kind} #${pr} ${text}`)
-        try {
-          sendNotice(kind, pr, text, ctx.primary, ctx.repo)
-          return true
-        } catch (e) {
-          log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
-          return false
-        }
-      },
-    }))
+    found.push(
+      ...watchStep(watched, record, {
+        replies: (pr) => authorReplies(ctx.repo, pr),
+        notify: (kind, pr, text) => {
+          log(`${kind} #${pr} ${text}`)
+          try {
+            sendNotice(kind, pr, text, ctx.primary, ctx.repo)
+            return true
+          } catch (e) {
+            log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+            return false
+          }
+        },
+      }),
+    )
   } catch (e) {
     found.push(oneLine(e))
   } finally {

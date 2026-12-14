@@ -93,7 +93,11 @@ function verificationLines(lines: string[]): { line: string; inside: boolean }[]
 // 앞에 붙여도 되는 목록 표시: `- `, `* `, `+ `, `1. `, `1) `, 체크박스 `[ ] `, `[x] `
 const LIST = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?/
 // 칸 양끝의 백틱을 벗긴다
-const cell = (text: string): string => text.trim().replace(/^`+|`+$/g, '').trim()
+const cell = (text: string): string =>
+  text
+    .trim()
+    .replace(/^`+|`+$/g, '')
+    .trim()
 
 // 본문의 생략 줄, 검증 절의 통과 기록, 검증 절에서 통과 접두만 맞고 꼴이 틀린 줄
 function evidenceLines(body: string): {
@@ -135,12 +139,7 @@ export function integrationCandidates(body: string, head: string, needs: readonl
   return [...found]
 }
 
-export function integrationProblems(
-  body: string,
-  head: string,
-  needs: readonly IntegrationNeed[],
-  accept: (commit: string) => boolean = () => false,
-): { reasons: string[]; notes: string[] } {
+export function integrationProblems(body: string, head: string, needs: readonly IntegrationNeed[], accept: (commit: string) => boolean = () => false): { reasons: string[]; notes: string[] } {
   const { skips, records, malformed } = evidenceLines(body)
   const reasons: string[] = []
   const notes: string[] = []
@@ -166,8 +165,7 @@ export function integrationProblems(
     else if (mine.length === 0) {
       reasons.push(`통합 테스트 기록 없음: ${need.module} (${need.command})`)
       for (const line of malformed) reasons.push(`통합 테스트 기록 형식이 틀렸다: ${line}`)
-    }
-    else if (mine.every((r) => !/^[0-9a-f]{40}$/.test(r.commit))) reasons.push(`통합 테스트 기록의 커밋이 40자리가 아니다: ${need.module}`)
+    } else if (mine.every((r) => !/^[0-9a-f]{40}$/.test(r.commit))) reasons.push(`통합 테스트 기록의 커밋이 40자리가 아니다: ${need.module}`)
     else reasons.push(`통합 테스트 기록이 head 가 아니다: ${need.module}`)
   }
   return { reasons: [...new Set(reasons)], notes }

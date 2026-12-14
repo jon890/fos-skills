@@ -15,13 +15,15 @@ import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-m
 // 줄 끝 사건 꼬리표는 호출자가 별도로 처리한다.
 export function mergePrSteps(steps: BoardStep[], pr: string): number[] {
   const numbered = new Set(prSteps(steps, pr))
-  return steps.filter((step) => {
-    if (step.done) return false
-    const mark = parseStepMark(step.text)
-    if (mark?.mark !== 'wait') return numbered.has(step.number)
-    const merge = /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? '')
-    return merge?.[1] === pr
-  }).map((step) => step.number)
+  return steps
+    .filter((step) => {
+      if (step.done) return false
+      const mark = parseStepMark(step.text)
+      if (mark?.mark !== 'wait') return numbered.has(step.number)
+      const merge = /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? '')
+      return merge?.[1] === pr
+    })
+    .map((step) => step.number)
 }
 
 // 끊김 줄 하나를 끝남으로 접는 동작. 같은 dispatch 로 다시 쓰고(배정 시각을 지킨다) 끝낸다.
@@ -149,41 +151,112 @@ export function redesignOp(id: string, pr: string, table: { rows: unknown[]; com
 // 지문 필드(guard)는 orch 가 쓰지 않아 보이지 않는다
 export function opArgs(op: BoardOp): string[] {
   const out: string[] = [op.kind, ...(op.id === undefined ? [] : [op.id])]
-  const flag = (name: string, value: unknown) => { if (value !== undefined && value !== false) out.push(`--${name}`, ...(value === true ? [] : [typeof value === 'string' ? value : JSON.stringify(value)])) }
-  const fields = (values: Record<string, unknown> | undefined) => { for (const [name, value] of Object.entries(values ?? {})) flag(name, value) }
+  const flag = (name: string, value: unknown) => {
+    if (value !== undefined && value !== false) out.push(`--${name}`, ...(value === true ? [] : [typeof value === 'string' ? value : JSON.stringify(value)]))
+  }
+  const fields = (values: Record<string, unknown> | undefined) => {
+    for (const [name, value] of Object.entries(values ?? {})) flag(name, value)
+  }
   switch (op.kind) {
     case 'set':
       if (op.status !== undefined) out.push(op.status)
-      flag('exact', op.exact); flag('create-only', op.createOnly); fields(op.fields); flag('priority', op.priority)
+      flag('exact', op.exact)
+      flag('create-only', op.createOnly)
+      fields(op.fields)
+      flag('priority', op.priority)
       for (const line of op.detail ?? []) flag('detail', line)
       for (const line of op.next ?? []) flag('next', line)
-      flag('fill', op.fill); flag('if-task-ref', op.ifTaskRef)
+      flag('fill', op.fill)
+      flag('if-task-ref', op.ifTaskRef)
       break
-    case 'step': out.push(String(op.number)); flag('exact', op.exact); flag('undo', op.undo); break
-    case 'mark': out.push(String(op.number)); flag('undo', op.undo); break
-    case 'step-edit': out.push(String(op.number), op.text); flag('event', op.event); break
-    case 'step-add': out.push(op.text); flag('event', op.event); break
-    case 'detail-add': out.push(op.text); break
-    case 'detail-edit': out.push(String(op.number), op.text); break
-    case 'step-mark': out.push(String(op.number), op.mark, ...(op.condition === undefined ? [] : [op.condition])); break
+    case 'step':
+      out.push(String(op.number))
+      flag('exact', op.exact)
+      flag('undo', op.undo)
+      break
+    case 'mark':
+      out.push(String(op.number))
+      flag('undo', op.undo)
+      break
+    case 'step-edit':
+      out.push(String(op.number), op.text)
+      flag('event', op.event)
+      break
+    case 'step-add':
+      out.push(op.text)
+      flag('event', op.event)
+      break
+    case 'detail-add':
+      out.push(op.text)
+      break
+    case 'detail-edit':
+      out.push(String(op.number), op.text)
+      break
+    case 'step-mark':
+      out.push(String(op.number), op.mark, ...(op.condition === undefined ? [] : [op.condition]))
+      break
     case 'worker-add':
-      out.push(op.role); fields(op.fields); flag('dispatch', op.dispatch); flag('keep-current', op.keepCurrent); flag('keep-dispatch', op.keepDispatch)
-      flag('feature-steps', op.featureSteps); flag('todo-steps', op.todoSteps); for (const stage of op.featureStages ?? []) flag('feature-stage', stage)
-      flag('feature-report', op.featureReport); flag('pr-row', op.prRow); flag('row-pr', op.rowPr); flag('repo', op.repo)
+      out.push(op.role)
+      fields(op.fields)
+      flag('dispatch', op.dispatch)
+      flag('keep-current', op.keepCurrent)
+      flag('keep-dispatch', op.keepDispatch)
+      flag('feature-steps', op.featureSteps)
+      flag('todo-steps', op.todoSteps)
+      for (const stage of op.featureStages ?? []) flag('feature-stage', stage)
+      flag('feature-report', op.featureReport)
+      flag('pr-row', op.prRow)
+      flag('row-pr', op.rowPr)
+      flag('repo', op.repo)
       break
-    case 'worker-end': out.push(op.result); flag('dispatch', op.dispatch); flag('worktree', op.worktree); flag('clear', op.clear); break
-    case 'worker-set': flag('worktree', op.worktree); flag('pr', op.pr); break
-    case 'worker-link': flag('worktree', op.worktree); flag('pr', op.pr); flag('repo', op.repo); break
+    case 'worker-end':
+      out.push(op.result)
+      flag('dispatch', op.dispatch)
+      flag('worktree', op.worktree)
+      flag('clear', op.clear)
+      break
+    case 'worker-set':
+      flag('worktree', op.worktree)
+      flag('pr', op.pr)
+      break
+    case 'worker-link':
+      flag('worktree', op.worktree)
+      flag('pr', op.pr)
+      flag('repo', op.repo)
+      break
     case 'feature-advance':
-      flag('pr', op.pr); flag('report', op.report); flag('done', op.done); flag('status', op.status); flag('add', op.add); flag('final', op.final)
-      flag('feature', op.feature); flag('feature-repo', op.featureRepo)
-      flag('pr-rows', op.prRows); flag('design', op.design); flag('pr-row', op.prRow); flag('repo', op.repo)
+      flag('pr', op.pr)
+      flag('report', op.report)
+      flag('done', op.done)
+      flag('status', op.status)
+      flag('add', op.add)
+      flag('final', op.final)
+      flag('feature', op.feature)
+      flag('feature-repo', op.featureRepo)
+      flag('pr-rows', op.prRows)
+      flag('design', op.design)
+      flag('pr-row', op.prRow)
+      flag('repo', op.repo)
       break
-    case 'pr-rows-apply': flag('pr-rows', op.prRows); flag('design', op.design); flag('pr', op.pr); flag('links', op.links); break
-    case 'pr-row-merge': flag('pr', op.pr); flag('repo', op.repo); break
-    case 'pr-row-sync': flag('facts', op.facts); break
-    case 'del': flag('exact', op.exact); flag('if-handoff', op.ifHandoff); break
-    default: break
+    case 'pr-rows-apply':
+      flag('pr-rows', op.prRows)
+      flag('design', op.design)
+      flag('pr', op.pr)
+      flag('links', op.links)
+      break
+    case 'pr-row-merge':
+      flag('pr', op.pr)
+      flag('repo', op.repo)
+      break
+    case 'pr-row-sync':
+      flag('facts', op.facts)
+      break
+    case 'del':
+      flag('exact', op.exact)
+      flag('if-handoff', op.ifHandoff)
+      break
+    default:
+      break
   }
   if (op.auto) out.push(op.auto.extend ? '--auto-extend' : '--auto', `${op.auto.kind}:${op.auto.pr}`)
   return out

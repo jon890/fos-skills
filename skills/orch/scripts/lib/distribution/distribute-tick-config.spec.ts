@@ -24,8 +24,16 @@ describe('분배 설정과 경계', () => {
   test('doctor 는 분배를 켠 저장소의 후보에서 빠진 인스턴스를 알리고, 분배를 끈 저장소에서는 아무것도 내지 않는다', () => {
     const w = world()
     const lines = (mac: Mac) => {
-      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
-        `import { distributeLines } from ${JSON.stringify(DOCTOR)}\nfor (const line of distributeLines(${JSON.stringify(mac.repo)})) console.log(line)`], { cwd: mac.repo, env: mac.env, encoding: 'utf8' })
+      const done = spawnSync(
+        process.execPath,
+        [
+          '--disable-warning=ExperimentalWarning',
+          '--input-type=module',
+          '-e',
+          `import { distributeLines } from ${JSON.stringify(DOCTOR)}\nfor (const line of distributeLines(${JSON.stringify(mac.repo)})) console.log(line)`,
+        ],
+        { cwd: mac.repo, env: mac.env, encoding: 'utf8' },
+      )
       assert.equal(done.status, 0, done.stderr)
       return done.stdout.trim().split('\n').filter(Boolean)
     }

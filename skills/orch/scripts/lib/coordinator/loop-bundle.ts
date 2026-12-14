@@ -39,9 +39,7 @@ export function staleBundle(script: string, configDir: string): { sha: string; i
   const [, marketplace, plugin, sha] = layout
   let entries: unknown
   try {
-    entries = (JSON.parse(readFileSync(join(configDir, 'plugins', 'installed_plugins.json'), 'utf8')) as { plugins?: Record<string, unknown> }).plugins?.[
-      `${plugin}@${marketplace}`
-    ]
+    entries = (JSON.parse(readFileSync(join(configDir, 'plugins', 'installed_plugins.json'), 'utf8')) as { plugins?: Record<string, unknown> }).plugins?.[`${plugin}@${marketplace}`]
   } catch {
     return null
   }

@@ -61,7 +61,12 @@ function setup(t: TestContext): Ctx {
   const env: NodeJS.ProcessEnv = { ...process.env, MERGE_QUEUE: join(tmp, 'queue.sh'), FINISH_PR: join(tmp, 'finish.py'), FAKE_LOG: logFile }
   // 설정과 핸들러는 --repo 의 .orch 에 둔다. 바깥 환경의 ORCH_DIR 이 그 위치를 바꾸지 않게 한다
   delete env.ORCH_DIR
-  const read = () => (existsSync(logFile) ? readFileSync(logFile, 'utf8').split('\n').filter((line) => line) : [])
+  const read = () =>
+    existsSync(logFile)
+      ? readFileSync(logFile, 'utf8')
+          .split('\n')
+          .filter((line) => line)
+      : []
   // 마무리는 백그라운드로 돌아 명령이 끝난 뒤에 적을 수 있다. count 줄이 모이거나 5초가 지날 때까지 다시 본다
   const lines = async (prefix: string, count = 1) => {
     const deadline = Date.now() + 5000
@@ -77,8 +82,7 @@ function setup(t: TestContext): Ctx {
     logs,
     logFile,
     env,
-    wrap: (args, extra = {}, opts = {}) =>
-      spawnDone([...NODE, ...(opts.logDir === false ? [] : ['--finish-log-dir', logs]), ...args], { cwd: tmp, env: { ...env, ...extra } }),
+    wrap: (args, extra = {}, opts = {}) => spawnDone([...NODE, ...(opts.logDir === false ? [] : ['--finish-log-dir', logs]), ...args], { cwd: tmp, env: { ...env, ...extra } }),
     lines,
     finishes: async (count) => Object.fromEntries((await lines('finish ', count)).map((line) => [line.split(' ')[1], line])),
     writeConfig: (body) => {
@@ -132,11 +136,18 @@ test('큐 시작 거절은 새 마무리만 끝내고 이미 돌던 마무리는
   assert.equal(first.code, 0, both(first))
   await c.finishes(1)
   const oldPid = Number(readFileSync(join(c.logs, 'finish-1.pid'), 'utf8'))
-  t.after(() => { try { process.kill(-oldPid, 'SIGKILL') } catch {} })
+  t.after(() => {
+    try {
+      process.kill(-oldPid, 'SIGKILL')
+    } catch {}
+  })
   const rejected = join(c.tmp, 'reject.ts')
   const freshPidFile = join(c.logs, 'finish-2.pid')
   const recorded = join(c.tmp, 'new-pid')
-  writeFileSync(rejected, `import fs from 'node:fs'; import {setTimeout as sleep} from 'node:timers/promises'; const deadline=Date.now()+10000; while(!fs.existsSync(${JSON.stringify(freshPidFile)})&&Date.now()<deadline) await sleep(20); fs.writeFileSync(${JSON.stringify(recorded)},fs.readFileSync(${JSON.stringify(freshPidFile)})); console.error('QUEUE-BUSY'); process.exit(2)`)
+  writeFileSync(
+    rejected,
+    `import fs from 'node:fs'; import {setTimeout as sleep} from 'node:timers/promises'; const deadline=Date.now()+10000; while(!fs.existsSync(${JSON.stringify(freshPidFile)})&&Date.now()<deadline) await sleep(20); fs.writeFileSync(${JSON.stringify(recorded)},fs.readFileSync(${JSON.stringify(freshPidFile)})); console.error('QUEUE-BUSY'); process.exit(2)`,
+  )
   const result = await c.wrap(['--no-sweep', '1', '2'], { MERGE_QUEUE: rejected, FAKE_FINISH_SLEEP: '300' })
   assert.equal(result.code, 2, both(result))
   const freshPid = Number(readFileSync(recorded, 'utf8'))
@@ -154,7 +165,11 @@ test('이미 시작한 큐가 코드 2 로 멈추면 머지된 PR 을 마무리�
   assert.equal(result.code, 2, both(result))
   await c.finishes(1)
   const pid = Number(readFileSync(join(c.logs, 'finish-1.pid'), 'utf8'))
-  t.after(() => { try { process.kill(-pid, 'SIGKILL') } catch {} })
+  t.after(() => {
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {}
+  })
   assert.doesNotThrow(() => process.kill(pid, 0))
 })
 
@@ -163,9 +178,7 @@ describe('merge-with-finish PR 인자 해석', { skip: !HAS_BASH && 'bash 가 �
     const c = setup(t)
     const r = await c.wrap(['--no-sweep', '449', '450!', '102:./bin/backup.sh a:b', '446!:./backup.sh "pre-446"'])
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(await c.lines('queue'), [
-      'queue --last-of-task 450 --last-of-task 446 --no-sweep 449 450 102:./bin/backup.sh a:b 446:./backup.sh "pre-446"',
-    ])
+    assert.deepEqual(await c.lines('queue'), ['queue --last-of-task 450 --last-of-task 446 --no-sweep 449 450 102:./bin/backup.sh a:b 446:./backup.sh "pre-446"'])
     const by = await c.finishes(4)
     assert.deepEqual(Object.keys(by).sort(), ['102', '446', '449', '450'])
     lacks(by['449'], '--complete')
@@ -202,20 +215,7 @@ describe('merge-with-finish PR 인자 해석', { skip: !HAS_BASH && 'bash 가 �
 
   test('래퍼 옵션과 머지 큐 옵션을 구분한다', async (t) => {
     const c = setup(t)
-    const r = await c.wrap([
-      '--repo',
-      c.tmp,
-      '--check-timeout',
-      '30',
-      '--finish-arg=--run',
-      '--finish-arg',
-      'run_1',
-      '--require-up-to-date',
-      '--finish-config',
-      '/nowhere/c.json',
-      '101',
-      '102!',
-    ])
+    const r = await c.wrap(['--repo', c.tmp, '--check-timeout', '30', '--finish-arg=--run', '--finish-arg', 'run_1', '--require-up-to-date', '--finish-config', '/nowhere/c.json', '101', '102!'])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(await c.lines('queue'), [`queue --last-of-task 102 --sweep-arg --run --sweep-arg run_1 --repo ${c.tmp} --check-timeout 30 --require-up-to-date 101 102`])
     const by = await c.finishes(2)
@@ -347,7 +347,12 @@ describe('merge-with-finish 마무리', { skip: !HAS_BASH && 'bash 가 필요하
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(await c.lines('queue'), ['queue --last-of-task 449 449'])
     await sleep(300)
-    assert.deepEqual(readFileSync(c.logFile, 'utf8').split('\n').filter((line) => line), ['queue --last-of-task 449 449'])
+    assert.deepEqual(
+      readFileSync(c.logFile, 'utf8')
+        .split('\n')
+        .filter((line) => line),
+      ['queue --last-of-task 449 449'],
+    )
   })
 
   test('머지 큐의 종료 코드로 끝난다', async (t) => {
@@ -391,11 +396,20 @@ describe('merge-with-finish 바꿔 넣는 자리(withLaunch)', () => {
     })
     const launched: string[][] = []
     const queued: string[][] = []
-    const code = await withLaunch({
-      // 자식을 띄우지 않고 시작한 것으로 답한다. 머지 큐가 0 이라 마무리는 남기고 끄지 않는다
-      launch: async (cmd) => { launched.push(cmd); return {} as ChildProcess },
-      runInherit: async (argv) => { queued.push(argv); return { code: 3, timedOut: false } },
-    }, () => mergeWithFinish(['--finish-log-dir', c.logs, '--repo', c.tmp, '449!']))
+    const code = await withLaunch(
+      {
+        // 자식을 띄우지 않고 시작한 것으로 답한다. 머지 큐가 0 이라 마무리는 남기고 끄지 않는다
+        launch: async (cmd) => {
+          launched.push(cmd)
+          return {} as ChildProcess
+        },
+        runInherit: async (argv) => {
+          queued.push(argv)
+          return { code: 3, timedOut: false }
+        },
+      },
+      () => mergeWithFinish(['--finish-log-dir', c.logs, '--repo', c.tmp, '449!']),
+    )
     assert.equal(code, 3)
     assert.equal(launched.length, 1)
     has(launched[0].join(' '), `449 --repo ${c.tmp} --pid-file ${c.logs}/finish-449.pid --complete`)
@@ -491,7 +505,14 @@ describe('merge-with-finish queue 절', { skip: !HAS_BASH && 'bash 가 필요하
 
   test('unit_groups 는 묶음마다 --unit-group 이 되고 명령줄의 --unit-group 이 대신한다', async (t) => {
     const c = setup(t)
-    c.writeConfig({ queue: { unit_groups: [['web', 'bff'], ['a', 'b', 'c']] } })
+    c.writeConfig({
+      queue: {
+        unit_groups: [
+          ['web', 'bff'],
+          ['a', 'b', 'c'],
+        ],
+      },
+    })
     await c.wrap(['--repo', c.tmp, '--no-finish', '449'])
     has((await c.lines('queue'))[0], '--unit-group web,bff --unit-group a,b,c')
     c.reset()
@@ -585,7 +606,11 @@ describe('merge-with-finish queue 절', { skip: !HAS_BASH && 'bash 가 필요하
     const [line] = await c.lines('queue')
     has(line, '--required-check ci')
     assert.equal(existsSync(join(repo, '.orch', 'queue', 'finish-449.out')), true)
-    assert.ok(readFileSync(join(repo, '.git', 'info', 'exclude'), 'utf8').split('\n').includes('/.orch/'))
+    assert.ok(
+      readFileSync(join(repo, '.git', 'info', 'exclude'), 'utf8')
+        .split('\n')
+        .includes('/.orch/'),
+    )
     assert.equal(existsSync(join(repo, '.omc')), false)
   })
 
@@ -642,10 +667,7 @@ describe('merge-with-finish queue 절', { skip: !HAS_BASH && 'bash 가 필요하
 
   test('삭제한 --complete-cmd 를 --finish-arg 로 넘기면 사용법 오류다', async (t) => {
     const c = setup(t)
-    for (const given of [
-      ['--finish-arg=--complete-cmd', '--finish-arg', 'task-cli complete {number}'],
-      ['--finish-arg=--complete-cmd=task-cli complete {number}'],
-    ]) {
+    for (const given of [['--finish-arg=--complete-cmd', '--finish-arg', 'task-cli complete {number}'], ['--finish-arg=--complete-cmd=task-cli complete {number}']]) {
       const r = await c.wrap(['--repo', c.tmp, ...given, '449!'])
       assert.equal(r.code, 2, `${given.join(' ')}\n${both(r)}`)
       has(r.stderr, '--complete-cmd')
@@ -900,7 +922,13 @@ describe('같은 PR 의 머지 큐 중복 막기', { skip: !HAS_BASH && 'bash �
     const gate = join(c.tmp, 'gate')
     const slowEnv = { MERGE_QUEUE: queue, FAKE_QUEUE_GATE: gate }
     // 끝날 때도 한 번 부른다. 임시 폴더를 먼저 지웠으면 가짜 큐는 이미 죽인 뒤다
-    const open = () => { try { writeFileSync(gate, '') } catch { /* 폴더를 지웠다 */ } }
+    const open = () => {
+      try {
+        writeFileSync(gate, '')
+      } catch {
+        /* 폴더를 지웠다 */
+      }
+    }
     t.after(open)
     return {
       ...c,
@@ -914,8 +942,12 @@ describe('같은 PR 의 머지 큐 중복 막기', { skip: !HAS_BASH && 'bash �
         t.after(() => child.kill('SIGKILL'))
         let stdout = ''
         let stderr = ''
-        child.stdout!.on('data', (chunk) => { stdout += chunk })
-        child.stderr!.on('data', (chunk) => { stderr += chunk })
+        child.stdout!.on('data', (chunk) => {
+          stdout += chunk
+        })
+        child.stderr!.on('data', (chunk) => {
+          stderr += chunk
+        })
         return { child, done: once(child, 'close').then(([code]) => ({ code: code as number | null, stdout, stderr })) }
       },
     }
@@ -936,7 +968,10 @@ describe('같은 PR 의 머지 큐 중복 막기', { skip: !HAS_BASH && 'bash �
     assert.equal((await c.lines('queue ')).length, 1)
     assert.equal((await c.lines('finish ')).length, 1)
     // 앞 큐가 끝나면 실행권을 놓아 다시 걸 수 있다
-    assert.deepEqual(readdirSync(c.claims).filter((name) => !name.includes('.dead-')), [])
+    assert.deepEqual(
+      readdirSync(c.claims).filter((name) => !name.includes('.dead-')),
+      [],
+    )
     const third = await c.wrap(['--no-finish', '1'], c.slowEnv)
     assert.equal(third.code, 0, both(third))
   })
@@ -974,7 +1009,10 @@ describe('같은 PR 의 머지 큐 중복 막기', { skip: !HAS_BASH && 'bash �
     assert.equal(refused.code, 4, both(refused))
     assert.equal(count(refused.stdout, 'QUEUE-DUP'), 1)
     has(refused.stdout, 'QUEUE-DUP 2 ')
-    assert.deepEqual(readdirSync(c.claims).filter((name) => !name.includes('.dead-')), ['queue-2'])
+    assert.deepEqual(
+      readdirSync(c.claims).filter((name) => !name.includes('.dead-')),
+      ['queue-2'],
+    )
     assert.equal((await c.lines('finish ')).length, 1)
   })
 
@@ -1010,7 +1048,10 @@ describe('같은 PR 의 머지 큐 중복 막기', { skip: !HAS_BASH && 'bash �
     assert.equal(r.code, 0, both(r))
     assert.equal((await c.lines('queue ', 2)).length, 2)
     // 회수한 죽은 실행권의 묘비만 남는다
-    assert.deepEqual(readdirSync(c.claims).filter((name) => !name.includes('.dead-')), [])
+    assert.deepEqual(
+      readdirSync(c.claims).filter((name) => !name.includes('.dead-')),
+      [],
+    )
   })
 
   test('SIGTERM 을 받으면 자식 머지 큐를 끝낸 뒤 실행권을 놓고 끝난다', async (t) => {
@@ -1021,12 +1062,17 @@ describe('같은 PR 의 머지 큐 중복 막기', { skip: !HAS_BASH && 'bash �
     const ended = await first.done
     assert.equal(ended.code, 143, both(ended))
     lacks(ended.stdout, 'QUEUE-DONE')
-    assert.deepEqual(readdirSync(c.claims).filter((name) => !name.includes('.dead-')), [])
+    assert.deepEqual(
+      readdirSync(c.claims).filter((name) => !name.includes('.dead-')),
+      [],
+    )
   })
 
   test('직접 부른 머지 큐(orch queue run)도 다른 큐가 맡은 PR 은 QUEUE-DUP 과 4 로 끝난다. 부모가 넘긴 실행권은 제 것으로 읽고, 보류로 뺀 PR 의 실행권은 놓는다', async (t) => {
     const c = setup(t)
-    const holder = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLAIM_HOLDER, 'take', join(c.tmp, '.orch', 'state', 'pr-claims', 'queue-7'), 'queue merge run=run_a'], { stdio: ['pipe', 'pipe', 'inherit'] })
+    const holder = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLAIM_HOLDER, 'take', join(c.tmp, '.orch', 'state', 'pr-claims', 'queue-7'), 'queue merge run=run_a'], {
+      stdio: ['pipe', 'pipe', 'inherit'],
+    })
     t.after(() => holder.kill('SIGKILL'))
     let text = ''
     for await (const chunk of holder.stdout!) {
@@ -1064,7 +1110,12 @@ describe('merge-with-finish 넘김', { skip: !HAS_BASH && 'bash 가 필요하다
     return { pid: child.pid as number, dir }
   }
   // 머지 큐가 불렸으면 남는 줄. 없음을 볼 때는 c.lines 처럼 5초를 기다리지 않는다
-  const queued = (c: Ctx) => (existsSync(c.logFile) ? readFileSync(c.logFile, 'utf8').split('\n').filter((line) => line.startsWith('queue ')) : [])
+  const queued = (c: Ctx) =>
+    existsSync(c.logFile)
+      ? readFileSync(c.logFile, 'utf8')
+          .split('\n')
+          .filter((line) => line.startsWith('queue '))
+      : []
   const join_ = (pid: number, ...rest: string[]) => ['--run', 'run_t', '--join', String(pid), '--join-head', HEAD, ...rest]
 
   test('머지 큐에 넘김 폴더를 주고 큐가 끝나면 지운다', async (t) => {
@@ -1133,7 +1184,12 @@ describe('merge-with-finish 넘김', { skip: !HAS_BASH && 'bash 가 필요하다
 
   test('--join 은 --join-head, --run, PR 하나가 함께 있어야 한다', async (t) => {
     const c = setup(t)
-    for (const args of [['--run', 'r', '--join', '1', '5'], ['--join', '1', '--join-head', HEAD, '5'], ['--run', 'r', '--join', '1', '--join-head', HEAD, '5', '6'], ['--join-head', HEAD, '5']]) {
+    for (const args of [
+      ['--run', 'r', '--join', '1', '5'],
+      ['--join', '1', '--join-head', HEAD, '5'],
+      ['--run', 'r', '--join', '1', '--join-head', HEAD, '5', '6'],
+      ['--join-head', HEAD, '5'],
+    ]) {
       const r = await c.wrap(args)
       assert.equal(r.code, 2, both(r))
     }

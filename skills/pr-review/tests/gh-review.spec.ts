@@ -46,10 +46,14 @@ function setup(t: { after(fn: () => void): void }, opts: { origin?: string | nul
   const gh = linkBin(bin, 'gh', GH_BODY)
   const rulesPath = `${gh}.cfg.json`
   const logPath = `${gh}.calls.jsonl`
-  const setRules = (rules: Rule[]) => writeFileSync(rulesPath, JSON.stringify([
-    ...rules,
-    { match: ['/files?per_page=100'], stdout: JSON.stringify([['a/b.ts', 'c.ts', 'a.ts', 'b:c.ts'].map((filename) => ({ filename, patch: '@@ -1,20 +1,20 @@\n context' }))]) },
-  ]))
+  const setRules = (rules: Rule[]) =>
+    writeFileSync(
+      rulesPath,
+      JSON.stringify([
+        ...rules,
+        { match: ['/files?per_page=100'], stdout: JSON.stringify([['a/b.ts', 'c.ts', 'a.ts', 'b:c.ts'].map((filename) => ({ filename, patch: '@@ -1,20 +1,20 @@\n context' }))]) },
+      ]),
+    )
   setRules([])
   const ssh = fakeBin(bin, 'ssh', [{ stdout: 'hostname github.com\n' }])
   const repo = join(root, 'repo')
@@ -59,7 +63,13 @@ function setup(t: { after(fn: () => void): void }, opts: { origin?: string | nul
   delete env.DRY_RUN
   git(repo, ['init', '-q'], env)
   if (opts.origin !== null) git(repo, ['remote', 'add', 'origin', opts.origin ?? 'git@github.com:o/r.git'], env)
-  const calls = (): Call[] => (existsSync(logPath) ? readFileSync(logPath, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
+  const calls = (): Call[] =>
+    existsSync(logPath)
+      ? readFileSync(logPath, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+      : []
   const run = (command: string[], args: string[], extra: NodeJS.ProcessEnv = {}) => runCommand([...command, ...args], { cwd: repo, env: { ...env, ...extra } })
   const write = (name: string, text: string) => {
     const path = join(root, name)
@@ -80,7 +90,10 @@ describe('gh-host', () => {
     const s = setup(t, { origin: 'git@github-personal:o/r.git' })
     const done = s.run(COMMANDS.host, [])
     assert.deepEqual([done.code, done.stdout], [0, 'github.com\n'])
-    assert.deepEqual(s.ssh.calls().map((c) => c.argv), [['-G', 'github-personal']])
+    assert.deepEqual(
+      s.ssh.calls().map((c) => c.argv),
+      [['-G', 'github-personal']],
+    )
   })
 
   for (const [origin, host] of [
@@ -163,10 +176,19 @@ describe('gh-review-list', () => {
 describe('render-comments', () => {
   test('JSON 파일과 인자로 같은 출력을 낸다', (t) => {
     const s = setup(t)
-    const file = s.write('rows.json', JSON.stringify([{ id: 5, user: { login: 'me' }, path: 'a/b.ts', line: 3, body: '한글 본문' }, { id: 6, in_reply_to_id: 5, user: { login: 'you' }, path: 'a/b.ts', line: 3, body: 'r' }]))
+    const file = s.write(
+      'rows.json',
+      JSON.stringify([
+        { id: 5, user: { login: 'me' }, path: 'a/b.ts', line: 3, body: '한글 본문' },
+        { id: 6, in_reply_to_id: 5, user: { login: 'you' }, path: 'a/b.ts', line: 3, body: 'r' },
+      ]),
+    )
     const done = s.run(COMMANDS.render, [file, '5', '0', 'me'])
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(done.stdout, `댓글 2건\n주의: line 이 null 인 댓글은 이 목록에서 빠질 수 있다. 개수로 등록 성공을 판정하지 않는다.\n\n루트 5  ${'me'.padEnd(16)} b.ts:3\n     한글 본문\n답글 6  ${'you'.padEnd(16)} b.ts:3\n     r\n`)
+    assert.equal(
+      done.stdout,
+      `댓글 2건\n주의: line 이 null 인 댓글은 이 목록에서 빠질 수 있다. 개수로 등록 성공을 판정하지 않는다.\n\n루트 5  ${'me'.padEnd(16)} b.ts:3\n     한글 본문\n답글 6  ${'you'.padEnd(16)} b.ts:3\n     r\n`,
+    )
     assert.equal(s.run(COMMANDS.render, [file, '', '1', 'you']).stdout.startsWith('댓글 1건\n'), true)
   })
 })
@@ -202,27 +224,26 @@ describe('gh-review-post', () => {
         const body = s.write('body.md', REVIEW)
         const summary = s.write('summary.md', SUMMARY)
         s.setRules([
-          { match: ['/files?per_page=100'], stdout: JSON.stringify([
-            [{ filename: 'other.ts', patch: '@@ -1 +1 @@' }],
-            [{ filename: 'a.ts', patch: '@@ -2,3 +2,3 @@\n context\n-old\n+new\n context\n@@ -9 +9 @@\n+last' }],
-          ]) },
+          {
+            match: ['/files?per_page=100'],
+            stdout: JSON.stringify([[{ filename: 'other.ts', patch: '@@ -1 +1 @@' }], [{ filename: 'a.ts', patch: '@@ -2,3 +2,3 @@\n context\n-old\n+new\n context\n@@ -9 +9 @@\n+last' }]]),
+          },
           { match: ['reviews', 'POST'], stdout: JSON.stringify({ id: 77 }) },
           { match: ['pulls/5/comments'], stdout: '  댓글 11  a.ts:3  첫 줄: x\n' },
         ])
         for (const line of [179, 1, 5, 8, 10, 0]) {
-          const args = mode === 'review'
-            ? ['o/r', '5', 'a.ts', String(line), body, '낱말A']
-            : ['--batch', 'o/r', '5', summary, '낱말S', '--', `a.ts:${line}:${body}`]
+          const args = mode === 'review' ? ['o/r', '5', 'a.ts', String(line), body, '낱말A'] : ['--batch', 'o/r', '5', summary, '낱말S', '--', `a.ts:${line}:${body}`]
           const done = post(s, args, dry ? { DRY_RUN: '1' } : {})
           assert.equal(done.code, 1, done.stderr)
           assert.match(done.stderr, new RegExp(`a.ts:${line}`))
           assert.doesNotMatch(done.stdout, /검증    : 통과/)
         }
-        assert.ok(s.calls().every((call) => call.input === null), '거절한 위치는 등록 API 를 호출하지 않는다')
+        assert.ok(
+          s.calls().every((call) => call.input === null),
+          '거절한 위치는 등록 API 를 호출하지 않는다',
+        )
         for (const line of [2, 3, 4, 9]) {
-          const args = mode === 'review'
-            ? ['o/r', '5', 'a.ts', String(line), body, '낱말A']
-            : ['--batch', 'o/r', '5', summary, '낱말S', '--', `a.ts:${line}:${body}`]
+          const args = mode === 'review' ? ['o/r', '5', 'a.ts', String(line), body, '낱말A'] : ['--batch', 'o/r', '5', summary, '낱말S', '--', `a.ts:${line}:${body}`]
           const done = post(s, args, dry ? { DRY_RUN: '1' } : {})
           assert.equal(done.code, 0, done.stderr)
         }
@@ -234,10 +255,7 @@ describe('gh-review-post', () => {
   test('파일이 없거나 patch 가 없거나 새 파일 쪽 범위가 비면 등록 전에 거절한다', (t) => {
     const s = setup(t)
     const body = s.write('body.md', REVIEW)
-    s.setRules([{ match: ['/files?per_page=100'], stdout: JSON.stringify([[
-      { filename: 'binary.ts' },
-      { filename: 'deleted.ts', patch: '@@ -1,3 +0,0 @@' },
-    ]]) }])
+    s.setRules([{ match: ['/files?per_page=100'], stdout: JSON.stringify([[{ filename: 'binary.ts' }, { filename: 'deleted.ts', patch: '@@ -1,3 +0,0 @@' }]]) }])
     for (const [file, reason] of [
       ['missing.ts', /PR 의 변경 파일에 없습니다/],
       ['binary.ts', /diff patch 가 없어.*GitHub 화면에서 파일 단위 댓글/],
@@ -262,9 +280,7 @@ describe('gh-review-post', () => {
 
   test('이름이 바뀐 파일은 새 경로로 검사하고 줄 수가 생략된 추가 hunk 를 허용한다', (t) => {
     const s = setup(t)
-    s.setRules([{ match: ['/files?per_page=100'], stdout: JSON.stringify([[
-      { filename: 'new:name.ts', previous_filename: 'old.ts', patch: '@@ -0,0 +1 @@\n+added' },
-    ]]) }])
+    s.setRules([{ match: ['/files?per_page=100'], stdout: JSON.stringify([[{ filename: 'new:name.ts', previous_filename: 'old.ts', patch: '@@ -0,0 +1 @@\n+added' }]]) }])
     const body = s.write('body.md', REVIEW)
     assert.equal(post(s, ['--batch', 'o/r', '5', s.write('summary.md', SUMMARY), '낱말S', '--', `new:name.ts:1:${body}`], { DRY_RUN: '1' }).code, 0)
     const old = post(s, ['o/r', '5', 'old.ts', '1', body, '낱말A'], { DRY_RUN: '1' })
@@ -345,7 +361,10 @@ describe('gh-review-post', () => {
   test('--human-reviewed 는 사람 확인 문구를 붙이고, 없으면 확인을 말하지 않는다', (t) => {
     const s = setup(t)
     const body = s.write('body.md', REVIEW)
-    s.setRules([{ match: ['reviews', 'POST'], stdout: posted() }, { match: ['--jq'], stdout: verifyLine }])
+    s.setRules([
+      { match: ['reviews', 'POST'], stdout: posted() },
+      { match: ['--jq'], stdout: verifyLine },
+    ])
     const expected = (notice: string) => `{"event": "COMMENT", "comments": [{"path": "a/b.ts", "line": 12, "side": "RIGHT", "body": "🟠 **P2 높음**\\n본문 낱말A\\n\\n<sub>${notice}</sub>"}]}\n`
     assert.equal(post(s, ['--human-reviewed', 'o/r', '5', 'a/b.ts', '12', body, '낱말A']).code, 0)
     assert.equal(s.calls().find((call) => call.input !== null)!.input, expected(HUMAN_NOTICE))
@@ -357,28 +376,48 @@ describe('gh-review-post', () => {
     const summary = s.write('summary.md', SUMMARY)
     s.setRules([{ match: ['reviews', 'POST'], stdout: posted() }])
     assert.equal(post(s, ['--human-reviewed', '--summary', 'o/r', '5', summary, '낱말S']).code, 0)
-    assert.ok(s.calls().find((call) => call.input !== null)!.input!.includes(`---\\n\\n${HUMAN_NOTICE}`))
+    assert.ok(
+      s
+        .calls()
+        .find((call) => call.input !== null)!
+        .input!.includes(`---\\n\\n${HUMAN_NOTICE}`),
+    )
   })
 
   test('이미 AI 안내가 있으면 다시 붙이지 않는다', (t) => {
     const s = setup(t)
     const body = s.write('body.md', `${REVIEW}\n<sub>${NOTICE}</sub>\n`)
-    s.setRules([{ match: ['reviews', 'POST'], stdout: posted() }, { match: ['--jq'], stdout: verifyLine }])
+    s.setRules([
+      { match: ['reviews', 'POST'], stdout: posted() },
+      { match: ['--jq'], stdout: verifyLine },
+    ])
     assert.equal(post(s, ['o/r', '5', 'a/b.ts', '12', body, '낱말A']).code, 0)
-    assert.equal(s.calls().find((call) => call.input !== null)!.input, `{"event": "COMMENT", "comments": [{"path": "a/b.ts", "line": 12, "side": "RIGHT", "body": "🟠 **P2 높음**\\n본문 낱말A\\n\\n<sub>${NOTICE}</sub>"}]}\n`)
+    assert.equal(
+      s.calls().find((call) => call.input !== null)!.input,
+      `{"event": "COMMENT", "comments": [{"path": "a/b.ts", "line": 12, "side": "RIGHT", "body": "🟠 **P2 높음**\\n본문 낱말A\\n\\n<sub>${NOTICE}</sub>"}]}\n`,
+    )
   })
 
   test('이미 사람 확인 안내가 있으면 기본 안내를 더 붙이지 않는다', (t) => {
     const s = setup(t)
     const body = s.write('body.md', `${REVIEW}\n<sub>${HUMAN_NOTICE}</sub>\n`)
-    s.setRules([{ match: ['reviews', 'POST'], stdout: posted() }, { match: ['--jq'], stdout: verifyLine }])
+    s.setRules([
+      { match: ['reviews', 'POST'], stdout: posted() },
+      { match: ['--jq'], stdout: verifyLine },
+    ])
     assert.equal(post(s, ['o/r', '5', 'a/b.ts', '12', body, '낱말A']).code, 0)
-    assert.equal(s.calls().find((call) => call.input !== null)!.input, `{"event": "COMMENT", "comments": [{"path": "a/b.ts", "line": 12, "side": "RIGHT", "body": "🟠 **P2 높음**\\n본문 낱말A\\n\\n<sub>${HUMAN_NOTICE}</sub>"}]}\n`)
+    assert.equal(
+      s.calls().find((call) => call.input !== null)!.input,
+      `{"event": "COMMENT", "comments": [{"path": "a/b.ts", "line": 12, "side": "RIGHT", "body": "🟠 **P2 높음**\\n본문 낱말A\\n\\n<sub>${HUMAN_NOTICE}</sub>"}]}\n`,
+    )
   })
 
   test('줄에 붙은 댓글이 모자라면 1 과 stderr 경고', (t) => {
     const s = setup(t)
-    s.setRules([{ match: ['reviews', 'POST'], stdout: posted() }, { match: ['--jq'], stdout: '' }])
+    s.setRules([
+      { match: ['reviews', 'POST'], stdout: posted() },
+      { match: ['--jq'], stdout: '' },
+    ])
     const done = post(s, ['o/r', '5', 'a/b.ts', '12', s.write('body.md', REVIEW), '낱말A'])
     assert.equal(done.code, 1)
     assert.match(done.stdout, /등록 완료: 리뷰 77\n$/)
@@ -409,7 +448,7 @@ describe('gh-review-post', () => {
       const body = repeated ? `${SUMMARY}\n${note}\n` : SUMMARY
       const done = post(s, ['--summary', 'o/r', '5', s.write('s.md', body), '낱말S'])
       assert.equal(done.code, 0, done.stderr)
-      const payload = JSON.parse(s.calls().find(call => call.input !== null)!.input!)
+      const payload = JSON.parse(s.calls().find((call) => call.input !== null)!.input!)
       assert.equal(payload.body.split(note).length - 1, expected)
       assert.ok(payload.body.endsWith(NOTICE))
     })

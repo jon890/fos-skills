@@ -184,29 +184,40 @@ beforeEach(() => {
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
 function state(values: Record<string, unknown>): void {
-  writeFileSync(stateFile, JSON.stringify({
-    worktree: wt,
-    terminals: [{ handle: 'term_old', worktreePath: wt }],
-    dispatches: { ctx_old: { runId: 'run_1', taskId: 'task_1', status: 'running', terminal: 'term_old' } },
-    latest: 'ctx_old',
-    task: 'dispatched',
-    after_abandon: 'ready',
-    screen: ['작업 로그', "You've hit your usage limit. Upgrade to Pro or try again in 3 hours."],
-    next_ids: ['ctx_new'],
-    ...values,
-  }))
+  writeFileSync(
+    stateFile,
+    JSON.stringify({
+      worktree: wt,
+      terminals: [{ handle: 'term_old', worktreePath: wt }],
+      dispatches: { ctx_old: { runId: 'run_1', taskId: 'task_1', status: 'running', terminal: 'term_old' } },
+      latest: 'ctx_old',
+      task: 'dispatched',
+      after_abandon: 'ready',
+      screen: ['작업 로그', "You've hit your usage limit. Upgrade to Pro or try again in 3 hours."],
+      next_ids: ['ctx_new'],
+      ...values,
+    }),
+  )
 }
 
 function relaunch(extra: string[] = [], worker = ['--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']) {
   rmSync(join(env.ORCH_MACHINE_DIR!, 'worker-launch'), { recursive: true, force: true })
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', INPROC, SCRIPT, '--dispatch', 'ctx_old', '--run', 'run_1', ...extra, '--', ...worker], { env, encoding: 'utf8', timeout: 60_000 })
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', INPROC, SCRIPT, '--dispatch', 'ctx_old', '--run', 'run_1', ...extra, '--', ...worker], {
+    env,
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
   return { code: done.status, out: done.stdout + done.stderr, stdout: done.stdout }
 }
 
 // 가짜 orca 까지 실제 프로세스로 띄운다. 인자 전달, 종료 코드, stdout 꼴의 경계를 보는 테스트만 쓴다
 function relaunchSpawned(extra: string[] = [], worker = ['--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']) {
   rmSync(join(env.ORCH_MACHINE_DIR!, 'worker-launch'), { recursive: true, force: true })
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--dispatch', 'ctx_old', '--run', 'run_1', ...extra, '--', ...worker], { env: { ...env, FAKE_INPROC_BINS: '' }, encoding: 'utf8', timeout: 60_000 })
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--dispatch', 'ctx_old', '--run', 'run_1', ...extra, '--', ...worker], {
+    env: { ...env, FAKE_INPROC_BINS: '' },
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
   return { code: done.status, out: done.stdout + done.stderr, stdout: done.stdout }
 }
 
@@ -221,9 +232,12 @@ function relaunchFake(output: string, code: number, extra: string[] = []) {
   }
 }
 
-
 function orcaCalls(): string[] {
-  return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter((line) => line.startsWith('orca ')) : []
+  return existsSync(log)
+    ? readFileSync(log, 'utf8')
+        .split('\n')
+        .filter((line) => line.startsWith('orca '))
+    : []
 }
 
 const holdFile = () => join(repo, '.orch/state/relaunch-hold/ctx_old.json')
@@ -269,7 +283,12 @@ describe('띄우기 전 확인', () => {
 
   test('옛 터미널 밖의 터미널이 있으면 목록을 내고 거부한다', () => {
     writeSpec('claude', 'claude-opus-5-5', 'medium')
-    state({ terminals: [{ handle: 'term_old', worktreePath: wt }, { handle: 'term_user', title: '사람 셸', worktreePath: wt }] })
+    state({
+      terminals: [
+        { handle: 'term_old', worktreePath: wt },
+        { handle: 'term_user', title: '사람 셸', worktreePath: wt },
+      ],
+    })
     const r = relaunch()
     assert.equal(r.code, 3, r.out)
     assert.match(r.stdout, /^ {2}term_user 사람 셸$/m)
@@ -292,7 +311,10 @@ describe('띄우기 전 확인', () => {
 
   test('같은 Task 의 더 새 dispatch 가 살아 있으면 새 worker 가 이미 떠 있다고 알린다', () => {
     writeSpec('claude', 'claude-opus-5-5', 'medium')
-    state({ latest: 'ctx_newer', dispatches: { ctx_old: { runId: 'run_1', taskId: 'task_1', status: 'abandoned', terminal: 'term_old' }, ctx_newer: { runId: 'run_1', taskId: 'task_1', status: 'running', terminal: 'term_n' } } })
+    state({
+      latest: 'ctx_newer',
+      dispatches: { ctx_old: { runId: 'run_1', taskId: 'task_1', status: 'abandoned', terminal: 'term_old' }, ctx_newer: { runId: 'run_1', taskId: 'task_1', status: 'running', terminal: 'term_n' } },
+    })
     const r = relaunch()
     assert.equal(r.code, 3, r.out)
     assert.match(r.stdout, /^RELAUNCH-REFUSED 새 worker 가 이미 떠 있다\(같은 Task 의 dispatch ctx_newer, 상태 running\)/m)
@@ -340,7 +362,10 @@ describe('띄우기 전 확인', () => {
     writeFileSync(file, '{"opus":"claude"}')
     const r = relaunch([], ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'])
     assert.equal(r.code, 0, r.out)
-    assert.ok(orcaCalls().some(line => /worker-start .*--agent codex --model gpt-6\.2-sol --effort medium/.test(line)), r.out)
+    assert.ok(
+      orcaCalls().some((line) => /worker-start .*--agent codex --model gpt-6\.2-sol --effort medium/.test(line)),
+      r.out,
+    )
     assert.equal(readFileSync(file, 'utf8'), '{"opus":"claude"}')
     assert.equal(readLaunch(repo, 'ctx_new')?.effective?.alternation, undefined)
   })
@@ -349,8 +374,15 @@ describe('띄우기 전 확인', () => {
     test(`옛 교대 기록이 있는 dispatch 를 다시 띄우면 지시서 조합의 한도를 보고 바닥났을 때만 같은 등급으로 바꾼다: 사용률 ${used}`, () => {
       writeSpec('codex', 'gpt-6.2-sol', 'medium')
       recordLaunch(repo, {
-        dispatch: 'ctx_old', task: 'task_1', terminal: 'term_old', worktree: wt, run: 'run_1', spec,
-        agent: 'claude', model: 'opus', effort: 'medium',
+        dispatch: 'ctx_old',
+        task: 'task_1',
+        terminal: 'term_old',
+        worktree: wt,
+        run: 'run_1',
+        spec,
+        agent: 'claude',
+        model: 'opus',
+        effort: 'medium',
         effective: { alternation: { grade: 'opus', agent: 'claude', reason: '번갈아', from: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } } },
       })
       mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
@@ -358,14 +390,16 @@ describe('띄우기 전 확인', () => {
       writeFileSync(file, '{"opus":"claude"}')
       env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
       codexUsage(env.ORCH_SYSTEM_CODEX_HOME, used)
-      state({ accounts: {
-        codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
-        claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0),
-      } })
+      state({
+        accounts: {
+          codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
+          claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0),
+        },
+      })
 
       const r = relaunch([], ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'])
       assert.equal(r.code, 0, r.out)
-      const started = orcaCalls().find(line => line.includes('worker-start')) ?? ''
+      const started = orcaCalls().find((line) => line.includes('worker-start')) ?? ''
       assert.match(started, used === 100 ? /--agent claude --model opus/ : /--agent codex --model gpt-6\.2-sol/)
       assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { opus: 'claude' })
       const effective = readLaunch(repo, 'ctx_new')?.effective
@@ -376,8 +410,14 @@ describe('띄우기 전 확인', () => {
   }
 
   test('`후보 밖:` 으로 직접 고른 옛 세대는 abandon 전에 MODEL-OUTDATED 로 거부한다', () => {
-    writeFileSync(spec, `# 일\n\n브랜치: \`feat/a\`\n허락: push 와 draft PR 생성은 사용자가 허락했다.\nworker 선택: \`codex\` \`gpt-6.1-sol\` effort \`medium\`. 행: impl-explore. 이유: 테스트. 후보 밖: 옛 세대.\n`)
-    writeFileSync(join(tmp, 'codex'), `#!/bin/sh\necho '{"models":[{"slug":"gpt-6.2-sol","visibility":"list","description":"New.","supported_reasoning_levels":[{"effort":"medium"}]},{"slug":"gpt-6.1-sol","visibility":"list","description":"Previous generation.","supported_reasoning_levels":[{"effort":"medium"}]}]}'\n`)
+    writeFileSync(
+      spec,
+      `# 일\n\n브랜치: \`feat/a\`\n허락: push 와 draft PR 생성은 사용자가 허락했다.\nworker 선택: \`codex\` \`gpt-6.1-sol\` effort \`medium\`. 행: impl-explore. 이유: 테스트. 후보 밖: 옛 세대.\n`,
+    )
+    writeFileSync(
+      join(tmp, 'codex'),
+      `#!/bin/sh\necho '{"models":[{"slug":"gpt-6.2-sol","visibility":"list","description":"New.","supported_reasoning_levels":[{"effort":"medium"}]},{"slug":"gpt-6.1-sol","visibility":"list","description":"Previous generation.","supported_reasoning_levels":[{"effort":"medium"}]}]}'\n`,
+    )
     chmodSync(join(tmp, 'codex'), 0o755)
     env = { ...env, CODEX_BIN: join(tmp, 'codex') }
     const r = relaunch([], ['--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'])
@@ -391,10 +431,12 @@ describe('띄우기 전 확인', () => {
     writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore', '행: design'))
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
     codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
-    state({ accounts: {
-      codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
-      claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100),
-    } })
+    state({
+      accounts: {
+        codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
+        claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100),
+      },
+    })
     const r = relaunch([], ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'])
     assert.equal(r.code, 3, r.out)
     assert.match(r.stdout, /^RELAUNCH-REFUSED 같은 등급/m)
@@ -407,13 +449,15 @@ describe('띄우기 전 확인', () => {
     writeSpec('codex', 'gpt-6.2-sol', 'medium')
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
     codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
-    state({ accounts: {
-      codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
-      claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100),
-    } })
+    state({
+      accounts: {
+        codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } },
+        claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100),
+      },
+    })
     const r = relaunch([], ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'])
     assert.equal(r.code, 0, r.out)
-    const started = orcaCalls().find(line => line.includes('worker-start')) ?? ''
+    const started = orcaCalls().find((line) => line.includes('worker-start')) ?? ''
     assert.match(started, /--agent grok --model grok-4\.7 --effort high/)
     const override = readLaunch(repo, 'ctx_new')?.effective?.candidateOverride
     assert.equal(override?.agent, 'grok')
@@ -435,8 +479,8 @@ describe('띄우기 전 확인', () => {
     assert.equal(r.code, 1, r.out)
     assert.match(r.stdout, /^USAGE-RESET /m)
     assert.match(r.stdout, /^RELAUNCH-FAIL launch .*NEXT /m)
-    assert.equal(touched(orcaCalls()).filter(line => line.includes('worker-abandon')).length, 1)
-    assert.ok(!touched(orcaCalls()).some(line => line.includes('worker-start')))
+    assert.equal(touched(orcaCalls()).filter((line) => line.includes('worker-abandon')).length, 1)
+    assert.ok(!touched(orcaCalls()).some((line) => line.includes('worker-start')))
     assert.ok(existsSync(holdFile()))
   })
 
@@ -496,7 +540,10 @@ describe('다시 띄우기', () => {
     const r = relaunch()
     assert.equal(r.code, 0, r.out)
     const order = touched(orcaCalls())
-    assert.deepEqual(order.map((c) => c.split(' ').slice(1, 3).join(' ')), ['orchestration worker-start'])
+    assert.deepEqual(
+      order.map((c) => c.split(' ').slice(1, 3).join(' ')),
+      ['orchestration worker-start'],
+    )
     assert.match(order[0], /--task task_1 --retry-of ctx_old/)
   })
 
@@ -567,10 +614,18 @@ describe('다시 띄우기의 갈래', () => {
     assert.match(waiting.stdout, /^LAUNCH-QUEUED /m)
     assert.ok(existsSync(holdFile()))
     const step = new URL('../loop/steps/launch-queue.ts', import.meta.url).href
-    const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
       import { retryLaunchWaits } from ${JSON.stringify(step)}
       await retryLaunchWaits(${JSON.stringify(repo)}, 'run_1', { notify: () => ({ ok: true, id: 'sent' }) })
-    `], { cwd: repo, encoding: 'utf8', timeout: 60_000, env: { ...env, ORCH_CAPACITY_FORCE: 'open' } })
+    `,
+      ],
+      { cwd: repo, encoding: 'utf8', timeout: 60_000, env: { ...env, ORCH_CAPACITY_FORCE: 'open' } },
+    )
     assert.equal(result.status, 0, result.stdout + result.stderr)
     assert.equal(existsSync(holdFile()), false)
     assert.equal(touched(orcaCalls()).filter((line) => line.includes('worker-start')).length, 1)
@@ -631,7 +686,10 @@ describe('다시 띄우기의 갈래', () => {
     writeFileSync(log, '')
     const r = relaunch()
     assert.equal(r.code, 0, r.out)
-    assert.deepEqual(touched(orcaCalls()).map((c) => c.split(' ').slice(1, 3).join(' ')), ['terminal close', 'orchestration worker-start'])
+    assert.deepEqual(
+      touched(orcaCalls()).map((c) => c.split(' ').slice(1, 3).join(' ')),
+      ['terminal close', 'orchestration worker-start'],
+    )
   })
 
   test('옛 터미널을 닫은 뒤 Orca 가 다시 연 빈 셸을 닫고 띄운다', () => {
@@ -640,7 +698,10 @@ describe('다시 띄우기의 갈래', () => {
     const r = relaunch()
     assert.equal(r.code, 0, r.out)
     assert.match(r.stdout, /^RELAUNCH-SHELL term_shell /m)
-    assert.deepEqual(touched(orcaCalls()).map((c) => c.split(' ').slice(1, 4).join(' ')), ['orchestration worker-abandon --dispatch', 'terminal close --terminal', 'terminal close --terminal', 'orchestration worker-start --run'])
+    assert.deepEqual(
+      touched(orcaCalls()).map((c) => c.split(' ').slice(1, 4).join(' ')),
+      ['orchestration worker-abandon --dispatch', 'terminal close --terminal', 'terminal close --terminal', 'orchestration worker-start --run'],
+    )
     assert.match(r.stdout, /^RELAUNCHED ctx_old ctx_new$/m)
   })
 

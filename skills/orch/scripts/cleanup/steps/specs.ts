@@ -31,9 +31,7 @@ import { unsuccessfulEnd } from '../../lib/worker/worker-state.ts'
 import { allWorkers, runWorkers, workerWorktree, type WorkerRow } from '../../lib/cleanup/ownership.ts'
 
 export function queuedSpecPaths(repo: string): string[] {
-  return launchWaits(repo).flatMap((row) =>
-    row.spec && !row.outcome ? [realPath(resolve(row.cwd, row.spec))] : [],
-  )
+  return launchWaits(repo).flatMap((row) => (row.spec && !row.outcome ? [realPath(resolve(row.cwd, row.spec))] : []))
 }
 
 // 워크트리가 사라진 뒤에도 dispatch 와 띄우기 기록으로 다시 쓸 지시서를 찾는다.
@@ -127,7 +125,9 @@ async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>
   const dir: string = specsDir
   let names: string[] = []
   try {
-    names = readdirSync(dir).filter((name) => name.endsWith('.md') && name !== 'spec-common.md').sort()
+    names = readdirSync(dir)
+      .filter((name) => name.endsWith('.md') && name !== 'spec-common.md')
+      .sort()
   } catch {
     return
   }
@@ -146,7 +146,11 @@ async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>
     deleteSpecs({ root: dirname(realPath(specsDir)), specs: [file], prBodies: [], live, mode: { trash: args.trash }, apply: args.apply, log: (line) => log(`  ${line}`) })
   }
   const old = (file: string) => {
-    try { return statSync(file).mtimeMs < now - specsDays * 86_400_000 } catch { return false }
+    try {
+      return statSync(file).mtimeMs < now - specsDays * 86_400_000
+    } catch {
+      return false
+    }
   }
   for (const name of names) {
     const file = join(dir, name)

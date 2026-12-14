@@ -28,11 +28,23 @@ function setup(t: TestContext): Ctx {
   const log = join(tmp, 'log.txt')
   const env: NodeJS.ProcessEnv = { ...process.env, FINISH_PR: join(tmp, 'finish.py'), FAKE_LOG: log, GIT_CEILING_DIRECTORIES: tmp }
   for (const key of ['ORCH_DIR', 'ORCH_OUTPUT']) delete env[key]
-  const item = (pr: number, extra: Record<string, unknown> = {}) => ({ pr, title: `t${pr}`, text: `smoke ${pr}`, merge_commit: 'a'.repeat(40), deploy: 'success', added_at: '2026-11-20T00:00:00Z', notified_at: null, done_at: null, note: null, ...extra })
+  const item = (pr: number, extra: Record<string, unknown> = {}) => ({
+    pr,
+    title: `t${pr}`,
+    text: `smoke ${pr}`,
+    merge_commit: 'a'.repeat(40),
+    deploy: 'success',
+    added_at: '2026-11-20T00:00:00Z',
+    notified_at: null,
+    done_at: null,
+    note: null,
+    ...extra,
+  })
   mkdirSync(join(repo, '.orch', 'state'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'state', 'followups.json'), JSON.stringify({ items: [item(787), item(789, { done_at: '2026-11-20T01:00:00Z' })] }))
   return {
-    repo, log,
+    repo,
+    log,
     run: (args) => {
       // 메인 코디네이터 확인은 이 테스트의 범위가 아니라 --not-main 으로 넘긴다
       const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args, '--repo', repo], { env, cwd: tmp, encoding: 'utf8' })

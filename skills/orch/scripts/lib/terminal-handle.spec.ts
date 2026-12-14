@@ -34,7 +34,10 @@ test('실제 pane 과 다른 핸들이면 Run 을 읽기 전에 멈추고 맞는
   const got = orcaJson(['orchestration', 'run-current'])
   assert.equal(got.ok, false)
   if (!got.ok) assert.match(got.error, /TERMINAL-HANDLE-MISMATCH.*correct.*export ORCA_TERMINAL_HANDLE=correct/)
-  assert.deepEqual(fake.calls().map(c => c.argv.slice(0, 2)), [['terminal', 'list']])
+  assert.deepEqual(
+    fake.calls().map((c) => c.argv.slice(0, 2)),
+    [['terminal', 'list']],
+  )
   assert.equal(process.env.ORCA_TERMINAL_HANDLE, 'old')
 })
 test('같은 pane 이면 다른 폴더 대상 호출도 원래 Run 을 읽는다', () => {
@@ -46,7 +49,7 @@ test('거절된 쓰기는 재시도하지 않고 실제 창의 핸들만 안내�
   const done = orca(['orchestration', 'send'])
   assert.equal(done.code, 1)
   assert.match(done.stderr, /TERMINAL-HANDLE-MISMATCH/)
-  assert.equal(fake.calls().filter(c => c.argv[1] === 'send').length, 1)
+  assert.equal(fake.calls().filter((c) => c.argv[1] === 'send').length, 1)
 })
 test('pane 근거가 없으면 후보라고 알리고 현재 창이라고 단정하지 않는다', () => {
   delete process.env.ORCA_PANE_KEY
@@ -86,5 +89,5 @@ test('종료 코드가 0 이어도 실패 봉투의 안내를 JSON 호출자에�
   const got = orcaJson(['orchestration', 'send'])
   assert.equal(got.ok, false)
   if (!got.ok) assert.match(got.error, /TERMINAL-HANDLE-MISMATCH/)
-  assert.equal(fake.calls().filter(c => c.argv[1] === 'send').length, 1)
+  assert.equal(fake.calls().filter((c) => c.argv[1] === 'send').length, 1)
 })

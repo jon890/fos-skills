@@ -20,7 +20,11 @@ function inside(file: string, directory: string): boolean {
 }
 
 function fileAt(file: string): boolean {
-  try { return statSync(file).isFile() } catch { return false }
+  try {
+    return statSync(file).isFile()
+  } catch {
+    return false
+  }
 }
 
 export function copyWorkerSpec(spec: string, repo: string, worktree: string): string {
@@ -36,9 +40,7 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string): st
     const real = realpathSync(file)
     const existing = copied.get(real)
     if (existing) return existing
-    const name = real === join(sourceDir, 'spec-common.md')
-      ? 'spec-common.md'
-      : createHash('sha256').update(real).digest('hex').slice(0, 12) + '-' + basename(real)
+    const name = real === join(sourceDir, 'spec-common.md') ? 'spec-common.md' : createHash('sha256').update(real).digest('hex').slice(0, 12) + '-' + basename(real)
     const destination = join(targetDir, name)
     copied.set(real, destination)
     if (!TEXT_EXTENSIONS.has(extname(real).toLowerCase())) {
@@ -57,9 +59,7 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string): st
       const resolved = realpathSync(candidate)
       if ((!inside(resolved, root) && !inside(resolved, sourceDir)) || handoffDirs.some((dir) => inside(resolved, dir))) return token
       const inWorktree = inside(resolved, root) ? join(worktree, relative(root, resolved)) : ''
-      const replacement = inside(resolved, worktree) ? resolved
-        : inWorktree && fileAt(inWorktree) && readFileSync(resolved).equals(readFileSync(inWorktree)) ? inWorktree
-        : copy(resolved)
+      const replacement = inside(resolved, worktree) ? resolved : inWorktree && fileAt(inWorktree) && readFileSync(resolved).equals(readFileSync(inWorktree)) ? inWorktree : copy(resolved)
       return replacement + token.slice(candidate.length)
     })
     // 공통 지시서를 상대 경로(`.orch/specs/spec-common.md`)로 가리키면 워크트리에는 git 이 무시한 .orch/ 가 없어
@@ -71,7 +71,10 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string): st
     if (document?.format === 'frontmatter') {
       const ref = document.meta.common
       const candidates = isAbsolute(ref) ? [ref] : [join(root, ref), join(sourceDir, ref)]
-      const target = candidates.filter(fileAt).map((file) => realpathSync(file)).find((file) => file !== real && (inside(file, root) || inside(file, sourceDir)))
+      const target = candidates
+        .filter(fileAt)
+        .map((file) => realpathSync(file))
+        .find((file) => file !== real && (inside(file, root) || inside(file, sourceDir)))
       if (target) contents = updateSpecFrontmatter(contents, ['common'], copy(target))
     }
     writeFileSync(destination, contents)

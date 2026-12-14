@@ -73,7 +73,6 @@ describe('bump-skill-minor 명령', () => {
     assert.deepEqual(checkChangelog('demo', after, '0.4.0'), [])
   })
 
-
   test('--note 가 없거나 스킬 이름이 없으면 막는다', (t) => {
     const root = fixture(t)
     const noNote = bump(root, ['--apply'])

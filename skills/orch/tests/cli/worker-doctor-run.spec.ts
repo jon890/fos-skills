@@ -14,14 +14,18 @@ import { statefulRun as doctorRun } from '../fixtures/orch-doctor-run.ts'
 test('launch·doctor 가짜의 성공·실패·상태·출력이 실제 명령과 같다', (t) => {
   const dir = tempDir('worker-doctor-run-', t)
   const state = join(dir, 'state.json')
-  const bin = linkBin(dir, 'orca', `const fs = require('node:fs')
+  const bin = linkBin(
+    dir,
+    'orca',
+    `const fs = require('node:fs')
 const file = process.env.STATE
 fs.writeFileSync(file, String(Number(fs.readFileSync(file, 'utf8')) + 1))
 console.log(process.argv.slice(2).join(':'))
 console.error('diagnostic')
 fs.writeSync(1, process.cwd() + '\\n')
 process.exitCode = process.argv.includes('fail') ? 3 : 0
-process.exit()`)
+process.exit()`,
+  )
   for (const run of [launchRun, doctorRun]) {
     for (const args of [['ok'], ['fail']]) {
       const opts = { cwd: dir, env: { ORCA: bin, STATE: state } }
@@ -54,7 +58,8 @@ for (const [entry, fixture, prefix] of [
     for (const relative of [`../../scripts/${entry}.ts`, `../fixtures/${fixture}.ts`]) {
       const script = fileURLToPath(new URL(relative, import.meta.url))
       const done = spawnSync(process.execPath, [script, '--help'], {
-        encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: `--require=${preload}` },
+        encoding: 'utf8',
+        env: { ...process.env, NODE_OPTIONS: `--require=${preload}` },
       })
       assert.equal(done.status, 1, done.stderr)
       assert.match(done.stderr, new RegExp(`${prefix}: Error: forced-output-error`))

@@ -7,20 +7,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { linkBin } from '../../../../../modules/testkit/fake-bin.ts'
-import {
-  codexHomes, forgetHookTrust, installedPlugins, keepHookTrust, parseHookTrust, pendingSummary, shortHash, trustDecision, trustEntry, type PendingHook,
-} from './codex-hook-trust.ts'
+import { codexHomes, forgetHookTrust, installedPlugins, keepHookTrust, parseHookTrust, pendingSummary, shortHash, trustDecision, trustEntry, type PendingHook } from './codex-hook-trust.ts'
 import { FAKE_CODEX_HOOKS_BODY } from '../../../tests/fixtures/fake-codex-hooks.ts'
 
 const hook = (trustStatus: string, extra: Record<string, unknown> = {}) => ({ command: 'c', source: 'plugin', pluginId: 'p@m', enabled: true, trustStatus, ...extra })
 const reply = (hooks: unknown[]) => JSON.stringify({ id: 2, result: { data: [{ cwd: '/', hooks, warnings: [], errors: [] }] } })
 
 test('untrusted 와 modified 만 신뢰 대기로 세고 꺼진 hook 은 뺀다', () => {
-  const trust = parseHookTrust(reply([
-    hook('trusted'), hook('managed'), hook('modified'), hook('untrusted', { pluginId: null, source: 'user' }), hook('modified', { enabled: false }),
-  ]))
+  const trust = parseHookTrust(reply([hook('trusted'), hook('managed'), hook('modified'), hook('untrusted', { pluginId: null, source: 'user' }), hook('modified', { enabled: false })]))
   assert.equal(trust.failure, null)
-  assert.deepEqual(trust.pending.map((h) => [h.status, h.plugin]), [['modified', 'p@m'], ['untrusted', null]])
+  assert.deepEqual(
+    trust.pending.map((h) => [h.status, h.plugin]),
+    [
+      ['modified', 'p@m'],
+      ['untrusted', null],
+    ],
+  )
   assert.equal(pendingSummary(trust.pending), 'p@m 1개(modified), user hook 1개(untrusted)')
 })
 
@@ -44,7 +46,14 @@ test('설치 기록은 plugins 표 머리에서 읽고 하위 표도 같은 id �
 
 describe('자동 신뢰 출처', () => {
   const pending = (extra: Partial<PendingHook>): PendingHook => ({
-    status: 'modified', source: 'plugin', plugin: 'p@m', command: 'c', key: 'p@m:hooks/hooks.json:stop:0:0', hash: 'sha256:a/sha256:b', sourcePath: '/x', ...extra,
+    status: 'modified',
+    source: 'plugin',
+    plugin: 'p@m',
+    command: 'c',
+    key: 'p@m:hooks/hooks.json:stop:0:0',
+    hash: 'sha256:a/sha256:b',
+    sourcePath: '/x',
+    ...extra,
   })
   const installed = new Set(['p@m'])
   test('설치된 플러그인과 그 홈의 hooks.json 만 신뢰한다', () => {
@@ -52,7 +61,10 @@ describe('자동 신뢰 출처', () => {
     assert.deepEqual(trustDecision(pending({ source: 'user', plugin: null, sourcePath: '/h/hooks.json' }), '/h', installed), { trust: true })
   })
   test('설치 기록에 없는 플러그인, 저장소 hooks.json, key 없는 응답은 남긴다', () => {
-    const reason = (hook: PendingHook) => { const d = trustDecision(hook, '/h', installed); return d.trust ? '' : d.reason }
+    const reason = (hook: PendingHook) => {
+      const d = trustDecision(hook, '/h', installed)
+      return d.trust ? '' : d.reason
+    }
     assert.match(reason(pending({ plugin: 'q@m' })), /설치 기록에 없는 플러그인이다\(q@m\)/)
     assert.match(reason(pending({ source: 'project', plugin: null, sourcePath: '/repo/.codex/hooks.json' })), /자동 신뢰하지 않는 출처다\(\/repo\/\.codex\/hooks\.json\)/)
     assert.match(reason(pending({ key: null })), /key 나 currentHash 를 주지 않았다/)
@@ -65,9 +77,27 @@ describe('신뢰 유지', () => {
   let hooksFile: string
   let log: string
   const saved = { ...process.env }
-  const plugin = { key: 'p@m:hooks/hooks.json:pre_tool_use:0:0', source: 'plugin', pluginId: 'p@m', command: 'p', enabled: true, trustStatus: 'modified', currentHash: 'sha256:cmd1/sha256:content1', sourcePath: '/cache/p/hooks/hooks.json' }
+  const plugin = {
+    key: 'p@m:hooks/hooks.json:pre_tool_use:0:0',
+    source: 'plugin',
+    pluginId: 'p@m',
+    command: 'p',
+    enabled: true,
+    trustStatus: 'modified',
+    currentHash: 'sha256:cmd1/sha256:content1',
+    sourcePath: '/cache/p/hooks/hooks.json',
+  }
   const stranger = { ...plugin, key: 'q@m:hooks/hooks.json:stop:0:0', pluginId: 'q@m', trustStatus: 'untrusted', currentHash: 'sha256:cmd2/sha256:content2' }
-  const repoHook = { key: '/repo/.codex/hooks.json:stop:0:0', source: 'project', pluginId: null, command: 'r', enabled: true, trustStatus: 'untrusted', currentHash: 'sha256:cmd3', sourcePath: '/repo/.codex/hooks.json' }
+  const repoHook = {
+    key: '/repo/.codex/hooks.json:stop:0:0',
+    source: 'project',
+    pluginId: null,
+    command: 'r',
+    enabled: true,
+    trustStatus: 'untrusted',
+    currentHash: 'sha256:cmd3',
+    sourcePath: '/repo/.codex/hooks.json',
+  }
   const lines = (text: string) => text.split('\n').filter(Boolean)
 
   beforeEach(() => {
@@ -99,13 +129,29 @@ describe('신뢰 유지', () => {
       `HOOK-KEPT ${home} ${repoHook.key} 자동 신뢰하지 않는 출처다(/repo/.codex/hooks.json). 사람이 CODEX_HOME="${home}" codex 를 열어 검토한다`,
     ])
     const sent = lines(readFileSync(log, 'utf8')).map((line) => JSON.parse(line))
-    assert.deepEqual(sent, [{ edits: [{ keyPath: 'hooks.state', mergeStrategy: 'upsert', value: {
-      [plugin.key]: { trusted_hash: 'sha256:cmd1', trusted_content_hash: 'sha256:content1' },
-      [own.key]: { trusted_hash: 'sha256:cmd4' },
-    } }] }])
-    assert.deepEqual(readdirSync(home).filter((name) => name.includes('.bak-hook-trust-')), ['config.toml.bak-hook-trust-20261203090807'])
+    assert.deepEqual(sent, [
+      {
+        edits: [
+          {
+            keyPath: 'hooks.state',
+            mergeStrategy: 'upsert',
+            value: {
+              [plugin.key]: { trusted_hash: 'sha256:cmd1', trusted_content_hash: 'sha256:content1' },
+              [own.key]: { trusted_hash: 'sha256:cmd4' },
+            },
+          },
+        ],
+      },
+    ])
+    assert.deepEqual(
+      readdirSync(home).filter((name) => name.includes('.bak-hook-trust-')),
+      ['config.toml.bak-hook-trust-20261203090807'],
+    )
     assert.ok(!existsSync(join(home, 'config.toml.orch-hook-trust.lock')))
-    assert.deepEqual(result.after.pending.map((hook) => hook.key), [stranger.key, repoHook.key])
+    assert.deepEqual(
+      result.after.pending.map((hook) => hook.key),
+      [stranger.key, repoHook.key],
+    )
   })
 
   test('--dry-run 은 기록하지 않고 HOOK-WOULD-TRUST 만 낸다', () => {
@@ -134,8 +180,6 @@ describe('신뢰 유지', () => {
     for (const dir of ['codex-accounts/b/home', 'codex-accounts/a/home', 'codex-accounts/c/home', 'codex-runtime-home/home']) mkdirSync(join(orca, dir), { recursive: true })
     for (const dir of ['codex-accounts/b/home', 'codex-accounts/a/home', 'codex-runtime-home/home']) writeFileSync(join(orca, dir, 'config.toml'), '')
     const env = { ORCA_USER_DATA_PATH: orca, ORCH_SYSTEM_CODEX_HOME: home }
-    assert.deepEqual(codexHomes(env), [
-      join(orca, 'codex-accounts/a/home'), join(orca, 'codex-accounts/b/home'), join(orca, 'codex-runtime-home/home'), home,
-    ])
+    assert.deepEqual(codexHomes(env), [join(orca, 'codex-accounts/a/home'), join(orca, 'codex-accounts/b/home'), join(orca, 'codex-runtime-home/home'), home])
   })
 })

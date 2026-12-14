@@ -32,8 +32,14 @@ type Item = Record<string, unknown>
 type WorkerRow = Record<string, unknown>
 
 export const ROW_STATUS = {
-  before: '차례 전', plan: '계획 전', working: '작업 중', ci: 'CI 대기', review: '리뷰 대기',
-  merge: '머지 대기', decision: '사용자 결정 대기', merged: '머지됨',
+  before: '차례 전',
+  plan: '계획 전',
+  working: '작업 중',
+  ci: 'CI 대기',
+  review: '리뷰 대기',
+  merge: '머지 대기',
+  decision: '사용자 결정 대기',
+  merged: '머지됨',
 } as const
 // 열린 PR 이 여럿일 때 가장 앞선 병목을 고르는 순서
 export const OPEN_ORDER: readonly string[] = [ROW_STATUS.ci, ROW_STATUS.review, ROW_STATUS.merge]
@@ -165,7 +171,10 @@ export function reconcileRows(old: PrRow[], table: TableRow[]): { rows: PrRow[];
   const kept: PrRow[] = []
   const removed: PrRow[] = []
   for (const row of pool) {
-    if (!rowMerged(row) && row.prs.length === 0) { removed.push(row); continue }
+    if (!rowMerged(row) && row.prs.length === 0) {
+      removed.push(row)
+      continue
+    }
     const left: PrRow = { ...row, ...(row.number === null ? {} : { was: row.number }), number: null, after: [] }
     rows.push(left)
     if (!rowMerged(row)) kept.push(left)
@@ -210,8 +219,14 @@ export function rowsOfPr(item: Item, repo: string, number: number): PrRow[] {
 // 줄에 실제 PR 을 더한다. 이미 있으면 저장소만 채운다. 바뀌었으면 true
 export function addRowPr(row: PrRow, repo: string, number: number): boolean {
   const found = row.prs.find((pr) => samePr(pr, repo, number))
-  if (!found) { row.prs.push({ repo, number }); return true }
-  if (!found.repo && repo) { found.repo = repo; return true }
+  if (!found) {
+    row.prs.push({ repo, number })
+    return true
+  }
+  if (!found.repo && repo) {
+    found.repo = repo
+    return true
+  }
   return false
 }
 
@@ -238,7 +253,10 @@ export function setWorkerRow(worker: WorkerRow, move: RowMove): void {
     return
   }
   if (move.via === 'restore') {
-    if (move.rowId === null) { delete worker['pr-row']; return }
+    if (move.rowId === null) {
+      delete worker['pr-row']
+      return
+    }
     worker['pr-row'] = move.rowId
     delete worker['pr-row-lost']
     return
@@ -247,9 +265,12 @@ export function setWorkerRow(worker: WorkerRow, move: RowMove): void {
   const old = worker['pr-row']
   const own = Number(String(worker.pr ?? '').replace(/\D/g, ''))
   const ownPr = Number.isInteger(own) && own > 0
-  const drop = move.via === 'stage' ? !move.givenPr && (old !== row.id || move.changedBranch)
-    : move.via === 'worker' ? !move.givenPr && (move.changedBranch || (old !== undefined && old !== row.id))
-    : ownPr && move.merged.includes(String(own))
+  const drop =
+    move.via === 'stage'
+      ? !move.givenPr && (old !== row.id || move.changedBranch)
+      : move.via === 'worker'
+        ? !move.givenPr && (move.changedBranch || (old !== undefined && old !== row.id))
+        : ownPr && move.merged.includes(String(own))
   if (drop) worker.pr = null
   worker['pr-row'] = row.id
   delete worker['pr-row-lost']
@@ -257,16 +278,19 @@ export function setWorkerRow(worker: WorkerRow, move: RowMove): void {
   delete worker['feature-steps']
   delete worker['feature-report']
   // worker-add 는 PR 칸이 번호 하나일 때만, pr-row --assign 은 PR 칸의 숫자를 모아 읽는다
-  const link = move.via === 'stage' ? typeof worker.pr === 'number'
-    : move.via === 'worker' ? move.byNumber && typeof worker.pr === 'number'
-    : ownPr && !drop
-  if (link) addRowPr(row, move.repo, move.via === 'assign' ? own : worker.pr as number)
+  const link = move.via === 'stage' ? typeof worker.pr === 'number' : move.via === 'worker' ? move.byNumber && typeof worker.pr === 'number' : ownPr && !drop
+  if (link) addRowPr(row, move.repo, move.via === 'assign' ? own : (worker.pr as number))
 }
 
 // 그 PR 의 머지를 줄에 적는다. 걸린 줄이 없으면 빈 목록이다
 export function mergeRowPr(item: Item, repo: string, number: number): PrRow[] {
   const rows = rowsOfPr(item, repo, number)
-  for (const row of rows) for (const pr of row.prs) if (samePr(pr, repo, number)) { pr.merged = true; if (!pr.repo && repo) pr.repo = repo }
+  for (const row of rows)
+    for (const pr of row.prs)
+      if (samePr(pr, repo, number)) {
+        pr.merged = true
+        if (!pr.repo && repo) pr.repo = repo
+      }
   if (rows.length > 0) settleRows(item)
   return rows
 }
@@ -316,7 +340,11 @@ export function stagePart(stages: readonly string[] | undefined): number | undef
 export function pickRow(item: Item, want: { number?: number; rowId?: string; pr?: number; repo?: string; keep?: string; branch?: string | null; part?: number }): PrRow | string | null {
   const rows = prRowsOf(item)
   const label = (row: PrRow) => rowLabel(row) || row.name
-  const listed = rows.filter((row) => row.number !== null).map((row) => `${row.number} ${row.name}`).join(', ') || '없음'
+  const listed =
+    rows
+      .filter((row) => row.number !== null)
+      .map((row) => `${row.number} ${row.name}`)
+      .join(', ') || '없음'
   const byPr = want.pr === undefined ? [] : rowsOfPr(item, want.repo ?? '', want.pr)
   let explicit: PrRow | undefined
   if (want.rowId !== undefined) {
@@ -333,7 +361,10 @@ export function pickRow(item: Item, want: { number?: number; rowId?: string; pr?
   if (byPr.length === 1) return byPr[0]
   const kept = want.keep === undefined ? undefined : rows.find((row) => row.id === want.keep && !rowMerged(row))
   if (kept) return kept
-  for (const [number, source] of [[branchRowNumber(want.branch), `브랜치 이름 ${want.branch} 의 PR 번호`], [want.part, '설계 PR 나눔 번호']] as const) {
+  for (const [number, source] of [
+    [branchRowNumber(want.branch), `브랜치 이름 ${want.branch} 의 PR 번호`],
+    [want.part, '설계 PR 나눔 번호'],
+  ] as const) {
     if (number === undefined) continue
     const found = rows.find((row) => row.number === number)
     if (!found) return `${source} ${number} 에 맞는 PR 줄이 없다. 있는 줄: ${listed}`
@@ -363,8 +394,13 @@ export function moveRowPr(item: Item, target: PrRow, repo: string, number: numbe
   for (const row of from) detachRowPr(row, repo, number)
   const existing = target.prs.find((pr) => samePr(pr, repo, number))
   let changed = from.length > 0
-  if (!existing) { target.prs.push({ repo: known, number, ...(isMerged ? { merged: true } : {}) }); changed = true }
-  else if (isMerged && existing.merged !== true) { existing.merged = true; changed = true }
+  if (!existing) {
+    target.prs.push({ repo: known, number, ...(isMerged ? { merged: true } : {}) })
+    changed = true
+  } else if (isMerged && existing.merged !== true) {
+    existing.merged = true
+    changed = true
+  }
   return { from, changed }
 }
 
@@ -382,15 +418,21 @@ export function handLineRow(item: Item, text: string): PrRow | null {
   if (rows.length === 0 || !PROGRESS_WORDS.test(text)) return null
   const numbers = new Set([...text.matchAll(/(?<![A-Za-z0-9])PR\s?(\d+)(?!\d)/gi)].map((match) => Number(match[1])))
   const prs = new Set([...text.matchAll(/#(\d+)(?!\d)/g)].map((match) => Number(match[1])))
-  return rows.find((row) => (row.number !== null && numbers.has(row.number)) || (row.name.trim() !== '' && text.includes(row.name)) ||
-    row.prs.some((pr) => prs.has(pr.number))) ?? null
+  return rows.find((row) => (row.number !== null && numbers.has(row.number)) || (row.name.trim() !== '' && text.includes(row.name)) || row.prs.some((pr) => prs.has(pr.number))) ?? null
 }
 
 // 되돌리기 기록과 지문이 보는 값. 다시 계산하는 값(status, wait, open, decision)은 뺀다
 export function rowCore(row: PrRow): Record<string, unknown> {
-  return { number: row.number, was: row.was ?? null, name: row.name, requirements: row.requirements, after: row.after,
+  return {
+    number: row.number,
+    was: row.was ?? null,
+    name: row.name,
+    requirements: row.requirements,
+    after: row.after,
     prs: row.prs.map((pr) => ({ repo: pr.repo, number: pr.number, merged: pr.merged === true })),
-    progress: row.progress ?? null, 'wait-note': row['wait-note'] ?? null }
+    progress: row.progress ?? null,
+    'wait-note': row['wait-note'] ?? null,
+  }
 }
 
 // 지문에 넣을 글. 줄의 고정 값, 적용한 설계 커밋, 워커 배정을 묶는다. 해시는 node 를 쓰는 쪽(modules/work-board/item.ts 의 prRowsRev)이 낸다
@@ -399,6 +441,8 @@ export function rowsRevText(item: Item | undefined): string {
   return JSON.stringify([
     prRowsOf(item).map((row) => [row.id, rowCore(row)]),
     typeof item['pr-rows-design'] === 'string' ? item['pr-rows-design'] : null,
-    workerRows(item).filter((worker) => typeof worker['pr-row'] === 'string').map((worker) => [worker.worktree ?? null, worker.dispatch ?? null, worker['pr-row']]),
+    workerRows(item)
+      .filter((worker) => typeof worker['pr-row'] === 'string')
+      .map((worker) => [worker.worktree ?? null, worker.dispatch ?? null, worker['pr-row']]),
   ])
 }

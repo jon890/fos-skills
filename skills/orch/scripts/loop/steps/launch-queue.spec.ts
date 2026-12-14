@@ -41,7 +41,10 @@ afterEach(() => {
 })
 
 const request = (name: string): LaunchRequest => ({
-  command: 'launch', spec: join(repo, `${name}.md`), args: ['--spec', `${name}.md`, '--name', name], cwd: repo,
+  command: 'launch',
+  spec: join(repo, `${name}.md`),
+  args: ['--spec', `${name}.md`, '--name', name],
+  cwd: repo,
 })
 
 test('30분 경과는 한 번 알리고 열리면 자기 저장소 항목만 등록 순서대로 다시 시도한다', async () => {
@@ -50,12 +53,17 @@ test('30분 경과는 한 번 알리고 열리면 자기 저장소 항목만 등
   const third = await admitLaunch(other, request('third'))
   assert.ok('id' in first && 'id' in second && 'id' in third)
   const now = Date.now()
-  await editLaunchWaits(repo, (rows) => { rows[0].registeredAt = now - WAIT_NOTICE_MS })
+  await editLaunchWaits(repo, (rows) => {
+    rows[0].registeredAt = now - WAIT_NOTICE_MS
+  })
   const notices: string[] = []
   const calls: string[] = []
   const deps = {
     now: () => now,
-    notify: (_run: string, kind: string, text: string) => { notices.push(`${kind} ${text}`); return { ok: true as const, id: 'sent' } },
+    notify: (_run: string, kind: string, text: string) => {
+      notices.push(`${kind} ${text}`)
+      return { ok: true as const, id: 'sent' }
+    },
     sleep: async () => {},
     replay: async (row: ReturnType<typeof launchWaits>[number]) => {
       calls.push(row.id)
@@ -84,15 +92,17 @@ test('열려도 상한이면 맨 앞을 보존하고 실패 결과의 알림만 
   let attempts = 0
   const replay = async () => {
     attempts++
-    return attempts === 1
-      ? { code: 0, stdout: `LAUNCH-QUEUED ${waiting.id} 상한\n`, stderr: '', timedOut: false }
-      : { code: 1, stdout: '', stderr: '시작 실패', timedOut: false }
+    return attempts === 1 ? { code: 0, stdout: `LAUNCH-QUEUED ${waiting.id} 상한\n`, stderr: '', timedOut: false } : { code: 1, stdout: '', stderr: '시작 실패', timedOut: false }
   }
   await retryLaunchWaits(repo, 'run_a', { replay })
   assert.equal(launchWaits(repo)[0].id, waiting.id)
-  await assert.rejects(retryLaunchWaits(repo, 'run_a', {
-    replay, notify: () => ({ ok: false, error: '메일 실패' }),
-  }), /메일 실패/)
+  await assert.rejects(
+    retryLaunchWaits(repo, 'run_a', {
+      replay,
+      notify: () => ({ ok: false, error: '메일 실패' }),
+    }),
+    /메일 실패/,
+  )
   assert.equal(launchWaits(repo)[0].outcome?.text, '시작 실패')
   await retryLaunchWaits(repo, 'run_a', { replay, notify: () => ({ ok: true, id: 'sent' }) })
   assert.equal(attempts, 2)
@@ -104,19 +114,18 @@ test('지연과 결과 알림에 실패해도 다음 요청을 띄우고 결과�
   const second = await admitLaunch(repo, request('second'))
   assert.ok('id' in first && 'id' in second)
   const now = Date.now()
-  await editLaunchWaits(repo, (rows) => { rows[0].registeredAt = now - WAIT_NOTICE_MS })
+  await editLaunchWaits(repo, (rows) => {
+    rows[0].registeredAt = now - WAIT_NOTICE_MS
+  })
   process.env.ORCH_CAPACITY_FORCE = 'open'
   const calls: string[] = []
   const deps = {
     now: () => now,
     sleep: async () => {},
-    notify: (_run: string, kind: string) => kind === 'LAUNCH-WAIT-STARTED'
-      ? { ok: true as const, id: 'sent' } : { ok: false as const, error: '메일 실패' },
+    notify: (_run: string, kind: string) => (kind === 'LAUNCH-WAIT-STARTED' ? { ok: true as const, id: 'sent' } : { ok: false as const, error: '메일 실패' }),
     replay: async (row: ReturnType<typeof launchWaits>[number]) => {
       calls.push(row.id)
-      return row.id === first.id
-        ? { code: 1, stdout: '', stderr: '시작 실패', timedOut: false }
-        : { code: 0, stdout: 'LAUNCHED ctx_second /worktree', stderr: '', timedOut: false }
+      return row.id === first.id ? { code: 1, stdout: '', stderr: '시작 실패', timedOut: false } : { code: 0, stdout: 'LAUNCHED ctx_second /worktree', stderr: '', timedOut: false }
     },
   }
   await assert.rejects(retryLaunchWaits(repo, 'run_a', deps), /LAUNCH-WAIT-LONG 메일 실패.*LAUNCH-WAIT-FAILED 메일 실패/)
@@ -139,7 +148,10 @@ test('맥 잠금 경쟁은 대기 목록에 서고 같은 지시서를 다시 �
     assert.ok('id' in first && 'id' in again)
     assert.match(first.reason, /확인 중.*상주 루프/)
     assert.equal(first.id, again.id)
-    assert.deepEqual(launchWaits(repo).map((row) => row.args), [request('same').args])
+    assert.deepEqual(
+      launchWaits(repo).map((row) => row.args),
+      [request('same').args],
+    )
   } finally {
     releaseQueueLock(lock, token)
   }
@@ -152,17 +164,27 @@ test('새로 띄우기를 기다리는 요청이 있어도 활성 터미널에 �
     reserveWorker({ ...deps, workers: async () => [{ dispatchId: 'ctx_live', agentTerminalHandle: 'term_live', workerState: 'ready' }] }),
   )
   assert.deepEqual(continuation, { lease: null, replayed: false })
-  assert.deepEqual(launchWaits(repo).map((row) => row.id), [first.id])
+  assert.deepEqual(
+    launchWaits(repo).map((row) => row.id),
+    [first.id],
+  )
 })
 
 test('루프 재시작 뒤 같은 PID 를 쓴 다른 프로세스는 앞 실행으로 보지 않는다', async () => {
   await admitLaunch(repo, request('stale'))
-  await editLaunchWaits(repo, (rows) => Object.assign(rows[0], {
-    claimedAt: Date.now(), claimedBy: process.pid, claimedIdentity: '앞 실행의 정보',
-  }))
+  await editLaunchWaits(repo, (rows) =>
+    Object.assign(rows[0], {
+      claimedAt: Date.now(),
+      claimedBy: process.pid,
+      claimedIdentity: '앞 실행의 정보',
+    }),
+  )
   const notices: string[] = []
   await retryLaunchWaits(repo, 'run_a', {
-    notify: (_run, kind) => { notices.push(kind); return { ok: true, id: 'sent' } },
+    notify: (_run, kind) => {
+      notices.push(kind)
+      return { ok: true, id: 'sent' }
+    },
     replay: async () => assert.fail('실행 결과가 불명확한 요청을 다시 띄우면 안 된다'),
   })
   assert.deepEqual(notices, ['LAUNCH-WAIT-UNKNOWN'])
@@ -174,9 +196,14 @@ test('재시도 시간 상한에 닿으면 시작 여부를 확인하라고 알�
   process.env.ORCH_CAPACITY_FORCE = 'open'
   const notices: string[] = []
   await retryLaunchWaits(repo, 'run_a', {
-    notify: (_run, kind) => { notices.push(kind); return { ok: true, id: 'sent' } },
+    notify: (_run, kind) => {
+      notices.push(kind)
+      return { ok: true, id: 'sent' }
+    },
     replay: async () => {
-      await editLaunchWaits(repo, (rows) => { rows[0].claimedAt = Date.now() })
+      await editLaunchWaits(repo, (rows) => {
+        rows[0].claimedAt = Date.now()
+      })
       return { code: 124, stdout: '', stderr: '', timedOut: true }
     },
   })
@@ -200,10 +227,15 @@ test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계
   }
   const spec = join(root, 'start.md')
   // 루프가 다시 띄우는 launch-worker 는 자식 프로세스라 진짜 지시서 검사를 쓴다. 그 검사를 통과하는 지시서다
-  writeFileSync(spec, '# 확인\n\n브랜치: `main`\n허락: 파일 읽기를 사용자가 허락했다. PR 은 열지 않는다.\nworker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 테스트.\n## 할 일\n루프 없이: 테스트 지시서다\n')
+  writeFileSync(
+    spec,
+    '# 확인\n\n브랜치: `main`\n허락: 파일 읽기를 사용자가 허락했다. PR 은 열지 않는다.\nworker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 테스트.\n## 할 일\n루프 없이: 테스트 지시서다\n',
+  )
   const reached = join(root, 'reached')
   const notified = join(root, 'notified')
-  const fakeOrca = fixture('orca', `#!/usr/bin/env node
+  const fakeOrca = fixture(
+    'orca',
+    `#!/usr/bin/env node
 const [, , group, verb] = process.argv
 if (verb === 'worker-start') {
   require('node:fs').writeFileSync(${JSON.stringify(reached)}, JSON.stringify({
@@ -227,16 +259,17 @@ const result = group === 'repo' ? { repo: { externalWorktreeVisibility: 'hide' }
   : group === 'worktree' ? { worktrees: [{ path: ${JSON.stringify(repo)} }] }
   : group === 'terminal' ? { terminals: [] } : {}
 console.log(JSON.stringify({ ok: true, result }))
-`)
+`,
+  )
   const fakeEnv = {
     ORCA: fakeOrca,
-    GH: fixture('gh', '#!/bin/sh\necho "[]"\n'), ORCH_GH_CACHE: '0',
+    GH: fixture('gh', '#!/bin/sh\necho "[]"\n'),
+    ORCH_GH_CACHE: '0',
     ORCH_WORKER_CODEX_HOME: '',
     ORCA_CLAUDE_PROFILES: join(root, 'no-profiles'),
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
   }
-  const args = ['--worktree', repo, '--spec', spec, '--run', 'run_a', '--',
-    '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
+  const args = ['--worktree', repo, '--spec', spec, '--run', 'run_a', '--', '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
   // 처음 띄우기는 이 프로세스에서 launch-worker 의 main 을 부른다. 진짜 지시서 검사를 써서 루프의 다시 띄우기와 같은 검사를 받는다
   const first = await launchInProcess(args, { cwd: repo, env: { ...process.env, ...fakeEnv } })
   assert.equal(first.code, 0, first.stdout + first.stderr)
@@ -245,14 +278,16 @@ console.log(JSON.stringify({ ok: true, result }))
   const cli = fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url))
   const scripts = fileURLToPath(new URL('../..', import.meta.url))
   const listed = await runAsync(scriptCommand(cli, ['worker', 'wait-list', '--repo', repo, '--json']), {
-    cwd: repo, env: { ...fakeEnv, ORCH_SCRIPTS_DIR: scripts },
+    cwd: repo,
+    env: { ...fakeEnv, ORCH_SCRIPTS_DIR: scripts },
   })
   assert.equal(listed.code, 0, listed.stdout + listed.stderr)
   assert.deepEqual(JSON.parse(listed.stdout), launchWaits(repo))
   const loop = fileURLToPath(new URL('../orch-loop.ts', import.meta.url))
   const tick = async (n: number) => {
     const result = await runAsync(scriptCommand(loop, ['--repo', repo, '--run', 'run_a', '--tick', '--fast', '--tick-number', String(n)]), {
-      cwd: repo, env: { ...fakeEnv, ORCH_CAPACITY_FORCE: process.env.ORCH_CAPACITY_FORCE },
+      cwd: repo,
+      env: { ...fakeEnv, ORCH_CAPACITY_FORCE: process.env.ORCH_CAPACITY_FORCE },
     })
     assert.equal(result.code, 0, result.stdout + result.stderr)
     return result.stdout + result.stderr
@@ -275,11 +310,23 @@ test('대기 항목은 보드 항목과 기능 단계를 함께 보존하고, �
   const b1 = await admitLaunch(repo, { ...request('b1'), item: 'feat-b' })
   const a2 = await admitLaunch(repo, { ...request('a2'), item: 'feat-a' })
   assert.ok('id' in a1 && 'id' in b1 && 'id' in a2)
-  assert.deepEqual(launchWaits(repo).map((row) => [row.item, row.stage]), [['feat-a', 'implementation 1/2'], ['feat-b', undefined], ['feat-a', undefined]])
+  assert.deepEqual(
+    launchWaits(repo).map((row) => [row.item, row.stage]),
+    [
+      ['feat-a', 'implementation 1/2'],
+      ['feat-b', undefined],
+      ['feat-a', undefined],
+    ],
+  )
   // 결과가 붙은 항목은 띄우기 쪽이 알리고 지운다
-  await editLaunchWaits(repo, (rows) => { rows[2].outcome = { kind: 'LAUNCH-WAIT-FAILED', text: 'x' } })
+  await editLaunchWaits(repo, (rows) => {
+    rows[2].outcome = { kind: 'LAUNCH-WAIT-FAILED', text: 'x' }
+  })
   assert.equal(await dropLaunchWaitsOfItem(repo, 'feat-a'), 1)
-  assert.deepEqual(launchWaits(repo).map((row) => row.id), [b1.id, a2.id])
+  assert.deepEqual(
+    launchWaits(repo).map((row) => row.id),
+    [b1.id, a2.id],
+  )
 })
 
 test('인계 준비 표시가 있는 기능의 대기 항목은 다시 띄우지 않고 한 번 알린 뒤 목록에서 뺀다', async () => {
@@ -288,13 +335,37 @@ test('인계 준비 표시가 있는 기능의 대기 항목은 다시 띄우지
   assert.ok('id' in held && 'id' in free)
   mkdirSync(join(repo, '.orch'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ finish: { board: 'board.json' } }))
-  writeFileSync(join(repo, 'board.json'), JSON.stringify({ items: [{ id: 'feat-a', title: '넘길 기능', status: 'wait' }, { id: 'feat-b', title: '남는 기능', status: 'wait' }] }))
-  writeRecord(repo, { version: 1, id: 'ho-20261207000000-abcd', role: 'send', state: 'preparing', issue: '', item: 'feat-a', peer: { id: 'env-b', environment: 'mac-b', coordinator: 'term_b' }, branch: '', commit: '', summary: '', messages: [], updatedAt: '' })
+  writeFileSync(
+    join(repo, 'board.json'),
+    JSON.stringify({
+      items: [
+        { id: 'feat-a', title: '넘길 기능', status: 'wait' },
+        { id: 'feat-b', title: '남는 기능', status: 'wait' },
+      ],
+    }),
+  )
+  writeRecord(repo, {
+    version: 1,
+    id: 'ho-20261207000000-abcd',
+    role: 'send',
+    state: 'preparing',
+    issue: '',
+    item: 'feat-a',
+    peer: { id: 'env-b', environment: 'mac-b', coordinator: 'term_b' },
+    branch: '',
+    commit: '',
+    summary: '',
+    messages: [],
+    updatedAt: '',
+  })
   process.env.ORCH_CAPACITY_FORCE = 'open'
   const notices: string[] = []
   const calls: string[] = []
   await retryLaunchWaits(repo, 'run_a', {
-    notify: (_run: string, kind: string, text: string) => { notices.push(`${kind} ${text}`); return { ok: true as const, id: 'sent' } },
+    notify: (_run: string, kind: string, text: string) => {
+      notices.push(`${kind} ${text}`)
+      return { ok: true as const, id: 'sent' }
+    },
     sleep: async () => {},
     replay: async (row: ReturnType<typeof launchWaits>[number]) => {
       calls.push(row.id)
@@ -303,7 +374,10 @@ test('인계 준비 표시가 있는 기능의 대기 항목은 다시 띄우지
   })
   assert.deepEqual(calls, [free.id], '표시가 없는 기능만 띄운다')
   assert.equal(notices.filter((line) => line.startsWith('LAUNCH-WAIT-HANDOFF ')).length, 1)
-  assert.match(notices.find((line) => line.startsWith('LAUNCH-WAIT-HANDOFF '))!, /feat-a 은 인계 준비 중이라\(ho-20261207000000-abcd\) 다시 띄우지 않았다/)
+  assert.match(
+    notices.find((line) => line.startsWith('LAUNCH-WAIT-HANDOFF '))!,
+    /feat-a 은 인계 준비 중이라\(ho-20261207000000-abcd\) 다시 띄우지 않았다/,
+  )
   assert.deepEqual(launchWaits(repo), [])
 })
 
@@ -351,12 +425,19 @@ test('대기 중 띄우기 실패 알림은 경고 줄 뒤에 묻힌 거부 이�
 
 // 판정 줄 없이 끝난 실행: worker-start 직전 표지가 있으면 그 워크트리의 dispatch 를 worker 목록에서 찾는다
 const interrupted = (worktree: string, extra = '') => ({
-  code: 143, stdout: '', timedOut: false,
+  code: 143,
+  stdout: '',
+  timedOut: false,
   stderr: `STALE-BUNDLE 0.306.0 번들로 실행한다\nOrca 가 워크트리를 알아보기까지 0초 기다렸다\nLAUNCH-START-CALL ${worktree}\n${extra}`,
 })
 const liveRow = (worktree: string, status = 'running') => ({
-  dispatchId: 'ctx_live', taskId: 'task_live', dispatchStatus: status, workerState: 'working',
-  agentTerminalHandle: 'term_live', runId: 'run_a', resource: { worktreeId: `repo::${worktree}`, ownershipState: 'owned' },
+  dispatchId: 'ctx_live',
+  taskId: 'task_live',
+  dispatchStatus: status,
+  workerState: 'working',
+  agentTerminalHandle: 'term_live',
+  runId: 'run_a',
+  resource: { worktreeId: `repo::${worktree}`, ownershipState: 'owned' },
 })
 
 test('worker-start 중 끊긴 실행이라도 그 워크트리에 살아 있는 dispatch 가 있으면 시작됨으로 알리고 종료 코드와 신호를 기록한다', async () => {
@@ -367,7 +448,10 @@ test('worker-start 중 끊긴 실행이라도 그 워크트리에 살아 있는 
   mkdirSync(worktree)
   const notices: string[] = []
   await retryLaunchWaits(repo, 'run_a', {
-    notify: (_run, kind, text) => { notices.push(`${kind} ${text}`); return { ok: true, id: 'sent' } },
+    notify: (_run, kind, text) => {
+      notices.push(`${kind} ${text}`)
+      return { ok: true, id: 'sent' }
+    },
     replay: async () => interrupted(worktree),
     workers: () => ({ ok: true, rows: [liveRow(worktree)] }),
   })
@@ -386,16 +470,16 @@ test('worker-start 중 끊긴 실행이라도 그 워크트리에 살아 있는 
 
 test('worker-start 중 끊긴 실행의 워크트리에 살아 있는 dispatch 가 없거나 목록을 못 읽으면 결과 모름으로 알린다', async () => {
   const worktree = join(root, 'wt-gone')
-  for (const workers of [
-    () => ({ ok: true as const, rows: [liveRow(worktree, 'failed')] }),
-    () => ({ ok: false as const, error: 'Orca 응답 없음' }),
-  ]) {
+  for (const workers of [() => ({ ok: true as const, rows: [liveRow(worktree, 'failed')] }), () => ({ ok: false as const, error: 'Orca 응답 없음' })]) {
     process.env.ORCH_CAPACITY_FORCE = 'cpu'
     await admitLaunch(repo, request('gone'))
     process.env.ORCH_CAPACITY_FORCE = 'open'
     const notices: string[] = []
     await retryLaunchWaits(repo, 'run_a', {
-      notify: (_run, kind, text) => { notices.push(`${kind} ${text}`); return { ok: true, id: 'sent' } },
+      notify: (_run, kind, text) => {
+        notices.push(`${kind} ${text}`)
+        return { ok: true, id: 'sent' }
+      },
       replay: async () => interrupted(worktree),
       workers,
     })
@@ -419,9 +503,15 @@ test('worker-start 를 부르기 전에 멈췄거나, 거부 줄이나 worker-st
     process.env.ORCH_CAPACITY_FORCE = 'open'
     const notices: string[] = []
     await retryLaunchWaits(repo, 'run_a', {
-      notify: (_run, kind) => { notices.push(kind); return { ok: true, id: 'sent' } },
+      notify: (_run, kind) => {
+        notices.push(kind)
+        return { ok: true, id: 'sent' }
+      },
       replay: async () => result,
-      workers: () => { listed++; return { ok: true, rows: [] } },
+      workers: () => {
+        listed++
+        return { ok: true, rows: [] }
+      },
     })
     assert.deepEqual(notices, ['LAUNCH-WAIT-FAILED'])
   }

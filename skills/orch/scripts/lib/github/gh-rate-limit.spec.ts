@@ -4,8 +4,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
-  accountKey, activeMark, exemptFromMark, headerResetAt, headerResource, markUntil, MAX_MARK_MS, mergeMarks, rateLimitApiReset, rateLimitedAt,
-  rateLimitedResult, rateLimitOutput, readMarks, recordMark, UNKNOWN_RESET_MS,
+  accountKey,
+  activeMark,
+  exemptFromMark,
+  headerResetAt,
+  headerResource,
+  markUntil,
+  MAX_MARK_MS,
+  mergeMarks,
+  rateLimitApiReset,
+  rateLimitedAt,
+  rateLimitedResult,
+  rateLimitOutput,
+  readMarks,
+  recordMark,
+  UNKNOWN_RESET_MS,
 } from './gh-rate-limit.ts'
 
 const NOW = Date.parse('2026-12-14T02:03:00Z')

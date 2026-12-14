@@ -91,7 +91,15 @@ beforeEach(() => {
   for (const dir of ['queue', 'specs', 'bin', 'state']) mkdirSync(join(orch, dir), { recursive: true })
   mkdirSync(previews)
   trash = join(tmp, 'trash')
-  writeFileSync(join(repo, 'board.json'), JSON.stringify({ items: [{ id: 'item-done', status: 'done' }, { id: 'item-doing', status: 'doing', details: ['keep-me'] }] }))
+  writeFileSync(
+    join(repo, 'board.json'),
+    JSON.stringify({
+      items: [
+        { id: 'item-done', status: 'done' },
+        { id: 'item-doing', status: 'doing', details: ['keep-me'] },
+      ],
+    }),
+  )
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
@@ -118,11 +126,11 @@ function runScript(args: string[], opts: { env?: NodeJS.ProcessEnv; cwd?: string
   writeFileSync(spec, JSON.stringify({ handoff: opts.github ?? {} }))
   rmSync(ghCalls, { force: true })
   rmSync(join(tmp, 'github-calls.log'), { force: true })
-  const done = spawnSync(
-    process.execPath,
-    ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, ...args],
-    { env: { ...env, ...opts.env, GITHUB_MEMORY: spec, GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.log'), FAKE_GH_CALLS: ghCalls }, cwd: opts.cwd, encoding: 'utf8' },
-  )
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, ...args], {
+    env: { ...env, ...opts.env, GITHUB_MEMORY: spec, GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.log'), FAKE_GH_CALLS: ghCalls },
+    cwd: opts.cwd,
+    encoding: 'utf8',
+  })
   assert.equal(existsSync(ghCalls), false, `포트를 거치지 않은 gh 호출: ${existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : ''}`)
   return { code: done.status, stdout: done.stdout, stderr: done.stderr }
 }
@@ -130,7 +138,12 @@ function runScript(args: string[], opts: { env?: NodeJS.ProcessEnv; cwd?: string
 // 마지막 실행의 포트 호출(`<메서드> <인자>` 줄)
 function portCalls(): string[] {
   const file = join(tmp, 'github-calls.log')
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line).map((line) => portCallLine(JSON.parse(line) as { method: string; args: unknown[] })) : []
+  return existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => line)
+        .map((line) => portCallLine(JSON.parse(line) as { method: string; args: unknown[] }))
+    : []
 }
 
 function clean(args: string[] = [], extra: Record<string, string> = {}, opts: { noBoard?: boolean; github?: HandoffModel } = {}): Result {
@@ -166,10 +179,13 @@ test('띄우기 대기 중인 상대 경로 지시서를 남기고 끝난 요청
   const queued = make('.orch/specs/spec-queued.md', spec('queued', 'item-done'))
   const finished = make('.orch/specs/spec-finished.md', spec('finished', 'item-done'))
   const row = { command: 'launch', cwd: repo, args: [], registeredAt: 1 }
-  make('.orch/queue/launch-wait.json', JSON.stringify([
-    { ...row, id: 'queued', spec: '.orch/specs/spec-queued.md' },
-    { ...row, id: 'finished', spec: finished, outcome: { kind: 'launched', text: 'ok' } },
-  ]))
+  make(
+    '.orch/queue/launch-wait.json',
+    JSON.stringify([
+      { ...row, id: 'queued', spec: '.orch/specs/spec-queued.md' },
+      { ...row, id: 'finished', spec: finished, outcome: { kind: 'launched', text: 'ok' } },
+    ]),
+  )
   const result = ok(['--apply'])
   assert.match(result.stderr, /띄우기 대기열에 있다/)
   assert.ok(existsSync(queued))
@@ -188,7 +204,11 @@ test('띄우기 대기열을 읽지 못하면 지시서를 남긴다', () => {
 function withGitLog(args: string[], extra: Record<string, string> = {}): Result & { gitCalls: string[] } {
   const gitLog = join(tmp, 'git.log')
   const done = ok(args, { GIT: join(bindir, 'git'), FAKE_GIT_LOG: gitLog, ...extra })
-  const gitCalls = existsSync(gitLog) ? readFileSync(gitLog, 'utf8').split('\n').filter((line) => line) : []
+  const gitCalls = existsSync(gitLog)
+    ? readFileSync(gitLog, 'utf8')
+        .split('\n')
+        .filter((line) => line)
+    : []
   return { ...done, gitCalls }
 }
 
@@ -224,7 +244,11 @@ describe('handoff-cleanup', () => {
   test('.omc 가 없는 저장소도 돌고 .omc 를 만들지 않는다', () => {
     make('.orch/queue/q.out', 'QUEUE-DONE\n', 4)
     const finished = make('.orch/specs/spec-finished.md', spec('feat/finished', 'item-done'))
-    const lines = new Set(ok().stdout.split('\n').filter((line) => line))
+    const lines = new Set(
+      ok()
+        .stdout.split('\n')
+        .filter((line) => line),
+    )
     assert.deepEqual(lines, new Set(['후보 .orch/queue/q.out', `지시서를 휴지통으로 옮길 것 ${finished}`]))
     assert.equal(existsSync(join(repo, '.omc')), false)
   })
@@ -352,7 +376,10 @@ describe('handoff-cleanup', () => {
   test('원격 브랜치 조회가 「없음」 말고 다른 이유로 실패하면 지시서를 남긴다', () => {
     const target = make('.orch/specs/spec-finished.md', spec('feat/finished', 'item-done'))
     const r = withGitLog(['--apply'], { FAKE_LS_REMOTE_CODE: '128' })
-    assert.ok(r.gitCalls.some((line) => line.startsWith('ls-remote --exit-code --heads origin feat/finished')), r.gitCalls.join('\n'))
+    assert.ok(
+      r.gitCalls.some((line) => line.startsWith('ls-remote --exit-code --heads origin feat/finished')),
+      r.gitCalls.join('\n'),
+    )
     assert.equal(existsSync(target), true)
   })
 
@@ -389,7 +416,10 @@ describe('handoff-cleanup', () => {
     assert.equal(existsSync(target), true)
     assert.equal(existsSync(join(trash, '.orch/queue/q.out')), true)
     // 지시서마다 판정하지 않는다. 원격 조회도 지시서 줄도 없다
-    assert.deepEqual(r.gitCalls.filter((line) => line.startsWith('ls-remote')), [])
+    assert.deepEqual(
+      r.gitCalls.filter((line) => line.startsWith('ls-remote')),
+      [],
+    )
     assert.doesNotMatch(r.stderr, /지시서를 남긴다/)
   })
 
@@ -397,7 +427,10 @@ describe('handoff-cleanup', () => {
     make('.orch/specs/spec-finished.md', spec('feat/finished', 'item-done'))
     const r = ok(['--apply'], {}, { fails: true })
     assert.match(r.stderr, /열린 PR 을 읽지 못해/)
-    assert.ok(portCalls().some((line) => line.startsWith('pulls.list {"state":"open"')), portCalls().join('\n'))
+    assert.ok(
+      portCalls().some((line) => line.startsWith('pulls.list {"state":"open"')),
+      portCalls().join('\n'),
+    )
     assert.equal(existsSync(join(orch, 'specs/spec-finished.md')), true)
   })
 
@@ -415,7 +448,19 @@ describe('handoff-cleanup', () => {
     ok(['--apply', '--previews', 'previews'])
     assert.equal(existsSync(join(trash, '.orch/old-report')), true)
     assert.equal(existsSync(join(trash, 'previews/old.html')), true)
-    for (const rel of ['.orch/keep-me', '.orch/pinned-note', '.orch/fresh', 'previews/pinned.html', 'previews/pinned-too', 'previews/.keep', '.orch/bin', '.orch/queue', '.orch/specs', '.orch/state', 'board.json']) {
+    for (const rel of [
+      '.orch/keep-me',
+      '.orch/pinned-note',
+      '.orch/fresh',
+      'previews/pinned.html',
+      'previews/pinned-too',
+      'previews/.keep',
+      '.orch/bin',
+      '.orch/queue',
+      '.orch/specs',
+      '.orch/state',
+      'board.json',
+    ]) {
       assert.equal(existsSync(join(repo, rel)), true, rel)
     }
   })
@@ -441,7 +486,12 @@ describe('handoff-cleanup', () => {
     age(join(orch, 'previews', 'old-dir'), 9)
     make('.orch/previews/fresh.html', '<html>', 0)
     age(join(orch, 'previews'), 9)
-    assert.deepEqual(ok().stdout.split('\n').filter((line) => line), ['후보 previews/old-dir', '후보 previews/old.html'])
+    assert.deepEqual(
+      ok()
+        .stdout.split('\n')
+        .filter((line) => line),
+      ['후보 previews/old-dir', '후보 previews/old.html'],
+    )
     ok(['--apply'])
     assert.equal(existsSync(join(trash, 'previews/old.html')), true)
     assert.equal(existsSync(join(trash, 'previews/old-dir/body.md')), true)
@@ -451,9 +501,24 @@ describe('handoff-cleanup', () => {
   test('아직 쓰거나 막 닫힌 승인 카드의 미리보기는 기한이 지나도 남기고 승인 파일을 읽지 못하면 미리보기를 보지 않는다', () => {
     const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
     const card = (version: number, id: string, state: string, preview: string, closed: boolean, closedMin = 120) => ({
-      id, version, kind: 'post', title: id, state, run: 'run-1', terminal: null, preview: { path: preview, sha256: 'x' },
-      item: null, step: null, then: null, real: null, command: null, createdAt: at(600), closedAt: closed ? at(closedMin) : null,
-      press: null, note: null, reason: null,
+      id,
+      version,
+      kind: 'post',
+      title: id,
+      state,
+      run: 'run-1',
+      terminal: null,
+      preview: { path: preview, sha256: 'x' },
+      item: null,
+      step: null,
+      then: null,
+      real: null,
+      command: null,
+      createdAt: at(600),
+      closedAt: closed ? at(closedMin) : null,
+      press: null,
+      note: null,
+      reason: null,
     })
     const open = make('.orch/previews/item-open/body.md', '본문', 5)
     const pressed = make('.orch/previews/item-pressed/body.md', '본문', 5)
@@ -472,7 +537,12 @@ describe('handoff-cleanup', () => {
       card(6, 'item-nested', 'open', nestedOpen, false),
     ]
     make('.orch/state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
-    assert.deepEqual(ok().stdout.split('\n').filter((line) => line), ['후보 previews/item-used', '후보 previews/report.html'])
+    assert.deepEqual(
+      ok()
+        .stdout.split('\n')
+        .filter((line) => line),
+      ['후보 previews/item-used', '후보 previews/report.html'],
+    )
     writeFileSync(join(orch, 'state', 'approvals.json'), '{')
     const broken = ok()
     assert.equal(broken.stdout, '')
@@ -483,9 +553,24 @@ describe('handoff-cleanup', () => {
   const pressedCard = (version: number, id: string, state: string, preview: string, pressedDays: number) => {
     const at = new Date(Date.now() - pressedDays * DAY * 1000).toISOString()
     return {
-      id, version, kind: 'post', title: `${id} 제목`, state, run: 'run-1', terminal: null, preview: { path: preview, sha256: 'x' },
-      item: null, step: null, then: null, real: null, command: null, createdAt: at, closedAt: at,
-      press: { action: state === 'revise' ? 'revise' : 'approve', terminal: null, origin: 'human', at, nonce: 'n' }, note: null, reason: null,
+      id,
+      version,
+      kind: 'post',
+      title: `${id} 제목`,
+      state,
+      run: 'run-1',
+      terminal: null,
+      preview: { path: preview, sha256: 'x' },
+      item: null,
+      step: null,
+      then: null,
+      real: null,
+      command: null,
+      createdAt: at,
+      closedAt: at,
+      press: { action: state === 'revise' ? 'revise' : 'approve', terminal: null, origin: 'human', at, nonce: 'n' },
+      note: null,
+      reason: null,
     }
   }
 
@@ -495,7 +580,10 @@ describe('handoff-cleanup', () => {
     const live = make('.orch/previews/item-doing-x/deck.html', '<p>', 4)
     for (const name of ['item-done', 'keep-me', 'item-doing-x']) age(join(orch, 'previews', name), 4)
     const dry = ok(['--run', 'A'])
-    assert.deepEqual(dry.stdout.split('\n').filter((line) => line), ['후보 previews/item-done', '후보 previews/keep-me'])
+    assert.deepEqual(
+      dry.stdout.split('\n').filter((line) => line),
+      ['후보 previews/item-done', '후보 previews/keep-me'],
+    )
     assert.match(dry.stderr, /남긴다 previews\/item-doing-x: 보드 항목 item-doing 가 아직 끝나지 않았다/)
     ok(['--apply', '--run', 'A'])
     assert.equal(existsSync(join(trash, 'previews/item-done/deck.html')), true)
@@ -509,15 +597,25 @@ describe('handoff-cleanup', () => {
     const young = make('.orch/previews/item-young/body.md', '본문', 0)
     const entries = [pressedCard(1, 'item-old', 'approved', old, 4), pressedCard(2, 'item-young', 'revise', young, 2)]
     make('.orch/state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
-    const states = () => (JSON.parse(readFileSync(join(orch, 'state', 'approvals.json'), 'utf8')).entries as { id: string; state: string; reason: string | null }[]).map((e) => [e.id, e.state, e.reason])
+    const states = () =>
+      (JSON.parse(readFileSync(join(orch, 'state', 'approvals.json'), 'utf8')).entries as { id: string; state: string; reason: string | null }[]).map((e) => [e.id, e.state, e.reason])
     const dry = ok()
-    assert.deepEqual(dry.stdout.split('\n').filter((line) => line), ['후보 previews/item-old', 'APPROVAL-EXPIRED item-old run-1 item-old 제목'])
-    assert.deepEqual(states(), [['item-old', 'approved', null], ['item-young', 'revise', null]])
+    assert.deepEqual(
+      dry.stdout.split('\n').filter((line) => line),
+      ['후보 previews/item-old', 'APPROVAL-EXPIRED item-old run-1 item-old 제목'],
+    )
+    assert.deepEqual(states(), [
+      ['item-old', 'approved', null],
+      ['item-young', 'revise', null],
+    ])
     const applied = ok(['--apply'])
     assert.match(applied.stdout, /^APPROVAL-EXPIRED item-old run-1 item-old 제목$/m)
     assert.equal(existsSync(join(trash, 'previews/item-old/body.md')), true)
     assert.equal(existsSync(young), true)
-    assert.deepEqual(states(), [['item-old', 'cancelled', 'expired'], ['item-young', 'revise', null]])
+    assert.deepEqual(states(), [
+      ['item-old', 'cancelled', 'expired'],
+      ['item-young', 'revise', null],
+    ])
     assert.doesNotMatch(ok(['--apply']).stdout, /APPROVAL-EXPIRED/)
   })
 
@@ -554,8 +652,7 @@ describe('handoff-cleanup', () => {
   })
 
   test('관리 폴더 안의 오래된 csv 는 남기고 일반 폴더의 csv 는 옮긴다', () => {
-    const protectedFiles = ['study', 'feedback', 'state', 'hooks', 'queue', 'specs', 'bin', 'data'].map((name) =>
-      make(`.orch/${name}/old.csv`, '후보 데이터', 9))
+    const protectedFiles = ['study', 'feedback', 'state', 'hooks', 'queue', 'specs', 'bin', 'data'].map((name) => make(`.orch/${name}/old.csv`, '후보 데이터', 9))
     const ordinary = make('.orch/scratch/study/old.csv', '추출 데이터', 9)
     const dry = ok(['--folder-days', '100'])
     assert.match(dry.stdout, /후보 \.orch\/scratch\/study\/old.csv/)
@@ -568,7 +665,12 @@ describe('handoff-cleanup', () => {
   test('옮길 폴더 안의 파일은 따로 세지 않고 폴더만 한 번 낸다', () => {
     make('previews/old-dir/data.csv', 'a,b\n', 5)
     age(join(previews, 'old-dir'), 5)
-    assert.deepEqual(ok(['--previews', 'previews']).stdout.split('\n').filter((line) => line), ['후보 previews/old-dir'])
+    assert.deepEqual(
+      ok(['--previews', 'previews'])
+        .stdout.split('\n')
+        .filter((line) => line),
+      ['후보 previews/old-dir'],
+    )
   })
 
   test('휴지통에 같은 이름이 있으면 덮어쓰지 않고 번호를 붙인다', () => {
@@ -604,7 +706,9 @@ describe('handoff-cleanup', () => {
     make('.orch/queue/q.out', 'QUEUE-DONE\n', 4)
     const finished = make('.orch/specs/spec-finished.md', spec('feat/finished', 'item-done'))
     make('.orch/zz/raw.csv', 'a,b\n', 2)
-    const lines = ok(['--folder-days', '100']).stdout.split('\n').filter((line) => line)
+    const lines = ok(['--folder-days', '100'])
+      .stdout.split('\n')
+      .filter((line) => line)
     assert.deepEqual(lines, ['후보 .orch/raw.csv', '후보 .orch/queue/q.out', `지시서를 휴지통으로 옮길 것 ${finished}`, '후보 .orch/zz/raw.csv'])
   })
 
@@ -637,7 +741,12 @@ describe('handoff-cleanup', () => {
 
   test('ORCH_DIR 이 orch 작업 폴더를 옮긴다', () => {
     make('work/orch/queue/q.out', 'QUEUE-DONE\n', 4)
-    assert.deepEqual(ok([], { ORCH_DIR: 'work/orch' }).stdout.split('\n').filter((line) => line), ['후보 orch/queue/q.out'])
+    assert.deepEqual(
+      ok([], { ORCH_DIR: 'work/orch' })
+        .stdout.split('\n')
+        .filter((line) => line),
+      ['후보 orch/queue/q.out'],
+    )
   })
 
   test('설정 파일의 모르는 키는 사용법 오류다', () => {
@@ -749,7 +858,10 @@ describe('handoff-cleanup', () => {
       assert.equal(existsSync(join(trash, 'handoff/pr-77/body.md')), true)
       assert.equal(existsSync(join(repo, '.orch/handoff')), false, '옛 폴더를 지운다')
       const record = JSON.parse(readFileSync(join(repo, '.orch/state/from-workers-moves.json'), 'utf8')) as { moves: { from: string; to: string }[] }
-      assert.deepEqual(record.moves.map(({ from }) => from), [closed, live])
+      assert.deepEqual(
+        record.moves.map(({ from }) => from),
+        [closed, live],
+      )
       make('.orch/handoff/pending/late/x.md', '늦게 온 파일')
       const again = ok(['--apply'], { ORCH_OUTPUT: 'short' }, { states })
       assert.match(again.stdout, /^LEGACY-HANDOFF-REAPPEARED$/m)
@@ -765,7 +877,11 @@ describe('handoff-cleanup', () => {
       const states = { '77': 'CLOSED', '78': 'OPEN', '79': 'MERGED', '777': 'OPEN' }
       const r = ok(['--apply'], {}, { states })
       assert.match(r.stdout, /옮김 \.orch\/from-workers\/pr-77/)
-      for (const n of ['77', '78', '79', '777']) assert.ok(portCalls().some((line) => line.startsWith(`pulls.viewJson ${n} state `)), `PR ${n} 의 상태를 읽는다`)
+      for (const n of ['77', '78', '79', '777'])
+        assert.ok(
+          portCalls().some((line) => line.startsWith(`pulls.viewJson ${n} state `)),
+          `PR ${n} 의 상태를 읽는다`,
+        )
       assert.equal(existsSync(closed), false)
       assert.equal(existsSync(join(trash, '.orch/from-workers/pr-77/body.md')), true)
       assert.equal(existsSync(merged), false)
@@ -810,7 +926,8 @@ describe('handoff-cleanup', () => {
     test('Run 없는 조회가 거절되어도 살아 있는 지시서는 남기고 끝난 것은 옮긴다', () => {
       const { mine, theirs, runTasks } = twoRuns()
       const r = ok(['--apply'], {
-        FAKE_RUN_REQUIRED: '1', FAKE_RUN_TASKS: runTasks,
+        FAKE_RUN_REQUIRED: '1',
+        FAKE_RUN_TASKS: runTasks,
         FAKE_WORKERS: JSON.stringify([{ runId: 'A', taskId: 't1', dispatchStatus: 'running' }]),
       })
       assert.equal(existsSync(mine), true)

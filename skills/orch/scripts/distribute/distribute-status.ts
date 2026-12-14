@@ -22,7 +22,9 @@ export function main(argv: string[]): number {
     process.stderr.write(`${(e as Error).message}\n${USAGE}\n`)
     return 2
   }
-  const out = (line: string) => { process.stdout.write(line + '\n') }
+  const out = (line: string) => {
+    process.stdout.write(line + '\n')
+  }
   if (values.help) {
     out(USAGE)
     return 0

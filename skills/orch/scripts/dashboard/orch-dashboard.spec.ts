@@ -20,30 +20,61 @@ beforeEach(() => {
   writeFileSync(join(dir, 'bin', 'gh'), `#!/bin/sh\ntouch ${JSON.stringify(join(dir, 'gh-called'))}\nexit 1\n`)
   chmodSync(join(dir, 'bin', 'gh'), 0o755)
 })
-afterEach(() => { for (const c of children) c.kill('SIGKILL'); rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => {
+  for (const c of children) c.kill('SIGKILL')
+  rmSync(dir, { recursive: true, force: true })
+})
 
 function freePort(): Promise<number> {
-  return new Promise(res => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = (s.address() as { port: number }).port; s.close(() => res(p)) }) })
+  return new Promise((res) => {
+    const s = createServer()
+    s.listen(0, '127.0.0.1', () => {
+      const p = (s.address() as { port: number }).port
+      s.close(() => res(p))
+    })
+  })
 }
 function start(port: number, clock?: string): { child: ChildProcess; line: Promise<string>; exit: Promise<{ code: number | null; stderr: string }> } {
-  const env = { ...process.env, PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH}`, HOME: join(dir, 'home'), ORCH_DASHBOARD_REPOS: join(dir, 'repo'), GIT_CEILING_DIRECTORIES: dir,
-    ORCA_CLAUDE_PROFILES: join(dir, 'p'), ORCA_CODEX_ACCOUNTS: join(dir, 'c'), GROK_HOME: join(dir, 'g') }
-  delete env.ORCH_DIR; delete env.CLAUDE_CONFIG_DIR; delete env.CODEX_HOME
+  const env = {
+    ...process.env,
+    PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH}`,
+    HOME: join(dir, 'home'),
+    ORCH_DASHBOARD_REPOS: join(dir, 'repo'),
+    GIT_CEILING_DIRECTORIES: dir,
+    ORCA_CLAUDE_PROFILES: join(dir, 'p'),
+    ORCA_CODEX_ACCOUNTS: join(dir, 'c'),
+    GROK_HOME: join(dir, 'g'),
+  }
+  delete env.ORCH_DIR
+  delete env.CLAUDE_CONFIG_DIR
+  delete env.CODEX_HOME
   const child = spawn(process.execPath, [...(clock ? ['--import', clock] : []), SCRIPT, '--port', String(port)], { cwd: join(dir, 'repo'), env })
   children.push(child)
-  let out = '', err = ''
-  const line = new Promise<string>(res => child.stdout!.on('data', d => { out += d; if (out.includes('\n')) res(out.trim()) }))
-  child.stderr!.on('data', d => { err += d })
-  const exit = new Promise<{ code: number | null; stderr: string }>(res => child.on('exit', code => res({ code, stderr: err })))
+  let out = '',
+    err = ''
+  const line = new Promise<string>((res) =>
+    child.stdout!.on('data', (d) => {
+      out += d
+      if (out.includes('\n')) res(out.trim())
+    }),
+  )
+  child.stderr!.on('data', (d) => {
+    err += d
+  })
+  const exit = new Promise<{ code: number | null; stderr: string }>((res) => child.on('exit', (code) => res({ code, stderr: err })))
   return { child, line, exit }
 }
 function call(port: number, path: string, opts: { method?: string; host?: string; address?: string } = {}): Promise<{ status: number; body: string; readAt?: string; reading: boolean }> {
   return new Promise((res, rej) => {
-    const req = request({ host: opts.address ?? '127.0.0.1', port, path, method: opts.method ?? 'GET', headers: { host: opts.host ?? `127.0.0.1:${port}` } }, r => {
-      let body = ''; r.on('data', d => { body += d }); r.on('end', () => res({ status: r.statusCode!, body, readAt: r.headers['x-orch-read-at'] as string | undefined,
-        reading: r.headers['x-orch-tasks-reading'] === '1' }))
+    const req = request({ host: opts.address ?? '127.0.0.1', port, path, method: opts.method ?? 'GET', headers: { host: opts.host ?? `127.0.0.1:${port}` } }, (r) => {
+      let body = ''
+      r.on('data', (d) => {
+        body += d
+      })
+      r.on('end', () => res({ status: r.statusCode!, body, readAt: r.headers['x-orch-read-at'] as string | undefined, reading: r.headers['x-orch-tasks-reading'] === '1' }))
     })
-    req.on('error', rej); req.end()
+    req.on('error', rej)
+    req.end()
   })
 }
 
@@ -81,8 +112,15 @@ test('127.0.0.1 에 주소 한 줄을 내고 GET 과 HEAD 를 받으며 잘못�
 
 function record(pr: number, title?: string) {
   const ended = new Date(Date.now() - 60_000).toISOString()
-  return { pr, repo: 'example/repo', branch: `topic/${pr}`, pr_title: title, outcome: 'merged', merged_at: ended,
-    dispatches: [{ dispatch: `done-${pr}`, at: ended, agent: 'claude', model: 'claude-opus-5-5', opened_pr: true }] }
+  return {
+    pr,
+    repo: 'example/repo',
+    branch: `topic/${pr}`,
+    pr_title: title,
+    outcome: 'merged',
+    merged_at: ended,
+    dispatches: [{ dispatch: `done-${pr}`, at: ended, agent: 'claude', model: 'claude-opus-5-5', opened_pr: true }],
+  }
 }
 
 test('서로 다른 API가 읽은 시각과 기록을 공유하고 30초가 지나면 새 기록을 읽는다', async () => {
@@ -90,9 +128,12 @@ test('서로 다른 API가 읽은 시각과 기록을 공유하고 30초가 지�
   const offset = join(dir, 'offset')
   writeFileSync(offset, '0')
   const clock = join(dir, 'clock.mjs')
-  writeFileSync(clock, `import { readFileSync } from 'node:fs'
+  writeFileSync(
+    clock,
+    `import { readFileSync } from 'node:fs'
 const now = Date.now
-Date.now = () => now() + Number(readFileSync(${JSON.stringify(offset)}, 'utf8'))`)
+Date.now = () => now() + Number(readFileSync(${JSON.stringify(offset)}, 'utf8'))`,
+  )
   const s = start(port, clock)
   await s.line
   const first = await call(port, '/api/repos')
@@ -110,7 +151,7 @@ Date.now = () => now() + Number(readFileSync(${JSON.stringify(offset)}, 'utf8'))
 
 test('기록과 지시서의 제목을 먼저 보이고 GitHub 제목은 한 번 조회해 다음 응답에 채운다', async () => {
   const state = join(dir, 'repo', '.orch', 'state')
-  writeFileSync(join(state, 'routing-log.jsonl'), [record(1, '기록에 남은 제목'), record(2), record(3)].map(row => JSON.stringify(row)).join('\n'))
+  writeFileSync(join(state, 'routing-log.jsonl'), [record(1, '기록에 남은 제목'), record(2), record(3)].map((row) => JSON.stringify(row)).join('\n'))
   mkdirSync(join(state, 'launched-workers'))
   const spec = join(dir, 'spec.md')
   writeFileSync(spec, '# 지시서 제목\n')
@@ -119,11 +160,13 @@ test('기록과 지시서의 제목을 먼저 보이고 GitHub 제목은 한 번
     writeFileSync(join(state, 'launched-workers', `${launch.dispatch}.json`), JSON.stringify(launch))
     return { ...launch, at: new Date().toISOString() }
   })
-  writeFileSync(join(state, 'launch-history.jsonl'), active.map(row => JSON.stringify(row)).join('\n'))
+  writeFileSync(join(state, 'launch-history.jsonl'), active.map((row) => JSON.stringify(row)).join('\n'))
   const calls = join(dir, 'queries')
   const repoLookups = join(dir, 'repo-lookups')
   const gh = join(dir, 'bin', 'gh')
-  writeFileSync(gh, `#!${process.execPath}
+  writeFileSync(
+    gh,
+    `#!${process.execPath}
 const { appendFileSync } = require('node:fs')
 if (process.argv[2] === 'repo' && process.argv[3] === 'view') {
   appendFileSync(${JSON.stringify(repoLookups)}, 'repo\\n')
@@ -139,7 +182,8 @@ const repository = Object.fromEntries(entries.map(([, done, active]) => done
   ? [done, { number: 2, title: '조회한 옛 PR' }]
   : [active, { nodes: [{ number: 9, title: '열린 PR' }] }]))
 console.log(JSON.stringify({ data: { repository } }))
-`)
+`,
+  )
   const port = await freePort()
   const s = start(port)
   await s.line
@@ -152,7 +196,9 @@ console.log(JSON.stringify({ data: { repository } }))
   assert.equal(final.body, concurrent.body)
   const [group] = JSON.parse(final.body)
   assert.deepEqual(Object.fromEntries(group.done.map((t: any) => [t.pr, t.title])), {
-    1: '기록에 남은 제목', 2: '조회한 옛 PR', 3: 'topic/3',
+    1: '기록에 남은 제목',
+    2: '조회한 옛 PR',
+    3: 'topic/3',
   })
   assert.deepEqual(Object.fromEntries(group.active.map((t: any) => [t.key, [t.title, t.branch, t.pr]])), {
     'active-0': ['열린 PR', 'topic/open', 9],
@@ -176,12 +222,20 @@ test('완료 작업과 진행 중 작업을 먼저 돌려주고 다음 요청에
   writeFileSync(join(state, 'launched-workers', 'live.json'), JSON.stringify(launch))
   writeFileSync(join(state, 'launch-history.jsonl'), JSON.stringify(launch) + '\n')
   writeFileSync(join(state, 'routing-log.jsonl'), JSON.stringify(record(1, '완료 작업')) + '\n')
-  for (const [checkout, input] of [[repo, 200], [launch.worktree, 300]] as const) {
+  for (const [checkout, input] of [
+    [repo, 200],
+    [launch.worktree, 300],
+  ] as const) {
     const project = join(dir, 'home', '.claude', 'projects', claudeProjectName(checkout))
     mkdirSync(project, { recursive: true })
-    writeFileSync(join(project, 'session.jsonl'), JSON.stringify({ type: 'assistant', timestamp: at,
-      message: { id: 'turn', model: launch.model, usage: { input_tokens: input },
-        content: [{ type: 'tool_use', input: { command: 'orca orchestration check' } }] } }) + '\n')
+    writeFileSync(
+      join(project, 'session.jsonl'),
+      JSON.stringify({
+        type: 'assistant',
+        timestamp: at,
+        message: { id: 'turn', model: launch.model, usage: { input_tokens: input }, content: [{ type: 'tool_use', input: { command: 'orca orchestration check' } }] },
+      }) + '\n',
+    )
   }
   const port = await freePort()
   const s = start(port)
@@ -204,8 +258,13 @@ test('완료 작업과 진행 중 작업을 먼저 돌려주고 다음 요청에
 })
 
 test('이 맥의 다른 인터페이스 주소로는 접속되지 않는다', async (t) => {
-  const lan = Object.values(networkInterfaces()).flat().find(i => i && i.family === 'IPv4' && !i.internal)
-  if (!lan) { t.skip('이 맥에 루프백 밖 IPv4 주소가 없다'); return }
+  const lan = Object.values(networkInterfaces())
+    .flat()
+    .find((i) => i && i.family === 'IPv4' && !i.internal)
+  if (!lan) {
+    t.skip('이 맥에 루프백 밖 IPv4 주소가 없다')
+    return
+  }
   const port = await freePort()
   const s = start(port)
   await s.line
@@ -216,21 +275,25 @@ test('이 맥의 다른 인터페이스 주소로는 접속되지 않는다', as
 
 test('포트가 이미 쓰이면 다른 포트를 고르지 않고 DASHBOARD-PORT-BUSY 와 --port 안내를 내고 1 로 끝난다', async () => {
   const busy = createServer()
-  await new Promise<void>(res => busy.listen(0, '127.0.0.1', () => res()))
+  await new Promise<void>((res) => busy.listen(0, '127.0.0.1', () => res()))
   const port = (busy.address() as { port: number }).port
   try {
     const got = await start(port).exit
     assert.equal(got.code, 1)
     assert.match(got.stderr, new RegExp(`DASHBOARD-PORT-BUSY ${port}`))
     assert.match(got.stderr, /--port/)
-  } finally { busy.close() }
+  } finally {
+    busy.close()
+  }
 })
 
 test('제목 조회가 2초를 넘겨도 작업 목록의 재조회가 이어지고 조회가 끝나면 멈춘다', async () => {
   writeFileSync(join(dir, 'repo', '.orch', 'state', 'routing-log.jsonl'), JSON.stringify(record(2)))
   const release = join(dir, 'release')
   const gh = join(dir, 'bin', 'gh')
-  writeFileSync(gh, `#!${process.execPath}
+  writeFileSync(
+    gh,
+    `#!${process.execPath}
 const { existsSync } = require('node:fs')
 const timer = setInterval(() => {
   if (!existsSync(${JSON.stringify(release)})) return
@@ -239,7 +302,8 @@ const timer = setInterval(() => {
     ? { url: 'https://git.example.test/example/repo' }
     : { data: { repository: { p0: { number: 2, title: '늦게 도착한 제목' } } } }))
 }, 10)
-`)
+`,
+  )
   const port = await freePort()
   const s = start(port)
   await s.line

@@ -163,10 +163,7 @@ function removeWorktree(state: State, args: string[] = [], opts: { hookWait?: nu
   const runEnv = { ...env, GITHUB_MEMORY: spec, GITHUB_MEMORY_CALLS: calls, FAKE_GH_CALLS: ghCalls }
   if (opts.hookWait !== undefined) runEnv.ORCH_HOOK_WAIT = String(opts.hookWait)
   const node = [process.execPath, '--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, wt, ...args]
-  const command =
-    opts.launch === 'bash'
-      ? ['bash', '-c', 'exec "$@"', 'remove-worktree', ...node]
-      : node
+  const command = opts.launch === 'bash' ? ['bash', '-c', 'exec "$@"', 'remove-worktree', ...node] : node
   const done = spawnSync(command[0], command.slice(1), { env: runEnv, encoding: 'utf8' })
   assert.equal(existsSync(ghCalls), false, `포트를 거치지 않은 gh 호출: ${existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : ''}`)
   const after = JSON.parse(readFileSync(stateFile, 'utf8')) as { slept: number; closed?: string[] }
@@ -246,7 +243,9 @@ describe('작업 디렉터리를 쥔 프로세스 대기', () => {
 describe('Orca 기본 셸', () => {
   const shell = (handle = 'term_1') => ({ handle, worktreePath: wt, title: 'Terminal 1' })
   // 이 워크트리에서 일하고 끝난 worker 의 행. 그 worker 의 터미널(term_w)은 이미 닫혔고 Orca 가 기본 셸(term_1)을 다시 띄웠다
-  const done = () => [{ dispatchId: 'ctx_w', dispatchStatus: 'completed', agentTerminalHandle: 'term_w', resource: { worktreeId: `repo-id::${wt}`, terminalHandle: 'term_w', ownershipState: 'owned' } }]
+  const done = () => [
+    { dispatchId: 'ctx_w', dispatchStatus: 'completed', agentTerminalHandle: 'term_w', resource: { worktreeId: `repo-id::${wt}`, terminalHandle: 'term_w', ownershipState: 'owned' } },
+  ]
 
   test('끝난 worker 의 워크트리를 자식 없는 로그인 셸만 쥐었으면 그 터미널을 닫고 지운다', () => {
     const r = removeWorktree({ procs: [proc(42, '-zsh', { terminal: 'term_1' })], terminals: [shell()], workers: done() })
@@ -348,7 +347,13 @@ describe('짧은 출력', () => {
       const r = removeWorktree({})
       assert.equal(r.code, 0, r.out)
       assert.match(r.stdout, new RegExp(`^REMOVED ${wt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'))
-      assert.ok(r.stdout.split('\n').filter(Boolean).every((l) => /^[A-Z]/.test(l)), r.stdout)
+      assert.ok(
+        r.stdout
+          .split('\n')
+          .filter(Boolean)
+          .every((l) => /^[A-Z]/.test(l)),
+        r.stdout,
+      )
       const again = removeWorktree({})
       assert.equal(again.code, 1, again.out)
       assert.equal(again.stdout, `ABSENT ${wt}\n`)
@@ -501,7 +506,10 @@ describe('detached 워크트리의 브랜치', () => {
     const r = removeWorktree(merged, ['--delete-branch'])
     assert.equal(r.code, 0, r.out)
     has(r.out, 'deleted branch review/pr-7')
-    assert.ok(r.portCalls.some((line) => line.startsWith('pulls.viewJson 7 state,headRefOid ')), `PR 7 의 상태를 포트로 읽는다:\n${r.portCalls.join('\n')}`)
+    assert.ok(
+      r.portCalls.some((line) => line.startsWith('pulls.viewJson 7 state,headRefOid ')),
+      `PR 7 의 상태를 포트로 읽는다:\n${r.portCalls.join('\n')}`,
+    )
     assert.equal(branchExists('review/pr-7'), false)
   })
 
@@ -526,7 +534,10 @@ describe('detached 워크트리의 브랜치', () => {
     detachToPrHead()
     const r = removeWorktree({}, ['--delete-branch'])
     has(r.out, '브랜치 남김 review/pr-7: PR 을 읽지 못했다')
-    assert.ok(r.portCalls.some((line) => line.startsWith('pulls.viewJson 7 state,headRefOid ')), r.portCalls.join('\n'))
+    assert.ok(
+      r.portCalls.some((line) => line.startsWith('pulls.viewJson 7 state,headRefOid ')),
+      r.portCalls.join('\n'),
+    )
     assert.equal(branchExists('review/pr-7'), true)
   })
 
@@ -631,5 +642,4 @@ describe('Docker 자원', () => {
   })
 })
 
-describe('옛 경로', () => {
-})
+describe('옛 경로', () => {})

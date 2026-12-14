@@ -3,13 +3,23 @@ import { isWorkerReportStep } from './board-details.ts'
 import { lostWorkers, LIVE_STATUSES, LOST_WORKER_STATES, type Json } from './lost-workers.ts'
 export type WorkerRole = 'impl' | 'follow' | 'review' | 'verify'
 export type WorkerRow = {
-  role: WorkerRole; dispatch: string | null; worktree: string; branch: string | null
-  pr: number | null; stages?: string; 'feature-steps'?: string; 'pr-row'?: string; 'pr-row-lost'?: boolean; 'feature-report'?: 'pending' | 'done'; status: 'working' | 'done' | 'lost'; at: string; endedAt: string | null
+  role: WorkerRole
+  dispatch: string | null
+  worktree: string
+  branch: string | null
+  pr: number | null
+  stages?: string
+  'feature-steps'?: string
+  'pr-row'?: string
+  'pr-row-lost'?: boolean
+  'feature-report'?: 'pending' | 'done'
+  status: 'working' | 'done' | 'lost'
+  at: string
+  endedAt: string | null
 }
 
 export function boardWorkerRows(item: Record<string, unknown>): WorkerRow[] {
-  return Array.isArray(item.workers) ? item.workers.filter((row): row is WorkerRow =>
-    row !== null && typeof row === 'object' && !Array.isArray(row) && typeof row.worktree === 'string') : []
+  return Array.isArray(item.workers) ? item.workers.filter((row): row is WorkerRow => row !== null && typeof row === 'object' && !Array.isArray(row) && typeof row.worktree === 'string') : []
 }
 
 export function hasWorkRows(item: Record<string, unknown>): boolean | null {
@@ -17,17 +27,20 @@ export function hasWorkRows(item: Record<string, unknown>): boolean | null {
 }
 
 export function rowsReviewPr(item: Record<string, unknown>): number | null {
-  const pr = boardWorkerRows(item).filter((row) => row.role === 'review' || row.role === 'verify').sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? ''))).at(-1)?.pr
+  const pr = boardWorkerRows(item)
+    .filter((row) => row.role === 'review' || row.role === 'verify')
+    .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')))
+    .at(-1)?.pr
   return typeof pr === 'number' && Number.isInteger(pr) && pr > 0 ? pr : null
 }
 
 // 끊김으로 적힌 줄의 dispatch. 틱마다 Orca 행을 다시 보고 되살릴지 정하는 대상이다
 export function lostDispatches(items: Record<string, unknown>[]): Set<string> {
-  return new Set(items.flatMap((item) => boardWorkerRows(item).flatMap((row) => row.status === 'lost' && typeof row.dispatch === 'string' && row.dispatch.trim() ? [row.dispatch] : [])))
+  return new Set(items.flatMap((item) => boardWorkerRows(item).flatMap((row) => (row.status === 'lost' && typeof row.dispatch === 'string' && row.dispatch.trim() ? [row.dispatch] : []))))
 }
 
 export function workingDispatches(items: Record<string, unknown>[]): Set<string> {
-  return new Set(items.flatMap((item) => boardWorkerRows(item).flatMap((row) => row.status === 'working' && typeof row.dispatch === 'string' && row.dispatch.trim() ? [row.dispatch] : [])))
+  return new Set(items.flatMap((item) => boardWorkerRows(item).flatMap((row) => (row.status === 'working' && typeof row.dispatch === 'string' && row.dispatch.trim() ? [row.dispatch] : []))))
 }
 
 // 같은 Task 와 같은 워크트리에서 그 dispatch 보다 새로 뜬 dispatch. worker-list 는 Run 마다 최신 dispatch 를 먼저 낸다.
@@ -56,8 +69,8 @@ function ownEnds(rows: Json[], reported: ReadonlySet<string>, watched: ReadonlyS
     const id = String(row.dispatchId ?? '')
     if (!watched.has(id)) continue
     if (reported.has(id) || row.projection?.outcome === 'succeeded') ends[id] = 'done'
-    else if (['failed', 'abandoned', 'completed'].includes(row.dispatchStatus) ||
-      LOST_WORKER_STATES.has(row.workerState) || ['cancelled', 'failed'].includes(row.projection?.outcome)) ends[id] = 'lost'
+    else if (['failed', 'abandoned', 'completed'].includes(row.dispatchStatus) || LOST_WORKER_STATES.has(row.workerState) || ['cancelled', 'failed'].includes(row.projection?.outcome))
+      ends[id] = 'lost'
   }
   for (const [id] of lostWorkers(rows, new Set(watched))) if (ends[id] !== 'done') ends[id] = 'lost'
   for (const id of reported) if (watched.has(id)) ends[id] = 'done'
@@ -92,7 +105,7 @@ export function workerRevivals(rows: Json[], reported: ReadonlySet<string>, lost
   const status = new Map(rows.filter((row) => judged.has(String(row.dispatchId ?? ''))).map((row) => [String(row.dispatchId), String(row.dispatchStatus)]))
   const revivals: Record<string, Revival> = {}
   for (const id of lost) {
-    const target = reported.has(id) ? id : newer.get(id) ?? id
+    const target = reported.has(id) ? id : (newer.get(id) ?? id)
     if (ends[target] === 'done') revivals[id] = 'done'
     else if (ends[target] === undefined && LIVE_STATUSES.has(status.get(target) ?? '')) revivals[id] = 'working'
   }
@@ -133,8 +146,11 @@ export function supersededOnWorktree(items: Record<string, unknown>[]): Set<Work
 // 이런 항목의 끊김 줄은 자동으로 접지 않고 worker-dismiss 도 거절한다. 끝낸 단계(done 이 true 인 단계)는 기다리지 않는 것으로 본다
 export function awaitsWorkerReport(item: Record<string, unknown>): boolean {
   if (item.status === 'done' || !Array.isArray(item.details)) return false
-  return item.details.some((detail: unknown) => typeof detail === 'string' ? isWorkerReportStep(detail)
-    : detail !== null && typeof detail === 'object' && (detail as { done?: unknown }).done !== true && isWorkerReportStep(String((detail as { text?: unknown }).text ?? '')))
+  return item.details.some((detail: unknown) =>
+    typeof detail === 'string'
+      ? isWorkerReportStep(detail)
+      : detail !== null && typeof detail === 'object' && (detail as { done?: unknown }).done !== true && isWorkerReportStep(String((detail as { text?: unknown }).text ?? '')),
+  )
 }
 
 // 끊김 줄을 끝남으로 접으면 그 끝남이 성공 보고로 세어지는지. 이런 줄은 자동으로 접지 않고 worker-dismiss 도 거절한다.

@@ -6,7 +6,6 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { baseEnv, git, PLAN_NUMBER, run, tempDir, write } from './helpers.ts'
 
-
 function setup() {
   const root = tempDir('plan-number-')
   const bin = join(root, 'bin')
@@ -25,7 +24,11 @@ function setup() {
   git(repo, 'config', 'user.email', 't@example.com')
   git(repo, 'config', 'user.name', 't')
   const c = {
-    root, bin, heads, repo, env,
+    root,
+    bin,
+    heads,
+    repo,
+    env,
     commit(rel: string, message: string) {
       write(join(repo, rel), '{}')
       git(repo, 'add', '-A')

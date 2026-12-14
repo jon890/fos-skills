@@ -25,14 +25,20 @@ function fixture(t) {
     { args: ['repo', 'view'], stdout: 'https://example.invalid/o/r\n' },
   ])
   const env = { ...process.env, GH: fake.path, ORCH_DIR: join(dir, '.orch'), ORCH_GH_CACHE: '1', ORCH_GH_CACHE_TTL_SECONDS: undefined }
-  const run = (query: string, extra: object = {}, cwd = dir) => new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, [bridge, query], { cwd, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] })
-    let stdout = '', stderr = ''
-    child.stdout.on('data', (s) => { stdout += s })
-    child.stderr.on('data', (s) => { stderr += s })
-    child.on('error', reject)
-    child.on('close', (code) => resolve({ code, stdout, stderr }))
-  })
+  const run = (query: string, extra: object = {}, cwd = dir) =>
+    new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(process.execPath, [bridge, query], { cwd, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] })
+      let stdout = '',
+        stderr = ''
+      child.stdout.on('data', (s) => {
+        stdout += s
+      })
+      child.stderr.on('data', (s) => {
+        stderr += s
+      })
+      child.on('error', reject)
+      child.on('close', (code) => resolve({ code, stdout, stderr }))
+    })
   return { dir, fake, env, run, git }
 }
 
@@ -45,9 +51,15 @@ test('같은 저장소의 동시 세션과 워크트리가 orch 캐시를 나누
   assert.deepEqual(one, two)
   assert.deepEqual(two, three)
   assert.equal(f.fake.calls().length, 1)
-  const ordinary = spawnSync(process.execPath, ['--input-type=module', '-e',
-    `import { gh } from ${JSON.stringify(ghModule)}; const r = gh(['pr','list','--state','open','--limit','30','--json','number,title,isDraft,mergeStateStatus,headRefName,statusCheckRollup,author']); process.stdout.write(r.stdout); process.exitCode=r.code`],
-  { cwd: f.dir, encoding: 'utf8', env: f.env })
+  const ordinary = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { gh } from ${JSON.stringify(ghModule)}; const r = gh(['pr','list','--state','open','--limit','30','--json','number,title,isDraft,mergeStateStatus,headRefName,statusCheckRollup,author']); process.stdout.write(r.stdout); process.exitCode=r.code`,
+    ],
+    { cwd: f.dir, encoding: 'utf8', env: f.env },
+  )
   assert.equal(ordinary.status, 0, ordinary.stderr)
   assert.equal(ordinary.stdout, one.stdout)
   assert.equal(f.fake.calls().length, 1)

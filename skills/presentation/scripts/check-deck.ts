@@ -32,9 +32,7 @@ const SIBLING_CHECK = join(PARENT, 'korean-check')
 const expandUser = (path: string) => (path === '~' || path.startsWith('~/') ? homedir() + path.slice(1) : path)
 const KOREAN_CHECK = expandUser(process.env.KOREAN_CHECK_DIR ?? (existsSync(SIBLING_CHECK) && statSync(SIBLING_CHECK).isDirectory() ? SIBLING_CHECK : join(ROOT, 'export-only-skills', 'korean-check')))
 const RULES = join(KOREAN_CHECK, 'references', 'korean-style.md')
-const STYLE_CHECKERS: [string, string[]][] = [
-  [join(KOREAN_CHECK, 'scripts', 'korean-style-check.ts'), [process.execPath]],
-]
+const STYLE_CHECKERS: [string, string[]][] = [[join(KOREAN_CHECK, 'scripts', 'korean-style-check.ts'), [process.execPath]]]
 
 const isFile = (path: string) => existsSync(path) && statSync(path).isFile()
 const head = (text: string, n: number) => Array.from(text).slice(0, n).join('')
@@ -76,7 +74,12 @@ function globalBanned(prose: string): string[] | null {
   try {
     const md = join(dir, 'prose.md')
     // 줄마다 역슬래시를 붙여 표 행, 펜스, 제목, 링크 정의로 읽혀 검사에서 빠지지 않게 한다
-    writeFileSync(md, `${splitLines(prose).map((line) => `\\${line}`).join('\n')}\n`)
+    writeFileSync(
+      md,
+      `${splitLines(prose)
+        .map((line) => `\\${line}`)
+        .join('\n')}\n`,
+    )
     const done = spawnSync(checker[1][0], [...checker[1].slice(1), checker[0], md], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, KOREAN_STYLE_RULES: RULES } })
     if (done.status !== 0 && done.status !== 1) throw new Error(`매핑 표에서 금지어를 추출하지 못했다: ${RULES}`)
     const terms: string[] = []
@@ -145,7 +148,11 @@ export function main(argv: string[]): number {
   if (nNote !== sections.length) bad.push(`노트가 ${nNote}개, 장이 ${sections.length}개다. 장마다 노트가 있어야 한다`)
 
   // 이전 버전에서 남은 하드코딩 값. JS 가 매번 채우므로 파일에 값이 남으면 낡은 것이다.
-  for (const [elId, label] of [['pageno', '쪽 표시'], ['ovgrid', '개요 버튼'], ['sv-body', '스크립트 패널']]) {
+  for (const [elId, label] of [
+    ['pageno', '쪽 표시'],
+    ['ovgrid', '개요 버튼'],
+    ['sv-body', '스크립트 패널'],
+  ]) {
     const m = new RegExp(`id="${elId}"[^>]*>([\\s\\S]*?)</`).exec(src)
     if (m && strip(m[1])) bad.push(`${label}(${elId}) 에 옛 내용이 박혀 있다: ${pyRepr(head(m[1], 40))}`)
   }
@@ -197,11 +204,7 @@ export function main(argv: string[]): number {
 
 // 플러그인 래퍼, 스킬 안의 드라이버, 개인 링크 순으로 찾는다.
 function findDriver(): string | null {
-  for (const candidate of [
-    join(ROOT, 'bin', 'browser-driver'),
-    join(ROOT, 'skills', 'browser', 'browser-driver', 'browser_driver.ts'),
-    expandUser('~/.claude/scripts/browser-driver'),
-  ]) {
+  for (const candidate of [join(ROOT, 'bin', 'browser-driver'), join(ROOT, 'skills', 'browser', 'browser-driver', 'browser_driver.ts'), expandUser('~/.claude/scripts/browser-driver')]) {
     try {
       if (!isFile(candidate)) continue
       accessSync(candidate, constants.X_OK)

@@ -40,11 +40,19 @@ function touched(minutes: number): number {
 }
 
 const row = (extra: Record<string, unknown> = {}) => ({
-  dispatchId: 'd1', dispatchStatus: 'dispatched', agentTerminalHandle: 't1', resource: { worktreeId: 'x::' + tree }, ...extra,
+  dispatchId: 'd1',
+  dispatchStatus: 'dispatched',
+  agentTerminalHandle: 't1',
+  resource: { worktreeId: 'x::' + tree },
+  ...extra,
 })
 const workerOutput = (rows: unknown[]) => JSON.stringify({ ok: true, result: { workers: rows } })
 
-function mark({ rows = [row()], screens = {}, ...waiting }: {
+function mark({
+  rows = [row()],
+  screens = {},
+  ...waiting
+}: {
   rows?: Record<string, unknown>[]
   screens?: Record<string, { hash: string; changedAt: number }>
   asking?: string[]
@@ -153,6 +161,8 @@ test('명령은 worker 목록과 멈춤 상태를 내고, 조회 실패는 JSON 
   const failed = runScript(tree, args, broken.path)
   assert.equal(failed.code, 0, failed.stderr)
   assert.deepEqual(JSON.parse(failed.stdout), {
-    settings, workers: [], error: 'orca orchestration worker-list --run r --limit 100 가 종료 코드 1 로 끝났다: 조회 실패',
+    settings,
+    workers: [],
+    error: 'orca orchestration worker-list --run r --limit 100 가 종료 코드 1 로 끝났다: 조회 실패',
   })
 })

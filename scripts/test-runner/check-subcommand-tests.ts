@@ -187,7 +187,7 @@ class Source {
       const rest = text.slice(at)
       const lineBrace = /\{[ \t]*(?:\/\/[^\n]*)?\n/.exec(rest)
       const brace = m[1] !== undefined ? (lineBrace ? at + lineBrace.index : text.indexOf('{', at)) : /^\s*\{/.test(rest) ? text.indexOf('{', at) : -1
-      const end = brace >= 0 ? this.close(brace + 1) : (text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at))
+      const end = brace >= 0 ? this.close(brace + 1) : text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at)
       this.helpers.push({ name, start: m.index as number, end, head: text.slice(m.index as number, brace >= 0 ? brace : at) })
     }
   }
@@ -251,7 +251,7 @@ class Source {
     // 인자를 변수나 배열을 만드는 함수로 넘긴 자리. 리터럴이 있으면 함수 호출(`proposal('x')`)만 본다
     const segment = this.text.slice(at, end)
     const names = [...segment.matchAll(values.length === 0 ? /\b[A-Za-z_]\w*\b/g : /\b([A-Za-z_]\w*)\s*\(/g)].map((m) => m[1] ?? m[0])
-    return { values, spread: values.length === 0 || spreadAt < values.length || dots >= 0 && dots < end, spreadAt, names, open: this.open(at) }
+    return { values, spread: values.length === 0 || spreadAt < values.length || (dots >= 0 && dots < end), spreadAt, names, open: this.open(at) }
   }
 
   // 위치 i 를 품은 가장 안쪽 도우미

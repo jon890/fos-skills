@@ -24,7 +24,9 @@ const originalEnv = { ...process.env }
 const orca = join(root, 'orca')
 const state = join(root, 'state.json')
 const log = join(root, 'calls.jsonl')
-writeFileSync(orca, `#!/usr/bin/env node
+writeFileSync(
+  orca,
+  `#!/usr/bin/env node
 const fs = require('node:fs')
 const a = process.argv.slice(2)
 const s = JSON.parse(fs.readFileSync(process.env.GUARD_STATE, 'utf8'))
@@ -40,12 +42,20 @@ else if (a[1] === 'send') result = { message: { id: 'notice' } }
 else if (a[1] === 'worker-show') result = { dispatch: { id: 'old', runId: 'other', status: 'running' }, worker: { worktreeId: s.worktree, agentTerminalHandle: 'tw' } }
 if (s.offline || s.fail === a[1]) { fs.writeSync(1, JSON.stringify({ ok: false, error: 'fake failure' })); process.exit(1) }
 fs.writeSync(1, JSON.stringify({ ok: true, result }))
-`)
+`,
+)
 chmodSync(orca, 0o755)
 let repo: string
 let counter = 0
 const settings = (extra: Record<string, unknown> = {}) => writeFileSync(state, JSON.stringify({ caller: 'other', worktree: repo, ...extra }))
-const calls = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as string[]) : []
+const calls = () =>
+  existsSync(log)
+    ? readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as string[])
+    : []
 
 beforeEach(() => {
   repo = join(root, `repo-${counter++}`)
@@ -64,7 +74,10 @@ beforeEach(() => {
   process.env.GUARD_STATE = state
   process.env.GUARD_LOG = log
 })
-after(() => { process.env = originalEnv; rmSync(root, { recursive: true, force: true }) })
+after(() => {
+  process.env = originalEnv
+  rmSync(root, { recursive: true, force: true })
+})
 
 function cli(script: string, args: string[]) {
   return spawnSync(process.execPath, [join(source, 'scripts', script), ...args], { encoding: 'utf8', env: process.env, timeout: 20_000 })
@@ -73,7 +86,10 @@ function cli(script: string, args: string[]) {
 test('다른 Run 의 쓰기는 메인과 요청 명령을 알리고 쓰기 없이 거절한다', () => {
   const gate = guardWrite(repo, 'worker launch', undefined)
   assert.equal(gate.code, 1)
-  assert.equal(calls().some(a => a[1] === 'send'), false)
+  assert.equal(
+    calls().some((a) => a[1] === 'send'),
+    false,
+  )
   assert.deepEqual(allLaunches(repo), [])
 })
 
@@ -102,8 +118,7 @@ test('Run 이 묶인 세션의 메인 조회 실패와 호출자 조회 실패�
   assert.equal(guardWrite(repo, 'board set', undefined).code, 1)
 })
 
-const paneRow = (handle: string, tabId: string, leafId: string, worktreePath: string) =>
-  ({ handle, tabId, leafId, worktreePath, connected: true, agentIdentity: 'codex' })
+const paneRow = (handle: string, tabId: string, leafId: string, worktreePath: string) => ({ handle, tabId, leafId, worktreePath, connected: true, agentIdentity: 'codex' })
 
 test('핸들이 어긋나면 화면의 창 대신 이 세션의 탭과 pane 에 맞는 핸들을 안내한다', () => {
   process.env.ORCA_AGENT_PANE = 'agent-tab:agent-leaf'
@@ -114,7 +129,10 @@ test('핸들이 어긋나면 화면의 창 대신 이 세션의 탭과 pane 에 
   if (caller.kind !== 'unknown') return
   assert.match(caller.error, /TERMINAL-HANDLE-MISMATCH.*pane 핸들은 own/)
   assert.doesNotMatch(caller.error, /focused|export|run-use/)
-  assert.equal(calls().some(a => a[1] === 'run-current'), false)
+  assert.equal(
+    calls().some((a) => a[1] === 'run-current'),
+    false,
+  )
 })
 
 test('이 세션의 pane 을 확인할 수 없으면 다른 터미널로 Run 을 옮기기 전에 사람에게 확인하도록 안내한다', () => {
@@ -126,7 +144,10 @@ test('이 세션의 pane 을 확인할 수 없으면 다른 터미널로 Run 을
   if (caller.kind !== 'unknown') return
   assert.match(caller.error, /다른 터미널로 run-use 하지 말고 사람에게 확인/)
   assert.doesNotMatch(caller.error, /focused|export/)
-  assert.equal(calls().some(a => a[1] === 'run-list'), false)
+  assert.equal(
+    calls().some((a) => a[1] === 'run-list'),
+    false,
+  )
 })
 
 test('Orca 가 핸들 어긋남을 직접 반환해도 화면의 핸들을 복구 안내에 옮기지 않는다', () => {
@@ -159,8 +180,10 @@ test('run-current 가 시간 초과로 한 번 느려도 다시 조회해 쓰기
   settings({ caller: 'main', slowOnce: true })
   try {
     assert.equal(guardWrite(repo, 'board set', undefined).code, 0)
-    assert.equal(calls().filter(call => call[1] === 'run-current').length, 2)
-  } finally { delete process.env.ORCH_RUN_CURRENT_TIMEOUT_SEC }
+    assert.equal(calls().filter((call) => call[1] === 'run-current').length, 2)
+  } finally {
+    delete process.env.ORCH_RUN_CURRENT_TIMEOUT_SEC
+  }
 })
 
 test('Orca 가 꺼져도 터미널 handle 없는 사람 셸의 쓰기는 통과한다', () => {
@@ -193,7 +216,7 @@ test('우회는 가짜 dispatch 없이 이유를 저장하고 메인 Run 에 알
   assert.deepEqual({ ...event, at: null }, { repo, caller_run: 'other', main_run: 'main', command: 'board set', reason: '긴급 복구', at: null, notified: true })
   assert.ok(Number.isFinite(Date.parse(saved.at)))
   assert.deepEqual(allLaunches(repo), [])
-  const sent = calls().find(a => a[1] === 'send')!
+  const sent = calls().find((a) => a[1] === 'send')!
   assert.ok(sent.includes('run:main'))
   assert.match(sent[sent.indexOf('--body') + 1], /긴급 복구/)
 })
@@ -206,8 +229,15 @@ test('메인에게 알림을 보내지 못하면 기록을 남기고 쓰기는 �
 })
 
 function launch(dispatch: string, run = 'other', main?: string | null) {
-  recordLaunch(repo, { dispatch, terminal: 'tw', worktree: repo, branch: dispatch, run, spec: join(repo, 'spec.md'),
-    ...(main === undefined ? {} : { main_guard: { version: 1, main, caller_repo: root, target_repo: repo } }) })
+  recordLaunch(repo, {
+    dispatch,
+    terminal: 'tw',
+    worktree: repo,
+    branch: dispatch,
+    run,
+    spec: join(repo, 'spec.md'),
+    ...(main === undefined ? {} : { main_guard: { version: 1, main, caller_repo: root, target_repo: repo } }),
+  })
 }
 
 test('옛 worker 와 메인 없을 때 띄운 worker 의 원래 Run 만 지시·정리할 수 있다', () => {
@@ -243,11 +273,14 @@ test('PR 예외는 지정한 모든 PR 의 브랜치가 원래 Run worker 여야
     assert.equal(guardWrite(repo, 'queue merge', undefined, { prs: [1] }).code, 0)
     assert.equal(guardWrite(repo, 'queue merge', undefined, { prs: [1, 2] }).code, 1)
   })
-  assert.deepEqual(memory.calls.map(c => [c.method, c.args[0], c.args[1]]), [
-    ['pulls.viewJson', '1', 'headRefName'],
-    ['pulls.viewJson', '1', 'headRefName'],
-    ['pulls.viewJson', '2', 'headRefName'],
-  ])
+  assert.deepEqual(
+    memory.calls.map((c) => [c.method, c.args[0], c.args[1]]),
+    [
+      ['pulls.viewJson', '1', 'headRefName'],
+      ['pulls.viewJson', '1', 'headRefName'],
+      ['pulls.viewJson', '2', 'headRefName'],
+    ],
+  )
 })
 
 test('실제 보드 명령은 --run 사칭 대신 실제 호출 Run 을 보고 읽기는 통과한다', () => {
@@ -260,7 +293,10 @@ test('실제 보드 명령은 --run 사칭 대신 실제 호출 Run 을 보고 �
   assert.match(request.stderr, /caller=other/)
   const read = cli('board/board-edit.ts', ['list', '--repo', repo])
   assert.doesNotMatch(read.stderr, /NOT-MAIN/)
-  assert.equal(calls().some(a => a[1] === 'send'), false)
+  assert.equal(
+    calls().some((a) => a[1] === 'send'),
+    false,
+  )
 })
 
 test('직접 스크립트의 빈 우회·이유 없는 우회와 help 는 사용법 경계를 지킨다', () => {
@@ -302,15 +338,23 @@ test('worker·큐·정리·보드 쓰기의 실제 진입점은 부수 효과 �
     assert.equal(done.status, 1, `${script}\n${done.stderr}\n${done.stdout}`)
     assert.match(done.stderr, /NOT-MAIN main=main caller=other/, script)
   }
-  assert.equal(calls().some(a => ['send', 'worker-start', 'reply', 'close', 'release'].includes(a[1])), false)
+  assert.equal(
+    calls().some((a) => ['send', 'worker-start', 'reply', 'close', 'release'].includes(a[1])),
+    false,
+  )
   assert.deepEqual(allLaunches(repo), [])
 })
 
 test('새 CLI 와 옛 CLI 이름도 같은 스크립트에서 거절한다', () => {
   const entry = join(source, 'bin', 'orch.ts')
-  for (const args of [['board', 'set'], ['board-edit', 'set']]) {
+  for (const args of [
+    ['board', 'set'],
+    ['board-edit', 'set'],
+  ]) {
     const done = spawnSync(process.execPath, [entry, ...args, 'id', 'doing', '--repo', repo], {
-      encoding: 'utf8', env: { ...process.env, ORCH_SCRIPTS_DIR: join(source, 'scripts') }, timeout: 20_000,
+      encoding: 'utf8',
+      env: { ...process.env, ORCH_SCRIPTS_DIR: join(source, 'scripts') },
+      timeout: 20_000,
     })
     assert.equal(done.status, 1, done.stderr)
     assert.match(done.stderr, /NOT-MAIN main=main caller=other/)
@@ -357,8 +401,11 @@ test('worker-show 의 첫 조회가 실패하면 repo 로 대신하지 않고 �
   const done = cli('worker/resume-worker.ts', ['--repo', root, '--dispatch', 'old'])
   assert.equal(done.status, 1)
   assert.match(done.stderr, /MAIN-TARGET-UNKNOWN/)
-  assert.equal(calls().filter(a => a[1] === 'worker-show').length, 1)
-  assert.equal(calls().some(a => ['worker-start', 'create', 'close'].includes(a[1])), false)
+  assert.equal(calls().filter((a) => a[1] === 'worker-show').length, 1)
+  assert.equal(
+    calls().some((a) => ['worker-start', 'create', 'close'].includes(a[1])),
+    false,
+  )
 })
 
 test('깨진 최신 main_guard 표지가 같은 워크트리의 옛 소유 예외를 되살리지 않는다', () => {
@@ -377,20 +424,25 @@ test('띄우기 기록의 표지와 우회 이유는 다시 읽어도 보존된�
   assert.equal(readLaunch(repo, 'd')?.not_main, '승인받은 복구')
 })
 
-
 test('루프 밖에서 만든 표시는 등록된 메인이나 다른 Run 도 신뢰하지 않는다', () => {
   settings({ offline: true })
-  for (const marker of [{ repo: root, run: 'main' }, { repo, run: 'missing' }, { repo, run: 'other' }, { repo, run: 'main', pid: process.pid, identity: 'forged orch-loop' }]) {
+  for (const marker of [
+    { repo: root, run: 'main' },
+    { repo, run: 'missing' },
+    { repo, run: 'other' },
+    { repo, run: 'main', pid: process.pid, identity: 'forged orch-loop' },
+  ]) {
     process.env.ORCH_LOOP_CALLER = JSON.stringify(marker)
     assert.equal(guardWrite(repo, 'board set', undefined).code, 1)
   }
 })
 
-
 test('머지 명령의 자식 체인은 바깥 우회 기록과 알림을 한 번만 남긴다', () => {
   const script = join(root, 'override-chain.ts')
   const module = new URL('./main-guard.ts', import.meta.url).href
-  writeFileSync(script, `import { appendFileSync } from 'node:fs'
+  writeFileSync(
+    script,
+    `import { appendFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { guardWrite } from ${JSON.stringify(module)}
 const n = Number(process.argv[2] ?? '0')
@@ -399,14 +451,21 @@ const result = guardWrite(${JSON.stringify(repo)}, commands[n], n === 0 ? '긴�
 appendFileSync(${JSON.stringify(join(root, 'override-chain-results.jsonl'))}, JSON.stringify({ command: commands[n], code: result.code }) + '\\n')
 if (result.code) process.exitCode = result.code
 else if (n + 1 < commands.length) process.exitCode = spawnSync(process.execPath, [process.argv[1], String(n + 1)], { stdio: 'inherit', env: process.env }).status ?? 1
-`)
+`,
+  )
   const done = spawnSync(process.execPath, [script], { env: process.env, encoding: 'utf8', timeout: 20_000 })
   assert.equal(done.status, 0, done.stdout + done.stderr)
   const dir = join(pathOf('state', repo), 'launched-workers', 'not-main')
   assert.equal(readdirSync(dir).length, 1)
-  assert.equal(calls().filter(args => args[1] === 'send').length, 1)
-  const results = readFileSync(join(root, 'override-chain-results.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
-  assert.deepEqual(results.map(row => row.code), [0, 0, 0, 0])
+  assert.equal(calls().filter((args) => args[1] === 'send').length, 1)
+  const results = readFileSync(join(root, 'override-chain-results.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  assert.deepEqual(
+    results.map((row) => row.code),
+    [0, 0, 0, 0],
+  )
 })
 
 test('자식 우회는 비밀값과 같은 저장소·이유·명령 체인이 맞아야 한다', () => {
@@ -415,8 +474,7 @@ test('자식 우회는 비밀값과 같은 저장소·이유·명령 체인이 �
   const file = join(dir, 'receipt.json')
   const token = 'a'.repeat(64)
   const marker = { file, token, command: 'queue finish', pid: process.pid + 1 }
-  const row = { repo, main_run: 'main', caller_run: 'other', reason: '복구', notified: true,
-    receipt_hash: overrideHash(token), at: new Date().toISOString() }
+  const row = { repo, main_run: 'main', caller_run: 'other', reason: '복구', notified: true, receipt_hash: overrideHash(token), at: new Date().toISOString() }
   const read = (target = repo, command = 'cleanup sweep', reason: unknown = undefined) => {
     process.env.ORCH_MAIN_GUARD_RECEIPT = JSON.stringify(marker)
     return inheritOverride(target, command, reason)
@@ -426,15 +484,17 @@ test('자식 우회는 비밀값과 같은 저장소·이유·명령 체인이 �
   assert.equal(read(root), null)
   assert.equal(read(repo, 'board set'), null)
   assert.equal(read(repo, 'cleanup sweep', '다른 이유'), null)
-  for (const changed of [
-    { notified: false }, { receipt_hash: overrideHash('b'.repeat(64)) },
-  ]) {
+  for (const changed of [{ notified: false }, { receipt_hash: overrideHash('b'.repeat(64)) }]) {
     writeFileSync(file, JSON.stringify({ ...row, ...changed }))
     assert.equal(read(), null)
   }
   writeFileSync(file, JSON.stringify({ ...row, at: new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString() }))
   assert.deepEqual(read(), { main: 'main', reason: '복구' }) // 긴 CI·배포 대기 뒤에도 같은 체인은 이어진다.
-  for (const forged of [{ file, pid: process.pid + 1 }, { ...marker, token: 'b'.repeat(64) }, { ...marker, pid: process.pid }]) {
+  for (const forged of [
+    { file, pid: process.pid + 1 },
+    { ...marker, token: 'b'.repeat(64) },
+    { ...marker, pid: process.pid },
+  ]) {
     process.env.ORCH_MAIN_GUARD_RECEIPT = JSON.stringify(forged)
     assert.equal(inheritOverride(repo, 'cleanup sweep', undefined), null)
   }
@@ -445,19 +505,27 @@ test('자식 프로세스 대신 함수로 부르는 경계 안에서는 같은 
   mkdirSync(dir, { recursive: true })
   const file = join(dir, 'receipt-inproc.json')
   const token = 'c'.repeat(64)
-  writeFileSync(file, JSON.stringify({ repo, main_run: 'main', caller_run: 'other', reason: '이어 보내기', notified: true,
-    receipt_hash: overrideHash(token), at: new Date().toISOString() }))
+  writeFileSync(file, JSON.stringify({ repo, main_run: 'main', caller_run: 'other', reason: '이어 보내기', notified: true, receipt_hash: overrideHash(token), at: new Date().toISOString() }))
   const marker = (command: string, value = token) => JSON.stringify({ file, token: value, command, pid: process.pid })
   // worker continue 가 같은 프로세스에서 sendToWorker 를 부르면 worker send 가 그 우회를 다시 기록하고 알리지 않는다
   process.env.ORCH_MAIN_GUARD_RECEIPT = marker('worker continue')
   assert.equal(inheritOverride(repo, 'worker send', undefined), null)
   process.env.ORCH_MAIN_GUARD_RECEIPT = marker('worker continue')
-  assert.deepEqual(withInProcessChild(() => inheritOverride(repo, 'worker send', undefined)), { main: 'main', reason: '이어 보내기' })
+  assert.deepEqual(
+    withInProcessChild(() => inheritOverride(repo, 'worker send', undefined)),
+    { main: 'main', reason: '이어 보내기' },
+  )
   // 경계 안이어도 토큰과 명령 전이는 그대로 확인한다
   process.env.ORCH_MAIN_GUARD_RECEIPT = marker('worker continue', 'd'.repeat(64))
-  assert.equal(withInProcessChild(() => inheritOverride(repo, 'worker send', undefined)), null)
+  assert.equal(
+    withInProcessChild(() => inheritOverride(repo, 'worker send', undefined)),
+    null,
+  )
   process.env.ORCH_MAIN_GUARD_RECEIPT = marker('queue run')
-  assert.equal(withInProcessChild(() => inheritOverride(repo, 'worker send', undefined)), null)
+  assert.equal(
+    withInProcessChild(() => inheritOverride(repo, 'worker send', undefined)),
+    null,
+  )
 })
 
 test('이미 허용된 호출의 이유는 우회 기록과 알림을 만들지 않는다', () => {
@@ -473,7 +541,10 @@ test('이미 허용된 호출의 이유는 우회 기록과 알림을 만들지 
   assert.equal(guardWrite(empty, 'board set', '복구').code, 0)
   assert.equal(existsSync(join(pathOf('state', repo), 'launched-workers', 'not-main')), false)
   assert.equal(existsSync(join(pathOf('state', empty), 'launched-workers', 'not-main')), false)
-  assert.equal(calls().some(args => args[1] === 'send'), false)
+  assert.equal(
+    calls().some((args) => args[1] === 'send'),
+    false,
+  )
 })
 
 // 보드를 다른 저장소(shared)에 두고, 루프 밖과 루프 한 틱 안에서 board-sync 를 한 번씩 부른다.
@@ -491,7 +562,9 @@ function sharedBoardSync(items: unknown[], prs: Record<string, PrFacts> = {}) {
   const loopModule = new URL('./loop.ts', import.meta.url).href
   const contextModule = new URL('./main-guard-context.ts', import.meta.url).href
   const script = join(root, `fake-orch-loop-${counter++}.ts`)
-  writeFileSync(script, `import { spawnSync } from 'node:child_process'
+  writeFileSync(
+    script,
+    `import { spawnSync } from 'node:child_process'
 import { writeLoop } from ${JSON.stringify(loopModule)}
 import { withLoopCaller } from ${JSON.stringify(contextModule)}
 const repo = ${JSON.stringify(repo)}
@@ -501,7 +574,8 @@ const child = () => spawnSync(process.execPath, [${JSON.stringify(memoryMain)}, 
 const outside = child()
 const inside = await withLoopCaller(repo, 'main', async () => child())
 process.stdout.write(JSON.stringify({ outside: [outside.status, outside.stderr], inside: [inside.status, inside.stderr] }))
-`)
+`,
+  )
   const spec = join(root, `memory-${counter++}.json`)
   const portCalls = join(root, `memory-calls-${counter++}`)
   const ghCalls = join(root, `gh-calls-${counter++}`)
@@ -511,7 +585,7 @@ process.stdout.write(JSON.stringify({ outside: [outside.status, outside.stderr],
   // 포트를 거치지 않은 gh 호출이 없어야 한다
   assert.equal(existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : '', '')
   const portLines = existsSync(portCalls) ? readFileSync(portCalls, 'utf8').split('\n').filter(Boolean) : []
-  return { ...JSON.parse(done.stdout) as { outside: [number, string]; inside: [number, string] }, portLines }
+  return { ...(JSON.parse(done.stdout) as { outside: [number, string]; inside: [number, string] }), portLines }
 }
 
 // 2026-11-18 오탐: 보드를 나눠 쓰는 저장소의 루프가 보드 저장소의 메인과 Run 이 달라 board sync 가 틱마다 NOT-MAIN 이었다
@@ -526,12 +600,18 @@ test('나눠 쓰는 보드에서 루프는 이 저장소가 띄운 worker 의 �
   // 항목의 PR 번호는 루프 저장소 기준으로 조회한다. 남의 항목 번호가 이 저장소 PR 과 겹치면 done 으로 잘못 닫을 수 있다
   recordHistory(repo, { dispatch: 'dmine', terminal: 'tw', worktree: join(repo, 'wt-mine'), run: 'main', at: '2026-11-17T00:00:00Z', title: null, row: null, retry_of: null })
   const row = (dispatch: string) => ({ role: 'impl', worktree: `wt-${dispatch}`, dispatch, status: 'working' })
-  const { inside, portLines } = sharedBoardSync([
-    { id: 'mine', title: '내 일', status: 'doing', pr: '5', workers: [row('dmine')] },
-    { id: 'theirs', title: '남의 일', status: 'doing', pr: '7', workers: [row('dtheirs')] },
-  ], { 5: { state: 'OPEN', isDraft: false }, 7: { state: 'OPEN', isDraft: false } })
+  const { inside, portLines } = sharedBoardSync(
+    [
+      { id: 'mine', title: '내 일', status: 'doing', pr: '5', workers: [row('dmine')] },
+      { id: 'theirs', title: '남의 일', status: 'doing', pr: '7', workers: [row('dtheirs')] },
+    ],
+    { 5: { state: 'OPEN', isDraft: false }, 7: { state: 'OPEN', isDraft: false } },
+  )
   assert.equal(inside[0], 0, inside[1])
-  const viewed = portLines.map(line => line.split(' ')).filter(parts => parts[0] === 'pulls.viewJson').map(parts => parts[1])
+  const viewed = portLines
+    .map((line) => line.split(' '))
+    .filter((parts) => parts[0] === 'pulls.viewJson')
+    .map((parts) => parts[1])
   assert.ok(viewed.includes('5'), JSON.stringify(viewed))
   assert.ok(!viewed.includes('7'), JSON.stringify(viewed))
 })

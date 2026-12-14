@@ -17,7 +17,10 @@ const RUN_CONCURRENCY = 16
 const TIMEOUT = Symbol('timeout')
 class QueryError extends Error {
   readonly timeout: boolean
-  constructor(message: string, timeout = false) { super(message); this.timeout = timeout }
+  constructor(message: string, timeout = false) {
+    super(message)
+    this.timeout = timeout
+  }
 }
 class Scanner {
   deadline: number
@@ -31,8 +34,12 @@ class Scanner {
     this.deadline = options.deadline ?? Date.now() + 30_000
     this.cache = options.cache ?? new WorkerRunCache()
   }
-  stats(): LookupStats { return { queries: this.queries, completed: this.completed, lastQuery: this.lastQuery, runTotal: this.runTotal, runsRead: this.runsRead } }
-  failure(error: unknown): LookupFailure { return { ok: false, error: error instanceof Error ? error.message : String(error), timeout: error instanceof QueryError && error.timeout, stats: this.stats() } }
+  stats(): LookupStats {
+    return { queries: this.queries, completed: this.completed, lastQuery: this.lastQuery, runTotal: this.runTotal, runsRead: this.runsRead }
+  }
+  failure(error: unknown): LookupFailure {
+    return { ok: false, error: error instanceof Error ? error.message : String(error), timeout: error instanceof QueryError && error.timeout, stats: this.stats() }
+  }
   async orcaResult(args: string[]): Promise<Record<string, unknown>> {
     const left = this.deadline - Date.now()
     if (left <= 0) throw new QueryError('시간 초과', true)
@@ -82,13 +89,7 @@ class Scanner {
   }
 
   // worker-list 를 page.nextCursor 끝까지 읽는다. 대상을 찾으면 found 에 넣고, 모두 찾았거나 stop() 이 참이면 멈춘다.
-  async scanWorkers(
-    base: string[],
-    wanted: Set<string>,
-    found: Map<string, WorkerHit>,
-    stop: () => boolean = () => false,
-    collected?: Record<string, unknown>[],
-  ): Promise<unknown> {
+  async scanWorkers(base: string[], wanted: Set<string>, found: Map<string, WorkerHit>, stop: () => boolean = () => false, collected?: Record<string, unknown>[]): Promise<unknown> {
     let cursor: string | null = null
     let scope: unknown
     let first = true
@@ -176,8 +177,6 @@ class Scanner {
       launch()
     })
   }
-
-
 }
 export async function activeWorkers(handles: string[], options: { deadline?: number } = {}) {
   const scan = new Scanner(options)
@@ -185,26 +184,34 @@ export async function activeWorkers(handles: string[], options: { deadline?: num
   try {
     const scope = handles.length ? await scan.scanWorkers(['--terminal-state', ACTIVE_STATE], new Set(handles), found) : 'all'
     return { ok: true as const, found, scope: String(scope ?? ''), stats: scan.stats() }
-  } catch (error) { return scan.failure(error) }
+  } catch (error) {
+    return scan.failure(error)
+  }
 }
 export async function remainingWorkers(handles: string[], scope: string, options: LookupOptions) {
   const scan = new Scanner(options)
   const found = new Map<string, WorkerHit>()
   if (!handles.length) return { ok: true as const, found, stats: scan.stats() }
   const wanted = new Set(handles)
-  const allFound = () => handles.every(h => found.has(h))
+  const allFound = () => handles.every((h) => found.has(h))
   try {
-    await Promise.all(options.states.filter(s => s !== ACTIVE_STATE).map(state => scan.scanWorkers(['--terminal-state', state], wanted, found, allFound)))
-    const left = handles.filter(h => !found.has(h))
+    await Promise.all(options.states.filter((s) => s !== ACTIVE_STATE).map((state) => scan.scanWorkers(['--terminal-state', state], wanted, found, allFound)))
+    const left = handles.filter((h) => !found.has(h))
     if (left.length && scope !== 'all') await scan.scanRuns(await scan.runIds(), new Set(left), found)
     return { ok: true as const, found, stats: scan.stats() }
-  } catch (error) { return scan.failure(error) }
+  } catch (error) {
+    return scan.failure(error)
+  }
 }
 export async function lookupWorkerTerminals(handles: string[], options: LookupOptions) {
   const deadline = options.deadline ?? Date.now() + 30_000
   const active = await activeWorkers(handles, { deadline })
   if (!active.ok) return active
-  const rest = await remainingWorkers(handles.filter(h => !active.found.has(h)), active.scope, { ...options, deadline })
+  const rest = await remainingWorkers(
+    handles.filter((h) => !active.found.has(h)),
+    active.scope,
+    { ...options, deadline },
+  )
   if (!rest.ok) return rest
   return { ok: true as const, found: new Map([...active.found, ...rest.found]) }
 }

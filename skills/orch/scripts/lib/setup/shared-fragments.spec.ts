@@ -46,7 +46,10 @@ test('여러 조각을 비교하고 코드 예시와 표지 밖 바이트를 보
 
   const { text, edits } = inspectFragments(file, root)
   assert.equal(text, before)
-  assert.deepEqual(edits.map((edit) => edit.name), ['alpha', 'beta'])
+  assert.deepEqual(
+    edits.map((edit) => edit.name),
+    ['alpha', 'beta'],
+  )
   assert.equal(updatedText(before, edits), example + block('alpha', '새 문단\n\n- 목록\n').replaceAll('\n', '\r\n') + local + block('beta', '마지막 줄바꿈 없는 원본\n') + '끝')
   assert.equal(readFileSync(file, 'utf8'), before)
 })

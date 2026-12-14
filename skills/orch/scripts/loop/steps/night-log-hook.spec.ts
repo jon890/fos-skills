@@ -148,7 +148,10 @@ describe('상주 루프 알림', () => {
   test('처리할 기록이 있으면 주 Run 에 NIGHT-LOG 를 날짜마다 한 번 보낸다', () => {
     process.env.ORCH_DIR = join(repo, '.orch')
     const sent: Array<{ run: string; text: string }> = []
-    const send = (run: string, text: string) => { sent.push({ run, text }); return { ok: true as const } }
+    const send = (run: string, text: string) => {
+      sent.push({ run, text })
+      return { ok: true as const }
+    }
     assert.deepEqual(nightLogTick(repo, 'R', new Date(), send), { sent: false })
     writeRecord(yesterday(), ['질문'])
     assert.deepEqual(nightLogTick(repo, 'R', new Date(), send), { sent: true })
@@ -172,7 +175,12 @@ describe('상주 루프 알림', () => {
     process.env.ORCH_DIR = join(repo, '.orch')
     writeFileSync(join(home, 'machine.json'), JSON.stringify({ machine: { unattended: true } }))
     writeRecord(yesterday())
-    assert.deepEqual(nightLogTick(repo, 'R', new Date(), () => { throw new Error('보내면 안 된다') }), { sent: false })
+    assert.deepEqual(
+      nightLogTick(repo, 'R', new Date(), () => {
+        throw new Error('보내면 안 된다')
+      }),
+      { sent: false },
+    )
   })
 })
 
@@ -186,7 +194,10 @@ describe('doctor 줄', () => {
     assert.equal(lines[0], `NIGHT-LOG ${yesterday()}`)
     // orch 실행기가 PATH 에 없으면(CI) 진입점 경로로 쓴다
     assert.match(lines[1], /^  \S.* night morning$/)
-    assert.ok(lines.some((l) => l.startsWith(`NIGHT-BROKEN ${broken} `)), lines.join('\n'))
+    assert.ok(
+      lines.some((l) => l.startsWith(`NIGHT-BROKEN ${broken} `)),
+      lines.join('\n'),
+    )
     writeFileSync(join(home, 'machine.json'), JSON.stringify({ machine: { unattended: true } }))
     assert.deepEqual(nightLogLines(repo), [])
   })
@@ -209,7 +220,10 @@ describe('지식 묶음 할 일', () => {
     process.env.ORCH_DIR = join(repo, '.orch')
     addCandidate(repo, { layer: 'team', topic: '출처 없음', fact: '사실', source: '', kind: '새 사실', from: '코디네이터' })
     assert.equal(hook({ hook_event_name: 'SessionStart', cwd: repo, session_id: 's1' }), '')
-    assert.deepEqual(nightLogTick(repo, 'R', new Date(), () => assert.fail('보내면 안 된다')), { sent: false })
+    assert.deepEqual(
+      nightLogTick(repo, 'R', new Date(), () => assert.fail('보내면 안 된다')),
+      { sent: false },
+    )
     assert.deepEqual(nightLogLines(repo), [])
   })
 
@@ -217,7 +231,10 @@ describe('지식 묶음 할 일', () => {
     process.env.ORCH_DIR = join(repo, '.orch')
     addKnowledge()
     const sent: string[] = []
-    const send = (_run: string, text: string) => { sent.push(text); return { ok: true as const } }
+    const send = (_run: string, text: string) => {
+      sent.push(text)
+      return { ok: true as const }
+    }
     assert.deepEqual(nightLogTick(repo, 'R', new Date(), send), { sent: true })
     assert.deepEqual(nightLogTick(repo, 'R', new Date(), send), { sent: false })
     assert.match(sent[0], /^아침 지식 묶음 할 일이 있다/)
@@ -244,5 +261,4 @@ describe('정리', () => {
     assert.ok(!done.stdout.includes('.orch/night-log'), done.stdout)
     assert.ok(existsSync(file))
   })
-
 })

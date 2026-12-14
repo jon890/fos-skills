@@ -40,7 +40,9 @@ test('빈 설정에서 finish-pr 가 쓰는 값은 옮기기 전과 같은 기�
 })
 
 test('finish-pr 는 지금 받던 값을 같은 값으로 읽는다', () => {
-  const s = finishSettings(finish({ merge_timeout: '30', deploy_timeout: -5, poll_interval: 0, worker_done_timeout: null, task_pattern: '#(\\d+)', spec_task_pattern: '', run: null, sweep_arg: ['', '--x'] }))
+  const s = finishSettings(
+    finish({ merge_timeout: '30', deploy_timeout: -5, poll_interval: 0, worker_done_timeout: null, task_pattern: '#(\\d+)', spec_task_pattern: '', run: null, sweep_arg: ['', '--x'] }),
+  )
   assert.deepEqual([s.merge_timeout, s.deploy_timeout, s.poll_interval, s.worker_done_timeout], [30, -5, 0, 10])
   assert.equal(s.task_pattern?.source, '#(\\d+)')
   assert.equal(s.spec_task_pattern, undefined)
@@ -82,7 +84,9 @@ test('모르는 키만 보는 너그러운 읽기는 값이 틀려도 오류를 
 
 test('설정 키 목록은 표에서 오고 finish-pr 옵션 이름과 짝이 맞는다', () => {
   // 옵션 표는 키 정의 표에서 만들지 않는다(코디네이터 결정 2026-12-14). 옵션 이름의 하이픈을 밑줄로 바꾸고 config, help 를 뺀 것에 옛 키 board_bin 을 더하면 표의 키다
-  const fromOptions = Object.keys(FINISH_OPTIONS).filter((name) => name !== 'config' && name !== 'help').map((name) => name.replaceAll('-', '_'))
+  const fromOptions = Object.keys(FINISH_OPTIONS)
+    .filter((name) => name !== 'config' && name !== 'help')
+    .map((name) => name.replaceAll('-', '_'))
   assert.deepEqual(new Set([...fromOptions, 'board_bin']), new Set(FINISH_KEYS))
   assert.deepEqual([...FINISH_KEYS], Object.keys(CONFIG_KEYS.finish))
 })

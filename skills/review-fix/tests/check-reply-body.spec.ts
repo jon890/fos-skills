@@ -17,7 +17,15 @@ function check(t: Parameters<typeof tempDir>[1], ...bodies: string[]) {
   const dir = tempDir('reply-body-', t)
   const files = bodies.map((text, i) => writeBody(dir, `b${i}.md`, text))
   const done = run([...COMMAND, ...files])
-  return { ...done, files, out: done.stdout.split(files[0]).join('F0').split(files[1] ?? '\0').join('F1') }
+  return {
+    ...done,
+    files,
+    out: done.stdout
+      .split(files[0])
+      .join('F0')
+      .split(files[1] ?? '\0')
+      .join('F1'),
+  }
 }
 
 describe('check_reply_body', () => {
@@ -29,10 +37,7 @@ describe('check_reply_body', () => {
   test('재트리거 토큰을 위치와 함께 낸다', (t) => {
     const done = check(t, '## /review 반영 완료\n@claude 봐줘\n@github-actions 와 @dependabot\n')
     assert.equal(done.code, 1)
-    assert.equal(
-      done.out,
-      `F0:1: 재트리거 토큰 \`/review\`\nF0:2: 재트리거 토큰 \`@claude\`\nF0:3: 재트리거 토큰 \`@github-actions\`\nF0:3: 재트리거 토큰 \`@dependabot\`\n${GUIDE}`,
-    )
+    assert.equal(done.out, `F0:1: 재트리거 토큰 \`/review\`\nF0:2: 재트리거 토큰 \`@claude\`\nF0:3: 재트리거 토큰 \`@github-actions\`\nF0:3: 재트리거 토큰 \`@dependabot\`\n${GUIDE}`)
   })
 
   test('토큰 뒤에 낱말 글자가 이어지면 걸리지 않고, 한글이 이어져도 낱말로 본다', (t) => {
@@ -48,10 +53,7 @@ describe('check_reply_body', () => {
   test('auto-link 꼴을 낸다', (t) => {
     const done = check(t, '#12 와 o/r#34 와 GH-56 그리고 issue#7 과 foo/bar.baz#3\n')
     assert.equal(done.code, 1)
-    assert.equal(
-      done.out,
-      `F0:1: auto-link \`#12\`\nF0:1: auto-link \`o/r#34\`\nF0:1: auto-link \`GH-56\`\nF0:1: auto-link \`#7\`\nF0:1: auto-link \`foo/bar.baz#3\`\n${GUIDE}`,
-    )
+    assert.equal(done.out, `F0:1: auto-link \`#12\`\nF0:1: auto-link \`o/r#34\`\nF0:1: auto-link \`GH-56\`\nF0:1: auto-link \`#7\`\nF0:1: auto-link \`foo/bar.baz#3\`\n${GUIDE}`)
   })
 
   test('숫자 없는 #, 낱말에 붙은 GH, 숫자 뒤의 글자는 걸리지 않는다', (t) => {

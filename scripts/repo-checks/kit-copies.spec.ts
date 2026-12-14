@@ -35,7 +35,7 @@ describe('kit 과 orch 의 같은 이름 함수', () => {
     })
   }
 
-  const values: unknown[] = [null, undefined, true, false, 0, 1.5, '한글 "따옴표"', [1, 'a', null], { a: { b: [true] }, '키': '값' }]
+  const values: unknown[] = [null, undefined, true, false, 0, 1.5, '한글 "따옴표"', [1, 'a', null], { a: { b: [true] }, 키: '값' }]
   for (const value of values) {
     test(`pyStr, pyJson ${JSON.stringify(value)}`, () => {
       assert.equal(kitPy.pyStr(value), orchPy.pyStr(value))
@@ -47,8 +47,12 @@ describe('kit 과 orch 의 같은 이름 함수', () => {
     test(`shQuote ${JSON.stringify(word)}`, () => assert.equal(kitPy.shQuote(word), orchPy.shQuote(word)))
   }
 
-  for (const text of ['a b  c', "'a b' \"c \\\" d\"", 'x\\ y', "''", '"open', 'end\\']) {
-    test(`shSplit ${JSON.stringify(text)}`, () => assert.deepEqual(outcome(() => kitPy.shSplit(text)), outcome(() => orchPy.shSplit(text))))
+  for (const text of ['a b  c', '\'a b\' "c \\" d"', 'x\\ y', "''", '"open', 'end\\']) {
+    test(`shSplit ${JSON.stringify(text)}`, () =>
+      assert.deepEqual(
+        outcome(() => kitPy.shSplit(text)),
+        outcome(() => orchPy.shSplit(text)),
+      ))
   }
 })
 

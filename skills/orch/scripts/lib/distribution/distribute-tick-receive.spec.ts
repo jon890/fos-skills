@@ -16,7 +16,11 @@ import { viaMemory } from '../../../tests/helpers/claims-fixture.ts'
 // 스크립트를 띄우는 도우미는 파일마다 둔다. GitHub 는 메모리 모델 실행기(viaMemory)가 상태 파일로 답한다. scripts/test-runner/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
 const HANDOFF = fileURLToPath(new URL('../../board/board-handoff.ts', import.meta.url))
 const node = (mac: Mac, script: string, args: string[], extra: NodeJS.ProcessEnv = {}) =>
-  spawnSync(process.execPath, script === DRIVER ? ['--disable-warning=ExperimentalWarning', script, ...args] : viaMemory(script, ...args), { cwd: mac.repo, env: { ...mac.env, ...extra }, encoding: 'utf8' })
+  spawnSync(process.execPath, script === DRIVER ? ['--disable-warning=ExperimentalWarning', script, ...args] : viaMemory(script, ...args), {
+    cwd: mac.repo,
+    env: { ...mac.env, ...extra },
+    encoding: 'utf8',
+  })
 
 describe('받은 기능과 사람 없는 인스턴스', () => {
   // 맥 B 도 분배를 켜고 맥 A 를 후보로 둔다
@@ -79,7 +83,13 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     const again = tick(w.a, returnedAt + 30)
     assert.deepEqual(kinds(again), ['DISTRIBUTE-HELD'], JSON.stringify(again))
     assert.match(again.notices[0].text, /^issue-7 received /)
-    assert.equal(box(w).filter((m) => m.subject.startsWith('[orch 인계] ')).length, box(w).slice(0, before).filter((m) => m.subject.startsWith('[orch 인계] ')).length, '인계를 새로 보내지 않는다')
+    assert.equal(
+      box(w).filter((m) => m.subject.startsWith('[orch 인계] ')).length,
+      box(w)
+        .slice(0, before)
+        .filter((m) => m.subject.startsWith('[orch 인계] ')).length,
+      '인계를 새로 보내지 않는다',
+    )
   })
 
   test('사람 없는 인스턴스에도 스펙 확인 전 기능을 넘기고 요약에는 기준 브랜치 스펙의 목표를 붙인다', () => {
@@ -107,11 +117,21 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.equal(box(w).length, 1)
   })
 
-  const specText = (loop: string, body: string) => [
-    '---', 'version: 1', 'kind: work', 'branch: fix/small', 'common: spec-common.md',
-    'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
-    'board: {none: 테스트}', loop, 'permissions: []', '---', body, '',
-  ].join('\n')
+  const specText = (loop: string, body: string) =>
+    [
+      '---',
+      'version: 1',
+      'kind: work',
+      'branch: fix/small',
+      'common: spec-common.md',
+      'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
+      'board: {none: 테스트}',
+      loop,
+      'permissions: []',
+      '---',
+      body,
+      '',
+    ].join('\n')
 
   test('loop none 지시서는 사람 없는 인스턴스로 넘긴다', () => {
     const w = world()
@@ -127,7 +147,11 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.match(String(received.stdout), /HANDOFF-RECEIVED/)
     const savedPath = join(w.b.repo, '.orch', 'specs', `spec-handoff-${record.id}.md`)
     assert.equal(readFileSync(savedPath, 'utf8'), text)
-    assert.equal(readSpecFiles(join(w.b.repo, '.orch', 'specs')).files.some((file) => file.path === savedPath), true, '상주 루프가 읽는 spec- 이름이다')
+    assert.equal(
+      readSpecFiles(join(w.b.repo, '.orch', 'specs')).files.some((file) => file.path === savedPath),
+      true,
+      '상주 루프가 읽는 spec- 이름이다',
+    )
   })
 
   test('사람 없는 인스턴스에도 기능 루프 지시서의 스펙 단계를 지시서 본문과 함께 넘긴다', () => {
@@ -170,9 +194,18 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
     const senderCommon = '/Users/sender/repo/.orch/specs/spec-common.md'
     const text = [
-      '---', 'version: 1', 'kind: work', 'branch: fix/small', `common: ${senderCommon}`,
+      '---',
+      'version: 1',
+      'kind: work',
+      'branch: fix/small',
+      `common: ${senderCommon}`,
       'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
-      'board: {id: feat-a}', 'loop: {none: 테스트}', 'permissions: []', '---', '작은 고침 본문이다.', '',
+      'board: {id: feat-a}',
+      'loop: {none: 테스트}',
+      'permissions: []',
+      '---',
+      '작은 고침 본문이다.',
+      '',
     ].join('\n')
     writeFileSync(join(w.a.repo, 'w1.md'), text)
     enqueue(w.a, 'w1', 'feat-a')
@@ -195,10 +228,7 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
   })
 
   const publishFeature = (w: World, folder: string, design: string) => {
-    const spec = [
-      '# 기능', '', '확인: 2026-12-10', '', '## 목표', '', '목표 문장이다.', '',
-      '## 요구사항과 인수 조건', '', '| ID | 내용 |', '| --- | --- |', '| REQ1 | 한다 |', '',
-    ].join('\n')
+    const spec = ['# 기능', '', '확인: 2026-12-10', '', '## 목표', '', '목표 문장이다.', '', '## 요구사항과 인수 조건', '', '| ID | 내용 |', '| --- | --- |', '| REQ1 | 한다 |', ''].join('\n')
     mkdirSync(join(w.a.repo, folder), { recursive: true })
     writeFileSync(join(w.a.repo, folder, 'spec.md'), spec)
     writeFileSync(join(w.a.repo, folder, 'design.md'), design)
@@ -209,22 +239,27 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     rows[0].feature = folder
     setItems(w.a, rows)
   }
-  const featureSpec = (folder: string, board = 'board: {id: feat-a, pr_row: 1}', stage = 'implementation 1/1') => [
-    '---', 'version: 1', 'kind: work', 'branch: fix/small', 'common: spec-common.md',
-    'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
-    board,
-    `loop: {spec: ${folder}/spec.md, stages: "${stage}"}`,
-    'permissions: []', '---', '기능 구현 본문이다.', '',
-  ].join('\n')
+  const featureSpec = (folder: string, board = 'board: {id: feat-a, pr_row: 1}', stage = 'implementation 1/1') =>
+    [
+      '---',
+      'version: 1',
+      'kind: work',
+      'branch: fix/small',
+      'common: spec-common.md',
+      'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
+      board,
+      `loop: {spec: ${folder}/spec.md, stages: "${stage}"}`,
+      'permissions: []',
+      '---',
+      '기능 구현 본문이다.',
+      '',
+    ].join('\n')
 
   test('받은 기능 지시서의 PR 줄은 기준 브랜치 설계 표로 받는 항목에 만든다', () => {
     const w = world()
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
     const folder = 'docs/features/retarget-pr'
-    publishFeature(w, folder, [
-      '# 설계', '', '## PR 나눔', '',
-      '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', '| 1 | 구현 | REQ1 | - |', '',
-    ].join('\n'))
+    publishFeature(w, folder, ['# 설계', '', '## PR 나눔', '', '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', '| 1 | 구현 | REQ1 | - |', ''].join('\n'))
     writeFileSync(join(w.a.repo, 'w1.md'), featureSpec(folder))
     enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'implementation 1/1' })
     const done = tick(w.a, 10)
@@ -234,7 +269,11 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.match(String(received.stdout), /HANDOFF-PR-ROWS issue-7 설계의 PR 나눔 표로 PR 줄 1 을 맞췄다/)
     const row = items(w.b)[0]
     const rows = row['pr-rows'] as Array<{ number: number }>
-    assert.equal(rows.some((one) => one.number === 1), true, JSON.stringify(row['pr-rows']))
+    assert.equal(
+      rows.some((one) => one.number === 1),
+      true,
+      JSON.stringify(row['pr-rows']),
+    )
     const saved = readFileSync(join(w.b.repo, '.orch', 'specs', `spec-handoff-${readRecords(w.a.repo)[0].id}.md`), 'utf8')
     const read = readSpecFrontmatter(saved)
     assert.equal(read.format, 'frontmatter', saved)
@@ -262,11 +301,7 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     const w = world()
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
     const folder = 'docs/features/retarget-pr'
-    publishFeature(w, folder, [
-      '# 설계', '', '## PR 나눔', '',
-      '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |',
-      '| 1 | 앞 | REQ1 | - |', '| 2 | 뒤 | REQ1 | 1 |', '',
-    ].join('\n'))
+    publishFeature(w, folder, ['# 설계', '', '## PR 나눔', '', '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', '| 1 | 앞 | REQ1 | - |', '| 2 | 뒤 | REQ1 | 1 |', ''].join('\n'))
     writeFileSync(join(w.a.repo, 'w1.md'), featureSpec(folder, 'board: {id: feat-a, pr_row: 2}', 'implementation 2/2'))
     const sender = items(w.a)
     sender[0]['pr-rows'] = [
@@ -279,7 +314,10 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     assert.deepEqual(kinds(done), ['DISTRIBUTED'], JSON.stringify(done))
     const mail = box(w)[0]
     const message = parseMessage(mail.subject, mail.body)
-    assert.deepEqual(message?.rows, [{ number: 1, pr: 11, merged: true }, { number: 2, pr: 12, merged: false }])
+    assert.deepEqual(message?.rows, [
+      { number: 1, pr: 11, merged: true },
+      { number: 2, pr: 12, merged: false },
+    ])
     assert.equal(mail.body.includes('/Users/sender'), false, '보낸 쪽 경로는 메시지에 없다')
     assert.equal(mail.body.includes('"merged"'), false, 'PR 줄 원문은 본문에 그대로 없다')
     const received = syncB(w)
@@ -307,17 +345,18 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     const received = syncB(w)
     assert.match(String(received.stdout), /HANDOFF-STAGE issue-7 기능 단계 verify 줄을 만들었다/)
     const details = items(w.b)[0].details as Array<{ text: string }>
-    assert.equal(details.some((line) => line.text.includes('기능 verify')), true, JSON.stringify(details))
+    assert.equal(
+      details.some((line) => line.text.includes('기능 verify')),
+      true,
+      JSON.stringify(details),
+    )
   })
 
   test('표에 없는 PR 줄의 verify 지시서는 줄을 뺀 뒤에도 기능 단계 줄을 남긴다', () => {
     const w = world()
     writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
     const folder = 'docs/features/retarget-stage'
-    publishFeature(w, folder, [
-      '# 설계', '', '## PR 나눔', '',
-      '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', '| 1 | 구현 | REQ1 | - |', '',
-    ].join('\n'))
+    publishFeature(w, folder, ['# 설계', '', '## PR 나눔', '', '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', '| 1 | 구현 | REQ1 | - |', ''].join('\n'))
     writeFileSync(join(w.a.repo, 'w1.md'), featureSpec(folder, 'board: {id: feat-a, pr_row: 2}', 'verify'))
     enqueue(w.a, 'w1', 'feat-a', 0, { stage: 'verify' })
     const done = tick(w.a, 10)
@@ -331,9 +370,17 @@ describe('받은 기능과 사람 없는 인스턴스', () => {
     if (read.format === 'frontmatter') assert.equal(read.meta.board.pr_row, undefined)
     const row = items(w.b)[0]
     const details = row.details as Array<{ text: string }>
-    assert.equal(details.some((line) => line.text.includes('기능 verify')), true, JSON.stringify(details))
+    assert.equal(
+      details.some((line) => line.text.includes('기능 verify')),
+      true,
+      JSON.stringify(details),
+    )
     const rows = row['pr-rows'] as Array<{ number: number }>
-    assert.equal(rows.some((one) => one.number === 1), true, JSON.stringify(row['pr-rows']))
+    assert.equal(
+      rows.some((one) => one.number === 1),
+      true,
+      JSON.stringify(row['pr-rows']),
+    )
   })
 
   test('비공개 낱말이 든 지시서는 넘기지 않는다', () => {
