@@ -36,7 +36,7 @@ import { callerRun } from '../lib/coordinator/main-guard.ts'
 import { isLoopProcess, isRegistered, loopStatus, readLoop, registeredRuns } from '../lib/coordinator/loop.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
-import { gh } from '../lib/github/gh-call.ts'
+import { github, jsonResult } from '../lib/github/port.ts'
 import { allLaunches } from '../lib/launch/launched.ts'
 import { runAsync, scriptCommand } from '../lib/proc.ts'
 import { processes } from '../lib/queue/queue-process.ts'
@@ -63,15 +63,10 @@ async function realSweep(repo: string, run: string | null): Promise<SweepResult>
 
 function openBranches(repo: string): OpenBranches {
   return () => {
-    const done = gh(['pr', 'list', '--state', 'open', '--limit', '1000', '--json', 'headRefName'], { cwd: repo, cache: false })
-    if (done.code !== 0) return { ok: false, error: oneLine(done.stderr || done.stdout) || `gh 종료 코드 ${done.code}` }
-    try {
-      const rows: unknown = JSON.parse(done.stdout)
-      if (!Array.isArray(rows)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
-      return { ok: true, branches: new Set(rows.flatMap((row) => (typeof row?.headRefName === 'string' ? [row.headRefName] : []))) }
-    } catch {
-      return { ok: false, error: 'gh pr list 의 출력이 JSON 이 아니다' }
-    }
+    const got = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: 1000, fields: 'headRefName' }, { cwd: repo, cache: false }))
+    if (!got.ok) return { ok: false, error: oneLine(got.error) }
+    if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
+    return { ok: true, branches: new Set(got.data.flatMap((row) => (typeof row?.headRefName === 'string' ? [row.headRefName] : []))) }
   }
 }
 
