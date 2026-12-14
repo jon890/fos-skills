@@ -655,6 +655,18 @@ export class MemoryGit {
   cmdDiff(args: string[], cwd: string, all: string[]): GitResult {
     const known = new Set(['--cached', '--staged', '-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--name-only', '-z'])
     const filter = args.find((a) => a.startsWith('--diff-filter='))?.slice('--diff-filter='.length) ?? null
+    // 두 커밋 사이에 바뀐 이름(diff --name-only [--no-renames] [-z] <a> <b>)
+    const revs = args.filter((a) => !a.startsWith('-'))
+    if (revs.length === 2 && args.includes('--name-only') && args.every((a) => revs.includes(a) || ['--name-only', '--no-renames', '-z'].includes(a))) {
+      const { repo, tree } = this.locate(cwd)
+      const [from, to] = revs.map((rev) => this.treeOf(this.mustResolve(repo, tree, rev)))
+      const end = args.includes('-z') ? '\0' : '\n'
+      return ok(
+        this.changes(from, to, null)
+          .map((c) => `${c.path}${end}`)
+          .join(''),
+      )
+    }
     if (!args.includes('--cached') && !args.includes('--staged')) return unsupported(all)
     if (args.some((a) => !known.has(a) && !a.startsWith('--diff-filter='))) return unsupported(all)
     const { repo, tree } = this.worktreeOf(cwd)

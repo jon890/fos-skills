@@ -236,6 +236,8 @@ export const STEPS: Step[] = [
   g('m', '갈래 쪽 변경', 'add', '-A'),
   g('m', '갈래 쪽 커밋', 'commit', '-q', '-m', 'theirs'),
   g('m', '부모가 하나인 커밋', 'rev-list', '--parents', '-n', '1', 'side'),
+  g('m', '두 커밋 사이에 바뀐 이름', 'diff', '--name-only', '--no-renames', 'main~1', 'side'),
+  g('m', '두 커밋 사이에 바뀐 이름(NUL)', 'diff', '--name-only', '--no-renames', '-z', 'side', 'main'),
   g('m', '충돌하는 두 커밋', 'merge-tree', '--write-tree', '--name-only', '--no-messages', 'main', 'side'),
   gErr('m', '모르는 커밋과 합치기', 'merge-tree', '--write-tree', '--name-only', '--no-messages', 'main', 'nope'),
 ]

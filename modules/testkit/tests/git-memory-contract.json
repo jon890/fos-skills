@@ -2377,6 +2377,37 @@
   {
    "cwd": "m",
    "git": [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "main~1",
+    "side"
+   ],
+   "note": "두 커밋 사이에 바뀐 이름",
+   "expect": {
+    "code": 0,
+    "stdout": "same.txt\n"
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    "side",
+    "main"
+   ],
+   "note": "두 커밋 사이에 바뀐 이름(NUL)",
+   "expect": {
+    "code": 0,
+    "stdout": "same.txt\u0000"
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
     "merge-tree",
     "--write-tree",
     "--name-only",
