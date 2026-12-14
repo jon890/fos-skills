@@ -4,7 +4,7 @@ import { isDoc, judge, parseSharedGroup, verdictText } from '../../core/overlap.
 import { overlapVerdict } from '../overlap_units.ts'
 import type { StepContext } from './model.ts'
 import type { StepState } from './model.ts'
-import { chomp, git, log } from './runtime.ts'
+import { git, log } from './runtime.ts'
 
 export function fetchPrRefs(stepContext: StepContext, state: StepState): boolean {
   const p = state.p
