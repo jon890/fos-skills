@@ -32,7 +32,7 @@ orch knowledge add --layer team --topic "배포 서버의 DNS 설정 변경" --f
 
 적는 때는 알게 된 바로 그때가 기본이고, 놓친 것은 아래 두 자리에서 다시 점검한다.
 
-- **요청을 닫을 때**: `orch request done`, `fail` 에 이 일에서 적은 후보 id 를 `--knowledge` 로 주거나, 적을 것이 없으면 `--no-knowledge "<이유>"` 를 준다. 둘 다 없고 그 요청 worker 가 적은 후보도 없으면 닫히지 않는다([요청 사용법](requests.md)).
+- **요청을 닫을 때**: `orch request done <번호>`, `fail <번호>` 에 이 일에서 적은 후보 id 를 `--knowledge` 로 주거나, 적을 것이 없으면 `--no-knowledge "<이유>"` 를 준다. 둘 다 없고 그 요청 worker 가 적은 후보도 없으면 닫히지 않는다([요청 사용법](requests.md)).
 - **세션을 마무리할 때**: `orch session wrapup` 의 `[지식 점검]` 묶음이 오늘 적힌 후보와 출처 꼴 예를 보인다. 보고 전에 대화에서 적지 않은 지식을 점검해 적는다.
 
 비밀값 꼴(토큰, 비밀번호, 키)과 이메일 주소가 든 칸은 저장하지 않는다. 명령은 걸린 칸과 꼴 이름만 내고 값은 내지 않는다.
