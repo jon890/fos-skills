@@ -17,8 +17,7 @@
 //   1  충돌 (mergeable CONFLICTING 또는 mergeStateStatus DIRTY)
 //   2  조회 실패, 횟수를 다 써도 UNKNOWN, 또는 사용법 오류
 
-import { spawnSync } from 'node:child_process'
-import { isMain, write } from './io.ts'
+import { isMain, spawnSync, write } from './io.ts'
 
 const JQ = '"mergeable=\\(.mergeable) mergeStateStatus=\\(.mergeStateStatus)"'
 
