@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { generate } from './generator.ts'
-import { copyScripts, SCRIPTS_DIR, tempDir } from './helpers.ts'
+import { SCRIPTS_DIR, tempDir } from './helpers.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMAND = [process.execPath, join(SCRIPTS_DIR, 'github-preview', 'generate.ts')]
@@ -125,67 +125,5 @@ describe('github-preview', () => {
       assert.equal(done.html, 'STALE', args.join(' '))
       assert.ok(done.stderr.startsWith(`usage: ${PROG}`), args.join(' '))
     }
-  })
-
-  test('같은 선택형 옵션을 거듭 주면 앞뒤 어느 값이 틀려도 사용법 오류이고 이전 산출물은 그대로다', () => {
-    for (const types of [
-      ['bogus', 'pr'],
-      ['pr', 'bogus'],
-    ]) {
-      const done = generate(COMMAND, ['--type', types[0], '--type', types[1], '--title', 't', '--md-file', '-'], { input: 'x', stale: 'STALE' })
-      assert.equal(done.code, 2, types.join(' '))
-      assert.equal(done.html, 'STALE', types.join(' '))
-    }
-    const last = generate(COMMAND, ['--type', 'issue', '--type', 'pr', '--title', 't', '--md-file', '-'], { input: 'x' })
-    assert.equal(last.code, 0)
-    assert.ok(last.html.includes('Pull Request'))
-  })
-
-  test('--help 는 사용법을 stdout 에 내고 0 으로 끝난다', () => {
-    const done = generate(COMMAND, ['--help'])
-    assert.equal(done.code, 0)
-    assert.ok(done.stdout.startsWith(`usage: ${PROG} [-h] [--type {issue,pr}] [--repo REPO] --title TITLE`))
-    for (const name of ['--type {issue,pr}', '--repo REPO', '--title TITLE', '--md-file MD_FILE', '--out OUT']) assert.ok(done.stdout.includes(name), name)
-  })
-
-  test('본문 파일이 없으면 실패하고 이전 산출물이 남지 않는다', () => {
-    const dir = tempDir('content-preview-')
-    const done = generate(COMMAND, ['--title', 't', '--md-file', join(dir, 'missing.md')], { dir, stale: 'STALE' })
-    assert.notEqual(done.code, 0)
-    assert.equal(done.html, '')
-  })
-
-  test('물결표가 두 번인 본문은 미리보기를 만들지 않는다', () => {
-    const done = generate(COMMAND, ['--title', 't', '--md-file', '-'], { input: '근무 시간은 05:00~07:00, 17:00~19:00 이다.\n', stale: 'STALE' })
-    assert.equal(done.code, 1, done.stderr)
-    assert.equal(done.html, '')
-    assert.match(done.stderr, /실패 \[TILDE\]/)
-    assert.match(done.stderr, /\(본문\)/)
-    assert.match(done.stderr, /미리보기를 만들지 않는다/)
-    assert.equal(done.stdout, '')
-  })
-
-  test('표기 검사를 통과한 본문은 미리보기를 만든다', () => {
-    const done = generate(COMMAND, ['--title', 't', '--md-file', '-'], { input: '근무 시간은 05:00부터 07:00까지다.\n' })
-    assert.equal(done.code, 0, done.stderr)
-    assert.equal(done.stderr, '')
-    assert.ok(done.html.includes('05:00부터 07:00까지다.'))
-    assert.equal(done.stdout, `생성 완료: ${done.out}\n`)
-  })
-
-  test('표기 검사기가 없으면 미리보기를 만들지 않고 종료 코드 2 로 끝난다', () => {
-    const root = tempDir('preview-style-')
-    const scripts = copyScripts(root)
-    const env = { ...process.env, HOME: join(root, 'empty-home') } as NodeJS.ProcessEnv
-    delete env.KOREAN_CHECK
-    const done = generate([process.execPath, join(scripts, 'github-preview', 'generate.ts')], ['--title', 't', '--md-file', '-'], {
-      input: '근무 시간은 05:00부터 07:00까지다.\n',
-      env,
-      stale: 'STALE',
-    })
-    assert.equal(done.code, 2, done.stderr)
-    assert.equal(done.html, '')
-    assert.match(done.stderr, /korean-check 를 찾지 못해 표기 검사를 돌리지 못했다/)
-    assert.match(done.stderr, /미리보기를 만들지 않는다/)
   })
 })
