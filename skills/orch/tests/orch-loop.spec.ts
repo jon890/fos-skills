@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { DECISION_ACK } from '../scripts/core/decisions.ts'
 import { runKey } from '../scripts/lib/loop.ts'
-import { tmp, repo, alive, env, gh, pidAlive, orca, legacyRun, fake, MINE, THEIRS, prs, orchFile, write, config, hook, board, loop, once, jsonl, events, sentEvents, queuedEvents, received, argsOf, loopState, logText, question, useLoopHarness, useRepo } from './fixtures/orch-loop-harness.ts'
+import { tmp, repo, alive, env, gh, github, portCalls, pidAlive, orca, legacyRun, fake, MINE, THEIRS, prs, orchFile, write, config, hook, board, loop, once, jsonl, events, sentEvents, queuedEvents, received, argsOf, loopState, logText, question, useLoopHarness, useRepo } from './fixtures/orch-loop-harness.ts'
 import type { Json } from './fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
@@ -49,8 +49,9 @@ console.log('로컬 정리 완료')`)
     return JSON.parse(result.stdout.trimEnd().split('\n').at(-1)!)
   }
   const views = () => gh.calls().filter(({ argv }) => argv[0] === 'pr' && argv[1] === 'view').map(({ argv }) => argv[2])
+  // 루프의 열린 PR 은 메모리 모델이, 자식의 gh 직접 호출은 가짜 gh 가 답한다
+  prs([opened])
   gh.setRules([
-    { args: ['pr', 'list'], stdout: JSON.stringify([opened]) },
     { args: ['pr', 'view', '1'], code: 1, stderr: 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host' },
     { stdout: '[]' },
   ])
@@ -88,13 +89,13 @@ test('같은 GitHub 호스트의 전송 실패가 번갈아도 장애와 회복�
     [124, 'Post "https://api.github.com/graphql": dial tcp: i/o timeout'],
     [1, 'error connecting to github.com: connection reset'],
   ] as const).entries()) {
-    gh.setRules([{ args: ['pr', 'list'], code, stderr }, { stdout: '[]' }])
+    github({ state: { user: 'me' }, lists: [{ query: {}, failure: { kind: 'exit', code, stderr } }] })
     const result = tick(i + 1)
     assert.match(result.stdout, /WATCH-ERROR prs:/)
     assert.match(result.stdout, /LOOP-GH-OFFLINE/)
     assert.deepEqual(calls(), ['NETWORK-DOWN'])
   }
-  gh.setRules([{ stdout: '[]' }])
+  prs([])
   tick(4)
   tick(5)
   assert.deepEqual(calls(), ['NETWORK-DOWN', 'NETWORK-UP'])
@@ -254,11 +255,7 @@ describe('질문 확인', () => {
     const ready = { id: 's1', type: 'status', run_id: 'r', payload: { dispatchId: 'd' }, subject: `준비됨 #7, head ${SHA}` }
     const settled = (status: string) => [{ dispatchId: 'd', dispatchStatus: status }]
     const pr = (state: string, head = SHA) =>
-      gh.setRules([
-        { args: ['pr', 'view', '7'], stdout: `${JSON.stringify({ state, headRefOid: head, commits: [{ oid: head }] })}\n` },
-        { args: ['pr', 'list'], stdout: '[]\n' },
-        { args: ['api', 'user'], stdout: 'me\n' },
-      ])
+      github({ state: { user: 'me', prs: { 7: { state, headRefOid: head, commits: [{ oid: head }] } } }, lists: [{ query: {}, rows: [] }] })
     const remindLater = () => write(orchFile('state', 'questions-seen.json'), JSON.stringify({ r: { q: Date.now() / 1000 - 700 } }))
 
     test('dispatch 가 끝났으면 PR 과 답변 메일함을 조회하지 않고 재알림도 하지 않는다', () => {
@@ -270,7 +267,7 @@ describe('질문 확인', () => {
       assert.deepEqual(events(), [])
       assert.deepEqual(received('worker-question'), [])
       assert.doesNotMatch(logText(), /^(?:QUESTION|REMINDER|REMINDER-SKIP) q/m)
-      const viewed = () => gh.calls().filter((c) => c.argv.includes('view')).length
+      const viewed = () => portCalls('pulls.viewJson').length
       assert.equal(viewed(), 0)
       remindLater()
       once()
@@ -313,7 +310,7 @@ describe('질문 확인', () => {
         remindLater()
         once()
         assert.deepEqual(events(), [])
-        assert.equal(gh.calls().filter((c) => c.argv.includes('view')).length, 0)
+        assert.equal(portCalls('pulls.viewJson').length, 0)
       })
     }
 
@@ -455,11 +452,11 @@ describe('tick 이벤트', () => {
     assert.equal(input.event, 'tick')
     assert.equal(input.tick, 1)
     assert.deepEqual(input.open_prs, [1])
-    const list = gh.calls().find((call) => call.argv.includes('list'))?.argv ?? []
+    const list = portCalls('pulls.list')[0]?.args[0] as { fields?: string } | undefined
     // CI 감시가 같은 조회를 함께 쓰므로 그 필드도 한 번에 읽는다
-    assert.deepEqual(
-      list.slice(list.indexOf('--json')),
-      ['--json', 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt'],
+    assert.equal(
+      list?.fields,
+      'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt',
       JSON.stringify(list),
     )
     prs([], 1)

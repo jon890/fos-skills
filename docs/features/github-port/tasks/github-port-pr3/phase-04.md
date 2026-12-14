@@ -56,7 +56,8 @@
 ```bash
 node scripts/run-tests.ts skills/orch/tests/orch-loop-ci.spec.ts skills/orch/tests/orch-loop-refresh.spec.ts skills/orch/tests/orch-loop-auto-merge.spec.ts skills/orch/tests/orch-loop-conflict.spec.ts skills/orch/tests/orch-loop-bot-prs.spec.ts
 node scripts/run-tests.ts skills/orch/tests/orch-loop-stall.spec.ts skills/orch/tests/orch-loop-self-update.spec.ts skills/orch/tests/orch-loop-step-ready.spec.ts skills/orch/tests/loop-slow-tick.spec.ts
-node scripts/run-tests.ts skills/orch/tests/orch-loop.spec.ts skills/orch/tests/orch-loop-process.spec.ts skills/orch/tests/orch-loop-process-start.spec.ts skills/orch/tests/orch-loop-process-stop.spec.ts skills/orch/tests/orch-loop-process-race.spec.ts skills/orch/tests/loop-coordinator-replace.spec.ts
+node scripts/run-tests.ts skills/orch/tests/orch-loop.spec.ts skills/orch/tests/orch-loop-process.spec.ts skills/orch/tests/orch-loop-process-start.spec.ts skills/orch/tests/orch-loop-process-stop.spec.ts skills/orch/tests/orch-loop-process-race.spec.ts skills/orch/tests/loop-coordinator-replace.spec.ts skills/orch/tests/orch-loop-run.spec.ts
+node scripts/run-tests.ts --changed
 ```
 
 ## 변경 파일

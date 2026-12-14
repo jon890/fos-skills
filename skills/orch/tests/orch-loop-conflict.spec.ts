@@ -18,6 +18,7 @@ import { notifiedKey } from '../scripts/lib/conflicts.ts'
 import { loopStatus } from '../scripts/lib/loop.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import { scriptServer } from './fixtures/script-server.ts'
+import { prsState, writeMemorySpec } from './fixtures/github-spec.ts'
 import type { FakeBin } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { loopRepo } from './fixtures/orch-loop-repo.ts'
@@ -25,9 +26,10 @@ import { queuedNotices } from './fixtures/queued-notices.ts'
 import { REPO_CONFIG } from './fixtures/multi-mac.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
 const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url))
 const NOTIFY = fileURLToPath(new URL('../scripts/queue/notify-conflicts.ts', import.meta.url))
+// 머지 큐의 충돌 알림도 같은 메모리 모델 명세로 돈다(github-memory-main.ts)
+const MEMORY_MAIN = fileURLToPath(new URL('./fixtures/github-memory-main.ts', import.meta.url))
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. orca.json 의 workers 를 내고, workers_fail 이면 worker-list 만 실패한다.
 // 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
@@ -116,6 +118,8 @@ beforeEach(() => {
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     ORCA: join(binDir, 'orca'),
     GH: gh.path,
+    GITHUB_MEMORY: join(tmp, 'github-memory.json'),
+    GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'),
     // 루프 부모의 모델 감지가 실제 codex 를 부르지 않게 한다
     CODEX_BIN: join(tmp, 'no-codex'),
     CLEANUP_SWEEP: join(binDir, 'sweep.ts'),
@@ -179,10 +183,7 @@ function prs(...rows: [number, string, string][]): void {
     baseRefName: 'main',
     statusCheckRollup: [],
   }))
-  gh.setRules([
-    { args: ['api', 'user'], stdout: 'me\n' },
-    { args: ['pr', 'list'], stdout: `${JSON.stringify(list)}\n` },
-  ])
+  writeMemorySpec(env.GITHUB_MEMORY!, { state: { user: 'me', prs: prsState(list) }, lists: [{ query: {}, rows: list }] })
 }
 
 function workers(rows: { id: string; status: string; path: string }[], extra: Json = {}): void {
@@ -309,7 +310,7 @@ describe('살아 있는 dispatch', () => {
     setupConflict('running')
     once()
     once()
-    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', NOTIFY, '--repo', repo, '--base', 'main', '--run', 'r'], { env, encoding: 'utf8' })
+    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', MEMORY_MAIN, NOTIFY, '--repo', repo, '--base', 'main', '--run', 'r'], { env, encoding: 'utf8' })
     assert.equal(r.status, 1, r.stdout + r.stderr)
     assert.match(r.stdout, /^ {2}이미 알렸다\(d1\)$/m)
     assert.equal(sends().length, 1, JSON.stringify(sends()))
@@ -451,7 +452,7 @@ describe('send-to-worker 의 사용법 오류', () => {
     ])
     send({ code: 2 })
     write(orchFile('config.json'), JSON.stringify({ queue: { required: ['test'] }, pipeline: { tick_sec: 0.2 } }))
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--run', 'r', '--foreground'], { env, cwd: tmp })
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--run', 'r', '--foreground'], { env, cwd: tmp })
     spawned.push(child)
     const closed = new Promise((resolve) => child.on('close', resolve))
     const deadline = Date.now() + 40_000
@@ -489,7 +490,7 @@ describe('생존 타이머', () => {
   test('send-to-worker 를 기다리는 동안 alive_at 이 바뀌고 loopStatus 가 살아 있다고 낸다', async () => {
     setupConflict('running')
     send({ sleep: 0.6 })
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--run', 'r', '--foreground', '--once'], {
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--run', 'r', '--foreground', '--once'], {
       env: { ...env, ORCH_LOOP_ALIVE_SEC: '0.05' },
       cwd: tmp,
     })

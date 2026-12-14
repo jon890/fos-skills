@@ -11,7 +11,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { scriptServer } from './fixtures/script-server.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { memoryCalls, writeMemorySpec } from './fixtures/github-spec.ts'
 import { tailHash } from '../scripts/lib/movement.ts'
 import { screenLines, screenTail } from '../scripts/lib/screen.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
@@ -108,17 +108,17 @@ beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-loop-stall-')))
   repo = join(tmp, 'repo')
   mkdirSync(join(tmp, 'received'), { recursive: true })
-  const gh = fakeBin(tmp, 'gh', [
-    { args: ['pr', 'list'], stdout: '[]\n' },
-    { args: ['api', 'user'], stdout: 'me\n' },
-  ])
+  // GitHub 는 메모리 모델이 답한다. 열린 PR 은 없다
+  writeMemorySpec(join(tmp, 'github-memory.json'), { state: { user: 'me' }, lists: [{ query: {}, rows: [] }] })
   env = {
     ...process.env,
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     // 이 머신의 설치본으로 넘기지 않고 이 체크아웃을 쓴다
     ORCH_SCRIPTS_DIR: fileURLToPath(new URL('../scripts', import.meta.url)),
     ORCA: join(binDir, 'orca'),
-    GH: gh.path,
+    GH: join(tmp, 'no-gh'),
+    GITHUB_MEMORY: join(tmp, 'github-memory.json'),
+    GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'),
     CLEANUP_SWEEP: join(binDir, 'sweep.ts'),
     FAKE_DIR: tmp,
     ORCH_MACHINE_DIR: join(tmp, 'machine'),
@@ -693,7 +693,7 @@ describe('움직임 확인', () => {
       openPr(5, 'no-refresh'),
       openPr(6, 'expired'),
     ]
-    env.GH = fakeBin(tmp, 'gh', [{ args: ['pr', 'list'], stdout: JSON.stringify(prs) }]).path
+    writeMemorySpec(env.GITHUB_MEMORY!, { state: {}, lists: [{ query: {}, rows: prs }] })
     const updated = { action: 'update', value: 'updated', base: 'c'.repeat(40), from: 'b'.repeat(40), at: new Date().toISOString() }
     write(orchFile('state', 'refresh.json'), JSON.stringify({
       1: updated, 2: { ...updated, from: prs[1].headRefOid }, 3: updated, 4: updated,
@@ -718,23 +718,16 @@ describe('움직임 확인', () => {
     write(orchFile('state', 'refresh.json'), JSON.stringify({
       2: { action: 'update', value: 'updated', base: 'c'.repeat(40), from: 'b'.repeat(40), at: new Date().toISOString() },
     }))
-    const source = join(tmp, 'gh-source')
     const passed = { statusCheckRollup: [{ name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS' }] }
-    write(join(source, 'repo.json'), JSON.stringify([openPr(1, 'local', passed), openPr(2, 'foreign-work', passed)]))
     const author = { login: 'them' }
-    write(join(source, 'foreign.json'), JSON.stringify([
-      openPr(1, 'foreign-ready', { author, statusCheckRollup: [{ name: 'Foreign tests', status: 'COMPLETED', conclusion: 'SUCCESS' }] }),
-      openPr(2, 'foreign-work', { author, statusCheckRollup: [{ name: 'Foreign tests', status: 'IN_PROGRESS' }] }),
-    ]))
-    env.GH = linkBin(tmp, 'gh-repos', `
-const fs = require('node:fs')
-const path = require('node:path')
-if (process.argv[2] === 'pr' && process.argv[3] === 'list') {
-  const repo = process.env.GH_REPO?.split('/').at(-1) ?? path.basename(process.cwd())
-  fs.appendFileSync(path.join(process.env.FAKE_DIR, 'gh-repos.log'), repo + '\\n')
-  process.stdout.write(fs.readFileSync(path.join(process.env.FAKE_DIR, 'gh-source', repo + '.json')))
-}
-`)
+    // 열린 PR 은 부른 저장소 폴더마다 다르다
+    writeMemorySpec(env.GITHUB_MEMORY!, { state: {}, lists: [
+      { query: {}, cwd: foreign, rows: [
+        openPr(1, 'foreign-ready', { author, statusCheckRollup: [{ name: 'Foreign tests', status: 'COMPLETED', conclusion: 'SUCCESS' }] }),
+        openPr(2, 'foreign-work', { author, statusCheckRollup: [{ name: 'Foreign tests', status: 'IN_PROGRESS' }] }),
+      ] },
+      { query: {}, rows: [openPr(1, 'local', passed), openPr(2, 'foreign-work', passed)] },
+    ] })
     // ORCH_DIR 이 등록 Run 을 보이게 한다. run-current 가 빈 객체면 터미널 핸들이 있어 호출자를 몰라 worker send 가 거절된다.
     orca({ workers_by_run: { A: [
       moving('d1', 't1', idleBranch(repo, 'local')),
@@ -744,9 +737,9 @@ if (process.argv[2] === 'pr' && process.argv[3] === 'list') {
     tick()
     tick()
     assert.deepEqual(idleEvents('A'), ['d3 idle N분 foreign-work t3'])
-    const queried = readFileSync(join(tmp, 'gh-repos.log'), 'utf8').trim().split('\n')
+    const queried = memoryCalls(env.GITHUB_MEMORY_CALLS!).filter((call) => call.method === 'pulls.list' && (call.args[1] as { cwd?: string }).cwd === foreign)
     // 틱마다 다른 저장소를 한 번만 묻는다. worker 둘을 따로 묻지 않는다.
-    assert.equal(queried.filter((name) => name === 'foreign').length, 2)
+    assert.equal(queried.length, 2)
   })
 
   test('같은 멈춤은 먼저 한 번 재촉하고, 다음 틱에도 그대로면 WORKER-IDLE 을 한 번만 알린다', () => {

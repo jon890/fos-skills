@@ -18,7 +18,8 @@ import { runProcess, withRun } from '../../scripts/lib/proc.ts'
 import type { RunOptions, RunResult } from '../../scripts/lib/proc.ts'
 import { portCallLine } from './github-memory.ts'
 
-export type ListAnswer = { query: Partial<PrListQuery>; rows?: PrFacts[]; failure?: MemoryFailure }
+// cwd 가 있으면 그 폴더에서 부른 pr list 에만 답한다(저장소마다 다른 열린 PR)
+export type ListAnswer = { query: Partial<PrListQuery>; cwd?: string; rows?: PrFacts[]; failure?: MemoryFailure }
 export type MemorySpec = {
   state: Partial<MemoryState>
   failures?: Partial<Record<MemoryMethod, MemoryFailure[]>>
@@ -28,21 +29,25 @@ export type MemorySpec = {
 
 class SpecGitHub extends MemoryGitHub {
   private readonly lists: ListAnswer[]
+  // 지금 답하는 pr list 의 cwd. 호출 기록(onEveryCall)이 답(listRows)보다 먼저 돈다
+  private listCwd: string | undefined
 
   constructor(spec: MemorySpec) {
     super({ ...spec.state, ...(spec.currentPr === undefined ? {} : { currentPr: spec.currentPr }) })
     this.lists = spec.lists ?? []
     this.onEveryCall((method, args) => {
+      if (method === 'pulls.list') this.listCwd = (args[1] as { cwd?: string } | undefined)?.cwd
       const failure = method === 'pulls.list' ? this.answerOf(args[0] as PrListQuery)?.failure : undefined
       if (failure) this.failNext(method, failure)
     })
   }
 
   private answerOf(query: PrListQuery): ListAnswer | undefined {
-    return this.lists.find((answer) => Object.entries(answer.query).every(([key, value]) => query[key as keyof PrListQuery] === value))
+    return this.lists.find((answer) => (answer.cwd === undefined || answer.cwd === this.listCwd) &&
+      Object.entries(answer.query).every(([key, value]) => query[key as keyof PrListQuery] === value))
   }
 
-  protected override listRows(query: PrListQuery): PrFacts[] | undefined {
+  protected override listRows(query: PrListQuery): PrFacts[] | number | undefined {
     return this.answerOf(query)?.rows ?? super.listRows(query)
   }
 }
