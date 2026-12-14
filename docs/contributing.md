@@ -116,7 +116,7 @@ orch 테스트는 확인하는 스크립트 바로 옆에 `<이름>.spec.ts` 로
 - 스크립트 폴더에는 운영 코드와 `*.spec.ts` 만 둬요. 도우미와 고정 입력을 두면 묶음 폴더의 `.ts` 를 세는 검사가 운영 스크립트와 구분하지 못해요. 스크립트 폴더를 훑는 코드는 `.spec.ts` 를 빼고 세요.
 - 스크립트 옆 테스트는 타입 검사에서 빠져 있어요(`tsconfig.json` 의 `exclude`).
 
-CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. 첫 shard 에서 플러그인 테스트, 타입 검사, Oxlint와 Oxfmt 검사도 실행해요. `Tests` job 은 모든 shard 의 결과를 모아요.
+CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. shard 는 `scripts/test-runner/shard-times.json` 의 파일별 시간으로 고르게 나눠요. 테스트를 옮겨 시간이 크게 바뀌면 `node scripts/test-runner/shard-times.ts` 로 이 파일을 다시 써요. 플러그인 테스트, 타입 검사, Oxlint와 Oxfmt 검사는 `Checks` job 이 shard 와 나란히 돌려요. `Tests` job 은 모든 shard 와 `Checks` 의 결과를 모아요.
 
 각 shard 는 파일별 시간이 든 `summary.txt` 를 `test-times-<shard>` artifact 로 14일 동안 올려요. orch 상주 루프가 설정 `test_times.workflow` 를 가진 저장소에서 이 기록을 모아 느린 테스트를 보드에 올려요. 느린 테스트를 줄이는 일은 [`test-speed`](../skills/test-speed/README.md) 가 맡아요.
 
