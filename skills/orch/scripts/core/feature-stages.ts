@@ -188,7 +188,7 @@ export function advanceLines(steps: BoardStep[], covered: BoardStep[], stages: F
   }
 }
 
-// 머지 반영이 마지막 구현 단계 줄(`기능 implementation` 의 N/N)을 아직 닫지 않아야 하는가. 구현 PR 이 여럿인데 PR 줄이 없는 기능에서
+// 머지 반영이 마지막 구현 단계 줄(`기능 implementation` 의 N/N)과 같은 줄이 맡은 그 뒤 단계를 아직 닫지 않아야 하는가. 구현 PR 이 여럿인데 PR 줄이 없는 기능에서
 // 첫 PR 머지가 verify 로 넘기지 않게 한다(요청 137). 닫지 않을 단계 번호와 이유를 돌려주고, 아니면 null 이다.
 //   - other-rows: 같은 단계를 맡은 다른 worker 줄이 아직 머지 전이다. 걸린 PR 이 merged-pr 에 없거나, PR 없이 작업 중이다
 //   - later-pr: 머지 마무리의 마지막 PR 판정(lib/pr/last-pr.ts 의 judgeLastPr)이 뒤 PR 이 남았다고 했다. laterPr 은 필요할 때만 부른다
@@ -201,12 +201,15 @@ export function implementationHold(
 ): { steps: number[]; reason: 'other-rows' | 'later-pr' } | null {
   const owner = featureOwner(item, steps, source)
   if (!owner) return null
-  const held = owner.covered.filter((step) => {
+  const finals = owner.covered.filter((step) => {
     const stage = featureStageOfLine(step.text)
     return !step.done && stage?.name === 'implementation' && stage.part === stage.total
   })
-  if (held.length === 0) return null
-  const numbers = held.map((step) => String(step.number))
+  if (finals.length === 0) return null
+  const numbers = finals.map((step) => String(step.number))
+  // 같은 줄이 함께 맡은 구현 뒤 단계(verify, docs-consolidate)도 닫지 않는다. 남은 구현을 검증하지 않고 기능이 끝나지 않게 한다
+  const after = ORDER.indexOf('implementation')
+  const held = owner.covered.filter((step) => !step.done && ORDER.indexOf(featureStageOfLine(step.text)?.name ?? 'spec') >= after)
   const merged = prNumbers(item['merged-pr'])
   const waiting = boardWorkerRows(item).some(
     (row) =>

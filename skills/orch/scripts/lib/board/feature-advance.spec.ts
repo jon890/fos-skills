@@ -93,3 +93,13 @@ test('구현 차수가 남은 단계(implementation 1/2)는 뒤 PR 이 남아도
   const { lines } = merge(repo, item, '1160', true)
   assert.deepEqual(lines.slice(2), ['✓ 3. 기능 implementation 1/2', '  4. [ask] 기능 implementation 2/2'])
 })
+
+test('구현을 보류하면 같은 worker 가 함께 맡은 verify, docs-consolidate 도 닫지 않는다', (t) => {
+  const repo = tempDir('feature-hold-', t)
+  const item = featureItem([{ ...row(1, 1160), 'feature-steps': '3,4,5' }, row(2, 1161)])
+  item.workers[1]['feature-steps'] = '3'
+  item.details.push({ text: '4. 기능 verify', done: false }, { text: '5. 기능 docs-consolidate', done: false })
+  const { plan, lines } = merge(repo, item, '1160', false)
+  assert.deepEqual(lines.slice(2), ['  3. 기능 implementation', '  4. 기능 verify', '  5. 기능 docs-consolidate'], 'PR2 가 머지 전인데 검증과 문서 정리 단계를 닫았다')
+  assert.deepEqual([plan.status, plan.lastStage], ['doing', false])
+})
