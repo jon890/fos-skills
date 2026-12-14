@@ -72,7 +72,7 @@ async function coordinatorAllowed(): Promise<boolean> {
   )
   return false
 }
-async function main(argv: string[]): Promise<number> {
+async function run(argv: string[]): Promise<number> {
   let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true })
@@ -226,10 +226,10 @@ async function main(argv: string[]): Promise<number> {
   out(`APPROVAL-OK ${id}`)
   return 0
 }
-// 명령의 마지막 예외 처리까지 포함한 종료 코드다. CLI 와 함수 호출(boardApproval)이 함께 쓴다
-async function entry(argv: string[]): Promise<number> {
+// 명령의 마지막 예외 처리까지 포함한 종료 코드다. CLI 와 함수 호출(boardApproval), 테스트가 함께 쓴다
+export async function main(argv: string[]): Promise<number> {
   try {
-    return await main(argv)
+    return await run(argv)
   } catch (error) {
     err((error as Error).message)
     return 1
@@ -237,8 +237,8 @@ async function entry(argv: string[]): Promise<number> {
 }
 // 다른 orch 스크립트가 자식 프로세스 대신 부르는 함수다. 인자는 CLI 와 같고 결과는 자식 실행과 같은 꼴이다(lib/coordinator/captured-call.ts)
 export function boardApproval(argv: string[], opts: { timeoutMs: number }): Promise<RunResult> {
-  return callCapturedAsync(() => entry(argv), opts)
+  return callCapturedAsync(() => main(argv), opts)
 }
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
-  process.exitCode = await entry(process.argv.slice(2))
+  process.exitCode = await main(process.argv.slice(2))
 }

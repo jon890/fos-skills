@@ -110,13 +110,8 @@ skills/orch/hooks/compact-board-context.spec.ts
 skills/orch/hooks/coordinator-hooks.spec.ts
 skills/orch/hooks/run-unbound.spec.ts
 skills/orch/hooks/shared-pr-body.spec.ts
-skills/orch/scripts/board/board-approval.spec.ts
 skills/orch/scripts/board/board-auto-check.spec.ts
-skills/orch/scripts/board/board-edit-repo.spec.ts
-skills/orch/scripts/board/board-edit-step.spec.ts
-skills/orch/scripts/board/board-edit.spec.ts
 skills/orch/scripts/board/board-follow.spec.ts
-skills/orch/scripts/board/board-release.spec.ts
 skills/orch/scripts/board/board-sync-events.spec.ts
 skills/orch/scripts/board/board-sync-feature.spec.ts
 skills/orch/scripts/board/board-sync-pr.spec.ts
@@ -334,7 +329,6 @@ skills/orch/tests/fixtures/orch-loop-run.ts
 skills/orch/tests/fixtures/remove-worktree-run.ts
 skills/orch/tests/fixtures/script-server.ts
 skills/orch/tests/fixtures/stateful-run.ts
-skills/orch/tests/helpers/board-edit-world.ts
 skills/orch/tests/helpers/board-sync-world.ts
 skills/orch/tests/helpers/claims-fixture.ts
 skills/orch/tests/helpers/distribute-driver.ts
