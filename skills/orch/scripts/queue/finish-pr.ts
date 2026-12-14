@@ -820,7 +820,7 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
     const closing = unjudged && steps.length > 0 && closeUnjudgedItem(args, verdict, row, own, remaining, true, stepsDone)
     const last = mode.allowClose && (verdict.last || closing) && (!managed || remaining.length === 0)
     const done = last && stepsDone
-    const cmds = intermediateOps(item, (Array.isArray(row.details) ? row.details : []) as BoardDetail[], numbered, args.pr, last ? null : noteLine(verdict.prs, verdict.specs), row['merged-pr'])
+    const cmds = intermediateOps(item, (Array.isArray(row.details) ? row.details : []) as BoardDetail[], steps, args.pr, last ? null : noteLine(verdict.prs, verdict.specs), row['merged-pr'])
     // 번호 없는 단계는 항목을 닫을 때만 끝낸다. 닫지 않으면 지금처럼 둔다
     if (sole !== null && done) cmds.splice(cmds.length - 1, 0, { kind: 'step', id: item, number: String(sole) })
     // 마지막 동작이 pr 칸을 비우는 set 이다. 다른 PR 이 남았으면 그 PR 들을 둔다

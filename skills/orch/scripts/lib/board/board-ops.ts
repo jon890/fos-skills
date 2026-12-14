@@ -122,12 +122,12 @@ export function prMergeOps(item: BoardItem | Record<string, unknown>, prs: strin
 // 중간 PR 을 옛 단계 항목(stages 칸이 없다)에 반영하는 동작. 남은 일 줄을 바꾸고, 그 PR 의 단계를 끝내고, pr 칸을 비우고 merged-pr 에 쌓는다.
 // merged-pr 에 적은 PR 은 board-sync 가 다시 연결하지도 다시 판정하지도 않는다. 남은 일 줄이 단계가 아니라 단계 번호는 그대로다.
 // merged 는 항목의 지금 merged-pr 칸이다. 업무 하나에 중간 PR 이 여럿이면 앞 PR 을 지우지 않고 뒤에 더한다
-export function intermediateOps(id: string, details: BoardDetail[], matched: number[], pr: string, note: string | null, merged: unknown = null): BoardOp[] {
+export function intermediateOps(id: string, details: BoardDetail[], steps: BoardStep[], pr: string, note: string | null, merged: unknown = null): BoardOp[] {
   const next = withNote(details, note)
   const same = next.length === details.length && next.every((d, i) => d === details[i])
   return [
     ...(same ? [] : [{ kind: 'set', id, detail: detailLines(next) } as BoardOp]),
-    ...matched.map((n): BoardOp => ({ kind: 'step', id, number: String(n) })),
+    ...mergePrSteps(steps, pr).map((n): BoardOp => ({ kind: 'step', id, number: String(n) })),
     { kind: 'set', id, fields: { pr: '', 'merged-pr': [...new Set([...prNumbers(merged), pr])].join(', ') } },
   ]
 }
