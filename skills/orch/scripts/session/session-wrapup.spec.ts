@@ -80,6 +80,23 @@ function worker(dispatch: string, status = 'running', extra: Json = {}): Json {
   }
 }
 
+// 실제 Orca 의 끝난 옛 dispatch 행 꼴(2026-12-14 worker-list --full 실측). resource 가 null 이라 worktreeId 와 ownershipState 가 없고
+// 워크트리는 projection.workspace.id 에만 있다
+function endedOld(dispatch: string, worktree = join(repo, 'wt', dispatch)): Json {
+  return {
+    dispatchId: dispatch,
+    taskId: `task_${dispatch}`,
+    runId: 'r1',
+    workerState: 'succeeded',
+    dispatchStatus: 'completed',
+    agentTerminalHandle: null,
+    terminalState: null,
+    coordinatedFrom: null,
+    resource: null,
+    projection: { dispatchId: dispatch, workspace: { id: `repo::${worktree}`, kind: 'folder_or_worktree' }, liveness: { verdict: 'unverifiable', reason: 'handed_on' } },
+  }
+}
+
 function launch(dispatch: string, run: string, branch: string): void {
   write(state('launched-workers', `${dispatch}.json`), { dispatch, run, branch, worktree: join(repo, 'wt', dispatch), terminal: null })
 }
@@ -170,9 +187,34 @@ describe('세션 마무리의 루프 종료', () => {
     assert.match(got.sections['루프 상태'][0], /^- STOPPED 이 Run의 루프를 껐다/)
     assert.deepEqual(got.stopCalls, ['r1'])
     assert.deepEqual(got.sweepCalls, ['r1'])
-    assert.deepEqual(Object.keys(got.sections), ['남은 일', '오류, 끊김 worker', '정리 결과', '루프 상태', '보드 대기', '외부 대기', '승인 대기', '판정할 개선 후보', '열린 PR', '다른 Run의 남은 일'])
+    assert.deepEqual(Object.keys(got.sections), [
+      '남은 일',
+      '오류, 끊김 worker',
+      '정리 결과',
+      '루프 상태',
+      '보드 대기',
+      '외부 대기',
+      '승인 대기',
+      '판정할 개선 후보',
+      '열린 PR',
+      '지식 점검',
+      '다른 Run의 남은 일',
+    ])
     assert.deepEqual(got.sections['남은 일'], ['- 없음'])
     for (const title of REPORT_TITLES) assert.deepEqual(got.sections[title], ['- 없음'])
+  })
+
+  test('지식 점검 묶음이 확인 실패 줄만 가져도 열린 PR 과 다른 Run의 남은 일 사이에 나오고 종료 코드는 루프 상태대로 0 이다', async () => {
+    register('r1')
+    loopJson(['r1'])
+    const report = emptyReport().map((one) => (one.title === '지식 점검' ? { ...one, items: ['확인 실패: 후보 폴더를 읽지 못했다'] } : one))
+    const got = await call([], { report })
+    assert.equal(got.code, 0)
+    assert.match(got.sections['루프 상태'][0], /^- STOPPED/)
+    const titles = Object.keys(got.sections)
+    assert.equal(titles.indexOf('지식 점검'), titles.indexOf('열린 PR') + 1)
+    assert.equal(titles.indexOf('다른 Run의 남은 일'), titles.indexOf('지식 점검') + 1)
+    assert.deepEqual(got.sections['지식 점검'], ['- 확인 실패: 후보 폴더를 읽지 못했다'])
   })
 
   test('보고 묶음 하나가 읽기에 실패하면 그 묶음만 확인 실패 줄이고 루프 상태 줄은 그대로 두며 종료 코드 1 이다', async () => {
@@ -407,6 +449,53 @@ describe('남은 일 판정', () => {
       const got = await call(args)
       assert.equal(got.code, 1)
       assert.match(got.sections['루프 상태'][0], /^- FAILED worker 목록을 읽지 못했다/)
+      assert.deepEqual(got.stopCalls, [])
+    }
+  })
+
+  test('정리 전에 worker 목록을 한 번 읽고 정리 뒤 다시 읽어, 정리 도중 끝난 dispatch 는 남은 일로 세지 않는다', async () => {
+    rows.r1 = [worker('d1')]
+    let listedBeforeSweep = 0
+    const got = await call([], {
+      onSweep: () => {
+        listedBeforeSweep = calls.filter((argv) => argv.includes('worker-list')).length
+        rows.r1 = [worker('d1', 'completed')]
+      },
+    })
+    assert.equal(listedBeforeSweep, 1)
+    assert.equal(calls.filter((argv) => argv.includes('worker-list')).length, 2)
+    assert.deepEqual(got.sweepCalls, ['r1'])
+    assert.equal(got.code, 0)
+    assert.deepEqual(got.sections['남은 일'], ['- 없음'])
+    assert.deepEqual(got.stopCalls, ['r1'])
+  })
+
+  test('실제 Orca 처럼 끝난 옛 dispatch 행에 resource 가 없어도 목록을 실패로 보지 않고 살아 있는 worker 로 BUSY 다', async () => {
+    rows.r1 = [worker('d1'), endedOld('d0'), { dispatchId: 'd8', taskId: 'task_d8', dispatchStatus: 'failed', workerState: 'stopped', resource: null }]
+    const got = await call()
+    assert.equal(got.code, 3)
+    assert.deepEqual(got.sections['남은 일'], [`- task_d1 ${join(repo, 'wt', 'd1')} 작업 중`])
+    assert.match(got.sections['루프 상태'][0], /^- BUSY/)
+  })
+
+  test('끝난 옛 dispatch 의 워크트리는 projection 에서 읽어, 맡은 PR 이 OPEN 이면 PR 열림으로 BUSY 다', async () => {
+    rows.r1 = [endedOld('d0')]
+    launch('d0', 'r1', 'feat/old-row')
+    openPrs = ['feat/old-row']
+    const got = await call()
+    assert.equal(got.code, 3)
+    assert.deepEqual(got.sections['남은 일'], [`- task_d0 ${join(repo, 'wt', 'd0')} PR 열림(feat/old-row)`])
+  })
+
+  test('살아 있는 dispatch 행에 필수 키가 없거나 dispatchStatus 가 없는 행이 있으면 목록 실패로 FAILED, 종료 코드 1 이다', async () => {
+    for (const broken of [
+      { ...worker('d1'), resource: null },
+      { dispatchId: 'd2', taskId: 'task_d2' },
+    ]) {
+      rows.r1 = [broken]
+      const got = await call(['--force'])
+      assert.equal(got.code, 1)
+      assert.match(got.sections['루프 상태'][0], /^- FAILED worker 목록을 읽지 못했다: worker-list 의 worker 목록이나 필수 키가 올바르지 않다/)
       assert.deepEqual(got.stopCalls, [])
     }
   })

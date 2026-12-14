@@ -70,6 +70,40 @@ export function localFeedbackCount(repoPath: string, repos: FeedbackRepo[] = fee
   }
   return count
 }
+// 세션 마무리(session/report.ts)의 판정할 개선 후보. 상태가 「후보」 인 후보를 보드 개수(localFeedbackCount)와 같은 범위로 읽기만 한다.
+// core 저장소(fos-skills)면 모든 저장소의 core 후보와 이 저장소의 후보, 아니면 이 저장소의 저장소 몫 후보다.
+// collectFeedback 과 달리 PR 을 조회하지 않고 캐시를 쓰지 않는다. repos 에 이 저장소가 없어도(Orca 미등록) 폴더 이름으로 더해 읽는다.
+// errors 는 읽지 못한 후보 파일과 폴더다. here 는 이 저장소의 것인지다
+export type PendingFeedback = {
+  rows: Array<{ repo: FeedbackRepo; candidate: Candidate }>
+  errors: Array<{ repo: FeedbackRepo; here: boolean; reason: string }>
+}
+export function pendingFeedback(repoPath: string, repos: FeedbackRepo[]): PendingFeedback {
+  const current = canonical(repoPath)
+  const core = repos.find((row) => row.name === 'fos-skills')
+  const coreBoard = core !== undefined && canonical(core.path) === current
+  const here = repos.find((row) => canonical(row.path) === current) ?? { name: basename(current), path: current }
+  const out: PendingFeedback = { rows: [], errors: [] }
+  for (const repo of coreBoard ? [here, ...repos.filter((row) => row !== here)] : [here]) {
+    const own = repo === here
+    const dir = pathOf('feedback', repo.path)
+    if (!existsSync(dir)) continue
+    try {
+      readdirSync(dir)
+    } catch (error) {
+      out.errors.push({ repo, here: own, reason: (error as Error).message })
+      continue
+    }
+    const found = scan(dir)
+    for (const file of found.legacy) out.errors.push({ repo, here: own, reason: `읽지 못한 후보 형식: ${basename(file)}` })
+    for (const candidate of found.candidates) {
+      if (candidate.values.상태 !== '후보') continue
+      if (coreBoard ? isCore(candidate) || own : own && !isCore(candidate)) out.rows.push({ repo, candidate })
+    }
+  }
+  return out
+}
+
 type Pr = { state: string; mergeCommit?: { oid?: string } }
 export function sentMarker(file: string): string {
   return `${file}.sent`

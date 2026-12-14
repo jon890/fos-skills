@@ -181,20 +181,9 @@ test('줄을 통째로 바꾸는 set 은 쓰기 전 파일을 .bak 로 남긴다
     assert.equal(readFileSync(`${file}.bak`, 'utf8'), before)
   }))
 
-test('읽기는 옛 items 객체, goal 상태, 문자열 줄을 목록, doing, {text, done} 으로 바꾸고 없는 파일을 나눠 다룬다', () => {
+test('없는 파일은 readBoard 가 예외, readBoardOrEmpty 가 빈 보드로 나눠 다루고 파일을 만들지 않는다', () => {
   const t = tempBoard()
   try {
-    writeFileSync(t.file, JSON.stringify({ items: { x: { id: 'x', status: 'goal', details: '✓ 1. 구현\n2. 머지' } } }))
-    assert.deepEqual(readBoard(t.file).items, [
-      {
-        id: 'x',
-        status: 'doing',
-        details: [
-          { text: '1. 구현', done: true },
-          { text: '2. 머지', done: false },
-        ],
-      },
-    ])
     const missing = join(t.dir, 'none.json')
     assert.throws(() => readBoard(missing), /ENOENT/)
     assert.deepEqual(readBoardOrEmpty(missing), { items: [] })

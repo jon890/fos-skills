@@ -133,7 +133,7 @@ orch board clear-done --all
 
 `orch board set <항목> --feature "<폴더>"` 는 `feature-repo` 가 가리키는 저장소에서 폴더를 확인하고 저장소 기준 상대 경로를 적는다. 그 칸이 없으면 명령의 주 체크아웃을 사용한다. `--feature ''` 로 기능 폴더 경로를 지운다.
 
-없는 feature 경로는 `orch doctor` 가 `BOARD-FEATURE-MISSING <항목> <경로>` 로 알린다. 기능 id 는 경로의 마지막 폴더 이름이다. 같은 id 폴더가 `docs/features` 아래 다른 곳에 있으면 후보 경로를 보인다. `feature-repo` 가 있으면 그 checkout 만 보고, checkout 이 없으면 후보를 내지 않는다. done 항목과 goal 항목은 알리지 않는다. 경고라 종료 코드를 바꾸지 않는다. 출력 계약은 `scripts/doctor/orch-doctor.ts` 머리 주석이 소유한다.
+없는 feature 경로는 `orch doctor` 가 `BOARD-FEATURE-MISSING <항목> <경로>` 로 알린다. 기능 id 는 경로의 마지막 폴더 이름이다. 같은 id 폴더가 `docs/features` 아래 다른 곳에 있으면 후보 경로를 보인다. `feature-repo` 가 있으면 그 checkout 만 보고, checkout 이 없으면 후보를 내지 않는다. done 항목은 알리지 않는다. 보드가 옛 형식이면 feature 검사 대신 `BOARD-OLD-FORMAT <경로>` 와 고칠 것을 낸다. 경고라 종료 코드를 바꾸지 않는다. 출력 계약은 `scripts/doctor/orch-doctor.ts` 머리 주석이 소유한다.
 
 보드 맞추기가 한 항목의 기능 단계를 확인하지 못하면(맡은 worker 줄이 없거나, 줄이 맡은 단계 번호와 기능 단계 줄의 수가 다르면) 그 항목만 건너뛰고 `BOARD-SYNC-SKIP <id> <꼬리표>: <설명>` 경고를 루프 로그에 남긴다. 같은 틱의 다른 항목은 그대로 반영하고 종료 코드는 0 이다. 원인은 고치지 않으므로 경고가 틱마다 되풀이되면 코디네이터가 그 항목의 줄을 고친다. 꼬리표는 `core/feature-stages.ts` 의 `featurePlanProblem` 이 정한다. 머지 마무리(`finish-pr.ts`)는 같은 경우에 지금처럼 실패로 끝난다.
 
@@ -322,7 +322,7 @@ orch board check <항목> <번호> --clear
 
 `orch board sync`, `orch board release`는 바꾼 항목마다 `BOARD <id> …`와 끝 줄 `BOARD-SYNC <수>`, `BOARD-RELEASE <수>`를 낸다. 설명 줄과 세부 줄은 `--full`로 본다.
 
-옛 보드 파일의 `goal` 상태는 내용을 보존해 `doing`으로 읽는다. 사람 차례만 남은 경우가 아니면 다음 저장에서 `doing`으로 남긴다. 진행률도 단계도 없던 항목은 고칠 때 `--progress` 나 단계 줄을 함께 줘야 한다. 새 상태로 `goal`을 쓰면 허용 상태를 알리며 거절한다. 이제 이 항목도 PR 연결, 단계 완료, `done` 전환 대상이다. 목표 진행률 집계 명령은 더 이상 제공하지 않는다.
+`items` 를 id 로 묶은 객체로 두거나 `goal` 상태가 남은 옛 보드 파일은 보드 명령, 보드 맞추기, 릴리스 반영이 읽지 않고 고칠 것을 알리며 실패한다. 새 상태로 `goal`을 쓰면 허용 상태를 알리며 거절한다. 목표 진행률 집계 명령은 더 이상 제공하지 않는다.
 
 ## 보드에 반영 안 된 사건
 

@@ -8,6 +8,7 @@
 //     작업 중  그 밖의 살아 있는 dispatch(LIVE_DISPATCH). 가장 늦은 메시지가 worker 의 질문이면 사유는 답 대기, 입력 대기 멈춤 보고면 입력 대기다
 //     PR 열림  살아 있지 않은 dispatch 인데 그 띄우기 기록(lib/launch/launched.ts)의 브랜치가 이 저장소의 열린 PR 의 head 다
 //     메시지 기록은 살아 있는 dispatch 가 있을 때만 읽고, 열린 PR 은 살아 있지 않은 dispatch 에 브랜치 기록이 있을 때만 읽는다.
+//     끝난 옛 dispatch 는 resource 가 null 이라 projection.workspace.id 로 워크트리를 읽는다. 목록 형식 검사는 lib/worker/workers.ts 의 brokenRow 다.
 // 프로세스(processWork): ps 의 명령줄로 이 저장소의 머지 큐(lib/queue/queue-process.ts 의 repoQueues)와 머지 뒤 마무리(finish-pr.ts)를 찾는다.
 //     큐의 Run 은 자동 머지 기록(state/auto-merge.json 의 queue, joins 의 pid), 차례 기록(lib/queue/queue-turn.ts 의 run),
 //     명령줄의 --run(정리 인자 --sweep-arg --run 포함) 순서로 찾는다. 마무리의 Run 은 명령줄의 --run 이다.
@@ -47,6 +48,13 @@ export function workerText(line: WorkerLine): string {
 export function procText(line: ProcLine): string {
   const prs = line.prs.length > 0 ? ` PR ${line.prs.map((n) => `#${n}`).join(', ')}` : ''
   return `${line.kind === 'queue' ? '머지 큐' : '머지 뒤 마무리'} pid ${line.pid}${prs}`
+}
+
+// resource 가 null 인 끝난 dispatch 에 projection.workspace.id 의 워크트리를 채운다. 있으면 그대로다
+function withWorktree(row: Json): Json {
+  if (worktreeOf(row)) return row
+  const id = objectOr(objectOr(row.projection).workspace).id
+  return typeof id === 'string' && id.includes('::') ? { ...row, resource: { ...objectOr(row.resource), worktreeId: id } } : row
 }
 
 // Task 마다 가장 새 dispatch 하나. Task 가 없는 행은 dispatch 마다 하나다
@@ -103,7 +111,7 @@ function liveReason(m: Json | undefined): string {
 export function runWork(repo: string, run: string, openBranches: OpenBranches): RunWork {
   const listed = workerRows(run, undefined, { requireShape: true })
   if (!listed.ok) return { ok: false, error: `worker 목록을 읽지 못했다: ${oneLine(listed.error)}` }
-  const rows = latestPerTask(listed.rows.filter((row) => row.dispatchId && ownWorktree(repo, row)))
+  const rows = latestPerTask(listed.rows.map(withWorktree).filter((row) => row.dispatchId && ownWorktree(repo, row)))
   const lost = new Map(lostWorkers(rows, new Set(rows.map((row) => row.dispatchId))).map(([id, why]) => [id, String(why ?? '')]))
   const busy: WorkerLine[] = []
   const stopped: WorkerLine[] = []

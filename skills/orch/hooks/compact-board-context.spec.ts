@@ -189,7 +189,7 @@ test('보드 항목이 길면 일부를 생략하고 전체 목록 명령을 표
 
 test('현재 Run 응답에 터미널이 없으면 Run 상세에서 코디네이터를 확인한다', async (t) => {
   const f = fixture(t)
-  writeFileSync(f.boardFile, JSON.stringify({ items: { work: { id: 'work', status: 'goal' } } }))
+  writeFileSync(f.boardFile, JSON.stringify({ items: [{ id: 'work', status: 'doing' }] }))
   f.orca.setRules([
     { args: ['run-current'], stdout: envelope({ runId: run }) },
     { args: ['run-show', run], stdout: envelope({ run: { id: run, coordinator_handle: coordinator } }) },

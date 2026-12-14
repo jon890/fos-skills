@@ -61,11 +61,13 @@
 //     config.json 의 adr.dirs 가 없을 때 낸다. 색인 생성이나 번호 붙은 ADR 은 병렬 PR 의 번호 충돌 가능성을 드러내며, 경고라 종료 코드를 바꾸지 않는다.
 //     MISSING-BOARD <절>.board <경로> 는 finish.board 나 cleanup.board 가 적은 보드 파일이 없을 때 낸다. 마무리와 정리가 빈 보드로 판정하므로
 //     알린다(옛 .omc/board.json 을 그대로 둔 설정이 있었다, 2026-12-03). 경고라 종료 코드를 바꾸지 않는다.
-//     BOARD-FEATURE-MISSING <항목> <경로> 는 done 과 goal 이 아닌 항목의 feature 폴더가 없을 때 낸다. 기능 id 는 경로의 마지막 폴더 이름이다.
+//     BOARD-FEATURE-MISSING <항목> <경로> 는 done 이 아닌 항목의 feature 폴더가 없을 때 낸다. 기능 id 는 경로의 마지막 폴더 이름이다.
 //     같은 id 폴더가 docs/features 아래 다른 곳에 하나면 다음 줄에 feature 경로를 바꾸는 orch board 명령이 없다는 사실과 후보 경로를 낸다.
 //     그 명령은 만들지 않는다. 둘 이상이면 후보만 낸다. feature-repo 가 있으면 그 checkout 만 보고, 그 checkout 이 없으면 후보를 내지 않는다.
 //     finish.board 가 비어 있지 않은 문자열이면 그 파일만 본다. 없거나 빈 문자열이면 git 저장소의 기본 보드만 본다. 문자열이 아니면 건너뛴다.
 //     보드가 없거나 JSON 이 깨졌으면 내지 않는다. 경고라 종료 코드를 바꾸지 않는다.
+//     BOARD-OLD-FORMAT <경로> 는 그 보드가 옛 형식(items 객체, status goal)일 때 내고, 다음 줄에 고칠 것을 낸다. 이때 feature 검사는 하지 않는다.
+//     보드 명령과 창이 그 파일을 읽지 않으므로 알린다. 경고라 종료 코드를 바꾸지 않는다.
 //     REMOTE-ALIAS-MISSING <별칭> 은 remote.host 의 별칭이 ssh 설정에 없을 때(`ssh -G` 의 hostname 이 별칭 그대로) 낸다.
 //     REMOTE-READY <별칭>(<hostname>) 은 remote 절이 있으면 원격 인스턴스 준비 목록(접속, node, 의존성, 비밀값, 대상 명령, JDK, 브라우저, Gradle 저장소면 Gradle 캐시)을 들여 쓴 줄로 낸다.
 //     둘 다 접속하지 않고, 경고라 종료 코드를 바꾸지 않는다(remoteLines, 스펙 docs/features/machine-load/spec.md REQ14, REQ17).
@@ -256,6 +258,7 @@
 import { shellSshAgentLines, worktreeSshAgentLines } from '../lib/launch/ssh-agent.ts'
 import { callerRun, mainDoctorLines } from '../lib/coordinator/main-guard.ts'
 import { BOARD_PATHS, defaultBoardPath } from '../../../../modules/work-board/path.ts'
+import { boardFormatProblem } from '../../../../modules/work-board/format.ts'
 import { legacyBoardRoot, resolveBoardSetting } from '../lib/board/board-file.ts'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from 'node:fs'
 import { bundleRoot, installLayout, staleBundle, staleLoopBundles } from '../lib/coordinator/loop-bundle.ts'
@@ -593,15 +596,17 @@ function missingFeatureLines(repo: string, config: Config): string[] {
   if (!file) return []
   let items: Record<string, unknown>[]
   try {
-    const raw = (JSON.parse(readFileSync(file, 'utf8')) as { items?: unknown }).items
-    const rows: unknown[] = Array.isArray(raw) ? raw : isObject(raw) ? Object.values(raw) : []
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { items?: unknown }
+    const problem = boardFormatProblem(parsed)
+    if (problem) return [`BOARD-OLD-FORMAT ${file}`, `  ${problem}`]
+    const rows: unknown[] = Array.isArray(parsed.items) ? parsed.items : []
     items = rows.filter((row): row is Record<string, unknown> => isObject(row))
   } catch {
     return []
   }
   const lines: string[] = []
   for (const item of items) {
-    if (item.status === 'done' || item.status === 'goal') continue
+    if (item.status === 'done') continue
     const feature = typeof item.feature === 'string' ? item.feature.trim() : ''
     const id = typeof item.id === 'string' ? item.id.trim() : ''
     if (!feature || !id || /[\r\n\s]/.test(feature) || /[\r\n\s]/.test(id)) continue

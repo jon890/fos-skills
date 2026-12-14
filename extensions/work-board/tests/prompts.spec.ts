@@ -112,7 +112,7 @@ test('오늘 마무리 버튼은 n 이 요청문을 채운다', () => {
   assert.match(read('extensions/work-board/hooks/register.js'), /key: 'wrap-up-night',[\s\S]*?hotkey: 'n',[\s\S]*?fillPrompt\(\$, NIGHT_PROMPT\)/)
 })
 
-test('세션 끝내기 요청문은 마무리 명령을 부르고, 한 번 보고하고, BUSY 면 묻고, 강제 종료는 사용자가 고른 뒤에만 한다', () => {
+test('세션 끝내기 요청문은 마무리 명령을 부르고, 보고 전에 대화의 지식을 점검하고, 한 번 보고하고, BUSY 면 묻고, 강제 종료는 사용자가 고른 뒤에만 한다', () => {
   for (const text of [
     '보드를 연 이 저장소에서 orch session wrapup',
     '처음에는 --force 를 붙이지 마',
@@ -122,6 +122,8 @@ test('세션 끝내기 요청문은 마무리 명령을 부르고, 한 번 보�
     '기다렸다 다시 부를지',
     '나에게 물어봐',
     '--force 는 내가 강제로 끄기를 고른 뒤에만',
+    'orch knowledge add',
+    '적을 것이 없다고',
   ]) {
     assert.ok(WRAPUP_PROMPT.includes(text), text)
   }

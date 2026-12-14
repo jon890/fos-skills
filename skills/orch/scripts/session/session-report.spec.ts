@@ -1,5 +1,5 @@
 // 세션 마무리의 보고 묶음(report.ts)을 본다. 프로세스를 띄우지 않는다.
-// 보드와 승인 파일은 임시 저장소에 실제로 쓰고, gh 와 git 은 withRun 가짜가, git 최상위는 withGitTop 이, 피드백 모으기는 deps 가 답한다.
+// 보드, 승인 파일, 개선 후보 파일은 임시 저장소에 실제로 쓰고, gh 와 git 은 withRun 가짜가, git 최상위는 withGitTop 이, Orca 저장소 목록은 deps 가 답한다.
 // 묶음 순서와 루프 상태 줄과의 관계는 session-wrapup.spec.ts 가 본다.
 
 import assert from 'node:assert/strict'
@@ -10,8 +10,12 @@ import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { withGitTop } from '../../../../modules/work-board/path.ts'
 import { real } from '../lib/fs.ts'
 import { withRun, type RunResult } from '../lib/proc.ts'
-import type { FeedbackCollected, FeedbackRow } from '../lib/records/feedback-loop.ts'
+import { pathOf } from '../lib/paths.ts'
+import type { FeedbackRepo } from '../lib/records/feedback-loop.ts'
+import { render } from '../lib/records/feedback.ts'
 import { readReport, REPORT_TITLES, type ReportDeps, type ReportSection } from './report.ts'
+import { render as renderKnowledge } from '../core/knowledge.ts'
+import { localDate } from '../lib/records/study.ts'
 
 const KEYS = ['GH', 'ORCH_DIR', 'GIT_CEILING_DIRECTORIES'] as const
 const saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]))
@@ -19,7 +23,7 @@ const saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]))
 type Json = Record<string, unknown>
 let repo: string
 let prs: Json[] | 'fail'
-let feedback: FeedbackCollected | 'fail'
+let repos: FeedbackRepo[] | 'fail'
 
 function fake(argv: string[]): RunResult {
   const cmd = basename(argv[0])
@@ -43,20 +47,25 @@ function pr(number: number, title: string, extra: Json = {}): Json {
   return { number, title, isDraft: false, mergeStateStatus: 'CLEAN', headRefName: `feat/${number}`, statusCheckRollup: [{ name: 'Tests', conclusion: 'SUCCESS' }], author: { login: 'me' }, ...extra }
 }
 
-function candidate(repoPath: string, name: string, slug: string, status: string, target: string): FeedbackRow {
-  return {
-    repo: { name, path: repoPath },
-    candidate: { title: `${slug} 제목`, slug, file: join(repoPath, `${slug}.md`), text: '', values: { 상태: status, 대상: target } as FeedbackRow['candidate']['values'] },
-    group: status === '후보' && target !== '이 저장소' ? '판정할 core 후보' : '저장소 몫',
-  }
+// 저장소의 후보 폴더에 후보 파일 하나를 쓴다
+function candidate(repoPath: string, slug: string, status: string, target: string): void {
+  write(
+    join(pathOf('feedback', repoPath), `${slug}.md`),
+    render(`${slug} 제목`, { 스킬: 'orch', 대상: target, 상황: '실행', 문제: '실패', '바라는 기능': '개선', 근거: 'log:1', 판단: '확인', 상태: status }),
+  )
 }
 
-async function report(): Promise<Record<string, { items: string[]; failed: boolean }>> {
+function brokenCandidate(repoPath: string, slug: string): void {
+  write(join(pathOf('feedback', repoPath), `${slug}.md`), '# 옛 형식 후보\n본문\n')
+}
+
+async function report(extra: Partial<ReportDeps> = {}): Promise<Record<string, { items: string[]; failed: boolean }>> {
   const deps: ReportDeps = {
-    feedback: () => {
-      if (feedback === 'fail') throw new Error('Orca 저장소 목록을 읽지 못했다')
-      return feedback
+    repos: () => {
+      if (repos === 'fail') throw new Error('orca 연결 실패')
+      return repos
     },
+    ...extra,
   }
   const got: ReportSection[] = await withGitTop(
     () => repo,
@@ -75,7 +84,7 @@ beforeEach(() => {
   process.env.GIT_CEILING_DIRECTORIES = dirname(repo)
   delete process.env.ORCH_DIR
   prs = []
-  feedback = { rows: [], errors: [], core: { name: 'fos-skills', path: repo } }
+  repos = [{ name: 'fos-skills', path: repo }]
 })
 
 afterEach(() => {
@@ -106,11 +115,8 @@ describe('세션 마무리 보고 묶음', () => {
       { id: 'approval-1', version: 1, state: 'open', title: 'PR 게시 승인', kind: 'publish' },
       { id: 'approval-0', version: 0, state: 'done', title: '끝난 카드', kind: 'publish' },
     ])
-    feedback = {
-      rows: [candidate(repo, 'fos-skills', 'better-wrapup', '후보', 'core 스킬'), candidate(repo, 'fos-skills', 'old-one', '채택 #12', 'core 스킬')],
-      errors: [],
-      core: { name: 'fos-skills', path: repo },
-    }
+    candidate(repo, 'better-wrapup', '후보', 'core 스킬')
+    candidate(repo, 'old-one', '채택 #12', 'core 스킬')
     prs = [pr(12, '두 번째', { mergeStateStatus: 'DIRTY' }), pr(11, '첫 번째')]
     const got = await report()
     assert.deepEqual(got['보드 대기'].items, ['deploy-wait 배포 대기 항목', 'plain-wait 그냥 대기 항목'])
@@ -121,9 +127,10 @@ describe('세션 마무리 보고 묶음', () => {
     for (const title of REPORT_TITLES) assert.equal(got[title].failed, false, title)
   })
 
-  test('보드, 승인 파일, 피드백, 열린 PR 이 모두 비었으면 다섯 묶음 모두 빈 목록이고 실패가 없다', async () => {
+  test('보드, 승인 파일, 피드백, 열린 PR, 지식 후보가 모두 비었으면 지식 점검 밖의 묶음은 빈 목록이고, 지식 점검은 없음 줄과 안내 줄을 가지며 실패가 없다', async () => {
     const got = await report()
-    for (const title of REPORT_TITLES) assert.deepEqual(got[title], { items: [], failed: false }, title)
+    for (const title of REPORT_TITLES.filter((one) => one !== '지식 점검')) assert.deepEqual(got[title], { items: [], failed: false }, title)
+    assert.deepEqual(got['지식 점검'], { items: ['오늘 적힌 지식 후보 없음', ...KNOWLEDGE_TAIL], failed: false })
   })
 
   test('보드 파일이 깨졌으면 보드 대기와 외부 대기만 확인 실패이고 다른 묶음은 그대로 읽는다', async () => {
@@ -145,24 +152,55 @@ describe('세션 마무리 보고 묶음', () => {
     assert.equal(got['보드 대기'].failed, false)
   })
 
-  test('피드백 모으기가 예외를 던지거나 읽지 못한 후보를 알리면 개선 후보 묶음이 확인 실패를 담는다', async () => {
-    feedback = 'fail'
-    const thrown = await report()
-    assert.deepEqual(thrown['판정할 개선 후보'], { items: ['확인 실패: 피드백을 모으지 못했다: Orca 저장소 목록을 읽지 못했다'], failed: true })
-    feedback = { rows: [], errors: ['fos-skills\t읽지 못한 후보 형식: x.md'], core: { name: 'fos-skills', path: repo } }
-    const partial = await report()
-    assert.deepEqual(partial['판정할 개선 후보'], { items: ['확인 실패: fos-skills 읽지 못한 후보 형식: x.md'], failed: true })
+  test('Orca 저장소 목록을 읽지 못하면 이 저장소의 후보는 읽되 개선 후보 묶음이 확인 실패를 담는다', async () => {
+    candidate(repo, 'local-one', '후보', '이 저장소')
+    repos = 'fail'
+    const got = await report()
+    assert.deepEqual(got['판정할 개선 후보'], {
+      items: [`${basename(repo)} local-one 제목 (local-one)`, '확인 실패: Orca 저장소 목록을 읽지 못해 이 저장소의 후보만 읽었다: orca 연결 실패'],
+      failed: true,
+    })
   })
 
-  test('core 가 아닌 저장소에서는 그 저장소의 저장소 몫 후보만 판정할 후보로 낸다', async () => {
+  test('이 저장소가 Orca 에 등록되지 않았어도 이 저장소의 후보를 읽고 실패로 보지 않는다', async () => {
+    candidate(repo, 'local-one', '후보', '이 저장소')
+    repos = [{ name: 'fos-skills', path: join(dirname(repo), 'core-repo') }]
+    const unregistered = await report()
+    assert.deepEqual(unregistered['판정할 개선 후보'], { items: [`${basename(repo)} local-one 제목 (local-one)`], failed: false })
+    repos = []
+    const empty = await report()
+    assert.deepEqual(empty['판정할 개선 후보'], { items: [`${basename(repo)} local-one 제목 (local-one)`], failed: false })
+  })
+
+  test('이 저장소의 후보 파일이 깨졌으면 확인 실패이고, 다른 저장소의 깨진 파일은 건너뜀 줄만 남기고 실패로 세지 않는다', async () => {
+    const other = join(dirname(repo), 'other-repo')
+    brokenCandidate(other, 'old-format')
+    repos = [
+      { name: 'fos-skills', path: repo },
+      { name: 'other', path: other },
+    ]
+    const otherOnly = await report()
+    assert.deepEqual(otherOnly['판정할 개선 후보'], { items: ['읽지 못해 건너뜀: other 읽지 못한 후보 형식: old-format.md'], failed: false })
+    brokenCandidate(repo, 'mine')
+    const mine = await report()
+    assert.deepEqual(mine['판정할 개선 후보'], {
+      items: ['확인 실패: fos-skills 읽지 못한 후보 형식: mine.md', '읽지 못해 건너뜀: other 읽지 못한 후보 형식: old-format.md'],
+      failed: true,
+    })
+  })
+
+  test('core 가 아닌 저장소에서는 그 저장소의 저장소 몫 후보만 판정할 후보로 내고 다른 저장소의 파일은 읽지 않는다', async () => {
     const core = join(dirname(repo), 'core-repo')
-    feedback = {
-      rows: [candidate(core, 'fos-skills', 'core-one', '후보', 'core 스킬'), candidate(repo, 'here', 'core-from-here', '후보', 'core 스킬'), candidate(repo, 'here', 'local-one', '후보', '이 저장소')],
-      errors: [],
-      core: { name: 'fos-skills', path: core },
-    }
+    candidate(core, 'core-one', '후보', 'core 스킬')
+    brokenCandidate(core, 'old-format')
+    candidate(repo, 'core-from-here', '후보', 'core 스킬')
+    candidate(repo, 'local-one', '후보', '이 저장소')
+    repos = [
+      { name: 'fos-skills', path: core },
+      { name: 'here', path: repo },
+    ]
     const got = await report()
-    assert.deepEqual(got['판정할 개선 후보'].items, ['here local-one 제목 (local-one)'])
+    assert.deepEqual(got['판정할 개선 후보'], { items: ['here local-one 제목 (local-one)'], failed: false })
   })
 
   test('큐 대기나 체크 대기만 적힌 대기 항목은 보드 대기에만 나오고 외부 대기에 들지 않는다', async () => {
@@ -190,5 +228,55 @@ describe('세션 마무리 보고 묶음', () => {
     const got = await report()
     assert.equal(got['열린 PR'].items.length, 31)
     assert.match(got['열린 PR'].items[30], /한도 30개까지만 보였다/)
+  })
+})
+
+const KNOWLEDGE_TAIL = ['출처 꼴 예: 실측 YYYY-MM-DD <무엇을>, 사용자 확인 YYYY-MM-DD', '대화에서 적지 않은 지식이 있으면 orch knowledge add 로 적는다']
+
+// 이 저장소의 지식 후보 폴더에 후보 파일 하나를 쓴다
+function knowledge(id: string, topic: string, status: string, facts: { date: string; from: string; source?: string }[]): void {
+  write(
+    join(pathOf('knowledge', repo), `${id}.md`),
+    renderKnowledge(
+      { 종류: '새 사실', 층: 'team', 주제: topic, 상태: status, '적은 날': facts[0].date },
+      facts.map((f) => ({ date: f.date, fact: `${topic} 사실`, source: f.source ?? '', from: f.from })),
+    ),
+  )
+}
+
+describe('세션 마무리의 지식 점검 묶음', () => {
+  test('REPORT_TITLES 의 마지막은 지식 점검이다', () => {
+    assert.equal(REPORT_TITLES.at(-1), '지식 점검')
+  })
+
+  test('오늘 사실 줄이 있는 후보 둘(보류 하나, worker 가 적은 하나)을 세고 어제 줄만 있는 후보는 세지 않는다', async () => {
+    const now = new Date('2026-12-14T12:00:00+09:00')
+    knowledge('2026-12-14-aaaaaaaa', '배포 창', '보류', [{ date: '2026-12-14', from: '코디네이터' }])
+    knowledge('2026-12-14-bbbbbbbb', '로그인 설정', '후보', [{ date: '2026-12-14', from: 'worker wt-login', source: '실측' }])
+    knowledge('2026-12-13-cccccccc', '어제 것', '후보', [{ date: '2026-12-13', from: '코디네이터', source: '실측' }])
+    const got = await report({ now })
+    const items = got['지식 점검'].items
+    const yesterdayCounted = localDate(now) === '2026-12-13'
+    assert.equal(items[0], `오늘 적힌 지식 후보 ${yesterdayCounted ? 3 : 2}건`)
+    assert.ok(items.includes('배포 창 [보류] (2026-12-14-aaaaaaaa)'), items.join('\n'))
+    assert.ok(items.includes('로그인 설정 [후보] (2026-12-14-bbbbbbbb)'), items.join('\n'))
+    if (!yesterdayCounted) assert.ok(!items.some((line) => line.includes('어제 것')), items.join('\n'))
+    assert.deepEqual(items.slice(-2), KNOWLEDGE_TAIL)
+    assert.equal(got['지식 점검'].failed, false)
+  })
+
+  test('한국 시간 05시이면 06시 경계 전이라 전날 날짜로 적힌 후보도 센다', async () => {
+    knowledge('2026-12-13-cccccccc', '전날 것', '후보', [{ date: '2026-12-13', from: '코디네이터', source: '실측' }])
+    const got = await report({ now: new Date('2026-12-14T05:00:00+09:00') })
+    assert.ok(got['지식 점검'].items.includes('전날 것 [후보] (2026-12-13-cccccccc)'), got['지식 점검'].items.join('\n'))
+  })
+
+  test('지식 후보 읽기가 예외를 던지면 확인 실패 줄과 안내 줄이 나오고 묶음은 실패가 아니다', async () => {
+    const got = await report({
+      knowledge: () => {
+        throw new Error('후보 폴더를 읽지 못했다')
+      },
+    })
+    assert.deepEqual(got['지식 점검'], { items: ['확인 실패: 후보 폴더를 읽지 못했다', ...KNOWLEDGE_TAIL], failed: false })
   })
 })

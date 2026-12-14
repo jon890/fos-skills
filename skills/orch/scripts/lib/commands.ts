@@ -58,7 +58,7 @@ export function hasRequestJsonArgs(args: string[]): boolean {
     if (!tokens[i].startsWith('--')) continue
     const [name, value] = tokens[i].slice(2).split('=', 2)
     if (name && ['json', 'delivery-id', 'after-version'].some((option) => option.startsWith(name))) return true
-    if (value === undefined && (name === 'body' || (name.length >= 2 && 'title'.startsWith(name)) || (name.length >= 3 && 'reason'.startsWith(name)))) i++
+    if (value === undefined && (name === 'body' || (name.length >= 2 && 'title'.startsWith(name)) || (name.length >= 3 && 'reason'.startsWith(name)) || name === 'no-knowledge')) i++
   }
   return false
 }
@@ -480,7 +480,7 @@ const ROWS: Row[] = [
     context: ['repo', 'run'],
     runFrom: 'run-current',
     legacy: null,
-    usage: `orch request ${verb} <번호>${verb === 'accept' || verb === 'done' ? ' [--reason <이유>]' : ' --reason <이유>'}${verb === 'done' || verb === 'fail' ? ' [--scope-version <버전>] [--result-file <JSON>] [--json]' : ''}`,
+    usage: `orch request ${verb} <번호>${verb === 'accept' || verb === 'done' ? ' [--reason <이유>]' : ' --reason <이유>'}${verb === 'done' || verb === 'fail' ? ' [--scope-version <버전>] [--result-file <JSON>] [--knowledge <후보 id> | --no-knowledge <이유>] [--json]' : ''}`,
   })),
   { group: 'request', verb: 'list', script: 'request/orch-request.ts', prepend: ['list'], context: ['repo', 'run'], legacy: null, usage: 'orch request list [--open]' },
   // feedback

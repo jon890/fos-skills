@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { COMMANDS, GROUPS, form, helpText, isGroup, orchWord, resolveLegacy, resolveNew, scriptIn, scriptPath, SCRIPTS_DIR, type Command } from './commands.ts'
+import { COMMANDS, GROUPS, form, hasRequestJsonArgs, helpText, isGroup, orchWord, resolveLegacy, resolveNew, scriptIn, scriptPath, SCRIPTS_DIR, type Command } from './commands.ts'
 
 const SCRIPTS = fileURLToPath(new URL('..', import.meta.url))
 
@@ -297,4 +297,11 @@ test('승인 대기는 add/list/cancel/check 만 명령으로 노출한다', () 
   assert.match(helpText('queue', 'reserve'), /reserve --module/)
   assert.match(helpText('queue', 'reserve'), /reserve prune/)
   assert.doesNotMatch(helpText('board', 'approval'), /board sync/)
+})
+
+describe('요청 연동 호출 판정', () => {
+  test('--no-knowledge 의 이유가 --json 처럼 보여도 연동 호출로 보지 않고, 진짜 --json 은 연동 호출이다', () => {
+    assert.equal(hasRequestJsonArgs(['done', 'R1', '--no-knowledge', '--json 출력만 바꿨다']), false)
+    assert.equal(hasRequestJsonArgs(['done', 'R1', '--no-knowledge', '이유', '--json']), true)
+  })
 })

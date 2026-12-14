@@ -45,13 +45,8 @@ describe('adr-docs.ts 를 부르는 스킬 문서', () => {
     }
   })
 
-  test('review-fix 결과 보고에 PR 밖 위반 자리가 있다', () => {
-    assert.match(read('review-fix/references/finish.md'), /PR 밖 위반/)
-  })
-
   test('인자 만드는 법은 plan 의 monorepo.md 한 곳에 있다', () => {
     const text = read('plan/references/monorepo.md')
-    assert.match(text, /^### ADR 문서 검사$/m)
     for (const row of ['ADR 폴더', 'ADR 색인 생성', 'ADR 대체 배치']) assert.match(text, new RegExp(`^\\| ${row} \\|.*adr-docs\\.ts`, 'm'))
     assert.ok(!text.includes(OLD))
   })

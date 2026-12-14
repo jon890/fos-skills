@@ -33,7 +33,7 @@ function sweepRepo(ctx: StepContext, repo: string, now: number, mine?: (toRun: s
       }
     }
     if (record.delivery_id === undefined && record.pending_done && !isClosed(record.state)) {
-      const done = answerRequest(repo, record.number, 'done', record.pending_done.reason, ctx.primary, new Date(now).toISOString())
+      const done = answerRequest(repo, record.number, 'done', record.pending_done.reason, ctx.primary, new Date(now).toISOString(), { knowledge: { mode: 'auto' } })
       log(done.ok ? `REQUEST-DONE ${record.id} to=${done.target}` : `REQUEST-DONE-FAIL ${record.id} ${done.line}`)
       continue
     }

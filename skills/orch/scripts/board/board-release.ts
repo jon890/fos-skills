@@ -34,6 +34,7 @@ import { expandArgs } from '../lib/args.ts'
 import { taggedBoardSteps, boardSteps, prNumbers, linesRev } from '../lib/board/board.ts'
 import { mergedOps, opArgs, rewriteFirst, sameLinesPlan } from '../lib/board/board-ops.ts'
 import type { BoardOp } from '../../../../modules/work-board/ops.ts'
+import { boardFormatProblem } from '../../../../modules/work-board/format.ts'
 import { ConfigError } from '../lib/config.ts'
 import { git } from '../lib/git.ts'
 import { github, jsonResult } from '../lib/github/port.ts'
@@ -142,11 +143,10 @@ export function main(argv: string[]): number {
 
   let items: Record<string, unknown>[]
   try {
-    const raw = (JSON.parse(readFileSync(board, 'utf8')) as { items?: unknown }).items
-    items = (Array.isArray(raw) ? raw : isRecord(raw) ? Object.values(raw) : []).filter(isRecord)
-    for (const item of items) {
-      if (item.status === 'goal') item.status = 'doing'
-    }
+    const parsed = JSON.parse(readFileSync(board, 'utf8')) as { items?: unknown }
+    const problem = boardFormatProblem(parsed)
+    if (problem) throw new Error(problem)
+    items = (Array.isArray(parsed.items) ? parsed.items : []).filter(isRecord)
   } catch (e) {
     err(`board-release: 보드를 읽지 못했다: ${board}: ${(e as Error).message}`)
     return 1

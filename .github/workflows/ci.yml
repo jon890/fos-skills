@@ -31,29 +31,13 @@ jobs:
         with:
           node-version: '24'
           check-latest: true
-      - name: Install Claude Code CLI
-        # plugin test 는 첫 shard 만 돈다
-        if: ${{ strategy.job-index == 0 }}
-        run: npm install --global @anthropic-ai/claude-code@2.1.309
       - name: Install npm dependencies
-        # 테스트 실행기 단계는 plugin test 가 실패해도 돈다. 설치를 그 뒤에 두면 건너뛰어져 의존 없이 돈다
         run: npm ci --ignore-scripts
-      - name: Run plugin tests from repository root
-        if: ${{ strategy.job-index == 0 }}
-        run: claude plugin test .
       - name: Run repository test runner
         # 묶음 목록, TypeScript 버전, 캐시 폴더는 실행기가 소유한다(scripts/run-tests.ts 머리 주석).
-        # plugin test 가 실패해도 돌려 같은 실행에서 두 결과를 함께 본다
-        if: ${{ !cancelled() }}
+        # 갈래는 저장소의 파일별 시간(scripts/test-runner/shard-times.json)으로 고르게 나눈다. tsc 는 checks job 이 돈다
         # 결과 폴더를 고정 경로로 둬 실패해도 아래 단계가 node.log 를 올릴 수 있게 한다
-        # tsc 는 첫 shard 만 돈다(실행기의 --shard)
         run: node scripts/run-tests.ts --shard "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}" --out "$RUNNER_TEMP/run-tests"
-      - name: Run Oxlint
-        if: ${{ !cancelled() && strategy.job-index == 0 }}
-        run: npx -y oxlint@1.97.0 --deny-warnings
-      - name: Check Oxfmt
-        if: ${{ !cancelled() && strategy.job-index == 0 }}
-        run: npx -y oxfmt@0.82.0 --check
       - name: Upload test times
         # 상주 루프가 기준 브랜치의 파일별 시간을 모은다(orch test-times, docs/features/test-speed/design.md 「CI workflow」).
         # 실패해도 올린다. 끝 줄이 없는 요약은 루프가 끊긴 실행으로 보고 건너뛴다. 루프가 며칠 꺼져 있어도 잃지 않게 14일 둔다
@@ -73,12 +57,51 @@ jobs:
           path: ${{ runner.temp }}/run-tests/node.log
           if-no-files-found: warn
           retention-days: 7
+  checks:
+    # 플러그인 테스트, tsc, lint 를 갈래와 나란히 돈다. 갈래 하나에 몰면 그 갈래가 늘 늦게 끝난다(2026-12-14 측정)
+    # 이 job 은 test-times artifact 를 올리지 않는다. 몫 표시 없는 요약이 섞이면 상주 루프가 그 실행을 끊긴 실행으로 건너뛴다
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          check-latest: true
+      - name: Install Claude Code CLI
+        run: npm install --global @anthropic-ai/claude-code@2.1.309
+      - name: Install npm dependencies
+        # 아래 단계는 앞 단계가 실패해도 돈다. 설치를 뒤에 두면 건너뛰어져 의존 없이 돈다
+        run: npm ci --ignore-scripts
+      - name: Run plugin tests from repository root
+        run: claude plugin test .
+      - name: Run TypeScript check
+        # 앞 단계가 실패해도 돌려 같은 실행에서 결과를 함께 본다
+        if: ${{ !cancelled() }}
+        run: node scripts/run-tests.ts --tsc-only --out "$RUNNER_TEMP/run-tests"
+      - name: Run Oxlint
+        if: ${{ !cancelled() }}
+        run: npx -y oxlint@1.97.0 --deny-warnings
+      - name: Check Oxfmt
+        if: ${{ !cancelled() }}
+        run: npx -y oxfmt@0.82.0 --check
+      - name: Upload test logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-tests-logs-checks
+          path: ${{ runner.temp }}/run-tests/tsc.log
+          if-no-files-found: warn
+          retention-days: 7
   tests:
-    # 모든 shard 가 통과해야 통과다. 머지 게이트의 필수 검사(queue.required)가 보는 이름 Tests 는 이 job 이 갖는다
+    # 모든 shard 와 checks 가 통과해야 통과다. 머지 게이트의 필수 검사(queue.required)가 보는 이름 Tests 는 이 job 이 갖는다
     name: Tests
-    needs: shard
+    needs: [shard, checks]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Check all shards passed
-        run: test "${{ needs.shard.result }}" = success
+      - name: Check all shards and checks passed
+        run: test "${{ needs.shard.result }}" = success && test "${{ needs.checks.result }}" = success

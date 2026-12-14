@@ -9,7 +9,7 @@
     "--merge-timeout",
     "1",
     "--poll-interval",
-    "1"
+    "0"
   ],
   "files": {
     "repo/.git/HEAD": "ref: refs/heads/main\n"

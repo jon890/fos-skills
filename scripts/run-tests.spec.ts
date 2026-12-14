@@ -236,7 +236,7 @@ describe('run-tests', { concurrency: true }, () => {
     assert.equal(new Set(parts.flat()).size, all.node.length)
   })
 
-  test('--shard 는 정렬한 파일을 번갈아 나누고 모든 shard 를 합치면 빠짐도 겹침도 없으며 tsc 는 첫 shard 만 돈다', () => {
+  test('--shard 는 시간 기록이 없으면 개수로 고르게 나누고, 기록이 있으면 시간 합으로 나누며 어느 shard 도 tsc 를 돌지 않는다', () => {
     const all = { node: ['a', 'b', 'c', 'd', 'e'], tsc: true }
     const parts = [1, 2].map((index) => pickShard(all, { index, count: 2 }))
     assert.deepEqual(
@@ -246,25 +246,31 @@ describe('run-tests', { concurrency: true }, () => {
         ['b', 'd'],
       ],
     )
+    // tsc 는 CI 의 별도 job 이 --tsc-only 로 돈다. shard 가 돌면 두 번 돈다
     assert.deepEqual(
       parts.map((p) => p.tsc),
-      [true, false],
+      [false, false],
     )
+    const timed = [1, 2].map((index) => pickShard(all, { index, count: 2 }, { a: 10, b: 1, c: 1, d: 1, e: 1 }).node)
+    assert.deepEqual(timed, [['a'], ['b', 'c', 'd', 'e']])
     assert.deepEqual(pickShard(all), all)
     assert.deepEqual(parseArgs(['--shard', '2/3'], 2).shard, { index: 2, count: 3 })
     for (const bad of ['0/2', '3/2', '1', 'a/b', '1/0']) assert.throws(() => parseArgs(['--shard', bad], 2), /--shard 는 I\/N 꼴/)
     assert.throws(() => parseArgs(['--tsc-only', '--shard', '1/2'], 2), /--tsc-only 는 --shard 와 함께/)
   })
 
-  test('--shard 로 부르면 자기 몫의 파일만 돈다', async () => {
+  test('--shard 로 부르면 저장소의 시간 파일로 나눈 자기 몫의 파일만 돈다', async () => {
     const root = tempDir()
     write(root, 't/a.spec.ts', PASS)
     write(root, 't/b.spec.ts', PASS)
     write(root, 't/c.spec.ts', PASS)
+    // a 가 길어 혼자 첫 몫이 되고, b 와 c 가 둘째 몫이 된다
+    write(root, 'scripts/test-runner/shard-times.json', JSON.stringify({ files: { 't/a.spec.ts': 10, 't/b.spec.ts': 1, 't/c.spec.ts': 1 } }))
     const second = await runner(root, ['--shard', '2/2', 't/'])
     assert.equal(second.code, 0, second.out + second.err)
     assert.match(second.out, /^통과 t\/b\.spec\.ts /m)
-    assert.match(second.out, /^결과: 통과 1, 실패 0, 전체 1, 걸린 시간 [\d.]+s, shard 2\/2$/m)
+    assert.match(second.out, /^통과 t\/c\.spec\.ts /m)
+    assert.match(second.out, /^결과: 통과 2, 실패 0, 전체 2, 걸린 시간 [\d.]+s, shard 2\/2$/m)
   })
 
   test('폴더를 인자로 주면 그 아래 *.spec.ts 다', async () => {
