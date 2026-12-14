@@ -8,7 +8,7 @@
 //     끝 줄은 SWEEP <지운 수> <남긴 수>, dry-run 은 SWEEP-DRY <지울 수> <남길 수> 다. 줄 규칙은 sweepLine 이 소유한다
 
 
-import { dockerShortLine } from '../../lib/docker.ts'
+import { dockerShortLine } from '../../lib/cleanup/docker.ts'
 import { isVerdict } from '../../lib/output.ts'
 
 // 짧은 출력(진입점의 orch cleanup sweep, 머지 큐가 이어 준 신호, lib/output.ts)의 줄 하나. output.ts 파일 맨 위 설명의 「짧은 출력」 이다.
@@ -41,7 +41,7 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^기준 브랜치를 맞추지 않는다: (.*)/, (m) => `KEPT base ${m[1]}`],
   [/^(?:보존 기한이 지난 파일을|머지 큐 로그를) 남긴다 (.*): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^(?:from-workers 산출물을|data 자료를|미리보기를) 남긴다 (.*?): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
-  // 옛 handoff 옮기기(lib/legacy-handoff.ts 머리 주석의 줄)
+  // 옛 handoff 옮기기(lib/cleanup/legacy-handoff.ts 머리 주석의 줄)
   [/^경고: 옛 handoff\/ 가 다시 생겼다/, () => 'LEGACY-HANDOFF-REAPPEARED'],
   [/^옛 handoff 를 남긴다 (.*?): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^옛 handoff 옮김 (.*) -> (.*)$/, (m) => `MOVED ${m[1]} ${m[2]}`],
@@ -67,7 +67,7 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^기준 브랜치 fast-forward (\S+)/, (m) => `UPDATED base:${m[1]}`],
   // 지울 것(dry-run)
   [/^(?:보존 기한이 지난 파일을|머지 큐 로그를) 휴지통으로 옮길 것 (.*)/, (m) => `WOULD-REMOVE ${m[1]}`],
-  // from-workers·data·미리보기 줄 끝에는 `: <이유>` 가 붙는다. 이유에는 `:` 가 없다(lib/folder-retention.ts 의 reasonText)
+  // from-workers·data·미리보기 줄 끝에는 `: <이유>` 가 붙는다. 이유에는 `:` 가 없다(lib/cleanup/folder-retention.ts 의 reasonText)
   [/^(?:from-workers 산출물을|data 자료를|미리보기를) 휴지통으로 옮길 것 (.*): [^:]*$/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^남은 폴더를 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^worktree 와 로컬 브랜치를 지울 것 (\S+)/, (m, ctx) => `WOULD-REMOVE ${ctx.path ?? `branch:${m[1]}`}`],

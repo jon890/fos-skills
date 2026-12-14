@@ -1,4 +1,4 @@
-// 기다리는 기능을 다른 인스턴스로 넘길지 정하는 판단이다. 파일과 네트워크를 쓰지 않는다. 읽기와 실행은 lib/distribute.ts 가 한다.
+// 기다리는 기능을 다른 인스턴스로 넘길지 정하는 판단이다. 파일과 네트워크를 쓰지 않는다. 읽기와 실행은 lib/distribution/distribute.ts 가 한다.
 // 설계: docs/features/instance-distribution/design.md 「분배 설정」, 「대기 목록과 분배 판단」, 「다시 보내기와 기록 잠금」.
 //
 // 설정
@@ -98,7 +98,7 @@ export function candidates(input: { machine: Instance[]; picked: string[] | null
   return { list, dropped }
 }
 
-// 대기 목록의 한 줄에서 판단에 쓰는 칸(lib/launch-queue.ts 의 LaunchWait)
+// 대기 목록의 한 줄에서 판단에 쓰는 칸(lib/launch/launch-queue.ts 의 LaunchWait)
 export type WaitRow = {
   id: string
   command: 'launch' | 'resume'

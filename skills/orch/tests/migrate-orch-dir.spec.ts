@@ -1,4 +1,4 @@
-// migrate-orch-dir.ts 를 옛 구조를 만든 임시 저장소에서 미리보기와 --apply 로 돌린다. --hooks 는 만든 핸들러를 lib/events.ts 의 fire 로 돌려 본다.
+// migrate-orch-dir.ts 를 옛 구조를 만든 임시 저장소에서 미리보기와 --apply 로 돌린다. --hooks 는 만든 핸들러를 lib/coordinator/events.ts 의 fire 로 돌려 본다.
 //
 // orca 와 pgrep 은 가짜를 쓴다. 가짜 orca 는 FAKE_TASKS, FAKE_WORKERS 로 살아 있는 dispatch 와 worker 를 주고
 // (worker-list 는 모든 Run 의 목록인 scope.source all 로 낸다), FAKE_ORCA_FAILS=1 이면 실패한다.
@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { fire } from '../scripts/lib/events.ts'
+import { fire } from '../scripts/lib/coordinator/events.ts'
 import { spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 import type { Done } from './fixtures/merge-queue-fakes.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'

@@ -1,4 +1,4 @@
-// lib/ownership.ts 를 가짜 orca 로 본다. 사용자 보유와 조회 실패는 삭제 허가로 바뀌지 않는다.
+// lib/cleanup/ownership.ts 를 가짜 orca 로 본다. 사용자 보유와 조회 실패는 삭제 허가로 바뀌지 않는다.
 
 import assert from 'node:assert/strict'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
@@ -7,9 +7,9 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
-import { allWorkers, blocker, cached, rowHandles, workerSnapshot } from '../scripts/lib/ownership.ts'
-import { WorkerRunCache } from '../scripts/lib/worker-run-cache.ts'
-import type { WorkerRow } from '../scripts/lib/ownership.ts'
+import { allWorkers, blocker, cached, rowHandles, workerSnapshot } from '../scripts/lib/cleanup/ownership.ts'
+import { WorkerRunCache } from '../scripts/lib/worker/worker-run-cache.ts'
+import type { WorkerRow } from '../scripts/lib/cleanup/ownership.ts'
 
 const KEPT = '사용자 보유 터미널'
 const FAILED = '터미널 소유 상태 조회 실패'

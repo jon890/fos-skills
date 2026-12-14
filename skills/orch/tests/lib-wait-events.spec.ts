@@ -1,4 +1,4 @@
-// 사건 대기(lib/wait-events.ts). 보드 파일과 보드 도구는 실제로 쓰고, 사건 명령은 가짜 스크립트, 알림은 함수로 받는다.
+// 사건 대기(lib/advance/wait-events.ts). 보드 파일과 보드 도구는 실제로 쓰고, 사건 명령은 가짜 스크립트, 알림은 함수로 받는다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { checkWaitEvents } from '../scripts/lib/wait-events.ts'
+import { checkWaitEvents } from '../scripts/lib/advance/wait-events.ts'
 import { waitEventOf } from '../scripts/core/step-ready.ts'
 import { waitEventLimitMs, waitEventsOf } from '../scripts/core/wait-events.ts'
 

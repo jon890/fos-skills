@@ -7,7 +7,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { orchWord } from '../scripts/lib/commands.ts'
-import { activeHandles, handover, matchingSpecs } from '../scripts/lib/sessions.ts'
+import { activeHandles, handover, matchingSpecs } from '../scripts/lib/worker/sessions.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
 

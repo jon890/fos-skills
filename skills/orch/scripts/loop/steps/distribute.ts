@@ -1,15 +1,15 @@
-// 질문 전달과 기다리는 기능 분배(틱 15-1). lib/distribute.ts 의 relaySyncTick 을 먼저, 이어서 distributeTick 을 한 번 부른다.
+// 질문 전달과 기다리는 기능 분배(틱 15-1). lib/distribution/distribute.ts 의 relaySyncTick 을 먼저, 이어서 distributeTick 을 한 번 부른다.
 //     대기 목록 재시도(15) 바로 뒤에 돌아, 이 맥이 띄우지 못한 기능만 본다.
 //     relaySyncTick 은 분배 설정과 관계없이 받은편지함의 인계와 질문 전달 처리, 질문의 다시 보내기, 주소 변경 알림, 장부 다시 만들기를 한다.
 //     distributeTick 은 넘김 장부 끝내기(분배를 끈 저장소도), 루프가 넘긴 인계의 다시 보내기와 무응답 알림, 대기 시간을 넘긴 기능 넘기기를 한다.
-//     순서와 알림 kind 는 lib/distribute.ts 머리 주석이 소유한다. 돌려받은 알림은 loop.log 에 남기고 주 Run 에 보낸다.
+//     순서와 알림 kind 는 lib/distribution/distribute.ts 머리 주석이 소유한다. 돌려받은 알림은 loop.log 에 남기고 주 Run 에 보낸다.
 //     주 Run 이 없으면 인계와 질문을 받을 받은편지함이 없어 돌지 않는다.
 //     GitHub 에 닿지 않는 틱(offline)에는 relaySyncTick 만 질문 전달 제목에 한해 돌린다. 질문과 답은 GitHub 를 거치지 않는다.
 //     장부 끝내기, 맡음 확인, 이슈 만들기는 모두 GitHub 조회라 다음 틱으로 미룬다.
 //     실패는 출처 distribute 의 오류 줄로 알린다(errors.ts 머리 주석의 「오류 줄 억제」).
-import { distributeTick, relaySyncTick, type Notice } from '../../lib/distribute.ts'
-import { ghTickOffline } from '../../lib/gh-tick.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
+import { distributeTick, relaySyncTick, type Notice } from '../../lib/distribution/distribute.ts'
+import { ghTickOffline } from '../../lib/github/gh-tick.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { log, oneLine } from './shared.ts'

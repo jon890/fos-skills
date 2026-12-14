@@ -1,6 +1,6 @@
 // 루프 부모가 30분마다 머신의 fos-skills 캐시 설치본을 확인한다. 테스트는 설정 폴더와 명령 실행기를 임시 폴더로 주입한다.
 //
-// 대상: ~/.claude 와 Orca 프로필 home 들이다. 프로필의 plugins 는 보통 ~/.claude/plugins 링크라(lib/claude-profile.ts) 설치 기록이 같다.
+// 대상: ~/.claude 와 Orca 프로필 home 들이다. 프로필의 plugins 는 보통 ~/.claude/plugins 링크라(lib/accounts/claude-profile.ts) 설치 기록이 같다.
 //     plugins 폴더의 실제 경로(realpath)가 같은 설정 폴더는 하나로 묶어 처음 것(~/.claude 가 앞)만 갱신한다(distinctConfigDirs).
 //     묶지 않으면 같은 기록을 프로필 수만큼 갱신하고, 앞 갱신이 끝난 기록을 낡은 값으로 다시 보고 결과를 겹쳐 적었다.
 // 성공: 갱신 뒤 설치 기록의 version 이 main 이상이다. 낮으면 실패이고 이유에 실제 version 과 설정 폴더를 적는다.
@@ -20,11 +20,11 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { compareFosPluginVersions as comparePluginVersion } from '../../../../modules/kit/fos-plugin-version.ts'
-import { reclaim } from '../lib/events.ts'
+import { reclaim } from '../lib/coordinator/events.ts'
 import { alive } from '../lib/process.ts'
 import { run, runAsync, stopping } from '../lib/proc.ts'
 import type { RunOptions, RunResult } from '../lib/proc.ts'
-import { profilesRoot } from '../lib/claude-profile.ts'
+import { profilesRoot } from '../lib/accounts/claude-profile.ts'
 import { PLUGIN } from '../lib/install-record.ts'
 import type { PruneSummary } from '../../../machine-cleanup/scripts/delete_plugin_cache.ts'
 

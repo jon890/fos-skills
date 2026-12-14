@@ -1,4 +1,4 @@
-// lib/movement.ts 의 판정 함수와 조회를 임시 폴더와 임시 저장소로 본다. Orca 에는 닿지 않는다.
+// lib/advance/movement.ts 의 판정 함수와 조회를 임시 폴더와 임시 저장소로 본다. Orca 에는 닿지 않는다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -22,8 +22,8 @@ import {
   stalledStages,
   tailHash,
   worktreeState,
-} from '../scripts/lib/movement.ts'
-import type { WorkerVerdict } from '../scripts/lib/movement.ts'
+} from '../scripts/lib/advance/movement.ts'
+import type { WorkerVerdict } from '../scripts/lib/advance/movement.ts'
 import type { StageOptions } from '../scripts/core/movement.ts'
 
 type Json = Record<string, unknown>

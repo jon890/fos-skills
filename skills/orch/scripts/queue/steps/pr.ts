@@ -1,13 +1,13 @@
 // PR 조회, 이벤트 입력과 큐 차례 기록.
 
 import type { HeadRun } from '../../core/checks.ts'
-import type { FireContext } from '../../lib/events.ts'
-import { baseHead, fetchPrHead } from '../../lib/conflicts.ts'
-import { baseMergesOnly } from '../../lib/feature-evidence.ts'
+import type { FireContext } from '../../lib/coordinator/events.ts'
+import { baseHead, fetchPrHead } from '../../lib/pr/conflicts.ts'
+import { baseMergesOnly } from '../../lib/pr/feature-evidence.ts'
 import { git as gitIn } from '../../lib/git.ts'
-import { checkSnapshot, currentChecks } from '../../lib/gh.ts'
+import { checkSnapshot, currentChecks } from '../../lib/github/gh.ts'
 import { github, renderShape } from '../../lib/github/port.ts'
-import { TURN_PHASES, writeTurn, writeTurnAt } from '../../lib/queue-turn.ts'
+import { TURN_PHASES, writeTurn, writeTurnAt } from '../../lib/queue/queue-turn.ts'
 import type { StepContext } from './model.ts'
 import { HeadChanged } from './model.ts'
 import type { StepState } from './model.ts'
@@ -83,7 +83,7 @@ export function prEnv(stepContext: StepContext, state: StepState): Record<string
   return { PR: p.n, BRANCH: p.branch, OWNER: p.owner, REPO: p.repo }
 }
 
-// 이벤트 입력의 pr 객체(lib/events.ts 머리 주석의 「이벤트별 필드」)
+// 이벤트 입력의 pr 객체(lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」)
 export function prInput(stepContext: StepContext, state: StepState): Record<string, unknown> {
   const p = state.p
   return { number: Number(p.n), title: p.title, branch: p.branch, head: p.ph, author: p.author, draft: p.draft, url: p.url }
@@ -107,7 +107,7 @@ export function turn(stepContext: StepContext, state: StepState, phase: string, 
   }
 }
 
-// 끝난 큐의 기록을 남긴다. 지우지 않는다. 끝난 뒤 들어온 틱이 held 를 루프 로그에 옮기고 지운다(lib/queue-turn.ts)
+// 끝난 큐의 기록을 남긴다. 지우지 않는다. 끝난 뒤 들어온 틱이 held 를 루프 로그에 옮기고 지운다(lib/queue/queue-turn.ts)
 export function endTurn(stepContext: StepContext, state: StepState): void {
   if (!state.turnPath) return
   state.remaining = []

@@ -1,21 +1,21 @@
-// 보드 동기화(틱 3, 워크트리 정리 전): 보드 파일(lib/board-file.ts 의 boardPath)이 없으면 건너뛴다. 있으면 열린 PR 목록과 --repo 를 board-sync 에 준다.
+// 보드 동기화(틱 3, 워크트리 정리 전): 보드 파일(lib/board/board-file.ts 의 boardPath)이 없으면 건너뛴다. 있으면 열린 PR 목록과 --repo 를 board-sync 에 준다.
 // worker_done 과 이미 읽은 Orca 행에서 끝남을 모아 --worker-ends 로, 끊김 줄의 되살림을 --worker-revivals 로 넘긴다.
 // 줄의 PR 이 머지된 뒤 process_exited 로 끝난 dispatch(core/board-workers.ts 의 exitedAfterMerge)는 두 쪽 모두 done 으로 넘긴다.
 // 성공한 worker_done 의 끝낸 단계(`steps=2,3`)와 PR 없는 지시서인지를 --worker-steps 로 넘긴다. board-sync 가 그 dispatch 의 항목 단계를 끝낸다.
 //     결정이 남았을 때의 알림은 decisions.ts 가 맡는다.
-// board-sync 가 0 으로 끝나면 못 맞춘 머지 알림 뒤에 자동 반영 알림(lib/board-auto-notice.ts 의 BOARD-AUTO)을 주 Run 에 보낸다.
+// board-sync 가 0 으로 끝나면 못 맞춘 머지 알림 뒤에 자동 반영 알림(lib/board/board-auto-notice.ts 의 BOARD-AUTO)을 주 Run 에 보낸다.
 
-import { notifyUnmatched } from '../../lib/board-unmatched.ts'
-import { notifyAuto } from '../../lib/board-auto-notice.ts'
+import { notifyUnmatched } from '../../lib/board/board-unmatched.ts'
+import { notifyAuto } from '../../lib/board/board-auto-notice.ts'
 import { scriptPath } from '../../lib/commands.ts'
 import { isFile } from '../../lib/fs.ts'
-import { boardPath } from '../../lib/board-file.ts'
+import { boardPath } from '../../lib/board/board-file.ts'
 import { runAsync, scriptCommand } from '../../lib/proc.ts'
-import { context, doneSteps, prDecisionOf, payload } from '../../lib/completion.ts'
+import { context, doneSteps, prDecisionOf, payload } from '../../lib/spec/completion.ts'
 import { readFileSync } from 'node:fs'
-import { boardItemOfDispatch, reviewPrOfDispatch, reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from '../../lib/review.ts'
-import { launchHistory } from '../../lib/launch-history.ts'
-import { readBoard } from '../../lib/board.ts'
+import { boardItemOfDispatch, reviewPrOfDispatch, reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from '../../lib/review/review.ts'
+import { launchHistory } from '../../lib/launch/launch-history.ts'
+import { readBoard } from '../../lib/board/board.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { oneLine, relay, rowsOf, SWEEP_TIMEOUT_MS } from './shared.ts'

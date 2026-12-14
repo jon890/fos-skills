@@ -1,5 +1,5 @@
 // 머신 설정의 CPU 여유 기준(capacity.open_cpu, close_cpu), worker 증원 간격(capacity.grow_interval_sec),
-// 저장소 사이 띄우기 차례(lib/launch-turn.ts)를 임시 폴더와 주입한 시각으로 확인한다. 실제 맥 설정과 ~/.cache/orch 를 건드리지 않는다.
+// 저장소 사이 띄우기 차례(lib/machine/launch-turn.ts)를 임시 폴더와 주입한 시각으로 확인한다. 실제 맥 설정과 ~/.cache/orch 를 건드리지 않는다.
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,10 +7,10 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { machineProblems } from '../scripts/core/machine-config.ts'
 import { machineConfigLines } from '../scripts/doctor/orch-doctor.ts'
-import { admitLaunch, editLaunchWaits, launchWaits, type LaunchRequest } from '../scripts/lib/launch-queue.ts'
-import { earlierWaiter, publishWaiting, TURN_STALE_MS } from '../scripts/lib/launch-turn.ts'
-import { slotMax, workerMax } from '../scripts/lib/machine-config.ts'
-import { reserveWorker, thresholds } from '../scripts/lib/machine-capacity.ts'
+import { admitLaunch, editLaunchWaits, launchWaits, type LaunchRequest } from '../scripts/lib/launch/launch-queue.ts'
+import { earlierWaiter, publishWaiting, TURN_STALE_MS } from '../scripts/lib/machine/launch-turn.ts'
+import { slotMax, workerMax } from '../scripts/lib/machine/machine-config.ts'
+import { reserveWorker, thresholds } from '../scripts/lib/machine/machine-capacity.ts'
 
 let root: string
 let config: string

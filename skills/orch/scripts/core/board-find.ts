@@ -1,4 +1,4 @@
-// 지시서에 `보드 항목 id:` 가 없을 때 붙일 보드 항목을 고른다. 띄우기 전 검사(spec-lint 의 `보드`)와 띄우기(lib/board.ts 의 registerBoard)가 같이 쓴다.
+// 지시서에 `보드 항목 id:` 가 없을 때 붙일 보드 항목을 고른다. 띄우기 전 검사(spec-lint 의 `보드`)와 띄우기(lib/board/board.ts 의 registerBoard)가 같이 쓴다.
 // 규칙의 원본은 docs/features/board-feature-items/design.md 「띄울 때 항목 찾기」 다. 파일과 프로세스를 읽지 않는다.
 // 단계가 맞지 않는 문구 끝에는 정리가 끝났는지 확인하라는 안내를 붙인다. 정리가 도는지는 보지 않는다(launch-worker.ts 의 itemFinishRunning).
 //

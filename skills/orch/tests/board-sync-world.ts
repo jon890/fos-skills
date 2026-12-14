@@ -102,7 +102,7 @@ export function run(args: string[], opts: { env?: Record<string, string>; spawn?
   return { code: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
-// 설계 머지의 머지 커밋을 만든다. 보드 맞추기가 그 커밋의 설계 문서에서 PR 나눔 표를 읽는다(lib/design-table.ts).
+// 설계 머지의 머지 커밋을 만든다. 보드 맞추기가 그 커밋의 설계 문서에서 PR 나눔 표를 읽는다(lib/board/design-table.ts).
 // files 는 { 경로: 글 } 이고, 비우면 설계 문서가 없는 커밋이라 표가 없는 것으로 읽힌다
 export function mergeCommit(pr: string, files: Record<string, string> = {}): string {
   const git = (...args: string[]) => {

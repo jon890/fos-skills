@@ -1,11 +1,11 @@
-// 자동 반영 알림(lib/board-auto-notice.ts)을 임시 저장소의 보드와 가짜 전송으로 본다
+// 자동 반영 알림(lib/board/board-auto-notice.ts)을 임시 저장소의 보드와 가짜 전송으로 본다
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { git } from '../../../modules/testkit/git.ts'
-import { autoNoticeLine, notifyAuto, type AutoRecord } from '../scripts/lib/board-auto-notice.ts'
+import { autoNoticeLine, notifyAuto, type AutoRecord } from '../scripts/lib/board/board-auto-notice.ts'
 
 let root: string
 let repo: string

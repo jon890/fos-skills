@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { boardHold } from '../scripts/core/auto-merge.ts'
-import { readBoard } from '../scripts/lib/board.ts'
+import { readBoard } from '../scripts/lib/board/board.ts'
 
 // 작업 보고와 수정 요청 보내기를 GitHub 포트의 메모리 모델로 돌리는 같은 프로세스 실행기
 const RUNNER = join(import.meta.dirname, 'fixtures/github-memory-main.ts')

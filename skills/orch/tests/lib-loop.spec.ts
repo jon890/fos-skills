@@ -1,4 +1,4 @@
-// lib/loop.ts 의 생존 판정과 알림 파일, 커서를 임시 orch 루트(ORCH_DIR)로 본다. loop.json 은 테스트가 직접 쓴다.
+// lib/coordinator/loop.ts 의 생존 판정과 알림 파일, 커서를 임시 orch 루트(ORCH_DIR)로 본다. loop.json 은 테스트가 직접 쓴다.
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync,
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { isLoopProcess, loopFile, loopStatus, recheckMs, registerRun, registeredRuns } from '../scripts/lib/loop.ts'
+import { isLoopProcess, loopFile, loopStatus, recheckMs, registerRun, registeredRuns } from '../scripts/lib/coordinator/loop.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 
 let tmp: string

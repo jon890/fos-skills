@@ -5,8 +5,8 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import type { BoardOp } from '../../../../modules/work-board/ops.ts'
 import { readBoardOrEmpty } from '../../../../modules/work-board/store.ts'
-import { boardWriteSeam } from '../../scripts/lib/board-file.ts'
-import { opArgs } from '../../scripts/lib/board-ops.ts'
+import { boardWriteSeam } from '../../scripts/lib/board/board-file.ts'
+import { opArgs } from '../../scripts/lib/board/board-ops.ts'
 
 export type RaceMode = 'once' | 'always' | 'error' | 'refuse-link'
 

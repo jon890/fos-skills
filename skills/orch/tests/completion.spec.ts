@@ -1,13 +1,13 @@
-// lib/completion.ts 의 classify 를 본다. 부모 Dispatch ID 를 복사한 하위 세션의 완료를 PR 준비 보고와 구별한다.
+// lib/spec/completion.ts 의 classify 를 본다. 부모 Dispatch ID 를 복사한 하위 세션의 완료를 PR 준비 보고와 구별한다.
 
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { classify, doneSteps, isoTime, noPrInstruction, prDecisionOf } from '../scripts/lib/completion.ts'
-import { recordLaunch } from '../scripts/lib/launched.ts'
-import { reviewPrOfDispatch } from '../scripts/lib/review.ts'
+import { classify, doneSteps, isoTime, noPrInstruction, prDecisionOf } from '../scripts/lib/spec/completion.ts'
+import { recordLaunch } from '../scripts/lib/launch/launched.ts'
+import { reviewPrOfDispatch } from '../scripts/lib/review/review.ts'
 
 type Json = Record<string, unknown>
 

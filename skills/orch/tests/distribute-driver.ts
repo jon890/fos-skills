@@ -2,13 +2,13 @@
 // 분배 테스트(distribute*.spec.ts)가 자식 프로세스로 부르는 진입점. 테스트마다 다른 맥의 환경 변수(대역 gh, 가짜 orca, 머신 폴더)로 lib 를 부르려는 것이다.
 //   tick <저장소> <Run> <지금 시각 ms>   상주 루프의 분배 단계처럼 relaySyncTick 과 distributeTick 을 한 번씩 돌리고 { notices, log } 를 낸다
 //   relay <저장소> <Run> <지금 시각 ms> [offline]   relaySyncTick 만 돌린다. offline 이면 GitHub 에 닿지 않는 틱처럼 질문 전달 제목만 본다
-//   issue <저장소> <항목>               lib/issues.ts 의 ensureIssueForDistribution 결과를 낸다
+//   issue <저장소> <항목>               lib/board/issues.ts 의 ensureIssueForDistribution 결과를 낸다
 //   reserve <저장소 열쇠> <항목> <상한>  인스턴스 env-b 하나를 후보로 예약을 시도하고 고른 인스턴스 id 나 거절 이유 낱말을 낸다
 // ORCA 가 가리키는 가짜 orca(handoff-fake-orca.ts 를 띄우는 감싸개)는 새 프로세스 없이 fakeOrca 로 평가한다. 가짜 gh, git 은 실제로 띄운다.
 // 가짜 orca 를 실제로 띄우는 경계는 board-handoff.ts 를 띄우는 테스트(syncB, 되돌리기)가 본다.
 import { resolve } from 'node:path'
-import { distributeTick, relaySyncTick, reserveInstance } from '../scripts/lib/distribute.ts'
-import { ensureIssueForDistribution } from '../scripts/lib/issues.ts'
+import { distributeTick, relaySyncTick, reserveInstance } from '../scripts/lib/distribution/distribute.ts'
+import { ensureIssueForDistribution } from '../scripts/lib/board/issues.ts'
 import { runAsync, runProcess, withRun, withRunAsync } from '../scripts/lib/proc.ts'
 import type { RunOptions, RunResult } from '../scripts/lib/proc.ts'
 import { fakeOrca } from './handoff-fake-orca.ts'

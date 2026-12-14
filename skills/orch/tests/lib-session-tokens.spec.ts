@@ -1,12 +1,12 @@
-// 제공자별 토큰 판독기(lib/session-tokens.ts 의 READERS). 계약은 docs/features/smart-routing/design.md 의 「토큰 판독기」 다.
+// 제공자별 토큰 판독기(lib/usage/session-tokens.ts 의 READERS). 계약은 docs/features/smart-routing/design.md 의 「토큰 판독기」 다.
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { READERS, sessionTokens } from '../scripts/lib/session-tokens.ts'
-import { claudeProjectName } from '../scripts/lib/tokens-claude.ts'
-import { codexTokenFactor, measureCodexFactor, readCodexFactor } from '../scripts/lib/codex-token-factor.ts'
+import { READERS, sessionTokens } from '../scripts/lib/usage/session-tokens.ts'
+import { claudeProjectName } from '../scripts/lib/usage/tokens-claude.ts'
+import { codexTokenFactor, measureCodexFactor, readCodexFactor } from '../scripts/lib/usage/codex-token-factor.ts'
 
 const KEYS = ['HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ORCA_CODEX_ACCOUNTS', 'ORCA_CLAUDE_PROFILES', 'GROK_HOME', 'ORCH_DIR', 'GIT_CEILING_DIRECTORIES']
 let dir: string

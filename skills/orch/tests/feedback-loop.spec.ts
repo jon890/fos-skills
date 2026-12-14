@@ -4,8 +4,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { collectFeedback, feedbackRepos, localFeedbackCount, notifyFeedback, prResult, releasedVersion, versionResult } from '../scripts/lib/feedback-loop.ts'
-import { duplicateOf, parse, render } from '../scripts/lib/feedback.ts'
+import { collectFeedback, feedbackRepos, localFeedbackCount, notifyFeedback, prResult, releasedVersion, versionResult } from '../scripts/lib/records/feedback-loop.ts'
+import { duplicateOf, parse, render } from '../scripts/lib/records/feedback.ts'
 
 let root: string, core: string, local: string, merged: string
 const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' }

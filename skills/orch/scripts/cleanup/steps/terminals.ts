@@ -1,14 +1,14 @@
 import type { Args, Log, Pr, Terminal } from './shared.ts'
-import { LookupError, rowHandles, workerWorktree } from '../../lib/ownership.ts'
+import { LookupError, rowHandles, workerWorktree } from '../../lib/cleanup/ownership.ts'
 import { REAL_HOST, holderPids, holdersOf, onlyIdleShells } from './processes.ts'
 import { RUN_TIMEOUT_SEC, resourceOf, run, truthy } from './shared.ts'
-import type { WorkerRow } from '../../lib/ownership.ts'
+import type { WorkerRow } from '../../lib/cleanup/ownership.ts'
 import { basename } from 'node:path'
 import { closeTerminal as closeOrcaTerminal, orcaBin, withFull } from '../../lib/orca.ts'
-import { idleShellVerdict } from '../../lib/idle-shells.ts'
-import { isFinished, isLive } from '../../lib/worker-state.ts'
+import { idleShellVerdict } from '../../lib/cleanup/idle-shells.ts'
+import { isFinished, isLive } from '../../lib/worker/worker-state.ts'
 import { isObject } from '../../core/json.ts'
-import { readLaunch } from '../../lib/launched.ts'
+import { readLaunch } from '../../lib/launch/launched.ts'
 import { realPath } from '../../lib/fs.ts'
 
 // `orca <args> --json` 응답의 result. 실패하거나 result 가 없으면 null 이다.
@@ -108,7 +108,7 @@ export function idleAgentPath(args: Args, path: string): boolean {
   return globMatch(basename(path), args.agentGlob) && onlyIdleShells(holderPids(path, REAL_HOST), REAL_HOST)
 }
 
-// theirs 가 모두 Orca 기본 셸이면 true. 판정은 lib/idle-shells.ts 의 idleShellVerdict 한 곳이다.
+// theirs 가 모두 Orca 기본 셸이면 true. 판정은 lib/cleanup/idle-shells.ts 의 idleShellVerdict 한 곳이다.
 // Orca 는 PTY pid 를 주지 않아 `agentIdentity` 와 그 경로를 쓰는 프로세스로 판정한다.
 // 어느 dispatch 의 터미널인지 몰라도 에이전트가 없고 자식 없는 로그인 셸뿐이면 닫는다(2026-11-04 ai-analysis 의 「Terminal 1」)
 export function emptyShells(path: string, theirs: string[], terminals: Terminal[]): boolean {

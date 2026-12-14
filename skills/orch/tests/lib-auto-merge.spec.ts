@@ -1,4 +1,4 @@
-// lib/auto-merge.ts 의 자동 머지 판정을 본다. 판정 함수는 입력만 받으므로 가짜 프로세스 없이 함수만 부른다.
+// lib/pr/auto-merge.ts 의 자동 머지 판정을 본다. 판정 함수는 입력만 받으므로 가짜 프로세스 없이 함수만 부른다.
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -16,9 +16,9 @@ import {
   prHold,
   specHold,
   sweepArgs,
-} from '../scripts/lib/auto-merge.ts'
+} from '../scripts/lib/pr/auto-merge.ts'
 import { ConfigError } from '../scripts/lib/config.ts'
-import type { Migration, QueueItem, ReviewConfig, ReviewNote } from '../scripts/lib/auto-merge.ts'
+import type { Migration, QueueItem, ReviewConfig, ReviewNote } from '../scripts/lib/pr/auto-merge.ts'
 import type { Config } from '../scripts/lib/config.ts'
 
 const DIRS = { api: 'db/api', web: 'db/web' }

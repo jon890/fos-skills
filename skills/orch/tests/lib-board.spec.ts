@@ -1,12 +1,12 @@
-// lib/board.ts 의 보드 항목 찾기(prNumbers, findBoardItems), 중간 PR 동작(lib/board-ops.ts 의 intermediateOps), 지시서의 중간 과정 줄(interimOf)을 본다. 보드는 임시 파일이다.
+// lib/board/board.ts 의 보드 항목 찾기(prNumbers, findBoardItems), 중간 PR 동작(lib/board/board-ops.ts 의 intermediateOps), 지시서의 중간 과정 줄(interimOf)을 본다. 보드는 임시 파일이다.
 
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { linkBoardPr, prTaskRef, findBoardItems, interimOf, noteLine, prNumbers } from '../scripts/lib/board.ts'
-import { intermediateOps, opArgs, rewriteFirst } from '../scripts/lib/board-ops.ts'
+import { linkBoardPr, prTaskRef, findBoardItems, interimOf, noteLine, prNumbers } from '../scripts/lib/board/board.ts'
+import { intermediateOps, opArgs, rewriteFirst } from '../scripts/lib/board/board-ops.ts'
 import type { BoardOp } from '../../../modules/work-board/ops.ts'
 
 const intermediateCommands = (...given: Parameters<typeof intermediateOps>) => intermediateOps(...given).map(opArgs)

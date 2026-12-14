@@ -23,7 +23,7 @@
 //     그 줄마다 `통합 테스트 기록 형식이 틀렸다: <줄>` 을 함께 낸다(줄 끝에 설명을 붙인 경우가 흔하다)
 //   맞는 기록이 「검증」 절 밖에만 있으면 `통합 테스트 기록이 검증 절 밖에 있다: <모듈> (<명령>)`
 // accept 는 기록 커밋 뒤의 예외(base 만 합친 merge, 계획 폴더 삭제, 규칙의 paths 밖만 바꾼 커밋.
-//   lib/feature-evidence.ts 의 acceptsVerifiedCommit)를 받는다.
+//   lib/pr/feature-evidence.ts 의 acceptsVerifiedCommit)를 받는다.
 
 import { readKeys } from './config-zone.ts'
 import type { Config } from './config.ts'

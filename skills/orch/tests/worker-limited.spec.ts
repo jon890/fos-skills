@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { LIMIT_CHECK_MS, LIMIT_CHECK_TTL_MS, addLimitedDispatch, clearLimitCheck, limitedDispatches, notifyLimitChecks, recordWorkerLimited, workerLimitedAt } from '../scripts/lib/worker-limited.ts'
+import { LIMIT_CHECK_MS, LIMIT_CHECK_TTL_MS, addLimitedDispatch, clearLimitCheck, limitedDispatches, notifyLimitChecks, recordWorkerLimited, workerLimitedAt } from '../scripts/lib/worker/worker-limited.ts'
 
 test('머신 한도 시각은 더 늦은 값만 저장하고 여러 프로세스가 함께 써도 되돌아가지 않는다', async t => {
   const saved = process.env.ORCH_MACHINE_DIR
@@ -15,7 +15,7 @@ test('머신 한도 시각은 더 늦은 값만 저장하고 여러 프로세스
   recordWorkerLimited(100)
   recordWorkerLimited(90)
   assert.equal(workerLimitedAt(), 100)
-  const module = new URL('../scripts/lib/worker-limited.ts', import.meta.url).href
+  const module = new URL('../scripts/lib/worker/worker-limited.ts', import.meta.url).href
   await Promise.all([200, 500, 300, 400].map(at => new Promise<void>((resolve, reject) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', `import {recordWorkerLimited} from ${JSON.stringify(module)}; for(let i=0;i<10;i++) recordWorkerLimited(${at}+i);`], { env: process.env, stdio: 'pipe' })
     let stderr = ''
@@ -38,7 +38,7 @@ test('한 시간 전에는 알리지 않고 성공한 주기는 재시작 뒤에
   assert.deepEqual(sent, [])
   notifyLimitChecks(['A'], 100 + LIMIT_CHECK_MS, notify)
   assert.deepEqual(sent, ['claude'])
-  const module = new URL('../scripts/lib/worker-limited.ts', import.meta.url).href
+  const module = new URL('../scripts/lib/worker/worker-limited.ts', import.meta.url).href
   await new Promise<void>((resolve, reject) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', `import {notifyLimitChecks} from ${JSON.stringify(module)}; notifyLimitChecks(['A'], ${100 + LIMIT_CHECK_MS}, () => process.exit(9));`], { env: process.env, stdio: 'pipe' })
     child.once('error', reject)
@@ -63,7 +63,7 @@ test('서로 다른 루프 프로세스도 같은 Run·제공자의 확인 알�
   t.after(() => { if (saved === undefined) delete process.env.ORCH_MACHINE_DIR; else process.env.ORCH_MACHINE_DIR = saved })
   recordWorkerLimited(100, { run: 'A', provider: 'claude' })
   recordWorkerLimited(100, { run: 'A', provider: 'codex' })
-  const module = new URL('../scripts/lib/worker-limited.ts', import.meta.url).href
+  const module = new URL('../scripts/lib/worker/worker-limited.ts', import.meta.url).href
   const output = join(root, 'sent')
   const code = `import {notifyLimitChecks} from ${JSON.stringify(module)}; import {appendFileSync} from 'node:fs'; notifyLimitChecks(['A'], ${100 + LIMIT_CHECK_MS}, check => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); appendFileSync(${JSON.stringify(output)}, check.provider + '\\n'); });`
   await Promise.all([1, 2].map(() => new Promise<void>((resolve, reject) => {
@@ -125,7 +125,7 @@ test('전송 중 프로세스가 끝나 남은 예약은 3분 뒤 다시 시도�
   process.env.ORCH_MACHINE_DIR = join(tempDir('limit-check-crash-', t), 'machine')
   t.after(() => { if (saved === undefined) delete process.env.ORCH_MACHINE_DIR; else process.env.ORCH_MACHINE_DIR = saved })
   recordWorkerLimited(100, { run: 'A', provider: 'claude' })
-  const module = new URL('../scripts/lib/worker-limited.ts', import.meta.url).href
+  const module = new URL('../scripts/lib/worker/worker-limited.ts', import.meta.url).href
   const now = 100 + LIMIT_CHECK_MS
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', `import {notifyLimitChecks} from ${JSON.stringify(module)}; notifyLimitChecks(['A'], ${now}, () => process.exit(0));`], { env: process.env })
   assert.equal(child.status, 0)

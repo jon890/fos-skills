@@ -3,8 +3,8 @@ import { test, beforeEach, afterEach } from 'node:test'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fillTaskUrls } from '../scripts/lib/task-links.ts'
-import { writeBoard } from '../scripts/lib/board-file.ts'
+import { fillTaskUrls } from '../scripts/lib/board/task-links.ts'
+import { writeBoard } from '../scripts/lib/board/board-file.ts'
 let repo: string, file: string, logs: string[], clock: number
 const saved = { ...process.env }
 beforeEach(() => {

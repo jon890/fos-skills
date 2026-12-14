@@ -1,4 +1,4 @@
-import { boardPath } from '../scripts/lib/board-file.ts'
+import { boardPath } from '../scripts/lib/board/board-file.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'

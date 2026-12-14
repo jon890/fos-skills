@@ -11,8 +11,8 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { localDateDigits } from '../scripts/lib/reservations.ts'
-import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr-files.ts'
+import { localDateDigits } from '../scripts/lib/pr/reservations.ts'
+import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr/pr-files.ts'
 import type { ListAnswer, MemorySpec } from './fixtures/github-memory-main.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/queue/reserve-migration.ts', import.meta.url))

@@ -18,7 +18,7 @@
 //     author 는 그 입력과, CLOSED PR 이 내 PR 인지 가리는 데 쓴다(prs.ts 파일 맨 위 설명의 「내 PR」).
 //
 // 내 PR:
-//     lib/gh.ts 의 ownAuthors 와 isOwnPr 로 가린다. 작성자는 config.json 의 pipeline.authors, 없으면 그 호스트의 gh 현재 사용자다.
+//     lib/github/gh.ts 의 ownAuthors 와 isOwnPr 로 가린다. 작성자는 config.json 의 pipeline.authors, 없으면 그 호스트의 gh 현재 사용자다.
 //     호스트는 `gh repo view --json url` 의 URL 을 apiTarget 으로 읽는다.
 //     목록은 --remote-branches 를 받았거나, 이 Run 의 끝난 worker 가 있는 CLOSED PR 을 처음 만났을 때 저장소마다 한 번 읽는다.
 //     무조건 읽으면 pipeline.authors 가 없는 저장소의 모든 정리가 gh 현재 사용자를 조회하고, 그 조회가 실패하면 2 로 끝난다.
@@ -28,8 +28,8 @@
 import { BY_PR, git, lines, truthy } from './shared.ts'
 import { ConfigError } from '../../lib/config.ts'
 import type { Log, Owners, Pr } from './shared.ts'
-import { PrLookup, cachedMerged, rememberMerged } from '../../lib/pr-lookup.ts'
-import { apiTarget, gh, ghJson, isOwnPr, ownAuthors } from '../../lib/gh.ts'
+import { PrLookup, cachedMerged, rememberMerged } from '../../lib/pr/pr-lookup.ts'
+import { apiTarget, gh, ghJson, isOwnPr, ownAuthors } from '../../lib/github/gh.ts'
 import { isObject } from '../../core/json.ts'
 
 const MAX_VARIANTS = 4
@@ -37,7 +37,7 @@ const MAX_VARIANTS = 4
 // title, isDraft, url 은 before-cleanup 의 pr 입력용이다. author 는 그 입력과 CLOSED PR 의 내 PR 판정에 쓴다
 const PR_FIELDS = 'number,state,headRefOid,headRefName,isCrossRepository,title,author,isDraft,url,body'
 
-// 저장소마다 PR 조회를 묶는다(lib/pr-lookup.ts). 한 실행 안에서 같은 저장소는 같은 것을 쓴다
+// 저장소마다 PR 조회를 묶는다(lib/pr/pr-lookup.ts). 한 실행 안에서 같은 저장소는 같은 것을 쓴다
 const lookups = new Map<string, PrLookup>()
 
 export function lookupOf(repo: string): PrLookup {
@@ -138,7 +138,7 @@ export function branchTip(repo: string, branch: string): string {
 }
 
 // 그 브랜치의 PR. 조회 실패가 있었는지(failed), 이름만 같은 PR 이 있었는지(foreign)도 낸다.
-// 끝 커밋이 그대로인 브랜치의 MERGED PR 은 남긴 것을 쓰고 gh 를 부르지 않는다(lib/pr-lookup.ts 의 cachedMerged)
+// 끝 커밋이 그대로인 브랜치의 MERGED PR 은 남긴 것을 쓰고 gh 를 부르지 않는다(lib/pr/pr-lookup.ts 의 cachedMerged)
 function findPr(repo: string, branch: string, base: string): { pr: Pr | null; failed: boolean; foreign: boolean } {
   const tip = branchTip(repo, branch)
   const cached = tip ? cachedMerged(repo, branch, tip) : null

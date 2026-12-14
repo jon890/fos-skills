@@ -9,15 +9,15 @@
 //     1. PR 이 MERGED 가 될 때까지 기다린다(--merge-timeout). 머지 없이 닫히면 FINISH-FAIL 이다
 //        머지된 것을 gh 로 직접 확인한 뒤에야 정리한다. 머지 직후 `cleanup-sweep.ts` 는 GitHub 상태가 아직
 //        반영되지 않아 「살아 있는 터미널」 로 건너뛰고 워크트리를 남긴 적이 있다
-//     2. 그 PR 브랜치의 워크트리에 살아 있는 dispatch(lib/workers.ts 의 workerFor, LIVE_DISPATCH)가 있으면
+//     2. 그 PR 브랜치의 워크트리에 살아 있는 dispatch(lib/worker/workers.ts 의 workerFor, LIVE_DISPATCH)가 있으면
 //        먼저 worker 가 직접 머지를 확인하고 끝낼 시간을 준다. 최대 90초, 확인 주기 두 번과 전체 대기의 절반을 넘기지 않는다.
-//        worker 는 --run 의 Run 에서 먼저 찾고, 없거나 --run 이 없으면 다른 Run 에서 그 워크트리의 살아 있는 행(lib/worker-state.ts 의 isLive)을 찾는다.
+//        worker 는 --run 의 Run 에서 먼저 찾고, 없거나 --run 이 없으면 다른 Run 에서 그 워크트리의 살아 있는 행(lib/worker/worker-state.ts 의 isLive)을 찾는다.
 //        코디네이터가 없는 옛 Run 의 worker 는 완료 보고가 닿지 않아 dispatch 가 살아 있는 채 남고, 정리가 그 워크트리를 건너뛴다(PR #1094).
 //        다른 워크트리의 worker 는 찾지도 알리지도 않는다.
 //        그래도 살아 있으면 `send-to-worker --dispatch <id> --body "PR #<N> 이 MERGED 됐다(머지 커밋 <SHA>). ..." [--run <run>]` 으로 알린다.
 //        머지된 줄 모르고 기다리는 worker 의 dispatch 가 살아 있으면 정리가 그 워크트리를 「살아 있는 worker」 로 건너뛴다.
 //        알리기 전후를 합쳐 --worker-done-timeout 동안 --poll-interval 마다 worker-list 로 그 dispatch 가 끝났는지 본다.
-//        끝났다는 판정은 lib/last-pr.ts 의 dispatchFinished(completed, failed, canceled)뿐이다. 살아 있지 않아도 abandoned 나 모르는 상태이면
+//        끝났다는 판정은 lib/pr/last-pr.ts 의 dispatchFinished(completed, failed, canceled)뿐이다. 살아 있지 않아도 abandoned 나 모르는 상태이면
 //        `<dispatch> 의 상태(...)가 끝남이 아니라 종료를 확인하지 못했다` 를 남기고 기다리지 않는다(항목을 닫는 근거로 쓰지 않는다).
 //        끝나면 `worker 끝남: <dispatch> (<상태>)` 를 남긴다. 알린 뒤 시간이 지났는데 worker 가 턴을 끝내고 입력을 기다리면
 //        (worker-show 의 projection.stage.activity 가 done 이고 backgroundWait 가 없다) `worker-stop` 으로 멈추고
@@ -25,7 +25,7 @@
 //        `worker 남음: <dispatch> 가 아직 살아 있다 ...` 를 남긴다. 어느 쪽이든 정리로 넘어간다.
 //        보내지 못했으면(send-to-worker 의 3, 5 같은 것) 기다리지 않는다. worker 목록을 읽지 못하면 알리지 않고 그 사실을 남긴다.
 //        출력 줄은 `notify: ` 로 시작한다
-//     3. worker 종료 대기 뒤 lib/routing-log.ts로 PR 관측값을 기록한다. 기록 실패는 정리를 막지 않는다.
+//     3. worker 종료 대기 뒤 lib/usage/routing-log.ts로 PR 관측값을 기록한다. 기록 실패는 정리를 막지 않는다.
 //     4. 그 PR 브랜치의 worker 를 정리한다. `cleanup-sweep.ts --apply` 가 dispatch 해제, 터미널 닫기,
 //        워크트리와 브랜치 삭제를 맡고, 이 명령은 그 브랜치의 워크트리가 사라졌는지 확인하며 다시 시도한다.
 //        배포 확인보다 먼저 한다. 기능 PR 도 같다
@@ -40,31 +40,31 @@
 //     6. 이 PR 이 업무의 마지막 PR 인지 판정하고 `마지막 PR 판정: <마지막|중간>(근거)` 한 줄을 낸다(아래 「마지막 PR 판정」).
 //        배포가 실패하거나 시간이 지나도 판정한다
 //     7. --specs-dir 를 줬고 마지막 PR 이면 `브랜치:` 줄이 그 브랜치인 spec-*.md 를 휴지통으로 옮긴다.
-//        옮기기는 lib/spec.ts 의 deleteSpecs 한 경로다. 바로 지우지 않는다. 휴지통은 cleanupTrashDir 다
+//        옮기기는 lib/spec/spec.ts 의 deleteSpecs 한 경로다. 바로 지우지 않는다. 휴지통은 cleanupTrashDir 다
 //        (ORCH_TRASH_ROOT 또는 ~/.Trash 아래 orch-cleanup-<날짜>. cleanup-sweep 의 --trash 기본과 같다).
 //        살아 있는 dispatch(--run 의 Run, 없으면 모든 Run)가 쓰는 지시서와,
 //        그 목록을 읽지 못한 실행에서는 옮기지 않는다. 지시서 폴더가 orch 루트 밖이어도 옮긴다.
 //        중간 PR 이면 지시서는 남긴다. 업무 하나가 PR 여럿이면 다음 PR 에도 지시서를 쓴다
 //        마지막과 중간 모두, --specs-dir 와 상관없이 <orch 루트>/specs 의 이 PR 의 충돌 후속 지시서(spec-conflict-<PR>.md 와
-//        옛 이름 spec-conflict-<PR>-<base SHA 앞 8자리>.md, lib/conflicts.ts 의 conflictSpecFiles)를 같은 deleteSpecs 로 옮긴다(ADR-042).
+//        옛 이름 spec-conflict-<PR>-<base SHA 앞 8자리>.md, lib/pr/conflicts.ts 의 conflictSpecFiles)를 같은 deleteSpecs 로 옮긴다(ADR-042).
 //        그 PR 이 머지되면 쓸모가 없다. 옮길 것이 없으면 살아 있는 지시서 목록도 읽지 않는다
 //     8. after-deploy 이벤트를 낸다. 배포가 실패하거나 시간이 지나도 낸다. 핸들러는 입력의 deploy 로 스스로 판단한다
 //     9. 배포가 실패하거나 시간이 지났으면 보드를 건드리지 않고 FINISH-FAIL 이다
 //     10. 보드 항목을 고친다(아래 「보드 항목」)
 //
 // 기능 PR 도 PR 본문의 완료 근거 글을 읽어 마무리를 막거나 배포 뒤 할 일을 만들지 않는다(사용자 결정 2026-11-24).
-//     배포 뒤 할 일 목록(lib/followups.ts)에 그 PR 의 끝나지 않은 항목이 이미 있으면 단계 6 의 판정 뒤 지시서, 업무 완료(after-deploy),
+//     배포 뒤 할 일 목록(lib/advance/followups.ts)에 그 PR 의 끝나지 않은 항목이 이미 있으면 단계 6 의 판정 뒤 지시서, 업무 완료(after-deploy),
 //     보드를 남기고 FINISH-DONE 이다(배포가 실패했거나 from-workers 정리가 남았으면 FINISH-FAIL). 목록을 읽지 못하면 FINISH-FAIL 이다.
 //     `orch followup done <PR>` 이 항목을 끝내고 이 마무리를 다시 띄우면 나머지를 이어 간다
 //
-// 마무리 표시: 시작할 때 lib/finish-marks.ts 로 그 PR 에 마무리가 돈 것을 남긴다. cleanup-sweep 이 머지된 워크트리를 치울 때
+// 마무리 표시: 시작할 때 lib/queue/finish-marks.ts 로 그 PR 에 마무리가 돈 것을 남긴다. cleanup-sweep 이 머지된 워크트리를 치울 때
 //     이 표시가 없으면 FINISH-MISSING 을 낸다(`gh pr merge` 로 바로 머지해 마무리가 빠진 PR). 남기지 못하면 stderr 에 한 줄 남기고 계속한다
 //
 // 마지막 PR 판정:
-//     --complete(merge-with-finish 의 `PR!`)면 마지막, --intermediate(`PR~`)면 중간이다. 둘 다 없으면 lib/last-pr.ts 의 judgeLastPr 로
+//     --complete(merge-with-finish 의 `PR!`)면 마지막, --intermediate(`PR~`)면 중간이다. 둘 다 없으면 lib/pr/last-pr.ts 의 judgeLastPr 로
 //     판정한다. 규칙은 --task-pattern, --spec-task-pattern, --specs-dir 이고 조건은 그 모듈의 머리 주석이 소유한다.
 //     판정하지 못하면 중간 PR 로 본다. 업무를 일찍 완료하는 것이 늦게 완료하는 것보다 되돌리기 어렵다.
-//     단 보드 항목은 판정하지 못했어도(gh 조회 실패는 제외) lib/last-pr.ts 의 closeUnjudged 조건을 모두 만족하면 마지막 PR 로 닫는다.
+//     단 보드 항목은 판정하지 못했어도(gh 조회 실패는 제외) lib/pr/last-pr.ts 의 closeUnjudged 조건을 모두 만족하면 마지막 PR 로 닫는다.
 //     board-sync.ts 와 같은 조건이다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 일이 머지 뒤에도 doing 으로 남지 않게 한다.
 //     tellMerged 가 종료를 확인한 dispatch 의 구현·후속 줄만 작업 중으로 세지 않는다(그 줄의 pr 이 비었거나 이 PR 이다).
 //     옛 단계 항목의 어느 단계도(끝난 단계 포함) PR 번호를 적지 않았고 남은 단계가 하나뿐이면 그 단계를 이 PR 의 단계로 본다.
@@ -73,14 +73,14 @@
 //
 // 보드 항목:
 //     --board-id 를 주면 판정과 상관없이 그 항목을 done 으로 바꾼다.
-//     없으면 보드 파일(lib/board.ts 의 findBoardItems)에서 pr 칸에 이 PR 이 든 항목을 찾고, 없으면 pr 칸이 빈 항목 가운데
+//     없으면 보드 파일(lib/board/board.ts 의 findBoardItems)에서 pr 칸에 이 PR 이 든 항목을 찾고, 없으면 pr 칸이 빈 항목 가운데
 //     branch 가 PR 브랜치이거나 worktree 가 그 브랜치의 워크트리 이름(정리 전에 읽는다)인 항목을 찾는다.
 //     브랜치로 찾을 때 done 항목과 merged-pr 에 이미 이 PR 이 든 항목은 뺀다.
-//     마지막 PR 이어도 그 PR 번호의 단계만 끝내고 남은 단계가 없을 때 done 으로 바꾼다. 중간 PR 이면 lib/board-ops.ts 의 intermediateOps 로 그 PR 번호의 단계를 끝내고,
+//     마지막 PR 이어도 그 PR 번호의 단계만 끝내고 남은 단계가 없을 때 done 으로 바꾼다. 중간 PR 이면 lib/board/board-ops.ts 의 intermediateOps 로 그 PR 번호의 단계를 끝내고,
 //     하위 항목에 `남은 일: PR #31, 지시서 spec-b.md` 한 줄을 두고, pr 칸을 비우고 merged-pr 에 적는다.
 //     merged-pr 에 적은 PR 은 board-sync.ts 가 다시 판정하지 않으므로 --intermediate 가 덮이지 않는다.
 //     찾은 항목이 둘 이상이면 어느 것인지 알 수 없어 건너뛴다
-//     마일스톤 항목(stages 칸이 있다, lib/milestones.ts)은 위 대신 lib/board-ops.ts 의 mergedOps 로 [pr], [merge] 단계와 배포가 성공했으면 [deploy] 단계를 끝낸다.
+//     마일스톤 항목(stages 칸이 있다, lib/board/milestones.ts)은 위 대신 lib/board/board-ops.ts 의 mergedOps 로 [pr], [merge] 단계와 배포가 성공했으면 [deploy] 단계를 끝낸다.
 //     판정하지 못한 PR 은 중간 PR 로 본다. 마지막 PR 이 done 지점(board.done_after, 기본 merge)에 닿았고 그 뒤에 끝나지 않은 수동 단계가 없을 때만
 //     done 으로 바꾸고, 아니면 doing 으로 두고 PR 을 merged-pr 에 적는다.
 //     마지막 PR 은 pr 칸에 남겨 board-release.ts 가 찾게 한다. 중간 PR 은 pr 칸을 비우고 merged-pr 에 쌓는다
@@ -90,13 +90,13 @@
 //     업무 완료는 hooks/after-deploy.ts 가 이벤트의 last_of_task 와 deploy 를 보고 처리한다.
 //
 // 요청 완료(ADR-035): 마지막 PR 이거나 기능 단계 진행으로 항목을 닫으면,
-//     FINISH-DONE 직전에 받은 요청의 항목인지 확인한다(lib/requests.ts 의 requestOfItem). 항목을 닫았으면 요청을 done 으로 바꾸고
-//     답 대상에 완료를 보낸다(lib/requests.ts 의 answerRequest). REQUEST-DONE <번호> to=<Run> 을 낸다.
+//     FINISH-DONE 직전에 받은 요청의 항목인지 확인한다(lib/coordinator/requests.ts 의 requestOfItem). 항목을 닫았으면 요청을 done 으로 바꾸고
+//     답 대상에 완료를 보낸다(lib/coordinator/requests.ts 의 answerRequest). REQUEST-DONE <번호> to=<Run> 을 낸다.
 //     마지막 PR 이어도 항목이 열려 있거나, 마지막 PR 인지 판정하지 못한 채 항목을 닫으면 REQUEST-OPEN <번호> 줄만 낸다.
 //     이미 끝난 요청은 건드리지 않는다. 보내지 못하면 REQUEST-DONE-FAIL <번호> <이유> 를 내고 기록에 pending_done 을 남긴다.
 //     루프의 steps/requests.ts 가 다음 틱에 다시 보낸다. 마무리는 그대로 FINISH-DONE 이다
 //
-// 이벤트 입력(lib/events.ts 머리 주석의 「이벤트별 필드」): pr, merge_commit, deploy(success, failure, timeout, none),
+// 이벤트 입력(lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」): pr, merge_commit, deploy(success, failure, timeout, none),
 //     last_of_task(마지막 PR 판정), task_number(판정에 쓴 업무 번호, 없으면 null). base 는 PR 의 base, run 은 --run(없으면 null)이다.
 //     hooks.timeouts.after-deploy 는 머지와 배포를 기다리기 전에 검사한다.
 //
@@ -132,13 +132,13 @@
 //     --deploy-timeout MIN  배포 대기 한도(분). 기본 120
 //     --poll-interval SEC   확인 간격(초). 기본 60
 //     --worker-done-timeout MIN  머지 확인 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 기본 10. 0 이면 알리기만 하고 멈추지 않는다
-//     --pid-file FILE       같은 PR 의 마무리가 둘 도는 것을 막는다. 이 PR 의 마무리 실행권(lib/finish-claim.ts)을 잡은 뒤 pid 를 쓰고 끝나면 지운다.
+//     --pid-file FILE       같은 PR 의 마무리가 둘 도는 것을 막는다. 이 PR 의 마무리 실행권(lib/queue/finish-claim.ts)을 잡은 뒤 pid 를 쓰고 끝나면 지운다.
 //                           다른 마무리가 쥐고 있으면 `FINISH-RUNNING <PR> pid <pid>` 를 내고 0 으로, 쥔 쪽을 확인하지 못하면 1 로 끝난다
 //                           끝날 때 다시 돌기 표시(state/finish-rerun/<PR>, 도는 중에 `orch followup done` 이 남긴다)가 있으면 지우고 한 번 더 돈다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
 // CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, GH 와 GIT 로 실행 파일을, ORCA 로 orca 를 바꾼다.
-// ORCA_USAGE_DIR은 토큰을 읽을 사용량 폴더다. 없으면 macOS Orca 앱 데이터 폴더를 쓴다(lib/routing-log.ts).
+// ORCA_USAGE_DIR은 토큰을 읽을 사용량 폴더다. 없으면 macOS Orca 앱 데이터 폴더를 쓴다(lib/usage/routing-log.ts).
 // 정리 스크립트와 보드 명령은 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand).
 //
 // 출력의 마지막 줄은 FINISH-DONE 이나 FINISH-FAIL 이다. 그 줄이 없으면 아직 돌고 있거나 죽은 것이다.
@@ -146,37 +146,37 @@
 // 종료 코드: 0 FINISH-DONE, 1 FINISH-FAIL, 2 사용법 오류(설정 파일 오류, 업무 완료 명령과 핸들러가 함께 있음 포함)이거나
 //           orch 작업 폴더를 옮기기 전이다(lib/paths.ts 「옛 구조」)
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { gitBin } from '../lib/git.ts'
 import { mergeNotice } from '../core/merge-notice.ts'
-import { recordRouting } from '../lib/routing-log.ts'
+import { recordRouting } from '../lib/usage/routing-log.ts'
 import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { markFinishStarted } from '../lib/finish-marks.ts'
-import { recordUnmatched } from '../lib/board-unmatched.ts'
+import { markFinishStarted } from '../lib/queue/finish-marks.ts'
+import { recordUnmatched } from '../lib/board/board-unmatched.ts'
 import { featureMergePlan, isFeatureItem } from '../core/feature-stages.ts'
-import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines, type FeatureAdvance } from '../lib/feature-advance.ts'
+import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines, type FeatureAdvance } from '../lib/board/feature-advance.ts'
 import { prNumbers, prSteps, NOTE, detailText, reflectedPrs } from '../core/board.ts'
 import { withoutEvidence } from '../core/evidence.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
-import { hasEventTags, findBoardItems, noteLine, readBoard, boardSteps } from '../lib/board.ts'
+import { hasEventTags, findBoardItems, noteLine, readBoard, boardSteps } from '../lib/board/board.ts'
 import { linesRev, prRowsRev } from '../../../../modules/work-board/item.ts'
 import type { BoardOp } from '../../../../modules/work-board/ops.ts'
-import { intermediateOps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from '../lib/board-ops.ts'
-import { writeBoard, boardPath } from '../lib/board-file.ts'
-import type { BoardDetail, BoardStep } from '../lib/board.ts'
-import { conflictSpecFiles } from '../lib/conflicts.ts'
+import { intermediateOps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from '../lib/board/board-ops.ts'
+import { writeBoard, boardPath } from '../lib/board/board-file.ts'
+import type { BoardDetail, BoardStep } from '../lib/board/board.ts'
+import { conflictSpecFiles } from '../lib/pr/conflicts.ts'
 import { deployVerdict, parseRuns } from '../core/deploy.ts'
-import { boardSettings, eventKinds, prStages, stagesOf } from '../lib/milestones.ts'
-import type { StageKind, Stages } from '../lib/milestones.ts'
-import { closeUnjudged, dispatchFinished, hasActiveWorker, judgeLastPr, numberPattern, specFiles } from '../lib/last-pr.ts'
+import { boardSettings, eventKinds, prStages, stagesOf } from '../lib/board/milestones.ts'
+import type { StageKind, Stages } from '../lib/board/milestones.ts'
+import { closeUnjudged, dispatchFinished, hasActiveWorker, judgeLastPr, numberPattern, specFiles } from '../lib/pr/last-pr.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
-import { eventTimeoutSec, fire, handlerFile } from '../lib/events.ts'
+import { eventTimeoutSec, fire, handlerFile } from '../lib/coordinator/events.ts'
 import { FINISH_OPTIONS } from '../core/finish-options.ts'
 import { readKeys } from '../core/config-zone.ts'
 import type { Config } from '../core/config.ts'
@@ -184,22 +184,22 @@ import { real, realPath } from '../lib/fs.ts'
 import { github } from '../lib/github/port.ts'
 import { outside } from '../lib/github/outside.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { pollSeconds } from '../lib/gh-budget.ts'
-import { featureBranch } from '../lib/feature-evidence.ts'
+import { pollSeconds } from '../lib/github/gh-budget.ts'
+import { featureBranch } from '../lib/pr/feature-evidence.ts'
 import { pathOf, requireMigrated } from '../lib/paths.ts'
-import { loadFollowups } from '../lib/followups.ts'
-import { cleanupPrHandoff } from '../lib/pr-handoff.ts'
+import { loadFollowups } from '../lib/advance/followups.ts'
+import { cleanupPrHandoff } from '../lib/pr/pr-handoff.ts'
 import { run, runAsync, scriptCommand, withRun } from '../lib/proc.ts'
 import type { Runner } from '../lib/proc.ts'
-import { beginFinish, rerunOrRelease, retakeForRerun } from '../lib/finish-claim.ts'
-import { releaseClaim } from '../lib/pr-claim.ts'
-import type { Claim } from '../lib/pr-claim.ts'
+import { beginFinish, rerunOrRelease, retakeForRerun } from '../lib/queue/finish-claim.ts'
+import { releaseClaim } from '../lib/queue/pr-claim.ts'
+import type { Claim } from '../lib/queue/pr-claim.ts'
 import { pyStr, shQuote } from '../lib/py.ts'
-import { answerRequest, boardLines, finishDeliveryRequest, markPendingDone, recordRequestPr, requestOfItem, requestOfPr, startRequestFinish } from '../lib/requests.ts'
-import { branchesOf, cleanupTrashDir, deleteSpecs, liveSpecPaths } from '../lib/spec.ts'
-import { LIVE_DISPATCH, workerFor, workerRows } from '../lib/workers.ts'
-import { isLive } from '../lib/worker-state.ts'
-import { workerRuns } from '../lib/ownership.ts'
+import { answerRequest, boardLines, finishDeliveryRequest, markPendingDone, recordRequestPr, requestOfItem, requestOfPr, startRequestFinish } from '../lib/coordinator/requests.ts'
+import { branchesOf, cleanupTrashDir, deleteSpecs, liveSpecPaths } from '../lib/spec/spec.ts'
+import { LIVE_DISPATCH, workerFor, workerRows } from '../lib/worker/workers.ts'
+import { isLive } from '../lib/worker/worker-state.ts'
+import { workerRuns } from '../lib/cleanup/ownership.ts'
 import { orcaJson } from '../lib/orca.ts'
 import { objectOr } from '../core/json.ts'
 import { emit, oneLine, short } from '../lib/output.ts'
@@ -485,7 +485,7 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
   return { clean: false, kept: null }
 }
 
-// 머리 주석의 단계 2 에서 알릴 worker 행과 그 Run. --run 의 Run 에서 먼저 찾고, 없으면 다른 Run 에서 그 워크트리의 살아 있는 행(lib/worker-state.ts 의 isLive,
+// 머리 주석의 단계 2 에서 알릴 worker 행과 그 Run. --run 의 Run 에서 먼저 찾고, 없으면 다른 Run 에서 그 워크트리의 살아 있는 행(lib/worker/worker-state.ts 의 isLive,
 // 정리가 「살아 있는 dispatch」 로 건너뛰는 기준과 같다)을 찾는다. 경로가 이 PR 의 워크트리인 행만 고른다. 읽지 못하면 알리고 null 이다
 async function prWorker(args: Args, worktree: string): Promise<{ runId: string; row: Record<string, unknown> } | null> {
   if (args.run) {
@@ -517,7 +517,7 @@ async function prWorker(args: Args, worktree: string): Promise<{ runId: string; 
 }
 
 // 머리 주석의 단계 2 의 멈춤. worker-show 의 projection.stage 가 턴을 끝냈고(activity done) 백그라운드 작업을 기다리지 않을 때만
-// worker-stop 으로 멈춘다(lib/continue-worker.ts 의 turnEnded 와 같은 기준). 멈췄으면 true 다
+// worker-stop 으로 멈춘다(lib/worker/continue-worker.ts 의 turnEnded 와 같은 기준). 멈췄으면 true 다
 function stopIdle(dispatch: string): boolean {
   const shown = orcaJson<Record<string, unknown>>(['orchestration', 'worker-show', '--dispatch', dispatch])
   if (!shown.ok) {
@@ -629,7 +629,7 @@ function deleteConflictSpecs(args: Args, repo: string): void {
 // prs 와 specs 는 남은 PR 과 지시서다. 보드의 남은 일 줄에 쓴다
 // known 은 판정했는지다. 판정하지 못해 중간으로 본 것이면 false 다
 // retry 는 gh 조회가 실패해 다시 보면 풀릴 수 있다는 뜻이다. 이때는 보드 항목을 닫지 않는다
-// taskRef 는 보드 항목의 task-ref 다. PR 제목과 브랜치 이름에 업무 번호가 없을 때 쓴다(lib/last-pr.ts 의 taskNumberOf)
+// taskRef 는 보드 항목의 task-ref 다. PR 제목과 브랜치 이름에 업무 번호가 없을 때 쓴다(lib/pr/last-pr.ts 의 taskNumberOf)
 type Verdict = { last: boolean; known: boolean; retry: boolean; reason: string; prs: string[]; specs: string[]; number: string | null }
 function judgeLast(args: Args, repo: string, merged: Merged, taskRef: string | null): Verdict {
   if (args.complete) return { last: true, known: true, retry: false, reason: '--complete 로 지정', prs: [], specs: [], number: null }
@@ -669,7 +669,7 @@ async function waitDeployed(args: Args, repo: string, merge: string): Promise<{ 
   }
 }
 
-// 그 항목의 stages 칸(lib/milestones.ts). 옛 단계 항목이거나 보드를 읽지 못하면 null 이다
+// 그 항목의 stages 칸(lib/board/milestones.ts). 옛 단계 항목이거나 보드를 읽지 못하면 null 이다
 function milestoneStages(args: Args, repo: string, item: string): Stages | null {
   try {
     const row = readBoard(boardPath(repo, args.board)).find((i) => pyStr(i.id) === item)
@@ -767,7 +767,7 @@ function otherPrs(repo: string, row: Record<string, unknown>, pr: string): strin
   return [...prNumbers(row.pr)].filter((other) => other !== pr && !known.has(other) && prState(repo, other) !== 'CLOSED')
 }
 
-// 판정하지 못한 PR 의 항목을 닫아도 되는지(lib/last-pr.ts 의 closeUnjudged, board-sync.ts 와 같은 조건).
+// 판정하지 못한 PR 의 항목을 닫아도 되는지(lib/pr/last-pr.ts 의 closeUnjudged, board-sync.ts 와 같은 조건).
 // 마무리가 종료를 실제로 확인한 dispatch(own.ended, tellMerged 의 결과)의 구현·후속 줄만 작업 중으로 세지 않는다. 그 줄의 pr 이 비었거나 이 PR 이어야 한다.
 // 보드 줄은 루프가 worker_done 을 반영해야 done 이 되는데, 루프가 다른 Run 에 묶여 있으면 끝난 worker 의 줄이 working 으로 남는다.
 // 알리지 못했거나 종료 대기 시간이 지났거나 --run 이 없으면 확인하지 못한 것이라 모든 줄을 작업 중으로 센다
@@ -831,7 +831,7 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
   }, mode.preview)
 }
 
-// 마일스톤 항목(stages 칸이 있다)에 머지와 배포를 반영한다(lib/board-ops.ts 의 mergedOps). 배포가 성공했으면 [deploy] 단계까지 끝낸다.
+// 마일스톤 항목(stages 칸이 있다)에 머지와 배포를 반영한다(lib/board/board-ops.ts 의 mergedOps). 배포가 성공했으면 [deploy] 단계까지 끝낸다.
 // 마지막 PR 이 done 지점에 닿았으면 done 이다. 결과는 done, doing, 실패(false) 셋이다.
 // 항목 pr 칸에 이 PR 밖의 PR 이 남았으면(열려 있거나, 머지됐지만 아직 반영하지 않았거나, 상태를 읽지 못했다) 마지막 PR 이 아니다.
 // 그 PR 을 pr 칸에 남기고 이 PR 의 묶음(prStages)만 끝내며 배포 성공은 보지 않는다(core/milestones.ts 의 「PR 묶음」)
@@ -1192,7 +1192,7 @@ async function executeMain(argv: string[]): Promise<number> {
   if (args.ghHost) process.env.GH_HOST = args.ghHost
   const repo = real(args.repo)
   const pidFile = args.pidFile
-  // 실행권을 쥔 마무리 하나만 돈다(lib/finish-claim.ts). 쥐지 못하면 아무것도 하지 않고 끝난다
+  // 실행권을 쥔 마무리 하나만 돈다(lib/queue/finish-claim.ts). 쥐지 못하면 아무것도 하지 않고 끝난다
   let claim: Claim | null = null
   if (pidFile) {
     const begun = beginFinish(repo, args.pr, pidFile)

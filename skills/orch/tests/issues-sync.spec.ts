@@ -1,12 +1,12 @@
-// 상주 루프의 이슈 단계(lib/issues.ts 의 syncIssues)가 만들고, 연결하고, 닫는 일을 대역 gh 로 본다. 스펙: docs/features/issue-tracking/spec.md REQ1, REQ5, REQ10
+// 상주 루프의 이슈 단계(lib/board/issues.ts 의 syncIssues)가 만들고, 연결하고, 닫는 일을 대역 gh 로 본다. 스펙: docs/features/issue-tracking/spec.md REQ1, REQ5, REQ10
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
-import { claimBody } from '../scripts/lib/claims.ts'
-import { ensureIssueForDistribution, featureKey, launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues } from '../scripts/lib/issues.ts'
+import { claimBody } from '../scripts/lib/distribution/claims.ts'
+import { ensureIssueForDistribution, featureKey, launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues } from '../scripts/lib/board/issues.ts'
 import { ME, PEER } from './claims-fake-gh.ts'
 import { boardIssue, boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, orch, patchGh, SLUG, SPEC_TEXT, type IssueFixture } from './issues-fixture.ts'
 
@@ -325,7 +325,7 @@ test('같은 보드를 두 프로세스에서 마무리해도 완료 댓글과 �
   const f = linked()
   setBoard(f, [item(f, { status: 'done', 'merged-pr': '12' })])
   const run = promisify(execFile)
-  const moduleUrl = new URL('../scripts/lib/issues.ts', import.meta.url).href
+  const moduleUrl = new URL('../scripts/lib/board/issues.ts', import.meta.url).href
   const args = ['--input-type=module', '--eval', `import { syncIssues } from ${JSON.stringify(moduleUrl)}; await syncIssues(process.cwd())`]
   await Promise.all([run(process.execPath, args, { cwd: f.repo, env: f.env }), run(process.execPath, args, { cwd: f.repo, env: f.env })])
   assert.equal(completionComments(f).length, 1)

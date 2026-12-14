@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { readRecords } from '../scripts/lib/handoff-records.ts'
+import { readRecords } from '../scripts/lib/distribution/handoff-records.ts'
 import { ISSUE } from './claims-fake-gh.ts'
 import { A, B, SUMMARY, type World, world, handoff, send, syncB, syncA, items, issue, box, ok } from './handoff-world.ts'
 

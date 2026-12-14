@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { autoMergeConfig } from '../scripts/core/auto-merge.ts'
-import { botRereviewAwaited, declinedFindingIds, judgeTrustedBotReviews, rereviewNotNeeded } from '../scripts/lib/review-bot.ts'
-import type { BotReviewData } from '../scripts/lib/review-bot.ts'
+import { botRereviewAwaited, declinedFindingIds, judgeTrustedBotReviews, rereviewNotNeeded } from '../scripts/lib/review/review-bot.ts'
+import type { BotReviewData } from '../scripts/lib/review/review-bot.ts'
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from './fixtures/codex-review.ts'
 
 const HEAD = 'a'.repeat(40)

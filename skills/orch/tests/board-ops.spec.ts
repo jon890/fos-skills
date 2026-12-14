@@ -1,9 +1,9 @@
-// lib/board-ops.ts 가 만드는 보드 동작과 계획 함수를 본다. 보드는 메모리의 값이고, 계획 함수는 보드 저장소에 넘기는 꼴 그대로 부른다
+// lib/board/board-ops.ts 가 만드는 보드 동작과 계획 함수를 본다. 보드는 메모리의 값이고, 계획 함수는 보드 저장소에 넘기는 꼴 그대로 부른다
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { linesRev, prRowsRev } from '../../../modules/work-board/item.ts'
 import type { Board } from '../../../modules/work-board/store.ts'
-import { autoExtendable, opArgs, rewriteFirst, sameLinesPlan, withAutoOps } from '../scripts/lib/board-ops.ts'
+import { autoExtendable, opArgs, rewriteFirst, sameLinesPlan, withAutoOps } from '../scripts/lib/board/board-ops.ts'
 
 const board = (items: Record<string, unknown>[]): Board => ({ items } as unknown as Board)
 

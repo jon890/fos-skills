@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { acquireQueueLock, ownsQueueLock, releaseQueueLock } from '../scripts/lib/queue-lock.ts'
+import { acquireQueueLock, ownsQueueLock, releaseQueueLock } from '../scripts/lib/queue/queue-lock.ts'
 
 function lockFile(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'queue-lock-'))

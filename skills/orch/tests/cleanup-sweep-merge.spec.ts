@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { sweepLine } from '../scripts/cleanup/cleanup-sweep.ts'
-import { allLaunches, recordLaunch } from '../scripts/lib/launched.ts'
+import { allLaunches, recordLaunch } from '../scripts/lib/launch/launched.ts'
 import type { SweepContext } from '../scripts/cleanup/cleanup-sweep.ts'
 import { type Row, branches, calls, exists, freshGoneBranch, fx, git, gone, has, lacks, mergedWorkerWithTerminal, remoteBranches, renamedWorktree, runSweep, squashMerge, sweepCalls, worktree } from './fixtures/cleanup-sweep.ts'
 
@@ -647,7 +647,7 @@ describe('PR 찾기', () => {
     gone(path, out)
     assert.ok(!branches().has('dev/proj-topic'))
     assert.ok(!remoteBranches().has('proj/topic'))
-    // 이름별 조회는 GraphQL 한 번에 묶는다(lib/pr-lookup.ts). 묶음이 답했으면 이름마다 --head 로 다시 묻지 않는다
+    // 이름별 조회는 GraphQL 한 번에 묶는다(lib/pr/pr-lookup.ts). 묶음이 답했으면 이름마다 --head 로 다시 묻지 않는다
     has(calls(), 'headRefName: "proj/topic"')
     lacks(calls(), '--head')
   })

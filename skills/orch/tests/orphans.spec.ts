@@ -1,4 +1,4 @@
-// 끊긴 worker 의 워크트리에 남은 부모 없는 프로세스 찾기(lib/orphans.ts)를 본다. docs/features/machine-load/spec.md REQ9.
+// 끊긴 worker 의 워크트리에 남은 부모 없는 프로세스 찾기(lib/cleanup/orphans.ts)를 본다. docs/features/machine-load/spec.md REQ9.
 // 대부분 ps, lsof 출력을 주입하고, 한 사례만 실제로 부모를 잃은 sleep 을 띄워 찾는다. 띄운 sleep 은 자기 PID 로만 끈다.
 
 import assert from 'node:assert/strict'
@@ -7,8 +7,8 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { orphanNote, orphansAt } from '../scripts/lib/orphans.ts'
-import type { OrphanHost } from '../scripts/lib/orphans.ts'
+import { orphanNote, orphansAt } from '../scripts/lib/cleanup/orphans.ts'
+import type { OrphanHost } from '../scripts/lib/cleanup/orphans.ts'
 
 function host(ps: string, lsof: string, lsofCode = 0): OrphanHost & { asked: number[][] } {
   const asked: number[][] = []

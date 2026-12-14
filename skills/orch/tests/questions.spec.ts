@@ -1,4 +1,4 @@
-// lib/questions.ts 의 미답변 판정과 poll 기록을 가짜 orca 로 본다. Orca 에는 닿지 않는다.
+// lib/coordinator/questions.ts 의 미답변 판정과 poll 기록을 가짜 orca 로 본다. Orca 에는 닿지 않는다.
 // 가짜 orca 는 ORCA 환경 변수로 넣는다. lib/orca.ts 는 ORCA_CLI_COMMAND 를 읽지 않는다.
 
 import assert from 'node:assert/strict'
@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { ageSeconds, dismissQuestion, poll, readDismissed, REPLY_LIMIT, snapshot, unanswered } from '../scripts/lib/questions.ts'
-import { clearLimitCheck, recordWorkerLimited } from '../scripts/lib/worker-limited.ts'
+import { ageSeconds, dismissQuestion, poll, readDismissed, REPLY_LIMIT, snapshot, unanswered } from '../scripts/lib/coordinator/questions.ts'
+import { clearLimitCheck, recordWorkerLimited } from '../scripts/lib/worker/worker-limited.ts'
 import { main as closeQuestion } from '../scripts/question/close-question.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/wait/watch-questions.ts', import.meta.url))
@@ -567,30 +567,30 @@ describe('poll 기록과 재알림', () => {
 })
 
 test('끝난 dispatch 는 같은 Task 의 다른 dispatch PR 로 질문을 닫고, 살아 있으면 닫지 않는다', async () => {
-  const { closedReason } = await import('../scripts/lib/questions.ts')
+  const { closedReason } = await import('../scripts/lib/coordinator/questions.ts')
   const head = 'a'.repeat(40)
   const q = message('q', 'question', { task_id: 'task', dispatch_id: 'old' })
   const report = message('ready', 'status', { task_id: 'task', dispatch_id: 'new', subject: `준비됨 #123, head ${head}` })
   for (const state of ['MERGED', 'CLOSED', 'OPEN']) {
-    const readPr = (() => ({ ok: true, data: { state, headRefOid: head } })) as typeof import('../scripts/lib/gh.ts').ghJson
+    const readPr = (() => ({ ok: true, data: { state, headRefOid: head } })) as typeof import('../scripts/lib/github/gh.ts').ghJson
     const lookup = { rows: { ok: true as const, rows: [{ dispatchId: 'old', dispatchStatus: 'abandoned' }] }, reports: [report], readPr }
     assert.equal(closedReason(q, 'r', tmp, lookup) !== null, state !== 'OPEN')
     assert.equal(closedReason(q, 'r', tmp, { ...lookup, reports: [{ ...report, task_id: 'another' }] }), null)
     assert.equal(closedReason(q, 'r', tmp, { ...lookup, rows: { ok: true, rows: [{ dispatchId: 'old', dispatchStatus: 'running' }] } }), null)
-    const wrongHead = (() => ({ ok: true, data: { state, headRefOid: 'b'.repeat(40) } })) as typeof import('../scripts/lib/gh.ts').ghJson
+    const wrongHead = (() => ({ ok: true, data: { state, headRefOid: 'b'.repeat(40) } })) as typeof import('../scripts/lib/github/gh.ts').ghJson
     assert.equal(closedReason(q, 'r', tmp, { ...lookup, readPr: wrongHead }), null)
   }
 })
 
 test('다른 Task 가 같은 워크트리 브랜치의 PR 을 끝냈으면 질문을 닫는다', async () => {
-  const { closedReason } = await import('../scripts/lib/questions.ts')
+  const { closedReason } = await import('../scripts/lib/coordinator/questions.ts')
   const q = message('q', 'question', { task_id: 'old-task', dispatch_id: 'old' })
   for (const state of ['MERGED', 'CLOSED', 'OPEN']) {
     const calls: string[][] = []
     const readPr = ((args: string[]) => {
       calls.push(args)
       return { ok: true, data: [{ number: 456, state, headRefName: 'retry-feature' }] }
-    }) as typeof import('../scripts/lib/gh.ts').ghJson
+    }) as typeof import('../scripts/lib/github/gh.ts').ghJson
     const lookup = {
       rows: { ok: true as const, rows: [{ dispatchId: 'old', dispatchStatus: 'abandoned', resource: { worktreeId: 'repo::/work/retry-feature' } }] },
       reports: [{ type: 'status', task_id: 'new-task', dispatch_id: 'new', subject: `준비됨 #456, head ${'a'.repeat(40)}` }],
@@ -604,7 +604,7 @@ test('다른 Task 가 같은 워크트리 브랜치의 PR 을 끝냈으면 질�
 })
 
 test('워크트리가 지워져도 띄우기 기록의 브랜치로 PR 종료를 확인한다', async () => {
-  const { closedReason } = await import('../scripts/lib/questions.ts')
+  const { closedReason } = await import('../scripts/lib/coordinator/questions.ts')
   const worktree = join(tmp, 'removed-worktree')
   const dir = join(tmp, '.orch/state/launched-workers')
   mkdirSync(dir, { recursive: true })
@@ -612,14 +612,14 @@ test('워크트리가 지워져도 띄우기 기록의 브랜치로 PR 종료를
   writeFileSync(join(dir, 'old.json'), JSON.stringify(launch))
   const q = message('q', 'question', { task_id: 'old-task', dispatch_id: 'old' })
   for (const state of ['MERGED', 'CLOSED', 'OPEN']) {
-    const readPr = (() => ({ ok: true, data: [{ number: 456, state, headRefName: 'retry-feature' }] })) as typeof import('../scripts/lib/gh.ts').ghJson
+    const readPr = (() => ({ ok: true, data: [{ number: 456, state, headRefName: 'retry-feature' }] })) as typeof import('../scripts/lib/github/gh.ts').ghJson
     const lookup = { rows: { ok: true as const, rows: [{ dispatchId: 'old', dispatchStatus: 'abandoned', resource: { worktreeId: `repo::${worktree}` } }] }, reports: [], branches: new Map<string, string>(), readPr }
     assert.equal(closedReason(q, 'r', tmp, lookup) !== null, state !== 'OPEN')
   }
 })
 
 test('브랜치 없는 옛 띄우기 기록은 끝난 dispatch 의 같은 경로가 없을 때만 질문을 닫는다', async () => {
-  const { closedReason } = await import('../scripts/lib/questions.ts')
+  const { closedReason } = await import('../scripts/lib/coordinator/questions.ts')
   const worktree = join(tmp, 'removed-worktree')
   const launch = { dispatch: 'old', worktree, terminal: null, run: 'r' }
   const q = message('q', 'question', { dispatch_id: 'old' })
@@ -632,7 +632,7 @@ test('브랜치 없는 옛 띄우기 기록은 끝난 dispatch 의 같은 경로
 })
 
 test('종료 근거는 질문별로 보존하고 Run 을 구분한다', async () => {
-  const { shareClosedQuestion, sharedClosedReason } = await import('../scripts/lib/questions.ts')
+  const { shareClosedQuestion, sharedClosedReason } = await import('../scripts/lib/coordinator/questions.ts')
   const previous = process.env.ORCH_MACHINE_DIR
   process.env.ORCH_MACHINE_DIR = join(tmp, 'machine')
   try {
@@ -648,7 +648,7 @@ test('종료 근거는 질문별로 보존하고 Run 을 구분한다', async ()
 })
 
 test('오랫동안 조회하지 않은 종료 근거만 정리하고 계속 관측한 질문은 보존한다', async () => {
-  const { shareClosedQuestion, sharedClosedReason, pruneSharedClosed } = await import('../scripts/lib/questions.ts')
+  const { shareClosedQuestion, sharedClosedReason, pruneSharedClosed } = await import('../scripts/lib/coordinator/questions.ts')
   const previous = process.env.ORCH_MACHINE_DIR
   process.env.ORCH_MACHINE_DIR = join(tmp, 'machine')
   try {

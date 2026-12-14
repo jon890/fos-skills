@@ -1,9 +1,9 @@
-import { parseIssueUrl, readClaims } from '../lib/claims.ts'
-import { readRecords, recordedAtOf } from '../lib/handoff-records.ts'
-import { launchHistory } from '../lib/launch-history.ts'
-import { allLaunches } from '../lib/launched.ts'
-import { readReadinessBoard } from '../lib/merge-readiness.ts'
-import { loadMachinePolicy, loadRepoConfig, repoConfigPath } from '../lib/multi-mac-policy.ts'
+import { parseIssueUrl, readClaims } from '../lib/distribution/claims.ts'
+import { readRecords, recordedAtOf } from '../lib/distribution/handoff-records.ts'
+import { launchHistory } from '../lib/launch/launch-history.ts'
+import { allLaunches } from '../lib/launch/launched.ts'
+import { readReadinessBoard } from '../lib/pr/merge-readiness.ts'
+import { loadMachinePolicy, loadRepoConfig, repoConfigPath } from '../lib/distribution/multi-mac-policy.ts'
 import { log } from './steps/shared.ts'
 
 function localBranches(repo: string): (branch: string) => boolean {

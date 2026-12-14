@@ -9,7 +9,7 @@ import { join, relative } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { activeKeys } from '../scripts/core/config-schema.ts'
-import { parseReference, refreshReference, renderReference } from '../scripts/lib/config-reference.ts'
+import { parseReference, refreshReference, renderReference } from '../scripts/lib/setup/config-reference.ts'
 import { readStamp, referenceStamp, refreshInChild, RETRY_MS } from '../scripts/lib/config-reference-stamp.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
@@ -36,9 +36,9 @@ function fakeBundle(version: string): string {
   cleanup.push(bundle)
   const scripts = join(bundle, 'skills', 'orch', 'scripts')
   mkdirSync(join(scripts, 'core'), { recursive: true })
-  mkdirSync(join(scripts, 'lib'), { recursive: true })
+  mkdirSync(join(scripts, 'lib', 'setup'), { recursive: true })
   writeFileSync(join(scripts, 'core', 'a.ts'), 'export {}\n')
-  writeFileSync(join(scripts, 'lib', 'config-reference.ts'), 'export {}\n')
+  writeFileSync(join(scripts, 'lib', 'setup', 'config-reference.ts'), 'export {}\n')
   mkdirSync(join(bundle, '.claude-plugin'))
   writeFileSync(join(bundle, '.claude-plugin', 'plugin.json'), JSON.stringify({ version }))
   return scripts

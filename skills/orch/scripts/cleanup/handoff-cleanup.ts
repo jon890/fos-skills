@@ -7,7 +7,7 @@
 //
 // 옮기는 것 (<orch> 는 orch 작업 폴더다. lib/paths.ts 의 orchDir 이 정한다):
 //     - <orch>/handoff/(옛 worker 반환 자리): --run 과 상관없이 가장 먼저 본다. 정리할 것은 휴지통, 나머지는 <orch>/from-workers/ 의 같은 상대 경로로
-//       파일마다 옮기고 대응을 남긴다(lib/legacy-handoff.ts). --orch-dir 로 다른 폴더를 주면 보지 않는다. 짧은 줄은 MOVED, WOULD-MOVE, TRASHED, WOULD-TRASH,
+//       파일마다 옮기고 대응을 남긴다(lib/cleanup/legacy-handoff.ts). --orch-dir 로 다른 폴더를 주면 보지 않는다. 짧은 줄은 MOVED, WOULD-MOVE, TRASHED, WOULD-TRASH,
 //       LEGACY-HANDOFF-REAPPEARED 다. --apply 이면 끝에 새 자리가 없어진 대응을 지운다
 //     - <orch>/queue/*.out: 끝 표시가 있고 보존 기한이 지난 로그. 열린 PR 이나 실행 중인 로그는 남긴다
 //     - <orch>/specs/spec-*.md: 아래가 모두 참인 지시서. spec-common.md 는 남긴다
@@ -18,7 +18,7 @@
 //         · 지시서의 `브랜치:` 가 원격과 워크트리에 없고 그 브랜치의 열린 PR 도 없다.
 //           `git ls-remote --exit-code` 의 2(그 이름의 브랜치가 없다)만 원격에 없다고 본다. 그 밖의 실패는 원격에 있다고 보고 남긴다
 //         · 열린 PR 목록을 읽지 못하면 아무것도 옮기지 않는다
-//         · 살아 있는 dispatch 의 `--spec` 줄이 가리키는 지시서가 아니다. 그 판정과 옮기기는 lib/spec.ts 의 deleteSpecs 한 곳이 맡는다.
+//         · 살아 있는 dispatch 의 `--spec` 줄이 가리키는 지시서가 아니다. 그 판정과 옮기기는 lib/spec/spec.ts 의 deleteSpecs 한 곳이 맡는다.
 //           살아 있는 지시서 목록(liveSpecPaths)을 읽지 못하면 지시서마다 판정하지 않고 아무것도 옮기지 않는다.
 //           Run 없는 task-list 가 거절되면 모든 Run 의 Task 목록을 모은다. 일부라도 읽지 못하면 남기고 --run 재실행 명령을 알린다.
 //           브랜치가 모두 머지됐다는 이유로 아직 일하는 worker 의 지시서를 옮긴 일이 있었다
@@ -26,10 +26,10 @@
 //     - <orch>/<폴더>: --folder-days 일 넘게 바뀌지 않았고, 보드 파일에 이름이 없고 <orch>/.keep 에도 없는 폴더
 //       (lib/paths.ts 에 정의한 orch 폴더는 건드리지 않는다. from-workers 는 아래 줄이 따로 본다. 옛 handoff 도 빼고 옮기기 단계만 다룬다)
 //     - <orch>/from-workers/ 의 끝난 산출물: 머지되거나 닫힌 PR 의 것, 이름 꼴 밖이거나 워크트리가 없어진 pending 으로
-//       cleanup.handoff_days(기본 3)일이 지난 것. 판정은 lib/folder-retention.ts 의 handoffCandidates 다. --run 이면 보지 않는다.
+//       cleanup.handoff_days(기본 3)일이 지난 것. 판정은 lib/cleanup/folder-retention.ts 의 handoffCandidates 다. --run 이면 보지 않는다.
 //       <orch>/data/ 는 여기서 보지 않는다(정기 정리가 본다)
 //     - <previews>/<폴더나 파일>: 미리보기 폴더. 기본은 <orch>/previews 이고 설정의 cleanup.previews 가 null 이면 보지 않는다.
-//       판정은 정기 정리와 같은 lib/folder-retention.ts 의 previewCandidates 이고 --run 과 상관없이 본다. 아직 쓰는 승인 카드(열림,
+//       판정은 정기 정리와 같은 lib/cleanup/folder-retention.ts 의 previewCandidates 이고 --run 과 상관없이 본다. 아직 쓰는 승인 카드(열림,
 //       닫힌 지 30분 안, 누른 지 --folder-days 일 안)와 <previews>/.keep 의 이름, 끝나지 않은 보드 항목의 이름은 남긴다. 보드 파일 본문
 //       검색은 쓰지 않는다. 승인 파일이나 보드 파일을 읽지 못하면 미리보기를 옮기지 않는다(보드 파일이 없으면 지킬 항목이 없다).
 //       누른 지 --folder-days 일이 지난 승인 카드는 옮긴 뒤 닫고 `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄을 낸다(미리 보기는 줄만)
@@ -40,7 +40,7 @@
 //
 // Run 범위(--run 을 줄 때. ADR-012 가 들였고 지금 Run 규칙은 ADR-035):
 //     그 Run 의 Task 가 쓴 지시서(`orca orchestration task-list --run <Run>` 의 spec 이 가리키는 경로)와 그 지시서의 PR 본문만 옮긴다.
-//     옛 위치의 PR 본문은 지시서 폴더의 부모에 있는 pr-<이름>.md 다(지금은 worker 세션 임시 폴더에 둔다). 이름 규칙은 lib/spec.ts 의 specCandidates 이고, 지시서 이름은 spec- 를 뗀 파일 이름이다.
+//     옛 위치의 PR 본문은 지시서 폴더의 부모에 있는 pr-<이름>.md 다(지금은 worker 세션 임시 폴더에 둔다). 이름 규칙은 lib/spec/spec.ts 의 specCandidates 이고, 지시서 이름은 spec- 를 뗀 파일 이름이다.
 //     다른 세션이 띄운 일의 산출물을 옮기지 않으려는 것이다. 정리는 그 세션이 띄운 것만 한다.
 //     - 그 Run 의 Task 가 쓰지 않은 지시서는 `지시서를 남긴다 <경로>: Run <Run> 의 Task 가 쓴 지시서가 아니다`(stderr)
 //     - task-list 를 읽지 못하면 지시서는 옮기지 않는다
@@ -77,7 +77,7 @@
 // 짧은 출력(진입점의 orch cleanup handoff, lib/output.ts): WOULD-TRASH <파일>(dry-run), TRASHED <파일>, TRASH-DIR <폴더> 다. 지시서 줄도 같은 낱말이다.
 // 종료 코드: 0 돌았다(후보가 없어도 0), 2 사용법 오류이거나 orch 작업 폴더를 옮기기 전이다(lib/paths.ts 「옛 구조」)
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { gitBin } from '../lib/git.ts'
 import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -86,33 +86,33 @@ import { parseArgs } from 'node:util'
 import { SWEEP_RETENTION_KEYS } from '../core/config.ts'
 import { expandArgs } from '../lib/args.ts'
 import { CLEANUP_KEYS, ConfigError, loadConfig } from '../lib/config.ts'
-import { cleanupSettings } from '../lib/cleanup-settings.ts'
+import { cleanupSettings } from '../lib/cleanup/cleanup-settings.ts'
 import { isFile, realPath } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
-import { ghJson } from '../lib/gh.ts'
-import { expireApprovals, handoffCandidates, keepNames, liveItemOf, PREVIEW_GRACE_MS, previewCandidates, reasonText } from '../lib/folder-retention.ts'
-import type { HandoffHost } from '../lib/folder-retention.ts'
-import { migrateLegacyHandoff, pruneMoves } from '../lib/legacy-handoff.ts'
-import type { ExpiredCard } from '../lib/folder-retention.ts'
+import { ghJson } from '../lib/github/gh.ts'
+import { expireApprovals, handoffCandidates, keepNames, liveItemOf, PREVIEW_GRACE_MS, previewCandidates, reasonText } from '../lib/cleanup/folder-retention.ts'
+import type { HandoffHost } from '../lib/cleanup/folder-retention.ts'
+import { migrateLegacyHandoff, pruneMoves } from '../lib/cleanup/legacy-handoff.ts'
+import type { ExpiredCard } from '../lib/cleanup/folder-retention.ts'
 import type { Approval } from '../core/approvals.ts'
-import { readApprovals } from '../lib/approvals.ts'
+import { readApprovals } from '../lib/board/approvals.ts'
 import { lookupOf } from './steps/prs.ts'
 import { queuedSpecPaths, unsuccessfulSpecPaths } from './steps/specs.ts'
-import { lsofOpenedBy, queueLogCandidates } from '../lib/queue-logs.ts'
-import { boardPath } from '../lib/board-file.ts'
+import { lsofOpenedBy, queueLogCandidates } from '../lib/queue/queue-logs.ts'
+import { boardPath } from '../lib/board/board-file.ts'
 import { FILES, NAMES, orchDir, requireMigrated } from '../lib/paths.ts'
 import { run } from '../lib/proc.ts'
 import { orchWord } from '../lib/commands.ts'
 import { shQuote } from '../lib/py.ts'
-import { boardIdOf, branchesOf, deleteSpecs, liveSpecPaths, runSpecPaths, specCandidates } from '../lib/spec.ts'
-import { readSpecFrontmatter } from '../lib/spec-frontmatter.ts'
+import { boardIdOf, branchesOf, deleteSpecs, liveSpecPaths, runSpecPaths, specCandidates } from '../lib/spec/spec.ts'
+import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
 import { emit } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
 
 const USAGE = '사용법: handoff-cleanup.ts [--repo DIR] [--config FILE] [--apply] [--gh-host HOST] [--run RUN] [--orch-dir DIR] [--previews DIR] [--board FILE] [--trash DIR] [--queue-days N] [--folder-days N] [--data-days N] [--data-ext LIST]'
 const BOARD_ID_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?보드 항목 id(?:\*\*)?:(?:\*\*)?\s*`([^`]+)`/m
-// from-workers(NAMES 에 있다), 옛 handoff, data 는 폴더 기한 규칙과 csv 규칙에서 뺀다. from-workers 는 lib/folder-retention.ts 의 판정으로 따로 옮기고,
-// 옛 handoff 는 lib/legacy-handoff.ts 의 옮기기 단계만 다룬다.
+// from-workers(NAMES 에 있다), 옛 handoff, data 는 폴더 기한 규칙과 csv 규칙에서 뺀다. from-workers 는 lib/cleanup/folder-retention.ts 의 판정으로 따로 옮기고,
+// 옛 handoff 는 lib/cleanup/legacy-handoff.ts 의 옮기기 단계만 다룬다.
 // data 는 정기 정리가 보드 항목으로 판정한다(references/overlay.md 「orch 작업 폴더」).
 const RESERVED = new Set([...Object.entries(NAMES).filter(([name]) => !FILES.has(name)).map(([, dir]) => dir.split('/')[0]), 'handoff', 'data'])
 const DAY = 86400
@@ -165,7 +165,7 @@ type Args = {
   apply: boolean
 }
 
-// 짧은 출력(진입점의 orch cleanup handoff)의 줄 규칙. 지시서 줄(lib/spec.ts 의 deleteSpecs)도 같은 낱말로 바꾼다
+// 짧은 출력(진입점의 orch cleanup handoff)의 줄 규칙. 지시서 줄(lib/spec/spec.ts 의 deleteSpecs)도 같은 낱말로 바꾼다
 const SHORT_RULES: Rule[] = [
   [/^후보 (.*)$/, (m) => `WOULD-TRASH ${m[1]}`],
   [/^옮김 (.*)$/, (m) => `TRASHED ${m[1]}`],
@@ -174,7 +174,7 @@ const SHORT_RULES: Rule[] = [
   [/^(?:지시서|PR 본문) 옮김 (\S+)/, (m) => `TRASHED ${m[1]}`],
   [/^지시서 첨부를 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-TRASH ${m[1]}`],
   [/^지시서 첨부 옮김 (\S+)/, (m) => `TRASHED ${m[1]}`],
-  // 옛 handoff 옮기기(lib/legacy-handoff.ts 머리 주석의 줄)
+  // 옛 handoff 옮기기(lib/cleanup/legacy-handoff.ts 머리 주석의 줄)
   [/^경고: 옛 handoff\/ 가 다시 생겼다/, () => 'LEGACY-HANDOFF-REAPPEARED'],
   [/^옛 handoff 옮김 (.*) -> (.*)$/, (m) => `MOVED ${m[1]} ${m[2]}`],
   [/^옛 handoff 휴지통으로 옮김 (.*?) -> /, (m) => `TRASHED ${m[1]}`],
@@ -484,7 +484,7 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
     push(entry, root)
   }
 
-  // 미리보기는 Run 과 상관없이 정기 정리와 같은 판정으로 본다(lib/folder-retention.ts 의 previewCandidates, 머리 주석의 「Run 범위」)
+  // 미리보기는 Run 과 상관없이 정기 정리와 같은 판정으로 본다(lib/cleanup/folder-retention.ts 의 previewCandidates, 머리 주석의 「Run 범위」)
   let expired: ExpiredCard[] = []
   if (previews && isDir(previews)) {
     let entries: Approval[] | null = null
@@ -512,7 +512,7 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
     }
   }
 
-  // from-workers 의 끝난 산출물. 판정은 lib/folder-retention.ts 가 소유한다(정기 정리와 같은 규칙).
+  // from-workers 의 끝난 산출물. 판정은 lib/cleanup/folder-retention.ts 가 소유한다(정기 정리와 같은 규칙).
   // 워크트리 목록을 읽지 못하면 pending 은 남긴다
   if (args.run === null) {
     const candidates = handoffCandidates(join(orch, NAMES['from-workers']), handoffHost(args, repo, now))
@@ -609,7 +609,7 @@ async function main(argv: string[]): Promise<number> {
   if (args.ghHost) process.env.GH_HOST = args.ghHost
   if (args.run === null) err('경고: --run 이 없어 저장소 전체를 본다. 다른 세션이 띄운 일의 산출물도 옮길 수 있다. 세션 안에서는 --run 으로 그 Run 만 옮긴다')
   const roots = [orch, previews].filter((r): r is string => Boolean(r))
-  // 옛 handoff/ 는 Run 과 상관없이 먼저 옮긴다(lib/legacy-handoff.ts). 남긴다 줄은 stderr 다
+  // 옛 handoff/ 는 Run 과 상관없이 먼저 옮긴다(lib/cleanup/legacy-handoff.ts). 남긴다 줄은 stderr 다
   if (!args.orchDir || realPath(orch) === realPath(orchDir(repo))) {
     migrateLegacyHandoff(repo, {
       apply: args.apply, trash,

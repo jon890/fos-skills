@@ -1,4 +1,4 @@
-// 밤사이 기록(lib/night-log.ts, night/night-log.ts)의 06시 경계, 기록 꼴, add, check, morning 을 본다(스펙 REQ6~REQ10).
+// 밤사이 기록(lib/records/night-log.ts, night/night-log.ts)의 06시 경계, 기록 꼴, add, check, morning 을 본다(스펙 REQ6~REQ10).
 // 임시 git 저장소의 .orch 와 가짜 홈을 쓴다. morning 은 함수로 불러 카드 추가 직후 끊김을 넣는다.
 
 import assert from 'node:assert/strict'
@@ -10,12 +10,12 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { Script } from 'node:vm'
 import type { ApprovalFile } from '../scripts/core/approvals.ts'
-import { dueRecords, nightDate, parseRecord, readProgress, recordPath, renderRecord, summaryCardId } from '../scripts/lib/night-log.ts'
+import { dueRecords, nightDate, parseRecord, readProgress, recordPath, renderRecord, summaryCardId } from '../scripts/lib/records/night-log.ts'
 import { addEntry, morning } from '../scripts/night/night-log.ts'
-import { addCandidate } from '../scripts/lib/knowledge.ts'
+import { addCandidate } from '../scripts/lib/records/knowledge.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/night/night-log.ts', import.meta.url))
-const LIB = fileURLToPath(new URL('../scripts/lib/night-log.ts', import.meta.url))
+const LIB = fileURLToPath(new URL('../scripts/lib/records/night-log.ts', import.meta.url))
 
 let sandbox: string
 let repo: string

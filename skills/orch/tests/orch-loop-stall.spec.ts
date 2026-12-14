@@ -12,7 +12,7 @@ import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { scriptServer } from './fixtures/script-server.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
-import { tailHash } from '../scripts/lib/movement.ts'
+import { tailHash } from '../scripts/lib/advance/movement.ts'
 import { screenLines, screenTail } from '../scripts/core/screen.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { git, gitEnv } from '../../../modules/testkit/git.ts'
@@ -965,14 +965,14 @@ test('한도 알림 뒤 회복했다 일반 오류로 멈추면 오류 감시를
 })
 
 test('한도 안내가 남아 있어도 작업 중인 화면은 한도 멈춤이 아니다', async () => {
-  const { limitedScreen } = await import('../scripts/lib/sessions.ts')
+  const { limitedScreen } = await import('../scripts/lib/worker/sessions.ts')
   assert.equal(limitedScreen(['Your workspace is out of credits']), true)
   assert.equal(limitedScreen(['Your workspace is out of credits', ...CLAUDE_WORKING.split('\n')]), false)
   assert.equal(limitedScreen(['테스트가 통과했다']), false)
 })
 
 test('Grok 의 주간 한도 선택창(You hit your weekly limit)도 한도 멈춤으로 본다', async () => {
-  const { limitedScreen, structuredScreen } = await import('../scripts/lib/sessions.ts')
+  const { limitedScreen, structuredScreen } = await import('../scripts/lib/worker/sessions.ts')
   const grok = ['  You hit your weekly limit', '  Weekly limit left: 0%', '  ❯ 1. Upgrade tier', '    2. Buy more credits', '    3. Try Again']
   assert.equal(limitedScreen(grok), true)
   assert.equal(structuredScreen({ worker: { stage: 'input_accepted', lastError: 'You hit your weekly limit' } }).limited, true)

@@ -1,4 +1,4 @@
-// 승인된 지식 묶음 보내기(lib/knowledge.ts 의 sendBundle)와 보낸 결과 읽기(syncReplies)를 본다(스펙 REQ9, REQ10).
+// 승인된 지식 묶음 보내기(lib/records/knowledge.ts 의 sendBundle)와 보낸 결과 읽기(syncReplies)를 본다(스펙 REQ9, REQ10).
 // 임시 git 저장소의 .orch 를 쓰고 카드 확인, 받는 메인 확인, 요청 보내기, 회신 조회는 가짜 함수로 바꾼다. 실제 맥락 저장소로 보내지 않는다.
 
 import assert from 'node:assert/strict'
@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { addCandidate, bundleStep, type Deliver, type ReplyQuery, sendBundle, type SendDeps, setStatus } from '../scripts/lib/knowledge.ts'
-import { bundleDue, readKnowledgeState } from '../scripts/lib/knowledge-due.ts'
+import { addCandidate, bundleStep, type Deliver, type ReplyQuery, sendBundle, type SendDeps, setStatus } from '../scripts/lib/records/knowledge.ts'
+import { bundleDue, readKnowledgeState } from '../scripts/lib/records/knowledge-due.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/knowledge/knowledge-candidates.ts', import.meta.url))
 const NOW = new Date('2026-12-12T01:00:00Z')

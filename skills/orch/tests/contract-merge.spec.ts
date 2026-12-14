@@ -1,11 +1,11 @@
-// lib/contract-merge.ts 의 설정 판정과 lib/spec-reserve.ts 의 줄 읽기를 본다. git 을 쓰는 합치기 절차는
+// lib/pr/contract-merge.ts 의 설정 판정과 lib/spec/spec-reserve.ts 의 줄 읽기를 본다. git 을 쓰는 합치기 절차는
 // notify-conflicts.spec.ts 와 merge-queue-overlap.spec.ts 의 「계약 머리 자동 합치기」 가 본다.
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { ConfigError } from '../scripts/lib/config.ts'
-import { contractSettings, onlyContracts } from '../scripts/lib/contract-merge.ts'
-import { BLOCK_END, BLOCK_START, reservedLine, reserveRequestsOf, withReservedBlock } from '../scripts/lib/spec-reserve.ts'
+import { contractSettings, onlyContracts } from '../scripts/lib/pr/contract-merge.ts'
+import { BLOCK_END, BLOCK_START, reservedLine, reserveRequestsOf, withReservedBlock } from '../scripts/lib/spec/spec-reserve.ts'
 
 describe('contractSettings', () => {
   test('절이 없으면 null 이고 두 키가 있으면 명령과 정규식을 낸다', () => {

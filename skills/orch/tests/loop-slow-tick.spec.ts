@@ -59,7 +59,7 @@ appendFileSync(${JSON.stringify(sweeps)}, 'end\\n')
       await sleep(50)
     }
   }
-  // WATCH-ERROR 는 모아 보내기(DIGEST)로 쌓인다(lib/notice-digest.ts)
+  // WATCH-ERROR 는 모아 보내기(DIGEST)로 쌓인다(lib/coordinator/notice-digest.ts)
   const notices = () => queuedNotices(orch).filter((row) => row.kind === 'WATCH-ERROR').map((row) => String(row.text))
   return { state, log, wait, notices, release: () => writeFileSync(release, '') }
 }

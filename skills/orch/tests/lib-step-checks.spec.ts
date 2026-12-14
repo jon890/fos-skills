@@ -1,4 +1,4 @@
-// 배포 뒤 확인의 루프 실행(lib/step-checks.ts). 보드 파일과 보드 도구는 실제로 쓰고, 시계, 머지, 배포, 명령, 할 일 끝내기, 알림은 주입한다.
+// 배포 뒤 확인의 루프 실행(lib/advance/step-checks.ts). 보드 파일과 보드 도구는 실제로 쓰고, 시계, 머지, 배포, 명령, 할 일 끝내기, 알림은 주입한다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { checkStepChecks, stepChecksFile } from '../scripts/lib/step-checks.ts'
-import type { Executed, MergeInfo } from '../scripts/lib/step-checks.ts'
+import { checkStepChecks, stepChecksFile } from '../scripts/lib/advance/step-checks.ts'
+import type { Executed, MergeInfo } from '../scripts/lib/advance/step-checks.ts'
 import { checkedFollowups, dueFollowups } from '../scripts/core/followups.ts'
 import type { Followup } from '../scripts/core/followups.ts'
 

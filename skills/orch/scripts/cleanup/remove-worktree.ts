@@ -4,49 +4,49 @@
 // OMC session-end hook과 자손은 ORCH_HOOK_WAIT초(기본 180초)까지 기다린다.
 // 원격 브랜치는 지우지 않는다. 종료: 0 삭제, 1 거부, 2 인자 오류.
 // 짧은 출력(진입점의 orch cleanup worktree, lib/output.ts): REMOVED <경로>, REMOVED branch:<브랜치>, KEPT <대상> <이유>, ABSENT <경로>,
-// NOT-WORKTREE <경로>, REFUSED <이유 첫 줄>, CLOSED <터미널> 과 Docker 줄의 판정(lib/docker.ts 의 dockerShortLine)만 낸다.
+// NOT-WORKTREE <경로>, REFUSED <이유 첫 줄>, CLOSED <터미널> 과 Docker 줄의 판정(lib/cleanup/docker.ts 의 dockerShortLine)만 낸다.
 // 거부하는 경우: 그 경로를 쓰는 프로세스가 --wait 초 뒤에도 남았다, 커밋 안 된 변경이 있다,
 // 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다. 이유를 출력한다.
 // 원격에 같은 제목의 커밋이 있으면 rebase 된 것으로 보지만 squash 머지는 제목이 달라 원격에 없는 커밋으로 센다.
 // 그때 --merged-head 를 주면 그 커밋의 조상은 원격에 있는 것으로 센다.
-// 유휴 셸: 점유 프로세스가 OMC session-end hook 뿐이 아니면, 먼저 lib/idle-shells.ts 의 idleShellVerdict 로 Orca 기본 셸만 쥐었는지 본다.
+// 유휴 셸: 점유 프로세스가 OMC session-end hook 뿐이 아니면, 먼저 lib/cleanup/idle-shells.ts 의 idleShellVerdict 로 Orca 기본 셸만 쥐었는지 본다.
 // 닫을 것이면 소유 상태를 다시 읽고 그 터미널을 `orca terminal close` 로 닫은 뒤 셸이 끝나기를 IDLE_GRACE 초까지 기다린다.
 // 살아 있는 dispatch 의 터미널(모든 Run)은 닫지 않는다. 그 워크트리에 끝난 worker dispatch 기록(resource.worktreeId)이 없으면
 // 사람이 연 셸일 수 있어 닫지 않는다. 아래 거부 조건(커밋 안 된 변경 등)에 걸리면 닫지 않고 그 거부 줄로 끝난다. 출력 줄은 `유휴 셸 터미널 닫음 <handle>` 이나
 // `유휴 셸 터미널을 닫지 않는다: <이유>` 다. 그 경로에 Orca 터미널이 없으면 아무 줄도 내지 않는다.
 // 출력 줄: 경로가 디렉터리가 아니면 `없음: <경로>`, 거부하면 `거부: <이유>`, 사용자 보유 터미널이나 소유 상태 조회 실패면
-// `남김: <이유> (<경로>)` 다. 소유 판정은 lib/ownership.ts 의 blocker 다.
+// `남김: <이유> (<경로>)` 다. 소유 판정은 lib/cleanup/ownership.ts 의 blocker 다.
 // --delete-branch: 워크트리가 브랜치에 있으면 그 브랜치를 지운다. detached 면(리뷰 worker 가 PR head 에서 리뷰한 경우)
-// 그 워크트리를 만든 브랜치(lib/review.ts 의 originBranch)를 아래를 모두 채울 때만 지운다. 판정은 워크트리를 지운 뒤에 한다.
-//     - 리뷰 브랜치 이름(lib/review.ts 의 reviewPrOfBranch)이다
-//     - 그 리뷰가 끝났다. PR 이 MERGED 나 CLOSED 이고 모든 Run 의 살아 있는 dispatch 가 그 PR 의 리뷰 지시서를 쓰지 않는다(lib/review.ts 의 reviewKeepReason)
+// 그 워크트리를 만든 브랜치(lib/review/review.ts 의 originBranch)를 아래를 모두 채울 때만 지운다. 판정은 워크트리를 지운 뒤에 한다.
+//     - 리뷰 브랜치 이름(lib/review/review.ts 의 reviewPrOfBranch)이다
+//     - 그 리뷰가 끝났다. PR 이 MERGED 나 CLOSED 이고 모든 Run 의 살아 있는 dispatch 가 그 PR 의 리뷰 지시서를 쓰지 않는다(lib/review/review.ts 의 reviewKeepReason)
 //     - 원격에 없는 커밋(--merged-head 의 조상은 뺀다)이 없다
-// 리뷰 브랜치 이름이 아니어도 띄우기 기록의 지시서가 PR 전 검증 지시서면(lib/review.ts 의 verifySpecAt) 아래를 모두 채울 때 지운다.
+// 리뷰 브랜치 이름이 아니어도 띄우기 기록의 지시서가 PR 전 검증 지시서면(lib/review/review.ts 의 verifySpecAt) 아래를 모두 채울 때 지운다.
 //     - 모든 Run 의 살아 있는 dispatch 가 그 지시서를 쓰지 않는다
-//     - upstream 이 없고 원격에 없는 커밋이 없다(lib/review.ts 의 verifyOriginKept)
+//     - upstream 이 없고 원격에 없는 커밋이 없다(lib/review/review.ts 의 verifyOriginKept)
 // 하나라도 아니면 지우지 않고 `브랜치 남김 <브랜치>: <이유>` 를 낸다. 다른 워크트리가 그 브랜치에 있으면 git 이 거절해 남는다.
 // 워크트리를 지웠으면 브랜치를 남겨도 종료 코드는 0 이다. 환경 변수 GH 로 gh 실행 파일을 바꾼다.
-// 워크트리를 지운 뒤 그 경로에 귀속된 Docker 컨테이너와 compose 네트워크를 지운다(lib/docker.ts, 판정은 cleanup.md 의 「Docker 자원 반납」).
+// 워크트리를 지운 뒤 그 경로에 귀속된 Docker 컨테이너와 compose 네트워크를 지운다(lib/cleanup/docker.ts, 판정은 cleanup.md 의 「Docker 자원 반납」).
 // Docker 를 쓸 수 없으면 `Docker 정리 건너뜀: <이유>` 한 줄만 내고 종료 코드는 그대로 0 이다. 환경 변수 DOCKER 로 docker 실행 파일을 바꾼다.
 // 환경 변수 ORCA 로 orca 실행 파일을 바꾼다. PATH 의 lsof, ps, sleep 을 부르고 git 2.31 이상이 필요하다.
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { orchWord } from '../lib/commands.ts'
-import { dockerCleanup, dockerShortLine } from '../lib/docker.ts'
+import { dockerCleanup, dockerShortLine } from '../lib/cleanup/docker.ts'
 import { realPath } from '../lib/fs.ts'
 import { git as gitIn } from '../lib/git.ts'
-import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from '../lib/idle-shells.ts'
-import { LookupError, allWorkers, blocker, rowHandles } from '../lib/ownership.ts'
-import { LIVE_DISPATCH } from '../lib/workers.ts'
-import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from '../lib/review.ts'
-import { allLiveSpecPaths } from '../lib/spec.ts'
+import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from '../lib/cleanup/idle-shells.ts'
+import { LookupError, allWorkers, blocker, rowHandles } from '../lib/cleanup/ownership.ts'
+import { LIVE_DISPATCH } from '../lib/worker/workers.ts'
+import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from '../lib/review/review.ts'
+import { allLiveSpecPaths } from '../lib/spec/spec.ts'
 import { NO_LIMIT_MS, run, withRun } from '../lib/proc.ts'
 import type { Runner } from '../lib/proc.ts'
 import type { RunResult } from '../lib/proc.ts'

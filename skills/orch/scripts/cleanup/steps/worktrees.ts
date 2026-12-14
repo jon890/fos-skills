@@ -3,8 +3,8 @@
 //     PR 찾기로 찾은 PR 이 아래를 모두 채우면 그 dispatch 가 쓴 터미널을 닫고 dispatch 를 반납한다.
 //       - state 가 CLOSED 다(MERGED 가 아니다)
 //       - 내 PR 이다
-//       - --run 으로 찾은 그 경로의 worker 가 하나 이상이고 모두 끝났다(lib/worker-state.ts 의 isFinished)
-//       - 터미널 소유 확인(lib/ownership.ts)을 통과한다. 사용자 보유 터미널이면 `남김: 사용자 보유 터미널` 이다
+//       - --run 으로 찾은 그 경로의 worker 가 하나 이상이고 모두 끝났다(lib/worker/worker-state.ts 의 isFinished)
+//       - 터미널 소유 확인(lib/cleanup/ownership.ts)을 통과한다. 사용자 보유 터미널이면 `남김: 사용자 보유 터미널` 이다
 //     닫는 터미널은 그 worker 행의 terminalHandle 과 agentTerminalHandle 가운데 그 경로에 살아 있는 것이다.
 //     모든 Run 의 worker 를 읽지 못했으면 agentTerminalHandle 만 닫는다.
 //     같은 경로의 다른 터미널과 다른 Run 의 worker 가 쥔 터미널은 닫지 않는다. --apply 가 없으면 `닫을 것: <터미널> (CLOSED #<PR>)` 만 낸다.
@@ -27,14 +27,14 @@
 //     dispatch 를 쓰는 worker 를 확인하고, PR 이 MERGED 이거나 origin/<기준> 에 들어간 브랜치만 대상으로 삼는다.
 //     변경, 터미널, 프로세스, 실행 중인 Docker 컨테이너가 있거나 조회에 실패하면 남긴다. 프로세스를 끄지 않는다.
 //     띄우기 기록이 없어 남긴 경로도 머지 PR 에 마무리 표시가 없으면 FINISH-MISSING 을 낸다.
-//     worker 상태는 lib/worker-state.ts 의 판정이 정한다. 그 경로의 이 Run worker 행 가운데 살아 있는 dispatch 가 있으면
+//     worker 상태는 lib/worker/worker-state.ts 의 판정이 정한다. 그 경로의 이 Run worker 행 가운데 살아 있는 dispatch 가 있으면
 //     터미널 소유 확인과 PR 조회(gh) 앞에서 건너뛴다. 워크트리가 많을 때 그 조회가 루프의 제한 시간을 다 썼다.
 //     판정이 working 이면 `건너뜀 <경로>: 살아 있는 worker <dispatch>. 근거: <이유>`, taken_over 면
 //     `남김: 사용자 보유 터미널 (<경로>). 근거: <이유>` 다. user_takeover 로 표시된 행만 그 터미널 화면을 읽는다.
 //     화면이 에이전트 작업 중이면 working 이다. 새 세션에서 띄운 worker 를 Orca 가 user_takeover 로 적는다
 //
 // 다시 띄우는 중 (--run 이면 그 Run 의 워크트리인지 본 바로 뒤, 아니면 워크트리마다 가장 먼저):
-//     `orch worker relaunch` 가 그 워크트리에 남긴 보존 표시(lib/relaunch-hold.ts)가 24시간 안이면 아무것도 하지 않고
+//     `orch worker relaunch` 가 그 워크트리에 남긴 보존 표시(lib/launch/relaunch-hold.ts)가 24시간 안이면 아무것도 하지 않고
 //     `남김 <경로>: 다시 띄우는 중(옛 dispatch <id>, <시각> 부터). …` 를 낸다. 터미널 닫기와 dispatch 반납도 하지 않는다.
 //     옛 dispatch 를 abandon 한 뒤 새 dispatch 가 뜨기 전에는 dispatch 가 모두 끝나 보여, 아래 「PR 없이 끝난 워크트리」 가
 //     워크트리와 지시서를 지웠다(2026-11-19). 새 dispatch 가 뜨면 표시가 지워지고 「일하는 중」 이 지킨다
@@ -46,7 +46,7 @@
 //     - PR 없이 끝난 워크트리(아래 「PR 없이 끝난 워크트리」)
 //
 // 코디네이터가 띄운 터미널 (--run 을 줬을 때만):
-//     `launch-worker.ts` 가 띄운 worker 는 dispatch 마다 기록이 남는다(lib/launched.ts). Orca 는 끝난 worker 의 터미널에 입력이 들어가면
+//     `launch-worker.ts` 가 띄운 worker 는 dispatch 마다 기록이 남는다(lib/launch/launched.ts). Orca 는 끝난 worker 의 터미널에 입력이 들어가면
 //     `user_owned` 로 적어, 코디네이터가 띄웠고 사람이 넘겨받은 적 없는 터미널도 「사용자 보유 터미널」 로 보였다.
 //     아래가 모두 참인 터미널은 소유 확인에서 뺀다. 그다음 PR 상태, 남은 커밋, 변경으로 정리를 판단한다.
 //       - --run 으로 찾은 그 경로의 worker 행의 dispatchId 에 기록이 있다
@@ -59,7 +59,7 @@
 // PR 없이 끝난 워크트리 (--run 을 줬을 때만):
 //     측정처럼 PR 을 만들지 않는 지시서는 PR 이 없고 upstream 이 남아 있어 위 정리 대상 판정을 통과하지 못했다.
 //     PR 이 「없음」 이면(조회 실패는 아니다. 이름만 같은 PR 은 없음과 같다) 아래가 모두 참일 때 치운다.
-//       - lib/worker-state.ts 의 판정이 done 이다. 그 경로의 worker 행이 하나 이상이고 모두 끝났으며(completed, failed, canceled, 반납),
+//       - lib/worker/worker-state.ts 의 판정이 done 이다. 그 경로의 worker 행이 하나 이상이고 모두 끝났으며(completed, failed, canceled, 반납),
 //         브랜치에 origin/<기준> 보다 앞선 커밋이 없다. 살아 있는 터미널의 화면을 읽어 넘겨받은 터미널이나 작업 중인 화면이 있으면 아니다
 //       - 커밋 안 된 변경이 없다
 //       - 브랜치가 쓰는 원격 브랜치(upstream, `branch.<b>.merge`, 로컬 이름)가 있으면 그것도 앞선 커밋이 없다
@@ -69,14 +69,14 @@
 //
 // 남기는 워크트리(정리 대상이어도 지우지 않는다. 스펙 docs/features/cleanup-keep-lost/spec.md):
 //     끊긴 worker  모든 Run 의 그 경로 worker 행(삭제 직전 소유 확인과 같은 행) 가운데 가장 최근 dispatch 가
-//                  lib/worker-state.ts 의 heldDispatch 다. 재부팅이나 Orca 재시작으로 끊긴 것, 에이전트 프로세스가 끝난 것(process_exited.
+//                  lib/worker/worker-state.ts 의 heldDispatch 다. 재부팅이나 Orca 재시작으로 끊긴 것, 에이전트 프로세스가 끝난 것(process_exited.
 //                  PR 이 MERGED 면 빼고)(lost)과 끊김인지 모르는 failed(unknown)다.
 //                  PR 이 MERGED 여도 워크트리, 터미널, 지시서를 지우지 않고 dispatch 도 반납하지 않는다. dry-run 에서도 지울 것으로 내지 않는다.
 //                  줄은 `남김 <경로>: 끊긴 worker <dispatch>, 다시 띄우거나 직접 정리한다` 다(unknown 은 「끊김인지 확인하지 못한 failed dispatch」).
 //                  `orch worker resume` 이나 새 dispatch 가 뜨면 가장 최근 행이 그것이라 다시 보통 규칙을 따른다.
 //                  오류로 끝난 failed(heldDispatch 가 null)는 지금처럼 끝난 것으로 보고 정리한다
 //     성공하지 않은 끝  PR 이 MERGED 가 아닌 워크트리의 가장 최근 dispatch 가 성공으로 끝나지 않았으면(failed, canceled. 띄우기 실패,
-//                  worker-stop 으로 멈춤, 실패 보고, 버림) 워크트리는 치우되 지시서는 남긴다(lib/worker-state.ts 의 unsuccessfulEnd).
+//                  worker-stop 으로 멈춤, 실패 보고, 버림) 워크트리는 치우되 지시서는 남긴다(lib/worker/worker-state.ts 의 unsuccessfulEnd).
 //                  같은 지시서로 다시 띄운다. 그 뒤는 「워크트리 없는 지시서」 의 기한을 따른다
 //     PR 본문의 기능 완료 근거 글로는 남기지 않는다(사용자 결정 2026-11-24)
 //     --remove-kept <경로> 로 준 워크트리는 위 규칙을 넘어 정리한다. 지시서도 함께 지운다.
@@ -104,7 +104,7 @@
 //
 // 리뷰 워크트리 (워크트리마다. 「건너뜀」 를 지난 detached 워크트리):
 //     launch-worker 는 리뷰 워크트리를 `review/pr-<N>` 브랜치로 만든 뒤 PR head 를 detached 로 꺼낸다. 브랜치가 없어 위 판정에 걸리지 않는다.
-//     그것을 만든 브랜치(lib/review.ts 의 originBranch)가 리뷰 브랜치이거나, 그 경로의 띄우기 기록(lib/launched.ts) 지시서가 리뷰 지시서면
+//     그것을 만든 브랜치(lib/review/review.ts 의 originBranch)가 리뷰 브랜치이거나, 그 경로의 띄우기 기록(lib/launch/launched.ts) 지시서가 리뷰 지시서면
 //     리뷰 워크트리다. 아래가 모두 참이면 저장소 안팎과 상관없이 `git worktree remove` 로 지운다. PR 상태는 보지 않는다.
 //       - --run 과 상관없이 모든 Run 의 worker 행 가운데 그 실경로를 쓰는 살아 있는 dispatch 가 없다. 다른 PR 의 리뷰나 일반 작업이
 //         그 경로를 이어 쓸 수 있고, 터미널 없는 구조화 worker 는 터미널 목록으로 보이지 않는다. 목록을 읽지 못하면 남긴다
@@ -117,16 +117,16 @@
 //     지운 뒤 reviews.ts 파일 맨 위 설명의 「리뷰 흔적」 이 그것을 만든 `review/pr-<N>` 브랜치를 PR 이 닫혔으면 지운다.
 //
 // 검증 워크트리:
-//     PR 전 검증 worker(lib/review.ts 의 「PR 전 검증」)는 구현 브랜치의 커밋을 detached 로 읽는다. PR 이 없고 브랜치도 없어 위 판정에 걸리지 않았다(2026-12-02 넷이 남음).
-//     그 경로의 띄우기 기록(lib/launched.ts) 지시서가 PR 전 검증 지시서면 검증 워크트리다. 리뷰 워크트리와 같은 조건에 아래를 더해 저장소 안팎과 상관없이 지운다.
+//     PR 전 검증 worker(lib/review/review.ts 의 「PR 전 검증」)는 구현 브랜치의 커밋을 detached 로 읽는다. PR 이 없고 브랜치도 없어 위 판정에 걸리지 않았다(2026-12-02 넷이 남음).
+//     그 경로의 띄우기 기록(lib/launch/launched.ts) 지시서가 PR 전 검증 지시서면 검증 워크트리다. 리뷰 워크트리와 같은 조건에 아래를 더해 저장소 안팎과 상관없이 지운다.
 //       - 살아 있는 dispatch 가운데 같은 지시서를 쓰는 것이 없다(리뷰의 「같은 번호의 리뷰 지시서」 대신)
 //       - HEAD 가 원격 추적 브랜치 어딘가에 들어 있다. 검증 worker 가 커밋을 남겼으면 지우지 않는다
-//     지운 뒤 그것을 만든 브랜치(originBranch, `verify/<이름>`)가 보호 브랜치가 아니고 upstream 과 원격에 없는 커밋이 없으면 `git branch -D` 로 지운다(lib/review.ts 의 verifyOriginKept).
+//     지운 뒤 그것을 만든 브랜치(originBranch, `verify/<이름>`)가 보호 브랜치가 아니고 upstream 과 원격에 없는 커밋이 없으면 `git branch -D` 로 지운다(lib/review/review.ts 의 verifyOriginKept).
 //     출력은 `검증 워크트리를 지울 것 <경로> (<지시서 이름>)`, `검증 워크트리 삭제 …`, `건너뜀 검증 워크트리 <경로> (<지시서 이름>): <이유>`,
 //     `검증 브랜치 삭제 <브랜치>`, `검증 브랜치 남김 <브랜치>: <이유>` 다.
 //
 // 기록한 검증 워크트리(워크트리마다. 브랜치가 없을 때 「일하는 중」 앞에서, --run 과 상관없이):
-//     검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리는 lib/verify-records.ts 의 기록이 있다.
+//     검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리는 lib/cleanup/verify-records.ts 의 기록이 있다.
 //     하위 에이전트는 worker 가 아니라 worker 행이 없어, --run 의 「이 Run 의 워크트리가 아니다」 앞에서 본다.
 //     아래가 모두 참이면 `git worktree remove --force` 로 지우고 기록도 지운다(스펙 docs/features/verify-worktree/spec.md 의 DECISION1).
 //       - 기록의 at 에서 VERIFY_TTL_MS(6시간)가 지났다
@@ -140,7 +140,7 @@
 // 옛 검증 워크트리(워크트리마다. 기록 없는 브랜치 없는 워크트리):
 //     기록 도입 전에 하위 에이전트가 `git worktree add --detach worktrees/<저장소>/verify-<이름>` 으로 만든 것이다.
 //     만든 쪽과 사용 여부를 알 수 없어 지우지 않고 `옛 검증 워크트리 <경로>: …` 한 줄로 알린다(DECISION2, DECISION5).
-//     저장소 폴더 안에 있고, 폴더 이름이 `verify-` 로 시작하고, 띄우기 기록(lib/launched.ts)과 이 정리가 읽은 worker 행이 없을 때다.
+//     저장소 폴더 안에 있고, 폴더 이름이 `verify-` 로 시작하고, 띄우기 기록(lib/launch/launched.ts)과 이 정리가 읽은 worker 행이 없을 때다.
 //     띄우기 기록이 있는 것은 아래 「검증 워크트리」(PR 전 검증 worker)다.
 //
 // 워크트리 자리에 남은 폴더(저장소의 워크트리를 다 본 뒤, 검증 워크트리 기록 정리 다음):
@@ -149,10 +149,10 @@
 //     그 아래 폴더마다 아래가 모두 참이면 대상이다. 하나라도 아니면 아무 줄도 내지 않는다.
 //       - 지금 `git worktree list` 의 경로가 아니고, 그 안에 등록된 워크트리도 없다. 시작할 때 읽은 목록이 아니라 새로 읽는다
 //       - 폴더 바로 아래 `.git` 이 없다(만드는 중인 워크트리)
-//       - 검증 워크트리 기록(lib/verify-records.ts)의 경로가 아니다
+//       - 검증 워크트리 기록(lib/cleanup/verify-records.ts)의 경로가 아니다
 //     아래 가운데 하나라도 걸리면 `남김 <경로>: 워크트리 자리에 남은 폴더다. <이유>` 로 알리고 남긴다.
 //       - 모든 Run 의 worker 행(args.allWorkers) 가운데 그 경로를 쓰는 살아 있는 dispatch 가 있다. 읽지 못하면 남긴다
-//       - 그 경로의 띄우기 대기(lib/launch-queue.ts)가 있다
+//       - 그 경로의 띄우기 대기(lib/launch/launch-queue.ts)가 있다
 //       - 그 경로의 띄우기 기록 지시서를 살아 있는 dispatch 가 쓴다. 지시서 목록을 읽지 못했거나 지시서 없는 기록이면 남긴다
 //       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 있거나, 그 경로에 Orca 터미널이 있다
 //       - 빌드 산출물(.gradle, build, node_modules 폴더) 밖의 파일이 있다. `.DS_Store` 는 세지 않는다
@@ -198,13 +198,13 @@
 // 이어 쓴 터미널 (--run):
 //     orch worker resume 과 launch-worker --terminal 은 직접 연 터미널을 worker-start --terminal 로 잇는다. Orca 는 그 터미널을
 //     `ownershipState` external, `retainedReason` external_terminal 로 적어 소유 확인이 「터미널 소유 상태 조회 실패」 로 남겼다(2026-11-20 AiSdtSkill).
-//     끝난 dispatch 이고 그 dispatch 의 띄우기 기록(lib/launched.ts)이 이 경로와 바로 그 터미널을 적었으면 소유 확인에서 뺀다. 닫는 시점은 위와 같다.
+//     끝난 dispatch 이고 그 dispatch 의 띄우기 기록(lib/launch/launched.ts)이 이 경로와 바로 그 터미널을 적었으면 소유 확인에서 뺀다. 닫는 시점은 위와 같다.
 //     external 인지는 삭제 직전에 새로 읽은 worker 행으로 본다. 스냅샷 뒤에 사용자가 넘겨받았으면 그 상태로 막는다.
 //     기록이 없거나 다른 터미널을 적었거나 터미널이 비어 있으면 예전처럼 남긴다.
 //
 // 다른 Run (--run 을 줬을 때):
 //     터미널은 경로로 찾으므로, 같은 저장소에서 다른 코디네이터(Codex run 같은 것)가 띄운 worker 터미널도 걸린다.
-//     모든 Run 의 worker 행(lib/ownership.ts 의 allWorkers)에서 terminalState 가 active 인 행을 골라
+//     모든 Run 의 worker 행(lib/cleanup/ownership.ts 의 allWorkers)에서 terminalState 가 active 인 행을 골라
 //     --run 과 다른 Run 의 worker 가 쥔 터미널이 그 경로에 있으면 그 경로를 통째로 건너뛴다. 그 Run 의 코디네이터가 정리한다.
 //     호출 터미널의 바인딩과 관계없이 `run-list` 를 따라 Run 마다 `worker-list --run` 으로 읽어 합친다.
 //     터미널 소유 확인과 같은 행을 정리 실행 내내 쓴다. 삭제 직전에는 해당 경로와 새로 갱신된 Run 만 다시 읽는다.
@@ -236,11 +236,11 @@
 //     ctx 는 { repo: --repo 의 체크아웃, base: 그 저장소의 기준 브랜치, run: --run 값 또는 null } 이다.
 //
 // 끝난 dispatch 반납 (--run 을 줬을 때, 워크트리마다 「일하는 중」 다음):
-//     그 경로의 worker 행 가운데 끝났고(lib/worker-state.ts 의 isFinished) terminalState 가 reclaimable 인 dispatch 는 워크트리를 치우기 전에,
+//     그 경로의 worker 행 가운데 끝났고(lib/worker/worker-state.ts 의 isFinished) terminalState 가 reclaimable 인 dispatch 는 워크트리를 치우기 전에,
 //     치우지 않고 남기더라도 `worker-release` 로 반납한다(--apply 가 없으면 반납할 것만 낸다). reclaimable 은 Orca 가 거둘 수 있다고 적은
 //     터미널이다. 반납하지 않으면 worker 프로세스가 워크트리를 쥔 채 남아 정리가 「남은 프로세스」 로 미뤘다(2026-11-02 ctx_ea9fb7dac42e)
 //
-// 마무리 빠짐: PR 이 MERGED 라 워크트리를 치울 때 그 PR 에 마무리(finish-pr.ts)가 돈 표시(lib/finish-marks.ts)가 없으면
+// 마무리 빠짐: PR 이 MERGED 라 워크트리를 치울 때 그 PR 에 마무리(finish-pr.ts)가 돈 표시(lib/queue/finish-marks.ts)가 없으면
 //     `정리` 줄 다음에 `FINISH-MISSING #<PR> <브랜치>: …` 한 줄을 낸다. 치우기는 그대로 한다. 상주 루프가 이 줄을 알림 파일에 옮긴다.
 //     `gh pr merge` 로 바로 머지해 배포 확인, 업무 완료, 보드 done 이 빠진 PR 을 코디네이터가 알게 하려는 것이다.
 //     worker 터미널과 dispatch 는 여기서 닫고 반납하므로, 마무리를 뒤늦게 돌려도 정리는 다시 할 일이 없다
@@ -248,32 +248,32 @@ import type { Args, Json, Log, Pr, Report, Sweep, Terminal } from './shared.ts'
 import { BY_NO_PR, BY_PR, RUN_TIMEOUT_SEC, dirty, git, readText, resourceOf, run, truthy, under, worktrees } from './shared.ts'
 import { REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, stopHolders, waitFree } from './processes.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
-import type { Verdict } from '../../lib/worker-state.ts'
-import type { WorkerRow } from '../../lib/ownership.ts'
-import { allLiveSpecPaths, moveToTrash } from '../../lib/spec.ts'
+import type { Verdict } from '../../lib/worker/worker-state.ts'
+import type { WorkerRow } from '../../lib/cleanup/ownership.ts'
+import { allLiveSpecPaths, moveToTrash } from '../../lib/spec/spec.ts'
 import { basename, join } from 'node:path'
 import { closeForClosedPr, closeTerminals, emptyShells, externalLaunched, foreignAt, foreignHandles, idleAgentPath, launchedOwn, liveTerminals, releaseDispatches, takenOverOwn, terminalsAt, workersAt } from './terminals.ts'
 import { closeTerminal as closeOrcaTerminal } from '../../lib/orca.ts'
 import { deleteRemote, merged, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from './prs.ts'
 import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs, unsuccessfulKept } from './specs.ts'
-import { finishStarted } from '../../lib/finish-marks.ts'
-import { fire } from '../../lib/events.ts'
-import { launchesAt } from '../../lib/launched.ts'
-import { idleShellVerdict } from '../../lib/idle-shells.ts'
-import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } from '../../lib/worker-state.ts'
-import type { Held } from '../../lib/worker-state.ts'
+import { finishStarted } from '../../lib/queue/finish-marks.ts'
+import { fire } from '../../lib/coordinator/events.ts'
+import { launchesAt } from '../../lib/launch/launched.ts'
+import { idleShellVerdict } from '../../lib/cleanup/idle-shells.ts'
+import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } from '../../lib/worker/worker-state.ts'
+import type { Held } from '../../lib/worker/worker-state.ts'
 import { isObject } from '../../core/json.ts'
-import { liveReviewPrs, liveVerify, originBranch, reviewPrOf, reviewPrOfBranch, verifyOriginKept, verifySpecOf } from '../../lib/review.ts'
-import { blocker as ownershipBlocker, rowHandles, workerWorktree } from '../../lib/ownership.ts'
+import { liveReviewPrs, liveVerify, originBranch, reviewPrOf, reviewPrOfBranch, verifyOriginKept, verifySpecOf } from '../../lib/review/review.ts'
+import { blocker as ownershipBlocker, rowHandles, workerWorktree } from '../../lib/cleanup/ownership.ts'
 import { realPath } from '../../lib/fs.ts'
-import { dockerWorktreeBlocker } from '../../lib/docker.ts'
+import { dockerWorktreeBlocker } from '../../lib/cleanup/docker.ts'
 import { cwdHolders } from '../../lib/process.ts'
-import { launchWaits } from '../../lib/launch-queue.ts'
-import { relaunchHoldAt } from '../../lib/relaunch-hold.ts'
+import { launchWaits } from '../../lib/launch/launch-queue.ts'
+import { relaunchHoldAt } from '../../lib/launch/relaunch-hold.ts'
 import { scriptCommand } from '../../lib/proc.ts'
 import { scriptPath } from '../../lib/commands.ts'
-import { VERIFY_TTL_MS, dropVerifyRecord, verifyRecordAt, verifyRecords } from '../../lib/verify-records.ts'
-import type { VerifyRecord } from '../../lib/verify-records.ts'
+import { VERIFY_TTL_MS, dropVerifyRecord, verifyRecordAt, verifyRecords } from '../../lib/cleanup/verify-records.ts'
+import type { VerifyRecord } from '../../lib/cleanup/verify-records.ts'
 import { existsSync, readdirSync } from 'node:fs'
 import { mainCheckout } from '../../lib/git.ts'
 
@@ -281,7 +281,7 @@ const REMOVE = scriptPath('remove-worktree')
 
 const KEPT_BY_HOOK = '저장소 핸들러 거부'
 
-// 남은 프로세스를 끄면 안 되는 이유. 끌 수 있으면 null 이다. verdict 는 lib/worker-state.ts 의 판정이고 done 이어야 끈다.
+// 남은 프로세스를 끄면 안 되는 이유. 끌 수 있으면 null 이다. verdict 는 lib/worker/worker-state.ts 의 판정이고 done 이어야 끈다.
 // dry-run 은 터미널을 닫기 전이라 checkTerminals 를 끈다. 실제 실행은 끝난 워크트리면 터미널을 먼저 닫는다.
 function killBlocker(verdict: Verdict | null, path: string, checkTerminals = true): string | null {
   if (verdict === null) return 'PR 이 MERGED 가 아니고 PR 없이 끝난 워크트리도 아니다'
@@ -529,7 +529,7 @@ async function sweepResidue(s: Sweep, terminals: Terminal[]): Promise<void> {
 }
 
 // 「PR 없이 끝난 워크트리」 를 치우지 못하는 이유. 치워도 되면 null 이다. 조건은 머리 주석이 정한다.
-// dispatch 와 앞선 커밋, 화면은 lib/worker-state.ts 의 판정이 done 이어야 한다. own 은 코디네이터 것으로 확인한 터미널이다
+// dispatch 와 앞선 커밋, 화면은 lib/worker/worker-state.ts 의 판정이 done 이어야 한다. own 은 코디네이터 것으로 확인한 터미널이다
 function noPrBlocker(s: Sweep, branch: string, path: string, mine: WorkerRow[], terminals: Terminal[], own: ReadonlySet<unknown>): string | null {
   const { repo, args } = s
   if (mine.length === 0) return '그 경로의 dispatch 를 모른다(--run 이 없거나 그 Run 에 없다)'
@@ -785,7 +785,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   const alive = new Set(terminals.map((t) => t.handle ?? null))
   // PR 이 MERGED 면 끝난 worker 의 세션 터미널이 남아 있어도 살아 있다고 보지 않는다. 아래에서 그 터미널을 닫는다.
   // 머지 없이 CLOSED 가 된 내 PR(closing)도 그 dispatch 의 터미널을 아래에서 닫으므로 같게 다룬다.
-  // PR 없이 끝난 워크트리는 lib/worker-state.ts 의 판정이 그 터미널 화면까지 보고 done 으로 정했다
+  // PR 없이 끝난 워크트리는 lib/worker/worker-state.ts 의 판정이 그 터미널 화면까지 보고 done 으로 정했다
   const byPr = m.why === BY_PR
   // 터미널을 모두 닫고 치우는 판정. 남은 프로세스를 끄는 것도 이때뿐이다
   const byDone = !orphan && (byPr || byNoPr)

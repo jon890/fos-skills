@@ -15,11 +15,11 @@ import { readKeys } from '../scripts/core/config-zone.ts'
 import { repoDistribute } from '../scripts/core/distribute.ts'
 import { ConfigError } from '../scripts/lib/config.ts'
 import type { Config } from '../scripts/lib/config.ts'
-import { eventTimeoutSec } from '../scripts/lib/events.ts'
-import { issuesConfig } from '../scripts/lib/issues.ts'
-import { configuredLayers, knowledgeSettings } from '../scripts/lib/knowledge.ts'
-import { reviewSources } from '../scripts/lib/routing-log.ts'
-import { readonlyTools } from '../scripts/lib/step-checks.ts'
+import { eventTimeoutSec } from '../scripts/lib/coordinator/events.ts'
+import { issuesConfig } from '../scripts/lib/board/issues.ts'
+import { configuredLayers, knowledgeSettings } from '../scripts/lib/records/knowledge.ts'
+import { reviewSources } from '../scripts/lib/usage/routing-log.ts'
+import { readonlyTools } from '../scripts/lib/advance/step-checks.ts'
 import { checkPluginUpdates } from '../scripts/loop/lifecycle.ts'
 
 const SMALL = ['hooks', 'plugin', 'review', 'feedback', 'routing', 'worker', 'issues', 'distribute', 'knowledge'] as const
@@ -63,7 +63,7 @@ const knowledgeOf = (repo: string) => {
   return { settings: knowledgeSettings(repo, (line) => warnings.push(line)), layers: configuredLayers(repo, (line) => warnings.push(line)), warnings }
 }
 
-// 옮기기 전 코드(loop/lifecycle.ts, lib/step-checks.ts, lib/knowledge.ts, lib/events.ts, lib/issues.ts, core/distribute.ts)의 기본값
+// 옮기기 전 코드(loop/lifecycle.ts, lib/advance/step-checks.ts, lib/records/knowledge.ts, lib/coordinator/events.ts, lib/board/issues.ts, core/distribute.ts)의 기본값
 const BEFORE_KNOWLEDGE = { repo: null, search: null, timeoutSec: 20, staleDays: 365 }
 
 test('빈 설정으로 읽는 명령은 옮기기 전과 같은 기본값을 받는다', async () => {

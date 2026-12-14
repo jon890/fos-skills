@@ -1,4 +1,4 @@
-// 작업별 한도 비율(core/limit-share.ts)과 한도 주기 기록(lib/limit-cycles.ts). 계약은 docs/features/smart-routing/design.md 의 「한도 비율 계산」 이다.
+// 작업별 한도 비율(core/limit-share.ts)과 한도 주기 기록(lib/usage/limit-cycles.ts). 계약은 docs/features/smart-routing/design.md 의 「한도 비율 계산」 이다.
 import assert from 'node:assert/strict'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { isRatioCycle, LIMIT_UNKNOWN, limitShares, resetCuts, type Cycle, type ShareRecord } from '../scripts/core/limit-share.ts'
 import { NO_PRICE } from '../scripts/core/task-cost.ts'
-import { parseModelPrices } from '../scripts/lib/model-prices.ts'
-import { combineCycles, cycleKey, mergeReadings, readLimitCycles, recordLimitCycles } from '../scripts/lib/limit-cycles.ts'
+import { parseModelPrices } from '../scripts/lib/usage/model-prices.ts'
+import { combineCycles, cycleKey, mergeReadings, readLimitCycles, recordLimitCycles } from '../scripts/lib/usage/limit-cycles.ts'
 import { limitCyclesDue, markLimitCyclesAttempt } from '../scripts/loop/steps/limit-cycles.ts'
 
 const prices = parseModelPrices('## 단가\n| 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 |\n| --- | --- | --- | --- | --- |\n| `claude-opus-5-5` | 1 | 0 | 0 | 0 |\n| `gpt-6.2-sol` | 1 | 0 | 0 | - |\n')

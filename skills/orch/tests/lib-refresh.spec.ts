@@ -1,4 +1,4 @@
-// lib/refresh.ts 의 설정 읽기와 판정은 순수 함수로, 갈라진 뒤 변경 읽기(forkFiles)는 임시 git 저장소로 본다.
+// lib/queue/refresh.ts 의 설정 읽기와 판정은 순수 함수로, 갈라진 뒤 변경 읽기(forkFiles)는 임시 git 저장소로 본다.
 // 예시 경로는 가상의 모노레포(`modules/api/`, `contracts/`)다.
 
 import assert from 'node:assert/strict'
@@ -9,8 +9,8 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { ConfigError } from '../scripts/lib/config.ts'
 import type { Config } from '../scripts/lib/config.ts'
-import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshSettings, verdict, writeRefresh } from '../scripts/lib/refresh.ts'
-import type { ForkFiles, RefreshRecord } from '../scripts/lib/refresh.ts'
+import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshSettings, verdict, writeRefresh } from '../scripts/lib/queue/refresh.ts'
+import type { ForkFiles, RefreshRecord } from '../scripts/lib/queue/refresh.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const NOW = Date.parse('2026-11-04T12:00:00Z')

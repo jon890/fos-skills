@@ -5,7 +5,7 @@
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { keptMessage, refreshReference } from '../lib/config-reference.ts'
+import { keptMessage, refreshReference } from '../lib/setup/config-reference.ts'
 import { pathOf } from '../lib/paths.ts'
 
 const SCRIPTS = resolve(fileURLToPath(new URL('..', import.meta.url)))

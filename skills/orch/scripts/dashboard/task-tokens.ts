@@ -1,8 +1,8 @@
 import { parentPort } from 'node:worker_threads'
 import { setImmediate } from 'node:timers/promises'
-import { createCoordinatorReader, type CoordinatorTurns } from '../lib/coordinator-tokens.ts'
-import { readCoordinatorTurns, READING, snapshot, type Context } from '../lib/dashboard-data.ts'
-import { createSessionFileReader } from '../lib/session-files.ts'
+import { createCoordinatorReader, type CoordinatorTurns } from '../lib/usage/coordinator-tokens.ts'
+import { readCoordinatorTurns, READING, snapshot, type Context } from '../lib/usage/dashboard-data.ts'
+import { createSessionFileReader } from '../lib/usage/session-files.ts'
 
 type Snapshot = ReturnType<typeof snapshot>
 export type TaskTokenRequest = Pick<Context, 'now' | 'home' | 'prices'> & {

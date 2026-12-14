@@ -10,10 +10,10 @@ import { afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { copyRepo, gitEnv, templateRepo, type Repo } from '../../../modules/testkit/git.ts'
-import { notifiedKey, sentVerdict } from '../scripts/lib/conflicts.ts'
+import { notifiedKey, sentVerdict } from '../scripts/lib/pr/conflicts.ts'
 import { withoutFollowUpTurn } from '../scripts/core/follow-up-turn.ts'
-import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
-import { selectionVerdict } from '../scripts/lib/selection.ts'
+import { readSpecFrontmatter } from '../scripts/lib/spec/spec-frontmatter.ts'
+import { selectionVerdict } from '../scripts/lib/spec/selection.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/queue/notify-conflicts.ts', import.meta.url))
@@ -334,7 +334,7 @@ describe('살아 있는 dispatch', () => {
 
   test('worker 가 push 해 HEAD 가 바뀌었는데 아직 충돌하면 다시 알린다', () => {
     const path = setupConflict()
-    // 바뀐 HEAD 를 담은 PR 목록을 읽게 gh 읽기 캐시(lib/gh-budget.ts)를 끈다. env 는 beforeEach 가 다시 만든다
+    // 바뀐 HEAD 를 담은 PR 목록을 읽게 gh 읽기 캐시(lib/github/gh-budget.ts)를 끈다. env 는 beforeEach 가 다시 만든다
     env.ORCH_GH_CACHE = '0'
     notify()
     commit(path, { 'e.txt': 'e\n' }, 'more')
@@ -724,7 +724,7 @@ describe('실제 notify CLI 대표 경계', () => {
   })
 })
 
-// 계약 머리 자동 합치기(lib/contract-merge.ts). 상주 루프의 충돌 처리도 같은 resolveConflict 를 쓴다
+// 계약 머리 자동 합치기(lib/pr/contract-merge.ts). 상주 루프의 충돌 처리도 같은 resolveConflict 를 쓴다
 describe('계약 머리 자동 합치기', () => {
   function contracts(command: string): void {
     mkdirSync(join(repo, '.orch'), { recursive: true })

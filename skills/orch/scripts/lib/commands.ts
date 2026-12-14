@@ -1,5 +1,5 @@
 // orch 명령 표. `orch <묶음> <동작> [인자]` 새 꼴과 옛 이름(`bin/orch.ts <스크립트 이름>`)을 스크립트와 인자로 푸는 유일한 원본이다.
-// 진입점(bin/orch.ts), 문맥 채우기(lib/context.ts), doctor 의 문서 판정, 훅의 대기 판정이 이 표를 읽는다.
+// 진입점(bin/orch.ts), 문맥 채우기(lib/coordinator/context.ts), doctor 의 문서 판정, 훅의 대기 판정이 이 표를 읽는다.
 // 계약은 docs/features/orch-cli/spec.md 의 「명령 표」 와 design.md 의 「명령 표 항목」 이다. 판정 규칙은 스크립트가 소유하고 이 표는 이름과 인자만 바꾼다.
 //
 // 새 꼴을 푸는 차례(resolveNew):
@@ -270,7 +270,7 @@ const ROWS: Row[] = [
     group: 'feedback', verb, script: 'feedback/feedback-candidates.ts', prepend: [verb], context: verb === 'collect' || verb === 'notify' ? [] : ['repo'],
     legacy: { name: 'feedback-candidates', flags: [verb] }, usage: `orch feedback ${verb}`,
   })),
-  // followup. 배포 뒤 할 일 목록(lib/followups.ts)
+  // followup. 배포 뒤 할 일 목록(lib/advance/followups.ts)
   { group: 'followup', verb: 'list', script: 'followup/orch-followup.ts', prepend: ['list'], context: ['repo', 'run'], legacy: null, usage: 'orch followup list [--all]' },
   { group: 'followup', verb: 'done', script: 'followup/orch-followup.ts', prepend: ['done'], context: ['repo', 'run'], legacy: null, usage: 'orch followup done <PR> [--note <글>] [--no-finish]' },
   // study
@@ -280,21 +280,21 @@ const ROWS: Row[] = [
       legacy: { name: 'study-candidates', flags: [verb] }, usage: `orch study ${verb}`,
     }),
   ),
-  // night. 밤사이 기록(lib/night-log.ts, references/night-log.md). 옛 이름이 없는 새 명령이다
+  // night. 밤사이 기록(lib/records/night-log.ts, references/night-log.md). 옛 이름이 없는 새 명령이다
   { group: 'night', verb: 'add', script: 'night/night-log.ts', prepend: ['add'], context: ['repo'], legacy: null, usage: 'orch night add --section decided|handled|ask --text <한 줄>' },
   { group: 'night', verb: 'check', script: 'night/night-log.ts', prepend: ['check'], context: ['repo'], legacy: null, usage: 'orch night check' },
   { group: 'night', verb: 'morning', script: 'night/night-log.ts', prepend: ['morning'], context: ['repo', 'run'], runFrom: 'run-current', legacy: null, usage: 'orch night morning' },
-  // knowledge. 맥락 문서 저장소로 넘길 지식 후보(lib/knowledge.ts). 옛 이름이 없는 새 명령이다
+  // knowledge. 맥락 문서 저장소로 넘길 지식 후보(lib/records/knowledge.ts). 옛 이름이 없는 새 명령이다
   { group: 'knowledge', verb: 'add', script: 'knowledge/knowledge-candidates.ts', prepend: ['add'], context: ['repo'], legacy: null, usage: 'orch knowledge add --layer <층> --topic <주제> --fact <사실> [--source <출처>] [--repo-doc <경로> | --fix <쪽 경로>]' },
   { group: 'knowledge', verb: 'list', script: 'knowledge/knowledge-candidates.ts', prepend: ['list'], context: ['repo'], legacy: null, usage: 'orch knowledge list [--open]' },
   { group: 'knowledge', verb: 'set', script: 'knowledge/knowledge-candidates.ts', prepend: ['set'], context: ['repo'], legacy: null, usage: 'orch knowledge set --id <id> --status 뺌|넘김 --note <글>' },
   { group: 'knowledge', verb: 'bundle', script: 'knowledge/knowledge-candidates.ts', prepend: ['bundle'], context: ['repo'], legacy: null, usage: 'orch knowledge bundle [--rebuild]' },
   { group: 'knowledge', verb: 'send', script: 'knowledge/knowledge-candidates.ts', prepend: ['send'], context: ['repo', 'run'], runFrom: 'run-current', legacy: null, usage: 'orch knowledge send --card knowledge-<날짜> (--version <버전> | --chat) [--direct]' },
-  // test-times. 테스트 시간 기록(lib/test-times.ts). record 는 로컬 전체 실행기(scripts/run-tests.ts)가 부른다
+  // test-times. 테스트 시간 기록(lib/records/test-times.ts). record 는 로컬 전체 실행기(scripts/run-tests.ts)가 부른다
   { group: 'test-times', verb: 'record', script: 'test-times/orch-test-times.ts', prepend: ['record'], context: ['repo'], usage: 'orch test-times record (--probe | --source local --summary <파일> [--machine <JSON>] | --source ci --run-id <ID> --summary <파일>… [--format run-tests|junit])' },
   { group: 'test-times', verb: 'top', script: 'test-times/orch-test-times.ts', prepend: ['top'], context: ['repo'], usage: 'orch test-times top [--limit N]' },
   { group: 'test-times', verb: 'check', script: 'test-times/orch-test-times.ts', prepend: ['check'], context: ['repo'], usage: 'orch test-times check' },
-  // distribute. 다른 인스턴스로 넘겨 둔 기능(lib/distribute.ts). 넘기기 자체는 상주 루프가 한다
+  // distribute. 다른 인스턴스로 넘겨 둔 기능(lib/distribution/distribute.ts). 넘기기 자체는 상주 루프가 한다
   { group: 'distribute', verb: 'status', script: 'distribute/distribute-status.ts', legacy: null, usage: 'orch distribute status [--json]' },
   // spec
   { group: 'spec', verb: 'lint', script: 'spec/spec-lint.ts', context: ['repo'], legacy: { name: 'spec-lint', flags: [] }, usage: 'orch spec lint' },

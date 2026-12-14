@@ -1,10 +1,10 @@
-// 큐 기록: 열린 PR 과 상관없이 틱마다 돈다. lib/queue-turn.ts 의 차례 기록을 읽는다. 명령줄에 `merge_queue.` 가 든 프로세스의 기록은 도는 큐,
+// 큐 기록: 열린 PR 과 상관없이 틱마다 돈다. lib/queue/queue-turn.ts 의 차례 기록을 읽는다. 명령줄에 `merge_queue.` 가 든 프로세스의 기록은 도는 큐,
 //     아닌 pid 의 기록은 끝난 큐다. 두 쪽의 held 가운데 아직 옮기지 않은 항목마다 `QUEUE-DROPPED #<PR> pid <pid>: <이유>` 를 로그에 쓴다.
 //     옮긴 항목은 state/queue-dropped.json 의 `<pid>:<PR>` 키로 기억한다. 끝난 큐의 기록은 옮긴 뒤 지우고 그 pid 의 키도 지운다.
 //     머지 큐가 뺀 PR 과 이유를, 누가 큐를 걸었든 loop.log 하나에서 보게 하려는 것이다. 코디네이터가 고쳐야 다시 큐에 오르므로 주 Run 에 QUEUE-DROPPED(pr 은 PR 번호, text 는 `#<PR> <이유>`)를
 //     바로 보낸다. 같은 PR 의 같은 이유는 `reason:<PR>:<이유>` 키로 기억해 큐를 다시 돌려도 한 번만 보낸다. 보내지 못하면 기록하지 않아 다음 틱이 다시 보낸다.
 //     PS 를 읽지 못하면 errors 의 queue-turn 에 `프로세스 목록을 읽지 못했다` 를 둔다
-// 멈춘 큐: 같은 틱에 도는 큐의 차례 기록마다 lib/queue-turn.ts 머리 주석의 「멈춘 큐 판정」 을 한다. MERGED 조회는 `gh pr view <PR> --json state` 다.
+// 멈춘 큐: 같은 틱에 도는 큐의 차례 기록마다 lib/queue/queue-turn.ts 머리 주석의 「멈춘 큐 판정」 을 한다. MERGED 조회는 `gh pr view <PR> --json state` 다.
 //     멈췄으면 `QUEUE-STUCK <판정 줄>` 을 로그에 쓰고 주 Run 에 QUEUE-STUCK(pr 은 차례 PR, text 는 판정 줄, 멈추는 명령 `orch queue stop --repo <repo> --pid <pid>`,
 //     큐 프로세스와 자손의 ps 줄)을 보낸다. 기록 하나(pid, PR, 단계 시작 시각)마다 한 번만 보내고 state/queue-stuck.json 에 기억한다.
 //     보내지 못하면 기억하지 않아 다음 틱이 다시 보낸다. 도는 큐가 아닌 pid 의 열쇠는 지운다. 머지 큐는 멈추지 않고 알리기만 한다.
@@ -14,21 +14,21 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { isObject } from '../../core/json.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
-import { processes } from '../../lib/queue-process.ts'
-import type { Proc } from '../../lib/queue-process.ts'
-import { finishedTurns, queueTree, readTurns, stuckKey, stuckLine, stuckText, stuckTurn } from '../../lib/queue-turn.ts'
+import { processes } from '../../lib/queue/queue-process.ts'
+import type { Proc } from '../../lib/queue/queue-process.ts'
+import { finishedTurns, queueTree, readTurns, stuckKey, stuckLine, stuckText, stuckTurn } from '../../lib/queue/queue-turn.ts'
 import { orchWord } from '../../lib/commands.ts'
-import { ghJson } from '../../lib/gh.ts'
+import { ghJson } from '../../lib/github/gh.ts'
 import { shQuote } from '../../lib/py.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { iso, log, oneLine } from './shared.ts'
 
-export { processes } from '../../lib/queue-process.ts'
-export type { Proc } from '../../lib/queue-process.ts'
+export { processes } from '../../lib/queue/queue-process.ts'
+export type { Proc } from '../../lib/queue/queue-process.ts'
 
-// 차례 기록(lib/queue-turn.ts)의 pid 가 지금 머지 큐 프로세스인지. 명령줄로 본다. pid 를 다른 프로세스가 다시 받았을 수 있다
+// 차례 기록(lib/queue/queue-turn.ts)의 pid 가 지금 머지 큐 프로세스인지. 명령줄로 본다. pid 를 다른 프로세스가 다시 받았을 수 있다
 export function queueTurns(repo: string, list: Proc[]): ReturnType<typeof readTurns> {
   return readTurns(repo, (pid) => list.some((p) => p.pid === pid && p.command.includes('merge_queue.')))
 }

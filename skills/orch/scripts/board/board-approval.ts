@@ -3,21 +3,21 @@
 // command 종류의 --command 가 한글 문장이면 사람 단계(--kind step)로 안내하고 사용법 오류로 끝낸다(core/approvals.ts 의 commandStepRefusal).
 // 같은 id 의 열린 대기와 종류가 다르면 --replace-kind, 같은 종류에서 제목이나 미리보기 내용이 다르면 --replace 가 필요하다. 옵션이 없으면 종료 코드 1 이다.
 // 제목과 미리보기 내용이 같으면 새 버전으로 바꾼다. --keep-open 은 열린 대기를 그대로 두며 두 교체 옵션과 함께 쓰지 않는다.
-// post 종류는 content-preview 생성기가 head 에 넣는 표지(CONTENT_PREVIEW_MARK)가 없는 미리보기를 종료 코드 1 로 거절하고 같은 설치본의 생성기 절대 경로로 만드는 명령을 stderr 한 줄로 안내한다(lib/preview-generators.ts).
-// add 는 옛 <orch>/handoff/ 안의 미리보기를 옮긴 곳을 알리며 2 로 거절한다(lib/legacy-handoff.ts).
-// add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/approvals.ts 의 keepPreview).
+// post 종류는 content-preview 생성기가 head 에 넣는 표지(CONTENT_PREVIEW_MARK)가 없는 미리보기를 종료 코드 1 로 거절하고 같은 설치본의 생성기 절대 경로로 만드는 명령을 stderr 한 줄로 안내한다(lib/board/preview-generators.ts).
+// add 는 옛 <orch>/handoff/ 안의 미리보기를 옮긴 곳을 알리며 2 로 거절한다(lib/cleanup/legacy-handoff.ts).
+// add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/board/approvals.ts 의 keepPreview).
 // 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류. 승인·고쳐 달라를 쓰는 명령은 없다.
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { legacyHandoffRefusal } from '../lib/legacy-handoff.ts'
+import { legacyHandoffRefusal } from '../lib/cleanup/legacy-handoff.ts'
 import { parseArgs } from 'node:util'
 import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, stateReason, validateAdd } from '../core/approvals.ts'
 import type { AddInput, ApprovalKind, CheckFacts, CheckReason } from '../core/approvals.ts'
 import { expandArgs } from '../lib/args.ts'
-import { checkSelfWorkerRetrying, keepPreview, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from '../lib/approvals.ts'
+import { checkSelfWorkerRetrying, keepPreview, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from '../lib/board/approvals.ts'
 import { fullAsked } from '../lib/output.ts'
-import { postPreviewHint } from '../lib/preview-generators.ts'
+import { postPreviewHint } from '../lib/board/preview-generators.ts'
 const OPTIONS = { ...MAIN_GUARD_OPTIONS,
   repo: { type: 'string' }, run: { type: 'string' }, title: { type: 'string' }, kind: { type: 'string' }, preview: { type: 'string' },
   item: { type: 'string' }, step: { type: 'string' }, then: { type: 'string' }, target: { type: 'string' }, change: { type: 'string' }, rollback: { type: 'string' },
@@ -35,7 +35,7 @@ const out = (line: string) => process.stdout.write(line + '\n')
 const err = (line: string) => process.stderr.write(line + '\n')
 const reject = (id: string, reason: CheckReason) => { out(`APPROVAL-REJECT ${id} ${reason}`); return 1 }
 const kindRefusal = (openKind: string, next: string) => `열린 ${openKind} 대기가 있다. 다른 종류(${next})로 바꾸려면 --replace-kind 를 준다`
-// worker 판정이 Orca 조회 시간 초과로 끝나면 한 번 다시 묻는다(lib/approvals.ts 의 checkSelfWorkerRetrying)
+// worker 판정이 Orca 조회 시간 초과로 끝나면 한 번 다시 묻는다(lib/board/approvals.ts 의 checkSelfWorkerRetrying)
 async function coordinatorAllowed(): Promise<boolean> {
   const check = await checkSelfWorkerRetrying(err)
   if (check.worker === false) return true
@@ -58,7 +58,7 @@ async function main(): Promise<number> {
   }
   if (action === 'add') {
     const preview = v.preview ? resolve(v.preview) : null
-    // 옛 handoff/ 는 더 읽지 않는다. 옮긴 곳을 알리고 2 로 끝난다(lib/legacy-handoff.ts)
+    // 옛 handoff/ 는 더 읽지 않는다. 옮긴 곳을 알리고 2 로 끝난다(lib/cleanup/legacy-handoff.ts)
     const legacy = preview ? legacyHandoffRefusal(preview, repo) : null
     if (legacy) { err(legacy); return 2 }
     const input: AddInput = { id, title: v.title ?? '', kind: (v.kind ?? '') as ApprovalKind, run: v.run ?? '', terminal: process.env.ORCA_TERMINAL_HANDLE || null,

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { FIELDS, parse, parseLegacy } from '../scripts/lib/feedback.ts'
+import { FIELDS, parse, parseLegacy } from '../scripts/lib/records/feedback.ts'
 import { syncCommon } from '../scripts/spec/sync-common.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/feedback/feedback-candidates.ts', import.meta.url))

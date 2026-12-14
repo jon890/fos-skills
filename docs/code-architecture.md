@@ -61,7 +61,7 @@
 | `scripts/release/bump-plugin-version.ts` | main 트리의 변경 이력 조각을 적용해 스킬 버전을 올리고, push 범위의 스킬 CHANGELOG 와 조각으로 플러그인 version 과 `.claude-plugin/CHANGELOG.md` 를 올린다 | `.github/workflows/plugin-version.yml` |
 | `scripts/release/skill_changes.ts` | 변경 이력 조각(`<스킬>/changes/<슬러그>.<등급>.md`)의 형식 검사, 머지 순서 정렬, 스킬 버전과 CHANGELOG 절 적용 | `scripts/release/check-skill-docs.ts`, `scripts/release/bump-plugin-version.ts` |
 | `skills/orch/hooks/` | PreToolUse 훅. `hooks.json` 이 `<이름>.ts` 를 PATH 의 node 로 부른다. 무엇을 거부하는지와 판정은 각 파일 머리 주석이 소유한다 | 세션의 모든 Bash 호출 |
-| `skills/orch/githooks/dispatch.mjs` | worker 워크트리에 거는 git 훅 본체. `scripts/lib/commit-check.ts` 가 워크트리의 git 관리 폴더에 복사해 건다. 동작과 종료 코드는 머리 주석이 소유한다. Claude 훅이 아니다([ADR-036](adr/036-worker-commit-korean-check.md)) | worker 워크트리의 git |
+| `skills/orch/githooks/dispatch.mjs` | worker 워크트리에 거는 git 훅 본체. `scripts/lib/launch/commit-check.ts` 가 워크트리의 git 관리 폴더에 복사해 건다. 동작과 종료 코드는 머리 주석이 소유한다. Claude 훅이 아니다([ADR-036](adr/036-worker-commit-korean-check.md)) | worker 워크트리의 git |
 | `<스킬>/SKILL.md` | 그 스킬의 절차. 자기 스크립트를 `$SKILL_DIR` 로 부른다 | Claude |
 | `extensions/work-board/bin/board.ts` | 보드 편집 명령. orch 명령은 이 파일을 띄우지 않고 `modules/work-board/` 의 보드 저장소 함수를 부른다 | 코디네이터, 사람 |
 | `skills/plan/scripts/adr-docs.ts` | 문서 링크와 ADR 검사, ADR 색인 생성. 검사 항목, 옵션, 출력 줄, 종료 코드는 머리 주석이 소유한다 | spec, technical-design, review-fix, docs-audit 의 검사 단계, `skills/plan/tests/adr-docs.spec.ts` |
@@ -85,7 +85,7 @@
 | 스킬 본문의 `$SKILL_DIR` | 스킬을 로드할 때 붙는 `Base directory for this skill` 줄의 값이다. 캐시 안의 스킬 디렉터리를 가리킨다 |
 | 스킬 문서의 `../export-only-skills/korean-check` 같은 형제 경로 | 캐시 안에서 그대로 풀린다 |
 | `implementation`, `review-fix`, `spec`, `technical-design`, `docs-audit` 의 `$PLAN_SKILL_DIR` | 자기 번들의 형제 디렉터리 `plan` 이다. 값은 `$SKILL_DIR/../plan` 이다 |
-| `skills/orch/scripts/lib/commit-check.ts` 가 복사하는 `korean-check` | 자기 번들의 형제 폴더 `export-only-skills/korean-check` 의 `scripts/` 와 `references/` 다. import 하지 않고 worker 워크트리의 훅 폴더에 복사한다. 캐시에서도 같은 상대 경로다 |
+| `skills/orch/scripts/lib/launch/commit-check.ts` 가 복사하는 `korean-check` | 자기 번들의 형제 폴더 `export-only-skills/korean-check` 의 `scripts/` 와 `references/` 다. import 하지 않고 worker 워크트리의 훅 폴더에 복사한다. 캐시에서도 같은 상대 경로다 |
 | `export-only-skills/content-preview/scripts/style-check.ts` 가 `korean-check` 를 찾는 순서 | `KOREAN_CHECK` 환경 변수, 형제 디렉터리, `~/.claude/skills/korean-check` 순이다. 캐시에서는 형제 디렉터리에서 찾는다 |
 | `export-only-skills/content-preview/scripts/show-preview.ts` 가 드라이버를 찾는 순서 | `BROWSER_DRIVER_PATH`, 위로 올라가며 찾은 `skills/browser/browser-driver/` 또는 기존 팀 사본의 `tools/browser-driver/`, `~/.claude/scripts/browser-driver` 순이다. 캐시에서는 루트의 `skills/browser/browser-driver/` 에서 찾는다 |
 | `skills/browser/SKILL.md` 가 드라이버를 찾는 순서 | `BROWSER_DRIVER_PATH`, `$SKILL_DIR/browser-driver/`, `~/.claude/scripts/browser-driver`, PATH 의 `browser-driver` 순이다. 드라이버가 스킬 폴더 안에 있어 캐시에서도 같은 상대 경로다 |
@@ -210,6 +210,34 @@ skills/orch/tests/                테스트와 테스트 데이터
 
 파일별 책임은 파일 맨 위 설명을 따른다. 옛 Python 출력과 호환되는 규칙은 [`lib/py.ts`](../skills/orch/scripts/lib/py.ts)에 있다.
 
+`lib/` 는 목적별 하위 폴더로 나눈다. 한 가지 일을 고칠 때 볼 파일이 한 폴더에 모이게 하려는 것이다.
+
+| 폴더 | 담는 것 |
+| --- | --- |
+| `lib/` 맨 위 | 모든 명령 묶음이 쓰는 실행 기반(인자, 출력, 프로세스, 파일, 경로, 설정, git 과 Orca 호출, 설치 기록, 잠금). 하위 폴더를 import 하지 않는다 |
+| `github/` | GitHub 호출 한 벌. 맨 위와 `github/` 밖의 하위 폴더를 import 하지 않는다 |
+| `board/` | 보드 파일과 항목, 승인, 이슈, 업무 도구 연결 |
+| `advance/` | 보드 단계의 자동 진행(다음 단계 판정, 멈춤 찾기, 배포 뒤 확인, 사건 대기) |
+| `pr/` | PR 상태 판정(머지 준비, 충돌, 바뀐 파일, 마지막 PR, 번호 예약) |
+| `queue/` | 머지 큐의 실행 기록(차례, 잠금, 실행권, 로그, 마무리 표시) |
+| `review/` | 리뷰 요청과 리뷰 worker |
+| `spec/` | 지시서 읽기와 검사 |
+| `launch/` | worker 띄우기 준비와 띄운 기록 |
+| `accounts/` | 계정, 사용 한도, 모델 |
+| `usage/` | 토큰, 라우팅 관측 기록, 대시보드 자료 |
+| `worker/` | 떠 있는 worker 의 상태 판정 |
+| `coordinator/` | 메인 코디네이터와 Run, 루프 상태, 알림, 질문, 이벤트 핸들러 |
+| `distribution/` | 인스턴스 사이 분배와 인계 |
+| `machine/` | 이 머신의 설정과 여유 |
+| `records/` | 지식, 공부, 개선 후보, 밤사이 기록, 테스트 시간 기록 |
+| `cleanup/` | 정리 대상 판정 |
+| `setup/` | 초기 설정과 설정 참고 파일 |
+
+- `lib/commands.ts`, `lib/install-record.ts`, `lib/config-reference-stamp.ts` 는 다른 버전의 실행기와 진입점이 이 경로로 찾으므로 맨 위에서 옮기지 않는다.
+- `approval-cmd/`, `guard/`, `multi-mac/` 는 훅과 `runtime-policy.json` 이, `board-queries/` 는 work-board 확장이 폴더 경로로 쓰므로 자리를 바꾸지 않는다.
+- 맨 위에 둘 파일 목록과 두 import 규칙은 [경계 검사](../skills/orch/tests/core-boundary.spec.ts)가 막는다. 나머지 하위 폴더끼리는 서로 import 해도 되고, 파일 단위 순환만 같은 검사가 막는다.
+- 이름이 명령 묶음 폴더와 같은 파일(`lib/board/board-events.ts`)은 문서에서 `lib/` 를 붙여 가리킨다.
+
 `skills/orch/scripts/` 의 명령은 외부 조회, 기록에 `lib/`, 값 판정에 `core/` 를 import 한다. core 는 실행 모듈을 import 하지 않는다. 명령끼리는 import 하지 않고 자식 프로세스로 부른다.
 `modules/work-board/` 의 `path.ts` 와 `item.ts` 는 보드 파일의 기본 위치와 항목 형식, 줄 지문을 정의한다. orch 와 보드 편집 명령이 두 파일을 참조한다.
 `store.ts` 는 보드 파일을 읽고 잠금 안에서 동작 목록을 한 번에 저장하는 보드 저장소이고, `ops.ts` 는 메모리 보드에 동작을 적용한다. 보드 파일을 쓰는 코드는 `store.ts` 하나다. 경계는 [`features/board-store/design.md`](features/board-store/design.md) 에 있다.
@@ -234,17 +262,17 @@ orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board
 | 기능 | 코어 | 저장소 |
 | --- | --- | --- |
 | 상주 루프와 주기 실행 | `orch-loop.ts` 의 틱 | `tick.ts`, `pipeline.tick_sec` |
-| 마이그레이션 번호 예약 | `reserve-migration.ts`, `lib/reservations.ts` | `migrations.dirs` |
-| ADR 번호 예약 | `orch queue reserve --kind adr`, `lib/reservations.ts` | `adr.dirs` |
+| 마이그레이션 번호 예약 | `reserve-migration.ts`, `lib/pr/reservations.ts` | `migrations.dirs` |
+| ADR 번호 예약 | `orch queue reserve --kind adr`, `lib/pr/reservations.ts` | `adr.dirs` |
 | 자동 머지 | 루프의 틱(판정은 `core/merge-readiness.ts` 의 조건 표, 순서와 마이그레이션은 `core/auto-merge.ts`) | `queue.auto_merge`, `queue.auto_review`, `migrations.*`, 지시서, PR 본문, 보드의 `머지 보류` 줄 |
 | 바로 머지 판정 | 머지 큐의 단위 겹침 판정 | `queue.*` |
 | 문서 PR 바로 머지 | 루프 | `pipeline.docs_merge`, `queue.docs_glob` |
 | 원격 브랜치 삭제, 쌓인 PR 의 base 옮기기 | `after-merge` 코어 동작, 틱 | 없음 |
 | 배포를 간격으로 묶기 | `after-queue` 묶기 | `pipeline.after_queue_interval_sec`, `after-queue.ts` |
 | 로컬 검증 뒤 머지 | 합친 사본 만들기와 HEAD 대조 | `verify-merged.ts` |
-| 충돌 판정 | `lib/git.ts` 의 merge-tree 한 벌. 사용처는 `lib/conflicts.ts` 머리 주석이 소유한다 | 없음 |
+| 충돌 판정 | `lib/git.ts` 의 merge-tree 한 벌. 사용처는 `lib/pr/conflicts.ts` 머리 주석이 소유한다 | 없음 |
 | 충돌한 PR | 기존 worker 에게 base 를 합치라는 지시. 끝난 dispatch 는 남은 터미널에 후속 지시서로 이어 쓴다. 이어 쓰지 못하면 알림 | 없음 |
-| 뒤처진 ready PR 미리 최신화 | 틱의 최신화(`lib/refresh.ts`), 머지 큐의 차례 기록(`lib/queue-turn.ts`) | `pipeline.refresh_slots`, `pipeline.refresh_worker_paths`, `queue.*` |
+| 뒤처진 ready PR 미리 최신화 | 틱의 최신화(`lib/queue/refresh.ts`), 머지 큐의 차례 기록(`lib/queue/queue-turn.ts`) | `pipeline.refresh_slots`, `pipeline.refresh_worker_paths`, `queue.*` |
 | 질문 감시 | 루프의 틱과 `orch-loop.ts` | `worker-question.ts` |
 | 무거운 검사 대기열 | `heavy-slot.ts` | `heavy.*` 분류 정규식과 `wait_idle` |
 | 큐 옵션 | `queue` 절 | 검증 본문은 `verify-merged.ts` |
@@ -255,10 +283,10 @@ orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board
 | 장치 | 위치 | 판정 |
 | --- | --- | --- |
 | worker 터미널 직접 입력 금지 | PreToolUse hook, 가드 shim | PreToolUse hook 은 대상이 worker 터미널이면 거부한다. 대상이 변수이거나 조회가 실패해도 거부한다. 가드 shim 은 핸들러의 `orca terminal send` 를 대상과 무관하게 거부한다. 핸들러는 worker 에게 쓸 일이 없고, 보내는 일은 `send-to-worker` 가 한다 |
-| 다른 사람 PR 제외 | `lib/gh.ts` | 루프, 원격 브랜치 정리, 충돌 알림, ready 전환은 `pipeline.authors` 의 PR 만 본다 |
-| 머지와 base 합치기는 코어만 | 가드 shim, `lib/gh.ts` | 핸들러의 코어 전용 머지와 base 합치기 호출을 거부한다. 거부 목록은 `lib/guard/guard.ts` 머리 주석이 소유한다. 가드의 책임은 실수 방지에 한정된다. 코어는 머지 차례가 온 PR 과 `pipeline.refresh_slots` 의 최신화 대상인 ready PR 에 base 를 합친다 |
+| 다른 사람 PR 제외 | `lib/github/gh.ts` | 루프, 원격 브랜치 정리, 충돌 알림, ready 전환은 `pipeline.authors` 의 PR 만 본다 |
+| 머지와 base 합치기는 코어만 | 가드 shim, `lib/github/gh.ts` | 핸들러의 코어 전용 머지와 base 합치기 호출을 거부한다. 거부 목록은 `lib/guard/guard.ts` 머리 주석이 소유한다. 가드의 책임은 실수 방지에 한정된다. 코어는 머지 차례가 온 PR 과 `pipeline.refresh_slots` 의 최신화 대상인 ready PR 에 base 를 합친다 |
 | 무거운 검사 대기열 | `heavy-slot.ts` | 같은 PC 의 무거운 검사를 자리 수로 제한한다 |
-| 지시서 삭제 | `lib/spec.ts` 한 경로 | 살아 있는 dispatch 의 지시서와, 그 목록을 읽지 못한 실행에서는 옮기지 않는다. 나머지는 휴지통으로 옮긴다 |
+| 지시서 삭제 | `lib/spec/spec.ts` 한 경로 | 살아 있는 dispatch 의 지시서와, 그 목록을 읽지 못한 실행에서는 옮기지 않는다. 나머지는 휴지통으로 옮긴다 |
 
 ### orch 문서가 소유하는 것
 
@@ -266,7 +294,7 @@ orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board
 | --- | --- | --- |
 | `skills/orch/SKILL.md` | 단계, 통과 조건, 원칙 | 옵션 설명, 스크립트 동작 |
 | `skills/orch/references/<단계>.md` | 언제 어떤 명령과 옵션을 쓰는가, 사용자에게 알릴 것, 스크립트가 다루지 않는 수동 경로 | 머리 주석의 반복, 모델 행동 관측을 이유로 단 문장 |
-| `skills/orch/references/hooks.md` | 이벤트를 고르는 법과 핸들러 예시 | 입력 필드 표. `lib/events.ts` 머리 주석이 소유한다 |
+| `skills/orch/references/hooks.md` | 이벤트를 고르는 법과 핸들러 예시 | 입력 필드 표. `lib/coordinator/events.ts` 머리 주석이 소유한다 |
 | 스크립트 머리 주석 | 사용법, 옵션, 판정, 종료 코드 | 다른 스크립트의 동작 |
 | `skills/orch/templates/spec-common.md` | 모든 worker 에게 같은 규칙. `{{...}}` 는 저장소마다 한 번 채우는 값만 | Run 마다 바뀌는 값, 허락. 허락은 지시서의 `허락:` 줄이 소유한다 |
 | 저장소의 `.orch/overlay.md`, `config.json`, `hooks/` | 저장소 고유 값과 일 | 코어 규칙의 사본 |

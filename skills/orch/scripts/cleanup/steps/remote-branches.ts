@@ -40,7 +40,7 @@
 //       10    그 밖(CLOSED 이고 head 가 base 에 없다. 버린 작업일 수 있다)  `CLOSED 이고 head 가 base 에 없다` 로 남긴다
 import type { Log, Owners } from './shared.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
-import { ghJson } from '../../lib/gh.ts'
+import { ghJson } from '../../lib/github/gh.ts'
 import { git, lines } from './shared.ts'
 import { hasCommit } from './prs.ts'
 import { isObject } from '../../core/json.ts'

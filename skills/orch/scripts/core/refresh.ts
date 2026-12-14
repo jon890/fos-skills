@@ -85,7 +85,7 @@ export function aheadInQueue(
   return null
 }
 
-// 기록 형식과 파일 읽기·쓰기는 lib/refresh.ts 머리 주석의 「기록」 을 따른다.
+// 기록 형식과 파일 읽기·쓰기는 lib/queue/refresh.ts 머리 주석의 「기록」 을 따른다.
 export type RefreshRecord = { base: string; from: string; at: string; action: 'update' | 'worker'; value: string }
 export function isRecord(value: unknown): value is RefreshRecord {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false

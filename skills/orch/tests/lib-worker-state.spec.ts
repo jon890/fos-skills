@@ -1,8 +1,8 @@
-// lib/worker-state.ts 의 판정 갈래를 본다. 조회 없이 행, PR, 앞선 커밋 수, 화면 상태만 넘긴다.
+// lib/worker/worker-state.ts 의 판정 갈래를 본다. 조회 없이 행, PR, 앞선 커밋 수, 화면 상태만 넘긴다.
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { isFinished, isLive, judge, screenHandles } from '../scripts/lib/worker-state.ts'
+import { isFinished, isLive, judge, screenHandles } from '../scripts/lib/worker/worker-state.ts'
 import type { ScreenState } from '../scripts/core/screen.ts'
 
 type Row = Record<string, unknown>

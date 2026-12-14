@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { readLaunch, recordLaunch } from '../scripts/lib/launched.ts'
+import { readLaunch, recordLaunch } from '../scripts/lib/launch/launched.ts'
 import { LAUNCHER_MARK } from '../scripts/lib/commands.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
 

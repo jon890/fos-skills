@@ -1,11 +1,11 @@
-// 이슈의 맡음 댓글 판정(lib/claims.ts)과 orch board claim, unclaim(board/board-claim.ts)을 대역 gh 로 본다.
+// 이슈의 맡음 댓글 판정(lib/distribution/claims.ts)과 orch board claim, unclaim(board/board-claim.ts)을 대역 gh 로 본다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { claimBody, claimText, judgeClaims, parseIssueUrl, parseMarker, type IssueComment, type Marker } from '../scripts/lib/claims.ts'
+import { claimBody, claimText, judgeClaims, parseIssueUrl, parseMarker, type IssueComment, type Marker } from '../scripts/lib/distribution/claims.ts'
 import { claimChip } from '../../../extensions/work-board/hooks/register.js'
 import { claimFixture, claimMarker, ISSUE, KEY, ME, PEER } from './claims-fake-gh.ts'
 import { POLICY } from './fixtures/multi-mac.ts'

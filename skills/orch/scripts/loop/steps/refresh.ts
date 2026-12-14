@@ -1,16 +1,16 @@
 // 최신화(ADR-020): pipeline.refresh_slots 가 1 이상이고 열린 PR 을 읽은 틱에만 돈다. 머지 큐가 차례가 온 PR 에 할 update-branch 를 미리,
-//     PR 마다 따로 걸어 뒤처진 PR 의 CI 가 함께 돌게 한다. 머지는 지금처럼 머지 큐가 하나씩 한다. 판정과 설정은 lib/refresh.ts 가 소유한다.
+//     PR 마다 따로 걸어 뒤처진 PR 의 CI 가 함께 돌게 한다. 머지는 지금처럼 머지 큐가 하나씩 한다. 판정과 설정은 lib/queue/refresh.ts 가 소유한다.
 //     충돌 찾기가 실패한 틱은 건너뛰고 errors.refresh 를 그대로 둔다. 내 열린 PR 이 없으면 git fetch 없이 끝낸다.
 //     queue.require_up_to_date 가 false 면 아무것도 하지 않고 `WATCH-ERROR refresh: pipeline.refresh_slots 를 켰지만 …` 을 낸다.
-//     기록은 state/refresh.json 이다(lib/refresh.ts 의 「기록」). 이번 틱의 내 열린 PR 이 아닌 PR 의 항목은 지운다.
-//     자리: 기록 가운데 lib/refresh.ts 의 inFlight 가 참인 것의 수가 쓴 자리다. 이번 틱에 건 것도 더한다.
+//     기록은 state/refresh.json 이다(lib/queue/refresh.ts 의 「기록」). 이번 틱의 내 열린 PR 이 아닌 PR 의 항목은 지운다.
+//     자리: 기록 가운데 lib/queue/refresh.ts 의 inFlight 가 참인 것의 수가 쓴 자리다. 이번 틱에 건 것도 더한다.
 //     대상은 내 열린 PR 가운데 번호 순으로, draft 가 아니고 base 가 기준 브랜치(충돌 처리와 같다)이고 충돌하지 않는 같은 저장소의 PR 이다.
 //     충돌 찾기가 읽은 HEAD 와 열린 PR 조회의 HEAD 가 다르면 이 틱에는 넘어간다. PR 마다 아래를 차례로 보고, 처음 걸린 곳에서 그 PR 을 넘긴다.
 //     PR 본문에 머지 보류 줄이 있으면 `REFRESH-WAIT #<PR> 머지 보류 중` 을 쓰고 넘어간다.
 //     1. 기록에 그 PR 의 같은 base SHA 가 있으면 넘어간다. 같은 (PR, base SHA) 에는 두 번 걸지 않는다
-//     2. lib/refresh.ts 의 forkFiles 와 verdict 로 판정한다. 최신이거나 머지 큐가 바로 머지할 PR 은 조용히 넘어간다
+//     2. lib/queue/refresh.ts 의 forkFiles 와 verdict 로 판정한다. 최신이거나 머지 큐가 바로 머지할 PR 은 조용히 넘어간다
 //     3. 아래는 `REFRESH-WAIT #<PR> <이유>(<판정 이유>)` 를 로그에 쓰고 넘어간다.
-//        머지 큐가 before-merge 의 base 합치기 요청 한도로 보류한 HEAD(state/hook-update-limit.json, lib/hook-update-limit.ts)면
+//        머지 큐가 before-merge 의 base 합치기 요청 한도로 보류한 HEAD(state/hook-update-limit.json, lib/queue/hook-update-limit.ts)면
 //        `base 합치기 요청 한도로 보류했다`. update-branch 도 worker 합치기 지시도 하지 않는다. 한도는 사람이 볼 신호라 루프가 합쳐
 //        CI 를 다시 돌리지 않는다. 그 브랜치에 새 커밋이 push 되어 HEAD 가 다르면 지금처럼 판정한다.
 //        도는 머지 큐(명령줄에 `merge_queue.` 가 든 프로세스의
@@ -19,9 +19,9 @@
 //        상태는 필수 체크만으로 정한 것(CI 항목의 required, 없으면 state)이다. 필수가 아닌 리뷰 봇이 실패해도 최신화를 미루지 않는다.
 //        queue.auto_review.review_checks 가 있으면 그 체크가 그 HEAD 에서 아직 돌 때도 기다린다(core/review-checks.ts 의 reviewRunning)
 //        `리뷰 체크 <체크> 이 끝나지 않았다`. 끝나기 전에 HEAD 를 옮기면 그 리뷰 결과를 버리게 된다.
-//        lib/refresh.ts 의 aheadInQueue 가 큐의 앞 PR 을 내면 `머지 큐의 앞 PR #<번호> 이 머지된 뒤 최신화한다`.
+//        lib/queue/refresh.ts 의 aheadInQueue 가 큐의 앞 PR 을 내면 `머지 큐의 앞 PR #<번호> 이 머지된 뒤 최신화한다`.
 //        쓴 자리가 refresh_slots 이상이면 `최신화 자리 <쓴 수>/<상한> 가 찼다`. 부르기 직전에 차례 기록을 다시 읽어 차례 PR 이 되었으면 차례다
-//     4. update: lib/gh.ts 의 updateBranch(이유 refresh, expected_head_sha 는 판정한 HEAD)를 부른다. 성공하면 기록의 value 가 updated 이고
+//     4. update: lib/github/gh.ts 의 updateBranch(이유 refresh, expected_head_sha 는 판정한 HEAD)를 부른다. 성공하면 기록의 value 가 updated 이고
 //        `REFRESH #<PR> update-branch base <브랜치>(<SHA 앞 8자리>) HEAD <앞 8자리>: <판정 이유>` 를 로그에 쓴다.
 //        실패하면 value 가 failed 이고 `#<PR> update-branch 실패: …` 를 오류 이유로 둔다. 같은 base 에는 다시 부르지 않는다
 //     5. worker: 브랜치의 워크트리와 worker(shared.ts 머리 주석의 「worker 찾기」)가 살아 있는 dispatch 면 send-to-worker --dispatch <d> --body <글> --no-reply [--run <Run>] 으로
@@ -34,14 +34,14 @@
 //     오류 이유는 `; ` 로 이어 errors 의 refresh 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
 import { prHold } from '../../core/auto-merge.ts'
-import { SEND_MS } from '../../lib/conflicts.ts'
-import type { Found } from '../../lib/conflicts.ts'
+import { SEND_MS } from '../../lib/pr/conflicts.ts'
+import type { Found } from '../../lib/pr/conflicts.ts'
 import { reviewRunning } from '../../core/review-checks.ts'
-import { updateBranch } from '../../lib/gh.ts'
-import { readHookUpdateLimits, updateLimited } from '../../lib/hook-update-limit.ts'
-import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshFile, verdict as refreshVerdict, writeRefresh } from '../../lib/refresh.ts'
-import type { ForkFiles } from '../../lib/refresh.ts'
-import { LIVE_DISPATCH, worktreePaths } from '../../lib/workers.ts'
+import { updateBranch } from '../../lib/github/gh.ts'
+import { readHookUpdateLimits, updateLimited } from '../../lib/queue/hook-update-limit.ts'
+import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshFile, verdict as refreshVerdict, writeRefresh } from '../../lib/queue/refresh.ts'
+import type { ForkFiles } from '../../lib/queue/refresh.ts'
+import { LIVE_DISPATCH, worktreePaths } from '../../lib/worker/workers.ts'
 import type { Context, StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { processes, queueTurns } from './queue-turns.ts'

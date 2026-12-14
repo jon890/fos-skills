@@ -4,11 +4,11 @@ import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { candidatesJson, diagnosisJson, overviewJson, periodRange, reasonOf, reposJson, snapshot, taskLogJson, tasksJson, weekStart, type Context } from '../scripts/lib/dashboard-data.ts'
-import { createCoordinatorReader } from '../scripts/lib/coordinator-tokens.ts'
-import { claudeProjectName } from '../scripts/lib/tokens-claude.ts'
-import { createSessionFileReader } from '../scripts/lib/session-files.ts'
-import type { RoutingRecord } from '../scripts/lib/routing-log.ts'
+import { candidatesJson, diagnosisJson, overviewJson, periodRange, reasonOf, reposJson, snapshot, taskLogJson, tasksJson, weekStart, type Context } from '../scripts/lib/usage/dashboard-data.ts'
+import { createCoordinatorReader } from '../scripts/lib/usage/coordinator-tokens.ts'
+import { claudeProjectName } from '../scripts/lib/usage/tokens-claude.ts'
+import { createSessionFileReader } from '../scripts/lib/usage/session-files.ts'
+import type { RoutingRecord } from '../scripts/lib/usage/routing-log.ts'
 import type { Prices } from '../scripts/core/task-cost.ts'
 
 const KEYS = ['HOME', 'ORCH_DIR', 'ORCH_DASHBOARD_REPOS', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ORCA_CLAUDE_PROFILES', 'ORCA_CODEX_ACCOUNTS', 'GROK_HOME', 'GIT_CEILING_DIRECTORIES']

@@ -1,4 +1,4 @@
-// worker 워크트리 훅(lib/commit-check.ts 가 거는 githooks/dispatch.mjs)의 비공개 낱말 검사를 임시 저장소의 실제 git commit 으로 본다.
+// worker 워크트리 훅(lib/launch/commit-check.ts 가 거는 githooks/dispatch.mjs)의 비공개 낱말 검사를 임시 저장소의 실제 git commit 으로 본다.
 // 스펙은 docs/features/private-leak-guard/spec.md 의 REQ1~REQ3, REQ5, REQ6 이다.
 // 가상 낱말과 가짜 장치 이름만 쓴다. 홈, 머신 정책, 머신 폴더, gh 는 모두 가짜다. 한국어 검사가 끼지 않게 .txt 파일만 커밋한다.
 
@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, beforeEach, describe, test } from 'node:test'
-import { installCommitCheck } from '../scripts/lib/commit-check.ts'
+import { installCommitCheck } from '../scripts/lib/launch/commit-check.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const WORD = 'example-secret'

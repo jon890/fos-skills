@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { boardPath } from '../scripts/lib/board-file.ts'
+import { boardPath } from '../scripts/lib/board/board-file.ts'
 import { ConfigError } from '../scripts/lib/config.ts'
 
 let repo: string

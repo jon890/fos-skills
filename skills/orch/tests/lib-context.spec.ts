@@ -1,4 +1,4 @@
-// 새 꼴의 문맥 기본값(lib/context.ts)이 「명시 > 문맥 > 설정」 순서로 채우는지 본다. 임시 git 저장소와 가짜 orca 만 쓴다.
+// 새 꼴의 문맥 기본값(lib/coordinator/context.ts)이 「명시 > 문맥 > 설정」 순서로 채우는지 본다. 임시 git 저장소와 가짜 orca 만 쓴다.
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { resolveNew, type Command } from '../scripts/lib/commands.ts'
-import { contextEnv, contextNote, fillContext } from '../scripts/lib/context.ts'
-import { registerRun } from '../scripts/lib/loop.ts'
+import { contextEnv, contextNote, fillContext } from '../scripts/lib/coordinator/context.ts'
+import { registerRun } from '../scripts/lib/coordinator/loop.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 let tmp: string

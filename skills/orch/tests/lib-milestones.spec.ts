@@ -1,4 +1,4 @@
-// lib/milestones.ts 의 단계 정의 읽기, 기본 단계, 설정 판정, 사건마다 끝낼 보드 동작(lib/board-ops.ts)을 명령 꼴(opArgs)로 본다. 설정 파일은 임시 폴더에 쓴다.
+// lib/board/milestones.ts 의 단계 정의 읽기, 기본 단계, 설정 판정, 사건마다 끝낼 보드 동작(lib/board/board-ops.ts)을 명령 꼴(opArgs)로 본다. 설정 파일은 임시 폴더에 쓴다.
 
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -18,9 +18,9 @@ import {
   specSteps,
   stagesOf,
   stagesText,
-} from '../scripts/lib/milestones.ts'
-import type { Stages } from '../scripts/lib/milestones.ts'
-import { advanceOps, mergedOps, opArgs, prMergeOps } from '../scripts/lib/board-ops.ts'
+} from '../scripts/lib/board/milestones.ts'
+import type { Stages } from '../scripts/lib/board/milestones.ts'
+import { advanceOps, mergedOps, opArgs, prMergeOps } from '../scripts/lib/board/board-ops.ts'
 
 // 동작을 명령 꼴 글로 바꿔 기대값을 읽기 쉽게 둔다
 const advanceCommands = (...given: Parameters<typeof advanceOps>) => { const got = advanceOps(...given); return { cmds: got.ops.map(opArgs), done: got.done } }

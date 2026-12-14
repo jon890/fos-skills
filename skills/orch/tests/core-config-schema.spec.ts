@@ -212,12 +212,12 @@ test('config-schema.ts 를 가져오는 파일은 doctor, config, init 명령의
     .filter((file) => pattern.test(readFileSync(file, 'utf8')))
     .map((file) => relative(scripts, file).split(sep).join('/'))
     .sort()
-  // config/orch-config.ts 는 다음 PR 이 만든다. core/init.ts 와 lib/init-apply.ts 는 orch init(init/orch-init.ts)이 동적으로만 읽는다
+  // config/orch-config.ts 는 다음 PR 이 만든다. core/init.ts 와 lib/setup/init-apply.ts 는 orch init(init/orch-init.ts)이 동적으로만 읽는다
   assert.deepEqual(
     importers.filter((file) => file !== 'config/orch-config.ts'),
-    ['core/init.ts', 'doctor/orch-doctor.ts', 'lib/config-reference.ts', 'lib/init-apply.ts'],
+    ['core/init.ts', 'doctor/orch-doctor.ts', 'lib/setup/config-reference.ts', 'lib/setup/init-apply.ts'],
   )
   const initModules = /(?:\bfrom\s*)(['"`])[^'"`\n]*(?:core\/init|init-apply|init-evidence)(?:\.ts)?\1/
   assert.deepEqual(walk(scripts).filter((file) => initModules.test(readFileSync(file, 'utf8'))).map((file) => relative(scripts, file).split(sep).join('/')).sort(),
-    ['lib/init-apply.ts', 'lib/init-evidence.ts'], 'orch init 의 모듈은 서로만 정적으로 읽고 명령은 동적으로 읽는다')
+    ['lib/setup/init-apply.ts', 'lib/setup/init-evidence.ts'], 'orch init 의 모듈은 서로만 정적으로 읽고 명령은 동적으로 읽는다')
 })

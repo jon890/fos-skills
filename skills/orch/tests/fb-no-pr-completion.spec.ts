@@ -7,10 +7,10 @@ import { join } from 'node:path'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
 import { watchCompletions } from '../scripts/loop/completion-watch.ts'
-import { forgetLaunch, recordLaunch } from '../scripts/lib/launched.ts'
-import { recordHistory } from '../scripts/lib/launch-history.ts'
+import { forgetLaunch, recordLaunch } from '../scripts/lib/launch/launched.ts'
+import { recordHistory } from '../scripts/lib/launch/launch-history.ts'
 import { noPrInstruction } from '../scripts/core/completion.ts'
-import { skipsPrReady } from '../scripts/lib/spec.ts'
+import { skipsPrReady } from '../scripts/lib/spec/spec.ts'
 
 let repo: string, bin: FakeBin
 const saved = { ...process.env }

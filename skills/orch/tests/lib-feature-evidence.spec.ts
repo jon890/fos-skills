@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { integrationRules } from '../scripts/core/integration-evidence.ts'
-import { acceptsVerifiedCommit, baseMergesOnly, featureBranch, featureLoopRequested, planDeletionOnly } from '../scripts/lib/feature-evidence.ts'
-import { recordLaunch } from '../scripts/lib/launched.ts'
+import { acceptsVerifiedCommit, baseMergesOnly, featureBranch, featureLoopRequested, planDeletionOnly } from '../scripts/lib/pr/feature-evidence.ts'
+import { recordLaunch } from '../scripts/lib/launch/launched.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 test('dispatch 지시서를 우선 보고 기록이 없을 때만 브랜치 지시서를 모은다', (t) => {
@@ -214,7 +214,7 @@ describe('baseMergesOnly', () => {
     assert.equal(baseMergesOnly(tmp, side, verified, 'main'), false)
   })
 
-  // 계약 머리 자동 합치기(lib/contract-merge.ts)가 만든 꼴. 계약 파일 충돌만 푼 merge 는 resolved 를 줄 때만 받아들인다
+  // 계약 머리 자동 합치기(lib/pr/contract-merge.ts)가 만든 꼴. 계약 파일 충돌만 푼 merge 는 resolved 를 줄 때만 받아들인다
   test('resolved 에 맞는 파일의 충돌만 푼 merge 는 resolved 를 줄 때만 받아들인다', () => {
     git('reset', '-q', '--hard', verified)
     commit('api.yaml', 'version: feat\n')

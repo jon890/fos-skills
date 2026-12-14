@@ -1,9 +1,9 @@
-// 테스트 시간 기록을 더하고 본다. 기록 파일과 판단 규칙은 lib/test-times.ts, core/test-times.ts 머리 주석이 소유한다.
+// 테스트 시간 기록을 더하고 본다. 기록 파일과 판단 규칙은 lib/records/test-times.ts, core/test-times.ts 머리 주석이 소유한다.
 // 스펙: docs/features/test-speed/spec.md 의 REQ1 부터 REQ4. 설계: docs/features/test-speed/design.md 「책임과 경계」.
 //
 // 사용법:
 //     orch test-times record --probe [--repo DIR]
-//         지금 맥 상태(lib/machine-capacity.ts 의 observe)를 JSON 한 줄로 낸다. 로컬 전체 실행이 시작할 때 부른다
+//         지금 맥 상태(lib/machine/machine-capacity.ts 의 observe)를 JSON 한 줄로 낸다. 로컬 전체 실행이 시작할 때 부른다
 //     orch test-times record --source local --summary <summary.txt> [--machine <JSON>] [--repo DIR]
 //         로컬 전체 실행의 요약 하나를 기록에 더한다. 판단에는 쓰지 않는다. `TEST-TIMES-RECORDED local` 이고, 끝 줄이 없으면 `TEST-TIMES-INCOMPLETE` 와 1 이다
 //     orch test-times record --source ci --run-id <ID> --summary <파일> [--summary <파일> …] [--format run-tests|junit] [--sha SHA] [--at ISO] [--repo DIR]
@@ -24,8 +24,8 @@ import { expandArgs } from '../lib/args.ts'
 import { loadConfig } from '../lib/config.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { observe } from '../lib/machine-capacity.ts'
-import { appendRecord, readNotified, readRecords, readShards, recordLocal } from '../lib/test-times.ts'
+import { observe } from '../lib/machine/machine-capacity.ts'
+import { appendRecord, readNotified, readRecords, readShards, recordLocal } from '../lib/records/test-times.ts'
 
 const USAGE = `사용법:
   orch test-times record --probe [--repo DIR]

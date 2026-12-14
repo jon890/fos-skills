@@ -1,9 +1,9 @@
-// lib/idle-shells.ts 의 idleShellVerdict 와 loginShell 을 순수 입력으로 본다. Orca, ps 는 부르지 않는다.
+// lib/cleanup/idle-shells.ts 의 idleShellVerdict 와 loginShell 을 순수 입력으로 본다. Orca, ps 는 부르지 않는다.
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { idleShellVerdict, loginShell } from '../scripts/lib/idle-shells.ts'
-import type { Holder, ShellTerminal } from '../scripts/lib/idle-shells.ts'
+import { idleShellVerdict, loginShell } from '../scripts/lib/cleanup/idle-shells.ts'
+import type { Holder, ShellTerminal } from '../scripts/lib/cleanup/idle-shells.ts'
 
 const PATH = '/w/repo/worktrees/feat'
 const shell = (handle: string, extra: ShellTerminal = {}): ShellTerminal => ({ handle, worktreePath: PATH, title: 'Terminal 1', ...extra })

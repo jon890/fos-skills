@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, test, type TestContext } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { exhaustedWindows } from '../scripts/core/model-limits.ts'
-import { grokBin, parseGrokUsage, readGrokBillingLimits, readGrokLimits } from '../scripts/lib/grok-limits.ts'
+import { grokBin, parseGrokUsage, readGrokBillingLimits, readGrokLimits } from '../scripts/lib/accounts/grok-limits.ts'
 import { withRun } from '../scripts/lib/proc.ts'
 
 const now = Date.now()

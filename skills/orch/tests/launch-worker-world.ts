@@ -11,7 +11,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { selectionsOf } from '../scripts/lib/spec.ts'
+import { selectionsOf } from '../scripts/lib/spec/spec.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
 import { scriptServer } from './fixtures/script-server.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
@@ -126,7 +126,7 @@ export let env: NodeJS.ProcessEnv
 // 테스트 파일마다 한 번 부른다. 가짜 orca 폴더를 파일마다, 임시 폴더와 환경을 테스트마다 새로 만들고 끝나면 지운다
 let ceiling: string | undefined
 
-// --repo 는 작업 트리 루트여야 한다(lib/main-coordinator.ts 의 resolveRepoArg). 그 폴더를 --repo 로 주는 테스트가 기록을 쓰기 전에 부른다
+// --repo 는 작업 트리 루트여야 한다(lib/coordinator/main-coordinator.ts 의 resolveRepoArg). 그 폴더를 --repo 로 주는 테스트가 기록을 쓰기 전에 부른다
 // 테스트가 만든 파일이 커밋 안 된 변경 거부에 걸리지 않게 모든 파일을 git 이 무시하게 한다
 export function gitRepo(dir: string): void {
   spawnSync('git', ['init', '-q', '-b', 'main', dir], { env: { ...process.env, ...GIT_ENV }, encoding: 'utf8' })
@@ -150,7 +150,7 @@ export function useLaunchWorld(): void {
     writeFileSync(spec, '# 일\n\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n')
     worktree = join(tmp, 'wt')
     mkdirSync(worktree)
-    // --repo 는 작업 트리 루트여야 한다(lib/main-coordinator.ts 의 resolveRepoArg). 하위 폴더는 GIT_CEILING_DIRECTORIES 가 이 저장소를 보지 않게 막는다
+    // --repo 는 작업 트리 루트여야 한다(lib/coordinator/main-coordinator.ts 의 resolveRepoArg). 하위 폴더는 GIT_CEILING_DIRECTORIES 가 이 저장소를 보지 않게 막는다
     spawnSync('git', ['init', '-q', '-b', 'main', tmp], { env: { ...process.env, ...GIT_ENV }, encoding: 'utf8' })
     // 테스트 프로세스가 직접 읽는 기록(launchHistory(worktree) 같은 것)도 하위 폴더에서 이 저장소를 보지 않게 막는다
     ceiling = process.env.GIT_CEILING_DIRECTORIES
@@ -185,7 +185,7 @@ export function useLaunchWorld(): void {
       // 실제 Grok 명령과 결제 API 를 부르지 않도록 실행 파일과 인증 경로를 격리한다
       GROK_BIN: join(tmp, 'no-grok'),
       GROK_HOME: join(tmp, 'no-grok-home'),
-      // 1등 계산(lib/dashboard-data.ts 의 topFor)이 이 기계의 등록 저장소 기록을 읽지 않게 빈 목록으로 둔다
+      // 1등 계산(lib/usage/dashboard-data.ts 의 topFor)이 이 기계의 등록 저장소 기록을 읽지 않게 빈 목록으로 둔다
       ORCH_DASHBOARD_REPOS: '',
       // 이 기계의 셸 설정에 기대지 않게 worker 셸의 PATH 를 고정한다. 판정은 「worker 셸의 orch 판정」 에서 본다
       ORCH_WORKER_PATH: workerPathWithOrch(tmp),

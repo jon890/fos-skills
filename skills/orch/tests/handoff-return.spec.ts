@@ -1,12 +1,12 @@
 // 맥의 가져오기 요청을 받은 원격 인스턴스가 넘겨받은 기능을 원래 맥으로 되돌릴 때 worker 를 멈추고 넘긴 맥으로 보내는 흐름을 본다. 준비 도구는 handoff-world.ts 에 있다.
 // push 와 비공개 낱말 검사 쪽은 handoff-return-push.spec.ts 가 본다.
 
-import { recordLaunch } from '../scripts/lib/launched.ts'
+import { recordLaunch } from '../scripts/lib/launch/launched.ts'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { readRecords } from '../scripts/lib/handoff-records.ts'
+import { readRecords } from '../scripts/lib/distribution/handoff-records.ts'
 import { A, world, handoff, syncB, syncA, items, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog, ledger } from './handoff-world.ts'
 
 describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {

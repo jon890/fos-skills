@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { ruleBodies } from '../scripts/lib/common-rules.ts'
+import { ruleBodies } from '../scripts/lib/spec/common-rules.ts'
 
 const template = readFileSync(new URL('../templates/spec-common.md', import.meta.url), 'utf8')
 const entry = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))

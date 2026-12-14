@@ -1,7 +1,7 @@
 // 공부 후보(<orch 루트>/study/<slug>.md)를 더하고, 고르고, 상태를 바꾸고, 옛 표 파일을 옮긴다.
 //
 // 이 명령은 파일의 머리 칸만 고치고 본문(자유 메모)은 그대로 둔다. 본문은 에이전트가 파일을 직접 고쳐 쌓는다.
-// 파일 형식과 상태 전이는 lib/study.ts 머리 주석이, 적는 시점과 다시 보는 기준은 references/study-candidates.md 가 소유한다.
+// 파일 형식과 상태 전이는 lib/records/study.ts 머리 주석이, 적는 시점과 다시 보는 기준은 references/study-candidates.md 가 소유한다.
 //
 // 사용법:
 //     study-candidates.ts list [--open] [--today | --date YYYY-MM-DD] [--repo DIR]
@@ -57,7 +57,7 @@ import {
   statusOf,
   validSlug,
   withField,
-} from '../lib/study.ts'
+} from '../lib/records/study.ts'
 
 const USAGE = [
   '사용법: orch study list [--open] [--today | --date YYYY-MM-DD] [--repo DIR]',

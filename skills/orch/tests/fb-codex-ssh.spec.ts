@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
-import { configureShellSshAgent } from '../scripts/lib/ssh-agent.ts'
+import { configureShellSshAgent } from '../scripts/lib/launch/ssh-agent.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
 
 const key = 'orch.sshAgentSocket'

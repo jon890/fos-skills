@@ -4,14 +4,14 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { checkSnapshot, currentUser, ghRepoFacts, GhRateLimit, rateLimitReset, RULES_JQ, ruleChecks, updateBranch } from '../scripts/lib/gh.ts'
-import type { GhOptions, GhResult } from '../scripts/lib/gh.ts'
+import { checkSnapshot, currentUser, ghRepoFacts, GhRateLimit, rateLimitReset, RULES_JQ, ruleChecks, updateBranch } from '../scripts/lib/github/gh.ts'
+import type { GhOptions, GhResult } from '../scripts/lib/github/gh.ts'
 import { ghPort, withGhCall } from '../scripts/lib/github/gh-port.ts'
 import { NO_LIMIT_MS } from '../scripts/lib/proc.ts'
-import { completePullFiles } from '../scripts/lib/pr-files.ts'
-import { readJobLog } from '../scripts/lib/action-job-log.ts'
-import { repoWriter } from '../scripts/lib/review-bot.ts'
-import { activeReviewRuns } from '../scripts/lib/review-runs.ts'
+import { completePullFiles } from '../scripts/lib/pr/pr-files.ts'
+import { readJobLog } from '../scripts/lib/github/action-job-log.ts'
+import { repoWriter } from '../scripts/lib/review/review-bot.ts'
+import { activeReviewRuns } from '../scripts/lib/review/review-runs.ts'
 
 type Call = { args: string[]; opts: GhOptions }
 const ok = (stdout: string): GhResult => ({ code: 0, stdout, stderr: '', timedOut: false })
@@ -29,7 +29,7 @@ function calls<T>(results: GhResult[], action: () => T): { value: T; calls: Call
   return { value, calls: seen }
 }
 
-describe('lib/gh.ts 의 얇은 함수', () => {
+describe('lib/github/gh.ts 의 얇은 함수', () => {
   test('currentUser 는 host 와 cwd 를 그대로 넘겨 api user 의 login 을 읽고, 실패하거나 비면 null 이다', () => {
     const got = calls([ok('octo\n')], () => currentUser('github.example.com', '/repo'))
     assert.equal(got.value, 'octo')

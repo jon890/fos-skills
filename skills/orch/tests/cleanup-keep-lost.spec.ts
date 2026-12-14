@@ -8,8 +8,8 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { sweepLine } from '../scripts/cleanup/cleanup-sweep.ts'
 import { checkHeldWorktrees, HELD_NOTICE_MS } from '../scripts/doctor/orch-doctor.ts'
-import { failedKind, heldDispatch, heldSince } from '../scripts/lib/worker-state.ts'
-import { recordLaunch } from '../scripts/lib/launched.ts'
+import { failedKind, heldDispatch, heldSince } from '../scripts/lib/worker/worker-state.ts'
+import { recordLaunch } from '../scripts/lib/launch/launched.ts'
 import { type Row, branches, calls, exists, fx, git, gone, has, lacks, runSweep, squashMerge, worktree } from './fixtures/cleanup-sweep.ts'
 
 // Orca 가 재시작 복구에서 터미널을 잃고 닫은 dispatch 행. 실측(2026-11-20) 모양을 줄였다

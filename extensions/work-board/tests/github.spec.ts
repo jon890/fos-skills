@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import { fakeBin } from '../../../skills/orch/tests/fixtures/fake-bin.ts'
 
 const bridge = fileURLToPath(new URL('../bin/github.ts', import.meta.url))
-const ghModule = resolve(dirname(bridge), '../../../skills/orch/scripts/lib/gh.ts')
+const ghModule = resolve(dirname(bridge), '../../../skills/orch/scripts/lib/github/gh.ts')
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'board-gh-'))

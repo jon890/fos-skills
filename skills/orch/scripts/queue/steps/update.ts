@@ -1,16 +1,16 @@
 // 차례가 온 PR 의 base 최신화.
-// update-branch 앞에서 계약 머리 자동 합치기(lib/contract-merge.ts)를 본다. config.json 의 contracts 절이 있고 같은 저장소 PR 이며
+// update-branch 앞에서 계약 머리 자동 합치기(lib/pr/contract-merge.ts)를 본다. config.json 의 contracts 절이 있고 같은 저장소 PR 이며
 // origin/<base> 와 합친 충돌 파일이 모두 contracts.paths 에 맞으면 로컬에서 합쳐 push 하고 update-branch 를 부르지 않는다.
 // 합치지 못하면 `CONTRACT-MERGE-FAIL` 을 로그에 쓰고 지금처럼 update-branch 를 부른다(충돌이면 Conflict 로 worker 에게 간다).
 // before-merge 핸들러의 합치기 요청(종료 코드 11)도 같은 합치기(mergeBaseOnce)를 쓴다. 횟수 한도와 보류는 mergeForHook 이 정한다.
 
 import { loadConfig } from '../../lib/config.ts'
-import { contractSettings, mergeContracts, onlyContracts } from '../../lib/contract-merge.ts'
-import { updateBranch } from '../../lib/gh.ts'
+import { contractSettings, mergeContracts, onlyContracts } from '../../lib/pr/contract-merge.ts'
+import { updateBranch } from '../../lib/github/gh.ts'
 import { github } from '../../lib/github/port.ts'
-import { recordHookUpdateLimit } from '../../lib/hook-update-limit.ts'
+import { recordHookUpdateLimit } from '../../lib/queue/hook-update-limit.ts'
 import { conflicts, git as gitIn } from '../../lib/git.ts'
-import { TURN_PHASES } from '../../lib/queue-turn.ts'
+import { TURN_PHASES } from '../../lib/queue/queue-turn.ts'
 import { waitChecks } from './checks.ts'
 import type { StepContext } from './model.ts'
 import { Conflict, Deferred, HOOK_UPDATE_LIMIT, NotReady, REJUDGE_LIMIT } from './model.ts'
@@ -150,7 +150,7 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState):
 // 큐 설정(--require-up-to-date, --up-to-date-when, --stop-on-hold)과 관계없이 같게 동작하고, 합친 뒤 대기를 미루지 않는다.
 //   앞지르기 시도(quick)   아직 준비되지 않은 것으로 보고 제 차례에 다시 본다(NotReady)
 //   큐 실행 하나에서 그 PR 의 요청을 HOOK_UPDATE_LIMIT 번 따랐다
-//                          한도 보류 기록(lib/hook-update-limit.ts)에 지금 HEAD 를 쓰고 `HOOK-UPDATE-LIMIT <PR> <HEAD>` 를 낸 뒤 보류한다
+//                          한도 보류 기록(lib/queue/hook-update-limit.ts)에 지금 HEAD 를 쓰고 `HOOK-UPDATE-LIMIT <PR> <HEAD>` 를 낸 뒤 보류한다
 //   base 보다 뒤처지지 않았다  합칠 커밋이 없어 HEAD 가 바뀌지 않으므로 보류한다
 // 그 밖에는 base 를 한 번 합친다. 부르는 쪽(merge.ts 의 readyToMerge)이 체크 대기부터 다시 돌아 새 HEAD 에서 before-merge 를 다시 낸다
 export async function mergeForHook(stepContext: StepContext, state: StepState, reason: string): Promise<void> {

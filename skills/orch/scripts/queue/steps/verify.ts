@@ -1,8 +1,8 @@
 // base 와 합친 임시 사본의 검사.
 
 import { mkdirSync, realpathSync } from 'node:fs'
-import type { FireContext } from '../../lib/events.ts'
-import { fire } from '../../lib/events.ts'
+import type { FireContext } from '../../lib/coordinator/events.ts'
+import { fire } from '../../lib/coordinator/events.ts'
 import type { StepContext } from './model.ts'
 import { WorkerFix } from './model.ts'
 import type { StepState } from './model.ts'

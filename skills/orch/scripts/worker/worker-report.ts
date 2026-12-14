@@ -5,7 +5,7 @@
 // 빠진 터미널과 dispatch 값은 스스로 채운다(fillIds). 준 값은 그대로 쓴다.
 //   --from        없으면 ORCA_TERMINAL_HANDLE 이다.
 //   --dispatch-id Orca 에 그 터미널의 지금 dispatch 를 묻는다(`check --terminal <터미널> --peek`, 메시지를 읽음 처리하지 않는다).
-//                 조회가 실패하거나 dispatch 가 없으면 그 터미널의 띄운 기록(lib/launched.ts 의 allLaunches)에서 찾는다.
+//                 조회가 실패하거나 dispatch 가 없으면 그 터미널의 띄운 기록(lib/launch/launched.ts 의 allLaunches)에서 찾는다.
 //                 같은 워크트리에 더 새 기록이 있으면 대체된 옛 dispatch 라 채우지 않고 2 다.
 //   --task-id     그 dispatch 의 띄운 기록, 없으면 Orca 가 알려 준 Run 의 worker-list 행에서 찾는다.
 //   준 값과 다른 후보는 뺀다(Task 를 모르는 후보는 --task-id 와 비교하지 않는다). 기록을 읽지 못해도 2 다. 후보가 없거나 둘 이상이면 보내지 않고 2 로 끝나며 찾은 후보를 알린다.
@@ -33,17 +33,17 @@ import { objectOr } from '../core/json.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { legacyHandoffRefusal, legacyHandoffRefusals } from '../lib/legacy-handoff.ts'
+import { legacyHandoffRefusal, legacyHandoffRefusals } from '../lib/cleanup/legacy-handoff.ts'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { realPath } from '../lib/fs.ts'
 import { github } from '../lib/github/port.ts'
-import { allLaunches, readLaunch, type Launch } from '../lib/launched.ts'
+import { allLaunches, readLaunch, type Launch } from '../lib/launch/launched.ts'
 import { orcaBin, orcaJson, withFull } from '../lib/orca.ts'
 import { run } from '../lib/proc.ts'
 import { short } from '../lib/output.ts'
-import { prepareFixRelease } from '../lib/fix-hold.ts'
-import { workerRows, worktreePaths } from '../lib/workers.ts'
+import { prepareFixRelease } from '../lib/board/fix-hold.ts'
+import { workerRows, worktreePaths } from '../lib/worker/workers.ts'
 
 const USAGE = [
   '사용법: orch worker report [--from <터미널>] [--task-id <Task>] [--dispatch-id <Dispatch>]',
@@ -134,7 +134,7 @@ function readyBase(pr: string): string | null {
 const PLAN_FOLDERS = join(import.meta.dirname, '..', '..', '..', 'plan', 'scripts', 'plan_folders.ts')
 const PLAN_LINE = /^(.+): 계획 폴더는 PR 에 넣지 않는다$/
 
-// 기준 브랜치에 없는 계획 폴더. 머지 전 검사(lib/merge-readiness.ts)와 같은 planFolderCandidates 를 쓰는 plan_folders.ts 를 부른다.
+// 기준 브랜치에 없는 계획 폴더. 머지 전 검사(lib/pr/merge-readiness.ts)와 같은 planFolderCandidates 를 쓰는 plan_folders.ts 를 부른다.
 // 검사가 돌지 못하면 error 다
 function leftPlanFolders(repo: string, base: string): { left: string[] } | { error: string } {
   const done = run([process.execPath, '--disable-warning=ExperimentalWarning', PLAN_FOLDERS, '--base', base, '--repo', repo])
@@ -307,7 +307,7 @@ export function main(argv: string[]): number {
       err(`${USAGE}\nworker-report: --body 와 --body-file 은 함께 줄 수 없다`)
       return 2
     }
-    // 정리가 이미 옮긴 옛 handoff/ 파일이면 읽기가 실패하므로 읽기 전에 옮긴 곳을 알린다(lib/legacy-handoff.ts)
+    // 정리가 이미 옮긴 옛 handoff/ 파일이면 읽기가 실패하므로 읽기 전에 옮긴 곳을 알린다(lib/cleanup/legacy-handoff.ts)
     const moved = legacyHandoffRefusal(bodyFile, process.cwd())
     if (moved) {
       err(`worker-report: ${moved}`)
@@ -320,7 +320,7 @@ export function main(argv: string[]): number {
       return 2
     }
   }
-  // 옛 handoff/ 는 더 읽지 않는다. 본문 안의 절대경로가 옛 폴더면 옮긴 곳을 알리고 2 로 끝난다(lib/legacy-handoff.ts)
+  // 옛 handoff/ 는 더 읽지 않는다. 본문 안의 절대경로가 옛 폴더면 옮긴 곳을 알리고 2 로 끝난다(lib/cleanup/legacy-handoff.ts)
   const legacy = legacyHandoffRefusals(body, process.cwd())
   if (legacy.length) {
     for (const line of legacy) err(`worker-report: ${line}`)

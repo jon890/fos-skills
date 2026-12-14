@@ -1,5 +1,5 @@
 // GitHub 포트로 옮긴 영역(PR1: 머지 전 검사의 읽기, PR2: 머지 큐의 동작과 작업 보고, 스펙 리뷰, 훅)의 파일이 gh 를 직접 부르지 않는지 본다(스펙 REQ1).
-// 영역 파일은 lib/gh.ts 의 gh, ghJson, ghBin 을 import 하지 않고 gh 실행 파일 이름도 쓰지 않는다.
+// 영역 파일은 lib/github/gh.ts 의 gh, ghJson, ghBin 을 import 하지 않고 gh 실행 파일 이름도 쓰지 않는다.
 // 메모리 모델은 테스트 fixture 에 있으며, 운영 코드가 import 하지 않는다.
 
 import assert from 'node:assert/strict'
@@ -12,13 +12,13 @@ const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '../scripts')
 
 // PR1, PR2 영역. 다음 영역 PR 이 이 목록을 넓힌다. 훅은 scripts 기준 경로(../hooks/)로 적는다
 const AREA = [
-  'lib/merge-readiness.ts', 'lib/action-job-log.ts', 'lib/review-bot.ts', 'lib/review-runs.ts', 'lib/pr-files.ts',
+  'lib/pr/merge-readiness.ts', 'lib/github/action-job-log.ts', 'lib/review/review-bot.ts', 'lib/review/review-runs.ts', 'lib/pr/pr-files.ts',
   'queue/gate.ts', 'queue/steps/pr.ts', 'queue/steps/checks.ts', 'queue/steps/migrations.ts', 'queue/steps/gate.ts',
   'queue/steps/review.ts', 'core/checks.ts',
   'queue/steps/merge.ts', 'queue/steps/update.ts', 'queue/steps/setup.ts', 'queue/notify-conflicts.ts',
   'queue/merge-with-finish.ts', 'queue/finish-pr.ts', 'queue/reserve-migration.ts', 'queue/review-request.ts',
-  'lib/review-request.ts', 'worker/worker-report.ts', 'lib/fix-hold.ts', 'spec/review-spec.ts', 'lib/review-launch.ts',
-  'lib/continue-worker.ts', '../hooks/block-worker-done.ts', '../hooks/block-review-cap-comment.ts',
+  'lib/review/review-request.ts', 'worker/worker-report.ts', 'lib/board/fix-hold.ts', 'spec/review-spec.ts', 'lib/review/review-launch.ts',
+  'lib/worker/continue-worker.ts', '../hooks/block-worker-done.ts', '../hooks/block-review-cap-comment.ts',
 ]
 const FORBIDDEN = new Set(['gh', 'ghJson', 'ghBin'])
 
@@ -30,7 +30,7 @@ export function directGhUses(source: string): string[] {
   for (const match of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) {
     if (!/(?:^|\/)gh\.ts$/.test(match[2])) continue
     const names = match[1].split(',').map((name) => name.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0]).filter(Boolean)
-    for (const name of names) if (FORBIDDEN.has(name)) found.push(`${lineOf(match.index)}: lib/gh.ts 의 ${name} 을 import 한다`)
+    for (const name of names) if (FORBIDDEN.has(name)) found.push(`${lineOf(match.index)}: lib/github/gh.ts 의 ${name} 을 import 한다`)
   }
   lines.forEach((line, i) => {
     if (/^\s*\/\//.test(line)) return
@@ -62,8 +62,8 @@ describe('GitHub 포트 영역의 정적 검사', () => {
       "import { checkSnapshot } from './gh.ts'",
     ].join('\n')
     assert.deepEqual(directGhUses(source), [
-      '1: lib/gh.ts 의 gh 을 import 한다',
-      '2: lib/gh.ts 의 ghJson 을 import 한다',
+      '1: lib/github/gh.ts 의 gh 을 import 한다',
+      '2: lib/github/gh.ts 의 ghJson 을 import 한다',
       '4: gh 실행 파일 이름을 쓴다',
     ])
   })

@@ -9,8 +9,8 @@ import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { recordHistory } from '../scripts/lib/launch-history.ts'
-import { launchWaits } from '../scripts/lib/launch-queue.ts'
+import { recordHistory } from '../scripts/lib/launch/launch-history.ts'
+import { launchWaits } from '../scripts/lib/launch/launch-queue.ts'
 import { grokRules, itemFinishRunning, lintLaunchLines, unackableRefusal } from '../scripts/worker/launch-worker.ts'
 import type { Finding } from '../scripts/spec/spec-lint.ts'
 import { claimMarker, ME, PEER } from './claims-fake-gh.ts'
@@ -940,7 +940,7 @@ describe('실제 spec-lint의 CLI와 함수 판정 대응', () => {
   }
 })
 
-// 차례 1-2. 지시서의 `번호 예약:` 줄마다 예약 명령을 부르고 받은 번호를 지시서 블록에 적는다(lib/spec-reserve.ts)
+// 차례 1-2. 지시서의 `번호 예약:` 줄마다 예약 명령을 부르고 받은 번호를 지시서 블록에 적는다(lib/spec/spec-reserve.ts)
 describe('번호 미리 잡기', () => {
   function reserveFake(body: string): void {
     const file = join(tmp, 'reserve.sh')

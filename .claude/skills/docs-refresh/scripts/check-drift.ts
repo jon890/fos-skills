@@ -288,7 +288,7 @@ export async function collect(root: string): Promise<Drift[]> {
   add('README.md', checkSkillList(read('README.md'), JSON.parse(read('.claude-plugin/plugin.json')).skills))
   add('README.md', checkReadmeOutline(read('README.md')))
   add('extensions/work-board/README.md', checkBoardHotkeys(read('extensions/work-board/README.md'), boardHotkeys(read('extensions/work-board/hooks/register.js'))))
-  add('docs/flow.md', checkEvents(read('docs/flow.md'), eventSpecs(read('skills/orch/scripts/lib/events.ts'))))
+  add('docs/flow.md', checkEvents(read('docs/flow.md'), eventSpecs(read('skills/orch/scripts/lib/coordinator/events.ts'))))
 
   const config = await import(pathToFileURL(join(root, 'skills/orch/scripts/core/config.ts')).href)
   const keyTable = await import(pathToFileURL(join(root, 'skills/orch/scripts/core/config-keys.ts')).href)

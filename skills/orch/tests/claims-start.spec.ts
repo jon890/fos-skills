@@ -1,11 +1,11 @@
-// worker 를 띄우기 전의 맡음 확인(worker/launch-worker.ts 의 claimStartRefusal, lib/claims.ts 의 startCheck)을 대역 gh 로 본다.
+// worker 를 띄우기 전의 맡음 확인(worker/launch-worker.ts 의 claimStartRefusal, lib/distribution/claims.ts 의 startCheck)을 대역 gh 로 본다.
 
 import assert from 'node:assert/strict'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { claimBody } from '../scripts/lib/claims.ts'
-import { writeRecord } from '../scripts/lib/handoff-records.ts'
+import { claimBody } from '../scripts/lib/distribution/claims.ts'
+import { writeRecord } from '../scripts/lib/distribution/handoff-records.ts'
 import { claimStartRefusal } from '../scripts/worker/launch-worker.ts'
 import { claimFixture, claimMarker, ISSUE, ME, PEER } from './claims-fake-gh.ts'
 

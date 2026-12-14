@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { unanswered } from '../scripts/lib/questions.ts'
+import { unanswered } from '../scripts/lib/coordinator/questions.ts'
 import { parseQuestions } from '../../../extensions/work-board/hooks/register.js'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/worker/send-to-worker.ts', import.meta.url))
@@ -127,7 +127,7 @@ beforeEach(() => {
     ORCH_DIR: join(tmp, 'orch'),
     NUDGE_WORKER: join(tmp, 'nudge.sh'),
     LAUNCH_WORKER: launch,
-    // 닫은 질문 기록(lib/questions.ts)을 이 머신의 폴더에 쓰지 않게 한다
+    // 닫은 질문 기록(lib/coordinator/questions.ts)을 이 머신의 폴더에 쓰지 않게 한다
     ORCH_MACHINE_DIR: join(tmp, 'machine'),
   }
   writeFileSync(join(tmp, 'next.md'), '# 후속 작업\n브랜치: `feat/next`\n허락: 로컬 검증을 허락했다.\nworker 선택: `codex` `gpt-6.1-sol` effort `medium`. 행: impl-explore. 이유: 구현.\n')

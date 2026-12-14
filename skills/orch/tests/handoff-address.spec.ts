@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { formatAddress, readRecords } from '../scripts/lib/handoff-records.ts'
+import { formatAddress, readRecords } from '../scripts/lib/distribution/handoff-records.ts'
 import { ADDRESS_DRIVER, A, B, type Mac, world, send, syncB, syncA, items, ok, byEnvironment, rawBox, peerConfig, orcaSend, notifyAddress } from './handoff-world.ts'
 
 describe('환경으로 알아보는 상대와 주소 변경', () => {

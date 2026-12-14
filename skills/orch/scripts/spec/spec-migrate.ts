@@ -1,7 +1,7 @@
 // 줄 형식 지시서를 같은 실행 값의 YAML 프론트매터 지시서로 바꾼다(docs/features/spec-frontmatter/spec.md 의 REQ5).
 //
-// 옛 판독기(lib/spec.ts, lib/review.ts, lib/spec-reserve.ts, lib/last-pr.ts)가 읽는 값을 그대로 프론트매터에 옮기고,
-// 옛 실행 줄(lib/spec-frontmatter.ts 의 legacyLines), 공통 지시서 줄, 번호 예약 결과 블록을 본문에서 지운다.
+// 옛 판독기(lib/spec/spec.ts, lib/review/review.ts, lib/spec/spec-reserve.ts, lib/pr/last-pr.ts)가 읽는 값을 그대로 프론트매터에 옮기고,
+// 옛 실행 줄(lib/spec/spec-frontmatter.ts 의 legacyLines), 공통 지시서 줄, 번호 예약 결과 블록을 본문에서 지운다.
 // 결과는 writeSpecFrontmatter 가 같은 판독기로 다시 검사한다.
 //
 // 허락 문장은 자연어라 동작 목록을 추정한다. 미리보기는 추정 목록과 원문을 함께 보여 주고,
@@ -30,15 +30,15 @@ import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { atomicWrite } from '../lib/fs.ts'
 import { specHold as legacySpecHold } from '../core/auto-merge.ts'
-import { outsideFences } from '../lib/common-rules.ts'
-import { specDeclaresFollowUp } from '../lib/last-pr.ts'
-import { reviewPrOfSpec, reviewPrOfSpecName, verifyTargetOfSpec } from '../lib/review.ts'
+import { outsideFences } from '../lib/spec/common-rules.ts'
+import { specDeclaresFollowUp } from '../lib/pr/last-pr.ts'
+import { reviewPrOfSpec, reviewPrOfSpecName, verifyTargetOfSpec } from '../lib/review/review.ts'
 import {
   assignsMergeToHuman, autoStepNumberOf, boardIdOf, boardNewOf, boardNoneOf, experimentOf, featureSpecTarget, featureStageLine,
   interimOf, launchBranch, permissionsOf, prRowLine, prRowOf, selectionsOf, skipsPrReady, taskFirstLine, workerRoleOf,
-} from '../lib/spec.ts'
-import { BLOCK_END, BLOCK_START, reserveRequestsOf, type Reserved } from '../lib/spec-reserve.ts'
-import { legacyLines, PERMISSIONS, readSpecFrontmatter, writeSpecFrontmatter, type Permission, type SpecFrontmatter } from '../lib/spec-frontmatter.ts'
+} from '../lib/spec/spec.ts'
+import { BLOCK_END, BLOCK_START, reserveRequestsOf, type Reserved } from '../lib/spec/spec-reserve.ts'
+import { legacyLines, PERMISSIONS, readSpecFrontmatter, writeSpecFrontmatter, type Permission, type SpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
 
 const USAGE = '사용법: spec-migrate.ts SPEC_FILE [--permissions CSV] [--common PATH] [--write]'
 
@@ -189,7 +189,7 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
 
   // 머지
   const merge: Record<string, unknown> = {}
-  // 「머지하지 않는다」 도 PR 준비 보고 없이 끝나는 지시라 사람이 머지하는 작업으로 옮긴다(lib/spec.ts 의 skipsPrReady)
+  // 「머지하지 않는다」 도 PR 준비 보고 없이 끝나는 지시라 사람이 머지하는 작업으로 옮긴다(lib/spec/spec.ts 의 skipsPrReady)
   if (assignsMergeToHuman(text) || outsideFences(lines).some((line) => NO_MERGE.test(line))) merge.by = 'human'
   const hold = legacySpecHold(text)
   if (hold !== null) merge.hold = hold
@@ -235,7 +235,7 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
     return result
   }
   // 옛 판독과 새 판독이 갈리면 쓰지 않는다. 완료 판정과 남은 PR 판정이 조용히 바뀌는 것을 막는다.
-  // review, verify 는 새 형식에서 PR 준비 보고 없이 끝나도록 정한 유형이라(lib/spec.ts 의 skipsPrReady) 그 판정은 비교하지 않는다
+  // review, verify 는 새 형식에서 PR 준비 보고 없이 끝나도록 정한 유형이라(lib/spec/spec.ts 의 skipsPrReady) 그 판정은 비교하지 않는다
   const judges = [
     ...(kind === 'work' || kind === 'pr' ? [['PR 준비 보고 없이 끝나는지', skipsPrReady] as const] : []),
     ['같은 브랜치에 후속 PR 이 남는지', specDeclaresFollowUp] as const,

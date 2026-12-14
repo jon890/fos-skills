@@ -1,4 +1,4 @@
-// contracts 절(config.json)을 읽는다. 머지 합치기 쪽(lib/contract-merge.ts)이 쓴다. 키마다의 꼴은 키 정의 표(config-keys.ts 의 CONTRACTS)가 소유하고 검사표도 그 표를 쓴다.
+// contracts 절(config.json)을 읽는다. 머지 합치기 쪽(lib/pr/contract-merge.ts)이 쓴다. 키마다의 꼴은 키 정의 표(config-keys.ts 의 CONTRACTS)가 소유하고 검사표도 그 표를 쓴다.
 
 import type { Config } from './config.ts'
 import { configError, readKeys } from './config-zone.ts'

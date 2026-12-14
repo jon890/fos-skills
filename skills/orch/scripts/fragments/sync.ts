@@ -8,7 +8,7 @@ import { expandArgs } from '../lib/args.ts'
 import { atomicWrite } from '../lib/fs.ts'
 import { git } from '../lib/git.ts'
 import { withOwnerLock } from '../lib/owner-lock.ts'
-import { fragmentError, fragmentLocation, inspectFragments, updatedText, worktreeRoot } from '../lib/shared-fragments.ts'
+import { fragmentError, fragmentLocation, inspectFragments, updatedText, worktreeRoot } from '../lib/setup/shared-fragments.ts'
 
 const USAGE = '사용법: orch fragments sync [--repo DIR] [--apply]'
 

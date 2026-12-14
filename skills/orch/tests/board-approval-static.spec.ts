@@ -37,8 +37,8 @@ test('승인 기록을 쓰는 길은 한 줄기다: applyPress → recordPress �
   const callers = (name: string) => ['skills/orch/scripts', 'skills/orch/hooks', 'extensions/work-board/bin', 'extensions/work-board/hooks']
     .flatMap(dir => sources(join(root, dir))).filter(file => !file.endsWith('/core/approvals.ts') && new RegExp(`\\b${name}\\(`).test(lines(file.slice(root.length))))
     .map(file => file.slice(root.length))
-  assert.deepEqual(callers('applyPress'), ['skills/orch/scripts/lib/approvals.ts'])
-  assert.deepEqual(callers('recordPress').filter(file => !file.endsWith('lib/approvals.ts')), ['extensions/work-board/bin/approvals.ts'])
+  assert.deepEqual(callers('applyPress'), ['skills/orch/scripts/lib/board/approvals.ts'])
+  assert.deepEqual(callers('recordPress').filter(file => !file.endsWith('lib/board/approvals.ts')), ['extensions/work-board/bin/approvals.ts'])
   const register = lines('extensions/work-board/hooks/register.js')
   assert.equal(count(register, /'press',\s*entry\.id/g), 1, "register.js 에서 press 동작을 부르는 인자를 만드는 곳은 approvalArgv 하나다")
   assert.equal(count(register, /\bapprovalArgv\(/g), 2, 'approvalArgv 는 정의 하나와 호출 하나(pressApproval)다')

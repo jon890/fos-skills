@@ -1,4 +1,4 @@
-// lib/followups.ts 의 목록 파일, 루프 확인(followupTick), 보드 반영을 임시 git 저장소로 본다. gh 와 Orca 에는 닿지 않는다.
+// lib/advance/followups.ts 의 목록 파일, 루프 확인(followupTick), 보드 반영을 임시 git 저장소로 본다. gh 와 Orca 에는 닿지 않는다.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
@@ -10,8 +10,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { markDone, upsertFollowup } from '../scripts/core/followups.ts'
 import type { Followup } from '../scripts/core/followups.ts'
-import { boardWriteSeam } from '../scripts/lib/board-file.ts'
-import { followupDone, followupsFile, followupTick, loadFollowups, updateFollowups, updateWithBoard } from '../scripts/lib/followups.ts'
+import { boardWriteSeam } from '../scripts/lib/board/board-file.ts'
+import { followupDone, followupsFile, followupTick, loadFollowups, updateFollowups, updateWithBoard } from '../scripts/lib/advance/followups.ts'
 
 delete process.env.ORCH_DIR
 
@@ -153,8 +153,8 @@ test('늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다', async (t) => {
   const log = join(dir, 'board.log')
   const started = join(dir, 'started')
   const env = { ...process.env, SLOW_LOG: log, SLOW_STARTED: started }
-  const lib = fileURLToPath(new URL('../scripts/lib/followups.ts', import.meta.url))
-  const seam = fileURLToPath(new URL('../scripts/lib/board-file.ts', import.meta.url))
+  const lib = fileURLToPath(new URL('../scripts/lib/advance/followups.ts', import.meta.url))
+  const seam = fileURLToPath(new URL('../scripts/lib/board/board-file.ts', import.meta.url))
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', WAITER(lib, seam), dir, board], { env, stdio: ['ignore', 'ignore', 'pipe'] })
   t.after(() => child.kill('SIGKILL'))
   let errors = ''

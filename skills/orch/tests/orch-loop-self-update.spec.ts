@@ -13,7 +13,7 @@ import type { TestContext } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import { alive } from '../scripts/lib/process.ts'
-import { loopStatus } from '../scripts/lib/loop.ts'
+import { loopStatus } from '../scripts/lib/coordinator/loop.ts'
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url))
 const ORCH_TESTS = join(REPO, 'skills/orch/tests')
@@ -113,7 +113,7 @@ async function scene(t: TestContext) {
     return child
   }
   const notices = (kind: string) => orca.calls().filter(c => c.argv.includes('send') && c.argv[c.argv.indexOf('--subject') + 1]?.startsWith(`${kind} `))
-  // DIGEST 로 모은 알림(lib/notice-digest.ts). 주기 전이라 아직 보내지 않은 것이다
+  // DIGEST 로 모은 알림(lib/coordinator/notice-digest.ts). 주기 전이라 아직 보내지 않은 것이다
   const digested = (run: string, kind: string): { kind: string; text: string }[] => {
     const file = join(orch, 'state/notice-digest', `${run}.json`)
     if (!existsSync(file)) return []

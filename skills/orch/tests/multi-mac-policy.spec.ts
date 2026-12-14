@@ -1,4 +1,4 @@
-// 두 맥 경계의 공용 판정(lib/multi-mac-policy.ts)을 값만으로 본다. 임시 훅의 판정 사례를 옮겼다.
+// 두 맥 경계의 공용 판정(lib/distribution/multi-mac-policy.ts)을 값만으로 본다. 임시 훅의 판정 사례를 옮겼다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -23,7 +23,7 @@ import {
   setRepoCoordinator,
   shellWords,
   type Context,
-} from '../scripts/lib/multi-mac-policy.ts'
+} from '../scripts/lib/distribution/multi-mac-policy.ts'
 import { POLICY, REPO_CONFIG } from './fixtures/multi-mac.ts'
 
 function ctx(over: Partial<Context> = {}): Context {

@@ -1,4 +1,4 @@
-// link-claude-profile.ts 와 lib/claude-profile.ts 를 임시 프로필 폴더로 본다. 실제 Orca 프로필에는 닿지 않는다.
+// link-claude-profile.ts 와 lib/accounts/claude-profile.ts 를 임시 프로필 폴더로 본다. 실제 Orca 프로필에는 닿지 않는다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { COPY_FILES, missingItems, pickSource, selectedProfile, selectedReadiness, stamp } from '../scripts/lib/claude-profile.ts'
+import { COPY_FILES, missingItems, pickSource, selectedProfile, selectedReadiness, stamp } from '../scripts/lib/accounts/claude-profile.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/worker/link-claude-profile.ts', import.meta.url))
 

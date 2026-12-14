@@ -1,8 +1,8 @@
 // 차례 선택, 보류와 앞지르기.
 
-import { claimFile, releaseByToken } from '../../lib/pr-claim.ts'
+import { claimFile, releaseByToken } from '../../lib/queue/pr-claim.ts'
 import { ConfigError } from '../../lib/config.ts'
-import { TURN_PHASES } from '../../lib/queue-turn.ts'
+import { TURN_PHASES } from '../../lib/queue/queue-turn.ts'
 import { notifyConflict, tellHeld } from './finish.ts'
 import { joinable, pendingJoins, refuseJoin, settleJoin } from './join.ts'
 import { processPr } from './merge.ts'

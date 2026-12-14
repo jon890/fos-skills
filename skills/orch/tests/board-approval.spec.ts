@@ -8,9 +8,9 @@ import { test } from 'node:test'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import type { ApprovalFile } from '../scripts/core/approvals.ts'
-import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from '../scripts/lib/folder-retention.ts'
-import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying } from '../scripts/lib/approvals.ts'
-import type { SelfCheck } from '../scripts/lib/approvals.ts'
+import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from '../scripts/lib/cleanup/folder-retention.ts'
+import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying } from '../scripts/lib/board/approvals.ts'
+import type { SelfCheck } from '../scripts/lib/board/approvals.ts'
 const script = fileURLToPath(new URL('../scripts/board/board-approval.ts', import.meta.url))
 const cli = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
 const generator = fileURLToPath(new URL('../../../export-only-skills/content-preview/scripts/github-preview/generate.ts', import.meta.url))

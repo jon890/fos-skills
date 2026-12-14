@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fakeBin } from '../../../modules/testkit/fake-bin.ts'
-import { recordLaunch } from '../scripts/lib/launched.ts'
+import { recordLaunch } from '../scripts/lib/launch/launched.ts'
 import { calls, exists, fx, gone, has, lacks, runSweep, squashMerge, worktree } from './fixtures/cleanup-sweep.ts'
 
 function launch(name: string, directory: string): void {

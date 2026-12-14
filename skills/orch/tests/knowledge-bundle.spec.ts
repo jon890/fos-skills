@@ -1,4 +1,4 @@
-// 지식 후보의 아침 묶음 단계(lib/knowledge.ts 의 bundleStep)와 할 일 판정(lib/knowledge-due.ts 의 bundleDue), 오래된 쪽 고침 후보를 본다(스펙 REQ6~REQ8, REQ11).
+// 지식 후보의 아침 묶음 단계(lib/records/knowledge.ts 의 bundleStep)와 할 일 판정(lib/records/knowledge-due.ts 의 bundleDue), 오래된 쪽 고침 후보를 본다(스펙 REQ6~REQ8, REQ11).
 // 임시 git 저장소의 .orch 를 쓰고, 겹침 검색은 가짜 맥락 폴더와 TSV 를 내는 가짜 검색 스크립트나 가짜 검색 함수로 돈다. 실제 맥락 저장소는 읽지 않는다.
 
 import assert from 'node:assert/strict'
@@ -8,9 +8,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { applyAdd, latest } from '../scripts/core/approvals.ts'
-import { readApprovals, updateApprovals } from '../scripts/lib/approvals.ts'
-import { addCandidate, bundleStep, type BundleDeps, setStatus } from '../scripts/lib/knowledge.ts'
-import { bundleDue, readKnowledgeState } from '../scripts/lib/knowledge-due.ts'
+import { readApprovals, updateApprovals } from '../scripts/lib/board/approvals.ts'
+import { addCandidate, bundleStep, type BundleDeps, setStatus } from '../scripts/lib/records/knowledge.ts'
+import { bundleDue, readKnowledgeState } from '../scripts/lib/records/knowledge-due.ts'
 
 const NOW = new Date('2026-12-12T01:00:00Z') // 한국 시간 10:00, 묶음 날짜 2026-12-12
 let sandbox: string

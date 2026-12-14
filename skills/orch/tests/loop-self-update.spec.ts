@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
-import { writeTurn } from '../scripts/lib/queue-turn.ts'
+import { writeTurn } from '../scripts/lib/queue/queue-turn.ts'
 import { busyReason, decide, heirEntry, newSelfUpdate, observe, STALE_WAIT_MAX_MS, updatedText, failedText } from '../scripts/loop/self-update.ts'
 
 test('다시 뜰 때의 판정은 실패 기억, 설정 오류, 기다림 상한, 바쁜 이유 순서다', () => {

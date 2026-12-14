@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { git } from '../../../modules/testkit/git.ts'
-import { sshCommandFor } from '../scripts/lib/ssh-agent.ts'
+import { sshCommandFor } from '../scripts/lib/launch/ssh-agent.ts'
 import { tmp, repo, pidAlive, orca, alive, legacyRun, orchFile, write, config, loop, jsonl, loopState, fakeLoop, useLoopHarness } from './fixtures/orch-loop-harness.ts'
 
 useLoopHarness()

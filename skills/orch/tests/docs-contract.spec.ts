@@ -1,6 +1,6 @@
 // 문서의 표·목록이 코드의 원본과 같은지 본다.
 //   - waiting.md 종료 코드 7 의 LOOP-EVENT kind 목록과 코드가 알림 파일에 쓰는 kind
-//   - gh-call-budget.md 「공유 캐시」 TTL 표와 lib/gh-budget.ts 의 기본 TTL
+//   - gh-call-budget.md 「공유 캐시」 TTL 표와 lib/github/gh-budget.ts 의 기본 TTL
 // 문서만 고치거나 코드만 고치면 코디네이터가 모르는 알림이 오거나 문서와 다른 시간 동안 캐시가 남는다.
 
 import assert from 'node:assert/strict'
@@ -8,8 +8,8 @@ import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { readTtl } from '../scripts/lib/gh-budget.ts'
-import { openPrSnapshotArgs } from '../scripts/lib/gh-open-prs.ts'
+import { readTtl } from '../scripts/lib/github/gh-budget.ts'
+import { openPrSnapshotArgs } from '../scripts/lib/github/gh-open-prs.ts'
 import { COMMANDS } from '../scripts/lib/commands.ts'
 import { ADVANCE_REASONS } from '../scripts/core/auto-advance.ts'
 

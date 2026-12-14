@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { FOLLOW_UP_TURN, withFollowUpTurn } from '../scripts/core/follow-up-turn.ts'
-import { declinedAnswer } from '../scripts/lib/merge-readiness.ts'
+import { declinedAnswer } from '../scripts/lib/pr/merge-readiness.ts'
 
 const run = 'run_decision'
 const question = 'msg_question'

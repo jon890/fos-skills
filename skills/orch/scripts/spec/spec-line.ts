@@ -5,7 +5,7 @@
 // 공용 판독 결과의 허락을 첫 지시 줄에 붙인다. 새 형식은 permissions 에서, 기존 형식은 허락 줄에서 읽는다.
 //
 // 기존 형식에는 이렇게 적는다. 같은 줄의 `허락:` 뒤가 붙는 문구다. 여러 줄이면 차례로 붙인다.
-// 목록 기호와 굵은 글씨(`- **허락:** ...`)도 같은 줄로 본다. 줄 판정은 lib/spec.ts 의 permissionsOf 가 소유한다.
+// 목록 기호와 굵은 글씨(`- **허락:** ...`)도 같은 줄로 본다. 줄 판정은 lib/spec/spec.ts 의 permissionsOf 가 소유한다.
 //
 //     허락: push 와 draft PR 생성(base main)은 사용자가 허락했다.
 //
@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { real } from '../lib/fs.ts'
-import { specInstruction } from '../lib/spec.ts'
+import { specInstruction } from '../lib/spec/spec.ts'
 
 const USAGE = '사용법: spec-line.ts SPEC_FILE [--require-permission]'
 

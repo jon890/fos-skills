@@ -1,4 +1,4 @@
-// 머신 설정(lib/machine-config.ts 의 파일)의 검사표. 저장소 설정(core/config.ts)과 달리 이 맥 하나의 값만 둔다.
+// 머신 설정(lib/machine/machine-config.ts 의 파일)의 검사표. 저장소 설정(core/config.ts)과 달리 이 맥 하나의 값만 둔다.
 // 원본 표는 docs/data-schema.md 「머신 설정」 이다.
 //
 //   capacity.slot_max    맥 공용 검사 대기열의 안전 상한(양의 안전한 정수, 기본 DEFAULT_SLOT_MAX)
@@ -45,7 +45,7 @@ export function machineProblems(raw: unknown): string[] {
   return pair ? [...found, pair] : found
 }
 
-// 값 하나하나의 문제만 모은다. 읽는 쪽(lib/machine-config.ts 의 loadMachineConfig)이 쓴다.
+// 값 하나하나의 문제만 모은다. 읽는 쪽(lib/machine/machine-config.ts 의 loadMachineConfig)이 쓴다.
 // 짝 규칙은 CPU 기준을 읽는 쪽만 보고 기본값으로 돌아가게 한다. 상한 설정까지 못 읽게 만들지 않으려는 것이다
 export function machineValueProblems(raw: unknown): string[] {
   if (!isObject(raw)) return ['(최상위): 객체여야 한다']

@@ -1,4 +1,4 @@
-// lib/tell-worker.ts 를 임시 git 저장소의 워크트리와 가짜 orca 로 본다. worker 에게 보내는 일은 진짜 sendToWorker 가 하고, 그 Orca 호출은 send-orca-fake 가 받는다. Orca 에는 닿지 않는다.
+// lib/pr/tell-worker.ts 를 임시 git 저장소의 워크트리와 가짜 orca 로 본다. worker 에게 보내는 일은 진짜 sendToWorker 가 하고, 그 Orca 호출은 send-orca-fake 가 받는다. Orca 에는 닿지 않는다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { tellBranchWorker } from '../scripts/lib/tell-worker.ts'
+import { tellBranchWorker } from '../scripts/lib/pr/tell-worker.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 import { bodyOf, sendOrca } from './send-orca-fake.ts'
 import type { SendOrca } from './send-orca-fake.ts'

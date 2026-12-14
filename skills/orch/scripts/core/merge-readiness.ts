@@ -1,5 +1,5 @@
 // 「머지해도 되나」 의 조건 표와 판단(설계 docs/features/merge-readiness/technical-design.md, ADR-037).
-// 머지 전 검사(orch queue gate), 머지 큐, 루프 자동 머지는 lib/merge-readiness.ts 의 checkReadiness 로 이 판단을 부르고 범위(light, full)만 고른다.
+// 머지 전 검사(orch queue gate), 머지 큐, 루프 자동 머지는 lib/pr/merge-readiness.ts 의 checkReadiness 로 이 판단을 부르고 범위(light, full)만 고른다.
 // 루프만 보는 조건(이미 건 HEAD, 리뷰 설정 없음)은 ask.auto 가 있을 때만 켜진다.
 // 조건을 더하거나 빼거나 순서를 바꾸는 일은 아래 CONDITIONS 표에서만 한다. 값은 읽지 않는다(ADR-028). 값을 읽는 일은 lib 가 한다.
 //
@@ -95,7 +95,7 @@ export type ReadinessAsk = {
   scope: 'light' | 'full'
   requireQuotaConfirmation?: boolean
   // 루프가 사람 지시 없이 머지를 걸 때만 준다. attempted 는 이 HEAD 로 이미 걸었는지다.
-  // updateLimited 는 머지 큐가 before-merge 의 base 합치기 요청 한도로 이 HEAD 를 보류했는지다(lib/hook-update-limit.ts)
+  // updateLimited 는 머지 큐가 before-merge 의 base 합치기 요청 한도로 이 HEAD 를 보류했는지다(lib/queue/hook-update-limit.ts)
   auto?: { attempted: boolean; updateLimited?: boolean }
   only?: ConditionKind[]
   skip?: ConditionKind[]
@@ -157,7 +157,7 @@ function migrationsOf(paths: string[], dirs: Record<string, string[]>): Migratio
 }
 
 // 자동 리뷰 체크가 리뷰 계정의 사용 한도로 실패했다고 보는 문구. 이 목록 하나로만 판정한다.
-// 체크 실행의 요약이나 로그에 대소문자를 가리지 않고 들었는지 본다(reviewQuotaHit). 읽는 일은 lib/merge-readiness.ts 의 readReviewQuota 가 한다.
+// 체크 실행의 요약이나 로그에 대소문자를 가리지 않고 들었는지 본다(reviewQuotaHit). 읽는 일은 lib/pr/merge-readiness.ts 의 readReviewQuota 가 한다.
 // 「hit your ... limit」 은 한도 이름(weekly, 5-hour 같은 낱말 하나)이 사이에 끼는 꼴까지 정규식으로 잡는다.
 // 실제 로그 「You've hit your weekly limit · resets 6am」 이 앞의 고정 문구와 맞지 않았다
 export const REVIEW_QUOTA_PHRASES: readonly (string | RegExp)[] = [
@@ -195,7 +195,7 @@ export function reviewQuotaNote(check: string): string {
 }
 
 // 한도인지 볼 리뷰 체크인가. 설정한 커밋 상태 이름과 그 상태를 쓰는 <이름>-run job 을 본다.
-// 없으면 이름에 review 가 든 체크로 본다(orch init 이 리뷰 워크플로를 알아보는 기준과 같다, lib/init-evidence.ts).
+// 없으면 이름에 review 가 든 체크로 본다(orch init 이 리뷰 워크플로를 알아보는 기준과 같다, lib/setup/init-evidence.ts).
 // 설정 없이도 리뷰 체크의 한도 실패를 고칠 실패로 알리지 않으려는 것이다. 한도 문구가 없는 실패는 그대로 실패다
 export function reviewCheckName(name: string, configured: readonly string[]): boolean {
   return configured.length > 0 ? configured.some((check) => name === check || name === `${check}-run`) : /review/iu.test(name)
@@ -572,7 +572,7 @@ function boardId(item: BoardItem): string {
   return typeof item.id === 'string' ? item.id : JSON.stringify(item.id)
 }
 
-// 그 PR 의 보드 항목. 규칙은 lib/board.ts 의 findBoardItems 머리 주석이 설명한다. 이미 읽은 항목 목록을 받는다
+// 그 PR 의 보드 항목. 규칙은 lib/board/board.ts 의 findBoardItems 머리 주석이 설명한다. 이미 읽은 항목 목록을 받는다
 export function matchBoardItems(all: readonly BoardItem[], pr: string, branch: string, worktree: string | null): BoardMatch | null {
   const items = all.filter((i) => typeof i === 'object' && i !== null && !Array.isArray(i) && Boolean(i.id))
   // pr 칸에 들었거나 구현·후속 줄의 pr 이 그 PR 인 항목(리뷰·검증 줄의 pr 은 대상 PR 이라 보지 않는다). 줄만 저장된 부분 실패 뒤 다시 돌려도 찾는다

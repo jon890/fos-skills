@@ -1,7 +1,7 @@
 // 지식 후보(<orch 루트>/knowledge/<id>.md)를 적고, 고르고, 상태를 바꾼다.
 //
-// 파일 꼴과 판정은 core/knowledge.ts, 폴더와 잠금은 lib/knowledge.ts, 적는 기준과 상태의 뜻은 references/knowledge-candidates.md 가 소유한다.
-// 근거는 docs/features/knowledge-candidates/design.md 의 「명령」 이다. 묶음과 보내기, 회신 읽기도 lib/knowledge.ts 가 한다.
+// 파일 꼴과 판정은 core/knowledge.ts, 폴더와 잠금은 lib/records/knowledge.ts, 적는 기준과 상태의 뜻은 references/knowledge-candidates.md 가 소유한다.
+// 근거는 docs/features/knowledge-candidates/design.md 의 「명령」 이다. 묶음과 보내기, 회신 읽기도 lib/records/knowledge.ts 가 한다.
 //
 // 사용법:
 //     knowledge-candidates.ts add --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로 | --fix 쪽 경로] [--repo DIR]
@@ -49,8 +49,8 @@ import { parseArgs } from 'node:util'
 import { findSecret } from '../core/knowledge-secrets.ts'
 import { textProblem } from '../core/knowledge.ts'
 import { expandArgs } from '../lib/args.ts'
-import { addCandidate, bundleStep, configuredLayers, isOpen, knowledgeDir, scan, sendBundle, setStatus, writerOf } from '../lib/knowledge.ts'
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { addCandidate, bundleStep, configuredLayers, isOpen, knowledgeDir, scan, sendBundle, setStatus, writerOf } from '../lib/records/knowledge.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 
 const USAGE = [
   '사용법: orch knowledge add --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로 | --fix 쪽 경로] [--repo DIR]',

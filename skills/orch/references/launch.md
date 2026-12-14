@@ -171,7 +171,7 @@ verify, docs 검토는 worker 가 하위 에이전트 없이 직접 한다(공�
 
 `launch-worker` 는 worker 를 띄우기 전에 그 워크트리에만 걸리는 git 훅을 건다. 에이전트 종류와 대상 저장소를 보지 않는다.
 worker 가 금지어가 든 `.md` 를 커밋하면 git 이 발견 줄과 권장 표현을 보이고 커밋을 거절한다. 판정하는 것은 이번 커밋에서 더한 줄뿐이고, 경고는 보여 주기만 한다.
-저장소가 원래 쓰던 git 훅은 그대로 불린다. 훅 폴더의 구성과 걸지 않는 경우는 `scripts/lib/commit-check.ts` 머리 주석이, 선택 이유는 저장소의 `docs/adr/036-worker-commit-korean-check.md` 가 소유한다.
+저장소가 원래 쓰던 git 훅은 그대로 불린다. 훅 폴더의 구성과 걸지 않는 경우는 `scripts/lib/launch/commit-check.ts` 머리 주석이, 선택 이유는 저장소의 `docs/adr/036-worker-commit-korean-check.md` 가 소유한다.
 
 - `COMMIT-CHECK-SKIP <이유>` 나 `COMMIT-CHECK-FAIL <이유>` 가 나오면 그 worker 의 커밋은 검사받지 않는다. worker 는 그대로 뜬다. 이유를 보고 조치한 뒤 `--worktree` 로 다시 띄우면 걸린다. 주 checkout 이나 원격 환경에 띄운 worker 는 늘 건너뛴다.
 - 이미 떠 있는 worker 의 워크트리에는 걸리지 않는다. 다시 띄울 때 걸린다. 그때 검사기 사본도 새로 만든다.
@@ -218,7 +218,7 @@ terminal_title = ["app-name", "run-state", "project-name"]
 orch worker link-profile "$PROFILE_ID"
 ```
 
-무엇을 링크하고 복사하는지, 세션 상태와 로그인 정보를 옮기지 않는 이유, 백업 이름은 `scripts/lib/claude-profile.ts` 머리 주석이 소유한다.
+무엇을 링크하고 복사하는지, 세션 상태와 로그인 정보를 옮기지 않는 이유, 백업 이름은 `scripts/lib/accounts/claude-profile.ts` 머리 주석이 소유한다.
 목록이 맞으면 같은 명령에 `--apply` 를 붙여 돌리고, 그 계정의 Claude 세션을 다시 시작한다.
 
 ## Grok worker 의 지침
@@ -236,7 +236,7 @@ codex 의 hook 신뢰는 Codex 홈마다 따로 저장되고, 어떤 플러그�
 사람 손 없이 신뢰를 유지한다(사용자 결정 2026-12-03). `launch-worker` 는 codex 를 고르기 전에, `orch doctor` 는 늘 신뢰를 맞춘다.
 설치된 플러그인의 hook 과 그 홈 `hooks.json` 의 hook 만 신뢰로 기록하고 `HOOK-TRUSTED` 줄로 알린다.
 저장소 안 `.codex/hooks.json` 같은 다른 출처는 기록하지 않고 `HOOK-KEPT` 줄에 이유를 적는다.
-대상 홈, 백업과 잠금, 줄 형식은 `scripts/lib/codex-hook-trust.ts` 머리 주석이 소유한다.
+대상 홈, 백업과 잠금, 줄 형식은 `scripts/lib/accounts/codex-hook-trust.ts` 머리 주석이 소유한다.
 기록하지 않고 무엇이 바뀔지만 보려면 다음 명령을 쓴다.
 
 ```bash
@@ -289,7 +289,7 @@ orch worker adopt --apply "$TERMINAL"
 목록의 `SESSION <터미널> <화면 상태> <브랜치> specs=<지시서 후보>` 줄에서 지시서 후보를 확인한다(세션의 전체 기록은 `--full`). 후보가 없거나 여럿이면 `--spec` 으로 해당 브랜치의 지시서를 고른다. 사람의 셸과 작업·권한·초안 대기 화면은 자동으로 이어 붙이지 않는다. 원래 허락 범위와 막힌 결정을 먼저 확인한다.
 기본 실행은 다시 띄울 worker 도 낸다. 명령은 안내만 하고 부르지 않는다.
 
-- `LIMITED <터미널>`: 살아 있는 dispatch 인데 화면이 사용 한도 안내에서 멈췄다(문구는 `scripts/lib/sessions.ts` 의 `LIMIT_LINE` 이 소유한다). 계정을 바꾼 뒤 이전 계정의 worker 가 이렇게 남는다. heartbeat 는 계속 와 대기로는 알 수 없다. 아래 줄의 `orch worker resume` 을 부른다(아래 「한도나 재부팅으로 멈춘 worker 이어 가기」)
+- `LIMITED <터미널>`: 살아 있는 dispatch 인데 화면이 사용 한도 안내에서 멈췄다(문구는 `scripts/lib/worker/sessions.ts` 의 `LIMIT_LINE` 이 소유한다). 계정을 바꾼 뒤 이전 계정의 worker 가 이렇게 남는다. heartbeat 는 계속 와 대기로는 알 수 없다. 아래 줄의 `orch worker resume` 을 부른다(아래 「한도나 재부팅으로 멈춘 worker 이어 가기」)
 - `RESTART`: Task 가 `ready` 인데 가장 최근 dispatch 가 `failed` 이고 그 터미널이 열려 있지 않다. 아래 줄의 `orch worker resume` 을 부른다
 
 명령이 `ADOPT-MANUAL` 을 내면 CLI 에 재연결 기능이 없는 것이다. 출력된 임시 이어받기 지시서를 검토하고, 사용자가 교체를 고른 뒤 같은 워크트리에 새 worker 를 띄운다. `ADOPT-ERROR` 면 잔여 자원과 실패 단계를 확인하고 자동으로 다시 띄우지 않는다.
@@ -333,7 +333,7 @@ orch worker resume --dispatch "$DISPATCH_ID"
 
 기기가 재시작되어 worker 터미널이 사라지면 `worker-show` 가 `[abandoned] stage=terminal_missing` 으로 보인다.
 상주 루프는 이때 WORKER-LOST 메시지를 Run 에 보낸다.
-그 워크트리를 작업 폴더로 둔 부모 없는 프로세스(끊긴 에이전트가 남긴 테스트, dev 서버)가 있으면 메시지에 PID, 명령줄, `kill <pid>` 가 붙는다. 루프는 끄지 않는다. 다시 띄우기 전에 그 PID 로 끈다(`lib/orphans.ts`).
+그 워크트리를 작업 폴더로 둔 부모 없는 프로세스(끊긴 에이전트가 남긴 테스트, dev 서버)가 있으면 메시지에 PID, 명령줄, `kill <pid>` 가 붙는다. 루프는 끄지 않는다. 다시 띄우기 전에 그 PID 로 끈다(`lib/cleanup/orphans.ts`).
 같은 dispatch 는 다음 대기에서 다시 알리지 않으므로 이 줄을 받은 자리에서 처리한다.
 다시 띄우지 않기로 했으면 task 를 `task-update --status failed --result cancelled` 로 취소해 기록을 남긴다.
 `$DISPATCH_ID` 는 그 줄의 dispatch, `$TASK_ID` 는 `worker-show` 의 `dispatch.taskId`, `$WORKTREE` 는 처음 띄운 워크트리 경로다.

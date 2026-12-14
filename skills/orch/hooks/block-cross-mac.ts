@@ -1,4 +1,4 @@
-// PreToolUse(Bash) hook: 두 맥 경계를 넘는 orca 호출을 막는다. 판정은 scripts/lib/multi-mac-policy.ts 가 소유한다.
+// PreToolUse(Bash) hook: 두 맥 경계를 넘는 orca 호출을 막는다. 판정은 scripts/lib/distribution/multi-mac-policy.ts 가 소유한다.
 //
 // 명령 글자 전체가 아니라 실제로 실행되는 호출만 본다. heredoc 본문, 따옴표 안 글자, 주석에 상대 맥 이름이 있어도
 // 그것이 orca 의 원격 지정 인자나 ssh 같은 원격 셸의 인자가 아니면 막지 않는다(임시 훅이 문서 쓰기를 막던 문제).
@@ -7,7 +7,7 @@
 // 판정 중 예외는 거부로 바꾼다. hook 이 죽으면 Claude Code 는 막지 않고 명령을 실행한다.
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 
-import { judgeShell } from '../scripts/lib/multi-mac-policy.ts'
+import { judgeShell } from '../scripts/lib/distribution/multi-mac-policy.ts'
 import { hookInvocation } from './shell-text.ts'
 
 function decide(command: string, cwd: string): string | null {

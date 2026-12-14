@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { claudeProjectDir, writeRequest } from '../scripts/lib/resume.ts'
-import type { ResumeRequest } from '../scripts/lib/resume.ts'
+import { claudeProjectDir, writeRequest } from '../scripts/lib/launch/resume.ts'
+import type { ResumeRequest } from '../scripts/lib/launch/resume.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/worker/resume-exec.ts', import.meta.url))
 let root: string, worktree: string, dir: string, view: string

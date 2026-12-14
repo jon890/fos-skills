@@ -24,7 +24,7 @@
 // 지시서에서 읽는 줄:
 //     담당: `src/a/**`, `docs/a.md`     그 worker 가 고치는 경로. glob 을 쓴다. 여러 줄이어도 된다
 //     예외: ...                          그 줄은 금지 문구와 존재 확인에서 뺀다
-//     worker 선택: ...                   고른 에이전트, 모델, effort 와 행, 고른 이유. 형식은 lib/spec.ts 의 selectionsOf 가 소유한다
+//     worker 선택: ...                   고른 에이전트, 모델, effort 와 행, 고른 이유. 형식은 lib/spec/spec.ts 의 selectionsOf 가 소유한다
 //     ## 할 일 아래 첫 줄                 기능 루프를 쓰는지. 아래 「루프」 의 세 꼴 가운데 하나다
 //
 // 오버레이의 `## spec-lint` 절에서 읽는 줄 (저장소 값은 여기에만 둔다):
@@ -52,11 +52,11 @@
 //                                                  괄호 앞 띄어쓰기는 받는다
 //                   `루프를 쓴다(스펙: 새로 쓴다)` 스펙 파일을 보지 않는다. 그 worker 는 spec 단계부터 하고 확인 전에는 plan 과 구현을 하지 않는다
 //                   `루프 없이: <이유>`           이유가 비면 막는다. 이유가 타당한지는 보지 않는다(코디네이터가 feature-loop 기준표로 정한다)
-//                 `리뷰 PR:` 줄(lib/review.ts 의 reviewPrOfSpec)이나 머리의 `중간 과정:` 줄(lib/spec.ts 의 interimOf)이 있는 지시서와
+//                 `리뷰 PR:` 줄(lib/review/review.ts 의 reviewPrOfSpec)이나 머리의 `중간 과정:` 줄(lib/spec/spec.ts 의 interimOf)이 있는 지시서와
 //                 --active 지시서는 보지 않는다. 기능 구현이 아니거나 이미 떠 있다.
 //                 확인받은 스펙 없이 기능 구현 worker 를 띄우는 일을 막는다. 지침만으로는 바쁠 때 건너뛰었다
 //     단계        루프를 쓰는 지시서의 기능 단계(프론트매터 loop.stages, 줄 형식 `기능 단계:`)가 core/feature-stages.ts 의 순서로 읽히지 않는다.
-//                 plan 처럼 PR 없이 끝나는 단계(PRLESS_STAGES)만 맡는 지시서가 PR 을 연다고 정해도(lib/completion.ts 의 prDecisionOf 가 'pr') 막는다.
+//                 plan 처럼 PR 없이 끝나는 단계(PRLESS_STAGES)만 맡는 지시서가 PR 을 연다고 정해도(lib/spec/completion.ts 의 prDecisionOf 가 'pr') 막는다.
 //                 보드는 그 worker 의 PR 머지를 기다려 단계를 끝내는데 머지할 PR 이 없어 단계가 남는다. 루프 발견과 같은 지시서만 본다
 //     경로        본문(코드 블록 밖) 백틱 안의 경로가 없다. 확장자가 있는 상대 경로는 저장소에서 본다. 파일 이름만 적었으면 어느 폴더에든 있으면 된다.
 //                 절대경로와 홈 경로(`~/…`)는 아래 공통 지시서 몫과 같은 낱말 규칙으로 디스크에서 본다. worker 반환 자리(from-workers/, handoff/)는 「인계」 몫이라 뺀다.
@@ -80,7 +80,7 @@
 //     공통 참조   개별 지시서 머리(첫 `## ` 절 전, 코드 블록 밖)가 공통 지시서(spec-common.md)를 절대경로나 홈 경로가 아닌 꼴로 가리킨다.
 //                 .orch/ 는 git 이 무시해 새 워크트리에 없어 worker 가 공통 규칙을 읽지 못했다(PR #732). launch-worker 의 복사가
 //                 `/` 가 든 상대 경로는 풀지만 지시서를 직접 읽는 경우가 있어 절대 경로를 안내한다. 경고이고 종료 코드에 넣지 않는다
-//     원격        `허락:` 줄이 ssh, 원격 조회(머신 이름을 쓴 조회 포함)를 허락하는데 `worker 선택:` 의 에이전트가 codex 다(lib/spec.ts 의 remoteWithCodex).
+//     원격        `허락:` 줄이 ssh, 원격 조회(머신 이름을 쓴 조회 포함)를 허락하는데 `worker 선택:` 의 에이전트가 codex 다(lib/spec/spec.ts 의 remoteWithCodex).
 //                 Codex worker 는 ssh 가 권한 거부로 막혀 코디네이터가 대신 조회해야 했다. claude 로 고르라고 알린다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 막을 발견이며 launch-worker 의 --lint-ack 으로 넘기지 못한다
 //     추천        고른 후보(에이전트, 모델, effort)가 그 행의 1등(한도가 남은 가장 높은 후보)이 아니다(smart-routing 스펙 REQ19, DECISION29).
@@ -90,7 +90,7 @@
 //                 같은 행의 지시서 여럿은 1등을 한 번만 계산한다.
 //                 1등과 이유 칸을 채우라고 알린다. 이유는 띄우기 이력과 실측 기록에 남는다(REQ20). --active 지시서는 보지 않는다.
 //                 경고이고 종료 코드에 넣지 않는다. 띄우기는 막지 않는다
-//     Grok        `worker 선택:` 의 에이전트가 grok 인데 코드 블록 밖 본문에 결제나 잠금 낱말이 있다(lib/selection.ts 의 riskyGrokChoice).
+//     Grok        `worker 선택:` 의 에이전트가 grok 인데 코드 블록 밖 본문에 결제나 잠금 낱말이 있다(lib/spec/selection.ts 의 riskyGrokChoice).
 //                 결제 경로 작은 수정에서 Grok 이 잠금 순서 교착을 놓쳤다(worker-model-choice 스펙 REQ5). 첫 낱말의 줄에 한 줄만 낸다.
 //                 --active 로만 넘긴 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다. 띄우기는 막지 않는다
 //     공통        지시서 폴더의 spec-common.md 에 틀(skills/orch/templates/spec-common.md)의 `<!-- orch-rule: <이름> -->` 표지가 빠졌거나,
@@ -131,11 +131,11 @@
 //     자료        `.orch/data/<x>` 나 `$(orch paths root)/data/<x>` 의 x 가 지시서의 `보드 항목 id` 가 아니다. data 는 보드 항목을
 //                 지우면 함께 정리하므로 이름이 보드 id 여야 한다. 보드 항목 id 가 없는 지시서는 보지 않는다. 오류다
 //     제목        `# ` 제목 줄도 `보드 항목 id:` 줄도 없다. 보드 항목 제목이 업무 연결 줄, `## 목표` 첫 문장, 워크트리 이름으로 밀려나
-//                 보드에 업무 목적이 보이지 않을 수 있다(lib/board.ts 의 specTitle). 경고이고 종료 코드에 넣지 않는다
-//     보드        `보드 항목 id:` 줄에 id 뒤 설명이 붙었다. id 는 백틱 안의 글이나 공백 앞 첫 토큰으로만 읽는다(lib/spec.ts 의 boardIdOf).
+//                 보드에 업무 목적이 보이지 않을 수 있다(lib/board/board.ts 의 specTitle). 경고이고 종료 코드에 넣지 않는다
+//     보드        `보드 항목 id:` 줄에 id 뒤 설명이 붙었다. id 는 백틱 안의 글이나 공백 앞 첫 토큰으로만 읽는다(lib/spec/spec.ts 의 boardIdOf).
 //                 설명이 붙은 id 가 보드에 없으면 launch-worker 가 항목을 만들지 않는다. 설명은 다른 줄에 둔다. 경고이고 종료 코드에 넣지 않는다
 //                 `보드 항목: 새로` 와 `보드 항목 id:` 를 함께 쓰면 새로 만들지 붙일지가 갈려 오류다.
-//                 보드 파일이 있는 저장소에서는 붙일 항목도 본다(core/board-find.ts 의 findBoardItem, 질의는 lib/board.ts 의 boardQuery).
+//                 보드 파일이 있는 저장소에서는 붙일 항목도 본다(core/board-find.ts 의 findBoardItem, 질의는 lib/board/board.ts 의 boardQuery).
 //                 머리에 `보드 항목 id:` 도 `보드 항목 없음: <이유>` 도 `보드 항목: 새로` 도 없는데 붙일 항목이 없거나 둘 이상이면 오류다.
 //                 찾지 못했다는 오류에는 제목이나 브랜치의 낱말이 겹치는 열린 항목을 최대 세 개(id 와 제목) 붙인다(core/board-find.ts 의 similarItems).
 //                 「보드」 오류는 launch-worker 의 --lint-ack 으로 넘기지 못한다. 넘기면 워크트리 이름으로 따로 항목이 생기기 때문이다.
@@ -158,7 +158,7 @@
 //                 그 지시서는 PR 을 여는 일인데 빈 permissions 를 PR 없는 일로 읽어 경고하던 오탐이다. 빠진 허락은 「허락」 발견이 막는다.
 //                 경고이고 종료 코드에 넣지 않는다
 //     완료 시점   완료 기준(코드 블록 밖)이 PR 을 연다고 적었는데 MERGED 나 머지 확인 문장이 없고, 사람이 머지한다는 표시
-//                 (프론트매터 `merge.by: human`, 줄 형식 `머지는 사람이 한다`, lib/spec.ts 의 assignsMergeToHuman)도 없다.
+//                 (프론트매터 `merge.by: human`, 줄 형식 `머지는 사람이 한다`, lib/spec/spec.ts 의 assignsMergeToHuman)도 없다.
 //                 dispatch 머리말은 CI 나 리뷰를 기다리면 바로 worker_done 을 보내라 하고 공통 지시서는 MERGED 뒤에 보내라 해서
 //                 worker 가 PR 을 열자마자 완료를 보내 작업을 다시 맡겨야 했다(후보 worker-completion-gate).
 //                 --active 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다
@@ -166,7 +166,7 @@
 //                 완료 판정이 준비됨 status 를 기다려 PR 없는 운영 worker 의 완료를 DONE-SUSPECT 로 알렸다. 경고이고 종료 코드에 넣지 않는다
 //     머지 보류   머지 조건 문장이 있는데 `머지 보류:` 줄이 없다. 완료 담당 문장과 코드 블록은 제외한다. 경고이고 종료 코드에 넣지 않는다
 //     전환        검사 대상이 줄 형식 지시서다. 경고이고 종료 코드에 넣지 않는다. 저장소 설정 worker.require_frontmatter 가 true 이고
-//                 --active 로 받지 않았고 이 지시서로 띄운 기록(lib/launched.ts, 지금 파일이 생긴 뒤의 lib/launch-history.ts 행)도 없으면 오류다.
+//                 --active 로 받지 않았고 이 지시서로 띄운 기록(lib/launch/launched.ts, 지금 파일이 생긴 뒤의 lib/launch/launch-history.ts 행)도 없으면 오류다.
 //                 기록을 읽지 못하면 막지 않고 경고한다.
 //                 오류는 `orch spec migrate` 를 안내하고, launch-worker 의 --lint-ack 으로 넘기지 못한다(docs/features/spec-frontmatter/spec.md 의 REQ5)
 //     오버레이    (--check-overlay) 오버레이의 백틱 값과 config.json 의 문자열 값에서 읽은 상대 경로가 origin/<base> 에 없다.
@@ -191,13 +191,13 @@
 // 「추천」 의 1등 조회는 recommend 인자로 받는다. liveRecommend 는 orch routing recommend 를 시간 제한 안에서 부르고,
 // fixedRecommend 는 정해 둔 값(--recommended, launch-worker 가 미리 계산한 1등, 테스트)을 돌려준다.
 
-import { confirmProblem, splitLines } from '../lib/spec-confirm.ts'
+import { confirmProblem, splitLines } from '../lib/spec/spec-confirm.ts'
 import { duplicateRuleHeads } from './sync-common.ts'
-import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, sameBody, type RuleBody } from '../lib/common-rules.ts'
-import { specHold } from '../lib/auto-merge.ts'
+import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, sameBody, type RuleBody } from '../lib/spec/common-rules.ts'
+import { specHold } from '../lib/pr/auto-merge.ts'
 import { featureStageLineHead, featureStageText, ORDER, parseFeatureStagesWithError, prlessStages } from '../core/feature-stages.ts'
-import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, taskFirstLine } from '../lib/spec.ts'
-import { readSpecFrontmatter, specOutputPaths, type FrontmatterRead } from '../lib/spec-frontmatter.ts'
+import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, taskFirstLine } from '../lib/spec/spec.ts'
+import { readSpecFrontmatter, specOutputPaths, type FrontmatterRead } from '../lib/spec/spec-frontmatter.ts'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, normalize } from 'node:path'
@@ -207,28 +207,28 @@ import { expandArgs } from '../lib/args.ts'
 import { isFile, realPath } from '../lib/fs.ts'
 import { readKeys } from '../core/config-zone.ts'
 import { loadConfig } from '../lib/config.ts'
-import { allLaunches } from '../lib/launched.ts'
-import { launchHistory } from '../lib/launch-history.ts'
+import { allLaunches } from '../lib/launch/launched.ts'
+import { launchHistory } from '../lib/launch/launch-history.ts'
 import { defaultBase, git } from '../lib/git.ts'
 import { orchDir, pathOf, requireMigrated } from '../lib/paths.ts'
-import { readMoves } from '../lib/legacy-handoff.ts'
-import { reviewPrOfSpec } from '../lib/review.ts'
-import { prDecisionOf } from '../lib/completion.ts'
-import { boardPath } from '../lib/board-file.ts'
-import { boardQuery, readBoard } from '../lib/board.ts'
+import { readMoves } from '../lib/cleanup/legacy-handoff.ts'
+import { reviewPrOfSpec } from '../lib/review/review.ts'
+import { prDecisionOf } from '../lib/spec/completion.ts'
+import { boardPath } from '../lib/board/board-file.ts'
+import { boardQuery, readBoard } from '../lib/board/board.ts'
 import { findBoardItem, similarItems, startStageProblem } from '../core/board-find.ts'
 import { adoptsAskStage, stepSource } from '../../../../modules/work-board/item.ts'
 import { hiddenStageLine, prRowsOf, rowMerged } from '../../../../modules/work-board/pr-rows.ts'
-import { assignsMergeToHuman, autoStepNumberOf, boardIdOf, branchesOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
+import { assignsMergeToHuman, autoStepNumberOf, boardIdOf, branchesOf, boardNewOf, boardNoneOf, boardIdOfLine, featureStagesOf, interimOf, launchBranch, remoteWithCodex, SELECTION_FORMAT, selectionsOf } from '../lib/spec/spec.ts'
 import { bundleRoot } from '../lib/bundle.ts'
-import { modelPolicies, riskyGrokChoice, selectionVerdict } from '../lib/selection.ts'
-import { readSelectionTable } from '../lib/limit-table.ts'
+import { modelPolicies, riskyGrokChoice, selectionVerdict } from '../lib/spec/selection.ts'
+import { readSelectionTable } from '../lib/accounts/limit-table.ts'
 import { spawnSync } from 'node:child_process'
 import { canonicalEffort, canonicalModel, sameCandidate } from '../core/model-names.ts'
 import { workerName } from '../core/routing-score.ts'
 import type { Worker } from '../core/routing-candidates.ts'
 import { short } from '../lib/output.ts'
-import { TEMP_PATH } from '../lib/temp-path.ts'
+import { TEMP_PATH } from '../lib/spec/temp-path.ts'
 import { GROUPS } from '../lib/commands.ts'
 
 const USAGE = [
@@ -265,7 +265,7 @@ const HANDOFF_PATH = /(?<![\w-])handoff\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
 const HANDOFF_RETIRED = /(?<![\w-])handoff\//
 // worker 반환 자리 from-workers/ 아래 경로. 두 꼴(`pr-<번호>/`, `pending/`)은 이름 자리표시(`<PR 번호>`, `<번호>`, `<N>`)도 받는다
 const FROM_WORKERS_PATH = /(?<![\w-])from-workers\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
-// 지시서 첨부를 셸 치환으로 적은 경로. worker 사본 복사기(lib/worker-spec-copy.ts)가 풀지 못한다
+// 지시서 첨부를 셸 치환으로 적은 경로. worker 사본 복사기(lib/launch/worker-spec-copy.ts)가 풀지 못한다
 const SHELL_SPECS_PATH = /\$\(\s*orch paths root\s*\)["']?\/specs\/[^\s`'"()<]*/g
 // orch scripts 바로 아래에 둘 수 있는 묶음 밖 폴더. 묶음은 tests/script-folders.spec.ts 와 같이 명령 표의 GROUPS 에서 읽는다
 export const SCRIPT_BASE_DIRS = ['core', 'handlers', 'lib']
@@ -284,7 +284,7 @@ export function scriptFolderOutsideRule(glob: string): string | null {
 
 const HANDOFF_FORM = /^(?:pr-(?:[1-9]\d*|<[^>]+>)|pending)\//
 
-// from-workers/ 아래 상대 경로가 그 지시서 자신의 반환 자리인가. 워크트리 이름은 lib/spec.ts 의 specCandidates 와 같은 규칙
+// from-workers/ 아래 상대 경로가 그 지시서 자신의 반환 자리인가. 워크트리 이름은 lib/spec/spec.ts 의 specCandidates 와 같은 규칙
 // (지시서 이름, 브랜치의 / 를 - 로 바꾼 것, 브랜치의 첫 / 뒤), PR 번호는 머리의 pr 이다. 다시 띄울 때 앞 worker 의 결과를 가리키는 정상 사례다
 function ownReturn(spec: Spec, rest: string): boolean {
   const pending = /^pending\/([^/]+)/.exec(rest)?.[1]
@@ -597,7 +597,7 @@ function readOverlay(path: string | null): { coordinator: string[]; owners: [str
   return { coordinator, owners, forbidden }
 }
 
-// 제목 경고의 본문. 고르는 순서는 lib/board.ts 의 specTitle 이 소유한다
+// 제목 경고의 본문. 고르는 순서는 lib/board/board.ts 의 specTitle 이 소유한다
 const TITLE_HINT =
   '`# ` 제목 줄도 `보드 항목 id:` 도 없다. 보드 항목 제목은 `# ` 제목 줄, `보드 항목 id` 의 기존 항목 제목, 업무 연결 줄의 제목, ' +
   '`## 목표` 첫 문장, id 순으로 고른다. 첫 줄 예: `# 보드 항목이 업무의 목적을 보이게 한다`'

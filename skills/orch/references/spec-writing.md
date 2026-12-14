@@ -11,7 +11,7 @@
 - scratchpad 에 쓰지 않는다. scratchpad 는 코디네이터 세션이 다시 시작되면 정리된다. worker 는 받은 경로를 계속 읽으므로, 도중에 사라지면 읽을 곳을 잃는다.
 
 **개별 지시서의 첫 줄은 `# <업무 목적 한 문장>` 이다.** `launch-worker` 가 이 줄을 보드 항목 제목으로 쓴다.
-고르는 순서와 업무 연결 줄의 꼴은 `lib/board.ts` 의 `specTitle` 이 소유하고, `spec-lint` 가 제목 줄도 `보드 항목 id:` 도 없는 지시서에 `제목` 경고를 낸다.
+고르는 순서와 업무 연결 줄의 꼴은 `lib/board/board.ts` 의 `specTitle` 이 소유하고, `spec-lint` 가 제목 줄도 `보드 항목 id:` 도 없는 지시서에 `제목` 경고를 낸다.
 
 **worker 마다 같은 규칙은 공통 지시서 한 파일에 두고, 개별 지시서는 제목 줄 다음 줄에서 그 파일을 가리킨다.**
 그 경로는 절대 경로로 적는다. `.orch/` 는 git 이 무시해 워크트리에 없어서 상대 경로면 worker 가 열지 못하고, `spec-lint` 가 `공통 참조` 경고를 낸다.
@@ -105,7 +105,7 @@ worker 가 고친 orch 명령을 실제 데이터에 돌리게 하는 지시서�
   Flyway 의 out-of-order 는 켜지 않는다. 코디네이터가 이 PR 이 다른 PR 을 막는다고 알리면 `--again --rename` 으로 새 번호를 받고 파일 이름을 바꾼다. 이 브랜치가 같은 모듈에 예약을 여럿 잡았으면 `--again <옛 번호> --rename` 으로 바꿀 예약을 고른다.
 - 이 일이 마이그레이션이나 번호 붙은 ADR 을 더하면 `번호 예약: <sql|java|adr> <모듈> <영문 이름>` 줄을 하나씩 적는다(예: `번호 예약: sql analysis-api care profile refresh`).
   `orch worker launch` 가 띄우기 전에 그 번호를 잡아 지시서의 「잡아 준 번호」 블록에 적고, worker 는 그 경로를 쓴다. 병렬로 띄운 두 worker 가 같은 번호를 고르는 일을 띄우는 순간에 막는다.
-  줄 꼴과 실패 처리는 `launch-worker.ts` 머리 주석의 차례 1-2 와 `lib/spec-reserve.ts` 가 소유한다. 계약 버전은 잡지 않는다. 계약 머리 충돌은 머지 단계의 자동 합치기(`overlay.md` 「계약 머리 자동 합치기」)가 푼다
+  줄 꼴과 실패 처리는 `launch-worker.ts` 머리 주석의 차례 1-2 와 `lib/spec/spec-reserve.ts` 가 소유한다. 계약 버전은 잡지 않는다. 계약 머리 충돌은 머지 단계의 자동 합치기(`overlay.md` 「계약 머리 자동 합치기」)가 푼다
 - `## 할 일` 제목을 두고 그 아래 첫 줄에 기능 루프를 쓰는지 적는다. 모든 개별 지시서에 필수이고, 지침만으로는 바쁠 때 건너뛰어 `spec-lint` 가 `루프` 발견으로 막는다.
   꼴과 예, 고르는 기준, 예외는 [`feature-loop.md`](feature-loop.md) 의 「루프를 쓸지 정한다」 가, 판정 규칙은 `spec-lint.ts` 머리 주석의 「루프」 가 소유한다
 - 이미 있는 GitHub 이슈를 기능 항목에 붙여 시작하려면 첫 `## ` 앞에 `이슈: <번호 또는 주소>` 줄을 적는다. 번호만 쓰면 기능 폴더 저장소의 이슈다.
@@ -221,7 +221,7 @@ orch spec lint --check-overlay "$SPECS_DIR"/spec-a.md "$SPECS_DIR"/spec-b.md
 명령이 제목과 YAML의 `pr`, `branch`, `worker`를 채운다. `board: {}`는 대상 PR의 보드 항목에 연결한다는 뜻이다. 구현 worker 는 영구 이력에서 브랜치가 PR head 인 가장 늦은 행으로 찾고, 실제 제공자와 반대쪽의 [리뷰 행 조합](agent-selection.md#리뷰-제공자)을 고른다.
 이력에 구현 worker 가 없으면(직접 띄운 PR) `--impl-agent claude|codex` 로 알려 준다. 있는 파일은 `--force` 없이 덮지 않는다. 같은 PR 을 다시 리뷰하면 `--out` 으로 `spec-review-pr-<N>-<꼬리>.md` 처럼 이름을 달리한다. 이 꼴이면 `브랜치:` 줄도 `review/pr-<N>-<꼬리>` 로 채운다. 같은 이름의 브랜치가 이미 로컬이나 원격 추적에 있으면 만들지 않고 다른 꼬리를 안내한다(`--force` 는 같은 브랜치를 다시 쓰는 용도라 보지 않는다).
 **「배경」 첫 줄과 「특히 볼 것」 절의 `{{채울 것: …}}` 두 곳은 코디네이터가 채운다.** 남아 있으면 `spec-lint` 가 `채움` 경고를 낸다.
-틀이 `review-comment` 허락과 COMMENT 등록, 본문 머리 등급별 건수 표와 결과 첫 줄(`판정: 머지 가능|수정 필요, 차단 N건, 권장 N건`)을 정한다. 결과 status 가 `판정:`, `완료:`, `미완료:` 로 시작하지 않으면 `worker_done` 이 `DONE-SUSPECT` 로 분류된다(`lib/completion.ts`).
+틀이 `review-comment` 허락과 COMMENT 등록, 본문 머리 등급별 건수 표와 결과 첫 줄(`판정: 머지 가능|수정 필요, 차단 N건, 권장 N건`)을 정한다. 결과 status 가 `판정:`, `완료:`, `미완료:` 로 시작하지 않으면 `worker_done` 이 `DONE-SUSPECT` 로 분류된다(`lib/spec/completion.ts`).
 틀을 쓰지 않아도 아래 두 줄은 첫 `##` 제목 앞에 둔다.
 
 ```markdown

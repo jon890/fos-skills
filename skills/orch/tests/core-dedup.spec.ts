@@ -10,16 +10,16 @@ function sources(dir: string): string[] {
 }
 const source = sources(scripts).map(file => ({ file: relative(scripts, file), text: readFileSync(file, 'utf8') }))
 test('객체 검사와 공통 실행 함수의 정의는 정한 파일만 소유한다', () => {
-  for (const [name, owner] of Object.entries({ isObject: 'core/json.ts', gitBin: 'lib/git.ts', closeTerminal: 'lib/orca.ts', workerRows: 'lib/workers.ts', orcaJson: 'lib/orca.ts' })) {
+  for (const [name, owner] of Object.entries({ isObject: 'core/json.ts', gitBin: 'lib/git.ts', closeTerminal: 'lib/orca.ts', workerRows: 'lib/worker/workers.ts', orcaJson: 'lib/orca.ts' })) {
     const definitions = source.filter(({ text }) => new RegExp(`(?:export +)?function +${name}\\s*[(<]`).test(text)).map(({ file }) => file)
     assert.deepEqual(definitions, [owner], name)
   }
   assert.deepEqual(source.filter(({ text }) => /(?:function\s+obj\s*\(|(?:const|let)\s+obj\s*=)/.test(text)).map(({ file }) => file), [])
 })
 test('pid 생존 확인과 실행 응답 읽기는 공통 모듈을 부른다', () => {
-  for (const file of ['lib/docker.ts', 'lib/queue-logs.ts', 'worker/resume-worker.ts']) {
+  for (const file of ['lib/cleanup/docker.ts', 'lib/queue/queue-logs.ts', 'worker/resume-worker.ts']) {
     const text = source.find(row => row.file === file)!.text
-    assert.match(text, /from ['"](?:\.\/|\.\.\/lib\/)process\.ts['"]/)
+    assert.match(text, /from ['"](?:\.\/|\.\.\/|\.\.\/lib\/)process\.ts['"]/)
     assert.doesNotMatch(text, /process\.kill/)
   }
   const send = source.find(row => row.file === 'worker/send-to-worker.ts')!.text
