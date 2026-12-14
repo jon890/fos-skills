@@ -1,0 +1,2 @@
+- 머지 큐가 머지 뒤 명령(hooks/after-queue.ts)을 부르기 전에 주 checkout 의 기준 브랜치를 fast-forward 해, 방금 머지한 배포 스크립트로 돈다
+- 기준 브랜치를 맞추지 못하면 옛 스크립트로 돌지 않게 핸들러를 부르지 않고 `AFTER-MERGED-FAILED base-stale` 로 알린다

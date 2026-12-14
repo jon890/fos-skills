@@ -12,6 +12,7 @@ import type { Args, Log, Report } from './shared.ts'
 import { RepoError, err, git, lines, worktrees } from './shared.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { defaultBase } from '../../lib/git.ts'
+import { followBase } from '../../lib/queue/follow-base.ts'
 import { isAbsolute, join } from 'node:path'
 import { isLive } from '../../lib/worker/worker-state.ts'
 import { ownersOf, prefetchPrs } from './prs.ts'
@@ -19,24 +20,13 @@ import { requireMigrated } from '../../lib/paths.ts'
 import { sweepRouting } from '../../lib/usage/routing-log.ts'
 import { workersAt } from './terminals.ts'
 
-// 기본 체크아웃이 기준 브랜치에 있으면 origin/<기준> 으로 fast-forward 한다.
-function followBase(repo: string, base: string, apply: boolean, log: Log): void {
-  const current = git(repo, 'branch', '--show-current').out
-  if (current !== base) return
-  const head = git(repo, 'rev-parse', 'HEAD')
-  const remote = git(repo, 'rev-parse', '--verify', '-q', `refs/remotes/origin/${base}`)
-  if (head.code || remote.code || head.out === remote.out) return
-  const range = `${head.out.slice(0, 8)}..${remote.out.slice(0, 8)}`
-  if (git(repo, 'merge-base', '--is-ancestor', head.out, remote.out).code !== 0) {
-    log(`기준 브랜치를 맞추지 않는다: ${base} 에 origin/${base} 에 없는 커밋이 있다`)
-    return
-  }
-  if (!apply) {
-    log(`기준 브랜치를 fast-forward 할 것 ${base} ${range}`)
-    return
-  }
-  const done = git(repo, 'merge', '--ff-only', '-q', `origin/${base}`)
-  log(done.code === 0 ? `기준 브랜치 fast-forward ${base} ${range}` : `기준 브랜치 fast-forward 실패 ${base}: ${done.err}`)
+// 기본 체크아웃이 기준 브랜치에 있으면 origin/<기준> 으로 fast-forward 한다. 판단은 lib/queue/follow-base.ts 가 한다
+function followRepoBase(repo: string, base: string, apply: boolean, log: Log): void {
+  const got = followBase((args) => git(repo, ...args), base, apply)
+  if (got.kind === 'ahead' || got.kind === 'diverged') log(`기준 브랜치를 맞추지 않는다: ${base} 에 origin/${base} 에 없는 커밋이 있다`)
+  else if (got.kind === 'would-update') log(`기준 브랜치를 fast-forward 할 것 ${base} ${got.range}`)
+  else if (got.kind === 'updated') log(`기준 브랜치 fast-forward ${base} ${got.range}`)
+  else if (got.kind === 'failed') log(`기준 브랜치 fast-forward 실패 ${base}: ${got.error}`)
 }
 
 export async function prepare(ctx: StepContext, state: StepState): Promise<StepResult> {
@@ -52,7 +42,7 @@ export async function prepare(ctx: StepContext, state: StepState): Promise<StepR
   const scoped = args.guardWorktrees?.get(repo)
   if (!scoped) git(repo, 'fetch', '-q', '--prune', 'origin')
   log(`cleanup-sweep ${args.apply ? 'apply' : 'dry-run'}: ${repo} (base ${base})`)
-  if (!scoped) followBase(repo, base, args.apply, log)
+  if (!scoped) followRepoBase(repo, base, args.apply, log)
   // 폴더가 이미 없는 워크트리 등록을 먼저 지운다. 남으면 그 브랜치 삭제가 `used by worktree` 로 거절된다
   // -v 의 목록은 stderr 로 나온다
   const pruned = scoped ? '' : git(repo, 'worktree', 'prune', '-v', ...(args.apply ? [] : ['-n'])).err

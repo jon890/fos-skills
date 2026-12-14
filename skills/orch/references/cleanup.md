@@ -343,6 +343,7 @@ orch queue merge --copy-dir "$COPY_DIR" 101 102
 
 머지한 뒤 한 번 돌릴 명령은 `hooks/after-queue.ts` 에 둔다. 머지 뒤 배포를 Actions 가 아니라 로컬 스크립트로 하는 저장소가 예다.
 문서 PR 만 머지했을 때 배포를 건너뛰려면 핸들러가 `code_prs` 입력을 본다. 입력과 실패 처리는 `merge_queue.ts` 머리 주석이 소유한다.
+핸들러는 주 checkout 에서 돈다. 큐가 그 전에 기준 브랜치를 fast-forward 해 방금 머지한 배포 스크립트로 돌게 한다. 맞추지 못하면 핸들러를 부르지 않고 `AFTER-MERGED-FAILED base-stale` 로 끝나므로, 기준 브랜치를 맞춘 뒤 배포를 직접 다시 돌린다.
 
 ```bash
 orch queue merge --docs-glob 'docs/*,*.md' 101 102
