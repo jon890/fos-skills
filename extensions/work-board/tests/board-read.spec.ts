@@ -53,7 +53,15 @@ test('옛 형식 보드(items 객체, goal 상태)는 읽지도 쓰지도 않고
   try {
     const cases: Array<[string, RegExp]> = [
       [JSON.stringify({ items: { old: { id: 'old', status: 'doing' } } }), /옛 보드 형식이다: items 가 id 로 묶은 객체다\. items 를 항목 객체의 목록/],
-      [JSON.stringify({ items: [{ id: 'old', status: 'goal' }, { id: 'b', status: 'goal' }] }), /옛 보드 형식이다: status "goal" 항목이 있다\(old, b\)\. 그 항목의 status 를 "doing" 으로 바꾼다/],
+      [
+        JSON.stringify({
+          items: [
+            { id: 'old', status: 'goal' },
+            { id: 'b', status: 'goal' },
+          ],
+        }),
+        /옛 보드 형식이다: status "goal" 항목이 있다\(old, b\)\. 그 항목의 status 를 "doing" 으로 바꾼다/,
+      ],
     ]
     for (const [source, guide] of cases) {
       writeFileSync(t.file, source)
@@ -70,7 +78,10 @@ test('옛 형식 보드(items 객체, goal 상태)는 읽지도 쓰지도 않고
     seed(t.file, { id: 'old', status: 'doing', progress: '0/1' })
     const before = readFileSync(t.file, 'utf8')
     assert.equal(kindOf(tx(t.file, { kind: 'set', id: 'old', status: 'goal' })), 'invalid')
-    for (const args of [['set', 'old', 'goal'], ['items', 'goal']]) {
+    for (const args of [
+      ['set', 'old', 'goal'],
+      ['items', 'goal'],
+    ]) {
       const result = runIn(t.file, args)
       assert.equal(result.code, 1, result.stderr)
       assert.match(result.stderr, /decide\|doing\|wait\|done/)

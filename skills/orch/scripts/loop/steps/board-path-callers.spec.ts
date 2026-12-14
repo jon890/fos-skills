@@ -348,4 +348,3 @@ for (const command of ['release']) {
     assert.match(done.stdout, new RegExp(`BOARD-${command.toUpperCase()} 1`))
   })
 }
-
