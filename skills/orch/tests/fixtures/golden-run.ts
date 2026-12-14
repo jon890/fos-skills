@@ -11,6 +11,7 @@ import { FAKE_GH, FAKE_GIT } from './merge-queue-fakes.ts'
 import type { GoldenRule } from './golden-inproc.ts'
 import { gateCases } from './golden-gate-cases.ts'
 import { queueCases } from './golden-queue-cases.ts'
+import { loopCases } from './golden-loop-cases.ts'
 
 // inproc 이면 명령을 golden-inproc.ts 로 같은 프로세스에서 부르고 rules 를 함수 응답으로 준다. 결과에 gh() 호출 차례(ghCalls)가 붙는다.
 // env 는 실행 환경에 더할 값이다
@@ -81,7 +82,7 @@ function cases(): Record<string, Input> {
   const applied = structuredClone(found['cleanup/merged-worktree'])
   applied.args.push('--apply')
   found['cleanup/merged-worktree-apply'] = applied
-  return { ...found, ...gateCases(), ...queueCases() }
+  return { ...found, ...gateCases(), ...queueCases(), ...loopCases() }
 }
 
 function filesAt(root: string): Record<string, string> {
