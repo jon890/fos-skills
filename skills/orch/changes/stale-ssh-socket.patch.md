@@ -1,1 +1,0 @@
-- `orch doctor` 가 낡은 워크트리 SSH 소켓을 알리고, `orch doctor --apply` 와 `orch loop start` 가 현재 소켓으로 갱신한다.
