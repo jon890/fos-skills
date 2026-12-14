@@ -7,7 +7,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { GhRateLimit, withGhRetryableErrors } from '../scripts/lib/github/gh-call.ts'
 import { ghPort } from '../scripts/lib/github/gh-port.ts'
-import { MemoryGitHub } from '../scripts/lib/github/memory.ts'
+import { MemoryGitHub } from './fixtures/github-memory-model.ts'
 import { failureText, github, renderShape, withGitHub } from '../scripts/lib/github/port.ts'
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '../scripts/lib/github')

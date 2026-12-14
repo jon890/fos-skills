@@ -45,7 +45,7 @@ export function withGhRetryableErrors<T>(action: () => T): T {
   return retryableErrors.run(true, action)
 }
 
-// withGhRetryableErrors 안인가. 메모리 모델(lib/github/memory.ts)이 연결 실패와 한도를 gh() 와 같게 던질지 정한다
+// withGhRetryableErrors 안인가. 테스트의 메모리 모델이 연결 실패와 한도를 gh() 와 같게 던질지 정한다
 export function ghRetryable(): boolean {
   return retryableErrors.getStore() === true
 }

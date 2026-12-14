@@ -1,8 +1,8 @@
-// lib/screen.ts 의 마지막 메시지 묶음과 멈춤 해시, 오류 줄과 끊김 줄의 판정을 본다. 나머지 화면 판정은 nudge-worker.spec.ts 가 본다.
+// core/screen.ts 의 마지막 메시지 묶음과 멈춤 해시, 오류 줄과 끊김 줄의 판정을 본다. 나머지 화면 판정은 nudge-worker.spec.ts 가 본다.
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { backgroundWork, readScreen, stallHash } from '../scripts/lib/screen.ts'
+import { backgroundWork, readScreen, stallHash } from '../scripts/core/screen.ts'
 
 function claudeScreen(status: string): string[] {
   return `⏺ 검사를 다시 돌린다.
@@ -101,7 +101,7 @@ ${body}
 
   test('API Error 로 시작하는 답 본문은 오류 줄이 아니다', () => {
     for (const body of [
-      '⏺ API Error 판정을 lib/screen.ts 로 옮겼다. 테스트는 모두 통과했다.',
+      '⏺ API Error 판정을 core/screen.ts 로 옮겼다. 테스트는 모두 통과했다.',
       '● API Error: 라는 문구를 찾는 정규식을 고쳤다.',
       '⏺ 오류 처리 경로를 정리했다.\n  API Error 문자열을 그대로 쓰는 곳은 없다.',
       '  ⎿  API Errors 는 없다',

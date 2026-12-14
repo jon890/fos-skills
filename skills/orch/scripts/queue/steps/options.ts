@@ -1,8 +1,8 @@
 // 머지 큐 옵션과 사용법 검사.
 
 import { readFileSync } from 'node:fs'
-import { groupMap, parseSharedGroup } from '../../lib/overlap.ts'
-import { QUEUE_VALUE_OPTIONS } from '../../lib/queue-options.ts'
+import { groupMap, parseSharedGroup } from '../../core/overlap.ts'
+import { QUEUE_VALUE_OPTIONS } from '../../core/queue-options.ts'
 import type { Options, StepContext } from './model.ts'
 import { Usage } from './model.ts'
 import { isDigits, splitNames } from './runtime.ts'

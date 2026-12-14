@@ -13,7 +13,7 @@
 //                                  최신화하지 않으므로 이 단계도 돌지 않는다
 //
 // 판정(verdict): PR 하나의 파일 목록으로 정한다. git 조회는 부르는 쪽(forkFiles)이 한다.
-//   최신(base 를 품는다)이면 skip. up_to_date_when 이 overlap 이면 lib/overlap.ts 의 judge 가 갱신 필요일 때만, always 면 뒤처지면 늘 최신화한다.
+//   최신(base 를 품는다)이면 skip. up_to_date_when 이 overlap 이면 core/overlap.ts 의 judge 가 갱신 필요일 때만, always 면 뒤처지면 늘 최신화한다.
 //   최신화할 PR 가운데 refresh_worker_paths 에 맞는 파일을 양쪽이 모두 바꿨으면 worker 다.
 //
 // 큐 뒤로 미루기(aheadInQueue): 도는 머지 큐에 아직 머지되지 않은 앞 PR 이 있고 그 PR 의 변경이 이 PR 과 겹치면 미룬다.

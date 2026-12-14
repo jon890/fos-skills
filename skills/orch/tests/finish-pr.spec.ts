@@ -63,7 +63,10 @@ say(1, 'done ' + args.join(' '))
 process.exit(Number(process.env.FAKE_EXIT_TASK_CLI || '0'))
 `
 // orca orchestration worker-list, task-list, worker-show. 상태의 orca 칸(workers, tasks, dispatches, fails)으로 답한다.
-// worker-show 는 dispatches 에 {dispatch id: 상태} 로 적은 것만 안다. 없는 dispatch 는 조회 실패다. projections 에 적은 dispatch 는 projection 도 낸다.
+// worker-show 는 dispatches 에 {dispatch id: 상태} 로 적은 것과 workers 의 행을 안다. 둘 다 없는 dispatch 는 조회 실패다. projections 에 적은 dispatch 는 projection 도 낸다.
+// worker 에게 머지를 알리는 일은 진짜 send-to-worker 함수가 이 가짜의 worker-show 와 send 로 한다.
+// send 는 FAKE_SEND_ENDS 면 상태의 worker 를 끝난 것(1 이면 completed, 다른 값이면 그 값)으로 바꾼다. 알림을 받은 worker 가 끝난 것처럼 worker-list 에 보이게 한다.
+// worker-show 는 알림 전 상태(shown)를 그대로 낸다. 마무리의 종료 확인은 worker-list 로만 하고, 보드 줄 판정은 알림 전 상태를 보게 하려는 것이다
 // worker-list --run 은 runId 가 적힌 행이면 그 Run 의 행만 낸다. worker-stop 은 그 dispatch 를 멈춘 상태(failed, stopped)로 바꾼다
 const FAKE_ORCA = `${LOG}fs.appendFileSync(process.env.FAKE_LOG, 'orca ' + args.join(' ') + '\\n')
 const whole = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
@@ -88,14 +91,22 @@ else if (args.includes('run-list')) say(1, JSON.stringify({ ok: true, result: { 
 else if (args[0] === 'terminal' && args[1] === 'list') say(1, JSON.stringify({ ok: true, result: { terminals: orca.terminals || [] } }))
 else if (args[0] === 'orchestration' && args[1] === 'send') {
   if (orca.send_fails) { say(1, JSON.stringify({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } })); process.exit(1) }
+  const to = args[args.indexOf('--to') + 1] || ''
+  if (to.startsWith('dispatch:') && process.env.FAKE_SEND_ENDS) {
+    const ended = process.env.FAKE_SEND_ENDS === '1' ? 'completed' : process.env.FAKE_SEND_ENDS
+    for (const row of orca.workers || []) { row.shown ??= row.dispatchStatus; row.dispatchStatus = ended }
+    fs.writeFileSync(process.env.FAKE_STATE, JSON.stringify(whole))
+  }
   say(1, JSON.stringify({ ok: true, result: { message: { id: 'msg_1' } } }))
 }
 else if (args.includes('worker-show')) {
   const id = args[args.indexOf('--dispatch') + 1]
-  const status = (orca.dispatches || {})[id]
+  const row = (orca.workers || []).find(r => r.dispatchId === id)
+  const status = (orca.dispatches || {})[id] ?? row?.shown ?? row?.dispatchStatus
   if (status === undefined) { say(1, JSON.stringify({ ok: false, error: { code: 'dispatch_not_found', message: 'Dispatch ' + id + ' was not found.' } })); process.exit(1) }
   const projection = (orca.projections || {})[id]
-  say(1, JSON.stringify({ ok: true, result: { dispatch: { id, status }, ...(projection ? { projection } : {}) } }))
+  const worker = row ? { worker: { worktreeId: row.resource?.worktreeId || '' } } : {}
+  say(1, JSON.stringify({ ok: true, result: { dispatch: { id, status, ...(row?.runId ? { runId: row.runId } : {}) }, ...worker, ...(projection ? { projection } : {}) } }))
 }
 else process.exit(3)
 `
@@ -119,23 +130,15 @@ if os.environ.get("FAKE_SWEEP_REMOVES") == "1" or (os.environ.get("FAKE_SWEEP_RE
     subprocess.run(["git", "-C", repo, "worktree", "remove", "--force", wt], check=True, capture_output=True)
     subprocess.run(["git", "-C", repo, "branch", "-D", os.environ["FAKE_BRANCH"]], check=True, capture_output=True)
 `
-// worker 에게 보내는 명령. 받은 인자를 적고, FAKE_SEND_ENDS 면 상태의 worker 를 끝난 것(1 이면 completed, 다른 값이면 그 값)으로 바꾼 뒤 FAKE_SEND_EXIT 로 끝난다
-const FAKE_SEND = `import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
-appendFileSync(process.env.FAKE_LOG, 'send-to-worker ' + process.argv.slice(2).join(' ') + '\\n')
-if (process.env.FAKE_SEND_ENDS) {
-  const state = JSON.parse(readFileSync(process.env.FAKE_STATE, 'utf8'))
-  for (const row of state.orca.workers) row.dispatchStatus = process.env.FAKE_SEND_ENDS === '1' ? 'completed' : process.env.FAKE_SEND_ENDS
-  writeFileSync(process.env.FAKE_STATE, JSON.stringify(state))
-}
-console.log('replied: m_1 에 답했다 (msg_new)')
-process.exit(Number(process.env.FAKE_SEND_EXIT || '0'))
-`
 // 보드 쓰기는 실제 보드 저장소가 하고, 쓰기마다 FAKE_LOG 에 `board <동작> --file <파일>` 줄을 남긴다(fixtures/board-write-log-preload.ts)
 const LOG_PRELOAD = new URL('./fixtures/board-write-log-preload.ts', import.meta.url).href
 const RACE_PRELOAD = new URL('./fixtures/board-write-race-preload.ts', import.meta.url).href
 
 const PATTERN = '^\\[?(PROJ-[0-9]+)'
 const COMPLETE = ['--complete', '--task-pattern', PATTERN]
+// worker 에게 머지를 알린 줄. 가짜 orca 가 받은 인자를 적는다
+const SEND = 'orca orchestration send '
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 type Json = Record<string, unknown>
 type Ctx = {
@@ -163,7 +166,6 @@ before(() => {
   writeNodeBin(bindir, 'task-cli', FAKE_TASK)
   writeNodeBin(bindir, 'orca', FAKE_ORCA)
   writeFileSync(join(bindir, 'sweep.py'), FAKE_SWEEP)
-  writeFileSync(join(bindir, 'send.ts'), FAKE_SEND)
   // 같은 이력을 한 번 만들고 각 테스트에 독립된 origin과 clone을 복사한다.
   prepared = copyRepo(join(bindir, 'template'), templateRepo())
   const git = (...args: string[]) => templateGit(prepared.dir, args, gitEnv())
@@ -199,7 +201,8 @@ function setup(t: TestContext, cli = false): Ctx {
     GH: join(bindir, 'gh'),
     ORCA: join(bindir, 'orca'),
     CLEANUP_SWEEP: join(bindir, 'sweep.py'),
-    SEND_TO_WORKER: join(bindir, 'send.ts'),
+    // 머지 알림의 대기 기록을 이 머신의 폴더에 쓰지 않는다
+    ORCH_MACHINE_DIR: join(tmp, 'machine'),
     FAKE_STATE: join(tmp, 'state.json'),
     FAKE_LOG: join(tmp, 'log.txt'),
     NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${LOG_PRELOAD}`.trim(),
@@ -207,7 +210,8 @@ function setup(t: TestContext, cli = false): Ctx {
     FAKE_SWEEP_REMOVES: '1',
     ORCH_TRASH_ROOT: join(tmp, 'trash'),
   }
-  for (const key of ['ORCH_DIR', 'GH_HOST', 'GIT', 'FAKE_ARGV', 'FAKE_SEND_ENDS', 'FAKE_SEND_EXIT']) delete env[key]
+  // ORCA_TERMINAL_HANDLE 이 있으면 메인 가드가 이 터미널의 Run 을 찾는다
+  for (const key of ['ORCH_DIR', 'GH_HOST', 'GIT', 'FAKE_ARGV', 'FAKE_SEND_ENDS', 'ORCA_TERMINAL_HANDLE']) delete env[key]
   const sh = (cmd: string[]): string => {
     const done = spawnSync(cmd[0], cmd.slice(1), { env, encoding: 'utf8' })
     assert.equal(done.status, 0, `${cmd.join(' ')}: ${done.stderr}`)
@@ -1850,15 +1854,13 @@ describe('finish-pr 머지 알림', { concurrency: 4 }, () => {
     const r = await c.finish(['--run', 'run_1', '--complete'], { FAKE_SEND_ENDS: '1' })
     assert.equal(r.code, 0, both(r))
     const calls = c.calls()
-    const sent = calls.findIndex((line) => line.startsWith('send-to-worker '))
+    const sent = calls.findIndex((line) => line.startsWith(SEND))
     assert.ok(sent >= 0, calls.join('\n'))
-    assert.equal(
-      calls[sent],
-      `send-to-worker --dispatch ctx_w --body PR #77 이 MERGED 됐다(머지 커밋 ${c.merge}). gh pr view 로 확인한다. 지시서의 완료 기준에 머지 뒤에 할 일이 남았으면 그 일을 마친 뒤에, 없으면 바로 worker_done 을 보내고 끝낸다. --run run_1 --no-reply`,
-    )
+    // 본문 뒤에 붙는 후속 턴 줄은 다음 줄로 넘어간다
+    assert.match(calls[sent], new RegExp(`^orca orchestration send --run run_1 --to dispatch:ctx_w --subject .* --body ${escape(`PR #77 이 MERGED 됐다(머지 커밋 ${c.merge}). gh pr view 로 확인한다. 지시서의 완료 기준에 머지 뒤에 할 일이 남았으면 그 일을 마친 뒤에, 없으면 바로 worker_done 을 보내고 끝낸다.`)}$`))
     // 알림이 정리보다 먼저다
     assert.ok(sent < calls.findIndex((line) => line.startsWith('sweep ')), calls.join('\n'))
-    has(r.stdout, 'notify: replied: m_1 에 답했다 (msg_new)')
+    has(r.stdout, 'notify: sent: --no-reply 로 reply 대신 dispatch:ctx_w 에 새 메시지로 보냈다 (msg_1)')
     has(r.stdout, 'notify: worker 끝남: ctx_w (completed)')
     assert.equal(existsSync(c.wt), false)
   })
@@ -1870,7 +1872,7 @@ describe('finish-pr 머지 알림', { concurrency: 4 }, () => {
     const r = await c.finish(['--run', 'run_1', '--complete'])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'notify: worker 끝남: ctx_w (completed)')
-    assert.deepEqual(starting(c.calls(), 'send-to-worker '), [])
+    assert.deepEqual(starting(c.calls(), SEND), [])
     assert.equal(existsSync(c.wt), false)
   })
 
@@ -1886,9 +1888,10 @@ describe('finish-pr 머지 알림', { concurrency: 4 }, () => {
   test('보내지 못하면 기다리지 않는다', async (t) => {
     const c = setup(t)
     live(c)
-    const r = await c.finish(['--run', 'run_1', '--complete'], { FAKE_SEND_EXIT: '3' })
+    Object.assign(c.state.orca!, { send_fails: true })
+    const r = await c.finish(['--run', 'run_1', '--complete'])
     assert.equal(r.code, 0, both(r))
-    has(r.stdout, 'notify: ctx_w 에 머지를 알리지 못했다(종료 코드 3). 기다리지 않고 정리한다')
+    has(r.stdout, 'notify: ctx_w 에 머지를 알리지 못했다(종료 코드 5). 기다리지 않고 정리한다')
     lacks(r.stdout, '끝나기를 기다린다')
   })
 
@@ -1897,7 +1900,7 @@ describe('finish-pr 머지 알림', { concurrency: 4 }, () => {
     live(c, 'completed')
     const r = await c.finish(['--run', 'run_1', '--complete'])
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(starting(c.calls(), 'send-to-worker '), [])
+    assert.deepEqual(starting(c.calls(), SEND), [])
     lacks(r.stdout, 'notify:')
   })
 
@@ -1918,8 +1921,8 @@ describe('finish-pr 머지 알림', { concurrency: 4 }, () => {
     const r = await c.finish(['--run', 'run_1', '--complete', '--worker-done-timeout', '0.001'])
     assert.equal(r.code, 0, both(r))
     const calls = c.calls()
-    has(starting(calls, 'send-to-worker ').join('\n'), '--dispatch ctx_w', calls.join('\n'))
-    has(starting(calls, 'send-to-worker ').join('\n'), '--run run_old', calls.join('\n'))
+    has(starting(calls, SEND).join('\n'), '--to dispatch:ctx_w', calls.join('\n'))
+    has(starting(calls, SEND).join('\n'), '--run run_old', calls.join('\n'))
     const stop = calls.findIndex((line) => line.startsWith('orca orchestration worker-stop --dispatch ctx_w'))
     assert.ok(stop >= 0, calls.join('\n'))
     // 멈춤이 정리보다 먼저다. 다른 워크트리의 worker 는 건드리지 않는다
@@ -1934,7 +1937,7 @@ describe('finish-pr 머지 알림', { concurrency: 4 }, () => {
     stuck(c, 'working')
     const r = await c.finish(['--run', 'run_1', '--complete', '--worker-done-timeout', '0.001'])
     assert.equal(r.code, 0, both(r))
-    has(starting(c.calls(), 'send-to-worker ').join('\n'), '--dispatch ctx_w', c.calls().join('\n'))
+    has(starting(c.calls(), SEND).join('\n'), '--to dispatch:ctx_w', c.calls().join('\n'))
     assert.deepEqual(starting(c.calls(), 'orca orchestration worker-stop'), [])
     has(r.stdout, 'notify: worker 남음: ctx_w 가 아직 살아 있다')
   })

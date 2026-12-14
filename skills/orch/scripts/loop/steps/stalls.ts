@@ -1,5 +1,5 @@
 // 멈춤 확인: 맡은 Run 마다 그 Run 의 worker-list(shared.ts 머리 주석의 「worker 찾기」 와 같은 조회)에서 살아 있는 dispatch(LIVE_DISPATCH)의 터미널 화면을
-//     `orca terminal read --screen` 으로 읽고 lib/screen.ts 의 readScreen 으로 판정한다. 등록되지 않은 Run 의 worker 화면은 읽지 않는다.
+//     `orca terminal read --screen` 으로 읽고 core/screen.ts 의 readScreen 으로 판정한다. 등록되지 않은 Run 의 worker 화면은 읽지 않는다.
 //     구조화 worker(터미널 handle 이 structworker_ 로 시작하거나 startOptions.mode.mode 가 structured)는 화면이 없어 읽지 않는다.
 //     `orca orchestration worker-show` 의 worker.stage 와 worker.lastError 로 판정한다(lib/sessions.ts 의 structuredScreen).
 //     lastError 가 있으면 error 멈춤이고, 한도 문구면 사용 한도다. 움직임 확인에 넘길 화면은 없다. worker-show 를 읽지 못하면 화면을 읽지 못한 것과 같다.
@@ -13,9 +13,9 @@
 //     interrupted(사람이 Esc 로 끊은 화면)는 멈춤이 아니다. 사람이 일부러 멈춘 작업을 핸들러가 다시 돌리지 않게 한다.
 //     기본은 error 2, idle 0 이다. idle 은 백그라운드 에이전트를 기다리는 정상 화면과 구분되지 않아 기본으로 끈다.
 //     idle 을 켜도 그 dispatch(또는 그 터미널)가 보낸 미답변 질문(질문 확인의 poll 이 본 question, escalation)이 있으면 세지 않는다.
-//     화면에 백그라운드 작업 표시(lib/screen.ts 의 backgroundWork)가 있는 idle 도 세지 않는다. 그 작업이 끝나면 하네스가 worker 를 깨운다.
+//     화면에 백그라운드 작업 표시(core/screen.ts 의 backgroundWork)가 있는 idle 도 세지 않는다. 그 작업이 끝나면 하네스가 worker 를 깨운다.
 //     그 Run 의 질문을 읽지 못한 틱은 질문을 기다리는지 모르므로 idle 항목을 세지도 지우지도 않는다.
-//     멈춤 항목(loop.json 의 stalls[<dispatch>]): run, terminal, state, hash(lib/screen.ts 의 stallHash), errors(그 멈춤에서 본 가장 많은
+//     멈춤 항목(loop.json 의 stalls[<dispatch>]): run, terminal, state, hash(core/screen.ts 의 stallHash), errors(그 멈춤에서 본 가장 많은
 //     오류 줄 수), since(그 상태를 처음 본 틱의 ISO 8601 UTC 시각), ticks(같은 상태와 같은 hash 를 본 틱 수. 핸들러가 처리한 뒤로 다시 센다),
 //     fired(코디네이터에게 알렸는지), limitedNotified(선택. 이 dispatch 의 사용 한도를 이미 알렸는지).
 //     한도 알림을 쓰지 못하면 다음 틱에 다시 시도한다. 머신 한도 기록(lib/worker-limited.ts)에 dispatch 를 함께 적어,
@@ -49,7 +49,7 @@ import { run as runCommand } from '../../lib/proc.ts'
 import { shQuote } from '../../lib/py.ts'
 import { sendNotice } from '../../lib/run-notice.ts'
 import { retryStalled } from '../../lib/stall-retry.ts'
-import { backgroundWork, readScreen, screenLines, screenTail, stallHash } from '../../lib/screen.ts'
+import { backgroundWork, readScreen, screenLines, screenTail, stallHash } from '../../core/screen.ts'
 import { isStructured, limitedScreen, structuredScreen } from '../../lib/sessions.ts'
 import { addLimitedDispatch, recordWorkerLimited } from '../../lib/worker-limited.ts'
 import { LIVE_DISPATCH } from '../../lib/workers.ts'
@@ -171,7 +171,7 @@ async function watchStalls(
           continue
         }
         if (asked.dispatches.has(dispatch) || asked.terminals.has(terminal)) continue
-        // 백그라운드 셸이나 모니터를 기다리는 빈 입력란이다. 끝나면 하네스가 턴을 깨운다(lib/screen.ts 의 「백그라운드 작업」)
+        // 백그라운드 셸이나 모니터를 기다리는 빈 입력란이다. 끝나면 하네스가 턴을 깨운다(core/screen.ts 의 「백그라운드 작업」)
         if (backgroundWork(lines)) continue
       }
       const hash = stallHash(screen)

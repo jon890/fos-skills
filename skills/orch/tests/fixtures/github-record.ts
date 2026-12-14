@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { gh } from '../../scripts/lib/gh.ts'
 import type { GhOptions, GhResult } from '../../scripts/lib/gh.ts'
 import { ghPort, withGhCall } from '../../scripts/lib/github/gh-port.ts'
-import type { MemoryFailure, MemoryMethod, MemoryReviews, MemoryState } from '../../scripts/lib/github/memory.ts'
+import type { MemoryFailure, MemoryMethod, MemoryReviews, MemoryState } from './github-memory-model.ts'
 import type { GitHub, Got, RepoRef } from '../../scripts/lib/github/port.ts'
 import { readPrivateWords, textFindings } from '../../scripts/lib/private-words.ts'
 

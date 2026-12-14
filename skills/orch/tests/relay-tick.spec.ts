@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { byEnvironment, notifyAddress, ok, syncA, syncB } from './handoff-world.ts'
-import { ask, board, DECISION, idOf, relay, relays, relayTick, relayWorld, subjects } from './relay-world.ts'
+import { ask, board, DECISION, idOf, relay, relays, relayTick, relayWorld, subjects, workerState } from './relay-world.ts'
 
 // 주 Run 에 알린 줄(notices)과 loop.log 에만 남는 줄(RELAY-RESENT 같은)을 함께 본다. 알림 줄은 log 에도 있다
 const kinds = (tick: { log: string[] }) => tick.log
@@ -120,7 +120,9 @@ describe('루프에서 도는 자리', () => {
     const id = idOf(ask(w).stdout)
     ok(syncA(w))
     ok(relay(w.a, 'answer', id, '--answer', '1시간'))
-    const first = relayTick(w.b, 'run_b', 1, { env: { FAKE_SEND_OUT: 'ENDED ctx_1' } })
+    // worker 가 끝났고 질문에도 답을 달 수 없다
+    workerState(w, { ended: true, answerable: false })
+    const first = relayTick(w.b, 'run_b', 1)
     assert.equal(told(first).filter((k) => k.startsWith(`RELAY-ANSWER ${id} `)).length, 1)
     assert.deepEqual(told(relayTick(w.b, 'run_b', 2)).filter((k) => k.startsWith('RELAY-ANSWER')), [])
     assert.equal(told(relayTick(w.b, 'run_b2', 3)).filter((k) => k.startsWith(`RELAY-ANSWER ${id} issue-7`)).length, 1)

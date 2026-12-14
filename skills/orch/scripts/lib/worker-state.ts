@@ -19,7 +19,7 @@
 //     그 밖      끊긴 dispatch(dispatched 인데 workerState 가 abandoned 같은 것)다
 //
 // 넘겨받은 터미널: resource.ownershipState 가 user_owned 이고 그 행의 터미널 handle 이 own(호출자가 코디네이터 것으로 확인한 handle)에 없다.
-// 에이전트 작업 중 화면: lib/screen.ts 의 working(작업 중)과 permission(권한 확인 창에서 기다림)이다.
+// 에이전트 작업 중 화면: core/screen.ts 의 working(작업 중)과 permission(권한 확인 창에서 기다림)이다.
 //
 // 판정 (위에서부터 처음 걸린 것):
 //     1  행이 없다                                                    unknown     그 경로의 dispatch 를 모른다
@@ -66,8 +66,8 @@
 
 import { objectOr } from '../core/json.ts'
 import { orcaJson } from './orca.ts'
-import { readScreen, screenLines } from './screen.ts'
-import type { ScreenState } from './screen.ts'
+import { readScreen, screenLines } from '../core/screen.ts'
+import type { ScreenState } from '../core/screen.ts'
 
 type Row = Record<string, unknown>
 
@@ -272,7 +272,7 @@ export function screenHandles(rows: Row[], own: ReadonlySet<unknown> = new Set()
   return [...handles]
 }
 
-// 터미널 화면을 읽어 lib/screen.ts 의 상태로 낸다. 읽지 못한 handle 은 담지 않는다.
+// 터미널 화면을 읽어 core/screen.ts 의 상태로 낸다. 읽지 못한 handle 은 담지 않는다.
 export function readScreens(handles: unknown[]): Map<unknown, ScreenState> {
   const screens = new Map<unknown, ScreenState>()
   for (const handle of handles) {

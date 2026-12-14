@@ -54,7 +54,7 @@ export function livenessOf(row: Json): string | null {
   return typeof verdict === 'string' && verdict ? verdict : null
 }
 
-// 화면 끝 줄의 hash. 줄 끝 공백과 빈 줄은 lib/screen.ts 의 screenTail 이 이미 뺐다
+// 화면 끝 줄의 hash. 줄 끝 공백과 빈 줄은 core/screen.ts 의 screenTail 이 이미 뺐다
 export function tailHash(lines: string[]): string {
   return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 16)
 }
