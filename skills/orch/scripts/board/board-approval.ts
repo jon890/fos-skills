@@ -10,7 +10,7 @@
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { callCapturedAsync } from '../lib/captured-call.ts'
+import { callCapturedAsync } from '../lib/coordinator/captured-call.ts'
 import type { RunResult } from '../lib/proc.ts'
 import { resolve } from 'node:path'
 import { legacyHandoffRefusal } from '../lib/cleanup/legacy-handoff.ts'
@@ -139,7 +139,7 @@ async function main(argv: string[]): Promise<number> {
 async function entry(argv: string[]): Promise<number> {
   try { return await main(argv) } catch (error) { err((error as Error).message); return 1 }
 }
-// 다른 orch 스크립트가 자식 프로세스 대신 부르는 함수다. 인자는 CLI 와 같고 결과는 자식 실행과 같은 꼴이다(lib/captured-call.ts)
+// 다른 orch 스크립트가 자식 프로세스 대신 부르는 함수다. 인자는 CLI 와 같고 결과는 자식 실행과 같은 꼴이다(lib/coordinator/captured-call.ts)
 export function boardApproval(argv: string[], opts: { timeoutMs: number }): Promise<RunResult> {
   return callCapturedAsync(() => entry(argv), opts)
 }

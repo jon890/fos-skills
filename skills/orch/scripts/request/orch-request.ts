@@ -50,7 +50,7 @@ import { basename, resolve } from 'node:path'
 import { legacyHandoffRefusal } from '../lib/cleanup/legacy-handoff.ts'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { callCaptured } from '../lib/captured-call.ts'
+import { callCaptured } from '../lib/coordinator/captured-call.ts'
 import type { RunResult } from '../lib/proc.ts'
 import { isClosed, needsReason, REQUEST_ACTIONS } from '../core/main-coordinator.ts'
 import type { RequestAction } from '../core/main-coordinator.ts'
@@ -461,7 +461,7 @@ function entry(argv: string[]): number {
   }
 }
 
-// 다른 orch 스크립트가 자식 프로세스 대신 부르는 함수다. 인자는 CLI 와 같고 결과는 자식 실행과 같은 꼴이다(lib/captured-call.ts)
+// 다른 orch 스크립트가 자식 프로세스 대신 부르는 함수다. 인자는 CLI 와 같고 결과는 자식 실행과 같은 꼴이다(lib/coordinator/captured-call.ts)
 export function orchRequest(argv: string[], opts: { timeoutMs: number }): RunResult {
   return callCaptured(() => entry(argv), opts)
 }

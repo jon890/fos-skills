@@ -10,8 +10,8 @@
 // callCaptured 는 동기 스크립트용이고 callCapturedAsync 는 async 스크립트용이다. action 은 스크립트의 종료 코드를 낸다.
 // 스크립트의 마지막 예외 처리(stderr 한 줄과 1)는 action 안에 둔다. 스크립트마다 그 줄의 꼴이 다르다.
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { RECEIPT_ENV, withInProcessChild } from './coordinator/main-guard-context.ts'
-import { RunDeadline, type RunResult, withRunDeadline } from './proc.ts'
+import { RECEIPT_ENV, withInProcessChild } from './main-guard-context.ts'
+import { RunDeadline, type RunResult, withRunDeadline } from '../proc.ts'
 
 type Capture = { stdout: string; stderr: string }
 const captures = new AsyncLocalStorage<Capture>()

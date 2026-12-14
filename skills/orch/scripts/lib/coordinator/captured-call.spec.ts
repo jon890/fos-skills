@@ -1,4 +1,4 @@
-// 짧은 스크립트를 함수로 부르는 경계(lib/captured-call.ts)와, 그 경계로 부르는 orch-request, board-approval 이
+// 짧은 스크립트를 함수로 부르는 경계(lib/coordinator/captured-call.ts)와, 그 경계로 부르는 orch-request, board-approval 이
 // 자식 프로세스로 띄웠을 때와 같은 결과를 내는지 본다.
 
 import assert from 'node:assert/strict'
@@ -8,14 +8,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { boardApproval } from '../board/board-approval.ts'
-import { orchRequest } from '../request/orch-request.ts'
+import { boardApproval } from '../../board/board-approval.ts'
+import { orchRequest } from '../../request/orch-request.ts'
 import { callCaptured, callCapturedAsync } from './captured-call.ts'
-import { RECEIPT_ENV } from './coordinator/main-guard-context.ts'
-import { run } from './proc.ts'
+import { RECEIPT_ENV } from './main-guard-context.ts'
+import { run } from '../proc.ts'
 
-const REQUEST = fileURLToPath(new URL('../request/orch-request.ts', import.meta.url))
-const APPROVAL = fileURLToPath(new URL('../board/board-approval.ts', import.meta.url))
+const REQUEST = fileURLToPath(new URL('../../request/orch-request.ts', import.meta.url))
+const APPROVAL = fileURLToPath(new URL('../../board/board-approval.ts', import.meta.url))
 const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCA_TERMINAL_HANDLE: process.env.ORCA_TERMINAL_HANDLE }
 let sandbox: string
 let repo: string
