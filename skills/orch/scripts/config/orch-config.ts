@@ -1,7 +1,7 @@
 // orch config show/get/set/unset. 값 검사는 이 명령과 doctor 만 검사표를 동적으로 읽어 쓴다.
 // 짧은 출력도 JSON 과 CONFIG-SET/UNSET 을 그대로 낸다. 경고·거절·재시작 안내는 stderr 다.
 // -- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ConfigError, REMOVED_CONFIG_KEYS, SECTIONS } from '../core/config.ts'
@@ -133,18 +133,22 @@ function refreshQuietly(reference: typeof import('../lib/setup/config-reference.
   }
 }
 
-async function main(): Promise<number> {
+// 검사표(core/config-schema.ts)는 zod 를 읽는다. 의존 설치가 실패한 머신에서는 설치 안내로 거절한다. load 는 테스트가 읽기 실패를 넣는 자리다
+export async function loadSchema(load: () => Promise<typeof import('../core/config-schema.ts')> = () => import('../core/config-schema.ts')): Promise<typeof import('../core/config-schema.ts')> {
   try {
-    const options = parse(process.argv.slice(2))
+    return await load()
+  } catch (error) {
+    throw new ConfigError(`의존을 읽지 못했다. 플러그인을 다시 설치하거나 플러그인 폴더에서 npm ci 를 돈다: ${(error as Error).message}`)
+  }
+}
+
+export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  try {
+    const options = parse(argv)
     const { verb, repo, values, paths, json } = options
     if (options.machine) return runMachine(verb, values, paths, json)
     if (!requireMigrated(repo, 'orch-config')) return 2
-    let schema: typeof import('../core/config-schema.ts')
-    try {
-      schema = await import('../core/config-schema.ts')
-    } catch (error) {
-      throw new ConfigError(`의존을 읽지 못했다. 플러그인을 다시 설치하거나 플러그인 폴더에서 npm ci 를 돈다: ${(error as Error).message}`)
-    }
+    const schema = await loadSchema()
     const report = (issues: ReturnType<typeof schema.problems>) => {
       for (const problem of issues) warn(`설정 문제 ${problem.path}: ${problem.reason}`)
     }
@@ -268,4 +272,6 @@ async function main(): Promise<number> {
   }
 }
 
-process.exitCode = await main()
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = await main(process.argv.slice(2))
+}

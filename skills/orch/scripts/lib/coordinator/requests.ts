@@ -11,6 +11,7 @@
 import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { withFileLock } from '../../../../../modules/file-lock.ts'
+import type { LockOptions } from '../../../../../modules/file-lock.ts'
 import { lineBody, lineProblem, MAX_BODY } from '../../../../../extensions/work-board/hooks/line-rules.js'
 import { prNumbers } from '../../core/board.ts'
 import { boardWorkerRows } from '../../core/board-workers.ts'
@@ -742,7 +743,8 @@ export function openRequest(record: RequestRecord, notify: () => RequestSendResu
 type DeliveryInput = Pick<RequestRecord, 'repo' | 'title' | 'body'> & { from: RequestRecord['from'] & { run: string }; deliveryId: string }
 
 // seq.json 잠금에서 식별자 조회부터 원본 기록까지 끝낸다. 외부 반영은 번호 잠금을 놓은 뒤 요청 잠금에서 한다.
-export function registerDelivery(input: DeliveryInput, mainRun: () => string): { kind: 'existing' | 'conflict' | 'created'; record: RequestRecord } {
+// lock 은 잠금 대기의 덮어쓰기다. 테스트가 기다리는 사이(pause)에 다른 전송을 넣는 자리다
+export function registerDelivery(input: DeliveryInput, mainRun: () => string, lock: LockOptions = {}): { kind: 'existing' | 'conflict' | 'created'; record: RequestRecord } {
   const file = join(requestsDir(input.repo), 'seq.json')
   makeParent(file, input.repo)
   return withFileLock(
@@ -764,7 +766,7 @@ export function registerDelivery(input: DeliveryInput, mainRun: () => string): {
       writeRequest(record)
       return { kind: 'created', record }
     },
-    REQUEST_LOCK,
+    { ...REQUEST_LOCK, ...lock },
   )
 }
 
