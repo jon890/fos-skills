@@ -1,13 +1,13 @@
-// 임시 설치 기록과 캐시 사본으로 직접 호출 경고를 검증한다. 실제 플러그인 기록은 건드리지 않는다.
+// 임시 설치 기록과 캐시 폴더로 직접 호출 경고를 검증한다. 실제 플러그인 기록은 건드리지 않는다. 프로세스를 띄우지 않는다.
+// 모듈을 읽을 때 한 번 내는 경고는 그 판단(startupWarning)을 함수로 부른다. ESM 이 모듈을 한 번만 실행하는 것은 런타임이 맡는 것으로 본다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { COMMANDS } from './commands.ts'
-import { bundleVersion, currentBundle, ownBundle, staleBundleWarning } from './bundle.ts'
+import { bundleOf, bundleVersion, currentBundle, orchContext, ownBundle, staleBundleWarning, startupWarning, takeEntrySignals } from './bundle.ts'
 
 const SCRIPTS = fileURLToPath(new URL('..', import.meta.url))
 let root: string, config: string, old: string, current: string
@@ -64,18 +64,14 @@ test('다른 캐시이면 한 줄 경고하고 현재 설치본과 체크아웃�
   writeFileSync(join(config, 'plugins', 'installed_plugins.json'), '{broken')
   assert.equal(staleBundleWarning(old, config), null)
 })
-test('진입점을 거치지 않은 스크립트 호출도 stderr 에 한 번만 경고한다', () => {
-  cpSync(SCRIPTS, join(old, 'orch', 'scripts'), { recursive: true })
-  // args 와 proc 양쪽에서 import 해도 ESM 이 한 번만 실행한다.
-  writeFileSync(join(old, 'orch', 'scripts', 'probe.ts'), "import './lib/args.ts'\nimport './lib/proc.ts'\nconsole.log('ready')\n")
-  const run = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', join(old, 'orch', 'scripts', 'probe.ts')], {
-    encoding: 'utf8',
-    env: { ...process.env, CLAUDE_CONFIG_DIR: config },
-  })
-  assert.equal(run.status, 0, run.stderr)
-  assert.equal(run.stdout, 'ready\n')
-  assert.equal(run.stderr.split('\n').filter((line) => line.startsWith('STALE-BUNDLE')).length, 1)
-  assert.match(run.stderr, /new\/skills\/orch\/bin\/orch\.ts/)
+test('진입점을 거치지 않은 스크립트 호출도 3.x 배치(orch/scripts)의 자기 번들을 현재 설치본과 대조해 한 줄 경고한다', () => {
+  // 모듈을 읽을 때 스킬 폴더(lib 의 두 단계 위)로 부른다. 3.x 배치는 <번들>/orch 다
+  mkdirSync(join(old, 'orch', 'scripts'), { recursive: true })
+  assert.equal(bundleOf(join(old, 'orch')), old)
+  const warning = startupWarning(join(old, 'orch'), { CLAUDE_CONFIG_DIR: config })
+  assert.match(warning!, /^STALE-BUNDLE orch: /)
+  assert.equal(warning!.split('\n').length, 1)
+  assert.match(warning!, /new\/skills\/orch\/bin\/orch\.ts/)
 })
 test('모든 직접 실행 스크립트가 공용 경고 모듈에 닿는다', () => {
   function reaches(file: string, visited = new Set<string>()): boolean {
@@ -107,27 +103,26 @@ test('모든 직접 실행 스크립트가 공용 경고 모듈에 닿는다', (
 })
 
 test('새 skills 배치의 직접 호출도 플러그인 루트와 현재 진입점을 대조한다', () => {
-  cpSync(SCRIPTS, join(old, 'skills', 'orch', 'scripts'), { recursive: true })
-  const probe = join(old, 'skills', 'orch', 'scripts', 'probe.ts')
-  writeFileSync(probe, "import './lib/args.ts'\nconsole.log('ready')\n")
-  const run = spawnSync(process.execPath, [probe], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: config } })
-  assert.equal(run.status, 0, run.stderr)
-  assert.match(run.stderr, /new\/skills\/orch\/bin\/orch\.ts/)
+  assert.equal(bundleOf(join(old, 'skills', 'orch')), old)
+  assert.equal(bundleOf(join(old, 'export-only-skills', 'orch')), old)
+  assert.match(startupWarning(join(old, 'skills', 'orch'), { CLAUDE_CONFIG_DIR: config })!, /new\/skills\/orch\/bin\/orch\.ts/)
+  assert.equal(startupWarning(join(current, 'skills', 'orch'), { CLAUDE_CONFIG_DIR: config }), null)
   assert.equal(staleBundleWarning(current, config), null)
 })
 
-test('ORCH_CONTEXT 는 스크립트가 읽고 지워 자식에 물려주지 않는다', () => {
-  const probe = join(root, 'probe.ts')
-  writeFileSync(
-    probe,
-    `import { orchContext } from ${JSON.stringify(join(SCRIPTS, 'lib', 'bundle.ts'))}\n` +
-      "import { spawnSync } from 'node:child_process'\n" +
-      'console.log(JSON.stringify(orchContext()))\n' +
-      "console.log(spawnSync(process.execPath, ['-e', 'console.log(process.env.ORCH_CONTEXT ?? \"none\")'], { encoding: 'utf8' }).stdout.trim())\n",
-  )
-  const run = spawnSync(process.execPath, [probe], { encoding: 'utf8', env: { ...process.env, ORCH_CONTEXT: 'run=run-current loop-repo=registered' } })
-  assert.equal(run.status, 0, run.stderr)
-  assert.equal(run.stdout, '{"run":"run-current","loop-repo":"registered"}\nnone\n')
+test('ORCH_CONTEXT 는 스크립트가 읽고 환경에서 지워 자식에 물려주지 않는다', () => {
+  const saved = process.env.ORCH_CONTEXT
+  process.env.ORCH_CONTEXT = 'run=run-current loop-repo=registered'
+  try {
+    takeEntrySignals()
+    assert.deepEqual(orchContext(), { run: 'run-current', 'loop-repo': 'registered' })
+    // 자식은 process.env 를 물려받으므로 여기서 지워졌으면 자식에도 없다
+    assert.equal(process.env.ORCH_CONTEXT, undefined)
+  } finally {
+    if (saved === undefined) delete process.env.ORCH_CONTEXT
+    else process.env.ORCH_CONTEXT = saved
+    takeEntrySignals()
+  }
 })
 
 test('번들 helper 는 다른 설치본과 버전을 읽고 깨진 파일은 무시한다', () => {

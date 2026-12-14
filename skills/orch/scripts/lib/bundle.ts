@@ -40,10 +40,20 @@ export function bundleRoot(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 }
 
+// 스킬 폴더(<번들>/skills/orch, 3.x 배치는 <번들>/orch)가 든 번들 루트다
+export function bundleOf(skill: string): string {
+  const parent = dirname(skill)
+  return ['skills', 'export-only-skills'].includes(basename(parent)) ? dirname(parent) : parent
+}
+
+// 모듈을 읽을 때 stderr 에 낼 경고다. 설정 폴더는 CLAUDE_CONFIG_DIR, 없으면 ~/.claude 다
+export function startupWarning(skill: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  return staleBundleWarning(bundleOf(skill), env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'))
+}
+
 const skill = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const parent = dirname(skill)
-const bundle = ['skills', 'export-only-skills'].includes(basename(parent)) ? dirname(parent) : parent
-const warning = staleBundleWarning(bundle, process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'))
+const bundle = bundleOf(skill)
+const warning = startupWarning(skill)
 if (warning) process.stderr.write(`${warning}\n`)
 
 let context: Record<string, string> = {}
