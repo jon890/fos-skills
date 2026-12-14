@@ -89,7 +89,7 @@ import { CLEANUP_KEYS, ConfigError, loadConfig } from '../lib/config.ts'
 import { cleanupSettings } from '../lib/cleanup-settings.ts'
 import { isFile, realPath } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
-import { ghJson } from '../lib/gh.ts'
+import { github, jsonResult } from '../lib/github/port.ts'
 import { expireApprovals, handoffCandidates, keepNames, liveItemOf, PREVIEW_GRACE_MS, previewCandidates, reasonText } from '../lib/folder-retention.ts'
 import type { HandoffHost } from '../lib/folder-retention.ts'
 import { migrateLegacyHandoff, pruneMoves } from '../lib/legacy-handoff.ts'
@@ -294,7 +294,7 @@ function runOut(argv: string[], cwd: string): { code: number; out: string } {
 
 // 열린 PR 의 head 브랜치 집합. 읽지 못하면 null 이다.
 function openPrHeads(repo: string): Set<string> | null {
-  const got = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'headRefName'], { cwd: repo, timeoutMs: RUN_TIMEOUT_MS, cache: false })
+  const got = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: 200, fields: 'headRefName' }, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS, cache: false }))
   if (!got.ok || !Array.isArray(got.data)) return null
   const heads = new Set<string>()
   for (const row of got.data) {
@@ -370,7 +370,7 @@ function handoffHost(args: Args, repo: string, now: number): HandoffHost {
     prStates: (numbers) => {
       const states = new Map<number, string>()
       for (const n of numbers) {
-        const got = ghJson<unknown>(['pr', 'view', String(n), '--json', 'state'], { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
+        const got = jsonResult<unknown>(github().pulls.viewJson(String(n), 'state', { cwd: repo, timeoutMs: RUN_TIMEOUT_MS }))
         const state = got.ok && got.data && typeof got.data === 'object' ? (got.data as { state?: unknown }).state : undefined
         if (typeof state === 'string') states.set(n, state)
       }
@@ -432,7 +432,7 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
         // 읽지 못하면 머지되지 않은 것으로 본다. 쓰는 지시서를 옮기는 쪽보다 남기는 쪽이 안전하다
         // 지시서를 만든 뒤에 머지된 PR 만 센다. 같은 브랜치 이름을 다시 쓴 새 지시서가 옛 PR 때문에 옮겨지지 않게 한다
         const mergedHas = (b: string, since: number) => {
-          const got = ghJson<unknown>(['pr', 'list', '--state', 'merged', '--head', b, '--limit', '20', '--json', 'mergedAt'], { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
+          const got = jsonResult<unknown>(github().pulls.list({ state: 'merged', head: b, limit: 20, fields: 'mergedAt' }, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS }))
           if (!got.ok || !Array.isArray(got.data)) return false
           return got.data.some((row) => {
             const at = Date.parse((row as { mergedAt?: unknown } | null)?.mergedAt as string)

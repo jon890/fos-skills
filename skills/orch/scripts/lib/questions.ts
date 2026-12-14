@@ -46,7 +46,7 @@ import { dirname, join, resolve } from 'node:path'
 import { context, isReport, readyOf, REPORT_TYPES } from './completion.ts'
 import { envMs } from './env.ts'
 import { fire } from './events.ts'
-import { ghJson } from './gh.ts'
+import { github, jsonResult } from './github/port.ts'
 import { defaultBase, mainCheckout } from './git.ts'
 import { orcaJson } from './orca.ts'
 import { readLaunch } from './launched.ts'
@@ -330,7 +330,7 @@ export const SETTLED = new Set(['completed', 'failed', 'abandoned', 'canceled', 
 const CLOSED_PR = new Set(['MERGED', 'CLOSED'])
 
 // 틱 안에서 Run 마다 한 번만 읽는 worker 행과 status 메시지
-export type ClosedLookup = { rows?: ReturnType<typeof workerRows>; reports?: Message[] | null; readPr?: typeof ghJson; branches?: Map<string, string>; launches?: Map<string, Launch | null> }
+export type ClosedLookup = { rows?: ReturnType<typeof workerRows>; reports?: Message[] | null; branches?: Map<string, string>; launches?: Map<string, Launch | null> }
 
 // 닫힌 질문이면 판정 근거, 아니면 null 이다
 export function closedReason(message: Message, run: string, repo: string, lookup: ClosedLookup): string | null {
@@ -381,18 +381,17 @@ export function closedReason(message: Message, run: string, repo: string, lookup
       }
     }
     if (!branch) return null
-    const got = (lookup.readPr ?? ghJson)<{ number: number; state: string; headRefName: string }[]>(
-      ['pr', 'list', '--state', 'all', '--head', branch, '--json', 'number,state,headRefName', '--limit', '100'], { cwd: repo },
-    )
+    const got = jsonResult<{ number: number; state: string; headRefName: string }[]>(github().pulls.list(
+      { state: 'all', head: branch, fields: 'number,state,headRefName', limit: 100, order: ['state', 'head', 'json', 'limit'] }, { cwd: repo },
+    ))
     if (!got.ok || !Array.isArray(got.data) || got.data.length === 0 || got.data.length >= 100) return null
     if (!got.data.every((pr) => pr.headRefName === branch && CLOSED_PR.has(pr.state))) return null
     return `dispatch ${dispatch} ${status}, branch ${branch}, PR ${got.data.map((pr) => `#${pr.number} ${pr.state}`).join(', ')}`
   }
   const states: string[] = []
   for (const [pr, head] of heads) {
-    const got = (lookup.readPr ?? ghJson)<{ state?: unknown; headRefOid?: unknown; commits?: { oid?: unknown }[] }>(
-      ['pr', 'view', String(pr), '--json', 'state,headRefOid,commits'],
-      { cwd: repo },
+    const got = jsonResult<{ state?: unknown; headRefOid?: unknown; commits?: { oid?: unknown }[] }>(
+      github().pulls.viewJson(String(pr), 'state,headRefOid,commits', { cwd: repo }),
     )
     if (!got.ok) return null
     const state = String(got.data.state ?? '')

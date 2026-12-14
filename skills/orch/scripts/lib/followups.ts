@@ -41,7 +41,7 @@ import { find, itemView, type BoardOp } from '../../../../modules/work-board/ops
 import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
 import { deployVerdict, parseRuns } from './deploy.ts'
 import type { RunRow } from './deploy.ts'
-import { gh } from './gh.ts'
+import { outside } from './github/outside.ts'
 import { git } from './git.ts'
 import { makeParent, pathOf } from './paths.ts'
 import { run, scriptCommand } from './proc.ts'
@@ -194,7 +194,7 @@ export function deployedNow(repo: string, merge: string, deploy: DeploySettings,
   if (!/^[0-9a-f]{7,64}$/i.test(merge)) return false
   if (cache.runs === null) {
     git(repo, ['fetch', '-q', 'origin', deploy.branch])
-    const runs = gh(['run', 'list', '--branch', deploy.branch, '--workflow', deploy.workflow, '--limit', '15', '--json', 'headSha,status,conclusion'], { cwd: repo })
+    const runs = outside().deployRuns({ branch: deploy.branch, workflow: deploy.workflow }, { cwd: repo })
     cache.runs = runs.code === 0 ? parseRuns(runs.stdout) : []
   }
   const tip = git(repo, ['rev-parse', `refs/remotes/origin/${deploy.branch}`])

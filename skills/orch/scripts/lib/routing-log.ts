@@ -30,7 +30,9 @@ import type { Config } from '../core/config.ts'
 import { context, isReport, payload, readyOf } from './completion.ts'
 import { finishStarted } from './finish-marks.ts'
 import { acquireLock, releaseLock } from './events.ts'
-import { apiTarget, ghJson } from './gh.ts'
+import { apiTarget } from './gh.ts'
+import { github, jsonResult } from './github/port.ts'
+import type { Got } from './github/types.ts'
 import { readTtl } from './gh-budget.ts'
 import { launchHistory, type LaunchHistory } from './launch-history.ts'
 import { orcaJson } from './orca.ts'
@@ -95,15 +97,17 @@ const ms = (value: unknown): number => typeof value === 'string' ? Date.parse(va
 const attempt = <T>(fn: () => T): T | null => { try { return fn() } catch { return null } }
 const object = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v)
 
-function github<T>(repo: string, args: string[]): T {
-  const got = ghJson<T>(args, { cwd: repo, timeoutMs: 10_000, cache: false })
-  if (!got.ok) throw new Error(got.error)
-  return got.data
+// 이 파일의 읽기 옵션이다. 실패하면 gh 오류 글로 던진다
+const readOf = (repo: string) => ({ cwd: repo, timeoutMs: 10_000, cache: false as const })
+function must<T>(got: Got<unknown>): T {
+  const done = jsonResult<T>(got)
+  if (!done.ok) throw new Error(done.error)
+  return done.data
 }
 
 // --slurp의 페이지를 합친다. 형식이 다르면 빈 목록으로 보지 않는다.
 function pages(repo: string, host: string, endpoint: string, key?: string): Json[] {
-  const data = github<unknown>(repo, ['api', '--hostname', host, endpoint, '--paginate', '--slurp'])
+  const data = must<unknown>(github().repos.rest(host, endpoint, readOf(repo), true))
   if (!Array.isArray(data)) throw new Error('GitHub 페이지 형식 오류')
   return data.flatMap(page => {
     if (key === 'workflow_runs' && page?.total_count > 1000) throw new Error('CI 조회 한도 도달')
@@ -458,11 +462,11 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
   const history = launchHistory(repo)
   if (!history.length) return
   if (routingRecords(repo).some(row => row.pr === pr && (row.outcome === outcome || row.outcome === 'merged'))) return
-  const info = github<Json>(repo, ['pr', 'view', String(pr), '--json', VIEW_FIELDS])
+  const info = must<Json>(github().pulls.viewJson(String(pr), VIEW_FIELDS, readOf(repo)))
   if (info.state !== outcome.toUpperCase()) throw new Error('PR 결과 불일치')
   const target = apiTarget(info.url)
   if (!target) throw new Error('PR URL 형식 오류')
-  const siblings = github<Json[]>(repo, ['pr', 'list', '--head', info.headRefName, '--state', 'all', '--limit', '1000', '--json', FIELDS])
+  const siblings = must<Json[]>(github().pulls.list({ state: 'all', head: info.headRefName, limit: 1000, fields: FIELDS, order: ['head', 'state', 'limit', 'json'] }, readOf(repo)))
   if (!Array.isArray(siblings) || siblings.length >= 1000) throw new Error('PR 브랜치 조회 한도 도달')
   const rows = dispatchesFor(info, siblings, history)
   if (!rows.length) return
@@ -491,7 +495,7 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
         const key = `${run.id}:${n}`
         if (seen.has(key)) continue
         seen.add(key)
-        const result = n === attempts ? run : github<Json>(repo, ['api', '--hostname', target.host, `repos/${target.slug}/actions/runs/${run.id}/attempts/${n}`])
+        const result = n === attempts ? run : must<Json>(github().repos.rest(target.host, `repos/${target.slug}/actions/runs/${run.id}/attempts/${n}`, readOf(repo), false))
         if (!Object.hasOwn(result, 'conclusion') || result.conclusion !== null && typeof result.conclusion !== 'string') throw new Error('CI 판정 누락')
         if (CI_FAILURES.has(String(result.conclusion).toUpperCase())) failures++
         const at = result.run_started_at ?? result.created_at ?? run.created_at
@@ -568,7 +572,7 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
     for (const [branch, launch] of branches) {
       try {
         const args = ['pr', 'list', '--head', branch, '--state', 'closed', '--limit', '1000', '--json', FIELDS]
-        const got = ghJson<Json[]>(args, {
+        const got = jsonResult<Json[]>(github().pulls.list({ state: 'closed', head: branch, limit: 1000, fields: FIELDS, order: ['head', 'state', 'limit', 'json'] }, {
           cwd: repo, timeoutMs: 10_000, cacheKey: `routing-closed:${launch.dispatch}`,
           ttlSeconds: (result) => {
             const rows: unknown = JSON.parse(result.stdout)
@@ -578,7 +582,7 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
             const ended = rows.some(pr => ms(pr.createdAt) >= started && ms(pr.mergedAt ?? pr.closedAt) > started)
             return readTtl(args, result, ended)
           },
-        })
+        }))
         if (!got.ok) throw new Error(got.error)
         const prs = got.data
         if (!Array.isArray(prs) || prs.length >= 1000) throw new Error('종료 PR 조회 한도 도달')

@@ -30,7 +30,7 @@
 
 import { readFileSync, realpathSync } from 'node:fs'
 import { basename } from 'node:path'
-import { ghJson } from './gh.ts'
+import { github, jsonResult } from './github/port.ts'
 import { git } from './git.ts'
 import { launchesAt, readLaunch } from './launched.ts'
 import { launchHistory } from './launch-history.ts'
@@ -159,7 +159,7 @@ const PR_STATES = new Set(['OPEN', 'MERGED', 'CLOSED'])
 
 // `gh pr view <N> --json state,headRefOid`. 읽지 못하거나 state 를 모르면 null
 export function reviewPrState(repo: string, n: number): ReviewPr | null {
-  const view = ghJson<{ state?: unknown; headRefOid?: unknown }>(['pr', 'view', String(n), '--json', 'state,headRefOid'], { cwd: repo })
+  const view = jsonResult<{ state?: unknown; headRefOid?: unknown }>(github().pulls.viewJson(String(n), 'state,headRefOid', { cwd: repo }))
   if (!view.ok || typeof view.data !== 'object' || view.data === null) return null
   const state = String(view.data.state)
   if (!PR_STATES.has(state)) return null

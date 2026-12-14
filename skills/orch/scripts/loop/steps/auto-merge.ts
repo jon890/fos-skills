@@ -113,7 +113,7 @@ import { beforeCommand, prHold, judgeMigrations, maxByModule, migrationOf, queue
 import type { Migration, MigrationJudgement, OpenMigrations, ReservedMigrations } from '../../lib/auto-merge.ts'
 import type { BoardItem } from '../../lib/board.ts'
 import { orchWord, scriptPath } from '../../lib/commands.ts'
-import { ghJson } from '../../lib/gh.ts'
+import { github, jsonResult } from '../../lib/github/port.ts'
 import { ghTickOffline, recordGhNetworkResult } from '../../lib/gh-tick.ts'
 import { readHookUpdateLimits, updateLimited } from '../../lib/hook-update-limit.ts'
 import type { HookUpdateLimits } from '../../lib/hook-update-limit.ts'
@@ -369,7 +369,7 @@ async function judgeTarget(
   let view: { ok: true; data: Record<string, unknown> } | { ok: false; error: string } | undefined
   const viewed = () => {
     if (view === undefined) {
-      const got = ghJson<unknown>(['pr', 'view', String(pr.number), '--json', 'statusCheckRollup,files,body,headRefOid'], { cwd: ctx.repo, cache: false })
+      const got = jsonResult<unknown>(github().pulls.viewJson(String(pr.number), 'statusCheckRollup,files,body,headRefOid', { cwd: ctx.repo, cache: false }))
       view = got.ok ? { ok: true, data: isObject(got.data) ? got.data : {} } : { ok: false, error: `#${pr.number} 의 리뷰와 파일을 읽지 못했다: ${oneLine(got.error)}` }
     }
     return view
@@ -464,9 +464,9 @@ function migrationContext(
     }
     baseMax.set(base, maxByModule(paths, dirs))
   }
-  const got = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', String(MIGRATION_PR_LIMIT), '--json', 'number,headRefName,baseRefName,files'], {
+  const got = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: MIGRATION_PR_LIMIT, fields: 'number,headRefName,baseRefName,files' }, {
     cwd: ctx.repo,
-  })
+  }))
   if (!got.ok) return { ok: false, error: oneLine(got.error) }
   if (!Array.isArray(got.data)) return { ok: false, error: '열린 PR 의 파일 목록이 목록이 아니다' }
   // 잘린 목록에서 빠진 PR 의 번호를 놓친 채 걸지 않는다

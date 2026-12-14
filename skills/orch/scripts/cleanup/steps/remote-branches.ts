@@ -40,7 +40,8 @@
 //       10    그 밖(CLOSED 이고 head 가 base 에 없다. 버린 작업일 수 있다)  `CLOSED 이고 head 가 base 에 없다` 로 남긴다
 import type { Log, Owners } from './shared.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
-import { ghJson } from '../../lib/gh.ts'
+import type { PrListQuery } from '../../lib/github/types.ts'
+import { github, jsonResult } from '../../lib/github/port.ts'
 import { git, lines } from './shared.ts'
 import { hasCommit } from './prs.ts'
 import { isObject } from '../../core/json.ts'
@@ -53,10 +54,12 @@ const OPEN_PR_LIMIT = 1000
 type ClosedPr = { body?: string; number: number; state: string; headRefName: string; headRefOid: string; baseRefName: string; isCrossRepository: boolean }
 
 // `gh pr list` 의 JSON 목록. 실패하거나 목록이 아니면 이유 문자열이다
-function ghList(repo: string, args: string[], apply: boolean): unknown[] | string {
-  const done = ghJson<unknown>(args, { cwd: repo, cache: !apply })
+function ghList(repo: string, query: PrListQuery, apply: boolean): unknown[] | string {
+  const done = jsonResult<unknown>(github().pulls.list(query, { cwd: repo, cache: !apply }))
   if (!done.ok) return done.error
-  return Array.isArray(done.data) ? done.data : `gh ${args.join(' ')} 의 출력이 목록이 아니다`
+  if (Array.isArray(done.data)) return done.data
+  const author = query.author === undefined ? '' : ` --author ${query.author}`
+  return `gh pr list --state ${query.state}${author} --limit ${query.limit} --json ${query.fields} 의 출력이 목록이 아니다`
 }
 
 function isClosedPr(pr: unknown): pr is ClosedPr {
@@ -77,7 +80,7 @@ function isClosedPr(pr: unknown): pr is ClosedPr {
 function closedPrs(repo: string, authors: string[], apply: boolean): ClosedPr[] | string {
   const prs: ClosedPr[] = []
   for (const author of authors) {
-    const listed = ghList(repo, ['pr', 'list', '--state', 'closed', '--author', author, '--limit', '100', '--json', CLOSED_FIELDS], apply)
+    const listed = ghList(repo, { state: 'closed', author, limit: 100, fields: CLOSED_FIELDS }, apply)
     if (typeof listed === 'string') return listed
     for (const pr of listed) {
       if (!isClosedPr(pr)) return `gh pr list --author ${author} 의 PR 형식이 다르다`
@@ -102,7 +105,7 @@ function remoteHeads(repo: string): Map<string, string> | string {
 // 열린 PR 의 base 와 head 이름. 열린 PR 의 head 는 지우면 그 PR 이 닫히므로 함께 남긴다
 // limit 만큼 읽혔으면 뒤가 잘렸을 수 있다. 잘린 목록으로는 열린 PR 의 base 와 head 를 지켜 주지 못한다
 function openRefs(repo: string, apply: boolean): { bases: Set<string>; heads: Set<string> } | string {
-  const listed = ghList(repo, ['pr', 'list', '--state', 'open', '--limit', String(OPEN_PR_LIMIT), '--json', 'baseRefName,headRefName'], apply)
+  const listed = ghList(repo, { state: 'open', limit: OPEN_PR_LIMIT, fields: 'baseRefName,headRefName' }, apply)
   if (typeof listed === 'string') return listed
   if (listed.length >= OPEN_PR_LIMIT) return `열린 PR 이 ${OPEN_PR_LIMIT} 개 이상이라 목록을 다 읽었는지 알 수 없다`
   const bases = new Set<string>()

@@ -7,7 +7,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { ghPort } from './gh-port.ts'
-import type { GhFailure, GitHub, PrFacts, PrShape } from './types.ts'
+import type { GhFailure, GitHub, Got, PrFacts, PrShape } from './types.ts'
 
 export type * from './types.ts'
 
@@ -48,4 +48,9 @@ export function renderShape(shape: PrShape, facts: PrFacts): string {
 // '.<필드>' 꼴이면 필드 이름이다
 export function simpleField(shape: PrShape): string | null {
   return /^\.([A-Za-z]\w*)$/.exec(shape)?.[1] ?? null
+}
+
+// 포트 결과를 옛 ghJson 의 꼴로 바꾼다. 실패 글은 failureText 라 ghJson 과 같다. 옛 ghJson 호출부가 갈래를 그대로 두게 한다
+export function jsonResult<T>(got: Got<unknown>): { ok: true; data: T } | { ok: false; error: string } {
+  return got.ok ? { ok: true, data: got.value as T } : { ok: false, error: failureText(got.failure) }
 }

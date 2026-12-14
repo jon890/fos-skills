@@ -18,7 +18,7 @@ import { processes } from '../../lib/queue-process.ts'
 import type { Proc } from '../../lib/queue-process.ts'
 import { finishedTurns, queueTree, readTurns, stuckKey, stuckLine, stuckText, stuckTurn } from '../../lib/queue-turn.ts'
 import { orchWord } from '../../lib/commands.ts'
-import { ghJson } from '../../lib/gh.ts'
+import { github, jsonResult } from '../../lib/github/port.ts'
 import { shQuote } from '../../lib/py.ts'
 import { sendNotice } from '../../lib/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
@@ -82,7 +82,7 @@ function watchQueueTurns(repo: string, run: string | null): string | null {
 
 // 차례 PR 이 MERGED 인지. 읽지 못하면 false 다(머리 주석의 「멈춘 큐」)
 function prMerged(repo: string, pr: number): boolean {
-  const read = ghJson<{ state?: unknown }>(['pr', 'view', String(pr), '--json', 'state'], { cwd: repo })
+  const read = jsonResult<{ state?: unknown }>(github().pulls.viewJson(String(pr), 'state', { cwd: repo }))
   return read.ok && read.data?.state === 'MERGED'
 }
 

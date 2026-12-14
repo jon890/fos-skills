@@ -312,7 +312,8 @@ import { codexArgsLines } from './codex-orca-args.ts'
 import { hookTrustLines } from './trust-hooks.ts'
 import type { Visibility } from '../lib/private-words.ts'
 import { privateWordsPath, readListedWords, repoVisibility } from '../lib/private-words.ts'
-import { ghJson, ghRepoVisibility } from '../lib/gh.ts'
+import { ghRepoVisibility } from '../lib/gh.ts'
+import { github, jsonResult } from '../lib/github/port.ts'
 import { processes } from '../lib/queue-process.ts'
 import type { Proc } from '../lib/queue-process.ts'
 import { queueTree, readTurns, stuckLine, stuckTurn } from '../lib/queue-turn.ts'
@@ -889,7 +890,7 @@ export function checkQueueStuck(
   nowMs = Date.now(),
   list: Proc[] | null = processes(),
   isMerged = (pr: number) => {
-    const read = ghJson<{ state?: unknown }>(['pr', 'view', String(pr), '--json', 'state'], { cwd: repo })
+    const read = jsonResult<{ state?: unknown }>(github().pulls.viewJson(String(pr), 'state', { cwd: repo }))
     return read.ok && read.data?.state === 'MERGED'
   },
 ): string[] {

@@ -4,7 +4,8 @@ import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, unlink
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { acceptedPr, duplicateOf, isCore, parse, scan, type Candidate } from './feedback.ts'
-import { ghJson, remoteHost } from './gh.ts'
+import { remoteHost } from './gh.ts'
+import { github, jsonResult } from './github/port.ts'
 import { ensure, pathOf } from './paths.ts'
 import { orcaJson } from './orca.ts'
 import { findMain } from './main-coordinator.ts'
@@ -99,7 +100,7 @@ export function sshHostname(host: string, cwd: string): string {
 export function prResult(repo: string, number: number): { state: 'merged' | 'closed' | 'open' | 'unknown'; sha?: string; error?: string } {
   try {
     const host = originHost(repo)
-    const got = ghJson<Pr>(['pr', 'view', String(number), '--json', 'state,mergeCommit'], { cwd: repo, host, repoFromCwd: true, cache: false, timeoutMs: 15_000 })
+    const got = jsonResult<Pr>(github().pulls.viewJson(String(number), 'state,mergeCommit', { cwd: repo, host, repoFromCwd: true, cache: false, timeoutMs: 15_000 }))
     if (!got.ok) return { state: 'unknown', error: got.error.split('\n')[0] }
     const pr = got.data
     if (pr.state === 'MERGED' && pr.mergeCommit?.oid) return { state: 'merged', sha: pr.mergeCommit.oid }

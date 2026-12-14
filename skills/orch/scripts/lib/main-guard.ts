@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { envMs } from './env.ts'
 import { mainCheckout } from './git.ts'
-import { ghJson } from './gh.ts'
+import { github, jsonResult } from './github/port.ts'
 import { allLaunches, readLaunch } from './launched.ts'
 import type { Launch, MainGuardStamp } from './launched.ts'
 import { vacantCoordinator } from '../core/main-coordinator.ts'
@@ -133,7 +133,7 @@ function exception(repo: string, caller: string, target: GuardTarget): Set<strin
   if (target.prs?.length) {
     const paths = new Set<string>()
     for (const pr of target.prs) {
-      const got = ghJson<{ headRefName?: string }>(['pr', 'view', String(pr), '--json', 'headRefName'], { cwd: repo })
+      const got = jsonResult<{ headRefName?: string }>(github().pulls.viewJson(String(pr), 'headRefName', { cwd: repo }))
       if (!got.ok || !got.data?.headRefName) return null
       const launch = owned.find(l => l.branch === got.data.headRefName)
       if (!launch) return null

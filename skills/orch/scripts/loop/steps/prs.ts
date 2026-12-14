@@ -3,7 +3,8 @@
 
 import { isObject } from '../../core/json.ts'
 import type { Config } from '../../lib/config.ts'
-import { apiTarget, ghJson, isOwnPr, ownAuthors } from '../../lib/gh.ts'
+import { apiTarget, isOwnPr, ownAuthors } from '../../lib/gh.ts'
+import { github, jsonResult } from '../../lib/github/port.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { oneLine } from './shared.ts'
@@ -12,7 +13,7 @@ import type { OtherPr, OwnPr, Prs } from './shared.ts'
 const PR_FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt'
 
 export function openPrs(repo: string, foreignConfig?: Config): Prs {
-  const got = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', '200', '--json', PR_FIELDS], { cwd: repo, repoFromCwd: foreignConfig !== undefined })
+  const got = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: 200, fields: PR_FIELDS }, { cwd: repo, repoFromCwd: foreignConfig !== undefined }))
   if (!got.ok) return got
   if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
   const authors = new Map<string, string[]>()

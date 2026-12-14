@@ -45,7 +45,9 @@ import { scriptPath } from '../../lib/commands.ts'
 import { SEND_MS } from '../../lib/conflicts.ts'
 import { fire } from '../../lib/events.ts'
 import { currentChecks, hasCancelled } from '../../core/checks.ts'
-import { baseWorkflowFailed, cancelledOnly, ciState, failedCheck, ghJson, readHeadRuns, requiredCiState, requiredNames } from '../../lib/gh.ts'
+import { cancelledOnly, ciState, failedCheck, readHeadRuns, requiredCiState, requiredNames } from '../../lib/gh.ts'
+import { github, jsonResult } from '../../lib/github/port.ts'
+import { outside } from '../../lib/github/outside.ts'
 import type { CiCheck, Names } from '../../lib/gh.ts'
 import { readReviewQuotaDetail } from '../../lib/merge-readiness.ts'
 import { knownReviewOutage, recordReviewOutage } from '../../lib/review-outage.ts'
@@ -67,10 +69,7 @@ const CANCELLED_ONLY = '취소만 있음'
 function failuresForNotice(ctx: Context, pr: OwnPr, failed: CiCheck[]): CiCheck[] {
   const name = ctx.holdCheck
   if (name === null || !failed.some((check) => check.name === name)) return failed
-  const viewed = ghJson<{ body?: unknown; headRefOid?: unknown }>(
-    ['pr', 'view', String(pr.number), '--repo', `${pr.host}/${pr.slug}`, '--json', 'body,headRefOid'],
-    { cwd: ctx.repo, cache: false },
-  )
+  const viewed = jsonResult<{ body?: unknown; headRefOid?: unknown }>(github().pulls.viewJson(String(pr.number), 'body,headRefOid', { cwd: ctx.repo, cache: false, repo: `${pr.host}/${pr.slug}`, repoFirst: true }))
   if (!viewed.ok) {
     log(`orch-loop: #${pr.number} 의 머지 보류 줄을 확인하지 못했다`)
     return failed
@@ -224,7 +223,7 @@ async function watchCi(
         let baseFailed = false
         if (!cancelled && fixable.length > 0) {
           try {
-            baseFailed = baseWorkflowFailed(ctx.repo, pr.host, pr.slug, pr.base, fixable)
+            baseFailed = outside().baseWorkflowFailed(ctx.repo, pr.host, pr.slug, pr.base, fixable)
           } catch (e) {
             log(`orch-loop: base CI 를 확인하지 못했다: ${oneLine(e)}`)
           }

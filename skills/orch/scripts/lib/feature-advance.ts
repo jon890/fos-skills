@@ -11,7 +11,7 @@ import { featureMergePlan, featureStageOfLine, isFeatureItem } from '../core/fea
 import { prNumbers, type BoardItem, type BoardStep } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { designNewer, designTable } from './design-table.ts'
-import { ghJson } from './gh.ts'
+import { github, jsonResult } from './github/port.ts'
 import { mainCheckout } from './git.ts'
 
 export type FeatureAdvance = {
@@ -42,9 +42,7 @@ export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[]
   if (!isFeatureItem(item) || (pr && prNumbers(item['merged-pr']).has(pr))) return null
   const plan = featureMergePlan(item, steps, source, [])
   if (!plan) return pr ? rowMerge(repo, item, steps, pr) : null
-  const files = pr && plan.featureUnknown ? ghJson<{ files?: { path: string; additions?: number }[] }>(
-    ['pr', 'view', pr, '--json', 'files'], { cwd: repo },
-  ) : null
+  const files = pr && plan.featureUnknown ? jsonResult<{ files?: { path: string; additions?: number }[] }>(github().pulls.viewJson(pr, 'files', { cwd: repo })) : null
   const resolved = files?.ok && Array.isArray(files.data.files)
     ? featureMergePlan(item, steps, source, files.data.files.filter((file) => file.additions !== 0).map((file) => file.path))! : plan
   const head = { kind: 'feature-advance', id: item.id, ...(typeof source === 'string' ? { pr: source } : { report: source.report }), done: resolved.done.join(','), guard: {} } as const

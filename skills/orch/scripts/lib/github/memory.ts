@@ -125,6 +125,11 @@ export class MemoryGitHub implements GitHub {
     return stored ? reviewPage(stored, request) : undefined
   }
 
+  // 넣어 둔 실패(failNext)가 없을 때 이 호출을 실패시킬지. 테스트 도우미가 명령줄 조각으로 실패를 꾸밀 때 덮어쓴다
+  protected failureOf(_method: MemoryMethod, _call: Invocation): MemoryFailure | undefined {
+    return undefined
+  }
+
   // 호출을 기록하고 꾸민 실패가 있으면 gh() 와 같게 뒤처리한 실패 값을 돌려준다.
   // viaGh 가 false 면 gh() 를 거치지 않는 호출(스레드 명령)이라 틱 오프라인, 연결 기록, 재시도 예외를 건너뛴다
   private enter(method: MemoryMethod, args: unknown[], call: Invocation, host: string, viaGh = true): GhFailure | null {
@@ -135,13 +140,13 @@ export class MemoryGitHub implements GitHub {
     for (const change of this.everyCall) change(method, args)
     const command = `gh ${call.args.join(' ')}`
     if (!viaGh) {
-      const failure = this.failures.get(method)?.shift()
+      const failure = this.failures.get(method)?.shift() ?? this.failureOf(method, call)
       if (!failure) return null
       const { code, stdout, stderr, timedOut } = failedResult(failure)
       return { kind: timedOut ? 'timeout' : 'exit', code, stdout, stderr, command }
     }
     if (ghTickOffline()) return { kind: 'skipped', code: 1, stdout: '', stderr: GH_TICK_SKIPPED, command }
-    const failure = this.failures.get(method)?.shift()
+    const failure = this.failures.get(method)?.shift() ?? this.failureOf(method, call)
     const result = failure ? failedResult(failure) : { code: 0, stdout: '', stderr: '', timedOut: false }
     recordGhNetworkResult(result, host)
     if (!failure) return null
@@ -157,8 +162,8 @@ export class MemoryGitHub implements GitHub {
     return { ok: false, failure: { kind: 'exit', code: result.code, stdout: '', stderr: result.stderr, command: `gh ${call.args.join(' ')}` } }
   }
 
-  // 사실이 있으면 값, 없으면 404 실패다
-  private answer<T>(method: MemoryMethod, args: unknown[], call: Invocation, host: string, value: () => T | undefined): Got<T> {
+  // 사실이 있으면 값, 없으면 404 실패다. 테스트 도우미가 메서드 답을 바꿀 때도 이것으로 호출을 기록하고 실패를 꾸민다
+  protected answer<T>(method: MemoryMethod, args: unknown[], call: Invocation, host: string, value: () => T | undefined): Got<T> {
     const failure = this.enter(method, args, call, host)
     if (failure) return { ok: false, failure }
     const found = value()
@@ -167,7 +172,8 @@ export class MemoryGitHub implements GitHub {
     return { ok: false, failure: { kind: 'exit', code: result.code, stdout: '', stderr: result.stderr, command: `gh ${call.args.join(' ')}` } }
   }
 
-  private pr(n: number | string): PrFacts | undefined {
+  // PR 번호의 사실. 테스트 도우미가 다른 꼴의 상태에서 답할 때 덮어쓴다
+  protected pr(n: number | string): PrFacts | undefined {
     return this.state.prs[String(n)]
   }
 
@@ -191,8 +197,9 @@ export class MemoryGitHub implements GitHub {
     throw new Error(`메모리 모델이 모르는 pr list --jq: ${query.jq}`)
   }
 
-  // head 이름으로 고른 PR(만든 시각 역순 5개)의 GraphQL 노드 칸(lib/github/pr-queries.ts 의 headsQuery)
-  private byHead(head: string): PrRow[] {
+  // head 이름으로 고른 PR(만든 시각 역순 5개)의 GraphQL 노드 칸(lib/github/pr-queries.ts 의 headsQuery).
+  // 테스트 도우미가 덮어써 undefined 를 주면 묶음 응답에 그 이름의 별칭이 없는 것으로 답한다
+  protected byHead(head: string): PrRow[] | undefined {
     return Object.entries(this.state.prs)
       .filter(([, pr]) => pr.headRefName === head)
       .sort(([, a], [, b]) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
@@ -285,7 +292,10 @@ export class MemoryGitHub implements GitHub {
       return { [name]: facts[name] ?? null }
     }),
     byHeads: (ref, heads, read) => this.answer('pulls.byHeads', [ref, heads, read], ghArgv.byHeads(ref, heads, read), ref.host,
-      () => new Map(heads.map((head) => [head, this.byHead(head)]))),
+      () => new Map(heads.flatMap((head) => {
+        const rows = this.byHead(head)
+        return rows ? [[head, rows] as const] : []
+      }))),
     byNumbers: (ref, numbers, withHead, read) => this.answer('pulls.byNumbers', [ref, numbers, withHead, read], ghArgv.byNumbers(ref, numbers, withHead, read), ref.host,
       () => new Map(numbers.flatMap((n) => {
         const pr = this.pr(n)
@@ -296,7 +306,7 @@ export class MemoryGitHub implements GitHub {
     titlesAsync: async (ref, keys, cwd) => {
       this.calls.push({ method: 'pulls.titlesAsync', args: [ref, keys, cwd] })
       return keys.map((key) => {
-        const pr = typeof key === 'number' ? this.pr(key) : this.byHead(key).find((row) => String(row.state).toUpperCase() === 'OPEN')
+        const pr = typeof key === 'number' ? this.pr(key) : this.byHead(key)?.find((row) => String(row.state).toUpperCase() === 'OPEN')
         if (!pr) return null
         return { number: typeof key === 'number' ? key : (pr as PrRow).number, title: pr.title ?? null }
       })

@@ -16,7 +16,8 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isObject } from '../../core/json.ts'
-import { apiTarget, gh, isBotLogin } from '../../lib/gh.ts'
+import { apiTarget, isBotLogin } from '../../lib/gh.ts'
+import { github } from '../../lib/github/port.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
 import { sendNotice } from '../../lib/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
@@ -94,10 +95,10 @@ export function authorReplies(repo: string, pr: OtherPr): Reply[] | string {
   if (!target) return `PR URL 을 읽지 못했다: ${pr.url}`
   const login = pr.author.toLowerCase()
   const found: Reply[] = []
-  for (const path of [`repos/${target.slug}/issues/${pr.number}/comments`, `repos/${target.slug}/pulls/${pr.number}/comments`]) {
-    const done = gh(['api', '--hostname', target.host, '--paginate', `${path}?per_page=100`, '--jq', '.[] | [.user.login, .created_at, .html_url] | @tsv'], { cwd: repo, cache: false })
-    if (done.code !== 0) return `gh api ${path} 가 종료 코드 ${done.code} 로 끝났다: ${oneLine(done.stderr || done.stdout)}`
-    for (const line of done.stdout.split('\n')) {
+  for (const [kind, path] of [['comments', `repos/${target.slug}/issues/${pr.number}/comments`], ['lineComments', `repos/${target.slug}/pulls/${pr.number}/comments`]] as const) {
+    const done = github().pulls.replyRows(target, pr.number, kind, { cwd: repo })
+    if (!done.ok) return `gh api ${path} 가 종료 코드 ${done.failure.code} 로 끝났다: ${oneLine(done.failure.stderr || done.failure.stdout)}`
+    for (const line of done.value.split('\n')) {
       const [author, at, url] = line.split('\t')
       if (author && at && url && author.toLowerCase() === login) found.push({ at, url })
     }
