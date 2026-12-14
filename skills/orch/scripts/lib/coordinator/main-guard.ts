@@ -32,7 +32,7 @@ import { notifyRun } from './run-notice.ts'
 import { inheritOverride, loopCaller, newOverrideToken, overrideHash, shareOverride } from './main-guard-context.ts'
 
 export const MAIN_GUARD_OPTIONS = { 'not-main': { type: 'string' } } as const
-type Caller = { kind: 'caller'; run: string | null } | { kind: 'unknown'; error: string }
+export type Caller = { kind: 'caller'; run: string | null } | { kind: 'unknown'; error: string }
 
 const HANDLE_MISMATCH = 'TERMINAL-HANDLE-MISMATCH'
 const ASK_BEFORE_REBIND = '다른 터미널로 run-use 하지 말고 사람에게 확인한다.'

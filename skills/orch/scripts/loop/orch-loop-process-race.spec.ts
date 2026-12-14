@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { SCRIPT, tmp, repo, env, spawned, orca, alive, orchFile, write, config, loop, loopState, waitDead, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
+import { SCRIPT, tmp, repo, env, spawned, orca, alive, orchFile, write, config, loop, loopState, waitDead, pidAlive, holdingPs, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
 import type { Result } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
@@ -105,6 +105,81 @@ describe('여러 Run 의 --start', () => {
     const pid = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])
     assert.ok(pid > 0, started.stdout)
     assert.equal(loop(['--stop', '--all', '--force']).code, 0)
+    await waitDead([pid], 20_000)
+  })
+})
+
+describe('마지막 Run 의 --stop 과 다른 Run 의 --start 경쟁', () => {
+  // SCRIPT 를 비동기로 띄워 출력과 종료 코드를 받는다
+  function runScript(args: string[], extra: NodeJS.ProcessEnv = {}): Promise<Result> {
+    return new Promise<Result>((resolve) => {
+      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, ...args], { env: { ...env, ...extra }, cwd: tmp })
+      spawned.push(child)
+      let stdout = ''
+      let stderr = ''
+      child.stdout?.on('data', (chunk) => (stdout += String(chunk)))
+      child.stderr?.on('data', (chunk) => (stderr += String(chunk)))
+      child.on('close', (code) => resolve({ code, stdout, stderr }))
+    })
+  }
+
+  async function waitFile(file: string, ms: number): Promise<boolean> {
+    const until = Date.now() + ms
+    while (!existsSync(file) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50))
+    return existsSync(file)
+  }
+
+  test('종료가 등록 잠금을 쥔 동안 r2 의 --start 는 기다렸다가 루프가 끝난 뒤 새 루프를 띄운다', { timeout: 90_000 }, async () => {
+    config({ pipeline: { tick_sec: 3600 } })
+    const started = loop(['--run', 'r1', '--start'])
+    assert.equal(started.code, 0, started.stdout + started.stderr)
+    const old = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])
+    assert.ok(old > 0, started.stdout)
+    // r1 의 종료를 등록 해제 뒤 루프 프로세스 확인(ps)에서 멈춘다
+    const hold = join(tmp, 'stop-hold')
+    const stopping = runScript(['--run', 'r1', '--stop'], { ...holdingPs(hold), FAKE_ORCA_CALLER: 'r1' })
+    let starting: Promise<Result> | null = null
+    try {
+      assert.ok(await waitFile(`${hold}.entered`, 30_000), '종료가 ps 확인에서 멈추지 않았다')
+      assert.equal(existsSync(orchFile('state', 'loop-runs', 'r1.json')), false, '멈춘 자리가 등록 해제 뒤가 아니다')
+      assert.ok(existsSync(orchFile('state', 'loop-runs.lock')), '종료가 등록 잠금을 쥐지 않았다')
+      assert.ok(pidAlive(old))
+      starting = runScript(['--run', 'r2', '--start'])
+      // r2 가 도는 루프를 보고 등록 잠금 앞까지 갈 시간을 준다. 잠금이 없으면 이 사이 꺼질 루프에 합류한다
+      await new Promise((resolve) => setTimeout(resolve, 2_000))
+    } finally {
+      writeFileSync(`${hold}.release`, '')
+    }
+    const stopped = await stopping
+    assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr)
+    assert.match(stopped.stdout, new RegExp(`^LOOP-STOPPED ${old}$`, 'm'))
+    const rb = await (starting as Promise<Result>)
+    assert.equal(rb.code, 0, rb.stdout + rb.stderr)
+    assert.match(rb.stdout, /^LOOP-STARTED \d+ run=r2$/m, rb.stdout)
+    assert.doesNotMatch(rb.stdout, /LOOP-JOINED/)
+    const pid = Number(loopState()?.pid)
+    assert.notEqual(pid, old)
+    assert.ok(pidAlive(pid))
+    assert.ok(existsSync(orchFile('state', 'loop-runs', 'r2.json')), '살아 있는 루프에 r2 등록이 없다')
+    assert.equal(existsSync(orchFile('state', 'loop-runs.lock')), false)
+    assert.equal(loop(['--stop', '--all', '--force']).code, 0)
+    await waitDead([pid], 20_000)
+  })
+
+  test('등록 잠금에 죽은 pid 가 적혀 있으면 시작과 종료 모두 회수하고 진행한다', { timeout: 60_000 }, async () => {
+    config({ pipeline: { tick_sec: 3600 } })
+    const lock = orchFile('state', 'loop-runs.lock')
+    write(lock, '999999')
+    const started = loop(['--run', 'r1', '--start'])
+    assert.equal(started.code, 0, started.stdout + started.stderr)
+    const pid = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])
+    assert.ok(pid > 0, started.stdout)
+    assert.equal(existsSync(lock), false)
+    write(lock, '999999')
+    const stopped = loop(['--run', 'r1', '--stop'], { FAKE_ORCA_CALLER: 'r1' })
+    assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr)
+    assert.match(stopped.stdout, new RegExp(`^LOOP-STOPPED ${pid}$`, 'm'))
+    assert.equal(existsSync(lock), false)
     await waitDead([pid], 20_000)
   })
 })
