@@ -184,6 +184,7 @@ function watchMovement(
   if (workers.errors.size === 0) {
     try {
       const rows = runs.map((run) => rowsOf(run, lookup))
+      // shapeOk 는 살아 있는 행만 형식을 본다(lib/worker/workers.ts 의 brokenRow). 끝난 옛 행 때문에 열린 PR 판정을 건너뛰지 않는다
       const known = rows.every((got) => got.ok && got.shapeOk !== false)
       const dispatches = liveSteps(rows.flatMap((got) => (got.ok ? got.rows : []))).dispatches
       const openPrs = prs.ok && known && prs.mine.every((pr) => pr.branch.trim()) ? prs.mine.map((pr) => ({ number: String(pr.number), branch: pr.branch })) : null
