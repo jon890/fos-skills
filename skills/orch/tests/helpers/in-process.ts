@@ -1,0 +1,92 @@
+// 스크립트의 main 을 테스트 프로세스 안에서 부른다. 자식 프로세스를 띄우지 않는다(test-speed 스펙 DECISION20).
+//
+// 호출마다 환경 변수, 작업 폴더, 시계(now), stdout과 stderr 를 바꾸고 끝나면 되돌린다. process.exit 는 그 호출의 종료 코드로 받는다.
+// script-server-main.ts 의 요청 처리와 같은 규칙을 서버 없이 이 프로세스에서 돈다.
+//   env 는 지금 환경 위에 덮는다. 값이 undefined 인 키는 지운다
+//   main 이 결과 줄을 낸 뒤 exitCode 만 정하고 돌아오면 그 값을 종료 코드로 쓴다
+//
+// lib/proc.ts 의 run 과 runAsync 는 기본으로 거절한다. 종료 코드 127 과 stderr 한 줄로 답하고 argv 를 spawned 에 남긴다.
+// 테스트가 spawned 가 비었는지 보면 제품 코드가 몰래 자식을 띄우지 않았는지 확인된다. 가짜 git 이나 ps 가 필요하면 runner 로 준다.
+// fixtures/in-process.ts 의 callMain 은 스크립트 경로로 main 을 찾아 부르고 자식 실행은 그대로 둔다.
+// 이 도우미는 부를 함수를 받고 자식 실행을 막는다. 테스트가 main 앞뒤로 GitHub 메모리 모델 같은 감싸기를 직접 둘 때 쓴다.
+// 호출은 하나씩 돈다. 앞 호출이 끝나기 전에 부르면 끝날 때까지 기다린다. 환경과 출력을 프로세스 전체에서 바꾸기 때문이다.
+
+import { resetEntry } from '../fixtures/entry-reset.ts'
+import { withRun, withRunAsync } from '../../scripts/lib/proc.ts'
+import type { RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
+
+export type InProcessResult = { code: number; stdout: string; stderr: string; spawned: string[][] }
+export type InProcessOptions = {
+  env?: Record<string, string | undefined>
+  cwd?: string
+  now?: number
+  // run 과 runAsync 가 부를 가짜. 모르는 명령은 refuse 로 넘기면 거절로 남는다
+  runner?: (argv: string[], opts: RunOptions, refuse: Runner) => RunResult
+}
+
+const exited = Symbol('in-process-exit')
+let queue: Promise<unknown> = Promise.resolve()
+
+const text = (data: string | Uint8Array) => typeof data === 'string' ? data : Buffer.from(data).toString()
+
+// write(data, cb) 꼴의 콜백을 부른다
+function done(rest: unknown[]): void {
+  const callback = rest.find((value) => typeof value === 'function') as (() => void) | undefined
+  if (callback) queueMicrotask(callback)
+}
+
+async function once(action: () => Promise<number> | number, opts: InProcessOptions): Promise<InProcessResult> {
+  const savedEnv = { ...process.env }
+  const savedCwd = process.cwd()
+  const savedNow = Date.now
+  const realExit = process.exit
+  const out = process.stdout.write
+  const err = process.stderr.write
+  const spawned: string[][] = []
+  let stdout = ''
+  let stderr = ''
+  let code: number | null = null
+  const refuse: Runner = (argv) => {
+    spawned.push(argv)
+    return { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false }
+  }
+  const runner: Runner = (argv, runOpts = {}) => opts.runner ? opts.runner(argv, runOpts, refuse) : refuse(argv)
+  for (const [key, value] of Object.entries(opts.env ?? {})) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+  if (opts.cwd) process.chdir(opts.cwd)
+  if (opts.now !== undefined) Date.now = () => opts.now as number
+  process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => { stdout += text(data); done(rest); return true }) as typeof out
+  process.stderr.write = ((data: string | Uint8Array, ...rest: unknown[]) => { stderr += text(data); done(rest); return true }) as typeof err
+  process.exitCode = undefined
+  process.exit = ((value?: number) => { code = value ?? Number(process.exitCode ?? 0); throw exited }) as typeof process.exit
+  resetEntry()
+  try {
+    code = await withRun(runner, () => withRunAsync(async (argv, runOpts) => runner(argv, runOpts), action))
+  } catch (error) {
+    if (error !== exited) {
+      code = 1
+      stderr += `${(error as Error)?.stack ?? String(error)}\n`
+    }
+  } finally {
+    process.exit = realExit
+    process.stdout.write = out
+    process.stderr.write = err
+    Date.now = savedNow
+    for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key]
+    Object.assign(process.env, savedEnv)
+    try { process.chdir(savedCwd) } catch { process.chdir('/') }
+    // 진입 신호를 되돌린 환경으로 다시 읽는다. 이 호출의 ORCH_OUTPUT 이 뒤의 테스트에 남지 않게 한다
+    resetEntry()
+  }
+  if (code === null) code = Number(process.exitCode ?? 0)
+  process.exitCode = undefined
+  return { code, stdout, stderr, spawned }
+}
+
+export function inProcess(action: () => Promise<number> | number, opts: InProcessOptions = {}): Promise<InProcessResult> {
+  const next = queue.then(() => once(action, opts))
+  queue = next.catch(() => undefined)
+  return next
+}
