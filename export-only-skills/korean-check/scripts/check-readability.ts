@@ -120,7 +120,6 @@ function keptMask(raw: string): boolean[] {
   return mask
 }
 
-const QUOTE_MARKS = /[「」『』]/
 const DOT_MARKS = /[·‧∙]/
 const DIGIT = /\p{Nd}/u
 

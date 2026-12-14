@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { DECISION_ACK } from '../core/decisions.ts'
 import { runKey } from '../lib/coordinator/loop.ts'
-import { tmp, repo, alive, env, gh, pidAlive, orca, legacyRun, fake, MINE, THEIRS, prs, orchFile, write, config, hook, board, loop, once, jsonl, events, sentEvents, queuedEvents, received, argsOf, loopState, logText, question, useLoopHarness, useRepo } from '../../tests/fixtures/orch-loop-harness.ts'
+import { tmp, repo, alive, gh, pidAlive, orca, legacyRun, fake, MINE, THEIRS, prs, orchFile, write, config, hook, board, loop, once, jsonl, events, sentEvents, queuedEvents, received, argsOf, loopState, logText, question, useLoopHarness, useRepo } from '../../tests/fixtures/orch-loop-harness.ts'
 import type { Json } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
@@ -831,7 +831,7 @@ test('업무 CLI 실패 간격은 틱 프로세스를 다시 띄워도 이어진
   config({ board: { task: { adapter: 'dooray', web_url: 'https://x.dooray.com', project: 'P' } } })
   const cli = join(tmp, 'dooray')
   write(cli, '#!/usr/bin/env node\nconsole.error("offline"); process.exit(1)\n'); chmodSync(cli, 0o755)
-  for (const tick of [1, 2]) {
+  for (let tick = 0; tick < 2; tick++) {
     const result = once({ DOORAY_BIN: cli }, undefined, true)
     assert.equal(result.code, 0, result.stdout + result.stderr)
   }

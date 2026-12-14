@@ -72,7 +72,7 @@ describe('개인 오버레이 자리 고르기', () => {
   })
 
   test('새 자리가 폴더면 옛 자리로 넘어가지 않고 3 이다', () => {
-    const { box, run } = setup([`${NEW}/x`, OLDEST])
+    const { run } = setup([`${NEW}/x`, OLDEST])
     const done = run()
     assert.equal(done.code, 3)
     assert.ok(done.stderr.includes('파일이 아니다'), done.stderr)

@@ -2,11 +2,10 @@
 // 가짜 실행 파일, 상태와 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
-import { type Row, branches, calls, exists, fx, git, gone, has, hook, idleShell, lacks, mergedWorkerWithTerminal, remoteBranches, runSweep, runSweepFull, save, squashMerge, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
+import { type Row, branches, calls, exists, fx, git, gone, has, hook, idleShell, lacks, mergedWorkerWithTerminal, remoteBranches, runSweep, runSweepFull, squashMerge, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
 
 type TakeOver = { row?: Row; entry?: Row; child?: boolean; otherRun?: boolean }
 

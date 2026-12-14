@@ -9,10 +9,8 @@ import { CONFIG_KEYS } from '../core/config-keys.ts'
 import { rawSection } from '../core/config-zone.ts'
 import { QUEUE_FLAGS, QUEUE_GROUPS, QUEUE_NAMED, QUEUE_REPEATED, QUEUE_VALUES } from '../core/queue-options.ts'
 import { QUEUE_READINESS_KEYS } from '../core/config.ts'
-import type { Section } from './config.ts'
 
 const OVERLAY = fileURLToPath(new URL('../../references/overlay.md', import.meta.url))
-const SECTIONS: readonly Section[] = ['finish', 'cleanup', 'queue', 'hooks', 'pipeline', 'heavy', 'migrations', 'board']
 const saved = { ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
 
 let tmp: string

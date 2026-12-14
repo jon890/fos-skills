@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, before, beforeEach, afterEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
@@ -456,7 +456,7 @@ describe('handoff-cleanup', () => {
     const pressed = make('.orch/previews/item-pressed/body.md', '본문', 5)
     const revise = make('.orch/previews/loose.html', '<p>', 5)
     const used = make('.orch/previews/item-used/body.md', '본문', 5)
-    const plain = make('.orch/previews/report.html', '<p>', 5)
+    make('.orch/previews/report.html', '<p>', 5)
     const justUsed = make('.orch/previews/item-just-used/body.md', '본문', 5)
     const nestedOpen = make('.orch/previews/item-nested/v2/body.md', '본문', 5)
     for (const name of ['item-open', 'item-pressed', 'item-used', 'item-just-used', 'item-nested/v2', 'item-nested']) age(join(orch, 'previews', name), 5)

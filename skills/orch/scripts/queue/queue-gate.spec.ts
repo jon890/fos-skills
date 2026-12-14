@@ -15,7 +15,6 @@ import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tes
 import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from '../../tests/fixtures/codex-review.ts'
 
-import { copyRepo, git as templateGit } from '../../../../modules/testkit/git.ts'
 
 const GATE_RUNNER = fileURLToPath(new URL('../../tests/fixtures/gate-memory-run.ts', import.meta.url))
 // 리뷰 요청 댓글을 다는 사례만 가짜 gh 로 돈다. 댓글 쓰기가 포트로 옮겨지는 PR2 에서 지운다

@@ -41,7 +41,7 @@
 //   워크트리 상태가 있는 재촉 기록은 열린 dispatch 가 다시 멈출 때까지 둔다.
 // 조회(collectWorkers, collectStages)는 worker 목록, 워크트리 파일, git, 보드를 읽어 판정 함수에 넘긴다. 쓰지 않는다.
 
-import { DEFAULT_IDLE_MIN, worktreeOf, judgeWorker, openRows, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from '../../core/movement.ts'
+import { worktreeOf, judgeWorker, openRows, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from '../../core/movement.ts'
 import type { IdleRecord as CoreIdleRecord, Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict } from '../../core/movement.ts'
 import { boardWorkerRows } from '../../core/board-workers.ts'
 import { objectOr } from '../../core/json.ts'

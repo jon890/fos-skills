@@ -354,7 +354,7 @@ describe('show-preview 백엔드 설정', () => {
   })
 
   test('PREVIEW_BROWSER_DRIVER=system 이면 설정 파일 경로도 묻지 않고 기본 브라우저의 기존 탭을 갱신한다', (t) => {
-    const { s, calls, exec } = configured(t, '/nowhere')
+    const { calls, exec } = configured(t, '/nowhere')
     const done = exec({ PREVIEW_BROWSER_DRIVER: 'system', CHROME: 'reloaded' })
     assert.equal(done.code, 0)
     assert.equal(done.stdout, '갱신: Google Chrome 의 기존 탭\n')

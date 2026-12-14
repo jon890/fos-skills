@@ -7,7 +7,7 @@ import { beforeEach, describe, test } from 'node:test'
 import { runCommand } from '../modules/testkit/command.ts'
 import { gitEnv } from '../modules/testkit/git.ts'
 import { tempDir } from '../modules/testkit/temp.ts'
-import { copyFromRepo, REPO_ROOT } from '../scripts/lib/boundary.ts'
+import { copyFromRepo } from '../scripts/lib/boundary.ts'
 
 const INSTALL = ['node', 'githooks/install.ts']
 const FILES = [

@@ -103,7 +103,6 @@ import { ensure } from '../lib/paths.ts'
 import { tableOfDocs } from '../lib/board/design-table.ts'
 import { deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec } from '../lib/spec/spec-frontmatter.ts'
 import { diffFindings, findingsText, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from '../lib/private-words.ts'
-import { run } from '../lib/proc.ts'
 import { stopWorker } from '../lib/worker/workers.ts'
 
 const USAGE = '사용법: board-handoff.ts <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | <항목> --return [--run <Run>] | --pull <인계 번호> | --sync [--relay-only] --run <Run>  [--repo DIR] [--board PATH]'
