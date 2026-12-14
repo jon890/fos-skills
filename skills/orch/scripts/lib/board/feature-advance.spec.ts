@@ -1,0 +1,105 @@
+// PR 줄이 없는 기능 항목의 마지막 구현 단계를 머지 반영이 언제 닫는지 본다(core/feature-stages.ts 의 implementationHold).
+// 반영 계획(featureAdvance)을 실제 보드 동작(applyOp)으로 메모리 보드에 적용해 단계 줄을 확인한다
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { applyOp, stepsOf } from '../../../../../modules/work-board/ops.ts'
+import { featureAdvance } from './feature-advance.ts'
+
+type Row = { role: string; worktree: string; branch: string; pr?: number; status: string; 'feature-steps': string; at: string }
+
+function featureItem(workers: Row[], implementation = '3. 기능 implementation') {
+  return {
+    id: 'req-137',
+    status: 'doing',
+    feature: 'docs/features/a',
+    'feature-repo': '/repo',
+    pr: workers.flatMap((row) => (row.pr ? [String(row.pr)] : [])).join(', '),
+    workers,
+    details: [
+      { text: '1. 기능 spec', done: true },
+      { text: '2. 기능 technical-design', done: true },
+      { text: implementation, done: false },
+    ],
+  }
+}
+
+const row = (n: number, pr?: number, status = 'working'): Row => ({
+  role: 'impl',
+  worktree: `pr${n}`,
+  branch: `feat/a-pr${n}`,
+  ...(pr ? { pr } : {}),
+  status,
+  'feature-steps': '3',
+  at: `2026-12-14T0${n}:00:00Z`,
+})
+
+// PR 하나의 머지를 반영하고 단계 줄의 글과 끝남을 돌려준다. later 는 머지 마무리의 마지막 PR 판정이 뒤 PR 이 남았다고 했는가다
+function merge(repo: string, item: ReturnType<typeof featureItem>, pr: string, later: boolean) {
+  const plan = featureAdvance(repo, item, stepsOf(item as never).steps, pr, { laterPr: () => later })
+  assert.ok(plan && !('problem' in plan), `PR #${pr} 의 반영 계획을 만들지 못했다: ${JSON.stringify(plan)}`)
+  const applied = applyOp(plan.op, { items: [item] } as never)
+  assert.ok(applied.ok, JSON.stringify(applied))
+  return { plan, lines: item.details.map((line) => `${line.done ? '✓' : ' '} ${line.text}`) }
+}
+
+test('요청 137 순서: 구현 PR 을 둘 띄워 하나씩 머지하고 뒤 PR 을 이어 띄우면 마지막 PR 머지에서만 implementation 을 닫는다', (t) => {
+  const repo = tempDir('feature-hold-', t)
+  const item = featureItem([row(1, 1160), row(2, 1161)])
+  const open = ['✓ 1. 기능 spec', '✓ 2. 기능 technical-design', '  3. 기능 implementation']
+
+  // PR2 가 먼저 머지된다. PR1 이 아직 열려 있어 판정이 마지막이라고 해도 닫지 않는다
+  const second = merge(repo, item, '1161', false)
+  assert.deepEqual(second.lines, open, 'PR1 이 머지 전인데 implementation 을 닫고 verify 로 넘겼다')
+  assert.deepEqual([second.plan.status, second.plan.add, second.plan.lastStage], ['doing', null, false])
+  assert.equal(String(item['merged-pr' as never]), '1161')
+
+  // PR1 이 머지된다. 같은 단계의 다른 줄은 모두 머지됐지만 지시서의 '참고: 뒤 PR' 로 뒤 PR 이 남았다
+  const first = merge(repo, item, '1160', true)
+  assert.deepEqual(first.lines, open, '뒤 PR 이 남았는데 implementation 을 닫았다')
+
+  // 뒤 PR(PR3)을 이어 띄워 머지한다. 판정이 아직 뒤 PR 이 남았다고 한다
+  item.workers.push(row(3, 1168))
+  assert.deepEqual(merge(repo, item, '1168', true).lines, open, 'PR3 뒤에도 PR 이 남았는데 implementation 을 닫았다')
+
+  // 마지막 PR(PR4)의 머지에서는 지금처럼 단계를 닫고 verify 를 더한다
+  item.workers.push(row(4, 1177))
+  const last = merge(repo, item, '1177', false)
+  assert.deepEqual(last.lines, ['✓ 1. 기능 spec', '✓ 2. 기능 technical-design', '✓ 3. 기능 implementation', '  4. [ask] 기능 verify'], '마지막 구현 PR 머지에서 단계를 닫지 않았다')
+  assert.equal(String(item['merged-pr' as never]), '1161, 1160, 1168, 1177')
+})
+
+test('같은 단계를 맡은 다른 worker 가 PR 없이 작업 중이면 마지막 구현 단계를 닫지 않고, 끊긴 줄은 기다리지 않는다', (t) => {
+  const repo = tempDir('feature-hold-', t)
+  const working = featureItem([row(1, 1160), row(2)])
+  let asked = false
+  const plan = featureAdvance(repo, working, stepsOf(working as never).steps, '1160', {
+    laterPr: () => {
+      asked = true
+      return false
+    },
+  })
+  assert.ok(plan && !('problem' in plan))
+  assert.deepEqual([plan.op.kind, (plan.op as { done: string }).done, plan.add], ['feature-advance', '', null], 'PR 을 아직 열지 않은 PR2 worker 가 있는데 단계를 닫았다')
+  assert.equal(asked, false, '다른 줄로 이미 닫지 않기로 했으면 마지막 PR 판정(gh 조회)을 부르지 않는다')
+
+  const lost = featureItem([row(1, 1160), row(2, undefined, 'lost')])
+  assert.deepEqual(merge(repo, lost, '1160', false).lines.at(-1), '  4. [ask] 기능 verify', 'PR 없이 끊긴 worker 줄을 기다려 단계를 닫지 못했다')
+})
+
+test('구현 차수가 남은 단계(implementation 1/2)는 뒤 PR 이 남아도 지금처럼 다음 차수 줄로 넘긴다', (t) => {
+  const repo = tempDir('feature-hold-', t)
+  const item = featureItem([row(1, 1160)], '3. 기능 implementation 1/2')
+  const { lines } = merge(repo, item, '1160', true)
+  assert.deepEqual(lines.slice(2), ['✓ 3. 기능 implementation 1/2', '  4. [ask] 기능 implementation 2/2'])
+})
+
+test('구현을 보류하면 같은 worker 가 함께 맡은 verify, docs-consolidate 도 닫지 않는다', (t) => {
+  const repo = tempDir('feature-hold-', t)
+  const item = featureItem([{ ...row(1, 1160), 'feature-steps': '3,4,5' }, row(2, 1161)])
+  item.workers[1]['feature-steps'] = '3'
+  item.details.push({ text: '4. 기능 verify', done: false }, { text: '5. 기능 docs-consolidate', done: false })
+  const { plan, lines } = merge(repo, item, '1160', false)
+  assert.deepEqual(lines.slice(2), ['  3. 기능 implementation', '  4. 기능 verify', '  5. 기능 docs-consolidate'], 'PR2 가 머지 전인데 검증과 문서 정리 단계를 닫았다')
+  assert.deepEqual([plan.status, plan.lastStage], ['doing', false])
+})
