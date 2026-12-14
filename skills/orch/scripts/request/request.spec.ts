@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict'
 import { execFile, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -32,7 +32,7 @@ if (argv[1] === 'run-current') {
 else if (argv[1] === 'run-list') {
   // run_list_ok 가 있으면 그 횟수만 답하고 그 뒤로는 실패한다. 쓰기 제한의 메인 조회는 통과시키고 답 대상 조회만 실패시킬 때 쓴다
   const count = fs.existsSync(process.env.FAKE_DIR + '/run-list.count') ? Number(fs.readFileSync(process.env.FAKE_DIR + '/run-list.count', 'utf8')) : 0
-  fs.writeFileSync(process.env.FAKE_DIR + '/run-list.count', String(count + 1))
+  if (st.run_list_ok !== undefined) fs.writeFileSync(process.env.FAKE_DIR + '/run-list.count', String(count + 1))
   if (st.run_list_ok !== undefined && count >= st.run_list_ok) { say({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } }); process.exitCode = 1 }
   else say({ ok: true, result: { runs: st.runs || [] } })
 }
@@ -135,6 +135,39 @@ function sendArgs(extra: string[] = []) {
 }
 
 const getArgs = (extra: string[] = []) => ['get', '--to', receiver, '--repo', sender, '--run', 'rA', '--json', ...extra]
+
+const receiverArgs = () => ['receiver', '--to', `${receiver}/.`, '--repo', `${sender}/.`]
+
+test('받는 메인 조회는 경로 끝의 점을 정규화하고 파일과 보드와 Orca 상태를 그대로 둔다', () => {
+  const snapshot = () => readdirSync(tmp, { recursive: true, withFileTypes: true }).map(entry => {
+    const file = join(entry.parentPath, entry.name)
+    return [file, entry.isFile() ? readFileSync(file) : null]
+  }).sort(([a], [b]) => String(a).localeCompare(String(b)))
+  const before = snapshot()
+  assert.deepEqual(machine([...receiverArgs(), '--json']), {
+    code: 0, value: { state: 'main', run: 'rB', via: null }, stderr: '',
+  })
+  const human = cli(receiverArgs())
+  assert.equal(human.status, 0, human.stderr)
+  assert.equal(human.stdout.trim(), 'REQUEST-MAIN rB')
+  assert.deepEqual(snapshot(), before)
+})
+
+test('받는 메인이 없으면 메인 없음 상태를 돌려준다', () => {
+  orca({})
+  assert.deepEqual(machine([...receiverArgs(), '--json']), {
+    code: 0, value: { state: 'none' }, stderr: '',
+  })
+})
+
+test('Orca 조회에 실패하면 메인을 확인할 수 없는 상태를 돌려준다', () => {
+  orca({ run_list_ok: 0 })
+  const result = machine([...receiverArgs(), '--json'])
+  assert.equal(result.code, 0, result.stderr)
+  assert.equal(result.value.state, 'unknown')
+  assert.match(result.value.reason, /offline/)
+  assert.deepEqual(sends(), [])
+})
 
 test('연동 전송은 송신 연결과 정규화한 내용이 같으면 현재 메인이 없어도 같은 요청을 돌려준다', () => {
   const first = machine(sendArgs())
@@ -590,7 +623,7 @@ test('두 메인이 같은 저장소를 맡으면 요청을 받은 메인이 범
   assert.equal(machine(['mark-scope-applied', 'R1', '--repo', receiver, '--scope-version', '2', '--json']).code, 0)
 })
 
-test('맡는 저장소 목록에 있는 저장소로 보내면 그 메인이 받음', () => {
+test('맡는 저장소 목록에 있으면 조회와 전송이 같은 위임 메인을 고른다', () => {
   // 받는 저장소에는 메인이 없고, 묶음 저장소(hub)의 메인 rH 가 설정으로 받는 저장소를 맡는다
   rmSync(join(receiver, '.orch/state/loop-runs'), { recursive: true, force: true })
   const hub = join(tmp, 'hub')
@@ -599,6 +632,9 @@ test('맡는 저장소 목록에 있는 저장소로 보내면 그 메인이 받
   mkdirSync(join(hub, '.orch'), { recursive: true })
   writeFileSync(join(hub, '.orch/config.json'), JSON.stringify({ pipeline: { main_repos: ['../receiver'] } }))
   orca({ runs: [{ id: 'rA', coordinator_handle: 'tA' }, { id: 'rH', coordinator_handle: 'tH' }], terminals: [{ handle: 'tA', agentIdentity: 'claude', connected: true }, { handle: 'tH', agentIdentity: 'claude', connected: true }], repos: [{ path: hub }] })
+  assert.deepEqual(machine([...receiverArgs(), '--json']), {
+    code: 0, value: { state: 'main', run: 'rH', via: hub }, stderr: '',
+  })
   const r = send()
   assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
   assert.equal(r.lines[0], `REQUEST-SENT R1 repo=${receiver} main=rH via=${hub} 요청 1 「로그인 고침」`)

@@ -1,4 +1,5 @@
-// relaunch-worker.ts 를 임시 저장소와 상태 파일로 움직이는 가짜 orca 로 본다. 자식 launch-worker 도 실제로 돌린다. Orca 에는 닿지 않는다.
+// relaunch-worker.ts 를 임시 저장소와 상태 파일로 움직이는 가짜 orca 로 본다. Orca 에는 닿지 않는다.
+// 자식 launch-worker 는 relaunch 진입점(INPROC)이 그 프로세스 안에서 main 으로 부른다. 자식까지 실제로 띄우는 경계는 relaunchSpawned 가 본다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -13,6 +14,7 @@ import { fixedSelectionLine } from './relaunch-worker.ts'
 import { claudeProfile, codexUsage, CREATOR } from '../../tests/fixtures/usage-limits.ts'
 import { workerPathWithOrch } from '../../tests/fixtures/worker-orch.ts'
 import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
+import { FAKE_LINT_ENV, fakeLintValue } from '../../tests/fixtures/fake-spec-lint.ts'
 
 const SCRIPT = fileURLToPath(new URL('./relaunch-worker.ts', import.meta.url))
 // 가짜 orca 를 새 프로세스 없이 평가하는 진입점. 가짜를 실제로 띄우는 경계는 relaunchSpawned 를 쓰는 테스트가 본다
@@ -114,8 +116,6 @@ before(() => {
   binDir = realpathSync(mkdtempSync(join(tmpdir(), 'relaunch-bin-')))
   linkBin(binDir, 'orca', FAKE_ORCA.replace(/^#![^\n]*\n/, ''))
   writeFileSync(join(binDir, 'fake-launcher.ts'), FAKE_LAUNCHER)
-  writeFileSync(join(binDir, 'spec-lint-ok.sh'), '#!/bin/sh\nexit 0\n')
-  chmodSync(join(binDir, 'spec-lint-ok.sh'), 0o755)
 })
 after(() => rmSync(binDir, { recursive: true, force: true }))
 
@@ -129,7 +129,8 @@ const selectionLine = (agent: string, model: string, effort: string) =>
   `worker 선택: \`${agent}\` \`${model}\` effort \`${effort}\`. 행: impl-explore. 이유: 테스트.${agent === 'codex' ? '' : ' 후보 밖: codex 사용 한도.'}`
 
 function writeSpec(agent: string, model: string, effort: string): void {
-  writeFileSync(spec, `# 일\n\n브랜치: \`feat/a\`\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n${selectionLine(agent, model, effort)}\n`)
+  // 할 일 절은 실제로 띄운 launch-worker 의 진짜 지시서 검사를 통과하게 둔다
+  writeFileSync(spec, `# 일\n\n브랜치: \`feat/a\`\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n${selectionLine(agent, model, effort)}\n## 할 일\n루프 없이: 테스트 지시서다\n`)
 }
 
 beforeEach(() => {
@@ -155,7 +156,8 @@ beforeEach(() => {
     ORCH_CAPACITY_FORCE: 'open',
     FAKE_STATE: stateFile,
     FAKE_LOG: log,
-    SPEC_LINT: join(binDir, 'spec-lint-ok.sh'),
+    // 같은 프로세스에서 부르는 launch-worker 의 지시서 검사는 발견 없음이다. 실제로 띄운 launch-worker 는 진짜 검사를 쓴다
+    [FAKE_LINT_ENV]: fakeLintValue([]),
     ORCA_CLAUDE_PROFILES: join(tmp, 'no-profiles'),
     // Grok 요금제 한도도 이 기계의 계정으로 읽지 않는다. 이 기계의 Grok 이 소진되면 Grok 으로 넘기는 테스트가 깨진다
     GROK_HOME: join(tmp, 'no-grok-home'),

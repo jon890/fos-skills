@@ -225,7 +225,7 @@ function bundle(repo: string, values: Values): number {
   return bundleStep(repo, { rebuild: values.rebuild === true, warn })
 }
 
-function send(repo: string, values: Values): number {
+async function send(repo: string, values: Values): Promise<number> {
   const card = values.card?.trim()
   if (!card) throw new Usage('--card 에 knowledge-<날짜> 카드 id 를 준다')
   if ((values.chat === true) === (values.version !== undefined)) throw new Usage('--version 과 --chat 가운데 하나를 준다')
@@ -238,12 +238,12 @@ function send(repo: string, values: Values): number {
   }
   const guard = guardWrite(repo, 'knowledge send', values['not-main'])
   if (guard.code !== 0) return guard.code
-  const code = sendBundle(repo, { card, version, chat: values.chat === true, direct: values.direct === true, run, warn })
+  const code = await sendBundle(repo, { card, version, chat: values.chat === true, direct: values.direct === true, run, warn })
   if (code === 2) throw new Usage('카드 id 나 승인 인자를 확인한다')
   return code
 }
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number> {
   let parsed
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['layer', 'topic', 'fact', 'source', 'repo-doc', 'fix', 'note']), options: OPTIONS, allowPositionals: true })
@@ -266,7 +266,7 @@ function main(argv: string[]): number {
     if (command === 'add') return add(repo, values)
     if (command === 'list') return list(repo, values)
     if (command === 'bundle') return bundle(repo, values)
-    if (command === 'send') return send(repo, values)
+    if (command === 'send') return await send(repo, values)
     return set(repo, values)
   } catch (e) {
     if (e instanceof Usage) {
@@ -277,4 +277,4 @@ function main(argv: string[]): number {
   }
 }
 
-process.exitCode = main(process.argv.slice(2))
+process.exitCode = await main(process.argv.slice(2))

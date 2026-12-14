@@ -3,6 +3,7 @@
 //
 // 사용법:
 //     orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run> [--notice]
+//     orch-request.ts receiver --to <받는 저장소 경로 또는 이름> --repo <보낸 저장소> [--json]
 //     orch-request.ts (accept | hold | reject | done | fail) --id <번호> [--reason <이유>] --repo <받는 저장소> [--run <답한 Run>]
 //     orch-request.ts list [--open] --repo <받는 저장소>
 //
@@ -45,10 +46,13 @@
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
 import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { legacyHandoffRefusal } from '../lib/cleanup/legacy-handoff.ts'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { callCaptured } from '../lib/coordinator/captured-call.ts'
+import type { RunResult } from '../lib/proc.ts'
 import { isClosed, needsReason, REQUEST_ACTIONS } from '../core/main-coordinator.ts'
 import type { RequestAction } from '../core/main-coordinator.ts'
 import { expandArgs } from '../lib/args.ts'
@@ -65,6 +69,7 @@ import {
 
 const USAGE = [
   '사용법: orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run> [--notice]',
+  '        orch-request.ts receiver --to <받는 저장소 경로 또는 이름> --repo <보낸 저장소> [--json]',
   '        orch-request.ts (accept | hold | reject | done | fail) --id <번호> [--reason <이유>] --repo <받는 저장소> [--run <답한 Run>]',
   '        orch-request.ts list [--open] --repo <받는 저장소>',
 ].join('\n')
@@ -257,6 +262,30 @@ function sendDelivery(values: Values): number {
   }
 }
 
+function receiver(values: Values): number {
+  checkOptions(values, ['to', 'repo', 'json'])
+  const to = required(values.to, 'to')
+  const fromRepo = checkout(required(values.repo, 'repo'), 'repo')
+  const unknown = (reason: string): number => {
+    if (values.json) return json({ state: 'unknown', reason })
+    out(`REQUEST-MAIN-UNKNOWN ${oneLine(reason).slice(0, 200)}`)
+    return 0
+  }
+  let target: string
+  try {
+    target = receiverRepo(to, fromRepo)
+  } catch (error) {
+    if (error instanceof RequestFailure && error.code === 'REQUEST-REPO-FAIL') return unknown(error.message)
+    throw error
+  }
+  const repo = checkout(target, 'to')
+  const { main, via } = findReceivingMain(repo, fromRepo)
+  if (main.kind === 'unknown') return unknown(main.error)
+  if (values.json) return json(main.kind === 'main' ? { state: 'main', run: main.run, via } : { state: 'none' })
+  out(main.kind === 'main' ? `REQUEST-MAIN ${main.run}${via ? ` via=${via}` : ''}` : `REQUEST-NO-MAIN ${repo}`)
+  return 0
+}
+
 function get(values: Values): number {
   checkOptions(values, ['to', 'repo', 'run', 'id', 'delivery-id', 'after-version', 'json'])
   const { id, to, run } = values
@@ -419,13 +448,14 @@ function main(argv: string[]): number {
     if (rest.length > 0) throw new Usage(`알 수 없는 인자: ${rest.join(' ')}`)
     if (values.notice && (verb !== 'send' || machine)) throw new Usage('--notice 는 연동(--json)이 아닌 send 에만 준다')
     if (verb === 'send') return machine ? sendDelivery(values) : send(values)
+    if (verb === 'receiver') return receiver(values)
     if (verb === 'get') return get(values)
     if (scopeCommand) return scope(verb, values)
     if (completionCommand && values['delivery-id'] === undefined && values['after-version'] === undefined) return answer(verb as RequestAction, values, machine)
     if (machine) throw new Usage('조회 옵션은 get 에, 전송 식별자는 send 또는 get 에 준다')
     if (verb === 'list') return list(values)
     if ((REQUEST_ACTIONS as readonly string[]).includes(verb ?? '')) return answer(verb as RequestAction, values, false)
-    throw new Usage('send, accept, hold, reject, done, fail, list 가운데 하나를 준다')
+    throw new Usage('send, receiver, get, accept, hold, reject, done, fail, list 가운데 하나를 준다')
   } catch (e) {
     if (machine) return jsonError(e)
     if (e instanceof RequestFailure) {
@@ -448,9 +478,21 @@ function jsonError(e: unknown): number {
   return status
 }
 
-try {
-  process.exitCode = main(process.argv.slice(2))
-} catch (e) {
-  process.stderr.write(`orch-request: ${(e as Error)?.stack ?? String(e)}\n`)
-  process.exitCode = 1
+// 명령의 마지막 예외 처리까지 포함한 종료 코드다. CLI 와 함수 호출(orchRequest)이 함께 쓴다
+function entry(argv: string[]): number {
+  try {
+    return main(argv)
+  } catch (e) {
+    process.stderr.write(`orch-request: ${(e as Error)?.stack ?? String(e)}\n`)
+    return 1
+  }
+}
+
+// 다른 orch 스크립트가 자식 프로세스 대신 부르는 함수다. 인자는 CLI 와 같고 결과는 자식 실행과 같은 꼴이다(lib/coordinator/captured-call.ts)
+export function orchRequest(argv: string[], opts: { timeoutMs: number }): RunResult {
+  return callCaptured(() => entry(argv), opts)
+}
+
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = entry(process.argv.slice(2))
 }

@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +13,7 @@ import { recordHistory } from '../lib/launch/launch-history.ts'
 import { launchWaits } from '../lib/launch/launch-queue.ts'
 import { grokRules, itemFinishRunning, lintLaunchLines, unackableRefusal } from './launch-worker.ts'
 import type { Finding } from '../spec/spec-lint.ts'
+import { FAKE_LINT_ENV, fakeLintValue, type LoggedLint } from '../../tests/fixtures/fake-spec-lint.ts'
 import { claimMarker, ME, PEER } from '../../tests/helpers/claims-fixture.ts'
 import { boardItems, creates, issueFixture, patchGh, type IssueFixture } from '../../tests/helpers/issues-fixture.ts'
 import { CLAUDE, CODEX, both, env, launch, lines, log, resetLog, shown, spec, state, stateFile, tmp, worktree, useLaunchWorld } from '../../tests/helpers/launch-worker-world.ts'
@@ -141,19 +142,27 @@ describe('claude 프로필 준비 판정', () => {
 // 막을 발견 하나
 const blocking = (kind: string, text: string, line = 1): Finding => ({ kind, blocking: true, file: 'spec.md', line, text })
 
-// 발견 목록 JSON 을 내고 code 로 끝나는 가짜 spec-lint(SPEC_LINT). 받은 인자는 FAKE_LOG 에 남긴다
-function lintWith(findings: Finding[], code = findings.some((f) => f.blocking) ? 1 : 0, name = 'spec-lint-fake.sh'): string {
-  const file = join(tmp, name)
-  writeFileSync(file, `#!/bin/sh\necho "lint $*" >> "$FAKE_LOG"\ncat <<'EOF'\n${JSON.stringify({ findings })}\nEOF\n[ ${code} = 2 ] && echo "spec-lint: 저장소를 읽지 못했다" >&2\nexit ${code}\n`)
-  chmodSync(file, 0o755)
-  env.SPEC_LINT = file
-  return file
+// 발견 목록을 내는 가짜 지시서 검사(fake-spec-lint.ts). unusable 이면 저장소를 읽지 못한 것처럼 검사하지 못한다. 받은 옵션은 FAKE_LOG 에 남긴다
+function lintWith(findings: Finding[], unusable = false): void {
+  env[FAKE_LINT_ENV] = fakeLintValue(findings, { log: true, ...(unusable ? { usage: '저장소를 읽지 못했다' } : {}) })
+}
+
+// 가짜 지시서 검사가 처음 받은 옵션
+function lintCall(): LoggedLint {
+  const line = lines('lint ')[0]
+  assert.ok(line, '지시서 검사를 부르지 않았다')
+  return JSON.parse(line.slice('lint '.length)) as LoggedLint
+}
+
+// 루프 검사가 스펙을 읽을 곳과 검사할 지시서, 1등
+function lintSource(call: LoggedLint) {
+  return { base: call.base, specRoot: call.specRoot, specRef: call.specRef, specs: call.specs, recommend: call.recommend }
 }
 
 describe('spec-lint 검사', () => {
-  // 받은 인자를 기록하고 code 로 끝나는 가짜 spec-lint. 1 이면 겹침 발견을 낸다
-  function fakeLint(code: number): string {
-    return lintWith(code === 1 ? [blocking('겹침', '담당 경로가 겹친다', 3)] : [], code)
+  // 받은 옵션을 기록하는 가짜 지시서 검사. 1 이면 겹침 발견을 내고, 2 면 검사하지 못한다
+  function fakeLint(code: 0 | 1 | 2): void {
+    lintWith(code === 1 ? [blocking('겹침', '담당 경로가 겹친다', 3)] : [], code === 2)
   }
 
   test('띄우기는 기록이 더 빠른 이전 세대가 있어도 행에 있는 1등을 지시서 검사와 띄우기 이력에 넘긴다', () => {
@@ -173,18 +182,18 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--repo', tmp, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /--recommended \{"agent":"codex","model":"gpt-6\.2-sol","effort":"low"\}/)
+    assert.deepEqual(lintCall().recommend, { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' })
     const history = JSON.parse(readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n').at(-1)!)
     assert.deepEqual(history.recommended, codex)
     assert.equal(history.reason, null, '줄 형식 옛 지시서는 이유를 읽지 않는다(설계)')
   })
 
-  test('기록이 없어 1등이 없으면 spec-lint 에 --recommended none 을 넘기고 이력의 1등은 null 이다', () => {
+  test('기록이 없어 1등이 없으면 지시서 검사에 1등 없음을 넘기고 이력의 1등은 null 이다', () => {
     fakeLint(0)
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const r = launch(['--repo', tmp, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /--recommended none /)
+    assert.equal(lintCall().recommend, null)
     const history = JSON.parse(readFileSync(join(tmp, '.orch/state/launch-history.jsonl'), 'utf8').trim().split('\n').at(-1)!)
     assert.equal(history.recommended, null)
   })
@@ -328,14 +337,14 @@ describe('spec-lint 검사', () => {
     })
     const r = launch(['--worktree', worktree, '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    const call = lines('lint ')[0]
-    // 활성 지시서는 --active 로 넘겨 선택 검사를 하지 않게 한다
-    assert.ok(call.endsWith(`--active ${other} --recommended none ${spec} --json`), call)
-    assert.ok(!call.includes('spec-common.md') && !call.includes('spec-far.md') && !call.includes('spec-done.md'), call)
+    const call = lintCall()
+    // 활성 지시서는 active 로 넘겨 선택 검사를 하지 않게 한다. 자신, 공통 지시서, 다른 폴더, 끝난 dispatch 의 지시서는 빠진다
+    assert.deepEqual(call.specs, [spec])
+    assert.deepEqual(call.active, [other])
   })
 
   test('다른 활성 지시서끼리만 겹치면 경고를 보이고 새 worker 를 띄운다', () => {
-    delete env.SPEC_LINT
+    delete env[FAKE_LINT_ENV]
     const proj = join(tmp, 'proj')
     spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
     const first = join(tmp, 'spec-first.md')
@@ -355,7 +364,7 @@ describe('spec-lint 검사', () => {
   })
 
   test('활성 지시서의 옛 인계 경로는 경고로 남기고 새 worker 를 띄운다', () => {
-    delete env.SPEC_LINT
+    delete env[FAKE_LINT_ENV]
     const proj = join(tmp, 'proj')
     spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
     const other = join(tmp, 'spec-other.md')
@@ -381,7 +390,7 @@ describe('spec-lint 검사', () => {
   })
 
   test('살아 있는 dispatch 의 지시서와 담당이 겹치면 진짜 spec-lint 가 막는다', () => {
-    delete env.SPEC_LINT
+    delete env[FAKE_LINT_ENV]
     const proj = join(tmp, 'proj')
     spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
     spawnSync('git', ['-C', proj, 'commit', '-q', '--allow-empty', '-m', 'i'], { env })
@@ -402,7 +411,7 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     let r = launch(['--repo', tmp, '--name', 'x', '--base', 'origin/release', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /^lint --repo \S+ --base release --recommended none \S*spec\.md --json$/)
+    assert.deepEqual(lintSource(lintCall()), { base: 'release', specRoot: undefined, specRef: undefined, specs: [spec], recommend: null })
     // --base 가 없으면 origin/HEAD 의 브랜치다
     const proj = join(tmp, 'proj')
     spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
@@ -413,27 +422,27 @@ describe('spec-lint 검사', () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     r = launch(['--repo', proj, '--name', 'x', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /^lint --repo \S+ --base develop --recommended none \S*spec\.md --json$/)
+    assert.deepEqual(lintSource(lintCall()), { base: 'develop', specRoot: undefined, specRef: undefined, specs: [spec], recommend: null })
     // --resume-remote 면 지시서 브랜치의 원격 ref 에서 읽는다
     writeFileSync(spec, `${readFileSync(spec, 'utf8')}브랜치: \`feat/a\`\n`)
     resetLog()
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     r = launch(['--repo', proj, '--name', 'x', '--base', 'main', '--resume-remote', '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.match(lines('lint ')[0], /--base main --spec-ref origin\/feat\/a --recommended none \S*spec\.md --json$/)
+    assert.deepEqual(lintSource(lintCall()), { base: 'main', specRoot: undefined, specRef: 'origin/feat/a', specs: [spec], recommend: null })
     // --worktree 면 그 워크트리 아래 디스크에서 읽는다
     resetLog()
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     r = launch(['--worktree', worktree, '--', ...CLAUDE])
     assert.equal(r.code, 0, both(r))
-    assert.ok(lines('lint ')[0].includes(`--spec-root ${worktree} `), lines('lint ')[0])
+    assert.equal(lintCall().specRoot, worktree)
   })
 
   describe('할 일 첫 줄의 루프 선택(진짜 spec-lint)', () => {
     let proj: string
 
     beforeEach(() => {
-      delete env.SPEC_LINT
+      delete env[FAKE_LINT_ENV]
       proj = join(tmp, 'proj')
       spawnSync('git', ['init', '-q', '-b', 'main', proj], { env })
       mkdirSync(join(proj, 'docs/features/a'), { recursive: true })
@@ -544,7 +553,7 @@ describe('같은 항목의 정리가 도는 동안 단계가 맞지 않으면 �
   }
 
   function stageLint(rows: Finding[]): void {
-    lintWith(rows, 1, 'spec-lint-stage.sh')
+    lintWith(rows)
   }
 
   test('같은 항목의 정리가 도는 동안 단계가 맞지 않으면 대기열에 넣고 워크트리를 만들지 않는다', () => {
@@ -892,11 +901,11 @@ describe('CLI 와 함수 진입점 대응', () => {
   ]) {
     test(`${example.name} 의 출력·종료·상태가 같다`, () => {
       if (example.models) env.CODEX_BIN = linkBin(tmp, 'codex', `console.log(JSON.stringify({ models: [{ slug: 'allowed', supported_reasoning_levels: [] }] }))`)
-      if (example.lint) {
-        const lint = join(tmp, 'lint.sh')
-        writeFileSync(lint, '#!/bin/sh\nexit 1\n')
-        env.SPEC_LINT = lint
-      }
+      // 실제 진입점은 진짜 지시서 검사를 쓴다. 함수 진입점도 같은 검사를 쓰게 가짜를 빼고, 검사를 통과하거나(lint 밖) 루프 줄이 없어 막히는(lint) 지시서를 둔다
+      delete env[FAKE_LINT_ENV]
+      assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', worktree], { env }).status, 0)
+      assert.equal(spawnSync('git', ['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'], { env }).status, 0)
+      writeFileSync(spec, '# 일\n허락: push는 허락했다.\n브랜치: `feat/x`\n## 할 일\n' + (example.lint ? '화면에 취소 단추를 더한다\n' : '루프 없이: 테스트 지시서다\n'))
       const args = ['--worktree', worktree, '--watch', '0', ...(example.extra ?? []), '--', ...(example.terminal ? ['--terminal', 'term_cli'] : CODEX)]
       state(example.values)
       const real = launch(args, 'bash', true, SCRIPT)
@@ -919,7 +928,7 @@ describe('실제 spec-lint의 CLI와 함수 판정 대응', () => {
     test(`${example.name}의 launch 출력·종료·상태·호출 기록이 같다`, () => {
       assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', worktree], { env }).status, 0)
       assert.equal(spawnSync('git', ['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'], { env }).status, 0)
-      delete env.SPEC_LINT
+      delete env[FAKE_LINT_ENV]
       writeFileSync(spec, '# 일\n허락: push는 허락했다.\n브랜치: `feat/x`\n## 할 일\n' +
         (example.code === 5 ? '화면에 취소 단추를 더한다\n' : '루프 없이: 테스트 지시서다\n`src/not-found.ts`를 만든다\n'))
       const args = ['--worktree', worktree, '--watch', '0', '--', ...CLAUDE]

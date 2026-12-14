@@ -9,7 +9,6 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { withFileLock } from '../../../../../modules/file-lock.ts'
 import { applyCancel, latest } from '../../core/approvals.ts'
 import { ConfigError } from '../../core/config.ts'
@@ -46,7 +45,9 @@ import { readApprovals, updateApprovals } from '../board/approvals.ts'
 import { type KnowledgeDay, type KnowledgeState, readKnowledgeState } from './knowledge-due.ts'
 import { findReceivingMain, resolveReceiver } from '../coordinator/main-coordinator.ts'
 import { nightDate } from './night-log.ts'
-import { scriptCommand } from '../proc.ts'
+import type { RunResult } from '../proc.ts'
+import { orchRequest } from '../../request/orch-request.ts'
+import { boardApproval } from '../../board/board-approval.ts'
 import { parseRequestId } from '../coordinator/requests.ts'
 import { loadConfig } from '../config.ts'
 import { real } from '../fs.ts'
@@ -275,10 +276,6 @@ export type ReplyQuery = (q: { to: string; repo: string; run: string; deliveryId
   | { ok: true; state: string; reason: string | null; summary: string | null }
   | { ok: false; error: string }
 
-function scriptPath(rel: string): string {
-  return fileURLToPath(new URL(`../../${rel}`, import.meta.url))
-}
-
 function lastJson(stdout: string): Record<string, unknown> | null {
   const lines = stdout.trim().split(/\r?\n/).reverse()
   for (const line of lines) {
@@ -292,9 +289,13 @@ function lastJson(stdout: string): Record<string, unknown> | null {
   return null
 }
 
+// 예전 자식 프로세스 실행처럼 시간 한도를 넘긴 호출은 종료 코드 없음(null)과 빈 출력으로 본다
+function asChild(done: RunResult): { status: number | null; stdout: string; stderr: string } {
+  return done.timedOut ? { status: null, stdout: '', stderr: '' } : { status: done.code, stdout: done.stdout, stderr: done.stderr }
+}
+
 const queryReply: ReplyQuery = (q) => {
-  const [cmd, ...args] = scriptCommand(scriptPath('request/orch-request.ts'), ['get', '--to', q.to, '--repo', q.repo, '--run', q.run, '--delivery-id', q.deliveryId, '--json'])
-  const done = spawnSync(cmd, args, { encoding: 'utf8', timeout: 60_000 })
+  const done = asChild(orchRequest(['get', '--to', q.to, '--repo', q.repo, '--run', q.run, '--delivery-id', q.deliveryId, '--json'], { timeoutMs: 60_000 }))
   const body = lastJson(done.stdout ?? '')
   if (done.status !== 0 || !body || typeof body.state !== 'string') {
     const why = (body && typeof body.reason === 'string' ? body.reason : '') || (done.stderr ?? '').trim().split('\n').pop() || `종료 코드 ${done.status}`
@@ -629,7 +630,8 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
 
 // ── 보내기 ──
 
-export type CardCheck = (card: string, version: number) => { ok: true } | { ok: false; reason: string }
+export type CardVerdict = { ok: true } | { ok: false; reason: string }
+export type CardCheck = (card: string, version: number) => CardVerdict | Promise<CardVerdict>
 export type Deliver = (q: { to: string; repo: string; run: string; title: string; bodyFile: string; deliveryId: string }) => { number: number | null; error: string | null }
 export type MainCheck = (dir: string) => 'main' | 'none' | { error: string }
 export type SendDeps = { checkCard?: CardCheck; deliver?: Deliver; findMain?: MainCheck; contextDir?: ContextDir; cancelCard?: (card: string) => void }
@@ -637,9 +639,8 @@ export type SendOptions = { card: string; version?: number; chat?: boolean; dire
 
 const checkCardDefault =
   (repo: string): CardCheck =>
-  (card, version) => {
-    const [cmd, ...args] = scriptCommand(scriptPath('board/board-approval.ts'), ['check', card, '--version', String(version), '--repo', repo])
-    const done = spawnSync(cmd, args, { encoding: 'utf8', timeout: 120_000 })
+  async (card, version) => {
+    const done = asChild(await boardApproval(['check', card, '--version', String(version), '--repo', repo], { timeoutMs: 120_000 }))
     if (done.status === 0 && /APPROVAL-OK/.test(done.stdout ?? '')) return { ok: true }
     const text = `${done.stdout ?? ''}\n${done.stderr ?? ''}`
     const line = text.split('\n').find((l) => l.includes('APPROVAL-REJECT')) ?? text.trim().split('\n').pop() ?? `종료 코드 ${done.status}`
@@ -647,10 +648,10 @@ const checkCardDefault =
   }
 
 const deliverDefault: Deliver = (q) => {
-  const [cmd, ...args] = scriptCommand(scriptPath('request/orch-request.ts'), [
-    'send', '--to', q.to, '--repo', q.repo, '--run', q.run, '--title', q.title, '--body-file', q.bodyFile, '--delivery-id', q.deliveryId, '--json',
-  ])
-  const done = spawnSync(cmd, args, { encoding: 'utf8', timeout: 120_000 })
+  const done = asChild(orchRequest(
+    ['send', '--to', q.to, '--repo', q.repo, '--run', q.run, '--title', q.title, '--body-file', q.bodyFile, '--delivery-id', q.deliveryId, '--json'],
+    { timeoutMs: 120_000 },
+  ))
   const body = lastJson(done.stdout ?? '')
   const number = body && typeof body.id === 'string' ? parseRequestId(body.id) : null
   if (done.status === 0 && number !== null) return { number, error: null }
@@ -721,7 +722,7 @@ function splitExtra(dir: string, c: Candidate, count: number): Candidate {
 }
 
 // 승인된 묶음을 맥락 문서 저장소로 보낸다(설계 「보내기」). 종료 코드를 돌려준다
-export function sendBundle(repo: string, opts: SendOptions): number {
+export async function sendBundle(repo: string, opts: SendOptions): Promise<number> {
   const out = opts.out ?? ((line: string) => console.log(line))
   const warn = opts.warn ?? ((line: string) => process.stderr.write(`knowledge: ${line}\n`))
   const deps = opts.deps ?? {}
@@ -779,7 +780,7 @@ export function sendBundle(repo: string, opts: SendOptions): number {
       warn('--version 이나 --chat 을 준다')
       return 2
     }
-    const checked = (deps.checkCard ?? checkCardDefault(repo))(opts.card, version)
+    const checked = await (deps.checkCard ?? checkCardDefault(repo))(opts.card, version)
     if (!checked.ok) {
       out(`APPROVAL-REJECT ${checked.reason}`)
       return 1

@@ -151,7 +151,8 @@ const REVIEW_JUDGE: Judge = {
   },
 }
 
-// 표의 꼴을 모두 돌려 틀린 곳을 모은다. 같은 경로와 이유는 한 번만 낸다
+// 표의 꼴을 모두 돌려 틀린 곳을 모은다. 한 경로에는 한 줄만 낸다.
+// 목록의 첫 꼴이 공통 꼴(def.form)이라, 공통 꼴과 명령별 꼴이 함께 거절하면 공통 꼴의 이유를 낸다
 function formProblems(forms: TableForms, value: unknown): Problem[] {
   if (value === null && forms.passNull) return []
   const found = new Map<string, Problem>()
@@ -159,7 +160,7 @@ function formProblems(forms: TableForms, value: unknown): Problem[] {
     const result = form(value)
     if (result.ok) continue
     const path = atPath(forms.path, result.at)
-    found.set(`${path}\n${result.reason}`, { path, reason: result.reason, kind: 'value' })
+    if (!found.has(path)) found.set(path, { path, reason: result.reason, kind: 'value' })
   }
   return [...found.values()]
 }
