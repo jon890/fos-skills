@@ -1,0 +1,1 @@
+- 손그림 Mermaid 그림에서 `classDef` 의 진한 `stroke` 가 칸 안 빗금까지 칠해 글자를 가리던 것을 고친다. `render-mermaid.ts` 가 렌더링 뒤 classDef 의 path 규칙에서 `stroke` 를 뺀다.
