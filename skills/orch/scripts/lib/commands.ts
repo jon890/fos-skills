@@ -480,7 +480,7 @@ const ROWS: Row[] = [
     context: ['repo', 'run'],
     runFrom: 'run-current',
     legacy: null,
-    usage: `orch request ${verb} <번호>${verb === 'accept' || verb === 'done' ? ' [--reason <이유>]' : ' --reason <이유>'}${verb === 'done' || verb === 'fail' ? ' [--scope-version <버전>] [--result-file <JSON>] [--json]' : ''}`,
+    usage: `orch request ${verb} <번호>${verb === 'accept' || verb === 'done' ? ' [--reason <이유>]' : ' --reason <이유>'}${verb === 'done' || verb === 'fail' ? ' [--scope-version <버전>] [--result-file <JSON>] [--knowledge <후보 id> | --no-knowledge <이유>] [--json]' : ''}`,
   })),
   { group: 'request', verb: 'list', script: 'request/orch-request.ts', prepend: ['list'], context: ['repo', 'run'], legacy: null, usage: 'orch request list [--open]' },
   // feedback

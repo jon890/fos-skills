@@ -1213,7 +1213,7 @@ function completeRequest(repo: string, itemId: string, pr: number | string, run:
   }
   let result
   try {
-    result = answerRequest(repo, request.number, 'done', `PR #${pr} 마무리 FINISH-DONE`, run, new Date().toISOString())
+    result = answerRequest(repo, request.number, 'done', `PR #${pr} 마무리 FINISH-DONE`, run, new Date().toISOString(), { knowledge: { mode: 'auto' } })
   } catch (e) {
     result = { ok: false as const, code: 1 as const, line: oneLine((e as Error).message) }
   }
