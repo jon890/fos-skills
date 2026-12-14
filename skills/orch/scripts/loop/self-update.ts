@@ -4,6 +4,7 @@
 // 실패하면 새 루프를 끝내고 잠금을 되찾는다. 환경 값과 진입점 경로, pid 한 줄 잠금은 번들 사이 계약이다.
 // 새 루프의 stderr 는 state/handover.err 로 받는다. 실패하면 마지막 줄을 LOOP-UPDATE-FAIL 알림과 loop.log 에 붙인다.
 // 성공한 새 루프는 loop.json 을 쓴 뒤 releaseHandoverStderr 로 stderr 를 /dev/null 에 붙여, 캡처 파일에 계속 쓰지 않는다.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -83,6 +84,14 @@ export function updatedText(repoName: string, oldVersion: string, newVersion: st
 
 export function failedText(repoName: string, oldVersion: string, newVersion: string, reason: string, entry: string): string {
   return `${repoName} 루프: ${newVersion} 으로 다시 뜨지 못해 ${oldVersion} 으로 계속 돈다. ${reason}. 새 진입점: ${entry}`
+}
+
+// 새 루프를 띄우는 함수의 주입 자리다. 테스트가 새 루프를 띄우지 않고 넘기기 판단(잠금 교체, 기다림, 되찾기, 알림)을 볼 때 바꿔 끼운다.
+// 바꿔 끼운 함수는 node:child_process 의 spawn 과 같은 인자를 받고 pid 와 exit, error 사건을 내는 값을 돌려준다
+export type HeirSpawn = (command: string, args: string[], options: Parameters<typeof spawn>[2]) => Pick<ReturnType<typeof spawn>, 'pid' | 'on' | 'unref'>
+const heirSpawns = new AsyncLocalStorage<HeirSpawn>()
+export function withHeirSpawn<T>(fake: HeirSpawn, action: () => T): T {
+  return heirSpawns.run(fake, action)
 }
 
 let heir: number | null = null
@@ -228,7 +237,7 @@ export async function handOver(opts: HandoverOptions): Promise<'handed' | 'faile
         stderrFd = null
       }
       try {
-        const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', opts.entry, ...opts.args, '--foreground'], {
+        const child = (heirSpawns.getStore() ?? spawn)(process.execPath, ['--disable-warning=ExperimentalWarning', opts.entry, ...opts.args, '--foreground'], {
           cwd: ctx.repo,
           detached: true,
           stdio: ['ignore', 'ignore', stderrFd ?? 'ignore'],

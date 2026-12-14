@@ -63,7 +63,7 @@ function cases(): Record<string, Input> {
   return found
 }
 
-export function runLoopOrder(record = false): void {
-  runGolden(record, undefined, { dir: join(here, '..', 'loop-order'), cases, calls: ['orca', 'gh'] })
+export function runLoopOrder(record = false): Promise<void> {
+  return runGolden(record, undefined, { dir: join(here, '..', 'loop-order'), cases, calls: ['orca', 'gh'] })
 }
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) runLoopOrder(process.argv.includes('--record'))
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) await runLoopOrder(process.argv.includes('--record'))

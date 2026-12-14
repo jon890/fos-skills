@@ -21,7 +21,6 @@
 //        알리지 못하면 announced 를 false 로 두고 다음 틱이 다시 알린다.
 //     오류 이유는 `; ` 로 이어 errors 의 bot-prs 에 둔다. 바꿀 수 있는 명령은 orch-loop.ts 머리 주석의 「환경 변수」 의 MERGE_WITH_FINISH, PS 다.
 
-import { spawn } from 'node:child_process'
 import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { dueBotPrs, heldReason, matchesRule } from '../../core/bot-prs.ts'
@@ -29,7 +28,7 @@ import { isObject } from '../../core/json.ts'
 import { sweepArgs } from '../../lib/pr/auto-merge.ts'
 import { scriptPath } from '../../lib/commands.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
-import { scriptCommand } from '../../lib/proc.ts'
+import { launchDetached, scriptCommand } from '../../lib/proc.ts'
 import { repoQueues } from '../../lib/queue/queue-process.ts'
 import { sendNotice } from '../../lib/coordinator/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
@@ -102,17 +101,6 @@ function readLog(file: string): string | null {
   } catch {
     return null
   }
-}
-
-function launchDetached(argv: string[], cwd: string, fd: number): Promise<{ ok: true; pid: number } | { ok: false; error: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, stdio: ['ignore', fd, fd], detached: true })
-    child.once('error', (e) => resolve({ ok: false, error: e.message }))
-    child.once('spawn', () => {
-      child.unref()
-      resolve(child.pid === undefined ? { ok: false, error: 'pid 가 없다' } : { ok: true, pid: child.pid })
-    })
-  })
 }
 
 // 끝난 큐의 결과를 읽는다(머리 주석의 2)

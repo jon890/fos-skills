@@ -203,7 +203,6 @@ skills/orch/scripts/lib/usage/routing-report.spec.ts
 skills/orch/scripts/lib/worker/worker-limited.spec.ts
 skills/orch/scripts/loop/loop-coordinator-replace.spec.ts
 skills/orch/scripts/loop/orch-loop-auto-merge.spec.ts
-skills/orch/scripts/loop/orch-loop-bot-prs.spec.ts
 skills/orch/scripts/loop/orch-loop-ci.spec.ts
 skills/orch/scripts/loop/orch-loop-conflict.spec.ts
 skills/orch/scripts/loop/orch-loop-process-race.spec.ts
@@ -212,7 +211,6 @@ skills/orch/scripts/loop/orch-loop-process-stop.spec.ts
 skills/orch/scripts/loop/orch-loop-process.spec.ts
 skills/orch/scripts/loop/orch-loop-refresh.spec.ts
 skills/orch/scripts/loop/orch-loop-run.spec.ts
-skills/orch/scripts/loop/orch-loop-self-update.spec.ts
 skills/orch/scripts/loop/orch-loop-stall.spec.ts
 skills/orch/scripts/loop/orch-loop-step-ready.spec.ts
 skills/orch/scripts/loop/orch-loop.spec.ts
@@ -268,8 +266,6 @@ skills/orch/scripts/worker/resume-worker.spec.ts
 skills/orch/scripts/worker/send-to-worker.spec.ts
 skills/orch/scripts/worker/worker-ask.spec.ts
 skills/orch/scripts/worker/worker-report.spec.ts
-skills/orch/tests/cli/golden.spec.ts
-skills/orch/tests/cli/loop-order.spec.ts
 skills/orch/tests/cli/orch-entry.spec.ts
 skills/orch/tests/cli/orch-launcher.spec.ts
 skills/orch/tests/cli/worker-doctor-import.spec.ts
@@ -277,10 +273,7 @@ skills/orch/tests/cli/worker-doctor-run.spec.ts
 skills/orch/tests/fixtures/finish-pr-run.ts
 skills/orch/tests/fixtures/gate-memory-run.ts
 skills/orch/tests/fixtures/github-memory-main.ts
-skills/orch/tests/fixtures/golden-inproc.ts
-skills/orch/tests/fixtures/golden-run.ts
 skills/orch/tests/fixtures/launch-worker-run.ts
-skills/orch/tests/fixtures/loop-order-run.ts
 skills/orch/tests/fixtures/memory-main.ts
 skills/orch/tests/fixtures/merge-queue-fakes.ts
 skills/orch/tests/fixtures/merge-queue-run.ts

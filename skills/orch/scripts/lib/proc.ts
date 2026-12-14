@@ -29,6 +29,9 @@
 // 띄우기 전에 이 프로세스의 stdout 과 stderr 를 비운다. macOS 에서 파이프로 가는 쓰기는 비동기라,
 // 비우지 않으면 앞서 쓴 줄이 자식의 출력보다 뒤에 나온다.
 //
+// launchDetached 는 명령을 새 세션(detached)으로 띄우고 띄워지면 바로 pid 를 낸다. 출력은 열어 둔 파일(fd)로 간다. 끝나기를 기다리지 않는다.
+// 상주 루프의 자동 머지와 봇 PR 단계가 머지 큐를 틱보다 오래 돌게 띄울 때 쓴다. 테스트는 withDetached 로 띄우는 함수를 바꿔 넣는다.
+//
 // runGroup 은 새 그룹으로 띄운 명령이 그룹째 끝난 뒤에 돌아오고 결과를 종류로 낸다. 판정은 그 함수 위 주석이 소유한다.
 //
 // execCommand 는 이 프로세스를 다른 명령으로 바꾼다(execvp). 옛 명령이 os.execvp 로 명령을 이어받던 자리
@@ -219,6 +222,28 @@ export function withRun<T>(runner: Runner, action: () => T): T {
 // 주입한 함수는 stopChildren 뒤의 정지 확인을 하지 않고, 대기 한도는 결과의 timedOut 으로만 지킨다. 정지 신호와 시간 제한은 실제 실행으로 테스트한다.
 export function withRunAsync<T>(runner: AsyncRunner, action: () => T): T {
   return asyncRunners.run(runner, action)
+}
+
+export type Detached = { ok: true; pid: number } | { ok: false; error: string }
+export type DetachedLauncher = (argv: string[], cwd: string, fd: number) => Promise<Detached>
+const detachedLaunchers = new AsyncLocalStorage<DetachedLauncher>()
+
+// launchDetached 용 주입이다. withRun 과 같게 이 호출에서 시작한 비동기 흐름에만 적용한다
+export function withDetached<T>(launcher: DetachedLauncher, action: () => T): T {
+  return detachedLaunchers.run(launcher, action)
+}
+
+export function launchDetached(argv: string[], cwd: string, fd: number): Promise<Detached> {
+  const injected = detachedLaunchers.getStore()
+  if (injected) return injected(argv, cwd, fd)
+  return new Promise((resolve) => {
+    const child = spawn(argv[0], argv.slice(1), { cwd, stdio: ['ignore', fd, fd], detached: true })
+    child.once('error', (e) => resolve({ ok: false, error: e.message }))
+    child.once('spawn', () => {
+      child.unref()
+      resolve(child.pid === undefined ? { ok: false, error: 'pid 가 없다' } : { ok: true, pid: child.pid })
+    })
+  })
 }
 
 export function run(argv: string[], given: RunOptions = {}): RunResult {
