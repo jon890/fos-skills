@@ -4,9 +4,12 @@
 //     보드 대기          보드 파일(lib/board/board-file.ts 의 boardPath)의 status 가 wait 인 항목의 id 와 제목. 보드 창과 같은 우선순위 차례다
 //     외부 대기          그 항목들의 대기 사유 가운데 외부 답, 회신, 배포를 기다리는 줄(extensions/work-board/hooks/wait-reasons.js 의 externalWaitReasons)
 //     승인 대기          보드 창과 같은 승인 읽기 경로(lib/board-queries/board-approval-view.ts)의 열린 카드. 모든 Run 의 카드다
-//     판정할 개선 후보   collectFeedback(lib/records/feedback-loop.ts)의 상태가 「후보」 인 줄. 보드의 개선 후보 수와 같은 범위다.
+//     판정할 개선 후보   pendingFeedback(lib/records/feedback-loop.ts)의 줄. 상태가 「후보」 이고 보드의 개선 후보 수와 같은 범위다.
 //                        이 저장소가 core 저장소면 core 후보와 이 저장소의 후보, 아니면 이 저장소의 저장소 몫 후보다.
-//                        collectFeedback 은 후보 파일을 옮기거나 고치지 않는다(휴지통은 읽기만). notifyFeedback, saveStatus 는 부르지 않는다
+//                        Orca 에 이 저장소가 등록되지 않았어도 이 저장소의 후보를 읽는다. 후보 파일을 쓰지 않고 PR 도 조회하지 않는다.
+//                        이 저장소의 후보 파일을 읽지 못하면 `확인 실패:` 줄이고 묶음이 실패다. 다른 저장소의 파일은 `읽지 못해 건너뜀:` 줄로 남기고
+//                        실패로 세지 않는다. 그 저장소의 코디네이터가 자기 마무리에서 확인 실패로 보고, 이 세션이 고칠 일이 아니다.
+//                        Orca 저장소 목록을 읽지 못하면 이 저장소의 후보만 읽고 묶음이 실패다(core 저장소라면 다른 저장소의 core 후보를 놓친다)
 //     열린 PR            보드 창과 같은 조회 인자(extensions/work-board/bin/github.ts 의 PR_LIMIT, PR_FIELDS)와 정렬(register.js 의 sortPullRequests)
 //
 // 묶음마다 읽기에 실패하면 그 묶음만 `확인 실패: <이유>` 한 줄이고 failed 가 true 다. 보드 파일을 읽지 못하면 보드 대기와 외부 대기가 함께 실패한다.
@@ -20,27 +23,18 @@ import { readBoardOrEmpty } from '../../../../modules/work-board/store.ts'
 import { boardPath } from '../lib/board/board-file.ts'
 import { approvalsFile } from '../lib/board/approvals.ts'
 import { boardApprovalReader } from '../lib/board-queries/board-approval-view.ts'
-import { real } from '../lib/fs.ts'
 import { github, jsonResult } from '../lib/github/port.ts'
-import { collectFeedback, type FeedbackCollected } from '../lib/records/feedback-loop.ts'
-import { isCore } from '../lib/records/feedback.ts'
+import { feedbackRepos, pendingFeedback, type FeedbackRepo } from '../lib/records/feedback-loop.ts'
 
 export type ReportSection = { title: string; items: string[]; failed: boolean }
-// 테스트가 피드백 모으기를 바꿔 끼운다. 없으면 실제 collectFeedback 이다(Orca 저장소 목록과 gh 를 읽는다)
-export type ReportDeps = { feedback?: () => FeedbackCollected }
+// 테스트가 Orca 저장소 목록을 바꿔 끼운다. 없으면 실제 feedbackRepos 다
+export type ReportDeps = { repos?: () => FeedbackRepo[] }
 
 export const REPORT_TITLES = ['보드 대기', '외부 대기', '승인 대기', '판정할 개선 후보', '열린 PR'] as const
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 const message = (error: unknown) => oneLine(error instanceof Error ? error.message : String(error))
 const failed = (title: string, reason: string): ReportSection => ({ title, items: [`확인 실패: ${oneLine(reason)}`], failed: true })
-const canonical = (path: string) => {
-  try {
-    return real(path)
-  } catch {
-    return path
-  }
-}
 
 type Item = { id?: unknown; title?: unknown; status?: unknown; priority?: unknown }
 
@@ -76,22 +70,27 @@ async function approvalSection(repo: string): Promise<ReportSection> {
 }
 
 function feedbackSection(repo: string, deps: ReportDeps): ReportSection {
-  let collected: FeedbackCollected
+  const items: string[] = []
+  let failedRead = false
+  let repos: FeedbackRepo[] = []
   try {
-    collected = (deps.feedback ?? (() => collectFeedback()))()
+    repos = (deps.repos ?? feedbackRepos)()
+  } catch (error) {
+    failedRead = true
+    items.push(`확인 실패: Orca 저장소 목록을 읽지 못해 이 저장소의 후보만 읽었다: ${message(error)}`)
+  }
+  let found
+  try {
+    found = pendingFeedback(repo, repos)
   } catch (error) {
     return failed('판정할 개선 후보', `피드백을 모으지 못했다: ${message(error)}`)
   }
-  const current = canonical(repo)
-  const coreRepo = canonical(collected.core.path) === current
-  const rows = collected.rows.filter((row) => {
-    if (row.candidate.values.상태 !== '후보') return false
-    const here = canonical(row.repo.path) === current
-    return coreRepo ? isCore(row.candidate) || here : here && !isCore(row.candidate)
-  })
-  const items = rows.map((row) => `${row.repo.name} ${row.candidate.title} (${row.candidate.slug})`)
-  for (const error of collected.errors) items.push(`확인 실패: ${oneLine(error)}`)
-  return { title: '판정할 개선 후보', items, failed: collected.errors.length > 0 }
+  items.unshift(...found.rows.map((row) => `${row.repo.name} ${row.candidate.title} (${row.candidate.slug})`))
+  for (const error of found.errors) {
+    failedRead ||= error.here
+    items.push(`${error.here ? '확인 실패' : '읽지 못해 건너뜀'}: ${error.repo.name} ${oneLine(error.reason)}`)
+  }
+  return { title: '판정할 개선 후보', items, failed: failedRead }
 }
 
 type Pr = { number: number; title: string; branch: string }

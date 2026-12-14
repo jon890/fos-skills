@@ -1,4 +1,4 @@
-// 코디네이터 세션 마무리 `orch session wrapup`. 정리, 남은 일 확인, 부른 세션 Run 의 상주 루프 종료를 이 순서로 하고 결과를 묶음으로 낸다.
+// 코디네이터 세션 마무리 `orch session wrapup`. 남은 일 조회, 정리, 남은 일 재확인, 부른 세션 Run 의 상주 루프 종료를 이 순서로 하고 결과를 묶음으로 낸다.
 // 스펙은 docs/features/coordinator-session-wrapup/spec.md, 설계는 같은 폴더의 design.md 다. 출력 형식은 docs/data-schema.md 의 「세션 마무리 출력」 이 소유한다.
 //
 // 사용법:
@@ -12,12 +12,14 @@
 //
 // 순서:
 //     1. 부른 세션의 Run(callerRun)
-//     2. 정리: cleanup-sweep --repo <주 checkout> --kill-holders --apply [--run <Run>] 을 자식으로 부르고 출력 줄마다 `- ` 를 붙여 옮긴다.
+//     2. 남은 일 조회(session/remaining.ts): 정리 전에 worker, 머지 큐, 머지 뒤 마무리를 한 번 읽는다(설계 REQ1).
+//        이 결과는 정리에 넘기지 않는다. 정리는 자체 보호 규칙으로 지울 것을 정하고(설계 「실패와 일관성」), 루프 판정은 4 의 재확인으로 한다
+//     3. 정리: cleanup-sweep --repo <주 checkout> --kill-holders --apply [--run <Run>] 을 자식으로 부르고 출력 줄마다 `- ` 를 붙여 옮긴다.
 //        직접 부른 스크립트는 상세 출력이다. 0 이 아니면 이미 나온 줄을 두고 루프 종료를 시작하지 않는다
-//     3. 남은 일(session/remaining.ts): 정리가 끝난 뒤의 worker, 머지 큐, 머지 뒤 마무리를 읽는다. 정리 도중 생긴 일도 여기서 잡는다
-//     4. 루프: 이 Run 의 등록이나 옛 루프가 없으면 ABSENT, Run 이 없는데 루프가 돌면 UNBOUND, 남은 일이 있고 --force 가 없으면 BUSY,
+//     4. 남은 일 재확인: 2 와 같은 조회를 정리가 끝난 뒤 다시 한다. 정리 도중 생기거나 끝난 일도 여기서 잡는다
+//     5. 루프: 이 Run 의 등록이나 옛 루프가 없으면 ABSENT, Run 이 없는데 루프가 돌면 UNBOUND, 남은 일이 있고 --force 가 없으면 BUSY,
 //        아니면 loop/lifecycle.ts 의 stopRun 결과를 STOPPED, LEFT, ABSENT, FAILED 로 바꾼다
-//     5. 보고(session/report.ts): 보드 대기, 외부 대기, 승인 대기, 판정할 개선 후보, 열린 PR 을 정리 뒤 상태에서 읽는다. 루프 판정에는 쓰지 않는다
+//     6. 보고(session/report.ts): 보드 대기, 외부 대기, 승인 대기, 판정할 개선 후보, 열린 PR 을 정리 뒤 상태에서 읽는다. 루프 판정에는 쓰지 않는다
 //
 // 출력(stdout, 이 순서로 한 번씩): [남은 일], [오류, 끊김 worker], [정리 결과], [루프 상태], [보드 대기], [외부 대기], [승인 대기],
 //     [판정할 개선 후보], [열린 PR], [다른 Run의 남은 일].
@@ -129,6 +131,50 @@ function stopLine(result: RunStopResult, repo: string): Loop {
   }
 }
 
+type Caller = ReturnType<typeof callerRun>
+type Remaining = { own: string[]; stopped: string[]; ownFailed: string | null; others: string[]; otherFailed: boolean }
+
+// 부른 Run 의 남은 일과 다른 Run 의 남은 일(머리 주석 2, 4). 읽기만 한다
+function collectRemaining(repo: string, caller: Caller): Remaining {
+  const run = caller.kind === 'caller' ? caller.run : null
+  const own: string[] = []
+  const stopped: string[] = []
+  let ownFailed: string | null = null
+  const procs = processes()
+  const procWork = procs === null ? null : processWork(repo, procs)
+  if (procWork === null) ownFailed = 'ps 로 머지 큐와 마무리 프로세스를 읽지 못했다'
+  const unknown = (procWork ?? []).filter((p) => p.run === null)
+  for (const p of unknown) own.push(`${procText(p)} Run 을 확인하지 못했다`)
+  if (unknown.length > 0) ownFailed ??= `소유 Run 을 확인하지 못한 ${unknown.map(procText).join(', ')}`
+  const branches = openBranches(repo)
+  if (run) {
+    const work = runWork(repo, run, branches)
+    if (work.ok) {
+      own.push(...work.busy.map(workerText))
+      stopped.push(...work.stopped.map(workerText))
+    } else ownFailed ??= work.error
+    for (const p of procWork ?? []) if (p.run === run) own.push(procText(p))
+  }
+  if (caller.kind === 'unknown') ownFailed ??= `이 세션의 Run 을 읽지 못했다: ${oneLine(caller.error)}`
+
+  const others: string[] = []
+  let otherFailed = false
+  for (const other of otherRuns(repo, run, procWork ?? [])) {
+    const work = runWork(repo, other, branches)
+    if (!work.ok) {
+      otherFailed = true
+      others.push(`확인 실패: Run ${other} ${work.error}`)
+      continue
+    }
+    for (const line of work.busy) others.push(`Run ${other} ${workerText(line)}`)
+    for (const line of work.stopped) others.push(`Run ${other} ${workerText(line)}`)
+    for (const p of procWork ?? []) if (p.run === other) others.push(`Run ${other} ${procText(p)}`)
+  }
+
+  if (ownFailed !== null && !own.some((line) => line.startsWith('확인 실패'))) own.push(`확인 실패: ${ownFailed}`)
+  return { own, stopped, ownFailed, others, otherFailed }
+}
+
 function section(title: string, items: string[]): void {
   process.stdout.write(`[${title}]\n`)
   for (const item of items.length > 0 ? items : ['없음']) process.stdout.write(`- ${oneLine(item)}\n`)
@@ -155,48 +201,19 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   const caller = callerRun()
   const run = caller.kind === 'caller' ? caller.run : null
 
-  // 2. 정리
+  // 2. 남은 일 조회. 결과는 정리에 넘기지 않는다(머리 주석 2)
+  collectRemaining(repo, caller)
+
+  // 3. 정리
   const swept = await (deps.sweep ?? realSweep)(repo, run)
   const sweepLines = `${swept.stdout}${swept.code !== 0 ? swept.stderr : ''}`.split('\n').filter((line) => line.trim())
   if (swept.code !== 0) sweepLines.push(`확인 실패: 정리 명령이 종료 코드 ${swept.code} 로 끝났다`)
 
-  // 3. 남은 일
-  const own: string[] = []
-  const stopped: string[] = []
-  let ownFailed: string | null = null
-  const procs = processes()
-  const procWork = procs === null ? null : processWork(repo, procs)
-  if (procWork === null) ownFailed = 'ps 로 머지 큐와 마무리 프로세스를 읽지 못했다'
-  const unknown = (procWork ?? []).filter((p) => p.run === null)
-  for (const p of unknown) own.push(`${procText(p)} Run 을 확인하지 못했다`)
-  if (unknown.length > 0) ownFailed ??= `소유 Run 을 확인하지 못한 ${unknown.map(procText).join(', ')}`
-  const branches = openBranches(repo)
-  if (run) {
-    const work = runWork(repo, run, branches)
-    if (work.ok) {
-      own.push(...work.busy.map(workerText))
-      stopped.push(...work.stopped.map(workerText))
-    } else ownFailed ??= work.error
-    for (const p of procWork ?? []) if (p.run === run) own.push(procText(p))
-  }
-  if (caller.kind === 'unknown') ownFailed ??= `이 세션의 Run 을 읽지 못했다: ${oneLine(caller.error)}`
+  // 4. 남은 일 재확인. 루프 판정은 이 결과로 한다
+  const { own, stopped, ownFailed, others, otherFailed } = collectRemaining(repo, caller)
   const ownBusy = own.length > 0
 
-  const others: string[] = []
-  let otherFailed = false
-  for (const other of otherRuns(repo, run, procWork ?? [])) {
-    const work = runWork(repo, other, branches)
-    if (!work.ok) {
-      otherFailed = true
-      others.push(`확인 실패: Run ${other} ${work.error}`)
-      continue
-    }
-    for (const line of work.busy) others.push(`Run ${other} ${workerText(line)}`)
-    for (const line of work.stopped) others.push(`Run ${other} ${workerText(line)}`)
-    for (const p of procWork ?? []) if (p.run === other) others.push(`Run ${other} ${procText(p)}`)
-  }
-
-  // 4. 루프
+  // 5. 루프
   let loop: Loop
   if (swept.code !== 0) loop = { line: `FAILED 정리가 실패해 루프 종료를 시작하지 않았다${runningLoop(repo)}`, code: 1 }
   else if (caller.kind === 'unknown' || run === null) {
@@ -209,11 +226,10 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   else if (ownBusy && !values.force) loop = { line: 'BUSY 남은 일 때문에 루프를 끄지 않았다', code: 3 }
   else loop = stopLine(await (deps.stop ?? stopRun)(repo, run), repo)
 
-  // 5. 보고. 정리와 루프 종료 뒤 상태를 읽는다
+  // 6. 보고. 정리와 루프 종료 뒤 상태를 읽는다
   const report = await (deps.report ?? ((dir: string) => readReport(dir)))(repo)
   const reportFailed = report.some((one) => one.failed)
 
-  if (ownFailed !== null && !own.some((line) => line.startsWith('확인 실패'))) own.push(`확인 실패: ${ownFailed}`)
   section('남은 일', own)
   section('오류, 끊김 worker', stopped)
   section('정리 결과', sweepLines)
