@@ -26,7 +26,10 @@ import { parseArgs } from 'node:util'
 import { rateLimitOutput } from '../lib/github/gh-rate-limit.ts'
 import { oneLine } from '../lib/output.ts'
 
-export const USAGE = '사용법: orch pr reply --pr <N> <회신 map> [--resolve (--fix-commit <SHA> | --no-fix)] [--dry-run] [--repo <owner>/<repo>]'
+export const USAGE = `사용법: orch pr reply --pr <N> <회신 map> [--resolve (--fix-commit <SHA> | --no-fix)] [--dry-run] [--repo <owner>/<repo>]
+받는 꼴: 회신 map 은 JSON 객체 {"THREAD_ID": "본문"} 이거나 줄마다 THREAD_ID<탭>본문파일 인 TSV 다.
+예시: orch pr reply --repo owner/repo --pr 1 map.json
+예시: orch pr reply --repo owner/repo --pr 1 map.tsv`
 const SHA = /^[0-9a-fA-F]{40}$/
 // 플러그인 번들에서 orch 와 review-fix 는 같은 skills 폴더 아래에 있다(lib/pr/merge-readiness.ts 의 threadsScript 와 같은 자리)
 export const THREADS_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'review-fix', 'scripts', 'review_threads.ts')
