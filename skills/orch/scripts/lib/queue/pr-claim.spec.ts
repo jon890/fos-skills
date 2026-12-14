@@ -1,20 +1,51 @@
 // lib/queue/pr-claim.ts: PR 하나의 실행권은 한 프로세스만 쥔다. 쥔 쪽이 죽으면 회수하고, 살아 있는지 읽지 못하면 회수하지 않는다.
 // PR 558 리뷰에서 재현된 순서(동시 잡기, 확인 실패, 회수하다 죽은 상태, 늦은 회수)를 여기 고정한다.
+//
+// 프로세스를 띄우지 않는다. 쥔 쪽이 살아 있는지는 판단 함수(holderLiveness)에 pid 생존과 시작 시각, 명령줄을 주고 본다.
+// 잡기와 놓기의 흐름은 ps 를 가짜로 둔다(lib/proc.ts 의 withRun). 다른 프로세스가 쥔 실행권은 그 owner 파일을 심어 흉내 낸다.
+//   다른 프로세스  이 테스트의 부모(process.ppid)다. 살아 있는 pid 라 alive 가 true 이고, 시작 시각과 명령줄은 가짜 ps 가 답한다
+//   그 프로세스가 죽는다  가짜 ps 가 그 pid 에 다른 시작 시각을 답한다. pid 가 죽은 경우는 판단 함수 테스트가 본다
+// rename 으로 한쪽만 잡히는 것은 운영체제 동작으로 본다(lib/owner-lock.ts).
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { once } from 'node:events'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { peek, reclaimDead } from '../owner-lock.ts'
-import { claimFile, claimPrs, refusal, releaseByToken, releaseClaim, sweepClaims, takeClaim } from './pr-claim.ts'
+import { withRun } from '../proc.ts'
+import type { RunOptions, RunResult } from '../proc.ts'
 import { identity } from '../process.ts'
+import { repoGit } from '../../../tests/helpers/repo-git.ts'
+import { claimFile, claimPrs, holderLiveness, refusal, releaseByToken, releaseClaim, sweepClaims, takeClaim } from './pr-claim.ts'
 
-const HOLDER = fileURLToPath(new URL('../../../tests/fixtures/claim-holder.ts', import.meta.url))
+const OTHER = process.ppid
+// 가짜 ps 가 답하는 pid 별 시작 시각과 명령줄. 표에 없는 pid 는 ps 가 실패한다
+const table = new Map<number, string>()
+const SELF_ID = 'Mon Dec 15 10:00:00 2026 node --test pr-claim.spec.ts'
+const OTHER_ID = 'Mon Dec 15 09:00:00 2026 node merge_queue.ts --repo /r 1'
+
+const refuse = (argv: string[]): RunResult => {
+  throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+}
+const gitFake = repoGit(refuse)
+function fake(argv: string[], opts: RunOptions = {}): RunResult {
+  if (argv.includes('-p') && argv.includes('lstart=')) {
+    const seen = table.get(Number(argv[argv.indexOf('-p') + 1]))
+    return seen === undefined ? { code: 1, stdout: '', stderr: 'ps: 실패\n', timedOut: false } : { code: 0, stdout: `${seen}\n`, stderr: '', timedOut: false }
+  }
+  return gitFake(argv, opts)
+}
+
+// 테스트마다 ps 표를 새로 채우고 가짜 ps 아래에서 돈다
+function claimTest(name: string, body: (t: TestContext) => void | Promise<void>): void {
+  test(name, (t) => {
+    table.clear()
+    table.set(process.pid, SELF_ID)
+    table.set(OTHER, OTHER_ID)
+    return withRun(fake, () => body(t))
+  })
+}
 
 function dir(t: TestContext): string {
   const made = mkdtempSync(join(tmpdir(), 'pr-claim-'))
@@ -22,31 +53,47 @@ function dir(t: TestContext): string {
   return made
 }
 
-type Held = { child: ChildProcess; result: { pid: number; kind: string; holder?: { pid: number; note: string } } }
-
-// 다른 프로세스가 실행권을 잡으려 한 결과. 잡았으면 테스트가 끝날 때까지 쥔다
-async function holder(t: TestContext, file: string, note = ''): Promise<Held> {
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', HOLDER, 'take', file, note], { stdio: ['pipe', 'pipe', 'inherit'] })
-  t.after(() => child.kill('SIGKILL'))
-  let text = ''
-  for await (const chunk of child.stdout!) {
-    text += chunk
-    if (text.includes('\n')) break
-  }
-  return { child, result: JSON.parse(text) }
-}
-
-async function killed(child: ChildProcess): Promise<void> {
-  child.kill('SIGKILL')
-  await once(child, 'exit')
-}
-
 function plant(file: string, owner: unknown): void {
   mkdirSync(file, { recursive: true })
   writeFileSync(join(file, 'owner'), typeof owner === 'string' ? owner : JSON.stringify(owner))
 }
 
-test('잡고 놓으면 실행권이 없어지고 묘비만 남는다. 같은 token 으로 다시 잡으면 이미 내 것이다', (t) => {
+// 다른 프로세스(OTHER)가 쥔 실행권을 심는다
+function heldByOther(file: string, note = '', token = 'other'): void {
+  plant(file, { pid: OTHER, identity: OTHER_ID, token, at: '2026-12-15T09:00:00.000Z', note })
+}
+
+// 그 프로세스가 죽었다. 같은 pid 를 다른 프로세스가 쓴다
+function otherDies(): void {
+  table.set(OTHER, 'Mon Dec 15 11:00:00 2026 다른 명령')
+}
+
+const owner = (pid: number, id: string) => JSON.stringify({ pid, identity: id, token: 't', at: '', note: '' })
+const probe = (live: Record<number, string | Error>) => ({
+  alive: (pid: number) => pid in live,
+  identity: (pid: number) => {
+    const seen = live[pid]
+    if (seen instanceof Error) throw seen
+    return seen ?? null
+  },
+})
+
+test('쥔 pid 가 살아 있고 시작 시각과 명령줄이 같으면 살아 있는 실행권이다', () => {
+  assert.equal(holderLiveness(owner(41, OTHER_ID), probe({ 41: OTHER_ID })), 'live')
+})
+
+test('쥔 pid 가 죽었거나 다른 프로세스에 다시 쓰였거나 owner 가 깨졌으면 죽은 실행권이다', () => {
+  assert.equal(holderLiveness(owner(41, OTHER_ID), probe({})), 'dead')
+  assert.equal(holderLiveness(owner(41, OTHER_ID), probe({ 41: 'Mon Jan  1 00:00:00 2001 other-command' })), 'dead')
+  assert.equal(holderLiveness('{', probe({ 41: OTHER_ID })), 'dead')
+  assert.equal(holderLiveness(JSON.stringify({ pid: 41, identity: OTHER_ID }), probe({ 41: OTHER_ID })), 'dead')
+})
+
+test('쥔 pid 는 살아 있는데 시작 시각과 명령줄을 읽지 못하면 unknown 이다', () => {
+  assert.deepEqual(holderLiveness(owner(41, OTHER_ID), probe({ 41: new Error('pid 41 의 시작 시각과 명령줄을 읽지 못했다') })), { unknown: 'pid 41 의 시작 시각과 명령줄을 읽지 못했다' })
+})
+
+claimTest('잡고 놓으면 실행권이 없어지고 묘비만 남는다. 같은 token 으로 다시 잡으면 이미 내 것이다', (t) => {
   const base = dir(t)
   const file = join(base, 'pr-claims', 'queue-1')
   const taken = takeClaim(file, { note: 'queue merge run=run_1', token: 'tok' })
@@ -65,30 +112,28 @@ test('잡고 놓으면 실행권이 없어지고 묘비만 남는다. 같은 tok
   )
 })
 
-test('여러 프로세스가 같은 PR 을 동시에 잡으려 하면 하나만 잡고 나머지는 쥔 쪽을 알려 준다', async (t) => {
+// 동시에 잡으려 할 때 rename 이 한쪽만 통과시키는 것은 운영체제 동작으로 본다. 여기서는 token 이 다른 호출이 차례로 잡는다
+claimTest('여러 쪽이 같은 PR 을 잡으려 하면 처음 잡은 쪽만 잡고 나머지는 쥔 쪽을 알려 준다', (t) => {
   const file = join(dir(t), 'pr-claims', 'queue-7')
-  const all = await Promise.all(Array.from({ length: 8 }, (_, i) => holder(t, file, `n${i}`)))
-  const winners = all.filter((one) => one.result.kind === 'taken')
-  assert.equal(winners.length, 1, JSON.stringify(all.map((one) => one.result)))
-  for (const one of all) {
-    if (one === winners[0]) continue
-    assert.equal(one.result.kind, 'held')
-    assert.equal(one.result.holder?.pid, winners[0].result.pid)
-  }
+  const all = Array.from({ length: 8 }, (_, i) => takeClaim(file, { note: `n${i}`, token: `tok${i}` }))
+  assert.deepEqual(
+    all.map((one) => one.kind),
+    ['taken', ...Array(7).fill('held')],
+  )
+  for (const one of all.slice(1)) if (one.kind === 'held') assert.deepEqual([one.holder.pid, one.holder.note], [process.pid, 'n0'])
 })
 
-test('쥔 프로세스가 죽으면 다음 호출이 회수한다. 살아 있으면 잡지 못한다', async (t) => {
+claimTest('쥔 프로세스가 죽으면 다음 호출이 회수한다. 살아 있으면 잡지 못한다', (t) => {
   const file = join(dir(t), 'pr-claims', 'queue-1')
-  const first = await holder(t, file, 'queue merge run=run_a')
-  assert.equal(first.result.kind, 'taken')
+  heldByOther(file, 'queue merge run=run_a')
   const blocked = takeClaim(file)
   assert.equal(blocked.kind, 'held')
-  if (blocked.kind === 'held') assert.deepEqual([blocked.holder.pid, blocked.holder.note], [first.result.pid, 'queue merge run=run_a'])
-  await killed(first.child)
+  if (blocked.kind === 'held') assert.deepEqual([blocked.holder.pid, blocked.holder.note], [OTHER, 'queue merge run=run_a'])
+  otherDies()
   assert.equal(takeClaim(file).kind, 'taken')
 })
 
-test('pid 가 다른 프로세스에 다시 쓰였거나 owner 가 깨진 실행권은 죽은 것으로 보고 회수한다', (t) => {
+claimTest('pid 가 다른 프로세스에 다시 쓰였거나 owner 가 깨진 실행권은 죽은 것으로 보고 회수한다', (t) => {
   const base = dir(t)
   plant(join(base, 'reused'), { pid: process.pid, identity: 'Mon Jan  1 00:00:00 2001 other-command', token: 'old', at: '', note: '' })
   plant(join(base, 'broken'), '{')
@@ -97,21 +142,12 @@ test('pid 가 다른 프로세스에 다시 쓰였거나 owner 가 깨진 실행
 })
 
 // 리뷰의 순서: ps 가 잠깐 실패하면 쥔 쪽이 있는지 모르는 채로 큐를 걸었다
-test('쥔 쪽이 살아 있는지 읽지 못하면 회수하지 않고 unknown 을 낸다', async (t) => {
+claimTest('쥔 쪽이 살아 있는지 읽지 못하면 회수하지 않고 unknown 을 낸다', (t) => {
   const base = dir(t)
   const file = join(base, 'pr-claims', 'queue-1')
-  const first = await holder(t, file)
-  const ps = join(base, 'ps')
-  writeFileSync(ps, '#!/bin/sh\nfor a in "$@"; do [ "$a" = "$FAIL_PID" ] && exit 1; done\nexec ps "$@"\n')
-  chmodSync(ps, 0o755)
-  const before = process.env.PS
-  t.after(() => {
-    if (before === undefined) delete process.env.PS
-    else process.env.PS = before
-    delete process.env.FAIL_PID
-  })
-  process.env.PS = ps
-  process.env.FAIL_PID = String(first.result.pid)
+  heldByOther(file)
+  // 쥔 쪽의 ps 가 실패한다
+  table.delete(OTHER)
   const owner = readFileSync(join(file, 'owner'), 'utf8')
   assert.equal(takeClaim(file).kind, 'unknown')
   assert.equal(readFileSync(join(file, 'owner'), 'utf8'), owner)
@@ -119,13 +155,13 @@ test('쥔 쪽이 살아 있는지 읽지 못하면 회수하지 않고 unknown �
   assert.equal(refused.code, 1)
   assert.match(refused.lines[0], /^QUEUE-CLAIM-FAIL /)
   // 내 정보를 읽지 못해도 잡지 않는다
-  process.env.FAIL_PID = String(process.pid)
+  table.delete(process.pid)
   assert.equal(takeClaim(join(base, 'pr-claims', 'queue-2')).kind, 'unknown')
   assert.equal(existsSync(join(base, 'pr-claims', 'queue-2')), false)
 })
 
 // 리뷰의 순서: 이전 잠금을 넘겨받다가 종료돼, 남은 잠금과 넘겨받기 표시가 다음 호출에서 회수되지 않았다
-test('회수하던 프로세스가 도중에 죽어 묘비만 남아도 다음 호출이 잡는다', (t) => {
+claimTest('회수하던 프로세스가 도중에 죽어 묘비만 남아도 다음 호출이 잡는다', (t) => {
   const file = join(dir(t), 'pr-claims', 'queue-1')
   plant(file, { pid: 999999, identity: 'x', token: 'dead', at: '', note: '' })
   assert.equal(reclaimDead(file, peek(file)!), true)
@@ -134,20 +170,20 @@ test('회수하던 프로세스가 도중에 죽어 묘비만 남아도 다음 �
 })
 
 // 리뷰의 순서: A 와 B 가 같은 죽은 잠금을 읽고, B 가 회수해 일하는 동안 A 가 회수를 이어 가고, C 가 잡으려 한다
-test('같은 죽은 실행권을 늦게 회수하는 쪽은 새 주인의 실행권을 옮기지 못하고, 세 번째 호출도 잡지 못한다', async (t) => {
+claimTest('같은 죽은 실행권을 늦게 회수하는 쪽은 새 주인의 실행권을 옮기지 못하고, 세 번째 호출도 잡지 못한다', (t) => {
   const file = join(dir(t), 'pr-claims', 'queue-1')
   plant(file, { pid: 999999, identity: 'x', token: 'dead', at: '', note: '' })
   const seenByA = peek(file)!
-  const b = await holder(t, file, 'b')
-  assert.equal(b.result.kind, 'taken')
+  const b = takeClaim(file, { note: 'b', token: 'b' })
+  assert.equal(b.kind, 'taken')
   assert.equal(reclaimDead(file, seenByA), false)
-  assert.equal(JSON.parse(readFileSync(join(file, 'owner'), 'utf8')).pid, b.result.pid)
+  assert.equal(JSON.parse(readFileSync(join(file, 'owner'), 'utf8')).token, 'b')
   const c = takeClaim(file)
   assert.equal(c.kind, 'held')
 })
 
 // 리뷰의 순서: A 가 쥔다 → C 가 잡기 실패 후 A 를 읽는다 → A 가 놓는다 → B 가 잡는다 → C 가 A 의 죽음을 확인하고 회수한다
-test('놓기 전에 읽은 실행권을 늦게 회수하려 해도, 그 사이 새로 잡힌 실행권을 옮기지 못한다', (t) => {
+claimTest('놓기 전에 읽은 실행권을 늦게 회수하려 해도, 그 사이 새로 잡힌 실행권을 옮기지 못한다', (t) => {
   const file = join(dir(t), 'pr-claims', 'queue-1')
   const a = takeClaim(file, { token: 'a' })
   assert.equal(a.kind, 'taken')
@@ -159,7 +195,7 @@ test('놓기 전에 읽은 실행권을 늦게 회수하려 해도, 그 사이 �
   assert.equal(JSON.parse(readFileSync(join(file, 'owner'), 'utf8')).token, 'b')
 })
 
-test('token 으로 놓은 실행권도 늦은 회수가 새 주인의 실행권을 옮기지 못한다', (t) => {
+claimTest('token 으로 놓은 실행권도 늦은 회수가 새 주인의 실행권을 옮기지 못한다', (t) => {
   const file = join(dir(t), 'pr-claims', 'queue-1')
   assert.equal(takeClaim(file, { token: 'a' }).kind, 'taken')
   const seenByC = peek(file)!
@@ -170,7 +206,7 @@ test('token 으로 놓은 실행권도 늦은 회수가 새 주인의 실행권�
 })
 
 // sweepClaims 의 회수도 같은 틈이 있다: 한 시간 넘은 실행권을 읽은 뒤 놓이고 새 주인이 잡는다
-test('sweepClaims 가 읽은 실행권이 그 사이 놓이고 새로 잡혀도 새 실행권을 옮기지 않는다', (t) => {
+claimTest('sweepClaims 가 읽은 실행권이 그 사이 놓이고 새로 잡혀도 새 실행권을 옮기지 않는다', (t) => {
   const base = dir(t)
   const file = join(base, 'queue-1')
   const a = takeClaim(file, { token: 'a' })
@@ -184,7 +220,7 @@ test('sweepClaims 가 읽은 실행권이 그 사이 놓이고 새로 잡혀도 
   assert.equal(JSON.parse(readFileSync(join(file, 'owner'), 'utf8')).token, 'b')
 })
 
-test('한 시간 넘게 남은 묘비는 지우고 죽은 실행권은 묘비로 옮긴다. 살아 있는 실행권과 새 묘비는 둔다', (t) => {
+claimTest('한 시간 넘게 남은 묘비는 지우고 죽은 실행권은 묘비로 옮긴다. 살아 있는 실행권과 새 묘비는 둔다', (t) => {
   const base = dir(t)
   plant(join(base, 'queue-9'), { pid: 999999, identity: 'x', token: 'dead', at: '', note: '' })
   plant(join(base, 'queue-8.dead-abc'), 'tomb')
@@ -201,12 +237,11 @@ test('한 시간 넘게 남은 묘비는 지우고 죽은 실행권은 묘비로
   )
 })
 
-test('claimPrs 는 인자 순서와 상관없이 낮은 번호부터 잡는다. 순서가 다른 두 호출이 하나씩 잡고 서로 막히지 않는다', async (t) => {
+claimTest('claimPrs 는 인자 순서와 상관없이 낮은 번호부터 잡는다. 순서가 다른 두 호출이 하나씩 잡고 서로 막히지 않는다', (t) => {
   const repo = dir(t)
   const claims = join(repo, '.orch', 'state', 'pr-claims')
   // 다른 호출이 `1 2` 로 걸어 1 을 먼저 잡은 순간이다. `2 1` 로 건 이 호출은 2 를 잡지 않고 1 에서 물러난다
-  const other = await holder(t, join(claims, 'queue-1'))
-  assert.equal(other.result.kind, 'taken')
+  heldByOther(join(claims, 'queue-1'))
   const claimed = claimPrs(repo, 'queue', ['2', '1'])
   assert.equal(claimed.kind, 'held')
   if (claimed.kind === 'held')
@@ -217,30 +252,29 @@ test('claimPrs 는 인자 순서와 상관없이 낮은 번호부터 잡는다. 
   assert.deepEqual(readdirSync(claims), ['queue-1'])
 })
 
-test('claimPrs 는 하나라도 다른 쪽이 쥐었으면 아무것도 잡지 않고, 쥔 쪽을 QUEUE-DUP 줄로 알린다', async (t) => {
+claimTest('claimPrs 는 하나라도 다른 쪽이 쥐었으면 아무것도 잡지 않고, 쥔 쪽을 QUEUE-DUP 줄로 알린다', (t) => {
   const repo = dir(t)
   const claims = join(repo, '.orch', 'state', 'pr-claims')
-  const other = await holder(t, join(claims, 'queue-2'), 'queue merge run=run_b')
-  assert.equal(other.result.kind, 'taken')
+  heldByOther(join(claims, 'queue-2'), 'queue merge run=run_b')
   const claimed = claimPrs(repo, 'queue', ['1', '2', '3'], { note: 'queue merge' })
   assert.equal(claimed.kind, 'held')
   if (claimed.kind !== 'held') return
   const refused = refusal(claimed)
   assert.equal(refused.code, 4)
   assert.equal(refused.lines.length, 1)
-  assert.match(refused.lines[0], new RegExp(`^QUEUE-DUP 2 이미 진행 중이다: pid ${other.result.pid} \\S+ queue merge run=run_b$`))
+  assert.match(refused.lines[0], new RegExp(`^QUEUE-DUP 2 이미 진행 중이다: pid ${OTHER} \\S+ queue merge run=run_b$`))
   assert.deepEqual(
     readdirSync(claims).filter((name) => !name.includes('.dead-')),
     ['queue-2'],
   )
-  await killed(other.child)
+  otherDies()
   const again = claimPrs(repo, 'queue', ['1', '2', '2', '3'])
   assert.equal(again.kind, 'ok')
   if (again.kind === 'ok') assert.equal(again.claims.length, 3)
 })
 
 // 머지 큐가 보류로 뺀 PR 의 실행권을 놓는 길이다. 부모가 잡은 실행권을 token 을 물려받은 자식이 놓는다
-test('token 이 같은 실행권만 놓고, 그 뒤 다른 쪽이 잡은 실행권은 처음 잡은 쪽이 끝날 때 건드리지 않는다', async (t) => {
+claimTest('token 이 같은 실행권만 놓고, 그 뒤 다른 쪽이 잡은 실행권은 처음 잡은 쪽이 끝날 때 건드리지 않는다', (t) => {
   const file = join(dir(t), 'pr-claims', 'queue-1')
   const mine = takeClaim(file, { token: 'parent' })
   if (mine.kind !== 'taken') return assert.fail(mine.kind)
@@ -248,20 +282,17 @@ test('token 이 같은 실행권만 놓고, 그 뒤 다른 쪽이 잡은 실행�
   assert.equal(existsSync(file), true)
   releaseByToken(file, ['parent'])
   assert.equal(existsSync(file), false)
-  const next = await holder(t, file, 'requeued')
-  assert.equal(next.result.kind, 'taken')
+  heldByOther(file, 'requeued')
   releaseClaim(mine.claim)
   releaseByToken(file, ['parent'])
-  assert.equal(JSON.parse(readFileSync(join(file, 'owner'), 'utf8')).pid, next.result.pid)
+  assert.equal(JSON.parse(readFileSync(join(file, 'owner'), 'utf8')).pid, OTHER)
 })
 
 // PR 568 리뷰의 순서: C 가 A 의 inode 를 읽은 뒤 A 가 정상으로 놓고 B 가 잡는다. C 가 A 의 inode 와 읽지 못한 owner 로 회수하면 B 의 실행권을 옮긴다
-test('inode 를 읽고 owner 를 읽는 사이에 놓이고 새 주인이 잡으면 새 주인의 것으로 다시 읽는다. 살아 있는 새 주인의 실행권을 회수하지 않는다', async (t) => {
+claimTest('inode 를 읽고 owner 를 읽는 사이에 놓이고 새 주인이 잡으면 새 주인의 것으로 다시 읽는다. 살아 있는 새 주인의 실행권을 회수하지 않는다', (t) => {
   const base = dir(t)
   const file = join(base, 'pr-claims', 'finish-1')
   plant(file, { pid: process.pid, identity: identity(process.pid), token: 'a', at: '', note: 'a' })
-  let b: Held | null = null
-  const started: Promise<Held>[] = []
   const seen = peek(file, () => {
     // A 가 정상으로 놓는다. B 의 시작은 아래에서 따로 본다. 여기서는 그 사이 owner 가 사라진 것만 만든다
     renameSync(file, `${file}.released-a`)
@@ -272,15 +303,13 @@ test('inode 를 읽고 owner 를 읽는 사이에 놓이고 새 주인이 잡으
   // 놓인 채 아무도 잡지 않았으면 없는 것으로 읽는다. 앞 주인의 inode 로 빈 owner 를 만들지 않는다
   const gone = peek(file, () => rmSync(file, { recursive: true, force: true }))
   assert.equal(gone, null)
-  // 실제 프로세스로: 새 주인 B 가 쥔 동안 C 는 잡지 못한다
-  started.push(holder(t, file, 'b'))
-  b = await started[0]
-  assert.equal(b.result.kind, 'taken')
+  // 새 주인 B(다른 프로세스)가 쥔 동안 C 는 잡지 못한다
+  heldByOther(file, 'b')
   assert.equal(takeClaim(file).kind, 'held')
-  assert.equal(JSON.parse(readFileSync(join(file, 'owner'), 'utf8')).pid, b.result.pid)
+  assert.equal(JSON.parse(readFileSync(join(file, 'owner'), 'utf8')).pid, OTHER)
 })
 
-test('PR 번호는 정수로 바꿔 쓴다. 0568 과 568 은 같은 실행권이다', (t) => {
+claimTest('PR 번호는 정수로 바꿔 쓴다. 0568 과 568 은 같은 실행권이다', (t) => {
   const repo = dir(t)
   assert.equal(claimFile(repo, 'queue', '0568'), claimFile(repo, 'queue', 568))
   const first = claimPrs(repo, 'queue', ['0568'], { token: 'one' })

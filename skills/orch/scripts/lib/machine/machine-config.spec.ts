@@ -1,90 +1,113 @@
-// 머신 설정(lib/machine/machine-config.ts)과 `orch config --machine` 을 실제 진입점과 임시 파일로 확인한다.
+// 머신 설정(lib/machine/machine-config.ts)과 `orch config --machine` 을 진입점과 임시 파일로 확인한다. 프로세스를 띄우지 않는다.
+// 진입점(bin/orch.ts)의 main 을 함수로 불러, 진입점이 고른 config/orch-config.ts 의 main 까지 이 프로세스에서 돈다(entry-start.ts 의 startScript).
+// 저장소 위치를 묻는 git 은 repo-git.ts 가 답한다. git 저장소는 `.git` 폴더 하나로 만든다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { main as orch } from '../../../bin/orch.ts'
+import { SCRIPTS, startScript, throughEntry } from '../../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { withInprocReference } from '../../../tests/helpers/reference-inproc.ts'
+import { repoGit } from '../../../tests/helpers/repo-git.ts'
+import type { RunOptions, RunResult, Runner } from '../proc.ts'
 import { machineProblems } from '../../core/machine-config.ts'
 import { distributeSettings, loadMachineConfig, unattended, workerMax } from './machine-config.ts'
 
-const root = fileURLToPath(new URL('../../../../..', import.meta.url))
-const entry = join(root, 'skills/orch/bin/orch.ts')
-let dir: string, repo: string, file: string, env: NodeJS.ProcessEnv
+let dir: string, repo: string, file: string, env: Record<string, string | undefined>
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'machine-config-')))
   repo = join(dir, 'repo')
   mkdirSync(repo)
   file = join(dir, 'conf', 'config.json')
   env = {
-    ...process.env,
-    ORCH_SCRIPTS_DIR: join(root, 'skills/orch/scripts'),
+    ORCH_SCRIPTS_DIR: SCRIPTS,
     ORCH_MACHINE_CONFIG: file,
     CLAUDE_CONFIG_DIR: join(dir, 'claude'),
     ORCA: join(dir, 'no-orca'),
-    GIT_CEILING_DIRECTORIES: dir,
+    ORCH_DIR: undefined,
+    ORCH_CONTEXT: undefined,
+    ORCH_ENTRY_HOP: undefined,
+    ORCH_OUTPUT: undefined,
+    GH_HOST: undefined,
   }
-  for (const key of ['ORCH_DIR', 'ORCH_CONTEXT', 'ORCH_ENTRY_HOP', 'ORCH_OUTPUT', 'GH_HOST']) delete env[key]
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
-const run = (args: string[]) => spawnSync(process.execPath, [entry, 'config', ...args], { cwd: repo, env, encoding: 'utf8', timeout: 15000 })
+// 참고 파일 생성기가 묻는 ls-files 는 추적하지 않는다(1)로 답한다. 나머지는 저장소 위치를 묻는 git 만 답한다
+const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
+  if (argv[0] === 'git' && argv.includes('ls-files')) return { code: 1, stdout: '', stderr: '', timedOut: false }
+  return repoGit(refuse)(argv, opts)
+}
+async function run(args: string[]) {
+  const result = await withInprocReference(() => inProcess(() => orch(['config', ...args], startScript), { cwd: repo, env, runner }))
+  assert.deepEqual(result.spawned, [], '자식 프로세스를 띄우지 않는다')
+  return { status: result.code, stdout: result.stdout, stderr: result.stderr }
+}
+// git init 대신 `.git` 폴더 하나로 저장소를 만든다
+const gitInit = () => mkdirSync(join(repo, '.git'))
 
-test('--machine set 과 get 은 머신 설정 파일을 쓰고 읽고, 저장소 설정은 만들지 않는다', () => {
-  const set = run(['set', 'capacity.slot_max', '2', '--machine'])
+test('--machine set 과 get 은 머신 설정 파일을 쓰고 읽고, 저장소 설정은 만들지 않는다', async () => {
+  const set = await run(['set', 'capacity.slot_max', '2', '--machine'])
   assert.equal(set.status, 0, set.stderr)
   assert.match(set.stdout, /^CONFIG-SET capacity\.slot_max 2 \(이전: 없음\)$/m)
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { capacity: { slot_max: 2 } })
   assert.equal(existsSync(join(repo, '.orch')), false)
-  const get = run(['get', 'capacity.slot_max', '--machine'])
+  const get = await run(['get', 'capacity.slot_max', '--machine'])
   assert.equal(get.status, 0, get.stderr)
   assert.equal(get.stdout.trim(), '2')
-  const unset = run(['unset', 'capacity.slot_max', '--machine'])
+  const unset = await run(['unset', 'capacity.slot_max', '--machine'])
   assert.equal(unset.status, 0, unset.stderr)
   assert.match(unset.stdout, /CONFIG-UNSET capacity\.slot_max \(이전: 2\)/)
 })
 
-test('--machine 은 양의 정수가 아닌 값과 모르는 키를 거절하고 파일을 바꾸지 않는다', () => {
+test('--machine 은 양의 정수가 아닌 값과 모르는 키를 거절하고 파일을 바꾸지 않는다', async () => {
   for (const [args, reason] of [
     [['set', 'capacity.slot_max', '0', '--machine'], /양의 정수/],
     [['set', 'capacity.worker_max', 'many', '--machine'], /양의 정수/],
     [['set', 'capacity.nope', '1', '--machine'], /모르는 키: capacity\.nope/],
     [['set', 'heavy.slots', '1', '--machine'], /모르는 키: heavy\.slots/],
   ] as const) {
-    const result = run([...args])
+    const result = await run([...args])
     assert.equal(result.status, 1, `${args.join(' ')}\n${result.stderr}`)
     assert.match(result.stderr, reason)
     assert.equal(existsSync(file), false)
   }
 })
 
-test('--machine 과 --repo 를 함께 주면 사용법 오류다', () => {
-  const result = run(['show', '--machine', '--repo', repo])
+test('--machine 과 --repo 를 함께 주면 사용법 오류다', async () => {
+  const result = await run(['show', '--machine', '--repo', repo])
   assert.equal(result.status, 2)
   assert.match(result.stderr, /--machine 과 --repo 는 함께 쓰지 않는다/)
 })
 
-test('git 저장소 안에서 진입점을 거친 --machine 의 get, set, unset, show 는 진입점이 붙인 --repo 를 무시한다', () => {
+test('git 저장소 안에서 진입점을 거친 --machine 의 get, set, unset, show 는 진입점이 붙인 --repo 를 무시한다', async () => {
   // 진입점은 작업 폴더가 git 저장소면 문맥으로 --repo 를 붙인다. 사람이 주지 않은 그 값 때문에 --machine 을 거절하면 안 된다
-  assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0)
-  const set = run(['set', 'capacity.slot_max', '3', '--machine'])
+  gitInit()
+  const entry = await throughEntry((start) => orch(['config', 'show', '--machine'], start), repo, runner)
+  assert.deepEqual(
+    entry.started.map((s) => [s.script, s.args.includes('--repo')]),
+    [['config/orch-config.ts', true]],
+    '진입점이 문맥으로 --repo 를 붙인다',
+  )
+  const set = await run(['set', 'capacity.slot_max', '3', '--machine'])
   assert.equal(set.status, 0, set.stderr)
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { capacity: { slot_max: 3 } })
-  const get = run(['get', 'capacity.slot_max', '--machine'])
+  const get = await run(['get', 'capacity.slot_max', '--machine'])
   assert.equal(get.status, 0, get.stderr)
   assert.equal(get.stdout.trim(), '3')
-  const show = run(['show', '--machine'])
+  const show = await run(['show', '--machine'])
   assert.equal(show.status, 0, show.stderr)
   assert.deepEqual(JSON.parse(show.stdout), { capacity: { slot_max: 3 } })
-  const unset = run(['unset', 'capacity.slot_max', '--machine'])
+  const unset = await run(['unset', 'capacity.slot_max', '--machine'])
   assert.equal(unset.status, 0, unset.stderr)
   assert.match(unset.stdout, /CONFIG-UNSET capacity\.slot_max \(이전: 3\)/)
   assert.equal(existsSync(join(repo, '.orch')), false)
 })
 
-test('git 저장소 안에서도 사람이 --repo 를 직접 주면 --machine 과 함께 쓸 수 없다', () => {
-  assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0)
-  const result = run(['show', '--machine', '--repo', repo])
+test('git 저장소 안에서도 사람이 --repo 를 직접 주면 --machine 과 함께 쓸 수 없다', async () => {
+  gitInit()
+  const result = await run(['show', '--machine', '--repo', repo])
   assert.equal(result.status, 2)
   assert.match(result.stderr, /--machine 과 --repo 는 함께 쓰지 않는다/)
 })
@@ -113,13 +136,13 @@ test('머신 설정의 distribute 절이 틀려도 worker 상한은 그대로 �
   assert.deepEqual(distributeSettings(), { instances: [{ id: 'env-b', max: 2 }], waitMin: 3 })
 })
 
-test('--machine set 은 distribute 절의 인스턴스 목록을 JSON 으로 받고 틀린 값은 거절한다', () => {
-  const set = run(['set', 'distribute.instances', '[{"id":"env-b","max":1}]', '--json', '--machine'])
+test('--machine set 은 distribute 절의 인스턴스 목록을 JSON 으로 받고 틀린 값은 거절한다', async () => {
+  const set = await run(['set', 'distribute.instances', '[{"id":"env-b","max":1}]', '--json', '--machine'])
   assert.equal(set.status, 0, set.stderr)
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { distribute: { instances: [{ id: 'env-b', max: 1 }] } })
-  const wait = run(['set', 'distribute.wait_min', '15', '--machine'])
+  const wait = await run(['set', 'distribute.wait_min', '15', '--machine'])
   assert.equal(wait.status, 0, wait.stderr)
-  const bad = run(['set', 'distribute.instances', '[{"id":"env-b","max":0}]', '--json', '--machine'])
+  const bad = await run(['set', 'distribute.instances', '[{"id":"env-b","max":0}]', '--json', '--machine'])
   assert.equal(bad.status, 1)
   assert.match(bad.stderr, /distribute\.instances\[0\]\.max: 양의 정수여야 한다/)
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).distribute, { instances: [{ id: 'env-b', max: 1 }], wait_min: 15 })
@@ -147,11 +170,11 @@ test('사람 없는 인스턴스로 적은 머신은 worker 상한 기본값이 
   assert.deepEqual(machineProblems({ machine: { unattended: 'yes', other: 1 } }), ['machine.unattended: true 나 false 여야 한다', 'machine.other: 모르는 키다. unattended 중 하나다'])
 })
 
-test('--machine set 은 machine.unattended 를 참, 거짓으로 받고 다른 값은 거절한다', () => {
-  const set = run(['set', 'machine.unattended', 'true', '--machine'])
+test('--machine set 은 machine.unattended 를 참, 거짓으로 받고 다른 값은 거절한다', async () => {
+  const set = await run(['set', 'machine.unattended', 'true', '--machine'])
   assert.equal(set.status, 0, set.stderr)
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).machine.unattended, true)
-  const bad = run(['set', 'machine.unattended', 'maybe', '--machine'])
+  const bad = await run(['set', 'machine.unattended', 'maybe', '--machine'])
   assert.equal(bad.status, 1)
   assert.match(bad.stderr, /machine\.unattended: true 나 false 여야 한다/)
 })

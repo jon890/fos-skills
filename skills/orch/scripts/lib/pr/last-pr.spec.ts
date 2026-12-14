@@ -1,24 +1,41 @@
+// lib/pr/last-pr.ts 의 마지막 PR 판정. 프로세스를 띄우지 않는다.
+// git 은 modules/testkit/git-memory.ts 의 MemoryGit(lib/proc.ts 의 withRun), GitHub 는 tests/fixtures/github-memory-model.ts 의 메모리 모델(lib/github/port.ts 의 withGitHub)이 답한다.
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { branchRefs, judgeLastPr, specDeclaresFollowUp, taskNumberOf } from './last-pr.ts'
-import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
+import type { LastPrRules, LastPrVerdict, MergedPr } from './last-pr.ts'
+import { withRun } from '../proc.ts'
+import type { RunOptions, RunResult } from '../proc.ts'
+import { withGitHub } from '../github/port.ts'
+import type { PrFacts } from '../github/types.ts'
+import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
+import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
+
+const ENV = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' }
+let memory = new MemoryGit()
 
 function git(repo: string, ...args: string[]): string {
-  const done = spawnSync('git', ['-C', repo, ...args], {
-    encoding: 'utf8',
-    env: { ...process.env, ...GIT_ISOLATION, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' },
-  })
-  assert.equal(done.status, 0, done.stderr)
+  const done = memory.run(['-C', repo, ...args], { env: ENV })
+  assert.equal(done.code, 0, done.stderr)
   return done.stdout.trim()
+}
+
+// 판정은 메모리 git 과 열린 PR 목록(prs)을 가진 메모리 GitHub 위에서 돈다
+function judge(repo: string, pr: MergedPr, rules: LastPrRules, prs: Record<string, PrFacts> = {}): LastPrVerdict {
+  const runner = (argv: string[], opts: RunOptions = {}): RunResult => {
+    if (argv[0] !== 'git') throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+    return memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
+  }
+  return withGitHub(new MemoryGitHub({ prs }), () => withRun(runner, () => judgeLastPr(repo, pr, rules)))
 }
 
 test('현재 PR 뒤 로컬 커밋과 같은 브랜치의 후속 PR 지시서는 마지막 PR 로 보지 않는다', (t) => {
   const repo = mkdtempSync(join(tmpdir(), 'last-pr-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
+  memory = new MemoryGit()
   git(repo, 'init', '-q', '-b', 'main')
   writeFileSync(join(repo, 'base'), 'base\n')
   git(repo, 'add', '-A')
@@ -32,37 +49,24 @@ test('현재 PR 뒤 로컬 커밋과 같은 브랜치의 후속 PR 지시서는 
   const specDir = join(repo, '.orch', 'specs')
   mkdirSync(specDir, { recursive: true })
   writeFileSync(join(specDir, 'spec-next.md'), '업무: PROJ-1\n브랜치: `work`\n다음 PR 에서 남은 구현을 한다.\n')
-  const fake = join(repo, 'gh')
-  writeFileSync(fake, "#!/bin/sh\nprintf '[]\\n'\n")
-  chmodSync(fake, 0o755)
-  const oldGh = process.env.GH,
-    oldCache = process.env.ORCH_GH_CACHE
-  process.env.GH = fake
-  process.env.ORCH_GH_CACHE = '0'
-  try {
-    const verdict = judgeLastPr(
-      repo,
-      { number: '10', title: 'PROJ-1 변경', branch: 'work', head },
-      {
-        taskPattern: /(PROJ-\d+)/,
-        specTaskPattern: /(PROJ-\d+)/,
-        specsDir: specDir,
-      },
-    )
-    assert.equal(verdict.last, false)
-    assert.match(verdict.reason, /로컬 브랜치에 PR 뒤 커밋 1 개/)
-    assert.ok(verdict.specs.includes('spec-next.md'))
-  } finally {
-    if (oldGh === undefined) delete process.env.GH
-    else process.env.GH = oldGh
-    if (oldCache === undefined) delete process.env.ORCH_GH_CACHE
-    else process.env.ORCH_GH_CACHE = oldCache
-  }
+  const verdict = judge(
+    repo,
+    { number: '10', title: 'PROJ-1 변경', branch: 'work', head },
+    {
+      taskPattern: /(PROJ-\d+)/,
+      specTaskPattern: /(PROJ-\d+)/,
+      specsDir: specDir,
+    },
+  )
+  assert.equal(verdict.last, false)
+  assert.match(verdict.reason, /로컬 브랜치에 PR 뒤 커밋 1 개/)
+  assert.ok(verdict.specs.includes('spec-next.md'))
 })
 
 function judgePhrase(t: { after: (fn: () => void) => void }, body: string, taskLine = true) {
   const repo = mkdtempSync(join(tmpdir(), 'last-pr-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
+  memory = new MemoryGit()
   git(repo, 'init', '-q', '-b', 'main')
   writeFileSync(join(repo, 'base'), 'base\n')
   git(repo, 'add', '-A')
@@ -74,29 +78,15 @@ function judgePhrase(t: { after: (fn: () => void) => void }, body: string, taskL
   mkdirSync(specDir, { recursive: true })
   const task = taskLine ? '업무: PROJ-1\n' : ''
   writeFileSync(join(specDir, 'spec-next.md'), body.startsWith('---\n') ? body : `${task}브랜치: \`work\`\n${body}\n`)
-  const fake = join(repo, 'gh')
-  writeFileSync(fake, "#!/bin/sh\nprintf '[]\\n'\n")
-  chmodSync(fake, 0o755)
-  const oldGh = process.env.GH,
-    oldCache = process.env.ORCH_GH_CACHE
-  process.env.GH = fake
-  process.env.ORCH_GH_CACHE = '0'
-  try {
-    return judgeLastPr(
-      repo,
-      { number: '10', title: 'PROJ-1 변경', branch: 'work', head },
-      {
-        taskPattern: /(PROJ-\d+)/,
-        specTaskPattern: /(PROJ-\d+)/,
-        specsDir: specDir,
-      },
-    )
-  } finally {
-    if (oldGh === undefined) delete process.env.GH
-    else process.env.GH = oldGh
-    if (oldCache === undefined) delete process.env.ORCH_GH_CACHE
-    else process.env.ORCH_GH_CACHE = oldCache
-  }
+  return judge(
+    repo,
+    { number: '10', title: 'PROJ-1 변경', branch: 'work', head },
+    {
+      taskPattern: /(PROJ-\d+)/,
+      specTaskPattern: /(PROJ-\d+)/,
+      specsDir: specDir,
+    },
+  )
 }
 
 test('YAML 지시서를 읽지 못하면 마지막 PR인지 모른다고 보고한다', (t) => {
@@ -199,46 +189,18 @@ test('PR 제목에 업무 번호가 없으면 브랜치 이름, 그다음 보드
 test('제목에 업무 번호가 없어도 브랜치 이름으로 마지막 PR 을 판정한다', (t) => {
   const repo = mkdtempSync(join(tmpdir(), 'last-pr-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
-  const fake = join(repo, 'gh')
-  writeFileSync(fake, "#!/bin/sh\nprintf '[]\\n'\n")
-  chmodSync(fake, 0o755)
-  const oldGh = process.env.GH,
-    oldCache = process.env.ORCH_GH_CACHE
-  process.env.GH = fake
-  process.env.ORCH_GH_CACHE = '0'
-  try {
-    const verdict = judgeLastPr(
-      repo,
-      { number: '2198', title: '(SHIP) 어드민 문구 정리', branch: 'feature/AI-프로젝트/587-wording' },
-      {
-        taskPattern: /^#AI-프로젝트\/([0-9]+)/,
-        specTaskPattern: null,
-        specsDir: null,
-      },
-    )
-    assert.equal(verdict.last, true)
-    assert.equal(verdict.number, '587')
-    assert.match(verdict.reason, /업무 587\(브랜치 이름에서 찾음\)/)
-    // 제목에 번호가 없는 같은 업무의 열린 PR 도 브랜치 이름으로 찾아 마지막으로 보지 않는다
-    writeFileSync(
-      fake,
-      `#!/bin/sh\nprintf '%s\\n' '[{"number":2199,"title":"(SHIP) 두 번째","headRefName":"feature/AI-프로젝트/587-second"},{"number":2200,"title":"(SHIP) 다른 일","headRefName":"feature/AI-프로젝트/600-x"}]'\n`,
-    )
-    const sibling = judgeLastPr(
-      repo,
-      { number: '2198', title: '(SHIP) 첫 번째', branch: 'feature/AI-프로젝트/587-first' },
-      {
-        taskPattern: /^#AI-프로젝트\/([0-9]+)/,
-        specTaskPattern: null,
-        specsDir: null,
-      },
-    )
-    assert.equal(sibling.last, false)
-    assert.deepEqual(sibling.prs, ['#2199'])
-  } finally {
-    if (oldGh === undefined) delete process.env.GH
-    else process.env.GH = oldGh
-    if (oldCache === undefined) delete process.env.ORCH_GH_CACHE
-    else process.env.ORCH_GH_CACHE = oldCache
+  memory = new MemoryGit()
+  const rules = { taskPattern: /^#AI-프로젝트\/([0-9]+)/, specTaskPattern: null, specsDir: null }
+  const verdict = judge(repo, { number: '2198', title: '(SHIP) 어드민 문구 정리', branch: 'feature/AI-프로젝트/587-wording' }, rules)
+  assert.equal(verdict.last, true)
+  assert.equal(verdict.number, '587')
+  assert.match(verdict.reason, /업무 587\(브랜치 이름에서 찾음\)/)
+  // 제목에 번호가 없는 같은 업무의 열린 PR 도 브랜치 이름으로 찾아 마지막으로 보지 않는다
+  const open = {
+    2199: { state: 'OPEN', title: '(SHIP) 두 번째', headRefName: 'feature/AI-프로젝트/587-second' },
+    2200: { state: 'OPEN', title: '(SHIP) 다른 일', headRefName: 'feature/AI-프로젝트/600-x' },
   }
+  const sibling = judge(repo, { number: '2198', title: '(SHIP) 첫 번째', branch: 'feature/AI-프로젝트/587-first' }, rules, open)
+  assert.equal(sibling.last, false)
+  assert.deepEqual(sibling.prs, ['#2199'])
 })

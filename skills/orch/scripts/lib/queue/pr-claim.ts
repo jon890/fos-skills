@@ -65,16 +65,28 @@ function parseOwner(text: string): Owner | null {
   return { pid: row.pid as number, identity: row.identity, token: row.token, at: typeof row.at === 'string' ? row.at : '', note: typeof row.note === 'string' ? row.note : '' }
 }
 
+// 쥔 프로세스가 살아 있는지 묻는 두 함수. 기본은 lib/process.ts 의 alive 와 identity 다
+export type HolderProbe = { alive: (pid: number) => boolean; identity: (pid: number) => string | null }
+const REAL_PROBE: HolderProbe = { alive, identity }
+
 // 깨진 owner 는 죽은 것이다. 잡기가 내용을 다 쓴 디렉터리를 rename 하므로 반쯤 쓴 owner 는 보이지 않는다
-function liveness(owner: Owner | null): 'live' | 'dead' | { unknown: string } {
-  if (owner === null || !alive(owner.pid)) return 'dead'
+function liveness(owner: Owner | null, probe: HolderProbe = REAL_PROBE): 'live' | 'dead' | { unknown: string } {
+  if (owner === null || !probe.alive(owner.pid)) return 'dead'
   let now: string | null
   try {
-    now = identity(owner.pid)
+    now = probe.identity(owner.pid)
   } catch (e) {
     return { unknown: (e as Error).message }
   }
   return now === owner.identity ? 'live' : 'dead'
+}
+
+// owner 파일 내용으로 쥔 쪽이 살아 있는지 정한다. takeClaim 이 회수할지 정하는 판단과 같다.
+//   live     pid 가 살아 있고 시작 시각과 명령줄이 owner 의 identity 와 같다
+//   dead     owner 가 깨졌거나, pid 가 죽었거나, pid 가 다른 프로세스에 다시 쓰였다
+//   unknown  pid 는 살아 있는데 시작 시각과 명령줄을 읽지 못했다(ps 실패)
+export function holderLiveness(ownerText: string, probe: HolderProbe = REAL_PROBE): 'live' | 'dead' | { unknown: string } {
+  return liveness(parseOwner(ownerText), probe)
 }
 
 // 기다리지 않고 한 번 잡는다. token 은 이 프로세스가 잡는 실행권에 함께 쓸 값, inherit 는 부모가 넘긴 token 이다
