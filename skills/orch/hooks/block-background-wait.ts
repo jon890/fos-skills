@@ -15,7 +15,7 @@
 // hooks.json 은 이 파일을 PATH 의 `node` 로 부른다. node 를 찾지 못하면 Claude Code 는 오류를 보이고 막지 않는다.
 
 import { COMMANDS } from '../scripts/lib/commands.ts'
-import { hookCommand, QUOTED, stripHeredocs } from './shell-text.ts'
+import { directRun, hookCommand, QUOTED, stripHeredocs } from './shell-text.ts'
 
 // wait-important 는 안에서 check --wait 를 부르므로 같은 규칙으로 막는다
 const CHECK_WAIT = /\borchestration\s+check\b.*\s--wait\b|\bwait-important\b/
@@ -45,8 +45,14 @@ function backgroundedWait(command: string): boolean {
   return false
 }
 
-const command = hookCommand()
-if (command !== null && backgroundedWait(command)) {
-  const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: REASON }
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+// 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
+export function main(readInput?: () => string): number {
+  const command = hookCommand(readInput?.())
+  if (command !== null && backgroundedWait(command)) {
+    const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: REASON }
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+  }
+  return 0
 }
+
+if (directRun(import.meta)) main()

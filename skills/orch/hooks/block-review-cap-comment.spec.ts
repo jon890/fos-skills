@@ -1,22 +1,24 @@
 // worker 터미널이 재리뷰 상한에 닿은 PR에 설정의 요청 댓글을 다는 호출을 막는지 본다.
 // 회차를 읽지 못하거나 worker 가 아니면 막지 않는다.
-// 훅은 GitHub 포트의 메모리 모델로 돈다(fixtures/github-memory-main.ts). Orca 는 가짜 실행 파일이다.
+// 훅의 main 을 이 프로세스에서 부르고(tests/helpers/in-process.ts) stdin 대신 입력 글을 넘긴다. 프로세스를 띄우지 않는다.
+// GitHub 은 포트의 메모리 모델(withGitHub)이고, 가짜 orca 실행 파일은 이 프로세스에서 평가한다(modules/testkit/inproc-bin.ts).
+// 저장소 위치를 묻는 git 은 가벼운 가짜(tests/helpers/repo-git.ts)가 답한다. 그 밖의 자식 실행은 거절되어 spawned 에 남는다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { evalNodeBin } from '../../../modules/testkit/inproc-bin.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { bodyMatchesRequest, reviewCommentPosts } from './block-review-cap-comment.ts'
+import { withGitHub } from '../scripts/lib/github/port.ts'
+import { bodyMatchesRequest, main, reviewCommentPosts } from './block-review-cap-comment.ts'
 import { BOT, BOT_SETTING, receipt } from '../tests/fixtures/codex-review.ts'
 import { fakeBin, type FakeBin } from '../tests/fixtures/fake-bin.ts'
-import type { MemorySpec } from '../tests/fixtures/github-memory-main.ts'
+import { portCallLine } from '../tests/fixtures/github-memory-model.ts'
+import { memoryOf, type MemorySpec } from '../tests/fixtures/github-spec.ts'
+import { inProcess } from '../tests/helpers/in-process.ts'
+import { repoRunner } from '../tests/helpers/repo-git.ts'
 
-// 훅을 GitHub 포트의 메모리 모델로 돌리는 같은 프로세스 실행기
-const RUNNER = fileURLToPath(new URL('../tests/fixtures/github-memory-main.ts', import.meta.url))
-const HOOK = new URL('./block-review-cap-comment.ts', import.meta.url)
 const HANDLE = 'term-worker'
 const REQUEST = '@codex review'
 
@@ -146,7 +148,7 @@ function snapshot(head: string, commits: string[]) {
   }
 }
 
-type Bin = { cwd: string; memory: MemorySpec; gh: { calls: () => string[] }; orca: FakeBin; orch: string }
+type Bin = { cwd: string; memory: MemorySpec; gh: { calls: () => string[] }; orca: FakeBin; orch: string; last: { calls: string[] } }
 
 function harness(t: TestContext, rounds: number) {
   const cwd = tempDir('review-cap-hook-', t)
@@ -160,43 +162,41 @@ function harness(t: TestContext, rounds: number) {
       queue: { auto_review: { trusted_bots: [{ ...BOT_SETTING, request_comment: REQUEST }], max_rounds: 4 } },
     }),
   )
-  // GitHub 은 메모리 모델이다(fixtures/github-memory-main.ts). 번호 없는 pr view 는 PR 12 를 고른다
+  // GitHub 은 메모리 모델이다. 번호 없는 pr view 는 PR 12 를 고른다
   const memory: MemorySpec = {
     state: { prs: { 12: { headRefOid: head, url: 'https://github.test/o/r/pull/12' } }, reviews: { 12: snapshot(head, commits) } },
     currentPr: '12',
   }
-  const callsFile = join(cwd, 'memory-calls')
   // 마지막 실행에서 메모리 모델이 받은 GitHub 호출(`<메서드> <인자>` 줄)
-  const gh = { calls: () => (existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split('\n').filter(Boolean) : []) }
+  const last = { calls: [] as string[] }
+  const gh = { calls: () => last.calls }
   const orca = fakeBin(cwd, 'orca', [
     { args: ['worker-list'], stdout: JSON.stringify({ ok: true, result: { workers: [{ agentTerminalHandle: HANDLE, dispatchId: 'ctx', runId: 'run' }], page: {}, scope: { source: 'all' } } }) },
     { code: 1, stderr: 'unexpected orca' },
   ])
-  return { cwd, memory, gh, orca, orch }
+  return { cwd, memory, gh, orca, orch, last }
 }
 
-function invoke(command: string, bin: Bin, handle: string | null = HANDLE) {
-  const memoryFile = join(bin.cwd, 'memory.json')
-  const ghArgv = join(bin.cwd, 'gh-argv')
-  writeFileSync(memoryFile, JSON.stringify(bin.memory))
-  rmSync(join(bin.cwd, 'memory-calls'), { force: true })
-  const env: NodeJS.ProcessEnv = { ...process.env, ORCA: bin.orca.path, ORCH_DIR: bin.orch, GITHUB_MEMORY: memoryFile, GITHUB_MEMORY_CALLS: join(bin.cwd, 'memory-calls'), FAKE_GH_CALLS: ghArgv }
-  if (handle) env.ORCA_TERMINAL_HANDLE = handle
-  else delete env.ORCA_TERMINAL_HANDLE
-  const result = spawnSync(process.execPath, [RUNNER, fileURLToPath(HOOK)], {
-    encoding: 'utf8',
-    input: JSON.stringify({ cwd: bin.cwd, tool_name: 'Bash', tool_input: { command } }),
-    env,
-  })
-  assert.equal(result.status, 0, result.stderr)
-  // 포트를 거치지 않은 gh 호출은 없어야 한다
-  assert.equal(existsSync(ghArgv) ? readFileSync(ghArgv, 'utf8') : '', '')
-  return result.stdout
+async function invoke(command: string, bin: Bin, handle: string | null = HANDLE) {
+  const memory = memoryOf(bin.memory)
+  const input = JSON.stringify({ cwd: bin.cwd, tool_name: 'Bash', tool_input: { command } })
+  try {
+    const result = await inProcess(() => withGitHub(memory, () => main(() => input)), {
+      env: { ORCA: bin.orca.path, ORCH_DIR: bin.orch, ORCA_TERMINAL_HANDLE: handle ?? undefined },
+      runner: (argv, opts, refuse) => (argv[0] === bin.orca.path ? evalNodeBin(argv, { cwd: opts.cwd, env: opts.env, input: opts.input }) : repoRunner(argv, opts, refuse)),
+    })
+    assert.equal(result.code, 0, result.stderr)
+    // 포트를 거치지 않은 gh 호출이나 다른 자식 실행은 없어야 한다
+    assert.deepEqual(result.spawned, [])
+    return result.stdout
+  } finally {
+    bin.last.calls = memory.calls.map((call) => portCallLine(call))
+  }
 }
 
-test('훅은 상한에 닿은 PR의 요청 댓글을 막는다', (t) => {
+test('훅은 상한에 닿은 PR의 요청 댓글을 막는다', async (t) => {
   const bin = harness(t, 4)
-  const output = JSON.parse(invoke(`gh pr comment 12 --body '${REQUEST}'`, bin)).hookSpecificOutput
+  const output = JSON.parse(await invoke(`gh pr comment 12 --body '${REQUEST}'`, bin)).hookSpecificOutput
   assert.equal(output.permissionDecision, 'deny')
   assert.match(output.permissionDecisionReason, /재리뷰 4\/4회차가 상한에 닿았다/)
   assert.match(output.permissionDecisionReason, /ask 로 넘기고/)
@@ -206,18 +206,18 @@ test('훅은 상한에 닿은 PR의 요청 댓글을 막는다', (t) => {
   )
 })
 
-test('훅은 다른 저장소에 다는 요청 댓글이면 그 저장소의 PR 회차를 조회한다', (t) => {
+test('훅은 다른 저장소에 다는 요청 댓글이면 그 저장소의 PR 회차를 조회한다', async (t) => {
   const bin = harness(t, 4)
-  const output = JSON.parse(invoke(`gh pr comment 12 --repo other/repo --body '${REQUEST}'`, bin)).hookSpecificOutput
+  const output = JSON.parse(await invoke(`gh pr comment 12 --repo other/repo --body '${REQUEST}'`, bin)).hookSpecificOutput
   assert.equal(output.permissionDecision, 'deny')
   const view = bin.gh.calls().find((call) => call.startsWith('pulls.viewJson '))
   assert.ok(view)
   assert.match(view, /^pulls\.viewJson 12 headRefOid,url,number \{"repo":"other\/repo",/)
 })
 
-test('훅은 PR 선택자를 생략한 요청 댓글이면 지금 브랜치 PR 의 회차로 막는다', (t) => {
+test('훅은 PR 선택자를 생략한 요청 댓글이면 지금 브랜치 PR 의 회차로 막는다', async (t) => {
   const bin = harness(t, 4)
-  const output = JSON.parse(invoke(`gh pr comment --body '${REQUEST}'`, bin)).hookSpecificOutput
+  const output = JSON.parse(await invoke(`gh pr comment --body '${REQUEST}'`, bin)).hookSpecificOutput
   assert.equal(output.permissionDecision, 'deny')
   assert.match(output.permissionDecisionReason, /PR #12 재리뷰 4\/4회차/)
   const view = bin.gh.calls().find((call) => call.startsWith('pulls.viewJson '))
@@ -225,53 +225,53 @@ test('훅은 PR 선택자를 생략한 요청 댓글이면 지금 브랜치 PR �
   assert.match(view, /^pulls\.viewJson null headRefOid,url,number /)
 })
 
-test('훅은 cd 뒤 상대 경로 본문 파일로 다는 요청 댓글도 막는다', (t) => {
+test('훅은 cd 뒤 상대 경로 본문 파일로 다는 요청 댓글도 막는다', async (t) => {
   const bin = harness(t, 4)
   mkdirSync(join(bin.cwd, 'sub'))
   writeFileSync(join(bin.cwd, 'sub', 'req.txt'), `${REQUEST}\n`)
-  const output = JSON.parse(invoke('cd sub && gh pr comment 12 --body-file req.txt', bin)).hookSpecificOutput
+  const output = JSON.parse(await invoke('cd sub && gh pr comment 12 --body-file req.txt', bin)).hookSpecificOutput
   assert.equal(output.permissionDecision, 'deny')
   assert.match(output.permissionDecisionReason, /재리뷰 4\/4회차가 상한에 닿았다/)
 })
 
-test('훅은 상한 전의 요청 댓글을 막지 않는다', (t) => {
+test('훅은 상한 전의 요청 댓글을 막지 않는다', async (t) => {
   const bin = harness(t, 3)
-  assert.equal(invoke(`gh pr comment --body '${REQUEST}' 12`, bin), '')
+  assert.equal(await invoke(`gh pr comment --body '${REQUEST}' 12`, bin), '')
 })
 
-test('훅은 회차를 읽지 못하면 요청 댓글을 막지 않는다', (t) => {
+test('훅은 회차를 읽지 못하면 요청 댓글을 막지 않는다', async (t) => {
   const bin = harness(t, 4)
   bin.memory.failures = { 'pulls.reviews': [{ kind: 'exit', code: 1, stderr: 'graphql down' }] }
-  assert.equal(invoke(`gh api -X POST repos/o/r/issues/12/comments -f body='${REQUEST}'`, bin), '')
+  assert.equal(await invoke(`gh api -X POST repos/o/r/issues/12/comments -f body='${REQUEST}'`, bin), '')
 })
 
-test('훅은 worker 가 아니거나 요청 댓글이 아니면 막지 않고 조회하지 않는다', (t) => {
+test('훅은 worker 가 아니거나 요청 댓글이 아니면 막지 않고 조회하지 않는다', async (t) => {
   const bin = harness(t, 4)
-  assert.equal(invoke(`gh pr comment 12 --body '${REQUEST}'`, bin, null), '')
+  assert.equal(await invoke(`gh pr comment 12 --body '${REQUEST}'`, bin, null), '')
   assert.equal(bin.orca.calls().length, 0)
   assert.equal(bin.gh.calls().length, 0)
   bin.orca.setRules([{ args: ['worker-list'], stdout: JSON.stringify({ ok: true, result: { workers: [], page: {}, scope: { source: 'all' } } }) }])
-  assert.equal(invoke(`gh pr comment 12 --body '${REQUEST}'`, bin), '')
+  assert.equal(await invoke(`gh pr comment 12 --body '${REQUEST}'`, bin), '')
   assert.equal(bin.gh.calls().length, 0)
-  assert.equal(invoke("gh pr comment 12 --body '다른 댓글'", bin), '')
+  assert.equal(await invoke("gh pr comment 12 --body '다른 댓글'", bin), '')
   assert.equal(bin.orca.calls().length, 1)
   assert.equal(bin.gh.calls().length, 0)
 })
 
-test('훅은 worker 가 코디네이터 확인 표지를 담은 댓글을 다는 호출을 막고 PR 을 조회하지 않는다', (t) => {
+test('훅은 worker 가 코디네이터 확인 표지를 담은 댓글을 다는 호출을 막고 PR 을 조회하지 않는다', async (t) => {
   const bin = harness(t, 4)
   const body = `<!-- orch-review-cap-confirm:${'d'.repeat(40)} --> 확인했다`
-  const output = JSON.parse(invoke(`gh pr comment 12 --body '${body}'`, bin)).hookSpecificOutput
+  const output = JSON.parse(await invoke(`gh pr comment 12 --body '${body}'`, bin)).hookSpecificOutput
   assert.equal(output.permissionDecision, 'deny')
   assert.match(output.permissionDecisionReason, /코디네이터만 단다/)
   assert.equal(bin.gh.calls().length, 0)
 })
 
-test('훅은 worker 가 아닌 터미널(코디네이터)의 확인 표지 댓글을 막지 않는다', (t) => {
+test('훅은 worker 가 아닌 터미널(코디네이터)의 확인 표지 댓글을 막지 않는다', async (t) => {
   const bin = harness(t, 4)
   const body = `<!-- orch-review-cap-confirm:${'d'.repeat(40)} --> 확인했다`
-  assert.equal(invoke(`gh pr comment 12 --body '${body}'`, bin, null), '')
+  assert.equal(await invoke(`gh pr comment 12 --body '${body}'`, bin, null), '')
   bin.orca.setRules([{ args: ['worker-list'], stdout: JSON.stringify({ ok: true, result: { workers: [], page: {}, scope: { source: 'all' } } }) }])
-  assert.equal(invoke(`gh pr comment 12 --body '${body}'`, bin), '')
+  assert.equal(await invoke(`gh pr comment 12 --body '${body}'`, bin), '')
   assert.equal(bin.gh.calls().length, 0)
 })

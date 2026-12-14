@@ -388,11 +388,11 @@ function finish(reason: string | null): Promise<void> {
   return new Promise((resolve) => process.stdout.write(text, () => resolve()))
 }
 
-// 훅 입력을 읽어 막을 이유가 있으면 거절 JSON 을 낸다. 늘 0 이다. 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다
-export async function main(): Promise<number> {
+// 훅 입력을 읽어 막을 이유가 있으면 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
+export async function main(readInput?: () => string): Promise<number> {
   let reason: string | null = null
   try {
-    const invocation = hookInvocation()
+    const invocation = hookInvocation(readInput?.())
     reason = invocation ? await blockReason(invocation.command, invocation.cwd) : null
   } catch {
     reason = null

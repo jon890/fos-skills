@@ -14,7 +14,7 @@
 // worker 조회 범위와 페이지·Run 순회는 scripts/lib/worker/worker-terminal.ts 가 소유한다.
 // active 조회 뒤 이 hook 고유의 기억과 terminal show 를 거쳐 LIVE_STATES 를 조회한다.
 // 호출 전체는 7초 한도이며 ORCH_SEND_HOOK_BUDGET_MS 는 테스트에서만 한도를 바꾼다.
-// 조회가 끝나지 않았어도 아래 process.exit 로 hook 을 끝낸다.
+// 조회가 끝나지 않았어도 맨 아래 process.exit 로 hook 을 끝낸다.
 //
 // 판정 기억: 3~5단계로 worker 가 아니라고 정한 에이전트 터미널은 머신 폴더(lib/machine/machine.ts)의 send-hook-cache.json 에
 //     {handle: 정한 epoch ms} 로 남긴다. ORCH_SEND_HOOK_CACHE_SEC(기본 600)초 안에는 3~5단계를 건너뛴다. 1단계는 늘 읽으므로
@@ -53,7 +53,7 @@ import { machineDir } from '../scripts/lib/machine/machine.ts'
 import { orcaBin, withFull } from '../scripts/lib/orca.ts'
 import { runAsync } from '../scripts/lib/proc.ts'
 import type { RunResult } from '../scripts/lib/proc.ts'
-import { hookCommand, mask, pieces, stripHeredocs } from './shell-text.ts'
+import { directRun, hookCommand, mask, pieces, stripHeredocs } from './shell-text.ts'
 
 const SEND = /\borca\s+terminal\s+send\b/
 const TARGET_FLAG = /--terminal(?:\s+|=)/g
@@ -132,15 +132,27 @@ function budgetMs(): number {
   return Number.isFinite(value) && value >= 0 ? value : DEFAULT_BUDGET_MS
 }
 
-const budget = budgetMs()
-const startedAt = Date.now()
-const deadline = startedAt + budget
+// 훅 한 번의 시간 한도와 조회 기록. main 이 부를 때마다 다시 정한다
+let budget = budgetMs()
+let startedAt = Date.now()
+let deadline = startedAt + budget
 const TIMEOUT = Symbol('timeout')
 let queries = 0
 let completed = 0
 let lastQuery = '-'
 let runTotal = 0
 let runsRead = 0
+
+function startLookup(): void {
+  budget = budgetMs()
+  startedAt = Date.now()
+  deadline = startedAt + budget
+  queries = 0
+  completed = 0
+  lastQuery = '-'
+  runTotal = 0
+  runsRead = 0
+}
 
 function addStats(stats: LookupStats): void {
   queries += stats.queries
@@ -293,8 +305,15 @@ async function decideClosed(command: string): Promise<string | null> {
   }
 }
 
-const command = hookCommand()
-const reason = command === null ? null : await decideClosed(command)
-const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }
+// 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
+export async function main(readInput?: () => string): Promise<number> {
+  startLookup()
+  const command = hookCommand(readInput?.())
+  const reason = command === null ? null : await decideClosed(command)
+  const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }
+  await new Promise<void>((resolve) => process.stdout.write(reason === null ? '' : JSON.stringify({ hookSpecificOutput: decision }) + '\n', () => resolve()))
+  return 0
+}
+
 // 아직 도는 조회(마감 시각에 끊고 기다리지 않은 자식)가 이벤트 루프를 붙잡지 않게 출력을 비운 뒤 바로 끝낸다
-process.stdout.write(reason === null ? '' : JSON.stringify({ hookSpecificOutput: decision }) + '\n', () => process.exit(0))
+if (directRun(import.meta)) await main().then(() => process.exit(0))

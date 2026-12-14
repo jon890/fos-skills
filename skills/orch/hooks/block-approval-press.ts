@@ -11,7 +11,7 @@
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 
-import { hookCommand, mask, pieces, stripHeredocs } from './shell-text.ts'
+import { directRun, hookCommand, mask, pieces, stripHeredocs } from './shell-text.ts'
 
 const SCRIPT = /\b(?:node|tsx|bun|deno)\b[^]*?approvals\.ts/d
 // press 낱말 하나. 따옴표 하나로 감싼 것도 낱말이다(`'press'`). 앞뒤 따옴표는 같아야 한다
@@ -39,8 +39,14 @@ function callsPress(command: string): boolean {
   return false
 }
 
-const command = hookCommand()
-if (command !== null && callsPress(command)) {
-  const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: REASON }
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+// 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
+export function main(readInput?: () => string): number {
+  const command = hookCommand(readInput?.())
+  if (command !== null && callsPress(command)) {
+    const decision = { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: REASON }
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+  }
+  return 0
 }
+
+if (directRun(import.meta)) main()

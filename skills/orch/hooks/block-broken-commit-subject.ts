@@ -8,7 +8,7 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { QUOTED, mask, pieces, stripHeredocs } from './shell-text.ts'
+import { directRun, QUOTED, mask, pieces, stripHeredocs } from './shell-text.ts'
 
 function broken(message: string): boolean {
   const subject = message.split(/\r?\n/, 1)[0].trimStart()
@@ -45,12 +45,20 @@ function words(text: string): (string | null)[] {
   })
 }
 
-const deadline = Date.now() + 2_000
+// git 을 한 번 부른다. args 는 git 뒤의 인자다. 시간을 넘기거나 띄우지 못하면 code 는 0 이 아니다. 테스트는 main 에 가짜를 넘긴다
+export type GitRun = (args: string[], opts: { cwd: string; timeoutMs: number }) => { code: number; stdout: string }
+const spawnGit: GitRun = (args, { cwd, timeoutMs }) => {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
+  return { code: result.status ?? 1, stdout: result.stdout ?? '' }
+}
+// 훅 한 번의 git 실행과 마감 시각. main 이 부를 때마다 다시 정한다
+let runGit: GitRun = spawnGit
+let deadline = Date.now() + 2_000
 function git(cwd: string, prefix: string[], args: string[]): string | null {
   const remaining = deadline - Date.now()
   if (remaining <= 0) return null
-  const result = spawnSync('git', [...prefix, ...args], { cwd, encoding: 'utf8', timeout: remaining, maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
-  return result.status === 0 ? result.stdout : null
+  const result = runGit([...prefix, ...args], { cwd, timeoutMs: remaining })
+  return result.code === 0 ? result.stdout : null
 }
 
 // 삭제·태그 일괄 전송과 알 수 없는 옵션은 대상을 확정할 수 없어 검사하지 않는다.
@@ -194,14 +202,22 @@ function rejection(command: string, initialCwd: string): string | null {
 }
 
 const commitReason = 'orch: 커밋 제목에 글자 \\n\\n 이나 셸·파이썬 코드가 있다. 메시지를 파일로 쓰고 `git commit -F <파일>` 로 다시 한다. 본문의 코드 예시와 낱개 \\n 은 허용한다.'
-// cwd 는 Claude 가 넘긴 작업 폴더를 우선한다. hook 프로세스의 cwd 와 다를 수 있다.
-let reason: string | null = null
-try {
-  const input = JSON.parse(readFileSync(0, 'utf8'))
-  if (input?.tool_name === 'Bash' && typeof input.tool_input?.command === 'string') {
-    reason = rejection(input.tool_input.command, typeof input.cwd === 'string' ? input.cwd : process.cwd())
+// 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을, gitRun 으로 가짜 git 을 넘겨 이 프로세스에서 부른다
+export function main(readInput: () => string = () => readFileSync(0, 'utf8'), gitRun: GitRun = spawnGit): number {
+  runGit = gitRun
+  deadline = Date.now() + 2_000
+  // cwd 는 Claude 가 넘긴 작업 폴더를 우선한다. hook 프로세스의 cwd 와 다를 수 있다.
+  let reason: string | null = null
+  try {
+    const input = JSON.parse(readInput())
+    if (input?.tool_name === 'Bash' && typeof input.tool_input?.command === 'string') {
+      reason = rejection(input.tool_input.command, typeof input.cwd === 'string' ? input.cwd : process.cwd())
+    }
+  } catch {
+    /* 읽지 못한 입력이나 조회 오류는 호출을 막지 않는다 */
   }
-} catch {
-  /* 읽지 못한 입력이나 조회 오류는 호출을 막지 않는다 */
+  if (reason) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }) + '\n')
+  return 0
 }
-if (reason) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }) + '\n')
+
+if (directRun(import.meta)) main()

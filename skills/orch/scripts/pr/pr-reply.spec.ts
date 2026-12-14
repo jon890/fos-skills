@@ -1,15 +1,20 @@
 // orch pr reply 가 인자를 review-fix 의 reply-batch 로 넘기는지 본다. GitHub 호출은 reply-batch 의 테스트가 맡는다
+// 프로세스를 띄우지 않는다. reply-batch 실행은 가짜(ReplyDeps)나 review_threads.ts 의 main 을 이 프로세스에서 부르는 것으로 대신한다.
+// 진입점이 `orch pr reply` 를 이 스크립트로 넘기는지는 진입점 main 을 함수로 불러 본다(tests/helpers/entry-start.ts).
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import fs, { writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
-import { main, RATE_LIMIT_RETRIES, rateLimitWaitSeconds, replyBatchArgs, Usage } from './pr-reply.ts'
+import { main as threads } from '../../../review-fix/scripts/review_threads.ts'
+import { main as orch } from '../../bin/orch.ts'
+import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { main, RATE_LIMIT_RETRIES, rateLimitWaitSeconds, replyBatchArgs, THREADS_SCRIPT, Usage } from './pr-reply.ts'
 import type { BatchRun, ReplyDeps } from './pr-reply.ts'
 
-const SCRIPT = fileURLToPath(new URL('./pr-reply.ts', import.meta.url))
 const SHA = 'a'.repeat(40)
 
 function speak(t: TestContext) {
@@ -150,13 +155,51 @@ test('map 을 stdin 으로 받으면 처음 한 번 읽어 다시 회신할 때�
   )
 })
 
-test('명령으로 띄우면 review-fix 의 reply-batch 까지 닿고, 그 스크립트의 종료 코드를 그대로 낸다', (t) => {
+test('진입점은 orch pr reply 를 이 스크립트로 넘긴다', async (t) => {
+  const dir = tempDir('pr-reply-', t)
+  const r = await throughEntry((start) => orch(['pr', 'reply', '--pr', '12', 'map.json'], start), dir)
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(
+    r.started.map((s) => [s.script, s.args]),
+    [['pr/pr-reply.ts', ['--pr', '12', 'map.json']]],
+  )
+})
+
+test('설치된 review-fix 의 reply-batch 까지 닿고, 그 스크립트의 종료 코드를 그대로 낸다', async (t) => {
   const dir = tempDir('pr-reply-', t)
   const map = join(dir, 'map.json')
   // 꼴이 틀린 map 은 reply-batch 가 GitHub 를 부르기 전에 2 로 멈춘다
   writeFileSync(map, '[1, 2]')
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--pr', '12', map], { cwd: dir, encoding: 'utf8' })
-  assert.equal(done.status, 2, done.stderr)
+  const batches: string[][] = []
+  // review_threads.ts 는 stderr 를 fs.writeSync(2) 로 쓴다. 자식의 stderr 처럼 모아 runBatch 의 결과로 돌려준다
+  let childErr = ''
+  const realWriteSync = fs.writeSync
+  const mocked = t.mock.method(fs, 'writeSync', (fd: number, data: string | Uint8Array, ...rest: unknown[]) => {
+    if (fd !== 2) return (realWriteSync as (...a: unknown[]) => number)(fd, data, ...rest)
+    childErr += typeof data === 'string' ? data : Buffer.from(data).toString('utf8')
+    return typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    mocked.mock.restore()
+    syncBuiltinESMExports()
+  })
+  const deps: ReplyDeps = {
+    // reply-batch 자식 대신 review_threads.ts 의 main 을 부른다
+    runBatch: ([script, ...args]) => {
+      batches.push([script, ...args])
+      childErr = ''
+      const status = threads(args)
+      return { status, stderr: childErr }
+    },
+    sleep: () => assert.fail('한도 초과가 아니면 기다리지 않는다'),
+    readStdin: () => assert.fail('map 파일을 받으면 stdin 을 읽지 않는다'),
+    writeErr: (text) => process.stderr.write(text),
+  }
+  const done = await inProcess(() => main(['--pr', '12', map], THREADS_SCRIPT, deps), { cwd: dir })
+  assert.equal(done.code, 2, done.stderr)
+  assert.deepEqual(done.spawned, [])
+  assert.deepEqual(batches, [[THREADS_SCRIPT, 'reply-batch', '--pr', '12', map]])
   assert.match(done.stderr, /review_threads\.ts/)
   assert.doesNotMatch(done.stderr, /사용법: orch pr reply/)
 })

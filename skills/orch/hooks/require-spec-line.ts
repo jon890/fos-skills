@@ -20,7 +20,7 @@
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 // hooks.json 은 이 파일을 PATH 의 `node` 로 부른다. node 를 찾지 못하면 Claude Code 는 오류를 보이고 막지 않는다.
 
-import { hookCommand, mask, pieces, stripHeredocs } from './shell-text.ts'
+import { directRun, hookCommand, mask, pieces, stripHeredocs } from './shell-text.ts'
 
 const WORKER_START = /\borchestration\s+worker-start\b/
 const SPEC_FLAG = /--spec(?:\s+|=)/g
@@ -90,14 +90,20 @@ function rawSpec(command: string): boolean {
   return false
 }
 
-const command = hookCommand()
-if (command !== null && (rawSpec(command) || rawRetry(command))) {
-  const decision = {
-    hookEventName: 'PreToolUse',
-    permissionDecision: 'deny',
-    permissionDecisionReason: rawRetry(command)
-      ? 'orch: 다시 띄우기는 선택 검사와 이력 기록을 거치는 `orch worker launch --spec FILE --repo DIR --task ID [--retry-of ID] -- ...` 를 쓴다. failed·blocked Task 만 --retry-of 를 주고 ready Task 는 생략한다.'
-      : REASON,
+// 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
+export function main(readInput?: () => string): number {
+  const command = hookCommand(readInput?.())
+  if (command !== null && (rawSpec(command) || rawRetry(command))) {
+    const decision = {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: rawRetry(command)
+        ? 'orch: 다시 띄우기는 선택 검사와 이력 기록을 거치는 `orch worker launch --spec FILE --repo DIR --task ID [--retry-of ID] -- ...` 를 쓴다. failed·blocked Task 만 --retry-of 를 주고 ready Task 는 생략한다.'
+        : REASON,
+    }
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
   }
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+  return 0
 }
+
+if (directRun(import.meta)) main()

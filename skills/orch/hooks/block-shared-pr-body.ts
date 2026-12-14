@@ -2,7 +2,7 @@
 import { realpathSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
-import { hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
+import { directRun, hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
 
 const REPO_OPTION = /(?:(?:--repo(?:=|\s+)|-R(?:=|\s+)?)\S+\s+)*/
 const PR_COMMAND = new RegExp(/^\s*(?:(?:\w+=\S+|command|env)\s+)*(?:\S*\/)?gh\s+/.source + REPO_OPTION.source + /pr\s+/.source + REPO_OPTION.source + /(?:create|new|edit)(?=\s|$)/.source)
@@ -71,12 +71,18 @@ function unsafeBody(command: string, cwd: string): boolean {
   return false
 }
 
-const invocation = hookInvocation()
-if (invocation && unsafeBody(invocation.command, invocation.cwd)) {
-  const decision = {
-    hookEventName: 'PreToolUse',
-    permissionDecision: 'deny',
-    permissionDecisionReason: 'orch: 공유 임시 폴더 바로 아래에 둔 PR 본문은 다른 세션이 덮어쓸 수 있다. `orch paths tmp` 로 고유 폴더를 만들고 그 안의 파일을 --body-file 로 넘긴다.',
+// 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
+export function main(readInput?: () => string): number {
+  const invocation = hookInvocation(readInput?.())
+  if (invocation && unsafeBody(invocation.command, invocation.cwd)) {
+    const decision = {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: 'orch: 공유 임시 폴더 바로 아래에 둔 PR 본문은 다른 세션이 덮어쓸 수 있다. `orch paths tmp` 로 고유 폴더를 만들고 그 안의 파일을 --body-file 로 넘긴다.',
+    }
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
   }
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + '\n')
+  return 0
 }
+
+if (directRun(import.meta)) main()

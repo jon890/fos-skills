@@ -2,18 +2,33 @@
 //
 // 각 hook 의 오탐 기준(머리 주석의 「오탐을 피하는 기준」)마다 통과 사례를 둔다.
 // worker 터미널 send hook 은 머리 주석의 「worker 판정 범위」 단계마다, 그리고 조회 실패와 시간 한도마다 사례를 둔다.
+//
+// 프로세스를 띄우지 않는다. hook 의 main 을 이 프로세스에서 부르고(tests/helpers/in-process.ts) stdin 대신 입력 글을 넘긴다.
+//   가짜 orca 실행 파일은 이 프로세스에서 평가한다(modules/testkit/inproc-bin.ts). 그 밖의 자식 실행은 거절되어 spawned 에 남는다.
+//   커밋 제목 hook 의 git 은 main 에 넘기는 가짜다. hook 이 묻는 `log <원본> --not --remotes` 꼴과 답의 첫 줄 판단을 본다.
+//   어떤 커밋이 아직 원격에 없는지(merge, rebase, 다른 원격)는 git 이 그 인자로 정하는 동작이라 가짜가 답으로 준다.
+//   조회가 멈춘 orca 는 끝나지 않는 runAsync 로 둔다. TERM 을 무시하는 자식도 기다리지 않는다는 뜻은 hook 이 마감 시각에 끊는지로 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { evalNodeBin } from '../../../modules/testkit/inproc-bin.ts'
 import { WorkerRunCache } from '../scripts/lib/worker/worker-run-cache.ts'
+import { withRunAsync } from '../scripts/lib/proc.ts'
+import type { RunResult } from '../scripts/lib/proc.ts'
 import { fakeBin } from '../tests/fixtures/fake-bin.ts'
 import type { FakeBin, FakeRule } from '../tests/fixtures/fake-bin.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { inProcess } from '../tests/helpers/in-process.ts'
+import { main as approvalPress } from './block-approval-press.ts'
+import { main as brokenCommitSubject } from './block-broken-commit-subject.ts'
+import type { GitRun } from './block-broken-commit-subject.ts'
+import { main as gitAfterCd } from './block-git-after-cd.ts'
+import { main as workerTerminalSend } from './block-worker-terminal-send.ts'
+import { main as requireSpecLine } from './require-spec-line.ts'
+import { directRun } from './shell-text.ts'
 
 const HOOKS = fileURLToPath(new URL('.', import.meta.url))
 
@@ -25,39 +40,87 @@ after(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-type HookRun = { code: number | null; stdout: string; stderr: string; ms: number }
+type HookRun = { code: number; stdout: string; stderr: string; ms: number }
+// git 은 커밋 제목 hook 이 부르는 가짜다. 주지 않으면 git 을 부르지 않아야 한다. hang 이면 orca 조회(runAsync)가 끝나지 않는다
+type HookOptions = { git?: GitRun; hang?: boolean }
 
-// 가짜 orca 의 #! 줄이 PATH 의 node 를 고르므로 PATH 맨 앞에 이 테스트의 node 폴더를 둔다.
-function runHook(hook: string, input: string, env: Record<string, string> = {}): HookRun {
-  const merged: NodeJS.ProcessEnv = { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}` }
-  delete merged.ORCH_SEND_HOOK_BUDGET_MS
-  Object.assign(merged, env)
-  const started = Date.now()
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', join(HOOKS, hook)], {
-    input,
-    env: merged,
-    encoding: 'utf8',
-    timeout: 20_000,
-  })
-  return { code: done.status, stdout: done.stdout, stderr: done.stderr, ms: Date.now() - started }
+const noGit: GitRun = (args) => assert.fail(`git 을 부르지 않아야 한다: git ${args.join(' ')}`)
+
+function hookMain(hook: string, options: HookOptions): (readInput: () => string) => number | Promise<number> {
+  switch (hook) {
+    case 'block-git-after-cd.ts':
+      return gitAfterCd
+    case 'block-broken-commit-subject.ts':
+      return (readInput) => {
+        // hook 은 git 오류를 삼키고 통과시키므로, 부르지 말아야 할 git 호출은 따로 모아 본다
+        const unexpected: string[] = []
+        const code = brokenCommitSubject(
+          readInput,
+          options.git ??
+            ((args, opts) => {
+              unexpected.push(args.join(' '))
+              return noGit(args, opts)
+            }),
+        )
+        assert.deepEqual(unexpected, [])
+        return code
+      }
+    case 'block-worker-terminal-send.ts':
+      return workerTerminalSend
+    case 'block-approval-press.ts':
+      return approvalPress
+    case 'require-spec-line.ts':
+      return requireSpecLine
+  }
+  throw new Error(`모르는 hook: ${hook}`)
 }
 
-function verdict(hook: string, command: string, env: Record<string, string> = {}, tool = 'Bash') {
-  const r = runHook(hook, JSON.stringify({ tool_name: tool, tool_input: { command } }), env)
+// 가짜 orca(ORCA)는 이 프로세스에서 평가한다. 그 밖의 자식 실행은 거절된다
+async function runHook(hook: string, input: string, env: Record<string, string> = {}, options: HookOptions = {}): Promise<HookRun> {
+  const call = hookMain(hook, options)
+  const started = Date.now()
+  const action = () => call(() => input)
+  const done = await inProcess(options.hang ? () => withRunAsync(() => new Promise<RunResult>(() => {}), action) : action, {
+    env: { ORCH_SEND_HOOK_BUDGET_MS: undefined, ...env },
+    runner: (argv, opts, refuse) => (env.ORCA !== undefined && argv[0] === env.ORCA ? evalNodeBin(argv, { cwd: opts.cwd, env: opts.env, input: opts.input }) : refuse(argv, opts)),
+  })
+  assert.deepEqual(done.spawned, [])
+  return { code: done.code, stdout: done.stdout, stderr: done.stderr, ms: Date.now() - started }
+}
+
+async function verdict(hook: string, command: string, env: Record<string, string> = {}, tool = 'Bash', options: HookOptions = {}) {
+  const r = await runHook(hook, JSON.stringify({ tool_name: tool, tool_input: { command } }), env, options)
   assert.equal(r.code, 0, `종료 코드 ${r.code}: ${r.stderr}`)
   if (!r.stdout.trim()) return { decision: 'pass', reason: '', ms: r.ms }
   const out = JSON.parse(r.stdout).hookSpecificOutput
   return { decision: out.permissionDecision as string, reason: out.permissionDecisionReason as string, ms: r.ms }
 }
 
-function decide(hook: string, command: string, env: Record<string, string> = {}, tool = 'Bash'): string {
-  return verdict(hook, command, env, tool).decision
+async function decide(hook: string, command: string, env: Record<string, string> = {}, tool = 'Bash', options: HookOptions = {}): Promise<string> {
+  return (await verdict(hook, command, env, tool, options)).decision
 }
+
+test('hook 파일을 node 로 바로 띄웠을 때만 main 을 부른다', (t) => {
+  const file = join(HOOKS, 'block-git-after-cd.ts')
+  const url = new URL('./block-git-after-cd.ts', import.meta.url).href
+  assert.equal(directRun({ main: true, url }), true)
+  const argv = process.argv
+  t.after(() => {
+    process.argv = argv
+  })
+  // import.meta.main 이 없는 node(24.2 전)에서도 실행한 파일 경로로 알아본다
+  process.argv = [process.execPath, file]
+  assert.equal(directRun({ url }), true)
+  process.argv = [process.execPath, join(HOOKS, 'coordinator-hooks.spec.ts')]
+  assert.equal(directRun({ url }), false)
+  process.argv = [process.execPath]
+  assert.equal(directRun({ url }), false)
+})
 
 describe('block-git-after-cd', () => {
   const HOOK = 'block-git-after-cd.ts'
 
-  test('; 나 줄바꿈 뒤 cd 다음의 git 쓰기는 거부한다', () => {
+  test('; 나 줄바꿈 뒤 cd 다음의 git 쓰기는 거부한다', async () => {
     for (const command of [
       'cd worktrees/x; git merge origin/main',
       'cd worktrees/x\ngit commit -m wip',
@@ -71,11 +134,11 @@ describe('block-git-after-cd', () => {
       'cd /r; git commit -m x; set -e',
       'cd /r && make; git push',
     ]) {
-      assert.equal(decide(HOOK, command), 'deny', command)
+      assert.equal(await decide(HOOK, command), 'deny', command)
     }
   })
 
-  test('안전한 꼴은 통과한다', () => {
+  test('안전한 꼴은 통과한다', async () => {
     for (const command of [
       'cd /repo && git merge origin/main && git push',
       'git -C /repo merge origin/main; git -C /repo push',
@@ -104,22 +167,22 @@ describe('block-git-after-cd', () => {
       'cd "$WT" && git commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)"',
       'x=$((1<<2)); git -C /r push',
     ]) {
-      assert.equal(decide(HOOK, command), 'pass', command)
+      assert.equal(await decide(HOOK, command), 'pass', command)
     }
   })
 
-  test('&& 체인 안의 파이프는 cd 실패 때 함께 건너뛰므로 통과한다', () => {
+  test('&& 체인 안의 파이프는 cd 실패 때 함께 건너뛰므로 통과한다', async () => {
     for (const command of [
       'cd /tmp && python3 x.py 2>&1 | tail -1 && git push',
       'cd /r && npm test | tee log && git commit -m x',
       'cd /r && make |& tail -5 && git push',
       'cd /r && a | b | c && git rebase origin/main',
     ]) {
-      assert.equal(decide(HOOK, command), 'pass', command)
+      assert.equal(await decide(HOOK, command), 'pass', command)
     }
   })
 
-  test('cd 가 파이프에 물리거나 파이프 뒤에 ; 나 || 가 오면 거부한다', () => {
+  test('cd 가 파이프에 물리거나 파이프 뒤에 ; 나 || 가 오면 거부한다', async () => {
     for (const command of [
       'cd /r | cat && git push',
       'echo x | cd /r && git commit -m x',
@@ -127,25 +190,25 @@ describe('block-git-after-cd', () => {
       'cd /r && a | tail -1 || git reset --hard',
       'cd /r && a | tail -1\ngit push',
     ]) {
-      assert.equal(decide(HOOK, command), 'deny', command)
+      assert.equal(await decide(HOOK, command), 'deny', command)
     }
   })
 
-  test('명령 치환 heredoc 본문의 인용·cd·push 문구는 명령이 아니다', () => {
+  test('명령 치환 heredoc 본문의 인용·cd·push 문구는 명령이 아니다', async () => {
     const command = 'git commit -m "$(cat <<\'EOF\'\n제목\n\n"인용" 후\norca orchestration check --wait &\ncd x; git push\nEOF\n)"'
-    assert.equal(decide(HOOK, command), 'pass')
-    assert.equal(decide('block-broken-commit-subject.ts', command), 'pass')
+    assert.equal(await decide(HOOK, command), 'pass')
+    assert.equal(await decide('block-broken-commit-subject.ts', command), 'pass')
   })
 
-  test('here-string 과 시프트는 뒤 명령을 가리지 않는다', () => {
+  test('here-string 과 시프트는 뒤 명령을 가리지 않는다', async () => {
     for (const command of ['echo $((1<<2))\ncd /r; git push', 'grep x <<< word\ncd /r; git push']) {
-      assert.equal(decide(HOOK, command), 'deny', command)
+      assert.equal(await decide(HOOK, command), 'deny', command)
     }
   })
 
-  test('다른 도구와 읽지 못한 입력은 통과한다', () => {
-    assert.equal(decide(HOOK, 'cd x; git push', {}, 'Read'), 'pass')
-    const r = runHook(HOOK, 'not json')
+  test('다른 도구와 읽지 못한 입력은 통과한다', async () => {
+    assert.equal(await decide(HOOK, 'cd x; git push', {}, 'Read'), 'pass')
+    const r = await runHook(HOOK, 'not json')
     assert.deepEqual({ code: r.code, stdout: r.stdout }, { code: 0, stdout: '' })
   })
 })
@@ -154,20 +217,20 @@ describe('block-broken-commit-subject', () => {
   const HOOK = 'block-broken-commit-subject.ts'
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'"
 
-  test('제목의 연속된 글자 줄바꿈과 코드 시작을 막는다', () => {
+  test('제목의 연속된 글자 줄바꿈과 코드 시작을 막는다', async () => {
     for (const subject of ['fix: x\\n\\n본문', 'cat <<EOF', 'cat <<EOF\n본문', 'python3 script.py', 'python script.py', 'gh pr create', 'EOF']) {
       for (const flag of ['-m ', '--message=', '-m', '-am ', '-em ']) {
-        const v = verdict(HOOK, `git commit ${flag}${quote(subject)}`)
+        const v = await verdict(HOOK, `git commit ${flag}${quote(subject)}`)
         assert.equal(v.decision, 'deny', `${flag}${subject}`)
         assert.match(v.reason, /git commit -F/)
       }
     }
-    assert.equal(decide(HOOK, 'git commit -m "fix: x\\n\\n본문"'), 'deny')
-    assert.equal(decide(HOOK, 'git -c core.editor=true commit -m "gh pr create"'), 'deny')
-    assert.equal(decide(HOOK, "git commit --author '-m' -m EOF"), 'deny')
+    assert.equal(await decide(HOOK, 'git commit -m "fix: x\\n\\n본문"'), 'deny')
+    assert.equal(await decide(HOOK, 'git -c core.editor=true commit -m "gh pr create"'), 'deny')
+    assert.equal(await decide(HOOK, "git commit --author '-m' -m EOF"), 'deny')
   })
 
-  test('제목 첫 줄만 보고 첫 -m 뒤의 본문과 명령이 아닌 글은 통과한다', () => {
+  test('제목 첫 줄만 보고 첫 -m 뒤의 본문과 명령이 아닌 글은 통과한다', async () => {
     for (const command of [
       `git commit -m ${quote('fix(orch): 글자 \\n 검사를 더한다')}`,
       `git commit -m ${quote('fix: 제목\n\ncat <<EOF\npython3 x\ngh pr create\nEOF\n글자 \\n\\n')}`,
@@ -185,10 +248,10 @@ describe('block-broken-commit-subject', () => {
       'git commit # -m EOF',
       "git commit --author '-m' EOF -m 'fix: 제목'",
     ])
-      assert.equal(decide(HOOK, command), 'pass', command)
+      assert.equal(await decide(HOOK, command), 'pass', command)
   })
 
-  test('도구 이름으로 시작하는 일반 제목은 허용하고 실제 명령과 사고 제목은 막는다', () => {
+  test('도구 이름으로 시작하는 일반 제목은 허용하고 실제 명령과 사고 제목은 막는다', async () => {
     for (const subject of [
       'gh 인증 안내를 고친다',
       'gh 명령 실패를 고친다',
@@ -199,7 +262,7 @@ describe('block-broken-commit-subject', () => {
       'gh api 호출에 -v 옵션을 더한다',
       'python3 -m venv 안내를 고친다',
     ]) {
-      assert.equal(decide(HOOK, `git commit -m ${quote(subject)}`), 'pass', subject)
+      assert.equal(await decide(HOOK, `git commit -m ${quote(subject)}`), 'pass', subject)
     }
     for (const subject of [
       'python3 -c "print(1)"',
@@ -216,150 +279,165 @@ describe('block-broken-commit-subject', () => {
       'chore(browser): 스킬을 3.0.0 으로 올린다\\n\\n옛 이름 진입을 지운다',
       'chore(browser): 옛 이름 진입 browser_driver.py 를 지운다\\n\\n옛 링크를 지운다',
     ])
-      assert.equal(decide(HOOK, `git commit -m ${quote(subject)}`), 'deny', subject)
+      assert.equal(await decide(HOOK, `git commit -m ${quote(subject)}`), 'deny', subject)
   })
 
-  test('따옴표 구분자의 cat heredoc 메시지만 실행 전에 읽는다', () => {
+  test('따옴표 구분자의 cat heredoc 메시지만 실행 전에 읽는다', async () => {
     const heredoc = (message: string, delimiter: string) => `"$(cat <<${delimiter}\n${message}\nEND\n)"`
     for (const delimiter of ["'END'", '"END"']) {
       for (const flag of ['-m ', '--message=', '-m']) {
         for (const subject of ['fix: x\\n\\n본문', 'EOF', 'python script.py']) {
-          assert.equal(decide(HOOK, `git commit ${flag}${heredoc(subject, delimiter)}`), 'deny', `${flag}${delimiter}: ${subject}`)
+          assert.equal(await decide(HOOK, `git commit ${flag}${heredoc(subject, delimiter)}`), 'deny', `${flag}${delimiter}: ${subject}`)
         }
         const normal = 'fix: 제목\n\n"인용" 후\norca orchestration check --wait &\ncd x; git push\n글자 \\n\\n'
-        assert.equal(decide(HOOK, `git commit ${flag}${heredoc(normal, delimiter)}`), 'pass', delimiter)
+        assert.equal(await decide(HOOK, `git commit ${flag}${heredoc(normal, delimiter)}`), 'pass', delimiter)
       }
     }
-    assert.equal(decide(HOOK, `git commit -m ${heredoc('fix: x\\n\\n본문', 'END')}`), 'pass')
-    assert.equal(decide(HOOK, 'git commit -m "$(cat message.txt)"'), 'pass')
+    assert.equal(await decide(HOOK, `git commit -m ${heredoc('fix: x\\n\\n본문', 'END')}`), 'pass')
+    assert.equal(await decide(HOOK, 'git commit -m "$(cat message.txt)"'), 'pass')
     // 작은따옴표 문자열 안에 쓴 명령 설명은 실제 치환이 아니다.
-    assert.equal(decide(HOOK, `echo '${heredoc('EOF', '"END"')}'`), 'pass')
+    assert.equal(await decide(HOOK, `echo '${heredoc('EOF', '"END"')}'`), 'pass')
   })
 
-  test('큰따옴표의 확장은 실행하지 않고 제목 첫 줄의 글자 줄바꿈만 검사한다', () => {
-    for (const command of ['git commit -m "fix: `x` 고친다\\n\\n본문"', 'git commit -m "fix: $NAME 고친다\\n\\n본문"']) assert.equal(decide(HOOK, command), 'deny', command)
+  test('큰따옴표의 확장은 실행하지 않고 제목 첫 줄의 글자 줄바꿈만 검사한다', async () => {
+    for (const command of ['git commit -m "fix: `x` 고친다\\n\\n본문"', 'git commit -m "fix: $NAME 고친다\\n\\n본문"']) assert.equal(await decide(HOOK, command), 'deny', command)
     for (const command of ['git commit -m "fix: `x` 고친다"', 'git commit -m "fix: $NAME 고친다\\n"', 'git commit -m "fix: $NAME 고친다\n\n본문 \\n\\n"', 'git commit -m "$MESSAGE"'])
-      assert.equal(decide(HOOK, command), 'pass', command)
+      assert.equal(await decide(HOOK, command), 'pass', command)
   })
 
-  test('-F 파일과 -C, cd 기준의 상대 경로를 읽는다', () => {
+  test('-F 파일과 -C, cd 기준의 상대 경로를 읽는다', async () => {
     const dir = mkdtempSync(join(root, 'messages-'))
     const file = join(dir, 'message file.txt')
     writeFileSync(file, 'python3 script.py\n\n본문')
-    assert.equal(decide(HOOK, `git commit -F ${quote(file)}`), 'deny')
-    assert.equal(decide(HOOK, `git commit --file=${quote(file)}`), 'deny')
-    assert.equal(decide(HOOK, `git -C ${quote(dir)} commit -F 'message file.txt'`), 'deny')
-    assert.equal(decide(HOOK, `cd ${quote(dir)} && git commit -F 'message file.txt'`), 'deny')
-    const withCwd = runHook(HOOK, JSON.stringify({ tool_name: 'Bash', cwd: dir, tool_input: { command: "git commit -F 'message file.txt'" } }))
+    assert.equal(await decide(HOOK, `git commit -F ${quote(file)}`), 'deny')
+    assert.equal(await decide(HOOK, `git commit --file=${quote(file)}`), 'deny')
+    assert.equal(await decide(HOOK, `git -C ${quote(dir)} commit -F 'message file.txt'`), 'deny')
+    assert.equal(await decide(HOOK, `cd ${quote(dir)} && git commit -F 'message file.txt'`), 'deny')
+    const withCwd = await runHook(HOOK, JSON.stringify({ tool_name: 'Bash', cwd: dir, tool_input: { command: "git commit -F 'message file.txt'" } }))
     assert.equal(JSON.parse(withCwd.stdout).hookSpecificOutput.permissionDecision, 'deny')
     writeFileSync(file, 'fix: 제목\n\ncat <<EOF\n글자 \\n\\n')
-    assert.equal(decide(HOOK, `git commit -F ${quote(file)}`), 'pass')
+    assert.equal(await decide(HOOK, `git commit -F ${quote(file)}`), 'pass')
   })
 
-  function repo(): { dir: string; git: (...args: string[]) => string } {
-    const dir = mkdtempSync(join(root, 'git-'))
-    const git = (...args: string[]) => {
-      const result = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: { ...process.env, ...GIT_ISOLATION } })
-      assert.equal(result.status, 0, result.stderr)
-      return result.stdout.trim()
+  // 원본(브랜치 이름, HEAD)마다 아직 어느 원격에도 없는 커밋 메시지를 둔 가짜 git. 새 커밋이 앞이다.
+  // hook 이 묻는 꼴은 `log --format=%H%x00%B%x00 <원본...> --not --remotes --` 하나이고, 다른 꼴이면 129 로 답한다.
+  // 어떤 커밋이 원격에 있는지(upstream 이전 커밋, merge 나 rebase 로 들어온 main 의 커밋, 다른 원격의 커밋)는 git 이 이 인자로 정한다
+  function unpushedGit(unpushed: Record<string, string[]>) {
+    const calls: { args: string[]; cwd: string }[] = []
+    const run: GitRun = (args, { cwd }) => {
+      calls.push({ args, cwd })
+      const not = args.indexOf('--not')
+      if (args[0] !== 'log' || args[1] !== '--format=%H%x00%B%x00' || not < 0 || args.slice(not).join(' ') !== '--not --remotes --') return { code: 129, stdout: '' }
+      const messages = new Set<string>()
+      for (const source of args.slice(2, not)) {
+        if (!(source in unpushed)) return { code: 128, stdout: '' }
+        for (const message of unpushed[source]) messages.add(message)
+      }
+      // git 은 커밋마다 `<sha>\0<본문>\n\0` 을 내고 커밋 사이에 줄을 바꾼다
+      return { code: 0, stdout: [...messages].map((message, i) => `${String(i).padStart(40, '0')}\0${message}\n\0\n`).join('') }
     }
-    git('init', '-b', 'main')
-    git('config', 'user.name', 'Test')
-    git('config', 'user.email', 'test@example.invalid')
-    git('config', 'core.hooksPath', '/dev/null')
-    git('commit', '--allow-empty', '-m', 'fix: base')
-    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
-    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
-    return { dir, git }
+    return { run, calls }
   }
+  const pushLog = (...sources: string[]) => ['log', '--format=%H%x00%B%x00', ...sources, '--not', '--remotes', '--']
 
-  test('upstream 없는 push 는 origin 기준 이후의 실제 첫 줄을 검사한다', () => {
-    const r = repo()
-    const push = `git -C ${quote(r.dir)} push -u origin HEAD`
-    r.git('commit', '--allow-empty', '-m', 'fix: 제목\n\ncat <<EOF\n글자 \\n\\n')
-    assert.equal(decide(HOOK, push), 'pass')
+  test('upstream 없는 push 는 origin 기준 이후의 실제 첫 줄을 검사한다', async () => {
+    const dir = mkdtempSync(join(root, 'git-'))
+    const push = `git -C ${quote(dir)} push -u origin HEAD`
+    const unpushed = { HEAD: ['fix: 제목\n\ncat <<EOF\n글자 \\n\\n'] }
+    const git = unpushedGit(unpushed)
+    assert.equal(await decide(HOOK, push, {}, 'Bash', { git: git.run }), 'pass')
+    // 원본을 적지 않은 push 는 HEAD 를, 어느 원격에도 없는 커밋만 -C 폴더에서 묻는다
+    assert.deepEqual(git.calls, [{ args: pushLog('HEAD'), cwd: dir }])
     // Git %s 는 빈 줄 없는 다음 줄을 합친다. 훅은 %B 의 물리적인 첫 줄만 검사한다.
-    r.git('commit', '--allow-empty', '-m', 'fix: 제목\n글자 \\n\\n')
-    assert.equal(decide(HOOK, push), 'pass')
-    r.git('commit', '--allow-empty', '-m', 'fix: x\\n\\n본문')
-    const v = verdict(HOOK, push)
+    unpushed.HEAD.unshift('fix: 제목\n글자 \\n\\n')
+    assert.equal(await decide(HOOK, push, {}, 'Bash', { git: git.run }), 'pass')
+    unpushed.HEAD.unshift('fix: x\\n\\n본문')
+    const v = await verdict(HOOK, push, {}, 'Bash', { git: git.run })
     assert.equal(v.decision, 'deny')
     assert.match(v.reason, /--amend -F/)
     assert.match(v.reason, /git rebase/)
   })
 
-  test('upstream 이전의 잘못된 제목과 HEAD 뒤 본문은 검사하지 않는다', () => {
-    const r = repo()
-    r.git('remote', 'add', 'origin', '/not/contacted')
-    r.git('config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
-    r.git('commit', '--allow-empty', '-m', 'EOF')
-    r.git('update-ref', 'refs/remotes/origin/topic', 'HEAD')
-    r.git('branch', '--set-upstream-to=origin/topic')
-    r.git('commit', '--allow-empty', '-m', 'fix: 제목\n\npython3 x')
-    const push = `git -C ${quote(r.dir)} push`
-    assert.equal(decide(HOOK, push), 'pass')
-    r.git('commit', '--allow-empty', '-m', 'gh pr create')
-    assert.equal(decide(HOOK, push), 'deny')
+  test('upstream 이전의 잘못된 제목과 HEAD 뒤 본문은 검사하지 않는다', async () => {
+    const dir = mkdtempSync(join(root, 'git-'))
+    // upstream 이전 커밋(제목 EOF)은 원격에 있어 git 이 답에서 뺀다
+    const unpushed = { HEAD: ['fix: 제목\n\npython3 x'] }
+    const git = unpushedGit(unpushed)
+    const push = `git -C ${quote(dir)} push`
+    assert.equal(await decide(HOOK, push, {}, 'Bash', { git: git.run }), 'pass')
+    unpushed.HEAD.unshift('gh pr create')
+    assert.equal(await decide(HOOK, push, {}, 'Bash', { git: git.run }), 'deny')
   })
 
-  test('main 에 이미 있는 깨진 제목은 merge 나 rebase 뒤에도 push 를 막지 않는다', () => {
-    for (const action of ['merge', 'rebase']) {
-      const r = repo()
-      r.git('remote', 'add', 'origin', '/not/contacted')
-      r.git('checkout', '-b', 'topic')
-      r.git('commit', '--allow-empty', '-m', 'fix: 내 작업')
-      r.git('update-ref', 'refs/remotes/origin/topic', 'HEAD')
-      r.git('branch', '--set-upstream-to=origin/topic')
-      r.git('checkout', 'main')
-      r.git('commit', '--allow-empty', '-m', 'fix: 과거 제목\\n\\n본문')
-      r.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
-      r.git('checkout', 'topic')
-      r.git(action, ...(action === 'merge' ? ['--no-edit'] : []), 'main')
-      const push = `git -C ${quote(r.dir)} push`
-      assert.equal(decide(HOOK, push), 'pass', action)
-      r.git('commit', '--allow-empty', '-m', 'fix: 새 제목\\n\\n본문')
-      assert.equal(decide(HOOK, push), 'deny', action)
-      r.git('update-ref', 'refs/remotes/another/known', 'HEAD')
-      assert.equal(decide(HOOK, push), 'pass', `${action}: 다른 원격에 이미 있는 커밋`)
+  test('main 에 이미 있는 깨진 제목은 merge 나 rebase 뒤에도 push 를 막지 않는다', async () => {
+    const dir = mkdtempSync(join(root, 'git-'))
+    // merge 나 rebase 로 들어온 main 의 커밋은 원격(origin/main)에 있어 git 이 답에서 뺀다. hook 은 origin 만이 아니라 모든 원격을 빼라고 묻는다
+    const unpushed: Record<string, string[]> = { HEAD: [] }
+    const git = unpushedGit(unpushed)
+    const push = `git -C ${quote(dir)} push`
+    assert.equal(await decide(HOOK, push, {}, 'Bash', { git: git.run }), 'pass')
+    assert.deepEqual(git.calls.at(-1)?.args.slice(-3), ['--not', '--remotes', '--'])
+    unpushed.HEAD = ['fix: 새 제목\\n\\n본문']
+    assert.equal(await decide(HOOK, push, {}, 'Bash', { git: git.run }), 'deny')
+    // 다른 원격에 이미 있는 커밋도 git 이 뺀다
+    unpushed.HEAD = []
+    assert.equal(await decide(HOOK, push, {}, 'Bash', { git: git.run }), 'pass', '다른 원격에 이미 있는 커밋')
+  })
+
+  test('push 에 명시한 원본만 검사하고 삭제나 알 수 없는 대상은 통과한다', async () => {
+    const dir = mkdtempSync(join(root, 'git-'))
+    const git = unpushedGit({ good: [], bad: ['fix: x\\n\\n본문'], HEAD: ['fix: x\\n\\n본문'] })
+    const push = async (args: string) => await decide(HOOK, `git -C ${quote(dir)} push ${args}`, {}, 'Bash', { git: git.run })
+    for (const [args, sources] of [
+      ['origin good', ['good']],
+      ['origin good:target', ['good']],
+      ['origin :old', null],
+      ['origin --delete old', null],
+      ['--tags', null],
+      ['--all', null],
+      ['--mirror', null],
+      ['origin tag v1', null],
+      ['origin "$SOURCE"', null],
+      ['origin refs/heads/*:refs/heads/*', null],
+      ['--unknown origin', null],
+    ] as const) {
+      git.calls.length = 0
+      assert.equal(await push(args), 'pass', args)
+      // 대상을 확정할 수 없거나 보낼 커밋이 없으면 git 을 묻지 않는다
+      assert.deepEqual(
+        git.calls.map((c) => c.args),
+        sources ? [pushLog(...sources)] : [],
+        args,
+      )
+    }
+    for (const [args, sources] of [
+      ['origin bad', ['bad']],
+      ['origin bad:target', ['bad']],
+      ['-u origin +bad:target', ['bad']],
+      ['origin good:one bad:two', ['good', 'bad']],
+    ] as const) {
+      git.calls.length = 0
+      assert.equal(await push(args), 'deny', args)
+      assert.deepEqual(
+        git.calls.map((c) => c.args),
+        [pushLog(...sources)],
+        args,
+      )
     }
   })
 
-  test('push 에 명시한 원본만 검사하고 삭제나 알 수 없는 대상은 통과한다', () => {
-    const r = repo()
-    r.git('branch', 'good')
-    r.git('commit', '--allow-empty', '-m', 'fix: x\\n\\n본문')
-    r.git('branch', 'bad')
-    const push = (args: string) => decide(HOOK, `git -C ${quote(r.dir)} push ${args}`)
-    for (const args of [
-      'origin good',
-      'origin good:target',
-      'origin :old',
-      'origin --delete old',
-      '--tags',
-      '--all',
-      '--mirror',
-      'origin tag v1',
-      'origin "$SOURCE"',
-      'origin refs/heads/*:refs/heads/*',
-      '--unknown origin',
-    ]) {
-      assert.equal(push(args), 'pass', args)
-    }
-    r.git('checkout', 'good')
-    for (const args of ['origin bad', 'origin bad:target', '-u origin +bad:target', 'origin good:one bad:two']) {
-      assert.equal(push(args), 'deny', args)
-    }
+  test('Git 조회가 실패해도 push 는 통과한다', async () => {
+    const failing =
+      (code: number): GitRun =>
+      () => ({ code, stdout: '' })
+    // 없는 저장소(128)와 실패하거나 시간을 넘긴 git(1)
+    assert.equal(await decide(HOOK, 'git -C /no/such/repository push', {}, 'Bash', { git: failing(128) }), 'pass')
+    assert.equal(await decide(HOOK, 'git push', {}, 'Bash', { git: failing(1) }), 'pass')
   })
 
-  test('Git 조회가 실패해도 push 는 통과한다', () => {
-    assert.equal(decide(HOOK, 'git -C /no/such/repository push'), 'pass')
-    const fake = fakeBin(mkdtempSync(join(root, 'git-fail-')), 'git', [{ args: [], code: 1 }])
-    assert.equal(decide(HOOK, 'git push', { PATH: `${dirname(process.execPath)}${delimiter}${dirname(fake.path)}` }), 'pass')
-  })
-
-  test('다른 도구와 읽지 못한 입력은 통과한다', () => {
-    assert.equal(decide(HOOK, 'git commit -m EOF', {}, 'Read'), 'pass')
-    const r = runHook(HOOK, 'not json')
+  test('다른 도구와 읽지 못한 입력은 통과한다', async () => {
+    assert.equal(await decide(HOOK, 'git commit -m EOF', {}, 'Read'), 'pass')
+    const r = await runHook(HOOK, 'not json')
     assert.deepEqual({ code: r.code, stdout: r.stdout }, { code: 0, stdout: '' })
   })
 })
@@ -387,27 +465,6 @@ function fakeOrca(rules: FakeRule[]): FakeBin {
   return fakeBin(dir, 'orca', rules, { recordEnv: ['ORCA_TERMINAL_HANDLE'] })
 }
 
-// 부를 때마다 잠드는 가짜. ignoreTerm 이면 TERM 을 무시한다(exec 한 sleep 도 무시를 물려받는다).
-// 잠은 아래 단언의 5초보다 길다. hook 이 자식을 기다리면 단언이 실패한다. 남은 sleep 은 pid 파일로 찾아 끈다.
-function sleepingOrca(ignoreTerm: boolean): { bin: string; kill: () => void } {
-  const dir = mkdtempSync(join(root, 'sleep-'))
-  const bin = join(dir, 'orca')
-  const pids = join(dir, 'pids')
-  writeFileSync(bin, `#!/bin/sh\n${ignoreTerm ? "trap '' TERM\n" : ''}echo $$ >> '${pids}'\nexec sleep 8\n`)
-  chmodSync(bin, 0o755)
-  const kill = () => {
-    if (!existsSync(pids)) return
-    for (const pid of readFileSync(pids, 'utf8').split('\n').filter(Boolean)) {
-      try {
-        process.kill(Number(pid), 'SIGKILL')
-      } catch {
-        // 이미 끝났다
-      }
-    }
-  }
-  return { bin, kill }
-}
-
 // 판정 기억은 호출마다 새 파일이다. 기억을 보는 테스트만 같은 파일을 넘긴다
 const sendEnv = (orca: string, extra: Record<string, string> = {}) => ({
   ORCA: orca,
@@ -420,10 +477,10 @@ const argvs = (fake: FakeBin) => fake.calls().map((c) => c.argv.join(' '))
 describe('block-worker-terminal-send', () => {
   const HOOK = 'block-worker-terminal-send.ts'
 
-  test('묶인 Run 의 worker 터미널로 보내면 거부하고 orch worker send 를 안내한다', () => {
+  test('묶인 Run 의 worker 터미널로 보내면 거부하고 orch worker send 를 안내한다', async () => {
     const fake = fakeOrca(BASE_RULES)
     for (const command of ['orca terminal send --terminal term_worker-1 --text "main 을 합쳐라" --enter', 'orca terminal send --terminal=term_worker-1 --text x']) {
-      const v = verdict(HOOK, command, sendEnv(fake.path))
+      const v = await verdict(HOOK, command, sendEnv(fake.path))
       assert.equal(v.decision, 'deny', command)
       assert.match(v.reason, /term_worker-1/)
       assert.match(v.reason, /orch worker send/)
@@ -438,7 +495,7 @@ describe('block-worker-terminal-send', () => {
     assert.deepEqual(new Set(handles), new Set(['term_coordinator']))
   })
 
-  test('worker 가 아닌 터미널과 send 가 아닌 명령은 통과한다', () => {
+  test('worker 가 아닌 터미널과 send 가 아닌 명령은 통과한다', async () => {
     const fake = fakeOrca(BASE_RULES)
     for (const command of [
       "orca terminal send --terminal term_dev-server --text 'npm run dev' --enter",
@@ -448,17 +505,17 @@ describe('block-worker-terminal-send', () => {
       'orca terminal read --terminal term_worker-1 --lines 20 && orca terminal send --terminal term_dev --text hi',
       'orca terminal send --terminal term_dev --text "see --terminal term_worker-1"',
     ]) {
-      assert.equal(decide(HOOK, command, sendEnv(fake.path)), 'pass', command)
+      assert.equal(await decide(HOOK, command, sendEnv(fake.path)), 'pass', command)
     }
   })
 
-  test('따옴표 안의 문구는 orca 를 조회하지 않고 통과한다', () => {
+  test('따옴표 안의 문구는 orca 를 조회하지 않고 통과한다', async () => {
     const fake = fakeOrca(BASE_RULES)
-    assert.equal(decide(HOOK, "git commit -m 'orca terminal send --terminal term_worker-1'", sendEnv(fake.path)), 'pass')
+    assert.equal(await decide(HOOK, "git commit -m 'orca terminal send --terminal term_worker-1'", sendEnv(fake.path)), 'pass')
     assert.deepEqual(argvs(fake), [])
   })
 
-  test('대상이 변수나 명령 치환이면 조회 없이 거부한다', () => {
+  test('대상이 변수나 명령 치환이면 조회 없이 거부한다', async () => {
     const fake = fakeOrca(BASE_RULES)
     for (const command of [
       'orca terminal send --terminal "$T" --text x',
@@ -466,7 +523,7 @@ describe('block-worker-terminal-send', () => {
       'orca terminal send --terminal "term_$X" --text x',
       'orca terminal send --terminal "$T" --enter',
     ]) {
-      const v = verdict(HOOK, command, sendEnv(fake.path))
+      const v = await verdict(HOOK, command, sendEnv(fake.path))
       assert.equal(v.decision, 'deny', command)
       assert.match(v.reason, /handle 을 그대로 적어 다시 부른다/)
       assert.match(v.reason, /첫 화면 승인/)
@@ -474,44 +531,44 @@ describe('block-worker-terminal-send', () => {
     assert.deepEqual(argvs(fake), [])
   })
 
-  test('--terminal 이 없으면 거부한다', () => {
+  test('--terminal 이 없으면 거부한다', async () => {
     const fake = fakeOrca(BASE_RULES)
-    const v = verdict(HOOK, 'orca terminal send --text x --enter', sendEnv(fake.path))
+    const v = await verdict(HOOK, 'orca terminal send --text x --enter', sendEnv(fake.path))
     assert.equal(v.decision, 'deny')
     assert.match(v.reason, /--terminal/)
   })
 
-  test('--environment 나 --pairing-code 로 원격에 보내면 거부한다', () => {
+  test('--environment 나 --pairing-code 로 원격에 보내면 거부한다', async () => {
     const fake = fakeOrca(BASE_RULES)
     for (const command of ['orca terminal send --environment srv --terminal term_abc --text x', "orca terminal send --pairing-code 'orca://pair?x' --terminal term_abc --text x"]) {
-      const v = verdict(HOOK, command, sendEnv(fake.path))
+      const v = await verdict(HOOK, command, sendEnv(fake.path))
       assert.equal(v.decision, 'deny', command)
       assert.match(v.reason, /원격 서버/)
       assert.match(v.reason, /그 서버의 셸/)
     }
   })
 
-  test('조회 응답이 잘못되면 거부한다', () => {
+  test('조회 응답이 잘못되면 거부한다', async () => {
     for (const [name, rule] of [
       ['workers 가 null', { args: ['worker-list'], stdout: envelope({ workers: null, scope: { source: 'all' } }) }],
       ['JSON 이 아니고 종료 코드 1', { args: ['worker-list'], stdout: 'not json', code: 1 }],
       ['JSON 이 아니고 종료 코드 0', { args: ['worker-list'], stdout: 'not json' }],
     ] as const) {
       const fake = fakeOrca([rule])
-      const v = verdict(HOOK, 'orca terminal send --terminal term_worker-1 --text x', sendEnv(fake.path))
+      const v = await verdict(HOOK, 'orca terminal send --terminal term_worker-1 --text x', sendEnv(fake.path))
       assert.equal(v.decision, 'deny', name)
       assert.match(v.reason, /조회가 실패했다/, name)
       assert.match(v.reason, /handle 을 그대로 적어 다시 부른다/, name)
     }
   })
 
-  test('scope 가 all 이면 worker-list 다음 페이지까지 읽고 run-list 는 부르지 않는다', () => {
+  test('scope 가 all 이면 worker-list 다음 페이지까지 읽고 run-list 는 부르지 않는다', async () => {
     const fake = fakeOrca([
       { args: ['worker-list', '--cursor', 'w2'], stdout: workerList([{ handle: 'term_far', dispatch: 'ctx_9' }], 'all') },
       { args: ['worker-list'], stdout: workerList([WORKER], 'all', 'w2') },
       { args: ['run-list'], stdout: runList(['run_a']) },
     ])
-    assert.equal(decide(HOOK, 'orca terminal send --terminal term_far --text x', sendEnv(fake.path)), 'deny')
+    assert.equal(await decide(HOOK, 'orca terminal send --terminal term_far --text x', sendEnv(fake.path)), 'deny')
     assert.ok(
       argvs(fake).some((a) => a.includes('worker-list') && a.includes('--cursor w2')),
       argvs(fake).join('\n'),
@@ -522,25 +579,25 @@ describe('block-worker-terminal-send', () => {
       { args: ['terminal', 'show'], stdout: terminalShow('claude') },
       { args: ['worker-list'], stdout: workerList([WORKER], 'all') },
     ])
-    assert.equal(decide(HOOK, 'orca terminal send --terminal term_dev --text x', sendEnv(other.path)), 'pass')
+    assert.equal(await decide(HOOK, 'orca terminal send --terminal term_dev --text x', sendEnv(other.path)), 'pass')
     assert.deepEqual(
       argvs(other).filter((a) => !a.includes('worker-list')),
       ['terminal show --terminal term_dev --json'],
     )
   })
 
-  test('bound 범위에 없고 에이전트가 없는 셸이면 run-list 없이 통과한다', () => {
+  test('bound 범위에 없고 에이전트가 없는 셸이면 run-list 없이 통과한다', async () => {
     const fake = fakeOrca([
       { args: ['terminal', 'show'], stdout: terminalShow(null) },
       { args: ['worker-list'], stdout: workerList([], 'bound') },
       { args: ['run-list'], stdout: runList(['run_a']) },
     ])
-    assert.equal(decide(HOOK, 'orca terminal send --terminal term_shell --text ls --enter', sendEnv(fake.path)), 'pass')
+    assert.equal(await decide(HOOK, 'orca terminal send --terminal term_shell --text ls --enter', sendEnv(fake.path)), 'pass')
     assert.ok(argvs(fake).includes('terminal show --terminal term_shell --json'), argvs(fake).join('\n'))
     assert.ok(!argvs(fake).some((a) => a.includes('run-list')), argvs(fake).join('\n'))
   })
 
-  test('bound 범위에 없고 에이전트 터미널이면 run-list 둘째 페이지의 Run 까지 찾아 거부한다', () => {
+  test('bound 범위에 없고 에이전트 터미널이면 run-list 둘째 페이지의 Run 까지 찾아 거부한다', async () => {
     const fake = fakeOrca([
       { args: ['terminal', 'show'], stdout: terminalShow('claude') },
       { args: ['run-list', '--cursor', 'r2'], stdout: runList(['run_b']) },
@@ -549,7 +606,7 @@ describe('block-worker-terminal-send', () => {
       { args: ['worker-list', '--run', 'run_a'], stdout: workerList([], 'flag') },
       { args: ['worker-list'], stdout: workerList([], 'bound') },
     ])
-    const v = verdict(HOOK, 'orca terminal send --terminal term_other --text x', sendEnv(fake.path))
+    const v = await verdict(HOOK, 'orca terminal send --terminal term_other --text x', sendEnv(fake.path))
     assert.equal(v.decision, 'deny')
     assert.match(v.reason, /term_other/)
     const calls = argvs(fake)
@@ -563,14 +620,14 @@ describe('block-worker-terminal-send', () => {
     )
   })
 
-  test('에이전트 터미널이지만 어느 Run 에도 없으면 통과한다', () => {
+  test('에이전트 터미널이지만 어느 Run 에도 없으면 통과한다', async () => {
     const fake = fakeOrca([
       { args: ['terminal', 'show'], stdout: terminalShow('claude') },
       { args: ['run-list'], stdout: runList(['run_a', 'run_b']) },
       { args: ['worker-list', '--run'], stdout: workerList([{ handle: 'term_someone' }], 'flag') },
       { args: ['worker-list'], stdout: workerList([], 'bound') },
     ])
-    assert.equal(decide(HOOK, 'orca terminal send --terminal term_me --text x', sendEnv(fake.path)), 'pass')
+    assert.equal(await decide(HOOK, 'orca terminal send --terminal term_me --text x', sendEnv(fake.path)), 'pass')
     const calls = argvs(fake)
     for (const run of ['run_a', 'run_b'])
       assert.ok(
@@ -579,7 +636,7 @@ describe('block-worker-terminal-send', () => {
       )
   })
 
-  test('terminal show 나 run-list 가 실패하면 거부한다', () => {
+  test('terminal show 나 run-list 가 실패하면 거부한다', async () => {
     for (const [name, rules] of [
       [
         'terminal show 종료 코드 1',
@@ -598,31 +655,26 @@ describe('block-worker-terminal-send', () => {
       ],
     ] as const) {
       const fake = fakeOrca([...rules])
-      const v = verdict(HOOK, 'orca terminal send --terminal term_x --text x', sendEnv(fake.path))
+      const v = await verdict(HOOK, 'orca terminal send --terminal term_x --text x', sendEnv(fake.path))
       assert.equal(v.decision, 'deny', name)
       assert.match(v.reason, /조회가 실패했다/, name)
     }
   })
 
-  test('조회가 시간 한도를 넘기면 거부하고 TERM 을 무시하는 자식도 기다리지 않는다', () => {
-    for (const ignoreTerm of [false, true]) {
-      const orca = sleepingOrca(ignoreTerm)
-      try {
-        const v = verdict(HOOK, 'orca terminal send --terminal term_x --text x', sendEnv(orca.bin, { ORCH_SEND_HOOK_BUDGET_MS: '500' }))
-        assert.equal(v.decision, 'deny', `ignoreTerm=${ignoreTerm}`)
-        assert.match(v.reason, /시간 초과/)
-        assert.match(v.reason, /찾은 Run \d+개, 남은 Run \d+개/)
-        assert.match(v.reason, /조회 \d+회, 완료 \d+회, 마지막 orca orchestration worker-list/)
-        assert.match(v.reason, /orch worker adopt/)
-        // 한도 500ms 에 node 기동을 더해도 5초에 못 미친다. 잠든 자식이나 KILL 유예(10초)를 기다리면 넘는다
-        assert.ok(v.ms < 5_000, `ignoreTerm=${ignoreTerm}: hook 이 ${v.ms}ms 걸렸다`)
-      } finally {
-        orca.kill()
-      }
-    }
+  test('조회가 시간 한도를 넘기면 거부하고 TERM 을 무시하는 자식도 기다리지 않는다', async () => {
+    // 끝나지 않는 orca 조회. TERM 을 무시하는 자식처럼 runAsync 가 돌아오지 않는다
+    const fake = fakeOrca(BASE_RULES)
+    const v = await verdict(HOOK, 'orca terminal send --terminal term_x --text x', sendEnv(fake.path, { ORCH_SEND_HOOK_BUDGET_MS: '500' }), 'Bash', { hang: true })
+    assert.equal(v.decision, 'deny')
+    assert.match(v.reason, /시간 초과/)
+    assert.match(v.reason, /찾은 Run \d+개, 남은 Run \d+개/)
+    assert.match(v.reason, /조회 \d+회, 완료 \d+회, 마지막 orca orchestration worker-list/)
+    assert.match(v.reason, /orch worker adopt/)
+    // 한도 500ms 에 끊는다. 조회나 KILL 유예(10초)를 기다리면 넘는다
+    assert.ok(v.ms < 3_000, `hook 이 ${v.ms}ms 걸렸다`)
   })
 
-  test('끝난 dispatch 의 남은 터미널은 active 밖의 살아 있는 상태에서 바로 찾아 이어받기를 안내한다', () => {
+  test('끝난 dispatch 의 남은 터미널은 active 밖의 살아 있는 상태에서 바로 찾아 이어받기를 안내한다', async () => {
     const fake = fakeOrca([
       { args: ['worker-list', '--terminal-state', 'active'], stdout: workerList([], 'bound') },
       {
@@ -633,39 +685,39 @@ describe('block-worker-terminal-send', () => {
       { args: ['terminal', 'show'], stdout: terminalShow('claude') },
       { args: ['run-list'], code: 1 },
     ])
-    const v = verdict(HOOK, 'orca terminal send --terminal term_old --text resume', sendEnv(fake.path))
+    const v = await verdict(HOOK, 'orca terminal send --terminal term_old --text resume', sendEnv(fake.path))
     assert.equal(v.decision, 'deny')
     assert.match(v.reason, /worker 터미널\(term_old\)/)
     assert.match(v.reason, /orch worker adopt/)
     assert.ok(!argvs(fake).some((args) => /run-list/.test(args)), argvs(fake).join('\n'))
   })
 
-  test('에이전트 터미널은 살아 있는 터미널 상태만 읽고 released 와 상태 없는 전체 목록은 읽지 않는다', () => {
+  test('에이전트 터미널은 살아 있는 터미널 상태만 읽고 released 와 상태 없는 전체 목록은 읽지 않는다', async () => {
     const fake = fakeOrca([
       { args: ['terminal', 'show'], stdout: terminalShow('claude') },
       { args: ['worker-list'], stdout: workerList([WORKER], 'all') },
     ])
-    assert.equal(decide(HOOK, 'orca terminal send --terminal term_dev --text x', sendEnv(fake.path)), 'pass')
+    assert.equal(await decide(HOOK, 'orca terminal send --terminal term_dev --text x', sendEnv(fake.path)), 'pass')
     const states = argvs(fake)
       .filter((a) => a.includes('worker-list'))
       .map((a) => /--terminal-state (\S+)/.exec(a)?.[1] ?? '(없음)')
     assert.deepEqual([...states].sort(), ['active', 'reclaimable', 'release_pending', 'release_unknown', 'retained'])
   })
 
-  test('worker 가 아니라고 정한 터미널은 기한 안에 active 만 다시 읽는다', () => {
+  test('worker 가 아니라고 정한 터미널은 기한 안에 active 만 다시 읽는다', async () => {
     const fake = fakeOrca([
       { args: ['terminal', 'show'], stdout: terminalShow('claude') },
       { args: ['run-list'], stdout: runList(['run_a']) },
       { args: ['worker-list'], stdout: workerList([], 'bound') },
     ])
     const env = sendEnv(fake.path)
-    assert.equal(decide(HOOK, 'orca terminal send --terminal term_demo --text x', env), 'pass')
+    assert.equal(await decide(HOOK, 'orca terminal send --terminal term_demo --text x', env), 'pass')
     const first = argvs(fake).length
     assert.ok(
       argvs(fake).some((a) => a.includes('run-list')),
       argvs(fake).join('\n'),
     )
-    assert.equal(decide(HOOK, 'orca terminal send --terminal term_demo --text y', env), 'pass')
+    assert.equal(await decide(HOOK, 'orca terminal send --terminal term_demo --text y', env), 'pass')
     assert.deepEqual(
       argvs(fake)
         .slice(first)
@@ -674,7 +726,7 @@ describe('block-worker-terminal-send', () => {
     )
     // 그사이 worker 가 되면 active 에서 찾아 거부한다
     fake.setRules([{ args: ['worker-list', '--terminal-state', 'active'], stdout: workerList([{ handle: 'term_demo', dispatch: 'ctx_new' }], 'bound') }])
-    assert.equal(decide(HOOK, 'orca terminal send --terminal term_demo --text z', env), 'deny')
+    assert.equal(await decide(HOOK, 'orca terminal send --terminal term_demo --text z', env), 'deny')
     // 기한이 지나면 다시 모두 읽는다
     fake.setRules([
       { args: ['terminal', 'show'], stdout: terminalShow('claude') },
@@ -682,7 +734,7 @@ describe('block-worker-terminal-send', () => {
       { args: ['worker-list'], stdout: workerList([], 'bound') },
     ])
     const before = argvs(fake).length
-    assert.equal(decide(HOOK, 'orca terminal send --terminal term_demo --text w', { ...env, ORCH_SEND_HOOK_CACHE_SEC: '0' }), 'pass')
+    assert.equal(await decide(HOOK, 'orca terminal send --terminal term_demo --text w', { ...env, ORCH_SEND_HOOK_CACHE_SEC: '0' }), 'pass')
     assert.ok(
       argvs(fake)
         .slice(before)
@@ -691,7 +743,7 @@ describe('block-worker-terminal-send', () => {
     )
   })
 
-  test('공유 캐시의 끝난 Run 은 건너뛰되 넘겨받은 대상 handle 이 있으면 새로 읽어 거부한다', () => {
+  test('공유 캐시의 끝난 Run 은 건너뛰되 넘겨받은 대상 handle 이 있으면 새로 읽어 거부한다', async () => {
     const old = '2000-01-01T00:00:00Z'
     const fake = fakeOrca([
       { args: ['terminal', 'show'], stdout: terminalShow('claude') },
@@ -725,13 +777,13 @@ describe('block-worker-terminal-send', () => {
         else process.env[key] = value
       }
     }
-    const v = verdict(HOOK, 'orca terminal send --terminal term_taken --text resume', env)
+    const v = await verdict(HOOK, 'orca terminal send --terminal term_taken --text resume', env)
     assert.equal(v.decision, 'deny')
     assert.match(v.reason, /worker 터미널\(term_taken\)/)
     assert.ok(!argvs(fake).some((a) => a.includes('--run run_old')))
     assert.ok(argvs(fake).some((a) => a.includes('--run run_target')))
     const before = argvs(fake).length
-    assert.equal(decide(HOOK, 'orca terminal send --terminal term_unrelated --text x', env), 'pass')
+    assert.equal(await decide(HOOK, 'orca terminal send --terminal term_unrelated --text x', env), 'pass')
     assert.ok(
       !argvs(fake)
         .slice(before)
@@ -739,23 +791,23 @@ describe('block-worker-terminal-send', () => {
     )
   })
 
-  test('resource 에만 남은 터미널 handle 도 worker 로 판정한다', () => {
+  test('resource 에만 남은 터미널 handle 도 worker 로 판정한다', async () => {
     const fake = fakeOrca([{ args: ['worker-list'], stdout: envelope({ workers: [{ dispatchId: 'ctx_x', resource: { terminalHandle: 'term_old' } }], scope: { source: 'bound' } }) }])
-    assert.match(verdict(HOOK, 'orca terminal send --terminal term_old --text hi', sendEnv(fake.path)).reason, /worker 터미널\(term_old\)/)
+    assert.match((await verdict(HOOK, 'orca terminal send --terminal term_old --text hi', sendEnv(fake.path))).reason, /worker 터미널\(term_old\)/)
   })
 
-  test('남은 시간이 0 이면 orca 를 부르지 않고 거부한다', () => {
+  test('남은 시간이 0 이면 orca 를 부르지 않고 거부한다', async () => {
     const fake = fakeOrca(BASE_RULES)
-    const v = verdict(HOOK, 'orca terminal send --terminal term_worker-1 --text x', sendEnv(fake.path, { ORCH_SEND_HOOK_BUDGET_MS: '0' }))
+    const v = await verdict(HOOK, 'orca terminal send --terminal term_worker-1 --text x', sendEnv(fake.path, { ORCH_SEND_HOOK_BUDGET_MS: '0' }))
     assert.equal(v.decision, 'deny')
     assert.match(v.reason, /시간 초과/)
     assert.deepEqual(argvs(fake), [])
   })
 
-  test('다른 도구와 읽지 못한 입력은 통과한다', () => {
+  test('다른 도구와 읽지 못한 입력은 통과한다', async () => {
     const fake = fakeOrca(BASE_RULES)
-    assert.equal(decide(HOOK, 'orca terminal send --terminal term_worker-1 --text x', sendEnv(fake.path), 'Read'), 'pass')
-    const r = runHook(HOOK, 'not json', sendEnv(fake.path))
+    assert.equal(await decide(HOOK, 'orca terminal send --terminal term_worker-1 --text x', sendEnv(fake.path), 'Read'), 'pass')
+    const r = await runHook(HOOK, 'not json', sendEnv(fake.path))
     assert.deepEqual({ code: r.code, stdout: r.stdout }, { code: 0, stdout: '' })
   })
 })
@@ -770,44 +822,44 @@ describe('block-worker-terminal-send 의 첫 화면 승인', () => {
       { args: ['worker-list'], stdout: workerList([WORKER], 'bound') },
     ])
 
-  test('첫 화면 대기에서 --enter 만 보내면 통과한다', () => {
+  test('첫 화면 대기에서 --enter 만 보내면 통과한다', async () => {
     for (const show of [envelope({ observation: { agentWait: { reason: 'agent-trust-workspace' } } }), envelope({ projection: { stage: { detail: 'agent-trust-workspace' } } })]) {
       const fake = withShow(show)
-      assert.equal(decide(HOOK, ENTER, sendEnv(fake.path)), 'pass', show)
-      assert.equal(decide(HOOK, 'orca terminal send --enter --terminal=term_worker-1', sendEnv(fake.path)), 'pass', show)
+      assert.equal(await decide(HOOK, ENTER, sendEnv(fake.path)), 'pass', show)
+      assert.equal(await decide(HOOK, 'orca terminal send --enter --terminal=term_worker-1', sendEnv(fake.path)), 'pass', show)
       assert.ok(argvs(fake).includes('orchestration worker-show --dispatch ctx_1 --full --json'), argvs(fake).join('\n'))
     }
   })
 
-  test('첫 화면이어도 본문을 보내면 거부한다', () => {
+  test('첫 화면이어도 본문을 보내면 거부한다', async () => {
     const fake = withShow(envelope({ observation: { agentWait: { reason: 'agent-trust-workspace' } } }))
     for (const command of [
       'orca terminal send --terminal term_worker-1 --text "1" --enter',
       'orca terminal send --terminal term_worker-1 --interrupt --enter',
       'orca terminal send --terminal term_worker-1 --enter && orca terminal send --terminal term_worker-1 --text x',
     ]) {
-      assert.equal(decide(HOOK, command, sendEnv(fake.path)), 'deny', command)
+      assert.equal(await decide(HOOK, command, sendEnv(fake.path)), 'deny', command)
     }
   })
 
-  test('판정 중 예상 밖 예외가 나도 hook 이 죽지 않고 거부한다', () => {
+  test('판정 중 예상 밖 예외가 나도 hook 이 죽지 않고 거부한다', async () => {
     // 아주 깊게 중첩된 agentWait 는 JSON.parse 는 읽지만 판정의 JSON.stringify 가 호출 스택을 넘겨 RangeError 를 던진다.
     // 조회 실패(LookupFailure)로 분류되지 않는 예외다
     const depth = 200_000
     const deep = `{"ok":true,"result":{"observation":{"agentWait":${'['.repeat(depth)}${']'.repeat(depth)}}}}`
-    const v = verdict(HOOK, ENTER, sendEnv(withShow(deep).path))
+    const v = await verdict(HOOK, ENTER, sendEnv(withShow(deep).path))
     assert.equal(v.decision, 'deny')
     assert.match(v.reason, /예상 밖 오류가 났다: Maximum call stack size exceeded/)
   })
 
-  test('일하는 단계이거나 단계를 읽지 못하면 거부한다', () => {
+  test('일하는 단계이거나 단계를 읽지 못하면 거부한다', async () => {
     for (const [show, code] of [
       [envelope({ observation: { agentWait: null }, projection: { stage: { detail: 'input_accepted' } } }), 0],
       [envelope({ observation: { status: 'live' } }), 0],
       ['not json', 1],
       [JSON.stringify({ result: null }), 0],
     ] as const) {
-      const v = verdict(HOOK, ENTER, sendEnv(withShow(show, code).path))
+      const v = await verdict(HOOK, ENTER, sendEnv(withShow(show, code).path))
       assert.equal(v.decision, 'deny', show)
       assert.match(v.reason, /첫 화면 승인이면 handle 을 그대로 적어 다시 부른다/, show)
     }
@@ -818,7 +870,7 @@ describe('block-approval-press', () => {
   const HOOK = 'block-approval-press.ts'
   const SCRIPT = '/plugin/extensions/work-board/bin/approvals.ts'
 
-  test('창 전용 press 호출은 앞에 cd 나 따옴표 경로가 붙어도 거부한다', () => {
+  test('창 전용 press 호출은 앞에 cd 나 따옴표 경로가 붙어도 거부한다', async () => {
     for (const command of [
       `node ${SCRIPT} press demo 1 approve --origin person --repo /r`,
       `node --disable-warning=ExperimentalWarning "${SCRIPT}" press demo 1 approve --origin x`,
@@ -831,11 +883,11 @@ describe('block-approval-press', () => {
       `node ${SCRIPT} 'press' demo 1 approve --origin x`,
       `node ${SCRIPT} "press" demo 1 approve --origin x`,
     ])
-      assert.equal(decide(HOOK, command), 'deny', command)
-    assert.match(verdict(HOOK, `node ${SCRIPT} press a 1 approve --origin x`).reason, /사람이 보드 창에서 누른 버튼/)
+      assert.equal(await decide(HOOK, command), 'deny', command)
+    assert.match((await verdict(HOOK, `node ${SCRIPT} press a 1 approve --origin x`)).reason, /사람이 보드 창에서 누른 버튼/)
   })
 
-  test('where, self, 파일을 여는 명령, 따옴표와 heredoc 안의 글은 통과한다', () => {
+  test('where, self, 파일을 여는 명령, 따옴표와 heredoc 안의 글은 통과한다', async () => {
     for (const command of [
       `node ${SCRIPT} where --repo /r`,
       `node ${SCRIPT} self --live`,
@@ -850,12 +902,12 @@ describe('block-approval-press', () => {
       'node tools/check.ts press && cat lib/approvals.ts',
       'orch board approval check demo --version 1',
     ])
-      assert.equal(decide(HOOK, command), 'pass', command)
+      assert.equal(await decide(HOOK, command), 'pass', command)
   })
 
-  test('다른 도구와 읽지 못한 입력은 통과한다', () => {
-    assert.equal(decide(HOOK, `node ${SCRIPT} press a 1 approve --origin x`, {}, 'Read'), 'pass')
-    assert.deepEqual({ ...runHook(HOOK, 'not json'), ms: 0 }, { code: 0, stdout: '', stderr: '', ms: 0 })
+  test('다른 도구와 읽지 못한 입력은 통과한다', async () => {
+    assert.equal(await decide(HOOK, `node ${SCRIPT} press a 1 approve --origin x`, {}, 'Read'), 'pass')
+    assert.deepEqual({ ...(await runHook(HOOK, 'not json')), ms: 0 }, { code: 0, stdout: '', stderr: '', ms: 0 })
   })
 })
 
@@ -863,28 +915,28 @@ describe('require-spec-line', () => {
   const HOOK = 'require-spec-line.ts'
   const LINE = '지시서 /repo/.orch/specs/spec-a.md 를 끝까지 읽고 수행한다. push 는 허락했다. 못 읽으면 escalation 으로 알린다.'
 
-  test('같은 Task 직접 재시도는 거부하고 wrapper 와 인용은 통과한다', () => {
-    assert.equal(decide(HOOK, 'orca orchestration worker-start --task task_x --retry-of ctx_x'), 'deny')
-    assert.equal(decide(HOOK, 'orca orchestration worker-start --task=task_x --terminal term_x'), 'deny')
-    assert.equal(decide(HOOK, 'orch worker launch --spec /repo/s.md --task task_x --retry-of ctx_x -- --agent codex'), 'pass')
-    assert.equal(decide(HOOK, "echo 'orca orchestration worker-start --task task_x'"), 'pass')
+  test('같은 Task 직접 재시도는 거부하고 wrapper 와 인용은 통과한다', async () => {
+    assert.equal(await decide(HOOK, 'orca orchestration worker-start --task task_x --retry-of ctx_x'), 'deny')
+    assert.equal(await decide(HOOK, 'orca orchestration worker-start --task=task_x --terminal term_x'), 'deny')
+    assert.equal(await decide(HOOK, 'orch worker launch --spec /repo/s.md --task task_x --retry-of ctx_x -- --agent codex'), 'pass')
+    assert.equal(await decide(HOOK, "echo 'orca orchestration worker-start --task task_x'"), 'pass')
   })
 
-  test('인용된 명령·task 옵션도 검사하고 echo 의 명령 설명은 통과한다', () => {
+  test('인용된 명령·task 옵션도 검사하고 echo 의 명령 설명은 통과한다', async () => {
     for (const command of [
       'orca orchestration "worker-start" "--task" task_x',
       '"orca" orchestration worker-start "--task=task_x"',
       'command orca orchestration worker-start --task task_x',
       'env A=x orca orchestration worker-start --task task_x',
     ])
-      assert.equal(decide(HOOK, command), 'deny', command)
-    assert.equal(decide(HOOK, 'echo orca orchestration worker-start --task task_x'), 'pass')
-    const reason = verdict(HOOK, 'orca orchestration worker-start --task task_x').reason
+      assert.equal(await decide(HOOK, command), 'deny', command)
+    assert.equal(await decide(HOOK, 'echo orca orchestration worker-start --task task_x'), 'pass')
+    const reason = (await verdict(HOOK, 'orca orchestration worker-start --task task_x')).reason
     assert.match(reason, /ready/)
     assert.match(reason, /failed.*blocked/)
   })
 
-  test('전역 옵션과 셸 제어문으로 감싼 직접 재시도도 거부한다', () => {
+  test('전역 옵션과 셸 제어문으로 감싼 직접 재시도도 거부한다', async () => {
     for (const command of [
       'orca --json orchestration worker-start --task t',
       '( orca orchestration worker-start --task t )',
@@ -893,28 +945,28 @@ describe('require-spec-line', () => {
       'time orca orchestration worker-start --task t',
       'time -p command orca --full --json orchestration worker-start --task=t',
     ])
-      assert.equal(decide(HOOK, command), 'deny', command)
-    assert.equal(decide(HOOK, 'echo time orca --json orchestration worker-start --task t'), 'pass')
+      assert.equal(await decide(HOOK, command), 'deny', command)
+    assert.equal(await decide(HOOK, 'echo time orca --json orchestration worker-start --task t'), 'pass')
   })
 
-  test('글자 그대로 넣은 지시 본문은 거부한다', () => {
+  test('글자 그대로 넣은 지시 본문은 거부한다', async () => {
     for (const command of [
       'orca orchestration worker-start --spec "a.ts 를 고치고 PR 을 연다"',
       'orca orchestration worker-start --spec /repo/.orch/specs/spec-a.md',
       "orca orchestration worker-start --spec '지시서 /repo/spec-a.md 를 읽는다'",
     ]) {
-      assert.equal(decide(HOOK, command), 'deny', command)
+      assert.equal(await decide(HOOK, command), 'deny', command)
     }
   })
 
-  test('거부 이유는 orch spec line 으로 만드는 꼴을 안내한다', () => {
-    const v = verdict(HOOK, 'orca orchestration worker-start --spec "본문"')
+  test('거부 이유는 orch spec line 으로 만드는 꼴을 안내한다', async () => {
+    const v = await verdict(HOOK, 'orca orchestration worker-start --spec "본문"')
     assert.equal(v.decision, 'deny')
     assert.ok(v.reason.includes('"$(orch spec line "$SPEC" --require-permission)"'), v.reason)
     assert.doesNotMatch(v.reason, /\.py\b/)
   })
 
-  test('spec-line 꼴과 실행해야 알 수 있는 값은 통과한다', () => {
+  test('spec-line 꼴과 실행해야 알 수 있는 값은 통과한다', async () => {
     for (const command of [
       `orca orchestration worker-start --spec "${LINE}"`,
       `orca orchestration worker-start --spec='${LINE}'`,
@@ -928,13 +980,13 @@ describe('require-spec-line', () => {
       "git commit -F - <<'EOF'\norchestration worker-start --spec 값을 검사한다\nEOF",
       "rg -n 'orchestration worker-start' skills/orch/ | grep -- '--spec x'",
     ]) {
-      assert.equal(decide(HOOK, command), 'pass', command)
+      assert.equal(await decide(HOOK, command), 'pass', command)
     }
   })
 })
 
 describe('hooks.json', () => {
-  test('모든 hook 을 node 로 부르고 timeout 은 10초다', () => {
+  test('모든 hook 을 node 로 부르고 timeout 은 10초다', async () => {
     const config = JSON.parse(readFileSync(join(HOOKS, 'hooks.json'), 'utf8'))
     // PreToolUse 와 UserPromptSubmit 을 함께 본다
     const hooks: { command: string; timeout: number }[] = Object.values(config.hooks as Record<string, { hooks: unknown[] }[]>)
