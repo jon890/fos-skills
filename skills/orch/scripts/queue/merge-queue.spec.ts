@@ -1766,7 +1766,7 @@ describe('CI 조회', () => {
     for (const name of readdirSync(dir).sort()) {
       const path = join(dir, name)
       if (statSync(path).isDirectory()) found.push(...scripts(path))
-      else if (['.py', '.sh', '.ts'].includes(extname(name))) found.push(path)
+      else if (['.py', '.sh', '.ts'].includes(extname(name)) && !name.endsWith('.spec.ts')) found.push(path)
     }
     return found
   }

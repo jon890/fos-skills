@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const root = fileURLToPath(new URL('../../..', import.meta.url))
+const root = fileURLToPath(new URL('../../../..', import.meta.url))
 const entry = join(root, 'skills/orch/bin/orch.ts')
 let dir: string, repo: string, file: string, env: NodeJS.ProcessEnv
 beforeEach(() => {

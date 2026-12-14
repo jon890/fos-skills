@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { machineProblems } from '../../core/machine-config.ts'
 import { distributeSettings, loadMachineConfig, unattended, workerMax } from './machine-config.ts'
 
-const root = fileURLToPath(new URL('../../..', import.meta.url))
+const root = fileURLToPath(new URL('../../../../..', import.meta.url))
 const entry = join(root, 'skills/orch/bin/orch.ts')
 let dir: string, repo: string, file: string, env: NodeJS.ProcessEnv
 beforeEach(() => {

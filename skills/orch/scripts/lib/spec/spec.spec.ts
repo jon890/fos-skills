@@ -269,7 +269,7 @@ describe('deleteSpecs', () => {
     const bad: string[] = []
     for (const file of readdirSync(scripts, { recursive: true })) {
       const path = join(scripts, String(file))
-      if (!path.endsWith('.ts')) continue
+      if (!path.endsWith('.ts') || path.endsWith('.spec.ts')) continue
       const source = readFileSync(path, 'utf8')
       if (/mode:\s*['"]delete['"]/.test(source)) bad.push(`${path}: mode delete`)
       for (const call of source.matchAll(/deleteSpecs\(\{[\s\S]*?\}\)/g)) {
