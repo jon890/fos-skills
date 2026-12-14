@@ -1,0 +1,1 @@
+- 머지 큐가 base 최신화가 필요한지 판정할 때 overlap_units 를 node 프로세스로 띄우지 않고 같은 프로세스의 함수로 부른다. 판정 줄, 종료 코드, `orch queue overlap` 명령은 그대로다.

@@ -1,7 +1,7 @@
 // merge_queue.ts 를 GitHub 포트의 메모리 모델과 가짜 git 으로 본다(tests/fixtures/merge-queue-run.ts). orca 와 GitHub 에는 닿지 않는다.
 // 포트 호출은 FAKE_LOG 에 `<메서드> <인자>` 줄로 남는다. 실제 프로세스로 띄우는 진입점 사례만 가짜 gh 실행 파일을 쓴다(PR4 가 바꾼다).
 // 겹침 판정과 합친 사본 검사는 진짜 git 저장소가 필요해 merge-queue-overlap.spec.ts 가 본다.
-// 판정 명령(OVERLAP_UNITS)과 정리 명령(CLEANUP_SWEEP)의 가짜는 `.py` 라 확장자대로 python3 로 돈다.
+// 정리 명령(CLEANUP_SWEEP)의 가짜는 `.py` 라 확장자대로 python3 로 돈다. 겹침 판정은 진짜 함수가 가짜 git 의 diff 목록으로 한다.
 
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -894,43 +894,24 @@ describe('merge_queue --require-up-to-date', { skip: !HAS_TOOLS && 'jq 와 bash 
   })
 })
 
-// 판정 명령 대신 받은 인자를 적고 정해 둔 판정을 내는 가짜. 실제 판정은 overlap-units.spec.ts 가 본다.
-// then 은 두 번째 호출부터 차례로 낼 [판정, 종료 코드] 이고 다 쓰면 마지막 것을 되풀이한다.
-// moveBase 이면 판정하는 사이 원격 base 가 움직인 것으로 본다.
-function fakeOverlapUnits(c: Ctx, verdict: string, code: number, then: [string, number][] = [], moveBase = false): void {
-  const script = join(c.tmp, 'overlap_units.py')
-  const args = JSON.stringify(join(c.tmp, 'judge-args.txt'))
-  const verdicts: [string, number][] = [[verdict, code], ...then]
-  writeFileSync(
-    script,
-    'import json, sys\n' +
-      `open(${args}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n` +
-      `calls = len(open(${args}).read().splitlines())\n` +
-      `verdict, code = ${JSON.stringify(verdicts)}[min(calls, ${verdicts.length}) - 1]\n` +
-      `if ${moveBase ? 'True' : 'False'}:\n` +
-      `    d = json.load(open(${JSON.stringify(c.stateFile)}))\n` +
-      "    d['_base_head'] = f'base{calls}'\n" +
-      `    json.dump(d, open(${JSON.stringify(c.stateFile)}, 'w'))\n` +
-      'print(verdict, file=sys.stderr if code == 2 else sys.stdout)\nsys.exit(code)\n',
-  )
-  c.env.OVERLAP_UNITS = script
-}
+// 겹침 판정은 진짜 함수(overlap_units.ts 의 overlapVerdict)가 가짜 git 의 diff 목록(_diff_files)으로 한다. 판정 규칙은 overlap-units.spec.ts 가 본다.
+// 목록을 주지 않은 diff 는 빈 목록이라 base 쪽 변경이 없어 「바로 머지」 다.
+// OVERLAPS 는 PR(HEAD abc)과 base 가 모두 api 단위를 바꿔 「갱신 필요(단위 겹침: api)」 다.
+// 갱신한 HEAD(new)는 목록이 없어 바꾼 파일이 없는 것으로 보고, 다시 판정하면 「바로 머지」 다.
+const OVERLAPS = { _diff_files: { abc: ['modules/api/A.java'], 'origin/main': ['modules/api/B.java'] } }
+// base 가 moved 로 움직인 뒤에만 겹친다
+const OVERLAPS_AFTER_MOVE = { _diff_files: { abc: ['modules/api/A.java'], 'origin/main@moved': ['modules/api/B.java'] } }
 
-function judgeArgs(c: Ctx): string {
-  const file = join(c.tmp, 'judge-args.txt')
-  return existsSync(file) ? readFileSync(file, 'utf8') : ''
-}
-
-function judgedCount(c: Ctx): number {
-  return judgeArgs(c).split('\n').filter((line) => line).length
+// 판정할 때마다 `<PR> 판정: ` 한 줄을 찍는다
+function judgedCount(r: Done, n = '1'): number {
+  return count(r.stdout, `${n} 판정: `)
 }
 
 const UP_TO_DATE_OVERLAP = ['--required', 'backend', '--require-up-to-date', '--up-to-date-when', 'overlap']
 
-function overlapQueue(c: Ctx, verdict: string, code: number, extra: string[] = [], behind = 2): Promise<Done> {
-  fakeOverlapUnits(c, verdict, code)
+function overlapQueue(c: Ctx, judged: Json, extra: string[] = [], behind = 2): Promise<Done> {
   const p = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
-  return c.runQueue({ '1': p, _behind: behind }, [...UP_TO_DATE_OVERLAP, ...extra, '1'])
+  return c.runQueue({ '1': p, _behind: behind, ...judged }, [...UP_TO_DATE_OVERLAP, ...extra, '1'])
 }
 
 describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
@@ -938,11 +919,10 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
 
   test('차례 PR 이 갱신 뒤 체크를 기다리는 동안 준비된 뒤 PR 을 먼저 머지하고 돌아온다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '갱신 필요(단위 겹침: api)', 1)
     const first = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
     // 갱신 뒤 가짜 원격 HEAD 가 new 가 되므로 뒤 PR 의 HEAD 도 new 로 둔다
     const second = pr({ headRefName: 'b', headRefOid: 'new', statusCheckRollup: settled() })
-    const r = await c.runQueue({ '1': first, '2': second, _behind: 2 }, [...UP_TO_DATE_OVERLAP, '1', '2'])
+    const r = await c.runQueue({ '1': first, '2': second, _behind: 2, ...OVERLAPS }, [...UP_TO_DATE_OVERLAP, '1', '2'])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 이 update-branch 뒤 체크를 기다리는 동안 겹치지 않고 준비된 뒤 PR 을 먼저 머지한다')
     has(r.stdout, '2 차례 PR 1 보다 먼저 머지했다')
@@ -955,7 +935,6 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
 
   test('앞지를 PR 에 리뷰 대기가 필요하면 앞 PR 을 먼저 머지한다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '갱신 필요(단위 겹침: api)', 1)
     mkdirSync(join(c.tmp, '.orch'), { recursive: true })
     writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))
     const head = 'a'.repeat(40)
@@ -964,7 +943,7 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     const running = { author: BOT, state: 'PENDING', body: '', commit: { oid: head } }
     const second = pr({ headRefName: 'b', headRefOid: head, statusCheckRollup: settled(),
       bot_review: { reviews: [running], appear: { left: 5, set: { reviews: [], comments: [receipt(head)] } } } })
-    const result = await c.runQueue({ '1': first, '2': second, _behind: 2 }, [...UP_TO_DATE_OVERLAP, '--no-sweep', '1', '2'])
+    const result = await c.runQueue({ '1': first, '2': second, _behind: 2, ...OVERLAPS }, [...UP_TO_DATE_OVERLAP, '--no-sweep', '1', '2'])
     assert.equal(result.code, 0, both(result))
     has(result.stdout, '2 앞지르지 않는다: 봇 리뷰 결과를 기다린다')
     const log = c.log()
@@ -973,7 +952,6 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
 
   test('옛 경로의 단위와 겹치는 뒤 PR 은 앞지르지 않는다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '갱신 필요(단위 겹침: api)', 1)
     const first = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
     const second = pr({ headRefName: 'b', headRefOid: 'new', statusCheckRollup: settled() })
     const r = await c.runQueue(
@@ -981,7 +959,8 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
         '1': first,
         '2': second,
         _behind: 2,
-        _diff_sequence: [['modules/api/A.java', 'modules/web/A.java'], ['modules/api/B.java']],
+        // 차례대로 PR 1 판정의 PR 쪽과 base 쪽, 미룬 PR 1 의 파일, 앞지르려는 PR 2 의 파일
+        _diff_sequence: [['modules/api/A.java'], ['modules/api/B.java'], ['modules/api/A.java', 'modules/web/A.java'], ['modules/api/B.java']],
       },
       [...UP_TO_DATE_OVERLAP, '1', '2'],
     )
@@ -995,11 +974,10 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
 
   test('뒤 PR 의 체크가 막 끝났거나 묶음에 들었으면 앞지르지 않고 제 차례에 머지한다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '갱신 필요(단위 겹침: api)', 1)
     const first = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
     const fresh = pr({ headRefName: 'b', headRefOid: 'new', statusCheckRollup: [{ ...check('backend'), completedAt: new Date().toISOString() }] })
     const chained = pr({ headRefName: 'c', headRefOid: 'new', statusCheckRollup: settled() })
-    const r = await c.runQueue({ '1': first, '2': fresh, '3': chained, _behind: 2 }, [...UP_TO_DATE_OVERLAP, '--chain', '1,3', '1', '2', '3'])
+    const r = await c.runQueue({ '1': first, '2': fresh, '3': chained, _behind: 2, ...OVERLAPS }, [...UP_TO_DATE_OVERLAP, '--chain', '1,3', '1', '2', '3'])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '2 앞지르지 않는다: 체크가 끝난 지 60초가 지나지 않았다')
     lacks(r.stdout, '3 앞지르지 않는다')
@@ -1009,10 +987,9 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
 
   test('--stop-on-hold 면 앞지르지 않는다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '갱신 필요(단위 겹침: api)', 1)
     const first = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
     const second = pr({ headRefName: 'b', headRefOid: 'new', statusCheckRollup: settled() })
-    const r = await c.runQueue({ '1': first, '2': second, _behind: 2 }, [...UP_TO_DATE_OVERLAP, '--stop-on-hold', '1', '2'])
+    const r = await c.runQueue({ '1': first, '2': second, _behind: 2, ...OVERLAPS }, [...UP_TO_DATE_OVERLAP, '--stop-on-hold', '1', '2'])
     assert.equal(r.code, 0, both(r))
     lacks(r.stdout, '앞지르')
     const log = c.log()
@@ -1027,40 +1004,38 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     }
   })
 
-  test('단위가 겹치지 않으면 갱신 없이 머지하고 판정 명령에 옵션을 = 로 붙여 넘긴다', async (t) => {
+  test('판정에 큐의 옵션이 그대로 간다', async (t) => {
     const c = setup(t)
-    const r = await overlapQueue(c, '바로 머지', 0, [
-      '--shared-paths',
-      '^modules/common/',
-      '--unit-prefix',
-      'apps/',
-      '--docs-glob',
-      'docs/*,*.md',
-      '--unit-group',
-      'web,bff',
-      '--unit-group',
-      'a,b',
-    ])
-    assert.equal(r.code, 0, both(r))
-    has(r.stdout, '1 판정: 바로 머지')
-    lacks(c.log(), 'pulls.updateBranch')
-    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"abc"}')
-    assert.equal(
-      judgeArgs(c),
-      '--base origin/main --head abc --shared-paths=^modules/common/ --unit-prefix=apps/ --docs-glob=docs/*,*.md --unit-group=web,bff --unit-group=a,b\n',
-    )
+    const options = ['--shared-paths', '^libs/common/', '--unit-prefix', 'apps/', '--docs-glob', 'docs/*,*.md', '--unit-group', 'web,bff', '--unit-group', 'a,b']
+    // 기본 접두(modules/)로는 겹치지 않는다. apps/ 접두와 web,bff 묶음이어야 web 과 bff 가 한 단위다. 양쪽 문서는 세지 않는다
+    const grouped = await overlapQueue(c, { _diff_files: { abc: ['apps/web/A.ts', 'docs/a.md'], 'origin/main': ['apps/bff/B.ts', 'docs/a.md'] } }, options)
+    assert.equal(grouped.code, 0, both(grouped))
+    has(grouped.stdout, '1 판정: 갱신 필요(단위 겹침: web+bff)')
+    const shared = setup(t)
+    const sharedRun = await overlapQueue(shared, { _diff_files: { abc: ['apps/a/A.ts'], 'origin/main': ['libs/common/B.ts'] } }, options)
+    has(sharedRun.stdout, '1 판정: 갱신 필요(공용 경로: libs/common/B.ts)')
+    const apart = setup(t)
+    const apartRun = await overlapQueue(apart, { _diff_files: { abc: ['apps/web/A.ts'], 'origin/main': ['apps/api/B.ts', 'README.md'] } }, options)
+    assert.equal(apartRun.code, 0, both(apartRun))
+    has(apartRun.stdout, '1 판정: 바로 머지')
+    lacks(apart.log(), 'pulls.updateBranch')
+    has(apart.log(), 'pulls.merge 1 {"method":"merge","matchHead":"abc"}')
   })
 
-  test('- 로 시작하는 옵션 값도 판정 명령에 값으로 간다', async (t) => {
+  test('- 로 시작하는 옵션 값도 판정에 값으로 간다', async (t) => {
     const c = setup(t)
-    const r = await overlapQueue(c, '바로 머지', 0, ['--shared-paths', '-lock$', '--docs-glob', '-x/*', '--unit-prefix', '-m/', '--unit-group', '-a,-b'])
+    const r = await overlapQueue(
+      c,
+      { _diff_files: { abc: ['-m/-a/A.ts', '-x/a.md'], 'origin/main': ['-m/-b/B.ts', '-x/a.md'] } },
+      ['--shared-paths', '-lock$', '--docs-glob', '-x/*', '--unit-prefix', '-m/', '--unit-group', '-a,-b'],
+    )
     assert.equal(r.code, 0, both(r))
-    assert.equal(judgeArgs(c), '--base origin/main --head abc --shared-paths=-lock$ --unit-prefix=-m/ --docs-glob=-x/* --unit-group=-a,-b\n')
+    has(r.stdout, '1 판정: 갱신 필요(단위 겹침: -a+-b)')
   })
 
   test('단위가 겹치면 갱신하고 새 HEAD 로 머지한다', async (t) => {
     const c = setup(t)
-    const r = await overlapQueue(c, '갱신 필요(단위 겹침: api)', 1)
+    const r = await overlapQueue(c, OVERLAPS)
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 판정: 갱신 필요(단위 겹침: api)')
     has(c.log(), 'pulls.updateBranch {"slug":"owner/repo","host":"git.example.com"} 1')
@@ -1069,28 +1044,26 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
 
   test('판정하지 못하면 갱신 필요로 다룬다', async (t) => {
     const c = setup(t)
-    const r = await overlapQueue(c, '오류: git diff 실패', 2)
+    const r = await overlapQueue(c, { _diff_fails: 'diff 실패' })
     assert.equal(r.code, 0, both(r))
-    has(r.stdout, '1 판정: 갱신 필요(판정 실패: 오류: git diff 실패)')
+    has(r.stdout, '1 판정: 갱신 필요(판정 실패: 오류: git diff --name-only --no-renames mb abc: diff 실패)')
     has(c.log(), 'pulls.updateBranch {"slug":"owner/repo","host":"git.example.com"} 1')
   })
 
   test('최신인 브랜치는 판정하지 않는다', async (t) => {
     const c = setup(t)
-    const r = await overlapQueue(c, '바로 머지', 0, [], 0)
+    const r = await overlapQueue(c, OVERLAPS, [], 0)
     assert.equal(r.code, 0, both(r))
     lacks(r.stdout, '판정')
-    assert.equal(judgeArgs(c), '')
   })
 
   test('always 는 판정 없이 늘 갱신한다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '바로 머지', 0)
     const p = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
     const r = await c.runQueue({ '1': p, _behind: 2 }, ['--required', 'backend', '--require-up-to-date', '--up-to-date-when', 'always', '1'])
     assert.equal(r.code, 0, both(r))
     has(c.log(), 'pulls.updateBranch {"slug":"owner/repo","host":"git.example.com"} 1')
-    assert.equal(judgeArgs(c), '')
+    lacks(r.stdout, '판정:')
   })
 
   test('옵션 조합을 검사한다', async (t) => {
@@ -1110,7 +1083,6 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
 
   test('바로 머지로 판정한 뒤 머지 직전에 base 가 움직이면 멈추지 않고 다시 판정해 머지한다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '바로 머지', 0)
     hook(c, 'before-merge', stateHook(c, { _base_head: 'moved', _behind: 3 }))
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('backend')] }), _behind: 2 }, [...UP_TO_DATE_OVERLAP, '1'])
     assert.equal(r.code, 0, both(r))
@@ -1122,12 +1094,11 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
 
   test('최신이라 판정 없이 지나갔어도 그 뒤 base 가 움직이면 다시 판정한다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '바로 머지', 0)
     hook(c, 'before-merge', stateHook(c, { _base_head: 'moved', _behind: 3 }))
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('backend')] }), _behind: 0 }, [...UP_TO_DATE_OVERLAP, '1'])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 판정한 뒤 base(main) 가 움직였다. 새로 들어온 변경으로 다시 판정한다')
-    assert.equal(judgedCount(c), 1)
+    assert.equal(judgedCount(r), 1)
     assert.equal(count(r.stdout, '1 판정: 바로 머지'), 1, r.stdout)
     lacks(c.log(), 'pulls.updateBranch')
     has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"abc"}')
@@ -1135,10 +1106,9 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
 
   test('최신이었다가 움직인 base 가 겹치면 그때 갱신한다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '갱신 필요(단위 겹침: api)', 1, [['바로 머지', 0]])
     const p = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
     hook(c, 'before-merge', stateHook(c, { _base_head: 'moved', _behind: 3 }))
-    const r = await c.runQueue({ '1': p, _behind: 0 }, [...UP_TO_DATE_OVERLAP, '1'])
+    const r = await c.runQueue({ '1': p, _behind: 0, ...OVERLAPS_AFTER_MOVE }, [...UP_TO_DATE_OVERLAP, '1'])
     assert.equal(r.code, 0, both(r))
     assert.equal(count(c.log(), 'pulls.updateBranch'), 1, c.log())
     has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
@@ -1146,60 +1116,55 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
 
   test('base 조회가 실패하면 움직인 것으로 읽지 않고 멈춘다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '바로 머지', 0)
     hook(c, 'before-merge', stateHook(c, { _ls_remote_fails: true }))
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('backend')] }), _behind: 2 }, [...UP_TO_DATE_OVERLAP, '1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'STOP 1 base 조회 실패')
     lacks(r.stdout, '다시 판정한다')
-    assert.equal(judgedCount(c), 1)
+    assert.equal(judgedCount(r), 1)
     lacks(c.log(), 'pulls.merge')
   })
 
   test('머지 직전에 움직인 base 가 겹치면 그때 갱신하고 새 HEAD 로 머지한다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '바로 머지', 0, [
-      ['갱신 필요(단위 겹침: api)', 1],
-      ['바로 머지', 0],
-    ])
     const p = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
     hook(c, 'before-merge', stateHook(c, { _base_head: 'moved', _behind: 3 }))
-    const r = await c.runQueue({ '1': p, _behind: 2 }, [...UP_TO_DATE_OVERLAP, '1'])
+    const r = await c.runQueue({ '1': p, _behind: 2, ...OVERLAPS_AFTER_MOVE }, [...UP_TO_DATE_OVERLAP, '1'])
+    has(r.stdout, '1 판정: 바로 머지')
+    has(r.stdout, '1 판정: 갱신 필요(단위 겹침: api)')
     assert.equal(r.code, 0, both(r))
     assert.equal(count(c.log(), 'pulls.updateBranch'), 1, c.log())
     has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
     // 갱신으로 base 를 모두 품으면 더 판정하지 않는다
-    assert.equal(judgedCount(c), 2)
+    assert.equal(judgedCount(r), 2)
   })
 
   test('갱신 뒤 base 가 또 움직여도 새 변경이 겹치지 않으면 다시 갱신하지 않고 머지한다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '갱신 필요(단위 겹침: api)', 1, [['바로 머지', 0]])
     const p = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
-    const r = await c.runQueue({ '1': p, _behind: 2, _behind_after_update: 1 }, [...UP_TO_DATE_OVERLAP, '1'])
+    const r = await c.runQueue({ '1': p, _behind: 2, ...OVERLAPS, _behind_after_update: 1 }, [...UP_TO_DATE_OVERLAP, '1'])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 판정: 갱신 필요(단위 겹침: api)')
     has(r.stdout, '1 판정: 바로 머지')
     assert.ok(r.stdout.indexOf('갱신 필요') < r.stdout.indexOf('1 판정: 바로 머지'), r.stdout)
     assert.equal(count(c.log(), 'pulls.updateBranch'), 1, c.log())
     has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
-    assert.equal(judgedCount(c), 2)
+    assert.equal(judgedCount(r), 2)
   })
 
   test('base 가 계속 움직이면 다시 판정 5번 뒤 멈춘다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '바로 머지', 0, [], true)
-    const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('backend')] }), _behind: 2 }, [...UP_TO_DATE_OVERLAP, '1'])
+    const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('backend')] }), _behind: 2, _diff_moves_base: true }, [...UP_TO_DATE_OVERLAP, '1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'STOP 1 다시 판정을 5번 했는데도 base(main) 가 계속 움직인다')
     // 처음 한 번과 다시 판정 5번
-    assert.equal(judgedCount(c), 6)
+    assert.equal(judgedCount(r), 6)
     lacks(c.log(), 'pulls.merge')
   })
 
   test('한 단위가 두 묶음에 들면 시작할 때 사용법 오류다', async (t) => {
     const c = setup(t)
-    const r = await overlapQueue(c, '바로 머지', 0, ['--unit-group', 'a,b', '--unit-group', 'b,c'])
+    const r = await overlapQueue(c, {}, ['--unit-group', 'a,b', '--unit-group', 'b,c'])
     assert.equal(r.code, 2, both(r))
     has(r.stderr, '--unit-group')
     has(r.stderr, '묶음 둘에 들어 있다')
@@ -1208,7 +1173,7 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
 
   test('--docs-glob 은 --up-to-date-when overlap 과만 함께 써도 된다', async (t) => {
     const c = setup(t)
-    const r = await overlapQueue(c, '바로 머지', 0, ['--docs-glob', '*.md'])
+    const r = await overlapQueue(c, {}, ['--docs-glob', '*.md'])
     assert.equal(r.code, 0, both(r))
   })
 })
@@ -1852,7 +1817,6 @@ describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOL
     const variants: string[][] = [[], ['--continue-on-hold'], ['--stop-on-hold'], ['--required', 'backend', '--require-up-to-date'], [...UP_TO_DATE_OVERLAP]]
     for (const extra of variants) {
       const c = setup(t)
-      if (extra.includes('overlap')) fakeOverlapUnits(c, '바로 머지', 0)
       const calls = updateHook(c, [11, 0])
       const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] }), _behind: 0 }, [...extra, '1'])
       const detail = `${extra.join(' ')}\n${both(r)}\n${c.log()}`
@@ -1951,12 +1915,11 @@ describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOL
 
   test('앞지르기 시도에서 요청을 받은 PR 은 앞지르지 않고 제 차례에 다시 본다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '갱신 필요(단위 겹침: api)', 1)
     const calls = updateHook(c, [11, 0], { only: 2, behind: false })
     const settled = [{ ...check('backend'), completedAt: new Date(Date.now() - 5 * 60_000).toISOString() }]
     const first = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
     const second = pr({ headRefName: 'b', headRefOid: 'new', statusCheckRollup: settled })
-    const r = await c.runQueue({ '1': first, '2': second, _behind: 2 }, [...UP_TO_DATE_OVERLAP, '1', '2'])
+    const r = await c.runQueue({ '1': first, '2': second, _behind: 2, ...OVERLAPS }, [...UP_TO_DATE_OVERLAP, '1', '2'])
     assert.equal(r.code, 0, `${both(r)}\n${c.log()}`)
     has(r.stdout, '2 앞지르지 않는다: 훅이 base 합치기를 요청했다')
     const log = c.log()
@@ -1968,7 +1931,6 @@ describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOL
 
   test('앞지르기를 허용한 차례에서 요청으로 합치면 미루지 않고 그 자리에서 체크를 기다린다', async (t) => {
     const c = setup(t)
-    fakeOverlapUnits(c, '바로 머지', 0)
     updateHook(c, [11, 0], { only: 1 })
     const settled = [{ ...check('backend'), completedAt: new Date(Date.now() - 5 * 60_000).toISOString() }]
     const first = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })

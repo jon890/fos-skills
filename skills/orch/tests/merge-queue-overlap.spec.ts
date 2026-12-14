@@ -1,5 +1,5 @@
 // merge_queue.ts 의 겹침 판정과 합친 사본 검사를 진짜 git 저장소(bare origin 과 clone)로 본다. gh 만 가짜다
-// (tests/fixtures/merge-queue-fakes.ts). 판정 명령은 기본 경로의 진짜 overlap_units.ts 다.
+// (tests/fixtures/merge-queue-fakes.ts). 판정은 진짜 overlap_units.ts 의 overlapVerdict 함수다.
 // 임시 폴더는 macOS 에서 /var 링크 아래라 사본 경로의 실경로 처리를 그대로 겪는다.
 
 import assert from 'node:assert/strict'
@@ -81,7 +81,6 @@ function setup(t: TestContext): Ctx {
   delete env.GH
   // 핸들러는 clone 의 .orch/hooks 에 둔다. 바깥 환경의 ORCH_DIR 이 그 위치를 바꾸지 않게 한다
   delete env.ORCH_DIR
-  delete env.OVERLAP_UNITS
   const repo = join(tmp, 'repo')
   const git = (args: string[], cwd = repo): string => {
     const done = spawnSync('git', args, { cwd, env, encoding: 'utf8' })

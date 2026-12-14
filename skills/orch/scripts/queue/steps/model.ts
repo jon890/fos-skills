@@ -1,7 +1,6 @@
 // 큐 실행 상태와 제어 오류. 단계 사이에서 같은 정의를 쓴다.
 
 import type { DeclinedBotDecision, Reason } from '../../core/merge-readiness.ts'
-import { scriptPath } from '../../lib/commands.ts'
 import type { ConfigError } from '../../lib/config.ts'
 
 // 첫 판정 뒤에 base 가 움직여 다시 판정하는 횟수의 상한. 넘으면 멈춘다
@@ -154,7 +153,6 @@ export type Pr = {
 
 export class StepState {
   o: Options
-  overlapUnits: string
   sweepBase = ''
   // [번호, code|docs]. after-queue 입력을 만들 때 읽는다
   merged: [string, 'code' | 'docs'][] = []
@@ -214,7 +212,6 @@ export class StepState {
 
   constructor(opts: Options) {
     this.o = opts
-    this.overlapUnits = process.env.OVERLAP_UNITS ?? scriptPath('overlap_units')
   }
 
   get p(): Pr {
