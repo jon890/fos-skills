@@ -1,5 +1,6 @@
 // 기존 CLI 의 입력과 결과를 기록한다. --record 는 명시적으로만 기대값을 쓴다.
 // 사례마다 명령의 main 을 테스트 프로세스에서 부른다(golden-inproc.ts). 자식 프로세스를 띄우지 않는다(test-speed 스펙 DECISION20).
+// lib/proc.ts 를 거치지 않는 git(보드 위치 찾기, 비공개 낱말 검사)도 withGitExec 로 함수가 답한다.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,6 +10,7 @@ import { goldenMain, goldenRunner } from './golden-inproc.ts'
 import type { GoldenRule } from './golden-inproc.ts'
 import { withFixedClock } from './fixed-clock.ts'
 import { inProcess } from '../helpers/in-process.ts'
+import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 import { gateCases } from './golden-gate-cases.ts'
 import { queueCases } from './golden-queue-cases.ts'
 import { loopCases } from './golden-loop-cases.ts'
@@ -130,8 +132,8 @@ export async function runGolden(record = false, selected?: string, set: GoldenSe
       Object.assign(given, JSON.parse(expand(JSON.stringify(input.env ?? {}))))
       const env: Record<string, string | undefined> = Object.fromEntries(Object.keys(process.env).map((key) => [key, undefined]))
       Object.assign(env, given)
-      const { runner, trace } = goldenRunner({ rules: JSON.parse(expand(JSON.stringify(input.rules))) as Record<string, GoldenRule[]>, calls: set.calls })
-      const done = await inProcess(() => withFixedClock(() => goldenMain(join(scripts, input.script), input.args.map(expand), runner, trace.ghCalls)), {
+      const { runner, gitExec, trace } = goldenRunner({ rules: JSON.parse(expand(JSON.stringify(input.rules))) as Record<string, GoldenRule[]>, calls: set.calls })
+      const done = await inProcess(() => withGitExec(gitExec, () => withFixedClock(() => goldenMain(join(scripts, input.script), input.args.map(expand), runner, trace.ghCalls))), {
         env,
         cwd: tmp,
         runner: (argv, opts) => runner(argv, opts),

@@ -6,6 +6,7 @@
 // 규칙에 없는 명령은 goldenFallback 이 답한다. 고정 입력 사례가 부르는 꼴만 안다. 모르는 명령은 거절하고 refused 에 남긴다.
 import { basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import type { GitExec } from '../../../../modules/kit/git-exec.ts'
 import { matchRule } from '../../../../modules/testkit/fake-bin.ts'
 import type { FakeRule } from '../../../../modules/testkit/fake-bin.ts'
 import { withGhTrace } from '../../scripts/lib/github/gh.ts'
@@ -73,9 +74,20 @@ function goldenFallback(refused: string[][]): Runner {
   }
 }
 
+// lib/proc.ts 를 거치지 않는 git 실행(modules/kit/git-exec.ts 의 gitExec, lib/private-words.ts)의 응답. 보드 위치 찾기와 비공개 낱말 검사가 부른다.
+// 고정 입력의 저장소는 git 저장소가 아니므로(위 goldenFallback 의 git) rev-parse 는 실제 git 과 같은 실패로 답한다. 다른 git 은 거절하고 refused 에 남긴다
+function goldenGitExec(refused: string[][]): GitExec {
+  return (args) => {
+    if (args[0] === 'rev-parse') return { code: 128, stdout: '', stderr: NOT_REPO }
+    refused.push(['git', ...args])
+    return { code: 127, stdout: '', stderr: `고정 입력 실행은 프로세스를 띄우지 않는다: git ${args.join(' ')}\n` }
+  }
+}
+
 // 명령 스크립트의 main 을 부른다. 환경, 작업 폴더, 출력은 부르는 쪽(in-process.ts 의 inProcess)이 맡는다.
-// 비동기 실행(runAsync, orca 조회 같은 것)도 같은 규칙으로 답하도록 inProcess 의 runner 로 넘길 함수를 함께 만든다
-export function goldenRunner(input: GoldenCall): { runner: (argv: string[], opts: RunOptions) => RunResult; trace: Omit<GoldenTrace, 'code'> } {
+// 비동기 실행(runAsync, orca 조회 같은 것)도 같은 규칙으로 답하도록 inProcess 의 runner 로 넘길 함수를 함께 만든다.
+// gitExec 는 withGitExec 로 끼울 git 실행이다(goldenGitExec)
+export function goldenRunner(input: GoldenCall): { runner: (argv: string[], opts: RunOptions) => RunResult; gitExec: GitExec; trace: Omit<GoldenTrace, 'code'> } {
   const recorded = new Set(input.calls ?? [])
   const trace: Omit<GoldenTrace, 'code'> = { ghCalls: [], calls: Object.fromEntries([...recorded].map((name) => [name, []])), refused: [] }
   const rules = structuredClone(input.rules)
@@ -90,7 +102,7 @@ export function goldenRunner(input: GoldenCall): { runner: (argv: string[], opts
     if (rule.times !== undefined) rule.times -= 1
     return { code: rule.code ?? 0, stdout: rule.stdout ?? '', stderr: rule.stderr ?? '', timedOut: rule.timedOut ?? false }
   }
-  return { runner, trace }
+  return { runner, gitExec: goldenGitExec(trace.refused), trace }
 }
 
 // 함수 옵션(ttlSeconds)은 값으로 남길 수 없어 이름만 남긴다

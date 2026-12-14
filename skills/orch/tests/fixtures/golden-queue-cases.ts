@@ -15,7 +15,7 @@ export function queueCases(): Record<string, Input> {
   return {
     // 머지된 PR 을 읽어 마무리한다
     'finish/merged': {
-      script: 'queue/finish-pr.ts', args: ['1', '--repo', '<TMP>/repo', '--worker-done-timeout', '0', '--merge-timeout', '1', '--poll-interval', '1'],
+      script: 'queue/finish-pr.ts', args: ['1', '--repo', '<TMP>/repo', '--worker-done-timeout', '0', '--merge-timeout', '1', '--poll-interval', '0'],
       files: { 'repo/.git/HEAD': 'ref: refs/heads/main\n' },
       rules: {
         gh: [
