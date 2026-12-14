@@ -1,0 +1,62 @@
+{
+  "name": "issue-edit-body",
+  "source": "synthetic",
+  "method": "issues.editBody",
+  "params": [
+    "octo-owner/fos-skills",
+    7,
+    "새 본문",
+    {
+      "cwd": "<REPO>",
+      "cache": false,
+      "timeoutMs": 2147483647
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "-X",
+        "PATCH",
+        "repos/octo-owner/fos-skills/issues/7",
+        "-f",
+        "body=새 본문"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false,
+        "timeoutMs": 2147483647
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "issues": {
+      "octo-owner/fos-skills#7": {
+        "title": "기능 A",
+        "body": "body",
+        "state": "open",
+        "author": "octo-owner",
+        "comments": [
+          {
+            "id": 101,
+            "login": "octo-owner",
+            "body": "맡음"
+          }
+        ],
+        "assignees": []
+      }
+    },
+    "nextId": 102,
+    "user": "octo-owner"
+  },
+  "expected": {
+    "ok": true,
+    "value": "{}\n"
+  }
+}

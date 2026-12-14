@@ -3,6 +3,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { gh, ghJson } from './gh-call.ts'
+import { NO_LIMIT_MS } from '../proc.ts'
 import type { RunResult } from '../proc.ts'
 import type { CiCheck } from '../../core/checks.ts'
 
@@ -11,6 +12,8 @@ export type Outside = {
   deployRuns(q: { branch: string; workflow: string }, read: { cwd: string; timeoutMs?: number }): RunResult
   // 상주 루프 체크 알림의 base workflow 실패 조회(loop/steps/ci.ts)
   baseWorkflowFailed: typeof baseWorkflowFailed
+  // 이슈를 GitHub Project 에 넣는다(lib/board/issues.ts). 출력은 gh 결과 그대로다
+  projectItemAdd(project: { owner: string; number: string }, url: string, read: { cwd: string }): RunResult
 }
 
 const real: Outside = {
@@ -19,6 +22,7 @@ const real: Outside = {
     ...(read.timeoutMs === undefined ? {} : { timeoutMs: read.timeoutMs }),
   }),
   baseWorkflowFailed,
+  projectItemAdd: (project, url, read) => gh(['project', 'item-add', project.number, '--owner', project.owner, '--url', url, '--format', 'json'], { cwd: read.cwd, cache: false, timeoutMs: NO_LIMIT_MS }),
 }
 const stubs = new AsyncLocalStorage<Partial<Outside>>()
 

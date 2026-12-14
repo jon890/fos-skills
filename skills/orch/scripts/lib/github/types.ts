@@ -56,15 +56,23 @@ export type TitleKey = number | string
 // 작성자 답글 조회의 대상. comments 는 PR 의 일반 댓글, lineComments 는 줄 댓글이다
 export type ReplyKind = 'comments' | 'lineComments'
 export type GhText = { stdout: string; stderr: string }
+// 이슈 댓글. 맡음 판정(lib/distribution/claims.ts)이 읽는 칸이다
+export type IssueComment = { id: number; login: string; body: string }
+// 만든 계정으로 찾은 이슈 한 줄
+export type IssueRow = { url: unknown; body: unknown }
+// 브랜치의 파일. content 는 base64 다(contents API 응답 그대로)
+export type RepoFile = { content?: unknown; sha?: unknown }
 
 export interface GitHub {
   repos: {
     // base 의 저장소 규칙이 정한 필수 체크 이름. detail 이면 출력 끝 줄바꿈만 떼고 읽는다(머지 큐)
     requiredChecks(ref: RepoRef, base: string, opts?: { detail?: boolean }): Got<RequiredChecks>
-    // 로그인한 계정. host 를 주면 그 호스트의 계정이다
-    currentUser(host: string | undefined, read?: { cwd?: string }): Got<string>
+    // 로그인한 계정. host 를 주면 그 호스트의 계정이다. read 의 cache, timeoutMs 는 준 때만 넘긴다(맡음)
+    currentUser(host: string | undefined, read?: { cwd?: string } & Pick<CallRead, 'cache' | 'timeoutMs'>): Got<string>
     // 계정의 저장소 권한(admin, write 같은 것). 응답에 없으면 null 이다
     permission(ref: RepoRef, login: string, read: { cwd: string }): Got<string | null>
+    // 같은 권한을 맡음의 옛 꼴(--hostname 없이 --jq .permission)로 읽는다. 출력 글 그대로다
+    permissionText(slug: string, login: string, read: CallRead): Got<string>
     // 저장소 정보. visibility 와 url 은 repo view, api 는 api repos/<slug> 다
     info(ref: RepoRef | null, shape: RepoInfoShape, read: Read): Got<unknown>
     // base 에서 head 까지 base 가 앞선 커밋 수(compare 의 behind_by). 출력 글 그대로다
@@ -102,6 +110,28 @@ export interface GitHub {
     replyRows(ref: RepoRef, n: number | string, kind: ReplyKind, read: { cwd: string }): Got<string>
     // 열쇠마다 { number, title } 이나 null. 캐시 없이 2.5초 안에 비동기로 읽고, 조회가 실패하면 null 이다(대시보드)
     titlesAsync(ref: RepoRef, keys: readonly TitleKey[], cwd: string): Promise<(Record<string, unknown> | null)[] | null>
+  }
+  // 이슈(이슈 추적 lib/board/issues.ts, 맡음 lib/distribution/claims.ts, 분배 lib/distribution/distribute.ts). slug 는 owner/repo 다.
+  // 옵션은 옛 호출부가 준 값 그대로 넘긴다. 같은 메서드를 다른 옵션으로 부르는 호출부가 있어서다
+  issues: {
+    // api repos/<slug>/issues/<n> 의 JSON. shape 가 title 이면 --jq .title 의 출력 글이다
+    view(slug: string, n: number, read: CallRead, shape?: 'title'): Got<unknown>
+    // 계정이 since 뒤에 만든 이슈(닫힌 것 포함)의 주소와 본문. JSON 이 아닌 줄은 건너뛴다
+    byCreator(slug: string, login: string, since: string, read: CallRead): Got<IssueRow[]>
+    // gh issue create 의 출력 글. 끝 줄이 이슈 주소다
+    create(slug: string, title: string, body: string, read: CallRead): Got<string>
+    editBody(slug: string, n: number, body: string, read: CallRead): Got<string>
+    comments(slug: string, n: number, read: CallRead): Got<IssueComment[]>
+    // 댓글을 달고 --jq .id 의 출력 글을 돌려준다
+    comment(slug: string, n: number, body: string, read: CallRead): Got<string>
+    // 댓글을 고친다. jqId 면 --jq .id 를 붙인다(맡음)
+    editComment(slug: string, id: number, body: string, read: CallRead, jqId?: boolean): Got<string>
+    // 담당자에 login 을 더하거나(add) 뺀다
+    assign(slug: string, n: number, login: string, add: boolean, read: CallRead): Got<string>
+    // gh issue close <주소> --reason <이유>
+    close(url: string, reason: string, read: CallRead): Got<string>
+    // 브랜치의 파일(contents API). 없으면 404 실패다
+    file(slug: string, path: string, branch: string, read: CallRead): Got<RepoFile>
   }
   checks: {
     // HEAD 별 공유 스냅샷. ttl 은 체크가 끝났는지에 따라 정한다(lib/github/gh.ts 의 checkSnapshot)

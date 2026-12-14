@@ -1,0 +1,60 @@
+{
+  "name": "issue-close",
+  "source": "synthetic",
+  "method": "issues.close",
+  "params": [
+    "https://github.com/octo-owner/fos-skills/issues/7",
+    "not planned",
+    {
+      "cwd": "<REPO>",
+      "cache": false,
+      "timeoutMs": 2147483647
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "issue",
+        "close",
+        "https://github.com/octo-owner/fos-skills/issues/7",
+        "--reason",
+        "not planned"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false,
+        "timeoutMs": 2147483647
+      },
+      "result": {
+        "code": 0,
+        "stdout": "",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "issues": {
+      "octo-owner/fos-skills#7": {
+        "title": "기능 A",
+        "body": "body",
+        "state": "open",
+        "author": "octo-owner",
+        "comments": [
+          {
+            "id": 101,
+            "login": "octo-owner",
+            "body": "맡음"
+          }
+        ],
+        "assignees": []
+      }
+    },
+    "nextId": 102,
+    "user": "octo-owner"
+  },
+  "expected": {
+    "ok": true,
+    "value": ""
+  }
+}

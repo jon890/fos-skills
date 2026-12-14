@@ -1,0 +1,46 @@
+{
+  "name": "permission-text-missing",
+  "source": "synthetic",
+  "method": "repos.permissionText",
+  "params": [
+    "octo-owner/fos-skills",
+    "stranger",
+    {
+      "cwd": "<REPO>",
+      "cache": false,
+      "timeoutMs": 30000
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "repos/octo-owner/fos-skills/collaborators/stranger/permission",
+        "--jq",
+        ".permission"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false,
+        "timeoutMs": 30000
+      },
+      "result": {
+        "code": 1,
+        "stdout": "",
+        "stderr": "HTTP 404: Not Found",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {},
+  "expected": {
+    "ok": false,
+    "failure": {
+      "kind": "exit",
+      "code": 1,
+      "stdout": "",
+      "stderr": "HTTP 404: Not Found",
+      "command": "gh api repos/octo-owner/fos-skills/collaborators/stranger/permission --jq .permission"
+    }
+  }
+}

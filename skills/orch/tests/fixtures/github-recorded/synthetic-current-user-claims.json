@@ -1,0 +1,41 @@
+{
+  "name": "current-user-claims",
+  "source": "synthetic",
+  "method": "repos.currentUser",
+  "params": [
+    null,
+    {
+      "cwd": "<REPO>",
+      "cache": false,
+      "timeoutMs": 30000
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "user",
+        "--jq",
+        ".login"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false,
+        "timeoutMs": 30000
+      },
+      "result": {
+        "code": 0,
+        "stdout": "octo-owner\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "user": "octo-owner"
+  },
+  "expected": {
+    "ok": true,
+    "value": "octo-owner"
+  }
+}

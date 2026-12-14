@@ -10,7 +10,7 @@ import { gh, ghBin, parseNames, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit }
 import type { GhOptions, GhResult } from './gh-call.ts'
 import { commentRows } from '../private-words.ts'
 import { NO_LIMIT_MS, runAsync } from '../proc.ts'
-import type { CallRead, CheckSnapshot, GhFailure, GitHub, Got, ListFlag, PrFacts, PrFilesShape, PrListQuery, PrTextKind, PrViewRead, Read, ReplyKind, RepoInfoShape, RepoRef, TitleKey } from './types.ts'
+import type { CallRead, CheckSnapshot, GhFailure, GitHub, Got, IssueComment, IssueRow, ListFlag, RepoFile, PrFacts, PrFilesShape, PrListQuery, PrTextKind, PrViewRead, Read, ReplyKind, RepoInfoShape, RepoRef, TitleKey } from './types.ts'
 import { closedQuery, headsQuery, numbersQuery, parseHeads, parseNumbers, parseTitles, titlesQuery } from './pr-queries.ts'
 import { readReviewPages } from './review-pages.ts'
 import type { ReviewPageRequest } from './review-pages.ts'
@@ -125,10 +125,32 @@ function listArgs(q: PrListQuery): string[] {
 export const ghArgv = {
   requiredChecks: (ref: RepoRef, base: string): Invocation =>
     ({ args: api(ref, `repos/${ref.slug}/rules/branches/${base}`, '--jq', RULES_JQ), opts: { cache: false } }),
-  currentUser: (host: string | undefined, read: { cwd?: string } = {}): Invocation =>
-    ({ args: ['api', 'user', '--jq', '.login'], opts: { host, cwd: read.cwd } }),
+  currentUser: (host: string | undefined, read: { cwd?: string } & Pick<CallRead, 'cache' | 'timeoutMs'> = {}): Invocation =>
+    ({ args: ['api', 'user', '--jq', '.login'], opts: callOpts({ host: host ?? undefined, cwd: read.cwd, cache: read.cache, timeoutMs: read.timeoutMs }) }),
   permission: (ref: RepoRef, login: string, read: { cwd: string }): Invocation =>
     ({ args: api(ref, `repos/${ref.slug}/collaborators/${login}/permission`), opts: { cwd: read.cwd, cache: false } }),
+  permissionText: (slug: string, login: string, read: CallRead): Invocation =>
+    ({ args: ['api', `repos/${slug}/collaborators/${login}/permission`, '--jq', '.permission'], opts: callOpts(read) }),
+  issueView: (slug: string, n: number, read: CallRead, shape?: 'title'): Invocation =>
+    ({ args: ['api', `repos/${slug}/issues/${n}`, ...(shape === 'title' ? ['--jq', '.title'] : [])], opts: callOpts(read) }),
+  issuesByCreator: (slug: string, login: string, since: string, read: CallRead): Invocation =>
+    ({ args: ['api', `repos/${slug}/issues?creator=${encodeURIComponent(login)}&since=${encodeURIComponent(since)}&state=all&per_page=100`, '--paginate', '--jq', '.[] | {html_url, body}'], opts: callOpts(read) }),
+  issueCreate: (slug: string, title: string, body: string, read: CallRead): Invocation =>
+    ({ args: ['issue', 'create', '--repo', slug, '--title', title, '--body', body], opts: callOpts(read) }),
+  issueEditBody: (slug: string, n: number, body: string, read: CallRead): Invocation =>
+    ({ args: ['api', '-X', 'PATCH', `repos/${slug}/issues/${n}`, '-f', `body=${body}`], opts: callOpts(read) }),
+  issueComments: (slug: string, n: number, read: CallRead): Invocation =>
+    ({ args: ['api', `repos/${slug}/issues/${n}/comments`, '--paginate', '--jq', '.[] | {id, login: .user.login, body}'], opts: callOpts(read) }),
+  issueComment: (slug: string, n: number, body: string, read: CallRead): Invocation =>
+    ({ args: ['api', `repos/${slug}/issues/${n}/comments`, '-f', `body=${body}`, '--jq', '.id'], opts: callOpts(read) }),
+  issueEditComment: (slug: string, id: number, body: string, read: CallRead, jqId = false): Invocation =>
+    ({ args: ['api', '-X', 'PATCH', `repos/${slug}/issues/comments/${id}`, '-f', `body=${body}`, ...(jqId ? ['--jq', '.id'] : [])], opts: callOpts(read) }),
+  issueAssign: (slug: string, n: number, login: string, add: boolean, read: CallRead): Invocation =>
+    ({ args: ['api', '-X', add ? 'POST' : 'DELETE', `repos/${slug}/issues/${n}/assignees`, '-f', `assignees[]=${login}`, '--jq', '.number'], opts: callOpts(read) }),
+  issueClose: (url: string, reason: string, read: CallRead): Invocation =>
+    ({ args: ['issue', 'close', url, '--reason', reason], opts: callOpts(read) }),
+  repoFile: (slug: string, path: string, branch: string, read: CallRead): Invocation =>
+    ({ args: ['api', `repos/${slug}/contents/${path}?ref=${encodeURIComponent(branch)}`], opts: callOpts(read) }),
   info: (ref: RepoRef | null, shape: RepoInfoShape, read: Read): Invocation => {
     if (shape === 'api') return { args: ['api', `repos/${ref?.slug ?? ''}`], opts: readOpts(read) }
     return { args: ['repo', 'view', '--json', shape], opts: readOpts(read) }
@@ -260,6 +282,13 @@ function got<T>(value: Got<T> & { result?: GhResult }): Got<T> {
 
 const json = (stdout: string): unknown => JSON.parse(stdout)
 const raw = (stdout: string): string => stdout
+// 한 줄에 JSON 하나씩인 출력. JSON 이 아닌 줄은 건너뛴다(옛 호출부와 같다)
+function jsonLines<T>(map: (row: Record<string, unknown>) => T): (stdout: string) => T[] {
+  return (stdout) => stdout.split('\n').flatMap((line) => {
+    if (!line.trim()) return []
+    try { return [map(JSON.parse(line) as Record<string, unknown>)] } catch { return [] }
+  })
+}
 const lineEnd = (text: string): string => text.endsWith('\n') ? text.slice(0, -1) : text
 
 // pr view --jq 의 옛 꼴 출력을 PR 사실로 읽는다. renderShape(port.ts)가 거꾸로 글을 만든다
@@ -295,6 +324,9 @@ export const ghPort: GitHub = {
         const data = JSON.parse(stdout) as { permission?: unknown } | null
         return typeof data?.permission === 'string' ? data.permission : null
       }))
+    },
+    permissionText(slug, login, readOpt) {
+      return got(read(ghArgv.permissionText(slug, login, readOpt), raw))
     },
     info(ref, shape, readOpt) {
       return got(read(ghArgv.info(ref, shape, readOpt), json))
@@ -381,6 +413,39 @@ export const ghPort: GitHub = {
     async titlesAsync(ref, keys, cwd) {
       const data = await ghJsonAsync(cwd, ghArgv.titlesAsync(ref, keys))
       return data === null ? null : parseTitles(data, keys)
+    },
+  },
+  issues: {
+    view(slug, n, readOpt, shape) {
+      return got(read(ghArgv.issueView(slug, n, readOpt, shape), shape === 'title' ? raw : json))
+    },
+    byCreator(slug, login, since, readOpt) {
+      return got(read(ghArgv.issuesByCreator(slug, login, since, readOpt), jsonLines<IssueRow>((row) => ({ url: row.html_url, body: row.body }))))
+    },
+    create(slug, title, body, readOpt) {
+      return got(read(ghArgv.issueCreate(slug, title, body, readOpt), raw))
+    },
+    editBody(slug, n, body, readOpt) {
+      return got(read(ghArgv.issueEditBody(slug, n, body, readOpt), raw))
+    },
+    // 옛 호출부는 줄마다 JSON.parse 했다. 꼴이 틀린 줄은 해석 실패다
+    comments(slug, n, readOpt) {
+      return got(read(ghArgv.issueComments(slug, n, readOpt), (stdout) => stdout.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line) as IssueComment)))
+    },
+    comment(slug, n, body, readOpt) {
+      return got(read(ghArgv.issueComment(slug, n, body, readOpt), raw))
+    },
+    editComment(slug, id, body, readOpt, jqId) {
+      return got(read(ghArgv.issueEditComment(slug, id, body, readOpt, jqId), raw))
+    },
+    assign(slug, n, login, add, readOpt) {
+      return got(read(ghArgv.issueAssign(slug, n, login, add, readOpt), raw))
+    },
+    close(url, reason, readOpt) {
+      return got(read(ghArgv.issueClose(url, reason, readOpt), raw))
+    },
+    file(slug, path, branch, readOpt) {
+      return got(read(ghArgv.repoFile(slug, path, branch, readOpt), (stdout) => JSON.parse(stdout) as RepoFile))
     },
   },
   checks: {

@@ -1,0 +1,44 @@
+{
+  "name": "repo-file",
+  "source": "synthetic",
+  "method": "issues.file",
+  "params": [
+    "octo-owner/fos-skills",
+    "docs/features/a/spec.md",
+    "main",
+    {
+      "cwd": "<REPO>",
+      "cache": false
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "repos/octo-owner/fos-skills/contents/docs/features/a/spec.md?ref=main"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"content\":\"IyDquLDriqUgQQo=\",\"sha\":\"d5b4fe11aea9d4e1d53cf965c7dfd355f1297d83\"}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "contents": {
+      "octo-owner/fos-skills:main:docs/features/a/spec.md": "# 기능 A\n"
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "content": "IyDquLDriqUgQQo=",
+      "sha": "d5b4fe11aea9d4e1d53cf965c7dfd355f1297d83"
+    }
+  }
+}

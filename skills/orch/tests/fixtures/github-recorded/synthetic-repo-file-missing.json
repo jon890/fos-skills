@@ -1,0 +1,43 @@
+{
+  "name": "repo-file-missing",
+  "source": "synthetic",
+  "method": "issues.file",
+  "params": [
+    "octo-owner/fos-skills",
+    "docs/features/b/spec.md",
+    "main",
+    {
+      "cwd": "<REPO>",
+      "cache": false
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "repos/octo-owner/fos-skills/contents/docs/features/b/spec.md?ref=main"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false
+      },
+      "result": {
+        "code": 1,
+        "stdout": "",
+        "stderr": "HTTP 404: Not Found",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {},
+  "expected": {
+    "ok": false,
+    "failure": {
+      "kind": "exit",
+      "code": 1,
+      "stdout": "",
+      "stderr": "HTTP 404: Not Found",
+      "command": "gh api repos/octo-owner/fos-skills/contents/docs/features/b/spec.md?ref=main"
+    }
+  }
+}
