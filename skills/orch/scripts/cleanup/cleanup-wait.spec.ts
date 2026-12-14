@@ -1,17 +1,11 @@
 // cleanup-sweep.ts 의 대기 간격과 짧은 대기를 실제로 쉬거나 프로세스를 띄우지 않고 본다.
-// 프로세스 조회, 쉬기, 신호 보내기는 Host 대역으로 바꾼다. 인자 검사는 명령을 띄워 가짜 orca 를 부르지 않는지 본다.
+// 프로세스 조회, 쉬기, 신호 보내기는 Host 대역으로 바꾼다. 인자 검사는 main 을 같은 프로세스에서 불러 외부 명령을 부르지 않는지 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { stopHolders, waitFree } from './cleanup-sweep.ts'
+import { describe, test } from 'node:test'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { main, stopHolders, waitFree } from './cleanup-sweep.ts'
 import type { Host } from './cleanup-sweep.ts'
-
-const SCRIPT = fileURLToPath(new URL('./cleanup-sweep.ts', import.meta.url))
 
 // holders 의 답을 차례로 내고, 다 쓰면 마지막 답을 되풀이한다. 부른 횟수와 쉰 시간, 보낸 신호를 기록한다
 function fakeHost(holders: string[][]) {
@@ -80,12 +74,6 @@ describe('stopHolders', () => {
 })
 
 describe('대기 인자 검사', () => {
-  let tmp: string
-  beforeEach(() => {
-    tmp = mkdtempSync(join(tmpdir(), 'cleanup-wait-'))
-  })
-  afterEach(() => rmSync(tmp, { recursive: true, force: true }))
-
   const cases: [string, string][] = [
     ['--wait', '-1'],
     ['--wait', 'nan'],
@@ -96,17 +84,10 @@ describe('대기 인자 검사', () => {
     ['--poll-interval', 'inf'],
   ]
   for (const [flag, value] of cases) {
-    test(`${flag} ${value} 는 외부 명령을 부르기 전에 사용법 오류다`, () => {
-      const log = join(tmp, 'orca.log')
-      const orca = join(tmp, 'orca')
-      writeFileSync(orca, `#!/bin/sh\necho "$@" >> ${JSON.stringify(log)}\n`)
-      chmodSync(orca, 0o755)
-      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', '/unused', flag, value], {
-        env: { ...process.env, ORCA: orca },
-        encoding: 'utf8',
-      })
-      assert.equal(done.status, 2, done.stdout + done.stderr)
-      assert.equal(existsSync(log), false, 'orca 를 불렀다')
+    test(`${flag} ${value} 는 외부 명령을 부르기 전에 사용법 오류다`, async () => {
+      const done = await inProcess(() => main(['--repo', '/unused', flag, value]), { env: { ORCA: '/unused/orca' } })
+      assert.equal(done.code, 2, done.stdout + done.stderr)
+      assert.deepEqual(done.spawned, [], 'orca 같은 외부 명령을 불렀다')
     })
   }
 })
