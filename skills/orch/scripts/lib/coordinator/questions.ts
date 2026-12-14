@@ -36,7 +36,7 @@
 
 import { objectOr } from '../../core/json.ts'
 import { isDecisionAck, isUserDecision } from '../../core/decisions.ts'
-import { approvalOf, closeHint, isQuestionCandidate, isRemoteQuestion, settledApprovals, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../../core/questions.ts'
+import { approvalOf, closedNotice, closeHint, isDeliveryNotice, isQuestionCandidate, isRemoteQuestion, settledApprovals, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../../core/questions.ts'
 import { limitResetsAt, stopDispatch, stopReason } from '../../core/stop-reports.ts'
 import { limitedDispatches } from '../worker/worker-limited.ts'
 import type { Message, Notice } from '../../core/questions.ts'
@@ -189,6 +189,13 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
       !sharedClosedReason(run, String(m.id), refreshClosed)
     )
       candidates.set(m.id, m)
+  }
+  // 끝났거나 해제된 dispatch 의 전달 실패 알림(core/questions.ts 의 isDeliveryNotice)은 답할 질문이 아니다.
+  // 그런 알림이 남을 때만 worker 목록을 한 번 읽는다. 읽지 못하면 알림을 남긴다
+  if ([...candidates.values()].some(isDeliveryNotice)) {
+    lookup.rows ??= workerRows(run)
+    const rows = lookup.rows.ok ? lookup.rows.rows : []
+    for (const [id, message] of candidates) if (closedNotice(message, rows)) candidates.delete(id)
   }
   // Task 종료가 dispatch 상태보다 먼저 반영될 수 있다. 남은 질문에 Task 가 있을 때만 Run 의 목록을 한 번 읽는다.
   if ([...candidates.values()].some((m) => context(m)[0])) {

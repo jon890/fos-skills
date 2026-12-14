@@ -1,6 +1,9 @@
 import { context, isoTime, readyOf } from './completion.ts'
 import { recipientOf, senderOf, threadOf } from './message-fields.ts'
 import { isQuietStop } from './stop-reports.ts'
+import { objectOr } from './json.ts'
+import { dispatchReleased } from './lost-workers.ts'
+import { LIVE_DISPATCH } from './workers.ts'
 
 export const KINDS = new Set(['question', 'escalation'])
 
@@ -10,6 +13,29 @@ export type Message = Record<string, unknown>
 // `준비됨 #<PR>, head <SHA>` 줄이 든 question 은 worker report 의 준비 보고다. 답할 질문이 아니라 머지 근거라 뺀다.
 export function isQuestionCandidate(message: Message): boolean {
   return KINDS.has(String(message.type)) && !isQuietStop(message) && !(message.type === 'question' && readyOf(message))
+}
+
+// Orca 의 전달 실패 알림. worker 가 메일을 읽지 않았다고 코디네이터에게 알리는 escalation 이고 id 가 `msg_undelivered_` 로 시작한다.
+// payload 는 { dispatchId, kind: held|stopped|ended, reason, unreadCount, latestMessageId } 다(2026-12-14 설치본 실측).
+// worker 가 보낸 질문이 아니라 답할 곳이 없다. 그 dispatch 가 끝났거나 해제됐으면 미답변으로 세지 않는다
+export function isDeliveryNotice(message: Message): boolean {
+  return String(message.id ?? '').startsWith('msg_undelivered_')
+}
+
+// worker 목록 행의 dispatch 가 더 이상 살아 있지 않은가. 상태가 비어도 터미널이나 자원이 해제됐으면 끝난 것이다
+export function dispatchEnded(row: Record<string, unknown>): boolean {
+  const status = typeof row.dispatchStatus === 'string' ? row.dispatchStatus : ''
+  const outcome = String(objectOr(row.projection).outcome ?? '')
+  return (status !== '' && !LIVE_DISPATCH.has(status)) || dispatchReleased(row) || outcome === 'succeeded' || outcome === 'cancelled'
+}
+
+// 끝난 dispatch 의 전달 실패 알림이면 판정 근거, 아니면 null 이다. 행이 없으면 끝났는지 몰라 닫지 않는다
+export function closedNotice(message: Message, rows: Record<string, unknown>[]): string | null {
+  if (!isDeliveryNotice(message)) return null
+  const dispatch = dispatchOf(message)
+  const row = dispatch ? rows.find((one) => one.dispatchId === dispatch) : undefined
+  if (!row || !dispatchEnded(row)) return null
+  return `delivery notice of ended dispatch ${dispatch}`
 }
 
 // Orca 가 답을 받지 못한 질문 스레드에 코디네이터 Run 명의로 보내는 안내 본문이다.
