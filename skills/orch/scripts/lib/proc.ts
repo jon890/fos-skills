@@ -82,7 +82,8 @@ const STOP_POLL_MS = 50
 // 옛 명령이 시간 제한을 두지 않던 호출에 준다. setTimeout 이 받는 최댓값(약 24.8일)이고, 넘기면 Node 가 1ms 로 바꾼다
 export const NO_LIMIT_MS = 2 ** 31 - 1
 
-function childEnv(env: RunOptions['env']): NodeJS.ProcessEnv | undefined {
+// 자식 환경. env 를 process.env 위에 덮고 값이 undefined 인 키는 지운다. env 가 없으면 undefined(물려받기)다
+export function childEnv(env: RunOptions['env']): NodeJS.ProcessEnv | undefined {
   if (!env) return undefined
   const merged: NodeJS.ProcessEnv = { ...process.env }
   for (const [key, value] of Object.entries(env)) {
@@ -166,12 +167,14 @@ export function stoppedReason(argv: string[], signal: NodeJS.Signals): string {
   return `${argv[0]} 를 띄우지 않았다: ${signal} 를 받아 끝내는 중이다`
 }
 
-function spawnFailure(argv: string[], err: NodeJS.ErrnoException, stdout: string, stderr: string): RunResult {
+// 띄우지 못한 자식의 결과. 실행 파일이 없으면(ENOENT) 127, 그 밖은 1 이고 이유를 stderr 끝에 붙인다
+export function spawnFailure(argv: string[], err: NodeJS.ErrnoException, stdout: string, stderr: string): RunResult {
   const reason = `${argv[0]} 를 실행하지 못했다: ${err.code ?? ''} ${err.message}`.trim()
   return { code: err.code === 'ENOENT' ? 127 : 1, stdout, stderr: stderr ? `${stderr}\n${reason}` : reason, timedOut: false }
 }
 
-function overflow(stdout: string, stderr: string, maxBuffer: number): RunResult {
+// 출력 한도를 넘은 자식의 결과. 1 이고 ENOBUFS 이유를 stderr 끝에 붙인다
+export function overflow(stdout: string, stderr: string, maxBuffer: number): RunResult {
   const reason = `ENOBUFS: 출력이 한도 ${maxBuffer} 바이트를 넘어 자식을 끝냈다`
   return { code: 1, stdout, stderr: stderr ? `${stderr}\n${reason}` : reason, timedOut: false }
 }
@@ -267,11 +270,18 @@ export function runProcess(argv: string[], opts: RunOptions = {}): RunResult {
     maxBuffer,
     encoding: 'utf8',
   })
+  return syncResult(argv, done, maxBuffer)
+}
+
+export type SyncDone = { status: number | null; signal: NodeJS.Signals | null; error?: Error; stdout?: string | null; stderr?: string | null }
+
+// spawnSync 의 결과를 RunResult 로 읽는다(머리 주석의 code 표).
+// 판정 순서: error.code 를 signal 보다 먼저 본다. spawnSync 는 ETIMEDOUT 과 ENOBUFS 에서도 signal: SIGTERM 을 함께 내므로
+// signal 을 먼저 보면 124 와 1 이 143 으로 바뀐다(Node 22.18 실측).
+// 자식이 stdin 을 읽기 전에 끝나면 EPIPE 가 붙지만 status 는 채워진다. 결과는 종료 코드로 판정하므로 무시한다(runAsync 와 같다).
+export function syncResult(argv: string[], done: SyncDone, maxBuffer: number): RunResult {
   const stdout = done.stdout ?? ''
   const stderr = done.stderr ?? ''
-  // 판정 순서: error.code 를 signal 보다 먼저 본다. spawnSync 는 ETIMEDOUT 과 ENOBUFS 에서도 signal: SIGTERM 을 함께 내므로
-  // signal 을 먼저 보면 124 와 1 이 143 으로 바뀐다(Node 22.18 실측).
-  // 자식이 stdin 을 읽기 전에 끝나면 EPIPE 가 붙지만 status 는 채워진다. 결과는 종료 코드로 판정하므로 무시한다(runAsync 와 같다).
   const err = done.error as NodeJS.ErrnoException | undefined
   if (err && err.code !== 'EPIPE') {
     if (err.code === 'ETIMEDOUT') return { code: 124, stdout, stderr, timedOut: true }
@@ -280,6 +290,19 @@ export function runProcess(argv: string[], opts: RunOptions = {}): RunResult {
   }
   if (done.signal) return { code: signalCode(done.signal), stdout, stderr, timedOut: false }
   return { code: done.status ?? 1, stdout, stderr, timedOut: false }
+}
+
+type Ended = { status: number | null; signal: NodeJS.Signals | null }
+
+// runAsync 의 자식 파이프가 닫혔을 때의 결과. 시간 초과면 124, 한도 초과면 1 이다. 자식이 먼저 끝났으면(exit) 손자가 파이프를 쥐어
+// 늦게 닫혀도 그 종료로 판정하고(끝난 자식은 124 가 아니다), 아니면 close 의 종료다. 신호면 128 + 신호 번호, 코드가 없으면 1 이다
+export function asyncResult(state: { timedOut: boolean; overflowed: boolean; exited: Ended | null; closed: Ended; stdout: string; stderr: string; maxBuffer: number }): RunResult {
+  const { stdout, stderr } = state
+  if (state.timedOut) return { code: 124, stdout, stderr, timedOut: true }
+  if (state.overflowed) return overflow(stdout, stderr, state.maxBuffer)
+  const end = state.exited ?? state.closed
+  if (end.signal) return { code: signalCode(end.signal), stdout, stderr, timedOut: false }
+  return { code: end.status ?? 1, stdout, stderr, timedOut: false }
 }
 
 export async function runAsync(argv: string[], given: RunOptions = {}): Promise<RunResult> {
@@ -359,7 +382,7 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
     // 자식이 끝났는데 손자가 출력 파이프를 쥐고 있으면 close 가 오지 않는다. 시간 초과나 한도 초과로 끝낸 경우에는 바로,
     // 스스로 끝난 경우에는 PIPE_GRACE_MS 뒤에 파이프를 닫아 close 를 부른다. 바로 닫지 않는 것은 파이프에 남은 출력을 받기 위해서다.
     // 끝난 자식에 시간 제한 타이머가 뒤늦게 돌아 124 를 내지 않게 여기서 지운다.
-    let exited: { status: number | null; signal: NodeJS.Signals | null } | null = null
+    let exited: Ended | null = null
     const closePipes = () => {
       child.stdout.destroy()
       child.stderr.destroy()
@@ -370,14 +393,7 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
       if (timedOut || overflowed || opts.signal?.aborted) closePipes()
       else pipeTimer = setTimeout(closePipes, PIPE_GRACE_MS)
     })
-    child.on('close', (status: number | null, signal: NodeJS.Signals | null) => {
-      const { stdout, stderr } = text()
-      if (timedOut) return finish({ code: 124, stdout, stderr, timedOut: true })
-      if (overflowed) return finish(overflow(stdout, stderr, maxBuffer))
-      const end = exited ?? { status, signal }
-      if (end.signal) return finish({ code: signalCode(end.signal), stdout, stderr, timedOut: false })
-      finish({ code: end.status ?? 1, stdout, stderr, timedOut: false })
-    })
+    child.on('close', (status: number | null, signal: NodeJS.Signals | null) => finish(asyncResult({ timedOut, overflowed, exited, closed: { status, signal }, ...text(), maxBuffer })))
 
     timer = setTimeout(() => {
       timedOut = true
@@ -395,6 +411,14 @@ export type GroupResult = { outcome: GroupOutcome; stdout: string; stderr: strin
 export type GroupOptions = Pick<RunOptions, 'cwd' | 'env' | 'maxBuffer'> & { timeoutMs: number }
 
 const GROUP_POLL_MS = 50
+
+// 그룹이 다 끝난 뒤의 결과 종류. 끊은 까닭(stop)이 있으면 그것이고, 셸이 스스로 끝났으면 그 종료 코드(신호면 128 + 신호 번호)다.
+// 그룹이 남았을 때의 orphan 은 셸의 끝을 기다리지 않고 runGroup 이 먼저 낸다
+export function groupOutcome(stop: 'timeout' | 'overflow' | null, end: Ended, timeoutMs: number, maxBuffer: number): GroupOutcome {
+  if (stop === 'timeout') return { kind: 'timeout', reason: `${Math.round(timeoutMs / 1000)}초 안에 끝나지 않아 끊었다` }
+  if (stop === 'overflow') return { kind: 'overflow', reason: `출력이 한도 ${maxBuffer} 바이트를 넘어 끊었다` }
+  return { kind: 'exit', code: end.signal ? signalCode(end.signal) : (end.status ?? 1) }
+}
 
 // ps -A -o pgid=,stat= 의 출력에서 그룹 pgid 에 좀비(stat 이 Z 로 시작)가 아닌 프로세스가 있는지 본다.
 // 고아를 거두지 않는 PID 1 아래(일부 Linux 컨테이너)에서는 끝낸 손자가 좀비로 남아 kill(-pgid, 0) 이 계속 성공한다
@@ -493,12 +517,17 @@ export async function runGroup(argv: string[], opts: GroupOptions): Promise<Grou
     // 남은 그룹에 셸이 있으면 exit 가 오지 않으므로 기다리지 않는다
     if (!gone) return { outcome: { kind: 'orphan', reason: `그룹 ${pid} 에 KILL 뒤에도 프로세스가 남았다` }, ...result }
     const end = first?.end ?? (await exited)
-    if (stop === 'timeout') return { outcome: { kind: 'timeout', reason: `${Math.round(opts.timeoutMs / 1000)}초 안에 끝나지 않아 끊었다` }, ...result }
-    if (stop === 'overflow') return { outcome: { kind: 'overflow', reason: `출력이 한도 ${maxBuffer} 바이트를 넘어 끊었다` }, ...result }
-    return { outcome: { kind: 'exit', code: end.signal ? signalCode(end.signal) : (end.status ?? 1) }, ...result }
+    return { outcome: groupOutcome(stop, end, opts.timeoutMs, maxBuffer), ...result }
   } finally {
     tracked.delete(entry)
   }
+}
+
+// runInherit 의 자식이 끝났을 때의 종료 코드. 시간 초과면 124, 신호면 128 + 신호 번호, 코드가 없으면 1 이다
+export function inheritCode(timedOut: boolean, end: Ended): number {
+  if (timedOut) return 124
+  if (end.signal) return signalCode(end.signal)
+  return end.status ?? 1
 }
 
 function flush(stream: NodeJS.WriteStream): Promise<void> {
@@ -533,11 +562,7 @@ export async function runInherit(argv: string[], opts: Omit<RunOptions, 'input' 
       finish(e.code === 'ENOENT' ? 127 : 1)
     })
     // 파이프가 없어 손자가 출력을 쥐어도 기다릴 것이 없다. 자식이 끝나면 바로 판정한다
-    child.on('exit', (status: number | null, signal: NodeJS.Signals | null) => {
-      if (timedOut) return finish(124)
-      if (signal) return finish(signalCode(signal))
-      finish(status ?? 1)
-    })
+    child.on('exit', (status: number | null, signal: NodeJS.Signals | null) => finish(inheritCode(timedOut, { status, signal })))
     timer = setTimeout(() => {
       timedOut = true
       child.kill('SIGTERM')
@@ -595,7 +620,7 @@ function execFormat(path: string): boolean {
 //     126  실행할 수 없는 파일(실행 권한이 없거나 파일이 아니다)
 //     1    형식이 틀린 파일(os.execvp 의 OSError ENOEXEC 를 옛 명령이 1 로 끝냈다)
 //     127  아무것도 없다
-function findExecutable(name: string): { path: string } | { code: 1 | 126 | 127 } {
+export function findExecutable(name: string): { path: string } | { code: 1 | 126 | 127 } {
   // PATH 가 없을 때 execvp 가 쓰는 기본값이다
   const dirs = name.includes('/') ? [''] : (process.env.PATH ?? '/usr/bin:/bin').split(delimiter)
   let failed: 1 | 126 | undefined

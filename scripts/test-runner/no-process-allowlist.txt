@@ -178,7 +178,6 @@ skills/orch/scripts/lib/paths.spec.ts
 skills/orch/scripts/lib/pr/feature-evidence.spec.ts
 skills/orch/scripts/lib/pr/last-pr.spec.ts
 skills/orch/scripts/lib/pr/tell-worker.spec.ts
-skills/orch/scripts/lib/proc.spec.ts
 skills/orch/scripts/lib/process.spec.ts
 skills/orch/scripts/lib/queue/finish-claim.spec.ts
 skills/orch/scripts/lib/queue/finish-marks.spec.ts
