@@ -326,7 +326,7 @@ const ROWS: Row[] = [
     ['clear-done', '<항목> | --all'],
     ['undo', '<항목>'],
     ['worker-dismiss', '<항목> <워크트리 또는 dispatch>'],
-    ['pr-row', '<항목> <번호>|--row-id <줄 id> [--progress <문구>] [--wait <문구>] [--assign <워크트리>]'],
+    ['pr-row', '<항목> <번호>|--row-id <줄 id> [--progress <문구>] [--wait <문구>] [--assign <워크트리>] | --detach <PR> | --move <PR> [--merged]'],
     ['ignore', '<항목> <PR>'],
     ['check', '<항목> <번호> --command <명령> --expect <글> --pr <N> | --clear'],
     ['get', '<항목> <칸>|step <번호> [--json]'],
