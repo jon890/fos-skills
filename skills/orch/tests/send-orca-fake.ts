@@ -53,8 +53,16 @@ if (is('orchestration', 'run-current') && 'currentRun' in state) print({ ok: tru
 if (is('terminal', 'list') && Array.isArray(state.terminals)) {
   print({ ok: true, result: { terminals: state.terminals.map((handle) => ({ handle, connected: true })) } })
 }
-${inner ? `const done = spawnSync(${JSON.stringify(inner)}, raw, { stdio: 'inherit' })
-process.exit(done.status ?? 1)` : `print({ ok: false, error: { code: 'unknown', message: 'fake orca: ' + args.join(' ') } }, 1)`}
+${inner ? `const inner = ${JSON.stringify(inner)}
+// inner 가 CommonJS 로 쓴 node 스크립트면 node 를 한 번 더 띄우지 않고 이 프로세스에서 돌린다. 테스트마다 Orca 호출이 수백 번이라 시간이 두 배가 된다
+const source = fs.readFileSync(inner, 'utf8')
+if (/^#!.*\\bnode\\b/.test(source) && !/^import /m.test(source)) {
+  process.argv = [process.argv[0], inner, ...raw]
+  require(inner)
+} else {
+  const done = spawnSync(inner, raw, { stdio: 'inherit' })
+  process.exit(done.status ?? 1)
+}` : `print({ ok: false, error: { code: 'unknown', message: 'fake orca: ' + args.join(' ') } }, 1)`}
 `
 
 export type SendOrca = {
