@@ -1,4 +1,4 @@
-// GitHub 포트의 타입. port.ts 가 다시 내보낸다. 구현(gh-port.ts, memory.ts)은 port.ts 대신 이 파일에서 타입을 가져와
+// GitHub 포트의 타입. port.ts 가 다시 내보낸다. 구현(gh-port.ts, 메모리 모델 tests/fixtures/github-memory-model.ts)은 port.ts 대신 이 파일에서 타입을 가져와
 // port.ts 가 기본 포트로 gh-port.ts 를 import 해도 순환이 생기지 않는다.
 
 import type { HeadRun } from '../../core/checks.ts'

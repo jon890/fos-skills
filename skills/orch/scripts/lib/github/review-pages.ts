@@ -1,6 +1,6 @@
 // 봇 리뷰 GraphQL 쪽들을 끝까지 읽어 한 장면(ReviewNodes)으로 모으는 순수 함수다.
 // 쪽을 넘기는 판단과 노드 해석만 여기 있고, 한 쪽을 받아 오는 일(fetchPage)은 포트 구현이 준다.
-// gh 구현(gh-port.ts)은 gh api graphql 로, 메모리 모델(memory.ts)은 저장한 노드로 쪽을 준다.
+// gh 구현(gh-port.ts)은 gh api graphql 로, 메모리 모델(tests/fixtures/github-memory-model.ts)은 저장한 노드로 쪽을 준다.
 
 import { isObject } from '../../core/json.ts'
 
