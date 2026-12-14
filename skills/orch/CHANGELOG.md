@@ -1,5 +1,14 @@
 # CHANGELOG: orch
 
+## 0.110.11 (2026-12-14)
+
+- `orch pr reply` 가 GitHub API 한도(보조 한도 포함)에 걸리면 `API-WAIT` 줄을 내고 기다렸다가 다시 회신한다. 이미 단 답글은 건너뛰므로 겹치지 않는다
+
+## 0.110.10 (2026-12-14)
+
+- 머지 큐가 머지 뒤 명령(hooks/after-queue.ts)을 부르기 전에 주 checkout 의 기준 브랜치를 fast-forward 해, 방금 머지한 배포 스크립트로 돈다
+- 기준 브랜치를 맞추지 못하면 옛 스크립트로 돌지 않게 핸들러를 부르지 않고 `AFTER-MERGED-FAILED base-stale` 로 알린다
+
 ## 0.110.9 (2026-12-14)
 
 - loop stalled, cleanup handoff, board-release, orch_paths, orch-status 명령과 아침 안내 훅을 테스트가 함수로 부를 수 있게 main 과 훅 출력 함수를 내보내고 직접 실행할 때만 스스로 돈다. 동작과 출력은 그대로다
