@@ -1,25 +1,28 @@
 // reserve-migration.ts 의 --again 이 RESERVED 줄 끝에 same 이나 new <옛 번호> 를 붙이는지 본다.
-// 임시 git 저장소와 bare origin 으로 돌린다. GitHub 는 PR 이 하나도 없는 메모리 모델이다(fixtures/github-memory-main.ts).
+// git 메모리 가짜의 임시 저장소와 bare origin 으로 돌린다. GitHub 는 PR 이 하나도 없는 메모리 모델이다(fixtures/github-spec.ts).
+// main 은 테스트 프로세스 안에서 부른다(tests/helpers/queue-world.ts).
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
-
-const SCRIPT = fileURLToPath(new URL('./reserve-migration.ts', import.meta.url))
-const RUNNER = fileURLToPath(new URL('../../tests/fixtures/github-memory-main.ts', import.meta.url))
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { memoryCalls, withMemorySpec, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
+import type { MemoryCall } from '../../tests/fixtures/github-spec.ts'
+import { callIn } from '../../tests/helpers/queue-world.ts'
+import { main as orch } from '../../bin/orch.ts'
+import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { main } from './reserve-migration.ts'
 
 let tmp: string
 let repo: string
 let env: NodeJS.ProcessEnv
+let memory: MemoryGit
 
 function git(args: string[], cwd = repo): void {
-  const done = spawnSync('git', args, { cwd, encoding: 'utf8', env })
-  assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`)
+  const done = memory.run(args, { cwd })
+  assert.equal(done.code, 0, `git ${args.join(' ')}: ${done.stderr}`)
 }
 
 function write(file: string, text: string): void {
@@ -27,16 +30,11 @@ function write(file: string, text: string): void {
   writeFileSync(file, text)
 }
 
-function reserve(args: string[]): string {
-  const ghCalls = join(tmp, 'gh-calls.log')
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, '--repo', repo, ...args], {
-    env: { ...env, GITHUB_MEMORY: join(tmp, 'github.json'), GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.log'), FAKE_GH_CALLS: ghCalls },
-    cwd: tmp,
-    encoding: 'utf8',
-    timeout: 60_000,
-  })
-  assert.equal(done.status, 0, `종료 코드 ${done.status}\n${done.stdout}${done.stderr}`)
-  assert.equal(existsSync(ghCalls), false, `포트를 거치지 않은 gh 호출: ${existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : ''}`)
+async function reserve(args: string[]): Promise<string> {
+  const call = { ...env, GITHUB_MEMORY: join(tmp, 'github.json'), GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.log') }
+  // gh 는 bins 에 없어 포트를 거치지 않은 gh 호출이 있으면 callIn 이 실패시킨다
+  const done = await callIn(() => withMemorySpec(call, () => main(['--repo', repo, ...args])), call, { git: (argv, opts) => memory.run(argv.slice(1), opts) }, { cwd: tmp })
+  assert.equal(done.code, 0, `종료 코드 ${done.code}\n${done.stdout}${done.stderr}`)
   return done.stdout
 }
 
@@ -57,9 +55,10 @@ beforeEach(() => {
   delete env.ORCH_DIR
   delete env.RESERVE_LOCK_WAIT_MS
   delete env.NODE_OPTIONS
+  memory = new MemoryGit()
   git(['init', '-q', '-b', 'main'])
   write(join(repo, 'db', 'api', 'V2__a.sql'), 'select 1;\n')
-  git(['add', '.'])
+  git(['add', '-A'])
   git(['commit', '-q', '-m', 'init'])
   git(['init', '-q', '--bare', '-b', 'main', join(tmp, 'origin.git')], tmp)
   git(['remote', 'add', 'origin', join(tmp, 'origin.git')])
@@ -72,32 +71,40 @@ beforeEach(() => {
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-// 마지막 실행의 포트 호출(`<메서드> <인자>` 줄)
-function portCalls(): string[] {
-  const file = join(tmp, 'github-calls.log')
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []
+// 실행들의 포트 호출(github-spec.ts 의 memoryCalls 꼴)
+function portCalls(): MemoryCall[] {
+  return memoryCalls(join(tmp, 'github-calls.log'))
 }
 
+test('진입점은 orch queue reserve 를 reserve-migration.ts 에 같은 인자로 넘긴다', async () => {
+  const r = await throughEntry((start) => orch(['queue', 'reserve', '--module', 'api', '--name', 'x', '--repo', repo], start), repo)
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(
+    r.started.map((s) => [s.script, s.args]),
+    [['queue/reserve-migration.ts', ['--module', 'api', '--name', 'x', '--repo', repo]]],
+  )
+})
+
 describe('--again 의 번호 표시', () => {
-  test('설명만 바꿔 번호를 유지하면 same 을 붙인다', () => {
-    assert.equal(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a']), 'RESERVED api V3 db/api/V3__add_index.sql\n')
-    assert.equal(reserve(['--module', 'api', '--name', 'add key', '--branch', 'feat-a', '--again']), 'RESERVED api V3 db/api/V3__add_key.sql same\n')
+  test('설명만 바꿔 번호를 유지하면 same 을 붙인다', async () => {
+    assert.equal(await reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a']), 'RESERVED api V3 db/api/V3__add_index.sql\n')
+    assert.equal(await reserve(['--module', 'api', '--name', 'add key', '--branch', 'feat-a', '--again']), 'RESERVED api V3 db/api/V3__add_key.sql same\n')
     assert.ok(
-      portCalls().some((line) => line.startsWith('pulls.list {"state":"open"')),
-      `열린 PR 을 포트로 읽는다:\n${portCalls().join('\n')}`,
+      portCalls().some((call) => call.method === 'pulls.list' && (call.args[0] as { state?: string }).state === 'open'),
+      `열린 PR 을 포트로 읽는다:\n${JSON.stringify(portCalls())}`,
     )
   })
 
-  test('새 번호를 받으면 new 와 옛 번호를 붙인다', () => {
+  test('새 번호를 받으면 new 와 옛 번호를 붙인다', async () => {
     const args = ['--module', 'api', '--name', 'add index', '--branch', 'feat-a']
-    assert.equal(reserve(args), 'RESERVED api V3 db/api/V3__add_index.sql\n')
-    assert.equal(reserve(['--module', 'api', '--name', 'other', '--branch', 'feat-c']), 'RESERVED api V4 db/api/V4__other.sql\n')
-    assert.equal(reserve([...args, '--again']), 'RESERVED api V5 db/api/V5__add_index.sql new V3\n')
+    assert.equal(await reserve(args), 'RESERVED api V3 db/api/V3__add_index.sql\n')
+    assert.equal(await reserve(['--module', 'api', '--name', 'other', '--branch', 'feat-c']), 'RESERVED api V4 db/api/V4__other.sql\n')
+    assert.equal(await reserve([...args, '--again']), 'RESERVED api V5 db/api/V5__add_index.sql new V3\n')
   })
 
-  test('옛 예약이 없으면 --again 이어도 아무것도 붙이지 않고, --again 이 없으면 reused 만 붙인다', () => {
+  test('옛 예약이 없으면 --again 이어도 아무것도 붙이지 않고, --again 이 없으면 reused 만 붙인다', async () => {
     const args = ['--module', 'api', '--name', 'add index', '--branch', 'feat-a']
-    assert.equal(reserve([...args, '--again']), 'RESERVED api V3 db/api/V3__add_index.sql\n')
-    assert.equal(reserve(args), 'RESERVED api V3 db/api/V3__add_index.sql reused\n')
+    assert.equal(await reserve([...args, '--again']), 'RESERVED api V3 db/api/V3__add_index.sql\n')
+    assert.equal(await reserve(args), 'RESERVED api V3 db/api/V3__add_index.sql reused\n')
   })
 })

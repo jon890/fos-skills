@@ -10,6 +10,7 @@
 //   ps -Ao     떠 있는 머지 큐 프로세스가 없다
 //   jq         머지 큐가 체크 시각을 고르는 두 식(queue/steps/model.ts)을 같은 뜻의 함수로 푼다. golden-inproc.ts 의 jqFilter 와 같다
 // runInherit(머지 전 명령 `PR:명령`, 정리 명령)도 같은 bins 로 돌리고 출력은 이 호출의 출력에 쓴다.
+// git 을 직접 부르는 가벼운 모듈(modules/kit/git-exec.ts 의 gitExec, 보드 위치 찾기)도 같은 run 으로 넘겨 bins 의 git 이 답한다.
 // 저장소 핸들러(.orch/hooks/<이벤트>.ts)는 opts.hooks 의 함수가 답한다(lib/coordinator/events.ts 의 withHookExec). 키는 핸들러 파일 이름이다.
 // bins 에 없는 그 밖의 명령은 in-process.ts 가 거절하고, 이 도우미는 그 argv 를 담아 실패시킨다. 제품 코드가 몰래 프로세스를 띄우면 테스트가 알아챈다.
 
@@ -19,6 +20,7 @@ import { runGate } from '../fixtures/gate-memory-run.ts'
 import { serve } from '../fixtures/merge-queue-run.ts'
 import { withHookExec } from '../../scripts/lib/coordinator/events.ts'
 import type { HookExec } from '../../scripts/lib/coordinator/events.ts'
+import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 import { run, withRunInherit } from '../../scripts/lib/proc.ts'
 import type { RunOptions, RunResult } from '../../scripts/lib/proc.ts'
 import { RUNNING_SINCE_JQ, SETTLED_JQ } from '../../scripts/queue/steps/model.ts'
@@ -116,7 +118,8 @@ function hookExec(hooks: Record<string, HookFake>): HookExec {
 }
 
 export async function callIn(action: () => Promise<number> | number, env: NodeJS.ProcessEnv, bins: Bins = {}, opts: CallOptions = {}): Promise<Done> {
-  const wrapped = () => withHookExec(hookExec(opts.hooks ?? {}), () => withRunInherit(inherit, action))
+  const gitExec = (args: string[], call: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string }) => run(['git', ...args], call)
+  const wrapped = () => withGitExec(gitExec, () => withHookExec(hookExec(opts.hooks ?? {}), () => withRunInherit(inherit, action)))
   const r = await inProcess(wrapped, { env: overlayEnv(env), cwd: opts.cwd, runner: binRunner(bins) })
   if (r.spawned.length) throw new Error(`가짜가 없는 명령을 띄우려 했다: ${r.spawned.map((argv) => argv.join(' ')).join(' | ')}\n${r.stderr}`)
   return { code: r.code, stdout: r.stdout, stderr: r.stderr }
