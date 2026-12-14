@@ -17,13 +17,15 @@
 //     3. 남은 일(session/remaining.ts): 정리가 끝난 뒤의 worker, 머지 큐, 머지 뒤 마무리를 읽는다. 정리 도중 생긴 일도 여기서 잡는다
 //     4. 루프: 이 Run 의 등록이나 옛 루프가 없으면 ABSENT, Run 이 없는데 루프가 돌면 UNBOUND, 남은 일이 있고 --force 가 없으면 BUSY,
 //        아니면 loop/lifecycle.ts 의 stopRun 결과를 STOPPED, LEFT, ABSENT, FAILED 로 바꾼다
+//     5. 보고(session/report.ts): 보드 대기, 외부 대기, 승인 대기, 판정할 개선 후보, 열린 PR 을 정리 뒤 상태에서 읽는다. 루프 판정에는 쓰지 않는다
 //
-// 출력(stdout, 이 순서로 한 번씩): [남은 일], [오류, 끊김 worker], [정리 결과], [루프 상태], [다른 Run의 남은 일].
+// 출력(stdout, 이 순서로 한 번씩): [남은 일], [오류, 끊김 worker], [정리 결과], [루프 상태], [보드 대기], [외부 대기], [승인 대기],
+//     [판정할 개선 후보], [열린 PR], [다른 Run의 남은 일].
 //     항목은 `- ` 로 시작하고, 빈 묶음은 `- 없음`, 읽기 실패는 `- 확인 실패: <이유>` 다. 루프 상태의 첫 항목이 판정 낱말이다
 //
 // 종료 코드:
 //     0  STOPPED, LEFT, ABSENT
-//     1  조회, 정리, 종료 가운데 실패가 있다(루프 상태는 실제 상태나 FAILED <이유>)
+//     1  조회, 정리, 종료, 보고 가운데 실패가 있다(루프 상태는 실제 상태나 FAILED <이유>)
 //     2  사용법 오류(stderr)
 //     3  BUSY. 부른 Run 의 남은 일 때문에 루프를 끄지 않았다
 //     4  UNBOUND. 루프가 도는데 세션이 Run 에 묶이지 않았다
@@ -43,12 +45,17 @@ import { processes } from '../lib/queue/queue-process.ts'
 import { stopRun, type RunStopResult } from '../loop/lifecycle.ts'
 import { SWEEP_TIMEOUT_MS } from '../loop/steps/shared.ts'
 import { procText, processWork, runWork, workerText, type OpenBranches, type ProcLine } from './remaining.ts'
+import { readReport, type ReportSection } from './report.ts'
 
 const USAGE = '사용법: session-wrapup.ts --repo DIR [--force]'
 
 export type SweepResult = { code: number; stdout: string; stderr: string }
-// 테스트가 정리와 루프 종료를 바꿔 끼운다. 없으면 실제 명령과 stopRun 이다
-export type Deps = { sweep?: (repo: string, run: string | null) => Promise<SweepResult>; stop?: (repo: string, run: string) => Promise<RunStopResult> }
+// 테스트가 정리, 루프 종료, 보고를 바꿔 끼운다. 없으면 실제 명령, stopRun, readReport 다
+export type Deps = {
+  sweep?: (repo: string, run: string | null) => Promise<SweepResult>
+  stop?: (repo: string, run: string) => Promise<RunStopResult>
+  report?: (repo: string) => Promise<ReportSection[]>
+}
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 
@@ -202,13 +209,18 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   else if (ownBusy && !values.force) loop = { line: 'BUSY 남은 일 때문에 루프를 끄지 않았다', code: 3 }
   else loop = stopLine(await (deps.stop ?? stopRun)(repo, run), repo)
 
+  // 5. 보고. 정리와 루프 종료 뒤 상태를 읽는다
+  const report = await (deps.report ?? ((dir: string) => readReport(dir)))(repo)
+  const reportFailed = report.some((one) => one.failed)
+
   if (ownFailed !== null && !own.some((line) => line.startsWith('확인 실패'))) own.push(`확인 실패: ${ownFailed}`)
   section('남은 일', own)
   section('오류, 끊김 worker', stopped)
   section('정리 결과', sweepLines)
   section('루프 상태', [loop.line])
+  for (const one of report) section(one.title, one.items)
   section('다른 Run의 남은 일', others)
-  if (loop.code === 1 || ownFailed !== null || otherFailed || swept.code !== 0) return 1
+  if (loop.code === 1 || ownFailed !== null || otherFailed || swept.code !== 0 || reportFailed) return 1
   return loop.code
 }
 

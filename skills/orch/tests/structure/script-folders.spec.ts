@@ -113,6 +113,7 @@ describe('스크립트 폴더', () => {
       'doctor/codex-orca-args.ts': 'orch-doctor 가 Orca 의 Codex 기본 인자를 판정할 때 부르는 모듈이다. 직접 실행하지 않는다',
       'doctor/migrate-board.ts': 'migrate-orch-dir 이 보드와 공유 설정을 옮길 때 부르는 모듈이다. 직접 실행하지 않는다',
       'session/remaining.ts': 'session-wrapup 이 루프를 끌지 정하는 남은 일 판정 모듈이다. 직접 실행하지 않는다',
+      'session/report.ts': 'session-wrapup 이 정리 뒤에 읽는 보고 묶음 모듈이다. 직접 실행하지 않는다',
       'loop/lifecycle.ts': 'orch-loop 가 부르는 루프의 시작·멈춤·잠금과 틱 자식을 띄우는 부모다. 직접 실행하지 않는다',
       'config/config-reference.ts': '진입점과 루프가 참고 파일이 낡았을 때 띄우는 생성기다. 직접 실행하지 않는다',
       'slot/remote-run.ts': 'heavy-slot 이 원격 대상 검사를 원격 호스트로 보낼 때 쓰는 모듈이다. 직접 실행하지 않는다',

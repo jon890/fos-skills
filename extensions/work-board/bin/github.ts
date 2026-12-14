@@ -9,7 +9,10 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
-export const PR_ARGS = ['pr', 'list', '--state', 'open', '--limit', '30', '--json', 'number,title,isDraft,mergeStateStatus,headRefName,statusCheckRollup,author']
+// 열린 PR 조회의 한도와 칸. 세션 마무리(skills/orch/scripts/session/report.ts)도 같은 값으로 GitHub 포트를 부른다
+export const PR_LIMIT = 30
+export const PR_FIELDS = 'number,title,isDraft,mergeStateStatus,headRefName,statusCheckRollup,author'
+export const PR_ARGS = ['pr', 'list', '--state', 'open', '--limit', String(PR_LIMIT), '--json', PR_FIELDS]
 export const URL_ARGS = ['repo', 'view', '--json', 'url', '--jq', '.url']
 
 const queries: Record<string, string[]> = { prs: PR_ARGS, url: URL_ARGS }
