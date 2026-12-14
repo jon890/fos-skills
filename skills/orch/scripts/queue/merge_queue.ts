@@ -62,6 +62,9 @@
 //                  hooks/verify-merged.ts 가 있으면 겹침 판정을 켠다
 //   after-merge    7 의 자리
 //   after-queue    큐가 끝난 자리. 실패와 시간 초과면 HOOK-FAIL 줄에 더해 `AFTER-MERGED-FAILED <종료 코드|timeout>` 이다
+//                  내기 전에 주 checkout 이 기준 브랜치에 있으면 origin 을 받아 fast-forward 해, 방금 머지한 스크립트로 돌게 한다(steps/finish.ts 의 syncBaseForHook).
+//                  맞추지 못하면(로컬에만 있는 커밋, 받을 파일과 겹치는 작업 중 변경, fetch 실패) 핸들러를 부르지 않고
+//                  `HOOK-FAIL after-queue base-stale` 과 `AFTER-MERGED-FAILED base-stale` 이다. 주 checkout 이 다른 브랜치면 맞추지 않고 지금처럼 부른다
 //   config.json 이 깨졌거나 삭제한 설정 키가 있거나, pipeline.authors 의 타입이나
 //   큐가 낼 이벤트의 hooks.timeouts 값이 틀리면 첫 머지 전에 사용법 오류로 끝난다.
 //   큐 도중에 설정 오류가 나면(핸들러 파일을 그 사이에 더했다 같은 것) 그 자리에서 멈추고 종료 코드 2 다.

@@ -160,7 +160,7 @@ test('가짜 본문의 예외도 실행 파일처럼 종료 코드와 stderr로 
 test('단계 파일을 각각 import 해도 실행 환경과 신호 처리기를 바꾸지 않는다', () => {
   const folder = new URL('./steps/', import.meta.url)
   const urls = readdirSync(folder)
-    .filter((name) => name.endsWith('.ts'))
+    .filter((name) => name.endsWith('.ts') && !name.endsWith('.spec.ts'))
     .map((name) => new URL(name, folder).href)
   const code = `
     const before = { cwd: process.cwd(), term: process.listenerCount('SIGTERM'), int: process.listenerCount('SIGINT') }

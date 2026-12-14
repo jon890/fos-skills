@@ -8,14 +8,20 @@
 // 그래서 사용자 확인이 필요한 reply-batch 옵션(--with-pending, --allow-refs)은 받지 않는다.
 // 그 확인이 필요하면 reply-batch 가 종료 코드 3 으로 아무것도 달지 않고 멈추고, worker 는 코디네이터에게 묻는다.
 //
+// GitHub API 한도(보조 한도 포함): reply-batch 가 1 로 끝나고 stderr 에 한도 문구가 있으면 `API-WAIT <PR> ...` 줄을 내고 기다렸다가 같은 인자로 다시 부른다.
+// 기다리는 시간은 60초에서 두 배씩 늘려 900초까지, 다시 부르기는 RATE_LIMIT_RETRIES 번까지다. 그래도 한도면 마지막 종료 코드 1 로 끝난다.
+// reply-batch 는 같은 본문의 내 답글이 이미 있으면 건너뛰고, 이번에 만든 pending 리뷰는 실패할 때 지우므로 다시 불러도 답글이 겹치지 않는다.
+// map 을 stdin(`-`)으로 받으면 처음 한 번 읽어 두고 다시 부를 때도 같은 내용을 넘긴다.
+//
 // 종료 코드: reply-batch 의 종료 코드를 그대로 낸다(0 성공, 1 GitHub 호출 실패, 2 사용법 오류, 3 확인이 필요해 멈췄다).
 // 이 명령의 인자가 틀리면 2, review-fix 스크립트를 찾지 못하면 3 이다.
 
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { rateLimitOutput } from '../lib/github/gh-rate-limit.ts'
 import { oneLine } from '../lib/output.ts'
 
 export const USAGE = '사용법: orch pr reply --pr <N> <회신 map> [--resolve --fix-commit <SHA>] [--dry-run] [--repo <owner>/<repo>]'
@@ -68,7 +74,38 @@ export function replyBatchArgs(argv: string[]): string[] {
   ]
 }
 
-export function main(argv: string[], script = THREADS_SCRIPT): number {
+export const RATE_LIMIT_RETRIES = 4
+const RATE_LIMIT_MAX_SECONDS = 900
+
+export type BatchRun = { status: number | null; stderr: string; error?: Error }
+export type ReplyDeps = {
+  // reply-batch 를 한 번 부른다. stdout 은 그대로 흘리고 stderr 는 모아 돌려준다
+  runBatch: (args: string[], input: string | undefined) => BatchRun
+  sleep: (seconds: number) => void
+  readStdin: () => string
+  writeErr: (text: string) => void
+}
+
+// k 번째(0부터) 다시 부르기 전에 기다릴 초
+export function rateLimitWaitSeconds(k: number): number {
+  return Math.min(60 * 2 ** k, RATE_LIMIT_MAX_SECONDS)
+}
+
+const realDeps: ReplyDeps = {
+  runBatch: (args, input) => {
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ...args], {
+      input,
+      stdio: [input === undefined ? 'inherit' : 'pipe', 'inherit', 'pipe'],
+      encoding: 'utf8',
+    })
+    return { status: done.status, stderr: done.stderr ?? '', error: done.error }
+  },
+  sleep: (seconds) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000),
+  readStdin: () => readFileSync(0, 'utf8'),
+  writeErr: (text) => process.stderr.write(text),
+}
+
+export function main(argv: string[], script = THREADS_SCRIPT, deps: ReplyDeps = realDeps): number {
   if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
     console.log(USAGE)
     return 0
@@ -86,12 +123,25 @@ export function main(argv: string[], script = THREADS_SCRIPT): number {
     console.error(`orch pr reply: review-fix 스크립트가 없다: ${script}. fos-skills 플러그인에 review-fix 스킬이 함께 설치돼야 한다`)
     return 3
   }
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], { stdio: 'inherit' })
-  if (done.error) {
-    console.error(`orch pr reply: ${oneLine(done.error.message)}`)
-    return 1
+  const pr = args[args.indexOf('--pr') + 1]
+  const input = args.at(-1) === '-' ? deps.readStdin() : undefined
+  for (let retry = 0; ; retry++) {
+    const done = deps.runBatch([script, ...args], input)
+    if (done.stderr) deps.writeErr(done.stderr)
+    if (done.error) {
+      console.error(`orch pr reply: ${oneLine(done.error.message)}`)
+      return 1
+    }
+    const status = done.status ?? 1
+    if (status !== 1 || !rateLimitOutput(done.stderr)) return status
+    if (retry >= RATE_LIMIT_RETRIES) {
+      deps.writeErr(`orch pr reply: GitHub API 한도가 ${RATE_LIMIT_RETRIES}번 다시 시도한 뒤에도 풀리지 않았다. 한도가 풀린 뒤 같은 명령을 다시 돌린다\n`)
+      return status
+    }
+    const seconds = rateLimitWaitSeconds(retry)
+    deps.writeErr(`API-WAIT ${pr} GitHub API 한도 초과. ${seconds}초 뒤 다시 회신한다(이미 단 답글은 건너뛴다)\n`)
+    deps.sleep(seconds)
   }
-  return done.status ?? 1
 }
 
 if (import.meta.main) process.exitCode = main(process.argv.slice(2))
