@@ -95,6 +95,8 @@
 //     마지막 PR 이어도 항목이 열려 있거나, 마지막 PR 인지 판정하지 못한 채 항목을 닫으면 REQUEST-OPEN <번호> 줄만 낸다.
 //     이미 끝난 요청은 건드리지 않는다. 보내지 못하면 REQUEST-DONE-FAIL <번호> <이유> 를 내고 기록에 pending_done 을 남긴다.
 //     루프의 steps/requests.ts 가 다음 틱에 다시 보낸다. 마무리는 그대로 FINISH-DONE 이다
+//     자동 완료는 지식 점검으로 막지 않는다(고를 후보가 없으면 결과 요약에 「지식 후보 기록 없음」). 사람에게 직접 닫으라고 안내하는 줄에는
+//     지식 옵션(--knowledge <후보 id> 나 --no-knowledge "<이유>")을 함께 보인다. 옵션 없이 직접 닫으면 orch request 가 종료 코드 4 로 막는다
 //
 // 이벤트 입력(lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」): pr, merge_commit, deploy(success, failure, timeout, none),
 //     last_of_task(마지막 PR 판정), task_number(판정에 쓴 업무 번호, 없으면 null). base 는 PR 의 base, run 은 --run(없으면 null)이다.
@@ -1204,7 +1206,7 @@ function completeRequest(repo: string, itemId: string, pr: number | string, run:
   }
   if (!request || ['rejected', 'done', 'failed'].includes(request.state)) return
   if (closedWithoutVerdict) {
-    out(`REQUEST-OPEN ${request.id} 마지막 PR 인지 판정하지 못했다. 결과를 적어 ${orchWord()} request done ${request.id} --reason <결과> 로 닫는다`)
+    out(`REQUEST-OPEN ${request.id} 마지막 PR 인지 판정하지 못했다. 결과를 적어 ${orchWord()} request done ${request.id} --reason <결과> --knowledge <후보 id> 나 --no-knowledge "<이유>" 로 닫는다`)
     return
   }
   if (!closed) {
@@ -1213,7 +1215,7 @@ function completeRequest(repo: string, itemId: string, pr: number | string, run:
   }
   let result
   try {
-    result = answerRequest(repo, request.number, 'done', `PR #${pr} 마무리 FINISH-DONE`, run, new Date().toISOString())
+    result = answerRequest(repo, request.number, 'done', `PR #${pr} 마무리 FINISH-DONE`, run, new Date().toISOString(), { knowledge: { mode: 'auto' } })
   } catch (e) {
     result = { ok: false as const, code: 1 as const, line: oneLine((e as Error).message) }
   }
@@ -1227,7 +1229,7 @@ function completeRequest(repo: string, itemId: string, pr: number | string, run:
     } catch (e) {
       log(`요청 기록에 남기지 못했다: ${(e as Error).message}`)
     }
-    log(`요청 완료를 보내지 못했다. 루프가 다음 틱에 다시 보낸다. 바로 보내려면: ${orchWord()} request done ${request.id} --repo ${shQuote(repo)}`)
+    log(`요청 완료를 보내지 못했다. 루프가 다음 틱에 다시 보낸다. 바로 보내려면: ${orchWord()} request done ${request.id} --repo ${shQuote(repo)} --knowledge <후보 id> 나 --no-knowledge "<이유>"`)
   }
 }
 

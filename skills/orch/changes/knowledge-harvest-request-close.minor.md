@@ -1,0 +1,3 @@
+- `orch request done <번호>`, `fail <번호>` 에 `--knowledge <후보 id>` 와 `--no-knowledge <이유>` 를 더하고, 닫은 요청의 결과 요약 끝에 `지식 후보:` 절을 고정한다.
+- 머지 뒤 마무리와 루프의 자동 완료는 막지 않고, 고를 후보가 없으면 `지식 후보 기록 없음` 을 적는다.
+- 호환성: 옵션 없이 부르던 `orch request done <번호>`, `fail <번호>` 는 worker 후보가 없으면 종료 코드 4 로 막힌다. `--knowledge` 나 `--no-knowledge` 를 붙여 부른다.

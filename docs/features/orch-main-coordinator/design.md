@@ -13,7 +13,7 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 | REQ4 | 새 명령 `orch request send --to <저장소>` 가 받는 저장소의 메인을 찾고, 그 저장소의 요청 번호(`R<n>`)를 잡아 기록을 쓴 뒤 메인 Run 에 Orca 메시지를 보낸다. 메인이 없으면 설정 `pipeline.main_repos` 로 그 저장소를 맡은 다른 저장소의 메인에 보낸다. 그런 메인도 없으면 보내지 않고 `REQUEST-NO-MAIN` 과 메인 세션을 열거나 묶으라는 안내를 낸다(사용자 결정 2026-12-11) |
 | REQ5 | 양쪽 보드에 `req-<받는 저장소 이름>-<n>` 항목을 만든다. 같은 파일을 쓰면 받는 쪽 항목 하나다. 새 항목의 id 가 이미 있으면 `BOARD-FAIL` 을 낸다 |
 | REQ6 | `orch request accept\|hold\|reject <번호>` 가 기록과 양쪽 보드 항목을 바꾸고 답을 보낸다. `hold`, `reject` 는 `--reason` 이 없으면 사용법 오류다 |
-| REQ7 | `finish-pr` 이 `FINISH-DONE` 직전에, 찾은 보드 항목이 요청 기록의 받는 쪽 항목이고 이번 마무리가 그 항목을 done 으로 닫았으면 마지막 PR 인지 판정하지 못한 경우에도 그 요청을 완료로 보낸다. 마지막 PR 이어도 같은 요청의 다른 PR 이나 끝나지 않은 단계가 남으면 `REQUEST-OPEN` 줄만 낸다. 보내지 못하면 기록에 `pending_done` 을 남기고 루프가 다음 틱에 다시 보낸다. 그 밖은 `orch request done\|fail <번호>` 로 직접 보낸다(`fail` 은 `--reason` 필수) |
+| REQ7 | `finish-pr` 이 `FINISH-DONE` 직전에, 찾은 보드 항목이 요청 기록의 받는 쪽 항목이고 이번 마무리가 그 항목을 done 으로 닫았으면 마지막 PR 인지 판정하지 못한 경우에도 그 요청을 완료로 보낸다. 마지막 PR 이어도 같은 요청의 다른 PR 이나 끝나지 않은 단계가 남으면 `REQUEST-OPEN` 줄만 낸다. 보내지 못하면 기록에 `pending_done` 을 남기고 루프가 다음 틱에 다시 보낸다. 그 밖은 `orch request done\|fail <번호>` 로 직접 보낸다(`fail` 은 `--reason` 필수). 직접 닫을 때는 `--knowledge <후보 id>` 나 `--no-knowledge <이유>` 로 지식 점검을 적는다([지식 거두기 설계](../knowledge-harvest/design.md)) |
 | REQ8 | 답의 대상은 보낸 Run 의 코디네이터 터미널에 에이전트가 있으면 그 Run, 없으면 보낸 저장소의 지금 메인, 그것도 없으면 보낸 Run 이다. 요청 기록이 받는 저장소에 있으므로 메인이 바뀌어도 지금 메인이 `orch request list` 와 넘겨받기 출력으로 이어 맡는다 |
 | REQ9 | 새 루프 단계 `steps/requests.ts` 가 틱마다 받은 지 `pipeline.request_ack_sec`(기본 1800초)가 지난 `sent` 요청을 찾아 REQ8 의 대상에 `REQUEST-NO-ACK` 를 한 번 보낸다 |
 | REQ10 | 코드 변경 없음. 요청으로 띄운 worker 는 받은 메인의 Run 에 묶이므로 질문도 받은 메인에게 간다. `references/requests.md` 에 적는다 |
@@ -109,6 +109,7 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 | `R<n>.json` | 요청 하나. 생성 뒤에는 `R<n>.json.lock` 안에서 다시 읽고 바꾼다. 자동 완료와 메인의 실패 답이 겹쳐도 하나만 받는다 |
 
 `R<n>.json` 칸의 원본은 [`docs/data-schema.md`](../../data-schema.md) 의 「orch 루트에 더하는 파일」 이다.
+`done`, `failed` 로 닫을 때 고정한 지식 후보 절은 `knowledge`(`lines`, `at`) 칸과 결과 요약 끝에 남는다.
 쓰기는 옆 파일에 쓰고 rename 한다(기존 `lib/loop.ts` 의 `replace` 와 같은 방식).
 
 상태 전이(`nextRequestState`):
@@ -161,8 +162,8 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 | `orch request accept <번호>` | repo, run |
 | `orch request hold <번호> --reason <이유>` | repo, run |
 | `orch request reject <번호> --reason <이유>` | repo, run |
-| `orch request done <번호> [--reason <이유>]` | repo, run |
-| `orch request fail <번호> --reason <이유>` | repo, run |
+| `orch request done <번호> [--reason <이유>] (--knowledge <후보 id> \| --no-knowledge <이유>)` | repo, run |
+| `orch request fail <번호> --reason <이유> (--knowledge <후보 id> \| --no-knowledge <이유>)` | repo, run |
 | `orch request list [--open]` | repo |
 
 연동용 `send --delivery-id <ID> --json`과 `get`에는 필요한 저장소와 송신 Run을 명시한다. [요청 사용법](../../../skills/orch/references/requests.md#연동에서-보내고-조회하기)에 호출 방법과 응답을 적었다.

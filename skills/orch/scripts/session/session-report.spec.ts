@@ -14,6 +14,8 @@ import { pathOf } from '../lib/paths.ts'
 import type { FeedbackRepo } from '../lib/records/feedback-loop.ts'
 import { render } from '../lib/records/feedback.ts'
 import { readReport, REPORT_TITLES, type ReportDeps, type ReportSection } from './report.ts'
+import { render as renderKnowledge } from '../core/knowledge.ts'
+import { localDate } from '../lib/records/study.ts'
 
 const KEYS = ['GH', 'ORCH_DIR', 'GIT_CEILING_DIRECTORIES'] as const
 const saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]))
@@ -57,12 +59,13 @@ function brokenCandidate(repoPath: string, slug: string): void {
   write(join(pathOf('feedback', repoPath), `${slug}.md`), '# 옛 형식 후보\n본문\n')
 }
 
-async function report(): Promise<Record<string, { items: string[]; failed: boolean }>> {
+async function report(extra: Partial<ReportDeps> = {}): Promise<Record<string, { items: string[]; failed: boolean }>> {
   const deps: ReportDeps = {
     repos: () => {
       if (repos === 'fail') throw new Error('orca 연결 실패')
       return repos
     },
+    ...extra,
   }
   const got: ReportSection[] = await withGitTop(
     () => repo,
@@ -124,9 +127,10 @@ describe('세션 마무리 보고 묶음', () => {
     for (const title of REPORT_TITLES) assert.equal(got[title].failed, false, title)
   })
 
-  test('보드, 승인 파일, 피드백, 열린 PR 이 모두 비었으면 다섯 묶음 모두 빈 목록이고 실패가 없다', async () => {
+  test('보드, 승인 파일, 피드백, 열린 PR, 지식 후보가 모두 비었으면 지식 점검 밖의 묶음은 빈 목록이고, 지식 점검은 없음 줄과 안내 줄을 가지며 실패가 없다', async () => {
     const got = await report()
-    for (const title of REPORT_TITLES) assert.deepEqual(got[title], { items: [], failed: false }, title)
+    for (const title of REPORT_TITLES.filter((one) => one !== '지식 점검')) assert.deepEqual(got[title], { items: [], failed: false }, title)
+    assert.deepEqual(got['지식 점검'], { items: ['오늘 적힌 지식 후보 없음', ...KNOWLEDGE_TAIL], failed: false })
   })
 
   test('보드 파일이 깨졌으면 보드 대기와 외부 대기만 확인 실패이고 다른 묶음은 그대로 읽는다', async () => {
@@ -224,5 +228,55 @@ describe('세션 마무리 보고 묶음', () => {
     const got = await report()
     assert.equal(got['열린 PR'].items.length, 31)
     assert.match(got['열린 PR'].items[30], /한도 30개까지만 보였다/)
+  })
+})
+
+const KNOWLEDGE_TAIL = ['출처 꼴 예: 실측 YYYY-MM-DD <무엇을>, 사용자 확인 YYYY-MM-DD', '대화에서 적지 않은 지식이 있으면 orch knowledge add 로 적는다']
+
+// 이 저장소의 지식 후보 폴더에 후보 파일 하나를 쓴다
+function knowledge(id: string, topic: string, status: string, facts: { date: string; from: string; source?: string }[]): void {
+  write(
+    join(pathOf('knowledge', repo), `${id}.md`),
+    renderKnowledge(
+      { 종류: '새 사실', 층: 'team', 주제: topic, 상태: status, '적은 날': facts[0].date },
+      facts.map((f) => ({ date: f.date, fact: `${topic} 사실`, source: f.source ?? '', from: f.from })),
+    ),
+  )
+}
+
+describe('세션 마무리의 지식 점검 묶음', () => {
+  test('REPORT_TITLES 의 마지막은 지식 점검이다', () => {
+    assert.equal(REPORT_TITLES.at(-1), '지식 점검')
+  })
+
+  test('오늘 사실 줄이 있는 후보 둘(보류 하나, worker 가 적은 하나)을 세고 어제 줄만 있는 후보는 세지 않는다', async () => {
+    const now = new Date('2026-12-14T12:00:00+09:00')
+    knowledge('2026-12-14-aaaaaaaa', '배포 창', '보류', [{ date: '2026-12-14', from: '코디네이터' }])
+    knowledge('2026-12-14-bbbbbbbb', '로그인 설정', '후보', [{ date: '2026-12-14', from: 'worker wt-login', source: '실측' }])
+    knowledge('2026-12-13-cccccccc', '어제 것', '후보', [{ date: '2026-12-13', from: '코디네이터', source: '실측' }])
+    const got = await report({ now })
+    const items = got['지식 점검'].items
+    const yesterdayCounted = localDate(now) === '2026-12-13'
+    assert.equal(items[0], `오늘 적힌 지식 후보 ${yesterdayCounted ? 3 : 2}건`)
+    assert.ok(items.includes('배포 창 [보류] (2026-12-14-aaaaaaaa)'), items.join('\n'))
+    assert.ok(items.includes('로그인 설정 [후보] (2026-12-14-bbbbbbbb)'), items.join('\n'))
+    if (!yesterdayCounted) assert.ok(!items.some((line) => line.includes('어제 것')), items.join('\n'))
+    assert.deepEqual(items.slice(-2), KNOWLEDGE_TAIL)
+    assert.equal(got['지식 점검'].failed, false)
+  })
+
+  test('한국 시간 05시이면 06시 경계 전이라 전날 날짜로 적힌 후보도 센다', async () => {
+    knowledge('2026-12-13-cccccccc', '전날 것', '후보', [{ date: '2026-12-13', from: '코디네이터', source: '실측' }])
+    const got = await report({ now: new Date('2026-12-14T05:00:00+09:00') })
+    assert.ok(got['지식 점검'].items.includes('전날 것 [후보] (2026-12-13-cccccccc)'), got['지식 점검'].items.join('\n'))
+  })
+
+  test('지식 후보 읽기가 예외를 던지면 확인 실패 줄과 안내 줄이 나오고 묶음은 실패가 아니다', async () => {
+    const got = await report({
+      knowledge: () => {
+        throw new Error('후보 폴더를 읽지 못했다')
+      },
+    })
+    assert.deepEqual(got['지식 점검'], { items: ['확인 실패: 후보 폴더를 읽지 못했다', ...KNOWLEDGE_TAIL], failed: false })
   })
 })
