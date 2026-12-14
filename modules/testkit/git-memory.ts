@@ -1191,6 +1191,12 @@ export class MemoryGit {
 
   cmdRevList(args: string[], cwd: string, all: string[]): GitResult {
     const { repo, tree } = this.locate(cwd)
+    // 커밋 하나와 그 부모들(rev-list --parents -n 1 <커밋>)
+    if (args[0] === '--parents') {
+      if (args.length !== 4 || args[1] !== '-n' || args[2] !== '1') return unsupported(all)
+      const sha = this.mustResolve(repo, tree, args[3])
+      return ok(`${[sha, ...this.commit(sha).parents].join(' ')}\n`)
+    }
     const count = args.includes('--count')
     const { include, exclude } = this.revRange(
       repo,
@@ -1443,6 +1449,21 @@ export class MemoryGit {
     return ok()
   }
 
+  // ls-tree -r --name-only <커밋> [-- <경로>...]. 경로는 그 파일이나 그 폴더 아래 파일이다
+  cmdLsTree(args: string[], cwd: string, all: string[]): GitResult {
+    const dash = args.indexOf('--')
+    const head = dash < 0 ? args : args.slice(0, dash)
+    const paths = dash < 0 ? [] : args.slice(dash + 1).map((path) => path.replace(/\/+$/, ''))
+    if (head.length !== 3 || head[0] !== '-r' || head[1] !== '--name-only') return unsupported(all)
+    const { repo, tree } = this.locate(cwd)
+    const sha = this.resolveRev(repo, tree, head[2])
+    if (!sha) return fail(128, `fatal: Not a valid object name ${head[2]}\n`)
+    const files = Object.keys(this.treeOf(sha))
+      .filter((file) => paths.length === 0 || paths.some((path) => file === path || file.startsWith(`${path}/`)))
+      .sort(byteOrder)
+    return ok(files.map((file) => `${quotePath(file)}\n`).join(''))
+  }
+
   cmdCommitTree(args: string[], cwd: string, all: string[]): GitResult {
     const { repo, tree } = this.locate(cwd)
     let message: string | undefined
@@ -1514,20 +1535,6 @@ export class MemoryGit {
       }
     }
     return fail(1, '')
-  }
-
-  // ls-tree -r --name-only <커밋>. 커밋의 파일 경로를 모두 낸다
-  cmdLsTree(args: string[], cwd: string, all: string[]): GitResult {
-    if (args.length !== 3 || args[0] !== '-r' || args[1] !== '--name-only') return unsupported(all)
-    const { repo, tree } = this.locate(cwd)
-    const sha = this.resolveRev(repo, tree, args[2])
-    if (!sha) return fail(128, `fatal: Not a valid object name ${args[2]}\n`)
-    return ok(
-      Object.keys(this.treeOf(sha))
-        .sort(byteOrder)
-        .map((path) => `${quotePath(path)}\n`)
-        .join(''),
-    )
   }
 
   // check-ref-format --branch <이름>. 저장소가 없어도 된다. git 의 참조 이름 규칙(git help check-ref-format) 가운데 브랜치 이름에 걸리는 것을 본다
@@ -1637,11 +1644,11 @@ const COMMANDS: Record<string, Handler> = {
   'merge-tree': MemoryGit.prototype.cmdMergeTree,
   pull: MemoryGit.prototype.cmdPull,
   'commit-tree': MemoryGit.prototype.cmdCommitTree,
+  'ls-tree': MemoryGit.prototype.cmdLsTree,
   reflog: MemoryGit.prototype.cmdReflog,
   clone: MemoryGit.prototype.cmdClone,
   'ls-files': MemoryGit.prototype.cmdLsFiles,
   grep: MemoryGit.prototype.cmdGrep,
-  'ls-tree': MemoryGit.prototype.cmdLsTree,
   'check-ref-format': MemoryGit.prototype.cmdCheckRefFormat,
 }
 

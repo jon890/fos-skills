@@ -38,9 +38,10 @@
 //
 // 환경 변수: GH(gh 실행 파일), ORCH_CI_LOG_POLL_MS(--rerun 의 조회 간격, 기본 15000. 테스트가 줄인다)
 
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { readJobLog } from '../lib/github/action-job-log.ts'
 import { expandArgs } from '../lib/args.ts'
@@ -124,7 +125,7 @@ function logDir(top: string): string {
   return git(top, ['check-ignore', '-q', join(local, 'x.log')]).code === 0 ? local : join(tmpdir(), 'orch-ci-log')
 }
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   // --rerun 의 대기 한도는 부른 때부터 잰다. 로그를 받는 시간도 한도에 든다(스펙 DECISION8)
   const started = Date.now()
   let parsed
@@ -354,4 +355,6 @@ function main(argv: string[]): number {
   return failed ? 1 : waiting ? 3 : 0
 }
 
-process.exitCode = main(process.argv.slice(2))
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = main(process.argv.slice(2))
+}

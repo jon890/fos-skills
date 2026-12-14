@@ -57,7 +57,7 @@ function changedFiles(repo: string, base: string, head: string): [string[], stri
   return [gitLines(repo, ['diff', '--name-only', '--no-renames', mb, head]), gitLines(repo, ['diff', '--name-only', '--no-renames', mb, base])]
 }
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   const options = {
     base: { type: 'string' },
     head: { type: 'string' },
