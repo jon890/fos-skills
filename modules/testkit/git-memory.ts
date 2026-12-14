@@ -911,9 +911,11 @@ export class MemoryGit {
 
   // 목록 순서. 주 워크트리가 먼저이고 연결 워크트리는 이름(.git/worktrees 아래 폴더 이름) 순이다(실제 git 과 같다)
   private listed(repo: Repo): Worktree[] {
-    const [main, ...linked] = repo.bare ? [null, ...repo.worktrees] : repo.worktrees
-    return [...(main ? [main] : []), ...linked.sort((x, y) => (basename(x.dir) < basename(y.dir) ? -1 : 1))]
+    const main = repo.bare ? [] : repo.worktrees.slice(0, 1)
+    const linked = repo.worktrees.slice(main.length).sort((x, y) => (basename(x.dir) < basename(y.dir) ? -1 : 1))
+    return [...main, ...linked]
   }
+
 
   cmdWorktree(args: string[], cwd: string, all: string[]): GitResult {
     const { repo } = this.locate(cwd)
