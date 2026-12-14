@@ -3,10 +3,11 @@
 //   - 그 단계가 설계 단계면 머지 커밋의 「PR 나눔」 표를 읽어 같은 명령에 PR 줄 생성을 담는다(--pr-rows, --design)
 //     표가 깨졌거나 머지 커밋을 읽지 못하면 { problem } 을 돌려준다. 부르는 쪽이 이유를 알리고 다음 실행에서 다시 읽는다
 //   - PR 줄에 걸린 PR 은 줄 머지로 반영한다(pr-row-merge)
+//   - PR 나눔 표보다 먼저 띄운 구현 worker 의 PR(계획 단계 worker 안에서 연 첫 PR)은 그 단계의 PR 나눔 번호 줄에 걸고 머지로 반영한다(stageRowMerge)
 // 계약은 docs/features/board-feature-pr-rows/design.md 의 「머지 반영」 이 소유한다
 
 import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
-import { applyTable, hasPrRows, hiddenStageLine, mergeRowPr, rowsItemDone, rowsOfPr } from '../../../../../modules/work-board/pr-rows.ts'
+import { addRowPr, applyTable, branchRowNumber, hasPrRows, hiddenStageLine, mergeRowPr, prRowsOf, rowsItemDone, rowsOfPr } from '../../../../../modules/work-board/pr-rows.ts'
 import { featureMergePlan, featureStageOfLine, isFeatureItem } from '../../core/feature-stages.ts'
 import { prNumbers, type BoardItem, type BoardStep } from '../../core/board.ts'
 import { boardWorkerRows } from '../../core/board-workers.ts'
@@ -41,7 +42,7 @@ export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[]
   const pr = typeof source === 'string' ? source : null
   if (!isFeatureItem(item) || (pr && prNumbers(item['merged-pr']).has(pr))) return null
   const plan = featureMergePlan(item, steps, source, [])
-  if (!plan) return pr ? rowMerge(repo, item, steps, pr) : null
+  if (!plan) return pr ? (rowMerge(repo, item, steps, pr) ?? stageRowMerge(repo, item, steps, pr)) : null
   const files = pr && plan.featureUnknown ? jsonResult<{ files?: { path: string; additions?: number }[] }>(github().pulls.viewJson(pr, 'files', { cwd: repo })) : null
   const resolved =
     files?.ok && Array.isArray(files.data.files)
@@ -102,6 +103,32 @@ function rowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: string)
   mergeRowPr(next, root, Number(pr))
   const status = rowsStatus(next, steps, [])
   return { done: [], add: null, status, lastStage: status === 'done', feature: null, featureUnknown: false, rows: 'merge', op: { kind: 'pr-row-merge', id: item.id, pr, repo: root } }
+}
+
+// 표를 적용하기 전에 띄운 구현 worker 의 PR 머지. 계획 단계 worker 가 PR 나눔 표보다 먼저 첫 PR 을 열면 worker 줄은 PR 줄이 아니라 구현 단계 줄을 맡는다.
+// 표가 적용되면 그 구현 단계 줄은 PR 줄에 가려 단계 목록에 없고, 줄에도 PR 이 없어 단계 반영도 줄 머지도 하지 못했다(arch-config-zone 의 PR1 #1109).
+// 맡은 줄이 모두 구현 단계면 PR 나눔 번호(`기능 implementation 1/6`), 없으면 브랜치의 -prN, 그것도 없으면 1번 줄에 PR 을 걸고 머지로 적는다.
+// 그 줄에 이미 PR 이 걸려 있으면 어느 PR 이 맞는지 모르므로 걸지 않는다
+function stageRowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: string): FeatureAdvance | null {
+  if (!hasPrRows(item)) return null
+  const owner = boardWorkerRows(item).find((row) => row['feature-steps'] && !row['feature-report'] && String(row.pr) === pr)
+  if (!owner) return null
+  const owned = new Set(owner['feature-steps']!.split(',').map(Number))
+  const stages = ['details', 'next']
+    .flatMap((key) => (Array.isArray(item[key]) ? (item[key] as unknown[]) : []))
+    .map((line) => (typeof line === 'string' ? line : String((line as { text?: unknown })?.text ?? '')))
+    .filter((text) => owned.has(Number(/^\s*(\d+)\./.exec(text)?.[1])))
+    .map((text) => featureStageOfLine(text))
+  if (stages.length !== owned.size || !stages.every((stage) => stage?.name === 'implementation')) return null
+  const number = stages.find((stage) => stage?.part !== undefined)?.part ?? branchRowNumber(owner.branch) ?? 1
+  const root = mainCheckout(repo)
+  const next = structuredClone(item) as Record<string, unknown>
+  const target = prRowsOf(next).find((row) => row.number === number)
+  if (!target || target.prs.length > 0) return null
+  addRowPr(target, root, Number(pr))
+  mergeRowPr(next, root, Number(pr))
+  const status = rowsStatus(next, steps, [])
+  return { done: [], add: null, status, lastStage: status === 'done', feature: null, featureUnknown: false, rows: 'merge', op: { kind: 'pr-row-merge', id: item.id, pr, repo: root, row: number } }
 }
 
 // 표를 적용한 보드 명령의 결과(stdout 의 JSON)에서 코디네이터가 볼 줄을 만든다. 표 적용이 아닌 명령의 결과에는 빈 목록이다.

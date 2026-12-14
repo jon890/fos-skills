@@ -11,6 +11,7 @@ import { itemProgress, prRowLines } from '../../../../../extensions/work-board/h
 import { readyNotices, type ReadyNotice } from '../../core/step-ready.ts'
 import { boardReadySteps } from './step-ready.ts'
 import { featureAdvance } from '../board/feature-advance.ts'
+import { applyOp, stepsOf } from '../../../../../modules/work-board/ops.ts'
 
 const TABLE = JSON.stringify([
   { number: 1, name: '저장', requirements: ['REQ1'], predecessors: [] },
@@ -155,4 +156,65 @@ test('마지막 PR 줄 머지의 반영 계획은 끝나지 않은 기능 verify
   )
   assert.ok(finished && !('problem' in finished))
   assert.deepEqual([finished.status, finished.lastStage], ['done', true])
+})
+
+test('PR 나눔 표보다 먼저 연 첫 PR 이 머지되면 구현 단계 번호의 빈 줄에 PR 을 걸고 머지로 적어, 뒤 줄의 기다림이 풀린다', (t) => {
+  // 재현: arch-config-zone 의 PR1 #1109. 계획 단계 worker 가 표 적용 전에 띄워져 worker 줄이 PR 줄 대신 구현 단계 줄(4)을 맡았다.
+  // 표가 적용되면 그 줄은 PR 줄에 가려 단계 목록에 없어 단계 반영이 stage-count 로 건너뛰고, 줄에도 PR 이 없어 줄 머지도 못 했다
+  const repo = tempDir('pr-rows-first-', t)
+  const row = (id: string, number: number, after: string[]) => ({ id, number, name: `줄${number}`, requirements: [], after, status: '계획 전', prs: [] })
+  const item = {
+    id: 'a',
+    status: 'doing',
+    feature: 'docs/features/a',
+    'feature-repo': repo,
+    pr: '1109',
+    'merged-pr': '1100, 1106',
+    workers: [{ role: 'follow', worktree: 'pr1', branch: 'feat/a-pr1', pr: 1109, status: 'done', 'feature-steps': '4' }],
+    details: [
+      { text: '1. 기능 spec', done: true },
+      { text: '2. 기능 technical-design', done: true },
+      { text: '3. 기능 plan: PR 나눔 계획(PR1 worker 안에서)', done: true },
+      { text: '4. 기능 implementation 1/2: PR1 틀', done: false },
+    ],
+    'pr-rows': [row('r1', 1, []), row('r2', 2, ['r1'])],
+  }
+  const board = { items: [item] }
+  const steps = stepsOf(item as never).steps
+  assert.deepEqual(
+    steps.map((step) => step.number),
+    [1, 2, 3],
+    '구현 단계 줄 4 는 PR 줄에 가려 단계 목록에 없다',
+  )
+  const plan = featureAdvance(repo, item, steps, '1109')
+  assert.ok(plan && !('problem' in plan), '고치기 전에는 null 이라 마무리가 "기능 단계를 확인하지 못했다" 로 실패했다')
+  assert.deepEqual([plan.rows, plan.status, plan.op], ['merge', 'doing', { kind: 'pr-row-merge', id: 'a', pr: '1109', repo, row: 1 }])
+  const applied = applyOp(plan.op, board as never)
+  assert.ok(applied.ok && applied.changed, JSON.stringify(applied))
+  const [r1, r2] = item['pr-rows'] as { status: string; prs: unknown[] }[]
+  assert.deepEqual([r1.status, r1.prs], ['머지됨', [{ repo, number: 1109, merged: true }]])
+  assert.equal(r2.status, '계획 전', '앞 줄이 머지돼 PR2 의 차례가 된다')
+  assert.equal(item['merged-pr'], '1100, 1106, 1109')
+  assert.equal((item as Record<string, unknown>).pr, undefined)
+})
+
+test('구현 단계 PR 을 걸 줄에 이미 다른 PR 이 있으면 어느 PR 이 맞는지 모르므로 걸지 않는다', (t) => {
+  const repo = tempDir('pr-rows-taken-', t)
+  const item = {
+    id: 'a',
+    status: 'doing',
+    feature: 'docs/features/a',
+    'feature-repo': repo,
+    pr: '1109',
+    workers: [{ role: 'follow', worktree: 'pr1', branch: 'feat/a', pr: 1109, status: 'done', 'feature-steps': '2' }],
+    details: [
+      { text: '1. 기능 technical-design', done: true },
+      { text: '2. 기능 implementation 1/2: PR1 틀', done: false },
+    ],
+    'pr-rows': [{ id: 'r1', number: 1, name: '틀', requirements: [], after: [], status: '작업 중', prs: [{ repo, number: 1200 }] }],
+  }
+  assert.equal(featureAdvance(repo, item, stepsOf(item as never).steps, '1109'), null)
+  // 보드 동작도 줄이 차 있으면 거절한다
+  const refused = applyOp({ kind: 'pr-row-merge', id: 'a', pr: '1109', repo, row: 1 }, { items: [item] } as never)
+  assert.ok(!refused.ok && /빈 PR 줄 1/.test(refused.refusal.message), JSON.stringify(refused))
 })

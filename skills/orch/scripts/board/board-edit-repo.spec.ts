@@ -306,3 +306,17 @@ test('orch board pr-row --detach, --move 는 잘못 붙어 머지됨이 된 줄�
   await refused(['pr-row', 'x', '2', '--detach', '1682'], /걸려 있지 않다/)
   await refused(['pr-row', 'x', '2', '--detach', '1', '--move', '2'], /사용법|--detach/, 2)
 })
+
+test('orch board pr-row --move --merged 는 머지 반영을 놓친 PR 을 빈 줄에 머지로 걸고 항목의 pr 칸에서 merged-pr 로 옮긴다', async () => {
+  // 재현: arch-config-zone 의 PR1 #1109 는 머지됐지만 반영을 놓쳐 pr 칸에 남았고 1번 줄은 PR 없이 계획 전이었다.
+  // --move 만으로는 merged-pr 에 없는 PR 을 열린 PR 로 걸어 줄이 머지됨이 되지 않는다
+  const row = (id: string, number: number, name: string, after: string[] = []) => ({ id, number, name, requirements: [], after, status: '계획 전', prs: [] })
+  save([item({ pr: '1109, 1134', 'merged-pr': '1114', 'pr-rows': [row('r1', 1, '틀'), row('r2', 2, '화면', ['r1'])] })])
+  await refused(['pr-row', 'x', '1', '--merged'], /사용법|--merged/, 2)
+  await refused(['pr-row', 'x', '1', '--detach', '1109', '--merged'], /사용법|--merged/, 2)
+  await ok(['pr-row', 'x', '1', '--move', '1109', '--merged'], 'BOARD-PR-ROW x moved #1109 PR1 틀 #1109 · 머지됨')
+  const saved = JSON.parse(readFileSync(file, 'utf8')).items[0]
+  assert.equal(saved.pr, 1134)
+  assert.equal(saved['merged-pr'], '1114, 1109')
+  assert.equal(saved['pr-rows'][1].status, '계획 전', '앞 줄이 머지돼 2번 줄의 기다림이 풀린다')
+})
