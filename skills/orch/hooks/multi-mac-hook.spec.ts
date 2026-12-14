@@ -1,15 +1,14 @@
-// 두 맥 경계의 PreToolUse 훅(hooks/block-cross-mac.ts)을 실제 프로세스로 부른다.
-// 합성 머신 정책과 임시 git 저장소를 쓰고, 원격 Orca 에는 닿지 않는다.
+// 두 맥 경계의 PreToolUse 훅(hooks/block-cross-mac.ts)을 같은 프로세스에서 부른다. 훅 입력 JSON 을 넘기고 stdout 에 낼 글을 받는다.
+// 합성 머신 정책과 임시 저장소 폴더를 쓰고, 원격 Orca 에는 닿지 않는다. 외부 명령은 tests/fixtures/multi-mac.ts 의 가짜가 답한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { makeFixture, type Fixture } from '../tests/fixtures/multi-mac.ts'
+import { hookOutput } from './block-cross-mac.ts'
+import { inFixture, makeFixture, type Fixture } from '../tests/fixtures/multi-mac.ts'
 
-const HOOK = fileURLToPath(new URL('./block-cross-mac.ts', import.meta.url))
 const HOOKS_JSON = fileURLToPath(new URL('./hooks.json', import.meta.url))
 
 describe('block-cross-mac 훅', () => {
@@ -19,15 +18,10 @@ describe('block-cross-mac 훅', () => {
   })
   after(() => rmSync(fx.root, { recursive: true, force: true }))
 
-  function decide(command: string, cwd = fx.repo, env = fx.env): { decision: string; reason: string } {
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', HOOK], {
-      input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd }),
-      encoding: 'utf8',
-      env,
-    })
-    assert.equal(done.status, 0, done.stderr)
-    if (!done.stdout.trim()) return { decision: 'pass', reason: '' }
-    const out = JSON.parse(done.stdout).hookSpecificOutput
+  function decide(command: string, cwd = fx.repo, env: NodeJS.ProcessEnv = {}): { decision: string; reason: string } {
+    const stdout = inFixture(fx, env, () => hookOutput(JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd })))
+    if (!stdout.trim()) return { decision: 'pass', reason: '' }
+    const out = JSON.parse(stdout).hookSpecificOutput
     return { decision: out.permissionDecision, reason: out.permissionDecisionReason }
   }
 
@@ -54,23 +48,24 @@ describe('block-cross-mac 훅', () => {
   })
 
   test('머신 정책이 없으면 교차 맥 호출은 모두 막고 로컬 호출은 통과한다', () => {
-    const env = { ...fx.env, ORCH_MULTI_MAC_POLICY: join(fx.root, 'none.json') }
+    const env = { ORCH_MULTI_MAC_POLICY: join(fx.root, 'none.json') }
     assert.equal(decide('orca orchestration send --on peer-mac --to term_peer --body b', fx.repo, env).decision, 'deny')
     assert.equal(decide('orca terminal list --environment anything', fx.repo, env).decision, 'deny')
     assert.equal(decide('orca terminal list --json', fx.repo, env).decision, 'pass')
   })
 
   test('원격 지정 없는 reply 는 받은편지함의 보낸 쪽이 다른 맥이면 막고 같은 맥이면 통과한다', () => {
-    const fake = join(fx.root, 'inbox-orca')
-    const inbox = JSON.stringify({ ok: true, result: { messages: [{ id: 'msg_local', from: 'term_worker' }, { id: 'msg_remote', from: 'term_far on peer-device' }] } })
-    writeFileSync(fake, `#!/bin/sh\nprintf '%s' '${inbox}'\n`, { mode: 0o755 })
-    const env = { ...fx.env, ORCA: fake }
-    assert.equal(decide('orca orchestration reply --id msg_local --body 그렇게 한다', fx.repo, env).decision, 'pass')
-    const blocked = decide('orca orchestration reply --id msg_remote --body 회사자료', fx.repo, env)
-    assert.equal(blocked.decision, 'deny')
-    assert.match(blocked.reason, /orca orchestration send --on peer-mac --to term_peer/)
-    const noPolicy = { ...env, ORCH_MULTI_MAC_POLICY: join(fx.root, 'none.json') }
-    assert.equal(decide('orca orchestration reply --id msg_remote --body b', fx.repo, noPolicy).decision, 'pass')
+    fx.inbox = [{ id: 'msg_local', from: 'term_worker' }, { id: 'msg_remote', from: 'term_far on peer-device' }]
+    try {
+      assert.equal(decide('orca orchestration reply --id msg_local --body 그렇게 한다').decision, 'pass')
+      const blocked = decide('orca orchestration reply --id msg_remote --body 회사자료')
+      assert.equal(blocked.decision, 'deny')
+      assert.match(blocked.reason, /orca orchestration send --on peer-mac --to term_peer/)
+      const noPolicy = { ORCH_MULTI_MAC_POLICY: join(fx.root, 'none.json') }
+      assert.equal(decide('orca orchestration reply --id msg_remote --body b', fx.repo, noPolicy).decision, 'pass')
+    } finally {
+      fx.inbox = null
+    }
   })
 
   test('리다이렉트 대상의 변수는 원격 지정이 아니라 통과한다', () => {
@@ -97,9 +92,8 @@ describe('block-cross-mac 훅', () => {
   })
 
   test('Bash 가 아닌 도구와 읽지 못한 입력은 통과한다', () => {
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', HOOK], { input: 'not json', encoding: 'utf8', env: fx.env })
-    assert.equal(done.status, 0)
-    assert.equal(done.stdout, '')
+    assert.equal(inFixture(fx, {}, () => hookOutput('not json')), '')
+    assert.equal(inFixture(fx, {}, () => hookOutput(JSON.stringify({ tool_name: 'Write', tool_input: { file_path: 'x' }, cwd: fx.repo }))), '')
   })
 
   test('hooks.json 의 PreToolUse(Bash) 와 SessionStart 에 등록돼 있다', () => {

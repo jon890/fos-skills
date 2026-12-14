@@ -132,7 +132,6 @@ skills/orch/hooks/block-review-cap-comment.spec.ts
 skills/orch/hooks/block-worker-done.spec.ts
 skills/orch/hooks/compact-board-context.spec.ts
 skills/orch/hooks/coordinator-hooks.spec.ts
-skills/orch/hooks/multi-mac-hook.spec.ts
 skills/orch/hooks/run-unbound.spec.ts
 skills/orch/hooks/shared-pr-body.spec.ts
 skills/orch/scripts/board/board-approval.spec.ts
@@ -220,7 +219,6 @@ skills/orch/scripts/lib/distribution/distribute-tick-receive.spec.ts
 skills/orch/scripts/lib/distribution/distribute-tick-resend.spec.ts
 skills/orch/scripts/lib/distribution/distribute-tick.spec.ts
 skills/orch/scripts/lib/distribution/handoff-address.spec.ts
-skills/orch/scripts/lib/distribution/multi-mac-policy.spec.ts
 skills/orch/scripts/lib/distribution/relay-tick.spec.ts
 skills/orch/scripts/lib/git.spec.ts
 skills/orch/scripts/lib/github/gh-budget.spec.ts
@@ -367,14 +365,12 @@ skills/orch/tests/fixtures/github-memory-main.ts
 skills/orch/tests/fixtures/github-memory.ts
 skills/orch/tests/fixtures/github-spec.ts
 skills/orch/tests/fixtures/golden-inproc.ts
-skills/orch/tests/fixtures/golden-issue-cases.ts
 skills/orch/tests/fixtures/golden-run.ts
 skills/orch/tests/fixtures/launch-worker-run.ts
 skills/orch/tests/fixtures/loop-order-run.ts
 skills/orch/tests/fixtures/memory-main.ts
 skills/orch/tests/fixtures/merge-queue-fakes.ts
 skills/orch/tests/fixtures/merge-queue-run.ts
-skills/orch/tests/fixtures/multi-mac.ts
 skills/orch/tests/fixtures/notify-conflicts-run.ts
 skills/orch/tests/fixtures/orch-doctor-run.ts
 skills/orch/tests/fixtures/orch-loop-harness.ts

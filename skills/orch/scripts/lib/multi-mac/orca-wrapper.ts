@@ -52,29 +52,36 @@ export function realOrca(pathValue = process.env.PATH ?? ''): string | null {
   return null
 }
 
-export function main(argv: string[]): number {
+// 래퍼가 할 일을 정한다. 거부와 진짜 orca 를 찾지 못한 경우는 종료 코드와 stderr 줄, 통과면 넘길 진짜 orca 경로다.
+// 프로세스를 띄우지 않으므로 테스트는 이 함수로 판정과 진짜 orca 찾기를 본다
+export type Route = { code: number; message: string } | { bin: string }
+
+export function route(argv: string[], env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): Route {
   const words = argv.map((text) => ({ text, dynamic: false }))
-  const envValue = process.env.ORCA_ENVIRONMENT
+  const envValue = env.ORCA_ENVIRONMENT
   const call = orcaCall(words, envValue === undefined ? {} : { ORCA_ENVIRONMENT: { text: envValue, dynamic: false } })
   let verdict: { allow: true } | { allow: false; reason: string } = { allow: true }
   try {
-    const dirs = [...new Set([process.env.ORCH_SESSION_CWD, process.cwd()].filter((d): d is string => !!d))]
-    for (const cwd of dirs) {
-      verdict = judgeOrca(call, { cwd, agent: agentOf(process.env) })
+    const dirs = [...new Set([env.ORCH_SESSION_CWD, cwd].filter((d): d is string => !!d))]
+    for (const dir of dirs) {
+      verdict = judgeOrca(call, { cwd: dir, agent: agentOf(env) })
       if (!verdict.allow) break
     }
   } catch (err) {
     verdict = { allow: false as const, reason: `orch 두 맥 경계: 판정하다 예상 밖 오류가 났다: ${err instanceof Error ? err.message : String(err)}` }
   }
-  if (!verdict.allow) {
-    process.stderr.write(`${verdict.reason}\n`)
-    return 126
+  if (!verdict.allow) return { code: 126, message: verdict.reason }
+  const bin = realOrca(env.PATH ?? '')
+  return bin ? { bin } : { code: 127, message: 'orch 두 맥 경계: PATH 에서 래퍼가 아닌 진짜 orca 를 찾지 못했다' }
+}
+
+export function main(argv: string[]): number {
+  const routed = route(argv)
+  if ('code' in routed) {
+    process.stderr.write(`${routed.message}\n`)
+    return routed.code
   }
-  const bin = realOrca()
-  if (!bin) {
-    process.stderr.write('orch 두 맥 경계: PATH 에서 래퍼가 아닌 진짜 orca 를 찾지 못했다\n')
-    return 127
-  }
+  const { bin } = routed
   const done = spawnSync(bin, argv, { stdio: 'inherit' })
   if (done.error) {
     process.stderr.write(`orch 두 맥 경계: ${bin} 를 실행하지 못했다: ${done.error.message}\n`)
