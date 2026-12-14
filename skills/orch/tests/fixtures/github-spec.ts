@@ -1,13 +1,57 @@
-// 테스트가 GitHub 메모리 모델 명세(github-memory-main.ts 의 MemorySpec)를 파일로 주고받는 도우미다.
+// 테스트가 GitHub 메모리 모델 명세(MemorySpec)를 파일로 주고받는 도우미다. 명세로 메모리 모델을 만드는 memoryOf 도 여기 둔다.
+// 이 파일은 프로세스를 띄우지 않는다. 명세를 프로세스 실행기로 돌리는 쪽은 github-memory-main.ts 다.
 // 실행기는 withMemorySpec 으로 명세 파일을 매 호출 읽어 withGitHub 로 감싸고, 끝나면 포트 호출을 JSON 줄로 호출 기록 파일에 붙인다.
 // 테스트가 호출 사이에 명세 파일을 바꾸면 다음 호출이 바뀐 상태를 본다. 메모리 모델이 바꾼 상태(머지, 브랜치 갱신)는 명세에 돌려 쓰지 않는다.
 // 바뀐 상태를 보려면 호출 기록(memoryCalls)의 메서드와 인자를 본다.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { ghTickOffline } from '../../scripts/lib/github/gh-tick.ts'
 import { withGitHub } from '../../scripts/lib/github/port.ts'
-import type { PrFacts } from '../../scripts/lib/github/types.ts'
-import { memoryOf } from './github-memory-main.ts'
-import type { MemorySpec } from './github-memory-main.ts'
+import type { PrFacts, PrListQuery } from '../../scripts/lib/github/port.ts'
+import { MemoryGitHub } from './github-memory-model.ts'
+import type { MemoryFailure, MemoryMethod, MemoryState } from './github-memory-model.ts'
+
+// cwd 가 있으면 그 폴더에서 부른 pr list 에만 답한다(저장소마다 다른 열린 PR)
+export type ListAnswer = { query: Partial<PrListQuery>; cwd?: string; rows?: PrFacts[]; failure?: MemoryFailure }
+export type MemorySpec = {
+  state: Partial<MemoryState>
+  failures?: Partial<Record<MemoryMethod, MemoryFailure[]>>
+  currentPr?: string
+  lists?: ListAnswer[]
+}
+
+class SpecGitHub extends MemoryGitHub {
+  private readonly lists: ListAnswer[]
+  // 지금 답하는 pr list 의 cwd. 호출 기록(onEveryCall)이 답(listRows)보다 먼저 돈다
+  private listCwd: string | undefined
+
+  constructor(spec: MemorySpec) {
+    super({ ...spec.state, ...(spec.currentPr === undefined ? {} : { currentPr: spec.currentPr }) })
+    this.lists = spec.lists ?? []
+    this.onEveryCall((method, args) => {
+      if (method === 'pulls.list') this.listCwd = (args[1] as { cwd?: string } | undefined)?.cwd
+      const failure = method === 'pulls.list' ? this.answerOf(args[0] as PrListQuery)?.failure : undefined
+      if (failure) this.failNext(method, failure)
+    })
+  }
+
+  private answerOf(query: PrListQuery): ListAnswer | undefined {
+    return this.lists.find((answer) => (answer.cwd === undefined || answer.cwd === this.listCwd) &&
+      Object.entries(answer.query).every(([key, value]) => query[key as keyof PrListQuery] === value))
+  }
+
+  protected override listRows(query: PrListQuery): PrFacts[] | number | undefined {
+    return this.answerOf(query)?.rows ?? super.listRows(query)
+  }
+}
+
+export function memoryOf(spec: MemorySpec): MemoryGitHub {
+  const memory = new SpecGitHub(spec)
+  for (const [method, failures] of Object.entries(spec.failures ?? {})) {
+    for (const failure of failures ?? []) memory.failNext(method as MemoryMethod, failure)
+  }
+  return memory
+}
+
 
 // skipped 는 그 호출 때 틱에 GitHub 연결 실패 표시가 있었는지다. gh 를 거치는 메서드는 이때 실행 없이 건너뛴다. pid 는 호출한 프로세스다
 export type MemoryCall = { method: string; args: unknown[]; skipped: boolean; pid: number }

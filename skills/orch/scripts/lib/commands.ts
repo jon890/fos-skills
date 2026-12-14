@@ -326,7 +326,7 @@ const ROWS: Row[] = [
     ['clear-done', '<항목> | --all'],
     ['undo', '<항목>'],
     ['worker-dismiss', '<항목> <워크트리 또는 dispatch>'],
-    ['pr-row', '<항목> <번호>|--row-id <줄 id> [--progress <문구>] [--wait <문구>] [--assign <워크트리>]'],
+    ['pr-row', '<항목> <번호>|--row-id <줄 id> [--progress <문구>] [--wait <문구>] [--assign <워크트리>] | --detach <PR> | --move <PR> [--merged]'],
     ['ignore', '<항목> <PR>'],
     ['check', '<항목> <번호> --command <명령> --expect <글> --pr <N> | --clear'],
     ['get', '<항목> <칸>|step <번호> [--json]'],
@@ -596,6 +596,8 @@ const ROWS: Row[] = [
   { group: 'paths', verb: null, script: 'paths/orch_paths.ts', context: ['repo'], legacy: { name: 'orch_paths', flags: [] }, usage: 'orch paths <이름> | orch paths check | orch paths tmp' },
   // status. Run 은 문맥으로 채우지 않는다(스펙 DECISION22). 주지 않으면 루프에 등록된 Run 을 모두 본다
   { group: 'status', verb: null, script: 'status/orch-status.ts', context: ['repo'], legacy: null, usage: 'orch status [--run <Run>]' },
+  // 세션 마무리. Run 은 문맥에서 채우지 않는다. 부른 세션의 Run 만 끈다(session/session-wrapup.ts 머리 주석)
+  { group: 'session', verb: 'wrapup', script: 'session/session-wrapup.ts', context: ['repo'], legacy: null, usage: 'orch session wrapup [--force]' },
   // ci. 저장소 문맥을 쓰지 않는다. 워크트리에서도 주 checkout 을 채워 지금 브랜치의 PR 과 worker 판별이 틀어진다(docs/features/orch-ci-log/design.md)
   { group: 'ci', verb: 'log', script: 'ci/ci-log.ts', usage: 'orch ci log [<PR> | <job 주소>] [--job <job 번호>] [--rerun [--max-wait <초>]]' },
   // pr. worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결한다. --repo 는 <owner>/<repo> 라 저장소 폴더 문맥을 채우지 않는다

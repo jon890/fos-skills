@@ -10,6 +10,12 @@
 //     넘겨받기 모드의 새 루프는 옛 pid 가 자기 pid 로 바뀔 때까지 기다리고 자기 pid 면 잠금을 얻는다(ADR-032).
 //     --start 는 loopStatus 와 이 잠금을 함께 본다.
 //
+// 등록 잠금: state/loop-runs.lock 은 마지막 Run 을 빼고 TERM 을 보내는 사이에 다른 세션의 --start 가 꺼질 루프에 합류하는 틈을 막는다.
+//     쥐는 구간은 셋이다. --stop --run 의 등록 해제부터 루프가 끝날 때까지, 새로 띄우는 --start 의 도는 루프 확인부터 자식 spawn 까지,
+//     합류하는 --start 의 pid 재확인과 등록 쓰기다. orca 조회는 잠금 밖에서 하고, 잡는 차례는 늘 takeover.lock 다음이다.
+//     재진입하지 않는다. 쥔 채 잠금을 잡는 함수를 부르면 자기 pid 를 남의 것으로 보고 한도까지 기다린다.
+//     한도(ORCH_LOOP_RUNS_LOCK_WAIT_SEC, 기본 30초) 안에 얻지 못하면 --start 는 LOOP-RUNS-BUSY, --stop 은 LOOP-STOP-BUSY 와 1 이다.
+//
 // 명의: Orca 는 orchestration 호출의 호출자를 그 프로세스가 나온 터미널로 정한다. 환경 변수를 빼도 바뀌지 않는다(실측).
 //     루프는 --start 한 터미널의 명의를 물려받으므로, 그 터미널이 다른 Run 에 묶였으면 이 Run 의 질문 조회가 consumer_fenced
 //     ("This caller is bound to Run X, not Run Y")로 틱마다 실패한다. 그래서 --start 는 띄우거나 합류하기 전에
@@ -35,6 +41,7 @@
 //     그렇게 새로 쓴 Run 이 도는 루프를 만나면 합류로 보고 LOOP-JOINED 와 0 이다.
 //     지운 Run 의 세션이 살아 있으면 LOOP-RESTARTED 메시지나 doctor 의 미등록 안내를 따라 다시 등록한다.
 //     --stop 도 --run 이 없으면 finish.run 을 쓴다.
+//     Run 하나를 빼는 종료는 stopRun 이 줄을 찍지 않고 RunStopResult 로 돌려준다. stop() 은 그 값을 --stop 의 줄과 종료 코드로 바꾼다.
 //
 // 틱 자식: 부모는 틱 자식 하나가 끝나면 pipeline.tick_sec 을 기다린 뒤 다음 틱 자식을 띄운다. 겹치지 않는다.
 //     pipeline.slow_sec 이 있고 --once 가 아니면 틱 자식을 --fast 로 띄우고, 느린 틱 자식(--slow, orch-loop.ts 머리 주석의 「느린 단계」)을
@@ -96,7 +103,20 @@ import { envMs } from '../lib/env.ts'
 import { notifyAddress } from '../lib/distribution/address-notice.ts'
 import { issueClosed } from '../lib/distribution/distribute.ts'
 import { reclaim } from '../lib/coordinator/events.ts'
-import { DEFAULT_ALIVE_SEC, slowTickLimitMs, isLoopProcess, isRegistered, lockFile, loopStatus, readLoop, registeredRuns, registerRun, unregisterRun, writeLoop } from '../lib/coordinator/loop.ts'
+import {
+  DEFAULT_ALIVE_SEC,
+  slowTickLimitMs,
+  isLoopProcess,
+  isRegistered,
+  lockFile,
+  loopStatus,
+  readLoop,
+  registeredRuns,
+  registerRun,
+  runsLockFile,
+  unregisterRun,
+  writeLoop,
+} from '../lib/coordinator/loop.ts'
 import type { LoopState } from '../lib/coordinator/loop.ts'
 import { markStreakSent, watchStreak } from '../lib/coordinator/notice-digest.ts'
 import { orcaJson } from '../lib/orca.ts'
@@ -111,6 +131,7 @@ import { waiterPids } from '../lib/coordinator/waiters.ts'
 import { orchWord } from '../lib/commands.ts'
 import { findMain, otherLoopRepo } from '../lib/coordinator/main-coordinator.ts'
 import { callerRun, readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand, runRebindTarget } from '../lib/coordinator/main-guard.ts'
+import type { Caller } from '../lib/coordinator/main-guard.ts'
 import { shQuote } from '../lib/py.ts'
 import { createSteps, ownerNotice } from '../lib/coordinator/run-guidance.ts'
 import { announce, coordinatorActivity, moveWorkers, notifyMoved, pendingRuns, settlePending, writePending } from './takeover.ts'
@@ -275,7 +296,8 @@ function legacyHint(pid: unknown, run: unknown): void {
 // rejoin 은 살아 있는 루프가 없을 때 이 --start 가 이미 있던 등록을 새로 쓴 경우다(머리 주석의 「Run」). 그사이 뜬 루프에 합류로 본다.
 // loop.json 의 pid 가 찾은 pid 와 다르면 루프가 막 뜨는 중이다. 그 루프는 시작할 때 앞 루프의 alive_at 이전 등록을 지우므로,
 // 이미 등록된 Run 이어도 registered_at 을 새로 써서 지워지지 않게 한다(머리 주석의 「Run」)
-async function joinLoop(ctx: Context, found: { pid: number; run: string }, raced: boolean, rejoin = false): Promise<number> {
+// 등록은 등록 잠금 안에서 루프 pid 를 다시 본 뒤 쓴다. 그사이 루프가 끝났으면 등록하지 않고 LOOP_GONE 을 돌려준다(머리 주석의 「등록 잠금」)
+async function joinLoop(ctx: Context, found: { pid: number; run: string }, raced: boolean, rejoin = false): Promise<number | typeof LOOP_GONE> {
   const state = readLoop(ctx.repo)
   const starting = state === null || Number(state.pid) !== found.pid
   const registered = ctx.run ? isRegistered(ctx.repo, ctx.run) : false
@@ -300,7 +322,14 @@ async function joinLoop(ctx: Context, found: { pid: number; run: string }, raced
     }
   }
   if (ctx.run) {
-    registerRun(ctx.repo, ctx.run, ctx.specsDir, starting, process.env.ORCA_TERMINAL_HANDLE)
+    const run = ctx.run
+    const held = await holdRuns(ctx.repo, async () => {
+      if (running(ctx.repo)?.pid !== found.pid) return false
+      registerRun(ctx.repo, run, ctx.specsDir, starting, process.env.ORCA_TERMINAL_HANDLE)
+      return true
+    })
+    if (held === null) return runsBusy(ctx.repo)
+    if (!held.value) return LOOP_GONE
     if (raced || rejoin || !registered) {
       log(`LOOP-JOINED ${found.pid} run=${ctx.run}`)
       return 0
@@ -310,6 +339,14 @@ async function joinLoop(ctx: Context, found: { pid: number; run: string }, raced
   log(`LOOP-RUNNING ${found.pid} run=${shown}`)
   if (shown === '-') noRunWarning(ctx.repo)
   return 4
+}
+
+// 합류하려던 루프가 등록 직전에 끝났다. launch 가 받으면 처음부터 한 번 더 돈다
+const LOOP_GONE = 'loop-gone'
+
+function runsBusy(repo: string): number {
+  log(`LOOP-RUNS-BUSY ${runsLockFile(repo)}`)
+  return 1
 }
 
 // Run 없이 뜬 루프는 성공처럼 보이지만 요청과 질문의 답을 받을 곳이 없다. 짧은 출력에도 남게 판정 줄로 다음 명령을 낸다(lib/coordinator/run-guidance.ts)
@@ -387,11 +424,24 @@ function takeoverLock(repo: string): string {
   return join(pathOf('state', repo), 'takeover.lock')
 }
 
-// 잠금을 쥐고 work 를 돈다. 한도 안에 얻지 못하면 null, 얻었으면 work 의 결과를 value 에 담는다
-async function holdTakeover<T>(repo: string, work: () => Promise<T>): Promise<{ value: T } | null> {
-  const lock = takeoverLock(repo)
+function holdTakeover<T>(repo: string, work: () => Promise<T>): Promise<{ value: T } | null> {
+  return holdLock(takeoverLock(repo), repo, TAKEOVER_WAIT_MS, work)
+}
+
+// 등록 잠금(머리 주석의 「등록 잠금」)을 기다리는 한도. 종료가 쥐는 최장 시간(STOP_WAIT_MS)보다 길다
+function runsLockWaitMs(): number {
+  return envMs('ORCH_LOOP_RUNS_LOCK_WAIT_SEC', (STOP_WAIT_MS + 10_000) / 1000)
+}
+
+function holdRuns<T>(repo: string, work: () => Promise<T>): Promise<{ value: T } | null> {
+  return holdLock(runsLockFile(repo), repo, runsLockWaitMs(), work)
+}
+
+// 잠금을 쥐고 work 를 돈다. 한도 안에 얻지 못하면 null, 얻었으면 work 의 결과를 value 에 담는다. 죽은 pid 와 오래된 빈 잠금은 회수한다.
+// 재진입하지 않는다. 쥔 채 같은 잠금을 다시 잡으면 자기 pid 를 남의 것으로 보고 한도까지 기다린다
+async function holdLock<T>(lock: string, repo: string, waitMs: number, work: () => Promise<T>): Promise<{ value: T } | null> {
   makeParent(lock, repo)
-  const deadline = Date.now() + TAKEOVER_WAIT_MS
+  const deadline = Date.now() + waitMs
   while (!createLock(lock)) {
     const seen = readText(lock)
     if (seen !== null) {
@@ -518,7 +568,7 @@ async function restartForHandle(ctx: Context, entrypoint: string, registered: st
     const failed = notifyMoved(previous, terminal, run, ctx.repo)
     if (failed !== null) log(`NOTICE-FAIL LOOP-HANDLE-MOVED ${failed}`)
   }
-  const stopped = await terminateLoop(found.pid)
+  const stopped = await terminateLoop(ctx.repo, found.pid)
   if (stopped !== 0) return stopped
 
   const code = await launch(ctx, entrypoint, false, false, registered)
@@ -661,38 +711,43 @@ function unboundTarget(ctx: Context): string | null {
 }
 
 // 명의와 메인 판정을 지난 뒤의 지금 흐름. 도는 루프가 있으면 합류하고, 없으면 띄운다
+// 합류하려던 루프가 그사이 끝났으면(LOOP_GONE) 처음부터 한 번만 다시 돈다(머리 주석의 「등록 잠금」)
 async function launch(ctx: Context, entrypoint: string, renew = true, rejoin = false, keep: string[] = []): Promise<number> {
   for (const line of worktreeSshAgentLines(ctx.repo, true)) log(line)
-  const found = running(ctx.repo)
-  if (found) return joinLoop(ctx, found, false, rejoin)
-  // registered_at 을 새로 쓴다. 새로 뜬 루프는 앞 루프의 alive_at 뒤에 쓴 등록을 살아 있는 세션의 것으로 보고 남긴다(머리 주석의 「Run」)
-  if (ctx.run) registerRun(ctx.repo, ctx.run, ctx.specsDir, renew, process.env.ORCA_TERMINAL_HANDLE)
-  // 자식은 이 프로세스의 명의를 물려받는다. 명의 조회는 느릴 수 있어 시작 대기 한도를 쓰기 전에 여기서 한 번 읽어 넘긴다(머리 주석의 「명의」)
-  const bound = boundRun()
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', entrypoint, ...passArgs(ctx), '--foreground'], {
-    cwd: ctx.repo,
-    env: {
-      ...process.env,
-      [BOUND_ENV]: JSON.stringify(bound === undefined ? {} : { run: bound }),
-      [KEEP_ENV]: JSON.stringify(keep),
-    },
-    detached: true,
-    stdio: 'ignore',
+  for (let attempt = 0; ; attempt++) {
+    const code = await launchOnce(ctx, entrypoint, renew, rejoin, keep)
+    if (code !== LOOP_GONE) return code
+    if (attempt > 0) {
+      log('LOOP-START-FAIL 합류하려던 루프가 두 번 연달아 등록 직전에 끝났다')
+      return 1
+    }
+  }
+}
+
+// boundRun 을 부르지 않았다는 표시. 도는 루프가 있으면 띄우지 않으므로 명의를 읽지 않는다
+const NOT_PROBED = Symbol('not-probed')
+
+async function launchOnce(ctx: Context, entrypoint: string, renew: boolean, rejoin: boolean, keep: string[]): Promise<number | typeof LOOP_GONE> {
+  // 자식은 이 프로세스의 명의를 물려받는다. 명의 조회는 느릴 수 있어 등록 잠금 밖에서, 시작 대기 한도를 쓰기 전에 한 번 읽어 넘긴다(머리 주석의 「명의」)
+  const bound = running(ctx.repo) ? NOT_PROBED : boundRun()
+  const held = await holdRuns(ctx.repo, async () => {
+    const found = running(ctx.repo)
+    if (found) return { kind: 'join' as const, found }
+    // 잠금을 기다리는 사이 루프가 끝났다. 명의를 읽으러 처음부터 다시 돈다
+    if (bound === NOT_PROBED) return { kind: 'gone' as const }
+    // registered_at 을 새로 쓴다. 새로 뜬 루프는 앞 루프의 alive_at 뒤에 쓴 등록을 살아 있는 세션의 것으로 보고 남긴다(머리 주석의 「Run」)
+    if (ctx.run) registerRun(ctx.repo, ctx.run, ctx.specsDir, renew, process.env.ORCA_TERMINAL_HANDLE)
+    return { kind: 'spawned' as const, child: spawnLoop(ctx, entrypoint, bound, keep) }
   })
-  let exited: number | null = null
-  let failed: string | null = null
-  child.on('exit', (code, signal) => {
-    exited = code ?? signalCode(signal ?? 'SIGTERM')
-  })
-  child.on('error', (e) => {
-    failed = e.message
-  })
-  child.unref()
+  if (held === null) return runsBusy(ctx.repo)
+  if (held.value.kind === 'join') return joinLoop(ctx, held.value.found, false, rejoin)
+  if (held.value.kind === 'gone') return LOOP_GONE
+  const child = held.value.child
   const pid = child.pid
   const deadline = Date.now() + startWaitMs()
   while (Date.now() < deadline) {
-    if (failed !== null) {
-      log(`LOOP-START-FAIL 루프를 띄우지 못했다: ${failed}`)
+    if (child.failed !== null) {
+      log(`LOOP-START-FAIL 루프를 띄우지 못했다: ${child.failed}`)
       return 1
     }
     const state = readLoop(ctx.repo)
@@ -702,6 +757,7 @@ async function launch(ctx: Context, entrypoint: string, renew = true, rejoin = f
       announceAddress(ctx.repo)
       return 0
     }
+    const exited = child.exited
     if (exited === 4) {
       // 동시에 --start 한 다른 세션의 루프가 먼저 잠금을 쥐었다. 그 루프에 합류한다
       const other = running(ctx.repo)
@@ -725,6 +781,31 @@ async function launch(ctx: Context, entrypoint: string, renew = true, rejoin = f
   return 1
 }
 
+type SpawnedLoop = { pid: number | undefined; exited: number | null; failed: string | null }
+
+// --foreground 자식을 띄운다. 끝난 코드와 띄우기 실패는 돌려준 값에 쌓인다
+function spawnLoop(ctx: Context, entrypoint: string, bound: string | null | undefined, keep: string[]): SpawnedLoop {
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', entrypoint, ...passArgs(ctx), '--foreground'], {
+    cwd: ctx.repo,
+    env: {
+      ...process.env,
+      [BOUND_ENV]: JSON.stringify(bound === undefined ? {} : { run: bound }),
+      [KEEP_ENV]: JSON.stringify(keep),
+    },
+    detached: true,
+    stdio: 'ignore',
+  })
+  const spawned: SpawnedLoop = { pid: child.pid, exited: null, failed: null }
+  child.on('exit', (code, signal) => {
+    spawned.exited = code ?? signalCode(signal ?? 'SIGTERM')
+  })
+  child.on('error', (e) => {
+    spawned.failed = e.message
+  })
+  child.unref()
+  return spawned
+}
+
 // 루프를 띄운 코디네이터 터미널을 진행 중인 기능이 걸린 상대 인스턴스에 알린다(lib/distribution/address-notice.ts). 같은 상대에게 같은 터미널로는 다시 보내지 않는다.
 // 사람 없는 인스턴스에서는 다시 떴다는 알림이다. 실패해도 루프 시작은 성공이고, 보내지 못한 상대는 분배 단계가 틱마다 다시 보낸다
 function announceAddress(repo: string): void {
@@ -735,34 +816,89 @@ function announceAddress(repo: string): void {
   }
 }
 
-// orch-loop.ts 머리 주석의 --stop. run 을 주면 그 Run 만 빼고, 남은 Run 이 없을 때만 루프를 멈춘다
-export async function stop(repo: string, run: string | null, all: boolean, force = false): Promise<number> {
+// stopRun 의 결과. 줄을 찍지 않고 판정만 담는다. stop() 은 printRunStop 으로 --stop 의 줄과 종료 코드로 바꾼다(orch-loop.ts 머리 주석의 --stop)
+export type RunStopResult =
+  | { kind: 'stopped'; pid: number }
+  | { kind: 'left'; pid: number | null; run: string; runs: string[] }
+  // legacy 는 다른 Run 의 옛 루프라 멈추지 않은 경우의 그 루프 pid 와 Run 이다
+  | { kind: 'not-registered'; run: string; legacy: { pid: unknown; run: unknown } | null }
+  | { kind: 'not-running' }
+  | { kind: 'foreign'; pid: number | null; runs: string[]; caller: Caller }
+  | { kind: 'unknown-process'; pid: number }
+  | { kind: 'timeout'; pid: number }
+  // 등록 잠금을 한도 안에 얻지 못해 등록도 루프도 건드리지 않았다(머리 주석의 「등록 잠금」)
+  | { kind: 'busy'; lock: string }
+
+type ProcessStop = Extract<RunStopResult, { kind: 'stopped' | 'left' | 'not-running' | 'unknown-process' | 'timeout' }>
+
+// Run 하나를 빼고, 남은 Run 이 없을 때만 루프를 멈춘다. 소유 Run 대조(foreign)는 늘 한다. 줄을 찍지 않는다
+export function stopRun(repo: string, run: string): Promise<RunStopResult> {
+  return runStop(repo, run, true)
+}
+
+function loopPid(state: LoopState | null): number | null {
+  return state?.pid ?? null
+}
+
+// checkOwner 가 false 면(--stop --force) 소유 Run 대조만 건너뛰고 나머지 판정은 stopRun 과 같다
+async function runStop(repo: string, run: string, checkOwner: boolean): Promise<RunStopResult> {
   const state = readLoop(repo)
-  if (run !== null) {
-    if (legacyLoop(state) && state?.run && state.run !== run && isLoopProcess(Number(state.pid)) !== false) {
-      // 옛 루프는 다른 Run 의 것이다. 그 세션의 루프를 끊지 않는다
-      log(`LOOP-NOT-REGISTERED run=${run}`)
-      legacyHint(state.pid, state.run)
-      return 0
-    }
-    const owned = isRegistered(repo, run) || (legacyLoop(state) && state?.run === run)
-    if (owned && !force) {
-      const refused = foreignStop(repo, state, [run])
-      if (refused !== null) return refused
-    }
+  if (legacyLoop(state) && state?.run && state.run !== run && isLoopProcess(Number(state.pid)) !== false) {
+    // 옛 루프는 다른 Run 의 것이다. 그 세션의 루프를 끊지 않는다
+    return { kind: 'not-registered', run, legacy: { pid: state.pid, run: state.run } }
+  }
+  const owned = isRegistered(repo, run) || (legacyLoop(state) && state?.run === run)
+  // 호출자 조회는 orca 라 느릴 수 있어 등록 잠금 밖에서 한다. 등록이 없던 Run 도 미리 읽어 둔다.
+  // 잠금을 기다리는 사이 다른 세션이 그 Run 을 등록하면 잠금 안에서 다시 본 등록으로 소유를 판정해야 하기 때문이다
+  const caller = checkOwner ? foreignCaller([run]) : null
+  if (owned && caller !== null) return { kind: 'foreign', pid: loopPid(state), runs: [run], caller }
+  const held = await holdRuns(repo, async (): Promise<RunStopResult> => {
+    if (caller !== null && isRegistered(repo, run)) return { kind: 'foreign', pid: loopPid(readLoop(repo)), runs: [run], caller }
     const removed = unregisterRun(repo, run)
     const left = registeredRuns(repo)
     // 등록돼 있지 않던 Run 은 루프를 멈추지 않는다. Run 없이 띄운 루프는 --run 없는 --stop 으로 멈춘다
-    if (!removed && !legacyLoop(state)) {
-      log(`LOOP-NOT-REGISTERED run=${run}`)
+    if (!removed && !legacyLoop(state)) return { kind: 'not-registered', run, legacy: null }
+    if (left.length > 0) return { kind: 'left', pid: loopPid(state), run, runs: left.map((e) => e.run) }
+    return processStop(repo, run)
+  })
+  return held === null ? { kind: 'busy', lock: runsLockFile(repo) } : held.value
+}
+
+// --stop 의 줄과 종료 코드. quietIdle 이면 루프가 없을 때 줄을 내지 않는다(넘겨받기)
+function printRunStop(repo: string, result: RunStopResult, quietIdle = false): number {
+  switch (result.kind) {
+    case 'not-registered':
+      log(`LOOP-NOT-REGISTERED run=${result.run}`)
+      if (result.legacy) legacyHint(result.legacy.pid, result.legacy.run)
       return 0
-    }
-    if (left.length > 0) {
-      log(`LOOP-LEFT ${state?.pid ?? '-'} run=${run} runs=${left.map((e) => e.run).join(',')}`)
+    case 'foreign':
+      return printForeign(repo, result.pid, result.runs, result.caller)
+    case 'left':
+      log(`LOOP-LEFT ${result.pid ?? '-'} run=${result.run} runs=${result.runs.join(',')}`)
       return 0
-    }
-    return stopProcess(repo, run)
-  } else if (!all) {
+    case 'unknown-process':
+      log(`LOOP-STOP-UNKNOWN ${result.pid} ps 로 루프 프로세스인지 판정하지 못해 신호를 보내지 않았다`)
+      return 1
+    case 'not-running':
+      if (!quietIdle) log('LOOP-NOT-RUNNING')
+      return 0
+    case 'timeout':
+      log(`LOOP-STOP-TIMEOUT ${result.pid}`)
+      return 1
+    case 'stopped':
+      log(`LOOP-STOPPED ${result.pid}`)
+      return 0
+    case 'busy':
+      log(`LOOP-STOP-BUSY ${result.lock}`)
+      return 1
+  }
+}
+
+// orch-loop.ts 머리 주석의 --stop. run 을 주면 그 Run 만 빼고, 남은 Run 이 없을 때만 루프를 멈춘다
+export async function stop(repo: string, run: string | null, all: boolean, force = false): Promise<number> {
+  if (run !== null) return printRunStop(repo, await runStop(repo, run, !force))
+  const state = readLoop(repo)
+  if (!all) {
     const runs = registeredRuns(repo)
     // 등록이 하나뿐이어도 다른 세션의 Run 일 수 있다. --run 없이는 멈추지 않는다
     if (runs.length > 0 && isLoopProcess(Number(state?.pid)) !== false) {
@@ -775,8 +911,8 @@ export async function stop(repo: string, run: string | null, all: boolean, force
     const runs = registeredRuns(repo).map((e) => e.run)
     if (runs.length === 0 && legacyLoop(state) && typeof state?.run === 'string' && state.run) runs.push(state.run)
     if (runs.length > 0) {
-      const refused = foreignStop(repo, state, runs)
-      if (refused !== null) return refused
+      const caller = foreignCaller(runs)
+      if (caller !== null) return printForeign(repo, loopPid(state), runs, caller)
     }
   }
   for (const entry of registeredRuns(repo)) {
@@ -785,16 +921,21 @@ export async function stop(repo: string, run: string | null, all: boolean, force
   return stopProcess(repo, null)
 }
 
-// 멈출 루프의 Run(runs)이 모두 부른 세션의 Run 이면 null 이다. 아니면 멈추지 않고 그 Run 의 코디네이터에게 알리는 명령을 내고 5 다.
+// 멈출 루프의 Run(runs)이 모두 부른 세션의 Run 이면 null, 아니면 부른 세션의 Run 을 낸다.
 // 다른 세션이 doctor 안내를 복사해 남의 루프를 멈추고 등록까지 지운 일이 있었다(orch-loop.ts 머리 주석의 --stop)
-function foreignStop(repo: string, state: LoopState | null, runs: string[]): number | null {
+function foreignCaller(runs: string[]): Caller | null {
   const caller = callerRun()
   if (caller.kind === 'caller' && caller.run !== null && runs.every((r) => r === caller.run)) return null
+  return caller
+}
+
+// 멈추지 않고 그 Run 의 코디네이터에게 알리는 명령을 내고 5 다
+function printForeign(repo: string, pid: number | null, runs: string[], caller: Caller): number {
   const who = caller.kind === 'unknown' ? 'unknown' : (caller.run ?? '-')
   const others = runs.filter((r) => caller.kind !== 'caller' || r !== caller.run)
-  log(`LOOP-STOP-FOREIGN ${state?.pid ?? '-'} runs=${runs.join(',')} caller=${who}`)
+  log(`LOOP-STOP-FOREIGN ${pid ?? '-'} runs=${runs.join(',')} caller=${who}`)
   log(
-    `LOOP-STOP-NOTIFY ${ownerNotice(repo, others[0] ?? runs[0], '상주 루프를 멈춰 주세요', `${repo} 의 루프(pid ${state?.pid ?? '-'})를 멈추거나 다시 띄워 달라. <이유>`, caller.kind === 'caller' && caller.run !== null)}`,
+    `LOOP-STOP-NOTIFY ${ownerNotice(repo, others[0] ?? runs[0], '상주 루프를 멈춰 주세요', `${repo} 의 루프(pid ${pid ?? '-'})를 멈추거나 다시 띄워 달라. <이유>`, caller.kind === 'caller' && caller.run !== null)}`,
   )
   const self = caller.kind === 'unknown' ? '이 세션의 Run 을 읽지 못했다' : caller.run ? `이 세션은 Run ${caller.run} 에 묶였다` : '이 세션은 어떤 Run 에도 묶이지 않았다'
   log(
@@ -804,12 +945,16 @@ function foreignStop(repo: string, state: LoopState | null, runs: string[]): num
   return 5
 }
 
-// left 는 방금 등록을 뺀 Run 이다. 있으면 신호를 보내기 직전에 등록을 다시 본다. 마지막 Run 을 뺀 사이 다른 세션이 합류했으면 멈추지 않는다
+// 등록 잠금을 잡지 않는다. --stop --run 은 runStop 이 쥔 잠금 안에서, 넘겨받기는 takeover.lock 안에서 부른다
 async function stopProcess(repo: string, left: string | null, quietIdle = false): Promise<number> {
-  const joined = left !== null ? registeredRuns(repo) : []
-  if (joined.length > 0) {
-    log(`LOOP-LEFT ${readLoop(repo)?.pid ?? '-'} run=${left} runs=${joined.map((e) => e.run).join(',')}`)
-    return 0
+  return printRunStop(repo, await processStop(repo, left), quietIdle)
+}
+
+// left 는 방금 등록을 뺀 Run 이다. 있으면 신호를 보내기 직전에 등록을 다시 본다. 마지막 Run 을 뺀 사이 다른 세션이 합류했으면 멈추지 않는다
+async function processStop(repo: string, left: string | null): Promise<ProcessStop> {
+  if (left !== null) {
+    const joined = registeredRuns(repo)
+    if (joined.length > 0) return { kind: 'left', pid: loopPid(readLoop(repo)), run: left, runs: joined.map((e) => e.run) }
   }
   const candidates = [Number(readLoop(repo)?.pid), lockPid(lockFile(repo))]
   const verdicts = candidates.map((p) => ({ pid: p, loop: isLoopProcess(p) }))
@@ -817,17 +962,16 @@ async function stopProcess(repo: string, left: string | null, quietIdle = false)
   if (pid === undefined) {
     // 루프가 아닌 프로세스에 TERM 을 보내지 않는다(orch-loop.ts 머리 주석의 --stop)
     const unknown = verdicts.find((v) => v.loop === null)
-    if (unknown) {
-      log(`LOOP-STOP-UNKNOWN ${unknown.pid} ps 로 루프 프로세스인지 판정하지 못해 신호를 보내지 않았다`)
-      return 1
-    }
-    if (!quietIdle) log('LOOP-NOT-RUNNING')
-    return 0
+    return unknown ? { kind: 'unknown-process', pid: unknown.pid } : { kind: 'not-running' }
   }
-  return terminateLoop(pid)
+  return terminate(pid)
 }
 
-async function terminateLoop(pid: number): Promise<number> {
+async function terminateLoop(repo: string, pid: number): Promise<number> {
+  return printRunStop(repo, await terminate(pid))
+}
+
+async function terminate(pid: number): Promise<{ kind: 'stopped' | 'timeout'; pid: number }> {
   try {
     process.kill(pid, 'SIGTERM')
   } catch (e) {
@@ -835,14 +979,10 @@ async function terminateLoop(pid: number): Promise<number> {
   }
   const deadline = Date.now() + STOP_WAIT_MS
   while (alive(pid)) {
-    if (Date.now() >= deadline) {
-      log(`LOOP-STOP-TIMEOUT ${pid}`)
-      return 1
-    }
+    if (Date.now() >= deadline) return { kind: 'timeout', pid }
     await sleep(POLL_MS)
   }
-  log(`LOOP-STOPPED ${pid}`)
-  return 0
+  return { kind: 'stopped', pid }
 }
 
 export function status(repo: string): number {

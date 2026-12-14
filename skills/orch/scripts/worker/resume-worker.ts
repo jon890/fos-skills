@@ -330,7 +330,7 @@ async function waitAgent(handle: string, agent: Agent, until: number): Promise<{
   }
 }
 
-async function resume(dispatchId: string, runFlag: string | undefined, repo: string, timeoutMs: number, admission: { lease?: WorkerLease }): Promise<number> {
+async function resume(dispatchId: string, runFlag: string | undefined, repo: string, timeoutMs: number, admission: { lease?: WorkerLease }, args: string[]): Promise<number> {
   const target = judge(dispatchId, runFlag, repo)
   if (target.agent === 'codex') {
     const checked = checkLaunchSettings({ agent: target.agent, model: target.model, effort: target.effort })
@@ -343,7 +343,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     command: 'resume',
     resumeDispatch: dispatchId,
     spec: readLaunch(repo, dispatchId)?.spec ?? null,
-    args: process.argv.slice(2),
+    args,
     cwd: process.cwd(),
     worktree: target.worktree,
     ...(target.kind === 'limited' && target.oldTerminal ? { replaceTerminal: target.oldTerminal } : {}),
@@ -501,11 +501,11 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   return 0
 }
 
-async function main(): Promise<number> {
+export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const options = { ...MAIN_GUARD_OPTIONS, dispatch: { type: 'string' }, run: { type: 'string' }, repo: { type: 'string' }, 'timeout-ms': { type: 'string' }, help: { type: 'boolean' } } as const
   let values
   try {
-    values = parseArgs({ args: expandArgs(process.argv.slice(2), options), options }).values
+    values = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (error) {
     process.stderr.write(`${USAGE}\n${(error as Error).message}\n`)
     return 2
@@ -534,7 +534,7 @@ async function main(): Promise<number> {
   if (mainGuard.code !== 0) return mainGuard.code
   const admission: { lease?: WorkerLease } = {}
   try {
-    return await resume(dispatch, values.run, repo, timeoutMs, admission)
+    return await resume(dispatch, values.run, repo, timeoutMs, admission, argv)
   } catch (error) {
     if (!(error instanceof Fail)) {
       emit(`RESUME-FAIL target ${(error as Error).message}`)
@@ -549,4 +549,5 @@ async function main(): Promise<number> {
   }
 }
 
-process.exitCode = await main()
+// 직접 실행할 때만 돈다. 테스트는 main 을 import 해 부른다
+if (import.meta.main) process.exitCode = await main()

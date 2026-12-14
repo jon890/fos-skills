@@ -70,7 +70,7 @@ const USAGE = `사용법:
   orch board pr-row <항목> --row-id <줄 id> … (표에서 빠져 번호가 없는 줄)
   orch board pr-row <항목> --row-id <줄 id> --drop (표에서 빠진 줄을 치운다. 그 줄의 PR 을 머지 없이 닫은 뒤에 쓴다)
   orch board pr-row <항목> <번호> --detach <PR> (잘못 붙은 PR 을 그 줄에서 뗀다. 머지됨 줄에도 쓴다)
-  orch board pr-row <항목> <번호> --move <PR> (PR 을 걸린 줄에서 떼어 이 줄에 건다. 어느 줄에도 없던 머지 PR 도 머지로 건다)
+  orch board pr-row <항목> <번호> --move <PR> [--merged] (PR 을 걸린 줄에서 떼어 이 줄에 건다. 어느 줄에도 없던 머지 PR 도 머지로 건다. 머지 반영을 놓쳐 항목에 머지로 적히지 않은 PR 은 --merged 로 머지로 건다)
   orch board ignore <항목> <PR> (다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않고 알림과 사건 목록에서도 뺀다)
   orch board check <항목> <번호> --command "<명령>" --expect "<기대 출력>" --pr <N> (루프가 PR 배포 뒤 명령을 돌려 통과하면 단계를 끝낸다)
   orch board check <항목> <번호> --clear (붙인 확인을 뗀다)
@@ -114,6 +114,7 @@ const OPTIONS = {
   drop: { type: 'boolean' },
   detach: { type: 'string' },
   move: { type: 'string' },
+  merged: { type: 'boolean' },
   json: { type: 'boolean' },
   status: { type: 'string' },
   done: { type: 'boolean' },
@@ -268,6 +269,7 @@ export async function main(argv: string[]): Promise<number> {
   if ([values.command, values.expect, values.pr, values.clear].some((value) => value !== undefined) && verb !== 'check') return usage()
   if ((values.done || values.force) && verb !== 'del') return usage()
   const rowEdit = [values.progress, values.wait, values.assign, values.drop, values.detach, values.move]
+  if (values.merged && (verb !== 'pr-row' || values.move === undefined)) return usage('--merged 는 pr-row 의 --move 와만 쓴다')
   if ([...rowEdit, values['row-id']].some((value) => value !== undefined) && verb !== 'pr-row') return usage()
   if (values.all && verb !== 'clear-done') return usage()
   if (verb === 'clear-done' && (values.json || values.status !== undefined || values.on !== undefined)) return usage()
@@ -370,6 +372,7 @@ export async function main(argv: string[]): Promise<number> {
         ...(values.drop ? { drop: true } : {}),
         ...(values.detach !== undefined ? { detach: values.detach.replace('#', '') } : {}),
         ...(values.move !== undefined ? { move: values.move.replace('#', '') } : {}),
+        ...(values.merged ? { merged: true } : {}),
         ...repoKey,
       },
     }

@@ -77,6 +77,10 @@
 //                 폴더 이름에 glob 이 든 담당과 scripts 바로 아래 파일은 보지 않는다. --active 지시서는 보지 않는다.
 //                 담당 `skills/orch/scripts/guard/**` 가 폴더 규칙을 어겨 전체 테스트에서야 실패했다(PR #833, 후보 spec-path-folder-rule).
 //                 경고이고 종료 코드에 넣지 않는다
+//     새 명령     본문(코드 블록 밖, `예외:` `담당:` 줄 제외)의 `orch <묶음> <동작>` 이 명령 표(lib/commands.ts 의 COMMANDS)에 없는데
+//                 담당이 명령 표 파일과 그 묶음의 진입 폴더(`skills/orch/scripts/<묶음>/`)를 덮지 않는다. 동작 없는 행이 있는 묶음은 보지 않는다.
+//                 새 명령을 더하는 지시서의 담당에 명령 표가 빠져 worker 가 범위 밖을 고치거나 범위를 다시 물었다
+//                 (후보 spec-paths-miss-command-table, orch-cli-dispatch-scope). --active 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다
 //     공통 참조   개별 지시서 머리(첫 `## ` 절 전, 코드 블록 밖)가 공통 지시서(spec-common.md)를 절대경로나 홈 경로가 아닌 꼴로 가리킨다.
 //                 .orch/ 는 git 이 무시해 새 워크트리에 없어 worker 가 공통 규칙을 읽지 못했다(PR #732). launch-worker 의 복사가
 //                 `/` 가 든 상대 경로는 풀지만 지시서를 직접 읽는 경우가 있어 절대 경로를 안내한다. 경고이고 종료 코드에 넣지 않는다
@@ -243,7 +247,7 @@ import { workerName } from '../core/routing-score.ts'
 import type { Worker } from '../core/routing-candidates.ts'
 import { short } from '../lib/output.ts'
 import { TEMP_PATH } from '../lib/spec/temp-path.ts'
-import { GROUPS } from '../lib/commands.ts'
+import { COMMANDS, GROUPS } from '../lib/commands.ts'
 
 const USAGE = [
   '사용법: spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] [--recommended JSON|none] [--json] SPEC [SPEC ...]',
@@ -294,6 +298,45 @@ export function scriptFolderOutsideRule(glob: string): string | null {
   const folder = rest.slice(0, slash)
   if (/[*?[\]<>{}]/.test(folder)) return null
   return GROUPS.includes(folder) || SCRIPT_BASE_DIRS.includes(folder) ? null : folder
+}
+
+// 새 orch 명령을 더하는 지시서가 담당으로 가져야 할 명령 표. 진입 스크립트는 `skills/orch/scripts/<묶음>/` 에 둔다(lib/commands.ts 의 SCRIPTS_DIR)
+export const COMMAND_TABLE = 'skills/orch/scripts/lib/commands.ts'
+// 본문의 `orch <묶음> <동작>`. 앞이 경로나 낱말의 일부(`.orch`, `fos-orch`)면 명령이 아니다
+const ORCH_FORM = /(?<![\w./-])orch\s+([a-z][a-z0-9-]*)\s+([a-z][a-z0-9-]*)/g
+
+// glob 이 그 파일을 덮는가. 담당은 폴더(`a/`, `a`)나 fnmatch glob 이다
+function covers(glob: string, file: string): boolean {
+  const p = glob.trim().replace(/^\.\//, '').replace(/\/+$/, '')
+  return p !== '' && (fnmatch(file, p) || file.startsWith(`${p}/`))
+}
+
+// 명령 표에 없는 `orch <묶음> <동작>` 이면 true. 동작 없는 행이 있는 묶음(`orch status`)은 뒤 낱말이 인자라 새 명령으로 보지 않는다
+function newCommandForm(group: string, verb: string): boolean {
+  const rows = COMMANDS.filter((c) => c.group === group)
+  if (rows.length === 0) return true
+  if (rows.some((c) => c.verb === null)) return false
+  return !rows.some((c) => (c.verb as string).split(' ')[0] === verb)
+}
+
+// 본문(코드 블록 밖, `예외:` `담당:` 줄 제외)의 새 orch 명령마다, 담당이 덮지 못한 명령 표와 진입 폴더.
+// 둘 다 덮으면 내지 않는다. 같은 명령은 처음 나온 줄에 한 번만 낸다(후보 spec-paths-miss-command-table, orch-cli-dispatch-scope)
+export function newCommandGaps(lines: string[], owned: string[]): { no: number; form: string; missing: string[] }[] {
+  const found: { no: number; form: string; missing: string[] }[] = []
+  const seen = new Set<string>()
+  outsideFences(lines).forEach((line, index) => {
+    if (field(line, '예외') !== null || field(line, '담당') !== null) return
+    for (const m of line.replace(/[`*]/g, '').matchAll(ORCH_FORM)) {
+      const [, group, verb] = m
+      const form = `orch ${group} ${verb}`
+      if (seen.has(form) || !newCommandForm(group, verb)) continue
+      seen.add(form)
+      const entry = `${ORCH_SCRIPTS}${group}/`
+      const missing = [...(owned.some((g) => covers(g, COMMAND_TABLE)) ? [] : [COMMAND_TABLE]), ...(owned.some((g) => covers(g, `${entry}${verb}.ts`)) ? [] : [entry])]
+      if (missing.length > 0) found.push({ no: index + 1, form, missing })
+    }
+  })
+  return found
 }
 
 const HANDOFF_FORM = /^(?:pr-(?:[1-9]\d*|<[^>]+>)|pending)\//
@@ -1304,6 +1347,15 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     if (noPrDone !== null) warnings.push(draft(spec.name, noPrDone, '완료 보고', NO_PR_DONE_HINT))
     const prDecision = prDecisionProblem(text)
     if (prDecision !== null) warnings.push(draft(spec.name, prDecision, 'PR 여부', PR_DECISION_HINT))
+    if (targets.has(spec.path) && !launched.has(spec.path)) {
+      for (const gap of newCommandGaps(
+        spec.lines,
+        spec.owned.map(([glob]) => glob),
+      )) {
+        const names = gap.missing.map((m) => `\`${m}\``).join(', ')
+        warnings.push(draft(spec.name, gap.no, '새 명령', `\`${gap.form}\` 는 명령 표에 없다. 새 명령이면 담당에 ${names} 를 넣는다(명령 표에 행을 더하고 진입 스크립트를 그 묶음 폴더에 둔다)`))
+      }
+    }
     for (const [glob, no] of spec.owned) {
       // 조각 폴더는 릴리스 뒤 비어 있을 수 있어 보지 않는다
       if (targets.has(spec.path) && !changesDirClaim(glob) && !repo.owns(glob)) {
@@ -1432,7 +1484,7 @@ export function lintSpecs(options: LintOptions): Finding[] {
 }
 
 // stderr 요약에서 따로 세는 경고 종류와 순서. 여기 없고 아래 FORMAT_KINDS 도 아닌 경고는 「경로 경고」 로 센다
-const COUNTED_KINDS = ['겹침 경고', '제목', '공통', '보드', '완료', '임시', '본문', '공통 참조', 'Grok', '폴더', '추천', '머지 보류']
+const COUNTED_KINDS = ['겹침 경고', '제목', '공통', '보드', '완료', '임시', '본문', '공통 참조', 'Grok', '폴더', '새 명령', '추천', '머지 보류']
 // 요약에 세지 않는 형식 경고
 const FORMAT_KINDS = new Set(['전환', '프론트매터', '작업 경로'])
 

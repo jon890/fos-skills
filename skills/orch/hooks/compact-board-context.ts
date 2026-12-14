@@ -133,36 +133,46 @@ function merged(base: string, events: string): string {
   return base.startsWith(`${HEADING}\n`) ? `${HEADING}\n${events}\n${base.slice(HEADING.length + 1)}` : `${HEADING}\n${events}\n${base}`
 }
 
-try {
-  const handle = process.env.ORCA_TERMINAL_HANDLE
-  if (handle && process.argv[2] === '--collect') {
-    process.stdout.write(collect(process.cwd(), handle))
-  } else if (handle && process.argv[2] === '--collect-events') {
-    process.stdout.write(collectEvents(process.cwd(), handle))
-  } else if (handle) {
-    const input = JSON.parse(readFileSync(0, 'utf8'))
-    if (input?.hook_event_name === 'SessionStart' && input.source === 'compact' && typeof input.cwd === 'string') {
-      // 동기 파일 읽기와 여러 CLI 조회를 한 프로세스 그룹으로 묶어 훅 종료 전에 끊는다.
-      const child = (mode: string, timeoutMs: number) =>
-        runAsync([process.execPath, fileURLToPath(import.meta.url), mode], {
-          cwd: input.cwd,
-          group: true,
-          timeoutMs,
-          maxBuffer: 1024 * 1024,
-        }).then(
-          (result) => (result.code === 0 ? result.stdout : ''),
-          () => '',
-        )
-      const [base, events] = await Promise.all([child('--collect', READ_BUDGET_MS), child('--collect-events', EVENTS_BUDGET_MS)])
-      const context = merged(base, events)
-      if (context)
-        process.stdout.write(
-          JSON.stringify({
-            hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context },
-          }) + '\n',
-        )
-    }
-  }
-} catch {
-  /* 복구 문맥을 읽지 못해도 세션 시작을 계속한다. */
+// 자식 모드의 절이다. --collect 는 기존 절, --collect-events 는 사건 절이다. 사건 절은 예산을 넘기면 던진다
+export function section(mode: string, cwd: string, handle: string): string {
+  if (mode === '--collect') return collect(cwd, handle)
+  if (mode === '--collect-events') return collectEvents(cwd, handle)
+  throw new Error(`모르는 모드: ${mode}`)
 }
+
+// 훅 입력이 압축 뒤 SessionStart 면 두 자식을 동시에 띄워 모은 복원 목록을 훅 출력 JSON 한 줄로 낸다. 아니면 빈 글이다
+export async function hookOutput(input: unknown): Promise<string> {
+  const event = input as { hook_event_name?: unknown; source?: unknown; cwd?: unknown } | null
+  if (event?.hook_event_name !== 'SessionStart' || event.source !== 'compact' || typeof event.cwd !== 'string') return ''
+  const cwd = event.cwd
+  // 동기 파일 읽기와 여러 CLI 조회를 한 프로세스 그룹으로 묶어 훅 종료 전에 끊는다.
+  const child = (mode: string, timeoutMs: number) =>
+    runAsync([process.execPath, fileURLToPath(import.meta.url), mode], {
+      cwd,
+      group: true,
+      timeoutMs,
+      maxBuffer: 1024 * 1024,
+    }).then(
+      (result) => (result.code === 0 ? result.stdout : ''),
+      () => '',
+    )
+  const [base, events] = await Promise.all([child('--collect', READ_BUDGET_MS), child('--collect-events', EVENTS_BUDGET_MS)])
+  const context = merged(base, events)
+  return context ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } }) + '\n' : ''
+}
+
+// 터미널 handle 이 없는 세션(사람의 셸)은 아무것도 내지 않는다. 복구 문맥을 읽지 못해도 세션 시작을 계속하도록 늘 0 이다.
+// readInput 은 훅 입력(stdin)을 읽는다. 테스트가 입력 글을 바로 준다
+export async function main(argv: string[], readInput: () => string = () => readFileSync(0, 'utf8')): Promise<number> {
+  try {
+    const handle = process.env.ORCA_TERMINAL_HANDLE
+    if (handle && (argv[0] === '--collect' || argv[0] === '--collect-events')) process.stdout.write(section(argv[0], process.cwd(), handle))
+    else if (handle) process.stdout.write(await hookOutput(JSON.parse(readInput())))
+  } catch {
+    /* 복구 문맥을 읽지 못해도 세션 시작을 계속한다. */
+  }
+  return 0
+}
+
+// 직접 실행할 때만 돈다. 테스트는 main 과 hookOutput 을 import 해 부른다
+if (import.meta.main) await main(process.argv.slice(2))

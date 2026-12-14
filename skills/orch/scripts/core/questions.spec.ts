@@ -1,0 +1,40 @@
+// core/questions.ts 의 전달 실패 알림 판정을 순수 함수로 본다. 프로세스를 띄우지 않는다.
+
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { closedNotice, dispatchEnded, isDeliveryNotice } from './questions.ts'
+
+const notice = (dispatch: string, kind = 'held') => ({
+  id: `msg_undelivered_${dispatch}_${kind}`,
+  type: 'escalation',
+  subject: 'Queued mail has not reached the worker',
+  payload: { dispatchId: dispatch, kind, reason: 'unread', unreadCount: 1, latestMessageId: 'msg_1' },
+})
+
+test('해제됐거나 끝난 dispatch 의 전달 실패 알림은 닫힌 것으로 보고, 살아 있거나 행이 없는 dispatch 의 알림은 남긴다', () => {
+  const rows = [
+    // 2026-12-14 실측: 해제된 worker 행은 dispatchStatus 가 null 이고 terminalState 만 released 다
+    { dispatchId: 'ctx_released', dispatchStatus: null, terminalState: 'released' },
+    { dispatchId: 'ctx_completed', dispatchStatus: 'completed' },
+    { dispatchId: 'ctx_succeeded', dispatchStatus: null, projection: { outcome: 'succeeded' } },
+    { dispatchId: 'ctx_running', dispatchStatus: 'running' },
+  ]
+  assert.match(closedNotice(notice('ctx_released'), rows) ?? '', /ctx_released/)
+  assert.match(closedNotice(notice('ctx_completed', 'ended'), rows) ?? '', /ctx_completed/)
+  assert.match(closedNotice(notice('ctx_succeeded', 'stopped'), rows) ?? '', /ctx_succeeded/)
+  assert.equal(closedNotice(notice('ctx_running'), rows), null, '살아 있는 worker 의 보류 메일은 코디네이터가 볼 일이다')
+  assert.equal(closedNotice(notice('ctx_missing'), rows), null, '목록에 없는 dispatch 는 끝났는지 몰라 남긴다')
+})
+
+test('worker 가 보낸 질문은 dispatch 가 끝나도 전달 실패 알림 규칙으로 닫지 않는다', () => {
+  const question = { id: 'msg_q1', type: 'question', payload: { dispatchId: 'ctx_released' } }
+  assert.equal(isDeliveryNotice(question), false)
+  assert.equal(closedNotice(question, [{ dispatchId: 'ctx_released', terminalState: 'released' }]), null)
+})
+
+test('dispatchEnded 는 살아 있는 상태와 상태를 모르는 행을 끝난 것으로 보지 않는다', () => {
+  for (const status of ['pending', 'dispatched', 'running']) assert.equal(dispatchEnded({ dispatchStatus: status }), false, status)
+  assert.equal(dispatchEnded({ dispatchStatus: null }), false)
+  for (const status of ['completed', 'failed', 'released', 'dispatch_inactive']) assert.equal(dispatchEnded({ dispatchStatus: status }), true, status)
+  assert.equal(dispatchEnded({ dispatchStatus: 'running', resource: { releaseState: 'released' } }), true)
+})
