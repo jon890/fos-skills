@@ -205,8 +205,10 @@ skills/orch/scripts/core/         입력값을 받아 결과를 정하는 순수
 skills/orch/scripts/lib/          Git, GitHub, 파일, 프로세스 등 외부 상태를 다루는 공용 코드
 skills/orch/hooks/                Claude Code 실행 훅
 skills/orch/githooks/             worker 워크트리용 Git 훅
-skills/orch/tests/                테스트와 테스트 데이터
+skills/orch/tests/                구조 검사, 진입점 테스트, 도우미와 테스트 데이터
 ```
+
+스크립트 하나를 확인하는 테스트는 그 스크립트 옆에 `<이름>.spec.ts` 로 둔다. 자리 규칙은 [기여 안내](contributing.md)의 orch 테스트 자리 절이 소유한다.
 
 파일별 책임은 파일 맨 위 설명을 따른다. 옛 Python 출력과 호환되는 규칙은 [`lib/py.ts`](../skills/orch/scripts/lib/py.ts)에 있다.
 

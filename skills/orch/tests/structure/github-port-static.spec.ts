@@ -43,7 +43,7 @@ function tsFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const file = join(dir, name)
     if (statSync(file).isDirectory()) return name === 'node_modules' ? [] : tsFiles(file)
-    return file.endsWith('.ts') ? [file] : []
+    return file.endsWith('.ts') && !file.endsWith('.spec.ts') ? [file] : []
   })
 }
 

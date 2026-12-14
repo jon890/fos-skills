@@ -11,7 +11,7 @@ const loop = fileURLToPath(new URL('../../scripts/loop/', import.meta.url))
 const entry = readFileSync(join(loop, 'orch-loop.ts'), 'utf8')
 // 단계가 아닌 공통 파일. 단계가 주고받는 값, 오류 기록, 로그와 worker 찾기를 둔다
 const COMMON = ['context.ts', 'errors.ts', 'shared.ts']
-const stepFiles = readdirSync(join(loop, 'steps')).filter((name) => !COMMON.includes(name)).sort()
+const stepFiles = readdirSync(join(loop, 'steps')).filter((name) => !COMMON.includes(name) && !name.endsWith('.spec.ts')).sort()
 
 test('tick 은 머리 주석 「틱」 에 적은 순서대로 단계 파일을 모두 한 번씩 부른다', async () => {
   // 머리 주석의 순서: `// 틱:` 절의 번호 줄에 적힌 steps/<파일>.ts
@@ -66,7 +66,7 @@ test('자동 머지의 기본 스레드 명령이 가리키는 스크립트가 �
 
 test('옮겨 간 절을 옛 이름으로 가리키는 주석이 남아 있지 않다', () => {
   // 정리의 머리 주석은 cleanup/steps/ 로, 「대기 확인」 은 「미답변 질문 확인」 으로 바뀌었다
-  const files = [join(loop, 'orch-loop.ts'), join(loop, 'lifecycle.ts'), ...readdirSync(join(loop, 'steps')).map((name) => join(loop, 'steps', name)), resolve(loop, '..', 'lib', 'review', 'review.ts'), resolve(loop, '..', 'lib', 'coordinator', 'waiters.ts')]
+  const files = [join(loop, 'orch-loop.ts'), join(loop, 'lifecycle.ts'), ...readdirSync(join(loop, 'steps')).filter((name) => !name.endsWith('.spec.ts')).map((name) => join(loop, 'steps', name)), resolve(loop, '..', 'lib', 'review', 'review.ts'), resolve(loop, '..', 'lib', 'coordinator', 'waiters.ts')]
   for (const file of files) {
     const text = readFileSync(file, 'utf8')
     for (const old of ['cleanup-sweep 머리 주석', 'cleanup-sweep 의 「', '「대기 확인」', '대기 없음']) assert.ok(!text.includes(old), `${file}: ${old}`)

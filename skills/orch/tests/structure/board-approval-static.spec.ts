@@ -6,7 +6,7 @@ import { test } from 'node:test'
 const root = fileURLToPath(new URL('../../../../', import.meta.url))
 function sources(dir: string): string[] {
   if (!existsSync(dir)) return []
-  return readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? e.name === 'tests' ? [] : sources(join(dir, e.name)) : /\.(ts|js)$/.test(e.name) ? [join(dir, e.name)] : [])
+  return readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? e.name === 'tests' ? [] : sources(join(dir, e.name)) : /\.(ts|js)$/.test(e.name) && !e.name.endsWith('.spec.ts') ? [join(dir, e.name)] : [])
 }
 const code = (line: string) => !line.trimStart().startsWith('//')
 // 상태 값 approved 는 어디서든, revise 는 같은 줄에 state 가 있을 때만 상태로 센다. 창과 스크립트는 동작 이름 approve, revise 를 쓴다.

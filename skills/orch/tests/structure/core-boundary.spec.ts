@@ -10,7 +10,7 @@ const tests = dirname(fileURLToPath(import.meta.url))
 const scripts = resolve(tests, '../../scripts')
 const core = join(scripts, 'core')
 function sources(root: string): string[] {
-  return readdirSync(root, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? sources(join(root, entry.name)) : entry.name.endsWith('.ts') ? [join(root, entry.name)] : [])
+  return readdirSync(root, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? sources(join(root, entry.name)) : entry.name.endsWith('.ts') && !entry.name.endsWith('.spec.ts') ? [join(root, entry.name)] : [])
 }
 function dependencies(source: string) {
   // import type, 부수 효과 import 와 재수출도 같은 의존이다.
@@ -73,14 +73,14 @@ test('core 는 허용한 순수 의존과 입력 값만 쓴다', () => {
   const files = sources(core)
   assert.ok(files.length > 0)
   assert.deepEqual(files.flatMap(file => issues(file)), [])
-  const specs = readdirSync(tests).filter(name => /^core-.*\.spec\.ts$/.test(name))
-  assert.deepEqual(specs.flatMap(name => testIssues(join(tests, name))), [])
+  const specs = readdirSync(core).filter(name => name.endsWith('.spec.ts'))
+  assert.deepEqual(specs.flatMap(name => testIssues(join(core, name))), [])
 })
 
 // lib 맨 위에는 모든 명령 묶음이 쓰는 실행 기반만 둔다. 폴더 규칙은 docs/code-architecture.md 의 orch 스크립트 구조 절이 소유한다
 const LIB_TOP = ['args', 'bundle', 'commands', 'config', 'config-reference-stamp', 'env', 'flock', 'fs', 'git', 'install-record', 'orca', 'output', 'owner-lock', 'paths', 'private-words', 'proc', 'process', 'py', 'retired', 'stdout-pipe']
 function libTopFiles(lib: string): string[] {
-  return readdirSync(lib, { withFileTypes: true }).filter(entry => entry.isFile() && entry.name.endsWith('.ts')).map(entry => entry.name.slice(0, -3)).sort()
+  return readdirSync(lib, { withFileTypes: true }).filter(entry => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.spec.ts')).map(entry => entry.name.slice(0, -3)).sort()
 }
 // lib 맨 위는 하위 폴더를, github/ 는 맨 위와 github/ 밖의 하위 폴더를 import 하지 않는다. lib 밖(core 등)은 이 검사가 보지 않는다
 function libLayerIssues(lib: string): string[] {

@@ -15,6 +15,6 @@ test('보드 승인 처리와 한계의 원본은 replying 이고 waiting 은 �
   assert.doesNotMatch(replying + waiting, /STEP-READY ask[^\n]*결정 질문 (?:형식으로 )?묻는다/)
 })
 test('루프는 승인 파일이나 모듈을 쓰지 않는다', () => {
-  function files(dir: string): string[] { return readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith('.ts') ? [join(dir, e.name)] : []) }
+  function files(dir: string): string[] { return readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith('.ts') && !e.name.endsWith('.spec.ts') ? [join(dir, e.name)] : []) }
   for (const file of files(join(skill, 'scripts/loop'))) assert.doesNotMatch(readFileSync(file, 'utf8'), /(?:import[^\n]*approvals|approvals\.json)/, file)
 })

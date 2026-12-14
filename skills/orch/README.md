@@ -168,6 +168,8 @@ node scripts/run-tests.ts skills/orch/tests/structure/core-boundary.spec.ts skil
 node skills/orch/tests/fixtures/golden-run.ts
 ```
 
+테스트는 확인하는 스크립트 바로 옆에 `<이름>.spec.ts` 로 둔다. 대상이 하나가 아닌 구조 검사는 `tests/structure/`, 진입점 테스트는 `tests/cli/`, 도우미는 `tests/helpers/` 에 둔다. 자리 규칙 표는 [기여 안내](../../docs/contributing.md)의 orch 테스트 자리 절에 있다.
+
 명령은 저장소 루트에서 실행한다. 고정 입력 실행기는 임시 폴더에서 루프 틱, 머지 큐, 정리를 실행하고 출력과 종료 뒤 상태를 기록과 비교한다.
 시계와 캐시 식별자는 실행 전에 고정하고, 비교할 때는 임시 경로와 pid 만 바꾼다. 기록은 `tests/golden/` 에 있다.
 루프 틱이 Run 마다 번갈아 도는 순서는 `tests/loop-order/` 기록이 따로 본다. `node skills/orch/tests/fixtures/loop-order-run.ts` 로 비교한다.

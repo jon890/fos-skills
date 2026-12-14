@@ -864,7 +864,7 @@ describe('hooks.json', () => {
     const config = JSON.parse(readFileSync(join(HOOKS, 'hooks.json'), 'utf8'))
     // PreToolUse 와 UserPromptSubmit 을 함께 본다
     const hooks: { command: string; timeout: number }[] = Object.values(config.hooks as Record<string, { hooks: unknown[] }[]>).flat().flatMap((e) => e.hooks) as { command: string; timeout: number }[]
-    const scripts = readdirSync(HOOKS).filter((f) => f.endsWith('.ts') && f !== 'shell-text.ts')
+    const scripts = readdirSync(HOOKS).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && f !== 'shell-text.ts')
     assert.ok(scripts.length > 0)
     for (const script of scripts) {
       const command = `node --disable-warning=ExperimentalWarning "\${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/${script}"`
