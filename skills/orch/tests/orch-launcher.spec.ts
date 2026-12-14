@@ -12,7 +12,6 @@ import { CASES, layout } from './fixtures/install-records.ts'
 
 const LAUNCHER = fileURLToPath(new URL('../../../bin/orch', import.meta.url))
 const INSTALL = fileURLToPath(new URL('../scripts/doctor/install-cli.ts', import.meta.url))
-const SHIM = fileURLToPath(new URL('../scripts/ts_shim.py', import.meta.url))
 const OVERLAY = fileURLToPath(new URL('../references/overlay.md', import.meta.url))
 
 type Result = { code: number | null; stdout: string; stderr: string }
@@ -283,13 +282,6 @@ describe('실행기 파일', () => {
     assert.equal(lines[0], '#!/usr/bin/env node')
     assert.equal(lines[1], '// fos-skills orch launcher')
     assert.ok(statSync(LAUNCHER).mode & 0o111, '실행 권한이 없다')
-  })
-
-  test('최소 Node 버전이 ts_shim.py 의 MIN_NODE 와 같다', () => {
-    const launcher = /const MIN_NODE = \[(\d+), (\d+)\]/.exec(readFileSync(LAUNCHER, 'utf8'))
-    const shim = /^MIN_NODE = \((\d+), (\d+)\)$/m.exec(readFileSync(SHIM, 'utf8'))
-    assert.ok(launcher && shim)
-    assert.deepEqual(launcher.slice(1), shim.slice(1))
   })
 })
 

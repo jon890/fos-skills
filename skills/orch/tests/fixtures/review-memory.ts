@@ -2,8 +2,8 @@
 // 테스트는 봇 리뷰 GraphQL 의 PR 노드(pullRequest)를 지금 꼴 그대로 주고, run 으로 감싼 호출만 이 모델을 쓴다.
 // 단 댓글은 posts 가 gh 구현이 넘길 명령줄(ghArgv.comment)로 돌려준다. 댓글 쓰기 실패는 failPosts 로 꾸민다.
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
-import { MemoryGitHub } from '../../scripts/lib/github/memory.ts'
-import type { MemoryFailure, MemoryReviews } from '../../scripts/lib/github/memory.ts'
+import { MemoryGitHub } from './github-memory-model.ts'
+import type { MemoryFailure, MemoryReviews } from './github-memory-model.ts'
 import { withGitHub } from '../../scripts/lib/github/port.ts'
 import type { PrFacts, RepoRef } from '../../scripts/lib/github/port.ts'
 

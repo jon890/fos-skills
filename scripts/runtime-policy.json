@@ -1,8 +1,5 @@
 {
-  "pending": [
-    { "area": "orch-legacy", "prefix": "skills/orch/scripts/orch-doctor.py" },
-    { "area": "orch-legacy", "prefix": "skills/orch/scripts/ts_shim.py" }
-  ],
+  "pending": [],
   "legacy": [],
   "entry_js": [
     "bin/orch",

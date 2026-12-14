@@ -41,7 +41,7 @@ import type { Tokens } from '../core/task-cost.ts'
 import { resetCuts } from '../core/limit-share.ts'
 import { accountSwitches, type AccountSwitch } from './account-switches.ts'
 import { readLimitCycles } from './limit-cycles.ts'
-import { isQuietStop, stopDispatch } from './stop-reports.ts'
+import { isQuietStop, stopDispatch } from '../core/stop-reports.ts'
 import { recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 
 type Json = Record<string, any>

@@ -64,7 +64,7 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //       마지막 PR 은 pr 칸에 두고 merged-pr 에도 적어 다음 틱에 다시 판정하지 않는다.
 //       중간 PR 은 pr 칸을 비우고 merged-pr 에 쌓고 남은 일 줄을 둔다
 //     - 항목에 끝나지 않은 [deploy] 단계가 있고 config.json 에 finish.deploy_workflow 와 deploy_branch 가 있으면, 머지 커밋이 든 배포 실행이
-//       성공했는지 틱마다 한 번 본다(lib/deploy.ts). 성공이면 [deploy] 단계까지 끝낸다. 배포 실행 목록은 틱마다 한 번만 읽는다
+//       성공했는지 틱마다 한 번 본다(core/deploy.ts). 성공이면 [deploy] 단계까지 끝낸다. 배포 실행 목록은 틱마다 한 번만 읽는다
 //     - 마지막 PR 이 done 지점(board.done_after, 기본 merge)에 닿으면 done 으로 바꾸고 worktree 칸을 비운다
 //     - [release] 단계는 이 스크립트가 끝내지 않는다. board-release.ts 가 끝낸다
 //     - config.json 의 board 절이 틀리면 stderr 에 한 줄 남기고 마일스톤 항목의 머지 반영을 건너뛴다
@@ -128,8 +128,8 @@ import { ConfigError, loadConfig } from '../lib/config.ts'
 import { rawSection } from '../core/config-zone.ts'
 import { taggedItemSteps, itemSteps, detailText as textOf, NOTE, noteLine, prNumbers, prSteps, withNote } from '../lib/board.ts'
 import type { BoardDetail as Detail } from '../lib/board.ts'
-import { deployVerdict, parseRuns } from '../lib/deploy.ts'
-import type { DeployVerdict, RunRow } from '../lib/deploy.ts'
+import { deployVerdict, parseRuns } from '../core/deploy.ts'
+import type { DeployVerdict, RunRow } from '../core/deploy.ts'
 import { git, mainCheckout } from '../lib/git.ts'
 import { deliveryRequestItems } from '../lib/requests.ts'
 import { closeUnjudged, hasActiveWorker, judgeLastPr, rulesFrom } from '../lib/last-pr.ts'
@@ -360,7 +360,7 @@ function humanStatus(
   return null
 }
 
-// 머지 커밋이 배포됐는지(lib/deploy.ts). 배포 실행 목록은 한 번만 읽어 runs 에 둔다. 머지 커밋을 읽지 못하면 wait 이다
+// 머지 커밋이 배포됐는지(core/deploy.ts). 배포 실행 목록은 한 번만 읽어 runs 에 둔다. 머지 커밋을 읽지 못하면 wait 이다
 function deployedNow(repo: string, num: string, deploy: { workflow: string; branch: string }, cache: { runs: RunRow[] | null }): DeployVerdict {
   const merge = gh(['pr', 'view', num, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid'], { cwd: repo, killSignal: 'SIGKILL' })
   const oid = merge.code === 0 ? merge.stdout.trim() : ''

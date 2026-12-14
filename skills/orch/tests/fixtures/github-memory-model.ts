@@ -6,14 +6,14 @@
 // 응답 캐시는 흉내 내지 않는다. 실패 값의 command 는 gh 구현이 부를 명령줄(ghArgv)이다.
 // 테스트만 이 파일을 import 한다(tests/github-port-static.spec.ts 가 본다).
 
-import { GH_TICK_SKIPPED, ghResource, ghRetryable, GhOffline, throwOnGhRateLimit } from './gh-call.ts'
-import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../gh-tick.ts'
-import type { RunResult } from '../proc.ts'
-import { ghArgv } from './gh-port.ts'
-import type { Invocation } from './gh-port.ts'
-import type { CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrListQuery, PrText, PrTextKind, RateLimits, RepoRef } from './types.ts'
-import { CONNECTIONS, readReviewPages } from './review-pages.ts'
-import type { Connection, ReviewPageRequest } from './review-pages.ts'
+import { GH_TICK_SKIPPED, ghResource, ghRetryable, GhOffline, throwOnGhRateLimit } from '../../scripts/lib/github/gh-call.ts'
+import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../../scripts/lib/gh-tick.ts'
+import type { RunResult } from '../../scripts/lib/proc.ts'
+import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
+import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
+import type { CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrListQuery, PrText, PrTextKind, RateLimits, RepoRef } from '../../scripts/lib/github/types.ts'
+import { CONNECTIONS, readReviewPages } from '../../scripts/lib/github/review-pages.ts'
+import type { Connection, ReviewPageRequest } from '../../scripts/lib/github/review-pages.ts'
 
 export type MemoryMethod =
   | 'repos.requiredChecks' | 'repos.currentUser' | 'repos.permission' | 'repos.info'
