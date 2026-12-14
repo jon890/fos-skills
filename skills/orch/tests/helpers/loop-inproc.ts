@@ -10,6 +10,9 @@
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { orchContext, orchOutput, takeEntrySignals } from '../../scripts/lib/bundle.ts'
+import { withReferenceSpawn } from '../../scripts/lib/config-reference-stamp.ts'
+import { run } from '../../scripts/lib/proc.ts'
+import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 import type { RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
 import type { TickRunner } from '../../scripts/loop/lifecycle.ts'
 import { main, reportError } from '../../scripts/loop/orch-loop.ts'
@@ -84,12 +87,22 @@ export function chain(...parts: ((refuse: Runner) => Runner)[]): CallRunner {
   return (argv, opts, refuse) => parts.reduceRight<Runner>((next, part) => part(next), refuse)(argv, opts)
 }
 
+// 제품 코드가 run 을 거치지 않고 띄우는 두 자리도 runner 로 보낸다. 보드 위치를 찾는 git(modules/kit/git-exec.ts)과
+// 루프가 시작할 때 띄우는 설정 참고 파일 생성기(lib/config-reference-stamp.ts 의 refreshInChild)다. 생성기는 `node <스크립트> --repo <저장소>` 로 runner 에 온다
+function viaRun<T>(action: () => T): T {
+  const reference = ((command: string, args: readonly string[]) => {
+    const done = run([command, ...args])
+    return { pid: 0, output: [], stdout: '', stderr: '', status: done.code, signal: null }
+  }) as unknown as Parameters<typeof withReferenceSpawn>[0]
+  return withGitExec((args, opts) => run(['git', ...args], { cwd: opts.cwd, input: opts.input }), () => withReferenceSpawn(reference, action))
+}
+
 // 루프 main 을 한 번 부른다. env 는 지금 환경 위에 덮고, runner 는 run 과 runAsync 가 부를 가짜다(기본은 저장소 위치만 답한다).
 // --once 없는 --foreground 는 테스트가 Run 등록을 지울 때까지 돈다. 그동안 출력을 가로채지 않는다(in-process.ts 의 passOutput)
 export async function loopCall(argv: string[], opts: { env?: InProcessOptions['env']; cwd?: string; runner?: CallRunner; tick?: TickRunner; now?: number } = {}): Promise<InProcessResult> {
   const before = new Map(PROCESS_EVENTS.map((event) => [event, new Set(process.listeners(event))]))
   try {
-    return await inProcess(() => main(argv, undefined, LOOP_SCRIPT, opts.tick), {
+    return await inProcess(() => viaRun(() => main(argv, undefined, LOOP_SCRIPT, opts.tick)), {
       env: opts.env,
       cwd: opts.cwd,
       now: opts.now,
