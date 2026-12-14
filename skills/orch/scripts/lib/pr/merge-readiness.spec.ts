@@ -23,6 +23,8 @@ function target(repo: string, over: Partial<PrTarget> = {}): PrTarget {
 function setup(t: Parameters<typeof tempDir>[1]) {
   const repo = tempDir('readiness-', t)
   process.env.ORCH_PRIVATE_WORDS = join(repo, 'no-words.txt')
+  // git 밖 폴더의 보드는 홈 보드로 간다(modules/work-board/path.ts 의 boardRoot). 실행기 밖에서 돌려도 실제 홈 보드를 읽지 않게 홈을 임시 폴더로 둔다
+  process.env.HOME = join(repo, 'home')
   return repo
 }
 

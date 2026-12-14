@@ -30,6 +30,8 @@ let saved: NodeJS.ProcessEnv
 beforeEach(() => {
   tmp = tempDir('model-watch-')
   saved = { ...process.env }
+  // git 밖 폴더의 보드는 홈 보드로 간다(modules/work-board/path.ts 의 boardRoot). 실행기 밖에서 돌려도 실제 홈 보드에 쓰지 않게 홈을 임시 폴더로 둔다
+  process.env.HOME = join(tmp, 'home')
 })
 afterEach(() => {
   process.env = saved
