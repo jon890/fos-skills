@@ -63,7 +63,8 @@ UNANSWERED 는 600초 넘게 남은 기술 질문 id 묶음이다. 같은 묶음
 | 모음 | WATCH-ERROR, LEGACY-NOTICE, STAGE-STALLED, LOOP-RESTARTED, TEST-TIMES-WEEKLY(주 1회 느린 테스트 상위 10개와 마지막 로컬 전체 실행. 사용자에게 보드와 함께 보인다), LOOP-UPDATED, BOARD-AUTO, LAUNCH-WAIT-STARTED, LAUNCH-WAIT-LONG, LIMIT-CHECK, NETWORK-DOWN, NETWORK-UP, APPROVAL-EXPIRED(눌린 뒤 확인 단계 없이 기한이 지나 정리가 닫은 승인 카드. 아직 필요하면 카드를 다시 올린다) |
 
 테스트 시간 알림은 설정 `test_times.workflow` 가 있는 저장소에서만 온다. 지금 기록과 판단은 `orch test-times top`, `orch test-times check` 로 미리 본다. 규칙은 `scripts/lib/records/test-times.ts` 머리 주석이 소유한다.
-모은 알림은 `state/notice-digest/<Run>.json` 에 쌓고 `pipeline.digest_sec`(기본 1800초)마다 DIGEST 하나로 보낸다. 모을 것이 없으면 보내지 않는다. 묶음에 LOOP-UPDATED 가 있으면 DIGEST 본문 맨 위 줄이 사람이 칠 `/reload-plugins` 안내다. 같은 이유의 WATCH-ERROR 가 연속 세 번째 틱이면 바로 한 번 보낸다. 부모의 틱 실패(`tick`)도 같고, 본문 앞에 저장소 루트 폴더 이름을 쓰며 원인 줄을 담는다.
+모은 알림은 `state/notice-digest/<Run>.json` 에 쌓고 `pipeline.digest_sec`(기본 1800초)마다 DIGEST 하나로 보낸다. 모을 것이 없으면 보내지 않는다. 묶음에 LOOP-UPDATED 가 있으면 DIGEST 본문 맨 위 줄이 사람이 칠 `/reload-plugins` 안내이고, LOOP-UPDATED 는 여러 건이어도 한 줄로 묶는다.
+쌓인 것이 LOOP-UPDATED 뿐이면 주기가 지나도 보내지 않고 들고 있는다. 들고 있던 것은 다른 종류가 섞인 다음 DIGEST, 바로 보내는 다음 알림의 끝 줄, 세션 시작 때 보는 `orch status` 의 `LOOP-UPDATED-HELD` 줄에 보인다. 같은 이유의 WATCH-ERROR 가 연속 세 번째 틱이면 바로 한 번 보낸다. 부모의 틱 실패(`tick`)도 같고, 본문 앞에 저장소 루트 폴더 이름을 쓰며 원인 줄을 담는다.
 GitHub 연결 장애는 주 Run 에 호스트별로 `NETWORK-DOWN <호스트>` 를 한 번 모은다. 장애가 이어지는 동안 같은 호스트의 연결 오류는 루프 로그에 남긴다. 장애를 겪은 틱 종류에서 그 호스트의 응답을 다시 받으면 `NETWORK-UP <호스트>` 를 한 번 모은다.
 정리(cleanup) 실패 가운데 그동안 Mac 이 잠든 것(벽시계가 단조 시계보다 1분 넘게 더 갔다)은 WATCH-ERROR 대신 loop.log 의 `WATCH-SLEPT` 줄로만 남긴다. 다음 회차가 성공하면 알리지 않고, 다음 회차도 실패하면 WATCH-ERROR 로 알린다. 잠자기가 아닌 시간 초과는 그때 돌던 정리 단계 이름을 이유에 붙인다.
 

@@ -15,6 +15,11 @@ let noticeOwner: string | null = null
 export function setNoticeOwner(owner: string | null): void {
   noticeOwner = owner
 }
+
+// 상주 루프가 setNoticeOwner 로 정한 저장소. repo 를 넘기지 않은 바로 보내는 알림이 들고 있던 LOOP-UPDATED 를 찾을 때 쓴다(run-notice.ts)
+export function noticeOwnerRepo(): string | null {
+  return noticeOwner
+}
 function claim(run: string, kind: string, text: string, owner: string, repo?: string): { peer: boolean; file: string } {
   const hash = createHash('sha1')
     .update(`${run}\0${kind}\0${text}${repo ? `\0${repo}` : ''}`)

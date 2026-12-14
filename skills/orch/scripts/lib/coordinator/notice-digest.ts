@@ -7,6 +7,9 @@
 //   LOOP-UPDATED, BOARD-AUTO, LAUNCH-WAIT-STARTED, LAUNCH-WAIT-LONG, LIMIT-CHECK, NETWORK-DOWN, NETWORK-UP 도 모은다. 코디네이터가 받은 알림의 약 40% 가
 //   이 종류였고 깨워도 할 일이 없었다(사용자 결정 2026-12-12). LOOP-UPDATED 가 들었으면 DIGEST 본문 맨 위 줄에 사람이 칠 /reload-plugins 안내를 둔다.
 //   APPROVAL-EXPIRED(누른 뒤 기한이 지나 정리가 닫은 승인 카드)도 모은다. 카드는 이미 닫혔고 필요하면 다시 올리면 된다.
+//   LOOP-UPDATED 만 쌓였으면 주기가 지나도 보내지 않고 들고 있는다. 할 일 없이 코디네이터와 사람을 깨우던 알림이다(사용자 결정 2026-12-14).
+//   들고 있는 것은 다른 kind 가 섞인 DIGEST, 바로 보내는 다음 알림(run-notice.ts 의 sendNotice, deliverNotice) 끝 줄, 세션 시작 때 보는 orch status 의
+//   LOOP-UPDATED-HELD 줄에 한 줄로 묶어 보인다(loopUpdateLine).
 //   loop.log 에는 그 틱에 남고(호출자가 쓴다), Run 메시지는 state/notice-digest/<runKey>.json 에 쌓았다가 주기(pipeline.digest_sec, 기본 1800초)마다 DIGEST 하나로 보낸다.
 //   모을 것이 없으면 보내지 않는다. 마지막으로 보낸 시각(sent_at)은 처음 쌓은 시각으로 시작한다.
 //   같은 WATCH-ERROR 가 연속 세 번째 틱에(streaks) 그 틱에 바로 한 번 보낸다.
@@ -147,14 +150,53 @@ export function markStreakSent(repo: string, key: string): void {
   save(repo, '__streaks__', data)
 }
 
-// 주기가 지났고 쌓인 것이 있으면 DIGEST 하나로 보낸다. 보내지 못하면 남겨 다음 틱이 다시 보낸다. 보냈으면 true
+// 쌓인 것이 모두 LOOP-UPDATED 인가. 그러면 DIGEST 로 보내지 않고 들고 있는다
+export function onlyLoopUpdates(items: readonly Item[]): boolean {
+  return items.length > 0 && items.every((item) => item.kind === 'LOOP-UPDATED')
+}
+
+// LOOP-UPDATED 여러 건을 한 줄로 묶는다. 마지막 건의 시각과 본문을 보이고, 두 건 이상이면 건수를 붙인다. 없으면 null
+export function loopUpdateLine(items: readonly Item[]): string | null {
+  const updates = items.filter((item) => item.kind === 'LOOP-UPDATED')
+  const last = updates.at(-1)
+  if (!last) return null
+  return `- ${last.at.slice(11, 16)} LOOP-UPDATED ${last.text}${updates.length > 1 ? ` (${updates.length}건 묶음)` : ''}`
+}
+
+// DIGEST 본문. LOOP-UPDATED 는 들고 있던 것까지 한 줄로 묶어 첫 LOOP-UPDATED 자리에 둔다
+export function digestBody(items: readonly Item[]): string {
+  const update = loopUpdateLine(items)
+  const lines: string[] = []
+  for (const item of items) {
+    if (item.kind !== 'LOOP-UPDATED') lines.push(`- ${item.at.slice(11, 16)} ${item.kind} ${item.text}`)
+    else if (update && !lines.includes(update)) lines.push(update)
+  }
+  return [...(update ? [RELOAD_HINT] : []), `${items.length}건`, ...lines].join('\n')
+}
+
+// 들고 있는 LOOP-UPDATED 를 묶은 줄. 쌓인 것이 LOOP-UPDATED 만일 때만 낸다(다른 kind 가 섞이면 다음 DIGEST 가 보인다)
+export function heldLoopUpdates(repo: string, run: string): { line: string; count: number } | null {
+  const items = load(repo, run)?.items ?? []
+  if (!onlyLoopUpdates(items)) return null
+  return { line: `${RELOAD_HINT}. 들고 있던 알림 ${loopUpdateLine(items)!.slice(2)}`, count: items.length }
+}
+
+// 다른 알림에 붙여 보인 LOOP-UPDATED 를 앞에서부터 count 건 지운다. 그 사이 쌓인 것은 남긴다
+export function dropLoopUpdates(repo: string, run: string, count: number): void {
+  const data = load(repo, run)
+  if (!data) return
+  let left = count
+  data.items = data.items.filter((item) => !(item.kind === 'LOOP-UPDATED' && left-- > 0))
+  save(repo, run, data)
+}
+
+// 주기가 지났고 쌓인 것이 있으면 DIGEST 하나로 보낸다. LOOP-UPDATED 만 쌓였으면 보내지 않고 들고 있는다.
+// 보내지 못하면 남겨 다음 틱이 다시 보낸다. 보냈으면 true
 export function flushDigest(repo: string, run: string, intervalSec: number, now = Date.now()): boolean {
   const data = load(repo, run)
-  if (!data || data.items.length === 0) return false
+  if (!data || data.items.length === 0 || onlyLoopUpdates(data.items)) return false
   if (now - Date.parse(data.sent_at) < intervalSec * 1000) return false
-  const lines = data.items.map((item) => `- ${item.at.slice(11, 16)} ${item.kind} ${item.text}`)
-  const hint = data.items.some((item) => item.kind === 'LOOP-UPDATED') ? [RELOAD_HINT] : []
-  const sent = notifyRun(run, 'DIGEST', [...hint, `${data.items.length}건`, ...lines].join('\n'))
+  const sent = notifyRun(run, 'DIGEST', digestBody(data.items))
   if (!sent.ok) {
     console.log(`NOTICE-FAIL DIGEST ${sent.error}`)
     return false

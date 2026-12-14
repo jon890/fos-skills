@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
 import { fakeBin, type FakeBin } from '../../../tests/fixtures/fake-bin.ts'
 import { deliverNotice, sendNotice, setNoticeOwner } from './run-notice.ts'
-import { flushDigest, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from './notice-digest.ts'
+import { digestBody, flushDigest, heldLoopUpdates, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from './notice-digest.ts'
 let repo: string, bin: FakeBin
 const saved = { ...process.env }
 beforeEach((t) => {
@@ -135,4 +135,64 @@ test('deliverNotice 는 저장소가 주어진 모음 kind 를 쌓고 성공으�
   assert.equal(deliverNotice('R', 'LAUNCH-WAIT-LONG', '저장소 없음').ok, true)
   assert.equal(deliverNotice('R', 'LAUNCH-WAIT-FAILED', '실패', null, { repo }).ok, true)
   assert.deepEqual(kinds(), ['LAUNCH-WAIT-LONG', 'LAUNCH-WAIT-FAILED'])
+})
+
+test('LOOP-UPDATED 만 쌓였으면 주기가 지나도 DIGEST 를 보내지 않고 들고 있는다', () => {
+  sendNotice('LOOP-UPDATED', null, 'repo 루프: 1.0.0 → 2.0.0 으로 다시 떴다', 'R', repo)
+  sendNotice('LOOP-UPDATED', null, 'repo 루프: 2.0.0 → 3.0.0 으로 다시 떴다', 'R', repo)
+  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 9000_000), false, '할 일 없는 알림이라 코디네이터를 깨우지 않는다')
+  assert.deepEqual(kinds(), [])
+  const held = heldLoopUpdates(repo, 'R')
+  assert.equal(held?.count, 2, 'orch status 가 세션 시작 때 보일 묶은 줄이 있어야 한다')
+  assert.match(held!.line, /\/reload-plugins/)
+  assert.match(held!.line, /3\.0\.0 으로 다시 떴다 \(2건 묶음\)$/, '마지막 갱신 한 줄에 건수를 붙인다')
+})
+
+test('들고 있던 LOOP-UPDATED 는 다른 kind 가 섞인 다음 DIGEST 에 한 줄로 묶여 간다', () => {
+  sendNotice('LOOP-UPDATED', null, '1.0.0 → 2.0.0', 'R', repo)
+  sendNotice('LOOP-UPDATED', null, '2.0.0 → 3.0.0', 'R', repo)
+  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 5000), false)
+  sendNotice('STAGE-STALLED', null, '단계 멈춤', 'R', repo)
+  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 9000), true)
+  const lines = bodies().at(-1)!.split('\n')
+  assert.equal(lines[0], RELOAD_HINT)
+  assert.equal(lines[1], '3건')
+  assert.equal(lines.filter((line) => line.includes('LOOP-UPDATED')).length, 1, 'LOOP-UPDATED 는 한 줄로 묶는다')
+  assert.match(lines[2], /LOOP-UPDATED 2\.0\.0 → 3\.0\.0 \(2건 묶음\)$/)
+  assert.match(lines[3], /STAGE-STALLED 단계 멈춤$/)
+  assert.equal(heldLoopUpdates(repo, 'R'), null, '보낸 뒤에는 들고 있는 것이 없다')
+})
+
+test('들고 있던 LOOP-UPDATED 는 바로 보내는 다음 알림 끝 줄에 붙고, 보낸 뒤에만 지운다', () => {
+  sendNotice('LOOP-UPDATED', null, '1.0.0 → 2.0.0', 'R', repo)
+  bin.setRules([{ args: ['send'], code: 1, stderr: 'offline' }])
+  assert.throws(() => sendNotice('CI-FAILED', 7, 'CI 실패', 'R', repo))
+  assert.equal(heldLoopUpdates(repo, 'R')?.count, 1, '전송이 실패하면 들고 있던 것을 남긴다')
+  bin.setRules([{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'n' } } }) }])
+  sendNotice('CI-FAILED', 7, 'CI 실패', 'R', repo)
+  const lines = bodies().at(-1)!.split('\n')
+  assert.equal(lines[0], 'CI 실패', '원래 본문은 그대로 맨 앞에 둔다')
+  assert.match(lines[1], /\/reload-plugins.*LOOP-UPDATED 1\.0\.0 → 2\.0\.0$/)
+  assert.equal(heldLoopUpdates(repo, 'R'), null)
+  assert.equal(flushDigest(repo, 'R', 1, Date.now() + 9000), false, '이미 보인 갱신을 DIGEST 로 다시 보내지 않는다')
+  assert.equal(deliverNotice('R', 'STEP-READY', '단계 준비', null, { repo }).ok, true)
+  assert.equal(bodies().at(-1), '단계 준비', '들고 있는 것이 없으면 본문을 바꾸지 않는다')
+})
+
+test('LOOP-UPDATED 가 한 건이면 DIGEST 줄 모양이 그대로다', () => {
+  const items = [
+    { kind: 'LOOP-UPDATED', text: 'a', at: '2026-12-14T02:47:00.000Z' },
+    { kind: 'BOARD-AUTO', text: 'b', at: '2026-12-14T02:50:00.000Z' },
+  ]
+  assert.equal(digestBody(items), [RELOAD_HINT, '2건', '- 02:47 LOOP-UPDATED a', '- 02:50 BOARD-AUTO b'].join('\n'))
+})
+
+test('repo 없이 부르는 바로 보내는 알림도 상주 루프의 저장소에서 들고 있던 LOOP-UPDATED 를 붙인다', (t) => {
+  process.env.ORCH_MACHINE_DIR = join(repo, 'machine')
+  t.after(() => setNoticeOwner(null))
+  sendNotice('LOOP-UPDATED', null, '1.0.0 → 2.0.0', 'R', repo)
+  setNoticeOwner(repo)
+  sendNotice('CI-FAILED', 7, 'CI 실패', 'R')
+  assert.match(bodies().at(-1)!, /LOOP-UPDATED 1\.0\.0 → 2\.0\.0$/, 'CI 실패처럼 repo 를 넘기지 않는 호출자에서도 갱신 안내가 붙어야 한다')
+  assert.equal(heldLoopUpdates(repo, 'R'), null)
 })
