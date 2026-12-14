@@ -322,17 +322,19 @@ describe('handoff-cleanup', () => {
     assert.equal(existsSync(target), true)
   })
 
+  test('보드가 옛 형식이면 살아 있는 항목을 가리지 못하므로 고칠 것을 알리고 아무것도 옮기지 않는다', () => {
+    writeFileSync(join(repo, 'board.json'), JSON.stringify({ items: { k: { id: 'item-done', status: 'done' } } }))
+    const target = make('.orch/specs/spec-plain.md', '브랜치: `feat/plain`\n')
+    const done = clean(['--apply'])
+    assert.equal(done.code, 1, done.stderr)
+    assert.match(done.stderr, /옛 보드 형식이다: items 가 id 로 묶은 객체다/)
+    assert.equal(existsSync(target), true)
+  })
+
   test('보드 항목 줄이 없는 지시서는 그 조건을 건너뛴다', () => {
     make('.orch/specs/spec-plain.md', '브랜치: `feat/plain`\n')
     ok(['--apply'])
     assert.equal(existsSync(join(trash, '.orch/specs/spec-plain.md')), true)
-  })
-
-  test('보드의 items 가 id 로 묶은 객체여도 읽는다', () => {
-    writeFileSync(join(repo, 'board.json'), JSON.stringify({ items: { k: { id: 'item-done', status: 'done' } } }))
-    make('.orch/specs/spec-finished.md', spec('feat/finished', 'item-done'))
-    ok(['--apply'])
-    assert.equal(existsSync(join(trash, '.orch/specs/spec-finished.md')), true)
   })
 
   test('명시 값이 없으면 finish.board 를 쓰고 cleanup.board 가 있으면 먼저 쓴다', () => {

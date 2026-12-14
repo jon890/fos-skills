@@ -1,6 +1,6 @@
 // 백엔드 목록과 선택 규칙.
 
-import { configPath, configValue } from '../config.ts'
+import { configPath, configTarget, configValue } from '../config.ts'
 import { UsageError } from '../errors.ts'
 import { eprint } from '../io.ts'
 import { pyStrOf } from '../pylike.ts'
@@ -35,7 +35,7 @@ export function resolveBackendName(): [unknown, string] {
     if (BACKENDS.get(name)!.available()) return [name, '자동 감지']
   }
   throw new UsageError(
-    `쓸 수 있는 브라우저 백엔드가 없다. ego lite(${EGO_INSTALL_URL})를 먼저 설치한다.\n` + 'orca 를 설치해도 된다.\n' + `${configPath()} 에 driver 를 적을 수도 있다. 자세한 상태는 doctor 로 본다.`,
+    `쓸 수 있는 브라우저 백엔드가 없다. ego lite(${EGO_INSTALL_URL})를 먼저 설치한다.\n` + 'orca 를 설치해도 된다.\n' + `${configTarget()} 에 driver 를 적을 수도 있다. 자세한 상태는 doctor 로 본다.`,
   )
 }
 

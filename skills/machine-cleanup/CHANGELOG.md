@@ -2,6 +2,12 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.7.0 (2026-12-14)
+
+- 호환성: 옛 오버레이 자리 두 곳(`overlays/mac-cleanup.md`, `mac-cleanup-overlay.md`)을 더는 읽지 않는다. 파일을 `~/.claude/overlays/machine-cleanup.md` 로 옮긴다
+- 새 자리에 파일이 없고 옛 자리에 파일이 남아 있으면 `overlay_path.ts` 가 종료 코드 3 과 옮기는 `mv` 명령을 내고 멈춘다
+- `hs_overlay.ts` 도 옛 자리를 만나면 같은 안내를 오류로 낸다
+
 ## 0.6.4 (2026-12-13)
 
 - 플러그인 캐시 삭제 판정을 다른 스킬이 부를 수 있게 한 플러그인의 옛 버전 폴더만 바로 지우는 함수를 더한다. orch 자동 갱신이 쓴다.

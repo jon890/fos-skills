@@ -21,7 +21,8 @@ export type GitResult = { code: number; stdout: string; stderr: string; timedOut
 export type GitCall = { cwd?: string; env?: Record<string, string | undefined> }
 
 type Tree = Record<string, string>
-type Commit = { sha: string; parents: string[]; tree: Tree; message: string }
+// time 은 커밋 시각(초)이다. 호출 env 의 GIT_COMMITTER_DATE 가 있으면 그 값, 없으면 지금이다
+type Commit = { sha: string; parents: string[]; tree: Tree; message: string; time: number }
 type Head = { branch: string } | { detached: string }
 // reflog 는 HEAD 의 기록(%gs)이고 오래된 것부터 둔다
 type Worktree = { dir: string; head: Head; index: Tree; fetchHead?: string; reflog: string[] }
@@ -79,6 +80,8 @@ export class MemoryGit {
   private readonly commits = new Map<string, Commit>()
   private readonly routes = new Map<string, string>()
   private counter = 0
+  // 지금 돌고 있는 호출의 env. 커밋 시각(GIT_COMMITTER_DATE)을 읽는다
+  private callEnv: Record<string, string | undefined> = {}
 
   // 원격 주소를 bare 저장소 폴더로 연결한다. 예전 테스트의 가짜 ssh(GIT_SSH_COMMAND)가 하던 일이다
   route(url: string, bareDir: string): void {
@@ -95,6 +98,7 @@ export class MemoryGit {
     }
     // 없는 폴더에서는 실제 git 처럼 들어가지 못한다
     if (!existsSync(cwd)) return fail(128, `fatal: cannot change to '${cwd}': No such file or directory\n`)
+    this.callEnv = call.env ?? {}
     try {
       const handler = COMMANDS[rest[0] as keyof typeof COMMANDS]
       if (!handler) return unsupported(args)
@@ -151,7 +155,9 @@ export class MemoryGit {
     const sha = createHash('sha1')
       .update(JSON.stringify([parents, tree, message, ++this.counter]))
       .digest('hex')
-    this.commits.set(sha, { sha, parents, tree: { ...tree }, message })
+    const date = this.callEnv.GIT_COMMITTER_DATE
+    const time = Math.floor((date ? (date.startsWith('@') ? Number(date.slice(1)) * 1000 : Date.parse(date)) : Date.now()) / 1000)
+    this.commits.set(sha, { sha, parents, tree: { ...tree }, message, time })
     return sha
   }
 
@@ -678,6 +684,19 @@ export class MemoryGit {
   cmdDiff(args: string[], cwd: string, all: string[]): GitResult {
     const known = new Set(['--cached', '--staged', '-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--name-only', '-z'])
     const filter = args.find((a) => a.startsWith('--diff-filter='))?.slice('--diff-filter='.length) ?? null
+    // 두 커밋 사이의 이름 목록(diff --name-only <a> <b>)
+    const revs = args.filter((a) => !a.startsWith('-'))
+    if (revs.length === 2 && args.includes('--name-only') && !args.includes('--cached') && !args.includes('--staged')) {
+      if (args.some((a) => a.startsWith('-') && !known.has(a) && !a.startsWith('--diff-filter='))) return unsupported(all)
+      const { repo, tree } = this.locate(cwd)
+      const [from, to] = revs.map((rev) => this.treeOf(this.mustResolve(repo, tree, rev)))
+      const end = args.includes('-z') ? '\0' : '\n'
+      return ok(
+        this.changes(from, to, filter)
+          .map((c) => `${c.path}${end}`)
+          .join(''),
+      )
+    }
     if (!args.includes('--cached') && !args.includes('--staged')) return unsupported(all)
     if (args.some((a) => !known.has(a) && !a.startsWith('--diff-filter='))) return unsupported(all)
     const { repo, tree } = this.worktreeOf(cwd)
@@ -1310,6 +1329,59 @@ export class MemoryGit {
     return ok()
   }
 
+  // merge-tree --write-tree --name-only --no-messages <a> <b>. 작업 트리를 건드리지 않고 합쳐 본다.
+  // 충돌이 없으면 합친 트리 id 한 줄과 0, 있으면 트리 id 와 충돌한 파일 이름 줄과 1 이다(lib/git.ts 의 conflicts 가 읽는 꼴).
+  // 충돌은 파일 단위로 본다. 양쪽이 같은 파일을 base 와 다르게, 서로 다르게 바꿨으면 충돌이다. 충돌 때 트리 id 는 실제 git 과 값이 다르다
+  cmdMergeTree(args: string[], cwd: string, all: string[]): GitResult {
+    const flags = ['--write-tree', '--name-only', '--no-messages']
+    const revs = args.filter((a) => !flags.includes(a))
+    if (revs.length !== 2 || revs.some((a) => a.startsWith('-')) || !flags.every((f) => args.includes(f))) return unsupported(all)
+    const { repo, tree } = this.locate(cwd)
+    const ours = this.mustResolve(repo, tree, revs[0])
+    const theirs = this.mustResolve(repo, tree, revs[1])
+    const base = this.treeOf(this.mergeBase(repo, ours, theirs))
+    const [left, right] = [this.treeOf(ours), this.treeOf(theirs)]
+    const merged: Tree = {}
+    const conflicted: string[] = []
+    for (const path of new Set([...Object.keys(base), ...Object.keys(left), ...Object.keys(right)])) {
+      const [b, l, r] = [base[path], left[path], right[path]]
+      const pick = l === b ? r : r === b || r === l ? l : b !== undefined && l !== undefined && r !== undefined ? mergeLines(b, l, r) : null
+      if (pick === null) {
+        conflicted.push(path)
+        merged[path] = `<<<<<<< conflict\n`
+      } else if (pick !== undefined) merged[path] = pick
+    }
+    const id = gitTreeHash(merged)
+    if (conflicted.length === 0) return ok(`${id}\n`)
+    return fail(
+      1,
+      '',
+      `${id}\n${conflicted
+        .sort()
+        .map((p) => `${p}\n`)
+        .join('')}`,
+    )
+  }
+
+  // pull <원격> <브랜치>. 받은 끝으로 빨리 감기만 한다. 갈라진 이력의 합치기는 이 가짜가 다루지 않는다(129)
+  cmdPull(args: string[], cwd: string, all: string[]): GitResult {
+    const rest = args.filter((a) => a !== '-q' && a !== '--quiet' && a !== '--ff-only')
+    if (rest.length !== 2 || rest.some((a) => a.startsWith('-'))) return unsupported(all)
+    const { repo, tree } = this.worktreeOf(cwd)
+    const fetched = this.cmdFetch(['-q', ...rest], cwd, all)
+    if (fetched.code !== 0) return fetched
+    const ours = this.headSha(repo, tree)
+    const theirs = tree.fetchHead!
+    if (ours && this.reachable(repo, [ours]).has(theirs)) return ok()
+    if (ours && !this.reachable(repo, [theirs]).has(ours)) return unsupported(all)
+    const before = ours ? this.treeOf(ours) : {}
+    this.moveHead(repo, tree, theirs)
+    this.writeTree(tree.dir, before, this.treeOf(theirs))
+    tree.index = { ...this.treeOf(theirs) }
+    tree.reflog.push(`pull ${rest.join(' ')}: Fast-forward`)
+    return ok()
+  }
+
   cmdCommitTree(args: string[], cwd: string, all: string[]): GitResult {
     const { repo, tree } = this.locate(cwd)
     let message: string | undefined
@@ -1513,6 +1585,8 @@ const COMMANDS: Record<string, Handler> = {
   'for-each-ref': MemoryGit.prototype.cmdForEachRef,
   checkout: MemoryGit.prototype.cmdCheckout,
   merge: MemoryGit.prototype.cmdMerge,
+  'merge-tree': MemoryGit.prototype.cmdMergeTree,
+  pull: MemoryGit.prototype.cmdPull,
   'commit-tree': MemoryGit.prototype.cmdCommitTree,
   reflog: MemoryGit.prototype.cmdReflog,
   clone: MemoryGit.prototype.cmdClone,
@@ -1586,9 +1660,10 @@ function blob(text: string): string {
     .slice(0, 7)
 }
 
-// --format 의 자리표시. %s 제목, %B 본문 전체, %H 커밋, %h 짧은 커밋, %P 부모만 읽는다
+// --format 의 자리표시. %s 제목, %B 본문 전체, %H 커밋, %h 짧은 커밋, %P 부모, %ct 커밋 시각(초)만 읽는다
 function expand(format: string, c: Commit): string {
-  return format.replace(/%([sBHhP%n])/g, (_, key: string) => {
+  return format.replace(/%(ct|[sBHhP%n])/g, (_, key: string) => {
+    if (key === 'ct') return String(c.time)
     if (key === 's') return c.message.split('\n')[0]
     if (key === 'B') return c.message
     if (key === 'H') return c.sha
@@ -1628,6 +1703,55 @@ function hunks(before: string, after: string): string {
     for (const line of b.slice(sj, j)) text += `+${line}\n`
   }
   return text
+}
+
+// base 에서 바뀐 구간 목록. [시작, 끝) 줄을 새 줄로 바꾼다. hunks 와 같은 LCS 다
+function edits(before: string[], after: string[]): Array<{ start: number; end: number; lines: string[] }> {
+  const n = before.length
+  const m = after.length
+  const lcs: number[][] = Array.from({ length: n + 1 }, () => Array.from({ length: m + 1 }, () => 0))
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i][j] = before[i] === after[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1])
+  const out: Array<{ start: number; end: number; lines: string[] }> = []
+  let i = 0
+  let j = 0
+  while (i < n || j < m) {
+    if (i < n && j < m && before[i] === after[j]) {
+      i++
+      j++
+      continue
+    }
+    const si = i
+    const sj = j
+    while ((i < n || j < m) && !(i < n && j < m && before[i] === after[j])) {
+      if (j < m && (i >= n || lcs[i][j + 1] >= lcs[i + 1][j])) j++
+      else i++
+    }
+    out.push({ start: si, end: i, lines: after.slice(sj, j) })
+  }
+  return out
+}
+
+// 줄 단위 세 갈래 합치기. 양쪽이 바꾼 구간이 겹치거나 맞닿으면(같은 내용이 아니면) 충돌로 null 이다. git 의 기본 합치기와 같은 기준이다
+function mergeLines(base: string, ours: string, theirs: string): string | null {
+  const b = lines(base)
+  const all = [...edits(b, lines(ours)).map((e) => ({ ...e, side: 0 })), ...edits(b, lines(theirs)).map((e) => ({ ...e, side: 1 }))].sort((x, y) => x.start - y.start || x.end - y.end)
+  const kept: typeof all = []
+  for (const edit of all) {
+    const last = kept.at(-1)
+    if (last && edit.start <= last.end) {
+      if (last.side !== edit.side && !(last.start === edit.start && last.end === edit.end && last.lines.join('\n') === edit.lines.join('\n'))) return null
+      if (last.side !== edit.side) continue
+    }
+    kept.push(edit)
+  }
+  const out: string[] = []
+  let at = 0
+  for (const edit of kept) {
+    out.push(...b.slice(at, edit.start), ...edit.lines)
+    at = edit.end
+  }
+  out.push(...b.slice(at))
+  return out.length ? `${out.join('\n')}\n` : ''
 }
 
 function lines(text: string): string[] {

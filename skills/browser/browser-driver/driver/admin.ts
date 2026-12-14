@@ -13,7 +13,8 @@ import { runtimeEnv } from './runtime.ts'
 export function cmdDoctor(): number {
   print('=== 브라우저 드라이버 진단 ===')
   print('')
-  print(`설정 파일: ${configPath()}` + (exists(configPath()) ? '' : '  (없음, 자동 감지로 돈다)'))
+  if (!configPath()) print('설정 파일: (없음, 자동 감지로 돈다)')
+  else print(`설정 파일: ${configPath()}` + (exists(configPath()) ? '' : '  (없음, 자동 감지로 돈다)'))
   print(`설정 판정: ${configResolution().reason}`)
 
   const env = runtimeEnv().BROWSER_DRIVER
@@ -128,8 +129,15 @@ export function cmdInstall(argv: string[]): number {
 
   print('')
   print('설정을 바꾸려면 예시를 복사해 고친다.')
+  const example = shQuote(`${dirname(src)}/browser.config.example.json`)
+  if (!configPath()) {
+    // 설치 캐시 밖에서 후보가 하나가 아니면 쓸 경로를 정하지 못한다. 쓸 파일을 BROWSER_CONFIG 로 준다.
+    print('  export BROWSER_CONFIG="/실제/설정/browser.config.json"')
+    print(`  cp ${example} "$BROWSER_CONFIG"`)
+    return 0
+  }
   // 플러그인 데이터 폴더는 설치만으로는 생기지 않아 부모가 없으면 cp 가 실패한다.
   print(`  mkdir -p ${shQuote(dirname(configPath()))}`)
-  print(`  cp ${shQuote(`${dirname(src)}/browser.config.example.json`)} ${shQuote(configPath())}`)
+  print(`  cp ${example} ${shQuote(configPath())}`)
   return 0
 }

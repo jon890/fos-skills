@@ -149,6 +149,7 @@ import { mergeStageHold, type ChangedFile, type MergeStageHold } from '../core/m
 import { isObject } from '../core/json.ts'
 import { boardPath } from '../lib/board/board-file.ts'
 import { transact } from '../../../../modules/work-board/store.ts'
+import { boardFormatProblem } from '../../../../modules/work-board/format.ts'
 import { find, normalizeItem, type BoardOp, type Fields, type Item } from '../../../../modules/work-board/ops.ts'
 import { createHash } from 'node:crypto'
 import { pathOf } from '../lib/paths.ts'
@@ -503,11 +504,12 @@ export function main(argv: string[]): number {
   }
   let items: Record<string, unknown>[]
   try {
-    const raw = (JSON.parse(readFileSync(board, 'utf8')) as { items?: unknown }).items
-    if (raw === undefined) throw new Error("'items'")
-    const rows: unknown[] = Array.isArray(raw) ? raw : isRecord(raw) ? Object.values(raw) : []
-    items = rows.filter(isRecord)
-    // 저장소가 잠금 안에서 주는 보드와 같은 꼴로 맞춘다(goal 은 doing, 줄은 {text, done})
+    const parsed = JSON.parse(readFileSync(board, 'utf8')) as { items?: unknown }
+    if (parsed.items === undefined) throw new Error("'items'")
+    const problem = boardFormatProblem(parsed)
+    if (problem) throw new Error(problem)
+    items = (parsed.items as unknown[]).filter(isRecord)
+    // 저장소가 잠금 안에서 주는 보드와 같은 꼴로 맞춘다(줄은 {text, done})
     for (const item of items) normalizeItem(item as Item)
   } catch (e) {
     err(`board-sync: 보드를 읽지 못했다: ${board}: ${(e as Error).message}`)
