@@ -4,7 +4,8 @@
 // 연결 실패와 한도를 머지 전 검사 안에서 부르는 시나리오는 gh 구현을 실제 gh() 위에서 돌린다. 예외를 던지는 자리가 gh() 라서다.
 
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { ghBin, GhOffline, GhRateLimit, withGhRetryableErrors } from './gh.ts'
@@ -12,12 +13,14 @@ import { withGhTick } from './gh-tick.ts'
 import { ghPort, withGhCall, withGhExecAsync } from './gh-port.ts'
 import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
 import type { GitHub } from './port.ts'
-import { runProcess, withRun } from '../proc.ts'
-import type { RunOptions } from '../proc.ts'
+import { withRun } from '../proc.ts'
+import type { RunResult } from '../proc.ts'
 import { callPort, comparable, RECORDED_DIR, replay } from '../../../tests/fixtures/github-record.ts'
 import type { RecordedCall, Scenario } from '../../../tests/fixtures/github-record.ts'
 
 process.env.ORCH_GH_CACHE = '0'
+// gh() 가 쓰는 호출 기록(state/gh/logs)을 임시 폴더에 둔다. git 이 저장소 밖으로 답해 작업 폴더 아래 .orch 에 쓰지 않게 한다
+process.env.ORCH_DIR = mkdtempSync(join(tmpdir(), 'gh-log-'))
 
 const scenarios: Scenario[] = readdirSync(RECORDED_DIR)
   .filter((file) => file.endsWith('.json'))
@@ -30,12 +33,16 @@ function memoryOf(scenario: Scenario): MemoryGitHub {
   return memory
 }
 
-// 실제 gh() 를 지나게 하고 gh 실행 파일 호출만 녹화로 답한다. git 같은 다른 명령은 그대로 돈다
+// gh() 가 저장소 위치와 origin 을 묻는 git 에는 저장소 밖이라고 답한다. 호스트는 테스트가 GH_HOST 로 정한다
+const OUTSIDE: RunResult = { code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n', timedOut: false }
+
+// 실제 gh() 를 지나게 하고 gh 실행 파일 호출만 녹화로 답한다. git 은 저장소 밖으로 답하고 프로세스를 띄우지 않는다.
+// 녹화를 다시 만드는 일(실제 gh 실행)은 테스트 밖의 fixtures/github-record.ts 가 맡는다
 function onRealGh<T>(calls: readonly RecordedCall[], action: () => T): { value: T; ran: string[][] } {
   const ran: string[][] = []
   let at = 0
-  const value = withRun((argv: string[], opts?: RunOptions) => {
-    if (argv[0] !== ghBin()) return runProcess(argv, opts)
+  const value = withRun((argv: string[]) => {
+    if (argv[0] !== ghBin()) return OUTSIDE
     ran.push(argv.slice(1))
     const want = calls[at++]
     if (!want) throw new Error(`녹화에 없는 gh 호출: ${JSON.stringify(argv)}`)

@@ -2,23 +2,30 @@
 // GitHub 포트의 gh 구현은 이 표시를 실패 종류 skipped 로 읽는다(lib/github/gh-port.ts 의 failureOf).
 
 import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { gh, GH_TICK_SKIPPED, ghBin } from './gh.ts'
 import { withGhTick } from './gh-tick.ts'
 import { failureOf } from './gh-port.ts'
-import { runProcess, withRun } from '../proc.ts'
-import type { RunOptions } from '../proc.ts'
+import { withRun } from '../proc.ts'
+import type { RunResult } from '../proc.ts'
 
 process.env.ORCH_GH_CACHE = '0'
+// gh() 가 쓰는 호출 기록(state/gh/logs)을 임시 폴더에 둔다. git 이 저장소 밖으로 답해 작업 폴더 아래 .orch 에 쓰지 않게 한다
+process.env.ORCH_DIR = mkdtempSync(join(tmpdir(), 'gh-log-'))
 
 const OFFLINE = { code: 1, stdout: '', stderr: 'error connecting to api.github.com\n', timedOut: false }
+// gh 가 저장소 위치를 묻는 git 에는 저장소 밖이라고 답한다. 프로세스를 띄우지 않는다
+const OUTSIDE: RunResult = { code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n', timedOut: false }
 
 test('틱 안에서 연결 실패 뒤 다음 gh() 는 실행 없이 skipped 로 끝나고 gh 구현은 이를 건너뜀으로 읽는다', async () => {
   const ran: string[][] = []
   const results = await withGhTick(async () =>
     withRun(
-      (argv: string[], opts?: RunOptions) => {
-        if (argv[0] !== ghBin()) return runProcess(argv, opts)
+      (argv: string[]) => {
+        if (argv[0] !== ghBin()) return OUTSIDE
         ran.push(argv)
         return OFFLINE
       },
@@ -35,8 +42,8 @@ test('틱 안에서 연결 실패 뒤 다음 gh() 는 실행 없이 skipped 로 
 test('틱 밖에서는 연결 실패 뒤에도 다음 gh() 를 실행한다', () => {
   let ran = 0
   withRun(
-    (argv: string[], opts?: RunOptions) => {
-      if (argv[0] !== ghBin()) return runProcess(argv, opts)
+    (argv: string[]) => {
+      if (argv[0] !== ghBin()) return OUTSIDE
       ran++
       return OFFLINE
     },

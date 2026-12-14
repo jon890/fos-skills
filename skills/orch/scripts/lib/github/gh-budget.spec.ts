@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
+import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { throughEntry } from '../../../tests/helpers/entry-start.ts'
+import { main as orch } from '../../../bin/orch.ts'
 import { budgetGh, pollSeconds, queuePollSeconds, readTtl } from './gh-budget.ts'
-import { run } from '../proc.ts'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { gh } from './gh.ts'
+import type { RunOptions, RunResult, Runner } from '../proc.ts'
 
 import { createHash } from 'node:crypto'
 
@@ -169,30 +172,54 @@ test('적중, 만료, 쓰기 뒤 무효화, 실패 재시도와 일별 기록', 
   }
 })
 
-test('동시에 시작한 두 프로세스가 같은 조회를 한 번만 실행한다', async (t) => {
-  const repo = mkdtempSync(join(tmpdir(), 'gh-concurrent-'))
-  t.after(() => rmSync(repo, { recursive: true, force: true }))
-  const fake = fakeBin(repo, 'gh', [{ stdout: '{"number":7}' }])
-  const module = fileURLToPath(new URL('./gh.ts', import.meta.url))
-  const code = `import { gh } from ${JSON.stringify(module)}; process.stdout.write(gh(['pr', 'view', '7'], {cwd: ${JSON.stringify(repo)}}).stdout)`
-  const env = { ...process.env, GH: fake.path, ORCH_GH_CACHE: '1', ORCH_DIR: join(repo, '.orch') }
-  function child(): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const proc = spawn(process.execPath, ['--input-type=module', '-e', code], { env })
-      let out = ''
-      let err = ''
-      proc.stdout.on('data', (data) => {
-        out += data
-      })
-      proc.stderr.on('data', (data) => {
-        err += data
-      })
-      proc.on('error', reject)
-      proc.on('close', (status) => (status === 0 ? resolve(out) : reject(new Error(err))))
-    })
-  }
-  assert.deepEqual(await Promise.all([child(), child()]), ['{"number":7}', '{"number":7}'])
-  assert.equal(fake.calls().length, 1)
+// 두 프로세스가 같은 잠금 폴더를 동시에 만들면 하나만 성공한다는 것은 운영체제(mkdir)의 동작으로 본다.
+// 잠금을 쥔 쪽이 캐시를 쓴 뒤 놓으면 다음 쪽은 캐시를 읽는다는 것은 '적중, 만료' 테스트가 본다. 여기서는 남은 잠금을 다루는 판단을 본다
+test('죽은 프로세스가 남긴 잠금은 치우고 캐시를 읽어 gh 를 다시 실행하지 않는다', (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'gh-dead-lock-'))
+  const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCH_GH_CACHE: process.env.ORCH_GH_CACHE, ORCH_GH_CACHE_TTL_SECONDS: process.env.ORCH_GH_CACHE_TTL_SECONDS }
+  t.after(() => {
+    rmSync(repo, { recursive: true, force: true })
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.ORCH_DIR = join(repo, '.orch')
+  process.env.ORCH_GH_CACHE = '1'
+  delete process.env.ORCH_GH_CACHE_TTL_SECONDS
+  let calls = 0
+  const read = (lockWaitMs?: number) => budgetGh(['pr', 'view', '7'], repo, 'same', () => ({ code: 0, stdout: String(++calls), stderr: '', timedOut: false }), { lockWaitMs })
+  assert.equal(read().stdout, '1')
+  const lock = join(repo, '.orch/state/gh/lock')
+  mkdirSync(lock)
+  // macOS 와 Linux 의 pid 상한보다 큰 값이라 살아 있는 프로세스가 아니다
+  writeFileSync(join(lock, 'pid'), '99999999')
+  assert.equal(read().stdout, '1', '죽은 잠금을 치우고 캐시를 읽는다')
+  assert.equal(existsSync(lock), false)
+  assert.equal(calls, 1)
+})
+
+test('살아 있는 프로세스가 쥔 잠금을 기다리다 놓치면 캐시 없이 gh 를 실행한다', (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'gh-live-lock-'))
+  const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCH_GH_CACHE: process.env.ORCH_GH_CACHE, ORCH_GH_CACHE_TTL_SECONDS: process.env.ORCH_GH_CACHE_TTL_SECONDS }
+  t.after(() => {
+    rmSync(repo, { recursive: true, force: true })
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.ORCH_DIR = join(repo, '.orch')
+  process.env.ORCH_GH_CACHE = '1'
+  delete process.env.ORCH_GH_CACHE_TTL_SECONDS
+  let calls = 0
+  const read = () => budgetGh(['pr', 'view', '7'], repo, 'same', () => ({ code: 0, stdout: String(++calls), stderr: '', timedOut: false }), { lockWaitMs: 0 })
+  assert.equal(read().stdout, '1')
+  const lock = join(repo, '.orch/state/gh/lock')
+  mkdirSync(lock)
+  writeFileSync(join(lock, 'pid'), String(process.pid))
+  assert.equal(read().stdout, '2', '남의 잠금 아래에서는 캐시를 읽지 않는다')
+  assert.equal(existsSync(lock), true, '살아 있는 쪽의 잠금은 그대로 둔다')
 })
 
 test('대기 간격이 60, 120, 240, 300초로 늘고 상한에 머문다', () => {
@@ -277,32 +304,46 @@ test('같은 한 시간 조건에서 캐시를 끈 호출과 켠 호출 수를 �
   assert.deepEqual(counts, [240, 60])
 })
 
-test('워크트리끼리는 명시한 PR 캐시를 공유하고 인증값이 다르면 따로 읽는다', (t) => {
-  const repo = mkdtempSync(join(tmpdir(), 'gh-worktrees-'))
+test('워크트리끼리는 명시한 PR 캐시를 공유하고 인증값이 다르면 따로 읽는다', async (t) => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'gh-worktrees-')))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const mem = new MemoryGit()
   for (const args of [
     ['init', '-q'],
-    ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'initial', '--allow-empty'],
+    ['commit', '-q', '-m', 'initial', '--allow-empty'],
     ['worktree', 'add', '-q', '--detach', join(repo, 'other')],
   ]) {
-    const done = run(['git', '-C', repo, ...args])
+    const done = mem.run(['-C', repo, ...args])
     assert.equal(done.code, 0, done.stderr)
   }
-  const fake = fakeBin(repo, 'gh', [{ stdout: '{"number":7}' }])
-  const module = fileURLToPath(new URL('./gh.ts', import.meta.url))
-  const invoke = (cwd: string, token: string) => {
-    const code = `import { gh } from ${JSON.stringify(module)}; process.stdout.write(gh(['pr','view','7'], {cwd:${JSON.stringify(cwd)}}).stdout)`
-    const result = run([process.execPath, '--input-type=module', '-e', code], { env: { GH: fake.path, GH_TOKEN: token, ORCH_GH_CACHE: '1', ORCH_DIR: join(repo, '.orch') } })
-    assert.equal(result.code, 0, result.stderr)
+  const ghCalls: string[][] = []
+  const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
+    if (argv[0] === 'git') return mem.run(argv.slice(1), { cwd: opts.cwd })
+    if (argv[0] === 'gh') {
+      ghCalls.push(argv)
+      return { code: 0, stdout: '{"number":7}', stderr: '', timedOut: false }
+    }
+    return refuse(argv, opts)
   }
-  invoke(repo, 'test-token-a')
-  invoke(join(repo, 'other'), 'test-token-a')
-  assert.equal(fake.calls().length, 1)
-  invoke(repo, 'test-token-b')
-  assert.equal(fake.calls().length, 2)
+  const invoke = async (cwd: string, token: string) => {
+    const result = await inProcess(
+      () => {
+        process.stdout.write(gh(['pr', 'view', '7'], { cwd }).stdout)
+        return 0
+      },
+      { runner, env: { GH: 'gh', GH_TOKEN: token, ORCH_GH_CACHE: '1', ORCH_DIR: join(repo, '.orch'), ORCH_GH_CACHE_TTL_SECONDS: undefined } },
+    )
+    assert.equal(result.code, 0, result.stderr)
+    assert.equal(result.stdout, '{"number":7}')
+  }
+  await invoke(repo, 'test-token-a')
+  await invoke(join(repo, 'other'), 'test-token-a')
+  assert.equal(ghCalls.length, 1)
+  await invoke(repo, 'test-token-b')
+  assert.equal(ghCalls.length, 2)
 })
 
-test('호출 수 명령은 UTC 날짜 경계를 넘어 최근 한 시간과 하루의 적중률을 센다', (t) => {
+test('호출 수 명령은 UTC 날짜 경계를 넘어 최근 한 시간과 하루의 적중률을 센다', async (t) => {
   const repo = mkdtempSync(join(tmpdir(), 'gh-usage-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   const logs = join(repo, '.orch/state/gh/logs')
@@ -318,11 +359,33 @@ test('호출 수 명령은 UTC 날짜 경계를 넘어 최근 한 시간과 하�
       .join('\n'),
   )
   writeFileSync(join(logs, '2026-01-02.jsonl'), JSON.stringify({ time: '2026-01-02T00:15:00Z', command: 'pr list', cacheHit: true }) + '\n{partial')
-  const module = fileURLToPath(new URL('../../doctor/gh-usage.ts', import.meta.url))
-  const code = `Date.now=()=>Date.parse('2026-01-02T00:30:00Z'); process.argv=['node','gh-usage','--repo',${JSON.stringify(repo)}]; await import(${JSON.stringify(module)})`
-  const result = run([process.execPath, '--input-type=module', '-e', code], { env: { ORCH_DIR: join(repo, '.orch') } })
+  // gh-usage.ts 는 main 없이 읽힐 때 바로 돈다. 같은 프로세스에서 인자와 시계를 바꿔 한 번 읽는다
+  const module = pathToFileURL(fileURLToPath(new URL('../../doctor/gh-usage.ts', import.meta.url))).href
+  const savedArgv = process.argv
+  t.after(() => {
+    process.argv = savedArgv
+  })
+  const result = await inProcess(
+    async () => {
+      process.argv = ['node', 'gh-usage', '--repo', repo]
+      await import(module)
+      return 0
+    },
+    { now: Date.parse('2026-01-02T00:30:00Z'), env: { ORCH_DIR: join(repo, '.orch') } },
+  )
   assert.equal(result.code, 0, result.stderr)
   assert.equal(result.stdout, 'GH-USAGE last-hour calls=1 cache-hits=1\n' + 'GH-USAGE last-day calls=2 cache-hits=1 hit-rate=33.3% pr-list-calls=1 pr-list-hit-rate=50.0%\n')
+})
+
+test('orch doctor gh-usage 는 진입점이 doctor/gh-usage.ts 를 받은 인자로 부른다', async (t) => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'gh-usage-entry-')))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const r = await throughEntry((start) => orch(['doctor', 'gh-usage', '--repo', repo], start), repo)
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(
+    r.started.map((s) => [s.script, s.args]),
+    [['doctor/gh-usage.ts', ['--repo', repo]]],
+  )
 })
 
 test('종료 PR 은 오래 기억하고 빈 목록과 최근 머지 감시 결과는 그보다 빨리 다시 읽는다', (t) => {
