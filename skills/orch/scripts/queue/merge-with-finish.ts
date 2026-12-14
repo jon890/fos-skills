@@ -46,7 +46,9 @@
 //     --run RUN_ID            worker 를 찾을 Orca Run. finish-pr.ts 에 `--run` 을 넘기고, 머지 큐의 정리 단계에도
 //                             `--sweep-arg --run --sweep-arg RUN_ID` 를 넘겨 다른 Run 의 worker 터미널을 건너뛰게 한다.
 //                             `--finish-arg=--run` 으로만 준 값도 정리 단계에 넘긴다. 셋 다 없으면 설정 파일의 finish.run 을 정리 단계에 넘긴다
-//                             (마무리는 finish.run 을 스스로 읽는다). 그것도 없으면 경고 한 줄을 내고, 정리 인자의
+//                             (마무리는 finish.run 을 스스로 읽는다). 이때 마무리 인자에도 `--run <finish.run>` 을 넘겨 프로세스
+//                             명령줄만 보고 Run 을 알게 한다. 정리 인자로만 준 Run 은 마무리 인자에 넘기지 않는다
+//                             (마무리가 쓰는 Run 이 바뀌기 때문이다). 그것도 없으면 경고 한 줄을 내고, 정리 인자의
 //                             `--close-own-taken-over` 를 빼고 경고 한 줄을 더 낸다. 그 옵션은 --run 없이 부르면 cleanup-sweep 이
 //                             사용법 오류로 끝나 머지 뒤 정리가 통째로 빠진다(2026-11-02 queue.sweep_args 에 그 옵션만 둔 저장소)
 //     --board-item PR=ID      그 PR 의 마무리가 판정과 상관없이 done 으로 바꿀 보드 항목(`finish-pr.ts --board-id`). PR 마다 준다.
@@ -187,9 +189,7 @@ const RUN_ONLY_SWEEP_ARGS: readonly string[] = ['--close-own-taken-over']
 // Run 이 어디에도 없으면 경고를 내고, Run 이 있어야 하는 정리 옵션을 뺀 인자를 돌려준다. 명령줄의 Run 이 서로 다르면 Usage 다
 function scopeSweep(wrapper: Wrapper, queue: string[], configRun: string | null): string[] {
   if (queue.includes('--no-sweep')) return queue
-  const sweep: string[] = []
-  for (let i = 0; i < queue.length - 1; i++) if (queue[i] === '--sweep-arg') sweep.push(queue[i + 1])
-  const sweepRun = pairValue(sweep, '--run')
+  const sweepRun = sweepArgRun(queue)
   const runs = new Set([wrapper.run, pairValue(wrapper.finishArg, '--run'), sweepRun].filter((v): v is string => Boolean(v)))
   if (runs.size > 1) throw new Usage(`--run 의 값이 서로 다르다: ${[...runs].sort().join(', ')}`)
   const run = runs.size === 1 ? [...runs][0] : configRun
@@ -210,6 +210,28 @@ function scopeSweep(wrapper: Wrapper, queue: string[], configRun: string | null)
   }
   if (sweepRun === null) return ['--sweep-arg', '--run', '--sweep-arg', run, ...queue]
   return queue
+}
+
+// 머지 큐 인자의 정리 인자(--sweep-arg)에 든 Run. 없으면 null 이다
+function sweepArgRun(queue: string[]): string | null {
+  const sweep: string[] = []
+  for (let i = 0; i < queue.length - 1; i++) if (queue[i] === '--sweep-arg') sweep.push(queue[i + 1])
+  return pairValue(sweep, '--run')
+}
+
+// 마무리 인자에 더할 Run. 명령줄 --run 이 먼저고, 마무리 인자와 정리 인자에 Run 이 없을 때만 설정의 finish.run 을 쓴다.
+// 그 값은 마무리가 스스로 읽는 값과 같아 동작이 바뀌지 않는다. 정리 인자로만 준 Run 은 넘기지 않는다(머리 주석의 --run)
+// `--run=값` 꼴도 Run 이 있는 것으로 본다. 마무리(parseArgs)와 정리는 그 꼴도 읽으므로 놓치면 설정 값이 뒤에 붙어 Run 이 바뀐다
+function finishRun(wrapper: Wrapper, queue: string[], configRun: string | null): string | null {
+  const sweep: string[] = []
+  for (let i = 0; i < queue.length - 1; i++) if (queue[i] === '--sweep-arg') sweep.push(queue[i + 1])
+  if (hasRun(wrapper.finishArg)) return null
+  if (wrapper.run) return wrapper.run
+  return hasRun(sweep) ? null : configRun
+}
+
+function hasRun(args: readonly string[]): boolean {
+  return args.some((arg, i) => (arg === '--run' && i + 1 < args.length) || arg.startsWith('--run='))
 }
 
 // 설정 파일의 finish.run. 없거나 빈 문자열이면 null 이고, 문자열이 아니면 ConfigError 다(키 정의 표의 값 꼴)
@@ -475,8 +497,10 @@ export async function main(argv: string[]): Promise<number> {
       if (handlerFile('after-deploy', wrapper.repo)) eventTimeoutSec('after-deploy', wrapper.repo)
     }
     const lastOfTask = prs.filter((pr) => pr.mark === '!').flatMap((pr) => ['--last-of-task', pr.number])
-    queue = [...lastOfTask, ...scopeSweep(wrapper, [...queueDefaults(parsed.queue, config), ...parsed.queue], configRun(config))]
-    if (wrapper.run && pairValue(wrapper.finishArg, '--run') === null) wrapper.finishArg.push('--run', wrapper.run)
+    const queueArgs = [...queueDefaults(parsed.queue, config), ...parsed.queue]
+    queue = [...lastOfTask, ...scopeSweep(wrapper, queueArgs, configRun(config))]
+    const runForFinish = finishRun(wrapper, queueArgs, configRun(config))
+    if (runForFinish) wrapper.finishArg.push('--run', runForFinish)
   } catch (e) {
     if (!(e instanceof Usage) && !(e instanceof ConfigError)) throw e
     process.stderr.write(`merge-with-finish: ${e.message}\n`)

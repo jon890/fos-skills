@@ -382,10 +382,23 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
     const turn = JSON.parse(readFileSync(seen, 'utf8')) as Json
     assert.deepEqual({ prs: turn.prs, pr: turn.pr, phase: turn.phase }, { prs: [1, 2], pr: 1, phase: '머지 전 명령' })
     assert.equal(typeof turn.pid, 'number')
+    assert.equal('run' in turn, false, '정리 인자에 Run 이 없으면 run 필드를 쓰지 않는다')
     const left = readdirSync(dir)
     assert.equal(left.length, 1)
     const end = JSON.parse(readFileSync(join(dir, left[0]), 'utf8')) as Json
     assert.deepEqual({ prs: end.prs, pr: end.pr, phase: end.phase, held: end.held }, { prs: [], pr: null, phase: '끝', held: [] })
+  })
+
+  test('정리 인자에 Run 을 주고 띄운 큐는 도는 동안과 끝난 뒤의 차례 기록에 그 Run 을 남긴다', async (t) => {
+    const c = setup(t)
+    const dir = join(realpathSync(c.tmp), '.orch', 'state', 'queue-turn')
+    const seen = join(c.tmp, 'seen.json')
+    const r = await c.runQueue({ '1': pr() }, ['--sweep-arg', '--run', '--sweep-arg', 'run_x', `1:cat ${dir}/*.json > ${seen}`])
+    assert.equal(r.code, 0, both(r))
+    has(readFileSync(seen, 'utf8'), '"run":"run_x"')
+    const [name] = readdirSync(dir)
+    const end = JSON.parse(readFileSync(join(dir, name), 'utf8')) as Json
+    assert.deepEqual({ phase: end.phase, run: end.run }, { phase: '끝', run: 'run_x' })
   })
 
   test('차례가 왔을 때 체크가 60초 넘게 전에 끝나 있었으면 다시 보는 대기를 건너뛴다. 끝난 시각을 모르면 기다린다', async (t) => {

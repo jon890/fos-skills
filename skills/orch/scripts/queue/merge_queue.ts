@@ -104,6 +104,7 @@
 //   CI 가 끝난 뒤 다음 확인까지 최대 간격만큼 늦게 알아채지 않게 하려는 것이다(lib/github/gh-budget.ts 의 queuePollSeconds)
 //
 // 차례 기록: 큐를 도는 동안 <orch 루트>/state/queue-turn/<pid>.json 에 남은 PR, 차례 PR, 단계, 단계 시작 시각을 적는다.
+//   정리 인자에 --run 이 있으면 그 Run 도 적는다. 세션 마무리가 바뀐 설정이 아니라 실행 당시 Run 으로 큐의 소유를 판정하게 하려는 것이다.
 //   형식과 단계 이름은 lib/queue/queue-turn.ts 가 소유한다. 상주 루프가 읽어, 큐 때문에 자동 머지를 미룬 틱에 큐가 무엇을 기다리는지
 //   로그에 남기고(AUTO-MERGE-HELD), 차례 PR 은 미리 최신화하지 않는다. 차례 PR 의 HEAD 가 큐 밖에서 바뀌면 그 PR 이 STOP 으로 멈추기 때문이다.
 //   큐가 끝나거나 신호로 끝나면 단계를 `끝` 으로 남긴다. 지우는 것은 상주 루프다. 쓰지 못해도 머지는 이어 가고 첫 실패만 stderr 에 경고한다
@@ -261,7 +262,7 @@ import { afterQueue, stopOnConfig, sweep } from './steps/finish.ts'
 import { closeJoins, JOIN_DIR_ENV } from './steps/join.ts'
 import type { StepContext } from './steps/model.ts'
 import { StepState, Usage } from './steps/model.ts'
-import { parseArgs, usageText } from './steps/options.ts'
+import { parseArgs, sweepRun, usageText } from './steps/options.ts'
 import { endTurn, turn } from './steps/pr.ts'
 import { out } from './steps/runtime.ts'
 import { selectQueue } from './steps/select.ts'
@@ -357,7 +358,7 @@ async function claimedMain(argv: string[]): Promise<number> {
     // 머리 주석의 「PR 실행권」. 자식 명령이 물려받지 않게 환경에서 지운다
     const inherit = process.env.ORCH_QUEUE_CLAIM_TOKEN
     delete process.env.ORCH_QUEUE_CLAIM_TOKEN
-    const run = opts.sweepArgs.includes('--run') ? opts.sweepArgs[opts.sweepArgs.indexOf('--run') + 1] : undefined
+    const run = sweepRun(opts.sweepArgs)
     const claimed = claimPrs(
       opts.repo,
       'queue',
