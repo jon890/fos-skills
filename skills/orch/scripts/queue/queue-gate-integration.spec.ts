@@ -1,18 +1,16 @@
 // queue.integration_tests 규칙이 있으면 `orch queue gate` 와 머지 큐가 바뀐 모듈의 통합 테스트 기록을 같은 이유로 확인하는지 본다.
-// 가짜 gh 가 PR 본문과 바뀐 파일(REST pulls/<n>/files)을 흉내 낸다(tests/fixtures/merge-queue-fakes.ts).
+// GitHub 메모리 모델이 PR 본문과 바뀐 파일(REST pulls/<n>/files)을 흉내 낸다. 두 실행기는 테스트 프로세스 안에서 부른다(tests/helpers/queue-world.ts).
 
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
-import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { FAKE_GIT } from '../../tests/fixtures/queue-fake-git.ts'
+import { gateIn, queueIn } from '../../tests/helpers/queue-world.ts'
+import type { Done } from '../../tests/helpers/queue-world.ts'
 
-const GATE_RUNNER = fileURLToPath(new URL('../../tests/fixtures/gate-memory-run.ts', import.meta.url))
-const QUEUE_RUNNER = fileURLToPath(new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url))
 const HEAD = 'a'.repeat(40)
 const OLD = 'b'.repeat(40)
 const RULES = { queue: { integration_tests: [{ paths: 'modules/<모듈>/src/main/**', command: './gradlew :<모듈>:integrationTest' }] } }
@@ -20,13 +18,10 @@ const RULES = { queue: { integration_tests: [{ paths: 'modules/<모듈>/src/main
 type Json = Record<string, unknown>
 type Ctx = { tmp: string; env: NodeJS.ProcessEnv; writeState: (state: Json) => void }
 
-let bindir = ''
-before(() => {
-  bindir = mkdtempSync(join(tmpdir(), 'queue-gate-it-bin-'))
-  writeNodeBin(bindir, 'git', FAKE_GIT)
-  writeNodeBin(bindir, 'orca', `console.log(JSON.stringify({ok:true,result:process.argv.includes('run-current') ? {run:null} : {message:{id:'notice'}}}))`)
-})
-after(() => rmSync(bindir, { recursive: true, force: true }))
+const BINS = {
+  git: FAKE_GIT,
+  orca: `console.log(JSON.stringify({ok:true,result:process.argv.includes('run-current') ? {run:null} : {message:{id:'notice'}}}))`,
+}
 
 function setup(t: TestContext, config: Json | null = RULES): Ctx {
   const tmp = mkdtempSync(join(tmpdir(), 'queue-gate-it-'))
@@ -36,8 +31,7 @@ function setup(t: TestContext, config: Json | null = RULES): Ctx {
   writeFileSync(sweep, 'import sys\n')
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    PATH: `${bindir}:${process.env.PATH}`,
-    ORCA: join(bindir, 'orca'),
+    ORCA: 'orca',
     NOTICE_LOG: join(tmp, 'notices.jsonl'),
     FAKE_STATE: stateFile,
     FAKE_LOG: join(tmp, 'log.txt'),
@@ -78,7 +72,7 @@ function pr(over: Json = {}): Json {
 // 머지 전 검사를 메모리 모델로 돌린다. 가짜 gh 실행 파일은 한 번도 불리지 않아야 한다
 async function gate(c: Ctx, state: Json): Promise<Done> {
   c.writeState(state)
-  const r = await spawnDone([process.execPath, GATE_RUNNER, '--repo', c.tmp, '--threads-cmd', 'echo 0', '1'], { env: c.env })
+  const r = await gateIn(['--repo', c.tmp, '--threads-cmd', 'echo 0', '1'], c.env, BINS)
   assert.equal(readIf(c.env.FAKE_GH_CALLS!), '', `머지 전 검사가 gh 실행 파일을 띄웠다:\n${both(r)}`)
   return r
 }
@@ -97,7 +91,7 @@ function methods(c: Ctx): string[] {
 
 function queue(c: Ctx, state: Json): Promise<Done> {
   c.writeState(state)
-  return spawnDone([process.execPath, QUEUE_RUNNER, '--repo', c.tmp, '--threads-cmd', 'echo 0', '--no-sweep', '--stop-on-hold', '1'], { env: c.env })
+  return queueIn(['--repo', c.tmp, '--threads-cmd', 'echo 0', '--no-sweep', '--stop-on-hold', '1'], c.env, BINS)
 }
 
 function both(r: Done): string {
@@ -120,7 +114,7 @@ function gateReason(r: Done): string {
     .join('; ')
 }
 
-describe('통합 테스트 기록 머지 전 검사', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
+describe('통합 테스트 기록 머지 전 검사', () => {
   test('통합 테스트 규칙이 없으면 계획 폴더만 확인하고 GATE-OK 한 줄을 낸다', async (t) => {
     const c = setup(t, null)
     const r = await gate(c, { '1': pr({ body: '' }) })

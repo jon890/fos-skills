@@ -218,8 +218,6 @@ skills/orch/scripts/loop/steps/launch-queue.spec.ts
 skills/orch/scripts/night/night-log.spec.ts
 skills/orch/scripts/paths/orch-paths.spec.ts
 skills/orch/scripts/pr/pr-reply.spec.ts
-skills/orch/scripts/queue/fb-gate-wait-state.spec.ts
-skills/orch/scripts/queue/fb-rereview-rule.spec.ts
 skills/orch/scripts/queue/fb-small-checkers.spec.ts
 skills/orch/scripts/queue/finish-pr.spec.ts
 skills/orch/scripts/queue/merge-queue-overlap.spec.ts
@@ -228,8 +226,6 @@ skills/orch/scripts/queue/merge-queue.spec.ts
 skills/orch/scripts/queue/merge-with-finish.spec.ts
 skills/orch/scripts/queue/notify-conflicts.spec.ts
 skills/orch/scripts/queue/overlap-units.spec.ts
-skills/orch/scripts/queue/queue-gate-integration.spec.ts
-skills/orch/scripts/queue/queue-gate.spec.ts
 skills/orch/scripts/queue/queue-migrations.spec.ts
 skills/orch/scripts/queue/reserve-migration.spec.ts
 skills/orch/scripts/request/request.spec.ts
@@ -271,12 +267,10 @@ skills/orch/tests/cli/orch-launcher.spec.ts
 skills/orch/tests/cli/worker-doctor-import.spec.ts
 skills/orch/tests/cli/worker-doctor-run.spec.ts
 skills/orch/tests/fixtures/finish-pr-run.ts
-skills/orch/tests/fixtures/gate-memory-run.ts
 skills/orch/tests/fixtures/github-memory-main.ts
 skills/orch/tests/fixtures/launch-worker-run.ts
 skills/orch/tests/fixtures/memory-main.ts
 skills/orch/tests/fixtures/merge-queue-fakes.ts
-skills/orch/tests/fixtures/merge-queue-run.ts
 skills/orch/tests/fixtures/notify-conflicts-run.ts
 skills/orch/tests/fixtures/orch-doctor-run.ts
 skills/orch/tests/fixtures/orch-loop-harness.ts

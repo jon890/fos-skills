@@ -1,49 +1,40 @@
 // `orch queue gate`(queue/gate.ts)가 머지 큐와 같은 조건을 같은 이유로 판정하는지 본다.
-// 가짜 gh, git 은 merge-queue.spec.ts 와 같은 것을 쓴다(tests/fixtures/merge-queue-fakes.ts).
+// 가짜 git 은 merge-queue.spec.ts 와 같은 본문을 쓴다(tests/fixtures/queue-fake-git.ts). GitHub 는 메모리 모델이 답한다.
+// 두 실행기는 테스트 프로세스 안에서 부른다(tests/helpers/queue-world.ts). 자식 프로세스를 띄우지 않는다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { declinedAnswer } from '../lib/pr/merge-readiness.ts'
 import { gateLines } from './gate.ts'
-import { FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
-import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { FAKE_GIT } from '../../tests/fixtures/queue-fake-git.ts'
+import { callIn, gateIn, queueIn } from '../../tests/helpers/queue-world.ts'
+import type { Bins, Done } from '../../tests/helpers/queue-world.ts'
+import { statefulRun, withFakeState } from '../../tests/fixtures/merge-queue-run.ts'
+import { main as mergeQueueMain } from './merge_queue.ts'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from '../../tests/fixtures/codex-review.ts'
+import { main as orch } from '../../bin/orch.ts'
+import { throughEntry } from '../../tests/helpers/entry-start.ts'
 
-const GATE_RUNNER = fileURLToPath(new URL('../../tests/fixtures/gate-memory-run.ts', import.meta.url))
-// 리뷰 요청 댓글을 다는 사례만 가짜 gh 로 돈다. 댓글 쓰기가 포트로 옮겨지는 PR2 에서 지운다
-const QUEUE_RUNNER = fileURLToPath(new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url))
 const HEAD = 'a'.repeat(40)
 
 type Json = Record<string, unknown>
-type Ctx = { tmp: string; env: NodeJS.ProcessEnv; writeState: (state: Json) => void }
+type Ctx = { tmp: string; env: NodeJS.ProcessEnv; bins: Bins; writeState: (state: Json) => void }
 
-let bindir = ''
-before(() => {
-  bindir = mkdtempSync(join(tmpdir(), 'queue-gate-bin-'))
-  writeNodeBin(bindir, 'git', FAKE_GIT)
-  writeNodeBin(
-    bindir,
-    'orca',
-    `
-    const fs = require('node:fs')
-    const state = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
-    const command = process.argv[3]
-    const result = command === 'run-current' ? {run:null}
-      : command === 'run-show' ? {run:{id:'run_decision',coordinator_handle:'term_coordinator'}}
-      : command === 'inbox' ? {messages:state.orcaMessages || []}
-      : command === 'worker-list' ? {workers:state.orcaWorkers || [],scope:{source:'all'},page:{}}
-      : {message:{id:'notice'}}
-    console.log(JSON.stringify({ok:true,result}))
-  `,
-  )
-})
-after(() => rmSync(bindir, { recursive: true, force: true }))
+const FAKE_ORCA = `const fs = require('node:fs')
+const state = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
+const command = process.argv[3]
+const result = command === 'run-current' ? {run:null}
+  : command === 'run-show' ? {run:{id:'run_decision',coordinator_handle:'term_coordinator'}}
+  : command === 'inbox' ? {messages:state.orcaMessages || []}
+  : command === 'worker-list' ? {workers:state.orcaWorkers || [],scope:{source:'all'},page:{}}
+  : {message:{id:'notice'}}
+console.log(JSON.stringify({ok:true,result}))
+`
 
 function setup(t: TestContext): Ctx {
   const tmp = mkdtempSync(join(tmpdir(), 'queue-gate-'))
@@ -53,8 +44,7 @@ function setup(t: TestContext): Ctx {
   writeFileSync(sweep, 'import sys\n')
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    PATH: `${bindir}:${process.env.PATH}`,
-    ORCA: join(bindir, 'orca'),
+    ORCA: 'orca',
     NOTICE_LOG: join(tmp, 'notices.jsonl'),
     FAKE_STATE: stateFile,
     FAKE_LOG: join(tmp, 'log.txt'),
@@ -72,7 +62,7 @@ function setup(t: TestContext): Ctx {
   // 기능 PR 로 읽히는 지시서. 기능 PR 이어도 본문의 완료 근거 블록은 보지 않는다
   mkdirSync(join(tmp, '.orch', 'specs'), { recursive: true })
   writeFileSync(join(tmp, '.orch', 'specs', 'feature.md'), '브랜치: `feat`\n## 할 일\n루프를 쓴다(스펙: 새로 쓴다)\n')
-  return { tmp, env, writeState: (state) => writeFileSync(stateFile, JSON.stringify(state)) }
+  return { tmp, env, bins: { git: FAKE_GIT, orca: FAKE_ORCA }, writeState: (state) => writeFileSync(stateFile, JSON.stringify(state)) }
 }
 
 // PR 본문은 자유 형식이다. 머지 전 검사는 이 글로 판정하지 않는다
@@ -104,7 +94,7 @@ const FAILED = [{ status: 'COMPLETED', conclusion: 'FAILURE' }]
 // 머지 전 검사를 메모리 모델로 돌린다. 가짜 gh 실행 파일은 한 번도 불리지 않아야 한다
 async function gate(c: Ctx, state: Json, threads: number | string, extra: string[] = []): Promise<Done> {
   c.writeState(state)
-  const r = await spawnDone([process.execPath, GATE_RUNNER, '--repo', c.tmp, '--threads-cmd', `echo ${threads}`, ...extra, '1'], { env: c.env })
+  const r = await gateIn(['--repo', c.tmp, '--threads-cmd', `echo ${threads}`, ...extra, '1'], c.env, c.bins)
   assert.equal(readIf(c.env.FAKE_GH_CALLS!), '', `머지 전 검사가 gh 실행 파일을 띄웠다:\n${both(r)}`)
   return r
 }
@@ -130,7 +120,7 @@ function portCalls(c: Ctx): { method: string; args: unknown[] }[] {
 
 function queue(c: Ctx, state: Json, threads: number | string, extra: string[] = []): Promise<Done> {
   c.writeState(state)
-  return spawnDone([process.execPath, QUEUE_RUNNER, '--repo', c.tmp, '--threads-cmd', `echo ${threads}`, '--no-sweep', '--stop-on-hold', ...extra, '1'], { env: c.env })
+  return queueIn(['--repo', c.tmp, '--threads-cmd', `echo ${threads}`, '--no-sweep', '--stop-on-hold', ...extra, '1'], c.env, c.bins)
 }
 
 function both(r: Done): string {
@@ -154,7 +144,7 @@ function queueReason(r: Done): string {
   return line.replace(/^(STOP|CONFLICT) 1 /, '')
 }
 
-describe('orch queue gate', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
+describe('orch queue gate', () => {
   test('통과하면 GATE-OK 한 줄과 종료 코드 0 이다', async (t) => {
     const c = setup(t)
     const r = await gate(c, { '1': pr() }, 0)
@@ -318,19 +308,20 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'bash 가 필요하다', concu
   test('워크트리에서도 주 checkout 의 상대경로 지시서를 찾는다', async (t) => {
     const c = setup(t)
     const root = c.tmp
+    // gh 는 메모리 모델로 두고 git 은 git 메모리 가짜의 임시 저장소를 읽게 한다
+    const memory = new MemoryGit()
     const git = (...args: string[]) => {
-      const result = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' })
-      assert.equal(result.status, 0, result.stderr)
+      const result = memory.run(['-C', root, ...args])
+      assert.equal(result.code, 0, result.stderr)
     }
-    git('init', '-q', '--initial-branch=main')
-    git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'init')
+    git('init', '-q', '-b', 'main')
+    git('commit', '--allow-empty', '-q', '-m', 'init')
     const worktree = join(root, 'linked-worktree')
     git('worktree', 'add', '--detach', worktree, 'HEAD')
     mkdirSync(join(root, 'custom-specs'))
     writeFileSync(join(root, '.orch', 'config.json'), JSON.stringify({ finish: { specs_dir: 'custom-specs' } }))
     writeFileSync(join(root, 'custom-specs', 'spec-hold.md'), '브랜치: `feat`\n머지 보류: 주 checkout 의 확인 대기\n')
-    // gh 는 함수 가짜로 두고 git 은 실제 임시 저장소를 읽게 한다.
-    c.env.PATH = process.env.PATH
+    c.bins = { ...c.bins, git: (argv, opts) => memory.run(argv.slice(1), opts) }
     c.env.MERGE_QUEUE_FAKE_GIT = '0'
     c.tmp = worktree
     for (const invoke of [gate, queue]) {
@@ -469,30 +460,16 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'bash 가 필요하다', concu
         }
       }
       c.writeState(state)
-      const entry = new URL(`../../scripts/queue/${mode === 'gate' ? 'gate' : 'merge_queue'}.ts`, import.meta.url).href
-      const fake = new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url).href
       // 머지 큐는 가짜 상태를 메모리 모델로 옮겨 돈다(withFakeState). _quota_api 의 저장소 응답도 메모리 모델이 답한다
-      const run = `
-        import { main } from ${JSON.stringify(entry)};
-        import { statefulRun, withFakeState } from ${JSON.stringify(fake)};
-        Date.now = () => Date.parse(${JSON.stringify(now)});
-        process.exitCode = await withFakeState('0', () => main(process.argv.slice(1), statefulRun(true)));`
-      return spawnDone(
-        [
-          process.execPath,
-          '--input-type=module',
-          '--eval',
-          run,
-          '--',
-          '--repo',
-          c.tmp,
-          '--threads-cmd',
-          'echo 0',
-          ...(mode === 'queue' ? ['--no-sweep', '--stop-on-hold', '--review-timeout', '0'] : []),
-          ...flags,
-          '1',
-        ],
-        { env: c.env },
+      const argv = ['--repo', c.tmp, '--threads-cmd', 'echo 0', '--no-sweep', '--stop-on-hold', '--review-timeout', '0', ...flags, '1']
+      const at = Date.parse(now)
+      return callIn(
+        () => {
+          Date.now = () => at
+          return withFakeState('0', () => mergeQueueMain(argv, statefulRun(true)))
+        },
+        c.env,
+        c.bins,
       )
     }
 
@@ -1529,7 +1506,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'bash 가 필요하다', concu
     const c = setup(t)
     c.writeState({ '1': pr() })
     for (const args of [['1', '2'], ['1:echo hi']]) {
-      const r = await spawnDone([process.execPath, GATE_RUNNER, '--repo', c.tmp, '--threads-cmd', 'echo 0', ...args], { env: c.env })
+      const r = await gateIn(['--repo', c.tmp, '--threads-cmd', 'echo 0', ...args], c.env, c.bins)
       assert.equal(r.code, 2, both(r))
       assert.equal(r.stdout, '')
     }
@@ -1652,5 +1629,15 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'bash 가 필요하다', concu
       assert.match(g.stdout, /^HOLD 비공개 낱말이 있어 값을 생략한다\(PR 본문 9번째 줄\)$/m)
       assert.ok(!g.stdout.includes(WORD), both(g))
     })
+  })
+
+  test('진입점은 orch queue gate 를 gate.ts 에 같은 인자로 넘긴다', async (t) => {
+    const c = setup(t)
+    const r = await throughEntry((start) => orch(['queue', 'gate', '1', '--repo', c.tmp, '--wait'], start), c.tmp)
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(
+      r.started.map((s) => [s.script, s.args]),
+      [['queue/gate.ts', ['1', '--repo', c.tmp, '--wait']]],
+    )
   })
 })
