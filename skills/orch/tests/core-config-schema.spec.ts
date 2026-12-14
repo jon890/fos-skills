@@ -1,5 +1,5 @@
 // 설정 키 검사표(core/config-schema.ts)의 키 목록, 키별 값 판정, 짝 규칙, 구조 문제, 경로 판정을 본다.
-// 읽는 쪽과 어긋나지 않는지는 config-schema-readers.spec.ts 가 본다.
+// 읽는 쪽은 키 정의 표의 같은 꼴로 읽는다. 표 밖에서 따로 거절하는 읽는 쪽만 config-schema-readers.spec.ts 가 본다.
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
