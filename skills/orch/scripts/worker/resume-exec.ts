@@ -14,6 +14,8 @@
 // 종료 코드: 0 launch.sh 를 썼다, 2 사용법이나 request.json 오류, 3 세션이나 실행 인자를 찾지 못했다, 4 출발 신호 시한이 지났다.
 // 0 이 아니면 launch.sh 가 없어 셸이 에이전트를 띄우지 않는다.
 
+import { existsSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { claudeResumeArgv, codexResumeArgv, findClaudeSession, findCodexSession, goFor, pickPluginDir, readRequest, writeFound, writeLaunch } from '../lib/launch/resume.ts'
@@ -74,4 +76,4 @@ export async function main(args: string[] = process.argv.slice(2), wait: Wait = 
   return 0
 }
 
-if (import.meta.main) process.exitCode = await main()
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) process.exitCode = await main()

@@ -1,5 +1,6 @@
 // 화면 읽기 전용 명령. 옛 깨우기 입력은 Orca 메시지로 대체됐다.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { orcaJson } from '../lib/orca.ts'
@@ -35,4 +36,4 @@ export function main(argv: string[], readInput: () => string = () => readFileSyn
   console.log(classify(screenLines(got.data)))
   return 0
 }
-if (import.meta.main) process.exitCode = main(process.argv.slice(2))
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) process.exitCode = main(process.argv.slice(2))

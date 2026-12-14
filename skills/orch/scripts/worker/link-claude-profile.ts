@@ -20,7 +20,8 @@
 //
 // 종료 코드: 0 맞췄다(또는 dry-run, 바꿀 것 없음), 1 대상이나 기준 프로필이 없다, 2 사용법 오류
 
-import { statSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { short } from '../lib/output.ts'
@@ -118,4 +119,4 @@ export function main(argv: string[]): number {
   return 0
 }
 
-if (import.meta.main) process.exitCode = main(process.argv.slice(2))
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) process.exitCode = main(process.argv.slice(2))
