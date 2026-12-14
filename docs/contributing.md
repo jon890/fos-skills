@@ -34,6 +34,23 @@ npx -y oxlint@1.97.0 --deny-warnings
 
 커밋할 때도 검사하려면 `node githooks/install.ts`로 훅을 걸고 `npm install -g oxlint@1.97.0`으로 Oxlint를 설치해요. 훅은 스테이징된 `.ts` 파일의 커밋 예정 내용을 검사해요. PATH에서 지정한 버전을 찾지 못하면 설치 방법을 한 줄로 안내하고 커밋을 계속해요.
 
+### Oxfmt 포맷
+
+저장소 루트에서 TypeScript와 JavaScript 파일을 포맷하거나 CI와 같은 명령으로 검사해요. 대상은 `.oxfmtrc.json`이 정해요. Markdown, 테스트 입력과 골든 결과, kit 원본과 복사본은 제외해요.
+
+```bash
+npx -y oxfmt@0.82.0 --write
+npx -y oxfmt@0.82.0 --check
+```
+
+`node githooks/install.ts`로 훅을 걸고 `npm install -g oxfmt@0.82.0`으로 설치하면 커밋할 코드만 검사해요. 지정한 버전이 없으면 설치 방법을 한 줄로 안내하고 커밋을 계속해요.
+
+일괄 포맷 전의 수정 이력을 `git blame`에서 보려면 체크아웃마다 아래 설정을 한 번 실행해요.
+
+```bash
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
 ### 고치는 중의 검증
 
 worker 와 로컬 검증은 전체 대신 `--changed` 로 바뀐 파일이 영향을 주는 테스트만 돌려요. 전체 테스트는 CI 와 머지 전 검사가 맡아요.
@@ -93,7 +110,7 @@ orch 테스트는 확인하는 스크립트 바로 옆에 `<이름>.spec.ts` 로
 - 스크립트 폴더에는 운영 코드와 `*.spec.ts` 만 둬요. 도우미와 고정 입력을 두면 묶음 폴더의 `.ts` 를 세는 검사가 운영 스크립트와 구분하지 못해요. 스크립트 폴더를 훑는 코드는 `.spec.ts` 를 빼고 세요.
 - 스크립트 옆 테스트는 타입 검사에서 빠져 있어요(`tsconfig.json` 의 `exclude`).
 
-CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. 첫 shard 에서 플러그인 테스트, 타입 검사, Oxlint도 실행해요. `Tests` job 은 모든 shard 의 결과를 모아요.
+CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. 첫 shard 에서 플러그인 테스트, 타입 검사, Oxlint와 Oxfmt 검사도 실행해요. `Tests` job 은 모든 shard 의 결과를 모아요.
 
 각 shard 는 파일별 시간이 든 `summary.txt` 를 `test-times-<shard>` artifact 로 14일 동안 올려요. orch 상주 루프가 설정 `test_times.workflow` 를 가진 저장소에서 이 기록을 모아 느린 테스트를 보드에 올려요. 느린 테스트를 줄이는 일은 [`test-speed`](../skills/test-speed/README.md) 가 맡아요.
 
@@ -144,7 +161,7 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 | 스크립트 | 하는 일 |
 | --- | --- |
 | `scripts/team-export/export-to-team.ts` | 미반영 팀 변경을 조회하고 공용 스킬을 팀 저장소로 내보내요 |
-| `githooks/install.ts` | `githooks/` 의 훅을 `.git/hooks` 에 걸어요. `pre-commit` 은 스테이징된 변경 조각과 TypeScript를, `commit-msg` 는 커밋 메시지의 금지어를 검사해요. `post-commit` 은 받아 둔 팀 main에서 미반영 변경을 확인해요 |
+| `githooks/install.ts` | `githooks/` 의 훅을 `.git/hooks` 에 걸어요. `pre-commit` 은 스테이징된 변경 조각과 코드를, `commit-msg` 는 커밋 메시지의 금지어를 검사해요. `post-commit` 은 받아 둔 팀 main에서 미반영 변경을 확인해요 |
 | `scripts/run-tests.ts` | node 테스트와 tsc 를 함께 돌고 결과 폴더에 요약을 남겨요. 시작할 때 변경 이력 조각 형식을 먼저 검사해요. 사용법은 위 "테스트" 절에 있어요. 인자 없는 전체 실행은 끝에 `orch test-times record` 로 걸린 시간을 로컬 기록에 남기고(`RUN_TESTS_NO_RECORD=1` 이면 남기지 않아요), 이 기록은 느린 테스트 판단에 쓰이지 않아요 |
 | `scripts/test-runner/test-select.ts` | `--changed` 가 바뀐 파일에서 영향받는 테스트를 고르는 모듈이에요. 규칙은 파일 맨 위 설명에 있어요 |
 | `scripts/repo-checks/sync-kit.ts` | `modules/kit/` 의 원본으로 스킬과 도구의 복사본을 맞춰요. `--check` 로 다른 복사본을 찾아요 |
