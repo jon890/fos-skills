@@ -2,7 +2,6 @@
 // 지금 HEAD 를 가리키는 코디네이터 확인 댓글(coordinator)로 넘기는지 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
@@ -12,7 +11,8 @@ import { ConfigError } from '../lib/config.ts'
 import { checkReadiness } from '../lib/pr/merge-readiness.ts'
 import { judgeTrustedBotReviews, reviewCapConfirmMarker, type BotReviewData } from '../lib/review/review-bot.ts'
 import { BOT, BOT_SETTING, MARKER } from '../../tests/fixtures/codex-review.ts'
-import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { repoGit } from '../../tests/helpers/repo-git.ts'
+import { withRun } from '../lib/proc.ts'
 import { ReviewGitHub } from '../../tests/fixtures/review-memory.ts'
 import { main as reviewRequest } from './review-request.ts'
 
@@ -70,20 +70,27 @@ function pullRequest(head: string, rows: BotReviewData) {
 
 function prRepo(t: TestContext, head: string, rows: BotReviewData, onCap?: string) {
   const repo = tempDir('review-cap-coordinator-', t)
-  assert.equal(spawnSync('git', ['init', '-b', 'main'], { cwd: repo }).status, 0)
+  // git init 대신 .git 폴더로 저장소를 표시한다. 저장소 위치를 묻는 git 은 repo-git.ts 의 가짜가 답한다
+  mkdirSync(join(repo, '.git'))
   mkdirSync(join(repo, '.orch'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING], max_rounds: 4, ...(onCap ? { on_cap: onCap } : {}) } } }))
-  // GitHub 은 메모리 모델이 답한다. 포트를 거치지 않은 gh 호출은 가짜 실행 파일이 실패로 답하고, 테스트 끝에 없었는지 본다
+  // GitHub 은 메모리 모델이 답한다. 그 밖의 명령(포트를 거치지 않은 gh 포함)은 띄우지 않고 실패로 답한 뒤, 테스트 끝에 없었는지 본다
   const fake = new ReviewGitHub()
     .allow('coordinator', 'admin')
     .allow('reader', 'read')
     .showPr(12, { headRefOid: head, url: 'https://github.test/o/r/pull/12' })
     .showReviews(12, pullRequest(head, rows))
-  const direct = fakeBin(repo, 'gh', [{ code: 1, stderr: 'unexpected call' }])
-  const previous = { GH: process.env.GH, ORCH_DIR: process.env.ORCH_DIR }
-  Object.assign(process.env, { GH: direct.path, ORCH_DIR: join(repo, '.orch') })
+  const strays: string[][] = []
+  const git = repoGit((argv) => {
+    strays.push(argv)
+    return { code: 1, stdout: '', stderr: 'unexpected call', timedOut: false }
+  })
+  const run = fake.run.bind(fake)
+  fake.run = (action) => withRun(git, () => run(action))
+  const previous = { ORCH_DIR: process.env.ORCH_DIR }
+  Object.assign(process.env, { ORCH_DIR: join(repo, '.orch') })
   t.after(() => {
-    assert.deepEqual(direct.calls(), [], '포트를 거치지 않은 gh 호출이 있다')
+    assert.deepEqual(strays, [], '포트를 거치지 않은 명령 호출이 있다')
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value

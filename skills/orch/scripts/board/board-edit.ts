@@ -244,7 +244,9 @@ function dismissLost(file: string, id: string, target: string): number {
   return 0
 }
 
-async function main(argv: string[]): Promise<number> {
+// 테스트는 main 을 함수로 부른다. 직접 실행할 때만 스스로 부른다.
+// 실행 파일 경로(process.argv[1])로는 고르지 않는다. 테스트 실행기(github-memory-main.ts)가 argv[1] 을 이 파일로 바꾼 뒤 main 을 따로 불러 두 번 돈다
+export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['priority']), options: OPTIONS, allowPositionals: true })
@@ -585,4 +587,6 @@ function clearDone(repo: string, stdout: string): number {
   return 0
 }
 
-process.exitCode = await main(process.argv.slice(2))
+if (import.meta.main) {
+  process.exitCode = await main(process.argv.slice(2))
+}

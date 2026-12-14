@@ -31,6 +31,9 @@
 // 진입점은 스크립트의 옵션 표를 몰라 옵션 값으로 준 `--full`(`--body --full`)도 뗀다. 그런 값은 `--body=--full` 꼴로 준다. 감싼 명령(명령 표의 passthrough: slot heavy, slot mem)은 신호를 넣지 않고
 // `--full` 도 떼지 않는다. 부모 환경의 ORCH_OUTPUT 은 먼저 지운다.
 //
+// 테스트는 main 을 함수로 부른다(test-speed 스펙 DECISION20). 둘째 인자 start 가 스크립트 자식을 띄우는 자리를 대신해
+// 진입점이 고른 스크립트 파일, 인자, 환경을 받는다. 다른 진입점으로 넘기는 hop 은 대신하지 않는다. 직접 실행할 때만 main 을 스스로 부른다.
+//
 // 종료 코드:
 //     자식의 종료 코드(신호로 끝나면 128 + 신호 번호)
 //     2  사용법 오류이거나 그 이름의 스크립트가 없다
@@ -207,7 +210,10 @@ function names(commands: Commands, dir: string): string {
   return [...new Set([...listed, ...flat])].sort().join(' ')
 }
 
-async function main(argv: string[]): Promise<number> {
+// 스크립트 자식을 띄우는 자리. 테스트가 main 의 둘째 인자로 바꿔 넣는다
+export type EntryStart = (file: string, args: string[], env: NodeJS.ProcessEnv) => Promise<number>
+
+export async function main(argv: string[], start: EntryStart = run): Promise<number> {
   const [first, ...rest] = argv
   if (first === undefined) {
     err(USAGE)
@@ -274,7 +280,7 @@ async function main(argv: string[]): Promise<number> {
     const lead = commands.beforeDashes(resolved.user)[0]
     if (lead === '--help' || lead === '-h') {
       err(`${resolved.command.usage}\n옵션은 아래 스크립트 사용법을 따른다. 동작으로 바뀐 옛 모드 플래그(${resolved.command.forbid.join(', ') || '없음'})는 쓰지 않는다.`)
-      return run(file, resolved.args, childEnv)
+      return start(file, resolved.args, childEnv)
     }
     const context = (await import(pathToFileURL(join(OWN_SCRIPTS, 'lib', 'coordinator', 'context.ts')).href)) as Context
     const filled = context.fillContext(resolved.command, resolved.args, workDir())
@@ -288,7 +294,7 @@ async function main(argv: string[]): Promise<number> {
     const env = context.contextEnv(filled.sources)
     if (env) childEnv.ORCH_CONTEXT = env
     if (!resolved.command.passthrough) childEnv.ORCH_OUTPUT = stripped.full ? 'full' : 'short'
-    return run(file, filled.args, childEnv)
+    return start(file, filled.args, childEnv)
   }
 
   const printing = first === '--path'
@@ -328,12 +334,14 @@ async function main(argv: string[]): Promise<number> {
   }
   // 옛 꼴도 새 꼴과 같은 짧은 출력이다(스펙 DECISION11). 감싼 명령의 옛 이름(heavy-slot, mem-gate)은 그대로 넘긴다
   const wrapped = commands.COMMANDS.some((c) => c.passthrough && c.legacy?.name === bare)
-  if (wrapped) return run(file, rest, childEnv)
+  if (wrapped) return start(file, rest, childEnv)
   const stripped = stripFull(rest)
   childEnv.ORCH_OUTPUT = stripped.full ? 'full' : 'short'
-  return run(file, stripped.args, childEnv)
+  return start(file, stripped.args, childEnv)
 }
 
-Promise.resolve(main(process.argv.slice(2))).then((code) => {
-  process.exitCode = code
-})
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && real(process.argv[1]) === real(SELF))) {
+  Promise.resolve(main(process.argv.slice(2))).then((code) => {
+    process.exitCode = code
+  })
+}

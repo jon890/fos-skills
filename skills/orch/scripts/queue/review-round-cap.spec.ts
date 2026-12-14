@@ -1,11 +1,9 @@
 // 믿는 봇 영수증으로 세는 재리뷰 회차와 상한. 같은 커밋은 한 회차이고, 상한에서는 요청을 막는다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from '../core/auto-merge.ts'
 import { ConfigError } from '../lib/config.ts'
@@ -20,7 +18,11 @@ import { main } from './review-request.ts'
 import { Usage } from './steps/model.ts'
 import { parseArgs } from './steps/options.ts'
 import { BOT, BOT_SETTING, MARKER } from '../../tests/fixtures/codex-review.ts'
-import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { main as orch } from '../../bin/orch.ts'
+import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { repoGit } from '../../tests/helpers/repo-git.ts'
+import { withRun } from '../lib/proc.ts'
 import { ReviewGitHub } from '../../tests/fixtures/review-memory.ts'
 
 const C1 = 'a'.repeat(40)
@@ -166,10 +168,10 @@ function speak(t: TestContext) {
   return { out, err }
 }
 
+// git init 대신 .git 폴더로 저장소를 표시한다. 저장소 위치를 묻는 git 은 withFake 의 가짜(repo-git.ts)가 답한다
 function gitRepo(t: TestContext): string {
   const repo = tempDir('review-round-cmd-', t)
-  const done = spawnSync('git', ['init', '-b', 'main'], { cwd: repo, encoding: 'utf8' })
-  assert.equal(done.status, 0, done.stderr)
+  mkdirSync(join(repo, '.git'))
   return repo
 }
 
@@ -178,19 +180,27 @@ function writeReviewConfig(repo: string, autoReview: unknown) {
   writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: autoReview } }))
 }
 
-// GitHub 은 메모리 모델이 답한다. 포트를 거치지 않은 gh 호출은 가짜 실행 파일이 실패로 답하고, 테스트 끝에 없었는지 본다
+// GitHub 은 메모리 모델이 답하고, 저장소 위치를 묻는 git 은 repo-git.ts 의 가짜가 답한다.
+// 그 밖의 명령(포트를 거치지 않은 gh 포함)은 띄우지 않고 실패로 답한 뒤, 테스트 끝에 없었는지 본다
 function withFake(t: TestContext, repo: string): ReviewGitHub {
-  const direct = fakeBin(repo, 'gh', [{ code: 1, stderr: 'unexpected call' }])
-  const previous = { GH: process.env.GH, ORCH_DIR: process.env.ORCH_DIR }
-  Object.assign(process.env, { GH: direct.path, ORCH_DIR: join(repo, '.orch') })
+  const strays: string[][] = []
+  const git = repoGit((argv) => {
+    strays.push(argv)
+    return { code: 1, stdout: '', stderr: 'unexpected call', timedOut: false }
+  })
+  const previous = { ORCH_DIR: process.env.ORCH_DIR }
+  Object.assign(process.env, { ORCH_DIR: join(repo, '.orch') })
   t.after(() => {
-    assert.deepEqual(direct.calls(), [], '포트를 거치지 않은 gh 호출이 있다')
+    assert.deepEqual(strays, [], '포트를 거치지 않은 명령 호출이 있다')
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
     }
   })
-  return new ReviewGitHub()
+  const fake = new ReviewGitHub()
+  const run = fake.run.bind(fake)
+  fake.run = (action) => withRun(git, () => run(action))
+  return fake
 }
 
 describe('리뷰 회차 상한', { concurrency: 1 }, () => {
@@ -369,12 +379,20 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     assert.equal(reviewRounds(rows, bots()).capped, true)
   })
 
-  test('짧은 출력은 REVIEW-CAP, REVIEW-CAP-EXCEEDED, REVIEW-CAP-ACK 를 남기고 시각 붙은 진행 줄은 버린다', () => {
-    const runtime = fileURLToPath(new URL('./steps/runtime.ts', import.meta.url))
-    const code = `const r = await import(${JSON.stringify(runtime)});\nr.log('REVIEW-CAP #12 4/4');\nr.log('REVIEW-CAP-EXCEEDED #12 5/4');\nr.log('REVIEW-CAP-ACK #12 상한을 넘었다');\nr.log('그냥 진행');`
-    const env = { ...process.env, ORCH_OUTPUT: 'short' }
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', code, '--', 'script.ts'], { env, encoding: 'utf8' })
-    assert.equal(done.status, 0, done.stderr)
+  test('짧은 출력은 REVIEW-CAP, REVIEW-CAP-EXCEEDED, REVIEW-CAP-ACK 를 남기고 시각 붙은 진행 줄은 버린다', async () => {
+    // 진입점이 넘기는 짧은 출력 신호(ORCH_OUTPUT=short)를 이 프로세스의 환경으로 주고 머지 큐의 출력 함수를 부른다
+    const { log } = await import('./steps/runtime.ts')
+    const done = await inProcess(
+      () => {
+        log('REVIEW-CAP #12 4/4')
+        log('REVIEW-CAP-EXCEEDED #12 5/4')
+        log('REVIEW-CAP-ACK #12 상한을 넘었다')
+        log('그냥 진행')
+        return 0
+      },
+      { env: { ORCH_OUTPUT: 'short' } },
+    )
+    assert.equal(done.code, 0, done.stderr)
     assert.match(done.stdout, /REVIEW-CAP #12 4\/4/)
     assert.match(done.stdout, /REVIEW-CAP-EXCEEDED #12 5\/4/)
     assert.match(done.stdout, /REVIEW-CAP-ACK #12 상한을 넘었다/)
@@ -582,5 +600,15 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
       0,
     )
     assert.deepEqual(out, ['요청하지 않는다: 지금 HEAD bbbbbbbb 의 봇 영수증이 이미 있다'])
+  })
+
+  test('진입점은 orch queue review-request 를 review-request.ts 에 같은 인자로 넘긴다', async (t) => {
+    const repo = gitRepo(t)
+    const r = await throughEntry((start) => orch(['queue', 'review-request', '12', '--repo', repo], start), repo)
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(
+      r.started.map((s) => [s.script, s.args]),
+      [['queue/review-request.ts', ['12', '--repo', repo]]],
+    )
   })
 })
