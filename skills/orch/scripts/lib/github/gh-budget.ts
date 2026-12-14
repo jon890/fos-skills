@@ -1,4 +1,5 @@
 // gh 실행 결과만 캐시한다. 인자와 응답은 호출 기록에 남기지 않는다.
+// 호출 기록 한 줄은 {time, command, durationMs, cacheHit, caller} 다. caller 는 lib/github/gh-caller.ts 가 정한다.
 
 import { alive } from '../process.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -8,6 +9,7 @@ import { orchDir } from '../paths.ts'
 import type { RunResult } from '../proc.ts'
 import { runDeadlineLeft } from '../proc.ts'
 import { isObject } from '../../core/json.ts'
+import { ghCaller } from './gh-caller.ts'
 
 function digest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -201,7 +203,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       const now = new Date()
       mkdirSync(join(root, 'logs'), { recursive: true, mode: 0o700 })
       const command = args[0] === 'api' ? (args.includes('graphql') ? 'api graphql' : 'api') : args.slice(0, 2).join(' ')
-      appendFileSync(join(root, 'logs', `${now.toISOString().slice(0, 10)}.jsonl`), JSON.stringify({ time: now.toISOString(), command, durationMs: Date.now() - start, cacheHit: hit }) + '\n', { mode: 0o600 })
+      appendFileSync(join(root, 'logs', `${now.toISOString().slice(0, 10)}.jsonl`), JSON.stringify({ time: now.toISOString(), command, durationMs: Date.now() - start, cacheHit: hit, caller: ghCaller() }) + '\n', { mode: 0o600 })
     } catch { /* 기록 오류로 gh 결과를 바꾸지 않는다. */ }
   }
 }
