@@ -214,6 +214,16 @@ test('구현 단계 PR 을 걸 줄에 이미 다른 PR 이 있으면 어느 PR �
     'pr-rows': [{ id: 'r1', number: 1, name: '틀', requirements: [], after: [], status: '작업 중', prs: [{ repo, number: 1200 }] }],
   }
   assert.equal(featureAdvance(repo, item, stepsOf(item as never).steps, '1109'), null)
+  // 단계 글에 차수가 없으면 파서의 기본값 1 대신 브랜치의 -prN 으로 줄을 고른다
+  const bare = {
+    ...item,
+    workers: [{ ...item.workers[0], branch: 'feat/a-pr2' }],
+    details: [item.details[0], { text: '2. 기능 implementation', done: false }],
+    'pr-rows': [...item['pr-rows'], { id: 'r2', number: 2, name: '화면', requirements: [], after: [], status: '계획 전', prs: [] }],
+  }
+  const plan = featureAdvance(repo, bare, stepsOf(bare as never).steps, '1109')
+  assert.ok(plan && !('problem' in plan))
+  assert.equal((plan.op as { row?: number }).row, 2)
   // 보드 동작도 줄이 차 있으면 거절한다
   const refused = applyOp({ kind: 'pr-row-merge', id: 'a', pr: '1109', repo, row: 1 }, { items: [item] } as never)
   assert.ok(!refused.ok && /빈 PR 줄 1/.test(refused.refusal.message), JSON.stringify(refused))

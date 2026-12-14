@@ -114,13 +114,15 @@ function stageRowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: st
   const owner = boardWorkerRows(item).find((row) => row['feature-steps'] && !row['feature-report'] && String(row.pr) === pr)
   if (!owner) return null
   const owned = new Set(owner['feature-steps']!.split(',').map(Number))
-  const stages = ['details', 'next']
+  const texts = ['details', 'next']
     .flatMap((key) => (Array.isArray(item[key]) ? (item[key] as unknown[]) : []))
     .map((line) => (typeof line === 'string' ? line : String((line as { text?: unknown })?.text ?? '')))
     .filter((text) => owned.has(Number(/^\s*(\d+)\./.exec(text)?.[1])))
-    .map((text) => featureStageOfLine(text))
+  const stages = texts.map((text) => featureStageOfLine(text))
   if (stages.length !== owned.size || !stages.every((stage) => stage?.name === 'implementation')) return null
-  const number = stages.find((stage) => stage?.part !== undefined)?.part ?? branchRowNumber(owner.branch) ?? 1
+  // 파서는 차수가 없는 `기능 implementation` 도 part 1 로 채운다. 글에 `N/M` 으로 적힌 차수만 PR 나눔 번호로 쓴다
+  const written = texts.map((text) => /기능 implementation\s+(\d+)\s*\//.exec(text)?.[1]).find(Boolean)
+  const number = (written ? Number(written) : undefined) ?? branchRowNumber(owner.branch) ?? 1
   const root = mainCheckout(repo)
   const next = structuredClone(item) as Record<string, unknown>
   const target = prRowsOf(next).find((row) => row.number === number)
