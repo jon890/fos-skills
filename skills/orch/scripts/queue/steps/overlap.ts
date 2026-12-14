@@ -1,6 +1,6 @@
 // PR 변경 파일과 base 변경의 겹침 확인.
 
-import { isDoc, judge, parseSharedGroup } from '../../lib/overlap.ts'
+import { isDoc, judge, parseSharedGroup } from '../../core/overlap.ts'
 import { NO_LIMIT_MS, run, scriptCommand } from '../../lib/proc.ts'
 import type { StepContext } from './model.ts'
 import type { StepState } from './model.ts'
@@ -43,7 +43,7 @@ export function prFiles(stepContext: StepContext, state: StepState): string[] | 
   return mb.code !== 0 ? null : names(stepContext, state, mb.stdout.trim(), p.ph)
 }
 
-// 앞지르기 하려는 PR 이 미룬 차례 PR 과 겹치는지. 판정은 --up-to-date-when overlap 과 같다(lib/overlap.ts 의 judge). 읽지 못하면 겹친 것으로 본다
+// 앞지르기 하려는 PR 이 미룬 차례 PR 과 겹치는지. 판정은 --up-to-date-when overlap 과 같다(core/overlap.ts 의 judge). 읽지 못하면 겹친 것으로 본다
 export function overlapsDeferred(stepContext: StepContext, state: StepState): string | null {
   const against = state.against
   if (!against) return null

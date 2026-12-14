@@ -40,7 +40,7 @@ import { boardSettings } from './milestones.ts'
 import { deployedNow, followupsFile } from './followups.ts'
 import { github, jsonResult } from './github/port.ts'
 import { mainCheckout } from './git.ts'
-import type { RunRow } from './deploy.ts'
+import type { RunRow } from '../core/deploy.ts'
 import { peekFollowState, type FollowState } from './board-follow-state.ts'
 import { firstOpenFeatureStep } from '../core/feature-link.ts'
 

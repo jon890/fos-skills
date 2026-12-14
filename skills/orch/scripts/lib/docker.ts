@@ -28,7 +28,7 @@
 
 import { alive as pidAlive } from './process.ts'
 import { isObject } from '../core/json.ts'
-import { dockerRules, DOCKER_KEYS, DEFAULT_KEEP } from '../core/docker.ts'
+import { dockerRules, DEFAULT_KEEP } from '../core/docker.ts'
 import type { ContainerRule, DockerRules, ImageRule } from '../core/docker.ts'
 import { run } from './proc.ts'
 import type { RunResult } from './proc.ts'
@@ -39,7 +39,7 @@ const WORKING_DIR = 'com.docker.compose.project.working_dir'
 const PROJECT = 'com.docker.compose.project'
 const TIMEOUT_MS = 60_000
 
-export { dockerRules, DOCKER_KEYS, DEFAULT_KEEP }
+export { dockerRules, DEFAULT_KEEP }
 export type { ContainerRule, DockerRules, ImageRule }
 
 export type Container = {

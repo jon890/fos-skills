@@ -168,6 +168,40 @@ test('다시 올리기, 끝난 기록 보존, keep-open, list 와 cancel', () =>
     assert.equal(f.read().entries.find(e => e.version === 4)?.reason, 'chat')
   } finally { f.clean() }
 })
+test('제목이나 미리보기 내용이 다르면 기존 대기를 보존하고 명시한 교체만 받는다', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.add().code, 0)
+    const before = readFileSync(f.file, 'utf8')
+    const nextPreview = join(f.root, 'new.html')
+    writeFileSync(nextPreview, marked('<p>다른 내용</p>'))
+    for (const args of [['--title', '다른 제목'], ['--preview', nextPreview], ['--preview', nextPreview, '--replace-kind']]) {
+      const refused = f.add('demo', 'post', args)
+      assert.equal(refused.code, 1)
+      assert.equal(refused.out, '')
+      assert.match(refused.err, /다른 항목에 올리거나 --replace/)
+    }
+    assert.equal(readFileSync(f.file, 'utf8'), before)
+    assert.deepEqual(readdirSync(join(f.root, '.orch/previews/demo')), ['preview.html'])
+    assert.equal(f.add('demo', 'post', ['--keep-open', '--replace']).code, 2)
+    const replaced = f.add('demo', 'post', ['--preview', nextPreview, '--replace'])
+    assert.equal(replaced.code, 0, replaced.err)
+    assert.equal(replaced.out, 'APPROVAL-ADD demo post 2 replaced')
+    assert.deepEqual(f.read().entries.map(entry => entry.state), ['replaced', 'open'])
+  } finally { f.clean() }
+})
+test('제목과 미리보기 내용이 같으면 새 경로에서도 다시 올린다', () => {
+  const f = fixture()
+  try {
+    assert.equal(f.add().code, 0)
+    const nextPreview = join(f.root, '.orch/previews/demo/updated.html')
+    writeFileSync(nextPreview, readFileSync(f.preview))
+    const added = f.add('demo', 'post', ['--preview', nextPreview])
+    assert.equal(added.code, 0, added.err)
+    assert.equal(added.out, 'APPROVAL-ADD demo post 2 replaced')
+    assert.equal(f.read().entries.at(-1)?.preview?.path, nextPreview)
+  } finally { f.clean() }
+})
 test('열린 real 대기가 있는 항목에 post 를 올리면 거절하고, --replace-kind 를 줘야 바꾼다', () => {
   const f = fixture()
   try {
@@ -335,7 +369,7 @@ test('previews 폴더 밖의 미리보기는 본문과 함께 복사본을 기�
     assert.equal(readFileSync(join(resolve(v1.preview!.path, '..'), 'body.md'), 'utf8'), '본문 v1')
     assert.equal(f.read().entries.at(-1)!.preview!.path, v1.preview!.path)
     writeFileSync(source, marked('<p>고침</p>'))
-    assert.equal(addCab().code, 0)
+    assert.equal(addCab(['--replace']).code, 0)
     const next = f.read().entries.at(-1)!
     assert.notEqual(next.preview!.path, v1.preview!.path); assert.ok(existsSync(entry.preview!.path)); assert.ok(existsSync(v1.preview!.path))
     f.approve(); writeFileSync(next.preview!.path, '바뀜')

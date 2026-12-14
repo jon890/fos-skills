@@ -87,7 +87,7 @@ describe('질문 전달의 엇갈림', () => {
     const answer = box.messages.find((m) => m.subject.startsWith('[orch 답] '))!
     writeFileSync(w.box, JSON.stringify({ ...box, next: box.next + 1, messages: [...box.messages, { ...answer, id: `msg_${box.next}`, sequence: box.next }] }))
     ok(syncB(w))
-    assert.equal(sent(w).filter((args) => args.includes('--reply-to')).length, 1)
+    assert.equal(sent(w).filter((row) => row.kind === 'reply').length, 1)
     assert.equal(JSON.parse(readFileSync(w.box, 'utf8')).messages.filter((m: { subject: string; body: string }) => m.subject.startsWith('[orch 받음] ') && /^of: answer$/m.test(m.body)).length, 2)
   })
 

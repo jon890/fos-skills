@@ -63,6 +63,12 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
   let botPrRequested = false
   // 상한이라 요청을 건너뛴 뒤에는 같은 실행에서 REVIEW-CAP 을 다시 내지 않는다
   let capHeld = false
+  // 요청하지 않은 까닭은 바뀔 때만 한 줄 낸다. 재리뷰 대기는 같은 확인을 여러 번 한다
+  let skipped: string | undefined
+  const noteSkip = (n: string | number, reason: string) => {
+    if (reason !== skipped) log(`REVIEW-REQUEST-SKIP #${n} ${reason}`)
+    skipped = reason
+  }
   const stop = async () => attempt > 0 && readiness.reasons.some((r) => r.kind === 'review') ? await read() : readiness
   for (;;) {
     refuseWhenStopping(state.p.n)
@@ -89,6 +95,7 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
         return await stop()
       }
       if (result.kind === 'failed' || result.kind === 'exhausted') process.stderr.write(`경고: #${p.n} ${result.reason}\n`)
+      if (result.kind === 'skip' || result.kind === 'already') noteSkip(p.n, result.reason)
       if (result.kind !== 'posted') return await stop()
       log(`BOT-REVIEW-REQUEST #${p.n} ${p.ph.slice(0, 8)}`)
     }
@@ -115,6 +122,7 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
         }
       } else {
         if (result.kind === 'posted') log(`BOT-REVIEW-REQUEST #${p.n} ${p.ph.slice(0, 8)}`)
+        if (result.kind === 'skip' || result.kind === 'already') noteSkip(p.n, result.reason)
         if (result.kind === 'exhausted') {
           process.stderr.write(`경고: #${p.n} ${result.reason}\n`)
           return readiness

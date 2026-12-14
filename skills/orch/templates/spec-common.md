@@ -57,6 +57,7 @@
   - 재리뷰 회차는 믿는 봇 영수증이 가리키는 서로 다른 커밋 수이고 상한은 `queue.auto_review.max_rounds`(기본 2, 첫 리뷰 포함)다. 상한에 닿으면 `orch queue review-request` 가 `REVIEW-CAP` 으로 요청을 막고, 마지막 회차에 새 지적이 있으면 고치지 않고 코디네이터에게 넘긴다. 상한 뒤 판단은 worker가 스스로 정하지 않는다. 코디네이터 답이 없으면 기다린다. 단, `orch config get queue.auto_review.on_cap` 이 `coordinator` 면 그 지적을 고치고 스레드를 해결한다. 재리뷰는 요청하지 않고, `orch queue gate` 가 `코디네이터 확인 필요` 로 멈추면 그 줄을 `orch worker report --body` 로 보낸다. 확인 댓글은 코디네이터가 단다.
   - 새 비차단 제안은 ask 없이 다음에 다룬다고 회신하고 resolve 한다.
   - 회신 기준은 `skills/orch/references/replying.md` 를 따른다.
+  - 스레드 회신과 해결은 `orch pr reply --pr <PR> <회신 map> [--resolve --fix-commit <SHA>]` 로 한다. 워크트리 권한 설정이 이 명령을 허용해 `gh api` 를 직접 부를 때처럼 권한 검사에 막히지 않는다.
 - 지시서에서 사람에게 머지를 맡긴 경우를 빼고, 코디네이터가 PR 을 머지할 때까지 이 worker 가 맡는다.
   - 준비됨을 보낸 뒤에도 CI 실패, 충돌, 리뷰를 지시를 기다리지 않고 직접 처리한다.
   - CI 실패 로그는 실행이 끝나기 전에도 `orch ci log [<PR>]` 로 본다. `gh run view --log-failed` 는 실행이 끝나야 준다.
@@ -138,7 +139,7 @@
    - PR 을 못 열거나 열지 않을 때만 본문을 `from-workers/pending/<워크트리 이름>/` 에 두고 그 절대경로를 보고한다. 코디네이터는 worker 의 세션 임시 폴더를 열 수 없다.
    - PR 등록이 허락된 일이면 본문 미리보기는 만들지 않아도 된다.
 4. **게시가 막히면 묻지 않고, push 까지 한 뒤 본문 파일 경로를 `orch worker report --body` 로 보낸다.**
-   - `gh pr create` 나 리뷰 회신이 거부되거나, 지금 실행의 지시가 GitHub 게시를 막는다고 판단될 때다.
+   - `gh pr create` 나 `orch pr reply` 가 거부되거나, 지금 실행의 지시가 GitHub 게시를 막는다고 판단될 때다.
    - 회신이면 스레드 id 와 회신 파일 경로를 보낸다. 코디네이터가 그 파일로 연다.
 5. 리뷰 지적 처리를 마치고 `orch queue gate` 가 `GATE-OK` 로 통과하면 `orch worker report --ready <PR 번호>` 로 `준비됨 #<PR 번호>, head <40자리 SHA>` 를 보낸다. <!-- orch-rule: ready-status -->
    - 이 명령은 `merge_ready` 메일로 코디네이터를 깨운다.

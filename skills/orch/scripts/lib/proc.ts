@@ -178,12 +178,23 @@ export type AsyncRunner = (argv: string[], opts?: RunOptions) => Promise<RunResu
 const runners = new AsyncLocalStorage<Runner>()
 const asyncRunners = new AsyncLocalStorage<AsyncRunner>()
 const deadlines = new AsyncLocalStorage<number>()
+const cwds = new AsyncLocalStorage<string>()
 
 export class RunDeadline extends Error {}
 
 // 여러 읽기 명령이 한 대기 한도를 함께 쓴다. 이미 끝난 한도로 새 자식을 띄우지 않는다.
 export function withRunDeadline<T>(deadline: number, action: () => T): T {
   return deadlines.run(deadline, action)
+}
+
+// 자식 프로세스로 띄우던 명령을 함수로 부를 때 쓴다. 그 흐름에서 cwd 를 주지 않은 명령은 예전 자식의 작업 폴더에서 돈다.
+export function withRunCwd<T>(cwd: string, action: () => T): T {
+  return cwds.run(cwd, action)
+}
+
+function withCwd<T extends { cwd?: string }>(opts: T): T {
+  const cwd = cwds.getStore()
+  return cwd === undefined || opts.cwd !== undefined ? opts : { ...opts, cwd }
 }
 
 export function runDeadlineLeft(): number | undefined {
@@ -210,7 +221,8 @@ export function withRunAsync<T>(runner: AsyncRunner, action: () => T): T {
   return asyncRunners.run(runner, action)
 }
 
-export function run(argv: string[], opts: RunOptions = {}): RunResult {
+export function run(argv: string[], given: RunOptions = {}): RunResult {
+  const opts = withCwd(given)
   const timeoutMs = deadlineTimeout(opts)
   const runner = runners.getStore() ?? runProcess
   const result = runner(argv, timeoutMs === undefined ? opts : { ...opts, timeoutMs, killSignal: 'SIGKILL' })
@@ -245,7 +257,8 @@ export function runProcess(argv: string[], opts: RunOptions = {}): RunResult {
   return { code: done.status ?? 1, stdout, stderr, timedOut: false }
 }
 
-export async function runAsync(argv: string[], opts: RunOptions = {}): Promise<RunResult> {
+export async function runAsync(argv: string[], given: RunOptions = {}): Promise<RunResult> {
+  const opts = withCwd(given)
   const timeoutMs = deadlineTimeout(opts)
   const next = timeoutMs === undefined ? opts : { ...opts, timeoutMs, group: true }
   const injected = asyncRunners.getStore()

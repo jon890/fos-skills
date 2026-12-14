@@ -34,7 +34,7 @@ const os = require('node:os')
 const path = require('node:path')
 
 const PLUGIN = 'fos-skills@fos-skills'
-// skills/orch/scripts/ts_shim.py 의 MIN_NODE 와 같아야 한다(테스트가 대조한다)
+// scripts/repo-checks/runtime-policy.json 의 min_node 와 같은 값이어야 한다.
 const MIN_NODE = [24, 0]
 
 function fail(line) {

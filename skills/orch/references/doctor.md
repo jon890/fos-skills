@@ -28,6 +28,9 @@
 | `FRAGMENT-STALE`, `FRAGMENT-INVALID` | [저장소 공통 지침 조각](shared-fragments.md)을 따른다. 새 조각을 도입할 때도 같다 |
 | `OLD-CALL`, `DIRECT-PATH` | 그 저장소의 오버레이, 공통 지시서, 핸들러가 옛 꼴로 orch 를 부른다. 진행을 막지 않으니 다음 줄의 새 꼴로 그 저장소 worker 에게 고치게 한다 |
 | `OLD-BOARD` | 옛 위치의 보드다. 보드를 쓰는 세션을 멈춘 뒤 [`overlay.md`](overlay.md) 의 「옛 구조에서 옮기기」 로 옮긴다 |
+| `SSH-SOCKET-STALE <워크트리> <옛 경로>` | orch 가 기록한 소켓 경로를 찾지 못했다. 에이전트에 연결된 셸에서 `orch doctor --apply` 를 실행하거나 `orch loop start` 로 갱신한다 |
+| `SSH-SOCKET-UPDATED <워크트리> <새 경로>` | 워크트리 소켓을 현재 `SSH_AUTH_SOCK` 으로 갱신했다 |
+| `SSH-SOCKET-UPDATE-FAIL <워크트리> <이유>` | 갱신에 실패했다. 출력에 나온 Git 설정 오류를 확인한 뒤 `orch doctor --apply` 를 다시 실행한다 |
 
 ## 상주 루프
 

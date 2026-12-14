@@ -20,11 +20,11 @@ ADR 폴더와 색인 생성은 [`plan-overlay.md`](plan-overlay.md) 가 갖는�
 ```bash
 # cwd: 저장소 루트
 node .claude/skills/docs-refresh/scripts/check-drift.ts
-node scripts/run-tests.ts scripts/tests
+node scripts/run-tests.ts scripts/release scripts/repo-checks
 ```
 
 `check-drift.ts` 는 어긋남이 있으면 종료 코드 1 이다. 고친 뒤에는 0 이어야 한다.
-`scripts/tests` 는 스킬 README 형식과 매니페스트 일치를 본다.
+`scripts/release` 는 스킬 README 형식을, `scripts/repo-checks` 는 매니페스트 일치를 본다.
 
 ## 코드 대조 grep
 

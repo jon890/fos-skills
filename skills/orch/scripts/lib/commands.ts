@@ -199,7 +199,7 @@ const ROWS: Row[] = [
   ].map(([verb, args]): Row => ({
     group: 'board', verb, script: 'board/board-edit.ts', prepend: [verb], context: ['repo'], usage: `orch board ${verb} ${args}`,
   })),
-  { group: 'board', verb: 'approval add', script: 'board/board-approval.ts', prepend: ['add'], context: ['repo', 'run'], runFrom: 'run-current', usage: 'orch board approval add <id> --title <제목> --kind <post|spec|step|real|command> [--keep-open] [--replace-kind] [...]' },
+  { group: 'board', verb: 'approval add', script: 'board/board-approval.ts', prepend: ['add'], context: ['repo', 'run'], runFrom: 'run-current', usage: 'orch board approval add <id> --title <제목> --kind <post|spec|step|real|command> [--keep-open] [--replace] [--replace-kind] [...]' },
   { group: 'board', verb: 'approval list', script: 'board/board-approval.ts', prepend: ['list'], context: ['repo'], usage: 'orch board approval list [--full]' },
   { group: 'board', verb: 'approval cancel', script: 'board/board-approval.ts', prepend: ['cancel'], context: ['repo'], usage: 'orch board approval cancel <id> [--reason <이유>]' },
   { group: 'board', verb: 'approval check', script: 'board/board-approval.ts', prepend: ['check'], context: ['repo'], usage: 'orch board approval check <id> [--version <버전>]' },
@@ -304,7 +304,7 @@ const ROWS: Row[] = [
   { group: 'fragments', verb: 'sync', script: 'fragments/sync.ts', usage: 'orch fragments sync [--repo DIR] [--apply]' },
   { group: 'spec', verb: 'line', script: 'spec/spec-line.ts', legacy: { name: 'spec-line', flags: [] }, usage: 'orch spec line <지시서> [--require-permission]' },
   // doctor. Run 은 문맥으로 채우지 않는다(스펙 DECISION23)
-  { group: 'doctor', verb: null, script: 'doctor/orch-doctor.ts', context: ['repo'], legacy: { name: 'orch-doctor', flags: [] }, usage: 'orch doctor [--run <Run>] [--dry-run]' },
+  { group: 'doctor', verb: null, script: 'doctor/orch-doctor.ts', context: ['repo'], legacy: { name: 'orch-doctor', flags: [] }, usage: 'orch doctor [--run <Run>] [--dry-run | --apply]' },
   {
     group: 'doctor', verb: 'migrate', script: 'doctor/migrate-orch-dir.ts', context: ['repo', 'run'], forbid: ['--hooks'],
     legacy: { name: 'migrate-orch-dir', flags: [] }, usage: 'orch doctor migrate [--apply]',
@@ -322,6 +322,8 @@ const ROWS: Row[] = [
   { group: 'status', verb: null, script: 'status/orch-status.ts', context: ['repo'], legacy: null, usage: 'orch status [--run <Run>]' },
   // ci. 저장소 문맥을 쓰지 않는다. 워크트리에서도 주 checkout 을 채워 지금 브랜치의 PR 과 worker 판별이 틀어진다(docs/features/orch-ci-log/design.md)
   { group: 'ci', verb: 'log', script: 'ci/ci-log.ts', usage: 'orch ci log [<PR> | <job 주소>] [--job <job 번호>] [--rerun [--max-wait <초>]]' },
+  // pr. worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결한다. --repo 는 <owner>/<repo> 라 저장소 폴더 문맥을 채우지 않는다
+  { group: 'pr', verb: 'reply', script: 'pr/pr-reply.ts', usage: 'orch pr reply --pr <N> <회신 map> [--resolve --fix-commit <SHA>] [--dry-run]' },
   // worktree. 검증 하위 에이전트의 워크트리(worktree/verify-worktree.ts). 정리는 cleanup sweep 이 맡는다
   { group: 'worktree', verb: 'verify-add', script: 'worktree/verify-worktree.ts', prepend: ['add'], context: ['repo'], usage: 'orch worktree verify-add --name <이름> --sha <커밋>' },
   { group: 'worktree', verb: 'verify-remove', script: 'worktree/verify-worktree.ts', prepend: ['remove'], context: ['repo'], usage: 'orch worktree verify-remove --name <이름>' },

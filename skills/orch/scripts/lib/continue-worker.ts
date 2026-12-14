@@ -44,11 +44,10 @@ import { launchHistory } from './launch-history.ts'
 import { readLaunch } from './launched.ts'
 import type { Launch } from './launched.ts'
 import { orcaJson } from './orca.ts'
-import { runAsync, scriptCommand } from './proc.ts'
-import { scriptPath } from './commands.ts'
 import { reviewPrOfSpec } from './review.ts'
 import { branchesOf } from './spec.ts'
 import { LIVE_DISPATCH } from './workers.ts'
+import { sendToWorker } from '../worker/send-to-worker.ts'
 
 export type OpenPr = { number: number; title: string; url: string; branch: string }
 export type Target = { dispatch: string; run: string | null; spec: string; branch: string; pr: OpenPr | null }
@@ -228,13 +227,12 @@ export async function continueWorker(repo: string, dispatch: string, options: { 
     return { kind: 'skip', reason: `${target.branch} 에 이미 ${before}번 이어 보냈다(상한 ${STOP_LIMIT}). 화면과 지시서를 코디네이터가 직접 본다` }
   }
   const run = options.run ?? target.run
-  const send = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')
   const note = counted ? stoppedNote(target.pr?.number ?? null) : target.pr ? continueNote(target.pr.number) : earlyNote()
   const args = live
     ? ['--dispatch', dispatch, '--no-reply', '--body', note, ...(run ? ['--run', run] : [])]
     : ['--dispatch', dispatch, '--spec', target.spec, '--note', note, '--origin', counted ? 'stopped' : 'returned', ...(run ? ['--run', run] : [])]
   if (options.notMain !== undefined) args.push('--not-main', options.notMain)
-  const sent = await runAsync(scriptCommand(send, args), { timeoutMs: SEND_MS })
+  const sent = await sendToWorker(args, { timeoutMs: SEND_MS })
   const shown = `${sent.stdout}${sent.stderr}`.trim()
   const tries = counted && sent.code === 0 ? countStop(repo, key) : undefined
   const follow = FOLLOW_UP.exec(sent.stdout)

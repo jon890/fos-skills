@@ -34,13 +34,11 @@
 //     오류 이유는 `; ` 로 이어 errors 의 refresh 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
 import { prHold } from '../../core/auto-merge.ts'
-import { scriptPath } from '../../lib/commands.ts'
 import { SEND_MS } from '../../lib/conflicts.ts'
 import type { Found } from '../../lib/conflicts.ts'
 import { reviewRunning } from '../../core/review-checks.ts'
 import { updateBranch } from '../../lib/gh.ts'
 import { readHookUpdateLimits, updateLimited } from '../../lib/hook-update-limit.ts'
-import { runAsync, scriptCommand } from '../../lib/proc.ts'
 import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshFile, verdict as refreshVerdict, writeRefresh } from '../../lib/refresh.ts'
 import type { ForkFiles } from '../../lib/refresh.ts'
 import { LIVE_DISPATCH, worktreePaths } from '../../lib/workers.ts'
@@ -49,6 +47,7 @@ import { reporter } from './errors.ts'
 import { processes, queueTurns } from './queue-turns.ts'
 import { iso, log, oneLine, ownerOf, relay } from './shared.ts'
 import type { CiEntry, Lookup, OwnPr } from './shared.ts'
+import { sendToWorker } from '../../worker/send-to-worker.ts'
 
 // 머리 주석의 「최신화」 3 의 리뷰 봇 기다리기. 기다릴 이유, 없으면 null 이다
 function reviewWait(ctx: Context, pr: OwnPr): string | null {
@@ -205,8 +204,7 @@ async function tellRefresh(
     `origin/${base} 를 합쳐 검증하고 한 번 push 한다. 머지 전 검사가 통과하면 orch worker report --ready ${pr.number} 로 알린다.`
   const args = ['--dispatch', dispatch, '--body', body, '--no-reply']
   if (owner.found?.run) args.push('--run', owner.found.run)
-  const send = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')
-  const sent = await runAsync(scriptCommand(send, args), { cwd: ctx.repo, timeoutMs: SEND_MS })
+  const sent = await sendToWorker(args, { cwd: ctx.repo, timeoutMs: SEND_MS })
   relay(sent)
   if (sent.code === 2) return { usage: true, value: '', why: '' }
   if (sent.code === 3) return { value: 'orphan', why: `${dispatch} 에 보낼 수 없다(send-to-worker 종료 코드 3)` }

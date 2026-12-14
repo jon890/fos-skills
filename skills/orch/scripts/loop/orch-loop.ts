@@ -22,6 +22,7 @@
 //                    MAIN-EXISTS 뒤에는 MAIN-REQUEST <요청 명령> 과 TAKEOVER-WITH <넘겨받기 명령> 판정 줄이, TAKEOVER-CONFIRM 뒤에는 TAKEOVER-WITH 줄이 따른다.
 //                    넘겨받기는 도는 루프를 멈추고 이 Run 을 등록한 뒤 앞 Run 등록을 지우고 MAIN-TAKEN <Run> from=<앞 Run 목록>, REQUEST-OPEN <번호> <상태> <제목> 줄을 낸다.
 //                    그다음 아래처럼 띄우고, LOOP-STARTED 뒤에 WORKER-MOVED, WORKER-NOT-MOVED, WORKER-OTHER-REPO, WORKER-MOVE-FAIL, WORKER-LIST-FAIL 줄을 낸다.
+//                    루프를 띄우거나 합류하기 전에 orch 가 기록한 낡은 워크트리 소켓을 현재 SSH_AUTH_SOCK 으로 갱신한다(lib/ssh-agent.ts).
 //                    그다음 등록한다(lib/loop.ts 의 registerRun). 살아 있는 루프가 없으면 자기 자신을 --foreground 로
 //                    분리해(detached, stdio ignore) 띄우고, 자식이 loop.json 에 자기 pid 를 쓸 때까지 10초까지 기다린다.
 //                    하네스의 백그라운드 명령이 아니라 시간 한도에 묶이지 않는다.
@@ -142,8 +143,7 @@
 //     어떤 kind 가 어느 쪽인지의 표는 lib/notice-digest.ts 와 references/waiting.md 가 갖는다. 틱마다 Run 별로 flushDigest 를 부른다.
 //
 // 환경 변수: ORCA(orca 실행 파일), GH(gh 실행 파일), HEAVY_SLOT_DIR, HEAVY_HOLD_MAX(자리 보유 확인), CLEANUP_SWEEP(정리 명령. 기본은 이 폴더의 cleanup-sweep.ts),
-//     BOARD_SYNC(보드 동기화 명령. 기본은 이 폴더의 board-sync.ts), SEND_TO_WORKER(worker 에게 보내는 명령. CI 감시와 충돌 처리가
-//     쓴다. 최신화도 쓴다. 기본은 이 폴더의 send-to-worker.ts), ORCH_LOOP_ALIVE_SEC(생존 타이머 간격),
+//     BOARD_SYNC(보드 동기화 명령. 기본은 이 폴더의 board-sync.ts), ORCH_LOOP_ALIVE_SEC(생존 타이머 간격),
 //     MERGE_WITH_FINISH(자동 머지와 봇 PR 단계가 띄우는 큐 명령. 기본은 이 폴더의 merge-with-finish.ts),
 //     THREADS_CMD(미해결 스레드 수를 내는 bash 명령. 환경 변수 OWNER, REPO, PR, GH_HOST 를 받는다. 기본은 머지 큐의 기본 --threads-cmd 와
 //     같은 review-fix 의 review_threads.ts), PS(프로세스 목록 명령. 자동 머지, 봇 PR 단계, 최신화가 쓴다. 기본 ps)

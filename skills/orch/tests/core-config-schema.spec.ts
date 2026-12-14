@@ -1,41 +1,20 @@
 // 설정 키 검사표(core/config-schema.ts)의 키 목록, 키별 값 판정, 짝 규칙, 구조 문제, 경로 판정을 본다.
-// 읽는 쪽과 어긋나지 않는지는 config-schema-readers.spec.ts 가 본다.
+// 읽는 쪽은 키 정의 표의 같은 꼴로 읽는다. 표 밖에서 따로 거절하는 읽는 쪽만 config-schema-readers.spec.ts 가 본다.
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, test } from 'node:test'
-import { ADR_KEYS, BOARD_KEYS, CLEANUP_KEYS, CONTRACTS_KEYS, DISTRIBUTE_KEYS, DOCKER_KEYS, FEEDBACK_KEYS, HEAVY_KEYS, HOOKS_KEYS, ISSUES_KEYS, KNOWLEDGE_KEYS, MIGRATIONS_KEYS, PIPELINE_KEYS, PLUGIN_KEYS, QUEUE_KEYS, REMOTE_KEYS, REVIEW_KEYS, ROUTING_KEYS, SECTIONS, TEST_TIMES_KEYS, WORKER_KEYS } from '../scripts/core/config.ts'
+import { SECTIONS } from '../scripts/core/config.ts'
+import { CONFIG_KEYS } from '../scripts/core/config-keys.ts'
 import type { Section } from '../scripts/core/config.ts'
 import { KEYS, PAIRS, RESTART_KEYS, TIMER_MAX_SEC, knownPath, problems } from '../scripts/core/config-schema.ts'
 import type { Problem } from '../scripts/core/config-schema.ts'
-import { FINISH_KEYS } from '../scripts/core/finish-options.ts'
 import { SAMPLES } from './fixtures/config-samples.ts'
 import { BOT_SETTING } from './fixtures/codex-review.ts'
 
-const READER_KEYS: Record<Section, readonly string[]> = {
-  finish: FINISH_KEYS,
-  cleanup: CLEANUP_KEYS,
-  queue: QUEUE_KEYS,
-  hooks: HOOKS_KEYS,
-  pipeline: PIPELINE_KEYS,
-  plugin: PLUGIN_KEYS,
-  heavy: HEAVY_KEYS,
-  migrations: MIGRATIONS_KEYS,
-  adr: ADR_KEYS,
-  contracts: CONTRACTS_KEYS,
-  board: BOARD_KEYS,
-  review: REVIEW_KEYS,
-  feedback: FEEDBACK_KEYS,
-  docker: DOCKER_KEYS,
-  routing: ROUTING_KEYS,
-  issues: ISSUES_KEYS,
-  distribute: DISTRIBUTE_KEYS,
-  knowledge: KNOWLEDGE_KEYS,
-  worker: WORKER_KEYS,
-  remote: REMOTE_KEYS,
-  test_times: TEST_TIMES_KEYS,
-}
+// 절마다 키 정의 표(core/config-keys.ts)의 키. 검사표의 키가 이 목록과 같아야 한다
+const READER_KEYS = Object.fromEntries(SECTIONS.map((name) => [name, Object.keys(CONFIG_KEYS[name])])) as Record<Section, readonly string[]>
 
 const under = (problem: Problem, section: string, key: string) => problem.path === `${section}.${key}` || problem.path.startsWith(`${section}.${key}.`) || problem.path.startsWith(`${section}.${key}[`)
 const valueProblems = (section: string, key: string, value: unknown) =>

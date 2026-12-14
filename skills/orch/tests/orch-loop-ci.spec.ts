@@ -23,12 +23,15 @@ import { loopRepo } from './fixtures/orch-loop-repo.ts'
 import { writeRecord } from '../scripts/lib/handoff-records.ts'
 import { REPO_CONFIG } from './fixtures/multi-mac.ts'
 import { queuedNotices } from './fixtures/queued-notices.ts'
+import { withoutFollowUpTurn } from '../scripts/core/follow-up-turn.ts'
 
 const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url))
 const HEAD_A = 'a'.repeat(40)
 const HEAD_B = 'b'.repeat(40)
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. worker-list 는 orca.json 의 workers 를 낸다. workers_by_run 이 있으면 --run 의 Run 의 목록이다. 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
+// worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. worker-show 는 같은 목록의 행으로 답하고(workers_by_run 이면 그 Run 이 dispatch 의 Run 이다),
+// dispatch 에 보낸 send 는 send.jsonl 에 받는 곳, 본문, Run 을 적는다. send.json 의 fail 이 켜져 있으면 거절한다
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
 const dir = process.env.FAKE_DIR
@@ -37,8 +40,23 @@ fs.appendFileSync(dir + '/orca-calls.jsonl', JSON.stringify(argv) + '\\n')
 const st = JSON.parse(fs.readFileSync(dir + '/orca.json', 'utf8'))
 const reply = (result) => process.stdout.write(JSON.stringify({ ok: true, result }) + '\\n')
 const sub = argv[1]
-if (sub === 'send') { reply({ message: { id: 'notice' } }); process.exit(0) }
 const run = argv.includes('--run') ? argv[argv.indexOf('--run') + 1] : null
+const opt = (name) => argv.includes(name) ? argv[argv.indexOf(name) + 1] : null
+if (sub === 'send' && (opt('--to') || '').startsWith('dispatch:')) {
+  const sendState = fs.existsSync(dir + '/send.json') ? JSON.parse(fs.readFileSync(dir + '/send.json', 'utf8')) : {}
+  if (sendState.fail) { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'send_failed', message: 'fake send failed' } }) + '\\n'); process.exit(1) }
+  fs.appendFileSync(dir + '/send.jsonl', JSON.stringify({ to: opt('--to'), body: opt('--body'), run }) + '\\n')
+  reply({ message: { id: 'msg_sent' } }); process.exit(0)
+}
+if (sub === 'send') { reply({ message: { id: 'notice' } }); process.exit(0) }
+if (sub === 'worker-show') {
+  const id = opt('--dispatch')
+  const rows = [...(st.workers || []).map((row) => [row, '']), ...Object.entries(st.workers_by_run || {}).flatMap(([r, list]) => list.map((row) => [row, r]))]
+  const found = rows.find(([row]) => row.dispatchId === id)
+  if (!found) { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'dispatch_not_found', message: id } }) + '\\n'); process.exit(1) }
+  reply({ dispatch: { id, status: found[0].dispatchStatus, runId: found[1] }, worker: { worktreeId: found[0].resource.worktreeId } })
+  process.exit(0)
+}
 if (sub === 'worker-list') reply({ workers: (st.workers_by_run && run ? st.workers_by_run[run] : st.workers) || [], page: {} })
 else if (sub === 'check' || sub === 'inbox') reply({ messages: [] })
 else reply({})
@@ -80,7 +98,6 @@ before(() => {
   binDir = realpathSync(mkdtempSync(join(tmpdir(), 'orch-loop-ci-bin-')))
   linkBin(binDir, 'orca', FAKE_ORCA.replace(/^#![^\n]*\n/, ''))
   writeFileSync(join(binDir, 'sweep.ts'), fakeScript('sweep'))
-  writeFileSync(join(binDir, 'send.ts'), fakeScript('send'))
   writeFileSync(join(binDir, 'preload.mjs'), PRELOAD)
 })
 after(() => rmSync(binDir, { recursive: true, force: true }))
@@ -103,7 +120,6 @@ beforeEach(() => {
     GITHUB_MEMORY: join(tmp, 'github-memory.json'),
     GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'),
     CLEANUP_SWEEP: join(binDir, 'sweep.ts'),
-    SEND_TO_WORKER: join(binDir, 'send.ts'),
     FAKE_DIR: tmp,
     ORCH_MACHINE_DIR: join(tmp, 'machine'),
     RECEIVED_DIR: join(tmp, 'received'),
@@ -116,6 +132,8 @@ beforeEach(() => {
   }
   delete env.ORCH_DIR
   delete env.ORCH_LOOP_ALIVE_SEC
+  // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
+  delete env.ORCA_TERMINAL_HANDLE
   delete env.NODE_OPTIONS
   // origin 도 복사하고 충돌 확인의 fetch 는 실제 git 을 쓴다.
   loopRepo(repo)
@@ -224,8 +242,10 @@ function received(event: string): Json[] {
   return jsonl(join(tmp, 'received', `${event}.jsonl`))
 }
 
-function sends(): string[][] {
-  return jsonl(join(tmp, 'send.jsonl')) as unknown as string[][]
+// worker 에게 보낸 것. 본문 끝에 send-to-worker 가 붙인 후속 턴 줄은 뗀다
+function sends(): { dispatch: string; body: string; run: string }[] {
+  return (jsonl(join(tmp, 'send.jsonl')) as { to: string; body: string; run: string }[])
+    .map((row) => ({ dispatch: row.to.replace(/^dispatch:/, ''), body: withoutFollowUpTurn(row.body), run: row.run }))
 }
 
 function loopCi(): Json {
@@ -260,9 +280,8 @@ describe('여러 Run', () => {
     // 새로 뜬 루프는 앞 루프의 등록을 지우므로 등록된 Run 을 맡는 틱 자식을 바로 돌린다
     const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--tick', '--tick-number', '1'], { env, cwd: tmp, encoding: 'utf8', timeout: 60_000 })
     assert.equal(done.status, 0, done.stdout + done.stderr)
-    const [argv] = sends()
-    assert.deepEqual(argv.slice(0, 2), ['--dispatch', 'd1'])
-    assert.deepEqual(argv.slice(4), ['--run', 'B', '--no-reply'])
+    const [sent] = sends()
+    assert.deepEqual([sent.dispatch, sent.run], ['d1', 'B'])
     assert.deepEqual(events().map((line) => line.text), ['test: 보냈다 d1'])
     assert.equal(existsSync(orchFile('state', 'loop-events', 'r.jsonl')), false)
     assert.equal(received('ci-failed')[0].run, 'B')
@@ -484,8 +503,7 @@ describe('리뷰 계정 한도', () => {
     worker(1, 'running')
     github([pr(1, [check('test', 'FAILURE'), reviewCheck(102)])], undefined, 0, runs(summary(102, QUOTA)))
     once()
-    const [argv] = sends()
-    const body = argv[argv.indexOf('--body') + 1]
+    const [{ body }] = sends()
     assert.match(body, /체크가 실패했다: test https:\/\/ci\.example\.com\/test\. 실패를 고치고/)
     assert.match(body, /리뷰 계정 한도로 실패한 체크\(claude-review\)는 고치지 않는다\(초기화 6am\)\.$/)
     assert.deepEqual(events().map((line) => line.text), ['test, claude-review: 보냈다 d1; 리뷰 계정 한도: claude-review(초기화 6am)'])
@@ -582,11 +600,10 @@ describe('worker 에게 보내기', () => {
     once()
     const calls = sends()
     assert.equal(calls.length, 1, JSON.stringify(calls))
-    const [argv] = calls
-    assert.deepEqual(argv.slice(0, 2), ['--dispatch', 'd1'])
-    assert.equal(argv[2], '--body')
-    assert.match(argv[3], /^PR #1 의 체크가 실패했다: test https:\/\/ci\.example\.com\/test\./)
-    assert.deepEqual(argv.slice(4), ['--run', 'r', '--no-reply'])
+    const [sent] = calls
+    assert.equal(sent.dispatch, 'd1')
+    assert.match(sent.body, /^PR #1 의 체크가 실패했다: test https:\/\/ci\.example\.com\/test\./)
+    assert.equal(sent.run, 'r')
     assert.deepEqual(
       events().map((line) => line.text),
       ['test: 보냈다 d1'],
@@ -594,14 +611,14 @@ describe('worker 에게 보내기', () => {
     assert.equal(received('ci-failed').length, 1)
   })
 
-  test('send-to-worker 가 4 로 끝나면 CI-FAILED 에 깨우지 못했다고 적는다', () => {
+  test('Orca 가 보내기를 거절해 send-to-worker 가 5 로 끝나면 CI-FAILED 에 보내지 못했다고 적는다', () => {
     worker(1, 'running')
-    writeFileSync(join(tmp, 'send.json'), JSON.stringify({ code: 4 }))
+    writeFileSync(join(tmp, 'send.json'), JSON.stringify({ fail: true }))
     github([pr(1, [check('test', 'FAILURE')])])
     once()
     assert.deepEqual(
       events().map((line) => line.text),
-      ['test: 깨우지 못했다(종료 코드 4)'],
+      ['test: 보내지 못했다(종료 코드 5)'],
     )
   })
 
@@ -655,7 +672,7 @@ describe('worker 에게 보내기', () => {
       once()
       once()
       assert.equal(sends().length, 1)
-      assert.match(sends()[0][3], /merge-hold/)
+      assert.match(sends()[0].body, /merge-hold/)
       assert.deepEqual(events().map((line) => line.text), ['merge-hold: 보냈다 d1'])
       assert.equal(received('ci-failed').length, 1)
     })
@@ -666,8 +683,8 @@ describe('worker 에게 보내기', () => {
       github([pr(1, [check('test', 'FAILURE'), rollup[1]])], undefined, 0, bodyView(holdBody))
       once()
       assert.equal(sends().length, 1)
-      assert.match(sends()[0][3], /test https:\/\/ci\.example\.com\/test/)
-      assert.doesNotMatch(sends()[0][3], /merge-hold/)
+      assert.match(sends()[0].body, /test https:\/\/ci\.example\.com\/test/)
+      assert.doesNotMatch(sends()[0].body, /merge-hold/)
       assert.deepEqual(events().map((line) => line.text), ['test: 보냈다 d1'])
     })
 
@@ -677,7 +694,7 @@ describe('worker 에게 보내기', () => {
       github([pr(1, rollup, { headRefOid: HEAD_B })], undefined, 0, bodyView(holdBody))
       once()
       assert.equal(sends().length, 2)
-      for (const argv of sends()) assert.match(argv[3], /merge-hold/)
+      for (const sent of sends()) assert.match(sent.body, /merge-hold/)
     })
 
     test('키가 없거나 설정한 이름의 검사가 실패하지 않으면 본문을 읽지 않는다', () => {
@@ -688,7 +705,7 @@ describe('worker 에게 보내기', () => {
       github([pr(1, [check('test', 'FAILURE'), check('merge-hold', 'SUCCESS')], { headRefOid: HEAD_B })])
       once()
       assert.equal(bodyCalls(), 0)
-      assert.deepEqual(sends().map((argv) => argv[3].match(/실패했다: (\S+)/)?.[1]), ['merge-hold', 'test'])
+      assert.deepEqual(sends().map((sent) => sent.body.match(/실패했다: (\S+)/)?.[1]), ['merge-hold', 'test'])
     })
   })
 
@@ -719,7 +736,7 @@ describe('worker 에게 보내기', () => {
       github([pr(1, [attempt('CANCELLED', OLD), { ...check('lint', 'FAILURE') }])])
       once()
       assert.equal(sends().length, 1)
-      assert.match(sends()[0][3], /lint/)
+      assert.match(sends()[0].body, /lint/)
     })
 
     test('이전 실행이 취소이고 최신 실행이 진행 중이면 알림도 보내기도 없다', () => {
@@ -755,11 +772,11 @@ describe('머지 알림', () => {
     assert.deepEqual(sends(), [])
     merged(1)
     once()
-    assert.deepEqual(sends(), [[
-      '--dispatch', 'd1',
-      '--body', 'PR #1 이 MERGED 됐다(머지 커밋 c0ffee). gh pr view 로 확인한다. 지시서의 완료 기준에 머지 뒤에 할 일이 남았으면 그 일을 마친 뒤에, 없으면 바로 worker_done 을 보내고 끝낸다.',
-      '--run', 'r', '--no-reply',
-    ]])
+    assert.deepEqual(sends(), [{
+      dispatch: 'd1',
+      body: 'PR #1 이 MERGED 됐다(머지 커밋 c0ffee). gh pr view 로 확인한다. 지시서의 완료 기준에 머지 뒤에 할 일이 남았으면 그 일을 마친 뒤에, 없으면 바로 worker_done 을 보내고 끝낸다.',
+      run: 'r',
+    }])
     const notified = JSON.parse(readFileSync(orchFile('state', 'merged-notified.json'), 'utf8')) as Json
     assert.match(String(notified['1']), /^MERGED d1 종료 코드 0 /)
     once()

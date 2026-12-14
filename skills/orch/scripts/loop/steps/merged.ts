@@ -10,17 +10,16 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isObject } from '../../core/json.ts'
 import { mergeNotice } from '../../core/merge-notice.ts'
-import { scriptPath } from '../../lib/commands.ts'
 import { SEND_MS } from '../../lib/conflicts.ts'
 import { finishStarted } from '../../lib/finish-marks.ts'
 import { github, jsonResult } from '../../lib/github/port.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
-import { runAsync, scriptCommand } from '../../lib/proc.ts'
 import { LIVE_DISPATCH, worktreePaths } from '../../lib/workers.ts'
 import type { Context, StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { ciEntries, iso, log, oneLine, ownerOf, relay } from './shared.ts'
 import type { CiEntry, Lookup, OwnPr } from './shared.ts'
+import { sendToWorker } from '../../worker/send-to-worker.ts'
 
 // 머리 주석의 「머지 알림」. 오류가 있으면 이유를 `; ` 로 이어 내고, 없으면 null 이다
 async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, CiEntry>, lookup: Lookup): Promise<string | null> {
@@ -68,8 +67,7 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
     const dispatch = String(found.row.dispatchId)
     const commit = isObject(data.mergeCommit) ? String(data.mergeCommit.oid ?? '') : ''
     const body = mergeNotice(n, commit)
-    const send = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')
-    const sent = await runAsync(scriptCommand(send, ['--dispatch', dispatch, '--body', body, '--run', found.run, '--no-reply']), { cwd: ctx.repo, timeoutMs: SEND_MS })
+    const sent = await sendToWorker(['--dispatch', dispatch, '--body', body, '--run', found.run, '--no-reply'], { cwd: ctx.repo, timeoutMs: SEND_MS })
     relay(sent)
     log(`MERGED-NOTIFY #${n} ${dispatch} 종료 코드 ${sent.code}`)
     // 보내지 못해도 적는다. 닫힌 PR 은 다음 틱의 ci 에 없어 다시 볼 수 없고, 같은 PR 을 틱마다 다시 보내지 않게 한다

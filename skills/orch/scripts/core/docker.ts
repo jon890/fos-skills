@@ -2,11 +2,10 @@
 
 import { DEFAULT_KEEP } from './config-keys.ts'
 import type { ContainerRule, ImageRule } from './config-keys.ts'
-import { DOCKER_KEYS } from './config.ts'
 import type { Config } from './config.ts'
 import { readKeys } from './config-zone.ts'
 
-export { DEFAULT_KEEP, DOCKER_KEYS }
+export { DEFAULT_KEEP }
 export type { ContainerRule, ImageRule }
 export type DockerRules = { containers: ContainerRule[]; images: ImageRule[] }
 

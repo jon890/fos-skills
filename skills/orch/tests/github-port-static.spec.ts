@@ -1,6 +1,6 @@
 // GitHub 포트로 옮긴 영역(PR1: 머지 전 검사의 읽기, PR2: 머지 큐의 동작과 작업 보고, 스펙 리뷰, 훅)의 파일이 gh 를 직접 부르지 않는지 본다(스펙 REQ1).
 // 영역 파일은 lib/gh.ts 의 gh, ghJson, ghBin 을 import 하지 않고 gh 실행 파일 이름도 쓰지 않는다.
-// 메모리 모델(lib/github/memory.ts)은 테스트만 쓴다. 운영 코드가 import 하지 않는다.
+// 메모리 모델은 테스트 fixture 에 있으며, 운영 코드가 import 하지 않는다.
 
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
@@ -76,9 +76,9 @@ describe('GitHub 포트 영역의 정적 검사', () => {
     ])
   })
 
-  test('메모리 모델은 scripts 의 다른 파일이 import 하지 않는다', () => {
-    const memory = join(SCRIPTS, 'lib/github/memory.ts')
-    const importers = tsFiles(SCRIPTS).filter((file) => [...readFileSync(file, 'utf8').matchAll(/(?:import|export)[^'"]*from\s*['"](\.[^'"]+)['"]/g)]
+  test('운영 스크립트와 훅은 테스트의 메모리 모델을 import 하지 않는다', () => {
+    const memory = fileURLToPath(new URL('./fixtures/github-memory-model.ts', import.meta.url))
+    const importers = [...tsFiles(SCRIPTS), ...tsFiles(join(SCRIPTS, '../hooks'))].filter((file) => [...readFileSync(file, 'utf8').matchAll(/(?:import|export)[^'"]*from\s*['"](\.[^'"]+)['"]/g)]
       .some((match) => resolve(dirname(file), match[1]) === memory))
     assert.deepEqual(importers.map((file) => relative(SCRIPTS, file)), [])
   })

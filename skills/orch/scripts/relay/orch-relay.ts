@@ -114,7 +114,7 @@ export async function main(argv: string[]): Promise<number> {
       if (!values.fallback && !body?.trim()) throw new Usage('질문 본문(--question 이나 --question-file)이 없다')
       const result = await locked(lockFile(repo), () => askRelay(env, { item: target, body, kind, dispatch: values.dispatch, message: values.message, revise: values.revise, fallback: values.fallback }))
       const code = print(result)
-      if (result.notify && values.run) for (const line of noticeWorker(result.notify.dispatch, result.notify.id, values.run)) console.log(line)
+      if (result.notify && values.run) for (const line of await noticeWorker(result.notify.dispatch, result.notify.id, values.run)) console.log(line)
       return code
     }
     if (verb === 'close') {

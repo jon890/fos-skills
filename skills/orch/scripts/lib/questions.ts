@@ -10,7 +10,7 @@
 //
 // 조회 범위: Orca 는 check 의 기록과 --peek 을 100건까지 낸다. 그 한도에 닿으면 stderr 에 조회 범위를 알린다.
 // 그 Run 에서는 조회마다 나오는 안내라 stdout 으로 내지 않는다(watch-questions 가 Monitor 를 깨우지 않게).
-// Orca 가 worker 대신 보낸 턴만 끝낸 멈춤 보고(lib/stop-reports.ts 의 quiet)는 escalation 이어도 질문으로 세지 않는다.
+// Orca 가 worker 대신 보낸 턴만 끝낸 멈춤 보고(core/stop-reports.ts 의 quiet)는 escalation 이어도 질문으로 세지 않는다.
 // 한도에 걸린 dispatch: orch 가 한도로 기록한 dispatch(lib/worker-limited.ts 의 limitedDispatches)의 Orca 멈춤 보고도 질문으로 세지 않는다.
 //     기록은 limit-clear 나 24시간 만료로 풀린다. 그 dispatch 의 사용 한도 경보가 알린 resetsAt 가운데 가장 늦은 시각이 지나도 다시 센다.
 //     경보에 답하면 답이 worker 를 깨우고, 한도에 다시 걸린 worker 가 새 경보를 내 같은 답이 되풀이됐다(2026-12-01, 한 dispatch 에서 23건).
@@ -169,7 +169,7 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
       limited.set(skipped.id, skipped)
       continue
     }
-    // 턴만 끝낸 멈춤 보고(lib/stop-reports.ts 의 quiet)는 답할 질문이 아니다. 답이 없어 600초마다 재알림되던 소음이었다
+    // 턴만 끝낸 멈춤 보고(core/stop-reports.ts 의 quiet)는 답할 질문이 아니다. 답이 없어 600초마다 재알림되던 소음이었다
     if (m.id && !Object.hasOwn(dismissed, String(m.id)) && m.run_id === run && isQuestionCandidate(m) && recipientOf(m) === `run:${run}` &&
       !ended.has(String(dispatchOf(m))) && !sharedClosedReason(run, String(m.id), refreshClosed)) candidates.set(m.id, m)
   }

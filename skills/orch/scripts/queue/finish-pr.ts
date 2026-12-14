@@ -36,7 +36,7 @@
 //        cancelled 로 끝나도 뒤 커밋의 실행이 성공하면 성공이다. skipped 만 남으면 배포 브랜치의 원격 끝 커밋으로 판정한다.
 //        끝 커밋이 뒤 커밋이면 `배포 판정: 뒤 커밋 <sha> 에 포함됨, 그 배포를 기다린다` 를 남기고 기다리고,
 //        끝 커밋의 실행도 skipped 면 `배포 실패 <sha> (근거: 배포가 건너뛰어졌다)` 로 끝낸다.
-//        판정은 lib/deploy.ts 의 deployVerdict 가 소유한다
+//        판정은 core/deploy.ts 의 deployVerdict 가 소유한다
 //     6. 이 PR 이 업무의 마지막 PR 인지 판정하고 `마지막 PR 판정: <마지막|중간>(근거)` 한 줄을 낸다(아래 「마지막 PR 판정」).
 //        배포가 실패하거나 시간이 지나도 판정한다
 //     7. --specs-dir 를 줬고 마지막 PR 이면 `브랜치:` 줄이 그 브랜치인 spec-*.md 를 휴지통으로 옮긴다.
@@ -137,7 +137,7 @@
 //                           끝날 때 다시 돌기 표시(state/finish-rerun/<PR>, 도는 중에 `orch followup done` 이 남긴다)가 있으면 지우고 한 번 더 돈다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
-// CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, SEND_TO_WORKER 로 worker 에게 보내는 명령을, GH 와 GIT 로 실행 파일을, ORCA 로 orca 를 바꾼다.
+// CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, GH 와 GIT 로 실행 파일을, ORCA 로 orca 를 바꾼다.
 // ORCA_USAGE_DIR은 토큰을 읽을 사용량 폴더다. 없으면 macOS Orca 앱 데이터 폴더를 쓴다(lib/routing-log.ts).
 // 정리 스크립트와 보드 명령은 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand).
 //
@@ -171,13 +171,13 @@ import { intermediateOps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } 
 import { writeBoard, boardPath } from '../lib/board-file.ts'
 import type { BoardDetail, BoardStep } from '../lib/board.ts'
 import { conflictSpecFiles } from '../lib/conflicts.ts'
-import { deployVerdict, parseRuns } from '../lib/deploy.ts'
+import { deployVerdict, parseRuns } from '../core/deploy.ts'
 import { boardSettings, eventKinds, prStages, stagesOf } from '../lib/milestones.ts'
 import type { StageKind, Stages } from '../lib/milestones.ts'
 import { closeUnjudged, dispatchFinished, hasActiveWorker, judgeLastPr, numberPattern, specFiles } from '../lib/last-pr.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { eventTimeoutSec, fire, handlerFile } from '../lib/events.ts'
-import { FINISH_OPTIONS } from '../lib/finish-options.ts'
+import { FINISH_OPTIONS } from '../core/finish-options.ts'
 import { readKeys } from '../core/config-zone.ts'
 import type { Config } from '../core/config.ts'
 import { real, realPath } from '../lib/fs.ts'
@@ -205,6 +205,7 @@ import { objectOr } from '../core/json.ts'
 import { emit, oneLine, short } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
 import { orchWord, scriptPath } from '../lib/commands.ts'
+import { sendToWorker } from '../worker/send-to-worker.ts'
 
 const SCRIPT = fileURLToPath(import.meta.url)
 const CLEANUP_TRIES = 5
@@ -575,8 +576,7 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
   const beforeNotice = await waitForExit(Date.now() + grace)
   if (beforeNotice !== null) return exited(beforeNotice)
   const body = mergeNotice(args.pr, merge)
-  const send = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')
-  const done = await runAsync(scriptCommand(send, ['--dispatch', dispatch, '--body', body, '--run', runId, '--no-reply']), {
+  const done = await sendToWorker(['--dispatch', dispatch, '--body', body, '--run', runId, '--no-reply'], {
     cwd: worktree,
     timeoutMs: SEND_TIMEOUT_MS,
   })
@@ -648,7 +648,7 @@ function boardTaskRef(args: Args, repo: string, item: string | null): string | n
   } catch { return null }
 }
 
-// 머리 주석의 단계 5. note 는 lib/deploy.ts 의 판정 근거다. 바뀔 때마다 `배포 판정: <근거>` 한 줄을 남긴다
+// 머리 주석의 단계 5. note 는 core/deploy.ts 의 판정 근거다. 바뀔 때마다 `배포 판정: <근거>` 한 줄을 남긴다
 async function waitDeployed(args: Args, repo: string, merge: string): Promise<{ deploy: Deploy; sha: string; note: string }> {
   const deadline = Date.now() + args.deployTimeout * 60_000
   const branch = args.deployBranch as string

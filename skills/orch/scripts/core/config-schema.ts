@@ -6,8 +6,9 @@
 //
 // 기준: 「그 키를 읽는 모든 곳이 오류 없이 뜻대로 쓰는 값」. 키별 기준과 근거는 design.md 「키별 검사 기준」 이 소유한다.
 //   읽는 쪽이 조용히 무시하거나 뜻과 다르게 도는 값(0 이하의 대기 시간, Node 타이머 상한 초과)도 받지 않는다.
-//   읽는 쪽과 어긋나지 않는지는 skills/orch/tests/config-schema-readers.spec.ts 가 본다.
-//   옮긴 절(core/config-keys.ts 의 CONFIG_KEYS)은 fromKeys 로 키 정의 표의 값 꼴을 먼저 돌리고 엄격한 검사만 더한다.
+//   모든 절(core/config-keys.ts 의 CONFIG_KEYS)은 fromKeys 로 키 정의 표의 값 꼴을 먼저 돌리고 엄격한 검사만 더한다.
+//   읽는 쪽도 같은 꼴(core/config-zone.ts 의 readKeys)로 읽으므로 받는 값이 어긋나지 않는다.
+//   표 밖에서 따로 거절하는 읽는 쪽(머지 큐 옵션 판정)만 skills/orch/tests/config-schema-readers.spec.ts 가 표본으로 본다.
 //   그 절의 키, 설명, 기본값은 표가 갖는다(docs/features/config-zone/design.md 「검사표와의 관계」).
 //
 // 내보내는 것
@@ -32,7 +33,6 @@ import {
   isFeedbackReviewer,
   REMOVED_CONFIG_KEYS,
   REMOVED_SECTIONS,
-  REMOTE_KEYS,
   RETIRED_DRAFT_CI_EVENTS,
   SECTIONS,
 } from './config.ts'
@@ -352,7 +352,7 @@ const filled = (body: Record<string, unknown>, key: string) => typeof body[key] 
 export const PAIRS: Readonly<Partial<Record<Section, readonly Pair[]>>> = {
   remote: [
     {
-      keys: REMOTE_KEYS,
+      keys: Object.keys(REMOTE),
       check: (body) => (Object.keys(body).length > 0 && (!present(body, 'host') || !present(body, 'commands')) ? 'remote 절을 두면 host 와 commands 가 함께 있어야 한다' : null),
     },
   ],

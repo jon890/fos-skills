@@ -6,10 +6,9 @@
 //
 // Node 버전은 여기서 보지 않는다. 타입 제거를 지원하지 않는 낮은 node 는 이 파일을 읽지 못하고 ERR_UNKNOWN_FILE_EXTENSION 으로 죽는다.
 // 그래서 SKILL.md 가 부르는 `orch doctor` 의 실행기(플러그인 루트 bin/orch, CommonJS)가 먼저 버전을 보고 낮으면 NODE-TOO-OLD 를 낸다.
-// 옛 진입점 `orch-doctor.py` 는 ts_shim.py 로 같은 판정을 한다.
 //
 // 사용법:
-//     orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR] [--dry-run]
+//     orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR] [--dry-run | --apply]
 //
 //     --skill-dir       볼 스킬 디렉터리. 기본은 이 스크립트의 상위 디렉터리($SKILL_DIR)
 //     --remote          원본 저장소. 주지 않으면 설치 경로의 마켓플레이스 clone 의 origin 을 쓴다
@@ -195,6 +194,8 @@
 //
 // 출력 (한 줄에 하나):
 //     SSH-AGENT-MISSING/NO-KEY/UNAVAILABLE        실행된 셸의 일반 ssh 용 에이전트 경고. git 의 sshCommand 와 따로 보고 종료 코드는 바꾸지 않는다
+//     SSH-SOCKET-STALE <워크트리> <옛 경로>        orch 가 기록한 워크트리 소켓을 찾지 못했다. --apply 는 현재 SSH_AUTH_SOCK 이 소켓일 때 갱신한다
+//     SSH-SOCKET-UPDATED <워크트리> <새 경로>, SSH-SOCKET-UPDATE-FAIL <워크트리> <이유>   --apply 또는 loop start 의 갱신 결과
 //     OK-VERSION <sha>                           설치본이 원본과 같거나 그 스킬이 바뀌지 않았다
 //     STALE <설치 sha> <원본 sha>                설치본이 낡았다. 다음 줄에 갱신 명령이 온다
 //     SKIP-VERSION <이유>                        비교하지 않았다
@@ -254,7 +255,7 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { shellSshAgentLines } from '../lib/ssh-agent.ts'
+import { shellSshAgentLines, worktreeSshAgentLines } from '../lib/ssh-agent.ts'
 import { callerRun, mainDoctorLines } from '../lib/main-guard.ts'
 import { defaultBoardPath } from '../../../../modules/work-board/path.ts'
 import { legacyBoardRoot, resolveBoardSetting } from '../lib/board-file.ts'
@@ -319,7 +320,7 @@ import type { Proc } from '../lib/queue-process.ts'
 import { queueTree, readTurns, stuckLine, stuckTurn } from '../lib/queue-turn.ts'
 
 const USAGE =
-  '사용법: orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR] [--dry-run]'
+  '사용법: orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR] [--dry-run | --apply]'
 const SHA = /^[0-9a-f]{7,40}$/
 const REF = /(?:\$(?:(?<sibling>[A-Z][A-Z0-9_]*)_)?SKILL_DIR\/|\]\((?<up>(?:\.\.\/)*))scripts\/(?<name>[A-Za-z0-9_.-]+)/g
 // 진입점(bin/orch.ts)이 부르는 스크립트. `"$SKILL_DIR/bin/orch.ts" wait-important --run ...` 의 이름을 명령 표가 scripts/<묶음>/ 의 .ts 로 푼다
@@ -1292,10 +1293,12 @@ async function executeMain(argv: string[]): Promise<number> {
       run: { type: 'string' },
       'skip-questions': { type: 'boolean', default: false },
       'dry-run': { type: 'boolean', default: false },
+      apply: { type: 'boolean', default: false },
       repo: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
+    if (values.apply && values['dry-run']) throw new Error('--apply 와 --dry-run 은 함께 쓰지 않는다')
   } catch (e) {
     process.stderr.write(`${USAGE}\norch-doctor: ${(e as Error).message}\n`)
     return 2
@@ -1319,7 +1322,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const { lines: installLines } = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()
   const config = readConfigFile(repo)
-  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...machineConfigLines(), ...distributeLines(repo), ...unattendedLines(), ...peerDeviceLines(repo, runId), ...checkFeedback(repo, config.value), ...checkQueueStuck(repo), ...checkStudy(repo), ...nightLogLines(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
+  const repoLines = [...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []), ...checkRepo(repo, schema, config), ...shellSshAgentLines(), ...worktreeSshAgentLines(repo, values.apply), ...mainDoctorLines(repo), ...privateWordsLines(repo), ...machineConfigLines(), ...distributeLines(repo), ...unattendedLines(), ...peerDeviceLines(repo, runId), ...checkFeedback(repo, config.value), ...checkQueueStuck(repo), ...checkStudy(repo), ...nightLogLines(repo), ...checkCalls(repo), ...fragmentDoctorLines(fragmentDir)]
   const hookDir = join(pathOf('hooks', repo))
   if (existsSync(hookDir)) {
     for (const name of readdirSync(hookDir)) {

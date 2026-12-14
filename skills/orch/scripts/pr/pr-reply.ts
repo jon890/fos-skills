@@ -1,0 +1,91 @@
+// 사용법: orch pr reply --pr <N> <회신 map> [--resolve --fix-commit <SHA>] [--dry-run] [--repo <owner>/<repo>]
+//
+// worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결하는 명령이다. 안에서 review-fix 의 `review_threads.ts reply-batch` 를 부른다.
+// map 꼴, 회신을 리뷰 하나로 묶는 흐름, 실패 처리는 그 스크립트(skills/review-fix/scripts/review_threads.ts)가 소유한다.
+//
+// 따로 둔 까닭: worker 가 `gh api` 로 답글과 resolveReviewThread 를 부르면 auto mode 분류기가 거부해 코디네이터가 대신 달았다(PR #1118).
+// 워크트리 권한 설정(worker/worktree-deny.ts)이 이 명령만 허용해, 허락 범위를 자기 PR 의 회신과 해결로 좁힌다.
+// 그래서 사용자 확인이 필요한 reply-batch 옵션(--with-pending, --allow-refs)은 받지 않는다.
+// 그 확인이 필요하면 reply-batch 가 종료 코드 3 으로 아무것도 달지 않고 멈추고, worker 는 코디네이터에게 묻는다.
+//
+// 종료 코드: reply-batch 의 종료 코드를 그대로 낸다(0 성공, 1 GitHub 호출 실패, 2 사용법 오류, 3 확인이 필요해 멈췄다).
+// 이 명령의 인자가 틀리면 2, review-fix 스크립트를 찾지 못하면 3 이다.
+
+import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { oneLine } from '../lib/output.ts'
+
+export const USAGE = '사용법: orch pr reply --pr <N> <회신 map> [--resolve --fix-commit <SHA>] [--dry-run] [--repo <owner>/<repo>]'
+const SHA = /^[0-9a-fA-F]{40}$/
+// 플러그인 번들에서 orch 와 review-fix 는 같은 skills 폴더 아래에 있다(lib/merge-readiness.ts 의 threadsScript 와 같은 자리)
+export const THREADS_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'review-fix', 'scripts', 'review_threads.ts')
+
+export class Usage extends Error {}
+
+// 이 명령의 인자를 reply-batch 인자로 바꾼다. 틀리면 Usage 를 던진다
+export function replyBatchArgs(argv: string[]): string[] {
+  if (argv.some((arg) => /^--(with-pending|allow-refs)(=|$)/.test(arg))) {
+    throw new Usage('--with-pending 과 --allow-refs 는 사용자 확인이 필요해 받지 않는다. 종료 코드 3 으로 멈춘 내용을 코디네이터에게 묻는다')
+  }
+  let parsed
+  try {
+    parsed = parseArgs({
+      args: argv,
+      options: {
+        pr: { type: 'string' }, map: { type: 'string' }, resolve: { type: 'boolean' }, 'fix-commit': { type: 'string' },
+        'dry-run': { type: 'boolean' }, repo: { type: 'string' },
+      },
+      allowPositionals: true,
+      strict: true,
+    })
+  } catch (error) {
+    throw new Usage(oneLine((error as Error).message))
+  }
+  const { values, positionals } = parsed
+  if (!values.pr || !/^\d+$/.test(values.pr)) throw new Usage('--pr 에 회신할 PR 번호를 준다')
+  const maps = [...(values.map === undefined ? [] : [values.map]), ...positionals]
+  if (maps.length !== 1) throw new Usage('회신 map 파일을 하나 준다(위치 인자나 --map)')
+  const fixCommit = values['fix-commit']
+  if (values.resolve && fixCommit === undefined) throw new Usage('--resolve 로 닫으려면 --fix-commit 에 push 한 수정 커밋의 40자리 SHA 를 준다')
+  if (fixCommit !== undefined && !values.resolve) throw new Usage('--fix-commit 은 --resolve 와 함께 준다')
+  if (fixCommit !== undefined && !SHA.test(fixCommit)) throw new Usage(`--fix-commit 은 40자리 커밋 SHA 다: ${fixCommit}`)
+  if (values.repo !== undefined && !/^[^/\s]+\/[^/\s]+$/.test(values.repo)) throw new Usage(`--repo 는 <owner>/<repo> 꼴이다: ${values.repo}`)
+  return [
+    'reply-batch', '--pr', values.pr,
+    ...(values.resolve && fixCommit ? ['--resolve', '--fix-commit', fixCommit] : []),
+    ...(values['dry-run'] ? ['--dry-run'] : []),
+    ...(values.repo ? ['--repo', values.repo] : []),
+    maps[0],
+  ]
+}
+
+export function main(argv: string[], script = THREADS_SCRIPT): number {
+  if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
+    console.log(USAGE)
+    return 0
+  }
+  let args: string[]
+  try {
+    args = replyBatchArgs(argv)
+  } catch (error) {
+    if (!(error instanceof Usage)) throw error
+    console.error(`orch pr reply: ${error.message}`)
+    console.error(USAGE)
+    return 2
+  }
+  if (!existsSync(script)) {
+    console.error(`orch pr reply: review-fix 스크립트가 없다: ${script}. fos-skills 플러그인에 review-fix 스킬이 함께 설치돼야 한다`)
+    return 3
+  }
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], { stdio: 'inherit' })
+  if (done.error) {
+    console.error(`orch pr reply: ${oneLine(done.error.message)}`)
+    return 1
+  }
+  return done.status ?? 1
+}
+
+if (import.meta.main) process.exitCode = main(process.argv.slice(2))

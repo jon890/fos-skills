@@ -27,7 +27,6 @@
 //   RELAY-CLOSED <번호> <설명>, RELAY-LATE <번호>, RELAY-RESENT <번호> <무엇>, RELAY-UNREACHABLE <번호> <항목>, RELAY-UNACKED <번호> <무엇>,
 //   HANDOFF-PULL <항목> <인계> <환경>, HANDOFF-PULL-RECEIVED <항목> <인계>, HANDOFF-PULL-RESENT <항목> <인계>, HANDOFF-PULL-UNANSWERED <항목> <인계>
 
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
@@ -47,11 +46,11 @@ import { unattended } from './machine-config.ts'
 import { orcaJson } from './orca.ts'
 import { pathOf } from './paths.ts'
 import { findingsText, readListedWords, readPrivateWords, textFindings } from './private-words.ts'
-import { run, scriptCommand } from './proc.ts'
-import { scriptPath } from './commands.ts'
+import { run } from './proc.ts'
 import { locked } from './flock.ts'
 import { dismissQuestion } from './questions.ts'
 import { readRelay, readRelays, writeRelay, type RelayRecord } from './relay-records.ts'
+import { sendToWorker } from '../worker/send-to-worker.ts'
 
 export type Lines = string[]
 export type Result = { code: number; lines: Lines }
@@ -173,7 +172,7 @@ function cardAdd(repo: string, rec: RelayRecord, environment: string, runId: str
   const added = updateApprovals(repo, (file, now) => {
     const result = applyAdd(file, {
       id: cardId(rec.id), title: `[원격 ${environment}] ${rec.title ?? rec.issue} 질문`, kind: 'spec', run: runId, terminal: null, preview: { path: preview, sha256 },
-      item: null, step: null, then, real: null, command: null, links: [], keepOpen: !replace, replaceKind: true,
+      item: null, step: null, then, real: null, command: null, links: [], keepOpen: !replace, replaceKind: true, replace,
     }, now)
     return { file: result.file, result }
   }, { recoverBroken: true })
@@ -664,12 +663,10 @@ export function renotice(env: Env, runId: string, told: Set<string> = new Set())
 
 // ---- worker 에게 전하기(잠금 밖) ----
 
-// `orch worker send`(worker/send-to-worker.ts)를 짧은 출력으로 부른다. SEND_TO_WORKER 환경 변수가 경로를 바꾼다(테스트)
-export function workerSend(args: string[]): { code: number; out: string } {
-  const script = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')
-  const argv = scriptCommand(script, args)
-  const done = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', env: { ...process.env, ORCH_OUTPUT: 'short' }, timeout: 10 * 60_000 })
-  return { code: done.status ?? 1, out: `${done.stdout ?? ''}`.trim() }
+// `orch worker send`(worker/send-to-worker.ts)를 짧은 출력으로 부른다. 시간 초과는 예전 자식 실행처럼 1 이다
+export async function workerSend(args: string[]): Promise<{ code: number; out: string }> {
+  const done = await sendToWorker(args, { short: true, timeoutMs: 10 * 60_000 })
+  return { code: done.timedOut ? 1 : done.code, out: done.stdout.trim() }
 }
 
 // 짧은 출력이 REPLIED(깨운 것)나 SENT 일 때만 전한 것으로 본다. no-wake 나 ENDED 는 끝난 dispatch 라 코디네이터가 다시 띄운 worker 에게 전한다
@@ -681,7 +678,7 @@ export function delivered(out: string): boolean {
 // 맥의 답을 질문한 worker 에게 전한다. 잠금 밖에서 보내고, 전했으면 잠금 안에서 deliveredAt 을 적는다
 export async function deliverAnswer(env: Env, f: FollowUp, runId: string): Promise<Lines> {
   const body = `질문 ${f.id} 에 맥에서 사용자가 답했다.\n\n${f.answer}`
-  const sent = workerSend(['--dispatch', f.dispatch, '--body', body, '--reply-to', f.message, '--run', runId])
+  const sent = await workerSend(['--dispatch', f.dispatch, '--body', body, '--reply-to', f.message, '--run', runId])
   if (!delivered(sent.out)) return [`RELAY-ANSWER ${f.id} ${readRelay(env.repo, f.id)?.item ?? '-'} worker 에게 전하지 못했다(${oneLine(sent.out) || `종료 ${sent.code}`}). 코디네이터가 다시 띄운 worker 에게 전하고 \`orch relay show ${f.id} --delivered\` 를 부른다`]
   await locked(lockFile(env.repo), () => {
     const rec = readRelay(env.repo, f.id)
@@ -694,8 +691,8 @@ export async function deliverAnswer(env: Env, f: FollowUp, runId: string): Promi
 }
 
 // 질문한 worker 에게 맥에 전했다는 안내를 보낸다. 실패해도 질문은 이미 보냈으니 줄만 낸다
-export function noticeWorker(dispatch: string, id: string, runId: string): Lines {
-  const sent = workerSend(['--dispatch', dispatch, '--body', askNotice(id), '--no-reply', '--run', runId])
+export async function noticeWorker(dispatch: string, id: string, runId: string): Promise<Lines> {
+  const sent = await workerSend(['--dispatch', dispatch, '--body', askNotice(id), '--no-reply', '--run', runId])
   return sent.code === 0 ? [] : [`RELAY-WAIT ${id} worker 에게 안내를 보내지 못했다: ${oneLine(sent.out) || `종료 ${sent.code}`}`]
 }
 

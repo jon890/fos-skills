@@ -14,13 +14,15 @@ import { skipsPrReady } from '../scripts/lib/spec.ts'
 import { noPrInstruction } from '../scripts/core/completion.ts'
 import { prReadyCases } from './fixtures/pr-ready-cases.ts'
 import { loopFile, registerRun } from '../scripts/lib/loop.ts'
-import { MemoryGitHub } from '../scripts/lib/github/memory.ts'
-import type { MemoryFailure } from '../scripts/lib/github/memory.ts'
+import { launchHistory } from '../scripts/lib/launch-history.ts'
+import { sendOrca, type SendOrca } from './send-orca-fake.ts'
+import { MemoryGitHub } from './fixtures/github-memory-model.ts'
+import type { MemoryFailure } from './fixtures/github-memory-model.ts'
 import { withGitHub } from '../scripts/lib/github/port.ts'
 import type { PrFacts } from '../scripts/lib/github/types.ts'
 import { memoryOf } from './fixtures/github-memory-main.ts'
 // GitHub 는 메모리 모델(gh)이 답한다. 테스트는 githubHas 로 PR 사실을 꾸민다. ghBin 은 포트를 거치지 않은 gh 호출을 잡는 가짜 실행 파일이다
-let repo: string, bin: FakeBin, gh: MemoryGitHub, ghBin: FakeBin
+let repo: string, bin: FakeBin, send: SendOrca, gh: MemoryGitHub, ghBin: FakeBin
 // PR 번호마다 사실(headRefName, state, mergedAt 같은 pr view 의 칸). 목록 조회는 이 사실에서 state 와 head 로 고른다
 const githubHas = (prs: Record<string, PrFacts>) => { gh = new MemoryGitHub({ prs }) }
 // 모든 GitHub 호출이 이 글로 실패한다(옛 가짜 gh 가 모든 호출에 낸 실패)
@@ -36,7 +38,15 @@ const envelope = (messages: unknown[]) => JSON.stringify({ ok: true, result: { m
 const done = (id: string, dispatch = id, at = '2026-11-10T00:01:00Z') => ({ id, type: 'worker_done', run_id: 'R', task_id: 'task', dispatch_id: dispatch, from_handle: 'worker', created_at: at })
 beforeEach(t => {
   repo = tempDir('completion-watch-', t); process.env.ORCH_DIR = join(repo, '.orch'); process.env.GIT_CEILING_DIRECTORIES = repo
-  bin = fakeBin(repo, 'orca', []); process.env.ORCA = bin.path
+  bin = fakeBin(repo, 'orca', [])
+  // worker 에게 되돌리는 후속 지시는 진짜 send-to-worker 함수가 보낸다. 그 Orca 호출(dispatch 에 보내기, worker-show)은 덧씌우기가 받고
+  // 코디네이터 알림은 bin 이 받는다. d1 을 되돌리면 d2, d2 를 되돌리면 d3 가 새 dispatch 다
+  send = sendOrca(repo, bin.path)
+  dispatches()
+  process.env.ORCA = send.orca
+  process.env.ORCH_MACHINE_DIR = join(repo, 'machine')
+  // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
+  delete process.env.ORCA_TERMINAL_HANDLE
   ghBin = fakeBin(repo, 'gh', []); process.env.GH = ghBin.path; gh = new MemoryGitHub()
   mkdirSync(join(repo, '.orch', 'state', 'done-seen'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'state', 'done-seen', 'R.json'), JSON.stringify({ ids: ['old'], last: '2026-11-10T00:00:00Z', suspects: [], events: [] }))
@@ -212,23 +222,29 @@ for (const urlOnly of [false, true]) test(`준비 보고의 PR 제목 번호를 
 })
 
 // 머지 전 완료 보고: PR 이 열린 채 온 worker_done 은 알리기 전에 같은 워크트리의 worker 에게 되돌린다
-function bounceSetup(options: { sendCode?: number; open?: boolean; dispatch?: string; humanMerge?: boolean; requireReady?: boolean } = {}) {
+// 덧씌우기가 받는 dispatch. d1 의 상태와 보내기 실패를 정한다. 보내기가 거절되면 send-to-worker 가 launch-worker 로 다시 띄우므로 그 길은 실패하는 가짜로 막는다
+function dispatches(status = 'completed', sendFail = false): void {
+  const ended = (next: string) => ({ status: 'completed', run: 'R', worktree: repo, handle: 'worker', receipt: { delivery: 'follow_up', dispatchId: next, taskId: `task${next.slice(1)}` } })
+  send.set({ dispatches: { d1: { ...ended('d2'), status, sendFail }, d2: ended('d3'), d3: { status: 'dispatched', run: 'R', worktree: repo, handle: 'worker3' } } })
+  writeFileSync(join(repo, 'launch.ts'), 'process.exitCode = 1\n')
+  process.env.LAUNCH_WORKER = join(repo, 'launch.ts')
+}
+function bounceSetup(options: { open?: boolean; dispatch?: string; humanMerge?: boolean; requireReady?: boolean; sendFail?: boolean } = {}) {
   const dispatch = options.dispatch ?? 'd1'
   const spec = join(repo, 'spec-x.md')
   const permission = options.humanMerge ? ' 머지는 사람이 한다.' : ''
   const completion = options.requireReady ? '\n## 완료 기준\n- 준비됨 을 보낸다.\n' : ''
-  const text = `# 작업\n\n브랜치: \`feat/x\`\n허락: PR 생성까지 허락했다.${permission}\n${completion}`
+  const text = `# 작업\n\n브랜치: \`feat/x\`\n허락: PR 생성까지 허락했다.${permission}\nworker 선택: \`claude\` \`claude-sonnet-5-5\` effort \`high\`. 행: impl-planned. 이유: 이어 간다.\n${completion}`
   writeFileSync(spec, text)
   const launch = { dispatch, terminal: 'worker', worktree: repo, run: 'R', spec, branch: 'feat/x', task: 'task', ...(skipsPrReady(text) ? { completion: 'none' as const } : {}) }
   recordLaunch(repo, launch)
   recordHistory(repo, { ...launch, at: '2026-11-10T00:00:10Z', title: null, row: null, retry_of: null })
   githubHas(options.open === false ? {} : { 7: { state: 'OPEN', title: '제목', url: 'https://x/7', headRefName: 'feat/x' } })
-  const send = join(repo, 'send.ts')
-  writeFileSync(send, `import { appendFileSync } from 'node:fs'\nappendFileSync(${JSON.stringify(join(repo, 'send.log'))}, JSON.stringify(process.argv.slice(2)) + '\\n')\nconsole.log('FOLLOW-UP d1 d2 task2')\nprocess.exitCode = ${options.sendCode ?? 0}\n`)
-  process.env.SEND_TO_WORKER = send
-  return () => existsSync(join(repo, 'send.log')) ? readFileSync(join(repo, 'send.log'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as string[]) : []
+  if (options.sendFail) dispatches('completed', true)
+  return () => send.sent()
 }
 function bounceRules(dones: unknown[], statuses: unknown[] = [], status = 'completed') {
+  if (status !== 'completed') dispatches(status)
   bin.setRules([
     { args: ['check', 'worker_done'], stdout: envelope(dones) }, { args: ['check', 'status,question,merge_ready'], stdout: envelope(statuses) },
     { args: ['inbox'], stdout: envelope([]) },
@@ -263,10 +279,10 @@ test('PR 이 열린 채 온 근거 없는 완료는 worker 에게 되돌리고 D
   const sent = bounceSetup()
   bounceRules([done('d1')]); await watch()
   assert.deepEqual(kinds(), ['DONE-RETURNED'])
-  const [args] = sent()
-  assert.deepEqual(args.slice(0, 4), ['--dispatch', 'd1', '--spec', join(repo, 'spec-x.md')])
-  assert.match(args[args.indexOf('--note') + 1], /PR #7 이 아직 열려 있다.*머지될 때까지 이 worker 가 맡는다/)
-  assert.deepEqual(args.slice(-2), ['--run', 'R'])
+  const [message] = sent()
+  assert.deepEqual([message.to, message.run], ['dispatch:d1', 'R'])
+  assert.ok(message.body.includes(join(repo, 'spec-x.md')), message.body)
+  assert.match(message.body, /PR #7 이 아직 열려 있다.*머지될 때까지 이 worker 가 맡는다/)
   assert.deepEqual(state().returned, ['d1', 'pr:7']); assert.deepEqual(state().suspects, [])
   assert.match(notices()[0].argv.join(' '), /새 dispatch d2/)
 })
@@ -284,10 +300,11 @@ test('PR 을 열기 전에 온 근거 없는 완료는 같은 워크트리의 wo
   const sent = bounceSetup({ open: false })
   bounceRules([done('d1')]); await watch()
   assert.deepEqual(kinds(), ['DONE-RETURNED'])
-  const [args] = sent()
-  assert.deepEqual(args.slice(0, 4), ['--dispatch', 'd1', '--spec', join(repo, 'spec-x.md')])
-  assert.match(args[args.indexOf('--note') + 1], /worker_done 은 취소한다.*아직 PR 이 없어/)
-  assert.equal(args[args.indexOf('--origin') + 1], 'returned')
+  const [message] = sent()
+  assert.equal(message.to, 'dispatch:d1')
+  assert.ok(message.body.includes(join(repo, 'spec-x.md')), message.body)
+  assert.match(message.body, /worker_done 은 취소한다.*아직 PR 이 없어/)
+  assert.deepEqual(launchHistory(repo).filter((row) => row.retry_of === 'd1').map((row) => row.origin), ['returned'])
   assert.deepEqual(state().returned, ['d1', 'branch:feat/x']); assert.deepEqual(state().suspects, [])
   assert.match(notices()[0].argv.join(' '), /feat\/x 의 PR 을 열기 전에 완료 보고가 와.*새 dispatch d2/)
   assert.ok(!existsSync(join(repo, '.orch', 'state', 'continue-stops.json')), '멈춘 worker 이어 보내기 횟수는 세지 않는다')
@@ -332,7 +349,8 @@ test('PR 없이 되돌린 worker 가 PR 을 연 뒤 또 일찍 끝내면 그 PR 
   bounceRules([done('d1'), done('m2', 'd2', '2026-11-10T00:03:00Z')]); await watch()
   assert.deepEqual(kinds(), ['DONE-RETURNED', 'DONE-RETURNED'])
   assert.equal(sent().length, 2)
-  assert.match(sent()[1][sent()[1].indexOf('--note') + 1], /PR #7 이 아직 열려 있다/)
+  assert.equal(sent()[1].to, 'dispatch:d2')
+  assert.match(sent()[1].body, /PR #7 이 아직 열려 있다/)
 })
 test('띄운 뒤 같은 브랜치의 PR 이 머지됐으면 PR 없는 완료를 되돌리지도 알리지도 않는다', async () => {
   const sent = bounceSetup({ open: false })
@@ -353,7 +371,7 @@ test('PR 을 열지 않는 지시서는 보고 첫 줄이 완료가 아니어도
   assert.deepEqual(kinds(), ['DONE-SUSPECT']); assert.deepEqual(sent(), [])
 })
 test('PR 없이 되돌리기 전송이 실패하면 이유와 orch worker continue 명령을 DONE-SUSPECT 에 적는다', async () => {
-  bounceSetup({ open: false, sendCode: 1 })
+  bounceSetup({ open: false, sendFail: true })
   bounceRules([done('d1')]); await watch()
   assert.deepEqual(kinds(), ['DONE-SUSPECT'])
   assert.match(notices()[0].argv.join(' '), /이어 맡기지 못했다.*orch worker continue --dispatch d1/)
@@ -365,7 +383,7 @@ test('아직 살아 있는 dispatch 는 되돌리지 않는다', async () => {
   assert.deepEqual(kinds(), ['DONE-SUSPECT']); assert.deepEqual(sent(), [])
 })
 test('보내기가 실패하면 이유와 orch worker continue 명령을 DONE-SUSPECT 에 적는다', async () => {
-  bounceSetup({ sendCode: 1 })
+  bounceSetup({ sendFail: true })
   bounceRules([done('d1')]); await watch()
   assert.deepEqual(kinds(), ['DONE-SUSPECT'])
   assert.match(notices()[0].argv.join(' '), /이어 맡기지 못했다.*orch worker continue --dispatch d1/)

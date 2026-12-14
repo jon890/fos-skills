@@ -41,7 +41,6 @@
 
 import { prHold } from '../../core/auto-merge.ts'
 import { reviewCheckName } from '../../core/merge-readiness.ts'
-import { scriptPath } from '../../lib/commands.ts'
 import { SEND_MS } from '../../lib/conflicts.ts'
 import { fire } from '../../lib/events.ts'
 import { currentChecks, hasCancelled } from '../../core/checks.ts'
@@ -51,13 +50,13 @@ import { outside } from '../../lib/github/outside.ts'
 import type { CiCheck, Names } from '../../lib/gh.ts'
 import { readReviewQuotaDetail } from '../../lib/merge-readiness.ts'
 import { knownReviewOutage, recordReviewOutage } from '../../lib/review-outage.ts'
-import { runAsync, scriptCommand } from '../../lib/proc.ts'
 import { sendNotice } from '../../lib/run-notice.ts'
 import { LIVE_DISPATCH, worktreePaths } from '../../lib/workers.ts'
 import type { Context, StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { ciEntries, log, oneLine, ownerOf, primaryRun, relay } from './shared.ts'
 import type { CiEntry, Lookup, OwnPr } from './shared.ts'
+import { sendToWorker } from '../../worker/send-to-worker.ts'
 
 function prInput(pr: OwnPr): Record<string, unknown> {
   return { number: pr.number, title: pr.title, branch: pr.branch || null, head: pr.head || null, author: pr.author, draft: pr.draft, url: pr.url }
@@ -122,8 +121,7 @@ async function tellWorker(ctx: Context, pr: OwnPr, failed: CiCheck[], lookup: Lo
   const shown = failed.map((check) => (check.url ? `${check.name} ${check.url}` : check.name)).join(', ')
   const quotaNote = quota.names.length > 0 ? ` 리뷰 계정 한도로 실패한 체크(${quota.names.join(', ')})는 고치지 않는다(${resetText(quota.resets)}).` : ''
   const body = `PR #${pr.number} 의 체크가 실패했다: ${shown}. 실패를 고치고 검사를 다시 돌린 뒤 push 한다. 머지 전 검사가 통과하면 orch worker report --ready ${pr.number} 로 알린다.${quotaNote}`
-  const send = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')
-  const sent = await runAsync(scriptCommand(send, ['--dispatch', dispatch, '--body', body, '--run', found.run, '--no-reply']), { cwd: ctx.repo, timeoutMs: SEND_MS })
+  const sent = await sendToWorker(['--dispatch', dispatch, '--body', body, '--run', found.run, '--no-reply'], { cwd: ctx.repo, timeoutMs: SEND_MS })
   relay(sent)
   if (sent.code === 0) return { text: `보냈다 ${dispatch}`, run: found.run }
   if (sent.code === 4) return { text: '깨우지 못했다(종료 코드 4)', run: found.run }

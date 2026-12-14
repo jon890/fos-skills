@@ -16,6 +16,8 @@ const SHORT_RULES: Rule[] = [
   // 체크와 봇 리뷰를 기다리는 동안의 진행 줄(steps/checks.ts 의 WAIT_NOTE_SEC). 출력 없이 오래 멈춘 것처럼 보이지 않게 남긴다
   [/^\d\d:\d\d ((?:CHECK|REVIEW)-WAIT .*)/, (m) => m[1]],
   [/^\d\d:\d\d (BOT-REVIEW-REQUEST .*)/, (m) => m[1]],
+  // 봇 리뷰 요청을 건너뛴 까닭(steps/review.ts). worker 가 재리뷰를 기다릴지 정하는 데 쓴다
+  [/^\d\d:\d\d (REVIEW-REQUEST-SKIP .*)/, (m) => m[1]],
   [/^\d\d:\d\d (REVIEW-CAP-EXCEEDED .*)/, (m) => m[1]],
   [/^\d\d:\d\d (REVIEW-CAP-ACK .*)/, (m) => m[1]],
   [/^\d\d:\d\d (REVIEW-CAP .*)/, (m) => m[1]],

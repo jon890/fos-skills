@@ -3,7 +3,7 @@
 //     머리 주석이 소유하고, 이 단계는 읽기, 기록, 알리기만 한다. 코디네이터가 지금 상태를 직접 볼 때는 stalled-workers.ts 가 같은 판정을 낸다.
 //     pipeline.idle_min 이 0 이고 pipeline.idle_exited 가 false 면 돌지 않는다.
 //     화면: 멈춤 확인이 이번 틱에 읽은 화면 끝 줄의 hash 를 state/movement.json 의 screens[<dispatch>] 에 바뀐 시각과 함께 둔다. 화면을 다시 읽지 않는다.
-//     같은 화면의 백그라운드 작업 표시(lib/screen.ts 의 backgroundWork)도 background 로 둔다. 판정은 그 표시가 있으면 멈춤으로 보지 않는다(lib/movement.ts).
+//     같은 화면의 백그라운드 작업 표시(core/screen.ts 의 backgroundWork)도 background 로 둔다. 판정은 그 표시가 있으면 멈춤으로 보지 않는다(lib/movement.ts).
 //     기다리는 이유: 그 Run 의 질문을 읽지 못했거나, 그 dispatch(또는 터미널)가 보낸 미답변 질문이 있거나, 그 워크트리의 열린 Ready PR 이
 //     지금 HEAD 로 CI 를 통과했거나 루프 최신화 뒤 CI 를 기다리는 중이거나 --hold 로 대기를 지시했으면 멈춤으로 보지 않는다. exited 는 이유가 있어도 알린다.
 //     worker: idle 로 처음 멈춘 dispatch 에는 `orch worker send --no-reply` 로 「지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다」를 한 번 보낸다.
@@ -28,7 +28,7 @@ import { makeParent, orchDir, pathOf } from '../../lib/paths.ts'
 import { run as runCommand } from '../../lib/proc.ts'
 import { inFlight, readRefresh, refreshFile } from '../../lib/refresh.ts'
 import { sendNotice } from '../../lib/run-notice.ts'
-import { backgroundWork } from '../../lib/screen.ts'
+import { backgroundWork } from '../../core/screen.ts'
 import { liveSteps } from '../../lib/step-ready.ts'
 import { worktreePaths } from '../../lib/workers.ts'
 import type { Context, StepContext, StepResult, StepState } from './context.ts'

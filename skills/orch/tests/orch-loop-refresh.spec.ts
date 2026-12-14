@@ -20,10 +20,12 @@ import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { loopRepo } from './fixtures/orch-loop-repo.ts'
 import { queuedNotices } from './fixtures/queued-notices.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { withoutFollowUpTurn } from '../scripts/core/follow-up-turn.ts'
 
 const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url))
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. orca.json 의 workers 를 낸다. 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
+// worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. worker-show 는 같은 workers 행으로 답하고, dispatch 에 보낸 send 는 send.jsonl 에 적는다
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
 const st = JSON.parse(fs.readFileSync(process.env.FAKE_DIR + '/orca.json', 'utf8'))
@@ -31,7 +33,18 @@ const reply = (result) => process.stdout.write(JSON.stringify({ ok: true, result
 const argv = process.argv.slice(2)
 fs.appendFileSync(process.env.FAKE_DIR + '/orca-calls.jsonl', JSON.stringify(argv) + '\\n')
 const sub = process.argv[3]
+const opt = (name) => argv.includes(name) ? argv[argv.indexOf(name) + 1] : null
+if (sub === 'send' && (opt('--to') || '').startsWith('dispatch:')) {
+  fs.appendFileSync(process.env.FAKE_DIR + '/send.jsonl', JSON.stringify({ to: opt('--to'), body: opt('--body'), run: opt('--run') }) + '\\n')
+  reply({ message: { id: 'msg_sent' } }); process.exit(0)
+}
 if (sub === 'send') { reply({message:{id:'notice'}}); process.exit(0) }
+if (sub === 'worker-show') {
+  const row = (st.workers || []).find((w) => w.dispatchId === opt('--dispatch'))
+  if (!row) { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'dispatch_not_found', message: opt('--dispatch') } }) + '\\n'); process.exit(1) }
+  reply({ dispatch: { id: row.dispatchId, status: row.dispatchStatus }, worker: { worktreeId: row.resource.worktreeId, agentTerminalHandle: row.agentTerminalHandle } })
+  process.exit(0)
+}
 if (sub === 'worker-list') reply({ workers: st.workers || [], page: {} })
 else if (sub === 'check' || sub === 'inbox') reply({ messages: [] })
 else reply({})
@@ -41,11 +54,6 @@ const FAKE_PS = `#!/usr/bin/env node
 const fs = require('node:fs')
 const file = process.env.FAKE_DIR + '/ps-lines.txt'
 if (fs.existsSync(file)) process.stdout.write(fs.readFileSync(file, 'utf8'))
-`
-
-// send-to-worker 대역. 받은 인자를 send.jsonl 에 적고 0 으로 끝난다
-const FAKE_SEND = `import { appendFileSync } from 'node:fs'
-appendFileSync(process.env.FAKE_DIR + '/send.jsonl', JSON.stringify(process.argv.slice(2)) + '\\n')
 `
 
 const NOOP = 'process.exitCode = 0\n'
@@ -66,7 +74,6 @@ before(() => {
   ]) {
     linkBin(binDir, name, text.replace(/^#![^\n]*\n/, ''))
   }
-  writeFileSync(join(binDir, 'send.ts'), FAKE_SEND)
   writeFileSync(join(binDir, 'noop.ts'), NOOP)
 })
 after(() => rmSync(binDir, { recursive: true, force: true }))
@@ -115,7 +122,6 @@ beforeEach(() => {
     PS: join(binDir, 'ps'),
     CLEANUP_SWEEP: join(binDir, 'noop.ts'),
     BOARD_SYNC: join(binDir, 'noop.ts'),
-    SEND_TO_WORKER: join(binDir, 'send.ts'),
     FAKE_DIR: tmp,
     ORCH_MACHINE_DIR: join(tmp, 'machine'),
     GIT_CEILING_DIRECTORIES: tmp,
@@ -127,6 +133,8 @@ beforeEach(() => {
   }
   delete env.ORCH_DIR
   delete env.ORCH_LOOP_ALIVE_SEC
+  // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
+  delete env.ORCA_TERMINAL_HANDLE
   delete env.NODE_OPTIONS
   delete env.GH_HOST
   writeFileSync(join(tmp, 'orca.json'), '{}')
@@ -225,9 +233,10 @@ function updates(): [number, string][] {
     .map((call) => [Number(call.args[1]), String(call.args[2] ?? '')])
 }
 
-function sends(): string[][] {
+// worker 에게 보낸 것. 본문 끝에 send-to-worker 가 붙인 후속 턴 줄은 뗀다
+function sends(): { to: string; body: string; run: string }[] {
   const file = join(tmp, 'send.jsonl')
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as string[]) : []
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { to: string; body: string; run: string }).map((row) => ({ ...row, body: withoutFollowUpTurn(row.body) })) : []
 }
 
 function records(): Record<string, Json> {
@@ -371,12 +380,11 @@ describe('worker 판단', () => {
     assert.deepEqual(updates(), [])
     const calls = sends()
     assert.equal(calls.length, 1, JSON.stringify(calls))
-    assert.deepEqual(calls[0].slice(0, 3), ['--dispatch', 'd1', '--body'])
+    assert.deepEqual([calls[0].to, calls[0].run], ['dispatch:d1', 'r'])
     assert.equal(
-      calls[0][3],
+      calls[0].body,
       `PR #7 이 base main(${base.slice(0, 8)}) 에 뒤처졌다. 양쪽이 바꾼 worker 판단 파일: contracts/version.txt. origin/main 를 합쳐 검증하고 한 번 push 한다. 머지 전 검사가 통과하면 orch worker report --ready 7 로 알린다.`,
     )
-    assert.deepEqual(calls[0].slice(4), ['--no-reply', '--run', 'r'])
     assert.match(output, /^REFRESH-WORKER #7 d1 에 합치기를 보냈다: /m)
     assert.match(output, /^REFRESH-ORPHAN #8 워크트리 없음: 양쪽이 바꾼 worker 판단 파일: contracts\/version\.txt$/m)
     assert.equal(records()['7'].value, 'd1')

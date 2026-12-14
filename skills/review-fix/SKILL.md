@@ -6,7 +6,7 @@ description: |
   "봇 코멘트 반영", "리뷰 코멘트 확인해서 수정", "리뷰 처리해줘" 같은 요청이면 이 스킬을 쓴다.
   남의 PR 에 리뷰를 새로 쓰고 등록하는 일은 이 스킬의 범위가 아니다. 방향이 반대다.
 metadata:
-  version: "0.8.2"
+  version: "0.8.3"
 ---
 
 # review-fix
@@ -303,6 +303,8 @@ MAP=""     # JSON 객체 {"THREAD_ID": "본문"} 파일, 또는 줄마다 `THREA
 node "$SKILL_DIR/scripts/review_threads.ts" reply-batch --repo "$OWNER/$REPO" --pr "$PR" --dry-run "$MAP"
 node "$SKILL_DIR/scripts/review_threads.ts" reply-batch --repo "$OWNER/$REPO" --pr "$PR" "$MAP"
 ```
+
+권한 설정이 `gh api` 호출을 막고 이 `reply-batch` 를 감싼 명령만 허용하는 작업 환경이면, 지시서가 가리키는 그 명령으로 같은 일을 한다. 그 명령이 `--with-pending`, `--allow-refs` 를 받지 않으면 종료 코드 3 일 때 작업을 맡긴 쪽에 묻는다.
 
 `reply-batch` 는 GitHub 를 부르기 전에 본문마다 `check_reply_body.ts` 와 같은 검사를 돈다. JSON map 도 값마다 검사하므로 `check_reply_body.ts` 를 따로 돌리지 않는다.
 `--dry-run` 은 읽기만 하고 할 일을 낸다. 달 답글과 건너뛸 스레드, 새로 만들지 이어 쓸지를 보고 넘어간다.

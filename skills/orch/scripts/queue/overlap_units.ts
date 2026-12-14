@@ -1,7 +1,7 @@
 // PR 을 머지하기 전에 base 최신화가 필요한지 「단위」 겹침으로 판정한다.
 //
 // 머지 큐(`merge_queue.ts --up-to-date-when overlap`)가 PR 차례마다 부른다. 판정은 큐를 걸 때가 아니라
-// 그 PR 차례에 한다. 앞 PR 이 머지되면 base 가 바뀌기 때문이다. 판정 함수는 lib/overlap.ts 에 있다.
+// 그 PR 차례에 한다. 앞 PR 이 머지되면 base 가 바뀌기 때문이다. 판정 함수는 core/overlap.ts 에 있다.
 //
 // 사용법:
 //     overlap_units.ts --base REF --head REF [--shared-paths 정규식] [--shared-group 이름=정규식 ...] [--unit-prefix 접두]
@@ -30,8 +30,8 @@
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { git } from '../lib/git.ts'
-import { groupMap, judge, parseSharedGroup, splitGlobs, verdictText } from '../lib/overlap.ts'
-import type { SharedGroup } from '../lib/overlap.ts'
+import { groupMap, judge, parseSharedGroup, splitGlobs, verdictText } from '../core/overlap.ts'
+import type { SharedGroup } from '../core/overlap.ts'
 import { pyRegExp } from '../lib/py.ts'
 import { short } from '../lib/output.ts'
 

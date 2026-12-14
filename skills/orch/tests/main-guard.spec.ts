@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { inheritOverride, overrideHash } from '../scripts/lib/main-guard-context.ts'
+import { inheritOverride, overrideHash, withInProcessChild } from '../scripts/lib/main-guard-context.ts'
 import { callerRun, guardWrite, mainDoctorLines } from '../scripts/lib/main-guard.ts'
 import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from '../scripts/lib/launched.ts'
 import { recordHistory } from '../scripts/lib/launch-history.ts'
@@ -438,6 +438,26 @@ test('자식 우회는 비밀값과 같은 저장소·이유·명령 체인이 �
     process.env.ORCH_MAIN_GUARD_RECEIPT = JSON.stringify(forged)
     assert.equal(inheritOverride(repo, 'cleanup sweep', undefined), null)
   }
+})
+
+test('자식 프로세스 대신 함수로 부르는 경계 안에서는 같은 프로세스가 남긴 영수증도 승계한다', () => {
+  const dir = join(pathOf('state', repo), 'launched-workers', 'not-main')
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, 'receipt-inproc.json')
+  const token = 'c'.repeat(64)
+  writeFileSync(file, JSON.stringify({ repo, main_run: 'main', caller_run: 'other', reason: '이어 보내기', notified: true,
+    receipt_hash: overrideHash(token), at: new Date().toISOString() }))
+  const marker = (command: string, value = token) => JSON.stringify({ file, token: value, command, pid: process.pid })
+  // worker continue 가 같은 프로세스에서 sendToWorker 를 부르면 worker send 가 그 우회를 다시 기록하고 알리지 않는다
+  process.env.ORCH_MAIN_GUARD_RECEIPT = marker('worker continue')
+  assert.equal(inheritOverride(repo, 'worker send', undefined), null)
+  process.env.ORCH_MAIN_GUARD_RECEIPT = marker('worker continue')
+  assert.deepEqual(withInProcessChild(() => inheritOverride(repo, 'worker send', undefined)), { main: 'main', reason: '이어 보내기' })
+  // 경계 안이어도 토큰과 명령 전이는 그대로 확인한다
+  process.env.ORCH_MAIN_GUARD_RECEIPT = marker('worker continue', 'd'.repeat(64))
+  assert.equal(withInProcessChild(() => inheritOverride(repo, 'worker send', undefined)), null)
+  process.env.ORCH_MAIN_GUARD_RECEIPT = marker('queue run')
+  assert.equal(withInProcessChild(() => inheritOverride(repo, 'worker send', undefined)), null)
 })
 
 test('이미 허용된 호출의 이유는 우회 기록과 알림을 만들지 않는다', () => {

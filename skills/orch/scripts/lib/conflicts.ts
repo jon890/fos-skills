@@ -23,7 +23,7 @@
 //                     notify-conflicts.ts 머리 주석의 표가 원본이다. 그 명령의 줄은 out 으로, 이유 줄은 stderr 로 같은 문구로 낸다.
 //                     결과가 record 면 기록하고, skip 이면 기록하지 않고(다음 실행이 다시 본다), usage 면 부르는 쪽이 충돌 처리를 멈춘다
 //   concludeConflict  기록한 뒤 pr-conflict 를 낸다. 이벤트를 내지 못한 오류는 stderr 에 한 줄 남기고 넘어간다
-//   SEND_TO_WORKER 환경 변수가 send-to-worker 의 경로를 바꾼다. 기본은 이 폴더의 부모 폴더의 send-to-worker.ts 다.
+//   sentVerdict       send-to-worker 의 종료 코드와 출력을 결과 하나로 분류한다. worker 에게는 send-to-worker 함수(sendToWorker)로 보낸다
 //
 // 후속 지시서 이름: <지시서 폴더>/spec-conflict-<PR>.md(conflictSpecPath). PR 마다 하나이고 다시 알릴 때 덮어쓴다(ADR-042).
 //   앞 base 의 지시서는 다음 base 에서 쓸모가 없다. `중간 과정: PR #<PR>` 줄을 담아 launch-worker 가 보드에 새 항목을 만들지 않는다.
@@ -44,12 +44,11 @@ import { contractSettings, mergeContracts, onlyContracts } from './contract-merg
 import { conflicts, git } from './git.ts'
 import { github, jsonResult } from './github/port.ts'
 import { makeParent, pathOf } from './paths.ts'
-import { runAsync, scriptCommand } from './proc.ts'
 import { LIVE_DISPATCH } from './workers.ts'
-import { scriptPath } from './commands.ts'
 import { readLaunch, type Launch } from './launched.ts'
 import { selectionsOf } from './spec.ts'
 import { allows, readSpecFrontmatter, specDiagnostics, writeSpecFrontmatter, type SpecFrontmatter } from './spec-frontmatter.ts'
+import { sendToWorker } from '../worker/send-to-worker.ts'
 
 export type OpenPr = {
   number: number
@@ -335,30 +334,40 @@ export async function resolveConflict(args: {
     sendArgs.push('--spec', worker.spec)
   }
   if (run) sendArgs.push('--run', run)
-  const send = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')
-  const sent = await runAsync(scriptCommand(send, sendArgs), { timeoutMs: SEND_MS })
+  const sent = await sendToWorker(sendArgs, { timeoutMs: SEND_MS })
   const shown = (sent.stdout + sent.stderr).trim()
   if (shown) out(`  ${shown.replaceAll('\n', '\n  ')}`)
-  if (sent.code === 2) {
+  const verdict = sentVerdict(sent, live)
+  if (verdict.kind === 'usage') {
     err('notify-conflicts: send-to-worker 가 사용법 오류(종료 코드 2)로 끝나 멈춘다')
     return { kind: 'usage' }
   }
-  if (sent.code === 3) return orphaned(out, number, `${dispatch} 에 보낼 수 없다(send-to-worker 종료 코드 3). 새 worker 는 띄우지 않는다`, worker, false)
-  const stalled = sent.code === 1 ? STALLED_START.exec(sent.stdout)?.[0] : null
-  if (stalled) {
-    const reason = `${stalled.replace(/^STALLED-START /, '')} 사용자 판단 필요`
+  if (verdict.kind === 'orphan') return orphaned(out, number, `${dispatch} 에 보낼 수 없다(send-to-worker 종료 코드 3). 새 worker 는 띄우지 않는다`, worker, false)
+  if (verdict.kind === 'stalled') {
+    const reason = `${verdict.line.replace(/^STALLED-START /, '')} 사용자 판단 필요`
     out(`CONFLICT-STALLED ${number} ${reason}`)
     return { kind: 'record', value: dispatch, action: 'stalled', worker, reason }
   }
-  const delivered = sent.code === 0 || sent.code === 4 || (sent.code === 1 && (live || RELAUNCHED.test(sent.stdout)))
-  if (!delivered) {
+  if (verdict.kind === 'failed') {
     out(`  ${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})`)
     err(`notify-conflicts: #${number} 를 ${dispatch} 에 보내지 못해 기록하지 않는다. 다음 실행이 다시 본다`)
     return { kind: 'skip' }
   }
-  const note = sent.code === 0 ? '' : live || sent.code === 4 ? `(깨우지 못했다, 종료 코드 ${sent.code})` : '(다시 띄운 뒤 종료 코드 1 로 끝났다)'
-  out(`  ${dispatch} 에 알렸다${note}`)
+  out(`  ${dispatch} 에 알렸다${verdict.note}`)
   return { kind: 'record', value: dispatch, action: live ? 'notified' : 'resumed', worker, reason: null }
+}
+
+export type SentVerdict = { kind: 'usage' } | { kind: 'orphan' } | { kind: 'stalled'; line: string } | { kind: 'failed' } | { kind: 'delivered'; note: string }
+
+// send-to-worker 의 종료 코드와 stdout 을 notify-conflicts.ts 머리 주석의 표대로 나눈다. live 는 살아 있는 dispatch 에 보낸 것이다
+export function sentVerdict(sent: { code: number; stdout: string }, live: boolean): SentVerdict {
+  if (sent.code === 2) return { kind: 'usage' }
+  if (sent.code === 3) return { kind: 'orphan' }
+  const stalled = sent.code === 1 ? STALLED_START.exec(sent.stdout)?.[0] : null
+  if (stalled) return { kind: 'stalled', line: stalled }
+  const delivered = sent.code === 0 || sent.code === 4 || (sent.code === 1 && (live || RELAUNCHED.test(sent.stdout)))
+  if (!delivered) return { kind: 'failed' }
+  return { kind: 'delivered', note: sent.code === 0 ? '' : live || sent.code === 4 ? `(깨우지 못했다, 종료 코드 ${sent.code})` : '(다시 띄운 뒤 종료 코드 1 로 끝났다)' }
 }
 
 // resolveConflict 의 record 를 기록하고 pr-conflict 를 낸다(머리 주석의 「PR 하나의 처리」).

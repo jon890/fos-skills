@@ -10,14 +10,14 @@
 // 검사기가 없거나 돌지 못하면(종료 코드 2) 알리기만 하고 막지 않는다. 도구 고장으로 모든 커밋이 막히지 않게 한다.
 //
 // 종료 코드: 0 커밋한다, 1 금지어가 있어 막는다
-// 설치: node scripts/install-hooks.ts
+// 설치: node githooks/install.ts
 
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { normalizeNewlines, pySplitLines, pyStrip } from '../modules/kit/py.ts'
-import { isFile } from '../scripts/skill_paths.ts'
+import { isFile } from '../scripts/lib/skill_paths.ts'
 
 const SCISSORS = '------------------------ >8 ------------------------'
 

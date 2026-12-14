@@ -122,6 +122,7 @@ import { loadConfig } from '../lib/config.ts'
 import type { Context, TickResult } from './steps/context.ts'
 import { dropStaleErrors } from './steps/errors.ts'
 import { ciEntries, iso, lines, log, oneLine, setLogFile, stallEntries } from './steps/shared.ts'
+import { worktreeSshAgentLines } from '../lib/ssh-agent.ts'
 
 function startWaitMs(): number { return envMs('ORCH_LOOP_START_WAIT_SEC', 30) }
 
@@ -640,6 +641,7 @@ function unboundTarget(ctx: Context): string | null {
 
 // 명의와 메인 판정을 지난 뒤의 지금 흐름. 도는 루프가 있으면 합류하고, 없으면 띄운다
 async function launch(ctx: Context, entrypoint: string, renew = true, rejoin = false, keep: string[] = []): Promise<number> {
+  for (const line of worktreeSshAgentLines(ctx.repo, true)) log(line)
   const found = running(ctx.repo)
   if (found) return joinLoop(ctx, found, false, rejoin)
   // registered_at 을 새로 쓴다. 새로 뜬 루프는 앞 루프의 alive_at 뒤에 쓴 등록을 살아 있는 세션의 것으로 보고 남긴다(머리 주석의 「Run」)

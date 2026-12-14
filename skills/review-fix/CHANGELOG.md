@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.8.3 (2026-12-14)
+
+- 권한 설정이 `reply-batch` 를 감싼 명령만 허용하는 작업 환경이면 그 명령으로 회신한다고 회신 절에 적는다.
+
 ## 0.8.2 (2026-12-14)
 
 - 스펙과 설계를 고친 커밋 전의 `check_feature.ts` 검사에 `--base` 를 더한다. 기준 브랜치에 이미 있던 행의 형식 위반은 경고로 낮춘다.

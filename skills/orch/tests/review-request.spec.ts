@@ -304,3 +304,27 @@ test('리뷰한 커밋이 지금 PR 커밋 목록에 없으면 다시 요청한�
   tick(180_000, next)
   assert.equal(posts().length, 1)
 })
+
+test('요청하지 않거나 이미 요청했으면 까닭을 결과에 담는다: 봇 리뷰 중, 영수증 있음, P2 만 고친 push, 이미 요청함', (t) => {
+  const { snapshot, bots, repo, github } = setup(t)
+  const request = (head = HEAD) => github.run(() => requestBotReview(repo, { ...PR, head }, head, bots, 'loop'))
+  const running = {
+    author: BOT, createdAt: '2026-01-01T00:02:00Z',
+    body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: HEAD, status: 'in_progress' } })} -->`,
+  }
+  snapshot(HEAD, [running])
+  assert.deepEqual(request(), { kind: 'skip', reason: '봇이 지금 HEAD 를 리뷰하고 있다' })
+  snapshot(HEAD, [receipt(HEAD)])
+  assert.deepEqual(request(), { kind: 'skip', reason: '지금 HEAD aaaaaaaa 의 봇 영수증이 이미 있다' })
+  snapshot(NEXT, [receipt(HEAD)], threads(thread(2, false)))
+  assert.deepEqual(request(NEXT), { kind: 'skip', reason: '앞 영수증 뒤로 다시 확인할 P1 지적이 없다(P2 이하만 고쳤거나 첫 리뷰 한 번으로 끝내는 PR)' })
+  snapshot(HEAD, [requestMarker])
+  assert.deepEqual(request(), { kind: 'already', reason: '지금 HEAD aaaaaaaa 에 이미 요청했다' })
+})
+
+test('요청 댓글을 설정한 봇이 없으면 그 까닭으로 건너뛰고 댓글을 달지 않는다', (t) => {
+  const { github, repo } = setup(t)
+  const result = github.run(() => requestBotReview(repo, PR, HEAD, [{ ...autoMergeConfig({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }).review!.trustedBots![0] }], 'loop'))
+  assert.deepEqual(result, { kind: 'skip', reason: '요청 댓글(request_comment)을 설정한 믿는 봇이 없다' })
+  assert.equal(github.posts().length, 0)
+})
