@@ -11,36 +11,36 @@ function shareWorkers(): void {
   fx.env.ORCH_SWEEP_CACHE = dir
 }
 
-test('Run 을 지정한 정리는 다른 Run 의 워크트리와 목록을 조회하지 않는다', () => {
+test('Run 을 지정한 정리는 다른 Run 의 워크트리와 목록을 조회하지 않는다', async () => {
   const foreign = worktree('foreign')
   squashMerge('foreign', foreign)
   fx.runs = { own: [], foreign: [{ dispatchId: 'foreign', dispatchStatus: 'running', resource: { worktreeId: `repo::${foreign}` } }] }
   fx.scope = 'flag'
-  const out = runSweep(['--run', 'own', '--apply'])
+  const out = await runSweep(['--run', 'own', '--apply'])
   exists(foreign, out)
   assert.match(out, /이 Run 의 워크트리가 아니다/)
   assert.match(out, /FINISH-MISSING #\d+.*실제 담당 Run/)
   assert.doesNotMatch(calls(), /run-list|worker-list.*--run foreign|task-list.*--run foreign/)
 })
 
-test('틱이 준 worker 행은 정리에서 다시 읽지 않는다', () => {
+test('틱이 준 worker 행은 정리에서 다시 읽지 않는다', async () => {
   fx.runs = { own: [], foreign: [] }
   shareWorkers()
-  runSweep(['--run', 'own'])
+  await runSweep(['--run', 'own'])
   assert.doesNotMatch(calls(), /worker-list|task-list|run-list/)
   // 들어간 마지막 단계를 루프가 시간 초과 알림에 적도록 남긴다(loop/steps/cleanup.ts 의 「잠자기」)
   assert.equal(readFileSync(join(fx.env.ORCH_SWEEP_CACHE!, 'stage'), 'utf8'), 'docker\n')
 })
 
-test('열린 PR 의 리뷰 브랜치는 모든 Run 의 지시서를 조회하지 않고 남긴다', () => {
+test('열린 PR 의 리뷰 브랜치는 모든 Run 의 지시서를 조회하지 않고 남긴다', async () => {
   git('-C', fx.repo, 'branch', 'review/pr-77')
   fx.prViews['77'] = { state: 'OPEN' }
   shareWorkers()
-  runSweep(['--run', 'own'])
+  await runSweep(['--run', 'own'])
   assert.doesNotMatch(calls(), /worker-list|task-list|run-list/)
 })
 
-test('틱 시작 뒤 사용자가 넘겨받은 머지 워크트리는 닫거나 삭제하지 않는다', () => {
+test('틱 시작 뒤 사용자가 넘겨받은 머지 워크트리는 닫거나 삭제하지 않는다', async () => {
   const directory = worktree('taken-after-tick')
   squashMerge('taken-after-tick', directory)
   const old = {
@@ -58,26 +58,26 @@ test('틱 시작 뒤 사용자가 넘겨받은 머지 워크트리는 닫거나 
   writeFileSync(join(launched, 'd.json'), JSON.stringify({ dispatch: 'd', worktree: directory, terminal: 'term_d', run: 'own' }))
   fx.terminals = [{ handle: 'term_d', worktreePath: directory }]
   fx.runs = { own: [{ ...old, resource: { ...old.resource, ownershipState: 'user_owned' } }] }
-  const out = runSweep(['--run', 'own', '--apply'])
+  const out = await runSweep(['--run', 'own', '--apply'])
   exists(directory, out)
   assert.match(out, /사용자 보유 터미널/)
   assert.doesNotMatch(calls(), /terminal close|worker-release/)
 })
 
-test('틱 시작 뒤 같은 경로에 새 dispatch 가 생기면 머지 워크트리를 남긴다', () => {
+test('틱 시작 뒤 같은 경로에 새 dispatch 가 생기면 머지 워크트리를 남긴다', async () => {
   const directory = worktree('reused-after-tick')
   squashMerge('reused-after-tick', directory)
   const old = { runId: 'own', dispatchId: 'old', dispatchStatus: 'completed', workerState: 'succeeded', resource: { worktreeId: `repo::${directory}`, ownershipState: 'owned' } }
   shareWorkers()
   writeFileSync(join(fx.env.ORCH_SWEEP_CACHE!, 'known-workers.json'), JSON.stringify({ own: [old] }))
   fx.runs = { own: [old], next: [{ runId: 'next', dispatchId: 'new', dispatchStatus: 'running', workerState: 'running', resource: { worktreeId: `repo::${directory}`, ownershipState: 'owned' } }] }
-  const out = runSweep(['--run', 'own', '--apply'])
+  const out = await runSweep(['--run', 'own', '--apply'])
   exists(directory, out)
   assert.match(out, /살아 있는 dispatch 가 경로를 쓴다/)
   assert.doesNotMatch(calls(), /terminal close|worker-release/)
 })
 
-test('머지된 워크트리에 살아 있는 dispatch 가 있거나 상태를 못 읽으면 남긴다', () => {
+test('머지된 워크트리에 살아 있는 dispatch 가 있거나 상태를 못 읽으면 남긴다', async () => {
   const ready = worktree('report-ready')
   const running = worktree('report-running')
   const asking = worktree('report-asking')
@@ -95,7 +95,7 @@ test('머지된 워크트리에 살아 있는 dispatch 가 있거나 상태를 �
       { dispatchId: 'asking', dispatchStatus: 'running', workerState: 'waiting', resource: { worktreeId: `repo::${asking}` } },
     ],
   }
-  const out = runSweep(['--apply'])
+  const out = await runSweep(['--apply'])
   for (const [state, directory] of [
     ['ready', ready],
     ['running', running],
@@ -106,7 +106,7 @@ test('머지된 워크트리에 살아 있는 dispatch 가 있거나 상태를 �
   }
   fx.runs = null
   fx.scope = 'terminal'
-  const failed = runSweep(['--apply'])
+  const failed = await runSweep(['--apply'])
   assert.match(failed, /dispatch 상태.*조회 실패/)
   exists(ready, failed)
   assert.doesNotMatch(calls(), /terminal close|worker-release/)

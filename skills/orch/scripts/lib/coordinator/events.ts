@@ -111,6 +111,7 @@
 //   기록은 사후 확인용이라, 그 실패로 핸들러의 거부나 실패가 부르는 명령에 전해지지 않으면 안 되기 때문이다.
 //
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, appendFileSync, closeSync, constants as fsConstants, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
@@ -417,7 +418,41 @@ function lines(emit: (line: string) => void): { push: (chunk: Buffer) => void; e
 
 type Outcome = { timedOut: boolean; code: number | null; error: string | null; lastLine: string }
 
+// 핸들러를 띄우는 자리. 테스트는 withHookExec 로 같은 프로세스의 함수를 끼운다(테스트에서 프로세스를 띄우지 않는다, 사용자 결정 2026-12-14).
+// 끼운 함수는 핸들러 파일(argv 의 마지막), 작업 폴더, 환경, stdin 입력을 받아 종료 코드와 출력을 낸다. 줄 나누기와 접두는 실제와 같게 여기서 한다.
+// 시간 제한, 그룹 신호, 파이프 대기는 실제 실행으로만 본다.
+export type HookExec = (
+  argv: string[],
+  opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number },
+) => Promise<{ code: number; stdout: string; stderr: string; timedOut?: boolean }>
+const hookExecs = new AsyncLocalStorage<HookExec>()
+
+export function withHookExec<T>(exec: HookExec, action: () => T): T {
+  return hookExecs.run(exec, action)
+}
+
+async function executeInjected(
+  exec: HookExec,
+  argv: string[],
+  opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number; prefix: string; out: (line: string) => void },
+): Promise<Outcome> {
+  const done = await exec(argv, { cwd: opts.cwd, env: opts.env, input: opts.input, timeoutMs: opts.timeoutMs })
+  let lastLine = ''
+  const outLines = lines((line) => {
+    if (line.trim()) lastLine = line
+    opts.out(`${opts.prefix}${line}`)
+  })
+  const errLines = lines((line) => opts.out(`${opts.prefix}${line}`))
+  outLines.push(Buffer.from(done.stdout))
+  outLines.end()
+  errLines.push(Buffer.from(done.stderr))
+  errLines.end()
+  return { timedOut: done.timedOut ?? false, code: done.code, error: null, lastLine }
+}
+
 function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number; prefix: string; out: (line: string) => void }): Promise<Outcome> {
+  const injected = hookExecs.getStore()
+  if (injected) return executeInjected(injected, argv, opts)
   const signal = stopping()
   if (signal) return Promise.resolve({ timedOut: false, code: signalCode(signal), error: stoppedReason(argv, signal), lastLine: '' })
   return new Promise((done) => {

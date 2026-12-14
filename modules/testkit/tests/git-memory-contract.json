@@ -1048,6 +1048,1151 @@
     "stdout": "",
     "stderr": "fatal: not a git repository (or any of the parent directories): .git\n"
    }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "c.git"
+   ],
+   "note": "정리용 bare 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "clone",
+    "-q",
+    "<root>/c.git",
+    "c"
+   ],
+   "note": "빈 저장소를 clone 한다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "init"
+   ],
+   "note": "첫 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "push",
+    "-q",
+    "-u",
+    "origin",
+    "main"
+   ],
+   "note": "upstream 을 두고 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "branch",
+    "--show-current"
+   ],
+   "note": "지금 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": "main\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "worktree",
+    "add",
+    "-q",
+    "-b",
+    "feat",
+    "<root>/c-feat",
+    "origin/main"
+   ],
+   "note": "원격 추적 브랜치에서 만든 워크트리",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "reflog",
+    "show",
+    "--format=%gs",
+    "HEAD"
+   ],
+   "note": "새 워크트리의 reflog",
+   "expect": {
+    "code": 0,
+    "stdout": "reset: moving to HEAD\n\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "for-each-ref",
+    "--format=%(refname:short)%00%(upstream)|%(upstream:short)|%(upstream:track)",
+    "refs/heads/"
+   ],
+   "note": "자동으로 둔 upstream",
+   "expect": {
+    "code": 0,
+    "stdout": "feat\u0000refs/remotes/origin/main|origin/main|\nmain\u0000refs/remotes/origin/main|origin/main|\n"
+   }
+  },
+  {
+   "write": "c-feat/f.txt",
+   "text": "f\n"
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "add",
+    "f.txt"
+   ],
+   "note": "경로 하나를 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "feat one"
+   ],
+   "note": "파일 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "feat two"
+   ],
+   "note": "빈 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "push",
+    "-q",
+    "-u",
+    "origin",
+    "feat"
+   ],
+   "note": "upstream 을 바꿔 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "branch",
+    "-q",
+    "--track",
+    "t",
+    "origin/main"
+   ],
+   "note": "upstream 을 따라가는 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "main two"
+   ],
+   "note": "main 에 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "push",
+    "-q"
+   ],
+   "note": "인자 없이 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c-feat",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "feat three"
+   ],
+   "note": "올리지 않은 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "for-each-ref",
+    "--format=%(refname:short)|%(upstream:track)",
+    "refs/heads/"
+   ],
+   "note": "앞서고 뒤진 수",
+   "expect": {
+    "code": 0,
+    "stdout": "feat|[ahead 1]\nmain|\nt|[behind 1]\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "cherry",
+    "origin/main",
+    "feat"
+   ],
+   "note": "cherry",
+   "expect": {
+    "code": 0,
+    "stdout": "+ <c7>\n- <c8>\n- <c9>\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "rev-list",
+    "--count",
+    "origin/main..feat"
+   ],
+   "note": "base 에 없는 커밋 수",
+   "expect": {
+    "code": 0,
+    "stdout": "3\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "rev-list",
+    "feat",
+    "--not",
+    "--remotes"
+   ],
+   "note": "원격에 없는 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": "<c9>\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "merge-base",
+    "--is-ancestor",
+    "origin/main",
+    "main"
+   ],
+   "note": "조상이다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "merge-base",
+    "--is-ancestor",
+    "feat",
+    "origin/main"
+   ],
+   "note": "조상이 아니다",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "merge-base",
+    "--is-ancestor",
+    "nope",
+    "main"
+   ],
+   "note": "모르는 커밋의 조상 판정",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: Not a valid object name nope\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "for-each-ref",
+    "--contains",
+    "feat~1",
+    "--format=%(refname)",
+    "refs/remotes/"
+   ],
+   "note": "그 커밋을 담은 원격 추적 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": "refs/remotes/origin/feat\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "show-ref",
+    "--verify",
+    "--quiet",
+    "refs/heads/feat"
+   ],
+   "note": "있는 참조",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "show-ref",
+    "--verify",
+    "--quiet",
+    "refs/heads/none"
+   ],
+   "note": "없는 참조",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "symbolic-ref",
+    "--short",
+    "refs/remotes/origin/HEAD"
+   ],
+   "note": "기호 참조가 아니다",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: ref refs/remotes/origin/HEAD is not a symbolic ref\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "ls-remote",
+    "--heads",
+    "origin"
+   ],
+   "note": "원격 브랜치 목록",
+   "expect": {
+    "code": 0,
+    "stdout": "<c8>\trefs/heads/feat\n<c10>\trefs/heads/main\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "worktree",
+    "list"
+   ],
+   "note": "사람이 읽는 워크트리 목록",
+   "expect": {
+    "code": 0,
+    "stdout": "<root>/c       <c10:short> [main]\n<root>/c-feat  <c9:short> [feat]\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "worktree",
+    "list",
+    "--porcelain",
+    "-z"
+   ],
+   "note": "NUL 로 나눈 워크트리 목록",
+   "expect": {
+    "code": 0,
+    "stdout": "worktree <root>/c\u0000HEAD <c10>\u0000branch refs/heads/main\u0000\u0000worktree <root>/c-feat\u0000HEAD <c9>\u0000branch refs/heads/feat\u0000\u0000"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "clone",
+    "-q",
+    "-b",
+    "feat",
+    "<root>/c.git",
+    "d"
+   ],
+   "note": "브랜치를 골라 clone 한다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "reflog",
+    "show",
+    "--format=%gs",
+    "HEAD"
+   ],
+   "note": "clone 의 reflog",
+   "expect": {
+    "code": 0,
+    "stdout": "clone: from <root>/c.git\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "symbolic-ref",
+    "--short",
+    "refs/remotes/origin/HEAD"
+   ],
+   "note": "원격의 기본 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": "origin/main\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "for-each-ref",
+    "--format=%(refname)|%(upstream)|%(symref)"
+   ],
+   "note": "clone 의 참조",
+   "expect": {
+    "code": 0,
+    "stdout": "refs/heads/feat|refs/remotes/origin/feat|\nrefs/remotes/origin/HEAD||refs/remotes/origin/main\nrefs/remotes/origin/feat||\nrefs/remotes/origin/main||\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "nb",
+    "origin/main"
+   ],
+   "note": "새 브랜치로 옮긴다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "checkout",
+    "-q",
+    "feat"
+   ],
+   "note": "브랜치로 돌아간다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "merge",
+    "-q",
+    "--no-ff",
+    "-m",
+    "merge nb",
+    "nb"
+   ],
+   "note": "병합 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "log",
+    "-1",
+    "--format=%s"
+   ],
+   "note": "병합 커밋의 제목과 부모 수",
+   "expect": {
+    "code": 0,
+    "stdout": "merge nb\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "merge",
+    "--ff-only",
+    "-q",
+    "origin/main"
+   ],
+   "note": "앞으로만 가는 병합(이미 담았다)",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "checkout",
+    "-q",
+    "--detach",
+    "origin/main"
+   ],
+   "note": "detached 로 옮긴다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "reflog",
+    "show",
+    "--format=%gs",
+    "HEAD"
+   ],
+   "note": "옮긴 기록",
+   "expect": {
+    "code": 0,
+    "stdout": "checkout: moving from feat to origin/main\nmerge nb: Merge made by the 'ort' strategy.\ncheckout: moving from nb to feat\ncheckout: moving from feat to nb\nclone: from <root>/c.git\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "branch",
+    "-m",
+    "nb",
+    "nb2"
+   ],
+   "note": "브랜치 이름을 바꾼다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "branch",
+    "-m",
+    "nb2",
+    "nb2"
+   ],
+   "note": "같은 이름으로 바꾼다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "branch",
+    "--unset-upstream",
+    "nb2"
+   ],
+   "note": "upstream 을 뗀다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "for-each-ref",
+    "--format=%(refname:short)|%(upstream)",
+    "refs/heads/"
+   ],
+   "note": "바꾼 뒤 upstream",
+   "expect": {
+    "code": 0,
+    "stdout": "feat|refs/remotes/origin/feat\nnb2|\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "config",
+    "--get",
+    "branch.feat.remote"
+   ],
+   "note": "설정 값",
+   "expect": {
+    "code": 0,
+    "stdout": "origin\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "config",
+    "--get",
+    "branch.none.remote"
+   ],
+   "note": "없는 설정 값",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "config",
+    "--local",
+    "core.sshCommand",
+    "ssh -i /my/key"
+   ],
+   "note": "설정을 쓴다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "config",
+    "--get",
+    "core.sshCommand"
+   ],
+   "note": "쓴 설정",
+   "expect": {
+    "code": 0,
+    "stdout": "ssh -i /my/key\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "config",
+    "--local",
+    "--type=bool",
+    "--get",
+    "core.bare"
+   ],
+   "note": "참거짓 설정",
+   "expect": {
+    "code": 0,
+    "stdout": "false\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "config",
+    "--local",
+    "--type=bool",
+    "--get",
+    "extensions.worktreeConfig"
+   ],
+   "note": "켜지 않은 확장",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "config",
+    "--worktree",
+    "--get",
+    "core.sshCommand"
+   ],
+   "note": "워크트리 하나의 워크트리 설정",
+   "expect": {
+    "code": 0,
+    "stdout": "ssh -i /my/key\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "config",
+    "--worktree",
+    "--get",
+    "core.sshCommand"
+   ],
+   "note": "워크트리 여럿의 워크트리 설정",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: --worktree cannot be used with multiple working trees unless the config\nextension worktreeConfig is enabled. Please read \"CONFIGURATION FILE\"\nsection in \"git help worktree\" for details\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "log",
+    "--remotes",
+    "--format=%s",
+    "-F",
+    "--grep=main two",
+    "-1"
+   ],
+   "note": "제목으로 찾은 원격 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": "main two\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "log",
+    "--remotes",
+    "--format=%s",
+    "-F",
+    "--grep=nothing",
+    "-1"
+   ],
+   "note": "제목이 없는 원격 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "fetch",
+    "-q",
+    "origin",
+    "refs/heads/feat:fromfeat"
+   ],
+   "note": "받는 쪽 브랜치로 받는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "refs/heads/fromfeat"
+   ],
+   "note": "받은 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": "<c8>\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "reset",
+    "-q",
+    "--hard",
+    "origin/feat"
+   ],
+   "note": "hard reset",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "rev-parse",
+    "HEAD^{tree}"
+   ],
+   "note": "트리 id",
+   "expect": {
+    "code": 0,
+    "stdout": "<c11>\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "commit-tree",
+    "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "-p",
+    "HEAD",
+    "-m",
+    "only remote"
+   ],
+   "note": "빈 트리로 커밋을 만든다",
+   "expect": {
+    "code": 0,
+    "stdout": "<c12>\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "HEAD:refs/heads/only-remote"
+   ],
+   "note": "원격에만 브랜치를 둔다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "fetch",
+    "-q",
+    "origin"
+   ],
+   "note": "모든 원격 브랜치를 받는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "--delete",
+    "only-remote"
+   ],
+   "note": "원격 브랜치를 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "--delete",
+    "only-remote"
+   ],
+   "note": "없는 원격 브랜치를 지운다",
+   "stderr": true,
+   "expect": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "error: unable to delete 'only-remote': remote ref does not exist\nerror: failed to push some refs to '<root>/c.git'\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    ":only-remote"
+   ],
+   "note": "빈 src 로 지운다",
+   "stderr": true,
+   "expect": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "error: unable to delete 'only-remote': remote ref does not exist\nerror: failed to push some refs to '<root>/c.git'\n"
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "fetch",
+    "-q",
+    "--prune",
+    "origin"
+   ],
+   "note": "지운 브랜치를 정리하며 받는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "d",
+   "git": [
+    "for-each-ref",
+    "--format=%(refname)",
+    "refs/remotes/"
+   ],
+   "note": "남은 원격 추적 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": "refs/remotes/origin/HEAD\nrefs/remotes/origin/feat\nrefs/remotes/origin/main\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "rev-parse",
+    "t"
+   ],
+   "note": "지울 브랜치의 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": "<c13>\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "branch",
+    "-D",
+    "t"
+   ],
+   "note": "브랜치를 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": "Deleted branch t (was <c13:short>).\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "branch",
+    "-D",
+    "t"
+   ],
+   "note": "없는 브랜치를 지운다",
+   "stderr": true,
+   "expect": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "error: branch 't' not found\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "branch",
+    "-D",
+    "feat"
+   ],
+   "note": "워크트리가 쓰는 브랜치는 지우지 못한다",
+   "stderr": true,
+   "expect": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "error: cannot delete branch 'feat' used by worktree at '<root>/c-feat'\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "worktree",
+    "add",
+    "-q",
+    "--detach",
+    "<root>/c-det",
+    "origin/main"
+   ],
+   "note": "detached 워크트리",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c-det",
+   "git": [
+    "reflog",
+    "show",
+    "--format=%gs",
+    "HEAD"
+   ],
+   "note": "detached 워크트리의 reflog",
+   "expect": {
+    "code": 0,
+    "stdout": "\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "worktree",
+    "add",
+    "-q",
+    "--no-track",
+    "-b",
+    "nt",
+    "<root>/c-nt",
+    "origin/main"
+   ],
+   "note": "추적하지 않는 새 브랜치 워크트리",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "for-each-ref",
+    "--format=%(refname:short)|%(upstream)",
+    "refs/heads/nt"
+   ],
+   "note": "추적하지 않는 브랜치의 upstream",
+   "expect": {
+    "code": 0,
+    "stdout": "nt|\n"
+   }
+  },
+  {
+   "cwd": "c-nt",
+   "git": [
+    "push",
+    "-q"
+   ],
+   "note": "upstream 없이 인자 없는 push",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: The current branch nt has no upstream branch.\nTo push the current branch and set the remote as upstream, use\n\n    git push --set-upstream origin nt\n\nTo have this happen automatically for branches without a tracking\nupstream, see 'push.autoSetupRemote' in 'git help config'.\n\n"
+   }
+  },
+  {
+   "rm": "c-det"
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "worktree",
+    "prune",
+    "-v",
+    "-n"
+   ],
+   "note": "사라진 워크트리를 정리할 것",
+   "stderr": true,
+   "expect": {
+    "code": 0,
+    "stdout": "",
+    "stderr": "Removing worktrees/c-det: gitdir file points to non-existent location\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "worktree",
+    "list",
+    "--porcelain"
+   ],
+   "note": "사라진 워크트리 표시",
+   "expect": {
+    "code": 0,
+    "stdout": "worktree <root>/c\nHEAD <c10>\nbranch refs/heads/main\n\nworktree <root>/c-det\nHEAD <c10>\ndetached\nprunable gitdir file points to non-existent location\n\nworktree <root>/c-feat\nHEAD <c9>\nbranch refs/heads/feat\n\nworktree <root>/c-nt\nHEAD <c10>\nbranch refs/heads/nt\n\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "worktree",
+    "prune",
+    "-v"
+   ],
+   "note": "사라진 워크트리를 정리한다",
+   "stderr": true,
+   "expect": {
+    "code": 0,
+    "stdout": "",
+    "stderr": "Removing worktrees/c-det: gitdir file points to non-existent location\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
+    "-C",
+    "<root>/none",
+    "status",
+    "--porcelain"
+   ],
+   "note": "없는 폴더에서 부른다",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: cannot change to '<root>/none': No such file or directory\n"
+   }
   }
  ]
 }

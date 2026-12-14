@@ -30,7 +30,7 @@ import {
 
 describe('머지 판정과 기본 정리', () => {
   // 사용자 결정 2026-11-24: PR 본문의 완료 근거 블록은 정리를 막지 않는다
-  test('머지된 기능 PR 은 본문의 후속 검증이 대기여도 워크트리와 지시서를 지운다', () => {
+  test('머지된 기능 PR 은 본문의 후속 검증이 대기여도 워크트리와 지시서를 지운다', async () => {
     const path = worktree('feat-domain')
     squashMerge('feat-domain', path)
     const specs = join(fx.repo, '.orch/specs')
@@ -47,12 +47,12 @@ describe('머지 판정과 기본 정리', () => {
 후속 검증: 대기 | 배포 후 smoke
 <!-- /fos-feature-evidence -->`,
     }
-    const out = runSweep(['--specs-dir', '.orch/specs', '--apply'])
+    const out = await runSweep(['--specs-dir', '.orch/specs', '--apply'])
     gone(path, out)
     assert.equal(existsSync(spec), false)
   })
 
-  test('머지된 PR 의 배포 뒤 할 일이 끝나지 않았으면 지시서는 남긴다', () => {
+  test('머지된 PR 의 배포 뒤 할 일이 끝나지 않았으면 지시서는 남긴다', async () => {
     const path = worktree('feat-domain')
     squashMerge('feat-domain', path)
     const specs = join(fx.repo, '.orch/specs')
@@ -64,13 +64,13 @@ describe('머지 판정과 기본 정리', () => {
       join(fx.repo, '.orch/state/followups.json'),
       JSON.stringify({ items: [{ pr: 1, title: 't', text: '배포 후 smoke', merge_commit: null, deploy: 'none', added_at: '2026-11-20T00:00:00.000Z', notified_at: null, done_at: null, note: null }] }),
     )
-    const out = runSweep(['--specs-dir', '.orch/specs', '--apply'])
+    const out = await runSweep(['--specs-dir', '.orch/specs', '--apply'])
     gone(path, out)
     assert.equal(existsSync(spec), true)
     has(out, '배포 뒤 할 일이 남았다')
   })
 
-  test('squash 머지된 worktree 를 터미널, dispatch, 지시서와 함께 정리한다', () => {
+  test('squash 머지된 worktree 를 터미널, dispatch, 지시서와 함께 정리한다', async () => {
     const path = worktree('feat-a')
     squashMerge('feat-a', path)
     fx.terminals = [{ handle: 'term_a', worktreePath: path }]
@@ -79,7 +79,7 @@ describe('머지 판정과 기본 정리', () => {
     mkdirSync(specs, { recursive: true })
     writeFileSync(join(specs, 'spec-feat-a.md'), 'x')
     writeFileSync(join(specs, 'spec-other.md'), 'x')
-    const out = runSweep(['--run', 'run_x', '--specs-dir', '.orch/specs', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--specs-dir', '.orch/specs', '--apply'])
     gone(path, out)
     assert.ok(!branches().has('feat-a'))
     assert.ok(!existsSync(join(specs, 'spec-feat-a.md')))
@@ -88,7 +88,7 @@ describe('머지 판정과 기본 정리', () => {
     has(calls(), 'orca orchestration worker-release --dispatch ctx_a')
   })
 
-  test('이름이 워크트리와 달라도 브랜치 줄이 머지된 브랜치를 가리키는 지시서를 지운다', () => {
+  test('이름이 워크트리와 달라도 브랜치 줄이 머지된 브랜치를 가리키는 지시서를 지운다', async () => {
     const path = worktree('feat-a')
     fx.workers = [{ dispatchId: 'own', dispatchStatus: 'completed', workerState: 'succeeded', resource: { worktreeId: `repo::${path}` } }]
     squashMerge('feat-a', path)
@@ -97,7 +97,7 @@ describe('머지 판정과 기본 정리', () => {
     writeFileSync(join(specs, 'spec-328-pr3-resync.md'), '# 후속\n\n브랜치: `feat-a`\n')
     writeFileSync(join(specs, 'spec-next.md'), '# 다음 PR\n\n- 브랜치: `feat-b`\n')
     writeFileSync(join(specs, 'spec-common.md'), '지시서의 `브랜치:` 이름으로 만든다. `feat-a`\n')
-    runSweep(['--run', 'run_x', '--specs-dir', '.orch/specs', '--apply'])
+    await runSweep(['--run', 'run_x', '--specs-dir', '.orch/specs', '--apply'])
     assert.ok(!existsSync(join(specs, 'spec-328-pr3-resync.md')))
     assert.ok(existsSync(join(specs, 'spec-next.md')))
     assert.ok(existsSync(join(specs, 'spec-common.md')))
@@ -112,7 +112,7 @@ describe('머지 판정과 기본 정리', () => {
       return { specs, trash: join(fx.tmp, 'trash') }
     }
 
-    test('워크트리가 이미 없고 PR 이 MERGED 인 지시서를 판정 근거 한 줄과 함께 휴지통으로 옮긴다', () => {
+    test('워크트리가 이미 없고 PR 이 MERGED 인 지시서를 판정 근거 한 줄과 함께 휴지통으로 옮긴다', async () => {
       const { specs, trash } = setup()
       fx.prs['gone-branch'] = ['MERGED', 'a'.repeat(40)]
       writeFileSync(join(specs, 'spec-gone.md'), '# 끝난 일\n\n브랜치: `gone-branch`\n')
@@ -120,11 +120,11 @@ describe('머지 판정과 기본 정리', () => {
       fx.prs['open-branch'] = ['OPEN', 'b'.repeat(40)]
       writeFileSync(join(specs, 'spec-nopr.md'), '# PR 전\n\n브랜치: `nopr-branch`\n')
       writeFileSync(join(specs, 'spec-common.md'), '지시서의 `브랜치:` 이름으로 만든다.\n')
-      const dry = runSweep(sweepArgs(trash, ['--run', 'run_x']))
+      const dry = await runSweep(sweepArgs(trash, ['--run', 'run_x']))
       has(dry, '워크트리 없는 지시서 판정')
       has(dry, 'spec-gone.md: 브랜치 gone-branch PR #1 MERGED, 그 브랜치의 워크트리 없음')
       assert.ok(existsSync(join(specs, 'spec-gone.md')), 'dry-run 이 옮겼다')
-      const out = runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      const out = await runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
       has(out, '워크트리 없는 지시서 판정')
       assert.ok(!existsSync(join(specs, 'spec-gone.md')))
       assert.ok(existsSync(join(specs, 'spec-open.md')))
@@ -133,7 +133,7 @@ describe('머지 판정과 기본 정리', () => {
       has(out, '지시서 옮김')
     })
 
-    test('PR 이 없거나 닫힌 지시서, 브랜치 줄 없는 지시서는 cleanup.specs_days 가 지나야 옮긴다', () => {
+    test('PR 이 없거나 닫힌 지시서, 브랜치 줄 없는 지시서는 cleanup.specs_days 가 지나야 옮긴다', async () => {
       const { specs, trash } = setup()
       const old = new Date(Date.now() - 4 * 86_400_000)
       const write = (name: string, text: string, stamp?: Date) => {
@@ -146,17 +146,17 @@ describe('머지 판정과 기본 정리', () => {
       write('spec-nobranch-old.md', '# 메모\n', old)
       write('spec-nopr-new.md', '브랜치: `nopr-new`\n')
       write('spec-common.md', '공통\n', old)
-      const out = runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      const out = await runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
       for (const name of ['spec-nopr-old.md', 'spec-closed-old.md', 'spec-nobranch-old.md']) assert.ok(!existsSync(join(specs, name)), name)
       has(out, 'spec-closed-old.md: 브랜치 closed-old 의 PR 이 닫혔다, 3일 넘게 바뀌지 않았다')
       for (const name of ['spec-nopr-new.md', 'spec-common.md']) assert.ok(existsSync(join(specs, name)), name)
       writeFileSync(join(fx.repo, '.orch/config.json'), JSON.stringify({ cleanup: { specs_days: 10 } }))
       write('spec-nopr-old2.md', '브랜치: `nopr-old2`\n', old)
-      runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      await runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
       assert.ok(existsSync(join(specs, 'spec-nopr-old2.md')))
     })
 
-    test('보존 기한이 지난 지시서도 worker 띄우기를 기다리는 동안은 남긴다', () => {
+    test('보존 기한이 지난 지시서도 worker 띄우기를 기다리는 동안은 남긴다', async () => {
       const { specs, trash } = setup()
       const old = new Date(Date.now() - 4 * 86_400_000)
       const pending = join(specs, 'spec-pending.md')
@@ -175,12 +175,12 @@ describe('머지 판정과 기본 정리', () => {
           { ...row, id: 'failed', spec: failed, outcome: { kind: 'LAUNCH-WAIT-FAILED', text: '시작 실패' } },
         ]),
       )
-      runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      await runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
       assert.ok(existsSync(pending), '대기 중인 지시서를 옮겼다')
       assert.ok(!existsSync(failed), '결과 알림만 남은 지시서를 계속 보호했다')
     })
 
-    test('옛 CLOSED PR 과 새 MERGED PR 이 섞인 브랜치도 배포 뒤 할 일이 남았으면 기한이 지나도 남긴다', () => {
+    test('옛 CLOSED PR 과 새 MERGED PR 이 섞인 브랜치도 배포 뒤 할 일이 남았으면 기한이 지나도 남긴다', async () => {
       const { specs, trash } = setup()
       const old = new Date(Date.now() - 4 * 86_400_000)
       const rows = JSON.stringify([
@@ -198,24 +198,24 @@ describe('머지 판정과 기본 정리', () => {
       }
       mkdirSync(join(fx.repo, '.orch/state'), { recursive: true })
       writeFileSync(join(fx.repo, '.orch/state/followups.json'), JSON.stringify({ items: [{ pr: 9, text: '배포 뒤 확인', deploy: 'success', done_at: null }] }))
-      const out = runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      const out = await runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
       assert.ok(existsSync(join(specs, 'spec-mixed.md')))
       has(out, 'spec-mixed.md: PR #9 의 배포 뒤 할 일이 남았다')
       assert.ok(!existsSync(join(specs, 'spec-mixed-done.md')))
     })
 
-    test('워크트리가 남은 브랜치의 지시서는 옮기지 않는다', () => {
+    test('워크트리가 남은 브랜치의 지시서는 옮기지 않는다', async () => {
       const { specs, trash } = setup()
       const path = worktree('still-here')
       fx.prs['still-here'] = ['MERGED', git('-C', path, 'rev-parse', 'HEAD')]
       writeFileSync(join(specs, 'spec-still.md'), '# 남음\n\n브랜치: `still-here`\n')
       writeFileSync(join(path, 'dirty.txt'), 'x')
-      const out = runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      const out = await runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
       assert.ok(existsSync(join(specs, 'spec-still.md')))
       lacks(out, '워크트리 없는 지시서 판정')
     })
 
-    test('다른 Run 의 working dispatch 가 가리키는 지시서는 PR 이 MERGED 이고 워크트리가 없어도 남기고, 가리키지 않는 지시서는 옮긴다', () => {
+    test('다른 Run 의 working dispatch 가 가리키는 지시서는 PR 이 MERGED 이고 워크트리가 없어도 남기고, 가리키지 않는 지시서는 옮긴다', async () => {
       const { specs, trash } = setup()
       // 다른 Run 의 worker 가 같은 워크트리에서 브랜치를 바꿔 다음 PR 을 한다. 옛 브랜치는 머지됐고 그 이름의 워크트리는 없다
       const liveSpec = join(specs, 'spec-live.md')
@@ -227,35 +227,35 @@ describe('머지 판정과 기본 정리', () => {
       fx.runs = { run_x: [], run_other: [other] }
       fx.allWorkers = [other]
       fx.tasks = [{ id: 'task_other', runId: 'run_other', status: 'completed', spec: `지시서 ${liveSpec} 를 끝까지 읽고 수행한다.` }]
-      const out = runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      const out = await runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
       assert.ok(existsSync(liveSpec), `다른 Run 이 쓰는 지시서를 옮겼다: ${out}`)
       has(out, `워크트리 없는 지시서 남김 ${liveSpec}: 살아 있는 dispatch 가 가리킨다`)
       assert.ok(!existsSync(join(specs, 'spec-done.md')), '살아 있는 dispatch 가 없는 지시서를 남겼다')
       has(out, 'spec-done.md: 브랜치 done-branch PR #')
     })
 
-    test('모든 Run 의 살아 있는 dispatch 를 읽지 못하면 머지된 브랜치의 지시서도 옮기지 않는다', () => {
+    test('모든 Run 의 살아 있는 dispatch 를 읽지 못하면 머지된 브랜치의 지시서도 옮기지 않는다', async () => {
       const { specs, trash } = setup()
       writeFileSync(join(specs, 'spec-done.md'), '# 끝난 일\n\n브랜치: `done-branch`\n')
       fx.prs['done-branch'] = ['MERGED', 'b'.repeat(40)]
       // run-list 가 없는 옛 Orca 이고 전체 worker 목록도 한 Run 범위로 좁혀져 모든 Run 을 읽지 못한다. 이 Run 의 목록은 읽힌다
       fx.runs = null
       fx.scope = 'bound'
-      const out = runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      const out = await runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
       assert.ok(existsSync(join(specs, 'spec-done.md')), out)
       has(out, '워크트리 없는 지시서 남김')
       lacks(out, '워크트리 없는 지시서 판정')
     })
 
-    test('옮길 후보가 없으면 모든 Run 조회를 부르지 않는다', () => {
+    test('옮길 후보가 없으면 모든 Run 조회를 부르지 않는다', async () => {
       const { specs, trash } = setup()
       writeFileSync(join(specs, 'spec-open.md'), '# 진행 중\n\n브랜치: `open-branch`\n')
       fx.prs['open-branch'] = ['OPEN', 'b'.repeat(40)]
-      runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      await runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
       assert.deepEqual(sweepCalls('run-list'), [])
     })
 
-    test('같은 브랜치에 PR 이 여럿이면 가장 최신 PR 로 판정한다(목록은 최신순)', () => {
+    test('같은 브랜치에 PR 이 여럿이면 가장 최신 PR 로 판정한다(목록은 최신순)', async () => {
       const { specs, trash } = setup()
       // gh pr list --head 는 만든 시각 역순이다. 맨 앞(#2)이 최신, 뒤(#1)가 오래된 PR
       fx.ghRaw['reused-branch'] = JSON.stringify([
@@ -263,13 +263,13 @@ describe('머지 판정과 기본 정리', () => {
         { number: 1, state: 'MERGED', headRefOid: 'd'.repeat(40), headRefName: 'reused-branch', isCrossRepository: false },
       ])
       writeFileSync(join(specs, 'spec-reused.md'), '# 재사용\n\n브랜치: `reused-branch`\n')
-      const out = runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
+      const out = await runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
       has(out, 'spec-reused.md: 브랜치 reused-branch PR #2 MERGED')
       lacks(out, 'PR #1 MERGED')
     })
   })
 
-  test('띄우기 기록에 연결된 검사용 로컬 브랜치는 patch 가 base 에 들어간 경우 sweep 한다', () => {
+  test('띄우기 기록에 연결된 검사용 로컬 브랜치는 patch 가 base 에 들어간 경우 sweep 한다', async () => {
     const branch = 'jon890/b87-items-clean'
     git('-C', fx.repo, 'checkout', '-q', '-b', branch, 'origin/main')
     writeFileSync(join(fx.repo, 'scratch.txt'), '검사용 변경\n')
@@ -287,145 +287,145 @@ describe('머지 판정과 기본 정리', () => {
     )
     if (oldOrchDir === undefined) delete process.env.ORCH_DIR
     else process.env.ORCH_DIR = oldOrchDir
-    const dry = runSweep()
+    const dry = await runSweep()
     has(dry, `브랜치를 지울 것 ${branch}`)
     assert.ok(branches().has(branch))
-    const applied = runSweep(['--apply'])
+    const applied = await runSweep(['--apply'])
     has(applied, `브랜치 삭제 ${branch}`)
     assert.ok(!branches().has(branch))
   })
 
-  test('dry-run 은 아무것도 바꾸지 않는다', () => {
+  test('dry-run 은 아무것도 바꾸지 않는다', async () => {
     const path = worktree('feat-a')
     squashMerge('feat-a', path)
-    const out = runSweep()
+    const out = await runSweep()
     has(out, '정리')
     exists(path, out)
     assert.ok(branches().has('feat-a'))
   })
 
-  test('OPEN PR 의 worktree 는 남긴다', () => {
+  test('OPEN PR 의 worktree 는 남긴다', async () => {
     const path = worktree('feat-b')
     fx.prs['feat-b'] = ['OPEN', git('-C', path, 'rev-parse', 'HEAD')]
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
     has(out, '남김')
     assert.ok(remoteBranches().has('feat-b'))
   })
 
-  test('커밋 안 된 변경이 있는 worktree 는 건너뛴다', () => {
+  test('커밋 안 된 변경이 있는 worktree 는 건너뛴다', async () => {
     const path = worktree('feat-c')
     squashMerge('feat-c', path)
     writeFileSync(join(path, 'new.txt'), 'x')
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
     has(out, '커밋 안 된 변경')
   })
 
-  test('머지된 PR HEAD 뒤에 커밋이 더해진 worktree 는 남긴다', () => {
+  test('머지된 PR HEAD 뒤에 커밋이 더해진 worktree 는 남긴다', async () => {
     const path = worktree('feat-d')
     squashMerge('feat-d', path)
     writeFileSync(join(path, 'later.txt'), 'x')
     git('-C', path, 'add', '-A')
     git('-C', path, 'commit', '-q', '-m', 'later')
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
     // 끝 커밋이 PR HEAD 의 조상이 아니므로 그 PR 의 브랜치로 보지 않고, base 에 없는 커밋이 있어 남긴다
     has(out, '남김')
     assert.ok(branches().has('feat-d'))
   })
 
-  test('살아 있는 worker 의 worktree 는 건너뛴다', () => {
+  test('살아 있는 worker 의 worktree 는 건너뛴다', async () => {
     const path = worktree('feat-e')
     squashMerge('feat-e', path)
     fx.workers = [{ dispatchId: 'ctx_e', workerState: 'working', resource: { worktreeId: `x::${path}` } }]
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '살아 있는 worker ctx_e')
   })
 
-  test('프로세스가 쥔 경로는 다음 실행에서 다시 시도한다', () => {
+  test('프로세스가 쥔 경로는 다음 실행에서 다시 시도한다', async () => {
     const path = worktree('feat-f')
     squashMerge('feat-f', path)
     fx.held = [path]
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
     has(out, '다음 실행에서 다시 시도')
     fx.held = []
-    const again = runSweep(['--apply'])
+    const again = await runSweep(['--apply'])
     gone(path, again)
   })
 
-  test('upstream 이 gone 이고 커밋이 base 에 있으면 PR 없이도 정리한다', () => {
+  test('upstream 이 gone 이고 커밋이 base 에 있으면 PR 없이도 정리한다', async () => {
     const path = worktree('feat-g')
     git('-C', fx.repo, 'merge', '-q', '--no-ff', '-m', 'merge g', 'feat-g')
     git('-C', fx.repo, 'push', '-q', 'origin', 'main')
     git('-C', fx.repo, 'push', '-q', 'origin', '--delete', 'feat-g')
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     gone(path, out)
     assert.ok(!branches().has('feat-g'))
   })
 
-  test('upstream 이 gone 이어도 base 에 없는 커밋이 있으면 남긴다', () => {
+  test('upstream 이 gone 이어도 base 에 없는 커밋이 있으면 남긴다', async () => {
     const path = worktree('feat-h')
     git('-C', fx.repo, 'push', '-q', 'origin', '--delete', 'feat-h')
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
     has(out, 'base 에 없는 커밋 1 개')
   })
 
-  test('worktree 없는 로컬 브랜치를 원격과 함께 지운다', () => {
+  test('worktree 없는 로컬 브랜치를 원격과 함께 지운다', async () => {
     const path = worktree('feat-i')
     const head = git('-C', path, 'rev-parse', 'HEAD')
     git('-C', fx.repo, 'worktree', 'remove', path)
     fx.prs['feat-i'] = ['MERGED', head]
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     assert.ok(!branches().has('feat-i'), out)
     assert.ok(!remoteBranches().has('feat-i'))
   })
 
-  test('release 브랜치는 건드리지 않는다', () => {
+  test('release 브랜치는 건드리지 않는다', async () => {
     const path = worktree('release/1.0')
     squashMerge('release/1.0', path)
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
   })
 
-  test('cherry 로 판정한 브랜치는 succeeded dispatch 의 터미널이 살아 있으면 살아 있는 worker 다', () => {
+  test('cherry 로 판정한 브랜치는 succeeded dispatch 의 터미널이 살아 있으면 살아 있는 worker 다', async () => {
     const path = freshGoneBranch('prompt-fix')
     fx.workers = [{ dispatchId: 'ctx_p', workerState: 'succeeded', agentTerminalHandle: 'term_p', resource: { worktreeId: `x::${path}` } }]
     fx.terminals = [{ handle: 'term_p', worktreePath: path }]
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '살아 있는 worker ctx_p')
     lacks(calls(), 'terminal close')
     lacks(calls(), 'worker-release')
   })
 
-  test('PR 이 MERGED 이고 worker 가 끝났으면 남은 터미널을 닫고 정리한다', () => {
+  test('PR 이 MERGED 이고 worker 가 끝났으면 남은 터미널을 닫고 정리한다', async () => {
     const path = mergedWorkerWithTerminal('sensor-fail', 'succeeded', 'completed')
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
     has(calls(), 'terminal close --terminal term_s')
   })
 
-  test('마무리가 돈 표시가 없는 머지된 PR 은 치우면서 FINISH-MISSING 을 낸다', () => {
+  test('마무리가 돈 표시가 없는 머지된 PR 은 치우면서 FINISH-MISSING 을 낸다', async () => {
     const path = mergedWorkerWithTerminal('direct-merge', 'succeeded', 'completed')
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
     has(out, 'FINISH-MISSING #1 direct-merge: 머지 뒤 마무리(finish-pr)가 돈 적이 없다')
   })
 
-  test('마무리가 돈 표시가 있으면 FINISH-MISSING 을 내지 않는다', () => {
+  test('마무리가 돈 표시가 있으면 FINISH-MISSING 을 내지 않는다', async () => {
     const path = mergedWorkerWithTerminal('queued-merge', 'succeeded', 'completed')
     mkdirSync(join(fx.repo, '.orch/state/finish-started'), { recursive: true })
     writeFileSync(join(fx.repo, '.orch/state/finish-started/1'), '2026-11-02T00:00:00Z\n')
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
     lacks(out, 'FINISH-MISSING')
   })
 
-  test('끝났고 reclaimable 인 dispatch 는 워크트리를 남겨도 반납한다', () => {
+  test('끝났고 reclaimable 인 dispatch 는 워크트리를 남겨도 반납한다', async () => {
     const path = worktree('kept-open')
     fx.prs['kept-open'] = ['OPEN', git('-C', path, 'rev-parse', 'HEAD')]
     fx.workers = [
@@ -446,25 +446,25 @@ describe('머지 판정과 기본 정리', () => {
         resource: { worktreeId: `x::${path}`, releaseState: 'retained' },
       },
     ]
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(calls(), 'orca orchestration worker-release --dispatch ctx_r')
     lacks(calls(), 'worker-release --dispatch ctx_k')
   })
 
-  test('PR 이 MERGED 여도 working worker 의 worktree 는 남긴다', () => {
+  test('PR 이 MERGED 여도 working worker 의 worktree 는 남긴다', async () => {
     const path = mergedWorkerWithTerminal('sensor-busy', 'working', 'dispatched')
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '살아 있는 worker ctx_s')
     lacks(calls(), 'terminal close')
   })
 
-  test('cherry 로 판정한 브랜치는 completed dispatch 의 터미널이 있으면 남긴다', () => {
+  test('cherry 로 판정한 브랜치는 completed dispatch 의 터미널이 있으면 남긴다', async () => {
     const path = freshGoneBranch('fresh-done')
     fx.workers = [{ dispatchId: 'ctx_s', workerState: 'succeeded', dispatchStatus: 'completed', agentTerminalHandle: 'term_s', resource: { worktreeId: `x::${path}` } }]
     fx.terminals = [{ handle: 'term_s', worktreePath: path }]
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '살아 있는 worker ctx_s')
     lacks(calls(), 'terminal close')
@@ -499,42 +499,42 @@ describe('PR 커밋 목록으로 브랜치 인정', () => {
     fx.terminals = [{ handle: 'term_s', worktreePath: path }]
   }
 
-  test('update-branch 뒤 merge commit 으로 머지된 브랜치를 PR 커밋 목록으로 알아본다', () => {
+  test('update-branch 뒤 merge commit 으로 머지된 브랜치를 PR 커밋 목록으로 알아본다', async () => {
     const path = worktree('feat-um')
     updateBranchThenMergeCommit('feat-um', path)
     finished(path)
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     has(out, 'PR MERGED')
     gone(path, out)
     has(calls(), 'terminal close --terminal term_s')
     assert.ok(!branches().has('feat-um'))
   })
 
-  test('옛 같은 이름 PR 이 있는 막 만든 브랜치는 알아보지 않는다', () => {
+  test('옛 같은 이름 PR 이 있는 막 만든 브랜치는 알아보지 않는다', async () => {
     const path = freshGoneBranch('feat-fresh')
     const oldHead = '0'.repeat(40)
     fx.prs['feat-fresh'] = ['MERGED', oldHead]
     fx.prCommits['1'] = [oldHead]
     finished(path)
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '살아 있는 worker ctx_s')
     has(calls(), 'pulls.viewJson 1 commits')
     lacks(calls(), 'terminal close')
   })
 
-  test('PR 커밋 목록을 읽지 못하면 막 만든 브랜치를 남긴다', () => {
+  test('PR 커밋 목록을 읽지 못하면 막 만든 브랜치를 남긴다', async () => {
     const path = freshGoneBranch('feat-fresh2')
     fx.prs['feat-fresh2'] = ['MERGED', '0'.repeat(40)]
     finished(path)
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     lacks(calls(), 'terminal close')
   })
 
-  test('끝 커밋이 PR HEAD 와 같으면 커밋 목록을 읽지 않고 알아본다', () => {
+  test('끝 커밋이 PR HEAD 와 같으면 커밋 목록을 읽지 않고 알아본다', async () => {
     const path = mergedWorkerWithTerminal('feat-same', 'succeeded', 'completed')
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
     has(calls(), 'terminal close --terminal term_s')
     lacks(calls(), '--json commits')
@@ -560,16 +560,16 @@ function boundToCoordinator(ownPath: string, other: Row[] = []): void {
 }
 
 describe('다른 Run 의 터미널', () => {
-  test('다른 Run 의 터미널은 닫지 않는다', () => {
+  test('다른 Run 의 터미널은 닫지 않는다', async () => {
     const path = foreignTerminalAt('feat-o1')
-    const out = runSweep(['--run', 'run_x', '--kill-holders', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--kill-holders', '--apply'])
     exists(path, out)
     has(out, '이 Run 의 워크트리가 아니다')
     lacks(calls(), 'terminal close')
     assert.ok(branches().has('feat-o1'))
   })
 
-  test('다른 곳의 다른 Run worker 는 이 경로를 막지 않는다', () => {
+  test('다른 곳의 다른 Run worker 는 이 경로를 막지 않는다', async () => {
     const path = foreignTerminalAt('feat-o2')
     fx.workers = [{ dispatchId: 'own', dispatchStatus: 'completed', workerState: 'succeeded', agentTerminalHandle: 'term_mine', resource: { worktreeId: `repo::${path}` } }]
     fx.allWorkers.push({ runId: 'run_x', dispatchId: 'ctx_a', agentTerminalHandle: 'term_mine' })
@@ -577,13 +577,13 @@ describe('다른 Run 의 터미널', () => {
       { handle: 'term_mine', worktreePath: path },
       { handle: 'term_codex', worktreePath: join(fx.tmp, 'elsewhere') },
     ]
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
     has(calls(), 'orca terminal close --terminal term_mine')
     lacks(calls(), '--terminal term_codex')
   })
 
-  test('bound 범위면 Run 목록을 함께 쓰되 삭제 전에는 소유를 새로 확인한다', () => {
+  test('bound 범위면 Run 목록을 함께 쓰되 삭제 전에는 소유를 새로 확인한다', async () => {
     const path = worktree('feat-b1')
     squashMerge('feat-b1', path)
     fx.terminals = [
@@ -591,7 +591,7 @@ describe('다른 Run 의 터미널', () => {
       { handle: 'term_codex', worktreePath: join(fx.tmp, 'elsewhere') },
     ]
     boundToCoordinator(path, [{ dispatchId: 'ctx_o', agentTerminalHandle: 'term_codex' }])
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
     lacks(out, '터미널 소유 상태 조회 실패')
     has(calls(), 'orca terminal close --terminal term_mine')
@@ -600,78 +600,78 @@ describe('다른 Run 의 터미널', () => {
     assert.equal(sweepCalls('--run run_other').length, 2, calls())
   })
 
-  test('bound 범위에서도 다른 Run 의 터미널은 남긴다', () => {
+  test('bound 범위에서도 다른 Run 의 터미널은 남긴다', async () => {
     const path = worktree('feat-b2')
     squashMerge('feat-b2', path)
     fx.terminals = [{ handle: 'term_codex', worktreePath: path }]
     boundToCoordinator(path, [{ dispatchId: 'ctx_o', agentTerminalHandle: 'term_codex' }])
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '다른 Run 의 worker 터미널 term_codex')
     lacks(calls(), 'terminal close')
   })
 
-  test('bound 범위에서 다른 Run 의 사용자 보유 터미널은 남긴다', () => {
+  test('bound 범위에서 다른 Run 의 사용자 보유 터미널은 남긴다', async () => {
     const path = worktree('feat-b3')
     squashMerge('feat-b3', path)
     fx.terminals = [{ handle: 'term_user', worktreePath: path }]
     boundToCoordinator(path, [{ dispatchId: 'ctx_o', agentTerminalHandle: 'term_user', terminalState: 'retained', resource: { terminalHandle: 'term_user', ownershipState: 'user_owned' } }])
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '남김: 사용자 보유 터미널')
     lacks(calls(), 'terminal close')
   })
 
-  test('bound 범위에서 Run 하나를 읽지 못하면 경로를 남긴다', () => {
+  test('bound 범위에서 Run 하나를 읽지 못하면 경로를 남긴다', async () => {
     const path = worktree('feat-b4')
     squashMerge('feat-b4', path)
     fx.terminals = [{ handle: 'term_mine', worktreePath: path }]
     boundToCoordinator(path)
     ;(fx.runs as Record<string, Row[] | null>).run_other = null
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '터미널 소유 상태 조회 실패')
     lacks(calls(), 'terminal close')
   })
 
-  test('Run 목록을 읽지 못하면 모르는 터미널을 남긴다', () => {
+  test('Run 목록을 읽지 못하면 모르는 터미널을 남긴다', async () => {
     const path = foreignTerminalAt('feat-o3')
     fx.workers = [{ dispatchId: 'own', dispatchStatus: 'completed', workerState: 'succeeded', resource: { worktreeId: `repo::${path}` } }]
     fx.scope = 'bound'
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '터미널 소유 상태 조회 실패')
     lacks(calls(), 'terminal close')
   })
 
-  test('--run 이 없으면 예전처럼 경로로 터미널을 찾는다', () => {
+  test('--run 이 없으면 예전처럼 경로로 터미널을 찾는다', async () => {
     const path = foreignTerminalAt('feat-o5')
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     gone(path, out)
     has(calls(), 'orca terminal close --terminal term_codex')
     has(calls(), 'worker-list --limit 100')
   })
 
-  test('PR 이 MERGED 가 아니면 터미널을 닫지 않는다', () => {
+  test('PR 이 MERGED 가 아니면 터미널을 닫지 않는다', async () => {
     const path = freshGoneBranch('fresh')
     fx.terminals = [{ handle: 'term_f', worktreePath: path }]
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
     has(out, '살아 있는 터미널')
     lacks(calls(), 'terminal close')
   })
 
-  test('터미널 목록을 읽지 못하면 아무것도 건드리지 않고 2 로 끝난다', () => {
+  test('터미널 목록을 읽지 못하면 아무것도 건드리지 않고 2 로 끝난다', async () => {
     const path = worktree('feat-x')
     squashMerge('feat-x', path)
     fx.orcaFail = true
-    runSweep(['--apply'], { code: 2 })
+    await runSweep(['--apply'], { code: 2 })
     assert.ok(existsSync(path))
   })
 })
 
 describe('PR 찾기', () => {
-  test('PR HEAD 가 worktree HEAD 보다 앞서면 받아 와 merged-head 로 넘긴다', () => {
+  test('PR HEAD 가 worktree HEAD 보다 앞서면 받아 와 merged-head 로 넘긴다', async () => {
     const path = worktree('feat-j')
     const other = join(fx.tmp, 'other')
     git('clone', '-q', '-b', 'feat-j', join(fx.tmp, 'repo-origin.git'), other)
@@ -683,15 +683,15 @@ describe('PR 찾기', () => {
     git('-C', other, 'push', '-q', 'origin', ':feat-j')
     fx.prs['feat-j'] = ['MERGED', ahead]
     assert.notEqual(git('-C', path, 'rev-parse', 'HEAD'), ahead)
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     gone(path, out)
     assert.ok(!branches().has('feat-j'))
   })
 
-  test('upstream 이름으로 PR 을 찾고 원격 브랜치를 지운다', () => {
+  test('upstream 이름으로 PR 을 찾고 원격 브랜치를 지운다', async () => {
     const path = renamedWorktree('dev/proj-topic', 'proj/topic')
     fx.prs['proj/topic'] = ['MERGED', git('-C', path, 'rev-parse', 'HEAD')]
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     gone(path, out)
     assert.ok(!branches().has('dev/proj-topic'))
     assert.ok(!remoteBranches().has('proj/topic'))
@@ -701,33 +701,33 @@ describe('PR 찾기', () => {
     lacks(calls(), '"head":')
   })
 
-  test('묶음 조회가 실패하면 이름마다 --head 로 읽고 upstream 이름에서 멈춘다', () => {
+  test('묶음 조회가 실패하면 이름마다 --head 로 읽고 upstream 이름에서 멈춘다', async () => {
     const path = renamedWorktree('dev/proj-topic', 'proj/topic')
     fx.prs['proj/topic'] = ['MERGED', git('-C', path, 'rev-parse', 'HEAD')]
     fx.ghFailOn = ['graphql']
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     gone(path, out)
     has(calls(), '"head":"proj/topic"')
     lacks(calls(), '"head":"dev/proj-topic"')
   })
 
-  test('upstream 이 없으면 이름 변형으로 PR 을 찾는다', () => {
+  test('upstream 이 없으면 이름 변형으로 PR 을 찾는다', async () => {
     const path = renamedWorktree('dev/proj-topic', 'proj/topic', false)
     git('-C', fx.repo, 'push', '-q', 'origin', '--delete', 'proj/topic')
     fx.prs['proj/topic'] = ['MERGED', git('-C', path, 'rev-parse', 'HEAD')]
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     gone(path, out)
   })
 
-  test('브랜치를 담지 않은 이름 변형 PR 은 무시한다', () => {
+  test('브랜치를 담지 않은 이름 변형 PR 은 무시한다', async () => {
     const path = worktree('dev/topic')
     fx.prs.topic = ['MERGED', git('-C', fx.repo, 'rev-parse', 'origin/main')]
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
     has(out, '남김')
   })
 
-  test('새 커밋이 더해진 원격 브랜치는 남긴다', () => {
+  test('새 커밋이 더해진 원격 브랜치는 남긴다', async () => {
     const path = renamedWorktree('dev/proj-b', 'proj/b')
     const head = git('-C', path, 'rev-parse', 'HEAD')
     git('-C', fx.repo, 'worktree', 'remove', path)
@@ -738,53 +738,53 @@ describe('PR 찾기', () => {
     git('-C', other, 'commit', '-q', '-m', 'more')
     git('-C', other, 'push', '-q', 'origin', 'proj/b')
     fx.prs['proj/b'] = ['MERGED', head]
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     assert.ok(!branches().has('dev/proj-b'), out)
     assert.ok(remoteBranches().has('proj/b'))
     has(out, '끝점이 머지된 커밋과 다르다')
   })
 
-  test('fork 에서 온 PR 은 맞지 않는다', () => {
+  test('fork 에서 온 PR 은 맞지 않는다', async () => {
     const path = worktree('feat-k')
     fx.prs['feat-k'] = ['MERGED', git('-C', path, 'rev-parse', 'HEAD'), true]
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
   })
 
-  test('빈 PR 조회는 PR 없음이고 worktree 를 남긴다', () => {
+  test('빈 PR 조회는 PR 없음이고 worktree 를 남긴다', async () => {
     const path = worktree('feat-l')
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
     has(out, 'PR 없음')
     assert.ok(remoteBranches().has('feat-l'))
   })
 
-  test('null 글자 조회는 머지가 아니다', () => {
+  test('null 글자 조회는 머지가 아니다', async () => {
     const path = worktree('feat-m')
     for (const name of ['feat-m', 'feat/m']) fx.ghRaw[name] = 'null'
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
     has(out, '조회 실패')
     assert.ok(branches().has('feat-m'))
   })
 
-  test('gh 가 실패하면 worktree 와 브랜치를 남긴다', () => {
+  test('gh 가 실패하면 worktree 와 브랜치를 남긴다', async () => {
     const path = worktree('feat-n')
     fx.ghFail = true
-    runSweep(['--apply'])
+    await runSweep(['--apply'])
     assert.ok(existsSync(path))
     assert.ok(branches().has('feat-n'))
   })
 })
 
 describe('짧은 출력', () => {
-  test('지운 것은 REMOVED, 끝 줄은 SWEEP <지운 수> <남긴 수> 다', () => {
+  test('지운 것은 REMOVED, 끝 줄은 SWEEP <지운 수> <남긴 수> 다', async () => {
     const path = worktree('feat-a')
     squashMerge('feat-a', path)
     fx.terminals = [{ handle: 'term_a', worktreePath: path }]
     fx.workers = [{ dispatchId: 'ctx_a', workerState: 'succeeded', resource: { worktreeId: `x::${path}`, releaseState: 'retained' } }]
     fx.env.ORCH_OUTPUT = 'short'
-    const out = runSweep(['--run', 'run_x', '--apply']).trim().split('\n')
+    const out = (await runSweep(['--run', 'run_x', '--apply'])).trim().split('\n')
     assert.ok(out.includes(`REMOVED ${path}`), out.join('\n'))
     assert.ok(out.includes('REMOVED terminal:term_a'), out.join('\n'))
     assert.ok(
@@ -796,17 +796,17 @@ describe('짧은 출력', () => {
     assert.equal(out.at(-1), `SWEEP ${removed} ${kept}`)
   })
 
-  test('dry-run 은 WOULD-REMOVE 와 SWEEP-DRY 이고 아무것도 바꾸지 않는다', () => {
+  test('dry-run 은 WOULD-REMOVE 와 SWEEP-DRY 이고 아무것도 바꾸지 않는다', async () => {
     const path = worktree('feat-a')
     squashMerge('feat-a', path)
     fx.env.ORCH_OUTPUT = 'short'
-    const out = runSweep().trim().split('\n')
+    const out = (await runSweep()).trim().split('\n')
     assert.ok(out.includes(`WOULD-REMOVE ${path}`), out.join('\n'))
     assert.match(out.at(-1) ?? '', /^SWEEP-DRY [1-9]\d* \d+$/)
     exists(path, out.join('\n'))
   })
 
-  test('sweepLine 은 실패 줄을 지움 줄보다 먼저 보고, 지시서 남김과 건너뜀을 KEPT 로 바꾼다', () => {
+  test('sweepLine 은 실패 줄을 지움 줄보다 먼저 보고, 지시서 남김과 건너뜀을 KEPT 로 바꾼다', async () => {
     const ctx: SweepContext = { path: null }
     assert.equal(sweepLine('원격 브랜치 삭제 실패 b: e', ctx), 'FAILED b e')
     assert.equal(sweepLine('  터미널 닫기 실패 term_x', ctx), 'FAILED terminal:term_x')

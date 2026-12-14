@@ -41,6 +41,11 @@ const PR_FIELDS = 'number,state,headRefOid,headRefName,isCrossRepository,title,a
 // 저장소마다 PR 조회를 묶는다(lib/pr/pr-lookup.ts). 한 실행 안에서 같은 저장소는 같은 것을 쓴다
 const lookups = new Map<string, PrLookup>()
 
+// 실행이 시작될 때 비운다. 운영은 실행마다 새 프로세스라 늘 비어 있고, 같은 프로세스에서 main 을 다시 부르는 테스트만 차이가 난다
+export function forgetLookups(): void {
+  lookups.clear()
+}
+
 export function lookupOf(repo: string): PrLookup {
   let found = lookups.get(repo)
   if (!found) {

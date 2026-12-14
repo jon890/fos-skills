@@ -289,9 +289,19 @@ import { scriptPath } from '../../lib/commands.ts'
 import { VERIFY_TTL_MS, dropVerifyRecord, verifyRecordAt, verifyRecords } from '../../lib/cleanup/verify-records.ts'
 import type { VerifyRecord } from '../../lib/cleanup/verify-records.ts'
 import { existsSync, readdirSync } from 'node:fs'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { mainCheckout } from '../../lib/git.ts'
 
 const REMOVE = scriptPath('remove-worktree')
+
+// 삭제 명령(remove-worktree.ts)을 부르는 자리. 운영은 자식으로 띄운다.
+// 테스트는 withRemoveWorktree 로 같은 프로세스의 main 을 끼운다(테스트에서 프로세스를 띄우지 않는다, 사용자 결정 2026-12-14). 시간 제한은 실제 실행으로만 본다
+export type RemoveWorktree = (args: string[]) => Promise<{ code: number; out: string; err: string }>
+const removers = new AsyncLocalStorage<RemoveWorktree>()
+
+export function withRemoveWorktree<T>(remove: RemoveWorktree, action: () => T): T {
+  return removers.run(remove, action)
+}
 
 const KEPT_BY_HOOK = '저장소 핸들러 거부'
 
@@ -936,7 +946,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   const removeArgs = [path, '--delete-branch', ...(m.mergedHead ? ['--merged-head', m.mergedHead] : [])]
   if (args.notMain !== undefined) removeArgs.push('--not-main', args.notMain)
   // remove-worktree.ts 는 OMC session-end hook 이 끝나기를 ORCH_HOOK_WAIT 초(기본 180)까지 기다린다
-  const removed = run(scriptCommand(REMOVE, removeArgs), { timeoutSec: args.removeTimeoutSec })
+  const injected = removers.getStore()
+  const removed = injected ? await injected(removeArgs) : run(scriptCommand(REMOVE, removeArgs), { timeoutSec: args.removeTimeoutSec })
   const said = removed.out || removed.err
   log(`  ${said.replaceAll('\n', '\n  ')}`)
   if (removed.code !== 0) {

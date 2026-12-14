@@ -16,6 +16,8 @@ import { cleanupWorktrees } from './steps/worktrees.ts'
 import { fire } from '../lib/coordinator/events.ts'
 import { prepare } from './steps/prepare.ts'
 import { prepareSession } from './steps/cli.ts'
+import { forgetLookups } from './steps/prs.ts'
+import { forgetReleased } from './steps/terminals.ts'
 import { withRun } from '../lib/proc.ts'
 import { allLaunches } from '../lib/launch/launched.ts'
 import { writeFileSync } from 'node:fs'
@@ -81,6 +83,8 @@ export function main(argv: string[], runner?: Runner): Promise<number> {
 }
 
 async function executeMain(argv: string[]): Promise<number> {
+  forgetReleased()
+  forgetLookups()
   markStage('session')
   const session = await prepareSession(argv)
   if ('code' in session) return session.code

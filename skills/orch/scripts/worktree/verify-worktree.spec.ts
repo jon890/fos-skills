@@ -1,103 +1,76 @@
-// worktree/verify-worktree.ts(orch worktree verify-add, verify-remove)의 main 을 같은 프로세스에서 부르고, git 은 메모리 가짜로 답한다.
+// worktree/verify-worktree.ts(orch worktree verify-add, verify-remove)의 main 을 같은 프로세스에서 부르고, git 은 공용 메모리 가짜로 답한다.
 // 스펙: docs/features/verify-worktree/spec.md 의 REQ1, REQ2.
 //
-// 가짜 git(memoryGit)은 이 스크립트가 부르는 명령만 안다. 워크트리를 만들면 폴더와 `.git` 파일을 실제로 만들고, 지우면 폴더를 지운다.
-// 커밋은 해시 목록이고 워크트리마다 HEAD 를 기억한다. 모르는 git 호출과 다른 명령은 거절로 남아 spawned 에 쌓인다.
+// 가짜 git 은 modules/testkit/git-memory.ts 의 MemoryGit 이다. 워크트리를 만들면 폴더와 `.git` 파일을 실제로 만들고, 지우면 폴더를 지운다.
+// git 이 아닌 명령은 거절로 남아 spawned 에 쌓인다.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
 import { main as orch } from '../../bin/orch.ts'
 import { throughEntry } from '../../tests/helpers/entry-start.ts'
 import { inProcess } from '../../tests/helpers/in-process.ts'
 import type { InProcessResult } from '../../tests/helpers/in-process.ts'
-import { repoGit } from '../../tests/helpers/repo-git.ts'
 import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
 import { readVerifyRecord, writeVerifyRecord } from '../lib/cleanup/verify-records.ts'
 import { main } from './verify-worktree.ts'
 
 let tmp = ''
 let repo = ''
-let git: MemoryGit
+let git: RepoGit
 
-const sha = (n: number) => n.toString(16).padStart(40, '0')
-const ok = (stdout = ''): RunResult => ({ code: 0, stdout: stdout ? `${stdout}\n` : '', stderr: '', timedOut: false })
-const fail = (code: number, stderr = ''): RunResult => ({ code, stdout: '', stderr, timedOut: false })
-
-// 저장소 하나와 그 워크트리들. commits 는 만든 차례의 해시이고 마지막이 주 checkout 의 HEAD 다
-class MemoryGit {
-  commits = [sha(1)]
-  worktrees = new Map<string, string>()
+// 저장소 하나를 공용 메모리 가짜로 둔다. 테스트가 커밋과 워크트리를 만들고 HEAD 를 읽는 도우미다
+class RepoGit {
+  readonly memory = new MemoryGit()
   readonly main: string
 
   constructor(main: string) {
     this.main = main
+    this.run(['init', '-q', '-b', 'main', main], dirname(main))
+    this.commit()
+  }
+
+  run(args: string[], cwd = this.main): string {
+    const done = this.memory.run(args, { cwd })
+    assert.equal(done.code, 0, `git ${args.join(' ')} 실패: ${done.stderr}`)
+    return done.stdout.trim()
   }
 
   head(): string {
-    return this.commits[this.commits.length - 1]
+    return this.run(['rev-parse', 'HEAD'])
   }
 
   commit(): string {
-    this.commits.push(sha(this.commits.length + 1))
+    this.run(['commit', '-q', '--allow-empty', '-m', 'commit'])
     return this.head()
   }
 
-  // git worktree add --detach <path> <커밋>. 폴더와 `.git` 파일을 만든다
+  // git worktree add --detach <path> <커밋>. 이미 있으면 false
   addWorktree(path: string, at: string): boolean {
-    if (existsSync(path)) return false
-    mkdirSync(path, { recursive: true })
-    writeFileSync(join(path, '.git'), `gitdir: ${join(this.main, '.git', 'worktrees')}\n`)
-    this.worktrees.set(realpathSync(path), at)
-    return true
+    return this.memory.run(['worktree', 'add', '-q', '--detach', path, at], { cwd: this.main }).code === 0
   }
 
   // 워크트리 안에서 커밋해 HEAD 를 옮긴다
   commitIn(path: string): void {
-    this.worktrees.set(realpathSync(path), this.commit())
+    this.run(['commit', '-q', '--allow-empty', '-m', 'commit'], path)
   }
 
-  resolve(rev: string): string | null {
-    const name = rev.replace(/\^\{commit\}$/, '')
-    if (name === 'HEAD') return this.head()
-    return this.commits.find((c) => c === name || (name.length >= 7 && c.startsWith(name))) ?? null
+  // git 의 워크트리 목록에 있는 연결 워크트리의 HEAD. 없으면 undefined
+  headOf(path: string): string | undefined {
+    const blocks = this.run(['worktree', 'list', '--porcelain']).split('\n\n')
+    const key = existsSync(path) ? realpathSync(path) : path
+    const block = blocks.find((b) => b.split('\n')[0] === `worktree ${key}` && key !== this.main)
+    return block
+      ?.split('\n')
+      .find((line) => line.startsWith('HEAD '))
+      ?.slice('HEAD '.length)
   }
 
   runner(refuse: Runner): Runner {
-    const located = repoGit(refuse)
-    return (argv: string[], opts: RunOptions = {}): RunResult => {
-      if (argv[0] !== 'git') return refuse(argv, opts)
-      const at = argv.indexOf('-C')
-      const dir = at >= 0 ? argv[at + 1] : (opts.cwd ?? process.cwd())
-      const args = at >= 0 ? argv.slice(at + 2) : argv.slice(1)
-      const where = existsSync(dir) ? realpathSync(dir) : dir
-      const tree = this.worktrees.has(where) ? where : null
-      if (args[0] === 'rev-parse' && args.includes('--git-common-dir')) return tree ? ok(join(this.main, '.git')) : located(argv, opts)
-      if (args[0] === 'rev-parse' && args[1] === '--verify') {
-        const found = this.resolve(args[args.length - 1])
-        return found ? ok(found) : fail(1)
-      }
-      if (args[0] === 'rev-parse' && args[1] === 'HEAD') return ok(tree ? (this.worktrees.get(tree) as string) : this.head())
-      if (args[0] === 'worktree' && args[1] === 'add') {
-        const [path, commit] = args.slice(-2)
-        return this.addWorktree(path, commit) ? ok() : fail(128, `fatal: '${path}' already exists\n`)
-      }
-      if (args[0] === 'worktree' && args[1] === 'remove') {
-        const path = args[args.length - 1]
-        const key = existsSync(path) ? realpathSync(path) : path
-        if (!this.worktrees.has(key)) return fail(128, `fatal: '${path}' is not a working tree\n`)
-        rmSync(path, { recursive: true, force: true })
-        this.worktrees.delete(key)
-        return ok()
-      }
-      if (args[0] === 'worktree' && args[1] === 'prune') {
-        for (const path of this.worktrees.keys()) if (!existsSync(path)) this.worktrees.delete(path)
-        return ok()
-      }
-      return located(argv, opts)
-    }
+    return (argv: string[], opts: RunOptions = {}): RunResult => (argv[0] === 'git' ? this.memory.run(argv.slice(1), { cwd: opts.cwd }) : refuse(argv, opts))
   }
 }
 
@@ -115,8 +88,7 @@ const verify = (...args: string[]) => verifyIn(repo, ...args)
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'verify-worktree-')))
   repo = join(tmp, 'repo')
-  mkdirSync(join(repo, '.git'), { recursive: true })
-  git = new MemoryGit(repo)
+  git = new RepoGit(repo)
 })
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
@@ -130,7 +102,7 @@ describe('orch worktree verify-add', () => {
     const path = join(repo, 'worktrees', 'repo', 'verify-pr1')
     assert.match(r.stdout, new RegExp(`^VERIFY-WORKTREE ${path} ${first}$`, 'm'))
     assert.match(r.stdout, /의존성은 이 워크트리 안에서 lockfile 로 설치한다/)
-    assert.equal(git.worktrees.get(path), first)
+    assert.equal(git.headOf(path), first)
     const record = readVerifyRecord(repo, 'pr1')
     assert.ok(record, '기록이 있어야 한다')
     assert.equal(record.path, path)
@@ -182,7 +154,7 @@ describe('orch worktree verify-remove', () => {
     assert.match(r.stdout, /^VERIFY-WORKTREE-REMOVED /m)
     assert.ok(!existsSync(path))
     assert.equal(readVerifyRecord(repo, 'done'), null)
-    assert.ok(!git.worktrees.has(path), 'git 의 워크트리 목록에서도 빠져야 한다')
+    assert.ok(git.headOf(path) === undefined, 'git 의 워크트리 목록에서도 빠져야 한다')
   })
 
   test('HEAD 가 만든 커밋에서 움직였으면 커밋을 잃지 않게 1 로 거부한다', async () => {
@@ -224,7 +196,7 @@ describe('orch worktree verify-remove', () => {
     assert.equal(r.code, 0, r.stderr)
     assert.match(r.stdout, /^VERIFY-WORKTREE-ABSENT /m)
     assert.equal(readVerifyRecord(repo, 'gone'), null)
-    assert.ok(!git.worktrees.has(path), 'prune 으로 git 의 워크트리 목록에서 빠져야 한다')
+    assert.ok(git.headOf(path) === undefined, 'prune 으로 git 의 워크트리 목록에서 빠져야 한다')
   })
 })
 
