@@ -1,2 +1,0 @@
-- 호환성: browser-driver 가 예전 설정 위치 `~/.claude/browser.config.json` 을 더 이상 읽지 않는다. 그 파일만 있으면 옮기는 명령을 stderr 경고로 낸다
-- 설치 캐시 밖에서 설정 후보가 없거나 여럿이면 `config-path` 가 빈 줄을 내고 설정 없이 자동 감지로 돈다. 설정이 필요하면 `BROWSER_CONFIG` 로 지정한다
