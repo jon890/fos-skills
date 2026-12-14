@@ -279,4 +279,20 @@ describe('세션 마무리의 지식 점검 묶음', () => {
     })
     assert.deepEqual(got['지식 점검'], { items: ['확인 실패: 후보 폴더를 읽지 못했다', ...KNOWLEDGE_TAIL], failed: false })
   })
+
+  test('from-workers/knowledge 에 옮기지 않은 파일이 있으면 후보 줄 뒤, 출처 꼴 예 앞에 그 절대경로 줄이 나온다', async () => {
+    const file = join(pathOf('from-workers', repo), 'knowledge', 'deploy.md')
+    write(file, '배포 절차 메모')
+    const got = await report()
+    assert.deepEqual(got['지식 점검'], { items: ['오늘 적힌 지식 후보 없음', `옮기지 않은 지식 파일: ${file}`, ...KNOWLEDGE_TAIL], failed: false })
+  })
+
+  test('옮김 기록 읽기가 예외를 던지면 옮기지 않은 지식 파일 자리에 확인 실패 줄이 나오고 묶음은 실패가 아니다', async () => {
+    const got = await report({
+      harvest: () => {
+        throw new Error('옮김 기록이 깨졌다')
+      },
+    })
+    assert.deepEqual(got['지식 점검'], { items: ['오늘 적힌 지식 후보 없음', '옮기지 않은 지식 파일: 확인 실패: 옮김 기록이 깨졌다', ...KNOWLEDGE_TAIL], failed: false })
+  })
 })

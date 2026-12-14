@@ -58,6 +58,7 @@
   - 새 비차단 제안은 ask 없이 다음에 다룬다고 회신하고 resolve 한다.
   - 회신 기준은 `skills/orch/references/replying.md` 를 따른다.
   - 스레드 회신과 해결은 `orch pr reply --pr <PR> <회신 map> [--resolve --fix-commit <SHA>]` 로 한다. 워크트리 권한 설정이 이 명령을 허용해 `gh api` 를 직접 부를 때처럼 권한 검사에 막히지 않는다.
+  - 고치지 않고 닫는 스레드는 고치지 않는 근거를 회신 본문에 적고 `--resolve --no-fix` 로 닫는다. 고친 스레드와 map 을 나눠 따로 부른다.
 - 지시서에서 사람에게 머지를 맡긴 경우를 빼고, 코디네이터가 PR 을 머지할 때까지 이 worker 가 맡는다.
   - 준비됨을 보낸 뒤에도 CI 실패, 충돌, 리뷰를 지시를 기다리지 않고 직접 처리한다.
   - CI 실패 로그는 실행이 끝나기 전에도 `orch ci log [<PR>]` 로 본다. `gh run view --log-failed` 는 실행이 끝나야 준다.

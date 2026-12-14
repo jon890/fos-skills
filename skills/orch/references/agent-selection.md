@@ -19,7 +19,7 @@
 | `impl-explore` | 저장소를 탐색해야 하는 여러 파일 구현 | `codex` `gpt-6.2-sol` `medium` / `claude` `claude-opus-5-5` `medium` / `grok` `grok-4.7` `high` | Codex 와 Claude 는 같은 등급이다. 한도가 남은 쪽을 고른다. Grok 은 결제와 잠금 경로 밖의 탐색 구현에 고른다 |
 | `small-fix` | 수정 위치가 정해진 작은 코드 수정. 분기나 상태가 있는 것 | `codex` `gpt-6.2-sol` `low` / `claude` `claude-opus-5-5` `medium` / `grok` `grok-4.7` `high` | Grok 은 결제와 잠금 경로 밖의 작은 수정에 고른다 |
 | `simple-apply` | 정해진 문구나 줄만 바꾸는 문서 수정, 설정 한 줄, 리뷰 지적 단순 반영 | `claude` `claude-haiku-5-5` `기본` / `codex` `gpt-6-luna` `기본` / `grok` `grok-4.7` `high` | 셋 다 고를 수 있다. Grok 은 결제와 잠금 경로 밖의 일에 고른다 |
-| `design` | 일반 기능의 technical-design, spec 인터뷰, 문단이나 규칙을 새로 쓰는 문서 일 | `codex` `gpt-6.2-sol` `medium` / `claude` `claude-opus-5-5` `medium` | 둘 다 같은 등급이다 |
+| `design` | 일반 기능의 technical-design, spec 인터뷰, 문단이나 규칙을 새로 쓰는 문서 일 | `codex` `gpt-6.2-sol` `medium` / `claude` `claude-opus-5-5` `medium` / `codex` `gpt-6.3-astra` `medium` | 셋 다 같은 등급이다. `gpt-6.3-astra` 는 머지 기록으로 앞 둘과 비교하려고 넣은 후보다 |
 | `hard-design` | 어려운 디버깅, 계약 설계, 데이터 마이그레이션 | `claude` `claude-fable-5-2` `기본` / `codex` `gpt-6.3-astra` `medium` | 둘 다 같은 등급이다 |
 | `impl-hard` | 여러 모듈에 걸친 큰 구조 정리처럼 정말 어려운 구현 | `claude` `claude-fable-5-2` `기본` / `codex` `gpt-6.3-astra` `medium` | 둘 다 같은 등급이다 |
 | `visual` | 화면이나 이미지를 보고 판정, 브라우저나 앱 조작 | `claude` `claude-sonnet-5-5` `low` / `codex` `gpt-6.2-sol` `low` | 둘 다 같은 등급이다 |

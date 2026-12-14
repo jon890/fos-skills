@@ -24,11 +24,10 @@
 // 종료 코드는 둘 중 큰 값을 낸다. 뒤에 돈 검사기의 값으로 덮으면
 // "검사기가 돌지 못함" 이 "위반 발견" 으로 내려가고, 호출한 쪽은 보고된 위반만 고치고 넘어간다.
 
-import { spawnSync } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { constants } from 'node:os'
 import { dirname, join } from 'node:path'
-import { isMain, write } from './io.ts'
+import { isMain, spawnSync, write } from './io.ts'
 
 const HERE = realpathSync(import.meta.dirname)
 const STYLE = join(HERE, 'korean-style-check.ts')
@@ -51,7 +50,7 @@ function runScript(script: string, args: string[], stdio: 'inherit' | ['inherit'
 }
 
 // 명령 본체. stdout 과 stderr 에 직접 쓰고 종료 코드를 돌려준다. argv 는 명령 이름 뒤의 인자다.
-export async function main(argv: string[]): Promise<number> {
+export function main(argv: string[]): number {
   if (argv[0] === '--where') {
     write(1, `${dirname(HERE)}\n`)
     return 0
@@ -156,4 +155,4 @@ export async function main(argv: string[]): Promise<number> {
   return status
 }
 
-if (isMain(import.meta.url, import.meta.main)) process.exitCode = await main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

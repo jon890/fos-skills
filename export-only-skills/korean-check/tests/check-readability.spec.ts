@@ -4,10 +4,9 @@
 // 명령 경로는 helpers.ts 의 READABILITY 상수 하나다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { READABILITY, SCRIPTS_DIR, cleanEnv, findingsByLine, lineOf, run, sampleFile, tempDir, write } from './helpers.ts'
+import { READABILITY, SCRIPTS_DIR, findingsByLine, lineOf, run, sampleFile, tempDir, write } from './helpers.ts'
 import { realpathSync, symlinkSync } from 'node:fs'
 
 // 실패한 QUOTE, DOT 아래 붙는 제안 줄은 「제안」 describe 가 따로 본다. 다른 사례는 발견 줄만 비교하도록 제안 줄을 뺀다
@@ -716,17 +715,17 @@ describe('링크로 부르기', () => {
   test('일반 모드의 stdout 과 종료 코드가 같다', () => {
     const path = write(join(tempDir(), 'a.md'), '고쳤다 — 빠졌다.\n\n값 (a (b)).\n')
     const direct = read([path])
-    const viaLink = spawnSync(link(), [path], { env: cleanEnv(), encoding: 'utf8' })
-    assert.deepEqual([viaLink.status, viaLink.stdout], [direct.code, direct.stdout])
+    const viaLink = run([process.execPath, link(), path])
+    assert.deepEqual([viaLink.code, viaLink.stdout], [direct.code, direct.stdout])
   })
   test('훅 모드는 경고를 additionalContext 에 담고 경고가 없으면 출력이 없다', () => {
     const dir = tempDir()
     const bad = write(join(dir, 'a.md'), '고쳤다 — 빠졌다.\n')
     const good = write(join(dir, 'b.md'), '문제 없다.\n')
-    const call = (file_path: string) => spawnSync(link(), ['--hook'], { env: cleanEnv(), input: JSON.stringify({ tool_input: { file_path } }), encoding: 'utf8' })
+    const call = (file_path: string) => run([process.execPath, link(), '--hook'], { input: JSON.stringify({ tool_input: { file_path } }) })
     const hit = call(bad)
-    assert.equal(hit.status, 0)
+    assert.equal(hit.code, 0)
     assert.ok(JSON.parse(hit.stdout).hookSpecificOutput.additionalContext.includes(`${bad}:1  실패 [DASH]`))
-    assert.deepEqual([call(good).status, call(good).stdout], [0, ''])
+    assert.deepEqual([call(good).code, call(good).stdout], [0, ''])
   })
 })

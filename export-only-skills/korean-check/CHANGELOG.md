@@ -2,6 +2,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.8.1 (2026-12-14)
+
+- 테스트가 프로세스 없이 검사기를 부를 수 있게 `io.ts` 에 출력, 표준 입력, 자식 실행을 바꿔 끼울 자리를 연다. 검사 동작과 출력은 같다
+
 ## 0.8.0 (2026-12-07)
 
 - 커밋 훅의 `--staged` 검사가 저장소의 `.claude/korean-check-exclude.txt` 에 적은 경로를 뺀다. 파일을 직접 넘기는 검사는 목록을 보지 않는다.
