@@ -160,7 +160,7 @@ test('doctor 는 지금 쓰는 옛 보드만 이전하라고 알린다', () => {
   const args = ['--skip-version', '--skip-questions', '--repo', tmp]
   const preview = doctor(args)
   assert.ok(preview.stdout.includes(`OLD-BOARD ${old}:`), preview.stdout + preview.stderr)
-  assert.match(preview.stdout, /orch doctor migrate --repo .*--apply/)
+  assert.ok(preview.stdout.includes(`${join(tmp, '.orch/board.json')} 로 직접 옮기고`), preview.stdout)
   const fresh = join(tmp, '.orch/board.json')
   write(fresh, '{"items":[]}')
   assert.doesNotMatch(doctor(args).stdout, /OLD-BOARD/)
@@ -168,7 +168,7 @@ test('doctor 는 지금 쓰는 옛 보드만 이전하라고 알린다', () => {
   assert.ok(doctor(args).stdout.includes(`OLD-BOARD ${old}:`))
 })
 
-test('doctor 는 설정이 가리키는 보드 파일이 없거나 옛 미리보기 폴더에 파일이 남았으면 알린다', () => {
+test('doctor 는 설정이 가리키는 보드 파일이 없으면 알린다', () => {
   git('init', '-q', tmp)
   const args = ['--skip-version', '--skip-questions', '--repo', tmp]
   write(join(tmp, '.orch/board.json'), '{"items":[]}')
@@ -176,9 +176,6 @@ test('doctor 는 설정이 가리키는 보드 파일이 없거나 옛 미리보
   const missing = doctor(args)
   assert.ok(missing.stdout.includes(`MISSING-BOARD cleanup.board ${join(tmp, '.omc/board.json')}:`), missing.stdout + missing.stderr)
   assert.doesNotMatch(missing.stdout, /MISSING-BOARD finish\.board/)
-  assert.doesNotMatch(missing.stdout, /OLD-PREVIEWS/)
-  write(join(tmp, '.omc/previews/a.html'), '<html>')
-  assert.match(doctor(args).stdout, /OLD-PREVIEWS .*\.omc\/previews: orch doctor migrate --repo .*\.orch\/previews 에 옮긴다/)
 })
 
 describe('없는 기능 폴더', () => {

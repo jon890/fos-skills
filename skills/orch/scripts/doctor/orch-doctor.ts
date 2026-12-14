@@ -69,8 +69,6 @@
 //     REMOTE-ALIAS-MISSING <별칭> 은 remote.host 의 별칭이 ssh 설정에 없을 때(`ssh -G` 의 hostname 이 별칭 그대로) 낸다.
 //     REMOTE-READY <별칭>(<hostname>) 은 remote 절이 있으면 원격 인스턴스 준비 목록(접속, node, 의존성, 비밀값, 대상 명령, JDK, 브라우저, Gradle 저장소면 Gradle 캐시)을 들여 쓴 줄로 낸다.
 //     둘 다 접속하지 않고, 경고라 종료 코드를 바꾸지 않는다(remoteLines, 스펙 docs/features/machine-load/spec.md REQ14, REQ17).
-//     OLD-PREVIEWS <폴더> 는 옛 미리보기 폴더(.omc/previews)에 파일이 남았을 때 낸다. 미리보기 자리는 <orch 루트>/previews 이고
-//     `orch doctor migrate` 가 옮긴다. 경고라 종료 코드를 바꾸지 않는다.
 //
 // 비공개 낱말 목록 판정(늘 본다):
 //     비공개 낱말 목록(lib/private-words.ts 의 privateWordsPath)에 낱말이 없고 --repo 가 GitHub 공개 저장소면 PRIVATE-WORDS-MISSING 을 낸다.
@@ -257,7 +255,7 @@
 
 import { shellSshAgentLines, worktreeSshAgentLines } from '../lib/launch/ssh-agent.ts'
 import { callerRun, mainDoctorLines } from '../lib/coordinator/main-guard.ts'
-import { defaultBoardPath } from '../../../../modules/work-board/path.ts'
+import { BOARD_PATHS, defaultBoardPath } from '../../../../modules/work-board/path.ts'
 import { legacyBoardRoot, resolveBoardSetting } from '../lib/board/board-file.ts'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from 'node:fs'
 import { bundleRoot, installLayout, staleBundle, staleLoopBundles } from '../lib/coordinator/loop-bundle.ts'
@@ -287,7 +285,7 @@ import { defaultBase, mainCheckout } from '../lib/git.ts'
 import { orchContext } from '../lib/bundle.ts'
 import { fragmentDoctorLines } from '../lib/setup/shared-fragments.ts'
 import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from '../lib/coordinator/loop.ts'
-import { hasFiles, orchDir, pathOf } from '../lib/paths.ts'
+import { orchDir, pathOf } from '../lib/paths.ts'
 import { acceptedPr, isCore, isOpen as feedbackOpen, scan as scanFeedback } from '../lib/records/feedback.ts'
 import { feedbackRepos, prResult, sentMarker } from '../lib/records/feedback-loop.ts'
 import { moveToTrash } from '../lib/spec/spec.ts'
@@ -532,13 +530,12 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
     if (setting === undefined || typeof setting === 'string') {
       const board = setting ? resolveBoardSetting(repo, setting) : defaultBoardPath(repo)
       if (legacyBoardRoot(board)) {
-        lines.push(`OLD-BOARD ${board}: ${orchWord()} doctor migrate --repo ${shQuote(repo)} 로 미리 본 뒤 --apply 로 옮긴다`)
+        lines.push(`OLD-BOARD ${board}: 보드를 쓰는 세션을 멈춘 뒤 ${join(legacyBoardRoot(board) ?? mainCheckout(repo), BOARD_PATHS[0])} 로 직접 옮기고, finish.board 가 옛 경로면 그 키를 지운다`)
       }
     }
     lines.push(...missingBoardFiles(repo, config))
     lines.push(...missingFeatureLines(repo, config))
   }
-  lines.push(...oldPreviews(repo))
   lines.push(...missingAdrReservation(repo, config))
   lines.push(...legacyReviewKeys(config))
   lines.push(...remoteLines(repo, config))
@@ -717,13 +714,6 @@ function missingBoardFiles(repo: string, config: Config): string[] {
     if (!isFile(board)) lines.push(`MISSING-BOARD ${section}.board ${board}: 그 파일이 없다. 보드 파일 경로로 고치거나 키를 지운다(기본 ${defaultBoardPath(repo)})`)
   }
   return lines
-}
-
-// 머리 주석의 OLD-PREVIEWS. 옛 미리보기 폴더는 정리가 보지 않는다
-function oldPreviews(repo: string): string[] {
-  const old = join(mainCheckout(repo), '.omc', 'previews')
-  if (!hasFiles(old)) return []
-  return [`OLD-PREVIEWS ${old}: ${orchWord()} doctor migrate --repo ${shQuote(repo)} 로 미리 본 뒤 --apply 로 ${pathOf('previews', repo)} 에 옮긴다`]
 }
 
 // 머리 주석의 LEGACY-REVIEW-KEY. queue.auto_review 의 옛 문구 판정 키는 읽지 않는다. 종료 코드에는 영향이 없다

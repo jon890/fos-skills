@@ -124,7 +124,7 @@ skills/orch/scripts/config/config-show-all.spec.ts
 skills/orch/scripts/config/orch-config.spec.ts
 skills/orch/scripts/core/config-zone-heavy-readers.spec.ts
 skills/orch/scripts/dashboard/orch-dashboard.spec.ts
-skills/orch/scripts/doctor/migrate-orch-dir.spec.ts
+skills/orch/scripts/doctor/migrate-hooks.spec.ts
 skills/orch/scripts/doctor/orch-doctor.spec.ts
 skills/orch/scripts/feedback/feedback-candidates.spec.ts
 skills/orch/scripts/followup/orch-followup.spec.ts

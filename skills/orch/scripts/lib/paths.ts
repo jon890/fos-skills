@@ -27,8 +27,8 @@
 // 보드 기본 위치는 work-board 가 정한다. lib/board/board-file.ts 가 finish.board 와 함께 해석한다.
 //
 // 옛 구조: .claude/orch-overlay.md, .claude/orch-finish.json, .omc/orch/, .omc/handoffs/specs/ 가 남아 있으면
-// (폴더는 안에 파일이 있을 때만 센다) requireMigrated 가 옮기는 명령(migrate-orch-dir.ts)을 알린다.
-// 옛 위치를 읽는 분기는 두지 않는다. 옮길 쌍의 기본 표 DEFAULT_MOVES 도 여기 둔다.
+// (폴더는 안에 파일이 있을 때만 센다) requireMigrated 가 옛 위치마다 옮길 새 자리(LEGACY_MOVES)를 알린다.
+// 옛 위치를 읽는 분기와 옮기는 명령은 두지 않는다. 사용자가 직접 옮긴다.
 //
 // git 무시: 루트가 저장소 안에 있고 git 이 아직 무시하지 않으면 `git rev-parse --git-path info/exclude` 파일에
 // /<루트>/ 한 줄을 더한다. 저장소의 .gitignore 는 바꾸지 않는다. 그 파일은 워크트리끼리 함께 쓴다.
@@ -39,7 +39,6 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { orchWord } from './commands.ts'
 import { inside, real } from './fs.ts'
-import { shQuote } from './py.ts'
 import { git, gitMemoKey, gitMayFind, mainCheckout } from './git.ts'
 
 const DEFAULT_ROOT = '.orch'
@@ -66,21 +65,14 @@ export const NAMES: Readonly<Record<string, string>> = Object.freeze({
 // 폴더가 아니라 파일인 이름. ensure 가 그 부모 폴더만 만든다.
 export const FILES: ReadonlySet<string> = new Set(['overlay', 'config', 'reference'])
 
-// (옛 경로, 새 경로). 옛 경로는 주 checkout 기준, 새 경로는 루트 기준이다. 앞의 쌍이 먼저 옮긴다.
-export const DEFAULT_MOVES: ReadonlyArray<readonly [string, string]> = [
+// 남아 있으면 명령을 막는 옛 위치(주 checkout 기준)와 옮길 새 자리(루트 기준, 빈 문자열은 루트 자신).
+// 옛 보드는 읽기를 이어 가므로 doctor 에서 따로 알린다.
+export const LEGACY_MOVES: ReadonlyArray<readonly [string, string]> = [
   ['.claude/orch-overlay.md', 'overlay.md'],
   ['.claude/orch-finish.json', 'config.json'],
-  ['.omc/orch/scripts', 'bin'],
   ['.omc/orch', ''],
   ['.omc/handoffs/specs', 'specs'],
-  ['.omc/handoffs/queue', 'queue'],
-  ['.omc/state/wait-important-lost.json', 'state/wait-important-lost.json'],
-  ['.omc/state/notify-conflicts.json', 'state/notify-conflicts.json'],
-  ['.omc/previews', 'previews'],
 ]
-
-// 남아 있으면 명령을 막는 옛 위치. 옛 보드는 읽기를 이어 가므로 doctor 에서 따로 알린다.
-export const LEGACY_MARKERS: readonly string[] = ['.claude/orch-overlay.md', '.claude/orch-finish.json', '.omc/orch', '.omc/handoffs/specs']
 
 const DEFAULT_BYPASS = '설정 파일을 --config 로 직접 준다'
 
@@ -161,8 +153,8 @@ export function makeParent(target: string, repo: string): void {
 }
 
 // 파일이거나, 안에 파일이 하나라도 있는 폴더인지. 빈 폴더만 남은 옛 위치는 옮길 것이 없다.
-// 심볼릭 링크는 따라가지 않고 파일로 센다. migrate-orch-dir.ts 도 옮길지 판정할 때 쓴다.
-export function hasFiles(target: string): boolean {
+// 심볼릭 링크는 따라가지 않고 파일로 센다.
+function hasFiles(target: string): boolean {
   let stat
   try {
     stat = lstatSync(target)
@@ -183,19 +175,29 @@ export function hasFiles(target: string): boolean {
 // 남아 있는 옛 위치 목록(주 checkout 기준 상대경로).
 export function legacyPaths(repo: string): string[] {
   const root = mainCheckout(repo)
-  return LEGACY_MARKERS.filter((rel) => hasFiles(join(root, rel)))
+  return LEGACY_MOVES.map(([old]) => old).filter((rel) => hasFiles(join(root, rel)))
 }
 
-// 옛 구조가 남아 있으면 옮기는 명령을 stderr 로 알리고 false 를 돌려준다. 부르는 쪽은 종료 코드 2 로 끝난다.
+// 옛 위치마다 옮길 새 자리 줄. 폴더는 안의 항목을 새 자리에 합친다
+function moveLines(repo: string, left: string[]): string[] {
+  const root = orchDir(repo)
+  return left.map((old) => {
+    const target = LEGACY_MOVES.find(([from]) => from === old)?.[1] ?? ''
+    const note = old === '.omc/orch' ? ` (scripts 폴더는 ${join(root, NAMES.bin)} 로)` : ''
+    return `    ${join(mainCheckout(repo), old)} -> ${target ? join(root, target) : root}${note}`
+  })
+}
+
+// 옛 구조가 남아 있으면 옮길 자리를 stderr 로 알리고 false 를 돌려준다. 부르는 쪽은 종료 코드 2 로 끝난다.
 // bypass 는 옮기기 전에 그 명령을 돌리는 방법이다. null 이나 빈 문자열이면 그 줄을 쓰지 않는다.
 export function requireMigrated(repo: string, script: string, bypass: string | null = DEFAULT_BYPASS): boolean {
   const left = legacyPaths(repo)
   if (left.length === 0) return true
   const lines = [
-    `${script}: orch 작업 폴더를 옮기기 전이다. 옛 위치가 남아 있다: ${left.join(', ')}`,
+    `${script}: 옛 위치가 남아 있다: ${left.join(', ')}`,
     `  새 위치(${orchDir(repo)})의 설정과 지시서만 읽으므로 이대로 돌면 저장소 값이 빠진다.`,
-    `  머지 큐와 worker 가 돌지 않을 때 옮긴다: ${orchWord()} doctor migrate --repo ${shQuote(mainCheckout(repo))} --apply`,
-    '  이미 옮겼는데 다시 나오면 옮긴 포장 스크립트(bin)나 다른 도구가 옛 폴더를 다시 만든 것이다. ' + '그 스크립트의 옛 경로를 고친 뒤 다시 옮긴다.',
+    '  옮기는 명령은 없다. 머지 큐와 worker 가 돌지 않을 때 아래 자리로 직접 옮긴다(폴더는 안의 항목을 합친다).',
+    ...moveLines(repo, left),
   ]
   if (bypass) lines.push(`  옮기기 전에 꼭 돌려야 하면 ${bypass}.`)
   process.stderr.write(`${lines.join('\n')}\n`)
@@ -206,5 +208,5 @@ export function requireMigrated(repo: string, script: string, bypass: string | n
 export function warnLegacy(repo: string, script: string): void {
   const left = legacyPaths(repo)
   if (left.length === 0) return
-  process.stderr.write(`${script}: 옛 위치가 남아 있다(${left.join(', ')}). 대기가 끝나면 ${orchWord()} doctor migrate --repo ${shQuote(mainCheckout(repo))} 로 옮긴다\n`)
+  process.stderr.write(`${script}: 옛 위치가 남아 있다(${left.join(', ')}). 대기가 끝나면 ${orchWord()} paths check 가 알리는 자리로 직접 옮긴다\n`)
 }

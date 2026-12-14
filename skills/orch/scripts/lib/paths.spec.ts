@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
-import { ensure, FILES, legacyPaths, makeParent, NAMES, orchDir, pathOf, requireMigrated, warnLegacy } from './paths.ts'
+import { ensure, FILES, legacyPaths, makeParent, NAMES, orchDir, pathOf, requireMigrated } from './paths.ts'
 import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 // CI 에는 git 작성자 설정이 없어 커밋이 실패하고, 로컬의 전역 설정은 결과를 바꿀 수 있어 둘 다 고정한다.
@@ -39,7 +39,7 @@ function write(rel: string, body: string) {
   writeFileSync(file, body)
 }
 
-// stderr 로 낸 것을 모은다. requireMigrated 와 warnLegacy 의 안내 줄을 본다.
+// stderr 로 낸 것을 모은다. requireMigrated 의 안내 줄을 본다.
 function captureStderr<T>(fn: () => T): { value: T; text: string } {
   const original = process.stderr.write.bind(process.stderr)
   let text = ''
@@ -207,45 +207,17 @@ describe('boardPath', () => {
 })
 
 describe('옛 구조', () => {
-  test('옛 구조가 없으면 통과한다', () => {
-    assert.deepEqual(legacyPaths(repo), [])
-    const { value, text } = captureStderr(() => requireMigrated(repo, 'x'))
-    assert.equal(value, true)
-    assert.equal(text, '')
-  })
-
-  test('파일이 든 옛 위치를 모두 알린다', () => {
-    write('.claude/orch-finish.json', '{}')
-    write('.omc/orch/wait.json', '{}')
-    assert.deepEqual(legacyPaths(repo), ['.claude/orch-finish.json', '.omc/orch'])
-  })
-
-  test('빈 옛 폴더는 옛 위치로 세지 않는다', () => {
+  test('옛 위치에 파일이 있으면 requireMigrated 가 옮길 자리를 알리고 false 다', () => {
     mkdirSync(join(repo, '.omc/orch/specs'), { recursive: true })
-    assert.deepEqual(legacyPaths(repo), [])
-  })
-
-  test('옛 위치에 파일이 있으면 requireMigrated 가 옮기는 명령과 함께 false 다', () => {
+    assert.equal(captureStderr(() => requireMigrated(repo, 'x')).value, true, '빈 옛 폴더는 옛 위치로 세지 않는다')
     write('.omc/handoffs/specs/spec-a.md', 'x')
+    write('.omc/orch/wait.json', '{}')
     const { value, text } = captureStderr(() => requireMigrated(repo, 'finish-pr'))
     assert.equal(value, false)
-    assert.match(text, /^finish-pr: orch 작업 폴더를 옮기기 전이다\. 옛 위치가 남아 있다: \.omc\/handoffs\/specs$/m)
-    // 앞 낱말은 PATH 에 따라 orch 나 진입점 경로다(lib/commands.ts 의 orchWord)
-    assert.ok(text.includes(` doctor migrate --repo ${repo} --apply`), `옮기는 명령이 없다: ${text}`)
+    assert.match(text, /^finish-pr: 옛 위치가 남아 있다: \.omc\/orch, \.omc\/handoffs\/specs$/m)
+    assert.ok(text.includes(`${join(repo, '.omc/handoffs/specs')} -> ${join(repo, '.orch/specs')}`), `옮길 자리가 없다: ${text}`)
+    assert.ok(text.includes(`${join(repo, '.omc/orch')} -> ${join(repo, '.orch')} (scripts 폴더는 ${join(repo, '.orch/bin')} 로)`), text)
+    assert.ok(!text.includes('doctor migrate'), `지운 명령을 안내한다: ${text}`)
     assert.ok(text.includes('설정 파일을 --config 로 직접 준다'), `우회 방법 줄이 없다: ${text}`)
-  })
-
-  test('bypass 가 null 이면 우회 방법 줄을 쓰지 않는다', () => {
-    write('.claude/orch-overlay.md', '# 오버레이\n')
-    const { value, text } = captureStderr(() => requireMigrated(repo, 'orch_paths', null))
-    assert.equal(value, false)
-    assert.ok(!text.includes('옮기기 전에 꼭 돌려야 하면'), text)
-  })
-
-  test('warnLegacy 는 알리기만 한다', () => {
-    write('.claude/orch-finish.json', '{}')
-    const { text } = captureStderr(() => warnLegacy(repo, 'wait-important'))
-    assert.ok(text.startsWith('wait-important: 옛 위치가 남아 있다(.claude/orch-finish.json)'), text)
-    assert.ok(text.includes(` doctor migrate --repo ${repo} 로 옮긴다`), text)
   })
 })

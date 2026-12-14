@@ -206,9 +206,6 @@ test('옛 칸을 포함한 삭제와 변경은 막고 조회는 허용한다', (
   assert.equal(ok(['get', 'queue.before']).stdout, '"echo old"\n')
   ok(['set', 'routing.review_author', 'bot'])
   assert.equal(get().queue.before, 'echo old')
-  mkdirSync(join(repo, '.claude'), { recursive: true })
-  writeFileSync(join(repo, '.claude/orch-finish.json'), '{}')
-  for (const args of [['show'], ['get', 'queue.before'], ['set', 'routing.review_author', 'bot'], ['unset', 'queue']]) refused(args, /옛|migrate/, 2)
 })
 
 test('자유 이름의 객체를 편집해도 프로토타입을 읽거나 바꾸지 않는다', () => {
