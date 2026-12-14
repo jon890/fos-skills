@@ -197,6 +197,11 @@ export function closeForClosedPr(handles: string[], pr: Pr, apply: boolean, log:
 // 이번 실행에서 반납한 dispatch. 끝난 dispatch 를 먼저 반납한 워크트리를 치울 때 같은 dispatch 를 다시 반납하지 않는다
 const released = new Set<string>()
 
+// 실행이 시작될 때 비운다. 운영은 실행마다 새 프로세스라 늘 비어 있고, 같은 프로세스에서 main 을 다시 부르는 테스트만 차이가 난다
+export function forgetReleased(): void {
+  released.clear()
+}
+
 export function releaseDispatches(mine: WorkerRow[], apply: boolean, log: Log, indent: string): void {
   for (const w of mine) {
     const dispatch = w.dispatchId
