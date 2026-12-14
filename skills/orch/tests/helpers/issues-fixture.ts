@@ -2,11 +2,11 @@
 // 기본: 공개 저장소 jon890/fos-skills, 기본 브랜치 main 에 기능 스펙 docs/features/a/spec.md, 보드 기능 항목 feat-a(doing, 이슈 없음),
 //   설정 issues.enabled true, 낱말 목록 한 줄(secret-word), self 가 있는 머신 정책.
 
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { claimFixture, viaMemory, type ClaimFixture } from './claims-fixture.ts'
+import { claimFixture, type ClaimFixture } from './claims-fixture.ts'
+import { callMain } from '../fixtures/in-process.ts'
 import { withIssuesGitHub } from '../fixtures/issues-github.ts'
 
 export const SLUG = 'jon890/fos-skills'
@@ -72,10 +72,10 @@ export function issueRecords(f: ClaimFixture): { baseline: Record<string, string
   }
 }
 
-// orch 스크립트 하나를 fixture 환경과 메모리 모델 실행기로 부른다
-export function orch(f: ClaimFixture, script: string, args: string[], env: NodeJS.ProcessEnv = {}): { code: number; stdout: string; stderr: string } {
-  const done = spawnSync(process.execPath, viaMemory(join(SCRIPTS, script), ...args), { cwd: f.repo, encoding: 'utf8', env: { ...f.env, ...env } })
-  return { code: done.status ?? -1, stdout: done.stdout, stderr: done.stderr }
+// orch 스크립트 하나의 main 을 fixture 환경으로 같은 프로세스에서 부른다. GitHub 는 상태 파일의 메모리 모델이다
+export async function orch(f: ClaimFixture, script: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<{ code: number; stdout: string; stderr: string }> {
+  const done = await callMain(join(SCRIPTS, script), args, { cwd: f.repo, env: { ...f.env, ...env } })
+  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
 export const boardIssue = (f: ClaimFixture, ...args: string[]) => orch(f, 'board/board-issue.ts', [...args, '--repo', f.repo])

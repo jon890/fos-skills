@@ -29,9 +29,9 @@ function setBoard(f: IssueFixture, items: Array<Record<string, unknown>>): void 
   writeFileSync(f.board, JSON.stringify({ items }))
 }
 
-function linked(): IssueFixture {
+async function linked(): Promise<IssueFixture> {
   const f = issueFixture()
-  assert.equal(boardIssue(f, 'feat-a').code, 0)
+  assert.equal((await boardIssue(f, 'feat-a')).code, 0)
   return f
 }
 
@@ -50,7 +50,7 @@ test('상주 루프는 완료와 결정 대기 항목을 건너뛰고 진행 대
 })
 
 test('항목이 done 이 되면 머지된 PR 목록 댓글을 달고 이슈를 완료로 닫는다', async () => {
-  const f = linked()
+  const f = await linked()
   setBoard(f, [item(f, { status: 'done', 'merged-pr': '15, 12' })])
   const lines = await tick(f)
   assert.deepEqual(lines, [`ISSUE-CLOSED feat-a ${URL1} completed`])
@@ -61,7 +61,7 @@ test('항목이 done 이 되면 머지된 PR 목록 댓글을 달고 이슈를 �
 })
 
 test('중간 단계 PR 이 머지돼 항목이 doing 이면 이슈를 닫지 않는다', async () => {
-  const f = linked()
+  const f = await linked()
   setBoard(f, [item(f, { status: 'doing', 'merged-pr': '12', 'feature-final-pr': '15' })])
   assert.deepEqual(await tick(f), [])
   assert.equal(issue1(f).state, 'open')
@@ -69,7 +69,7 @@ test('중간 단계 PR 이 머지돼 항목이 doing 이면 이슈를 닫지 않
 })
 
 test('항목이 한 틱만 없으면 닫지 않고 두 틱 연속 없으면 계획 안 함으로 닫고 알린다', async () => {
-  const f = linked()
+  const f = await linked()
   setBoard(f, [])
   assert.deepEqual(await tick(f), [])
   assert.equal(issue1(f).state, 'open')
@@ -78,7 +78,7 @@ test('항목이 한 틱만 없으면 닫지 않고 두 틱 연속 없으면 계�
 })
 
 test('인계로 내린 항목의 이슈는 닫지 않는다', async () => {
-  const f = linked()
+  const f = await linked()
   const dir = join(f.repo, '.orch', 'state', 'handoffs')
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'ho-20261207000000-ab.json'), JSON.stringify({ version: 1, id: 'ho-20261207000000-ab', role: 'send', state: 'done', issue: URL1, item: 'feat-a', peer: { id: PEER.id, environment: 'peer', coordinator: 'term' }, branch: 'b', commit: 'c'.repeat(40), summary: '요약', messages: [], updatedAt: '' }))
@@ -90,7 +90,7 @@ test('인계로 내린 항목의 이슈는 닫지 않는다', async () => {
 })
 
 test('인계한 일이 새 항목으로 되돌아오면 맡은 뒤 이전 머지 기록까지 모아 닫는다', async () => {
-  const f = linked()
+  const f = await linked()
   setBoard(f, [item(f, { 'merged-pr': '12' })])
   await tick(f)
   const dir = join(f.repo, '.orch', 'state', 'handoffs')
@@ -114,7 +114,7 @@ test('인계한 일이 새 항목으로 되돌아오면 맡은 뒤 이전 머지
 })
 
 test('다른 맥이 맡았거나 넘기는 중인 이슈는 항목이 사라져도 닫지 않고 알린다', async () => {
-  const f = linked()
+  const f = await linked()
   const state = JSON.parse(readFileSync(f.state, 'utf8'))
   state.issues[`${SLUG}#1`].comments.push({ id: 900, login: 'jon890', body: claimBody({ kind: 'handoff', mac: ME.id, name: ME.name, to: PEER.id, toName: PEER.name, handoff: 'ho-20261207000000-cd' }, 'jon890') })
   writeFileSync(f.state, JSON.stringify(state))
@@ -127,7 +127,7 @@ test('다른 맥이 맡았거나 넘기는 중인 이슈는 항목이 사라져�
 })
 
 test('보드를 읽지 못한 틱에는 이슈를 닫지 않는다', async () => {
-  const f = linked()
+  const f = await linked()
   writeFileSync(f.board, '{깨진 보드')
   await tick(f)
   await tick(f)
@@ -136,7 +136,7 @@ test('보드를 읽지 못한 틱에는 이슈를 닫지 않는다', async () =>
 })
 
 test('마지막 PR 이 머지된 것을 본 뒤 지운 항목은 완료로 닫는다', async () => {
-  const f = linked()
+  const f = await linked()
   setBoard(f, [item(f, { 'merged-pr': '12, 15', 'feature-final-pr': '15' })])
   await tick(f)
   setBoard(f, [])
@@ -145,9 +145,9 @@ test('마지막 PR 이 머지된 것을 본 뒤 지운 항목은 완료로 닫�
 })
 
 test('orch board del 은 지우기 전에 항목 상태를 이슈 기록에 남겨 틱 사이에 done 이 된 항목도 완료로 닫는다', async () => {
-  const f = linked()
+  const f = await linked()
   setBoard(f, [item(f, { status: 'done', 'merged-pr': '12' })])
-  const del = orch(f, 'board/board-edit.ts', ['del', 'feat-a', '--force', '--repo', f.repo])
+  const del = await orch(f, 'board/board-edit.ts', ['del', 'feat-a', '--force', '--repo', f.repo])
   assert.equal(del.code, 0, del.stderr)
   assert.equal(issueRecords(f).items['feat-a'].lastStatus, 'done')
   await tick(f)
@@ -156,7 +156,7 @@ test('orch board del 은 지우기 전에 항목 상태를 이슈 기록에 남�
 
 test('스펙 PR 머지로 기능 폴더 칸이 채워진 항목에 다음 틱이 이슈를 만든다', async () => {
   const f = issueFixture({ config: {}, items: [] })
-  orch(f, 'config/orch-config.ts', ['set', 'issues.enabled', 'true', '--json', '--repo', f.repo])
+  await orch(f, 'config/orch-config.ts', ['set', 'issues.enabled', 'true', '--json', '--repo', f.repo])
   setBoard(f, [{ id: 'feat-b', title: '기능 B', status: 'doing', details: ['1. 기능 spec'] }])
   assert.deepEqual(await tick(f), [])
   setBoard(f, [{ id: 'feat-b', title: '기능 B', status: 'doing', details: ['✓ 1. 기능 spec'], feature: FOLDER, 'feature-repo': f.repo }])
@@ -221,7 +221,7 @@ test('설정도 기록도 이슈 칸도 없는 저장소에서는 GitHub 를 부
 })
 
 test('완료 닫기가 실패한 뒤 다시 닫을 때 머지된 PR 목록 댓글을 또 달지 않는다', async () => {
-  const f = linked()
+  const f = await linked()
   setBoard(f, [item(f, { status: 'done', 'merged-pr': '12' })])
   patchGh(f, { fail: ['issue close'] })
   assert.match((await tick(f)).join('\n'), /ISSUE-ERROR feat-a: 이슈를 닫지 못했다/)
@@ -231,7 +231,7 @@ test('완료 닫기가 실패한 뒤 다시 닫을 때 머지된 PR 목록 댓�
 })
 
 test('보드 파일이 사라지면 항목이 지워진 것으로 보지 않고 이슈를 닫지 않는다', async () => {
-  const f = linked()
+  const f = await linked()
   rmSync(f.board)
   await tick(f)
   assert.deepEqual(await tick(f), [])
@@ -241,7 +241,7 @@ test('보드 파일이 사라지면 항목이 지워진 것으로 보지 않고 
 test('만들기를 건너뛴 항목에 사람이 보드로 이슈를 적으면 루프가 그 이슈를 가져와 닫기 대상으로 삼는다', async () => {
   const url7 = `https://github.com/${SLUG}/issues/7`
   const f = issueFixture({ words: null, gh: { issues: { [`${SLUG}#7`]: { title: '사람이 붙인 이슈', comments: [], assignees: [], state: 'open' } } } })
-  boardIssue(f, 'feat-a')
+  await boardIssue(f, 'feat-a')
   assert.equal(issueRecords(f).items['feat-a'].state, 'skipped')
   setBoard(f, [item(f, { issue: url7 })])
   await tick(f)
@@ -255,7 +255,7 @@ test('다른 저장소 이슈라 제외한 항목은 orch board issue 로도 검
   setBoard(f, [item(f, { issue: other })])
   const lines = await tick(f)
   assert.ok(lines.some((line) => line.startsWith('ISSUE-SKIP feat-a: 보드의 이슈')), lines.join('\n'))
-  const done = boardIssue(f, 'feat-a')
+  const done = await boardIssue(f, 'feat-a')
   assert.equal(done.code, 1)
   assert.match(done.stdout, /ISSUE-ATTACH-REFUSED feat-a: 이슈 저장소\(other\/repo\)/)
   assert.equal(issueRecords(f).items['feat-a'].state, 'skipped')
@@ -268,7 +268,7 @@ const writes = (f: IssueFixture) => ghState(f).calls.filter((call) => /issue clo
 const completionComments = (f: IssueFixture) => issue1(f).comments.filter((comment) => comment.body.startsWith('머지된 PR:'))
 
 test('대소문자가 다른 이슈 주소를 같은 연결로 묶고 모든 항목의 PR을 한 댓글에 모은다', async () => {
-  const f = linked()
+  const f = await linked()
   const otherCase = URL1.replace(SLUG, SLUG.toUpperCase())
   const second = { id: 'feat-b', title: '후속 항목', status: 'doing', issue: otherCase }
   setBoard(f, [item(f, { status: 'done', 'merged-pr': '12, 15' }), second])
@@ -283,7 +283,7 @@ test('대소문자가 다른 이슈 주소를 같은 연결로 묶고 모든 항
 })
 
 test('완료 없이 지운 항목이 있으면 남은 항목이 끝난 뒤 계획 안 함으로 닫는다', async () => {
-  const f = linked()
+  const f = await linked()
   const second = { id: 'feat-b', title: '후속 항목', status: 'doing', issue: URL1 }
   setBoard(f, [item(f), second])
   await tick(f)
@@ -298,7 +298,7 @@ test('완료 없이 지운 항목이 있으면 남은 항목이 끝난 뒤 계�
 })
 
 test('완료 댓글 응답을 잃고 PR 목록이 바뀌면 같은 댓글을 고쳐 닫는다', async () => {
-  const f = linked()
+  const f = await linked()
   setBoard(f, [item(f, { status: 'done', 'merged-pr': '12' })])
   patchGh(f, { loseCompletionComment: true })
   await tick(f)
@@ -311,7 +311,7 @@ test('완료 댓글 응답을 잃고 PR 목록이 바뀌면 같은 댓글을 고
 })
 
 test('완료 댓글 작성이 실패하고 조회로도 찾을 수 없으면 닫기와 재작성을 보류한다', async () => {
-  const f = linked()
+  const f = await linked()
   setBoard(f, [item(f, { status: 'done' })])
   patchGh(f, { fail: ['body=머지된 PR'] })
   await tick(f)
@@ -323,7 +323,7 @@ test('완료 댓글 작성이 실패하고 조회로도 찾을 수 없으면 닫
 })
 
 test('같은 보드를 두 프로세스에서 마무리해도 완료 댓글과 닫기 호출은 한 건씩이다', async () => {
-  const f = linked()
+  const f = await linked()
   setBoard(f, [item(f, { status: 'done', 'merged-pr': '12' })])
   const run = promisify(execFile)
   const moduleUrl = new URL('./issues.ts', import.meta.url).href
@@ -335,7 +335,7 @@ test('같은 보드를 두 프로세스에서 마무리해도 완료 댓글과 �
 })
 
 test('과거에 댓글을 단 기록은 기존 댓글을 이어 쓰고 종료 기록은 새 쓰기를 막는다', async () => {
-  const f = linked()
+  const f = await linked()
   const file = join(f.repo, '.orch', 'state', 'issues.json')
   const legacy = issueRecords(f)
   delete (legacy as Partial<typeof legacy>).closures
@@ -468,7 +468,7 @@ test('지시서와 보드가 다른 이슈를 가리키면 새 이슈 생성 없
 })
 
 test('새 업무 연결의 권한 확인이 실패하면 기존의 완료 항목도 이슈를 닫지 않는다', async () => {
-  const f = linked()
+  const f = await linked()
   writeFileSync(f.config, JSON.stringify(taskSettings))
   setBoard(f, [item(f, { status: 'done' }), { id: 'next', title: '추가 작업', status: 'wait', task: URL1 }])
   patchGh(f, { fail: ['/permission'] })
@@ -483,7 +483,7 @@ test('새 업무 연결의 권한 확인이 실패하면 기존의 완료 항목
 })
 
 test('완료 항목만 있어도 쓰기 권한이나 이슈 상태를 읽지 못하면 댓글도 달지 않는다', async () => {
-  const f = linked()
+  const f = await linked()
   setBoard(f, [item(f, { status: 'done' })])
   const before = writes(f).length
   for (const endpoint of ['/permission', `repos/${SLUG}/issues/1`]) {
@@ -495,7 +495,7 @@ test('완료 항목만 있어도 쓰기 권한이나 이슈 상태를 읽지 못
 })
 
 test('보드의 이슈가 기록과 달라지면 두 이슈 모두 닫지 않는다', async () => {
-  const f = linked()
+  const f = await linked()
   setBoard(f, [
     item(f, { status: 'done', issue: URL7 }),
     { id: 'explicit', title: '다른 연결', status: 'done', issue: URL7 },
@@ -523,7 +523,7 @@ const allIssues = { issues: { enabled: true, scope: 'all' } }
 
 test('전체 범위는 이미 있던 항목을 건너뛰고 직접 올린 새 일반 항목에 이슈를 붙인다', async () => {
   const f = issueFixture({ config: allIssues, items: [{ id: 'old', title: '기존 작업', status: 'wait' }] })
-  const added = orch(f, 'board/board-edit.ts', ['set', 'bug', 'wait', '--title', '새 오류', '--repo', f.repo])
+  const added = await orch(f, 'board/board-edit.ts', ['set', 'bug', 'wait', '--title', '새 오류', '--repo', f.repo])
   assert.equal(added.code, 0, added.stderr)
   assert.equal(boardItems(f).find((row) => row.id === 'bug')?.issue, URL1)
   await tick(f)
@@ -541,7 +541,7 @@ test('스펙 인터뷰는 먼저 이슈를 만들고 스펙 머지 뒤 같은 �
   setBoard(f, [{ id: 'interview', title: '새 기능을 정한다', status: 'doing', details: ['1. 기능 spec'] }])
   const linked = await inFixture(f, () => linkPreparedIssue(f.repo, 'interview', prepared.key))
   assert.equal(boardItems(f)[0].issue, URL1, linked.join('\n'))
-  const reattached = boardIssue(f, 'interview', '--attach', URL1)
+  const reattached = await boardIssue(f, 'interview', '--attach', URL1)
   assert.equal(reattached.code, 0, reattached.stderr)
 
   setBoard(f, [item(f, { feature: FOLDER, 'merged-pr': '12' })])
@@ -562,7 +562,7 @@ test('스펙 인터뷰는 먼저 이슈를 만들고 스펙 머지 뒤 같은 �
 
 test('일반 작업의 이슈는 원격 인스턴스로 넘길 때에도 재사용하고 배포 뒤 확인을 마치면 한 번 닫는다', async () => {
   const f = issueFixture({ config: allIssues, items: [] })
-  const added = orch(f, 'board/board-edit.ts', ['set', 'bug', 'wait', '--title', '배포 오류', '--repo', f.repo])
+  const added = await orch(f, 'board/board-edit.ts', ['set', 'bug', 'wait', '--title', '배포 오류', '--repo', f.repo])
   assert.equal(added.code, 0, added.stderr)
   const handed = await inFixture(f, () => ensureIssueForDistribution(f.repo, 'bug'))
   assert.equal(handed.issue, URL1)
@@ -582,7 +582,7 @@ test('일반 작업의 이슈는 원격 인스턴스로 넘길 때에도 재사�
 
 test('일반 항목의 이슈 생성 응답을 잃어도 인계가 기록의 생성 표지로 같은 이슈를 찾는다', async () => {
   const f = issueFixture({ config: allIssues, items: [], gh: { loseCreate: true } })
-  const added = orch(f, 'board/board-edit.ts', ['set', 'bug', 'wait', '--title', '저장 오류', '--repo', f.repo])
+  const added = await orch(f, 'board/board-edit.ts', ['set', 'bug', 'wait', '--title', '저장 오류', '--repo', f.repo])
   assert.equal(added.code, 0, added.stderr)
   assert.equal(boardItems(f)[0].issue, undefined)
   const outcome = await inFixture(f, () => ensureIssueForDistribution(f.repo, 'bug'))
