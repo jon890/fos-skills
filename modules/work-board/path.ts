@@ -1,15 +1,15 @@
-import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { gitExec } from '../kit/git-exec.ts'
 import { BOARD_PATHS } from './locations.ts'
 
 export { BOARD_PATHS } from './locations.ts'
 
-// 받은 폴더가 속한 git 작업 트리의 최상위. git 밖이면 '' 다
+// 받은 폴더가 속한 git 작업 트리의 최상위. git 밖이면 '' 다. git 은 modules/kit/git-exec.ts 로 불러 테스트가 withGitExec 로 바꿔 끼운다
 export function gitTop(cwd: string): string {
-  const done = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-  return done.status === 0 ? (done.stdout ?? '').trim() : ''
+  const done = gitExec(['rev-parse', '--show-toplevel'], { cwd })
+  return done.code === 0 ? done.stdout.trim() : ''
 }
 
 // 테스트가 git 을 띄우지 않고 작업 트리 최상위를 정해 넣는 자리다. 동기 호출 안에서만 바꾼다

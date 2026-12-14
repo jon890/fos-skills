@@ -122,11 +122,6 @@ skills/orch/scripts/board/board-sync-feature.spec.ts
 skills/orch/scripts/board/board-sync-pr.spec.ts
 skills/orch/scripts/board/board-sync-rows.spec.ts
 skills/orch/scripts/board/board-sync.spec.ts
-skills/orch/scripts/board/handoff-distribution.spec.ts
-skills/orch/scripts/board/handoff-pull.spec.ts
-skills/orch/scripts/board/handoff-return-push.spec.ts
-skills/orch/scripts/board/handoff-return.spec.ts
-skills/orch/scripts/board/handoff-transfer.spec.ts
 skills/orch/scripts/board/issues.spec.ts
 skills/orch/scripts/ci/fb-ci-log.spec.ts
 skills/orch/scripts/cleanup/cleanup-keep-lost.spec.ts
@@ -191,8 +186,6 @@ skills/orch/scripts/lib/distribution/distribute-tick-config.spec.ts
 skills/orch/scripts/lib/distribution/distribute-tick-receive.spec.ts
 skills/orch/scripts/lib/distribution/distribute-tick-resend.spec.ts
 skills/orch/scripts/lib/distribution/distribute-tick.spec.ts
-skills/orch/scripts/lib/distribution/handoff-address.spec.ts
-skills/orch/scripts/lib/distribution/relay-tick.spec.ts
 skills/orch/scripts/lib/git.spec.ts
 skills/orch/scripts/lib/github/gh-budget.spec.ts
 skills/orch/scripts/lib/github/gh-open-prs.spec.ts
@@ -279,8 +272,6 @@ skills/orch/scripts/queue/queue-gate-integration.spec.ts
 skills/orch/scripts/queue/queue-gate.spec.ts
 skills/orch/scripts/queue/queue-migrations.spec.ts
 skills/orch/scripts/queue/reserve-migration.spec.ts
-skills/orch/scripts/relay/relay-flow.spec.ts
-skills/orch/scripts/relay/relay-race.spec.ts
 skills/orch/scripts/request/request.spec.ts
 skills/orch/scripts/routing/routing-recommend.spec.ts
 skills/orch/scripts/routing/routing-tasks.spec.ts
@@ -354,11 +345,9 @@ skills/orch/tests/helpers/claims-fixture.ts
 skills/orch/tests/helpers/distribute-driver.ts
 skills/orch/tests/helpers/distribute-tick-world.ts
 skills/orch/tests/helpers/fake-inproc-launch.ts
-skills/orch/tests/helpers/handoff-world.ts
 skills/orch/tests/helpers/init-repo.ts
 skills/orch/tests/helpers/issues-fixture.ts
 skills/orch/tests/helpers/launch-worker-world.ts
-skills/orch/tests/helpers/relay-world.ts
 skills/orch/tests/structure/script-folders.spec.ts
 skills/plan/tests/adr-docs.spec.ts
 skills/plan/tests/check-feature-base.spec.ts

@@ -1,0 +1,1053 @@
+{
+ "git": "git version 2.50.1 (Apple Git-155)",
+ "steps": [
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "origin.git"
+   ],
+   "note": "bare 저장소를 만든다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "a"
+   ],
+   "note": "보내는 맥 저장소를 만든다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "remote",
+    "add",
+    "origin",
+    "<root>/origin.git"
+   ],
+   "note": "원격을 더한다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "remote",
+    "get-url",
+    "origin"
+   ],
+   "note": "원격 주소를 읽는다",
+   "expect": {
+    "code": 0,
+    "stdout": "<root>/origin.git\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "remote",
+    "get-url",
+    "upstream"
+   ],
+   "note": "없는 원격 주소",
+   "stderr": true,
+   "expect": {
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: No such remote 'upstream'\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "init"
+   ],
+   "note": "빈 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "HEAD:refs/heads/main"
+   ],
+   "note": "main 을 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "worktree",
+    "add",
+    "-q",
+    "-b",
+    "feat/x",
+    "<root>/wt-x"
+   ],
+   "note": "새 브랜치의 워크트리",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "work"
+   ],
+   "note": "워크트리에서 빈 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "feat/x"
+   ],
+   "note": "브랜치를 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "ls-remote",
+    "origin",
+    "refs/heads/feat/x"
+   ],
+   "note": "원격 브랜치 끝",
+   "expect": {
+    "code": 0,
+    "stdout": "<c1>\trefs/heads/feat/x\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "ls-remote",
+    "origin",
+    "refs/heads/feat/none"
+   ],
+   "note": "없는 원격 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "worktree",
+    "list",
+    "--porcelain"
+   ],
+   "note": "워크트리 목록",
+   "expect": {
+    "code": 0,
+    "stdout": "worktree <root>/a\nHEAD <c2>\nbranch refs/heads/main\n\nworktree <root>/wt-x\nHEAD <c1>\nbranch refs/heads/feat/x\n\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir"
+   ],
+   "note": "주 checkout 의 공통 git 폴더",
+   "expect": {
+    "code": 0,
+    "stdout": "<root>/a/.git\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir"
+   ],
+   "note": "연결 워크트리의 공통 git 폴더",
+   "expect": {
+    "code": 0,
+    "stdout": "<root>/a/.git\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "rev-parse",
+    "--show-toplevel"
+   ],
+   "note": "워크트리 최상위",
+   "expect": {
+    "code": 0,
+    "stdout": "<root>/wt-x\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "rev-parse",
+    "--is-inside-work-tree"
+   ],
+   "note": "작업 트리 안인가",
+   "expect": {
+    "code": 0,
+    "stdout": "true\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "rev-parse",
+    "--git-dir"
+   ],
+   "note": "git 폴더",
+   "expect": {
+    "code": 0,
+    "stdout": ".git\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "info/exclude"
+   ],
+   "note": "exclude 파일 자리",
+   "expect": {
+    "code": 0,
+    "stdout": "<root>/a/.git/info/exclude\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "HEAD"
+   ],
+   "note": "HEAD 확인",
+   "expect": {
+    "code": 0,
+    "stdout": "<c1>\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "refs/heads/feat/x"
+   ],
+   "note": "로컬 브랜치 확인",
+   "expect": {
+    "code": 0,
+    "stdout": "<c1>\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "refs/heads/feat/none"
+   ],
+   "note": "없는 로컬 브랜치",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "status",
+    "--porcelain"
+   ],
+   "note": "깨끗한 상태",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "wt-x/dirty.txt",
+   "text": "x\n"
+  },
+  {
+   "write": "wt-x/docs/a.md",
+   "text": "첫 줄\n둘째 줄\n"
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "status",
+    "--porcelain"
+   ],
+   "note": "추적하지 않는 파일과 폴더",
+   "expect": {
+    "code": 0,
+    "stdout": "?? dirty.txt\n?? docs/\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "모두 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "status",
+    "--porcelain"
+   ],
+   "note": "스테이징한 상태",
+   "expect": {
+    "code": 0,
+    "stdout": "A  dirty.txt\nA  docs/a.md\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "diff",
+    "--cached",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    "--diff-filter=ACMT"
+   ],
+   "note": "스테이징한 이름",
+   "expect": {
+    "code": 0,
+    "stdout": "dirty.txt\u0000docs/a.md\u0000"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "--cached",
+    "-U0",
+    "--text",
+    "--no-textconv",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-renames",
+    "--src-prefix=a/",
+    "--dst-prefix=b/"
+   ],
+   "note": "스테이징한 diff",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/dirty.txt b/dirty.txt\nnew file mode 100644\nindex 0000000..587be6b\n--- /dev/null\n+++ b/dirty.txt\n@@ -0,0 +1 @@\n+x\ndiff --git a/docs/a.md b/docs/a.md\nnew file mode 100644\nindex 0000000..b466950\n--- /dev/null\n+++ b/docs/a.md\n@@ -0,0 +1,2 @@\n+첫 줄\n+둘째 줄\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "reset",
+    "-q"
+   ],
+   "note": "스테이징을 푼다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "status",
+    "--porcelain"
+   ],
+   "note": "푼 뒤 상태",
+   "expect": {
+    "code": 0,
+    "stdout": "?? dirty.txt\n?? docs/\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "다시 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "commit",
+    "-q",
+    "--no-verify",
+    "-m",
+    "wip: 진행 중"
+   ],
+   "note": "훅 없이 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "rev-parse",
+    "HEAD"
+   ],
+   "note": "커밋 id",
+   "expect": {
+    "code": 0,
+    "stdout": "<c3>\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "rev-parse",
+    "--short",
+    "HEAD"
+   ],
+   "note": "짧은 커밋 id",
+   "expect": {
+    "code": 0,
+    "stdout": "<c3:short>\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "none"
+   ],
+   "note": "바꿀 것 없는 커밋",
+   "expect": {
+    "code": 1,
+    "stdout": "On branch feat/x\nnothing to commit, working tree clean\n"
+   }
+  },
+  {
+   "write": "wt-x/docs/a.md",
+   "text": "첫 줄\n고친 줄\n셋째 줄\n"
+  },
+  {
+   "rm": "wt-x/dirty.txt"
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "status",
+    "--porcelain"
+   ],
+   "note": "고치고 지운 상태",
+   "expect": {
+    "code": 0,
+    "stdout": " D dirty.txt\n M docs/a.md\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "다시 모두 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "--cached",
+    "-U0",
+    "--text",
+    "--no-textconv",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-renames",
+    "--src-prefix=a/",
+    "--dst-prefix=b/"
+   ],
+   "note": "고친 diff",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/dirty.txt b/dirty.txt\ndeleted file mode 100644\nindex 587be6b..0000000\n--- a/dirty.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\ndiff --git a/docs/a.md b/docs/a.md\nindex b466950..b0029d3 100644\n--- a/docs/a.md\n+++ b/docs/a.md\n@@ -2 +2,2 @@\n-둘째 줄\n+고친 줄\n+셋째 줄\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "diff",
+    "--cached",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    "--diff-filter=ACMT"
+   ],
+   "note": "고친 이름(ACMT)",
+   "expect": {
+    "code": 0,
+    "stdout": "docs/a.md\u0000"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "commit",
+    "-q",
+    "--no-verify",
+    "-m",
+    "fix: 고친 줄\n\n본문 줄"
+   ],
+   "note": "두 번째 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "-c",
+    "core.quotePath=false",
+    "log",
+    "--format=%B",
+    "HEAD",
+    "--not",
+    "--remotes=origin"
+   ],
+   "note": "push 하지 않은 커밋의 메시지",
+   "expect": {
+    "code": 0,
+    "stdout": "fix: 고친 줄\n\n본문 줄\n\nwip: 진행 중\n\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "-c",
+    "core.quotePath=false",
+    "log",
+    "--format=",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    "--diff-filter=ACMT",
+    "--diff-merges=first-parent",
+    "HEAD",
+    "--not",
+    "--remotes=origin"
+   ],
+   "note": "push 하지 않은 커밋의 파일 이름",
+   "expect": {
+    "code": 0,
+    "stdout": "docs/a.md\u0000dirty.txt\u0000docs/a.md\u0000"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "-c",
+    "core.quotePath=false",
+    "log",
+    "--format=",
+    "-p",
+    "-U0",
+    "--text",
+    "--no-textconv",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-renames",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--diff-merges=first-parent",
+    "HEAD",
+    "--not",
+    "--remotes=origin"
+   ],
+   "note": "push 하지 않은 커밋의 패치",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/dirty.txt b/dirty.txt\ndeleted file mode 100644\nindex 587be6b..0000000\n--- a/dirty.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\ndiff --git a/docs/a.md b/docs/a.md\nindex b466950..b0029d3 100644\n--- a/docs/a.md\n+++ b/docs/a.md\n@@ -2 +2,2 @@\n-둘째 줄\n+고친 줄\n+셋째 줄\ndiff --git a/dirty.txt b/dirty.txt\nnew file mode 100644\nindex 0000000..587be6b\n--- /dev/null\n+++ b/dirty.txt\n@@ -0,0 +1 @@\n+x\ndiff --git a/docs/a.md b/docs/a.md\nnew file mode 100644\nindex 0000000..b466950\n--- /dev/null\n+++ b/docs/a.md\n@@ -0,0 +1,2 @@\n+첫 줄\n+둘째 줄\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "log",
+    "-1",
+    "--format=%s"
+   ],
+   "note": "마지막 커밋 제목",
+   "expect": {
+    "code": 0,
+    "stdout": "fix: 고친 줄\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "show",
+    "HEAD:docs/a.md"
+   ],
+   "note": "커밋의 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "첫 줄\n고친 줄\n셋째 줄\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "show",
+    "HEAD:none.txt"
+   ],
+   "note": "커밋에 없는 파일",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: path 'none.txt' does not exist in 'HEAD'\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "cat-file",
+    "-e",
+    "HEAD^{commit}"
+   ],
+   "note": "아는 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "HEAD:refs/heads/feat/x"
+   ],
+   "note": "로컬 끝을 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "b"
+   ],
+   "note": "받는 맥 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "b",
+   "git": [
+    "remote",
+    "add",
+    "origin",
+    "<root>/origin.git"
+   ],
+   "note": "받는 맥의 원격",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "b",
+   "git": [
+    "fetch",
+    "-q",
+    "origin",
+    "feat/x"
+   ],
+   "note": "브랜치를 받는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "b",
+   "git": [
+    "log",
+    "-1",
+    "--format=%s",
+    "FETCH_HEAD"
+   ],
+   "note": "받은 끝의 제목",
+   "expect": {
+    "code": 0,
+    "stdout": "fix: 고친 줄\n"
+   }
+  },
+  {
+   "cwd": "b",
+   "git": [
+    "worktree",
+    "add",
+    "-q",
+    "-b",
+    "feat/x",
+    "<root>/wt-b",
+    "FETCH_HEAD"
+   ],
+   "note": "받은 끝으로 워크트리",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-b",
+   "git": [
+    "show",
+    "HEAD:docs/a.md"
+   ],
+   "note": "받은 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "첫 줄\n고친 줄\n셋째 줄\n"
+   }
+  },
+  {
+   "cwd": "wt-b",
+   "git": [
+    "status",
+    "--porcelain"
+   ],
+   "note": "받은 워크트리 상태",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "b",
+   "git": [
+    "worktree",
+    "list",
+    "--porcelain"
+   ],
+   "note": "받는 맥의 워크트리 목록",
+   "expect": {
+    "code": 0,
+    "stdout": "worktree <root>/b\nHEAD <c4>\nbranch refs/heads/main\n\nworktree <root>/wt-b\nHEAD <c5>\nbranch refs/heads/feat/x\n\n"
+   }
+  },
+  {
+   "cwd": "wt-b",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "home work"
+   ],
+   "note": "받는 맥에서 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "other"
+   ],
+   "note": "보내는 맥에서 다른 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "feat/x"
+   ],
+   "note": "보내는 맥이 먼저 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-b",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "HEAD:refs/heads/feat/x"
+   ],
+   "note": "앞서간 원격에 push 는 거절된다",
+   "stderr": true,
+   "expect": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "To <root>/origin.git\n ! [rejected]        HEAD -> feat/x (fetch first)\nerror: failed to push some refs to '<root>/origin.git'\nhint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: 'git pull' before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n"
+   }
+  },
+  {
+   "cwd": "b",
+   "git": [
+    "cat-file",
+    "-e",
+    "refs/heads/none^{commit}"
+   ],
+   "note": "모르는 커밋",
+   "expect": {
+    "code": 128,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "wt-b",
+   "git": [
+    "worktree",
+    "add",
+    "-q",
+    "-b",
+    "feat/x-follow",
+    "<root>/wt-follow",
+    "feat/x"
+   ],
+   "note": "다른 브랜치의 워크트리",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "wt-follow/follow.txt",
+   "text": "후속\n"
+  },
+  {
+   "cwd": "wt-follow",
+   "git": [
+    "status",
+    "--porcelain"
+   ],
+   "note": "후속 워크트리 상태",
+   "expect": {
+    "code": 0,
+    "stdout": "?? follow.txt\n"
+   }
+  },
+  {
+   "cwd": "b",
+   "git": [
+    "worktree",
+    "remove",
+    "--force",
+    "<root>/wt-follow"
+   ],
+   "note": "워크트리를 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "b",
+   "git": [
+    "worktree",
+    "list",
+    "--porcelain"
+   ],
+   "note": "지운 뒤 목록",
+   "expect": {
+    "code": 0,
+    "stdout": "worktree <root>/b\nHEAD <c4>\nbranch refs/heads/main\n\nworktree <root>/wt-b\nHEAD <c6>\nbranch refs/heads/feat/x\n\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "branch",
+    "feat/none"
+   ],
+   "note": "브랜치를 만든다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "refs/heads/feat/none"
+   ],
+   "note": "만든 브랜치 확인",
+   "expect": {
+    "code": 0,
+    "stdout": "<c2>\n"
+   }
+  },
+  {
+   "write": "a/.orch/board.json",
+   "text": "{}\n"
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "status",
+    "--porcelain"
+   ],
+   "note": "주 checkout 의 추적하지 않는 폴더",
+   "expect": {
+    "code": 0,
+    "stdout": "?? .orch/\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "check-ignore",
+    "-q",
+    "--no-index",
+    ".orch/"
+   ],
+   "note": "무시하지 않은 폴더",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "a/.git/info/exclude",
+   "text": "# git ls-files --others --exclude-from=.git/info/exclude\n.orch/\n"
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "check-ignore",
+    "-q",
+    "--no-index",
+    ".orch/"
+   ],
+   "note": "무시한 폴더",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "status",
+    "--porcelain"
+   ],
+   "note": "무시한 뒤 상태",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "rev-parse",
+    "--show-toplevel"
+   ],
+   "note": "git 밖",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: not a git repository (or any of the parent directories): .git\n"
+   }
+  }
+ ]
+}

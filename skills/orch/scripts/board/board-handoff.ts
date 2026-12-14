@@ -71,7 +71,6 @@
 //   질문 전달의 RELAY-* 줄(lib/distribution/relay.ts 머리 주석).
 // 종료 코드: 0 성공(--sync 는 기다리는 일이 있어도 0), 1 송신을 거절했거나 보내지 못했다, 2 사용법 오류
 
-import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -408,11 +407,11 @@ function worktreeOf(repo: string, branch: string): string | null {
 function unpushedFindings(cwd: string, local: string, remote: string | null): Array<{ where: string; entry: number }> | null {
   const known = remote && git(cwd, ['cat-file', '-e', `${remote}^{commit}`]).code === 0 ? [remote] : []
   const range = [local, '--not', ...known, '--remotes=origin']
-  const read = (args: string[]) => spawnSync('git', ['-c', 'core.quotePath=false', 'log', ...args, ...range], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  const read = (args: string[]) => git(cwd, ['-c', 'core.quotePath=false', 'log', ...args, ...range], { maxBuffer: 256 * 1024 * 1024 })
   const messages = read(['--format=%B'])
   const names = read(['--format=', '--name-only', '-z', '--no-renames', '--diff-filter=ACMT', '--diff-merges=first-parent'])
   const diff = read(['--format=', '-p', '-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--diff-merges=first-parent'])
-  if (messages.status !== 0 || names.status !== 0 || diff.status !== 0) return null
+  if (messages.code !== 0 || names.code !== 0 || diff.code !== 0) return null
   const words = readPrivateWords()
   return [...messageFindings(messages.stdout, words), ...nameFindings([...new Set(names.stdout.split(/[\0\n]/).filter(Boolean))], words), ...diffFindings(diff.stdout, words)]
 }

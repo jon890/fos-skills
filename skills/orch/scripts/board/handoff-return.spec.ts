@@ -10,10 +10,10 @@ import { readRecords } from '../lib/distribution/handoff-records.ts'
 import { A, world, handoff, syncB, syncA, items, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog, ledger } from '../../tests/helpers/handoff-world.ts'
 
 describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
-  test('worker 를 멈추고 하던 변경을 진행 중 커밋으로 push 한 뒤 넘긴 맥으로 보내고, 넘긴 맥은 되돌아온 기능으로 적는다', () => {
-    const w = handedOver()
+  test('worker 를 멈추고 하던 변경을 진행 중 커밋으로 push 한 뒤 넘긴 맥으로 보내고, 넘긴 맥은 되돌아온 기능으로 적는다', async () => {
+    const w = await handedOver()
     writeFileSync(join(w.wtB, 'half.txt'), '하던 일\n')
-    const back = giveBack(w)
+    const back = await giveBack(w)
     ok(back)
     const out = String(back.stdout)
     assert.match(out, /^HANDOFF-STOPPED issue-7 wt-b$/m)
@@ -28,37 +28,37 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
     assert.match(request.body, /---\n사용자 요청으로 맥으로 가져온다\.$/)
     assert.ok(readRecords(w.b.repo).find((r) => r.role === 'receive')?.pullDoneAt, '되돌림 송신을 마쳤다고 받은 기록에 적는다')
 
-    const received = syncA(w)
+    const received = await syncA(w)
     ok(received)
     assert.match(String(received.stdout), /^HANDOFF-RECEIVED issue-7 /m)
     assert.equal(readRecords(w.a.repo).find((r) => r.role === 'receive')?.returned, true, '넘긴 맥의 받은 기록에 되돌아왔다고 적는다')
     assert.equal(ledger(w.a)[0].endReason, 'returned', '넘김 장부의 줄을 끝내 상한에서 뺀다')
-    assert.match(String(syncB(w).stdout), /^HANDOFF-DONE issue-7 /m)
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-DONE issue-7 /m)
   })
 
-  test('맥의 가져오기 요청이 없으면 되돌리지 않고, 질문 요지 인자는 더 받지 않는다', () => {
-    const w = handedOver()
-    const refused = handoff(w.b, 'issue-7', '--return')
+  test('맥의 가져오기 요청이 없으면 되돌리지 않고, 질문 요지 인자는 더 받지 않는다', async () => {
+    const w = await handedOver()
+    const refused = await handoff(w.b, 'issue-7', '--return')
     assert.equal(refused.status, 1)
     assert.match(String(refused.stdout), /^HANDOFF-REFUSED 받은 인계 ho-\S+ 에 맥의 가져오기 요청이 없다/m)
     assert.equal(rawBox(w).closed, undefined, 'worker 를 멈추지 않는다')
-    assert.equal(handoff(w.b, 'issue-7', '--return', '--question', '정할 것').status, 2)
+    assert.equal((await handoff(w.b, 'issue-7', '--return', '--question', '정할 것')).status, 2)
   })
 
-  test('worker 를 띄운 Run 이 지금 Run 과 달라도 띄우기 기록의 Run 에서 찾아 터미널을 닫는다', () => {
-    const w = handedOver()
+  test('worker 를 띄운 Run 이 지금 Run 과 달라도 띄우기 기록의 Run 에서 찾아 터미널을 닫는다', async () => {
+    const w = await handedOver()
     recordLaunch(w.b.repo, { dispatch: 'ctx_1', terminal: null, worktree: w.wtB, run: 'run_old' })
     writeFileSync(w.box, JSON.stringify({ ...rawBox(w), workers: [{ run: 'run_old', dispatchId: 'ctx_1', dispatchStatus: 'running', agentTerminalHandle: 'term_worker' }] }))
-    const back = giveBack(w, '--run', 'run_new')
+    const back = await giveBack(w, '--run', 'run_new')
     ok(back)
     assert.deepEqual(rawBox(w).closed, ['term_worker'], '다른 Run 의 worker 터미널도 닫는다')
     assert.match(String(back.stdout), /^HANDOFF-SENT issue-7 /m)
   })
 
-  test('살아 있는 dispatch 에 닫을 터미널이 아직 없으면 멈춘 것으로 보지 않고 되돌림을 멈춘다', () => {
-    const w = handedOver()
+  test('살아 있는 dispatch 에 닫을 터미널이 아직 없으면 멈춘 것으로 보지 않고 되돌림을 멈춘다', async () => {
+    const w = await handedOver()
     writeFileSync(w.box, JSON.stringify({ ...rawBox(w), workers: [{ dispatchId: 'ctx_1', dispatchStatus: 'dispatched', agentTerminalHandle: null }] }))
-    const back = giveBack(w)
+    const back = await giveBack(w)
     assert.equal(back.status, 1)
     assert.match(String(back.stdout), /^HANDOFF-REFUSED .*worker\(wt-b\)를 멈추지 못했다: dispatch ctx_1 가 살아 있는데\(dispatched\) 닫을 터미널이 없다/m)
     assert.doesNotMatch(String(back.stdout), /HANDOFF-STOPPED|HANDOFF-SENT/)
@@ -66,17 +66,17 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
     assert.equal(readRecords(w.b.repo).find((r) => r.role === 'send')?.state, 'preparing', '준비 표시는 남는다')
   })
 
-  test('넘겨받은 기능이 아니면 되돌리지 않는다', () => {
+  test('넘겨받은 기능이 아니면 되돌리지 않는다', async () => {
     const w = world()
-    const refused = handoff(w.a, 'feat-a', '--return')
+    const refused = await handoff(w.a, 'feat-a', '--return')
     assert.equal(refused.status, 1)
     assert.match(String(refused.stdout), /^HANDOFF-REFUSED feat-a 는 넘겨받은 기능이 아니다/m)
   })
 
-  test('일하는 worker 의 터미널을 닫지 못하면 보드를 고치지 않고 멈추고, 다시 부르면 이어 간다', () => {
-    const w = handedOver()
+  test('일하는 worker 의 터미널을 닫지 못하면 보드를 고치지 않고 멈추고, 다시 부르면 이어 간다', async () => {
+    const w = await handedOver()
     pullAsked(w)
-    const stuck = handoff({ ...w.b, env: { ...w.b.env, FAKE_ORCA_CLOSE_FAIL: '1' } }, 'issue-7', '--return')
+    const stuck = await handoff({ ...w.b, env: { ...w.b.env, FAKE_ORCA_CLOSE_FAIL: '1' } }, 'issue-7', '--return')
     assert.equal(stuck.status, 1)
     assert.match(String(stuck.stdout), /^HANDOFF-REFUSED issue-7 의 worker\(wt-b\)를 멈추지 못했다: /m)
     assert.equal((items(w.b)[0].workers as Array<{ status: string }>)[0].status, 'working', '일하는 worker 를 끝났다고 적지 않는다')
@@ -85,15 +85,15 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
       false,
       '되돌림 요청을 보내지 않는다',
     )
-    const again = giveBack(w)
+    const again = await giveBack(w)
     ok(again)
     assert.match(String(again.stdout), /^HANDOFF-SENT issue-7 /m)
   })
 
-  test('worker 목록에 그 dispatch 가 없으면 보드 줄만 끝내고 이어 간다', () => {
-    const w = handedOver()
+  test('worker 목록에 그 dispatch 가 없으면 보드 줄만 끝내고 이어 간다', async () => {
+    const w = await handedOver()
     writeFileSync(w.box, JSON.stringify({ ...rawBox(w), workers: [] }))
-    const back = giveBack(w)
+    const back = await giveBack(w)
     ok(back)
     assert.match(String(back.stdout), /^HANDOFF-STOPPED issue-7 wt-b$/m)
     assert.equal(rawBox(w).closed, undefined)
