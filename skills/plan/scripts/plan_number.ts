@@ -41,8 +41,7 @@
 //   2  인자가 잘못됐거나, 저장소가 아니거나, fetch 가 실패했다.
 //      또는 tasks 이력에 계획 디렉터리가 있는데 이름 형식으로 해석한 번호가 0개다(형식이 저장소와 다르다)
 
-import { spawnSync } from 'node:child_process'
-import { capture, isMain, write } from './io.ts'
+import { capture, isMain, spawnSync, write } from './io.ts'
 import { looksLikeOption } from './cli.ts'
 import { planNumbers } from './plan_numbers.ts'
 

@@ -63,7 +63,7 @@ export function copyPlan(source: string, dest: string, move = false): { before: 
   return result
 }
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   let parsed
   try {
     parsed = parseArgs({ args: argv, allowPositionals: true, options: { move: { type: 'boolean' }, rename: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } })
