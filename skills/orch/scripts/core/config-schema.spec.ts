@@ -101,6 +101,29 @@ describe('키별 표본', () => {
   })
 })
 
+// 명령별 꼴을 따로 둔 키는 공통 꼴과 명령별 꼴이 함께 거절해도 오류가 한 줄이고, 공통 꼴의 이유를 낸다
+describe('명령별 꼴을 둔 키의 오류는 한 줄이다', () => {
+  const cases: { section: Section; key: string; value: unknown; reason: string }[] = [
+    { section: 'queue', key: 'required', value: [], reason: '비지 않은 문자열이나 비지 않은 문자열만 든 비지 않은 목록이어야 한다' },
+    { section: 'queue', key: 'docs_glob', value: 1, reason: '비지 않은 문자열이나 문자열 목록이어야 한다' },
+    { section: 'queue', key: 'up_to_date_when', value: 1, reason: '비지 않은 문자열이어야 한다' },
+    { section: 'queue', key: 'shared_paths', value: [1], reason: '비지 않은 문자열이나 문자열 목록이어야 한다' },
+    { section: 'queue', key: 'unit_prefix', value: 1, reason: '비지 않은 문자열이어야 한다' },
+    { section: 'cleanup', key: 'handoff_days', value: 'abc', reason: '0 이상의 수나 그렇게 읽히는 문자열이어야 한다' },
+    { section: 'cleanup', key: 'queue_days', value: 'abc', reason: '0 이상의 수나 그렇게 읽히는 문자열이어야 한다' },
+    { section: 'cleanup', key: 'folder_days', value: 'abc', reason: '0 이상의 수나 그렇게 읽히는 문자열이어야 한다' },
+  ]
+  for (const { section, key, value, reason } of cases) {
+    test(`${section}.${key} 에 ${JSON.stringify(value)} 를 넣으면 공통 꼴의 이유 한 줄만 나온다`, () => {
+      assert.deepEqual(problems({ [section]: { [key]: value } }), [{ path: `${section}.${key}`, reason, kind: 'value' }])
+    })
+  }
+
+  test('명령별 꼴만 거절하는 값은 그 꼴의 이유가 그대로 나온다', () => {
+    assert.deepEqual(problems({ queue: { up_to_date_when: 'x' } }), [{ path: 'queue.up_to_date_when', reason: 'always, overlap 중 하나여야 한다', kind: 'value' }])
+  })
+})
+
 describe('짝 규칙', () => {
   const rules: { name: string; section: Section; bad: Record<string, unknown>; good: Record<string, unknown>; path: string }[] = [
     { name: 'contracts 한쪽만', section: 'contracts', bad: { merge_command: 'make' }, good: { merge_command: 'make', paths: 'a' }, path: 'contracts.merge_command' },
