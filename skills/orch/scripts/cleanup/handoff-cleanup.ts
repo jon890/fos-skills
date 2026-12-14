@@ -209,7 +209,7 @@ function isOld(mtime: number, now: number, days: number): boolean {
   return now - mtime > days * DAY
 }
 
-// 보드 JSON 에서 id 별 status. items 는 목록이나 id 로 묶은 객체다. 읽지 못하면 빈 Map 이다.
+// 보드 JSON 에서 id 별 status. items 는 목록이다(옛 id 객체 꼴은 읽지 않는다). 읽지 못하면 null 이다.
 function boardStatuses(boardText: string): Map<unknown, unknown> | null {
   const found = new Map<unknown, unknown>()
   let items: unknown
@@ -219,7 +219,8 @@ function boardStatuses(boardText: string): Map<unknown, unknown> | null {
     return null
   }
   if (items === undefined) return null
-  const rows = Array.isArray(items) ? items : typeof items === 'object' && items !== null ? Object.values(items) : []
+  if (!Array.isArray(items)) return null
+  const rows: unknown[] = items
   for (const row of rows) {
     if (typeof row === 'object' && row !== null && !Array.isArray(row) && Object.hasOwn(row, 'id')) {
       const item = row as { id: unknown; status?: unknown }

@@ -328,13 +328,6 @@ describe('handoff-cleanup', () => {
     assert.equal(existsSync(join(trash, '.orch/specs/spec-plain.md')), true)
   })
 
-  test('보드의 items 가 id 로 묶은 객체여도 읽는다', () => {
-    writeFileSync(join(repo, 'board.json'), JSON.stringify({ items: { k: { id: 'item-done', status: 'done' } } }))
-    make('.orch/specs/spec-finished.md', spec('feat/finished', 'item-done'))
-    ok(['--apply'])
-    assert.equal(existsSync(join(trash, '.orch/specs/spec-finished.md')), true)
-  })
-
   test('명시 값이 없으면 finish.board 를 쓰고 cleanup.board 가 있으면 먼저 쓴다', () => {
     make('.orch/specs/spec-finished.md', spec('feat/finished', 'item-done'))
     writeFileSync(join(repo, 'chosen.json'), JSON.stringify({ items: [{ id: 'item-done', status: 'done' }] }))

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { readBoard, registerBoard } from '../../lib/board/board.ts'
+import { registerBoard } from '../../lib/board/board.ts'
 import { collectStages, movementSettings } from '../../lib/advance/movement.ts'
 import { context, initialState } from './context.ts'
 import type { StepContext } from './context.ts'
@@ -349,21 +349,3 @@ for (const command of ['release']) {
   })
 }
 
-test('공유 보드 읽기는 목록과 객체의 옛 목표 상태를 진행 중으로 읽고, 줄은 보드 저장소처럼 글과 완료 값으로 읽고, 파일은 보존한다', () => {
-  const old = { id: 'old', status: 'goal', progress: '1/2', details: ['1. 구현', '2. 리뷰'] }
-  for (const rows of [[old], { old }]) {
-    const source = JSON.stringify({ items: rows })
-    writeFileSync(chosen, source)
-    assert.deepEqual(readBoard(chosen), [
-      {
-        ...old,
-        status: 'doing',
-        details: [
-          { text: '1. 구현', done: false },
-          { text: '2. 리뷰', done: false },
-        ],
-      },
-    ])
-    assert.equal(readFileSync(chosen, 'utf8'), source)
-  }
-})
