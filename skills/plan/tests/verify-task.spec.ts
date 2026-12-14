@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { type Entry, inspect, kind } from './helpers.ts'
+import { type Entry, inspect, kind } from './fixtures.ts'
 
 const has = (lines: string[], needle: string) => lines.some((line) => line.includes(needle))
 const NOT_RUN = '테스트를 실행하지 않는다'

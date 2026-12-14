@@ -23,7 +23,7 @@ import {
   unquote,
   urlsplitPath,
 } from '../scripts/pylike.ts'
-import { tempDir } from './helpers.ts'
+import { tempDir } from './fixtures.ts'
 
 const SHLEX: [string, string[] | null][] = [
   ['pytest tests/test_app.py', ['pytest', 'tests/test_app.py']],

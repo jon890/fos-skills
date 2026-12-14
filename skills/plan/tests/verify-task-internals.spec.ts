@@ -25,7 +25,7 @@ import {
   unwrap,
   vagueScope,
 } from '../scripts/verify_task.ts'
-import { Repo } from './helpers.ts'
+import { Repo } from './fixtures.ts'
 
 const commandsOf = (text: string) => shellCommands(text).map((c) => c.command)
 const bash = (body: string) => `\`\`\`bash\n${body}\n\`\`\``

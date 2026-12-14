@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DESIGN, FEATURE, Repo, VALID, VALID_REQ } from './helpers.ts'
+import { DESIGN, FEATURE, Repo, VALID, VALID_REQ } from './fixtures.ts'
 // check_feature.ts 가 통과일 때 표준 출력에 내는 결과 요약 줄
 const PASSED = 'check_feature: 통과(종료 코드 0)\n'
 

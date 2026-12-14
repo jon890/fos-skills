@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { DESIGN, FEATURE, Repo, SKILL_DIR, type Result, UNCONFIRMED, VALID, VALID_REQ } from './helpers.ts'
+import { DESIGN, FEATURE, Repo, SKILL_DIR, type Result, UNCONFIRMED, VALID, VALID_REQ } from './fixtures.ts'
 // check_feature.ts 가 통과일 때 표준 출력에 내는 결과 요약 줄
 const PASSED = 'check_feature: 통과(종료 코드 0)\n'
 
