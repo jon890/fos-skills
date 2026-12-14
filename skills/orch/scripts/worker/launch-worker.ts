@@ -76,7 +76,7 @@
 //        spec-lint 에 앞서 그 행의 1등(한도가 남은 가장 높은 후보)을 계산해 --recommended 로 넘긴다(smart-routing REQ19). 0 의 판정에서 읽은 한도를 다시 쓰고,
 //        1등이 없거나 원격 띄우기면 none 이다. 같은 1등과 지시서의 worker.reason 을 띄우기 이력의 recommended, reason 에 남긴다(REQ20)
 //        spec-lint 는 같은 프로세스에서 모듈로 부르고(spec/spec-lint.ts 의 lintSpecs) 발견 목록의 종류로 거부를 정한다. 출력 글을 다시 읽지 않는다.
-//        SPEC_LINT 를 주면 그 프로그램을 같은 인자와 --json 으로 띄워 표준 출력의 발견 목록 JSON(`{"findings": [...]}`, 비면 발견 없음)을 읽는다. 테스트가 가짜를 넣을 때 쓴다
+//        테스트는 main 의 네 번째 인자로 검사 함수를 바꿔 넣는다
 //     1-1-1. 저장소(주 checkout)가 Orca 에 등록됐는지 `orca repo show` 로 본다(lib/orca.ts 의 repoRegistered). repo_not_found 면 번호 예약과
 //        워크트리를 만들기 전에 `orca repo add --path <저장소>` 를 안내하고 1 로 멈춘다. 등록되지 않은 저장소의 워크트리는 Orca 가 알아보지 못해
 //        worker-start 전에 실패하고, 다시 부르면 남은 경로 때문에 make-worktree 가 거부했다(2026-11-20 OCR.Metering).
@@ -624,21 +624,13 @@ export function unackableRefusal(findings: Finding[], ack: string | null): strin
 // problem 은 2 일 때의 이유이거나, 검사가 예기치 않게 던진 오류다. 예기치 않은 오류는 CLI 가 1 로 죽던 것처럼 1 로 보고 --lint-ack 없이는 막는다
 type LintRun = { code: number; findings: Finding[]; problem: string }
 
-// 같은 프로세스에서 lintSpecs 를 부른다. SPEC_LINT 가 있으면 그 프로그램의 발견 목록 JSON 을 읽는다(머리 주석의 「1-1」)
-async function runSpecLint(options: LintOptions, args: string[], execute: typeof runAsync): Promise<LintRun> {
-  const fake = process.env.SPEC_LINT
-  if (fake) {
-    const done = await execute(scriptCommand(fake, [...args, '--json']))
-    if (done.code !== 0 && done.code !== 1) return { code: done.code, findings: [], problem: done.stderr.trim().split('\n').pop() ?? '' }
-    try {
-      const findings = done.stdout.trim() ? (JSON.parse(done.stdout) as { findings: Finding[] }).findings : []
-      return { code: done.code, findings, problem: '' }
-    } catch (e) {
-      return { code: 2, findings: [], problem: `발견 목록 JSON 을 읽지 못했다: ${(e as Error).message}` }
-    }
-  }
+// 지시서 검사 함수. 기본은 spec/spec-lint.ts 의 lintSpecs 이고 테스트가 main 의 인자로 바꾼다
+export type SpecLint = (options: LintOptions) => Finding[]
+
+// 같은 프로세스에서 지시서 검사 함수를 부른다(머리 주석의 「1-1」)
+function runSpecLint(options: LintOptions, lint: SpecLint): LintRun {
   try {
-    const findings = lintSpecs(options)
+    const findings = lint(options)
     return { code: findings.some((f) => f.blocking) ? 1 : 0, findings, problem: '' }
   } catch (e) {
     const message = `spec-lint: ${(e as Error).message}`
@@ -679,7 +671,7 @@ export function itemFinishRunning(repo: string, specPath: string, worktree: stri
 // spec-lint 로 이 지시서를 검사한다. 머리 주석의 「1-1」. 막으면 종료 코드, 통과하거나 넘기면 null 이다.
 // acked 는 --lint-ack 으로 넘긴 발견의 이유다. 넘길 발견이 없으면 null 이라 기록에 남지 않는다.
 // deferFinish 는 단계 불일치만 있고 같은 항목의 정리가 도는 때다. 발견 줄을 내지 않고 부르는 쪽이 대기열에 넣는다.
-async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync, allowFinishWait: boolean, recommended: Worker | null): Promise<{ stop: number | null; acked: string | null; deferFinish: boolean }> {
+function lintGate(a: Args, continuation: boolean, lint: SpecLint, allowFinishWait: boolean, recommended: Worker | null): { stop: number | null; acked: string | null; deferFinish: boolean } {
   const specPath = resolve(a.spec)
   const repo = a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, '')))
   const live = liveSpecPaths(a.run || null)
@@ -693,12 +685,7 @@ async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync
   const worktree = a.worktree ? realPath(a.worktree.replace(/^path:/, '')) : undefined
   const active = [...others, ...(continuation ? [specPath] : [])]
   const options: LintOptions = { repo, specs: [specPath], active, ...(base ? { base } : {}), ...source, worktree, recommend: fixedRecommend(recommended) }
-  // SPEC_LINT 로 바꾼 프로그램이 받는 인자. CLI 옵션과 같다
-  const args = ['--repo', repo, ...(base ? ['--base', base] : []),
-    ...(source.specRoot ? ['--spec-root', source.specRoot] : []), ...(source.specRef ? ['--spec-ref', source.specRef] : []),
-    ...(worktree ? ['--worktree', worktree] : []), ...active.flatMap((file) => ['--active', file]),
-    '--recommended', recommended ? JSON.stringify(recommended) : 'none', specPath]
-  const done = await runSpecLint(options, args, execute)
+  const done = runSpecLint(options, lint)
   if (done.code !== 1) {
     if (done.code === 0) {
       const shown = lintLaunchLines(done.findings, specPath)
@@ -1262,9 +1249,10 @@ export function missingSpecMessage(spec: string, trashRoot = process.env.ORCH_TR
   return `거부: 지시서 파일이 없다: ${spec}. ${where}`
 }
 
-export async function main(argv: string[], runner?: Runner, asyncRunner: typeof runAsync = runAsync): Promise<number> {
+// lint 는 지시서 검사 함수다. 테스트가 가짜를 넣는다(머리 주석의 「1-1」)
+export async function main(argv: string[], runner?: Runner, asyncRunner: typeof runAsync = runAsync, lint: SpecLint = lintSpecs): Promise<number> {
   const admission: { lease?: WorkerLease } = {}
-  const execute = () => executeMain(argv, asyncRunner, admission)
+  const execute = () => executeMain(argv, asyncRunner, admission, lint)
   try {
     return await (runner ? withRun(runner, execute) : execute())
   } finally {
@@ -1336,7 +1324,7 @@ export function remoteBranchRefusal(repo: string, specText: string, resumeRemote
   return [`거부: ${reason}. 대기열에 넣지 않았고 아무것도 만들지 않았다. 아래로 다시 띄운다`, `${orchWord()} worker launch ${fixed.map(shQuote).join(' ')}`]
 }
 
-async function executeMain(argv: string[], execute: typeof runAsync, admission: { lease?: WorkerLease }): Promise<number> {
+async function executeMain(argv: string[], execute: typeof runAsync, admission: { lease?: WorkerLease }, lint: SpecLint): Promise<number> {
   const a = parse(argv)
   if (a === 'help') {
     out(USAGE)
@@ -1469,7 +1457,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
 
   // 띄울 때의 1등(머리 주석의 「1-1」). 원격 띄우기는 계산하지 않는다
   const recommended = local ? launchTop(a.spec, retryRepo, decided) : null
-  const gate = await lintGate(a, continuation, execute, local && !a.preflight, recommended)
+  const gate = lintGate(a, continuation, lint, local && !a.preflight, recommended)
   if (gate.stop !== null) return gate.stop
   if (gate.deferFinish) {
     const queued = await deferLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal))

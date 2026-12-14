@@ -12,9 +12,15 @@ import { launchHistory, recordHistory } from '../lib/launch/launch-history.ts'
 import { recordLaunch } from '../lib/launch/launched.ts'
 import { prReadyCases } from '../../tests/fixtures/pr-ready-cases.ts'
 import { CLAUDE, CODEX, both, env, gitRepo, hasShell, launch, lines, resetLog, shown, spec, state, tmp, worktree, useLaunchWorld } from '../../tests/helpers/launch-worker-world.ts'
+import { FAKE_LINT_ENV } from '../../tests/fixtures/fake-spec-lint.ts'
 
 // 함수 진입점 서버가 아니라 명령 전체를 띄워 진입점 계약(셸, 인자 오류, 종료 코드)을 보는 테스트가 쓴다
 const SCRIPT = fileURLToPath(new URL('./launch-worker.ts', import.meta.url))
+
+// SCRIPT 를 실제로 띄우는 테스트는 진짜 지시서 검사를 받는다. 그 검사를 통과하게 브랜치 줄과 할 일 절을 더한다
+function passRealLint(): void {
+  writeFileSync(spec, `${readFileSync(spec, 'utf8')}브랜치: \`feat/x\`\n## 할 일\n루프 없이: 테스트 지시서다\n`)
+}
 
 useLaunchWorld()
 
@@ -210,7 +216,7 @@ describe('선택 정책과 영구 이력', () => {
       spawnSync('git', ['-C', tmp, 'commit', '-qm', 'initial'], { env })
       spawnSync('git', ['-C', tmp, 'update-ref', 'refs/remotes/origin/main', 'HEAD'], { env })
       recordHistory(tmp, prior({ spec }))
-      delete env.SPEC_LINT
+      delete env[FAKE_LINT_ENV]
       const terminal = mode === 'resume-terminal' ? 'term_new' : 'term_old'
       state({ next_ids: ['ctx_1'], terminals: mode === 'task-retry' ? [] : [{ handle: terminal, worktreePath: worktree }], dispatches: { ctx_1: shown('input_accepted') } })
       const args = mode === 'terminal' ? ['--worktree', worktree, '--', '--terminal', terminal]
@@ -407,6 +413,7 @@ describe('띄우기', () => {
 
   test('bash 와 zsh 에서 선택 옵션이 따로인 낱말로 간다', () => {
     // zsh 는 ${run:+--run "$run"} 를 나누지 않아 worker-start 가 Unknown flag --run run_x 로 실패한 일이 있다
+    passRealLint()
     for (const shell of ['bash', 'zsh']) {
       if (!hasShell(shell)) continue
       resetLog()
@@ -422,6 +429,7 @@ describe('띄우기', () => {
   })
 
   test('--run 과 --base 가 없으면 빈 낱말을 넘기지 않는다', () => {
+    passRealLint()
     for (const shell of ['bash', 'zsh']) {
       if (!hasShell(shell)) continue
       resetLog()
@@ -445,6 +453,7 @@ describe('띄우기', () => {
   })
 
   test('워크트리를 만든 뒤 실패하면 이어 띄우는 명령을 알린다', () => {
+    passRealLint()
     for (const shell of ['bash', 'zsh']) {
       if (!hasShell(shell)) continue
       state({ start_fails: true, terminals: [{ handle: 'term_left', title: 'codex hooks review', worktreePath: `${tmp}/new` }] })

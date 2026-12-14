@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach } from 'node:test'
@@ -14,6 +14,7 @@ import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { selectionsOf } from '../../scripts/lib/spec/spec.ts'
 import { workerPathWithOrch } from '../fixtures/worker-orch.ts'
 import { scriptServer } from '../fixtures/script-server.ts'
+import { FAKE_LINT_ENV, fakeLintValue } from '../fixtures/fake-spec-lint.ts'
 import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 const FUNCTION_RUNNER = fileURLToPath(new URL('../fixtures/launch-worker-run.ts', import.meta.url))
@@ -137,8 +138,6 @@ export function useLaunchWorld(): void {
   before(() => {
     binDir = realpathSync(mkdtempSync(join(tmpdir(), 'launch-worker-bin-')))
     linkBin(binDir, 'orca', FAKE_ORCA.replace(/^#![^\n]*\n/, ''))
-    writeFileSync(join(binDir, 'spec-lint-ok.sh'), '#!/bin/sh\nexit 0\n')
-    chmodSync(join(binDir, 'spec-lint-ok.sh'), 0o755)
   })
   after(() => rmSync(binDir, { recursive: true, force: true }))
 
@@ -178,8 +177,8 @@ export function useLaunchWorld(): void {
       FAKE_STATE: stateFile,
       FAKE_LOG: log,
       MAKE_WORKTREE: make,
-      // 기본 spec-lint 는 막을 발견이 없는 가짜다. 막는 경우는 「spec-lint 검사」 에서 따로 본다
-      SPEC_LINT: join(binDir, 'spec-lint-ok.sh'),
+      // 기본 지시서 검사는 발견이 없는 가짜다(fake-spec-lint.ts). 막는 경우는 「spec-lint 검사」 에서 따로 본다
+      [FAKE_LINT_ENV]: fakeLintValue([]),
       // 실제 Orca 프로필에 기대지 않게 없는 폴더로 고정한다(Orca 없음이라 프로필 판정을 건너뛴다). 판정은 「claude 프로필 준비 판정」 에서 본다
       ORCA_CLAUDE_PROFILES: join(tmp, 'no-profiles'),
       // 실제 Grok 명령과 결제 API 를 부르지 않도록 실행 파일과 인증 경로를 격리한다
