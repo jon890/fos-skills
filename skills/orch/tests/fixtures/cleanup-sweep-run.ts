@@ -4,10 +4,12 @@ import { fileURLToPath } from 'node:url'
 import { main, reportError } from '../../scripts/cleanup/cleanup-sweep.ts'
 import { asyncRun, statefulRun } from './cleanup-stateful-run.ts'
 import { withRunAsync } from '../../scripts/lib/proc.ts'
+import { withCleanupGitHub } from './cleanup-github.ts'
 export { statefulRun } from './cleanup-stateful-run.ts'
 
 if (import.meta.main || (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
-  withRunAsync(asyncRun, () => main(process.argv.slice(2), statefulRun)).then(
+  // GitHub 는 FAKE_STATE 의 정리 메모리 모델이 답한다(cleanup-github.ts)
+  withRunAsync(asyncRun, () => withCleanupGitHub(process.env, async () => main(process.argv.slice(2), statefulRun))).then(
     (code) => { process.exitCode = code },
     reportError,
   )

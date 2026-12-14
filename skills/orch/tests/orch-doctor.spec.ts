@@ -17,6 +17,9 @@ import { tempDir } from '../../../modules/testkit/temp.ts'
 import { cleanupDoctorTemp } from './fixtures/doctor-temp-cleanup.ts'
 import { scriptServer } from './fixtures/script-server.ts'
 import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
+import { memoryCalls, writeMemorySpec } from './fixtures/github-spec.ts'
+import type { MemoryCall } from './fixtures/github-spec.ts'
+import type { PrFacts } from '../scripts/lib/github/port.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/doctor/orch-doctor.ts', import.meta.url))
 const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/orch-doctor-run.ts', import.meta.url))
@@ -80,6 +83,14 @@ function git(...args: string[]): string {
   const done = spawnSync('git', args, { encoding: 'utf8', env: { ...process.env, ...GIT_ENV } })
   assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`)
   return done.stdout.trim()
+}
+
+// GitHub 를 prs 의 메모리 모델이 답하게 하는 doctor 환경과 그 포트 호출(fixtures/orch-doctor-run.ts 의 withMemorySpec)
+function memoryEnv(prs: Record<string, PrFacts>): { env: NodeJS.ProcessEnv; calls: () => MemoryCall[] } {
+  const spec = join(tmp, 'github-memory.json')
+  const calls = join(tmp, 'github-memory-calls')
+  writeMemorySpec(spec, { state: { prs } })
+  return { env: { GITHUB_MEMORY: spec, GITHUB_MEMORY_CALLS: calls }, calls: () => memoryCalls(calls) }
 }
 
 function write(file: string, text: string): void {
@@ -697,13 +708,13 @@ describe('질문 판정', () => {
     const head = 'a'.repeat(40)
     const rows = join(tmp, 'workers.json')
     write(rows, JSON.stringify([{ dispatchId: 'd', taskId: 'task', dispatchStatus: 'abandoned' }]))
-    const fakeGh = join(tmp, 'gh')
-    write(fakeGh, '#!/usr/bin/env node\nconsole.log(JSON.stringify({ state: "MERGED", headRefOid: "' + head + '" }))\n')
-    chmodSync(fakeGh, 0o755)
+    const github = memoryEnv({ 123: { state: 'MERGED', headRefOid: head } })
     const ready = { type: 'status', task_id: 'task', dispatch_id: 'new', subject: `준비됨 #123, head ${head}` }
-    const r = doctor(['--skip-version', '--skill-dir', skill], { env: { FAKE_AGE: '600', FAKE_WORKERS: rows, FAKE_READY: JSON.stringify(ready), GH: fakeGh, ORCH_GH_CACHE: '0' } })
+    const r = doctor(['--skip-version', '--skill-dir', skill], { env: { FAKE_AGE: '600', FAKE_WORKERS: rows, FAKE_READY: JSON.stringify(ready), ...github.env } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /UNANSWERED/u)
+    // 같은 Task 의 준비된 PR 상태를 포트로 읽었다
+    assert.deepEqual(github.calls().filter((c) => c.method === 'pulls.viewJson').map((c) => [c.method, c.args[0], c.args[1]]), [['pulls.viewJson', '123', 'state,headRefOid,commits']])
   })
 
   test('워크트리와 지시서가 지워진 옛 dispatch 질문도 띄우기 기록으로 제외한다', () => {
@@ -1189,16 +1200,16 @@ describe('저장소 판정', () => {
     write(join(dir, 'accepted.md'), renderFeedback('저장소 설정 고침', {
       스킬: 'orch (SKILL.md)', 대상: '이 저장소', 상황: '실행 중', 문제: '반복 실패', '바라는 기능': '검사', 근거: 'log:1', 판단: '기준별 근거', 상태: '채택 #123',
     }))
-    const gh = join(tmp, 'gh')
-    write(gh, '#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({state:"MERGED",mergeCommit:{oid:"test"}}))\n')
-    chmodSync(gh, 0o755)
+    const github = memoryEnv({ 123: { state: 'MERGED', mergeCommit: { oid: 'test' } } })
     const args = ['--skip-version', '--skip-questions', '--skill-dir', skill]
-    const r = doctor(args, { env: { GH: gh } })
+    const r = doctor(args, { env: github.env })
     assert.equal(r.code, 0, r.stderr)
     assert.match(r.stdout, /FEEDBACK-NOTICE 저장소 설정 고침: 저장소 PR #123 머지됨/)
     assert.equal(existsSync(join(dir, 'accepted.md')), false)
     assert.equal(existsSync(join(tmp, 'feedback-trash', basename(tmp), 'accepted.md')), true)
-    assert.doesNotMatch(doctor(args, { env: { GH: gh } }).stdout, /FEEDBACK-NOTICE/)
+    assert.doesNotMatch(doctor(args, { env: github.env }).stdout, /FEEDBACK-NOTICE/)
+    // 첫 doctor 만 PR 결과를 읽고, 후보를 치운 두 번째 doctor 는 다시 읽지 않는다
+    assert.deepEqual(github.calls().filter((c) => c.method === 'pulls.viewJson').map((c) => [c.method, c.args[0], c.args[1]]), [['pulls.viewJson', '123', 'state,mergeCommit']])
   })
 
   test('개선 후보의 깨진 링크는 건너뛰고 doctor 가 나머지 검사를 계속한다', () => {

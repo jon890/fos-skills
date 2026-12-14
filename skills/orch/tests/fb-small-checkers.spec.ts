@@ -1,16 +1,17 @@
 // reserve-migration.ts 의 --again 이 RESERVED 줄 끝에 same 이나 new <옛 번호> 를 붙이는지 본다.
-// 임시 git 저장소와 bare origin, 가짜 gh(열린 PR 없음)로 돌린다. GitHub 에는 닿지 않는다.
+// 임시 git 저장소와 bare origin 으로 돌린다. GitHub 는 PR 이 하나도 없는 메모리 모델이다(fixtures/github-memory-main.ts).
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { writeMemorySpec } from './fixtures/github-spec.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/queue/reserve-migration.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('./fixtures/github-memory-main.ts', import.meta.url))
 
 let tmp: string
 let repo: string
@@ -27,13 +28,15 @@ function write(file: string, text: string): void {
 }
 
 function reserve(args: string[]): string {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, ...args], {
-    env,
+  const ghCalls = join(tmp, 'gh-calls.log')
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, '--repo', repo, ...args], {
+    env: { ...env, GITHUB_MEMORY: join(tmp, 'github.json'), GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.log'), FAKE_GH_CALLS: ghCalls },
     cwd: tmp,
     encoding: 'utf8',
     timeout: 60_000,
   })
   assert.equal(done.status, 0, `종료 코드 ${done.status}\n${done.stdout}${done.stderr}`)
+  assert.equal(existsSync(ghCalls), false, `포트를 거치지 않은 gh 호출: ${existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : ''}`)
   return done.stdout
 }
 
@@ -41,10 +44,10 @@ beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'fb-small-checkers-')))
   repo = join(tmp, 'repo')
   mkdirSync(repo)
-  const gh = fakeBin(tmp, 'gh', [{ stdout: '[]\n' }])
+  writeMemorySpec(join(tmp, 'github.json'), { state: {} })
   env = {
     ...process.env,
-    GH: gh.path,
+    GH: join(tmp, 'gh'),
     GIT_CEILING_DIRECTORIES: tmp,
     GIT_AUTHOR_NAME: 't',
     GIT_AUTHOR_EMAIL: 't@example.com',
@@ -69,10 +72,17 @@ beforeEach(() => {
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
+// 마지막 실행의 포트 호출(`<메서드> <인자>` 줄)
+function portCalls(): string[] {
+  const file = join(tmp, 'github-calls.log')
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []
+}
+
 describe('--again 의 번호 표시', () => {
   test('설명만 바꿔 번호를 유지하면 same 을 붙인다', () => {
     assert.equal(reserve(['--module', 'api', '--name', 'add index', '--branch', 'feat-a']), 'RESERVED api V3 db/api/V3__add_index.sql\n')
     assert.equal(reserve(['--module', 'api', '--name', 'add key', '--branch', 'feat-a', '--again']), 'RESERVED api V3 db/api/V3__add_key.sql same\n')
+    assert.ok(portCalls().some((line) => line.startsWith('pulls.list {"state":"open"')), `열린 PR 을 포트로 읽는다:\n${portCalls().join('\n')}`)
   })
 
   test('새 번호를 받으면 new 와 옛 번호를 붙인다', () => {

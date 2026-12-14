@@ -12,11 +12,14 @@ import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from '../scripts/
 import { recordHistory } from '../scripts/lib/launch-history.ts'
 import { registerRun } from '../scripts/lib/loop.ts'
 import { pathOf } from '../scripts/lib/paths.ts'
-import { withRun } from '../scripts/lib/proc.ts'
-import type { RunResult } from '../scripts/lib/proc.ts'
+import { MemoryGitHub } from '../scripts/lib/github/memory.ts'
+import { withGitHub } from '../scripts/lib/github/port.ts'
+import type { PrFacts } from '../scripts/lib/github/port.ts'
+import { writeMemorySpec } from './fixtures/github-spec.ts'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'orch-main-guard-')))
 const source = fileURLToPath(new URL('..', import.meta.url))
+const memoryMain = fileURLToPath(new URL('./fixtures/github-memory-main.ts', import.meta.url))
 const originalEnv = { ...process.env }
 const orca = join(root, 'orca')
 const state = join(root, 'state.json')
@@ -43,7 +46,6 @@ let repo: string
 let counter = 0
 const settings = (extra: Record<string, unknown> = {}) => writeFileSync(state, JSON.stringify({ caller: 'other', worktree: repo, ...extra }))
 const calls = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as string[]) : []
-const result = (data: unknown, code = 0): RunResult => ({ code, stdout: JSON.stringify(data), stderr: '', timedOut: false })
 
 beforeEach(() => {
   repo = join(root, `repo-${counter++}`)
@@ -233,15 +235,19 @@ test('worker 예외는 보드 쓰기와 새 worker 생성 권한이 되지 않�
   if (implicit.code === 0) assert.equal(implicit.ownerRun, 'other')
 })
 
-test('PR 예외는 지정한 모든 PR 의 브랜치가 원래 Run worker 여야 한다', async () => {
+test('PR 예외는 지정한 모든 PR 의 브랜치가 원래 Run worker 여야 한다', () => {
   launch('owned')
-  const runner = (argv: string[]) => argv[0] === 'gh'
-    ? result({ headRefName: argv[3] === '1' ? 'owned' : 'foreign' })
-    : (() => { const done = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8' }); return { code: done.status ?? 1, stdout: done.stdout, stderr: done.stderr, timedOut: false } })()
-  await withRun(runner, () => {
+  // PR 1 은 원래 Run worker 의 브랜치, PR 2 는 남의 브랜치다
+  const memory = new MemoryGitHub({ prs: { 1: { headRefName: 'owned' }, 2: { headRefName: 'foreign' } } })
+  withGitHub(memory, () => {
     assert.equal(guardWrite(repo, 'queue merge', undefined, { prs: [1] }).code, 0)
     assert.equal(guardWrite(repo, 'queue merge', undefined, { prs: [1, 2] }).code, 1)
   })
+  assert.deepEqual(memory.calls.map(c => [c.method, c.args[0], c.args[1]]), [
+    ['pulls.viewJson', '1', 'headRefName'],
+    ['pulls.viewJson', '1', 'headRefName'],
+    ['pulls.viewJson', '2', 'headRefName'],
+  ])
 })
 
 test('실제 보드 명령은 --run 사칭 대신 실제 호출 Run 을 보고 읽기는 통과한다', () => {
@@ -450,8 +456,9 @@ test('이미 허용된 호출의 이유는 우회 기록과 알림을 만들지 
   assert.equal(calls().some(args => args[1] === 'send'), false)
 })
 
-// 보드를 다른 저장소(shared)에 두고, 루프 밖과 루프 한 틱 안에서 board-sync 를 한 번씩 부른다
-function sharedBoardSync(items: unknown[], env: Record<string, string> = {}) {
+// 보드를 다른 저장소(shared)에 두고, 루프 밖과 루프 한 틱 안에서 board-sync 를 한 번씩 부른다.
+// board-sync 자식은 github-memory-main.ts 로 띄워 GitHub 를 prs 의 메모리 모델이 답한다. 포트 호출은 루프 안 호출의 것이 남는다
+function sharedBoardSync(items: unknown[], prs: Record<string, PrFacts> = {}) {
   const shared = join(root, `shared-board-${counter++}`)
   mkdirSync(join(shared, '.omc'), { recursive: true })
   assert.equal(spawnSync('git', ['init', '-q', shared]).status, 0)
@@ -470,14 +477,21 @@ import { withLoopCaller } from ${JSON.stringify(contextModule)}
 const repo = ${JSON.stringify(repo)}
 const now = new Date().toISOString()
 writeLoop(repo, { pid: process.pid, run: 'main', repo, tick_sec: 60, started_at: now, alive_at: now, last_tick: null, ticks: 0, errors: {} })
-const child = () => spawnSync(process.execPath, [${JSON.stringify(join(source, 'scripts', 'board', 'board-sync.ts'))}, '--repo', repo], { encoding: 'utf8', env: process.env, timeout: 20_000 })
+const child = () => spawnSync(process.execPath, [${JSON.stringify(memoryMain)}, ${JSON.stringify(join(source, 'scripts', 'board', 'board-sync.ts'))}, '--repo', repo], { encoding: 'utf8', env: process.env, timeout: 20_000 })
 const outside = child()
 const inside = await withLoopCaller(repo, 'main', async () => child())
 process.stdout.write(JSON.stringify({ outside: [outside.status, outside.stderr], inside: [inside.status, inside.stderr] }))
 `)
-  const done = spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, ...env }, timeout: 60_000 })
+  const spec = join(root, `memory-${counter++}.json`)
+  const portCalls = join(root, `memory-calls-${counter++}`)
+  const ghCalls = join(root, `gh-calls-${counter++}`)
+  writeMemorySpec(spec, { state: { prs } })
+  const done = spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, GITHUB_MEMORY: spec, GITHUB_MEMORY_CALLS: portCalls, FAKE_GH_CALLS: ghCalls }, timeout: 60_000 })
   assert.equal(done.status, 0, done.stderr)
-  return JSON.parse(done.stdout) as { outside: [number, string]; inside: [number, string] }
+  // 포트를 거치지 않은 gh 호출이 없어야 한다
+  assert.equal(existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : '', '')
+  const portLines = existsSync(portCalls) ? readFileSync(portCalls, 'utf8').split('\n').filter(Boolean) : []
+  return { ...JSON.parse(done.stdout) as { outside: [number, string]; inside: [number, string] }, portLines }
 }
 
 // 2026-11-18 오탐: 보드를 나눠 쓰는 저장소의 루프가 보드 저장소의 메인과 Run 이 달라 board sync 가 틱마다 NOT-MAIN 이었다
@@ -491,22 +505,13 @@ test('루프 한 틱의 보드 동기화는 보드 파일이 다른 저장소에
 test('나눠 쓰는 보드에서 루프는 이 저장소가 띄운 worker 의 항목만 PR 상태를 조회한다', () => {
   // 항목의 PR 번호는 루프 저장소 기준으로 조회한다. 남의 항목 번호가 이 저장소 PR 과 겹치면 done 으로 잘못 닫을 수 있다
   recordHistory(repo, { dispatch: 'dmine', terminal: 'tw', worktree: join(repo, 'wt-mine'), run: 'main', at: '2026-11-17T00:00:00Z', title: null, row: null, retry_of: null })
-  const ghLog = join(root, `gh-${counter++}.jsonl`)
-  const gh = join(root, `gh-${counter++}`)
-  writeFileSync(gh, `#!/usr/bin/env node
-require('node:fs').appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify(process.argv.slice(2)) + '\\n')
-if (process.argv.includes('view')) process.stdout.write('OPEN\\n')
-else process.stdout.write('[]\\n')
-`)
-  chmodSync(gh, 0o755)
   const row = (dispatch: string) => ({ role: 'impl', worktree: `wt-${dispatch}`, dispatch, status: 'working' })
-  const { inside } = sharedBoardSync([
+  const { inside, portLines } = sharedBoardSync([
     { id: 'mine', title: '내 일', status: 'doing', pr: '5', workers: [row('dmine')] },
     { id: 'theirs', title: '남의 일', status: 'doing', pr: '7', workers: [row('dtheirs')] },
-  ], { GH: gh })
+  ], { 5: { state: 'OPEN', isDraft: false }, 7: { state: 'OPEN', isDraft: false } })
   assert.equal(inside[0], 0, inside[1])
-  const viewed = (existsSync(ghLog) ? readFileSync(ghLog, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as string[]) : [])
-    .filter(args => args[0] === 'pr' && args[1] === 'view').map(args => args[2])
+  const viewed = portLines.map(line => line.split(' ')).filter(parts => parts[0] === 'pulls.viewJson').map(parts => parts[1])
   assert.ok(viewed.includes('5'), JSON.stringify(viewed))
   assert.ok(!viewed.includes('7'), JSON.stringify(viewed))
 })
