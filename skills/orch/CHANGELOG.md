@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.109.3 (2026-12-14)
+
+- 머지 큐, 충돌 알림, 결정 전달, 질문 전달, 상주 루프가 worker 에게 보낼 때 send-to-worker 를 node 프로세스로 띄우지 않고 같은 프로세스의 함수로 부른다. 출력, 종료 코드, 시간 제한은 그대로다.
+
 ## 0.109.2 (2026-12-14)
 
 - `orch doctor` 가 낡은 워크트리 SSH 소켓을 알리고, `orch doctor --apply` 와 `orch loop start` 가 현재 소켓으로 갱신한다.
