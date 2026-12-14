@@ -17,7 +17,7 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { allowNoChecksOf } from '../../core/config.ts'
+import { allowNoChecksOf } from '../../core/queue-settings.ts'
 import { loadConfig } from '../../lib/config.ts'
 import { real } from '../../lib/fs.ts'
 import { ciState, requiredNames } from '../../lib/gh.ts'

@@ -103,7 +103,7 @@ describe('queue 키: 머지 큐 옵션과 사용법 검사', () => {
     test(`queue.${key}`, () => {
       for (const value of good('queue', key)) {
         const config = { queue: queueBody(key, value) } as Config
-        accepts('queueDefaults 와 머지 큐 옵션 검사(parseArgs)', `queue.${key}`, value, () => parseArgs([...queueDefaults('config.json', [], config), '77']))
+        accepts('queueDefaults 와 머지 큐 옵션 검사(parseArgs)', `queue.${key}`, value, () => parseArgs([...queueDefaults([], config), '77']))
       }
     })
   }

@@ -1,9 +1,8 @@
-import { ConfigError, QUEUE_KEYS, section } from './config.ts'
+import type { UpToDateWhen } from './config-keys.ts'
 import { readKeys } from './config-zone.ts'
 import type { Config } from './config.ts'
-import { judge, parseSharedGroup } from './overlap.ts'
+import { judge } from './overlap.ts'
 import type { JudgeOptions, SharedGroup } from './overlap.ts'
-import { pyRegExp } from './regexp.ts'
 
 export type RefreshSettings = {
   slots: number
@@ -12,35 +11,6 @@ export type RefreshSettings = {
   when: 'always' | 'overlap'
   judge: JudgeOptions & { sharedPaths: string; sharedGroups: SharedGroup[]; unitPrefix: string; docsGlobs: string[]; groups: string[][] }
 }
-export function joined(value: unknown, key: string, glue: string): string {
-  if (value === undefined) return ''
-  if (typeof value === 'string' && value) return value
-  if (Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === 'string' && v)) return (value as string[]).join(glue)
-  throw new ConfigError(`설정 파일의 ${key} 는 비지 않은 문자열이나 그 목록이어야 한다`)
-}
-
-// queue.shared_groups 를 읽는다. { 이름: 정규식 또는 정규식 목록 } 이고 목록은 `|` 로 잇는다. 없으면 빈 목록이고 틀리면 ConfigError 다.
-// 머지 큐 옵션(lib/queue-defaults.ts)과 최신화 판정이 같이 쓴다
-export function sharedGroupsOf(value: unknown, key = 'queue.shared_groups'): SharedGroup[] {
-  if (value === undefined) return []
-  const shape = `설정 파일의 ${key} 는 이름(영문, 숫자, _, -)에서 비지 않은 정규식 문자열이나 그 목록으로 가는 비지 않은 객체여야 한다`
-  if (typeof value !== 'object' || value === null || Array.isArray(value) || Object.keys(value).length === 0) throw new ConfigError(shape)
-  return Object.entries(value as Record<string, unknown>).map(([name, pattern]) => {
-    let source: string
-    try {
-      source = joined(pattern, `${key}.${name}`, '|')
-    } catch {
-      throw new ConfigError(shape)
-    }
-    if (!source) throw new ConfigError(shape)
-    try {
-      return parseSharedGroup(`${name}=${source}`)
-    } catch (e) {
-      throw new ConfigError(`설정 파일의 ${key}.${name} 를 읽지 못했다: ${(e as Error).message}`)
-    }
-  })
-}
-
 export function refreshSettings(config: Config): RefreshSettings {
   const slots = readKeys(config, 'pipeline', ['refresh_slots']).refresh_slots
   const off: RefreshSettings = {
@@ -52,33 +22,24 @@ export function refreshSettings(config: Config): RefreshSettings {
   }
   // 끈 저장소에서는 나머지 키를 읽지 않는다. 다른 명령이 검사하는 키의 오류로 루프가 멈추지 않게 한다
   if (slots === 0) return off
-  const queue = section<Record<string, unknown>>(config, 'queue', QUEUE_KEYS)
+  // queue 절의 모르는 키를 refresh_worker_paths 보다 먼저 본다(옮기기 전 순서)
+  readKeys(config, 'queue', [])
   // slots 가 0 이 아닐 때만 읽는다(design.md 「명령마다 다른 너그러운 읽기」 의 1)
   const workerPaths = readKeys(config, 'pipeline', ['refresh_worker_paths']).refresh_worker_paths ?? null
-  const upToDate = queue.require_up_to_date ?? false
-  if (typeof upToDate !== 'boolean') throw new ConfigError('설정 파일의 queue.require_up_to_date 는 true 나 false 여야 한다')
-  const when = queue.up_to_date_when ?? 'always'
-  if (when !== 'always' && when !== 'overlap') throw new ConfigError('설정 파일의 queue.up_to_date_when 은 always, overlap 중 하나다')
-  const sharedPaths = joined(queue.shared_paths, 'queue.shared_paths', '|')
-  if (sharedPaths) {
-    try {
-      pyRegExp(sharedPaths)
-    } catch (e) {
-      throw new ConfigError(`설정 파일의 queue.shared_paths 를 정규식으로 읽지 못했다: ${(e as Error).message}`)
-    }
-  }
-  const unitPrefix = queue.unit_prefix ?? 'modules/'
-  if (typeof unitPrefix !== 'string' || !unitPrefix) throw new ConfigError('설정 파일의 queue.unit_prefix 는 비지 않은 문자열이어야 한다')
-  const docs = joined(queue.docs_glob, 'queue.docs_glob', ',')
-  const groups = queue.unit_groups ?? []
-  const groupsOk = Array.isArray(groups) && groups.every((g) => Array.isArray(g) && g.length >= 2 && g.every((m) => typeof m === 'string' && m && !m.includes(',')))
-  if (!groupsOk) throw new ConfigError('설정 파일의 queue.unit_groups 는 단위 이름이 둘 이상인 문자열 목록의 목록이어야 한다')
+  // 꼴은 키 정의 표의 refresh 꼴이다. null 을 기본값으로 보는 키가 머지 큐 옵션과 다르다
+  const queue = readKeys(config, 'queue', ['require_up_to_date', 'up_to_date_when', 'shared_paths', 'unit_prefix', 'docs_glob', 'unit_groups', 'shared_groups'], { reader: 'refresh' })
   return {
     slots,
     workerPaths,
-    upToDate,
-    when,
-    judge: { sharedPaths, sharedGroups: sharedGroupsOf(queue.shared_groups), unitPrefix, docsGlobs: docs.split(',').filter((g) => g), groups: groups as string[][] },
+    upToDate: queue.require_up_to_date,
+    when: queue.up_to_date_when as UpToDateWhen,
+    judge: {
+      sharedPaths: queue.shared_paths ?? '',
+      sharedGroups: queue.shared_groups ?? [],
+      unitPrefix: queue.unit_prefix,
+      docsGlobs: (queue.docs_glob ?? '').split(',').filter((g) => g),
+      groups: queue.unit_groups ?? [],
+    },
   }
 }
 

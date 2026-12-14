@@ -88,7 +88,7 @@ import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSy
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { autoMergeConfig } from '../core/auto-merge.ts'
-import { allowNoChecksOf } from '../core/config.ts'
+import { allowNoChecksOf } from '../core/queue-settings.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { GhOffline, GhRateLimit, rateLimitReset, withGhRetryableErrors } from '../lib/gh.ts'
 import { repoArgProblem } from '../lib/git.ts'
@@ -390,7 +390,7 @@ async function mainImpl(argv: string[]): Promise<number> {
     const repoPre = repoArgProblem(repoArg)
     if (repoPre) throw new Usage(repoPre)
     const config = loadConfig(repoArg)
-    const opts = parseArgs([...queueDefaults(pathOf('config', repoArg), args, config), ...args], 'gate')
+    const opts = parseArgs([...queueDefaults(args, config), ...args], 'gate')
     if (opts.items.length !== 1 || opts.items[0].includes(':')) throw new Usage('PR 번호를 하나만 준다(PR:명령 꼴은 받지 않는다)')
     n = opts.items[0]
     const repoProblem = repoArgProblem(opts.repo)
