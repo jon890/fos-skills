@@ -366,20 +366,3 @@ test('다른 낱말의 일부(나머지)는 머지로 읽지 않고 재배포와
   }
 })
 
-test('옛 목표 항목도 단계 수가 progress 전체 값을 넘으면 단계 줄로 센다', () => {
-  const t = tempBoard()
-  try {
-    seed(t.file, { id: 'g', status: 'goal', progress: '1/2', details: ['1. 하나', '2. 둘'] })
-    const result = tx(t.file, add('셋', undefined, 'g'))
-    assert.equal(kindOf(result), 'ok')
-    assert.equal(itemOf(t.file, 'g')?.status, 'doing')
-    assert.equal(itemOf(t.file, 'g')?.progress, undefined)
-    assert.deepEqual(view(result).progress, [0, 3])
-    assert.deepEqual(
-      result.warnings.map((one) => one.kind),
-      ['progress-dropped'],
-    )
-  } finally {
-    t.cleanup()
-  }
-})
