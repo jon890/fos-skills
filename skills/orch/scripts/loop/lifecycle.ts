@@ -848,12 +848,12 @@ async function runStop(repo: string, run: string, checkOwner: boolean): Promise<
     return { kind: 'not-registered', run, legacy: { pid: state.pid, run: state.run } }
   }
   const owned = isRegistered(repo, run) || (legacyLoop(state) && state?.run === run)
-  if (owned && checkOwner) {
-    // 호출자 조회는 orca 라 느릴 수 있어 등록 잠금 밖에서 한다
-    const caller = foreignCaller([run])
-    if (caller !== null) return { kind: 'foreign', pid: loopPid(state), runs: [run], caller }
-  }
+  // 호출자 조회는 orca 라 느릴 수 있어 등록 잠금 밖에서 한다. 등록이 없던 Run 도 미리 읽어 둔다.
+  // 잠금을 기다리는 사이 다른 세션이 그 Run 을 등록하면 잠금 안에서 다시 본 등록으로 소유를 판정해야 하기 때문이다
+  const caller = checkOwner ? foreignCaller([run]) : null
+  if (owned && caller !== null) return { kind: 'foreign', pid: loopPid(state), runs: [run], caller }
   const held = await holdRuns(repo, async (): Promise<RunStopResult> => {
+    if (caller !== null && isRegistered(repo, run)) return { kind: 'foreign', pid: loopPid(readLoop(repo)), runs: [run], caller }
     const removed = unregisterRun(repo, run)
     const left = registeredRuns(repo)
     // 등록돼 있지 않던 Run 은 루프를 멈추지 않는다. Run 없이 띄운 루프는 --run 없는 --stop 으로 멈춘다

@@ -4,7 +4,7 @@
 // 신호를 보내 실제로 끄는 경우(stopped)는 실제 루프가 필요해 orch-loop-process-race.spec.ts 의 LOOP-STOPPED 가 본다.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
@@ -115,6 +115,23 @@ describe('stopRun 의 결과 타입', () => {
     psFail = true
     // 신호를 보냈다면 이 테스트 프로세스가 TERM 을 받는다
     assert.deepEqual(await call('r1'), { kind: 'unknown-process', pid: loopPid })
+  })
+
+  test('잠금을 기다리는 사이 다른 세션이 그 Run 을 등록하면 잠금 안에서 다시 판정해 foreign 이고 새 등록을 지우지 않는다', async () => {
+    loopJson(loopPid, ['r2'])
+    register('r2')
+    caller = 'r2'
+    const lock = state('loop-runs.lock')
+    write(lock, '1')
+    process.env.ORCH_LOOP_RUNS_LOCK_WAIT_SEC = '5'
+    // r2 세션이 r1 을 멈추려고 잠금을 기다리는 동안 r1 의 --start 가 등록하고 잠금을 놓는다
+    setTimeout(() => {
+      register('r1', '2026-01-02T00:00:00Z')
+      rmSync(lock)
+    }, 300)
+    assert.deepEqual(await call('r1'), { kind: 'foreign', pid: loopPid, runs: ['r1'], caller: { kind: 'caller', run: 'r2' } })
+    assert.ok(registered('r1'), 'r1 의 새 등록이 지워졌다')
+    assert.ok(registered('r2'))
   })
 
   test('살아 있는 다른 프로세스가 등록 잠금을 쥐고 있으면 한도 뒤 busy 이고 등록을 건드리지 않는다', async () => {
