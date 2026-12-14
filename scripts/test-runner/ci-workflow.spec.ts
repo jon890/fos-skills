@@ -19,16 +19,34 @@ test('전체 테스트는 결과 폴더를 runner 임시 폴더 아래 고정 �
   assert.match(step('Run repository test runner'), /run: node scripts\/run-tests\.ts .*--out "\$RUNNER_TEMP\/run-tests"/)
 })
 
-test('전체 테스트는 matrix 의 shard 마다 자기 몫을 돌고, 이름이 Tests 인 job 이 모든 shard 의 통과를 확인한다', () => {
+test('전체 테스트는 matrix 의 shard 마다 자기 몫을 돌고, 이름이 Tests 인 job 이 모든 shard 와 checks 의 통과를 확인한다', () => {
   // shard 인자는 matrix 길이에서 만든다. 목록만 늘리면 shard 수가 바뀐다
   assert.match(step('Run repository test runner'), /--shard "\$\(\(\$\{\{ strategy\.job-index \}\} \+ 1\)\)\/\$\{\{ strategy\.job-total \}\}"/)
   assert.match(workflow, /^ {6}fail-fast: false$/m)
   // 머지 게이트의 필수 검사 이름(queue.required 의 Tests)은 모으는 job 이 갖는다
   const summary = workflow.slice(workflow.indexOf('\n  tests:'))
   assert.match(summary, /^ {4}name: Tests$/m)
-  assert.match(summary, /^ {4}needs: shard$/m)
+  assert.match(summary, /^ {4}needs: \[shard, checks\]$/m)
   assert.match(summary, /^ {4}if: \$\{\{ !cancelled\(\) \}\}$/m)
   assert.match(summary, /needs\.shard\.result \}\}" = success/)
+  assert.match(summary, /needs\.checks\.result \}\}" = success/)
+})
+
+// checks job 의 본문(다음 job 앞까지)
+function checksJob(): string {
+  const start = workflow.indexOf('\n  checks:')
+  assert.ok(start >= 0, 'checks job 이 있다')
+  return workflow.slice(start, workflow.indexOf('\n  tests:'))
+}
+
+test('플러그인 테스트와 tsc 와 lint 는 갈래가 아니라 checks job 이 돌고, 갈래는 tsc 도 플러그인 테스트도 돌지 않는다', () => {
+  const checks = checksJob()
+  assert.match(checks, /run: claude plugin test \.$/m)
+  assert.match(checks, /run: node scripts\/run-tests\.ts --tsc-only /)
+  const shard = workflow.slice(workflow.indexOf('\n  shard:'), workflow.indexOf('\n  checks:'))
+  assert.doesNotMatch(shard, /claude plugin test|--tsc-only|oxlint|oxfmt/)
+  // test-times-* 는 몫 표시가 있는 갈래 요약만이어야 상주 루프가 실행을 온전한 기록으로 받는다
+  assert.doesNotMatch(checks, /test-times-/)
 })
 
 test('실패해도 결과 폴더의 node.log 를 짧은 보존 기간으로 artifact 에 올린다', () => {
@@ -41,17 +59,21 @@ test('실패해도 결과 폴더의 node.log 를 짧은 보존 기간으로 arti
   assert.ok(days >= 1 && days <= 14, `보존 기간이 짧다: ${days}`)
 })
 
-test('첫 shard에서만 고정 버전의 Oxlint를 실행하고 경고도 실패로 처리한다', () => {
+test('checks job 에서 고정 버전의 Oxlint를 앞 단계가 실패해도 실행하고 경고도 실패로 처리한다', () => {
   const lint = step('Run Oxlint')
-  assert.match(lint, /if: \$\{\{ !cancelled\(\) && strategy\.job-index == 0 \}\}/)
+  assert.ok(checksJob().includes(lint), 'Oxlint 는 checks job 에 있다')
+  assert.match(lint, /if: \$\{\{ !cancelled\(\) \}\}/)
   assert.match(lint, /run: npx -y oxlint@\d+\.\d+\.\d+ --deny-warnings\s*$/)
 })
 
-test('npm ci 단계가 두 테스트 단계보다 앞에 있다', () => {
+test('job 마다 npm ci 단계가 테스트 단계보다 앞에 있다', () => {
   assert.match(step('Install npm dependencies'), /run: npm ci --ignore-scripts/)
-  const at = (name: string) => workflow.indexOf(`- name: ${name}`)
-  assert.ok(at('Install npm dependencies') < at('Run plugin tests from repository root'))
-  assert.ok(at('Install npm dependencies') < at('Run repository test runner'))
+  const shard = workflow.slice(workflow.indexOf('\n  shard:'), workflow.indexOf('\n  checks:'))
+  const checks = checksJob()
+  const at = (job: string, name: string) => job.indexOf(`- name: ${name}`)
+  assert.ok(at(shard, 'Install npm dependencies') >= 0 && at(shard, 'Install npm dependencies') < at(shard, 'Run repository test runner'))
+  assert.ok(at(checks, 'Install npm dependencies') >= 0 && at(checks, 'Install npm dependencies') < at(checks, 'Run plugin tests from repository root'))
+  assert.ok(at(checks, 'Install npm dependencies') < at(checks, 'Run TypeScript check'))
 })
 
 test('shard 마다 결과 요약을 test-times-<shard> artifact 로 실패해도 올려 상주 루프가 파일별 시간을 모은다', () => {
