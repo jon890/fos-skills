@@ -38,7 +38,8 @@ export type { Board, BoardOp, Item, OpValue, Refusal, RefusalKind, Warning, Warn
 export type Plan = BoardOp[] | { refuse: Refusal }
 // 같은 트랜잭션에서 여러 번 불릴 수 있다. 바깥 상태를 바꾸지 않는다(머리 주석)
 export type PurePlan = (board: Board) => Plan
-export type TxOptions = { waitMs?: number; recompute?: boolean; now?: () => Date }
+// pause 는 잠금을 기다리는 함수다(modules/file-lock.ts 의 LockOptions.pause). 테스트가 잠금 다툼을 한 프로세스 안에서 재현하는 자리다
+export type TxOptions = { waitMs?: number; recompute?: boolean; now?: () => Date; pause?: (ms: number) => void }
 export type OpOutcome = { op: BoardOp; changed: boolean; value?: OpValue }
 export type TxResult = { ok: true; saved: boolean; outcomes: OpOutcome[]; warnings: Warning[] } | { ok: false; refusal: Refusal; warnings: Warning[] }
 
@@ -86,7 +87,7 @@ export function transact(file: string, plan: PurePlan, opts: TxOptions = {}): Tx
     for (let attempt = 0; ; attempt++) {
       let result: TxResult | typeof AGAIN
       try {
-        result = withFileLock(file, (lock) => once(file, lock, plan, recompute, now), { waitMs: opts.waitMs ?? 5000 })
+        result = withFileLock(file, (lock) => once(file, lock, plan, recompute, now), { waitMs: opts.waitMs ?? 5000, ...(opts.pause ? { pause: opts.pause } : {}) })
       } catch (error) {
         if (!(error instanceof LockTimeout)) throw error
         return { ok: false, refusal: { kind: 'busy', message: error.message }, warnings: [] }

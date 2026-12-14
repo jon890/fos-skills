@@ -1,22 +1,20 @@
 // 단계 줄 처리와 set 규칙, 기본 보드 위치를 확인한다.
 // 보드 상태가 바뀌는 규칙은 저장소 interface(tx), 출력 글의 꼴은 board.ts 의 main(runIn) 으로 본다.
-// 여러 프로세스가 함께 쓰는 사례와 실제 cwd, HOME 이 필요한 기본 보드 위치 사례만 board.ts 를 띄운다
-// (docs/features/board-store/design.md 「테스트 옮기기」).
+// 프로세스를 띄우지 않는다. 함께 쓰는 경쟁은 잠금을 기다리는 함수를 주입해 한 프로세스 안에서 순서를 만들고,
+// 기본 보드 위치는 git 작업 트리 최상위를 withGitTop 으로 정해 넣는다(docs/features/board-store/design.md 「테스트 옮기기」).
 //
 // 실행: node --test extensions/work-board/tests/board.spec.ts
 
 import assert from 'node:assert/strict'
-import { execFile, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { promisify } from 'node:util'
-import { defaultBoardPath } from '../../../modules/work-board/path.ts'
+import { boardPathIn, boardRoot, defaultBoardPath, withGitTop } from '../../../modules/work-board/path.ts'
+import { main } from '../bin/board.ts'
 import { linesRev } from '../../../modules/work-board/item.ts'
 import { runIn } from './board-main-run.ts'
-import { BOARD } from './board-run.ts'
-import { kindOf, seed, tx, type BoardOp, type TxResult } from './board-tx.ts'
+import { kindOf, seed, tx, txWith, type BoardOp, type TxResult } from './board-tx.ts'
 
 type Json = Record<string, unknown>
 
@@ -63,22 +61,24 @@ beforeEach(() => {
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-// 여러 프로세스가 같은 파일에 함께 쓰는 경쟁이라 실제로 띄운다
-test('같은 id 를 동시에 만들면 먼저 쓴 항목 하나만 남는다', async () => {
+// 같은 파일에 함께 쓰는 경쟁. 첫 요청이 잠금을 기다리는 사이에 둘째 요청이 먼저 만든다
+test('같은 id 를 동시에 만들면 먼저 쓴 항목 하나만 남는다', () => {
   write()
-  const execute = promisify(execFile)
-  const titles = ['첫 요청', '둘째 요청']
-  const results = await Promise.allSettled(
-    titles.map((title) => execute(process.execPath, ['--disable-warning=ExperimentalWarning', BOARD, 'set', 'req-repo-1', 'wait', '--create-only', '--title', title, '--file', file])),
-  )
-  const winner = results.findIndex((result) => result.status === 'fulfilled')
-  assert.ok(winner >= 0)
-  const loser = results[1 - winner]
-  assert.equal(loser.status, 'rejected')
-  assert.match(loser.reason.stderr, /이미 있는 항목이다: req-repo-1/)
+  writeFileSync(`${file}.lock`, 'other')
+  const create = (title: string): BoardOp => ({ kind: 'set', id: 'req-repo-1', status: 'wait', createOnly: true, fields: { title } })
+  let second: TxResult | undefined
+  const pause = () => {
+    if (second) return
+    rmSync(`${file}.lock`)
+    second = tx(file, create('둘째 요청'))
+  }
+  const first = txWith(file, { waitMs: 3000, pause }, create('첫 요청'))
+  assert.equal(kindOf(second as TxResult), 'ok')
+  assert.equal(first.ok, false)
+  assert.match(first.ok ? '' : first.refusal.message, /이미 있는 항목이다: req-repo-1/)
   assert.deepEqual(
     items().map(({ id, title }) => [id, title]),
-    [['req-repo-1', titles[winner]]],
+    [['req-repo-1', '둘째 요청']],
   )
 })
 
@@ -444,46 +444,66 @@ describe('list', () => {
   })
 })
 
-// 기본 보드 위치는 --file 없이 실제 cwd, HOME, git 저장소에서 정해지므로 board.ts 를 띄운다.
-// runIn 은 늘 --file 을 붙여 이 갈래를 지나지 않는다.
+// 기본 보드 위치는 --file 없이 cwd, HOME, git 작업 트리 최상위에서 정해진다.
+// 작업 트리 최상위를 찾는 것은 git 이 맡는 동작이라 withGitTop 으로 정해 넣고, 그 뒤의 고르기와 쓰기를 본다.
 // 「import 해도 명령이 돌지 않는다」 는 board-cli.spec.ts 의 같은 계약 사례로 합쳤다
 describe('기본 보드 위치', () => {
-  function git(cwd: string, ...args: string[]): void {
-    const done = spawnSync('git', args, { cwd, encoding: 'utf8' })
-    assert.equal(done.status, 0, done.stderr)
+  // --file 없이 main 을 부른다. HOME 은 io.env 로 넘긴다
+  function runDefault(cwd: string, top: string, env: Record<string, string>, ...args: string[]) {
+    let stderr = ''
+    const io = {
+      stdout: () => {},
+      stderr: (text: string) => {
+        stderr += text
+      },
+      env,
+      cwd,
+    }
+    const code = withGitTop(
+      () => top,
+      () => main(args, io),
+    )
+    return { code, stderr }
   }
 
   test('git 작업 트리에서 새 보드가 없을 때만 옛 보드를 고른다', () => {
     const repo = join(tmp, 'repo')
     mkdirSync(join(repo, 'sub'), { recursive: true })
-    git(repo, 'init', '-q')
-    assert.equal(defaultBoardPath(join(repo, 'sub')), join(repo, '.orch/board.json'))
+    assert.equal(
+      withGitTop(
+        () => repo,
+        () => defaultBoardPath(join(repo, 'sub')),
+      ),
+      join(repo, '.orch/board.json'),
+    )
     mkdirSync(join(repo, '.omc/handoffs'), { recursive: true })
     writeFileSync(join(repo, '.omc/board.json'), '{}')
-    assert.equal(defaultBoardPath(repo), join(repo, '.omc/board.json'))
+    assert.equal(boardPathIn(repo), join(repo, '.omc/board.json'))
     writeFileSync(join(repo, '.omc/handoffs/board.json'), '{}')
-    assert.equal(defaultBoardPath(repo), join(repo, '.omc/handoffs/board.json'))
+    assert.equal(boardPathIn(repo), join(repo, '.omc/handoffs/board.json'))
     mkdirSync(join(repo, '.orch'))
     writeFileSync(join(repo, '.orch/board.json'), '{}')
-    assert.equal(defaultBoardPath(repo), join(repo, '.orch/board.json'))
+    assert.equal(boardPathIn(repo), join(repo, '.orch/board.json'))
   })
 
   test('git 밖에서 기본 위치는 홈이고 옛 홈 보드를 그대로 쓴다', () => {
     const plain = join(tmp, 'plain')
     const home = join(tmp, 'home')
     mkdirSync(plain)
-    const set = (id: string) =>
-      spawnSync(process.execPath, [BOARD, 'set', id, 'wait'], {
-        cwd: plain,
-        encoding: 'utf8',
-        env: { ...process.env, HOME: home, GIT_CEILING_DIRECTORIES: tmp },
-      })
-    assert.equal(set('new').status, 0)
+    assert.equal(
+      withGitTop(
+        () => '',
+        () => boardRoot(plain, home),
+      ),
+      home,
+    )
+    const set = (id: string) => runDefault(plain, '', { HOME: home }, 'set', id, 'wait')
+    assert.equal(set('new').code, 0)
     assert.ok(existsSync(join(home, '.orch/board.json')))
     rmSync(join(home, '.orch/board.json'))
     mkdirSync(join(home, '.omc'))
     writeFileSync(join(home, '.omc/board.json'), '{"items":[]}')
-    assert.equal(set('legacy').status, 0)
+    assert.equal(set('legacy').code, 0)
     assert.equal(JSON.parse(readFileSync(join(home, '.omc/board.json'), 'utf8')).items[0].id, 'legacy')
     assert.equal(existsSync(join(home, '.orch/board.json')), false)
     assert.equal(existsSync(join(plain, '.orch')), false)
@@ -492,9 +512,8 @@ describe('기본 보드 위치', () => {
   test('--file 이 없으면 기본 위치에 쓴다', () => {
     const repo = join(tmp, 'repo')
     mkdirSync(repo)
-    git(repo, 'init', '-q')
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', BOARD, 'set', 'a', 'wait'], { cwd: repo, encoding: 'utf8' })
-    assert.equal(done.status, 0, done.stderr)
+    const done = runDefault(repo, repo, {}, 'set', 'a', 'wait')
+    assert.equal(done.code, 0, done.stderr)
     const saved = JSON.parse(readFileSync(join(repo, '.orch/board.json'), 'utf8')) as { items: Json[]; updatedAt: string }
     assert.deepEqual(saved.items, [{ id: 'a', title: 'a', createdAt: saved.updatedAt, status: 'wait', stepAt: saved.updatedAt }])
     assert.match(saved.updatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/)

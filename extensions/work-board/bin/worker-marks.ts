@@ -30,7 +30,18 @@ import { readBoardWorkerMarks } from '../../../skills/orch/scripts/lib/board-que
 
 const USAGE = '사용법: worker-marks.ts --repo DIR [--run ID] [--asking ID]... [--merging ID]... [--questions-unknown]'
 
-function main(argv: string[]): number {
+// 테스트가 같은 프로세스에서 부를 수 있게 출력을 받는다. 반환은 종료 코드다
+export type MarksIo = { stdout(text: string): void; stderr(text: string): void }
+const processIo: MarksIo = {
+  stdout: (text) => {
+    process.stdout.write(text)
+  },
+  stderr: (text) => {
+    process.stderr.write(text)
+  },
+}
+
+export function main(argv: string[], io: MarksIo = processIo): number {
   const options = {
     repo: { type: 'string' },
     run: { type: 'string' },
@@ -43,15 +54,15 @@ function main(argv: string[]): number {
   try {
     ;({ values } = parseArgs({ args: argv, options, allowPositionals: false }))
   } catch (e) {
-    process.stderr.write(`${USAGE}\nworker-marks: ${(e as Error).message}\n`)
+    io.stderr(`${USAGE}\nworker-marks: ${(e as Error).message}\n`)
     return 2
   }
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    io.stdout(`${USAGE}\n`)
     return 0
   }
   if (!values.repo) {
-    process.stderr.write(`${USAGE}\nworker-marks: --repo 가 필요하다\n`)
+    io.stderr(`${USAGE}\nworker-marks: --repo 가 필요하다\n`)
     return 2
   }
   const result = readBoardWorkerMarks({
@@ -62,10 +73,10 @@ function main(argv: string[]): number {
     questionsUnknown: values['questions-unknown'],
   })
   if (!result.ok) {
-    process.stderr.write(`worker-marks: ${result.error}\n`)
+    io.stderr(`worker-marks: ${result.error}\n`)
     return 2
   }
-  process.stdout.write(`${JSON.stringify(result.view)}\n`)
+  io.stdout(`${JSON.stringify(result.view)}\n`)
   return 0
 }
 

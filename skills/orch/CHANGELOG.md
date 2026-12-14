@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.110.6 (2026-12-14)
+
+- 루트 `tsconfig.json` 의 타입 검사에 GitHub 포트의 메모리 모델(`tests/fixtures/github-memory-model.ts`)을 넣는다. 포트가 바뀌었는데 메모리 모델이 따라오지 못하면 CI 의 tsc 가 실패한다.
+- `lib/github/port.ts`, `types.ts`, `review-pages.ts` 머리 주석이 없는 `memory.ts` 와 첫 PR 만의 범위를 말하던 것을 지금 코드에 맞춘다. 동작은 그대로다.
+
 ## 0.110.5 (2026-12-14)
 
 - 진입점(bin/orch.ts)과 queue stop, board-edit 명령을 테스트가 함수로 부를 수 있게 main 을 내보내고 직접 실행할 때만 스스로 돈다. 동작과 출력은 그대로다
