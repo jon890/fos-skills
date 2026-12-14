@@ -132,9 +132,7 @@ async function fakeQueue(argv: string[], _cwd: string, fd: number) {
 async function once(extra: Record<string, string> = {}): Promise<string> {
   const given = { ...env, ...extra }
   const r = await withMemorySpec(given, () =>
-    withDetached(fakeQueue, () =>
-      loopCall(['--repo', repo, '--foreground', '--once'], { env: given, cwd: tmp, runner: chain(orca.runner, others), tick: inProcessTick }),
-    ),
+    withDetached(fakeQueue, () => loopCall(['--repo', repo, '--foreground', '--once'], { env: given, cwd: tmp, runner: chain(orca.runner, others), tick: inProcessTick })),
   )
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.deepEqual(r.spawned, [], '모르는 명령을 띄우려 했다')

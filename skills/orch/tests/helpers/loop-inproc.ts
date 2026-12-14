@@ -94,7 +94,10 @@ function viaRun<T>(action: () => T): T {
     const done = run([command, ...args])
     return { pid: 0, output: [], stdout: '', stderr: '', status: done.code, signal: null }
   }) as unknown as Parameters<typeof withReferenceSpawn>[0]
-  return withGitExec((args, opts) => run(['git', ...args], { cwd: opts.cwd, input: opts.input }), () => withReferenceSpawn(reference, action))
+  return withGitExec(
+    (args, opts) => run(['git', ...args], { cwd: opts.cwd, input: opts.input }),
+    () => withReferenceSpawn(reference, action),
+  )
 }
 
 // 루프 main 을 한 번 부른다. env 는 지금 환경 위에 덮고, runner 는 run 과 runAsync 가 부를 가짜다(기본은 저장소 위치만 답한다).

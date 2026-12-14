@@ -113,7 +113,12 @@ export function withReferenceSpawn<T>(spawn: typeof spawnSync, action: () => T):
 }
 
 // 진입점과 상주 루프가 부른다. 던지지 않는다. 돌린 결과(확인만 했는지, 생성기를 띄웠는지)를 돌려준다
-export function refreshInChild(repo: string, scriptsDir: string, spawn: typeof spawnSync = spawners.getStore() ?? spawnSync, now = Date.now()): 'no-root' | 'current' | 'foreign' | 'held' | 'spawned' | 'failed' {
+export function refreshInChild(
+  repo: string,
+  scriptsDir: string,
+  spawn: typeof spawnSync = spawners.getStore() ?? spawnSync,
+  now = Date.now(),
+): 'no-root' | 'current' | 'foreign' | 'held' | 'spawned' | 'failed' {
   try {
     if (!existsSync(join(mainCheckout(repo), '.git'))) return 'no-root'
     const root = orchDir(repo)

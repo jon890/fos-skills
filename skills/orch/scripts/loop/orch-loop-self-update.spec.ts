@@ -55,7 +55,10 @@ const orchFile = (...parts: string[]) => join(repo, '.orch', ...parts)
 const lockFile = () => orchFile('state', 'loop.lock')
 const text = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '')
 const log = () => text(orchFile('state', 'loop.log'))
-const lines = (kind: string) => log().split('\n').filter((line) => line.startsWith(`${kind} `))
+const lines = (kind: string) =>
+  log()
+    .split('\n')
+    .filter((line) => line.startsWith(`${kind} `))
 
 function register(run: string): void {
   mkdirSync(orchFile('state', 'loop-runs'), { recursive: true })
@@ -65,7 +68,22 @@ function register(run: string): void {
 // 옛 루프(이 테스트 프로세스)가 잠금을 쥐고 두 Run 을 맡아 돌던 상태
 function oldLoop(): LoopState {
   const now = new Date().toISOString()
-  const state = { pid: process.pid, bundle_version: '1.0.0', bound_run: null, run: 'r1', runs: ['r1', 'r2'], repo, tick_sec: 300, started_at: now, alive_at: now, last_tick: null, ticks: 2, errors: {}, ci: {}, stalls: {} } as LoopState
+  const state = {
+    pid: process.pid,
+    bundle_version: '1.0.0',
+    bound_run: null,
+    run: 'r1',
+    runs: ['r1', 'r2'],
+    repo,
+    tick_sec: 300,
+    started_at: now,
+    alive_at: now,
+    last_tick: null,
+    ticks: 2,
+    errors: {},
+    ci: {},
+    stalls: {},
+  } as LoopState
   writeLoop(repo, state)
   writeFileSync(lockFile(), String(process.pid))
   return state
@@ -273,7 +291,11 @@ describe('넘겨받은 루프의 시작', () => {
       // 틱은 결과 줄만 낸다. 이 테스트는 시작할 때의 등록과 명의만 본다.
       // 정리, 보드 동기화, 설정 참고 파일 생성기(node)는 0 으로 끝나고, 옛 대기 프로세스 목록(ps -axo)은 비었다
       tick: async () => ({ code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {} })}\n`, stderr: '', timedOut: false }),
-      runner: chain(orca.runner, (refuse: Runner) => (argv, opts) => (argv[0] === process.execPath || (argv[0] === 'ps' && !argv.includes('-p')) ? { code: 0, stdout: '', stderr: '', timedOut: false } : fakePs(repoGit(refuse))(argv, opts))),
+      runner: chain(
+        orca.runner,
+        (refuse: Runner) => (argv, opts) =>
+          argv[0] === process.execPath || (argv[0] === 'ps' && !argv.includes('-p')) ? { code: 0, stdout: '', stderr: '', timedOut: false } : fakePs(repoGit(refuse))(argv, opts),
+      ),
     })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.deepEqual(r.spawned, [], '모르는 명령을 띄우려 했다')
@@ -294,4 +316,3 @@ describe('넘겨받은 루프의 시작', () => {
     assert.equal(existsSync(orchFile('state', 'loop-runs', 'r1.json')), false)
   })
 })
-
