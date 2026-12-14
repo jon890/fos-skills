@@ -1,7 +1,7 @@
 // overlay_path 의 명령 경계 테스트(스펙 REQ2). 임시 홈에 오버레이 자리를 만들어 두고 고른 경로와 종료 코드를 본다.
 
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, symlinkSync } from 'node:fs'
+import { chmodSync, mkdirSync, realpathSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { Sandbox, write } from './helpers.ts'
@@ -33,6 +33,14 @@ describe('개인 오버레이 자리 고르기', () => {
       done.stderr,
       `옛 자리의 오버레이는 더 읽지 않는다: ${join(box.home, OLDEST)}. 옮긴 뒤 다시 돌린다: mkdir -p "${join(box.home, '.claude/overlays')}" && mv "${join(box.home, OLDEST)}" "${join(box.home, NEW)}"\n`,
     )
+  })
+
+  test('옛 자리가 상대 링크면 원래 대상을 가리키는 새 링크를 만드는 명령을 낸다', () => {
+    const { box, run } = setup(['.claude/private.md'])
+    symlinkSync('private.md', join(box.home, OLDEST))
+    const done = run()
+    assert.equal(done.code, 3)
+    assert.ok(done.stderr.includes(`ln -s "${realpathSync(join(box.home, '.claude/private.md'))}" "${join(box.home, NEW)}" && rm "${join(box.home, OLDEST)}"`), done.stderr)
   })
 
   test('아무 자리에도 없으면 1 이고 아무것도 내지 않는다', () => {

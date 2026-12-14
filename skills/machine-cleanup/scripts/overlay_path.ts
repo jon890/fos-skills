@@ -13,7 +13,7 @@
 
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { accessSync, constants, statSync } from 'node:fs'
+import { accessSync, constants, lstatSync, realpathSync, statSync } from 'node:fs'
 import { isMain, write } from './io.ts'
 
 const USAGE = 'usage: overlay_path.ts [-h]\n'
@@ -56,9 +56,17 @@ export function findOverlay(home: string): Found | null {
   return null
 }
 
-// 옛 자리를 만났을 때 사용자에게 보일 안내
+// 옛 자리를 만났을 때 사용자에게 보일 안내.
+// 옛 자리가 링크면 mv 가 상대 링크의 대상을 바꾸므로, 원래 대상을 절대경로로 가리키는 새 링크를 만들고 옛 링크를 지운다
 export function moveHint(found: { path: string; moveTo: string }): string {
-  return `옛 자리의 오버레이는 더 읽지 않는다: ${found.path}. 옮긴 뒤 다시 돌린다: mkdir -p "${dirname(found.moveTo)}" && mv "${found.path}" "${found.moveTo}"`
+  const mkdir = `mkdir -p "${dirname(found.moveTo)}"`
+  let move = `mv "${found.path}" "${found.moveTo}"`
+  try {
+    if (lstatSync(found.path).isSymbolicLink()) move = `ln -s "${realpathSync(found.path)}" "${found.moveTo}" && rm "${found.path}"`
+  } catch {
+    // 대상을 풀지 못하는 링크는 mv 안내로 둔다
+  }
+  return `옛 자리의 오버레이는 더 읽지 않는다: ${found.path}. 옮긴 뒤 다시 돌린다: ${mkdir} && ${move}`
 }
 
 export function main(argv: string[]): number {
