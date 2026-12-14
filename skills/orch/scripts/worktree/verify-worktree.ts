@@ -98,7 +98,7 @@ function remove(repo: string, name: string): number {
   return 0
 }
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   let parsed
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true })
@@ -134,9 +134,12 @@ function main(argv: string[]): number {
   }
 }
 
-try {
-  process.exitCode = main(process.argv.slice(2))
-} catch (e) {
-  process.stderr.write(`verify-worktree: ${(e as Error).message}\n`)
-  process.exitCode = 1
+// 직접 실행할 때만 돈다. 테스트는 main 을 함수로 부른다
+if (import.meta.main) {
+  try {
+    process.exitCode = main(process.argv.slice(2))
+  } catch (e) {
+    process.stderr.write(`verify-worktree: ${(e as Error).message}\n`)
+    process.exitCode = 1
+  }
 }
