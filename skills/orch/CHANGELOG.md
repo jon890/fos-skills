@@ -1,5 +1,12 @@
 # CHANGELOG: orch
 
+## 0.119.0 (2026-12-15)
+
+- 호환성: `orch doctor migrate` 를 없앴다. 부르면 `RETIRED` 안내 한 줄과 종료 코드 2 로 끝난다 <!-- orch-compat -->
+- 옛 위치(`.omc`, `.claude`)가 남은 저장소는 진입점과 `orch paths check` 가 옛 위치마다 옮길 새 자리를 알린다. 그 자리로 직접 옮긴다
+- `orch doctor` 가 옛 미리보기 폴더를 더는 알리지 않고, `OLD-BOARD` 는 옮길 새 경로를 직접 알린다
+- `orch doctor migrate-hooks` 는 그대로 쓴다
+
 ## 0.118.4 (2026-12-15)
 
 - 커밋 검사 훅(githooks/dispatch.mjs)과 이벤트 실행기, 자식 실행 모듈이 판단을 함수로 모아 테스트가 프로세스 없이 부른다. 동작과 출력은 그대로다
@@ -1554,7 +1561,7 @@
 - 미리보기 자리의 기본값을 `.orch/previews/` 로 바꾼다. `orch paths previews` 로 받고, `cleanup.previews` 를 주지 않아도 `orch cleanup handoff` 가 이 폴더를 기한대로 정리한다. 설정에 null 을 적으면 보지 않는다.
 - `orch cleanup handoff` 의 기한 정리는 열린 카드, 확인 전 카드, 고쳐 달라는 카드와 닫힌 지 30분이 안 된 카드의 미리보기를 남긴다.
 - 승인 카드가 가리키는 `previews/<이름>/` 폴더는 그 폴더를 가리키는 카드가 모두 쓰였거나 거둬졌거나 다른 카드로 바뀌고 30분이 지나면 정기 정리가 휴지통 폴더로 옮긴다. 열린 카드와 확인 전 카드가 그 폴더 안 어디든 가리키면 남긴다.
-- `orch doctor migrate` 가 옛 `.omc/previews` 를 `.orch/previews` 로 옮기고, 설정과 승인 기록의 옛 경로를 고친다. 설정에 `cleanup.previews` 를 새로 넣지 않는다.
+- `orch doctor migrate` 가 옛 `.omc/previews` 를 `.orch/previews` 로 옮기고, 설정과 승인 기록의 옛 경로를 고친다. 설정에 `cleanup.previews` 를 새로 넣지 않는다. <!-- orch-compat -->
 - `orch doctor` 가 설정의 `finish.board`, `cleanup.board` 가 없는 파일을 가리키면 `MISSING-BOARD`, 옛 미리보기 폴더에 파일이 남았으면 `OLD-PREVIEWS` 경고를 낸다.
 
 ## 0.34.1 (2026-12-03)
@@ -1749,7 +1756,8 @@
 
 ## 0.19.1 (2026-11-29)
 
-- `orch doctor migrate --apply` 가 다른 저장소의 머지 큐나 마무리 때문에 막히지 않는다. 명령줄의 `--repo` 가 절대경로이고 다른 저장소를 가리키면 막지 않고 stderr 에 한 줄 알린다. `--repo` 가 없거나 상대경로인 프로세스는 지금처럼 막는다.
+- `orch doctor migrate --apply` 가 다른 저장소의 머지 큐나 마무리 때문에 막히지 않는다. <!-- orch-compat -->
+- 명령줄의 `--repo` 가 절대경로이고 다른 저장소를 가리키면 막지 않고 stderr 에 한 줄 알린다. `--repo` 가 없거나 상대경로인 프로세스는 지금처럼 막는다.
 
 ## 0.19.0 (2026-11-29)
 
@@ -1872,7 +1880,7 @@
 
 ## 8.2.0 (2026-11-26)
 
-- 보드 기본 위치를 `.orch/board.json`으로 바꾸고, `orch doctor migrate`에서 보드 파일과 공유 저장소의 `finish.board`를 함께 옮길 수 있게 했어요.
+- 보드 기본 위치를 `.orch/board.json`으로 바꾸고, `orch doctor migrate`에서 보드 파일과 공유 저장소의 `finish.board`를 함께 옮길 수 있게 했어요. <!-- orch-compat -->
 
 ## 8.1.0 (2026-11-26)
 

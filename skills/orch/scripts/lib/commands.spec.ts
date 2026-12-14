@@ -197,7 +197,6 @@ describe('금지 플래그', () => {
       ['loop', 'start', '--tick'],
       ['worker', 'nudge', '--state'],
       ['wait', '--ack-lost', 'd'],
-      ['doctor', 'migrate', '--hooks'],
       ['queue', 'reserve', '--prune'],
     ]) {
       assert.match(fails(argv), /받지 않는다|동작/, argv.join(' '))

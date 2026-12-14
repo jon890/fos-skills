@@ -14,15 +14,9 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
 import { inProcess } from '../../tests/helpers/in-process.ts'
-import { main as cleanupSweep } from '../cleanup/cleanup-sweep.ts'
-import { main as handoffCleanup } from '../cleanup/handoff-cleanup.ts'
 import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
-import { retiredMain } from '../lib/retired.ts'
-import { main as finishPr } from '../queue/finish-pr.ts'
-import { main as notifyConflicts } from '../queue/notify-conflicts.ts'
 import { main as specLine } from '../spec/spec-line.ts'
 import { fixedRecommend, main as lintMain } from '../spec/spec-lint.ts'
-import { main as launchWorker } from '../worker/launch-worker.ts'
 import { main as makeWorktree } from '../worker/make-worktree.ts'
 import { main as orchPaths } from './orch_paths.ts'
 
@@ -114,66 +108,10 @@ describe('orch_paths.ts', () => {
 })
 
 describe('옛 구조', () => {
-  test('설정을 읽는 명령은 옮기는 명령을 알리고 2 로 멈춘다', async () => {
-    write('.claude/orch-overlay.md', '# 오버레이\n')
-    const spec = write('.orch/specs/spec-a.md', '브랜치: `feat/a`\n')
-    for (const [script, main, args] of [
-      ['spec-lint.ts', specLint, ['--repo', repo, spec]],
-      ['handoff-cleanup.ts', handoffCleanup, ['--repo', repo]],
-      ['finish-pr.ts', finishPr, ['1', '--repo', repo]],
-    ] as const) {
-      const r = await cmd(main as Main, [...args])
-      assert.equal(r.code, 2, `${script}: ${r.stdout}${r.stderr}`)
-      assert.ok(r.stderr.includes('doctor migrate'), `${script}: ${r.stderr}`)
-    }
-  })
-
-  test('orch_paths.ts check 와 --ensure 는 옛 구조에서 멈추고 폴더를 만들지 않는다', async () => {
-    write('.omc/handoffs/specs/spec-a.md', 'x')
-    for (const args of [['check'], ['--ensure', 'specs']]) {
-      const r = await cmd(orchPaths, ['--repo', repo, ...args])
-      assert.equal(r.code, 2, args.join(' '))
-      assert.ok(r.stderr.includes('doctor migrate'), r.stderr)
-    }
-    assert.equal(existsSync(join(repo, '.orch')), false)
-    assert.equal((await cmd(orchPaths, ['--repo', repo, 'specs'])).stdout, `${join(repo, '.orch/specs')}\n`)
-  })
-
   test('옛 구조가 없으면 check 는 0 이다', async () => {
     const r = await cmd(orchPaths, ['--repo', repo, 'check'])
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.stderr, '')
-  })
-
-  test('띄우기와 정리의 진입점도 옛 구조에서 멈춘다', async () => {
-    const spec = write('.omc/orch/specs/spec-a.md', '브랜치: `feat/a`\n허락: push\nworker 선택: `claude` `m` effort `기본`. 행: impl-planned. 이유: 테스트. 후보 밖: 경로 검사에 쓰는 가짜 모델.\n')
-    // orca 는 실행기가 거절한다(옛 테스트의 없는 실행 파일 경로와 같다)
-    let r = await cmd(launchWorker as Main, ['--spec', spec, '--repo', repo, '--name', 'a', '--', '--agent', 'claude', '--model', 'm'])
-    assert.equal(r.code, 2, r.stdout + r.stderr)
-    assert.ok(r.stderr.includes('doctor migrate'), r.stderr)
-    const orca = (): RunResult => ({ code: 0, stdout: '{"result": {"terminals": [], "tasks": [], "workers": []}}\n', stderr: '', timedOut: false })
-    r = await cmd(cleanupSweep as Main, ['--repo', repo], { orca })
-    assert.equal(r.code, 2, r.stdout + r.stderr)
-    assert.ok(r.stderr.includes('옮기기 전이라 건너뛴다'), r.stderr)
-  })
-
-  test('옛 대기는 안내로 끝나고 충돌 알림은 옛 위치를 알려준다', async () => {
-    write('.claude/orch-finish.json', '{}')
-    // wait/wait-important.ts 는 retiredMain('wait-important') 한 줄이다. 인자를 읽지 않는다
-    let r = await cmd(() => retiredMain('wait-important'), ['--run', 'run_x', '--ack-lost', 'ctx_1'], { cwd: repo })
-    assert.equal(r.code, 2, r.stderr)
-    assert.equal(r.stdout, '')
-    assert.match(r.stderr, /^RETIRED wait-important:/)
-    assert.equal(existsSync(join(repo, '.orch/state/wait-important-lost.json')), false)
-    r = await cmd(notifyConflicts as Main, ['--repo', repo, '--base', 'main'])
-    assert.ok(r.stderr.includes('notify-conflicts: 옛 위치가 남아 있다'), r.stderr)
-    assert.ok(r.stderr.includes('git fetch origin 실패'), r.stderr)
-  })
-
-  test('설정 파일을 직접 주면 옛 구조 검사를 건너뛴다', async () => {
-    const config = write('.claude/orch-finish.json', JSON.stringify({ cleanup: {} }))
-    const r = await cmd(handoffCleanup, ['--repo', repo, '--config', config, '--board', 'board.json'])
-    assert.equal(r.code, 0, r.stderr)
   })
 })
 
