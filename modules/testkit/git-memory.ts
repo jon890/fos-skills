@@ -916,7 +916,6 @@ export class MemoryGit {
     return [...main, ...linked]
   }
 
-
   cmdWorktree(args: string[], cwd: string, all: string[]): GitResult {
     const { repo } = this.locate(cwd)
     const sub = args[0]
