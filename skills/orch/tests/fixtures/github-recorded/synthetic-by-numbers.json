@@ -1,0 +1,66 @@
+{
+  "name": "by-numbers",
+  "source": "synthetic",
+  "method": "pulls.byNumbers",
+  "params": [
+    {
+      "host": "github.com",
+      "slug": "octo-owner/fos-skills"
+    },
+    [
+      5
+    ],
+    true,
+    {
+      "cwd": "<REPO>"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "graphql",
+        "--hostname",
+        "github.com",
+        "-f",
+        "query=query { repository(owner: \"octo-owner\", name: \"fos-skills\") { n0: pullRequest(number: 5) { state headRefName } } }"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "refresh": true
+      },
+      "result": {
+        "code": 0,
+        "stdout": "{\"data\":{\"repository\":{\"n0\":{\"state\":\"MERGED\",\"headRefName\":\"feat\"}}}}\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "MERGED",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": {
+      "map": [
+        [
+          5,
+          {
+            "state": "MERGED",
+            "headRefName": "feat"
+          }
+        ]
+      ]
+    }
+  }
+}

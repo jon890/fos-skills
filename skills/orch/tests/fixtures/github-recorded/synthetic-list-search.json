@@ -1,0 +1,67 @@
+{
+  "name": "list-search",
+  "source": "synthetic",
+  "method": "pulls.list",
+  "params": [
+    {
+      "state": "merged",
+      "base": "main",
+      "search": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "limit": 5,
+      "fields": "number,state"
+    },
+    {
+      "cwd": "<REPO>",
+      "prHistory": false
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "list",
+        "--state",
+        "merged",
+        "--base",
+        "main",
+        "--search",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "--limit",
+        "5",
+        "--json",
+        "number,state"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "prHistory": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "[{\"number\":5,\"state\":\"MERGED\"}]\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "MERGED",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": [
+      {
+        "number": 5,
+        "state": "MERGED"
+      }
+    ]
+  }
+}

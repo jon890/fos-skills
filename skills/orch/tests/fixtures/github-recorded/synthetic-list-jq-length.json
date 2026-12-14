@@ -1,0 +1,59 @@
+{
+  "name": "list-jq-length",
+  "source": "synthetic",
+  "method": "pulls.list",
+  "params": [
+    {
+      "state": "open",
+      "base": "main",
+      "fields": "number",
+      "jq": "length"
+    },
+    {
+      "cwd": "<REPO>",
+      "cache": false
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--base",
+        "main",
+        "--json",
+        "number",
+        "--jq",
+        "length"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "1\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "OPEN",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": 1
+  }
+}

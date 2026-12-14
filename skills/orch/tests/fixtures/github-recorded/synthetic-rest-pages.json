@@ -1,0 +1,59 @@
+{
+  "name": "rest-pages",
+  "source": "synthetic",
+  "method": "repos.rest",
+  "params": [
+    "github.com",
+    "repos/octo-owner/fos-skills/pulls/5/commits?per_page=100",
+    {
+      "cwd": "<REPO>",
+      "timeoutMs": 10000,
+      "cache": false
+    },
+    true
+  ],
+  "calls": [
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.com",
+        "repos/octo-owner/fos-skills/pulls/5/commits?per_page=100",
+        "--paginate",
+        "--slurp"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "timeoutMs": 10000,
+        "cache": false
+      },
+      "result": {
+        "code": 0,
+        "stdout": "[[{\"sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]]\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "rest": {
+      "repos/octo-owner/fos-skills/pulls/5/commits?per_page=100": [
+        [
+          {
+            "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      ]
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": [
+      [
+        {
+          "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    ]
+  }
+}

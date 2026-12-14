@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { ghBin, GhOffline, GhRateLimit, withGhRetryableErrors } from '../scripts/lib/gh.ts'
 import { withGhTick } from '../scripts/lib/gh-tick.ts'
-import { ghPort, withGhCall } from '../scripts/lib/github/gh-port.ts'
+import { ghPort, withGhCall, withGhExecAsync } from '../scripts/lib/github/gh-port.ts'
 import { MemoryGitHub } from '../scripts/lib/github/memory.ts'
 import type { GitHub } from '../scripts/lib/github/port.ts'
 import { runProcess, withRun } from '../scripts/lib/proc.ts'
@@ -109,5 +109,21 @@ describe('GitHub 포트 계약', () => {
     assert.deepEqual(fromMemory, fromGh.value)
     assert.equal((fromGh.value[1] as { failure: { kind: string } }).failure.kind, 'skipped')
     assert.equal(memory.calls.length, 2, '메모리 모델이 건너뛴 호출도 기록해야 한다')
+  })
+
+  test('대시보드의 비동기 읽기(저장소 주소, PR 제목)는 두 구현이 같은 값을 낸다', async () => {
+    const ref = { host: 'github.com', slug: 'octo-owner/fos-skills' }
+    const answers = [
+      '{"url":"https://github.com/octo-owner/fos-skills"}',
+      JSON.stringify({ data: { repository: { p0: { number: 5, title: '머지된 PR' }, p1: { nodes: [{ number: 6, title: '열린 PR' }] }, p2: null } } }),
+    ]
+    let at = 0
+    const fromGh = await withGhExecAsync(async () => answers[at++] ?? '', async () => [await ghPort.repos.urlAsync('/r'), await ghPort.pulls.titlesAsync(ref, [5, 'feat', 7], '/r')])
+    const memory = new MemoryGitHub({
+      repo: { url: 'https://github.com/octo-owner/fos-skills' },
+      prs: { 5: { state: 'MERGED', title: '머지된 PR', headRefName: 'old' }, 6: { state: 'OPEN', title: '열린 PR', headRefName: 'feat' } },
+    })
+    const fromMemory = [await memory.repos.urlAsync('/r'), await memory.pulls.titlesAsync(ref, [5, 'feat', 7], '/r')]
+    assert.deepEqual(fromMemory, fromGh)
   })
 })
