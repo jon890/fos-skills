@@ -1,26 +1,43 @@
-// lib/advance/followups.ts 의 목록 파일, 루프 확인(followupTick), 보드 반영을 임시 git 저장소로 본다. gh 와 Orca 에는 닿지 않는다.
+// lib/advance/followups.ts 의 목록 파일, 루프 확인(followupTick), 보드 반영을 임시 저장소로 본다. gh 와 Orca 에는 닿지 않는다.
+// 프로세스를 띄우지 않는다. 저장소는 `.git` 폴더 하나이고, 저장소 위치를 묻는 git 은 테스트마다 repoGit 이 lib/proc 의 run 과 gitExec 자리에서 답한다
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test as nodeTest } from 'node:test'
 import type { TestContext } from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
+import { withGitExec } from '../../../../../modules/kit/git-exec.ts'
+import { repoGit } from '../../../tests/helpers/repo-git.ts'
+import { withRun, type Runner } from '../proc.ts'
 import { markDone, upsertFollowup } from '../../core/followups.ts'
 import type { Followup } from '../../core/followups.ts'
 import { boardWriteSeam } from '../board/board-file.ts'
+import { OwnerLockBusy, withOwnerLock } from '../owner-lock.ts'
 import { followupDone, followupsFile, followupTick, loadFollowups, updateFollowups, updateWithBoard } from './followups.ts'
 
 delete process.env.ORCH_DIR
+
+const refuse: Runner = (argv) => {
+  throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+}
+const answerGit = repoGit(refuse)
+// 테스트 몸통을 가짜 git 안에서 부른다. 저장소 위치 밖의 명령은 예외로 테스트를 실패시킨다
+function test(name: string, body: (t: TestContext) => unknown): void {
+  nodeTest(name, (t) =>
+    withGitExec(
+      (args, opts) => answerGit(['git', ...args], { cwd: opts.cwd }),
+      () => withRun(answerGit, () => body(t)),
+    ),
+  )
+}
 
 const AT = '2026-11-20T01:00:00.000Z'
 
 function repo(t: TestContext): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'followups-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0)
+  // git init 대신 .git 폴더 하나로 저장소를 만든다. 저장소 위치를 묻는 git 은 repoGit 이 답한다
+  mkdirSync(join(dir, '.git'))
   return dir
 }
 
@@ -141,63 +158,43 @@ test('보드 파일이 있으면 followup-<PR> 항목을 wait 로 만들고 끝�
 })
 
 // 대기를 쓰는 쪽의 보드 쓰기가 오래 멈추고 잠금의 수정 시각이 30초를 넘어도, 끝냄은 그 쓰기가 끝난 뒤에 보드를 쓴다(PR 558 리뷰의 재현 순서).
-// 보드 쓰기 직전 자리(boardWriteSeam)에서 쓰는 상태를 기록하고, 대기 쓰기는 거기서 멈춘다
-const WAITER = (lib: string, seam: string) => `
-import { appendFileSync, writeFileSync } from 'node:fs'
-import { updateWithBoard } from ${JSON.stringify(lib)}
-import { boardWriteSeam } from ${JSON.stringify(seam)}
-boardWriteSeam.before = (_file, plan) => {
-  const status = Array.isArray(plan) ? plan[0]?.status : null
-  if (status === 'wait') {
-    writeFileSync(process.env.SLOW_STARTED, '')
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500)
-  }
-  appendFileSync(process.env.SLOW_LOG, status + '\\n')
-}
-updateWithBoard(process.argv[1], 787, (items) => ({ items, value: null }), { file: process.argv[2] })
-`
-
-test('늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다', async (t) => {
+// 두 쓰기의 겹침은 운영체제가 맡는다고 보고, 순서를 지키는 판단 둘을 이 프로세스에서 본다.
+//   보드 반영은 목록 잠금을 쥔 채로 일어난다. 그래서 다른 쓰기는 반영이 끝날 때까지 들어오지 못한다
+//   쥔 쪽이 살아 있으면 잠금의 수정 시각이 31초 전이어도 다른 잡기는 넘겨받지 않고 잠금 대기로 끝난다(lib/owner-lock.ts)
+// 보드 쓰기 직전 자리(boardWriteSeam)에서 쓰는 상태를 기록하고, 대기 쓰기 동안 다른 잡기를 시도한다
+test('늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다', (t) => {
   const dir = repo(t)
   add(dir, 787, 'success')
   const board = join(dir, '.omc', 'board.json')
   mkdirSync(join(dir, '.omc'), { recursive: true })
   writeFileSync(board, JSON.stringify({ items: [] }))
-  const log = join(dir, 'board.log')
-  const started = join(dir, 'started')
-  const env = { ...process.env, SLOW_LOG: log, SLOW_STARTED: started }
-  const lib = fileURLToPath(new URL('./followups.ts', import.meta.url))
-  const seam = fileURLToPath(new URL('../board/board-file.ts', import.meta.url))
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', WAITER(lib, seam), dir, board], { env, stdio: ['ignore', 'ignore', 'pipe'] })
-  t.after(() => child.kill('SIGKILL'))
-  let errors = ''
-  child.stderr.on('data', (chunk) => {
-    errors += chunk
-  })
-  let closed = false
-  const ended = new Promise((done) =>
-    child.on('close', () => {
-      closed = true
-      done(null)
-    }),
-  )
-  const deadline = Date.now() + 10_000
-  while (!existsSync(started) && !closed && Date.now() < deadline) await sleep(20)
-  assert.equal(existsSync(started), true, errors)
-  // 잠금의 수정 시각을 31초 전으로 돌려도 쥔 쪽이 살아 있으면 넘겨받지 않는다
+  const log: string[] = []
   const lock = `${followupsFile(dir)}.lock`
-  const old = new Date(Date.now() - 31_000)
-  utimesSync(lock, old, old)
+  let contended: unknown = null
   boardWriteSeam.before = (_file, plan) => {
-    appendFileSync(log, `${Array.isArray(plan) ? plan[0]?.status : null}\n`)
+    const status = Array.isArray(plan) ? plan[0]?.status : null
+    if (status === 'wait') {
+      // 반영하는 동안 목록 잠금은 이 프로세스가 쥐고 있다
+      assert.match(readFileSync(join(lock, 'owner'), 'utf8'), new RegExp(`^${process.pid} `))
+      const old = new Date(Date.now() - 31_000)
+      utimesSync(lock, old, old)
+      utimesSync(join(lock, 'owner'), old, old)
+      try {
+        withOwnerLock(lock, () => log.push('겹친 쓰기'), { waitMs: 0 })
+      } catch (error) {
+        contended = error
+      }
+    }
+    log.push(String(status))
   }
   t.after(() => {
     delete boardWriteSeam.before
   })
+  updateWithBoard(dir, 787, (items) => ({ items, value: null }), { file: board })
+  assert.ok(contended instanceof OwnerLockBusy, '오래된 잠금이어도 쥔 쪽이 살아 있으면 넘겨받지 않는다')
   const done = updateWithBoard(dir, 787, (items) => ({ items: markDone(items, 787, AT, null).items, value: null }), { file: board })
-  await ended
   assert.equal(done.board, '보드 followup-787 done')
-  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), ['wait', 'done'])
+  assert.deepEqual(log, ['wait', 'done'])
   assert.equal(JSON.parse(readFileSync(board, 'utf8')).items[0].status, 'done')
 })
 

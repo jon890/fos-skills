@@ -1,24 +1,40 @@
 // 보드 창 전용 명령 bin/approvals.ts 의 where, self, press 를 본다.
+// 프로세스를 띄우지 않는다. 명령은 tests/helpers/in-process.ts 의 inProcess 안에서 모듈을 새로 읽어 이 프로세스에서 돈다.
+//   bin/approvals.ts 는 main 을 내보내지 않고 읽힐 때 process.argv 로 한 번 돈다. 그래서 호출마다 쿼리를 바꾼 주소로 다시 읽는다
+// orca 는 아래 규칙 가짜가, 저장소 위치를 묻는 git 은 repoGit 이 답한다(`.git` 폴더 하나로 저장소)
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { applyAdd, emptyFile } from '../../core/approvals.ts'
 import type { ApprovalFile } from '../../core/approvals.ts'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { repoGit } from '../../../tests/helpers/repo-git.ts'
+import type { RunOptions, RunResult, Runner } from '../proc.ts'
+import { main as approvalPath } from './board-approvals.ts'
 
-const script = fileURLToPath(new URL('../../../../../extensions/work-board/bin/approvals.ts', import.meta.url))
-const pathScript = fileURLToPath(new URL('./board-approvals.ts', import.meta.url))
+const script = new URL('../../../../../extensions/work-board/bin/approvals.ts', import.meta.url).href
+const ORCA = 'orca-fake'
+// 규칙은 위에서부터 보고, args 에 적은 문자열이 argv 에 모두 든 첫 규칙의 출력과 종료 코드를 낸다. args 가 없는 규칙은 늘 맞는다
+type Rule = { args?: string[]; stdout?: string; stderr?: string; code?: number }
+// 호출마다 모듈을 새로 읽게 주소 뒤에 붙이는 순번
+const loads = { count: 0 }
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 const workers = (handles: string[] = []) => envelope({ workers: handles.map((agentTerminalHandle) => ({ agentTerminalHandle, dispatchId: 'd' })), scope: { source: 'all' }, page: {} })
 
-function fixture(rules: Parameters<typeof fakeBin>[2]) {
+function fixture(rules: Rule[]) {
   const root = mkdtempSync(join(tmpdir(), 'approvals-bin-'))
-  spawnSync('git', ['init', '-q', root])
-  const fake = fakeBin(root, 'orca', rules)
+  mkdirSync(join(root, '.git'))
+  const calls: { argv: string[] }[] = []
+  const fake = { calls: () => calls }
+  const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
+    if (argv[0] !== ORCA) return repoGit(refuse)(argv, opts)
+    const args = argv.slice(1)
+    calls.push({ argv: args })
+    const rule = rules.find((r) => !r.args || r.args.every((a) => args.includes(a))) ?? {}
+    return { code: rule.code ?? 0, stdout: rule.stdout ?? '', stderr: rule.stderr ?? '', timedOut: false }
+  }
   const file = join(root, '.orch/state/approvals.json')
   mkdirSync(join(root, '.orch/state'), { recursive: true })
   const initial: ApprovalFile = applyAdd(
@@ -39,59 +55,68 @@ function fixture(rules: Parameters<typeof fakeBin>[2]) {
     new Date(),
   ).file
   writeFileSync(file, JSON.stringify(initial))
-  const run = (args: string[], terminal: string | null = 'term_c') => {
-    const env: NodeJS.ProcessEnv = { ...process.env, ORCH_DIR: join(root, '.orch'), ORCA: fake.path }
-    if (terminal === null) delete env.ORCA_TERMINAL_HANDLE
-    else env.ORCA_TERMINAL_HANDLE = terminal
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], { cwd: root, env, encoding: 'utf8', timeout: 30000 })
-    return { code: done.status, out: done.stdout.trim(), err: done.stderr.trim() }
+  const run = async (args: string[], terminal: string | null = 'term_c') => {
+    const env = { ORCH_DIR: join(root, '.orch'), ORCA, ORCA_TERMINAL_HANDLE: terminal ?? undefined }
+    const action = async () => {
+      const argv = process.argv
+      process.argv = [argv[0], 'approvals.ts', ...args]
+      try {
+        await import(`${script}?load=${++loads.count}`)
+      } finally {
+        process.argv = argv
+      }
+      return Number(process.exitCode ?? 0)
+    }
+    const done = await inProcess(action, { env, cwd: root, runner })
+    assert.deepEqual(done.spawned, [], '가짜가 모르는 명령')
+    return { code: done.code, out: done.stdout.trim(), err: done.stderr.trim() }
   }
   return { root, fake, file, run, read: () => JSON.parse(readFileSync(file, 'utf8')) as ApprovalFile, clean: () => rmSync(root, { recursive: true, force: true }) }
 }
 const SENT = envelope({ message: { id: 'msg_1' } })
 const sends = (f: ReturnType<typeof fixture>) => f.fake.calls().filter((c) => c.argv.includes('send'))
 
-test('where 는 orch 상태 폴더의 승인 파일 경로를 낸다', () => {
+test('where 는 orch 상태 폴더의 승인 파일 경로를 낸다', async () => {
   const f = fixture([{ stdout: workers() }])
   try {
-    const r = f.run(['where', '--repo', f.root])
+    const r = await f.run(['where', '--repo', f.root])
     assert.equal(r.code, 0, r.err)
     assert.equal(r.out.endsWith('/.orch/state/approvals.json'), true)
-    assert.equal(f.run(['where']).code, 2)
+    assert.equal((await f.run(['where'])).code, 2)
   } finally {
     f.clean()
   }
 })
 
-test('승인 경로를 조회할 저장소가 없으면 사용법과 종료 코드 2를 낸다', () => {
-  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', pathScript], { encoding: 'utf8' })
-  assert.equal(got.status, 2)
+test('승인 경로를 조회할 저장소가 없으면 사용법과 종료 코드 2를 낸다', async () => {
+  const got = await inProcess(() => approvalPath([]))
+  assert.equal(got.code, 2)
   assert.equal(got.stdout, '')
   assert.equal(got.stderr, '사용법: board-approvals.ts DIR\n')
 })
 
-test('self: 터미널 변수가 없으면 worker 가 아니고, worker 목록에 있으면 true, 조회가 실패하면 null 이다', () => {
+test('self: 터미널 변수가 없으면 worker 가 아니고, worker 목록에 있으면 true, 조회가 실패하면 null 이다', async () => {
   const none = fixture([{ stdout: workers() }])
   try {
-    assert.deepEqual(JSON.parse(none.run(['self'], null).out), { terminal: null, worker: false, timeout: false })
+    assert.deepEqual(JSON.parse((await none.run(['self'], null)).out), { terminal: null, worker: false, timeout: false })
   } finally {
     none.clean()
   }
   const coordinator = fixture([{ stdout: workers() }])
   try {
-    assert.deepEqual(JSON.parse(coordinator.run(['self']).out), { terminal: 'term_c', worker: false, timeout: false })
+    assert.deepEqual(JSON.parse((await coordinator.run(['self'])).out), { terminal: 'term_c', worker: false, timeout: false })
   } finally {
     coordinator.clean()
   }
   const worker = fixture([{ stdout: workers(['term_c']) }])
   try {
-    assert.deepEqual(JSON.parse(worker.run(['self']).out), { terminal: 'term_c', worker: true, timeout: false })
+    assert.deepEqual(JSON.parse((await worker.run(['self'])).out), { terminal: 'term_c', worker: true, timeout: false })
   } finally {
     worker.clean()
   }
   const broken = fixture([{ code: 1 }])
   try {
-    const r = broken.run(['self'])
+    const r = await broken.run(['self'])
     assert.equal(r.code, 0)
     assert.deepEqual(JSON.parse(r.out), { terminal: 'term_c', worker: null, timeout: false })
   } finally {
@@ -99,16 +124,16 @@ test('self: 터미널 변수가 없으면 worker 가 아니고, worker 목록에
   }
 })
 
-test('self --live 는 released 터미널을 읽지 않는다', () => {
+test('self --live 는 released 터미널을 읽지 않는다', async () => {
   const f = fixture([{ stdout: workers() }])
   try {
-    assert.equal(f.run(['self', '--live']).code, 0)
+    assert.equal((await f.run(['self', '--live'])).code, 0)
     const states = f.fake.calls().flatMap((c) => c.argv.flatMap((a, i) => (a === '--terminal-state' ? [c.argv[i + 1]] : [])))
     assert.ok(states.includes('active'))
     assert.ok(!states.includes('released'))
     const full = fixture([{ stdout: workers() }])
     try {
-      full.run(['self'])
+      await full.run(['self'])
       const all = full.fake.calls().flatMap((c) => c.argv.flatMap((a, i) => (a === '--terminal-state' ? [c.argv[i + 1]] : [])))
       assert.ok(all.includes('released'))
     } finally {
@@ -119,13 +144,13 @@ test('self --live 는 released 터미널을 읽지 않는다', () => {
   }
 })
 
-test('press: 성공하면 PRESS-OK 와 기록과 신호, 지금 버전이 아니면 종료 코드 1 이고 신호가 없다', () => {
+test('press: 성공하면 PRESS-OK 와 기록과 신호, 지금 버전이 아니면 종료 코드 1 이고 신호가 없다', async () => {
   const f = fixture([{ args: ['send'], stdout: SENT }, { stdout: workers() }])
   try {
-    const stale = f.run(['press', 'demo', '9', 'approve', '--origin', 'person', '--repo', f.root])
+    const stale = await f.run(['press', 'demo', '9', 'approve', '--origin', 'person', '--repo', f.root])
     assert.deepEqual({ code: stale.code, err: stale.err }, { code: 1, err: '내용이 바뀌었어요' })
     assert.equal(sends(f).length, 0)
-    const ok = f.run(['press', 'demo', '1', 'revise', '--note=-제목을 짧게', '--origin', 'person', '--repo', f.root])
+    const ok = await f.run(['press', 'demo', '1', 'revise', '--note=-제목을 짧게', '--origin', 'person', '--repo', f.root])
     assert.deepEqual({ code: ok.code, out: ok.out }, { code: 0, out: 'PRESS-OK msg_1' })
     const entry = f.read().entries[0]
     assert.equal(entry.note, '-제목을 짧게')
@@ -136,7 +161,7 @@ test('press: 성공하면 PRESS-OK 와 기록과 신호, 지금 버전이 아니
   }
 })
 
-test('press: 잘못된 동작과 버전, origin 누락은 종료 코드 2 다', () => {
+test('press: 잘못된 동작과 버전, origin 누락은 종료 코드 2 다', async () => {
   const f = fixture([{ stdout: workers() }])
   try {
     for (const args of [
@@ -147,17 +172,17 @@ test('press: 잘못된 동작과 버전, origin 누락은 종료 코드 2 다', 
       ['press', 'demo', '1', 'approve', '--origin', 'x'],
       ['nothing'],
     ])
-      assert.equal(f.run(args).code, 2, args.join(' '))
+      assert.equal((await f.run(args)).code, 2, args.join(' '))
     assert.equal(f.read().entries[0].state, 'open')
   } finally {
     f.clean()
   }
 })
 
-test('press: worker 터미널은 종료 코드 1 이고 기록이 그대로다', () => {
+test('press: worker 터미널은 종료 코드 1 이고 기록이 그대로다', async () => {
   const f = fixture([{ args: ['send'], stdout: SENT }, { stdout: workers(['term_c']) }])
   try {
-    const r = f.run(['press', 'demo', '1', 'approve', '--origin', 'person', '--repo', f.root])
+    const r = await f.run(['press', 'demo', '1', 'approve', '--origin', 'person', '--repo', f.root])
     assert.equal(r.code, 1)
     assert.match(r.err, /worker 터미널/)
     assert.equal(f.read().entries[0].state, 'open')

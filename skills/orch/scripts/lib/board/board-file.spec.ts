@@ -1,17 +1,32 @@
+// 보드 파일 위치를 고르는 boardPath 를 본다. 저장소는 `.git` 폴더 하나로 두고, 저장소 위치를 묻는 git 은 repoRunner 가 답한다(프로세스를 띄우지 않는다)
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { boardPath } from './board-file.ts'
+import { boardPath as realBoardPath } from './board-file.ts'
 import { ConfigError } from '../config.ts'
+import { withRun, type Runner } from '../proc.ts'
+import { withGitExec } from '../../../../../modules/kit/git-exec.ts'
+import { linkedWorktree, repoGit } from '../../../tests/helpers/repo-git.ts'
+
+// 저장소 위치를 묻는 git 밖의 명령은 실패로 끝내 테스트가 알게 한다
+const refuse: Runner = (argv) => {
+  throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+}
+const answer = repoGit(refuse)
+// 보드 루트를 찾는 modules/work-board 는 gitExec 로, 설정과 주 checkout 을 찾는 lib/git 은 lib/proc 의 run 으로 git 을 부른다
+const boardPath = (...args: Parameters<typeof realBoardPath>) =>
+  withGitExec(
+    (gitArgs, opts) => answer(['git', ...gitArgs], { cwd: opts.cwd }),
+    () => withRun(answer, () => realBoardPath(...args)),
+  )
 
 let repo: string
 let saved: string | undefined
 beforeEach(() => {
   repo = realpathSync(mkdtempSync(join(tmpdir(), 'board-file-')))
-  assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0)
+  mkdirSync(join(repo, '.git'))
   saved = process.env.ORCH_DIR
   delete process.env.ORCH_DIR
 })
@@ -56,14 +71,8 @@ test('ORCH_DIR 의 상대경로와 절대경로에서 설정을 읽는다', () =
   assert.equal(boardPath(repo), join(repo, 'chosen.json'))
 })
 test('워크트리의 설정과 상대 보드 경로는 주 checkout 기준이고 설정 없는 기본 위치는 받은 작업 트리다', () => {
-  const git = (...args: string[]) => {
-    const done = spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' })
-    assert.equal(done.status, 0, done.stderr)
-  }
-  git('init', '-q', '-b', 'main')
-  git('commit', '-q', '--allow-empty', '-m', 'init')
   const wt = join(repo, 'wt')
-  git('worktree', 'add', '-q', '-b', 'feat/test', wt)
+  linkedWorktree(repo, wt)
   config('chosen.json')
   assert.equal(boardPath(wt), join(repo, 'chosen.json'))
   assert.equal(boardPath(wt, 'explicit.json'), join(repo, 'explicit.json'))

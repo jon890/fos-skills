@@ -1,20 +1,28 @@
-// 머지 커밋의 설계 문서에서 PR 나눔 표를 읽는 lib/board/design-table.ts 를 실제 git 저장소로 본다
+// 머지 커밋의 설계 문서에서 PR 나눔 표를 읽는 lib/board/design-table.ts 를 git 메모리 가짜(MemoryGit)로 본다. git 을 띄우지 않는다
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { designNewer, designTable, requirementIds, tableOfDocs } from './design-table.ts'
+import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
+import { withRun, type RunOptions, type RunResult } from '../proc.ts'
+import { designNewer as realDesignNewer, designTable as realDesignTable, requirementIds, tableOfDocs } from './design-table.ts'
 
 const SPEC = ['# 기능', '', '## 요구사항과 인수 조건', '', '| ID | 요구사항 | 인수 조건 |', '| --- | --- | --- |', '| REQ1 | 저장 | 저장된다 |', '| REQ2 | 화면 | 보인다 |', ''].join('\n')
 const design = (rows: string[]) => ['# 설계', '', '## PR 나눔', '', '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', ...rows, '', '## 검증 전략', '', '본다.', ''].join('\n')
 const TWO = design(['| 1 | 저장 | REQ1 | - |', '| 2 | 화면 | REQ2 | 1 |'])
 
 let repo: string
+let mem: MemoryGit
+function runner(argv: string[], opts: RunOptions = {}): RunResult {
+  if (argv[0] !== 'git') throw new Error(`git 밖의 명령을 불렀다: ${argv.join(' ')}`)
+  return mem.run(argv.slice(1), { cwd: opts.cwd })
+}
+const designTable = (...args: Parameters<typeof realDesignTable>) => withRun(runner, () => realDesignTable(...args))
+const designNewer = (...args: Parameters<typeof realDesignNewer>) => withRun(runner, () => realDesignNewer(...args))
 const git = (...args: string[]) => {
-  const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
-  assert.equal(r.status, 0, r.stderr)
+  const r = mem.run(['-C', repo, ...args])
+  assert.equal(r.code, 0, r.stderr)
   return r.stdout.trim()
 }
 const commit = (files: Record<string, string>) => {
@@ -23,11 +31,12 @@ const commit = (files: Record<string, string>) => {
     writeFileSync(join(repo, file), text)
     git('add', file)
   }
-  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'c')
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-q', '-m', 'c')
   return git('rev-parse', 'HEAD')
 }
 beforeEach(() => {
   repo = realpathSync(mkdtempSync(join(tmpdir(), 'design-table-')))
+  mem = new MemoryGit()
   git('init', '-q')
 })
 afterEach(() => rmSync(repo, { recursive: true, force: true }))

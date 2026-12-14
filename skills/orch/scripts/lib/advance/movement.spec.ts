@@ -1,12 +1,16 @@
 // lib/advance/movement.ts 의 판정 함수와 조회를 임시 폴더와 임시 저장소로 본다. Orca 에는 닿지 않는다.
+// 프로세스를 띄우지 않는다. git 은 테스트마다 새 git 메모리 가짜(MemoryGit)가 lib/proc 의 run 과 gitExec 자리에서 답한다.
+// 메모리 가짜가 내지 않는 `git status --porcelain=v2` 출력은 git 이 그 꼴로 낸다고 보고, 그 출력으로 상태 hash 를 만드는 statusState 를 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
+import { afterEach, beforeEach, describe, test as nodeTest } from 'node:test'
+import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
+import { withGitExec } from '../../../../../modules/kit/git-exec.ts'
 import { ConfigError } from '../config.ts'
+import { withRun, type RunOptions, type RunResult } from '../proc.ts'
 import {
   collectWorkers,
   DEFAULT_IDLE_MIN,
@@ -20,6 +24,7 @@ import {
   readRecords,
   stageNotices,
   stalledStages,
+  statusState,
   tailHash,
   worktreeState,
 } from './movement.ts'
@@ -33,8 +38,25 @@ const NOW = Date.parse('2026-11-02T12:00:00Z')
 const ON = { idleMin: 30, exited: true }
 
 let tmp: string
+let mem: MemoryGit
+// git 을 부르면 답할 가짜. 테스트가 바꾸지 않으면 메모리 가짜가 답한다
+let gitAnswer: (args: string[], opts: RunOptions) => RunResult
+function test(name: string, body: () => unknown): void {
+  nodeTest(name, () => {
+    const runner = (argv: string[], opts: RunOptions = {}): RunResult => {
+      if (argv[0] !== 'git') throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+      return gitAnswer(argv.slice(1), opts)
+    }
+    return withGitExec(
+      (args, opts) => runner(['git', ...args], { cwd: opts.cwd }),
+      () => withRun(runner, body),
+    )
+  })
+}
 
 beforeEach(() => {
+  mem = new MemoryGit()
+  gitAnswer = (args, opts) => mem.run(args, { cwd: opts.cwd })
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'lib-movement-')))
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
@@ -146,26 +168,14 @@ describe('워크트리 움직임', () => {
   })
 
   test('lastCommitMs 는 마지막 커밋 시각이고, 저장소가 아니면 null 이다', () => {
-    const env = { ...process.env, GIT_CEILING_DIRECTORIES: tmp, GIT_COMMITTER_DATE: '2026-11-02T11:00:00Z', GIT_AUTHOR_DATE: '2026-11-02T11:00:00Z' }
     const repo = join(tmp, 'repo')
     mkdirSync(repo)
-    for (const args of [
-      ['init', '-q'],
-      ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'init'],
-    ]) {
-      assert.equal(spawnSync('git', args, { cwd: repo, env }).status, 0)
-    }
+    assert.equal(mem.run(['init', '-q'], { cwd: repo }).code, 0)
+    assert.equal(mem.run(['commit', '-q', '--allow-empty', '-m', 'init'], { cwd: repo, env: { GIT_COMMITTER_DATE: '2026-11-02T11:00:00Z' } }).code, 0)
     assert.equal(lastCommitMs(repo), Date.parse('2026-11-02T11:00:00Z'))
     const plain = join(tmp, 'plain')
     mkdirSync(plain)
-    const before = process.env.GIT_CEILING_DIRECTORIES
-    process.env.GIT_CEILING_DIRECTORIES = tmp
-    try {
-      assert.equal(lastCommitMs(plain), null)
-    } finally {
-      if (before === undefined) delete process.env.GIT_CEILING_DIRECTORIES
-      else process.env.GIT_CEILING_DIRECTORIES = before
-    }
+    assert.equal(lastCommitMs(plain), null)
   })
 
   test('markScreen 은 같은 hash 면 앞 기록을 두고, 다르거나 처음이면 지금 바뀐 것으로 본다', () => {
@@ -313,33 +323,51 @@ describe('알림 기록', () => {
   })
 
   test('같은 경로의 파일을 다시 고치거나 새 커밋을 만들면 워크트리 상태가 달라진다', () => {
-    const git = (...args: string[]) => {
-      const done = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8' })
-      assert.equal(done.status, 0, done.stderr)
-    }
-    git('init', '-q')
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'first')
+    // git status --porcelain=v2 --branch -z 의 출력. 머리 줄 다음에 바뀐 파일 줄이 온다
+    const OID_1 = '1'.repeat(40)
+    const OID_2 = '2'.repeat(40)
+    const status = (oid: string, records: string[], upstream = false) =>
+      [`# branch.oid ${oid}`, '# branch.head main', ...(upstream ? ['# branch.upstream upstream', '# branch.ab +0 -0'] : []), ...records, ''].join('\0')
+    const untracked = '?  changed file'
+    const added = (blob: string) => `1 A. N... 000000 100644 100644 ${'0'.repeat(40)} ${blob} ${' changed file'}`
     const file = join(tmp, ' changed file')
     writeFileSync(file, 'first')
-    const original = worktreeState(tmp)
+    const original = statusState(tmp, status(OID_1, [untracked]))
     assert.ok(original)
-    assert.equal(worktreeState(tmp), original)
-    git('branch', 'upstream')
-    git('branch', '--set-upstream-to=upstream')
-    assert.equal(worktreeState(tmp), original)
+    assert.equal(statusState(tmp, status(OID_1, [untracked])), original)
+    // upstream 같은 머리 줄은 보지 않는다
+    assert.equal(statusState(tmp, status(OID_1, [untracked], true)), original)
     writeFileSync(file, 'other')
-    const edited = worktreeState(tmp)
+    const edited = statusState(tmp, status(OID_1, [untracked]))
     assert.notEqual(edited, original)
-    git('add', '--', ' changed file')
-    const staged = worktreeState(tmp)
+    const staged = statusState(tmp, status(OID_1, [added('a'.repeat(40))]))
     assert.notEqual(staged, edited)
     writeFileSync(file, 'third')
-    assert.notEqual(worktreeState(tmp), staged)
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'second')
-    assert.notEqual(worktreeState(tmp), staged)
-    const dirty = worktreeState(tmp)
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'third')
-    assert.notEqual(worktreeState(tmp), dirty)
+    assert.notEqual(statusState(tmp, status(OID_1, [added('a'.repeat(40))])), staged)
+    const dirty = statusState(tmp, status(OID_2, [`1 .M N... 100644 100644 100644 ${'b'.repeat(40)} ${'b'.repeat(40)}  changed file`]))
+    assert.notEqual(dirty, staged)
+    assert.notEqual(statusState(tmp, status('3'.repeat(40), [`1 .M N... 100644 100644 100644 ${'b'.repeat(40)} ${'b'.repeat(40)}  changed file`])), dirty)
+    // branch.oid 로 시작하지 않는 출력은 상태로 보지 않는다
+    assert.equal(statusState(tmp, ''), null)
+  })
+
+  test('worktreeState 는 그 워크트리의 porcelain v2 상태로 hash 를 만들고, 저장소가 아니거나 git 이 실패하면 null 이다', () => {
+    const out = ['# branch.oid ' + '1'.repeat(40), '# branch.head main', ''].join('\0')
+    const asked: { args: string[]; cwd?: string }[] = []
+    let code = 0
+    gitAnswer = (args, opts) => {
+      asked.push({ args, cwd: opts.cwd })
+      return { code, stdout: code === 0 ? out : '', stderr: '', timedOut: false }
+    }
+    assert.equal(worktreeState(tmp), null, '.git 이 없으면 git 을 부르지 않는다')
+    assert.equal(worktreeState('relative'), null)
+    assert.equal(worktreeState(null), null)
+    assert.deepEqual(asked, [])
+    mkdirSync(join(tmp, '.git'))
+    assert.equal(worktreeState(tmp), statusState(tmp, out))
+    assert.deepEqual(asked, [{ args: ['-C', tmp, '--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--no-renames', '--untracked-files=all', '-z'], cwd: undefined }])
+    code = 128
+    assert.equal(worktreeState(tmp), null)
   })
 
   test('idle 은 첫 멈춤에 재촉만 하고 그대로면 다음에 알린다. exited 와 옛 기록은 바로 알리거나 다시 알리지 않는다', () => {

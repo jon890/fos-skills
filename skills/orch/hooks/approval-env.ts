@@ -21,11 +21,13 @@ export function approvalEnvLines(file = APPROVAL_CMD): string {
   return `case "\${AI_SDT_APPROVAL_CMD:-}" in ''|*${APPROVAL_CMD_SUFFIX}) export AI_SDT_APPROVAL_CMD=${quote(file)} ;; esac\n`
 }
 
-if (import.meta.main) {
-  const target = process.env.CLAUDE_ENV_FILE
+// 세션 환경 파일(CLAUDE_ENV_FILE)에 export 줄을 적는다. 파일이 없거나 적지 못해도 예외를 내지 않는다
+export function writeApprovalEnv(target = process.env.CLAUDE_ENV_FILE): void {
   try {
     if (target) appendFileSync(target, approvalEnvLines())
   } catch {
     // 적지 못하면 content-preview 가 채팅으로 확인받는다
   }
 }
+
+if (import.meta.main) writeApprovalEnv()

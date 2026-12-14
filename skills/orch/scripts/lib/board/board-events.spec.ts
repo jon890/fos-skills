@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { collectEvents, eventLines, EventsTimeout, successReports, unreflectedEvents, type EventSources, type Merged } from './board-events.ts'
-import { git } from '../../../../../modules/testkit/git.ts'
+import { withGitExec } from '../../../../../modules/kit/git-exec.ts'
+import { repoGit } from '../../../tests/helpers/repo-git.ts'
+import { withRun, type Runner } from '../proc.ts'
 import type { BoardItem } from '../../core/board.ts'
 import type { Followup } from '../../core/followups.ts'
 
@@ -365,11 +367,21 @@ test('시간 예산을 넘기면 외부 조회 전에 EventsTimeout 을 던진�
     if (saved === undefined) delete process.env.ORCH_DIR
     else process.env.ORCH_DIR = saved
   })
-  git(repo, ['init', '-q'])
+  // git init 대신 .git 폴더 하나로 저장소를 만든다. 저장소 위치를 묻는 git 은 repoGit 이 답하고, 그 밖의 명령은 테스트를 실패시킨다
+  mkdirSync(join(repo, '.git'))
   mkdirSync(join(repo, '.orch'), { recursive: true })
   process.env.ORCH_DIR = join(repo, '.orch')
   writeFileSync(join(repo, '.orch', 'board.json'), JSON.stringify({ items: [{ id: 'a', status: 'doing', details: ['1. PR #10 머지'] }] }))
-  assert.throws(() => unreflectedEvents(repo, { deadline: Date.now() - 1 }), EventsTimeout)
+  const refuse: Runner = (argv) => {
+    throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+  }
+  const answer = repoGit(refuse)
+  const call = () =>
+    withGitExec(
+      (gitArgs, opts) => answer(['git', ...gitArgs], { cwd: opts.cwd }),
+      () => withRun(answer, () => unreflectedEvents(repo, { deadline: Date.now() - 1 })),
+    )
+  assert.throws(call, EventsTimeout)
 })
 
 test('PR 줄에 걸린 PR 이 머지됐는데 줄이 아직 머지 전이면 반영 안 된 머지로 내고, 숨긴 구현 단계 줄은 단계로 세지 않는다', () => {
