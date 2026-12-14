@@ -78,4 +78,10 @@ const evalOrRun = inprocRunner(bins, (argv, opts) => {
   return launchInProcess(args, { env, cwd: opts.cwd, runner: run, asyncRunner: runAsyncInproc, timeoutMs: opts.timeoutMs })
 })
 const runAsyncInproc: AsyncRunner = async (argv, opts) => evalOrRun(argv, opts)
-await withRun(run, () => withRunAsync(runAsyncInproc, () => import(pathToFileURL(script).href)))
+// import.meta.main 으로 지키고 main 을 내보내는 스크립트는 import 만으로 돌지 않아 main 을 부른다
+await withRun(run, () =>
+  withRunAsync(runAsyncInproc, async () => {
+    const module = (await import(pathToFileURL(script).href)) as { main?: (argv: string[]) => number | Promise<number> }
+    if (typeof module.main === 'function' && !runsWhenImported(script)) process.exitCode = await module.main(process.argv.slice(2))
+  }),
+)
