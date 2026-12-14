@@ -46,7 +46,7 @@
 //                                   여러 줄 정적 문은 어느 줄에든 표시가 있으면 그 문만 뺀다. 표시는 다음 줄에 듣지 않는다.
 //                                   줄 머리(앞 공백만 허용)가 // 나 * 인 주석 줄은 보지 않는다.
 //   MIN-NODE <경로>:<줄> <값>       줄 머리의 `[export ]const MIN_NODE[: 타입] = [a, b]` 가 min_node 와 다르다
-//                                   (js-entry 와 tests/ 밖 .ts). 이 꼴로 읽지 못한 MIN_NODE 선언은 값을 `?` 로 낸다
+//                                   (js-entry 와 테스트가 아닌 .ts, isTestPath). 이 꼴로 읽지 못한 MIN_NODE 선언은 값을 `?` 로 낸다
 //   DOC <경로>:<줄> <내용>          migrated_docs 접두 아래 .md 가 `python3 ` 나 `bash "$SKILL_DIR/...sh` 로 부른다
 //                                   (줄 머리, 공백, 백틱, `(`, `|`, `;`, `&`, 따옴표 바로 뒤)
 //                                   (CHANGELOG.md 와 changes/ 아래는 보지 않는다)
@@ -358,6 +358,11 @@ function fail(message: string): never {
   process.exit(2);
 }
 
+// 테스트 쪽 파일. tests/ 폴더 아래 파일과 스크립트 옆에 둔 *.spec.ts 다. MIN_NODE 선언 검사에서 뺀다
+export function isTestPath(path: string): boolean {
+  return path.startsWith("tests/") || path.includes("/tests/") || path.endsWith(".spec.ts");
+}
+
 function main(argv: string[]) {
   let showPending = false;
   for (const arg of argv) {
@@ -383,7 +388,7 @@ function main(argv: string[]) {
 
   const kinds = new Map(heads.map((file) => [file.path, classify(file.path, file.firstLine)]));
   const sources = paths
-    .filter((path) => kinds.get(path) === "js-entry" || (path.endsWith(".ts") && !path.includes("/tests/") && !path.startsWith("tests/")))
+    .filter((path) => kinds.get(path) === "js-entry" || (path.endsWith(".ts") && !isTestPath(path)))
     .map((path) => ({ path, text: readFileSync(join(root, path), "utf8") }));
   const docs = paths
     .filter((path) => policy.migrated_docs.some((prefix) => isCheckedDoc(path, prefix)))

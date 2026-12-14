@@ -16,13 +16,14 @@
 //   - 템플릿 문자열의 앞 고정 부분: `../scripts/${name}.ts` 는 `../scripts/` 폴더 참조다. 그 폴더 아래 파일이 바뀌면 고른다.
 //   후보는 그 파일의 폴더 기준, 저장소 루트 기준 순으로 맞춘다. 둘 다 없고 `/` 가 있는 후보는 같은 패키지(skills/<이름>/ 처럼)
 //   안에서 끝이 같은 파일로 맞춘다. `join(SCRIPTS_DIR, "dooray-preview", "generate.ts")` 처럼 앞 조각이 변수인 경우다.
-//   끝 맞추기와 폴더 참조는 tests/ 아래 파일에서만 센다. 제품 모듈의 명령 표처럼 스크립트 이름을 늘어놓은 파일을 거치면
+//   끝 맞추기와 폴더 참조는 테스트 쪽 파일(tests/ 아래 파일과 어디에 있든 *.spec.ts)에서만 센다. 제품 모듈의 명령 표처럼 스크립트 이름을 늘어놓은 파일을 거치면
 //   그 모듈을 import 하는 테스트가 모두 골라진다(2026-12-06 측정: 문서 한 파일 변경에 272개).
 //   폴더 참조는 참조하는 파일의 조상 폴더(`..`, 저장소 루트)는 빼고 센다. 스킬 전체를 끌어오지 않게 하려는 것이다.
 //   지운 파일은 아는 경로에 넣어 옛 경로를 가리키던 파일을 지금 트리에서 찾는다.
 //
 // 고르기:
-//   바뀐 파일에서 역방향으로 닿는 tests/ 아래 *.spec.ts 를 모은다. 바뀐 파일 자체가 테스트면 넣는다.
+//   바뀐 파일에서 역방향으로 닿는 *.spec.ts 를 모은다. 테스트는 tests/ 폴더 아래에 있어도, 스크립트 옆에 있어도 된다.
+//   바뀐 파일 자체가 테스트면 넣고, 바뀐 `<이름>.ts` 옆에 `<이름>.spec.ts` 가 있으면 참조가 없어도 넣는다.
 //   폴더를 훑는 검사는 STRUCTURAL_CHECKS 에 등록된 경로가 바뀌면 함께 고른다.
 //   실행 설정(RUNTIME_FILES)이 바뀌었거나 그래프 계산이 실패하면 전체를 돈다. 고르기 실패가 통과로 보이지 않게 하려는 것이다.
 //   tsc 는 바뀐 .ts 파일이 하나라도 있으면 돈다(지운 것 포함). 타입 오류는 import 그래프 밖으로도 번진다.
@@ -59,8 +60,14 @@ const STRUCTURAL_CHECKS = [
 // 고른 파일이 이 수 이상이면 대기열을 거친다(설계 DECISION3, 2026-12-06 실측 파일 평균 19초).
 export const SELECT_HEAVY_MIN = 20;
 
-export const TEST_FILE = /(^|\/)tests\/.*\.spec\.ts$/;
-const TEST_SIDE = /(^|\/)tests\//;
+// 테스트 파일. tests/ 폴더 아래에 두는 방식과 스크립트 옆에 두는 방식을 함께 받는다. run-tests.ts 의 수집도 이 값을 쓴다.
+export const TEST_FILE = /\.spec\.ts$/;
+const TESTS_DIR = /(^|\/)tests\//;
+
+// 테스트 쪽 파일. tests/ 아래 도우미와 fixtures, 어디에 있든 *.spec.ts 다.
+export function isTestSide(file: string) {
+  return TESTS_DIR.test(file) || TEST_FILE.test(file);
+}
 const CODE_FILE = /\.(ts|mts|js|mjs|cjs)$/;
 const HAS_EXT = /\.[A-Za-z0-9]+$/;
 
@@ -284,9 +291,9 @@ export function buildGraph(code: string[], read: (file: string) => string, known
     const here = posix.dirname(file);
     const ancestors = (dir: string) => dir === "" || dir === "./" || `${here}/`.startsWith(dir);
     const pkg = packageRoot(file);
-    // 끝 맞추기와 폴더 참조는 테스트 쪽 파일(tests/ 아래)에서만 센다. 명령 표 같은 제품 모듈이 스크립트 이름을 늘어놓으면
+    // 끝 맞추기와 폴더 참조는 테스트 쪽 파일(isTestSide)에서만 센다. 명령 표 같은 제품 모듈이 스크립트 이름을 늘어놓으면
     // 그 모듈을 import 하는 모든 테스트가 모든 스크립트에 묶여 거의 전체를 고르게 된다.
-    const loose = TEST_SIDE.test(file);
+    const loose = isTestSide(file);
     for (const ref of extractRefs(read(file))) {
       const text = ref.text;
       if (!text || text.length > 300 || text.startsWith("/") || text.includes("://") || text.includes("\n") || onlyDots(text)) continue;
@@ -344,6 +351,11 @@ export function select(input: SelectInput): Selection {
   const runtime = all.filter(isRuntime);
   const available = new Set(tests);
   const direct = new Set(all.filter((file) => available.has(file)));
+  // 스크립트 옆 테스트는 짝 스크립트가 바뀌면 고른다. 명령 경계 테스트처럼 경로를 조각으로 적어 그래프가 놓치는 경우를 받친다.
+  for (const file of all) {
+    const pair = file.replace(/\.ts$/, ".spec.ts");
+    if (pair !== file && !TEST_FILE.test(file) && available.has(pair)) direct.add(pair);
+  }
   for (const check of STRUCTURAL_CHECKS) {
     if (!all.some((file) => check.path.test(file))) continue;
     for (const test of check.tests) if (available.has(test)) direct.add(test);

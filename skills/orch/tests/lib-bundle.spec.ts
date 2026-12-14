@@ -77,7 +77,8 @@ test('모든 직접 실행 스크립트가 공용 경고 모듈에 닿는다', (
   }
   // 직접 실행 스크립트는 묶음 폴더 아래에 있다(core, lib, handlers 는 진입 스크립트가 아니다)
   const groups = readdirSync(SCRIPTS, { withFileTypes: true }).filter((d) => d.isDirectory() && !['core', 'lib', 'handlers'].includes(d.name)).map((d) => d.name)
-  const names = groups.flatMap((group) => readdirSync(join(SCRIPTS, group)).filter((name) => name.endsWith('.ts')).map((name) => `${group}/${name}`))
+  // 스크립트 옆에 둔 테스트(*.spec.ts)는 운영 스크립트가 아니라 번들 검사에서 뺀다
+  const names = groups.flatMap((group) => readdirSync(join(SCRIPTS, group)).filter((name) => name.endsWith('.ts') && !name.endsWith('.spec.ts')).map((name) => `${group}/${name}`))
   assert.ok(names.length > 0)
   for (const name of Object.keys(exempt)) assert.ok(names.includes(name), `예외 목록의 ${name} 이 없다`)
   // 폐기 안내 껍데기는 RETIRED 한 줄만 내야 하므로 설치 경고를 더하지 않는다. retired.spec.ts 가 무조회를 확인한다.

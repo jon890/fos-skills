@@ -33,8 +33,8 @@
 | `modules/work-board/` | orch 와 work-board 가 사용하는 보드 항목의 형식, 줄 지문, 기본 파일 위치, 보드 저장소(`store.ts`)와 보드 동작(`ops.ts`) |
 | `modules/file-lock.ts` | 보드와 orch 상태 파일에서 함께 쓰는 파일 잠금 |
 | `modules/testkit/` | 테스트용 helper. 이 저장소의 테스트만 쓴다 |
-| `scripts/` | 이 저장소의 설치, 검사, 내보내기, 버전 관리 |
-| `githooks/` | Git pre-commit, commit-msg 와 post-commit. 확장자 없는 node 진입이 같은 이름의 `.ts` 본체를 부른다. Claude 훅이 아님 |
+| `scripts/` | 이 저장소의 설치, 검사, 내보내기, 버전 관리. 맨 위에는 `run-tests.ts` 만 두고, 나머지는 목적별 폴더(`test-runner/`, `release/`, `team-export/`, `repo-checks/`, `docs/`, `lib/`)에 둔다 |
+| `githooks/` | Git pre-commit, commit-msg 와 post-commit. 확장자 없는 node 진입이 같은 이름의 `.ts` 본체를 부른다. 훅을 거는 `install.ts` 도 여기 있다. Claude 훅이 아님 |
 | `docs/` | 이 저장소의 책임 문서와 결정 이력 |
 
 배치의 결정은 [ADR-021](adr/021-skill-directory-layout.md)이 소유한다. 스킬별 자산은 소유 스킬과 함께 이동한다.
@@ -164,7 +164,7 @@
 | 의존 | 의존은 루트 `package.json` 에 정확한 버전으로 두고 `package-lock.json` 을 커밋한다. `node_modules` 는 커밋하지 않는다. 사용자 머신은 Claude Code 가 설치하고 체크아웃, 워크트리, CI 는 `npm ci` 로 설치한다. bare import 는 `scripts/repo-checks/runtime-policy.json` 의 `bare_imports` 짝에서만 쓴다([ADR-030](adr/030-plugin-npm-dependencies.md)) |
 | import 범위 | 스킬과 도구는 자기 폴더, Node 내장 모듈, `bare_imports` 에 적은 의존만 import 한다. 팀 저장소와 플러그인 캐시가 폴더 밖 배치를 보장하지 않는다 |
 | 호출 꼴 | 문서는 `node "$SKILL_DIR/scripts/<이름>.ts"` 로 부른다 |
-| 테스트 | `node:test` 의 `*.spec.ts` 를 `tests/` 아래 둔다. 돌리는 명령은 `node scripts/run-tests.ts` 이고 묶음 찾기는 그 머리 주석이 소유한다. `*.test.ts` 는 `claude plugin test .` 가 고르므로 쓰지 않는다 |
+| 테스트 | `node:test` 의 `*.spec.ts` 를 대상 스크립트 바로 옆(`scripts/release/bump-plugin-version.spec.ts`)이나 `tests/` 아래 둔다. 루트 `scripts/` 와 `githooks/` 는 스크립트 옆에 둔다. 돌리는 명령은 `node scripts/run-tests.ts` 이고 묶음 찾기는 그 머리 주석이 소유한다. `*.test.ts` 는 `claude plugin test .` 가 고르므로 쓰지 않는다 |
 | 주석 | 한국어로 쓴다. 함정에는 이유 주석을 단다. 머리 주석이 사용법, 옵션, 종료 코드를 소유하고 문서는 그것을 옮겨 적지 않는다 |
 | 저장소 검사 | `node scripts/repo-checks/runtime-policy.ts`. 허용 목록 밖의 새 Python, 셸 파일과 JS 진입을 파일 이름과 함께 낸다. `scripts/repo-checks/runtime-policy.spec.ts` 가 테스트로 돌린다 |
 

@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
-import { changedFiles, extractRefs, headline, isRuntime, knownFiles, needsHeavy, select, SELECT_HEAVY_MIN, selectInRepo, type Selection } from "./test-select.ts";
+import { changedFiles, extractRefs, headline, isRuntime, isTestSide, knownFiles, needsHeavy, select, SELECT_HEAVY_MIN, selectInRepo, TEST_FILE, type Selection } from "./test-select.ts";
 
 const roots: string[] = [];
 after(() => {
@@ -47,7 +47,7 @@ function repo(files: Record<string, string>) {
 }
 
 function testsOf(root: string) {
-  return knownFiles(root).filter((file) => /(^|\/)tests\/.*\.spec\.ts$/.test(file));
+  return knownFiles(root).filter((file) => TEST_FILE.test(file));
 }
 
 function pick(root: string, base: string) {
@@ -211,6 +211,43 @@ describe("select", { concurrency: true }, () => {
     assert.equal(s.full, true);
     assert.deepEqual(s.tests, ["a/tests/x.spec.ts"]);
     assert.match(s.reason ?? "", /영향 계산이 실패했다\(읽기 실패\)/);
+  });
+
+  test("tests/ 폴더 테스트와 스크립트 옆 테스트가 함께 있으면 바뀐 스크립트를 쓰는 테스트를 둘 다 고른다", () => {
+    const { root, base } = repo({
+      "skills/a/scripts/lib/util.ts": "export const x = 1;\n",
+      "skills/a/scripts/tool.ts": 'import { x } from "./lib/util.ts";\nexport const y = x;\n',
+      "skills/a/scripts/tool.spec.ts": 'import { y } from "./tool.ts";\n',
+      "skills/a/tests/tool.spec.ts": 'import { y } from "../scripts/tool.ts";\n',
+      "skills/a/scripts/other.ts": "export const z = 1;\n",
+      "skills/a/scripts/other.spec.ts": 'import { z } from "./other.ts";\n',
+    });
+    write(root, "skills/a/scripts/lib/util.ts", "export const x = 2;\n");
+    assert.deepEqual(pick(root, base).tests, ["skills/a/scripts/tool.spec.ts", "skills/a/tests/tool.spec.ts"]);
+  });
+
+  test("바뀐 <이름>.ts 옆의 <이름>.spec.ts 는 경로 참조가 없어도 직접 테스트로 고른다", () => {
+    const { root, base } = repo({
+      "scripts/release/bump.ts": "export {};\n",
+      "scripts/release/bump.spec.ts": "const COMMAND = ['node', 'x'];\n",
+      "scripts/release/other.spec.ts": "const COMMAND = ['node', 'y'];\n",
+    });
+    write(root, "scripts/release/bump.ts", "export const b = 1;\n");
+    const s = pick(root, base);
+    assert.deepEqual(s.tests, ["scripts/release/bump.spec.ts"]);
+    assert.deepEqual(s.directTests, ["scripts/release/bump.spec.ts"]);
+  });
+
+  test("스크립트 옆 테스트도 테스트 쪽 파일이라 템플릿 앞부분 폴더 참조를 센다", () => {
+    const { root, base } = repo({
+      "skills/o/scripts/steps/one.ts": "export {};\n",
+      "skills/o/scripts/loop.spec.ts": "const f = (n) => new URL(`./steps/${n}.ts`, import.meta.url);\n",
+    });
+    write(root, "skills/o/scripts/steps/one.ts", "export const o = 1;\n");
+    assert.deepEqual(pick(root, base).tests, ["skills/o/scripts/loop.spec.ts"]);
+    assert.equal(isTestSide("skills/o/scripts/loop.spec.ts"), true);
+    assert.equal(isTestSide("skills/o/tests/fixtures/world.ts"), true);
+    assert.equal(isTestSide("skills/o/scripts/steps/one.ts"), false);
   });
 
   test("제품 모듈이 늘어놓은 스크립트 이름은 끝 맞추기로 잇지 않는다(명령 표가 모든 테스트를 묶지 않게)", () => {

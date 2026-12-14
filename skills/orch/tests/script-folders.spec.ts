@@ -1,7 +1,7 @@
 // 진입 스크립트가 명령 묶음과 같은 폴더(scripts/<묶음>/)에 있고, 저장소 안에 옛 배치(scripts/<파일>.ts)를 가리키는 경로가 남지 않는지 본다.
 // 스펙: docs/features/orch-cli/spec.md 의 REQ9, DECISION6. 다른 저장소의 직접 경로 호출은 doctor 의 DIRECT-PATH 가 본다.
 //
-// 기록 문서(ADR, 기능 문서, 변경 이력과 조각)는 그때의 배치를 적은 것이라 보지 않는다. tests/ 아래 파일은 옛 경로를 판정하는 입력을 갖고 있어 보지 않는다.
+// 기록 문서(ADR, 기능 문서, 변경 이력과 조각)는 그때의 배치를 적은 것이라 보지 않는다. tests/ 아래 파일과 스크립트 옆 *.spec.ts 는 옛 경로를 판정하는 입력을 갖고 있어 보지 않는다.
 // 절 참조 검사는 ADR 의 「적용 범위」 줄도 본다. 이 줄은 현재 규칙의 원본을 가리킨다.
 // 호환을 설명하는 줄은 그 줄이나 바로 윗줄의 orch-compat 표지로 뺀다(doctor 와 같은 표지).
 
@@ -18,7 +18,7 @@ const ROOT = resolve(SCRIPTS, '..', '..', '..')
 // 폐기된 명령은 명령 표에 안내만 남기고 스크립트를 지울 수 있다.
 const SCRIPT_ROWS = COMMANDS.filter((c) => !c.retired || existsSync(join(SCRIPTS, c.script)))
 const FILES = [...new Set(SCRIPT_ROWS.map((c) => c.script))].sort()
-const SKIP = [/^docs\/adr\//, /^docs\/features\//, /(^|\/)CHANGELOG\.md$/, /(^|\/)changes\//, /(^|\/)tests\//]
+const SKIP = [/^docs\/adr\//, /^docs\/features\//, /(^|\/)CHANGELOG\.md$/, /(^|\/)changes\//, /(^|\/)tests\//, /\.spec\.ts$/]
 
 // 점으로 시작하는 폴더(에이전트 세션이 남기는 .omc 등)와 python 캐시는 git 이 무시하는 로컬 흔적이라 묶음 검사에서 뺀다.
 function isLocalLeftover(name: string): boolean {
@@ -112,7 +112,8 @@ describe('스크립트 폴더', () => {
       'slot/remote-run.ts': 'heavy-slot 이 원격 대상 검사를 원격 호스트로 보낼 때 쓰는 모듈이다. 직접 실행하지 않는다',
       'worker/resume-exec.ts': 'worker/resume-worker.ts 가 연 새 터미널의 셸이 부르는 실행기다. 코디네이터가 직접 부르지 않는다',
     }
-    const found = GROUPS.flatMap((g) => readdirSync(join(SCRIPTS, g)).filter((n) => n.endsWith('.ts')).map((n) => `${g}/${n}`)).sort()
+    // 스크립트 옆에 둔 테스트(*.spec.ts)는 진입 스크립트가 아니다
+    const found = GROUPS.flatMap((g) => readdirSync(join(SCRIPTS, g)).filter((n) => n.endsWith('.ts') && !n.endsWith('.spec.ts')).map((n) => `${g}/${n}`)).sort()
     assert.deepEqual(found, [...FILES, ...Object.keys(helpers)].sort())
   })
 

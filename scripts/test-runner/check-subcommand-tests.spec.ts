@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { nodeScript, runCommand } from '../../modules/testkit/command.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { countCoverage, render, scanLiterals, scanTest, type Row } from './check-subcommand-tests.ts'
+import { countCoverage, render, scanLiterals, scanTest, scriptsBase, type Row } from './check-subcommand-tests.ts'
 import { REPO_ROOT } from '../lib/boundary.ts'
 
 const CHECKER = join(REPO_ROOT, 'scripts', 'test-runner', 'check-subcommand-tests.ts')
@@ -127,6 +127,17 @@ describe('하위 명령 세기', () => {
     const hit = scanTest(source, ROWS, SCRIPTS)
     assert.deepEqual([...hit.unmapped], ['tool/tool-helper.ts'])
     assert.deepEqual([...hit.rows], [])
+  })
+
+  test('스크립트 옆에 둔 테스트는 ./, ../ 경로를 자기 폴더에서 풀어 tests/ 폴더 테스트와 같은 행으로 센다', () => {
+    const near = { path: 'skills/orch/scripts/demo/demo-sync.spec.ts', source: "spawnSync(process.execPath, ['./demo-sync.ts'])\nspawnSync(process.execPath, ['../demo/demo-edit.ts', 'set'])" }
+    const old = { path: 'skills/orch/tests/demo.spec.ts', source: "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])" }
+    const coverage = countCoverage([near, old], ROWS, SCRIPTS)
+    assert.deepEqual(coverage.counts.get('orch demo sync'), [near.path, old.path])
+    assert.deepEqual(coverage.counts.get('orch demo set'), [near.path])
+    assert.deepEqual([...coverage.unmapped], [])
+    assert.equal(scriptsBase(near.path), 'demo')
+    assert.equal(scriptsBase(old.path), null)
   })
 
   test('확인이 0 개인 하위 명령을 ZERO 줄로 내고 은퇴한 행은 목록에 넣지 않는다', () => {

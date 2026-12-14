@@ -3,13 +3,14 @@
 // 테스트를 가볍게 하는 PR 이 하위 명령의 마지막 자식 프로세스 확인을 지우지 않았는지 보는 데 쓴다.
 //
 // 사용: node scripts/test-runner/check-subcommand-tests.ts [--repo DIR] [--json]
-// 저장소 기본값은 이 파일의 상위 폴더다. 테스트 파일은 실행기와 같은 기준(`tests/` 아래 `*.spec.ts`)으로 고른다.
+// 저장소 기본값은 이 파일의 상위 폴더다. 테스트 파일은 실행기와 같은 기준(어디에 있든 `*.spec.ts`)으로 고른다.
 // 명령 표는 skills/orch/scripts/lib/commands.ts 의 COMMANDS 다(은퇴한 행은 뺀다).
 //
 // 세는 법(정적 분석이라 근사치다):
 //   - 파일에 자식 프로세스 호출(node:child_process 와 lib/proc.ts 의 도우미)이 없으면 세지 않는다
 //   - 스크립트 경로: 문자열(또는 쉼표로 이어진 문자열 묶음을 `/` 로 이은 것)이 `scripts/<묶음>/<이름>.ts` 로 끝나는 것.
 //     스크립트는 명령 표의 스크립트와 스스로 실행되는 진입 파일(ENTRY_FILE)이다.
+//     스크립트 옆에 둔 테스트(skills/orch/scripts/ 아래 *.spec.ts)는 `./`, `../` 로 시작하는 경로를 자기 폴더에서 먼저 푼다
 //     import 문과 import() 의 경로는 자식 프로세스가 아니라 세지 않는다
 //   - 경로(또는 경로를 담은 `const X = …` 의 X)가 쓰인 자리에서 같은 괄호 안 뒤 리터럴을 그 호출의 인자로 본다.
 //     join, fileURLToPath 같은 경로 호출 안이면 빠져나와 바깥 괄호를 본다. 그 자리가 도우미(function, const 화살표,
@@ -26,7 +27,7 @@
 // 종료 코드: 0 확인이 0 개인 하위 명령이 없다, 1 있다, 2 사용법 오류나 테스트 목록, 하위 명령 목록을 읽지 못했거나 비었다
 
 import { globSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 import { isMainModule } from '../lib/is-main.ts'
 import { discover } from '../run-tests.ts'
 
@@ -112,8 +113,13 @@ export function scanLiterals(source: string): Literal[] {
   return out
 }
 
-// 낱말 하나나 묶음의 이은 꼴이 orch 스크립트를 가리키면 그 스크립트(scripts 폴더 기준 상대 경로)를 낸다
-function scriptOf(text: string, scripts: Set<string>): string | null {
+// 낱말 하나나 묶음의 이은 꼴이 orch 스크립트를 가리키면 그 스크립트(scripts 폴더 기준 상대 경로)를 낸다.
+// base 는 스크립트 옆에 둔 테스트의 폴더(scripts 폴더 기준)다. 주면 `./`, `../` 로 시작하는 경로를 그 폴더에서 먼저 푼다
+function scriptOf(text: string, scripts: Set<string>, base: string | null = null): string | null {
+  if (base !== null && /^\.\.?\//.test(text)) {
+    const near = posix.normalize(posix.join(base, text))
+    if (scripts.has(near)) return near
+  }
   const clean = text.replace(/^(?:\.\.?\/)+/, '')
   if (scripts.has(clean)) return clean
   const at = clean.lastIndexOf('scripts/')
@@ -313,7 +319,8 @@ function matchRows(target: Target, args: string[], rows: Row[]): Row[] {
 }
 
 // 테스트 파일 하나가 자식 프로세스로 확인하는 행과 명령 표에 없는 스크립트를 낸다
-export function scanTest(source: string, rows: Row[], scripts: Set<string>): { rows: Set<Row>; unmapped: Set<string> } {
+// base 는 테스트가 orch scripts 폴더 안(스크립트 옆)에 있을 때 그 폴더다(scriptsBase)
+export function scanTest(source: string, rows: Row[], scripts: Set<string>, base: string | null = null): { rows: Set<Row>; unmapped: Set<string> } {
   const found = new Set<Row>()
   const unmapped = new Set<string>()
   if (!SPAWN.test(source)) return { rows: found, unmapped }
@@ -335,7 +342,7 @@ export function scanTest(source: string, rows: Row[], scripts: Set<string>): { r
       // 셸 명령 문자열: 경로 낱말 뒤 낱말들이 인자다
       for (let k = 0; k < words.length; k++) {
         const w = words[k].replace(/^["']|["']$/g, '')
-        const s = scriptOf(w, scripts)
+        const s = scriptOf(w, scripts, base)
         if (ORCH_ENTRY.test(w)) hit({ kind: 'entry' }, [words.slice(k + 1)])
         else if (s) hit({ kind: 'script', script: s }, [words.slice(k + 1)])
       }
@@ -348,7 +355,7 @@ export function scanTest(source: string, rows: Row[], scripts: Set<string>): { r
     for (;;) {
       if (ORCH_ENTRY.test(joined)) target = { kind: 'entry' }
       else {
-        const s = scriptOf(joined, scripts)
+        const s = scriptOf(joined, scripts, base)
         if (s) target = { kind: 'script', script: s }
       }
       if (target) last = b
@@ -364,12 +371,19 @@ export function scanTest(source: string, rows: Row[], scripts: Set<string>): { r
   return { rows: found, unmapped }
 }
 
+const ORCH_SCRIPTS = 'skills/orch/scripts/'
+
+// 저장소 상대 경로의 테스트가 orch scripts 폴더 안에 있으면 그 폴더(scripts 폴더 기준), 아니면 null
+export function scriptsBase(path: string): string | null {
+  return path.startsWith(ORCH_SCRIPTS) ? posix.dirname(path.slice(ORCH_SCRIPTS.length)) : null
+}
+
 export function countCoverage(files: TestFile[], rows: Row[], scripts: Set<string>): Coverage {
   const counts = new Map<string, string[]>()
   for (const r of rows) if (!r.retired) counts.set(formOf(r), counts.get(formOf(r)) ?? [])
   const unmapped = new Map<string, string[]>()
   for (const file of files) {
-    const hit = scanTest(file.source, rows, scripts)
+    const hit = scanTest(file.source, rows, scripts, scriptsBase(file.path))
     for (const r of hit.rows) {
       if (r.retired) continue
       const list = counts.get(formOf(r)) as string[]
@@ -408,7 +422,7 @@ async function main(argv: string[]): Promise<number> {
   }
   // 목록이 비면 모든 하위 명령이 ZERO 로 나와 확인을 다 지운 것처럼 보인다. git 이 무시하는 폴더 안의 복사본이 그 예다
   if (targets.node.length === 0) {
-    process.stderr.write(`테스트 목록이 비었다(git 이 추적하는 tests/*.spec.ts 가 없다). git 저장소의 전체 복사본인지 본다: ${repo}\n`)
+    process.stderr.write(`테스트 목록이 비었다(git 이 추적하는 *.spec.ts 가 없다). git 저장소의 전체 복사본인지 본다: ${repo}\n`)
     return 2
   }
   const { COMMANDS } = await import(join(repo, 'skills/orch/scripts/lib/commands.ts'))

@@ -16,6 +16,7 @@ import {
   compileCacheDir,
   compileCacheEnv,
   countCompileCacheEntries,
+  discover,
   installMismatch,
   parseArgs,
   pickShard,
@@ -205,6 +206,22 @@ describe("run-tests", { concurrency: true }, () => {
     assert.match(both.err, /--tsc-only 는 파일 인자와 함께/);
     assert.equal(parseArgs(["--tsc-only"], 2).tscOnly, true);
     assert.equal(parseArgs([], 2).tscOnly, false);
+  });
+
+  test("tests/ 폴더 아래 테스트와 스크립트 옆 테스트를 함께 모으고, shard 로 나눠도 둘 다 빠짐 없이 한 번씩 든다", () => {
+    const root = gitRepo({
+      "skills/a/tests/a.spec.ts": PASS,
+      "skills/a/tests/fixtures/helper.ts": "export {};\n",
+      "scripts/release/bump.ts": "export {};\n",
+      "scripts/release/bump.spec.ts": PASS,
+      "githooks/install.spec.ts": PASS,
+      "scripts/release/notes.md": "# 메모\n",
+    });
+    const all = discover(root)!;
+    assert.deepEqual(all.node, ["githooks/install.spec.ts", "scripts/release/bump.spec.ts", "skills/a/tests/a.spec.ts"]);
+    const parts = [1, 2].map((index) => pickShard(all, { index, count: 2 }).node);
+    assert.deepEqual(parts.flat().sort(), all.node);
+    assert.equal(new Set(parts.flat()).size, all.node.length);
   });
 
   test("--shard 는 정렬한 파일을 번갈아 나누고 모든 shard 를 합치면 빠짐도 겹침도 없으며 tsc 는 첫 shard 만 돈다", () => {

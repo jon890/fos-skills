@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { checkDocs, checkImports, checkMinNode, checkPackages, checkPolicy, classify, isSourceFile, parsePolicy, type Policy } from './runtime-policy.ts'
+import { checkDocs, checkImports, checkMinNode, checkPackages, checkPolicy, classify, isSourceFile, isTestPath, parsePolicy, type Policy } from './runtime-policy.ts'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -39,6 +39,13 @@ describe('classify', () => {
   for (const [path, firstLine, expected] of cases) {
     test(`${path} (${firstLine}) → ${expected}`, () => assert.equal(classify(path, firstLine), expected))
   }
+})
+
+describe('isTestPath', () => {
+  test('tests/ 폴더 아래 파일과 스크립트 옆 *.spec.ts 는 테스트로 보고 MIN_NODE 검사에서 뺀다', () => {
+    for (const path of ['tests/a.ts', 'skills/a/tests/fixtures/w.ts', 'scripts/release/bump.spec.ts', 'githooks/install.spec.ts']) assert.equal(isTestPath(path), true, path)
+    for (const path of ['scripts/release/bump.ts', 'skills/a/scripts/contests/a.ts', 'githooks/install.ts']) assert.equal(isTestPath(path), false, path)
+  })
 })
 
 describe('checkPolicy', () => {
