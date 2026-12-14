@@ -29,7 +29,10 @@ describe('개인 오버레이 자리 고르기', () => {
     const done = run()
     assert.equal(done.code, 3)
     assert.equal(done.stdout, '')
-    assert.equal(done.stderr, `옛 자리의 오버레이는 더 읽지 않는다: ${join(box.home, OLDEST)}. 옮긴 뒤 다시 돌린다: mkdir -p "${join(box.home, '.claude/overlays')}" && mv "${join(box.home, OLDEST)}" "${join(box.home, NEW)}"\n`)
+    assert.equal(
+      done.stderr,
+      `옛 자리의 오버레이는 더 읽지 않는다: ${join(box.home, OLDEST)}. 옮긴 뒤 다시 돌린다: mkdir -p "${join(box.home, '.claude/overlays')}" && mv "${join(box.home, OLDEST)}" "${join(box.home, NEW)}"\n`,
+    )
   })
 
   test('아무 자리에도 없으면 1 이고 아무것도 내지 않는다', () => {
