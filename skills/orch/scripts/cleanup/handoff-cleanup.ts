@@ -76,6 +76,7 @@
 //
 // 짧은 출력(진입점의 orch cleanup handoff, lib/output.ts): WOULD-TRASH <파일>(dry-run), TRASHED <파일>, TRASH-DIR <폴더> 다. 지시서 줄도 같은 낱말이다.
 // 종료 코드: 0 돌았다(후보가 없어도 0), 2 사용법 오류이거나 orch 작업 폴더를 옮기기 전이다(lib/paths.ts 「옛 구조」)
+//   1 보드가 옛 형식(items 객체, status goal)이라 살아 있는 항목을 가리지 못해 아무것도 옮기지 않았다
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { gitBin } from '../lib/git.ts'
@@ -107,6 +108,7 @@ import { shQuote } from '../lib/py.ts'
 import { boardIdOf, branchesOf, deleteSpecs, liveSpecPaths, runSpecPaths, specCandidates } from '../lib/spec/spec.ts'
 import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
 import { emit } from '../lib/output.ts'
+import { boardFormatProblem } from '../../../../modules/work-board/format.ts'
 import type { Rule } from '../lib/output.ts'
 
 const USAGE =
@@ -209,7 +211,16 @@ function isOld(mtime: number, now: number, days: number): boolean {
   return now - mtime > days * DAY
 }
 
-// 보드 JSON 에서 id 별 status. items 는 목록이다(옛 id 객체 꼴은 읽지 않는다). 읽지 못하면 null 이다.
+// JSON 이 깨졌으면 null 이다. 깨진 보드는 boardStatuses 가 읽지 못한 보드로 다룬다
+function boardFormatProblemOf(text: string): string | null {
+  try {
+    return boardFormatProblem(JSON.parse(text))
+  } catch {
+    return null
+  }
+}
+
+// 보드 JSON 에서 id 별 status. items 는 목록이다. 옛 형식은 main 이 먼저 멈춘다. 읽지 못하면 null 이다.
 function boardStatuses(boardText: string): Map<unknown, unknown> | null {
   const found = new Map<unknown, unknown>()
   let items: unknown
@@ -633,6 +644,12 @@ export async function main(argv: string[]): Promise<number> {
     if (!(e instanceof ConfigError)) throw e
     err(`handoff-cleanup: ${e.message.replace(/\s+/g, ' ')}`)
     return 2
+  }
+  // 옛 형식 보드는 살아 있는 항목을 가리지 못해 작업 파일을 지울 수 있으므로 아무것도 옮기지 않고 멈춘다
+  const oldFormat = isFile(board) ? boardFormatProblemOf(readFileSync(board, 'utf8')) : null
+  if (oldFormat) {
+    err(`handoff-cleanup: ${oldFormat}: ${board}`)
+    return 1
   }
   const nowMs = Date.now()
   const day = new Date(nowMs)
