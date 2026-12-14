@@ -84,10 +84,11 @@ export function taskNumberOf(pr: MergedPr, pattern: RegExp): { number: string; f
   const title = extractTaskNumber(pr.title, pattern)
   if (title !== null) return { number: title, from: 'title' }
   const match = (refs: string[]): string | null => {
-    for (const ref of refs) for (const form of refForms(ref)) {
-      const number = extractTaskNumber(form, pattern)
-      if (number !== null) return number
-    }
+    for (const ref of refs)
+      for (const form of refForms(ref)) {
+        const number = extractTaskNumber(form, pattern)
+        if (number !== null) return number
+      }
     return null
   }
   const branch = pr.branch ? match(branchRefs(pr.branch)) : null
@@ -175,9 +176,18 @@ export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules, { fr
   if (open === null) return unknown('열린 PR 을 읽지 못했다', number, true)
   // 열린 PR 도 머지한 PR 과 같은 규칙(제목, 그다음 브랜치 이름)으로 업무 번호를 찾는다. 제목에 번호가 없는 같은 업무의 PR 을 놓치지 않게 한다
   const prs = open
-    .filter((row) => pyStr(row.number) !== pr.number && taskNumberOf({
-      number: pyStr(row.number), title: typeof row.title === 'string' ? row.title : '', branch: typeof row.headRefName === 'string' ? row.headRefName : '',
-    }, pattern)?.number === number)
+    .filter(
+      (row) =>
+        pyStr(row.number) !== pr.number &&
+        taskNumberOf(
+          {
+            number: pyStr(row.number),
+            title: typeof row.title === 'string' ? row.title : '',
+            branch: typeof row.headRefName === 'string' ? row.headRefName : '',
+          },
+          pattern,
+        )?.number === number,
+    )
     .map((row) => `#${pyStr(row.number)}`)
   const specs: string[] = []
   if (rules.specsDir) {
@@ -204,9 +214,7 @@ export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules, { fr
     }
   }
   const localRef = pr.branch ? git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${pr.branch}`]) : null
-  const localAhead = pr.head && localRef?.code === 0
-    ? git(repo, ['rev-list', '--count', `${pr.head}..refs/heads/${pr.branch}`])
-    : null
+  const localAhead = pr.head && localRef?.code === 0 ? git(repo, ['rev-list', '--count', `${pr.head}..refs/heads/${pr.branch}`]) : null
   const localCommits = localAhead?.code === 0 && /^\d+$/.test(localAhead.stdout.trim()) ? Number(localAhead.stdout.trim()) : 0
   const localProblem = localAhead && localAhead.code !== 0 ? '로컬 브랜치의 남은 커밋 확인 실패' : localCommits > 0 ? `로컬 브랜치에 PR 뒤 커밋 ${localCommits} 개` : ''
   if (localProblem) specs.push(localProblem)

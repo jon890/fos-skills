@@ -95,7 +95,10 @@ function gitCandidates(root: string): string[] | null {
   }
   if (done.status !== 0) return null
   const names = new TextDecoder('utf-8', { ignoreBOM: true }).decode(done.stdout).split('\0')
-  return [...new Set(names)].sort(pyStrCompare).filter((name) => name).map((name) => pjoin(root, name))
+  return [...new Set(names)]
+    .sort(pyStrCompare)
+    .filter((name) => name)
+    .map((name) => pjoin(root, name))
 }
 
 function walkCandidates(root: string): string[] {
@@ -194,7 +197,10 @@ function assemble(pieces: { value: string; gapBefore: string | null }[]): string
 function hasPathSequence(text: string, target: string): boolean {
   const want = target.split('/').filter(Boolean)
   if (!want.length) return false
-  const flat = text.replaceAll('\\', '/').split('/').filter((seg) => seg !== '' && seg !== '.')
+  const flat = text
+    .replaceAll('\\', '/')
+    .split('/')
+    .filter((seg) => seg !== '' && seg !== '.')
   for (let i = 0; i + want.length <= flat.length; i++) {
     if (want.every((seg, j) => flat[i + j] === seg)) return true
   }

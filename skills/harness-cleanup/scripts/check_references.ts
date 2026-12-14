@@ -144,14 +144,15 @@ function run(argv: string[]): number {
       if (pathName(skillFile) === 'SKILL.md' && isRelativeTo(pyResolve(skillFile), root)) names.add(pathName(pathParent(skillFile)))
     }
     // 플러그인 스킬. 스킬을 skills/ 아래에 두지 않는 플러그인도 있어 SKILL.md 로 찾는다.
-    for (const plug of [pjoin(h, '.claude/plugins'), pjoin(h, '.codex/plugins')]) if (isDir(plug)) {
-      for (const step of walk(plug)) {
-        if (exists(pjoin(step.current, 'SKILL.md'))) {
-          names.add(pathName(step.current))
-          installedDirs.set(pathName(step.current), [...(installedDirs.get(pathName(step.current)) ?? []), step.current])
+    for (const plug of [pjoin(h, '.claude/plugins'), pjoin(h, '.codex/plugins')])
+      if (isDir(plug)) {
+        for (const step of walk(plug)) {
+          if (exists(pjoin(step.current, 'SKILL.md'))) {
+            names.add(pathName(step.current))
+            installedDirs.set(pathName(step.current), [...(installedDirs.get(pathName(step.current)) ?? []), step.current])
+          }
         }
       }
-    }
     return names
   }
 
@@ -318,8 +319,11 @@ function run(argv: string[]): number {
     const bare = name.replace(/^\.\//, '')
     if (!match || !BUNDLE_DIRS.some((dir) => bare.startsWith(dir))) return false
     const skill = match[1]
-    const dirs = [...(siblings.get(skill) ?? []), ...(installedDirs.get(skill) ?? []),
-      ...[pjoin(home(), '.claude/skills'), pjoin(home(), '.codex/skills'), pjoin(home(), '.agents/skills')].map((base) => pjoin(base, skill))]
+    const dirs = [
+      ...(siblings.get(skill) ?? []),
+      ...(installedDirs.get(skill) ?? []),
+      ...[pjoin(home(), '.claude/skills'), pjoin(home(), '.codex/skills'), pjoin(home(), '.agents/skills')].map((base) => pjoin(base, skill)),
+    ]
     return dirs.some((dir) => isFile(pjoin(dir, 'SKILL.md')) && exists(pyResolve(pjoin(dir, bare))) && isRelativeTo(pyResolve(pjoin(dir, bare)), pyResolve(dir)))
   }
 
@@ -364,7 +368,7 @@ function run(argv: string[]): number {
         // 이 경로를 스킬 원본 저장소 안에서 찾으면 정상 지침을 깨진 참조로 오인한다.
         if (bundle && pathParent(bundle) === root && !['assets/', 'references/', 'scripts/'].some((d) => normalized.startsWith(d))) continue
         // repo 밖 경로(홈 설정 등)는 판정 대상이 아니다
-        if ([ '.claude/', '.github/', 'assets/', 'docs/', 'references/', 'scripts/', 'skills/', 'src/', 'tasks/' ].some((d) => normalized.startsWith(d))) broken.push([rel, i, '경로', cand])
+        if (['.claude/', '.github/', 'assets/', 'docs/', 'references/', 'scripts/', 'skills/', 'src/', 'tasks/'].some((d) => normalized.startsWith(d))) broken.push([rel, i, '경로', cand])
       }
 
       // 6) 홈 경로 — 이 머신에 없으면 경고

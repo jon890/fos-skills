@@ -80,7 +80,11 @@ describe('넘겨받은 기능을 원래 맥으로 되돌린다', () => {
     assert.equal(stuck.status, 1)
     assert.match(String(stuck.stdout), /^HANDOFF-REFUSED issue-7 의 worker\(wt-b\)를 멈추지 못했다: /m)
     assert.equal((items(w.b)[0].workers as Array<{ status: string }>)[0].status, 'working', '일하는 worker 를 끝났다고 적지 않는다')
-    assert.equal(rawBox(w).messages.some((m) => m.to === A.environment && m.subject.startsWith('[orch 인계]')), false, '되돌림 요청을 보내지 않는다')
+    assert.equal(
+      rawBox(w).messages.some((m) => m.to === A.environment && m.subject.startsWith('[orch 인계]')),
+      false,
+      '되돌림 요청을 보내지 않는다',
+    )
     const again = await giveBack(w)
     ok(again)
     assert.match(String(again.stdout), /^HANDOFF-SENT issue-7 /m)

@@ -60,7 +60,10 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   const merge = github().pulls.merge(n, { method: o.method, matchHead: p.ph })
   const output = merge.ok ? merge.value : merge.failure
   // 옛 명령은 stderr 를 stdout 에 합쳐 마지막 줄만 찍었다
-  const last = chomp(output.stdout + output.stderr).split('\n').pop() ?? ''
+  const last =
+    chomp(output.stdout + output.stderr)
+      .split('\n')
+      .pop() ?? ''
   // 짧은 출력은 gh 의 줄을 따로 내지 않는다. 머지하지 못하면 아래 STOP 의 이유로 붙인다(설계 DECISION21)
   if (last && !short()) out(last)
   let merged = false
@@ -178,9 +181,10 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     reportCapExceeded(gate.notes)
     if (gate.reasons.length > 0) holdWith(state, gate.reasons)
     // 통합 테스트를 생략한 모듈은 머지 출력에 경고로 남긴다. base 가 움직여 다시 판정해도 같은 HEAD 면 한 번만 낸다
-    if (p.beforeHead !== p.ph) for (const note of gate.notes) {
-      if (!note.startsWith('BOT-FINDING-DECLINED ') && !note.startsWith('REVIEW-CAP-ACK ') && !note.startsWith('REVIEW-CAP-EXCEEDED ')) out(`경고: ${n} ${note}`)
-    }
+    if (p.beforeHead !== p.ph)
+      for (const note of gate.notes) {
+        if (!note.startsWith('BOT-FINDING-DECLINED ') && !note.startsWith('REVIEW-CAP-ACK ') && !note.startsWith('REVIEW-CAP-EXCEEDED ')) out(`경고: ${n} ${note}`)
+      }
 
     p.ov = []
     if (o.overlap) {
@@ -235,9 +239,7 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
 }
 
 // 검사 중인 gh 호출도 대기 한도 안에 끝낸다. 시간이 다 되면 마지막 판정의 보류 이유를 그대로 쓴다.
-async function waitForReview<T extends { reasons: Reason[]; notes: string[] }>(
-  stepContext: StepContext, state: StepState, read: () => Promise<T>,
-): Promise<T> {
+async function waitForReview<T extends { reasons: Reason[]; notes: string[] }>(stepContext: StepContext, state: StepState, read: () => Promise<T>): Promise<T> {
   let latest = await read()
   if (!latest.reasons.some((reason) => reason.kind === 'review' && reason.code !== 'review-quota-unconfirmed')) return latest
   const refresh = async () => (latest = await read())
@@ -299,7 +301,7 @@ export async function afterMerge(stepContext: StepContext, state: StepState, bra
 // 머지한 브랜치를 base 로 둔 열린 PR. 조회하지 못하면 null
 export function basedOn(stepContext: StepContext, state: StepState): GhPr[] | null {
   const found = github().pulls.list({ state: 'open', base: state.p.branch, fields: 'number,author,url' }, { cache: false })
-  return found.ok && Array.isArray(found.value) ? found.value as GhPr[] : null
+  return found.ok && Array.isArray(found.value) ? (found.value as GhPr[]) : null
 }
 
 // 「내 PR」 인지. 작성자 목록은 PR URL 의 호스트마다 한 번 읽는다. 정하지 못하면 null

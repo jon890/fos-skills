@@ -29,7 +29,10 @@ describe('판정', () => {
     box.fake('gh', [{ stdout: JSON.stringify([pr(7, 'CLOSED', b)]) }])
     const done = box.run('check_pr_branches', [survey([{ name: 'pushed', tip: b, class: CLASS }])])
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(done.stdout, `${join(box.root, 'repo')}  pushed\n  tip: 조사=${b.slice(0, 8)} 지금=${b.slice(0, 8)} 같음\n  원격에 없는 로컬 커밋: 0\n  PR #7 CLOSED head=tip:예 머지=-\n  판정: 잃는 커밋 없음\n\n1개 확인\n`)
+    assert.equal(
+      done.stdout,
+      `${join(box.root, 'repo')}  pushed\n  tip: 조사=${b.slice(0, 8)} 지금=${b.slice(0, 8)} 같음\n  원격에 없는 로컬 커밋: 0\n  PR #7 CLOSED head=tip:예 머지=-\n  판정: 잃는 커밋 없음\n\n1개 확인\n`,
+    )
   })
 
   test('로컬에만 있는 커밋이 있으면 사용자 판단이고 PR head 가 tip 과 다르면 아니오다', () => {
@@ -79,7 +82,12 @@ describe('판정', () => {
   test('분류가 다른 브랜치는 보지 않고 pr_state 가 null 이어도 읽는다', () => {
     const { box, b, c, survey } = setup()
     box.fake('gh', [{ stdout: '[]' }])
-    const done = box.run('check_pr_branches', [survey([{ name: 'pushed', tip: b, class: CLASS, pr_state: null }, { name: 'ahead', tip: c, class: '삭제 후보(-d)', pr_state: null }])])
+    const done = box.run('check_pr_branches', [
+      survey([
+        { name: 'pushed', tip: b, class: CLASS, pr_state: null },
+        { name: 'ahead', tip: c, class: '삭제 후보(-d)', pr_state: null },
+      ]),
+    ])
     assert.ok(done.stdout.includes('pushed\n'))
     assert.ok(!done.stdout.includes('ahead'))
     assert.ok(done.stdout.endsWith('\n1개 확인\n'))
@@ -97,7 +105,10 @@ describe('gh 호출과 옵션', () => {
     const { box, repo, b, survey } = setup()
     const gh = box.fake('gh', [{ stdout: '[]' }])
     box.run('check_pr_branches', [survey([{ name: 'pushed', tip: b, class: CLASS }])])
-    assert.deepEqual(gh.calls().map((c) => c.argv), [['pr', 'list', '--head', 'pushed', '--state', 'all', '--limit', '5', '--json', 'number,state,headRefOid,mergedAt']])
+    assert.deepEqual(
+      gh.calls().map((c) => c.argv),
+      [['pr', 'list', '--head', 'pushed', '--state', 'all', '--limit', '5', '--json', 'number,state,headRefOid,mergedAt']],
+    )
     assert.equal(gh.calls()[0].cwd, repo.dir)
   })
 
@@ -114,7 +125,19 @@ describe('gh 호출과 옵션', () => {
     const { box, repo, b, survey } = setup()
     box.fake('gh', [{ stdout: JSON.stringify([pr(7, 'CLOSED', b)]) }])
     const done = box.run('check_pr_branches', [survey([{ name: 'pushed', tip: b, class: CLASS }]), '--json'])
-    const expected = [{ repo: repo.dir, name: 'pushed', surveyed_tip: b, current_tip: b, tip_same: true, local_only_commits: 0, gh_error: false, prs: [{ number: 7, state: 'CLOSED', head_is_tip: true, merged_at: null }], verdict: '잃는 커밋 없음' }]
+    const expected = [
+      {
+        repo: repo.dir,
+        name: 'pushed',
+        surveyed_tip: b,
+        current_tip: b,
+        tip_same: true,
+        local_only_commits: 0,
+        gh_error: false,
+        prs: [{ number: 7, state: 'CLOSED', head_is_tip: true, merged_at: null }],
+        verdict: '잃는 커밋 없음',
+      },
+    ]
     assert.equal(done.stdout, `${JSON.stringify(expected, null, 2)}\n`)
   })
 

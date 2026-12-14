@@ -83,10 +83,12 @@ function readPending(repo: string): Pending {
   try {
     const parsed = objectOr(JSON.parse(readFileSync(pendingFile(repo), 'utf8')))
     const from = Array.isArray(parsed.from) ? parsed.from.filter((r): r is string => typeof r === 'string' && r !== '') : []
-    const workers = Object.fromEntries(from.map(run => {
-      const rows = objectOr(parsed.workers)[run]
-      return [run, Array.isArray(rows) ? rows.filter(row => isObject(row) && typeof row.dispatch === 'string' && typeof row.worktree === 'string') : []]
-    }))
+    const workers = Object.fromEntries(
+      from.map((run) => {
+        const rows = objectOr(parsed.workers)[run]
+        return [run, Array.isArray(rows) ? rows.filter((row) => isObject(row) && typeof row.dispatch === 'string' && typeof row.worktree === 'string') : []]
+      }),
+    )
     return { from, workers }
   } catch {
     return { from: [] }
@@ -106,7 +108,7 @@ function writeState(file: string, repo: string, data: unknown): void {
 
 export function writePending(repo: string, runs: string[], workers = readPending(repo).workers ?? {}): void {
   const from = [...new Set(runs)]
-  writeState(pendingFile(repo), repo, { from, workers: Object.fromEntries(from.filter(run => workers[run]?.length).map(run => [run, workers[run]])) })
+  writeState(pendingFile(repo), repo, { from, workers: Object.fromEntries(from.filter((run) => workers[run]?.length).map((run) => [run, workers[run]])) })
 }
 
 function rowWorktree(row: Json): string {
@@ -119,7 +121,11 @@ const MOVABLE = new Set(['idle', 'error', 'interrupted'])
 
 function receiptValue(stdout: string, keys: string[]): string {
   let result: unknown
-  try { result = (JSON.parse(stdout) as { result?: unknown }).result } catch { return '' }
+  try {
+    result = (JSON.parse(stdout) as { result?: unknown }).result
+  } catch {
+    return ''
+  }
   for (const key of keys) {
     let value: unknown = result
     for (const part of key.split('.')) value = isObject(value) ? value[part] : undefined
@@ -164,37 +170,72 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
         workers[from].push({ dispatch, worktree })
       }
       const handle = handles.find((h) => !!terminals.get(h)?.agent && !!terminals.get(h)?.connected)
-      if (!handle) { notMoved('-', '터미널 없음'); continue }
+      if (!handle) {
+        notMoved('-', '터미널 없음')
+        continue
+      }
       const screen = orcaJson<Json>(['terminal', 'read', '--terminal', handle, '--screen', '--limit', '40'])
       const state = screen.ok ? classify(screenTail(screenLines(screen.data), 20)) : 'unknown'
-      if (!MOVABLE.has(state)) { notMoved(handle, `작업 중(${state})`); continue }
+      if (!MOVABLE.has(state)) {
+        notMoved(handle, `작업 중(${state})`)
+        continue
+      }
       const recorded = readLaunch(repo, dispatch)
       const launch = recorded && resolve(recorded.worktree) === worktree && (!recorded.branch || recorded.branch === branch) ? recorded : null
       let spec = launch?.spec && isFile(launch.spec) ? launch.spec : null
       if (!spec) {
         try {
           launches ??= allLaunches(repo)
-          spec = launches.find(candidate => candidate.branch === branch && resolve(candidate.worktree) === worktree && candidate.spec && isFile(candidate.spec))?.spec ?? null
+          spec = launches.find((candidate) => candidate.branch === branch && resolve(candidate.worktree) === worktree && candidate.spec && isFile(candidate.spec))?.spec ?? null
         } catch (e) {
           notMoved(handle, `띄우기 기록 읽기 실패: ${oneLine(e).slice(0, 160)}`)
           continue
         }
       }
-      if (!spec) { notMoved(handle, '지시서 모름'); continue }
+      if (!spec) {
+        notMoved(handle, '지시서 모름')
+        continue
+      }
       if (canAttach === null) {
         const help = orca(['orchestration', 'worker-start', '--help'])
         const text = help.stdout + help.stderr
         canAttach = help.code === 0 && text.includes('--terminal') && text.includes('--worktree')
       }
-      if (!canAttach) { notMoved(handle, 'CLI 가 이어 붙이기를 모른다'); continue }
-      const session: Session = { terminal: handle, worktree, branch, agent: 'agent', state: state as Session['state'], lines: [], specs: [spec], prs: null,
-        previous: [{ dispatch, task: row.taskId, status: row.dispatchStatus }] }
+      if (!canAttach) {
+        notMoved(handle, 'CLI 가 이어 붙이기를 모른다')
+        continue
+      }
+      const session: Session = {
+        terminal: handle,
+        worktree,
+        branch,
+        agent: 'agent',
+        state: state as Session['state'],
+        lines: [],
+        specs: [spec],
+        prs: null,
+        previous: [{ dispatch, task: row.taskId, status: row.dispatchStatus }],
+      }
       const file = join(mkdtempSync(join(tmpdir(), 'orch-takeover-')), 'handover.md')
       writeFileSync(file, handover(session, spec))
       const abandoned = orcaJson<Json>(['orchestration', 'worker-abandon', '--dispatch', dispatch])
-      if (!abandoned.ok) { notMoved(handle, `abandon 실패: ${oneLine(abandoned.error).slice(0, 160)}`); continue }
-      const started = orca(['orchestration', 'worker-start', '--spec', `지시서 ${JSON.stringify(file)} 를 끝까지 읽고 수행한다.`,
-        '--terminal', handle, '--worktree', `path:${worktree}`, '--run', toRun, '--json'])
+      if (!abandoned.ok) {
+        notMoved(handle, `abandon 실패: ${oneLine(abandoned.error).slice(0, 160)}`)
+        continue
+      }
+      const started = orca([
+        'orchestration',
+        'worker-start',
+        '--spec',
+        `지시서 ${JSON.stringify(file)} 를 끝까지 읽고 수행한다.`,
+        '--terminal',
+        handle,
+        '--worktree',
+        `path:${worktree}`,
+        '--run',
+        toRun,
+        '--json',
+      ])
       const moved = started.code === 0 ? receiptValue(started.stdout, ['dispatch.id', 'dispatchId', 'worker.dispatchId']) : ''
       if (!moved) {
         lines.push(`WORKER-MOVE-FAIL ${handle} ${file}`)
@@ -205,7 +246,9 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
       try {
         recordLaunch(repo, { ...launch, dispatch: moved, task: receiptValue(started.stdout, ['dispatch.taskId', 'taskId', 'task.id']) || null, terminal: handle, worktree, run: toRun, spec, branch })
         forgetLaunch(repo, dispatch)
-      } catch (e) { log(`takeover: ${moved} 의 띄우기 기록을 남기지 못했다: ${oneLine(e)}`) }
+      } catch (e) {
+        log(`takeover: ${moved} 의 띄우기 기록을 남기지 못했다: ${oneLine(e)}`)
+      }
       const board = relinkBoard(repo, worktree, branch, dispatch, moved)
       if (board) log(`takeover: ${board}`)
       lines.push(`WORKER-MOVED ${handle} ${dispatch} ${moved}`)
@@ -248,32 +291,31 @@ export function oldWorkerReports(repo: string): { lines: string[]; errors: strin
   const lines: string[] = []
   const errors: string[] = []
   if (!pending.from.length) return { lines, errors }
-  const worktrees = new Set([...worktreePaths(repo).values()].map(path => resolve(path)))
+  const worktrees = new Set([...worktreePaths(repo).values()].map((path) => resolve(path)))
   worktrees.delete(resolve(repo))
   for (const run of pending.from) {
-    const workers = new Map((pending.workers?.[run] ?? []).map(worker => [worker.dispatch, worker.worktree]))
+    const workers = new Map((pending.workers?.[run] ?? []).map((worker) => [worker.dispatch, worker.worktree]))
     const listed = workerRows(run)
     const senders = new Map<string, string | null>()
     if (!listed.ok) errors.push(`OLD-RUN-READ-FAIL ${run} workers ${oneLine(listed.error).slice(0, 160)}`)
-    else for (const row of listed.rows) {
-      const dispatch = row.dispatchId
-      if (typeof dispatch !== 'string') continue
-      for (const handle of rowHandles(row)) {
-        if (typeof handle !== 'string') continue
-        const previous = senders.get(handle)
-        senders.set(handle, previous === undefined || previous === dispatch ? dispatch : null)
+    else
+      for (const row of listed.rows) {
+        const dispatch = row.dispatchId
+        if (typeof dispatch !== 'string') continue
+        for (const handle of rowHandles(row)) {
+          if (typeof handle !== 'string') continue
+          const previous = senders.get(handle)
+          senders.set(handle, previous === undefined || previous === dispatch ? dispatch : null)
+        }
+        const worktree = rowWorktree(row)
+        if (LIVE_DISPATCH.has(String(row.dispatchStatus)) && worktrees.has(worktree)) workers.set(dispatch, worktree)
       }
-      const worktree = rowWorktree(row)
-      if (LIVE_DISPATCH.has(String(row.dispatchStatus)) && worktrees.has(worktree)) workers.set(dispatch, worktree)
-    }
     if (!workers.size) continue
     const { reports, error } = lastReports(run, workers, senders)
     if (error) errors.push(`OLD-RUN-READ-FAIL ${run} inbox ${error}`)
     for (const [dispatch, worktree] of workers) {
       const report = reports.get(dispatch)
-      const summary = report ? [
-        report.type, report.created_at ?? report.createdAt, report.id, subjectOf(report), report.body,
-      ].filter(part => typeof part === 'string' && part).join(' ') : '-'
+      const summary = report ? [report.type, report.created_at ?? report.createdAt, report.id, subjectOf(report), report.body].filter((part) => typeof part === 'string' && part).join(' ') : '-'
       lines.push(`OLD-RUN-WORKER run=${run} dispatch=${dispatch} worktree=${JSON.stringify(worktree)} 마지막 보고=${oneLine(summary).slice(0, 320)}`)
     }
   }
@@ -287,7 +329,11 @@ export function notifyOldWorkers(repo: string, run: string): string[] {
   const text = lines.length ? [...lines, ...errors].join('\n') : ''
   const current = { run, hash: text ? createHash('sha256').update(text).digest('hex') : null }
   let previous: unknown
-  try { previous = JSON.parse(readFileSync(file, 'utf8')) } catch { /* 처음 확인한다 */ }
+  try {
+    previous = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    /* 처음 확인한다 */
+  }
   const before = objectOr(previous)
   if (current.run === before.run && current.hash === before.hash) return errors
   if (text) {
@@ -345,8 +391,11 @@ export function coordinatorActivity(handle: string, now = Date.now()): Activity 
 
 // 옮기기 전에 앞 코디네이터 터미널에 알린다. 실패하면 이유를, 성공하면 null 을 돌려준다
 export function notifyMoved(previous: string, next: string, run: string, repo: string): string | null {
-  const body = `${repo} 의 루프와 Run ${run} 의 코디네이터를 터미널 ${next} 이 넘겨받았다. 이 세션은 더 이상 이 Run 의 질문을 받지 않는다. ` +
+  const body =
+    `${repo} 의 루프와 Run ${run} 의 코디네이터를 터미널 ${next} 이 넘겨받았다. 이 세션은 더 이상 이 Run 의 질문을 받지 않는다. ` +
     `이 세션이 계속 맡아야 하면 이 세션에서 orca orchestration run-use --id ${run} 과 orch loop start 를 다시 부른다.`
-  const sent = orcaJson<unknown>(['orchestration', 'send', '--to', previous, '--type', 'status', '--subject', `LOOP-HANDLE-MOVED ${previous} → ${next}`, '--body', body, '--json'], { timeoutMs: 30_000 })
+  const sent = orcaJson<unknown>(['orchestration', 'send', '--to', previous, '--type', 'status', '--subject', `LOOP-HANDLE-MOVED ${previous} → ${next}`, '--body', body, '--json'], {
+    timeoutMs: 30_000,
+  })
   return sent.ok ? null : oneLine(sent.error).slice(0, 200)
 }

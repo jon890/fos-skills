@@ -42,25 +42,48 @@ describe('대상 선택', () => {
     r.link('outside.md', join(outside.root, 'rules.md'))
     r.file('cache/local.md', '캐시\n')
     r.file('example.md', '예시\n')
-    r.file('CLAUDE.md', [
-      `@${join(outside.root, 'rules.md')}`,
-      '@outside.md',
-      '@cache/local.md',
-      '인라인 예시: `@example.md`',
-      '~~~markdown',
-      '@example.md',
-      '~~~',
-    ].join('\n'))
+    r.file('CLAUDE.md', [`@${join(outside.root, 'rules.md')}`, '@outside.md', '@cache/local.md', '인라인 예시: `@example.md`', '~~~markdown', '@example.md', '~~~'].join('\n'))
     assert.deepEqual(names(r.run('collect_targets', [r.root]).stdout), ['CLAUDE.md'])
   })
 
   test('저장소 지침과 오버레이와 참조 문서를 고른다', () => {
     const r = new Repo()
-    for (const f of ['AGENTS.md', 'CLAUDE.md', 'sub/AGENTS.md', '.orch/overlay.md', '.claude/plan-overlay.md', 'skills/a/SKILL.md', 'skills/a/references/x.md', '.claude/rules/r.md', '.claude/agents/a.md', '.claude/references/ref.md', '.agents/roles/role.md', '.claude/skills/_shared/s.md', '.codex/agents/a.toml'])
+    for (const f of [
+      'AGENTS.md',
+      'CLAUDE.md',
+      'sub/AGENTS.md',
+      '.orch/overlay.md',
+      '.claude/plan-overlay.md',
+      'skills/a/SKILL.md',
+      'skills/a/references/x.md',
+      '.claude/rules/r.md',
+      '.claude/agents/a.md',
+      '.claude/references/ref.md',
+      '.agents/roles/role.md',
+      '.claude/skills/_shared/s.md',
+      '.codex/agents/a.toml',
+    ])
       r.file(f, 'x\n')
     const done = r.run('collect_targets', [r.root])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(names(done.stdout).sort(), ['.agents/roles/role.md', '.claude/agents/a.md', '.claude/plan-overlay.md', '.claude/references/ref.md', '.claude/rules/r.md', '.claude/skills/_shared/s.md', '.codex/agents/a.toml', '.orch/overlay.md', 'AGENTS.md', 'CLAUDE.md', 'skills/a/SKILL.md', 'skills/a/references/x.md', 'sub/AGENTS.md'].sort())
+    assert.deepEqual(
+      names(done.stdout).sort(),
+      [
+        '.agents/roles/role.md',
+        '.claude/agents/a.md',
+        '.claude/plan-overlay.md',
+        '.claude/references/ref.md',
+        '.claude/rules/r.md',
+        '.claude/skills/_shared/s.md',
+        '.codex/agents/a.toml',
+        '.orch/overlay.md',
+        'AGENTS.md',
+        'CLAUDE.md',
+        'skills/a/SKILL.md',
+        'skills/a/references/x.md',
+        'sub/AGENTS.md',
+      ].sort(),
+    )
   })
 
   test('다른 이름의 overlay 와 일반 references 와 README 는 고르지 않는다', () => {

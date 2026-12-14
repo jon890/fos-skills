@@ -24,12 +24,18 @@ describe('fakeBin', () => {
   })
 
   it('규칙대로 stdout, stderr, 종료 코드를 내고 argv 를 기록한다', () => {
-    const bin = fakeBin(tempDir(), 'orca', [{ args: ['bad'], stderr: 'no', code: 4 }, { args: ['ok'], stdout: 'yes' }])
+    const bin = fakeBin(tempDir(), 'orca', [
+      { args: ['bad'], stderr: 'no', code: 4 },
+      { args: ['ok'], stdout: 'yes' },
+    ])
     const r = runCommand([bin.path, 'ok', 'x'])
     assert.deepEqual([r.code, r.stdout], [0, 'yes'])
     const bad = runCommand([bin.path, 'bad'])
     assert.deepEqual([bad.code, bad.stderr], [4, 'no'])
-    assert.deepEqual(bin.calls().map((c) => c.argv), [['ok', 'x'], ['bad']])
+    assert.deepEqual(
+      bin.calls().map((c) => c.argv),
+      [['ok', 'x'], ['bad']],
+    )
     assert.equal(runCommand([bin.path, 'none']).stdout, '')
   })
 

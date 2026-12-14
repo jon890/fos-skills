@@ -39,11 +39,12 @@ for (const [name, command, helpText] of [
 ] as const) {
   test(`${command} 의 도움말과 사용법 오류에 실행 안내가 나온다`, () => {
     assert.ok(ruleBodies(template).get(name)?.body.includes(`orch ${command}`))
-    const run = (arg: string) => spawnSync(process.execPath, [entry, ...command.split(' '), arg], {
-      encoding: 'utf8',
-      cwd: repo,
-      env: { ...process.env, ORCH_SCRIPTS_DIR: scripts, ORCH_DIR: orchRoot },
-    })
+    const run = (arg: string) =>
+      spawnSync(process.execPath, [entry, ...command.split(' '), arg], {
+        encoding: 'utf8',
+        cwd: repo,
+        env: { ...process.env, ORCH_SCRIPTS_DIR: scripts, ORCH_DIR: orchRoot },
+      })
     const help = run('--help')
     assert.equal(help.status, 0, help.stderr)
     assert.match(help.stdout, helpText)
@@ -59,11 +60,12 @@ test('작업 위치의 저장소 설정이 깨져 있어도 ORCH_DIR 을 준 명
   mkdirSync(join(broken, '.orch'), { recursive: true })
   execFileSync('git', ['init', '-q'], { cwd: broken })
   writeFileSync(join(broken, '.orch', 'config.json'), '{"모르는절": {}}')
-  const read = (env: NodeJS.ProcessEnv) => spawnSync(process.execPath, [entry, 'config', 'get', 'queue.integration_tests'], {
-    encoding: 'utf8',
-    cwd: broken,
-    env: { ...process.env, ORCH_SCRIPTS_DIR: scripts, ...env },
-  })
+  const read = (env: NodeJS.ProcessEnv) =>
+    spawnSync(process.execPath, [entry, 'config', 'get', 'queue.integration_tests'], {
+      encoding: 'utf8',
+      cwd: broken,
+      env: { ...process.env, ORCH_SCRIPTS_DIR: scripts, ...env },
+    })
   // ORCH_DIR 이 없으면 깨진 저장소 설정을 읽어 오류가 난다(이 테스트가 잡으려는 상황)
   assert.match(read({ ORCH_DIR: '' }).stderr, /모르는 절이다/)
   // ORCH_DIR 을 주면 임시 폴더의 설정(없음)을 읽으므로 그 오류가 나지 않는다

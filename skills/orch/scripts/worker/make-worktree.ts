@@ -36,10 +36,7 @@ import { launchBranch } from '../lib/spec/spec.ts'
 import { short } from '../lib/output.ts'
 import { addDenyRules } from './worktree-deny.ts'
 
-const USAGE = [
-  '사용법: make-worktree.ts --repo DIR --spec FILE --name NAME [--base BRANCH] [--resume-remote]',
-  '        make-worktree.ts --check DIR --spec FILE',
-].join('\n')
+const USAGE = ['사용법: make-worktree.ts --repo DIR --spec FILE --name NAME [--base BRANCH] [--resume-remote]', '        make-worktree.ts --check DIR --spec FILE'].join('\n')
 // fetch 와 worktree add 는 큰 저장소에서 기본 60초를 넘길 수 있다
 const GIT_LONG_MS = 600_000
 
@@ -125,10 +122,7 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
       return 1
     }
   }
-  const added = g(
-    ['worktree', 'add', '-q', resumeRemote ? '--track' : '--no-track', '-b', branch, wt, `origin/${resumeRemote ? branch : base}`],
-    GIT_LONG_MS,
-  )
+  const added = g(['worktree', 'add', '-q', resumeRemote ? '--track' : '--no-track', '-b', branch, wt, `origin/${resumeRemote ? branch : base}`], GIT_LONG_MS)
   if (added.code !== 0) {
     err(added.stderr)
     return 1
@@ -147,7 +141,11 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
   }
   // 자식 프로세스로 부를 때는 파일 쓰기 오류(EACCES 같은 것)도 종료 코드였다. 예외도 같은 경고로 바꾼다
   let denied: number
-  try { denied = addDenyRules(wt, () => {}) } catch { denied = 1 }
+  try {
+    denied = addDenyRules(wt, () => {})
+  } catch {
+    denied = 1
+  }
   if (denied !== 0) err(`경고: deny 규칙을 더하지 못했다: ${wt}/.claude/settings.local.json`)
   out(wt)
   return 0
@@ -156,7 +154,8 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
 function main(argv: string[]): number {
   let values
   try {
-    const options = { ...MAIN_GUARD_OPTIONS,
+    const options = {
+      ...MAIN_GUARD_OPTIONS,
       repo: { type: 'string', default: '' },
       name: { type: 'string', default: '' },
       base: { type: 'string', default: '' },

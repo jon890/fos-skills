@@ -62,18 +62,14 @@ const UNSUPPORTED_LINK = new RegExp(`dooray://[^${SP})>]*/(?:tasks|pages)/`, 'iu
 const MENTION = `\\[@[^\\]\\n]+\\]\\(dooray://[^${SP})]+/members/[^${SP})]+${PY_SPACE}+"member"\\)`
 const INLINE_CODE = '`[^`\\n]+`'
 const HTTPS_LINK = '\\[([^\\]\\n]+)\\]\\((https://[^' + SP + ')]+)\\)'
-const MESSENGER_TOKEN = new RegExp(
-  `${MENTION}|${INLINE_CODE}|${HTTPS_LINK}|\\[[^\\]\\n]*\\]\\([^\\n)]*\\)|https://[^${SP}<>\\[\\]"']+`,
-  'gu',
-)
+const MESSENGER_TOKEN = new RegExp(`${MENTION}|${INLINE_CODE}|${HTTPS_LINK}|\\[[^\\]\\n]*\\]\\([^\\n)]*\\)|https://[^${SP}<>\\[\\]"']+`, 'gu')
 const MENTION_FULL = new RegExp(`^(?:${MENTION})$`, 'u')
 const INLINE_CODE_FULL = new RegExp(`^(?:${INLINE_CODE})$`, 'u')
 const HTTPS_LINK_FULL = new RegExp(`^(?:${HTTPS_LINK})$`, 'u')
 const INLINE_CODE_ALL = new RegExp(INLINE_CODE, 'gu')
 
 // 메신저가 기호 그대로 보이는 형식이다. 사용자 실측(2026-11-02), references/messenger-rendering.md 가 소유한다.
-const CODE_FENCE_SOURCE =
-  `${LINE_START}[ \\t]*(\`{3,}|~{3,})[^\\n]*\\n.*?${LINE_START}[ \\t]*\\1[ \\t]*${LINE_END}|${LINE_START}[ \\t]*(?:\`{3,}|~{3,})`
+const CODE_FENCE_SOURCE = `${LINE_START}[ \\t]*(\`{3,}|~{3,})[^\\n]*\\n.*?${LINE_START}[ \\t]*\\1[ \\t]*${LINE_END}|${LINE_START}[ \\t]*(?:\`{3,}|~{3,})`
 const CODE_FENCE = new RegExp(CODE_FENCE_SOURCE, 'su')
 const CODE_FENCE_ALL = new RegExp(CODE_FENCE_SOURCE, 'gsu')
 const UNRENDERED_FORMATS: [string, RegExp][] = [

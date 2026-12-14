@@ -89,7 +89,9 @@ describe('보고서', () => {
     }
     const expected = [
       `## ${fx.dir}  (기준 origin/main)`,
-      ...wtOrder().map((p) => wtLine[wtName(p)]).filter(Boolean),
+      ...wtOrder()
+        .map((p) => wtLine[wtName(p)])
+        .filter(Boolean),
       `  [브랜치 PR 확인 필요(-D)] diverged-br  끝=${short(t['diverged-br'])}`,
       `  [브랜치 유지] err-br  끝=${short(t['err-br'])} gh확인실패`,
       `  [브랜치 PR 확인 필요(-D)] gone-br  끝=${short(t['gone-br'])}`,
@@ -154,7 +156,23 @@ describe('보고서', () => {
       class: '',
       ...extra,
     })
-    const wt = (path: string, extra: Record<string, unknown>) => ({ path, branch: '', tip: '', prunable: false, orca: false, dirty: 0, stash: 0, in_use: false, merged: false, ahead: 0, age_days: 0, upstream_gone: false, pr_state: null, class: '', ...extra })
+    const wt = (path: string, extra: Record<string, unknown>) => ({
+      path,
+      branch: '',
+      tip: '',
+      prunable: false,
+      orca: false,
+      dirty: 0,
+      stash: 0,
+      in_use: false,
+      merged: false,
+      ahead: 0,
+      age_days: 0,
+      upstream_gone: false,
+      pr_state: null,
+      class: '',
+      ...extra,
+    })
     const wtByName: Record<string, object> = {
       wm: wt(join(fx.wts, 'wm'), { branch: 'wm', tip: fx.base, orca: true, merged: true, class: '제거 후보' }),
       wsq: wt(join(fx.wts, 'wsq'), { branch: 'squash-wt', tip: t['squash-wt'], orca: true, ahead: 1, pr_state: 'merged', class: '제거 후보(PR 머지됨)' }),
@@ -165,7 +183,9 @@ describe('보고서', () => {
         repo: fx.dir,
         base: 'origin/main',
         gh_errors: ['err-br'],
-        worktrees: wtOrder().map((p) => wtByName[wtName(p)]).filter(Boolean),
+        worktrees: wtOrder()
+          .map((p) => wtByName[wtName(p)])
+          .filter(Boolean),
         branches: [
           branch('diverged-br', { pr_state: 'diverged', class: 'PR 확인 필요(-D)' }),
           branch('err-br', { pr_state: 'error', class: '유지' }),
@@ -247,7 +267,11 @@ describe('저장소 찾기', () => {
     repo.git('branch', 'merged-br')
     return repo
   }
-  const names = (stdout: string) => stdout.split('\n').filter((l) => l.startsWith('## ') && l.includes('(기준')).map((l) => l.slice(3, l.indexOf('  (기준')))
+  const names = (stdout: string) =>
+    stdout
+      .split('\n')
+      .filter((l) => l.startsWith('## ') && l.includes('(기준'))
+      .map((l) => l.slice(3, l.indexOf('  (기준')))
 
   test('깊이 3 까지 찾고 건너뛰는 폴더와 링크 폴더는 보지 않는다', () => {
     const box = new Sandbox()
@@ -324,7 +348,12 @@ describe('저장소 찾기', () => {
     const omaster = mk('omaster', (repo) => repo.git('update-ref', 'refs/remotes/origin/master', repo.git('rev-parse', 'HEAD')))
     const local = mk('local', () => {})
     const done = box.run('survey_git', ['--roots', r, '--no-fetch', '--no-check-prs'])
-    const bases = Object.fromEntries(done.stdout.split('\n').filter((l) => l.includes('(기준')).map((l) => [l.slice(3, l.indexOf('  (기준')), l.slice(l.indexOf('(기준 ') + 4, -1)]))
+    const bases = Object.fromEntries(
+      done.stdout
+        .split('\n')
+        .filter((l) => l.includes('(기준'))
+        .map((l) => [l.slice(3, l.indexOf('  (기준')), l.slice(l.indexOf('(기준 ') + 4, -1)]),
+    )
     assert.deepEqual([bases[head], bases[om], bases[omaster], bases[local]], ['origin/dev', 'origin/main', 'origin/master', 'main'])
   })
 })

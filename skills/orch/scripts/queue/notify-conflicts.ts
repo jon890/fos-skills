@@ -92,10 +92,17 @@ function err(line: string): void {
 }
 
 type Args = {
-  notMain?: string; repo: string; base: string; run: string; state: string; dryRun: boolean }
+  notMain?: string
+  repo: string
+  base: string
+  run: string
+  state: string
+  dryRun: boolean
+}
 
 function parse(argv: string[]): Args | 'help' | null {
-  const options = { ...MAIN_GUARD_OPTIONS,
+  const options = {
+    ...MAIN_GUARD_OPTIONS,
     repo: { type: 'string', default: '.' },
     base: { type: 'string', default: '' },
     run: { type: 'string', default: '' },
@@ -234,10 +241,7 @@ export function reportError(e: unknown): void {
 }
 
 if (import.meta.main) {
-  main(process.argv.slice(2)).then(
-    (code) => {
-      process.exitCode = code
-    },
-    reportError,
-  )
+  main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code
+  }, reportError)
 }

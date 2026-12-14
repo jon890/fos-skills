@@ -66,7 +66,11 @@ describe('NEST', () => {
   test('코드 스팬과 링크 안의 괄호는 센다 안 센다: 링크와 코드 스팬은 지운 뒤 본다', () => {
     quiet(['`f(g(x))` 를 부른다.', '[문구 (설명)](https://example.com/a(b)) 를 본다.'], 'NEST')
   })
-  test('줄마다 따로 센다', () => quiet(['첫째 (하나', '둘째 하나) 끝.'].map((s) => s), 'NEST'))
+  test('줄마다 따로 센다', () =>
+    quiet(
+      ['첫째 (하나', '둘째 하나) 끝.'].map((s) => s),
+      'NEST',
+    ))
   test('경고 줄의 꼴', () => {
     const done = on('값을 범위로 제한한다 (하한 (0) 과 상한).\n')
     assert.equal(done.stdout, `${done.path}:1  경고 [NEST] ${MSG.NEST}\n`)
@@ -221,7 +225,10 @@ describe('QUOTE, DOT', () => {
   test('주석 안의 백틱과 주석 밖의 백틱을 코드 스팬으로 잇지 않는다', () => {
     const done = on('<!--\n`메모\n-->\n본문 「설정」 설계·구현\n`\n\n추가 본문 「문서」 개발·배포\n')
     assert.equal(done.code, 1)
-    assert.deepEqual(findingsByLine(done.stdout), findingsByLine(`${done.path}:4  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:4  실패 [DOT] ${MSG.DOT}\n${done.path}:7  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:7  실패 [DOT] ${MSG.DOT}\n`))
+    assert.deepEqual(
+      findingsByLine(done.stdout),
+      findingsByLine(`${done.path}:4  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:4  실패 [DOT] ${MSG.DOT}\n${done.path}:7  실패 [QUOTE] ${MSG.QUOTE}\n${done.path}:7  실패 [DOT] ${MSG.DOT}\n`),
+    )
   })
   test('코드 스팬은 제목, 목록 항목 같은 블록 경계를 넘지 않는다', () => {
     const heading = on('# 예제 `코드\n본문 「설정」 설계·구현\n` 이다.\n')
@@ -466,7 +473,13 @@ describe('QUOTE, DOT', () => {
   test('frontmatter 의 기호는 건너뛴다', () => assertPassed('---\ndescription: 「설정」 → 설계·구현\n---\n\n본문이다.\n'))
   test('한 줄의 발견은 DASH, QUOTE, DOT 순서다', () => {
     const done = on('값 — 「c」 → 설계·구현.\n')
-    assert.deepEqual(done.stdout.split('\n').filter(Boolean).map((row) => /\[(\w+)\]/.exec(row)?.[1]), ['DASH', 'QUOTE', 'DOT'])
+    assert.deepEqual(
+      done.stdout
+        .split('\n')
+        .filter(Boolean)
+        .map((row) => /\[(\w+)\]/.exec(row)?.[1]),
+      ['DASH', 'QUOTE', 'DOT'],
+    )
   })
   test('문자열 모드도 실패로 막는다', () => {
     const done = read(['--text', 'feat: 「설정」 을 설계·구현 → 배포한다'])
@@ -506,14 +519,20 @@ describe('제안', () => {
   })
   test('양옆이 숫자인 가운뎃점은 바꾸지 않고 둔 개수를 알린다', () => {
     const mixed = all('설계·구현은 11·30 까지다.\n')
-    assert.ok(mixed.stdout.includes('제안 [DOT] 쉼표로 바꾼 예, "와/과" 나 목록이 맞으면 그쪽으로 고친다 (숫자 사이 가운뎃점 1개는 두었다. 날짜면 "11월 30일" 처럼 풀어 쓴다): 설계, 구현은 11·30 까지다.'), mixed.stdout)
+    assert.ok(
+      mixed.stdout.includes('제안 [DOT] 쉼표로 바꾼 예, "와/과" 나 목록이 맞으면 그쪽으로 고친다 (숫자 사이 가운뎃점 1개는 두었다. 날짜면 "11월 30일" 처럼 풀어 쓴다): 설계, 구현은 11·30 까지다.'),
+      mixed.stdout,
+    )
     const digits = all('마감은 11 · 30 이다.\n')
     assert.ok(digits.stdout.includes(`${digits.path}:1  제안 [DOT] 숫자 사이 가운뎃점이다. 날짜면 "11월 30일" 처럼, 아니면 쉼표나 "와/과" 로 풀어 쓴다`), digits.stdout)
   })
   test('한 줄에 둘 다 있으면 가운뎃점 예시에 낫표도 고친 줄을 보인다', () => {
     const done = all('「설정」 과 설계·구현.\n')
     const rows = done.stdout.split('\n').filter((row) => row.includes('제안'))
-    assert.deepEqual(rows, [`${done.path}:1  제안 [QUOTE] 고쳐 쓴 줄: "설정" 과 설계·구현.`, `${done.path}:1  제안 [DOT] 쉼표로 바꾼 예, "와/과" 나 목록이 맞으면 그쪽으로 고친다: "설정" 과 설계, 구현.`])
+    assert.deepEqual(rows, [
+      `${done.path}:1  제안 [QUOTE] 고쳐 쓴 줄: "설정" 과 설계·구현.`,
+      `${done.path}:1  제안 [DOT] 쉼표로 바꾼 예, "와/과" 나 목록이 맞으면 그쪽으로 고친다: "설정" 과 설계, 구현.`,
+    ])
   })
   test('경고로 낮춘 지침 문서와 걸리지 않은 줄에는 제안이 없다', () => {
     const agent = all('「설정」 과 설계·구현.\n', 'SKILL.md')
@@ -623,7 +642,13 @@ describe('여러 파일과 종료 코드', () => {
   })
   test('한 줄의 발견은 NEST, SECT, DASH 순서다', () => {
     const done = on('값 (a (b)) §1 — c.\n')
-    assert.deepEqual(done.stdout.split('\n').filter(Boolean).map((row) => /\[(\w+)\]/.exec(row)?.[1]), ['NEST', 'SECT', 'DASH'])
+    assert.deepEqual(
+      done.stdout
+        .split('\n')
+        .filter(Boolean)
+        .map((row) => /\[(\w+)\]/.exec(row)?.[1]),
+      ['NEST', 'SECT', 'DASH'],
+    )
   })
   test('확장자와 상관없이 직접 넘긴 파일을 검사한다', () => assert.ok(on('값 (a (b)).\n', 'a.txt').stdout.includes('[NEST]')))
 })

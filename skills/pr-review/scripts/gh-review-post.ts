@@ -47,8 +47,7 @@ function reviewLimitNotice(repo: string, pr: string): boolean {
   if (found.status !== 0 || !found.stdout.trim()) return false
   try {
     const value = JSON.parse(readFileSync(found.stdout.trim(), 'utf8'))
-    return value?.sameProviderDueToLimit === true && value.pr === Number(pr)
-      && typeof value.repo === 'string' && value.repo.toLowerCase() === repo.toLowerCase()
+    return value?.sameProviderDueToLimit === true && value.pr === Number(pr) && typeof value.repo === 'string' && value.repo.toLowerCase() === repo.toLowerCase()
   } catch {
     return false
   }
@@ -141,9 +140,7 @@ function parseInline(spec: string): InlineSpec {
 
 // patch 의 새 파일 쪽 범위에는 추가한 줄과 앞뒤 문맥 줄이 포함된다.
 function validateInlineLocations(host: string, repo: string, pr: string, locations: { path: string; line: number }[]): void {
-  const pages: { filename: string; patch?: string }[][] = JSON.parse(
-    gh(host, ['api', '--paginate', '--slurp', `repos/${repo}/pulls/${pr}/files?per_page=100`]),
-  )
+  const pages: { filename: string; patch?: string }[][] = JSON.parse(gh(host, ['api', '--paginate', '--slurp', `repos/${repo}/pulls/${pr}/files?per_page=100`]))
   const files = pages.flat()
   for (const location of locations) {
     const file = files.find((entry) => entry.filename === location.path)
@@ -256,9 +253,7 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
   if (body.split('\n').some((text) => BOT_TOKEN.test(text))) die('본문에 봇 재트리거 토큰이 있습니다. 백틱으로 감싸세요.')
 
   if (mode === 'review' || mode === 'batch') {
-    const locations = mode === 'review'
-      ? [{ path: filePath, line: parseLine(line) }]
-      : parsedInlines
+    const locations = mode === 'review' ? [{ path: filePath, line: parseLine(line) }] : parsedInlines
     validateInlineLocations(host, repo, pr, locations)
   }
 
@@ -298,8 +293,7 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
     const withNotice = (text: string, wrap: (notice: string) => string) => (text.includes(AI_NOTICE) || text.includes(HUMAN_NOTICE) ? text : text + wrap(notice))
     const summaryBody = () => {
       const text = rstrip(pyReadText(bodyFile))
-      const marked = reviewLimitNotice(repo, pr) && !text.includes(SAME_PROVIDER_NOTICE)
-        ? `${text}\n\n${SAME_PROVIDER_NOTICE}` : text
+      const marked = reviewLimitNotice(repo, pr) && !text.includes(SAME_PROVIDER_NOTICE) ? `${text}\n\n${SAME_PROVIDER_NOTICE}` : text
       return withNotice(marked, (n) => `\n\n---\n\n${n}`)
     }
     if (mode === 'batch') {

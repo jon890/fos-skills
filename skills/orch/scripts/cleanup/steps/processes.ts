@@ -171,14 +171,7 @@ function targets(path: string, nested: string[], host: Host, log?: Log): string[
 
 // targets 가 고른 프로세스를 TERM, HUP, KILL 순으로 끈다. 그 경로를 아직 쓰는 pid 목록을 돌려준다.
 // 신호마다 max(seconds, interval) 초 기다리고 대상을 다시 고른다. 앞 신호로 빠진 pid 가 다른 프로세스로 재사용돼도 닿지 않는다.
-export async function stopHolders(
-  path: string,
-  nested: string[],
-  seconds: number,
-  log: Log,
-  interval = 1,
-  host: Host = REAL_HOST,
-): Promise<string[]> {
+export async function stopHolders(path: string, nested: string[], seconds: number, log: Log, interval = 1, host: Host = REAL_HOST): Promise<string[]> {
   let pids = targets(path, nested, host, log)
   for (const signal of STOP_SIGNALS) {
     if (pids.length === 0) break

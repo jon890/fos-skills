@@ -32,7 +32,9 @@ function formOf(def: KeyDef<any, any>, reader: string | undefined): Form<unknown
 export function readFrom(table: SectionKeys, name: string, config: Config, keys: readonly string[], reader?: string): Record<string, unknown> {
   const body = (config as Record<string, unknown>)[name] ?? {}
   if (!isObject(body)) throw new ConfigError(`설정 파일의 "${name}" 절은 객체여야 한다`)
-  const unknown = Object.keys(body).filter((key) => !Object.hasOwn(table, key)).sort()
+  const unknown = Object.keys(body)
+    .filter((key) => !Object.hasOwn(table, key))
+    .sort()
   if (unknown.length > 0) throw configError(`${name}.${unknown[0]}`, '모르는 키다', body[unknown[0]])
   const out: Record<string, unknown> = {}
   for (const key of keys) {

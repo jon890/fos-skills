@@ -7,11 +7,7 @@
 
 import { currentChecks, failedCheck, judgeChecks } from './checks.ts'
 
-export type Target =
-  | { kind: 'branch' }
-  | { kind: 'pr'; number: string }
-  | { kind: 'job'; host: string; slug: string; run: string; job: string }
-  | { kind: 'job-id'; job: string }
+export type Target = { kind: 'branch' } | { kind: 'pr'; number: string } | { kind: 'job'; host: string; slug: string; run: string; job: string } | { kind: 'job-id'; job: string }
 
 const JOB_PATH = /^\/([^/]+\/[^/]+)\/actions\/runs\/([0-9]+)\/job\/([0-9]+)\/?$/u
 
@@ -32,7 +28,11 @@ export function parseTarget(arg: string | undefined, job: string | undefined): T
 
 export function jobUrl(text: string): Extract<Target, { kind: 'job' }> | null {
   let url: URL
-  try { url = new URL(text) } catch { return null }
+  try {
+    url = new URL(text)
+  } catch {
+    return null
+  }
   const m = JOB_PATH.exec(url.pathname)
   return m ? { kind: 'job', host: url.host, slug: m[1], run: m[2], job: m[3] } : null
 }
@@ -81,7 +81,14 @@ export type Picked = { tail: boolean; lines: string[] }
 export function pickLines(clean: string, { max = 60, tail = 40 }: { max?: number; tail?: number } = {}): Picked {
   const all = clean.split('\n')
   const hits = all.filter((line) => FAILURE_PATTERNS.some((p) => p.test(line))).map((line) => line.trimEnd())
-  if (hits.every((line) => EXIT_LINE.test(line.trim()))) return { tail: true, lines: all.map((line) => line.trimEnd()).filter((line) => line.trim() !== '').slice(-tail) }
+  if (hits.every((line) => EXIT_LINE.test(line.trim())))
+    return {
+      tail: true,
+      lines: all
+        .map((line) => line.trimEnd())
+        .filter((line) => line.trim() !== '')
+        .slice(-tail),
+    }
   if (hits.length <= max) return { tail: false, lines: hits }
   return { tail: false, lines: [...hits.slice(0, max), `… ${hits.length - max}줄 더(LOG 파일)`] }
 }
@@ -104,7 +111,8 @@ export function splitChecks(rollup: unknown, head: string | undefined, host: str
   for (const check of checks) {
     if (failedCheck(check)) {
       const parsed = check.url ? jobUrl(check.url) : null
-      if (parsed && parsed.host === host && parsed.slug === slug) split.failedJobs.push({ name: check.name, conclusion: check.conclusion ?? check.status ?? '', url: check.url ?? '', run: parsed.run, job: parsed.job })
+      if (parsed && parsed.host === host && parsed.slug === slug)
+        split.failedJobs.push({ name: check.name, conclusion: check.conclusion ?? check.status ?? '', url: check.url ?? '', run: parsed.run, job: parsed.job })
       else split.external.push({ name: check.name, url: check.url ?? '' })
     } else if (!DONE_STATUSES.has(check.status ?? 'COMPLETED')) {
       split.pending.push(check.name)

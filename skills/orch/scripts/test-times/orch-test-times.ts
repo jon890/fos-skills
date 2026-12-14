@@ -35,9 +35,17 @@ const USAGE = `사용법:
   orch test-times check [--repo DIR]`
 
 const OPTIONS = {
-  repo: { type: 'string' }, probe: { type: 'boolean' }, source: { type: 'string' }, summary: { type: 'string', multiple: true },
-  machine: { type: 'string' }, 'run-id': { type: 'string' }, sha: { type: 'string' }, at: { type: 'string' }, format: { type: 'string' },
-  limit: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+  repo: { type: 'string' },
+  probe: { type: 'boolean' },
+  source: { type: 'string' },
+  summary: { type: 'string', multiple: true },
+  machine: { type: 'string' },
+  'run-id': { type: 'string' },
+  sha: { type: 'string' },
+  at: { type: 'string' },
+  format: { type: 'string' },
+  limit: { type: 'string' },
+  help: { type: 'boolean', short: 'h' },
 } as const
 
 class Usage extends Error {}
@@ -93,7 +101,7 @@ function top(repo: string, limitText: string | undefined): number {
     const reason = records.some((r) => r.source === 'ci')
       ? '최근 CI 기록에 통과한 테스트 묶음이 없다'
       : settings.workflow
-        ? readNotified(repo).empty_reason ?? '아직 CI 수집 결과가 없다'
+        ? (readNotified(repo).empty_reason ?? '아직 CI 수집 결과가 없다')
         : 'test_times.workflow 설정이 없다'
     console.log(`TEST-TIMES-NONE ${reason.replace(/\s+/g, ' ')}`)
   }
@@ -145,7 +153,9 @@ async function main(argv: string[]): Promise<number> {
 }
 
 main(process.argv.slice(2)).then(
-  (code) => { process.exitCode = code },
+  (code) => {
+    process.exitCode = code
+  },
   (e) => {
     process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
     process.exitCode = 1

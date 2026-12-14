@@ -19,9 +19,9 @@ test('다시 뜰 때의 판정은 실패 기억, 설정 오류, 기다림 상한
   assert.deepEqual(decide(base), { kind: 'go' })
 })
 
-test('설치본이 바뀔 때만 로그를 내고 처음 발견한 시각은 지킨다', t => {
+test('설치본이 바뀔 때만 로그를 내고 처음 발견한 시각은 지킨다', (t) => {
   const root = tempDir('self-update-observe-', t)
-  const bundles = ['old', 'new', 'next'].map(name => join(root, name))
+  const bundles = ['old', 'new', 'next'].map((name) => join(root, name))
   bundles.forEach((dir, i) => {
     mkdirSync(join(dir, '.claude-plugin'), { recursive: true })
     writeFileSync(join(dir, '.claude-plugin/plugin.json'), JSON.stringify({ version: String(i) }))
@@ -37,10 +37,15 @@ test('설치본이 바뀔 때만 로그를 내고 처음 발견한 시각은 지
   assert.deepEqual(state, newSelfUpdate())
 })
 
-test('이 저장소의 살아 있는 마무리와 큐만 기다리고 ps 오류도 기다린다', t => {
+test('이 저장소의 살아 있는 마무리와 큐만 기다리고 ps 오류도 기다린다', (t) => {
   const root = tempDir('self-update-busy-', t)
   const saved = { ORCH_DIR: process.env.ORCH_DIR, PS: process.env.PS, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
-  t.after(() => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value } })
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
   process.env.ORCH_DIR = join(root, 'orch')
   process.env.GIT_CEILING_DIRECTORIES = root
   const ps = fakeBin(root, 'ps', [{ stdout: '' }])

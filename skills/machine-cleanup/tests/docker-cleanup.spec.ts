@@ -19,12 +19,21 @@ const ROWS: Row[] = [
 
 function setup(endpoints: Record<string, string> = { 'desktop-linux': LOCAL, orbstack: LOCAL, prod: 'ssh://deploy@prod.example.com' }, extra: FakeRule[] = []) {
   const box = new Sandbox()
-  const rules: FakeRule[] = [...extra, ...Object.entries(endpoints).map(([name, host]) => ({ args: ['context', 'inspect', name], stdout: `${host}\n` })), { args: ['builder', 'prune'], stdout: 'Total: 1GB\n' }, { args: ['rmi'] }]
+  const rules: FakeRule[] = [
+    ...extra,
+    ...Object.entries(endpoints).map(([name, host]) => ({ args: ['context', 'inspect', name], stdout: `${host}\n` })),
+    { args: ['builder', 'prune'], stdout: 'Total: 1GB\n' },
+    { args: ['rmi'] },
+  ]
   const docker = box.fake('docker', rules)
   const file = write(join(box.root, 'r.json'), JSON.stringify({ runtimes: ROWS }))
   // 옵션은 위치 인자 앞에 둔다. rest 의 `--apply` 는 앞으로 옮긴다
   const run = (id: string, rest: string[]) => box.run('docker_cleanup', ['--runtime', id, ...rest.filter((a) => a === '--apply'), file, ...rest.filter((a) => a !== '--apply')])
-  const sent = () => docker.calls().map((c) => c.argv).filter((a) => a[0] === '--context')
+  const sent = () =>
+    docker
+      .calls()
+      .map((c) => c.argv)
+      .filter((a) => a[0] === '--context')
   return { box, docker, file, run, sent }
 }
 
@@ -33,7 +42,10 @@ describe('이미지와 빌드 캐시 삭제', () => {
     const { run, sent } = setup()
     const done = run('docker-desktop', ['rmi', 'alpine:3', 'abc123def456'])
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(done.stdout, '## dry-run (변경 없음, 실제 삭제는 --apply)\n런타임: Docker Desktop(docker-desktop), context: desktop-linux\n[삭제 예정] docker --context desktop-linux rmi alpine:3\n[삭제 예정] docker --context desktop-linux rmi abc123def456\n')
+    assert.equal(
+      done.stdout,
+      '## dry-run (변경 없음, 실제 삭제는 --apply)\n런타임: Docker Desktop(docker-desktop), context: desktop-linux\n[삭제 예정] docker --context desktop-linux rmi alpine:3\n[삭제 예정] docker --context desktop-linux rmi abc123def456\n',
+    )
     assert.deepEqual(sent(), [])
   })
 
@@ -41,7 +53,10 @@ describe('이미지와 빌드 캐시 삭제', () => {
     const { run, sent } = setup()
     const done = run('orbstack', ['--apply', 'rmi', 'alpine:3', 'abc123def456'])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(sent(), [['--context', 'orbstack', 'rmi', 'alpine:3'], ['--context', 'orbstack', 'rmi', 'abc123def456']])
+    assert.deepEqual(sent(), [
+      ['--context', 'orbstack', 'rmi', 'alpine:3'],
+      ['--context', 'orbstack', 'rmi', 'abc123def456'],
+    ])
     assert.ok(done.stdout.startsWith('## 실행\n'))
   })
 
@@ -65,7 +80,11 @@ describe('이미지와 빌드 캐시 삭제', () => {
 describe('이 맥 밖의 엔진은 거부한다', () => {
   test('조사 파일에서 원격인 런타임은 dry-run 도 --apply 도 5 이고 docker 를 부르지 않는다', () => {
     const { run, docker } = setup()
-    for (const rest of [['rmi', 'a:1'], ['--apply', 'rmi', 'a:1'], ['--apply', 'builder-prune']]) {
+    for (const rest of [
+      ['rmi', 'a:1'],
+      ['--apply', 'rmi', 'a:1'],
+      ['--apply', 'builder-prune'],
+    ]) {
       const done = run('remote:prod', rest)
       assert.equal(done.code, 5, done.stderr)
       assert.ok(done.stderr.includes('이 맥 밖의 엔진이다'))
@@ -79,7 +98,10 @@ describe('이 맥 밖의 엔진은 거부한다', () => {
       const done = run('docker-desktop', ['--apply', 'rmi', 'a:1'])
       assert.equal(done.code, 5, `${host}: ${done.stderr}`)
       assert.ok(done.stderr.includes('이 맥의 unix 소켓이 아니다'))
-      assert.ok(docker.calls().every((c) => c.argv[0] === 'context'), '엔드포인트를 읽는 호출 말고는 부르지 않는다')
+      assert.ok(
+        docker.calls().every((c) => c.argv[0] === 'context'),
+        '엔드포인트를 읽는 호출 말고는 부르지 않는다',
+      )
     }
   })
 

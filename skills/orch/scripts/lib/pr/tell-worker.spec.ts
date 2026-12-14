@@ -32,7 +32,6 @@ function workers(rows: { id: string; status: string; path: string }[]): void {
   writeFileSync(join(tmp, 'workers.json'), JSON.stringify(list))
 }
 
-
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'lib-tell-worker-')))
   repo = join(tmp, 'repo')
@@ -58,10 +57,16 @@ afterEach(() => {
 })
 
 test('브랜치 워크트리의 살아 있는 dispatch 에 --no-reply 와 Run 으로 보낸다', async () => {
-  workers([{ id: 'd0', status: 'completed', path: join(tmp, 'feat') }, { id: 'd1', status: 'running', path: join(tmp, 'feat') }])
+  workers([
+    { id: 'd0', status: 'completed', path: join(tmp, 'feat') },
+    { id: 'd1', status: 'running', path: join(tmp, 'feat') },
+  ])
   assert.deepEqual(await tellBranchWorker(repo, 'feat', 'run_x', '본문'), { sent: 'd1' })
   const sent = fake.sent()
-  assert.deepEqual(sent.map((s) => [s.kind, s.to, bodyOf(s), s.run]), [['send', 'dispatch:d1', '본문', 'run_x']])
+  assert.deepEqual(
+    sent.map((s) => [s.kind, s.to, bodyOf(s), s.run]),
+    [['send', 'dispatch:d1', '본문', 'run_x']],
+  )
 })
 
 test('워크트리나 살아 있는 dispatch 가 없거나 보내지 못하면 이유를 낸다', async () => {

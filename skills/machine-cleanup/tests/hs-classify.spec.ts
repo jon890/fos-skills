@@ -6,7 +6,19 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { Sandbox, write } from './helpers.ts'
 import { DAY, sampleConfig } from './hs-helpers.ts'
-import { backupGrade, backupOverRetention, blockedOf, classify, imageItems, hermesBySource, hermesCandidates, imageGrade, imageOverRetention, memorySuggestions, report } from '../scripts/hs_classify.ts'
+import {
+  backupGrade,
+  backupOverRetention,
+  blockedOf,
+  classify,
+  imageItems,
+  hermesBySource,
+  hermesCandidates,
+  imageGrade,
+  imageOverRetention,
+  memorySuggestions,
+  report,
+} from '../scripts/hs_classify.ts'
 
 const PRUNE = 1_800_000_000
 const before = PRUNE - DAY
@@ -60,20 +72,40 @@ describe('Hermes 후보(REQ10)', () => {
 
   test('연결된 세션이나 30일 안의 활동이 트리 안에 있으면 트리 전체를 뺀다', () => {
     const sessions = [
-      ['a', null, 'cron', old], ['a1', 'a', 'cron', old],
-      ['b', null, 'api', old], ['b1', 'b', 'api', old],
-      ['c', null, 'discord', old], ['c1', 'c', 'discord', now - DAY],
+      ['a', null, 'cron', old],
+      ['a1', 'a', 'cron', old],
+      ['b', null, 'api', old],
+      ['b1', 'b', 'api', old],
+      ['c', null, 'discord', old],
+      ['c1', 'c', 'discord', now - DAY],
     ]
     const r = hermesCandidates(hermes(['b1'], sessions), now)
     assert.ok('candidates' in r)
-    assert.deepEqual(r.candidates.map((x) => [x.profile, x.root, x.sessions]), [['p1', 'a', 2]])
+    assert.deepEqual(
+      r.candidates.map((x) => [x.profile, x.root, x.sessions]),
+      [['p1', 'a', 2]],
+    )
   })
 
   test('출처별로 묶고 채팅 출처(discord)는 권장 묶음 뒤에 둔다', () => {
-    const sessions = [['d1', null, 'discord', old], ['d2', null, 'discord', old], ['d3', null, 'discord', old], ['c1', null, 'cron', old], ['t1', null, 'tui', old], ['t2', null, 'tui', old]]
+    const sessions = [
+      ['d1', null, 'discord', old],
+      ['d2', null, 'discord', old],
+      ['d3', null, 'discord', old],
+      ['c1', null, 'cron', old],
+      ['t1', null, 'tui', old],
+      ['t2', null, 'tui', old],
+    ]
     const r = hermesCandidates(hermes([], sessions), now)
     assert.ok('candidates' in r)
-    assert.deepEqual(hermesBySource(r.candidates).map(([s, items]) => [s, items.length]), [['tui', 2], ['cron', 1], ['discord', 3]])
+    assert.deepEqual(
+      hermesBySource(r.candidates).map(([s, items]) => [s, items.length]),
+      [
+        ['tui', 2],
+        ['cron', 1],
+        ['discord', 3],
+      ],
+    )
   })
 
   test('연결 조회가 실패했으면 후보를 하나도 내지 않는다', () => {
@@ -84,12 +116,32 @@ describe('Hermes 후보(REQ10)', () => {
 
 describe('실행 차단(REQ12)', () => {
   test('필수 조사가 실패한 범주를 모은다', () => {
-    const blocked = blockedOf({ docker: { error: 'docker 에 닿지 못했다' }, backups: { rows: [] }, sessions: {}, git: { repos: [{ path: '~/r', error: 'git 저장소가 아니다' }] }, hermes: { profiles: [{ profile: 'p', error: 'x' }], linked_error: 'db down' } })
-    assert.deepEqual(blocked.map((b) => b.category), ['Docker 이미지', 'git 저장소 ~/r', 'Hermes 세션', 'Hermes 세션 p'])
+    const blocked = blockedOf({
+      docker: { error: 'docker 에 닿지 못했다' },
+      backups: { rows: [] },
+      sessions: {},
+      git: { repos: [{ path: '~/r', error: 'git 저장소가 아니다' }] },
+      hermes: { profiles: [{ profile: 'p', error: 'x' }], linked_error: 'db down' },
+    })
+    assert.deepEqual(
+      blocked.map((b) => b.category),
+      ['Docker 이미지', 'git 저장소 ~/r', 'Hermes 세션', 'Hermes 세션 p'],
+    )
   })
 
   test('유지가 아닌 이미지만 태그=ID 로 승인 목록에 낸다', () => {
-    assert.deepEqual(imageItems([{ grade: '유지', id: 'sha256:a', tags: ['k:1'] }, { grade: '확인 필요', id: 'sha256:b', tags: ['x:1', 'x:2'] }, { grade: '확인 필요', id: 'sha256:c', tags: [] }]), [['확인 필요', 'x:1=sha256:b'], ['확인 필요', 'x:2=sha256:b'], ['확인 필요', 'sha256:c']])
+    assert.deepEqual(
+      imageItems([
+        { grade: '유지', id: 'sha256:a', tags: ['k:1'] },
+        { grade: '확인 필요', id: 'sha256:b', tags: ['x:1', 'x:2'] },
+        { grade: '확인 필요', id: 'sha256:c', tags: [] },
+      ]),
+      [
+        ['확인 필요', 'x:1=sha256:b'],
+        ['확인 필요', 'x:2=sha256:b'],
+        ['확인 필요', 'sha256:c'],
+      ],
+    )
   })
 })
 
@@ -104,22 +156,69 @@ describe('메모리 제안(REQ8)', () => {
 
 function sampleSurvey(root: string) {
   return {
-    now: PRUNE + 7200, last_daily_prune: PRUNE, home: '/home/example-user',
+    now: PRUNE + 7200,
+    last_daily_prune: PRUNE,
+    home: '/home/example-user',
     host: { disk_total: 1000, disk_free: 500 },
     memory: { mem_total: 100, mem_available: 40, swap_total: 10, swap_used: 0, swap_top: [], containers: [] },
-    docker: { summary: [], dangling_volumes: 0, unused_images: [{ id: 'sha256:0123456789abcdef0123', tags: ['recovery/app-x:1'], repos: ['recovery/app-x'], created: '2026-01-01T00:00:00Z', size: 10 }] },
-    backups: { root: '/srv/backup', rules_found: true, rows: [
-      { label: 'db', rule: '최신 7개', rule_key: 'db', entries: [], size: 10, complete: true },
-      { label: 'ops', rule: '결과 검토 뒤 명시적 정리로 최신 5개', rule_key: 'ops', entries: [], size: 3, complete: true },
-      { label: 'oneoff-20261001', rule: null, rule_key: null, entries: [{ name: 'x', mtime: 1 }], size: 5, complete: true },
-    ] },
-    paths: [{ path: '/var/cache/apt', owner: null, size: 9, complete: true }, { path: '~/ci/logs', owner: 'CI 실행 스크립트', size: 3, complete: true }],
-    home_dirs: { complete: false, rows: [{ name: '.hermes.failed-20261118T042930Z', size: 11 * 1024 ** 3, copy: true }, { name: 'repos', size: 2 * 1024 ** 3, copy: false }] },
-    cache_dirs: [], trash: [], journal: '1.2G', snaps: [{ name: 'core', revision: '17', size: 1 }],
-    git: { cwd_check: '완료', repos: [
-      { path: join(root, 'ops'), repo: join(root, 'ops'), ops: true, survey_only: false, build_worktrees: [], fetch: '완료', base: 'origin/main', gh_errors: [], worktrees: [], branches: [{ name: 'merged-one', class: '삭제 후보(-d)', tip: 'a' }] },
-      { path: '~/agents', repo: '/home/example-user/agents', ops: false, survey_only: true, build_worktrees: ['~/agents/.build-*'], fetch: '완료', base: 'origin/main', gh_errors: [], worktrees: [{ path: '/home/example-user/agents/.build-1', class: '제거 후보' }], branches: [{ name: 'main', class: '유지' }] },
-    ] },
+    docker: {
+      summary: [],
+      dangling_volumes: 0,
+      unused_images: [{ id: 'sha256:0123456789abcdef0123', tags: ['recovery/app-x:1'], repos: ['recovery/app-x'], created: '2026-01-01T00:00:00Z', size: 10 }],
+    },
+    backups: {
+      root: '/srv/backup',
+      rules_found: true,
+      rows: [
+        { label: 'db', rule: '최신 7개', rule_key: 'db', entries: [], size: 10, complete: true },
+        { label: 'ops', rule: '결과 검토 뒤 명시적 정리로 최신 5개', rule_key: 'ops', entries: [], size: 3, complete: true },
+        { label: 'oneoff-20261001', rule: null, rule_key: null, entries: [{ name: 'x', mtime: 1 }], size: 5, complete: true },
+      ],
+    },
+    paths: [
+      { path: '/var/cache/apt', owner: null, size: 9, complete: true },
+      { path: '~/ci/logs', owner: 'CI 실행 스크립트', size: 3, complete: true },
+    ],
+    home_dirs: {
+      complete: false,
+      rows: [
+        { name: '.hermes.failed-20261118T042930Z', size: 11 * 1024 ** 3, copy: true },
+        { name: 'repos', size: 2 * 1024 ** 3, copy: false },
+      ],
+    },
+    cache_dirs: [],
+    trash: [],
+    journal: '1.2G',
+    snaps: [{ name: 'core', revision: '17', size: 1 }],
+    git: {
+      cwd_check: '완료',
+      repos: [
+        {
+          path: join(root, 'ops'),
+          repo: join(root, 'ops'),
+          ops: true,
+          survey_only: false,
+          build_worktrees: [],
+          fetch: '완료',
+          base: 'origin/main',
+          gh_errors: [],
+          worktrees: [],
+          branches: [{ name: 'merged-one', class: '삭제 후보(-d)', tip: 'a' }],
+        },
+        {
+          path: '~/agents',
+          repo: '/home/example-user/agents',
+          ops: false,
+          survey_only: true,
+          build_worktrees: ['~/agents/.build-*'],
+          fetch: '완료',
+          base: 'origin/main',
+          gh_errors: [],
+          worktrees: [{ path: '/home/example-user/agents/.build-1', class: '제거 후보' }],
+          branches: [{ name: 'main', class: '유지' }],
+        },
+      ],
+    },
     sessions: { agents: [], logs: [], log_age_days: 30, orphans: { base: '/home/example-user/.claude/projects', created: 1, orphans: [] } },
     hermes: { profiles: [{ profile: 'default', sessions: [['old', null, 'cron', PRUNE - 40 * DAY]] }], linked: [] },
   }
@@ -149,7 +248,10 @@ describe('hs_classify 명령', () => {
     assert.equal(readFileSync(hermesOut, 'utf8'), 'cron\tdefault:old\n')
     assert.doesNotMatch(r.stdout, /실행 차단/)
     const git = JSON.parse(readFileSync(gitOut, 'utf8'))
-    assert.deepEqual(git.map((x: any) => x.repo), [join(box.root, 'ops')])
+    assert.deepEqual(
+      git.map((x: any) => x.repo),
+      [join(box.root, 'ops')],
+    )
   })
 
   test('보고 문서의 등급 결과는 유지 백업을 승인 후보로 두지 않는다', () => {
@@ -163,7 +265,10 @@ describe('hs_classify 명령', () => {
     const text = report(sampleSurvey('/r'), sampleConfig('/r'), c)
     assert.ok(text.includes('| 안전 | ops | 0 | 3B | 결과 검토 뒤 명시적 정리로 최신 5개 | 최신 5개를 남긴다: hs_delete.ts backup --keep 5 |'))
     assert.match(text, /## 정리 전 수치\n.*\n홈 아래 큰 폴더: ~\/\.hermes\.failed-20261118T042930Z 11\.0G, ~\/repos 2\.0G/)
-    assert.match(text, /## 홈 아래 큰 폴더 \(확인 필요\. sudo 없이 잰 크기다\)\n읽지 못한 곳이 있어 실제보다 작을 수 있다\n- \[확인 필요, 사본\] ~\/\.hermes\.failed-20261118T042930Z: 11\.0G\. 실패한 작업이나 백업이 남긴 사본으로 보인다/)
+    assert.match(
+      text,
+      /## 홈 아래 큰 폴더 \(확인 필요\. sudo 없이 잰 크기다\)\n읽지 못한 곳이 있어 실제보다 작을 수 있다\n- \[확인 필요, 사본\] ~\/\.hermes\.failed-20261118T042930Z: 11\.0G\. 실패한 작업이나 백업이 남긴 사본으로 보인다/,
+    )
     assert.match(text, /- \[확인 필요\] ~\/repos: 2\.0G\. 홈 아래 큰 폴더다/)
   })
 })

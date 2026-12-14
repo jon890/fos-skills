@@ -56,7 +56,9 @@ export function rateLimitApiReset(stdout: string, resource: string, now: number)
     const entry = resources && isObject(resources[resource]) ? resources[resource] : null
     const resetAt = Number(entry?.reset) * 1000
     return entry?.remaining === 0 && Number.isFinite(resetAt) && resetAt > now ? resetAt : undefined
-  } catch { return undefined }
+  } catch {
+    return undefined
+  }
 }
 
 // 표시에 적을 시각. 모르면 UNKNOWN_RESET_MS 뒤, 너무 멀면 MAX_MARK_MS 뒤로 줄인다
@@ -95,7 +97,10 @@ export function rateLimitedAt(text: string): number | undefined {
 // 표시 때문에 실행하지 않은 호출의 결과. 기존 한도 판정(rateLimitOutput)도 한도 초과로 읽는다
 export function rateLimitedResult(mark: RateLimitMark): RateLimitedResult {
   return {
-    code: 1, stdout: '', timedOut: false, rateLimitedUntil: mark.until,
+    code: 1,
+    stdout: '',
+    timedOut: false,
+    rateLimitedUntil: mark.until,
     stderr: `${rateLimitedLine(mark.until)} ${mark.resource}: API rate limit already exceeded. 다른 orch 호출이 한도 초과를 받아 이 시각까지 gh 를 부르지 않는다\n`,
   }
 }
@@ -106,9 +111,13 @@ export function readMarks(root: string): RateLimitMark[] {
   try {
     const parsed: unknown = JSON.parse(readFileSync(join(root, FILE), 'utf8'))
     if (!Array.isArray(parsed)) return []
-    return parsed.filter((mark): mark is RateLimitMark => isObject(mark) && typeof mark.account === 'string' && typeof mark.host === 'string' &&
-      typeof mark.resource === 'string' && Number.isFinite(mark.until) && Number.isFinite(mark.at))
-  } catch { return [] }
+    return parsed.filter(
+      (mark): mark is RateLimitMark =>
+        isObject(mark) && typeof mark.account === 'string' && typeof mark.host === 'string' && typeof mark.resource === 'string' && Number.isFinite(mark.until) && Number.isFinite(mark.at),
+    )
+  } catch {
+    return []
+  }
 }
 
 // 임시 파일에 쓰고 이름을 바꾼다. 동시에 적으면 나중 것이 남는다. 놓친 표시는 다음 한도 초과가 다시 적는다
@@ -118,5 +127,7 @@ export function recordMark(root: string, mark: RateLimitMark, now: number): void
     const temporary = join(root, `${FILE}.${randomUUID()}.tmp`)
     writeFileSync(temporary, JSON.stringify(mergeMarks(readMarks(root), mark, now)) + '\n', { mode: 0o600 })
     renameSync(temporary, join(root, FILE))
-  } catch { /* 표시를 못 적어도 호출 결과는 그대로 돌려준다. */ }
+  } catch {
+    /* 표시를 못 적어도 호출 결과는 그대로 돌려준다. */
+  }
 }

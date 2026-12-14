@@ -12,7 +12,13 @@ const set = (entries: Entry[]) => new Set(entries.map(([rel, action]) => `${rel}
 test('신규 파일은 미상이 아니라 운영 코드, 테스트, 문서의 평균 줄 수로 센다', () => {
   const repo = new Repo()
   repo.file('src/old.ts', 'x\n'.repeat(100))
-  const entries: Entry[] = [['src/a.ts', '신규'], ['src/V1__init.sql', '신규'], ['tests/a.test.ts', '신규'], ['docs/a.md', '신규'], ['src/old.ts', '수정']]
+  const entries: Entry[] = [
+    ['src/a.ts', '신규'],
+    ['src/V1__init.sql', '신규'],
+    ['tests/a.test.ts', '신규'],
+    ['docs/a.md', '신규'],
+    ['src/old.ts', '수정'],
+  ]
   const warnings: string[] = []
   const estimate = checkEstimatedSize('plan', set(entries), repo.root, warnings)
   const core = NEW_FILE_LINES.production + NEW_FILE_LINES.other + 20
@@ -26,7 +32,13 @@ test('lock 파일, 빌드 결과물, 스냅샷은 설정이 없어도 세지 않
   const repo = new Repo()
   repo.file('web/pnpm-lock.yaml', 'x\n'.repeat(9000))
   repo.file('web/__snapshots__/a.snap', 'x\n'.repeat(500))
-  const entries: Entry[] = [['web/pnpm-lock.yaml', '수정'], ['web/__snapshots__/a.snap', '수정'], ['web/dist/app.js', '신규'], ['web/app.min.js', '신규'], ['web/src/a.ts', '신규']]
+  const entries: Entry[] = [
+    ['web/pnpm-lock.yaml', '수정'],
+    ['web/__snapshots__/a.snap', '수정'],
+    ['web/dist/app.js', '신규'],
+    ['web/app.min.js', '신규'],
+    ['web/src/a.ts', '신규'],
+  ]
   const warnings: string[] = []
   const estimate = checkEstimatedSize('plan', set(entries), repo.root, warnings)
   assert.equal(estimate!.core, NEW_FILE_LINES.production)
@@ -38,7 +50,12 @@ test('파일째 지우는 운영 코드는 운영 코드에서 빼고, 같은 �
   repo.file('src/old/Gone.java', 'x\n'.repeat(800))
   repo.file('src/old/Moved.java', 'x\n'.repeat(900))
   repo.file('tests/old.test.ts', 'x\n'.repeat(40))
-  const entries: Entry[] = [['src/old/Gone.java', '삭제'], ['src/old/Moved.java', '삭제'], ['src/new/Moved.java', '신규'], ['tests/old.test.ts', '삭제']]
+  const entries: Entry[] = [
+    ['src/old/Gone.java', '삭제'],
+    ['src/old/Moved.java', '삭제'],
+    ['src/new/Moved.java', '신규'],
+    ['tests/old.test.ts', '삭제'],
+  ]
   const warnings: string[] = []
   const estimate = checkEstimatedSize('plan', set(entries), repo.root, warnings)
   assert.equal(estimate!.core, 0)
@@ -48,7 +65,11 @@ test('파일째 지우는 운영 코드는 운영 코드에서 빼고, 같은 �
 
 test('문서를 테스트보다 먼저 보고, 레포 설정의 운영 코드 경로는 Markdown 이어도 운영 코드로 센다', () => {
   const repo = new Repo()
-  const entries: Entry[] = [['tests/README.md', '신규'], ['hermes/connectors/shop/skills/buy/SKILL.md', '신규'], ['__tests__/a.ts', '신규']]
+  const entries: Entry[] = [
+    ['tests/README.md', '신규'],
+    ['hermes/connectors/shop/skills/buy/SKILL.md', '신규'],
+    ['__tests__/a.ts', '신규'],
+  ]
   const warnings: string[] = []
   const estimate = checkEstimatedSize('plan', set(entries), repo.root, warnings, [], ['hermes/connectors/*/skills/*/SKILL.md'])
   assert.equal(estimate!.core, NEW_FILE_LINES.docs)
@@ -59,10 +80,29 @@ test('문서를 테스트보다 먼저 보고, 레포 설정의 운영 코드 �
 
 test('phase 별 추정은 운영 코드만 세고 여러 phase 에 나온 파일은 처음 phase 에 센다', () => {
   const repo = new Repo()
-  const first: Entry[] = [['src/a.ts', '신규'], ['tests/a.test.ts', '신규']]
-  const second: Entry[] = [['src/a.ts', '수정'], ['src/b.ts', '신규'], ['src/c.ts', '신규']]
-  const estimate = checkEstimatedSize('plan', set([...first, ...second]), repo.root, [], [['tasks/p/phase-01.md', first], ['tasks/p/phase-02.md', second]])
-  assert.deepEqual(estimate!.phases, [['phase-01', NEW_FILE_LINES.production], ['phase-02', 2 * NEW_FILE_LINES.production]])
+  const first: Entry[] = [
+    ['src/a.ts', '신규'],
+    ['tests/a.test.ts', '신규'],
+  ]
+  const second: Entry[] = [
+    ['src/a.ts', '수정'],
+    ['src/b.ts', '신규'],
+    ['src/c.ts', '신규'],
+  ]
+  const estimate = checkEstimatedSize(
+    'plan',
+    set([...first, ...second]),
+    repo.root,
+    [],
+    [
+      ['tasks/p/phase-01.md', first],
+      ['tasks/p/phase-02.md', second],
+    ],
+  )
+  assert.deepEqual(estimate!.phases, [
+    ['phase-01', NEW_FILE_LINES.production],
+    ['phase-02', 2 * NEW_FILE_LINES.production],
+  ])
 })
 
 function overlay(repo: Repo, value: string): void {
@@ -96,10 +136,16 @@ test('PR 줄 수 상한을 넘으면 위반이고, 이전에 만든 계획은 �
   overlay(repo, `\`${NEW_FILE_LINES.production * 10}\``)
   const over = sized(repo, 11)
   assert.equal(over.code, 1, over.stdout)
-  assert.ok(over.violations.some((line) => line.includes('PR 줄 수 상한') && line.includes('plan 을 나누고')), over.stdout)
+  assert.ok(
+    over.violations.some((line) => line.includes('PR 줄 수 상한') && line.includes('plan 을 나누고')),
+    over.stdout,
+  )
   const legacy = sized(repo, 11, '2026-11-19')
   assert.ok(!legacy.violations.some((line) => line.includes('PR 줄 수 상한')), legacy.stdout)
-  assert.ok(legacy.warnings.some((line) => line.includes('PR 줄 수 상한') && line.includes('을 넘는다')), legacy.stdout)
+  assert.ok(
+    legacy.warnings.some((line) => line.includes('PR 줄 수 상한') && line.includes('을 넘는다')),
+    legacy.stdout,
+  )
 })
 
 test('레포 설정의 「PR 줄 수 운영 코드」 경로를 상한 비교에 넣는다', () => {
@@ -109,7 +155,10 @@ test('레포 설정의 「PR 줄 수 운영 코드」 경로를 상한 비교에
   const entries = Array.from({ length: 11 }, (_, n): Entry => [`skills/s${n}/SKILL.md`, '신규'])
   writePlan(repo, 'plan1-a', [{ entries }], { index: { created_at: '2026-11-20', pr_scope: '스킬을 더한다', deferred: [] } })
   const r = verify(repo, ['plan1-a'])
-  assert.ok(r.violations.some((line) => line.includes('PR 줄 수 상한')), r.stdout)
+  assert.ok(
+    r.violations.some((line) => line.includes('PR 줄 수 상한')),
+    r.stdout,
+  )
 })
 
 test('size_exception 이 있으면 상한 초과를 경고로 낮추고, created_at 이 없는 계획도 경고다', () => {
@@ -120,11 +169,17 @@ test('size_exception 이 있으면 상한 초과를 경고로 낮추고, created
   writePlan(repo, 'plan1-a', [{ entries }], { index: { created_at: '2026-11-20', pr_scope: '파일을 더한다', deferred: [], size_exception: '신규 파일이 작은 DTO 라 추정보다 작다' } })
   const excepted = verify(repo, ['plan1-a'])
   assert.ok(!excepted.violations.some((line) => line.includes('PR 줄 수 상한')), excepted.stdout)
-  assert.ok(excepted.warnings.some((line) => line.includes('size_exception 으로 경고로 낮췄다: 신규 파일이 작은 DTO 라')), excepted.stdout)
+  assert.ok(
+    excepted.warnings.some((line) => line.includes('size_exception 으로 경고로 낮췄다: 신규 파일이 작은 DTO 라')),
+    excepted.stdout,
+  )
   writePlan(repo, 'plan1-a', [{ entries }], { index: { pr_scope: '파일을 더한다', deferred: [] } })
   const undated = verify(repo, ['plan1-a'])
   assert.ok(!undated.violations.some((line) => line.includes('PR 줄 수 상한')), undated.stdout)
-  assert.ok(undated.warnings.some((line) => line.includes('PR 줄 수 상한')), undated.stdout)
+  assert.ok(
+    undated.warnings.some((line) => line.includes('PR 줄 수 상한')),
+    undated.stdout,
+  )
   const audit = verify(repo, ['plan1-a', '--audit'])
   assert.ok(!audit.stdout.includes('PR 줄 수 상한') && !audit.stdout.includes('PR 크기 추정'), audit.stdout)
 })
@@ -136,7 +191,10 @@ test('PR 줄 수 상한은 JS 상수를 읽고, 읽지 못하면 경고하고 �
   assert.equal(sized(repo, 11).code, 1)
   overlay(repo, '`scripts/pr-size.mjs#MISSING`')
   const broken = sized(repo, 11)
-  assert.ok(broken.warnings.some((line) => line.includes('「PR 줄 수 상한」 을 읽지 못해') && line.includes('MISSING')), broken.stdout)
+  assert.ok(
+    broken.warnings.some((line) => line.includes('「PR 줄 수 상한」 을 읽지 못해') && line.includes('MISSING')),
+    broken.stdout,
+  )
   assert.ok(!broken.violations.some((line) => line.includes('PR 줄 수 상한')), broken.stdout)
 })
 
@@ -159,11 +217,22 @@ function classRepo(rows: [string, string][]): Repo {
   return repo
 }
 
-const CLASS_ROWS: [string, string][] = [['패키지 클래스 상한', '`4`'], ['패키지 클래스 대상', '`app/**/application/*.java`']]
+const CLASS_ROWS: [string, string][] = [
+  ['패키지 클래스 상한', '`4`'],
+  ['패키지 클래스 대상', '`app/**/application/*.java`'],
+]
 
 test('신규 파일을 더한 패키지 바로 아래 클래스 수가 상한을 넘으면 경고한다', () => {
   const repo = classRepo(CLASS_ROWS)
-  writePlan(repo, 'plan1-a', [{ entries: [['app/a/application/New0.java', '신규'], ['app/a/application/New1.java', '신규'], ['app/a/application/dto/Other.java', '신규']] }])
+  writePlan(repo, 'plan1-a', [
+    {
+      entries: [
+        ['app/a/application/New0.java', '신규'],
+        ['app/a/application/New1.java', '신규'],
+        ['app/a/application/dto/Other.java', '신규'],
+      ],
+    },
+  ])
   const found = verify(repo, ['plan1-a']).warnings.filter((w) => w.includes('패키지 클래스 상한'))
   assert.equal(found.length, 1, found.join('\n'))
   assert.match(found[0], /app\/a\/application 바로 아래 클래스 파일이 지금 3개에 계획의 신규 2개를 더하면 5개로 저장소의 패키지 클래스 상한\(4개, \.claude\/plan-overlay\.md\)을 넘는다/)
@@ -173,9 +242,27 @@ test('신규 파일을 더한 패키지 바로 아래 클래스 수가 상한을
 
 test('상한 안이거나 삭제로 줄면 경고하지 않고, 대상 밖 폴더는 세지 않는다', () => {
   const repo = classRepo(CLASS_ROWS)
-  writePlan(repo, 'plan1-a', [{ entries: [['app/a/application/New0.java', '신규'], ['app/a/application/dto/A.java', '신규'], ['app/a/application/dto/B.java', '신규'], ['app/a/application/dto/C.java', '신규'], ['app/a/application/dto/D.java', '신규']] }])
+  writePlan(repo, 'plan1-a', [
+    {
+      entries: [
+        ['app/a/application/New0.java', '신규'],
+        ['app/a/application/dto/A.java', '신규'],
+        ['app/a/application/dto/B.java', '신규'],
+        ['app/a/application/dto/C.java', '신규'],
+        ['app/a/application/dto/D.java', '신규'],
+      ],
+    },
+  ])
   assert.ok(!verify(repo, ['plan1-a']).warnings.some((w) => w.includes('패키지 클래스 상한')))
-  writePlan(repo, 'plan1-a', [{ entries: [['app/a/application/New0.java', '신규'], ['app/a/application/New1.java', '신규'], ['app/a/application/Old0.java', '삭제']] }])
+  writePlan(repo, 'plan1-a', [
+    {
+      entries: [
+        ['app/a/application/New0.java', '신규'],
+        ['app/a/application/New1.java', '신규'],
+        ['app/a/application/Old0.java', '삭제'],
+      ],
+    },
+  ])
   assert.ok(!verify(repo, ['plan1-a']).warnings.some((w) => w.includes('패키지 클래스 상한')))
 })
 
@@ -183,7 +270,10 @@ test('패키지 클래스 대상이 없거나 상한을 읽지 못하면 알리�
   const missing = classRepo([['패키지 클래스 상한', '`1`']])
   writePlan(missing, 'plan1-a', [{ entries: [['app/a/application/New0.java', '신규']] }])
   const r = verify(missing, ['plan1-a'])
-  assert.ok(r.warnings.some((w) => w.includes('「패키지 클래스 대상」 이 없어')), r.warnings.join('\n'))
+  assert.ok(
+    r.warnings.some((w) => w.includes('「패키지 클래스 대상」 이 없어')),
+    r.warnings.join('\n'),
+  )
   assert.ok(!r.warnings.some((w) => w.includes('패키지 클래스 상한(')))
   const broken = classRepo([['패키지 클래스 상한', '`abc`'], CLASS_ROWS[1]])
   writePlan(broken, 'plan1-a', [{ entries: [['app/a/application/New0.java', '신규']] }])

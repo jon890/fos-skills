@@ -5,7 +5,6 @@ import { beforeEach, describe, it } from 'node:test'
 import { runCommand } from '../command.ts'
 import { tempDir } from '../temp.ts'
 
-
 const TEMP = join(import.meta.dirname, '..', 'temp.ts')
 
 describe('tempDir', () => {
@@ -31,10 +30,7 @@ describe('tempDir', () => {
   function child(env: NodeJS.ProcessEnv = {}) {
     const work = tempDir('testkit-spec-child-')
     const file = join(work, 'child.spec.ts')
-    writeFileSync(
-      file,
-      `import { it } from 'node:test'\nimport { tempDir } from ${JSON.stringify(TEMP)}\nit('x', () => { console.log('DIR=' + tempDir('testkit-child-')) })\n`,
-    )
+    writeFileSync(file, `import { it } from 'node:test'\nimport { tempDir } from ${JSON.stringify(TEMP)}\nit('x', () => { console.log('DIR=' + tempDir('testkit-child-')) })\n`)
     const done = runCommand([process.execPath, '--test', '--test-reporter=spec', file], { env: { ...process.env, ...env } })
     assert.equal(done.code, 0, done.stdout + done.stderr)
     const dir = /DIR=(\S+)/.exec(done.stdout)?.[1] ?? ''
@@ -46,10 +42,7 @@ describe('tempDir', () => {
   it('t 를 준 폴더도 테스트가 process.exit 로 끝나면 지운다', () => {
     const work = tempDir('testkit-spec-exit-')
     const file = join(work, 'exit.spec.ts')
-    writeFileSync(
-      file,
-      `import { it } from 'node:test'\nimport { tempDir } from ${JSON.stringify(TEMP)}\nit('x', (t) => { console.log('DIR=' + tempDir('testkit-exit-', t)); process.exit(1) })\n`,
-    )
+    writeFileSync(file, `import { it } from 'node:test'\nimport { tempDir } from ${JSON.stringify(TEMP)}\nit('x', (t) => { console.log('DIR=' + tempDir('testkit-exit-', t)); process.exit(1) })\n`)
     const done = runCommand([process.execPath, '--test', file], { env: { ...process.env, TESTKIT_KEEP: '' } })
     const dir = /DIR=(\S+)/.exec(done.stdout)?.[1] ?? ''
     assert.ok(dir, done.stdout)

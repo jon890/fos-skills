@@ -12,13 +12,14 @@ function runWith(body: string, env: Record<string, string | undefined>, args: st
   const code = `const o = await import(${JSON.stringify(OUTPUT)});\n${body}`
   const merged: NodeJS.ProcessEnv = { ...process.env }
   delete merged.ORCH_OUTPUT
-  for (const [k, v] of Object.entries(env)) if (v === undefined) delete merged[k]
-  else merged[k] = v
+  for (const [k, v] of Object.entries(env))
+    if (v === undefined) delete merged[k]
+    else merged[k] = v
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', code, '--', 'script.ts', ...args], { env: merged, encoding: 'utf8' })
   return { stdout: done.stdout, code: done.status, stderr: done.stderr }
 }
 
-const RULES = "[[/^옮김 (\\S+)$/, (m) => `MOVED ${m[1]}`], [/^버림$/, () => null]]"
+const RULES = '[[/^옮김 (\\S+)$/, (m) => `MOVED ${m[1]}`], [/^버림$/, () => null]]'
 
 describe('emit', () => {
   test('짧은 출력이면 규칙 결과와 판정 줄만 내고 설명 줄은 버린다', () => {

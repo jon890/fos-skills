@@ -154,7 +154,17 @@ export function stallEntries(value: unknown): Record<string, Stall> {
     if (typeof e.ticks !== 'number' || !Number.isInteger(e.ticks) || e.ticks < 0 || typeof e.fired !== 'boolean') continue
     // errors 가 없는 항목은 오류 줄 수를 모른다. 0 으로 두어 다음 hash 변화에서 다시 센다
     const errors = typeof e.errors === 'number' && Number.isInteger(e.errors) && e.errors >= 0 ? e.errors : 0
-    entries[dispatch] = { run: e.run, terminal: e.terminal, state: e.state, hash: e.hash, errors, since: e.since, ticks: e.ticks, fired: e.fired, ...(e.limitedNotified === true ? { limitedNotified: true } : {}) }
+    entries[dispatch] = {
+      run: e.run,
+      terminal: e.terminal,
+      state: e.state,
+      hash: e.hash,
+      errors,
+      since: e.since,
+      ticks: e.ticks,
+      fired: e.fired,
+      ...(e.limitedNotified === true ? { limitedNotified: true } : {}),
+    }
   }
   return entries
 }

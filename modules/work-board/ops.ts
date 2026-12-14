@@ -10,7 +10,36 @@
 //   --pr-rows, --links, --facts 는 글이면 그 자리에서 JSON 으로 해석하고, 해석한 값이면 꼴만 본다.
 
 import { FIELDS, GET_FIELDS, LEAD_MARK, adoptsAskStage, stepSource, fieldText, itemTitle, linesRev, normalizeLine, normalizeLines, prRowsRev, type Line } from './item.ts'
-import { OPEN_ORDER, addRowPr, applyTable, detachRowPr, handLineRow, hasPrRows, hiddenStageLine, laterStage, mergeRowPr, moveRowPr, pickRow, prRowsOf, rowCore, rowLabel, rowMerged, rowText, rowsItemDone, rowsOfPr, rowsProgress, samePr, setWorkerRow, settleRows, stagePart, unpickedText, type MergedTablePr, type PrRow, type RowMove, type TableRow } from './pr-rows.ts'
+import {
+  OPEN_ORDER,
+  addRowPr,
+  applyTable,
+  detachRowPr,
+  handLineRow,
+  hasPrRows,
+  hiddenStageLine,
+  laterStage,
+  mergeRowPr,
+  moveRowPr,
+  pickRow,
+  prRowsOf,
+  rowCore,
+  rowLabel,
+  rowMerged,
+  rowText,
+  rowsItemDone,
+  rowsOfPr,
+  rowsProgress,
+  samePr,
+  setWorkerRow,
+  settleRows,
+  stagePart,
+  unpickedText,
+  type MergedTablePr,
+  type PrRow,
+  type RowMove,
+  type TableRow,
+} from './pr-rows.ts'
 import { isBoardPriority } from './priority.ts'
 import { featureStageLineHead, featureStageOfLine, openFeatureStageLine, sameFeatureStage } from '../../skills/orch/scripts/core/feature-stages.ts'
 import { STEP, parseEventTag, stageTag, withEventTag } from '../../extensions/work-board/hooks/event-tags.js'
@@ -38,38 +67,79 @@ type Common = { id: string; auto?: AutoFlag }
 type Num = number | string
 
 export type BoardOp =
-  | Common & { kind: 'set'; status?: string; fields?: Fields; priority?: string; detail?: string[]; next?: string[]; exact?: boolean; createOnly?: boolean; fill?: boolean; ifTaskRef?: string; guard?: Pick<Guard, 'rev'> }
-  | Common & { kind: 'detail-edit'; number: Num; text: string }
-  | Common & { kind: 'detail-add'; text: string }
-  | Common & { kind: 'step'; number: Num; undo?: boolean; exact?: boolean }
-  | Common & { kind: 'mark'; number: Num; undo?: boolean }
-  | Common & { kind: 'del'; exact?: boolean; ifHandoff?: string }
+  | (Common & {
+      kind: 'set'
+      status?: string
+      fields?: Fields
+      priority?: string
+      detail?: string[]
+      next?: string[]
+      exact?: boolean
+      createOnly?: boolean
+      fill?: boolean
+      ifTaskRef?: string
+      guard?: Pick<Guard, 'rev'>
+    })
+  | (Common & { kind: 'detail-edit'; number: Num; text: string })
+  | (Common & { kind: 'detail-add'; text: string })
+  | (Common & { kind: 'step'; number: Num; undo?: boolean; exact?: boolean })
+  | (Common & { kind: 'mark'; number: Num; undo?: boolean })
+  | (Common & { kind: 'del'; exact?: boolean; ifHandoff?: string })
   | { kind: 'del-done'; id?: string; all?: boolean; auto?: undefined }
   | { kind: 'clear-done'; id?: string; all?: boolean; except?: string[]; auto?: undefined }
-  | Common & { kind: 'step-edit'; number: Num; text: string; event?: string }
-  | Common & { kind: 'step-add'; text: string; event?: string }
-  | Common & { kind: 'step-mark'; number: Num; mark: 'auto' | 'ask' | 'wait' | 'plain'; condition?: string }
-  | Common & { kind: 'undo' }
-  | Common & { kind: 'step-check'; number: Num; clear?: boolean; run?: string; expect?: string; pr?: string }
-  | Common & { kind: 'worker-add'; role: string; fields: Fields & { worktree: string }; dispatch?: string; keepCurrent?: string; keepDispatch?: string; featureSteps?: string; todoSteps?: string; featureStages?: string[]; featureReport?: boolean; prRow?: string; rowPr?: string; repo?: string }
-  | Common & { kind: 'worker-end'; result: 'done' | 'lost'; dispatch?: string; worktree?: string; clear?: boolean }
-  | Common & { kind: 'worker-set'; worktree: string; pr?: string }
-  | Common & { kind: 'worker-link'; worktree: string; pr: string; repo?: string }
-  | Common & { kind: 'feature-advance'; status: 'doing' | 'done' | string; done: string; pr?: string; report?: string; add?: string; final?: boolean; feature?: string; featureRepo?: string; prRows?: unknown; design?: string; prRow?: string; repo?: string; guard: Pick<Guard, 'rev' | 'prRev'> }
-  | Common & { kind: 'pr-rows-apply'; prRows: unknown; design: string; pr?: string; links?: unknown; guard?: Pick<Guard, 'design'> }
-  | Common & { kind: 'pr-row'; number?: Num; rowId?: string; progress?: string; wait?: string; assign?: string; drop?: boolean; detach?: string; move?: string; repo?: string }
-  | Common & { kind: 'pr-row-sync'; facts: unknown }
-  | Common & { kind: 'pr-row-merge'; pr: string; repo?: string; guard?: Pick<Guard, 'prRev'> }
+  | (Common & { kind: 'step-edit'; number: Num; text: string; event?: string })
+  | (Common & { kind: 'step-add'; text: string; event?: string })
+  | (Common & { kind: 'step-mark'; number: Num; mark: 'auto' | 'ask' | 'wait' | 'plain'; condition?: string })
+  | (Common & { kind: 'undo' })
+  | (Common & { kind: 'step-check'; number: Num; clear?: boolean; run?: string; expect?: string; pr?: string })
+  | (Common & {
+      kind: 'worker-add'
+      role: string
+      fields: Fields & { worktree: string }
+      dispatch?: string
+      keepCurrent?: string
+      keepDispatch?: string
+      featureSteps?: string
+      todoSteps?: string
+      featureStages?: string[]
+      featureReport?: boolean
+      prRow?: string
+      rowPr?: string
+      repo?: string
+    })
+  | (Common & { kind: 'worker-end'; result: 'done' | 'lost'; dispatch?: string; worktree?: string; clear?: boolean })
+  | (Common & { kind: 'worker-set'; worktree: string; pr?: string })
+  | (Common & { kind: 'worker-link'; worktree: string; pr: string; repo?: string })
+  | (Common & {
+      kind: 'feature-advance'
+      status: 'doing' | 'done' | string
+      done: string
+      pr?: string
+      report?: string
+      add?: string
+      final?: boolean
+      feature?: string
+      featureRepo?: string
+      prRows?: unknown
+      design?: string
+      prRow?: string
+      repo?: string
+      guard: Pick<Guard, 'rev' | 'prRev'>
+    })
+  | (Common & { kind: 'pr-rows-apply'; prRows: unknown; design: string; pr?: string; links?: unknown; guard?: Pick<Guard, 'design'> })
+  | (Common & { kind: 'pr-row'; number?: Num; rowId?: string; progress?: string; wait?: string; assign?: string; drop?: boolean; detach?: string; move?: string; repo?: string })
+  | (Common & { kind: 'pr-row-sync'; facts: unknown })
+  | (Common & { kind: 'pr-row-merge'; pr: string; repo?: string; guard?: Pick<Guard, 'prRev'> })
 
 // 결과 JSON 과 같은 자료다. CLI 는 이 값을 JSON 한 줄로 낸다
 export type OpValue = Record<string, unknown>
-export type OpResult =
-  | { ok: true; changed: boolean; value?: OpValue; warnings: Warning[] }
-  | { ok: false; refusal: Refusal; warnings: Warning[] }
+export type OpResult = { ok: true; changed: boolean; value?: OpValue; warnings: Warning[] } | { ok: false; refusal: Refusal; warnings: Warning[] }
 
 class Unchanged {
   readonly value: OpValue
-  constructor(value: OpValue) { this.value = value }
+  constructor(value: OpValue) {
+    this.value = value
+  }
 }
 
 // 명령 갈래 본문이 읽는 안쪽 꼴. 옛 CLI 인자 꼴(cmd, 두째 자리 status, 셋째 자리 text)을 그대로 두어
@@ -125,33 +195,109 @@ type A = {
   next?: string[]
 }
 
-const str = (value: Num | undefined): string | undefined => value === undefined ? undefined : String(value)
+const str = (value: Num | undefined): string | undefined => (value === undefined ? undefined : String(value))
 
 function argsOf(op: BoardOp): A {
   const base: A = { cmd: op.kind, id: op.id, undo: false, exact: false, all: false, fields: {} }
   switch (op.kind) {
-    case 'set': return { ...base, status: op.status, fields: { ...op.fields }, priority: op.priority, detail: op.detail, next: op.next, exact: op.exact ?? false, createOnly: op.createOnly, fill: op.fill, ifTaskRef: op.ifTaskRef, ifRev: op.guard?.rev }
-    case 'detail-edit': case 'step-edit': return { ...base, status: str(op.number), text: op.text, event: op.kind === 'step-edit' ? op.event : undefined }
-    case 'detail-add': return { ...base, status: op.text }
-    case 'step-add': return { ...base, status: op.text, event: op.event }
-    case 'step': return { ...base, status: str(op.number), undo: op.undo ?? false, exact: op.exact ?? false }
-    case 'mark': return { ...base, status: str(op.number), undo: op.undo ?? false }
-    case 'del': return { ...base, exact: op.exact ?? false, ifHandoff: op.ifHandoff }
-    case 'del-done': return { ...base, all: op.all ?? false }
-    case 'clear-done': return { ...base, all: op.all ?? false, except: op.except }
-    case 'step-mark': return { ...base, status: str(op.number), text: op.mark, condition: op.condition }
-    case 'undo': return base
-    case 'step-check': return { ...base, status: str(op.number), clear: op.clear, run: op.run, expect: op.expect, fields: op.pr === undefined ? {} : { pr: op.pr } }
-    case 'worker-add': return { ...base, status: op.role, fields: { ...op.fields }, dispatch: op.dispatch, keepCurrent: op.keepCurrent, keepDispatch: op.keepDispatch, featureSteps: op.featureSteps, todoSteps: op.todoSteps, featureStages: op.featureStages, featureReport: op.featureReport, prRow: op.prRow, rowPr: op.rowPr, repo: op.repo }
-    case 'worker-end': return { ...base, status: op.result, dispatch: op.dispatch, fields: op.worktree === undefined ? {} : { worktree: op.worktree }, clear: op.clear }
-    case 'worker-set': return { ...base, fields: { worktree: op.worktree, ...(op.pr === undefined ? {} : { pr: op.pr }) } }
-    case 'worker-link': return { ...base, fields: { worktree: op.worktree, pr: op.pr }, repo: op.repo }
-    case 'feature-advance': return { ...base, status: op.status, advanceDone: op.done, advanceAdd: op.add, advanceFinal: op.final, report: op.report, ifRev: op.guard.rev, ifPrRev: op.guard.prRev, prRows: op.prRows, design: op.design, prRow: op.prRow, repo: op.repo,
-      fields: { ...(op.pr === undefined ? {} : { pr: op.pr }), ...(op.feature === undefined ? {} : { feature: op.feature }), ...(op.featureRepo === undefined ? {} : { 'feature-repo': op.featureRepo }) } }
-    case 'pr-rows-apply': return { ...base, prRows: op.prRows, design: op.design, links: op.links, ifDesign: op.guard?.design, fields: op.pr === undefined ? {} : { pr: op.pr } }
-    case 'pr-row': return { ...base, status: str(op.number), rowId: op.rowId, wait: op.wait, assign: op.assign, drop: op.drop ?? false, detach: op.detach, move: op.move, repo: op.repo, fields: op.progress === undefined ? {} : { progress: op.progress } }
-    case 'pr-row-sync': return { ...base, facts: op.facts }
-    case 'pr-row-merge': return { ...base, fields: { pr: op.pr }, repo: op.repo, ifPrRev: op.guard?.prRev }
+    case 'set':
+      return {
+        ...base,
+        status: op.status,
+        fields: { ...op.fields },
+        priority: op.priority,
+        detail: op.detail,
+        next: op.next,
+        exact: op.exact ?? false,
+        createOnly: op.createOnly,
+        fill: op.fill,
+        ifTaskRef: op.ifTaskRef,
+        ifRev: op.guard?.rev,
+      }
+    case 'detail-edit':
+    case 'step-edit':
+      return { ...base, status: str(op.number), text: op.text, event: op.kind === 'step-edit' ? op.event : undefined }
+    case 'detail-add':
+      return { ...base, status: op.text }
+    case 'step-add':
+      return { ...base, status: op.text, event: op.event }
+    case 'step':
+      return { ...base, status: str(op.number), undo: op.undo ?? false, exact: op.exact ?? false }
+    case 'mark':
+      return { ...base, status: str(op.number), undo: op.undo ?? false }
+    case 'del':
+      return { ...base, exact: op.exact ?? false, ifHandoff: op.ifHandoff }
+    case 'del-done':
+      return { ...base, all: op.all ?? false }
+    case 'clear-done':
+      return { ...base, all: op.all ?? false, except: op.except }
+    case 'step-mark':
+      return { ...base, status: str(op.number), text: op.mark, condition: op.condition }
+    case 'undo':
+      return base
+    case 'step-check':
+      return { ...base, status: str(op.number), clear: op.clear, run: op.run, expect: op.expect, fields: op.pr === undefined ? {} : { pr: op.pr } }
+    case 'worker-add':
+      return {
+        ...base,
+        status: op.role,
+        fields: { ...op.fields },
+        dispatch: op.dispatch,
+        keepCurrent: op.keepCurrent,
+        keepDispatch: op.keepDispatch,
+        featureSteps: op.featureSteps,
+        todoSteps: op.todoSteps,
+        featureStages: op.featureStages,
+        featureReport: op.featureReport,
+        prRow: op.prRow,
+        rowPr: op.rowPr,
+        repo: op.repo,
+      }
+    case 'worker-end':
+      return { ...base, status: op.result, dispatch: op.dispatch, fields: op.worktree === undefined ? {} : { worktree: op.worktree }, clear: op.clear }
+    case 'worker-set':
+      return { ...base, fields: { worktree: op.worktree, ...(op.pr === undefined ? {} : { pr: op.pr }) } }
+    case 'worker-link':
+      return { ...base, fields: { worktree: op.worktree, pr: op.pr }, repo: op.repo }
+    case 'feature-advance':
+      return {
+        ...base,
+        status: op.status,
+        advanceDone: op.done,
+        advanceAdd: op.add,
+        advanceFinal: op.final,
+        report: op.report,
+        ifRev: op.guard.rev,
+        ifPrRev: op.guard.prRev,
+        prRows: op.prRows,
+        design: op.design,
+        prRow: op.prRow,
+        repo: op.repo,
+        fields: {
+          ...(op.pr === undefined ? {} : { pr: op.pr }),
+          ...(op.feature === undefined ? {} : { feature: op.feature }),
+          ...(op.featureRepo === undefined ? {} : { 'feature-repo': op.featureRepo }),
+        },
+      }
+    case 'pr-rows-apply':
+      return { ...base, prRows: op.prRows, design: op.design, links: op.links, ifDesign: op.guard?.design, fields: op.pr === undefined ? {} : { pr: op.pr } }
+    case 'pr-row':
+      return {
+        ...base,
+        status: str(op.number),
+        rowId: op.rowId,
+        wait: op.wait,
+        assign: op.assign,
+        drop: op.drop ?? false,
+        detach: op.detach,
+        move: op.move,
+        repo: op.repo,
+        fields: op.progress === undefined ? {} : { progress: op.progress },
+      }
+    case 'pr-row-sync':
+      return { ...base, facts: op.facts }
+    case 'pr-row-merge':
+      return { ...base, fields: { pr: op.pr }, repo: op.repo, ifPrRev: op.guard?.prRev }
   }
 }
 
@@ -161,7 +307,9 @@ export function applyOp(op: BoardOp, board: Board, now: Date = new Date()): OpRe
   const problem = fieldFormatProblem(op)
   if (problem) return { ok: false, refusal: { kind: 'invalid', message: problem }, warnings: [] }
   const warnings: Warning[] = []
-  const warn: Warn = (kind, message) => { warnings.push({ kind, message }) }
+  const warn: Warn = (kind, message) => {
+    warnings.push({ kind, message })
+  }
   try {
     const result = apply(argsOf(op), board, warn, now)
     if (result instanceof Unchanged) return { ok: true, changed: false, value: result.value, warnings }
@@ -222,13 +370,15 @@ export type GetField = (typeof GET_FIELDS)[number]
 export function fieldOf(item: Item, field: GetField, step?: number): { ok: true; value: unknown; number?: number } | { ok: false; refusal: Refusal } {
   let found: ReturnType<typeof findStep> | null = null
   if (field === 'step') {
-    try { found = findStep(item, item.id, step!) } catch (error) {
+    try {
+      found = findStep(item, item.id, step!)
+    } catch (error) {
       if (!(error instanceof Refused)) throw error
       return { ok: false, refusal: { kind: error.kind, message: error.message } }
     }
   }
   const fieldValue = field === 'priority' && !isBoardPriority(item.priority) ? null : item[field]
-  const value = found ? found.lines[found.index].text : field === 'title' ? itemTitle(item) : field === 'progress' ? progressOf(item)?.join('/') ?? null : fieldText(fieldValue)
+  const value = found ? found.lines[found.index].text : field === 'title' ? itemTitle(item) : field === 'progress' ? (progressOf(item)?.join('/') ?? null) : fieldText(fieldValue)
   return found ? { ok: true, value, number: step } : { ok: true, value }
 }
 
@@ -258,7 +408,10 @@ export type Board = Record<string, unknown> & { items: Item[] }
 
 class Refused extends Error {
   readonly kind: RefusalKind
-  constructor(message: string, kind: RefusalKind = 'invalid') { super(message); this.kind = kind }
+  constructor(message: string, kind: RefusalKind = 'invalid') {
+    super(message)
+    this.kind = kind
+  }
 }
 
 const noItem = (id: string) => new Refused(`항목이 없다: ${id}`, 'no-item')
@@ -333,10 +486,20 @@ const briefRow = (row: PrRow) => ({ id: row.id, number: row.number, name: row.na
 
 function parseTable(raw: unknown): TableRow[] {
   let value: unknown = raw
-  if (typeof raw === 'string') try { value = JSON.parse(raw) } catch { throw new Refused('--pr-rows 는 JSON 목록이다') }
-  const ok = (row: unknown): row is TableRow => row !== null && typeof row === 'object' && Number.isInteger((row as TableRow).number) &&
-    typeof (row as TableRow).name === 'string' && (row as TableRow).name.trim() !== '' &&
-    Array.isArray((row as TableRow).requirements) && Array.isArray((row as TableRow).predecessors)
+  if (typeof raw === 'string')
+    try {
+      value = JSON.parse(raw)
+    } catch {
+      throw new Refused('--pr-rows 는 JSON 목록이다')
+    }
+  const ok = (row: unknown): row is TableRow =>
+    row !== null &&
+    typeof row === 'object' &&
+    Number.isInteger((row as TableRow).number) &&
+    typeof (row as TableRow).name === 'string' &&
+    (row as TableRow).name.trim() !== '' &&
+    Array.isArray((row as TableRow).requirements) &&
+    Array.isArray((row as TableRow).predecessors)
   if (!Array.isArray(value) || value.length === 0 || !value.every(ok)) throw new Refused('--pr-rows 는 { number, name, requirements, predecessors } 의 비지 않은 목록이다')
   if (new Set(value.map((row) => row.name.trim())).size !== value.length) throw new Refused('--pr-rows 의 이름이 중복됐다')
   return value
@@ -347,7 +510,12 @@ type RowLink = { number: number; pr: number; merged: boolean }
 // 쓰기 전에 검사한다. 경로 같은 다른 칸은 줄에 남기지 않는다
 function parseLinks(raw: unknown): RowLink[] {
   let value: unknown = raw
-  if (typeof raw === 'string') try { value = JSON.parse(raw) } catch { throw new Refused('--links 는 JSON 목록이다') }
+  if (typeof raw === 'string')
+    try {
+      value = JSON.parse(raw)
+    } catch {
+      throw new Refused('--links 는 JSON 목록이다')
+    }
   const ok = (link: unknown): link is RowLink => {
     if (link === null || typeof link !== 'object') return false
     const row = link as RowLink
@@ -393,8 +561,8 @@ function applyDesign(item: Item, raw: unknown, commit: string, mergedPr?: Merged
 function fixRowPr(item: Item, id: string, row: PrRow, a: A) {
   const repo = a.repo ?? ''
   const number = Number(a.detach ?? a.move)
-  const owners = (rowIds: string[]) => workerRowsOf(item).filter((worker) => typeof worker['pr-row'] === 'string' && rowIds.includes(worker['pr-row'] as string) &&
-    Number(String(worker.pr ?? '').replace(/\D/g, '')) === number)
+  const owners = (rowIds: string[]) =>
+    workerRowsOf(item).filter((worker) => typeof worker['pr-row'] === 'string' && rowIds.includes(worker['pr-row'] as string) && Number(String(worker.pr ?? '').replace(/\D/g, '')) === number)
   if (a.detach !== undefined) {
     const workers = owners([row.id])
     if (!detachRowPr(row, repo, number)) throw new Refused(`PR #${number} 는 이 줄에 걸려 있지 않다: ${id} ${rowLabel(row) || row.name}`)
@@ -404,7 +572,9 @@ function fixRowPr(item: Item, id: string, row: PrRow, a: A) {
     return { 'pr-row': { ...briefRow(row), text: rowText(row), detached: number, status: item.status } }
   }
   const merged = mergedPrs(item).has(String(number))
-  const fromIds = rowsOfPr(item, repo, number).filter((one) => one !== row).map((one) => one.id)
+  const fromIds = rowsOfPr(item, repo, number)
+    .filter((one) => one !== row)
+    .map((one) => one.id)
   const workers = owners(fromIds)
   const { from, changed } = moveRowPr(item, row, repo, number, merged)
   if (!changed) throw new Refused(`PR #${number} 는 이미 이 줄에만 걸려 있다: ${id} ${rowLabel(row) || row.name}`)
@@ -416,8 +586,10 @@ function fixRowPr(item: Item, id: string, row: PrRow, a: A) {
 
 function settleStatus(item: Item): void {
   if (!hasPrRows(item) || item.status === 'decide') return
-  if (rowsItemDone(item, openStepCount(item))) { item.status = 'done'; delete item.worktree }
-  else item.status = 'doing'
+  if (rowsItemDone(item, openStepCount(item))) {
+    item.status = 'done'
+    delete item.worktree
+  } else item.status = 'doing'
 }
 
 // 일반 줄에 PR 줄의 진행을 적었으면 PR 줄의 진행 문구로 적는 명령을 알린다(REQ9). 줄은 그대로 저장한다
@@ -425,7 +597,10 @@ function warnHandLine(item: Item, id: string, text: string, warn: Warn): boolean
   const row = handLineRow(item, text.replace(LEAD_MARK, ''))
   if (!row) return false
   const target = row.number === null ? `--row-id ${row.id}` : String(row.number)
-  warn('hand-line', `${id} 의 일반 줄에 PR 줄(${[rowLabel(row), row.name].filter(Boolean).join(' ')})의 진행을 적었다. 진행은 PR 줄의 진행 문구에 적는다: orch board pr-row ${id} ${target} --progress "<문구>"`)
+  warn(
+    'hand-line',
+    `${id} 의 일반 줄에 PR 줄(${[rowLabel(row), row.name].filter(Boolean).join(' ')})의 진행을 적었다. 진행은 PR 줄의 진행 문구에 적는다: orch board pr-row ${id} ${target} --progress "<문구>"`,
+  )
   return true
 }
 
@@ -461,9 +636,7 @@ export function progressText(item: Item): string {
 // text 가 비었거나 공백뿐인 줄은 뺀다. 창(register.js 의 decideCount)도 그 줄을 세지 않아 결정 필요 수와 mark 번호가 같은 줄을 가리킨다
 // 줄 객체는 item 에 든 것 그대로라 done 을 바꾸면 항목이 바뀐다. main 이 normalizeItem 으로 목록을 Line[] 로 바꿔 둔다
 export function allLines(item: Item): Line[] {
-  return ['details', 'next']
-    .flatMap((key) => (Array.isArray(item[key]) ? (item[key] as Line[]) : []))
-    .filter((line) => line.text.trim())
+  return ['details', 'next'].flatMap((key) => (Array.isArray(item[key]) ? (item[key] as Line[]) : [])).filter((line) => line.text.trim())
 }
 
 // list 와 steps 의 stderr 가 내는 줄 꼴. 「    3 ✓ 본문」 이나 「    3   본문」 이다
@@ -481,7 +654,6 @@ function closeDecided(item: Item): void {
   const lines = allLines(item)
   if (item.status === 'decide' && lines.length > 0 && lines.every((line) => line.done)) item.status = 'done'
 }
-
 
 // datetime.now().astimezone().isoformat(timespec='seconds') 의 꼴(2026-10-24T15:00:00+09:00)
 export function localIso(now: Date): string {
@@ -511,13 +683,15 @@ export function find(board: Board, id: string): Item | undefined {
 function linesOf(item: Item) {
   const [source] = stepSource(item)
   const checks = checksOf(item)
-  return ['details', 'next'].flatMap((key) => ((item[key] ?? []) as Line[])
-    .filter((line) => line.text.trim())
-    .map((line) => {
-      const number = key === source ? parseStep(line)?.[0] ?? null : null
-      const check = number === null ? undefined : checks.find((one) => one.step === number)
-      return { number, done: line.done, text: line.text, in: key, ...(check ? { check } : {}) }
-    }))
+  return ['details', 'next'].flatMap((key) =>
+    ((item[key] ?? []) as Line[])
+      .filter((line) => line.text.trim())
+      .map((line) => {
+        const number = key === source ? (parseStep(line)?.[0] ?? null) : null
+        const check = number === null ? undefined : checks.find((one) => one.step === number)
+        return { number, done: line.done, text: line.text, in: key, ...(check ? { check } : {}) }
+      }),
+  )
 }
 
 // === 배포 뒤 확인(머리 주석의 「배포 뒤 확인」) ===
@@ -526,8 +700,10 @@ export type StepCheck = { step: number; run: string; expect: string; pr: string;
 
 export function checksOf(item: Item): StepCheck[] {
   if (!Array.isArray(item.checks)) return []
-  return item.checks.filter((one): one is StepCheck => one !== null && typeof one === 'object' &&
-    Number.isInteger((one as StepCheck).step) && typeof (one as StepCheck).run === 'string' && typeof (one as StepCheck).expect === 'string')
+  return item.checks.filter(
+    (one): one is StepCheck =>
+      one !== null && typeof one === 'object' && Number.isInteger((one as StepCheck).step) && typeof (one as StepCheck).run === 'string' && typeof (one as StepCheck).expect === 'string',
+  )
 }
 
 function setChecks(item: Item, checks: StepCheck[]): void {
@@ -541,7 +717,32 @@ export function checkMark(check: StepCheck): string {
 }
 export function itemObject(item: Item) {
   const result: Record<string, unknown> = {}
-  for (const key of ['id', 'title', 'status', 'owner', 'pr', 'merged-pr', 'branch', 'worktree', 'task', 'task-ref', 'stages', 'feature', 'feature-repo', 'request-from', 'request-to', 'issue', 'claim', 'handoff', 'feature-final-pr', 'feature-final-report', 'createdAt', 'stepAt', 'workers', 'checks']) {
+  for (const key of [
+    'id',
+    'title',
+    'status',
+    'owner',
+    'pr',
+    'merged-pr',
+    'branch',
+    'worktree',
+    'task',
+    'task-ref',
+    'stages',
+    'feature',
+    'feature-repo',
+    'request-from',
+    'request-to',
+    'issue',
+    'claim',
+    'handoff',
+    'feature-final-pr',
+    'feature-final-report',
+    'createdAt',
+    'stepAt',
+    'workers',
+    'checks',
+  ]) {
     if (key in item) result[key] = item[key]
   }
   if (isBoardPriority(item.priority)) result.priority = item.priority
@@ -553,17 +754,25 @@ function rowFields(item: Item) {
 }
 export function itemView(item: Item, was: unknown, number?: number) {
   return {
-    id: item.id, status: typeof item.status === 'string' ? item.status : null,
-    was: typeof was === 'string' ? was : null, progress: progressOf(item), rev: linesRev(item),
+    id: item.id,
+    status: typeof item.status === 'string' ? item.status : null,
+    was: typeof was === 'string' ? was : null,
+    progress: progressOf(item),
+    rev: linesRev(item),
     ...(isBoardPriority(item.priority) ? { priority: item.priority } : {}),
-    ...(number === undefined ? {} : { number }), lines: linesOf(item), ...rowFields(item),
+    ...(number === undefined ? {} : { number }),
+    lines: linesOf(item),
+    ...rowFields(item),
   }
 }
 
 function findStep(item: Item, id: string, number: number): { source: string; lines: Line[]; index: number } {
   const [source, lines] = stepSource(item)
-  const numbers = lines.flatMap((line) => { const step = parseStep(line); return step ? [step[0]] : [] })
-  const indices = lines.flatMap((line, index) => parseStep(line)?.[0] === number ? [index] : [])
+  const numbers = lines.flatMap((line) => {
+    const step = parseStep(line)
+    return step ? [step[0]] : []
+  })
+  const indices = lines.flatMap((line, index) => (parseStep(line)?.[0] === number ? [index] : []))
   if (!indices.length || source === null) throw new Refused(`${number} 번 단계가 없다. 있는 번호: ${numbers.join(' ') || '없음'}`)
   if (indices.length > 1) throw new Refused(`${number} 번 단계 줄이 둘 이상이다: ${id}`)
   return { source, lines, index: indices[0] }
@@ -619,7 +828,10 @@ function warnMissingEvent(item: Item, id: string, number: number, text: string, 
   const body = text.replace(/\((?:스펙|계획|앞 사건)\s*:[^()]*\)/g, '')
   const pr = /#([1-9]\d*)(?!\d)/.exec(body)
   if (!pr || !MERGE_WORDS.test(body)) return
-  warn('missing-event', `${id} 의 ${number} 번 단계 글에 #${pr[1]} 와 머지·배포·릴리스 낱말이 있지만 --event 가 없어 PR 이 머지돼도 자동으로 끝나지 않는다. 자동으로 끝내려면 --event "${pr[1]} merge" 처럼 사건을 준다(사건은 pr, merge, deploy, release)`)
+  warn(
+    'missing-event',
+    `${id} 의 ${number} 번 단계 글에 #${pr[1]} 와 머지·배포·릴리스 낱말이 있지만 --event 가 없어 PR 이 머지돼도 자동으로 끝나지 않는다. 자동으로 끝내려면 --event "${pr[1]} merge" 처럼 사건을 준다(사건은 pr, merge, deploy, release)`,
+  )
 }
 
 type ClearResult = { id: unknown; removed: number; progress: [number, number] | null; renumbered: { from: number; to: number; was: string; now: string }[] }
@@ -650,7 +862,10 @@ function clearDone(item: Item): ClearResult | string {
   if (progress === null || progress[0] === 0) return NOTHING_DONE
   if (progress[0] >= progress[1]) return '모든 단계가 끝난 항목이라 끝난 항목 표시를 그대로 둔다. 항목을 지우려면 del 을 쓴다'
   const [source, lines] = stepSource(item)
-  const steps = lines.flatMap((line) => { const step = parseStep(line); return step ? [step] : [] })
+  const steps = lines.flatMap((line) => {
+    const step = parseStep(line)
+    return step ? [step] : []
+  })
   if (new Set(steps.map((step) => step[0])).size !== steps.length) return '같은 번호 단계가 둘 이상이라 새 번호를 정하지 못한다'
   const numbers = new Map<number, number>()
   const renumbered: ClearResult['renumbered'] = []
@@ -659,7 +874,10 @@ function clearDone(item: Item): ClearResult | string {
     const kept: Line[] = []
     for (const line of lines) {
       const step = parseStep(line)
-      if (step && line.done) { removed++; continue }
+      if (step && line.done) {
+        removed++
+        continue
+      }
       if (step) {
         const to = numbers.size + 1
         numbers.set(step[0], to)
@@ -669,13 +887,20 @@ function clearDone(item: Item): ClearResult | string {
       } else kept.push(line)
     }
     item[source] = kept
-    if ('checks' in item) setChecks(item, checksOf(item).flatMap((one) => { const to = numbers.get(one.step); return to === undefined ? [] : [{ ...one, step: to }] }))
+    if ('checks' in item)
+      setChecks(
+        item,
+        checksOf(item).flatMap((one) => {
+          const to = numbers.get(one.step)
+          return to === undefined ? [] : [{ ...one, step: to }]
+        }),
+      )
     if ('stages' in item) {
       const stages = remapStages(item.stages, numbers)
       if (stages === null) delete item.stages
       else item.stages = stages
     }
-    for (const row of Array.isArray(item.workers) ? item.workers as Record<string, unknown>[] : []) {
+    for (const row of Array.isArray(item.workers) ? (item.workers as Record<string, unknown>[]) : []) {
       if (row === null || typeof row !== 'object') continue
       if (typeof row['feature-steps'] === 'string') {
         const kept = row['feature-steps'].split(',').flatMap((number) => numbers.get(Number(number)) ?? [])
@@ -766,11 +991,11 @@ function flat(value: unknown): Snap {
 
 function autoRecord(item: Item): AutoRecord | null {
   const value = item['auto-undo']
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as AutoRecord : null
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as AutoRecord) : null
 }
 
 export function undonePrs(item: Item): string[] {
-  return Array.isArray(item['auto-undone']) ? item['auto-undone'].map(String) : String(item['auto-undone'] ?? '').match(/\d+/g) ?? []
+  return Array.isArray(item['auto-undone']) ? item['auto-undone'].map(String) : (String(item['auto-undone'] ?? '').match(/\d+/g) ?? [])
 }
 
 // 명령 직전 값(pre)과 지금 값을 비교해 기록을 만들거나 늘린다
@@ -785,14 +1010,24 @@ export function recordAuto(item: Item, pre: Snap, flag: AutoFlag, now: Date): vo
     if (!matches || !changed.length || now.getTime() - Date.parse(old.at) > AUTO_EXTEND_MS) return
     if (!Object.keys(after).every((key) => sameValue(pre[key], after[key]))) return
   } else if (!changed.length) return
-  if (!matches) { before = {}; after = {} }
+  if (!matches) {
+    before = {}
+    after = {}
+  }
   for (const key of changed) {
     if (!(key in before)) before[key] = pre[key] ?? null
     after[key] = post[key] ?? null
   }
-  for (const key of Object.keys(after)) if (sameValue(before[key], after[key])) { delete before[key]; delete after[key] }
+  for (const key of Object.keys(after))
+    if (sameValue(before[key], after[key])) {
+      delete before[key]
+      delete after[key]
+    }
   // 바꾼 값이 모두 원래대로 돌아왔으면 되돌릴 것이 없어 기록을 지운다
-  if (!Object.keys(after).length) { if (matches) delete item['auto-undo']; return }
+  if (!Object.keys(after).length) {
+    if (matches) delete item['auto-undo']
+    return
+  }
   item['auto-undo'] = { kind: flag.kind, pr: flag.pr, at: matches ? old.at : localIso(now), before: nested(before), after: nested(after) }
 }
 
@@ -828,7 +1063,7 @@ function restoreAuto(item: Item, before: Snap): void {
     if (at >= 0) lists[source!].splice(at, 1)
     if (value === null) continue
     // 원래 칸으로 돌린다. 같은 칸에 있었으면 그 자리에, 아니면 끝에 넣는다
-    const home = value.in === 'next' || value.in === 'details' ? value.in : source ?? 'details'
+    const home = value.in === 'next' || value.in === 'details' ? value.in : (source ?? 'details')
     const line = { text: value.text, done: value.done }
     if (at >= 0 && home === source) lists[home].splice(at, 0, line)
     else lists[home].push(line)
@@ -857,10 +1092,19 @@ function restoreRows(item: Item, before: Snap): void {
   for (const key of keys) {
     const id = key.slice('pr-row:'.length)
     const value = before[key] as ReturnType<typeof rowCore> | null
-    if (value === null) { current.delete(id); continue }
-    const row: PrRow = { ...(current.get(id) ?? { status: '' }), id, number: value.number as number | null, name: String(value.name),
-      requirements: value.requirements as string[], after: value.after as string[],
-      prs: (value.prs as { repo: string; number: number; merged: boolean }[]).map((pr) => ({ repo: pr.repo, number: pr.number, ...(pr.merged ? { merged: true } : {}) })) }
+    if (value === null) {
+      current.delete(id)
+      continue
+    }
+    const row: PrRow = {
+      ...(current.get(id) ?? { status: '' }),
+      id,
+      number: value.number as number | null,
+      name: String(value.name),
+      requirements: value.requirements as string[],
+      after: value.after as string[],
+      prs: (value.prs as { repo: string; number: number; merged: boolean }[]).map((pr) => ({ repo: pr.repo, number: pr.number, ...(pr.merged ? { merged: true } : {}) })),
+    }
     if (value.was === null) delete row.was
     else row.was = value.was as number
     if (value.progress === null) delete row.progress
@@ -869,7 +1113,7 @@ function restoreRows(item: Item, before: Snap): void {
     else row['wait-note'] = String(value['wait-note'])
     current.set(id, row)
   }
-  const order = 'pr-rows-order' in before ? (before['pr-rows-order'] as string[] | null) ?? [] : [...current.keys()]
+  const order = 'pr-rows-order' in before ? ((before['pr-rows-order'] as string[] | null) ?? []) : [...current.keys()]
   const rows = [...order.flatMap((id) => current.get(id) ?? []), ...[...current.values()].filter((row) => !order.includes(row.id))]
   if (rows.length) item['pr-rows'] = rows
   else delete item['pr-rows']
@@ -907,7 +1151,11 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       // 묶음은 끝난 단계가 있는데 건너뛴 항목만 알린다. 지울 것이 없는 항목까지 알리면 출력이 보드 전체가 된다
       else if (!a.all || result !== NOTHING_DONE) skipped.push({ id: item.id, reason: result })
     }
-    if (a.all) for (const id of a.except ?? []) { const item = find(board, id); if (item && item.status !== 'done' && clearable(item)) skipped.push({ id, reason: '열린 단계 승인이 있다' }) }
+    if (a.all)
+      for (const id of a.except ?? []) {
+        const item = find(board, id)
+        if (item && item.status !== 'done' && clearable(item)) skipped.push({ id, reason: '열린 단계 승인이 있다' })
+      }
     if (!cleared.length) return new Unchanged({ cleared, skipped })
     return { cleared, skipped }
   }
@@ -932,8 +1180,15 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     }
     if (record.kind === 'check') {
       // 다시 연 단계의 확인을 지운다. 코디네이터가 다시 붙일 때까지 루프가 돌리지 않는다
-      const reopened = new Set(Object.keys(record.after?.lines ?? {}).filter((key) => /^\d+$/.test(key)).map(Number))
-      setChecks(item, checksOf(item).filter((one) => !reopened.has(one.step)))
+      const reopened = new Set(
+        Object.keys(record.after?.lines ?? {})
+          .filter((key) => /^\d+$/.test(key))
+          .map(Number),
+      )
+      setChecks(
+        item,
+        checksOf(item).filter((one) => !reopened.has(one.step)),
+      )
     }
     delete item['auto-undo']
     return { undone: { id, kind: record.kind, pr } }
@@ -949,7 +1204,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       return { check: { id, step: number, cleared: true } }
     }
     // CLI 는 인자 해석이 먼저 막는다. 동작 값을 바로 넘기는 호출부도 예외 대신 거절을 받게 같은 조건을 본다
-    if (!a.run?.trim() || !a.expect || !/^#?[1-9]\d*$/.test(a.fields.pr ?? '')) throw new Refused('step-check 에는 id, 단계 번호와 --run, --expect, --pr(PR 번호 하나)가 필요하다. 떼려면 --clear 만 준다')
+    if (!a.run?.trim() || !a.expect || !/^#?[1-9]\d*$/.test(a.fields.pr ?? ''))
+      throw new Refused('step-check 에는 id, 단계 번호와 --run, --expect, --pr(PR 번호 하나)가 필요하다. 떼려면 --clear 만 준다')
     const { lines, index } = findStep(item, id, number)
     if (lines[index].done) throw new Refused(`${number} 번 단계는 이미 끝났다. 끝난 단계에는 확인을 붙이지 않는다: ${id}`)
     // 사건 단계는 보드 맞추기가 사건(머지, 배포, 릴리스)으로 끝내므로 확인이 돌기 전에 닫힌다. 일반 단계에만 붙인다
@@ -1013,7 +1269,10 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const applied = a.prRows !== undefined ? applyDesign(item, a.prRows, a.design!, mergedPr) : null
     if (hasPrRows(item)) {
       settleStatus(item)
-      if (item.status !== 'done') { delete item['feature-final-pr']; delete item['feature-final-report'] }
+      if (item.status !== 'done') {
+        delete item['feature-final-pr']
+        delete item['feature-final-report']
+      }
     }
     return applied ?? true
   }
@@ -1052,7 +1311,12 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const item = find(board, id)
     if (!item) throw noItem(id)
     let facts: unknown = a.facts
-    if (typeof a.facts === 'string') try { facts = JSON.parse(a.facts) } catch { throw new Refused('--facts 는 JSON 객체다') }
+    if (typeof a.facts === 'string')
+      try {
+        facts = JSON.parse(a.facts)
+      } catch {
+        throw new Refused('--facts 는 JSON 객체다')
+      }
     if (facts === null || typeof facts !== 'object' || Array.isArray(facts)) throw new Refused('--facts 는 JSON 객체다')
     const before = JSON.stringify(item['pr-rows'] ?? null)
     for (const row of prRowsOf(item)) {
@@ -1155,7 +1419,22 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     }
     if (!item) throw noItem(id)
     const stamp = localIso(now)
-    type Worker = { role: string; dispatch: string | null; worktree: string; branch: string | null; pr: unknown; stages?: string; 'pr-row'?: string; 'pr-row-lost'?: boolean; 'feature-steps'?: string; 'todo-steps'?: string; 'feature-report'?: 'pending' | 'done'; status: string; at: string; endedAt: string | null }
+    type Worker = {
+      role: string
+      dispatch: string | null
+      worktree: string
+      branch: string | null
+      pr: unknown
+      stages?: string
+      'pr-row'?: string
+      'pr-row-lost'?: boolean
+      'feature-steps'?: string
+      'todo-steps'?: string
+      'feature-report'?: 'pending' | 'done'
+      status: string
+      at: string
+      endedAt: string | null
+    }
     const rows = (Array.isArray(item.workers) ? item.workers : []) as Worker[]
     const work = (row: Worker) => ['impl', 'follow'].includes(row.role)
     let assigned: PrRow | undefined
@@ -1165,7 +1444,16 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     if (a.cmd === 'worker-add') {
       if (!('workers' in item) && a.keepCurrent && typeof item.worktree === 'string' && item.worktree.trim()) {
         const working = Boolean(item.worktree && a.keepDispatch)
-        rows.push({ role: a.keepCurrent, dispatch: a.keepDispatch ?? null, worktree: String(item.worktree ?? ''), branch: typeof item.branch === 'string' ? item.branch : null, pr: item.pr ?? null, status: working ? 'working' : 'done', at: stamp, endedAt: working ? null : stamp })
+        rows.push({
+          role: a.keepCurrent,
+          dispatch: a.keepDispatch ?? null,
+          worktree: String(item.worktree ?? ''),
+          branch: typeof item.branch === 'string' ? item.branch : null,
+          pr: item.pr ?? null,
+          status: working ? 'working' : 'done',
+          at: stamp,
+          endedAt: working ? null : stamp,
+        })
       }
       let row = rows.find((row) => row.worktree === a.fields.worktree)
       if (!row) {
@@ -1198,8 +1486,14 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
           // --row-pr 이 없으면 worker 의 PR(--pr 의 번호 하나)이 이미 걸린 줄을 찾는다. 배정과 실제 PR 연결이 다른 줄을 가리키지 않게 한다
           const ownPr = /^#?[1-9]\d*$/.test(String(a.fields.pr ?? '').trim()) ? Number(String(a.fields.pr).replace('#', '')) : undefined
           // 지시서 pr_row, PR, 이미 맡은 줄, 브랜치 이름의 -prN, 설계 PR 나눔 번호 순이다. 근거가 없으면 가장 앞 줄로 추측하지 않는다
-          const picked = pickRow(item, { number: a.prRow === undefined ? undefined : Number(a.prRow), pr: a.rowPr === undefined ? ownPr : Number(a.rowPr), repo: a.repo,
-            keep: changedBranch ? undefined : row['pr-row'], branch: a.fields.branch ?? row.branch, part: stagePart(a.featureStages) })
+          const picked = pickRow(item, {
+            number: a.prRow === undefined ? undefined : Number(a.prRow),
+            pr: a.rowPr === undefined ? ownPr : Number(a.rowPr),
+            repo: a.repo,
+            keep: changedBranch ? undefined : row['pr-row'],
+            branch: a.fields.branch ?? row.branch,
+            part: stagePart(a.featureStages),
+          })
           if (typeof picked === 'string') throw new Refused(`${picked}: ${id}`)
           if (picked === null) {
             // worker 줄은 남기고 줄에는 붙이지 않는다. 코디네이터가 pr-row --assign 으로 붙인다.
@@ -1249,30 +1543,32 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
             const stage = featureStageOfLine(line.text)
             return stage && wanted[index] ? sameFeatureStage(stage, wanted[index]!) : head(line) === a.featureStages![index]
           }
-          row['feature-steps'] = a.featureStages.map((stage, index) => {
-            refuseLine(stage)
-            const existing = steps.find((line) => {
-              const number = parseStep(line)?.[0]
-              return number !== undefined && !assigned.has(number) && sameOpen(line, index)
+          row['feature-steps'] = a.featureStages
+            .map((stage, index) => {
+              refuseLine(stage)
+              const existing = steps.find((line) => {
+                const number = parseStep(line)?.[0]
+                return number !== undefined && !assigned.has(number) && sameOpen(line, index)
+              })
+              if (existing) {
+                const number = parseStep(existing)![0]
+                assigned.add(number)
+                return number
+              }
+              const asked = index === 0 ? steps.find((line) => !line.done && adoptsAskStage(stage, featureStageLineHead(line.text))) : undefined
+              if (asked) {
+                const head = featureStageLineHead(asked.text)
+                const suffix = asked.text.slice(head.length)
+                asked.text = head.replace(/^(\s*\d+[.)]?\s+).*$/, (_, number) => number + stage) + suffix
+                const number = parseStep(asked)![0]
+                assigned.add(number)
+                return number
+              }
+              steps.push({ text: `${++max}. ${stage}`, done: false })
+              assigned.add(max)
+              return max
             })
-            if (existing) {
-              const number = parseStep(existing)![0]
-              assigned.add(number)
-              return number
-            }
-            const asked = index === 0 ? steps.find((line) => !line.done && adoptsAskStage(stage, featureStageLineHead(line.text))) : undefined
-            if (asked) {
-              const head = featureStageLineHead(asked.text)
-              const suffix = asked.text.slice(head.length)
-              asked.text = head.replace(/^(\s*\d+[.)]?\s+).*$/, (_, number) => number + stage) + suffix
-              const number = parseStep(asked)![0]
-              assigned.add(number)
-              return number
-            }
-            steps.push({ text: `${++max}. ${stage}`, done: false })
-            assigned.add(max)
-            return max
-          }).join(',')
+            .join(',')
           // 맡은 단계와 같은 단계를 기다리던 열린 [ask] 줄은 이 worker 가 이어받았으므로 지운다. 남기면 같은 단계 줄이 둘이 된다
           steps = steps.filter((line) => {
             const number = parseStep(line)?.[0]
@@ -1319,16 +1615,21 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     } else {
       const ended = rows.filter((row) => row.status === 'working' && (a.dispatch !== undefined ? row.dispatch === a.dispatch : row.worktree === a.fields.worktree))
       if (!ended.length) return false
-      for (const row of ended) { row.status = a.status!; row.endedAt = stamp }
+      for (const row of ended) {
+        row.status = a.status!
+        row.endedAt = stamp
+      }
       if (ended.some((row) => work(row) && row.worktree === item.worktree)) {
-        const remaining = rows.filter((row) => work(row) && row.status === 'working').sort((a, b) => a.at.localeCompare(b.at)).at(-1)
+        const remaining = rows
+          .filter((row) => work(row) && row.status === 'working')
+          .sort((a, b) => a.at.localeCompare(b.at))
+          .at(-1)
         if (remaining) {
           const sameRepresentative = item.worktree === remaining.worktree
           item.worktree = remaining.worktree
           if (remaining.branch !== null) item.branch = remaining.branch
           else if (!sameRepresentative) delete item.branch
-        }
-        else if (a.clear) delete item.worktree
+        } else if (a.clear) delete item.worktree
       }
     }
     // 워커 배정이 바뀌면 작업 중과 계획 전이 갈린다
@@ -1370,7 +1671,10 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     let number: number
     let text: string
     const [stepKey, stepLines] = stepSource(item)
-    const numbers = stepLines.flatMap((line) => { const step = parseStep(line); return step ? [step[0]] : [] })
+    const numbers = stepLines.flatMap((line) => {
+      const step = parseStep(line)
+      return step ? [step[0]] : []
+    })
     const max = Math.max(0, ...numbers)
     if (a.cmd === 'step-edit') {
       if (!/^\d+$/.test(a.status ?? '')) throw new Refused('step-edit 에는 단계 번호가 필요하다: board.ts step-edit <id> <번호> <글>')
@@ -1412,7 +1716,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       text = explicit === undefined ? `${number}. ${fresh.text}` : fresh.text
       if (event) text = withEventTag(text, event[1], event[2])
       item[key] = [...((item[key] ?? []) as Line[]), { text, done: false }]
-      if (!dropStaleProgress(item, id, warn) && PROGRESS.test(String(item.progress || ''))) warn('progress-ahead', `${id} 의 progress 값이 단계 수보다 앞서 새 줄이 진행률에 안 보인다. progress 값을 지우면 단계 수로 센다`)
+      if (!dropStaleProgress(item, id, warn) && PROGRESS.test(String(item.progress || '')))
+        warn('progress-ahead', `${id} 의 progress 값이 단계 수보다 앞서 새 줄이 진행률에 안 보인다. progress 값을 지우면 단계 수로 센다`)
     }
     // PR 줄의 진행을 적은 줄에는 사건 꼬리표가 아니라 PR 줄 명령만 알린다. 두 안내가 다른 명령을 권하지 않게 한다
     if (!warnHandLine(item, id, text, warn) && a.event === undefined) warnMissingEvent(item, id, number, text, warn)
@@ -1432,12 +1737,17 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       throw new Refused(`${number} 번 줄은 사건 단계라 표시를 바꾸지 않는다: ${id}. 사건 단계는 머지와 배포 같은 사건이 끝낸다`)
     }
     const mark = a.text === 'plain' ? null : (a.text as 'auto' | 'ask' | 'wait')
-    if (mark === 'wait') { const problem = waitConditionProblem(a.condition ?? null); if (problem) throw new Refused(problem, 'line-rule') }
+    if (mark === 'wait') {
+      const problem = waitConditionProblem(a.condition ?? null)
+      if (problem) throw new Refused(problem, 'line-rule')
+    }
     const text = withStepMark(old.text, mark, a.condition ?? null)
     if (text === null) {
-      throw new Refused(mark === 'wait'
-        ? `${number} 번 줄에 wait 표시를 붙이지 못했다. 조건은 비어 있지 않고 ] 와 줄바꿈이 없어야 한다: ${a.condition ?? ''}`
-        : `${number} 번 줄의 표시를 바꾸지 못했다. 번호 뒤에 알 수 없는 표시가 겹쳐 있으면 board.ts detail-edit 로 줄을 고친다: ${old.text}`)
+      throw new Refused(
+        mark === 'wait'
+          ? `${number} 번 줄에 wait 표시를 붙이지 못했다. 조건은 비어 있지 않고 ] 와 줄바꿈이 없어야 한다: ${a.condition ?? ''}`
+          : `${number} 번 줄의 표시를 바꾸지 못했다. 번호 뒤에 알 수 없는 표시가 겹쳐 있으면 board.ts detail-edit 로 줄을 고친다: ${old.text}`,
+      )
     }
     lines[index] = { text, done: old.done }
     item[source] = lines
@@ -1486,7 +1796,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const item = find(board, id)
     if (!item) throw noItem(id)
     // orch 의 --force 안내와 함께 쓰는 내부 동작이다.
-    if (a.cmd === 'del-done' && item.status !== 'done') throw new Refused(`done 이 아닌 항목은 지우지 않는다: ${id} (지금 ${typeof item.status === 'string' ? item.status : '없음'}). 상태와 상관없이 지우려면 orch board del ${id} --force 를 쓴다`)
+    if (a.cmd === 'del-done' && item.status !== 'done')
+      throw new Refused(`done 이 아닌 항목은 지우지 않는다: ${id} (지금 ${typeof item.status === 'string' ? item.status : '없음'}). 상태와 상관없이 지우려면 orch board del ${id} --force 를 쓴다`)
     board.items = board.items.filter((row) => row !== item)
     return { deleted: [item.id] }
   }
@@ -1495,7 +1806,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       // 인계 정리: 확인한 인계 번호가 그대로인 항목만 지운다. 그 사이 다시 만든 항목은 남긴다
       const item = find(board, id)
       if (!item) throw noItem(id)
-      if (item.handoff !== a.ifHandoff) throw new Refused(`${id} 의 인계 번호가 ${a.ifHandoff} 가 아니라 지우지 않았다(지금 ${typeof item.handoff === 'string' && item.handoff ? item.handoff : '없음'})`, 'condition')
+      if (item.handoff !== a.ifHandoff)
+        throw new Refused(`${id} 의 인계 번호가 ${a.ifHandoff} 가 아니라 지우지 않았다(지금 ${typeof item.handoff === 'string' && item.handoff ? item.handoff : '없음'})`, 'condition')
     }
     board.items = board.items.filter((item) => item.id !== id)
     return true

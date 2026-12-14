@@ -18,7 +18,7 @@ describe('runCommand', () => {
   })
 
   it('stdin 을 그대로 돌려준다', () => {
-    const r = runCommand(node("process.stdin.pipe(process.stdout)"), { input: 'hello' })
+    const r = runCommand(node('process.stdin.pipe(process.stdout)'), { input: 'hello' })
     assert.equal(r.stdout, 'hello')
   })
 
@@ -28,7 +28,7 @@ describe('runCommand', () => {
   })
 
   it('NODE_TEST_CONTEXT 를 자식에게 넘기지 않는다', () => {
-    const r = runCommand(node("process.stdout.write(String(process.env.NODE_TEST_CONTEXT))"), {
+    const r = runCommand(node('process.stdout.write(String(process.env.NODE_TEST_CONTEXT))'), {
       env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8' },
     })
     assert.equal(r.stdout, 'undefined')

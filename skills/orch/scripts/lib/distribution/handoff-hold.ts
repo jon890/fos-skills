@@ -18,9 +18,10 @@ export function handoffHold(repo: string, where: { item?: string | null; worktre
     const active = readRecords(repo).filter((record) => !finished(record))
     if (active.length === 0 || !existsSync(boardPath(repo))) return null
     const items = readBoard(boardPath(repo)) as Array<Record<string, unknown>>
-    const item = (where.item ? items.find((row) => row.id === where.item) : undefined)
-      ?? items.find((row) => boardWorkerRows(row).some((worker) => (where.worktree && worker.worktree === where.worktree) || (where.dispatch && worker.dispatch === where.dispatch)))
-      ?? (where.branch ? items.find((row) => row.branch === where.branch) : undefined)
+    const item =
+      (where.item ? items.find((row) => row.id === where.item) : undefined) ??
+      items.find((row) => boardWorkerRows(row).some((worker) => (where.worktree && worker.worktree === where.worktree) || (where.dispatch && worker.dispatch === where.dispatch))) ??
+      (where.branch ? items.find((row) => row.branch === where.branch) : undefined)
     if (!item) return null
     const issue = typeof item.issue === 'string' ? item.issue : ''
     const record = active.find((r) => r.item === item.id || (issue !== '' && r.issue === issue))

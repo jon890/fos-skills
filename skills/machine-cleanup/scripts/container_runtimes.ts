@@ -58,10 +58,16 @@ export const RUNTIMES: RuntimeDef[] = [
 // 런타임 종류와 프로필로 정해지는 값. 표의 값이 한곳에 모이도록 이 함수들이 소유한다
 export const socketsOf = (kind: RuntimeDef['kind'], profile: string): string[] =>
   kind === 'docker-desktop' ? ['~/.docker/run/docker.sock', '~/.docker/desktop/docker.sock'] : kind === 'orbstack' ? ['~/.orbstack/run/docker.sock'] : [`~/.colima/${profile}/docker.sock`]
-export const contextOf = (kind: RuntimeDef['kind'], profile: string): string => (kind === 'docker-desktop' ? 'desktop-linux' : kind === 'orbstack' ? 'orbstack' : profile === 'default' ? 'colima' : `colima-${profile}`)
+export const contextOf = (kind: RuntimeDef['kind'], profile: string): string =>
+  kind === 'docker-desktop' ? 'desktop-linux' : kind === 'orbstack' ? 'orbstack' : profile === 'default' ? 'colima' : `colima-${profile}`
 export const diskOf = (kind: RuntimeDef['kind'], profile: string): string =>
-  kind === 'docker-desktop' ? '~/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw' : kind === 'orbstack' ? '~/.orbstack/data/data.img' : `~/.colima/_lima/_disks/${profile === 'default' ? 'colima' : `colima-${profile}`}/datadisk`
-export const startOf = (kind: RuntimeDef['kind'], profile: string): string[] => (kind === 'docker-desktop' ? ['open', '-a', 'Docker'] : kind === 'orbstack' ? ['orb', 'start'] : ['colima', 'start', '-p', profile])
+  kind === 'docker-desktop'
+    ? '~/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw'
+    : kind === 'orbstack'
+      ? '~/.orbstack/data/data.img'
+      : `~/.colima/_lima/_disks/${profile === 'default' ? 'colima' : `colima-${profile}`}/datadisk`
+export const startOf = (kind: RuntimeDef['kind'], profile: string): string[] =>
+  kind === 'docker-desktop' ? ['open', '-a', 'Docker'] : kind === 'orbstack' ? ['orb', 'start'] : ['colima', 'start', '-p', profile]
 
 export type Runtime = {
   id: string
@@ -219,8 +225,19 @@ export function detectRuntimes(): Runtime[] {
       const owner = contexts.find((c) => c.name === expected)
       if (owner) {
         out.push({
-          id: inst.id, kind: def.kind, label: inst.label, profile: def.kind === 'colima' ? profile : null, state: 'stopped', local: true, context: null, contexts: [], endpoint: null,
-          disk_path: diskPath, disk_bytes: diskBytes, start_command: null, reclaim: def.reclaim,
+          id: inst.id,
+          kind: def.kind,
+          label: inst.label,
+          profile: def.kind === 'colima' ? profile : null,
+          state: 'stopped',
+          local: true,
+          context: null,
+          contexts: [],
+          endpoint: null,
+          disk_path: diskPath,
+          disk_bytes: diskBytes,
+          start_command: null,
+          reclaim: def.reclaim,
           note: `기대한 context ${expected} 가 이 런타임의 소켓이 아닌 ${owner.endpoint} 를 가리켜 조사하지 않는다`,
         })
         continue
@@ -246,15 +263,48 @@ export function detectRuntimes(): Runtime[] {
   }
   for (const names of unknownByKey.values()) {
     const context = pickContext([...names].sort(pyStrCompare), null)!
-    out.push({ id: `unknown:${context}`, kind: 'unknown', label: '알 수 없는 런타임', profile: null, state: dockerResponds(context) ? 'running' : 'unresponsive', local: true, context, contexts: [...names].sort(pyStrCompare), endpoint: localEndpoint.get(context) ?? null, disk_path: null, disk_bytes: null, start_command: null, reclaim: 'none', note: null })
+    out.push({
+      id: `unknown:${context}`,
+      kind: 'unknown',
+      label: '알 수 없는 런타임',
+      profile: null,
+      state: dockerResponds(context) ? 'running' : 'unresponsive',
+      local: true,
+      context,
+      contexts: [...names].sort(pyStrCompare),
+      endpoint: localEndpoint.get(context) ?? null,
+      disk_path: null,
+      disk_bytes: null,
+      start_command: null,
+      reclaim: 'none',
+      note: null,
+    })
   }
   const remoteSeen = new Set<string>()
   for (const ctx of remote) {
     if (remoteSeen.has(ctx.endpoint)) continue
     remoteSeen.add(ctx.endpoint)
-    const names = remote.filter((c) => c.endpoint === ctx.endpoint).map((c) => c.name).sort(pyStrCompare)
+    const names = remote
+      .filter((c) => c.endpoint === ctx.endpoint)
+      .map((c) => c.name)
+      .sort(pyStrCompare)
     const context = pickContext(names, null)!
-    out.push({ id: `remote:${context}`, kind: 'remote', label: '이 맥 밖의 엔진', profile: null, state: dockerResponds(context) ? 'running' : 'unresponsive', local: false, context, contexts: names, endpoint: ctx.endpoint, disk_path: null, disk_bytes: null, start_command: null, reclaim: 'none', note: null })
+    out.push({
+      id: `remote:${context}`,
+      kind: 'remote',
+      label: '이 맥 밖의 엔진',
+      profile: null,
+      state: dockerResponds(context) ? 'running' : 'unresponsive',
+      local: false,
+      context,
+      contexts: names,
+      endpoint: ctx.endpoint,
+      disk_path: null,
+      disk_bytes: null,
+      start_command: null,
+      reclaim: 'none',
+      note: null,
+    })
   }
   return out
 }
@@ -284,7 +334,8 @@ export function describeRuntime(rt: Runtime, dfText: string | null = null): stri
 export function readRuntimesFile(path: string): Runtime[] {
   const data = loadJson(readFileSync(path, 'utf8')) as { runtimes?: unknown }
   const list = data?.runtimes
-  if (!Array.isArray(list) || list.some((r) => r === null || typeof r !== 'object' || typeof (r as Runtime).id !== 'string' || typeof (r as Runtime).kind !== 'string')) throw new Error('container_runtimes.ts --json-out 형식이 아니다')
+  if (!Array.isArray(list) || list.some((r) => r === null || typeof r !== 'object' || typeof (r as Runtime).id !== 'string' || typeof (r as Runtime).kind !== 'string'))
+    throw new Error('container_runtimes.ts --json-out 형식이 아니다')
   return list as Runtime[]
 }
 

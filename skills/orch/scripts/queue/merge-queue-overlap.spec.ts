@@ -162,11 +162,7 @@ function hook(c: Ctx, event: string, body: string): void {
 }
 
 function recordInput(file: string, code = 0): string {
-  return [
-    "import { readFileSync, writeFileSync } from 'node:fs'",
-    `writeFileSync(${JSON.stringify(file)}, readFileSync(0, 'utf8'))`,
-    `process.exit(${code})`,
-  ].join('\n')
+  return ["import { readFileSync, writeFileSync } from 'node:fs'", `writeFileSync(${JSON.stringify(file)}, readFileSync(0, 'utf8'))`, `process.exit(${code})`].join('\n')
 }
 
 function patchPr(c: Ctx, fields: Json, behind?: number): void {
@@ -257,12 +253,16 @@ describe('merge_queue 합친 사본 검사', { skip: !HAS_TOOLS && 'bash 가 필
     const c = setup(t)
     c.branches({ 'a.txt': `${FIVE}feat\n` }, { 'a.txt': `main\n${FIVE}` })
     const seen = join(c.tmp, 'seen.txt')
-    hook(c, 'verify-merged', [
-      "import { readFileSync, writeFileSync } from 'node:fs'",
-      "const text = readFileSync('a.txt', 'utf8')",
-      "if (!text.includes('main') || !text.includes('feat')) process.exit(1)",
-      `writeFileSync(${JSON.stringify(seen)}, process.cwd())`,
-    ].join('\n'))
+    hook(
+      c,
+      'verify-merged',
+      [
+        "import { readFileSync, writeFileSync } from 'node:fs'",
+        "const text = readFileSync('a.txt', 'utf8')",
+        "if (!text.includes('main') || !text.includes('feat')) process.exit(1)",
+        `writeFileSync(${JSON.stringify(seen)}, process.cwd())`,
+      ].join('\n'),
+    )
     const r = await c.runQueue([])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 겹침: a.txt')
@@ -283,10 +283,9 @@ describe('merge_queue 합친 사본 검사', { skip: !HAS_TOOLS && 'bash 가 필
     mkdirSync(join(c.repo, '.orch', 'hooks'), { recursive: true })
     writeFileSync(
       join(c.repo, '.orch', 'hooks', 'verify-merged.ts'),
-      [
-        "import { readFileSync, writeFileSync } from 'node:fs'",
-        `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ input: JSON.parse(readFileSync(0, 'utf8')), cwd: process.cwd() }))`,
-      ].join('\n'),
+      ["import { readFileSync, writeFileSync } from 'node:fs'", `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ input: JSON.parse(readFileSync(0, 'utf8')), cwd: process.cwd() }))`].join(
+        '\n',
+      ),
     )
     const r = await c.runQueue([])
     assert.equal(r.code, 0, both(r))
@@ -440,11 +439,7 @@ describe('merge_queue 합친 사본 검사', { skip: !HAS_TOOLS && 'bash 가 필
     c.branches({ 'a.txt': `${FIVE}feat\n` }, { 'a.txt': `main\n${FIVE}` })
     const seen = join(c.tmp, 'seen.txt')
     // 핸들러는 사본 경로를 적고 기다린다. 그 자식은 큐가 끝난 뒤에도 출력 파이프를 쥐므로 close 대신 exit 를 기다린다
-    hook(c, 'verify-merged', [
-      "import { writeFileSync } from 'node:fs'",
-      `writeFileSync(${JSON.stringify(seen)}, process.cwd())`,
-      'setInterval(() => {}, 1000)',
-    ].join('\n'))
+    hook(c, 'verify-merged', ["import { writeFileSync } from 'node:fs'", `writeFileSync(${JSON.stringify(seen)}, process.cwd())`, 'setInterval(() => {}, 1000)'].join('\n'))
     const args = ['--repo', c.repo, '--threads-cmd', 'echo 0', '--no-sweep', '1']
     // 실행기를 프로세스로 띄워 진입점처럼 신호 처리기를 걸고 GitHub 는 메모리 모델로 둔다
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_RUNNER, ...args], { env: c.env, stdio: 'ignore' })
@@ -552,10 +547,11 @@ describe('merge_queue 와 진짜 판정 명령', { skip: !HAS_TOOLS && 'bash 가
     const c = setup(t)
     c.branches({ 'modules/api/A.java': 'a\n' }, { 'modules/web/W.java': 'w\n' })
     patchPr(c, { statusCheckRollup: [CI] }, 1)
-    hook(c, 'before-merge', [
-      "import { execFileSync } from 'node:child_process'",
-      `execFileSync('sh', ['-c', ${JSON.stringify(pushFromAnotherClone(c, 'modules/db/D.java', 'd'))}], { stdio: 'inherit' })`,
-    ].join('\n'))
+    hook(
+      c,
+      'before-merge',
+      ["import { execFileSync } from 'node:child_process'", `execFileSync('sh', ['-c', ${JSON.stringify(pushFromAnotherClone(c, 'modules/db/D.java', 'd'))}], { stdio: 'inherit' })`].join('\n'),
+    )
     const r = await judgeQueue(c)
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 판정한 뒤 base(main) 가 움직였다. 새로 들어온 변경으로 다시 판정한다')
@@ -589,8 +585,7 @@ describe('merge_queue 계약 머리 자동 합치기', { skip: !HAS_TOOLS && 'ba
     mkdirSync(join(c.repo, '.orch'), { recursive: true })
     writeFileSync(join(c.repo, '.orch', 'config.json'), JSON.stringify({ contracts: { merge_command: command, paths: '^contracts/' } }))
   }
-  const run = (c: Ctx) =>
-    spawnDone([process.execPath, FUNCTION_RUNNER, '--repo', c.repo, '--threads-cmd', 'echo 0', '--no-sweep', '--required', 'CI', '--require-up-to-date', '1'], { env: c.env })
+  const run = (c: Ctx) => spawnDone([process.execPath, FUNCTION_RUNNER, '--repo', c.repo, '--threads-cmd', 'echo 0', '--no-sweep', '--required', 'CI', '--require-up-to-date', '1'], { env: c.env })
 
   test('계약 파일만 충돌하면 로컬에서 합쳐 push 하고 새 HEAD 로 머지한다', async (t) => {
     const c = setup(t)
@@ -614,10 +609,7 @@ describe('merge_queue 계약 머리 자동 합치기', { skip: !HAS_TOOLS && 'ba
 
   test('다른 파일도 충돌하면 합치지 않고 지금처럼 update-branch 충돌로 멈춘다', async (t) => {
     const c = setup(t)
-    c.branches(
-      { 'contracts/a.yaml': 'version: 2-feat\n', 'a.txt': '1\n2\nfeat\n4\n5\n' },
-      { 'contracts/a.yaml': 'version: 2-main\n', 'a.txt': '1\n2\nmain\n4\n5\n' },
-    )
+    c.branches({ 'contracts/a.yaml': 'version: 2-feat\n', 'a.txt': '1\n2\nfeat\n4\n5\n' }, { 'contracts/a.yaml': 'version: 2-main\n', 'a.txt': '1\n2\nmain\n4\n5\n' })
     contracts(c)
     patchPr(c, { update_fails: 'merge conflict', statusCheckRollup: [CI] }, 1)
     const r = await run(c)
@@ -646,8 +638,11 @@ describe('merge_queue 검사 중 들어온 기준 브랜치 합치기', { skip: 
   function baseMerge(c: Ctx, committer: string): string {
     const head = (c.state()['1'] as Json).headRefOid as string
     const tree = c.git(['merge-tree', '--write-tree', head, 'origin/main'])
-    const done = spawnSync('git', ['commit-tree', tree, '-p', head, '-p', 'origin/main', '-m', "Merge branch 'main' into feat"],
-      { cwd: c.repo, env: { ...c.env, GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: committer }, encoding: 'utf8' })
+    const done = spawnSync('git', ['commit-tree', tree, '-p', head, '-p', 'origin/main', '-m', "Merge branch 'main' into feat"], {
+      cwd: c.repo,
+      env: { ...c.env, GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: committer },
+      encoding: 'utf8',
+    })
     assert.equal(done.status, 0, done.stderr)
     return done.stdout.trim()
   }
@@ -656,17 +651,21 @@ describe('merge_queue 검사 중 들어온 기준 브랜치 합치기', { skip: 
   // 큐가 HEAD 를 읽은 뒤 바깥에서 HEAD 가 바뀐 상황이다(다른 맥의 상주 루프 최신화, worker 의 push)
   function moveHeadOnce(c: Ctx, sha: string): void {
     const marker = join(c.tmp, 'moved')
-    hook(c, 'before-merge', [
-      "import { execFileSync } from 'node:child_process'",
-      "import { existsSync, readFileSync, writeFileSync } from 'node:fs'",
-      `if (!existsSync(${JSON.stringify(marker)})) {`,
-      `  writeFileSync(${JSON.stringify(marker)}, '')`,
-      `  execFileSync('git', ['push', '-q', 'origin', ${JSON.stringify(`${sha}:refs/heads/feat`)}], { cwd: ${JSON.stringify(c.repo)} })`,
-      `  const state = JSON.parse(readFileSync(${JSON.stringify(c.stateFile)}, 'utf8'))`,
-      `  state['1'].headRefOid = ${JSON.stringify(sha)}`,
-      `  writeFileSync(${JSON.stringify(c.stateFile)}, JSON.stringify(state))`,
-      '}',
-    ].join('\n'))
+    hook(
+      c,
+      'before-merge',
+      [
+        "import { execFileSync } from 'node:child_process'",
+        "import { existsSync, readFileSync, writeFileSync } from 'node:fs'",
+        `if (!existsSync(${JSON.stringify(marker)})) {`,
+        `  writeFileSync(${JSON.stringify(marker)}, '')`,
+        `  execFileSync('git', ['push', '-q', 'origin', ${JSON.stringify(`${sha}:refs/heads/feat`)}], { cwd: ${JSON.stringify(c.repo)} })`,
+        `  const state = JSON.parse(readFileSync(${JSON.stringify(c.stateFile)}, 'utf8'))`,
+        `  state['1'].headRefOid = ${JSON.stringify(sha)}`,
+        `  writeFileSync(${JSON.stringify(c.stateFile)}, JSON.stringify(state))`,
+        '}',
+      ].join('\n'),
+    )
   }
 
   test('GitHub 가 기준 브랜치만 합친 커밋으로 HEAD 가 바뀌면 떨어뜨리지 않고 새 HEAD 로 검사를 이어 가 머지한다', async (t) => {
@@ -702,8 +701,7 @@ describe('merge_queue 검사 중 들어온 기준 브랜치 합치기', { skip: 
     const old = (c.state()['1'] as Json).headRefOid as string
     const tree = c.git(['rev-parse', `${old}^{tree}`])
     // GitHub 웹 편집처럼 committer 가 GitHub 여도 부모가 하나인 내용 커밋은 기준 브랜치 합치기가 아니다
-    const done = spawnSync('git', ['commit-tree', tree, '-p', old, '-m', 'fix'],
-      { cwd: c.repo, env: { ...c.env, GIT_COMMITTER_EMAIL: 'noreply@github.com' }, encoding: 'utf8' })
+    const done = spawnSync('git', ['commit-tree', tree, '-p', old, '-m', 'fix'], { cwd: c.repo, env: { ...c.env, GIT_COMMITTER_EMAIL: 'noreply@github.com' }, encoding: 'utf8' })
     assert.equal(done.status, 0, done.stderr)
     const pushed = done.stdout.trim()
     moveHeadOnce(c, pushed)

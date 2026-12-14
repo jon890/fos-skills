@@ -54,16 +54,17 @@ const sideText = (side: Pick<Side, 'login' | 'name'>) => `${side.login} / ${side
 
 export function claimBody(marker: Marker, login: string): string {
   const name = marker.name ?? marker.mac
-  const line = marker.kind === 'claim'
-    ? `**맡음** ${sideText({ login, name })}${marker.handoff ? ` (인계 ${marker.handoff})` : ''}`
-    : marker.kind === 'release' ? `**놓음** ${sideText({ login, name })}`
-    : `**넘김** ${sideText({ login, name })} → ${marker.toName ?? marker.to} (인계 ${marker.handoff})`
+  const line =
+    marker.kind === 'claim'
+      ? `**맡음** ${sideText({ login, name })}${marker.handoff ? ` (인계 ${marker.handoff})` : ''}`
+      : marker.kind === 'release'
+        ? `**놓음** ${sideText({ login, name })}`
+        : `**넘김** ${sideText({ login, name })} → ${marker.toName ?? marker.to} (인계 ${marker.handoff})`
   const tail = marker.yield ? '\n\n먼저 맡은 쪽이 있어 양보한다. 이 댓글은 맡음으로 세지 않는다.' : ''
   return `<!-- orch-claim v1 ${JSON.stringify(marker)} -->\n${line}${tail}`
 }
 
-export const sameSide = (a: Pick<Side, 'login' | 'mac'> | null, b: Pick<Side, 'login' | 'mac'> | null): boolean =>
-  Boolean(a && b && a.login.toLowerCase() === b.login.toLowerCase() && a.mac === b.mac)
+export const sameSide = (a: Pick<Side, 'login' | 'mac'> | null, b: Pick<Side, 'login' | 'mac'> | null): boolean => Boolean(a && b && a.login.toLowerCase() === b.login.toLowerCase() && a.mac === b.mac)
 
 export function judgeClaims(comments: IssueComment[], canWrite: (login: string) => boolean): ClaimState {
   const state: ClaimState = { holder: null, holderComment: null, pending: null, lost: [] }
@@ -183,9 +184,7 @@ export function assignee(ctx: ClaimContext, add: boolean): void {
 
 const me = (ctx: ClaimContext): Side => ({ login: ctx.login, mac: ctx.self.id, name: ctx.self.name })
 
-export type ClaimResult =
-  | { ok: true; state: ClaimState; posted: boolean; note?: string }
-  | { ok: false; state: ClaimState; reason: string }
+export type ClaimResult = { ok: true; state: ClaimState; posted: boolean; note?: string } | { ok: false; state: ClaimState; reason: string }
 
 // 맡음. handoff 는 넘김을 받을 때의 인계 번호다. 이미 맡았으면 댓글 없이 성공한다.
 // 단 뒤 다시 읽어 이기지 못했으면 자기 댓글에 양보를 적고 실패한다

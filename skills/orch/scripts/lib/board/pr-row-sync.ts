@@ -18,8 +18,7 @@ export type RowLookups = {
   decisions: Set<string> | null
 }
 
-const sameOpen = (a: OpenFact | undefined, b: OpenFact | null): boolean =>
-  b === null ? a === undefined : a !== undefined && a.status === b.status && (a.wait ?? '') === (b.wait ?? '')
+const sameOpen = (a: OpenFact | undefined, b: OpenFact | null): boolean => (b === null ? a === undefined : a !== undefined && a.status === b.status && (a.wait ?? '') === (b.wait ?? ''))
 
 // 항목 하나에서 보드와 달라진 줄의 사실. root 는 이 저장소의 주 checkout 경로다
 export async function rowFacts(item: BoardItem, root: string, lookups: RowLookups): Promise<Record<string, RowFact>> {
@@ -35,7 +34,10 @@ export async function rowFacts(item: BoardItem, root: string, lookups: RowLookup
       let unknown = false
       for (const pr of prs) {
         const state = await lookups.open(pr)
-        if (state !== undefined) { states.set(pr, state); continue }
+        if (state !== undefined) {
+          states.set(pr, state)
+          continue
+        }
         const gone = lookups.closed(pr)
         if (gone === null) unknown = true
         else if (gone) closed.push(pr)

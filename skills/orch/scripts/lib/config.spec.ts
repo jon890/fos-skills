@@ -84,7 +84,10 @@ describe('loadConfig', () => {
 
   test('깨진 JSON 은 ConfigError 다', () => {
     const target = file('{"finish": ')
-    assert.throws(() => loadConfig(repo, { file: target }), (e: unknown) => e instanceof ConfigError && e.message.includes(target))
+    assert.throws(
+      () => loadConfig(repo, { file: target }),
+      (e: unknown) => e instanceof ConfigError && e.message.includes(target),
+    )
   })
 
   test('최상위가 객체가 아니면 ConfigError 다', () => {
@@ -125,7 +128,10 @@ describe('rawSection(절 하나 꺼내기)', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ pipeline: { enabled: true, authors: ['octo'] } })) })
     assert.deepEqual(rawSection(config, 'pipeline'), { enabled: true, authors: ['octo'] })
     const typo = loadConfig(repo, { file: file(JSON.stringify({ pipeline: { enabled: true, authorz: ['octo'] } })) })
-    assert.throws(() => rawSection(typo, 'pipeline'), (e: unknown) => e instanceof ConfigError && e.message.startsWith('설정 파일의 pipeline.authorz 는 모르는 키다: '))
+    assert.throws(
+      () => rawSection(typo, 'pipeline'),
+      (e: unknown) => e instanceof ConfigError && e.message.startsWith('설정 파일의 pipeline.authorz 는 모르는 키다: '),
+    )
   })
 
   test('heavy 절은 자리 수와 분류 키가 함께 통과하고 모르는 키(exclusiv)는 ConfigError 다', () => {
@@ -133,7 +139,10 @@ describe('rawSection(절 하나 꺼내기)', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ heavy: body })) })
     assert.deepEqual(rawSection(config, 'heavy'), body)
     const typo = loadConfig(repo, { file: file(JSON.stringify({ heavy: { exclusiv: ['local-ci'] } })) })
-    assert.throws(() => rawSection(typo, 'heavy'), (e: unknown) => e instanceof ConfigError && e.message.startsWith('설정 파일의 heavy.exclusiv 는 모르는 키다: '))
+    assert.throws(
+      () => rawSection(typo, 'heavy'),
+      (e: unknown) => e instanceof ConfigError && e.message.startsWith('설정 파일의 heavy.exclusiv 는 모르는 키다: '),
+    )
   })
 
   test('다른 맥에 남은 지운 inbox 절은 모르는 절이 아니라 RemovedConfigError 로 config unset inbox 를 안내한다', () => {
@@ -145,8 +154,14 @@ describe('rawSection(절 하나 꺼내기)', () => {
 
   test('모르는 키는 ConfigError 이고 그 키 이름을 알린다', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ hooks: { timeout: {} }, finish: { run: 'r', bogus: 1 } })) })
-    assert.throws(() => rawSection(config, 'hooks'), (e: unknown) => e instanceof ConfigError && e.message.startsWith('설정 파일의 hooks.timeout 는 모르는 키다: '))
-    assert.throws(() => rawSection(config, 'finish'), (e: unknown) => e instanceof ConfigError && /^설정 파일의 finish\.bogus 는 모르는 키다: 1$/.test(e.message))
+    assert.throws(
+      () => rawSection(config, 'hooks'),
+      (e: unknown) => e instanceof ConfigError && e.message.startsWith('설정 파일의 hooks.timeout 는 모르는 키다: '),
+    )
+    assert.throws(
+      () => rawSection(config, 'finish'),
+      (e: unknown) => e instanceof ConfigError && /^설정 파일의 finish\.bogus 는 모르는 키다: 1$/.test(e.message),
+    )
   })
 })
 
@@ -155,8 +170,9 @@ describe('삭제한 설정', () => {
     for (const { section: name, key } of REMOVED_CONFIG_KEYS) {
       for (const value of ['', 'echo dangerous', null]) {
         const target = file(JSON.stringify({ [name]: { [key]: value } }))
-        assert.throws(() => loadConfig(repo, { file: target }), (error: unknown) =>
-          error instanceof ConfigError && error.message.includes(`${name}.${key}`) && error.message.includes('doctor migrate-hooks')
+        assert.throws(
+          () => loadConfig(repo, { file: target }),
+          (error: unknown) => error instanceof ConfigError && error.message.includes(`${name}.${key}`) && error.message.includes('doctor migrate-hooks'),
         )
       }
     }
@@ -185,14 +201,20 @@ describe('queue 절의 키', () => {
     const tables = [QUEUE_VALUES, QUEUE_FLAGS, QUEUE_REPEATED, QUEUE_GROUPS, QUEUE_NAMED].map((table) => Object.keys(table))
     const union = tables.flat()
     assert.equal(new Set(union).size, union.length, `두 표에 든 키가 있다: ${union.join(', ')}`)
-    assert.deepEqual([...union].sort(), QUEUE_KEYS.filter((key) => key !== 'skipped_is_missing' && !QUEUE_LOOP_KEYS.includes(key) && !QUEUE_GATE_KEYS.includes(key) && !QUEUE_READINESS_KEYS.includes(key)).sort())
+    assert.deepEqual(
+      [...union].sort(),
+      QUEUE_KEYS.filter((key) => key !== 'skipped_is_missing' && !QUEUE_LOOP_KEYS.includes(key) && !QUEUE_GATE_KEYS.includes(key) && !QUEUE_READINESS_KEYS.includes(key)).sort(),
+    )
   })
 
   test('queue 절은 required, method, docs_glob 이 함께 통과하고 모르는 키(requird)는 ConfigError 다', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ queue: { required: ['test'], method: 'squash', docs_glob: 'docs/**' } })) })
     assert.deepEqual(rawSection(config, 'queue'), { required: ['test'], method: 'squash', docs_glob: 'docs/**' })
     const typo = loadConfig(repo, { file: file(JSON.stringify({ queue: { requird: 'test' } })) })
-    assert.throws(() => rawSection(typo, 'queue'), (e: unknown) => e instanceof ConfigError && e.message.startsWith('설정 파일의 queue.requird 는 모르는 키다: '))
+    assert.throws(
+      () => rawSection(typo, 'queue'),
+      (e: unknown) => e instanceof ConfigError && e.message.startsWith('설정 파일의 queue.requird 는 모르는 키다: '),
+    )
   })
 })
 
@@ -237,15 +259,22 @@ describe('updateConfig', () => {
     const target = join(dir, '.orch/config.json')
     const original = '{ "routing": { "review_author": "old" } }'
     writeFileSync(target, original)
-    assert.throws(() => updateConfig(dir, () => ({
-      toJSON() {
-        // 직렬화와 저장 사이 다른 소유자가 잠금을 가져간 경우를 만든다.
-        writeFileSync(`${target}.lock`, 'other-owner')
-        return { routing: { review_author: 'new' } }
-      },
-    })), /잠금을 잃었다/)
+    assert.throws(
+      () =>
+        updateConfig(dir, () => ({
+          toJSON() {
+            // 직렬화와 저장 사이 다른 소유자가 잠금을 가져간 경우를 만든다.
+            writeFileSync(`${target}.lock`, 'other-owner')
+            return { routing: { review_author: 'new' } }
+          },
+        })),
+      /잠금을 잃었다/,
+    )
     assert.equal(readFileSync(target, 'utf8'), original)
-    assert.deepEqual(readdirSync(join(dir, '.orch')).filter(name => /^config\.json\..*\.tmp$/.test(name)), [])
+    assert.deepEqual(
+      readdirSync(join(dir, '.orch')).filter((name) => /^config\.json\..*\.tmp$/.test(name)),
+      [],
+    )
     assert.equal(readFileSync(`${target}.lock`, 'utf8'), 'other-owner')
   })
 
@@ -253,11 +282,14 @@ describe('updateConfig', () => {
     const dir = join(tmp, 'update-new')
     mkdirSync(dir)
     const target = join(dir, '.orch/config.json')
-    updateConfig(dir, (value, exists) => { assert.deepEqual(value, {}); assert.equal(exists, false) })
+    updateConfig(dir, (value, exists) => {
+      assert.deepEqual(value, {})
+      assert.equal(exists, false)
+    })
     assert.equal(existsSync(target), false)
     updateConfig(dir, () => ({ routing: { review_author: 'bot' } }))
     assert.equal(readFileSync(target, 'utf8'), '{\n  "routing": {\n    "review_author": "bot"\n  }\n}\n')
-    updateConfig(dir, value => {
+    updateConfig(dir, (value) => {
       assert.equal(existsSync(`${target}.lock`), true)
       assert.deepEqual(value, { routing: { review_author: 'bot' } })
       return { ...(value as object), pipeline: { tick_sec: 60 } }
@@ -275,7 +307,13 @@ describe('updateConfig', () => {
     assert.throws(() => updateConfig(dir, () => ({})), /읽지 못했다/)
     assert.equal(readFileSync(target, 'utf8'), '{')
     writeFileSync(target, '{ "routing": {} }')
-    assert.throws(() => updateConfig(dir, () => { throw new Error('거절') }), /거절/)
+    assert.throws(
+      () =>
+        updateConfig(dir, () => {
+          throw new Error('거절')
+        }),
+      /거절/,
+    )
     assert.equal(readFileSync(target, 'utf8'), '{ "routing": {} }')
     writeFileSync(`${target}.lock`, 'other')
     assert.throws(() => updateConfig(dir, () => ({}), { waitMs: 5, pollMs: 1 }), /잠금/)

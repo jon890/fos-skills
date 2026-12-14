@@ -31,8 +31,14 @@ export function orchArgs(argv: string[], env: NodeJS.ProcessEnv): { args: string
 
 export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
   const planned = orchArgs(argv, env)
-  if ('code' in planned) { process.stderr.write(planned.message + '\n'); return planned.code }
+  if ('code' in planned) {
+    process.stderr.write(planned.message + '\n')
+    return planned.code
+  }
   const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ORCH_ENTRY, ...planned.args], { stdio: 'inherit', env })
-  if (result.error) { process.stderr.write(`orch 를 띄우지 못했다: ${result.error.message}\n`); return 126 }
+  if (result.error) {
+    process.stderr.write(`orch 를 띄우지 못했다: ${result.error.message}\n`)
+    return 126
+  }
   return result.status ?? 1
 }

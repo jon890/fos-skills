@@ -41,12 +41,7 @@ export function loginShell(command: string): boolean {
 }
 
 // 머리 주석의 판정. claimed 는 닫으면 안 되는 터미널 handle(살아 있는 worker, 다른 Run 의 worker)이다
-export function idleShellVerdict(input: {
-  path: string
-  terminals: readonly ShellTerminal[]
-  holders: readonly Holder[]
-  claimed?: ReadonlySet<unknown>
-}): IdleShellVerdict {
+export function idleShellVerdict(input: { path: string; terminals: readonly ShellTerminal[]; holders: readonly Holder[]; claimed?: ReadonlySet<unknown> }): IdleShellVerdict {
   const here = input.terminals.filter((t) => t.worktreePath === input.path && typeof t.handle === 'string' && t.handle)
   if (here.length === 0) return { keep: '그 경로에 Orca 터미널이 없다' }
   const agent = here.find((t) => given(t.agentIdentity))

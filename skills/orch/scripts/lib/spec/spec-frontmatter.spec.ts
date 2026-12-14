@@ -57,7 +57,12 @@ describe('명령에서 읽는 값', () => {
     assert.deepEqual(prRowLine(input), { text: '2', line: rowField + 1 })
   })
 
-  for (const [name, value] of [['영', '0'], ['문자열', '"2"'], ['소수 표기', '2.0'], ['16진 표기', '0x2']]) {
+  for (const [name, value] of [
+    ['영', '0'],
+    ['문자열', '"2"'],
+    ['소수 표기', '2.0'],
+    ['16진 표기', '0x2'],
+  ]) {
     test(`YAML PR 줄 번호를 ${name}로 쓰면 해당 칸에서 거절한다`, () => {
       const input = doc(withLine(HEAD, rowField, `  pr_row: ${value}`))
       assert.ok(errorsOf(input).some((error) => error.line === rowField + 1 && error.message.includes('board.pr_row')))
@@ -81,7 +86,7 @@ describe('명령에서 읽는 값', () => {
   })
 
   test('push만 허락하면 시작 메시지에도 push만 싣고 PR 없는 일로 판정한다', () => {
-    const input = doc(HEAD.filter(line => !line.startsWith('pr_base')).map(line => line.startsWith('permissions:') ? 'permissions: [push]' : line))
+    const input = doc(HEAD.filter((line) => !line.startsWith('pr_base')).map((line) => (line.startsWith('permissions:') ? 'permissions: [push]' : line)))
     const instruction = specInstruction('/spec.md', input, true)
     assert.match(instruction, /사용자가 다음 동작을 허락했다\. 이 작업 브랜치의 push/)
     assert.doesNotMatch(instruction, /PR 생성|재실행|댓글/)
@@ -128,7 +133,7 @@ describe('작업에 배정하는 파일 위치', () => {
     assert.match(shared, /data\/my-board\/.*다음 작업에 넘길 계획.*plan\/spec-frontmatter-reader\//)
     assert.doesNotMatch(shared, /tasks\//)
     assert.doesNotMatch(shared, /plan_folders/)
-    const withoutBoard = HEAD.map(line => line.startsWith('  id:') ? '  none: 잠깐 확인' : line)
+    const withoutBoard = HEAD.map((line) => (line.startsWith('  id:') ? '  none: 잠깐 확인' : line))
     assert.doesNotMatch(artifactInstruction(doc(withoutBoard), '/repo', '/other/worktree-b', null), /data\//)
   })
 
@@ -162,18 +167,32 @@ describe('작업에 배정하는 파일 위치', () => {
       '- PR 본문에 쓴다: 변경 요약과 `README.md` 링크.',
       '- PR 본문은 `pr-body-now.md`에 쓰지 않는다.',
       '> PR 본문을 `pr-body-ex.md`에 쓴다.',
-      '```md', 'PR 본문은 `pr-body-ex.md`에 쓴다.', '```',
+      '```md',
+      'PR 본문은 `pr-body-ex.md`에 쓴다.',
+      '```',
     ]
     assert.doesNotThrow(() => specInstruction('/spec.md', doc(HEAD, readOnly), true))
     const output = '- PR 본문은 `pr-body-new.md`에 쓴다.'
-    for (const line of [output, '- 계획을 tasks/next/에 둔다.', '- 계획은 tasks/next/ 에 둔다.', '- 계획 폴더 경로: docs/features/a/tasks/p/', '- PR 본문은 `pr-body-new.md`에 쓴다.', '- PR 본문은 `$TMPDIR/pr.md`에 쓴다.', '- 자료 폴더는 `.orch/data/project/`에 남긴다.']) {
+    for (const line of [
+      output,
+      '- 계획을 tasks/next/에 둔다.',
+      '- 계획은 tasks/next/ 에 둔다.',
+      '- 계획 폴더 경로: docs/features/a/tasks/p/',
+      '- PR 본문은 `pr-body-new.md`에 쓴다.',
+      '- PR 본문은 `$TMPDIR/pr.md`에 쓴다.',
+      '- 자료 폴더는 `.orch/data/project/`에 남긴다.',
+    ]) {
       const input = doc(HEAD, [...readOnly, line])
       assert.throws(() => specInstruction('/spec.md', input, true), new RegExp(`/spec.md:${input.split('\n').length}: 작업 경로`))
     }
     const legacy = `허락: 없음.\n${output}`
     const document = readSpecFrontmatter(legacy)
     assert.notEqual(document.format, 'invalid')
-    if (document.format !== 'invalid') assert.deepEqual(specOutputPaths(document).map(finding => finding.line), [2])
+    if (document.format !== 'invalid')
+      assert.deepEqual(
+        specOutputPaths(document).map((finding) => finding.line),
+        [2],
+      )
     assert.doesNotThrow(() => specInstruction('/legacy.md', legacy, true))
   })
 
@@ -262,7 +281,10 @@ describe('허락 목록', () => {
   test('겹친 허락은 그 줄을 가리킨다', () => {
     const head = HEAD.filter((line) => !line.startsWith('pr_base')).map((line) => (line.startsWith('permissions') ? 'permissions:\n  - push\n  - push' : line))
     const errors = errorsOf(doc(head.join('\n').split('\n')))
-    assert.deepEqual(errors.map((e) => e.line), [HEAD.indexOf('permissions: [push, pr-create]') + 3])
+    assert.deepEqual(
+      errors.map((e) => e.line),
+      [HEAD.indexOf('permissions: [push, pr-create]') + 3],
+    )
     assert.match(errors[0].message, /겹친다/)
   })
 
@@ -292,8 +314,19 @@ describe('YAML 오류와 줄 번호', () => {
 
   test('중첩된 알 수 없는 키와 잘못된 값도 줄을 가리킨다', () => {
     const at = HEAD.indexOf('  effort: low')
-    const errors = errorsOf(doc(withLine(HEAD.map((line) => (line === '  effort: low' ? '  effort: 3' : line)), at + 1, '  efort: low')))
-    assert.deepEqual(errors.map((e) => e.line), [at + 1, at + 2])
+    const errors = errorsOf(
+      doc(
+        withLine(
+          HEAD.map((line) => (line === '  effort: low' ? '  effort: 3' : line)),
+          at + 1,
+          '  efort: low',
+        ),
+      ),
+    )
+    assert.deepEqual(
+      errors.map((e) => e.line),
+      [at + 1, at + 2],
+    )
     assert.match(errors[0].message, /worker\.effort/)
     assert.equal(errors[1].message, '알 수 없는 키 `worker.efort`')
   })
@@ -308,9 +341,15 @@ describe('YAML 오류와 줄 번호', () => {
 
   test('정수 칸은 10진 표기만 받는다', () => {
     const version = errorsOf(doc(HEAD.map((line) => (line === 'version: 1' ? 'version: 1.0' : line))))
-    assert.deepEqual(version.map((e) => e.line), [2])
+    assert.deepEqual(
+      version.map((e) => e.line),
+      [2],
+    )
     const pr = errorsOf(doc([...HEAD.map((line) => (line === 'kind: work' ? 'kind: pr' : line)), 'pr: 0x10']))
-    assert.deepEqual(pr.map((e) => e.line), [HEAD.length + 1])
+    assert.deepEqual(
+      pr.map((e) => e.line),
+      [HEAD.length + 1],
+    )
   })
 
   test('git 이 받지 않는 브랜치 이름은 오류다', () => {
@@ -322,7 +361,10 @@ describe('YAML 오류와 줄 번호', () => {
 
   test('값 오류와 옛 실행 줄을 한 번에 낸다', () => {
     const errors = errorsOf(doc(withLine(HEAD, 3, 'brnach: feat/x'), [...BODY, '허락: push 까지만 한다.']))
-    assert.deepEqual(errors.map((e) => e.line), [4, HEAD.length + 2 + BODY.length + 1])
+    assert.deepEqual(
+      errors.map((e) => e.line),
+      [4, HEAD.length + 2 + BODY.length + 1],
+    )
   })
 
   test('앵커, 별칭, 태그, 버전 지시문을 받지 않는다', () => {
@@ -417,16 +459,25 @@ describe('experiment 칸', () => {
     const name = errorsOf(doc([...HEAD, ...FIELD.map((line) => line.replace('compare-design-1', '-bad name'))]))
     assert.equal(name[0].line, HEAD.length + 2)
     const one = errorsOf(doc([...HEAD, ...FIELD.slice(0, 4)]))
-    assert.ok(one.some((e) => /candidates/.test(e.message)), JSON.stringify(one))
+    assert.ok(
+      one.some((e) => /candidates/.test(e.message)),
+      JSON.stringify(one),
+    )
     const twice = errorsOf(doc([...HEAD, ...FIELD.slice(0, 4), FIELD[3]]))
-    assert.ok(twice.some((e) => /겹친다/.test(e.message) && e.line === HEAD.length + 5), JSON.stringify(twice))
+    assert.ok(
+      twice.some((e) => /겹친다/.test(e.message) && e.line === HEAD.length + 5),
+      JSON.stringify(twice),
+    )
     const stray = errorsOf(doc([...HEAD, ...FIELD, '  note: x']))
     assert.match(stray[0].message, /experiment\.note/)
   })
 
   test('새로 띄우는 지시서의 experiment 칸은 줄 형식처럼 거절하고 이어 띄우기에서는 받는다', () => {
     const text = doc([...HEAD, ...FIELD])
-    assert.ok(selectionVerdict(text, '.').some((e) => /experiment/.test(e)), '새 지시서는 비교 실험을 쓰지 않는다')
+    assert.ok(
+      selectionVerdict(text, '.').some((e) => /experiment/.test(e)),
+      '새 지시서는 비교 실험을 쓰지 않는다',
+    )
     assert.ok(!selectionVerdict(text, '.', { continuation: true }).some((e) => /experiment/.test(e)), '옮긴 옛 실험 지시서는 이어 띄운다')
     assert.ok(!selectionVerdict(doc(), '.').some((e) => /experiment/.test(e)))
   })
@@ -437,7 +488,10 @@ describe('옛 실행 줄', () => {
     const body = ['# 제목', '', '허락: push 까지만 한다.', '- **브랜치:** `feat/x`', '머지 보류: #1 배포 뒤', '', '## 할 일', '', '루프 없이: 작은 수정', '']
     const errors = errorsOf(doc(HEAD, body))
     const start = HEAD.length + 2
-    assert.deepEqual(errors.map((e) => e.line), [start + 2, start + 3, start + 4, start + 8])
+    assert.deepEqual(
+      errors.map((e) => e.line),
+      [start + 2, start + 3, start + 4, start + 8],
+    )
   })
 
   // 기존 판독기가 실행 값으로 읽는 꼴을 하나씩 둔다. 기존 판독기의 인식 범위가 바뀌면 이 표도 함께 고친다
@@ -461,20 +515,31 @@ describe('옛 실행 줄', () => {
   test('본문 전체에서 읽는 옛 줄은 할 일 절 아래에서도 잡는다', () => {
     for (const line of ANYWHERE) {
       const errors = errorsOf(doc(HEAD, ['# 제목', '', '## 할 일', '', '1. x', line]))
-      assert.deepEqual(errors.map((e) => e.line), [HEAD.length + 7], line)
+      assert.deepEqual(
+        errors.map((e) => e.line),
+        [HEAD.length + 7],
+        line,
+      )
     }
   })
 
   test('머리 전용 옛 줄은 첫 절 앞에서 잡고 뒤에서는 두지 않는다', () => {
     for (const line of HEAD_ONLY) {
-      assert.deepEqual(errorsOf(doc(HEAD, ['# 제목', line, '## 배경', ''])).map((e) => e.line), [HEAD.length + 3], line)
+      assert.deepEqual(
+        errorsOf(doc(HEAD, ['# 제목', line, '## 배경', ''])).map((e) => e.line),
+        [HEAD.length + 3],
+        line,
+      )
       assert.equal(readSpecFrontmatter(doc(HEAD, ['# 제목', '## 배경', line, ''])).format, 'frontmatter', line)
     }
   })
 
   test('머리 전용 줄은 첫 절 앞에서만 본다', () => {
     const head = doc(HEAD, ['# 제목', '보드 항목 id: x', '## 배경', '기능 단계: verify', ''])
-    assert.deepEqual(errorsOf(head).map((e) => e.line), [HEAD.length + 3])
+    assert.deepEqual(
+      errorsOf(head).map((e) => e.line),
+      [HEAD.length + 3],
+    )
   })
 
   test('코드 블록, 인용, 일반 문장 속 낱말은 실행 값으로 읽지 않는다', () => {
@@ -501,11 +566,20 @@ describe('옛 실행 줄', () => {
 describe('받은 지시서 경로', () => {
   const commonFile = '/tmp/receiver/.orch/specs/spec-common.md'
   const repoRoot = '/tmp/receiver-repo'
-  const minimal = (board: string, common: string, body = '본문이다.\n') => [
-    '---', 'version: 1', 'kind: work', 'branch: fix/small', `common: ${common}`,
-    'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
-    board, 'loop: {none: 테스트}', 'permissions: []', '---', body,
-  ].join('\n')
+  const minimal = (board: string, common: string, body = '본문이다.\n') =>
+    [
+      '---',
+      'version: 1',
+      'kind: work',
+      'branch: fix/small',
+      `common: ${common}`,
+      'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
+      board,
+      'loop: {none: 테스트}',
+      'permissions: []',
+      '---',
+      body,
+    ].join('\n')
   const quoted = (value: string) => JSON.stringify(value)
 
   test('보드 항목과 절대 경로 공통 지시서를 받는 쪽에 맞추고 본문은 둔다', () => {
@@ -571,10 +645,21 @@ describe('받은 지시서 경로', () => {
     const missing = `/Users/nobody/missing-${repo.split('/').at(-1)}/${rel}`
     const directory = `/Users/nobody/docs/not-a-file`
     const text = [
-      '---', 'version: 1', 'kind: work', 'branch: fix/small', `common: ${quoted(commonFile)}`,
-      'paths:', `  - ${quoted(join(repo, rel))}`, `  - ${quoted(outsideFile)}`, '  - skills/orch/scripts/lib/spec-frontmatter.ts',
+      '---',
+      'version: 1',
+      'kind: work',
+      'branch: fix/small',
+      `common: ${quoted(commonFile)}`,
+      'paths:',
+      `  - ${quoted(join(repo, rel))}`,
+      `  - ${quoted(outsideFile)}`,
+      '  - skills/orch/scripts/lib/spec-frontmatter.ts',
       'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
-      'board: {id: issue-7, step: 2}', `loop: {spec: ${quoted(missing)}}`, 'permissions: []', '---', '본문이다.\n',
+      'board: {id: issue-7, step: 2}',
+      `loop: {spec: ${quoted(missing)}}`,
+      'permissions: []',
+      '---',
+      '본문이다.\n',
     ].join('\n')
     const saved = retargetReceivedSpec(text, 'issue-7', commonFile, repo)
     const read = readSpecFrontmatter(saved)

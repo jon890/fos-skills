@@ -85,7 +85,19 @@ export const SUBJECT = { request: '[orch 인계]', reply: '[orch 인계 회신]'
 export type MessageKind = keyof typeof SUBJECT
 // 인계 메시지의 PR 줄 하나. 저장소 경로는 넣지 않는다
 export type HandoffPrLink = { number: number; pr: number; merged: boolean }
-export type HandoffMessage = { kind: MessageKind; id: string; issue: string; issueSource?: 'task'; branch: string; commit: string; from: string; to: string; summary: string; specs?: string[]; rows?: HandoffPrLink[] }
+export type HandoffMessage = {
+  kind: MessageKind
+  id: string
+  issue: string
+  issueSource?: 'task'
+  branch: string
+  commit: string
+  from: string
+  to: string
+  summary: string
+  specs?: string[]
+  rows?: HandoffPrLink[]
+}
 
 function encodeField(value: unknown): string {
   return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url')
@@ -153,13 +165,15 @@ const ID = /^ho-\d{14}-[a-z0-9]{1,8}$/
 export function readRecords(repo: string): HandoffRecord[] {
   const dir = handoffDir(repo)
   if (!existsSync(dir)) return []
-  return readdirSync(dir).filter((name) => ID.test(name.replace(/\.json$/, '')) && name.endsWith('.json')).map((name) => JSON.parse(readFileSync(join(dir, name), 'utf8')) as HandoffRecord)
+  return readdirSync(dir)
+    .filter((name) => ID.test(name.replace(/\.json$/, '')) && name.endsWith('.json'))
+    .map((name) => JSON.parse(readFileSync(join(dir, name), 'utf8')) as HandoffRecord)
 }
 
 export function readRecord(repo: string, id: string): HandoffRecord | null {
   if (!ID.test(id)) return null
   const file = join(handoffDir(repo), `${id}.json`)
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as HandoffRecord : null
+  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as HandoffRecord) : null
 }
 
 export function writeRecord(repo: string, record: HandoffRecord): void {
@@ -172,7 +186,7 @@ export function writeRecord(repo: string, record: HandoffRecord): void {
 // 이 메시지 id 들을 이미 처리했다(인계와 맞지 않아 건너뛴 메시지도 다시 알리지 않으려고 둔다)
 export function readSeen(repo: string): Set<string> {
   const file = join(handoffDir(repo), 'seen.json')
-  return new Set(existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as string[] : [])
+  return new Set(existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as string[]) : [])
 }
 
 export function writeSeen(repo: string, seen: Set<string>): void {
@@ -180,7 +194,7 @@ export function writeSeen(repo: string, seen: Set<string>): void {
   replaceFile(join(handoffDir(repo), 'seen.json'), JSON.stringify([...seen].slice(-1000)) + '\n')
 }
 
-export const finished = (record: HandoffRecord): boolean => record.role === 'send' ? record.state === 'done' : record.state === 'replied'
+export const finished = (record: HandoffRecord): boolean => (record.role === 'send' ? record.state === 'done' : record.state === 'replied')
 
 // worker 시작을 막는 이 항목의 끝나지 않은 인계 번호
 export function activeHandoff(repo: string, item: string, issue?: unknown): string | null {
@@ -247,7 +261,19 @@ export function parseMessage(subject: string, body: string): HandoffMessage | nu
     if (!decoded) return null
     if (decoded.length > 0) rows = decoded
   }
-  return { kind, id: m[2], issue: fields.issue, branch: branchless ? '' : fields.branch, commit: branchless ? '' : fields.commit, from: fields.from, to: fields.to, summary: rest.join('\n---\n'), ...(fields.issue_source === 'task' ? { issueSource: 'task' as const } : {}), ...(specs ? { specs } : {}), ...(rows ? { rows } : {}) }
+  return {
+    kind,
+    id: m[2],
+    issue: fields.issue,
+    branch: branchless ? '' : fields.branch,
+    commit: branchless ? '' : fields.commit,
+    from: fields.from,
+    to: fields.to,
+    summary: rest.join('\n---\n'),
+    ...(fields.issue_source === 'task' ? { issueSource: 'task' as const } : {}),
+    ...(specs ? { specs } : {}),
+    ...(rows ? { rows } : {}),
+  }
 }
 
 // ---- 주소 변경과 되돌림 실패 메시지 ----

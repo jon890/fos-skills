@@ -79,7 +79,7 @@ export async function queueChecks(stepContext: StepContext, state: StepState, fr
         runs = readHeadRuns(state.o.repo, p.apiHost, slug, p.ph, true) ?? runs
       }
     }
-    if (runs) rows = supersedeCancelled(await checkRows(stepContext, state, false, runs) ?? rows, runs)
+    if (runs) rows = supersedeCancelled((await checkRows(stepContext, state, false, runs)) ?? rows, runs)
   }
   // 리뷰 계정의 사용 한도로 실패한 리뷰 체크는 실패로 세지 않는다(quota). 알림 줄은 머지 전 조건 표의 ci 조건이 낸다
   const quota = reviewQuota(state, rows)
@@ -212,16 +212,12 @@ function missingCheckStop(state: StepState, none: boolean, reason: string, fallb
     if (run.status === 'queued' && minutes >= STUCK_QUEUE_MINUTES) return [`Actions 실행 ${run.id} 이 ${minutes}분째 대기 중(queued)`]
     return []
   })
-  return new CheckStop(p.n, causes.length > 0
-    ? `${reason} ${causes.join(', ')}. GitHub Actions 에서 실행 상태를 확인하고 다시 실행하거나 새 커밋으로 CI 를 시작한다`
-    : reason + fallback)
+  return new CheckStop(p.n, causes.length > 0 ? `${reason} ${causes.join(', ')}. GitHub Actions 에서 실행 상태를 확인하고 다시 실행하거나 새 커밋으로 CI 를 시작한다` : reason + fallback)
 }
 
 function waitNote(n: string, waited: number, pending: number, missing: readonly string[], none: boolean): string {
   const minutes = Math.floor(waited / 60)
-  const what = pending > 0 ? `진행 중인 체크 ${pending}개가 끝나기를`
-    : missing.length > 0 ? `필수 체크(${missing.join(', ')})가 나타나기를`
-      : none ? '첫 CI 체크가 나타나기를' : '체크 결과를'
+  const what = pending > 0 ? `진행 중인 체크 ${pending}개가 끝나기를` : missing.length > 0 ? `필수 체크(${missing.join(', ')})가 나타나기를` : none ? '첫 CI 체크가 나타나기를' : '체크 결과를'
   return `CHECK-WAIT ${n} ${minutes}분째 ${what} 기다린다`
 }
 
@@ -273,8 +269,7 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
       throw missingCheckStop(state, true, NO_CHECKS, NO_CHECKS_STOP_HINT)
     }
     if (pending === 0 && missingLimit > 0 && idle >= missingLimit && waitingForFirst) {
-      throw missingCheckStop(state, true, `진행 중인 체크가 없는데 CI 체크가 ${state.o.missingTimeout}분째 하나도 나타나지 않는다.`,
-        NO_CHECKS_HINT)
+      throw missingCheckStop(state, true, `진행 중인 체크가 없는데 CI 체크가 ${state.o.missingTimeout}분째 하나도 나타나지 않는다.`, NO_CHECKS_HINT)
     }
     if (waited >= limit) {
       if (waitingForFirst) throw missingCheckStop(state, true, `체크 대기 ${timeout}분 초과(CI 체크가 하나도 없다)`)
@@ -289,8 +284,7 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
       throw missingCheckStop(
         state,
         checks.none,
-        `진행 중인 체크가 없는데 필수 체크가 ${state.o.missingTimeout}분째 나타나지 않는다(나타나지 않은 필수 체크 ${names}). ` +
-          `PR 에 붙은 체크: ${seen}.`,
+        `진행 중인 체크가 없는데 필수 체크가 ${state.o.missingTimeout}분째 나타나지 않는다(나타나지 않은 필수 체크 ${names}). ` + `PR 에 붙은 체크: ${seen}.`,
         ' 필수 체크 이름이 틀렸을 수 있다(쉼표가 든 이름은 --required-check 로 준다)',
       )
     }
@@ -301,8 +295,12 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
       log(progress)
     }
     const expectedLeft = pending !== 0 ? await expectedCiLeft(stepContext, state) : null
-    const seconds = Math.min(queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec), expectedLeft), Math.max(0, limit - waited),
-      pending === 0 && missingLimit > 0 ? Math.max(0, missingLimit - idle) : Infinity, stepContext.waitLeft?.() ?? Infinity)
+    const seconds = Math.min(
+      queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec), expectedLeft),
+      Math.max(0, limit - waited),
+      pending === 0 && missingLimit > 0 ? Math.max(0, missingLimit - idle) : Infinity,
+      stepContext.waitLeft?.() ?? Infinity,
+    )
     await nap(stepContext, seconds)
     if (state.rechecking) state.recheckWaited += seconds
     waited += seconds
@@ -335,8 +333,7 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
     throw new CheckStop(n, failedLine(state, checks, checks.failed.length))
   }
   if (checkpoint && checkpoint.settle < settle && checks) {
-    throw new CheckPending(pending === 0 && checks.state === 'passed' ? '체크가 통과했다. 새 체크가 붙는지 다시 확인한다'
-      : waitNote(n, waited, pending ?? 0, checks.missing, checks.none))
+    throw new CheckPending(pending === 0 && checks.state === 'passed' ? '체크가 통과했다. 새 체크가 붙는지 다시 확인한다' : waitNote(n, waited, pending ?? 0, checks.missing, checks.none))
   }
   if (checks?.none && missing === 0 && checks.state === 'pending') {
     throw missingCheckStop(state, true, 'PR 에 CI 체크가 하나도 없다')

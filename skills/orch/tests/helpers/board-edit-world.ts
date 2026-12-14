@@ -24,7 +24,17 @@ export function save(items: unknown[], target = file) {
   writeFileSync(target, JSON.stringify({ items }, null, 1))
 }
 export function item(extra: Record<string, unknown> = {}) {
-  return { id: 'x', status: 'doing', title: '작업', details: [{ text: '1. 구현', done: true }, { text: '9) 리뷰', done: false }, { text: '참고', done: false }], ...extra }
+  return {
+    id: 'x',
+    status: 'doing',
+    title: '작업',
+    details: [
+      { text: '1. 구현', done: true },
+      { text: '9) 리뷰', done: false },
+      { text: '참고', done: false },
+    ],
+    ...extra,
+  }
 }
 export function git(...args: string[]) {
   const done = spawnSync('git', ['-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { encoding: 'utf8' })

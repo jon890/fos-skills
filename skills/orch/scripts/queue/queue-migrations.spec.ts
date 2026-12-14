@@ -45,18 +45,32 @@ function setup(t: TestContext, configured = true) {
   if (configured) writeFileSync(join(dir, '.orch', 'config.json'), JSON.stringify({ migrations: { dirs: { app: 'app' } } }))
   const stateFile = join(dir, 'state.json')
   const log = join(dir, 'calls.txt')
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_STATE: stateFile, FAKE_LOG: log, FAKE_REMOTE_HEAD: 'abc', MERGE_QUEUE_FAKE_GIT: '1', MERGE_QUEUE_SLEEP_SCALE: '0', ORCH_GH_CACHE: '0' }
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH}`,
+    FAKE_STATE: stateFile,
+    FAKE_LOG: log,
+    FAKE_REMOTE_HEAD: 'abc',
+    MERGE_QUEUE_FAKE_GIT: '1',
+    MERGE_QUEUE_SLEEP_SCALE: '0',
+    ORCH_GH_CACHE: '0',
+  }
   delete env.ORCH_DIR
   delete env.GH
   const pr = (version: number) => ({
-    state: 'OPEN', headRefOid: 'abc', headRefName: 'feat', baseRefName: 'main',
-    url: 'https://git.example.com/owner/repo/pull/1', isCrossRepository: false, mergeable: 'MERGEABLE',
+    state: 'OPEN',
+    headRefOid: 'abc',
+    headRefName: 'feat',
+    baseRefName: 'main',
+    url: 'https://git.example.com/owner/repo/pull/1',
+    isCrossRepository: false,
+    mergeable: 'MERGEABLE',
     statusCheckRollup: [{ name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS' }],
     files: [{ path: `app/V${version}__x.sql`, changeType: 'ADDED' }],
   })
   const write = (state: object) => writeFileSync(stateFile, JSON.stringify(state))
   const args = ['--repo', dir, '--threads-cmd', 'echo 0', '--no-sweep', '--keep-branch']
-  return { dir, env, pr, write, args, log: () => existsSync(log) ? readFileSync(log, 'utf8') : '', run: (...items: string[]) => spawnDone([process.execPath, runner, ...args, ...items], { env }) }
+  return { dir, env, pr, write, args, log: () => (existsSync(log) ? readFileSync(log, 'utf8') : ''), run: (...items: string[]) => spawnDone([process.execPath, runner, ...args, ...items], { env }) }
 }
 
 test('뒤바뀐 두 PR 은 번호가 낮은 것부터 실제 머지한다', { skip: !HAS_TOOLS }, async (t) => {
@@ -104,7 +118,11 @@ test('죽은 큐가 남긴 잠금은 다음 큐가 회수하고 머지한다', {
 test('프로세스 목록 조회 실패는 중복 큐와 구분하고 잠금을 남기지 않는다', { skip: !HAS_TOOLS }, async (t) => {
   const c = setup(t, false)
   c.write({ 1: c.pr(7) })
-  c.env.PS = writeNodeBin(join(c.dir, 'bin'), 'ps', `const args=process.argv.slice(2); if(args.includes('-Ao')) process.exit(1); const r=require('node:child_process').spawnSync('ps',args,{env:{...process.env,PATH:${JSON.stringify(process.env.PATH)}},encoding:'utf8'}); process.stdout.write(r.stdout||''); process.exit(r.status??1)`)
+  c.env.PS = writeNodeBin(
+    join(c.dir, 'bin'),
+    'ps',
+    `const args=process.argv.slice(2); if(args.includes('-Ao')) process.exit(1); const r=require('node:child_process').spawnSync('ps',args,{env:{...process.env,PATH:${JSON.stringify(process.env.PATH)}},encoding:'utf8'}); process.stdout.write(r.stdout||''); process.exit(r.status??1)`,
+  )
   const result = await c.run('1')
   assert.equal(result.code, 2, result.stdout + result.stderr)
   assert.match(result.stderr, /QUEUE-CHECK-FAILED.*프로세스 목록/)
@@ -143,7 +161,10 @@ test('머지 전 명령이 실행되는 동안 base 가 바뀌어도 다시 번�
   const c = setup(t)
   c.write({ 1: c.pr(7) })
   const update = join(c.dir, 'move-base.ts')
-  writeFileSync(update, "import fs from 'node:fs'; const f=process.env.FAKE_STATE!; const s=JSON.parse(fs.readFileSync(f,'utf8')); s._tree_paths=['app/V8__base.sql']; fs.writeFileSync(f,JSON.stringify(s))")
+  writeFileSync(
+    update,
+    "import fs from 'node:fs'; const f=process.env.FAKE_STATE!; const s=JSON.parse(fs.readFileSync(f,'utf8')); s._tree_paths=['app/V8__base.sql']; fs.writeFileSync(f,JSON.stringify(s))",
+  )
   const result = await c.run(`1:${process.execPath} '${update}'`)
   assert.equal(result.code, 1, result.stdout + result.stderr)
   assert.match(result.stdout, /--again/)
@@ -164,10 +185,7 @@ function notes(count: number): { path: string; changeType: string }[] {
 }
 
 function restNotes(count: number): { filename: string; status: string }[] {
-  return [
-    ...Array.from({ length: count }, (_, i) => ({ filename: `notes/${i}.md`, status: 'added' })),
-    { filename: 'app/V3__hidden.sql', status: 'added' },
-  ]
+  return [...Array.from({ length: count }, (_, i) => ({ filename: `notes/${i}.md`, status: 'added' })), { filename: 'app/V3__hidden.sql', status: 'added' }]
 }
 
 test('PR 파일이 100개로 잘리고 101번째가 더 낮은 번호면 그 번호부터 머지한다', { skip: !HAS_TOOLS }, async (t) => {
@@ -225,34 +243,39 @@ test('PR 파일이 3000개에서 git diff 를 구하지 못하면 머지하지 �
 
 // 직접 건 큐는 실행기(runner)를 프로세스로 띄운다. 진입점처럼 신호 처리기를 걸고 GitHub 는 메모리 모델이다.
 // 래퍼는 MERGE_QUEUE 로 같은 실행기를 머지 큐로 띄운다
-for (const entry of [[runner], [wrapper, '--no-finish']]) test(`${entry.length === 1 ? '직접 건 큐' : '루프가 쓰는 래퍼'}와 두 번째 큐는 겹쳐 돌지 않는다`, { skip: !HAS_TOOLS }, async (t) => {
-  const c = setup(t, false)
-  c.write({ 1: c.pr(7) })
-  const hooks = join(c.dir, '.orch', 'hooks')
-  mkdirSync(hooks)
-  const started = join(c.dir, 'started')
-  writeFileSync(join(hooks, 'before-merge.ts'), `import fs from 'node:fs'; if(process.env.FAKE_HOLD){fs.writeFileSync(${JSON.stringify(started)},''); setInterval(()=>{},1000)}`)
-  c.env.MERGE_QUEUE = runner
-  const first = spawn(process.execPath, [...entry, ...c.args, '1'], { env: { ...c.env, FAKE_HOLD: '1' }, stdio: 'ignore' })
-  const ended = new Promise((resolve) => first.on('exit', resolve))
-  t.after(() => first.kill('SIGKILL'))
-  const deadline = Date.now() + 15_000
-  while (!existsSync(started) && Date.now() < deadline) await sleep(50)
-  assert.ok(existsSync(started), '첫 큐의 머지 전 핸들러가 시작돼야 한다')
-  const second = spawn(process.execPath, [...entry, ...c.args, '1'], { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] })
-  let secondOutput = ''
-  second.stdout?.on('data', (data) => { secondOutput += String(data) })
-  second.stderr?.on('data', (data) => { secondOutput += String(data) })
-  const secondEnded = new Promise<number | null>((resolve) => second.on('exit', (code) => resolve(code)))
-  await sleep(100)
-  assert.equal(second.exitCode, null, '두 번째 큐는 첫 큐가 끝날 때까지 대기해야 한다')
-  assert.doesNotMatch(c.log(), /^pulls\.merge /m)
-  const queuePid = JSON.parse(readFileSync(join(c.dir, '.orch', 'state', 'merge-queue.lock'), 'utf8')).pid
-  process.kill(queuePid, 'SIGTERM')
-  await ended
-  const secondCode = await secondEnded
-  assert.equal(secondCode, 0, secondOutput)
-  assert.match(c.log(), /^pulls\.merge 1 /m)
-  assert.ok(!existsSync(join(c.dir, '.orch', 'state', 'merge-queue.lock')))
-  rmSync(hooks, { recursive: true })
-})
+for (const entry of [[runner], [wrapper, '--no-finish']])
+  test(`${entry.length === 1 ? '직접 건 큐' : '루프가 쓰는 래퍼'}와 두 번째 큐는 겹쳐 돌지 않는다`, { skip: !HAS_TOOLS }, async (t) => {
+    const c = setup(t, false)
+    c.write({ 1: c.pr(7) })
+    const hooks = join(c.dir, '.orch', 'hooks')
+    mkdirSync(hooks)
+    const started = join(c.dir, 'started')
+    writeFileSync(join(hooks, 'before-merge.ts'), `import fs from 'node:fs'; if(process.env.FAKE_HOLD){fs.writeFileSync(${JSON.stringify(started)},''); setInterval(()=>{},1000)}`)
+    c.env.MERGE_QUEUE = runner
+    const first = spawn(process.execPath, [...entry, ...c.args, '1'], { env: { ...c.env, FAKE_HOLD: '1' }, stdio: 'ignore' })
+    const ended = new Promise((resolve) => first.on('exit', resolve))
+    t.after(() => first.kill('SIGKILL'))
+    const deadline = Date.now() + 15_000
+    while (!existsSync(started) && Date.now() < deadline) await sleep(50)
+    assert.ok(existsSync(started), '첫 큐의 머지 전 핸들러가 시작돼야 한다')
+    const second = spawn(process.execPath, [...entry, ...c.args, '1'], { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] })
+    let secondOutput = ''
+    second.stdout?.on('data', (data) => {
+      secondOutput += String(data)
+    })
+    second.stderr?.on('data', (data) => {
+      secondOutput += String(data)
+    })
+    const secondEnded = new Promise<number | null>((resolve) => second.on('exit', (code) => resolve(code)))
+    await sleep(100)
+    assert.equal(second.exitCode, null, '두 번째 큐는 첫 큐가 끝날 때까지 대기해야 한다')
+    assert.doesNotMatch(c.log(), /^pulls\.merge /m)
+    const queuePid = JSON.parse(readFileSync(join(c.dir, '.orch', 'state', 'merge-queue.lock'), 'utf8')).pid
+    process.kill(queuePid, 'SIGTERM')
+    await ended
+    const secondCode = await secondEnded
+    assert.equal(secondCode, 0, secondOutput)
+    assert.match(c.log(), /^pulls\.merge 1 /m)
+    assert.ok(!existsSync(join(c.dir, '.orch', 'state', 'merge-queue.lock')))
+    rmSync(hooks, { recursive: true })
+  })

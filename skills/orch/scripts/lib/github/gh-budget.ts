@@ -38,13 +38,21 @@ function defaultTtl(args: string[], result?: RunResult, prHistory = true): numbe
   if (READ_COMMANDS.has(command)) {
     if (args.includes('--watch') || args.includes('--web')) return 0
     if (args[0] === 'repo') seconds = 300
-    if (command === 'pr list' && prHistory && result && option(args, '--json') &&
-        ['merged', 'closed'].includes(option(args, '--state', '-s') ?? '') && option(args, '--jq', '-q', '--template', '-t') === undefined) {
+    if (
+      command === 'pr list' &&
+      prHistory &&
+      result &&
+      option(args, '--json') &&
+      ['merged', 'closed'].includes(option(args, '--state', '-s') ?? '') &&
+      option(args, '--jq', '-q', '--template', '-t') === undefined
+    ) {
       try {
         const rows: unknown = JSON.parse(result.stdout)
         if (!Array.isArray(rows) || !rows.every(isObject)) return 0
         if (rows.length > 0) seconds = 86_400
-      } catch { return 0 }
+      } catch {
+        return 0
+      }
     }
   } else if (args[0] === 'api') {
     const method = option(args, '-X', '--method')?.toUpperCase()
@@ -98,12 +106,19 @@ const roots = new Map<string, string>()
 function cacheRoot(repo: string): string {
   const key = JSON.stringify([repo, process.env.ORCH_DIR])
   let root = roots.get(key)
-  if (!root) { root = join(orchDir(repo), 'state', 'gh'); roots.set(key, root) }
+  if (!root) {
+    root = join(orchDir(repo), 'state', 'gh')
+    roots.set(key, root)
+  }
   return root
 }
 
 function generation(root: string): string {
-  try { return readFileSync(join(root, 'generation'), 'utf8') } catch { return '' }
+  try {
+    return readFileSync(join(root, 'generation'), 'utf8')
+  } catch {
+    return ''
+  }
 }
 
 function invalidate(root: string): void {
@@ -111,7 +126,9 @@ function invalidate(root: string): void {
     const temporary = join(root, `generation.${randomUUID()}.tmp`)
     writeFileSync(temporary, randomUUID(), { mode: 0o600 })
     renameSync(temporary, join(root, 'generation'))
-  } catch { /* 캐시 폴더를 쓸 수 없어도 호출 결과를 유지한다. */ }
+  } catch {
+    /* 캐시 폴더를 쓸 수 없어도 호출 결과를 유지한다. */
+  }
 }
 
 export type BudgetOptions = {
@@ -136,9 +153,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   const configuredTtl = process.env.ORCH_GH_CACHE_TTL_SECONDS
   const disabled = options.passthrough || process.env.ORCH_GH_CACHE === '0' || (configuredTtl !== undefined && Number(configuredTtl) === 0)
   const ttl = disabled || writable ? 0 : options.cacheKey && options.ttlSeconds ? 60 : readTtl(args)
-  const key = digest(options.prHistory === false
-    ? [identity, args, options.cacheKey, 'recent-pr']
-    : options.cacheKey ? [identity, args, options.cacheKey] : [identity, args])
+  const key = digest(options.prHistory === false ? [identity, args, options.cacheKey, 'recent-pr'] : options.cacheKey ? [identity, args, options.cacheKey] : [identity, args])
   const file = join(root, 'cache', `${key}.json`)
   // 같은 저장소의 읽기를 묶는다. 쓰기는 세대 번호로 진행 중 읽기와 옛 응답을 무효화한다.
   const lock = join(root, 'lock')
@@ -162,7 +177,9 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
           if (Number.isInteger(pid) && pid > 0) {
             if (!alive(pid, { keepOnUnknownError: true })) rmSync(lock, { recursive: true, force: true })
           }
-        } catch { /* 잠금을 막 만든 프로세스가 pid 를 쓰기 전일 수 있다. */ }
+        } catch {
+          /* 잠금을 막 만든 프로세스가 pid 를 쓰기 전일 수 있다. */
+        }
         if (Date.now() >= deadline) throw new Error('gh cache lock timeout')
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
       }
@@ -177,15 +194,17 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         const entry: Entry = JSON.parse(readFileSync(file, 'utf8'))
         if (entry.generation === epoch && entry.expires > Date.now() && entry.result && typeof entry.result.stdout === 'string' && typeof entry.result.code === 'number') {
           hit = true
-          return result = entry.result
+          return (result = entry.result)
         }
-      } catch { /* 없거나 깨진 캐시는 새로 읽는다. */ }
+      } catch {
+        /* 없거나 깨진 캐시는 새로 읽는다. */
+      }
     }
     // 실행하지 않을 쓰기는 캐시를 비우지 않는다. 비우면 표시가 풀릴 때까지 캐시로 답하던 조회까지 실패한다
     const mark = limit ? activeMark(readMarks(root), limit.account, limit.host, limit.resource, Date.now()) : null
     if (mark) {
       limited = true
-      return result = rateLimitedResult(mark)
+      return (result = rateLimitedResult(mark))
     }
     // 쓰기 실패도 서버에서 반영됐을 수 있다. 저장소 전체를 비워 PR 목록과 run 조회도 무효화한다.
     if (writable) {
@@ -193,7 +212,9 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       try {
         rmSync(join(root, 'cache'), { recursive: true, force: true })
         mkdirSync(join(root, 'cache'), { mode: 0o700 })
-      } catch { /* 저장소 쓰기 권한이 바뀌어도 gh 는 실행한다. */ }
+      } catch {
+        /* 저장소 쓰기 권한이 바뀌어도 gh 는 실행한다. */
+      }
     }
     result = execute()
     if (limit && result.code !== 0) result = markRateLimit(root, limit, result)
@@ -204,21 +225,33 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         const temporary = `${file}.${randomUUID()}.tmp`
         writeFileSync(temporary, JSON.stringify({ expires: Date.now() + seconds * 1000, generation: epoch, result }), { mode: 0o600 })
         renameSync(temporary, file)
-      } catch { /* 캐시 저장 실패는 호출 성공을 바꾸지 않는다. */ }
+      } catch {
+        /* 캐시 저장 실패는 호출 성공을 바꾸지 않는다. */
+      }
     }
     return result
   } finally {
     // 쓰기가 끝나기 전에 시작한 읽기도 다음 호출에서 다시 조회하게 한다.
     if (!hit && !limited && writable) invalidate(root)
     if (locked) {
-      try { rmSync(lock, { recursive: true, force: true }) } catch { /* 호출 결과를 유지한다. */ }
+      try {
+        rmSync(lock, { recursive: true, force: true })
+      } catch {
+        /* 호출 결과를 유지한다. */
+      }
     }
     try {
       const now = new Date()
       mkdirSync(join(root, 'logs'), { recursive: true, mode: 0o700 })
       const command = args[0] === 'api' ? (args.includes('graphql') ? 'api graphql' : 'api') : args.slice(0, 2).join(' ')
-      appendFileSync(join(root, 'logs', `${now.toISOString().slice(0, 10)}.jsonl`), JSON.stringify({ time: now.toISOString(), command, durationMs: Date.now() - start, cacheHit: hit, caller: ghCaller(), ...(limited ? { rateLimited: true } : {}) }) + '\n', { mode: 0o600 })
-    } catch { /* 기록 오류로 gh 결과를 바꾸지 않는다. */ }
+      appendFileSync(
+        join(root, 'logs', `${now.toISOString().slice(0, 10)}.jsonl`),
+        JSON.stringify({ time: now.toISOString(), command, durationMs: Date.now() - start, cacheHit: hit, caller: ghCaller(), ...(limited ? { rateLimited: true } : {}) }) + '\n',
+        { mode: 0o600 },
+      )
+    } catch {
+      /* 기록 오류로 gh 결과를 바꾸지 않는다. */
+    }
   }
 }
 

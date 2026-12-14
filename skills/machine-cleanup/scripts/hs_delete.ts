@@ -253,14 +253,21 @@ export function oldEntries(dir: string, keep: number): string[] | null {
     }
   }
   dated.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0))
-  return dated.slice(keep).reverse().map(([name]) => `${dir}/${name}`)
+  return dated
+    .slice(keep)
+    .reverse()
+    .map(([name]) => `${dir}/${name}`)
 }
 
 // 저장소의 지금 「기록만 남음」 워크트리 경로. 목록을 읽지 못하면 null
 function prunablePaths(repo: string): Set<string> | null {
   const done = gitRun(repo, ['worktree', 'list', '--porcelain'])
   if (done.code !== 0) return null
-  return new Set(parseWorktrees(done.stdout).filter((w) => w.prunable).map((w) => w.path))
+  return new Set(
+    parseWorktrees(done.stdout)
+      .filter((w) => w.prunable)
+      .map((w) => w.path),
+  )
 }
 
 function worktrees(survey: Json[], paths: string[], apply: boolean): number {
@@ -314,10 +321,15 @@ function worktrees(survey: Json[], paths: string[], apply: boolean): number {
     const busy = [...cwds].some((c) => c === path || c.startsWith(`${path}/`))
     const reason = unreadable
       ? `사용 여부를 확인하지 못함(프로세스 ${unreadable}개를 읽지 못함)`
-      : busy ? '안에서 도는 프로세스가 있다'
-      : head.code !== 0 || status.code !== 0 ? '끝 커밋이나 변경 상태를 읽지 못함'
-      : head.stdout.trim() !== wt.tip ? '끝 커밋이 조사 때와 다르다'
-      : dirty ? `미커밋 변경 ${dirty}개` : null
+      : busy
+        ? '안에서 도는 프로세스가 있다'
+        : head.code !== 0 || status.code !== 0
+          ? '끝 커밋이나 변경 상태를 읽지 못함'
+          : head.stdout.trim() !== wt.tip
+            ? '끝 커밋이 조사 때와 다르다'
+            : dirty
+              ? `미커밋 변경 ${dirty}개`
+              : null
     if (reason) {
       write(1, `남김 ${path}: ${reason}\n`)
       continue
@@ -452,13 +464,14 @@ function hermes(cfg: Json, picks: string[], apply: boolean): number {
   return bad ? 1 : 0
 }
 
-const dbBytes = (db: string): number => ['', '-wal'].reduce((n, ext) => {
-  try {
-    return n + lstatSync(`${db}${ext}`).size
-  } catch {
-    return n
-  }
-}, 0)
+const dbBytes = (db: string): number =>
+  ['', '-wal'].reduce((n, ext) => {
+    try {
+      return n + lstatSync(`${db}${ext}`).size
+    } catch {
+      return n
+    }
+  }, 0)
 
 const mb = (n: number): string => `${(n / 1024 / 1024).toFixed(1)}M`
 
@@ -466,7 +479,11 @@ export function main(argv: string[]): number {
   const [sub, ...rest] = argv
   let parsed
   try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, options: { apply: { type: 'boolean' }, config: { type: 'string' }, survey: { type: 'string' }, clearance: { type: 'string' }, keep: { type: 'string' } } })
+    parsed = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: { apply: { type: 'boolean' }, config: { type: 'string' }, survey: { type: 'string' }, clearance: { type: 'string' }, keep: { type: 'string' } },
+    })
   } catch (error) {
     write(2, `${(error as Error).message}\n`)
     return 2

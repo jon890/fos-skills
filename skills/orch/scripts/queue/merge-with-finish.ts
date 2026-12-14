@@ -370,19 +370,27 @@ type StartedFinish = { child: ChildProcess }
 
 // 이번 호출이 시작한 자식 핸들로만 끝낸다. 앞서 돌던 다른 큐의 마무리는 건드리지 않는다.
 async function stopFinishes(started: StartedFinish[]): Promise<void> {
-  await Promise.all(started.map(async ({ child }) => {
-    const pid = child.pid!
-    if (child.exitCode === null && child.signalCode === null) {
-      const ended = new Promise<void>((resolve) => child.once('exit', () => resolve()))
-      const signal = (name: NodeJS.Signals) => {
-        try { process.kill(-pid, name) }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
+  await Promise.all(
+    started.map(async ({ child }) => {
+      const pid = child.pid!
+      if (child.exitCode === null && child.signalCode === null) {
+        const ended = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+        const signal = (name: NodeJS.Signals) => {
+          try {
+            process.kill(-pid, name)
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+          }
+        }
+        signal('SIGTERM')
+        await Promise.race([ended, sleep(1000)])
+        if (child.exitCode === null && child.signalCode === null) {
+          signal('SIGKILL')
+          await ended
+        }
       }
-      signal('SIGTERM')
-      await Promise.race([ended, sleep(1000)])
-      if (child.exitCode === null && child.signalCode === null) { signal('SIGKILL'); await ended }
-    }
-  }))
+    }),
+  )
 }
 
 // MERGE_QUEUE 의 명령줄. 옛 명령은 `.py` 면 python3, 그 밖은 bash 로 띄웠고 여기에 `.ts` 를 더했다(머리 주석)
@@ -407,8 +415,14 @@ async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
   const gone = () => !alive(target) || !existsSync(dir)
   if (gone()) return declined(`넘길 큐(pid ${target}) 가 돌지 않는다`)
   writeJoin(file, {
-    pr: Number(pr.number), item: pr.queueArg, head: wrapper.joinHead as string, run: wrapper.run as string,
-    last: pr.mark === '!', pid: process.pid, at: new Date().toISOString(), status: 'pending',
+    pr: Number(pr.number),
+    item: pr.queueArg,
+    head: wrapper.joinHead as string,
+    run: wrapper.run as string,
+    last: pr.mark === '!',
+    pid: process.pid,
+    at: new Date().toISOString(),
+    status: 'pending',
   })
   out(`JOIN-WAIT ${pr.number} pid ${target}`)
   const pollMs = Number(process.env.ORCH_JOIN_POLL_MS || 5000)
@@ -468,7 +482,7 @@ export async function main(argv: string[]): Promise<number> {
     process.stderr.write(`merge-with-finish: ${e.message}\n`)
     return 2
   }
-  const mainGuard = guardWrite(wrapper.repo, 'queue merge', wrapper.notMain, { prs: prs.map(pr => pr.number) })
+  const mainGuard = guardWrite(wrapper.repo, 'queue merge', wrapper.notMain, { prs: prs.map((pr) => pr.number) })
   if (mainGuard.code !== 0) return mainGuard.code
   if (wrapper.notMain !== undefined) {
     wrapper.finishArg.push('--not-main', wrapper.notMain)
@@ -477,7 +491,12 @@ export async function main(argv: string[]): Promise<number> {
   // 머리 주석의 0. 마무리를 띄우기 전에 잡는다. 실행권 없이 띄운 마무리를 거절 뒤에 끝내면 진행 중인 쪽의 마무리를 끝낼 수 있다
   const token = newToken()
   const run = wrapper.run ?? pairValue(wrapper.finishArg, '--run')
-  const claimed = claimPrs(wrapper.repo, 'queue', prs.map((pr) => pr.number), { token, note: `queue merge${run ? ` run=${run}` : ''}` })
+  const claimed = claimPrs(
+    wrapper.repo,
+    'queue',
+    prs.map((pr) => pr.number),
+    { token, note: `queue merge${run ? ` run=${run}` : ''}` },
+  )
   if (claimed.kind !== 'ok') {
     const refused = refusal(claimed)
     for (const line of refused.lines) out(line)
@@ -501,12 +520,16 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (joins) makeParent(join(joins, 'x'), wrapper.repo)
     // 코드 2 여도 큐가 이미 시작됐으면 머지된 PR 의 마무리를 남긴다.
-    const done = await launcher().runInherit(queueCommand(process.env.MERGE_QUEUE || scriptPath('merge_queue'), queue), { timeoutMs: NO_LIMIT_MS, env: { ...shortEnv(), MERGE_QUEUE_ACCEPTED_FILE: accepted, ORCH_QUEUE_CLAIM_TOKEN: token, ...(joins ? { [JOIN_DIR_ENV]: joins } : {}) } })
+    const done = await launcher().runInherit(queueCommand(process.env.MERGE_QUEUE || scriptPath('merge_queue'), queue), {
+      timeoutMs: NO_LIMIT_MS,
+      env: { ...shortEnv(), MERGE_QUEUE_ACCEPTED_FILE: accepted, ORCH_QUEUE_CLAIM_TOKEN: token, ...(joins ? { [JOIN_DIR_ENV]: joins } : {}) },
+    })
     keepFinishes = done.code !== 2 || existsSync(accepted)
     return done.code
   } finally {
-    try { if (!keepFinishes) await stopFinishes(started) }
-    finally {
+    try {
+      if (!keepFinishes) await stopFinishes(started)
+    } finally {
       if (joins) rmSync(joins, { recursive: true, force: true })
       rmSync(admissionDir, { recursive: true, force: true })
       for (const claim of claims) releaseClaim(claim)

@@ -6,7 +6,8 @@ import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts
 
 async function main([command, ...args]: string[]): Promise<number> {
   const { values } = parseArgs({
-    args, options: { ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, id: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' } },
+    args,
+    options: { ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, id: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' } },
   })
   const repo = mainCheckout(values.repo ?? process.cwd())
   if (values.help) {
@@ -22,7 +23,7 @@ async function main([command, ...args]: string[]): Promise<number> {
   if (command !== 'drop' || !values.id) throw new Error('사용법: orch worker wait-drop <id>')
   const guard = guardWrite(repo, 'worker wait-drop', values['not-main'])
   if (guard.code !== 0) return guard.code
-  if (!await dropLaunchWait(repo, values.id)) {
+  if (!(await dropLaunchWait(repo, values.id))) {
     console.error(`대기 중인 항목을 찾지 못했다: ${values.id}`)
     return 1
   }
@@ -30,8 +31,12 @@ async function main([command, ...args]: string[]): Promise<number> {
   return 0
 }
 
-
-main(process.argv.slice(2)).then((code) => { process.exitCode = code }, (error: Error) => {
-  console.error(`launch-queue: ${error.message}`)
-  process.exitCode = 1
-})
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code
+  },
+  (error: Error) => {
+    console.error(`launch-queue: ${error.message}`)
+    process.exitCode = 1
+  },
+)

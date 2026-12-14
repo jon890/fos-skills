@@ -70,7 +70,10 @@ beforeEach(() => {
   process.env.ORCH_MACHINE_DIR = join(tmp, 'machine')
 })
 
-afterEach(() => { delete process.env.ORCH_MACHINE_DIR; rmSync(tmp, { recursive: true, force: true }) })
+afterEach(() => {
+  delete process.env.ORCH_MACHINE_DIR
+  rmSync(tmp, { recursive: true, force: true })
+})
 
 const ok = (result: unknown) => JSON.stringify({ result })
 
@@ -80,11 +83,7 @@ function row(handle: string, state = 'owned', run = 'run_a'): WorkerRow {
 
 // 범위 없는 worker-list 는 scope 가 bound 면 첫 Run 만, all 이면 모든 Run 을 준다.
 // run-list 는 한 페이지에 Run 하나씩 주고 cursor 로 잇는다. failRun 의 --run 조회는 실패한다.
-function orcaRules(
-  terminals: unknown[],
-  runs: Record<string, WorkerRow[]>,
-  opts: { scope?: string; failRun?: string } = {},
-): FakeRule[] {
+function orcaRules(terminals: unknown[], runs: Record<string, WorkerRow[]>, opts: { scope?: string; failRun?: string } = {}): FakeRule[] {
   const scope = opts.scope ?? 'bound'
   const ids = Object.keys(runs)
   const rules: FakeRule[] = [{ args: ['terminal', 'list'], stdout: ok({ terminals }) }]
@@ -151,9 +150,7 @@ describe('blocker', () => {
   })
 
   test('bound 범위에서 한 Run 이라도 읽지 못하면 조회 실패다', async () => {
-    orca.setRules(
-      orcaRules([{ handle: 't', worktreePath: wt }], { run_a: [row('x')], run_b: [row('y', 'owned', 'run_b')] }, { failRun: 'run_b' }),
-    )
+    orca.setRules(orcaRules([{ handle: 't', worktreePath: wt }], { run_a: [row('x')], run_b: [row('y', 'owned', 'run_b')] }, { failRun: 'run_b' }))
     assert.equal(await blocker(wt), FAILED)
   })
 
@@ -180,16 +177,18 @@ describe('blocker', () => {
     const rules = (bState: string): FakeRule[] => [
       {
         args: ['terminal', 'list'],
-        stdout: ok({ terminals: [{ handle: 'a', worktreePath: wt }, { handle: 'b', worktreePath: wt }] }),
+        stdout: ok({
+          terminals: [
+            { handle: 'a', worktreePath: wt },
+            { handle: 'b', worktreePath: wt },
+          ],
+        }),
       },
       {
         args: ['worker-list'],
         stdout: ok({
           scope: { source: 'all' },
-          workers: [
-            { resource: { terminalHandle: 'a', ownershipState: 'user_owned' } },
-            { resource: { terminalHandle: 'b', ownershipState: bState } },
-          ],
+          workers: [{ resource: { terminalHandle: 'a', ownershipState: 'user_owned' } }, { resource: { terminalHandle: 'b', ownershipState: bState } }],
         }),
       },
     ]
@@ -267,12 +266,17 @@ describe('rowHandles', () => {
 describe('실행 단위 스냅샷과 끝난 Run 캐시', () => {
   const old = '2000-01-01T00:00:00Z'
   const finished = (handle: string, run = 'run_a'): WorkerRow => ({
-    ...row(handle, 'owned', run), dispatchStatus: 'completed', workerState: 'succeeded',
+    ...row(handle, 'owned', run),
+    dispatchStatus: 'completed',
+    workerState: 'succeeded',
   })
 
   test('60초가 지나고 동시에 다시 불러도 전체 목록은 실행 중 한 번만 읽는다', async (t) => {
     let count = 0
-    const workers = cached(async () => { count++; return [row('t')] })
+    const workers = cached(async () => {
+      count++
+      return [row('t')]
+    })
     let now = 0
     t.mock.method(performance, 'now', () => now)
     await Promise.all([workers(), workers()])
@@ -309,9 +313,7 @@ describe('실행 단위 스냅샷과 끝난 Run 캐시', () => {
     const rules = (terminals: unknown[], state = 'owned'): FakeRule[] => [
       { args: ['terminal', 'list'], stdout: ok({ terminals }) },
       { args: ['run-list'], stdout: ok({ runs: [{ id: 'run_a', updated_at: old }] }) },
-      { args: ['worker-list', '--run', 'run_a'], stdout: ok({ scope: { source: 'flag' }, workers: [
-        { ...finished('t'), resource: { terminalHandle: 't', ownershipState: state } },
-      ] }) },
+      { args: ['worker-list', '--run', 'run_a'], stdout: ok({ scope: { source: 'flag' }, workers: [{ ...finished('t'), resource: { terminalHandle: 't', ownershipState: state } }] }) },
       { args: ['worker-list'], stdout: ok({ scope: { source: 'bound' }, workers: [] }) },
     ]
     orca.setRules(rules([]))
@@ -325,15 +327,26 @@ describe('실행 단위 스냅샷과 끝난 Run 캐시', () => {
 
   test('삭제 직전에는 해당 경로와 새로 생기거나 갱신된 Run 만 다시 읽어 넘겨받기를 찾는다', async () => {
     const info = (id: string, updated_at = old) => ({ id, updated_at })
-    const rows = (run: string, path: string, state = 'owned') => [{ ...finished(run, run), resource: {
-      terminalHandle: run, ownershipState: state, worktreeId: `repo::${path}`,
-    } }]
+    const rows = (run: string, path: string, state = 'owned') => [
+      {
+        ...finished(run, run),
+        resource: {
+          terminalHandle: run,
+          ownershipState: state,
+          worktreeId: `repo::${path}`,
+        },
+      },
+    ]
     const rules = (changed: boolean): FakeRule[] => [
       { args: ['terminal', 'list'], stdout: ok({ terminals: [{ handle: 'run_a', worktreePath: wt }] }) },
       { args: ['run-list'], stdout: ok({ runs: [info('run_a'), info('run_b'), info('run_changed', changed ? '2001-01-01T00:00:00Z' : old), ...(changed ? [info('run_new')] : [])] }) },
-      ...['run_a', 'run_b', 'run_changed', 'run_new'].map((id) => ({ args: ['worker-list', '--run', id], stdout: ok({
-        scope: { source: 'flag' }, workers: rows(id, id === 'run_a' ? wt : `${wt}-other`, changed ? 'user_owned' : 'owned'),
-      }) })),
+      ...['run_a', 'run_b', 'run_changed', 'run_new'].map((id) => ({
+        args: ['worker-list', '--run', id],
+        stdout: ok({
+          scope: { source: 'flag' },
+          workers: rows(id, id === 'run_a' ? wt : `${wt}-other`, changed ? 'user_owned' : 'owned'),
+        }),
+      })),
       { args: ['worker-list'], stdout: ok({ scope: { source: 'bound' }, workers: [] }) },
     ]
     orca.setRules(rules(false))
@@ -345,7 +358,10 @@ describe('실행 단위 스냅샷과 끝난 Run 캐시', () => {
     const before = calls('--run').length
     orca.setRules(rules(true))
     assert.equal(await blocker(wt, new Set(), () => snapshot.forWorktree(wt)), KEPT)
-    const again = calls('--run').slice(before).map((c) => c.argv[c.argv.indexOf('--run') + 1]).sort()
+    const again = calls('--run')
+      .slice(before)
+      .map((c) => c.argv[c.argv.indexOf('--run') + 1])
+      .sort()
     assert.deepEqual(again, ['run_a', 'run_b', 'run_changed', 'run_new'])
   })
 })

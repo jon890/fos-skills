@@ -36,7 +36,13 @@ function setup(env: Record<string, string | undefined> = {}) {
   box.script('docker', DOCKER)
   const full = box.env({ LOG: log, MARKER: marker, ...env })
   const run = (id: string, extra: string[] = []) => box.run('runtime_start', [file, '--runtime', id, '--interval', '0.1', ...extra], { env: full })
-  const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]) : [])
+  const calls = () =>
+    existsSync(log)
+      ? readFileSync(log, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => JSON.parse(l) as string[])
+      : []
   return { box, run, calls, file }
 }
 
@@ -51,17 +57,26 @@ describe('REQ3 켜기', () => {
     assert.equal(done.code, 0, done.stderr)
     assert.ok(done.stdout.includes('켜는 중: Docker Desktop(docker-desktop)  open -a Docker\n'), done.stdout)
     assert.ok(/켜짐: Docker Desktop\(docker-desktop\) \d+초 뒤 docker info 성공\n/.test(done.stdout), done.stdout)
-    assert.deepEqual(calls().filter((c) => c[0] === 'open'), [['open', '-a', 'Docker']])
+    assert.deepEqual(
+      calls().filter((c) => c[0] === 'open'),
+      [['open', '-a', 'Docker']],
+    )
     assert.ok(calls().some((c) => c[0] === 'docker' && c.join(' ') === 'docker --context desktop-linux info'))
   })
 
   test('OrbStack 은 orb start, Colima 프로필은 colima start -p <프로필> 이다', () => {
     const orb = setup()
     assert.equal(orb.run('orbstack').code, 0)
-    assert.deepEqual(orb.calls().filter((c) => c[0] === 'orb'), [['orb', 'start']])
+    assert.deepEqual(
+      orb.calls().filter((c) => c[0] === 'orb'),
+      [['orb', 'start']],
+    )
     const colima = setup()
     assert.equal(colima.run('colima:work').code, 0)
-    assert.deepEqual(colima.calls().filter((c) => c[0] === 'colima'), [['colima', 'start', '-p', 'work']])
+    assert.deepEqual(
+      colima.calls().filter((c) => c[0] === 'colima'),
+      [['colima', 'start', '-p', 'work']],
+    )
     assert.ok(colima.calls().some((c) => c.join(' ') === 'docker --context colima-work info'))
   })
 
@@ -70,7 +85,10 @@ describe('REQ3 켜기', () => {
     const done = run('docker-desktop')
     assert.equal(done.code, 0)
     assert.equal(done.stdout, '이미 켜져 있다: Docker Desktop(docker-desktop)\n')
-    assert.deepEqual(calls().filter((c) => c[0] === 'open'), [])
+    assert.deepEqual(
+      calls().filter((c) => c[0] === 'open'),
+      [],
+    )
   })
 
   test('준비되지 않으면 제한 시간 뒤 켜지 못함과 0 이 아닌 종료 코드가 나온다', () => {

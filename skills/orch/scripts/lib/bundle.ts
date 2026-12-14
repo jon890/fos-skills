@@ -23,16 +23,22 @@ export function staleBundleWarning(bundle: string, configDir: string): string | 
   return current === null ? null : `STALE-BUNDLE orch: ${bundle} 는 현재 설치본과 다르다. 현재 진입점: ${entryOf(current)}`
 }
 
-export function ownBundle(): string { return bundle }
+export function ownBundle(): string {
+  return bundle
+}
 
 export function bundleVersion(bundle: string): string | null {
   try {
     const value: unknown = JSON.parse(readFileSync(join(bundle, '.claude-plugin', 'plugin.json'), 'utf8')).version
     return typeof value === 'string' && value.trim() ? value : null
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
-export function bundleRoot(): string { return resolve(dirname(fileURLToPath(import.meta.url)), '../..') }
+export function bundleRoot(): string {
+  return resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+}
 
 const skill = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const parent = dirname(skill)

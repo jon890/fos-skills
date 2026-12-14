@@ -51,8 +51,14 @@ function stateFile(repo: string): string {
 }
 
 function isEntry(value: unknown): value is Entry {
-  return isObject(value) && Number.isInteger(value.pid) && typeof value.log === 'string' && typeof value.at === 'string' &&
-    (value.end === null || typeof value.end === 'string') && typeof value.announced === 'boolean'
+  return (
+    isObject(value) &&
+    Number.isInteger(value.pid) &&
+    typeof value.log === 'string' &&
+    typeof value.at === 'string' &&
+    (value.end === null || typeof value.end === 'string') &&
+    typeof value.announced === 'boolean'
+  )
 }
 
 function readState(file: string): BotPrState {

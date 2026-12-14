@@ -124,7 +124,9 @@ import { dropStaleErrors } from './steps/errors.ts'
 import { ciEntries, iso, lines, log, oneLine, setLogFile, stallEntries } from './steps/shared.ts'
 import { worktreeSshAgentLines } from '../lib/launch/ssh-agent.ts'
 
-function startWaitMs(): number { return envMs('ORCH_LOOP_START_WAIT_SEC', 30) }
+function startWaitMs(): number {
+  return envMs('ORCH_LOOP_START_WAIT_SEC', 30)
+}
 
 const STOP_WAIT_MS = 20_000
 
@@ -453,7 +455,15 @@ async function judgeAndTake(ctx: Context, entrypoint: string, options: StartOpti
       settlePending(ctx.repo, tried, moved.remaining, moved.workers)
     }
     // 메인은 이 Run 인데 루프가 다른 Run 의 명의로 묶였다(배포 전부터 등록된 앞 Run 이 죽었다). 이 Run 의 명의로 다시 띄운다
-    return misbound ? takeOver(ctx, entrypoint, registered.filter((r) => r !== run && !main.alive.includes(r)), null, null) : null
+    return misbound
+      ? takeOver(
+          ctx,
+          entrypoint,
+          registered.filter((r) => r !== run && !main.alive.includes(r)),
+          null,
+          null,
+        )
+      : null
   }
   // 배포 전부터 등록된 Run 은 스스로 빠질 때까지 지금 흐름이다(스펙 DECISION24)
   if (registered.includes(run)) return null
@@ -499,7 +509,9 @@ async function restartForHandle(ctx: Context, entrypoint: string, registered: st
     log(`LOOP-REPLACE-HELD ${previous} ${why}`)
     log(`LOOP-REBIND orca orchestration run-use --id ${shQuote(run)} --from ${shQuote(previous)}`)
     log(`TAKEOVER-WITH ${orchWord()} loop start --take-over --confirmed "<사용자 답>"`)
-    log(`안내: 같은 Run 의 코디네이터 ${previous} 가 일하고 있어 루프를 이 터미널로 옮기지 않았다. 이 세션은 코디네이터를 맡지 않는다. LOOP-REBIND 줄로 Run 을 앞 터미널에 되돌리고, 사용자가 넘겨받기를 확인했을 때만 TAKEOVER-WITH 줄을 쓴다`)
+    log(
+      `안내: 같은 Run 의 코디네이터 ${previous} 가 일하고 있어 루프를 이 터미널로 옮기지 않았다. 이 세션은 코디네이터를 맡지 않는다. LOOP-REBIND 줄로 Run 을 앞 터미널에 되돌리고, 사용자가 넘겨받기를 확인했을 때만 TAKEOVER-WITH 줄을 쓴다`,
+    )
     return 6
   }
   if (activity.kind !== 'gone') {
@@ -528,14 +540,23 @@ async function takeOver(ctx: Context, entrypoint: string, drop: string[], confir
   // 지우기 전에 이 Run 을 먼저 등록한다. 등록이 비는 틈에 다른 세션이 판정 없이 등록하지 않게 한다.
   // 남기는 Run(살아 있는 배포 전 등록)보다 앞에 서야 메인이다. 그래서 그 Run 들보다 이른 시각으로 쓴다
   const kept = registeredRuns(ctx.repo).filter((entry) => entry.run !== run && !drop.includes(entry.run))
-  const first = kept.map((entry) => Date.parse(entry.registered_at)).filter(Number.isFinite).sort((a, b) => a - b)[0]
+  const first = kept
+    .map((entry) => Date.parse(entry.registered_at))
+    .filter(Number.isFinite)
+    .sort((a, b) => a - b)[0]
   const at = first === undefined ? new Date().toISOString() : new Date(first - 1).toISOString()
   registerRun(ctx.repo, run, ctx.specsDir, false, process.env.ORCA_TERMINAL_HANDLE, at)
   for (const r of drop) unregisterRun(ctx.repo, r)
   writePending(ctx.repo, [...pendingRuns(ctx.repo), ...drop])
   for (const line of announce(ctx.repo, run, drop, confirmed, previousMain)) log(line)
   // 새 루프가 시작할 때 앞 루프의 alive_at 이전 등록을 지우는데, 남기는 Run 은 지우지 않게 넘긴다(스펙 DECISION24)
-  const code = await launch(ctx, entrypoint, false, false, kept.map((entry) => entry.run))
+  const code = await launch(
+    ctx,
+    entrypoint,
+    false,
+    false,
+    kept.map((entry) => entry.run),
+  )
   if (code !== 0) {
     log('TAKEOVER-FAIL start')
     log('안내: 앞 Run 등록은 지웠고 이 Run 이 메인이다. 같은 --start 를 다시 부르면 띄우고 남은 worker 를 옮긴다')
@@ -772,7 +793,9 @@ function foreignStop(repo: string, state: LoopState | null, runs: string[]): num
   const who = caller.kind === 'unknown' ? 'unknown' : (caller.run ?? '-')
   const others = runs.filter((r) => caller.kind !== 'caller' || r !== caller.run)
   log(`LOOP-STOP-FOREIGN ${state?.pid ?? '-'} runs=${runs.join(',')} caller=${who}`)
-  log(`LOOP-STOP-NOTIFY ${ownerNotice(repo, others[0] ?? runs[0], '상주 루프를 멈춰 주세요', `${repo} 의 루프(pid ${state?.pid ?? '-'})를 멈추거나 다시 띄워 달라. <이유>`, caller.kind === 'caller' && caller.run !== null)}`)
+  log(
+    `LOOP-STOP-NOTIFY ${ownerNotice(repo, others[0] ?? runs[0], '상주 루프를 멈춰 주세요', `${repo} 의 루프(pid ${state?.pid ?? '-'})를 멈추거나 다시 띄워 달라. <이유>`, caller.kind === 'caller' && caller.run !== null)}`,
+  )
   const self = caller.kind === 'unknown' ? '이 세션의 Run 을 읽지 못했다' : caller.run ? `이 세션은 Run ${caller.run} 에 묶였다` : '이 세션은 어떤 Run 에도 묶이지 않았다'
   log(
     `안내: 이 루프는 Run ${others.join(', ')} 의 것이고 ${self}. 멈추지도 등록을 지우지도 않았다. ` +
@@ -835,13 +858,15 @@ export function status(repo: string): number {
 
 // stderr 의 마지막 원인 줄을 우선하고 없으면 stdout 의 마지막 오류 줄을 쓴다.
 export function tickCause(stdout: string[], stderr: string[]): string | null {
-  const relevant = (line: string) => line.trim() && !/^\s+at\s/.test(line) && !/^(?:STALE-BUNDLE |Node\.js v|\(node:\d+\) (?:\[[^\]]+\] )?\w*Warning:|\(Use .*--trace-(?:warnings|deprecation|uncaught)\b)/.test(line.trim())
-  const error = stderr.filter(relevant).at(-1)
-    ?? stdout.filter(line => relevant(line) && (line.startsWith('orch-loop:') || /오류|실패|Error/.test(line))).at(-1)
+  const relevant = (line: string) =>
+    line.trim() && !/^\s+at\s/.test(line) && !/^(?:STALE-BUNDLE |Node\.js v|\(node:\d+\) (?:\[[^\]]+\] )?\w*Warning:|\(Use .*--trace-(?:warnings|deprecation|uncaught)\b)/.test(line.trim())
+  const error = stderr.filter(relevant).at(-1) ?? stdout.filter((line) => relevant(line) && (line.startsWith('orch-loop:') || /오류|실패|Error/.test(line))).at(-1)
   return error?.slice(0, 200) ?? null
 }
 
-export function causeKey(reason: string): string { return reason.replace(/\d+/g, '#') }
+export function causeKey(reason: string): string {
+  return reason.replace(/\d+/g, '#')
+}
 
 // 틱 자식의 출력에서 결과 줄을 꺼내고 나머지를 로그로 옮긴다
 function tickResult(done: RunResult, staleLogged = false): { result: TickResult | null; reason: string | null } {
@@ -868,7 +893,6 @@ function tickResult(done: RunResult, staleLogged = false): { result: TickResult 
   return { result, reason: null }
 }
 
-
 // 틱 자식 하나를 돌리고 결과를 받는다. 실제 루프는 늘 entrypoint 를 새 프로세스로 띄운다.
 // 테스트 진입점(tests/fixtures/orch-loop-run.ts)만 --once 에서 같은 프로세스 호출을 넘겨 node 를 한 번 덜 띄운다
 export type TickRunner = (args: string[], opts: RunOptions) => Promise<RunResult>
@@ -879,7 +903,9 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   try {
     const parsed = JSON.parse(process.env[HANDOVER_ENV] ?? 'null')
     if (parsed && Number.isInteger(parsed.from) && parsed.from > 0 && typeof parsed.had_runs === 'boolean') handover = parsed
-  } catch { /* 읽지 못한 환경 값은 보통 시작으로 처리한다 */ }
+  } catch {
+    /* 읽지 못한 환경 값은 보통 시작으로 처리한다 */
+  }
   delete process.env[HANDOVER_ENV]
   const update = newSelfUpdate()
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
@@ -905,22 +931,24 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   const before = readLoop(ctx.repo)
   const cutoff = typeof before?.alive_at === 'string' ? Date.parse(before.alive_at) : Number.NaN
   const restartNotices: Record<string, string> = {}
-  if (isObject(before?.restart_notices)) for (const [run, since] of Object.entries(before.restart_notices)) {
-    if (typeof since === 'string') restartNotices[run] = since
-  }
+  if (isObject(before?.restart_notices))
+    for (const [run, since] of Object.entries(before.restart_notices)) {
+      if (typeof since === 'string') restartNotices[run] = since
+    }
   if (Number.isFinite(cutoff) && Date.now() - cutoff > Math.max(3 * (before?.tick_sec ?? 300), 120) * 1000) {
     for (const entry of registeredRuns(ctx.repo)) {
       restartNotices[entry.run] ??= before!.alive_at
     }
   }
   const keep = keptRuns()
-  if (!handover) for (const entry of registeredRuns(ctx.repo)) {
-    if (entry.run === ctx.run || keep.has(entry.run) || !Number.isFinite(cutoff)) continue
-    const at = Date.parse(entry.registered_at)
-    if (Number.isFinite(at) && at > cutoff) continue
-    unregisterRun(ctx.repo, entry.run)
-    log(`앞 루프의 Run ${entry.run} 등록을 지웠다. 그 세션이 살아 있으면 LOOP-RESTARTED 메시지나 doctor 안내를 따라 다시 등록한다`)
-  }
+  if (!handover)
+    for (const entry of registeredRuns(ctx.repo)) {
+      if (entry.run === ctx.run || keep.has(entry.run) || !Number.isFinite(cutoff)) continue
+      const at = Date.parse(entry.registered_at)
+      if (Number.isFinite(at) && at > cutoff) continue
+      unregisterRun(ctx.repo, entry.run)
+      log(`앞 루프의 Run ${entry.run} 등록을 지웠다. 그 세션이 살아 있으면 LOOP-RESTARTED 메시지나 doctor 안내를 따라 다시 등록한다`)
+    }
   if (!handover && ctx.run) registerRun(ctx.repo, ctx.run, ctx.specsDir)
   let runs = registeredRuns(ctx.repo).map((entry) => entry.run)
   // 등록된 Run 이 있던 루프는 마지막 Run 이 빠지면 끝난다. 처음부터 Run 이 없던 루프는 --stop 까지 돈다(머리 주석의 「Run」)
@@ -955,15 +983,21 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   if (handover) releaseHandoverStderr()
   if (runs.length === 0 && !ctx.run) log('경고: Run id 가 없어 질문 확인을 건너뛴다. --run 이나 finish.run 으로 준다')
   let timer: ReturnType<typeof setInterval> | null = null
-  const stopTimer = () => { if (timer !== null) clearInterval(timer); timer = null }
+  const stopTimer = () => {
+    if (timer !== null) clearInterval(timer)
+    timer = null
+  }
   const startTimer = () => {
     stopTimer()
     timer = setInterval(() => {
       // 폴더가 없으면 loop.json 쓰기가 상태 폴더를 다시 만든다(머리 주석의 「대상 폴더」)
       if (missingRepo(ctx.repo)) return
       state.alive_at = iso()
-      try { writeLoop(ctx.repo, state) }
-      catch (e) { log(`orch-loop: loop.json 에 alive_at 을 쓰지 못했다: ${oneLine(e)}`) }
+      try {
+        writeLoop(ctx.repo, state)
+      } catch (e) {
+        log(`orch-loop: loop.json 에 alive_at 을 쓰지 못했다: ${oneLine(e)}`)
+      }
     }, interval * 1000)
   }
   startTimer()
@@ -983,8 +1017,11 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         if (reason !== null) {
           log(`WATCH-ERROR slow-tick: ${reason}`)
           if (causeKey(state.errors[key] ?? '') !== causeKey(reason)) {
-            try { sendNotice('WATCH-ERROR', null, `slow-tick: ${reason}`, state.run, ctx.repo) }
-            catch (e) { log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`) }
+            try {
+              sendNotice('WATCH-ERROR', null, `slow-tick: ${reason}`, state.run, ctx.repo)
+            } catch (e) {
+              log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+            }
           }
         }
         state.errors[key] = reason
@@ -993,7 +1030,9 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         writeLoop(ctx.repo, state)
       })
       .catch((e) => log(`orch-loop: 느린 틱을 마무리하지 못했다: ${oneLine(e)}`))
-      .finally(() => { slow = null })
+      .finally(() => {
+        slow = null
+      })
   try {
     for (let n = 1; ; n++) {
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? 'SIGTERM')
@@ -1007,8 +1046,10 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       state.runs = runs
       state.run = runs[0] ?? ctx.run
       for (const [run, since] of Object.entries(restartNotices)) {
-        try { sendNotice('LOOP-RESTARTED', null, `${since} 부터 멈춰 있었다`, run, ctx.repo); delete restartNotices[run] }
-        catch (e) {
+        try {
+          sendNotice('LOOP-RESTARTED', null, `${since} 부터 멈춰 있었다`, run, ctx.repo)
+          delete restartNotices[run]
+        } catch (e) {
           log(`NOTICE-FAIL LOOP-RESTARTED ${oneLine(e)}`)
           // 앞 루프의 등록을 뺀 Run 은 더 맡지 않는다. 실패한 알림을 다음 틱이나 시작으로 넘기지 않는다.
           if (!isRegistered(ctx.repo, run)) delete restartNotices[run]
@@ -1029,25 +1070,35 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? 'SIGTERM')
       if (!once) {
         try {
-          await checkPluginUpdates(ctx.repo, report => {
+          await checkPluginUpdates(ctx.repo, (report) => {
             for (const run of registeredRuns(ctx.repo)) {
-              try { sendNotice('PLUGIN-UPDATE-FAIL', null, updateSummary(report), run.run, ctx.repo) }
-              catch (e) { log(`NOTICE-FAIL PLUGIN-UPDATE-FAIL ${oneLine(e)}`) }
+              try {
+                sendNotice('PLUGIN-UPDATE-FAIL', null, updateSummary(report), run.run, ctx.repo)
+              } catch (e) {
+                log(`NOTICE-FAIL PLUGIN-UPDATE-FAIL ${oneLine(e)}`)
+              }
             }
           })
-        } catch (e) { log(`PLUGIN-UPDATE-FAIL ${oneLine(e)}`) }
+        } catch (e) {
+          log(`PLUGIN-UPDATE-FAIL ${oneLine(e)}`)
+        }
         // 하루 한 번 새 모델과 같은 계열의 새 세대를 본다(model-watch.ts 머리 주석). 알림은 등록된 Run 모두에 보낸다
         try {
           watchModels(ctx.repo, {
             notify: ({ kind, text }) => {
               log(`${kind} ${text}`)
               for (const run of registeredRuns(ctx.repo)) {
-                try { sendNotice(kind, null, text, run.run, ctx.repo) }
-                catch (e) { log(`NOTICE-FAIL ${kind} ${oneLine(e)}`) }
+                try {
+                  sendNotice(kind, null, text, run.run, ctx.repo)
+                } catch (e) {
+                  log(`NOTICE-FAIL ${kind} ${oneLine(e)}`)
+                }
               }
             },
           })
-        } catch (e) { log(`MODEL-WATCH-FAIL ${oneLine(e)}`) }
+        } catch (e) {
+          log(`MODEL-WATCH-FAIL ${oneLine(e)}`)
+        }
         const changed = observe(update, currentBundle(ownBundle(), configDir), Date.now(), ownBundle())
         if (changed) log(changed)
       }
@@ -1078,7 +1129,9 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         try {
           sendNotice('WATCH-ERROR', null, `${basename(ctx.repo)} 루프: tick: ${reason}`, state.run, ctx.repo, true)
           markStreakSent(ctx.repo, tickKey)
-        } catch (e) { log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`) }
+        } catch (e) {
+          log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+        }
       }
       dropStaleErrors(state.errors, runs, state.run)
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? 'SIGTERM')
@@ -1094,9 +1147,22 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         if (slow) await slow
         const report = readUpdateReport(updateStateDir())
         const suffix = pluginUpdateNoticeSuffix(report, bundleVersion(update.target))
-        const outcome = await handOver({ ctx, state, lock, entry: heirEntry(update.target), hadRuns, stopTimer, startTimer,
-          oldVersion: state.bundle_version || '-', newVersion: bundleVersion(update.target) || '-',
-          oldBundle: ownBundle(), newBundle: update.target, lockPid, createLock, args: passArgs(ctx), waitMs: startWaitMs(),
+        const outcome = await handOver({
+          ctx,
+          state,
+          lock,
+          entry: heirEntry(update.target),
+          hadRuns,
+          stopTimer,
+          startTimer,
+          oldVersion: state.bundle_version || '-',
+          newVersion: bundleVersion(update.target) || '-',
+          oldBundle: ownBundle(),
+          newBundle: update.target,
+          lockPid,
+          createLock,
+          args: passArgs(ctx),
+          waitMs: startWaitMs(),
           noticeSuffix: suffix,
         })
         if (outcome !== 'failed') return 0
@@ -1118,7 +1184,13 @@ function onSignal(signal: NodeJS.Signals): void {
   if (exiting) return
   exiting = true
   const pending = pendingHeir()
-  if (pending !== null) { try { process.kill(pending, 'SIGTERM') } catch { /* 이미 끝났다 */ } }
+  if (pending !== null) {
+    try {
+      process.kill(pending, 'SIGTERM')
+    } catch {
+      /* 이미 끝났다 */
+    }
+  }
   // 진행 중인 자식(틱 자식 그룹, 정리 명령, 핸들러 그룹)을 끊은 뒤에 끝낸다. 그냥 끝내면 자식이 남는다
   void stopChildren(signal, stopGraceMs).finally(() => process.exit(signalCode(signal)))
 }

@@ -20,7 +20,9 @@ function setup(t: TestContext): { repo: string; pidFile: string; marker: string 
   assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0)
   const before = process.env.ORCH_DIR
   delete process.env.ORCH_DIR
-  t.after(() => { if (before !== undefined) process.env.ORCH_DIR = before })
+  t.after(() => {
+    if (before !== undefined) process.env.ORCH_DIR = before
+  })
   const pidFile = join(repo, '.orch', 'queue', 'finish-7.pid')
   return { repo, pidFile, marker: join(repo, '.orch', 'state', 'finish-rerun', '7') }
 }

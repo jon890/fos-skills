@@ -20,10 +20,17 @@ beforeEach((t) => {
   bin = fakeBin(repo, 'orca', [{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) }])
   process.env.ORCA = bin.path
 })
-afterEach(() => { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved) })
+afterEach(() => {
+  for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+  Object.assign(process.env, saved)
+})
 
 const ctx = (primary: string | null, previous: Record<string, string | null> = {}) => ({ repo, primary, previous }) as unknown as StepContext
-const subjects = () => bin.calls().filter((c) => c.argv.includes('send')).map((c) => c.argv[c.argv.indexOf('--subject') + 1])
+const subjects = () =>
+  bin
+    .calls()
+    .filter((c) => c.argv.includes('send'))
+    .map((c) => c.argv[c.argv.indexOf('--subject') + 1])
 
 test('분배 단계는 넘긴 기능과 넘기지 못한 이유를 주 Run 에 알린다', async () => {
   const seen: string[] = []
@@ -31,7 +38,10 @@ test('분배 단계는 넘긴 기능과 넘기지 못한 이유를 주 Run 에 �
     relay: async () => [],
     tick: async (target, run) => {
       seen.push(`${target} ${run}`)
-      return [{ kind: 'DISTRIBUTED', text: 'feat-a env-b ho-1' }, { kind: 'DISTRIBUTE-HELD', text: 'feat-b full 후보가 모두 찼다' }]
+      return [
+        { kind: 'DISTRIBUTED', text: 'feat-a env-b ho-1' },
+        { kind: 'DISTRIBUTE-HELD', text: 'feat-b full 후보가 모두 찼다' },
+      ]
     },
   })
   assert.deepEqual(seen, [`${repo} run_main`])
@@ -47,20 +57,34 @@ test('질문 전달 틱을 분배보다 먼저 부르고, GitHub 에 닿지 않�
     order.push(`relay offline=${deps.offline === true}`)
     return [{ kind: 'RELAY-QUESTION', text: 'ho-1-q1 mac-b https://github.com/o/r/issues/7' }]
   }
-  const tick = async () => { order.push('distribute'); return [] }
+  const tick = async () => {
+    order.push('distribute')
+    return []
+  }
   await distributeStep(ctx('run_main'), {} as StepState, { relay, tick })
   await distributeStep(ctx('run_main'), {} as StepState, { relay, tick, offline: true })
   assert.deepEqual(order, ['relay offline=false', 'distribute', 'relay offline=true'])
-  assert.deepEqual(subjects().map((s) => s.split(' ')[0]), ['RELAY-QUESTION', 'RELAY-QUESTION'])
+  assert.deepEqual(
+    subjects().map((s) => s.split(' ')[0]),
+    ['RELAY-QUESTION', 'RELAY-QUESTION'],
+  )
 })
 
 test('주 Run 이 없는 루프는 분배 단계를 돌지 않는다', async () => {
-  const result = await distributeStep(ctx(null), {} as StepState, { relay: async () => assert.fail('주 Run 없이 질문 전달을 부르면 안 된다'), tick: async () => assert.fail('주 Run 없이 분배를 부르면 안 된다') })
+  const result = await distributeStep(ctx(null), {} as StepState, {
+    relay: async () => assert.fail('주 Run 없이 질문 전달을 부르면 안 된다'),
+    tick: async () => assert.fail('주 Run 없이 분배를 부르면 안 된다'),
+  })
   assert.deepEqual(result, {})
 })
 
 test('분배가 실패하면 출처 distribute 의 오류로 남기고 다음 틱이 성공하면 푼다', async () => {
-  const failed = await distributeStep(ctx('run_main'), {} as StepState, { relay: async () => [], tick: async () => { throw new Error('넘김 장부 잠금을 잡지 못했다') } })
+  const failed = await distributeStep(ctx('run_main'), {} as StepState, {
+    relay: async () => [],
+    tick: async () => {
+      throw new Error('넘김 장부 잠금을 잡지 못했다')
+    },
+  })
   assert.deepEqual(Object.keys(failed.errors ?? {}), ['distribute@run_main'])
   const cleared = await distributeStep(ctx('run_main', { 'distribute@run_main': '넘김 장부 잠금을 잡지 못했다' }), {} as StepState, { relay: async () => [], tick: async () => [] })
   assert.deepEqual(cleared.errors, { 'distribute@run_main': null })

@@ -11,8 +11,19 @@ export class ExportError extends Error {}
 export function gitResult(repo: string, args: string[], input?: Buffer) {
   // Git 훅의 작업 트리와 인덱스 설정이 다른 저장소의 git 명령에 전해지면 안 된다.
   const env = { ...process.env }
-  for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_OBJECT_DIRECTORY',
-    'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_QUARANTINE_PATH', 'GIT_IMPLICIT_WORK_TREE']) delete env[key]
+  for (const key of [
+    'GIT_DIR',
+    'GIT_COMMON_DIR',
+    'GIT_WORK_TREE',
+    'GIT_INDEX_FILE',
+    'GIT_PREFIX',
+    'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    'GIT_NAMESPACE',
+    'GIT_QUARANTINE_PATH',
+    'GIT_IMPLICIT_WORK_TREE',
+  ])
+    delete env[key]
   return spawnSync('git', ['-C', repo, ...args], { env, input, maxBuffer: 256 * 1024 * 1024 })
 }
 
@@ -37,9 +48,14 @@ export function ancestor(repo: string, before: string, after: string): boolean {
 export function excluded(rel: string, side: 'source' | 'team' = 'source'): boolean {
   const parts = rel.split('/')
   // 팀의 기존 갱신 기록은 훅을 포함한 스냅샷으로 검증한다.
-  return (side === 'source' && parts[0] === 'hooks') ||
-    rel === 'references/work-writing-persona.md' || rel === 'CHANGELOG.md' || parts[0] === 'changes' ||
-    parts.some((part) => ['__pycache__', '.git', '.omc', '.orch', '.DS_Store'].includes(part)) || /\.py[co]$/.test(rel)
+  return (
+    (side === 'source' && parts[0] === 'hooks') ||
+    rel === 'references/work-writing-persona.md' ||
+    rel === 'CHANGELOG.md' ||
+    parts[0] === 'changes' ||
+    parts.some((part) => ['__pycache__', '.git', '.omc', '.orch', '.DS_Store'].includes(part)) ||
+    /\.py[co]$/.test(rel)
+  )
 }
 
 type SkillText = { common: Buffer; version?: string }
@@ -114,7 +130,10 @@ export function hashSnapshot(files: Snapshot): string {
     const { common, executable } = files.get(key)!
     const name = Buffer.from(`skills/${key}`)
     hash.update(`${name.length}:`).update(name)
-    hash.update(executable ? '1' : '0').update(`${common.length}:`).update(common)
+    hash
+      .update(executable ? '1' : '0')
+      .update(`${common.length}:`)
+      .update(common)
   }
   return hash.digest('hex')
 }
@@ -171,7 +190,12 @@ export function teamReader(repo: string, skills: string[]) {
       if (link && link.mode !== '120000') throw new ExportError(`팀 스킬 경로가 디렉터리가 아니다: ${root}`)
       if (link) links.set(root, link)
       const target = link ? linked : root
-      if (target.split('/').slice(0, -1).some((_, idx, parts) => tree.has(parts.slice(0, idx + 1).join('/')))) {
+      if (
+        target
+          .split('/')
+          .slice(0, -1)
+          .some((_, idx, parts) => tree.has(parts.slice(0, idx + 1).join('/')))
+      ) {
         throw new ExportError(`팀 스킬의 상위 경로가 디렉터리가 아니다: ${target}`)
       }
       if (tree.has(target) && target !== root) throw new ExportError(`팀 스킬 본체가 디렉터리가 아니다: ${target}`)

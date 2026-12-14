@@ -79,9 +79,28 @@ function scene(): void {
   const now = new Date().toISOString()
   write('.orch/state/loop.json', { pid: process.pid, run: 'r1', repo, tick_sec: 300, started_at: now, alive_at: now, last_tick: now, ticks: 1, errors: {}, runs: ['r1', 'r2'] })
   for (const run of ['r1', 'r2']) write(`.orch/state/loop-runs/${run}.json`, { run, specs_dir: null, registered_at: now, coordinator_terminal: null })
-  write('.omc/board.json', { items: [{ id: 'a', status: 'doing' }, { id: 'b', status: 'doing' }, { id: 'c', status: 'decide' }, { id: 'd', status: 'done' }] })
-  writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ workers_by_run: { r1: [row('d1', worktree('wt-old', 45)), row('d2', worktree('wt-new', 2))], r2: [] },
-    runs: [{ id: 'r1', coordinator_handle: 'term_c1' }, { id: 'r2', coordinator_handle: 'term_c2' }], terminals: [{ handle: 'term_c1', agentIdentity: 'claude', connected: true }, { handle: 'term_c2', connected: true }] }))
+  write('.omc/board.json', {
+    items: [
+      { id: 'a', status: 'doing' },
+      { id: 'b', status: 'doing' },
+      { id: 'c', status: 'decide' },
+      { id: 'd', status: 'done' },
+    ],
+  })
+  writeFileSync(
+    join(tmp, 'orca.json'),
+    JSON.stringify({
+      workers_by_run: { r1: [row('d1', worktree('wt-old', 45)), row('d2', worktree('wt-new', 2))], r2: [] },
+      runs: [
+        { id: 'r1', coordinator_handle: 'term_c1' },
+        { id: 'r2', coordinator_handle: 'term_c2' },
+      ],
+      terminals: [
+        { handle: 'term_c1', agentIdentity: 'claude', connected: true },
+        { handle: 'term_c2', connected: true },
+      ],
+    }),
+  )
 }
 
 function status(args: string[] = []) {
@@ -134,11 +153,17 @@ describe('orch status', () => {
     scene()
     const at = new Date().toISOString()
     mkdirSync(join(tmp, 'machine', 'distribute'), { recursive: true })
-    writeFileSync(join(tmp, 'machine', 'distribute', 'ledger.json'), JSON.stringify({ id: 'g1', rows: [
-      { instance: 'env-b', repo: '/r1', item: 'a', issue: 'u1', handoff: 'h1', recordedAt: at },
-      { instance: 'env-b', repo: '/r2', item: 'b', issue: 'u2', handoff: 'h2', recordedAt: at },
-      { instance: 'env-b', repo: '/r2', item: 'c', issue: 'u3', handoff: 'h3', recordedAt: at, endedAt: at, endReason: 'issue-closed' },
-    ] }))
+    writeFileSync(
+      join(tmp, 'machine', 'distribute', 'ledger.json'),
+      JSON.stringify({
+        id: 'g1',
+        rows: [
+          { instance: 'env-b', repo: '/r1', item: 'a', issue: 'u1', handoff: 'h1', recordedAt: at },
+          { instance: 'env-b', repo: '/r2', item: 'b', issue: 'u2', handoff: 'h2', recordedAt: at },
+          { instance: 'env-b', repo: '/r2', item: 'c', issue: 'u3', handoff: 'h3', recordedAt: at, endedAt: at, endReason: 'issue-closed' },
+        ],
+      }),
+    )
     const r = status()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const line = r.lines.find((l) => l.startsWith('DISTRIBUTE '))
@@ -147,7 +172,18 @@ describe('orch status', () => {
 
   test('끝나지 않은 배포 뒤 할 일이 있으면 개수와 항목마다 한 줄을 낸다. 끝난 항목은 내지 않는다', () => {
     scene()
-    const item = (pr: number, extra: Json = {}) => ({ pr, title: `t${pr}`, text: `smoke ${pr}`, merge_commit: 'a'.repeat(40), deploy: 'success', added_at: '2026-11-20T00:00:00Z', notified_at: null, done_at: null, note: null, ...extra })
+    const item = (pr: number, extra: Json = {}) => ({
+      pr,
+      title: `t${pr}`,
+      text: `smoke ${pr}`,
+      merge_commit: 'a'.repeat(40),
+      deploy: 'success',
+      added_at: '2026-11-20T00:00:00Z',
+      notified_at: null,
+      done_at: null,
+      note: null,
+      ...extra,
+    })
     write('.orch/state/followups.json', { items: [item(787), item(789, { deploy: 'timeout' }), item(793, { done_at: '2026-11-20T01:00:00Z' })] })
     const r = status()
     assert.equal(r.code, 0, r.stdout + r.stderr)
@@ -182,12 +218,11 @@ describe('orch status', () => {
       const bundleOf = (version: string) => join(profile, 'plugins', 'cache', 'fos-skills', 'fos-skills', version)
       const record = join(profile, 'plugins', 'installed_plugins.json')
       mkdirSync(dirname(record), { recursive: true })
-      writeFileSync(record, JSON.stringify({ plugins: { 'fos-skills@fos-skills': [
-        { scope: 'user', installPath: bundleOf('5.13.0') },
-        ...(scope === 'project' ? [{ scope, installPath: bundleOf(bundle) }] : []),
-      ] } }))
-      const script = bundle === 'checkout' ? join(tmp, 'repo', 'skills', 'orch', 'scripts', 'loop', 'orch-loop.ts')
-        : join(bundleOf(bundle), 'skills', 'orch', 'scripts', 'loop', 'orch-loop.ts')
+      writeFileSync(
+        record,
+        JSON.stringify({ plugins: { 'fos-skills@fos-skills': [{ scope: 'user', installPath: bundleOf('5.13.0') }, ...(scope === 'project' ? [{ scope, installPath: bundleOf(bundle) }] : [])] } }),
+      )
+      const script = bundle === 'checkout' ? join(tmp, 'repo', 'skills', 'orch', 'scripts', 'loop', 'orch-loop.ts') : join(bundleOf(bundle), 'skills', 'orch', 'scripts', 'loop', 'orch-loop.ts')
       const ps = join(tmp, 'ps')
       writeFileSync(ps, `#!${process.execPath}\nconsole.log(${JSON.stringify(` ${process.pid} node ${script} --repo ${repo} --foreground`)})\n`)
       chmodSync(ps, 0o755)
@@ -218,7 +253,10 @@ describe('orch status', () => {
     scene()
     const r = status(['--run', 'r2'])
     assert.equal(r.code, 0, r.stderr)
-    assert.deepEqual(r.lines.filter((l) => l.startsWith('RUN ')), ['RUN r2 workers=0 stalled=0'])
+    assert.deepEqual(
+      r.lines.filter((l) => l.startsWith('RUN ')),
+      ['RUN r2 workers=0 stalled=0'],
+    )
     assert.ok(!r.stdout.includes('STALLED'), r.stdout)
   })
 
@@ -236,8 +274,7 @@ describe('orch status', () => {
     state.terminals = []
     writeFileSync(file, JSON.stringify(state))
     const run = (terminal: string) => {
-      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo],
-        { env: { ...env, ORCA_TERMINAL_HANDLE: terminal }, cwd: tmp, encoding: 'utf8' })
+      const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo], { env: { ...env, ORCA_TERMINAL_HANDLE: terminal }, cwd: tmp, encoding: 'utf8' })
       return done.stdout.split('\n').filter(Boolean)
     }
     const lines = run('term_new')
@@ -252,8 +289,7 @@ describe('orch status', () => {
   })
 
   test('등록된 Run 이 없는 MAIN-NONE 에는 다시 묶을 Run 이 없어 MAIN-REBIND 를 내지 않는다', () => {
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo],
-      { env: { ...env, ORCA_TERMINAL_HANDLE: 'term_new' }, cwd: tmp, encoding: 'utf8' })
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo], { env: { ...env, ORCA_TERMINAL_HANDLE: 'term_new' }, cwd: tmp, encoding: 'utf8' })
     assert.match(done.stdout, /^MAIN-NONE stale=-$/m)
     assert.doesNotMatch(done.stdout, /MAIN-REBIND/)
   })

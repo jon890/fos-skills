@@ -11,10 +11,28 @@ import { join, resolve } from 'node:path'
 import type { TokenReader, Tokens, Window } from '../../core/token-reader.ts'
 import { readSessionFile, type SessionFileReader } from './session-files.ts'
 
-const names = (dir: string): string[] => { try { return readdirSync(dir) } catch { return [] } }
-const count = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null
-const realOr = (path: string): string => { try { return realpathSync(path) } catch { return resolve(path) } }
-const decoded = (name: string): string | null => { try { return decodeURIComponent(name) } catch { return null } }
+const names = (dir: string): string[] => {
+  try {
+    return readdirSync(dir)
+  } catch {
+    return []
+  }
+}
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
+const realOr = (path: string): string => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+const decoded = (name: string): string | null => {
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return null
+  }
+}
 function timeOf(v: unknown): number {
   if (typeof v === 'number' && Number.isFinite(v)) return v
   return typeof v === 'string' ? Date.parse(v) : NaN
@@ -39,12 +57,17 @@ export type GrokTurn = { at: number; model: string | null; tokens: Tokens }
 
 function parseTurns(text: string): GrokTurn[] {
   let data: any
-  try { data = JSON.parse(text) } catch { return [] }
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return []
+  }
   if (!Array.isArray(data?.turns)) return []
   return data.turns.flatMap((turn: any) => {
     const at = timeOf(turn?.endedAt)
     if (!Number.isFinite(at)) return []
-    const input = count(turn.inputTokens), cached = count(turn.cachedReadTokens)
+    const input = count(turn.inputTokens),
+      cached = count(turn.cachedReadTokens)
     const tokens: Tokens = {
       input: input === null ? null : Math.max(0, input - (cached ?? 0)),
       output: count(turn.outputTokens),
@@ -56,7 +79,11 @@ function parseTurns(text: string): GrokTurn[] {
 }
 
 export function grokTurns(dir: string, readFile: SessionFileReader = readSessionFile): GrokTurn[] {
-  try { return readFile(join(dir, 'usage.json'), parseTurns) } catch { return [] }
+  try {
+    return readFile(join(dir, 'usage.json'), parseTurns)
+  } catch {
+    return []
+  }
 }
 
 export function grokTokens(w: Window, readFile?: SessionFileReader): Tokens | null {

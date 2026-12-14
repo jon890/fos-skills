@@ -42,12 +42,20 @@ describe('lib/github/gh.ts 의 얇은 함수', () => {
 
   test('updateBranch 는 host 를 앞에, expected_head_sha 를 끝에 붙이고 시간 제한 없이 부른다', () => {
     const both = calls([ok('{}')], () => updateBranch('o/r', { number: 7, isDraft: false }, 'merge-turn', { host: 'ghe.example.com', expectedHead: 'abc123' }))
-    assert.deepEqual(both.calls, [{ args: ['api', '--hostname', 'ghe.example.com', '-X', 'PUT', 'repos/o/r/pulls/7/update-branch', '-f', 'expected_head_sha=abc123'], opts: { timeoutMs: NO_LIMIT_MS } }])
+    assert.deepEqual(both.calls, [
+      { args: ['api', '--hostname', 'ghe.example.com', '-X', 'PUT', 'repos/o/r/pulls/7/update-branch', '-f', 'expected_head_sha=abc123'], opts: { timeoutMs: NO_LIMIT_MS } },
+    ])
     assert.equal(both.value.code, 0)
     const plain = calls([ok('{}')], () => updateBranch('o/r', { number: 7, isDraft: false }, 'merge-turn'))
-    assert.deepEqual(plain.calls.map((c) => c.args), [['api', '-X', 'PUT', 'repos/o/r/pulls/7/update-branch']])
+    assert.deepEqual(
+      plain.calls.map((c) => c.args),
+      [['api', '-X', 'PUT', 'repos/o/r/pulls/7/update-branch']],
+    )
     const headOnly = calls([ok('{}')], () => updateBranch('o/r', { number: 7, isDraft: false }, 'merge-turn', { expectedHead: 'abc123' }))
-    assert.deepEqual(headOnly.calls.map((c) => c.args), [['api', '-X', 'PUT', 'repos/o/r/pulls/7/update-branch', '-f', 'expected_head_sha=abc123']])
+    assert.deepEqual(
+      headOnly.calls.map((c) => c.args),
+      [['api', '-X', 'PUT', 'repos/o/r/pulls/7/update-branch', '-f', 'expected_head_sha=abc123']],
+    )
     const refused = calls([failed('', 22)], () => updateBranch('o/r', { number: 7, isDraft: false }, 'merge-turn'))
     assert.deepEqual(refused.value, { code: 22, stdout: '', stderr: '', timedOut: false })
   })
@@ -60,8 +68,10 @@ describe('lib/github/gh.ts 의 얇은 함수', () => {
     const limited = 'Upgrade to GitHub Pro or make this repository public (HTTP 403)\n'
     assert.deepEqual(calls([failed(limited)], () => ruleChecks('github.com', 'o/r', 'main')).value, { ok: true, names: [] })
     assert.deepEqual(calls([failed(limited)], () => ruleChecks('github.com', 'o/r', 'main', { reportDetails: true })).value, { ok: true, names: [], planLimited: true })
-    assert.deepEqual(calls([failed('HTTP 404: Not Found\n')], () => ruleChecks('github.com', 'o/r', 'main')).value,
-      { ok: false, error: 'gh api repos/o/r/rules/branches/main 가 종료 코드 1 로 끝났다: HTTP 404: Not Found' })
+    assert.deepEqual(calls([failed('HTTP 404: Not Found\n')], () => ruleChecks('github.com', 'o/r', 'main')).value, {
+      ok: false,
+      error: 'gh api repos/o/r/rules/branches/main 가 종료 코드 1 로 끝났다: HTTP 404: Not Found',
+    })
     const broken = calls([ok('{"a":1}\n')], () => ruleChecks('github.com', 'o/r', 'main', { reportDetails: true })).value
     assert.equal(broken.ok, false)
     assert.match(broken.ok ? '' : broken.error, /^gh api repos\/o\/r\/rules\/branches\/main 의 출력을 읽지 못했다: 필수 체크 이름 목록이 아니다/)
@@ -83,8 +93,10 @@ describe('lib/github/gh.ts 의 얇은 함수', () => {
     assert.equal(ttl(body([{ ...done, status: 'IN_PROGRESS', conclusion: null }])), 60)
     assert.equal(ttl(body([done], 'b'.repeat(40))), 0)
     assert.equal(ttl('not json'), 0)
-    assert.deepEqual(calls([failed('boom')], () => checkSnapshot('/repo', '5', head)).value,
-      { ok: false, error: 'gh pr view 5 --json statusCheckRollup,headRefOid --jq . 가 종료 코드 1 로 끝났다: boom' })
+    assert.deepEqual(calls([failed('boom')], () => checkSnapshot('/repo', '5', head)).value, {
+      ok: false,
+      error: 'gh pr view 5 --json statusCheckRollup,headRefOid --jq . 가 종료 코드 1 로 끝났다: boom',
+    })
     assert.equal(calls([ok(body([]))], () => checkSnapshot('/repo', '5', head)).calls[0].opts.refresh, false)
   })
 
@@ -128,25 +140,35 @@ describe('머지 전 검사가 읽는 다른 호출', () => {
     ])
     assert.equal(got.value.ok && Array.isArray(got.value.files) ? got.value.files.length : 0, 120)
     const broken = calls([failed('HTTP 502')], () => completePullFiles('/repo', { number: 5, files }, { current: { slug: 'o/r', host: 'github.com' } }))
-    assert.deepEqual(broken.value, { ok: false, error: 'PR 5 의 잘린 파일 목록을 다시 읽지 못했다: gh api --hostname github.com --paginate repos/o/r/pulls/5/files 가 종료 코드 1 로 끝났다: HTTP 502' })
+    assert.deepEqual(broken.value, {
+      ok: false,
+      error: 'PR 5 의 잘린 파일 목록을 다시 읽지 못했다: gh api --hostname github.com --paginate repos/o/r/pulls/5/files 가 종료 코드 1 로 끝났다: HTTP 502',
+    })
   })
 
   test('job 로그는 --allow-escape-sequences 를 모르는 gh 면 그 옵션 없이 한 번 더 읽는다', () => {
     const got = calls([failed('unknown flag: --allow-escape-sequences\n'), ok('log\n')], () => readJobLog('/repo', 'github.com', 'o/r', 7))
-    assert.deepEqual(got.calls.map((c) => c.args), [
-      ['api', '--allow-escape-sequences', '--hostname', 'github.com', 'repos/o/r/actions/jobs/7/logs'],
-      ['api', '--hostname', 'github.com', 'repos/o/r/actions/jobs/7/logs'],
-    ])
+    assert.deepEqual(
+      got.calls.map((c) => c.args),
+      [
+        ['api', '--allow-escape-sequences', '--hostname', 'github.com', 'repos/o/r/actions/jobs/7/logs'],
+        ['api', '--hostname', 'github.com', 'repos/o/r/actions/jobs/7/logs'],
+      ],
+    )
     assert.deepEqual(got.calls[0].opts, { cwd: '/repo', cache: false })
     assert.deepEqual(got.value, { code: 0, stdout: 'log\n', stderr: '', timedOut: false })
   })
 
   test('리뷰 워크플로 실행은 워크플로 이름을 인코딩해 상태와 쪽마다 읽고 실패는 옛 글로 모은다', () => {
     const none = ok('{"workflow_runs":[]}')
-    const got = calls([none, failed('HTTP 404: Not Found'), none, none, none], () =>
-      activeReviewRuns('/repo', ref, 'h', null, ['claude review.yml']))
-    assert.deepEqual(got.calls[0], { args: ['api', '--hostname', 'github.com', 'repos/o/r/actions/workflows/claude%20review.yml/runs?status=queued&per_page=100&page=1'], opts: { cwd: '/repo', cache: false } })
-    assert.deepEqual(got.value.errors, ['gh api --hostname github.com repos/o/r/actions/workflows/claude%20review.yml/runs?status=in_progress&per_page=100&page=1 가 종료 코드 1 로 끝났다: HTTP 404: Not Found'])
+    const got = calls([none, failed('HTTP 404: Not Found'), none, none, none], () => activeReviewRuns('/repo', ref, 'h', null, ['claude review.yml']))
+    assert.deepEqual(got.calls[0], {
+      args: ['api', '--hostname', 'github.com', 'repos/o/r/actions/workflows/claude%20review.yml/runs?status=queued&per_page=100&page=1'],
+      opts: { cwd: '/repo', cache: false },
+    })
+    assert.deepEqual(got.value.errors, [
+      'gh api --hostname github.com repos/o/r/actions/workflows/claude%20review.yml/runs?status=in_progress&per_page=100&page=1 가 종료 코드 1 로 끝났다: HTTP 404: Not Found',
+    ])
   })
 
   test('PR 필드 하나 읽기는 cwd 를 준 때만 넘기고 늘 캐시를 건너뛴다', () => {
@@ -193,12 +215,15 @@ describe('머지 큐 동작이 부르는 PR 조회와 쓰기(PR2)', () => {
       ghPort.pulls.list({ state: 'closed', author: 'me', limit: 100, fields: 'number' }, { cwd: '/r', cache: true }),
       ghPort.pulls.list({ state: 'open', base: 'main', fields: 'number', jq: 'length' }, { cwd: '/r', cache: false }),
     ])
-    assert.deepEqual(seen.calls.map((call) => call.args), [
-      ['pr', 'list', '--head', 'feat', '--state', 'all', '--limit', '5', '--json', 'number'],
-      ['pr', 'list', '--state', 'merged', '--base', 'main', '--search', 'abc', '--limit', '5', '--json', 'number'],
-      ['pr', 'list', '--state', 'closed', '--author', 'me', '--limit', '100', '--json', 'number'],
-      ['pr', 'list', '--state', 'open', '--base', 'main', '--json', 'number', '--jq', 'length'],
-    ])
+    assert.deepEqual(
+      seen.calls.map((call) => call.args),
+      [
+        ['pr', 'list', '--head', 'feat', '--state', 'all', '--limit', '5', '--json', 'number'],
+        ['pr', 'list', '--state', 'merged', '--base', 'main', '--search', 'abc', '--limit', '5', '--json', 'number'],
+        ['pr', 'list', '--state', 'closed', '--author', 'me', '--limit', '100', '--json', 'number'],
+        ['pr', 'list', '--state', 'open', '--base', 'main', '--json', 'number', '--jq', 'length'],
+      ],
+    )
     assert.equal(seen.calls[1].opts.ttlSeconds, ttl)
     assert.deepEqual(seen.calls[2].opts, { cwd: '/r', cache: true })
     assert.deepEqual(seen.value[3], { ok: true, value: 2 })
@@ -218,17 +243,25 @@ describe('머지 큐 동작이 부르는 PR 조회와 쓰기(PR2)', () => {
     const answers = ['{"url":"https://github.example/o/r"}', 'not json']
     process.env.GH_REPO = 'x/y'
     try {
-      const [url, titles] = await withGhExecAsync(async (file, args, opts) => {
-        seen.push({ file, args, opts })
-        return answers[seen.length - 1] ?? ''
-      }, async () => [await ghPort.repos.urlAsync('/r'), await ghPort.pulls.titlesAsync({ host: 'github.example', slug: 'o/r' }, [3, 'feat'], '/r')])
+      const [url, titles] = await withGhExecAsync(
+        async (file, args, opts) => {
+          seen.push({ file, args, opts })
+          return answers[seen.length - 1] ?? ''
+        },
+        async () => [await ghPort.repos.urlAsync('/r'), await ghPort.pulls.titlesAsync({ host: 'github.example', slug: 'o/r' }, [3, 'feat'], '/r')],
+      )
       assert.equal(url, 'https://github.example/o/r')
       assert.equal(titles, null)
-    } finally { delete process.env.GH_REPO }
+    } finally {
+      delete process.env.GH_REPO
+    }
     assert.equal(seen[0].file, ghBin())
     assert.deepEqual(seen[0].args, ['repo', 'view', '--json', 'url'])
     assert.deepEqual([seen[0].opts.cwd, seen[0].opts.timeout, seen[0].opts.killSignal, seen[0].opts.env.GH_REPO, seen[0].opts.env.GH_HOST], ['/r', 2_500, 'SIGKILL', undefined, undefined])
     assert.deepEqual(seen[1].args.slice(0, 8), ['api', 'graphql', '--hostname', 'github.example', '-f', 'owner=o', '-f', 'name=r'])
-    assert.match(seen[1].args[9], /^query=query\(\$owner:String!,\$name:String!\)\{ repository\(owner:\$owner,name:\$name\)\{p0:pullRequest\(number:3\)\{number title\} p1:pullRequests\(headRefName:"feat",states:OPEN/)
+    assert.match(
+      seen[1].args[9],
+      /^query=query\(\$owner:String!,\$name:String!\)\{ repository\(owner:\$owner,name:\$name\)\{p0:pullRequest\(number:3\)\{number title\} p1:pullRequests\(headRefName:"feat",states:OPEN/,
+    )
   })
 })

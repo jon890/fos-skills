@@ -58,8 +58,13 @@ function watchQueueTurns(repo: string, run: string | null): string | null {
       // 코디네이터가 고쳐야 다시 큐에 오르므로 바로 보낸다. 같은 PR 의 같은 이유는 큐를 다시 돌려도 한 번만 보낸다
       const same = `reason:${held.pr}:${held.reason}`
       if (!Object.hasOwn(seen, same)) {
-        try { sendNotice('QUEUE-DROPPED', held.pr, `#${held.pr} ${held.reason}`, run, repo) }
-        catch (e) { log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`); all = false; continue }
+        try {
+          sendNotice('QUEUE-DROPPED', held.pr, `#${held.pr} ${held.reason}`, run, repo)
+        } catch (e) {
+          log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+          all = false
+          continue
+        }
         seen[same] = iso()
       }
       seen[key] = iso()

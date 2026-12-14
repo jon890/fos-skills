@@ -22,7 +22,11 @@ type Op = [path: string, text: string | null]
 type Pr = { number: number; mergedAt: string; mergeCommit: { oid: string }; headRefName: string; body: string; commits?: { messageHeadline: string }[] }
 
 function sh(cwd: string, ...args: string[]): string {
-  const done = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' } })
+  const done = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' },
+  })
   if (done.status !== 0) throw new Error(`git ${args.join(' ')}: ${done.stderr}`)
   return done.stdout.trim()
 }
@@ -31,14 +35,19 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'board-follow-')))
   const saved = Object.fromEntries(['ORCH_DIR', 'ORCH_GH_CACHE', 'ORCH_MACHINE_DIR'].map((key) => [key, process.env[key]]))
   t.after(() => {
-    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value }
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
     rmSync(root, { recursive: true, force: true })
   })
   sh(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git')
   sh(root, 'clone', '-q', 'origin.git', 'dev')
   const dev = join(root, 'dev')
   writeFileSync(join(dev, 'README.md'), 'hi\n')
-  sh(dev, 'add', '-A'); sh(dev, 'commit', '-q', '-m', 'init'); sh(dev, 'push', '-q', 'origin', 'HEAD:main')
+  sh(dev, 'add', '-A')
+  sh(dev, 'commit', '-q', '-m', 'init')
+  sh(dev, 'push', '-q', 'origin', 'HEAD:main')
   sh(root, 'clone', '-q', 'origin.git', 'repo')
   const repo = join(root, 'repo')
   Object.assign(process.env, { ORCH_DIR: join(root, 'orch'), ORCH_GH_CACHE: '0', ORCH_MACHINE_DIR: join(root, 'machine') })
@@ -46,11 +55,16 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   writeFileSync(board, JSON.stringify({ items: typeof items === 'function' ? items(repo) : items }))
   // 머지한 PR 은 base main 의 MERGED PR 사실로 둔다. 목록 조회는 필드를 골라 주므로 커밋 제목은 pr view --json commits 로만 읽힌다
   const github = new MemoryGitHub()
-  const record = (pr: Pr) => { github.state.prs[String(pr.number)] = { state: 'MERGED', baseRefName: 'main', ...pr } }
+  const record = (pr: Pr) => {
+    github.state.prs[String(pr.number)] = { state: 'MERGED', baseRefName: 'main', ...pr }
+  }
   const apply = (ops: Op[]) => {
     for (const [path, text] of ops) {
       if (text === null) rmSync(join(dev, path))
-      else { mkdirSync(dirname(join(dev, path)), { recursive: true }); writeFileSync(join(dev, path), text) }
+      else {
+        mkdirSync(dirname(join(dev, path)), { recursive: true })
+        writeFileSync(join(dev, path), text)
+      }
     }
     sh(dev, 'add', '-A')
   }
@@ -59,33 +73,60 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   const merge = (number: number, commits: Op[][], opts: { squash?: boolean; rebase?: boolean; body?: string; head?: string; mergedAt?: string } = {}) => {
     const head = opts.head ?? `feat/pr-${number}`
     if (opts.rebase) {
-      commits.forEach((ops, i) => { apply(ops); sh(dev, 'commit', '-q', '--allow-empty', '-m', `pr ${number} step ${i}`) })
+      commits.forEach((ops, i) => {
+        apply(ops)
+        sh(dev, 'commit', '-q', '--allow-empty', '-m', `pr ${number} step ${i}`)
+      })
     } else if (opts.squash) {
       for (const ops of commits) apply(ops)
       sh(dev, 'commit', '-q', '-m', `PR ${number} (#${number})`)
     } else {
       sh(dev, 'checkout', '-q', '-b', head)
-      commits.forEach((ops, i) => { apply(ops); sh(dev, 'commit', '-q', '--allow-empty', '-m', `step ${i}`) })
+      commits.forEach((ops, i) => {
+        apply(ops)
+        sh(dev, 'commit', '-q', '--allow-empty', '-m', `step ${i}`)
+      })
       sh(dev, 'checkout', '-q', 'main')
       sh(dev, 'merge', '-q', '--no-ff', '-m', `Merge pull request #${number} from me/${head}`, head)
     }
     sh(dev, 'push', '-q', 'origin', 'HEAD:main')
     at += 60_000
-    record({ number, mergedAt: opts.mergedAt ?? new Date(at).toISOString(), mergeCommit: { oid: sh(dev, 'rev-parse', 'HEAD') }, headRefName: head, body: opts.body ?? '',
-      commits: commits.map((_, i) => ({ messageHeadline: opts.rebase ? `pr ${number} step ${i}` : `step ${i}` })) })
+    record({
+      number,
+      mergedAt: opts.mergedAt ?? new Date(at).toISOString(),
+      mergeCommit: { oid: sh(dev, 'rev-parse', 'HEAD') },
+      headRefName: head,
+      body: opts.body ?? '',
+      commits: commits.map((_, i) => ({ messageHeadline: opts.rebase ? `pr ${number} step ${i}` : `step ${i}` })),
+    })
   }
   const sent: string[] = []
   const lines: string[] = []
   const tick = (extra: { dryRun?: boolean; since?: string; lockWaitMs?: number } = {}) => {
     lines.length = 0
-    const code = withGitHub(github, () => followTick({ repo, board, run: 'run-1', send: (_kind, _pr, text) => { sent.push(text) }, out: (line) => lines.push(line), ...extra }))
+    const code = withGitHub(github, () =>
+      followTick({
+        repo,
+        board,
+        run: 'run-1',
+        send: (_kind, _pr, text) => {
+          sent.push(text)
+        },
+        out: (line) => lines.push(line),
+        ...extra,
+      }),
+    )
     assert.equal(code, 0, lines.join('\n'))
     return [...lines]
   }
   const item = (id: string) => (JSON.parse(readFileSync(board, 'utf8')).items as Record<string, unknown>[]).find((one) => one.id === id)!
   const steps = (id: string) => (item(id).details as { text: string; done: boolean }[]).map((line) => `${line.done ? '✓' : '·'} ${line.text}`)
   // PR 없이 기준 브랜치에 직접 들어간 커밋
-  const direct = (subject: string, ops: Op[]) => { apply(ops); sh(dev, 'commit', '-q', '-m', subject); sh(dev, 'push', '-q', 'origin', 'HEAD:main') }
+  const direct = (subject: string, ops: Op[]) => {
+    apply(ops)
+    sh(dev, 'commit', '-q', '-m', subject)
+    sh(dev, 'push', '-q', 'origin', 'HEAD:main')
+  }
   // board-edit.ts 를 같은 PR 사실의 메모리 모델로 띄운다. 포트를 거치지 않은 gh 호출은 없어야 한다
   const edit = (args: string[]) => {
     const spec = join(root, 'github.json')
@@ -100,14 +141,25 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
 }
 
 const featureItem = (repo: string, id: string, lines: [string, boolean][], extra: Record<string, unknown> = {}) => ({
-  id, title: id, status: 'doing', feature: FEATURE, 'feature-repo': repo, createdAt: '2026-12-05T09:00:00+09:00',
-  details: lines.map(([text, done], i) => ({ text: `${i + 1}. ${text}`, done })), ...extra,
+  id,
+  title: id,
+  status: 'doing',
+  feature: FEATURE,
+  'feature-repo': repo,
+  createdAt: '2026-12-05T09:00:00+09:00',
+  details: lines.map(([text, done], i) => ({ text: `${i + 1}. ${text}`, done })),
+  ...extra,
 })
 const designOps: Op[][] = [[[`${FEATURE}/design.md`, '# 설계\n']]]
 const implOps: Op[][] = [[[`${FEATURE}/tasks/link/index.json`, '{}\n']], [['skills/x.ts', 'x\n']], [[`${FEATURE}/tasks/link/index.json`, null]]]
 
 test('다른 세션의 설계 PR 과 계획을 지운 구현 PR 이 다음 틱에 연결되고 두 번 붙지 않는다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW-DONE 0'])
   assert.ok(peekFollowState(s.repo).cursor, '첫 틱은 지금 끝을 커서로 둔다')
   s.merge(11, designOps)
@@ -118,7 +170,11 @@ test('다른 세션의 설계 PR 과 계획을 지운 구현 PR 이 다음 틱�
     const fields = (call.args[0] as { fields: string }).fields
     assert.equal(fields.includes('commits'), false, fields)
   }
-  assert.equal(s.calls().some((call) => call.method === 'pulls.viewJson' && call.args[1] === 'commits'), false, '머지 커밋은 커밋 제목을 따로 읽지 않는다')
+  assert.equal(
+    s.calls().some((call) => call.method === 'pulls.viewJson' && call.args[1] === 'commits'),
+    false,
+    '머지 커밋은 커밋 제목을 따로 읽지 않는다',
+  )
   assert.deepEqual(s.steps('feat'), ['✓ 1. 기능 spec', '✓ 2. [ask] 기능 technical-design', '· 3. [ask] 기능 implementation 1/1'])
   assert.equal(String(s.item('feat')['merged-pr']), '11')
   assert.deepEqual([(s.item('feat')['auto-undo'] as { kind: string }).kind, (s.item('feat')['auto-undo'] as { pr: string }).pr], ['link', '11'])
@@ -149,7 +205,12 @@ test('스펙과 설계를 함께 바꾼 PR 은 고치지 않고 한 번 알리�
   const s = setup(t, (repo) => [featureItem(repo, 'feat', [['[ask] 기능 spec', false]])])
   s.tick()
   const before = readFileSync(s.board, 'utf8')
-  s.merge(31, [[[`${FEATURE}/spec.md`, '# 스펙\n\n확인: 2026-12-05\n'], [`${FEATURE}/design.md`, '# 설계\n']]])
+  s.merge(31, [
+    [
+      [`${FEATURE}/spec.md`, '# 스펙\n\n확인: 2026-12-05\n'],
+      [`${FEATURE}/design.md`, '# 설계\n'],
+    ],
+  ])
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #31 held ambiguous spec+technical-design/spec', 'BOARD-FOLLOW-DONE 0'])
   assert.equal(readFileSync(s.board, 'utf8'), before)
   assert.equal(s.sent.length, 1)
@@ -157,25 +218,50 @@ test('스펙과 설계를 함께 바꾼 PR 은 고치지 않고 한 번 알리�
   assert.equal(ignored.status, 0, ignored.stderr)
   assert.equal(ignored.stdout.trim(), 'BOARD-IGNORE feat PR #31')
   assert.equal(peekFollowState(s.repo).prs.feat['31'].state, 'ignored')
-  s.setBoard([featureItem(s.repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  s.setBoard([
+    featureItem(s.repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW-DONE 0'])
   assert.equal(s.sent.length, 1)
 })
 
 test('같은 기능 폴더 항목이 둘이면 PR 마다 한 번 알리고, 하나가 끝나 후보가 줄면 연결한다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'a', [['기능 spec', true], ['[ask] 기능 technical-design', false]]), featureItem(repo, 'b', [['[ask] 기능 spec', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'a', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+    featureItem(repo, 'b', [['[ask] 기능 spec', false]]),
+  ])
   s.tick()
   s.merge(41, designOps)
-  assert.deepEqual(s.tick().filter((line) => line.includes('held')), ['BOARD-FOLLOW a PR #41 held many-items technical-design/-', 'BOARD-FOLLOW b PR #41 held many-items technical-design/-'])
+  assert.deepEqual(
+    s.tick().filter((line) => line.includes('held')),
+    ['BOARD-FOLLOW a PR #41 held many-items technical-design/-', 'BOARD-FOLLOW b PR #41 held many-items technical-design/-'],
+  )
   assert.equal(s.sent.length, 1)
   assert.match(s.sent[0], /^BOARD-LINK-HOLD a, b PR #41: 같은 기능 폴더.*무시: orch board ignore a 41; orch board ignore b 41$/)
-  s.setBoard([featureItem(s.repo, 'a', [['기능 spec', true], ['[ask] 기능 technical-design', false]]), { ...featureItem(s.repo, 'b', [['기능 spec', true]]), status: 'done' }])
+  s.setBoard([
+    featureItem(s.repo, 'a', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+    { ...featureItem(s.repo, 'b', [['기능 spec', true]]), status: 'done' },
+  ])
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW a PR #41 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
   assert.equal(s.sent.length, 1)
 })
 
 test('커밋을 합친 구현 PR 은 본문 줄이 있을 때만 붙고, 계획만 더한 PR 은 조용히 넘긴다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 technical-design', true], ['[ask] 기능 implementation 1/2', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 technical-design', true],
+      ['[ask] 기능 implementation 1/2', false],
+    ]),
+  ])
   s.tick()
   s.merge(51, [[['skills/y.ts', 'y\n']]], { squash: true })
   s.merge(52, [[[`${FEATURE}/tasks/next/index.json`, '{}\n']]])
@@ -187,23 +273,55 @@ test('커밋을 합친 구현 PR 은 본문 줄이 있을 때만 붙고, 계획�
 })
 
 test('board-sync 가 맡는 PR, 되돌린 PR, 항목이 생기기 전 머지는 기록하지 않는다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]], {
-    createdAt: '2026-12-05T10:00:00+09:00', 'auto-undone': ['63'],
-    workers: [{ role: 'impl', worktree: 'wt', branch: 'feat/worker', dispatch: 'd1', pr: null, status: 'working', at: '2026-12-05T10:00:00+09:00', endedAt: null }],
-  })])
+  const s = setup(t, (repo) => [
+    featureItem(
+      repo,
+      'feat',
+      [
+        ['기능 spec', true],
+        ['[ask] 기능 technical-design', false],
+      ],
+      {
+        createdAt: '2026-12-05T10:00:00+09:00',
+        'auto-undone': ['63'],
+        workers: [{ role: 'impl', worktree: 'wt', branch: 'feat/worker', dispatch: 'd1', pr: null, status: 'working', at: '2026-12-05T10:00:00+09:00', endedAt: null }],
+      },
+    ),
+  ])
   s.tick()
   s.merge(61, designOps, { head: 'feat/worker' })
-  s.merge(62, designOps.map((ops) => ops.map(([path]) => [path, '# 설계 2\n'] as Op)), { mergedAt: '2026-12-05T00:30:00Z' })
-  s.merge(63, designOps.map((ops) => ops.map(([path]) => [path, '# 설계 3\n'] as Op)))
+  s.merge(
+    62,
+    designOps.map((ops) => ops.map(([path]) => [path, '# 설계 2\n'] as Op)),
+    { mergedAt: '2026-12-05T00:30:00Z' },
+  )
+  s.merge(
+    63,
+    designOps.map((ops) => ops.map(([path]) => [path, '# 설계 3\n'] as Op)),
+  )
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW-DONE 0'])
   assert.deepEqual(peekFollowState(s.repo).prs, {})
   // 시간대가 달라도 시각으로 비교한다. 02:00Z 는 생성 시각 10:00+09:00(01:00Z) 뒤다
-  s.merge(64, designOps.map((ops) => ops.map(([path]) => [path, '# 설계 4\n'] as Op)), { mergedAt: '2026-12-05T02:00:00Z' })
+  s.merge(
+    64,
+    designOps.map((ops) => ops.map(([path]) => [path, '# 설계 4\n'] as Op)),
+    { mergedAt: '2026-12-05T02:00:00Z' },
+  )
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #64 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
 })
 
 test('gh 가 실패하면 커서를 옮기지 않고, dry-run 은 보드와 기록을 쓰지 않는다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]], { createdAt: undefined })])
+  const s = setup(t, (repo) => [
+    featureItem(
+      repo,
+      'feat',
+      [
+        ['기능 spec', true],
+        ['[ask] 기능 technical-design', false],
+      ],
+      { createdAt: undefined },
+    ),
+  ])
   s.tick()
   const cursor = peekFollowState(s.repo).cursor
   s.merge(71, designOps)
@@ -219,20 +337,46 @@ test('gh 가 실패하면 커서를 옮기지 않고, dry-run 은 보드와 기�
 })
 
 test('커밋을 합친 구현 PR 이 설계 문서도 맞췄으면 본문 줄로 구현 단계에 붙는다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 technical-design', true], ['[ask] 기능 implementation 1/1', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 technical-design', true],
+      ['[ask] 기능 implementation 1/1', false],
+    ]),
+  ])
   s.tick()
-  s.merge(81, [[[`${FEATURE}/design.md`, '# 설계 갱신\n'], ['skills/y.ts', 'y\n']]], { squash: true, body: `기능: ${FEATURE}/` })
+  s.merge(
+    81,
+    [
+      [
+        [`${FEATURE}/design.md`, '# 설계 갱신\n'],
+        ['skills/y.ts', 'y\n'],
+      ],
+    ],
+    { squash: true, body: `기능: ${FEATURE}/` },
+  )
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #81 link implementation -> verify', 'BOARD-FOLLOW-DONE 1'])
 })
 
 test('제목의 번호가 PR 이 아닌 직접 커밋은 건너뛰고 커서를 옮긴다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   s.tick()
   s.direct('설정 고침 (#45)', [['conf.txt', 'a\n']])
   s.github.failNext('pulls.viewJson', { kind: 'exit', code: 1, stderr: 'GraphQL: Could not resolve to a PullRequest with the number of 45. (repository.pullRequest)' })
   s.merge(91, designOps)
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #91 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
-  assert.deepEqual(s.calls().filter((call) => call.method === 'pulls.viewJson').map((call) => call.args[0]), ['45'], '번호가 PR 이 아닌 커밋만 PR 을 따로 읽었다')
+  assert.deepEqual(
+    s
+      .calls()
+      .filter((call) => call.method === 'pulls.viewJson')
+      .map((call) => call.args[0]),
+    ['45'],
+    '번호가 PR 이 아닌 커밋만 PR 을 따로 읽었다',
+  )
   s.github.failNext('pulls.viewJson', { kind: 'exit', code: 1, stderr: 'error connecting to api.github.com' })
   s.direct('또 고침 (#46)', [['conf.txt', 'b\n']])
   const cursor = peekFollowState(s.repo).cursor
@@ -246,7 +390,10 @@ test('보류 알림 전송이 실패하면 다음 틱에 다시 보낸다', (t) 
   s.merge(101, designOps)
   let fail = true
   const attempts: string[] = []
-  const send = (_kind: string, _pr: number | null, text: string) => { attempts.push(text); if (fail) throw new Error('offline') }
+  const send = (_kind: string, _pr: number | null, text: string) => {
+    attempts.push(text)
+    if (fail) throw new Error('offline')
+  }
   const run = () => withGitHub(s.github, () => followTick({ repo: s.repo, board: s.board, run: 'run-1', send, out: () => {} }))
   assert.equal(run(), 0)
   assert.equal(peekFollowState(s.repo).prs.feat['101'].notified, null)
@@ -257,9 +404,13 @@ test('보류 알림 전송이 실패하면 다음 틱에 다시 보낸다', (t) 
   assert.equal(attempts.length, 2, '실패한 한 번과 성공한 한 번뿐이다')
 })
 
-
 test('rebase 로 머지한 PR 은 마지막 커밋이 아니라 PR 전체 범위를 읽는다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   s.tick()
   s.merge(111, [[[`${FEATURE}/design.md`, '# 설계\n']], [['README.md', 'hi again\n']]], { rebase: true })
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #111 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
@@ -269,7 +420,12 @@ test('rebase 로 머지한 PR 은 마지막 커밋이 아니라 PR 전체 범위
 })
 
 test('공유 캐시가 켜져 있어도 새 머지 커밋이 생기면 PR 목록을 새로 읽는다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   delete process.env.ORCH_GH_CACHE
   s.tick()
   s.merge(121, designOps)
@@ -279,20 +435,36 @@ test('공유 캐시가 켜져 있어도 새 머지 커밋이 생기면 PR 목록
   const second = sh(s.dev, 'rev-parse', 'HEAD')
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #122 link implementation -> verify', 'BOARD-FOLLOW-DONE 1'])
   // 메모리 모델은 공유 캐시를 흉내 내지 않는다. 목록 조회의 캐시 열쇠가 끝 커밋마다 달라 새로 읽히는지 본다
-  const keys = s.calls().filter((call) => call.method === 'pulls.list').map((call) => (call.args[1] as { cacheKey?: string }).cacheKey)
+  const keys = s
+    .calls()
+    .filter((call) => call.method === 'pulls.list')
+    .map((call) => (call.args[1] as { cacheKey?: string }).cacheKey)
   assert.deepEqual(keys, [`board-follow:${first}`, `board-follow:${second}`])
 })
 
 test('한글 기능 폴더도 경로 그대로 찾는다', (t) => {
   const folder = 'docs/features/알림'
-  const s = setup(t, (repo) => [{ ...featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]]), feature: folder }])
+  const s = setup(t, (repo) => [
+    {
+      ...featureItem(repo, 'feat', [
+        ['기능 spec', true],
+        ['[ask] 기능 technical-design', false],
+      ]),
+      feature: folder,
+    },
+  ])
   s.tick()
   s.merge(141, [[[`${folder}/design.md`, '# 설계\n']]])
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #141 link technical-design -> implementation 1/1', 'BOARD-FOLLOW-DONE 1'])
 })
 
 test('목록이 한도까지 차면 목록 밖의 rebase PR 을 SHA 로 찾는다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   s.tick()
   s.merge(151, [[[`${FEATURE}/design.md`, '# 설계\n']], [['README.md', 'again\n']]], { rebase: true })
   const sha = sh(s.dev, 'rev-parse', 'HEAD')
@@ -309,7 +481,12 @@ test('목록이 한도까지 차면 목록 밖의 rebase PR 을 SHA 로 찾는�
 })
 
 test('대기 중인 PR 도 연결 직전에 마무리가 돌고 있으면 다음 틱으로 미룬다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   s.tick()
   s.merge(161, designOps)
   s.merge(162, implOps)
@@ -325,7 +502,12 @@ test('대기 중인 PR 도 연결 직전에 마무리가 돌고 있으면 다음
 
 test('스펙의 기술 설계 절에서 문단을 지우기만 한 PR 도 기술 설계로 판정한다', (t) => {
   const spec = (body: string) => `# 데모\n\n확인: 2026-12-05\n\n## 기술 설계\n\n${body}## 결정\n`
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   s.direct('스펙 초안', [[`${FEATURE}/spec.md`, spec('모듈 A\n\n잘못된 문단\n\n')]])
   s.tick()
   s.merge(171, [[[`${FEATURE}/spec.md`, spec('모듈 A\n\n')]]])
@@ -333,7 +515,12 @@ test('스펙의 기술 설계 절에서 문단을 지우기만 한 PR 도 기술
 })
 
 test('기술 설계 절 바로 뒤의 다른 절만 지운 PR 은 기술 설계로 보지 않는다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   s.direct('스펙 초안', [[`${FEATURE}/spec.md`, '# 데모\n\n확인: 2026-12-05\n\n## 기술 설계\n\n모듈 A\n\n## 결정\n\n없음\n']])
   s.tick()
   s.merge(181, [[[`${FEATURE}/spec.md`, '# 데모\n\n확인: 2026-12-05\n\n## 기술 설계\n\n모듈 A\n\n']]])
@@ -347,12 +534,23 @@ type RowOf = { id: string; number: number | null; was?: number; name: string; st
 const rowsOf = (item: Record<string, unknown>) => (item['pr-rows'] ?? []) as RowOf[]
 
 test('다른 세션에서 머지한 설계 PR 에 PR 나눔 표가 있으면 PR 줄이 생기고, 같은 머지를 다시 봐도 한 번만 만든다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   s.direct('스펙', [[`${FEATURE}/spec.md`, ROW_SPEC]])
   s.tick()
   s.merge(11, [[[`${FEATURE}/design.md`, rowDesign('| 1 | 저장 | REQ1 | - |', '| 2 | 화면 | REQ2 | 1 |')]]])
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #11 link technical-design -> pr-rows', 'BOARD-PR-ROWS feat created PR1 저장, PR2 화면', 'BOARD-FOLLOW-DONE 1'])
-  assert.deepEqual(rowsOf(s.item('feat')).map((row) => [row.number, row.name, row.status]), [[1, '저장', '계획 전'], [2, '화면', '차례 전']])
+  assert.deepEqual(
+    rowsOf(s.item('feat')).map((row) => [row.number, row.name, row.status]),
+    [
+      [1, '저장', '계획 전'],
+      [2, '화면', '차례 전'],
+    ],
+  )
   assert.deepEqual(s.steps('feat'), ['✓ 1. 기능 spec', '✓ 2. [ask] 기능 technical-design'])
   assert.equal(String(s.item('feat')['merged-pr']), '11')
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW-DONE 0'])
@@ -364,7 +562,12 @@ test('다른 세션에서 머지한 설계 PR 에 PR 나눔 표가 있으면 PR 
 })
 
 test('PR 줄이 있는 항목의 PR 나눔을 고친 설계 PR 이 머지되면 이름으로 줄을 맞추고, 열린 PR 이 걸린 빠진 줄은 남겨 알린다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   s.direct('스펙', [[`${FEATURE}/spec.md`, ROW_SPEC]])
   s.tick()
   s.merge(11, [[[`${FEATURE}/design.md`, rowDesign('| 1 | 저장 | REQ1 | - |', '| 2 | 화면 | REQ2 | 1 |')]]])
@@ -375,17 +578,32 @@ test('PR 줄이 있는 항목의 PR 나눔을 고친 설계 PR 이 머지되면 
   writeFileSync(s.board, JSON.stringify(board))
   s.merge(13, [[[`${FEATURE}/design.md`, rowDesign('| 1 | 검색 | REQ2 | - |', '| 2 | 저장 | REQ1 | 1 |')]]])
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #13 link pr-rows', 'BOARD-PR-ROWS feat created PR1 검색', 'BOARD-PR-ROW-KEPT feat 화면 #102', 'BOARD-FOLLOW-DONE 1'])
-  assert.deepEqual(rowsOf(s.item('feat')).map((row) => [row.id, row.number, row.was ?? null, row.name]), [['r3', 1, null, '검색'], ['r1', 2, null, '저장'], ['r2', null, 2, '화면']])
+  assert.deepEqual(
+    rowsOf(s.item('feat')).map((row) => [row.id, row.number, row.was ?? null, row.name]),
+    [
+      ['r3', 1, null, '검색'],
+      ['r1', 2, null, '저장'],
+      ['r2', null, 2, '화면'],
+    ],
+  )
   assert.equal(String(s.item('feat')['merged-pr']), '11, 13')
   // 설계 문서만 고쳤고 표는 그대로인 머지는 같은 표를 다시 맞출 뿐 줄을 바꾸지 않는다
   s.merge(14, [[[`${FEATURE}/design.md`, `${rowDesign('| 1 | 검색 | REQ2 | - |', '| 2 | 저장 | REQ1 | 1 |')}\n보충 설명.\n`]]])
   s.tick()
-  assert.deepEqual(rowsOf(s.item('feat')).map((row) => row.id), ['r3', 'r1', 'r2'])
+  assert.deepEqual(
+    rowsOf(s.item('feat')).map((row) => row.id),
+    ['r3', 'r1', 'r2'],
+  )
   assert.deepEqual(s.sent, [])
 })
 
 test('설계 PR 의 PR 나눔 표가 깨졌으면 줄을 만들지 않고 보류로 한 번 알린다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   s.direct('스펙', [[`${FEATURE}/spec.md`, ROW_SPEC]])
   s.tick()
   s.merge(11, [[[`${FEATURE}/design.md`, rowDesign('| 1 | 저장 | REQ9 | - |')]]])
@@ -398,11 +616,22 @@ test('설계 PR 의 PR 나눔 표가 깨졌으면 줄을 만들지 않고 보류
 })
 
 test('연결 계획 함수는 판정 뒤 줄이 바뀐 보드면 다음 틱으로 미루고, 같은 보드면 연결하고, 이미 붙은 PR 이면 지문을 보기 전에 그대로 끝난다', (t) => {
-  const item = { id: 'feat', status: 'doing', feature: FEATURE, details: [{ text: '1. [ask] 기능 spec', done: false }, { text: '2. [ask] 기능 technical-design', done: false }] }
+  const item = {
+    id: 'feat',
+    status: 'doing',
+    feature: FEATURE,
+    details: [
+      { text: '1. [ask] 기능 spec', done: false },
+      { text: '2. [ask] 기능 technical-design', done: false },
+    ],
+  }
   const rev = linesRev(item)
   const op = featureLinkOp('feat', '11', { done: [1], add: null, status: 'doing', lastStage: false })
   const s = setup(t, [structuredClone(item)])
-  const write = (row: Record<string, unknown>) => { s.setBoard([row]); return transact(s.board, linkPlan('feat', op, rev)) }
+  const write = (row: Record<string, unknown>) => {
+    s.setBoard([row])
+    return transact(s.board, linkPlan('feat', op, rev))
+  }
   const changed = write({ ...structuredClone(item), details: [{ text: '1. [ask] 기능 spec 사람이 고침', done: false }, item.details[1]] })
   assert.deepEqual(changed.ok ? null : changed.refusal.kind, 'retry-later')
   assert.equal(s.item('feat').details && (s.item('feat').details as { text: string }[])[0].text, '1. [ask] 기능 spec 사람이 고침')
@@ -432,11 +661,20 @@ test('연결할 항목이 저장 직전에 없어졌으면 저장소가 「항�
 })
 
 test('보드 잠금을 기다리다 시간이 지나면 연결을 보류로 두고, 사유는 「보드 잠금을」 으로 시작한다', (t) => {
-  const s = setup(t, (repo) => [featureItem(repo, 'feat', [['기능 spec', true], ['[ask] 기능 technical-design', false]])])
+  const s = setup(t, (repo) => [
+    featureItem(repo, 'feat', [
+      ['기능 spec', true],
+      ['[ask] 기능 technical-design', false],
+    ]),
+  ])
   s.tick()
   s.merge(11, designOps)
   writeFileSync(`${s.board}.lock`, 'someone-else')
-  assert.deepEqual(s.tick({ lockWaitMs: 100 }), ['BOARD-FOLLOW feat PR #11 link technical-design -> implementation 1/1', 'BOARD-FOLLOW feat PR #11 held refused technical-design/technical-design', 'BOARD-FOLLOW-DONE 0'])
+  assert.deepEqual(s.tick({ lockWaitMs: 100 }), [
+    'BOARD-FOLLOW feat PR #11 link technical-design -> implementation 1/1',
+    'BOARD-FOLLOW feat PR #11 held refused technical-design/technical-design',
+    'BOARD-FOLLOW-DONE 0',
+  ])
   const record = peekFollowState(s.repo).prs.feat['11']
   assert.equal(record.state, 'held')
   assert.match(String(record.detail), /^보드 잠금을/)

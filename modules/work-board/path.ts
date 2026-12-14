@@ -6,15 +6,35 @@ import { BOARD_PATHS } from './locations.ts'
 
 export { BOARD_PATHS } from './locations.ts'
 
-// 호출한 git 작업 트리의 최상위. git 밖에서는 세션의 홈 보드를 쓴다.
-export function boardRoot(cwd: string): string {
+// 받은 폴더가 속한 git 작업 트리의 최상위. git 밖이면 '' 다. git 은 modules/kit/git-exec.ts 로 불러 테스트가 withGitExec 로 바꿔 끼운다
+export function gitTop(cwd: string): string {
   const done = gitExec(['rev-parse', '--show-toplevel'], { cwd })
-  const top = done.code === 0 ? done.stdout.trim() : ''
-  return top || homedir()
+  return done.code === 0 ? done.stdout.trim() : ''
 }
 
-export function defaultBoardPath(cwd: string): string {
-  const root = boardRoot(cwd)
-  const paths = BOARD_PATHS.map(path => join(root, path))
-  return paths.find(path => existsSync(path)) ?? paths[0]
+// 테스트가 git 을 띄우지 않고 작업 트리 최상위를 정해 넣는 자리다. 동기 호출 안에서만 바꾼다
+let topOf: (cwd: string) => string = gitTop
+export function withGitTop<T>(finder: (cwd: string) => string, action: () => T): T {
+  const before = topOf
+  topOf = finder
+  try {
+    return action()
+  } finally {
+    topOf = before
+  }
+}
+
+// 호출한 git 작업 트리의 최상위. git 밖에서는 세션의 홈 보드를 쓴다.
+export function boardRoot(cwd: string, home: string = homedir()): string {
+  return topOf(cwd) || home
+}
+
+// 루트 아래 보드 파일. BOARD_PATHS 순서로 있는 첫 파일이고, 없으면 새 위치다
+export function boardPathIn(root: string): string {
+  const paths = BOARD_PATHS.map((path) => join(root, path))
+  return paths.find((path) => existsSync(path)) ?? paths[0]
+}
+
+export function defaultBoardPath(cwd: string, home?: string): string {
+  return boardPathIn(boardRoot(cwd, home))
 }

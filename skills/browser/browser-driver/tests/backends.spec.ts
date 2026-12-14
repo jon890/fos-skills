@@ -58,15 +58,26 @@ describe('orca', () => {
 
   test('nav, ready, waitjs, close 는 인자를 넘기고 아무것도 내지 않는다', (t) => {
     const { box, argvs } = backend(t, 'orca', [{ stdout: ok({}) }])
-    for (const args of [['nav', 'P', 'https://b'], ['nav', 'P', 'https://b', '99'], ['ready', 'P'], ['ready', 'P', '55'], ['waitjs', 'P', 'window.x'], ['waitjs', 'P', 'window.x', '77'], ['close', 'P']]) {
+    for (const args of [
+      ['nav', 'P', 'https://b'],
+      ['nav', 'P', 'https://b', '99'],
+      ['ready', 'P'],
+      ['ready', 'P', '55'],
+      ['waitjs', 'P', 'window.x'],
+      ['waitjs', 'P', 'window.x', '77'],
+      ['close', 'P'],
+    ]) {
       const done = box.run(args)
       assert.deepEqual([done.code, done.stdout, done.stderr], [0, '', ''], args.join(' '))
     }
     const wait = (timeout: string) => ['wait', '--fn', "document.readyState==='complete'", '--timeout', timeout, '--page', 'P', '--json']
     assert.deepEqual(argvs(), [
-      ['goto', '--url', 'https://b', '--page', 'P', '--json'], wait('30000'),
-      ['goto', '--url', 'https://b', '--page', 'P', '--json'], wait('99'),
-      wait('30000'), wait('55'),
+      ['goto', '--url', 'https://b', '--page', 'P', '--json'],
+      wait('30000'),
+      ['goto', '--url', 'https://b', '--page', 'P', '--json'],
+      wait('99'),
+      wait('30000'),
+      wait('55'),
       ['wait', '--fn', 'window.x', '--timeout', '10000', '--page', 'P', '--json'],
       ['wait', '--fn', 'window.x', '--timeout', '77', '--page', 'P', '--json'],
       ['tab', 'close', '--page', 'P', '--json'],
@@ -75,7 +86,14 @@ describe('orca', () => {
 
   test('준비 시간은 int() 가 읽는 꼴만 받고 틀리면 1 로 끝난다', (t) => {
     const { box, argvs } = backend(t, 'orca', [{ stdout: ok({}) }])
-    for (const [raw, want] of [[' 15 ', '15'], ['1_5', '15'], ['+15', '15'], ['١٥', '15'], ['015', '15'], ['-5', '-5']] as const) {
+    for (const [raw, want] of [
+      [' 15 ', '15'],
+      ['1_5', '15'],
+      ['+15', '15'],
+      ['١٥', '15'],
+      ['015', '15'],
+      ['-5', '-5'],
+    ] as const) {
       assert.equal(box.run(['ready', 'P', raw]).code, 0, raw)
       assert.equal(argvs().at(-1)![4], want, raw)
     }
@@ -84,8 +102,16 @@ describe('orca', () => {
 
   test('js 는 문자열은 그대로, 나머지는 여백 없는 JSON 으로 낸다', (t) => {
     const cases: [unknown, string][] = [
-      ['text', 'text\n'], ['한글', '한글\n'], [null, 'null\n'], [true, 'true\n'], [false, 'false\n'], [0, '0\n'], [2.5, '2.5\n'],
-      [{ a: [1, 2], b: '한' }, '{"a":[1,2],"b":"한"}\n'], [[], '[]\n'], ['', '\n'],
+      ['text', 'text\n'],
+      ['한글', '한글\n'],
+      [null, 'null\n'],
+      [true, 'true\n'],
+      [false, 'false\n'],
+      [0, '0\n'],
+      [2.5, '2.5\n'],
+      [{ a: [1, 2], b: '한' }, '{"a":[1,2],"b":"한"}\n'],
+      [[], '[]\n'],
+      ['', '\n'],
     ]
     for (const [value, want] of cases) {
       const { box } = backend(t, 'orca', [{ stdout: ok({ result: value }) }])
@@ -108,15 +134,27 @@ describe('orca', () => {
   })
 
   test('url, snap 은 응답의 값을 그대로 낸다', (t) => {
-    const { box, argvs } = backend(t, 'orca', [{ args: ['url'], stdout: ok({ url: 'https://u' }) }, { args: ['snapshot'], stdout: ok({ snapshot: '- 트리' }) }])
+    const { box, argvs } = backend(t, 'orca', [
+      { args: ['url'], stdout: ok({ url: 'https://u' }) },
+      { args: ['snapshot'], stdout: ok({ snapshot: '- 트리' }) },
+    ])
     assert.equal(box.run(['url', 'P']).stdout, 'https://u\n')
     assert.equal(box.run(['snap', 'P']).stdout, '- 트리\n')
-    assert.deepEqual(argvs(), [['get', '--what', 'url', '--page', 'P', '--json'], ['snapshot', '--page', 'P', '--json']])
+    assert.deepEqual(argvs(), [
+      ['get', '--what', 'url', '--page', 'P', '--json'],
+      ['snapshot', '--page', 'P', '--json'],
+    ])
   })
 
   test('console, errors 는 응답을 JSON 이나 문자열로 낸다', (t) => {
     const cases: [unknown, string][] = [
-      [{ a: 1.0 }, '{"a": 1}\n'], [[], '{}\n'], [null, '{}\n'], ['문자열', '문자열\n'], [0, '{}\n'], [5, '5\n'], [true, 'True\n'],
+      [{ a: 1.0 }, '{"a": 1}\n'],
+      [[], '{}\n'],
+      [null, '{}\n'],
+      ['문자열', '문자열\n'],
+      [0, '{}\n'],
+      [5, '5\n'],
+      [true, 'True\n'],
       [[1, { b: null }, '한'], '[1, {"b": null}, "한"]\n'],
     ]
     for (const [value, want] of cases) {
@@ -165,7 +203,10 @@ describe('orca', () => {
     const out = join(box.root, 's.png')
     const done = box.run(['shot', 'P', out, '--size', '1280x800'])
     assert.deepEqual([done.code, done.stdout], [0, `${out}\n`])
-    assert.deepEqual(argvs(), [['viewport', '--width', '1280', '--height', '800', '--page', 'P', '--json'], ['screenshot', '--format', 'png', '--page', 'P', '--json']])
+    assert.deepEqual(argvs(), [
+      ['viewport', '--width', '1280', '--height', '800', '--page', 'P', '--json'],
+      ['screenshot', '--format', 'png', '--page', 'P', '--json'],
+    ])
     assert.equal(box.run(['shot', 'P', out, '--size', '0x5']).code, 2)
     // 경로를 생략해도 기본 경로로 찍는다
     const bare = box.run(['shot', 'P', '--size', '800x600'])
@@ -177,7 +218,13 @@ describe('orca', () => {
 
   test('shot 의 형식은 확장자로 고른다', (t) => {
     const { box, argvs } = backend(t, 'orca', [{ stdout: ok({ data: '' }) }])
-    for (const [name, format] of [['a.png', 'png'], ['a.jpg', 'jpeg'], ['a.JPEG', 'jpeg'], ['a', 'png'], ['a.jpeg.txt', 'png']] as const) {
+    for (const [name, format] of [
+      ['a.png', 'png'],
+      ['a.jpg', 'jpeg'],
+      ['a.JPEG', 'jpeg'],
+      ['a', 'png'],
+      ['a.jpeg.txt', 'png'],
+    ] as const) {
       assert.equal(box.run(['shot', 'P', join(box.root, name)]).code, 0, name)
       assert.deepEqual(argvs().at(-1), ['screenshot', '--format', format, '--page', 'P', '--json'], name)
     }
@@ -236,7 +283,10 @@ describe('cmux', () => {
     const { box, argvs } = backend(t, 'cmux', [{ args: ['open'], stdout: 'OK surface=surface:2 pane=p1 placement=x\n' }])
     const done = box.run(['open', 'https://c', '800'])
     assert.deepEqual([done.code, done.stdout, done.stderr], [0, 'surface:2\n', ''])
-    assert.deepEqual(argvs(), [['browser', 'open', 'https://c'], ['browser', 'surface:2', 'wait', '--load-state', 'complete', '--timeout-ms', '800']])
+    assert.deepEqual(argvs(), [
+      ['browser', 'open', 'https://c'],
+      ['browser', 'surface:2', 'wait', '--load-state', 'complete', '--timeout-ms', '800'],
+    ])
   })
 
   test('surface 번호는 유니코드 숫자도 읽는다', (t) => {
@@ -258,14 +308,25 @@ describe('cmux', () => {
     const { box, argvs } = backend(t, 'cmux', [{ stdout: 'https://now\n' }])
     assert.equal(box.run(['url', '4']).stdout, 'https://now\n')
     assert.equal(box.run(['url', 'surface:4']).stdout, 'https://now\n')
-    assert.deepEqual(argvs(), [['browser', 'surface:4', 'url'], ['browser', 'surface:4', 'url']])
+    assert.deepEqual(argvs(), [
+      ['browser', 'surface:4', 'url'],
+      ['browser', 'surface:4', 'url'],
+    ])
   })
 
   test('명령마다 인자를 넘기고 줄 끝 줄바꿈만 뗀다', (t) => {
     const { box, argvs } = backend(t, 'cmux', [{ stdout: 'out\n\n', stderr: ' err \n' }])
     const cases: [string[], string][] = [
-      [['nav', 'S', 'https://n', '9'], ''], [['ready', 'S'], ''], [['ready', 'S', '5'], ''], [['waitjs', 'S', 'cond'], ''], [['waitjs', 'S', 'cond', '6'], ''],
-      [['url', 'S'], 'out\n\n err '], [['snap', 'S'], 'out\n\n err '], [['console', 'S'], 'out\n\n err '], [['errors', 'S'], 'out\n\n err '], [['close', 'S'], ''],
+      [['nav', 'S', 'https://n', '9'], ''],
+      [['ready', 'S'], ''],
+      [['ready', 'S', '5'], ''],
+      [['waitjs', 'S', 'cond'], ''],
+      [['waitjs', 'S', 'cond', '6'], ''],
+      [['url', 'S'], 'out\n\n err '],
+      [['snap', 'S'], 'out\n\n err '],
+      [['console', 'S'], 'out\n\n err '],
+      [['errors', 'S'], 'out\n\n err '],
+      [['close', 'S'], ''],
     ]
     for (const [args, want] of cases) {
       const done = box.run(args)
@@ -273,17 +334,32 @@ describe('cmux', () => {
       assert.equal(done.stdout, want === '' ? '' : `${want}\n`, args.join(' '))
     }
     assert.deepEqual(argvs(), [
-      ['browser', 'surface:S', 'goto', 'https://n'], ['browser', 'surface:S', 'wait', '--load-state', 'complete', '--timeout-ms', '9'],
-      ['browser', 'surface:S', 'wait', '--load-state', 'complete', '--timeout-ms', '30000'], ['browser', 'surface:S', 'wait', '--load-state', 'complete', '--timeout-ms', '5'],
-      ['browser', 'surface:S', 'wait', '--function', 'cond', '--timeout-ms', '10000'], ['browser', 'surface:S', 'wait', '--function', 'cond', '--timeout-ms', '6'],
-      ['browser', 'surface:S', 'url'], ['browser', 'surface:S', 'snapshot'], ['browser', 'surface:S', 'console', 'list'], ['browser', 'surface:S', 'errors', 'list'], ['browser', 'surface:S', 'tab', 'close'],
+      ['browser', 'surface:S', 'goto', 'https://n'],
+      ['browser', 'surface:S', 'wait', '--load-state', 'complete', '--timeout-ms', '9'],
+      ['browser', 'surface:S', 'wait', '--load-state', 'complete', '--timeout-ms', '30000'],
+      ['browser', 'surface:S', 'wait', '--load-state', 'complete', '--timeout-ms', '5'],
+      ['browser', 'surface:S', 'wait', '--function', 'cond', '--timeout-ms', '10000'],
+      ['browser', 'surface:S', 'wait', '--function', 'cond', '--timeout-ms', '6'],
+      ['browser', 'surface:S', 'url'],
+      ['browser', 'surface:S', 'snapshot'],
+      ['browser', 'surface:S', 'console', 'list'],
+      ['browser', 'surface:S', 'errors', 'list'],
+      ['browser', 'surface:S', 'tab', 'close'],
     ])
   })
 
   test('js 는 eval 결과를 JSON 으로 읽어 형식을 맞추고 못 읽으면 그대로 낸다', (t) => {
     const cases: [string, string][] = [
-      ['{ "a": 1 }\n', '{"a":1}\n'], ['"str"\n', 'str\n'], ['undefined\n', 'undefined\n'], ['NaN\n', 'NaN\n'], ['1.0\n', '1.0\n'], ['null\n', 'null\n'], ['\n', '\n'],
-      ['[1, 2.50]\n\n\n', '[1,2.5]\n'], [' 5 \n', '5\n'], ['{"a": 1} x\n', '{"a": 1} x\n'],
+      ['{ "a": 1 }\n', '{"a":1}\n'],
+      ['"str"\n', 'str\n'],
+      ['undefined\n', 'undefined\n'],
+      ['NaN\n', 'NaN\n'],
+      ['1.0\n', '1.0\n'],
+      ['null\n', 'null\n'],
+      ['\n', '\n'],
+      ['[1, 2.50]\n\n\n', '[1,2.5]\n'],
+      [' 5 \n', '5\n'],
+      ['{"a": 1} x\n', '{"a": 1} x\n'],
     ]
     for (const [raw, want] of cases) {
       const { box, argvs } = backend(t, 'cmux', [{ stdout: raw }])
@@ -331,14 +407,20 @@ describe('agent-browser', () => {
   })
 
   test('세션을 못 읽으면 default 다', (t) => {
-    for (const rule of [{ args: ['session'], stdout: '  \n' }, { args: ['session'], stdout: '✗ no session\n' }]) {
+    for (const rule of [
+      { args: ['session'], stdout: '  \n' },
+      { args: ['session'], stdout: '✗ no session\n' },
+    ]) {
       const { box } = backend(t, 'agent-browser', [rule])
       assert.equal(box.run(['open', 'https://ab']).stdout, 'default\n')
     }
   })
 
   test('cdpPort 가 있으면 먼저 연결한다', (t) => {
-    for (const [port, want] of [[9222, '9222'], ['9333', '9333']] as const) {
+    for (const [port, want] of [
+      [9222, '9222'],
+      ['9333', '9333'],
+    ] as const) {
       const { box, argvs } = backend(t, 'agent-browser', [{ args: ['session'], stdout: 's\n' }], { cdpPort: port })
       assert.equal(box.run(['open', 'https://ab']).code, 0)
       assert.deepEqual(argvs()[0], ['connect', want])
@@ -371,8 +453,17 @@ describe('agent-browser', () => {
   test('명령마다 인자를 넘긴다', (t) => {
     const { box, argvs } = backend(t, 'agent-browser', [{ stdout: 'v\n\n' }])
     const cases: [string[], string][] = [
-      [['nav', 'S', 'https://n'], ''], [['url', 'S'], 'v'], [['snap', 'S'], 'v'], [['console', 'S'], 'v'], [['errors', 'S'], 'v'], [['close', 'S'], ''],
-      [['waitjs', 'S', 'window.x'], ''], [['waitjs', 'S', 'window.x', '321'], ''], [['ready', 'S'], ''], [['ready', 'S', '44'], ''], [['shot', 'S', '/tmp/bd-ab.png'], '/tmp/bd-ab.png'],
+      [['nav', 'S', 'https://n'], ''],
+      [['url', 'S'], 'v'],
+      [['snap', 'S'], 'v'],
+      [['console', 'S'], 'v'],
+      [['errors', 'S'], 'v'],
+      [['close', 'S'], ''],
+      [['waitjs', 'S', 'window.x'], ''],
+      [['waitjs', 'S', 'window.x', '321'], ''],
+      [['ready', 'S'], ''],
+      [['ready', 'S', '44'], ''],
+      [['shot', 'S', '/tmp/bd-ab.png'], '/tmp/bd-ab.png'],
     ]
     for (const [args, want] of cases) {
       const done = box.run(args)
@@ -380,15 +471,27 @@ describe('agent-browser', () => {
       assert.equal(done.stdout, want === '' ? '' : `${want}\n`, args.join(' '))
     }
     assert.deepEqual(argvs(), [
-      ['open', 'https://n'], ['get', 'url'], ['snapshot'], ['console'], ['errors'], ['close'],
-      ['eval', wait('window.x', 10000)], ['eval', wait('window.x', 321)],
-      ['eval', wait("document.readyState==='complete'", 30000)], ['eval', wait("document.readyState==='complete'", 44)],
+      ['open', 'https://n'],
+      ['get', 'url'],
+      ['snapshot'],
+      ['console'],
+      ['errors'],
+      ['close'],
+      ['eval', wait('window.x', 10000)],
+      ['eval', wait('window.x', 321)],
+      ['eval', wait("document.readyState==='complete'", 30000)],
+      ['eval', wait("document.readyState==='complete'", 44)],
       ['screenshot', '/tmp/bd-ab.png'],
     ])
   })
 
   test('js 는 eval 결과를 JSON 으로 읽어 형식을 맞춘다', (t) => {
-    const cases: [string, string][] = [['"a b"\n', 'a b\n'], ['{"x": [1, 2.0]}\n', '{"x":[1,2.0]}\n'], ['undefined\n', 'undefined\n'], ['true\n', 'true\n']]
+    const cases: [string, string][] = [
+      ['"a b"\n', 'a b\n'],
+      ['{"x": [1, 2.0]}\n', '{"x":[1,2.0]}\n'],
+      ['undefined\n', 'undefined\n'],
+      ['true\n', 'true\n'],
+    ]
     for (const [raw, want] of cases) {
       const { box } = backend(t, 'agent-browser', [{ stdout: raw }])
       assert.equal(box.run(['js', 'S', 'e']).stdout, want, JSON.stringify(raw))
@@ -433,7 +536,11 @@ describe('백엔드 선택', () => {
 
   test('설정의 driver 값은 문자열이 아니어도 이름으로 보고한다', (t) => {
     const box = new Box(t)
-    for (const [value, shown] of [[5, '5'], [true, 'True'], [1.5, '1.5']] as const) {
+    for (const [value, shown] of [
+      [5, '5'],
+      [true, 'True'],
+      [1.5, '1.5'],
+    ] as const) {
       box.setConfig({ driver: value })
       assert.equal(box.run(['driver']).stderr, `모르는 백엔드: ${shown} (${box.config} 의 driver). 쓸 수 있는 값: ego, orca, agent-browser, cmux\n`)
     }

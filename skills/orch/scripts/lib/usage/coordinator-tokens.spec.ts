@@ -11,7 +11,7 @@ const KEYS = ['HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ORCA_CLAUDE_PROFILES',
 let dir: string, checkout: string, saved: Record<string, string | undefined>
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-tokens-')))
-  saved = Object.fromEntries(KEYS.map(k => [k, process.env[k]]))
+  saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]))
   for (const k of KEYS) delete process.env[k]
   process.env.HOME = join(dir, 'home')
   process.env.ORCA_CLAUDE_PROFILES = join(dir, 'profiles')
@@ -21,15 +21,25 @@ beforeEach(() => {
   mkdirSync(checkout, { recursive: true })
 })
 afterEach(() => {
-  for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+  for (const [k, v] of Object.entries(saved))
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
   rmSync(dir, { recursive: true, force: true })
 })
 
 const T0 = Date.parse('2026-12-10T00:00:00Z')
 const at = (min: number) => new Date(T0 + min * 60_000).toISOString()
-const assistant = (id: string, min: number, input: number, tool?: string) => JSON.stringify({ type: 'assistant', timestamp: at(min), message: { id, model: 'claude-opus-5-5',
-  usage: { input_tokens: input, output_tokens: 1, cache_read_input_tokens: 10, cache_creation_input_tokens: 2 },
-  content: tool ? [{ type: 'tool_use', name: 'Bash', input: { command: tool } }] : [] } })
+const assistant = (id: string, min: number, input: number, tool?: string) =>
+  JSON.stringify({
+    type: 'assistant',
+    timestamp: at(min),
+    message: {
+      id,
+      model: 'claude-opus-5-5',
+      usage: { input_tokens: input, output_tokens: 1, cache_read_input_tokens: 10, cache_creation_input_tokens: 2 },
+      content: tool ? [{ type: 'tool_use', name: 'Bash', input: { command: tool } }] : [],
+    },
+  })
 function claudeProject(): string {
   const project = join(dir, 'home', '.claude', 'projects', claudeProjectName(checkout))
   mkdirSync(project, { recursive: true })
@@ -39,7 +49,10 @@ const sum = (turns: Array<{ tokens: { input: number | null } }>) => turns.reduce
 
 test('Claude 는 orca orchestration 을 부른 세션의 기간 안 턴과 그 세션 하위 에이전트 턴만 센다', () => {
   const project = claudeProject()
-  writeFileSync(join(project, 'coord.jsonl'), [assistant('m1', 1, 100, 'orca orchestration check --terminal x'), assistant('m2', 2, 200), assistant('m2', 2, 200), assistant('late', 600, 999)].join('\n') + '\n')
+  writeFileSync(
+    join(project, 'coord.jsonl'),
+    [assistant('m1', 1, 100, 'orca orchestration check --terminal x'), assistant('m2', 2, 200), assistant('m2', 2, 200), assistant('late', 600, 999)].join('\n') + '\n',
+  )
   writeFileSync(join(project, 'other.jsonl'), assistant('q1', 3, 5000) + '\n')
   mkdirSync(join(project, 'coord', 'subagents'), { recursive: true })
   writeFileSync(join(project, 'coord', 'subagents', 'agent-a.jsonl'), assistant('s1', 4, 40) + '\n')
@@ -79,13 +92,23 @@ test('링크로 겹친 Claude 홈은 한 번만 세고 덧붙인 줄만 다시 �
 test('Codex 는 주 checkout 에서 orca orchestration 을 부른 rollout 의 누적값 증가분을 턴으로 세고 같은 누적값은 다시 세지 않는다', () => {
   const day = join(dir, 'home', '.codex', 'sessions', '2026', '12', '10')
   mkdirSync(day, { recursive: true })
-  const count = (min: number, input: number, cached: number, output: number) => JSON.stringify({ type: 'event_msg', timestamp: at(min),
-    payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } } })
-  writeFileSync(join(day, 'rollout-a.jsonl'), [
-    JSON.stringify({ type: 'session_meta', timestamp: at(0), payload: { cwd: checkout } }),
-    JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6.2-sol' } }),
-    JSON.stringify({ type: 'response_item', payload: { type: 'function_call', arguments: '{"cmd":"orca orchestration check"}' } }),
-    count(1, 100, 40, 10), count(2, 100, 40, 10), count(3, 300, 140, 30)].join('\n') + '\n')
+  const count = (min: number, input: number, cached: number, output: number) =>
+    JSON.stringify({
+      type: 'event_msg',
+      timestamp: at(min),
+      payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } },
+    })
+  writeFileSync(
+    join(day, 'rollout-a.jsonl'),
+    [
+      JSON.stringify({ type: 'session_meta', timestamp: at(0), payload: { cwd: checkout } }),
+      JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6.2-sol' } }),
+      JSON.stringify({ type: 'response_item', payload: { type: 'function_call', arguments: '{"cmd":"orca orchestration check"}' } }),
+      count(1, 100, 40, 10),
+      count(2, 100, 40, 10),
+      count(3, 300, 140, 30),
+    ].join('\n') + '\n',
+  )
   writeFileSync(join(day, 'rollout-b.jsonl'), [JSON.stringify({ type: 'session_meta', payload: { cwd: join(dir, 'elsewhere') } }), count(1, 999, 0, 0)].join('\n') + '\n')
   // 같은 판독기로 다른 저장소를 먼저 물어도 이 저장소의 rollout 을 놓치지 않는다
   const reader = createCoordinatorReader()

@@ -66,8 +66,14 @@ describe('손으로 쓴 사건 단계', () => {
       { id: 'other', status: 'doing', details: [step('1. 머지 (#8 merge)', false)] },
     ])
     assert.equal(r.code, 0, r.result.stderr)
-    for (const [id, key] of [['a', 'details'], ['g', 'next']]) {
-      assert.deepEqual(r.board[id][key], details().map((d, i) => ({ ...d, done: i < 2 })))
+    for (const [id, key] of [
+      ['a', 'details'],
+      ['g', 'next'],
+    ]) {
+      assert.deepEqual(
+        r.board[id][key],
+        details().map((d, i) => ({ ...d, done: i < 2 })),
+      )
     }
     assert.equal(r.board.a.status, 'doing')
     assert.equal(r.board.g.status, 'doing')
@@ -101,7 +107,10 @@ describe('손으로 쓴 사건 단계', () => {
       states.runs = [{ headSha: sha, status: 'completed', conclusion }]
       const r = sync([{ id: 'g', status: 'doing', details: details() }])
       assert.equal(r.code, 0, r.result.stderr)
-      assert.deepEqual(r.board.g.details, details().map((d, i) => ({ ...d, done: i < (conclusion === 'success' ? 3 : 2) })))
+      assert.deepEqual(
+        r.board.g.details,
+        details().map((d, i) => ({ ...d, done: i < (conclusion === 'success' ? 3 : 2) })),
+      )
     }
   })
 })
@@ -110,10 +119,14 @@ describe('손으로 쓴 사건 단계', () => {
 test('머지된 기능 PR 은 본문의 후속 검증이 대기거나 본문 조회가 실패해도 done 으로 바꾼다', () => {
   states['7'] = 'MERGED'
   const head = 'a'.repeat(40)
-  states['evidence:7'] = { headRefOid: head, headRefName: 'feat/domain', body: `<!-- fos-feature-evidence -->
+  states['evidence:7'] = {
+    headRefOid: head,
+    headRefName: 'feat/domain',
+    body: `<!-- fos-feature-evidence -->
 검증 커밋: ${head}
 후속 검증: 대기 | 배포 후 smoke
-<!-- /fos-feature-evidence -->` }
+<!-- /fos-feature-evidence -->`,
+  }
   const items = [{ id: 'a', status: 'doing', pr: '#7', branch: 'feat/domain', details: ['1. PR #7 머지와 검증'] }]
   const waiting = sync(items)
   assert.equal(waiting.code, 0, waiting.result.stderr)
@@ -193,7 +206,9 @@ describe('갱신 필요 알림', () => {
   test('머지된 PR 번호가 든 끝나지 않은 단계를 항목 id, 단계 번호, PR 번호로 알리고 끝내지 않는다', () => {
     states['481'] = 'MERGED'
     states['9'] = 'MERGED'
-    const r = sync([{ id: 'm', status: 'doing', pr: '9', 'merged-pr': '9', stages: 'pr=1,merge=2', details: [step('1. PR', true), step('2. 머지', true), '3. 릴리스 #481 반영 확인', '4. 배포 뒤 확인'] }])
+    const r = sync([
+      { id: 'm', status: 'doing', pr: '9', 'merged-pr': '9', stages: 'pr=1,merge=2', details: [step('1. PR', true), step('2. 머지', true), '3. 릴리스 #481 반영 확인', '4. 배포 뒤 확인'] },
+    ])
     assert.equal(r.code, 0, r.result.stderr)
     assert.match(r.result.stdout, /m 갱신 필요: 3 번 단계가 머지된 PR #481 를 가리키지만 끝나지 않았다/)
     assert.notEqual((r.board.m.details as Json[])[2].done, true)
@@ -265,9 +280,20 @@ test('PR 제목의 번호는 PR 을 새로 연결할 때 빈 업무 칸에만 �
   for (const supplied of [false, true]) {
     const prs = ['empty', 'kept', 'linked', 'url'].map((headRefName, i) => ({ number: i + 7, headRefName, title: '[AI-스마트홈-AI/458] 고침' }))
     states.list = prs
-    const got = sync([{ id: 'empty', status: 'wait', branch: 'empty' }, { id: 'kept', status: 'wait', branch: 'kept', 'task-ref': 'P/1' }, { id: 'linked', status: 'wait', branch: 'linked', pr: 9 }, { id: 'url', status: 'wait', branch: 'url', task: 'https://x/1' }], supplied ? ['--open-prs', JSON.stringify(prs)] : [])
+    const got = sync(
+      [
+        { id: 'empty', status: 'wait', branch: 'empty' },
+        { id: 'kept', status: 'wait', branch: 'kept', 'task-ref': 'P/1' },
+        { id: 'linked', status: 'wait', branch: 'linked', pr: 9 },
+        { id: 'url', status: 'wait', branch: 'url', task: 'https://x/1' },
+      ],
+      supplied ? ['--open-prs', JSON.stringify(prs)] : [],
+    )
     assert.equal(got.code, 0, got.result.stderr)
-    assert.equal(got.board.empty['task-ref'], 'AI-스마트홈-AI/458'); assert.equal(got.board.kept['task-ref'], 'P/1'); assert.equal(got.board.linked['task-ref'], undefined); assert.equal(got.board.url['task-ref'], undefined)
+    assert.equal(got.board.empty['task-ref'], 'AI-스마트홈-AI/458')
+    assert.equal(got.board.kept['task-ref'], 'P/1')
+    assert.equal(got.board.linked['task-ref'], undefined)
+    assert.equal(got.board.url['task-ref'], undefined)
   }
 })
 
@@ -276,7 +302,8 @@ test('하이픈으로 시작하는 PR 업무 번호를 옵션과 구분한다', 
   writeFileSync(join(tmp, '.orch/config.json'), JSON.stringify({ finish: { task_pattern: String.raw`\[([^\]]+)\]` } }))
   const got = sync([{ id: 'dash', status: 'wait', branch: 'feat/dash' }], ['--open-prs', JSON.stringify([{ number: 99, headRefName: 'feat/dash', title: '[-x] 고침' }])])
   assert.equal(got.code, 0, got.result.stderr)
-  assert.equal(got.board.dash['task-ref'], '-x'); assert.equal(String(got.board.dash.pr), '99')
+  assert.equal(got.board.dash['task-ref'], '-x')
+  assert.equal(String(got.board.dash.pr), '99')
 })
 
 describe('board-sync 동시에 열린 PR', () => {
@@ -364,18 +391,27 @@ describe('board-sync 동시에 열린 PR', () => {
     let r = sync([base()])
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, 'doing')
-    assert.deepEqual((r.board.a.details as Json[]).map((d) => d.done), [true, false, false, true, true])
+    assert.deepEqual(
+      (r.board.a.details as Json[]).map((d) => d.done),
+      [true, false, false, true, true],
+    )
     // 앞 PR 이 마지막으로 머지됐다. 배포가 끝나지 않았으면 done 이 아니다
     setStates({ '7': 'MERGED', 'merge:7': sha, 'info:7': { title: '[PROJ-1] 작업', headRefName: 'feat/a' }, runs: [{ headSha: sha, status: 'in_progress', conclusion: null }] })
     r = sync([{ ...(r.board.a as Json) }])
     assert.equal(r.board.a.status, 'doing')
-    assert.deepEqual((r.board.a.details as Json[]).map((d) => d.done), [true, true, false, true, true])
+    assert.deepEqual(
+      (r.board.a.details as Json[]).map((d) => d.done),
+      [true, true, false, true, true],
+    )
     assert.equal(r.board.a['merged-pr'], '9, 7')
     // 배포가 성공하면 done 이다
     setStates({ '7': 'MERGED', 'merge:7': sha, 'info:7': { title: '[PROJ-1] 작업', headRefName: 'feat/a' }, runs: [{ headSha: sha, status: 'completed', conclusion: 'success' }] })
     r = sync([{ ...(r.board.a as Json) }])
     assert.equal(r.board.a.status, 'done')
-    assert.deepEqual((r.board.a.details as Json[]).map((d) => d.done), [true, true, true, true, true])
+    assert.deepEqual(
+      (r.board.a.details as Json[]).map((d) => d.done),
+      [true, true, true, true, true],
+    )
   })
 
   test('done_after 기본(merge)이면 마지막 PR 머지 때 done 이고 배포 단계는 남는다', () => {
@@ -385,12 +421,26 @@ describe('board-sync 동시에 열린 PR', () => {
     const r = sync([item({ stages: 'pr=1,merge=2,deploy=3', pr: 7, 'merged-pr': 9, details: five, workers: rows({ stages: 'pr=4,merge=5' }) })])
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, 'done')
-    assert.deepEqual((r.board.a.details as Json[]).map((d) => d.done), [true, true, false, true, true])
+    assert.deepEqual(
+      (r.board.a.details as Json[]).map((d) => d.done),
+      [true, true, false, true, true],
+    )
   })
 
   test('후속 줄은 자기 브랜치의 열린 PR 을 pr 칸과 줄에 잇고 앞 줄의 브랜치도 잇는다', () => {
-    const open = JSON.stringify([{ number: 7, headRefName: 'feat/a', title: 'a' }, { number: 9, headRefName: 'feat/b', title: 'b' }])
-    const r = sync([item({ pr: undefined, workers: [worker('impl', 'wa', 'd1', { status: 'done', endedAt: '2026-01-02' }), worker('follow', 'wb', 'd2', { branch: 'feat/b', stages: 'pr=3,merge=4', at: '2026-01-03' })] })], ['--open-prs', open])
+    const open = JSON.stringify([
+      { number: 7, headRefName: 'feat/a', title: 'a' },
+      { number: 9, headRefName: 'feat/b', title: 'b' },
+    ])
+    const r = sync(
+      [
+        item({
+          pr: undefined,
+          workers: [worker('impl', 'wa', 'd1', { status: 'done', endedAt: '2026-01-02' }), worker('follow', 'wb', 'd2', { branch: 'feat/b', stages: 'pr=3,merge=4', at: '2026-01-03' })],
+        }),
+      ],
+      ['--open-prs', open],
+    )
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.pr, '9, 7')
     const linked = r.board.a.workers as Json[]
@@ -401,9 +451,20 @@ describe('board-sync 동시에 열린 PR', () => {
   })
 
   test('대표가 후속 줄로 바뀐 항목은 앞 구현 줄의 브랜치에 열린 PR 을 더한다', () => {
-    const open = JSON.stringify([{ number: 7, headRefName: 'feat/a', title: 'a' }, { number: 9, headRefName: 'feat/b', title: 'b' }])
+    const open = JSON.stringify([
+      { number: 7, headRefName: 'feat/a', title: 'a' },
+      { number: 9, headRefName: 'feat/b', title: 'b' },
+    ])
     setStates({ '9': 'OPEN' })
-    const r = sync([item({ pr: 9, workers: [worker('impl', 'wa', 'd1', { status: 'done', endedAt: '2026-01-02' }), worker('follow', 'wb', 'd2', { branch: 'feat/b', pr: 9, stages: 'pr=3,merge=4', at: '2026-01-03' })] })], ['--open-prs', open])
+    const r = sync(
+      [
+        item({
+          pr: 9,
+          workers: [worker('impl', 'wa', 'd1', { status: 'done', endedAt: '2026-01-02' }), worker('follow', 'wb', 'd2', { branch: 'feat/b', pr: 9, stages: 'pr=3,merge=4', at: '2026-01-03' })],
+        }),
+      ],
+      ['--open-prs', open],
+    )
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.pr, '9, 7')
     assert.equal((r.board.a.workers as Json[])[0].pr, 7)

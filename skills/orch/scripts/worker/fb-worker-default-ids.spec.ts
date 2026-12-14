@@ -45,8 +45,7 @@ function record(dispatch: string, task: string, worktree = repo, terminal = TERM
   writeFileSync(join(dir, `${dispatch}.json`), JSON.stringify({ dispatch, task, terminal, worktree, run: 'run_x' }))
 }
 
-const checkOut = (dispatch: string | null) =>
-  JSON.stringify({ ok: true, result: { ...(dispatch ? { runId: 'run_x', dispatchId: dispatch } : {}), messages: [], count: 0 } })
+const checkOut = (dispatch: string | null) => JSON.stringify({ ok: true, result: { ...(dispatch ? { runId: 'run_x', dispatchId: dispatch } : {}), messages: [], count: 0 } })
 
 function invoke(script: string, args: string[], extra: NodeJS.ProcessEnv = {}) {
   const env: NodeJS.ProcessEnv = {
@@ -66,7 +65,11 @@ function invoke(script: string, args: string[], extra: NodeJS.ProcessEnv = {}) {
   if (!('ORCA_TERMINAL_HANDLE' in extra)) delete env.ORCA_TERMINAL_HANDLE
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], { env, encoding: 'utf8', cwd: repo, timeout: 60_000 })
   let log = ''
-  try { log = readFileSync(join(tmp, 'log'), 'utf8') } catch { /* 부르지 않았다 */ }
+  try {
+    log = readFileSync(join(tmp, 'log'), 'utf8')
+  } catch {
+    /* 부르지 않았다 */
+  }
   return { ...done, log, sent: log.split('\n').find((line) => line.startsWith('[orchestration][send]')) ?? '' }
 }
 
@@ -163,8 +166,11 @@ describe('worker report 가 빠진 값을 채운다', () => {
 
 const BLOCK = (title: string) => `결정: ${title}\n- 바꾼다: 빠르다\n- 둔다: 안전하다\n권장: 둔다`
 const decide = (question: string, extra: NodeJS.ProcessEnv = {}) => invoke(ASK, ['--from', TERM, '--question', question, '--decision'], extra)
-const violations = (stderr: string) => stderr.split('\n').filter((line) => line.startsWith('worker-ask: --decision 형식 위반:'))
-  .map((line) => line.slice('worker-ask: --decision 형식 위반: '.length))
+const violations = (stderr: string) =>
+  stderr
+    .split('\n')
+    .filter((line) => line.startsWith('worker-ask: --decision 형식 위반:'))
+    .map((line) => line.slice('worker-ask: --decision 형식 위반: '.length))
 const asked = (log: string) => log.includes('[orchestration][ask]')
 
 describe('worker ask', () => {
@@ -205,10 +211,7 @@ describe('worker ask', () => {
   test('앞 줄이 있어도 블록은 나눠서 검사한다', () => {
     const r = decide(`배경: 먼저 설명한다\n${BLOCK('저장 형식')}\n결정: 보관 기간\n- 1년\n- 3년`)
     assert.equal(r.status, 2)
-    assert.deepEqual(violations(r.stderr), [
-      '첫 `결정:` 앞에 다른 줄이 있다. 지우거나 블록 안으로 옮긴다: 배경: 먼저 설명한다',
-      '결정 블록 2: `권장:` 줄이 정확히 하나여야 한다(지금 0개)',
-    ])
+    assert.deepEqual(violations(r.stderr), ['첫 `결정:` 앞에 다른 줄이 있다. 지우거나 블록 안으로 옮긴다: 배경: 먼저 설명한다', '결정 블록 2: `권장:` 줄이 정확히 하나여야 한다(지금 0개)'])
   })
 
   test('결정 줄이 없으면 첫 줄 규칙만 알린다', () => {

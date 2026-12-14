@@ -9,9 +9,20 @@ import { stepRows } from '../hooks/register.js'
 
 const step = (text: string, done = false) => ({ text, done })
 const base = () => ({ id: 'a', status: 'doing', details: [step('1. 구현', true), step('2. [wait] 배포 뒤 확인'), step('3. 정리')] })
-const ok = (file: string, ...ops: BoardOp[]): TxResult => { const r = tx(file, ...ops); assert.equal(kindOf(r), 'ok', JSON.stringify(r)); return r }
-const check = (number: number, extra: Partial<Extract<BoardOp, { kind: 'step-check' }>> = {}, id = 'a'): BoardOp =>
-  ({ kind: 'step-check', id, number, run: 'gh release view v1.2.0', expect: 'v1.2.0', pr: '#1283', ...extra })
+const ok = (file: string, ...ops: BoardOp[]): TxResult => {
+  const r = tx(file, ...ops)
+  assert.equal(kindOf(r), 'ok', JSON.stringify(r))
+  return r
+}
+const check = (number: number, extra: Partial<Extract<BoardOp, { kind: 'step-check' }>> = {}, id = 'a'): BoardOp => ({
+  kind: 'step-check',
+  id,
+  number,
+  run: 'gh release view v1.2.0',
+  expect: 'v1.2.0',
+  pr: '#1283',
+  ...extra,
+})
 const attach = (file: string, number = 2) => ok(file, check(number))
 const checksOf = (file: string) => itemOf(file, 'a')?.checks as Record<string, unknown>[] | undefined
 
@@ -24,9 +35,16 @@ test('step-check 는 단계에 확인을 붙이고 item, view, list 에 보인�
     assert.equal(out.check.step, 2)
     assert.equal(out.check.pr, '1283')
     assert.ok(!Number.isNaN(Date.parse(out.check.attachedAt as string)))
-    assert.deepEqual(checksOf(b.file)!.map(({ attachedAt: _a, ...rest }) => rest), [{ step: 2, run: 'gh release view v1.2.0', expect: 'v1.2.0', pr: '1283', body: '[wait] 배포 뒤 확인' }])
+    assert.deepEqual(
+      checksOf(b.file)!.map(({ attachedAt: _a, ...rest }) => rest),
+      [{ step: 2, run: 'gh release view v1.2.0', expect: 'v1.2.0', pr: '1283', body: '[wait] 배포 뒤 확인' }],
+    )
     // 읽기 명령의 출력 꼴
-    const read = (args: string[]) => { const r = runIn(b.file, args); assert.equal(r.code, 0, r.stderr); return r.stdout }
+    const read = (args: string[]) => {
+      const r = runIn(b.file, args)
+      assert.equal(r.code, 0, r.stderr)
+      return r.stdout
+    }
     const view = JSON.parse(read(['view', 'a']))
     assert.equal(view.lines[1].check.run, 'gh release view v1.2.0')
     assert.equal(view.lines[0].check, undefined)
@@ -35,7 +53,9 @@ test('step-check 는 단계에 확인을 붙이고 item, view, list 에 보인�
     const list = read(['list'])
     assert.match(list, /2 {3}2\. \[wait\] 배포 뒤 확인 {2}\[확인: gh release view v1\.2\.0 → v1\.2\.0\]\n/)
     assert.doesNotMatch(list, /3\. 정리 {2}\[확인/)
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('같은 단계에 다시 붙이면 앞 정의를 바꾸고 붙인 시각을 새로 쓴다. --clear 는 뗀다', () => {
@@ -59,7 +79,9 @@ test('같은 단계에 다시 붙이면 앞 정의를 바꾸고 붙인 시각을
     const refused = runIn(b.file, ['step-check', 'a', '2', '--clear'])
     assert.equal(refused.code, 1)
     assert.match(refused.stderr, /붙은 확인이 없다/)
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('끝난 단계, 없는 단계, 모자란 인자는 거절하고 보드를 고치지 않는다', () => {
@@ -89,9 +111,12 @@ test('끝난 단계, 없는 단계, 모자란 인자는 거절하고 보드를 �
       ['step-check', 'a', '2', '--clear', '--pr', '1'],
       ['step-check', 'a', '--run', 'gh pr view 1', '--expect', 'x', '--pr', '1'],
       ['set', 'a', '--run', 'x'],
-    ]) assert.equal(runIn(b.file, args).code, 2, args.join(' '))
+    ])
+      assert.equal(runIn(b.file, args).code, 2, args.join(' '))
     assert.equal(checksOf(b.file), undefined)
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('clear-done 은 확인의 단계 번호를 새 번호로 바꾸고 지운 단계의 확인은 뺀다', () => {
@@ -100,8 +125,13 @@ test('clear-done 은 확인의 단계 번호를 새 번호로 바꾸고 지운 �
     seed(b.file, { ...base(), checks: [{ step: 1, run: 'gh pr view 1', expect: 'x', pr: '1', attachedAt: '2026-12-06T00:00:00.000Z' }] })
     attach(b.file)
     ok(b.file, { kind: 'clear-done', id: 'a' })
-    assert.deepEqual(checksOf(b.file)!.map((one) => [one.step, one.run]), [[1, 'gh release view v1.2.0']])
-  } finally { b.cleanup() }
+    assert.deepEqual(
+      checksOf(b.file)!.map((one) => [one.step, one.run]),
+      [[1, 'gh release view v1.2.0']],
+    )
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('확인 통과 반영(--auto check)을 되돌리면 단계가 다시 열리고 그 단계의 확인이 지워진다', () => {
@@ -119,12 +149,26 @@ test('확인 통과 반영(--auto check)을 되돌리면 단계가 다시 열리
     const after = itemOf(b.file, 'a')!
     assert.deepEqual(after.details, base().details)
     // 다시 연 2 번 단계의 확인만 지운다. 확인 통과는 PR 을 되돌린 PR 로 남기지 않는다
-    assert.deepEqual((after.checks as Record<string, unknown>[]).map((one) => one.step), [3])
+    assert.deepEqual(
+      (after.checks as Record<string, unknown>[]).map((one) => one.step),
+      [3],
+    )
     assert.equal(after['auto-undone'], undefined)
-  } finally { b.cleanup() }
+  } finally {
+    b.cleanup()
+  }
 })
 
 test('보드 창의 단계 줄은 확인이 붙은 열린 단계에만 확인 표시를 단다', () => {
-  const rows = stepRows({ ...base(), checks: [{ step: 2, run: 'x', expect: 'y', pr: '1' }, { step: 1, run: 'x', expect: 'y', pr: '1' }] })
-  assert.deepEqual(rows.map((row: { check?: boolean }) => row.check ?? false), [false, true, false])
+  const rows = stepRows({
+    ...base(),
+    checks: [
+      { step: 2, run: 'x', expect: 'y', pr: '1' },
+      { step: 1, run: 'x', expect: 'y', pr: '1' },
+    ],
+  })
+  assert.deepEqual(
+    rows.map((row: { check?: boolean }) => row.check ?? false),
+    [false, true, false],
+  )
 })

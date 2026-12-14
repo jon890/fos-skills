@@ -69,7 +69,11 @@ function claimFinish(repo: string, pr: string | number, pidFile: string): Begin 
 }
 
 function dropFinish(pidFile: string, claim: Claim): void {
-  try { unlinkSync(pidFile) } catch { /* 이미 없다 */ }
+  try {
+    unlinkSync(pidFile)
+  } catch {
+    /* 이미 없다 */
+  }
   releaseClaim(claim)
 }
 

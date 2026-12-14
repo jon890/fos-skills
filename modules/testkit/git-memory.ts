@@ -56,7 +56,9 @@ class Refused extends Error {
     this.result = result
   }
 }
-const refuse = (code: number, stderr: string): never => { throw new Refused(fail(code, stderr)) }
+const refuse = (code: number, stderr: string): never => {
+  throw new Refused(fail(code, stderr))
+}
 const unsupported = (args: string[]): never => refuse(129, `git-memory: 지원하지 않는다: git ${args.join(' ')}\n`)
 
 export class MemoryGit {
@@ -120,14 +122,20 @@ export class MemoryGit {
     const url = repo.remotes.get(name) ?? name
     const dir = this.routes.get(url) ?? (isAbsolute(url) ? realish(url) : undefined)
     const remote = dir ? this.repoAt(dir) : undefined
-    if (!remote) return refuse(128, `fatal: '${name}' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n`)
+    if (!remote)
+      return refuse(
+        128,
+        `fatal: '${name}' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n`,
+      )
     return { url, remote }
   }
 
   // ---- 커밋과 참조 ----
 
   private newCommit(parents: string[], tree: Tree, message: string): string {
-    const sha = createHash('sha1').update(JSON.stringify([parents, tree, message, ++this.counter])).digest('hex')
+    const sha = createHash('sha1')
+      .update(JSON.stringify([parents, tree, message, ++this.counter]))
+      .digest('hex')
     this.commits.set(sha, { sha, parents, tree: { ...tree }, message })
     return sha
   }
@@ -181,7 +189,11 @@ export class MemoryGit {
 
   private mustResolve(repo: Repo, tree: Worktree | null, rev: string): string {
     const sha = this.resolveRev(repo, tree, rev)
-    if (!sha) return refuse(128, `fatal: ambiguous argument '${rev}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n`)
+    if (!sha)
+      return refuse(
+        128,
+        `fatal: ambiguous argument '${rev}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n`,
+      )
     return sha
   }
 
@@ -189,7 +201,14 @@ export class MemoryGit {
 
   private ignoreRules(repo: Repo, tree: Worktree): string[] {
     const files = [join(repo.common, 'info', 'exclude'), join(tree.dir, '.gitignore')]
-    return files.flatMap((file) => existsSync(file) ? readFileSync(file, 'utf8').split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('#')) : [])
+    return files.flatMap((file) =>
+      existsSync(file)
+        ? readFileSync(file, 'utf8')
+            .split('\n')
+            .map((line) => line.trim())
+            .filter((line) => line && !line.startsWith('#'))
+        : [],
+    )
   }
 
   // .gitignore 꼴의 한 줄. * 와 끝의 / 만 읽는다
@@ -197,7 +216,12 @@ export class MemoryGit {
     return rules.some((rule) => {
       const dirOnly = rule.endsWith('/')
       const body = (dirOnly ? rule.slice(0, -1) : rule).replace(/^\//, '')
-      const pattern = new RegExp(`^${body.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')}$`)
+      const pattern = new RegExp(
+        `^${body
+          .split('*')
+          .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+          .join('[^/]*')}$`,
+      )
       const parts = path.split('/')
       for (let i = 0; i < parts.length; i++) {
         const candidate = body.includes('/') ? parts.slice(0, i + 1).join('/') : parts[i]
@@ -447,7 +471,11 @@ export class MemoryGit {
     const head = this.treeOf(this.headSha(repo, tree))
     if (args.includes('--name-only')) {
       const end = args.includes('-z') ? '\0' : '\n'
-      return ok(this.changes(head, tree.index, filter).map((c) => `${c.path}${end}`).join(''))
+      return ok(
+        this.changes(head, tree.index, filter)
+          .map((c) => `${c.path}${end}`)
+          .join(''),
+      )
     }
     if (!args.includes('-U0')) return unsupported(all)
     return ok(this.patch(head, tree.index))
@@ -554,7 +582,12 @@ export class MemoryGit {
     const { remote } = this.remoteRepo(repo, rest[0])
     const patterns = rest.slice(1)
     const rows = [...remote.refs].filter(([name]) => name.startsWith('refs/') && (patterns.length === 0 || patterns.some((p) => name === p || name.endsWith(`/${p}`))))
-    return ok(rows.sort(([x], [y]) => x < y ? -1 : 1).map(([name, sha]) => `${sha}\t${name}\n`).join(''))
+    return ok(
+      rows
+        .sort(([x], [y]) => (x < y ? -1 : 1))
+        .map(([name, sha]) => `${sha}\t${name}\n`)
+        .join(''),
+    )
   }
 
   cmdPush(args: string[], cwd: string, all: string[]): GitResult {
@@ -570,10 +603,14 @@ export class MemoryGit {
     const short = dst.replace(/^refs\/heads\//, '')
     if (old && old !== src && !this.reachable(repo, [src]).has(old)) {
       const why = repo.objects.has(old) ? 'non-fast-forward' : 'fetch first'
-      const hint = why === 'fetch first'
-        ? "hint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: 'git pull' before pushing again.\n"
-        : "hint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\n"
-      return fail(1, `To ${url}\n ! [rejected]        ${srcName} -> ${short} (${why})\nerror: failed to push some refs to '${url}'\n${hint}hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n`)
+      const hint =
+        why === 'fetch first'
+          ? "hint: Updates were rejected because the remote contains work that you do not\nhint: have locally. This is usually caused by another repository pushing to\nhint: the same ref. If you want to integrate the remote changes, use\nhint: 'git pull' before pushing again.\n"
+          : "hint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\n"
+      return fail(
+        1,
+        `To ${url}\n ! [rejected]        ${srcName} -> ${short} (${why})\nerror: failed to push some refs to '${url}'\n${hint}hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n`,
+      )
     }
     this.copyObjects(repo, remote, src)
     remote.refs.set(dst, src)
@@ -703,11 +740,14 @@ const COMMANDS: Record<string, Handler> = {
 export const SUPPORTED_COMMANDS = Object.keys(COMMANDS)
 
 function sorted(tree: Tree): Array<[string, string]> {
-  return Object.entries(tree).sort(([x], [y]) => x < y ? -1 : 1)
+  return Object.entries(tree).sort(([x], [y]) => (x < y ? -1 : 1))
 }
 
 function blob(text: string): string {
-  return createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0${text}`).digest('hex').slice(0, 7)
+  return createHash('sha1')
+    .update(`blob ${Buffer.byteLength(text)}\0${text}`)
+    .digest('hex')
+    .slice(0, 7)
 }
 
 // --format 의 자리표시. %s 제목, %B 본문 전체, %H 커밋, %h 짧은 커밋, %P 부모만 읽는다
@@ -746,7 +786,7 @@ function hunks(before: string, after: string): string {
       if (j < m && (i >= n || lcs[i][j + 1] >= lcs[i + 1][j])) j++
       else i++
     }
-    const range = (start: number, count: number) => count === 1 ? `${start + 1}` : `${count === 0 ? start : start + 1},${count}`
+    const range = (start: number, count: number) => (count === 1 ? `${start + 1}` : `${count === 0 ? start : start + 1},${count}`)
     text += `@@ -${range(si, i - si)} +${range(sj, j - sj)} @@\n`
     for (const line of a.slice(si, i)) text += `-${line}\n`
     for (const line of b.slice(sj, j)) text += `+${line}\n`

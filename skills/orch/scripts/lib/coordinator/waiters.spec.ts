@@ -27,14 +27,16 @@ function fakePs(out: string, code = 0): void {
 
 describe('waiterPids', () => {
   test('그 Run 의 wait-important 와 watch-questions 만 고르고 자식 check 와 셸은 뺀다', () => {
-    fakePs([
-      '  10 node /x/wait-important.ts --run run_a --loop-repo /r',
-      '  11 orca orchestration check --run run_a --wait --types worker_done',
-      '  12 /bin/zsh -c node /x/wait-important.ts --run run_a',
-      '  13 node /x/watch-questions.ts --run run_a',
-      '  14 node /x/wait-important.ts --run run_ab',
-      '  15 node /x/wait-important.ts --run run_b',
-    ].join('\n'))
+    fakePs(
+      [
+        '  10 node /x/wait-important.ts --run run_a --loop-repo /r',
+        '  11 orca orchestration check --run run_a --wait --types worker_done',
+        '  12 /bin/zsh -c node /x/wait-important.ts --run run_a',
+        '  13 node /x/watch-questions.ts --run run_a',
+        '  14 node /x/wait-important.ts --run run_ab',
+        '  15 node /x/wait-important.ts --run run_b',
+      ].join('\n'),
+    )
     assert.deepEqual(waiterPids('run_a'), { ok: true, pids: [10, 13] })
   })
 

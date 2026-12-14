@@ -181,8 +181,7 @@ export function merged(repo: string, branch: string, base: string, orphan = fals
   }
   const state = pr ? pr.state : failed ? '조회 실패' : foreign ? '이름만 같은 PR(이 브랜치의 커밋이 아니다)' : '없음'
   if (orphan) {
-    if (pr?.state !== 'OPEN' && (pr || !failed) &&
-      git(repo, 'merge-base', '--is-ancestor', `refs/heads/${branch}`, `refs/remotes/origin/${base}`).code === 0) {
+    if (pr?.state !== 'OPEN' && (pr || !failed) && git(repo, 'merge-base', '--is-ancestor', `refs/heads/${branch}`, `refs/remotes/origin/${base}`).code === 0) {
       return { ok: true, mergedHead: null, why: `origin/${base} 에 머지됨`, pr }
     }
     return { ok: false, mergedHead: null, why: `PR ${state}, origin/${base} 에 머지됐는지 확인하지 못했다`, pr }
@@ -225,8 +224,7 @@ export function remotePlan(repo: string, branch: string, pr: Pr | null): RemoteP
     .filter(([, exact]) => exact)
     .map(([name]) => name)
   if (pr && !truthy(pr.isCrossRepository) && truthy(pr.headRefName)) names.unshift(String(pr.headRefName))
-  const expect =
-    pr && pr.state === 'MERGED' ? (truthy(pr.headRefOid) ? String(pr.headRefOid) : null) : git(repo, 'rev-parse', `refs/heads/${branch}`).out
+  const expect = pr && pr.state === 'MERGED' ? (truthy(pr.headRefOid) ? String(pr.headRefOid) : null) : git(repo, 'rev-parse', `refs/heads/${branch}`).out
   return { names: [...new Set(names)], expect }
 }
 

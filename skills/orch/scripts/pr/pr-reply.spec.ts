@@ -13,23 +13,36 @@ const SHA = 'a'.repeat(40)
 
 function speak(t: TestContext) {
   const err: string[] = []
-  t.mock.method(console, 'error', (...args: unknown[]) => { err.push(args.map(String).join(' ')) })
+  t.mock.method(console, 'error', (...args: unknown[]) => {
+    err.push(args.map(String).join(' '))
+  })
   t.mock.method(console, 'log', () => {})
   return err
 }
 
 test('회신 map 과 PR 번호, 해결 옵션을 reply-batch 인자로 그대로 넘긴다', () => {
   assert.deepEqual(replyBatchArgs(['--pr', '12', 'map.tsv']), ['reply-batch', '--pr', '12', 'map.tsv'])
-  assert.deepEqual(
-    replyBatchArgs(['--pr', '12', '--map', 'map.json', '--resolve', '--fix-commit', SHA, '--dry-run', '--repo', 'o/r']),
-    ['reply-batch', '--pr', '12', '--resolve', '--fix-commit', SHA, '--dry-run', '--repo', 'o/r', 'map.json'],
-  )
+  assert.deepEqual(replyBatchArgs(['--pr', '12', '--map', 'map.json', '--resolve', '--fix-commit', SHA, '--dry-run', '--repo', 'o/r']), [
+    'reply-batch',
+    '--pr',
+    '12',
+    '--resolve',
+    '--fix-commit',
+    SHA,
+    '--dry-run',
+    '--repo',
+    'o/r',
+    'map.json',
+  ])
   assert.deepEqual(replyBatchArgs(['--pr', '12', '-']), ['reply-batch', '--pr', '12', '-'])
 })
 
 test('사용자 확인이 필요한 --with-pending 과 --allow-refs 는 받지 않아 허용된 명령으로 확인을 건너뛰지 못한다', () => {
   for (const flag of ['--with-pending', '--allow-refs', '--allow-refs=1']) {
-    assert.throws(() => replyBatchArgs(['--pr', '12', flag, 'map.tsv']), (e: unknown) => e instanceof Usage && /사용자 확인/.test(e.message))
+    assert.throws(
+      () => replyBatchArgs(['--pr', '12', flag, 'map.tsv']),
+      (e: unknown) => e instanceof Usage && /사용자 확인/.test(e.message),
+    )
   }
 })
 
@@ -46,7 +59,11 @@ test('PR 번호, map 개수, 해결 커밋이 틀리면 사용법 오류다', ()
     [['--pr', '12', '--unknown', 'map.tsv'], /--unknown/],
   ]
   for (const [argv, reason] of cases) {
-    assert.throws(() => replyBatchArgs(argv), (e: unknown) => e instanceof Usage && reason.test(e.message), argv.join(' '))
+    assert.throws(
+      () => replyBatchArgs(argv),
+      (e: unknown) => e instanceof Usage && reason.test(e.message),
+      argv.join(' '),
+    )
   }
 })
 

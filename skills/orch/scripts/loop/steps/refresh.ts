@@ -65,7 +65,7 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
   for (const key of Object.keys(records)) if (!byNumber.has(Number(key))) delete records[key]
   const ciOf = (pr: OwnPr) => {
     const entry = ci[String(pr.number)]
-    return entry?.head === pr.head ? entry.required ?? entry.state : null
+    return entry?.head === pr.head ? (entry.required ?? entry.state) : null
   }
   const now = Date.now()
   let used = Object.entries(records).filter(([key, record]) => {
@@ -183,14 +183,7 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
 
 // 최신화에 worker 판단이 필요한 PR 의 살아 있는 dispatch 에 base 합치기를 보낸다(머리 주석의 「최신화」).
 // value 는 보낸 dispatch 이거나 orphan(worker 없음)이다. error 면 기록하지 않고 다음 틱이 다시 본다
-async function tellRefresh(
-  ctx: Context,
-  pr: OwnPr,
-  base: string,
-  baseSha: string,
-  reason: string,
-  lookup: Lookup,
-): Promise<{ usage?: true; error?: string; value: string; why: string }> {
+async function tellRefresh(ctx: Context, pr: OwnPr, base: string, baseSha: string, reason: string, lookup: Lookup): Promise<{ usage?: true; error?: string; value: string; why: string }> {
   lookup.paths ??= worktreePaths(ctx.repo)
   const path = lookup.paths.get(pr.branch)
   if (!path) return { value: 'orphan', why: '워크트리 없음' }

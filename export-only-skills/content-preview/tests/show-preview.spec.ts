@@ -116,7 +116,10 @@ describe('show-preview 드라이버 선택', () => {
     assert.equal(done.code, 0)
     assert.equal(done.stdout, `새로 열었다: ${s.html}\n`)
     assert.equal(done.stderr, '')
-    assert.deepEqual(lines(s.log).map((line) => line.split(' ')[0]), ['uname', 'osascript', 'osascript', 'osascript', 'osascript', 'open'])
+    assert.deepEqual(
+      lines(s.log).map((line) => line.split(' ')[0]),
+      ['uname', 'osascript', 'osascript', 'osascript', 'osascript', 'open'],
+    )
   })
 
   test('플러그인 배치에서 스킬과 함께 받은 드라이버를 찾는다', (t) => {
@@ -175,7 +178,10 @@ describe('show-preview 드라이버로 띄우기', () => {
     const done = exec()
     assert.equal(done.stdout, `새로 열었다: ${s.html}\n탭 위치: ${s.wantDir}\n`)
     assert.equal(readFileSync(s.tabid, 'utf8'), 'P1\n')
-    assert.deepEqual(calls().map((c) => c.split(' ')[1]), ['url', 'open', 'worktree', 'worktree'])
+    assert.deepEqual(
+      calls().map((c) => c.split(' ')[1]),
+      ['url', 'open', 'worktree', 'worktree'],
+    )
   })
 
   test('탭 id 파일이 비어 있으면 새로 연다', (t) => {
@@ -193,7 +199,10 @@ describe('show-preview 드라이버로 띄우기', () => {
     assert.equal(done.stdout, `새로 열었다: ${s.html}\n탭 위치: ${s.wantDir}\n`)
     assert.equal(done.stderr, '기존 탭이 다른 워크트리에 있다: /elsewhere. 새로 연다.\n')
     assert.equal(readFileSync(s.tabid, 'utf8'), 'P8\n')
-    assert.deepEqual(calls().map((c) => c.split(' ').slice(0, 2).join(' ')), ['drv url', 'drv worktree', 'drv worktree', 'drv open', 'drv worktree', 'drv worktree'])
+    assert.deepEqual(
+      calls().map((c) => c.split(' ').slice(0, 2).join(' ')),
+      ['drv url', 'drv worktree', 'drv worktree', 'drv open', 'drv worktree', 'drv worktree'],
+    )
   })
 
   test('갱신에 실패하면 알리고 새로 연다', (t) => {
@@ -210,10 +219,7 @@ describe('show-preview 드라이버로 띄우기', () => {
     const opened = exec()
     assert.equal(opened.code, 0)
     assert.equal(opened.stdout, `새로 열었다: ${s.html}\n`)
-    assert.equal(
-      opened.stderr,
-      '이 백엔드는 worktree 를 다루지 않아 탭 위치를 대조하지 못한다.\n사람이 볼 화면이면 설정 파일의 previewDriver 나 PREVIEW_BROWSER_DRIVER 로 정한다.\n',
-    )
+    assert.equal(opened.stderr, '이 백엔드는 worktree 를 다루지 않아 탭 위치를 대조하지 못한다.\n사람이 볼 화면이면 설정 파일의 previewDriver 나 PREVIEW_BROWSER_DRIVER 로 정한다.\n')
     const updated = exec()
     assert.equal(updated.stdout, '갱신: 기존 탭 (P1)\n')
     assert.equal(updated.stderr, '이 백엔드는 worktree 를 다루지 않아 탭 위치를 대조하지 못한다.\n')
@@ -224,10 +230,7 @@ describe('show-preview 드라이버로 띄우기', () => {
     const done = exec()
     assert.equal(done.code, 0)
     assert.equal(done.stdout, `새로 열었다: ${s.html}\n탭 위치: /elsewhere\n새로 열었다: ${s.html}\n`)
-    assert.equal(
-      done.stderr,
-      `이 탭은 사용자가 보는 워크트리(${s.wantDir})가 아니다. 기본 브라우저로 다시 띄운다.\nbrowser-driver(자동 감지) 로 열지 못했다. 기본 브라우저로 내려간다.\n`,
-    )
+    assert.equal(done.stderr, `이 탭은 사용자가 보는 워크트리(${s.wantDir})가 아니다. 기본 브라우저로 다시 띄운다.\nbrowser-driver(자동 감지) 로 열지 못했다. 기본 브라우저로 내려간다.\n`)
     assert.equal(existsSync(s.tabid), false)
     assert.ok(calls().includes('drv close P1'))
     assert.equal(calls().at(-1), `open ${s.html}`)
@@ -329,7 +332,13 @@ describe('show-preview 백엔드 설정', () => {
     assert.deepEqual(calls(), ['drv config-path BD=', `drv open ${s.url} BD=orca`])
   })
 
-  for (const [name, text] of [['설정 파일이 없다', null], ['JSON 이 깨졌다', '{oops'], ['previewDriver 가 빈 값이다', '{"previewDriver": ""}'], ['previewDriver 가 없다', '{}'], ['JSON 이 객체가 아니다', '["orca"]']] as const) {
+  for (const [name, text] of [
+    ['설정 파일이 없다', null],
+    ['JSON 이 깨졌다', '{oops'],
+    ['previewDriver 가 빈 값이다', '{"previewDriver": ""}'],
+    ['previewDriver 가 없다', '{}'],
+    ['JSON 이 객체가 아니다', '["orca"]'],
+  ] as const) {
     test(`${name} 이면 값을 주지 않는다`, (t) => {
       const { s, config, calls, exec } = configured(t, null)
       if (text !== null) write(join(s.home, '.claude', 'browser.config.json'), text)
@@ -350,7 +359,10 @@ describe('show-preview 백엔드 설정', () => {
     assert.equal(done.stdout, `새로 열었다: ${s.html}\n`)
     assert.equal(done.stderr, '')
     assert.deepEqual(calls(), [])
-    assert.deepEqual(lines(s.log).map((line) => line.split(' ')[0]), ['uname', 'osascript', 'osascript', 'osascript', 'osascript', 'open'])
+    assert.deepEqual(
+      lines(s.log).map((line) => line.split(' ')[0]),
+      ['uname', 'osascript', 'osascript', 'osascript', 'osascript', 'open'],
+    )
   })
 
   test('PREVIEW_BROWSER_DRIVER=system 이면 설정 파일 경로도 묻지 않고 기본 브라우저의 기존 탭을 갱신한다', (t) => {
@@ -369,7 +381,12 @@ describe('show-preview 백엔드 설정', () => {
 })
 
 describe('show-preview 기본 브라우저', () => {
-  const osascript = (s: { osaIn: string }) => (existsSync(s.osaIn) ? readFileSync(s.osaIn, 'utf8').split('=====\n').filter((x) => x.trim()) : [])
+  const osascript = (s: { osaIn: string }) =>
+    existsSync(s.osaIn)
+      ? readFileSync(s.osaIn, 'utf8')
+          .split('=====\n')
+          .filter((x) => x.trim())
+      : []
 
   test('Chrome 계열의 기존 탭을 찾으면 갱신한다', (t) => {
     const s = setup(t)

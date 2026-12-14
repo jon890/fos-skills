@@ -34,7 +34,9 @@ export const B = { id: 'env-b', name: '회사 맥', environment: 'mac-b', coordi
 export const SUMMARY = '맡음 판정과 보드 표시를 끝냈다. 다음은 인계 명령의 실패 처리다.'
 
 const roots: string[] = []
-after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
+after(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true })
+})
 
 export type Mac = { repo: string; board: string; env: NodeJS.ProcessEnv }
 // orca 는 ORCA 경로를 부를 때 답하는 함수들이다. 앞에서부터 null 이 아닌 답을 쓴다. 마지막은 우편함 가짜(fakeOrca)다
@@ -81,7 +83,12 @@ function probe(w: World): Probe {
 // 이 세계의 가짜를 끼운 채 action 을 부른다
 export function inWorld<T>(w: World, action: () => T): T {
   const run = router(w)
-  return withRun(run, () => withRunAsync(async (argv, opts) => run(argv, opts), () => withGitExec(w.git.exec, () => withProbe(probe(w), action))))
+  return withRun(run, () =>
+    withRunAsync(
+      async (argv, opts) => run(argv, opts),
+      () => withGitExec(w.git.exec, () => withProbe(probe(w), action)),
+    ),
+  )
 }
 
 // 맥 하나의 환경 변수와 작업 폴더로 lib 함수를 부른다. GitHub 는 그 맥의 상태 파일 모델이다
@@ -137,8 +144,17 @@ export function world(): World {
     const board = join(repo, '.orch', 'board.json')
     writeFileSync(board, JSON.stringify({ items: [] }))
     const env: NodeJS.ProcessEnv = {
-      ...process.env, GH: join(root, 'no-gh'), ORCA: orcaKey, GITHUB_ISSUES_STATE: gh, FAKE_ORCA_BOX: box, FAKE_ORCA_ENV: self.environment, FAKE_ORCA_SELF: self.coordinator, FAKE_ORCA_DEVICE: self.device,
-      ORCH_MULTI_MAC_POLICY: policy, ORCH_OUTPUT: 'short', ORCH_PRIVATE_WORDS: join(root, 'words.txt'),
+      ...process.env,
+      GH: join(root, 'no-gh'),
+      ORCA: orcaKey,
+      GITHUB_ISSUES_STATE: gh,
+      FAKE_ORCA_BOX: box,
+      FAKE_ORCA_ENV: self.environment,
+      FAKE_ORCA_SELF: self.coordinator,
+      FAKE_ORCA_DEVICE: self.device,
+      ORCH_MULTI_MAC_POLICY: policy,
+      ORCH_OUTPUT: 'short',
+      ORCH_PRIVATE_WORDS: join(root, 'words.txt'),
       // 넘김 장부는 머신 폴더에 쓴다. 맥마다 따로 둔다
       ORCH_MACHINE_DIR: join(root, `${name}-machine`),
       // 이 PC 의 실제 머신 설정을 읽지 않게 한다. 사람 없는 인스턴스 테스트만 이 파일을 쓴다
@@ -183,7 +199,10 @@ export const holder = (w: World) => judgeClaims(issue(w).comments, () => true)
 // 두 맥이 서로를 환경과 장치 이름으로 알아보게 머신 정책을 바꾼다(match: "environment")
 export function byEnvironment(w: World): void {
   const policy = (self: typeof A, peer: typeof A) => ({
-    version: 1, role: 'personal', owner: 'jon890', self: { id: self.id, name: self.name },
+    version: 1,
+    role: 'personal',
+    owner: 'jon890',
+    self: { id: self.id, name: self.name },
     peers: [{ id: peer.id, names: [peer.environment], addresses: [], devices: [peer.device] }],
     repos: [{ repo: 'jon890/fos-skills', peer: peer.id, match: 'environment' }],
   })
@@ -191,8 +210,10 @@ export function byEnvironment(w: World): void {
   writeFileSync(w.b.env.ORCH_MULTI_MAC_POLICY!, JSON.stringify(policy(B, A)))
 }
 
-export const rawBox = (w: World) => JSON.parse(readFileSync(w.box, 'utf8')) as { next: number; messages: Array<{ id: string; to: string; target?: string; subject: string; body: string }>; workers?: unknown[]; closed?: string[] }
-export const peerConfig = (mac: Mac) => JSON.parse(readFileSync(join(mac.repo, '.orch', 'peer-boundary.json'), 'utf8')) as { peers?: Array<{ id: string; coordinator: string }>; peer?: { coordinator: string } }
+export const rawBox = (w: World) =>
+  JSON.parse(readFileSync(w.box, 'utf8')) as { next: number; messages: Array<{ id: string; to: string; target?: string; subject: string; body: string }>; workers?: unknown[]; closed?: string[] }
+export const peerConfig = (mac: Mac) =>
+  JSON.parse(readFileSync(join(mac.repo, '.orch', 'peer-boundary.json'), 'utf8')) as { peers?: Array<{ id: string; coordinator: string }>; peer?: { coordinator: string } }
 // 테스트가 orca 로 직접 보내는 메시지. 그 맥의 환경으로 가짜 orca 에 묻는다
 export const orcaSend = (mac: Mac, on: string, to: string, text: { subject: string; body: string }, extra: NodeJS.ProcessEnv = {}) => {
   const done = fakeOrca(['orchestration', 'send', '--on', on, '--to', to, '--subject', text.subject, '--body', text.body, '--json'], { ...mac.env, ...extra })

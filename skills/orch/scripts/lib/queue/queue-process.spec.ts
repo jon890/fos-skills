@@ -77,8 +77,14 @@ describe('repoQueues', () => {
       { pid: 4, command: 'node merge_queue.ts 9' },
       { pid: 5, command: 'node orch-loop.ts' },
     ]
-    assert.deepEqual(repoQueues(list, repo).map((p) => p.pid), [1])
-    assert.deepEqual(repoQueues(list, other).map((p) => p.pid), [2])
+    assert.deepEqual(
+      repoQueues(list, repo).map((p) => p.pid),
+      [1],
+    )
+    assert.deepEqual(
+      repoQueues(list, other).map((p) => p.pid),
+      [2],
+    )
   })
 
   test('--repo 가 없어도 이 저장소에 그 pid 의 차례 기록이 있으면 이 저장소의 큐다', () => {
@@ -87,7 +93,10 @@ describe('repoQueues', () => {
     writeFileSync(file, JSON.stringify({ pid: 4242, prs: [9], pr: 9, phase: '체크 대기', since: new Date().toISOString(), held: [] }))
     try {
       const list = [{ pid: 4242, command: 'node merge_queue.ts 9' }]
-      assert.deepEqual(repoQueues(list, repo).map((p) => p.pid), [4242])
+      assert.deepEqual(
+        repoQueues(list, repo).map((p) => p.pid),
+        [4242],
+      )
       assert.deepEqual(repoQueues(list, other), [])
     } finally {
       rmSync(file, { force: true })

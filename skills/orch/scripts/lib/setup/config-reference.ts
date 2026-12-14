@@ -133,7 +133,9 @@ export function keptMessage(status: RefreshStatus, file: string): string | null 
 export type ShowRow = { key: string; current: string; default: string; override: string; text: string }
 
 function fieldDefaults(keyDoc: KeyDoc): string {
-  const pairs = Object.entries(keyDoc.fields ?? {}).filter(([, info]) => info.default.kind === 'value').map(([name, info]) => `${name} ${defaultText(info.default)}`)
+  const pairs = Object.entries(keyDoc.fields ?? {})
+    .filter(([, info]) => info.default.kind === 'value')
+    .map(([name, info]) => `${name} ${defaultText(info.default)}`)
   return pairs.length ? `. 하위 키 기본값: ${pairs.join(', ')}` : ''
 }
 

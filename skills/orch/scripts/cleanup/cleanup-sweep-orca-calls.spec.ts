@@ -43,7 +43,14 @@ test('열린 PR 의 리뷰 브랜치는 모든 Run 의 지시서를 조회하지
 test('틱 시작 뒤 사용자가 넘겨받은 머지 워크트리는 닫거나 삭제하지 않는다', () => {
   const directory = worktree('taken-after-tick')
   squashMerge('taken-after-tick', directory)
-  const old = { runId: 'own', dispatchId: 'd', dispatchStatus: 'completed', workerState: 'succeeded', agentTerminalHandle: 'term_d', resource: { worktreeId: `repo::${directory}`, terminalHandle: 'term_d', ownershipState: 'owned' } }
+  const old = {
+    runId: 'own',
+    dispatchId: 'd',
+    dispatchStatus: 'completed',
+    workerState: 'succeeded',
+    agentTerminalHandle: 'term_d',
+    resource: { worktreeId: `repo::${directory}`, terminalHandle: 'term_d', ownershipState: 'owned' },
+  }
   shareWorkers()
   writeFileSync(join(fx.env.ORCH_SWEEP_CACHE!, 'known-workers.json'), JSON.stringify({ own: [old] }))
   const launched = join(fx.repo, '.orch/state/launched-workers')
@@ -74,16 +81,26 @@ test('머지된 워크트리에 살아 있는 dispatch 가 있거나 상태를 �
   const ready = worktree('report-ready')
   const running = worktree('report-running')
   const asking = worktree('report-asking')
-  for (const [name, directory] of [['report-ready', ready], ['report-running', running], ['report-asking', asking]]) {
+  for (const [name, directory] of [
+    ['report-ready', ready],
+    ['report-running', running],
+    ['report-asking', asking],
+  ]) {
     squashMerge(name, directory)
   }
-  fx.runs = { report: [
-    { dispatchId: 'ready', dispatchStatus: 'dispatched', workerState: 'ready', projection: { workspace: { id: `repo::${ready}` } } },
-    { dispatchId: 'running', dispatchStatus: 'running', resource: { worktreeId: `repo::${running}` } },
-    { dispatchId: 'asking', dispatchStatus: 'running', workerState: 'waiting', resource: { worktreeId: `repo::${asking}` } },
-  ] }
+  fx.runs = {
+    report: [
+      { dispatchId: 'ready', dispatchStatus: 'dispatched', workerState: 'ready', projection: { workspace: { id: `repo::${ready}` } } },
+      { dispatchId: 'running', dispatchStatus: 'running', resource: { worktreeId: `repo::${running}` } },
+      { dispatchId: 'asking', dispatchStatus: 'running', workerState: 'waiting', resource: { worktreeId: `repo::${asking}` } },
+    ],
+  }
   const out = runSweep(['--apply'])
-  for (const [state, directory] of [['ready', ready], ['running', running], ['asking', asking]]) {
+  for (const [state, directory] of [
+    ['ready', ready],
+    ['running', running],
+    ['asking', asking],
+  ]) {
     exists(directory, out)
     assert.ok(out.includes(`살아 있는 dispatch 가 경로를 쓴다 (${state})`), out)
   }

@@ -10,7 +10,8 @@ import { applyArgs, DAY, fakeProc, hermesDb, nowSec, sampleConfig } from './hs-h
 import { keptReason, parseImageItem } from '../scripts/hs_delete.ts'
 
 const LOCKED = { FOS_INFRA_LOCK_HELD: '1' }
-const RULES = '## 백업\n\n| 용도 | 무엇 | 누가 | 보관 |\n| --- | --- | --- | --- |\n' +
+const RULES =
+  '## 백업\n\n| 용도 | 무엇 | 누가 | 보관 |\n| --- | --- | --- | --- |\n' +
   '| `ops/` | 운영 작업 | ops.sh | 결과 검토 뒤 명시적 정리로 최신 2개 |\n| `db/` | 덤프 | s | 최신 7개 |\n| `mixed/` | 구성 | d.sh | 명시적 정리로 서비스별 최신 1개 |\n'
 
 // 상태를 가진 가짜 docker. FAKE_DOCKER_STATE 파일의 { psFails, inspectFails, used: [이미지ID], images: { 이름: [ID, 태그...] }, onRm: { 이름: 쓰게 될 ID } }
@@ -159,7 +160,10 @@ describe('백업과 휴지통(REQ7)', () => {
     assert.ok(existsSync(b.ops('d1')))
     const done = b.run(['--keep', '2', ...applyArgs(b.box), 'ops'])
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(['d1', 'd2', 'd3', 'd4'].map((n) => existsSync(b.ops(n))), [false, false, true, true])
+    assert.deepEqual(
+      ['d1', 'd2', 'd3', 'd4'].map((n) => existsSync(b.ops(n))),
+      [false, false, true, true],
+    )
     assert.ok(existsSync(join(b.cfg.backup.root, 'ops')))
   })
 
@@ -218,7 +222,11 @@ describe('워크트리(REQ9)', () => {
     repo.git('branch', 'done')
     const wt = join(box.root, 'wt')
     repo.git('worktree', 'add', '-q', wt, 'done')
-    const real = repo.git('worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree '))[1].slice(9)
+    const real = repo
+      .git('worktree', 'list', '--porcelain')
+      .split('\n')
+      .filter((l) => l.startsWith('worktree '))[1]
+      .slice(9)
     fakeProc(box.root, [{ pid: 20, uid: process.getuid!(), cwd: busy ? join(real, 'x') : box.home }])
     const survey = write(join(box.root, 'git.json'), JSON.stringify([{ repo: repo.dir, base: 'origin/main', worktrees: [{ path: real, class: '제거 후보', tip }], branches: [] }]))
     return { box, survey, real }
@@ -258,7 +266,12 @@ describe('Hermes 세션(REQ10)', () => {
     const cfgFile = write(join(box.root, 'cfg.json'), JSON.stringify(cfg))
     const old = nowSec() - 40 * DAY
     const db = join(cfg.hermes.data, 'state.db')
-    hermesDb(db, [['a', null, 'cron', old], ['a1', 'a', 'cron', old], ['b', null, 'api', old], ['linked-1', null, 'api', old]])
+    hermesDb(db, [
+      ['a', null, 'cron', old],
+      ['a1', 'a', 'cron', old],
+      ['b', null, 'api', old],
+      ['linked-1', null, 'api', old],
+    ])
     box.script('hermes-delete', HERMES_DELETE)
     const linked = box.fake('linked-sessions', [{ stdout: 'linked-1\n' }])
     const env = box.env({ FAKE_HERMES_DATA: cfg.hermes.data })
@@ -329,7 +342,10 @@ describe('Hermes 세션을 루트마다 다시 확인한다(REQ10, 리뷰 P1)', 
     const cfg = sampleConfig(box.root)
     const cfgFile = write(join(box.root, 'cfg.json'), JSON.stringify(cfg))
     const old = nowSec() - 40 * DAY
-    hermesDb(join(cfg.hermes.data, 'state.db'), [['a', null, 'cron', old], ['b', null, 'cron', old]])
+    hermesDb(join(cfg.hermes.data, 'state.db'), [
+      ['a', null, 'cron', old],
+      ['b', null, 'cron', old],
+    ])
     const linked = write(join(box.root, 'linked.txt'), '')
     box.script('linked-sessions', LINKED_FROM_FILE)
     box.script('hermes-delete', DELETE_AND_LINK)
@@ -339,7 +355,10 @@ describe('Hermes 세션을 루트마다 다시 확인한다(REQ10, 리뷰 P1)', 
     assert.match(r.stdout, /건너뜀 default:b/)
     assert.match(r.stdout, /연결된 세션 1개가 모두 남음/)
     const d = new DatabaseSync(join(cfg.hermes.data, 'state.db'), { readOnly: true })
-    assert.deepEqual((d.prepare('SELECT id FROM sessions').all() as any[]).map((x) => x.id), ['b'])
+    assert.deepEqual(
+      (d.prepare('SELECT id FROM sessions').all() as any[]).map((x) => x.id),
+      ['b'],
+    )
     d.close()
   })
 })
@@ -366,7 +385,11 @@ describe('워크트리 다시 확인(REQ9, 리뷰 P2)', () => {
     const tip = repo.commit('init', 1_700_000_000)
     for (const b of ['w1', 'w2', 'gone1', 'gone2']) repo.git('branch', b)
     for (const b of ['w1', 'w2', 'gone1', 'gone2']) repo.git('worktree', 'add', '-q', join(box.root, b), b)
-    const list = repo.git('worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9))
+    const list = repo
+      .git('worktree', 'list', '--porcelain')
+      .split('\n')
+      .filter((l) => l.startsWith('worktree '))
+      .map((l) => l.slice(9))
     const pick = (name: string) => list.find((l) => l.endsWith(`/${name}`))!
     const [w1, w2, gone1, gone2] = ['w1', 'w2', 'gone1', 'gone2'].map(pick)
     rmSync(gone1, { recursive: true })
@@ -469,7 +492,12 @@ describe('워크트리 확인 순서(리뷰 P2)', () => {
     const tip = repo.commit('init', 1_700_000_000)
     repo.git('branch', 'w1')
     repo.git('worktree', 'add', '-q', join(box.root, 'w1'), 'w1')
-    const w1 = repo.git('worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).find((l) => l.endsWith('/w1'))!
+    const w1 = repo
+      .git('worktree', 'list', '--porcelain')
+      .split('\n')
+      .filter((l) => l.startsWith('worktree '))
+      .map((l) => l.slice(9))
+      .find((l) => l.endsWith('/w1'))!
     fakeProc(box.root, [{ pid: 20, uid: process.getuid!(), cwd: box.home }])
     const survey = write(join(box.root, 'git.json'), JSON.stringify([{ repo: repo.dir, base: 'origin/main', worktrees: [{ path: w1, class: '제거 후보', tip }], branches: [] }]))
     box.script('git', GIT_STATUS_STARTS_PROC)

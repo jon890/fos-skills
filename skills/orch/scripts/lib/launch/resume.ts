@@ -69,7 +69,10 @@ function newestFirst(files: string[]): string[] {
       return 0
     }
   }
-  return files.map((file) => [file, time(file)] as const).sort((a, b) => b[1] - a[1]).map(([file]) => file)
+  return files
+    .map((file) => [file, time(file)] as const)
+    .sort((a, b) => b[1] - a[1])
+    .map(([file]) => file)
 }
 
 export function claudeProjectDir(home: string, worktree: string): string {
@@ -194,8 +197,21 @@ export function codexResumeArgv(session: string, req: Pick<ResumeRequest, 'model
     if (!value) return null
     sets.push('-c', `shell_environment_policy.set.${name}=${JSON.stringify(value)}`)
   }
-  return ['codex', 'resume', session, '--no-daemon', ...sets, '-c', 'check_for_update_on_startup=false', '-c', 'disable_paste_burst=true',
-    '--dangerously-bypass-approvals-and-sandbox', '-m', req.model, ...(req.effort ? ['-c', `model_reasoning_effort=${req.effort}`] : [])]
+  return [
+    'codex',
+    'resume',
+    session,
+    '--no-daemon',
+    ...sets,
+    '-c',
+    'check_for_update_on_startup=false',
+    '-c',
+    'disable_paste_burst=true',
+    '--dangerously-bypass-approvals-and-sandbox',
+    '-m',
+    req.model,
+    ...(req.effort ? ['-c', `model_reasoning_effort=${req.effort}`] : []),
+  ]
 }
 
 // exec 로 시작하는 셸 한 줄. 낱말마다 작은따옴표로 감싼다
@@ -211,8 +227,16 @@ function writeAtomic(file: string, text: string): void {
 
 export function readRequest(dir: string): ResumeRequest {
   const data = JSON.parse(readFileSync(join(dir, REQUEST), 'utf8')) as ResumeRequest
-  if (typeof data?.dispatch !== 'string' || typeof data.worktree !== 'string' || (data.agent !== 'claude' && data.agent !== 'codex')
-    || typeof data.model !== 'string' || typeof data.goDeadline !== 'number' || typeof data.nonce !== 'string' || !data.nonce) throw new Error(`${REQUEST} 형식이 잘못됐다`)
+  if (
+    typeof data?.dispatch !== 'string' ||
+    typeof data.worktree !== 'string' ||
+    (data.agent !== 'claude' && data.agent !== 'codex') ||
+    typeof data.model !== 'string' ||
+    typeof data.goDeadline !== 'number' ||
+    typeof data.nonce !== 'string' ||
+    !data.nonce
+  )
+    throw new Error(`${REQUEST} 형식이 잘못됐다`)
   return data
 }
 

@@ -15,8 +15,10 @@ let tmp = ''
 let n = 0
 test('통째 저장은 마지막 목록 하나가 맨 앞이고 나머지 동작의 순서는 같다', () => {
   const ops: BoardOp[] = [
-    { kind: 'set', id: 'a', fields: { worktree: '' } }, { kind: 'set', id: 'a', detail: ['옛 목록'] },
-    { kind: 'set', id: 'a', detail: ['새 목록'] }, { kind: 'step', id: 'a', number: '1' },
+    { kind: 'set', id: 'a', fields: { worktree: '' } },
+    { kind: 'set', id: 'a', detail: ['옛 목록'] },
+    { kind: 'set', id: 'a', detail: ['새 목록'] },
+    { kind: 'step', id: 'a', number: '1' },
   ]
   assert.deepEqual(rewriteFirst(ops), [ops[2], ops[0], ops[3]])
   assert.deepEqual(rewriteFirst([ops[0]]), [ops[0]])
@@ -94,12 +96,21 @@ describe('findBoardItems', () => {
   })
 
   test('대표 브랜치로 찾은 항목도 같은 브랜치의 줄이 있으면 rows 에 담는다', () => {
-    const file = board([{ id: 'rep', status: 'doing', branch: 'feat/b', workers: [{ role: 'follow', worktree: 'wb', branch: 'feat/b', pr: null, stages: 'pr=3,merge=4', status: 'working', at: '2026-01-02', dispatch: null, endedAt: null }] }])
+    const file = board([
+      {
+        id: 'rep',
+        status: 'doing',
+        branch: 'feat/b',
+        workers: [{ role: 'follow', worktree: 'wb', branch: 'feat/b', pr: null, stages: 'pr=3,merge=4', status: 'working', at: '2026-01-02', dispatch: null, endedAt: null }],
+      },
+    ])
     assert.deepEqual(findBoardItems(file, '77', 'feat/b', null), { by: 'branch', ids: ['rep'], rows: { rep: 'wb' } })
   })
 
   test('줄의 pr 만 저장된 항목도 그 PR 로 찾는다', () => {
-    const file = board([{ id: 'half', status: 'doing', pr: 78, workers: [{ role: 'follow', worktree: 'wb', branch: 'feat/b', pr: 77, status: 'working', at: '2026-01-02', dispatch: null, endedAt: null }] }])
+    const file = board([
+      { id: 'half', status: 'doing', pr: 78, workers: [{ role: 'follow', worktree: 'wb', branch: 'feat/b', pr: 77, status: 'working', at: '2026-01-02', dispatch: null, endedAt: null }] },
+    ])
     assert.deepEqual(findBoardItems(file, '77', 'feat/z', null), { by: 'pr', ids: ['half'] })
   })
 
@@ -115,8 +126,17 @@ describe('findBoardItems', () => {
   })
 
   test('줄로 찾은 항목은 linkBoardPr 이 pr 칸에 더하고 그 줄의 pr 을 채운다', () => {
-    const file = board([{ id: 'rows', status: 'doing', pr: 9, branch: 'feat/b', stages: 'pr=1,merge=2', details: ['1. PR', '2. 머지'],
-      workers: [{ role: 'impl', worktree: 'wa', branch: 'feat/a', pr: null, status: 'done', at: '2026-01-01', dispatch: null, endedAt: '2026-01-02' }] }])
+    const file = board([
+      {
+        id: 'rows',
+        status: 'doing',
+        pr: 9,
+        branch: 'feat/b',
+        stages: 'pr=1,merge=2',
+        details: ['1. PR', '2. 머지'],
+        workers: [{ role: 'impl', worktree: 'wa', branch: 'feat/a', pr: null, status: 'done', at: '2026-01-01', dispatch: null, endedAt: '2026-01-02' }],
+      },
+    ])
     assert.equal(linkBoardPr(file, '77', 'feat/a'), 'rows')
     const row = (JSON.parse(readFileSync(file, 'utf8')) as { items: Array<Record<string, any>> }).items[0]
     assert.equal(row.pr, '9, 77')
@@ -191,13 +211,15 @@ describe('interimOf', () => {
 })
 
 test('PR 업무 번호는 설정 규칙으로 읽고 한글과 기본 프로젝트를 받는다', () => {
-  const repo = join(tmp, 'refs'); mkdirSync(join(repo, '.orch'), { recursive: true })
+  const repo = join(tmp, 'refs')
+  mkdirSync(join(repo, '.orch'), { recursive: true })
   const file = join(repo, '.orch/config.json')
   assert.equal(prTaskRef(repo, '[P/1] 제목'), null)
   writeFileSync(file, JSON.stringify({ finish: { task_pattern: String.raw`\[([^\]]+)\]` }, board: { task: { adapter: 'dooray', web_url: 'https://x.dooray.com', project: 'P' } } }))
   assert.equal(prTaskRef(repo, '[458] 제목'), 'P/458')
   assert.equal(prTaskRef(repo, '[한글/458] 제목'), '한글/458')
-  assert.equal(prTaskRef(repo, '없음'), null); assert.equal(prTaskRef(repo, '[bad ref] 제목'), null)
+  assert.equal(prTaskRef(repo, '없음'), null)
+  assert.equal(prTaskRef(repo, '[bad ref] 제목'), null)
 })
 
 test('하이픈으로 시작하는 업무 번호도 PR 과 함께 연결한다', () => {

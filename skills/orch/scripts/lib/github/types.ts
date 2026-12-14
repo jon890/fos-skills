@@ -1,4 +1,4 @@
-// GitHub 포트의 타입. port.ts 가 다시 내보낸다. 구현(gh-port.ts, memory.ts)은 port.ts 대신 이 파일에서 타입을 가져와
+// GitHub 포트의 타입. port.ts 가 다시 내보낸다. 구현(gh-port.ts, 메모리 모델 tests/fixtures/github-memory-model.ts)은 port.ts 대신 이 파일에서 타입을 가져와
 // port.ts 가 기본 포트로 gh-port.ts 를 import 해도 순환이 생기지 않는다.
 
 import type { HeadRun } from '../../core/checks.ts'
@@ -44,7 +44,14 @@ export type PrViewRead = CallRead & { shape?: PrShape; repo?: string; repoFirst?
 // jq 는 --jq 식이다(옛 호출의 'length' 처럼). 열린 PR 묶기와 캐시 열쇠가 인자 꼴에 기대서 차례를 바꾸지 않는다
 export type ListFlag = 'state' | 'head' | 'base' | 'search' | 'author' | 'limit' | 'json' | 'jq'
 export type PrListQuery = {
-  state: string; head?: string; base?: string; search?: string; author?: string; limit?: number; fields: string; jq?: string
+  state: string
+  head?: string
+  base?: string
+  search?: string
+  author?: string
+  limit?: number
+  fields: string
+  jq?: string
   order?: 'state-first' | 'head-first' | readonly ListFlag[]
 }
 // 묶음 조회(GraphQL 별칭)의 PR 행. gh pr list --json 과 같은 꼴이다

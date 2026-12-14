@@ -53,7 +53,11 @@ const ENTRY: Entry = {
   usage: USAGE,
   help: HELP,
   spec: {
-    options: [{ name: 'context', value: true }, { name: 'kind', value: true, plus: true, extend: true, choices: KINDS }, { name: 'apply', value: false }],
+    options: [
+      { name: 'context', value: true },
+      { name: 'kind', value: true, plus: true, extend: true, choices: KINDS },
+      { name: 'apply', value: false },
+    ],
     positionals: [{ name: 'volumes_json', nargs: 1 }],
   },
 }
@@ -113,7 +117,13 @@ export function main(argv: string[]): number {
       if (context !== null && context !== data.context) throw new Error(`--context ${context} 가 조사 파일의 context ${data.context} 와 다르다`)
       context = data.context
     }
-    if (!Array.isArray(volumes) || volumes.some((v) => v === null || typeof v !== 'object' || !('name' in v) || typeof v.name !== 'string' || (v.size_bytes !== undefined && v.size_bytes !== null && typeof v.size_bytes !== 'number'))) throw new Error('docker_volumes.ts --json-out 형식이 아니다')
+    if (
+      !Array.isArray(volumes) ||
+      volumes.some(
+        (v) => v === null || typeof v !== 'object' || !('name' in v) || typeof v.name !== 'string' || (v.size_bytes !== undefined && v.size_bytes !== null && typeof v.size_bytes !== 'number'),
+      )
+    )
+      throw new Error('docker_volumes.ts --json-out 형식이 아니다')
   } catch (error) {
     write(2, `입력을 읽을 수 없다: ${(error as Error).message}\n`)
     return 2

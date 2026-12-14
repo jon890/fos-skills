@@ -18,10 +18,41 @@ import { writeFileSync } from 'node:fs'
 import { readArgs, type Entry } from './cli.ts'
 import { isMain, ljust, rjust, runText, write } from './io.ts'
 import { dumpJson, isDir, osErrorMessage, parsePyFloat, parsePyInt, PyFloat, pyFixed, pyG, pyTime } from './pylike.ts'
-import { ancestors, claudeProjectsDir, dirSizes, expandLogDirs, findOrphanSessions, groupByRealpath, groupHelpers, HELPER_MIN_COUNT, human, isAgent, ORPHAN_EXAMPLES, orphanBuckets, parseLsofCwd, parsePs } from './lib/session_survey.ts'
+import {
+  ancestors,
+  claudeProjectsDir,
+  dirSizes,
+  expandLogDirs,
+  findOrphanSessions,
+  groupByRealpath,
+  groupHelpers,
+  HELPER_MIN_COUNT,
+  human,
+  isAgent,
+  ORPHAN_EXAMPLES,
+  orphanBuckets,
+  parseLsofCwd,
+  parsePs,
+} from './lib/session_survey.ts'
 
 // 판정 함수는 홈서버 조사와 함께 쓰려고 lib/session_survey.ts 로 옮겼다. 예전 import 를 깨지 않으려고 다시 내보낸다
-export { ancestors, claudeProjectsDir, dirSizes, findOrphanSessions, folderStats, groupHelpers, human, isAgent, orphanBuckets, parseEtime, parseLsofCwd, parsePs, readCwd, type Orphan, type PsRow } from './lib/session_survey.ts'
+export {
+  ancestors,
+  claudeProjectsDir,
+  dirSizes,
+  findOrphanSessions,
+  folderStats,
+  groupHelpers,
+  human,
+  isAgent,
+  orphanBuckets,
+  parseEtime,
+  parseLsofCwd,
+  parsePs,
+  readCwd,
+  type Orphan,
+  type PsRow,
+} from './lib/session_survey.ts'
 
 const USAGE = `usage: survey_sessions.ts [-h] [--min-age-hours MIN_AGE_HOURS]
                           [--log-age-days LOG_AGE_DAYS] [--json]

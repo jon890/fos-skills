@@ -30,7 +30,11 @@ function syncClaim(board: string, id: string, item: Record<string, unknown>, sta
 export function main(argv: string[]): number {
   let parsed
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: { ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, board: { type: 'string' }, check: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } })
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: { ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, board: { type: 'string' }, check: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    })
   } catch (e) {
     process.stderr.write(`${(e as Error).message}\n${USAGE}\n`)
     return 2

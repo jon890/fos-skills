@@ -38,7 +38,10 @@ function frontmatter(text: string): { head: string | null; body: string } {
 
 export function specTitle(text: string): string | null {
   const { head, body } = frontmatter(text)
-  const fromHead = head?.split(/\r?\n/).map((line) => /^title:\s*(.+?)\s*$/.exec(line)?.[1]).find(Boolean)
+  const fromHead = head
+    ?.split(/\r?\n/)
+    .map((line) => /^title:\s*(.+?)\s*$/.exec(line)?.[1])
+    .find(Boolean)
   if (fromHead) return fromHead.replace(/^(['"])(.*)\1$/, '$2').trim() || null
   const line = body.split(/\r?\n/).find((one) => /^# \S/.test(one))
   return line ? line.slice(2).trim() : null
@@ -61,7 +64,11 @@ export function specGoal(text: string): string | null {
   const joined = paragraph.join(' ').trim()
   if (!joined) return null
   // 마침표 뒤에 빈칸이 있을 때만 문장을 나눈다. 0.5초, Node.js 처럼 문장 안의 마침표 앞 글자를 잃지 않는다
-  return joined.split(/(?<=[.?!])\s+/).slice(0, 2).map((one) => one.trim()).join(' ')
+  return joined
+    .split(/(?<=[.?!])\s+/)
+    .slice(0, 2)
+    .map((one) => one.trim())
+    .join(' ')
 }
 
 export function specUrl(slug: string, branch: string, folder: string): string {
@@ -75,7 +82,7 @@ export function issueBody(goal: string, link: string, token: string): string {
 }
 
 export function issueToken(body: unknown): string | null {
-  return typeof body === 'string' ? TOKEN_MARK.exec(body)?.[1] ?? null : null
+  return typeof body === 'string' ? (TOKEN_MARK.exec(body)?.[1] ?? null) : null
 }
 
 // 이슈를 만들 수 있는 저장소인가. 공개면 된다. 비공개는 머신 정책의 owner 와 소유자가 같을 때만이다. 공개 여부를 읽지 못하면 다음에 다시 판단한다
@@ -145,7 +152,7 @@ export function mergedComment(prs: string[]): string {
 export function sharedCloseDecision(decisions: CloseDecision[]): { reason: 'completed' | 'not planned'; prs: string[] } | null {
   if (decisions.length === 0 || decisions.some(({ action }) => action !== 'close-completed' && action !== 'close-not-planned')) return null
   if (decisions.some(({ action }) => action === 'close-not-planned')) return { reason: 'not planned', prs: [] }
-  const prs = new Set(decisions.flatMap((decision) => decision.action === 'close-completed' ? decision.prs : []))
+  const prs = new Set(decisions.flatMap((decision) => (decision.action === 'close-completed' ? decision.prs : [])))
   return { reason: 'completed', prs: [...prs].sort((a, b) => Number(a) - Number(b)) }
 }
 
@@ -199,7 +206,7 @@ export function taskIssueRef(task: unknown, specRefs: string[], slug: string) {
   const boardRef = typeof task === 'string' && looksLikeIssue(task) ? task : null
   if (boardRef === null && specRefs.length === 0) return null
   const board = boardRef === null ? null : parseIssueAddress(boardRef)
-  const spec = specRefs.map((ref) => /^#[1-9]\d*$/.test(ref) ? issueRef(ref, slug) : parseIssueAddress(ref))
+  const spec = specRefs.map((ref) => (/^#[1-9]\d*$/.test(ref) ? issueRef(ref, slug) : parseIssueAddress(ref)))
   const candidates = [board, ...spec].filter((ref): ref is IssueAddress => ref !== null)
   const target = candidates[0]
   let reason: string | null = null

@@ -43,8 +43,15 @@ export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[]
   const plan = featureMergePlan(item, steps, source, [])
   if (!plan) return pr ? rowMerge(repo, item, steps, pr) : null
   const files = pr && plan.featureUnknown ? jsonResult<{ files?: { path: string; additions?: number }[] }>(github().pulls.viewJson(pr, 'files', { cwd: repo })) : null
-  const resolved = files?.ok && Array.isArray(files.data.files)
-    ? featureMergePlan(item, steps, source, files.data.files.filter((file) => file.additions !== 0).map((file) => file.path))! : plan
+  const resolved =
+    files?.ok && Array.isArray(files.data.files)
+      ? featureMergePlan(
+          item,
+          steps,
+          source,
+          files.data.files.filter((file) => file.additions !== 0).map((file) => file.path),
+        )!
+      : plan
   const head = { kind: 'feature-advance', id: item.id, ...(typeof source === 'string' ? { pr: source } : { report: source.report }), done: resolved.done.join(','), guard: {} } as const
   const tail = resolved.feature ? { feature: resolved.feature, featureRepo: mainCheckout(repo) } : {}
   const feature = typeof item.feature === 'string' && item.feature ? item.feature : resolved.feature
@@ -56,15 +63,26 @@ export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[]
     if (table.kind === 'valid' && designNewer(repo, item['pr-rows-design'], table.commit)) {
       const owner = boardWorkerRows(item).find((row) => String(row.pr) === pr && row['feature-steps'] && !row['feature-report'])
       const owned = new Set(owner?.['feature-steps']?.split(',').map(Number))
-      const combined = !hasPrRows(item) && steps.some((step) =>
-        owned.has(step.number) && featureStageOfLine(step.text)?.name === 'implementation')
+      const combined = !hasPrRows(item) && steps.some((step) => owned.has(step.number) && featureStageOfLine(step.text)?.name === 'implementation')
       const mergedPr = combined ? { row: 1, repo: mainCheckout(repo), number: Number(pr) } : undefined
       const next = structuredClone(item) as Record<string, unknown>
       applyTable(next, table.rows, table.commit, mergedPr)
       const status = rowsStatus(next, steps, resolved.done)
-      return { ...resolved, add: null, status, lastStage: status === 'done', rows: 'apply',
-        op: { ...head, status, ...tail, prRows: table.rows, design: table.commit,
-          ...(mergedPr ? { prRow: String(mergedPr.row), repo: mergedPr.repo, ...(status === 'done' ? { final: true } : {}) } : {}) } }
+      return {
+        ...resolved,
+        add: null,
+        status,
+        lastStage: status === 'done',
+        rows: 'apply',
+        op: {
+          ...head,
+          status,
+          ...tail,
+          prRows: table.rows,
+          design: table.commit,
+          ...(mergedPr ? { prRow: String(mergedPr.row), repo: mergedPr.repo, ...(status === 'done' ? { final: true } : {}) } : {}),
+        },
+      }
     }
   }
   if (hasPrRows(item)) {
@@ -83,8 +101,7 @@ function rowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: string)
   const next = structuredClone(item) as Record<string, unknown>
   mergeRowPr(next, root, Number(pr))
   const status = rowsStatus(next, steps, [])
-  return { done: [], add: null, status, lastStage: status === 'done', feature: null, featureUnknown: false, rows: 'merge',
-    op: { kind: 'pr-row-merge', id: item.id, pr, repo: root } }
+  return { done: [], add: null, status, lastStage: status === 'done', feature: null, featureUnknown: false, rows: 'merge', op: { kind: 'pr-row-merge', id: item.id, pr, repo: root } }
 }
 
 // 표를 적용한 보드 명령의 결과(stdout 의 JSON)에서 코디네이터가 볼 줄을 만든다. 표 적용이 아닌 명령의 결과에는 빈 목록이다.
@@ -92,7 +109,11 @@ function rowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: string)
 export function rowChangeLines(id: string, stdout: string): string[] {
   type Brief = { number: number | null; name: string; prs: number[] }
   let change: { created?: Brief[]; kept?: Brief[]; removed?: Brief[]; unassigned?: string[] } | undefined
-  try { change = JSON.parse(stdout.trim().split('\n').at(-1) || '{}')['pr-rows'] } catch { return [] }
+  try {
+    change = JSON.parse(stdout.trim().split('\n').at(-1) || '{}')['pr-rows']
+  } catch {
+    return []
+  }
   if (!change || typeof change !== 'object') return []
   const label = (row: Brief) => `${row.number === null ? '' : `PR${row.number} `}${row.name}`
   return [

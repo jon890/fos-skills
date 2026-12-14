@@ -13,7 +13,12 @@ import { fragmentError, fragmentLocation, inspectFragments, updatedText, worktre
 const USAGE = '사용법: orch fragments sync [--repo DIR] [--apply]'
 
 function diffLines(text: string, prefix: string): string[] {
-  return text ? text.split(/\r\n|\r|\n/).slice(0, -1).map((line) => prefix + line) : []
+  return text
+    ? text
+        .split(/\r\n|\r|\n/)
+        .slice(0, -1)
+        .map((line) => prefix + line)
+    : []
 }
 
 function sync(file: string, apply: boolean): string[] {

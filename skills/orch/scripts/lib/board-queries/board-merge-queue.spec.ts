@@ -1,17 +1,16 @@
-// bin/merge-queue.ts 가 orch 설정, 상태 파일과 루프 로그에서 머지 큐의 순서, 머지 가능 여부, 대기 이유를 내는지 본다. 상태 폴더는 임시 폴더다.
+// 보드 확장의 bin/merge-queue.ts 가 orch 설정, 상태 파일과 루프 로그에서 머지 큐의 순서, 머지 가능 여부, 대기 이유를 내는지 본다. 상태 폴더는 임시 폴더다.
 //
 // 실행: node --test skills/orch/scripts/lib/board-queries/board-merge-queue.spec.ts
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { main as mergeQueue } from '../../../../../extensions/work-board/bin/merge-queue.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { repoRunner } from '../../../tests/helpers/repo-git.ts'
 import { autoMergeOn, clockAt, queueRows, readView, turnRows, waitRows } from './board-merge-queue.ts'
-
-const SCRIPT = fileURLToPath(new URL('../../../../../extensions/work-board/bin/merge-queue.ts', import.meta.url))
 
 let tmp: string
 let state: string
@@ -114,10 +113,14 @@ test('살아 있는 차례 기록이 루프의 큐 기록보다 앞서고, 큐 �
 test('차례 기록이 없으면 루프가 건 큐를 쓰고, 그 큐의 명령줄 표시를 본다', () => {
   writeFileSync(join(state, 'auto-merge.json'), JSON.stringify({ queue: { pid: 97, log: join(state, 'none.log'), prs: [12, 13], at: 'A' } }))
   const markers: string[] = []
-  const view = readView(state, (_pid, marker) => {
-    markers.push(marker)
-    return marker === 'merge-with-finish.'
-  }, true)
+  const view = readView(
+    state,
+    (_pid, marker) => {
+      markers.push(marker)
+      return marker === 'merge-with-finish.'
+    },
+    true,
+  )
   assert.deepEqual(markers, ['merge-with-finish.'])
   assert.deepEqual(view.prs, {
     12: { place: 'turn', rank: 1, reason: '차례 시작', at: 'A' },
@@ -125,13 +128,19 @@ test('차례 기록이 없으면 루프가 건 큐를 쓰고, 그 큐의 명령�
   })
   assert.equal(view.activePrs, undefined)
   // 큐 프로세스가 끝났으면 도는 큐가 없다
-  assert.deepEqual(readView(state, () => false, true), { enabled: true, running: false, prs: {}, error: null })
+  assert.deepEqual(
+    readView(state, () => false, true),
+    { enabled: true, running: false, prs: {}, error: null },
+  )
 })
 
 test('자동 머지가 꺼지고 차례 기록도 없으면 큐를 쓰지 않는 저장소라 줄이 하나도 없다', () => {
   writeFileSync(join(state, 'loop.log'), LOOP_LOG)
   writeFileSync(join(state, 'auto-merge.json'), JSON.stringify({ queue: { pid: 97, log: join(state, 'none.log'), prs: [12], at: 'A' } }))
-  assert.deepEqual(readView(state, () => true, false), { enabled: false, running: false, prs: {}, error: null })
+  assert.deepEqual(
+    readView(state, () => true, false),
+    { enabled: false, running: false, prs: {}, error: null },
+  )
 })
 
 test('자동 머지가 꺼져도 코디네이터가 건 큐의 차례 기록이 살아 있으면 큐 안 PR 만 보인다', () => {
@@ -147,7 +156,10 @@ test('자동 머지가 꺼져도 코디네이터가 건 큐의 차례 기록이 
 test('차례 시작 전과 끝 단계에는 살아 있는 큐라도 작업 중인 PR이 없다', () => {
   mkdirSync(join(state, 'queue-turn'))
   const file = join(state, 'queue-turn', '99.json')
-  for (const [pr, phase] of [[null, '차례 시작'], [20, '끝']]) {
+  for (const [pr, phase] of [
+    [null, '차례 시작'],
+    [20, '끝'],
+  ]) {
     writeFileSync(file, JSON.stringify({ pid: 99, prs: [20, 21], pr, phase, since: 'S' }))
     const view = readView(state, () => true, false)
     assert.equal(view.running, true)
@@ -184,9 +196,10 @@ test('설정의 queue.auto_merge 가 true 일 때만 켜진 것으로 보고, �
   }
 })
 
-test('상태 폴더가 없으면 error 에 이유를 두고 0 으로 끝난다', () => {
-  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', tmp], { encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(tmp, 'nowhere') } })
-  assert.equal(got.status, 0, got.stderr)
+// 보드 확장의 bin/merge-queue.ts 는 main 을 함수로 부른다(tests/helpers/in-process.ts). 출력과 종료 코드는 실행할 때와 같다
+test('상태 폴더가 없으면 error 에 이유를 두고 0 으로 끝난다', async () => {
+  const got = await inProcess(() => mergeQueue(['--repo', tmp]), { env: { ORCH_DIR: join(tmp, 'nowhere') } })
+  assert.equal(got.code, 0, got.stderr)
   const out = JSON.parse(got.stdout)
   assert.equal(out.enabled, false)
   assert.equal(out.running, false)
@@ -194,25 +207,30 @@ test('상태 폴더가 없으면 error 에 이유를 두고 0 으로 끝난다',
   assert.match(out.error, /orch 상태 폴더가 없다/)
 })
 
-test('큐 명령은 고정 루프 로그에서 기존 JSON 한 줄을 낸다', () => {
+test('큐 명령은 고정 루프 로그에서 기존 JSON 한 줄을 낸다', async () => {
   writeFileSync(join(tmp, 'config.json'), '{"queue":{"auto_merge":true}}')
   writeFileSync(join(state, 'loop.log'), LOOP_LOG)
-  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', tmp], {
-    encoding: 'utf8', env: { ...process.env, ORCH_DIR: tmp },
-  })
-  assert.equal(got.status, 0)
+  const got = await inProcess(() => mergeQueue(['--repo', tmp]), { env: { ORCH_DIR: tmp }, runner: repoRunner })
+  assert.equal(got.code, 0)
+  assert.deepEqual(got.spawned, [])
   assert.equal(got.stderr, '')
-  assert.equal(got.stdout, JSON.stringify({
-    enabled: true, running: false, prs: {
-      10: { place: 'out', rank: null, reason: '리뷰 보류', at: '2026-11-04T04:10:00.000Z' },
-      11: { place: 'out', rank: null, reason: '미해결 스레드 2', at: '2026-11-04T04:00:00.000Z' },
-      12: { place: 'out', rank: null, reason: '보드 보류', at: '2026-11-04T04:10:00.000Z' },
-    }, error: null,
-  }) + '\n')
+  assert.equal(
+    got.stdout,
+    JSON.stringify({
+      enabled: true,
+      running: false,
+      prs: {
+        10: { place: 'out', rank: null, reason: '리뷰 보류', at: '2026-11-04T04:10:00.000Z' },
+        11: { place: 'out', rank: null, reason: '미해결 스레드 2', at: '2026-11-04T04:00:00.000Z' },
+        12: { place: 'out', rank: null, reason: '보드 보류', at: '2026-11-04T04:10:00.000Z' },
+      },
+      error: null,
+    }) + '\n',
+  )
 })
 
-test('--repo 가 없으면 사용법 오류로 2 를 낸다', () => {
-  const got = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT], { encoding: 'utf8' })
-  assert.equal(got.status, 2)
+test('--repo 가 없으면 사용법 오류로 2 를 낸다', async () => {
+  const got = await inProcess(() => mergeQueue([]))
+  assert.equal(got.code, 2)
   assert.match(got.stderr, /--repo 가 필요하다/)
 })

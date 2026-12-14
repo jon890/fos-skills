@@ -45,11 +45,18 @@ describe('Orca 가 worker 반납 뒤 띄운 빈 셸', () => {
       return path
     })
     fx.terminals = paths.map((path, index) => ({ handle: `term_once_${index}`, worktreePath: path }))
-    fx.runs = { run_x: [], run_finished: paths.map((path, index) => ({
-      runId: 'run_finished', dispatchId: `ctx_once_${index}`, dispatchStatus: 'completed', workerState: 'succeeded',
-      terminalState: 'released', agentTerminalHandle: `term_once_${index}`,
-      resource: { terminalHandle: `term_once_${index}`, ownershipState: 'owned', worktreeId: `x::${path}` },
-    })) }
+    fx.runs = {
+      run_x: [],
+      run_finished: paths.map((path, index) => ({
+        runId: 'run_finished',
+        dispatchId: `ctx_once_${index}`,
+        dispatchStatus: 'completed',
+        workerState: 'succeeded',
+        terminalState: 'released',
+        agentTerminalHandle: `term_once_${index}`,
+        resource: { terminalHandle: `term_once_${index}`, ownershipState: 'owned', worktreeId: `x::${path}` },
+      })),
+    }
     const out = runSweep(['--run', 'run_finished', '--apply'])
     for (const path of paths) gone(path, out)
     assert.equal(sweepCalls('worker-list').filter((line) => line.includes('--run run_finished')).length, 1 + paths.length, calls())
@@ -231,7 +238,10 @@ describe('worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
     fx.env.ORCH_HOOK_WAIT = '0'
     const out = runSweep(['--run', 'run_x', '--kill-holders', '--apply'])
     exists(path, out)
-    assert.ok(killCalls().every((line) => !line.includes('862')), killCalls().join('\n'))
+    assert.ok(
+      killCalls().every((line) => !line.includes('862')),
+      killCalls().join('\n'),
+    )
     assert.ok(remainingPids().has(862))
   })
 

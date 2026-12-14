@@ -128,17 +128,9 @@ export class EgoBackend extends Backend {
       if (error instanceof UsageError) return `${head}\n프로필 해석: 정하지 못했다. ${error.message}`
       throw error
     }
-    const spaceNote = space
-      ? `\n공간 해석: ${space} (${SPACE_ENV}, 사용 중이면 번호를 붙인다)`
-      : '\n공간 해석: browser-driver/<해석된 프로필 id> (사용 중이면 번호를 붙인다)'
+    const spaceNote = space ? `\n공간 해석: ${space} (${SPACE_ENV}, 사용 중이면 번호를 붙인다)` : '\n공간 해석: browser-driver/<해석된 프로필 id> (사용 중이면 번호를 붙인다)'
     if (source) return `${head}\n프로필 해석: ${pyStrOf(want)} (${source})${spaceNote}`
-    return (
-      head +
-      '\n프로필 해석: 정해진 것이 없어 ego 의 기본 프로필로 돈다. ' +
-      `${PROFILE_ENV} 이나 ${PURPOSE_ENV} 로 정하거나 설정에 ` +
-      `${PROFILES_KEY}.${DEFAULT_PURPOSE} 를 둔다` +
-      spaceNote
-    )
+    return head + '\n프로필 해석: 정해진 것이 없어 ego 의 기본 프로필로 돈다. ' + `${PROFILE_ENV} 이나 ${PURPOSE_ENV} 로 정하거나 설정에 ` + `${PROFILES_KEY}.${DEFAULT_PURPOSE} 를 둔다` + spaceNote
   }
 
   // Node 스크립트를 stdin 으로 넘기고 표식 뒤의 반환값만 돌려준다.
@@ -148,11 +140,7 @@ export class EgoBackend extends Backend {
   // ego 는 브라우저 서비스에 붙지 못할 때 종료 코드 0 으로 끝내므로 (실측)
   // 종료 코드만 보면 값을 내지 않는 명령의 실패가 드러나지 않는다.
   private run(body: string, waitTimeout: bigint = READY_TIMEOUT_DEFAULT): string {
-    const script =
-      `const __mark = ${jd(MARKER)};\n` +
-      'const __out = (v) => process.stdout.write(' +
-      "'\\n' + __mark + '\\n' + (v === undefined || v === null ? '' : String(v)));\n" +
-      body
+    const script = `const __mark = ${jd(MARKER)};\n` + 'const __out = (v) => process.stdout.write(' + "'\\n' + __mark + '\\n' + (v === undefined || v === null ? '' : String(v)));\n" + body
     let out: string
     try {
       // 내부 API 가 응답하지 않아도 실행한 ego 만 제한 시간에 종료한다.
@@ -163,9 +151,7 @@ export class EgoBackend extends Backend {
       // 사용자가 TaskSpace 의 제어권을 가져가면 그 공간의 모든 호출이 거절된다 (실측).
       // ego 는 여기서 스택 추적까지 내므로, 무엇을 해야 하는지 첫 줄에 적는다.
       if (error.message.includes('taken control')) {
-        throw new DriverError(
-          '사용자가 이 TaskSpace 의 제어권을 가지고 있어 조작이 거절됐다. ' + '브라우저에서 제어권을 돌려주거나, open 을 다시 불러 새 공간을 만든다.\n' + error.message,
-        )
+        throw new DriverError('사용자가 이 TaskSpace 의 제어권을 가지고 있어 조작이 거절됐다. ' + '브라우저에서 제어권을 돌려주거나, open 을 다시 불러 새 공간을 만든다.\n' + error.message)
       }
       // page 수 한도는 살아 있는 page 수로 센다. 닫으면 회복된다 (실측).
       // 닫지 않으면 open 이 계속 막히므로 회복 방법을 첫 줄에 적는다.
@@ -335,8 +321,7 @@ export class EgoBackend extends Backend {
       const reasons: Record<string, string> = {
         missing: `공간 ${spaceId} 가 없다. spaces 로 남은 공간을 다시 본다`,
         'not-agent': `공간 ${spaceId} 는 에이전트가 가진 공간이 아니다. 사용자가 제어권을 가져간 공간은 닫지 않는다`,
-        default:
-          `공간 ${spaceId} 는 기본 공간이라 닫지 않는다. 같은 프로필의 다른 호출자가 나눠 쓴다. ` + 'pages 로 핸들을 보고 close 로 골라 닫는다',
+        default: `공간 ${spaceId} 는 기본 공간이라 닫지 않는다. 같은 프로필의 다른 호출자가 나눠 쓴다. ` + 'pages 로 핸들을 보고 close 로 골라 닫는다',
       }
       throw new UsageError(reasons[refused])
     }
@@ -507,11 +492,11 @@ export class EgoBackend extends Backend {
       const [handle, x, y, files] = args
       this.run(
         this.page(handle) +
-        `const params = { x: ${x}, y: ${y}, data: { items: [], files: ${jd(files)}, dragOperationsMask: 1 } };\n` +
-        'for (const type of ["dragEnter", "dragOver", "drop"]) {\n' +
-        '  await page.cdp("Input.dispatchDragEvent", { ...params, type });\n' +
-        '}\n' +
-        "__out('');\n",
+          `const params = { x: ${x}, y: ${y}, data: { items: [], files: ${jd(files)}, dragOperationsMask: 1 } };\n` +
+          'for (const type of ["dragEnter", "dragOver", "drop"]) {\n' +
+          '  await page.cdp("Input.dispatchDragEvent", { ...params, type });\n' +
+          '}\n' +
+          "__out('');\n",
       )
       return null
     }
@@ -604,4 +589,3 @@ function splitTabs(text: string, maxsplit: number): string[] {
   if (parts.length !== maxsplit + 1) throw new Error('not enough values to unpack')
   return parts
 }
-

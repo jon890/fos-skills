@@ -29,16 +29,28 @@ function retryMs(failures: number): number {
 }
 
 // 조회 실패 시 앞 기록을 보존한다. 성공한 전달만 notified 에 적는다. 실패 재시도는 머리 주석을 따른다.
-export async function notifyDecisions(repo: string, run: string, pending: Message[], includeBoard: boolean, now = Date.now(), knownWorkers?: ReturnType<typeof workerRows>, acknowledged: ReadonlySet<string> = new Set()): Promise<void> {
+export async function notifyDecisions(
+  repo: string,
+  run: string,
+  pending: Message[],
+  includeBoard: boolean,
+  now = Date.now(),
+  knownWorkers?: ReturnType<typeof workerRows>,
+  acknowledged: ReadonlySet<string> = new Set(),
+): Promise<void> {
   const questions = pending.filter(isUserDecision)
   const workers = questions.length ? (knownWorkers ?? workerRows(run)) : { ok: true as const, rows: [] }
   if (!workers.ok) throw new Error(workers.error)
   const items = includeBoard && existsSync(boardPath(repo)) ? readBoard(boardPath(repo)) : []
-  const entries = decisionEntries(pending, items, workers.rows.filter((w) => LIVE_DISPATCH.has(String(w.dispatchStatus))))
+  const entries = decisionEntries(
+    pending,
+    items,
+    workers.rows.filter((w) => LIVE_DISPATCH.has(String(w.dispatchStatus))),
+  )
   const file = join(pathOf('state', repo), 'decision-pending', `${runKey(run)}.json`)
   const before: Seen = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { announced: [], notified: [] }
   if (!Array.isArray(before.announced) || !Array.isArray(before.notified)) throw new Error(`결정 알림 기록 형식이 잘못됐다: ${file}`)
-  const ids = entries.flatMap(({ question }) => question?.id ? [String(question.id)] : [])
+  const ids = entries.flatMap(({ question }) => (question?.id ? [String(question.id)] : []))
   const accepted = ids.filter((id) => acknowledged.has(id) || before.acknowledged?.includes(id))
   const coordinator = registeredRuns(repo).find((entry) => entry.run === run)?.coordinator_terminal ?? null
   const sameCoordinator = before.coordinator === undefined || before.coordinator === coordinator
@@ -58,8 +70,7 @@ export async function notifyDecisions(repo: string, run: string, pending: Messag
   for (const { question } of entries) {
     if (!question?.id || accepted.includes(String(question.id))) continue
     const id = String(question.id)
-    const result = await sendToWorker(['--dispatch', question.dispatch, '--run', run,
-      '--reply-to', id, '--body', DECISION_ACK, '--hold', DECISION_HOLD], { cwd: repo, timeoutMs: 45_000 })
+    const result = await sendToWorker(['--dispatch', question.dispatch, '--run', run, '--reply-to', id, '--body', DECISION_ACK, '--hold', DECISION_HOLD], { cwd: repo, timeoutMs: 45_000 })
     if (result.code === 0) {
       accepted.push(id)
       save()
@@ -82,10 +93,14 @@ export async function notifyDecisions(repo: string, run: string, pending: Messag
       save()
       throw new Error(retry.reason)
     }
-    const result = await fire('decision-pending', {
-      questions: open.flatMap((e) => e.question ? [e.question] : []),
-      items: open.flatMap((e) => e.item ? [e.item] : []),
-    }, { repo, base: '', run })
+    const result = await fire(
+      'decision-pending',
+      {
+        questions: open.flatMap((e) => (e.question ? [e.question] : [])),
+        items: open.flatMap((e) => (e.item ? [e.item] : [])),
+      },
+      { repo, base: '', run },
+    )
     if (result.result !== 'pass') {
       const failures = (retry?.failures ?? 0) + 1
       const reason = `decision-pending 전달 실패: ${result.reason || result.result}`

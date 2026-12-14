@@ -45,7 +45,16 @@ function config(knowledge: Record<string, unknown>) {
 }
 
 function add(layer: string, topic: string, source = '실측 2026-12-12, 가짜 명령', more: { repoDoc?: string; date?: string } = {}) {
-  const r = addCandidate(repo, { layer, topic, fact: `${topic} 사실`, source, kind: more.repoDoc ? '저장소 문서' : '새 사실', repoDoc: more.repoDoc, from: '코디네이터', date: more.date ?? '2026-12-11' })
+  const r = addCandidate(repo, {
+    layer,
+    topic,
+    fact: `${topic} 사실`,
+    source,
+    kind: more.repoDoc ? '저장소 문서' : '새 사실',
+    repoDoc: more.repoDoc,
+    from: '코디네이터',
+    date: more.date ?? '2026-12-11',
+  })
   assert.notEqual(r.action, 'dropped')
   return r.id
 }
@@ -150,7 +159,10 @@ describe('묶음 본문과 겹침 검색', () => {
     writeFileSync(file, readFileSync(file, 'utf8').replace(/^상태: .*$/m, '상태: 넘김: https://example.invalid/pr/1'))
     const second = add('team', '배포 절차', '실측', { date: '2026-12-12' })
     bundle(fakeSearch({}))
-    assert.match(readFileSync(join(repo, '.orch/previews/knowledge-2026-12-12/bundle.md'), 'utf8'), new RegExp(`#### ${second} 배포 절차\\n\\n- 겹침: 이전 후보 ${first} 넘김: https://example.invalid/pr/1; 새 쪽`))
+    assert.match(
+      readFileSync(join(repo, '.orch/previews/knowledge-2026-12-12/bundle.md'), 'utf8'),
+      new RegExp(`#### ${second} 배포 절차\\n\\n- 겹침: 이전 후보 ${first} 넘김: https://example.invalid/pr/1; 새 쪽`),
+    )
   })
 })
 
@@ -196,7 +208,10 @@ describe('하루 한 번', () => {
     const next = new Date('2026-12-13T01:00:00Z')
     assert.equal(bundleDue(repo, next), true)
     const { lines } = bundle({}, { now: next })
-    assert.ok(lines.some((l) => l.startsWith('KNOWLEDGE-BUNDLE 2026-12-13 ')), lines.join('\n'))
+    assert.ok(
+      lines.some((l) => l.startsWith('KNOWLEDGE-BUNDLE 2026-12-13 ')),
+      lines.join('\n'),
+    )
     assert.deepEqual(Object.keys(readKnowledgeState(repo).days['2026-12-13'].candidates), [id])
     const card = latest(readApprovals(repo), 'knowledge-2026-12-12')
     assert.equal(card?.state, 'cancelled')
@@ -295,7 +310,16 @@ describe('오래된 쪽 고침 후보', () => {
 
   test('에이전트가 같은 쪽을 --fix 로 적어 두었으면 자동 고침 후보를 따로 만들지 않고, 적은 고침은 고침 절에 사실과 출처가 보인다', () => {
     config({ repo: context, search: ['find'] })
-    const r = addCandidate(repo, { layer: 'team', topic: '배포 담당', fact: '배포 승인은 운영 담당이 한다', source: '공지 링크', kind: '기존 쪽 고침', fix: 'team/deploy.md', from: '코디네이터', date: '2026-12-11' })
+    const r = addCandidate(repo, {
+      layer: 'team',
+      topic: '배포 담당',
+      fact: '배포 승인은 운영 담당이 한다',
+      source: '공지 링크',
+      kind: '기존 쪽 고침',
+      fix: 'team/deploy.md',
+      from: '코디네이터',
+      date: '2026-12-11',
+    })
     assert.equal(r.action, 'added')
     bundle(fakeSearch({ '배포 담당': 'team/deploy.md\t2024-01-01\n' }))
     assert.equal(fixFiles().length, 1)

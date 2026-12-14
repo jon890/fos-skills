@@ -32,7 +32,10 @@ describe('dry-run', () => {
     const { repo, a, b, br, run, row } = setup()
     const done = run([br('merged', a, D), br('feature', b, PRM)], ['--only', 'merged', 'pr-merged'])
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(done.stdout, `## dry-run (변경 없음, 실제 삭제는 --apply)\n${row('삭제 예정', 'merged', '-d')}\n${row('삭제 예정', 'feature', '-D (PR 머지됨, tip 일치)')}\n\n## 합계\n   2  삭제 예정\n`)
+    assert.equal(
+      done.stdout,
+      `## dry-run (변경 없음, 실제 삭제는 --apply)\n${row('삭제 예정', 'merged', '-d')}\n${row('삭제 예정', 'feature', '-D (PR 머지됨, tip 일치)')}\n\n## 합계\n   2  삭제 예정\n`,
+    )
     assert.ok(repo.has('merged') && repo.has('feature'))
   })
 
@@ -59,7 +62,10 @@ describe('--branch', () => {
     const branches = [br('merged', a, D), br('other', a, D), br('feature', b, D)]
     const dry = run(branches, ['--branch', `${repo.dir}:merged`, '--branch', `${repo.dir}:ghost`])
     assert.equal(dry.code, 0, dry.stderr)
-    assert.equal(dry.stdout, `## dry-run (변경 없음, 실제 삭제는 --apply)\n${row('삭제 예정', 'merged', '-d')}\n${row('유지', 'ghost', '조사 JSON 에 없다(후보가 아니거나 다른 워크트리가 체크아웃 중이다)')}\n\n## 합계\n   1  삭제 예정\n   1  유지\n`)
+    assert.equal(
+      dry.stdout,
+      `## dry-run (변경 없음, 실제 삭제는 --apply)\n${row('삭제 예정', 'merged', '-d')}\n${row('유지', 'ghost', '조사 JSON 에 없다(후보가 아니거나 다른 워크트리가 체크아웃 중이다)')}\n\n## 합계\n   1  삭제 예정\n   1  유지\n`,
+    )
     const done = run(branches, ['--apply', '--branch', `${repo.dir}:merged`])
     assert.equal(done.code, 0, done.stderr)
     assert.ok(!repo.has('merged'), '지정한 브랜치는 지운다')
@@ -71,10 +77,13 @@ describe('--branch', () => {
     const second = new Repo(join(box.root, 'repo2'))
     const a2 = second.commit('A')
     second.git('branch', 'merged', a2)
-    const file = write(join(box.root, 'two.json'), JSON.stringify([
-      { repo: repo.dir, base: BASE, branches: [br('merged', a, D)] },
-      { repo: second.dir, base: 'main', branches: [br('merged', a2, D)] },
-    ]))
+    const file = write(
+      join(box.root, 'two.json'),
+      JSON.stringify([
+        { repo: repo.dir, base: BASE, branches: [br('merged', a, D)] },
+        { repo: second.dir, base: 'main', branches: [br('merged', a2, D)] },
+      ]),
+    )
     const done = box.run('delete_branches', [file, '--apply', '--branch', `${repo.dir}:merged`])
     assert.equal(done.code, 0, done.stderr)
     assert.ok(!repo.has('merged'), '지정한 저장소의 브랜치는 지운다')
@@ -153,7 +162,10 @@ describe('--apply', () => {
   test('고르지 않은 분류와 gh 확인 실패와 PR 확인 필요는 건드리지 않는다', () => {
     const { repo, b, br, run, row } = setup()
     const done = run([br('feature', b, PRM), br('feature', b, D, { pr_state: 'error' }), br('feature', b, 'PR 확인 필요(-D)'), br('feature', b, '유지')], ['--apply'])
-    assert.equal(done.stdout, `## 실행\n${row('건드리지 않음', 'feature', '분류 PR 머지됨(-D)')}\n${row('건드리지 않음', 'feature', 'gh 확인 실패')}\n${row('건드리지 않음', 'feature', '분류 PR 확인 필요(-D)')}\n${row('건드리지 않음', 'feature', '분류 유지')}\n\n## 합계\n   4  건드리지 않음\n`)
+    assert.equal(
+      done.stdout,
+      `## 실행\n${row('건드리지 않음', 'feature', '분류 PR 머지됨(-D)')}\n${row('건드리지 않음', 'feature', 'gh 확인 실패')}\n${row('건드리지 않음', 'feature', '분류 PR 확인 필요(-D)')}\n${row('건드리지 않음', 'feature', '분류 유지')}\n\n## 합계\n   4  건드리지 않음\n`,
+    )
     assert.ok(repo.has('feature'))
   })
 
@@ -170,7 +182,10 @@ describe('--apply', () => {
 
   test('없는 브랜치는 모드와 분류와 무관하게 유지다', () => {
     const { a, br, run, row } = setup()
-    for (const [cls, only] of [[D, 'merged'], [PRM, 'pr-merged']]) {
+    for (const [cls, only] of [
+      [D, 'merged'],
+      [PRM, 'pr-merged'],
+    ]) {
       for (const args of [[], ['--apply']]) {
         const done = run([br('gone', a, cls)], ['--only', only, ...args])
         assert.ok(done.stdout.includes(`${row('유지', 'gone', '브랜치가 없다')}\n`), done.stdout)
@@ -265,4 +280,3 @@ describe('형식이 틀린 입력', () => {
     assert.ok(repo.has('merged'))
   })
 })
-

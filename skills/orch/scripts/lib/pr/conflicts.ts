@@ -149,7 +149,11 @@ export function loadNotified(file: string): Record<string, string> {
 export function recordNotified(file: string, repo: string, key: string, value: string): void {
   const state = loadNotified(file)
   state[key] = value
-  const sorted = Object.fromEntries(Object.keys(state).sort().map((name) => [name, state[name]]))
+  const sorted = Object.fromEntries(
+    Object.keys(state)
+      .sort()
+      .map((name) => [name, state[name]]),
+  )
   makeParent(file, repo)
   writeFileSync(file, `${JSON.stringify(sorted, null, 2)}\n`, 'utf8')
 }
@@ -207,13 +211,14 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
     else err(`notify-conflicts: 공통 지시서가 없어(${common}) 후속 지시서에 그 줄을 넣지 않는다`)
   }
   lines.push(`# PR #${pr.number} 의 base 충돌 풀기`, '')
-  if (!previous) lines.push(
-    `브랜치: \`${pr.headRefName}\``,
-    `${INTERIM}PR #${pr.number}`,
-    '허락: push 는 허락됐다. PR 은 이미 있으므로 새로 열지 않는다',
-    `worker 선택: \`${choice.agent}\` \`${choice.model}\` effort \`${choice.effort}\`.${choice.row ? ` 행: ${choice.row}.` : ''} 이유: 원래 dispatch ${dispatch} 의 설정을 이어 쓴다.`,
-    '',
-  )
+  if (!previous)
+    lines.push(
+      `브랜치: \`${pr.headRefName}\``,
+      `${INTERIM}PR #${pr.number}`,
+      '허락: push 는 허락됐다. PR 은 이미 있으므로 새로 열지 않는다',
+      `worker 선택: \`${choice.agent}\` \`${choice.model}\` effort \`${choice.effort}\`.${choice.row ? ` 행: ${choice.row}.` : ''} 이유: 원래 dispatch ${dispatch} 의 설정을 이어 쓴다.`,
+      '',
+    )
   lines.push(
     `PR #${pr.number}(${pr.url}) 이 base ${base}(${baseSha.slice(0, 8)}) 와 충돌한다. 같은 워크트리에서 이어 받는다.`,
     '',
@@ -229,19 +234,24 @@ function followUp(repo: string, pr: OpenPr, base: string, baseSha: string, files
     ...files.map((name) => `- ${name}`),
   )
   const body = `${lines.join('\n')}\n`
-  const text = previous ? writeSpecFrontmatter({
-    version: 1,
-    kind: 'pr',
-    branch: pr.headRefName,
-    pr: pr.number,
-    common: previous.common,
-    paths: files,
-    worker: { ...previous.worker, agent: choice.agent, model: choice.model, effort: choice.effort },
-    board: previous.board.none ? { none: previous.board.none } : {},
-    loop: { none: '이미 열린 PR 의 충돌을 해결한다' },
-    permissions: ['push'],
-    ...(previous.merge ? { merge: previous.merge } : {}),
-  }, body) : body
+  const text = previous
+    ? writeSpecFrontmatter(
+        {
+          version: 1,
+          kind: 'pr',
+          branch: pr.headRefName,
+          pr: pr.number,
+          common: previous.common,
+          paths: files,
+          worker: { ...previous.worker, agent: choice.agent, model: choice.model, effort: choice.effort },
+          board: previous.board.none ? { none: previous.board.none } : {},
+          loop: { none: '이미 열린 PR 의 충돌을 해결한다' },
+          permissions: ['push'],
+          ...(previous.merge ? { merge: previous.merge } : {}),
+        },
+        body,
+      )
+    : body
   makeParent(file, repo)
   writeFileSync(file, text, 'utf8')
 }

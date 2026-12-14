@@ -229,7 +229,10 @@ describe('인계 메시지와 요약', () => {
   })
 
   test('PR 줄의 번호와 머지 여부는 요약과 따로 오가고, 칸이 깨지면 메시지를 버린다', async () => {
-    const rows = [{ number: 1, pr: 11, merged: true }, { number: 2, pr: 12, merged: false }]
+    const rows = [
+      { number: 1, pr: 11, merged: true },
+      { number: 2, pr: 12, merged: false },
+    ]
     const m = { kind: 'request' as const, id: 'ho-20261206000000-abcd', issue: ISSUE, branch: 'feat/x', commit: 'a'.repeat(40), from: A.id, to: B.id, summary: SUMMARY, rows }
     const { subject, body } = formatMessage(m)
     assert.equal(body.includes('"merged"'), false, 'PR 줄 원문은 본문에 그대로 들어가지 않는다')

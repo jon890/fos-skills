@@ -45,8 +45,14 @@ function git(...args: string[]): string {
 function release(items: Json[], args: string[]): { code: number | null; board: Record<string, Json>; result: Result } {
   writeMemorySpec(join(tmp, 'github.json'), { state: { prs: states } })
   writeFileSync(board, JSON.stringify({ items }))
-  const env: NodeJS.ProcessEnv = { ...process.env, PATH: [dirname(process.execPath), process.env.PATH ?? ''].join(delimiter), GIT_CEILING_DIRECTORIES: dirname(tmp),
-    GITHUB_MEMORY: join(tmp, 'github.json'), GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'), FAKE_GH_CALLS: join(tmp, 'gh-calls.log') }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: [dirname(process.execPath), process.env.PATH ?? ''].join(delimiter),
+    GIT_CEILING_DIRECTORIES: dirname(tmp),
+    GITHUB_MEMORY: join(tmp, 'github.json'),
+    GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'),
+    FAKE_GH_CALLS: join(tmp, 'gh-calls.log'),
+  }
   delete env.ORCH_DIR
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, '--board', board, '--repo', tmp, ...args], { env, cwd: tmp, encoding: 'utf8' })
   assert.equal(existsSync(join(tmp, 'gh-calls.log')), false, '포트를 거치지 않은 gh 호출이 없다')
@@ -63,14 +69,23 @@ describe('board-release', () => {
   test('같은 PR 이 여러 항목에 있어도 한 번만 조회한다', () => {
     states['100'] = { state: 'MERGED', mergeCommit: { oid: commits.release } }
     states['7'] = { state: 'MERGED', mergeCommit: { oid: commits.feature } }
-    const r = release([
-      { id: 'a', status: 'doing', pr: 7, stages: STAGES, details: four(3) },
-      { id: 'b', status: 'doing', details: [step('1. 릴리스 (#7 release)', false)] },
-    ], ['--release', '100', '--dry-run'])
+    const r = release(
+      [
+        { id: 'a', status: 'doing', pr: 7, stages: STAGES, details: four(3) },
+        { id: 'b', status: 'doing', details: [step('1. 릴리스 (#7 release)', false)] },
+      ],
+      ['--release', '100', '--dry-run'],
+    )
     assert.equal(r.code, 0, r.result.stderr)
     assert.match(r.result.stdout, /step a 4/)
     assert.match(r.result.stdout, /step b 1/)
-    assert.deepEqual(memoryCalls(join(tmp, 'github-calls.jsonl')).map((call) => [call.method, call.args[0]]), [['pulls.viewJson', '100'], ['pulls.viewJson', '7']])
+    assert.deepEqual(
+      memoryCalls(join(tmp, 'github-calls.jsonl')).map((call) => [call.method, call.args[0]]),
+      [
+        ['pulls.viewJson', '100'],
+        ['pulls.viewJson', '7'],
+      ],
+    )
   })
   test('릴리스 PR 의 커밋이 품은 PR 의 항목만 [release] 단계까지 끝내고 done 으로 바꾼다', () => {
     states['100'] = { state: 'MERGED', mergeCommit: { oid: commits.release }, headRefOid: commits.release }
@@ -104,7 +119,10 @@ describe('board-release', () => {
     const r = release([{ id: 'a', status: 'doing', pr: 7, 'merged-pr': '9, 7', stages: STAGES, details, workers }], ['--release', '100'])
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, 'done')
-    assert.deepEqual((r.board.a.details as Json[]).map((d) => d.done), [true, true, true, true, true, true])
+    assert.deepEqual(
+      (r.board.a.details as Json[]).map((d) => d.done),
+      [true, true, true, true, true, true],
+    )
   })
 
   test('열린 후속 PR 이 pr 칸에 남았으면 앞 PR 의 릴리스로 항목 전체를 끝내지 않는다', () => {
@@ -114,7 +132,10 @@ describe('board-release', () => {
     const details = [...four(3), step('5. PR (wb)', true), step('6. 머지 (wb)', false)]
     const workers = [{ role: 'follow', worktree: 'wb', branch: 'feat/b', dispatch: 'd', pr: 9, stages: 'pr=5,merge=6', status: 'working', at: '2026-01-03', endedAt: null }]
     const item = { id: 'a', status: 'doing', pr: '7, 9', 'merged-pr': 7, stages: STAGES, details, workers }
-    for (const args of [['--release', '100'], ['--pr', '7']]) {
+    for (const args of [
+      ['--release', '100'],
+      ['--pr', '7'],
+    ]) {
       const r = release([item], args)
       assert.equal(r.code, 0, r.result.stderr)
       assert.equal(r.board.a.status, 'doing', args.join(' '))
@@ -131,7 +152,10 @@ describe('board-release', () => {
     const r = release([{ id: 'a', status: 'doing', pr: '7, 9', stages: STAGES, details, workers }], ['--release', '100'])
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, 'done')
-    assert.deepEqual((r.board.a.details as Json[]).map((d) => d.done), [true, true, true, true, true, true])
+    assert.deepEqual(
+      (r.board.a.details as Json[]).map((d) => d.done),
+      [true, true, true, true, true, true],
+    )
   })
 
   test('짧은 출력은 BOARD <id> release 와 BOARD-RELEASE 판정 줄이다', () => {
@@ -191,7 +215,13 @@ describe('board-release', () => {
 describe('손으로 쓴 release 단계', () => {
   const details = [step('1. 반영 (#7 release)', false), step('2. 다른 반영 (#8 release)', false), step('3. 사람이 확인', false)]
   test('--pr 은 수동 항목과 next 의 지정 PR 단계만 끝낸다', () => {
-    const r = release([{ id: 'g', status: 'doing', next: details }, { id: 'a', status: 'doing', pr: 9, details }], ['--pr', '7'])
+    const r = release(
+      [
+        { id: 'g', status: 'doing', next: details },
+        { id: 'a', status: 'doing', pr: 9, details },
+      ],
+      ['--pr', '7'],
+    )
     assert.equal(r.code, 0, r.result.stderr)
     const want = details.map((d, i) => ({ ...d, done: i === 0 }))
     assert.deepEqual(r.board.g.next, want)
@@ -205,7 +235,10 @@ describe('손으로 쓴 release 단계', () => {
     states['8'] = { state: 'MERGED', mergeCommit: { oid: commits.later } }
     const r = release([{ id: 'g', status: 'doing', details }], ['--release', '100'])
     assert.equal(r.code, 0, r.result.stderr)
-    assert.deepEqual(r.board.g.details, details.map((d, i) => ({ ...d, done: i === 0 })))
+    assert.deepEqual(
+      r.board.g.details,
+      details.map((d, i) => ({ ...d, done: i === 0 })),
+    )
   })
   test('dry-run 은 보드를 바꾸지 않는다', () => {
     const r = release([{ id: 'g', status: 'doing', details }], ['--pr', '7', '--dry-run'])

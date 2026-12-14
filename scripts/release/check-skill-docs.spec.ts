@@ -12,7 +12,17 @@ import { copyFromRepo, REPO_ROOT } from '../lib/boundary.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const COMMAND = ['node', 'scripts/release/check-skill-docs.ts']
-const FILES = ['scripts/release/check-skill-docs.ts', 'scripts/lib/is-main.ts', 'scripts/release/skill_changes.ts', 'scripts/lib/skill_paths.ts', 'modules/kit/args.ts', 'modules/kit/py.ts', 'export-only-skills/korean-check/scripts/check-readability.ts', 'export-only-skills/korean-check/scripts/io.ts', 'export-only-skills/korean-check/scripts/kit/py.ts']
+const FILES = [
+  'scripts/release/check-skill-docs.ts',
+  'scripts/lib/is-main.ts',
+  'scripts/release/skill_changes.ts',
+  'scripts/lib/skill_paths.ts',
+  'modules/kit/args.ts',
+  'modules/kit/py.ts',
+  'export-only-skills/korean-check/scripts/check-readability.ts',
+  'export-only-skills/korean-check/scripts/io.ts',
+  'export-only-skills/korean-check/scripts/kit/py.ts',
+]
 // ──
 
 const README = (name: string) =>
@@ -62,7 +72,13 @@ describe('check-skill-docs 명령', () => {
   test('위반은 스킬 이름과 파일, 조각은 저장소 상대 경로로 한 줄씩 내고 1 이다', (t) => {
     const root = fixture(t)
     write(root, 'skills/demo/README.md', README('demo').replace('## 사용 예시', '## 예시') + '\n## 구성\n')
-    write(root, 'legacy/CHANGELOG.md', CHANGELOG('legacy').replace('## 1.x', '## 1.3.0 (2026-10-01)').replace('- 단계를 줄였다', '단계를 줄였다.\n- ' + '가'.repeat(161)))
+    write(
+      root,
+      'legacy/CHANGELOG.md',
+      CHANGELOG('legacy')
+        .replace('## 1.x', '## 1.3.0 (2026-10-01)')
+        .replace('- 단계를 줄였다', '단계를 줄였다.\n- ' + '가'.repeat(161)),
+    )
     write(root, 'legacy/SKILL.md', SKILL_MD.replace('2.1.0', '2.2.0'))
     write(root, 'skills/demo/changes/bad.md', '# 제목\n')
     const done = check(root)

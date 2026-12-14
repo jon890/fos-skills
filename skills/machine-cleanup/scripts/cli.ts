@@ -21,7 +21,18 @@
 import { write } from './io.ts'
 import { parsePyFloat, parsePyInt, pyRepr } from './pylike.ts'
 
-export type OptionSpec = { name: string; value: boolean; required?: boolean; choices?: string[]; append?: boolean; int?: boolean; float?: boolean; plus?: boolean; extend?: boolean; check?: (text: string) => string | null }
+export type OptionSpec = {
+  name: string
+  value: boolean
+  required?: boolean
+  choices?: string[]
+  append?: boolean
+  int?: boolean
+  float?: boolean
+  plus?: boolean
+  extend?: boolean
+  check?: (text: string) => string | null
+}
 // nargs: 1 은 꼭 하나, '?' 는 없거나 하나, '*' 는 몇이든
 export type PositionalSpec = { name: string; nargs: 1 | '?' | '*' }
 export type Spec = { options: OptionSpec[]; positionals: PositionalSpec[]; help?: boolean }

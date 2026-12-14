@@ -92,9 +92,15 @@ function guideCommands(top: string, files: string[], out: Source[]): void {
   for (const file of GUIDES.filter((f) => files.includes(f))) {
     let fence = false
     for (const line of (readText(top, file) ?? '').split('\n')) {
-      if (/^\s*(```|~~~)/.test(line)) { fence = !fence; continue }
+      if (/^\s*(```|~~~)/.test(line)) {
+        fence = !fence
+        continue
+      }
       // 줄 끝 설명 주석은 명령이 아니다
-      const text = line.trim().replace(/^\$\s+/, '').replace(/\s+#\s.*$/, '')
+      const text = line
+        .trim()
+        .replace(/^\$\s+/, '')
+        .replace(/\s+#\s.*$/, '')
       if (fence && text && !text.startsWith('#') && TEST_WORD.test(text)) add(out, text, file)
     }
   }
@@ -108,20 +114,37 @@ export function readWorkflow(file: string, text: string): { flow: Workflow; runs
   let inJobs = false
   let job: { id: string; name: string | null } | null = null
   // 행렬 값으로 이름이 정해지는 job 은 체크 이름을 미리 알 수 없어 id 를 낸다
-  const flush = () => { if (job) jobs.push(job.name && !job.name.includes('${{') ? job.name : job.id); job = null }
+  const flush = () => {
+    if (job) jobs.push(job.name && !job.name.includes('${{') ? job.name : job.id)
+    job = null
+  }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    if (/^jobs:\s*$/.test(line)) { inJobs = true; continue }
-    if (/^\S/.test(line)) { flush(); inJobs = false; continue }
+    if (/^jobs:\s*$/.test(line)) {
+      inJobs = true
+      continue
+    }
+    if (/^\S/.test(line)) {
+      flush()
+      inJobs = false
+      continue
+    }
     if (!inJobs) continue
     const id = /^ {2}([\w-]+):\s*$/.exec(line)
-    if (id) { flush(); job = { id: id[1], name: null }; continue }
+    if (id) {
+      flush()
+      job = { id: id[1], name: null }
+      continue
+    }
     const name = /^ {4}name:\s*(.+?)\s*$/.exec(line)
     if (name && job) job.name = name[1].replace(/^(['"])(.*)\1$/, '$2')
     const step = /^(\s*)(?:-\s+)?run:\s*(.*)$/.exec(line)
     if (!step) continue
     const head = step[2].trim()
-    if (head && !/^[|>][-+]?$/.test(head)) { runs.push(head); continue }
+    if (head && !/^[|>][-+]?$/.test(head)) {
+      runs.push(head)
+      continue
+    }
     const indent = step[1].length
     for (let j = i + 1; j < lines.length && (lines[j].trim() === '' || lines[j].search(/\S/) > indent); j++) if (lines[j].trim()) runs.push(lines[j].trim())
   }
@@ -166,7 +189,13 @@ export function specCommonPath(repo: string): string {
 
 // 두 파일의 지금 지문. 제안과 적용이 같은 규칙으로 잰다
 export function stateOf(repo: string): { config: string; spec: string } {
-  const read = (file: string) => { try { return readFileSync(file, 'utf8') } catch { return null } }
+  const read = (file: string) => {
+    try {
+      return readFileSync(file, 'utf8')
+    } catch {
+      return null
+    }
+  }
   return { config: fingerprint(read(pathOf('config', repo))), spec: fingerprint(read(specCommonPath(repo))) }
 }
 

@@ -91,7 +91,11 @@ function message(over: { type?: string; body?: string; who?: string; thread?: st
 type Result = { code: number | null; stdout: string; stderr: string; calls: string[] }
 
 function calls(): string[] {
-  return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter((line) => line) : []
+  return existsSync(log)
+    ? readFileSync(log, 'utf8')
+        .split('\n')
+        .filter((line) => line)
+    : []
 }
 
 function ask(...args: string[]): Result {
@@ -196,7 +200,10 @@ describe('질문만 보내고 끝나기', () => {
   test('orca 명령에 --full 을 붙인다', () => {
     fake('{"result":{"answer":"x","messageId":"m1"}}', 0)
     const r = ask('--from', 'term_w', '--question', 'q')
-    assert.ok(r.calls.every((c) => c.includes('[--full]')), r.calls.join('\n'))
+    assert.ok(
+      r.calls.every((c) => c.includes('[--full]')),
+      r.calls.join('\n'),
+    )
   })
 })
 
@@ -211,7 +218,11 @@ describe('없어진 옵션', () => {
 
   test('--timeout-ms 와 --max-wait 는 안내 한 줄만 내고 값과 상관없이 묻는다', () => {
     fake('{"result":{"messageId":"m1","pending":true}}', 0)
-    for (const args of [['--timeout-ms', '600000', '--max-wait', '3600000'], ['--timeout-ms', 'abc'], ['--max-wait', '0']]) {
+    for (const args of [
+      ['--timeout-ms', '600000', '--max-wait', '3600000'],
+      ['--timeout-ms', 'abc'],
+      ['--max-wait', '0'],
+    ]) {
       const r = ask('--from', 'term_w', '--question', 'q', ...args)
       assert.deepEqual([r.code, firstLine(r.stdout)], [0, 'ASKED m1'])
       assert.match(r.stderr, /worker-ask: --timeout-ms, --max-wait 는 없어진 옵션이라 무시했다/)
@@ -293,10 +304,10 @@ describe('결정 질문 형식', () => {
     fake('{"result":{"answer":"x"}}', 0)
     const r = ask('--from', 'term_w', '--question', '결정: 저장 형식\n- 하나\n권장: a\n권장: b', '--decision')
     assert.equal(r.code, 2, r.stderr)
-    assert.deepEqual(r.stderr.split('\n').filter((line) => line.startsWith('worker-ask: --decision 형식 위반:')), [
-      'worker-ask: --decision 형식 위반: `- ` 로 시작하는 선택지 줄이 둘 이상이어야 한다(지금 1개)',
-      'worker-ask: --decision 형식 위반: `권장:` 줄이 정확히 하나여야 한다(지금 2개)',
-    ])
+    assert.deepEqual(
+      r.stderr.split('\n').filter((line) => line.startsWith('worker-ask: --decision 형식 위반:')),
+      ['worker-ask: --decision 형식 위반: `- ` 로 시작하는 선택지 줄이 둘 이상이어야 한다(지금 1개)', 'worker-ask: --decision 형식 위반: `권장:` 줄이 정확히 하나여야 한다(지금 2개)'],
+    )
   })
 
   test('결정 블록 여러 개를 한 질문으로 보낸다', () => {
@@ -311,10 +322,13 @@ describe('결정 질문 형식', () => {
     const body = `${DECISION}\n결정: 응답 형식\n- A: 짧다\n권장: A\n권장: B`
     const r = ask('--from', 'term_w', '--question', body, '--decision')
     assert.equal(r.code, 2, r.stderr)
-    assert.deepEqual(r.stderr.split('\n').filter((line) => line.startsWith('worker-ask: --decision 형식 위반:')), [
-      'worker-ask: --decision 형식 위반: 결정 블록 2: `- ` 로 시작하는 선택지 줄이 둘 이상이어야 한다(지금 1개)',
-      'worker-ask: --decision 형식 위반: 결정 블록 2: `권장:` 줄이 정확히 하나여야 한다(지금 2개)',
-    ])
+    assert.deepEqual(
+      r.stderr.split('\n').filter((line) => line.startsWith('worker-ask: --decision 형식 위반:')),
+      [
+        'worker-ask: --decision 형식 위반: 결정 블록 2: `- ` 로 시작하는 선택지 줄이 둘 이상이어야 한다(지금 1개)',
+        'worker-ask: --decision 형식 위반: 결정 블록 2: `권장:` 줄이 정확히 하나여야 한다(지금 2개)',
+      ],
+    )
     assert.deepEqual(r.calls, [])
   })
 
@@ -553,7 +567,6 @@ describe('ask 실패 뒤 대신 보내기', () => {
     assert.match(r.stderr, /invalid_argument 로 실패했다/)
     assert.ok(!r.calls.some((c) => c.includes('[send]')))
   })
-
 })
 
 describe('바쁜 Orca', () => {
@@ -610,7 +623,6 @@ describe('사용법', () => {
     assert.equal(ask('--from', 'term_w', '--question', 'q', '--bogus').code, 2)
   })
 })
-
 
 describe('짧은 출력', () => {
   // fake() 가 env 를 새로 만들므로 부르기 직전에 신호를 넣는다

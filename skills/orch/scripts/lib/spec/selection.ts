@@ -20,28 +20,32 @@ export function modelPolicies(table: string): Map<string, ModelPolicy> {
   const start = lines.indexOf('## 모델')
   if (start === -1) return new Map()
   const rest = lines.slice(start + 1)
-  const end = rest.findIndex(line => /^#{1,6} /.test(line))
+  const end = rest.findIndex((line) => /^#{1,6} /.test(line))
   const policies = new Map<string, ModelPolicy>()
   for (const line of end === -1 ? rest : rest.slice(0, end)) {
-    const cells = line.split('|').slice(1, -1).map(cell => cell.trim())
+    const cells = line
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim())
     const id = /^`([a-z][a-z0-9-]*)`$/.exec(cells[0] ?? '')?.[1]
     if (!id) continue
-    const parsed = cells.length === 4 ? cells[2].split(/\s+\/\s+/).map(piece => CANDIDATE.exec(piece.trim())) : []
-    const workers = parsed.length && parsed.every(m => m) ? parsed.map(m => ({ agent: m![1], model: m![2], effort: m![3] })) : []
+    const parsed = cells.length === 4 ? cells[2].split(/\s+\/\s+/).map((piece) => CANDIDATE.exec(piece.trim())) : []
+    const workers = parsed.length && parsed.every((m) => m) ? parsed.map((m) => ({ agent: m![1], model: m![2], effort: m![3] })) : []
     policies.set(id, { workers })
   }
   return policies
 }
 
 export function modelRows(table: string): Map<string, string[]> {
-  return new Map([...modelPolicies(table)].map(([id, policy]) => [id, policy.workers.map(w => w.model!)]))
+  return new Map([...modelPolicies(table)].map(([id, policy]) => [id, policy.workers.map((w) => w.model!)]))
 }
-export function modelRowIds(table: string): string[] { return [...modelRows(table).keys()] }
+export function modelRowIds(table: string): string[] {
+  return [...modelRows(table).keys()]
+}
 
 function readModelPolicies(file?: string): Map<string, ModelPolicy> {
   return modelPolicies(readSelectionTable(file))
 }
-
 
 // Grok 을 고른 지시서의 결제와 잠금 낱말(스펙 DECISION17). 코드 블록 밖 본문에서 첫 낱말의 파일 줄 번호와 낱말이다. Grok 이 아니거나 없으면 null 이다.
 // 한국어는 조사나 합성어가 붙어도 찾는다. `락` 은 허락, 연락, 맥락, 누락 같은 다른 낱말의 끝 글자일 때 뺀다.
@@ -69,14 +73,21 @@ export function candidateOverrideOf(text: string): CandidateOverride | null {
   const [selection] = selectionsOf(text)
   if (!selection?.outsideReason) return null
   const workers = readModelPolicies().get(selection.row ?? '')?.workers
-  if (!workers?.length || workers.some(w => sameWorker(selection, w))) return null
-  const expected = workers.find(w => w.agent === selection.agent && sameFamily(w.model, selection.model))
-  return { row: selection.row, agent: selection.agent, model: selection.model, effort: selection.effort,
-    reason: selection.outsideReason, ...(expected && expected.effort !== selection.effort ? { effortLimit: expected.effort } : {}),
+  if (!workers?.length || workers.some((w) => sameWorker(selection, w))) return null
+  const expected = workers.find((w) => w.agent === selection.agent && sameFamily(w.model, selection.model))
+  return {
+    row: selection.row,
+    agent: selection.agent,
+    model: selection.model,
+    effort: selection.effort,
+    reason: selection.outsideReason,
+    ...(expected && expected.effort !== selection.effort ? { effortLimit: expected.effort } : {}),
   }
 }
 
-function describe(worker: Candidate): string { return `${worker.agent} ${worker.model} effort ${worker.effort}` }
+function describe(worker: Candidate): string {
+  return `${worker.agent} ${worker.model} effort ${worker.effort}`
+}
 
 export function selectionVerdict(text: string, _repo: string, options: { launch?: boolean; table?: string; retry?: boolean; continuation?: boolean } = {}): string[] {
   const choices = selectionsOf(text)
@@ -84,7 +95,7 @@ export function selectionVerdict(text: string, _repo: string, options: { launch?
   const selection = choices[0]
   const errors = choices.length > 1 ? ['`worker 선택:` 줄은 하나만 둔다'] : []
   // 이미 떠 있는 worker 의 같은 지시서·설정 이어하기는 옛 형식을 그대로 받는다.
-  errors.push(...selection.problems.filter(p => !(options.continuation && p === '행')).map(p => `${p} 가 빠졌거나 형식이 틀렸다`))
+  errors.push(...selection.problems.filter((p) => !(options.continuation && p === '행')).map((p) => `${p} 가 빠졌거나 형식이 틀렸다`))
   if (!options.continuation) {
     const visible = outsideFences(text.split(LINE_BREAK))
     // 이유와 후보 밖 이유가 시작된 뒤의 「비교:」 는 설명의 일부다.
@@ -93,11 +104,14 @@ export function selectionVerdict(text: string, _repo: string, options: { launch?
     // 새 형식은 공용 판독기의 experiment 칸으로 본다. 줄 형식과 같이 새로 띄우는 지시서에서 거절한다
     const spec = readSpecFrontmatter(text)
     if (spec.format === 'frontmatter' && spec.meta.experiment) errors.push('새 지시서에는 `experiment` 칸을 쓰지 않는다')
-    else if (spec.format === 'legacy' && visible.some(line => /^\s*(?:[-*]\s+)?(?:\*\*)?experiment\s*:/.test(line))) errors.push('새 지시서에는 `experiment:` 줄을 쓰지 않는다')
+    else if (spec.format === 'legacy' && visible.some((line) => /^\s*(?:[-*]\s+)?(?:\*\*)?experiment\s*:/.test(line))) errors.push('새 지시서에는 `experiment:` 줄을 쓰지 않는다')
   }
   let rows: Map<string, ModelPolicy>
-  try { rows = readModelPolicies(options.table) }
-  catch { return [...errors, '모델 표를 읽지 못했다'] }
+  try {
+    rows = readModelPolicies(options.table)
+  } catch {
+    return [...errors, '모델 표를 읽지 못했다']
+  }
   const ids = [...rows.keys()]
   if (!ids.length) errors.push('모델 표를 읽지 못했다')
   else if (selection.row && !ids.includes(selection.row)) {
@@ -108,7 +122,7 @@ export function selectionVerdict(text: string, _repo: string, options: { launch?
   if (options.continuation) return errors
   if (policy) {
     if (!policy.workers.length) errors.push(`행 ${selection.row} 의 worker 를 읽지 못했다`)
-    else if (!policy.workers.some(w => sameWorker(selection, w)) && !selection.outsideReason) {
+    else if (!policy.workers.some((w) => sameWorker(selection, w)) && !selection.outsideReason) {
       errors.push(`행 ${selection.row} 의 worker: ${policy.workers.map(describe).join(' / ')}. 다른 worker 면 \`worker 선택:\` 줄에 \`후보 밖: <이유>\` 를 적는다`)
     }
   }

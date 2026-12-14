@@ -56,10 +56,7 @@ async function runAfterMerged(stepContext: StepContext, state: StepState): Promi
 export async function sweep(stepContext: StepContext, state: StepState): Promise<StepResult<{ kind: 'done' | 'warning' }>> {
   const sweep = process.env.CLEANUP_SWEEP ?? scriptPath('cleanup-sweep')
   // 정리의 출력은 이 큐의 출력에 그대로 이어진다. 짧은 출력이면 정리도 짧은 출력이다
-  const done = await runInherit(
-    scriptCommand(sweep, ['--repo', process.cwd(), '--base', state.sweepBase || 'main', '--apply', ...state.o.sweepArgs]),
-    { timeoutMs: NO_LIMIT_MS, env: shortEnv() },
-  )
+  const done = await runInherit(scriptCommand(sweep, ['--repo', process.cwd(), '--base', state.sweepBase || 'main', '--apply', ...state.o.sweepArgs]), { timeoutMs: NO_LIMIT_MS, env: shortEnv() })
   if (done.code !== 0) out('경고: cleanup-sweep.ts 가 실패했다. 머지 결과는 그대로다')
   return { kind: done.code === 0 ? 'done' : 'warning', changes: {} }
 }

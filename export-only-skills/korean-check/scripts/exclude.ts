@@ -15,14 +15,16 @@ export function readExclusions(root: string): string[] {
   const config = join(root, EXCLUDE_FILE)
   if (!existsSync(config)) return []
   const entries: string[] = []
-  readFileSync(config, 'utf8').split('\n').forEach((line, i) => {
-    const entry = line.trim()
-    if (!entry || entry.startsWith('#')) return
-    // 절대 경로, 상위 경로, 와일드카드는 받지 않는다. 받으면 저장소 밖이나 뜻하지 않은 문서까지 검사에서 빠진다
-    const parts = entry.replace(/\/+$/, '').split('/')
-    if (parts.some((part) => ['', '.', '..'].includes(part)) || /[*?[\]\\]/.test(entry)) throw new ExclusionError(`${config}:${i + 1}: 저장소 기준 파일이나 디렉터리 경로를 쓴다: ${entry}`)
-    entries.push(entry)
-  })
+  readFileSync(config, 'utf8')
+    .split('\n')
+    .forEach((line, i) => {
+      const entry = line.trim()
+      if (!entry || entry.startsWith('#')) return
+      // 절대 경로, 상위 경로, 와일드카드는 받지 않는다. 받으면 저장소 밖이나 뜻하지 않은 문서까지 검사에서 빠진다
+      const parts = entry.replace(/\/+$/, '').split('/')
+      if (parts.some((part) => ['', '.', '..'].includes(part)) || /[*?[\]\\]/.test(entry)) throw new ExclusionError(`${config}:${i + 1}: 저장소 기준 파일이나 디렉터리 경로를 쓴다: ${entry}`)
+      entries.push(entry)
+    })
   return entries
 }
 

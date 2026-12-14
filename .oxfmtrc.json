@@ -1,0 +1,22 @@
+{
+  "singleQuote": true,
+  "semi": false,
+  "printWidth": 200,
+  "embeddedLanguageFormatting": "off",
+  "ignorePatterns": [
+    "*",
+    "!*/",
+    "!*.ts",
+    "!*.mts",
+    "!*.cts",
+    "!*.tsx",
+    "!*.js",
+    "!*.mjs",
+    "!*.cjs",
+    "!*.jsx",
+    "**/fixtures/",
+    "**/golden/",
+    "/modules/kit/",
+    "**/scripts/kit/"
+  ]
+}

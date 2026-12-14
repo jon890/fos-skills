@@ -130,11 +130,7 @@ function cappedFilesError(number: number): string {
 
 // files 가 PR_FILES_CAP 개 미만이면 받은 목록을 그대로 돌려준다.
 // 그 개수 이상이면 pulls files API 로 다시 읽는다. 그 목록이 GITHUB_PR_FILES_MAX 개 이상이면 git diff 로 전체를 읽는다.
-export function completePullFiles(
-  repo: string,
-  row: Record<string, unknown>,
-  slug: { current: RepoSlug | null },
-): { ok: true; files: unknown } | { ok: false; error: string; capped?: boolean } {
+export function completePullFiles(repo: string, row: Record<string, unknown>, slug: { current: RepoSlug | null }): { ok: true; files: unknown } | { ok: false; error: string; capped?: boolean } {
   const files = row.files
   if (!Array.isArray(files) || files.length < PR_FILES_CAP) return { ok: true, files }
   const number = row.number

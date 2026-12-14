@@ -34,7 +34,10 @@ describe('gh_host', () => {
     const s = setup(t, { origin: 'git@github-personal:o/r.git' })
     const done = s.exec(COMMAND, [])
     assert.deepEqual([done.code, done.stdout], [0, 'github.com\n'])
-    assert.deepEqual(s.ssh.calls().map((c) => c.argv), [['-G', 'github-personal']])
+    assert.deepEqual(
+      s.ssh.calls().map((c) => c.argv),
+      [['-G', 'github-personal']],
+    )
   })
 
   for (const [origin, host] of [
@@ -72,7 +75,10 @@ describe('gh_host', () => {
     s.gh.setRules([{ match: ['auth', 'status'], stdout: 'right.example\n  ✓ Logged in\n' }])
     const done = s.exec(COMMAND, ['o', 'r'])
     assert.deepEqual([done.code, done.stdout], [0, 'right.example\n'])
-    assert.deepEqual(s.gh.calls().map((c) => c.argv), [['auth', 'status']])
+    assert.deepEqual(
+      s.gh.calls().map((c) => c.argv),
+      [['auth', 'status']],
+    )
   })
 
   test('gh auth status 가 종료 코드 1 이어도 호스트를 읽고 저장소가 있는 호스트를 고른다', (t) => {
@@ -100,7 +106,10 @@ describe('gh_host', () => {
 
   test('어느 호스트에도 저장소가 없으면 그 이유로 경고하고 origin 으로 되돌아간다', (t) => {
     const s = setup(t, { origin: 'git@wrong.example:other/repo.git' })
-    s.gh.setRules([{ match: ['auth', 'status'], stdout: 'a.example\nb.example\n' }, { match: ['api'], code: 1 }])
+    s.gh.setRules([
+      { match: ['auth', 'status'], stdout: 'a.example\nb.example\n' },
+      { match: ['api'], code: 1 },
+    ])
     s.ssh.setRules([])
     const done = s.exec(COMMAND, ['o', 'r'])
     assert.deepEqual([done.code, done.stdout], [0, 'wrong.example\n'])

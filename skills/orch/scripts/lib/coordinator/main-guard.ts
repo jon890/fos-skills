@@ -98,7 +98,7 @@ export function callerIsMain(repo: string, readUnboundMain = true) {
   // Run 없는 셸의 단순 쓰기에는 메인을 조회할 필요가 없다. 띄우기 표지와 우회 알림은 실제 메인을 읽는다.
   if (!readUnboundMain && caller.kind === 'caller' && caller.run === null) return { main: { kind: 'none' as const, stale: [] as string[] }, caller, allowed: true }
   const main = findMain(target)
-  return { main, caller, allowed: main.kind === 'none' || caller.kind === 'caller' && (caller.run === null || main.kind === 'main' && main.run === caller.run) }
+  return { main, caller, allowed: main.kind === 'none' || (caller.kind === 'caller' && (caller.run === null || (main.kind === 'main' && main.run === caller.run))) }
 }
 
 export type GuardTarget = { dispatch?: string; worktree?: string; prs?: (string | number)[]; sweepRun?: string | null }
@@ -111,7 +111,7 @@ export function legacyOwned(launch: Launch, caller: string): boolean {
 // 최신 기록부터 읽어 같은 경로의 앞 소유자에게 권한이 돌아가지 않게 한다.
 function ownedLaunches(repo: string, caller: string): Launch[] {
   const seen = new Set<string>()
-  return allLaunches(repo).filter(launch => {
+  return allLaunches(repo).filter((launch) => {
     const worktree = realPath(launch.worktree)
     if (seen.has(worktree)) return false
     seen.add(worktree)
@@ -128,25 +128,28 @@ function exception(repo: string, caller: string, target: GuardTarget): Set<strin
   if (!owned.length) return null
   if (target.worktree) {
     const worktree = realPath(target.worktree)
-    return owned.some(l => realPath(l.worktree) === worktree) ? new Set([worktree]) : null
+    return owned.some((l) => realPath(l.worktree) === worktree) ? new Set([worktree]) : null
   }
   if (target.prs?.length) {
     const paths = new Set<string>()
     for (const pr of target.prs) {
       const got = jsonResult<{ headRefName?: string }>(github().pulls.viewJson(String(pr), 'headRefName', { cwd: repo }))
       if (!got.ok || !got.data?.headRefName) return null
-      const launch = owned.find(l => l.branch === got.data.headRefName)
+      const launch = owned.find((l) => l.branch === got.data.headRefName)
       if (!launch) return null
       paths.add(realPath(launch.worktree))
     }
     return paths
   }
-  if (Object.hasOwn(target, 'sweepRun') && (target.sweepRun ?? caller) === caller && owned.length) return new Set(owned.map(l => realPath(l.worktree)))
+  if (Object.hasOwn(target, 'sweepRun') && (target.sweepRun ?? caller) === caller && owned.length) return new Set(owned.map((l) => realPath(l.worktree)))
   return null
 }
 
 export function guardWrite(repoArg: string, command: string, reason: unknown, target: GuardTarget = {}): GuardResult {
-  const reject = (code: 1 | 2, line: string): GuardResult => { process.stderr.write(`${line}\n`); return { code } }
+  const reject = (code: 1 | 2, line: string): GuardResult => {
+    process.stderr.write(`${line}\n`)
+    return { code }
+  }
   if (reason !== undefined && (typeof reason !== 'string' || !reason.trim() || reason.trim().startsWith('--'))) return reject(2, 'NOT-MAIN-REASON --not-main 에는 우회하는 이유가 필요하다')
   const repo = mainCheckout(repoArg)
   const inherited = inheritOverride(repo, command, typeof reason === 'string' ? reason.trim() : reason)
@@ -161,7 +164,10 @@ export function guardWrite(repoArg: string, command: string, reason: unknown, ta
   if (!allowed && caller.run && reason === undefined) {
     const worktrees = exception(repo, caller.run, target)
     if (worktrees) return { code: 0, stamp, worktrees, ownerRun: caller.run }
-    return reject(1, `NOT-MAIN main=${main.kind === 'main' ? main.run : '-'} caller=${caller.run} repo=${repo} command=${command}\n  orch request send --to ${shQuote(repo)} --title "<할 일>" --body "<요청 내용>"`)
+    return reject(
+      1,
+      `NOT-MAIN main=${main.kind === 'main' ? main.run : '-'} caller=${caller.run} repo=${repo} command=${command}\n  orch request send --to ${shQuote(repo)} --title "<할 일>" --body "<요청 내용>"`,
+    )
   }
   if (reason === undefined) return { code: 0, stamp }
   const text = String(reason).trim()
@@ -173,12 +179,17 @@ export function guardWrite(repoArg: string, command: string, reason: unknown, ta
     mkdirSync(dir, { recursive: true })
     file = join(dir, `${randomUUID()}.json`)
     writeFileSync(file, JSON.stringify(record) + '\n', { flag: 'wx' })
-  } catch (e) { return reject(1, `NOT-MAIN-RECORD-FAIL ${(e as Error).message}`) }
+  } catch (e) {
+    return reject(1, `NOT-MAIN-RECORD-FAIL ${(e as Error).message}`)
+  }
   if (stamp.main) {
     const sent = notifyRun(stamp.main, 'NOT-MAIN', `repo=${repo}\ncaller=${caller.run ?? '-'}\ncommand=${command}\nreason=${text}`, null, { repo, source: 'orch-main-guard' })
     if (!sent.ok) return reject(1, `NOT-MAIN-NOTICE-FAIL ${sent.error} record=${file}`)
-    try { writeFileSync(file, JSON.stringify({ ...record, notified: true }) + '\n') }
-    catch (e) { return reject(1, `NOT-MAIN-RECORD-FAIL ${(e as Error).message}`) }
+    try {
+      writeFileSync(file, JSON.stringify({ ...record, notified: true }) + '\n')
+    } catch (e) {
+      return reject(1, `NOT-MAIN-RECORD-FAIL ${(e as Error).message}`)
+    }
   }
   if (stamp.main) shareOverride(file, token, command)
   return { code: 0, stamp, reason: text }
@@ -187,14 +198,17 @@ export function guardWrite(repoArg: string, command: string, reason: unknown, ta
 export function mainDoctorLines(repo: string): string[] {
   const main = findMain(repo)
   if (main.kind === 'unknown') return [`SKIP-MAIN ${main.error}`]
-  const lines = registeredRuns(repo).filter(row => main.kind !== 'main' || row.run !== main.run)
-    .map(row => `NON-MAIN-RUN ${row.run} main=${main.kind === 'main' ? main.run : '-'} repo=${repo}`)
+  const lines = registeredRuns(repo)
+    .filter((row) => main.kind !== 'main' || row.run !== main.run)
+    .map((row) => `NON-MAIN-RUN ${row.run} main=${main.kind === 'main' ? main.run : '-'} repo=${repo}`)
   try {
     for (const launch of allLaunches(repo)) {
       if (main.kind === 'main' && launch.run === main.run && (!launch.main_guard || launch.main_guard.caller_repo === mainCheckout(repo))) continue
       lines.push(`FOREIGN-WORKER ${launch.dispatch} run=${launch.run ?? '-'} worktree=${launch.worktree} spec=${launch.spec ?? '-'} caller_repo=${launch.main_guard?.caller_repo ?? '-'}`)
     }
-  } catch (e) { lines.push(`SKIP-MAIN-WORKERS ${(e as Error).message}`) }
+  } catch (e) {
+    lines.push(`SKIP-MAIN-WORKERS ${(e as Error).message}`)
+  }
   const unbound = runUnboundNotice(repo)
   if (unbound) lines.push(unbound)
   return lines
@@ -213,7 +227,9 @@ export function readRebindRun(run: string, timeoutMs?: number): RebindRun {
         return { kind: 'exists', coordinator: coordinator || null }
       }
     }
-  } catch { /* 응답이 깨졌으면 Run 이 없다고 판단하지 않는다 */ }
+  } catch {
+    /* 응답이 깨졌으면 Run 이 없다고 판단하지 않는다 */
+  }
   return { kind: 'unknown' }
 }
 
@@ -232,9 +248,8 @@ export function runRebindTarget(repo: string, current: string | null) {
   const entries = registeredRuns(repo)
   const bound = readLoop(repo)?.bound_run
   const loopRun = typeof bound === 'string' && bound ? bound : null
-  const run = current && (current === loopRun || entries.some(row => row.run === current))
-    ? current : loopRun ?? entries[0]?.run
-  return run ? { run, registeredTerminal: entries.find(row => row.run === run)?.coordinator_terminal ?? null } : null
+  const run = current && (current === loopRun || entries.some((row) => row.run === current)) ? current : (loopRun ?? entries[0]?.run)
+  return run ? { run, registeredTerminal: entries.find((row) => row.run === run)?.coordinator_terminal ?? null } : null
 }
 
 export function runUnboundNotice(repo: string): string | null {

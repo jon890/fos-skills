@@ -35,8 +35,12 @@ export function replyBatchArgs(argv: string[]): string[] {
     parsed = parseArgs({
       args: argv,
       options: {
-        pr: { type: 'string' }, map: { type: 'string' }, resolve: { type: 'boolean' }, 'fix-commit': { type: 'string' },
-        'dry-run': { type: 'boolean' }, repo: { type: 'string' },
+        pr: { type: 'string' },
+        map: { type: 'string' },
+        resolve: { type: 'boolean' },
+        'fix-commit': { type: 'string' },
+        'dry-run': { type: 'boolean' },
+        repo: { type: 'string' },
       },
       allowPositionals: true,
       strict: true,
@@ -54,7 +58,9 @@ export function replyBatchArgs(argv: string[]): string[] {
   if (fixCommit !== undefined && !SHA.test(fixCommit)) throw new Usage(`--fix-commit 은 40자리 커밋 SHA 다: ${fixCommit}`)
   if (values.repo !== undefined && !/^[^/\s]+\/[^/\s]+$/.test(values.repo)) throw new Usage(`--repo 는 <owner>/<repo> 꼴이다: ${values.repo}`)
   return [
-    'reply-batch', '--pr', values.pr,
+    'reply-batch',
+    '--pr',
+    values.pr,
     ...(values.resolve && fixCommit ? ['--resolve', '--fix-commit', fixCommit] : []),
     ...(values['dry-run'] ? ['--dry-run'] : []),
     ...(values.repo ? ['--repo', values.repo] : []),

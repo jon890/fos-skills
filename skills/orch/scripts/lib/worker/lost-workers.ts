@@ -69,7 +69,7 @@ function unhandledLost(runId: string, rows: Json[], ignore: Set<unknown>): { fou
   if (candidates.length === 0) return { found: [], deliberate: {} }
   const tasks = orcaResult(['task-list', '--run', runId])?.tasks
   if (!Array.isArray(tasks)) return { found: [], deliberate: {} }
-  const byTask = new Map(tasks.map(value => objectOr(value)).map((t) => [t.id, t]))
+  const byTask = new Map(tasks.map((value) => objectOr(value)).map((t) => [t.id, t]))
   const taskOf = new Map(rows.map((w) => [w.dispatchId, w.taskId]))
   const found: Lost[] = []
   const deliberate: Record<string, string> = {}
@@ -153,7 +153,9 @@ export async function watchLost(repo: string, run: string, base: string, workers
     const row = got.rows.find((row) => row.dispatchId === dispatch) ?? {}
     try {
       await fire('worker-lost', { worker: { task: row.taskId ?? null, dispatch, terminal: row.agentTerminalHandle ?? null, worktree: null, spec: null }, stage }, { repo, run, base })
-    } catch (error) { err(`worker-lost 이벤트 실패: ${String(error)}`) }
+    } catch (error) {
+      err(`worker-lost 이벤트 실패: ${String(error)}`)
+    }
   }
 }
 

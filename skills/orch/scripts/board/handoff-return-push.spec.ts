@@ -18,7 +18,13 @@ describe('넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을
     writeFileSync(join(wtFollow, 'follow.txt'), '후속 worker 가 하던 일\n')
     const back = await giveBack(w)
     ok(back)
-    assert.equal(String(back.stdout).split('\n').filter((line) => line.startsWith('HANDOFF-WIP ')).length, 2, String(back.stdout))
+    assert.equal(
+      String(back.stdout)
+        .split('\n')
+        .filter((line) => line.startsWith('HANDOFF-WIP ')).length,
+      2,
+      String(back.stdout),
+    )
     assert.equal(remoteLog(w), 'wip: issue-7 원래 맥으로 되돌림')
     assert.match(gitIn(w, w.a.repo, 'ls-remote', 'origin', 'refs/heads/feat/x-follow'), /refs\/heads\/feat\/x-follow/, '다른 브랜치도 GitHub 에 있다')
     assert.equal(gitIn(w, wtFollow, 'status', '--porcelain'), '', '커밋하지 않은 변경이 남지 않는다')

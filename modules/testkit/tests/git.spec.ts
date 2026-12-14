@@ -30,12 +30,17 @@ describe('git 도우미', () => {
     git(dir, ['commit', '-q', '--allow-empty', '-m', 'x'], env)
     git(dir, ['push', '-q', 'origin', 'main'], env)
     // 자동 정리 명령 줄만 모은다. 로컬 push 는 receive-pack 의 환경에서 GIT_CONFIG_COUNT 를 지워 그 방식으로는 받는 쪽에 닿지 않았다
-    const runs = readFileSync(trace, 'utf8').split('\n').filter(Boolean)
+    const runs = readFileSync(trace, 'utf8')
+      .split('\n')
+      .filter(Boolean)
       .map((line) => JSON.parse(line) as { event: string; argv?: string[] })
       .filter((e) => e.event === 'start' && e.argv?.includes('maintenance'))
       .map((e) => e.argv!.slice(1).join(' '))
     assert.ok(runs.length >= 2, runs.join('\n'))
-    assert.ok(runs.every((r) => r.includes('--no-detach')), runs.join('\n'))
+    assert.ok(
+      runs.every((r) => r.includes('--no-detach')),
+      runs.join('\n'),
+    )
   })
 
   it('호출자가 넘긴 GIT_CONFIG_COUNT 설정을 그대로 둔다', () => {

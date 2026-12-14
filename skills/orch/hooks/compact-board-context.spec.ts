@@ -37,14 +37,22 @@ function fixture(t: TestContext) {
   // ghDelayMs 를 주면 GitHub 조회마다 그만큼 멈춘다(멈춘 gh)
   function invoke(options: { handle?: string; source?: string; orcaBin?: string; ghDelayMs?: number } = {}) {
     const env = {
-      ...process.env, ORCA: options.orcaBin ?? orca.path, ORCA_TERMINAL_HANDLE: options.handle ?? coordinator,
-      ORCA_PANE_KEY: '', ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: join(repo, 'machine'),
-      GITHUB_MEMORY: memory, GITHUB_MEMORY_CALLS: calls, FAKE_GH_CALLS: join(repo, 'gh-calls.log'),
+      ...process.env,
+      ORCA: options.orcaBin ?? orca.path,
+      ORCA_TERMINAL_HANDLE: options.handle ?? coordinator,
+      ORCA_PANE_KEY: '',
+      ORCH_DIR: join(repo, '.orch'),
+      ORCH_MACHINE_DIR: join(repo, 'machine'),
+      GITHUB_MEMORY: memory,
+      GITHUB_MEMORY_CALLS: calls,
+      FAKE_GH_CALLS: join(repo, 'gh-calls.log'),
       ...(options.ghDelayMs ? { GITHUB_MEMORY_DELAY_MS: String(options.ghDelayMs) } : {}),
     }
     const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', runner, hook], {
       input: JSON.stringify({ hook_event_name: 'SessionStart', source: options.source ?? 'compact', cwd: repo }),
-      encoding: 'utf8', env, timeout: 10_000,
+      encoding: 'utf8',
+      env,
+      timeout: 10_000,
     })
     assert.equal(result.status, 0, result.stderr || String(result.error ?? ''))
     assert.equal(result.stderr, '')
@@ -63,23 +71,44 @@ test('compact 이벤트를 코디네이터 문맥에 연결한다', () => {
 
 test('코디네이터에게 남은 단계와 대기 조건, PR, worker, 미답변, 열린 승인을 보여 준다', (t) => {
   const f = fixture(t)
-  writeFileSync(f.boardFile, JSON.stringify({ items: [
-    { id: 'work', status: 'doing', title: '리뷰 반영', pr: '#321', details: ['✓ 1. 구현 완료', '2. 리뷰 반영'],
-      workers: [{ role: 'review', worktree: 'review-tree', dispatch: 'ctx_review', pr: 322, status: 'working' }] },
-    { id: 'paused', status: 'wait', title: '배포 확인', worktree: 'legacy-tree', next: [{ text: '1. [wait: 배포 알림 수신] 배포 상태 확인', done: false }] },
-    { id: 'done', status: 'done', title: '끝난 항목' },
-    { id: 'decide', status: 'decide', title: '다른 상태' },
-  ] }))
+  writeFileSync(
+    f.boardFile,
+    JSON.stringify({
+      items: [
+        {
+          id: 'work',
+          status: 'doing',
+          title: '리뷰 반영',
+          pr: '#321',
+          details: ['✓ 1. 구현 완료', '2. 리뷰 반영'],
+          workers: [{ role: 'review', worktree: 'review-tree', dispatch: 'ctx_review', pr: 322, status: 'working' }],
+        },
+        { id: 'paused', status: 'wait', title: '배포 확인', worktree: 'legacy-tree', next: [{ text: '1. [wait: 배포 알림 수신] 배포 상태 확인', done: false }] },
+        { id: 'done', status: 'done', title: '끝난 항목' },
+        { id: 'decide', status: 'decide', title: '다른 상태' },
+      ],
+    }),
+  )
   const now = new Date()
-  const approval = (id: string, targetRun: string) => ({ id, title: '승인 제목', kind: 'command' as const, run: targetRun,
-    terminal: coordinator, command: '검증 명령', preview: null, item: null, step: null, then: null, real: null })
+  const approval = (id: string, targetRun: string) => ({
+    id,
+    title: '승인 제목',
+    kind: 'command' as const,
+    run: targetRun,
+    terminal: coordinator,
+    command: '검증 명령',
+    preview: null,
+    item: null,
+    step: null,
+    then: null,
+    real: null,
+  })
   const first = applyAdd(emptyFile(), approval('open-approval', run), now)
   const second = applyAdd(first.file, approval('foreign-approval', 'other-run'), now)
   writeFileSync(join(f.state, 'approvals.json'), JSON.stringify(second.file))
 
   const old = new Date(Date.now() - 601_000).toISOString()
-  const question = (id: string, body: string, created = old) => ({ id, body, type: 'question', created_at: created,
-    run_id: run, from_handle: `term_${id}`, to_handle: `run:${run}` })
+  const question = (id: string, body: string, created = old) => ({ id, body, type: 'question', created_at: created, run_id: run, from_handle: `term_${id}`, to_handle: `run:${run}` })
   const pending = question('q-open', '의존성 질문\n두 번째 줄')
   const answered = question('q-answered', '답한 질문')
   const finished = { ...question('q-finished', '끝난 worker 질문'), dispatch_id: 'ctx_done' }
@@ -102,7 +131,12 @@ test('코디네이터에게 남은 단계와 대기 조건, PR, worker, 미답�
   assert.match(context, /q-open 의존성 질문 두 번째 줄/)
   assert.match(context, /open-approval v\d+ \[command\] 승인 제목/)
   assert.doesNotMatch(context, /구현 완료|끝난 항목|다른 상태|foreign-approval|q-answered|q-finished|q-new|q-decision/)
-  assert.ok(f.orca.calls().filter(call => call.argv.includes('check')).every(call => call.argv.includes('--peek') || call.argv.includes('--all')))
+  assert.ok(
+    f.orca
+      .calls()
+      .filter((call) => call.argv.includes('check'))
+      .every((call) => call.argv.includes('--peek') || call.argv.includes('--all')),
+  )
 })
 
 test('보드 항목이 길면 일부를 생략하고 전체 목록 명령을 표시한다', (t) => {
@@ -130,7 +164,10 @@ test('worker, Run을 모르는 세션, 압축 이외의 시작에는 출력을 �
   writeFileSync(f.boardFile, JSON.stringify({ items: [{ id: 'work', status: 'doing' }] }))
   assert.equal(f.invoke({ handle: 'term_worker' }), '')
   // 기존 절과 사건 절의 두 자식이 각자 Run 만 확인하고 더 부르지 않는다
-  assert.deepEqual(f.orca.calls().map(call => call.argv[1]), ['run-current', 'run-current'])
+  assert.deepEqual(
+    f.orca.calls().map((call) => call.argv[1]),
+    ['run-current', 'run-current'],
+  )
   assert.equal(f.invoke({ handle: '' }), '')
   assert.equal(f.invoke({ source: 'startup' }), '')
   assert.equal(f.orca.calls().length, 2)
@@ -155,18 +192,30 @@ test('Orca 조회가 멈추면 훅 제한 시간 안에 빈 출력으로 끝난�
 
 test('보드에 반영 안 된 사건을 다른 절보다 먼저 보이고 반영을 마친 사건은 뺀다', (t) => {
   const f = fixture(t)
-  writeFileSync(f.boardFile, JSON.stringify({ items: [
-    { id: 'missed', status: 'doing', title: '머지 놓침', details: ['✓ 1. 설계', '2. PR #41 머지'] },
-    { id: 'reflected', status: 'doing', title: '반영 마침', 'merged-pr': '42', details: ['1. PR #42 머지 뒤 정리'] },
-    { id: 'closed', status: 'done', title: '닫힘', details: ['1. PR #43 머지'] },
-  ] }))
-  f.setGitHub({ state: { prs: prsState([
-    { number: 41, state: 'MERGED', mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'a'.repeat(40) } },
-    { number: 42, state: 'MERGED', mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'b'.repeat(40) } },
-    { number: 43, state: 'MERGED', mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'c'.repeat(40) } },
-  ]) } })
+  writeFileSync(
+    f.boardFile,
+    JSON.stringify({
+      items: [
+        { id: 'missed', status: 'doing', title: '머지 놓침', details: ['✓ 1. 설계', '2. PR #41 머지'] },
+        { id: 'reflected', status: 'doing', title: '반영 마침', 'merged-pr': '42', details: ['1. PR #42 머지 뒤 정리'] },
+        { id: 'closed', status: 'done', title: '닫힘', details: ['1. PR #43 머지'] },
+      ],
+    }),
+  )
+  f.setGitHub({
+    state: {
+      prs: prsState([
+        { number: 41, state: 'MERGED', mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'a'.repeat(40) } },
+        { number: 42, state: 'MERGED', mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'b'.repeat(40) } },
+        { number: 43, state: 'MERGED', mergedAt: '2026-12-04T00:00:00Z', mergeCommit: { oid: 'c'.repeat(40) } },
+      ]),
+    },
+  })
   const context: string = JSON.parse(f.invoke()).hookSpecificOutput.additionalContext
-  assert.ok(f.githubCalls().some((call) => call.method === 'pulls.list' && (call.args[0] as { state?: string }).state === 'merged'), '머지한 PR 목록을 읽는다')
+  assert.ok(
+    f.githubCalls().some((call) => call.method === 'pulls.list' && (call.args[0] as { state?: string }).state === 'merged'),
+    '머지한 PR 목록을 읽는다',
+  )
   const lines = context.split('\n')
   assert.deepEqual(lines.slice(0, 3), ['압축 직후 orch 상태', '보드에 반영 안 된 사건', '- missed PR #41 머지 → orch board step missed 2 done'])
   assert.equal(lines[3], '진행 중인 보드 항목')

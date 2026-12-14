@@ -28,7 +28,9 @@ function setup(t: TestContext) {
   const memoryFile = join(repo, 'memory.json')
   const ghArgv = join(repo, 'gh-argv')
   const fakeOrca = join(repo, 'orca')
-  writeFileSync(fakeOrca, `#!${process.execPath}
+  writeFileSync(
+    fakeOrca,
+    `#!${process.execPath}
 const fs = require('node:fs')
 const [group, command] = process.argv.slice(2)
 let result = {}
@@ -47,11 +49,22 @@ if (command === 'send') {
   else result = { message: { id: 'msg_1' } }
 }
 process.stdout.write(JSON.stringify({ ok: true, result }))
-`, { mode: 0o755 })
+`,
+    { mode: 0o755 },
+  )
   function cli(script: string, args: string[], options: NodeJS.ProcessEnv = {}) {
-    const env = { ...process.env, ORCA: fakeOrca, ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: repo,
-      FAKE_BOARD: board, FAKE_HEAD: BEFORE, FAKE_BRANCH: 'feat/work', ...options,
-      GITHUB_MEMORY: memoryFile, FAKE_GH_CALLS: ghArgv }
+    const env = {
+      ...process.env,
+      ORCA: fakeOrca,
+      ORCH_DIR: join(repo, '.orch'),
+      ORCH_MACHINE_DIR: repo,
+      FAKE_BOARD: board,
+      FAKE_HEAD: BEFORE,
+      FAKE_BRANCH: 'feat/work',
+      ...options,
+      GITHUB_MEMORY: memoryFile,
+      FAKE_GH_CALLS: ghArgv,
+    }
     const pr = { headRefName: env.FAKE_BRANCH, headRefOid: env.FAKE_HEAD, state: 'OPEN', url: 'https://github.com/o/r/pull/42' }
     writeFileSync(memoryFile, JSON.stringify({ state: { prs: { 42: pr } } }))
     const done = spawnSync(process.execPath, [RUNNER, join(import.meta.dirname, '../../../scripts/worker', script), ...args], { cwd: repo, encoding: 'utf8', env })
@@ -63,8 +76,7 @@ process.stdout.write(JSON.stringify({ ok: true, result }))
     return cli('send-to-worker.ts', ['--dispatch', 'ctx_1', '--no-reply', '--body', '고쳐 주세요', ...args], options)
   }
   function ready(head: string, remote = head, dispatch = 'ctx_1', options: NodeJS.ProcessEnv = {}) {
-    return cli('worker-report.ts', ['--from', 'term_1', '--task-id', 'task_1', '--dispatch-id', dispatch, '--ready', '42', '--head', head],
-      { FAKE_HEAD: remote, ...options })
+    return cli('worker-report.ts', ['--from', 'term_1', '--task-id', 'task_1', '--dispatch-id', dispatch, '--ready', '42', '--head', head], { FAKE_HEAD: remote, ...options })
   }
   function readyFilled() {
     return cli('worker-report.ts', ['--from', 'term_1', '--task-id', 'task_1', '--ready', '42', '--head', AFTER], { FAKE_HEAD: AFTER })
@@ -72,7 +84,7 @@ process.stdout.write(JSON.stringify({ ok: true, result }))
   return { seed, send, ready, readyFilled, item: () => readBoard(board)[0] }
 }
 
-test('수정 요청은 전송 전에 대상 PR 만 보류하고, 바뀐 원격 head 로 준비 보고하면 그 보류만 끝낸다', t => {
+test('수정 요청은 전송 전에 대상 PR 만 보류하고, 바뀐 원격 head 로 준비 보고하면 그 보류만 끝낸다', (t) => {
   const c = setup(t)
   const sent = c.send(['--fix-pr', '42'], { EXPECT_HOLD: '1' })
   assert.equal(sent.status, 0, sent.stderr)
@@ -81,8 +93,7 @@ test('수정 요청은 전송 전에 대상 PR 만 보류하고, 바뀐 원격 h
   assert.equal(boardHold(c.item(), 43), null)
   assert.equal(boardHold(c.item(), 42, 'github.com/o/other'), null)
 
-  for (const report of [() => c.ready(BEFORE), () => c.ready(AFTER, BEFORE), () => c.ready(AFTER, AFTER, 'ctx_other'),
-    () => c.ready(AFTER, AFTER, 'ctx_1', { FAKE_PASSIVE: '1' })]) {
+  for (const report of [() => c.ready(BEFORE), () => c.ready(AFTER, BEFORE), () => c.ready(AFTER, AFTER, 'ctx_other'), () => c.ready(AFTER, AFTER, 'ctx_1', { FAKE_PASSIVE: '1' })]) {
     const result = report()
     assert.match(boardHold(c.item(), 42) ?? '', /수정 요청 #42/, result.stderr)
   }
@@ -91,10 +102,13 @@ test('수정 요청은 전송 전에 대상 PR 만 보류하고, 바뀐 원격 h
   const ready = c.ready(AFTER)
   assert.equal(ready.status, 0, ready.stderr)
   assert.equal(boardHold(c.item(), 42), MANUAL.text)
-  assert.deepEqual((c.item().details as { done: boolean }[]).map(line => line.done), [true, false])
+  assert.deepEqual(
+    (c.item().details as { done: boolean }[]).map((line) => line.done),
+    [true, false],
+  )
 })
 
-test('--dispatch-id 를 빼고 준비 보고해도 Orca 가 알려 준 dispatch 로 보류를 끝낸다', t => {
+test('--dispatch-id 를 빼고 준비 보고해도 Orca 가 알려 준 dispatch 로 보류를 끝낸다', (t) => {
   const c = setup(t)
   const sent = c.send(['--fix-pr', '42'], { EXPECT_HOLD: '1' })
   assert.equal(sent.status, 0, sent.stderr)
@@ -104,7 +118,7 @@ test('--dispatch-id 를 빼고 준비 보고해도 Orca 가 알려 준 dispatch 
   assert.equal(boardHold(c.item(), 42), null)
 })
 
-test('일반 메시지는 보류를 만들지 않고, 다른 브랜치의 PR 에 대한 수정 요청은 전송하지 않는다', t => {
+test('일반 메시지는 보류를 만들지 않고, 다른 브랜치의 PR 에 대한 수정 요청은 전송하지 않는다', (t) => {
   const c = setup(t)
   const sent = c.send()
   assert.equal(sent.status, 0, sent.stderr)

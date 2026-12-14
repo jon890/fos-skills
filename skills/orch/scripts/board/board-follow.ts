@@ -29,8 +29,20 @@ import { parseArgs } from 'node:util'
 import { linesRev } from '../../../../modules/work-board/item.ts'
 import { designNewer, designTable } from '../lib/board/design-table.ts'
 import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
-import { featureFolders, firstOpenFeatureStep, holdText, linkStages, linkVerdict, normalizeFolder, stageLabel,
-  type FileChange, type HoldReason, type LinkInput, type SpecChange, type StageName } from '../core/feature-link.ts'
+import {
+  featureFolders,
+  firstOpenFeatureStep,
+  holdText,
+  linkStages,
+  linkVerdict,
+  normalizeFolder,
+  stageLabel,
+  type FileChange,
+  type HoldReason,
+  type LinkInput,
+  type SpecChange,
+  type StageName,
+} from '../core/feature-link.ts'
 import { prNumbers, type BoardItem, type BoardStep } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
 import { itemSteps, readBoard } from '../lib/board/board.ts'
@@ -102,7 +114,14 @@ function linkInput(root: string, pr: MergedPr): LinkInput | null {
   let rebased = false
   if (ids.length === 1 && pr.headlines.length > 1) {
     const last = git(root, ['log', '--first-parent', '--format=%H%x00%s', '-n', String(pr.headlines.length), commit])
-    const rows = last.code === 0 ? last.stdout.split('\n').filter(Boolean).map((line) => line.split('\u0000')).reverse() : []
+    const rows =
+      last.code === 0
+        ? last.stdout
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => line.split('\u0000'))
+            .reverse()
+        : []
     if (rows.length === pr.headlines.length && rows.every(([, subject], i) => subject === pr.headlines[i])) {
       start = `${rows[0][0]}^1`
       rebased = true
@@ -135,7 +154,9 @@ function linkInput(root: string, pr: MergedPr): LinkInput | null {
 // 항목이 생긴 시각(ms). createdAt, 가장 이른 worker 줄 at, 처음 본 시각 순이다. 모르면 null
 function createdAt(item: BoardItem, state: FollowState): number | null {
   // worker 줄 시각은 시간대 꼴이 섞일 수 있어 시각으로 바꿔 가장 이른 값을 쓴다
-  const rows = boardWorkerRows(item).map((row) => Date.parse(String(row.at ?? ''))).filter(Number.isFinite)
+  const rows = boardWorkerRows(item)
+    .map((row) => Date.parse(String(row.at ?? '')))
+    .filter(Number.isFinite)
   const values = [Date.parse(String(item.createdAt ?? '')), rows.length ? Math.min(...rows) : NaN, Date.parse(String(state.since[item.id] ?? ''))]
   return values.find(Number.isFinite) ?? null
 }
@@ -164,8 +185,8 @@ export function linkPlan(id: string, op: BoardOp, rev: string): PurePlan {
     const item = find(fresh, id)
     if (!item) return [op]
     const merged = new Set(String(item['merged-pr'] ?? '').match(/\d+/g) ?? [])
-    const reported = op.report !== undefined && (Array.isArray(item.workers) ? item.workers as Record<string, unknown>[] : [])
-      .some((row) => row.dispatch === op.report && row['feature-report'] === 'done')
+    const reported =
+      op.report !== undefined && (Array.isArray(item.workers) ? (item.workers as Record<string, unknown>[]) : []).some((row) => row.dispatch === op.report && row['feature-report'] === 'done')
     if ((op.pr && (merged.has(op.pr) || undonePrs(item).includes(op.pr))) || reported) return [op]
     if (linesRev(item) !== rev) return { refuse: { kind: 'retry-later', message: `읽은 뒤 ${id} 의 줄이 바뀌어 저장하지 않았다` } }
     return [op]
@@ -190,7 +211,7 @@ const retryLater = (result: Extract<TxResult, { ok: false }>) => ['retry-later',
 
 // PR 나눔 표를 적용했으면 생긴 줄과 남긴 줄을 로그 줄로 만든다
 function changeLines(id: string, result: Extract<TxResult, { ok: true }>): string[] {
-  return result.outcomes.flatMap((outcome) => outcome.value ? rowChangeLines(id, JSON.stringify(outcome.value)) : [])
+  return result.outcomes.flatMap((outcome) => (outcome.value ? rowChangeLines(id, JSON.stringify(outcome.value)) : []))
 }
 
 // 거절이면 held refused 에 남길 글이다. 경고가 있으면 첫 경고, 없으면 거절 글의 첫 줄이다
@@ -223,16 +244,20 @@ function readCommitTitles(root: string, number: string): string[] | null {
 // 머지 커밋마다 PR. null 이면 gh 조회가 실패했다
 function mergedPrs(root: string, base: string, tip: string, commits: { sha: string; subject: string }[]): MergedPr[] | null {
   type Row = { number?: unknown; mergedAt?: unknown; mergeCommit?: { oid?: unknown } | null; headRefName?: unknown; body?: unknown; state?: unknown }
-  const list = jsonResult<Row[]>(github().pulls.list({ state: 'merged', base: base, limit: LIST_LIMIT, fields: LIST_FIELDS }, // 공유 캐시(60초)가 새 머지 전의 목록을 돌려주면 번호 없는 rebase PR 이 빠진 채 커서가 넘어간다. 끝 커밋을 열쇠에 넣어 새 커밋마다 새로 읽는다
-    { cwd: root, cacheKey: `board-follow:${tip}`, ttlSeconds: () => 60 }))
+  const list = jsonResult<Row[]>(
+    github().pulls.list(
+      { state: 'merged', base: base, limit: LIST_LIMIT, fields: LIST_FIELDS }, // 공유 캐시(60초)가 새 머지 전의 목록을 돌려주면 번호 없는 rebase PR 이 빠진 채 커서가 넘어간다. 끝 커밋을 열쇠에 넣어 새 커밋마다 새로 읽는다
+      { cwd: root, cacheKey: `board-follow:${tip}`, ttlSeconds: () => 60 },
+    ),
+  )
   if (!list.ok || !Array.isArray(list.data)) return null
-  const mergeShas = new Set(list.data.flatMap((row) => typeof row.mergeCommit?.oid === 'string' ? [row.mergeCommit.oid] : []))
+  const mergeShas = new Set(list.data.flatMap((row) => (typeof row.mergeCommit?.oid === 'string' ? [row.mergeCommit.oid] : [])))
   const toPr = (row: Row, sha: string): MergedPr | null => {
     const headlines = needsRebaseTitles(root, sha, mergeShas) ? readCommitTitles(root, String(row.number)) : []
     if (headlines === null) return null
     return { number: String(row.number), mergedAt: String(row.mergedAt ?? ''), commit: sha, head: String(row.headRefName ?? ''), body: String(row.body ?? ''), headlines }
   }
-  const bySha = new Map(list.data.flatMap((row) => typeof row.mergeCommit?.oid === 'string' ? [[row.mergeCommit.oid, row] as const] : []))
+  const bySha = new Map(list.data.flatMap((row) => (typeof row.mergeCommit?.oid === 'string' ? [[row.mergeCommit.oid, row] as const] : [])))
   const found: MergedPr[] = []
   for (const { sha, subject } of commits) {
     const row = bySha.get(sha)
@@ -276,12 +301,21 @@ export function followTick(options: FollowOptions): number {
   const lockWaitMs = options.lockWaitMs ?? 5000
   const root = mainCheckout(options.repo)
   const board = options.board ? resolve(options.board) : boardPath(root)
-  if (!existsSync(board)) { out('BOARD-FOLLOW-DONE 0'); return 0 }
+  if (!existsSync(board)) {
+    out('BOARD-FOLLOW-DONE 0')
+    return 0
+  }
   const base = defaultBase(root) ?? 'main'
   const fetched = git(root, ['fetch', '-q', 'origin', base], { timeoutMs: 60_000 })
-  if (fetched.code !== 0) { out(`BOARD-FOLLOW-SKIP fetch: ${(fetched.stderr || fetched.stdout).trim().split('\n')[0] || `종료 코드 ${fetched.code}`}`); return 0 }
+  if (fetched.code !== 0) {
+    out(`BOARD-FOLLOW-SKIP fetch: ${(fetched.stderr || fetched.stdout).trim().split('\n')[0] || `종료 코드 ${fetched.code}`}`)
+    return 0
+  }
   const tipRun = git(root, ['rev-parse', `refs/remotes/origin/${base}`])
-  if (tipRun.code !== 0) { out(`BOARD-FOLLOW-SKIP origin/${base} 를 읽지 못했다`); return 0 }
+  if (tipRun.code !== 0) {
+    out(`BOARD-FOLLOW-SKIP origin/${base} 를 읽지 못했다`)
+    return 0
+  }
   const tip = tipRun.stdout.trim()
 
   let items: BoardItem[]
@@ -293,8 +327,9 @@ export function followTick(options: FollowOptions): number {
     process.stderr.write(`board-follow: 보드나 연결 기록을 읽지 못했다: ${(e as Error).message}\n`)
     return 1
   }
-  const features = items.filter((item) => (item.status === 'doing' || item.status === 'wait') && typeof item.feature === 'string' && item.feature &&
-    item['feature-repo'] && resolve(String(item['feature-repo'])) === root)
+  const features = items.filter(
+    (item) => (item.status === 'doing' || item.status === 'wait') && typeof item.feature === 'string' && item.feature && item['feature-repo'] && resolve(String(item['feature-repo'])) === root,
+  )
   const stamp = now().toISOString()
 
   // 2. 새 커밋
@@ -305,11 +340,17 @@ export function followTick(options: FollowOptions): number {
     const ancestor = git(root, ['merge-base', '--is-ancestor', start, tip]).code === 0
     if (ancestor) {
       const log = git(root, ['log', '--first-parent', '--reverse', '--format=%H%x00%s', `${start}..${tip}`])
-      if (log.code !== 0) { out(`BOARD-FOLLOW-SKIP git log: ${log.stderr.trim().split('\n')[0]}`); return 0 }
-      commits = log.stdout.split('\n').filter(Boolean).map((line) => {
-        const [sha, subject] = line.split('\u0000')
-        return { sha, subject: subject ?? '' }
-      })
+      if (log.code !== 0) {
+        out(`BOARD-FOLLOW-SKIP git log: ${log.stderr.trim().split('\n')[0]}`)
+        return 0
+      }
+      commits = log.stdout
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          const [sha, subject] = line.split('\u0000')
+          return { sha, subject: subject ?? '' }
+        })
     } else if (options.since) {
       out(`BOARD-FOLLOW-SKIP ${options.since} 는 origin/${base} 의 조상이 아니다`)
       return 0
@@ -321,11 +362,18 @@ export function followTick(options: FollowOptions): number {
   const requests = deliveryRequestItems(root)
   if (commits.length && features.length) {
     const prs = mergedPrs(root, base, tip, commits)
-    if (prs === null) { out('BOARD-FOLLOW-SKIP gh 조회가 실패해 커서를 옮기지 않았다'); return 0 }
+    if (prs === null) {
+      out('BOARD-FOLLOW-SKIP gh 조회가 실패해 커서를 옮기지 않았다')
+      return 0
+    }
     const folderOf = (item: BoardItem) => normalizeFolder(String(item.feature))
     for (const pr of prs) {
       const input = linkInput(root, pr)
-      if (!input) { out(`BOARD-FOLLOW-SKIP PR #${pr.number} 의 바꾼 파일을 읽지 못해 커서를 옮기지 않았다`); moveTo = null; break }
+      if (!input) {
+        out(`BOARD-FOLLOW-SKIP PR #${pr.number} 의 바꾼 파일을 읽지 못해 커서를 옮기지 않았다`)
+        moveTo = null
+        break
+      }
       const { folders, source } = featureFolders(input, features.map(folderOf))
       if (!source) continue
       for (const folder of folders) {
@@ -336,9 +384,11 @@ export function followTick(options: FollowOptions): number {
           // 생성 시각을 모르는 항목은 지금 처음 본 것으로 친다. dry-run 은 지난 사례를 재현하려고 거르지 않는다
           const created = createdAt(item, state) ?? (dryRun ? null : Date.parse(stamp))
           if (created !== null && Date.parse(pr.mergedAt) < created) continue
-          const record: LinkRecord = !stages.length ? { state: 'skipped', mergedAt: pr.mergedAt, stages, notified: null }
-            : owners.length > 1 ? { state: 'held', reason: 'many-items', mergedAt: pr.mergedAt, commit: pr.commit, stages, stage: null, notified: null }
-            : { state: 'pending', mergedAt: pr.mergedAt, commit: pr.commit, stages, notified: null }
+          const record: LinkRecord = !stages.length
+            ? { state: 'skipped', mergedAt: pr.mergedAt, stages, notified: null }
+            : owners.length > 1
+              ? { state: 'held', reason: 'many-items', mergedAt: pr.mergedAt, commit: pr.commit, stages, stage: null, notified: null }
+              : { state: 'pending', mergedAt: pr.mergedAt, commit: pr.commit, stages, notified: null }
           found.push({ id: item.id, pr: pr.number, record })
           if (record.state === 'skipped') out(`BOARD-FOLLOW ${item.id} PR #${pr.number} skip`)
         }
@@ -382,14 +432,21 @@ export function followTick(options: FollowOptions): number {
       for (const [, record] of Object.entries(records)) {
         if (record.state === 'held' && (record.reason === 'many-items' ? owners <= 1 : record.stage !== currentStage)) record.state = 'pending'
       }
-      const pending = Object.entries(records).filter(([, record]) => record.state === 'pending')
+      const pending = Object.entries(records)
+        .filter(([, record]) => record.state === 'pending')
         .sort(([a, x], [b, y]) => (Date.parse(x.mergedAt) || 0) - (Date.parse(y.mergedAt) || 0) || Number(a) - Number(b))
       const rev = linesRev(item)
       for (const [pr, record] of pending) {
         // 기록한 뒤 마무리가 시작됐으면 배포를 기다리는 동안 그쪽이 항목을 맡는다. 머지 순서를 지키려고 이 항목은 다음 틱으로 미룬다
-        if (handedOff(root, item, pr, requests)) { out(`BOARD-FOLLOW ${item.id} PR #${pr} wait handed-off`); break }
+        if (handedOff(root, item, pr, requests)) {
+          out(`BOARD-FOLLOW ${item.id} PR #${pr} wait handed-off`)
+          break
+        }
         const verdict = owners > 1 ? { kind: 'hold' as const, reason: 'many-items' as HoldReason, current: currentStage } : linkVerdict(record.stages as StageName[], steps, hasPrRows(item))
-        if (verdict.kind === 'skip') { record.state = 'skipped'; continue }
+        if (verdict.kind === 'skip') {
+          record.state = 'skipped'
+          continue
+        }
         if (verdict.kind === 'hold') {
           Object.assign(record, { state: 'held', reason: verdict.reason, stage: verdict.current })
           out(`BOARD-FOLLOW ${item.id} PR #${pr} held ${verdict.reason} ${record.stages.join('+') || '-'}/${verdict.current ?? '-'}`)
@@ -399,7 +456,10 @@ export function followTick(options: FollowOptions): number {
         let table: { rows: unknown[]; commit: string } | undefined
         if (verdict.kind === 'redesign' || verdict.stage === 'technical-design') {
           const read = designTable(root, pr, String(item.feature), record.commit)
-          if (read.kind === 'unreadable') { process.stderr.write(`board-follow: ${read.reason}. PR #${pr} 를 다음 틱에 다시 읽는다\n`); break }
+          if (read.kind === 'unreadable') {
+            process.stderr.write(`board-follow: ${read.reason}. PR #${pr} 를 다음 틱에 다시 읽는다\n`)
+            break
+          }
           if (read.kind === 'invalid') {
             Object.assign(record, { state: 'held', reason: 'refused', detail: `PR 나눔 표를 읽지 못했다. ${read.problems[0] ?? ''}`.trim(), stage: currentStage })
             out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join('+') || '-'}/${currentStage ?? '-'}`)
@@ -410,13 +470,28 @@ export function followTick(options: FollowOptions): number {
         }
         if (verdict.kind === 'redesign') {
           // 표가 없거나 옛 커밋이면 이미 적용한 표를 유지한다
-          if (!table) { record.state = 'skipped'; out(`BOARD-FOLLOW ${item.id} PR #${pr} skip`); continue }
+          if (!table) {
+            record.state = 'skipped'
+            out(`BOARD-FOLLOW ${item.id} PR #${pr} skip`)
+            continue
+          }
           out(`BOARD-FOLLOW ${item.id} PR #${pr} link pr-rows`)
-          if (dryRun) { linked++; continue }
+          if (dryRun) {
+            linked++
+            continue
+          }
           const applied = String(item['pr-rows-design'] ?? '')
           const wrote = transact(board, redesignPlan(item.id, redesignOp(item.id, pr, table), applied), { waitMs: lockWaitMs })
-          if (wrote.ok) { record.state = 'linked'; linked++; for (const line of changeLines(item.id, wrote)) out(line); break }
-          if (retryLater(wrote)) { process.stderr.write(`board-follow: ${item.id} 의 PR 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`); break }
+          if (wrote.ok) {
+            record.state = 'linked'
+            linked++
+            for (const line of changeLines(item.id, wrote)) out(line)
+            break
+          }
+          if (retryLater(wrote)) {
+            process.stderr.write(`board-follow: ${item.id} 의 PR 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`)
+            break
+          }
           Object.assign(record, { state: 'held', reason: 'refused', detail: refusedDetail(wrote), stage: currentStage })
           out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join('+') || '-'}/${currentStage ?? '-'}`)
           break
@@ -426,14 +501,23 @@ export function followTick(options: FollowOptions): number {
           // 판정을 이어서 보이려고 반영한 셈 친다
           linked++
           const done = new Set(verdict.plan.done)
-          steps = steps.map((step) => done.has(step.number) ? { ...step, done: true } : step)
-          if (verdict.plan.add) steps = [...steps, { number: Math.max(0, ...steps.map((step) => step.number)) + 1, done: false, text: `${Math.max(0, ...steps.map((step) => step.number)) + 1}. ${verdict.plan.add}` }]
+          steps = steps.map((step) => (done.has(step.number) ? { ...step, done: true } : step))
+          if (verdict.plan.add)
+            steps = [...steps, { number: Math.max(0, ...steps.map((step) => step.number)) + 1, done: false, text: `${Math.max(0, ...steps.map((step) => step.number)) + 1}. ${verdict.plan.add}` }]
           continue
         }
         const wrote = transact(board, linkPlan(item.id, featureLinkOp(item.id, pr, verdict.plan, table), rev), { waitMs: lockWaitMs })
-        if (wrote.ok) { record.state = 'linked'; linked++; for (const line of changeLines(item.id, wrote)) out(line); break }
+        if (wrote.ok) {
+          record.state = 'linked'
+          linked++
+          for (const line of changeLines(item.id, wrote)) out(line)
+          break
+        }
         // 줄 지문이 바뀌었으면 다음 틱에 다시 판정한다. 그 밖의 거절은 같은 PR 이 뒤 머지를 막지 않게 보류로 두고 한 번 알린다
-        if (retryLater(wrote)) { process.stderr.write(`board-follow: ${item.id} 의 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`); break }
+        if (retryLater(wrote)) {
+          process.stderr.write(`board-follow: ${item.id} 의 줄이 바뀌어 PR #${pr} 를 다음 틱에 다시 판정한다\n`)
+          break
+        }
         Object.assign(record, { state: 'held', reason: 'refused', detail: refusedDetail(wrote), stage: currentStage })
         out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join('+') || '-'}/${currentStage ?? '-'}`)
         break
@@ -445,7 +529,7 @@ export function followTick(options: FollowOptions): number {
       for (const [pr, record] of Object.entries(current.prs[item.id] ?? {})) {
         if (record.state !== 'held' || record.notified || record.reason === 'many-items') continue
         const reason = (record.reason ?? 'stage-mismatch') as HoldReason
-        const text = reason === 'refused' && record.detail ? `${holdText.refused}: ${record.detail}` : holdText[reason] ?? String(record.reason)
+        const text = reason === 'refused' && record.detail ? `${holdText.refused}: ${record.detail}` : (holdText[reason] ?? String(record.reason))
         notices.push({ id: item.id, pr, text: holdLine(item.id, pr, text, record.stage) })
       }
     }
@@ -459,7 +543,12 @@ export function followTick(options: FollowOptions): number {
     for (const [pr, ids] of many) {
       if (ids.some((id) => current.prs[id]?.[pr]?.notified)) continue
       // 무시 명령은 항목마다 하나다. ignore 는 항목 하나와 PR 하나를 받는다
-      notices.push({ id: ids.join(', '), pr, ids, text: `BOARD-LINK-HOLD ${ids.join(', ')} PR #${pr}: ${holdText['many-items']}, 무시: ${ids.map((id) => `orch board ignore ${id} ${pr}`).join('; ')}` })
+      notices.push({
+        id: ids.join(', '),
+        pr,
+        ids,
+        text: `BOARD-LINK-HOLD ${ids.join(', ')} PR #${pr}: ${holdText['many-items']}, 무시: ${ids.map((id) => `orch board ignore ${id} ${pr}`).join('; ')}`,
+      })
     }
   }
   try {
@@ -473,16 +562,29 @@ export function followTick(options: FollowOptions): number {
   // 알림은 기록을 쓴 뒤 보내고, 보낸 것만 notified 를 적는다
   const sent: { ids: string[]; pr: string }[] = []
   for (const notice of notices) {
-    if (dryRun || !options.run) { out(notice.text); continue }
-    try { send('BOARD-LINK-HOLD', Number(notice.pr), notice.text, options.run); sent.push({ ids: notice.ids ?? [notice.id], pr: notice.pr }) }
-    catch (e) { process.stderr.write(`NOTICE-FAIL BOARD-LINK-HOLD ${(e as Error).message}\n`) }
+    if (dryRun || !options.run) {
+      out(notice.text)
+      continue
+    }
+    try {
+      send('BOARD-LINK-HOLD', Number(notice.pr), notice.text, options.run)
+      sent.push({ ids: notice.ids ?? [notice.id], pr: notice.pr })
+    } catch (e) {
+      process.stderr.write(`NOTICE-FAIL BOARD-LINK-HOLD ${(e as Error).message}\n`)
+    }
   }
   if (sent.length) {
     try {
       updateFollowState(root, (current) => {
-        for (const { ids, pr } of sent) for (const id of ids) { const record = current.prs[id]?.[pr]; if (record) record.notified = stamp }
+        for (const { ids, pr } of sent)
+          for (const id of ids) {
+            const record = current.prs[id]?.[pr]
+            if (record) record.notified = stamp
+          }
       })
-    } catch (e) { process.stderr.write(`board-follow: 알림 기록을 쓰지 못했다: ${(e as Error).message}\n`) }
+    } catch (e) {
+      process.stderr.write(`board-follow: 알림 기록을 쓰지 못했다: ${(e as Error).message}\n`)
+    }
   }
   out(`BOARD-FOLLOW-DONE ${linked}`)
   return 0
@@ -491,20 +593,37 @@ export function followTick(options: FollowOptions): number {
 export function main(argv: string[]): number {
   let values
   try {
-    values = parseArgs({ args: argv, allowPositionals: false, options: {
-      ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, board: { type: 'string' }, run: { type: 'string' }, 'dry-run': { type: 'boolean' }, since: { type: 'string' }, help: { type: 'boolean', short: 'h' },
-    } }).values
+    values = parseArgs({
+      args: argv,
+      allowPositionals: false,
+      options: {
+        ...MAIN_GUARD_OPTIONS,
+        repo: { type: 'string' },
+        board: { type: 'string' },
+        run: { type: 'string' },
+        'dry-run': { type: 'boolean' },
+        since: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    }).values
   } catch (e) {
     process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
     return 2
   }
-  if (values.help) { console.log(USAGE); return 0 }
+  if (values.help) {
+    console.log(USAGE)
+    return 0
+  }
   const repo = resolve(values.repo ?? '.')
   if (!values['dry-run']) {
     // 보드를 쓰므로 board-sync 와 같은 주 Run 확인을 거친다. 루프 한 틱이면 --repo 기준, 아니면 보드 파일이 든 저장소 기준이다
     let board: string
-    try { board = values.board ? resolve(values.board) : boardPath(mainCheckout(repo)) }
-    catch (e) { process.stderr.write(`board-follow: ${(e as Error).message}\n`); return 2 }
+    try {
+      board = values.board ? resolve(values.board) : boardPath(mainCheckout(repo))
+    } catch (e) {
+      process.stderr.write(`board-follow: ${(e as Error).message}\n`)
+      return 2
+    }
     const target = loopCaller(mainCheckout(repo)) ? repo : boardRepo(repo, board)
     const mainGuard = guardWrite(target, 'board follow', values['not-main'])
     if (mainGuard.code !== 0) return mainGuard.code

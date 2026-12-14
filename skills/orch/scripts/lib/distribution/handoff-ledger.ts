@@ -68,7 +68,10 @@ export function readLedger(): Ledger {
 }
 
 function writeLedger(ledger: Ledger): void {
-  const ended = ledger.rows.filter((row) => row.endedAt).sort((a, b) => String(a.endedAt).localeCompare(String(b.endedAt))).slice(-ENDED_KEEP)
+  const ended = ledger.rows
+    .filter((row) => row.endedAt)
+    .sort((a, b) => String(a.endedAt).localeCompare(String(b.endedAt)))
+    .slice(-ENDED_KEEP)
   const kept = new Set(ended)
   const rows = ledger.rows.filter((row) => !row.endedAt || kept.has(row))
   const file = ledgerFile()
@@ -92,8 +95,9 @@ function acquireLedgerLock(lock: string): string | null {
   const token = JSON.stringify({ pid: process.pid, identity: own, token: randomUUID() })
   for (;;) {
     let fd: number
-    try { fd = openSync(lock, 'wx') }
-    catch (error) {
+    try {
+      fd = openSync(lock, 'wx')
+    } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       let age: number
       let seen: string
@@ -106,13 +110,20 @@ function acquireLedgerLock(lock: string): string | null {
       }
       if (age < LOCK_STALE_MS) return null
       let saved: { pid?: unknown; identity?: unknown } | null = null
-      try { saved = JSON.parse(seen) } catch { /* 깨진 내용은 죽은 잠금으로 본다 */ }
+      try {
+        saved = JSON.parse(seen)
+      } catch {
+        /* 깨진 내용은 죽은 잠금으로 본다 */
+      }
       if (saved && Number.isInteger(saved.pid) && Number(saved.pid) > 0 && typeof saved.identity === 'string' && identity(Number(saved.pid)) === saved.identity) return null
       if (reclaim(lock, seen) === 'retry') continue
       return null
     }
-    try { writeSync(fd, token) }
-    finally { closeSync(fd) }
+    try {
+      writeSync(fd, token)
+    } finally {
+      closeSync(fd)
+    }
     return token
   }
 }

@@ -15,7 +15,11 @@ export function measureCodexFactor(homes = codexHomes()): number {
   const groups = new Map<string, number>()
   for (const home of homes) {
     let real: string
-    try { real = realpathSync(join(home, 'sessions')) } catch { continue }
+    try {
+      real = realpathSync(join(home, 'sessions'))
+    } catch {
+      continue
+    }
     groups.set(real, (groups.get(real) ?? 0) + 1)
   }
   return Math.max(1, ...groups.values())
@@ -25,7 +29,9 @@ export function readCodexFactor(repo: string): CodexTokenFactor | null {
   try {
     const got = JSON.parse(readFileSync(join(pathOf('state', repo), FILE), 'utf8'))
     return Number.isFinite(got?.factor) && got.factor >= 1 && typeof got.measured_at === 'string' ? got : null
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
 export function codexTokenFactor(repo: string, now = new Date()): number {

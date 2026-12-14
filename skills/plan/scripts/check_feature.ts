@@ -165,18 +165,21 @@ function isDelimiter(cells: string[]): boolean {
 }
 
 // 같은 절에 표가 둘이면 각 표의 머리 행과 비교한다. 구분 줄 바로 앞 행이 머리 행이다.
-function problemsInGroup(
-  rows: ShapeRow[], watched: boolean, idLike: RegExp | undefined, checkPlacement: boolean,
-  referenceTable: 'adr' | 'verification' | undefined, scope?: LineScope,
-): string[] {
+function problemsInGroup(rows: ShapeRow[], watched: boolean, idLike: RegExp | undefined, checkPlacement: boolean, referenceTable: 'adr' | 'verification' | undefined, scope?: LineScope): string[] {
   const problems: string[] = []
   let header: string[] | undefined
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]
     const next = rows[i + 1]
     const previous = rows[i - 1]
-    if (isDelimiter(row.cells) && previous && row.cells.length === previous.cells.length &&
-        !isDelimiter(previous.cells) && !REQ_LIKE.test(previous.cells[0]) && !DECISION_LIKE.test(previous.cells[0])) {
+    if (
+      isDelimiter(row.cells) &&
+      previous &&
+      row.cells.length === previous.cells.length &&
+      !isDelimiter(previous.cells) &&
+      !REQ_LIKE.test(previous.cells[0]) &&
+      !DECISION_LIKE.test(previous.cells[0])
+    ) {
       header = previous.cells
     }
     const isHeader = next !== undefined && isDelimiter(next.cells) && next.cells.length === row.cells.length
@@ -215,14 +218,11 @@ function tableShapeProblems(text: string, kind: 'spec' | 'design' | 'inline', ra
   let group: ShapeRow[] = []
   const flush = () => {
     const inline = h2 === '기술 설계'
-    const watched = kind === 'spec' ? SPEC_SHAPE_SECTIONS.has(h2)
-      : kind === 'design' ? DESIGN_SHAPE_SECTIONS.has(h2)
-        : inline && DESIGN_SHAPE_SECTIONS.has(h3)
+    const watched = kind === 'spec' ? SPEC_SHAPE_SECTIONS.has(h2) : kind === 'design' ? DESIGN_SHAPE_SECTIONS.has(h2) : inline && DESIGN_SHAPE_SECTIONS.has(h3)
     const section = inline && kind !== 'design' ? h3 : h2
     const requirementSection = kind === 'spec' && !inline ? '요구사항과 인수 조건' : '요구사항 연결'
     const idLike = section === '결정' ? DECISION_LIKE : section === requirementSection ? REQ_LIKE : undefined
-    const referenceTable = /^결정 기록 연결(?:\s*\(|$)/u.test(h2) ? 'adr'
-      : inline && h3 === '검증 전략' ? 'verification' : undefined
+    const referenceTable = /^결정 기록 연결(?:\s*\(|$)/u.test(h2) ? 'adr' : inline && h3 === '검증 전략' ? 'verification' : undefined
     problems.push(...problemsInGroup(group, watched, kind === 'inline' && !inline ? undefined : idLike, kind === 'spec', referenceTable, scope))
     group = []
   }
@@ -292,7 +292,13 @@ function checkDecisions(body: string, proxyDecisions?: string[], scope?: LineSco
     if (OPEN_ANSWERS.has(answer.toLowerCase())) problems.push(`${did}: 답이 닫히지 않았다(${answer || '빈칸'}). 사용자에게 묻거나 근거를 남겨 정한다`)
     const proxyDate = PROXY_DECIDER.exec(decider)?.[1]
     if (proxyDate && validDate(proxyDate)) proxyDecisions?.push(`대리 결정 ${did} (${decider}) ${title} → ${answer}`)
-    else if (!DECIDER.test(decider)) rowProblem(problems, scope, line, `${did}: 누가 칸은 「사용자 YYYY-MM-DD」(괄호 설명 가능), 「작성자」, 「작성자(위임)」, 「코디네이터 대리 YYYY-MM-DD」 중 하나다(지금 ${decider || '빈칸'}). 예: 사용자 2026-12-01${manyDates(decider) ? '. 날짜가 둘 이상이다. 마지막 결정자 하나만 두고 이전 결정은 답이나 근거 칸으로 옮긴다' : ''}`)
+    else if (!DECIDER.test(decider))
+      rowProblem(
+        problems,
+        scope,
+        line,
+        `${did}: 누가 칸은 「사용자 YYYY-MM-DD」(괄호 설명 가능), 「작성자」, 「작성자(위임)」, 「코디네이터 대리 YYYY-MM-DD」 중 하나다(지금 ${decider || '빈칸'}). 예: 사용자 2026-12-01${manyDates(decider) ? '. 날짜가 둘 이상이다. 마지막 결정자 하나만 두고 이전 결정은 답이나 근거 칸으로 옮긴다' : ''}`,
+      )
     const explanation = /\(([^()]*)\)$/.exec(decider)?.[1] ?? ''
     if (/대기|미정|tbd/i.test(explanation)) problems.push(`${did}: 누가 칸의 괄호 설명에 미확정 상태가 있다(${explanation}). 결정을 확정한 뒤 기록한다`)
     if (!reason) problems.push(`${did}: 근거 칸이 비었다`)
@@ -337,15 +343,12 @@ function checkStaleSpecDetails(found: Map<string, string>): string[] {
   const warnings: string[] = []
   function checkCell(id: string, label: string, cell = '', reason = false): void {
     const prose = cell.replace(MARKDOWN_LINK, reason ? '' : '$1').replace(URL, '')
-    const datedMeasurement = reason && [...prose.matchAll(/\b([0-9]{4}-[0-9]{2}-[0-9]{2})\s+실측/gu)]
-      .some((match) => validDate(match[1]))
+    const datedMeasurement = reason && [...prose.matchAll(/\b([0-9]{4}-[0-9]{2}-[0-9]{2})\s+실측/gu)].some((match) => validDate(match[1]))
     const details: string[] = []
     if (SOURCE_PATH.test(prose) || FILE_LINE.test(prose)) details.push('소스 경로')
     if (FILE_LINE.test(prose) || SOURCE_LINE.test(prose)) details.push('줄 번호')
-    if (!datedMeasurement && [...prose.matchAll(CODE_COUNT)].some((match) =>
-      !QUOTA_PREFIX.test(prose.slice(0, match.index)) &&
-      !QUOTA_SUFFIX.test(prose.slice(match.index + match[0].length)),
-    )) details.push('코드 개수')
+    if (!datedMeasurement && [...prose.matchAll(CODE_COUNT)].some((match) => !QUOTA_PREFIX.test(prose.slice(0, match.index)) && !QUOTA_SUFFIX.test(prose.slice(match.index + match[0].length))))
+      details.push('코드 개수')
     if (details.length) warnings.push(`경고: ${id} ${label} 칸의 ${details.join('·')}는 코드가 바뀌면 낡는다. 동작을 적거나 원본을 링크한다`)
   }
 
@@ -577,7 +580,10 @@ export function checkVerification(text: string, assigned: Set<string>): string[]
     const owner = owned ? cells[5] : ''
     const prerequisite = cells[width - 2]
     const timing = cells[width - 1]
-    for (const id of rid.split(/[,、]/).map((value) => value.trim()).filter(Boolean)) {
+    for (const id of rid
+      .split(/[,、]/)
+      .map((value) => value.trim())
+      .filter(Boolean)) {
       if (!ID.test(id)) problems.push(`인수 검증에 이번 PR 범위 밖의 요구사항: ${id}. 한 칸에 ID 를 쉼표로 나눠 적는다`)
       else if (!assigned.has(id)) problems.push(`인수 검증에 이번 PR 범위 밖의 요구사항: ${id}`)
       else covered.add(id)
@@ -621,7 +627,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every((x) => typeof x === 'string')
 
 export function checkPlan(
-  data: unknown, root: string, expectedSpec: string | null = null, planPath: string | null = null, requireVerification = false,
+  data: unknown,
+  root: string,
+  expectedSpec: string | null = null,
+  planPath: string | null = null,
+  requireVerification = false,
   scopeFor?: (doc: Doc) => LineScope | undefined,
 ): string[] {
   if (!isRecord(data)) return ['계획 index 는 객체여야 한다']
@@ -668,17 +678,18 @@ export function checkPlan(
   const planDocs = data.plan_commit_requirements
   if (planDocs !== undefined) {
     if (!isRecord(planDocs)) problems.push('plan_commit_requirements 는 요구사항 ID 와 문서 경로의 객체여야 한다')
-    else for (const [id, value] of Object.entries(planDocs)) {
-      if (!assigned.includes(id)) problems.push(`계획 문서에 이번 PR 범위 밖의 요구사항: ${id}`)
-      try {
-        const document = inside(root, value)
-        if (!document.endsWith('.md') || !pyStrip(readText(document))) throw new ValueError('내용이 있는 Markdown 문서가 필요하다')
-        documented.add(id)
-      } catch (error) {
-        if (!isExpected(error)) throw error
-        problems.push(`${id}: 계획 커밋의 문서를 읽을 수 없다: ${errorText(error)}`)
+    else
+      for (const [id, value] of Object.entries(planDocs)) {
+        if (!assigned.includes(id)) problems.push(`계획 문서에 이번 PR 범위 밖의 요구사항: ${id}`)
+        try {
+          const document = inside(root, value)
+          if (!document.endsWith('.md') || !pyStrip(readText(document))) throw new ValueError('내용이 있는 Markdown 문서가 필요하다')
+          documented.add(id)
+        } catch (error) {
+          if (!isExpected(error)) throw error
+          problems.push(`${id}: 계획 커밋의 문서를 읽을 수 없다: ${errorText(error)}`)
+        }
       }
-    }
   }
   const phases = data.phases
   if (!Array.isArray(phases) || phases.length === 0) return [...problems, '요구사항을 구현할 phases 배열이 필요하다']
@@ -740,10 +751,13 @@ export function run(argv: string[], cwd: string): Run {
   }
   const demoted: string[] = []
   const scopes = new Map<string, LineScope | undefined>()
-  const scopeFor = base === undefined ? undefined : (doc: Doc) => {
-    if (!scopes.has(doc.key)) scopes.set(doc.key, lineScope(cwd, base, doc, demoted))
-    return scopes.get(doc.key)
-  }
+  const scopeFor =
+    base === undefined
+      ? undefined
+      : (doc: Doc) => {
+          if (!scopes.has(doc.key)) scopes.set(doc.key, lineScope(cwd, base, doc, demoted))
+          return scopes.get(doc.key)
+        }
   let problems: string[]
   const warnings: string[] = []
   const specProxyDecisions: string[] | undefined = listProxyDecisions ? [] : undefined
@@ -764,10 +778,9 @@ export function run(argv: string[], cwd: string): Run {
     if (!isExpected(error)) throw error
     return { code: 2, stdout: '', stderr: `${errorText(error)}\n` }
   }
-  const lines = problems.length ? [...new Set(problems)] : [
-    ...(specProxyDecisions ?? []).map((row) => `${specArg} (스펙) ${row}`),
-    ...(designProxyDecisions ?? []).map((row) => `${designArg} (설계) ${row}`),
-  ]
+  const lines = problems.length
+    ? [...new Set(problems)]
+    : [...(specProxyDecisions ?? []).map((row) => `${specArg} (스펙) ${row}`), ...(designProxyDecisions ?? []).map((row) => `${designArg} (설계) ${row}`)]
   const out = lines.map((line) => `${line}\n`).join('')
   warnings.push(...demoted.map((problem) => `경고(--base ${base} 에 이미 있던 줄): ${problem}`))
   const stderr = [...new Set(warnings)].map((warning) => `${warning}\n`).join('')

@@ -60,10 +60,14 @@ test('step-add, step-edit, detail-add, detail-edit, step-mark wait 가 어긴 �
     }
     // CLI 는 거절을 종료 코드 1 과 stderr 의 거절 글로 낸다
     const refused = runIn(t.file, ['step-add', 'a', '2. 확인(CI 통과)'])
-    assert.equal(refused.code, 1); assert.notEqual(refused.stderr.trim(), ''); assert.equal(readFileSync(t.file, 'utf8'), before)
+    assert.equal(refused.code, 1)
+    assert.notEqual(refused.stderr.trim(), '')
+    assert.equal(readFileSync(t.file, 'utf8'), before)
     assert.equal(kindOf(tx(t.file, { kind: 'step-add', id: 'a', text: '2. 머지' })), 'ok')
     assert.equal(kindOf(tx(t.file, { kind: 'step-mark', id: 'a', number: 1, mark: 'wait', condition: '기획 답' })), 'ok')
-  } finally { t.cleanup() }
+  } finally {
+    t.cleanup()
+  }
 })
 
 test('set --detail 의 통째 저장과 옛 긴 줄은 거절하지 않는다', () => {
@@ -72,7 +76,9 @@ test('set --detail 의 통째 저장과 옛 긴 줄은 거절하지 않는다', 
     seed(t.file, { id: 'a', status: 'decide', details: [`1. ${LONG}`] })
     assert.equal(kindOf(tx(t.file, { kind: 'set', id: 'a', detail: [`1. ${LONG}`, '남은 일: 다음 PR'] })), 'ok')
     assert.equal(kindOf(tx(t.file, { kind: 'step', id: 'a', number: 1 })), 'ok')
-  } finally { t.cleanup() }
+  } finally {
+    t.cleanup()
+  }
 })
 
 test('step-add 의 긴 워크트리 괄호와 step-edit --event 는 통과하고 긴 괄호 글은 거절한다', () => {
@@ -82,5 +88,7 @@ test('step-add 의 긴 워크트리 괄호와 step-edit --event 는 통과하고
     assert.equal(kindOf(tx(t.file, { kind: 'step-add', id: 'a', text: `PR (${'w'.repeat(50)})` })), 'ok')
     assert.equal(kindOf(tx(t.file, { kind: 'step-edit', id: 'a', number: 1, text: '1. 구현 확인', event: '12 merge' })), 'ok')
     assert.equal(kindOf(tx(t.file, { kind: 'step-add', id: 'a', text: `4. 머지 (${'가'.repeat(78)} 글)` })), 'line-rule')
-  } finally { t.cleanup() }
+  } finally {
+    t.cleanup()
+  }
 })

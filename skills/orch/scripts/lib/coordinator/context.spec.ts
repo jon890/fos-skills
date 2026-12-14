@@ -222,7 +222,11 @@ describe('채우기', () => {
 
 describe('사용법 오류', () => {
   test('줄여 쓴 문맥 인자는 오류다', () => {
-    for (const argv of [['loop', 'start', '--re', 'x'], ['loop', 'start', '--ru=x'], ['cleanup', 'sweep', '--specs', 'x']]) {
+    for (const argv of [
+      ['loop', 'start', '--re', 'x'],
+      ['loop', 'start', '--ru=x'],
+      ['cleanup', 'sweep', '--specs', 'x'],
+    ]) {
       const r = fill(argv, worktree)
       assert.ok('error' in r, argv.join(' '))
       assert.match(r.error, /줄여 쓴 것이다/)

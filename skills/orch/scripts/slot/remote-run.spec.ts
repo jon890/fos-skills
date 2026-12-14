@@ -21,7 +21,29 @@ const SCRIPT = fileURLToPath(new URL('./heavy-slot.ts', import.meta.url))
 const NODE = process.execPath
 // 저장소 루트 기준 경로. 임시 저장소에도 같은 자리에 둔다
 const RUN_TESTS_FILES = ['scripts/run-tests.ts', 'scripts/test-runner/run-tests-reporter.ts', 'scripts/test-runner/test-select.ts', 'scripts/lib/is-main.ts']
-const CLEAR = ['XDG_CACHE_HOME', 'JAVA_HOME', 'JAVA_TOOL_OPTIONS', 'GRADLE_OPTS', 'GRADLE_USER_HOME', 'PLAYWRIGHT_BROWSERS_PATH', 'FAKE_REMOTE_PATH', 'HEAVY_SLOT_DIR', 'HEAVY_SLOT_HELD', 'HEAVY_SLOTS', 'HEAVY_EXCLUSIVE', 'HEAVY_POLL', 'HEAVY_IDLE_WAIT', 'HEAVY_STATE_WAIT', 'HEAVY_RAISE_SEC', 'MEM_GATE', 'ORCH_DIR', 'ORCH_MACHINE_DIR', 'ORCH_MACHINE_CONFIG', 'ORCH_CAPACITY_FORCE', 'FAKE_SSH_MODE']
+const CLEAR = [
+  'XDG_CACHE_HOME',
+  'JAVA_HOME',
+  'JAVA_TOOL_OPTIONS',
+  'GRADLE_OPTS',
+  'GRADLE_USER_HOME',
+  'PLAYWRIGHT_BROWSERS_PATH',
+  'FAKE_REMOTE_PATH',
+  'HEAVY_SLOT_DIR',
+  'HEAVY_SLOT_HELD',
+  'HEAVY_SLOTS',
+  'HEAVY_EXCLUSIVE',
+  'HEAVY_POLL',
+  'HEAVY_IDLE_WAIT',
+  'HEAVY_STATE_WAIT',
+  'HEAVY_RAISE_SEC',
+  'MEM_GATE',
+  'ORCH_DIR',
+  'ORCH_MACHINE_DIR',
+  'ORCH_MACHINE_CONFIG',
+  'ORCH_CAPACITY_FORCE',
+  'FAKE_SSH_MODE',
+]
 const GIT_ENV = { ...GIT_ISOLATION, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' }
 
 const FAKE_SSH = `#!/bin/sh
@@ -103,7 +125,12 @@ function noNodePath(): string {
 
 function records(): Record<string, unknown>[] {
   const file = join(repo, '.orch', 'state', 'remote-runs.jsonl')
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+  return existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+    : []
 }
 
 function leftovers(): string[] {
@@ -261,7 +288,7 @@ describe('원격 실행 결과', () => {
 
   test('검사가 줄바꿈 없이 표준 오류를 끝내도 실패 코드를 검사 결과로 보고 맥에서 다시 돌리지 않는다', async () => {
     setConfig({ remote: REMOTE })
-    check("printf partial >&2\nexit 3")
+    check('printf partial >&2\nexit 3')
     const got = await slot(['--', './check.sh'])
     assert.equal(got.code, 3, got.stderr)
     assert.match(got.stderr, /partial\n/)
@@ -313,7 +340,9 @@ describe('원격 실행 결과', () => {
     setConfig({ remote: { ...REMOTE, commands: ['gradlew'], when: 'busy' } })
     writeFileSync(join(repo, 'gradlew'), '#!/bin/sh\npwd\n', { mode: 0o755 })
     const got = await slot(['--', './gradlew', 'test'], {
-      HEAVY_SLOT_DIR: '', ORCH_CAPACITY_FORCE: 'cpu', JAVA_HOME: join(tmp, 'missing-jdk'),
+      HEAVY_SLOT_DIR: '',
+      ORCH_CAPACITY_FORCE: 'cpu',
+      JAVA_HOME: join(tmp, 'missing-jdk'),
     })
     assert.equal(got.code, 0, got.stderr)
     assert.match(got.stdout, /orch-remote-/)
@@ -348,7 +377,10 @@ describe('호스트별 자리와 보내기 직전 확인', () => {
     assert.equal(b.stdout.trim(), repo)
     assert.match(b.stderr, /설정의 remote 가 바뀌었다/)
     assert.equal(sshCalls().length, 1)
-    assert.deepEqual(records().map((row) => row.result), ['passed', 'mismatch'])
+    assert.deepEqual(
+      records().map((row) => row.result),
+      ['passed', 'mismatch'],
+    )
   })
 
   test('heavy-slot 이 KILL 로 죽으면 지킴이가 ssh 와 원격 검사를 끝낸다', async () => {
@@ -396,7 +428,7 @@ describe('호스트별 자리와 보내기 직전 확인', () => {
 
 describe('원격으로 보내는 명령줄', () => {
   // 파일 자신의 경로와 작업 폴더를 내고 받은 코드로 끝난다. 원격 사본이 돌았는지 맥 원본이 돌았는지 경로로 구분한다
-  const CHECK_MJS = "console.log(import.meta.filename)\nconsole.log(process.cwd())\nprocess.exit(Number(process.argv[2] ?? 0))\n"
+  const CHECK_MJS = 'console.log(import.meta.filename)\nconsole.log(process.cwd())\nprocess.exit(Number(process.argv[2] ?? 0))\n'
   const MJS = { host: 'homeserver', commands: ['check\\.mjs'] }
 
   function remoteBin(): string {
@@ -550,7 +582,10 @@ describe('run-tests.ts 가 스스로 대기열을 거쳐 원격으로 갈 때', 
     const extra = setupRunTests(OK)
     const got = await runTests({ ...extra, FAKE_REMOTE_PATH: noNodePath() })
     assert.equal(got.code, 127, got.stdout + got.stderr)
-    assert.deepEqual(records().map((row) => [row.result, row.code]), [['failed', 127]])
+    assert.deepEqual(
+      records().map((row) => [row.result, row.code]),
+      [['failed', 127]],
+    )
   })
 })
 
@@ -595,7 +630,13 @@ describe('Gradle 과 브라우저 검사의 원격 준비', () => {
     writeFileSync(join(repo, 'package-lock.json'), `{"lockfileVersion":3,"r":"${revision}","o":${JSON.stringify(overrides)}}\n`)
     const bin = join(tmp, 'remote-npm')
     mkdirSync(bin, { recursive: true })
-    const json = JSON.stringify({ browsers: [{ name: 'chromium', revision }, { name: 'chromium-headless-shell', revision }, { name: 'webkit', revision, revisionOverrides: overrides }] })
+    const json = JSON.stringify({
+      browsers: [
+        { name: 'chromium', revision },
+        { name: 'chromium-headless-shell', revision },
+        { name: 'webkit', revision, revisionOverrides: overrides },
+      ],
+    })
     writeFileSync(join(bin, 'npm'), `#!/bin/sh\nmkdir -p node_modules/playwright-core\nprintf '%s' '${json}' > node_modules/playwright-core/browsers.json\n`)
     chmodSync(join(bin, 'npm'), 0o755)
     return `${bin}:${NODE_DIR}:/usr/bin:/bin`
@@ -751,7 +792,13 @@ describe('Gradle 과 브라우저 검사의 원격 준비', () => {
       mkdirSync(dirname(join(repo, name)), { recursive: true })
       writeFileSync(join(repo, name), `${name}\n`)
     }
-    assert.equal(gradleHash(repo, files.filter((name) => name !== 'gradlew')), null)
+    assert.equal(
+      gradleHash(
+        repo,
+        files.filter((name) => name !== 'gradlew'),
+      ),
+      null,
+    )
     const first = gradleHash(repo, files)
     writeFileSync(join(repo, 'src/Main.java'), 'changed\n')
     assert.equal(gradleHash(repo, files), first, '소스 변경은 해시를 바꾸지 않는다')

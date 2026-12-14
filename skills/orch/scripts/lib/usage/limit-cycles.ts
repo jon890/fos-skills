@@ -19,16 +19,17 @@ export type LimitCycles = Record<string, LimitCycle>
 const FILE = 'limit-cycles.json'
 const HOUR = 3600_000
 
-export const limitId = (window: { label: string; limit?: string }): string => window.limit ? `${window.limit} ${window.label}` : window.label
+export const limitId = (window: { label: string; limit?: string }): string => (window.limit ? `${window.limit} ${window.label}` : window.label)
 export const roundedReset = (resetsAt: number): number => Math.round(resetsAt / HOUR) * HOUR
-export const cycleKey = (provider: string, account: string, limit: string, resetsAt: number): string =>
-  [provider, account, limit, new Date(roundedReset(resetsAt)).toISOString()].join('\t')
+export const cycleKey = (provider: string, account: string, limit: string, resetsAt: number): string => [provider, account, limit, new Date(roundedReset(resetsAt)).toISOString()].join('\t')
 
 export function readLimitCycles(repo: string): LimitCycles {
   try {
     const data = JSON.parse(readFileSync(join(pathOf('state', repo), FILE), 'utf8'))
     return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
-  } catch { return {} }
+  } catch {
+    return {}
+  }
 }
 
 // 읽은 값을 열쇠마다 합친다. 계정을 모르는 판독과 사용량이 없는 창은 남기지 않는다
@@ -44,15 +45,23 @@ export function mergeReadings(cycles: LimitCycles, readings: LimitReading[]): Li
       const old = next[key]
       next[key] = old
         ? { ...old, max_used: Math.max(old.max_used, window.used), first_at: old.first_at < at ? old.first_at : at, last_at: old.last_at > at ? old.last_at : at }
-        : { provider: reading.provider, account: reading.account, limit, label: window.label, max_used: window.used, first_at: at, last_at: at,
-          resets_at: new Date(roundedReset(window.resetsAt)).toISOString() }
+        : {
+            provider: reading.provider,
+            account: reading.account,
+            limit,
+            label: window.label,
+            max_used: window.used,
+            first_at: at,
+            last_at: at,
+            resets_at: new Date(roundedReset(window.resetsAt)).toISOString(),
+          }
     }
   }
   return next
 }
 
 export function recordLimitCycles(repo: string, readings: LimitReading[]): void {
-  if (!readings.some(r => r.account && r.windows.some(w => w.used !== null))) return
+  if (!readings.some((r) => r.account && r.windows.some((w) => w.used !== null))) return
   const file = join(ensure('state', repo), FILE)
   withFileLock(file, () => {
     const next = mergeReadings(readLimitCycles(repo), readings)
@@ -65,10 +74,17 @@ export function recordLimitCycles(repo: string, readings: LimitReading[]): void 
 // 여러 저장소의 기록을 열쇠마다 합친다. 같은 계정을 여러 저장소의 루프가 읽어 저장소마다 따로 쌓이기 때문이다. max_used 는 큰 값을 쓴다
 export function combineCycles(all: LimitCycles[]): LimitCycles {
   const out: LimitCycles = {}
-  for (const cycles of all) for (const [key, cycle] of Object.entries(cycles)) {
-    const old = out[key]
-    out[key] = !old ? cycle : { ...old, max_used: Math.max(old.max_used, cycle.max_used),
-      first_at: old.first_at < cycle.first_at ? old.first_at : cycle.first_at, last_at: old.last_at > cycle.last_at ? old.last_at : cycle.last_at }
-  }
+  for (const cycles of all)
+    for (const [key, cycle] of Object.entries(cycles)) {
+      const old = out[key]
+      out[key] = !old
+        ? cycle
+        : {
+            ...old,
+            max_used: Math.max(old.max_used, cycle.max_used),
+            first_at: old.first_at < cycle.first_at ? old.first_at : cycle.first_at,
+            last_at: old.last_at > cycle.last_at ? old.last_at : cycle.last_at,
+          }
+    }
   return out
 }

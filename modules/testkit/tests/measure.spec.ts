@@ -35,10 +35,7 @@ describe('measure.ts', () => {
   it('기동 수를 세는 실행만 실패하면 표에 적고 1 로 끝난다', () => {
     const { dir } = copyRepo(join(tempDir(), 'r'))
     mkdirSync(join(dir, 't'))
-    writeFileSync(
-      join(dir, 't/only-count.spec.ts'),
-      "import { it } from 'node:test'\nit('x', () => { if (process.env.TESTKIT_MEASURE_LOG) throw new Error('계측 때만 실패') })\n",
-    )
+    writeFileSync(join(dir, 't/only-count.spec.ts'), "import { it } from 'node:test'\nit('x', () => { if (process.env.TESTKIT_MEASURE_LOG) throw new Error('계측 때만 실패') })\n")
     git(dir, ['add', '-A'])
     git(dir, ['commit', '-q', '-m', 'add'])
     const done = runCommand([process.execPath, MEASURE, '--before', 'HEAD', '--after', 'HEAD', '--runs', '1', 't/only-count.spec.ts'], { cwd: dir })

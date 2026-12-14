@@ -17,7 +17,26 @@ import { accessSync, constants, lstatSync, readdirSync, writeFileSync } from 'no
 import { readArgs, type Entry } from './cli.ts'
 import { isMain, rjust, runText, which, write } from './io.ts'
 import { PY_SPACE, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
-import { basename, dumpJson, exists, expanduser, formatLocal, isDir, isSymlink, mtimeSeconds, osErrorMessage, osJoin, parsePyInt, pyFixed, pyFloorDiv, PyFloat, pyResolve, pyTime, splitWhitespace, walk } from './pylike.ts'
+import {
+  basename,
+  dumpJson,
+  exists,
+  expanduser,
+  formatLocal,
+  isDir,
+  isSymlink,
+  mtimeSeconds,
+  osErrorMessage,
+  osJoin,
+  parsePyInt,
+  pyFixed,
+  pyFloorDiv,
+  PyFloat,
+  pyResolve,
+  pyTime,
+  splitWhitespace,
+  walk,
+} from './pylike.ts'
 
 const USAGE = `usage: survey_system.ts [-h] [--trash-json-out FILE]
 `
@@ -298,7 +317,9 @@ function surveyApplications(): void {
   const root = '/Applications'
   let names: string[]
   try {
-    names = readdirSync(root).filter((name) => name.endsWith('.app')).sort(pyStrCompare)
+    names = readdirSync(root)
+      .filter((name) => name.endsWith('.app'))
+      .sort(pyStrCompare)
   } catch {
     write(1, '/Applications 목록을 읽지 못했다\n')
     return
@@ -536,7 +557,20 @@ function surveySnapshots(trashJsonOut?: string): void {
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
   if (typeof args === 'number') return args
-  for (const step of [surveyDisk, surveyMemory, surveyRss, surveyBigDirs, surveyApplications, surveyToolCaches, surveyUpdaters, surveyDotCache, surveyCodexReleases, surveyCursorSnapshots, surveyMisePrune]) step()
+  for (const step of [
+    surveyDisk,
+    surveyMemory,
+    surveyRss,
+    surveyBigDirs,
+    surveyApplications,
+    surveyToolCaches,
+    surveyUpdaters,
+    surveyDotCache,
+    surveyCodexReleases,
+    surveyCursorSnapshots,
+    surveyMisePrune,
+  ])
+    step()
   surveySnapshots(args.options['trash-json-out'] as string | undefined)
   return 0
 }

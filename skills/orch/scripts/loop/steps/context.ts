@@ -177,5 +177,16 @@ export function stepContext(config: Context, n: number, kind: StepContext['kind'
 }
 
 export function initialState(): StepState {
-  return { errors: {}, waiting: new Map(), pending: new Map(), acknowledged: new Map(), prs: { ok: false, error: '열린 PR 을 아직 읽지 않았다' }, ciStale: new Set(), base: '', tails: new Map(), conflictBase: '', found: null }
+  return {
+    errors: {},
+    waiting: new Map(),
+    pending: new Map(),
+    acknowledged: new Map(),
+    prs: { ok: false, error: '열린 PR 을 아직 읽지 않았다' },
+    ciStale: new Set(),
+    base: '',
+    tails: new Map(),
+    conflictBase: '',
+    found: null,
+  }
 }

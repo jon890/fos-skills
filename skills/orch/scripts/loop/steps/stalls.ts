@@ -138,8 +138,11 @@ async function watchStalls(
           limitedNotified = true
           recordLimitStop(ctx.repo, dispatch, provider || null)
           if (provider) {
-            try { recordWorkerLimited(Date.now(), { run, provider, dispatch }) }
-            catch (error) { log(`orch-loop: 사용 한도 확인 기록을 쓰지 못했다: ${oneLine(error)}`) }
+            try {
+              recordWorkerLimited(Date.now(), { run, provider, dispatch })
+            } catch (error) {
+              log(`orch-loop: 사용 한도 확인 기록을 쓰지 못했다: ${oneLine(error)}`)
+            }
           }
           log(text)
         } catch (e) {
@@ -150,8 +153,11 @@ async function watchStalls(
         const projection = isObject(row.projection) ? row.projection : {}
         const provider = isObject(projection.provider) && typeof projection.provider.id === 'string' ? projection.provider.id.trim() : ''
         if (provider) {
-          try { addLimitedDispatch(run, provider, dispatch) }
-          catch (error) { log(`orch-loop: 사용 한도 기록에 dispatch 를 보충하지 못했다: ${oneLine(error)}`) }
+          try {
+            addLimitedDispatch(run, provider, dispatch)
+          } catch (error) {
+            log(`orch-loop: 사용 한도 기록에 dispatch 를 보충하지 못했다: ${oneLine(error)}`)
+          }
         }
       }
       // 정상 화면으로 돌아와도 한도 알림 기록은 두되 일반 오류 감시는 계속한다.

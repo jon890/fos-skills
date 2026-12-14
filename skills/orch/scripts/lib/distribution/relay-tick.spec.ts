@@ -15,13 +15,23 @@ describe('질문 전달의 다시 보내기', () => {
     const w = await relayWorld()
     ok(await board(w.b, 'step-add', 'issue-7', '구현'))
     const id = idOf((await ask(w)).stdout)
-    assert.deepEqual(kinds(await relayTick(w.b, 'run_b', 29)).filter((k) => k.startsWith('RELAY-')), [])
+    assert.deepEqual(
+      kinds(await relayTick(w.b, 'run_b', 29)).filter((k) => k.startsWith('RELAY-')),
+      [],
+    )
     assert.ok(kinds(await relayTick(w.b, 'run_b', 31)).includes(`RELAY-RESENT ${id} 질문`))
     assert.equal(subjects(w, '[orch 질문] ').length, 2)
     const unreachable = kinds(await relayTick(w.b, 'run_b', 62))
-    assert.ok(unreachable.some((k) => k.startsWith(`RELAY-UNREACHABLE ${id} issue-7 `)), unreachable.join('\n'))
+    assert.ok(
+      unreachable.some((k) => k.startsWith(`RELAY-UNREACHABLE ${id} issue-7 `)),
+      unreachable.join('\n'),
+    )
     assert.match((JSON.parse((await board(w.b, 'steps', 'issue-7')).stdout) as Array<{ text: string }>)[0].text, /\[wait: 맥이 응답하지 않아 답을 기다린다\]/)
-    assert.deepEqual(kinds(await relayTick(w.b, 'run_b', 120)).filter((k) => k.startsWith('RELAY-UNREACHABLE')), [], '한 번만 알린다')
+    assert.deepEqual(
+      kinds(await relayTick(w.b, 'run_b', 120)).filter((k) => k.startsWith('RELAY-UNREACHABLE')),
+      [],
+      '한 번만 알린다',
+    )
     // 늦게라도 맥이 받으면 기다림 표시를 질문 대기로 되돌린다
     ok(await syncA(w))
     ok(await syncB(w))
@@ -61,7 +71,15 @@ describe('질문 전달의 다시 보내기', () => {
 
   test('보내지 못한 질문은 다음 틱에 바로 다시 보낸다', async () => {
     const w = await relayWorld()
-    const failed = await relay({ ...w.b, env: { ...w.b.env, FAKE_ORCA_FAIL: '1' } }, 'ask', 'issue-7', '--kind', 'confirm', '--question', '스펙을 확인해 달라: https://github.com/jon890/fos-skills/blob/feat/x/docs/spec.md')
+    const failed = await relay(
+      { ...w.b, env: { ...w.b.env, FAKE_ORCA_FAIL: '1' } },
+      'ask',
+      'issue-7',
+      '--kind',
+      'confirm',
+      '--question',
+      '스펙을 확인해 달라: https://github.com/jon890/fos-skills/blob/feat/x/docs/spec.md',
+    )
     ok(failed)
     const id = /^RELAY-WAIT (\S+) 질문을 보내지 못했다/m.exec(failed.stdout)?.[1]
     assert.ok(id, failed.stdout)
@@ -78,7 +96,11 @@ describe('질문 전달의 다시 보내기', () => {
     const id = /^RELAY-WAIT (\S+) /m.exec(failed.stdout)![1]
     assert.equal(told(await relayTick(w.b, 'run_b', 1, { env: fail })).filter((k) => k.startsWith(`RELAY-WAIT ${id} `)).length, 1)
     assert.equal(relays(w.b)[0].resendDue, undefined)
-    assert.deepEqual(told(await relayTick(w.b, 'run_b', 2, { env: fail })).filter((k) => k.startsWith('RELAY-')), [], '다음 틱은 조용하다')
+    assert.deepEqual(
+      told(await relayTick(w.b, 'run_b', 2, { env: fail })).filter((k) => k.startsWith('RELAY-')),
+      [],
+      '다음 틱은 조용하다',
+    )
     assert.equal(told(await relayTick(w.b, 'run_b', 32, { env: fail })).filter((k) => k.startsWith(`RELAY-WAIT ${id} `)).length, 1, '30분 뒤 한 번 다시 보낸다')
     assert.ok(told(await relayTick(w.b, 'run_b', 63, { env: fail })).some((k) => k.startsWith(`RELAY-UNREACHABLE ${id} `)))
   })
@@ -100,7 +122,10 @@ describe('루프에서 도는 자리', () => {
     const w = await relayWorld()
     const id = idOf((await ask(w)).stdout)
     const tick = await relayTick(w.a, 'run_a', 1, { offline: true })
-    assert.ok(told(tick).some((k) => k.startsWith(`RELAY-QUESTION ${id} mac-b `)), kinds(tick).join('\n'))
+    assert.ok(
+      told(tick).some((k) => k.startsWith(`RELAY-QUESTION ${id} mac-b `)),
+      kinds(tick).join('\n'),
+    )
     assert.ok(tick.log.includes('HANDOFF-SYNC 1'))
   })
 
@@ -109,7 +134,11 @@ describe('루프에서 도는 자리', () => {
     const id = idOf((await ask(w)).stdout)
     const first = told(await relayTick(w.a, 'run_a', 1))
     assert.equal(first.filter((k) => k.startsWith(`RELAY-QUESTION ${id} `)).length, 1, '받으며 한 번만 알린다')
-    assert.deepEqual(told(await relayTick(w.a, 'run_a', 2)).filter((k) => k.startsWith('RELAY-QUESTION')), [], '같은 Run 에는 다시 알리지 않는다')
+    assert.deepEqual(
+      told(await relayTick(w.a, 'run_a', 2)).filter((k) => k.startsWith('RELAY-QUESTION')),
+      [],
+      '같은 Run 에는 다시 알리지 않는다',
+    )
     const moved = told(await relayTick(w.a, 'run_a2', 3))
     assert.equal(moved.filter((k) => k.startsWith(`RELAY-QUESTION ${id} `)).length, 1)
     assert.equal(relays(w.a)[0].run, 'run_a2', '카드를 지금 주 Run 으로 옮긴다')
@@ -124,7 +153,10 @@ describe('루프에서 도는 자리', () => {
     workerState(w, { ended: true, answerable: false })
     const first = await relayTick(w.b, 'run_b', 1)
     assert.equal(told(first).filter((k) => k.startsWith(`RELAY-ANSWER ${id} `)).length, 1)
-    assert.deepEqual(told(await relayTick(w.b, 'run_b', 2)).filter((k) => k.startsWith('RELAY-ANSWER')), [])
+    assert.deepEqual(
+      told(await relayTick(w.b, 'run_b', 2)).filter((k) => k.startsWith('RELAY-ANSWER')),
+      [],
+    )
     assert.equal(told(await relayTick(w.b, 'run_b2', 3)).filter((k) => k.startsWith(`RELAY-ANSWER ${id} issue-7`)).length, 1)
   })
 

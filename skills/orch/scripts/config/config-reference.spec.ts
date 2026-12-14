@@ -114,7 +114,16 @@ test('교체에 실패하면 이전 참고 파일을 남기고 다음 호출에�
   refreshReference(repo, { scriptsDir: fakeBundle('1.0.0') })
   const before = readFileSync(reference(repo), 'utf8')
   const next = fakeBundle('2.0.0')
-  assert.throws(() => refreshReference(repo, { scriptsDir: next, rename: () => { throw new Error('디스크가 찼다') } }), /디스크가 찼다/)
+  assert.throws(
+    () =>
+      refreshReference(repo, {
+        scriptsDir: next,
+        rename: () => {
+          throw new Error('디스크가 찼다')
+        },
+      }),
+    /디스크가 찼다/,
+  )
   assert.equal(readFileSync(reference(repo), 'utf8'), before)
   assert.equal(execFileSync('ls', ['-A', join(repo, '.orch')], { encoding: 'utf8' }).includes('.tmp'), false, '임시 파일이 남으면 안 된다')
   assert.equal(refreshReference(repo, { scriptsDir: next }).status, 'written')
@@ -180,10 +189,11 @@ test('진입점은 orch 루트가 있는 저장소에서 참고 파일을 만들
   assert.ok(!existsSync(join(bare, '.orch')), '루트가 없는 저장소에는 만들지 않는다')
 })
 
-const stub = (status: number, calls: string[][]) => ((_cmd: string, args: string[]) => {
-  calls.push(args)
-  return { status, error: undefined }
-}) as unknown as typeof spawnSync
+const stub = (status: number, calls: string[][]) =>
+  ((_cmd: string, args: string[]) => {
+    calls.push(args)
+    return { status, error: undefined }
+  }) as unknown as typeof spawnSync
 
 test('생성기가 실패하면 같은 지문으로 일정 시간 다시 띄우지 않고, 시간이 지나면 다시 시도한다', () => {
   const repo = gitRepo()

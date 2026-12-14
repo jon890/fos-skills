@@ -29,9 +29,7 @@ function fakeDocker(state: { containers: Container[]; images?: Image[]; networks
     const [cmd, sub] = args
     if (cmd === 'ps') return ok(state.containers.map((c) => c.id).join('\n'))
     if (cmd === 'container' && sub === 'inspect') {
-      const rows = state.containers
-        .filter((c) => args.includes(c.id))
-        .map((c) => ({ Id: c.id, Name: `/${c.name}`, Image: c.image, State: { Running: c.running }, Config: { Labels: c.labels } }))
+      const rows = state.containers.filter((c) => args.includes(c.id)).map((c) => ({ Id: c.id, Name: `/${c.name}`, Image: c.image, State: { Running: c.running }, Config: { Labels: c.labels } }))
       return ok(JSON.stringify(rows))
     }
     if (cmd === 'rm') {
@@ -41,7 +39,12 @@ function fakeDocker(state: { containers: Container[]; images?: Image[]; networks
     if (cmd === 'network' && sub === 'ls') {
       const filter = args[args.indexOf('--filter') + 1]
       const project = filter.split('=').at(-1)
-      return ok((state.networks ?? []).filter((n) => n.project === project).map((n) => `${n.id}\t${n.name}`).join('\n'))
+      return ok(
+        (state.networks ?? [])
+          .filter((n) => n.project === project)
+          .map((n) => `${n.id}\t${n.name}`)
+          .join('\n'),
+      )
     }
     if (cmd === 'network' && sub === 'rm') return ok()
     if (cmd === 'image' && sub === 'ls') return ok((state.images ?? []).map((i) => `${i.repository}\t${i.tag}\t${i.id}`).join('\n'))
@@ -98,13 +101,7 @@ describe('dockerRules', () => {
 describe('worktreeContainers', () => {
   test('working_dir 이 워크트리이거나 그 아래인 compose 컨테이너만 고른다', () => {
     const picked = worktreeContainers(
-      [
-        compose('a', 'feat-a', WT),
-        compose('b', 'feat-a', `${WT}/infra`),
-        compose('c', 'feat-ab', `${WT}b`),
-        compose('d', 'company', '/work/company'),
-        box('e', 'testcontainers-ryuk'),
-      ],
+      [compose('a', 'feat-a', WT), compose('b', 'feat-a', `${WT}/infra`), compose('c', 'feat-ab', `${WT}b`), compose('d', 'company', '/work/company'), box('e', 'testcontainers-ryuk')],
       [WT],
     )
     assert.deepEqual(
@@ -125,10 +122,7 @@ describe('ruleContainers', () => {
 
   test('이름의 PID 가 죽었으면 지우고 살아 있으면 남긴다', () => {
     const verdicts = ruleContainers(
-      [
-        box('a', 'mysql-migration-check-80925', { labels: { 'fos-assistant.temp': 'true' } }),
-        box('b', 'mysql-migration-check-111', { labels: { 'fos-assistant.temp': 'true' } }),
-      ],
+      [box('a', 'mysql-migration-check-80925', { labels: { 'fos-assistant.temp': 'true' } }), box('b', 'mysql-migration-check-111', { labels: { 'fos-assistant.temp': 'true' } })],
       rules,
       alive,
     )
@@ -148,10 +142,7 @@ describe('ruleContainers', () => {
 
   test('PID 묶음이 없는 규칙은 멈춘 컨테이너만 지운다', () => {
     const verdicts = ruleContainers(
-      [
-        box('a', 'other-temp', { labels: { 'fos-assistant.temp': '1' }, running: true }),
-        box('b', 'other-stopped', { labels: { 'fos-assistant.temp': '1' }, running: false }),
-      ],
+      [box('a', 'other-temp', { labels: { 'fos-assistant.temp': '1' }, running: true }), box('b', 'other-stopped', { labels: { 'fos-assistant.temp': '1' }, running: false })],
       rules,
       alive,
     )
@@ -166,11 +157,7 @@ describe('ruleContainers', () => {
 
   test('label 의 키=값 꼴은 값까지 맞춘다', () => {
     const exact = dockerRules({ docker: { containers: [{ label: 'role=temp' }] } }).containers
-    const verdicts = ruleContainers(
-      [box('a', 'x', { labels: { role: 'temp' }, running: false }), box('b', 'y', { labels: { role: 'db' }, running: false })],
-      exact,
-      alive,
-    )
+    const verdicts = ruleContainers([box('a', 'x', { labels: { role: 'temp' }, running: false }), box('b', 'y', { labels: { role: 'db' }, running: false })], exact, alive)
     assert.deepEqual(
       verdicts.map((v) => v.container.id),
       ['a'],
@@ -225,10 +212,7 @@ describe('dockerCleanup', () => {
     assert.ok(calls.some((c) => c.join(' ') === 'network rm n1'))
     // 볼륨 명령은 부르지 않는다
     assert.ok(!calls.some((c) => c[0] === 'volume'))
-    assert.deepEqual(lines, [
-      `Docker 컨테이너 삭제 feat-a-a (a): compose working_dir 이 지운 워크트리 ${WT} 아래다`,
-      'Docker 네트워크 삭제 feat-a_default: compose 프로젝트 feat-a',
-    ])
+    assert.deepEqual(lines, [`Docker 컨테이너 삭제 feat-a-a (a): compose working_dir 이 지운 워크트리 ${WT} 아래다`, 'Docker 네트워크 삭제 feat-a_default: compose 프로젝트 feat-a'])
   })
 
   test('같은 프로젝트 이름을 다른 체크아웃이 쓰면 네트워크를 남긴다', () => {

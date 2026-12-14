@@ -32,7 +32,12 @@ describe('맥으로 가져오기', () => {
     assert.match(back.stdout, /^HANDOFF-SENT issue-7 ho-\S+ mac-a$/m)
     assert.equal(relays(w.b)[0].state, 'closed')
     assert.equal(relays(w.b)[0].closedBy, 'pull')
-    assert.match(rawBox(w).messages.filter((m) => m.subject.startsWith('[orch 인계]')).at(-1)!.body, /---\n사용자 요청으로 맥으로 가져온다\.$/)
+    assert.match(
+      rawBox(w)
+        .messages.filter((m) => m.subject.startsWith('[orch 인계]'))
+        .at(-1)!.body,
+      /---\n사용자 요청으로 맥으로 가져온다\.$/,
+    )
     assert.ok(readRecords(w.b.repo).find((r) => r.id === ho)?.pullDoneAt)
 
     const received = await syncA(w)
@@ -41,7 +46,11 @@ describe('맥으로 가져오기', () => {
     assert.match(received.stdout, new RegExp(`^RELAY-CLOSED ${id} 맥으로 가져왔다$`, 'm'))
     assert.equal(cards(w.a)[0].state, 'cancelled')
     assert.ok(readRecords(w.a.repo).find((r) => r.id === ho)?.pullSettledAt, '되돌아온 인계를 받아 가져오기 요청을 끝낸다')
-    assert.deepEqual((await relayTick(w.a, 'run_a', 90)).notices.filter((n) => n.kind.startsWith('HANDOFF-PULL')), [], '끝난 요청은 다시 보내지 않는다')
+    assert.deepEqual(
+      (await relayTick(w.a, 'run_a', 90)).notices.filter((n) => n.kind.startsWith('HANDOFF-PULL')),
+      [],
+      '끝난 요청은 다시 보내지 않는다',
+    )
   })
 
   test('환경으로 알아보는 상대가 아니거나, 이 맥이 보낸 인계가 아니면 요청하지 않는다', async () => {

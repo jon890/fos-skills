@@ -35,11 +35,7 @@ test('기준 브랜치에 없는 기능 계획 폴더와 tasks 폴더를 알리�
   c.commit('tasks/plan3-a/index.json', 'old style plan')
   const done = c.check('--no-fetch')
   assert.equal(done.code, 1)
-  assert.equal(done.stdout, [
-    'docs/features/run-cancel/tasks/cancel-api: 계획 폴더는 PR 에 넣지 않는다',
-    'tasks/plan3-a: 계획 폴더는 PR 에 넣지 않는다',
-    '',
-  ].join('\n'))
+  assert.equal(done.stdout, ['docs/features/run-cancel/tasks/cancel-api: 계획 폴더는 PR 에 넣지 않는다', 'tasks/plan3-a: 계획 폴더는 PR 에 넣지 않는다', ''].join('\n'))
 })
 
 test('계획 폴더를 지운 뒤에는 0 이다', () => {
@@ -88,10 +84,7 @@ test('planFolderCandidates 는 features 아래 어느 깊이든 첫 tasks 폴더
     'docs/features/admin/claude-subscription/tasks/README.md',
     'docs/features/a/tasks/p1/index.json',
   ]
-  assert.deepEqual(planFolderCandidates(root, added), [
-    'docs/features/a/tasks/p1',
-    'docs/features/admin/claude-subscription/tasks/category-tiers',
-  ])
+  assert.deepEqual(planFolderCandidates(root, added), ['docs/features/a/tasks/p1', 'docs/features/admin/claude-subscription/tasks/category-tiers'])
 })
 
 test('tasks 경로 값의 꺾쇠 칸은 경로 한 칸에 맞고 그 값을 버리지 않는다', () => {

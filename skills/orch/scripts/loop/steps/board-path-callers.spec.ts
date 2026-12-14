@@ -66,8 +66,12 @@ function github<T>(action: () => T): T {
 // 루프의 보드 동기화는 board-sync, board-follow 를 runAsync 자식으로 띄운다. 그 main 을 같은 프로세스의 메모리 모델 안에서 부른다
 const loopSync = (ctx: StepContext) => github(() => withRunAsync(inprocAsyncRunner(), () => syncBoard(ctx, initialState())))
 const register = (...args: Parameters<typeof registerBoard>) => github(() => registerBoard(...args))
-function board(items: Record<string, unknown>[]) { writeFileSync(chosen, JSON.stringify({ items })) }
-function items() { return JSON.parse(readFileSync(chosen, 'utf8')).items }
+function board(items: Record<string, unknown>[]) {
+  writeFileSync(chosen, JSON.stringify({ items }))
+}
+function items() {
+  return JSON.parse(readFileSync(chosen, 'utf8')).items
+}
 
 for (const [script, args, prefix] of [
   ['board/board-sync', ['--repo'], 'board-sync'],
@@ -79,7 +83,7 @@ for (const [script, args, prefix] of [
     test(`${script}: ${invalid} 설정 오류는 한 줄과 종료 코드 2 이며 기본 보드를 고치지 않는다`, () => {
       const before = readFileSync(fallback, 'utf8')
       writeFileSync(join(repo, '.orch/config.json'), invalid === 'number' ? JSON.stringify({ finish: { board: 3 } }) : '{broken')
-      const argv = args.flatMap((arg) => arg === '--repo' ? [arg, repo] : [arg])
+      const argv = args.flatMap((arg) => (arg === '--repo' ? [arg, repo] : [arg]))
       const done = cli(script, argv)
       assert.equal(done.status, 2, done.stderr)
       assert.equal(done.stderr.trim().split('\n').length, 1, done.stderr)
@@ -119,7 +123,16 @@ test('기본 보드가 없어도 루프가 지정 보드의 동기화를 실행�
 
 test('루프가 이미 읽은 dispatch 끝남을 보드 줄에 넘긴다', async () => {
   board([{ id: 'a', status: 'done', workers: [{ role: 'review', worktree: 'r', dispatch: 'd', status: 'working', at: '2026-01-01', pr: 7 }] }])
-  const ctx: StepContext = { ...context(repo, undefined, undefined), tick: 1, runs: [{ run: 'run1' } as any], primary: null, loaded: null, previous: {}, lookup: { runs: [], rows: new Map([['run1', { ok: true, rows: [{ dispatchId: 'd', projection: { outcome: 'succeeded' } }] }]]) }, completions: new Map() }
+  const ctx: StepContext = {
+    ...context(repo, undefined, undefined),
+    tick: 1,
+    runs: [{ run: 'run1' } as any],
+    primary: null,
+    loaded: null,
+    previous: {},
+    lookup: { runs: [], rows: new Map([['run1', { ok: true, rows: [{ dispatchId: 'd', projection: { outcome: 'succeeded' } }] }]]) },
+    completions: new Map(),
+  }
   const result = await loopSync(ctx)
   assert.deepEqual(result.errors, { board: null })
   assert.equal(items()[0].workers[0].status, 'done')
@@ -130,7 +143,16 @@ test('루프가 띄운 직후 잠깐 끊김으로 적은 줄을 다음 틱에 �
   const workers = ['live', 'ok', 'dead'].map((name) => ({ role: 'impl', worktree: name, dispatch: `d-${name}`, status: 'working', at: '2026-01-01', pr: null }))
   board([{ id: 'a', status: 'doing', details: ['1. 남음'], workers }])
   const tick = async (rows: Record<string, unknown>[]) => {
-    const ctx: StepContext = { ...context(repo, undefined, undefined), tick: 1, runs: [{ run: 'run1' } as any], primary: null, loaded: null, previous: {}, lookup: { runs: [], rows: new Map([['run1', { ok: true, rows }]]) }, completions: new Map() }
+    const ctx: StepContext = {
+      ...context(repo, undefined, undefined),
+      tick: 1,
+      runs: [{ run: 'run1' } as any],
+      primary: null,
+      loaded: null,
+      previous: {},
+      lookup: { runs: [], rows: new Map([['run1', { ok: true, rows }]]) },
+      completions: new Map(),
+    }
     assert.deepEqual((await loopSync(ctx)).errors, { board: null })
     return (items()[0].workers as Record<string, unknown>[]).map((row) => row.status)
   }
@@ -138,17 +160,23 @@ test('루프가 띄운 직후 잠깐 끊김으로 적은 줄을 다음 틱에 �
   // 1틱: 띄운 직후 세 줄 모두 프로세스가 잠깐 exited 로 보여 lost 로 적힌다
   assert.deepEqual(await tick(['live', 'ok', 'dead'].map((name) => open(name, 'exited'))), ['lost', 'lost', 'lost'])
   // 2틱: 첫 줄은 live 로 돌아왔고, 둘째 줄은 succeeded 로 끝났고, 셋째 줄은 터미널이 닫혀 dispatch 가 failed 로 닫혔다
-  assert.deepEqual(await tick([
-    open('live', 'live'),
-    { dispatchId: 'd-ok', dispatchStatus: 'completed', workerState: 'succeeded', projection: { outcome: 'succeeded', liveness: { verdict: 'exited' } } },
-    { dispatchId: 'd-dead', dispatchStatus: 'failed', workerState: 'failed', projection: { outcome: 'failed', liveness: { verdict: 'exited' } } },
-  ]), ['working', 'done', 'lost'])
+  assert.deepEqual(
+    await tick([
+      open('live', 'live'),
+      { dispatchId: 'd-ok', dispatchStatus: 'completed', workerState: 'succeeded', projection: { outcome: 'succeeded', liveness: { verdict: 'exited' } } },
+      { dispatchId: 'd-dead', dispatchStatus: 'failed', workerState: 'failed', projection: { outcome: 'failed', liveness: { verdict: 'exited' } } },
+    ]),
+    ['working', 'done', 'lost'],
+  )
   // 3틱: 다시 보아도 되살린 줄이 흔들리지 않고 진짜 끊긴 줄은 끊김으로 남는다
-  assert.deepEqual(await tick([
-    open('live', 'live'),
-    { dispatchId: 'd-ok', dispatchStatus: 'completed', workerState: 'succeeded', projection: { outcome: 'succeeded' } },
-    { dispatchId: 'd-dead', dispatchStatus: 'failed', workerState: 'failed', projection: { outcome: 'failed' } },
-  ]), ['working', 'done', 'lost'])
+  assert.deepEqual(
+    await tick([
+      open('live', 'live'),
+      { dispatchId: 'd-ok', dispatchStatus: 'completed', workerState: 'succeeded', projection: { outcome: 'succeeded' } },
+      { dispatchId: 'd-dead', dispatchStatus: 'failed', workerState: 'failed', projection: { outcome: 'failed' } },
+    ]),
+    ['working', 'done', 'lost'],
+  )
 })
 
 test('단계 멈춤 조회와 등록도 지정 보드를 쓰고 기본 보드 글은 보존한다', () => {
@@ -178,7 +206,11 @@ test('done 항목 다시 열기도 거절 뒤 새 글과 완료 값을 읽어 �
   const spec = join(repo, 'spec.md')
   writeFileSync(spec, '# 다음 PR\n보드 항목 id: a\n')
   const race = raceWrites()
-  try { register(repo, spec, join(repo, 'wt'), 'a', 'feat/x') } finally { race.restore() }
+  try {
+    register(repo, spec, join(repo, 'wt'), 'a', 'feat/x')
+  } finally {
+    race.restore()
+  }
   assert.match(items()[0].details[0].text, /사용자가 고친 글/)
   assert.equal(items()[0].details[0].done, true)
   assert.equal(items()[0].details[1].text.startsWith('2.'), true)
@@ -194,7 +226,10 @@ test('앞 PR 이 머지돼 단계가 모두 끝난 항목에 새 브랜치 worke
   assert.equal(row.branch, 'feat/pr2')
   // 다시 연 단계는 지금 기본 단계(「PR 머지」 한 줄)다
   assert.equal(row.stages, 'merge=3')
-  assert.deepEqual(row.details.slice(0, 2).map((d: { done: boolean }) => d.done), [true, true])
+  assert.deepEqual(
+    row.details.slice(0, 2).map((d: { done: boolean }) => d.done),
+    [true, true],
+  )
   assert.equal(row.details.length, 3)
   assert.deepEqual(row.details[2], { text: '3. PR 머지', done: false })
   register(repo, spec, join(repo, 'wt2'), 'a', 'feat/pr2')
@@ -205,10 +240,33 @@ test('앞 PR 이 머지돼 단계가 모두 끝난 항목에 새 브랜치 worke
 test('끝나지 않은 단계가 남았거나 merged-pr 이 없는 항목은 새 브랜치여도 단계를 더하지 않는다', () => {
   const spec = join(repo, 'spec.md')
   writeFileSync(spec, '# PR2\n보드 항목 id: a\n')
-  board([{ id: 'a', status: 'doing', branch: 'feat/pr1', 'merged-pr': '7', stages: 'pr=1,merge=2', details: [{ text: '1. PR', done: true }, { text: '2. 머지', done: false }] }])
+  board([
+    {
+      id: 'a',
+      status: 'doing',
+      branch: 'feat/pr1',
+      'merged-pr': '7',
+      stages: 'pr=1,merge=2',
+      details: [
+        { text: '1. PR', done: true },
+        { text: '2. 머지', done: false },
+      ],
+    },
+  ])
   register(repo, spec, join(repo, 'wt2'), 'a', 'feat/pr2')
   assert.equal(items()[0].details.length, 2)
-  board([{ id: 'a', status: 'doing', branch: 'feat/pr1', stages: 'pr=1,merge=2', details: [{ text: '1. PR', done: true }, { text: '2. 머지', done: true }] }])
+  board([
+    {
+      id: 'a',
+      status: 'doing',
+      branch: 'feat/pr1',
+      stages: 'pr=1,merge=2',
+      details: [
+        { text: '1. PR', done: true },
+        { text: '2. 머지', done: true },
+      ],
+    },
+  ])
   register(repo, spec, join(repo, 'wt2'), 'a', 'feat/pr2')
   assert.equal(items()[0].details.length, 2)
 })
@@ -238,7 +296,9 @@ for (const mode of ['once', 'always', 'error'] as const) {
         assert.match(items()[0].details[0].text, /사용자가 고친 글/)
         assert.equal(items()[0].details[1].text, '중간 과정: CI 고침')
       } else assert.throws(run, mode === 'always' ? /줄이 바뀌어/ : /일반 쓰기 실패/)
-    } finally { race.restore() }
+    } finally {
+      race.restore()
+    }
     const kinds = race.calls.map((ops) => ops.map((op) => op.kind))
     assert.equal(kinds.filter((one) => one.includes('set')).length, mode === 'error' ? 1 : 2)
     assert.ok(kinds.some((one) => one.includes('worker-add')))
@@ -268,7 +328,16 @@ test('공유 보드 읽기는 목록과 객체의 옛 목표 상태를 진행 �
   for (const rows of [[old], { old }]) {
     const source = JSON.stringify({ items: rows })
     writeFileSync(chosen, source)
-    assert.deepEqual(readBoard(chosen), [{ ...old, status: 'doing', details: [{ text: '1. 구현', done: false }, { text: '2. 리뷰', done: false }] }])
+    assert.deepEqual(readBoard(chosen), [
+      {
+        ...old,
+        status: 'doing',
+        details: [
+          { text: '1. 구현', done: false },
+          { text: '2. 리뷰', done: false },
+        ],
+      },
+    ])
     assert.equal(readFileSync(chosen, 'utf8'), source)
   }
 })

@@ -47,17 +47,29 @@ import { previewSha, updateApprovals } from '../lib/board/approvals.ts'
 import { unattended } from '../lib/machine/machine-config.ts'
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import {
-  askCardId, askKey, dueRecords, emptyRecord, itemLine, listRecords, nightDate, nightTime, parseRecord, readRecordFile, recordPath, renderRecord,
-  SECTION_ORDER, SECTIONS, summaryCardId, withProgress, type NightRecord, type Section,
+  askCardId,
+  askKey,
+  dueRecords,
+  emptyRecord,
+  itemLine,
+  listRecords,
+  nightDate,
+  nightTime,
+  parseRecord,
+  readRecordFile,
+  recordPath,
+  renderRecord,
+  SECTION_ORDER,
+  SECTIONS,
+  summaryCardId,
+  withProgress,
+  type NightRecord,
+  type Section,
 } from '../lib/records/night-log.ts'
 import { pathOf } from '../lib/paths.ts'
 import { cleanupTrashDir, moveToTrash } from '../lib/spec/spec.ts'
 
-const USAGE = [
-  '사용법: orch night add --section decided|handled|ask --text <한 줄>',
-  '        orch night check',
-  '        orch night morning',
-].join('\n')
+const USAGE = ['사용법: orch night add --section decided|handled|ask --text <한 줄>', '        orch night check', '        orch night morning'].join('\n')
 
 export const UNATTENDED_NOTICE = 'NIGHT-UNATTENDED 사람 없는 인스턴스는 밤사이 기록을 쓰지 않는다. 물을 것은 orch relay ask 로 맥에 전한다'
 const SUMMARY_THEN = '읽음 표시만 한다'
@@ -68,8 +80,11 @@ const TITLE = '밤사이 기록 요약'
 
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
-  section: { type: 'string' }, text: { type: 'string' },
-  repo: { type: 'string' }, run: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+  section: { type: 'string' },
+  text: { type: 'string' },
+  repo: { type: 'string' },
+  run: { type: 'string' },
+  help: { type: 'boolean', short: 'h' },
 } as const
 
 class Usage extends Error {}
@@ -139,10 +154,28 @@ function addCard(repo: string, id: string, title: string, preview: string, run: 
   const sha = previewSha(preview)
   if (!sha) throw new Error(`미리보기 파일을 읽지 못했다: ${preview}`)
   const input: AddInput = {
-    id, title, kind: 'spec', run, terminal: process.env.ORCA_TERMINAL_HANDLE || null, preview: { path: preview, sha256: sha },
-    item: null, step: null, then, real: null, command: null, links: [], keepOpen: true,
+    id,
+    title,
+    kind: 'spec',
+    run,
+    terminal: process.env.ORCA_TERMINAL_HANDLE || null,
+    preview: { path: preview, sha256: sha },
+    item: null,
+    step: null,
+    then,
+    real: null,
+    command: null,
+    links: [],
+    keepOpen: true,
   }
-  const added = updateApprovals(repo, (file, now) => { const result = applyAdd(file, input, now); return { file: result.file, result } }, { recoverBroken: true })
+  const added = updateApprovals(
+    repo,
+    (file, now) => {
+      const result = applyAdd(file, input, now)
+      return { file: result.file, result }
+    },
+    { recoverBroken: true },
+  )
   if ('error' in added) throw new Error(`카드를 올리지 못했다: ${id}`)
   return added.entry.preview?.path ?? preview
 }

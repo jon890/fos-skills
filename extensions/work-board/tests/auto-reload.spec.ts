@@ -16,7 +16,9 @@ for (const root of [DIRECTORY, CACHE]) {
     let installed = initial
     const { promise: queued, resolve: finishQueue } = Promise.withResolvers<void>()
     const addTimer = (ms: number, fn: Function) => timers.set(ms, [...(timers.get(ms) || []), fn])
-    register((event, filter, handler) => { hooks.set(event, handler || filter) })
+    register((event, filter, handler) => {
+      hooks.set(event, handler || filter)
+    })
     const $ = {
       plugin: { root, name: 'fos-skills' },
       session: { cwd: async () => '/repo' },
@@ -39,7 +41,10 @@ for (const root of [DIRECTORY, CACHE]) {
       command: {
         register: async () => {},
         list: async () => [{ name: 'reload-plugins', source: 'builtin' }],
-        run: async ({ command }: { command: string }) => { calls.push(command); await queued },
+        run: async ({ command }: { command: string }) => {
+          calls.push(command)
+          await queued
+        },
       },
       ui: { invalidate: () => {}, status: () => {}, panes: async () => [] },
       process: { run: async (argv: string[]) => ({ exitCode: 0, stdout: argv[0] === 'sh' ? CONFIG : '', stderr: '' }) },

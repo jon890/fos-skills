@@ -50,26 +50,31 @@ function limited<T>(items: T[], max: number, render: (item: T) => string, more =
 function boardLine(item: BoardItem): string {
   const rows = stepRows(item) as { text: string; step: boolean; state: string }[]
   // PR 줄이 있는 항목은 끝나지 않은 PR 줄을 화면과 같은 글로 함께 낸다
-  const steps = [...rows.filter(row => row.step && row.state !== 'done').map(row => row.text), ...(openPrRowTexts(item) as string[])]
-  const conditions = steps.flatMap(step => {
+  const steps = [...rows.filter((row) => row.step && row.state !== 'done').map((row) => row.text), ...(openPrRowTexts(item) as string[])]
+  const conditions = steps.flatMap((step) => {
     const mark = parseStepMark(step)
     return mark?.condition ? [mark.condition] : []
   })
-  if (item.status === 'wait') conditions.push(...(waitReasons(item) as string[]).filter(reason => !steps.includes(reason)))
+  if (item.status === 'wait') conditions.push(...(waitReasons(item) as string[]).filter((reason) => !steps.includes(reason)))
   if (item.status === 'wait' && !conditions.length && steps.length) conditions.push(steps[0])
   const prs = prNumbers(item.pr)
   const linked = boardWorkerRows(item)
-  const workers = linked.map(worker => {
+  const workers = linked.map((worker) => {
     if (worker.pr) prs.add(String(worker.pr))
     return brief([worker.role, worker.worktree, worker.dispatch, worker.status].filter(Boolean).join(' '))
   })
   if (!Array.isArray(item.workers) && item.worktree) workers.push(brief(item.worktree))
-  const summarize = (entries: string[], max: number) => limited(entries, max, entry => Array.from(brief(entry)).slice(0, 100).join('')).join(' / ')
+  const summarize = (entries: string[], max: number) => limited(entries, max, (entry) => Array.from(brief(entry)).slice(0, 100).join('')).join(' / ')
   return [
     `- ${brief(item.id)} [${item.status}] ${brief(item.title)}`,
     `  남은 단계: ${summarize(steps, 3) || '없음'}`,
     ...(conditions.length || item.status === 'wait' ? [`  대기 조건: ${summarize([...new Set(conditions)], 2) || '기록 없음'}`] : []),
-    `  PR: ${summarize([...prs].map(pr => `#${pr}`), 3) || '없음'} · worker: ${summarize(workers, 2) || '없음'}`,
+    `  PR: ${
+      summarize(
+        [...prs].map((pr) => `#${pr}`),
+        3,
+      ) || '없음'
+    } · worker: ${summarize(workers, 2) || '없음'}`,
   ].join('\n')
 }
 
@@ -78,27 +83,36 @@ function collect(cwd: string, handle: string): string {
   if (!run) return ''
   const repo = mainCheckout(cwd)
   const items = readBoard(boardPath(repo))
-  if (items.some(item => !isObject(item) || typeof item.id !== 'string' || typeof item.status !== 'string')) return ''
+  if (items.some((item) => !isObject(item) || typeof item.id !== 'string' || typeof item.status !== 'string')) return ''
 
-  const board = items.filter(item => item.status === 'doing' || item.status === 'wait')
+  const board = items.filter((item) => item.status === 'doing' || item.status === 'wait')
   const sections: string[] = []
   if (board.length) sections.push('진행 중인 보드 항목', ...limited(board, LIST_LIMIT, boardLine, '`orch board list`'))
 
   try {
-    const approvals = readApprovals(repo).entries.filter(entry => entry.run === run && entry.state === 'open').sort((a, b) => a.version - b.version)
-    if (approvals.length) sections.push('대기 중인 보드 승인', ...limited(approvals, LIST_LIMIT,
-      entry => `- ${brief(entry.id)} v${entry.version} [${entry.kind}] ${brief(entry.title)}`, '`orch board approval list`'))
-  } catch { /* 보드와 질문은 여전히 읽을 수 있다. */ }
+    const approvals = readApprovals(repo)
+      .entries.filter((entry) => entry.run === run && entry.state === 'open')
+      .sort((a, b) => a.version - b.version)
+    if (approvals.length)
+      sections.push('대기 중인 보드 승인', ...limited(approvals, LIST_LIMIT, (entry) => `- ${brief(entry.id)} v${entry.version} [${entry.kind}] ${brief(entry.title)}`, '`orch board approval list`'))
+  } catch {
+    /* 보드와 질문은 여전히 읽을 수 있다. */
+  }
 
   try {
     const rows = workerRows(run)
     if (rows.ok) {
       const { pending } = snapshot(run, { rows, done: completionMessages(run), refreshClosed: false })
       const questions = overdueTechnicalQuestions(pending).sort((a, b) => String(a.id).localeCompare(String(b.id)))
-      if (questions.length) sections.push('미답변 메시지 (UNANSWERED)', ...limited(questions, LIST_LIMIT,
-        question => `- ${brief(question.id)} ${brief(question.body) || brief(subjectOf(question))}`, '`orca orchestration check --all --full`'))
+      if (questions.length)
+        sections.push(
+          '미답변 메시지 (UNANSWERED)',
+          ...limited(questions, LIST_LIMIT, (question) => `- ${brief(question.id)} ${brief(question.body) || brief(subjectOf(question))}`, '`orca orchestration check --all --full`'),
+        )
     }
-  } catch { /* 답변 여부를 확인할 수 없으면 질문을 싣지 않는다. */ }
+  } catch {
+    /* 답변 여부를 확인할 수 없으면 질문을 싣지 않는다. */
+  }
 
   return sections.length ? [HEADING, ...sections].join('\n') : ''
 }
@@ -129,14 +143,26 @@ try {
     const input = JSON.parse(readFileSync(0, 'utf8'))
     if (input?.hook_event_name === 'SessionStart' && input.source === 'compact' && typeof input.cwd === 'string') {
       // 동기 파일 읽기와 여러 CLI 조회를 한 프로세스 그룹으로 묶어 훅 종료 전에 끊는다.
-      const child = (mode: string, timeoutMs: number) => runAsync([process.execPath, fileURLToPath(import.meta.url), mode], {
-        cwd: input.cwd, group: true, timeoutMs, maxBuffer: 1024 * 1024,
-      }).then(result => (result.code === 0 ? result.stdout : ''), () => '')
+      const child = (mode: string, timeoutMs: number) =>
+        runAsync([process.execPath, fileURLToPath(import.meta.url), mode], {
+          cwd: input.cwd,
+          group: true,
+          timeoutMs,
+          maxBuffer: 1024 * 1024,
+        }).then(
+          (result) => (result.code === 0 ? result.stdout : ''),
+          () => '',
+        )
       const [base, events] = await Promise.all([child('--collect', READ_BUDGET_MS), child('--collect-events', EVENTS_BUDGET_MS)])
       const context = merged(base, events)
-      if (context) process.stdout.write(JSON.stringify({
-        hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context },
-      }) + '\n')
+      if (context)
+        process.stdout.write(
+          JSON.stringify({
+            hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context },
+          }) + '\n',
+        )
     }
   }
-} catch { /* 복구 문맥을 읽지 못해도 세션 시작을 계속한다. */ }
+} catch {
+  /* 복구 문맥을 읽지 못해도 세션 시작을 계속한다. */
+}

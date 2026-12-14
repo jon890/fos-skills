@@ -46,7 +46,9 @@ function add(layer: string, topic: string, fact: string, ...more: string[]) {
 
 function files(): string[] {
   try {
-    return readdirSync(dir).filter((name) => name.endsWith('.md')).sort()
+    return readdirSync(dir)
+      .filter((name) => name.endsWith('.md'))
+      .sort()
   } catch {
     return []
   }
@@ -200,7 +202,10 @@ describe('같은 주제 합치기', () => {
   test('두 프로세스가 같은 주제를 함께 적어도 파일 하나에 사실 두 줄이 남는다', async () => {
     const launch = (fact: string) =>
       new Promise<number | null>((resolve) => {
-        const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, 'add', '--layer', 'team', '--topic', '동시', '--fact', fact, '--source', 's', '--repo', repo], { env: env(), stdio: 'ignore' })
+        const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, 'add', '--layer', 'team', '--topic', '동시', '--fact', fact, '--source', 's', '--repo', repo], {
+          env: env(),
+          stdio: 'ignore',
+        })
         child.on('close', resolve)
       })
     const codes = await Promise.all([launch('하나'), launch('둘')])
@@ -225,7 +230,11 @@ describe('적는 자리', () => {
     const main = read(`${idOf(fromMain.stdout)}.md`)
     assert.match(worker, /적은 곳: worker wt-feature$/m)
     assert.match(main, /적은 곳: 코디네이터$/m)
-    const heads = (text: string) => text.split('\n').filter((line) => /^[^-][^:]*:/.test(line)).map((line) => line.split(':')[0])
+    const heads = (text: string) =>
+      text
+        .split('\n')
+        .filter((line) => /^[^-][^:]*:/.test(line))
+        .map((line) => line.split(':')[0])
     assert.deepEqual(heads(worker), heads(main))
   })
 })

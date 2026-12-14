@@ -66,7 +66,18 @@ test('미답변과 멈춤, 결정은 외부 조회 없이 구분한다', () => {
   assert.equal(judgeWorker({ run: 'r', row: { dispatchId: 'd' }, now: 120_000, settings: { idleMin: 1, exited: true }, mtime: 0, commit: null }).reason, 'idle')
   assert.deepEqual(decisionEntries([], [{ id: 'x', status: 'decide', details: [{ text: '끝남', done: true }] }], []), [])
   assert.equal(notifiedKey(1, 'head', ['b', 'a']), notifiedKey(1, 'head', ['a', 'b']))
-  assert.deepEqual([...retriedLost([{ taskId: 't', dispatchId: 'old' }, { taskId: 't', dispatchId: 'new', dispatchStatus: 'running' }], [['old', 'exited']])], ['old'])
+  assert.deepEqual(
+    [
+      ...retriedLost(
+        [
+          { taskId: 't', dispatchId: 'old' },
+          { taskId: 't', dispatchId: 'new', dispatchStatus: 'running' },
+        ],
+        [['old', 'exited']],
+      ),
+    ],
+    ['old'],
+  )
   assert.equal(inFlight({ base: 'base', from: 'head', at: '2026-01-01T00:00:00Z', action: 'update', value: 'updated' }, 'new-head', 'passed', Date.parse('2026-01-02T00:00:00Z')), false)
 })
 
@@ -93,7 +104,10 @@ test('PR 줄 판정은 끝난 줄을 선택해 세고 근거 괄호의 번호는
   assert.equal(unmatchedMerge({}, steps, '665'), false)
   assert.equal(unmatchedMerge({ stages: 'pr=2,merge=8' }, steps, '700'), false)
   assert.equal(unmatchedMerge({ stages: 'pr=8,merge=9' }, steps, '700'), true)
-  const tagged = [{ number: 1, done: true, text: '1. 완료 (#665 merge)' }, { number: 2, done: false, text: '2. 확인' }]
+  const tagged = [
+    { number: 1, done: true, text: '1. 완료 (#665 merge)' },
+    { number: 2, done: false, text: '2. 확인' },
+  ]
   assert.equal(unmatchedResolved(tagged, '665', [{ pr: '665', event: 'merge', done: true }]), true)
   assert.equal(unmatchedResolved(tagged, '700', [{ pr: '665', event: 'merge', done: true }]), false)
   assert.equal(unmatchedResolved([], '700'), true)

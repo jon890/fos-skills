@@ -1,6 +1,6 @@
 // 봇 리뷰 GraphQL 쪽들을 끝까지 읽어 한 장면(ReviewNodes)으로 모으는 순수 함수다.
 // 쪽을 넘기는 판단과 노드 해석만 여기 있고, 한 쪽을 받아 오는 일(fetchPage)은 포트 구현이 준다.
-// gh 구현(gh-port.ts)은 gh api graphql 로, 메모리 모델(memory.ts)은 저장한 노드로 쪽을 준다.
+// gh 구현(gh-port.ts)은 gh api graphql 로, 메모리 모델(tests/fixtures/github-memory-model.ts)은 저장한 노드로 쪽을 준다.
 
 import { isObject } from '../../core/json.ts'
 
@@ -22,7 +22,15 @@ export type Thread = { id?: string; isResolved: boolean; comments: { nodes: Thre
 // author 는 PR 을 연 계정이다. 없으면 읽지 않았거나 지워진 계정이다
 // firstReviewOnly 는 첫 리뷰 한 번으로 끝내는 PR 의 까닭이다(문서만 바꾼 PR, loop none 지시서). 없으면 보통 PR 이다(lib/review/review-once.ts)
 // lib/review/review-bot.ts 의 BotReviewData 는 여기에 첫 리뷰 한 번으로 끝내는 까닭(firstReviewOnly)을 더한 것이다
-export type ReviewNodes = { author?: Actor; comments: Comment[]; reviews: Review[]; reviewThreads: Thread[]; commits?: string[]; reactions?: { content: string; reactor: Actor }[]; timelineItems?: ReviewTimelineItem[] }
+export type ReviewNodes = {
+  author?: Actor
+  comments: Comment[]
+  reviews: Review[]
+  reviewThreads: Thread[]
+  commits?: string[]
+  reactions?: { content: string; reactor: Actor }[]
+  timelineItems?: ReviewTimelineItem[]
+}
 // PR 의 바뀐 파일 수와 앞 100개 경로(lib/review/review-once.ts 의 PrFiles 와 같은 꼴). review-once.ts 를 import 하면 순환이 생겨 여기 둔다
 export type PrFiles = { total: number; paths: string[] }
 export type ReviewTimelineItem = { __typename: string; id?: string; commit?: { oid: string }; afterCommit?: { oid: string } | null; requestedReviewer?: Actor }
@@ -37,9 +45,7 @@ export type ReviewPageRequest = { read: Connection[]; cursors: Partial<Record<Co
 export type ReviewPageFetch = (request: ReviewPageRequest) => Record<string, unknown> | undefined
 
 // branch 와 files 는 첫 리뷰 한 번으로 끝내는 PR 인지 정하는 데 쓴다(lib/review/review-once.ts)
-export type ReviewPages =
-  | { ok: true; data: ReviewNodes; ready: boolean; branch?: string; files?: PrFiles }
-  | { ok: false; wait: string }
+export type ReviewPages = { ok: true; data: ReviewNodes; ready: boolean; branch?: string; files?: PrFiles } | { ok: false; wait: string }
 
 export function timelineCommit(item: ReviewTimelineItem): string | undefined {
   if (item.__typename === 'PullRequestCommit') return item.commit?.oid
@@ -69,8 +75,9 @@ export function readReviewPages(fetchPage: ReviewPageFetch, head: string): Revie
       reactions = pr.reactionGroups.flatMap((group) => {
         if (!isObject(group) || typeof group.content !== 'string' || !isObject(group.reactors) || !Array.isArray(group.reactors.nodes)) return []
         const content = group.content
-        return group.reactors.nodes.flatMap((node) => isObject(node) && typeof node.__typename === 'string' && typeof node.login === 'string'
-          ? [{ content, reactor: { __typename: node.__typename, login: node.login } }] : [])
+        return group.reactors.nodes.flatMap((node) =>
+          isObject(node) && typeof node.__typename === 'string' && typeof node.login === 'string' ? [{ content, reactor: { __typename: node.__typename, login: node.login } }] : [],
+        )
       })
     }
     if (branch === undefined && typeof pr.headRefName === 'string') branch = pr.headRefName

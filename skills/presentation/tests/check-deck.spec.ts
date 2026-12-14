@@ -149,8 +149,7 @@ describe('금지어', () => {
     const rules = readFileSync(join(SKILL, 'references', 'slide-rules.md'), 'utf8')
     const section = rules.split(/^### 자동 검사\r?$/m)[1]?.split(/^#{1,3} /m)[0]
     assert.ok(section, '자동 검사 절이 있어야 한다')
-    const terms = [...section.matchAll(/^\| ([^|]+) \|/gm)]
-      .flatMap((row) => [...row[1].matchAll(/`([^`]+)`/g)].map((term) => term[1]))
+    const terms = [...section.matchAll(/^\| ([^|]+) \|/gm)].flatMap((row) => [...row[1].matchAll(/`([^`]+)`/g)].map((term) => term[1]))
     assert.deepEqual(new Set(terms), new Set(DECK_BANNED))
   })
 

@@ -43,18 +43,18 @@ function verdictOf(c: Candidate): string | null {
   return null
 }
 
-const ratio = (v: number, min: number) => min > 0 ? v / min : 1
+const ratio = (v: number, min: number) => (min > 0 ? v / min : 1)
 
 export function rankCandidates(candidates: Candidate[], limitOf: (w: Worker) => LimitState): Ranked[] {
-  const judged = candidates.map(c => ({ c, verdict: verdictOf(c) }))
-  const ranked = judged.filter(j => j.verdict === null).map(j => j.c)
-  const minCost = Math.min(...ranked.map(c => c.cost_per_pr.value as number))
-  const minTime = Math.min(...ranked.map(c => c.merge_minutes_median.value as number))
+  const judged = candidates.map((c) => ({ c, verdict: verdictOf(c) }))
+  const ranked = judged.filter((j) => j.verdict === null).map((j) => j.c)
+  const minCost = Math.min(...ranked.map((c) => c.cost_per_pr.value as number))
+  const minTime = Math.min(...ranked.map((c) => c.merge_minutes_median.value as number))
   // 나눗셈 반올림 오차로 같은 점수가 갈리지 않게 소수 6자리에서 맞춘다
-  const scoreOf = (c: Candidate) => Math.round((ratio(c.cost_per_pr.value as number, minCost) + ratio(c.merge_minutes_median.value as number, minTime)) / 2 * 1e6) / 1e6
+  const scoreOf = (c: Candidate) => Math.round(((ratio(c.cost_per_pr.value as number, minCost) + ratio(c.merge_minutes_median.value as number, minTime)) / 2) * 1e6) / 1e6
   const order = [...ranked].sort((a, b) => scoreOf(a) - scoreOf(b) || b.prs - a.prs)
-  const limits = new Map(order.map(c => [c, limitOf(c)]))
-  const top = order.find(c => limits.get(c) !== 'exhausted') ?? null
+  const limits = new Map(order.map((c) => [c, limitOf(c)]))
+  const top = order.find((c) => limits.get(c) !== 'exhausted') ?? null
   const out: Ranked[] = judged.map(({ c, verdict }) => {
     const i = order.indexOf(c)
     return { ...c, verdict, score: i < 0 ? null : scoreOf(c), rank: i < 0 ? null : i + 1, limit: limits.get(c) ?? 'unknown', top: c === top }

@@ -44,7 +44,10 @@ describe('스킬 목록', () => {
 
   test('빠진 스킬과 남는 행을 모두 알린다', () => {
     const out = checkSkillList(readme, ['./skills/a', './skills/c'])
-    assert.deepEqual(out.map((d) => d.line), [1, 6])
+    assert.deepEqual(
+      out.map((d) => d.line),
+      [1, 6],
+    )
     assert.match(out[0].message, /skills\/c/)
     assert.match(out[1].message, /skills\/b/)
   })
@@ -59,7 +62,10 @@ describe('보드 단축키', () => {
     const readme = '`c` 를 누르면 번호가 붙어요.\n## 단축키\n\n| 키 | 하는 일 |\n| --- | --- |\n| `s` | 시작 |\n'
     assert.deepEqual(
       checkBoardHotkeys(readme, keys).map((d) => [d.line, d.message.slice(0, 12)]),
-      [[2, '단축키 표에 `q` 가'], [1, '`c` 키가 regis']],
+      [
+        [2, '단축키 표에 `q` 가'],
+        [1, '`c` 키가 regis'],
+      ],
     )
   })
 })
@@ -68,35 +74,55 @@ describe('orch 명령', () => {
   const table = {
     groups: ['worker', 'doctor'],
     resolve: (argv: string[]) =>
-      argv[0] === 'doctor' ? { command: {} }
-      : argv[1] === 'launch' ? { command: {} }
-      : argv[1] === 'nudge' ? { command: { retired: { since: 'x', doc: 'waiting.md' } } }
-      : argv[1] === undefined ? { error: '동작이 없다' }
-      : { error: `모르는 동작이다: ${argv[1]}` },
+      argv[0] === 'doctor'
+        ? { command: {} }
+        : argv[1] === 'launch'
+          ? { command: {} }
+          : argv[1] === 'nudge'
+            ? { command: { retired: { since: 'x', doc: 'waiting.md' } } }
+            : argv[1] === undefined
+              ? { error: '동작이 없다' }
+              : { error: `모르는 동작이다: ${argv[1]}` },
   }
 
   test('모르는 동작과 물러난 명령만 알리고 묶음 이름만 쓴 것은 둔다', () => {
     const md = '`orch worker launch`\n`orch worker spawn`\n`orch worker nudge`\n`orch worker` 묶음\n`orch doctor --run`\n`orch 루트`\n'
-    assert.deepEqual(checkOrchCommands(md, table).map((d) => d.line), [2, 3])
+    assert.deepEqual(
+      checkOrchCommands(md, table).map((d) => d.line),
+      [2, 3],
+    )
   })
 
   test('코드로 적은 명령의 모르는 묶음을 알리고 본문의 말은 둔다', () => {
     const md = '`orch wroker launch`\norch 루트와 orch wroker 는 본문이다\n```bash\norch slto heavy\n```\n'
-    assert.deepEqual(checkOrchCommands(md, table).map((d) => [d.line, d.message]), [
-      [1, '`orch wroker` 의 묶음 wroker 가 orch 명령 표에 없다'],
-      [4, '`orch slto` 의 묶음 slto 가 orch 명령 표에 없다'],
-    ])
+    assert.deepEqual(
+      checkOrchCommands(md, table).map((d) => [d.line, d.message]),
+      [
+        [1, '`orch wroker` 의 묶음 wroker 가 orch 명령 표에 없다'],
+        [4, '`orch slto` 의 묶음 slto 가 orch 명령 표에 없다'],
+      ],
+    )
   })
 })
 
 describe('이벤트 목록', () => {
   const events = eventSpecs("export const EVENTS = Object.freeze({\n  'before-merge': spec(true, LONG),\n  tick: spec(false),\n})\n")
 
-  test('events.ts 의 이름과 거부 여부를 읽는다', () => assert.deepEqual([...events], [['before-merge', true], ['tick', false]]))
+  test('events.ts 의 이름과 거부 여부를 읽는다', () =>
+    assert.deepEqual(
+      [...events],
+      [
+        ['before-merge', true],
+        ['tick', false],
+      ],
+    ))
 
   test('없는 이벤트, 틀린 거부 칸, 빠진 이벤트를 알린다', () => {
     const flow = '### 이벤트 목록\n\n| 이벤트 | 명령 | 시점 | 거부 |\n| --- | --- | --- | --- |\n| `before-merge` | m | t | 아니오 |\n| `gone` | m | t | 예 |\n'
-    assert.deepEqual(checkEvents(flow, events).map((d) => d.line), [5, 6, 1])
+    assert.deepEqual(
+      checkEvents(flow, events).map((d) => d.line),
+      [5, 6, 1],
+    )
   })
 })
 
@@ -104,7 +130,10 @@ describe('config 절', () => {
   test('표의 모르는 키와 표에 없는 키를 알린다', () => {
     const md = '## config.json 에 더하는 절\n\n| 절 | 키 |\n| --- | --- |\n| `board` | `steps`, `old` |\n'
     const out = checkConfig(md, new Map([['board', ['steps', 'task']]]))
-    assert.deepEqual(out.map((d) => d.message), ['키 board.old 가 키 정의 표에 없다', '표에 board.task 가 없다(키 정의 표에 있다)'])
+    assert.deepEqual(
+      out.map((d) => d.message),
+      ['키 board.old 가 키 정의 표에 없다', '표에 board.task 가 없다(키 정의 표에 있다)'],
+    )
   })
 
   test('queue 는 루프, 관문, 준비 키를 모두 표 키로 읽고 finish, cleanup 은 뺀다', async () => {
@@ -123,7 +152,10 @@ describe('config 절', () => {
     const config = await import('../../../../skills/orch/scripts/core/config.ts')
     const { CONFIG_KEYS } = await import('../../../../skills/orch/scripts/core/config-keys.ts')
     const keys = schemaKeys({ SECTIONS: config.SECTIONS, CONFIG_KEYS, QUEUE_SCHEMA_KEYS: config.QUEUE_SCHEMA_KEYS })
-    assert.deepEqual([...keys.keys()], config.SECTIONS.filter((s) => s !== 'finish' && s !== 'cleanup'))
+    assert.deepEqual(
+      [...keys.keys()],
+      config.SECTIONS.filter((s) => s !== 'finish' && s !== 'cleanup'),
+    )
     for (const [section, list] of keys) if (section !== 'queue') assert.deepEqual(list, Object.keys(CONFIG_KEYS[section as keyof typeof CONFIG_KEYS]), section)
   })
 
@@ -134,7 +166,10 @@ describe('config 절', () => {
   test('표에는 있고 문서 표에는 없는 키를 알린다', () => {
     const md = '## config.json 에 더하는 절\n\n| 절 | 키 |\n| --- | --- |\n| `board` | `steps` |\n'
     const keys = schemaKeys({ SECTIONS: ['board'], CONFIG_KEYS: { board: { steps: {}, task: {} } }, QUEUE_SCHEMA_KEYS: [] })
-    assert.deepEqual(checkConfig(md, keys).map((d) => d.message), ['표에 board.task 가 없다(키 정의 표에 있다)'])
+    assert.deepEqual(
+      checkConfig(md, keys).map((d) => d.message),
+      ['표에 board.task 가 없다(키 정의 표에 있다)'],
+    )
   })
 })
 
@@ -144,7 +179,10 @@ describe('경로', () => {
 
   test('루트, 문서 폴더, 스킬 폴더 가운데 한 곳에 있으면 둔다', () => {
     const md = '`references/x.md` `scripts/lib/y.ts` `tools/` `skills/<이름>/` `tools/browser-driver` `.claude/z.md`\n```\n`tools/`\n```\n'
-    assert.deepEqual(checkPaths(md, ['', 'skills/a', 'skills/orch'], exists).map((d) => d.message), ['경로 tools/ 가 없다'])
+    assert.deepEqual(
+      checkPaths(md, ['', 'skills/a', 'skills/orch'], exists).map((d) => d.message),
+      ['경로 tools/ 가 없다'],
+    )
   })
 
   test('스킬 README 는 자기 폴더 기준으로만 풀어 다른 스킬의 같은 경로로 통과하지 않는다', () => {
@@ -152,7 +190,10 @@ describe('경로', () => {
     const bases = pathBases('skills/spec/README.md', components)
     assert.deepEqual(bases, ['', 'skills/spec'])
     const only = (p: string) => p === 'skills/orch/references/board.md'
-    assert.deepEqual(checkPaths('`references/board.md`\n', bases, only).map((d) => d.line), [1])
+    assert.deepEqual(
+      checkPaths('`references/board.md`\n', bases, only).map((d) => d.line),
+      [1],
+    )
     assert.deepEqual(pathBases('docs/flow.md', components), ['', 'skills/orch', 'skills/spec'])
   })
 
@@ -175,16 +216,21 @@ describe('README 뼈대', () => {
 
   test('하위 절, 뼈대 밖 절, 빠진 절을 알린다', () => {
     const md = ok.replace('## 화면\n', '## 만든 이유\n').replace('## 기여\n\n본문\n', '## 기여\n\n### 고치는 동안\n')
-    assert.deepEqual(checkReadmeOutline(md).map((d) => d.message), [
-      '하위 절 「고치는 동안」 을 두지 않는다. 상세는 docs/ 로 옮긴다',
-      '절 「만든 이유」 이 README 뼈대에 없다. 상세는 docs/ 로 옮긴다',
-      'README 뼈대의 절 「화면」 이 없다',
-    ])
+    assert.deepEqual(
+      checkReadmeOutline(md).map((d) => d.message),
+      ['하위 절 「고치는 동안」 을 두지 않는다. 상세는 docs/ 로 옮긴다', '절 「만든 이유」 이 README 뼈대에 없다. 상세는 docs/ 로 옮긴다', 'README 뼈대의 절 「화면」 이 없다'],
+    )
   })
 
   test('순서가 다르면 알린다', () => {
-    const md = README_OUTLINE.slice().reverse().map((t) => `## ${t}\n`).join('')
-    assert.deepEqual(checkReadmeOutline(md).map((d) => d.line), [1])
+    const md = README_OUTLINE.slice()
+      .reverse()
+      .map((t) => `## ${t}\n`)
+      .join('')
+    assert.deepEqual(
+      checkReadmeOutline(md).map((d) => d.line),
+      [1],
+    )
   })
 })
 

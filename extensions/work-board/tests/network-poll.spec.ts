@@ -6,7 +6,15 @@ import { clockOf, register, statusLine } from '../hooks/register.js'
 test('PR 주기 경계 전에는 멈추고 경계에서는 읽는다', async () => {
   const poll = createNetworkPoll()
   let calls = 0
-  const tasks = [{ key: 'prs', every: PR_MS, read: async () => { calls++ } }]
+  const tasks = [
+    {
+      key: 'prs',
+      every: PR_MS,
+      read: async () => {
+        calls++
+      },
+    },
+  ]
   poll.input(0)
   await poll.poll(0, true, tasks)
   await poll.poll(PR_MS - 1, true, tasks)
@@ -18,7 +26,15 @@ test('PR 주기 경계 전에는 멈추고 경계에서는 읽는다', async () 
 test('숨김과 무입력 기한에서는 멈추고, 다시 보거나 입력하면 기한이 지난 조회만 재개한다', async () => {
   const poll = createNetworkPoll()
   let calls = 0
-  const tasks = [{ key: 'prs', every: PR_MS, read: async () => { calls++ } }]
+  const tasks = [
+    {
+      key: 'prs',
+      every: PR_MS,
+      read: async () => {
+        calls++
+      },
+    },
+  ]
   await poll.poll(0, true, tasks)
   assert.equal(calls, 0)
   poll.input(0)
@@ -40,7 +56,16 @@ test('응답 완료부터 주기를 재서 다음 조회가 아직 유효한 옛
   const poll = createNetworkPoll()
   let at = 0
   let calls = 0
-  const tasks = [{ key: 'prs', every: PR_MS, read: async () => { calls++; at += 5000 } }]
+  const tasks = [
+    {
+      key: 'prs',
+      every: PR_MS,
+      read: async () => {
+        calls++
+        at += 5000
+      },
+    },
+  ]
   const clock = async () => at
   poll.input(0)
   await poll.poll(at, true, tasks, false, clock)
@@ -56,10 +81,18 @@ test('명시적 열기는 숨김·무입력·주기와 관계없이 읽지만, �
   const poll = createNetworkPoll()
   let calls = 0
   let finish = () => {}
-  const tasks = [{ key: 'prs', every: PR_MS, read: async () => {
-    calls++
-    await new Promise<void>((resolve) => { finish = resolve })
-  } }]
+  const tasks = [
+    {
+      key: 'prs',
+      every: PR_MS,
+      read: async () => {
+        calls++
+        await new Promise<void>((resolve) => {
+          finish = resolve
+        })
+      },
+    },
+  ]
   const pending = poll.poll(0, false, tasks, true)
   await poll.poll(0, false, tasks, true)
   assert.equal(calls, 1)
@@ -76,8 +109,21 @@ test('실패해도 자동 재시도는 주기를 지키고, 다른 종류의 조
   let attempts = 0
   let other = 0
   const tasks = [
-    { key: 'prs', every: PR_MS, read: async () => { attempts++; throw Error('offline') } },
-    { key: 'feedback', every: 60_000, read: async () => { other++ } },
+    {
+      key: 'prs',
+      every: PR_MS,
+      read: async () => {
+        attempts++
+        throw Error('offline')
+      },
+    },
+    {
+      key: 'feedback',
+      every: 60_000,
+      read: async () => {
+        other++
+      },
+    },
   ]
   poll.input(0)
   await assert.rejects(poll.poll(0, true, tasks), /offline/)
@@ -106,18 +152,27 @@ test('등록 훅은 창 표시와 사람 입력을 확인하고, PR 을 로컬 4
   const statuses: string[] = []
   let at = 0
   let panes: object[] = []
-  register((event, filter, handler) => { hooks.set(event, handler || filter) })
+  register((event, filter, handler) => {
+    hooks.set(event, handler || filter)
+  })
   const $ = {
     plugin: { root: '/plugin', name: 'fos-skills' },
     session: { cwd: async () => '/repo' },
     clock: { now: async () => at, every: (ms, fn) => timers.set(ms, [...(timers.get(ms) || []), fn]), after: (ms, fn) => timers.set(ms, [...(timers.get(ms) || []), fn]) },
-    fs: { exists: async () => false, read: async () => { throw Error('missing') } },
+    fs: {
+      exists: async () => false,
+      read: async () => {
+        throw Error('missing')
+      },
+    },
     command: { register: async () => {} },
     ui: { invalidate: () => {}, status: (text) => statuses.push(text), panes: async () => panes, open: async () => ({ isPlaced: true }) },
-    process: { run: async (argv: string[]) => {
-      calls.push(argv)
-      return { exitCode: 0, stdout: argv.at(-1) === 'prs' ? '[]' : '', stderr: '' }
-    } },
+    process: {
+      run: async (argv: string[]) => {
+        calls.push(argv)
+        return { exitCode: 0, stdout: argv.at(-1) === 'prs' ? '[]' : '', stderr: '' }
+      },
+    },
   }
   const next = async (e) => e
   const flush = () => new Promise((resolve) => setImmediate(resolve))
@@ -168,10 +223,8 @@ test('등록 훅은 창 표시와 사람 입력을 확인하고, PR 을 로컬 4
     assert.equal(prs(), previous + 1, event + ' 뒤에는 재개한다')
   }
   for (const [event, input] of [
-    ...['plugin', 'sdk', 'scheduled-trigger', 'coordinator', 'peer', 'task-notification'].map((kind) =>
-      ['prompt.submit', { text: 'auto', origin: { kind } }] as const),
-    ...['plugin', 'app', 'engine', 'clear'].map((kind) =>
-      ['prompt.change', { text: '', cursor: 0, origin: { kind } }] as const),
+    ...['plugin', 'sdk', 'scheduled-trigger', 'coordinator', 'peer', 'task-notification'].map((kind) => ['prompt.submit', { text: 'auto', origin: { kind } }] as const),
+    ...['plugin', 'app', 'engine', 'clear'].map((kind) => ['prompt.change', { text: '', cursor: 0, origin: { kind } }] as const),
     ['ui.focus', { ...site, origin: { kind: 'plugin', name: 'fos-skills' } }],
   ] as const) {
     at += IDLE_MS
@@ -185,5 +238,9 @@ test('등록 훅은 창 표시와 사람 입력을 확인하고, PR 을 로컬 4
   await hooks.get('command.run')!($, {})
   await flush()
   assert.equal(prs(), previous + 1, '/board 는 숨김·무입력 상태에서도 캐시를 읽는다')
-  assert.equal(calls.some((a) => a[0] === 'gh'), false, '직접 gh 로 우회하지 않는다')
+  assert.equal(
+    calls.some((a) => a[0] === 'gh'),
+    false,
+    '직접 gh 로 우회하지 않는다',
+  )
 })

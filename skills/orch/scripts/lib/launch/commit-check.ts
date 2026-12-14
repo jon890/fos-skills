@@ -57,10 +57,7 @@ export const HOOK_NAMES = [
   'pre-auto-gc',
 ] as const
 
-export type CommitCheckResult =
-  | { status: 'set'; hooks: string }
-  | { status: 'skipped'; reason: string; quiet: boolean }
-  | { status: 'failed'; reason: string }
+export type CommitCheckResult = { status: 'set'; hooks: string } | { status: 'skipped'; reason: string; quiet: boolean } | { status: 'failed'; reason: string }
 
 const HOOKS_DIR = 'orch-hooks'
 const BUNDLE = join(import.meta.dirname, '..', '..', '..', '..', '..')

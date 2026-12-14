@@ -24,10 +24,18 @@ export const GH_READS: Readonly<Record<string, readonly string[]>> = {
   repo: ['view'],
 }
 
-export type Verdict<T> = { ok: true } & T | { ok: false; reason: string }
+export type Verdict<T> = ({ ok: true } & T) | { ok: false; reason: string }
 
 const SHELL_CHARS: Readonly<Record<string, string>> = {
-  '|': '파이프', ';': '세미콜론', '&': '`&`', '<': '리다이렉트', '>': '리다이렉트', '`': '명령 치환', '$': '변수나 명령 치환', '\n': '줄바꿈', '\r': '줄바꿈',
+  '|': '파이프',
+  ';': '세미콜론',
+  '&': '`&`',
+  '<': '리다이렉트',
+  '>': '리다이렉트',
+  '`': '명령 치환',
+  $: '변수나 명령 치환',
+  '\n': '줄바꿈',
+  '\r': '줄바꿈',
 }
 
 // 명령 글을 낱말로 나눈다. 셸 연결이 있으면 거절한다
@@ -42,7 +50,11 @@ export function splitWords(text: string): Verdict<{ words: string[] }> {
       else word += char
       continue
     }
-    if (char === '"' || char === "'") { quote = char; word ??= ''; continue }
+    if (char === '"' || char === "'") {
+      quote = char
+      word ??= ''
+      continue
+    }
     const shell = SHELL_CHARS[char]
     if (shell) return { ok: false, reason: `셸 연결(${shell})이 든 명령은 돌리지 않는다` }
     if (char === ' ' || char === '\t') {
@@ -71,7 +83,12 @@ export function checkCommand(text: string, readonlyTools: readonly string[]): Ve
   }
   if (group === 'api') return { ok: false, reason: 'gh api 는 옵션으로 쓰기가 되어 돌리지 않는다' }
   if (!group || !Object.hasOwn(GH_READS, group) || !action || !GH_READS[group].includes(action)) {
-    return { ok: false, reason: `gh 의 조회 하위 명령이 아니다: gh ${[group, action].filter(Boolean).join(' ')}. 받는 것: ${Object.entries(GH_READS).map(([one, actions]) => `${one} ${actions.join('|')}`).join(', ')}` }
+    return {
+      ok: false,
+      reason: `gh 의 조회 하위 명령이 아니다: gh ${[group, action].filter(Boolean).join(' ')}. 받는 것: ${Object.entries(GH_READS)
+        .map(([one, actions]) => `${one} ${actions.join('|')}`)
+        .join(', ')}`,
+    }
   }
   // 묶은 짧은 옵션(-cw)의 w 도 --web 이다
   const blocked = split.words.find((word) => GH_BLOCKED_FLAGS.some((flag) => word === flag || word.startsWith(`${flag}=`)) || /^-[A-Za-z]*w[A-Za-z]*$/.test(word))
@@ -105,10 +122,16 @@ export function stepChecksOf(item: Record<string, unknown>): StepCheckDef[] {
     if (raw === null || typeof raw !== 'object') return []
     const one = raw as Record<string, unknown>
     if (!Number.isInteger(one.step)) return []
-    return [{
-      step: one.step as number, run: String(one.run ?? ''), expect: String(one.expect ?? ''), pr: String(one.pr ?? ''),
-      attachedAt: String(one.attachedAt ?? ''), ...(typeof one.body === 'string' ? { body: one.body } : {}),
-    }]
+    return [
+      {
+        step: one.step as number,
+        run: String(one.run ?? ''),
+        expect: String(one.expect ?? ''),
+        pr: String(one.pr ?? ''),
+        attachedAt: String(one.attachedAt ?? ''),
+        ...(typeof one.body === 'string' ? { body: one.body } : {}),
+      },
+    ]
   })
 }
 

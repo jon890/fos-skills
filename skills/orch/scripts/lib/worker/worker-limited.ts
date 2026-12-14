@@ -23,11 +23,13 @@ function readLimited(): Limited | null {
   }
 }
 
-export function workerLimitedAt(): number | null { return readLimited()?.at ?? null }
+export function workerLimitedAt(): number | null {
+  return readLimited()?.at ?? null
+}
 
 export function recordWorkerLimited(at: number, event?: { run: string; provider: string; dispatch?: string }): void {
   const file = fileOf()
-  withFileLock(file, lock => {
+  withFileLock(file, (lock) => {
     const previous = readLimited()
     const checks = { ...previous?.checks }
     if (event) {
@@ -53,7 +55,7 @@ export function notifyLimitChecks(runs: string[], now: number, notify: (check: C
   const file = fileOf()
   for (const key of Object.keys(readLimited()?.checks ?? {})) {
     try {
-      const claimed = withFileLock(file, lock => {
+      const claimed = withFileLock(file, (lock) => {
         const value = readLimited()
         const check = value?.checks?.[key]
         if (!value || !check) return null
@@ -71,8 +73,13 @@ export function notifyLimitChecks(runs: string[], now: number, notify: (check: C
       })
       if (!claimed) continue
       let sent = false
-      try { notify(claimed); sent = true } catch (error) { failures.push(error) }
-      withFileLock(file, lock => {
+      try {
+        notify(claimed)
+        sent = true
+      } catch (error) {
+        failures.push(error)
+      }
+      withFileLock(file, (lock) => {
         const value = readLimited()
         const check = value?.checks?.[key]
         // 명시 해제나 새 한도가 옛 전송의 완료 기록으로 덮이지 않게 한다.
@@ -81,7 +88,9 @@ export function notifyLimitChecks(runs: string[], now: number, notify: (check: C
         delete check.claim
         saveLimited(value, lock)
       })
-    } catch (error) { failures.push(error) }
+    } catch (error) {
+      failures.push(error)
+    }
   }
   return failures
 }
@@ -98,7 +107,7 @@ function saveLimited(value: Limited, lock: Lock): void {
 // 새로 만들면 해제를 확인한 제공자의 LIMIT-CHECK 가 다시 돈다.
 export function addLimitedDispatch(run: string, provider: string, dispatch: string): void {
   const file = fileOf()
-  withFileLock(file, lock => {
+  withFileLock(file, (lock) => {
     const value = readLimited()
     const check = value?.checks?.[JSON.stringify([run, provider])]
     if (!value || !check || check.dispatches?.includes(dispatch)) return
@@ -120,7 +129,7 @@ export function limitedDispatches(run: string, now: number): Set<string> {
 // 해제를 확인한 코디네이터가 자기 Run의 제공자 알림만 끝낸다. at는 기존 자동 진행 기준이라 보존한다.
 export function clearLimitCheck(run: string, provider: string): void {
   const file = fileOf()
-  withFileLock(file, lock => {
+  withFileLock(file, (lock) => {
     const value = readLimited()
     const key = JSON.stringify([run, provider])
     if (!value?.checks?.[key]) return

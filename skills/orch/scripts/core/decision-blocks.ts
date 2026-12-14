@@ -10,7 +10,12 @@ export const MAX_DECISION_BLOCKS = 4
 export const LINE_BREAK = /\r\n|[\n\r\u000b\u000c\u001c-\u001e\u0085\u2028\u2029]/u
 
 export function decisionLines(question: string): string[] {
-  return question === '' ? [] : question.replace(new RegExp(`(?:${LINE_BREAK.source})$`, 'u'), '').split(LINE_BREAK).map((line) => line.trim())
+  return question === ''
+    ? []
+    : question
+        .replace(new RegExp(`(?:${LINE_BREAK.source})$`, 'u'), '')
+        .split(LINE_BREAK)
+        .map((line) => line.trim())
 }
 
 // `결정:` 줄마다 블록을 나눈다. 첫 `결정:` 줄 앞의 줄은 어느 블록에도 넣지 않는다
@@ -31,7 +36,9 @@ export function decisionProblems(question: string, check: FileCheck): string[] {
   // `결정:` 줄이 없으면 블록이 없다. 본문 전체를 한 블록으로 보면 엉뚱한 선택지, 권장 오류가 함께 나온다
   if (first < 0) return ['첫 줄이 `결정:` 으로 시작해야 한다']
   // 빈 줄은 건너뛰고, 첫 `결정:` 앞에 남은 줄만 알린다
-  const problems = lines.slice(0, first).filter((line) => line !== '')
+  const problems = lines
+    .slice(0, first)
+    .filter((line) => line !== '')
     .map((line) => `첫 \`결정:\` 앞에 다른 줄이 있다. 지우거나 블록 안으로 옮긴다: ${line}`)
   // 결정 블록 여러 개를 한 질문으로 보낼 수 있다(spec 인터뷰). `결정:` 줄마다 블록을 나눠 각각 검사한다
   const blocks = decisionBlocks(lines)

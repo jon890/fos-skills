@@ -22,6 +22,8 @@ export async function checkWaitEventLines(ctx: StepContext, _state: StepState): 
     if (result.failed.length || Object.keys(ctx.previous).some((key) => key === 'wait-events' || key.startsWith('wait-events@'))) {
       report('wait-events', result.failed.length ? result.failed.join('; ') : null)
     }
-  } catch (e) { report('wait-events', oneLine(e)) }
+  } catch (e) {
+    report('wait-events', oneLine(e))
+  }
   return { errors }
 }

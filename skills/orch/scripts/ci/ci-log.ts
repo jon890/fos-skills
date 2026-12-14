@@ -134,7 +134,10 @@ function main(argv: string[]): number {
     return usage((e as Error).message)
   }
   const { values, positionals } = parsed
-  if (values.help) { out(`사용법: ${USAGE}`); return 0 }
+  if (values.help) {
+    out(`사용법: ${USAGE}`)
+    return 0
+  }
   if (positionals.length > 1) return usage('위치 인자는 하나다')
   const maxWait = values['max-wait'] === undefined ? DEFAULT_MAX_WAIT_SEC : Number(values['max-wait'])
   if (!Number.isFinite(maxWait) || maxWait < 0) return usage(`--max-wait 는 0 이상의 초다: ${values['max-wait']}`)
@@ -148,11 +151,17 @@ function main(argv: string[]): number {
   const main = mainCheckout(top)
   const workerWrite = values.rerun && top !== main
   const scope = workerWrite ? workerRerunScope(main, top) : null
-  if (workerWrite && !scope) { out(`REFUSED ${REFUSED}`); return 1 }
+  if (workerWrite && !scope) {
+    out(`REFUSED ${REFUSED}`)
+    return 1
+  }
 
   let failed = false
   let waiting = false
-  const fail = (what: string, reason: string) => { failed = true; err(`ERROR ${what} ${lastLine(reason)}`) }
+  const fail = (what: string, reason: string) => {
+    failed = true
+    err(`ERROR ${what} ${lastLine(reason)}`)
+  }
 
   // 대상을 실패 job 목록으로 푼다
   let where: Where
@@ -170,20 +179,28 @@ function main(argv: string[]): number {
       return 1
     }
     const pr = ghJson<Pr>(['pr', 'view', ...(number ? [number] : []), '--json', fields], { cwd: top, cache: false, repoFromCwd: true })
-    if (!pr.ok) { fail('PR 조회', pr.error); return 1 }
+    if (!pr.ok) {
+      fail('PR 조회', pr.error)
+      return 1
+    }
     if (scope && ((scope.branch !== undefined && pr.data.headRefName !== scope.branch) || pr.data.isCrossRepository !== false || (number && pr.data.number !== Number(number)))) {
       out('REFUSED 이 워크트리의 작업 PR 을 확인하지 못했다')
       return 1
     }
     const at = apiTarget(pr.data.url)
-    if (!at) { fail('PR 조회', `PR 주소를 읽지 못했다: ${pr.data.url}`); return 1 }
+    if (!at) {
+      fail('PR 조회', `PR 주소를 읽지 못했다: ${pr.data.url}`)
+      return 1
+    }
     where = at
     label = `#${pr.data.number}`
     ;({ failedJobs: jobs, external, pending } = splitChecks(pr.data.statusCheckRollup, pr.data.headRefOid, where.host, where.slug))
     if (target.kind === 'job' || target.kind === 'job-id') {
-      jobs = jobs.filter(({ job, run }) => job === target.job &&
-        (target.kind === 'job-id' || (target.host === where.host && target.slug === where.slug && target.run === run)))
-      if (!jobs.length) { out('REFUSED 이 작업 PR 의 실패 job 을 가리키는지 확인한다'); return 1 }
+      jobs = jobs.filter(({ job, run }) => job === target.job && (target.kind === 'job-id' || (target.host === where.host && target.slug === where.slug && target.run === run)))
+      if (!jobs.length) {
+        out('REFUSED 이 작업 PR 의 실패 job 을 가리키는지 확인한다')
+        return 1
+      }
       label = `job ${target.job}`
       external = []
       pending = []
@@ -191,17 +208,25 @@ function main(argv: string[]): number {
     try {
       const names = requiredNames(main, where.host, where.slug, pr.data.baseRefName)
       if (names.ok) required = names.names
-    } catch { /* 필수 여부를 모르면 표시만 뺀다 */ }
+    } catch {
+      /* 필수 여부를 모르면 표시만 뺀다 */
+    }
   } else {
     if (target.kind === 'job') where = { host: target.host, slug: target.slug }
     else {
       const repo = ghJson<{ url: string }>(['repo', 'view', '--json', 'url'], { cwd: top, cache: false, repoFromCwd: true })
       const at = repo.ok ? apiTarget(repo.data.url) : null
-      if (!at) { fail('저장소 조회', repo.ok ? `저장소 주소를 읽지 못했다: ${repo.data.url}` : repo.error); return 1 }
+      if (!at) {
+        fail('저장소 조회', repo.ok ? `저장소 주소를 읽지 못했다: ${repo.data.url}` : repo.error)
+        return 1
+      }
       where = at
     }
     const job = api<Job>(where, `actions/jobs/${target.job}`, top)
-    if (!job.ok) { fail('job 조회', job.error); return 1 }
+    if (!job.ok) {
+      fail('job 조회', job.error)
+      return 1
+    }
     label = `job ${job.data.id}`
     attempts.set(String(job.data.id), job.data.run_attempt ?? 1)
     if (job.data.status !== 'completed') pending = [job.data.name]
@@ -216,7 +241,10 @@ function main(argv: string[]): number {
     const optional = required && !required.includes(job.name) ? ' (필수 아님)' : ''
     out(`JOB ${job.name} ${job.conclusion} ${job.url}${optional}`)
     const got = readJobLog(top, where.host, where.slug, job.job)
-    if (got.code !== 0) { fail('로그 받기', got.stderr || got.stdout); continue }
+    if (got.code !== 0) {
+      fail('로그 받기', got.stderr || got.stdout)
+      continue
+    }
     const clean = cleanLog(got.stdout)
     const picked = pickLines(clean)
     if (picked.tail) out(`  (고를 줄이 없어 끝 ${picked.lines.length}줄)`)
@@ -226,7 +254,9 @@ function main(argv: string[]): number {
       mkdirSync(dir, { recursive: true })
       writeFileSync(file, clean)
       out(`LOG ${file}`)
-    } catch (e) { fail('로그 저장', (e as Error).message) }
+    } catch (e) {
+      fail('로그 저장', (e as Error).message)
+    }
   }
   for (const row of external) out(`EXTERNAL ${row.name} ${row.url}`)
   for (const name of pending) out(`PENDING ${name}`)
@@ -249,15 +279,25 @@ function main(argv: string[]): number {
         let one = attempts.get(failedJob.job)
         if (one === undefined) {
           const job = api<Job>(where, `actions/jobs/${failedJob.job}`, top)
-          if (!job.ok) { fail('job 조회', job.error); readAll = false; break }
+          if (!job.ok) {
+            fail('job 조회', job.error)
+            readAll = false
+            break
+          }
           one = job.data.run_attempt ?? 1
         }
         attempt = Math.max(attempt, one)
       }
       if (!readAll) continue
       const info = api<Run>(where, `actions/runs/${run}`, top)
-      if (!info.ok) { fail('실행 조회', info.error); continue }
-      if (attempt < (info.data.run_attempt ?? 1)) { out(`ALREADY ${info.data.html_url}`); continue }
+      if (!info.ok) {
+        fail('실행 조회', info.error)
+        continue
+      }
+      if (attempt < (info.data.run_attempt ?? 1)) {
+        out(`ALREADY ${info.data.html_url}`)
+        continue
+      }
       left.set(run, { url: info.data.html_url, jobs: list, attempt })
     }
     const deadline = started + maxWait * 1000
@@ -273,7 +313,10 @@ function main(argv: string[]): number {
       for (const [run, entry] of left) {
         const info = api<Run>(where, `actions/runs/${run}`, top)
         // 조회 실패 한 번으로 포기하지 않고 다음 조회에서 다시 본다. 한도까지 실패하면 오류로 끝낸다
-        if (!info.ok) { lastError.set(run, info.error); continue }
+        if (!info.ok) {
+          lastError.set(run, info.error)
+          continue
+        }
         lastError.delete(run)
         if (entry.attempt < (info.data.run_attempt ?? 1)) {
           out(`ALREADY ${info.data.html_url}`)
@@ -291,15 +334,21 @@ function main(argv: string[]): number {
         }
         const path = target.kind === 'job' || target.kind === 'job-id' ? `actions/jobs/${entry.jobs[0].job}/rerun` : `actions/runs/${run}/rerun-failed-jobs`
         const posted = gh(['api', '-X', 'POST', '--hostname', where.host, `repos/${where.slug}/${path}`], { cwd: top, cache: false, timeoutMs: NO_LIMIT_MS })
-        if (posted.code !== 0) { fail('다시 돌리기', posted.stderr || posted.stdout); continue }
+        if (posted.code !== 0) {
+          fail('다시 돌리기', posted.stderr || posted.stdout)
+          continue
+        }
         out(`RERUN ${entry.url} ${entry.jobs.map((job) => job.name).join(',')}`)
       }
     }
-    for (const [run, error] of lastError) { fail('실행 조회', error); left.delete(run) }
+    for (const [run, error] of lastError) {
+      fail('실행 조회', error)
+      left.delete(run)
+    }
     if (left.size > 0) {
       waiting = true
       for (const entry of left.values()) out(`WAITING ${entry.url}`)
-      out(`NEXT ${['orch', 'ci', 'log', ...argv].map((word) => /^[\w./:=-][\w./:#=-]*$/u.test(word) ? word : shQuote(word)).join(' ')}`)
+      out(`NEXT ${['orch', 'ci', 'log', ...argv].map((word) => (/^[\w./:=-][\w./:#=-]*$/u.test(word) ? word : shQuote(word))).join(' ')}`)
     }
   }
   return failed ? 1 : waiting ? 3 : 0

@@ -5,7 +5,6 @@
 //     판정과 출력 줄은 lib/cleanup/docker.ts 머리 주석이, 무엇을 남기는지는 skills/orch/references/cleanup.md 의 「Docker 자원 반납」 이 소유한다.
 //     docker 절이 틀렸으면(ConfigError) stderr 에 이유를 내고 종료 코드를 2 로 둔다. Docker 를 쓸 수 없으면 경고 한 줄만 낸다.
 
-
 import { ConfigError, loadConfig } from '../../lib/config.ts'
 import type { Log } from './shared.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'

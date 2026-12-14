@@ -9,7 +9,20 @@ import { withOwnerLock } from '../owner-lock.ts'
 import { makeParent, pathOf } from '../paths.ts'
 import { shQuote } from '../py.ts'
 import { RunDeadline } from '../proc.ts'
-import { botRereviewAwaited, botReviewStarted, botReviewRunning, failedBotReview, hasCurrentBotReceipt, judgeTrustedBotReviews, loadBotReviewSnapshot, REVIEW_BASELINE_PREFIX, REVIEW_RETRY_PREFIX, reviewJudgment, reviewRounds, rereviewNotNeeded } from './review-bot.ts'
+import {
+  botRereviewAwaited,
+  botReviewStarted,
+  botReviewRunning,
+  failedBotReview,
+  hasCurrentBotReceipt,
+  judgeTrustedBotReviews,
+  loadBotReviewSnapshot,
+  REVIEW_BASELINE_PREFIX,
+  REVIEW_RETRY_PREFIX,
+  reviewJudgment,
+  reviewRounds,
+  rereviewNotNeeded,
+} from './review-bot.ts'
 import type { BotReviewData, ReviewTarget } from './review-bot.ts'
 
 // skip 과 already 의 reason 은 요청하지 않은 까닭 한 줄이다. 명령과 머지 전 검사가 그대로 출력한다
@@ -19,8 +32,7 @@ type RequestResult =
   | { kind: 'failed' | 'exhausted'; reason: string }
   | { kind: 'capped'; rounds: number; limit: number; judgment: boolean }
 
-export function requestBotReview(repo: string, target: ReviewTarget, head: string, bots: readonly TrustedReviewBot[],
-  source: 'loop' | 'gate', maxRounds = DEFAULT_REVIEW_MAX_ROUNDS): RequestResult {
+export function requestBotReview(repo: string, target: ReviewTarget, head: string, bots: readonly TrustedReviewBot[], source: 'loop' | 'gate', maxRounds = DEFAULT_REVIEW_MAX_ROUNDS): RequestResult {
   const bot = bots.find((candidate) => candidate.requestComment)
   if (!bot) return { kind: 'skip', reason: '요청 댓글(request_comment)을 설정한 믿는 봇이 없다' }
   const key = createHash('sha256').update(`${target.host}/${target.slug}/${target.number}`).digest('hex')
@@ -51,9 +63,7 @@ export function requestBotReview(repo: string, target: ReviewTarget, head: strin
       const judged = judgeTrustedBotReviews(head, data, bots, undefined, maxRounds)
       if (bots.some((candidate) => hasCurrentBotReceipt(head, data, candidate))) return { kind: 'skip', reason: `지금 HEAD ${head.slice(0, 8)} 의 봇 영수증이 이미 있다` }
       if (requested && (!failure || retry === retryLine || markers.includes(baselineLine))) return { kind: 'already', reason: `지금 HEAD ${head.slice(0, 8)} 에 이미 요청했다` }
-      const started = (candidate: TrustedReviewBot) => source === 'gate' && !requested
-        ? botReviewStarted(head, data, candidate, maxRounds)
-        : botReviewRunning(head, data, candidate)
+      const started = (candidate: TrustedReviewBot) => (source === 'gate' && !requested ? botReviewStarted(head, data, candidate, maxRounds) : botReviewRunning(head, data, candidate))
       if (bots.some(started)) return { kind: 'skip', reason: '봇이 지금 HEAD 를 리뷰하고 있다' }
       if (retry) {
         return { kind: 'exhausted', reason: `${bot.login} 봇의 현재 커밋 리뷰가 재요청 뒤에도 실행에 실패했다` }

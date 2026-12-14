@@ -17,8 +17,7 @@ export type ReviewWaitResult = { reasons: GateReason[]; notes: string[]; pending
 
 // 머리 주석의 「봇 리뷰 대기」. 더 기다리면 풀릴 수 있는 리뷰 이유만 남았는가
 // 머지 큐에서 봇이 연 PR 에 요청도 영수증도 없으면 request 다. 버전 봇 PR 처럼 작성자가 리뷰 요청을 달 주체가 없다
-type ReviewWaitStatus = { status: 'wait' | 'rereview' | 'refresh' | 'request' | 'stop' }
-  | { status: 'cap'; rounds: number; limit: number; needsCoordinator?: true }
+type ReviewWaitStatus = { status: 'wait' | 'rereview' | 'refresh' | 'request' | 'stop' } | { status: 'cap'; rounds: number; limit: number; needsCoordinator?: true }
 
 function reviewWaitState(state: StepState, reasons: readonly Reason[], bots: readonly TrustedReviewBot[], gate: boolean, maxRounds: number): ReviewWaitStatus {
   const ready = reasons.filter((r) => r.stage === 'ready')
@@ -44,8 +43,13 @@ function reviewWaitState(state: StepState, reasons: readonly Reason[], bots: rea
 }
 
 // 머리 주석의 「봇 리뷰 대기」. 한도 안에 풀리지 않으면 pending 이유를 붙여 돌려준다
-export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[] }>(stepContext: StepContext, state: StepState, first: T,
-  read: () => Promise<T>, gate?: { remember: (progress: ReviewWaitResult) => void; waitLimit: string; requestReview: boolean }): Promise<T & ReviewWaitResult> {
+export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[] }>(
+  stepContext: StepContext,
+  state: StepState,
+  first: T,
+  read: () => Promise<T>,
+  gate?: { remember: (progress: ReviewWaitResult) => void; waitLimit: string; requestReview: boolean },
+): Promise<T & ReviewWaitResult> {
   const review = autoMergeConfig(loadConfig(state.repoDir)).review
   const bots = review?.trustedBots ?? []
   const maxRounds = review?.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS
@@ -69,7 +73,7 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
     if (reason !== skipped) log(`REVIEW-REQUEST-SKIP #${n} ${reason}`)
     skipped = reason
   }
-  const stop = async () => attempt > 0 && readiness.reasons.some((r) => r.kind === 'review') ? await read() : readiness
+  const stop = async () => (attempt > 0 && readiness.reasons.some((r) => r.kind === 'review') ? await read() : readiness)
   for (;;) {
     refuseWhenStopping(state.p.n)
     const decided = reviewWaitState(state, readiness.reasons, bots, Boolean(gate), maxRounds)
@@ -134,8 +138,7 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
     }
     if (waited >= limit) return { ...readiness, pending: `${waitingFor}를 ${state.o.reviewTimeout}분 기다렸지만 끝나지 않았다` }
     if (left === 0) return gate ? { ...readiness, pending: waitLimit, resume: true } : readiness
-    const seconds = Math.min(queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec)),
-      limit - waited, left, untilRequest > 0 ? untilRequest : Infinity)
+    const seconds = Math.min(queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec)), limit - waited, left, untilRequest > 0 ? untilRequest : Infinity)
     await nap(stepContext, seconds)
     waited += seconds
     state.gateWait.review = waited

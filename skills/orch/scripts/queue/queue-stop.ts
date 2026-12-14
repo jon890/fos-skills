@@ -28,6 +28,8 @@
 //   QUEUE-STOP-PENDING pid <pid>: <이유>        신호를 보냈지만 --wait 안에 끝나지 않았다. 큐 로그와 `ps -o pid,ppid,etime,command -p <pid>` 로 본다
 // 종료 코드: 0 멈췄거나 끌 큐가 없다, 1 거절, 2 사용법 오류, 3 기다리는 동안 끝나지 않았다
 
+import { existsSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { join } from 'node:path'
 import { expandArgs } from '../lib/args.ts'
@@ -191,12 +193,15 @@ export async function main(argv: string[]): Promise<number> {
   return 0
 }
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code
-  },
-  (e: unknown) => {
-    process.stderr.write(`orch queue stop: ${(e as Error)?.stack ?? String(e)}\n`)
-    process.exitCode = 1
-  },
-)
+// 테스트는 main 을 함수로 부른다. 직접 실행할 때만 스스로 부른다
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code
+    },
+    (e: unknown) => {
+      process.stderr.write(`orch queue stop: ${(e as Error)?.stack ?? String(e)}\n`)
+      process.exitCode = 1
+    },
+  )
+}

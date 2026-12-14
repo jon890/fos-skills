@@ -17,7 +17,7 @@ const PANE = {
 } as const
 
 type Drawn = { type: string; props: Record<string, unknown>; children: (Drawn | string)[] }
-const textOf = (node: Drawn | string): string => typeof node === 'string' ? node : node.children.map(textOf).join('')
+const textOf = (node: Drawn | string): string => (typeof node === 'string' ? node : node.children.map(textOf).join(''))
 
 // remote 는 ls-remote 와 curl 이 돌려줄 값이다. null 이면 그 명령이 실패한다
 async function start($, on, { installed = '1.4.0', remote = { commit: NEW, version: '1.5.0' } as { commit: string; version: string } | null, statuses = [] as unknown[] } = {}) {
@@ -101,12 +101,23 @@ const fake = (result) => {
   const toasts: string[] = []
   const $ = {
     plugin: { name: 'fos-skills', root: '/x' },
-    process: { run: async (argv, init) => {
-      calls.push({ argv, init })
-      return result
-    } },
-    prompt: { fill: async ({ text }) => { fills.push(text) } },
-    ui: { toast: (text) => { toasts.push(text) }, invalidate: () => {} },
+    process: {
+      run: async (argv, init) => {
+        calls.push({ argv, init })
+        return result
+      },
+    },
+    prompt: {
+      fill: async ({ text }) => {
+        fills.push(text)
+      },
+    },
+    ui: {
+      toast: (text) => {
+        toasts.push(text)
+      },
+      invalidate: () => {},
+    },
   }
   return { $, calls, fills, toasts }
 }
@@ -136,19 +147,34 @@ const fakeDirectory = ({ branch = 'main', dirty = '', fetch = 0, ancestor = 0, p
   const out = (exitCode: number, stdout = '', stderr = '') => ({ exitCode, stdout, stderr })
   const $ = {
     plugin: { name: 'fos-skills', root: DIR },
-    process: { run: async (argv: string[]) => {
-      calls.push(argv)
-      const verb = argv[3]
-      if (verb === 'rev-parse') return out(0, branch + '\n')
-      if (verb === 'status') return out(0, dirty)
-      if (verb === 'fetch') return out(fetch, '', fetch ? 'fatal: unable to access' : '')
-      if (verb === 'merge-base') return out(ancestor)
-      if (verb === 'pull') return out(pull, 'Fast-forward', pull ? 'fatal: Not possible to fast-forward' : '')
-      return out(1)
-    } },
-    fs: { read: async () => { throw new Error('없음') } },
-    prompt: { fill: async ({ text }) => { fills.push(text) } },
-    ui: { toast: (text: string) => { toasts.push(text) }, invalidate: () => {} },
+    process: {
+      run: async (argv: string[]) => {
+        calls.push(argv)
+        const verb = argv[3]
+        if (verb === 'rev-parse') return out(0, branch + '\n')
+        if (verb === 'status') return out(0, dirty)
+        if (verb === 'fetch') return out(fetch, '', fetch ? 'fatal: unable to access' : '')
+        if (verb === 'merge-base') return out(ancestor)
+        if (verb === 'pull') return out(pull, 'Fast-forward', pull ? 'fatal: Not possible to fast-forward' : '')
+        return out(1)
+      },
+    },
+    fs: {
+      read: async () => {
+        throw new Error('없음')
+      },
+    },
+    prompt: {
+      fill: async ({ text }) => {
+        fills.push(text)
+      },
+    },
+    ui: {
+      toast: (text: string) => {
+        toasts.push(text)
+      },
+      invalidate: () => {},
+    },
   }
   return { $, calls, fills, toasts }
 }
@@ -208,7 +234,10 @@ const register = ($, on) => {
     if (argv[0] === 'git' && argv.includes('rev-parse') && argv.includes('HEAD')) return ok(ctx.installed === '1.4.0' ? OLD + '\n' : NEW + '\n')
     if (argv[0] === 'git' && argv[1] === 'ls-remote') return ok(NEW + '\trefs/heads/main\n')
     if (argv[0] === 'curl') return ok(MANIFEST('1.5.0'))
-    if (argv[0] === 'git' && argv.includes('pull')) { ctx.installed = '1.5.0'; return ok('Fast-forward') }
+    if (argv[0] === 'git' && argv.includes('pull')) {
+      ctx.installed = '1.5.0'
+      return ok('Fast-forward')
+    }
     if (argv[0] === 'git') return ok('')
     return { value: { exitCode: 1, stdout: '', stderr: '없음' } }
   })

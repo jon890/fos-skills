@@ -18,4 +18,7 @@ const text = [
   '이미 물어 답을 기다리는 결정은 다시 묻지 말고, 받은 답은 원래 질문에 --reply-to 로 보낸다.',
 ].join('\n')
 const sent = notifyRun(input.run, 'DECISION-PENDING', text)
-if (!sent.ok) { console.error(`NOTICE-FAIL DECISION-PENDING ${sent.error}`); process.exitCode = 1 }
+if (!sent.ok) {
+  console.error(`NOTICE-FAIL DECISION-PENDING ${sent.error}`)
+  process.exitCode = 1
+}

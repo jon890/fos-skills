@@ -54,7 +54,11 @@ const REASON_LINE = /^(?:거부: |REFUSED |[A-Z]+(?:-[A-Z]+)*-REFUSED )/
 export function failureText(result: RunResult): string {
   const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n')
   if (!output) return `종료 코드 ${result.code}`
-  const reasons = output.split('\n').filter((line) => REASON_LINE.test(line)).join('\n').slice(0, FAILURE_TEXT_MAX)
+  const reasons = output
+    .split('\n')
+    .filter((line) => REASON_LINE.test(line))
+    .join('\n')
+    .slice(0, FAILURE_TEXT_MAX)
   if (!reasons) return output.slice(-FAILURE_TEXT_MAX)
   const room = FAILURE_TEXT_MAX - reasons.length - 2
   return room > 0 ? `${reasons}\n\n${output.slice(-room)}` : reasons
@@ -75,13 +79,16 @@ function exitSignal(code: number): string | null {
 // 판정 줄 없이 끝난 실행이 worker-start 를 부르기 직전에 남긴 워크트리. 표지가 없으면 null
 export function startCallWorktree(result: RunResult): string | null {
   const prefix = `${START_CALL} `
-  const line = `${result.stdout}\n${result.stderr}`.split('\n').filter((entry) => entry.startsWith(prefix)).at(-1)
+  const line = `${result.stdout}\n${result.stderr}`
+    .split('\n')
+    .filter((entry) => entry.startsWith(prefix))
+    .at(-1)
   return line ? line.slice(prefix.length).trim() || null : null
 }
 
 type Rows = ReturnType<typeof workerRows>
 type Json = Record<string, unknown>
-const text = (value: unknown): string | null => typeof value === 'string' && value ? value : null
+const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null)
 
 // 판정 줄 없이 끝났지만 worker-start 까지 간 실행의 결과를 worker 목록으로 정한다(머리 주석의 「판정 줄 없는 끝」)
 function probeStarted(repo: string, run: string, row: LaunchWait, result: RunResult, worktree: string, rows: Rows): { kind: string; text: string } | null {
@@ -90,17 +97,28 @@ function probeStarted(repo: string, run: string, row: LaunchWait, result: RunRes
   // worker-start 가 실패를 답한 실행(START-FAIL)은 끊긴 것이 아니다. 거부 줄과 같이 dispatch 가 없으면 실패다
   const refused = `${result.stdout}\n${result.stderr}`.split('\n').some((line) => REASON_LINE.test(line) || line.startsWith('START-FAIL '))
   if (!rows.ok) {
-    return refused ? null : { kind: 'LAUNCH-WAIT-UNKNOWN', text: `실행이 판정 줄 없이 끝났다(${exit}). worker 목록을 읽지 못해(${rows.error}) ${worktree} 에 떴는지 모른다. worker 목록에서 시작 여부를 확인한다.\n\n${reasons}` }
+    return refused
+      ? null
+      : {
+          kind: 'LAUNCH-WAIT-UNKNOWN',
+          text: `실행이 판정 줄 없이 끝났다(${exit}). worker 목록을 읽지 못해(${rows.error}) ${worktree} 에 떴는지 모른다. worker 목록에서 시작 여부를 확인한다.\n\n${reasons}`,
+        }
   }
   const found = workerFor(rows.rows, worktree)
   if (!found || !LIVE_DISPATCH.has(String(found.dispatchStatus)) || !text(found.dispatchId)) {
-    return refused ? null : { kind: 'LAUNCH-WAIT-UNKNOWN', text: `실행이 판정 줄 없이 끝났다(${exit}). ${worktree} 에 살아 있는 dispatch 가 아직 없다. 늦게 뜰 수 있으니 worker 목록에서 확인한 뒤 다시 띄운다.\n\n${reasons}` }
+    return refused
+      ? null
+      : {
+          kind: 'LAUNCH-WAIT-UNKNOWN',
+          text: `실행이 판정 줄 없이 끝났다(${exit}). ${worktree} 에 살아 있는 dispatch 가 아직 없다. 늦게 뜰 수 있으니 worker 목록에서 확인한 뒤 다시 띄운다.\n\n${reasons}`,
+        }
   }
   const dispatch = text(found.dispatchId) as string
   const recorded = recordFound(repo, run, row, found, worktree, result)
   return {
     kind: 'LAUNCH-WAIT-STARTED',
-    text: `LAUNCHED ${dispatch} ${text(found.agentTerminalHandle) ?? '-'} ${worktree}\n` +
+    text:
+      `LAUNCHED ${dispatch} ${text(found.agentTerminalHandle) ?? '-'} ${worktree}\n` +
       `실행은 판정 줄 없이 끝났지만(${exit}) 이 워크트리에 살아 있는 dispatch 가 있다. 다시 띄우지 않는다. ` +
       `${recorded}. 보드 항목 연결은 하지 않았으니 orch board list 로 확인한다`,
   }
@@ -114,7 +132,11 @@ export function noPrArg(args: string[]): boolean {
 
 function specText(spec: string | null): string {
   if (!spec) return ''
-  try { return readFileSync(spec, 'utf8') } catch { return '' }
+  try {
+    return readFileSync(spec, 'utf8')
+  } catch {
+    return ''
+  }
 }
 
 // 찾은 dispatch 의 띄우기 기록을 남긴다. 이미 있으면 그대로 둔다. 기록에 실패해도 시작됨 알림은 보낸다
@@ -126,12 +148,21 @@ function recordFound(repo: string, run: string, row: LaunchWait, found: Json, wo
     const launch = {
       // 정상 띄우기와 같은 판정으로 PR 없는 작업을 남긴다. 빠지면 완료 감시가 그 완료 보고를 PR 작업으로 보고 되돌린다
       ...(launchSkipsPr(noPrArg(row.args), specText(row.spec)) ? { completion: 'none' as const } : {}),
-      dispatch, task: text(found.taskId), terminal: text(found.agentTerminalHandle), worktree,
-      run: text(found.runId) ?? run, spec: row.spec, branch: head.code === 0 ? head.stdout.trim() || null : null,
+      dispatch,
+      task: text(found.taskId),
+      terminal: text(found.agentTerminalHandle),
+      worktree,
+      run: text(found.runId) ?? run,
+      spec: row.spec,
+      branch: head.code === 0 ? head.stdout.trim() || null : null,
     }
     recordLaunch(repo, launch)
     recordHistory(repo, {
-      ...launch, at: new Date().toISOString(), title: null, row: null, retry_of: null,
+      ...launch,
+      at: new Date().toISOString(),
+      title: null,
+      row: null,
+      retry_of: null,
       interrupted: { code: result.code, signal: exitSignal(result.code), timed_out: result.timedOut },
     })
     return '띄우기 기록에 종료 코드와 함께 남겼다'
@@ -149,9 +180,11 @@ function replay(row: LaunchWait) {
   return runAsync(scriptCommand(workerScripts[row.command], row.args), {
     cwd: row.cwd,
     env: {
-      [REPLAY_ID]: row.id, ORCH_OUTPUT: 'short',
+      [REPLAY_ID]: row.id,
+      ORCH_OUTPUT: 'short',
     },
-    timeoutMs: RETRY_TIMEOUT_MS, group: true,
+    timeoutMs: RETRY_TIMEOUT_MS,
+    group: true,
   })
 }
 
@@ -194,10 +227,11 @@ export async function retryLaunchWaits(
     }
     return false
   }
-  const update = (id: string, edit: (row: LaunchWait) => void) => editLaunchWaits(repo, (rows) => {
-    const row = rows.find((entry) => entry.id === id)
-    if (row) edit(row)
-  })
+  const update = (id: string, edit: (row: LaunchWait) => void) =>
+    editLaunchWaits(repo, (rows) => {
+      const row = rows.find((entry) => entry.id === id)
+      if (row) edit(row)
+    })
   const sendOutcome = async (row: LaunchWait) => {
     const outcome = row.outcome
     if (!outcome || !notify(outcome.kind, `${row.id} ${row.spec ?? row.command}\n${outcome.text}`)) return
@@ -208,7 +242,9 @@ export async function retryLaunchWaits(
   }
   const settle = async (row: LaunchWait, outcome: NonNullable<LaunchWait['outcome']>) => {
     row.outcome = outcome
-    await update(row.id, (entry) => { entry.outcome = outcome })
+    await update(row.id, (entry) => {
+      entry.outcome = outcome
+    })
     await sendOutcome(row)
   }
   // 한 건의 실행 결과를 기록한다. queued 는 다시 대기로 끝남, failed 는 자리를 쓰지 않고 실패함이다
@@ -233,7 +269,12 @@ export async function retryLaunchWaits(
   // 띄운 실행이 자리를 받을 때까지(선점하거나 끝날 때까지) 기다린다
   const launch = async (row: LaunchWait, running: Map<string, Promise<Attempt>>): Promise<Attempt> => {
     let done: Attempt | null = null
-    const task = (deps.replay ?? replay)(row).then((result) => finish(row, result)).then((attempt) => { done = attempt; return attempt })
+    const task = (deps.replay ?? replay)(row)
+      .then((result) => finish(row, result))
+      .then((attempt) => {
+        done = attempt
+        return attempt
+      })
     for (;;) {
       if (done !== null) return done
       const current = launchWaits(repo).find((entry) => entry.id === row.id)
@@ -278,7 +319,9 @@ export async function retryLaunchWaits(
         const observed = await (deps.observe ?? observe)()
         if (!observed.open) {
           // 시도하지 못했어도 이 저장소가 차례를 기다리고 있음을 등록부에 남긴다
-          await update(next.id, (entry) => { entry.lastTry = { at: clock(), reason: describe(observed), cause: 'closed' } })
+          await update(next.id, (entry) => {
+            entry.lastTry = { at: clock(), reason: describe(observed), cause: 'closed' }
+          })
           return
         }
         // 인계하려고 표시했거나 넘기는 중인 기능은 다시 띄우지 않는다. 결과를 한 번 알리고 대기 목록에서 뺀다
@@ -306,9 +349,15 @@ export async function retryLaunchWaits(
     for (const row of rows) {
       if (row.outcome) {
         await sendOutcome(row)
-      } else if (row.notifiedAt === null && row.claimedAt === undefined && now - row.registeredAt >= WAIT_NOTICE_MS &&
-          notify('LAUNCH-WAIT-LONG', `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(row, rows)}`)) {
-        await update(row.id, (entry) => { entry.notifiedAt = now })
+      } else if (
+        row.notifiedAt === null &&
+        row.claimedAt === undefined &&
+        now - row.registeredAt >= WAIT_NOTICE_MS &&
+        notify('LAUNCH-WAIT-LONG', `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(row, rows)}`)
+      ) {
+        await update(row.id, (entry) => {
+          entry.notifiedAt = now
+        })
       }
     }
     await retry()

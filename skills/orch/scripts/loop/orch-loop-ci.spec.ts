@@ -188,10 +188,7 @@ function github(rows: Json[], rules: string[] | 'plan-limited' | MemoryFailure =
   writeMemorySpec(env.GITHUB_MEMORY!, {
     state: { user: 'me', requiredChecks: failed ? {} : { main: rules }, ...extra.state },
     failures: { ...(failed ? { 'repos.requiredChecks': [rules] } : {}), ...extra.failures },
-    lists: [
-      { query: { base: 'main' }, rows: [] },
-      listCode ? { query: {}, failure: { kind: 'exit', code: listCode, stderr: 'gh offline\n' } } : { query: {}, rows: rows as never },
-    ],
+    lists: [{ query: { base: 'main' }, rows: [] }, listCode ? { query: {}, failure: { kind: 'exit', code: listCode, stderr: 'gh offline\n' } } : { query: {}, rows: rows as never }],
   })
 }
 
@@ -244,8 +241,11 @@ function received(event: string): Json[] {
 
 // worker 에게 보낸 것. 본문 끝에 send-to-worker 가 붙인 후속 턴 줄은 뗀다
 function sends(): { dispatch: string; body: string; run: string }[] {
-  return (jsonl(join(tmp, 'send.jsonl')) as { to: string; body: string; run: string }[])
-    .map((row) => ({ dispatch: row.to.replace(/^dispatch:/, ''), body: withoutFollowUpTurn(row.body), run: row.run }))
+  return (jsonl(join(tmp, 'send.jsonl')) as { to: string; body: string; run: string }[]).map((row) => ({
+    dispatch: row.to.replace(/^dispatch:/, ''),
+    body: withoutFollowUpTurn(row.body),
+    run: row.run,
+  }))
 }
 
 function loopCi(): Json {
@@ -261,10 +261,7 @@ function ruleCalls(): number {
 function worker(number: number, status: string): string {
   const path = join(tmp, `wt-${number}`)
   git(['worktree', 'add', '-q', '-b', `feat-${number}`, path])
-  writeFileSync(
-    join(tmp, 'orca.json'),
-    JSON.stringify({ workers: [{ resource: { worktreeId: `wt::${path}` }, dispatchId: 'd1', dispatchStatus: status, taskId: 't1' }] }),
-  )
+  writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ workers: [{ resource: { worktreeId: `wt::${path}` }, dispatchId: 'd1', dispatchStatus: status, taskId: 't1' }] }))
   return path
 }
 
@@ -278,11 +275,19 @@ describe('여러 Run', () => {
     writeFileSync(orchFile('state', 'loop-runs', 'B.json'), JSON.stringify({ run: 'B', specs_dir: null, registered_at: '2026-01-02T00:00:00Z' }))
     github([pr(1, [check('test', 'FAILURE')])])
     // 새로 뜬 루프는 앞 루프의 등록을 지우므로 등록된 Run 을 맡는 틱 자식을 바로 돌린다
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--tick', '--tick-number', '1'], { env, cwd: tmp, encoding: 'utf8', timeout: 60_000 })
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--tick', '--tick-number', '1'], {
+      env,
+      cwd: tmp,
+      encoding: 'utf8',
+      timeout: 60_000,
+    })
     assert.equal(done.status, 0, done.stdout + done.stderr)
     const [sent] = sends()
     assert.deepEqual([sent.dispatch, sent.run], ['d1', 'B'])
-    assert.deepEqual(events().map((line) => line.text), ['test: 보냈다 d1'])
+    assert.deepEqual(
+      events().map((line) => line.text),
+      ['test: 보냈다 d1'],
+    )
     assert.equal(existsSync(orchFile('state', 'loop-events', 'r.jsonl')), false)
     assert.equal(received('ci-failed')[0].run, 'B')
   })
@@ -297,7 +302,10 @@ describe('알림 한 번', () => {
 
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed', peerSkipped: true } })
     assert.deepEqual(sends(), [])
-    assert.deepEqual(events().filter((event) => event.kind === 'CI-FAILED'), [])
+    assert.deepEqual(
+      events().filter((event) => event.kind === 'CI-FAILED'),
+      [],
+    )
     assert.deepEqual(received('ci-failed'), [])
   })
 
@@ -308,16 +316,30 @@ describe('알림 한 번', () => {
     once()
 
     writeRecord(repo, {
-      version: 1, id: 'ho-20261208000000-in', role: 'receive', state: 'claimed',
-      issue: 'https://github.com/o/r/issues/10', item: 'item', peer: REPO_CONFIG.peers[0],
-      branch: 'feat-1', commit: HEAD_A, summary: '', messages: [], updatedAt: '',
+      version: 1,
+      id: 'ho-20261208000000-in',
+      role: 'receive',
+      state: 'claimed',
+      issue: 'https://github.com/o/r/issues/10',
+      item: 'item',
+      peer: REPO_CONFIG.peers[0],
+      branch: 'feat-1',
+      commit: HEAD_A,
+      summary: '',
+      messages: [],
+      updatedAt: '',
     })
     once()
     once()
 
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed' } })
     assert.equal(sends().length, 1)
-    assert.deepEqual(events().filter((event) => event.kind === 'CI-FAILED').map((event) => event.pr), [1])
+    assert.deepEqual(
+      events()
+        .filter((event) => event.kind === 'CI-FAILED')
+        .map((event) => event.pr),
+      [1],
+    )
     assert.equal(received('ci-failed').length, 1)
   })
 
@@ -395,7 +417,10 @@ describe('알림 한 번', () => {
     config({ queue: { allow_no_checks: true } })
     once()
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'passed' } })
-    assert.deepEqual(received('ci-passed').map(({ checks, required }) => [checks, required]), [[[], []]])
+    assert.deepEqual(
+      received('ci-passed').map(({ checks, required }) => [checks, required]),
+      [[[], []]],
+    )
   })
 
   test('필수가 아닌 체크가 실패하면 ci-failed 이고 CI-FAILED 에 그 체크 이름이 있다', () => {
@@ -444,9 +469,10 @@ describe('리뷰 계정 한도', () => {
     github([pr(1, [check('test', 'SUCCESS'), reviewCheck(101)])], undefined, 0, runs(summary(101, QUOTA)))
     once()
     assert.deepEqual(sends(), [])
-    assert.deepEqual(events().map((line) => [line.kind, line.text]), [
-      ['CI-FAILED', 'claude-review: 리뷰 계정 한도로 실패했다(초기화 6am). 고칠 실패가 아니다'],
-    ])
+    assert.deepEqual(
+      events().map((line) => [line.kind, line.text]),
+      [['CI-FAILED', 'claude-review: 리뷰 계정 한도로 실패했다(초기화 6am). 고칠 실패가 아니다']],
+    )
     assert.equal(received('ci-failed').length, 1)
   })
 
@@ -455,7 +481,10 @@ describe('리뷰 계정 한도', () => {
     once()
     github([pr(1, [reviewCheck(112)], { headRefOid: HEAD_B }), pr(2, [reviewCheck(113)])], undefined, 0, runs(summary(112, QUOTA), summary(113, QUOTA)))
     once()
-    assert.deepEqual(events().map((line) => [line.kind, line.pr]), [['CI-FAILED', 1]])
+    assert.deepEqual(
+      events().map((line) => [line.kind, line.pr]),
+      [['CI-FAILED', 1]],
+    )
     assert.equal(received('ci-failed').length, 3)
     assert.equal((JSON.parse(readFileSync(orchFile('state', 'review-outage.json'), 'utf8')) as Json).key, '6am')
   })
@@ -469,11 +498,14 @@ describe('리뷰 계정 한도', () => {
     writeFileSync(file, JSON.stringify({ key: '9am', at: new Date(Date.now() - 13 * 3600 * 1000).toISOString() }))
     github([pr(1, [reviewCheck(123)])], undefined, 0, runs(summary(123, "You've hit your weekly limit · resets 9am")))
     once()
-    assert.deepEqual(events().map((line) => line.text), [
-      'claude-review: 리뷰 계정 한도로 실패했다(초기화 6am). 고칠 실패가 아니다',
-      'claude-review: 리뷰 계정 한도로 실패했다(초기화 9am). 고칠 실패가 아니다',
-      'claude-review: 리뷰 계정 한도로 실패했다(초기화 9am). 고칠 실패가 아니다',
-    ])
+    assert.deepEqual(
+      events().map((line) => line.text),
+      [
+        'claude-review: 리뷰 계정 한도로 실패했다(초기화 6am). 고칠 실패가 아니다',
+        'claude-review: 리뷰 계정 한도로 실패했다(초기화 9am). 고칠 실패가 아니다',
+        'claude-review: 리뷰 계정 한도로 실패했다(초기화 9am). 고칠 실패가 아니다',
+      ],
+    )
   })
 
   test('한도 실패만 있던 HEAD 에서 뒤에 다른 체크가 실패하면 그 실패를 worker 에게 보낸다', () => {
@@ -489,10 +521,10 @@ describe('리뷰 계정 한도', () => {
     github([pr(1, [check('test', 'FAILURE'), reviewCheck(131)])], undefined, 0, rules)
     once()
     assert.equal(sends().length, 1)
-    assert.deepEqual(events().map((line) => line.text), [
-      'claude-review: 리뷰 계정 한도로 실패했다(초기화 6am). 고칠 실패가 아니다',
-      'test, claude-review: 보냈다 d1; 리뷰 계정 한도: claude-review(초기화 6am)',
-    ])
+    assert.deepEqual(
+      events().map((line) => line.text),
+      ['claude-review: 리뷰 계정 한도로 실패했다(초기화 6am). 고칠 실패가 아니다', 'test, claude-review: 보냈다 d1; 리뷰 계정 한도: claude-review(초기화 6am)'],
+    )
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed' } })
     // 고칠 실패를 알린 뒤 같은 HEAD 는 다시 알리지 않는다
     once()
@@ -506,7 +538,10 @@ describe('리뷰 계정 한도', () => {
     const [{ body }] = sends()
     assert.match(body, /체크가 실패했다: test https:\/\/ci\.example\.com\/test\. 실패를 고치고/)
     assert.match(body, /리뷰 계정 한도로 실패한 체크\(claude-review\)는 고치지 않는다\(초기화 6am\)\.$/)
-    assert.deepEqual(events().map((line) => line.text), ['test, claude-review: 보냈다 d1; 리뷰 계정 한도: claude-review(초기화 6am)'])
+    assert.deepEqual(
+      events().map((line) => line.text),
+      ['test, claude-review: 보냈다 d1; 리뷰 계정 한도: claude-review(초기화 6am)'],
+    )
   })
 
   test('한도 문구가 없는 리뷰 체크 실패는 지금처럼 worker 에게 고치라고 보낸다', () => {
@@ -514,7 +549,10 @@ describe('리뷰 계정 한도', () => {
     github([pr(1, [check('test', 'SUCCESS'), reviewCheck(103)])], undefined, 0, runs(summary(103, 'Review found blocking issues')))
     once()
     assert.equal(sends().length, 1)
-    assert.deepEqual(events().map((line) => line.text), ['claude-review: 보냈다 d1'])
+    assert.deepEqual(
+      events().map((line) => line.text),
+      ['claude-review: 보냈다 d1'],
+    )
   })
 
   test('리뷰 체크 설정이 있으면 이름에 review 가 들어도 설정 밖 체크는 한도로 보지 않는다', () => {
@@ -523,7 +561,10 @@ describe('리뷰 계정 한도', () => {
     github([pr(1, [check('test', 'SUCCESS'), reviewCheck(104)])], undefined, 0, runs(summary(104, QUOTA)))
     once()
     assert.equal(sends().length, 1)
-    assert.deepEqual(events().map((line) => line.text), ['claude-review: 보냈다 d1'])
+    assert.deepEqual(
+      events().map((line) => line.text),
+      ['claude-review: 보냈다 d1'],
+    )
   })
 })
 
@@ -641,7 +682,10 @@ describe('worker 에게 보내기', () => {
     github([pr(1, [check('test', 'SUCCESS'), check('claude-review', 'FAILURE')])])
     once()
     assert.equal(sends().length, 1)
-    assert.deepEqual(events().map((line) => line.text), ['claude-review: 보냈다 d1'])
+    assert.deepEqual(
+      events().map((line) => line.text),
+      ['claude-review: 보냈다 d1'],
+    )
   })
 
   describe('머지 보류 검사', () => {
@@ -673,7 +717,10 @@ describe('worker 에게 보내기', () => {
       once()
       assert.equal(sends().length, 1)
       assert.match(sends()[0].body, /merge-hold/)
-      assert.deepEqual(events().map((line) => line.text), ['merge-hold: 보냈다 d1'])
+      assert.deepEqual(
+        events().map((line) => line.text),
+        ['merge-hold: 보냈다 d1'],
+      )
       assert.equal(received('ci-failed').length, 1)
     })
 
@@ -685,7 +732,10 @@ describe('worker 에게 보내기', () => {
       assert.equal(sends().length, 1)
       assert.match(sends()[0].body, /test https:\/\/ci\.example\.com\/test/)
       assert.doesNotMatch(sends()[0].body, /merge-hold/)
-      assert.deepEqual(events().map((line) => line.text), ['test: 보냈다 d1'])
+      assert.deepEqual(
+        events().map((line) => line.text),
+        ['test: 보냈다 d1'],
+      )
     })
 
     test('본문 조회가 실패하거나 조회한 HEAD 가 다르면 기존대로 실패를 보낸다', () => {
@@ -705,7 +755,10 @@ describe('worker 에게 보내기', () => {
       github([pr(1, [check('test', 'FAILURE'), check('merge-hold', 'SUCCESS')], { headRefOid: HEAD_B })])
       once()
       assert.equal(bodyCalls(), 0)
-      assert.deepEqual(sends().map((sent) => sent.body.match(/실패했다: (\S+)/)?.[1]), ['merge-hold', 'test'])
+      assert.deepEqual(
+        sends().map((sent) => sent.body.match(/실패했다: (\S+)/)?.[1]),
+        ['merge-hold', 'test'],
+      )
     })
   })
 
@@ -772,11 +825,13 @@ describe('머지 알림', () => {
     assert.deepEqual(sends(), [])
     merged(1)
     once()
-    assert.deepEqual(sends(), [{
-      dispatch: 'd1',
-      body: 'PR #1 이 MERGED 됐다(머지 커밋 c0ffee). gh pr view 로 확인한다. 지시서의 완료 기준에 머지 뒤에 할 일이 남았으면 그 일을 마친 뒤에, 없으면 바로 worker_done 을 보내고 끝낸다.',
-      run: 'r',
-    }])
+    assert.deepEqual(sends(), [
+      {
+        dispatch: 'd1',
+        body: 'PR #1 이 MERGED 됐다(머지 커밋 c0ffee). gh pr view 로 확인한다. 지시서의 완료 기준에 머지 뒤에 할 일이 남았으면 그 일을 마친 뒤에, 없으면 바로 worker_done 을 보내고 끝낸다.',
+        run: 'r',
+      },
+    ])
     const notified = JSON.parse(readFileSync(orchFile('state', 'merged-notified.json'), 'utf8')) as Json
     assert.match(String(notified['1']), /^MERGED d1 종료 코드 0 /)
     once()
@@ -807,7 +862,10 @@ test('base 의 같은 workflow 도 실패하면 worker 에게 보내지 않고 �
   // base workflow 조회는 포트 밖 호출(lib/github/outside.ts)이라 가짜 gh 가 답한다
   gh.setRules([
     { args: ['repos/o/r/actions/runs/123'], stdout: JSON.stringify({ workflow_id: 42 }) },
-    { args: ['repos/o/r/actions/workflows/42/runs?branch=main&event=push&status=completed&per_page=1'], stdout: JSON.stringify({ workflow_runs: [{ status: 'completed', updated_at: new Date().toISOString(), conclusion: 'failure' }] }) },
+    {
+      args: ['repos/o/r/actions/workflows/42/runs?branch=main&event=push&status=completed&per_page=1'],
+      stdout: JSON.stringify({ workflow_runs: [{ status: 'completed', updated_at: new Date().toISOString(), conclusion: 'failure' }] }),
+    },
   ])
   once()
   assert.deepEqual(sends(), [])
@@ -821,8 +879,10 @@ test('base CI 판정이 예외로 끝나도 기존 worker 전달을 계속한다
   // base workflow 조회는 포트 밖 호출(lib/github/outside.ts)이라 가짜 gh 가 답한다
   gh.setRules([
     { args: ['repos/o/r/actions/runs/123'], stdout: JSON.stringify({ workflow_id: 42 }) },
-    { args: ['repos/o/r/actions/workflows/42/runs?branch=main&event=push&status=completed&per_page=1'],
-      stdout: JSON.stringify({ workflow_runs: [{ status: 'completed', conclusion: 'failure', updated_at: { valueOf: null, toString: null } }] }) },
+    {
+      args: ['repos/o/r/actions/workflows/42/runs?branch=main&event=push&status=completed&per_page=1'],
+      stdout: JSON.stringify({ workflow_runs: [{ status: 'completed', conclusion: 'failure', updated_at: { valueOf: null, toString: null } }] }),
+    },
   ])
   once()
   assert.equal(sends().length, 1)

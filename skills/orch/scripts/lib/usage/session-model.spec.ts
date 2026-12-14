@@ -23,7 +23,9 @@ beforeEach(() => {
   project = join(tmp, 'home', 'projects', claudeProjectName(worktree))
   mkdirSync(project, { recursive: true })
 })
-afterEach(() => { process.env = saved })
+afterEach(() => {
+  process.env = saved
+})
 
 function session(name: string, start: number, model: string, answered = start + 1000): void {
   const file = join(project, `${name}.jsonl`)

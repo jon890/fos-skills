@@ -1,12 +1,22 @@
 import { test, expect } from 'claude-code/testing'
 import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT } from '../hooks/register.js'
 
-const BOARD = JSON.stringify({ updatedAt: '2026-10-22T10:00:00+09:00', items: [
-  { id: 'a', title: '단계 항목', status: 'doing', owner: 'worker', pr: '#9', worktree: 'wt-a',
-    next: '✓ 1. 구현\n2. 리뷰\n3. 머지\n참고: 머지 뒤 갱신' },
-  { id: 'b', title: '옛 항목', status: 'doing' },
-  { id: 'c', title: '대기 항목', status: 'wait', details: [{ text: '1 a', done: true }, { text: '2 b', done: false }] },
-] })
+const BOARD = JSON.stringify({
+  updatedAt: '2026-10-22T10:00:00+09:00',
+  items: [
+    { id: 'a', title: '단계 항목', status: 'doing', owner: 'worker', pr: '#9', worktree: 'wt-a', next: '✓ 1. 구현\n2. 리뷰\n3. 머지\n참고: 머지 뒤 갱신' },
+    { id: 'b', title: '옛 항목', status: 'doing' },
+    {
+      id: 'c',
+      title: '대기 항목',
+      status: 'wait',
+      details: [
+        { text: '1 a', done: true },
+        { text: '2 b', done: false },
+      ],
+    },
+  ],
+})
 
 const PANE = {
   plugin: 'fos-skills',
@@ -24,8 +34,7 @@ test('예약이 없으면 예약 구역을 그리지 않는다', async ($, on) =
 
 test('성공한 CronCreate 뒤 예약 구역에 일정과 할 일을 그린다', async ($, on) => {
   const at = Date.parse('2026-10-22T10:05:00+09:00')
-  on('tool.call', () => ({ result: { id: 'job-1', humanSchedule: '5분마다', recurring: true,
-    nextFireAt: at + 5 * 60 * 1000 } }))
+  on('tool.call', () => ({ result: { id: 'job-1', humanSchedule: '5분마다', recurring: true, nextFireAt: at + 5 * 60 * 1000 } }))
   await start($, on, undefined, BOARD, [], at)
   const created = await $.tool.call({ tool: 'CronCreate', cron: '*/5 * * * *', prompt: 'CI 확인\n상세', recurring: true })
   expect(created).toEqual({ result: { id: 'job-1', humanSchedule: '5분마다', recurring: true, nextFireAt: at + 5 * 60 * 1000 } })
@@ -42,8 +51,7 @@ test('성공한 CronCreate 뒤 예약 구역에 일정과 할 일을 그린다',
 test('한 번만 도는 예약은 실행 시각이 지나면 화면에서 사라진다', async ($, on) => {
   const at = Date.parse('2026-10-22T10:05:00+09:00')
   let now = at
-  on('tool.call', () => ({ result: { id: 'once', humanSchedule: '한 번', recurring: false,
-    nextFireAt: at + 5 * 60 * 1000 } }))
+  on('tool.call', () => ({ result: { id: 'once', humanSchedule: '한 번', recurring: false, nextFireAt: at + 5 * 60 * 1000 } }))
   await start($, on, undefined, BOARD, [], () => now)
   await $.tool.call({ tool: 'CronCreate', cron: '10 10 * * *', prompt: '한 번 알림', recurring: false })
   let ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -55,7 +63,14 @@ test('한 번만 도는 예약은 실행 시각이 지나면 화면에서 사라
   await ui.unmount()
 })
 
-async function start($, on, processResult = (_argv) => ({ exitCode: 1, stdout: '', stderr: '없음' }), board = BOARD, commands = [], now: number | (() => number) = Date.parse('2026-10-22T10:05:00+09:00')) {
+async function start(
+  $,
+  on,
+  processResult = (_argv) => ({ exitCode: 1, stdout: '', stderr: '없음' }),
+  board = BOARD,
+  commands = [],
+  now: number | (() => number) = Date.parse('2026-10-22T10:05:00+09:00'),
+) {
   on('command.register', (_, e) => {
     commands.push(e.name)
     return { value: { command: e.name } }
@@ -63,9 +78,7 @@ async function start($, on, processResult = (_argv) => ({ exitCode: 1, stdout: '
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: '/repo' }))
-  on('process.run', (_, e) => ({ value: e.argv[0] === 'git'
-    ? { exitCode: 0, stdout: '/repo/.git\n', stderr: '' }
-    : processResult(e.argv) }))
+  on('process.run', (_, e) => ({ value: e.argv[0] === 'git' ? { exitCode: 0, stdout: '/repo/.git\n', stderr: '' } : processResult(e.argv) }))
   on('fs.exists', (_, e) => ({ value: e.path === '/repo/.omc/board.json' }))
   on('fs.read', () => ({ value: typeof board === 'function' ? board() : board }))
   on('clock.now', () => ({ value: typeof now === 'function' ? now() : now }))
@@ -73,7 +86,6 @@ async function start($, on, processResult = (_argv) => ({ exitCode: 1, stdout: '
   on('ui.status', () => ({ value: undefined }))
 
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
-
 }
 
 test('창 맨 위에 전체 진행률을, 항목 제목 아래 줄에 막대나 「진행률 없음」 을 그린다', async ($, on) => {
@@ -83,9 +95,9 @@ test('창 맨 위에 전체 진행률을, 항목 제목 아래 줄에 막대나 
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /^전체 진행률$/ }))?.text).toBe('전체 진행률')
     expect((await ui.find({ type: 'Text', text: /1\/3 \(33%\)/ }))?.text).toContain('█')
-    expect((await ui.find({ type: 'Text', text: /진행률 없는 항목 1/ }))).toBeTruthy()
-    expect((await ui.find({ type: 'Text', text: /^진행률 없음$/ }))).toBeTruthy()
-    expect((await ui.find({ type: 'Text', text: /1\/2 \(50%\)/ }))).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /진행률 없는 항목 1/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^진행률 없음$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /1\/2 \(50%\)/ })).toBeTruthy()
     await ui.unmount()
   }
 })
@@ -95,7 +107,7 @@ const lines = async (ui, id) => ((await ui.find({ type: 'Box', key: 'item-' + id
 
 // 그린 트리의 한 요소가 보이는 글. find 는 Text 의 key 를 남기지 않아 단계 줄은 그 줄의 Box 로 찾는다
 type Drawn = { type: string; props: Record<string, unknown>; children: (Drawn | string)[] }
-const textOf = (node: Drawn | string): string => typeof node === 'string' ? node : node.children.map(textOf).join('')
+const textOf = (node: Drawn | string): string => (typeof node === 'string' ? node : node.children.map(textOf).join(''))
 
 test('다시 읽은 보드의 우선순위로 같은 상태의 항목 순서를 바꾼다', async ($, on) => {
   const items = [
@@ -107,9 +119,10 @@ test('다시 읽은 보드의 우선순위로 같은 상태의 항목 순서를 
   ]
   await start($, on, undefined, () => JSON.stringify({ items }))
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const ids = async (status: string) => ((await ui.find({ type: 'Box', key: 'section-' + status })).children as Drawn[])
-    .filter((child) => child.type === 'Box' && String(child.props.key).startsWith('item-'))
-    .map((child) => child.props.key)
+  const ids = async (status: string) =>
+    ((await ui.find({ type: 'Box', key: 'section-' + status })).children as Drawn[])
+      .filter((child) => child.type === 'Box' && String(child.props.key).startsWith('item-'))
+      .map((child) => child.props.key)
 
   expect(await ids('doing')).toEqual(['item-c', 'item-b', 'item-a', 'item-d'])
   expect(await ids('wait')).toEqual(['item-e'])
@@ -130,12 +143,33 @@ const stepParts = (row) => {
 }
 
 const LONG_TITLE = '제목이 아주 길어서 좁은 창에서는 여러 줄로 줄바꿈되는 진행 중 항목의 제목 '.repeat(3)
-const BAR_BOARD = JSON.stringify({ updatedAt: '2026-10-22T10:00:00+09:00', items: [
-  { id: 's', title: '짧은', status: 'doing', owner: 'worker', pr: '#1', details: [{ text: '1 a', done: true }, { text: '2 b', done: false }] },
-  { id: 'l', title: LONG_TITLE, status: 'doing', details: [{ text: '1 a', done: true }, { text: '2 b', done: false }] },
-  { id: 'n', title: '진행률 없는 항목', status: 'doing' },
-  { id: 'd', title: '끝난 항목', status: 'done', details: [{ text: '1 a', done: true }] },
-] })
+const BAR_BOARD = JSON.stringify({
+  updatedAt: '2026-10-22T10:00:00+09:00',
+  items: [
+    {
+      id: 's',
+      title: '짧은',
+      status: 'doing',
+      owner: 'worker',
+      pr: '#1',
+      details: [
+        { text: '1 a', done: true },
+        { text: '2 b', done: false },
+      ],
+    },
+    {
+      id: 'l',
+      title: LONG_TITLE,
+      status: 'doing',
+      details: [
+        { text: '1 a', done: true },
+        { text: '2 b', done: false },
+      ],
+    },
+    { id: 'n', title: '진행률 없는 항목', status: 'doing' },
+    { id: 'd', title: '끝난 항목', status: 'done', details: [{ text: '1 a', done: true }] },
+  ],
+})
 
 // 항목 Box 의 자식 key 를 위에서 아래로
 const keys = async (ui, id) => {
@@ -220,11 +254,13 @@ test('열린 PR 에 작성자를 붙이고, a 로 한 작성자의 PR 만 거른
     { number: 7, title: '하나', headRefName: 'x', author: { login: 'bifos' }, statusCheckRollup: [] },
     { number: 8, title: '둘', headRefName: 'y', author: { login: 'kim' }, statusCheckRollup: [] },
   ])
-  await start($, on, (argv) => String(argv[2]).endsWith('/github.ts') && argv[3] === 'prs'
-    ? { exitCode: 0, stdout: list, stderr: '' }
-    : String(argv[2]).endsWith('/github.ts') && argv[3] === 'url'
-      ? { exitCode: 0, stdout: 'https://github.com/o/r\n', stderr: '' }
-      : { exitCode: 1, stdout: '', stderr: '없음' })
+  await start($, on, (argv) =>
+    String(argv[2]).endsWith('/github.ts') && argv[3] === 'prs'
+      ? { exitCode: 0, stdout: list, stderr: '' }
+      : String(argv[2]).endsWith('/github.ts') && argv[3] === 'url'
+        ? { exitCode: 0, stdout: 'https://github.com/o/r\n', stderr: '' }
+        : { exitCode: 1, stdout: '', stderr: '없음' },
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   let pr7
   for (let i = 0; i < 50 && !pr7; i++) pr7 = await ui.find({ type: 'Box', key: 'pr-7' })
@@ -248,13 +284,13 @@ test('열린 PR 에 작성자를 붙이고, a 로 한 작성자의 PR 만 거른
 
 test('업무 주소가 있으면 제목의 업무 번호에, 저장소 주소를 읽었으면 PR 번호에 밑줄 친 링크를 건다', async ($, on) => {
   const task = 'https://example.dooray.com/project/tasks/1234567890123456789'
-  const board = JSON.stringify({ items: [
-    { id: 't', title: '#342 감지상황 잇기', status: 'wait', pr: 877, task, 'task-ref': 'P/342' },
-    { id: 'n', title: '#343 주소 없는 업무', status: 'wait' },
-  ] })
-  const repo = (argv) => String(argv[2]).endsWith('/github.ts') && argv[3] === 'url'
-    ? { exitCode: 0, stdout: 'https://github.com/o/r\n', stderr: '' }
-    : { exitCode: 1, stdout: '', stderr: '없음' }
+  const board = JSON.stringify({
+    items: [
+      { id: 't', title: '#342 감지상황 잇기', status: 'wait', pr: 877, task, 'task-ref': 'P/342' },
+      { id: 'n', title: '#343 주소 없는 업무', status: 'wait' },
+    ],
+  })
+  const repo = (argv) => (String(argv[2]).endsWith('/github.ts') && argv[3] === 'url' ? { exitCode: 0, stdout: 'https://github.com/o/r\n', stderr: '' } : { exitCode: 1, stdout: '', stderr: '없음' })
   await start($, on, repo, board)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   // 저장소 주소는 실제 상태를 읽을 때 채워지므로 PR 링크가 그려질 때까지 기다린다
@@ -267,7 +303,7 @@ test('업무 주소가 있으면 제목의 업무 번호에, 저장소 주소를
   expect(((prLink as Drawn).children[0] as Drawn).props).toMatchObject({ underline: true, color: 'magenta' })
   expect(await ui.find({ type: 'Link', text: /#343/ })).toBeFalsy()
   // 업무와 PR 을 머리말로 가린다
-  const title = textOf(await ui.find({ type: 'Box', key: 'item-t' }) as Drawn)
+  const title = textOf((await ui.find({ type: 'Box', key: 'item-t' })) as Drawn)
   expect(title).toContain('[두레이 P/342]#342 감지상황 잇기')
   expect(title).toContain('[PR #877]')
   await ui.unmount()
@@ -287,10 +323,17 @@ test('새로 읽기 버튼은 없고 오늘 시작, 정할 것 묻기, 오늘 �
 })
 
 test('완료 칸은 기본으로 접혀 있고, 누르면 펴지고, 펴진 칸의 맨 위 줄을 누르면 접힌다', async ($, on) => {
-  await start($, on, undefined, JSON.stringify({ items: [
-    { id: 'a', title: '진행', status: 'doing' },
-    { id: 'd', title: '끝난 항목', status: 'done', details: [{ text: '1. 구현', done: true }] },
-  ] }))
+  await start(
+    $,
+    on,
+    undefined,
+    JSON.stringify({
+      items: [
+        { id: 'a', title: '진행', status: 'doing' },
+        { id: 'd', title: '끝난 항목', status: 'done', details: [{ text: '1. 구현', done: true }] },
+      ],
+    }),
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Box', key: 'item-d' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', text: /눌러서 펼치기/ })).toBeTruthy()
@@ -342,9 +385,7 @@ for (const [key, hotkey, prompt] of [
 }
 
 test('질문 조회 실패를 결정 필요 0 대신 확인 불가로 표시한다', async ($, on) => {
-  await start($, on, (argv) => argv.includes('run-current')
-    ? { exitCode: 0, stdout: JSON.stringify({ result: { run: { id: 'r' } } }), stderr: '' }
-    : { exitCode: 1, stdout: '', stderr: 'offline' })
+  await start($, on, (argv) => (argv.includes('run-current') ? { exitCode: 0, stdout: JSON.stringify({ result: { run: { id: 'r' } } }), stderr: '' } : { exitCode: 1, stdout: '', stderr: 'offline' }))
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /결정 필요  확인 불가/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /읽지 못했어요: offline/ })).toBeTruthy()
@@ -357,12 +398,19 @@ for (const hasQuestion of [false, true]) {
     const ready = { ...message, id: 'ready', type: 'status', subject: `준비됨 #7, head ${'a'.repeat(40)}` }
     const stop = { ...message, id: 'msg_stop_wait', type: 'escalation', subject: 'Worker stopped without reporting' }
     const question = { ...message, id: 'q', type: 'question', body: '검사 범위를 정해 주세요' }
-    await start($, on, (argv) => ({ exitCode: 0, stderr: '', stdout: JSON.stringify({ result:
-      argv.includes('run-current') ? { run: { id: 'r' } }
-        : argv.includes('worker-list') ? { workers: [{ dispatchId: 'd', dispatchStatus: 'dispatched' }] }
-          : argv.includes('check') ? { messages: [ready, ...(hasQuestion ? [question] : []), stop] }
-            : { messages: [] },
-    }) }))
+    await start($, on, (argv) => ({
+      exitCode: 0,
+      stderr: '',
+      stdout: JSON.stringify({
+        result: argv.includes('run-current')
+          ? { run: { id: 'r' } }
+          : argv.includes('worker-list')
+            ? { workers: [{ dispatchId: 'd', dispatchStatus: 'dispatched' }] }
+            : argv.includes('check')
+              ? { messages: [ready, ...(hasQuestion ? [question] : []), stop] }
+              : { messages: [] },
+      }),
+    }))
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
     if (hasQuestion) {
       expect(await ui.find({ type: 'Text', text: /^결정 필요  1$/ })).toBeTruthy()
@@ -377,31 +425,52 @@ for (const hasQuestion of [false, true]) {
 
 test('최근 질문 상한이면 답변이 모두 끝났어도 조회 범위를 표시한다', async ($, on) => {
   const q = { id: 'q', type: 'question', run_id: 'r', to_handle: 'run:r', from_handle: 'dispatch:d' }
-  await start($, on, (argv) => ({ exitCode: 0, stderr: '', stdout: JSON.stringify({ result:
-    argv.includes('run-current') ? { run: { id: 'r' } }
-      : argv.includes('check') ? { messages: Array(100).fill(q) }
-        : argv.includes('inbox') ? { messages: [{ id: 'answer', thread_id: 'q', run_id: 'r', from_handle: 'run:r', to_handle: 'dispatch:d' }] }
-          : { workers: [{ dispatchId: 'd', dispatchStatus: 'dispatched', workerState: 'ready' }] },
-  }) }))
+  await start($, on, (argv) => ({
+    exitCode: 0,
+    stderr: '',
+    stdout: JSON.stringify({
+      result: argv.includes('run-current')
+        ? { run: { id: 'r' } }
+        : argv.includes('check')
+          ? { messages: Array(100).fill(q) }
+          : argv.includes('inbox')
+            ? { messages: [{ id: 'answer', thread_id: 'q', run_id: 'r', from_handle: 'run:r', to_handle: 'dispatch:d' }] }
+            : { workers: [{ dispatchId: 'd', dispatchStatus: 'dispatched', workerState: 'ready' }] },
+    }),
+  }))
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /^결정 필요  0$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /최근 질문 100건과 읽지 않은 질문/ })).toBeTruthy()
   await ui.unmount()
 })
 
-const decided = (lines) => JSON.stringify({ updatedAt: '2026-10-22T10:00:00+09:00', items: [
-  { id: 'd', title: '모음 결정', status: 'decide', details: lines },
-] })
+const decided = (lines) => JSON.stringify({ updatedAt: '2026-10-22T10:00:00+09:00', items: [{ id: 'd', title: '모음 결정', status: 'decide', details: lines }] })
 
 test('줄이 모두 끝난 decide 항목만 있으면 결정 필요 상자를 그리지 않는다', async ($, on) => {
-  await start($, on, undefined, decided([{ text: 'A 를 고를지', done: true }, { text: 'B 를 고를지', done: true }]))
+  await start(
+    $,
+    on,
+    undefined,
+    decided([
+      { text: 'A 를 고를지', done: true },
+      { text: 'B 를 고를지', done: true },
+    ]),
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Box', key: 'live-decide' })).toBeUndefined()
   await ui.unmount()
 })
 
 test('decide 항목에 남은 줄이 있으면 결정 필요 상자에 그 수를 보인다', async ($, on) => {
-  await start($, on, undefined, decided([{ text: 'A 를 고를지', done: true }, { text: 'B 를 고를지', done: false }]))
+  await start(
+    $,
+    on,
+    undefined,
+    decided([
+      { text: 'A 를 고를지', done: true },
+      { text: 'B 를 고를지', done: false },
+    ]),
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Box', key: 'live-decide' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^결정 필요  1$/ })).toBeTruthy()
@@ -411,18 +480,24 @@ test('decide 항목에 남은 줄이 있으면 결정 필요 상자에 그 수�
 // 미답변 질문 하나를 주고 창을 mount 한다
 async function mountWithQuestion($, on, body) {
   const q = { id: 'q', type: 'question', run_id: 'r', to_handle: 'run:r', from_handle: 'dispatch:d', body }
-  await start($, on, (argv) => ({ exitCode: 0, stderr: '', stdout: JSON.stringify({ result:
-    argv.includes('run-current') ? { run: { id: 'r' } }
-      : argv.includes('check') ? { messages: [q] }
-        : argv.includes('inbox') ? { messages: [] }
-          : { workers: [{ dispatchId: 'd', dispatchStatus: 'dispatched', workerState: 'ready' }] },
-  }) }))
+  await start($, on, (argv) => ({
+    exitCode: 0,
+    stderr: '',
+    stdout: JSON.stringify({
+      result: argv.includes('run-current')
+        ? { run: { id: 'r' } }
+        : argv.includes('check')
+          ? { messages: [q] }
+          : argv.includes('inbox')
+            ? { messages: [] }
+            : { workers: [{ dispatchId: 'd', dispatchStatus: 'dispatched', workerState: 'ready' }] },
+    }),
+  }))
   return $.ui.mount({ ...PANE, surface: 'terminal' })
 }
 
 test('결정 형식의 질문은 제목을 굵게, 권장안을 그 아래 줄로 보인다', async ($, on) => {
-  const ui = await mountWithQuestion($, on,
-    '결정: 저장 형식을 바꿀까요\n배경: 마이그레이션이 필요해요\n선택지:\n- 바꾼다: 빠르다\n- 둔다: 안전하다\n권장: 둔다. 사용자 데이터가 있다')
+  const ui = await mountWithQuestion($, on, '결정: 저장 형식을 바꿀까요\n배경: 마이그레이션이 필요해요\n선택지:\n- 바꾼다: 빠르다\n- 둔다: 안전하다\n권장: 둔다. 사용자 데이터가 있다')
   const box = await ui.find({ type: 'Box', key: 'q-q' })
   const [, title, recommend, ...rest] = box.children as Drawn[]
   expect(textOf(title)).toBe('  저장 형식을 바꿀까요')
@@ -452,16 +527,22 @@ for (const [name, boardAt, liveAt] of [
 ] as const) {
   test('머리 줄은 갱신 시각 하나와 단축키 상자를 보인다: ' + name, async ($, on) => {
     const runId = 'run-visible-id-must-be-hidden'
-    await start($, on, (argv) => ({ exitCode: 0, stderr: '', stdout: JSON.stringify({ result:
-      argv.includes('run-current') ? { run: { id: runId } }
-        : argv.includes('worker-list') ? { workers: [] } : { messages: [] },
-    }) }), JSON.stringify({ updatedAt: boardAt, items: [] }), [], liveAt)
+    await start(
+      $,
+      on,
+      (argv) => ({
+        exitCode: 0,
+        stderr: '',
+        stdout: JSON.stringify({ result: argv.includes('run-current') ? { run: { id: runId } } : argv.includes('worker-list') ? { workers: [] } : { messages: [] } }),
+      }),
+      JSON.stringify({ updatedAt: boardAt, items: [] }),
+      [],
+      liveAt,
+    )
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
     const timestamp = Math.max(Date.parse(boardAt) || 0, liveAt)
     const date = new Date(timestamp)
-    const label = timestamp
-      ? String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0') + ' 업데이트'
-      : '읽는 중'
+    const label = timestamp ? String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0') + ' 업데이트' : '읽는 중'
     expect(await ui.find({ type: 'Text', text: new RegExp('^' + label + '  ·  $') })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /run-visible-id-must-be-hidden|수동|자동|실제 상태/ })).toBeUndefined()
     const shortcuts = await ui.find({ type: 'Box', key: 'shortcuts' })
@@ -494,12 +575,20 @@ test('진행 중·대기 항목의 제목 줄을 누르면 상태 확인 요청�
     return { isFilled: true }
   })
   on('ui.toast', () => ({ value: undefined }))
-  await start($, on, undefined, JSON.stringify({ updatedAt: '2026-10-22T10:00:00+09:00', items: [
-    { id: 'a', title: '단계 항목', status: 'doing', next: '✓ 1. 구현\n2. 리뷰' },
-    { id: 'w', title: '대기 항목', status: 'wait' },
-    { id: 'd', title: '끝난 항목', status: 'done' },
-    { id: 'q', title: '결정 항목', status: 'decide' },
-  ] }))
+  await start(
+    $,
+    on,
+    undefined,
+    JSON.stringify({
+      updatedAt: '2026-10-22T10:00:00+09:00',
+      items: [
+        { id: 'a', title: '단계 항목', status: 'doing', next: '✓ 1. 구현\n2. 리뷰' },
+        { id: 'w', title: '대기 항목', status: 'wait' },
+        { id: 'd', title: '끝난 항목', status: 'done' },
+        { id: 'q', title: '결정 항목', status: 'decide' },
+      ],
+    }),
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const head = await ui.find({ type: 'Button', key: 'check-a' })
   expect(head.props.hotkey).toBeUndefined()
@@ -516,8 +605,12 @@ test('진행 중·대기 항목의 제목 줄을 누르면 상태 확인 요청�
 
   // 끝낸 단계를 펼쳐도 머리 줄만 Button 이고 상세 줄은 Button 이 아니다
   await pressDrawn(ui, 'fold-a-done')
-  expect((await ui.findAll({ type: 'Button' })).map((b) => b.props.key).filter((k) => String(k).startsWith('check-')).sort())
-    .toEqual(['check-a', 'check-w'])
+  expect(
+    (await ui.findAll({ type: 'Button' }))
+      .map((b) => b.props.key)
+      .filter((k) => String(k).startsWith('check-'))
+      .sort(),
+  ).toEqual(['check-a', 'check-w'])
   await ui.unmount()
 })
 
@@ -530,11 +623,28 @@ test('대기 항목의 제목 줄은 9개를 넘어도 눌리고 재개 요청�
   })
   on('ui.toast', () => ({ value: undefined }))
   const doing = Array.from({ length: 9 }, (_, i) => ({ id: 'd' + i, title: '진행 ' + i, status: 'doing', next: '1. 구현' }))
-  await start($, on, undefined, JSON.stringify({ updatedAt: '2026-10-22T10:00:00+09:00', items: [
-    { id: 'w', title: '기획 답을 기다리는 항목', status: 'wait', pr: 41, task: 'https://tasks.example.com/task/7',
-      details: [{ text: '1. 구현', done: true }, { text: '기획 답 대기', done: false }] },
-    ...doing,
-  ] }))
+  await start(
+    $,
+    on,
+    undefined,
+    JSON.stringify({
+      updatedAt: '2026-10-22T10:00:00+09:00',
+      items: [
+        {
+          id: 'w',
+          title: '기획 답을 기다리는 항목',
+          status: 'wait',
+          pr: 41,
+          task: 'https://tasks.example.com/task/7',
+          details: [
+            { text: '1. 구현', done: true },
+            { text: '기획 답 대기', done: false },
+          ],
+        },
+        ...doing,
+      ],
+    }),
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const head = await ui.find({ type: 'Button', key: 'check-w' })
   expect(textOf(head)).toBe('기획 답을 기다리는 항목')
@@ -558,23 +668,33 @@ test('대기 항목의 제목 줄은 9개를 넘어도 눌리고 재개 요청�
 })
 
 test('칩이 있으면 첫 줄에 표시와 칩, 다음 줄에 들여 쓴 제목 버튼을 그리고 칩이 없으면 한 줄이다', async ($, on) => {
-  await start($, on, undefined, JSON.stringify({ items: [
-    { id: 't', title: '배포 #342 정리', status: 'doing', task: 'https://example.dooray.com/task/342', 'task-ref': 'P/342' },
-    { id: 'n', title: '칩 없음', status: 'doing' },
-  ] }))
+  await start(
+    $,
+    on,
+    undefined,
+    JSON.stringify({
+      items: [
+        { id: 't', title: '배포 #342 정리', status: 'doing', task: 'https://example.dooray.com/task/342', 'task-ref': 'P/342' },
+        { id: 'n', title: '칩 없음', status: 'doing' },
+      ],
+    }),
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const heads = await ui.findAll({ type: 'Box', key: 'head' })
   const [withChip, noChip] = heads as Drawn[]
   const [chipLine, titleLine] = withChip.children as Drawn[]
   expect(withChip.props.flexDirection).toBe('column')
   const [mark, chipBox] = chipLine.children as Drawn[]
-  expect(mark.type).toBe('Text'); expect(textOf(mark)).toBe('▶')
+  expect(mark.type).toBe('Text')
+  expect(textOf(mark)).toBe('▶')
   const link = (chipBox.children as Drawn[])[0]
-  expect(link.type).toBe('Link'); expect(textOf(link)).toBe('[두레이 P/342]')
+  expect(link.type).toBe('Link')
+  expect(textOf(link)).toBe('[두레이 P/342]')
   expect(chipBox.props.flexShrink).toBe(0)
   expect(titleLine.props.paddingLeft).toBe(2)
   const button = (titleLine.children as Drawn[])[0]
-  expect(button.type).toBe('Button'); expect(textOf(button)).toBe('배포 #342 정리')
+  expect(button.type).toBe('Button')
+  expect(textOf(button)).toBe('배포 #342 정리')
   // 칩이 없는 항목은 표시와 제목이 가로 한 줄이다
   expect(noChip.props.flexDirection).toBe('row')
   expect((noChip.children as Drawn[]).map((c) => c.type)).toEqual(['Text', 'Button'])
@@ -582,16 +702,24 @@ test('칩이 있으면 첫 줄에 표시와 칩, 다음 줄에 들여 쓴 제목
 })
 
 test('요청 항목은 제목 앞에 보낸 저장소를 색 있게, 뒤에 「· 요청 n」 을 흐리게 그리고 옛 제목도 같은 모양이다', async ($, on) => {
-  await start($, on, undefined, JSON.stringify({ items: [
-    { id: 'req-fos-skills-46', title: '보드 단계 정리', status: 'doing', 'request-from': 'ai-analysis', next: '1. PR 머지 (#670)' },
-    { id: 'req-fos-skills-43', title: '요청 R43: 등록 승인 방식 정정 (AiSdtSkill)', status: 'doing', next: '1. 구현' },
-    { id: 'req-other-7', title: '보낸 일', status: 'wait', 'request-to': 'other' },
-    { id: 'req-fos-skills-8', title: '같은 저장소 일', status: 'wait' },
-    { id: 'plain', title: '기능 단위 보드 항목', status: 'doing', next: '1. 구현' },
-  ] }))
+  await start(
+    $,
+    on,
+    undefined,
+    JSON.stringify({
+      items: [
+        { id: 'req-fos-skills-46', title: '보드 단계 정리', status: 'doing', 'request-from': 'ai-analysis', next: '1. PR 머지 (#670)' },
+        { id: 'req-fos-skills-43', title: '요청 R43: 등록 승인 방식 정정 (AiSdtSkill)', status: 'doing', next: '1. 구현' },
+        { id: 'req-other-7', title: '보낸 일', status: 'wait', 'request-to': 'other' },
+        { id: 'req-fos-skills-8', title: '같은 저장소 일', status: 'wait' },
+        { id: 'plain', title: '기능 단위 보드 항목', status: 'doing', next: '1. 구현' },
+      ],
+    }),
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const titles = await Promise.all(['req-fos-skills-46', 'req-fos-skills-43', 'plain', 'req-other-7', 'req-fos-skills-8']
-    .map(async (id) => textOf(await ui.find({ type: 'Button', key: 'check-' + id }) as Drawn)))
+  const titles = await Promise.all(
+    ['req-fos-skills-46', 'req-fos-skills-43', 'plain', 'req-other-7', 'req-fos-skills-8'].map(async (id) => textOf((await ui.find({ type: 'Button', key: 'check-' + id })) as Drawn)),
+  )
   expect(titles).toEqual([
     '[ai-analysis 요청] 보드 단계 정리  · 요청 46',
     '[AiSdtSkill 요청] 등록 승인 방식 정정  · 요청 43',
@@ -600,7 +728,7 @@ test('요청 항목은 제목 앞에 보낸 저장소를 색 있게, 뒤에 「�
     '같은 저장소 일  · 요청 8',
   ])
   // 제목 버튼 안 Text 의 첫 조각이 표시, 끝 조각이 번호다
-  const parts = ((await ui.find({ type: 'Button', key: 'check-req-fos-skills-46' }) as Drawn).children[0] as Drawn).children as Drawn[]
+  const parts = (((await ui.find({ type: 'Button', key: 'check-req-fos-skills-46' })) as Drawn).children[0] as Drawn).children as Drawn[]
   const [tag, number] = [parts[0], parts.at(-1)!]
   expect(textOf(tag)).toBe('[ai-analysis 요청]')
   expect(tag.props.color).toBe('cyan')
@@ -610,14 +738,16 @@ test('요청 항목은 제목 앞에 보낸 저장소를 색 있게, 뒤에 「�
 })
 
 test('번호만 있는 흐린 칩, 주소만 있는 링크와 결정·완료 줄도 설정 이름을 쓴다', async ($, on) => {
-  const board = JSON.stringify({ items: [
-    { id: 'ref', title: '번호만', status: 'wait', 'task-ref': 'PROJ-1' },
-    { id: 'url', title: '주소만', status: 'wait', task: 'https://example.dooray.com/task/1' },
-    { id: 'none', title: '둘 다 없음', status: 'wait' },
-    { id: 'decide', title: '결정', status: 'decide', 'task-ref': 'PROJ-2' },
-    { id: 'done', title: '끝', status: 'done', 'task-ref': 'PROJ-3', task: 'https://x/3' },
-  ] })
-  await start($, on, argv => String(argv[2]).endsWith('/task-tool.ts') ? { exitCode: 0, stdout: '{"name":"Jira","error":null}', stderr: '' } : { exitCode: 1, stdout: '', stderr: '' }, board)
+  const board = JSON.stringify({
+    items: [
+      { id: 'ref', title: '번호만', status: 'wait', 'task-ref': 'PROJ-1' },
+      { id: 'url', title: '주소만', status: 'wait', task: 'https://example.dooray.com/task/1' },
+      { id: 'none', title: '둘 다 없음', status: 'wait' },
+      { id: 'decide', title: '결정', status: 'decide', 'task-ref': 'PROJ-2' },
+      { id: 'done', title: '끝', status: 'done', 'task-ref': 'PROJ-3', task: 'https://x/3' },
+    ],
+  })
+  await start($, on, (argv) => (String(argv[2]).endsWith('/task-tool.ts') ? { exitCode: 0, stdout: '{"name":"Jira","error":null}', stderr: '' } : { exitCode: 1, stdout: '', stderr: '' }), board)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await pressDrawn(ui, 'done-open')
   const chip = await ui.find({ type: 'Text', text: '[Jira PROJ-1]' })
@@ -637,24 +767,34 @@ test('큐를 쓰는 저장소에서 열린 PR 아래에 머지 줄을 붙이고,
     { number: 9, title: '차례', headRefName: 'z', author: { login: 'bifos' }, statusCheckRollup: [] },
     { number: 6, title: '기록 없음', headRefName: 'w', author: { login: 'bifos' }, statusCheckRollup: [] },
   ])
-  const queue = JSON.stringify({ enabled: true, running: true, error: null, prs: {
-    9: { place: 'turn', rank: 1, reason: 'update-branch 뒤 체크 대기', at: '2026-10-22T01:02:00.000Z' },
-    8: { place: 'queued', rank: 2, reason: '#9 차례 대기', at: '2026-10-22T01:02:00.000Z' },
-    7: { place: 'out', rank: null, reason: '미해결 스레드 2', at: '2026-10-22T00:40:00.000Z' },
-  } })
+  const queue = JSON.stringify({
+    enabled: true,
+    running: true,
+    error: null,
+    prs: {
+      9: { place: 'turn', rank: 1, reason: 'update-branch 뒤 체크 대기', at: '2026-10-22T01:02:00.000Z' },
+      8: { place: 'queued', rank: 2, reason: '#9 차례 대기', at: '2026-10-22T01:02:00.000Z' },
+      7: { place: 'out', rank: null, reason: '미해결 스레드 2', at: '2026-10-22T00:40:00.000Z' },
+    },
+  })
   const board = JSON.stringify({ items: [{ id: 'q', title: '큐 항목', status: 'doing', pr: 8, next: '1. 머지' }] })
   const calls = []
-  await start($, on, (argv) => {
-    calls.push(argv)
-    if (String(argv[2]).endsWith('/github.ts') && argv[3] === 'prs') return { exitCode: 0, stdout: list, stderr: '' }
-    if (argv[0] === 'node' && String(argv[2]).endsWith('/work-board/bin/merge-queue.ts')) return { exitCode: 0, stdout: queue, stderr: '' }
-    return { exitCode: 1, stdout: '', stderr: '없음' }
-  }, board)
+  await start(
+    $,
+    on,
+    (argv) => {
+      calls.push(argv)
+      if (String(argv[2]).endsWith('/github.ts') && argv[3] === 'prs') return { exitCode: 0, stdout: list, stderr: '' }
+      if (argv[0] === 'node' && String(argv[2]).endsWith('/work-board/bin/merge-queue.ts')) return { exitCode: 0, stdout: queue, stderr: '' }
+      return { exitCode: 1, stdout: '', stderr: '없음' }
+    },
+    board,
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   let row
   for (let i = 0; i < 50 && !row; i++) row = await ui.find({ type: 'Box', key: 'pr-9' })
   const lineOf = async (n) => {
-    const pr = await ui.find({ type: 'Box', key: 'pr-' + n }) as Drawn
+    const pr = (await ui.find({ type: 'Box', key: 'pr-' + n })) as Drawn
     const line = (pr.children as Drawn[]).find((child) => child.props?.key === 'merge-line')
     return line ? textOf(line) : null
   }
@@ -667,14 +807,15 @@ test('큐를 쓰는 저장소에서 열린 PR 아래에 머지 줄을 붙이고,
   expect(await ui.find({ type: 'Text', text: /#8 큐|큐 상태 모름/ })).toBeFalsy()
   // 머지 줄은 gh 를 부르지 않는다. PR 은 별도 주기로 orch 공유 캐시를 읽는다.
   expect(calls.filter((argv) => argv[0] === 'gh')).toEqual([])
-  expect(calls.filter((argv) => String(argv[2]).endsWith('/github.ts') && argv[3] === 'prs').length)
-    .toBeGreaterThan(0)
-  expect(calls.find((argv) => String(argv[2]).endsWith('merge-queue.ts'))).toEqual(
-    ['node', '--disable-warning=ExperimentalWarning', expect.stringContaining('merge-queue.ts'), '--repo', '/repo'])
+  expect(calls.filter((argv) => String(argv[2]).endsWith('/github.ts') && argv[3] === 'prs').length).toBeGreaterThan(0)
+  expect(calls.find((argv) => String(argv[2]).endsWith('merge-queue.ts'))).toEqual(['node', '--disable-warning=ExperimentalWarning', expect.stringContaining('merge-queue.ts'), '--repo', '/repo'])
   await ui.unmount()
 })
 
-for (const [name, queue] of [['큐를 쓰지 않는 저장소', JSON.stringify({ enabled: false, running: false, prs: {}, error: null })], ['머지 줄 출력을 읽지 못했을 때', null]]) {
+for (const [name, queue] of [
+  ['큐를 쓰지 않는 저장소', JSON.stringify({ enabled: false, running: false, prs: {}, error: null })],
+  ['머지 줄 출력을 읽지 못했을 때', null],
+]) {
   test(name + '는 열린 PR 상자에 큐에 관한 말이 없다', async ($, on) => {
     const list = JSON.stringify([{ number: 7, title: '하나', headRefName: 'x', author: { login: 'bifos' }, statusCheckRollup: [] }])
     await start($, on, (argv) => {
@@ -686,7 +827,7 @@ for (const [name, queue] of [['큐를 쓰지 않는 저장소', JSON.stringify({
     let pr
     for (let i = 0; i < 50 && !pr; i++) pr = await ui.find({ type: 'Box', key: 'pr-7' })
     expect((pr as Drawn).children as Drawn[]).toHaveLength(2)
-    expect(textOf(await ui.find({ type: 'Box', key: 'live-prs' }) as Drawn)).not.toMatch(/큐|대기:|머지 중/)
+    expect(textOf((await ui.find({ type: 'Box', key: 'live-prs' })) as Drawn)).not.toMatch(/큐|대기:|머지 중/)
     await ui.unmount()
   })
 }
@@ -701,13 +842,22 @@ const ROWS = [
   row({ role: 'verify', worktree: 'wl', dispatch: 'd5', status: 'lost', pr: 7, at: '2026-11-13T05:00:00Z', endedAt: '2026-11-13T05:10:00Z' }),
 ]
 const WORKER_BOARD = (items) => JSON.stringify({ updatedAt: '2026-10-22T10:00:00+09:00', items })
-const liveWorkers = (argv) => ({ exitCode: 0, stderr: '', stdout: JSON.stringify({ result:
-  argv.includes('run-current') ? { run: { id: 'r' } }
-    : argv.includes('worker-list') ? { workers: [
-      { dispatchId: 'd1', dispatchStatus: 'dispatched', workerState: 'ready', resource: { worktreeId: 'repo::wa' } },
-      { dispatchId: 'd2', dispatchStatus: 'dispatched', workerState: 'busy', resource: { worktreeId: 'repo::wr' } },
-    ] } : { messages: [] },
-}) })
+const liveWorkers = (argv) => ({
+  exitCode: 0,
+  stderr: '',
+  stdout: JSON.stringify({
+    result: argv.includes('run-current')
+      ? { run: { id: 'r' } }
+      : argv.includes('worker-list')
+        ? {
+            workers: [
+              { dispatchId: 'd1', dispatchStatus: 'dispatched', workerState: 'ready', resource: { worktreeId: 'repo::wa' } },
+              { dispatchId: 'd2', dispatchStatus: 'dispatched', workerState: 'busy', resource: { worktreeId: 'repo::wr' } },
+            ],
+          }
+        : { messages: [] },
+  }),
+})
 const texts = async (ui, id) => ((await ui.find({ type: 'Box', key: 'item-' + id })).children as Drawn[]).map((child) => child.props.key + ':' + textOf(child))
 
 test('접힌 보기는 작업 중 worker 를 한 줄씩, 끊김을 빨간 줄로, 끝난 worker 를 개수 한 줄로 그린다', async ($, on) => {
@@ -723,8 +873,22 @@ test('접힌 보기는 작업 중 worker 를 한 줄씩, 끊김을 빨간 줄로
 
 test('리뷰 줄만 작업 중인 항목에는 「worker 없음」 이 없고, 작업 중 줄이 없으면 그린다', async ($, on) => {
   const items = [
-    { id: 'r', title: '리뷰만', status: 'doing', worktree: 'wa', details: [{ text: '1. 구현', done: false }], workers: [row({ status: 'done', endedAt: '2026-11-13T02:00:00Z' }), row({ role: 'review', worktree: 'wr', dispatch: 'd2', pr: 7, at: '2026-11-13T02:00:00Z' })] },
-    { id: 'n', title: '없음', status: 'doing', worktree: 'wn', details: [{ text: '1. 구현', done: false }], workers: [row({ worktree: 'wn', dispatch: 'dn', status: 'done', endedAt: '2026-11-13T02:00:00Z' })] },
+    {
+      id: 'r',
+      title: '리뷰만',
+      status: 'doing',
+      worktree: 'wa',
+      details: [{ text: '1. 구현', done: false }],
+      workers: [row({ status: 'done', endedAt: '2026-11-13T02:00:00Z' }), row({ role: 'review', worktree: 'wr', dispatch: 'd2', pr: 7, at: '2026-11-13T02:00:00Z' })],
+    },
+    {
+      id: 'n',
+      title: '없음',
+      status: 'doing',
+      worktree: 'wn',
+      details: [{ text: '1. 구현', done: false }],
+      workers: [row({ worktree: 'wn', dispatch: 'dn', status: 'done', endedAt: '2026-11-13T02:00:00Z' })],
+    },
   ]
   await start($, on, liveWorkers, WORKER_BOARD(items))
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -736,7 +900,17 @@ test('리뷰 줄만 작업 중인 항목에는 「worker 없음」 이 없고, �
 })
 
 test('완료 항목은 작업 중 줄만 그리고 끝난 줄과 끊김 줄은 그리지 않는다(완료 칸은 펼쳐야 보인다)', async ($, on) => {
-  const done = { id: 'x', title: '끝', status: 'done', details: [{ text: '1. 구현', done: true }], workers: [row({ status: 'done', endedAt: '2026-11-13T02:00:00Z' }), row({ role: 'review', worktree: 'wr', dispatch: 'd2', pr: 7, at: '2026-11-13T02:00:00Z' }), row({ role: 'verify', worktree: 'wl', dispatch: 'd5', status: 'lost', at: '2026-11-13T03:00:00Z' })] }
+  const done = {
+    id: 'x',
+    title: '끝',
+    status: 'done',
+    details: [{ text: '1. 구현', done: true }],
+    workers: [
+      row({ status: 'done', endedAt: '2026-11-13T02:00:00Z' }),
+      row({ role: 'review', worktree: 'wr', dispatch: 'd2', pr: 7, at: '2026-11-13T02:00:00Z' }),
+      row({ role: 'verify', worktree: 'wl', dispatch: 'd5', status: 'lost', at: '2026-11-13T03:00:00Z' }),
+    ],
+  }
   await start($, on, liveWorkers, WORKER_BOARD([done]))
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await pressDrawn(ui, 'done-open')
@@ -746,10 +920,15 @@ test('완료 항목은 작업 중 줄만 그리고 끝난 줄과 끊김 줄은 �
 })
 
 test('workers 칸이 없는 옛 항목은 지금 그림과 같고 worker 가 없으면 「worker 없음」 을 그린다', async ($, on) => {
-  await start($, on, liveWorkers, WORKER_BOARD([
-    { id: 'o', title: '옛', status: 'doing', worktree: 'wa', details: [{ text: '1. 구현', done: false }] },
-    { id: 'p', title: '옛 없음', status: 'doing', worktree: 'wp', details: [{ text: '1. 구현', done: false }] },
-  ]))
+  await start(
+    $,
+    on,
+    liveWorkers,
+    WORKER_BOARD([
+      { id: 'o', title: '옛', status: 'doing', worktree: 'wa', details: [{ text: '1. 구현', done: false }] },
+      { id: 'p', title: '옛 없음', status: 'doing', worktree: 'wp', details: [{ text: '1. 구현', done: false }] },
+    ]),
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await texts(ui, 'o')).toContain('w:⚙ worker wa')
   expect(await texts(ui, 'p')).toContain('w:⚙ worker 없음 (wp)')
@@ -774,14 +953,19 @@ const FOLD_ROWS = [
   row({ role: 'review', worktree: 'wg', dispatch: 'd4', status: 'done', pr: 7, at: '2026-11-13T04:00:00Z', endedAt: '2026-11-13T04:30:00Z' }),
 ]
 const FOLD_STEPS = [
-  { text: '1. 구현', done: true }, { text: '2. 설계', done: true }, { text: '3. 리뷰', done: false },
-  { text: '4. 머지', done: false }, { text: '5. 배포', done: false }, { text: '참고: 메모', done: false },
+  { text: '1. 구현', done: true },
+  { text: '2. 설계', done: true },
+  { text: '3. 리뷰', done: false },
+  { text: '4. 머지', done: false },
+  { text: '5. 배포', done: false },
+  { text: '참고: 메모', done: false },
 ]
-const FOLD_BOARD = () => WORKER_BOARD([
-  { id: 'a', title: '첫째', status: 'doing', worktree: 'wa', details: FOLD_STEPS, workers: FOLD_ROWS },
-  { id: 'b', title: '둘째', status: 'doing', worktree: 'wa', details: FOLD_STEPS, workers: FOLD_ROWS },
-  { id: 'w', title: '대기', status: 'wait', details: FOLD_STEPS },
-])
+const FOLD_BOARD = () =>
+  WORKER_BOARD([
+    { id: 'a', title: '첫째', status: 'doing', worktree: 'wa', details: FOLD_STEPS, workers: FOLD_ROWS },
+    { id: 'b', title: '둘째', status: 'doing', worktree: 'wa', details: FOLD_STEPS, workers: FOLD_ROWS },
+    { id: 'w', title: '대기', status: 'wait', details: FOLD_STEPS },
+  ])
 const folds = async (ui) => (await ui.findAll({ type: 'Button' })).map((b) => String(b.props.key)).filter((k) => k.startsWith('fold-'))
 const foldTexts = async (ui, id) => (await texts(ui, id)).filter((line) => /^(f[dt]-|steps:|wd)/.test(line))
 
@@ -794,8 +978,7 @@ test('요약 줄은 단추이고 누른 항목의 그 목록만 펼쳐진다 (RE
 
   // 남은 단계: 지금 단계 줄 아래에 번호 있는 줄만 적힌 순서대로 끼운다. 참고 줄은 없다. 끝낸 단계는 접힌 채다
   await ui.press({ key: 'fold-a-todo' })
-  expect(await foldTexts(ui, 'a')).toEqual([
-    'steps:▶3. 리뷰  ✓\u00a02개  ·  남은\u00a0단계\u00a02개\u00a0접기', 'ft-0: 4. 머지', 'ft-1: 5. 배포', 'wd:✓ 끝난 worker 2'])
+  expect(await foldTexts(ui, 'a')).toEqual(['steps:▶3. 리뷰  ✓\u00a02개  ·  남은\u00a0단계\u00a02개\u00a0접기', 'ft-0: 4. 머지', 'ft-1: 5. 배포', 'wd:✓ 끝난 worker 2'])
   // 참고 줄은 목록을 펼친 항목에서만 보인다
   expect(await ui.find({ type: 'Text', text: /참고: 메모/ })).toBeTruthy()
   expect((await foldTexts(ui, 'b')).some((line) => /참고/.test(line))).toBe(false)
@@ -816,7 +999,7 @@ test('요약 줄은 단추이고 누른 항목의 그 목록만 펼쳐진다 (RE
 test('펼친 단추를 다시 누르면 접히고, 펼친 글에 「접기」 가 보인다 (REQ2)', async ($, on) => {
   await start($, on, liveWorkers, FOLD_BOARD())
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const label = async (key) => textOf(await ui.find({ type: 'Button', key }) as Drawn)
+  const label = async (key) => textOf((await ui.find({ type: 'Button', key })) as Drawn)
   expect(await label('fold-a-done')).toBe('✓\u00a02개')
   await ui.press({ key: 'fold-a-done' })
   expect(await label('fold-a-done')).toBe('✓\u00a02개\u00a0접기')
@@ -833,19 +1016,22 @@ test('끝난 worker 를 펼치면 끝난 줄만 단추 아래에 생기고 작�
   const before = (await texts(ui, 'a')).filter((line) => line.startsWith('w'))
   expect(before).toEqual(['w-0:⚙ 구현 wa', 'wl-0:⚠ 끊김 검증 wl', 'wd:✓ 끝난 worker 2'])
   await ui.press({ key: 'fold-a-workers' })
-  expect((await texts(ui, 'a')).filter((line) => line.startsWith('w'))).toEqual([
-    'w-0:⚙ 구현 wa', 'wl-0:⚠ 끊김 검증 wl', 'wd:✓ 끝난 worker 2 접기',
-    'wd-0:✓ 후속 wf', 'wd-1:✓ 리뷰 wg  PR #7'])
+  expect((await texts(ui, 'a')).filter((line) => line.startsWith('w'))).toEqual(['w-0:⚙ 구현 wa', 'wl-0:⚠ 끊김 검증 wl', 'wd:✓ 끝난 worker 2 접기', 'wd-0:✓ 후속 wf', 'wd-1:✓ 리뷰 wg  PR #7'])
   await ui.press({ key: 'fold-a-workers' })
   expect((await texts(ui, 'a')).filter((line) => line.startsWith('w'))).toEqual(before)
   await ui.unmount()
 })
 
 test('줄이 없는 요약은 단추가 아니고, 단계가 없는 항목에는 단추가 없다 (REQ7)', async ($, on) => {
-  await start($, on, liveWorkers, WORKER_BOARD([
-    { id: 'p', title: '진행률만', status: 'doing', progress: '7/10', next: '메모만' },
-    { id: 'n', title: '없음', status: 'doing' },
-  ]))
+  await start(
+    $,
+    on,
+    liveWorkers,
+    WORKER_BOARD([
+      { id: 'p', title: '진행률만', status: 'doing', progress: '7/10', next: '메모만' },
+      { id: 'n', title: '없음', status: 'doing' },
+    ]),
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await folds(ui)).toEqual([])
   // 요약 수는 progress 값에서 나므로 글은 그대로 보인다
@@ -853,11 +1039,16 @@ test('줄이 없는 요약은 단추가 아니고, 단계가 없는 항목에는
   await ui.unmount()
 })
 
-test('완료 항목과 결정 항목에는 요약 단추가 없고, 완료 칸을 펼쳐도 그렇다',  async ($, on) => {
-  await start($, on, liveWorkers, WORKER_BOARD([
-    { id: 'd', title: '끝', status: 'done', details: [{ text: '1. 구현', done: true }] },
-    { id: 'q', title: '결정', status: 'decide', details: FOLD_STEPS, workers: FOLD_ROWS },
-  ]))
+test('완료 항목과 결정 항목에는 요약 단추가 없고, 완료 칸을 펼쳐도 그렇다', async ($, on) => {
+  await start(
+    $,
+    on,
+    liveWorkers,
+    WORKER_BOARD([
+      { id: 'd', title: '끝', status: 'done', details: [{ text: '1. 구현', done: true }] },
+      { id: 'q', title: '결정', status: 'decide', details: FOLD_STEPS, workers: FOLD_ROWS },
+    ]),
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await folds(ui)).toEqual([])
   expect(await foldTexts(ui, 'q')).toEqual(['steps:▶3. 리뷰  ✓\u00a02개  ·  남은\u00a0단계\u00a02개', 'wd:✓ 끝난 worker 2'])
@@ -867,9 +1058,24 @@ test('완료 항목과 결정 항목에는 요약 단추가 없고, 완료 칸�
 })
 
 test('단계를 순서와 다르게 끝내도 펼친 줄은 적힌 자리대로 지금 단계 줄 위아래에 놓인다 (REQ6)', async ($, on) => {
-  await start($, on, liveWorkers, WORKER_BOARD([{ id: 'a', title: '첫째', status: 'doing', details: [
-    { text: '1. 구현', done: true }, { text: '2. 리뷰', done: false }, { text: '3. 머지', done: true }, { text: '4. 배포', done: false },
-  ] }]))
+  await start(
+    $,
+    on,
+    liveWorkers,
+    WORKER_BOARD([
+      {
+        id: 'a',
+        title: '첫째',
+        status: 'doing',
+        details: [
+          { text: '1. 구현', done: true },
+          { text: '2. 리뷰', done: false },
+          { text: '3. 머지', done: true },
+          { text: '4. 배포', done: false },
+        ],
+      },
+    ]),
+  )
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'fold-a-done' })
   await ui.press({ key: 'fold-a-todo' })
@@ -922,11 +1128,14 @@ test('창은 orch 가 정한 공유 보드 파일을 읽는다', async ($, on) =
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: '/repo' }))
-  on('process.run', (_, e) => ({ value: e.argv[0] === 'git'
-    ? { exitCode: 0, stdout: '/repo/.git\n', stderr: '' }
-    : e.argv.some((arg) => arg.endsWith('/bin/board-file.ts'))
-      ? { exitCode: 0, stdout: JSON.stringify({ path: '/shared/board.json', error: null }), stderr: '' }
-      : { exitCode: 1, stdout: '', stderr: '없음' } }))
+  on('process.run', (_, e) => ({
+    value:
+      e.argv[0] === 'git'
+        ? { exitCode: 0, stdout: '/repo/.git\n', stderr: '' }
+        : e.argv.some((arg) => arg.endsWith('/bin/board-file.ts'))
+          ? { exitCode: 0, stdout: JSON.stringify({ path: '/shared/board.json', error: null }), stderr: '' }
+          : { exitCode: 1, stdout: '', stderr: '없음' },
+  }))
   on('fs.exists', (_, e) => ({ value: e.path === '/shared/board.json' || e.path === '/repo/.omc/board.json' }))
   on('fs.read', (_, e) => {
     reads.push(e.path)

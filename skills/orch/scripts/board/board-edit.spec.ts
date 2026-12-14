@@ -36,7 +36,23 @@ test('도움말과 명령 표가 새 명령을 보이고 사용법 오류는 2 �
   const help = orch(['--help'])
   assert.equal(help.code, 0, help.err)
   for (const verb of ['set', 'step', 'add-step', 'show']) assert.match(help.out, new RegExp(`orch board ${verb}`))
-  for (const args of [['set', 'x'], ['set', 'x', 'done', 'extra'], ['show'], ['show', 'x', 'extra'], ['step', 'x', 'one', 'done'], ['step', 'x', '9', 'text'], ['step', 'x', '9', 'done', '--on', '1 merge'], ['step', 'x', '9', 'auto', '조건'], ['step', 'x', '9', 'ask', '--on', '1 merge'], ['step', 'x', '9', 'plain', '조건'], ['step', 'x', '9', 'Auto'], ['step', 'x', '9', 'wait', 'a', 'b'], ['step', 'x', '9', 'wait', '조건', '--on', '1 merge'], ['add-step', 'x'], ['show', 'x', '--bad']]) {
+  for (const args of [
+    ['set', 'x'],
+    ['set', 'x', 'done', 'extra'],
+    ['show'],
+    ['show', 'x', 'extra'],
+    ['step', 'x', 'one', 'done'],
+    ['step', 'x', '9', 'text'],
+    ['step', 'x', '9', 'done', '--on', '1 merge'],
+    ['step', 'x', '9', 'auto', '조건'],
+    ['step', 'x', '9', 'ask', '--on', '1 merge'],
+    ['step', 'x', '9', 'plain', '조건'],
+    ['step', 'x', '9', 'Auto'],
+    ['step', 'x', '9', 'wait', 'a', 'b'],
+    ['step', 'x', '9', 'wait', '조건', '--on', '1 merge'],
+    ['add-step', 'x'],
+    ['show', 'x', '--bad'],
+  ]) {
     refused(args, /사용법/, 2)
   }
 })
@@ -99,7 +115,13 @@ test('set --title 은 없는 항목을 만들고, 만들지 못한 거절과 없
   // 있는 항목은 --title 로 제목만 바꾼다
   ok(['set', 'x', '--title', '바꾼 제목'], 'BOARD-SET x doing')
   const items = JSON.parse(readFileSync(file, 'utf8')).items
-  assert.deepEqual(items.map((one: { id: string; title: string; status: string }) => [one.id, one.title, one.status]), [['x', '바꾼 제목', 'doing'], ['new', '새 일', 'doing']])
+  assert.deepEqual(
+    items.map((one: { id: string; title: string; status: string }) => [one.id, one.title, one.status]),
+    [
+      ['x', '바꾼 제목', 'doing'],
+      ['new', '새 일', 'doing'],
+    ],
+  )
 })
 
 test('제목 없이 단계 없는 항목을 doing 으로 올리면 set 이 받지 않는 --next, --progress 대신 add-step 뒤 set 을 안내한다', () => {

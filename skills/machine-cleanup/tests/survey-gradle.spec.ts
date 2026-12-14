@@ -35,7 +35,10 @@ describe('절 구성', () => {
     const { run } = setup()
     const done = run()
     assert.equal(done.code, 0, done.stderr)
-    assert.equal(done.stdout, '## wrapper 버전과 사용처\n\n## 캐시된 배포판과 크기\n\n## 실행 중 데몬 버전\n없음\n\n## 삭제 후보 (사용처도 데몬도 없는 버전)\n없음\n지워도 wrapper 가 필요할 때 다시 받는다.\n')
+    assert.equal(
+      done.stdout,
+      '## wrapper 버전과 사용처\n\n## 캐시된 배포판과 크기\n\n## 실행 중 데몬 버전\n없음\n\n## 삭제 후보 (사용처도 데몬도 없는 버전)\n없음\n지워도 wrapper 가 필요할 때 다시 받는다.\n',
+    )
   })
 
   test('wrapper 버전은 한 줄에 버전과 프로젝트 폴더이고 줄 전체를 정렬한다', () => {
@@ -67,7 +70,11 @@ describe('절 구성', () => {
     wrapper('p/.orca-worktree-trash/x', text)
     wrapper('p/sub/node_modules/x', text)
     const part = section(run().stdout, 'wrapper 버전과 사용처')
-    const paths = part.split('\n').slice(1).filter(Boolean).map((l) => l.slice(9))
+    const paths = part
+      .split('\n')
+      .slice(1)
+      .filter(Boolean)
+      .map((l) => l.slice(9))
     assert.deepEqual(paths, [join(root, 'deep/a/b'), join(root, 'ok')])
   })
 
@@ -155,7 +162,10 @@ describe('실행 중 데몬', () => {
     const { box, run } = setup()
     const pgrep = box.fake('pgrep', [{ stdout: '' }])
     run()
-    assert.deepEqual(pgrep.calls().map((c) => c.argv), [['-fl', 'GradleDaemon']])
+    assert.deepEqual(
+      pgrep.calls().map((c) => c.argv),
+      [['-fl', 'GradleDaemon']],
+    )
   })
 })
 
@@ -164,7 +174,8 @@ describe('삭제 후보', () => {
     const { dirs, run, tail } = setup()
     dirs('wrapper/dists/gradle-9.8.0-bin/h1', 'caches/9.8.0', 'daemon/9.8.0')
     const part = tail(run().stdout, '삭제 후보 (사용처도 데몬도 없는 버전)')
-    for (const rel of ['wrapper/dists/gradle-9.8.0-bin', 'caches/9.8.0', 'daemon/9.8.0']) assert.match(part, new RegExp(`(?:^|\\n)9\\.8\\.0    ${SIZE}\\s+~/\\.gradle/${rel.replaceAll('.', '\\.')}\\n`))
+    for (const rel of ['wrapper/dists/gradle-9.8.0-bin', 'caches/9.8.0', 'daemon/9.8.0'])
+      assert.match(part, new RegExp(`(?:^|\\n)9\\.8\\.0    ${SIZE}\\s+~/\\.gradle/${rel.replaceAll('.', '\\.')}\\n`))
     assert.ok(part.includes('\n## 승인 뒤 돌릴 명령 (출력만 하고 돌리지 않는다)\nrm -rf ~/.gradle/wrapper/dists/gradle-9.8.0-bin ~/.gradle/caches/9.8.0 ~/.gradle/daemon/9.8.0\n'), part)
   })
 

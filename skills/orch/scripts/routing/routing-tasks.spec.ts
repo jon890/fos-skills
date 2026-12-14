@@ -7,21 +7,50 @@ import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 
 let dir: string
-beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'routing-tasks-'))) })
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'routing-tasks-')))
+})
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
 function record(pr: number, extra: Record<string, unknown> = {}, dispatch: Record<string, unknown> = {}) {
-  return { version: 1, recorded_at: '2026-12-10T12:00:00Z', repo: 'test/a', pr, branch: `feat/${pr}`, outcome: 'merged',
-    merged_at: '2026-12-10T10:00:00Z', closed_at: null, task_row: 'impl-planned', tokens_reader: 2, tokens_source: 'session',
+  return {
+    version: 1,
+    recorded_at: '2026-12-10T12:00:00Z',
+    repo: 'test/a',
+    pr,
+    branch: `feat/${pr}`,
+    outcome: 'merged',
+    merged_at: '2026-12-10T10:00:00Z',
+    closed_at: null,
+    task_row: 'impl-planned',
+    tokens_reader: 2,
+    tokens_source: 'session',
     tokens: { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 },
-    dispatches: [{ dispatch: `d${pr}`, at: '2026-12-10T08:00:00Z', agent: 'claude', model: null, effort: null, effective: opus, experiment: null,
-      row: 'impl-planned', retry_of: null, opened_pr: true, account: 'acct-a', tokens: { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }, ...dispatch }], ...extra }
+    dispatches: [
+      {
+        dispatch: `d${pr}`,
+        at: '2026-12-10T08:00:00Z',
+        agent: 'claude',
+        model: null,
+        effort: null,
+        effective: opus,
+        experiment: null,
+        row: 'impl-planned',
+        retry_of: null,
+        opened_pr: true,
+        account: 'acct-a',
+        tokens: { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 },
+        ...dispatch,
+      },
+    ],
+    ...extra,
+  }
 }
 function repo(rows: unknown[], cycles: Record<string, unknown> | null) {
   const root = join(dir, 'a')
   mkdirSync(join(root, '.orch/state'), { recursive: true })
-  writeFileSync(join(root, '.orch/state/routing-log.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n')
+  writeFileSync(join(root, '.orch/state/routing-log.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
   if (cycles) writeFileSync(join(root, '.orch/state/limit-cycles.json'), JSON.stringify(cycles))
   return root
 }
@@ -30,11 +59,24 @@ function cli(args: string[]) {
   delete env.ORCH_OUTPUT
   return spawnSync(process.execPath, ['skills/orch/bin/orch.ts', 'routing', 'tasks', ...args], { encoding: 'utf8', env })
 }
-const weekly = { 'claude\tacct-a\t주간\t2026-12-14T08:00:00.000Z': { provider: 'claude', account: 'acct-a', limit: '주간', label: '주간', max_used: 30,
-  first_at: '2026-12-09T00:00:00.000Z', last_at: '2026-12-10T00:00:00.000Z', resets_at: '2026-12-14T08:00:00.000Z' } }
+const weekly = {
+  'claude\tacct-a\t주간\t2026-12-14T08:00:00.000Z': {
+    provider: 'claude',
+    account: 'acct-a',
+    limit: '주간',
+    label: '주간',
+    max_used: 30,
+    first_at: '2026-12-09T00:00:00.000Z',
+    last_at: '2026-12-10T00:00:00.000Z',
+    resets_at: '2026-12-14T08:00:00.000Z',
+  },
+}
 
 test('PR 마다 토큰과 API 환산 비용과 한도 비율을 한 줄씩 내고 코디네이터 몫 안내를 붙인다', () => {
-  const root = repo([record(1), record(2, { tokens: { input: 3_000_000, output: 0, cache_read: 0, cache_write: 0 } }, { tokens: { input: 3_000_000, output: 0, cache_read: 0, cache_write: 0 } })], weekly)
+  const root = repo(
+    [record(1), record(2, { tokens: { input: 3_000_000, output: 0, cache_read: 0, cache_write: 0 } }, { tokens: { input: 3_000_000, output: 0, cache_read: 0, cache_write: 0 } })],
+    weekly,
+  )
   const result = cli(['--repo', root])
   assert.equal(result.status, 0, result.stderr)
   const lines = result.stdout.trim().split('\n')

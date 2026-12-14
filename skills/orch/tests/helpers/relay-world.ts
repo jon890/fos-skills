@@ -32,7 +32,8 @@ export async function relayWorld(): Promise<RelayWorld> {
 }
 
 export const relay = (mac: Mac, ...args: string[]) => script(worldOf(mac), mac, RELAY, [...args, '--repo', mac.repo, '--board', mac.board])
-export const ask = (w: RelayWorld, body = DECISION, ...extra: string[]) => relay(w.b, 'ask', 'issue-7', '--kind', 'decision', '--question', body, '--dispatch', 'ctx_1', '--message', 'q_1', '--run', 'run_b', ...extra)
+export const ask = (w: RelayWorld, body = DECISION, ...extra: string[]) =>
+  relay(w.b, 'ask', 'issue-7', '--kind', 'decision', '--question', body, '--dispatch', 'ctx_1', '--message', 'q_1', '--run', 'run_b', ...extra)
 export const relays = (mac: Mac): RelayRecord[] => readRelays(mac.repo)
 export const cards = (mac: Mac) => readApprovals(mac.repo).entries.filter((row) => row.id.startsWith('relay-'))
 export const subjects = (w: World, prefix: string) => rawBox(w).messages.filter((m) => m.subject.startsWith(prefix))
@@ -41,10 +42,23 @@ export const sent = (w: RelayWorld): Sent[] => w.worker.sent()
 export const board = (mac: Mac, ...args: string[]) => boardCli(mac, ...args)
 export const MIN = 60_000
 // 상주 루프의 질문 전달 틱(relaySyncTick)을 지금부터 minutes 분 뒤의 시각으로 한 번 돌린다. offline 이면 GitHub 에 닿지 않는 틱처럼 질문 전달 제목만 본다
-export async function relayTick(mac: Mac, run: string, minutes: number, opts: { offline?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<{ notices: Array<{ kind: string; text: string }>; log: string[] }> {
+export async function relayTick(
+  mac: Mac,
+  run: string,
+  minutes: number,
+  opts: { offline?: boolean; env?: NodeJS.ProcessEnv } = {},
+): Promise<{ notices: Array<{ kind: string; text: string }>; log: string[] }> {
   const now = Date.now() + minutes * MIN
   const log: string[] = []
-  const notices = await asMac(worldOf(mac), mac, () => relaySyncTick(mac.repo, run, { now: () => now, offline: opts.offline === true }, (line) => { log.push(line) }), opts.env)
+  const notices = await asMac(
+    worldOf(mac),
+    mac,
+    () =>
+      relaySyncTick(mac.repo, run, { now: () => now, offline: opts.offline === true }, (line) => {
+        log.push(line)
+      }),
+    opts.env,
+  )
   return JSON.parse(JSON.stringify({ notices, log }))
 }
 export const idOf = (out: string) => /^RELAY-SENT (\S+) /m.exec(out)?.[1] ?? ''

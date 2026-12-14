@@ -31,7 +31,15 @@ function refused(args: string[], reason: RegExp, code = 1) {
 }
 
 test('step 은 번호로 끝내기·되돌리기·글 수정을 하고 자동 상태 전환을 보인다', () => {
-  save([item({ status: 'decide', details: [{ text: '1. 구현', done: true }, { text: '9) 리뷰', done: false }] })])
+  save([
+    item({
+      status: 'decide',
+      details: [
+        { text: '1. 구현', done: true },
+        { text: '9) 리뷰', done: false },
+      ],
+    }),
+  ])
   ok(['step', 'x', '9', 'done'], 'BOARD-STEP x 9 done status=done')
   ok(['step', 'x', '9', 'undo'], 'BOARD-STEP x 9 undo')
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'done')
@@ -46,7 +54,15 @@ test('step 은 번호로 끝내기·되돌리기·글 수정을 하고 자동 �
   ok(['step', 'x', '2', 'text', '2 바꾼 단계'], 'BOARD-STEP x 2 text')
 })
 test('step 은 번호 뒤 자동 진행 표시만 바꾸고 사건 단계와 끝냄 상태를 지킨다', () => {
-  save([item({ details: [{ text: '1. [merge] 머지', done: false }, { text: '2. [auto] PR4 API (계획: x)', done: true }, { text: '3. 기획 답 (#665 merge)', done: false }] })])
+  save([
+    item({
+      details: [
+        { text: '1. [merge] 머지', done: false },
+        { text: '2. [auto] PR4 API (계획: x)', done: true },
+        { text: '3. 기획 답 (#665 merge)', done: false },
+      ],
+    }),
+  ])
   ok(['step', 'x', '2', 'ask'], 'BOARD-STEP x 2 ask')
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).items[0].details[1], { text: '2. [ask] PR4 API (계획: x)', done: true })
   ok(['step', 'x', '3', 'wait', '2026-11-10 19:00'], 'BOARD-STEP x 3 wait')
@@ -135,7 +151,16 @@ test('단계가 progress 의 전체 값보다 많아지면 add-step 이 progress
 
 test('clear-done 은 끝난 단계를 지우고 번호를 다시 매기며 띄운 기록을 새 단계 글로 잇는다', () => {
   save([
-    { id: 'a', status: 'doing', title: '작업', details: [{ text: '1. 구현', done: true }, { text: '2. [auto] 검증 (#7 merge)', done: false }, { text: '3. 정리', done: false }] },
+    {
+      id: 'a',
+      status: 'doing',
+      title: '작업',
+      details: [
+        { text: '1. 구현', done: true },
+        { text: '2. [auto] 검증 (#7 merge)', done: false },
+        { text: '3. 정리', done: false },
+      ],
+    },
     { id: 'b', status: 'doing', details: [{ text: '1. 구현', done: false }] },
     { id: 'c', status: 'doing', progress: '17/18' },
   ])
@@ -143,25 +168,60 @@ test('clear-done 은 끝난 단계를 지우고 번호를 다시 매기며 띄�
   mkdirSync(dirname(launches), { recursive: true })
   writeFileSync(launches, JSON.stringify({ item: 'a', number: 2, step: '2. [auto] 검증', dispatch: 'ctx_1', branch: 'feat/a' }) + '\n')
   ok(['clear-done', 'a'], 'BOARD-CLEAR a 1 0/2')
-  const rows = readFileSync(launches, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
-  assert.deepEqual(rows.slice(1).map(({ at, ...rest }) => (assert.ok(at), rest)), [{ item: 'a', number: 1, step: '1. [auto] 검증', dispatch: 'ctx_1', branch: 'feat/a' }])
+  const rows = readFileSync(launches, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  assert.deepEqual(
+    rows.slice(1).map(({ at, ...rest }) => (assert.ok(at), rest)),
+    [{ item: 'a', number: 1, step: '1. [auto] 검증', dispatch: 'ctx_1', branch: 'feat/a' }],
+  )
   ok(['show', 'a'], 'BOARD a doing 0/2\n1. [auto] 검증 (#7 merge)\n2. 정리')
   const none = orch(['clear-done', 'b'])
-  assert.equal(none.code, 0); assert.equal(none.out, 'BOARD-NONE\n'); assert.match(none.err, /b: 끝난 단계가 없다/)
+  assert.equal(none.code, 0)
+  assert.equal(none.out, 'BOARD-NONE\n')
+  assert.match(none.err, /b: 끝난 단계가 없다/)
   ok(['clear-done', '--all'], 'BOARD-CLEAR c 17 0/1')
   ok(['clear-done', '--all'], 'BOARD-NONE')
   for (const args of [['clear-done'], ['clear-done', 'a', '--all'], ['clear-done', 'a', 'b'], ['clear-done', 'a', '--json'], ['del', 'a', '--all']]) refused(args, /사용법/, 2)
 })
 
 test('clear-done 은 열린 단계 승인이 있는 항목의 번호를 바꾸지 않는다', () => {
-  const steps = () => [{ text: '1. 구현', done: true }, { text: '2. [ask] 배포', done: false }]
-  save([{ id: 'a', status: 'doing', details: steps() }, { id: 'b', status: 'doing', details: steps() }])
+  const steps = () => [
+    { text: '1. 구현', done: true },
+    { text: '2. [ask] 배포', done: false },
+  ]
+  save([
+    { id: 'a', status: 'doing', details: steps() },
+    { id: 'b', status: 'doing', details: steps() },
+  ])
   const approvals = join(repo, '.orch/state/approvals.json')
   mkdirSync(dirname(approvals), { recursive: true })
-  const entry = { id: 'step-a-2', version: 1, kind: 'step', title: '배포', state: 'open', run: 'R', terminal: null, preview: null, item: 'a', step: 2, then: null, real: null, command: null, createdAt: '2026-11-21T00:00:00Z', closedAt: null, press: null, note: null, reason: null }
+  const entry = {
+    id: 'step-a-2',
+    version: 1,
+    kind: 'step',
+    title: '배포',
+    state: 'open',
+    run: 'R',
+    terminal: null,
+    preview: null,
+    item: 'a',
+    step: 2,
+    then: null,
+    real: null,
+    command: null,
+    createdAt: '2026-11-21T00:00:00Z',
+    closedAt: null,
+    press: null,
+    note: null,
+    reason: null,
+  }
   writeFileSync(approvals, JSON.stringify({ seq: 1, entries: [entry] }))
   refused(['clear-done', 'a'], /열린 단계 승인/)
   const all = orch(['clear-done', '--all'])
-  assert.equal(all.code, 0, all.err); assert.equal(all.out, 'BOARD-CLEAR b 1 0/1\n'); assert.match(all.err, /a: 열린 단계 승인이 있다/)
+  assert.equal(all.code, 0, all.err)
+  assert.equal(all.out, 'BOARD-CLEAR b 1 0/1\n')
+  assert.match(all.err, /a: 열린 단계 승인이 있다/)
   ok(['show', 'a', '--full'], 'BOARD a doing 1/2\n✓ 1. 구현\n2. [ask] 배포')
 })

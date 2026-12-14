@@ -83,8 +83,5 @@ export function codexArgsLines(env: NodeJS.ProcessEnv = process.env): string[] {
   const args = (settings as { agentDefaultArgs?: { codex?: unknown } } | null)?.agentDefaultArgs?.codex
   const words = typeof args === 'string' ? args.split(/\s+/) : []
   if (words.includes(HOOK_TRUST_FLAG)) return []
-  return [
-    `CODEX-HOOK-TRUST-ARG-MISSING ${file}`,
-    `  고칠 것: Orca 설정 화면의 Codex 기본 인자에 ${HOOK_TRUST_FLAG} 를 더한다. 켜진 Orca 가 파일을 덮어쓰므로 파일을 직접 고치지 않는다`,
-  ]
+  return [`CODEX-HOOK-TRUST-ARG-MISSING ${file}`, `  고칠 것: Orca 설정 화면의 Codex 기본 인자에 ${HOOK_TRUST_FLAG} 를 더한다. 켜진 Orca 가 파일을 덮어쓰므로 파일을 직접 고치지 않는다`]
 }

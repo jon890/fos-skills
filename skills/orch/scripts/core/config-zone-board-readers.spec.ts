@@ -51,14 +51,18 @@ test('show --all 의 value 기본값은 판정 함수와 부르는 쪽이 빈 �
 
 test('받는 값은 옮기기 전과 같은 값으로 읽는다', () => {
   const settings = boardSettingsFromConfig(board({ steps: ['[deploy] 배포', '확인'], done_after: 'deploy', task_line: '(?<number>\\d+)' }))
-  assert.deepEqual(settings.steps, [{ kind: 'deploy', text: '배포' }, { kind: null, text: '확인' }])
+  assert.deepEqual(settings.steps, [
+    { kind: 'deploy', text: '배포' },
+    { kind: null, text: '확인' },
+  ])
   assert.equal(settings.doneAfter, 'deploy')
   assert.deepEqual([settings.taskLine?.source, settings.taskLine?.flags], ['(?<number>\\d+)', 'mu'])
   assert.equal(autoAdvanceOf(board({ auto_advance: false })), false)
   assert.deepEqual(taskAdapterOf(board({ task: DOORAY })), { kind: 'dooray', name: '두레이', host: 'nhn.dooray.com', webUrl: 'https://nhn.dooray.com', project: 'p' })
   assert.deepEqual(taskAdapterOf(board({ task: { adapter: 'url-template', url: 'https://j/{number}' } })), { kind: 'url-template', name: '업무', host: 'j', url: 'https://j/{number}' })
   assert.deepEqual(waitEventsOf(board({ wait_events: { deploy: { command: 'true' }, 'qa-1': { command: 'x', timeout_sec: 600 } } })), {
-    deploy: { command: 'true', timeoutSec: 60 }, 'qa-1': { command: 'x', timeoutSec: 600 },
+    deploy: { command: 'true', timeoutSec: 60 },
+    'qa-1': { command: 'x', timeoutSec: 600 },
   })
 })
 

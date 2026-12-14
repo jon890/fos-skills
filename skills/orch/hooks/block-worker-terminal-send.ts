@@ -75,19 +75,18 @@ const REASON = {
     '작업 중이면 입력이 섞이고, 끝난 dispatch 면 지시가 어느 Task 에도 묶이지 않는다. ' +
     `${SEND_TO_WORKER} 깨우기만 하려면 \`orch worker nudge\` 를 쓴다. 끝난 dispatch 는 \`orch worker adopt\` 로 이어 붙인다.`,
   firstScreen: (handle: string, why: string) =>
-    `orch: worker 터미널(${handle})이 첫 화면 대기가 아니라 \`--enter\` 를 보내지 않는다(${why}). ` +
-    `${SEND_TO_WORKER} 첫 화면 승인이면 handle 을 그대로 적어 다시 부른다.`,
+    `orch: worker 터미널(${handle})이 첫 화면 대기가 아니라 \`--enter\` 를 보내지 않는다(${why}). ` + `${SEND_TO_WORKER} 첫 화면 승인이면 handle 을 그대로 적어 다시 부른다.`,
   variable:
     'orch: `orca terminal send` 의 `--terminal` 값이 `term_` 로 시작하는 handle 글자가 아니라(변수나 명령 치환) ' +
     `worker 터미널인지 확인할 수 없다. worker 면 ${SEND_TO_WORKER} ` +
     'worker 가 아니거나 첫 화면 승인이면 `--terminal term_...` 처럼 handle 을 그대로 적어 다시 부른다.',
-  noTarget:
-    'orch: `--terminal` 이 없는 `orca terminal send` 는 대상을 알 수 없다. `--terminal term_...` 처럼 handle 을 그대로 적는다.',
+  noTarget: 'orch: `--terminal` 이 없는 `orca terminal send` 는 대상을 알 수 없다. `--terminal term_...` 처럼 handle 을 그대로 적는다.',
   remote:
     'orch: `--environment` 나 `--pairing-code` 로 원격 서버의 터미널에 보내는 `orca terminal send` 는 ' +
     `이 hook 이 worker 터미널인지 확인할 수 없다. worker 면 ${SEND_TO_WORKER} 아니면 그 서버의 셸에서 보낸다.`,
   failed: (why: string) => `orch: worker 터미널인지 확인하는 orca 조회가 실패했다: ${why}. ${RESEND}`,
-  timeout: (ms: number) => `orch: worker 터미널인지 확인하는 orca 조회가 ${ms}ms 안에 끝나지 않았다(시간 초과, 경과 ${Date.now() - startedAt}ms, 조회 ${queries}회, 완료 ${completed}회, 마지막 ${lastQuery}, 찾은 Run ${runTotal}개, 남은 Run ${runTotal - runsRead}개). \`orch worker adopt\` 로 연결 상태를 먼저 확인한다. ${RESEND}`,
+  timeout: (ms: number) =>
+    `orch: worker 터미널인지 확인하는 orca 조회가 ${ms}ms 안에 끝나지 않았다(시간 초과, 경과 ${Date.now() - startedAt}ms, 조회 ${queries}회, 완료 ${completed}회, 마지막 ${lastQuery}, 찾은 Run ${runTotal}개, 남은 Run ${runTotal - runsRead}개). \`orch worker adopt\` 로 연결 상태를 먼저 확인한다. ${RESEND}`,
   unexpected: (why: string) => `orch: worker 터미널인지 판정하다 예상 밖 오류가 났다: ${why}. ${RESEND}`,
 }
 
@@ -144,9 +143,11 @@ let runTotal = 0
 let runsRead = 0
 
 function addStats(stats: LookupStats): void {
-  queries += stats.queries; completed += stats.completed
+  queries += stats.queries
+  completed += stats.completed
   if (stats.queries) lastQuery = stats.lastQuery
-  runTotal += stats.runTotal; runsRead += stats.runsRead
+  runTotal += stats.runTotal
+  runsRead += stats.runsRead
 }
 
 // orca 를 한 번 부르고 봉투의 result 객체를 낸다. 남은 시간이 없거나 넘기면 시간 초과, 그 밖의 문제는 조회 실패다.
@@ -246,7 +247,7 @@ async function lookupWorkers(handles: string[]): Promise<Map<string, Worker>> {
   addStats(rest.stats)
   if (!rest.ok) throw new LookupFailure(rest.error, rest.timeout)
   for (const [handle, hit] of rest.found) found.set(handle, hit)
-  rememberNonWorkers(fresh.filter(h => !found.has(h)))
+  rememberNonWorkers(fresh.filter((h) => !found.has(h)))
   return found
 }
 
@@ -261,7 +262,7 @@ async function firstScreenProblem(dispatchId: string | null): Promise<string | n
     return err instanceof Error ? err.message : String(err)
   }
   const wait = (shown.observation as { agentWait?: unknown } | undefined)?.agentWait
-  const detail = ((shown.projection as { stage?: { detail?: unknown } } | undefined)?.stage)?.detail
+  const detail = (shown.projection as { stage?: { detail?: unknown } } | undefined)?.stage?.detail
   return FIRST_SCREEN.test(JSON.stringify([wait ?? null, detail ?? null])) ? null : '일하는 단계다'
 }
 

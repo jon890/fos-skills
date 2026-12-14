@@ -20,21 +20,40 @@ export async function notifyStepReady(ctx: StepContext, state: StepState): Promi
   const failed: string[] = []
   try {
     const now = Date.now()
-    try { failed.push(...notifyLimitChecks(ctx.runs.flatMap(({ run }) => run ? [run] : []), now, check => {
-      sendNotice('LIMIT-CHECK', null, `${check.provider}: 아직 사용 한도인지 확인할 때다. 한도가 풀렸으면 새로 띄우는 일부터 모델 표의 후보로 돌아온다. references/agent-selection.md 의 사용 한도 대체 표를 확인한다. 최초 한도 발생 후 24시간이 지나면 이 확인 알림은 자동으로 끝난다.`, check.run, ctx.repo)
-    }).map(oneLine)) } catch (error) { failed.push(oneLine(error)) }
+    try {
+      failed.push(
+        ...notifyLimitChecks(
+          ctx.runs.flatMap(({ run }) => (run ? [run] : [])),
+          now,
+          (check) => {
+            sendNotice(
+              'LIMIT-CHECK',
+              null,
+              `${check.provider}: 아직 사용 한도인지 확인할 때다. 한도가 풀렸으면 새로 띄우는 일부터 모델 표의 후보로 돌아온다. references/agent-selection.md 의 사용 한도 대체 표를 확인한다. 최초 한도 발생 후 24시간이 지나면 이 확인 알림은 자동으로 끝난다.`,
+              check.run,
+              ctx.repo,
+            )
+          },
+        ).map(oneLine),
+      )
+    } catch (error) {
+      failed.push(oneLine(error))
+    }
     const before = stallEntries(ctx.loaded?.stalls)
     if (Object.entries(state.stalls ?? {}).some(([id, row]) => row.limitedNotified && !before[id]?.limitedNotified)) recordWorkerLimited(now)
-    if (!ctx.autoAdvance || !existsSync(boardPath(ctx.repo))) { report('step-ready', failed.length ? failed.join('; ') : null); return { errors } }
+    if (!ctx.autoAdvance || !existsSync(boardPath(ctx.repo))) {
+      report('step-ready', failed.length ? failed.join('; ') : null)
+      return { errors }
+    }
     const rows: Record<string, unknown>[] = []
-    let known = ctx.runs.some(row => row.run !== null)
+    let known = ctx.runs.some((row) => row.run !== null)
     for (const { run } of ctx.runs) {
       const got = rowsOf(run ?? '', ctx.lookup)
-      if (!got.ok || got.shapeOk === false || got.rows.some(row => missingRowKeys(row).length > 0)) known = false
+      if (!got.ok || got.shapeOk === false || got.rows.some((row) => missingRowKeys(row).length > 0)) known = false
       else rows.push(...got.rows)
     }
     ctx.lookup.paths ??= worktreePaths(ctx.repo)
-    const prs = state.prs.ok && state.prs.mine.every(pr => pr.branch.trim()) ? state.prs.mine.map(pr => ({ number: String(pr.number), branch: pr.branch })) : null
+    const prs = state.prs.ok && state.prs.mine.every((pr) => pr.branch.trim()) ? state.prs.mine.map((pr) => ({ number: String(pr.number), branch: pr.branch })) : null
     const steps = boardReadySteps(ctx.repo, known ? liveSteps(rows) : null, ctx.lookup.paths, prs)
     withBoardNotices(ctx.repo, boardPath(ctx.repo), (previous) => {
       const result = readyNotices(previous, steps, now, workerLimitedAt())
@@ -46,11 +65,15 @@ export async function notifyStepReady(ctx: StepContext, state: StepState): Promi
           sendNotice(kind, null, text, ctx.primary, ctx.repo, false, { subject })
           result.records[key] = notice
           log(subject)
-        } catch (error) { failed.push(oneLine(error)) }
+        } catch (error) {
+          failed.push(oneLine(error))
+        }
       }
       return result.records
     })
     report('step-ready', failed.length ? failed.join('; ') : null)
-  } catch (error) { report('step-ready', oneLine(error)) }
+  } catch (error) {
+    report('step-ready', oneLine(error))
+  }
   return { errors }
 }

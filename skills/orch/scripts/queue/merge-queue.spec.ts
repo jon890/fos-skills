@@ -43,7 +43,11 @@ let bindir = ''
 before(() => {
   bindir = mkdtempSync(join(tmpdir(), 'merge-queue-bin-'))
   writeNodeBin(bindir, 'git', FAKE_GIT)
-  writeNodeBin(bindir, 'orca', `const fs = require('node:fs'); fs.appendFileSync(process.env.NOTICE_LOG, JSON.stringify(process.argv.slice(2)) + '\\n'); console.log(JSON.stringify({ok:true,result:{message:{id:'notice'}}}))`)
+  writeNodeBin(
+    bindir,
+    'orca',
+    `const fs = require('node:fs'); fs.appendFileSync(process.env.NOTICE_LOG, JSON.stringify(process.argv.slice(2)) + '\\n'); console.log(JSON.stringify({ok:true,result:{message:{id:'notice'}}}))`,
+  )
 })
 after(() => rmSync(bindir, { recursive: true, force: true }))
 
@@ -84,12 +88,11 @@ function setup(t: TestContext): Ctx {
     writeState,
     runQueue: (state, args, threads = '0') => {
       writeState(state)
-      return servers.call(['--repo', tmp, '--threads-cmd', `echo ${threads}`, ...args], { env, cwd: process.cwd() })
-        .then((r) => {
-          // 이 PR 이 포트로 옮긴 명령은 가짜 gh 로 가면 안 된다
-          assertNoPortedGh(existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : '')
-          return { code: r.code, stdout: r.stdout, stderr: r.stderr }
-        })
+      return servers.call(['--repo', tmp, '--threads-cmd', `echo ${threads}`, ...args], { env, cwd: process.cwd() }).then((r) => {
+        // 이 PR 이 포트로 옮긴 명령은 가짜 gh 로 가면 안 된다
+        assertNoPortedGh(existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : '')
+        return { code: r.code, stdout: r.stdout, stderr: r.stderr }
+      })
     },
   }
 }
@@ -157,16 +160,29 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
   const running = { author: reviewer, body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: reviewHead, status: 'running' } })} -->` }
   const reviewState = (c: Ctx, snapshot: Json) => {
     mkdirSync(join(c.tmp, '.orch'), { recursive: true })
-    writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [{
-      login: reviewer.login, receipt_marker: '<!-- review-done -->', reviewed_commit: 'Reviewed commit: ([0-9a-f]{40})', request_comment: '@codex review',
-    }] } } }))
+    writeFileSync(
+      join(c.tmp, '.orch', 'config.json'),
+      JSON.stringify({
+        queue: {
+          auto_review: {
+            trusted_bots: [
+              {
+                login: reviewer.login,
+                receipt_marker: '<!-- review-done -->',
+                reviewed_commit: 'Reviewed commit: ([0-9a-f]{40})',
+                request_comment: '@codex review',
+              },
+            ],
+          },
+        },
+      }),
+    )
     return { '1': pr({ headRefOid: reviewHead, bot_review: snapshot }), _remote_head: reviewHead }
   }
 
   test('앞 영수증이 무효여도 진행 중인 리뷰 결과가 오면 머지한다', async (t) => {
     const c = setup(t)
-    const state = reviewState(c, { comments: [receipt(oldReviewHead), running], commits: [reviewHead],
-      appear: { left: 3, set: { comments: [receipt(reviewHead)] } } })
+    const state = reviewState(c, { comments: [receipt(oldReviewHead), running], commits: [reviewHead], appear: { left: 3, set: { comments: [receipt(reviewHead)] } } })
     const result = await c.runQueue(state, ['--no-sweep', '1'])
     assert.equal(result.code, 0, both(result))
     has(result.stdout, 'REVIEW-WAIT 1 1분째 봇 리뷰를 기다린다')
@@ -188,7 +204,8 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
     const c = setup(t)
     const request = { id: 'request', author: { __typename: 'User', login: 'me' }, body: '@codex review' }
     const snapshot = {
-      comments: [receipt(oldReviewHead), request], commits: [oldReviewHead, reviewHead],
+      comments: [receipt(oldReviewHead), request],
+      commits: [oldReviewHead, reviewHead],
       timelinePages: [[{ __typename: 'IssueComment', id: request.id }], [{ __typename: 'PullRequestCommit', commit: { oid: reviewHead } }]],
     }
     const result = await c.runQueue(reviewState(c, snapshot), ['--no-sweep', '--review-timeout', '1', '1'])
@@ -201,11 +218,17 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
   test('처음 판정한 뒤 들어온 리뷰 요청도 머지 직전에 확인한다', async (t) => {
     const c = setup(t)
     const snapshot = {
-      comments: [receipt(oldReviewHead)], commits: [oldReviewHead, reviewHead],
-      appear: { left: 2, set: { timelineItems: [
-        { __typename: 'PullRequestCommit', commit: { oid: reviewHead } },
-        { __typename: 'ReviewRequestedEvent', requestedReviewer: reviewer },
-      ] } },
+      comments: [receipt(oldReviewHead)],
+      commits: [oldReviewHead, reviewHead],
+      appear: {
+        left: 2,
+        set: {
+          timelineItems: [
+            { __typename: 'PullRequestCommit', commit: { oid: reviewHead } },
+            { __typename: 'ReviewRequestedEvent', requestedReviewer: reviewer },
+          ],
+        },
+      },
     }
     const result = await c.runQueue(reviewState(c, snapshot), ['--no-sweep', '--review-timeout', '1', '1'])
     assert.equal(result.code, 1, both(result))
@@ -235,7 +258,13 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('verify')] }) }, ['--required', 'verify', '1'])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'QUEUE-DONE')
-    assert.ok(c.log().split('\n').some((line) => line.startsWith('checks.rollup 1 abc ') && line.includes('"refresh":true')), c.log())
+    assert.ok(
+      c
+        .log()
+        .split('\n')
+        .some((line) => line.startsWith('checks.rollup 1 abc ') && line.includes('"refresh":true')),
+      c.log(),
+    )
   })
   test('머지 전 명령 중 같은 HEAD 에 재실행이 시작되면 completed 캐시로 머지하지 않는다', async (t) => {
     const c = setup(t)
@@ -281,11 +310,13 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
     const c = setup(t)
     c.env.ORCH_GH_CACHE = '0'
     const marker = join(c.tmp, 'before.txt')
-    const state = { '1': pr({
-      statusCheckRollup: [{ ...check('Tests'), completedAt: '2026-01-01T00:00:00Z' }],
-      // 체크 대기와 허용 실패 확인을 지난 뒤 머지 전 검사에서 새 체크를 본다.
-      appear: { left: 13, checks: [{ name: 'Lint', status: 'IN_PROGRESS' }] },
-    }) }
+    const state = {
+      '1': pr({
+        statusCheckRollup: [{ ...check('Tests'), completedAt: '2026-01-01T00:00:00Z' }],
+        // 체크 대기와 허용 실패 확인을 지난 뒤 머지 전 검사에서 새 체크를 본다.
+        appear: { left: 13, checks: [{ name: 'Lint', status: 'IN_PROGRESS' }] },
+      }),
+    }
     const held = await c.runQueue(state, ['--no-sweep', '--stop-on-hold', `1:touch ${marker}`])
     assert.equal(held.code, 1, `${both(held)}\n${c.log()}`)
     has(held.stdout, '체크가 아직 끝나지 않았다(진행 중 1')
@@ -311,11 +342,13 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
     const c = setup(t)
     c.env.ORCH_GH_CACHE = '0'
     const names = ['backend', 'changes', 'frontend', 'infra', 'pr-result']
-    const rollup = names.flatMap((name) => ['CANCELLED', 'SUCCESS'].map((conclusion, i) => ({
-      ...check(name, conclusion),
-      startedAt: `2026-10-30T0${i + 1}:00:00Z`,
-      workflowName: 'PR CI',
-    })))
+    const rollup = names.flatMap((name) =>
+      ['CANCELLED', 'SUCCESS'].map((conclusion, i) => ({
+        ...check(name, conclusion),
+        startedAt: `2026-10-30T0${i + 1}:00:00Z`,
+        workflowName: 'PR CI',
+      })),
+    )
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: rollup }) }, ['--required', names.join(','), '1'])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'QUEUE-DONE')
@@ -330,7 +363,14 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
     assert.equal(readFileSync(marker, 'utf8'), '1 feat owner/repo\n')
     has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"abc"}')
     has(c.log(), 'git push -q origin --delete feat')
-    t.diagnostic(`기본 PR 머지의 gh 호출: ${c.log().split('\n').filter((line) => /^(pr|api) /.test(line)).length}`)
+    t.diagnostic(
+      `기본 PR 머지의 gh 호출: ${
+        c
+          .log()
+          .split('\n')
+          .filter((line) => /^(pr|api) /.test(line)).length
+      }`,
+    )
   })
 
   test('도는 동안 차례 기록에 남은 PR, 차례 PR, 단계를 쓰고 끝나면 끝 단계로 남긴다', async (t) => {
@@ -424,10 +464,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
   test('뒤 PR 을 처리하는 동안 풀린 스레드는 정리 전에 한 번 더 판정한다', async (t) => {
     const c = setup(t)
     const marker = join(c.tmp, 'resolved')
-    const r = await c.runQueue({ '1': pr(), '2': pr() }, [
-      '--threads-cmd', `if [ "$PR" = 1 ] && [ ! -f ${marker} ]; then echo 1; else echo 0; fi`,
-      '1', `2:touch ${marker}`,
-    ])
+    const r = await c.runQueue({ '1': pr(), '2': pr() }, ['--threads-cmd', `if [ "$PR" = 1 ] && [ ! -f ${marker} ]; then echo 1; else echo 0; fi`, '1', `2:touch ${marker}`])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'QUEUE-DONE')
     has(r.stdout, '1 MERGED')
@@ -437,7 +474,10 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
   test('HEAD 변경은 새 HEAD 의 CI 를 기다려 다시 판정한다', async (t) => {
     const c = setup(t)
     const change = join(c.tmp, 'change.py')
-    writeFileSync(change, `import json\np=${JSON.stringify(c.stateFile)}\nd=json.load(open(p))\nif d['1']['headRefOid'] == 'abc':\n d['1']['headRefOid']='new'\n d['1']['appear']={'left':12,'checks':[{'name':'ci','status':'COMPLETED','conclusion':'SUCCESS'}]}\n d['1']['statusCheckRollup']=[]\njson.dump(d,open(p,'w'))\n`)
+    writeFileSync(
+      change,
+      `import json\np=${JSON.stringify(c.stateFile)}\nd=json.load(open(p))\nif d['1']['headRefOid'] == 'abc':\n d['1']['headRefOid']='new'\n d['1']['appear']={'left':12,'checks':[{'name':'ci','status':'COMPLETED','conclusion':'SUCCESS'}]}\n d['1']['statusCheckRollup']=[]\njson.dump(d,open(p,'w'))\n`,
+    )
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('ci')] }), _remote_head: 'new' }, ['--required-check', 'ci', `1:python3 ${change}`])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 MERGED')
@@ -451,7 +491,10 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
     assert.equal(r.code, 1, both(r))
     assert.equal(readFileSync(calls, 'utf8'), 'hit\nhit\n')
     const change = join(c.tmp, 'pending.py')
-    writeFileSync(change, `import json\np=${JSON.stringify(c.stateFile)}\nd=json.load(open(p))\nd['1']['headRefOid']='new'\nd['1']['statusCheckRollup']=[{'status':'IN_PROGRESS'}]\njson.dump(d,open(p,'w'))\n`)
+    writeFileSync(
+      change,
+      `import json\np=${JSON.stringify(c.stateFile)}\nd=json.load(open(p))\nd['1']['headRefOid']='new'\nd['1']['statusCheckRollup']=[{'status':'IN_PROGRESS'}]\njson.dump(d,open(p,'w'))\n`,
+    )
     r = await c.runQueue({ '1': pr(), _remote_head: 'new' }, [`1:python3 ${change}`])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, '체크 대기 5분 초과')
@@ -663,13 +706,7 @@ describe('merge_queue 필수 체크', { skip: !HAS_TOOLS && 'bash 가 필요하�
 
   test('--required 가 저장소 규칙보다 앞서고, 체크 대기 한도를 넘으면 멈춘다', async (t) => {
     const c = setup(t)
-    const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('backend')] }), _rules: rules('backend') }, [
-      '--required',
-      'backend,frontend',
-      '--check-timeout',
-      '0',
-      '1',
-    ])
+    const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('backend')] }), _rules: rules('backend') }, ['--required', 'backend,frontend', '--check-timeout', '0', '1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, '나타나지 않은 필수 체크 frontend')
     lacks(c.log(), 'pulls.merge')
@@ -684,13 +721,7 @@ describe('merge_queue 필수 체크', { skip: !HAS_TOOLS && 'bash 가 필요하�
 
   test('--required-check 로 준 이름에 쉼표로 나뉜 조각만 있으면 나타나지 않은 것으로 본다', async (t) => {
     const c = setup(t)
-    const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('Lint'), check(' Test & Build')] }) }, [
-      '--required-check',
-      'Lint, Test & Build',
-      '--check-timeout',
-      '0',
-      '1',
-    ])
+    const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('Lint'), check(' Test & Build')] }) }, ['--required-check', 'Lint, Test & Build', '--check-timeout', '0', '1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, '나타나지 않은 필수 체크 Lint, Test & Build')
   })
@@ -781,11 +812,7 @@ describe('merge_queue 필수 체크', { skip: !HAS_TOOLS && 'bash 가 필요하�
 
   test('그 밖의 규칙 조회 실패는 멈춘다', async (t) => {
     const c = setup(t)
-    for (const msg of [
-      'gh: Resource not accessible by integration (HTTP 403)',
-      'gh: Not Found (HTTP 404)',
-      'gh: Bad credentials (HTTP 401)',
-    ]) {
+    for (const msg of ['gh: Resource not accessible by integration (HTTP 403)', 'gh: Not Found (HTTP 404)', 'gh: Bad credentials (HTTP 401)']) {
       const r = await c.runQueue({ '1': pr(), _rules_error: msg }, ['1'])
       assert.equal(r.code, 1, `${msg}\n${both(r)}`)
       has(r.stdout, '필수 체크 규칙 조회 실패')
@@ -840,7 +867,10 @@ describe('merge_queue --require-up-to-date', { skip: !HAS_TOOLS && 'bash 가 필
       .split('\n')
       .filter((line) => line.includes('"host":'))
     for (const method of ['repos.requiredChecks', 'repos.behindBy', 'pulls.updateBranch', 'pulls.files']) {
-      assert.ok(api.some((line) => line.startsWith(`${method} `)), api.join('\n'))
+      assert.ok(
+        api.some((line) => line.startsWith(`${method} `)),
+        api.join('\n'),
+      )
     }
     for (const line of api) assert.ok(line.includes('"host":"ghe.example.com"'), line)
     assert.equal(readFileSync(hostSeen, 'utf8'), 'ghe.example.com\n')
@@ -934,11 +964,9 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'bash �
     mkdirSync(join(c.tmp, '.orch'), { recursive: true })
     writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))
     const head = 'a'.repeat(40)
-    const first = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')], after_update_heads: [head],
-      bot_review: { comments: [receipt(head)] } })
+    const first = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')], after_update_heads: [head], bot_review: { comments: [receipt(head)] } })
     const running = { author: BOT, state: 'PENDING', body: '', commit: { oid: head } }
-    const second = pr({ headRefName: 'b', headRefOid: head, statusCheckRollup: settled(),
-      bot_review: { reviews: [running], appear: { left: 5, set: { reviews: [], comments: [receipt(head)] } } } })
+    const second = pr({ headRefName: 'b', headRefOid: head, statusCheckRollup: settled(), bot_review: { reviews: [running], appear: { left: 5, set: { reviews: [], comments: [receipt(head)] } } } })
     const result = await c.runQueue({ '1': first, '2': second, _behind: 2, ...OVERLAPS }, [...UP_TO_DATE_OVERLAP, '--no-sweep', '1', '2'])
     assert.equal(result.code, 0, both(result))
     has(result.stdout, '2 앞지르지 않는다: 봇 리뷰 결과를 기다린다')
@@ -994,7 +1022,12 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'bash �
 
   test('체크 확인 간격 옵션은 1 이상의 정수이고 최소가 최대보다 클 수 없다', async (t) => {
     const c = setup(t)
-    for (const args of [['--poll-min-sec', '0'], ['--poll-max-sec', 'x'], ['--ci-expected-sec', '-1'], ['--poll-min-sec', '400']]) {
+    for (const args of [
+      ['--poll-min-sec', '0'],
+      ['--poll-max-sec', 'x'],
+      ['--ci-expected-sec', '-1'],
+      ['--poll-min-sec', '400'],
+    ]) {
       const r = await c.runQueue({ '1': pr() }, [...args, '1'])
       assert.equal(r.code, 2, `${args.join(' ')}\n${both(r)}`)
     }
@@ -1020,11 +1053,16 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'bash �
 
   test('- 로 시작하는 옵션 값도 판정에 값으로 간다', async (t) => {
     const c = setup(t)
-    const r = await overlapQueue(
-      c,
-      { _diff_files: { abc: ['-m/-a/A.ts', '-x/a.md'], 'origin/main': ['-m/-b/B.ts', '-x/a.md'] } },
-      ['--shared-paths', '-lock$', '--docs-glob', '-x/*', '--unit-prefix', '-m/', '--unit-group', '-a,-b'],
-    )
+    const r = await overlapQueue(c, { _diff_files: { abc: ['-m/-a/A.ts', '-x/a.md'], 'origin/main': ['-m/-b/B.ts', '-x/a.md'] } }, [
+      '--shared-paths',
+      '-lock$',
+      '--docs-glob',
+      '-x/*',
+      '--unit-prefix',
+      '-m/',
+      '--unit-group',
+      '-a,-b',
+    ])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 판정: 갱신 필요(단위 겹침: -a+-b)')
   })
@@ -1256,7 +1294,11 @@ describe('merge_queue --allow-fail 과 사용법 오류', { skip: !HAS_TOOLS && 
 
   test('--verify-merged-when 과 --docs-glob 은 verify-merged 핸들러가 있어야 한다', async (t) => {
     const c = setup(t)
-    for (const args of [['--verify-merged-when', 'code'], ['--verify-merged-when', 'always'], ['--docs-glob', '*.md']]) {
+    for (const args of [
+      ['--verify-merged-when', 'code'],
+      ['--verify-merged-when', 'always'],
+      ['--docs-glob', '*.md'],
+    ]) {
       const r = await c.runQueue({}, [...args, '1'])
       assert.equal(r.code, 2, `${args.join(' ')}\n${both(r)}`)
       has(r.stderr, 'hooks/verify-merged.ts')
@@ -1298,7 +1340,10 @@ describe('merge_queue 보류', { skip: !HAS_TOOLS && 'bash 가 필요하다', co
     const dir = join(realpathSync(c.tmp), '.orch', 'state', 'queue-turn')
     const [name] = readdirSync(dir)
     const turn = JSON.parse(readFileSync(join(dir, name), 'utf8')) as Json
-    assert.deepEqual({ pr: turn.pr, phase: turn.phase, prs: turn.prs, held: turn.held }, { pr: null, phase: '끝', prs: [], held: [{ pr: 1, reason: '1 실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다' }] })
+    assert.deepEqual(
+      { pr: turn.pr, phase: turn.phase, prs: turn.prs, held: turn.held },
+      { pr: null, phase: '끝', prs: [], held: [{ pr: 1, reason: '1 실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다' }] },
+    )
   })
 
   test('--continue-on-hold 는 나머지를 머지하고 보류한 PR 을 알린다', async (t) => {
@@ -1331,7 +1376,14 @@ describe('merge_queue 보류', { skip: !HAS_TOOLS && 'bash 가 필요하다', co
     lacks(c.log(), 'pulls.merge 1 ')
     has(c.log(), 'pulls.merge 2 {"method":"merge"')
     has(r.stdout, 'QUEUE-CONFLICT 1\nQUEUE-HELD 1\n')
-    const events = readFileSync(join(c.tmp, 'notices.jsonl'), 'utf8').trim().split('\n').map(line => { const args = JSON.parse(line); assert.equal(args[args.indexOf('--to') + 1], 'run:run_q'); return { ...JSON.parse(args[args.indexOf('--payload') + 1]), text: args[args.indexOf('--body') + 1] } })
+    const events = readFileSync(join(c.tmp, 'notices.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => {
+        const args = JSON.parse(line)
+        assert.equal(args[args.indexOf('--to') + 1], 'run:run_q')
+        return { ...JSON.parse(args[args.indexOf('--payload') + 1]), text: args[args.indexOf('--body') + 1] }
+      })
     assert.deepEqual(
       events.map((e) => [e.kind, e.pr, e.text]),
       [['QUEUE-CONFLICT', 1, '1 update-branch 가 충돌로 실패했다']],
@@ -1407,7 +1459,7 @@ function stateHook(c: Ctx, fields: Json): string {
     `const file = ${JSON.stringify(c.stateFile)}`,
     "const state = JSON.parse(readFileSync(file, 'utf8'))",
     `Object.assign(state, ${JSON.stringify(fields)})`,
-    "writeFileSync(file, JSON.stringify(state))",
+    'writeFileSync(file, JSON.stringify(state))',
   ].join('\n')
 }
 
@@ -1538,7 +1590,14 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'bash 가 필요하다',
     hook(c, 'before-merge', recorder(seen))
     const r = await c.runQueue({ '1': pr(), '2': pr({ headRefName: 'b' }), '3': pr({ headRefName: 'c' }) }, ['1', '2:true', '3:'])
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(inputs(seen).map((input) => [input.pr.number, input.has_pr_command]), [[1, false], [2, true], [3, true]])
+    assert.deepEqual(
+      inputs(seen).map((input) => [input.pr.number, input.has_pr_command]),
+      [
+        [1, false],
+        [2, true],
+        [3, true],
+      ],
+    )
   })
 
   test('hooks/before-merge.ts 와 PR:명령 이 있으면 핸들러 다음에 그 명령이 돈다', async (t) => {
@@ -1683,11 +1742,7 @@ describe('merge_queue 신호', { skip: !HAS_TOOLS && 'bash 가 필요하다', co
       // 끊긴 프로세스가 거둬지기까지 잠시 걸린다
       const gone = Date.now() + 3000
       while (seen.some(alivePid) && Date.now() < gone) await sleep(50)
-      assert.deepEqual(
-        seen.filter(alivePid),
-        [],
-        `남은 프로세스가 있다(핸들러 ${seen[0]}, 손자 ${seen[1]})`,
-      )
+      assert.deepEqual(seen.filter(alivePid), [], `남은 프로세스가 있다(핸들러 ${seen[0]}, 손자 ${seen[1]})`)
       lacks(c.log(), 'pulls.merge')
     })
   }
@@ -1752,7 +1807,10 @@ describe('짧은 출력', () => {
     const r = await c.runQueue({ '1': pr(), '2': pr({ state: 'MERGED' }) }, ['1', '2'])
     assert.equal(r.code, 0, both(r))
     const out = r.stdout.trim().split('\n')
-    assert.ok(out.every((l) => /^[A-Z]/.test(l)), r.stdout)
+    assert.ok(
+      out.every((l) => /^[A-Z]/.test(l)),
+      r.stdout,
+    )
     assert.ok(out.includes('MERGED 1') && out.includes('MERGED 2'), r.stdout)
     assert.equal(out.at(-1), 'QUEUE-DONE')
     assert.equal(readFileSync(c.sweepLog, 'utf8'), 'out=short')
@@ -1805,7 +1863,11 @@ function updateHook(c: Ctx, codes: number[], opts: { only?: number; behind?: boo
 }
 
 function hookCalls(file: string): number {
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((x) => x).length : 0
+  return existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((x) => x).length
+    : 0
 }
 
 describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {

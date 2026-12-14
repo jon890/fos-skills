@@ -5,7 +5,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  comparePluginVersions, configDirOf, directoryMarketplaceOf, directoryRefusal, installOf, newerInstall, parseLsRemote, rawManifestUrl, runReloadIfReady, updateButtonVisible, updateCommand, updateVisible, versionLabel, versionState, versionText,
+  comparePluginVersions,
+  configDirOf,
+  directoryMarketplaceOf,
+  directoryRefusal,
+  installOf,
+  newerInstall,
+  parseLsRemote,
+  rawManifestUrl,
+  runReloadIfReady,
+  updateButtonVisible,
+  updateCommand,
+  updateVisible,
+  versionLabel,
+  versionState,
+  versionText,
 } from '../hooks/register.js'
 
 const CONFIG = '/Users/me/.claude'
@@ -13,13 +27,16 @@ const USER_ROOT = CONFIG + '/plugins/cache/fos-skills/fos-skills/1.4.0'
 const PROJECT_ROOT = CONFIG + '/plugins/cache/fos-skills/fos-skills/de0cb6d67b92'
 const OLD = 'de0cb6d67b9259b40a33d68e093fb511e256b005'
 const NEW = 'b1e2c09d5b5abed277ce7593e2a601f9d2e739d6'
-const INSTALLED = { version: 2, plugins: {
-  'fos-skills@fos-skills': [
-    { scope: 'user', installPath: USER_ROOT, version: '1.4.0', gitCommitSha: NEW },
-    { scope: 'project', projectPath: '/Users/me', installPath: PROJECT_ROOT, version: 'de0cb6d67b92', gitCommitSha: OLD },
-  ],
-  'other@fos-skills': [{ scope: 'user', installPath: USER_ROOT, gitCommitSha: 'x' }],
-} }
+const INSTALLED = {
+  version: 2,
+  plugins: {
+    'fos-skills@fos-skills': [
+      { scope: 'user', installPath: USER_ROOT, version: '1.4.0', gitCommitSha: NEW },
+      { scope: 'project', projectPath: '/Users/me', installPath: PROJECT_ROOT, version: 'de0cb6d67b92', gitCommitSha: OLD },
+    ],
+    'other@fos-skills': [{ scope: 'user', installPath: USER_ROOT, gitCommitSha: 'x' }],
+  },
+}
 
 test('마켓플레이스 캐시 폴더에서 설정 폴더를 뽑고, 캐시가 아니면 빈 값이다 (R1)', () => {
   assert.equal(configDirOf(USER_ROOT), CONFIG)
@@ -27,12 +44,17 @@ test('마켓플레이스 캐시 폴더에서 설정 폴더를 뽑고, 캐시가 
 })
 
 test('설치본은 installPath 가 같은 기록에서 scope 와 커밋을 읽고, version 은 설치본 plugin.json 에서 읽는다 (R1)', () => {
-  assert.deepEqual(installOf(PROJECT_ROOT, INSTALLED, { name: 'fos-skills' }, 'fos-skills'),
-    { kind: 'cache', version: '', commit: OLD, scope: 'project', projectPath: '/Users/me', key: 'fos-skills@fos-skills' })
+  assert.deepEqual(installOf(PROJECT_ROOT, INSTALLED, { name: 'fos-skills' }, 'fos-skills'), {
+    kind: 'cache',
+    version: '',
+    commit: OLD,
+    scope: 'project',
+    projectPath: '/Users/me',
+    key: 'fos-skills@fos-skills',
+  })
   assert.equal(installOf(USER_ROOT, INSTALLED, { name: 'fos-skills', version: '1.4.0' }, 'fos-skills')?.version, '1.4.0')
   assert.equal(installOf(CONFIG + '/plugins/cache/fos-skills/fos-skills/zzz', INSTALLED, {}, 'fos-skills'), null)
-  assert.deepEqual(installOf('/work/fos-skills', null, { version: '1.4.0' }, 'fos-skills'),
-    { kind: 'tree', version: '1.4.0', commit: '', scope: '', projectPath: '', key: '' })
+  assert.deepEqual(installOf('/work/fos-skills', null, { version: '1.4.0' }, 'fos-skills'), { kind: 'tree', version: '1.4.0', commit: '', scope: '', projectPath: '', key: '' })
 })
 
 const PROFILE_A = '/Users/me/Library/Application Support/orca/claude-profiles/18c49fc3/home'
@@ -42,26 +64,27 @@ const ALIAS_ROOT = PROFILE_B + '/plugins/cache/fos-skills/fos-skills/1.4.0'
 const records = (entries) => ({ plugins: { 'fos-skills@fos-skills': entries } })
 
 test('다른 Orca 프로필의 같은 캐시 설치본을 찾고 현재 프로필의 설정 폴더를 유지한다 (R1, R3)', () => {
-  const install = installOf(PROFILE_ROOT, records([
-    { scope: 'project', projectPath: '/Users/me', installPath: ALIAS_ROOT, gitCommitSha: NEW },
-  ]), { version: '1.4.0' }, 'fos-skills')
+  const install = installOf(PROFILE_ROOT, records([{ scope: 'project', projectPath: '/Users/me', installPath: ALIAS_ROOT, gitCommitSha: NEW }]), { version: '1.4.0' }, 'fos-skills')
   assert.equal(configDirOf(PROFILE_ROOT), PROFILE_A)
-  assert.deepEqual(install, { kind: 'cache', version: '1.4.0', commit: NEW, scope: 'project',
-    projectPath: '/Users/me', key: 'fos-skills@fos-skills' })
+  assert.deepEqual(install, { kind: 'cache', version: '1.4.0', commit: NEW, scope: 'project', projectPath: '/Users/me', key: 'fos-skills@fos-skills' })
   assert.deepEqual(updateCommand(install), {
-    argv: ['claude', 'plugin', 'update', 'fos-skills@fos-skills', '--scope', 'project'], cwd: '/Users/me',
+    argv: ['claude', 'plugin', 'update', 'fos-skills@fos-skills', '--scope', 'project'],
+    cwd: '/Users/me',
   })
 })
 
 test('정확한 경로는 다른 키에 있는 user scope 의 대체 경로보다 먼저 고른다 (R1, R3)', () => {
-  const installed = { plugins: {
-    'fos-skills@other': [{ scope: 'user', installPath: ALIAS_ROOT, gitCommitSha: OLD }],
-    'fos-skills@fos-skills': [{ scope: 'local', projectPath: '/repo', installPath: PROFILE_ROOT, gitCommitSha: NEW }],
-  } }
+  const installed = {
+    plugins: {
+      'fos-skills@other': [{ scope: 'user', installPath: ALIAS_ROOT, gitCommitSha: OLD }],
+      'fos-skills@fos-skills': [{ scope: 'local', projectPath: '/repo', installPath: PROFILE_ROOT, gitCommitSha: NEW }],
+    },
+  }
   const install = installOf(PROFILE_ROOT, installed, {}, 'fos-skills')
   assert.equal(install?.commit, NEW)
   assert.deepEqual(updateCommand(install), {
-    argv: ['claude', 'plugin', 'update', 'fos-skills@fos-skills', '--scope', 'local'], cwd: '/repo',
+    argv: ['claude', 'plugin', 'update', 'fos-skills@fos-skills', '--scope', 'local'],
+    cwd: '/repo',
   })
 })
 
@@ -71,7 +94,8 @@ test('같은 꼬리의 대체 경로가 겹치면 user scope 를 먼저 고르�
   const user = { scope: 'user', installPath: ALIAS_ROOT, gitCommitSha: NEW }
   const install = installOf(PROFILE_ROOT, records([project, user]), {}, 'fos-skills')
   assert.deepEqual(updateCommand(install), {
-    argv: ['claude', 'plugin', 'update', 'fos-skills@fos-skills', '--scope', 'user'], cwd: '',
+    argv: ['claude', 'plugin', 'update', 'fos-skills@fos-skills', '--scope', 'user'],
+    cwd: '',
   })
   assert.equal(installOf(PROFILE_ROOT, records([local, project]), {}, 'fos-skills')?.scope, 'local')
 })
@@ -81,7 +105,8 @@ test('캐시의 마켓, 플러그인, 버전이 다르거나 캐시가 아닌 �
     ALIAS_ROOT.replace('/1.4.0', '/1.3.0'),
     ALIAS_ROOT.replace('/cache/fos-skills/', '/cache/other/'),
     ALIAS_ROOT.replace('/fos-skills/1.4.0', '/other/1.4.0'),
-    '/work/fos-skills/1.4.0', undefined,
+    '/work/fos-skills/1.4.0',
+    undefined,
   ]) {
     assert.equal(installOf(PROFILE_ROOT, records([null, { scope: 'user', installPath }]), {}, 'fos-skills'), null)
   }
@@ -93,10 +118,8 @@ test('ls-remote 출력에서 main 커밋을 읽고, 없으면 던진다', () => 
 })
 
 test('GitHub 저장소만 그 커밋의 plugin.json 원문 주소를 만든다', () => {
-  assert.equal(rawManifestUrl('https://github.com/jon890/fos-skills', NEW),
-    'https://raw.githubusercontent.com/jon890/fos-skills/' + NEW + '/.claude-plugin/plugin.json')
-  assert.equal(rawManifestUrl('https://github.com/jon890/fos-skills.git', NEW),
-    'https://raw.githubusercontent.com/jon890/fos-skills/' + NEW + '/.claude-plugin/plugin.json')
+  assert.equal(rawManifestUrl('https://github.com/jon890/fos-skills', NEW), 'https://raw.githubusercontent.com/jon890/fos-skills/' + NEW + '/.claude-plugin/plugin.json')
+  assert.equal(rawManifestUrl('https://github.com/jon890/fos-skills.git', NEW), 'https://raw.githubusercontent.com/jon890/fos-skills/' + NEW + '/.claude-plugin/plugin.json')
   assert.equal(rawManifestUrl('https://gitlab.com/a/b', NEW), '')
 })
 
@@ -133,11 +156,18 @@ test('내장 reload-plugins 만 입력란을 건드리지 않고 실행한다', 
   let reads = 0
   const $ = {
     plugin: { root: USER_ROOT, name: 'fos-skills' },
-    fs: { read: async (file: string) => { reads++; return file.endsWith('installed_plugins.json') ? JSON.stringify(INSTALLED) : JSON.stringify({ name: 'fos-skills', version: '1.4.0' }) } },
+    fs: {
+      read: async (file: string) => {
+        reads++
+        return file.endsWith('installed_plugins.json') ? JSON.stringify(INSTALLED) : JSON.stringify({ name: 'fos-skills', version: '1.4.0' })
+      },
+    },
     ui: { invalidate: () => {} },
     command: {
       list: async () => [{ name: 'reload-plugins', source: 'plugin' }],
-      run: async ({ command }) => { calls.push(command) },
+      run: async ({ command }) => {
+        calls.push(command)
+      },
     },
   }
   assert.equal(await runReloadIfReady($, '1.10.0'), false)
@@ -156,7 +186,9 @@ test('다시 읽기 명령이 없거나 실행이 실패하면 p 로 수동 갱�
   assert.equal(updateButtonVisible(install, { error: '오프라인' }, '1.12.0', '1.12.0'), true)
   assert.match(versionLabel('fos-skills', install, undefined, '', '1.12.0', true).text, /자동 다시 읽기 실패 · p 로 갱신/)
   $.command.list = async () => [{ name: 'reload-plugins', source: 'builtin' }]
-  $.command.run = async () => { throw new Error('실행 실패') }
+  $.command.run = async () => {
+    throw new Error('실행 실패')
+  }
   assert.equal(await runReloadIfReady($, '1.13.0'), false)
   assert.equal(updateButtonVisible(install, undefined, '1.13.0', '1.13.0'), true)
   assert.equal(updateButtonVisible(install, undefined, '1.13.0', ''), false)
@@ -164,23 +196,18 @@ test('다시 읽기 명령이 없거나 실행이 실패하면 p 로 수동 갱�
 
 test('머리 줄 버전 글: 최신은 흐리게, 뒤처지면 노란색과 「p 로 갱신」, 확인하지 못하면 흐린 「최신 확인 불가」 (R2)', () => {
   const install = { kind: 'cache', version: '1.4.0', commit: OLD, scope: 'user', projectPath: '', key: 'fos-skills@fos-skills' }
-  assert.deepEqual(versionLabel('fos-skills', install, { commit: OLD, version: '1.4.0' }),
-    { text: 'fos-skills 1.4.0 (de0cb6d) 최신', color: undefined, dim: true })
-  assert.deepEqual(versionLabel('fos-skills', install, { commit: NEW, version: '1.5.0' }),
-    { text: 'fos-skills 1.4.0 (de0cb6d) → 최신 1.5.0 (b1e2c09) · p 로 갱신', color: 'yellow', dim: false })
-  assert.deepEqual(versionLabel('fos-skills', install, { error: '시간 초과' }),
-    { text: 'fos-skills 1.4.0 (de0cb6d) · 최신 확인 불가', color: undefined, dim: true })
+  assert.deepEqual(versionLabel('fos-skills', install, { commit: OLD, version: '1.4.0' }), { text: 'fos-skills 1.4.0 (de0cb6d) 최신', color: undefined, dim: true })
+  assert.deepEqual(versionLabel('fos-skills', install, { commit: NEW, version: '1.5.0' }), { text: 'fos-skills 1.4.0 (de0cb6d) → 최신 1.5.0 (b1e2c09) · p 로 갱신', color: 'yellow', dim: false })
+  assert.deepEqual(versionLabel('fos-skills', install, { error: '시간 초과' }), { text: 'fos-skills 1.4.0 (de0cb6d) · 최신 확인 불가', color: undefined, dim: true })
   assert.equal(versionLabel('fos-skills', install, undefined).text, 'fos-skills 1.4.0 (de0cb6d) · 최신 확인 중')
-  assert.equal(versionLabel('fos-skills', { kind: 'tree', version: '1.4.0', commit: OLD }, { commit: NEW, version: '1.5.0' }).text,
-    'fos-skills 작업 트리 1.4.0 (de0cb6d) → 최신 1.5.0 (b1e2c09)')
+  assert.equal(versionLabel('fos-skills', { kind: 'tree', version: '1.4.0', commit: OLD }, { commit: NEW, version: '1.5.0' }).text, 'fos-skills 작업 트리 1.4.0 (de0cb6d) → 최신 1.5.0 (b1e2c09)')
   assert.equal(versionLabel('fos-skills', null, undefined, '기록 없음').text, 'fos-skills 설치본 확인 불가: 기록 없음')
 })
 
 test('갱신 명령은 그 설치본의 scope 를 붙이고, project scope 는 그 프로젝트 폴더에서 돈다 (R3)', () => {
   const user = { kind: 'cache', version: '', commit: NEW, scope: 'user', projectPath: '', key: 'fos-skills@fos-skills' }
   assert.deepEqual(updateCommand(user), { argv: ['claude', 'plugin', 'update', 'fos-skills@fos-skills', '--scope', 'user'], cwd: '' })
-  assert.deepEqual(updateCommand({ ...user, scope: 'project', projectPath: '/Users/me' }),
-    { argv: ['claude', 'plugin', 'update', 'fos-skills@fos-skills', '--scope', 'project'], cwd: '/Users/me' })
+  assert.deepEqual(updateCommand({ ...user, scope: 'project', projectPath: '/Users/me' }), { argv: ['claude', 'plugin', 'update', 'fos-skills@fos-skills', '--scope', 'project'], cwd: '/Users/me' })
   assert.equal(updateCommand({ kind: 'tree', version: '', commit: NEW, scope: '', projectPath: '', key: '' }), null)
 })
 
@@ -202,8 +229,15 @@ test('directory 소스 마켓플레이스의 폴더를 읽은 설치본은 tree 
   assert.equal(directoryMarketplaceOf('/Users/me/personal/fos-skills/', KNOWN), '/Users/me/personal/fos-skills')
   assert.equal(directoryMarketplaceOf('/work/other-checkout', KNOWN), '')
   assert.equal(directoryMarketplaceOf('/x', KNOWN), '')
-  assert.deepEqual(installOf('/Users/me/personal/fos-skills', null, { version: '1.4.0' }, 'fos-skills', KNOWN),
-    { kind: 'directory', version: '1.4.0', commit: '', scope: '', projectPath: '', key: '', dir: '/Users/me/personal/fos-skills' })
+  assert.deepEqual(installOf('/Users/me/personal/fos-skills', null, { version: '1.4.0' }, 'fos-skills', KNOWN), {
+    kind: 'directory',
+    version: '1.4.0',
+    commit: '',
+    scope: '',
+    projectPath: '',
+    key: '',
+    dir: '/Users/me/personal/fos-skills',
+  })
   // --plugin-dir 로 읽은 다른 작업 트리나 known 을 못 읽은 경우는 tree 다
   assert.equal(installOf('/work/fos-skills', null, {}, 'fos-skills', KNOWN)?.kind, 'tree')
   assert.equal(installOf('/Users/me/personal/fos-skills', null, {}, 'fos-skills', null)?.kind, 'tree')
@@ -220,7 +254,8 @@ test('directory 설치본이 뒤처지면 머리 줄에 「p 로 갱신」 을 �
 
 test('directory 설치본의 갱신 명령은 그 폴더에서 origin main 을 fast-forward 로만 받는다 (R3)', () => {
   assert.deepEqual(updateCommand(DIRECTORY), {
-    argv: ['git', '-C', '/Users/me/personal/fos-skills', 'pull', '--ff-only', 'origin', 'main'], cwd: '',
+    argv: ['git', '-C', '/Users/me/personal/fos-skills', 'pull', '--ff-only', 'origin', 'main'],
+    cwd: '',
   })
 })
 

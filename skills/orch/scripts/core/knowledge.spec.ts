@@ -1,7 +1,29 @@
 // 지식 후보 파일의 꼴과 같은 후보 판정, 상태 전이, 오래된 쪽 판정(core/knowledge.ts)을 본다(스펙 REQ2, REQ5, REQ11).
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { canSet, compareIds, decideAdd, factBlocks, factLine, fixBlocked, freeId, idBase, isStale, keepFacts, keyOf, parse, parseReplySummary, parseSearchTsv, render, replyOutcome, statusAfterMerge, statusOf, textProblem, withFact, withMemo } from './knowledge.ts'
+import {
+  canSet,
+  compareIds,
+  decideAdd,
+  factBlocks,
+  factLine,
+  fixBlocked,
+  freeId,
+  idBase,
+  isStale,
+  keepFacts,
+  keyOf,
+  parse,
+  parseReplySummary,
+  parseSearchTsv,
+  render,
+  replyOutcome,
+  statusAfterMerge,
+  statusOf,
+  textProblem,
+  withFact,
+  withMemo,
+} from './knowledge.ts'
 
 function candidate(id: string, head: Record<string, string>) {
   const c = parse(render(head, [{ date: '2026-12-12', fact: '사실', source: 's', from: '코디네이터' }]), id)
@@ -14,7 +36,10 @@ const team = { 종류: '새 사실', 층: 'team', 주제: '배포 서버 DNS' }
 describe('파일 꼴', () => {
   test('머리 칸과 사실 줄로 쓰고 다시 읽는다', () => {
     const text = render({ ...team, 상태: '보류', '적은 날': '2026-12-12' }, [{ date: '2026-12-12', fact: '운영 담당에게 요청한다', source: '', from: 'worker w1' }])
-    assert.match(text, /^---\n종류: 새 사실\n층: team\n주제: 배포 서버 DNS\n상태: 보류\n적은 날: 2026-12-12\n겹침:\n원본 문서:\n고칠 쪽:\n이전:\n---\n- 2026-12-12 운영 담당에게 요청한다 \| 출처: 없음 \| 적은 곳: worker w1\n$/)
+    assert.match(
+      text,
+      /^---\n종류: 새 사실\n층: team\n주제: 배포 서버 DNS\n상태: 보류\n적은 날: 2026-12-12\n겹침:\n원본 문서:\n고칠 쪽:\n이전:\n---\n- 2026-12-12 운영 담당에게 요청한다 \| 출처: 없음 \| 적은 곳: worker w1\n$/,
+    )
     const c = parse(text, 'x')
     assert.equal(c?.status, '보류')
     assert.equal(c?.values['주제'], '배포 서버 DNS')
@@ -46,7 +71,10 @@ describe('파일 꼴', () => {
     assert.match(base, /^2026-12-12-[0-9a-f]{8}$/)
     assert.equal(idBase('2026-12-12', 'team', ' 배포  서버 dns'), base)
     assert.notEqual(idBase('2026-12-12', 'org', '배포 서버 DNS'), base)
-    assert.equal(freeId(base, (x) => x === base || x === `${base}-2`), `${base}-3`)
+    assert.equal(
+      freeId(base, (x) => x === base || x === `${base}-2`),
+      `${base}-3`,
+    )
   })
 })
 
@@ -119,7 +147,13 @@ describe('묶음과 회신 꼴', () => {
 
   test('회신 요약은 탭으로 나눈 넘김과 뺌 줄만 읽는다', () => {
     const got = parseReplySummary('a\t넘김\thttps://x/pr/1\nb\t뺌\t이미 있음\nc\t모름\tx\n그냥 글')
-    assert.deepEqual([...got], [['a', { status: '넘김', note: 'https://x/pr/1' }], ['b', { status: '뺌', note: '이미 있음' }]])
+    assert.deepEqual(
+      [...got],
+      [
+        ['a', { status: '넘김', note: 'https://x/pr/1' }],
+        ['b', { status: '뺌', note: '이미 있음' }],
+      ],
+    )
     assert.equal(parseReplySummary(null).size, 0)
   })
 
@@ -133,7 +167,16 @@ describe('묶음과 회신 꼴', () => {
   })
 
   test('사실 줄 묶음은 메모 줄을 앞 사실에 붙이고, 앞 몇 묶음만 남길 수 있다', () => {
-    const c = parse(withMemo(render(team, [{ date: '2026-12-12', fact: '하나', source: 's', from: 'x' }, { date: '2026-12-12', fact: '둘', source: '', from: 'x' }]), '메모'), 'a')
+    const c = parse(
+      withMemo(
+        render(team, [
+          { date: '2026-12-12', fact: '하나', source: 's', from: 'x' },
+          { date: '2026-12-12', fact: '둘', source: '', from: 'x' },
+        ]),
+        '메모',
+      ),
+      'a',
+    )
     assert.ok(c)
     const blocks = factBlocks(c)
     assert.equal(blocks.length, 2)

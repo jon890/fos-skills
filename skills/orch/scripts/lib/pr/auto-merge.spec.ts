@@ -172,7 +172,10 @@ describe('migrationOf', () => {
 
   test('같은 모듈의 감시 폴더 여러 곳을 하나의 번호 공간으로 읽는다', () => {
     assert.deepEqual(migrationOf('src/main/java/db/migration/V13__add.java', { api: ['db/api', 'src/main/java/db/migration'] }), {
-      module: 'api', version: [13], label: 'V13', path: 'src/main/java/db/migration/V13__add.java',
+      module: 'api',
+      version: [13],
+      label: 'V13',
+      path: 'src/main/java/db/migration/V13__add.java',
     })
   })
 })
@@ -351,8 +354,7 @@ describe('judgeReview', () => {
   const config: ReviewConfig = { checks: ['claude-review'] }
 
   test('지금 HEAD 의 봇 영수증이 있으면 통과하고 근거를 낸다', () => {
-    assert.deepEqual(judgeReview({ receipts: [receipt('codex', 'a'.repeat(40))], passedChecks: [] }, config),
-      { ok: true, basis: ['봇 영수증 codex(커밋 aaaaaaaa, 2026-11-24T00:00:00Z)'] })
+    assert.deepEqual(judgeReview({ receipts: [receipt('codex', 'a'.repeat(40))], passedChecks: [] }, config), { ok: true, basis: ['봇 영수증 codex(커밋 aaaaaaaa, 2026-11-24T00:00:00Z)'] })
   })
 
   test('리뷰 체크가 success 면 통과한다. 설정에 없는 체크 이름은 세지 않는다', () => {

@@ -5,7 +5,19 @@ import { tempDir } from '../../../../../modules/testkit/temp.ts'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
-  claudeGeneration, codexGeneration, compareGeneration, isCurrent, forgetCodexModels, parseCodexModels, parseModel, pinnedCheck, staleRows, readCodexModels, sameFamily, workerCodexHome, type CodexModel,
+  claudeGeneration,
+  codexGeneration,
+  compareGeneration,
+  isCurrent,
+  forgetCodexModels,
+  parseCodexModels,
+  parseModel,
+  pinnedCheck,
+  staleRows,
+  readCodexModels,
+  sameFamily,
+  workerCodexHome,
+  type CodexModel,
 } from './model-generation.ts'
 import { limitRowOf } from './limit-table.ts'
 
@@ -50,7 +62,10 @@ describe('이름과 세대', () => {
   })
 
   test('현재 세대는 목록에 보이고 설명이 Legacy 나 Previous generation 이 아닌 것이다', () => {
-    assert.deepEqual(TODAY.filter(isCurrent).map(m => m.slug), ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna'])
+    assert.deepEqual(
+      TODAY.filter(isCurrent).map((m) => m.slug),
+      ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna'],
+    )
   })
 
   test('codex debug models 출력에서 slug 와 effort 가 있는 항목만 읽는다', () => {
@@ -96,25 +111,29 @@ describe('낡은 표 행', () => {
   test('표의 모델보다 높은 같은 계열의 현재 세대가 나오면 그 행을 낸다. 한도 표와 산문은 보지 않는다', () => {
     const next = [...TODAY, model('gpt-6.3-sol', 'Fast, go-to model.'), model('gpt-6.3-astra', 'Most capable.')]
     const rows = staleRows(TABLE, next)
-    assert.ok(rows.some(r => r.row === 'impl-explore' && r.from === 'gpt-6.2-sol' && r.to === 'gpt-6.3-sol'))
-    assert.ok(rows.every(r => /^[a-z-]+$/.test(r.row)))
+    assert.ok(rows.some((r) => r.row === 'impl-explore' && r.from === 'gpt-6.2-sol' && r.to === 'gpt-6.3-sol'))
+    assert.ok(rows.every((r) => /^[a-z-]+$/.test(r.row)))
     // 한 행에 같은 바꿈은 한 번이다(review 행은 Codex 칸 하나)
-    assert.equal(rows.filter(r => r.row === 'review').length, 1)
+    assert.equal(rows.filter((r) => r.row === 'review').length, 1)
   })
 
   test('현재 세대가 그 effort 를 지원하지 않으면 그 행은 내지 않는다. 띄울 때의 판정과 같다', () => {
     // 6.3 은 medium 만, 6.2 는 low 와 medium 을 지원한다
     const list = [model('gpt-6.3-sol', 'New.', ['medium']), model('gpt-6.2-sol', 'Current.', ['low', 'medium'])]
     const rows = staleRows(TABLE, list)
-    assert.ok(rows.some(r => r.row === 'impl-explore'))
-    assert.ok(!rows.some(r => r.row === 'impl-planned'))
+    assert.ok(rows.some((r) => r.row === 'impl-explore'))
+    assert.ok(!rows.some((r) => r.row === 'impl-planned'))
     assert.equal(codexGeneration('gpt-6.2-sol', 'low', list)?.to, 'gpt-6.2-sol')
     assert.equal(codexGeneration('gpt-6.2-sol', 'medium', list)?.to, 'gpt-6.3-sol')
   })
 
   test('기본 브랜치에 남은 옛 등급 표(5칸)도 새 후보 표와 같은 행을 낸다', () => {
-    const old = ['## 모델', '| id | 성격 | 등급 | 행의 effort | 등급의 두 모델과 effort |', '| --- | --- | --- | --- | --- |',
-      '| `impl-explore` | 탐색 | `opus` | `medium` | `gpt-6.2-sol` `medium` / `claude-opus-5-5` `medium` |'].join('\n')
+    const old = [
+      '## 모델',
+      '| id | 성격 | 등급 | 행의 effort | 등급의 두 모델과 effort |',
+      '| --- | --- | --- | --- | --- |',
+      '| `impl-explore` | 탐색 | `opus` | `medium` | `gpt-6.2-sol` `medium` / `claude-opus-5-5` `medium` |',
+    ].join('\n')
     const next = [...TODAY, model('gpt-6.3-sol', 'Fast, go-to model.')]
     assert.deepEqual(staleRows(old, next), [{ row: 'impl-explore', from: 'gpt-6.2-sol', to: 'gpt-6.3-sol' }])
   })
@@ -122,8 +141,8 @@ describe('낡은 표 행', () => {
   test('Previous generation 으로 표시된 더 높은 세대로는 올리지 않는다', () => {
     const list = [model('gpt-6.4-sol', 'Current.', ['medium']), model('gpt-6.3-sol', 'Previous generation model.', ['low']), model('gpt-6.2-sol', 'Previous generation model.', ['low', 'medium'])]
     const rows = staleRows(TABLE, list)
-    assert.ok(!rows.some(r => r.row === 'impl-planned'))
-    assert.ok(rows.some(r => r.row === 'impl-explore' && r.to === 'gpt-6.4-sol'))
+    assert.ok(!rows.some((r) => r.row === 'impl-planned'))
+    assert.ok(rows.some((r) => r.row === 'impl-explore' && r.to === 'gpt-6.4-sol'))
   })
 })
 
@@ -131,14 +150,21 @@ describe('계정', () => {
   test('Orca 가 새 Codex worker 에 쓸 계정 홈으로 모델 목록을 읽는다', (t) => {
     const dir = tempDir('model-home-', t)
     const saved = { ...process.env }
-    t.after(() => { process.env = saved; forgetCodexModels() })
+    t.after(() => {
+      process.env = saved
+      forgetCodexModels()
+    })
     const accounts = join(dir, 'accounts')
     mkdirSync(join(accounts, 'acct-1', 'home'), { recursive: true })
     process.env.ORCA_CODEX_ACCOUNTS = accounts
     delete process.env.ORCH_WORKER_CODEX_HOME
     process.env.ORCA = linkBin(dir, 'orca', `console.log(JSON.stringify({ ok: true, result: { codex: { activeAccountId: 'acct-1', accounts: [] } } }))`)
     // 가짜 codex 는 CODEX_HOME 을 모델 설명으로 돌려준다
-    process.env.CODEX_BIN = linkBin(dir, 'codex', `console.log(JSON.stringify({ models: [{ slug: 'gpt-6.3-sol', visibility: 'list', description: process.env.CODEX_HOME || 'shell', supported_reasoning_levels: [{ effort: 'medium' }] }] }))`)
+    process.env.CODEX_BIN = linkBin(
+      dir,
+      'codex',
+      `console.log(JSON.stringify({ models: [{ slug: 'gpt-6.3-sol', visibility: 'list', description: process.env.CODEX_HOME || 'shell', supported_reasoning_levels: [{ effort: 'medium' }] }] }))`,
+    )
     forgetCodexModels()
     assert.deepEqual(workerCodexHome(), { home: join(accounts, 'acct-1', 'home'), failure: null })
     assert.equal(readCodexModels().models?.[0].description, join(accounts, 'acct-1', 'home'))
@@ -167,13 +193,16 @@ describe('직접 고른 옛 세대', () => {
   function withCodex(t: { after(fn: () => void): void }, body: string): void {
     const dir = tempDir('pinned-', t)
     const saved = { ...process.env }
-    t.after(() => { process.env = saved; forgetCodexModels() })
+    t.after(() => {
+      process.env = saved
+      forgetCodexModels()
+    })
     process.env.ORCH_WORKER_CODEX_HOME = ''
     process.env.CODEX_BIN = linkBin(dir, 'codex', body)
     forgetCodexModels()
   }
   const list = (models: unknown[]) => `console.log(${JSON.stringify(JSON.stringify({ models }))})`
-  const entry = (slug: string, efforts: string[], description = 'Current.') => ({ slug, visibility: 'list', description, supported_reasoning_levels: efforts.map(effort => ({ effort })) })
+  const entry = (slug: string, efforts: string[], description = 'Current.') => ({ slug, visibility: 'list', description, supported_reasoning_levels: efforts.map((effort) => ({ effort })) })
 
   test('계정 목록에 그 effort 를 지원하는 새 세대가 있으면 거절한다', (t) => {
     withCodex(t, list([entry('gpt-6.2-sol', ['low']), entry('gpt-6.1-sol', ['low'], 'Previous generation.')]))

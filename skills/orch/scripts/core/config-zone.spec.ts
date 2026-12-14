@@ -75,7 +75,11 @@ test('readKeys 는 생략한 키와 null 을 생략으로 보는 키에 표의 �
 
 test('readKeys 는 null 을 거절하던 키의 null 을 한 꼴의 설정 오류로 막는다', () => {
   for (const key of ['stall_ticks', 'authors', 'watch_authors', 'refresh_worker_paths'] as const) {
-    assert.throws(() => readKeys({ pipeline: { [key]: null } }, 'pipeline', [key]), (e: Error) => e instanceof ConfigError && e.message.startsWith(`설정 파일의 pipeline.${key} 는 `) && e.message.endsWith(': null'), key)
+    assert.throws(
+      () => readKeys({ pipeline: { [key]: null } }, 'pipeline', [key]),
+      (e: Error) => e instanceof ConfigError && e.message.startsWith(`설정 파일의 pipeline.${key} 는 `) && e.message.endsWith(': null'),
+      key,
+    )
   }
 })
 

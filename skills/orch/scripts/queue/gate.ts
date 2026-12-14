@@ -129,8 +129,7 @@ function gateArgs(argv: string[]): { args: string[]; requestReview: boolean } {
       continue
     }
     args.push(arg)
-    if (i + 1 < argv.length && (QUEUE_VALUE_OPTIONS.includes(arg) ||
-      arg === DECLINED_BOT_OPTION || arg === '--not-main' || arg === '--max-wait')) args.push(argv[++i])
+    if (i + 1 < argv.length && (QUEUE_VALUE_OPTIONS.includes(arg) || arg === DECLINED_BOT_OPTION || arg === '--not-main' || arg === '--max-wait')) args.push(argv[++i])
   }
   return { args, requestReview }
 }
@@ -144,8 +143,7 @@ function print(lines: string[]): void {
 export function gateLines(n: string, reasons: GateReason[], notes: string[] = [], pending?: string): string[] {
   const ready = reasons.filter((r) => r.stage === 'ready')
   const holds = reasons.filter((r) => r.stage === 'merge')
-  const result = pending ? [`GATE-PENDING ${n}`, `  ${pending}`, ...ready.map((r) => `  ${r.text}`)]
-    : ready.length === 0 ? [`GATE-OK ${n}`] : [`GATE-FAIL ${n}`, ...ready.map((r) => `  ${r.text}`)]
+  const result = pending ? [`GATE-PENDING ${n}`, `  ${pending}`, ...ready.map((r) => `  ${r.text}`)] : ready.length === 0 ? [`GATE-OK ${n}`] : [`GATE-FAIL ${n}`, ...ready.map((r) => `  ${r.text}`)]
   return [...result, ...notes, ...holds.map((r) => `HOLD ${r.text}`)]
 }
 
@@ -163,8 +161,8 @@ type Checkpoint = { head: string; waited: GateWait }
 function readCheckpoint(file: string): Checkpoint | null {
   try {
     const saved = JSON.parse(readFileSync(file, 'utf8')) as Checkpoint | null
-    if (saved && typeof saved.head === 'string' && saved.waited &&
-      [saved.waited.ci, saved.waited.idle, saved.waited.settle, saved.waited.review].every((n) => Number.isFinite(n) && n >= 0)) return saved
+    if (saved && typeof saved.head === 'string' && saved.waited && [saved.waited.ci, saved.waited.idle, saved.waited.settle, saved.waited.review].every((n) => Number.isFinite(n) && n >= 0))
+      return saved
   } catch (error) {
     if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
@@ -234,7 +232,9 @@ async function gate(stepContext: StepContext, state: StepState, n: string, reque
   let file: string | undefined
   let prior: Checkpoint | null = null
   let last: GateResult | undefined
-  const remember = (progress: GateResult) => { last = progress }
+  const remember = (progress: GateResult) => {
+    last = progress
+  }
   const inspect = async (): Promise<GateResult> => {
     if (!file) {
       const current = await gatePr(stepContext, state, n)
@@ -298,8 +298,7 @@ async function gate(stepContext: StepContext, state: StepState, n: string, reque
         const retryAt = reset ?? now + Math.min(60 * 2 ** rateLimitRetries, 900) * 1000
         rateLimitRetries++
         const when = new Date(retryAt).toISOString()
-        const pending = reset ? `GitHub API 한도 초과. 초기화 시각 ${when}`
-          : `GitHub API 한도 초과. 초기화 시각을 읽지 못했다. ${when} 이후 다시 시도한다`
+        const pending = reset ? `GitHub API 한도 초과. 초기화 시각 ${when}` : `GitHub API 한도 초과. 초기화 시각을 읽지 못했다. ${when} 이후 다시 시도한다`
         last = { reasons: [], notes: [], pending, resume: Boolean(file) }
         const seconds = Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))
         if (!state.o.wait || seconds >= (stepContext.waitLeft?.() ?? 0)) return last
@@ -311,14 +310,14 @@ async function gate(stepContext: StepContext, state: StepState, n: string, reque
   try {
     let result: GateResult
     try {
-      result = state.o.wait && stepContext.sleepScale === 1
-        ? await withRunDeadline(performance.now() + (stepContext.waitLeft?.() ?? 0) * 1000, inspectWithRetry)
-        : await inspectWithRetry()
+      result = state.o.wait && stepContext.sleepScale === 1 ? await withRunDeadline(performance.now() + (stepContext.waitLeft?.() ?? 0) * 1000, inspectWithRetry) : await inspectWithRetry()
     } catch (error) {
       if (!(error instanceof RunDeadline)) throw error
       result = last ?? {
         reasons: [{ kind: 'ci', stage: 'ready', text: stepContext.checkProgress ?? 'PR 과 체크 상태를 읽는 중이다' }],
-        notes: [], pending: waitLimit(state), resume: true,
+        notes: [],
+        pending: waitLimit(state),
+        resume: true,
       }
     }
     if (file) saveCheckpoint(state, file, prior, result.resume === true)
@@ -370,8 +369,7 @@ async function waitGate(stepContext: StepContext, state: StepState, remember: (p
   }
   await waitingPr(stepContext, state)
   const blocked = readiness.reasons.some((r) => r.stage === 'ready' && r.kind !== 'review')
-  return { ...readiness, reasons: [ci, ...readiness.reasons],
-    ...(ciPending && !blocked ? { pending: waitLimit(state), resume: true } : {}) }
+  return { ...readiness, reasons: [ci, ...readiness.reasons], ...(ciPending && !blocked ? { pending: waitLimit(state), resume: true } : {}) }
 }
 
 export function main(argv: string[], runner?: typeof run): Promise<number> {
@@ -429,7 +427,9 @@ async function mainImpl(argv: string[]): Promise<number> {
       let slept = 0
       const limit = state.o.maxWait ?? DEFAULT_MAX_WAIT
       stepContext.waitLeft = () => Math.max(0, limit - (stepContext.sleepScale === 1 ? (performance.now() - start) / 1000 : slept))
-      stepContext.slept = (seconds) => { slept += seconds }
+      stepContext.slept = (seconds) => {
+        slept += seconds
+      }
     }
     const { reasons, notes, pending, merged } = await gate(stepContext, state, n, requestReview)
     if (merged) {

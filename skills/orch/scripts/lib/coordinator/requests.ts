@@ -30,7 +30,7 @@ import { notifyRun } from './run-notice.ts'
 
 export type RequestHistory = { at: string; state: RequestState; reason: string | null; run: string | null }
 const DEPLOYMENTS = ['success', 'not_required', 'unknown'] as const
-type Deployment = typeof DEPLOYMENTS[number]
+type Deployment = (typeof DEPLOYMENTS)[number]
 export type RequestResult = { merged_prs: string[]; deployment: Deployment; summary: string | null }
 type PrEvidence = { url: string; merge_commit: string; deployment: Deployment; deploy_commit: string | null; deploy_verdict?: 'failure' | 'timeout' }
 type ScopeProposal = { proposal_id: string; scope_version: number; body: string; decision: 'pending' | 'accepted' | 'rejected'; reason: string | null }
@@ -119,14 +119,21 @@ function allocateLocked(repo: string, file: string, last?: number): number {
 
 function valid(value: unknown): value is RequestRecord {
   const r = value as RequestRecord
-  return !!r && typeof r.id === 'string' && typeof r.number === 'number' && typeof r.title === 'string' && REQUEST_STATES.includes(r.state)
-    && !!r.from && typeof r.from.repo === 'string' && (r.from.run === null || typeof r.from.run === 'string')
+  return (
+    !!r &&
+    typeof r.id === 'string' &&
+    typeof r.number === 'number' &&
+    typeof r.title === 'string' &&
+    REQUEST_STATES.includes(r.state) &&
+    !!r.from &&
+    typeof r.from.repo === 'string' &&
+    (r.from.run === null || typeof r.from.run === 'string')
+  )
 }
 
 function validHistory(value: unknown): value is RequestHistory {
   const h = value as RequestHistory | null
-  return !!h && typeof h.at === 'string' && REQUEST_STATES.includes(h.state)
-    && (h.reason === null || typeof h.reason === 'string') && (h.run === null || typeof h.run === 'string')
+  return !!h && typeof h.at === 'string' && REQUEST_STATES.includes(h.state) && (h.reason === null || typeof h.reason === 'string') && (h.run === null || typeof h.run === 'string')
 }
 
 function isVersion(value: unknown): value is number {
@@ -135,22 +142,37 @@ function isVersion(value: unknown): value is number {
 
 export function validResult(value: unknown): value is RequestResult {
   const r = value as RequestResult | null
-  return !!r && Array.isArray(r.merged_prs) && r.merged_prs.every(url => typeof url === 'string' && /^https?:\/\/[^/\s]+\/[^\s?#]+\/pull\/\d+$/.test(url))
-    && new Set(r.merged_prs).size === r.merged_prs.length && DEPLOYMENTS.includes(r.deployment)
-    && (r.summary === null || typeof r.summary === 'string' && !!r.summary.trim())
+  return (
+    !!r &&
+    Array.isArray(r.merged_prs) &&
+    r.merged_prs.every((url) => typeof url === 'string' && /^https?:\/\/[^/\s]+\/[^\s?#]+\/pull\/\d+$/.test(url)) &&
+    new Set(r.merged_prs).size === r.merged_prs.length &&
+    DEPLOYMENTS.includes(r.deployment) &&
+    (r.summary === null || (typeof r.summary === 'string' && !!r.summary.trim()))
+  )
 }
 
 function validScope(value: ScopeProposal): boolean {
-  return !!value && typeof value.proposal_id === 'string' && !!value.proposal_id.trim() && isVersion(value.scope_version)
-    && typeof value.body === 'string' && !!value.body.trim()
-    && (value.decision === 'pending' ? value.reason === null
-      : (value.decision === 'accepted' || value.decision === 'rejected') && typeof value.reason === 'string' && !!value.reason.trim())
+  return (
+    !!value &&
+    typeof value.proposal_id === 'string' &&
+    !!value.proposal_id.trim() &&
+    isVersion(value.scope_version) &&
+    typeof value.body === 'string' &&
+    !!value.body.trim() &&
+    (value.decision === 'pending' ? value.reason === null : (value.decision === 'accepted' || value.decision === 'rejected') && typeof value.reason === 'string' && !!value.reason.trim())
+  )
 }
 
 function validEvidence(value: PrEvidence): boolean {
-  return !!value && typeof value.url === 'string' && typeof value.merge_commit === 'string' && DEPLOYMENTS.includes(value.deployment)
-    && (value.deployment === 'success' ? typeof value.deploy_commit === 'string' && !!value.deploy_commit : value.deploy_commit === null)
-    && (value.deploy_verdict === undefined || value.deployment === 'unknown' && ['failure', 'timeout'].includes(value.deploy_verdict))
+  return (
+    !!value &&
+    typeof value.url === 'string' &&
+    typeof value.merge_commit === 'string' &&
+    DEPLOYMENTS.includes(value.deployment) &&
+    (value.deployment === 'success' ? typeof value.deploy_commit === 'string' && !!value.deploy_commit : value.deploy_commit === null) &&
+    (value.deploy_verdict === undefined || (value.deployment === 'unknown' && ['failure', 'timeout'].includes(value.deploy_verdict)))
+  )
 }
 
 export function readRequest(repo: string, number: number): RequestRecord | null {
@@ -165,29 +187,40 @@ export function readRequest(repo: string, number: number): RequestRecord | null 
 export function readRequestStrict(repo: string, number: number): RequestRecord | null {
   const file = recordFile(repo, number)
   let raw: string
-  try { raw = readFileSync(file, 'utf8') }
-  catch (e) {
+  try {
+    raw = readFileSync(file, 'utf8')
+  } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw e
   }
   const r: unknown = JSON.parse(raw)
-  if (!valid(r) || r.id !== requestId(number) || r.number !== number || typeof r.repo !== 'string' || typeof r.body !== 'string'
-    || !(r.reason === null || typeof r.reason === 'string') || typeof r.to_run !== 'string'
-    || !Array.isArray(r.history) || !r.history.length || !r.history.every(validHistory)
-    || (r.pending_replies !== undefined && (!Array.isArray(r.pending_replies) || !r.pending_replies.every(validHistory)))
-    || typeof r.board?.to !== 'string' || !(r.board.from === null || typeof r.board.from === 'string')
-    || (r.board.pending !== undefined && (!Array.isArray(r.board.pending) || r.board.pending.some(s => s !== 'to' && s !== 'from')))
-    || (r.response_version !== undefined && (!Number.isSafeInteger(r.response_version) || r.response_version < 1))
-    || (r.issue !== undefined && (typeof r.issue !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(r.issue)))
-    || (r.result !== undefined && !validResult(r.result))
-    || (r.pr_evidence !== undefined && (!Array.isArray(r.pr_evidence) || !r.pr_evidence.every(validEvidence)))
-    || (r.scope_version !== undefined && !isVersion(r.scope_version))
-    || (r.scope_body !== undefined && (typeof r.scope_body !== 'string' || !r.scope_body.trim()))
-    || (r.applied_scope_version !== undefined && (!isVersion(r.applied_scope_version) || r.applied_scope_version > (r.scope_version ?? 1)))
-    || (r.scope_proposals !== undefined && (!Array.isArray(r.scope_proposals) || !r.scope_proposals.every(validScope)))
-    || (r.pending_scope_notices !== undefined && (!Array.isArray(r.pending_scope_notices) || r.pending_scope_notices.some(side => side !== 'to' && side !== 'from')))
-    || (r.delivery_id !== undefined && (typeof r.delivery_id !== 'string' || !r.delivery_id.trim()
-      || (r.delivery_state !== 'pending' && r.delivery_state !== 'delivered') || r.response_version === undefined))) {
+  if (
+    !valid(r) ||
+    r.id !== requestId(number) ||
+    r.number !== number ||
+    typeof r.repo !== 'string' ||
+    typeof r.body !== 'string' ||
+    !(r.reason === null || typeof r.reason === 'string') ||
+    typeof r.to_run !== 'string' ||
+    !Array.isArray(r.history) ||
+    !r.history.length ||
+    !r.history.every(validHistory) ||
+    (r.pending_replies !== undefined && (!Array.isArray(r.pending_replies) || !r.pending_replies.every(validHistory))) ||
+    typeof r.board?.to !== 'string' ||
+    !(r.board.from === null || typeof r.board.from === 'string') ||
+    (r.board.pending !== undefined && (!Array.isArray(r.board.pending) || r.board.pending.some((s) => s !== 'to' && s !== 'from'))) ||
+    (r.response_version !== undefined && (!Number.isSafeInteger(r.response_version) || r.response_version < 1)) ||
+    (r.issue !== undefined && (typeof r.issue !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(r.issue))) ||
+    (r.result !== undefined && !validResult(r.result)) ||
+    (r.pr_evidence !== undefined && (!Array.isArray(r.pr_evidence) || !r.pr_evidence.every(validEvidence))) ||
+    (r.scope_version !== undefined && !isVersion(r.scope_version)) ||
+    (r.scope_body !== undefined && (typeof r.scope_body !== 'string' || !r.scope_body.trim())) ||
+    (r.applied_scope_version !== undefined && (!isVersion(r.applied_scope_version) || r.applied_scope_version > (r.scope_version ?? 1))) ||
+    (r.scope_proposals !== undefined && (!Array.isArray(r.scope_proposals) || !r.scope_proposals.every(validScope))) ||
+    (r.pending_scope_notices !== undefined && (!Array.isArray(r.pending_scope_notices) || r.pending_scope_notices.some((side) => side !== 'to' && side !== 'from'))) ||
+    (r.delivery_id !== undefined &&
+      (typeof r.delivery_id !== 'string' || !r.delivery_id.trim() || (r.delivery_state !== 'pending' && r.delivery_state !== 'delivered') || r.response_version === undefined))
+  ) {
     throw new Error(`요청 기록이 손상됐다: ${file}`)
   }
   return r
@@ -195,22 +228,25 @@ export function readRequestStrict(repo: string, number: number): RequestRecord |
 
 function deliveryRecords(repo: string): RequestRecord[] {
   let names: string[]
-  try { names = readdirSync(requestsDir(repo)) }
-  catch (e) {
+  try {
+    names = readdirSync(requestsDir(repo))
+  } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw e
   }
-  return names.filter(name => /^R\d+\.json$/.test(name)).flatMap(name => {
-    const record = readRequestStrict(repo, Number(name.slice(1, -5)))
-    if (!record) throw new Error(`요청 기록을 읽지 못했다: ${name}`)
-    return [record]
-  })
+  return names
+    .filter((name) => /^R\d+\.json$/.test(name))
+    .flatMap((name) => {
+      const record = readRequestStrict(repo, Number(name.slice(1, -5)))
+      if (!record) throw new Error(`요청 기록을 읽지 못했다: ${name}`)
+      return [record]
+    })
 }
 
 type DeliveryKey = { repo: string; run: string; id: string }
 
 function findDelivery(records: RequestRecord[], repo: string, delivery: DeliveryKey): RequestRecord | null {
-  return records.find(r => r.repo === repo && r.from.repo === delivery.repo && r.from.run === delivery.run && r.delivery_id === delivery.id) ?? null
+  return records.find((r) => r.repo === repo && r.from.repo === delivery.repo && r.from.run === delivery.run && r.delivery_id === delivery.id) ?? null
 }
 
 export function readDelivery(repo: string, delivery: DeliveryKey): RequestRecord | null {
@@ -219,11 +255,18 @@ export function readDelivery(repo: string, delivery: DeliveryKey): RequestRecord
 
 export function requestResponse(record: RequestRecord) {
   return {
-    id: record.id, delivery_id: record.delivery_id ?? null, state: record.state, reason: record.reason,
-    response_version: record.response_version ?? 1, changed: true,
-    delivery_state: record.delivery_state ?? 'delivered', board: { to: record.board.to, from: record.board.from, pending: record.board.pending ?? [] },
-    result: record.result ?? null, scope_version: record.scope_version ?? 1,
-    scope_body: record.scope_body ?? record.body, scope_proposals: record.scope_proposals ?? [],
+    id: record.id,
+    delivery_id: record.delivery_id ?? null,
+    state: record.state,
+    reason: record.reason,
+    response_version: record.response_version ?? 1,
+    changed: true,
+    delivery_state: record.delivery_state ?? 'delivered',
+    board: { to: record.board.to, from: record.board.from, pending: record.board.pending ?? [] },
+    result: record.result ?? null,
+    scope_version: record.scope_version ?? 1,
+    scope_body: record.scope_body ?? record.body,
+    scope_proposals: record.scope_proposals ?? [],
     ...(record.issue ? { issue: record.issue } : {}),
   }
 }
@@ -233,14 +276,23 @@ export function writeRequest(record: RequestRecord): void {
 }
 
 export function forgetRequest(repo: string, number: number): void {
-  try { unlinkSync(recordFile(repo, number)) } catch { /* 없으면 그만이다 */ }
+  try {
+    unlinkSync(recordFile(repo, number))
+  } catch {
+    /* 없으면 그만이다 */
+  }
 }
 
 // 번호 순
 export function listRequests(repo: string): RequestRecord[] {
   let names: string[]
-  try { names = readdirSync(requestsDir(repo)) } catch { return [] }
-  return names.filter((name) => /^R\d+\.json$/.test(name))
+  try {
+    names = readdirSync(requestsDir(repo))
+  } catch {
+    return []
+  }
+  return names
+    .filter((name) => /^R\d+\.json$/.test(name))
     .map((name) => readRequest(repo, Number(name.slice(1, -5))))
     .filter((r): r is RequestRecord => r !== null)
     .sort((a, b) => a.number - b.number)
@@ -258,8 +310,18 @@ export function newRecord(input: { repo: string; number: number; title: string; 
   const same = input.from.repo === input.repo || realPath(boardPath(input.from.repo)) === realPath(boardPath(input.repo))
   const board = boardIds(input.number, repoName(input.repo), same)
   return {
-    id: requestId(input.number), number: input.number, repo: input.repo, title: input.title, body: input.body,
-    state: 'sent', reason: null, from: input.from, to_run: input.toRun, created_at: input.now, updated_at: input.now, ack_notice_at: null,
+    id: requestId(input.number),
+    number: input.number,
+    repo: input.repo,
+    title: input.title,
+    body: input.body,
+    state: 'sent',
+    reason: null,
+    from: input.from,
+    to_run: input.toRun,
+    created_at: input.now,
+    updated_at: input.now,
+    ack_notice_at: null,
     board: { ...board, pending: board.from ? ['to', 'from'] : ['to'] },
     history: [{ at: input.now, state: 'sent', reason: null, run: input.from.run }],
   }
@@ -304,9 +366,7 @@ export function requestText(record: RequestRecord): string {
 
 export type BoardOutcome = { repo: string; item: string; result: 'written' | 'skipped' | 'failed'; error?: string }
 
-
 type RequestBoardItem = { workers?: unknown; status?: string; lines?: { text: string; in: string }[] }
-
 
 function receiverBoardHead(record: RequestRecord): string {
   if (record.delivery_id === undefined) return `보낸 곳: ${repoName(record.from.repo)} ${runLabel(record)}`
@@ -314,11 +374,11 @@ function receiverBoardHead(record: RequestRecord): string {
 }
 
 function hasDetail(item: RequestBoardItem, text: string): boolean {
-  return item.lines?.some(line => line.in === 'details' && line.text === text) ?? false
+  return item.lines?.some((line) => line.in === 'details' && line.text === text) ?? false
 }
 
 function latestHistoryLine(item: RequestBoardItem): string | undefined {
-  return item.lines?.findLast(line => line.in === 'details' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} 요청 /.test(line.text))?.text
+  return item.lines?.findLast((line) => line.in === 'details' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} 요청 /.test(line.text))?.text
 }
 
 function failure(repo: string, item: string, done: { code: number; stdout: string; stderr: string }): BoardOutcome {
@@ -375,14 +435,26 @@ function syncBoards(record: RequestRecord): { record: RequestRecord; outcomes: B
   const pending = record.board.pending ?? []
   const recover = record.delivery_id !== undefined
   // 제목은 요청 제목 그대로다. 보낸 곳과 번호는 칸과 항목 id 로 남기고 보드 창(work-board 의 hooks/request-tag.js)이 「[보낸 곳 요청] 제목 · 요청 46」 으로 그린다
-  const to = !recover || pending.includes('to')
-    ? writeItem(record.repo, toFile, record.board.to, record.title, record.repo !== record.from.repo ? { 'request-from': fromName } : {},
-      receiverBoardHead(record), line, closed, pending.includes('to'), recover)
-    : null
-  const from = record.board.from && fromFile && fromFile !== toFile && (!recover || pending.includes('from'))
-    ? writeItem(record.from.repo, fromFile, record.board.from, record.title, { 'request-to': toName }, `받는 곳: ${record.repo}`, line, closed, pending.includes('from'), recover)
-    : null
-  const left = pending.filter(side => !(side === 'from' && recover && fromFile === toFile) && (side === 'to' ? to : from)?.result !== 'written')
+  const to =
+    !recover || pending.includes('to')
+      ? writeItem(
+          record.repo,
+          toFile,
+          record.board.to,
+          record.title,
+          record.repo !== record.from.repo ? { 'request-from': fromName } : {},
+          receiverBoardHead(record),
+          line,
+          closed,
+          pending.includes('to'),
+          recover,
+        )
+      : null
+  const from =
+    record.board.from && fromFile && fromFile !== toFile && (!recover || pending.includes('from'))
+      ? writeItem(record.from.repo, fromFile, record.board.from, record.title, { 'request-to': toName }, `받는 곳: ${record.repo}`, line, closed, pending.includes('from'), recover)
+      : null
+  const left = pending.filter((side) => !(side === 'from' && recover && fromFile === toFile) && (side === 'to' ? to : from)?.result !== 'written')
   const updated = left.length !== pending.length ? updateResponse(record, { board: { ...record.board, pending: left } }) : record
   return { record: updated, outcomes: [to, from].filter((outcome): outcome is BoardOutcome => outcome !== null) }
 }
@@ -402,7 +474,8 @@ export function replyRunOf(record: RequestRecord): string | null {
 // unreachable 을 채운다. Orca 조회가 실패해 모르면 null 이다
 // 보낸 세션에 Run 이 없으면 알릴 곳이 없으므로 target 이 null 이고 unreachable 에 이유를 둔다
 export function replyPlan(record: RequestRecord): { target: string; unreachable: null } | { target: string | null; unreachable: string } {
-  if (record.from.run === null) return { target: null, unreachable: `${repoName(record.from.repo)} 의 보낸 세션에 Run 이 없어 답 알림을 보내지 않는다. 받는 저장소의 요청 목록(orch request get)에서 확인한다` }
+  if (record.from.run === null)
+    return { target: null, unreachable: `${repoName(record.from.repo)} 의 보낸 세션에 Run 이 없어 답 알림을 보내지 않는다. 받는 저장소의 요청 목록(orch request get)에서 확인한다` }
   const alive = runAlive(record.from.run)
   if (alive !== false) return { target: record.from.run, unreachable: null }
   const main = findMain(record.from.repo)
@@ -466,18 +539,25 @@ export function requestNotice(target: string, kind: string, record: RequestRecor
 export function sendNotice(target: string, input: { repo: string; fromRepo: string; title: string; body: string }): RequestSendResult {
   const head = `알림 · ${repoName(input.fromRepo)} 가 보냄 · `
   const room = Math.max(1, SUBJECT_MAX - [...head].length - 2)
-  const title = [...input.title].length <= room ? input.title : `${[...input.title].slice(0, room - 1).join('').trimEnd()}…`
+  const title =
+    [...input.title].length <= room
+      ? input.title
+      : `${[...input.title]
+          .slice(0, room - 1)
+          .join('')
+          .trimEnd()}…`
   const text = [input.body.trim(), '', `답하지 않아도 되는 알림이다. 요청 번호와 보드 항목이 없다. 보낸 저장소: ${input.fromRepo}`].join('\n')
   const sent = notifyRun(target, 'REQUEST-NOTICE', text, null, {
-    subject: `${head}「${title}」`, repo: input.repo, source: SOURCE, extra: { from_repo: input.fromRepo },
+    subject: `${head}「${title}」`,
+    repo: input.repo,
+    source: SOURCE,
+    extra: { from_repo: input.fromRepo },
   })
   if (sent.ok) return { ok: true }
   return sent.unconfirmed ? { ok: false, error: sent.error, unconfirmed: true } : { ok: false, error: sent.error }
 }
 
-export type AnswerResult =
-  | { ok: true; record: RequestRecord; target: string | null; boards: BoardOutcome[]; skipped?: string; pending?: string }
-  | { ok: false; code: 1 | 2 | 3; line: string }
+export type AnswerResult = { ok: true; record: RequestRecord; target: string | null; boards: BoardOutcome[]; skipped?: string; pending?: string } | { ok: false; code: 1 | 2 | 3; line: string }
 
 // 받은 메인의 답(스펙 REQ6, REQ7). 기존 요청은 메시지를 먼저 보내고 연동 요청은 답과 미발송 알림을 먼저 쓴다.
 // 예외: 받을 곳이 확실히 없으면(replyPlan 의 unreachable) 보내지 않고 기록과 보드를 쓴 뒤 skipped 에 이유를 남긴다
@@ -495,10 +575,9 @@ function lockRequest<T>(repo: string, number: number, work: () => T): T {
 }
 
 function replyText(record: RequestRecord, state: RequestState, reason: string | null): string {
-  return [
-    `${repoName(record.repo)} 에 보낸 ${requestLabel(record)}(「${record.title}」)이 ${stateWord(state)} 상태가 됐다.${reason ? ` 이유: ${reason}` : ''}`,
-    `받은 저장소: ${record.repo}`,
-  ].join('\n')
+  return [`${repoName(record.repo)} 에 보낸 ${requestLabel(record)}(「${record.title}」)이 ${stateWord(state)} 상태가 됐다.${reason ? ` 이유: ${reason}` : ''}`, `받은 저장소: ${record.repo}`].join(
+    '\n',
+  )
 }
 
 function flushReply(record: RequestRecord) {
@@ -514,14 +593,21 @@ function flushReply(record: RequestRecord) {
 
 function answerDelivery(record: RequestRecord, next: RequestState, reason: string | null, by: string | null, now: string, result?: RequestResult): AnswerResult {
   const event = { at: now, state: next, reason, run: by }
-  const changed = record.state !== next || record.reason !== reason || result !== undefined && JSON.stringify(record.result) !== JSON.stringify(result)
-  const updated = changed ? updateResponse(record, {
-    state: next, reason, updated_at: now, pending_done: null, delivery_state: 'delivered',
-    history: [...record.history, event], pending_replies: [...(record.pending_replies ?? []), event],
-    board: { ...record.board, pending: record.board.from ? ['to', 'from'] : ['to'] },
-    ...(result ? { result } : {}),
-    ...(isClosed(next) ? { scope_proposals: rejectPending(record.scope_proposals ?? [], '요청이 끝났다'), pending_scope_notices: [] } : {}),
-  }) : record
+  const changed = record.state !== next || record.reason !== reason || (result !== undefined && JSON.stringify(record.result) !== JSON.stringify(result))
+  const updated = changed
+    ? updateResponse(record, {
+        state: next,
+        reason,
+        updated_at: now,
+        pending_done: null,
+        delivery_state: 'delivered',
+        history: [...record.history, event],
+        pending_replies: [...(record.pending_replies ?? []), event],
+        board: { ...record.board, pending: record.board.from ? ['to', 'from'] : ['to'] },
+        ...(result ? { result } : {}),
+        ...(isClosed(next) ? { scope_proposals: rejectPending(record.scope_proposals ?? [], '요청이 끝났다'), pending_scope_notices: [] } : {}),
+      })
+    : record
   const boards = syncBoards(updated)
   const reply = flushReply(boards.record)
   return { ok: true, record: boards.record, boards: boards.outcomes, ...reply }
@@ -559,55 +645,73 @@ function answerLocked(repo: string, number: number, action: RequestAction, reaso
 
 // 보드 항목 id 로 받은 요청을 찾는다. finish-pr 의 자동 완료가 쓴다
 export function requestOfItem(repo: string, item: string): RequestRecord | null {
-  return listRequests(repo).find(record => {
-    if (record.board.to !== item) return false
-    if (!record.board.pending?.includes('to')) return true
-    if (record.delivery_id === undefined) return false
-    // 알림보다 먼저 만든 항목의 최신 이력 반영이 남아 있어도 이미 붙은 PR 의 마무리는 진행한다.
-    const shown = boardItemObject(realPath(boardPath(repo)), item)
-    return shown !== null && hasDetail(shown as RequestBoardItem, receiverBoardHead(record))
-  }) ?? null
+  return (
+    listRequests(repo).find((record) => {
+      if (record.board.to !== item) return false
+      if (!record.board.pending?.includes('to')) return true
+      if (record.delivery_id === undefined) return false
+      // 알림보다 먼저 만든 항목의 최신 이력 반영이 남아 있어도 이미 붙은 PR 의 마무리는 진행한다.
+      const shown = boardItemObject(realPath(boardPath(repo)), item)
+      return shown !== null && hasDetail(shown as RequestBoardItem, receiverBoardHead(record))
+    }) ?? null
+  )
 }
 
 export function deliveryRequestItems(repo: string): Set<string> {
-  return new Set(listRequests(repo).filter(record => record.repo === repo && record.delivery_id !== undefined).map(record => record.board.to))
+  return new Set(
+    listRequests(repo)
+      .filter((record) => record.repo === repo && record.delivery_id !== undefined)
+      .map((record) => record.board.to),
+  )
 }
 
 export function requestOfPr(repo: string, url: string): RequestRecord | null {
-  return openRequests(repo).find(record => record.repo === repo && record.pr_evidence?.some(pr => pr.url === url)) ?? null
+  return openRequests(repo).find((record) => record.repo === repo && record.pr_evidence?.some((pr) => pr.url === url)) ?? null
 }
 
 export function boardLines(boards: BoardOutcome[]): string[] {
-  return boards.filter((b) => b.result !== 'written').map((b) => b.result === 'skipped' ? `BOARD-SKIP ${b.repo} ${b.item}` : `BOARD-FAIL ${b.repo} ${b.item} ${b.error ?? ''}`.trim())
+  return boards.filter((b) => b.result !== 'written').map((b) => (b.result === 'skipped' ? `BOARD-SKIP ${b.repo} ${b.item}` : `BOARD-FAIL ${b.repo} ${b.item} ${b.error ?? ''}`.trim()))
 }
 
 // 자동 완료를 보내지 못했을 때 기록에 남긴다(finish-pr). 기록이 없거나 끝났으면 아무것도 하지 않는다
 export function markPendingDone(repo: string, number: number, reason: string, now: string): void {
   makeParent(recordFile(repo, number), repo)
-  withFileLock(recordFile(repo, number), () => {
-    const record = readRequest(repo, number)
-    if (!record || isClosed(record.state)) return
-    writeRequest({ ...record, pending_done: { reason, at: now } })
-  }, { waitMs: 60_000, staleMs: 180_000 })
+  withFileLock(
+    recordFile(repo, number),
+    () => {
+      const record = readRequest(repo, number)
+      if (!record || isClosed(record.state)) return
+      writeRequest({ ...record, pending_done: { reason, at: now } })
+    },
+    { waitMs: 60_000, staleMs: 180_000 },
+  )
 }
 
 // 요청으로 올린 기능 항목의 이슈를 적는다(lib/board/issues.ts). 같은 주소면 바꾸지 않는다. 응답이 바뀌므로 response_version 을 올린다
 export function linkRequestIssue(repo: string, number: number, url: string): void {
   makeParent(recordFile(repo, number), repo)
-  withFileLock(recordFile(repo, number), () => {
-    const record = readRequest(repo, number)
-    if (!record || record.issue === url) return
-    writeRequest({ ...record, issue: url, response_version: (record.response_version ?? 1) + 1 })
-  }, { waitMs: 60_000, staleMs: 180_000 })
+  withFileLock(
+    recordFile(repo, number),
+    () => {
+      const record = readRequest(repo, number)
+      if (!record || record.issue === url) return
+      writeRequest({ ...record, issue: url, response_version: (record.response_version ?? 1) + 1 })
+    },
+    { waitMs: 60_000, staleMs: 180_000 },
+  )
 }
 
 // 답 없음 알림을 보냈다고 남긴다. 그사이 답이 왔으면 그 기록을 덮지 않게 잠그고 다시 읽는다
 export function markAckNoticed(repo: string, number: number, at: string): void {
   makeParent(recordFile(repo, number), repo)
-  withFileLock(recordFile(repo, number), () => {
-    const record = readRequest(repo, number)
-    if (record) writeRequest({ ...record, ack_notice_at: at })
-  }, { waitMs: 60_000, staleMs: 180_000 })
+  withFileLock(
+    recordFile(repo, number),
+    () => {
+      const record = readRequest(repo, number)
+      if (record) writeRequest({ ...record, ack_notice_at: at })
+    },
+    { waitMs: 60_000, staleMs: 180_000 },
+  )
 }
 
 function withoutDeliveryState(record: RequestRecord): RequestRecord {
@@ -641,20 +745,27 @@ type DeliveryInput = Pick<RequestRecord, 'repo' | 'title' | 'body'> & { from: Re
 export function registerDelivery(input: DeliveryInput, mainRun: () => string): { kind: 'existing' | 'conflict' | 'created'; record: RequestRecord } {
   const file = join(requestsDir(input.repo), 'seq.json')
   makeParent(file, input.repo)
-  return withFileLock(file, () => {
-    const records = deliveryRecords(input.repo)
-    const existing = findDelivery(records, input.repo, { repo: input.from.repo, run: input.from.run, id: input.deliveryId })
-    if (existing) return { kind: existing.title === input.title && existing.body === input.body ? 'existing' : 'conflict', record: existing }
-    const toRun = mainRun()
-    const last = records.reduce((max, r) => Math.max(max, r.number), 0)
-    const number = allocateLocked(input.repo, file, last)
-    const record: RequestRecord = {
-      ...newRecord({ ...input, number, toRun, now: new Date().toISOString() }),
-      delivery_id: input.deliveryId, delivery_state: 'pending', response_version: 1, pending_replies: [],
-    }
-    writeRequest(record)
-    return { kind: 'created', record }
-  }, REQUEST_LOCK)
+  return withFileLock(
+    file,
+    () => {
+      const records = deliveryRecords(input.repo)
+      const existing = findDelivery(records, input.repo, { repo: input.from.repo, run: input.from.run, id: input.deliveryId })
+      if (existing) return { kind: existing.title === input.title && existing.body === input.body ? 'existing' : 'conflict', record: existing }
+      const toRun = mainRun()
+      const last = records.reduce((max, r) => Math.max(max, r.number), 0)
+      const number = allocateLocked(input.repo, file, last)
+      const record: RequestRecord = {
+        ...newRecord({ ...input, number, toRun, now: new Date().toISOString() }),
+        delivery_id: input.deliveryId,
+        delivery_state: 'pending',
+        response_version: 1,
+        pending_replies: [],
+      }
+      writeRequest(record)
+      return { kind: 'created', record }
+    },
+    REQUEST_LOCK,
+  )
 }
 
 export function hasPendingDelivery(record: RequestRecord): boolean {
@@ -709,7 +820,7 @@ type ScopeAction =
   | { kind: 'apply'; scopeVersion: number }
 
 function rejectPending(proposals: ScopeProposal[], reason: string): ScopeProposal[] {
-  return proposals.map(proposal => proposal.decision === 'pending' ? { ...proposal, decision: 'rejected', reason } : proposal)
+  return proposals.map((proposal) => (proposal.decision === 'pending' ? { ...proposal, decision: 'rejected', reason } : proposal))
 }
 
 function flushScopeNotices(record: RequestRecord, main: string | null): string | undefined {
@@ -732,19 +843,18 @@ export function changeRequestScope(repo: string, number: number, action: ScopeAc
   return lockRequest(repo, number, () => {
     const record = readRequestStrict(repo, number)
     const refused = (code: string, reason: string) => ({ ok: false as const, code, reason })
-    if (record?.repo !== repo || record.delivery_id === undefined || action.kind === 'propose' &&
-      (record.from.repo !== action.senderRepo || record.from.run !== action.senderRun)) {
+    if (record?.repo !== repo || record.delivery_id === undefined || (action.kind === 'propose' && (record.from.repo !== action.senderRepo || record.from.run !== action.senderRun))) {
       return refused('REQUEST-UNKNOWN', '요청을 찾을 수 없다')
     }
     const proposals = record.scope_proposals ?? []
-    const existing = action.kind === 'apply' ? undefined : proposals.find(proposal => proposal.proposal_id === action.id)
+    const existing = action.kind === 'apply' ? undefined : proposals.find((proposal) => proposal.proposal_id === action.id)
     if (action.kind === 'propose' && existing) {
-      return existing.scope_version === action.scopeVersion && existing.body === action.body ? { ok: true as const, record }
+      return existing.scope_version === action.scopeVersion && existing.body === action.body
+        ? { ok: true as const, record }
         : refused('REQUEST-SCOPE-CONFLICT', '같은 제안 식별자의 내용이나 버전이 다르다')
     }
     if (action.kind === 'answer' && existing && existing.decision !== 'pending') {
-      return existing.decision === action.decision && existing.reason === action.reason ? { ok: true as const, record }
-        : refused('REQUEST-SCOPE-CONFLICT', '이미 결정한 제안의 답을 바꿀 수 없다')
+      return existing.decision === action.decision && existing.reason === action.reason ? { ok: true as const, record } : refused('REQUEST-SCOPE-CONFLICT', '이미 결정한 제안의 답을 바꿀 수 없다')
     }
     if (isClosed(record.state)) return refused('REQUEST-CLOSED', '이미 끝난 요청이다')
     const current = record.scope_version ?? 1
@@ -763,7 +873,7 @@ export function changeRequestScope(repo: string, number: number, action: ScopeAc
     if (action.kind === 'propose') {
       changes.scope_proposals = [...proposals, { proposal_id: action.id, scope_version: current, body: action.body, decision: 'pending', reason: null }]
     } else {
-      const answered = proposals.map(proposal => proposal === existing ? { ...proposal, decision: action.decision, reason: action.reason } : proposal)
+      const answered = proposals.map((proposal) => (proposal === existing ? { ...proposal, decision: action.decision, reason: action.reason } : proposal))
       changes.scope_proposals = action.decision === 'accepted' ? rejectPending(answered, '다른 제안을 받아 범위가 바뀌었다') : answered
       if (action.decision === 'accepted') {
         changes.scope_version = current + 1
@@ -777,9 +887,8 @@ export function changeRequestScope(repo: string, number: number, action: ScopeAc
 }
 
 function resultFromEvidence(evidence: PrEvidence[]): RequestResult {
-  const deployment = evidence.some(pr => pr.deployment === 'unknown') ? 'unknown'
-    : evidence.some(pr => pr.deployment === 'success') ? 'success' : 'not_required'
-  return { merged_prs: evidence.map(pr => pr.url), deployment, summary: null }
+  const deployment = evidence.some((pr) => pr.deployment === 'unknown') ? 'unknown' : evidence.some((pr) => pr.deployment === 'success') ? 'success' : 'not_required'
+  return { merged_prs: evidence.map((pr) => pr.url), deployment, summary: null }
 }
 
 export function recordRequestPr(record: RequestRecord, evidence: PrEvidence): void {
@@ -787,11 +896,11 @@ export function recordRequestPr(record: RequestRecord, evidence: PrEvidence): vo
     const latest = readRequestStrict(record.repo, record.number)
     if (!latest || isClosed(latest.state)) return
     const previous = latest.pr_evidence ?? []
-    const same = previous.find(pr => pr.url === evidence.url)
+    const same = previous.find((pr) => pr.url === evidence.url)
     if (same?.merge_commit === evidence.merge_commit && same.deployment === 'success' && evidence.deployment !== 'success') return
     if (same?.merge_commit === evidence.merge_commit && same.deploy_verdict && evidence.deployment === 'unknown' && !evidence.deploy_verdict) return
     if (JSON.stringify(same) === JSON.stringify(evidence)) return
-    const next = same ? previous.map(pr => pr === same ? evidence : pr) : [...previous, evidence]
+    const next = same ? previous.map((pr) => (pr === same ? evidence : pr)) : [...previous, evidence]
     const result = resultFromEvidence(next)
     if (JSON.stringify(latest.result) === JSON.stringify(result)) writeRequest({ ...latest, pr_evidence: next })
     else updateResponse(latest, { pr_evidence: next, result })
@@ -805,12 +914,18 @@ function completionProblem(record: RequestRecord, action: RequestAction, complet
   if (scopeIssue) return scopeIssue
   const problem = (code: string) => completionRefusal(record, code)
   const evidence = resultFromEvidence(record.pr_evidence ?? [])
-  if (action === 'fail') return result && (result.merged_prs.some(url => !evidence.merged_prs.includes(url)) ||
-    result.deployment !== 'unknown' && result.deployment !== evidence.deployment) ? problem('REQUEST-RESULT-UNCONFIRMED') : null
-  if (!result || !result.merged_prs.length && !result.summary) return problem('REQUEST-RESULT-REQUIRED')
-  if (result.merged_prs.length !== evidence.merged_prs.length || result.merged_prs.some(url => !evidence.merged_prs.includes(url)) ||
-    result.deployment === 'unknown' || result.deployment !== evidence.deployment ||
-    deploymentRequired && result.merged_prs.length > 0 && result.deployment !== 'success') {
+  if (action === 'fail')
+    return result && (result.merged_prs.some((url) => !evidence.merged_prs.includes(url)) || (result.deployment !== 'unknown' && result.deployment !== evidence.deployment))
+      ? problem('REQUEST-RESULT-UNCONFIRMED')
+      : null
+  if (!result || (!result.merged_prs.length && !result.summary)) return problem('REQUEST-RESULT-REQUIRED')
+  if (
+    result.merged_prs.length !== evidence.merged_prs.length ||
+    result.merged_prs.some((url) => !evidence.merged_prs.includes(url)) ||
+    result.deployment === 'unknown' ||
+    result.deployment !== evidence.deployment ||
+    (deploymentRequired && result.merged_prs.length > 0 && result.deployment !== 'success')
+  ) {
     return problem('REQUEST-RESULT-UNCONFIRMED')
   }
   return null
@@ -849,9 +964,7 @@ export function startRequestFinish(snapshot: RequestRecord, final: boolean) {
     const record = readRequestStrict(snapshot.repo, snapshot.number)
     if (!record) return { line: `REQUEST-UNKNOWN ${snapshot.id}` }
     const scopeVersion = snapshot.scope_version ?? 1
-    const problem = final
-      ? completionProblem(record, 'done', { scopeVersion, result: resultFromEvidence(record.pr_evidence ?? []) })
-      : scopeCompletionProblem(record, scopeVersion, true)
+    const problem = final ? completionProblem(record, 'done', { scopeVersion, result: resultFromEvidence(record.pr_evidence ?? []) }) : scopeCompletionProblem(record, scopeVersion, true)
     if (problem) return { line: problem.line }
     if (!final || isClosed(record.state)) return {}
     const taken = takeClaim(closingClaim(record))
@@ -861,16 +974,16 @@ export function startRequestFinish(snapshot: RequestRecord, final: boolean) {
 }
 
 function directWorkFinished(record: RequestRecord): boolean {
-  const prs = new Set((record.pr_evidence ?? []).map(pr => Number(pr.url.split('/').at(-1))))
-  if (loadFollowups(record.repo).some(item => prs.has(item.pr) && item.done_at === null)) return false
+  const prs = new Set((record.pr_evidence ?? []).map((pr) => Number(pr.url.split('/').at(-1))))
+  if (loadFollowups(record.repo).some((item) => prs.has(item.pr) && item.done_at === null)) return false
   const file = realPath(boardPath(record.repo))
   if (!existsSync(file)) return true
   const item = boardItemObject(file, record.board.to)
   // 첫 보드 반영이 남아 있으면 알려진 계획이 없다. 이미 만든 항목을 읽지 못하면 완료를 미룬다.
   if (item === null) return record.board.pending?.includes('to') ?? false
-  if ([...prNumbers(item.pr)].some(pr => !prs.has(Number(pr))) || boardWorkerRows(item).some(row => row.status === 'working')) return false
+  if ([...prNumbers(item.pr)].some((pr) => !prs.has(Number(pr))) || boardWorkerRows(item).some((row) => row.status === 'working')) return false
   const steps = boardSteps(record.board.to, file)
-  return steps !== null && steps.every(step => step.done)
+  return steps !== null && steps.every((step) => step.done)
 }
 
 // 보드 최종 갱신과 완료를 같은 요청 잠금 안에서 수행한다. 둘 사이에 새 범위를 수락할 수 없다.

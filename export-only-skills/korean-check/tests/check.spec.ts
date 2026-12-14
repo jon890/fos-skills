@@ -41,7 +41,10 @@ describe('파일 모드', () => {
     const a = write(join(dir, 'a.md'), '고쳤다 — 빠졌다.\n')
     const b = write(join(dir, 'b.md'), '장애를 트리아지한다.\n')
     const rows = check([a, b]).stdout.split('\n').filter(Boolean)
-    assert.deepEqual(rows.map((row) => (row.includes('금지어') ? 'style' : 'read')), ['style', 'read'])
+    assert.deepEqual(
+      rows.map((row) => (row.includes('금지어') ? 'style' : 'read')),
+      ['style', 'read'],
+    )
   })
   test('없는 대상은 2 다', () => {
     const gone = join(tempDir(), '없다.md')

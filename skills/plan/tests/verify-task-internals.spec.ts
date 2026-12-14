@@ -57,22 +57,44 @@ test('하이픈 테스트 이름과 모듈 이름 판정', () => {
 })
 
 test('픽스처 경로와 glob 은 실행 대상 테스트가 아니다', () => {
-  for (const rel of ['skills/gate/tests/fixtures/**', 'tests/fixtures/*', './tests/fixtures/test_*.py', 'tests/fixture/test_*.py', 'tests/__fixtures__/test_sample.py', 'tests/__fixtures__/**', 'tests/fixtures/test_sample.py', 'tests/fixtures', 'tests/fixtures/']) {
+  for (const rel of [
+    'skills/gate/tests/fixtures/**',
+    'tests/fixtures/*',
+    './tests/fixtures/test_*.py',
+    'tests/fixture/test_*.py',
+    'tests/__fixtures__/test_sample.py',
+    'tests/__fixtures__/**',
+    'tests/fixtures/test_sample.py',
+    'tests/fixtures',
+    'tests/fixtures/',
+  ]) {
     assert.equal(runnableTest(rel), false, rel)
   }
-  for (const rel of ['tests/test_*.py', 'skills/gate/tests/*.spec.ts', 'tests/**', 'tests/test_sample.py', 'tests/', 'src/test/', 'src/fixture/tests/test_sample.py', 'src/__fixtures__/tests/test_sample.py', 'src/fixtures/tests/test_sample.py']) {
+  for (const rel of [
+    'tests/test_*.py',
+    'skills/gate/tests/*.spec.ts',
+    'tests/**',
+    'tests/test_sample.py',
+    'tests/',
+    'src/test/',
+    'src/fixture/tests/test_sample.py',
+    'src/__fixtures__/tests/test_sample.py',
+    'src/fixtures/tests/test_sample.py',
+  ]) {
     assert.equal(runnableTest(rel), true, rel)
   }
 })
 
 test('하이픈으로 이은 spec 은 테스트 이름이 아니다', () => {
   for (const rel of ['frontend/src/bottom-panel-spec.js', 'src/hud-spec.ts', 'lib/panel-spec.rb']) assert.equal(isTest(rel), false, rel)
-  for (const rel of ['src/a.spec.ts', 'e2e/analytics-charts.spec.ts', 'lib/a_spec.rb', 'src/a.test.js', 'src/bottom-panel-test.js', 'src/__tests__/x.js', 'tests/helper.js']) assert.equal(isTest(rel), true, rel)
+  for (const rel of ['src/a.spec.ts', 'e2e/analytics-charts.spec.ts', 'lib/a_spec.rb', 'src/a.test.js', 'src/bottom-panel-test.js', 'src/__tests__/x.js', 'tests/helper.js'])
+    assert.equal(isTest(rel), true, rel)
 })
 
 test('spec 이름은 테스트 디렉터리나 코드 테스트 이름이 있어야 테스트다', () => {
   for (const rel of ['src/main/java/UserSpec.java', 'docs/specs/x.md', 'src/testing.py']) assert.equal(isTest(rel), false, rel)
-  for (const rel of ['src/test/java/UserSpec.java', 'spec/user_spec.rb', 'tests/fixtures/data.json', 'web/app.spec.ts', 'pkg/app_test.go', 'src/AppTest.java', 'tests/test_*.py', 'tests']) assert.equal(isTest(rel), true, rel)
+  for (const rel of ['src/test/java/UserSpec.java', 'spec/user_spec.rb', 'tests/fixtures/data.json', 'web/app.spec.ts', 'pkg/app_test.go', 'src/AppTest.java', 'tests/test_*.py', 'tests'])
+    assert.equal(isTest(rel), true, rel)
 })
 
 test('테스트 디렉터리의 보조 파일은 테스트이지만 실행 대상은 아니다', () => {
@@ -80,41 +102,87 @@ test('테스트 디렉터리의 보조 파일은 테스트이지만 실행 대�
     assert.equal(isTest(rel), true, rel)
     assert.equal(runnableTest(rel), false, rel)
   }
-  for (const rel of ['src/test/java/UserSpec.java', 'src/test/java/AppIT.java', 'spec/user_spec.rb', 'web/app.spec.ts', 'pkg/app_test.go', 'src/AppTest.java', 'tests/test_*.py', 'tests']) assert.equal(runnableTest(rel), true, rel)
+  for (const rel of ['src/test/java/UserSpec.java', 'src/test/java/AppIT.java', 'spec/user_spec.rb', 'web/app.spec.ts', 'pkg/app_test.go', 'src/AppTest.java', 'tests/test_*.py', 'tests'])
+    assert.equal(runnableTest(rel), true, rel)
 })
 
 test('fences, section, codeBlocks 는 같은 길이 이상의 같은 문자로 닫는다', () => {
   const text = '## 작업 항목\n````bash\n```\n## 코드 안\n````\n## 검증\n끝'
   assert.ok(section(text, '작업 항목').includes('## 코드 안'))
-  assert.deepEqual(iterProse(text).map(([n]) => n), [7])
-  assert.deepEqual(codeBlocks(text).map((b) => b.body), ['```\n## 코드 안'])
-  assert.deepEqual(fences('~~~python\nx\n~~~').map((f) => f.kind), ['open', 'code', 'close'])
+  assert.deepEqual(
+    iterProse(text).map(([n]) => n),
+    [7],
+  )
+  assert.deepEqual(
+    codeBlocks(text).map((b) => b.body),
+    ['```\n## 코드 안'],
+  )
+  assert.deepEqual(
+    fences('~~~python\nx\n~~~').map((f) => f.kind),
+    ['open', 'code', 'close'],
+  )
   assert.ok(section('## 검증\n```bash\n## 설명\npytest\n```\n## 변경 파일\n끝', '검증').includes('pytest'))
 })
 
 test('shellCommands 는 대입, 체인, 여러 줄 명령, 줄 끝 주석을 읽는다', () => {
   const chained = commandsOf('```bash\nenv FLAG=1 pytest \\\n tests/test_app.py; echo "exit=$?"\ngrep x a && pytest\n```')
-  assert.deepEqual(chained.map((c) => c[0]), ['pytest', 'echo', 'grep', 'pytest'])
+  assert.deepEqual(
+    chained.map((c) => c[0]),
+    ['pytest', 'echo', 'grep', 'pytest'],
+  )
   const comments = commandsOf('```bash\ngrep x src # 기존 설정\npytest # 전체 테스트\necho done\n```')
-  assert.deepEqual(comments.map((c) => c[0]), ['grep', 'pytest', 'echo'])
-  assert.deepEqual(shellCommands('```bash\na\n\nb && c\n```').map((c) => [c.line, c.command[0]]), [[2, 'a'], [4, 'b'], [4, 'c']])
+  assert.deepEqual(
+    comments.map((c) => c[0]),
+    ['grep', 'pytest', 'echo'],
+  )
+  assert.deepEqual(
+    shellCommands('```bash\na\n\nb && c\n```').map((c) => [c.line, c.command[0]]),
+    [
+      [2, 'a'],
+      [4, 'b'],
+      [4, 'c'],
+    ],
+  )
   assert.deepEqual(commandsOf('```python\npytest\n```'), [])
   assert.deepEqual(commandsOf(bash("echo 'unclosed\npytest")), [['pytest']])
 })
 
 test('commandCwds 는 줄이 바뀌면 루트로 돌아가고 한 줄의 체인과 이어 붙인 줄은 이어 간다', () => {
   const reset = shellCommands('```bash\ncd frontend && pnpm test\n```\n\n```sh\ncd frontend && pnpm test -- src/__tests__/a\n```')
-  assert.deepEqual(commandCwds(reset.map((c) => c.command), reset.map((c) => c.line)), ['frontend', 'frontend', 'frontend', 'frontend'])
+  assert.deepEqual(
+    commandCwds(
+      reset.map((c) => c.command),
+      reset.map((c) => c.line),
+    ),
+    ['frontend', 'frontend', 'frontend', 'frontend'],
+  )
   const chain = shellCommands('```bash\ncd frontend && cd src && pnpm test\ncd backend && \\\npytest tests\npnpm test\n```')
-  assert.deepEqual(commandCwds(chain.map((c) => c.command), chain.map((c) => c.line)), ['frontend', 'frontend/src', 'frontend/src', 'backend', 'backend', ''])
+  assert.deepEqual(
+    commandCwds(
+      chain.map((c) => c.command),
+      chain.map((c) => c.line),
+    ),
+    ['frontend', 'frontend/src', 'frontend/src', 'backend', 'backend', ''],
+  )
   assert.deepEqual(commandCwds([['cd', '/abs'], ['cd'], ['cd', '..'], ['cd', 'a'], ['cd', '-P', 'b']]), ['', '', '', 'a', 'a/b'])
 })
 
 test('패키지 스크립트 이름은 디렉터리 인자가 아니다', () => {
-  for (const command of [['pnpm', 'test'], ['npm', 'run', 'test'], ['npm', 'run-script', 'test'], ['yarn', 'test:ci'], ['pnpm', '--filter', 'tests', 'run', 'test'], ['yarn', 'workspace', 'tests', 'test']]) {
+  for (const command of [
+    ['pnpm', 'test'],
+    ['npm', 'run', 'test'],
+    ['npm', 'run-script', 'test'],
+    ['yarn', 'test:ci'],
+    ['pnpm', '--filter', 'tests', 'run', 'test'],
+    ['yarn', 'workspace', 'tests', 'test'],
+  ]) {
     assert.deepEqual(directoryArgs(command), [], command.join(' '))
   }
-  for (const command of [['pnpm', 'test', '--', 'src/__tests__/a'], ['npm', 'run', 'test', '--', 'src/__tests__/a'], ['yarn', 'test:ci', 'src/__tests__/a']]) {
+  for (const command of [
+    ['pnpm', 'test', '--', 'src/__tests__/a'],
+    ['npm', 'run', 'test', '--', 'src/__tests__/a'],
+    ['yarn', 'test:ci', 'src/__tests__/a'],
+  ]) {
     assert.deepEqual(directoryArgs(command), ['src/__tests__/a'], command.join(' '))
   }
   for (const command of ['pnpm test -- --testNamePattern', 'npm run test -- --coverageDirectory', 'yarn test:ci -t']) {

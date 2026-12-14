@@ -18,13 +18,18 @@ test('큐를 쓰지 않는 저장소면 기록이 있어도 줄을 붙이지 않
 })
 
 test('큐를 쓰는 저장소에서 기록이 있으면 상태와 그 상태가 된 시각을 붙인다', () => {
-  const view = { enabled: true, running: true, error: null, prs: {
-    1: { place: 'turn', rank: 1, reason: 'update-branch 뒤 체크 대기', at: AT },
-    2: { place: 'queued', rank: 2, reason: '#1 차례 대기', at: AT },
-    3: { place: 'ready', rank: null, reason: null, at: AT },
-    4: { place: 'out', rank: null, reason: '미해결 스레드 1', at: AT },
-    5: { place: 'turn', rank: 1, reason: '머지', at: null },
-  } }
+  const view = {
+    enabled: true,
+    running: true,
+    error: null,
+    prs: {
+      1: { place: 'turn', rank: 1, reason: 'update-branch 뒤 체크 대기', at: AT },
+      2: { place: 'queued', rank: 2, reason: '#1 차례 대기', at: AT },
+      3: { place: 'ready', rank: null, reason: null, at: AT },
+      4: { place: 'out', rank: null, reason: '미해결 스레드 1', at: AT },
+      5: { place: 'turn', rank: 1, reason: '머지', at: null },
+    },
+  }
   assert.deepEqual(mergeLine(view, 1), { text: '머지 중 · update-branch 뒤 체크 대기', color: 'green', since: SINCE })
   assert.deepEqual(mergeLine(view, 2), { text: '머지 큐 2 번째', color: 'cyan', since: SINCE })
   assert.deepEqual(mergeLine(view, 3), { text: '머지 가능', color: 'green', since: SINCE })
@@ -55,6 +60,5 @@ test('루프의 대기 이유를 사람이 읽는 말로 옮기고, 모르는 �
 
 test('출력에 enabled 가 없으면 형식 오류로 던진다', () => {
   assert.throws(() => parseQueueView(JSON.stringify({ running: false, prs: {}, error: null })), /형식이 달라요/)
-  assert.deepEqual(parseQueueView(JSON.stringify({ enabled: true, running: false, prs: {}, error: null })),
-    { enabled: true, running: false, prs: {}, error: null, activePrs: [] })
+  assert.deepEqual(parseQueueView(JSON.stringify({ enabled: true, running: false, prs: {}, error: null })), { enabled: true, running: false, prs: {}, error: null, activePrs: [] })
 })

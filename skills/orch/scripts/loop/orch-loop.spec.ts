@@ -10,7 +10,39 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { DECISION_ACK } from '../core/decisions.ts'
 import { runKey } from '../lib/coordinator/loop.ts'
-import { tmp, repo, alive, gh, github, portCalls, pidAlive, orca, legacyRun, fake, MINE, THEIRS, prs, orchFile, write, config, hook, board, loop, once, jsonl, events, sentEvents, queuedEvents, received, argsOf, loopState, logText, question, useLoopHarness, useRepo } from '../../tests/fixtures/orch-loop-harness.ts'
+import {
+  tmp,
+  repo,
+  alive,
+  gh,
+  github,
+  portCalls,
+  pidAlive,
+  orca,
+  legacyRun,
+  fake,
+  MINE,
+  THEIRS,
+  prs,
+  orchFile,
+  write,
+  config,
+  hook,
+  board,
+  loop,
+  once,
+  jsonl,
+  events,
+  sentEvents,
+  queuedEvents,
+  received,
+  argsOf,
+  loopState,
+  logText,
+  question,
+  useLoopHarness,
+  useRepo,
+} from '../../tests/fixtures/orch-loop-harness.ts'
 import type { Json } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
@@ -29,16 +61,27 @@ test('보드 자식에서 gh 전송이 실패하면 정리 자식의 gh 를 건�
   board()
   config({ pipeline: { authors: ['me'] }, queue: { required: ['Tests'] } })
   const head = 'a'.repeat(40)
-  const opened = { ...MINE, headRefName: 'feat/offline', headRefOid: head, baseRefName: 'main',
-    statusCheckRollup: [{ __typename: 'CheckRun', name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS' }] }
+  const opened = {
+    ...MINE,
+    headRefName: 'feat/offline',
+    headRefOid: head,
+    baseRefName: 'main',
+    statusCheckRollup: [{ __typename: 'CheckRun', name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+  }
   const libGh = new URL('../lib/github/gh.ts', import.meta.url).href
   const boardChild = join(tmp, 'board-gh.ts')
   const sweepChild = join(tmp, 'sweep-gh.ts')
-  write(boardChild, `import { gh } from ${JSON.stringify(libGh)}
-gh(['pr', 'view', '1'], { cache: false })`)
-  write(sweepChild, `import { gh } from ${JSON.stringify(libGh)}
+  write(
+    boardChild,
+    `import { gh } from ${JSON.stringify(libGh)}
+gh(['pr', 'view', '1'], { cache: false })`,
+  )
+  write(
+    sweepChild,
+    `import { gh } from ${JSON.stringify(libGh)}
 gh(['pr', 'view', '2'], { cache: false })
-console.log('로컬 정리 완료')`)
+console.log('로컬 정리 완료')`,
+  )
   const childEnv = { BOARD_SYNC: boardChild, CLEANUP_SWEEP: sweepChild }
   const tick = (n: number) => loop(['--run', 'r', '--tick', '--tick-number', String(n)], childEnv)
   const checked = (n: number, offline: boolean) => {
@@ -48,47 +91,48 @@ console.log('로컬 정리 완료')`)
     assert.deepEqual(result.stdout.match(/^LOOP-GH-OFFLINE.*$/gm) ?? [], offline ? [`LOOP-GH-OFFLINE all ${n}`] : [])
     return JSON.parse(result.stdout.trimEnd().split('\n').at(-1)!)
   }
-  const views = () => gh.calls().filter(({ argv }) => argv[0] === 'pr' && argv[1] === 'view').map(({ argv }) => argv[2])
+  const views = () =>
+    gh
+      .calls()
+      .filter(({ argv }) => argv[0] === 'pr' && argv[1] === 'view')
+      .map(({ argv }) => argv[2])
   // 루프의 열린 PR 은 메모리 모델이, 자식의 gh 직접 호출은 가짜 gh 가 답한다
   prs([opened])
-  gh.setRules([
-    { args: ['pr', 'view', '1'], code: 1, stderr: 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host' },
-    { stdout: '[]' },
-  ])
+  gh.setRules([{ args: ['pr', 'view', '1'], code: 1, stderr: 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host' }, { stdout: '[]' }])
   assert.deepEqual(checked(1, true).ci, { 1: { head, state: 'passed' } })
   assert.deepEqual(views(), ['1'])
   assert.ok(jsonl(join(tmp, 'orca-calls.jsonl')).some((args) => Array.isArray(args) && args.includes('check')))
 
-  gh.setRules([
-    { args: ['pr', 'view', '1'], code: 1, stderr: 'gh: Not Found (HTTP 404)' },
-    { stdout: '[]' },
-  ])
+  gh.setRules([{ args: ['pr', 'view', '1'], code: 1, stderr: 'gh: Not Found (HTTP 404)' }, { stdout: '[]' }])
   checked(2, false)
   assert.deepEqual(views().slice(-2), ['1', '2'])
 })
 
 test('같은 GitHub 호스트의 전송 실패가 번갈아도 장애와 회복을 한 번씩 DIGEST 로 모은다', () => {
   config({ pipeline: { authors: ['me'] } })
-  const sent = () => jsonl(join(tmp, 'orca-calls.jsonl')).flatMap((args) => {
-    if (!Array.isArray(args) || !args.includes('send')) return []
-    const title = String(args[args.indexOf('--subject') + 1])
-    return /^(NETWORK-|WATCH-ERROR)/.test(title) ? [title.split(' ')[0]] : []
-  })
+  const sent = () =>
+    jsonl(join(tmp, 'orca-calls.jsonl')).flatMap((args) => {
+      if (!Array.isArray(args) || !args.includes('send')) return []
+      const title = String(args[args.indexOf('--subject') + 1])
+      return /^(NETWORK-|WATCH-ERROR)/.test(title) ? [title.split(' ')[0]] : []
+    })
   const file = orchFile('state', 'notice-digest', 'r.json')
   const calls = () => {
     assert.deepEqual(sent(), [], '연결 장애와 회복은 코디네이터를 깨우지 않는다')
-    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')).items as { kind: string }[]).map(item => item.kind).filter(kind => kind.startsWith('NETWORK-')) : []
+    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')).items as { kind: string }[]).map((item) => item.kind).filter((kind) => kind.startsWith('NETWORK-')) : []
   }
   const tick = (n: number) => {
     const result = loop(['--run', 'r', '--tick', '--tick-number', String(n)])
     assert.equal(result.code, 0, result.stdout + result.stderr)
     return result
   }
-  for (const [i, [code, stderr]] of ([
-    [1, 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host'],
-    [124, 'Post "https://api.github.com/graphql": dial tcp: i/o timeout'],
-    [1, 'error connecting to github.com: connection reset'],
-  ] as const).entries()) {
+  for (const [i, [code, stderr]] of (
+    [
+      [1, 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host'],
+      [124, 'Post "https://api.github.com/graphql": dial tcp: i/o timeout'],
+      [1, 'error connecting to github.com: connection reset'],
+    ] as const
+  ).entries()) {
     github({ state: { user: 'me' }, lists: [{ query: {}, failure: { kind: 'exit', code, stderr } }] })
     const result = tick(i + 1)
     assert.match(result.stdout, /WATCH-ERROR prs:/)
@@ -111,11 +155,7 @@ test('첫 틱에 읽은 리뷰 완료 보고도 보드 동기화에 넘긴다', 
   assert.deepEqual(JSON.parse(args[args.indexOf('--completed-reviews') + 1]), [7])
 })
 
-for (const report of [
-  { outcome: 'failed', payload: { dispatchId: 'review' } },
-  { payload: JSON.stringify({ dispatchId: 'review', outcome: 'failed' }) },
-  { payload: { dispatchId: 'review' } },
-]) {
+for (const report of [{ outcome: 'failed', payload: { dispatchId: 'review' } }, { payload: JSON.stringify({ dispatchId: 'review', outcome: 'failed' }) }, { payload: { dispatchId: 'review' } }]) {
   test(`성공하지 않은 리뷰 완료 보고는 보드 완료로 넘기지 않는다: ${JSON.stringify(report)}`, () => {
     board()
     write(join(repo, '.omc', 'board.json'), JSON.stringify({ items: [{ id: 'review-pr-7', status: 'doing' }] }))
@@ -129,11 +169,9 @@ for (const report of [
 describe('질문 확인', () => {
   const decision = { ...question('decision'), body: '결정: 저장 형식\n권장: JSON' }
   const decisionWorkers = [{ dispatchId: 'd', dispatchStatus: 'running', agentTerminalHandle: 'term_w' }]
-  const decisionReply = (id: string, body: string) => ({ id, body, run_id: 'r', type: 'status',
-    thread_id: 'decision', from_handle: 'run:r', to_handle: 'dispatch:d' })
+  const decisionReply = (id: string, body: string) => ({ id, body, run_id: 'r', type: 'status', thread_id: 'decision', from_handle: 'run:r', to_handle: 'dispatch:d' })
   const decisionState = () => JSON.parse(readFileSync(orchFile('state', 'decision-pending', `${runKey('r')}.json`), 'utf8'))
-  const decisionReplies = () => (jsonl(join(tmp, 'orca-calls.jsonl')) as unknown as string[][])
-    .filter((args) => args[1] === 'reply' && args[args.indexOf('--id') + 1] === 'decision')
+  const decisionReplies = () => (jsonl(join(tmp, 'orca-calls.jsonl')) as unknown as string[][]).filter((args) => args[1] === 'reply' && args[args.indexOf('--id') + 1] === 'decision')
 
   test('새 결정 질문의 원래 스레드에 수락 답을 한 번만 보내고 다음 틱에도 기록을 남긴다', () => {
     orca({ messages: [decision], workers: decisionWorkers })
@@ -187,7 +225,10 @@ describe('질문 확인', () => {
     once()
     assert.equal(received('decision-pending').length, 1)
     assert.equal(received('decision-pending').length, 1)
-    assert.deepEqual(events().filter((e) => e.kind === 'REMINDER'), [])
+    assert.deepEqual(
+      events().filter((e) => e.kind === 'REMINDER'),
+      [],
+    )
     assert.equal(received('worker-question').length, workerQuestionCount)
     // 끝난 dispatch 의 질문은 결정 알림에서 제거된다.
     orca({ messages: [ask('retry')], workers: [{ ...workers[0], dispatchStatus: 'completed' }] })
@@ -244,18 +285,25 @@ describe('질문 확인', () => {
     const ready = { ...question('ready'), type: 'status', subject: `준비됨 #7, head ${'a'.repeat(40)}` }
     orca({ messages: [stop] })
     once()
-    assert.deepEqual(events().filter((event) => event.kind === 'UNANSWERED'), [])
+    assert.deepEqual(
+      events().filter((event) => event.kind === 'UNANSWERED'),
+      [],
+    )
     orca({ messages: [q, stop], statuses: [ready] })
     once()
-    assert.deepEqual(events().filter((event) => event.kind === 'UNANSWERED').map((event) => event.text), ['real-question'])
+    assert.deepEqual(
+      events()
+        .filter((event) => event.kind === 'UNANSWERED')
+        .map((event) => event.text),
+      ['real-question'],
+    )
   })
 
   describe('닫힌 질문', () => {
     const SHA = 'a'.repeat(40)
     const ready = { id: 's1', type: 'status', run_id: 'r', payload: { dispatchId: 'd' }, subject: `준비됨 #7, head ${SHA}` }
     const settled = (status: string) => [{ dispatchId: 'd', dispatchStatus: status }]
-    const pr = (state: string, head = SHA) =>
-      github({ state: { user: 'me', prs: { 7: { state, headRefOid: head, commits: [{ oid: head }] } } }, lists: [{ query: {}, rows: [] }] })
+    const pr = (state: string, head = SHA) => github({ state: { user: 'me', prs: { 7: { state, headRefOid: head, commits: [{ oid: head }] } } }, lists: [{ query: {}, rows: [] }] })
     const remindLater = () => write(orchFile('state', 'questions-seen.json'), JSON.stringify({ r: { q: Date.now() / 1000 - 700 } }))
 
     test('dispatch 가 끝났으면 PR 과 답변 메일함을 조회하지 않고 재알림도 하지 않는다', () => {
@@ -289,7 +337,10 @@ describe('질문 확인', () => {
         if (legacy) assert.match(logText(), /공유 닫힌 질문 기록을 쓰지 못했다/)
         assert.doesNotMatch(logText(), /WATCH-ERROR questions/)
         assert.ok(existsSync(join(tmp, 'sweep.jsonl')), '공유 기록 실패 뒤에도 정리를 실행한다')
-        assert.deepEqual(events().filter((event) => event.kind === 'REMINDER'), [])
+        assert.deepEqual(
+          events().filter((event) => event.kind === 'REMINDER'),
+          [],
+        )
       })
     }
 
@@ -324,7 +375,10 @@ describe('질문 확인', () => {
         pr(state, head)
         remindLater()
         once()
-        assert.deepEqual(events().map((e) => e.kind), reminds ? ['UNANSWERED'] : [])
+        assert.deepEqual(
+          events().map((e) => e.kind),
+          reminds ? ['UNANSWERED'] : [],
+        )
         assert.doesNotMatch(logText(), /REMINDER-SKIP/)
       })
     }
@@ -334,7 +388,10 @@ describe('질문 확인', () => {
       pr('MERGED')
       remindLater()
       once()
-      assert.deepEqual(events().map((e) => e.kind), [])
+      assert.deepEqual(
+        events().map((e) => e.kind),
+        [],
+      )
     })
   })
 
@@ -410,7 +467,10 @@ describe('자리 보유 확인', () => {
   test('상한 안의 자리는 알리지 않고, HEAVY_HOLD_MAX 로 상한을 줄이면 알린다', () => {
     const dir = slot(process.pid, Date.now() - 5 * 60_000, 'pnpm build')
     once({ HEAVY_SLOT_DIR: dir })
-    assert.deepEqual(events().filter((line) => line.kind === 'HEAVY-SLOT-HELD'), [])
+    assert.deepEqual(
+      events().filter((line) => line.kind === 'HEAVY-SLOT-HELD'),
+      [],
+    )
     once({ HEAVY_SLOT_DIR: dir, HEAVY_HOLD_MAX: '60' })
     const held = events().filter((line) => line.kind === 'HEAVY-SLOT-HELD')
     assert.equal(held.length, 1, JSON.stringify(events()))
@@ -425,7 +485,9 @@ describe('자리 보유 확인', () => {
     slot(process.pid, Date.now() - 40 * 60_000, 'second')
     once({ HEAVY_SLOT_DIR: dir })
     assert.deepEqual(
-      events().filter((line) => line.kind === 'HEAVY-SLOT-HELD').map((line) => String(line.text).split(' ').slice(3, 4)[0]),
+      events()
+        .filter((line) => line.kind === 'HEAVY-SLOT-HELD')
+        .map((line) => String(line.text).split(' ').slice(3, 4)[0]),
       ['first', 'second'],
     )
   })
@@ -454,15 +516,14 @@ describe('tick 이벤트', () => {
     assert.deepEqual(input.open_prs, [1])
     const list = portCalls('pulls.list')[0]?.args[0] as { fields?: string } | undefined
     // CI 감시가 같은 조회를 함께 쓰므로 그 필드도 한 번에 읽는다
-    assert.equal(
-      list?.fields,
-      'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt',
-      JSON.stringify(list),
-    )
+    assert.equal(list?.fields, 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt', JSON.stringify(list))
     prs([], 1)
     once()
     assert.equal(received('tick')[1].open_prs, null)
-    assert.ok(events().some((line) => line.kind === 'WATCH-ERROR' && String(line.text).startsWith('prs: ')), JSON.stringify(events()))
+    assert.ok(
+      events().some((line) => line.kind === 'WATCH-ERROR' && String(line.text).startsWith('prs: ')),
+      JSON.stringify(events()),
+    )
   })
 
   test('--tick --tick-number 5 는 마지막 줄에 결과 JSON 을 내고 loop.json 을 바꾸지 않는다', () => {
@@ -515,7 +576,10 @@ describe('정리와 보드 동기화', () => {
     const r = once({}, [])
     assert.equal(r.stdout.match(/^경고: Run id 가 없어 질문 확인을 건너뛴다/gm)?.length, 1, r.stdout)
     // run-current 는 명의를 적으려는 호출이다(loop/lifecycle.ts 머리 주석의 「명의」). 질문 조회는 없다
-    assert.deepEqual(jsonl(join(tmp, 'orca-calls.jsonl')).filter((argv) => (argv as unknown as string[])[1] !== 'run-current'), [])
+    assert.deepEqual(
+      jsonl(join(tmp, 'orca-calls.jsonl')).filter((argv) => (argv as unknown as string[])[1] !== 'run-current'),
+      [],
+    )
     assert.equal(loopState()?.run, null)
     assert.ok(!argsOf('sweep')[0].includes('--run'), JSON.stringify(argsOf('sweep')))
   })
@@ -551,7 +615,9 @@ describe('마무리 빠짐과 대기 확인', () => {
   })
 
   test('다른 Run 의 워크트리에 마무리가 빠지면 담당 Run 을 모른다고 원래 수신자에게 알린다', () => {
-    fake('sweep', { stdout: 'FINISH-MISSING #8 feat-y: /worktree 는 이 Run 의 worker 행이 없고 머지 뒤 마무리 표시가 없다. 코디네이터가 실제 담당 Run 으로 마무리하고 남은 경로를 Run 범위 없는 정리로 확인한다' })
+    fake('sweep', {
+      stdout: 'FINISH-MISSING #8 feat-y: /worktree 는 이 Run 의 worker 행이 없고 머지 뒤 마무리 표시가 없다. 코디네이터가 실제 담당 Run 으로 마무리하고 남은 경로를 Run 범위 없는 정리로 확인한다',
+    })
     once()
     const missing = events().filter((line) => line.kind === 'FINISH-MISSING')
     assert.equal(missing.length, 1, JSON.stringify(events()))
@@ -568,41 +634,57 @@ describe('마무리 빠짐과 대기 확인', () => {
     const expired = queuedEvents().filter((e) => e.kind === 'APPROVAL-EXPIRED')
     assert.equal(expired.length, 1, JSON.stringify(queuedEvents()))
     assert.match(String(expired[0].text), /^승인 카드 card-1\(배포 승인 카드\)는 누른 뒤 확인 단계 없이 기한이 지나 정리가 닫았다/)
-    assert.deepEqual(sentEvents().filter((e) => e.kind === 'APPROVAL-EXPIRED'), [])
+    assert.deepEqual(
+      sentEvents().filter((e) => e.kind === 'APPROVAL-EXPIRED'),
+      [],
+    )
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(orchFile('state', 'approval-expired.json'), 'utf8'))), ['card-1'])
   })
 
   test('끝난 dispatch·해제된 worker·완료 Task 는 UNANSWERED 에 없고 열린 질문만 남는다', () => {
-    const qs = ['settled', 'released', 'task-ended', 'live'].map(id => ({ ...question(id), dispatch_id: id, from_handle: `dispatch:${id}`, task_id: `task-${id}` }))
-    orca({ messages: qs, workers: [
-      { dispatchId: 'settled', dispatchStatus: 'failed' },
-      { dispatchId: 'released', dispatchStatus: 'running', resource: { ownershipState: 'released' } },
-      { dispatchId: 'task-ended', dispatchStatus: 'running' },
-      { dispatchId: 'live', dispatchStatus: 'running' },
-    ], tasks: [{ id: 'task-task-ended', status: 'completed' }] })
-    once(); once()
-    const notices = events().filter(e => e.kind === 'UNANSWERED')
+    const qs = ['settled', 'released', 'task-ended', 'live'].map((id) => ({ ...question(id), dispatch_id: id, from_handle: `dispatch:${id}`, task_id: `task-${id}` }))
+    orca({
+      messages: qs,
+      workers: [
+        { dispatchId: 'settled', dispatchStatus: 'failed' },
+        { dispatchId: 'released', dispatchStatus: 'running', resource: { ownershipState: 'released' } },
+        { dispatchId: 'task-ended', dispatchStatus: 'running' },
+        { dispatchId: 'live', dispatchStatus: 'running' },
+      ],
+      tasks: [{ id: 'task-task-ended', status: 'completed' }],
+    })
+    once()
+    once()
+    const notices = events().filter((e) => e.kind === 'UNANSWERED')
     assert.equal(notices.length, 1)
     assert.equal(notices[0].text, 'live')
-    const inboxes = (jsonl(join(tmp, 'orca-calls.jsonl')) as unknown as string[][]).filter(args => args[1] === 'inbox').map(args => args[args.indexOf('--terminal') + 1])
-    assert.ok(!inboxes.some(handle => ['dispatch:settled', 'dispatch:released', 'dispatch:task-ended'].includes(handle)))
+    const inboxes = (jsonl(join(tmp, 'orca-calls.jsonl')) as unknown as string[][]).filter((args) => args[1] === 'inbox').map((args) => args[args.indexOf('--terminal') + 1])
+    assert.ok(!inboxes.some((handle) => ['dispatch:settled', 'dispatch:released', 'dispatch:task-ended'].includes(handle)))
   })
 
   test('현재 동작 고정: --reply-to 의 스레드 답변은 미답변 알림에서 빠진다', () => {
     const q = question()
     orca({ messages: [q], inbox: { 'dispatch:d': [{ id: 'reply', run_id: 'r', type: 'status', from_handle: 'term_coord', to_handle: 'dispatch:d', thread_id: 'q' }] } })
     once()
-    assert.deepEqual(events().filter(e => e.kind === 'UNANSWERED'), [])
+    assert.deepEqual(
+      events().filter((e) => e.kind === 'UNANSWERED'),
+      [],
+    )
   })
 
   test('오래 남은 질문 묶음은 한 번만 알리고 묶음이 바뀌면 다시 알린다', () => {
-    orca({ messages: [question()] }); once(); once()
-    assert.equal(events().filter(e => e.kind === 'UNANSWERED').length, 1)
-    orca({ messages: [question(), question('q2')] }); once()
-    assert.equal(events().filter(e => e.kind === 'UNANSWERED').length, 2)
-    orca({ messages: [] }); once()
-    orca({ messages: [question()] }); once()
-    assert.equal(events().filter(e => e.kind === 'UNANSWERED').length, 3)
+    orca({ messages: [question()] })
+    once()
+    once()
+    assert.equal(events().filter((e) => e.kind === 'UNANSWERED').length, 1)
+    orca({ messages: [question(), question('q2')] })
+    once()
+    assert.equal(events().filter((e) => e.kind === 'UNANSWERED').length, 2)
+    orca({ messages: [] })
+    once()
+    orca({ messages: [question()] })
+    once()
+    assert.equal(events().filter((e) => e.kind === 'UNANSWERED').length, 3)
   })
 })
 
@@ -618,7 +700,9 @@ describe('여러 Run', () => {
     return [...waiting, ...sentRunEvents(run)]
   }
   function sentRunEvents(run: string): Json[] {
-    return jsonl(join(tmp, 'orca-calls.jsonl')).flatMap((args: any) => args[1] === 'send' && args[args.indexOf('--to') + 1] === `run:${run}` ? [{ ...JSON.parse(args[args.indexOf('--payload') + 1]), text: args[args.indexOf('--body') + 1] }] : [])
+    return jsonl(join(tmp, 'orca-calls.jsonl')).flatMap((args: any) =>
+      args[1] === 'send' && args[args.indexOf('--to') + 1] === `run:${run}` ? [{ ...JSON.parse(args[args.indexOf('--payload') + 1]), text: args[args.indexOf('--body') + 1] }] : [],
+    )
   }
 
   // 틱 자식을 바로 돌린다. 새로 뜬 루프(--foreground)는 앞 루프의 등록을 지우므로, 등록된 Run 을 맡는 틱은 자식으로 본다
@@ -646,8 +730,14 @@ describe('여러 Run', () => {
       ['A', true],
       ['B', false],
     ])
-    assert.deepEqual(runEvents('A').map((row) => [row.kind, String(row.text).split(' ')[0]]), [['UNANSWERED', 'qA']])
-    assert.deepEqual(runEvents('B').map((row) => [row.kind, String(row.text).split(' ')[0]]), [['UNANSWERED', 'qB']])
+    assert.deepEqual(
+      runEvents('A').map((row) => [row.kind, String(row.text).split(' ')[0]]),
+      [['UNANSWERED', 'qA']],
+    )
+    assert.deepEqual(
+      runEvents('B').map((row) => [row.kind, String(row.text).split(' ')[0]]),
+      [['UNANSWERED', 'qB']],
+    )
     assert.equal(existsSync(orchFile('state', 'loop-events.jsonl')), false)
   })
 
@@ -672,7 +762,10 @@ describe('여러 Run', () => {
     register('A', '2026-01-01T00:00:00Z')
     register('B', '2026-01-02T00:00:00Z')
     prs([], 1)
-    const sharedTexts = (run: string) => runEvents(run).map((row) => String(row.text)).filter((text) => text.startsWith('prs:'))
+    const sharedTexts = (run: string) =>
+      runEvents(run)
+        .map((row) => String(row.text))
+        .filter((text) => text.startsWith('prs:'))
     // 틱 자식은 loop.json 의 errors 를 이전 값으로 읽는다. 부모가 하듯 결과의 errors 를 옮겨 둔다
     const carry = (result: Json) => write(orchFile('state', 'loop.json'), JSON.stringify({ pid: 999999, errors: result.errors }))
     carry(tickOnce())
@@ -767,7 +860,6 @@ describe('사용법과 설정', () => {
   })
 })
 
-
 test('decide 제목과 줄이 바뀔 때만 DECISION-PENDING 을 보내고 삭제 뒤 재생성도 알린다', () => {
   hook('decision-pending')
   const file = join(repo, '.omc', 'board.json')
@@ -791,33 +883,52 @@ test('decide 제목과 줄이 바뀔 때만 DECISION-PENDING 을 보내고 삭�
 
 test('완료한 decide 줄만 있으면 REMINDER 와 DECISION-PENDING 을 만들지 않는다', () => {
   hook('decision-pending')
-  write(join(repo, '.omc', 'board.json'), JSON.stringify({ items: [{
-    id: 'done-choice', status: 'decide', title: '끝난 결정', details: [{ text: '선택 완료', done: true }], next: ['✓ 후속 작업 완료'],
-  }] }))
+  write(
+    join(repo, '.omc', 'board.json'),
+    JSON.stringify({
+      items: [
+        {
+          id: 'done-choice',
+          status: 'decide',
+          title: '끝난 결정',
+          details: [{ text: '선택 완료', done: true }],
+          next: ['✓ 후속 작업 완료'],
+        },
+      ],
+    }),
+  )
   once()
-  assert.deepEqual(events().filter((e) => e.kind === 'REMINDER' || e.event === 'decision-pending'), [])
+  assert.deepEqual(
+    events().filter((e) => e.kind === 'REMINDER' || e.event === 'decision-pending'),
+    [],
+  )
   assert.deepEqual(received('decision-pending'), [])
 })
 
 test('질문 조회 실패 중에도 완료 보고 감시는 같은 틱에 실행한다', () => {
-  write(orchFile('state','done-seen','r.json'),JSON.stringify({ids:[],last:'2026-01-01T00:00:00Z',suspects:[],events:[]}))
-  orca({ question_fail:true, messages:[{id:'done',type:'worker_done',run_id:'r',task_id:'t',dispatch_id:'d',from_handle:'worker',created_at:'2026-11-10T00:00:00Z'}] })
+  write(orchFile('state', 'done-seen', 'r.json'), JSON.stringify({ ids: [], last: '2026-01-01T00:00:00Z', suspects: [], events: [] }))
+  orca({ question_fail: true, messages: [{ id: 'done', type: 'worker_done', run_id: 'r', task_id: 't', dispatch_id: 'd', from_handle: 'worker', created_at: '2026-11-10T00:00:00Z' }] })
   once()
-  assert.equal(events().filter(e=>e.kind==='DONE-SUSPECT').length,1)
+  assert.equal(events().filter((e) => e.kind === 'DONE-SUSPECT').length, 1)
 })
 
 test('다시 시작 알림은 바로 깨우지 않고 DIGEST 로 모을 것에 쌓는다', () => {
-  const since='2026-01-01T00:00:00Z'
-  write(orchFile('state','loop.json'),JSON.stringify({pid:999999,run:'r',runs:['r'],alive_at:since,tick_sec:300}))
-  write(orchFile('state','loop-runs','r.json'),JSON.stringify({run:'r',specs_dir:null,registered_at:since}))
-  orca({send_fail:true});once()
-  assert.deepEqual(loopState()?.restart_notices,{})
-  assert.deepEqual(sentEvents().filter(e=>e.kind==='LOOP-RESTARTED'),[])
-  assert.equal(queuedEvents().filter(e=>e.kind==='LOOP-RESTARTED').length,1)
+  const since = '2026-01-01T00:00:00Z'
+  write(orchFile('state', 'loop.json'), JSON.stringify({ pid: 999999, run: 'r', runs: ['r'], alive_at: since, tick_sec: 300 }))
+  write(orchFile('state', 'loop-runs', 'r.json'), JSON.stringify({ run: 'r', specs_dir: null, registered_at: since }))
+  orca({ send_fail: true })
+  once()
+  assert.deepEqual(loopState()?.restart_notices, {})
+  assert.deepEqual(
+    sentEvents().filter((e) => e.kind === 'LOOP-RESTARTED'),
+    [],
+  )
+  assert.equal(queuedEvents().filter((e) => e.kind === 'LOOP-RESTARTED').length, 1)
 })
 
 test('보드 맞추기에 넘기는 열린 PR 에 제목도 있다', () => {
-  board(); prs([{ ...MINE, title: '[P/458] 고침', headRefName: 'feat/x', headRefOid: 'a'.repeat(40), statusCheckRollup: [] }])
+  board()
+  prs([{ ...MINE, title: '[P/458] 고침', headRefName: 'feat/x', headRefOid: 'a'.repeat(40), statusCheckRollup: [] }])
   once()
   const args = argsOf('board')[0]
   assert.deepEqual(JSON.parse(args[args.indexOf('--open-prs') + 1]), [{ number: 1, headRefName: 'feat/x', title: '[P/458] 고침' }])
@@ -827,7 +938,8 @@ test('업무 CLI 실패 간격은 틱 프로세스를 다시 띄워도 이어진
   write(join(repo, '.omc/board.json'), JSON.stringify({ items: [{ id: 'a', status: 'doing', 'task-ref': 'P/1', details: ['1. PR'] }] }))
   config({ board: { task: { adapter: 'dooray', web_url: 'https://x.dooray.com', project: 'P' } } })
   const cli = join(tmp, 'dooray')
-  write(cli, '#!/usr/bin/env node\nconsole.error("offline"); process.exit(1)\n'); chmodSync(cli, 0o755)
+  write(cli, '#!/usr/bin/env node\nconsole.error("offline"); process.exit(1)\n')
+  chmodSync(cli, 0o755)
   for (let tick = 0; tick < 2; tick++) {
     const result = once({ DOORAY_BIN: cli }, undefined, true)
     assert.equal(result.code, 0, result.stdout + result.stderr)
@@ -837,24 +949,29 @@ test('업무 CLI 실패 간격은 틱 프로세스를 다시 띄워도 이어진
   assert.equal(JSON.parse(readFileSync(join(repo, '.omc/board.json'), 'utf8')).items[0].task, undefined)
 })
 
-
 test('등록된 루프 한 틱의 자식은 닫힌 터미널의 run-current 없이 쓰기 가드를 통과한다', () => {
   legacyRun('r')
   orca({ ...alive('r'), fail_run_current: true })
   const child = join(tmp, 'guarded-sweep.ts')
   const guard = new URL('../lib/coordinator/main-guard.ts', import.meta.url).href
   const resultFile = join(tmp, 'guard-results.json')
-  writeFileSync(child, `import { writeFileSync } from 'node:fs'
+  writeFileSync(
+    child,
+    `import { writeFileSync } from 'node:fs'
 import { guardWrite } from ${JSON.stringify(guard)}
 const argv = process.argv.slice(2)
 const repo = argv[argv.indexOf('--repo') + 1]
 const codes = ['queue merge', 'queue run', 'queue finish', 'cleanup sweep', 'worker send', 'board sync'].map(command => guardWrite(repo, command, undefined).code)
 writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify(codes))
 process.exitCode = codes.some(code => code !== 0) ? 1 : 0
-`)
+`,
+  )
   const done = loop(['--run', 'r', '--foreground', '--once'], { CLEANUP_SWEEP: child, ORCA_TERMINAL_HANDLE: 'closed-terminal', ORCH_LOOP_BOUND: JSON.stringify({ run: 'r' }) })
   assert.equal(done.code, 0, done.stdout + done.stderr)
   assert.deepEqual(JSON.parse(readFileSync(resultFile, 'utf8')), [0, 0, 0, 0, 0, 0])
   const queried = jsonl(join(tmp, 'orca-calls.jsonl')) as unknown as string[][]
-  assert.equal(queried.some(args => args.includes('run-current')), false)
+  assert.equal(
+    queried.some((args) => args.includes('run-current')),
+    false,
+  )
 })

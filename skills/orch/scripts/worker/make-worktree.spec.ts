@@ -211,10 +211,7 @@ describe('deny 규칙', () => {
 
   test('복사한 설정의 키는 남기고 없는 규칙만 한 번 더한다', () => {
     mkdirSync(join(repo, '.claude'))
-    writeFileSync(
-      join(repo, '.claude/settings.local.json'),
-      JSON.stringify({ model: 'opus', permissions: { allow: ['Bash(ls:*)'], deny: ['Bash(pkill:*)'] } }),
-    )
+    writeFileSync(join(repo, '.claude/settings.local.json'), JSON.stringify({ model: 'opus', permissions: { allow: ['Bash(ls:*)'], deny: ['Bash(pkill:*)'] } }))
     addToExclude('/.claude/')
     make()
     const again = node(DENY_SCRIPT, [wt()])
@@ -311,7 +308,9 @@ describe('deny 규칙을 함수로 부를 때', () => {
     Object.assign(process.env, env)
     try {
       let stderr = ''
-      const code = addDenyRules(dir, (line) => { stderr += `${line}\n` })
+      const code = addDenyRules(dir, (line) => {
+        stderr += `${line}\n`
+      })
       return { code, stderr }
     } finally {
       for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
@@ -342,10 +341,7 @@ describe('deny 규칙을 함수로 부를 때', () => {
       const [cli, fn] = twin(name.replace(/\W+/g, '-'), prepare)
       const viaCli = node(DENY_SCRIPT, [cli])
       const viaFn = inProcess(fn)
-      assert.deepEqual(
-        { code: viaFn.code, stderr: viaFn.stderr.replaceAll(fn, '<dir>') },
-        { code: viaCli.status, stderr: viaCli.stderr.replaceAll(cli, '<dir>') },
-      )
+      assert.deepEqual({ code: viaFn.code, stderr: viaFn.stderr.replaceAll(fn, '<dir>') }, { code: viaCli.status, stderr: viaCli.stderr.replaceAll(cli, '<dir>') })
       assert.equal(viaCli.stdout, '')
       assert.deepEqual(snapshot(fn), snapshot(cli))
     })
@@ -446,7 +442,13 @@ describe('--check', () => {
       const out = node(SCRIPT, ['--check', wt(), '--spec', spec])
       assert.equal(out.status, 1)
       assert.match(out.stdout, /^MISMATCH upstream origin\/dev\/x origin\/feature\/x$/m)
-      assert.ok(out.stdout.split('\n').filter(Boolean).every((l) => l.startsWith('MISMATCH ')), out.stdout)
+      assert.ok(
+        out.stdout
+          .split('\n')
+          .filter(Boolean)
+          .every((l) => l.startsWith('MISMATCH ')),
+        out.stdout,
+      )
       git('-C', wt(), 'push', '-q', '-u', 'origin', 'HEAD:feature/x')
       assert.match(node(SCRIPT, ['--check', wt(), '--spec', spec]).stdout, /^MATCH feature\/x [0-9a-f]{40}$/m)
     } finally {

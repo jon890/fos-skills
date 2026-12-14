@@ -232,7 +232,10 @@ export function stagedNames(cwd: string = process.cwd()): string[] | null {
 // --text 로 바이너리로 보이는 파일(NUL 이 든 텍스트, .gitattributes 의 -diff)도 줄로 본다. --no-textconv 로 변환 전 내용을 본다.
 // 아주 큰 파일로 MAX_BUFFER 를 넘으면 읽지 못한 것이라 커밋을 거절한다(종료 코드 2)
 export function stagedDiff(cwd: string = process.cwd()): string | null {
-  const done = gitExec(['-c', 'core.quotePath=false', 'diff', '--cached', '-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/'], { cwd, maxBuffer: MAX_BUFFER })
+  const done = gitExec(['-c', 'core.quotePath=false', 'diff', '--cached', '-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/'], {
+    cwd,
+    maxBuffer: MAX_BUFFER,
+  })
   return done.code === 0 ? done.stdout : null
 }
 

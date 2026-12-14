@@ -72,11 +72,14 @@ describe('환경으로 알아보는 상대와 주소 변경', () => {
     // 한 저장소에 환경으로 알아보는 상대와 터미널 주소로 대조하는 상대가 함께 있다. 주소로 대조하는 상대는 devices 가 없다
     const mixed = world()
     const policy = JSON.parse(readFileSync(mixed.b.env.ORCH_MULTI_MAC_POLICY!, 'utf8'))
-    writeFileSync(mixed.b.env.ORCH_MULTI_MAC_POLICY!, JSON.stringify({
-      ...policy,
-      peers: [...policy.peers, { id: 'env-h', names: ['home'], addresses: [], devices: ['DEVICE-H'] }],
-      repos: [...policy.repos, { repo: 'jon890/fos-skills', peer: 'env-h', match: 'environment' }],
-    }))
+    writeFileSync(
+      mixed.b.env.ORCH_MULTI_MAC_POLICY!,
+      JSON.stringify({
+        ...policy,
+        peers: [...policy.peers, { id: 'env-h', names: ['home'], addresses: [], devices: ['DEVICE-H'] }],
+        repos: [...policy.repos, { repo: 'jon890/fos-skills', peer: 'env-h', match: 'environment' }],
+      }),
+    )
     ok(await send(mixed))
     assert.deepEqual(await lines(mixed.b), [], '터미널 주소로 대조하는 상대가 그 주소에서 보낸 메시지는 알리지 않는다')
   })
@@ -127,7 +130,10 @@ describe('환경으로 알아보는 상대와 주소 변경', () => {
     const fromA = await notifyAddress(w.a, 'term_a_new', { FAKE_ORCA_SELF: 'term_a_new' })
     assert.equal(String(fromA.stdout).trim(), 'ADDRESS-NOTICE env-b term_a_new')
     const subjects = rawBox(w).messages.map((m) => m.subject)
-    assert.deepEqual(subjects.filter((x) => x.startsWith('[orch 주소 변경]')), ['[orch 주소 변경] env-b', '[orch 주소 변경] env-a'])
+    assert.deepEqual(
+      subjects.filter((x) => x.startsWith('[orch 주소 변경]')),
+      ['[orch 주소 변경] env-b', '[orch 주소 변경] env-a'],
+    )
     ok(await syncA(w))
     ok(await syncB(w))
     assert.equal(peerConfig(w.a).peers?.[0].coordinator, 'term_b_new')

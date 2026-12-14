@@ -49,7 +49,10 @@ describe('orca 래퍼 판정', () => {
   })
 
   test('원격 지정 없는 reply 는 다른 맥 메일이면 막고 같은 맥 worker 메일이면 진짜 orca 로 넘긴다', () => {
-    fx.inbox = [{ id: 'msg_local', from: 'term_worker' }, { id: 'msg_remote', from: 'term_far on peer-device' }]
+    fx.inbox = [
+      { id: 'msg_local', from: 'term_worker' },
+      { id: 'msg_remote', from: 'term_far on peer-device' },
+    ]
     try {
       assert.deepEqual(decide(['orchestration', 'reply', '--id', 'msg_local', '--body', 'b']), { bin: join(bin, 'orca') })
       const remote = decide(['orchestration', 'reply', '--id', 'msg_remote', '--body', 'b'])

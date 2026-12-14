@@ -57,7 +57,9 @@ function stageOf(cacheDir: string): string | null {
 
 // cleanup/steps/worktrees.ts 의 「마무리 빠짐」. 정리 출력의 FINISH-MISSING 줄을 그 Run 에 Orca 메시지로 옮긴다. 같은 PR 은 한 번만 쓴다
 function relayFinishMissing(repo: string, stdout: string, run: string | null): void {
-  const found = lines(stdout).map((line) => /^\s*FINISH-MISSING #(\d+) (.*)$/.exec(line)).filter((m) => m !== null)
+  const found = lines(stdout)
+    .map((line) => /^\s*FINISH-MISSING #(\d+) (.*)$/.exec(line))
+    .filter((m) => m !== null)
   if (found.length === 0) return
   const file = join(pathOf('state', repo), 'finish-missing.json')
   let seen: Record<string, unknown> = {}
@@ -72,9 +74,7 @@ function relayFinishMissing(repo: string, stdout: string, run: string | null): v
     if (Object.hasOwn(seen, m[1])) continue
     const unknownRun = m[2].includes('이 Run 의 worker 행이 없고 머지 뒤 마무리 표시가 없다')
     const command = `${orchWord()} queue finish ${m[1]} --repo ${shQuote(repo)}`
-    const hint = unknownRun
-      ? `담당 Run 을 모른다. 마무리를 뒤늦게 돌리려면 담당 Run 의 세션에서 실행한다: ${command}`
-      : `마무리를 뒤늦게 돌리려면 ${command}${run ? ` --run ${run}` : ''}`
+    const hint = unknownRun ? `담당 Run 을 모른다. 마무리를 뒤늦게 돌리려면 담당 Run 의 세션에서 실행한다: ${command}` : `마무리를 뒤늦게 돌리려면 ${command}${run ? ` --run ${run}` : ''}`
     try {
       sendNotice('FINISH-MISSING', Number(m[1]), `${m[2]}. ${hint}`, run)
       seen[m[1]] = iso()
@@ -95,7 +95,9 @@ function relayFinishMissing(repo: string, stdout: string, run: string | null): v
 
 // lib/cleanup/folder-retention.ts 의 expireApprovals 가 낸 APPROVAL-EXPIRED 줄을 카드의 Run 에 알린다. 같은 카드 id 는 한 번만 보낸다
 export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.now()): void {
-  const found = lines(stdout).map((line) => /^\s*APPROVAL-EXPIRED (\S+) (\S+) (.*)$/.exec(line)).filter((m) => m !== null)
+  const found = lines(stdout)
+    .map((line) => /^\s*APPROVAL-EXPIRED (\S+) (\S+) (.*)$/.exec(line))
+    .filter((m) => m !== null)
   const file = join(pathOf('state', repo), 'approval-expired.json')
   let seen: Record<string, unknown> = {}
   try {
@@ -136,7 +138,7 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
   const { report, errors } = reporter(ctx)
   const cacheDir = mkdtempSync(join(tmpdir(), 'orch-sweep-'))
   try {
-    const known = Object.fromEntries([...ctx.lookup.rows].flatMap(([run, result]) => result.ok ? [[run, result.rows]] : []))
+    const known = Object.fromEntries([...ctx.lookup.rows].flatMap(([run, result]) => (result.ok ? [[run, result.rows]] : [])))
     writeFileSync(join(cacheDir, 'known-workers.json'), JSON.stringify(known))
     // 4. 정리. Run 마다 그 Run 범위로 돈다. 원격 브랜치 정리는 저장소 공유 일이라 주 Run 의 차례에서만 한다
     for (const [i, { run, specsDir }] of runs.entries()) {

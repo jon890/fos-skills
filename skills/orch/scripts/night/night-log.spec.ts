@@ -58,10 +58,11 @@ function run(args: string[], extra: NodeJS.ProcessEnv = {}) {
 function writeRecord(date: string, body: { decided?: string[]; handled?: string[]; ask?: string[] }) {
   const file = recordPath(repo, date)
   mkdirSync(join(file, '..'), { recursive: true })
-  const items = (lines: string[] = []) => lines.map((line) => {
-    const [time, ...rest] = line.split(' ')
-    return { time, text: rest.join(' ') }
-  })
+  const items = (lines: string[] = []) =>
+    lines.map((line) => {
+      const [time, ...rest] = line.split(' ')
+      return { time, text: rest.join(' ') }
+    })
   writeFileSync(file, renderRecord({ date, decided: items(body.decided), handled: items(body.handled), ask: items(body.ask) }))
   return file
 }
@@ -97,8 +98,14 @@ describe('날짜 경계', () => {
     process.env.ORCH_DIR = join(repo, '.orch')
     writeRecord('2026-12-12', { decided: ['01:00 오늘 것'] })
     writeRecord('2026-12-11', { decided: ['23:00 어제 것'] })
-    assert.deepEqual(dueRecords(repo, MORNING).ok.map((r) => r.date), ['2026-12-11'])
-    assert.deepEqual(dueRecords(repo, new Date('2026-12-12T21:00:00Z')).ok.map((r) => r.date), ['2026-12-11', '2026-12-12'])
+    assert.deepEqual(
+      dueRecords(repo, MORNING).ok.map((r) => r.date),
+      ['2026-12-11'],
+    )
+    assert.deepEqual(
+      dueRecords(repo, new Date('2026-12-12T21:00:00Z')).ok.map((r) => r.date),
+      ['2026-12-11', '2026-12-12'],
+    )
   })
 })
 
@@ -111,8 +118,14 @@ describe('기록 꼴과 add', () => {
     assert.match(r.stdout, new RegExp(`^NIGHT-ADDED ${date} ask .+/\\.orch/night-log/${date}\\.md\\n$`))
     const parsed = parseRecord(readFileSync(join(repo, '.orch', 'night-log', `${date}.md`), 'utf8'), date)
     assert.ok(parsed.ok)
-    assert.deepEqual(parsed.record.decided.map((i) => i.text), ['리뷰 반영 PR 을 대신 머지했다'])
-    assert.deepEqual(parsed.record.ask.map((i) => i.text), ['배포 시각을 언제로 할까'])
+    assert.deepEqual(
+      parsed.record.decided.map((i) => i.text),
+      ['리뷰 반영 PR 을 대신 머지했다'],
+    )
+    assert.deepEqual(
+      parsed.record.ask.map((i) => i.text),
+      ['배포 시각을 언제로 할까'],
+    )
     assert.match(parsed.record.ask[0].time, /^\d\d:\d\d$/)
     assert.equal(run(['check']).stdout, `NIGHT-OK ${date}\n`)
   })
@@ -165,7 +178,9 @@ describe('기록 꼴과 add', () => {
 })
 
 describe('아침 처리', () => {
-  beforeEach(() => { process.env.ORCH_DIR = join(repo, '.orch') })
+  beforeEach(() => {
+    process.env.ORCH_DIR = join(repo, '.orch')
+  })
 
   test('요약 카드에서 건수와 날짜별 기록을 담은 HTML을 열고, 질문 카드와 기록 정리도 마친다', () => {
     const files = [
@@ -182,7 +197,10 @@ describe('아침 처리', () => {
     assert.equal(summaries[0].then, '읽음 표시만 한다')
     const body = readFileSync(summaries[0].preview!.path, 'utf8')
     const order = ['2026-12-09', '2026-12-10', '2026-12-11'].map((date) => body.indexOf(`<summary>${date}</summary>`))
-    assert.ok(order.every((i, n) => i >= 0 && (n === 0 || i > order[n - 1])), body)
+    assert.ok(
+      order.every((i, n) => i >= 0 && (n === 0 || i > order[n - 1])),
+      body,
+    )
     assert.match(summaries[0].preview!.path, /\.orch\/previews\/night-log-2026-12-12\/summary-[0-9a-f]{12}\.html$/)
     assert.match(body, /<p class="lead">머지 완료 기록 1건, 막힘 기록 1건, 아침에 물을 것 3건<\/p>/)
     assert.ok(body.indexOf('class="lead"') < order[0])
@@ -198,7 +216,10 @@ describe('아침 처리', () => {
     assert.ok(asks.every((c) => c.preview?.path.endsWith('.md')))
     assert.equal(lines.filter((l) => l.startsWith('NIGHT-REPORT ')).length, 1)
     assert.equal(lines.filter((l) => l.startsWith('NIGHT-ASK ')).length, 3)
-    assert.deepEqual(lines.filter((l) => l.startsWith('NIGHT-DONE ')).map((l) => l.split(' ')[1]), ['2026-12-09', '2026-12-10', '2026-12-11'])
+    assert.deepEqual(
+      lines.filter((l) => l.startsWith('NIGHT-DONE ')).map((l) => l.split(' ')[1]),
+      ['2026-12-09', '2026-12-10', '2026-12-11'],
+    )
     for (const file of files) assert.equal(existsSync(file), false)
     assert.deepEqual(readdirSync(trash).sort(), ['2026-12-09.md', '2026-12-10.md', '2026-12-11.md'])
     assert.deepEqual(readProgress(repo).records, {})
@@ -226,14 +247,24 @@ describe('아침 처리', () => {
     writeRecord('2026-12-10', { decided: ['23:00 결정'], ask: ['02:00 질문 하나'] })
     writeRecord('2026-12-11', { ask: ['03:00 질문 둘'] })
     let calls = 0
-    assert.throws(() => runMorning(MORNING, () => { calls += 1; if (calls === 2) throw new Error('끊김') }), /끊김/)
+    assert.throws(
+      () =>
+        runMorning(MORNING, () => {
+          calls += 1
+          if (calls === 2) throw new Error('끊김')
+        }),
+      /끊김/,
+    )
     const progress = readProgress(repo)
     assert.equal(progress.pendingSummary, null)
     assert.equal(Object.values(progress.records).filter((r) => r.summary).length, 2)
     assert.equal(approvals().entries.filter((c) => c.id.startsWith('night-ask-')).length, 1)
     const lines = runMorning(MORNING)
     assert.equal(lines.filter((l) => l.startsWith('NIGHT-REPORT ')).length, 0)
-    assert.deepEqual(lines.filter((l) => l.startsWith('NIGHT-REPORTED ')), ['NIGHT-REPORTED 2026-12-10', 'NIGHT-REPORTED 2026-12-11'])
+    assert.deepEqual(
+      lines.filter((l) => l.startsWith('NIGHT-REPORTED ')),
+      ['NIGHT-REPORTED 2026-12-10', 'NIGHT-REPORTED 2026-12-11'],
+    )
     // 첫 실행은 질문 카드를 올린 직후 끊겨 NIGHT-ASK 를 내지 못했다. 다시 돌린 실행이 같은 카드를 돌려받고 두 질문을 한 번씩 알린다
     assert.equal(lines.filter((l) => l.startsWith('NIGHT-ASK ')).length, 2, lines.join('\n'))
     const cards = approvals().entries
@@ -244,12 +275,21 @@ describe('아침 처리', () => {
 
   test('요약 카드를 올린 직후 끊기면 다음 실행이 같은 묶음을 같은 카드로 끝내고 요약 보고를 한 번 낸다', () => {
     writeRecord('2026-12-11', { decided: ['23:00 결정'] })
-    assert.throws(() => runMorning(MORNING, () => { throw new Error('끊김') }), /끊김/)
+    assert.throws(
+      () =>
+        runMorning(MORNING, () => {
+          throw new Error('끊김')
+        }),
+      /끊김/,
+    )
     assert.deepEqual(readProgress(repo).pendingSummary?.dates, ['2026-12-11'])
     writeRecord('2026-12-10', { handled: ['01:00 뒤늦게 고친 기록'] })
     const lines = runMorning(MORNING)
     const summaries = approvals().entries.filter((c) => c.id.startsWith('night-summary-'))
-    assert.deepEqual(summaries.map((c) => c.id), [summaryCardId(['2026-12-11']), summaryCardId(['2026-12-10'])])
+    assert.deepEqual(
+      summaries.map((c) => c.id),
+      [summaryCardId(['2026-12-11']), summaryCardId(['2026-12-10'])],
+    )
     assert.equal(lines.filter((l) => l.startsWith('NIGHT-REPORT ')).length, 2)
     assert.equal(lines.filter((l) => l.startsWith('NIGHT-DONE ')).length, 2)
   })
@@ -295,7 +335,10 @@ describe('명령 표', () => {
   test('orch night add, check, morning 이 night/night-log.ts 로 풀린다', async () => {
     const { COMMANDS } = await import('../lib/commands.ts')
     const rows = COMMANDS.filter((c) => c.group === 'night').map((c) => [c.verb, c.script])
-    assert.deepEqual(rows, [['add', 'night/night-log.ts'], ['check', 'night/night-log.ts'], ['morning', 'night/night-log.ts']])
+    assert.deepEqual(rows, [
+      ['add', 'night/night-log.ts'],
+      ['check', 'night/night-log.ts'],
+      ['morning', 'night/night-log.ts'],
+    ])
   })
 })
-

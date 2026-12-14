@@ -44,7 +44,10 @@ const ENTRY: Entry = {
   usage: USAGE,
   help: HELP,
   spec: {
-    options: [{ name: 'older-than-days', value: true, float: true, required: true }, { name: 'apply', value: false }],
+    options: [
+      { name: 'older-than-days', value: true, float: true, required: true },
+      { name: 'apply', value: false },
+    ],
     positionals: [{ name: 'orphan_json', nargs: 1 }],
   },
 }
@@ -105,7 +108,21 @@ export function main(argv: string[]): number {
     items = data.orphans
     // 삭제 전에 모든 항목을 검사한다. 하나라도 틀리면 아무것도 지우지 않고 입력 오류로 끝낸다
     const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
-    if (typeof base !== 'string' || !finite(data.created) || !Array.isArray(items) || items.some((i) => i === null || typeof i !== 'object' || !['path', 'cwd', 'newest_mtime'].every((k) => k in i) || typeof i.path !== 'string' || typeof i.cwd !== 'string' || !finite(i.newest_mtime) || (i.size_bytes !== undefined && i.size_bytes !== null && !finite(i.size_bytes)))) {
+    if (
+      typeof base !== 'string' ||
+      !finite(data.created) ||
+      !Array.isArray(items) ||
+      items.some(
+        (i) =>
+          i === null ||
+          typeof i !== 'object' ||
+          !['path', 'cwd', 'newest_mtime'].every((k) => k in i) ||
+          typeof i.path !== 'string' ||
+          typeof i.cwd !== 'string' ||
+          !finite(i.newest_mtime) ||
+          (i.size_bytes !== undefined && i.size_bytes !== null && !finite(i.size_bytes)),
+      )
+    ) {
       throw new Error('survey_sessions.ts --json-out 형식이 아니다')
     }
     surveyedAt = data.created as number

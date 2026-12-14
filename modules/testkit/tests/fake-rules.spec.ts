@@ -10,7 +10,10 @@ const cases: { name: string; rules: FakeRule[]; args: string[]; expect: { stdout
   { name: '규칙 없음', rules: [], args: ['a'], expect: { stdout: '', stderr: '', code: 0 } },
   {
     name: '첫 규칙 우선',
-    rules: [{ args: ['a'], stdout: 'first' }, { args: ['a'], stdout: 'second' }],
+    rules: [
+      { args: ['a'], stdout: 'first' },
+      { args: ['a'], stdout: 'second' },
+    ],
     args: ['a'],
     expect: { stdout: 'first', stderr: '', code: 0 },
   },

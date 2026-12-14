@@ -16,7 +16,11 @@ const state = (lines: string[]) => lines.filter((line) => STATE.test(line))
 function check(repo: Repo, phases: Entry[][], extra: string[] = []) {
   repo.file('docs/flow.md')
   const name = 'plan1-x'
-  writePlan(repo, name, phases.map((entries) => ({ entries })))
+  writePlan(
+    repo,
+    name,
+    phases.map((entries) => ({ entries })),
+  )
   return verify(repo, [name, ...extra])
 }
 
@@ -67,7 +71,12 @@ test('glob 삭제는 뒤 phase 에서 보인다', () => {
 
 test('생략 경로는 변경 파일 표에서 위반이고 옛 Critical Files 에서는 경고다', () => {
   // 생성 검사가 경고로 통과시킨 경로를 커밋 전 staged 대조가 막던 불일치의 재현이다
-  const r = check(new Repo(), [[['src/.../app.py', '수정'], ['src/*.py', '신규']]])
+  const r = check(new Repo(), [
+    [
+      ['src/.../app.py', '수정'],
+      ['src/*.py', '신규'],
+    ],
+  ])
   assert.equal(state(r.violations).length, 1, r.violations.join('\n'))
   assert.ok(has(r.violations, '변경 파일에는 생략하지 않은 경로가 필요하다: src/.../app.py'))
   assert.equal(state(r.warnings).length, 1, r.warnings.join('\n'))
@@ -93,7 +102,12 @@ test('동적 라우트 조각은 문자 그대로의 경로다', () => {
   const route = 'web/src/app/api/x/[id]/files/[...path]/route.ts'
   const repo = new Repo()
   repo.file(route)
-  const ok = check(repo, [[[route, '수정'], ['web/src/app/[[...slug]]/page.tsx', '신규']]])
+  const ok = check(repo, [
+    [
+      [route, '수정'],
+      ['web/src/app/[[...slug]]/page.tsx', '신규'],
+    ],
+  ])
   assert.deepEqual(state(ok.violations), [], ok.violations.join('\n'))
   assert.deepEqual(state(ok.warnings), [])
   // 한 글자 디렉터리는 [id] 문자 클래스에 맞지만 문자 그대로 대조하므로 존재로 보지 않는다
@@ -132,13 +146,7 @@ test('glob 문자 클래스의 역순 범위는 오류가 아니라 Python fnmat
 })
 
 test('앞 phase 가 신규로 둔 glob 은 존재로 센다', () => {
-  const r = check(new Repo(), [
-    [['src/dto/*.java', '신규']],
-    [['src/dto/Foo.java', '수정']],
-    [['src/dto/Foo.java', '삭제']],
-    [['src/dto/Foo.java', '수정']],
-    [['src/other/Foo.java', '수정']],
-  ])
+  const r = check(new Repo(), [[['src/dto/*.java', '신규']], [['src/dto/Foo.java', '수정']], [['src/dto/Foo.java', '삭제']], [['src/dto/Foo.java', '수정']], [['src/other/Foo.java', '수정']]])
   const out = state(r.violations)
   assert.equal(out.length, 2, out.join('\n'))
   assert.ok(out[0].includes('phase-04.md') && out[0].includes('src/dto/Foo.java'))
@@ -147,13 +155,7 @@ test('앞 phase 가 신규로 둔 glob 은 존재로 센다', () => {
 
 test('앞 phase 의 신규 glob 안쪽 glob 도 존재로 센다', () => {
   // 앞 phase 가 backend/** 를 신규로 두고 뒤 phase 가 backend/tasks/** 를 삭제하던 계획서의 재현이다
-  const r = check(new Repo(), [
-    [['backend/**', '신규']],
-    [['backend/tasks/**', '삭제']],
-    [['backend/tasks/**', '삭제']],
-    [['backend/tasks/a.py', '수정']],
-    [['backend/src/*.py', '수정']],
-  ])
+  const r = check(new Repo(), [[['backend/**', '신규']], [['backend/tasks/**', '삭제']], [['backend/tasks/**', '삭제']], [['backend/tasks/a.py', '수정']], [['backend/src/*.py', '수정']]])
   const out = state(r.violations)
   assert.equal(out.length, 2, out.join('\n'))
   assert.ok(out[0].includes('phase-03.md') && out[1].includes('phase-04.md'), out.join('\n'))
@@ -202,10 +204,7 @@ test('변경 파일 행의 형식 오류와 중복을 알린다', () => {
   const repo = new Repo()
   repo.file('docs/flow.md')
   writePlan(repo, 'plan1-x', [{ entries: [] }])
-  repo.file(
-    'tasks/plan1-x/phase-01.md',
-    require_text('## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n| `a.py` | 수정 | 덤 |\n| `b.py` | 이동 |\n| `c.py` | 신규 |\n| `c.py` | 신규 |\n'),
-  )
+  repo.file('tasks/plan1-x/phase-01.md', require_text('## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n| `a.py` | 수정 | 덤 |\n| `b.py` | 이동 |\n| `c.py` | 신규 |\n| `c.py` | 신규 |\n'))
   const r = verify(repo, ['plan1-x', '--audit'])
   assert.ok(has(r.violations, '변경 파일 행은 파일과 변경 두 칸이어야 한다'), r.violations.join('\n'))
   assert.ok(has(r.violations, '변경 파일 행의 경로 또는 변경 종류가 잘못됐다'))
@@ -232,7 +231,10 @@ test('4단계에서 먼저 쓴 커밋 전 docs 는 경고이고 나머지는 위
   committed.file('docs/adr/012-queue.md', '# ADR\n')
   const warn = check(committed, [[['docs/adr/012-queue.md', '신규']]])
   assert.deepEqual(state(warn.violations), [])
-  assert.ok(warn.warnings.some((w) => w.includes('docs/adr/012-queue.md') && w.includes('넣지 않는다')), warn.warnings.join('\n'))
+  assert.ok(
+    warn.warnings.some((w) => w.includes('docs/adr/012-queue.md') && w.includes('넣지 않는다')),
+    warn.warnings.join('\n'),
+  )
 
   // 커밋한 docs 의 신규는 그대로 위반이다
   const already = new Repo('plan-docs-', true)
@@ -405,7 +407,15 @@ test('staged: 메타데이터가 다른 파일이나 빠진 테스트를 가리�
   const { repo, planDirs } = metadataRepo()
   const dir = planDirs[0]
   repo.file(`${dir}/index.json`, '{"current_phase": 2}\n')
-  const unrelated = ['tasks/plan2-other/index.json', `${planDirs[1]}/phase-02.md`, `${dir}/notes.md`, `${planDirs[1]}/verification-plan.md`, `${dir}/nested/phase-02.md`, `${planDirs[1]}/remote-verification.md`, 'src/app.py']
+  const unrelated = [
+    'tasks/plan2-other/index.json',
+    `${planDirs[1]}/phase-02.md`,
+    `${dir}/notes.md`,
+    `${planDirs[1]}/verification-plan.md`,
+    `${dir}/nested/phase-02.md`,
+    `${planDirs[1]}/remote-verification.md`,
+    'src/app.py',
+  ]
   for (const rel of unrelated) repo.file(rel, 'unrelated\n')
   repo.git('add', '.')
   const phase = `${dir}/phase-01.md`
@@ -499,9 +509,10 @@ test('staged: staged 변경이 없으면 위반이다', () => {
 function goodPlan(repo: Repo, name = 'plan1-app', tasksDir = 'tasks') {
   repo.file('src/app.py')
   repo.file('docs/flow.md')
-  const phase = require_text(
-    '## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n| `src/app.py` | 신규 |\n| `tests/test_app.py` | 신규 |\n## 마감\nindex.json status completed\n',
-  ).replace('## 작업 항목\n### 1. 작업', '## 작업 항목\n### 1. `tests/test_app.py` 추가')
+  const phase = require_text('## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n| `src/app.py` | 신규 |\n| `tests/test_app.py` | 신규 |\n## 마감\nindex.json status completed\n').replace(
+    '## 작업 항목\n### 1. 작업',
+    '## 작업 항목\n### 1. `tests/test_app.py` 추가',
+  )
   repo.file(`${tasksDir}/${name}/phase-01.md`, phase)
   repo.file(`${tasksDir}/${name}/index.json`, indexJson(name, 1))
 }
@@ -557,7 +568,10 @@ test('마지막 phase 가 완료 표시를 요구하지 않는다', () => {
     {
       work: '### 1. `tests/test_app.py` 추가',
       command: 'pytest tests/test_app.py',
-      entries: [['src/app.py', '수정'], ['tests/test_app.py', '신규']],
+      entries: [
+        ['src/app.py', '수정'],
+        ['tests/test_app.py', '신규'],
+      ],
     },
   ])
   const r = verify(repo, ['plan2-app'])
@@ -572,7 +586,10 @@ test('접두사 계획은 tasks 경로를 바꿔 검사한다', () => {
     {
       work: '### 1. `frontend/tests/test_app.py` 추가',
       command: 'pytest frontend/tests/test_app.py',
-      entries: [['frontend/src/app.py', '신규'], ['frontend/tests/test_app.py', '신규']] as Entry[],
+      entries: [
+        ['frontend/src/app.py', '신규'],
+        ['frontend/tests/test_app.py', '신규'],
+      ] as Entry[],
       evidence: '`frontend/docs/flow.md`',
     },
   ]
@@ -592,7 +609,11 @@ test('node --test 와 파일을 지정한 pnpm 테스트, 동적 라우트를 �
     {
       work: '### 1. `web/test/unit/a.test.ts` 추가\n### 2. `web/tests/b.spec.ts` 추가',
       command: 'node --test test/unit/a.test.ts\npnpm test:browser b.spec.ts',
-      entries: [[route, '수정'], ['web/test/unit/a.test.ts', '신규'], ['web/tests/b.spec.ts', '신규']],
+      entries: [
+        [route, '수정'],
+        ['web/test/unit/a.test.ts', '신규'],
+        ['web/tests/b.spec.ts', '신규'],
+      ],
     },
   ])
   const r = verify(repo, ['plan1-route'])
@@ -624,12 +645,19 @@ test('산문 위반은 검사 이름을 줄에 낸다', () => {
   assert.ok(has(r.violations, '모호한 범위 지시: 전체 삭제를 한다'), r.violations.join('\n'))
   assert.ok(has(r.violations, '사람 의존 검증: 직접 확인한다'))
   assert.ok(!has(r.violations, '전체 삭제 경로'))
-  assert.match(r.violations.find((line) => line.includes('모호한 범위 지시'))!, /phase-01\.md:\d+ — 모호한 범위 지시: 전체 삭제를 한다$/)
+  assert.match(
+    r.violations.find((line) => line.includes('모호한 범위 지시'))!,
+    /phase-01\.md:\d+ — 모호한 범위 지시: 전체 삭제를 한다$/,
+  )
 })
 
 test('계획과 staged 에서 새 JS 를 실행 허용 목록과 대조한다', () => {
   const policy = JSON.stringify({ entry_js: ['src/allowed.js'], legacy: [] })
-  const entries: Entry[] = [['src/new.js', '신규'], ['src/allowed.js', '신규'], ['src/new.ts', '신규']]
+  const entries: Entry[] = [
+    ['src/new.js', '신규'],
+    ['src/allowed.js', '신규'],
+    ['src/new.ts', '신규'],
+  ]
   const planned = new Repo()
   planned.file('scripts/repo-checks/runtime-policy.json', policy)
   const result = check(planned, [entries])
@@ -652,10 +680,14 @@ test('계획과 staged 에서 새 JS 를 실행 허용 목록과 대조한다', 
   assert.ok(!has(good.violations, 'runtime-policy 허용 목록'), good.stdout)
 })
 
-
 test('계획에서 정책을 같은 phase 나 앞 phase 에 수정하면 staged 검사에 맡긴다', () => {
   for (const phases of [
-    [[['src/new.js', '신규'], ['scripts/repo-checks/runtime-policy.json', '수정']]],
+    [
+      [
+        ['src/new.js', '신규'],
+        ['scripts/repo-checks/runtime-policy.json', '수정'],
+      ],
+    ],
     [[['scripts/repo-checks/runtime-policy.json', '수정']], [['src/new.js', '신규']]],
   ] as Entry[][][]) {
     const repo = new Repo()
@@ -665,12 +697,14 @@ test('계획에서 정책을 같은 phase 나 앞 phase 에 수정하면 staged 
   }
 })
 
-
 test('계획과 staged 검사에서 mjs 와 cjs 도 확인한다', () => {
   const repo = stagedRepo()
   repo.file('scripts/repo-checks/runtime-policy.json', JSON.stringify({ entry_js: [], legacy: [] }))
   commitAll(repo)
-  const entries: Entry[] = [['src/a.mjs', '신규'], ['src/b.cjs', '신규']]
+  const entries: Entry[] = [
+    ['src/a.mjs', '신규'],
+    ['src/b.cjs', '신규'],
+  ]
   const planned = check(repo, [entries])
   assert.equal(planned.violations.filter((line) => line.includes('runtime-policy 허용 목록')).length, 2)
   for (const [rel] of entries) repo.file(rel, '')
@@ -678,7 +712,6 @@ test('계획과 staged 검사에서 mjs 와 cjs 도 확인한다', () => {
   const rows = entries.map(([rel, action]) => `| \`${rel}\` | ${action} |`).join('\n')
   assert.equal(staged(repo, rows).violations.filter((line) => line.includes('runtime-policy 허용 목록')).length, 2)
 })
-
 
 test('정책이 깨졌거나 형식이 다르면 경고하고 다른 검사는 계속한다', () => {
   for (const policy of ['{', '{}', '{"entry_js":[1],"legacy":[]}']) {
@@ -695,7 +728,6 @@ test('정책이 깨졌거나 형식이 다르면 경고하고 다른 검사는 �
     assert.equal(checked.code, 0)
   }
 })
-
 
 test('정책이 없는 저장소는 새 JS 검사를 건너뛴다', () => {
   const repo = new Repo()
@@ -721,7 +753,10 @@ test('옛 표기 신규·수정 도 신규/수정 과 같이 읽는다', () => {
   const repo = new Repo()
   repo.file('src/app.py')
   const concrete = check(repo, [[['src/app.py', '신규·수정']]])
-  assert.ok(concrete.violations.some((line) => line.includes('신규/수정은 glob 행에만 쓴다') && line.endsWith(': src/app.py')), concrete.violations.join('\n'))
+  assert.ok(
+    concrete.violations.some((line) => line.includes('신규/수정은 glob 행에만 쓴다') && line.endsWith(': src/app.py')),
+    concrete.violations.join('\n'),
+  )
   const legacy = commitSrc('src/gen/a.png')
   legacy.file('src/gen/a.png', 'new\n')
   legacy.file('src/gen/b.png', 'new\n')
@@ -741,7 +776,10 @@ test('staged: 저장소 루트에 없는 경로는 --tasks-dir 기준으로 찾�
 
 test('staged: 찾지 못한 phase 는 저장소 루트 기준 경로 예시를 알린다', () => {
   const repo = stagedRepo()
-  for (const args of [['--staged', '1'], ['--staged', 'plan1-x/phase-01.md', '--tasks-dir', 'docs/tasks']]) {
+  for (const args of [
+    ['--staged', '1'],
+    ['--staged', 'plan1-x/phase-01.md', '--tasks-dir', 'docs/tasks'],
+  ]) {
     const r = verify(repo, args)
     assert.equal(r.code, 2, args.join(' '))
     assert.ok(r.stderr.includes('phase 파일을 찾지 못했다') && r.stderr.includes('저장소 루트 기준 phase 파일 경로'), r.stderr)

@@ -83,9 +83,7 @@ export function parseTurn(text: string): QueueTurn | null {
   const row = raw as Record<string, unknown>
   if (!Number.isInteger(row.pid) || !Array.isArray(row.prs) || !row.prs.every((n) => Number.isInteger(n))) return null
   if (!(row.pr === null || Number.isInteger(row.pr)) || typeof row.phase !== 'string' || typeof row.since !== 'string') return null
-  const held = Array.isArray(row.held)
-    ? row.held.filter((h): h is Held => typeof h === 'object' && h !== null && Number.isInteger((h as Held).pr) && typeof (h as Held).reason === 'string')
-    : []
+  const held = Array.isArray(row.held) ? row.held.filter((h): h is Held => typeof h === 'object' && h !== null && Number.isInteger((h as Held).pr) && typeof (h as Held).reason === 'string') : []
   return { pid: row.pid as number, prs: row.prs as number[], pr: row.pr as number | null, phase: row.phase, since: row.since, held }
 }
 
@@ -190,7 +188,11 @@ export function queueTree(pid: number): string[] {
   const picked = new Set([pid])
   for (let grew = true; grew;) {
     grew = false
-    for (const row of rows) if (!picked.has(row.pid) && picked.has(row.ppid)) { picked.add(row.pid); grew = true }
+    for (const row of rows)
+      if (!picked.has(row.pid) && picked.has(row.ppid)) {
+        picked.add(row.pid)
+        grew = true
+      }
   }
   return rows.filter((row) => picked.has(row.pid)).map((row) => row.line)
 }

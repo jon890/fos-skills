@@ -33,15 +33,22 @@ describe('git 메모리 가짜의 계약', () => {
   })
 
   test('계약 기록은 가짜가 지원하는 명령을 모두 한 번 이상 부른다', () => {
-    const called = new Set(CONTRACT.steps.flatMap((step) => 'git' in step ? [step.git[0] === '-c' ? step.git[2] : step.git[0]] : []))
-    assert.deepEqual(SUPPORTED_COMMANDS.filter((name) => !called.has(name)), [])
+    const called = new Set(CONTRACT.steps.flatMap((step) => ('git' in step ? [step.git[0] === '-c' ? step.git[2] : step.git[0]] : [])))
+    assert.deepEqual(
+      SUPPORTED_COMMANDS.filter((name) => !called.has(name)),
+      [],
+    )
   })
 
   test('지원하지 않는 명령과 옵션은 조용히 넘기지 않고 129 로 끝낸다', () => {
     const fake = new MemoryGit()
     const root = realpathSync(tempDir('git-memory-unsupported-'))
     fake.run(['init', '-q', root])
-    for (const args of [['rebase', 'main'], ['status', '--short'], ['commit', '--amend', '-m', 'x']]) {
+    for (const args of [
+      ['rebase', 'main'],
+      ['status', '--short'],
+      ['commit', '--amend', '-m', 'x'],
+    ]) {
       const done = fake.run(args, { cwd: root })
       assert.equal(done.code, 129, args.join(' '))
       assert.match(done.stderr, /git-memory: 지원하지 않는다/)

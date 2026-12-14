@@ -54,7 +54,11 @@ type Owner = { pid: number; identity: string; token: string; at: string; note: s
 
 function parseOwner(text: string): Owner | null {
   let raw: unknown
-  try { raw = JSON.parse(text) } catch { return null }
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return null
+  }
   if (typeof raw !== 'object' || raw === null) return null
   const row = raw as Record<string, unknown>
   if (!Number.isInteger(row.pid) || Number(row.pid) < 1 || typeof row.identity !== 'string' || typeof row.token !== 'string') return null
@@ -65,14 +69,22 @@ function parseOwner(text: string): Owner | null {
 function liveness(owner: Owner | null): 'live' | 'dead' | { unknown: string } {
   if (owner === null || !alive(owner.pid)) return 'dead'
   let now: string | null
-  try { now = identity(owner.pid) } catch (e) { return { unknown: (e as Error).message } }
+  try {
+    now = identity(owner.pid)
+  } catch (e) {
+    return { unknown: (e as Error).message }
+  }
   return now === owner.identity ? 'live' : 'dead'
 }
 
 // 기다리지 않고 한 번 잡는다. token 은 이 프로세스가 잡는 실행권에 함께 쓸 값, inherit 는 부모가 넘긴 token 이다
 export function takeClaim(file: string, opts: { note?: string; token?: string; inherit?: string } = {}): Take {
   let own: string | null
-  try { own = identity(process.pid) } catch (e) { return { kind: 'unknown', reason: (e as Error).message } }
+  try {
+    own = identity(process.pid)
+  } catch (e) {
+    return { kind: 'unknown', reason: (e as Error).message }
+  }
   if (!own) return { kind: 'unknown', reason: '이 프로세스의 시작 시각과 명령줄을 읽지 못했다' }
   const token = opts.token ?? newToken()
   const owner = JSON.stringify({ pid: process.pid, identity: own, token, at: new Date().toISOString(), note: opts.note ?? '' })
@@ -106,7 +118,11 @@ function releaseOwned(file: string, owner: string): void {
 export function releaseClaim(claim: Claim): void {
   releaseOwned(claim.file, claim.owner)
   // 비었으면 폴더도 지운다. 잡는 쪽의 임시 디렉터리가 이 폴더 안에 있어, 잡는 중에는 비지 않는다
-  try { rmdirSync(dirname(claim.file)) } catch { /* 다른 실행권이 있다 */ }
+  try {
+    rmdirSync(dirname(claim.file))
+  } catch {
+    /* 다른 실행권이 있다 */
+  }
 }
 
 // token 으로 쥔 실행권을 놓는다. 머지 큐가 보류로 뺀 PR 을 큐가 끝나기 전에 다시 걸 수 있게 하는 데 쓴다.
@@ -122,7 +138,11 @@ export function releaseByToken(file: string, tokens: string[]): void {
 // 죽었는지는 pid 만 본다. pid 가 다시 쓰인 실행권은 그 PR 을 다시 잡을 때 identity 로 회수한다. now 는 테스트가 시각을 앞당길 때 준다
 export function sweepClaims(dir: string, now: number = Date.now()): void {
   let entries: string[]
-  try { entries = readdirSync(dir) } catch { return }
+  try {
+    entries = readdirSync(dir)
+  } catch {
+    return
+  }
   for (const entry of entries) {
     const path = join(dir, entry)
     try {
@@ -135,14 +155,13 @@ export function sweepClaims(dir: string, now: number = Date.now()): void {
       const seen: Seen | null = peek(path)
       const pid = seen ? parseOwner(seen.owner)?.pid : undefined
       if (seen && (pid === undefined || !alive(pid))) reclaimDead(path, seen)
-    } catch { /* 다른 실행이 치웠다 */ }
+    } catch {
+      /* 다른 실행이 치웠다 */
+    }
   }
 }
 
-export type Claimed =
-  | { kind: 'ok'; claims: Claim[] }
-  | { kind: 'held'; held: { pr: string; holder: Holder }[] }
-  | { kind: 'unknown'; reason: string }
+export type Claimed = { kind: 'ok'; claims: Claim[] } | { kind: 'held'; held: { pr: string; holder: Holder }[] } | { kind: 'unknown'; reason: string }
 
 // PR 여럿을 모두 잡거나 하나도 잡지 않는다. 일부만 잡고 이어 가면 묶음(--chain)과 순서가 깨진다.
 // 번호가 낮은 PR 부터 잡고, 다른 쪽이 쥐었거나 확인하지 못한 첫 PR 에서 멈춰 이번에 잡은 것을 놓는다.

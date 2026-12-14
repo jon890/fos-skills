@@ -10,8 +10,13 @@ const SETTLED_TASK = new Set(['completed', 'failed', 'abandoned', 'canceled', 'c
 // 해제됐거나 비활성인 dispatch 는 살아 있는 worker 가 아니다. questions.ts 가 질문을 닫는 조건과 같다.
 export function dispatchReleased(row: Json): boolean {
   const resource = obj(row.resource)
-  return row.dispatchStatus === 'released' || row.dispatchStatus === 'dispatch_inactive' ||
-    row.terminalState === 'released' || resource.ownershipState === 'released' || resource.releaseState === 'released'
+  return (
+    row.dispatchStatus === 'released' ||
+    row.dispatchStatus === 'dispatch_inactive' ||
+    row.terminalState === 'released' ||
+    resource.ownershipState === 'released' ||
+    resource.releaseState === 'released'
+  )
 }
 
 export function lostWorkers(rows: Json[], watched: Set<unknown>): Lost[] {

@@ -57,8 +57,14 @@ type View = { number: number; title: string; url: string; headRefName: string; s
 
 export function main(argv: string[]): number {
   const options = {
-    pr: { type: 'string' }, repo: { type: 'string' }, 'specs-dir': { type: 'string' }, out: { type: 'string' },
-    'impl-agent': { type: 'string' }, 'review-worker': { type: 'boolean' }, force: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    pr: { type: 'string' },
+    repo: { type: 'string' },
+    'specs-dir': { type: 'string' },
+    out: { type: 'string' },
+    'impl-agent': { type: 'string' },
+    'review-worker': { type: 'boolean' },
+    force: { type: 'boolean' },
+    help: { type: 'boolean', short: 'h' },
   } as const
   let values
   let positionals: string[]
@@ -110,9 +116,7 @@ export function main(argv: string[]): number {
   if (!agent) return fail(`구현 worker 를 이력에서 찾지 못했다(브랜치 ${pr.headRefName}). --impl-agent claude|codex|grok 로 구현한 제공자를 알려 준다`)
   const reviewer = reviewerFor(agent)
   if (!reviewer) return fail(`구현 worker 의 제공자 ${agent} 는 다른 제공자를 정할 수 없다. 지시서를 직접 쓴다`)
-  const implementer = values['impl-agent'] && values['impl-agent'] !== history.found?.agent
-    ? { agent: values['impl-agent'], model: null, effort: null, dispatch: '-' }
-    : history.found!
+  const implementer = values['impl-agent'] && values['impl-agent'] !== history.found?.agent ? { agent: values['impl-agent'], model: null, effort: null, dispatch: '-' } : history.found!
 
   const specsDir = resolve(values['specs-dir'] ?? pathOf('specs', repo))
   const file = resolve(values.out ?? join(specsDir, `spec-review-pr-${pr.number}.md`))
@@ -136,7 +140,8 @@ export function main(argv: string[]): number {
   process.stdout.write(`REVIEW-SPEC-WORKER impl=${implementer.agent}${implementer.model ? `/${implementer.model}` : ''} review=${reviewer.agent}/${reviewer.model}/${reviewer.effort}\n`)
   process.stdout.write(`REVIEW-SPEC-FILL ${unfilled(text).join('; ')}\n`)
   if (pr.state !== 'OPEN') process.stdout.write(`REVIEW-SPEC-WARN PR #${pr.number} 의 상태가 ${pr.state} 다\n`)
-  if (!values['impl-agent'] && history.agents.length > 1) process.stdout.write(`REVIEW-SPEC-WARN 구현 이력의 제공자가 둘 이상이다(${history.agents.join(', ')}). 가장 늦은 ${agent} 를 기준으로 골랐다\n`)
+  if (!values['impl-agent'] && history.agents.length > 1)
+    process.stdout.write(`REVIEW-SPEC-WARN 구현 이력의 제공자가 둘 이상이다(${history.agents.join(', ')}). 가장 늦은 ${agent} 를 기준으로 골랐다\n`)
   return 0
 }
 

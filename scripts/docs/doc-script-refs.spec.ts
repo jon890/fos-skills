@@ -29,7 +29,10 @@ describe('문서가 부르는 스크립트', () => {
 
   for (const skill of skills) {
     test(`${skill} 의 문서가 부르는 스크립트가 있다`, () => {
-      const done = withRun((argv) => assert.fail(`문서 판정이 외부 명령을 불렀다: ${argv.join(' ')}`), () => checkScripts(join(ROOT, skill)))
+      const done = withRun(
+        (argv) => assert.fail(`문서 판정이 외부 명령을 불렀다: ${argv.join(' ')}`),
+        () => checkScripts(join(ROOT, skill)),
+      )
       assert.equal(done.code, 0, done.lines.join('\n'))
       assert.match(done.lines.join('\n'), /^OK-SCRIPTS \d+$/)
     })
@@ -53,7 +56,10 @@ describe('문서가 부르는 스크립트', () => {
     )
     assert.ok(entries.has('merge_queue'))
     for (const p of globSync('*.py', { cwd: ORCH_SCRIPTS })) entries.add(p.replace(/\.py$/, ''))
-    const joined = [...entries].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|')
+    const joined = [...entries]
+      .sort((a, b) => b.length - a.length)
+      .map(escapeRegExp)
+      .join('|')
     const old = new RegExp(`"\\$SKILL_DIR/bin/orch\\.ts"\\s+[a-z_-]+|(?:\\$SKILL_DIR|\\$\\{?ORCH_SCRIPTS\\}?)/(?:scripts/)?(?:[a-z]+/)?(?:${joined})\\.(?:ts|py)(?![\\p{L}\\p{N}_])`, 'u')
     // 산문의 맨 `<이름>.ts --옵션` 도 옛 꼴이다. 새 꼴은 `orch <묶음> <동작>` 이라 파일 이름에 옵션을 붙여 부르지 않는다.
     // 머리 주석을 가리키는 파일 이름 언급(예: `merge_queue.ts` 의 머리 주석)은 뒤에 옵션이 없어 걸리지 않는다

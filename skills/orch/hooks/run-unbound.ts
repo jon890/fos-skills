@@ -17,9 +17,7 @@ const deadline = Date.now() + LIMIT_MS
 const timeout = () => Math.max(1, deadline - Date.now())
 
 function currentRun(terminal: string | null): string | null | undefined {
-  const current = orcaJson<{ run?: { id?: unknown } | null; runId?: unknown }>(
-    ['orchestration', 'run-current', ...(terminal ? ['--from', terminal] : [])], { timeoutMs: timeout() },
-  )
+  const current = orcaJson<{ run?: { id?: unknown } | null; runId?: unknown }>(['orchestration', 'run-current', ...(terminal ? ['--from', terminal] : [])], { timeoutMs: timeout() })
   if (!current.ok) return undefined
   const run = current.data?.run?.id ?? current.data?.runId
   if (typeof run === 'string' && run) return run
@@ -28,9 +26,7 @@ function currentRun(terminal: string | null): string | null | undefined {
 
 function canCoordinate(terminal: string, run: string): boolean {
   // --peek 는 메시지를 읽음으로 표시하지 않고 이 터미널의 Dispatch 문맥을 돌려준다.
-  const checked = orcaJson<{ dispatchId?: unknown; runId?: unknown }>(
-    ['orchestration', 'check', '--terminal', terminal, '--peek', '--types', 'question'], { timeoutMs: timeout() },
-  )
+  const checked = orcaJson<{ dispatchId?: unknown; runId?: unknown }>(['orchestration', 'check', '--terminal', terminal, '--peek', '--types', 'question'], { timeoutMs: timeout() })
   return checked.ok && checked.data?.dispatchId === null && (checked.data.runId === null || checked.data.runId === run)
 }
 
@@ -78,28 +74,31 @@ function notice(repo: string): string | null {
   if (!terminal || current === undefined || (current !== null && current !== run)) return manual
 
   try {
-    return withOwnerLock(join(pathOf('state', repo), 'run-rebind.lock'), () => {
-      // 잠금을 잡은 뒤 다시 확인한다. 먼저 묶은 세션이 코디네이터로 나타나면 여기서 멈춘다.
-      if (Date.now() >= deadline) return manual
-      const bound = currentRun(terminal)
-      if (bound === undefined || (bound !== null && bound !== run)) return manual
-      const fresh = readRebindRun(run, timeout())
-      if (fresh.kind === 'unknown') return `${manual}\n${RUN_LOOKUP_NOTICE}`
-      if (fresh.kind === 'missing') return command(fresh)
-      if (fresh.coordinator === terminal && bound === run) return null
-      const still = runRebindTarget(repo, bound)
-      if (still?.run !== run) return manual
-      const terminals = terminalFacts(timeout())
-      if (typeof terminals === 'string' || !terminals.get(terminal)?.connected) return manual
-      // 막 시작한 코디네이터는 아직 agentIdentity 가 없을 수 있다. 연결된 코디네이터는 그대로 둔다.
-      if (fresh.coordinator && terminals.get(fresh.coordinator)?.connected) return manual
-      const handles = [fresh.coordinator, still.registeredTerminal === terminal ? null : still.registeredTerminal]
-        .filter((value): value is string => !!value)
-      if (!vacantCoordinator(handles, terminal, terminals) || !notWorkerOfRun(run, terminal) || Date.now() >= deadline) return manual
-      if (!canCoordinate(terminal, run) || Date.now() >= deadline) return manual
-      const result = orcaJson<unknown>(['orchestration', 'run-use', '--id', run, '--from', terminal], { timeoutMs: timeout() })
-      return result.ok ? `RUN-REBOUND ${run} 이 터미널에 다시 묶었다.` : manual
-    }, { waitMs: 0 })
+    return withOwnerLock(
+      join(pathOf('state', repo), 'run-rebind.lock'),
+      () => {
+        // 잠금을 잡은 뒤 다시 확인한다. 먼저 묶은 세션이 코디네이터로 나타나면 여기서 멈춘다.
+        if (Date.now() >= deadline) return manual
+        const bound = currentRun(terminal)
+        if (bound === undefined || (bound !== null && bound !== run)) return manual
+        const fresh = readRebindRun(run, timeout())
+        if (fresh.kind === 'unknown') return `${manual}\n${RUN_LOOKUP_NOTICE}`
+        if (fresh.kind === 'missing') return command(fresh)
+        if (fresh.coordinator === terminal && bound === run) return null
+        const still = runRebindTarget(repo, bound)
+        if (still?.run !== run) return manual
+        const terminals = terminalFacts(timeout())
+        if (typeof terminals === 'string' || !terminals.get(terminal)?.connected) return manual
+        // 막 시작한 코디네이터는 아직 agentIdentity 가 없을 수 있다. 연결된 코디네이터는 그대로 둔다.
+        if (fresh.coordinator && terminals.get(fresh.coordinator)?.connected) return manual
+        const handles = [fresh.coordinator, still.registeredTerminal === terminal ? null : still.registeredTerminal].filter((value): value is string => !!value)
+        if (!vacantCoordinator(handles, terminal, terminals) || !notWorkerOfRun(run, terminal) || Date.now() >= deadline) return manual
+        if (!canCoordinate(terminal, run) || Date.now() >= deadline) return manual
+        const result = orcaJson<unknown>(['orchestration', 'run-use', '--id', run, '--from', terminal], { timeoutMs: timeout() })
+        return result.ok ? `RUN-REBOUND ${run} 이 터미널에 다시 묶었다.` : manual
+      },
+      { waitMs: 0 },
+    )
   } catch {
     return manual
   }
@@ -111,9 +110,11 @@ try {
     const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()
     const line = notice(mainCheckout(cwd))
     if (line) {
-      process.stdout.write(JSON.stringify({
-        hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: line },
-      }) + '\n')
+      process.stdout.write(
+        JSON.stringify({
+          hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: line },
+        }) + '\n',
+      )
     }
   }
 } catch {

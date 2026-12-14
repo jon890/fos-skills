@@ -32,9 +32,7 @@ import type { ChildProcess } from 'node:child_process'
 import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { withOwnerLock } from '../owner-lock.ts'
-import {
-  boardItemId, boardTitle, checkedFollowups, dueFollowups, markDeployed, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups,
-} from '../../core/followups.ts'
+import { boardItemId, boardTitle, checkedFollowups, dueFollowups, markDeployed, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups } from '../../core/followups.ts'
 import type { Followup } from '../../core/followups.ts'
 import { boardPath, writeBoard } from '../board/board-file.ts'
 import { find, itemView, type BoardOp } from '../../../../../modules/work-board/ops.ts'
@@ -86,17 +84,21 @@ type Change<T> = (items: Followup[]) => { items: Followup[]; value: T }
 function locked<T, R>(repo: string, change: Change<T>, after: (items: Followup[], value: T) => R): R {
   const file = followupsFile(repo)
   makeParent(file, repo)
-  return withOwnerLock(`${file}.lock`, () => {
-    const before = readItems(file)
-    const got = change(before)
-    let items = before
-    if (got.items !== before) {
-      items = pruneFollowups(got.items, Date.now())
-      writeFileSync(`${file}.tmp`, `${JSON.stringify({ items }, null, 2)}\n`)
-      renameSync(`${file}.tmp`, file)
-    }
-    return after(items, got.value)
-  }, { waitMs: 90_000 })
+  return withOwnerLock(
+    `${file}.lock`,
+    () => {
+      const before = readItems(file)
+      const got = change(before)
+      let items = before
+      if (got.items !== before) {
+        items = pruneFollowups(got.items, Date.now())
+        writeFileSync(`${file}.tmp`, `${JSON.stringify({ items }, null, 2)}\n`)
+        renameSync(`${file}.tmp`, file)
+      }
+      return after(items, got.value)
+    },
+    { waitMs: 90_000 },
+  )
 }
 
 export function updateFollowups<T>(repo: string, change: Change<T>): T {
@@ -148,9 +150,7 @@ function mirrorBoard(repo: string, item: Followup, options: BoardOptions): strin
   if (item.board_item) return mirrorStep(file, item, item.board_item)
 
   const id = boardItemId(item.pr)
-  const op: BoardOp = item.done_at
-    ? { kind: 'set', id, status: 'done' }
-    : { kind: 'set', id, status: 'wait', fields: { title: boardTitle(item) }, detail: [item.text.replace(/\s+/g, ' ').trim()] }
+  const op: BoardOp = item.done_at ? { kind: 'set', id, status: 'done' } : { kind: 'set', id, status: 'wait', fields: { title: boardTitle(item) }, detail: [item.text.replace(/\s+/g, ' ').trim()] }
   const done = writeBoard(file, [op])
   if (!done.result.ok) return `실패: 보드 ${id}: ${done.stderr.replace(/\s+/g, ' ').trim()}`
   return `보드 ${id} ${item.done_at ? 'done' : 'wait'}`
@@ -160,7 +160,10 @@ function mirrorBoard(repo: string, item: Followup, options: BoardOptions): strin
 function mirrorStep(file: string, item: Followup, id: string): string {
   // 번호 앞에 #을 쓰면 기존 PR 머지 단계로 인식해 배포 뒤 확인까지 자동으로 끝낸다.
   const label = `배포 뒤 확인 (PR ${item.pr})`
-  const body = `${label} · ${item.text.replace(/(?:PR\s+)?#(?=\d)/gi, 'PR ').replace(/\s+/g, ' ').trim()}`
+  const body = `${label} · ${item.text
+    .replace(/(?:PR\s+)?#(?=\d)/gi, 'PR ')
+    .replace(/\s+/g, ' ')
+    .trim()}`
   const done = item.done_at !== null
   const status = `보드 ${id} 배포 뒤 확인 ${done ? 'done' : 'wait'}`
   let answer = status
@@ -171,7 +174,10 @@ function mirrorStep(file: string, item: Followup, id: string): string {
     const steps = view.lines.filter((line) => line.number !== null)
     const current = steps.find((line) => parseStepMark(line.text)?.body.startsWith(`${label} · `))
     answer = status
-    if (done && !current) { answer = '단계 없음'; return [] }
+    if (done && !current) {
+      answer = '단계 없음'
+      return []
+    }
     const number = current?.number ?? Math.max(0, ...steps.map((line) => line.number ?? 0)) + 1
     const text = done && current ? current.text : `${number}. [wait] ${body}`
     if (current?.text === text && current.done === done && (done || view.status !== 'done')) return []
@@ -179,8 +185,7 @@ function mirrorStep(file: string, item: Followup, id: string): string {
     const source = current?.in ?? steps[0]?.in ?? 'details'
     const lines = view.lines.filter((line) => line.in === source)
     const fresh = { text, done }
-    const next = (current ? lines.map((line) => line === current ? fresh : line) : [...lines, fresh])
-      .map((line) => `${line.done ? '✓ ' : '[ ] '}${line.text}`)
+    const next = (current ? lines.map((line) => (line === current ? fresh : line)) : [...lines, fresh]).map((line) => `${line.done ? '✓ ' : '[ ] '}${line.text}`)
     return [{ kind: 'set', id, ...(!done && view.status === 'done' ? { status: 'wait' } : {}), ...(source === 'details' ? { detail: next } : { next }) }]
   })
   if (!written.result.ok) return `실패: 보드 ${id}: ${written.stderr.trim()}`
@@ -221,7 +226,9 @@ function checkedOnBoard(repo: string): Set<string> {
     if (!existsSync(file)) return new Set()
     const raw = JSON.parse(readFileSync(file, 'utf8')).items
     return checkedFollowups(Array.isArray(raw) ? raw : Object.values(raw ?? {}))
-  } catch { return new Set() }
+  } catch {
+    return new Set()
+  }
 }
 
 export type TickResult = { deployed: number[]; notified: number[]; error: string | null }
@@ -259,7 +266,10 @@ export type FinishResult = { result: 'done' | 'already' | 'missing'; board: stri
 
 // 머리 주석의 「끝내기」. lines 는 `orch followup done` 이 그대로 내는 결과 줄이다. 마무리를 띄우지 못하면 ok 가 false 다
 export async function finishFollowup(repo: string, pr: number, options: FinishOptions = {}): Promise<FinishResult> {
-  const { value: { result, item }, board } = updateWithBoard(repo, pr, (items) => {
+  const {
+    value: { result, item },
+    board,
+  } = updateWithBoard(repo, pr, (items) => {
     const made = markDone(items, pr, new Date().toISOString(), options.note?.trim() || null)
     return { items: made.items, value: { result: made.result, item: made.items.find((one) => one.pr === pr) ?? null } }
   })
@@ -269,8 +279,11 @@ export async function finishFollowup(repo: string, pr: number, options: FinishOp
   if (options.noFinish) return { result, board, lines, ok: true }
   // 마무리를 띄우다 던져도 목록은 이미 끝났으므로 앞선 결과 줄을 잃지 않게 실패 줄로 바꾼다
   let finish: { ok: boolean; line: string }
-  try { finish = await restartFinish(repo, pr, options.run, options.notMain, item) }
-  catch (e) { finish = { ok: false, line: `FINISH-START-FAIL ${pr} ${(e as Error).message.replace(/\s+/g, ' ')}` } }
+  try {
+    finish = await restartFinish(repo, pr, options.run, options.notMain, item)
+  } catch (e) {
+    finish = { ok: false, line: `FINISH-START-FAIL ${pr} ${(e as Error).message.replace(/\s+/g, ' ')}` }
+  }
   return { result, board, lines: [...lines, finish.line], ok: finish.ok }
 }
 
@@ -289,7 +302,10 @@ function started(child: ChildProcess, name: string): Promise<string | null> {
 function withoutRun(args: string[]): string[] {
   const out: string[] = []
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--run') { i += 1; continue }
+    if (args[i] === '--run') {
+      i += 1
+      continue
+    }
     if (args[i].startsWith('--run=')) continue
     out.push(args[i])
   }

@@ -88,9 +88,33 @@ import { endByHandoff, openRows, readLedger, recordSend } from '../lib/distribut
 import { isRelaySubject, parseRelay, PULL_SUMMARY } from '../core/relay.ts'
 import { closeRelaysOfHandoff, deliverAnswer, handleRelayMessage, markResend, pullHandoff, takeFollowups } from '../lib/distribution/relay.ts'
 import {
-  activeSend, ADDRESS_SUBJECT, finished, formatMessage, formatReturnFailed, lockFile, newHandoffId, parseAddress, parseMessage, parseReturnFailed, readRecord, readRecords, readSeen, recordedAtOf,
-  remoteSender, removeRecord, RETURN_FAILED_SUBJECT, RETURN_REASONS, summaryProblem, writeRecord, writeSeen,
-  type Env, type HandoffMessage, type HandoffPrLink, type HandoffRecord, type Peer, type ReturnReason,
+  activeSend,
+  ADDRESS_SUBJECT,
+  finished,
+  formatMessage,
+  formatReturnFailed,
+  lockFile,
+  newHandoffId,
+  parseAddress,
+  parseMessage,
+  parseReturnFailed,
+  readRecord,
+  readRecords,
+  readSeen,
+  recordedAtOf,
+  remoteSender,
+  removeRecord,
+  RETURN_FAILED_SUBJECT,
+  RETURN_REASONS,
+  summaryProblem,
+  writeRecord,
+  writeSeen,
+  type Env,
+  type HandoffMessage,
+  type HandoffPrLink,
+  type HandoffRecord,
+  type Peer,
+  type ReturnReason,
 } from '../lib/distribution/handoff-records.ts'
 import { adoptLinkedIssue, readIssues, repoKey } from '../lib/board/issues.ts'
 import { issueKey } from '../core/issue-text.ts'
@@ -104,11 +128,14 @@ import { deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec } from
 import { diffFindings, findingsText, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from '../lib/private-words.ts'
 import { stopWorker } from '../lib/worker/workers.ts'
 
-const USAGE = '사용법: board-handoff.ts <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | <항목> --return [--run <Run>] | --pull <인계 번호> | --sync [--relay-only] --run <Run>  [--repo DIR] [--board PATH]'
+const USAGE =
+  '사용법: board-handoff.ts <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | <항목> --return [--run <Run>] | --pull <인계 번호> | --sync [--relay-only] --run <Run>  [--repo DIR] [--board PATH]'
 
 export class Refused extends Error {}
 // 출력 줄을 받는 곳. 명령은 stdout 에 쓰고, 상주 루프(lib/distribution/distribute.ts)는 줄을 모아 알림으로 쓴다
-let say = (line: string) => { process.stdout.write(line + '\n') }
+let say = (line: string) => {
+  process.stdout.write(line + '\n')
+}
 
 // peer 는 지금 다루는 상대다. 송신은 --on 으로 고르고, --sync 는 메시지를 보낸 상대나 기록의 상대로 바꿔 넣는다
 // devices 는 환경과 장치로 알아보는 상대(머신 정책 `match: "environment"`)의 id 와 장치 이름이다. 여기 없는 상대는 터미널 주소로 대조한다
@@ -129,14 +156,16 @@ export function handoffEnv(repo: string, board: string): Env {
 
 // 받은 메시지의 보낸 쪽이 등록한 상대 가운데 누구인지. 환경으로 알아보는 상대는 장치 이름으로, 그 밖은 코디네이터 터미널로 찾는다
 function peerOfSender(env: Env, sender: { terminal: string; device: string }): Peer | undefined {
-  return env.peers.find((p) => env.devices.has(p.id) ? env.devices.get(p.id)!.includes(sender.device) : p.coordinator === sender.terminal)
+  return env.peers.find((p) => (env.devices.has(p.id) ? env.devices.get(p.id)!.includes(sender.device) : p.coordinator === sender.terminal))
 }
 
 // 출력 줄을 모으며 fn 을 부른다. 상주 루프가 같은 프로세스에서 송신과 --sync 를 부를 때 쓴다
 export function captured<T>(fn: () => T): { value: T; lines: string[] } {
   const lines: string[] = []
   const before = say
-  say = (line) => { lines.push(line) }
+  say = (line) => {
+    lines.push(line)
+  }
   try {
     return { value: fn(), lines }
   } finally {
@@ -171,7 +200,15 @@ function sendMessage(env: Env, m: HandoffMessage): { ok: true } | { ok: false; e
 function sendText(env: Env, { subject, body }: { subject: string; body: string }): { ok: true } | { ok: false; error: string } {
   const done = orcaJson(['orchestration', 'send', '--on', env.peer.environment, '--to', env.peer.coordinator, '--subject', subject, '--body', body])
   // 실패 글에는 보낸 명령 전체가 들어 있다. 본문을 빼고 한 줄로 줄인다
-  return done.ok ? { ok: true } : { ok: false, error: done.error.split(body).join('<본문>').replace(/\s*\n\s*/g, ' ') }
+  return done.ok
+    ? { ok: true }
+    : {
+        ok: false,
+        error: done.error
+          .split(body)
+          .join('<본문>')
+          .replace(/\s*\n\s*/g, ' '),
+      }
 }
 
 function remoteHead(repo: string, branch: string): string | null {
@@ -237,7 +274,7 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
     if (problem) throw new Refused(problem)
     // 사람 없는 인스턴스는 걸린 글을 사람이 잡아 줄 수 없다. 낱말 목록이 없으면 요약을 검사한 것으로 보지 않는다
     if (unattended() && readListedWords().length === 0) throw new Refused('사람 없는 인스턴스인데 비공개 낱말 목록이 없어 인계 요약을 보내지 않는다')
-    const rows = Array.isArray(item.workers) ? item.workers as Array<Record<string, unknown>> : []
+    const rows = Array.isArray(item.workers) ? (item.workers as Array<Record<string, unknown>>) : []
     const working = rows.filter((row) => row.status === 'working').map((row) => row.worktree)
     if (working.length > 0) throw new Refused(`${itemId} 에 일하는 worker(${working.join(', ')})가 있다. 작업을 정리한 뒤 넘긴다`)
     const target = handoffCommit(env.repo, typeof item.branch === 'string' ? item.branch : '')
@@ -248,8 +285,20 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
     const fromTask = link?.source === 'task' && issueKey(link.issue) === issueKey(item.issue)
     const specs = opts.specs?.filter((text) => text !== '')
     record = {
-      version: 1, id: record?.id ?? newHandoffId(), role: 'send', state: 'recorded', issue: item.issue, item: itemId, peer, branch: target.branch, commit: target.commit,
-      summary: summary.trim(), messages: [], recordedAt: new Date().toISOString(), ...(opts.auto ? { auto: true } : {}), updatedAt: '',
+      version: 1,
+      id: record?.id ?? newHandoffId(),
+      role: 'send',
+      state: 'recorded',
+      issue: item.issue,
+      item: itemId,
+      peer,
+      branch: target.branch,
+      commit: target.commit,
+      summary: summary.trim(),
+      messages: [],
+      recordedAt: new Date().toISOString(),
+      ...(opts.auto ? { auto: true } : {}),
+      updatedAt: '',
       ...(fromTask ? { issueSource: 'task' } : {}),
       ...(specs && specs.length > 0 ? { specs } : {}),
     }
@@ -276,7 +325,19 @@ function deliver(env: Env, record: HandoffRecord, itemId: string, ctx: ClaimCont
   boardSet(env, itemId, { handoff: record.id, claim: claimText(over.state) })
   // 재전송도 지금 보드의 PR 줄을 읽는다. 기록에 남기지 않아 앞 전송 뒤의 머지가 다음 메시지에 들어간다
   const rows = handoffPrLinks(findItem(env, itemId))
-  const sent = sendMessage(env, { kind: 'request', id: record.id, issue: record.issue, issueSource: record.issueSource, branch: record.branch, commit: record.commit, from: env.selfId, to: env.peer.id, summary: record.summary, ...(record.specs && record.specs.length > 0 ? { specs: record.specs } : {}), ...(rows.length > 0 ? { rows } : {}) })
+  const sent = sendMessage(env, {
+    kind: 'request',
+    id: record.id,
+    issue: record.issue,
+    issueSource: record.issueSource,
+    branch: record.branch,
+    commit: record.commit,
+    from: env.selfId,
+    to: env.peer.id,
+    summary: record.summary,
+    ...(record.specs && record.specs.length > 0 ? { specs: record.specs } : {}),
+    ...(rows.length > 0 ? { rows } : {}),
+  })
   if (!sent.ok) {
     say(`HANDOFF-REFUSED 인계 ${record.id} 를 보내지 못했다: ${sent.error}. 원본과 기록은 남았다. 같은 명령으로 다시 보낸다`)
     return 1
@@ -311,7 +372,20 @@ function prepareHandoff(env: Env, itemId: string, on: string | undefined, cancel
     return 0
   }
   if (active.length > 0) throw new Refused(`${itemId} 에 끝나지 않은 인계 ${active[0].id} 가 있다`)
-  const record: HandoffRecord = { version: 1, id: newHandoffId(), role: 'send', state: 'preparing', issue, item: itemId, peer, branch: typeof item.branch === 'string' ? item.branch : '', commit: '', summary: '', messages: [], updatedAt: '' }
+  const record: HandoffRecord = {
+    version: 1,
+    id: newHandoffId(),
+    role: 'send',
+    state: 'preparing',
+    issue,
+    item: itemId,
+    peer,
+    branch: typeof item.branch === 'string' ? item.branch : '',
+    commit: '',
+    summary: '',
+    messages: [],
+    updatedAt: '',
+  }
   writeRecord(env.repo, record)
   boardSet({ ...env, peer }, itemId, { handoff: record.id })
   say(`HANDOFF-PREPARED ${itemId} ${record.id} ${peer.environment}`)
@@ -319,7 +393,6 @@ function prepareHandoff(env: Env, itemId: string, on: string | undefined, cancel
 }
 
 // ---- 되돌림 ----
-
 
 function worktreeOf(repo: string, branch: string): string | null {
   const listed = git(repo, ['worktree', 'list', '--porcelain'])
@@ -419,7 +492,7 @@ export function returnHandoff(env: Env, itemId: string, runId: string | undefine
   if (sending && sending.state !== 'preparing') return done(sendHandoff(env, itemId, peer.id, undefined).code)
   if (unattended() && readListedWords().length === 0) return fail('no-word-list', '')
   if (!sending) prepareHandoff(env, itemId, peer.id, false)
-  for (const row of (Array.isArray(item.workers) ? item.workers as Array<Record<string, unknown>> : []).filter((r) => r.status === 'working')) {
+  for (const row of (Array.isArray(item.workers) ? (item.workers as Array<Record<string, unknown>>) : []).filter((r) => r.status === 'working')) {
     const dispatch = typeof row.dispatch === 'string' ? row.dispatch : null
     // worker-list 는 Run 하나만 낸다. 코디네이터가 다시 떠 Run 이 바뀌었을 수 있어 그 worker 를 띄운 Run 으로 찾는다
     const stopped = stopWorker({ board: env.board, item: itemId, row: { dispatch, worktree: String(row.worktree) }, run: (dispatch ? readLaunch(env.repo, dispatch)?.run : null) ?? runId })
@@ -429,7 +502,9 @@ export function returnHandoff(env: Env, itemId: string, runId: string | undefine
   // 한 항목에 브랜치가 다른 worker(구현과 후속)가 함께 있을 수 있다. 인계 메시지는 대표 브랜치 하나만 전하므로 나머지도 push 하고 요약에 이름을 적는다.
   // 다시 부를 때는 worker 줄이 이미 끝난 상태라 일하는 줄만이 아니라 모든 줄의 브랜치를 본다
   const main = typeof item.branch === 'string' ? item.branch : ''
-  const others = [...new Set((Array.isArray(item.workers) ? item.workers as Array<Record<string, unknown>> : []).map((r) => (typeof r.branch === 'string' ? r.branch : '')))].filter((b) => b && b !== main)
+  const others = [...new Set((Array.isArray(item.workers) ? (item.workers as Array<Record<string, unknown>>) : []).map((r) => (typeof r.branch === 'string' ? r.branch : '')))].filter(
+    (b) => b && b !== main,
+  )
   for (const branch of [main, ...others]) {
     const failed = pushWork(env, itemId, branch)
     if (failed) return fail(failed.reason, failed.detail)
@@ -514,7 +589,7 @@ function itemHasFeatureStage(item: Record<string, unknown> | undefined): boolean
     const value = item[key]
     const lines = Array.isArray(value) ? value : String(value ?? '').split('\n')
     for (const line of lines) {
-      const text = String(typeof line === 'string' ? line : (line as { text?: unknown })?.text ?? '')
+      const text = String(typeof line === 'string' ? line : ((line as { text?: unknown })?.text ?? ''))
       if (featureStageOfLine(text)) return true
     }
   }
@@ -575,11 +650,17 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
   for (const plan of plans) {
     const { target, located, docs, table } = plan
     if (sha && table?.kind === 'valid') {
-      const applied = boardCall(env, { kind: 'pr-rows-apply', id: record.item, prRows: JSON.stringify(table.rows), design: sha, ...(links && links.length > 0 ? { links: JSON.stringify(links) } : {}) })
+      const applied = boardCall(env, {
+        kind: 'pr-rows-apply',
+        id: record.item,
+        prRows: JSON.stringify(table.rows),
+        design: sha,
+        ...(links && links.length > 0 ? { links: JSON.stringify(links) } : {}),
+      })
       if (!applied.ok) say(`HANDOFF-PR-ROWS ${record.item} PR 줄을 만들지 못했다: ${applied.error}`)
     }
     const item = findItem(env, record.item)
-    const rows = Array.isArray(item?.['pr-rows']) ? item['pr-rows'] as Array<{ number?: unknown }> : []
+    const rows = Array.isArray(item?.['pr-rows']) ? (item['pr-rows'] as Array<{ number?: unknown }>) : []
     if (rows.some((row) => row.number === target.row)) {
       say(`HANDOFF-PR-ROWS ${record.item} 설계의 PR 나눔 표로 PR 줄 ${target.row} 을 맞췄다`)
       continue
@@ -592,12 +673,17 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
       say(`HANDOFF-PR-ROWS ${record.item} 지시서의 PR 줄 ${target.row} 을 빼지 못했다: ${(e as Error).message}`)
       continue
     }
-    const why = !sha ? '기준 브랜치를 읽지 못했다'
-      : !located ? '기능 스펙 경로가 이 저장소 안이 아니다'
-      : !docs || (docs.design === null && docs.spec === null) ? '설계 문서를 읽지 못했다'
-      : !table || table.kind === 'absent' ? '설계에 PR 나눔 표가 없다'
-      : table.kind === 'invalid' ? `설계의 PR 나눔 표를 읽지 못했다. ${table.problems[0] ?? ''}`.trim()
-      : `표에 PR 줄 ${target.row} 이 없다`
+    const why = !sha
+      ? '기준 브랜치를 읽지 못했다'
+      : !located
+        ? '기능 스펙 경로가 이 저장소 안이 아니다'
+        : !docs || (docs.design === null && docs.spec === null)
+          ? '설계 문서를 읽지 못했다'
+          : !table || table.kind === 'absent'
+            ? '설계에 PR 나눔 표가 없다'
+            : table.kind === 'invalid'
+              ? `설계의 PR 나눔 표를 읽지 못했다. ${table.problems[0] ?? ''}`.trim()
+              : `표에 PR 줄 ${target.row} 이 없다`
     say(`HANDOFF-PR-ROWS ${record.item} ${why}. 지시서에서 PR 줄 ${target.row} 을 뺐다`)
   }
 }
@@ -639,14 +725,29 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
       say(`HANDOFF-WAIT ${existing.id} 같은 이슈의 다른 인계(${existing.handoff})가 진행 중이라 받지 않았다. 코디네이터가 확인한다`)
       return 'retry'
     }
-    const rows = Array.isArray(existing.workers) ? existing.workers as Array<Record<string, unknown>> : []
+    const rows = Array.isArray(existing.workers) ? (existing.workers as Array<Record<string, unknown>>) : []
     if (rows.some((row) => row.status === 'working')) {
       say(`HANDOFF-WAIT ${existing.id} 같은 이슈를 이 맥에서 이미 작업 중이라 받지 않았다. 코디네이터가 확인한다`)
       return 'retry'
     }
   }
   const itemId = existing ? String(existing.id) : freeItemId(env, `issue-${issue.number}`)
-  record = { version: 1, id: m.id, role: 'receive', state: 'registered', issue: m.issue, issueSource: m.issueSource, item: itemId, peer: env.peer, branch: m.branch, commit: m.commit, summary: m.summary, messages: [messageId], ...(sentBefore.length > 0 ? { returned: true } : {}), updatedAt: '' }
+  record = {
+    version: 1,
+    id: m.id,
+    role: 'receive',
+    state: 'registered',
+    issue: m.issue,
+    issueSource: m.issueSource,
+    item: itemId,
+    peer: env.peer,
+    branch: m.branch,
+    commit: m.commit,
+    summary: m.summary,
+    messages: [messageId],
+    ...(sentBefore.length > 0 ? { returned: true } : {}),
+    updatedAt: '',
+  }
   // 보드 항목을 먼저 올린 뒤 기록을 남긴다. 항목 없이 기록만 남아 맡음까지 가는 일을 막는다
   ensureItem(env, record)
   writeRecord(env.repo, record)
@@ -884,7 +985,15 @@ export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolea
         else {
           touched.add(m.id)
           // 환경으로 알아보는 상대가 새 터미널에서 보냈으면 그 주소로 맞춘다. 걸린 기능 없이 다시 뜬 상대는 주소 변경을 보내지 않으므로 여기서 따라간다. 그 상대가 보낸 가장 나중 메시지일 때만 맞춘다
-          if (env.devices.has(peer.id) && (row.sequence ?? 0) >= (newest.get(peer.id) ?? 0) && /^term_[\w-]+$/.test(sender.terminal) && m.from === peer.id && m.to === env.selfId && !adoptAddress(env, peer, sender.terminal)) throw new Error(`저장소 경계 설정의 ${peer.id} 주소를 바꾸지 못했다. 다음 --sync 에서 다시 본다`)
+          if (
+            env.devices.has(peer.id) &&
+            (row.sequence ?? 0) >= (newest.get(peer.id) ?? 0) &&
+            /^term_[\w-]+$/.test(sender.terminal) &&
+            m.from === peer.id &&
+            m.to === env.selfId &&
+            !adoptAddress(env, peer, sender.terminal)
+          )
+            throw new Error(`저장소 경계 설정의 ${peer.id} 주소를 바꾸지 못했다. 다음 --sync 에서 다시 본다`)
           outcome = m.kind === 'request' ? receiveRequest({ ...env, peer }, m, row.id) : finishSend({ ...env, peer }, m, row.id)
         }
       }
@@ -944,17 +1053,19 @@ export async function runRelayFollowups(env: Env, runId: string, opts: { relayOn
   for (const record of readRecords(env.repo)) {
     if (record.role !== 'receive' || !record.pullRequestedAt || record.pullDoneAt) continue
     if (record.pullFailedReason && record.pullFailedReason !== 'commit' && record.pullFailedReason !== 'push') continue
-    const done = await locked(lockFile(env.repo), () => captured(() => {
-      // 잠금 밖에서 읽은 목록이라, 겹친 다른 --sync 가 이미 마쳤는지 잠금 안에서 다시 본다
-      const fresh = readRecord(env.repo, record.id)
-      if (!fresh?.pullRequestedAt || fresh.pullDoneAt) return
-      try {
-        returnHandoff(env, record.item, runId)
-      } catch (e) {
-        if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
-        say(`HANDOFF-WAIT ${record.item} 가져오기 요청의 되돌림을 하지 못했다: ${e.message}`)
-      }
-    }))
+    const done = await locked(lockFile(env.repo), () =>
+      captured(() => {
+        // 잠금 밖에서 읽은 목록이라, 겹친 다른 --sync 가 이미 마쳤는지 잠금 안에서 다시 본다
+        const fresh = readRecord(env.repo, record.id)
+        if (!fresh?.pullRequestedAt || fresh.pullDoneAt) return
+        try {
+          returnHandoff(env, record.item, runId)
+        } catch (e) {
+          if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
+          say(`HANDOFF-WAIT ${record.item} 가져오기 요청의 되돌림을 하지 못했다: ${e.message}`)
+        }
+      }),
+    )
     for (const line of done.lines) out(line)
   }
 }
@@ -962,7 +1073,25 @@ export async function runRelayFollowups(env: Env, runId: string, opts: { relayOn
 export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: { ...MAIN_GUARD_OPTIONS, on: { type: 'string' }, summary: { type: 'string' }, return: { type: 'boolean' }, pull: { type: 'string' }, 'relay-only': { type: 'boolean' }, prepare: { type: 'boolean' }, cancel: { type: 'boolean' }, sync: { type: 'boolean' }, run: { type: 'string' }, repo: { type: 'string' }, board: { type: 'string' }, help: { type: 'boolean', short: 'h' } } })
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        ...MAIN_GUARD_OPTIONS,
+        on: { type: 'string' },
+        summary: { type: 'string' },
+        return: { type: 'boolean' },
+        pull: { type: 'string' },
+        'relay-only': { type: 'boolean' },
+        prepare: { type: 'boolean' },
+        cancel: { type: 'boolean' },
+        sync: { type: 'boolean' },
+        run: { type: 'string' },
+        repo: { type: 'string' },
+        board: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    })
   } catch (e) {
     process.stderr.write(`${(e as Error).message}\n${USAGE}\n`)
     return 2
@@ -972,8 +1101,18 @@ export async function main(argv: string[]): Promise<number> {
     say(USAGE)
     return 0
   }
-  const returning = positionals.length === 1 && Boolean(values.return) && !values.sync && !values.on && values.summary === undefined && !values.prepare && !values.cancel && values.pull === undefined && !values['relay-only']
-  const pulling = positionals.length === 0 && values.pull !== undefined && !values.return && !values.sync && !values.on && values.summary === undefined && !values.prepare && !values.cancel && !values['relay-only']
+  const returning =
+    positionals.length === 1 &&
+    Boolean(values.return) &&
+    !values.sync &&
+    !values.on &&
+    values.summary === undefined &&
+    !values.prepare &&
+    !values.cancel &&
+    values.pull === undefined &&
+    !values['relay-only']
+  const pulling =
+    positionals.length === 0 && values.pull !== undefined && !values.return && !values.sync && !values.on && values.summary === undefined && !values.prepare && !values.cancel && !values['relay-only']
   const plain = !values.return && values.pull === undefined && (!values['relay-only'] || Boolean(values.sync))
   const preparing = plain && positionals.length === 1 && !values.sync && Boolean(values.prepare) && values.summary === undefined && (Boolean(values.on) || Boolean(values.cancel))
   const sending = plain && positionals.length === 1 && !values.sync && Boolean(values.on) && !values.prepare && !values.cancel
@@ -997,7 +1136,11 @@ export async function main(argv: string[]): Promise<number> {
       if (returning) return returnHandoff(env, positionals[0], values.run)
       if (preparing) return prepareHandoff(env, positionals[0], values.on, Boolean(values.cancel))
       if (pulling) {
-        const open = new Set(openRows(readLedger()).map((row) => row.handoff).filter((id): id is string => typeof id === 'string'))
+        const open = new Set(
+          openRows(readLedger())
+            .map((row) => row.handoff)
+            .filter((id): id is string => typeof id === 'string'),
+        )
         const done = pullHandoff(env, values.pull!, open)
         for (const line of done.lines) say(line)
         return done.code

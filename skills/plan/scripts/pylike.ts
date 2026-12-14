@@ -423,7 +423,10 @@ export function pyRepr(value: unknown): string {
   if (typeof value === 'number') return String(value)
   if (typeof value === 'string') return reprString(value)
   if (Array.isArray(value)) return `[${value.map(pyRepr).join(', ')}]`
-  if (typeof value === 'object') return `{${Object.entries(value).map(([k, v]) => `${reprString(k)}: ${pyRepr(v)}`).join(', ')}}`
+  if (typeof value === 'object')
+    return `{${Object.entries(value)
+      .map(([k, v]) => `${reprString(k)}: ${pyRepr(v)}`)
+      .join(', ')}}`
   return String(value)
 }
 
@@ -478,7 +481,7 @@ export function unquote(text: string): string {
   if (!text.includes('%')) return text
   const bytes: number[] = []
   const encoder = new TextEncoder()
-  for (let i = 0; i < text.length; ) {
+  for (let i = 0; i < text.length;) {
     if (text[i] === '%' && /^[0-9a-fA-F]{2}$/.test(text.slice(i + 1, i + 3))) {
       bytes.push(Number.parseInt(text.slice(i + 1, i + 3), 16))
       i += 3

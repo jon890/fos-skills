@@ -67,7 +67,11 @@ export function envFile(text: string): Record<string, string> {
     const eq = line.indexOf('=')
     if (eq < 0) continue
     const key = line.slice(0, eq).trim()
-    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) values[key] = line.slice(eq + 1).trim().replace(/^["']+|["']+$/g, '')
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
+      values[key] = line
+        .slice(eq + 1)
+        .trim()
+        .replace(/^["']+|["']+$/g, '')
   }
   return values
 }
@@ -90,7 +94,12 @@ export function globFiles(root: string, pattern: string): string[] {
   const parts = pattern.split('/').filter(Boolean)
   for (const [i, part] of parts.entries()) {
     const next: string[] = []
-    const re = new RegExp(`^${part.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')}$`)
+    const re = new RegExp(
+      `^${part
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '[^/]*')
+        .replace(/\?/g, '[^/]')}$`,
+    )
     for (const base of found) {
       if (!part.includes('*') && !part.includes('?')) {
         next.push(`${base}/${part}`)
@@ -169,7 +178,11 @@ export function configuredRefs(checkout: string, spec: Json): Set<string> {
     }
   }
   for (const t of spec.content_tags) {
-    const ref = contentTag(t.name, t.files.map((f: string) => `${checkout}/${f}`), t.length)
+    const ref = contentTag(
+      t.name,
+      t.files.map((f: string) => `${checkout}/${f}`),
+      t.length,
+    )
     if (ref) refs.add(ref)
   }
   return new Set([...refs].filter((r) => !r.includes('$')))
@@ -186,7 +199,10 @@ export function isConfigured(tags: string[], digests: string[], refs: Iterable<s
 
 function dockerSection(refs: Set<string>): Json {
   if (run(['docker', 'info', '--format', '{{.ServerVersion}}']) === null) return { error: 'docker 에 닿지 못했다' }
-  const summary = (run(['docker', 'system', 'df', '--format', '{{json .}}']) ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const summary = (run(['docker', 'system', 'df', '--format', '{{json .}}']) ?? '')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
   const ps = run(['docker', 'ps', '-aq', '--no-trunc'])
   if (ps === null) return { error: 'docker ps 가 실패했다' }
   const ids = ps.split(/\s+/).filter(Boolean)
@@ -208,16 +224,22 @@ function dockerSection(refs: Set<string>): Json {
   const details: Json[] = inspected ? JSON.parse(inspected.stdout.trim() || '[]') : []
   if (inspected && details.length === 0) return { error: `docker image inspect 가 실패했다: ${inspected.stderr.trim()}` }
   const runningRepos = new Set(inUse.values())
-  const unused = details.filter((d) => !inUse.has(d.Id)).map((d) => {
-    const tags: string[] = d.RepoTags ?? []
-    const digests: string[] = d.RepoDigests ?? []
-    const repos = [...new Set([...tags, ...digests].map((r) => parseRef(r)[0]))].sort()
-    return {
-      id: d.Id, tags, repos, created: d.Created, size: d.Size,
-      configured: isConfigured(tags, digests, refs),
-      running_other_version: repos.some((r) => runningRepos.has(r)),
-    }
-  })
+  const unused = details
+    .filter((d) => !inUse.has(d.Id))
+    .map((d) => {
+      const tags: string[] = d.RepoTags ?? []
+      const digests: string[] = d.RepoDigests ?? []
+      const repos = [...new Set([...tags, ...digests].map((r) => parseRef(r)[0]))].sort()
+      return {
+        id: d.Id,
+        tags,
+        repos,
+        created: d.Created,
+        size: d.Size,
+        configured: isConfigured(tags, digests, refs),
+        running_other_version: repos.some((r) => runningRepos.has(r)),
+      }
+    })
   const volumes = run(['docker', 'volume', 'ls', '-q', '--filter', 'dangling=true'])
   return { summary, unused_images: unused, dangling_volumes: volumes === null ? null : volumes.split(/\s+/).filter(Boolean).length, containers_in_use: ids.length }
 }
@@ -235,7 +257,11 @@ export function backupRules(markdown: string, section: string): BackupRule[] {
   const rules: BackupRule[] = []
   for (const line of lines.slice(start + 1)) {
     if (line.startsWith('## ')) break
-    const cells = line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim())
+    const cells = line
+      .trim()
+      .replace(/^\||\|$/g, '')
+      .split('|')
+      .map((c) => c.trim())
     const m = cells.length >= 4 ? /^`([^`]+)\/`$/.exec(cells[0]) : null
     if (!m) continue
     const pattern = m[1].replace(/[.+^$()|[\]\\*?]/g, '\\$&').replace(/\{[^}]+\}/g, '.+')
@@ -287,13 +313,15 @@ function backupsSection(cfg: Json): Json {
   const rules = doc === null ? [] : backupRules(doc, cfg.backup.section)
   let labels: string[]
   try {
-    labels = readdirSync(root).filter((n) => {
-      try {
-        return lstatSync(`${root}/${n}`).isDirectory()
-      } catch {
-        return false
-      }
-    }).sort()
+    labels = readdirSync(root)
+      .filter((n) => {
+        try {
+          return lstatSync(`${root}/${n}`).isDirectory()
+        } catch {
+          return false
+        }
+      })
+      .sort()
   } catch (error) {
     return { root: cfg.backup.root, error: `백업 루트를 읽지 못했다: ${(error as NodeJS.ErrnoException).code ?? error}`, rows: [] }
   }
@@ -302,7 +330,9 @@ function backupsSection(cfg: Json): Json {
     const { size, complete } = treeSize(dir)
     let entries: { name: string; mtime: number | null }[] = []
     try {
-      entries = readdirSync(dir).sort().map((name) => ({ name, mtime: mtimeOf(`${dir}/${name}`) }))
+      entries = readdirSync(dir)
+        .sort()
+        .map((name) => ({ name, mtime: mtimeOf(`${dir}/${name}`) }))
     } catch {
       entries = []
     }
@@ -323,7 +353,10 @@ function pathsSection(cfg: Json): Json[] {
     ...SYSTEM_PATHS.map((p) => ({ path: p, real: sys(p), owner: null as string | null })),
     ...cfg.owned_paths.map((o: Json) => ({ path: o.path, real: expandHome(o.path), owner: o.owner })),
   ]
-  return items.filter((i) => mtimeOf(i.real) !== null).map((i) => ({ path: i.path, owner: i.owner, ...treeSize(i.real) })).sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
+  return items
+    .filter((i) => mtimeOf(i.real) !== null)
+    .map((i) => ({ path: i.path, owner: i.owner, ...treeSize(i.real) }))
+    .sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
 }
 
 // 실패한 작업이나 손으로 만든 사본으로 보이는 이름. 고정 경로 목록에 없어도 확인 필요로 낸다
@@ -344,20 +377,21 @@ export function parseDu(text: string): Map<string, number> {
 // 읽지 못한 곳이 있으면 du 가 0 이 아닌 코드로 끝나고, 그때는 complete 가 false 다(sudo 없이 본 크기다)
 function homeDirs(): Json {
   const home = expandHome('~')
-  const names = readdirSync(home).filter((n) => {
-    try {
-      const st = lstatSync(`${home}/${n}`)
-      return st.isDirectory() && !st.isSymbolicLink()
-    } catch {
-      return false
-    }
-  }).sort()
+  const names = readdirSync(home)
+    .filter((n) => {
+      try {
+        const st = lstatSync(`${home}/${n}`)
+        return st.isDirectory() && !st.isSymbolicLink()
+      } catch {
+        return false
+      }
+    })
+    .sort()
   if (!names.length) return { complete: true, rows: [] }
   const done = runText(['du', '-sk', '-x', ...names.map((n) => `${home}/${n}`)], { timeoutSec: 600, closeStdin: true })
   if (done.failure) return { error: `du 가 돌지 않았다: ${done.message}` }
   const sizes = parseDu(done.stdout)
-  const rows = names.map((name) => ({ name, size: sizes.get(`${home}/${name}`) ?? null, copy: COPY_NAME.test(name) }))
-    .sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
+  const rows = names.map((name) => ({ name, size: sizes.get(`${home}/${name}`) ?? null, copy: COPY_NAME.test(name) })).sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
   return { complete: done.code === 0, rows: rows.filter((r, i) => i < HOME_TOP || r.copy) }
 }
 
@@ -376,15 +410,19 @@ function trashSection(): Json[] {
   const base = expandHome('~/.local/share/Trash')
   let infos: string[]
   try {
-    infos = readdirSync(`${base}/info`).filter((n) => n.endsWith('.trashinfo')).sort()
+    infos = readdirSync(`${base}/info`)
+      .filter((n) => n.endsWith('.trashinfo'))
+      .sort()
   } catch {
     return []
   }
-  return infos.map((info) => {
-    const name = info.slice(0, -'.trashinfo'.length)
-    const moved = /^DeletionDate=(\S+)/m.exec(readText(`${base}/info/${info}`) ?? '')
-    return { name, moved: moved ? moved[1] : '', ...treeSize(`${base}/files/${name}`) }
-  }).sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
+  return infos
+    .map((info) => {
+      const name = info.slice(0, -'.trashinfo'.length)
+      const moved = /^DeletionDate=(\S+)/m.exec(readText(`${base}/info/${info}`) ?? '')
+      return { name, moved: moved ? moved[1] : '', ...treeSize(`${base}/files/${name}`) }
+    })
+    .sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
 }
 
 export function parseJournal(text: string): string | null {
@@ -393,7 +431,12 @@ export function parseJournal(text: string): string | null {
 }
 
 export function parseSnaps(text: string): { name: string; revision: string }[] {
-  return text.split('\n').slice(1).map((l) => l.split(/\s+/).filter(Boolean)).filter((f) => f.length >= 6 && f[f.length - 1].includes('disabled')).map((f) => ({ name: f[0], revision: f[2] }))
+  return text
+    .split('\n')
+    .slice(1)
+    .map((l) => l.split(/\s+/).filter(Boolean))
+    .filter((f) => f.length >= 6 && f[f.length - 1].includes('disabled'))
+    .map((f) => ({ name: f[0], revision: f[2] }))
 }
 
 function snapsSection(): Json[] {
@@ -437,11 +480,16 @@ export function containerMemory(statsJsonLines: string, inspectLines: string): J
     const [name, mem, swap] = line.trim().split(/\s+/)
     limits.set(name.replace(/^\//, ''), [Number(mem), Number(swap)])
   }
-  return statsJsonLines.split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((s) => {
-    const usage = parseDockerSize(String(s.MemUsage ?? '').split('/')[0] ?? '')
-    const [limit, swapLimit] = limits.get(s.Name) ?? [0, 0]
-    return { name: s.Name, usage, limit: limit || null, swap_limit: swapLimit || null }
-  }).sort((a, b) => (b.usage ?? 0) - (a.usage ?? 0))
+  return statsJsonLines
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
+    .map((s) => {
+      const usage = parseDockerSize(String(s.MemUsage ?? '').split('/')[0] ?? '')
+      const [limit, swapLimit] = limits.get(s.Name) ?? [0, 0]
+      return { name: s.Name, usage, limit: limit || null, swap_limit: swapLimit || null }
+    })
+    .sort((a, b) => (b.usage ?? 0) - (a.usage ?? 0))
 }
 
 // /proc 의 pid 목록. 읽지 못하면 null 이다. 빈 목록으로 다루면 「쓰는 프로세스 없음」 으로 잘못 읽힌다
@@ -550,15 +598,17 @@ function gitSection(cfg: Json, opts: { fetch: boolean; checkPrs: boolean; ghTime
 
 function sessionsSection(): Json {
   const rows = parsePs(run(['ps', '-axo', 'pid=,ppid=,etime=,tty=,rss=,pcpu=,command=']) ?? '')
-  const agents = rows.filter((r) => isAgent(r.command)).map((r) => {
-    let cwd = '?'
-    try {
-      cwd = readlinkSync(sys(`/proc/${r.pid}/cwd`))
-    } catch {
-      cwd = '?'
-    }
-    return { ...r, cwd, old: r.hours >= AGENT_OLD_HOURS, protected: r.pid === process.pid || r.pid === process.ppid }
-  })
+  const agents = rows
+    .filter((r) => isAgent(r.command))
+    .map((r) => {
+      let cwd = '?'
+      try {
+        cwd = readlinkSync(sys(`/proc/${r.pid}/cwd`))
+      } catch {
+        cwd = '?'
+      }
+      return { ...r, cwd, old: r.hours >= AGENT_OLD_HOURS, protected: r.pid === process.pid || r.pid === process.ppid }
+    })
   const logs = expandLogDirs(LOG_DIRS).map((dir) => {
     const [total, old] = dirSizes(dir, 30)
     return { dir, total, older_than_days: old }
@@ -647,7 +697,10 @@ const section = (fn: () => any): any => {
 export function main(argv: string[]): number {
   let values
   try {
-    values = parseArgs({ args: argv, options: { config: { type: 'string' }, 'no-fetch': { type: 'boolean' }, 'no-check-prs': { type: 'boolean' }, 'gh-timeout': { type: 'string' }, json: { type: 'boolean' } } }).values
+    values = parseArgs({
+      args: argv,
+      options: { config: { type: 'string' }, 'no-fetch': { type: 'boolean' }, 'no-check-prs': { type: 'boolean' }, 'gh-timeout': { type: 'string' }, json: { type: 'boolean' } },
+    }).values
   } catch (error) {
     write(2, `usage: hs_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n${(error as Error).message}\n`)
     return 2

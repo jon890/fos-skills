@@ -272,9 +272,7 @@ function defaultContextDir(repo: string): ContextDir {
   }
 }
 
-export type ReplyQuery = (q: { to: string; repo: string; run: string; deliveryId: string }) =>
-  | { ok: true; state: string; reason: string | null; summary: string | null }
-  | { ok: false; error: string }
+export type ReplyQuery = (q: { to: string; repo: string; run: string; deliveryId: string }) => { ok: true; state: string; reason: string | null; summary: string | null } | { ok: false; error: string }
 
 function lastJson(stdout: string): Record<string, unknown> | null {
   const lines = stdout.trim().split(/\r?\n/).reverse()
@@ -450,7 +448,10 @@ function renderBundle(input: {
     lines.push(`### 층 ${layer}`, '')
     for (const c of fresh.filter((x) => (x.values['층'] ?? '') === layer)) block(c)
   }
-  for (const [title, kind] of [['기존 쪽 고침', '기존 쪽 고침'], ['이 저장소 문서 고침', '저장소 문서']] as const) {
+  for (const [title, kind] of [
+    ['기존 쪽 고침', '기존 쪽 고침'],
+    ['이 저장소 문서 고침', '저장소 문서'],
+  ] as const) {
     const list = input.picked.filter((c) => kindOf(c) === kind)
     lines.push(`## ${title}`, '')
     if (!list.length) lines.push('- 없음', '')
@@ -519,10 +520,9 @@ function makeStaleFixes(
     if (textProblem(hit.path) !== null || findSecret(hit.path) !== null) continue
     const taken = new Set(readdirSafe(dir))
     const id = freeId(idBase(input.written, hit.layer, hit.path), (x) => taken.has(`${x}.md`))
-    const text = render(
-      { 종류: '기존 쪽 고침', 층: hit.layer, 주제: hit.path, 상태: '후보', '적은 날': input.written, 겹침: hit.path, '고칠 쪽': hit.path },
-      [{ date: input.written, fact: `마지막 확인 ${hit.verified}, 기준 ${input.staleDays}일`, source: `실측 ${input.today}, ${hit.path} 의 검색 결과`, from: '묶음 단계' }],
-    )
+    const text = render({ 종류: '기존 쪽 고침', 층: hit.layer, 주제: hit.path, 상태: '후보', '적은 날': input.written, 겹침: hit.path, '고칠 쪽': hit.path }, [
+      { date: input.written, fact: `마지막 확인 ${hit.verified}, 기준 ${input.staleDays}일`, source: `실측 ${input.today}, ${hit.path} 의 검색 결과`, from: '묶음 단계' },
+    ])
     save(join(dir, `${id}.md`), text)
     const c = parse(text, id)
     if (!c) continue
@@ -602,7 +602,14 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     for (const c of pass) layers.set(c.values['층'] ?? '', (layers.get(c.values['층'] ?? '') ?? 0) + 1)
     const count = (kind: Overlap['kind']) => pass.filter((c) => overlaps.get(c.id)?.kind === kind).length
     const summary = [
-      `층별 ${layers.size ? [...layers].sort(([a], [b]) => a.localeCompare(b)).map(([l, n]) => `${l}=${n}`).join(',') : '-'}`,
+      `층별 ${
+        layers.size
+          ? [...layers]
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([l, n]) => `${l}=${n}`)
+              .join(',')
+          : '-'
+      }`,
       `새 쪽 ${count('new')}`,
       `겹침 ${count('hit')}`,
       `확인 못 함 ${count('unknown')}`,
@@ -648,14 +655,15 @@ const checkCardDefault =
   }
 
 const deliverDefault: Deliver = (q) => {
-  const done = asChild(orchRequest(
-    ['send', '--to', q.to, '--repo', q.repo, '--run', q.run, '--title', q.title, '--body-file', q.bodyFile, '--delivery-id', q.deliveryId, '--json'],
-    { timeoutMs: 120_000 },
-  ))
+  const done = asChild(
+    orchRequest(['send', '--to', q.to, '--repo', q.repo, '--run', q.run, '--title', q.title, '--body-file', q.bodyFile, '--delivery-id', q.deliveryId, '--json'], { timeoutMs: 120_000 }),
+  )
   const body = lastJson(done.stdout ?? '')
   const number = body && typeof body.id === 'string' ? parseRequestId(body.id) : null
   if (done.status === 0 && number !== null) return { number, error: null }
-  const why = (body && typeof body.code === 'string' ? `${body.code} ` : '') + ((body && typeof body.reason === 'string' ? body.reason : '') || (done.stderr ?? '').trim().split('\n').pop() || `종료 코드 ${done.status}`)
+  const why =
+    (body && typeof body.code === 'string' ? `${body.code} ` : '') +
+    ((body && typeof body.reason === 'string' ? body.reason : '') || (done.stderr ?? '').trim().split('\n').pop() || `종료 코드 ${done.status}`)
   return { number, error: why.replace(/\s+/g, ' ').trim() }
 }
 
@@ -714,7 +722,9 @@ function splitExtra(dir: string, c: Candidate, count: number): Candidate {
   if (!extra.length) return c
   const taken = new Set(readdirSafe(dir))
   const newId = freeId(idBase(localDate(), c.values['층'] ?? '', c.values['주제'] ?? ''), (x) => taken.has(`${x}.md`))
-  const head = FIELDS.map((f) => `${f}: ${f === '상태' ? (extra.some((b) => b.sourced) ? '후보' : '보류') : f === '적은 날' ? localDate() : f === '이전' ? c.id : f === '겹침' ? '' : (c.values[f] ?? '')}`.trimEnd())
+  const head = FIELDS.map((f) =>
+    `${f}: ${f === '상태' ? (extra.some((b) => b.sourced) ? '후보' : '보류') : f === '적은 날' ? localDate() : f === '이전' ? c.id : f === '겹침' ? '' : (c.values[f] ?? '')}`.trimEnd(),
+  )
   save(join(dir, `${newId}.md`), ['---', ...head, '---', ...extra.flatMap((b) => b.lines), ''].join('\n'))
   const kept = keepFacts(c, count)
   save(join(dir, `${c.id}.md`), kept)
@@ -826,7 +836,14 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
     return 0
   }
   // 7. 보낸다(잠금 밖)
-  const sent = (deps.deliver ?? deliverDefault)({ to: settings.repo, repo: mainCheckout(repo), run: prepared.run, title: `지식 묶음 ${date}`, bodyFile: prepared.file, deliveryId: prepared.deliveryId })
+  const sent = (deps.deliver ?? deliverDefault)({
+    to: settings.repo,
+    repo: mainCheckout(repo),
+    run: prepared.run,
+    title: `지식 묶음 ${date}`,
+    bodyFile: prepared.file,
+    deliveryId: prepared.deliveryId,
+  })
   if (sent.number === null) {
     out(`KNOWLEDGE-SEND-FAIL ${sent.error ?? '요청 번호를 받지 못했다'}`)
     return 1

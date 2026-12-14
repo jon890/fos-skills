@@ -52,7 +52,11 @@ export function issueFixture(opts: IssueOptions = {}): IssueFixture {
   return { ...f, config, words }
 }
 
-export function ghState(f: ClaimFixture): { calls: string[]; issues: Record<string, { title: string; body?: string; state?: string; comments: Array<{ id: number; login: string; body: string }>; assignees: string[]; reason?: string }>; projects?: string[] } {
+export function ghState(f: ClaimFixture): {
+  calls: string[]
+  issues: Record<string, { title: string; body?: string; state?: string; comments: Array<{ id: number; login: string; body: string }>; assignees: string[]; reason?: string }>
+  projects?: string[]
+} {
   return JSON.parse(readFileSync(f.state, 'utf8'))
 }
 

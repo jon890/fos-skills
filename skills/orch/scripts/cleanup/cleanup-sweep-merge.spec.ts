@@ -8,7 +8,25 @@ import { describe, test } from 'node:test'
 import { sweepLine } from './cleanup-sweep.ts'
 import { allLaunches, recordLaunch } from '../lib/launch/launched.ts'
 import type { SweepContext } from './cleanup-sweep.ts'
-import { type Row, branches, calls, exists, freshGoneBranch, fx, git, gone, has, lacks, mergedWorkerWithTerminal, remoteBranches, renamedWorktree, runSweep, squashMerge, sweepCalls, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
+import {
+  type Row,
+  branches,
+  calls,
+  exists,
+  freshGoneBranch,
+  fx,
+  git,
+  gone,
+  has,
+  lacks,
+  mergedWorkerWithTerminal,
+  remoteBranches,
+  renamedWorktree,
+  runSweep,
+  squashMerge,
+  sweepCalls,
+  worktree,
+} from '../../tests/fixtures/cleanup-sweep.ts'
 
 describe('머지 판정과 기본 정리', () => {
   // 사용자 결정 2026-11-24: PR 본문의 완료 근거 블록은 정리를 막지 않는다
@@ -20,10 +38,15 @@ describe('머지 판정과 기본 정리', () => {
     const spec = join(specs, 'spec-feature.md')
     writeFileSync(spec, '브랜치: `feat-domain`\n## 할 일 · 기능\n1. 루프를 쓴다(스펙: 새로 쓴다)\n')
     const head = String(fx.prs['feat-domain'][1])
-    fx.prViews['1'] = { state: 'MERGED', headRefOid: head, headRefName: 'feat-domain', body: `<!-- fos-feature-evidence -->
+    fx.prViews['1'] = {
+      state: 'MERGED',
+      headRefOid: head,
+      headRefName: 'feat-domain',
+      body: `<!-- fos-feature-evidence -->
 검증 커밋: ${head}
 후속 검증: 대기 | 배포 후 smoke
-<!-- /fos-feature-evidence -->` }
+<!-- /fos-feature-evidence -->`,
+    }
     const out = runSweep(['--specs-dir', '.orch/specs', '--apply'])
     gone(path, out)
     assert.equal(existsSync(spec), false)
@@ -37,7 +60,10 @@ describe('머지 판정과 기본 정리', () => {
     const spec = join(specs, 'spec-feature.md')
     writeFileSync(spec, '브랜치: `feat-domain`\n')
     mkdirSync(join(fx.repo, '.orch/state'), { recursive: true })
-    writeFileSync(join(fx.repo, '.orch/state/followups.json'), JSON.stringify({ items: [{ pr: 1, title: 't', text: '배포 후 smoke', merge_commit: null, deploy: 'none', added_at: '2026-11-20T00:00:00.000Z', notified_at: null, done_at: null, note: null }] }))
+    writeFileSync(
+      join(fx.repo, '.orch/state/followups.json'),
+      JSON.stringify({ items: [{ pr: 1, title: 't', text: '배포 후 smoke', merge_commit: null, deploy: 'none', added_at: '2026-11-20T00:00:00.000Z', notified_at: null, done_at: null, note: null }] }),
+    )
     const out = runSweep(['--specs-dir', '.orch/specs', '--apply'])
     gone(path, out)
     assert.equal(existsSync(spec), true)
@@ -142,10 +168,13 @@ describe('머지 판정과 기본 정리', () => {
       const queue = join(fx.repo, '.orch', 'queue')
       mkdirSync(queue, { recursive: true })
       const row = { command: 'launch', args: [], cwd: fx.repo, registeredAt: old.getTime(), notifiedAt: null }
-      writeFileSync(join(queue, 'launch-wait.json'), JSON.stringify([
-        { ...row, id: 'pending', spec: pending },
-        { ...row, id: 'failed', spec: failed, outcome: { kind: 'LAUNCH-WAIT-FAILED', text: '시작 실패' } },
-      ]))
+      writeFileSync(
+        join(queue, 'launch-wait.json'),
+        JSON.stringify([
+          { ...row, id: 'pending', spec: pending },
+          { ...row, id: 'failed', spec: failed, outcome: { kind: 'LAUNCH-WAIT-FAILED', text: '시작 실패' } },
+        ]),
+      )
       runSweep(sweepArgs(trash, ['--run', 'run_x', '--apply']))
       assert.ok(existsSync(pending), '대기 중인 지시서를 옮겼다')
       assert.ok(!existsSync(failed), '결과 알림만 남은 지시서를 계속 보호했다')
@@ -160,7 +189,10 @@ describe('머지 판정과 기본 정리', () => {
       ])
       fx.ghRaw['mixed'] = rows
       fx.ghRaw['mixed-done'] = rows.replaceAll('"mixed"', '"mixed-done"').replace('"number":9', '"number":19')
-      for (const [name, branch] of [['spec-mixed.md', 'mixed'], ['spec-mixed-done.md', 'mixed-done']]) {
+      for (const [name, branch] of [
+        ['spec-mixed.md', 'mixed'],
+        ['spec-mixed-done.md', 'mixed-done'],
+      ]) {
         writeFileSync(join(specs, name), `브랜치: \`${branch}\`\n`)
         utimesSync(join(specs, name), old, old)
       }
@@ -249,8 +281,12 @@ describe('머지 판정과 기본 정리', () => {
     const oldOrchDir = process.env.ORCH_DIR
     process.env.ORCH_DIR = join(fx.repo, '.orch')
     recordLaunch(fx.repo, { dispatch: 'scratch-owner', branch: 'jon890/b87-items', worktree: fx.repo, terminal: null, run: null })
-    assert.equal(allLaunches(fx.repo).some((launch) => launch.branch === 'jon890/b87-items'), true)
-    if (oldOrchDir === undefined) delete process.env.ORCH_DIR; else process.env.ORCH_DIR = oldOrchDir
+    assert.equal(
+      allLaunches(fx.repo).some((launch) => launch.branch === 'jon890/b87-items'),
+      true,
+    )
+    if (oldOrchDir === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = oldOrchDir
     const dry = runSweep()
     has(dry, `브랜치를 지울 것 ${branch}`)
     assert.ok(branches().has(branch))
@@ -393,8 +429,22 @@ describe('머지 판정과 기본 정리', () => {
     const path = worktree('kept-open')
     fx.prs['kept-open'] = ['OPEN', git('-C', path, 'rev-parse', 'HEAD')]
     fx.workers = [
-      { dispatchId: 'ctx_r', workerState: 'succeeded', dispatchStatus: 'completed', terminalState: 'reclaimable', agentTerminalHandle: 'structworker_r', resource: { worktreeId: `x::${path}`, releaseState: 'not_requested' } },
-      { dispatchId: 'ctx_k', workerState: 'succeeded', dispatchStatus: 'completed', terminalState: 'retained', agentTerminalHandle: 'term_k', resource: { worktreeId: `x::${path}`, releaseState: 'retained' } },
+      {
+        dispatchId: 'ctx_r',
+        workerState: 'succeeded',
+        dispatchStatus: 'completed',
+        terminalState: 'reclaimable',
+        agentTerminalHandle: 'structworker_r',
+        resource: { worktreeId: `x::${path}`, releaseState: 'not_requested' },
+      },
+      {
+        dispatchId: 'ctx_k',
+        workerState: 'succeeded',
+        dispatchStatus: 'completed',
+        terminalState: 'retained',
+        agentTerminalHandle: 'term_k',
+        resource: { worktreeId: `x::${path}`, releaseState: 'retained' },
+      },
     ]
     const out = runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
@@ -565,9 +615,7 @@ describe('다른 Run 의 터미널', () => {
     const path = worktree('feat-b3')
     squashMerge('feat-b3', path)
     fx.terminals = [{ handle: 'term_user', worktreePath: path }]
-    boundToCoordinator(path, [
-      { dispatchId: 'ctx_o', agentTerminalHandle: 'term_user', terminalState: 'retained', resource: { terminalHandle: 'term_user', ownershipState: 'user_owned' } },
-    ])
+    boundToCoordinator(path, [{ dispatchId: 'ctx_o', agentTerminalHandle: 'term_user', terminalState: 'retained', resource: { terminalHandle: 'term_user', ownershipState: 'user_owned' } }])
     const out = runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '남김: 사용자 보유 터미널')
@@ -739,7 +787,10 @@ describe('짧은 출력', () => {
     const out = runSweep(['--run', 'run_x', '--apply']).trim().split('\n')
     assert.ok(out.includes(`REMOVED ${path}`), out.join('\n'))
     assert.ok(out.includes('REMOVED terminal:term_a'), out.join('\n'))
-    assert.ok(out.every((l) => /^[A-Z]/.test(l)), out.join('\n'))
+    assert.ok(
+      out.every((l) => /^[A-Z]/.test(l)),
+      out.join('\n'),
+    )
     const removed = out.filter((l) => l.startsWith('REMOVED ')).length
     const kept = out.filter((l) => l.startsWith('KEPT ')).length
     assert.equal(out.at(-1), `SWEEP ${removed} ${kept}`)

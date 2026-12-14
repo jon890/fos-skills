@@ -78,9 +78,7 @@ export function checkWorkerOrch(env: NodeJS.ProcessEnv = process.env, home: stri
       fix: [`${rc}에 node 가 있는 폴더를 PATH 에 더한다(비대화형 로그인 셸이 읽는 파일이어야 한다)`],
     }
   }
-  const reason = workerPath === null
-    ? `셸 ${shell} 을 로그인 셸로 열어 PATH 를 읽지 못했다`
-    : `셸 ${shell} 의 PATH 에서 orch 실행기를 찾지 못했다(PATH=${workerPath})`
+  const reason = workerPath === null ? `셸 ${shell} 을 로그인 셸로 열어 PATH 를 읽지 못했다` : `셸 ${shell} 의 PATH 에서 orch 실행기를 찾지 못했다(PATH=${workerPath})`
   const fix = [
     ...(copy ? [] : ['orch doctor install-cli']),
     `${rc}에 export PATH="${dir}:$PATH" 를 더한다(비대화형 로그인 셸이 읽는 파일이어야 한다)`,

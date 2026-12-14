@@ -67,7 +67,10 @@ export function orderQueueMigrations(state: StepState): void {
     if (!completed.ok) throw new Usage(`#${pr} 마이그레이션 파일을 읽지 못했다: ${completed.error}`)
     return { pr, readyAt: new Date(i).toISOString(), migrations: migrations(completed.files, dirs) }
   })
-  const result = orderedMigrations(items, state.o.chains.map((chain) => chain.map(Number)))
+  const result = orderedMigrations(
+    items,
+    state.o.chains.map((chain) => chain.map(Number)),
+  )
   const byPr = new Map(state.o.items.map((item) => [Number(item.split(':')[0]), item]))
   const ordered = result.order.map((pr) => byPr.get(pr)!)
   if (ordered.some((item, i) => item !== state.o.items[i])) out(`QUEUE-ORDER ${result.order.join(' ')}: 마이그레이션 번호가 낮은 PR 부터, --chain 순서를 지켜 머지한다`)

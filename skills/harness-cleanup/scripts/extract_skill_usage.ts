@@ -46,9 +46,7 @@ const COMMAND = /<command-name>\/([^<]+)<\/command-name>/gu
 const NOISE = ['<system-reminder>', '<task-notification>', '<local-command', 'Caveat:', '[SYSTEM NOTIFICATION']
 const COLUMNS = ['calls', 'main', 'with_correction', 'with_interrupt', 'tool_errors', 'reinvoked', 'friction'] as const
 
-const USAGE =
-  'usage: extract_skill_usage.ts [--skill SKILL] [--since SINCE] [--projects PROJECTS] [--out OUT]\n' +
-  '                              [--samples SAMPLES]\n'
+const USAGE = 'usage: extract_skill_usage.ts [--skill SKILL] [--since SINCE] [--projects PROJECTS] [--out OUT]\n' + '                              [--samples SAMPLES]\n'
 
 const SPEC: Spec = {
   help: false,
@@ -74,7 +72,10 @@ const isDict = (c: unknown): c is Record<string, any> => typeof c === 'object' &
 function userText(content: unknown): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
-  return content.filter((c) => isDict(c) && c.type === 'text').map((c) => c.text ?? '').join('\n')
+  return content
+    .filter((c) => isDict(c) && c.type === 'text')
+    .map((c) => c.text ?? '')
+    .join('\n')
 }
 
 const toolErrors = (content: unknown): number => (Array.isArray(content) ? content.filter((c) => isDict(c) && c.type === 'tool_result' && c.is_error).length : 0)

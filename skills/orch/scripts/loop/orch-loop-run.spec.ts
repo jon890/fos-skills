@@ -28,7 +28,10 @@ test('orca 와 ps 는 같은 본문으로 성공·실패·상태 변화를 관�
   const dir = tempDir('loop-run-state-', t)
   writeFileSync(join(dir, 'orca.json'), '{}')
   for (const command of ['ORCA', 'PS']) {
-    const bin = linkBin(dir, command.toLowerCase(), `
+    const bin = linkBin(
+      dir,
+      command.toLowerCase(),
+      `
       const fs = require('node:fs')
       const file = process.env.FAKE_DIR + '/state.json'
       const state = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -36,7 +39,8 @@ test('orca 와 ps 는 같은 본문으로 성공·실패·상태 변화를 관�
       process.stdout.write(JSON.stringify(process.argv.slice(2)) + '\\n')
       process.stderr.write(state.code ? 'offline\\n' : '')
       process.exit(state.code)
-    `)
+    `,
+    )
     const opts = { cwd: dir, env: { [command]: bin, FAKE_DIR: dir } }
     for (const code of [0, 1]) {
       const reset = () => writeFileSync(join(dir, 'state.json'), JSON.stringify({ code, calls: 0 }))
@@ -118,15 +122,19 @@ test('상대 실행 경로는 opts.cwd 에서 실제 명령으로 실행한다',
 test('루프 CLI 와 fixture 는 같은 예외 처리기로 출력·종료한다', (t) => {
   const dir = tempDir('loop-main-error-', t)
   const preload = join(dir, 'error.cjs')
-  writeFileSync(preload, `const write = process.stdout.write
+  writeFileSync(
+    preload,
+    `const write = process.stdout.write
 let once = true
 process.stdout.write = function (...args) {
   if (once) { once = false; throw new Error('forced-main-error') }
   return write.apply(this, args)
-}`)
+}`,
+  )
   const results = ['../../scripts/loop/orch-loop.ts', '../../tests/fixtures/orch-loop-run.ts'].map((relative) =>
     spawnSync(process.execPath, [fileURLToPath(new URL(relative, import.meta.url)), '--status', '--repo', dir], {
-      encoding: 'utf8', env: { ...process.env, ORCH_OUTPUT: 'full', NODE_OPTIONS: `--require=${preload}` },
+      encoding: 'utf8',
+      env: { ...process.env, ORCH_OUTPUT: 'full', NODE_OPTIONS: `--require=${preload}` },
     }),
   )
   for (const done of results) {

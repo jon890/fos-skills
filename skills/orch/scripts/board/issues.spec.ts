@@ -121,10 +121,11 @@ test('만들기 응답을 놓친 뒤 다시 부르면 토큰으로 앞서 만든
 
 test('두 프로세스가 같은 항목에 동시에 불러도 이슈는 하나만 만든다', async () => {
   const f = issueFixture()
-  const runOne = () => new Promise<number>((resolve) => {
-    const child = spawn(process.execPath, viaMemory(join(SCRIPTS, 'board/board-issue.ts'), 'feat-a', '--repo', f.repo), { cwd: f.repo, env: f.env, stdio: 'ignore' })
-    child.on('close', (code) => resolve(code ?? -1))
-  })
+  const runOne = () =>
+    new Promise<number>((resolve) => {
+      const child = spawn(process.execPath, viaMemory(join(SCRIPTS, 'board/board-issue.ts'), 'feat-a', '--repo', f.repo), { cwd: f.repo, env: f.env, stdio: 'ignore' })
+      child.on('close', (code) => resolve(code ?? -1))
+    })
   await Promise.all([runOne(), runOne()])
   assert.equal(creates(f).length, 1)
   assert.equal(boardItems(f)[0].issue, URL1)

@@ -87,10 +87,7 @@ describe('checkPolicy', () => {
       { path: 'skills/plan/scripts/a.py', firstLine: '' },
       { path: 'tools/x/old.py', firstLine: '#!/usr/bin/env python3' },
     ]
-    assert.deepEqual(checkPolicy(policy({ legacy: ['tools/x/old.py'] }), files), [
-      'NEW tools/x/old.py python',
-      'STALE legacy tools/x/old.py',
-    ])
+    assert.deepEqual(checkPolicy(policy({ legacy: ['tools/x/old.py'] }), files), ['NEW tools/x/old.py python', 'STALE legacy tools/x/old.py'])
   })
 
   test('파일 목록에 없는 entry_js 항목을 STALE 로 낸다', () => {
@@ -105,9 +102,7 @@ describe('checkMinNode', () => {
   })
 
   test('다른 값을 경로와 줄과 함께 낸다', () => {
-    assert.deepEqual(checkMinNode([24, 0], [{ path: 'bin/orch', text: '#!/usr/bin/env node\n\nconst MIN_NODE = [22, 0]\n' }]), [
-      'MIN-NODE bin/orch:3 [22, 0]',
-    ])
+    assert.deepEqual(checkMinNode([24, 0], [{ path: 'bin/orch', text: '#!/usr/bin/env node\n\nconst MIN_NODE = [22, 0]\n' }]), ['MIN-NODE bin/orch:3 [22, 0]'])
   })
 
   test('export 와 타입 표기, 다른 공백 꼴도 값을 읽는다', () => {
@@ -132,10 +127,7 @@ describe('checkDocs', () => {
       { path: 'skills/plan/SKILL.md', text: '# plan\npython3 "$SKILL_DIR/scripts/x.py"\n설명\n' },
       { path: 'skills/plan/references/a.md', text: '실행: `bash "$SKILL_DIR/scripts/x.sh" --y`\n' },
     ]
-    assert.deepEqual(checkDocs(prefixes, docs), [
-      'DOC skills/plan/SKILL.md:2 python3 "$SKILL_DIR/scripts/x.py"',
-      'DOC skills/plan/references/a.md:1 실행: `bash "$SKILL_DIR/scripts/x.sh" --y`',
-    ])
+    assert.deepEqual(checkDocs(prefixes, docs), ['DOC skills/plan/SKILL.md:2 python3 "$SKILL_DIR/scripts/x.py"', 'DOC skills/plan/references/a.md:1 실행: `bash "$SKILL_DIR/scripts/x.sh" --y`'])
   })
 
   test('명령 치환 안의 python3 호출도 낸다', () => {
@@ -208,15 +200,7 @@ describe('checkImports', () => {
   })
 
   test('여러 줄 import, export from, 부수 효과 import, 동적 import, require 를 읽는다', () => {
-    const text = [
-      'import {',
-      '  a,',
-      "} from 'm1'",
-      "export * from 'm2'",
-      "import 'm3'",
-      `const x = await ${'import'}('m4')`,
-      `const y = ${'require'}('m5')`,
-    ].join('\n')
+    const text = ['import {', '  a,', "} from 'm1'", "export * from 'm2'", "import 'm3'", `const x = await ${'import'}('m4')`, `const y = ${'require'}('m5')`].join('\n')
     assert.deepEqual(
       checkImports([], [{ path: 'a.ts', text }]).map((line) => line.split(' ')[2]),
       ['m1', 'm2', 'm3', 'm4', 'm5'],
@@ -229,27 +213,25 @@ describe('checkImports', () => {
   })
 
   test('정적 문은 줄 머리에서 시작하고 여러 줄 문도 첫 줄부터 읽는다', () => {
-    const text = [
-      "  import { z } from 'm1'",
-      "export { z } from 'm2'",
-      "import 'm3'",
-      'export {',
-      '  x,',
-      "} from 'm4'",
-      "} from 'ignored'",
-      "const example = \"import x from 'ignored'\"",
-    ].join('\n')
-    assert.deepEqual(checkImports([], [{ path: 'fixture.ts', text }]), [
-      'IMPORT fixture.ts:1 m1', 'IMPORT fixture.ts:2 m2', 'IMPORT fixture.ts:3 m3', 'IMPORT fixture.ts:4 m4',
-    ])
+    const text = ["  import { z } from 'm1'", "export { z } from 'm2'", "import 'm3'", 'export {', '  x,', "} from 'm4'", "} from 'ignored'", 'const example = "import x from \'ignored\'"'].join('\n')
+    assert.deepEqual(checkImports([], [{ path: 'fixture.ts', text }]), ['IMPORT fixture.ts:1 m1', 'IMPORT fixture.ts:2 m2', 'IMPORT fixture.ts:3 m3', 'IMPORT fixture.ts:4 m4'])
   })
 
   test('정적 문은 재수출만 export에서 시작하고 다음 import·export를 넘지 않는다', () => {
     const prefixes = [
-      'export const count = 1', 'export let count = 1', 'export var count = 1',
-      'export function run() {}', 'export class Item {}', 'export default value',
-      'export async function run() {}', 'export enum Kind {}', 'export interface Item {}',
-      'export type Item = string', '// runtime-policy: sample', 'import {', 'export {',
+      'export const count = 1',
+      'export let count = 1',
+      'export var count = 1',
+      'export function run() {}',
+      'export class Item {}',
+      'export default value',
+      'export async function run() {}',
+      'export enum Kind {}',
+      'export interface Item {}',
+      'export type Item = string',
+      '// runtime-policy: sample',
+      'import {',
+      'export {',
     ]
     for (const prefix of prefixes) {
       const text = prefix + " // runtime-policy: sample\nimport { z } from 'zod'"
@@ -264,24 +246,32 @@ describe('checkImports', () => {
 
   test('정적 문의 모든 토큰 사이에서 줄바꿈을 포함한 공백을 허용한다', () => {
     const examples = [
-      "export\n{ x } from 'zod'", "export\n* from 'zod'",
-      "export *\nas ns\nfrom 'zod'", "export type\n{ T }\nfrom 'zod'",
+      "export\n{ x } from 'zod'",
+      "export\n* from 'zod'",
+      "export *\nas ns\nfrom 'zod'",
+      "export type\n{ T }\nfrom 'zod'",
       "import\n{ z }\nfrom\n'zod'",
-      "export\n*from'zod'", "export\n*as ns\nfrom'zod'",
+      "export\n*from'zod'",
+      "export\n*as ns\nfrom'zod'",
     ]
     for (const text of examples) {
       assert.deepEqual(checkImports([], [{ path: 'fixture.ts', text }]), ['IMPORT fixture.ts:1 zod'], text)
     }
     const forms = [
-      ['export', '{ x }', 'from', "'zod'"], ['export', '*', 'from', "'zod'"],
-      ['export', '*', 'as', 'ns', 'from', "'zod'"], ['export', 'type', '{ T }', 'from', "'zod'"],
-      ['import', '{ z }', 'from', "'zod'"], ['import', '*', 'as', 'ns', 'from', "'zod'"],
-      ['import', 'type', '{ T }', 'from', "'zod'"], ['import', 'z', 'from', "'zod'"],
+      ['export', '{ x }', 'from', "'zod'"],
+      ['export', '*', 'from', "'zod'"],
+      ['export', '*', 'as', 'ns', 'from', "'zod'"],
+      ['export', 'type', '{ T }', 'from', "'zod'"],
+      ['import', '{ z }', 'from', "'zod'"],
+      ['import', '*', 'as', 'ns', 'from', "'zod'"],
+      ['import', 'type', '{ T }', 'from', "'zod'"],
+      ['import', 'z', 'from', "'zod'"],
     ]
-    for (const tokens of forms) for (const space of [' ', '\t', '\n', '\r\n', '\n \t\n']) {
-      const text = tokens.join(space)
-      assert.deepEqual(checkImports([], [{ path: 'fixture.ts', text }]), ['IMPORT fixture.ts:1 zod'], text)
-    }
+    for (const tokens of forms)
+      for (const space of [' ', '\t', '\n', '\r\n', '\n \t\n']) {
+        const text = tokens.join(space)
+        assert.deepEqual(checkImports([], [{ path: 'fixture.ts', text }]), ['IMPORT fixture.ts:1 zod'], text)
+      }
     for (const prefix of ['import\n{', 'export\n{', 'export\ntype\n{', 'export\n*\nas\nns']) {
       const text = prefix + " // runtime-policy: sample\nimport { z } from 'zod'"
       const row = prefix.split('\n').length + 1
@@ -350,7 +340,8 @@ describe('checkImports', () => {
   test('세 리뷰의 표본을 표시로 제외해도 다음 줄 실제 import는 항상 검사한다', () => {
     const examples = [
       `const example = "await import('zod')"`, // runtime-policy: sample
-      "const re = /'/;", 'const re = /`/;',
+      "const re = /'/;",
+      'const re = /`/;',
       'const quotient = counter++ / divisor;',
       "if (ok) /'/.test(value);",
     ]
@@ -391,7 +382,10 @@ describe('parsePolicy', () => {
   })
 
   test('한 pending 접두가 다른 접두를 덮으면 거부한다', () => {
-    const pending = [{ area: 'a', prefix: 'skills/' }, { area: 'plan', prefix: 'skills/plan/' }]
+    const pending = [
+      { area: 'a', prefix: 'skills/' },
+      { area: 'plan', prefix: 'skills/plan/' },
+    ]
     assert.throws(() => parsePolicy(JSON.stringify({ ...policy(), pending })), /skills\/ 가 skills\/plan\//)
   })
 

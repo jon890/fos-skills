@@ -13,10 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export type Step =
-  | { cwd: string; git: string[]; stderr?: boolean; note: string }
-  | { write: string; text: string }
-  | { rm: string }
+export type Step = { cwd: string; git: string[]; stderr?: boolean; note: string } | { write: string; text: string } | { rm: string }
 export type Recorded = Step & { expect?: { code: number; stdout: string; stderr?: string } }
 
 const OUT = fileURLToPath(new URL('../../modules/testkit/tests/git-memory-contract.json', import.meta.url))
@@ -71,8 +68,43 @@ export const STEPS: Step[] = [
   g('wt-x', '고친 이름(ACMT)', 'diff', '--cached', '--name-only', '-z', '--no-renames', '--diff-filter=ACMT'),
   g('wt-x', '두 번째 커밋', 'commit', '-q', '--no-verify', '-m', 'fix: 고친 줄\n\n본문 줄'),
   g('wt-x', 'push 하지 않은 커밋의 메시지', '-c', 'core.quotePath=false', 'log', '--format=%B', 'HEAD', '--not', '--remotes=origin'),
-  g('wt-x', 'push 하지 않은 커밋의 파일 이름', '-c', 'core.quotePath=false', 'log', '--format=', '--name-only', '-z', '--no-renames', '--diff-filter=ACMT', '--diff-merges=first-parent', 'HEAD', '--not', '--remotes=origin'),
-  g('wt-x', 'push 하지 않은 커밋의 패치', '-c', 'core.quotePath=false', 'log', '--format=', '-p', '-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--diff-merges=first-parent', 'HEAD', '--not', '--remotes=origin'),
+  g(
+    'wt-x',
+    'push 하지 않은 커밋의 파일 이름',
+    '-c',
+    'core.quotePath=false',
+    'log',
+    '--format=',
+    '--name-only',
+    '-z',
+    '--no-renames',
+    '--diff-filter=ACMT',
+    '--diff-merges=first-parent',
+    'HEAD',
+    '--not',
+    '--remotes=origin',
+  ),
+  g(
+    'wt-x',
+    'push 하지 않은 커밋의 패치',
+    '-c',
+    'core.quotePath=false',
+    'log',
+    '--format=',
+    '-p',
+    '-U0',
+    '--text',
+    '--no-textconv',
+    '--no-color',
+    '--no-ext-diff',
+    '--no-renames',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    '--diff-merges=first-parent',
+    'HEAD',
+    '--not',
+    '--remotes=origin',
+  ),
   g('wt-x', '마지막 커밋 제목', 'log', '-1', '--format=%s'),
   g('wt-x', '커밋의 파일', 'show', 'HEAD:docs/a.md'),
   gErr('wt-x', '커밋에 없는 파일', 'show', 'HEAD:none.txt'),
@@ -125,7 +157,16 @@ export const expandArgs = (args: string[], root: string) => args.map((a) => a.sp
 
 function record(): Recorded[] {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'git-contract-')))
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: GITCONFIG, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com', LC_ALL: 'C' }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: GITCONFIG,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 't',
+    GIT_AUTHOR_EMAIL: 't@example.com',
+    GIT_COMMITTER_NAME: 't',
+    GIT_COMMITTER_EMAIL: 't@example.com',
+    LC_ALL: 'C',
+  }
   delete env.GIT_DIR
   const norm = normalizer(root)
   try {

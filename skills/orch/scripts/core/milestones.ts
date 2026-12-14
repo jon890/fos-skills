@@ -53,8 +53,6 @@ export type BoardSettings = {
 // 번호 뒤에 붙은 `(중간 PR)` 같은 괄호 글은 제목으로 읽지 않는다. lib/board/board.ts 의 taskOf 가 읽는다
 export const DEFAULT_TASK_LINE = /^\s*(?:[-*]\s*)?두레이 업무\s*:\s*`?(?<number>[^\s`「(.,]+\/\d+)`?[^「\n]*(?:「(?<title>[^」\n]+)」)?/mu
 
-
-
 export function stageOrder(kind: StageKind): number {
   return STAGE_KINDS.indexOf(kind)
 }
@@ -107,7 +105,8 @@ function rowStages(row: { stages?: unknown }): { pr?: number; merge: number } | 
 function groupRow(item: BoardItem | Record<string, unknown>, pr: string) {
   return boardWorkerRows(item as Record<string, unknown>)
     .filter((one) => prNumbers(one.pr).has(pr) && rowStages(one) !== null)
-    .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? ''))).at(-1)
+    .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')))
+    .at(-1)
 }
 
 // 그 PR 이 후속 줄의 단계 묶음을 갖는가. 항목 stages 의 묶음이면 false 다
@@ -122,7 +121,12 @@ export function prStages(item: BoardItem | Record<string, unknown>, pr: string):
   const row = groupRow(item, pr)
   const own = row ? rowStages(row) : null
   if (!own) return base
-  return { ...(base?.deploy !== undefined ? { deploy: base.deploy } : {}), ...(base?.release !== undefined ? { release: base.release } : {}), ...(own.pr === undefined ? {} : { pr: own.pr }), merge: own.merge }
+  return {
+    ...(base?.deploy !== undefined ? { deploy: base.deploy } : {}),
+    ...(base?.release !== undefined ? { release: base.release } : {}),
+    ...(own.pr === undefined ? {} : { pr: own.pr }),
+    merge: own.merge,
+  }
 }
 
 // 항목 stages 와 모든 줄 stages 의 번호 → 사건 종류. 사건 단계가 아닌 수동 단계는 없다
@@ -161,7 +165,7 @@ export function advanceSteps(
   const point = doneStep(stages, opts.doneAfter)
   const reaches = opts.last && point !== null && numbers.has(point)
   // kinds 를 주면 모든 묶음의 사건 단계를 종류로 본다. done 지점의 종류 이하인 사건 단계만 닫고, 그 뒤 종류(배포, 릴리스)는 번호가 앞서도 남긴다
-  const pointKind = point === null ? null : STAGE_KINDS.find((kind) => stages[kind] === point) ?? null
+  const pointKind = point === null ? null : (STAGE_KINDS.find((kind) => stages[kind] === point) ?? null)
   const kinds = opts.kinds
   const within = (number: number): boolean => {
     const kind = kinds?.get(number)

@@ -53,7 +53,9 @@ if (is('orchestration', 'run-current') && 'currentRun' in state) print({ ok: tru
 if (is('terminal', 'list') && Array.isArray(state.terminals)) {
   print({ ok: true, result: { terminals: state.terminals.map((handle) => ({ handle, connected: true })) } })
 }
-${inner ? `const inner = ${JSON.stringify(inner)}
+${
+  inner
+    ? `const inner = ${JSON.stringify(inner)}
 // inner 가 CommonJS 로 쓴 node 스크립트면 node 를 한 번 더 띄우지 않고 이 프로세스에서 돌린다. 테스트마다 Orca 호출이 수백 번이라 시간이 두 배가 된다
 const source = fs.readFileSync(inner, 'utf8')
 if (/^#!.*\\bnode\\b/.test(source) && !/^import /m.test(source)) {
@@ -62,7 +64,9 @@ if (/^#!.*\\bnode\\b/.test(source) && !/^import /m.test(source)) {
 } else {
   const done = spawnSync(inner, raw, { stdio: 'inherit' })
   process.exit(done.status ?? 1)
-}` : `print({ ok: false, error: { code: 'unknown', message: 'fake orca: ' + args.join(' ') } }, 1)`}
+}`
+    : `print({ ok: false, error: { code: 'unknown', message: 'fake orca: ' + args.join(' ') } }, 1)`
+}
 `
 
 export type SendOrca = {
@@ -89,7 +93,13 @@ export function sendOrca(dir: string, inner: string | null, state: SendState = {
     orca,
     answer: (argv) => answer(JSON.parse(readFileSync(file, 'utf8')) as SendState, argv, (line) => appendFileSync(log, JSON.stringify(line) + '\n')),
     set,
-    sent: () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Sent) : [],
+    sent: () =>
+      existsSync(log)
+        ? readFileSync(log, 'utf8')
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as Sent)
+        : [],
   }
 }
 
@@ -101,19 +111,25 @@ export function bodyOf(sent: Sent): string {
 // 위 script 와 같은 뜻의 함수. 둘을 함께 고친다
 function answer(state: SendState, raw: string[], record: (sent: Sent) => void): { code: number; stdout: string; stderr: string; timedOut: false } | null {
   const args = raw.filter((a) => a !== '--json' && a !== '--full')
-  const opt = (name: string) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] : null }
+  const opt = (name: string) => {
+    const at = args.indexOf(name)
+    return at >= 0 ? args[at + 1] : null
+  }
   const is = (a: string, b: string) => args[0] === a && args[1] === b
   const print = (body: unknown, code = 0) => ({ code, stdout: JSON.stringify(body) + '\n', stderr: '', timedOut: false as const })
   const sent = (kind: Sent['kind'], to: string | null) => record({ kind, to: to ?? '', subject: opt('--subject'), body: opt('--body') ?? '', run: opt('--run'), from: opt('--from'), id: opt('--id') })
-  const dispatchOf = (to: string | null) => to && to.startsWith('dispatch:') && state.dispatches[to.slice(9)] ? to.slice(9) : null
+  const dispatchOf = (to: string | null) => (to && to.startsWith('dispatch:') && state.dispatches[to.slice(9)] ? to.slice(9) : null)
   const shown = opt('--dispatch')
   if (is('orchestration', 'worker-show') && shown && state.dispatches[shown] && state.dispatches[shown].show !== false) {
     const d = state.dispatches[shown]
-    return print({ ok: true, result: {
-      dispatch: { id: shown, status: d.status, runId: d.run || '', assigneeHandle: d.handle || '' },
-      worker: { worktreeId: d.worktree ? 'repo::' + d.worktree : '', agentTerminalHandle: d.handle || '', startOptions: { agent: d.agent || 'claude' } },
-      terminalResource: {},
-    } })
+    return print({
+      ok: true,
+      result: {
+        dispatch: { id: shown, status: d.status, runId: d.run || '', assigneeHandle: d.handle || '' },
+        worker: { worktreeId: d.worktree ? 'repo::' + d.worktree : '', agentTerminalHandle: d.handle || '', startOptions: { agent: d.agent || 'claude' } },
+        terminalResource: {},
+      },
+    })
   }
   const target = dispatchOf(opt('--to'))
   if (is('orchestration', 'send') && target) {

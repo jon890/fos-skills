@@ -13,7 +13,8 @@ test('worker_done 의 steps= 와 PR 없는 지시서를 dispatch 별로 모은�
   process.env.ORCH_DIR = join(repo, '.orch')
   mkdirSync(join(repo, '.orch'), { recursive: true })
   t.after(() => {
-    if (saved === undefined) delete process.env.ORCH_DIR; else process.env.ORCH_DIR = saved
+    if (saved === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = saved
     rmSync(repo, { recursive: true, force: true })
   })
   const noPr = join(repo, 'no-pr.md')

@@ -27,7 +27,10 @@ describe('checkout_pr', () => {
     s.gh.setRules([{ match: ['view'], stdout: 'main\n' }])
     const done = s.exec(COMMAND, ['7'])
     assert.deepEqual([done.code, done.stdout], [0, 'main\n'])
-    assert.deepEqual(s.gh.calls().map((c) => c.argv), [VIEW])
+    assert.deepEqual(
+      s.gh.calls().map((c) => c.argv),
+      [VIEW],
+    )
   })
 
   test('다른 브랜치면 gh pr checkout 으로 맞추고 바뀐 브랜치를 낸다', (t) => {
@@ -38,7 +41,10 @@ describe('checkout_pr', () => {
     ])
     const done = s.exec(COMMAND, ['7'])
     assert.deepEqual([done.code, done.stdout], [0, 'feat\n'])
-    assert.deepEqual(s.gh.calls().map((c) => c.argv), [VIEW, ['pr', 'checkout', '7']])
+    assert.deepEqual(
+      s.gh.calls().map((c) => c.argv),
+      [VIEW, ['pr', 'checkout', '7']],
+    )
   })
 
   test('작업 트리가 dirty 하면 gh 를 부르지 않고 1', (t) => {
@@ -68,7 +74,10 @@ describe('checkout_pr', () => {
 
   test('체크아웃이 실패하면 3 과 gh 의 stderr', (t) => {
     const s = repoWithCommit(t)
-    s.gh.setRules([{ match: ['view'], stdout: 'feat\n' }, { match: ['checkout'], stderr: 'conflict\n', code: 1 }])
+    s.gh.setRules([
+      { match: ['view'], stdout: 'feat\n' },
+      { match: ['checkout'], stderr: 'conflict\n', code: 1 },
+    ])
     const done = s.exec(COMMAND, ['7'])
     assert.deepEqual([done.code, done.stdout, done.stderr], [3, '', 'conflict\n'])
   })
