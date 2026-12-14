@@ -88,13 +88,15 @@ function brokenNotice(broken: Array<{ path: string; reason: string }>): string {
   return ['읽지 못한 밤사이 기록이 있다. 고친 뒤 orch night morning 을 돌린다', ...broken.map((b) => `  ${b.path} ${b.reason}`)].join('\n')
 }
 
+// 훅이 stdout 에 낼 줄. 알릴 것이 없으면 빈 문자열이다
+export function hookOutput(input: Input, now = new Date()): string {
+  const line = nightNotice(input, now)
+  return line ? JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: line } }) + '\n' : ''
+}
+
 if (import.meta.main) {
   try {
-    const input = JSON.parse(readFileSync(0, 'utf8')) as Input
-    const line = nightNotice(input)
-    if (line) {
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: line } }) + '\n')
-    }
+    process.stdout.write(hookOutput(JSON.parse(readFileSync(0, 'utf8')) as Input))
   } catch {
     // 세션 시작과 입력을 막지 않는다
   }
