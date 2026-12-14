@@ -231,6 +231,36 @@ test('auto 는 worker·PR·조회 실패 때 보류하고 ask 는 바로 알린�
   assert.equal(c.sent().length, 2)
 })
 
+// 실제 Orca 의 끝난 옛 dispatch 행 꼴(2026-12-14 worker-list --full 실측). resource 가 null 이라 worktreeId 와 ownershipState 가 없다
+const endedOld = (dispatch: string) => ({
+  dispatchId: dispatch,
+  taskId: `task_${dispatch}`,
+  runId: 'R',
+  workerState: 'succeeded',
+  dispatchStatus: 'completed',
+  agentTerminalHandle: null,
+  terminalState: null,
+  coordinatedFrom: null,
+  resource: null,
+  projection: { dispatchId: dispatch, workspace: { id: `repo::/work/${dispatch}`, kind: 'folder_or_worktree' }, liveness: { verdict: 'unverifiable', reason: 'handed_on' } },
+})
+
+test('worker 목록에 resource 가 빈 끝난 옛 행이 섞여도 형식 불명으로 보류하지 않고 auto 다음 단계를 알린다', async (t) => {
+  const c = setup(t)
+  c.put([c.item()])
+  c.fake({ workers: [endedOld('d0'), { dispatchId: 'd9', taskId: 'task_d9', dispatchStatus: 'failed', workerState: 'stopped', resource: null }] })
+  await c.tick()
+  assert.equal(c.sent().length, 1)
+})
+
+test('살아 있는 행에 resource 가 없으면 끝난 옛 행과 달리 형식 불명으로 auto 알림을 보류한다', async (t) => {
+  const c = setup(t)
+  c.put([c.item()])
+  c.fake({ workers: [endedOld('d0'), worker({ dispatchId: 'd1', resource: null })] })
+  await c.tick()
+  assert.equal(c.sent().length, 0)
+})
+
 test('실패 전송을 기록하지 않아 다음 틱에 재시도하고 목록 실패 때 기존 기록은 유지한다', async (t) => {
   const c = setup(t)
   c.put([c.item()])
