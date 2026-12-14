@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.110.9 (2026-12-14)
+
+- loop stalled, cleanup handoff, board-release, orch_paths, orch-status 명령과 아침 안내 훅을 테스트가 함수로 부를 수 있게 main 과 훅 출력 함수를 내보내고 직접 실행할 때만 스스로 돈다. 동작과 출력은 그대로다
+
 ## 0.110.8 (2026-12-14)
 
 - 검증 워크트리 명령(worktree/verify-worktree.ts)이 main 을 내보내고 직접 실행할 때만 스스로 돈다. 테스트가 함수로 부르게 하려는 것이며 동작과 출력은 그대로다
