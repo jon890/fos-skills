@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { addCandidate, bundleStep, type Deliver, type ReplyQuery, sendBundle, type SendDeps, setStatus } from './knowledge.ts'
 import { bundleDue, readKnowledgeState } from './knowledge-due.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
 
 const SCRIPT = fileURLToPath(new URL('../../knowledge/knowledge-candidates.ts', import.meta.url))
 const NOW = new Date('2026-12-12T01:00:00Z')
@@ -276,14 +277,19 @@ describe('보낸 결과 읽기', () => {
 
 describe('기본 함수로 부르기', () => {
   // 카드 확인, 요청 보내기, 회신 조회의 기본값은 board-approval 과 orch-request 를 같은 프로세스에서 부른다. 가짜 없이 그 결과 해석을 본다
+  // 받는 저장소 찾기가 이 머신의 Orca 에 기대지 않게, 등록 저장소가 없는 가짜 orca 로 고정한다
   const savedHandle = process.env.ORCA_TERMINAL_HANDLE
+  const savedOrca = process.env.ORCA
   beforeEach(() => {
     delete process.env.ORCA_TERMINAL_HANDLE
+    process.env.ORCA = fakeBin(sandbox, 'orca', [{ stdout: JSON.stringify({ ok: true, result: { repos: [] } }) }]).path
     writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ knowledge: { repo: join(sandbox, 'missing-docs') } }))
   })
   afterEach(() => {
     if (savedHandle === undefined) delete process.env.ORCA_TERMINAL_HANDLE
     else process.env.ORCA_TERMINAL_HANDLE = savedHandle
+    if (savedOrca === undefined) delete process.env.ORCA
+    else process.env.ORCA = savedOrca
   })
 
   test('기록 없는 카드는 board-approval 확인이 거절해 APPROVAL-REJECT 와 1 로 끝나고 요청을 보내지 않는다', async () => {
