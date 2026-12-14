@@ -561,7 +561,7 @@ export async function recordRouting(repo: string, pr: number, outcome: Outcome):
 // run 지정과 무관하다. 기록 뒤의 새 이력이 있으면 재사용한 브랜치도 다시 조회한다.
 // 닫힌 PR 은 lib/usage/closed-prs.ts 가 묶어 읽고 캐시한다. GitHub API 한도에 걸리면 남은 브랜치를 두고 한 줄만 알린다
 export async function sweepRouting(repo: string, now = Date.now()): Promise<void> {
-  const stop = (left: number) => process.stderr.write(`ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 ${left}개는 다음 훑기에서 읽는다\n`)
+  const stop = (left: number): void => { process.stderr.write(`ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 ${left}개는 다음 훑기에서 읽는다\n`) }
   try {
     const records = routingRecords(repo)
     const allHistory = launchHistory(repo)
