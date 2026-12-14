@@ -23,6 +23,17 @@ export function headsQuery(owner: string, name: string, heads: readonly string[]
   return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${parts.join(' ')} } }`
 }
 
+// 처리 기록 훑기(lib/usage/closed-prs.ts)가 브랜치마다 읽는 닫힌 PR 의 칸과 한 별칭의 쪽 크기다
+export const CLOSED_FIELDS = 'number,url,headRefName,headRefOid,createdAt,closedAt,mergedAt,state'
+export const CLOSED_PAGE = 100
+
+// 브랜치 목록으로 닫힌 PR 질의 하나를 만든다. `gh pr list --head <브랜치> --state closed` 와 같은 조건과 순서(만든 시각 역순)다
+export function closedQuery(owner: string, name: string, branches: readonly string[]): string {
+  const parts = branches.map((branch, i) =>
+    `h${i}: pullRequests(headRefName: ${JSON.stringify(branch)}, first: ${CLOSED_PAGE}, states: [CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { pageInfo { hasNextPage } nodes { ${CLOSED_FIELDS.replaceAll(',', ' ')} } }`)
+  return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${parts.join(' ')} } }`
+}
+
 // headsQuery 의 응답에서 이름마다 PR 목록. 그 이름의 별칭이 없거나 꼴이 다르면 그 이름은 담지 않는다
 export function parseHeads(data: unknown, heads: readonly string[]): Map<string, PrRow[]> {
   const found = new Map<string, PrRow[]>()

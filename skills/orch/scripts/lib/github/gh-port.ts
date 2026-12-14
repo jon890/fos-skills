@@ -11,7 +11,7 @@ import type { GhOptions, GhResult } from './gh-call.ts'
 import { commentRows } from '../private-words.ts'
 import { NO_LIMIT_MS, runAsync } from '../proc.ts'
 import type { CallRead, CheckSnapshot, GhFailure, GitHub, Got, ListFlag, PrFacts, PrFilesShape, PrListQuery, PrTextKind, PrViewRead, Read, ReplyKind, RepoInfoShape, RepoRef, TitleKey } from './types.ts'
-import { headsQuery, numbersQuery, parseHeads, parseNumbers, parseTitles, titlesQuery } from './pr-queries.ts'
+import { closedQuery, headsQuery, numbersQuery, parseHeads, parseNumbers, parseTitles, titlesQuery } from './pr-queries.ts'
 import { readReviewPages } from './review-pages.ts'
 import type { ReviewPageRequest } from './review-pages.ts'
 
@@ -164,6 +164,10 @@ export const ghArgv = {
   byHeads: (ref: RepoRef, heads: readonly string[], read: { cwd: string }): Invocation => {
     const [owner, name] = ref.slug.split('/')
     return { args: ['api', 'graphql', '--hostname', ref.host, '-f', `query=${headsQuery(owner ?? '', name ?? '', heads)}`], opts: { cwd: read.cwd } }
+  },
+  closedByHeads: (ref: RepoRef, heads: readonly string[], read: { cwd: string }): Invocation => {
+    const [owner, name] = ref.slug.split('/')
+    return { args: ['api', 'graphql', '--hostname', ref.host, '-f', `query=${closedQuery(owner ?? '', name ?? '', heads)}`], opts: { cwd: read.cwd, timeoutMs: 30_000, cache: false } }
   },
   byNumbers: (ref: RepoRef, numbers: readonly number[], withHead: boolean, read: { cwd: string }): Invocation => {
     const [owner, name] = ref.slug.split('/')
@@ -364,6 +368,9 @@ export const ghPort: GitHub = {
     },
     byHeads(ref, heads, readOpt) {
       return got(read(ghArgv.byHeads(ref, heads, readOpt), (stdout) => parseHeads(JSON.parse(stdout), heads)))
+    },
+    closedByHeads(ref, heads, readOpt) {
+      return got(read(ghArgv.closedByHeads(ref, heads, readOpt), json))
     },
     byNumbers(ref, numbers, withHead, readOpt) {
       return got(read(ghArgv.byNumbers(ref, numbers, withHead, readOpt), (stdout) => parseNumbers(JSON.parse(stdout), numbers)))

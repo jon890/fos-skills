@@ -329,6 +329,11 @@ function synthetic(): Scenario[] {
   add('by-heads', 'pulls.byHeads', [SYN_REF, ['feat'], { cwd }], [
     { args: ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${headsText}`], opts: { cwd }, result: ok(JSON.stringify({ data: { repository: { h0: { nodes: [node] } } } }) + '\n') },
   ], { prs: { 5: { ...open5, ...node } } })
+  const closedNode = { number: 5, url: pr5.url, headRefName: 'feat', headRefOid: head, createdAt: '2026-12-01T00:00:00Z', closedAt: '2026-12-02T00:00:00Z', mergedAt: '2026-12-02T00:00:00Z', state: 'MERGED' }
+  const closedText = `query { repository(owner: "octo-owner", name: "fos-skills") { h0: pullRequests(headRefName: "feat", first: 100, states: [CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { pageInfo { hasNextPage } nodes { number url headRefName headRefOid createdAt closedAt mergedAt state } } } }`
+  add('closed-by-heads', 'pulls.closedByHeads', [SYN_REF, ['feat'], { cwd }], [
+    { args: ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${closedText}`], opts: { cwd, timeoutMs: 30_000, cache: false }, result: ok(JSON.stringify({ data: { repository: { h0: { pageInfo: { hasNextPage: false }, nodes: [closedNode] } } } }) + '\n') },
+  ], { prs: { 5: { ...pr5, ...closedNode } } })
   const numbersText = 'query { repository(owner: "octo-owner", name: "fos-skills") { n0: pullRequest(number: 5) { state headRefName } } }'
   add('by-numbers', 'pulls.byNumbers', [SYN_REF, [5], true, { cwd }], [
     { args: ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${numbersText}`], opts: { cwd, refresh: true }, result: ok(JSON.stringify({ data: { repository: { n0: { state: 'MERGED', headRefName: 'feat' } } } }) + '\n') },

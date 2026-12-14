@@ -24,7 +24,7 @@ const AREA = [
   'loop/steps/queue-turns.ts', 'loop/steps/pr-rows.ts', 'loop/steps/external-prs.ts',
   'cleanup/handoff-cleanup.ts', 'cleanup/steps/prs.ts', 'cleanup/steps/remote-branches.ts',
   'board/board-sync.ts', 'board/board-follow.ts', 'board/board-release.ts', 'doctor/orch-doctor.ts',
-  'lib/pr/pr-lookup.ts', 'lib/pr/last-pr.ts', 'lib/coordinator/questions.ts', 'lib/usage/routing-log.ts', 'lib/advance/followups.ts', 'lib/usage/dashboard-pr-titles.ts',
+  'lib/pr/pr-lookup.ts', 'lib/pr/last-pr.ts', 'lib/coordinator/questions.ts', 'lib/usage/routing-log.ts', 'lib/usage/closed-prs.ts', 'lib/advance/followups.ts', 'lib/usage/dashboard-pr-titles.ts',
   'lib/worker/sessions.ts', 'lib/pr/conflicts.ts', 'lib/coordinator/main-guard.ts', 'lib/board/board.ts', 'lib/board/board-events.ts', 'lib/advance/auto-advance.ts',
   'lib/board/feature-advance.ts', 'lib/board/design-table.ts', 'lib/advance/step-checks.ts', 'lib/review/review.ts', 'lib/records/feedback-loop.ts',
 ]

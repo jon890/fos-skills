@@ -581,6 +581,13 @@ describe('실패', () => {
     assert.equal(readFileSync(stateFile('migration-reservations.json'), 'utf8'), before)
   })
 
+  test('열린 PR 조회가 GitHub 한도 초과면 다시 시도할 시각을 RATE-LIMITED 줄로 LOOKUP-FAIL 앞에 낸다', () => {
+    github({ openRule: fails('RATE-LIMITED 2026-12-14T02:30:49.000Z graphql: API rate limit already exceeded\n') })
+    const done = reserve(['--module', 'api', '--name', 'other', '--branch', 'feat-c'])
+    assert.equal(done.status, 1, done.stdout + done.stderr)
+    assert.match(done.stdout, /^RATE-LIMITED 2026-12-14T02:30:49\.000Z\nLOOKUP-FAIL /)
+  })
+
   test('열린 PR 이 200 개면 잘렸을 수 있어 LOOKUP-FAIL 과 1 이다', () => {
     const open = Array.from({ length: 200 }, (_, i) => openPr(100 + i, `feat-${i}`))
     github({ open })

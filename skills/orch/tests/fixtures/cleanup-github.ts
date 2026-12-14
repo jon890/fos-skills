@@ -9,6 +9,7 @@
 //   gh_fail    모든 호출이 실패한다. gh_fail_on 은 포트가 만든 gh 명령줄에 그 조각이 들면 실패한다. graphql_fail 은 묶음 조회만 실패한다
 // 호출은 끝난 뒤 `<메서드> <인자>` 줄(github-memory.ts 의 portCallLine)로 FAKE_LOG 에 붙는다.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
 import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
 import { MemoryGitHub } from './github-memory-model.ts'
 import type { MemoryFailure, MemoryMethod } from './github-memory-model.ts'
@@ -25,13 +26,19 @@ export class CleanupGitHub extends MemoryGitHub {
   constructor(st: Json) {
     super({ user: st.gh_user || null, repo: { url: 'https://github.example/owner/repo' } })
     this.st = st
+    // 처리 기록 훑기의 닫힌 PR 묶음 조회. 옛 가짜 gh 는 별칭에 쪽 정보(pageInfo)를 담지 않아, 부르는 쪽이 이름마다 --head 로 다시 읽었다
+    this.pulls = {
+      ...this.pulls,
+      closedByHeads: (ref, heads, read) => this.answer('pulls.closedByHeads', [ref, heads, read], ghArgv.closedByHeads(ref, heads, read), ref.host,
+        () => ({ data: { repository: Object.fromEntries(heads.flatMap((head, i) => head in (st.gh_raw ?? {}) ? [] : [[`h${i}`, { nodes: this.headRows(head) }]])) } })),
+    }
   }
 
   protected override failureOf(method: MemoryMethod, call: Invocation): MemoryFailure | undefined {
     if (this.st.gh_fail) return FAIL
     const line = call.args.join(' ')
     if ((this.st.gh_fail_on ?? []).some((part: string) => line.includes(part))) return FAIL
-    if (this.st.graphql_fail && (method === 'pulls.byHeads' || method === 'pulls.byNumbers')) return FAIL
+    if (this.st.graphql_fail && (method === 'pulls.byHeads' || method === 'pulls.byNumbers' || method === 'pulls.closedByHeads')) return FAIL
     return undefined
   }
 

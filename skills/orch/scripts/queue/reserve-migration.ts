@@ -109,6 +109,8 @@
 //     PRUNE-DONE <지운 수>                  --prune 이 끝났다. 수는 두 파일의 합이다. 파일마다 지운 것이나 형식이 틀린 예약이 있을 때만 그 파일에 쓴다
 //     LOOKUP-FAIL <이유>                    base 나 열린 PR 을 읽지 못함(200 개 이상이라 잘렸을 수 있음 포함), 예약 파일을 읽지 못함,
 //                                           예약 파일 쓰기 실패, 그 밖의 예기치 않은 오류(이유는 오류 메시지 한 줄)
+//     RATE-LIMITED <ISO 시각>               GitHub API 한도 초과로 읽지 못했다. 그 시각 뒤에 다시 부른다. LOOKUP-FAIL 바로 앞에 내고 종료 코드는 1 이다
+//                                           (lib/github/gh-rate-limit.ts 의 한도 초과 공유 표시)
 //     LOCK-TIMEOUT <잠금 경로>              잠금을 잡지 못했다
 //     LOCK-LOST <잠금 경로>                 쓰기 직전에 잠금이 내 것이 아니었다. 쓰지 않았다
 //     형식이 틀려 건너뛴 예약이 있으면 stderr 에 `경고: 형식이 틀린 예약 <n> 개를 건너뛴다. 다음 쓰기에서 빠진다` 를 낸다.
@@ -137,6 +139,7 @@ import { ConfigError, loadConfig } from '../lib/config.ts'
 import { acquireLock, ownsLock, releaseLock } from '../lib/coordinator/events.ts'
 import { failureText, github } from '../lib/github/port.ts'
 import { defaultBase, git, mainCheckout, repoArgProblem } from '../lib/git.ts'
+import { rateLimitedAt, rateLimitedLine } from '../lib/github/gh-rate-limit.ts'
 import { makeParent } from '../lib/paths.ts'
 import { completePullFiles } from '../lib/pr/pr-files.ts'
 import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, ReserveRejected, writeReservations } from '../lib/pr/reservations.ts'
@@ -212,6 +215,8 @@ function say(line: string): void {
 }
 
 function lookupFail(reason: string): number {
+  const until = rateLimitedAt(reason)
+  if (until !== undefined) say(rateLimitedLine(until))
   say(`LOOKUP-FAIL ${oneLine(reason)}`)
   return 1
 }

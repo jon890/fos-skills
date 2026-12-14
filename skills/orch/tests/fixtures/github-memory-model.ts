@@ -13,12 +13,13 @@ import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
 import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
 import type { CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrListQuery, PrRow, PrText, PrTextKind, RateLimits } from '../../scripts/lib/github/types.ts'
 import { CONNECTIONS, readReviewPages } from '../../scripts/lib/github/review-pages.ts'
+import { CLOSED_FIELDS, CLOSED_PAGE } from '../../scripts/lib/github/pr-queries.ts'
 import type { Connection, ReviewPageRequest } from '../../scripts/lib/github/review-pages.ts'
 
 export type MemoryMethod =
   | 'repos.requiredChecks' | 'repos.currentUser' | 'repos.permission' | 'repos.info'
   | 'repos.behindBy' | 'repos.rest' | 'repos.urlAsync'
-  | 'pulls.byHeads' | 'pulls.byNumbers' | 'pulls.replyRows' | 'pulls.titlesAsync'
+  | 'pulls.byHeads' | 'pulls.closedByHeads' | 'pulls.byNumbers' | 'pulls.replyRows' | 'pulls.titlesAsync'
   | 'pulls.view' | 'pulls.files' | 'pulls.texts' | 'pulls.reviews' | 'pulls.unresolvedThreads' | 'pulls.updateBranch'
   | 'pulls.viewJson' | 'pulls.list' | 'pulls.merge' | 'pulls.editBase' | 'pulls.comment'
   | 'checks.rollup' | 'checks.headRuns' | 'checks.run' | 'checks.job' | 'checks.runJobs' | 'checks.commitStatuses'
@@ -296,6 +297,15 @@ export class MemoryGitHub implements GitHub {
         const rows = this.byHead(head)
         return rows ? [[head, rows] as const] : []
       }))),
+    // 브랜치마다 MERGED, CLOSED 인 PR 을 만든 시각 역순으로 별칭 h<i> 에 담는다. 쪽 크기를 넘으면 다음 쪽이 있다고 답한다
+    closedByHeads: (ref, heads, read) => this.answer('pulls.closedByHeads', [ref, heads, read], ghArgv.closedByHeads(ref, heads, read), ref.host,
+      () => ({ data: { repository: Object.fromEntries(heads.map((head, i) => {
+        const rows = Object.entries(this.state.prs)
+          .filter(([, pr]) => pr.headRefName === head && ['MERGED', 'CLOSED'].includes(String(pr.state ?? 'OPEN').toUpperCase()))
+          .sort(([, a], [, b]) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
+          .map(([n, pr]) => pick({ number: Number(n), ...pr }, CLOSED_FIELDS))
+        return [`h${i}`, { pageInfo: { hasNextPage: rows.length > CLOSED_PAGE }, nodes: rows.slice(0, CLOSED_PAGE) }]
+      })) } })),
     byNumbers: (ref, numbers, withHead, read) => this.answer('pulls.byNumbers', [ref, numbers, withHead, read], ghArgv.byNumbers(ref, numbers, withHead, read), ref.host,
       () => new Map(numbers.flatMap((n) => {
         const pr = this.pr(n)

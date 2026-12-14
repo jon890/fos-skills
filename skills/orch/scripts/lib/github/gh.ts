@@ -12,9 +12,8 @@
 
 import { loadConfig } from '../config.ts'
 import { readKeys } from '../../core/config-zone.ts'
-import { run } from '../proc.ts'
 import type { RunResult } from '../proc.ts'
-import { GhRateLimit } from './gh-call.ts'
+import { apiHostname, GhRateLimit } from './gh-call.ts'
 import { failureText, github } from './port.ts'
 import type { HeadRun } from '../../core/checks.ts'
 import { parseHeadRuns } from '../../core/checks.ts'
@@ -22,17 +21,14 @@ import type { Visibility } from '../private-words.ts'
 import { parseVisibility } from '../private-words.ts'
 
 // gh() 한 벌의 몸통은 lib/github/gh-call.ts 에 있다. 호출부는 지금처럼 이 파일에서 import 한다
-export { gh, GH_TICK_SKIPPED, ghBin, ghJson, GhOffline, GhRateLimit, ghResource, ghRetryable, parseNames, remoteHost, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit, withGhRetryableErrors, withGhTrace } from './gh-call.ts'
+export { apiHostname, gh, GH_TICK_SKIPPED, ghBin, ghJson, GhOffline, GhRateLimit, ghResource, ghRetryable, parseNames, remoteHost, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit, withGhRetryableErrors, withGhTrace } from './gh-call.ts'
 export type { GhCallRecord, GhOptions, GhResult } from './gh-call.ts'
 export { FAILED_CONCLUSIONS, FAILED_STATES, cancelledOnly, ciState, currentChecks, failedCheck, requiredCiState } from '../../core/checks.ts'
 export type { CiCheck, CiState } from '../../core/checks.ts'
 
 export function rateLimitReset(limit: GhRateLimit, cwd: string, now = Date.now()): number | undefined {
   if (limit.resetAt || limit.secondary) return limit.resetAt
-  // pr view 는 origin 의 SSH 별칭을 해석하지만 api --hostname 은 실제 호스트를 받는다.
-  const alias = !limit.host.includes('.') && /^[a-z\d][a-z\d-]*$/i.test(limit.host)
-    ? run(['ssh', '-G', limit.host], { cwd }).stdout.match(/^hostname (\S+)$/m)?.[1] : undefined
-  const got = github().checks.rateLimitReset(alias ?? limit.host, { cwd })
+  const got = github().checks.rateLimitReset(apiHostname(limit.host, cwd), { cwd })
   const resource = got.ok ? got.value?.[limit.resource] : undefined
   const resetAt = Number(resource?.reset) * 1000
   return resource?.remaining === 0 && Number.isFinite(new Date(resetAt).getTime()) && resetAt > now ? resetAt : undefined

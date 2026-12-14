@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { openPrSnapshotArgs } from './gh-open-prs.ts'
+import { openPrSelection, openPrSnapshotArgs } from './gh-open-prs.ts'
+import { PR_FIELDS as LOOP_PR_FIELDS } from '../../loop/steps/prs.ts'
 import { run } from '../proc.ts'
 import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
 
@@ -72,4 +73,8 @@ test('열린 PR 목록 한도 밖의 head 는 직접 찾고 판정 조회는 공
   fake.setRules([{ stdout: '[{"number":43}]' }])
   assert.deepEqual(await invoke(repo, { ...env, ORCH_GH_CACHE: '0' }, plain), { ok: true, data: [{ number: 43 }] })
   assert.deepEqual(fake.calls().map((call) => call.argv), [openPrSnapshotArgs, filtered, plain, plain])
+})
+
+test('상주 루프의 열린 PR 조회는 공유 목록에서 고를 수 있는 필드만 써서 따로 gh 를 부르지 않는다', () => {
+  assert.notEqual(openPrSelection(['pr', 'list', '--state', 'open', '--limit', '200', '--json', LOOP_PR_FIELDS]), null)
 })

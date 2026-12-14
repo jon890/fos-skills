@@ -10,7 +10,8 @@ import { reporter } from './errors.ts'
 import { oneLine } from './shared.ts'
 import type { OtherPr, OwnPr, Prs } from './shared.ts'
 
-const PR_FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt'
+// 열린 PR 공유 목록(lib/github/gh-open-prs.ts)의 필드 안에 있어야 루프 조회가 공유 목록을 나눠 쓴다
+export const PR_FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt'
 
 export function openPrs(repo: string, foreignConfig?: Config): Prs {
   const got = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: 200, fields: PR_FIELDS }, { cwd: repo, repoFromCwd: foreignConfig !== undefined }))

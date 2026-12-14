@@ -262,6 +262,8 @@ async function main(argv: string[]): Promise<number> {
       err(retiredMessage(commands.form(resolved.command), resolved.command.retired.doc, resolved.command.retired.guidance))
       return 2
     }
+    // gh 호출 기록의 caller 칸(scripts/lib/github/gh-caller.ts 의 GH_CALLER_ENV). 자식이 띄운 머지 큐, finish-pr 도 같은 이름을 물려받는다
+    childEnv.ORCH_GH_CALLER = [resolved.command.group, resolved.command.verb].filter(Boolean).join(' ')
     const file = commands.scriptIn(dir, resolved.command.script)
     if (file === null) {
       err(`orch: ${join(dir, resolved.command.script)} 가 없다`)

@@ -96,6 +96,8 @@ export interface GitHub {
     byHeads(ref: RepoRef, heads: readonly string[], read: { cwd: string }): Got<Map<string, PrRow[]>>
     // PR 번호마다 state(withHead 면 headRefName 도). 캐시를 건너뛰고 새로 읽는다
     byNumbers(ref: RepoRef, numbers: readonly number[], withHead: boolean, read: { cwd: string }): Got<Map<number, PrNode>>
+    // 브랜치마다 닫힌 PR(pr-queries.ts 의 closedQuery) 응답 JSON 그대로. 별칭 h<i> 가 i 번째 브랜치다. 캐시 없이 30초 안에 읽는다(처리 기록 훑기)
+    closedByHeads(ref: RepoRef, heads: readonly string[], read: { cwd: string }): Got<unknown>
     // PR 의 댓글마다 [작성자, 쓴 시각, 주소] 의 tsv 줄. 출력 글 그대로다
     replyRows(ref: RepoRef, n: number | string, kind: ReplyKind, read: { cwd: string }): Got<string>
     // 열쇠마다 { number, title } 이나 null. 캐시 없이 2.5초 안에 비동기로 읽고, 조회가 실패하면 null 이다(대시보드)
