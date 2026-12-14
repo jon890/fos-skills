@@ -33,6 +33,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { posix } from 'node:path'
+import { isHelper, isTestFile } from './check-no-process-tests.ts'
 
 // 바뀌면 전체를 도는 실행 설정 파일. 저장소 루트 기준 경로다. tsconfig*.json 은 RUNTIME_PATTERN 이 맡는다.
 export const RUNTIME_FILES = ['package.json', 'package-lock.json', 'scripts/run-tests.ts', 'scripts/test-runner/run-tests-reporter.ts', 'scripts/test-runner/test-select.ts']
@@ -40,6 +41,7 @@ const RUNTIME_PATTERN = /^tsconfig[^/]*\.json$/
 
 // 파일 이름을 직접 참조하지 않는 검사를 바뀐 경로로 고른다.
 const STRUCTURAL_CHECKS = [
+  { path: { test: (file: string) => isTestFile(file) || isHelper(file) }, tests: ['scripts/test-runner/check-no-process-tests.spec.ts'] },
   { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ['scripts/repo-checks/runtime-policy.spec.ts'] },
   { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ['skills/orch/tests/structure/core-boundary.spec.ts'] },
   { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ['skills/machine-cleanup/tests/rm-guard.spec.ts'] },
