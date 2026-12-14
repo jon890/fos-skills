@@ -13,8 +13,9 @@
 //   실행 전후 원래 홈 보드의 내용이나 수정 시각이 달라지면 한 줄로 알리되 실패로 세지 않는다. 다른 세션이 고친 경우가 흔하다.
 //   인자를 주면 그 파일이나 glob, 폴더만 돈다(tsc 는 돌지 않는다). 폴더는 그 아래 *.spec.ts, 나머지는 node 파일이다.
 //   --tsc-only 는 반대로 tsc 만 돌고 테스트는 돌지 않는다. 타입만 확인할 때 쓴다. tsc 줄과 종료 코드는 전체 실행의 tsc 단계와 같다.
-//   --shard I/N 은 정렬한 node 파일을 N 개로 번갈아 나눠 I 번째(1부터)만 돈다. tsc 는 1번 shard 만 돈다.
-//   CI 가 job 여러 개로 나눠 돌 때 쓴다. 번갈아 나누면 무거운 파일이 한쪽에 몰리지 않는다(2개로 나눠 각 shard 의 파일별 시간 합 차이 8%, 2026-11-20 CI 기록).
+//   --shard I/N 은 node 파일을 파일별 시간 합이 고르게 N 개로 나눠 I 번째(1부터)만 돈다. tsc 는 돌지 않는다(CI 는 --tsc-only 를 따로 돈다).
+//   시간은 test-runner/shard-times.json 에서 읽고, 나누는 규칙과 기록 없는 파일의 처리는 test-runner/shard-times.ts 가 소유한다.
+//   이름순으로 번갈아 나누던 때는 2개 갈래의 파일 시간 합이 282초 벌어졌다(2026-12-14 CI 기록).
 //   --changed 는 기준(--base, 기본 origin/main)과 갈라진 곳부터 바뀐 파일이 영향을 주는 테스트만 고른다. 고르는 규칙은 test-select.ts 가 소유한다.
 //   많이 골랐거나 부하가 높으면 직접 관련 테스트와 타입 검사부터 돈다. --changed-all 은 고른 검사를 모두 돈다.
 //   첫 줄에 `골라 돌리기: ...` 를 쓴다. 실행 설정이 바뀌었으면 전체를 돌고, `.claude-plugin/` 이나 SKILL.md 가 바뀌었으면
@@ -56,7 +57,7 @@
 //   node scripts/run-tests.ts                              모든 묶음과 tsc 를 전경으로 돌린다
 //   node scripts/run-tests.ts skills/orch/tests/a.spec.ts  주어진 파일이나 glob, 폴더만 돌린다
 //   node scripts/run-tests.ts --tsc-only                  tsc 타입 검사만 돌린다(테스트 없음, 파일 인자와 함께 쓰지 않는다)
-//   node scripts/run-tests.ts --shard 1/2                  묶음을 둘로 나눈 첫째 몫과 tsc 를 돌린다
+//   node scripts/run-tests.ts --shard 1/2                  묶음을 시간 합이 고르게 둘로 나눈 첫째 몫을 돌린다
 //   node scripts/run-tests.ts --changed                    바뀐 파일이 영향을 주는 테스트만 돌린다(worker 검증)
 //   node scripts/run-tests.ts --changed --list             고른 목록만 낸다
 //   node scripts/run-tests.ts --background                 띄우고 결과 폴더를 출력한 뒤 바로 끝난다
@@ -67,7 +68,7 @@
 //   --timeout SEC     node 테스트 하나의 제한(--test-timeout), node 단계의 무진행 감시, tsc 의 제한 (기본 600). 넘으면 그 프로세스 그룹을 통째로 끝내고 실패로 센다.
 //                     node 단계는 파일 완료 보고가 SEC 초 동안 없을 때 끊고, 보고가 없는 파일을 모두 시간 초과로 센다
 //   --tsc-only        tsc 만 돈다. 파일 인자와 함께 줄 수 없다(2)
-//   --shard I/N       node 파일의 I 번째 몫만 돈다(1 <= I <= N). tsc 는 I 가 1 일 때만 돈다. --tsc-only 와 함께 줄 수 없다(2)
+//   --shard I/N       node 파일의 I 번째 몫만 돈다(1 <= I <= N). tsc 는 돌지 않는다. --tsc-only 와 함께 줄 수 없다(2)
 //   --changed         바뀐 파일이 영향을 주는 테스트만 돈다. 파일 인자, --tsc-only, --shard 와 함께 쓰지 않는다(2)
 //   --base REF        --changed 의 기준 (기본 origin/main). 찾지 못하면 2
 //   --list            --changed 와 함께 고른 목록만 낸다
@@ -105,6 +106,7 @@ import { basename, dirname, join, normalize, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { isMainModule } from './lib/is-main.ts'
+import { loadShardTimes, splitByTime, type Times } from './test-runner/shard-times.ts'
 import { headline, needsHeavy, selectInRepo, TEST_FILE, type Selection } from './test-runner/test-select.ts'
 
 // tsc 단계의 버전. 범위(@24)로 두면 로컬 캐시와 CI 가 어긋난다. 올릴 때는 이 두 값만 고친다.
@@ -211,10 +213,10 @@ function parseShard(text: string): Shard {
   return { index, count }
 }
 
-// 정렬한 파일을 번갈아 나눈 I 번째 몫. tsc 는 첫 shard 만 돈다
-export function pickShard(targets: Targets, shard?: Shard): Targets {
+// 파일별 시간 합이 고르게 나눈 I 번째 몫(test-runner/shard-times.ts). tsc 는 어느 shard 도 돌지 않는다
+export function pickShard(targets: Targets, shard?: Shard, times: Times = {}): Targets {
   if (!shard) return targets
-  return { node: targets.node.filter((_, i) => i % shard.count === shard.index - 1), tsc: targets.tsc && shard.index === 1 }
+  return { node: splitByTime(targets.node, times, shard.count)[shard.index - 1], tsc: false }
 }
 
 function clean(path: string) {
@@ -565,7 +567,7 @@ async function run(opts: Options, cwd: string, preset?: Targets): Promise<number
     }
     targets = found
   }
-  targets = pickShard(targets, opts.shard)
+  targets = pickShard(targets, opts.shard, opts.shard ? loadShardTimes(cwd) : {})
   if (!targets.node.length && !targets.tsc && !targets.plugin) {
     console.error(`돌릴 테스트 파일이 없다: ${opts.patterns.length ? opts.patterns.join(' ') : '*.spec.ts'}`)
     return 2
