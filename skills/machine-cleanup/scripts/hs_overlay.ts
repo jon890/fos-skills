@@ -4,7 +4,7 @@
 // 사용법:
 //   hs_overlay.ts [--overlay FILE] [--json-out FILE]
 //
-// --overlay 가 없으면 개인 오버레이(overlay_path.ts 와 같은 순서)에서 아래 꼴의 줄을 찾아 그 파일을 읽는다.
+// --overlay 가 없으면 개인 오버레이(overlay_path.ts 가 고르는 파일)에서 아래 꼴의 줄을 찾아 그 파일을 읽는다.
 //   fos-home-infra 오버레이: <fos-home-infra 체크아웃>/.claude/machine-cleanup-overlay.md
 // 파일 안의 첫 ```json 코드 블록이 값이다. 검사를 통과하면 그 JSON 을 표준 출력에 내고, --json-out 이 있으면 그 파일에도 쓴다.
 // 이 출력이 hs_survey.ts, hs_classify.ts, hs_delete.ts 의 --config 입력이다. 스크립트는 홈서버 값을 기본값으로 갖지 않는다.
@@ -32,7 +32,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { isMain, write } from './io.ts'
-import { findOverlay } from './overlay_path.ts'
+import { findOverlay, moveHint } from './overlay_path.ts'
 
 export const POINTER = 'fos-home-infra 오버레이:'
 
@@ -126,6 +126,7 @@ export function locate(home: string): Located {
   const found = findOverlay(home)
   if (!found) return { missing: '개인 오버레이가 없다(~/.claude/overlays/machine-cleanup.md)' }
   if ('error' in found) return { error: `개인 오버레이 자리를 확인하지 못했다: ${found.path} (${found.error})` }
+  if ('moveTo' in found) return { error: moveHint(found) }
   const path = pointerPath(readFileSync(found.path, 'utf8'), home)
   if (!path) return { missing: `개인 오버레이 ${found.path} 에 「${POINTER} <경로>」 줄이 없다` }
   return { path }
