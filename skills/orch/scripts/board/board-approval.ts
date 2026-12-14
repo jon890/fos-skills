@@ -8,7 +8,10 @@
 // add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/board/approvals.ts 의 keepPreview).
 // 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류. 승인·고쳐 달라를 쓰는 명령은 없다.
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { callCapturedAsync } from '../lib/coordinator/captured-call.ts'
+import type { RunResult } from '../lib/proc.ts'
 import { resolve } from 'node:path'
 import { legacyHandoffRefusal } from '../lib/cleanup/legacy-handoff.ts'
 import { parseArgs } from 'node:util'
@@ -43,9 +46,9 @@ async function coordinatorAllowed(): Promise<boolean> {
     : check.timeout ? 'worker 판정이 다시 물어도 Orca 응답 지연으로 시간을 넘겼다. 잠시 뒤 다시 부른다' : 'worker 터미널인지 판정하지 못했다. 잠시 뒤 다시 부른다')
   return false
 }
-async function main(): Promise<number> {
+async function main(argv: string[]): Promise<number> {
   let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>
-  try { parsed = parseArgs({ args: expandArgs(process.argv.slice(2), OPTIONS), options: OPTIONS, allowPositionals: true }) } catch (error) { err((error as Error).message); return 2 }
+  try { parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true }) } catch (error) { err((error as Error).message); return 2 }
   const { values: v, positionals } = parsed
   if (v.help) { out(USAGE); return 0 }
   const [action, id] = positionals
@@ -132,4 +135,14 @@ async function main(): Promise<number> {
   if ('reason' in result) return reject(id, result.reason)
   out(`APPROVAL-OK ${id}`); return 0
 }
-try { process.exitCode = await main() } catch (error) { err((error as Error).message); process.exitCode = 1 }
+// 명령의 마지막 예외 처리까지 포함한 종료 코드다. CLI 와 함수 호출(boardApproval)이 함께 쓴다
+async function entry(argv: string[]): Promise<number> {
+  try { return await main(argv) } catch (error) { err((error as Error).message); return 1 }
+}
+// 다른 orch 스크립트가 자식 프로세스 대신 부르는 함수다. 인자는 CLI 와 같고 결과는 자식 실행과 같은 꼴이다(lib/coordinator/captured-call.ts)
+export function boardApproval(argv: string[], opts: { timeoutMs: number }): Promise<RunResult> {
+  return callCapturedAsync(() => entry(argv), opts)
+}
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = await entry(process.argv.slice(2))
+}
