@@ -2193,6 +2193,675 @@
     "stdout": "",
     "stderr": "fatal: cannot change to '<root>/none': No such file or directory\n"
    }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "e"
+   ],
+   "note": "지시서 검사용 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "e/src/net/client.ts",
+   "text": "export function connect() {}\n"
+  },
+  {
+   "write": "e/src/kr.ts",
+   "text": "export function get값() {}\n"
+  },
+  {
+   "write": "e/docs/한글.md",
+   "text": "# 한글\n"
+  },
+  {
+   "write": "e/a.b",
+   "text": "x\n"
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "모두 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "ls-files"
+   ],
+   "note": "색인의 파일 목록",
+   "expect": {
+    "code": 0,
+    "stdout": "a.b\n\"docs/\\355\\225\\234\\352\\270\\200.md\"\nsrc/kr.ts\nsrc/net/client.ts\n"
+   }
+  },
+  {
+   "cwd": "e/src",
+   "git": [
+    "ls-files"
+   ],
+   "note": "하위 폴더에서 본 색인 목록",
+   "expect": {
+    "code": 0,
+    "stdout": "kr.ts\nnet/client.ts\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "grep",
+    "-qw",
+    "connect"
+   ],
+   "note": "낱말이 있다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "grep",
+    "-qw",
+    "conn"
+   ],
+   "note": "낱말의 일부만 있다",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "grep",
+    "-qw",
+    "get값"
+   ],
+   "note": "한글이 붙은 낱말이 있다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "grep",
+    "-qw",
+    "put값"
+   ],
+   "note": "한글이 붙은 낱말이 없다",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "base"
+   ],
+   "note": "기준 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "update-ref",
+    "refs/remotes/origin/main",
+    "HEAD"
+   ],
+   "note": "원격 추적 브랜치를 쓴다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "update-ref",
+    "refs/remotes/origin/release",
+    "refs/remotes/origin/main"
+   ],
+   "note": "원격 추적 브랜치를 옮겨 쓴다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "symbolic-ref",
+    "refs/remotes/origin/HEAD",
+    "refs/remotes/origin/release"
+   ],
+   "note": "원격의 기본 브랜치를 쓴다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "symbolic-ref",
+    "--short",
+    "refs/remotes/origin/HEAD"
+   ],
+   "note": "쓴 기본 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": "origin/release\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "ls-tree",
+    "-r",
+    "--name-only",
+    "origin/main"
+   ],
+   "note": "커밋의 파일 목록",
+   "expect": {
+    "code": 0,
+    "stdout": "a.b\n\"docs/\\355\\225\\234\\352\\270\\200.md\"\nsrc/kr.ts\nsrc/net/client.ts\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "ls-tree",
+    "-r",
+    "--name-only",
+    "origin/none"
+   ],
+   "note": "없는 커밋의 파일 목록",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: Not a valid object name origin/none\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "origin/release^{commit}"
+   ],
+   "note": "원격 추적 브랜치의 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": "<c14>\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "origin/none^{commit}"
+   ],
+   "note": "없는 원격 추적 브랜치",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "cat-file",
+    "-t",
+    "origin/main:src/net/client.ts"
+   ],
+   "note": "커밋 안 파일의 종류",
+   "expect": {
+    "code": 0,
+    "stdout": "blob\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "cat-file",
+    "-t",
+    "origin/main:src/net"
+   ],
+   "note": "커밋 안 폴더의 종류",
+   "expect": {
+    "code": 0,
+    "stdout": "tree\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "cat-file",
+    "-t",
+    "origin/main:none.md"
+   ],
+   "note": "커밋에 없는 경로의 종류",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: path 'none.md' does not exist in 'origin/main'\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "show",
+    "origin/release:src/net/client.ts"
+   ],
+   "note": "원격 추적 브랜치의 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "export function connect() {}\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "remote"
+   ],
+   "note": "원격이 없는 원격 목록",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "remote",
+    "add",
+    "zeta",
+    "https://example.invalid/z.git"
+   ],
+   "note": "원격을 더한다(뒤 이름)",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "remote",
+    "add",
+    "alpha",
+    "https://example.invalid/a.git"
+   ],
+   "note": "원격을 더한다(앞 이름)",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "remote"
+   ],
+   "note": "원격 목록",
+   "expect": {
+    "code": 0,
+    "stdout": "alpha\nzeta\n"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "mw-origin.git"
+   ],
+   "note": "워크트리 만들기용 원격",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "clone",
+    "-q",
+    "<root>/mw-origin.git",
+    "mw"
+   ],
+   "note": "원격을 복제한다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "mw",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "init"
+   ],
+   "note": "첫 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "mw",
+   "git": [
+    "push",
+    "-q",
+    "-u",
+    "origin",
+    "main"
+   ],
+   "note": "main 을 따라가게 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "mw",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "HEAD:feature/y"
+   ],
+   "note": "이어 받을 브랜치를 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "mw",
+   "git": [
+    "fetch",
+    "-q",
+    "origin",
+    "+refs/heads/feature/y:refs/remotes/origin/feature/y"
+   ],
+   "note": "브랜치를 명시해 다시 받는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "mw",
+   "git": [
+    "fetch",
+    "-q",
+    "origin",
+    "+refs/heads/feature/none:refs/remotes/origin/feature/none"
+   ],
+   "note": "없는 원격 브랜치를 명시해 받는다",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: couldn't find remote ref refs/heads/feature/none\n"
+   }
+  },
+  {
+   "cwd": "mw",
+   "git": [
+    "worktree",
+    "add",
+    "-q",
+    "--no-track",
+    "-b",
+    "feature/x",
+    "<root>/mw-x",
+    "origin/main"
+   ],
+   "note": "따라가지 않는 새 브랜치의 워크트리",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "mw",
+   "git": [
+    "worktree",
+    "add",
+    "-q",
+    "--track",
+    "-b",
+    "feature/y",
+    "<root>/mw-y",
+    "origin/feature/y"
+   ],
+   "note": "원격 브랜치를 따라가는 워크트리",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "mw-x",
+   "git": [
+    "rev-parse",
+    "--abbrev-ref",
+    "--symbolic-full-name",
+    "@{u}"
+   ],
+   "note": "upstream 이 없는 브랜치",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: no upstream configured for branch 'feature/x'\n"
+   }
+  },
+  {
+   "cwd": "mw-y",
+   "git": [
+    "rev-parse",
+    "--abbrev-ref",
+    "--symbolic-full-name",
+    "@{u}"
+   ],
+   "note": "upstream 이름",
+   "expect": {
+    "code": 0,
+    "stdout": "origin/feature/y\n"
+   }
+  },
+  {
+   "cwd": "mw-y",
+   "git": [
+    "rev-parse",
+    "@{u}"
+   ],
+   "note": "upstream 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": "<c15>\n"
+   }
+  },
+  {
+   "write": "mw-x/conf/local.json",
+   "text": "{}\n"
+  },
+  {
+   "cwd": "mw-x",
+   "git": [
+    "ls-files",
+    "--error-unmatch",
+    "conf/local.json"
+   ],
+   "note": "추적하지 않는 파일",
+   "stderr": true,
+   "expect": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "error: pathspec 'conf/local.json' did not match any file(s) known to git\nDid you forget to 'git add'?\n"
+   }
+  },
+  {
+   "cwd": "mw-x",
+   "git": [
+    "add",
+    "conf/local.json"
+   ],
+   "note": "설정 파일을 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "mw-x",
+   "git": [
+    "ls-files",
+    "--error-unmatch",
+    "conf/local.json"
+   ],
+   "note": "추적하는 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "conf/local.json\n"
+   }
+  },
+  {
+   "cwd": "mw-origin.git",
+   "git": [
+    "update-ref",
+    "-d",
+    "refs/heads/feature/y"
+   ],
+   "note": "원격 브랜치를 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "mw-origin.git",
+   "git": [
+    "update-ref",
+    "-d",
+    "refs/heads/feature/none"
+   ],
+   "note": "없는 참조를 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "mw",
+   "git": [
+    "fetch",
+    "-q",
+    "origin",
+    "+refs/heads/feature/y:refs/remotes/origin/feature/y"
+   ],
+   "note": "지워진 원격 브랜치를 명시해 받는다",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: couldn't find remote ref refs/heads/feature/y\n"
+   }
+  },
+  {
+   "cwd": "mw",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "refs/remotes/origin/feature/y"
+   ],
+   "note": "낡은 추적 브랜치는 남는다",
+   "expect": {
+    "code": 0,
+    "stdout": "<c15>\n"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "check-ref-format",
+    "--branch",
+    "feature/x"
+   ],
+   "note": "올바른 브랜치 이름",
+   "expect": {
+    "code": 0,
+    "stdout": "feature/x\n"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "check-ref-format",
+    "--branch",
+    "bad..name"
+   ],
+   "note": "점 둘이 든 브랜치 이름",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: 'bad..name' is not a valid branch name\n"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "check-ref-format",
+    "--branch",
+    "-x"
+   ],
+   "note": "- 로 시작하는 브랜치 이름",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: '-x' is not a valid branch name\n"
+   }
   }
  ]
 }

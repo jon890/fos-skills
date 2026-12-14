@@ -317,6 +317,14 @@ export class MemoryGit {
 
   cmdRemote(args: string[], cwd: string, all: string[]): GitResult {
     const { repo } = this.locate(cwd)
+    // 인자 없는 remote: 원격 이름을 이름순으로 낸다
+    if (args.length === 0)
+      return ok(
+        [...repo.remotes.keys()]
+          .sort(byteOrder)
+          .map((name) => `${name}\n`)
+          .join(''),
+      )
     if (args[0] === 'add' && args.length === 3) {
       if (repo.remotes.has(args[1])) return fail(3, `error: remote ${args[1]} already exists.\n`)
       repo.remotes.set(args[1], args[2])
@@ -352,6 +360,16 @@ export class MemoryGit {
       return fail(quiet ? 1 : 128, quiet ? '' : 'fatal: Needed a single revision\n')
     }
     const { repo, tree } = this.locate(cwd)
+    // @{u} 는 지금 브랜치가 따라가는 원격 추적 브랜치다. --abbrev-ref --symbolic-full-name 이면 그 이름(origin/x)을 낸다
+    const upstreamForm = rest.length === 3 && rest[0] === '--abbrev-ref' && rest[1] === '--symbolic-full-name' && rest[2] === '@{u}'
+    if (upstreamForm || (rest.length === 1 && rest[0] === '@{u}')) {
+      const branch = tree && 'branch' in tree.head ? tree.head.branch : null
+      if (!branch) return fail(128, 'fatal: HEAD does not point to a branch\n')
+      const ref = this.upstreamOf(repo, branch)
+      if (!ref) return fail(128, `fatal: no upstream configured for branch '${branch}'\n`)
+      if (upstreamForm) return ok(`${ref.replace(/^refs\/(?:remotes|heads)\//, '')}\n`)
+      return ok(`${this.mustResolve(repo, tree, ref)}\n`)
+    }
     if (rest.length === 1 && rest[0] === '--show-toplevel') {
       if (!tree) return fail(128, 'fatal: this operation must be run in a work tree\n')
       return ok(`${tree.dir}\n`)
@@ -582,6 +600,11 @@ export class MemoryGit {
   }
 
   cmdSymbolicRef(args: string[], cwd: string, all: string[]): GitResult {
+    // symbolic-ref <이름> <대상>: 기호 참조를 쓴다
+    if (args.length === 2 && args[0].startsWith('refs/') && args[1].startsWith('refs/')) {
+      this.locate(cwd).repo.symrefs.set(args[0], args[1])
+      return ok()
+    }
     if (args.length !== 2 || args[0] !== '--short') return unsupported(all)
     const { repo } = this.locate(cwd)
     const target = repo.symrefs.get(args[1])
@@ -749,6 +772,7 @@ export class MemoryGit {
   }
 
   cmdCatFile(args: string[], cwd: string, all: string[]): GitResult {
+    if (args.length === 2 && args[0] === '-t') return this.cmdCatFileType(args[1], cwd)
     if (args.length !== 2 || args[0] !== '-e') return unsupported(all)
     const { repo, tree } = this.locate(cwd)
     const sha = this.resolveRev(repo, tree, args[1])
@@ -893,7 +917,9 @@ export class MemoryGit {
       if (prune) for (const name of Array.from(repo.refs.keys())) if (name.startsWith(prefix) && !remote.refs.has(`refs/heads/${name.slice(prefix.length)}`)) repo.refs.delete(name)
       return ok()
     }
-    const [srcSpec, dstSpec] = rest[1].includes(':') ? rest[1].split(':') : [rest[1], null]
+    // 앞의 + 는 빨리 감기가 아니어도 받으라는 뜻이다. 가짜는 늘 덮어쓰므로 떼고 읽는다
+    const refspec = rest[1].replace(/^\+/, '')
+    const [srcSpec, dstSpec] = refspec.includes(':') ? refspec.split(':') : [refspec, null]
     const name = srcSpec.startsWith('refs/') ? srcSpec : `refs/heads/${srcSpec}`
     const sha = remote.refs.get(name) ?? (/^[0-9a-f]{40}$/.test(srcSpec) && remote.objects.has(srcSpec) ? srcSpec : undefined)
     if (!sha) return fail(128, `fatal: couldn't find remote ref ${srcSpec}\n`)
@@ -972,15 +998,20 @@ export class MemoryGit {
       let branch: string | undefined
       let detach = false
       let noTrack = false
+      let track = false
       const plain: string[] = []
       for (let i = 0; i < rest.length; i++) {
         if (rest[i] === '-b') branch = rest[++i]
         else if (rest[i] === '--detach') detach = true
         else if (rest[i] === '--no-track') noTrack = true
+        // --track 은 원격 추적 브랜치에서 만들 때만 받는다. 그때는 기본 동작(따라가기)과 같다
+        else if (rest[i] === '--track') track = true
         else if (rest[i].startsWith('-')) return unsupported(all)
         else plain.push(rest[i])
       }
       if (detach && branch) return unsupported(all)
+      const remoteStart = plain[1] !== undefined && [plain[1], `refs/${plain[1]}`, `refs/remotes/${plain[1]}`].some((ref) => ref.startsWith('refs/remotes/') && repo.refs.has(ref))
+      if (track && (noTrack || !branch || !remoteStart)) return unsupported(all)
       if (plain.length < 1 || plain.length > 2) return unsupported(all)
       const dir = realish(isAbsolute(plain[0]) ? plain[0] : join(cwd, plain[0]))
       if (existsSync(dir) && readdirSync(dir).length > 0) return fail(128, `fatal: '${plain[0]}' already exists\n`)
@@ -1308,6 +1339,108 @@ export class MemoryGit {
     )
   }
 
+  // ---- 색인과 트리 읽기, 참조 쓰기(spec-lint 와 그 테스트가 부르는 꼴) ----
+
+  // 인자 없는 ls-files. 색인의 경로를 cwd 기준으로 낸다
+  // ls-files --error-unmatch <경로> 는 그 경로 하나가 색인에 있는지 본다. 있으면 경로를 내고, 없으면 1 이다
+  cmdLsFiles(args: string[], cwd: string, all: string[]): GitResult {
+    if (args[0] === '--error-unmatch' && args.length === 2) {
+      const { tree } = this.worktreeOf(cwd)
+      const path = relative(tree.dir, join(cwd, args[1])).split(sep).join('/')
+      if (path in tree.index) return ok(`${quotePath(relative(cwd, join(tree.dir, path)).split(sep).join('/'))}\n`)
+      return fail(1, `error: pathspec '${args[1]}' did not match any file(s) known to git\nDid you forget to 'git add'?\n`)
+    }
+    if (args.length > 0) return unsupported(all)
+    const { tree } = this.worktreeOf(cwd)
+    const prefix = relative(tree.dir, cwd).split(sep).join('/')
+    const paths = Object.keys(tree.index)
+      .filter((path) => !prefix || path.startsWith(`${prefix}/`))
+      .map((path) => (prefix ? path.slice(prefix.length + 1) : path))
+    return ok(
+      paths
+        .sort(byteOrder)
+        .map((path) => `${quotePath(path)}\n`)
+        .join(''),
+    )
+  }
+
+  // grep -qw <낱말>. 색인에 있는 파일의 작업 트리 내용에서 낱말 단위로 찾는다. 정규식 특수 문자가 든 낱말은 지원하지 않는다
+  cmdGrep(args: string[], cwd: string, all: string[]): GitResult {
+    if (args.length !== 2 || args[0] !== '-qw' || /[.*[\]\\^$]/.test(args[1]) || args[1] === '') return unsupported(all)
+    const { tree } = this.worktreeOf(cwd)
+    const word = args[1]
+    // git 은 바이트 단위로 [A-Za-z0-9_] 만 낱말 글자로 본다. 한글 같은 다른 글자는 경계다
+    const wordChar = (ch: string | undefined) => ch !== undefined && /[A-Za-z0-9_]/.test(ch)
+    for (const path of Object.keys(tree.index)) {
+      const file = join(tree.dir, path)
+      if (!existsSync(file)) continue
+      for (const line of readFileSync(file, 'utf8').split('\n')) {
+        for (let at = line.indexOf(word); at >= 0; at = line.indexOf(word, at + 1)) {
+          if (!wordChar(line[at - 1]) && !wordChar(line[at + word.length])) return ok()
+        }
+      }
+    }
+    return fail(1, '')
+  }
+
+  // ls-tree -r --name-only <커밋>. 커밋의 파일 경로를 모두 낸다
+  cmdLsTree(args: string[], cwd: string, all: string[]): GitResult {
+    if (args.length !== 3 || args[0] !== '-r' || args[1] !== '--name-only') return unsupported(all)
+    const { repo, tree } = this.locate(cwd)
+    const sha = this.resolveRev(repo, tree, args[2])
+    if (!sha) return fail(128, `fatal: Not a valid object name ${args[2]}\n`)
+    return ok(
+      Object.keys(this.treeOf(sha))
+        .sort(byteOrder)
+        .map((path) => `${quotePath(path)}\n`)
+        .join(''),
+    )
+  }
+
+  // update-ref <참조> <커밋>, update-ref -d <참조>(없는 참조를 지워도 0 이다)
+  cmdUpdateRef(args: string[], cwd: string, all: string[]): GitResult {
+    if (args.length === 2 && args[0] === '-d' && args[1].startsWith('refs/')) {
+      this.locate(cwd).repo.refs.delete(args[1])
+      return ok()
+    }
+    if (args.length !== 2 || args.some((a) => a.startsWith('-')) || !args[0].startsWith('refs/')) return unsupported(all)
+    const { repo, tree } = this.locate(cwd)
+    const sha = this.resolveRev(repo, tree, args[1])
+    if (!sha) return fail(128, `fatal: ${args[1]}: not a valid SHA1\n`)
+    repo.refs.set(args[0], sha)
+    return ok()
+  }
+
+  // check-ref-format --branch <이름>. 저장소가 없어도 된다. git 의 참조 이름 규칙(git help check-ref-format) 가운데 브랜치 이름에 걸리는 것을 본다
+  cmdCheckRefFormat(args: string[], _cwd: string, all: string[]): GitResult {
+    if (args.length !== 2 || args[0] !== '--branch') return unsupported(all)
+    const name = args[1]
+    const parts = name.split('/')
+    const bad =
+      name === '' ||
+      name === '@' ||
+      name.startsWith('-') ||
+      name.includes('..') ||
+      name.includes('@{') ||
+      /[\x00-\x20\x7f~^:?*[\\]/.test(name) ||
+      name.endsWith('.') ||
+      parts.some((part) => part === '' || part.startsWith('.') || part.endsWith('.lock'))
+    return bad ? fail(128, `fatal: '${name}' is not a valid branch name\n`) : ok(`${name}\n`)
+  }
+
+  private cmdCatFileType(rev: string, cwd: string): GitResult {
+    const { repo, tree } = this.locate(cwd)
+    const colon = rev.indexOf(':')
+    const sha = this.resolveRev(repo, tree, colon < 0 ? rev : rev.slice(0, colon))
+    if (!sha) return fail(128, `fatal: Not a valid object name ${rev}\n`)
+    if (colon < 0) return ok('commit\n')
+    const path = rev.slice(colon + 1).replace(/\/+$/, '')
+    const files = this.treeOf(sha)
+    if (path in files) return ok('blob\n')
+    if (path === '' || Object.keys(files).some((f) => f.startsWith(`${path}/`))) return ok('tree\n')
+    return fail(128, `fatal: path '${path}' does not exist in '${rev.slice(0, colon)}'\n`)
+  }
+
   cmdClone(args: string[], cwd: string, all: string[]): GitResult {
     let branch: string | undefined
     const plain: string[] = []
@@ -1383,6 +1516,29 @@ const COMMANDS: Record<string, Handler> = {
   'commit-tree': MemoryGit.prototype.cmdCommitTree,
   reflog: MemoryGit.prototype.cmdReflog,
   clone: MemoryGit.prototype.cmdClone,
+  'ls-files': MemoryGit.prototype.cmdLsFiles,
+  grep: MemoryGit.prototype.cmdGrep,
+  'ls-tree': MemoryGit.prototype.cmdLsTree,
+  'update-ref': MemoryGit.prototype.cmdUpdateRef,
+  'check-ref-format': MemoryGit.prototype.cmdCheckRefFormat,
+}
+
+// 경로의 바이트 순서(git 의 정렬)
+function byteOrder(x: string, y: string): number {
+  return Buffer.compare(Buffer.from(x), Buffer.from(y))
+}
+
+// core.quotePath 가 켜진(기본) git 의 경로 표기. ASCII 밖 바이트, 제어 문자, 따옴표와 역슬래시가 있으면 따옴표로 감싸고 8진수로 쓴다
+function quotePath(path: string): string {
+  if (!/[^\x20-\x7e]|["\\]/.test(path)) return path
+  const named: Record<number, string> = { 7: 'a', 8: 'b', 9: 't', 10: 'n', 11: 'v', 12: 'f', 13: 'r', 34: '"', 92: '\\' }
+  let out = ''
+  for (const byte of Buffer.from(path)) {
+    if (named[byte]) out += `\\${named[byte]}`
+    else if (byte < 0x20 || byte >= 0x7f) out += `\\${byte.toString(8).padStart(3, '0')}`
+    else out += String.fromCharCode(byte)
+  }
+  return `"${out}"`
 }
 
 export const SUPPORTED_COMMANDS = Object.keys(COMMANDS)
