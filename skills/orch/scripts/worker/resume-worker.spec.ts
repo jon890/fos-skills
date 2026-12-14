@@ -1,20 +1,31 @@
-// 상태 있는 가짜 orca 와 임시 git 저장소로 orch worker resume 의 대상 판정, 단계 순서, 단계별 실패를 검증한다.
+// 상태 있는 가짜 orca 와 임시 저장소로 orch worker resume 의 대상 판정, 단계 순서, 단계별 실패를 검증한다.
 // 가짜 orca 는 FAKE_STATE(JSON)로 답하고 호출마다 FAKE_LOG 에 인자와 그때 요청 폴더에 go 가 있었는지를 적는다.
 // terminal create 는 사례가 정한 found.json 을 요청 폴더에 쓰고 새 터미널을 목록에 더한다(실행기 대신). 실제 Orca 에는 닿지 않는다.
+// 프로세스를 띄우지 않는다. main 을 이 프로세스에서 부르고(tests/helpers/in-process.ts) 명령은 run 가짜가 받는다.
+//   orca: 가짜 orca 원본을 이 프로세스에서 평가한다(modules/testkit/inproc-bin.ts)
+//   ps: 옛 claude 를 찾는 목록은 아래 fakePs, 자리 기록의 주인 확인은 tests/helpers/fake-ps.ts 가 답한다. codex debug models: 사례가 정한 출력과 종료 코드로 답한다
+//   git: 저장소 위치는 repo-git.ts, worktree list 는 아래 gitRunner 가 답한다(`.git` 폴더 저장소와 연결된 워크트리 feat/old)
+// 두 실행이 같은 낡은 잠금을 동시에 회수하는 다툼은 O_EXCL 파일 만들기(운영체제)가 가른다. 테스트는 잠금 판단을 차례로 본다:
+// 죽은 pid 의 잠금은 회수하고, 살아 있는 pid 의 잠금과 회수 중 표시(reclaim)는 거부한다.
+// 진입점(bin/orch.ts)이 `orch worker resume` 을 resume-worker.ts 로 푸는지 함수로 본다.
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, afterEach, beforeEach, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
 import { LAUNCHER_MARK } from '../lib/commands.ts'
+import { type Locker, withLocker } from '../lib/flock.ts'
+import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
 import { workerPathWithOrch } from '../../tests/fixtures/worker-orch.ts'
-
-const SCRIPT = fileURLToPath(new URL('./resume-worker.ts', import.meta.url))
-// 가짜 orca 를 새 프로세스 없이 평가하는 진입점. 가짜를 실제로 띄우는 경계는 runAsync 로 두 실행을 동시에 띄우는 잠금 테스트가 본다
-const INPROC = fileURLToPath(new URL('../../tests/helpers/fake-inproc-launch.ts', import.meta.url))
+import { main as orch } from '../../bin/orch.ts'
+import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { fakePs as identityPs } from '../../tests/helpers/fake-ps.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { linkedWorktree, repoGit, repoTop } from '../../tests/helpers/repo-git.ts'
+import { withGitExec } from '../../../../modules/kit/git-exec.ts'
+import { evalNodeBin } from '../../../../modules/testkit/inproc-bin.ts'
+import { main as resumeMain } from './resume-worker.ts'
 
 // 확장자 없는 실행 파일은 타입 제거 대상이 아니라 타입 문법을 쓰지 않는다
 const FAKE_ORCA = `#!/usr/bin/env node
@@ -66,29 +77,30 @@ else if (has('worker-start')) {
 } else { fs.writeSync(2, 'unknown ' + args.join(' ')); process.exit(9) }
 `
 
-// 가짜 ps. -E 목록에는 환경이 붙은 claude 줄을, -p 에는 환경 없는 실행 줄을 낸다
-const FAKE_PS = `#!/usr/bin/env node
-const args = process.argv.slice(2)
-const view = process.env.FAKE_VIEW
-if (args.includes('-E')) {
-  process.stdout.write('  10 /bin/zsh -l ORCA_TERMINAL_HANDLE=term_old\\n')
-  process.stdout.write('  11 claude --plugin-dir ' + view + ' --model m ORCA_TERMINAL_HANDLE=term_other\\n')
-  process.stdout.write('  12 claude --plugin-dir ' + view + ' --permission-mode auto --model m HOME=/h ORCA_TERMINAL_HANDLE=term_old SECRET_TOKEN=x\\n')
-} else if (args.includes('-p') && args[args.indexOf('-p') + 1] === '12') {
-  process.stdout.write('claude --plugin-dir ' + view + ' --permission-mode auto --model m\\n')
-} else {
-  process.exit(require('node:child_process').spawnSync('/bin/ps', args, { stdio: 'inherit' }).status ?? 1)
-}
-`
-
 const bin = realpathSync(mkdtempSync(join(tmpdir(), 'resume-worker-bin-')))
-writeFileSync(join(bin, 'orca'), FAKE_ORCA)
-chmodSync(join(bin, 'orca'), 0o755)
-writeFileSync(join(bin, 'ps'), FAKE_PS)
-chmodSync(join(bin, 'ps'), 0o755)
+const ORCA = join(bin, 'orca')
+writeFileSync(ORCA, FAKE_ORCA)
 after(() => rmSync(bin, { recursive: true, force: true }))
 
+// 가짜 ps. -E 목록에는 환경이 붙은 claude 줄을, -p 에는 환경 없는 실행 줄을 낸다. 그 밖의 ps 는 답하지 않는다
+function fakePs(argv: string[]): RunResult | null {
+  const out = (stdout: string): RunResult => ({ code: 0, stdout, stderr: '', timedOut: false })
+  if (argv.includes('-E'))
+    return out(
+      [
+        '  10 /bin/zsh -l ORCA_TERMINAL_HANDLE=term_old',
+        `  11 claude --plugin-dir ${view} --model m ORCA_TERMINAL_HANDLE=term_other`,
+        `  12 claude --plugin-dir ${view} --permission-mode auto --model m HOME=/h ORCA_TERMINAL_HANDLE=term_old SECRET_TOKEN=x`,
+        '',
+      ].join('\n'),
+    )
+  if (argv.includes('-p') && argv[argv.indexOf('-p') + 1] === '12') return out(`claude --plugin-dir ${view} --permission-mode auto --model m\n`)
+  return null
+}
+
 let root: string, repo: string, worktree: string, stateFile: string, logFile: string, reqDir: string, view: string
+// codex debug models 의 답. 실행 파일 이름마다 다르다. 모델 목록은 한 프로세스에서 실행 파일마다 한 번만 읽혀(캐시) 사례마다 새 이름을 쓴다
+const codexModels = new Map<string, { stdout: string; code: number }>()
 type State = Record<string, any>
 
 function baseState(): State {
@@ -122,15 +134,9 @@ function setState(patch: (s: State) => void): void {
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'resume-worker-')))
   repo = join(root, 'repo')
-  mkdirSync(repo)
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
-    assert.equal(r.status, 0, r.stderr)
-  }
-  git('init', '-b', 'main')
-  git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'initial')
+  mkdirSync(join(repo, '.git'), { recursive: true })
   worktree = join(repo, 'worktrees', 'old')
-  git('worktree', 'add', '-b', 'feat/old', worktree)
+  linkedWorktree(repo, worktree)
   reqDir = join(repo, '.orch', 'state', 'resume', 'ctx_old')
   stateFile = join(root, 'state.json')
   logFile = join(root, 'log.jsonl')
@@ -139,28 +145,61 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-function run(args: string[] = ['--dispatch', 'ctx_old'], extra: Record<string, string> = {}) {
+// 주 저장소는 main, 워크트리는 feat/old 다. 그 밖의 git 은 repo-git.ts 가 위치만 답한다
+function gitRunner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
+  const at = argv.indexOf('-C')
+  const args = at >= 0 ? argv.slice(at + 2) : argv.slice(1)
+  if (args.join(' ') !== 'worktree list --porcelain') return repoGit(refuse)(argv, opts)
+  const head = 'a'.repeat(40)
+  const stdout = [`worktree ${repo}`, `HEAD ${head}`, 'branch refs/heads/main', '', `worktree ${worktree}`, `HEAD ${head}`, 'branch refs/heads/feat/old', '', ''].join('\n')
+  return { code: 0, stdout, stderr: '', timedOut: false }
+}
+
+function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
+  if (argv[0] === ORCA) return evalNodeBin(argv, { cwd: opts.cwd, env: opts.env })
+  // 자리 기록이 주인을 확인하는 ps -p <pid> -o lstart= 는 tests/helpers/fake-ps.ts 가 답한다
+  if (argv[0] === 'ps') return fakePs(argv) ?? identityPs(refuse)(argv, opts)
+  if (argv[1] === 'debug' && argv[2] === 'models') {
+    const answer = codexModels.get(argv[0]) ?? { stdout: '', code: 1 }
+    return { ...answer, stderr: '', timedOut: false }
+  }
+  return gitRunner(argv, opts, refuse)
+}
+
+// 띄우기 대기열의 flock(lib/flock.ts)은 운영체제가 맡는다. 테스트는 잠금 없이 차례로 부른다
+const inOrder: Locker = async (_file, fn) => fn()
+
+async function run(args: string[] = ['--dispatch', 'ctx_old'], extra: Record<string, string> = {}) {
   rmSync(join(root, 'machine', 'worker-launch'), { recursive: true, force: true })
-  return spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', INPROC, SCRIPT, '--repo', repo, ...args], {
-    encoding: 'utf8',
+  // lib/proc.ts 를 거치지 않는 git(modules/kit/git-exec.ts, 보드 위치 찾기)은 저장소 최상위만 답하고 나머지는 기록해 실패로 본다
+  const direct: string[][] = []
+  const gitExec = (argv: string[], opts: { cwd?: string }) => {
+    const top = argv.join(' ') === 'rev-parse --show-toplevel' ? repoTop(opts.cwd ?? process.cwd()) : null
+    if (top) return { code: 0, stdout: `${top}\n`, stderr: '' }
+    direct.push(argv)
+    return { code: 128, stdout: '', stderr: 'not a git repository' }
+  }
+  const r = await inProcess(() => withLocker(inOrder, () => withGitExec(gitExec, () => resumeMain(['--repo', repo, ...args]))), {
+    runner,
     env: {
-      ...process.env,
       ORCH_WORKER_CODEX_HOME: '',
-      ORCA: join(bin, 'orca'),
-      FAKE_INPROC_BINS: join(bin, 'orca'),
+      ORCA,
       FAKE_STATE: stateFile,
       FAKE_LOG: logFile,
-      FAKE_VIEW: view,
       ORCH_MACHINE_DIR: join(root, 'machine'),
       ORCH_MACHINE_CONFIG: join(root, 'machine.json'),
       ORCH_CAPACITY_FORCE: 'open',
       CLAUDE_CONFIG_DIR: join(root, 'config'),
       ORCH_OUTPUT: '',
       ORCH_WORKER_PATH: workerPathWithOrch(root),
-      PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
+      CODEX_BIN: 'codex-none',
+      ORCA_TERMINAL_HANDLE: undefined,
       ...extra,
     },
   })
+  assert.deepEqual(r.spawned, [], '가짜가 모르는 명령')
+  assert.deepEqual(direct, [], 'git-exec 로 부른 git')
+  return { status: r.code, stdout: r.stdout, stderr: r.stderr }
 }
 
 type Entry = { args: string[]; go: boolean; request?: Record<string, unknown> }
@@ -176,8 +215,8 @@ const is = (e: Entry, ...words: string[]) => words.every((w) => e.args.includes(
 const calls = (...words: string[]) => log().filter((e) => is(e, ...words))
 const writes = () => log().filter((e) => is(e, 'terminal', 'create') || is(e, 'worker-abandon') || is(e, 'terminal', 'close') || is(e, 'worker-start'))
 
-test('맥이 닫히면 기존 dispatch 를 건드리지 않고 재개를 대기 목록에 둔다', () => {
-  const r = run(['--dispatch', 'ctx_old'], { ORCH_CAPACITY_FORCE: 'cpu' })
+test('맥이 닫히면 기존 dispatch 를 건드리지 않고 재개를 대기 목록에 둔다', async () => {
+  const r = await run(['--dispatch', 'ctx_old'], { ORCH_CAPACITY_FORCE: 'cpu' })
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /^LAUNCH-QUEUED /m)
   assert.deepEqual(writes(), [])
@@ -187,12 +226,12 @@ test('맥이 닫히면 기존 dispatch 를 건드리지 않고 재개를 대기 
   assert.equal(waiting.worktree, worktree)
 })
 
-test('상한에 찬 사용 한도 worker 는 옛 터미널을 닫은 뒤 같은 자리에서 재개한다', () => {
+test('상한에 찬 사용 한도 worker 는 옛 터미널을 닫은 뒤 같은 자리에서 재개한다', async () => {
   setState((s) => {
     s.capacity = true
   })
   writeFileSync(join(root, 'machine.json'), JSON.stringify({ capacity: { worker_max: 1 } }))
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUMED ctx_new /m)
   assert.equal(calls('terminal', 'close')[0].go, false)
@@ -221,74 +260,74 @@ const createCommand = () => {
   const args = calls('terminal', 'create')[0].args
   return args[args.indexOf('--command') + 1]
 }
+let codexCount = 0
 function fakeModels(output: string, code = 0): string {
-  const fake = join(root, 'codex-models')
-  writeFileSync(fake, `#!/bin/sh\nprintf '%s' '${output.replaceAll("'", "'\\''")}'\nexit ${code}\n`)
-  chmodSync(fake, 0o755)
-  return fake
+  const name = `codex-${++codexCount}`
+  codexModels.set(name, { stdout: output, code })
+  return name
 }
 
-test('Codex 모델이 선택 목록에 없으면 기존 dispatch 와 터미널을 건드리지 않는다', () => {
+test('Codex 모델이 선택 목록에 없으면 기존 dispatch 와 터미널을 건드리지 않는다', async () => {
   codexTarget()
   const fake = fakeModels('{"models":[{"slug":"gpt-6-sol","visibility":"list","supported_reasoning_levels":[{"effort":"medium"}]}]}')
-  const r = run(undefined, { CODEX_BIN: fake })
+  const r = await run(undefined, { CODEX_BIN: fake })
   assert.equal(r.status, 4, r.stdout + r.stderr)
   assert.match(r.stdout, /MODEL-UNAVAILABLE gpt-6-luna medium/)
   assert.deepEqual(writes(), [])
 })
 
-test('Codex effort 가 목록에 없으면 재개 전에 거부한다', () => {
+test('Codex effort 가 목록에 없으면 재개 전에 거부한다', async () => {
   codexTarget()
   const fake = fakeModels('{"models":[{"slug":"gpt-6-luna","visibility":"list","supported_reasoning_levels":[{"effort":"low"}]}]}')
-  const r = run(undefined, { CODEX_BIN: fake })
+  const r = await run(undefined, { CODEX_BIN: fake })
   assert.equal(r.status, 4, r.stdout + r.stderr)
   assert.match(r.stdout, /EFFORT-UNAVAILABLE gpt-6-luna medium/)
   assert.match(r.stdout, /Claude Haiku 5.5/)
   assert.deepEqual(writes(), [])
 })
 
-test('Codex 모델 조회 실패는 경고하고 재개한다', () => {
+test('Codex 모델 조회 실패는 경고하고 재개한다', async () => {
   codexTarget()
-  const r = run(undefined, { CODEX_BIN: fakeModels('', 1) })
+  const r = await run(undefined, { CODEX_BIN: fakeModels('', 1) })
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /RESUME-WARN .*종료 코드 1/)
   assert.equal(calls('terminal', 'create').length, 1)
 })
 
-test('worker 셸의 PATH 에 orch 가 있으면 터미널 명령에 PATH 를 더하지 않는다', () => {
+test('worker 셸의 PATH 에 orch 가 있으면 터미널 명령에 PATH 를 더하지 않는다', async () => {
   codexTarget()
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.doesNotMatch(createCommand(), /PATH/)
 })
 
-test('Codex: worker 셸의 PATH 에 orch 가 없고 ~/.local/bin 사본이 있으면 터미널 명령 앞에서 PATH 에 더한다', () => {
+test('Codex: worker 셸의 PATH 에 orch 가 없고 ~/.local/bin 사본이 있으면 터미널 명령 앞에서 PATH 에 더한다', async () => {
   codexTarget()
-  const r = run(['--dispatch', 'ctx_old'], withoutOrchOnPath(true))
+  const r = await run(['--dispatch', 'ctx_old'], withoutOrchOnPath(true))
   assert.equal(r.status, 0, r.stdout + r.stderr)
   // shQuote 는 안전한 경로를 따옴표로 감싸지 않는다
   assert.match(createCommand(), new RegExp(`^export PATH='?${join(root, 'home', '.local', 'bin')}'?:"\\$PATH"; `))
 })
 
-test('Codex: worker 셸의 PATH 에 orch 가 없고 사본도 없으면 터미널을 열지 않고 find 단계로 멈춘다', () => {
+test('Codex: worker 셸의 PATH 에 orch 가 없고 사본도 없으면 터미널을 열지 않고 find 단계로 멈춘다', async () => {
   codexTarget()
-  const r = run(['--dispatch', 'ctx_old'], withoutOrchOnPath(false))
+  const r = await run(['--dispatch', 'ctx_old'], withoutOrchOnPath(false))
   assert.equal(r.status, 3, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUME-FAIL find 새 터미널에서 orch 를 부를 수 없다/m)
   assert.match(r.stdout, /doctor install-cli/)
   assert.equal(calls('terminal', 'create').length, 0)
 })
 
-test('Claude: worker 셸의 PATH 에 orch 가 없어도 확인하지 않고 PATH 도 더하지 않는다', () => {
+test('Claude: worker 셸의 PATH 에 orch 가 없어도 확인하지 않고 PATH 도 더하지 않는다', async () => {
   recordLaunch(repo, { completion: 'none', dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, branch: 'feat/old', run: 'run_a', spec: '/specs/old.md' })
-  const r = run(['--dispatch', 'ctx_old'], withoutOrchOnPath(false))
+  const r = await run(['--dispatch', 'ctx_old'], withoutOrchOnPath(false))
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.doesNotMatch(createCommand(), /PATH/)
 })
 
-test('limited Claude: 새 터미널, abandon, 옛 터미널 닫기, 잇기 순서이고 정리는 go 전에 한다', () => {
+test('limited Claude: 새 터미널, abandon, 옛 터미널 닫기, 잇기 순서이고 정리는 go 전에 한다', async () => {
   recordLaunch(repo, { completion: 'none', dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, branch: 'feat/old', run: 'run_a', spec: '/specs/old.md' })
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   const order = writes()
   assert.deepEqual(
@@ -332,14 +371,14 @@ test('limited Claude: 새 터미널, abandon, 옛 터미널 닫기, 잇기 순�
   assert.doesNotMatch(r.stdout + r.stderr + JSON.stringify(order[0].request), /SECRET_TOKEN|HOME=\/h/)
 })
 
-test('limited Codex: 같은 흐름이고 pluginDir 이 null 이다. 앞 기록이 없으면 RESUME-WARN', () => {
+test('limited Codex: 같은 흐름이고 pluginDir 이 null 이다. 앞 기록이 없으면 RESUME-WARN', async () => {
   setState((s) => {
     s.worker.startOptions.launch.effective = { agent: 'codex', model: 'gpt-6-luna', effort: 'medium' }
     s.terminals[0].agentIdentity = 'codex'
     s.newIdentity = 'codex'
     s.newScreen = ['› ']
   })
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   const create = calls('terminal', 'create')[0]
   assert.equal(create.request!.agent, 'codex')
@@ -348,7 +387,7 @@ test('limited Codex: 같은 흐름이고 pluginDir 이 null 이다. 앞 기록�
   assert.match(r.stdout, /^RESUMED ctx_new term_new sess-1$/m)
 })
 
-test('resume 으로 이은 dispatch 는 Orca 의 launch 가 비어도 기록의 실행 설정으로 다시 resume 한다', () => {
+test('resume 으로 이은 dispatch 는 Orca 의 launch 가 비어도 기록의 실행 설정으로 다시 resume 한다', async () => {
   // worker-start --terminal 로 이은 dispatch 처럼 launch 와 agent 가 없다
   setState((s) => {
     s.dispatch.status = 'failed'
@@ -359,7 +398,7 @@ test('resume 으로 이은 dispatch 는 Orca 의 launch 가 비어도 기록의 
     s.newScreen = ['› ']
   })
   recordLaunch(repo, { dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, branch: 'feat/old', run: 'run_a', spec: null, agent: 'codex', model: 'gpt-6-luna', effort: 'high' })
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /agent=codex/)
   const req = calls('terminal', 'create')[0].request!
@@ -368,7 +407,7 @@ test('resume 으로 이은 dispatch 는 Orca 의 launch 가 비어도 기록의 
   assert.equal(readLaunch(repo, 'ctx_new')!.model, 'gpt-6-luna')
 })
 
-test('보드의 옛 dispatch 줄을 새 dispatch 로 바꿔 옛 것이 failed 로 닫혀도 끊김으로 남지 않게 한다', () => {
+test('보드의 옛 dispatch 줄을 새 dispatch 로 바꿔 옛 것이 failed 로 닫혀도 끊김으로 남지 않게 한다', async () => {
   setState((s) => {
     s.dispatch.status = 'failed'
     s.tasks[0].status = 'ready'
@@ -391,7 +430,7 @@ test('보드의 옛 dispatch 줄을 새 dispatch 로 바꿔 옛 것이 failed �
       ],
     }),
   )
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.doesNotMatch(r.stdout, /RESUME-WARN 보드/)
   const rows = JSON.parse(readFileSync(board, 'utf8')).items[0].workers
@@ -401,13 +440,13 @@ test('보드의 옛 dispatch 줄을 새 dispatch 로 바꿔 옛 것이 failed �
   assert.equal(rows[0].branch, 'feat/old')
 })
 
-test('restart: 터미널 없는 failed dispatch 는 abandon 과 닫기 없이 잇고, 옛 터미널이 열려 있으면 거부한다', () => {
+test('restart: 터미널 없는 failed dispatch 는 abandon 과 닫기 없이 잇고, 옛 터미널이 열려 있으면 거부한다', async () => {
   setState((s) => {
     s.dispatch.status = 'failed'
     s.tasks[0].status = 'ready'
     s.terminals = []
   })
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /kind=restart/)
   assert.equal(calls('worker-abandon').length, 0)
@@ -419,26 +458,26 @@ test('restart: 터미널 없는 failed dispatch 는 abandon 과 닫기 없이 �
     s.dispatch.status = 'failed'
     s.tasks[0].status = 'ready'
   })
-  const open = run()
+  const open = await run()
   assert.equal(open.status, 3)
   assert.match(open.stdout, /^RESUME-FAIL target /m)
   assert.equal(calls('terminal', 'create').length, 0)
 })
 
-test('settled: abandoned dispatch 를 받고 Task 가 failed 면 --retry-of 를 붙인다', () => {
+test('settled: abandoned dispatch 를 받고 Task 가 failed 면 --retry-of 를 붙인다', async () => {
   setState((s) => {
     s.dispatch.status = 'abandoned'
     s.tasks[0].status = 'failed'
     s.terminals = []
   })
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /kind=settled/)
   const start = calls('worker-start')[0].args
   assert.equal(start[start.indexOf('--retry-of') + 1], 'ctx_old')
 })
 
-test('정상 작업 중인 dispatch, 구조화 worker, 다른 에이전트, 더 새 dispatch, 다른 --run 은 target 에서 거부한다', () => {
+test('정상 작업 중인 dispatch, 구조화 worker, 다른 에이전트, 더 새 dispatch, 다른 --run 은 target 에서 거부한다', async () => {
   const cases: [string, (s: State) => void, string[]?][] = [
     [
       'working',
@@ -469,7 +508,7 @@ test('정상 작업 중인 dispatch, 구조화 worker, 다른 에이전트, 더 
   for (const [name, patch, args] of cases) {
     setState(patch)
     rmSync(logFile, { force: true })
-    const r = run(args)
+    const r = await run(args)
     assert.equal(r.status, 3, `${name}: ${r.stdout}${r.stderr}`)
     assert.match(r.stdout, /^RESUME-FAIL target /m, name)
     assert.match(r.stdout, /^NEXT /m, name)
@@ -477,82 +516,65 @@ test('정상 작업 중인 dispatch, 구조화 worker, 다른 에이전트, 더 
   }
 })
 
-function runAsync(): Promise<{ code: number | null; stdout: string }> {
-  return new Promise((done) => {
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--dispatch', 'ctx_old'], {
-      env: {
-        ...process.env,
-        ORCH_WORKER_CODEX_HOME: '',
-        ORCA: join(bin, 'orca'),
-        FAKE_STATE: stateFile,
-        FAKE_LOG: logFile,
-        FAKE_VIEW: view,
-        ORCH_MACHINE_DIR: join(root, 'machine'),
-        ORCH_MACHINE_CONFIG: join(root, 'machine.json'),
-        ORCH_CAPACITY_FORCE: 'open',
-        CLAUDE_CONFIG_DIR: join(root, 'config'),
-        ORCH_OUTPUT: '',
-        ORCH_WORKER_PATH: workerPathWithOrch(root),
-        PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
-      },
-    })
-    let stdout = ''
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk
-    })
-    child.on('exit', (code) => done({ code, stdout }))
-  })
-}
-
-test('죽은 잠금을 두 실행이 동시에 회수해도 새 터미널은 하나만 연다', async () => {
+test('죽은 실행의 낡은 잠금은 회수해 새 터미널을 하나 연다', async (t) => {
   setState((s) => {
     s.dispatch.status = 'failed'
     s.tasks[0].status = 'ready'
     s.terminals = []
   })
-  for (let round = 0; round < 3; round++) {
-    rmSync(logFile, { force: true })
-    rmSync(join(root, 'machine', 'worker-launch'), { recursive: true, force: true })
-    setState((s) => {
-      s.dispatch.status = 'failed'
-      s.tasks[0].status = 'ready'
-      s.terminals = []
-    })
-    // 끝난 프로세스의 pid 를 가진 낡은 잠금
-    const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout
-    mkdirSync(reqDir, { recursive: true })
-    writeFileSync(join(reqDir, 'lock'), JSON.stringify({ pid: Number(dead), startedAt: '2026-01-01T00:00:00Z', terminal: null }))
-    const [a, b] = await Promise.all([runAsync(), runAsync()])
-    assert.equal(calls('terminal', 'create').length, 1, `${a.stdout}\n---\n${b.stdout}`)
-    assert.equal([a, b].filter((r) => r.code === 0).length, 1, `${a.stdout}\n---\n${b.stdout}`)
-    assert.equal([a, b].filter((r) => /^RESUME-FAIL target /m.test(r.stdout)).length, 1)
-  }
+  // 끝난 프로세스의 pid 를 가진 낡은 잠금. pid 4242 는 없는 프로세스로 답한다
+  const kill = process.kill.bind(process)
+  t.mock.method(process, 'kill', (pid: number, signal?: NodeJS.Signals | number) => {
+    if (pid === 4242) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' })
+    return kill(pid, signal)
+  })
+  mkdirSync(reqDir, { recursive: true })
+  writeFileSync(join(reqDir, 'lock'), JSON.stringify({ pid: 4242, startedAt: '2026-01-01T00:00:00Z', terminal: null }))
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.equal(calls('terminal', 'create').length, 1)
+  assert.ok(!existsSync(join(reqDir, 'reclaim')), '회수 표시는 회수가 끝나면 지운다')
 })
 
-test('낡은 잠금을 정리하던 실행이 살아 있으면 회수하지 않는다', () => {
+test('살아 있는 실행이 잡은 잠금은 회수하지 않는다. 동시에 돈 두 실행 가운데 뒤 실행이 받는 판정이다', async () => {
+  setState((s) => {
+    s.dispatch.status = 'failed'
+    s.tasks[0].status = 'ready'
+    s.terminals = []
+  })
+  mkdirSync(reqDir, { recursive: true })
+  writeFileSync(join(reqDir, 'lock'), JSON.stringify({ pid: process.pid, startedAt: '2026-01-01T00:00:00Z', terminal: null }))
+  const r = await run()
+  assert.equal(r.status, 3)
+  assert.match(r.stdout, /^RESUME-FAIL target 앞 실행이 진행 중이거나 결과 터미널 - 이 열려 있다/m)
+  assert.equal(JSON.parse(readFileSync(join(reqDir, 'lock'), 'utf8')).pid, process.pid)
+  assert.equal(calls('terminal', 'create').length, 0)
+})
+
+test('낡은 잠금을 정리하던 실행이 살아 있으면 회수하지 않는다', async () => {
   mkdirSync(reqDir, { recursive: true })
   writeFileSync(join(reqDir, 'lock'), JSON.stringify({ pid: 999999, terminal: null }))
   writeFileSync(join(reqDir, 'reclaim'), JSON.stringify({ pid: process.pid }))
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 3)
   assert.match(r.stdout, /^RESUME-FAIL target 다른 실행이 낡은 잠금을 정리하고 있다/m)
   assert.equal(JSON.parse(readFileSync(join(reqDir, 'lock'), 'utf8')).pid, 999999)
   assert.equal(calls('terminal', 'create').length, 0)
 })
 
-test('잘못된 --dispatch 는 2 이고 요청 폴더를 만들지 않는다', () => {
+test('잘못된 --dispatch 는 2 이고 요청 폴더를 만들지 않는다', async () => {
   for (const bad of ['../x', '.hidden', '']) {
-    const r = run(['--dispatch', bad])
+    const r = await run(['--dispatch', bad])
     assert.equal(r.status, 2, bad)
   }
   assert.ok(!existsSync(join(repo, '.orch', 'state', 'resume')))
 })
 
-test('find 실패: 새 터미널을 닫고 옛 dispatch 를 건드리지 않는다', () => {
+test('find 실패: 새 터미널을 닫고 옛 dispatch 를 건드리지 않는다', async () => {
   setState((s) => {
     s.found = { ok: false, reason: '세션 기록이 없다' }
   })
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 3)
   assert.match(r.stdout, /^RESUME-FAIL find 세션 기록이 없다$/m)
   assert.match(r.stdout, /^NEXT 계정을 옛 worker 의 계정으로 되돌린 뒤 .*worker resume --dispatch ctx_old/m)
@@ -565,11 +587,11 @@ test('find 실패: 새 터미널을 닫고 옛 dispatch 를 건드리지 않는�
   assert.ok(existsSync(join(reqDir, 'request.json')), '실패하면 진단을 위해 남긴다')
 })
 
-test('cleanup 실패: abandon 이 실패하면 새 터미널을 닫고 go 를 쓰지 않는다', () => {
+test('cleanup 실패: abandon 이 실패하면 새 터미널을 닫고 go 를 쓰지 않는다', async () => {
   setState((s) => {
     s.fail.abandon = true
   })
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 3)
   assert.match(r.stdout, /^RESUME-FAIL cleanup /m)
   assert.ok(!existsSync(join(reqDir, 'go')))
@@ -580,11 +602,11 @@ test('cleanup 실패: abandon 이 실패하면 새 터미널을 닫고 go 를 �
   assert.equal(calls('worker-start').length, 0)
 })
 
-test('cleanup 실패: 옛 터미널 닫기가 실패하면 그 닫기부터 하라는 NEXT 를 낸다', () => {
+test('cleanup 실패: 옛 터미널 닫기가 실패하면 그 닫기부터 하라는 NEXT 를 낸다', async () => {
   setState((s) => {
     s.fail.close = true
   })
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 3, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUME-FAIL cleanup 옛 터미널을 닫지 못했다/m)
   assert.match(r.stdout, /^NEXT orca terminal close --terminal term_old && .*worker resume --dispatch ctx_old$/m)
@@ -592,22 +614,22 @@ test('cleanup 실패: 옛 터미널 닫기가 실패하면 그 닫기부터 하�
   assert.ok(calls('terminal', 'close').some((e) => e.args.includes('term_new')))
 })
 
-test('새 터미널을 열지 못하면 find 실패로 옛 dispatch 를 건드리지 않는다', () => {
+test('새 터미널을 열지 못하면 find 실패로 옛 dispatch 를 건드리지 않는다', async () => {
   setState((s) => {
     s.fail.create = true
   })
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 3, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUME-FAIL find 새 터미널을 열지 못했다/m)
   assert.equal(calls('worker-abandon').length, 0)
   assert.equal(calls('terminal', 'close').length, 0)
 })
 
-test('start-agent: 화면이 계속 working 이면 닫고 3, error 화면은 통과한다', () => {
+test('start-agent: 화면이 계속 working 이면 닫고 3, error 화면은 통과한다', async () => {
   setState((s) => {
     s.newScreen = ['✳ Thinking… (4s · esc to interrupt)']
   })
-  const r = run(['--dispatch', 'ctx_old', '--timeout-ms', '2500'])
+  const r = await run(['--dispatch', 'ctx_old', '--timeout-ms', '600'])
   assert.equal(r.status, 3, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUME-FAIL start-agent .*마지막 상태 working/m)
   assert.match(r.stdout, /^ {2}✳ Thinking/m)
@@ -615,17 +637,26 @@ test('start-agent: 화면이 계속 working 이면 닫고 3, error 화면은 통
   assert.equal(calls('worker-start').length, 0)
 })
 
-test('link 실패: 새 터미널을 남기고 launch 명령 하나를 낸다. 같은 명령은 잠금으로 거부한다', () => {
+test('link 실패: 새 터미널을 남기고 launch 명령 하나를 낸다. 같은 명령은 잠금으로 거부한다', async () => {
   recordLaunch(repo, { dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, run: 'run_a', spec: '/specs/old.md' })
   setState((s) => {
     s.fail.start = true
   })
-  const r = run()
+  const r = await run()
   assert.equal(r.status, 1, r.stdout + r.stderr)
   assert.match(r.stdout, /^RESUME-FAIL link /m)
   assert.match(r.stdout, /^NEXT (?:orch|\S+\/orch\.ts) worker launch --spec \/specs\/old\.md --repo \S+ --task task_a --run run_a -- --terminal term_new$/m)
   assert.ok(!calls('terminal', 'close').some((e) => e.args.includes('term_new')))
-  const again = run()
+  const again = await run()
   assert.equal(again.status, 3)
   assert.match(again.stdout, /^RESUME-FAIL target 앞 실행이 진행 중이거나 결과 터미널 term_new 이 열려 있다/m)
+})
+
+test('orch worker resume 은 resume-worker.ts 를 dispatch 와 저장소로 부른다', async () => {
+  const r = await throughEntry((start) => orch(['worker', 'resume', '--dispatch', 'ctx_old', '--repo', repo], start), root)
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(
+    r.started.map((s) => [s.script, s.args]),
+    [['worker/resume-worker.ts', ['--dispatch', 'ctx_old', '--repo', repo]]],
+  )
 })

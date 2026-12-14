@@ -8,7 +8,11 @@
 // fn 은 동기여야 한다. 도중에 다른 이벤트가 끼어들지 않게 하려는 것이다.
 // stop 을 주면 기다리는 중에 멈출 수 있다. stop.stopped() 가 참이 아닐 때만 깨울 함수를 등록하고, 깨우면 도우미를 끝내고
 // stop.error() 를 던진다. 이미 멈춘 뒤에 부른 잠금(반납)은 끝까지 기다린다.
+//
+// 테스트는 withLocker 로 잠금 함수를 바꿔 끼운다. 주입은 이 호출에서 시작한 비동기 흐름에만 적용한다.
+// 잠금 다툼은 운영체제가 맡으므로, 바꿔 끼운 잠금은 perl 없이 fn 을 부르는 판단만 남긴다.
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import { basename } from 'node:path'
 
@@ -27,7 +31,17 @@ export type LockStop = {
   error: () => Error
 }
 
+export type Locker = <T>(lockFile: string, fn: () => T, stop?: LockStop) => Promise<T>
+
+const lockers = new AsyncLocalStorage<Locker>()
+
+export function withLocker<T>(locker: Locker, action: () => T): T {
+  return lockers.run(locker, action)
+}
+
 export async function locked<T>(lockFile: string, fn: () => T, stop?: LockStop): Promise<T> {
+  const locker = lockers.getStore()
+  if (locker) return locker(lockFile, fn, stop)
   const name = basename(lockFile)
   const helper = spawn('perl', ['-e', LOCK_HELPER, lockFile], { stdio: ['pipe', 'pipe', 'pipe'], detached: true })
   const closed = new Promise<void>((resolve) => helper.once('close', () => resolve()))

@@ -4,9 +4,9 @@
 // 기록 문서(ADR, 기능 문서, 변경 이력과 조각)는 그때의 배치를 적은 것이라 보지 않는다. tests/ 아래 파일과 스크립트 옆 *.spec.ts 는 옛 경로를 판정하는 입력을 갖고 있어 보지 않는다.
 // 절 참조 검사는 ADR 의 「적용 범위」 줄도 본다. 이 줄은 현재 규칙의 원본을 가리킨다.
 // 호환을 설명하는 줄은 그 줄이나 바로 윗줄의 orch-compat 표지로 뺀다(doctor 와 같은 표지).
+// 저장소 파일 목록은 git 을 띄우지 않고 폴더를 훑어 만든다. .gitignore 가 빼는 로컬 흔적 폴더(.git, .omc, .orch, node_modules, __pycache__)는 들어가지 않는다.
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -23,6 +23,17 @@ const SKIP = [/^docs\/adr\//, /^docs\/features\//, /(^|\/)CHANGELOG\.md$/, /(^|\
 // 점으로 시작하는 폴더(에이전트 세션이 남기는 .omc 등)와 python 캐시는 git 이 무시하는 로컬 흔적이라 묶음 검사에서 뺀다.
 function isLocalLeftover(name: string): boolean {
   return name.startsWith('.') || name === '__pycache__'
+}
+
+// git ls-files 대신 저장소를 훑는다. 커밋하지 않는 로컬 폴더만 빼므로 CI 의 체크아웃에서는 추적 파일 목록과 같다
+const IGNORED = new Set(['.git', '.omc', '.orch', 'node_modules', '__pycache__'])
+function repoFiles(dir = ROOT): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (IGNORED.has(entry.name)) return []
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) return repoFiles(full)
+    return entry.isFile() ? [relative(ROOT, full)] : []
+  })
 }
 
 function marked(rows: string[], i: number): boolean {
@@ -154,7 +165,7 @@ describe('스크립트 폴더', () => {
     const names = [...new Set(COMMANDS.map((c) => basename(c.script, '.ts')))].sort((a, b) => b.length - a.length)
     // scripts/<이름>.ts 와 $ORCH_SCRIPTS/<이름>.ts, join(ORCH_SCRIPTS, '<이름>.ts') 꼴
     const old = new RegExp(`(?:(?<![\\w-])scripts/|ORCH_SCRIPTS\\}?/|ORCH_SCRIPTS\\s*,\\s*['"])(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.ts\\b`)
-    const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean)
+    const tracked = repoFiles()
     const found: string[] = []
     for (const rel of tracked) {
       if (SKIP.some((re) => re.test(rel)) || !/\.(?:md|ts|js|json|py|sh|ya?ml)$/.test(rel)) continue
@@ -173,7 +184,7 @@ describe('스크립트 폴더', () => {
   })
 
   test('파일 맨 위 설명의 절을 가리키는 코드와 문서의 참조가 유효하다', () => {
-    const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean)
+    const tracked = repoFiles()
     const scripts = new Map(tracked.filter((f) => /^skills\/orch\/scripts\/.*\.ts$/.test(f)).map((f) => [f, readFileSync(join(ROOT, f), 'utf8')]))
     const sources = tracked.filter(
       (f) => (!SKIP.some((re) => re.test(f)) || f.startsWith('docs/adr/')) && (/^skills\/orch\/(?:scripts|references)\//.test(f) || f.startsWith('docs/')) && /\.(?:md|ts|js|py|sh)$/.test(f),

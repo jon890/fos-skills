@@ -19,7 +19,8 @@
 // 종료: 명령의 종료 코드, 0 통과(명령 없음), 1 시간 초과·조회 실패. 실패하면 명령을 실행하지 않는다.
 //       127 명령이 없다, 126 명령을 실행할 수 없다
 
-import { writeSync } from 'node:fs'
+import { existsSync, realpathSync, writeSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { readMemory } from '../lib/machine/memory.ts'
 import { execCommand, NO_LIMIT_MS, run } from '../lib/proc.ts'
 
@@ -50,7 +51,10 @@ function integer(name: string, fallback: string): number {
   return Number(text)
 }
 
-function main(argv: string[]): number {
+// 테스트가 바꿔 넣는 자리. exec 는 이 프로세스를 명령으로 바꾸고(운영체제가 맡는 동작), say 는 stderr 한 줄이다
+export type GateDeps = { exec: (argv: string[], label: string) => number; say: (line: string) => void }
+
+export function main(argv: string[], deps: GateDeps = { exec: execCommand, say }): number {
   if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
     process.stdout.write(`${HELP}\n`)
     return 0
@@ -61,29 +65,32 @@ function main(argv: string[]): number {
   for (;;) {
     const memory = readMemory()
     if (!memory) {
-      say('mem-gate: memory probe failed')
+      deps.say('mem-gate: memory probe failed')
       return 1
     }
     const { freePct, swapMb } = memory
     if (freePct >= easy || (freePct >= minimum && swapMb <= maximum)) {
-      say(`mem-gate: ok free=${freePct}% swap=${swapMb}MB`)
-      return command.length > 0 ? execCommand(command, 'mem-gate') : 0
+      deps.say(`mem-gate: ok free=${freePct}% swap=${swapMb}MB`)
+      return command.length > 0 ? deps.exec(command, 'mem-gate') : 0
     }
     if (waited >= limit) {
-      say(`mem-gate: timeout free=${freePct}% swap=${swapMb}MB`)
+      deps.say(`mem-gate: timeout free=${freePct}% swap=${swapMb}MB`)
       return 1
     }
-    say(`mem-gate: waiting free=${freePct}% swap=${swapMb}MB (need >=${minimum}% and <=${maximum}MB)`)
-    // 따로 띄운 sleep 은 신호로 끊을 수 있고, 테스트가 PATH 의 가짜 sleep 으로 기다림을 센다
+    deps.say(`mem-gate: waiting free=${freePct}% swap=${swapMb}MB (need >=${minimum}% and <=${maximum}MB)`)
+    // 따로 띄운 sleep 은 신호로 끊을 수 있고, 테스트가 가짜 실행기로 기다림을 센다
     const slept = run(['sleep', String(poll)], { timeoutMs: NO_LIMIT_MS })
     if (slept.code !== 0) throw new Error(`sleep ${poll} 이 종료 코드 ${slept.code} 로 끝났다: ${slept.stderr.trim()}`)
     waited += poll
   }
 }
 
-try {
-  process.exitCode = main(process.argv.slice(2))
-} catch (e) {
-  process.stderr.write(`mem-gate: ${(e as Error).message}\n`)
-  process.exitCode = 1
+// 테스트는 main 을 함수로 부른다. 직접 실행할 때만 스스로 부른다
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  try {
+    process.exitCode = main(process.argv.slice(2))
+  } catch (e) {
+    process.stderr.write(`mem-gate: ${(e as Error).message}\n`)
+    process.exitCode = 1
+  }
 }

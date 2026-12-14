@@ -32,7 +32,8 @@
 // `--full` 도 떼지 않는다. 부모 환경의 ORCH_OUTPUT 은 먼저 지운다.
 //
 // 테스트는 main 을 함수로 부른다(test-speed 스펙 DECISION20). 둘째 인자 start 가 스크립트 자식을 띄우는 자리를 대신해
-// 진입점이 고른 스크립트 파일, 인자, 환경을 받는다. 다른 진입점으로 넘기는 hop 은 대신하지 않는다. 직접 실행할 때만 main 을 스스로 부른다.
+// 진입점이 고른 스크립트 파일, 인자, 환경을 받는다. 셋째 인자 hopTo 는 다른 진입점으로 넘기는 자리를 대신해 그 진입점 파일, 인자,
+// ORCH_ENTRY_HOP=1 을 넣은 환경을 받는다. 자식의 끝남을 종료 코드로 바꾸는 규칙은 exitCodeOf 다. 직접 실행할 때만 main 을 스스로 부른다.
 //
 // 종료 코드:
 //     자식의 종료 코드(신호로 끝나면 128 + 신호 번호)
@@ -101,13 +102,23 @@ function run(file: string, args: string[], env: NodeJS.ProcessEnv, nodeArgs = ['
       err(`orch: ${file} 를 실행하지 못했다: ${e.message}`)
       done(1)
     })
-    child.on('close', (code, signal) => done(code ?? 128 + (signal ? (constants.signals[signal] ?? 0) : 0)))
+    child.on('close', (code, signal) => done(exitCodeOf(code, signal)))
   })
 }
 
+// 자식이 끝난 모양을 진입점의 종료 코드로 바꾼다. 신호로 끝나면 128 + 신호 번호다
+export function exitCodeOf(code: number | null, signal: NodeJS.Signals | null): number {
+  return code ?? 128 + (signal ? (constants.signals[signal] ?? 0) : 0)
+}
+
+// 다른 진입점을 띄운다. 넘겨받는 진입점은 스크립트가 아니라 stdout 파이프 처리(--import)를 넣지 않는다
+function hopRun(entry: string, argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
+  return run(entry, argv, env, [])
+}
+
 // 다른 진입점에 인자를 그대로 넘긴다. 그 진입점은 다시 넘기지 않는다
-function hop(entry: string, argv: string[]): Promise<number> {
-  return run(entry, argv, { ...process.env, ORCH_ENTRY_HOP: '1' }, [])
+function hop(entry: string, argv: string[], hopTo: EntryStart): Promise<number> {
+  return hopTo(entry, argv, { ...process.env, ORCH_ENTRY_HOP: '1' })
 }
 
 // 설치본의 버전. 플러그인 매니페스트에서 읽고, 읽지 못하면 번들 폴더 이름을 쓴다
@@ -127,7 +138,7 @@ function checkoutNotice(bundle: string): string {
 }
 
 // 스크립트 폴더를 정하거나, 다른 진입점에 넘긴 종료 코드를 돌려준다
-async function locate(argv: string[]): Promise<{ dir: string } | { code: number }> {
+async function locate(argv: string[], hopTo: EntryStart): Promise<{ dir: string } | { code: number }> {
   const hopped = process.env.ORCH_ENTRY_HOP === '1'
   const forced = process.env.ORCH_SCRIPTS_DIR
   if (forced) {
@@ -141,7 +152,7 @@ async function locate(argv: string[]): Promise<{ dir: string } | { code: number 
         err(`orch: ORCH_SCRIPTS_DIR 의 체크아웃에 명령 표가 없다(이 기능 이전 체크아웃이다): ${forced}`)
         return { code: 3 }
       }
-      return { code: await hop(entry, argv) }
+      return { code: await hop(entry, argv, hopTo) }
     }
     return { dir: forced }
   }
@@ -167,7 +178,7 @@ async function locate(argv: string[]): Promise<{ dir: string } | { code: number 
     }
     // 저장소 checkout 의 진입점이 설치본으로 넘어가면 이 checkout 에서 고친 동작이 아니라 설치본의 옛 동작이 돈다. 조용히 넘기지 않고 알린다
     if (existsSync(join(OWN_BUNDLE, '.git'))) err(checkoutNotice(chosen.bundle))
-    return { code: await hop(entry, argv) }
+    return { code: await hop(entry, argv, hopTo) }
   }
   // 넘겨받은 진입점은 자기 명령 표와 같은 번들의 스크립트를 쓴다. 두 판의 고르기 규칙이 달라도 표와 스크립트가 섞이지 않는다
   return { dir: hopped ? OWN_SCRIPTS : record.scriptsDirOf(chosen.bundle) }
@@ -213,13 +224,13 @@ function names(commands: Commands, dir: string): string {
 // 스크립트 자식을 띄우는 자리. 테스트가 main 의 둘째 인자로 바꿔 넣는다
 export type EntryStart = (file: string, args: string[], env: NodeJS.ProcessEnv) => Promise<number>
 
-export async function main(argv: string[], start: EntryStart = run): Promise<number> {
+export async function main(argv: string[], start: EntryStart = run, hopTo: EntryStart = hopRun): Promise<number> {
   const [first, ...rest] = argv
   if (first === undefined) {
     err(USAGE)
     return 2
   }
-  const located = await locate(argv)
+  const located = await locate(argv, hopTo)
   if ('code' in located) return located.code
   await import(STDOUT_PIPE)
   const dir = located.dir

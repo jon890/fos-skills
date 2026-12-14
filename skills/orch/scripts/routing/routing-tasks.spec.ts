@@ -1,10 +1,15 @@
 // orch routing tasks: PR 마다 토큰, API 환산 비용, 한도 비율(smart-routing 스펙 REQ5).
+// 프로세스를 띄우지 않는다. routing-tasks.ts 의 main 을 in-process.ts 의 inProcess 로 부른다. git 은 거절되어 임시 폴더가 저장소 밖으로 읽힌다.
+// 진입점(bin/orch.ts)이 `orch routing tasks` 를 이 스크립트로 푸는지 함수로 본다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
+import { main as orch } from '../../bin/orch.ts'
+import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { main } from './routing-tasks.ts'
 
 let dir: string
 beforeEach(() => {
@@ -54,10 +59,9 @@ function repo(rows: unknown[], cycles: Record<string, unknown> | null) {
   if (cycles) writeFileSync(join(root, '.orch/state/limit-cycles.json'), JSON.stringify(cycles))
   return root
 }
-function cli(args: string[]) {
-  const env = { ...process.env, ORCH_DIR: '.orch', GIT_CEILING_DIRECTORIES: dir, ORCH_SCRIPTS_DIR: resolve('skills/orch/scripts'), HOME: dir }
-  delete env.ORCH_OUTPUT
-  return spawnSync(process.execPath, ['skills/orch/bin/orch.ts', 'routing', 'tasks', ...args], { encoding: 'utf8', env })
+async function cli(args: string[]) {
+  const done = await inProcess(() => main(args), { cwd: dir, env: { ORCH_DIR: '.orch', HOME: dir, ORCH_OUTPUT: undefined } })
+  return { status: done.code, stdout: done.stdout, stderr: done.stderr }
 }
 const weekly = {
   'claude\tacct-a\t주간\t2026-12-14T08:00:00.000Z': {
@@ -72,26 +76,26 @@ const weekly = {
   },
 }
 
-test('PR 마다 토큰과 API 환산 비용과 한도 비율을 한 줄씩 내고 코디네이터 몫 안내를 붙인다', () => {
+test('PR 마다 토큰과 API 환산 비용과 한도 비율을 한 줄씩 내고 코디네이터 몫 안내를 붙인다', async () => {
   const root = repo(
     [record(1), record(2, { tokens: { input: 3_000_000, output: 0, cache_read: 0, cache_write: 0 } }, { tokens: { input: 3_000_000, output: 0, cache_read: 0, cache_write: 0 } })],
     weekly,
   )
-  const result = cli(['--repo', root])
+  const result = await cli(['--repo', root])
   assert.equal(result.status, 0, result.stderr)
   const lines = result.stdout.trim().split('\n')
   assert.match(lines[0], /^ROUTING-TASK repo=test\/a pr=1 outcome=merged .* model=claude-opus-5-5 .* cost_usd=4 limit_share_pct=7\.5$/)
   assert.match(lines[1], /pr=2 .* cost_usd=12 limit_share_pct=22\.5$/)
   assert.match(lines[2], /^ROUTING-TASKS-NOTE .*코디네이터 세션/)
-  const json = JSON.parse(cli(['--repo', root, '--json']).stdout)
+  const json = JSON.parse((await cli(['--repo', root, '--json'])).stdout)
   assert.deepEqual(json.tasks[0].limit_share_pct, { value: 7.5 })
   assert.match(json.note, /코디네이터/)
 })
 
-test('한도 주기 기록이 없으면 한도 모름, 단가가 없으면 단가 없음, 토큰이 없으면 토큰 기록 없음으로 보인다', () => {
+test('한도 주기 기록이 없으면 한도 모름, 단가가 없으면 단가 없음, 토큰이 없으면 토큰 기록 없음으로 보인다', async () => {
   const grok = record(2, {}, { agent: 'grok', effective: { agent: 'grok', model: 'grok-4.7-build', effort: 'high' } })
   const none = record(3, { tokens: null, tokens_source: 'unavailable' }, { tokens: null })
-  const result = cli(['--repo', repo([record(1), grok, none], null)])
+  const result = await cli(['--repo', repo([record(1), grok, none], null)])
   assert.equal(result.status, 0, result.stderr)
   const lines = result.stdout.trim().split('\n')
   assert.match(lines[0], /pr=1 .* cost_usd=4 limit_share_pct="한도 모름"$/)
@@ -99,6 +103,15 @@ test('한도 주기 기록이 없으면 한도 모름, 단가가 없으면 단�
   assert.match(lines[2], /pr=3 .* tokens="토큰 기록 없음" cost_usd="토큰 기록 없음" limit_share_pct="토큰 기록 없음"$/)
 })
 
-test('잘못된 날짜는 사용법 오류다', () => {
-  assert.equal(cli(['--repo', repo([], null), '--since', '2026-13-01']).status, 2)
+test('잘못된 날짜는 사용법 오류다', async () => {
+  assert.equal((await cli(['--repo', repo([], null), '--since', '2026-13-01'])).status, 2)
+})
+
+test('진입점이 orch routing tasks 를 이 스크립트에 같은 인자로 넘긴다', async () => {
+  const r = await throughEntry((start) => orch(['routing', 'tasks', '--repo', dir, '--json'], start), dir)
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(
+    r.started.map((s) => [s.script, s.args]),
+    [['routing/routing-tasks.ts', ['--repo', dir, '--json']]],
+  )
 })

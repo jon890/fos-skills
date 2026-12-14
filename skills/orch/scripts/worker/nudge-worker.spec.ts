@@ -1,14 +1,17 @@
-// nudge-worker.ts 의 화면 판정과 입력 흐름을 본다. 흐름은 가짜 orca 로 돌아 Orca 에는 닿지 않는다.
+// nudge-worker.ts 의 화면 판정과 은퇴한 직접 깨우기를 본다.
+// 프로세스를 띄우지 않는다. main 을 이 프로세스에서 부르고(tests/helpers/in-process.ts) 화면 글은 표준 입력 대신 인자로 준다.
+// 자식 실행(Orca 포함)은 in-process.ts 가 거절하고 spawned 에 남기므로, 깨우기가 터미널에 입력하지 않았는지는 spawned 가 비었는지로 본다.
+// 진입점(bin/orch.ts)이 `orch worker screen` 을 nudge-worker.ts --state 로 푸는지 함수로 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
-import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-
-const SCRIPT = fileURLToPath(new URL('./nudge-worker.ts', import.meta.url))
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import { main as orch } from '../../bin/orch.ts'
+import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { main } from './nudge-worker.ts'
 
 const CLAUDE_FOOTER = (input: string) => `───────────────────────────────────────────────────────────────
 ${input}
@@ -76,66 +79,11 @@ const CLAUDE_RETRYING = `❯ 계속 진행해
 ✳ Thinking… (12s · esc to interrupt)
 ${CLAUDE_FOOTER('❯ ')}`
 
-// 차례로 응답을 하나씩 낸다. 부를 때마다 인자를 기록한다. 확장자가 없어 타입 문법 없이 쓴다.
-// macOS 에서 파이프로 가는 process.stdout 쓰기는 비동기라 process.exit 가 출력을 자를 수 있어 writeSync 로 쓴다.
-const FAKE_ORCA = `#!/usr/bin/env node
-const fs = require('node:fs')
-const file = process.env.FAKE_STATE
-const state = JSON.parse(fs.readFileSync(file, 'utf8'))
-fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(process.argv.slice(2)) + '\\n')
-const reply = state.replies.shift()
-fs.writeFileSync(file, JSON.stringify(state))
-fs.writeSync(1, JSON.stringify(reply) + '\\n')
-process.exit(reply.ok ? 0 : 1)
-`
+type Result = { code: number; stdout: string; stderr: string; spawned: string[][] }
 
-let binDir: string
-let tmp: string
-let stateFile: string
-let log: string
-let env: NodeJS.ProcessEnv
-
-before(() => {
-  binDir = realpathSync(mkdtempSync(join(tmpdir(), 'nudge-worker-bin-')))
-  writeFileSync(join(binDir, 'orca'), FAKE_ORCA)
-  chmodSync(join(binDir, 'orca'), 0o755)
-})
-after(() => rmSync(binDir, { recursive: true, force: true }))
-
-beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'nudge-worker-')))
-  stateFile = join(tmp, 'state.json')
-  log = join(tmp, 'log.txt')
-  env = {
-    ...process.env,
-    // 가짜 orca 의 #! 줄이 이 테스트의 node 를 쓰게 한다
-    PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
-    ORCA: join(binDir, 'orca'),
-    FAKE_STATE: stateFile,
-    FAKE_LOG: log,
-  }
-  delete env.ORCH_REAL_ORCA
-})
-afterEach(() => rmSync(tmp, { recursive: true, force: true }))
-
-type Result = { code: number | null; stdout: string; stderr: string }
-
-function nudge(args: string[], input?: string): Result {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], {
-    env,
-    input,
-    encoding: 'utf8',
-    timeout: 60_000,
-  })
-  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
-}
-
-function calls(): string[][] {
-  if (!existsSync(log)) return []
-  return readFileSync(log, 'utf8')
-    .split('\n')
-    .filter((line) => line)
-    .map((line) => JSON.parse(line) as string[])
+// main 을 이 프로세스에서 부른다. input 은 표준 입력 대신 --classify 가 읽는 화면 글이다. Orca 를 포함한 모든 자식 실행은 거절로 남는다
+function nudge(args: string[], input = ''): Promise<Result> {
+  return inProcess(() => main(args, () => input))
 }
 
 describe('화면 판정', () => {
@@ -167,17 +115,28 @@ describe('화면 판정', () => {
     ['셸 화면', '~/work/repo on main\n$ ', 'unknown'],
   ]
   for (const [name, text, expected] of cases) {
-    test(`${name} 은 ${expected} 다`, () => {
-      const r = classify(text)
+    test(`${name} 은 ${expected} 다`, async () => {
+      const r = await classify(text)
       assert.equal(r.code, 0, r.stderr)
       assert.equal(r.stdout, `${expected}\n`, text)
     })
   }
 })
 
-test('직접 깨우기는 안내로 끝나고 터미널에 입력하지 않는다', () => {
-  const result = nudge(['--terminal', 'term_x', '--text', 'old'])
+test('직접 깨우기는 안내로 끝나고 터미널에 입력하지 않는다', async () => {
+  const result = await nudge(['--terminal', 'term_x', '--text', 'old'])
   assert.equal(result.code, 2)
   assert.match(result.stderr, /^RETIRED/)
-  assert.deepEqual(calls(), [])
+  assert.deepEqual(result.spawned, [])
+})
+
+test('orch worker screen 은 nudge-worker.ts 를 --state 와 터미널로 부른다', async () => {
+  // 이 체크아웃은 orch 루트가 있어 진입점이 설정 참고 파일 생성기를 띄우려 한다. orch 루트가 없는 빈 폴더에서 부른다
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'nudge-entry-')))
+  const r = await throughEntry((start) => orch(['worker', 'screen', 'term_x'], start), dir).finally(() => rmSync(dir, { recursive: true, force: true }))
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(
+    r.started.map((s) => [s.script, s.args]),
+    [['worker/nudge-worker.ts', ['--state', '--terminal', 'term_x']]],
+  )
 })

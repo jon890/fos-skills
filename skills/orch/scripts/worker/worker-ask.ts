@@ -36,7 +36,7 @@
 // ORCA로 CLI, ORCH_ASK_SEEN으로 읽은 메시지 기록 경로를 바꾼다.
 // orca orchestration 명령에는 --full 을 붙인다(lib/orca.ts 의 withFull). 줄인 보기는 from_handle, thread_id 를 빼 답을 찾지 못한다.
 //
-// ask 호출: `--timeout-ms ASK_RETURN_MS`(기본 5000, ORCH_ASK_RETURN_MS 로 바꾼다. 테스트용)로 한 번 부른다. `--wait` 는 주지 않는다.
+// ask 호출: `--timeout-ms askReturnMs()`(기본 5000, ORCH_ASK_RETURN_MS 로 바꾼다. 테스트용)로 한 번 부른다. `--wait` 는 주지 않는다.
 // Orca 는 살아 있는 worker 의 새 질문은 바로 돌려주고 끝난 worker 의 ask 는 답이 올 때까지 막아 두므로, 짧게 끊고 질문은 남긴다.
 //
 // 출력: 답이 바로 오면 첫 줄이 `answer: <답 본문>` 이고 그 뒤에 ask 의 출력이 온다.
@@ -65,7 +65,8 @@
 
 import { objectOr } from '../core/json.ts'
 import { isDecisionAck } from '../core/decisions.ts'
-import { appendFileSync, readFileSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { legacyHandoffRefusals } from '../lib/cleanup/legacy-handoff.ts'
 import { parseArgs } from 'node:util'
@@ -113,10 +114,10 @@ const USAGE = [
   '2 면 오류 안내를 따른다. 질문이 닿았는지 알 수 없으면 다시 보내기 전에 orca orchestration check 로 확인한다.',
 ].join('\n')
 // ask 가 바로 돌아오게 주는 --timeout-ms. 끝난 worker 의 ask 는 Orca 가 답이 올 때까지 막아 두므로 짧게 끊는다(머리 주석).
-// ORCH_ASK_RETURN_MS 는 이 값을 바꾼다. 테스트만 쓴다
-const ASK_RETURN_MS = Number(process.env.ORCH_ASK_RETURN_MS) || 5_000
-// ask 호출 제한은 ASK_RETURN_MS 에 orca 자체의 여유를 더한 시간이다. ORCH_ASK_SLACK_MS 는 이 여유를 바꾼다. 테스트만 쓴다
-const ASK_SLACK_MS = Number(process.env.ORCH_ASK_SLACK_MS) || 120_000
+// ORCH_ASK_RETURN_MS 는 이 값을 바꾼다. 테스트만 쓴다. 테스트가 main 을 같은 프로세스에서 부르므로 부를 때마다 읽는다
+const askReturnMs = (): number => Number(process.env.ORCH_ASK_RETURN_MS) || 5_000
+// ask 호출 제한은 askReturnMs 에 orca 자체의 여유를 더한 시간이다. ORCH_ASK_SLACK_MS 는 이 여유를 바꾼다. 테스트만 쓴다
+const askSlackMs = (): number => Number(process.env.ORCH_ASK_SLACK_MS) || 120_000
 // Python 의 str.splitlines 와 같은 줄 경계다. 결정 질문 형식 판정이 옛 명령과 같게 한다
 // Orca 가 요청을 받지 않고 돌려보낸 바쁨 코드. 받지 않았으니 같은 질문을 다시 보내도 두 번 가지 않는다
 const BUSY_CODES = new Set(['runtime_busy', 'remote_runtime_busy', 'runtime_rpc_queue_overloaded'])
@@ -124,7 +125,7 @@ const BUSY_CODES = new Set(['runtime_busy', 'remote_runtime_busy', 'runtime_rpc_
 const DISPATCH_GONE = new Set(['dispatch_inactive', 'dispatch_not_found'])
 const BUSY_TRIES = 5
 // 바쁨 재시도의 첫 대기. ORCH_ASK_BUSY_MS 로 바꾼다(테스트가 줄인다)
-const BUSY_MS = Number(process.env.ORCH_ASK_BUSY_MS) || 5_000
+const busyMs = (): number => Number(process.env.ORCH_ASK_BUSY_MS) || 5_000
 
 type Json = Record<string, unknown>
 
@@ -225,7 +226,7 @@ function err(line: string): void {
   process.stderr.write(`${line}\n`)
 }
 
-async function main(argv: string[]): Promise<number> {
+export async function main(argv: string[]): Promise<number> {
   let values
   try {
     const optionSpec = {
@@ -371,9 +372,9 @@ async function main(argv: string[]): Promise<number> {
   let busy = 0
   while (true) {
     if (expiredBeforeSend()) return 2
-    const askArgs = ['orchestration', 'ask', '--from', sender, '--question', question, '--timeout-ms', String(ASK_RETURN_MS), '--json']
+    const askArgs = ['orchestration', 'ask', '--from', sender, '--question', question, '--timeout-ms', String(askReturnMs()), '--json']
     if (options) askArgs.push('--options', options)
-    const limitMs = ASK_RETURN_MS + ASK_SLACK_MS
+    const limitMs = askReturnMs() + askSlackMs()
     // 동기 run 은 TERM 을 무시하는 자식을 끝까지 기다린다(lib/proc.ts). runAsync 는 유예 뒤 KILL 을 보내 시간 초과로 돌아온다
     const done = await runAsync([orca, ...withFull(askArgs)], { timeoutMs: limitMs })
     const output = done.stdout + done.stderr
@@ -411,7 +412,7 @@ async function main(argv: string[]): Promise<number> {
     const code = errorCodeOf(done.stdout, output)
     if (BUSY_CODES.has(code)) {
       if (busy < BUSY_TRIES) {
-        const delay = BUSY_MS * 2 ** busy
+        const delay = busyMs() * 2 ** busy
         busy++
         err(`worker-ask: Orca 가 바빠(${code}) ask 를 받지 않았다. ${delay}ms 뒤 같은 ask 를 다시 부른다(${busy}/${BUSY_TRIES})`)
         await new Promise((resolve) => setTimeout(resolve, delay))
@@ -452,12 +453,14 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code
-  },
-  (e: unknown) => {
-    err(`worker-ask: ${(e as Error)?.stack ?? String(e)}`)
-    process.exitCode = 2
-  },
-)
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code
+    },
+    (e: unknown) => {
+      err(`worker-ask: ${(e as Error)?.stack ?? String(e)}`)
+      process.exitCode = 2
+    },
+  )
+}

@@ -16,7 +16,7 @@
 //
 // 종료 코드: 0 깔았거나 이미 같다, 1 CLI-CONFLICT 나 쓰기 실패, 2 사용법 오류
 
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,7 +27,7 @@ import { LAUNCHER_MARK as MARK } from '../lib/commands.ts'
 const USAGE = '사용법: install-cli.ts [--target FILE]'
 const LAUNCHER = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'bin', 'orch')
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   let values
   try {
     const options = { target: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
@@ -93,4 +93,6 @@ function main(argv: string[]): number {
   return 0
 }
 
-process.exitCode = main(process.argv.slice(2))
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = main(process.argv.slice(2))
+}

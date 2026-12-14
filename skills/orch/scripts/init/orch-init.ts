@@ -4,7 +4,7 @@
 //   적용: 확인 파일의 지문이 지금 설정과 공통 지시서와 같을 때만 쓴다. 다르면 쓰지 않고 새 제안을 낸다.
 // 판정은 core/init.ts, 근거는 lib/setup/init-evidence.ts, 쓰기는 lib/setup/init-apply.ts 가 맡는다. 확인 파일 형식은 skills/orch/references/onboarding.md 다.
 // 종료 코드: 0 제안이나 적용 성공, 1 적용하지 않았거나 일부를 거절했다(이유를 INIT- 줄로 낸다), 2 사용법이나 파일 오류.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +16,7 @@ import { LockTimeout } from '../../../../modules/file-lock.ts'
 const USAGE = '사용법: orch init [--repo DIR] [--json] [--out <확인 파일>] | orch init [--repo DIR] --apply <확인 파일>'
 const SCRIPTS = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
-async function main(argv: string[]): Promise<number> {
+export async function main(argv: string[]): Promise<number> {
   let values
   try {
     values = parseArgs({
@@ -119,4 +119,6 @@ async function main(argv: string[]): Promise<number> {
   return result.failed ? 1 : 0
 }
 
-process.exitCode = await main(process.argv.slice(2))
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = await main(process.argv.slice(2))
+}

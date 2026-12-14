@@ -19,6 +19,8 @@
 // 종료 코드: 0 성공, 1 없는 항목이나 마무리를 띄우지 못함, 2 사용법이나 설정 오류
 // FINISH_PR 환경 변수로 마무리 스크립트 경로를 바꾼다.
 
+import { existsSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { followupLine, openFollowups } from '../core/followups.ts'
 import { expandArgs } from '../lib/args.ts'
@@ -57,7 +59,7 @@ async function done(repo: string, pr: number, values: { note?: string; run?: str
   return finished.ok ? 0 : 1
 }
 
-async function main(argv: string[]): Promise<number> {
+export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
     parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['note']), options: OPTIONS, allowPositionals: true })
@@ -89,12 +91,15 @@ async function main(argv: string[]): Promise<number> {
   return 2
 }
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code
-  },
-  (e) => {
-    process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
-    process.exitCode = 1
-  },
-)
+// 테스트는 main 을 함수로 부른다. 직접 실행할 때만 스스로 부른다
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code
+    },
+    (e) => {
+      process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
+      process.exitCode = 1
+    },
+  )
+}

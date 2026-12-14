@@ -9,6 +9,8 @@
 //     값이 없으면 0 이 아니라 이유("토큰 기록 없음", "단가 없음", "한도 모름")다. 옛 Codex 기록의 토큰은 보정해 읽는다(core/task-cost.ts).
 //     cost_usd 는 dispatch 마다 그 모델 단가로 더한다. dispatch 별 토큰이 없는 옛 기록만 PR 을 연 모델 단가를 쓴다(core/task-cost.ts 의 recordCost).
 // 종료 코드: 0 성공(손상 줄 경고 포함), 1 파일 읽기 실패, 2 사용법 오류.
+import { existsSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { join } from 'node:path'
 import { expandArgs } from '../lib/args.ts'
@@ -27,10 +29,10 @@ import { COORDINATOR_NOTE, limitShares } from '../core/limit-share.ts'
 const USAGE = 'orch routing tasks [--repo DIR]... [--since YYYY-MM-DD] [--json]'
 const options = { repo: { type: 'string', multiple: true }, since: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } as const
 
-function main(): number {
+export function main(argv: string[]): number {
   let args: { repo?: string[]; since?: string; json?: boolean; help?: boolean }
   try {
-    args = parseArgs({ args: expandArgs(process.argv.slice(2), options), options }).values
+    args = parseArgs({ args: expandArgs(argv, options), options }).values
     if (args.since && (!/^\d{4}-\d{2}-\d{2}$/.test(args.since) || !Number.isFinite(Date.parse(args.since)) || new Date(args.since).toISOString().slice(0, 10) !== args.since))
       throw new Error('--since 는 YYYY-MM-DD 날짜다')
   } catch (e) {
@@ -92,9 +94,12 @@ function main(): number {
   process.stdout.write(`ROUTING-TASKS-NOTE ${COORDINATOR_NOTE}\n`)
   return 0
 }
-try {
-  process.exitCode = main()
-} catch (e) {
-  process.stderr.write(`ROUTING-TASKS-FAIL ${(e as Error).message}\n`)
-  process.exitCode = 1
+// 테스트는 main 을 함수로 부른다. 직접 실행할 때만 스스로 부른다
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  try {
+    process.exitCode = main(process.argv.slice(2))
+  } catch (e) {
+    process.stderr.write(`ROUTING-TASKS-FAIL ${(e as Error).message}\n`)
+    process.exitCode = 1
+  }
 }

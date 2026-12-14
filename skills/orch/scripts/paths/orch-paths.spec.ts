@@ -2,50 +2,55 @@
 //
 // 경로 규칙 자체(orchDir, pathOf, ensure, makeParent, boardPath, legacyPaths)의 사례는 paths.spec.ts 가 다룬다.
 // 여기서는 셸이 부르는 명령과, 옛 구조에서 멈추거나 알리기만 하는 명령의 진입점을 본다.
-// 임시 git 저장소만 쓴다. 띄우기 준비는 실제 터미널 없이 되는 부분(지시서 검사, 첫 지시 줄, 워크트리 만들기)이다.
+// 프로세스를 띄우지 않는다. 각 명령의 main 을 in-process.ts 의 inProcess 로 부르고, git 은 modules/testkit/git-memory.ts 의
+// 메모리 가짜(MemoryGit)가 답한다(lib/proc.ts 의 run 과 modules/kit/git-exec.ts 둘 다). 작업 파일은 디스크의 실제 파일이다.
+// 가짜 orca 는 실행기가 빈 목록 JSON 으로 답한다. 띄우기 준비는 실제 터미널 없이 되는 부분(지시서 검사, 첫 지시 줄, 워크트리 만들기)이다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { scriptPath } from '../lib/commands.ts'
-import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
-
-const ENV: NodeJS.ProcessEnv = {
-  ...process.env,
-  ...GIT_ISOLATION,
-  GIT_AUTHOR_NAME: 't',
-  GIT_AUTHOR_EMAIL: 't@example.com',
-  GIT_COMMITTER_NAME: 't',
-  GIT_COMMITTER_EMAIL: 't@example.com',
-}
-delete ENV.ORCH_DIR
+import { withGitExec } from '../../../../modules/kit/git-exec.ts'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
+import { main as specLine } from '../spec/spec-line.ts'
+import { fixedRecommend, main as lintMain } from '../spec/spec-lint.ts'
+import { main as makeWorktree } from '../worker/make-worktree.ts'
+import { main as orchPaths } from './orch_paths.ts'
 
 let tmp: string
 let repo: string
+let g: MemoryGit
 
-type Result = { code: number | null; stdout: string; stderr: string }
+// 추천 1등 계산(routing recommend 를 자식 프로세스로 돌린다)은 이 테스트의 범위가 아니라 없음으로 둔다
+const specLint = (argv: string[]) => lintMain(argv, fixedRecommend(null))
 
-function sh(cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): string {
-  const done = spawnSync(cmd, args, { cwd: opts.cwd, env: opts.env ?? ENV, encoding: 'utf8' })
-  assert.equal(done.status, 0, `${cmd} ${args.join(' ')} 실패: ${done.stdout}${done.stderr}`)
+type Result = { code: number; stdout: string; stderr: string }
+type Main = (argv: string[]) => number | Promise<number>
+
+// 메모리 git 을 부르고 성공했는지 본다
+function git(...args: string[]): string {
+  const done = g.run(args, { cwd: tmp })
+  assert.equal(done.code, 0, `git ${args.join(' ')} 실패: ${done.stdout}${done.stderr}`)
   return done.stdout.trim()
 }
 
-function git(...args: string[]): string {
-  return sh('git', args)
-}
-
-// skills/orch/scripts 의 .ts 명령을 node 로 부른다
-function cmd(script: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Result {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', scriptPath(script), ...args], {
-    cwd: opts.cwd,
-    env: opts.env ?? ENV,
-    encoding: 'utf8',
-  })
-  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+// 명령의 main 을 이 프로세스에서 부른다. git 은 메모리 가짜, orca 는 opts.orca 가 답하고 다른 명령은 거절한다
+async function cmd(main: Main, args: string[], opts: { cwd?: string; orca?: (argv: string[]) => RunResult } = {}): Promise<Result> {
+  const runner = (argv: string[], runOpts: RunOptions, refuse: Runner): RunResult => {
+    // 메모리 git 에 없는 브랜치 이름 검사는 이 테스트가 쓰는 꼴(feat/a)만 실제 git 처럼 이름을 돌려준다
+    if (basename(argv[0]) === 'git' && argv[1] === 'check-ref-format' && argv[2] === '--branch' && /^[a-z0-9][a-z0-9/-]*$/.test(argv[3] ?? '')) {
+      return { code: 0, stdout: `${argv[3]}\n`, stderr: '', timedOut: false }
+    }
+    if (basename(argv[0]) === 'git') return g.run(argv.slice(1), { cwd: runOpts.cwd })
+    if (opts.orca && argv[0] === 'fake-orca') return opts.orca(argv)
+    return refuse(argv, runOpts)
+  }
+  const env = { ORCH_DIR: undefined, ORCA: opts.orca ? 'fake-orca' : undefined }
+  const done = await inProcess(() => withGitExec(g.exec, () => main(args)), { cwd: opts.cwd ?? tmp, env, runner })
+  return { code: done.code, stdout: done.stdout, stderr: done.stderr }
 }
 
 function write(rel: string, body: string): string {
@@ -58,6 +63,7 @@ function write(rel: string, body: string): string {
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-paths-')))
   repo = join(tmp, 'repo')
+  g = new MemoryGit()
   git('init', '-q', '-b', 'main', repo)
   git('-C', repo, 'commit', '-q', '--allow-empty', '-m', 'init')
 })
@@ -65,36 +71,36 @@ beforeEach(() => {
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
 describe('orch_paths.ts', () => {
-  test('이름의 경로 한 줄을 내고 --ensure 는 폴더를 만든다', () => {
-    let r = cmd('orch_paths.ts', ['--repo', repo, 'specs'])
+  test('이름의 경로 한 줄을 내고 --ensure 는 폴더를 만든다', async () => {
+    let r = await cmd(orchPaths, ['--repo', repo, 'specs'])
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.stdout, `${join(repo, '.orch/specs')}\n`)
-    r = cmd('orch_paths.ts', ['--repo', repo, '--ensure', 'bin'])
+    r = await cmd(orchPaths, ['--repo', repo, '--ensure', 'bin'])
     assert.equal(r.code, 0, r.stderr)
     assert.ok(statSync(r.stdout.trim()).isDirectory())
     assert.equal(git('-C', repo, 'status', '--porcelain'), '')
   })
 
-  test('root, board 와 원본에 없던 hooks, hooks-state 도 받는다', () => {
-    assert.equal(cmd('orch_paths.ts', ['--repo', repo, 'root']).stdout, `${join(repo, '.orch')}\n`)
-    assert.equal(cmd('orch_paths.ts', ['--repo', repo, 'board']).stdout, `${join(repo, '.orch/board.json')}\n`)
-    assert.equal(cmd('orch_paths.ts', ['--repo', repo, 'hooks']).stdout, `${join(repo, '.orch/hooks')}\n`)
-    assert.equal(cmd('orch_paths.ts', ['--repo', repo, 'hooks-state']).stdout, `${join(repo, '.orch/state/hooks')}\n`)
+  test('root, board 와 원본에 없던 hooks, hooks-state 도 받는다', async () => {
+    assert.equal((await cmd(orchPaths, ['--repo', repo, 'root'])).stdout, `${join(repo, '.orch')}\n`)
+    assert.equal((await cmd(orchPaths, ['--repo', repo, 'board'])).stdout, `${join(repo, '.orch/board.json')}\n`)
+    assert.equal((await cmd(orchPaths, ['--repo', repo, 'hooks'])).stdout, `${join(repo, '.orch/hooks')}\n`)
+    assert.equal((await cmd(orchPaths, ['--repo', repo, 'hooks-state'])).stdout, `${join(repo, '.orch/state/hooks')}\n`)
   })
 
-  test('--ensure root 는 루트를 만들고 git 이 무시하게 한다', () => {
-    const r = cmd('orch_paths.ts', ['--repo', repo, '--ensure', 'root'])
+  test('--ensure root 는 루트를 만들고 git 이 무시하게 한다', async () => {
+    const r = await cmd(orchPaths, ['--repo', repo, '--ensure', 'root'])
     assert.equal(r.code, 0, r.stderr)
     assert.ok(statSync(join(repo, '.orch')).isDirectory())
     assert.equal(git('-C', repo, 'status', '--porcelain'), '')
   })
 
-  test('모르는 이름과 이름이 없는 호출은 사용법 오류(2)다', () => {
+  test('모르는 이름과 이름이 없는 호출은 사용법 오류(2)다', async () => {
     for (const args of [
       ['--repo', repo, 'nope'],
       ['--repo', repo],
     ]) {
-      const r = cmd('orch_paths.ts', args)
+      const r = await cmd(orchPaths, args)
       assert.equal(r.code, 2, `${args.join(' ')}: ${r.stdout}${r.stderr}`)
       assert.equal(r.stdout, '')
     }
@@ -102,8 +108,8 @@ describe('orch_paths.ts', () => {
 })
 
 describe('옛 구조', () => {
-  test('옛 구조가 없으면 check 는 0 이다', () => {
-    const r = cmd('orch_paths.ts', ['--repo', repo, 'check'])
+  test('옛 구조가 없으면 check 는 0 이다', async () => {
+    const r = await cmd(orchPaths, ['--repo', repo, 'check'])
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.stderr, '')
   })
@@ -112,7 +118,7 @@ describe('옛 구조', () => {
 describe('.omc 가 없는 저장소의 띄우기 준비', () => {
   let spec: string
 
-  beforeEach(() => {
+  beforeEach(async () => {
     const origin = join(tmp, 'origin.git')
     git('init', '-q', '--bare', '-b', 'main', origin)
     write('src/app.py', 'def run():\n    pass\n')
@@ -120,29 +126,29 @@ describe('.omc 가 없는 저장소의 띄우기 준비', () => {
     git('-C', repo, 'commit', '-q', '-m', 'app')
     git('-C', repo, 'remote', 'add', 'origin', origin)
     git('-C', repo, 'push', '-q', '-u', 'origin', 'main')
-    const overlay = cmd('orch_paths.ts', ['--repo', repo, '--ensure', 'overlay']).stdout.trim()
+    const overlay = (await cmd(orchPaths, ['--repo', repo, '--ensure', 'overlay'])).stdout.trim()
     writeFileSync(overlay, '# 오버레이\n\n- 검증: `src/app.py` 를 고친 뒤 테스트를 돌린다\n')
-    spec = join(cmd('orch_paths.ts', ['--repo', repo, '--ensure', 'specs']).stdout.trim(), 'spec-feat-a.md')
+    spec = join((await cmd(orchPaths, ['--repo', repo, '--ensure', 'specs'])).stdout.trim(), 'spec-feat-a.md')
     writeFileSync(
       spec,
       '# 일\n\n브랜치: `feat/a`\n허락: push 를 허락했다.\nworker 선택: `claude` `m` effort `기본`. 행: impl-planned. 이유: 테스트. 후보 밖: 경로 검사에 쓰는 가짜 모델.\n\n## 담당\n\n- `src/app.py` 의 `run()`\n\n## 할 일\n\n루프 없이: 테스트 지시서다\n',
     )
   })
 
-  test('지시서 검사, 첫 지시 줄, 워크트리 만들기가 .omc 없이 돈다', () => {
-    let r = cmd('spec-lint.ts', ['--repo', repo, '--check-overlay', spec])
+  test('지시서 검사, 첫 지시 줄, 워크트리 만들기가 .omc 없이 돈다', async () => {
+    let r = await cmd(specLint, ['--repo', repo, '--check-overlay', spec])
     assert.equal(r.code, 0, r.stdout + r.stderr)
 
-    r = cmd('spec-line.ts', [spec, '--require-permission'])
+    r = await cmd(specLine, [spec, '--require-permission'])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.ok(r.stdout.includes(spec), r.stdout)
     assert.ok(r.stdout.includes('push 를 허락했다'), r.stdout)
 
-    r = cmd('make-worktree.ts', ['--repo', repo, '--spec', spec, '--name', 'feat-a'])
+    r = await cmd(makeWorktree, ['--repo', repo, '--spec', spec, '--name', 'feat-a'])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const wt = r.stdout.trim().split('\n').at(-1) as string
     assert.equal(git('-C', wt, 'branch', '--show-current'), 'feat/a')
-    assert.equal(cmd('orch_paths.ts', ['--repo', wt, 'root']).stdout, `${join(repo, '.orch')}\n`)
+    assert.equal((await cmd(orchPaths, ['--repo', wt, 'root'])).stdout, `${join(repo, '.orch')}\n`)
     assert.equal(existsSync(join(repo, '.omc')), false)
     assert.equal(git('-C', repo, 'status', '--porcelain'), '')
   })

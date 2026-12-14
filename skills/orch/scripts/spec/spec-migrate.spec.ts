@@ -1,20 +1,21 @@
 // spec-migrate.ts 가 줄 형식 지시서를 같은 실행 값의 YAML 프론트매터 지시서로 바꾸는지 본다.
 // 바꾼 결과는 공용 판독기로 다시 읽어 옛 판독과 같은 브랜치, 보드, 보류, 머지 담당을 내야 한다.
+// 프로세스를 띄우지 않는다. CLI 는 main 을 inProcess 로 같은 프로세스에서 부르고,
+// 진입점(bin/orch.ts)이 `orch spec migrate` 를 spec-migrate.ts 로 푸는지는 throughEntry 로 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { migrateSpec } from './spec-migrate.ts'
+import { main as orch } from '../../bin/orch.ts'
+import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { main, migrateSpec } from './spec-migrate.ts'
 import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
 import { assignsMergeToHuman, boardIdOf, branchesOf, experimentOf, prRowLine, prRowOf, skipsPrReady, specHold } from '../lib/spec/spec.ts'
 import { reserveRequestsOf } from '../lib/spec/spec-reserve.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review/review.ts'
-
-const SCRIPT = fileURLToPath(new URL('./spec-migrate.ts', import.meta.url))
 
 const WORK = `기능 단계: implementation 2/3
 
@@ -46,9 +47,10 @@ before(() => {
 })
 after(() => rmSync(tmp, { recursive: true, force: true }))
 
-function run(file: string, ...args: string[]) {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, file, ...args], { encoding: 'utf8' })
-  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+async function run(file: string, ...args: string[]) {
+  const done = await inProcess(() => main([file, ...args]))
+  assert.deepEqual(done.spawned, [])
+  return done
 }
 
 describe('migrateSpec', () => {
@@ -245,38 +247,48 @@ describe('migrateSpec 가 옛 판독과 같은 값을 지킨다', () => {
 })
 
 describe('spec-migrate CLI', () => {
-  test('기본은 미리보기만 내고 파일을 바꾸지 않는다', () => {
+  test('기본은 미리보기만 내고 파일을 바꾸지 않는다', async () => {
     const file = join(tmp, 'preview.md')
     writeFileSync(file, WORK)
-    const done = run(file)
+    const done = await run(file)
     assert.equal(done.code, 0, done.stderr)
     assert.match(done.stdout, /^MIGRATE-PREVIEW /)
     assert.match(done.stdout, /branch: feat\/spec-migrate/)
     assert.equal(readFileSync(file, 'utf8'), WORK)
   })
 
-  test('허락 줄이 있는 지시서를 --permissions 없이 쓰려 하면 1 로 멈추고 추정 목록을 예로 보인다', () => {
+  test('허락 줄이 있는 지시서를 --permissions 없이 쓰려 하면 1 로 멈추고 추정 목록을 예로 보인다', async () => {
     const file = join(tmp, 'need-permissions.md')
     writeFileSync(file, WORK)
-    const done = run(file, '--write')
+    const done = await run(file, '--write')
     assert.equal(done.code, 1)
     assert.match(done.stdout, /--permissions push,pr-create/)
     assert.equal(readFileSync(file, 'utf8'), WORK)
   })
 
-  test('--permissions 와 --write 를 주면 파일을 새 형식으로 바꾸고 다시 돌리면 이미 새 형식이라고 알린다', () => {
+  test('--permissions 와 --write 를 주면 파일을 새 형식으로 바꾸고 다시 돌리면 이미 새 형식이라고 알린다', async () => {
     const file = join(tmp, 'write.md')
     writeFileSync(file, WORK)
-    const done = run(file, '--write', '--permissions', 'push,pr-create,ci-rerun')
+    const done = await run(file, '--write', '--permissions', 'push,pr-create,ci-rerun')
     assert.equal(done.code, 0, done.stdout + done.stderr)
     const read = readSpecFrontmatter(readFileSync(file, 'utf8'))
     assert.deepEqual(read.format === 'frontmatter' && read.meta.permissions, ['push', 'pr-create', 'ci-rerun'])
-    assert.match(run(file).stdout, /^MIGRATE-ALREADY /)
+    assert.match((await run(file)).stdout, /^MIGRATE-ALREADY /)
   })
 
-  test('모르는 허락 이름은 사용법 오류 2 로 거절한다', () => {
+  test('모르는 허락 이름은 사용법 오류 2 로 거절한다', async () => {
     const file = join(tmp, 'bad.md')
     writeFileSync(file, WORK)
-    assert.equal(run(file, '--permissions', 'merge').code, 2)
+    assert.equal((await run(file, '--permissions', 'merge')).code, 2)
+  })
+
+  test('진입점은 orch spec migrate 를 spec-migrate.ts 로 받은 인자 그대로 부른다', async () => {
+    const file = join(tmp, 'entry.md')
+    const r = await throughEntry((start) => orch(['spec', 'migrate', file, '--write', '--permissions', 'push'], start), tmp)
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(
+      r.started.map((s) => [s.script, s.args]),
+      [['spec/spec-migrate.ts', [file, '--write', '--permissions', 'push']]],
+    )
   })
 })

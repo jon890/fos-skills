@@ -10,10 +10,12 @@ import { readRebindRun, runRebindCommand, runRebindTarget, RUN_LOOKUP_NOTICE } f
 import { orcaJson } from '../scripts/lib/orca.ts'
 import { withOwnerLock } from '../scripts/lib/owner-lock.ts'
 import { pathOf } from '../scripts/lib/paths.ts'
+import { directRun } from './shell-text.ts'
 
 // Orca 가 터미널 핸들을 추가 확인할 수 있어 SessionStart 의 10초 제한에 여유를 둔다.
 const LIMIT_MS = 6_000
-const deadline = Date.now() + LIMIT_MS
+// 훅 한 번의 마감 시각. main 이 부를 때마다 다시 정한다
+let deadline = Date.now() + LIMIT_MS
 const timeout = () => Math.max(1, deadline - Date.now())
 
 function currentRun(terminal: string | null): string | null | undefined {
@@ -104,19 +106,26 @@ function notice(repo: string): string | null {
   }
 }
 
-try {
-  const input = JSON.parse(readFileSync(0, 'utf8')) as { hook_event_name?: unknown; cwd?: unknown }
-  if (input?.hook_event_name === 'SessionStart') {
-    const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()
-    const line = notice(mainCheckout(cwd))
-    if (line) {
-      process.stdout.write(
-        JSON.stringify({
-          hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: line },
-        }) + '\n',
-      )
+// 훅 입력을 읽어 알릴 줄이 있으면 SessionStart 문맥으로 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
+export function main(readInput: () => string = () => readFileSync(0, 'utf8')): number {
+  deadline = Date.now() + LIMIT_MS
+  try {
+    const input = JSON.parse(readInput()) as { hook_event_name?: unknown; cwd?: unknown }
+    if (input?.hook_event_name === 'SessionStart') {
+      const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()
+      const line = notice(mainCheckout(cwd))
+      if (line) {
+        process.stdout.write(
+          JSON.stringify({
+            hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: line },
+          }) + '\n',
+        )
+      }
     }
+  } catch {
+    // 세션 시작을 막지 않는다
   }
-} catch {
-  // 세션 시작을 막지 않는다
+  return 0
 }
+
+if (directRun(import.meta)) main()

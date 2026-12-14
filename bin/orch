@@ -39,7 +39,7 @@ const MIN_NODE = [24, 0]
 
 function fail(line) {
   process.stderr.write(`orch: ${line}\n`)
-  process.exitCode = 3
+  return { code: 3 }
 }
 
 function isDir(p) {
@@ -158,37 +158,61 @@ function noticeOtherBundle(own, bundle) {
   )
 }
 
-function main(argv) {
+// 넘길 진입점을 고른다. 고르지 못하면 안내를 쓰고 { code } 를, 고르면 { entry } 를 낸다. 자식을 띄우는 일은 main 이 한다.
+// 테스트는 이 파일을 require 해 이 함수를 부른다. 환경 변수와 작업 폴더는 부를 때의 값을 읽는다
+function resolveEntry() {
   const m = /^v(\d+)\.(\d+)/.exec(process.version)
   const now = m ? [Number(m[1]), Number(m[2])] : [0, 0]
   if (now[0] < MIN_NODE[0] || (now[0] === MIN_NODE[0] && now[1] < MIN_NODE[1])) {
     process.stdout.write(`NODE-TOO-OLD ${process.version} ${MIN_NODE[0]} 이상이 필요하다\n`)
-    process.exitCode = 3
-    return
+    return { code: 3 }
   }
-  let entry
   const forced = process.env.ORCH_SCRIPTS_DIR
   if (forced) {
-    entry = path.join(forced, '..', 'bin', 'orch.ts')
+    const entry = path.join(forced, '..', 'bin', 'orch.ts')
     if (!fs.existsSync(entry)) return fail(`ORCH_SCRIPTS_DIR 옆에 진입점이 없다: ${entry}`)
-  } else {
-    const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
-    // 이 실행기가 플러그인 루트의 bin/orch 면 그 루트가 번들이다. ~/.local/bin 사본이면 그 자리에 번들이 없다
-    const own = path.resolve(__dirname, '..')
-    const chosen = selectBundle(configDir, own)
-    if (chosen.error) return fail(chosen.error)
-    entry = entryOf(chosen.bundle)
-    if (!fs.existsSync(entry) || !fs.existsSync(path.join(scriptsDirOf(chosen.bundle), 'lib', 'commands.ts'))) {
-      return fail(`설치본 ${chosen.bundle} 에 새 진입점이 없다(이 기능 이전 번들이다). claude plugin update ${PLUGIN} 으로 갱신한다`)
-    }
-    noticeOtherBundle(own, chosen.bundle)
+    return { entry }
   }
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', entry, ...argv], { stdio: 'inherit' })
+  const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
+  // 이 실행기가 플러그인 루트의 bin/orch 면 그 루트가 번들이다. ~/.local/bin 사본이면 그 자리에 번들이 없다
+  const own = path.resolve(__dirname, '..')
+  const chosen = selectBundle(configDir, own)
+  if (chosen.error) return fail(chosen.error)
+  const entry = entryOf(chosen.bundle)
+  if (!fs.existsSync(entry) || !fs.existsSync(path.join(scriptsDirOf(chosen.bundle), 'lib', 'commands.ts'))) {
+    return fail(`설치본 ${chosen.bundle} 에 새 진입점이 없다(이 기능 이전 번들이다). claude plugin update ${PLUGIN} 으로 갱신한다`)
+  }
+  noticeOtherBundle(own, chosen.bundle)
+  return { entry }
+}
+
+// 자식으로 띄울 명령. 진입점에 받은 인자를 그대로 넘긴다
+function childCommand(entry, argv) {
+  return [process.execPath, '--disable-warning=ExperimentalWarning', entry, ...argv]
+}
+
+// 자식이 끝난 모양을 이 실행기의 종료 코드로 바꾼다. 신호로 끝나면 128 + 신호 번호다
+function exitCodeOf(code, signal) {
+  return code !== null ? code : 128 + (signal ? os.constants.signals[signal] || 0 : 0)
+}
+
+function main(argv) {
+  const chosen = resolveEntry()
+  if (!chosen.entry) {
+    process.exitCode = chosen.code
+    return
+  }
+  const [file, ...args] = childCommand(chosen.entry, argv)
+  const child = spawn(file, args, { stdio: 'inherit' })
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
-  child.on('error', (e) => fail(`${entry} 를 실행하지 못했다: ${e.message}`))
+  child.on('error', (e) => {
+    process.exitCode = fail(`${chosen.entry} 를 실행하지 못했다: ${e.message}`).code
+  })
   child.on('close', (code, signal) => {
-    process.exitCode = code !== null ? code : 128 + (signal ? os.constants.signals[signal] || 0 : 0)
+    process.exitCode = exitCodeOf(code, signal)
   })
 }
 
-main(process.argv.slice(2))
+// 직접 실행할 때만 띄운다. require 하면 판단 함수만 내보낸다
+if (require.main === module) main(process.argv.slice(2))
+else module.exports = { resolveEntry, childCommand, exitCodeOf }

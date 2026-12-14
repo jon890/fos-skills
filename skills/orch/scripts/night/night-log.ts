@@ -36,6 +36,7 @@
 //   KNOWLEDGE-*                             지식 묶음 단계의 줄. 뜻은 knowledge/knowledge-candidates.ts 와 references/knowledge-candidates.md
 // 종료 코드: 0 성공, 1 거절(깨진 기록에 add, check 가 깨진 기록을 찾음, 사람 없는 인스턴스의 add, Run 없음, 메인 아님), 2 사용법 오류.
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -221,6 +222,14 @@ ${script}
 `
 }
 
+// 보고서 구조 검사기(report 스킬의 check-report.ts)를 부르는 자리. 기본은 자식 프로세스로 돌린다. 테스트는 withReportCheck 로 바꿔 넣는다
+export type ReportCheck = (checker: string, draft: string) => { status: number | null; stdout: string; error?: Error }
+const reportChecks = new AsyncLocalStorage<ReportCheck>()
+export function withReportCheck<T>(check: ReportCheck, action: () => T): T {
+  return reportChecks.run(check, action)
+}
+const spawnReportCheck: ReportCheck = (checker, draft) => spawnSync(process.execPath, [checker, draft], { encoding: 'utf8', timeout: 5000 })
+
 function writeSummaryReport(file: string, records: NightRecord[]): void {
   const body = renderSummaryReport(records)
   mkdirSync(dirname(file), { recursive: true })
@@ -229,7 +238,7 @@ function writeSummaryReport(file: string, records: NightRecord[]): void {
     const draft = join(temp, basename(file))
     writeFileSync(draft, body)
     const checker = fileURLToPath(new URL('scripts/check-report.ts', REPORT_DIR))
-    const result = spawnSync(process.execPath, [checker, draft], { encoding: 'utf8', timeout: 5000 })
+    const result = (reportChecks.getStore() ?? spawnReportCheck)(checker, draft)
     if (result.error) throw result.error
     if (result.status !== 0) {
       const finding = result.stdout.trim().split('\n')[0]?.replace(`${draft}:`, '').trim()

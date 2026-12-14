@@ -1,9 +1,10 @@
 // 개선 후보를 정해진 칸으로만 적는다. migrate 는 미리보기가 기본이고 --apply 일 때만 원본을 휴지통으로 옮긴다.
 // 종료 코드: 0 성공, 1 중복·없는 후보·옮기기 실패, 2 사용법 오류.
 import { createHash } from 'node:crypto'
-import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, realpathSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { ensure, pathOf } from '../lib/paths.ts'
@@ -49,12 +50,12 @@ function migratedSlug(file: string, index: number): string {
   return `migrated-${name}-${hash}-${index + 1}`
 }
 
-function main(): number {
+export function main(argv: string[]): number {
   try {
     let parsed
     try {
       parsed = parseArgs({
-        args: expandArgs(process.argv.slice(2), OPTIONS, ['title', 'skill', 'file', 'situation', 'problem', 'want', 'evidence', 'significance', 'nontrivial', 'structural', 'status']),
+        args: expandArgs(argv, OPTIONS, ['title', 'skill', 'file', 'situation', 'problem', 'want', 'evidence', 'significance', 'nontrivial', 'structural', 'status']),
         options: OPTIONS,
         allowPositionals: true,
       })
@@ -205,20 +206,29 @@ function main(): number {
     }
     return 0
   } catch (error) {
-    if (error instanceof Usage) {
-      process.stderr.write(`${USAGE}\n${error.message}\n`)
-      return 2
-    }
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      process.stderr.write(`다른 실행이 같은 이름을 먼저 저장했다. feedback list 로 확인한다: ${(error as NodeJS.ErrnoException).path ?? ''}\n`)
-      return 1
-    }
-    if (error instanceof Refused) {
-      process.stderr.write(`${error.message}\n`)
-      return 1
-    }
-    process.stderr.write(`feedback: ${(error as Error).message}\n`)
-    return 1
+    return failure(error)
   }
 }
-process.exitCode = main()
+
+// 실패를 종료 코드와 안내 줄로 바꾼다. 같은 이름을 동시에 적어 wx 쓰기가 EEXIST 로 지면 스택 없이 안내하고 1 이다
+export function failure(error: unknown): number {
+  if (error instanceof Usage) {
+    process.stderr.write(`${USAGE}\n${error.message}\n`)
+    return 2
+  }
+  if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+    process.stderr.write(`다른 실행이 같은 이름을 먼저 저장했다. feedback list 로 확인한다: ${(error as NodeJS.ErrnoException).path ?? ''}\n`)
+    return 1
+  }
+  if (error instanceof Refused) {
+    process.stderr.write(`${error.message}\n`)
+    return 1
+  }
+  process.stderr.write(`feedback: ${(error as Error).message}\n`)
+  return 1
+}
+
+// 테스트는 main 을 함수로 부른다. 직접 실행할 때만 스스로 부른다
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = main(process.argv.slice(2))
+}

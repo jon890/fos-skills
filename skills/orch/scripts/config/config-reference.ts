@@ -2,6 +2,7 @@
 // 사용법: config-reference.ts --repo DIR [--create]
 //   --create 가 없으면 orch 루트가 있을 때만 쓴다.
 // 종료 코드: 0 성공(쓰지 않아도 되는 경우와 보존 포함), 1 쓰지 못했다(이유를 stderr 에 낸다), 2 사용법 오류.
+import { existsSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
@@ -10,7 +11,7 @@ import { pathOf } from '../lib/paths.ts'
 
 const SCRIPTS = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   let values
   try {
     values = parseArgs({ args: argv, options: { repo: { type: 'string' }, create: { type: 'boolean' } } }).values
@@ -30,4 +31,6 @@ function main(argv: string[]): number {
   }
 }
 
-process.exitCode = main(process.argv.slice(2))
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = main(process.argv.slice(2))
+}

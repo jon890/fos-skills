@@ -1,42 +1,50 @@
+// 공유 임시 폴더 바로 아래의 PR 본문을 막는 훅(block-shared-pr-body.ts)과, 그 안내가 권하는 `orch paths tmp` 를 본다. 프로세스를 띄우지 않는다.
+// 훅과 orch_paths 의 main 은 이 프로세스에서 부르고(tests/helpers/in-process.ts) stdin 대신 입력 글을 넘긴다.
+// 진입점이 `orch paths tmp` 를 orch_paths 로 넘기는지는 진입점 main 을 함수로 불러 본다(tests/helpers/entry-start.ts).
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { main as orch } from '../bin/orch.ts'
+import { main as orchPaths } from '../scripts/paths/orch_paths.ts'
+import { throughEntry } from '../tests/helpers/entry-start.ts'
+import { inProcess } from '../tests/helpers/in-process.ts'
+import { main } from './block-shared-pr-body.ts'
 
-const HOOK = new URL('./block-shared-pr-body.ts', import.meta.url)
-const ORCH = new URL('../bin/orch.ts', import.meta.url)
-const SCRIPTS = new URL('../scripts/', import.meta.url)
-
-test('orch paths tmp 는 호출마다 다른 폴더를 만든다', (t) => {
+test('진입점은 orch paths tmp 를 orch_paths 스크립트로 넘긴다', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'orch-test-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  const create = () => {
-    const r = spawnSync(process.execPath, [fileURLToPath(ORCH), 'paths', 'tmp'], {
-      cwd: root,
-      env: { ...process.env, TMPDIR: root, ORCH_SCRIPTS_DIR: fileURLToPath(SCRIPTS) },
-      encoding: 'utf8',
-    })
-    assert.equal(r.status, 0, r.stderr)
+  const r = await throughEntry((start) => orch(['paths', 'tmp'], start), root)
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(
+    r.started.map((s) => [s.script, s.args]),
+    [['paths/orch_paths.ts', ['tmp']]],
+  )
+})
+
+test('orch paths tmp 는 호출마다 다른 폴더를 만든다', async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'orch-test-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const create = async () => {
+    const r = await inProcess(() => orchPaths(['tmp']), { cwd: root, env: { TMPDIR: root } })
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(r.spawned, [])
     const directory = r.stdout.trim()
     assert.equal(dirname(directory), root)
     assert.ok(statSync(directory).isDirectory())
     assert.equal(statSync(directory).mode & 0o077, 0)
     return directory
   }
-  assert.notEqual(create(), create())
+  assert.notEqual(await create(), await create())
 })
 
-test('Bash 훅은 공유 임시 폴더 바로 아래의 PR 본문만 막는다', () => {
-  const invoke = (command: string, cwd = '/tmp/shared temp/worktree') => {
-    const r = spawnSync(process.execPath, [fileURLToPath(HOOK)], {
-      env: { ...process.env, TMPDIR: '/tmp/shared temp' },
-      encoding: 'utf8',
-      input: JSON.stringify({ cwd, tool_name: 'Bash', tool_input: { command } }),
-    })
-    assert.equal(r.status, 0, r.stderr)
+test('Bash 훅은 공유 임시 폴더 바로 아래의 PR 본문만 막는다', async () => {
+  const invoke = async (command: string, cwd = '/tmp/shared temp/worktree') => {
+    const input = JSON.stringify({ cwd, tool_name: 'Bash', tool_input: { command } })
+    const r = await inProcess(() => main(() => input), { env: { TMPDIR: '/tmp/shared temp' } })
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(r.spawned, [])
     return r.stdout
   }
   for (const command of [
@@ -56,7 +64,7 @@ test('Bash 훅은 공유 임시 폴더 바로 아래의 PR 본문만 막는다',
     ...(process.platform === 'darwin' ? ['gh pr create --body-file /private/tmp/body.md'] : []),
     'gh pr create \\\n --body-file /tmp/body.md',
   ]) {
-    const output = JSON.parse(invoke(command)).hookSpecificOutput
+    const output = JSON.parse(await invoke(command)).hookSpecificOutput
     assert.equal(output.permissionDecision, 'deny', command)
     assert.match(output.permissionDecisionReason, /orch paths tmp/)
   }
@@ -75,8 +83,8 @@ test('Bash 훅은 공유 임시 폴더 바로 아래의 PR 본문만 막는다',
     "gh pr create --body-file '$TMPDIR/body.md'",
     'orca orchestration send --body-file /tmp/body.md',
   ])
-    assert.equal(invoke(command), '', command)
-  assert.equal(invoke(`cd "${process.cwd()}" && gh pr create --body-file body.md`, '/tmp'), '')
+    assert.equal(await invoke(command), '', command)
+  assert.equal(await invoke(`cd "${process.cwd()}" && gh pr create --body-file body.md`, '/tmp'), '')
 })
 
 test('PR 본문 검사를 Bash 훅에 등록한다', () => {

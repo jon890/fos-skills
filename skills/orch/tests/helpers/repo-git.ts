@@ -61,6 +61,8 @@ export function repoGit(refuse: Runner) {
     if (basename(argv[0]) !== 'git') return refuse(argv, opts)
     const at = argv.indexOf('-C')
     const args = at >= 0 ? argv.slice(at + 2) : argv.slice(1)
+    // 진짜 git 처럼 -C 로 준 파일(폴더가 아닌 것)에는 들어가지 못한다
+    if (at >= 0 && statSync(argv[at + 1], { throwIfNoEntry: false })?.isFile()) return { ...OUTSIDE, stderr: `fatal: cannot change to '${argv[at + 1]}': Not a directory\n` }
     const repo = repoTop(at >= 0 ? argv[at + 1] : (opts.cwd ?? process.cwd()))
     if (!repo) return OUTSIDE
     if (args[0] !== 'rev-parse' && args[0] !== 'check-ignore') return refuse(argv, opts)

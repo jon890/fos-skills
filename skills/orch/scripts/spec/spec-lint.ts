@@ -1011,8 +1011,13 @@ function computeTop(repo: string, row: string): Worker | null {
     stdio: ['ignore', 'pipe', 'ignore'],
   })
   if (done.status !== 0 || done.error) return null
+  return recommendTop(done.stdout)
+}
+
+// `orch routing recommend --json` 의 출력에서 1등을 읽는다. 1등이 없거나 읽지 못하면 null 이다
+export function recommendTop(stdout: string): Worker | null {
   try {
-    const top = (JSON.parse(done.stdout) as { top?: Partial<Worker> | null }).top
+    const top = (JSON.parse(stdout) as { top?: Partial<Worker> | null }).top
     return top && typeof top.agent === 'string' && typeof top.model === 'string' ? { agent: top.agent, model: top.model, effort: typeof top.effort === 'string' ? top.effort : null } : null
   } catch {
     return null

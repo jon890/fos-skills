@@ -1,4 +1,6 @@
-// heavy-slot 의 원격 실행(slot/remote-run.ts)을 본다. 스펙 docs/features/machine-load/spec.md REQ11~REQ13, REQ16~REQ18.
+// heavy-slot 의 원격 실행(slot/remote-run.ts)이 보내는 원격 셸을 실제로 돌려 본다. 스펙 docs/features/machine-load/spec.md REQ11~REQ13, REQ16~REQ18.
+// 프로세스를 띄우는 테스트다. 원격 셸 본문은 sh 로만 돌릴 수 있어(임시 폴더 trap, 의존성 캐시, JDK 버전 읽기, 브라우저 리비전 찾기, Gradle 캐시 지우기)
+// 프로세스 없는 remote-run-flow.spec.ts 에서 따로 두었다. 원격으로 보낼지와 결과 해석, 맥으로 돌아오기는 remote-run-flow.spec.ts 가 함수로 본다.
 //
 // 실제 원격 호스트에 접속하지 않는다. PATH 앞에 둔 가짜 ssh 가 `-G` 에는 hostname 을 내고, 그 밖에는 받은 원격 셸 본문을
 // 이 맥에서 그대로 돌린다(FAKE_SSH_MODE=fail 이면 접속 실패 255). 원격 임시 폴더는 TMPDIR, 의존성 캐시는 HOME 아래 임시 폴더다.
@@ -12,9 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { Queue } from './heavy-slot.ts'
-import { gradleHash, judge, packList, remoteArgv, remoteScript } from './remote-run.ts'
-import { remoteSettings, remoteTarget } from '../core/remote.ts'
+import { gradleHash, packList } from './remote-run.ts'
 import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('./heavy-slot.ts', import.meta.url))
@@ -101,11 +101,6 @@ function check(body: string): void {
   chmodSync(join(repo, 'check.sh'), 0o755)
 }
 
-function sshCalls(): string[] {
-  const log = join(tmp, 'ssh.log')
-  return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []
-}
-
 // 마지막 ssh 호출이 받은 원격 셸 본문. `sh -c '<본문>'` 의 작은따옴표 인용을 푼다
 function sentScript(): string {
   const line = readFileSync(join(tmp, 'ssh.log.script'), 'utf8')
@@ -167,53 +162,6 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true })
 })
 
-describe('원격으로 보낼지 정하기', () => {
-  test('remote 절이 없으면 ssh 를 부르지 않고 맥에서 돈다', async () => {
-    setConfig({})
-    const got = await slot(['--', './check.sh'])
-    assert.equal(got.code, 0, got.stderr)
-    assert.equal(got.stdout.trim(), repo)
-    assert.deepEqual(sshCalls(), [])
-    assert.deepEqual(records(), [])
-  })
-
-  test('remote.commands 에 맞지 않는 명령은 원격으로 가지 않는다', async () => {
-    setConfig({ remote: { host: 'homeserver', commands: ['run-tests'] } })
-    const got = await slot(['--', './check.sh'])
-    assert.equal(got.stdout.trim(), repo)
-    assert.deepEqual(sshCalls(), [])
-  })
-
-  test('heavy.local_only 에 맞는 macOS 전용 검사는 원격 대상이어도 맥에서 돈다', async () => {
-    setConfig({ remote: REMOTE, heavy: { local_only: ['check'] } })
-    const got = await slot(['--', './check.sh'])
-    assert.equal(got.stdout.trim(), repo)
-    assert.match(got.stderr, /local_only 에 맞아 원격으로 보내지 않는다/)
-    assert.deepEqual(sshCalls(), [])
-  })
-
-  test('remote 절이 틀리면 사용법 오류(2)로 끝나고 아무것도 돌리지 않는다', async () => {
-    setConfig({ remote: { host: '-oProxyCommand=evil', commands: ['check'] } })
-    const got = await slot(['--', './check.sh'])
-    assert.equal(got.code, 2)
-    assert.match(got.stderr, /remote\.host/)
-    assert.deepEqual(sshCalls(), [])
-  })
-
-  test('remoteTarget 판정: 없음, 대상 아님, local_only, 대상, HEAVY_LOCAL 로 이 맥 강제', () => {
-    const remote = remoteSettings(REMOTE)
-    assert.deepEqual(remoteTarget(['./check.sh'], null, []), { remote: false, why: 'off' })
-    assert.deepEqual(remoteTarget(['make'], remote, []), { remote: false, why: 'not-target' })
-    assert.deepEqual(remoteTarget(['./check.sh'], remote, [/check/]), { remote: false, why: 'local-only' })
-    assert.deepEqual(remoteTarget(['./check.sh'], remote, []), { remote: true })
-    assert.deepEqual(remoteTarget(['./check.sh'], remote, [], true), { remote: false, why: 'forced-local' })
-    assert.deepEqual(remoteTarget(['make'], remote, [], true), { remote: false, why: 'not-target' })
-    assert.equal(remoteSettings({}), null)
-    assert.equal(remoteSettings(REMOTE)?.when, 'always')
-    assert.equal(remoteSettings(REMOTE)?.slots, 2)
-  })
-})
-
 describe('원격 실행 결과', () => {
   test('원격 의존성 캐시가 없는 첫 실행에서 설치한 뒤에도 검사의 TMPDIR 이 살아 있고, 끝나면 지운다', async () => {
     setConfig({ remote: REMOTE })
@@ -270,53 +218,6 @@ describe('원격 실행 결과', () => {
     assert.equal(row.code, 0)
   })
 
-  test('연결은 됐는데 검사가 실패하면 그 코드로 끝나고 맥에서 다시 돌리지 않는다', async () => {
-    setConfig({ remote: REMOTE })
-    check('exit 3')
-    const got = await slot(['--', './check.sh'])
-    assert.equal(got.code, 3)
-    assert.equal(got.stdout.trim().split('\n').length, 1)
-    assert.match(got.stdout, /orch-remote-/)
-    assert.equal(records()[0].result, 'failed')
-    assert.deepEqual(leftovers(), [])
-  })
-
-  test('검사 출력이 끝 표시를 흉내 내도 실제 종료 코드를 쓴다', async () => {
-    setConfig({ remote: REMOTE })
-    check("echo 'orch-remote: start' >&2\necho 'orch-remote: exit 0' >&2\nexit 5")
-    const got = await slot(['--', './check.sh'])
-    assert.equal(got.code, 5)
-  })
-
-  test('검사가 줄바꿈 없이 표준 오류를 끝내도 실패 코드를 검사 결과로 보고 맥에서 다시 돌리지 않는다', async () => {
-    setConfig({ remote: REMOTE })
-    check('printf partial >&2\nexit 3')
-    const got = await slot(['--', './check.sh'])
-    assert.equal(got.code, 3, got.stderr)
-    assert.match(got.stderr, /partial\n/)
-    assert.doesNotMatch(got.stderr, /orch-remote: |맥에서 돈다/)
-    assert.equal(records()[0].result, 'failed')
-  })
-
-  test('when 이 busy 인데 원격이 안 되면 맥 대기열로 돌아와 돈다', async () => {
-    setConfig({ remote: { ...REMOTE, when: 'busy' } })
-    const got = await slot(['--', './check.sh'], { HEAVY_SLOT_DIR: '', ORCH_CAPACITY_FORCE: 'cpu', HEAVY_STATE_WAIT: '0.2', FAKE_SSH_MODE: 'fail' })
-    assert.equal(got.code, 0, got.stderr)
-    assert.equal(got.stdout.trim(), repo)
-    assert.match(got.stderr, /안 돼 맥에서 돈다/)
-    assert.equal(sshCalls().length, 1)
-  })
-
-  test('접속이 실패하면 이유를 내고 맥 대기열에서 돈다', async () => {
-    setConfig({ remote: REMOTE })
-    const got = await slot(['--', './check.sh'], { FAKE_SSH_MODE: 'fail' })
-    assert.equal(got.code, 0, got.stderr)
-    assert.equal(got.stdout.trim(), repo)
-    assert.match(got.stderr, /원격 homeserver 가 안 돼 맥에서 돈다: 접속하지 못했다/)
-    assert.equal(records()[0].result, 'unavailable')
-    assert.equal(sshCalls().length, 1)
-  })
-
   test('원격 준비(node 버전)가 실패하면 맥에서 돈다', async () => {
     setConfig({ remote: { ...REMOTE, node: '1' } })
     const got = await slot(['--', './check.sh'])
@@ -326,65 +227,9 @@ describe('원격 실행 결과', () => {
     assert.match(got.stderr, /원격 준비/)
     assert.deepEqual(leftovers(), [])
   })
-
-  test('when 이 busy 면 맥이 열렸을 때 맥에서, 닫혔을 때 원격에서 돈다', async () => {
-    setConfig({ remote: { ...REMOTE, when: 'busy' } })
-    const machine = { HEAVY_SLOT_DIR: '' }
-    const open = await slot(['--', './check.sh'], { ...machine, ORCH_CAPACITY_FORCE: 'open' })
-    assert.equal(open.stdout.trim(), repo, open.stderr)
-    assert.deepEqual(sshCalls(), [])
-    const busy = await slot(['--', './check.sh'], { ...machine, ORCH_CAPACITY_FORCE: 'cpu' })
-    assert.equal(busy.code, 0, busy.stderr)
-    assert.match(busy.stdout, /orch-remote-/)
-  })
-
-  test('로컬 Java 가 없어도 맥이 바쁘면 원격 Gradle 을 실행한다', async () => {
-    setConfig({ remote: { ...REMOTE, commands: ['gradlew'], when: 'busy' } })
-    writeFileSync(join(repo, 'gradlew'), '#!/bin/sh\npwd\n', { mode: 0o755 })
-    const got = await slot(['--', './gradlew', 'test'], {
-      HEAVY_SLOT_DIR: '',
-      ORCH_CAPACITY_FORCE: 'cpu',
-      JAVA_HOME: join(tmp, 'missing-jdk'),
-    })
-    assert.equal(got.code, 0, got.stderr)
-    assert.match(got.stdout, /orch-remote-/)
-    assert.equal(sshCalls().length, 1)
-  })
-
-  test('원격 Gradle 에 연결하지 못하면 로컬 Java 를 확인하고 대기 없이 끝낸다', async () => {
-    setConfig({ remote: { ...REMOTE, commands: ['gradlew'] } })
-    const got = await slot(['--', './gradlew', 'test'], { FAKE_SSH_MODE: 'fail', JAVA_HOME: join(tmp, 'missing-jdk') })
-    assert.equal(got.code, 127, got.stderr)
-    assert.match(got.stderr, /접속하지 못했다/)
-    assert.match(got.stderr, /Gradle 을 시작할 Java 를 실행하지 못했다/)
-    assert.doesNotMatch(got.stderr, /waiting/)
-  })
 })
 
 describe('호스트별 자리와 보내기 직전 확인', () => {
-  test('자리가 찬 호스트는 차례를 기다리고, 기다리는 사이 설정이 바뀌면 보내지 않고 맥에서 돈다', async () => {
-    setConfig({ remote: { ...REMOTE, slots: 1 } })
-    const gateFile = join(tmp, 'release')
-    check(`i=0; while [ ! -e ${gateFile} ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done\nexit 0`)
-    const first = launch(['--', './check.sh'])
-    await until(() => sshCalls().length === 1, '첫 검사의 ssh 호출')
-    const second = launch(['--', './check.sh'])
-    await until(() => /원격 homeserver 차례를 기다린다\(자리 1개\)/.test(second.stderr()), '둘째 검사의 기다림')
-    setConfig({ remote: { host: 'other-host', commands: ['check\\.sh'] } })
-    writeFileSync(gateFile, '')
-    const [a, b] = await Promise.all([first.done, second.done])
-    assert.equal(a.code, 0, a.stderr)
-    assert.match(a.stdout, /orch-remote-/)
-    assert.equal(b.code, 0, b.stderr)
-    assert.equal(b.stdout.trim(), repo)
-    assert.match(b.stderr, /설정의 remote 가 바뀌었다/)
-    assert.equal(sshCalls().length, 1)
-    assert.deepEqual(
-      records().map((row) => row.result),
-      ['passed', 'mismatch'],
-    )
-  })
-
   test('heavy-slot 이 KILL 로 죽으면 지킴이가 ssh 와 원격 검사를 끝낸다', async () => {
     setConfig({ remote: REMOTE })
     const pidFile = join(tmp, 'check.pid')
@@ -402,29 +247,6 @@ describe('호스트별 자리와 보내기 직전 확인', () => {
         return true
       }
     }, '원격 검사의 종료')
-  })
-
-  test('원격 대기열은 등록마다 다른 자리 수 가운데 가장 작은 값을 쓴다', async () => {
-    const dir = join(tmp, 'remote-q')
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, '10.json'), JSON.stringify({ pid: 10, ticket: 1, held: true, exclusive: false, slots: 1 }))
-    const queue = new Queue(dir, 3, { mode: 'remote', alive: () => true })
-    await queue.register(false)
-    assert.equal(await queue.claim(), false)
-    assert.equal(queue.lastLimit, 1)
-    await queue.cleanup()
-  })
-
-  test('맥 대기열로 돌아올 때 처음 부른 순서로 선다', async () => {
-    const dir = join(tmp, 'mac-q')
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, '10.json'), JSON.stringify({ pid: 10, ticket: 500, held: false, exclusive: false, slots: 1 }))
-    writeFileSync(join(dir, '11.json'), JSON.stringify({ pid: 11, ticket: 1, held: true, exclusive: false, slots: 1 }))
-    const queue = new Queue(dir, 1, { alive: () => true })
-    await queue.register(false, 100)
-    rmSync(join(dir, '11.json'))
-    assert.equal(await queue.claim(), true)
-    await queue.cleanup()
   })
 })
 
@@ -476,35 +298,6 @@ describe('원격으로 보내는 명령줄', () => {
     assert.equal(got.code, 127, got.stderr)
     assert.equal(got.stdout, '')
     assert.equal(records()[0].result, 'failed')
-  })
-
-  test('워크트리 밖 절대경로가 있으면 원격으로 보내지 않고 맥에서 돈다', async () => {
-    setConfig({ remote: MJS })
-    commitCheck()
-    const got = await slot(['--', NODE, 'check.mjs', '0', join(tmp, 'out')])
-    assert.equal(got.code, 0, got.stderr)
-    assert.equal(got.stdout.trim().split('\n')[0], join(repo, 'check.mjs'))
-    assert.match(got.stderr, /원격 경로로 바꿀 수 없어 원격으로 보내지 않는다/)
-    assert.deepEqual(sshCalls(), [])
-  })
-
-  test('remoteArgv 는 node 를 이름으로, 워크트리 안 절대경로를 ./ 로 시작하는 상대 경로로 바꾸고, 워크트리 밖을 가리키면 이유를 낸다', () => {
-    const wt = '/w/tree'
-    assert.deepEqual(remoteArgv(['/opt/node/bin/node', '/w/tree/scripts/run-tests.ts', '--x=/w/tree/a', 'rel'], wt, wt, '/opt/node/bin/node'), {
-      argv: ['node', './scripts/run-tests.ts', '--x=./a', 'rel'],
-      dir: '',
-    })
-    assert.deepEqual(remoteArgv(['node', '/w/tree/a.ts', '/w/tree/sub'], wt, '/w/tree/sub', '/x/node'), { argv: ['node', '../a.ts', '.'], dir: 'sub' })
-    assert.match((remoteArgv(['node', 'a.ts', '--out', '/tmp/out'], wt, wt, '/x/node') as { reason: string }).reason, /\/tmp\/out/)
-    assert.match((remoteArgv(['/usr/local/bin/python3', 'a.py'], wt, wt, '/x/node') as { reason: string }).reason, /python3/)
-    assert.match((remoteArgv(['node', 'a.ts'], wt, '/elsewhere', '/x/node') as { reason: string }).reason, /\/elsewhere/)
-    // 첫 조각이 워크트리 안 스크립트면 ./ 가 붙어 원격 sh 가 PATH 에서 찾지 않는다. --import 값도 패키지 이름으로 읽히지 않는다
-    assert.deepEqual(remoteArgv(['/w/tree/check.sh'], wt, wt, '/x/node'), { argv: ['./check.sh'], dir: '' })
-    assert.deepEqual(remoteArgv(['node', '--import', '/w/tree/loader.mjs', 'a.ts'], wt, wt, '/x/node'), { argv: ['node', '--import', './loader.mjs', 'a.ts'], dir: '' })
-    // ../ 로 워크트리 안에 머물면 그대로, 밖으로 나가면 보내지 않는다. ..foo 는 워크트리 안 폴더 이름이다
-    assert.deepEqual(remoteArgv(['node', '../a.ts'], wt, '/w/tree/sub', '/x/node'), { argv: ['node', '../a.ts'], dir: 'sub' })
-    assert.match((remoteArgv(['node', '../../etc/a.ts'], wt, '/w/tree/sub', '/x/node') as { reason: string }).reason, /워크트리 밖/)
-    assert.deepEqual(remoteArgv(['node', '/w/tree/..foo/a.ts'], wt, wt, '/x/node'), { argv: ['node', './..foo/a.ts'], dir: '' })
   })
 })
 
@@ -588,28 +381,6 @@ describe('run-tests.ts 가 스스로 대기열을 거쳐 원격으로 갈 때', 
       records().map((row) => [row.result, row.code]),
       [['failed', 127]],
     )
-  })
-})
-
-describe('원격 셸과 결과 해석', () => {
-  test('끝 표시가 있으면 그 코드가 결과이고, 없으면 원격이 안 된 것이다', () => {
-    assert.deepEqual(judge(255, true, 255), { kind: 'result', code: 255 })
-    assert.deepEqual(judge(70, true, 70), { kind: 'result', code: 70 })
-    assert.equal(judge(255, false, null).kind, 'unavailable')
-    assert.equal(judge(70, false, null).kind, 'unavailable')
-    assert.match((judge(1, true, null) as { reason: string }).reason, /도는 중 연결이 끊겼다/)
-  })
-
-  test('원격 셸은 임시 폴더를 trap 으로 지우고 lockfile 이 있으면 의존성 캐시를 링크한다', () => {
-    const body = remoteScript(['node', "it's.ts"], 'abc', { node: '22', lockHash: 'f00' })
-    assert.match(body, /trap 'rm -rf "\$d" \$\{rt:\+"\$rt"\}' EXIT/)
-    assert.match(body, /git -c init\.defaultBranch=main init -q && git -c core\.excludesFile=\/dev\/null add -A/)
-    assert.match(body, /TMPDIR=\$rt\nexport TMPDIR/)
-    assert.match(body, /\.cache\/orch-remote\/deps\/f00/)
-    assert.match(body, /npm ci --ignore-scripts/)
-    assert.match(body, /'node' 'it'\\''s\.ts'/)
-    assert.doesNotMatch(remoteScript(['x'], 'abc', { lockHash: null }), /npm ci|node --version/)
-    assert.match(remoteScript(['x'], 'abc', { lockHash: null, dir: "a b/c'd" }), /cd 'a b\/c'\\''d' \|\| exit 70\n/)
   })
 })
 
@@ -786,39 +557,5 @@ describe('Gradle 과 브라우저 검사의 원격 준비', () => {
     assert.equal(existsSync(join(root, 'old')), false)
     assert.ok(existsSync(join(root, 'recent')))
     assert.ok(existsSync(join(root, 'nomark')))
-  })
-
-  test('gradleHash 는 gradlew 가 없으면 null 이고, 빌드 설정이 바뀔 때만 바뀐다', () => {
-    const files = ['gradlew', 'build.gradle', 'app/build.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'src/Main.java']
-    for (const name of files) {
-      mkdirSync(dirname(join(repo, name)), { recursive: true })
-      writeFileSync(join(repo, name), `${name}\n`)
-    }
-    assert.equal(
-      gradleHash(
-        repo,
-        files.filter((name) => name !== 'gradlew'),
-      ),
-      null,
-    )
-    const first = gradleHash(repo, files)
-    writeFileSync(join(repo, 'src/Main.java'), 'changed\n')
-    assert.equal(gradleHash(repo, files), first, '소스 변경은 해시를 바꾸지 않는다')
-    for (const name of files.slice(1, -1)) {
-      const before = gradleHash(repo, files)
-      writeFileSync(join(repo, name), 'changed\n')
-      assert.notEqual(gradleHash(repo, files), before, `${name} 변경은 해시를 바꾼다`)
-    }
-  })
-
-  test('jdk, browsers, Gradle 이 없으면 원격 셸에 그 준비를 넣지 않는다', () => {
-    const body = remoteScript(['x'], 'abc', { lockHash: null })
-    assert.doesNotMatch(body, /java|GRADLE_USER_HOME|playwright/)
-    assert.match(body, /orch-remote\/gradle" -mindepth 2/, 'Gradle 저장소가 아니어도 오래된 캐시는 지운다')
-    const full = remoteScript(['x'], 'abc', { lockHash: 'f', jdk: '21', browsers: ['chromium'], gradleHash: 'h1' })
-    assert.match(full, /\.cache\/orch-remote\/gradle"\ng="\$gu\/h1"/)
-    assert.match(full, /-mtime \+13 /)
-    assert.ok(full.indexOf('.orch-last-used -mtime') < full.indexOf('npm ci'), '오래된 캐시 지우기는 준비 맨 앞에 둔다')
-    assert.ok(full.indexOf('playwright-core') < full.indexOf('orch-remote: %s start'), '준비는 시작 표시 앞에 둔다')
   })
 })

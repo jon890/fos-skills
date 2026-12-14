@@ -166,9 +166,9 @@ test('하위 경로를 orch config set 으로 고치던 키는 옮긴 뒤에도 
   assert.equal(knownPath(['docker', 'containers', 'x']), 'unknown')
 })
 
-test('null 을 받는 키에 명시한 null 은 orch init 정리 후보가 아니다', () => {
+test('null 을 받는 키에 명시한 null 은 orch init 정리 후보가 아니다', async () => {
   const repo = makeRepo({}, { orch: { config: { docker: { containers: null }, test_times: { workflow: null }, migrations: { blocked_after_sec: null } } } })
-  const done = initScript(repo, ['--json'], '[]')
+  const done = await initScript(repo, ['--json'], '[]')
   const cleanup = (JSON.parse(done.stdout).proposal.cleanup as { path: string }[]).map((c) => c.path)
   assert.deepEqual(cleanup, [])
 })

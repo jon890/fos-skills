@@ -48,10 +48,10 @@ export function line(row: string, c: Ranked): string {
   ].join(' ')
 }
 
-function main(): number {
+export function main(argv: string[]): number {
   let args: { row?: string; json?: boolean; help?: boolean }
   try {
-    args = parseArgs({ args: expandArgs(process.argv.slice(2), options), options }).values
+    args = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (e) {
     process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
     return 2
@@ -88,7 +88,7 @@ function main(): number {
 
 if (import.meta.main) {
   try {
-    process.exitCode = main()
+    process.exitCode = main(process.argv.slice(2))
   } catch (e) {
     process.stderr.write(`ROUTING-RECOMMEND-FAIL ${(e as Error).message}\n`)
     process.exitCode = 1

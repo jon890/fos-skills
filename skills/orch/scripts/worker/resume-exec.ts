@@ -14,6 +14,8 @@
 // 종료 코드: 0 launch.sh 를 썼다, 2 사용법이나 request.json 오류, 3 세션이나 실행 인자를 찾지 못했다, 4 출발 신호 시한이 지났다.
 // 0 이 아니면 launch.sh 가 없어 셸이 에이전트를 띄우지 않는다.
 
+import { existsSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { claudeResumeArgv, codexResumeArgv, findClaudeSession, findCodexSession, goFor, pickPluginDir, readRequest, writeFound, writeLaunch } from '../lib/launch/resume.ts'
@@ -27,9 +29,13 @@ function fail(dir: string, reason: string): number {
   return 3
 }
 
-async function main(): Promise<number> {
-  const dir = process.argv[2]
-  if (!dir || process.argv.length !== 3) {
+// 출발 신호를 한 번 기다리는 자리. 테스트가 바꿔 넣어 기다리는 동안 go 를 쓴다
+export type Wait = (ms: number) => Promise<void>
+const sleep: Wait = (ms) => new Promise((done) => setTimeout(done, ms))
+
+export async function main(args: string[] = process.argv.slice(2), wait: Wait = sleep): Promise<number> {
+  const dir = args[0]
+  if (!dir || args.length !== 1) {
     process.stderr.write('사용법: resume-exec.ts <요청 폴더>\n')
     return 2
   }
@@ -64,10 +70,10 @@ async function main(): Promise<number> {
       process.stderr.write('RESUME-EXEC-FAIL 출발 신호를 시한 안에 받지 못했다. 에이전트를 띄우지 않는다\n')
       return 4
     }
-    await new Promise((done) => setTimeout(done, POLL_MS))
+    await wait(POLL_MS)
   }
   writeLaunch(dir, argv)
   return 0
 }
 
-process.exitCode = await main()
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) process.exitCode = await main()
