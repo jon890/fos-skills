@@ -51,18 +51,18 @@ else if (argv[0] === 'container' && argv[1] === 'inspect') console.log(JSON.stri
 const RULES = { docker: { containers: [{ label: 'fos-assistant.temp', name: 'mysql-migration-check-(?<pid>\\d+)' }] } }
 
 describe('Docker 자원', () => {
-  test('dry-run 은 띄운 프로세스가 없는 선언 컨테이너를 지울 것으로만 낸다', () => {
+  test('dry-run 은 띄운 프로세스가 없는 선언 컨테이너를 지울 것으로만 낸다', async () => {
     config(RULES)
-    const out = runSweep()
+    const out = await runSweep()
     has(out, `Docker 컨테이너 지울 것 mysql-migration-check-${DEAD_PID} (stale)`)
     has(out, `Docker 컨테이너 남김 mysql-migration-check-${process.pid} (live): `)
     assert.ok(!out.includes('(company)'), out)
     assert.ok(!dockerCalls().some((c) => c.startsWith('rm')), dockerCalls().join('\n'))
   })
 
-  test('--apply 는 그 컨테이너만 익명 볼륨과 함께 지운다', () => {
+  test('--apply 는 그 컨테이너만 익명 볼륨과 함께 지운다', async () => {
     config(RULES)
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     has(out, `Docker 컨테이너 삭제 mysql-migration-check-${DEAD_PID} (stale)`)
     assert.deepEqual(
       dockerCalls().filter((c) => c.startsWith('rm')),
@@ -70,14 +70,14 @@ describe('Docker 자원', () => {
     )
   })
 
-  test('docker 절이 없으면 docker 를 부르지 않는다', () => {
-    runSweep(['--apply'])
+  test('docker 절이 없으면 docker 를 부르지 않는다', async () => {
+    await runSweep(['--apply'])
     assert.deepEqual(dockerCalls(), [])
   })
 
-  test('docker 절이 틀리면 다른 정리는 하고 2 로 끝난다', () => {
+  test('docker 절이 틀리면 다른 정리는 하고 2 로 끝난다', async () => {
     config({ docker: { containers: [{ volume: true }] } })
-    const { stdout, stderr } = runSweepFull(['--apply'], { code: 2 })
+    const { stdout, stderr } = await runSweepFull(['--apply'], { code: 2 })
     has(stdout, 'cleanup-sweep apply')
     has(stderr, 'Docker 정리를 하지 않는다')
     assert.deepEqual(dockerCalls(), [])

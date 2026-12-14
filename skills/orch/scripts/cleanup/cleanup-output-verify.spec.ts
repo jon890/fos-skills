@@ -20,9 +20,9 @@ function verifyWorktree(name: string, ageMs: number | null): string {
   return path
 }
 
-function shortSweep(args: string[] = []): string {
+async function shortSweep(args: string[] = []): Promise<string> {
   fx.env.ORCH_OUTPUT = 'short'
-  return runSweep(args)
+  return await runSweep(args)
 }
 
 function lineOf(out: string, start: string): string {
@@ -61,7 +61,7 @@ describe('sweepLine 의 검증 워크트리 줄', () => {
     test(name, () => assert.equal(sweepLine(line, ctx), want))
   }
 
-  test('리뷰 워크트리 줄은 그대로 읽는다', () => {
+  test('리뷰 워크트리 줄은 그대로 읽는다', async () => {
     assert.equal(sweepLine('건너뜀 리뷰 워크트리 /w/r (#3): gh 조회 실패 (x)', ctx), 'KEPT /w/r gh 조회 실패 (x)')
     assert.equal(sweepLine('리뷰 워크트리 삭제 /w/r (#3)', ctx), 'REMOVED /w/r')
     assert.equal(sweepLine('리뷰 워크트리를 지울 것 /w/r (#3)', ctx), 'WOULD-REMOVE /w/r')
@@ -69,41 +69,41 @@ describe('sweepLine 의 검증 워크트리 줄', () => {
 })
 
 describe('orch cleanup sweep 의 짧은 출력', () => {
-  test('기록한 검증 워크트리를 지우면 REMOVED 줄이 나오고 끝줄이 그 수를 센다', () => {
+  test('기록한 검증 워크트리를 지우면 REMOVED 줄이 나오고 끝줄이 그 수를 센다', async () => {
     const path = verifyWorktree('old', VERIFY_TTL_MS + HOUR)
-    const out = shortSweep(['--apply'])
+    const out = await shortSweep(['--apply'])
     gone(path, out)
     lineOf(out, `REMOVED ${path}`)
     assert.match(lineOf(out, 'SWEEP '), /^SWEEP [1-9]\d* /, out)
   })
 
-  test('dry-run 은 WOULD-REMOVE 줄이 나오고 끝줄이 그 수를 센다', () => {
+  test('dry-run 은 WOULD-REMOVE 줄이 나오고 끝줄이 그 수를 센다', async () => {
     const path = verifyWorktree('dry', VERIFY_TTL_MS + HOUR)
-    const out = shortSweep()
+    const out = await shortSweep()
     exists(path, out)
     lineOf(out, `WOULD-REMOVE ${path}`)
     assert.match(lineOf(out, 'SWEEP-DRY '), /^SWEEP-DRY [1-9]\d* /, out)
   })
 
-  test('6시간이 지나지 않은 검증 워크트리는 KEPT 와 이유로 나온다', () => {
+  test('6시간이 지나지 않은 검증 워크트리는 KEPT 와 이유로 나온다', async () => {
     const path = verifyWorktree('fresh', HOUR)
-    const out = shortSweep(['--apply'])
+    const out = await shortSweep(['--apply'])
     exists(path, out)
     assert.match(lineOf(out, `KEPT ${path} `), /6시간이 지나지 않았다/)
     const kept = out.split('\n').filter((one) => one.startsWith('KEPT ')).length
     assert.equal(lineOf(out, 'SWEEP ').split(' ')[2], String(kept), `끝줄의 남긴 수가 KEPT 줄 수와 다르다:\n${out}`)
   })
 
-  test('워크트리가 사라진 기록을 지우면 REMOVED verify-record 줄이 나온다', () => {
+  test('워크트리가 사라진 기록을 지우면 REMOVED verify-record 줄이 나온다', async () => {
     const path = verifyWorktree('vanished', HOUR)
     git('-C', fx.repo, 'worktree', 'remove', '--force', path)
-    const out = shortSweep(['--apply'])
+    const out = await shortSweep(['--apply'])
     lineOf(out, 'REMOVED verify-record:vanished')
   })
 
-  test('기록 없는 옛 검증 워크트리는 경로가 KEPT 줄로 나온다', () => {
+  test('기록 없는 옛 검증 워크트리는 경로가 KEPT 줄로 나온다', async () => {
     const path = verifyWorktree('legacy', null)
-    const out = shortSweep(['--apply'])
+    const out = await shortSweep(['--apply'])
     exists(path, out)
     assert.match(lineOf(out, `KEPT ${path} `), /옛 검증 워크트리/)
   })

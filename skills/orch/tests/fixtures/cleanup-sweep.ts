@@ -1,21 +1,35 @@
-// cleanup-sweep.ts 의 main 을 실제 git 저장소와 함수 가짜 gh, orca, lsof, ps, kill 로 본다. GitHub 와 Orca 에는 닿지 않는다.
+// cleanup-sweep.ts 의 main 을 이 프로세스에서 부른다. 프로세스를 띄우지 않는다(사용자 결정 2026-12-14).
+//   git     git 메모리 가짜(modules/testkit/git-memory.ts). 작업 파일은 임시 폴더의 실제 파일이다
+//   GitHub  FAKE_STATE 의 정리 메모리 모델(cleanup-github.ts)
+//   orca, lsof, ps, kill, docker  node 로 쓴 가짜 실행 파일을 이 프로세스 안에서 평가한다(modules/testkit/inproc-bin.ts)
+//   삭제 명령   정리 단계가 부르는 remove-worktree.ts 는 withRemoveWorktree 로 같은 프로세스의 main 을 부른다
+//   핸들러      저장소 핸들러(.orch/hooks/<이벤트>.ts)는 withHookExec 로 hook() 이 등록한 함수가 답한다
+// 이 세계가 모르는 외부 명령은 예외로 알린다. 새 외부 명령을 부르는 코드가 들어오면 테스트가 바로 깨진다.
 //
-// 가짜 실행 파일은 모든 테스트가 함께 쓰고(macOS 의 첫 실행 검사를 테스트마다 치르지 않게 한다), 상태와 호출 기록은
-// 테스트마다 따로 둔다. 가짜는 FAKE_STATE 의 JSON 을 읽어 답하고 FAKE_LOG 에 `<이름> <인자>` 한 줄을 더한다.
-// pid 가 SWEEP 이면 main 을 실행하는 프로세스 자신이다. 함수 가짜도 실제 가짜 자식과 같은 부모 pid 를 준다.
+// 가짜 실행 파일은 모든 테스트가 함께 쓰고, 상태와 호출 기록은 테스트마다 따로 둔다.
+// 가짜는 FAKE_STATE 의 JSON 을 읽어 답하고 FAKE_LOG 에 `<이름> <인자>` 한 줄을 더한다.
+// pid 가 SWEEP 이면 main 을 실행하는 프로세스 자신(이 테스트 프로세스, SWEEP_PID)이다.
+// 환경 변수와 작업 폴더를 바꿔 끼우므로 한 파일 안의 테스트를 동시에 돌리지 않는다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { after, before, beforeEach, afterEach } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { copyRepo, GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
+import { withGitExec } from '../../../../modules/kit/git-exec.ts'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { evalNodeBin, isNodeBin } from '../../../../modules/testkit/inproc-bin.ts'
+import { withHookExec, type HookExec } from '../../scripts/lib/coordinator/events.ts'
+import { withRun, withRunAsync, type RunOptions, type RunResult } from '../../scripts/lib/proc.ts'
+import { withRemoveWorktree, type RemoveWorktree } from '../../scripts/cleanup/steps/worktrees.ts'
+import { main as removeMain } from '../../scripts/cleanup/remove-worktree.ts'
+import { main as sweepMain } from '../../scripts/cleanup/cleanup-sweep.ts'
+import { withCleanupGitHub } from './cleanup-github.ts'
+import { callMain } from './in-process.ts'
 
 export const SCRIPT = fileURLToPath(new URL('../../scripts/cleanup/cleanup-sweep.ts', import.meta.url))
-const FUNCTION_SCRIPT = fileURLToPath(new URL('./cleanup-sweep-run.ts', import.meta.url))
 export const REMOVE = fileURLToPath(new URL('../../scripts/cleanup/remove-worktree.ts', import.meta.url))
 export const HOOK = 'node /x/oh-my-claudecode/dist/hooks/session-end/worker.js --omc-session-end-worker {}'
 
@@ -25,6 +39,14 @@ export type Shell = { handle: string; path: string; processes: Proc[] }
 
 // 나눈 테스트 파일들이 함께 쓰는 상태다. 다른 모듈이 다시 대입할 수 있게 객체 하나에 둔다
 export type Fixture = {
+  // 테스트마다 새로 두는 git 메모리 가짜
+  git: MemoryGit
+  // 핸들러 파일 경로에서 그 핸들러가 할 일로. hook() 이 등록한다
+  hooks: Map<string, HookFake>
+  // 실행 파일 경로에서 그 명령이 먼저 답할 함수로. null 을 내면 그 경로의 가짜 실행 파일을 평가한다
+  answers: Map<string, (args: string[], env: NodeJS.ProcessEnv) => RunResult | null>
+  // 정리 도구가 부른 git 명령(`git <인자>`). 실제 git 의 GIT_TRACE 대신 본다
+  gitCalls: string[]
   bin: string
   tmp: string
   repo: string
@@ -68,6 +90,8 @@ export type Fixture = {
   prViews: Record<string, { state: string; headRefOid?: string; headRefName?: string; body?: string; baseRefName?: string; mergeCommit?: { oid: string } }>
 }
 export const fx = {} as Fixture
+// 핸들러 하나. stdin 입력과 환경을 받아 종료 코드와 출력을 낸다
+export type HookFake = (input: string, env: NodeJS.ProcessEnv) => { code: number; stdout?: string; stderr?: string }
 
 export const FAKE_HEAD = `const fs = require('node:fs')
 const file = process.env.FAKE_STATE
@@ -77,55 +101,8 @@ const save = () => fs.writeFileSync(file, JSON.stringify(st))
 const has = (...xs) => xs.every((x, i) => a[i] === x)
 `
 
+// GitHub 는 정리 메모리 모델(cleanup-github.ts)이 답하므로 gh 가짜는 두지 않는다
 export const FAKES: Record<string, string> = {
-  gh: `if (st.gh_fail) process.exit(1)
-if (st.gh_fail_on.some((part) => a.join(' ').includes(part))) process.exit(1)
-if (has('repo', 'view')) {
-  console.log(JSON.stringify({ url: 'https://github.example/owner/repo' }))
-} else if (has('api', 'user')) {
-  if (!st.gh_user) process.exit(1)
-  console.log(st.gh_user)
-} else if (has('api', 'graphql')) {
-  // lib/pr/pr-lookup.ts 의 묶음 조회. 이름마다 --head 조회와 같은 답을 별칭에 담는다. gh_raw 에 든 이름은 빼서 이름마다 다시 읽게 한다
-  if (st.graphql_fail) process.exit(1)
-  const q = a[a.indexOf('-f') + 1] || ''
-  const repo = {}
-  for (const m of q.matchAll(/(h\\d+): pullRequests\\(headRefName: ("(?:[^"\\\\]|\\\\.)*")/g)) {
-    const b = JSON.parse(m[2])
-    if (b in st.gh_raw) continue
-    const p = st.prs[b]
-    const author = b in st.pr_authors ? { login: st.pr_authors[b] } : null
-    repo[m[1]] = { nodes: p ? [{ number: 1, state: p[0], headRefOid: p[1], headRefName: b, isCrossRepository: p.length > 2 && p[2], author }] : [] }
-  }
-  for (const m of q.matchAll(/(n\\d+): pullRequest\\(number: (\\d+)\\)/g)) {
-    if (m[2] in st.pr_views) repo[m[1]] = { state: st.pr_views[m[2]].state, headRefName: st.pr_views[m[2]].headRefName }
-  }
-  console.log(JSON.stringify({ data: { repository: repo } }))
-} else if (has('pr', 'list') && a.includes('--head')) {
-  const b = a[a.indexOf('--head') + 1]
-  const p = st.prs[b]
-  const author = b in st.pr_authors ? { login: st.pr_authors[b] } : undefined
-  if (b in st.gh_raw) console.log(st.gh_raw[b])
-  else console.log(JSON.stringify(p ? [{ number: 1, state: p[0], headRefOid: p[1], headRefName: b, isCrossRepository: p.length > 2 && p[2], author }] : []))
-} else if (has('pr', 'list') && a.includes('--base')) {
-  console.log(st.open_bases.includes(a[a.indexOf('--base') + 1]) ? 1 : 0)
-} else if (has('pr', 'list') && a.includes('--author')) {
-  // 닫힌 PR 목록. 작성자 필드는 판정 입력이 아니라 이 가짜가 고르는 데만 쓴다
-  const who = a[a.indexOf('--author') + 1]
-  console.log(JSON.stringify(st.closed_prs.filter((p) => p.author === who).map(({ author, ...rest }) => rest)))
-} else if (has('pr', 'list') && a[a.indexOf('--state') + 1] === 'open') {
-  const rows = [...st.open_bases.map((b) => ({ baseRefName: b, headRefName: 'open-head' })), ...st.open_heads.map((h) => ({ baseRefName: 'main', headRefName: h }))]
-  console.log(JSON.stringify(rows))
-} else if (has('pr', 'view') && (a.includes('state') || a.includes('state,headRefName') || a.includes('state,headRefOid') || a.includes('body,headRefOid,headRefName') || a.includes('baseRefName,mergeCommit') || a[a.indexOf('--json') + 1]?.includes('createdAt'))) {
-  if (!(a[2] in st.pr_views)) {
-    if (a.includes('body,headRefOid,headRefName')) { console.log('{}'); process.exit(0) }
-    process.exit(1)
-  }
-  console.log(JSON.stringify(st.pr_views[a[2]]))
-} else if (has('pr', 'view') && a[2] in st.pr_commits) {
-  console.log(JSON.stringify({ commits: st.pr_commits[a[2]].map((oid) => ({ oid })) }))
-}
-`,
   orca: `if (st.orca_fail) process.exit(1)
 const out = (x) => console.log(JSON.stringify(x))
 const page = () => {
@@ -190,9 +167,9 @@ if (has('terminal', 'list')) {
   out({ ok: true, result: {} })
 }
 `,
-  lsof: `for (const q of st.processes) console.log('p' + (q.pid === 'SWEEP' ? process.ppid : q.pid) + '\\nn' + q.cwd)
+  lsof: `for (const q of st.processes) console.log('p' + (q.pid === 'SWEEP' ? process.env.SWEEP_PID : q.pid) + '\\nn' + q.cwd)
 `,
-  ps: `for (const q of st.processes) console.log((q.pid === 'SWEEP' ? process.ppid : q.pid) + ' ' + (q.ppid ?? 1) + ' ' + q.command)
+  ps: `for (const q of st.processes) console.log((q.pid === 'SWEEP' ? process.env.SWEEP_PID : q.pid) + ' ' + (q.ppid ?? 1) + ' ' + q.command)
 `,
   // 신호를 받은 프로세스를 지운다. ignores 에 든 신호는 무시한다(로그인 셸은 TERM 을 무시한다)
   kill: `const sig = a[0].replace(/^-+/, '')
@@ -217,19 +194,18 @@ beforeEach(() => {
   fx.tmp = realpathSync(mkdtempSync(join(tmpdir(), 'cleanup-sweep-')))
   fx.logFile = join(fx.tmp, 'calls.log')
   fx.hookLog = join(fx.tmp, 'hooks.jsonl')
+  fx.git = new MemoryGit()
+  fx.hooks = new Map()
+  fx.answers = new Map()
+  fx.gitCalls = []
   fx.env = {
     ...process.env,
-    // 가짜 실행 파일은 PATH 의 node 로 돈다. 이 테스트의 node 폴더를 가짜 다음에 둔다
     PATH: [fx.bin, dirname(process.execPath), process.env.PATH ?? ''].join(delimiter),
-    ...GIT_ISOLATION,
-    GIT_AUTHOR_NAME: 't',
-    GIT_AUTHOR_EMAIL: 't@example.com',
-    GIT_COMMITTER_NAME: 't',
-    GIT_COMMITTER_EMAIL: 't@example.com',
     CLEANUP_FAKE_BIN: fx.bin,
     FAKE_STATE: join(fx.tmp, 'state.json'),
     FAKE_LOG: fx.logFile,
     HOOK_LOG: fx.hookLog,
+    SWEEP_PID: String(process.pid),
     ORCA: join(fx.bin, 'orca'),
     // GitHub 는 정리 메모리 모델(cleanup-github.ts)이 답한다. gh 실행 파일은 없는 경로다
     GH: join(fx.bin, 'no-gh'),
@@ -242,6 +218,7 @@ beforeEach(() => {
   delete fx.env.ORCA_TERMINAL_HANDLE
   delete fx.env.ORCH_DIR
   delete fx.env.ORCH_HOOK_WAIT
+  delete fx.env.GIT_DIR
   fx.prs = {}
   fx.workers = []
   fx.terminals = []
@@ -273,19 +250,128 @@ beforeEach(() => {
 
 afterEach(() => rmSync(fx.tmp, { recursive: true, force: true }))
 
-export function sh(cmd: string, ...args: string[]): string {
-  const done = spawnSync(cmd, args, { env: fx.env, encoding: 'utf8' })
-  assert.equal(done.status, 0, `${cmd} ${args.join(' ')} 실패: ${done.stderr}`)
+const result = (code: number, stdout = '', stderr = ''): RunResult => ({ code, stdout, stderr, timedOut: false })
+
+// PATH 에서 처음 찾은 실행 파일. 가짜 폴더의 lsof, ps 를 찾으려는 것이다
+function onPath(name: string, env: NodeJS.ProcessEnv): string | undefined {
+  return (env.PATH ?? '')
+    .split(delimiter)
+    .map((dir) => join(dir, name))
+    .find((file) => existsSync(file))
+}
+
+// 이 세계의 외부 명령. git 은 메모리 가짜, 가짜 실행 파일은 이 프로세스 안에서 평가한다. sleep 은 기다리지 않는다
+export function route(argv: string[], opts: RunOptions = {}): RunResult {
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const [key, value] of Object.entries(opts.env ?? {})) {
+    if (value === undefined) delete env[key]
+    else env[key] = value
+  }
+  if (argv[0] === 'git') {
+    fx.gitCalls.push(['git', ...argv.slice(1)].join(' '))
+    return fx.git.run(argv.slice(1), { cwd: opts.cwd })
+  }
+  if (argv[0] === 'sleep') return result(0)
+  // 이름만 준 명령(lsof, ps)은 PATH 에서 찾되 가짜 폴더 것만 쓴다. 이 PC 의 실행 파일은 부르지 않는다
+  const file = argv[0].includes('/') ? resolve(opts.cwd ?? process.cwd(), argv[0]) : onPath(argv[0], env)
+  if (!argv[0].includes('/') && (!file || !file.startsWith(fx.bin + '/'))) throw new Error(`정리 테스트 세계가 모르는 명령: ${argv.join(' ')}`)
+  const answer = file ? fx.answers.get(file)?.(argv.slice(1), env) : null
+  if (answer) return answer
+  if (!file || !existsSync(file)) return result(127, '', `${argv[0]}: 실행 파일이 없다\n`)
+  if (isNodeBin(file)) return evalNodeBin([file, ...argv.slice(1)], { cwd: opts.cwd, env: opts.env, input: opts.input })
+  throw new Error(`정리 테스트 세계가 모르는 명령: ${argv.join(' ')}`)
+}
+
+// 명령의 main 을 이 프로세스에서 부르고 stdout, stderr 를 모은다. 예외는 그 명령의 reportError 처럼 접두를 붙여 1 로 끝낸다
+async function captured(prefix: string, call: () => Promise<number>, cwd?: string): Promise<{ code: number; stdout: string; stderr: string }> {
+  const out = process.stdout.write
+  const err = process.stderr.write
+  const savedCwd = process.cwd()
+  let stdout = ''
+  let stderr = ''
+  process.stdout.write = ((data: string | Uint8Array) => {
+    stdout += typeof data === 'string' ? data : Buffer.from(data).toString('utf8')
+    return true
+  }) as typeof out
+  process.stderr.write = ((data: string | Uint8Array) => {
+    stderr += typeof data === 'string' ? data : Buffer.from(data).toString('utf8')
+    return true
+  }) as typeof err
+  let code: number
+  try {
+    if (cwd) process.chdir(cwd)
+    code = await call()
+  } catch (e) {
+    stderr += `${prefix}: ${(e as Error)?.stack ?? String(e)}\n`
+    code = 1
+  } finally {
+    process.stdout.write = out
+    process.stderr.write = err
+    process.chdir(savedCwd)
+  }
+  return { code, stdout, stderr }
+}
+
+// 정리 단계가 부르는 삭제 명령. 같은 프로세스에서 remove-worktree.ts 의 main 을 부른다
+const removeInProcess: RemoveWorktree = async (args) => {
+  const done = await captured('remove-worktree', () => removeMain(args))
+  return { code: done.code, out: done.stdout.trim(), err: done.stderr.trim() }
+}
+
+// 다른 명령이 자식으로 띄우는 정리 명령(finish-pr.ts 의 cleanup-sweep.ts). 같은 프로세스에서 main 을 부른다
+async function routeAsync(argv: string[], opts: RunOptions = {}): Promise<RunResult> {
+  const at = argv[0] === process.execPath ? argv.findIndex((a, i) => i > 0 && !a.startsWith('-')) : -1
+  if (at > 0 && resolve(argv[at]) === SCRIPT) {
+    const done = await inWorld(() => captured('cleanup-sweep', () => sweepMain(argv.slice(at + 1)), opts.cwd))
+    return { ...done, timedOut: false }
+  }
+  return route(argv, opts)
+}
+
+// 저장소 핸들러. hook() 이 등록한 함수가 답한다. 등록하지 않은 핸들러는 테스트가 모르는 것이라 예외로 알린다
+const hookInProcess: HookExec = async (argv, opts) => {
+  const file = argv[argv.length - 1]
+  const fake = fx.hooks.get(file)
+  if (!fake) throw new Error(`정리 테스트 세계가 모르는 핸들러: ${file}`)
+  const done = fake(opts.input, opts.env)
+  return { code: done.code, stdout: done.stdout ?? '', stderr: done.stderr ?? '' }
+}
+
+// 이 세계의 가짜를 끼운 채 action 을 부른다. 테스트가 lib 함수를 직접 부를 때도 쓴다
+export function inWorld<T>(action: () => T): T {
+  return withRun(route, () =>
+    withRunAsync(
+      routeAsync,
+      () => withGitExec(fx.git.exec, () => withHookExec(hookInProcess, () => withRemoveWorktree(removeInProcess, action))),
+    ),
+  )
+}
+
+export type Called = { status: number; stdout: string; stderr: string }
+
+// 명령 스크립트의 main 을 이 세계에서 부른다. env 를 주지 않으면 fx.env 다
+export function callIn(script: string, argv: string[], opts: { env?: NodeJS.ProcessEnv; cwd?: string } = {}): Promise<Called> {
+  const env = opts.env ?? fx.env
+  return inWorld(() => withCleanupGitHub(env, () => callMain(script, argv, { env, cwd: opts.cwd ?? fx.tmp })))
+}
+
+// 테스트가 git 을 직접 부르는 자리. 메모리 가짜에 보낸다. 실패하면 던진다
+export function git(...args: string[]): string {
+  const done = fx.git.run(args)
+  assert.equal(done.code, 0, `git ${args.join(' ')} 실패: ${done.stderr}`)
   return done.stdout.trim()
 }
 
-export function git(...args: string[]): string {
-  return sh('git', ...args)
-}
-
-// testkit 의 템플릿 저장소를 복사하고 origin 주소만 바꾼다. 작업 폴더는 `<이름>`, origin 은 `<이름>-origin.git` 이다.
+// 작업 폴더는 `<이름>`, origin 은 `<이름>-origin.git` 이다. main 에 빈 커밋 하나를 두고 origin/main 을 따라간다
 export function makeRepo(name: string): string {
-  return copyRepo(join(fx.tmp, name)).dir
+  const dir = join(fx.tmp, name)
+  const origin = `${dir}-origin.git`
+  git('init', '-q', '--bare', '-b', 'main', origin)
+  git('init', '-q', '-b', 'main', dir)
+  git('-C', dir, 'remote', 'add', 'origin', origin)
+  git('-C', dir, 'commit', '-q', '--allow-empty', '-m', 'init')
+  git('-C', dir, 'push', '-q', '-u', 'origin', 'main')
+  return dir
 }
 
 export function save(): void {
@@ -343,22 +429,18 @@ export function squashMerge(name: string, path: string): string {
 
 export type Swept = { stdout: string; stderr: string }
 
-export function runSweepFull(args: string[] = [], opts: { code?: number; repos?: string[] } = {}): Swept {
+export async function runSweepFull(args: string[] = [], opts: { code?: number; repos?: string[] } = {}): Promise<Swept> {
   save()
   const flags = (opts.repos ?? [fx.repo]).flatMap((r) => ['--repo', r])
   // 정리는 지시서와 기한 지난 파일을 휴지통으로 옮긴다. --trash 를 주지 않은 테스트가 실제 ~/.Trash 에 쓰지 않게 테스트 폴더를 준다
   if (!args.includes('--trash')) flags.push('--trash', join(fx.tmp, 'trash-default'))
-  const done = spawnSync(
-    process.execPath,
-    ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, ...flags, '--wait', '0.01', '--poll-interval', '0.01', ...args],
-    { env: fx.env, encoding: 'utf8' },
-  )
+  const done = await callIn(SCRIPT, [...flags, '--wait', '0.01', '--poll-interval', '0.01', ...args])
   assert.equal(done.status, opts.code ?? 0, `종료 코드가 다르다\nstdout:\n${done.stdout}\nstderr:\n${done.stderr}`)
   return { stdout: done.stdout, stderr: done.stderr }
 }
 
-export function runSweep(args: string[] = [], opts: { code?: number; repos?: string[] } = {}): string {
-  return runSweepFull(args, opts).stdout
+export async function runSweep(args: string[] = [], opts: { code?: number; repos?: string[] } = {}): Promise<string> {
+  return (await runSweepFull(args, opts)).stdout
 }
 
 export function branches(): Set<string> {
@@ -411,16 +493,16 @@ export function mergedWorkerWithTerminal(name: string, state: string, status: st
   return path
 }
 
+// 저장소 핸들러를 둔다. 파일은 핸들러가 있는지 보는 자리라 실제로 만들고, 실행은 fx.hooks 의 함수가 맡는다.
+// 받은 입력을 HOOK_LOG 에 한 줄로 적고 reason 을 출력하고 code 로 끝난다
 export function hook(event: string, code: number, reason = ''): void {
   mkdirSync(join(fx.repo, '.orch/hooks'), { recursive: true })
-  // stdin 의 입력을 HOOK_LOG 에 한 줄로 적고 code 로 끝난다
-  const body = [
-    "import { appendFileSync, readFileSync } from 'node:fs'",
-    "appendFileSync(process.env.HOOK_LOG, JSON.stringify(JSON.parse(readFileSync(0, 'utf8'))) + '\\n')",
-    reason ? `console.log(${JSON.stringify(reason)})` : '',
-    `process.exitCode = ${code}`,
-  ].join('\n')
-  writeFileSync(join(fx.repo, `.orch/hooks/${event}.ts`), body)
+  const file = join(fx.repo, `.orch/hooks/${event}.ts`)
+  writeFileSync(file, `// 정리 테스트의 핸들러. 실행은 fixtures/cleanup-sweep.ts 의 hook() 이 등록한 함수가 맡는다\n`)
+  fx.hooks.set(file, (input, env) => {
+    appendFileSync(env.HOOK_LOG!, JSON.stringify(JSON.parse(input)) + '\n')
+    return { code, stdout: reason ? `${reason}\n` : '' }
+  })
 }
 
 export function idleShell(path: string, handle = 'term_shell', child = false): Shell {

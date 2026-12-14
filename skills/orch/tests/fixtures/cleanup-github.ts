@@ -7,7 +7,7 @@
 //   open_bases, open_heads  열린 PR 의 base 와 head. closed_prs 는 작성자로 고르는 닫힌 PR 이다
 //   gh_user    현재 사용자. 빈 값이면 그 조회가 실패한다
 //   gh_fail    모든 호출이 실패한다. gh_fail_on 은 포트가 만든 gh 명령줄에 그 조각이 들면 실패한다. graphql_fail 은 묶음 조회만 실패한다
-// 호출은 끝난 뒤 `<메서드> <인자>` 줄(github-memory.ts 의 portCallLine)로 FAKE_LOG 에 붙는다.
+// 호출은 끝난 뒤 `<메서드> <인자>` 줄(github-memory-model.ts 의 portCallLine)로 FAKE_LOG 에 붙는다.
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
 import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
@@ -15,7 +15,7 @@ import { MemoryGitHub } from './github-memory-model.ts'
 import type { MemoryFailure, MemoryMethod } from './github-memory-model.ts'
 import { withGitHub } from '../../scripts/lib/github/port.ts'
 import type { PrFacts, PrListQuery, PrRow } from '../../scripts/lib/github/types.ts'
-import { portCallLine } from './github-memory.ts'
+import { portCallLine } from './github-memory-model.ts'
 
 type Json = Record<string, any>
 const FAIL: MemoryFailure = { kind: 'exit', code: 1 }

@@ -325,11 +325,8 @@ export function assertNoPortedGh(calls: string): void {
   if (found.length) throw new Error(`포트로 옮긴 gh 명령을 직접 불렀다:\n${found.join('\n')}`)
 }
 
-// 포트 호출 한 줄. 글자와 숫자는 그대로, 객체는 JSON 이다. 테스트가 FAKE_LOG 에서 gh 명령줄 대신 이 줄을 본다
-export function portCallLine(call: { method: string; args: unknown[] }): string {
-  const parts = call.args.filter((arg) => arg !== undefined).map((arg) => typeof arg === 'string' || typeof arg === 'number' ? String(arg) : JSON.stringify(arg))
-  return [call.method, ...parts].join(' ')
-}
+// 포트 호출 한 줄. 원본은 github-memory-model.ts 다(프로세스를 띄우지 않는 도우미가 이 파일을 import 하지 않게 옮겼다)
+export { portCallLine } from './github-memory-model.ts'
 
 export function memoryFromFakeState(fake: Json, threads: string | null, file: string | null = null): FakeStateGitHub {
   return new FakeStateGitHub(fake, threads, file)
