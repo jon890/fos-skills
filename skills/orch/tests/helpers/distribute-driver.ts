@@ -32,13 +32,22 @@ async function main(argv: string[]): Promise<number> {
   if (mode === 'tick') {
     const log: string[] = []
     const deps = { now: () => Number(b) }
-    const notices = [...await relaySyncTick(repo, a, deps, (line) => { log.push(line) }), ...await distributeTick(repo, a, deps, (line) => { log.push(line) })]
+    const notices = [
+      ...(await relaySyncTick(repo, a, deps, (line) => {
+        log.push(line)
+      })),
+      ...(await distributeTick(repo, a, deps, (line) => {
+        log.push(line)
+      })),
+    ]
     process.stdout.write(JSON.stringify({ notices, log }) + '\n')
     return 0
   }
   if (mode === 'relay') {
     const log: string[] = []
-    const notices = await relaySyncTick(repo, a, { now: () => Number(b), offline: argv[4] === 'offline' }, (line) => { log.push(line) })
+    const notices = await relaySyncTick(repo, a, { now: () => Number(b), offline: argv[4] === 'offline' }, (line) => {
+      log.push(line)
+    })
     process.stdout.write(JSON.stringify({ notices, log }) + '\n')
     return 0
   }
@@ -58,7 +67,14 @@ async function main(argv: string[]): Promise<number> {
 if (import.meta.main) {
   const argv = process.argv.slice(2)
   const state = process.env.GITHUB_ISSUES_STATE
-  const run = () => withRun((cmd, opts) => evalOrca(cmd, opts) ?? runProcess(cmd, opts),
-    () => withRunAsync(async (cmd, opts) => evalOrca(cmd, opts) ?? runAsync(cmd, opts), () => main(argv)))
+  const run = () =>
+    withRun(
+      (cmd, opts) => evalOrca(cmd, opts) ?? runProcess(cmd, opts),
+      () =>
+        withRunAsync(
+          async (cmd, opts) => evalOrca(cmd, opts) ?? runAsync(cmd, opts),
+          () => main(argv),
+        ),
+    )
   process.exitCode = await (state ? withIssuesGitHub(state, run) : run())
 }

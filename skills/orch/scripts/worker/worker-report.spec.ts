@@ -18,7 +18,8 @@ echo "$FAKE_SEND_OUT"; printf '%s\\n' "\${FAKE_SEND_STDERR:-}" >&2; exit "\${FAK
 `
 const RUNNER = fileURLToPath(new URL('../../tests/fixtures/github-memory-main.ts', import.meta.url))
 const SENT = '{"ok":true,"result":{"message":{"id":"msg_r"}}}'
-const PASSIVE = '{"ok":true,"result":{"recordedOnTask":"task_1","dispatchId":"ctx_1","next":"Recorded as passive progress note on task task_1; NOT delivered as mail and did not wake your coordinator."}}'
+const PASSIVE =
+  '{"ok":true,"result":{"recordedOnTask":"task_1","dispatchId":"ctx_1","next":"Recorded as passive progress note on task task_1; NOT delivered as mail and did not wake your coordinator."}}'
 
 let tmp: string
 beforeEach(() => {
@@ -33,10 +34,13 @@ function invoke(args: string[], out = SENT, rc = 0, cwd?: string, given: NodeJS.
   const { PR_FACTS: facts, VIEW_FAILS: fails, ...extra } = given
   const pr = args.includes('--ready') ? args[args.indexOf('--ready') + 1] : undefined
   const failure = { kind: 'exit', code: Number(fails), stderr: 'gh failed\n' }
-  writeFileSync(join(tmp, 'memory.json'), JSON.stringify({
-    state: { prs: facts && pr ? { [pr]: JSON.parse(facts) } : {} },
-    failures: fails ? { 'pulls.viewJson': [failure, failure, failure] } : {},
-  }))
+  writeFileSync(
+    join(tmp, 'memory.json'),
+    JSON.stringify({
+      state: { prs: facts && pr ? { [pr]: JSON.parse(facts) } : {} },
+      failures: fails ? { 'pulls.viewJson': [failure, failure, failure] } : {},
+    }),
+  )
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
@@ -59,8 +63,16 @@ function invoke(args: string[], out = SENT, rc = 0, cwd?: string, given: NodeJS.
   const result = spawnSync(process.execPath, [RUNNER, SCRIPT, ...args], { encoding: 'utf8', env, cwd })
   let log = ''
   let ghLog = ''
-  try { log = readFileSync(join(tmp, 'log'), 'utf8') } catch { /* 부르지 않았다 */ }
-  try { ghLog = readFileSync(join(tmp, 'gh-log'), 'utf8') } catch { /* 실행기가 끝까지 돌지 않았다 */ }
+  try {
+    log = readFileSync(join(tmp, 'log'), 'utf8')
+  } catch {
+    /* 부르지 않았다 */
+  }
+  try {
+    ghLog = readFileSync(join(tmp, 'gh-log'), 'utf8')
+  } catch {
+    /* 실행기가 끝까지 돌지 않았다 */
+  }
   // 포트를 거치지 않은 gh 호출은 없어야 한다
   assert.equal(existsSync(join(tmp, 'gh-argv')) ? readFileSync(join(tmp, 'gh-argv'), 'utf8') : '', '')
   return { ...result, log, ghLog }

@@ -31,20 +31,7 @@ export async function verifyMerged(stepContext: StepContext, state: StepState): 
   if (changed === null) stop(`${p.n} 바뀐 파일 목록을 읽지 못했다`)
   state.copy = `${parent}/merge-queue-pr${p.n}-${process.pid}`
   if (git('worktree', 'add', '-q', '--detach', state.copy, bh).code !== 0) stop(`${p.n} 사본을 만들지 못했다: ${state.copy}`)
-  const merged = git(
-    '-C',
-    state.copy,
-    '-c',
-    'core.hooksPath=/dev/null',
-    '-c',
-    'user.name=merge-queue',
-    '-c',
-    'user.email=merge-queue@localhost',
-    'merge',
-    '-q',
-    '--no-edit',
-    p.ph,
-  )
+  const merged = git('-C', state.copy, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=merge-queue', '-c', 'user.email=merge-queue@localhost', 'merge', '-q', '--no-edit', p.ph)
   if (merged.code !== 0) stop(`${p.n} base(${p.base}) 와 합치면 충돌한다`)
   log(`${p.n} 합친 사본에서 검사: hooks/verify-merged.ts`)
   const input = { pr: prInput(stepContext, state), copy: state.copy, base_head: bh, changed_files: changed, overlap_files: p.ov }

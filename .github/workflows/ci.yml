@@ -51,6 +51,9 @@ jobs:
       - name: Run Oxlint
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: npx -y oxlint@1.97.0 --deny-warnings
+      - name: Check Oxfmt
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: npx -y oxfmt@0.82.0 --check
       - name: Upload test times
         # 상주 루프가 기준 브랜치의 파일별 시간을 모은다(orch test-times, docs/features/test-speed/design.md 「CI workflow」).
         # 실패해도 올린다. 끝 줄이 없는 요약은 루프가 끊긴 실행으로 보고 건너뛴다. 루프가 며칠 꺼져 있어도 잃지 않게 14일 둔다

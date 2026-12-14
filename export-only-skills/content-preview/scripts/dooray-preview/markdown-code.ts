@@ -14,7 +14,7 @@ function blank(text: string): string {
 function expandTabs(line: string): string {
   let extra = 0
   return line.replace(/\t/gu, (_, index: number) => {
-    const width = 4 - (index + extra) % 4
+    const width = 4 - ((index + extra) % 4)
     extra += width - 1
     return ' '.repeat(width)
   })
@@ -23,7 +23,7 @@ function expandTabs(line: string): string {
 function maskContainerPrefix(line: string, width: number): string {
   let index = 0
   for (let column = 0; column < width; index++) {
-    column += line[index] === '\t' ? 4 - column % 4 : 1
+    column += line[index] === '\t' ? 4 - (column % 4) : 1
   }
   return blank(line.slice(0, index)) + line.slice(index)
 }

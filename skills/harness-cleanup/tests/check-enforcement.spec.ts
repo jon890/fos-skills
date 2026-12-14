@@ -125,10 +125,22 @@ describe('tools 모드', () => {
     assert.equal(r.run('check_enforcement', [r.root, 'tools', 'a.md']).code, 0)
     const b = r.run('check_enforcement', [r.root, 'tools', 'b.md'])
     assert.equal(b.code, 1)
-    assert.equal(b.stdout.split('\n').filter((l) => l.includes('우회 가능')).join(','), '  우회 가능: NotebookEdit')
+    assert.equal(
+      b.stdout
+        .split('\n')
+        .filter((l) => l.includes('우회 가능'))
+        .join(','),
+      '  우회 가능: NotebookEdit',
+    )
     assert.equal(r.run('check_enforcement', [r.root, 'tools', 'c.md']).code, 0)
     const d = r.run('check_enforcement', [r.root, 'tools', 'd.md'])
-    assert.equal(d.stdout.split('\n').filter((l) => l.includes('우회 가능')).join(','), '  우회 가능: Task')
+    assert.equal(
+      d.stdout
+        .split('\n')
+        .filter((l) => l.includes('우회 가능'))
+        .join(','),
+      '  우회 가능: Task',
+    )
   })
 
   test('한글 낱말에 붙은 도구 이름은 같은 낱말로 본다', () => {

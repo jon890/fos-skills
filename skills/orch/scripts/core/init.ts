@@ -21,10 +21,7 @@ import { DEFAULT_STEP_LINES } from './milestones.ts'
 export const CONFIRM_FORMAT = 'orch-init-confirm/1'
 
 export type Source = { value: string; evidence: string[] }
-export type ChecksLookup =
-  | { kind: 'found'; names: string[]; base: string }
-  | { kind: 'plan-limited'; base: string }
-  | { kind: 'failed'; error: string }
+export type ChecksLookup = { kind: 'found'; names: string[]; base: string } | { kind: 'plan-limited'; base: string } | { kind: 'failed'; error: string }
 export type Workflow = { file: string; jobs: string[]; review: boolean }
 export type Evidence = {
   workdir: string
@@ -93,17 +90,28 @@ function baseItem(ev: Evidence, raw: unknown): Item {
   if (known && known !== ev.originBase) candidates.push({ value: known, evidence: ['config.json 의 finish.base_branch'] })
   else if (known) candidates[0].evidence.push('config.json 의 finish.base_branch')
   const status: Status = candidates.length === 1 ? 'ready' : candidates.length === 0 ? 'hold' : 'choose'
-  const note = status === 'hold' ? 'origin/HEAD 를 읽지 못했다. git remote set-head origin --auto 뒤 다시 보거나 브랜치를 직접 입력한다'
-    : status === 'choose' ? 'origin/HEAD 와 설정이 다르다. worker 워크트리는 origin/HEAD 에서 만든다. 고른 브랜치가 다르면 git remote set-head origin <브랜치> 로 맞춘다'
-      : 'worker 워크트리와 PR base 가 이 브랜치를 쓴다'
+  const note =
+    status === 'hold'
+      ? 'origin/HEAD 를 읽지 못했다. git remote set-head origin --auto 뒤 다시 보거나 브랜치를 직접 입력한다'
+      : status === 'choose'
+        ? 'origin/HEAD 와 설정이 다르다. worker 워크트리는 origin/HEAD 에서 만든다. 고른 브랜치가 다르면 git remote set-head origin <브랜치> 로 맞춘다'
+        : 'worker 워크트리와 PR base 가 이 브랜치를 쓴다'
   return { key: 'base_branch', title: '기준 브랜치', status, current: current ?? null, fallback: ev.originBase, proposed: status === 'ready' ? candidates[0].value : null, candidates, note }
 }
 
 function checksItem(ev: Evidence, raw: unknown): Item {
   const current = body(raw, 'queue').required
   const jobs: Source[] = ev.workflows.flatMap((flow) => flow.jobs.map((job) => ({ value: job, evidence: [flow.file] })))
-  const item = (status: Status, proposed: unknown, candidates: Source[], note: string, fallback: unknown = null): Item =>
-    ({ key: 'required_checks', title: '필수 CI 체크', status, current: current ?? null, fallback, proposed, candidates, note })
+  const item = (status: Status, proposed: unknown, candidates: Source[], note: string, fallback: unknown = null): Item => ({
+    key: 'required_checks',
+    title: '필수 CI 체크',
+    status,
+    current: current ?? null,
+    fallback,
+    proposed,
+    candidates,
+    note,
+  })
   if (ev.checks.kind === 'failed') return item('hold', null, jobs, `GitHub 규칙을 읽지 못했다: ${ev.checks.error}. 체크 이름을 직접 입력하거나 현재 값을 유지한다`)
   if (ev.checks.kind === 'plan-limited') return item('hold', null, jobs, '요금제 제한으로 GitHub 규칙을 읽지 못했다(무료 플랜의 비공개 저장소). 체크 이름을 직접 입력하거나 현재 값을 유지한다')
   const names = ev.checks.names
@@ -114,7 +122,8 @@ function checksItem(ev: Evidence, raw: unknown): Item {
     }
     return item('ready', names, [rules], '설정에 적지 않으면 GitHub 규칙을 그대로 따른다', names)
   }
-  if (current !== undefined) return item('choose', null, [{ value: listOf(current).join(', '), evidence: ['config.json 의 queue.required'] }, ...jobs], 'GitHub 규칙에 필수 체크가 없다. 지금 값을 유지하거나 고친다')
+  if (current !== undefined)
+    return item('choose', null, [{ value: listOf(current).join(', '), evidence: ['config.json 의 queue.required'] }, ...jobs], 'GitHub 규칙에 필수 체크가 없다. 지금 값을 유지하거나 고친다')
   if (ev.workflows.length === 0) return item('none', null, [], '추적하는 워크플로와 GitHub 규칙의 필수 체크가 모두 없다. CI 가 없다고 확인받으면 queue.allow_no_checks 를 켠다')
   return item('choose', null, jobs, 'GitHub 규칙에 필수 체크가 없다. 워크플로의 job 이름은 후보일 뿐이다. 필수로 볼 이름을 입력하거나 CI 없음으로 확인받는다')
 }
@@ -128,11 +137,18 @@ function verifyItem(ev: Evidence): Item {
   const candidates = ev.commands
   const current = ev.spec.command
   const status: Status = candidates.length === 1 ? 'ready' : candidates.length === 0 ? 'hold' : 'choose'
-  const where = ev.spec.where === 'many' ? ' 공통 지시서에 검증 줄 후보가 여럿이라 적용 전에 하나만 남긴다.'
-    : ev.spec.exists && ev.spec.where === 'none' ? ' 공통 지시서에 검증 줄이 없어 적용하지 못한다. 검증 줄 하나를 둔다.' : ''
-  const note = status === 'hold' ? '저장소에서 검증 명령 후보를 찾지 못했다. 명령을 직접 입력하거나 현재 값을 유지한다'
-    : status === 'choose' ? '후보가 여럿이다. 모듈마다 다르면 고른 모듈의 명령만, 둘 이상이면 && 로 이은 한 줄을 입력한다'
-      : '후보 명령은 실행하지 않았다. 직접 실행할 수 있는 명령인지 확인받는다'
+  const where =
+    ev.spec.where === 'many'
+      ? ' 공통 지시서에 검증 줄 후보가 여럿이라 적용 전에 하나만 남긴다.'
+      : ev.spec.exists && ev.spec.where === 'none'
+        ? ' 공통 지시서에 검증 줄이 없어 적용하지 못한다. 검증 줄 하나를 둔다.'
+        : ''
+  const note =
+    status === 'hold'
+      ? '저장소에서 검증 명령 후보를 찾지 못했다. 명령을 직접 입력하거나 현재 값을 유지한다'
+      : status === 'choose'
+        ? '후보가 여럿이다. 모듈마다 다르면 고른 모듈의 명령만, 둘 이상이면 && 로 이은 한 줄을 입력한다'
+        : '후보 명령은 실행하지 않았다. 직접 실행할 수 있는 명령인지 확인받는다'
   return { key: 'verify_command', title: '검증 명령', status, current, fallback: null, proposed: status === 'ready' ? candidates[0].value : null, candidates, note: note + where }
 }
 
@@ -146,7 +162,8 @@ function suggestions(ev: Evidence, raw: unknown): Suggestion[] {
     out.push({
       topic: '무거운 검사',
       text: `${tool.name} 검사가 후보에 있다. 같은 맥에서 겹쳐 돌리지 않으려면 heavy.exclusive 에 정규식을 둔다${change ? '' : '(이미 heavy.exclusive 가 있다)'}`,
-      evidence: hits.map((hit) => `\`${hit.value}\``), ...(change ? { change } : {}),
+      evidence: hits.map((hit) => `\`${hit.value}\``),
+      ...(change ? { change } : {}),
     })
   }
   const review = body(raw, 'queue').auto_review
@@ -159,7 +176,8 @@ function suggestions(ev: Evidence, raw: unknown): Suggestion[] {
     out.push({
       topic: '리뷰 봇',
       text: `리뷰 워크플로가 있다. 그 체크의 success 를 리뷰로 인정하려면 queue.auto_review.review_checks 에 둔다. 봇 영수증을 믿게 하는 trusted_bots 는 사용자에게 따로 확인받아 changes 에 적는다`,
-      evidence: flows.map((flow) => flow.file), ...(change ? { change } : {}),
+      evidence: flows.map((flow) => flow.file),
+      ...(change ? { change } : {}),
     })
   }
   const steps = body(raw, 'board').steps
@@ -203,9 +221,13 @@ export function propose(ev: Evidence): Proposal {
   const found = ev.config.error ? [] : problems(raw)
   const { cleanup, manual } = cleanupOf(raw, found)
   return {
-    workdir: ev.workdir, repo: ev.repo, orchRoot: ev.orchRoot,
+    workdir: ev.workdir,
+    repo: ev.repo,
+    orchRoot: ev.orchRoot,
     items: [baseItem(ev, raw), checksItem(ev, raw), verifyItem(ev)],
-    suggestions: suggestions(ev, raw), cleanup, manual,
+    suggestions: suggestions(ev, raw),
+    cleanup,
+    manual,
     problems: found.filter((problem) => problem.kind !== 'removed'),
     configError: ev.config.error ?? null,
     state: ev.state,
@@ -228,9 +250,19 @@ export type Confirm = {
 
 // 초안. choice 는 비워 두고, 사용자가 확인한 뒤 코디네이터가 채운다. 제안의 기타 변경은 changes 에 넣지 않는다
 export function confirmDraft(proposal: Proposal): Confirm {
-  const required = Object.fromEntries(proposal.items.map((item) => [item.key, {
-    status: item.status, current: item.current, fallback: item.fallback, proposed: item.proposed, choice: null, value: null,
-  }])) as Record<ItemKey, ConfirmItem>
+  const required = Object.fromEntries(
+    proposal.items.map((item) => [
+      item.key,
+      {
+        status: item.status,
+        current: item.current,
+        fallback: item.fallback,
+        proposed: item.proposed,
+        choice: null,
+        value: null,
+      },
+    ]),
+  ) as Record<ItemKey, ConfirmItem>
   return { format: CONFIRM_FORMAT, repo: proposal.repo, orch_root: proposal.orchRoot, state: proposal.state, required, changes: [] }
 }
 
@@ -262,35 +294,67 @@ export function planOf(input: unknown, where: { repo: string; orchRoot: string }
   const titles: Record<ItemKey, string> = { base_branch: '기준 브랜치', required_checks: '필수 CI 체크', verify_command: '검증 명령' }
   for (const key of Object.keys(titles) as ItemKey[]) {
     const item = required[key]
-    if (!isObject(item)) { errors.push(`required.${key} 가 없다`); continue }
+    if (!isObject(item)) {
+      errors.push(`required.${key} 가 없다`)
+      continue
+    }
     const choice = item.choice as Choice
-    if (choice !== null && !CHOICES.includes(choice as Exclude<Choice, null>)) { errors.push(`required.${key}.choice 는 ${CHOICES.join(', ')}, null 중 하나다`); continue }
-    if (choice === null) { plan.skipped.push(`${titles[key]}: 고르지 않아 적용하지 않았다`); continue }
+    if (choice !== null && !CHOICES.includes(choice as Exclude<Choice, null>)) {
+      errors.push(`required.${key}.choice 는 ${CHOICES.join(', ')}, null 중 하나다`)
+      continue
+    }
+    if (choice === null) {
+      plan.skipped.push(`${titles[key]}: 고르지 않아 적용하지 않았다`)
+      continue
+    }
     if (choice === 'keep') continue
-    if (choice === 'proposed' && item.status !== 'ready') { errors.push(`required.${key}: 상태가 ${String(item.status)} 라 proposed 를 받지 않는다. input 으로 값을 준다`); continue }
-    if (choice === 'none' && key !== 'required_checks') { errors.push(`required.${key}: none 은 필수 CI 체크에만 쓴다`); continue }
+    if (choice === 'proposed' && item.status !== 'ready') {
+      errors.push(`required.${key}: 상태가 ${String(item.status)} 라 proposed 를 받지 않는다. input 으로 값을 준다`)
+      continue
+    }
+    if (choice === 'none' && key !== 'required_checks') {
+      errors.push(`required.${key}: none 은 필수 CI 체크에만 쓴다`)
+      continue
+    }
     const value = choice === 'proposed' ? item.proposed : item.value
     const current = item.current ?? undefined
     if (key === 'base_branch') {
-      if (typeof value !== 'string' || !/^[\w./-]+$/.test(value) || value.startsWith('-') || value.includes('..') || value.endsWith('/') || value.endsWith('.lock')) { errors.push('required.base_branch.value 는 브랜치 이름이어야 한다'); continue }
+      if (typeof value !== 'string' || !/^[\w./-]+$/.test(value) || value.startsWith('-') || value.includes('..') || value.endsWith('/') || value.endsWith('.lock')) {
+        errors.push('required.base_branch.value 는 브랜치 이름이어야 한다')
+        continue
+      }
       plan.base = value
       if (!(current === undefined && value === item.fallback) && value !== current) plan.changes.push({ op: 'set', path: 'finish.base_branch', value })
       if (item.fallback !== value) plan.notes.push(`worker 워크트리는 origin/HEAD(${String(item.fallback)}) 에서 만든다. git remote set-head origin ${value} 로 맞춘다`)
     } else if (key === 'required_checks') {
-      if (choice === 'none') { plan.changes.push({ op: 'set', path: 'queue.allow_no_checks', value: true }); continue }
+      if (choice === 'none') {
+        plan.changes.push({ op: 'set', path: 'queue.allow_no_checks', value: true })
+        continue
+      }
       const names = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',').map((name) => name.trim()) : null
-      if (!names || names.length === 0 || !names.every((name) => typeof name === 'string' && name !== '')) { errors.push('required.required_checks.value 는 체크 이름 목록이어야 한다'); continue }
+      if (!names || names.length === 0 || !names.every((name) => typeof name === 'string' && name !== '')) {
+        errors.push('required.required_checks.value 는 체크 이름 목록이어야 한다')
+        continue
+      }
       if (!(current === undefined && jsonEqual(names, item.fallback)) && !jsonEqual(names, current)) plan.changes.push({ op: 'set', path: 'queue.required', value: names })
     } else {
-      if (typeof value !== 'string' || !value.trim() || /[\r\n`]/.test(value)) { errors.push('required.verify_command.value 는 백틱 없는 한 줄 명령이어야 한다(공통 지시서에서 백틱으로 감싼다)'); continue }
+      if (typeof value !== 'string' || !value.trim() || /[\r\n`]/.test(value)) {
+        errors.push('required.verify_command.value 는 백틱 없는 한 줄 명령이어야 한다(공통 지시서에서 백틱으로 감싼다)')
+        continue
+      }
       plan.verify = value.trim()
     }
   }
   const changes = Array.isArray(input.changes) ? input.changes : input.changes === undefined ? [] : null
   if (changes === null) errors.push('changes 는 목록이어야 한다')
   for (const [i, change] of (changes ?? []).entries()) {
-    if (!isObject(change) || typeof change.path !== 'string' || !/^[a-z_]+\.[^.]+(?:\.[^.]+)*$/.test(change.path) || !['set', 'unset'].includes(change.op as string)
-      || (change.op === 'set' && !Object.hasOwn(change, 'value'))) {
+    if (
+      !isObject(change) ||
+      typeof change.path !== 'string' ||
+      !/^[a-z_]+\.[^.]+(?:\.[^.]+)*$/.test(change.path) ||
+      !['set', 'unset'].includes(change.op as string) ||
+      (change.op === 'set' && !Object.hasOwn(change, 'value'))
+    ) {
       errors.push(`changes[${i}] 는 { op: set, path, value } 나 { op: unset, path } 여야 한다`)
       continue
     }
@@ -302,7 +366,8 @@ export function planOf(input: unknown, where: { repo: string; orchRoot: string }
     errors.push((e as Error).message)
   }
   if (input.spec_values !== undefined) {
-    if (!isObject(input.spec_values) || !Object.values(input.spec_values).every((v) => typeof v === 'string' && !/[\r\n]/.test(v))) errors.push('spec_values 는 이름에서 한 줄 문자열로 가는 객체여야 한다')
+    if (!isObject(input.spec_values) || !Object.values(input.spec_values).every((v) => typeof v === 'string' && !/[\r\n]/.test(v)))
+      errors.push('spec_values 는 이름에서 한 줄 문자열로 가는 객체여야 한다')
     else {
       const { FORMAT_CMD, ...rest } = input.spec_values as Record<string, string>
       plan.specValues = rest
@@ -318,7 +383,14 @@ const STATUS_WORD: Record<Status, string> = { ready: '제안', choose: '선택 �
 const show = (value: unknown) => (value === null || value === undefined ? '없음' : typeof value === 'string' ? value : JSON.stringify(value))
 
 export function renderProposal(proposal: Proposal): string {
-  const lines = [`INIT-PROPOSAL ${proposal.workdir}`, `설정을 쓸 orch 루트: ${proposal.orchRoot}`, '조사 중 찾은 명령은 실행하지 않았고, 설정과 공통 지시서도 쓰지 않았다.', '', '## 먼저 확인할 값', '']
+  const lines = [
+    `INIT-PROPOSAL ${proposal.workdir}`,
+    `설정을 쓸 orch 루트: ${proposal.orchRoot}`,
+    '조사 중 찾은 명령은 실행하지 않았고, 설정과 공통 지시서도 쓰지 않았다.',
+    '',
+    '## 먼저 확인할 값',
+    '',
+  ]
   for (const item of proposal.items) {
     lines.push(`- ${item.title} [${STATUS_WORD[item.status]}] 지금 값: ${show(item.current)}${item.proposed !== null ? `, 제안: ${show(item.proposed)}` : ''}`)
     item.candidates.forEach((candidate, i) => lines.push(`  ${i + 1}. \`${candidate.value}\` (근거: ${candidate.evidence.join(', ')})`))
@@ -343,6 +415,13 @@ export function renderProposal(proposal: Proposal): string {
     for (const p of proposal.problems) lines.push(`- ${p.path}: ${p.reason}`)
     if (proposal.problems.length > 0) lines.push('오류가 있는 동안 config.json 에는 위 경로를 고치거나 지우는 변경만 적용한다. 공통 지시서 변경은 따로 적용된다.')
   }
-  lines.push('', '## 다음 할 일', '', '1. 먼저 확인할 값과 고른 제안을 사용자에게 확인받는다.', '2. orch init --out <파일> 로 확인 파일 초안을 만들고 required 의 choice(proposed, input, keep, none)와 value, changes 를 채운다.', '3. orch init --apply <파일> 로 적용한다. 그 사이 설정이나 공통 지시서가 바뀌면 적용하지 않고 새 제안을 낸다.')
+  lines.push(
+    '',
+    '## 다음 할 일',
+    '',
+    '1. 먼저 확인할 값과 고른 제안을 사용자에게 확인받는다.',
+    '2. orch init --out <파일> 로 확인 파일 초안을 만들고 required 의 choice(proposed, input, keep, none)와 value, changes 를 채운다.',
+    '3. orch init --apply <파일> 로 적용한다. 그 사이 설정이나 공통 지시서가 바뀌면 적용하지 않고 새 제안을 낸다.',
+  )
   return `${lines.join('\n')}\n`
 }

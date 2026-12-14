@@ -44,10 +44,16 @@ export async function syncPrRows(ctx: StepContext, state: StepState): Promise<St
       // draft 는 CI 감시가 판정하지 않는다. 필수 체크 이름을 모르는 다른 PR 은 조회 실패로 본다
       if (names !== undefined || pr.draft) {
         const target: PrTarget = { repo: ctx.repo, number, head: pr.head, base: pr.base, branch: pr.branch, host: pr.host, slug: pr.slug, draft: pr.draft }
-        const readiness = await checkReadiness(target, { scope: 'light', only: ['draft', 'ci', 'threads', 'review'] }, {
-          known: { checks: { ok: true, value: currentChecks(pr.rollup, pr.head) } },
-          required: names ?? [], allowNoChecks: ctx.allowNoChecks, threadsCmd: process.env.THREADS_CMD || defaultThreadsCmd(LOOP_DIR),
-        })
+        const readiness = await checkReadiness(
+          target,
+          { scope: 'light', only: ['draft', 'ci', 'threads', 'review'] },
+          {
+            known: { checks: { ok: true, value: currentChecks(pr.rollup, pr.head) } },
+            required: names ?? [],
+            allowNoChecks: ctx.allowNoChecks,
+            threadsCmd: process.env.THREADS_CMD || defaultThreadsCmd(LOOP_DIR),
+          },
+        )
         fact = openState(readiness.reasons, number)
       }
       judged.set(number, fact)
@@ -64,13 +70,21 @@ export async function syncPrRows(ctx: StepContext, state: StepState): Promise<St
       }
       return states.get(number)!
     }
-    const asked = ctx.runs.flatMap(({ run: id }) => id ? [id] : [])
-    const decisions = asked.length > 0 && asked.every((id) => state.pending.has(id))
-      ? new Set(asked.flatMap((id) => state.pending.get(id)!.filter(isUserDecision).flatMap((message) => {
-        const dispatch = questionContext(message)[1]
-        return dispatch ? [String(dispatch)] : []
-      })))
-      : null
+    const asked = ctx.runs.flatMap(({ run: id }) => (id ? [id] : []))
+    const decisions =
+      asked.length > 0 && asked.every((id) => state.pending.has(id))
+        ? new Set(
+            asked.flatMap((id) =>
+              state.pending
+                .get(id)!
+                .filter(isUserDecision)
+                .flatMap((message) => {
+                  const dispatch = questionContext(message)[1]
+                  return dispatch ? [String(dispatch)] : []
+                }),
+            ),
+          )
+        : null
     for (const item of items) {
       try {
         const facts = await rowFacts(item, root, { open, closed, decisions })
@@ -78,10 +92,14 @@ export async function syncPrRows(ctx: StepContext, state: StepState): Promise<St
         const done = writeBoard(file, [{ kind: 'pr-row-sync', id: item.id, facts: JSON.stringify(facts) }])
         if (done.code !== 0) failed.push(`${item.id}: ${oneLine(done.stderr || `종료 코드 ${done.code}`)}`)
         else log(`BOARD-PR-ROW-SYNC ${item.id} ${Object.keys(facts).join(',')}`)
-      } catch (e) { failed.push(`${item.id}: ${oneLine(e)}`) }
+      } catch (e) {
+        failed.push(`${item.id}: ${oneLine(e)}`)
+      }
     }
     // 새 오류 칸을 매 틱 더하지 않고, 실패했거나 앞 틱의 실패를 풀 때만 쓴다
     if (failed.length || Object.keys(ctx.previous).some((key) => key === 'pr-rows' || key.startsWith('pr-rows@'))) report('pr-rows', failed.length ? failed.join('; ') : null)
-  } catch (e) { report('pr-rows', oneLine(e)) }
+  } catch (e) {
+    report('pr-rows', oneLine(e))
+  }
   return { errors }
 }

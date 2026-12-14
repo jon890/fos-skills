@@ -40,7 +40,10 @@ function fixture(t: { after(fn: () => void): void }, readme = README) {
   chmodSync(mmdc, 0o755)
   const calls = () =>
     existsSync(`${mmdc}.log`)
-      ? readFileSync(`${mmdc}.log`, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { argv: string[]; input: string })
+      ? readFileSync(`${mmdc}.log`, 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line) as { argv: string[]; input: string })
       : []
   return { root, mmdc, calls }
 }
@@ -61,12 +64,7 @@ describe('render-development-loop 명령', () => {
     assert.equal(rest.length, 0)
     assert.equal(call.input, 'flowchart TD\n    A --> B\n')
     const i = call.argv[1]
-    assert.deepEqual(call.argv, [
-      '-i', i,
-      '-c', join(f.root, 'docs/diagrams/development-loop.config.json'),
-      '-b', 'white', '--size', '1400',
-      '-o', join(f.root, 'docs/images/development-loop.svg'),
-    ])
+    assert.deepEqual(call.argv, ['-i', i, '-c', join(f.root, 'docs/diagrams/development-loop.config.json'), '-b', 'white', '--size', '1400', '-o', join(f.root, 'docs/images/development-loop.svg')])
     assert.ok(i.endsWith('/development-loop.mmd'))
   })
 

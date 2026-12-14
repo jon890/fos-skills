@@ -25,9 +25,7 @@ export function waitEventLimitMs(timeoutSec: number, deadline: number | null, no
   return Math.min(own, deadline - now - WAIT_EVENT_RESERVE_MS)
 }
 
-export type GroupOutcome =
-  | { kind: 'exit'; code: number }
-  | { kind: 'timeout' | 'overflow' | 'spawn' | 'orphan'; reason: string }
+export type GroupOutcome = { kind: 'exit'; code: number } | { kind: 'timeout' | 'overflow' | 'spawn' | 'orphan'; reason: string }
 
 // 실패 이유의 종류. 한 번 알림 기록에 남겨 같은 줄의 같은 종류는 다시 알리지 않는다
 export type WaitFailure = 'unknown-event' | 'no-owner' | 'exit' | 'timeout' | 'overflow' | 'spawn' | 'orphan'

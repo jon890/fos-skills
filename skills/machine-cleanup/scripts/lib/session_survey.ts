@@ -40,7 +40,15 @@ export function parsePs(output: string): PsRow[] {
     const fields = splitWhitespace(line, 6)
     if (fields.length < 7) continue
     try {
-      rows.push({ pid: parsePyInt(fields[0]), ppid: parsePyInt(fields[1]), hours: pyRound(parseEtime(fields[2]), 2), tty: fields[3], rss_kb: parsePyInt(fields[4]), cpu: parsePyFloat(fields[5]), command: fields[6] })
+      rows.push({
+        pid: parsePyInt(fields[0]),
+        ppid: parsePyInt(fields[1]),
+        hours: pyRound(parseEtime(fields[2]), 2),
+        tty: fields[3],
+        rss_kb: parsePyInt(fields[4]),
+        cpu: parsePyFloat(fields[5]),
+        command: fields[6],
+      })
     } catch {
       continue
     }
@@ -163,7 +171,9 @@ export function claudeProjectsDir(environ: Record<string, string | undefined> = 
 export function readCwd(folder: string, maxLines = CWD_SCAN_LINES): string | null {
   let names: string[]
   try {
-    names = readdirSync(folder).filter((n) => n.endsWith('.jsonl')).sort(pyStrCompare)
+    names = readdirSync(folder)
+      .filter((n) => n.endsWith('.jsonl'))
+      .sort(pyStrCompare)
   } catch {
     return null
   }
@@ -248,4 +258,3 @@ export function human(num: number): string {
   }
   return ''
 }
-

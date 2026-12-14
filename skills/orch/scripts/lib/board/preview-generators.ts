@@ -10,9 +10,13 @@ const SKILL_DIRS = [join('export-only-skills', 'content-preview'), join('skills'
 const GITHUB = join('scripts', 'github-preview', 'generate.ts')
 const DOORAY = join('scripts', 'dooray-preview', 'generate.ts')
 
-export const POST_PREVIEW_FALLBACK = 'post 미리보기는 content-preview 생성기가 만든 HTML 만 받는다. content-preview 스킬 5단계의 scripts/github-preview/generate.ts 나 scripts/dooray-preview/generate.ts 로 --out 에 만든 파일을 --preview 로 준다'
+export const POST_PREVIEW_FALLBACK =
+  'post 미리보기는 content-preview 생성기가 만든 HTML 만 받는다. content-preview 스킬 5단계의 scripts/github-preview/generate.ts 나 scripts/dooray-preview/generate.ts 로 --out 에 만든 파일을 --preview 로 준다'
 
-export interface PreviewGenerators { github: string; dooray: string }
+export interface PreviewGenerators {
+  github: string
+  dooray: string
+}
 
 // 두 생성기가 모두 있는 첫 content-preview 폴더를 고른다. 없으면 null 이다
 export function findPreviewGenerators(bundle = BUNDLE): PreviewGenerators | null {
@@ -29,7 +33,9 @@ const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 export function postPreviewHint(bundle = BUNDLE): string {
   const found = findPreviewGenerators(bundle)
   if (!found) return POST_PREVIEW_FALLBACK
-  return 'post 미리보기는 head 에 content-preview 표지가 있는 HTML 만 받는다. 다른 플러그인 설치본의 content-preview 는 표지를 넣지 않을 수 있으니 orch 와 같은 설치본의 생성기로 만든다. '
-    + `GitHub 글: node ${quote(found.github)} --type pr --repo <owner/repo> --title <제목> --md-file <본문.md> --out <미리보기.html>, `
-    + `Dooray 글: node ${quote(found.dooray)} --mode comment --author <작성자> --title <제목> --md-file <본문.md> --out <미리보기.html> 로 만든 파일을 --preview 로 준다`
+  return (
+    'post 미리보기는 head 에 content-preview 표지가 있는 HTML 만 받는다. 다른 플러그인 설치본의 content-preview 는 표지를 넣지 않을 수 있으니 orch 와 같은 설치본의 생성기로 만든다. ' +
+    `GitHub 글: node ${quote(found.github)} --type pr --repo <owner/repo> --title <제목> --md-file <본문.md> --out <미리보기.html>, ` +
+    `Dooray 글: node ${quote(found.dooray)} --mode comment --author <작성자> --title <제목> --md-file <본문.md> --out <미리보기.html> 로 만든 파일을 --preview 로 준다`
+  )
 }

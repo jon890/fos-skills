@@ -36,7 +36,10 @@ test('번호 없이 단계 글을 고치면 선택한 단계 번호를 붙이고
   const b = board({ id: 'a', status: 'doing', next: ['1. 구현', { text: '2. 머지', done: true }] })
   const result = applyOp({ kind: 'step-edit', id: 'a', number: 2, text: '변경 내용 확인' }, b)
   assert.equal(result.ok && result.changed, true)
-  assert.deepEqual(b.items[0].next, [{ text: '1. 구현', done: false }, { text: '2. 변경 내용 확인', done: true }])
+  assert.deepEqual(b.items[0].next, [
+    { text: '1. 구현', done: false },
+    { text: '2. 변경 내용 확인', done: true },
+  ])
 })
 
 test('단계 번호를 생략해도 쉼표가 든 기다림 조건을 거절한다', () => {
@@ -75,7 +78,10 @@ test('없는 항목의 step 은 no-item 으로 거절하고 보드가 그대로�
 })
 
 test('진행률 없는 doing 은 needs-progress, 줄 규칙 위반 step-add 는 line-rule, 다른 지문의 set 은 stale 이다', () => {
-  const kind = (b: Board, op: Parameters<typeof applyOp>[0]) => { const r = applyOp(op, b); return r.ok ? 'ok' : r.refusal.kind }
+  const kind = (b: Board, op: Parameters<typeof applyOp>[0]) => {
+    const r = applyOp(op, b)
+    return r.ok ? 'ok' : r.refusal.kind
+  }
   assert.equal(kind(board({ id: 'a', status: 'wait' }), { kind: 'set', id: 'a', status: 'doing' }), 'needs-progress')
   assert.equal(kind(board({ id: 'a', status: 'doing', next: ['1. 구현'] }), { kind: 'step-add', id: 'a', text: '가'.repeat(81) }), 'line-rule')
   assert.equal(kind(board({ id: 'a', status: 'doing', next: ['1. 구현'] }), { kind: 'set', id: 'a', detail: ['1. 새 줄'], guard: { rev: 'other' } }), 'stale')
@@ -96,7 +102,10 @@ test('사건 단계 글이 바뀐 경고 뒤 진행률 없음으로 거절되면
   const result = applyOp({ kind: 'set', id: 'a', status: 'doing', detail: ['참고 줄'] }, b)
   assert.equal(result.ok, false)
   assert.equal(!result.ok && result.refusal.kind, 'needs-progress')
-  assert.deepEqual(result.warnings.map((one) => one.kind), ['stage-text'])
+  assert.deepEqual(
+    result.warnings.map((one) => one.kind),
+    ['stage-text'],
+  )
 })
 
 test('pr-row-sync 의 facts 가 JSON 이 아니면 invalid 와 지금 글로 거절하고, 해석한 값도 받는다', () => {
@@ -116,13 +125,27 @@ test('지울 것이 없는 clear-done --all 은 바뀐 것 없이 결과 값만 
 test('stepsOf 는 단계 줄과 단계 밖 줄의 mark 번호를 나눠 준다', () => {
   const b = board({ id: 'a', status: 'doing', details: ['참고', '1. 구현', { text: '2. 머지', done: true }], next: ['다음 할 일'] })
   const { steps, outside } = stepsOf(b.items[0])
-  assert.deepEqual(steps, [{ number: 1, done: false, text: '1. 구현' }, { number: 2, done: true, text: '2. 머지' }])
-  assert.deepEqual(outside.map((one) => [one.mark, one.line.text]), [[1, '참고'], [4, '다음 할 일']])
+  assert.deepEqual(steps, [
+    { number: 1, done: false, text: '1. 구현' },
+    { number: 2, done: true, text: '2. 머지' },
+  ])
+  assert.deepEqual(
+    outside.map((one) => [one.mark, one.line.text]),
+    [
+      [1, '참고'],
+      [4, '다음 할 일'],
+    ],
+  )
 })
 
 test('PR 번호나 명령 없이 넘긴 step-check 동작은 예외 대신 invalid 로 거절한다', () => {
   const b = board({ id: 'a', status: 'doing', next: ['1. 배포 뒤 확인'] })
-  for (const op of [{ run: 'curl x', expect: 'ok' }, { run: ' ', expect: 'ok', pr: '3' }, { run: 'curl x', expect: '', pr: '3' }, { run: 'curl x', expect: 'ok', pr: '1, 2' }]) {
+  for (const op of [
+    { run: 'curl x', expect: 'ok' },
+    { run: ' ', expect: 'ok', pr: '3' },
+    { run: 'curl x', expect: '', pr: '3' },
+    { run: 'curl x', expect: 'ok', pr: '1, 2' },
+  ]) {
     const result = applyOp({ kind: 'step-check', id: 'a', number: 1, ...op }, b)
     assert.equal(!result.ok && result.refusal.kind, 'invalid', JSON.stringify(op))
   }

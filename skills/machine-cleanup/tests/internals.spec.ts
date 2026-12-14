@@ -11,16 +11,63 @@ import { gapBytes, parseDuBytes, parseTrimBytes, parseUsedBytes, shouldRetry, tr
 import { classifyImage, normalizeImage, rmiTarget, shortId } from '../scripts/docker_images.ts'
 import { classifyKind, classifyVolume, parseCreated, parseSize, peekCount, pickPeekImage, summarizeKinds } from '../scripts/docker_volumes.ts'
 import { readFirstLines } from '../scripts/io.ts'
-import { abspath, basename, dirname, dumpJson, expanduser, fromIsoFormat, loadJson, mktimeLocal, normpath, parsePyFloat, PyFloat, pyFixed, pyFloatRepr, pyFloorDiv, pyG, pyRound, splitWhitespace } from '../scripts/pylike.ts'
+import {
+  abspath,
+  basename,
+  dirname,
+  dumpJson,
+  expanduser,
+  fromIsoFormat,
+  loadJson,
+  mktimeLocal,
+  normpath,
+  parsePyFloat,
+  PyFloat,
+  pyFixed,
+  pyFloatRepr,
+  pyFloorDiv,
+  pyG,
+  pyRound,
+  splitWhitespace,
+} from '../scripts/pylike.ts'
 import { classifyBranch, classifyWorktree, judgePr, parseBranches, parseStashBranches, parseWorktrees } from '../scripts/survey_git.ts'
 import { ancestors, groupHelpers, isAgent, orphanBuckets, parseEtime, parseLsofCwd, parsePs } from '../scripts/survey_sessions.ts'
-import { ageDays, appName, codexReleaseRows, commandsUsing, formatMiseRow, groupByTool, humanKb, isUpdaterDir, miseAliases, miseDataDir, miseVersionRows, newestMtime, parseDuKb, parseMisePrunable, parseVmStat, pendingMarks, rssByApp, topDirs, updaterVerdict } from '../scripts/survey_system.ts'
+import {
+  ageDays,
+  appName,
+  codexReleaseRows,
+  commandsUsing,
+  formatMiseRow,
+  groupByTool,
+  humanKb,
+  isUpdaterDir,
+  miseAliases,
+  miseDataDir,
+  miseVersionRows,
+  newestMtime,
+  parseDuKb,
+  parseMisePrunable,
+  parseVmStat,
+  pendingMarks,
+  rssByApp,
+  topDirs,
+  updaterVerdict,
+} from '../scripts/survey_system.ts'
 
 describe('pylike: 서식', () => {
   test('{x:.Nf} 는 정확히 반인 값을 짝수로 반올림한다', () => {
-    assert.deepEqual([0.5, 1.5, 2.5, 3.5, -0.5, 0.25, 0.75, 1.25].map((x) => pyFixed(x, 0)), ['0', '2', '2', '4', '-0', '0', '1', '1'])
-    assert.deepEqual([0.125, 0.375, 1.25, 1.75, 2.675, 0.05, 0.15].map((x) => pyFixed(x, 2)), ['0.12', '0.38', '1.25', '1.75', '2.67', '0.05', '0.15'])
-    assert.deepEqual([1.25, 1.75, 0.25, 12.5].map((x) => pyFixed(x, 1)), ['1.2', '1.8', '0.2', '12.5'])
+    assert.deepEqual(
+      [0.5, 1.5, 2.5, 3.5, -0.5, 0.25, 0.75, 1.25].map((x) => pyFixed(x, 0)),
+      ['0', '2', '2', '4', '-0', '0', '1', '1'],
+    )
+    assert.deepEqual(
+      [0.125, 0.375, 1.25, 1.75, 2.675, 0.05, 0.15].map((x) => pyFixed(x, 2)),
+      ['0.12', '0.38', '1.25', '1.75', '2.67', '0.05', '0.15'],
+    )
+    assert.deepEqual(
+      [1.25, 1.75, 0.25, 12.5].map((x) => pyFixed(x, 1)),
+      ['1.2', '1.8', '0.2', '12.5'],
+    )
   })
 
   test('음수 0 과 반올림해 0 이 되는 음수는 부호를 남긴다', () => {
@@ -30,7 +77,10 @@ describe('pylike: 서식', () => {
   })
 
   test('nan 과 inf', () => {
-    assert.deepEqual([NaN, Infinity, -Infinity].map((x) => pyFixed(x, 1)), ['nan', 'inf', '-inf'])
+    assert.deepEqual(
+      [NaN, Infinity, -Infinity].map((x) => pyFixed(x, 1)),
+      ['nan', 'inf', '-inf'],
+    )
     assert.deepEqual([NaN, Infinity, -Infinity].map(pyG), ['nan', 'inf', '-inf'])
   })
 
@@ -41,20 +91,51 @@ describe('pylike: 서식', () => {
   })
 
   test('{x:g} 는 유효숫자 6자리와 지수 꼴 경계를 따른다', () => {
-    assert.deepEqual([14, 0.5, 14.123456789, 100000, 123456, 1234567, 1e6, 1e16, 0.0001, 0.00001234, 1e-7, 24, 76.5, 0.1 + 0.2, 999999.5, 1 / 3].map(pyG), ['14', '0.5', '14.1235', '100000', '123456', '1.23457e+06', '1e+06', '1e+16', '0.0001', '1.234e-05', '1e-07', '24', '76.5', '0.3', '1e+06', '0.333333'])
+    assert.deepEqual([14, 0.5, 14.123456789, 100000, 123456, 1234567, 1e6, 1e16, 0.0001, 0.00001234, 1e-7, 24, 76.5, 0.1 + 0.2, 999999.5, 1 / 3].map(pyG), [
+      '14',
+      '0.5',
+      '14.1235',
+      '100000',
+      '123456',
+      '1.23457e+06',
+      '1e+06',
+      '1e+16',
+      '0.0001',
+      '1.234e-05',
+      '1e-07',
+      '24',
+      '76.5',
+      '0.3',
+      '1e+06',
+      '0.333333',
+    ])
     assert.equal(pyG(0), '0')
     assert.equal(pyG(-0), '-0')
     assert.equal(pyG(-14.5), '-14.5')
   })
 
   test('repr(float) 는 정수 값도 .0 을 붙이고 지수 경계는 16 이다', () => {
-    assert.deepEqual([24, 51.07, 0, 1e15, 1e16, 1e-4, 1e-5, 123456789012345680000, 0.1 + 0.2, -3].map(pyFloatRepr), ['24.0', '51.07', '0.0', '1000000000000000.0', '1e+16', '0.0001', '1e-05', '1.2345678901234568e+20', '0.30000000000000004', '-3.0'])
+    assert.deepEqual([24, 51.07, 0, 1e15, 1e16, 1e-4, 1e-5, 123456789012345680000, 0.1 + 0.2, -3].map(pyFloatRepr), [
+      '24.0',
+      '51.07',
+      '0.0',
+      '1000000000000000.0',
+      '1e+16',
+      '0.0001',
+      '1e-05',
+      '1.2345678901234568e+20',
+      '0.30000000000000004',
+      '-3.0',
+    ])
     assert.equal(pyFloatRepr(-0), '-0.0')
     assert.deepEqual([NaN, Infinity, -Infinity].map(pyFloatRepr), ['NaN', 'Infinity', '-Infinity'])
   })
 
   test('round(x, 2) 는 정확한 십진 값을 짝수 쪽으로 반올림한다', () => {
-    assert.deepEqual([0.125, 2.675, 76.5, 51.068055, 0.0083333].map((x) => pyRound(x, 2)), [0.12, 2.67, 76.5, 51.07, 0.01])
+    assert.deepEqual(
+      [0.125, 2.675, 76.5, 51.068055, 0.0083333].map((x) => pyRound(x, 2)),
+      [0.12, 2.67, 76.5, 51.07, 0.01],
+    )
   })
 
   test('float 의 // 는 fmod 로 보정한다', () => {
@@ -64,7 +145,21 @@ describe('pylike: 서식', () => {
 
 describe('pylike: 변환', () => {
   test('float(str)', () => {
-    const ok: [string, number][] = [['1', 1], ['1.5', 1.5], [' 3 ', 3], ['1_0', 10], ['+.5', 0.5], ['5.', 5], ['1e1', 10], ['1E-2', 0.01], ['١٢', 12], ['inf', Infinity], ['-Infinity', -Infinity], ['1e400', Infinity], ['1_0.0_1', 10.01]]
+    const ok: [string, number][] = [
+      ['1', 1],
+      ['1.5', 1.5],
+      [' 3 ', 3],
+      ['1_0', 10],
+      ['+.5', 0.5],
+      ['5.', 5],
+      ['1e1', 10],
+      ['1E-2', 0.01],
+      ['١٢', 12],
+      ['inf', Infinity],
+      ['-Infinity', -Infinity],
+      ['1e400', Infinity],
+      ['1_0.0_1', 10.01],
+    ]
     for (const [text, value] of ok) assert.equal(parsePyFloat(text), value, text)
     assert.ok(Number.isNaN(parsePyFloat('NaN')))
     for (const bad of ['', '1__0', '_1', '1_', '0x10', '1e', '--5', 'infinit', '1.2.3', ' ', '.', 'e1']) assert.throws(() => parsePyFloat(bad), undefined, bad)
@@ -98,7 +193,18 @@ describe('pylike: 변환', () => {
 
 describe('pylike: 경로', () => {
   test('normpath 는 os.path.normpath 와 같다', () => {
-    const cases: [string, string][] = [['', '.'], ['/', '/'], ['//', '//'], ['///a', '/a'], ['a/../..', '..'], ['/a/b/../c/', '/a/c'], ['//a//b/./c', '//a/b/c'], ['a/', 'a'], ['../a', '../a'], ['/..', '/']]
+    const cases: [string, string][] = [
+      ['', '.'],
+      ['/', '/'],
+      ['//', '//'],
+      ['///a', '/a'],
+      ['a/../..', '..'],
+      ['/a/b/../c/', '/a/c'],
+      ['//a//b/./c', '//a/b/c'],
+      ['a/', 'a'],
+      ['../a', '../a'],
+      ['/..', '/'],
+    ]
     for (const [input, expected] of cases) assert.equal(normpath(input), expected, JSON.stringify(input))
   })
 
@@ -165,7 +271,17 @@ describe('cli: nargs=+ 와 extend', () => {
   })
 
   test('값 누락과 잘못된 값은 사용법 오류다', () => {
-    for (const argv of [['F', '--only'], ['F', '--only', '--flag'], ['--only', 'a', 'F'], ['F', '--only', 'a', 'z'], ['F', '--n', '1.5'], ['F', '--f', 'x'], ['F', '--n', '--', '1'], ['F', '--kind', 'x', '--', 'y']]) assert.throws(() => parse(...argv), UsageError, argv.join(' '))
+    for (const argv of [
+      ['F', '--only'],
+      ['F', '--only', '--flag'],
+      ['--only', 'a', 'F'],
+      ['F', '--only', 'a', 'z'],
+      ['F', '--n', '1.5'],
+      ['F', '--f', 'x'],
+      ['F', '--n', '--', '1'],
+      ['F', '--kind', 'x', '--', 'y'],
+    ])
+      assert.throws(() => parse(...argv), UsageError, argv.join(' '))
     assert.throws(() => parse('F', '--only'), /expected at least one argument/)
     assert.throws(() => parse('F', '--only', 'z'), /invalid choice: 'z' \(choose from 'a', 'b'\)/)
     assert.throws(() => parse('F', '--f', 'x'), /invalid float value: 'x'/)
@@ -210,14 +326,22 @@ describe('colima_trim', () => {
     const sleeps: number[] = []
     const measures = gaps.map((g): Measure => [g * GIB + 10 * GIB, 10 * GIB, 0])
     let at = 0
-    const result = trimUntilDone(() => ((now += step), 0), () => measures[Math.min(at++, measures.length - 1)], 4 * GIB, maxAttempts, interval, maxSeconds, {
-      clock: () => now,
-      sleep: (sec) => {
-        sleeps.push(sec)
-        now += sec
+    const result = trimUntilDone(
+      () => ((now += step), 0),
+      () => measures[Math.min(at++, measures.length - 1)],
+      4 * GIB,
+      maxAttempts,
+      interval,
+      maxSeconds,
+      {
+        clock: () => now,
+        sleep: (sec) => {
+          sleeps.push(sec)
+          now += sec
+        },
+        out: () => {},
       },
-      out: () => {},
-    })
+    )
     return { result, sleeps, elapsed: now }
   }
 
@@ -244,7 +368,10 @@ describe('docker_volumes', () => {
   const HOUR = 3600
 
   test('크기와 생성 시각 읽기', () => {
-    assert.deepEqual(['256.6MB', '0B', '12kB', '1.5GB', 'N/A', null, '1 GB', ' 3MB '].map((s) => parseSize(s)), [256_600_000, 0, 12_000, 1_500_000_000, null, null, 1_000_000_000, 3_000_000])
+    assert.deepEqual(
+      ['256.6MB', '0B', '12kB', '1.5GB', 'N/A', null, '1 GB', ' 3MB '].map((s) => parseSize(s)),
+      [256_600_000, 0, 12_000, 1_500_000_000, null, null, 1_000_000_000, 3_000_000],
+    )
     assert.equal(parseCreated('2026-10-14T22:14:51+09:00'), parseCreated('2026-10-14T13:14:51+00:00'))
     assert.equal(parseCreated('not a date'), null)
     assert.equal(parseCreated(null), null)
@@ -257,7 +384,15 @@ describe('docker_volumes', () => {
   })
 
   test('종류 판정과 합계', () => {
-    assert.deepEqual([['PG_VERSION', 'base'], ['ibdata1', 'mysql'], ['#innodb_redo'], ['auto.cnf'], ['SOUL.md'], ['gersang.db'], []].map(classifyKind), ['postgres', 'mysql', 'mysql', 'mysql', 'other', 'other', 'other'])
+    assert.deepEqual([['PG_VERSION', 'base'], ['ibdata1', 'mysql'], ['#innodb_redo'], ['auto.cnf'], ['SOUL.md'], ['gersang.db'], []].map(classifyKind), [
+      'postgres',
+      'mysql',
+      'mysql',
+      'mysql',
+      'other',
+      'other',
+      'other',
+    ])
     const items = [
       { name: 'a', created_ts: 0, class: '후보', kind: 'postgres', size_bytes: 10 },
       { name: 'b', created_ts: 0, class: '후보', kind: 'postgres', size_bytes: 5 },
@@ -307,7 +442,10 @@ describe('survey_git 분류', () => {
 
   test('워크트리', () => {
     assert.equal(classifyWorktree(wt({ merged: true })), '제거 후보')
-    assert.deepEqual([{ dirty: 1 }, { stash: 1 }, { in_use: true }].map((e) => classifyWorktree(wt({ merged: true, ...e }))), ['유지', '유지', '유지'])
+    assert.deepEqual(
+      [{ dirty: 1 }, { stash: 1 }, { in_use: true }].map((e) => classifyWorktree(wt({ merged: true, ...e }))),
+      ['유지', '유지', '유지'],
+    )
     assert.equal(classifyWorktree(wt({ prunable: true })), '기록만 남음')
     assert.equal(classifyWorktree(wt({ upstream_gone: true })), 'PR 확인 필요')
     assert.equal(classifyWorktree(wt()), '유지')
@@ -339,7 +477,10 @@ describe('survey_git 분류', () => {
   })
 
   test('judgePr', () => {
-    const prs = [{ number: 1, headRefOid: 'aaa' }, { number: 2, headRefOid: 'bbb' }]
+    const prs = [
+      { number: 1, headRefOid: 'aaa' },
+      { number: 2, headRefOid: 'bbb' },
+    ]
     assert.deepEqual([judgePr('bbb', prs), judgePr('ccc', prs), judgePr('ccc', []), judgePr('aaa', null)], ['merged', 'diverged', null, 'error'])
   })
 
@@ -347,13 +488,32 @@ describe('survey_git 분류', () => {
     const rows = parseBranches('a\t\t1\t\torigin/a\tdeadbeef\nb\t\t2\t\t\n')
     assert.equal(rows[0].tip, 'deadbeef')
     assert.equal(rows[1].tip, null)
-    assert.deepEqual(parseBranches('a\t[gone]\t100\t\nb\t\t200\t/w\n').map((r) => [r.upstream_gone, r.worktreepath, r.has_upstream]), [[true, '', false], [false, '/w', false]])
+    assert.deepEqual(
+      parseBranches('a\t[gone]\t100\t\nb\t\t200\t/w\n').map((r) => [r.upstream_gone, r.worktreepath, r.has_upstream]),
+      [
+        [true, '', false],
+        [false, '/w', false],
+      ],
+    )
     assert.equal(parseBranches('a\t\t1\t\torigin/a\n')[0].has_upstream, true)
     assert.equal(parseBranches('a\t\tx\t\n')[0].commit_ts, 0)
     assert.deepEqual(parseBranches('short\t\t1\n\n\t\t1\t\n'), [])
-    assert.deepEqual(parseStashBranches('WIP on feat/x: abc msg\nOn feat/x: manual\nWIP on main: def other\nOn (no branch): z\nweird\n'), new Map([['feat/x', 2], ['main', 1]]))
+    assert.deepEqual(
+      parseStashBranches('WIP on feat/x: abc msg\nOn feat/x: manual\nWIP on main: def other\nOn (no branch): z\nweird\n'),
+      new Map([
+        ['feat/x', 2],
+        ['main', 1],
+      ]),
+    )
     const items = parseWorktrees('worktree /r\nHEAD abc\nbranch refs/heads/main\n\nworktree /r/w\nHEAD def\nbranch refs/heads/feat/x\nprunable gone\n\nworktree /r/d\nHEAD 123\ndetached\n')
-    assert.deepEqual(items.map((i) => [i.path, i.head, i.branch, i.prunable, i.detached]), [['/r', 'abc', 'main', false, false], ['/r/w', 'def', 'feat/x', true, false], ['/r/d', '123', null, false, true]])
+    assert.deepEqual(
+      items.map((i) => [i.path, i.head, i.branch, i.prunable, i.detached]),
+      [
+        ['/r', 'abc', 'main', false, false],
+        ['/r/w', 'def', 'feat/x', true, false],
+        ['/r/d', '123', null, false, true],
+      ],
+    )
   })
 })
 
@@ -367,8 +527,28 @@ describe('survey_sessions 내부', () => {
   })
 
   test('조상은 PID 1 에서 멈추고 순환에도 끝난다', () => {
-    assert.deepEqual(ancestors(30, new Map([[30, 20], [20, 10], [10, 1], [1, 0]])), new Set([30, 20, 10, 1]))
-    assert.deepEqual(ancestors(5, new Map([[5, 6], [6, 5]])), new Set([5, 6]))
+    assert.deepEqual(
+      ancestors(
+        30,
+        new Map([
+          [30, 20],
+          [20, 10],
+          [10, 1],
+          [1, 0],
+        ]),
+      ),
+      new Set([30, 20, 10, 1]),
+    )
+    assert.deepEqual(
+      ancestors(
+        5,
+        new Map([
+          [5, 6],
+          [6, 5],
+        ]),
+      ),
+      new Set([5, 6]),
+    )
   })
 
   test('에이전트 판정은 실행 파일 이름이다', () => {
@@ -384,7 +564,13 @@ describe('survey_sessions 내부', () => {
   })
 
   test('lsof 와 ps 읽기', () => {
-    assert.deepEqual(parseLsofCwd('p12\nn/a/b\np13\nn/c\n'), new Map([[12, '/a/b'], [13, '/c']]))
+    assert.deepEqual(
+      parseLsofCwd('p12\nn/a/b\np13\nn/c\n'),
+      new Map([
+        [12, '/a/b'],
+        [13, '/c'],
+      ]),
+    )
     const rows = parsePs('  10     1 01:00:00 ttys001  2048  1.5 /bin/claude --x\nbad line\n')
     assert.deepEqual([rows.length, rows[0].pid, rows[0].hours, rows[0].command], [1, 10, 1, '/bin/claude --x'])
   })
@@ -392,8 +578,21 @@ describe('survey_sessions 내부', () => {
   test('묶음은 누적이다', () => {
     const now = 1_000_000_000
     const day = 86400
-    const orphans = [{ newest_mtime: now - day, size_bytes: 1 }, { newest_mtime: now - 5 * day, size_bytes: 10 }, { newest_mtime: now - 10 * day, size_bytes: 100 }, { newest_mtime: now - 40 * day, size_bytes: 1000 }]
-    assert.deepEqual(orphanBuckets(orphans, now), new Map([[3, [3, 1110]], [7, [2, 1100]], [14, [1, 1000]], [30, [1, 1000]]]))
+    const orphans = [
+      { newest_mtime: now - day, size_bytes: 1 },
+      { newest_mtime: now - 5 * day, size_bytes: 10 },
+      { newest_mtime: now - 10 * day, size_bytes: 100 },
+      { newest_mtime: now - 40 * day, size_bytes: 1000 },
+    ]
+    assert.deepEqual(
+      orphanBuckets(orphans, now),
+      new Map([
+        [3, [3, 1110]],
+        [7, [2, 1100]],
+        [14, [1, 1000]],
+        [30, [1, 1000]],
+      ]),
+    )
   })
 
   test('첫 50줄만 읽고 줄바꿈은 \\n, \\r, \\r\\n 이다', () => {
@@ -416,16 +615,43 @@ describe('survey_system 내부', () => {
   })
 
   test('du 파싱과 정렬', () => {
-    assert.deepEqual(parseDuKb('100\t/a/b c\nnot a row\n\n7\t/a/d\n'), [[100, '/a/b c'], [7, '/a/d']])
-    assert.deepEqual(topDirs([[5, '/b'], [9, '/a'], [5, '/a2'], [1, '/z']], 3), [[9, '/a'], [5, '/a2'], [5, '/b']])
-    assert.deepEqual(topDirs(parseDuKb('10\t/h/.cache\n20\t/h/proj\n'), 5).map((r) => r[1]), ['/h/proj', '/h/.cache'])
+    assert.deepEqual(parseDuKb('100\t/a/b c\nnot a row\n\n7\t/a/d\n'), [
+      [100, '/a/b c'],
+      [7, '/a/d'],
+    ])
+    assert.deepEqual(
+      topDirs(
+        [
+          [5, '/b'],
+          [9, '/a'],
+          [5, '/a2'],
+          [1, '/z'],
+        ],
+        3,
+      ),
+      [
+        [9, '/a'],
+        [5, '/a2'],
+        [5, '/b'],
+      ],
+    )
+    assert.deepEqual(
+      topDirs(parseDuKb('10\t/h/.cache\n20\t/h/proj\n'), 5).map((r) => r[1]),
+      ['/h/proj', '/h/.cache'],
+    )
   })
 
   test('앱 이름과 RSS 합계', () => {
     assert.equal(appName('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --x'), 'Google Chrome')
     assert.equal(appName('/usr/bin/python3 script.py'), 'python3')
     assert.equal(appName(''), '?')
-    assert.deepEqual(rssByApp('100 /A/Foo.app/Contents/x\n 50 /A/Foo.app/Contents/y\n  7 /bin/zsh -l\nbad row\n12\n'), new Map([['Foo', 150], ['zsh', 7]]))
+    assert.deepEqual(
+      rssByApp('100 /A/Foo.app/Contents/x\n 50 /A/Foo.app/Contents/y\n  7 /bin/zsh -l\nbad row\n12\n'),
+      new Map([
+        ['Foo', 150],
+        ['zsh', 7],
+      ]),
+    )
   })
 
   test('vm_stat', () => {
@@ -442,13 +668,29 @@ describe('survey_system 내부', () => {
     assert.ok(updaterVerdict(['pending']).startsWith('유지'))
   })
 
-  const OUT = 'mise pruned configuration links [dryrun]\nmise gradle@9.5.0 is prunable: no tracked config or tool stub requires gradle\nmise gradle@9.5.0 [dryrun]   uninstall\nmise gradle@9.7.1 is prunable: no tracked config or tool stub requires gradle\nmise maven@3.9.11 is prunable: maven is required at 3.9.15 by ~/.config/mise/config.toml\nmise node@20.1.0 is prunable: x\ngarbage line\n'
+  const OUT =
+    'mise pruned configuration links [dryrun]\nmise gradle@9.5.0 is prunable: no tracked config or tool stub requires gradle\nmise gradle@9.5.0 [dryrun]   uninstall\nmise gradle@9.7.1 is prunable: no tracked config or tool stub requires gradle\nmise maven@3.9.11 is prunable: maven is required at 3.9.15 by ~/.config/mise/config.toml\nmise node@20.1.0 is prunable: x\ngarbage line\n'
 
   test('mise prune 파싱', () => {
     const rows = parseMisePrunable(OUT)
-    assert.deepEqual(rows.map(([t, v]) => [t, v]), [['gradle', '9.5.0'], ['gradle', '9.7.1'], ['maven', '3.9.11'], ['node', '20.1.0']])
+    assert.deepEqual(
+      rows.map(([t, v]) => [t, v]),
+      [
+        ['gradle', '9.5.0'],
+        ['gradle', '9.7.1'],
+        ['maven', '3.9.11'],
+        ['node', '20.1.0'],
+      ],
+    )
     assert.ok(rows[2][2].startsWith('maven is required at 3.9.15'))
-    assert.deepEqual([...groupByTool(rows)], [['gradle', ['9.5.0', '9.7.1']], ['maven', ['3.9.11']], ['node', ['20.1.0']]])
+    assert.deepEqual(
+      [...groupByTool(rows)],
+      [
+        ['gradle', ['9.5.0', '9.7.1']],
+        ['maven', ['3.9.11']],
+        ['node', ['20.1.0']],
+      ],
+    )
     assert.deepEqual(parseMisePrunable('mise scanning tracked configs ✓ done\n'), [])
   })
 
@@ -456,9 +698,18 @@ describe('survey_system 내부', () => {
 
   test('실행중 판정은 설치 경로 뒤 / 까지 본다', () => {
     const grouped = new Map([['node', ['22.23.4', '24.15.0']]])
-    const sizes = new Map([[`${D}/installs/node/24.15.0`, 3 * 1024 * 1024], [`${D}/installs/node/22.23.4`, 208 * 1024]])
+    const sizes = new Map([
+      [`${D}/installs/node/24.15.0`, 3 * 1024 * 1024],
+      [`${D}/installs/node/22.23.4`, 208 * 1024],
+    ])
     const rows = miseVersionRows(grouped, D, sizes, `${D}/installs/node/24.15.0/bin/node /h/.claude/hud/omc-hud.mjs\n`)
-    assert.deepEqual(rows.map((r) => [r.version, r.running]), [['22.23.4', false], ['24.15.0', true]])
+    assert.deepEqual(
+      rows.map((r) => [r.version, r.running]),
+      [
+        ['22.23.4', false],
+        ['24.15.0', true],
+      ],
+    )
     assert.deepEqual(rows.map(formatMiseRow), ['  208M  node 22.23.4', '  3.0G  node 24.15.0  실행중'])
     assert.equal(miseVersionRows(new Map([['node', ['24.15.0']]]), D, new Map(), `${D}/installs/node/24.15.01/bin/node x\n`)[0].running, false)
     assert.equal(formatMiseRow(miseVersionRows(new Map([['gradle', ['9.8.0']]]), D, new Map(), '')[0]), '    없음  gradle 9.8.0')
@@ -470,7 +721,13 @@ describe('survey_system 내부', () => {
     assert.equal(miseVersionRows(new Map([['node', ['24.15.0']]]), D, new Map(), ps, new Map([[v, [`${D}/installs/node/24.15`]]]))[0].running, true)
     assert.equal(miseVersionRows(new Map([['node', ['24.15.0']]]), D, new Map(), ps)[0].running, false)
     const rows = miseVersionRows(new Map([['node', ['24.15.0', '24.22.1']]]), D, new Map(), `${D}/installs/node/24/bin/node x\n`, new Map([[`${D}/installs/node/24.22.1`, [`${D}/installs/node/24`]]]))
-    assert.deepEqual(rows.map((r) => [r.version, r.running]), [['24.15.0', false], ['24.22.1', true]])
+    assert.deepEqual(
+      rows.map((r) => [r.version, r.running]),
+      [
+        ['24.15.0', false],
+        ['24.22.1', true],
+      ],
+    )
   })
 
   test('별칭 링크는 설치 폴더 안의 심볼릭 링크에서 읽는다', () => {
@@ -493,9 +750,27 @@ describe('survey_system 내부', () => {
 
   test('Codex 릴리스 행', () => {
     const base = '/h/.codex/packages/standalone/releases'
-    const rows = codexReleaseRows(new Map([[`${base}/0.3`, 300], [`${base}/0.1`, 100], [`${base}/0.2`, 200]]), `${base}/0.3`, `${base}/0.2/bin/codex serve\n/other/path/0.3/bin/codex\n`)
-    assert.deepEqual(rows.map((r) => [r.path.split('/').at(-1), r.current, r.running]), [['0.1', false, false], ['0.2', false, true], ['0.3', true, false]])
-    assert.deepEqual(codexReleaseRows(new Map([['/r/a', 1]]), null, '').map((r) => [r.current, r.running]), [[false, false]])
+    const rows = codexReleaseRows(
+      new Map([
+        [`${base}/0.3`, 300],
+        [`${base}/0.1`, 100],
+        [`${base}/0.2`, 200],
+      ]),
+      `${base}/0.3`,
+      `${base}/0.2/bin/codex serve\n/other/path/0.3/bin/codex\n`,
+    )
+    assert.deepEqual(
+      rows.map((r) => [r.path.split('/').at(-1), r.current, r.running]),
+      [
+        ['0.1', false, false],
+        ['0.2', false, true],
+        ['0.3', true, false],
+      ],
+    )
+    assert.deepEqual(
+      codexReleaseRows(new Map([['/r/a', 1]]), null, '').map((r) => [r.current, r.running]),
+      [[false, false]],
+    )
   })
 
   test('경과 일수와 가장 늦은 수정 시각', () => {
@@ -549,7 +824,17 @@ describe('delete_sessions 입력 검사', () => {
     const file = write(join(old, 'a.jsonl'), `${JSON.stringify({ cwd: gone })}\n`)
     const t = Math.floor(Date.now() / 1000) - 30 * 86400
     utimesSync(file, t, t)
-    const input = write(join(box.root, 'o.json'), JSON.stringify({ base, created: t, orphans: [{ path: old, cwd: gone, newest_mtime: t, size_bytes: 1 }, { path: old, cwd: gone, newest_mtime: 'x' }] }))
+    const input = write(
+      join(box.root, 'o.json'),
+      JSON.stringify({
+        base,
+        created: t,
+        orphans: [
+          { path: old, cwd: gone, newest_mtime: t, size_bytes: 1 },
+          { path: old, cwd: gone, newest_mtime: 'x' },
+        ],
+      }),
+    )
     const done = box.run('delete_sessions', [input, '--older-than-days', '14', '--apply'])
     assert.equal(done.code, 2)
     assert.ok(existsSync(old))

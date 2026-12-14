@@ -58,4 +58,3 @@ export function remoteTarget(pieces: string[], remote: Remote | null, localOnly:
   if (any(localOnly)) return { remote: false, why: 'local-only' }
   return { remote: true }
 }
-

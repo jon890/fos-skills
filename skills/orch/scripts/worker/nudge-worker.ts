@@ -9,15 +9,28 @@ import { retiredMain } from '../lib/retired.ts'
 function main(argv: string[]): number {
   const options = { terminal: { type: 'string' }, state: { type: 'boolean' }, classify: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } as const
   // 옛 --text/--msg-id 호출도 옵션 파싱 오류 대신 안내한다.
-  if (!argv.some(a => a === '--state' || a === '--classify' || a === '--help' || a === '-h')) return retiredMain('orch worker nudge')
+  if (!argv.some((a) => a === '--state' || a === '--classify' || a === '--help' || a === '-h')) return retiredMain('orch worker nudge')
   let values
-  try { values = parseArgs({ args: expandArgs(argv, options), options }).values }
-  catch (e) { console.error(String(e)); return 2 }
-  if (values.help) { console.log('사용법: orch worker screen <터미널> | nudge-worker.ts --classify'); return 0 }
-  if (values.classify) { console.log(classify(readFileSync(0, 'utf8').split(LINE_BREAK))); return 0 }
+  try {
+    values = parseArgs({ args: expandArgs(argv, options), options }).values
+  } catch (e) {
+    console.error(String(e))
+    return 2
+  }
+  if (values.help) {
+    console.log('사용법: orch worker screen <터미널> | nudge-worker.ts --classify')
+    return 0
+  }
+  if (values.classify) {
+    console.log(classify(readFileSync(0, 'utf8').split(LINE_BREAK)))
+    return 0
+  }
   if (!values.state || !values.terminal) return 2
   const got = orcaJson<Record<string, unknown>>(['terminal', 'read', '--terminal', values.terminal, '--screen'])
-  if (!got.ok) { console.error(got.error); return 5 }
+  if (!got.ok) {
+    console.error(got.error)
+    return 5
+  }
   console.log(classify(screenLines(got.data)))
   return 0
 }

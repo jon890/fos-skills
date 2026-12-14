@@ -73,25 +73,36 @@ export function watchFile(): string {
 }
 
 const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null)
-const object = (v: unknown): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, any> : {})
+const object = (v: unknown): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : {})
 
 export function readWatch(file: string): WatchState {
   let raw: Record<string, any> = {}
-  try { raw = object(JSON.parse(readFileSync(file, 'utf8'))) } catch { /* 없거나 깨졌으면 처음부터 */ }
+  try {
+    raw = object(JSON.parse(readFileSync(file, 'utf8')))
+  } catch {
+    /* 없거나 깨졌으면 처음부터 */
+  }
   const repos: Record<string, RepoWatch> = {}
   for (const [repo, value] of Object.entries(object(raw.repos))) {
     const r = object(value)
-    repos[repo] = { checked_at: typeof r.checked_at === 'number' ? r.checked_at : null, announced: list(r.announced) ?? [], boarded: list(r.boarded) ?? list(r.announced) ?? [], tables: object(r.tables) }
+    repos[repo] = {
+      checked_at: typeof r.checked_at === 'number' ? r.checked_at : null,
+      announced: list(r.announced) ?? [],
+      boarded: list(r.boarded) ?? list(r.announced) ?? [],
+      tables: object(r.tables),
+    }
   }
   return {
     checked_at: typeof raw.checked_at === 'number' ? raw.checked_at : null,
     baseline: list(raw.baseline),
-    models: Array.isArray(raw.models) ? raw.models as CodexModel[] : null,
+    models: Array.isArray(raw.models) ? (raw.models as CodexModel[]) : null,
     found: list(raw.found) ?? [],
-    decided: Object.fromEntries(Object.entries(object(raw.decided)).flatMap(([slug, value]) => {
-      const d = object(value)
-      return typeof d.at === 'number' ? [[slug, { at: d.at, via: typeof d.via === 'string' ? d.via : '' }]] : []
-    })),
+    decided: Object.fromEntries(
+      Object.entries(object(raw.decided)).flatMap(([slug, value]) => {
+        const d = object(value)
+        return typeof d.at === 'number' ? [[slug, { at: d.at, via: typeof d.via === 'string' ? d.via : '' }]] : []
+      }),
+    ),
     repos,
   }
 }
@@ -137,9 +148,17 @@ export function olderList(state: WatchState, models: CodexModel[]): string | nul
 export function boardWriter(repo: string): (id: string, title: string) => BoardResult {
   return (id, title) => {
     let file: string
-    try { file = boardPath(repo) } catch (e) { return (e as Error).message }
+    try {
+      file = boardPath(repo)
+    } catch (e) {
+      return (e as Error).message
+    }
     if (!existsSync(file)) return BOARD_SKIPPED
-    try { if (readBoard(file).some((item) => item?.id === id)) return null } catch { /* 읽지 못하면 보드 명령이 판단한다 */ }
+    try {
+      if (readBoard(file).some((item) => item?.id === id)) return null
+    } catch {
+      /* 읽지 못하면 보드 명령이 판단한다 */
+    }
     const done = writeBoard(file, [{ kind: 'set', id, status: 'decide', fields: { title } }])
     return done.code === 0 ? null : (done.stderr || done.stdout).trim().split('\n').pop() || `종료 코드 ${done.code}`
   }
@@ -151,7 +170,14 @@ export function boardDecisions(repo: string): ReturnType<Decisions> {
   try {
     file = boardPath(repo)
     if (!existsSync(file)) return { ids: new Set(), via: file }
-    return { ids: new Set(readBoard(file).filter((item) => item?.status === 'done').map((item) => String(item.id))), via: file }
+    return {
+      ids: new Set(
+        readBoard(file)
+          .filter((item) => item?.status === 'done')
+          .map((item) => String(item.id)),
+      ),
+      via: file,
+    }
   } catch {
     return { ids: new Set(), via: file }
   }
@@ -180,70 +206,74 @@ export function watchModels(repo: string, opts: WatchOptions): void {
   const exec = opts.exec ?? run
   const board = opts.board ?? boardWriter(repo)
   mkdirSync(dirname(file), { recursive: true })
-  withFileLock(file, () => {
-    let state = readWatch(file)
-    if (state.checked_at === null || now - state.checked_at >= WATCH_MS) {
-      state = { ...state, checked_at: now }
-      const listed = exec([codexBin(), 'debug', 'models'], { timeoutMs: 30_000, maxBuffer: 64 * 1024 * 1024 })
-      const parsed = listed.code === 0 ? parseCodexModels(listed.stdout) : null
-      const older = parsed && parsed.failure === null ? olderList(state, parsed.models) : null
-      if (parsed && parsed.failure === null && older === null) state = newModels(state, parsed.models)
-      writeWatch(file, state)
-      if (older) opts.notify({ kind: 'MODEL-LIST-OLDER', text: older })
-    }
-    // 결정 기록은 목록을 다시 읽지 않는 틱에도 본다. 보드 항목을 닫은 뒤 보드를 옮겨도 결정이 남는다
-    const open = state.found.filter((slug) => !state.decided[slug])
-    if (open.length > 0) {
-      const done = (opts.decisions ?? (() => boardDecisions(repo)))()
-      const decided = open.filter((slug) => done.ids.has(modelItemId(slug)))
-      if (decided.length > 0) {
-        state = { ...state, decided: { ...state.decided, ...Object.fromEntries(decided.map((slug) => [slug, { at: now, via: done.via }])) } }
+  withFileLock(
+    file,
+    () => {
+      let state = readWatch(file)
+      if (state.checked_at === null || now - state.checked_at >= WATCH_MS) {
+        state = { ...state, checked_at: now }
+        const listed = exec([codexBin(), 'debug', 'models'], { timeoutMs: 30_000, maxBuffer: 64 * 1024 * 1024 })
+        const parsed = listed.code === 0 ? parseCodexModels(listed.stdout) : null
+        const older = parsed && parsed.failure === null ? olderList(state, parsed.models) : null
+        if (parsed && parsed.failure === null && older === null) state = newModels(state, parsed.models)
         writeWatch(file, state)
+        if (older) opts.notify({ kind: 'MODEL-LIST-OLDER', text: older })
       }
-    }
-    const mine: RepoWatch = state.repos[repo] ?? { checked_at: null, announced: [], boarded: [], tables: {} }
-    if (!state.models || (mine.checked_at !== null && state.checked_at !== null && mine.checked_at >= state.checked_at)) return
-    const models = state.models
-    const notices: Notice[] = []
-    for (const slug of state.found) {
-      // 결정한 모델은 알리지도 보드에 더하지도 않는다. 기록에는 넣어 결정 기록이 지워져도 이 저장소에 다시 알리지 않는다
-      if (state.decided[slug]) {
-        if (!mine.announced.includes(slug)) mine.announced.push(slug)
-        if (!mine.boarded.includes(slug)) mine.boarded.push(slug)
-        continue
+      // 결정 기록은 목록을 다시 읽지 않는 틱에도 본다. 보드 항목을 닫은 뒤 보드를 옮겨도 결정이 남는다
+      const open = state.found.filter((slug) => !state.decided[slug])
+      if (open.length > 0) {
+        const done = (opts.decisions ?? (() => boardDecisions(repo)))()
+        const decided = open.filter((slug) => done.ids.has(modelItemId(slug)))
+        if (decided.length > 0) {
+          state = { ...state, decided: { ...state.decided, ...Object.fromEntries(decided.map((slug) => [slug, { at: now, via: done.via }])) } }
+          writeWatch(file, state)
+        }
       }
-      if (!mine.announced.includes(slug)) {
-        mine.announced.push(slug)
-        const description = models.find((m) => m.slug === slug)?.description ?? ''
-        notices.push({ kind: 'MODEL-NEW', text: `${slug} ${description}`.trim() })
+      const mine: RepoWatch = state.repos[repo] ?? { checked_at: null, announced: [], boarded: [], tables: {} }
+      if (!state.models || (mine.checked_at !== null && state.checked_at !== null && mine.checked_at >= state.checked_at)) return
+      const models = state.models
+      const notices: Notice[] = []
+      for (const slug of state.found) {
+        // 결정한 모델은 알리지도 보드에 더하지도 않는다. 기록에는 넣어 결정 기록이 지워져도 이 저장소에 다시 알리지 않는다
+        if (state.decided[slug]) {
+          if (!mine.announced.includes(slug)) mine.announced.push(slug)
+          if (!mine.boarded.includes(slug)) mine.boarded.push(slug)
+          continue
+        }
+        if (!mine.announced.includes(slug)) {
+          mine.announced.push(slug)
+          const description = models.find((m) => m.slug === slug)?.description ?? ''
+          notices.push({ kind: 'MODEL-NEW', text: `${slug} ${description}`.trim() })
+        }
+        // 보드 쓰기는 성공할 때까지 목록을 읽을 때마다 같은 항목 ID 로 다시 한다. Run 알림은 다시 보내지 않는다
+        if (mine.boarded.includes(slug)) continue
+        const failed = board(modelItemId(slug), `새 모델 ${slug}`)
+        if (typeof failed === 'string') notices.push({ kind: 'MODEL-BOARD-FAIL', text: `${slug}: ${failed}` })
+        else if (failed === null) mine.boarded.push(slug)
       }
-      // 보드 쓰기는 성공할 때까지 목록을 읽을 때마다 같은 항목 ID 로 다시 한다. Run 알림은 다시 보내지 않는다
-      if (mine.boarded.includes(slug)) continue
-      const failed = board(modelItemId(slug), `새 모델 ${slug}`)
-      if (typeof failed === 'string') notices.push({ kind: 'MODEL-BOARD-FAIL', text: `${slug}: ${failed}` })
-      else if (failed === null) mine.boarded.push(slug)
-    }
-    mine.checked_at = now
-    // 알림을 보내기 전에 기록한다. 보내다 죽어도 같은 모델을 다시 알리지 않는다
-    state = { ...state, repos: { ...state.repos, [repo]: mine } }
-    writeWatch(file, state)
-    for (const notice of notices) opts.notify(notice)
-    const table = tableOf(repo, exec)
-    if (!table) return
-    // 표는 고치지 않고 알린다. 같은 행과 같은 바꿈은 한 번만, 보드 항목은 새 세대마다 하나다
-    const later: Notice[] = []
-    for (const stale of staleRows(table.text, models)) {
-      const seen = `stale:${stale.row}:${stale.from}>${stale.to}`
-      if (!mine.tables[seen]) {
-        mine.tables[seen] = { at: now }
-        later.push({ kind: 'MODEL-TABLE-STALE', text: `${stale.row} ${stale.from} → ${stale.to}` })
+      mine.checked_at = now
+      // 알림을 보내기 전에 기록한다. 보내다 죽어도 같은 모델을 다시 알리지 않는다
+      state = { ...state, repos: { ...state.repos, [repo]: mine } }
+      writeWatch(file, state)
+      for (const notice of notices) opts.notify(notice)
+      const table = tableOf(repo, exec)
+      if (!table) return
+      // 표는 고치지 않고 알린다. 같은 행과 같은 바꿈은 한 번만, 보드 항목은 새 세대마다 하나다
+      const later: Notice[] = []
+      for (const stale of staleRows(table.text, models)) {
+        const seen = `stale:${stale.row}:${stale.from}>${stale.to}`
+        if (!mine.tables[seen]) {
+          mine.tables[seen] = { at: now }
+          later.push({ kind: 'MODEL-TABLE-STALE', text: `${stale.row} ${stale.from} → ${stale.to}` })
+        }
+        if (mine.tables[`board:${stale.to}`]) continue
+        const failed = board(`model-table-${stale.to.replace(/[^a-z0-9-]/g, '-')}`, `모델 표를 ${stale.to} 로 바꿀 때`)
+        if (typeof failed === 'string') later.push({ kind: 'MODEL-BOARD-FAIL', text: `${stale.to}: ${failed}` })
+        else if (failed === null) mine.tables[`board:${stale.to}`] = { at: now }
       }
-      if (mine.tables[`board:${stale.to}`]) continue
-      const failed = board(`model-table-${stale.to.replace(/[^a-z0-9-]/g, '-')}`, `모델 표를 ${stale.to} 로 바꿀 때`)
-      if (typeof failed === 'string') later.push({ kind: 'MODEL-BOARD-FAIL', text: `${stale.to}: ${failed}` })
-      else if (failed === null) mine.tables[`board:${stale.to}`] = { at: now }
-    }
-    writeWatch(file, { ...state, repos: { ...state.repos, [repo]: mine } })
-    for (const notice of later) opts.notify(notice)
-  }, { waitMs: 5_000, staleMs: 10 * 60_000 })
+      writeWatch(file, { ...state, repos: { ...state.repos, [repo]: mine } })
+      for (const notice of later) opts.notify(notice)
+    },
+    { waitMs: 5_000, staleMs: 10 * 60_000 },
+  )
 }

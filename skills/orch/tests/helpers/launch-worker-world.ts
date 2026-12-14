@@ -209,7 +209,6 @@ export function useLaunchWorld(): void {
   })
 }
 
-
 export function state(values: Record<string, unknown>): void {
   writeFileSync(stateFile, JSON.stringify(values))
 }

@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { endCountsAsReport, awaitsWorkerReport, boardWorkerRows, exitedAfterMerge, hasOpenPr, hasWorkRows, lostDispatches, newerDispatches, rowsReviewPr, supersededLost, supersededOnWorktree, workingDispatches, workerEnds, workerRevivals, type WorkerRow } from './board-workers.ts'
+import {
+  endCountsAsReport,
+  awaitsWorkerReport,
+  boardWorkerRows,
+  exitedAfterMerge,
+  hasOpenPr,
+  hasWorkRows,
+  lostDispatches,
+  newerDispatches,
+  rowsReviewPr,
+  supersededLost,
+  supersededOnWorktree,
+  workingDispatches,
+  workerEnds,
+  workerRevivals,
+  type WorkerRow,
+} from './board-workers.ts'
 import { foldLostOps, opArgs } from '../lib/board/board-ops.ts'
 
 test('worker 줄의 구조, 작업 역할과 최근 리뷰 PR 을 읽는다', () => {
@@ -8,7 +24,10 @@ test('worker 줄의 구조, 작업 역할과 최근 리뷰 PR 을 읽는다', ()
   assert.equal(hasWorkRows({}), null)
   assert.equal(hasWorkRows({ workers: [] }), false)
   assert.equal(hasWorkRows({ workers: [{ worktree: 'w', role: 'follow', status: 'done' }] }), true)
-  const workers = [{ worktree: 'r', role: 'review', pr: 7, at: '2026-01-01', dispatch: 'd', status: 'working' }, { worktree: 'v', role: 'verify', pr: 8, at: '2026-01-02', status: 'done' }]
+  const workers = [
+    { worktree: 'r', role: 'review', pr: 7, at: '2026-01-01', dispatch: 'd', status: 'working' },
+    { worktree: 'v', role: 'verify', pr: 8, at: '2026-01-02', status: 'done' },
+  ]
   assert.equal(hasWorkRows({ workers }), false)
   assert.equal(rowsReviewPr({ workers }), 8)
   assert.deepEqual([...workingDispatches([{ workers }])], ['d'])
@@ -27,7 +46,13 @@ test('보고와 succeeded 는 done, 끝난 상태와 터미널 소실은 lost �
   ]
   const watched = new Set(['ok', 'report', 'stopped', 'failed', 'cancelled', 'missing', 'live', 'only-report'])
   assert.deepEqual(workerEnds(rows, new Set(['report', 'only-report', 'outside']), watched), {
-    ok: 'done', report: 'done', stopped: 'lost', failed: 'lost', cancelled: 'lost', missing: 'lost', 'only-report': 'done',
+    ok: 'done',
+    report: 'done',
+    stopped: 'lost',
+    failed: 'lost',
+    cancelled: 'lost',
+    missing: 'lost',
+    'only-report': 'done',
   })
 })
 
@@ -78,8 +103,14 @@ test('resume 이 같은 Task 와 워크트리에 연 더 새 dispatch 의 상태
 
 test('줄의 PR 이 머지된 뒤 process_exited 로 끝난 dispatch 만 완료로 본다', () => {
   const exited = (id: string) => ({ dispatchId: id, dispatchStatus: 'failed', projection: { outcome: 'failed', stage: { detail: 'process_exited' } } })
-  const rows = [exited('merged'), exited('done-item'), exited('open'), exited('no-pr'), exited('ended'),
-    { dispatchId: 'missing', dispatchStatus: 'failed', projection: { stage: { detail: 'terminal_missing' } } }]
+  const rows = [
+    exited('merged'),
+    exited('done-item'),
+    exited('open'),
+    exited('no-pr'),
+    exited('ended'),
+    { dispatchId: 'missing', dispatchStatus: 'failed', projection: { stage: { detail: 'terminal_missing' } } },
+  ]
   const row = (dispatch: string, pr: number | null, status = 'lost') => ({ role: 'impl', dispatch, worktree: dispatch, pr, status })
   const items = [
     { id: 'a', status: 'doing', 'merged-pr': '10, 11', workers: [row('merged', 11), row('missing', 10), row('ended', 10, 'done'), row('no-pr', null)] },
@@ -127,7 +158,10 @@ test('같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있는
     { id: 'b', workers: [{ ...newer, at: '2026-12-01T01:00:00Z' }, earlierElse, laterOnW3, sameDispatchLater] },
   ]
   const found = supersededOnWorktree(items)
-  assert.deepEqual([...found].map((r) => r.dispatch), ['d-old'])
+  assert.deepEqual(
+    [...found].map((r) => r.dispatch),
+    ['d-old'],
+  )
 })
 
 test('워크트리가 없어진 끊김 줄은 브랜치나 PR 번호로 열린 PR 이 있을 때만 다시 띄울 일이 남은 것으로 본다', () => {

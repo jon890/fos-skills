@@ -16,8 +16,7 @@ type Row = Record<string, unknown>
 const OLD_MS = 600_000
 
 function settled(rows: Row[]): boolean {
-  return rows.every((r) => ['completed', 'failed', 'abandoned', 'canceled'].includes(String(r.dispatchStatus)) &&
-    !['working', 'ready'].includes(String(r.workerState)))
+  return rows.every((r) => ['completed', 'failed', 'abandoned', 'canceled'].includes(String(r.dispatchStatus)) && !['working', 'ready'].includes(String(r.workerState)))
 }
 
 function handles(row: Row): unknown[] {
@@ -38,7 +37,9 @@ export class WorkerRunCache {
       if (!settled(data.rows)) return null
       if (data.rows.some((r: Row) => handles(r).some((h) => h && live.has(h)))) return null
       return data.rows
-    } catch { return null }
+    } catch {
+      return null
+    }
   }
 
   private old(run: RunInfo): boolean {
@@ -53,6 +54,8 @@ export class WorkerRunCache {
       mkdirSync(join(machineDir(), 'worker-runs'), { recursive: true })
       writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify({ updated: run.updated_at, rows }))
       renameSync(`${file}.${process.pid}.tmp`, file)
-    } catch { /* 캐시 쓰기 실패는 다음 조회만 늘린다 */ }
+    } catch {
+      /* 캐시 쓰기 실패는 다음 조회만 늘린다 */
+    }
   }
 }

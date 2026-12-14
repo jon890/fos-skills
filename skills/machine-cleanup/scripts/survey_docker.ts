@@ -47,7 +47,11 @@ const ENTRY: Entry = {
   usage: USAGE,
   help: HELP,
   spec: {
-    options: [{ name: 'out-dir', value: true, required: true }, { name: 'runtime', value: true }, { name: 'peek', value: true }],
+    options: [
+      { name: 'out-dir', value: true, required: true },
+      { name: 'runtime', value: true },
+      { name: 'peek', value: true },
+    ],
     positionals: [{ name: 'runtimes_json', nargs: 1 }],
   },
 }

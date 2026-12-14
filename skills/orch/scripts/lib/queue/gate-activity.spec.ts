@@ -11,7 +11,10 @@ test('Gate는 검사 사이에만 대기를 읽을 수 있고 다른 프로세�
   try {
     const waiting = nap({ script: '', here: '', sleepScale: 1, recordWait: () => recordGateWait(root, '34', 'term_worker') }, 0.03)
     assert.deepEqual(readGateActivity(root), ['term_worker'])
-    assert.deepEqual(readGateActivity(root, () => 'recycled'), [])
+    assert.deepEqual(
+      readGateActivity(root, () => 'recycled'),
+      [],
+    )
     await waiting
     assert.deepEqual(readGateActivity(root), [])
   } finally {

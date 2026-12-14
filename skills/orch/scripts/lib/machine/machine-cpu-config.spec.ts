@@ -42,7 +42,10 @@ const write = (capacity: Record<string, unknown>) => writeFileSync(config, JSON.
 function captureStderr<T>(run: () => T): { value: T; text: string } {
   const original = process.stderr.write
   let text = ''
-  process.stderr.write = ((chunk: string | Uint8Array) => { text += String(chunk); return true }) as typeof process.stderr.write
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    text += String(chunk)
+    return true
+  }) as typeof process.stderr.write
   try {
     return { value: run(), text }
   } finally {
@@ -117,8 +120,7 @@ test('orch doctor 는 머신 설정의 문제를 INVALID-CONFIG <파일 경로> 
 })
 
 const row = (id: string) => ({ dispatchId: id, workerState: 'ready', dispatchStatus: 'dispatched', agentTerminalHandle: `term_${id}` })
-const reserve = (rows = [row('old')], extra: Parameters<typeof reserveWorker>[0] = {}) =>
-  reserveWorker({ now: () => now, workers: async () => rows, ...extra })
+const reserve = (rows = [row('old')], extra: Parameters<typeof reserveWorker>[0] = {}) => reserveWorker({ now: () => now, workers: async () => rows, ...extra })
 
 test('증원 간격은 capacity.grow_interval_sec 를 읽고, 없으면 2분이다', async () => {
   write({ grow_interval_sec: 30 })
@@ -129,7 +131,7 @@ test('증원 간격은 capacity.grow_interval_sec 를 읽고, 없으면 2분이�
   first.lease.finish()
   const rows = [row('old'), row('started')]
   now += 29_999
-  assert.match((await reserve(rows) as { reason: string }).reason, /30초를 기다린다/)
+  assert.match(((await reserve(rows)) as { reason: string }).reason, /30초를 기다린다/)
   now += 1
   const next = await reserve(rows)
   assert.ok('lease' in next && next.lease, JSON.stringify(next))
@@ -143,7 +145,7 @@ test('간격 설정이 없으면 2분 전에는 늘리지 않는다', async () =
   first.lease.identify('started')
   first.lease.finish()
   now += 119_999
-  assert.match((await reserve([row('old'), row('started')]) as { reason: string }).reason, /2분을 기다린다/)
+  assert.match(((await reserve([row('old'), row('started')])) as { reason: string }).reason, /2분을 기다린다/)
 })
 
 test('다른 저장소에서 먼저 등록한 요청이 있으면 나중에 등록한 요청은 양보한다', async () => {
@@ -193,6 +195,8 @@ test('두 저장소가 기다리면 먼저 등록한 저장소의 요청이 먼�
   assert.ok('lease' in admitted && admitted.lease, JSON.stringify(admitted))
   admitted.lease.finish()
   // A 의 요청이 선점되어 등록부에서 빠지면 B 의 차례다
-  await editLaunchWaits(repoA, (rows) => { rows.splice(0, 1) })
+  await editLaunchWaits(repoA, (rows) => {
+    rows.splice(0, 1)
+  })
   assert.equal(earlierWaiter({ repo: repoB, registeredAt: launchWaits(repoB)[0].registeredAt }, Date.now()), null)
 })

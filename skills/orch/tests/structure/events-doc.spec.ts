@@ -108,9 +108,7 @@ describe('이벤트 이름 대조', () => {
   })
 
   test('flow.md 표에 없는 이름을 더하면 남는 이름으로 낸다', () => {
-    const file = copyWith(FLOW, (text) =>
-      text.replace(/^(\| `tick` .*)$/m, '$1\n| `not-an-event` | `orch-loop` | 시점 | 아니오 | 없음 | 없음 |'),
-    )
+    const file = copyWith(FLOW, (text) => text.replace(/^(\| `tick` .*)$/m, '$1\n| `not-an-event` | `orch-loop` | 시점 | 아니오 | 없음 | 없음 |'))
     assert.deepEqual(compare(Object.keys(EVENTS), flowNames(file)), { missing: [], extra: ['not-an-event'] })
   })
 
@@ -118,7 +116,17 @@ describe('이벤트 이름 대조', () => {
     const file = join(tmp, 'header.ts')
     writeFileSync(
       file,
-      ['// 앞 설명', '//', '// 이벤트별 필드', '//   tick  tick, open_prs', '//       pr 은 번호이고 session-resume 과 무관하다', '//   worker-lost, worker-done  worker', '//', '//   after-merge  이 행은 블록 밖이다', ''].join('\n'),
+      [
+        '// 앞 설명',
+        '//',
+        '// 이벤트별 필드',
+        '//   tick  tick, open_prs',
+        '//       pr 은 번호이고 session-resume 과 무관하다',
+        '//   worker-lost, worker-done  worker',
+        '//',
+        '//   after-merge  이 행은 블록 밖이다',
+        '',
+      ].join('\n'),
     )
     assert.deepEqual(headerNames(file), ['tick', 'worker-lost', 'worker-done'])
   })

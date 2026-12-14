@@ -40,8 +40,7 @@ export async function attempt(stepContext: StepContext, state: StepState, item: 
     if (e instanceof Stop) {
       out(`STOP ${e.message}`)
       if (e instanceof WorkerFix) await tellHeld(stepContext, state, n, e.why)
-      return { kind: 'held', reason: e instanceof WorkerFix ? `${e.message}: ${e.why}` : e.message,
-        changes: {}, retryable: e instanceof HeadChanged || (e instanceof WorkerFix && e.retryable) }
+      return { kind: 'held', reason: e instanceof WorkerFix ? `${e.message}: ${e.why}` : e.message, changes: {}, retryable: e instanceof HeadChanged || (e instanceof WorkerFix && e.retryable) }
     }
     // 예상 못 한 오류도 그 PR 의 보류로 다룬다
     process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
@@ -67,34 +66,37 @@ export function inChain(stepContext: StepContext, state: StepState, n: string): 
 // 미룬 차례 PR 뒤의 PR 가운데 기다리지 않고 머지할 수 있는 것을 머지한다(머리 주석의 「앞지르기」). 설정 오류면 그 결과를 낸다
 export async function overtake(stepContext: StepContext, state: StepState, i: number, deferred: Deferred, handled: Set<number>): Promise<StepResult<Attempt> | null> {
   const o = state.o
-  log(deferred.join
-    ? `${deferred.n} 의 체크를 기다리는 동안 넘겨받은 PR 가운데 겹치지 않고 준비된 것을 먼저 머지한다`
-    : `${deferred.n} 이 update-branch 뒤 체크를 기다리는 동안 겹치지 않고 준비된 뒤 PR 을 먼저 머지한다`)
+  log(
+    deferred.join
+      ? `${deferred.n} 의 체크를 기다리는 동안 넘겨받은 PR 가운데 겹치지 않고 준비된 것을 먼저 머지한다`
+      : `${deferred.n} 이 update-branch 뒤 체크를 기다리는 동안 겹치지 않고 준비된 뒤 PR 을 먼저 머지한다`,
+  )
   state.against = { n: deferred.n, files: deferred.files }
   try {
     // 넘김이 깨운 미룸이면 큐의 뒤 PR 은 보지 않는다. 그 PR 들의 앞지르기는 update-branch 뒤에만 한다
-    if (!deferred.join) for (const [j, item] of o.items.entries()) {
-      if (j <= i || handled.has(j)) continue
-      const m = item.split(':')[0]
-      if (inChain(stepContext, state, m)) continue
-      state.remaining = left(stepContext, state, i, handled)
-      turn(stepContext, state, TURN_PHASES.overtake, Number(m))
-      const result = await attempt(stepContext, state, item, 'quick')
-      Object.assign(state, result.changes)
-      if (result.kind === 'not-ready') {
-        log(`${m} 앞지르지 않는다: ${result.reason}`)
-        continue
+    if (!deferred.join)
+      for (const [j, item] of o.items.entries()) {
+        if (j <= i || handled.has(j)) continue
+        const m = item.split(':')[0]
+        if (inChain(stepContext, state, m)) continue
+        state.remaining = left(stepContext, state, i, handled)
+        turn(stepContext, state, TURN_PHASES.overtake, Number(m))
+        const result = await attempt(stepContext, state, item, 'quick')
+        Object.assign(state, result.changes)
+        if (result.kind === 'not-ready') {
+          log(`${m} 앞지르지 않는다: ${result.reason}`)
+          continue
+        }
+        if (result.kind === 'config') return result
+        handled.add(j)
+        if (result.kind === 'merged') log(`${m} 차례 PR ${deferred.n} 보다 먼저 머지했다`)
+        else if (result.kind === 'held') {
+          hold(stepContext, state, m, result.reason)
+          if (result.retryable) state.retryItems.add(item)
+          else dropClaim(state, m)
+          log(state.conflicted.includes(m) ? `${m} 충돌. 큐에서 빼고 다음 PR 로 간다` : `${m} 보류. 다음 PR 로 간다`)
+        }
       }
-      if (result.kind === 'config') return result
-      handled.add(j)
-      if (result.kind === 'merged') log(`${m} 차례 PR ${deferred.n} 보다 먼저 머지했다`)
-      else if (result.kind === 'held') {
-        hold(stepContext, state, m, result.reason)
-        if (result.retryable) state.retryItems.add(item)
-        else dropClaim(state, m)
-        log(state.conflicted.includes(m) ? `${m} 충돌. 큐에서 빼고 다음 PR 로 간다` : `${m} 보류. 다음 PR 로 간다`)
-      }
-    }
     return await overtakeJoins(stepContext, state, i, deferred, handled)
   } finally {
     state.against = null
@@ -224,7 +226,7 @@ export async function selectQueue(stepContext: StepContext, state: StepState): P
       state.held = state.held.filter((held) => held !== n)
       state.heldReasons = state.heldReasons.filter((held) => held.pr !== Number(n))
     } else if (result.kind === 'held') {
-      state.heldReasons = state.heldReasons.map((held) => held.pr === Number(n) ? { pr: held.pr, reason: result.reason } : held)
+      state.heldReasons = state.heldReasons.map((held) => (held.pr === Number(n) ? { pr: held.pr, reason: result.reason } : held))
       dropClaim(state, n)
     }
     state.retryItems.delete(item)

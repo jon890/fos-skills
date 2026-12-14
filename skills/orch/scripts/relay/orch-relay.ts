@@ -36,11 +36,25 @@ const USAGE = [
 ].join('\n')
 
 const OPTIONS = {
-  kind: { type: 'string' }, question: { type: 'string' }, 'question-file': { type: 'string' }, dispatch: { type: 'string' }, message: { type: 'string' },
-  revise: { type: 'string' }, fallback: { type: 'boolean' }, by: { type: 'string' }, answer: { type: 'string' }, 'answer-file': { type: 'string' },
-  followup: { type: 'boolean' }, via: { type: 'string' }, delivered: { type: 'boolean' },
-  item: { type: 'string' }, id: { type: 'string' },
-  repo: { type: 'string' }, board: { type: 'string' }, run: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+  kind: { type: 'string' },
+  question: { type: 'string' },
+  'question-file': { type: 'string' },
+  dispatch: { type: 'string' },
+  message: { type: 'string' },
+  revise: { type: 'string' },
+  fallback: { type: 'boolean' },
+  by: { type: 'string' },
+  answer: { type: 'string' },
+  'answer-file': { type: 'string' },
+  followup: { type: 'boolean' },
+  via: { type: 'string' },
+  delivered: { type: 'boolean' },
+  item: { type: 'string' },
+  id: { type: 'string' },
+  repo: { type: 'string' },
+  board: { type: 'string' },
+  run: { type: 'string' },
+  help: { type: 'boolean', short: 'h' },
 } as const
 
 class Usage extends Error {}
@@ -105,14 +119,16 @@ export async function main(argv: string[]): Promise<number> {
     }
     const env = handoffEnv(repo, board)
     if (verb === 'ask') {
-      const kind = values.fallback ? 'notice' : values.kind ?? (values.revise ? readRelay(repo, values.revise)?.kind : undefined) ?? 'decision'
+      const kind = values.fallback ? 'notice' : (values.kind ?? (values.revise ? readRelay(repo, values.revise)?.kind : undefined) ?? 'decision')
       if (kind !== 'decision' && kind !== 'confirm' && kind !== 'notice') throw new Usage('--kind 는 decision 이나 confirm 이다')
       if (Boolean(values.dispatch) !== Boolean(values.message)) throw new Usage('--dispatch 와 --message 는 함께 준다')
       if (values.revise ? target : !target) throw new Usage('ask 는 항목이나 --revise <번호> 하나를 받는다')
       if (values.fallback && (values.question !== undefined || values['question-file'] !== undefined)) throw new Usage('--fallback 은 질문 본문을 받지 않는다')
       const body = text(values.question, values['question-file'], 'question')
       if (!values.fallback && !body?.trim()) throw new Usage('질문 본문(--question 이나 --question-file)이 없다')
-      const result = await locked(lockFile(repo), () => askRelay(env, { item: target, body, kind, dispatch: values.dispatch, message: values.message, revise: values.revise, fallback: values.fallback }))
+      const result = await locked(lockFile(repo), () =>
+        askRelay(env, { item: target, body, kind, dispatch: values.dispatch, message: values.message, revise: values.revise, fallback: values.fallback }),
+      )
       const code = print(result)
       if (result.notify && values.run) for (const line of await noticeWorker(result.notify.dispatch, result.notify.id, values.run)) console.log(line)
       return code

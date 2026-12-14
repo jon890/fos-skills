@@ -32,19 +32,37 @@ export function isRatioCycle(c: { provider: string; limit: string; label: string
 
 // dispatch 기간을 이 제공자 비율 주기의 초기화 시각에서 나눌 곳
 export function resetCuts(cycles: Cycle[], provider: string, from: number, until: number): number[] {
-  return [...new Set(cycles.filter(c => c.provider === provider && isRatioCycle(c)).map(c => Date.parse(c.resets_at))
-    .filter(t => t > from && t < until))].sort((a, b) => a - b)
+  return [
+    ...new Set(
+      cycles
+        .filter((c) => c.provider === provider && isRatioCycle(c))
+        .map((c) => Date.parse(c.resets_at))
+        .filter((t) => t > from && t < until),
+    ),
+  ].sort((a, b) => a - b)
 }
 
 type Dispatch = {
-  dispatch: string; at: string; agent?: string | null; opened_pr?: boolean
-  effective?: { agent?: string | null; model?: string | null } | null; model?: string | null
-  tokens?: Tokens | null; account?: string | null; accounts?: Array<{ at: string; account: string }> | null
+  dispatch: string
+  at: string
+  agent?: string | null
+  opened_pr?: boolean
+  effective?: { agent?: string | null; model?: string | null } | null
+  model?: string | null
+  tokens?: Tokens | null
+  account?: string | null
+  accounts?: Array<{ at: string; account: string }> | null
   segments?: Array<{ from: string; until: string; tokens: Tokens | null }> | null
 }
 export type ShareRecord = {
-  repo: string; pr: number; merged_at: string | null; closed_at: string | null
-  tokens?: Tokens | null; tokens_source?: string | null; tokens_reader?: number | null; dispatches: Dispatch[]
+  repo: string
+  pr: number
+  merged_at: string | null
+  closed_at: string | null
+  tokens?: Tokens | null
+  tokens_source?: string | null
+  tokens_reader?: number | null
+  dispatches: Dispatch[]
 }
 type Piece = { task: string; dispatch: string; provider: string | null; account: string | null; at: number; cost: number | null; missing: Share | null }
 
@@ -59,22 +77,29 @@ function accountAt(d: Pick<Dispatch, 'account' | 'accounts'>, at: number): strin
 function piecesOf(record: ShareRecord, prices: Prices, factor: number | null): Piece[] {
   const sorted = [...record.dispatches].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
   const end = Date.parse(record.merged_at ?? record.closed_at ?? '')
-  const endOf = (i: number) => i + 1 < sorted.length ? Date.parse(sorted[i + 1].at) : end
+  const endOf = (i: number) => (i + 1 < sorted.length ? Date.parse(sorted[i + 1].at) : end)
   const provider = (d: Dispatch) => d.effective?.agent ?? d.agent ?? null
   const model = (d: Dispatch) => canonicalModel(d.effective?.model ?? d.model ?? null)
   // 주기는 조각이 끝난 시각으로, 계정은 조각이 시작한 시각으로 고른다. 조각 경계가 초기화나 계정 바뀜 시각이기 때문이다
   const piece = (d: Dispatch, at: number, tokens: Tokens | null | undefined, started = at): Piece => {
     const cost = tokenCost(tokens, model(d), prices)
-    return { task: taskKey(record), dispatch: d.dispatch, provider: provider(d), account: accountAt(d, started), at, cost: cost.value,
-      missing: cost.value === null ? { value: null, reason: cost.reason } : null }
+    return {
+      task: taskKey(record),
+      dispatch: d.dispatch,
+      provider: provider(d),
+      account: accountAt(d, started),
+      at,
+      cost: cost.value,
+      missing: cost.value === null ? { value: null, reason: cost.reason } : null,
+    }
   }
-  if (sorted.some(d => d.tokens)) {
+  if (sorted.some((d) => d.tokens)) {
     return sorted.flatMap((d, i) => {
-      if (d.segments?.length) return d.segments.map(s => piece(d, Date.parse(s.until), s.tokens ?? { input: 0, output: 0, cache_read: 0, cache_write: 0 }, Date.parse(s.from)))
+      if (d.segments?.length) return d.segments.map((s) => piece(d, Date.parse(s.until), s.tokens ?? { input: 0, output: 0, cache_read: 0, cache_write: 0 }, Date.parse(s.from)))
       return [piece(d, endOf(i), d.tokens)]
     })
   }
-  const opener = sorted.find(d => d.opened_pr) ?? sorted[0]
+  const opener = sorted.find((d) => d.opened_pr) ?? sorted[0]
   return opener ? [piece(opener, endOf(sorted.indexOf(opener)), recordTokens(record, factor))] : []
 }
 
@@ -82,29 +107,28 @@ function piecesOf(record: ShareRecord, prices: Prices, factor: number | null): P
 // 월간 결제 기간이 30일이 아닐 때 첫날이 빠지거나 앞 주기와 겹치지 않게 하려는 것이다
 function cycleStart(cycles: Cycle[], c: Cycle): number {
   const reset = Date.parse(c.resets_at)
-  const before = cycles.filter(o => o.provider === c.provider && o.account === c.account && o.limit === c.limit)
-    .map(o => Date.parse(o.resets_at)).filter(t => t < reset)
+  const before = cycles
+    .filter((o) => o.provider === c.provider && o.account === c.account && o.limit === c.limit)
+    .map((o) => Date.parse(o.resets_at))
+    .filter((t) => t < reset)
   return before.length ? Math.max(...before) : reset - (PERIOD[c.label] ?? 7 * DAY)
 }
 
 // 조각이 든 주기. 같은 제공자 비율 주기 가운데 (주기 시작, 초기화] 안이고 계정이 맞는 것
 function cycleOf(cycles: Cycle[], p: Pick<Piece, 'provider' | 'account' | 'at'>): Cycle | null {
   if (!p.provider || !Number.isFinite(p.at)) return null
-  const covering = cycles.filter(c => c.provider === p.provider && isRatioCycle(c) &&
-    p.at <= Date.parse(c.resets_at) && p.at > cycleStart(cycles, c))
-  if (p.account) return covering.find(c => c.account === p.account) ?? null
-  const accounts = new Set(covering.map(c => c.account))
+  const covering = cycles.filter((c) => c.provider === p.provider && isRatioCycle(c) && p.at <= Date.parse(c.resets_at) && p.at > cycleStart(cycles, c))
+  if (p.account) return covering.find((c) => c.account === p.account) ?? null
+  const accounts = new Set(covering.map((c) => c.account))
   return accounts.size === 1 ? covering[0] : null
 }
 
-export type PendingShareWindow = { provider: string; from: number; until: number; dispatchEnd: number
-  account: string | null; accounts: Dispatch['accounts'] }
+export type PendingShareWindow = { provider: string; from: number; until: number; dispatchEnd: number; account: string | null; accounts: Dispatch['accounts'] }
 
-function shareBreakdown(records: ShareRecord[], cycles: Cycle[], prices: Prices, factor: number | null,
-  pendingCycles?: ReadonlySet<Cycle>) {
-  const byRecord = records.map(r => ({ r, pieces: piecesOf(r, prices, factor) }))
-  const pieces = byRecord.flatMap(x => x.pieces)
-  const placed = pieces.map(p => ({ p, cycle: p.cost === null ? null : cycleOf(cycles, p) }))
+function shareBreakdown(records: ShareRecord[], cycles: Cycle[], prices: Prices, factor: number | null, pendingCycles?: ReadonlySet<Cycle>) {
+  const byRecord = records.map((r) => ({ r, pieces: piecesOf(r, prices, factor) }))
+  const pieces = byRecord.flatMap((x) => x.pieces)
+  const placed = pieces.map((p) => ({ p, cycle: p.cost === null ? null : cycleOf(cycles, p) }))
   const totals = new Map<Cycle, number>()
   for (const { p, cycle } of placed) if (cycle && p.cost !== null) totals.set(cycle, (totals.get(cycle) ?? 0) + p.cost)
   const out = new Map<string, Share>()
@@ -113,13 +137,11 @@ function shareBreakdown(records: ShareRecord[], cycles: Cycle[], prices: Prices,
   const pendingTasks = new Set<string>()
   for (const { p, cycle } of placed) {
     if (cycle && p.cost !== null && p.cost > 0 && pendingCycles?.has(cycle)) pendingTasks.add(p.task)
-    const total = cycle ? totals.get(cycle) ?? 0 : 0
-    const share: Share = p.missing ?? (p.cost === 0 ? { value: 0 }
-      : cycle ? { value: total > 0 ? cycle.max_used * p.cost! / total : 0 }
-      : { value: null, reason: LIMIT_UNKNOWN })
+    const total = cycle ? (totals.get(cycle) ?? 0) : 0
+    const share: Share = p.missing ?? (p.cost === 0 ? { value: 0 } : cycle ? { value: total > 0 ? (cycle.max_used * p.cost!) / total : 0 } : { value: null, reason: LIMIT_UNKNOWN })
     out.set(p.task, addShare(out.get(p.task)!, share))
     let own = dispatches.get(p.task)
-    if (!own) dispatches.set(p.task, own = new Map())
+    if (!own) dispatches.set(p.task, (own = new Map()))
     own.set(p.dispatch, addShare(own.get(p.dispatch) ?? { value: 0 }, share))
   }
   return { tasks: out, dispatches, pendingTasks }
@@ -130,19 +152,18 @@ export function limitShareBreakdown(records: ShareRecord[], cycles: Cycle[], pri
   return { tasks, dispatches }
 }
 
-export function limitTaskShares(records: ShareRecord[], cycles: Cycle[], prices: Prices, factor: number | null,
-  pending: PendingShareWindow[]) {
+export function limitTaskShares(records: ShareRecord[], cycles: Cycle[], prices: Prices, factor: number | null, pending: PendingShareWindow[]) {
   const pendingCycles = new Set<Cycle>()
   for (const { provider, from, until, dispatchEnd, account, accounts } of pending) {
     // 판독 전에는 각 조각에 토큰이 들어 있을 수 있으므로 배분에 쓰는 주기를 모두 표시한다.
-    const cuts = [...resetCuts(cycles, provider, from, until), ...(accounts ?? []).map(sw => Date.parse(sw.at))]
+    const cuts = [...resetCuts(cycles, provider, from, until), ...(accounts ?? []).map((sw) => Date.parse(sw.at))]
     if (!cuts.length) {
       // 조각을 나누지 않은 실행 기록은 판독 기간 대신 실행 종료 시각으로 배분한다.
       const cycle = cycleOf(cycles, { provider, account: accountAt({ account, accounts }, dispatchEnd), at: dispatchEnd })
       if (cycle) pendingCycles.add(cycle)
       continue
     }
-    const edges = [from, ...[...new Set(cuts)].filter(t => t > from && t < until).sort((a, b) => a - b), until]
+    const edges = [from, ...[...new Set(cuts)].filter((t) => t > from && t < until).sort((a, b) => a - b), until]
     for (let i = 1; i < edges.length; i++) {
       const cycle = cycleOf(cycles, { provider, account: accountAt({ account, accounts }, edges[i - 1]), at: edges[i] })
       if (cycle) pendingCycles.add(cycle)

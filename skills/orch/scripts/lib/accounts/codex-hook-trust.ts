@@ -34,8 +34,13 @@ import { run, scriptCommand } from '../proc.ts'
 
 // key, hash(currentHash), sourcePath 는 응답에 없으면 null 이다. 그런 hook 은 자동 신뢰하지 않는다
 export type PendingHook = {
-  status: string; source: string; plugin: string | null; command: string
-  key: string | null; hash: string | null; sourcePath: string | null
+  status: string
+  source: string
+  plugin: string | null
+  command: string
+  key: string | null
+  hash: string | null
+  sourcePath: string | null
 }
 // failure 면 상태를 모른다. 그때 launch 는 codex 를 그대로 띄운다
 export type HookTrust = { pending: PendingHook[]; failure: string | null }
@@ -57,7 +62,7 @@ export function parseHookTrust(line: string): HookTrust {
   if (!Array.isArray(data)) return { pending: [], failure: 'hooks/list 응답에 data 목록이 없다' }
   const pending: PendingHook[] = []
   for (const entry of data as { hooks?: unknown }[]) {
-    for (const hook of Array.isArray(entry?.hooks) ? entry.hooks as Record<string, unknown>[] : []) {
+    for (const hook of Array.isArray(entry?.hooks) ? (entry.hooks as Record<string, unknown>[]) : []) {
       if (hook?.enabled === false || !PENDING.has(String(hook?.trustStatus))) continue
       pending.push({
         status: String(hook.trustStatus),
@@ -156,7 +161,9 @@ export function codexHomes(env: NodeJS.ProcessEnv = process.env): string[] {
   const homes: string[] = []
   try {
     for (const id of readdirSync(accounts).sort()) homes.push(join(accounts, id, 'home'))
-  } catch { /* 계정 폴더가 없다 */ }
+  } catch {
+    /* 계정 폴더가 없다 */
+  }
   homes.push(join(orca, 'codex-runtime-home', 'home'), env.ORCH_SYSTEM_CODEX_HOME || join(homedir(), '.codex'))
   const seen = new Set<string>()
   return homes.filter((home) => {
@@ -202,7 +209,11 @@ export function keepHookTrust(worker: WorkerHome, cwd: string, opts: { dryRun?: 
   if (before.pending.length === 0) return { lines: [], after: before }
   const config = join(home, 'config.toml')
   let text = ''
-  try { text = readFileSync(config, 'utf8') } catch { /* 설치 기록이 없어 플러그인 hook 은 신뢰하지 않는다 */ }
+  try {
+    text = readFileSync(config, 'utf8')
+  } catch {
+    /* 설치 기록이 없어 플러그인 hook 은 신뢰하지 않는다 */
+  }
   const installed = installedPlugins(text)
   const lines: string[] = []
   const chosen: PendingHook[] = []
@@ -217,10 +228,14 @@ export function keepHookTrust(worker: WorkerHome, cwd: string, opts: { dryRun?: 
   if (!existsSync(config)) return { lines: [`HOOK-TRUST-FAIL ${home} config.toml 이 없다`, ...lines], after: before }
   let failure: string | null
   try {
-    failure = withOwnerLock(`${config}.orch-hook-trust.lock`, () => {
-      copyFileSync(config, `${config}.bak-hook-trust-${stamp(opts.now ?? new Date())}`)
-      return writeHookTrust(home, chosen)
-    }, { waitMs: LOCK_WAIT_MS })
+    failure = withOwnerLock(
+      `${config}.orch-hook-trust.lock`,
+      () => {
+        copyFileSync(config, `${config}.bak-hook-trust-${stamp(opts.now ?? new Date())}`)
+        return writeHookTrust(home, chosen)
+      },
+      { waitMs: LOCK_WAIT_MS },
+    )
   } catch (e) {
     if (!(e instanceof OwnerLockBusy) && !(e as NodeJS.ErrnoException).code) throw e
     failure = (e as Error).message
@@ -257,16 +272,17 @@ function probe(request: { method: string; params: unknown }): Promise<number> {
         const line = buffer.slice(0, at)
         buffer = buffer.slice(at + 1)
         let id: unknown
-        try { id = JSON.parse(line)?.id } catch { continue }
+        try {
+          id = JSON.parse(line)?.id
+        } catch {
+          continue
+        }
         if (id === 2) finish(0, line, process.stdout)
       }
     })
     child.stdin.on('error', () => {})
-    for (const message of [
-      { id: 1, method: 'initialize', params: { clientInfo: { name: 'orch-launch', version: '0' } } },
-      { method: 'initialized' },
-      { id: 2, ...request },
-    ]) child.stdin.write(`${JSON.stringify(message)}\n`)
+    for (const message of [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'orch-launch', version: '0' } } }, { method: 'initialized' }, { id: 2, ...request }])
+      child.stdin.write(`${JSON.stringify(message)}\n`)
   })
 }
 

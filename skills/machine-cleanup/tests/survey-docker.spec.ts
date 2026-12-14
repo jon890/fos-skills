@@ -36,14 +36,20 @@ describe('REQ4 런타임별 조사', () => {
     assert.ok(done.stdout.indexOf('context=desktop-linux') < done.stdout.indexOf('context=orbstack'))
     const used = new Set(contexts())
     assert.deepEqual([...used].sort(), ['desktop-linux', 'orbstack'])
-    assert.ok(docker.calls().every((c) => c.argv[0] === '--context'), '모든 호출이 --context 로 시작한다')
+    assert.ok(
+      docker.calls().every((c) => c.argv[0] === '--context'),
+      '모든 호출이 --context 로 시작한다',
+    )
     assert.equal(done.stdout.split('## context: desktop-linux\n').length - 1, 2, '이미지와 volume 출력이 각각 context 줄을 낸다')
   })
 
   test('런타임마다 volume 조사 파일을 따로 쓰고 context 를 남긴다', () => {
     const { run, outDir } = setup()
     const done = run()
-    for (const [id, context] of [['docker-desktop', 'desktop-linux'], ['orbstack', 'orbstack']]) {
+    for (const [id, context] of [
+      ['docker-desktop', 'desktop-linux'],
+      ['orbstack', 'orbstack'],
+    ]) {
       const file = join(outDir, volumesFileName(id))
       assert.ok(done.stdout.includes(`volume 조사 파일: ${file}\n`), done.stdout)
       assert.equal(JSON.parse(readFileSync(file, 'utf8')).context, context)
@@ -55,7 +61,10 @@ describe('REQ4 런타임별 조사', () => {
     const { run, outDir } = setup()
     const done = run()
     assert.equal(done.code, 0, done.stderr)
-    for (const [id, context] of [['docker-desktop', 'desktop-linux'], ['orbstack', 'orbstack']]) {
+    for (const [id, context] of [
+      ['docker-desktop', 'desktop-linux'],
+      ['orbstack', 'orbstack'],
+    ]) {
       const file = join(outDir, imagesFileName(id))
       assert.ok(done.stdout.includes(`이미지 조사 파일: ${file}\n`), done.stdout)
       assert.equal(JSON.parse(readFileSync(file, 'utf8')).context, context)
@@ -152,7 +161,12 @@ describe('--context 옵션', () => {
     const before = docker.calls().length
     const plain = box.run('docker_images')
     assert.equal(plain.stdout, '')
-    assert.ok(docker.calls().slice(before).every((c) => c.argv[0] !== '--context'))
+    assert.ok(
+      docker
+        .calls()
+        .slice(before)
+        .every((c) => c.argv[0] !== '--context'),
+    )
   })
 
   test('docker_volumes --json 은 context 를 줬을 때만 context 필드를 낸다', () => {

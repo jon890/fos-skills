@@ -171,12 +171,22 @@ function readContainers(runner: Runner, log: Log): (Container & { mounts: string
     return null
   }
   if (ids.code !== 0) throw new DockerUnavailable(`컨테이너 목록을 읽지 못했다 (${firstLine(ids)})`)
-  const list = ids.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
+  const list = ids.stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
   if (!list.length) return []
   const inspected = call(runner, ['container', 'inspect', ...list])
   // 목록과 inspect 사이에 사라진 컨테이너가 있으면 종료 코드가 1 이어도 나머지는 JSON 으로 나온다
-  if (inspected.code !== 0 && (inspected.timedOut || !inspected.stderr.trim() ||
-    !inspected.stderr.trim().split('\n').every((line) => /^(?:Error: |Error response from daemon: )No such (?:object|container): /i.test(line)))) {
+  if (
+    inspected.code !== 0 &&
+    (inspected.timedOut ||
+      !inspected.stderr.trim() ||
+      !inspected.stderr
+        .trim()
+        .split('\n')
+        .every((line) => /^(?:Error: |Error response from daemon: )No such (?:object|container): /i.test(line)))
+  ) {
     throw new DockerUnavailable(`컨테이너 정보를 읽지 못했다 (${firstLine(inspected)})`)
   }
   let rows: unknown
@@ -196,8 +206,7 @@ function readContainers(runner: Runner, log: Log): (Container & { mounts: string
       running: state.Running === true,
       image: String(row.Image ?? ''),
       labels,
-      mounts: Array.isArray(row.Mounts) ? row.Mounts.filter(isObject).flatMap((mount) =>
-        mount.Type === 'bind' && typeof mount.Source === 'string' ? [mount.Source] : []) : [],
+      mounts: Array.isArray(row.Mounts) ? row.Mounts.filter(isObject).flatMap((mount) => (mount.Type === 'bind' && typeof mount.Source === 'string' ? [mount.Source] : [])) : [],
     }
   })
 }
@@ -208,10 +217,13 @@ export function dockerWorktreeBlocker(worktree: string, log: Log): string | null
     const holder = containers.find((container) => {
       if (!container.running) return false
       const composeDir = container.labels[WORKING_DIR]
-      return (composeDir && under(realPath(composeDir), worktree)) || container.mounts.some((source) => {
-        const mount = realPath(source)
-        return under(mount, worktree) || under(worktree, mount)
-      })
+      return (
+        (composeDir && under(realPath(composeDir), worktree)) ||
+        container.mounts.some((source) => {
+          const mount = realPath(source)
+          return under(mount, worktree) || under(worktree, mount)
+        })
+      )
     })
     return holder ? `Docker 컨테이너 ${holder.name} 가 경로를 쓴다` : null
   } catch (e) {

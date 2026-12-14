@@ -308,7 +308,9 @@ describe('「제목」 참조', () => {
 
   test('모든 파일 표기에서 있는 제목은 통과한다', () => {
     const c = guide()
-    c.claude('`AGENTS.md` 「머지는 PR 로 한다」 가 정한다.\n[`AGENTS.md`](AGENTS.md) 의 「용어」 절에 있다.\n{@code AGENTS.md} 「용어」 를 따른다.\n맨 경로 AGENTS.md 에 「머지는 PR 로 한다」 가 있다.\n')
+    c.claude(
+      '`AGENTS.md` 「머지는 PR 로 한다」 가 정한다.\n[`AGENTS.md`](AGENTS.md) 의 「용어」 절에 있다.\n{@code AGENTS.md} 「용어」 를 따른다.\n맨 경로 AGENTS.md 에 「머지는 PR 로 한다」 가 있다.\n',
+    )
     ok(c.check())
   })
 
@@ -551,7 +553,6 @@ test('PATH 에 git 이 없으면 한 줄 안내와 종료 코드 2 를 낸다', 
   assert.equal(done.stdout, '')
 })
 
-
 describe('오버레이의 번들 경로', () => {
   for (const location of ['repo', 'claude', 'codex', 'local']) {
     test(`${location} 스킬에서 파일을 찾고 없는 파일은 보고한다`, () => {
@@ -594,7 +595,6 @@ describe('오버레이의 번들 경로', () => {
     assert.doesNotMatch(done.stdout, /→ 「새 규칙」/)
   })
 })
-
 
 test('코드 주석이 굵은 항목을 첫 제목으로 가리킨다', () => {
   const c = new Case(true)

@@ -56,7 +56,10 @@ describe('survey_plugin_cache', () => {
     assert.equal(done.code, 0, done.stderr)
     assert.ok(done.stdout.includes('(링크 2개가 같은 곳을 가리킴, 크기는 한 번만 셌다)'), done.stdout)
     assert.ok(done.stdout.includes('설치 기록: 1.2.0  실행 중(PID 수): 1.1.0(1)'), done.stdout)
-    assert.deepEqual(items().map((i) => i.path), [join(real, 'mkt/tool/1.0.0')])
+    assert.deepEqual(
+      items().map((i) => i.path),
+      [join(real, 'mkt/tool/1.0.0')],
+    )
     assert.equal(items()[0].size_bytes, 100)
   })
 
@@ -121,7 +124,10 @@ describe('survey_plugin_cache', () => {
     record({ 'tool@mkt': '1.0.0' })
     const done = survey()
     assert.equal(done.code, 0, done.stderr)
-    assert.deepEqual(items().map((i) => [i.path, i.kind]), [[join(real, 'mkt/tool/0.9.0.tmp~aaaa'), 'tmp']])
+    assert.deepEqual(
+      items().map((i) => [i.path, i.kind]),
+      [[join(real, 'mkt/tool/0.9.0.tmp~aaaa'), 'tmp']],
+    )
     assert.ok(done.stdout.includes('(임시 폴더 1개 포함)'), done.stdout)
   })
 

@@ -13,7 +13,6 @@ export type ReviewTarget = { host: string; slug: string; number: string | number
 type TrustedReview = { ok: true; receipts: ReviewNote[] } | { ok: false; wait: string; pending?: true }
 type BotReviewSnapshot = { ok: true; data: BotReviewData; ready: boolean } | { ok: false; wait: string }
 
-
 // gh pr view 는 봇 login 에서 [bot] 을 빼고 계정 종류도 내보내지 않는다.
 // GraphQL 에서 계정 종류와 줄 댓글의 해결 여부를 읽고, 모든 페이지를 다 읽어야 판정한다.
 export function loadTrustedBotReviews(repo: string, target: ReviewTarget, head: string, bots: readonly TrustedReviewBot[]): TrustedReview {
@@ -50,10 +49,18 @@ export function hasCurrentBotReceipt(head: string, data: BotReviewData, bot: Tru
     const commit = receiptCommit(body, bot)
     return commit !== null && head.startsWith(commit)
   }
-  return data.comments.some((comment) => fromBot(comment.author, bot) && matches(comment.body)) ||
-    data.reviews.some((review) => fromBot(review.author, bot) && review.state !== 'PENDING' &&
-      review.state !== 'DISMISSED' && review.state !== 'CHANGES_REQUESTED' &&
-      review.commit?.oid.toLowerCase() === head && matches(review.body))
+  return (
+    data.comments.some((comment) => fromBot(comment.author, bot) && matches(comment.body)) ||
+    data.reviews.some(
+      (review) =>
+        fromBot(review.author, bot) &&
+        review.state !== 'PENDING' &&
+        review.state !== 'DISMISSED' &&
+        review.state !== 'CHANGES_REQUESTED' &&
+        review.commit?.oid.toLowerCase() === head &&
+        matches(review.body),
+    )
+  )
 }
 
 const CODEX_LOGIN = 'chatgpt-codex-connector'
@@ -62,8 +69,13 @@ export const REVIEW_RETRY_PREFIX = '<!-- orch-bot-review-retry:'
 export const REVIEW_BASELINE_PREFIX = '<!-- orch-bot-review-baseline:'
 
 // Codex 요약 댓글의 codex-review-state 가 지금 HEAD 를 어디까지 리뷰했는가. 그 HEAD 의 상태가 없으면 null 이다
-function codexReviewState(head: string, data: BotReviewData, bot: TrustedReviewBot): {
-  status: 'running' | 'finished' | 'failed'; comment: Comment
+function codexReviewState(
+  head: string,
+  data: BotReviewData,
+  bot: TrustedReviewBot,
+): {
+  status: 'running' | 'finished' | 'failed'
+  comment: Comment
 } | null {
   if (bot.login !== CODEX_LOGIN) return null
   let found: ReturnType<typeof codexReviewState> = null
@@ -87,7 +99,12 @@ function codexReviewState(head: string, data: BotReviewData, bot: TrustedReviewB
 
 function failureOf(comment: Comment): { fingerprint: string; at: string } {
   const at = comment.updatedAt ?? comment.createdAt
-  return { fingerprint: createHash('sha256').update(JSON.stringify([comment.id, at, comment.body])).digest('hex'), at }
+  return {
+    fingerprint: createHash('sha256')
+      .update(JSON.stringify([comment.id, at, comment.body]))
+      .digest('hex'),
+    at,
+  }
 }
 
 export function failedBotReview(head: string, data: BotReviewData, bot: TrustedReviewBot): ReturnType<typeof failureOf> | undefined {
@@ -111,36 +128,41 @@ export function botReviewInProgress(head: string, data: BotReviewData, bot: Trus
 }
 
 export function botReviewStarted(head: string, data: BotReviewData, bot: TrustedReviewBot, maxRounds = DEFAULT_REVIEW_MAX_ROUNDS): boolean {
-  return botReviewRunning(head, data, bot) || codexReviewState(head, data, bot) !== null ||
+  return (
+    botReviewRunning(head, data, bot) ||
+    codexReviewState(head, data, bot) !== null ||
     data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head) ||
     // PR 본문의 👀 만으로는 지적을 고친 새 HEAD 에서 리뷰를 시작했는지 알 수 없다.
     // 재리뷰 대기는 설정한 상한으로 본다. 기본값 4를 쓰면 상한을 늘린 뒤에도 남은 👀 가 요청을 건너뛴다.
     (botReviewInProgress(head, data, bot) && !botRereviewAwaited(head, data, [bot], undefined, maxRounds))
+  )
 }
 
 // orch 요청 댓글은 HEAD 를 직접 적는다. 일반 댓글과 GitHub 리뷰 요청은 PR 타임라인에서 그 HEAD 가 들어온 뒤에 있어야 한다.
 export function botReviewRequested(head: string, data: BotReviewData, bot: TrustedReviewBot): boolean {
   const summary = codexReviewState(head, data, bot)
-  const finished = hasCurrentBotReceipt(head, data, bot) || summary?.status === 'finished' ||
-    data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head &&
-      review.state !== 'PENDING' && review.state !== 'DISMISSED')
+  const finished =
+    hasCurrentBotReceipt(head, data, bot) ||
+    summary?.status === 'finished' ||
+    data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head && review.state !== 'PENDING' && review.state !== 'DISMISSED')
   if (finished) return rerequestedAfterResult(head, data, bot)
 
   if (summary?.status === 'failed') {
     const { fingerprint } = failureOf(summary.comment)
     return data.comments.some((comment) => {
       const [command, ...lines] = comment.body.trim().split(/\r?\n/)
-      return command.trim() === bot.requestComment && lines.includes(`<!-- orch-bot-review-request:${head} -->`) &&
+      return (
+        command.trim() === bot.requestComment &&
+        lines.includes(`<!-- orch-bot-review-request:${head} -->`) &&
         [REVIEW_RETRY_PREFIX, REVIEW_BASELINE_PREFIX].some((prefix) => lines.includes(`${prefix}${fingerprint} -->`))
+      )
     })
   }
 
   const timeline = data.timelineItems ?? []
   const headAt = timeline.findLastIndex((item) => timelineCommit(item) === head)
   const sinceHead = headAt < 0 ? [] : timeline.slice(headAt + 1)
-  const assignment = sinceHead.findLast((item) =>
-    (item.__typename === 'ReviewRequestedEvent' || item.__typename === 'ReviewRequestRemovedEvent') &&
-    fromBot(item.requestedReviewer ?? null, bot))
+  const assignment = sinceHead.findLast((item) => (item.__typename === 'ReviewRequestedEvent' || item.__typename === 'ReviewRequestRemovedEvent') && fromBot(item.requestedReviewer ?? null, bot))
   if (assignment?.__typename === 'ReviewRequestedEvent') return true
 
   if (!bot.requestComment) return false
@@ -167,15 +189,16 @@ function rerequestedAfterResult(head: string, data: BotReviewData, bot: TrustedR
     if (comment.id && commit && head.startsWith(commit)) results.add(comment.id)
   }
   for (const review of data.reviews) {
-    if (review.id && fromBot(review.author, bot) && review.commit?.oid.toLowerCase() === head &&
-      review.state !== 'PENDING' && review.state !== 'DISMISSED') results.add(review.id)
+    if (review.id && fromBot(review.author, bot) && review.commit?.oid.toLowerCase() === head && review.state !== 'PENDING' && review.state !== 'DISMISSED') results.add(review.id)
   }
-  const requests = new Set(data.comments.flatMap((comment) => {
-    const [command, ...lines] = comment.body.trim().split(/\r?\n/)
-    const marker = lines.find((line) => line.startsWith('<!-- orch-bot-review-request:'))
-    const forHead = marker === undefined || marker === `<!-- orch-bot-review-request:${head} -->`
-    return comment.id && command.trim() === bot.requestComment && forHead ? [comment.id] : []
-  }))
+  const requests = new Set(
+    data.comments.flatMap((comment) => {
+      const [command, ...lines] = comment.body.trim().split(/\r?\n/)
+      const marker = lines.find((line) => line.startsWith('<!-- orch-bot-review-request:'))
+      const forHead = marker === undefined || marker === `<!-- orch-bot-review-request:${head} -->`
+      return comment.id && command.trim() === bot.requestComment && forHead ? [comment.id] : []
+    }),
+  )
   const lastResult = timeline.findLastIndex((item, at) => at > headAt && item.id !== undefined && results.has(item.id))
   if (lastResult < 0) return false
   return timeline.slice(lastResult + 1).some((item) => item.__typename === 'IssueComment' && item.id !== undefined && requests.has(item.id))
@@ -198,8 +221,13 @@ function blockingBadge(body: string): boolean {
 
 // 스레드와 첫 댓글은 같은 지적이다. 여러 지적을 담을 수 있는 리뷰 본문과 총평은
 // 한 ID 만으로 지적 하나를 가리킬 수 없어 제외한다.
-export function declinedFindingIds(data: BotReviewData, bots: readonly TrustedReviewBot[], ids: readonly string[]): {
-  allowed: Set<string>; missing: string[]
+export function declinedFindingIds(
+  data: BotReviewData,
+  bots: readonly TrustedReviewBot[],
+  ids: readonly string[],
+): {
+  allowed: Set<string>
+  missing: string[]
 } {
   const allowed = new Set<string>()
   if (ids.length === 0) return { allowed, missing: [] }
@@ -235,11 +263,10 @@ function commitOrder(data: BotReviewData, commit: string): number {
 // 수정 회신은 고친 커밋을 push 한 뒤 달므로 이 커밋은 지적을 고친 커밋과 같거나 뒤다
 function fixedCommit(data: BotReviewData, thread: Thread): string | null | undefined {
   if (!thread.isResolved) return undefined
-  const commits = (thread.replies?.nodes ?? []).filter((reply) => reply.author !== null && reply.author.__typename !== 'Bot')
-    .map((reply) => reply.pullRequestReview?.commit?.oid.toLowerCase())
+  const commits = (thread.replies?.nodes ?? []).filter((reply) => reply.author !== null && reply.author.__typename !== 'Bot').map((reply) => reply.pullRequestReview?.commit?.oid.toLowerCase())
   if (commits.length === 0) return undefined
   if (commits.some((commit) => commit === undefined || commitOrder(data, commit) < 0)) return null
-  return (commits as string[]).reduce((last, commit) => commitOrder(data, commit) > commitOrder(data, last) ? commit : last)
+  return (commits as string[]).reduce((last, commit) => (commitOrder(data, commit) > commitOrder(data, last) ? commit : last))
 }
 
 // 막는 지적 하나. at 은 지적이 묶인 커밋(모르면 undefined), fixed 는 fixedCommit 의 값이다(스레드에만 있다).
@@ -306,7 +333,10 @@ function rereviewFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
 // 첫 리뷰 한 번으로 끝내는 PR 은 줄 댓글이 모두 minor 라 리뷰 본문 지적과 변경 요청만 남고, 그 지적은 판정처럼 요청도 막지 않는다.
 // 첫 리뷰 요청과, force-push 로 리뷰한 커밋이 PR 에서 사라진 뒤의 요청은 막지 않는다
 export function rereviewNotNeeded(data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>): boolean {
-  const listedOf = (bot: TrustedReviewBot) => receiptPoints(data, [bot]).map((point) => commitOrder(data, point.commit)).filter((at) => at >= 0)
+  const listedOf = (bot: TrustedReviewBot) =>
+    receiptPoints(data, [bot])
+      .map((point) => commitOrder(data, point.commit))
+      .filter((at) => at >= 0)
   if (!bots.some((bot) => listedOf(bot).length > 0)) return false
   // 판정처럼 봇마다 그 봇의 마지막 영수증을 기준으로 그 봇의 지적을 본다. 영수증이 없는 봇의 지적은 확인하지 못한 것이다
   return bots.every((bot) => {
@@ -399,8 +429,7 @@ function lastReceipt(data: BotReviewData, points: ReceiptPoint[]): ReceiptPoint 
 // P2 이하만 고친 push 나 지적 없는 push 뒤에 봇이 스스로 다시 돈 리뷰는 세지 않는다(사용자 결정 2026-12-12, PR #1028).
 // 커밋 순서를 모르는 영수증은 센다(안전한 쪽)
 function countedRounds(data: BotReviewData, points: ReceiptPoint[], majorAt: (commit: string) => boolean): number {
-  const known = points.filter((point) => commitOrder(data, point.commit) >= 0)
-    .sort((a, b) => commitOrder(data, a.commit) - commitOrder(data, b.commit))
+  const known = points.filter((point) => commitOrder(data, point.commit) >= 0).sort((a, b) => commitOrder(data, a.commit) - commitOrder(data, b.commit))
   const counted = known.filter((point, index) => index === 0 || majorAt(known[index - 1].commit)).length
   return counted + points.length - known.length
 }
@@ -476,7 +505,14 @@ type CoordinatorCap = { kind: 'none' } | { kind: 'confirmed' } | { kind: 'wait';
 //      canConfirm 은 저장소 쓰기 이상 권한을 실제로 조회한다(repoWriter). 없으면 아무도 인정하지 않는다.
 //      권한 없는 외부 사용자나 읽기 전용 조직 구성원이 표지를 달아 넘기지 못하게 하려는 것이다. 없으면 확인 댓글을 다는 명령을 안내한다
 // 상한을 넘은 회차(REVIEW-CAP-EXCEEDED)와 새 지적이 없는 상한 회차는 여기서 다루지 않는다(none)
-export function coordinatorCapState(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], counted: ReviewRounds, pr?: string | number, canConfirm?: (login: string) => boolean): CoordinatorCap {
+export function coordinatorCapState(
+  head: string,
+  data: BotReviewData,
+  bots: readonly TrustedReviewBot[],
+  counted: ReviewRounds,
+  pr?: string | number,
+  canConfirm?: (login: string) => boolean,
+): CoordinatorCap {
   if (!counted.capped || counted.rounds > counted.limit || !counted.lastHasFindings || !counted.lastCommit) return { kind: 'none' }
   const label = `리뷰 ${counted.rounds}/${counted.limit}회차`
   const open = bots.find((bot) => data.reviewThreads.some((thread) => !thread.isResolved && fromBot(thread.comments.nodes[0]?.author ?? null, bot)))
@@ -485,8 +521,7 @@ export function coordinatorCapState(head: string, data: BotReviewData, bots: rea
   const lastAt = commitOrder(data, counted.lastCommit)
   if (headAt < 0 || lastAt < 0 || headAt <= lastAt) return { kind: 'wait', wait: `${label}(상한)의 마지막 지적을 고친 커밋이 없다. 고친 커밋을 push 하면 코디네이터가 diff 를 확인한다` }
   const marker = reviewCapConfirmMarker(head)
-  const confirmed = data.comments.some((comment) => comment.author !== null && comment.author.__typename !== 'Bot' &&
-    comment.body.includes(marker) && canConfirm?.(comment.author.login) === true)
+  const confirmed = data.comments.some((comment) => comment.author !== null && comment.author.__typename !== 'Bot' && comment.body.includes(marker) && canConfirm?.(comment.author.login) === true)
   if (confirmed) return { kind: 'confirmed' }
   return { kind: 'wait', wait: `코디네이터 확인 필요: ${label}(상한)의 마지막 지적을 고쳤다. 코디네이터가 diff 를 읽고 지금 HEAD 의 확인 댓글을 남긴다: ${reviewCapConfirmCommand(pr, head)}` }
 }
@@ -540,7 +575,15 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 앞 커밋의 영수증을 인정하려는데 믿는 봇 가운데 하나라도 지금 HEAD 를 리뷰하는 중이면 기다린다.
 //   - 영수증이 없는데 막는 지적이 있으면 기다린다. 둘 다 없는 봇은 영수증을 내지 않는다.
 //   - 배지는 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).
-export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: readonly TrustedReviewBot[], declined?: ReadonlySet<string>, maxRounds = DEFAULT_REVIEW_MAX_ROUNDS, acknowledgeCap = false, capPolicy: CapPolicy = {}): TrustedReview {
+export function judgeTrustedBotReviews(
+  head: string,
+  data: BotReviewData,
+  bots: readonly TrustedReviewBot[],
+  declined?: ReadonlySet<string>,
+  maxRounds = DEFAULT_REVIEW_MAX_ROUNDS,
+  acknowledgeCap = false,
+  capPolicy: CapPolicy = {},
+): TrustedReview {
   // 상한을 넘기거나 상한의 마지막 회차에 새 지적이 있으면 재요청으로 풀리지 않는다. 진행 중인 리뷰를 기다리지 않는다.
   // acknowledgeCap 은 회차가 상한에 닿았거나 넘었을 때만 쓴다. 상한 판정과 지금 HEAD 영수증 요구를 넘기고,
   // 봇의 미해결 줄 댓글 스레드는 그대로 막는다. 상한 전 회차에서는 아무것도 넘기지 않는다.
@@ -578,7 +621,12 @@ export function judgeTrustedBotReviews(head: string, data: BotReviewData, bots: 
       if (commit && at && Number.isFinite(Date.parse(at))) {
         const onHead = reviewed === undefined ? headOid.startsWith(commit) : reviewed === headOid
         candidate.push({
-          body: '', at, commit: onHead ? head : (reviewed ?? commit), receiptBot: bot.login, reviewed: (reviewed ?? commit).toLowerCase(), onHead,
+          body: '',
+          at,
+          commit: onHead ? head : (reviewed ?? commit),
+          receiptBot: bot.login,
+          reviewed: (reviewed ?? commit).toLowerCase(),
+          onHead,
           ...(onHead ? {} : { earlier: true }),
         })
       }

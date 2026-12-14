@@ -15,7 +15,10 @@ export function isDecisionAck(body: unknown): boolean {
   return typeof body === 'string' && withoutFollowUpTurn(body) === DECISION_ACK
 }
 export const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-export const flatten = (value: unknown) => String(value || '').replace(/\s+/g, ' ').trim()
+export const flatten = (value: unknown) =>
+  String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim()
 
 export function isUserDecision(message: Message): boolean {
   return /^결정:\s*\S/.test(String(payload(message).question || message.body || '').trim())
@@ -23,8 +26,7 @@ export function isUserDecision(message: Message): boolean {
 export function lines(value: unknown): string[] {
   return (Array.isArray(value) ? value : String(value || '').split('\n')).flatMap((line) => {
     const text = typeof line === 'string' ? line : line?.text
-    return (typeof line !== 'string' && line?.done === true) || /^\s*(?:✓|\[[xX]\])/.test(String(text || ''))
-      ? [] : flatten(text) && !NOTE_LINE.test(flatten(text)) ? [flatten(text)] : []
+    return (typeof line !== 'string' && line?.done === true) || /^\s*(?:✓|\[[xX]\])/.test(String(text || '')) ? [] : flatten(text) && !NOTE_LINE.test(flatten(text)) ? [flatten(text)] : []
   })
 }
 
@@ -46,8 +48,7 @@ export function decisionEntries(pending: Message[], items: BoardItem[], active: 
   }
   for (const item of items.filter((item) => item.status === 'decide')) {
     const open = [...lines(item.details), ...lines(item.next)]
-    const raw = [...(Array.isArray(item.details) ? item.details : String(item.details || '').split('\n')),
-      ...(Array.isArray(item.next) ? item.next : String(item.next || '').split('\n'))]
+    const raw = [...(Array.isArray(item.details) ? item.details : String(item.details || '').split('\n')), ...(Array.isArray(item.next) ? item.next : String(item.next || '').split('\n'))]
     // 결정 줄이 있었는데 모두 끝났으면 더 물을 결정이 없다. `참고:` 줄만 있으면 제목으로 묻는다
     const decisionLine = (line: unknown) => {
       const text = flatten(typeof line === 'string' ? line : (line as { text?: unknown } | null)?.text)

@@ -21,11 +21,13 @@ export function outsideFences(lines: string[]): string[] {
 
 export type RuleMark = { name: string; no: number; keep: boolean; error?: string }
 export function ruleMarks(text: string): RuleMark[] {
-  return outsideFences(text.split(/\r\n|[\n\r\u2028\u2029]/)).flatMap((line, index) => [...line.matchAll(RULE_MARK)].map((m) => {
-    const tail = m[2].trim()
-    const keep = /^keep(?:\s+이유:\s*.+)?$/i.test(tail)
-    return { name: m[1], no: index + 1, keep, ...(tail && !keep ? { error: `표지 ${m[1]}:${index + 1} 의 뒤꼬리를 알 수 없다: ${tail}` } : {}) }
-  }))
+  return outsideFences(text.split(/\r\n|[\n\r\u2028\u2029]/)).flatMap((line, index) =>
+    [...line.matchAll(RULE_MARK)].map((m) => {
+      const tail = m[2].trim()
+      const keep = /^keep(?:\s+이유:\s*.+)?$/i.test(tail)
+      return { name: m[1], no: index + 1, keep, ...(tail && !keep ? { error: `표지 ${m[1]}:${index + 1} 의 뒤꼬리를 알 수 없다: ${tail}` } : {}) }
+    }),
+  )
 }
 
 export function ruleIssues(text: string): { no: number; message: string }[] {
@@ -92,8 +94,22 @@ export function ruleBodies(text: string): Map<string, RuleBody> {
         .slice(head, end)
         .map((l, i) => (i === 0 ? l.replace(/^(?:[-*]|\d+\.)\s+/, '') : l).trimEnd())
         .filter((l) => l !== '')
-        .join('\n').replace(RULE_MARK, (_all, name) => `<!-- orch-rule: ${name} -->`)
-      found.set(mark.name, { no: head + 1, body, head, end, raw: lines.slice(head, end).join('\n'), section: visible.slice(0, head).findLast((row) => /^#{1,6}\s+/.test(row))?.trim() ?? null, keep: mark.keep, unsafe: index !== head })
+        .join('\n')
+        .replace(RULE_MARK, (_all, name) => `<!-- orch-rule: ${name} -->`)
+      found.set(mark.name, {
+        no: head + 1,
+        body,
+        head,
+        end,
+        raw: lines.slice(head, end).join('\n'),
+        section:
+          visible
+            .slice(0, head)
+            .findLast((row) => /^#{1,6}\s+/.test(row))
+            ?.trim() ?? null,
+        keep: mark.keep,
+        unsafe: index !== head,
+      })
     }
   })
   return found
@@ -106,4 +122,3 @@ export function sameBody(template: string, copy: string): boolean {
   const pattern = parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\S]*?')
   return new RegExp(`^${pattern}$`).test(copy)
 }
-

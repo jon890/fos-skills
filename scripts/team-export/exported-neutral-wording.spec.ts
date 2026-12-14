@@ -25,15 +25,17 @@ function forbiddenPatterns(root: string, shared: string[]): { name: string; patt
       if (!shared.includes(name) && statSync(join(base, name)).isDirectory()) names.add(name)
     }
   }
-  return [...names].map((name) => {
-    const anywhere = name.includes('-') || ANYWHERE.has(name)
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const edge = name.includes('-') ? '[\\w-]' : '\\w'
-    return { name, pattern: new RegExp(anywhere ? `(?<!${edge})${escaped}(?!${edge})` : `\`${escaped}\``) }
-  }).concat([
-    { name: '.orch', pattern: /\.orch\b/ },
-    { name: 'CLAUDE_PLUGIN_ROOT', pattern: /\bCLAUDE_PLUGIN_ROOT\b/ },
-  ])
+  return [...names]
+    .map((name) => {
+      const anywhere = name.includes('-') || ANYWHERE.has(name)
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const edge = name.includes('-') ? '[\\w-]' : '\\w'
+      return { name, pattern: new RegExp(anywhere ? `(?<!${edge})${escaped}(?!${edge})` : `\`${escaped}\``) }
+    })
+    .concat([
+      { name: '.orch', pattern: /\.orch\b/ },
+      { name: 'CLAUDE_PLUGIN_ROOT', pattern: /\bCLAUDE_PLUGIN_ROOT\b/ },
+    ])
 }
 
 function filesOf(dir: string, rel = ''): string[] {
@@ -55,9 +57,12 @@ function neutralViolations(root: string, folders: string[], shared: string[]): s
     for (const rel of filesOf(join(root, folder))) {
       const buffer = readFileSync(join(root, folder, rel))
       if (buffer.includes(0)) continue
-      buffer.toString('utf8').split('\n').forEach((line, index) => {
-        for (const { name, pattern } of patterns) if (pattern.test(line)) found.push(`${folder}/${rel}:${index + 1}: ${name}`)
-      })
+      buffer
+        .toString('utf8')
+        .split('\n')
+        .forEach((line, index) => {
+          for (const { name, pattern } of patterns) if (pattern.test(line)) found.push(`${folder}/${rel}:${index + 1}: ${name}`)
+        })
     }
   }
   return found
@@ -100,11 +105,7 @@ describe('내보내는 공용 스킬의 중립 문구', () => {
     write(root, 'skills/shared/README.md', '- `orch`: 조율한다\n')
     write(root, 'skills/shared/scripts/a.ts', '// orch 의 검사\n')
     write(root, 'skills/shared/tests/a.spec.ts', "run('orch slot heavy')\n")
-    assert.deepEqual(neutralViolations(root, ['skills/shared'], ['shared']), [
-      'skills/shared/README.md:1: orch',
-      'skills/shared/scripts/a.ts:1: orch',
-      'skills/shared/tests/a.spec.ts:1: orch',
-    ])
+    assert.deepEqual(neutralViolations(root, ['skills/shared'], ['shared']), ['skills/shared/README.md:1: orch', 'skills/shared/scripts/a.ts:1: orch', 'skills/shared/tests/a.spec.ts:1: orch'])
   })
 
   it('하이픈이 있는 개인 스킬 이름과 .orch 경로와 fos-skills 를 잡는다', () => {

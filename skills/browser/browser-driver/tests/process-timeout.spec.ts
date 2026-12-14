@@ -30,7 +30,8 @@ test('ego 명령의 대기 시간에 정리 여유를 더해 프로세스를 제
   for (const [args, timeout] of cases) {
     const calls: any[] = []
     const code = main(args, {
-      env: box.childEnv({ BROWSER_DRIVER: 'ego' }), write() {},
+      env: box.childEnv({ BROWSER_DRIVER: 'ego' }),
+      write() {},
       spawn: ((_binary: string, _argv: string[], options: any) => {
         calls.push(options)
         return { status: 0, signal: null, stdout: Buffer.from(egoOut('1:p1\tDefault\tPersonal\twork')), stderr: Buffer.alloc(0) }
@@ -50,11 +51,14 @@ test('시간을 넘긴 실제 프로세스는 SIGTERM 을 무시해도 끝나고
   const box = new Box(t)
   const pidFile = join(box.root, 'pid')
   const source = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)`
-  assert.throws(() => run([process.execPath, '-e', source], { timeoutMs: 500 }), (error: unknown) => {
-    assert.ok(error instanceof DriverError)
-    assert.match(error.message, /500ms/)
-    return true
-  })
+  assert.throws(
+    () => run([process.execPath, '-e', source], { timeoutMs: 500 }),
+    (error: unknown) => {
+      assert.ok(error instanceof DriverError)
+      assert.match(error.message, /500ms/)
+      return true
+    },
+  )
   const pid = Number(readFileSync(pidFile, 'utf8'))
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
   assert.doesNotThrow(() => process.kill(other.pid!, 0))
@@ -63,7 +67,11 @@ test('시간을 넘긴 실제 프로세스는 SIGTERM 을 무시해도 끝나고
 test('waitjs 의 내부 대기가 멈춰도 CLI 는 실패로 끝나고 실행한 ego 만 종료한다', (t) => {
   const box = new Box(t)
   const pidFile = join(box.root, 'ego.pid')
-  write(join(box.bin, 'ego-browser'), `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)`, 0o755)
+  write(
+    join(box.bin, 'ego-browser'),
+    `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)`,
+    0o755,
+  )
   const result = box.run(['waitjs', '1:p1', 'true', '1'], { BROWSER_DRIVER: 'ego' })
   assert.equal(result.code, 1)
   assert.equal(result.stdout, '')

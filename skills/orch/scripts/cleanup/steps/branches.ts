@@ -15,7 +15,7 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
       const cherry = git(repo, 'cherry', `origin/${args.base}`, branch)
       const rows = lines(cherry.out)
       const baseAncestor = git(repo, 'merge-base', '--is-ancestor', branch, `origin/${args.base}`).code === 0
-      const fullyMerged = baseAncestor || cherry.code === 0 && rows.length > 0 && rows.every((row) => row.startsWith('-'))
+      const fullyMerged = baseAncestor || (cherry.code === 0 && rows.length > 0 && rows.every((row) => row.startsWith('-')))
       if (remote.code === 0 && !remote.out && fullyMerged) {
         if (args.apply) {
           const done = git(repo, 'branch', '-D', branch)
@@ -47,7 +47,7 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
 }
 
 export async function cleanupBranches(ctx: StepContext, state: StepState): Promise<StepResult> {
-  const workerBranches = new Set([...state.workerBranches, ...allLaunches(ctx.repo).flatMap((launch) => launch.branch ? [launch.branch] : [])])
+  const workerBranches = new Set([...state.workerBranches, ...allLaunches(ctx.repo).flatMap((launch) => (launch.branch ? [launch.branch] : []))])
   sweepBranches(ctx.repo, ctx.args, state.remaining, workerBranches, ctx.log)
   return {}
 }

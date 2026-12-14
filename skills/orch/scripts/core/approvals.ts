@@ -5,13 +5,33 @@ export type ApprovalKind = 'post' | 'spec' | 'step' | 'real' | 'command'
 export type ApprovalState = 'open' | 'approved' | 'used' | 'revise' | 'cancelled' | 'replaced'
 export type Press = { action: 'approve' | 'revise'; terminal: string | null; origin: string; at: string; nonce: string }
 export type Approval = {
-  id: string; version: number; kind: ApprovalKind; title: string; state: ApprovalState; run: string; terminal: string | null
-  preview: { path: string; sha256: string } | null; item: string | null; step: number | null; then: string | null
-  real: { target: string; change: string; rollback: string } | null; command: string | null; links: string[]
-  createdAt: string; closedAt: string | null; press: Press | null; note: string | null; reason: string | null
+  id: string
+  version: number
+  kind: ApprovalKind
+  title: string
+  state: ApprovalState
+  run: string
+  terminal: string | null
+  preview: { path: string; sha256: string } | null
+  item: string | null
+  step: number | null
+  then: string | null
+  real: { target: string; change: string; rollback: string } | null
+  command: string | null
+  links: string[]
+  createdAt: string
+  closedAt: string | null
+  press: Press | null
+  note: string | null
+  reason: string | null
 }
 export type ApprovalFile = { seq: number; entries: Approval[] }
-export type AddInput = Omit<Approval, 'version' | 'state' | 'createdAt' | 'closedAt' | 'press' | 'note' | 'reason' | 'links'> & { links?: string[]; keepOpen?: boolean; replaceKind?: boolean; replace?: boolean }
+export type AddInput = Omit<Approval, 'version' | 'state' | 'createdAt' | 'closedAt' | 'press' | 'note' | 'reason' | 'links'> & {
+  links?: string[]
+  keepOpen?: boolean
+  replaceKind?: boolean
+  replace?: boolean
+}
 export type AddResult = { file: ApprovalFile; entry: Approval; replaced: boolean; kept: boolean } | { file: ApprovalFile; error: 'kind' | 'content'; openKind: ApprovalKind }
 export const KEEP_DAYS = 7
 const KINDS = ['post', 'spec', 'step', 'real', 'command']
@@ -29,7 +49,7 @@ function stripQuotes(token: string): string {
 function koreanSentence(value: string): boolean {
   const words = value.match(/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]+/g) ?? []
   if (words.length >= 2) return true
-  return words.some(word => /(?:니까|세요|시오|니다|요|까|죠)[.!?…]*$/.test(word))
+  return words.some((word) => /(?:니까|세요|시오|니다|요|까|죠)[.!?…]*$/.test(word))
 }
 // 한글로 시작하거나, 명령 꼴이 아닌 한글 문장이면 사람 단계로 안내한다.
 export function commandStepRefusal(command: string): string | null {
@@ -54,33 +74,43 @@ export function httpsLink(value: string): boolean {
 }
 function linkList(value: unknown): string[] | null {
   if (value === undefined) return []
-  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) return null
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) return null
   return value
 }
 const text = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 const nullableText = (v: unknown) => v === null || typeof v === 'string'
 const date = (v: unknown) => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const positive = (v: unknown) => Number.isSafeInteger(v) && Number(v) > 0
-export function emptyFile(): ApprovalFile { return { seq: 0, entries: [] } }
+export function emptyFile(): ApprovalFile {
+  return { seq: 0, entries: [] }
+}
 
 function isApproval(v: unknown): v is Approval {
   if (!isObject(v)) return false
-  return text(v.id) && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(v.id) && positive(v.version) &&
-    KINDS.includes(String(v.kind)) && STATES.includes(String(v.state)) && text(v.title) && text(v.run) &&
-    ['terminal', 'item', 'then', 'command', 'note', 'reason'].every(k => nullableText(v[k])) &&
-    (v.step === null || positive(v.step)) && date(v.createdAt) && (v.closedAt === null || date(v.closedAt)) &&
+  return (
+    text(v.id) &&
+    /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(v.id) &&
+    positive(v.version) &&
+    KINDS.includes(String(v.kind)) &&
+    STATES.includes(String(v.state)) &&
+    text(v.title) &&
+    text(v.run) &&
+    ['terminal', 'item', 'then', 'command', 'note', 'reason'].every((k) => nullableText(v[k])) &&
+    (v.step === null || positive(v.step)) &&
+    date(v.createdAt) &&
+    (v.closedAt === null || date(v.closedAt)) &&
     (v.preview === null || (isObject(v.preview) && text(v.preview.path) && text(v.preview.sha256))) &&
-    (v.real === null || (isObject(v.real) && ['target', 'change', 'rollback'].every(k => text((v.real as Record<string, unknown>)[k])))) &&
-    (v.press === null || (isObject(v.press) && ['approve', 'revise'].includes(String(v.press.action)) &&
-      nullableText(v.press.terminal) && text(v.press.origin) && date(v.press.at) && text(v.press.nonce))) &&
+    (v.real === null || (isObject(v.real) && ['target', 'change', 'rollback'].every((k) => text((v.real as Record<string, unknown>)[k])))) &&
+    (v.press === null ||
+      (isObject(v.press) && ['approve', 'revise'].includes(String(v.press.action)) && nullableText(v.press.terminal) && text(v.press.origin) && date(v.press.at) && text(v.press.nonce))) &&
     linkList(v.links) !== null
+  )
 }
 
 export function parseFile(source: string): ApprovalFile {
   if (!source.trim()) return emptyFile()
   const v: unknown = JSON.parse(source)
-  if (!isObject(v) || !Number.isSafeInteger(v.seq) || Number(v.seq) < 0 || !Array.isArray(v.entries) ||
-    !v.entries.every(isApproval)) throw new Error('승인 파일 꼴이 틀리다')
+  if (!isObject(v) || !Number.isSafeInteger(v.seq) || Number(v.seq) < 0 || !Array.isArray(v.entries) || !v.entries.every(isApproval)) throw new Error('승인 파일 꼴이 틀리다')
   const versions = new Set<number>()
   const opens = new Set<string>()
   for (const entry of v.entries) {
@@ -89,7 +119,7 @@ export function parseFile(source: string): ApprovalFile {
     if (entry.state === 'open') opens.add(entry.id)
   }
   // 링크 칸이 없는 옛 파일은 빈 배열로 읽는다. 새 기록은 applyAdd 가 칸을 항상 남긴다.
-  return { seq: Number(v.seq), entries: (v.entries as Approval[]).map(entry => ({ ...entry, links: entry.links ?? [] })) }
+  return { seq: Number(v.seq), entries: (v.entries as Approval[]).map((entry) => ({ ...entry, links: entry.links ?? [] })) }
 }
 
 export function validateAdd(input: AddInput): { ok: true } | { ok: false; missing: string[] } | { ok: false; error: string } {
@@ -110,17 +140,17 @@ export function validateAdd(input: AddInput): { ok: true } | { ok: false; missin
   }
   const links = input.links ?? []
   if (!Array.isArray(links)) return { ok: false, error: 'https 주소만 받는다' }
-  const bad = links.filter(item => typeof item !== 'string' || !httpsLink(item))
+  const bad = links.filter((item) => typeof item !== 'string' || !httpsLink(item))
   if (bad.length) return { ok: false, error: `https 주소만 받는다: ${bad.join(', ')}` }
   return { ok: true }
 }
 
 export function latest(file: ApprovalFile, id: string): Approval | null {
-  return file.entries.filter(e => e.id === id).reduce<Approval | null>((best, e) => !best || e.version > best.version ? e : best, null)
+  return file.entries.filter((e) => e.id === id).reduce<Approval | null>((best, e) => (!best || e.version > best.version ? e : best), null)
 }
 // keepOpen 은 열린 대기를 유지한다. 나머지는 종류를 바꿀 때 replaceKind, 같은 종류의 제목이나 미리보기 내용이 달라질 때 replace 가 필요하다.
 export function applyAdd(file: ApprovalFile, input: AddInput, now: Date): AddResult {
-  const open = file.entries.find(e => e.id === input.id && e.state === 'open')
+  const open = file.entries.find((e) => e.id === input.id && e.state === 'open')
   if (open && input.keepOpen) return { file, entry: open, replaced: false, kept: true }
   if (open) {
     if (open.kind !== input.kind) {
@@ -132,12 +162,17 @@ export function applyAdd(file: ApprovalFile, input: AddInput, now: Date): AddRes
   if (!Number.isSafeInteger(file.seq + 1)) throw new Error('승인 버전 번호의 한도를 넘었다')
   const { keepOpen: _keep, replaceKind: _replaceKind, replace: _replace, links, ...fields } = input
   const entry: Approval = { ...fields, links: links ?? [], version: file.seq + 1, state: 'open', createdAt: now.toISOString(), closedAt: null, press: null, note: null, reason: null }
-  return { file: { seq: entry.version, entries: [...file.entries.map(e => e === open ? { ...e, state: 'replaced' as const, closedAt: now.toISOString() } : e), entry] }, entry, replaced: !!open, kept: false }
+  return {
+    file: { seq: entry.version, entries: [...file.entries.map((e) => (e === open ? { ...e, state: 'replaced' as const, closedAt: now.toISOString() } : e)), entry] },
+    entry,
+    replaced: !!open,
+    kept: false,
+  }
 }
 export function applyCancel(file: ApprovalFile, id: string, reason: string | null, now: Date): { file: ApprovalFile } | { error: '열린 대기가 없다' } {
-  const open = file.entries.find(e => e.id === id && e.state === 'open')
+  const open = file.entries.find((e) => e.id === id && e.state === 'open')
   if (!open) return { error: '열린 대기가 없다' }
-  return { file: { ...file, entries: file.entries.map(e => e === open ? { ...e, state: 'cancelled', closedAt: now.toISOString(), reason } : e) } }
+  return { file: { ...file, entries: file.entries.map((e) => (e === open ? { ...e, state: 'cancelled', closedAt: now.toISOString(), reason } : e)) } }
 }
 // 누른 뒤 확인 단계를 거치지 않은 카드(approved, revise)가 누른 지 days 일이 지났는지. 미리보기 정리가 이 카드를 닫힌 카드로 본다.
 // 누른 시각은 press.at 이고, 없으면 closedAt 이다(누르면 둘이 같다). 시각을 읽지 못하면 만료로 보지 않는다.
@@ -153,7 +188,7 @@ export function pressExpired(entry: Approval, nowMs: number, days: number): bool
 // closedAt 은 누른 시각 그대로 둔다. 지금 시각으로 바꾸면 닫힌 카드의 대기 시간(lib/cleanup/folder-retention.ts)이 다시 생긴다
 export function applyExpire(file: ApprovalFile, now: Date, days: number, only: ReadonlySet<string> | null = null): { file: ApprovalFile; expired: Approval[] } {
   const expired: Approval[] = []
-  const entries = file.entries.map(e => {
+  const entries = file.entries.map((e) => {
     if (!pressExpired(e, now.getTime(), days) || (only && !only.has(`${e.id}@${e.version}`))) return e
     const closed: Approval = { ...e, state: 'cancelled', reason: 'expired' }
     expired.push(closed)
@@ -162,10 +197,11 @@ export function applyExpire(file: ApprovalFile, now: Date, days: number, only: R
   return { file: { ...file, entries }, expired }
 }
 export function prune(file: ApprovalFile, now: Date): ApprovalFile {
-  return { ...file, entries: file.entries.filter(e => !e.closedAt || now.getTime() - Date.parse(e.closedAt) <= KEEP_DAYS * 86400000) }
+  return { ...file, entries: file.entries.filter((e) => !e.closedAt || now.getTime() - Date.parse(e.closedAt) <= KEEP_DAYS * 86400000) }
 }
 export type CheckFacts = {
-  askedVersion: number | null; previewSha: string | null
+  askedVersion: number | null
+  previewSha: string | null
   message: { found: false } | { found: true; sender: string }
   workers: { ok: false } | { ok: true; workerHandles: Set<string> }
 }
@@ -180,7 +216,7 @@ export function checkVerdict(entry: Approval | null, facts: CheckFacts): { ok: t
   if (entry.preview && (!facts.previewSha || facts.previewSha !== entry.preview.sha256)) return { ok: false, reason: '미리보기가 바뀜' }
   if (facts.askedVersion !== null && facts.askedVersion !== entry.version) return { ok: false, reason: '버전이 다름' }
   if (!entry.press || !facts.message.found || !facts.workers.ok) return { ok: false, reason: '신호를 읽지 못함' }
-  if ([facts.message.sender, entry.press.terminal, entry.terminal].some(h => !!h && facts.workers.ok && facts.workers.workerHandles.has(h))) return { ok: false, reason: 'worker 가 보냄' }
+  if ([facts.message.sender, entry.press.terminal, entry.terminal].some((h) => !!h && facts.workers.ok && facts.workers.workerHandles.has(h))) return { ok: false, reason: 'worker 가 보냄' }
   return { ok: true }
 }
 export function applyUsed(file: ApprovalFile, id: string, version: number, nonce: string, now: Date): { file: ApprovalFile } | { reason: CheckReason } {
@@ -188,7 +224,7 @@ export function applyUsed(file: ApprovalFile, id: string, version: number, nonce
   const reason = stateReason(entry)
   if (!entry || entry.version !== version || reason) return { reason: reason ?? '버전이 다름' }
   if (!entry.press || entry.press.nonce !== nonce) return { reason: '신호를 읽지 못함' }
-  return { file: { ...file, entries: file.entries.map(e => e === entry ? { ...e, state: 'used', closedAt: now.toISOString() } : e) } }
+  return { file: { ...file, entries: file.entries.map((e) => (e === entry ? { ...e, state: 'used', closedAt: now.toISOString() } : e)) } }
 }
 export type PressInput = { id: string; version: number; action: 'approve' | 'revise'; terminal: string | null; origin: string; nonce: string; note: string | null }
 export type PressRefusal = '내용이 바뀌었어요' | '다른 창에서 이미 눌렀어요' | '코디네이터가 거뒀어요' | '대기가 없어요' | '고칠 내용이 비었어요' | '직접 실행하는 대기예요'
@@ -202,17 +238,19 @@ export function applyPress(file: ApprovalFile, input: PressInput, now: Date): { 
   const note = input.action === 'revise' ? (input.note ?? '').trim() : ''
   if (input.action === 'revise' && !note) return { refusal: '고칠 내용이 비었어요' }
   const pressed: Approval = {
-    ...entry, state: input.action === 'approve' ? 'approved' : 'revise', closedAt: now.toISOString(),
+    ...entry,
+    state: input.action === 'approve' ? 'approved' : 'revise',
+    closedAt: now.toISOString(),
     press: { action: input.action, terminal: input.terminal, origin: input.origin, at: now.toISOString(), nonce: input.nonce },
     note: input.action === 'revise' ? note : null,
   }
-  return { file: { ...file, entries: file.entries.map(e => e === entry ? pressed : e) }, entry: pressed }
+  return { file: { ...file, entries: file.entries.map((e) => (e === entry ? pressed : e)) }, entry: pressed }
 }
 // 신호를 보내지 못했을 때 누름 기록을 지운다. 그 사이 다른 쓰기가 같은 기록을 바꿨으면 건드리지 않는다.
 export function revertPress(file: ApprovalFile, id: string, version: number, nonce: string): { file: ApprovalFile } | { skipped: true } {
   const entry = latest(file, id)
   if (!entry || entry.version !== version || (entry.state !== 'approved' && entry.state !== 'revise') || entry.press?.nonce !== nonce) return { skipped: true }
-  return { file: { ...file, entries: file.entries.map(e => e === entry ? { ...e, state: 'open', closedAt: null, press: null, note: null } : e) } }
+  return { file: { ...file, entries: file.entries.map((e) => (e === entry ? { ...e, state: 'open', closedAt: null, press: null, note: null } : e)) } }
 }
 export function signalMatches(payload: Record<string, unknown>, entry: Approval): boolean {
   return !!entry.press && payload.source === 'board-approval' && payload.action === 'approve' && payload.id === entry.id && payload.version === entry.version && payload.nonce === entry.press.nonce

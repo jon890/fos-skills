@@ -51,7 +51,13 @@ const ENTRY: Entry = {
   usage: USAGE,
   help: HELP,
   spec: {
-    options: [{ name: 'runtime', value: true, required: true }, { name: 'threshold-gib', value: true, float: true }, { name: 'max-attempts', value: true, int: true }, { name: 'interval', value: true, float: true }, { name: 'max-seconds', value: true, float: true }],
+    options: [
+      { name: 'runtime', value: true, required: true },
+      { name: 'threshold-gib', value: true, float: true },
+      { name: 'max-attempts', value: true, int: true },
+      { name: 'interval', value: true, float: true },
+      { name: 'max-seconds', value: true, float: true },
+    ],
     positionals: [{ name: 'runtimes_json', nargs: 1 }],
   },
 }

@@ -210,11 +210,7 @@ function wrapHeavy(argv: string[]): Promise<number> {
     process.on('SIGINT', forward)
     process.on('SIGTERM', forward)
     child.on('error', (error: NodeJS.ErrnoException) => {
-      process.stderr.write(
-        error.code === 'ENOENT'
-          ? 'bench: orch 가 없어 대기열을 거치지 못했다. --no-slot 으로 돌린다\n'
-          : `bench: orch 를 띄우지 못했다(${error.code})\n`,
-      )
+      process.stderr.write(error.code === 'ENOENT' ? 'bench: orch 가 없어 대기열을 거치지 못했다. --no-slot 으로 돌린다\n' : `bench: orch 를 띄우지 못했다(${error.code})\n`)
       done(2)
     })
     child.on('exit', (code) => done(code ?? 2))

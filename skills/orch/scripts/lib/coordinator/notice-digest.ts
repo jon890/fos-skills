@@ -26,8 +26,21 @@ export function lostNotice(lines: string[]): string {
 
 // 기본값은 키 정의 표(core/config-keys.ts)가 갖는다
 export { DEFAULT_DIGEST_SEC } from '../../core/config-keys.ts'
-export const DIGEST_KINDS: ReadonlySet<string> = new Set(['WATCH-ERROR', 'LEGACY-NOTICE', 'STAGE-STALLED', 'LOOP-RESTARTED', 'TEST-TIMES-WEEKLY',
-  'LOOP-UPDATED', 'BOARD-AUTO', 'LAUNCH-WAIT-STARTED', 'LAUNCH-WAIT-LONG', 'LIMIT-CHECK', 'NETWORK-DOWN', 'NETWORK-UP', 'APPROVAL-EXPIRED'])
+export const DIGEST_KINDS: ReadonlySet<string> = new Set([
+  'WATCH-ERROR',
+  'LEGACY-NOTICE',
+  'STAGE-STALLED',
+  'LOOP-RESTARTED',
+  'TEST-TIMES-WEEKLY',
+  'LOOP-UPDATED',
+  'BOARD-AUTO',
+  'LAUNCH-WAIT-STARTED',
+  'LAUNCH-WAIT-LONG',
+  'LIMIT-CHECK',
+  'NETWORK-DOWN',
+  'NETWORK-UP',
+  'APPROVAL-EXPIRED',
+])
 export const RELOAD_HINT = '루프가 새 설치본으로 다시 떴다. 코디네이터 세션에서 사람이 /reload-plugins 를 친다'
 export const STREAK_LIMIT = 3
 
@@ -47,7 +60,9 @@ export function reportNetworkChanges(repo: string, run: string, tick: TickKind, 
     try {
       const data: unknown = JSON.parse(readFileSync(file, 'utf8'))
       if (Array.isArray(data)) active = data.filter((entry) => entry && typeof entry.host === 'string' && Array.isArray(entry.ticks))
-    } catch { /* 처음 기록하거나 파일이 깨졌다 */ }
+    } catch {
+      /* 처음 기록하거나 파일이 깨졌다 */
+    }
     const hosts = new Set(observations.map(({ host }) => host))
     for (const host of hosts) {
       const entry = active.find((candidate) => candidate.host === host)
@@ -84,8 +99,11 @@ function load(repo: string, run: string): Digest | null {
   if (!existsSync(file)) return null
   try {
     const data = JSON.parse(readFileSync(file, 'utf8'))
-    if (data && typeof data === 'object' && Array.isArray(data.items)) return { sent_at: String(data.sent_at ?? ''), items: data.items, streaks: data.streaks && typeof data.streaks === 'object' ? data.streaks : {} }
-  } catch { /* 깨진 파일은 새로 쓴다 */ }
+    if (data && typeof data === 'object' && Array.isArray(data.items))
+      return { sent_at: String(data.sent_at ?? ''), items: data.items, streaks: data.streaks && typeof data.streaks === 'object' ? data.streaks : {} }
+  } catch {
+    /* 깨진 파일은 새로 쓴다 */
+  }
   return null
 }
 
@@ -110,7 +128,9 @@ export function watchStreak(repo: string, key: string, reason: string | null): b
   const current = data.streaks[key]
   if (reason === null) {
     if (!current) return false
-    delete data.streaks[key]; save(repo, '__streaks__', data); return false
+    delete data.streaks[key]
+    save(repo, '__streaks__', data)
+    return false
   }
   const next: Streak = current && current.reason === reason ? { ...current, count: current.count + 1 } : { reason, count: 1, sent: false }
   data.streaks[key] = next
@@ -135,7 +155,10 @@ export function flushDigest(repo: string, run: string, intervalSec: number, now 
   const lines = data.items.map((item) => `- ${item.at.slice(11, 16)} ${item.kind} ${item.text}`)
   const hint = data.items.some((item) => item.kind === 'LOOP-UPDATED') ? [RELOAD_HINT] : []
   const sent = notifyRun(run, 'DIGEST', [...hint, `${data.items.length}건`, ...lines].join('\n'))
-  if (!sent.ok) { console.log(`NOTICE-FAIL DIGEST ${sent.error}`); return false }
+  if (!sent.ok) {
+    console.log(`NOTICE-FAIL DIGEST ${sent.error}`)
+    return false
+  }
   data.items = []
   data.sent_at = new Date(now).toISOString()
   save(repo, run, data)

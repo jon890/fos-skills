@@ -9,10 +9,20 @@ import { profilesRoot } from '../accounts/claude-profile.ts'
 import { readSessionFile, type SessionFileReader } from './session-files.ts'
 import type { TokenReader, Tokens, Window } from '../../core/token-reader.ts'
 
-const num = (v: unknown): number => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0
-const names = (dir: string): string[] => { try { return readdirSync(dir) } catch { return [] } }
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+const names = (dir: string): string[] => {
+  try {
+    return readdirSync(dir)
+  } catch {
+    return []
+  }
+}
 function realPathOr(file: string): string {
-  try { return realpathSync(file) } catch { return file }
+  try {
+    return realpathSync(file)
+  } catch {
+    return file
+  }
 }
 
 // Claude 가 프로젝트 폴더 이름을 만드는 방식: 영숫자가 아닌 글자를 모두 -로 바꾼다.
@@ -45,12 +55,19 @@ function parseTurns(text: string): SessionTurn[] {
   for (const line of text.split('\n')) {
     if (!line.includes('"usage"')) continue
     let row: any
-    try { row = JSON.parse(line) } catch { continue }
+    try {
+      row = JSON.parse(line)
+    } catch {
+      continue
+    }
     const at = Date.parse(row?.timestamp)
     const usage = row?.message?.usage
     if (row?.type !== 'assistant' || !usage || typeof row.message.id !== 'string' || !Number.isFinite(at)) continue
-    turns.push({ id: row.message.id, at, tokens: { input: num(usage.input_tokens), output: num(usage.output_tokens),
-      cache_read: num(usage.cache_read_input_tokens), cache_write: num(usage.cache_creation_input_tokens) } })
+    turns.push({
+      id: row.message.id,
+      at,
+      tokens: { input: num(usage.input_tokens), output: num(usage.output_tokens), cache_read: num(usage.cache_read_input_tokens), cache_write: num(usage.cache_creation_input_tokens) },
+    })
   }
   return turns
 }
@@ -66,7 +83,9 @@ export function claudeTokens(w: Window, readFile: SessionFileReader = readSessio
       read.add(real)
       try {
         for (const turn of readFile(real, parseTurns)) if (turn.at >= w.from && turn.at < w.until) seen.set(turn.id, turn.tokens)
-      } catch { continue }
+      } catch {
+        continue
+      }
     }
   }
   if (!seen.size) return null
@@ -84,31 +103,44 @@ export const claudeReader = { dispatch: claudeTokens } satisfies TokenReader
 export function claudeModelOf(worktree: string, since: number): string | null {
   // Claude 는 실제 경로(/private/var/…)로 폴더 이름을 만든다. 받은 경로와 실제 경로를 모두 본다
   let real = worktree
-  try { real = realpathSync(worktree) } catch { /* 없는 경로면 받은 그대로 */ }
+  try {
+    real = realpathSync(worktree)
+  } catch {
+    /* 없는 경로면 받은 그대로 */
+  }
   const projects = [...new Set([claudeProjectName(worktree), claudeProjectName(real)])]
   const sessions = new Map<string, string | null>()
-  for (const home of claudeHomes()) for (const project of projects) {
-    const dir = join(home, 'projects', project)
-    for (const name of names(dir)) {
-      if (!name.endsWith('.jsonl')) continue
-      const file = join(dir, name)
-      try {
-        if (statSync(file).mtimeMs < since) continue
-        let started: number | null = null
-        let model: string | null = null
-        for (const line of readFileSync(file, 'utf8').split('\n')) {
-          if (!line.trim()) continue
-          let row: { type?: unknown; timestamp?: unknown; message?: { model?: unknown } }
-          try { row = JSON.parse(line) } catch { continue }
-          const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
-          if (started === null && Number.isFinite(at)) started = at
-          if (row.type === 'assistant' && Number.isFinite(at) && at >= since && typeof row.message?.model === 'string' && row.message.model.startsWith('claude-')) { model = row.message.model; break }
+  for (const home of claudeHomes())
+    for (const project of projects) {
+      const dir = join(home, 'projects', project)
+      for (const name of names(dir)) {
+        if (!name.endsWith('.jsonl')) continue
+        const file = join(dir, name)
+        try {
+          if (statSync(file).mtimeMs < since) continue
+          let started: number | null = null
+          let model: string | null = null
+          for (const line of readFileSync(file, 'utf8').split('\n')) {
+            if (!line.trim()) continue
+            let row: { type?: unknown; timestamp?: unknown; message?: { model?: unknown } }
+            try {
+              row = JSON.parse(line)
+            } catch {
+              continue
+            }
+            const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
+            if (started === null && Number.isFinite(at)) started = at
+            if (row.type === 'assistant' && Number.isFinite(at) && at >= since && typeof row.message?.model === 'string' && row.message.model.startsWith('claude-')) {
+              model = row.message.model
+              break
+            }
+          }
+          if (started !== null && started >= since) sessions.set(realPathOr(file), model)
+        } catch {
+          /* 쓰는 중인 줄이나 지워진 파일은 건너뛴다 */
         }
-        if (started !== null && started >= since) sessions.set(realPathOr(file), model)
-      } catch { /* 쓰는 중인 줄이나 지워진 파일은 건너뛴다 */ }
+      }
     }
-  }
   if (sessions.size !== 1) return null
   return [...sessions.values()][0]
 }
-

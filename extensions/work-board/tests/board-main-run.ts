@@ -4,11 +4,23 @@ import { main } from '../bin/board.ts'
 import type { Result } from './board-run.ts'
 
 export function runIn(file: string, args: string[], env: Record<string, string> = {}, cwd = process.cwd()): Result {
-  let stdout = '', stderr = ''
-  const io = { stdout: (text: string) => { stdout += text }, stderr: (text: string) => { stderr += text }, env, cwd }
+  let stdout = '',
+    stderr = ''
+  const io = {
+    stdout: (text: string) => {
+      stdout += text
+    },
+    stderr: (text: string) => {
+      stderr += text
+    },
+    env,
+    cwd,
+  }
   let code: number
   // 예상하지 못한 예외는 프로세스(import.meta.main 블록)와 같은 글과 종료 코드로 바꾼다
-  try { code = main([...args, '--file', file], io) } catch (error) {
+  try {
+    code = main([...args, '--file', file], io)
+  } catch (error) {
     stderr += `board.ts: ${(error as Error).message}\n`
     code = 1
   }

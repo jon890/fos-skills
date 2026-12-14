@@ -36,7 +36,7 @@ export function repoGit(refuse: Runner) {
     if (basename(argv[0]) !== 'git') return refuse(argv, opts)
     const at = argv.indexOf('-C')
     const args = at >= 0 ? argv.slice(at + 2) : argv.slice(1)
-    const repo = top(at >= 0 ? argv[at + 1] : opts.cwd ?? process.cwd())
+    const repo = top(at >= 0 ? argv[at + 1] : (opts.cwd ?? process.cwd()))
     if (!repo) return OUTSIDE
     if (args[0] !== 'rev-parse' && args[0] !== 'check-ignore') return refuse(argv, opts)
     if (args[0] === 'check-ignore') return { code: 1, stdout: '', stderr: '', timedOut: false }

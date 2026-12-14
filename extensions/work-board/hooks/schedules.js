@@ -66,16 +66,23 @@ export function updateSchedules(current, call, result, at) {
     if (typeof call.id !== 'string' || data.id !== call.id) return rows
     return rows.filter((row) => row.id !== call.id)
   }
-  if (call.tool !== 'CronCreate' || typeof call.cron !== 'string' || typeof call.prompt !== 'string'
-    || typeof data.id !== 'string' || !data.id || data.durable === true) return rows
+  if (call.tool !== 'CronCreate' || typeof call.cron !== 'string' || typeof call.prompt !== 'string' || typeof data.id !== 'string' || !data.id || data.durable === true) return rows
   const firstCron = nextCron(call.cron, at)
   const next = Number.isFinite(data.nextFireAt) ? data.nextFireAt : firstCron
   if (next === null) return rows
   const offset = firstCron === null ? 0 : next - firstCron
   const recurring = data.recurring === true || (data.recurring === undefined && call.recurring !== false)
   /** @type {BoardSchedule} */
-  const row = { id: data.id, cron: call.cron, prompt: call.prompt, schedule: typeof data.humanSchedule === 'string' ? data.humanSchedule : call.cron,
-    recurring, next, offset, expires: recurring ? at + WEEK : null }
+  const row = {
+    id: data.id,
+    cron: call.cron,
+    prompt: call.prompt,
+    schedule: typeof data.humanSchedule === 'string' ? data.humanSchedule : call.cron,
+    recurring,
+    next,
+    offset,
+    expires: recurring ? at + WEEK : null,
+  }
   return [...rows.filter((item) => item.id !== row.id), row]
 }
 
@@ -105,8 +112,7 @@ function dateTime(at) {
 export function whenText(at, now) {
   const date = new Date(at)
   const today = new Date(now)
-  const days = Math.round((new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
-    - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) / (24 * HOUR))
+  const days = Math.round((new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) / (24 * HOUR))
   return (days === 0 ? '오늘 ' : days === 1 ? '내일 ' : pad(date.getMonth() + 1) + '/' + pad(date.getDate()) + ' ') + clock(date)
 }
 
@@ -152,9 +158,5 @@ export function scheduleLine(row, now) {
 
 // 펼친 자리: 원래 식, 만료, 세션 한정 안내, 프롬프트 전문
 export function scheduleDetail(row) {
-  return [
-    'cron ' + row.cron + (row.expires === null ? '' : ' · 만료 ' + dateTime(row.expires)),
-    '이 세션에서만 살아요. 세션이 끝나면 사라져요',
-    row.prompt.trim(),
-  ]
+  return ['cron ' + row.cron + (row.expires === null ? '' : ' · 만료 ' + dateTime(row.expires)), '이 세션에서만 살아요. 세션이 끝나면 사라져요', row.prompt.trim()]
 }

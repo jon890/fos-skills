@@ -54,7 +54,10 @@ before(() => {
   policyFile = join(tmp, 'peer-boundary.json')
   const gh = join(tmp, 'gh')
   // FAKE_VIS 가 fail 이면 조회 실패, 아니면 그 값을 visibility 로 낸다
-  writeFileSync(gh, `#!/usr/bin/env node\nrequire('node:fs').appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(' ') + '\\n')\nconst v = process.env.FAKE_VIS || 'PUBLIC'\nif (v === 'fail') process.exit(1)\nprocess.stdout.write(v + '\\n')\n`)
+  writeFileSync(
+    gh,
+    `#!/usr/bin/env node\nrequire('node:fs').appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(' ') + '\\n')\nconst v = process.env.FAKE_VIS || 'PUBLIC'\nif (v === 'fail') process.exit(1)\nprocess.stdout.write(v + '\\n')\n`,
+  )
   chmodSync(gh, 0o755)
   env = {
     ...process.env,

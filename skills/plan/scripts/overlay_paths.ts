@@ -175,7 +175,13 @@ export function main(argv: string[]): number {
   const plan = (parsed.options.plan as string | undefined) ?? null
   const given = parsed.positionals.paths as string[]
   const paths = given.filter((p) => p !== '-')
-  if (given.includes('-')) paths.push(...readStdin().split('\n').map(pyStrip).filter((line) => line !== ''))
+  if (given.includes('-'))
+    paths.push(
+      ...readStdin()
+        .split('\n')
+        .map(pyStrip)
+        .filter((line) => line !== ''),
+    )
   const cwd = process.cwd()
   let root: string
   let subs: string[]

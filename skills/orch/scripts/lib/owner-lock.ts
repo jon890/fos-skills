@@ -45,10 +45,26 @@ export function peek(lock: string, afterStat?: () => void): Seen | null {
     afterStat?.()
     afterStat = undefined
     let owner: string | null = null
-    try { owner = readFileSync(join(lock, 'owner'), 'utf8') } catch { /* 깨졌거나 그 사이 놓였다 */ }
-    if (ino() !== before) { unread = false; continue }
-    if (owner === null && !unread) { unread = true; continue }
-    return { owner: owner ?? '', key: createHash('sha1').update(`${owner ?? ''}\0${before}`).digest('hex').slice(0, 16) }
+    try {
+      owner = readFileSync(join(lock, 'owner'), 'utf8')
+    } catch {
+      /* 깨졌거나 그 사이 놓였다 */
+    }
+    if (ino() !== before) {
+      unread = false
+      continue
+    }
+    if (owner === null && !unread) {
+      unread = true
+      continue
+    }
+    return {
+      owner: owner ?? '',
+      key: createHash('sha1')
+        .update(`${owner ?? ''}\0${before}`)
+        .digest('hex')
+        .slice(0, 16),
+    }
   }
 }
 
@@ -67,7 +83,11 @@ export function reclaimDead(lock: string, seen: Seen): boolean {
   }
   // 묘비는 옮긴 시각부터 센다. 수정 시각을 그대로 두면 오래 남은 죽은 잠금의 묘비를 회수 직후 sweepLeftovers 가 지웠다(PR 558 리뷰)
   const now = new Date()
-  try { utimesSync(tomb, now, now) } catch { /* 이미 지웠다. 아래 sweepLeftovers 는 ctime 도 본다 */ }
+  try {
+    utimesSync(tomb, now, now)
+  } catch {
+    /* 이미 지웠다. 아래 sweepLeftovers 는 ctime 도 본다 */
+  }
   return true
 }
 
@@ -94,7 +114,9 @@ export function release(lock: string, owner: string, suffix: string): void {
   try {
     renameSync(lock, gone)
     rmSync(gone, { recursive: true, force: true })
-  } catch { /* 이미 없다 */ }
+  } catch {
+    /* 이미 없다 */
+  }
 }
 
 export const LEFTOVER = /\.(dead|new|released)-/
@@ -103,7 +125,11 @@ function sweepLeftovers(lock: string): void {
   const dir = dirname(lock)
   const name = basename(lock)
   let entries: string[]
-  try { entries = readdirSync(dir) } catch { return }
+  try {
+    entries = readdirSync(dir)
+  } catch {
+    return
+  }
   for (const entry of entries) {
     if (!/^\.(dead|new|released)-/.test(entry.slice(name.length)) || !entry.startsWith(name)) continue
     const path = join(dir, entry)
@@ -111,7 +137,9 @@ function sweepLeftovers(lock: string): void {
       // rename 은 ctime 을 새로 적는다. 수정 시각과 둘 중 늦은 쪽부터 센다
       const stat = statSync(path)
       if (Date.now() - Math.max(stat.mtimeMs, stat.ctimeMs) > LEFTOVER_MS) rmSync(path, { recursive: true, force: true })
-    } catch { /* 다른 실행이 지웠다 */ }
+    } catch {
+      /* 다른 실행이 지웠다 */
+    }
   }
 }
 

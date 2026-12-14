@@ -37,8 +37,7 @@ export function openState(reasons: RowReason[], pr: number): OpenFact | null {
 // closed 는 머지 없이 닫힌 PR 번호다
 export function rowOpenFact(states: Map<number, OpenFact | null>, closed: number[]): OpenFact | null | undefined {
   if ([...states.values()].some((state) => state === null)) return undefined
-  const known = [...states.entries()].map(([pr, state]) => ({ pr, state: state as OpenFact }))
-    .sort((a, b) => ORDER.indexOf(a.state.status) - ORDER.indexOf(b.state.status) || a.pr - b.pr)
+  const known = [...states.entries()].map(([pr, state]) => ({ pr, state: state as OpenFact })).sort((a, b) => ORDER.indexOf(a.state.status) - ORDER.indexOf(b.state.status) || a.pr - b.pr)
   const closedNote = closed.map((pr) => `#${pr} 머지 없이 닫힘`)
   if (known.length === 0) return closed.length > 0 ? { status: '', wait: closedNote.join(', ') } : null
   const first = known[0]

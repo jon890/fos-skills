@@ -11,7 +11,10 @@ import { Repo, type Result, run, write } from './helpers.ts'
 type Rec = Record<string, unknown>
 const SID = 'abcdef1234'
 const skillCall = (skill: string, ts: string, id: string, extra: Rec = {}): Rec => ({
-  type: 'assistant', timestamp: ts, sessionId: SID, ...extra,
+  type: 'assistant',
+  timestamp: ts,
+  sessionId: SID,
+  ...extra,
   message: { model: 'test-model', content: [{ type: 'tool_use', id, name: 'Skill', input: { skill } }] },
 })
 const user = (text: string, ts: string, extra: Rec = {}): Rec => ({ type: 'user', timestamp: ts, sessionId: SID, ...extra, message: { content: text } })
@@ -31,7 +34,12 @@ class Case {
     return docWord(run('extract_skill_usage', ['--projects', this.projects, ...args], { cwd: this.base }))
   }
   rows(done: Result): Record<string, string[]> {
-    return Object.fromEntries(done.stdout.split('\n').filter((l) => l.includes('\t') && !l.startsWith('skill\t')).map((l) => [l.split('\t')[0], l.split('\t').slice(1)]))
+    return Object.fromEntries(
+      done.stdout
+        .split('\n')
+        .filter((l) => l.includes('\t') && !l.startsWith('skill\t'))
+        .map((l) => [l.split('\t')[0], l.split('\t').slice(1)]),
+    )
   }
 }
 
@@ -39,11 +47,7 @@ describe('extract_skill_usage 집계', () => {
   // 명령 출력 동일성 회귀 검사다. 청크 경계는 session-log.spec.ts 에서 검증한다.
   test('출력 동일성 회귀: 혼합 줄 끝과 잘못된 UTF-8 도 집계와 발췌 출력이 같다', () => {
     const c = new Case()
-    const records = [
-      user('첫 요청 한글😀', '2026-10-05T00:00:00Z'),
-      skillCall('orch', '2026-10-05T00:01:00Z', 't1'),
-      user('다시 \uFFFD', '2026-10-05T00:02:00Z'),
-    ]
+    const records = [user('첫 요청 한글😀', '2026-10-05T00:00:00Z'), skillCall('orch', '2026-10-05T00:01:00Z', 't1'), user('다시 \uFFFD', '2026-10-05T00:02:00Z')]
     const file = c.session(SID, records, '-repo', '')
     const args = ['--skill', 'orch', '--since', '2026-10-01', '--out', c.out]
     const expected = c.extract(...args)
@@ -86,7 +90,12 @@ describe('extract_skill_usage 집계', () => {
 
   test('호출 수가 많은 순으로 내고 같으면 읽은 순서다', () => {
     const c = new Case()
-    c.session(SID, [skillCall('aaa', '2026-10-05T00:00:00Z', 'a1'), skillCall('bbb', '2026-10-05T00:01:00Z', 'b1'), skillCall('bbb', '2026-10-05T00:02:00Z', 'b2'), skillCall('ccc', '2026-10-05T00:03:00Z', 'c1')])
+    c.session(SID, [
+      skillCall('aaa', '2026-10-05T00:00:00Z', 'a1'),
+      skillCall('bbb', '2026-10-05T00:01:00Z', 'b1'),
+      skillCall('bbb', '2026-10-05T00:02:00Z', 'b2'),
+      skillCall('ccc', '2026-10-05T00:03:00Z', 'c1'),
+    ])
     assert.deepEqual(Object.keys(c.rows(c.extract())), ['bbb', 'aaa', 'ccc'])
   })
 
@@ -143,7 +152,17 @@ describe('extract_skill_usage 집계', () => {
       user('Caveat: 다시', '2026-10-05T00:00:02Z'),
       user('   ', '2026-10-05T00:00:03Z'),
       user('다시', '2026-10-05T00:00:04Z', { isMeta: true }),
-      { type: 'user', timestamp: '2026-10-05T00:00:05Z', sessionId: SID, message: { content: [{ type: 'tool_result', content: 'x' }, { type: 'text', text: '다시' }] } },
+      {
+        type: 'user',
+        timestamp: '2026-10-05T00:00:05Z',
+        sessionId: SID,
+        message: {
+          content: [
+            { type: 'tool_result', content: 'x' },
+            { type: 'text', text: '다시' },
+          ],
+        },
+      },
       { type: 'user', timestamp: '2026-10-05T00:00:06Z', sessionId: SID, message: { content: [{ type: 'text', text: '다시' }, { type: 'image' }] } },
     ])
     assert.equal(c.rows(c.extract())['plan'][2], '1')
@@ -157,8 +176,17 @@ describe('extract_skill_usage 집계', () => {
     const done = c.extract('--samples', '5', '--out', c.out)
     assert.equal(c.rows(done)['plan'][0], '2')
     assert.equal(c.rows(done)['plan'][1], '1')
-    const lines = readFileSync(join(c.out, 'invocations.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
-    assert.deepEqual(lines.map((l) => [l.session, l.subagent]).sort(), [[SID, false], [SID, true]].sort())
+    const lines = readFileSync(join(c.out, 'invocations.jsonl'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l))
+    assert.deepEqual(
+      lines.map((l) => [l.session, l.subagent]).sort(),
+      [
+        [SID, false],
+        [SID, true],
+      ].sort(),
+    )
   })
 
   test('--since 는 파일의 수정 시각으로도 거른다', () => {
@@ -201,9 +229,12 @@ describe('extract_skill_usage 표본과 파일', () => {
   test('표본은 점수가 높은 순이고 같으면 기록 순서다', () => {
     const c = new Case()
     c.session(SID, [
-      skillCall('p', '2026-10-05T00:00:00Z', 't1'), user('좋아', '2026-10-05T00:00:30Z'),
-      skillCall('q', '2026-10-05T00:01:00Z', 't2'), toolError('2026-10-05T00:01:30Z'),
-      skillCall('r', '2026-10-05T00:02:00Z', 't3'), user('다시', '2026-10-05T00:02:30Z'),
+      skillCall('p', '2026-10-05T00:00:00Z', 't1'),
+      user('좋아', '2026-10-05T00:00:30Z'),
+      skillCall('q', '2026-10-05T00:01:00Z', 't2'),
+      toolError('2026-10-05T00:01:30Z'),
+      skillCall('r', '2026-10-05T00:02:00Z', 't3'),
+      user('다시', '2026-10-05T00:02:30Z'),
     ])
     const tail = c.extract('--samples', '2').stdout.split('\n').slice(-3)
     assert.deepEqual(tail, ['abcdef12\t2026-10-05T00:02:00\tr\t3', 'abcdef12\t2026-10-05T00:01:00\tq\t1', ''])
@@ -246,8 +277,20 @@ describe('extract_skill_usage 표본과 파일', () => {
   test('가리기 대상: 토큰 형식과 키=값', () => {
     const c = new Case()
     const secrets = [
-      'ghp_abcdefghijklmnopqrstuvwxyz', 'github_pat_abcdefghijklmnopqrst', 'sk-abcdefghijklmnopqrstuv', 'xoxb-1234567890ab', 'AKIAABCDEFGHIJKLMNOP',
-      'eyJabcdefghij.abcdefghij.abcdefghij', 'Bearer abcdefghijklmnop1234', 'BEARER abcdefghijklmnop1234', 'password: hunter2', 'API_KEY=zzz', 'api-key = zzz', 'Token:abc', 'passwd=1', 'SECRET=1',
+      'ghp_abcdefghijklmnopqrstuvwxyz',
+      'github_pat_abcdefghijklmnopqrst',
+      'sk-abcdefghijklmnopqrstuv',
+      'xoxb-1234567890ab',
+      'AKIAABCDEFGHIJKLMNOP',
+      'eyJabcdefghij.abcdefghij.abcdefghij',
+      'Bearer abcdefghijklmnop1234',
+      'BEARER abcdefghijklmnop1234',
+      'password: hunter2',
+      'API_KEY=zzz',
+      'api-key = zzz',
+      'Token:abc',
+      'passwd=1',
+      'SECRET=1',
     ]
     const keep = ['ghp_short', 'sk-short', 'passwordless', 'bearer short', 'pass word=1']
     const records: Rec[] = []
@@ -257,9 +300,18 @@ describe('extract_skill_usage 표본과 파일', () => {
     })
     c.session(SID, records)
     c.extract('--out', c.out)
-    const humans: string[] = readFileSync(join(c.out, 'invocations.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).humans[0])
-    assert.deepEqual(humans.slice(0, secrets.length), secrets.map(() => '앞 [가림] 뒤'))
-    assert.deepEqual(humans.slice(secrets.length), keep.map((s) => `앞 ${s} 뒤`))
+    const humans: string[] = readFileSync(join(c.out, 'invocations.jsonl'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l).humans[0])
+    assert.deepEqual(
+      humans.slice(0, secrets.length),
+      secrets.map(() => '앞 [가림] 뒤'),
+    )
+    assert.deepEqual(
+      humans.slice(secrets.length),
+      keep.map((s) => `앞 ${s} 뒤`),
+    )
   })
 
   test('--out 이 git 작업 트리 안이면 거부하고 2', () => {
@@ -350,7 +402,19 @@ describe('render_session', () => {
     const records: Rec[] = [
       user('<system-reminder>무시</system-reminder>', '2026-10-05T00:00:00Z'),
       user('가'.repeat(2000), '2026-10-05T00:00:01Z'),
-      { type: 'assistant', timestamp: '2026-10-05T00:00:02Z', message: { content: [{ type: 'text', text: '나'.repeat(1500) }, { type: 'text', text: '   ' }, { type: 'tool_use', name: 'Bash', input: { command: '다'.repeat(500) } }, { type: 'thinking', text: 'x' }, 'str'] } },
+      {
+        type: 'assistant',
+        timestamp: '2026-10-05T00:00:02Z',
+        message: {
+          content: [
+            { type: 'text', text: '나'.repeat(1500) },
+            { type: 'text', text: '   ' },
+            { type: 'tool_use', name: 'Bash', input: { command: '다'.repeat(500) } },
+            { type: 'thinking', text: 'x' },
+            'str',
+          ],
+        },
+      },
       toolError('2026-10-05T00:00:03Z', [{ type: 'text', text: '목록' }, { type: 'text', text: '오류' }, 'x']),
       toolError('2026-10-05T00:00:04Z', '라'.repeat(600)),
       { type: 'user', timestamp: '2026-10-05T00:00:05Z', message: { content: [{ type: 'tool_result', is_error: false, content: '정상' }] } },
@@ -439,7 +503,11 @@ describe('render_session', () => {
   test('값 옵션 뒤의 -- 는 값이 아니라 값 누락이다', () => {
     const c = new Case()
     c.session(SID, [user('x', '2026-10-05T00:00:00Z')])
-    for (const args of [[SID, '--out', '--', '--projects', c.projects], [SID, '--out', join(c.out, 's.txt'), '--projects', '--'], ['--out', '--', SID]]) {
+    for (const args of [
+      [SID, '--out', '--', '--projects', c.projects],
+      [SID, '--out', join(c.out, 's.txt'), '--projects', '--'],
+      ['--out', '--', SID],
+    ]) {
       const done = render(c, ...args)
       assert.equal(done.code, 2, args.join(' '))
       assert.ok(done.stderr.endsWith('인자 오류. 사용법은 이 파일의 docstring 에 있다\n'), done.stderr)
@@ -487,9 +555,20 @@ describe('model_fit_signals', () => {
     const c = new Case()
     const skill = join(c.base, 'skills', 's')
     const body = [
-      '---', 'name: s', 'description: |', '  여러 줄 설명이다', '  둘째 줄', 'metadata:', '  version: "1"', '---',
-      '**a** **b** 와 **c**', '실측으로 확인, 실측 사례, 실측했다, 실측한 값, 실측만', '검증 확인 재검증 다시 돌 verifier code-reviewer critic 리뷰어', '하위 에이전트 subagent 에이전트에게 맡 위임 Agent 도구 spawn 스폰',
-      '않는다 하지 않 말 것 금지 NEVER MUST', '2026-10-05 20261005 2026-1-5',
+      '---',
+      'name: s',
+      'description: |',
+      '  여러 줄 설명이다',
+      '  둘째 줄',
+      'metadata:',
+      '  version: "1"',
+      '---',
+      '**a** **b** 와 **c**',
+      '실측으로 확인, 실측 사례, 실측했다, 실측한 값, 실측만',
+      '검증 확인 재검증 다시 돌 verifier code-reviewer critic 리뷰어',
+      '하위 에이전트 subagent 에이전트에게 맡 위임 Agent 도구 spawn 스폰',
+      '않는다 하지 않 말 것 금지 NEVER MUST',
+      '2026-10-05 20261005 2026-1-5',
     ].join('\n')
     write(join(skill, 'SKILL.md'), `${body}\n`)
     write(join(skill, 'references', 'x.md'), '**z**\n')
@@ -509,7 +588,11 @@ describe('model_fit_signals', () => {
     write(join(root, 'file.txt'), '')
     const other = join(c.base, 'more')
     write(join(other, 'omega', 'SKILL.md'), '본문\n')
-    const names = sig(c, root, other).stdout.split('\n').slice(1).filter(Boolean).map((l) => l.split('\t')[0])
+    const names = sig(c, root, other)
+      .stdout.split('\n')
+      .slice(1)
+      .filter(Boolean)
+      .map((l) => l.split('\t')[0])
     assert.deepEqual(names, ['Beta', 'alpha', 'zeta', 'omega'])
   })
 
@@ -533,7 +616,13 @@ describe('model_fit_signals', () => {
     write(join(c.base, 's', 'two', 'SKILL.md'), '---\nname: two\ndescription: |\n  첫째\n  둘째\nmetadata:\n---\n')
     write(join(c.base, 's', 'three', 'SKILL.md'), '---\nname: three\ndescription: 끝에 다른 키\nlicense: MIT\n---\n')
     write(join(c.base, 's', 'four', 'SKILL.md'), '---\nname: four\ndescription: 닫는 줄 없음\n')
-    const rows = Object.fromEntries(sig(c, join(c.base, 's')).stdout.split('\n').slice(1).filter(Boolean).map((l) => [l.split('\t')[0], l.split('\t')[2]]))
+    const rows = Object.fromEntries(
+      sig(c, join(c.base, 's'))
+        .stdout.split('\n')
+        .slice(1)
+        .filter(Boolean)
+        .map((l) => [l.split('\t')[0], l.split('\t')[2]]),
+    )
     assert.deepEqual(rows, { four: '0', one: '8', three: '7', two: '7' })
   })
 
@@ -544,4 +633,3 @@ describe('model_fit_signals', () => {
     assert.equal(row[8], '2')
   })
 })
-

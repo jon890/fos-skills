@@ -13,14 +13,7 @@ function exec(body: string, t: { after(fn: () => void): void }) {
 }
 
 describe('leak-check', () => {
-  for (const line of [
-    '| 1 | 지금 본문 그대로 | 완료 |',
-    '표를 아래로 바꾼다.',
-    '아래 행을 더한다.',
-    '여기에 처리 단계 표를 넣는다.',
-    '## 실행 방식 (고침)',
-    '현재 본문 그대로 유지',
-  ]) {
+  for (const line of ['| 1 | 지금 본문 그대로 | 완료 |', '표를 아래로 바꾼다.', '아래 행을 더한다.', '여기에 처리 단계 표를 넣는다.', '## 실행 방식 (고침)', '현재 본문 그대로 유지']) {
     test(`걸린다: ${line}`, (t) => {
       const done = exec(`제목\n\n${line}\n`, t)
       assert.equal(done.code, 1)

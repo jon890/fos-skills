@@ -213,13 +213,24 @@ export function judge(records: TimesRecord[], s: TestTimesSettings, now: number,
     return reasons
   }
   const recent = recentPool.slice(-s.samples)
-  const totalReasons = reasonsOf(recent.map((r) => r.totalSec), oldPool.slice(-s.samples).map((r) => r.totalSec), s.totalSec, 'total_sec')
+  const totalReasons = reasonsOf(
+    recent.map((r) => r.totalSec),
+    oldPool.slice(-s.samples).map((r) => r.totalSec),
+    s.totalSec,
+    'total_sec',
+  )
   const total = totalReasons.length ? { medianSec: median(recent.map((r) => r.totalSec)), reasons: totalReasons } : null
   const names = new Set(recent.flatMap((r) => Object.keys(r.files)))
   const files: Judged[] = []
   for (const name of names) {
-    const mine = recentPool.filter((r) => name in r.files).slice(-s.samples).map((r) => r.files[name])
-    const old = oldPool.filter((r) => name in r.files).slice(-s.samples).map((r) => r.files[name])
+    const mine = recentPool
+      .filter((r) => name in r.files)
+      .slice(-s.samples)
+      .map((r) => r.files[name])
+    const old = oldPool
+      .filter((r) => name in r.files)
+      .slice(-s.samples)
+      .map((r) => r.files[name])
     const reasons = reasonsOf(mine, old, s.fileSec, 'file_sec')
     if (reasons.length) files.push({ path: name, medianSec: median(mine), reasons })
   }
@@ -239,7 +250,10 @@ export function topFiles(records: TimesRecord[], s: TestTimesSettings, limit = T
   const names = new Set(ci.slice(-s.samples).flatMap((r) => Object.keys(r.files)))
   const out: TopFile[] = []
   for (const name of names) {
-    const mine = ci.filter((r) => name in r.files).slice(-s.samples).map((r) => r.files[name])
+    const mine = ci
+      .filter((r) => name in r.files)
+      .slice(-s.samples)
+      .map((r) => r.files[name])
     out.push({ path: name, medianSec: median(mine), count: mine.length })
   }
   return out.sort((a, b) => b.medianSec - a.medianSec || a.path.localeCompare(b.path)).slice(0, limit)
@@ -258,17 +272,16 @@ export const BOARD_FIRST_LINE = 'test-speed 스킬로 원인을 분류하고 줄
 // 보드 항목의 하위 줄(설계 「보드 항목과 알림」)
 export function boardLines(j: Judgement, s: TestTimesSettings): string[] {
   const why = (reasons: Reason[]) => reasons.map((r) => reasonText(r, s)).join(', ')
-  return [
-    BOARD_FIRST_LINE,
-    ...(j.total ? [`전체 중앙값 ${j.total.medianSec}s (${why(j.total.reasons)})`] : []),
-    ...j.files.map((f) => `${f.path} 중앙값 ${f.medianSec}s (${why(f.reasons)})`),
-  ]
+  return [BOARD_FIRST_LINE, ...(j.total ? [`전체 중앙값 ${j.total.medianSec}s (${why(j.total.reasons)})`] : []), ...j.files.map((f) => `${f.path} 중앙값 ${f.medianSec}s (${why(f.reasons)})`)]
 }
 
 // 주간 알림 본문. 상위 목록과 마지막 로컬 전체 실행 한 줄이다(스펙 DECISION7, DECISION17)
 export function weeklyText(top: TopFile[], records: TimesRecord[]): string {
   const lines = [`느린 테스트 상위 ${top.length}개(최근 중앙값)`, ...top.map((t, i) => `${i + 1}. ${t.path} ${t.medianSec}s`)]
-  const local = records.filter((r) => r.source === 'local').sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1)
+  const local = records
+    .filter((r) => r.source === 'local')
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+    .at(-1)
   if (local) {
     const machine = local.machine ? (local.machine.open ? '맥 열림' : `맥 닫힘(${local.machine.reason ?? '까닭 모름'})`) : '맥 상태 모름'
     lines.push(`마지막 로컬 전체 실행: ${local.totalSec}s, ${machine}, ${local.at}`)

@@ -49,8 +49,16 @@ test('루프 단계 준비 테스트는 BOARD_BIN 을 주지 않는다', () => {
 })
 
 test('검사기는 주석 밖의 board.ts 경로와 비지 않은 지문을 잡고 주석 속 설명은 넘긴다', () => {
-  const sample = (text: string) => FORBIDDEN.filter(([, pattern]) => pattern.test(text.split('\n').map((line) => line.replace(/(^|\s)\/\/.*$/, '$1')).join('\n'))).map(([name]) => name)
-  assert.deepEqual(sample("// 예전에는 extensions/work-board/bin/board.ts 를 띄웠다\nconst a = 1"), [])
+  const sample = (text: string) =>
+    FORBIDDEN.filter(([, pattern]) =>
+      pattern.test(
+        text
+          .split('\n')
+          .map((line) => line.replace(/(^|\s)\/\/.*$/, '$1'))
+          .join('\n'),
+      ),
+    ).map(([name]) => name)
+  assert.deepEqual(sample('// 예전에는 extensions/work-board/bin/board.ts 를 띄웠다\nconst a = 1'), [])
   assert.deepEqual(sample("spawnSync('node', ['extensions/work-board/bin/board.ts'])"), ['board.ts CLI 경로나 import'])
   assert.deepEqual(sample("const op = { kind: 'feature-advance', guard: { rev: 'x' } }"), ['비지 않은 지문(guard)'])
   assert.deepEqual(sample("const op = { kind: 'feature-advance', guard: {} }"), [])
@@ -59,6 +67,8 @@ test('검사기는 주석 밖의 board.ts 경로와 비지 않은 지문을 잡�
 test('테스트용 쓰기 자리(boardWriteSeam)는 운영 코드에서 비어 있고, 운영 스크립트 어디에서도 채우지 않는다', async () => {
   const { boardWriteSeam } = await import('../../scripts/lib/board/board-file.ts')
   assert.equal(boardWriteSeam.before, undefined)
-  const setters = sources(SCRIPTS).filter((path) => /\bboardWriteSeam\s*\.\s*before\s*=(?!=)/.test(code(path))).map((path) => relative(ORCH, path))
+  const setters = sources(SCRIPTS)
+    .filter((path) => /\bboardWriteSeam\s*\.\s*before\s*=(?!=)/.test(code(path)))
+    .map((path) => relative(ORCH, path))
   assert.deepEqual(setters, [])
 })

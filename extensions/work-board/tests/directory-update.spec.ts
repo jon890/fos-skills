@@ -26,8 +26,12 @@ const STATES: Record<string, GitState> = {
 }
 
 const REFUSAL: Record<string, RegExp> = {
-  dirty: /고치는 중인 파일/, staged: /고치는 중인 파일/, branch: /main 이 아니라서/, detached: /main 이 아니라서/,
-  diverged: /fast-forward 할 수 없어서/, ahead: /fast-forward 할 수 없어서/,
+  dirty: /고치는 중인 파일/,
+  staged: /고치는 중인 파일/,
+  branch: /main 이 아니라서/,
+  detached: /main 이 아니라서/,
+  diverged: /fast-forward 할 수 없어서/,
+  ahead: /fast-forward 할 수 없어서/,
 }
 
 // 창의 $ 를 흉내 낸다. git -C DIR 만 답하고 다른 명령은 실패로 답한다
@@ -47,10 +51,24 @@ function fakeHost(dir: string, state: GitState) {
   }
   const $ = {
     plugin: { root: dir, name: 'fos-skills' },
-    process: { run: async (argv: string[]) => { calls.push(argv); return answer(argv) } },
+    process: {
+      run: async (argv: string[]) => {
+        calls.push(argv)
+        return answer(argv)
+      },
+    },
     fs: { read: async () => manifest('1.5.0') },
-    prompt: { fill: async ({ text }: { text: string }) => { fills.push(text) } },
-    ui: { toast: (text: string) => { toasts.push(text) }, invalidate: () => {} },
+    prompt: {
+      fill: async ({ text }: { text: string }) => {
+        fills.push(text)
+      },
+    },
+    ui: {
+      toast: (text: string) => {
+        toasts.push(text)
+      },
+      invalidate: () => {},
+    },
   }
   const pulled = () => calls.some((argv) => argv[3] === 'pull')
   return { $, calls, fills, toasts, pulled }
@@ -61,7 +79,10 @@ for (const name of Object.keys(STATES)) {
     const host = fakeHost(DIR, STATES[name])
     await updatePlugin(host.$, { kind: 'directory', version: '1.4.0', dir: DIR, commit: 'old' } as never)
     if (name === 'success') {
-      assert.ok(host.calls.some((argv) => argv.join(' ') === `git -C ${DIR} pull --ff-only origin main`), JSON.stringify(host.calls))
+      assert.ok(
+        host.calls.some((argv) => argv.join(' ') === `git -C ${DIR} pull --ff-only origin main`),
+        JSON.stringify(host.calls),
+      )
       assert.deepEqual(host.fills, ['/reload-plugins'])
     } else {
       assert.equal(host.pulled(), false)

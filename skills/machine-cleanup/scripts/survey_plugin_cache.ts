@@ -36,7 +36,13 @@ const ENTRY: Entry = {
   prog: 'survey_plugin_cache.ts',
   usage: USAGE,
   help: HELP,
-  spec: { options: [{ name: 'json', value: false }, { name: 'json-out', value: true }], positionals: [] },
+  spec: {
+    options: [
+      { name: 'json', value: false },
+      { name: 'json-out', value: true },
+    ],
+    positionals: [],
+  },
 }
 
 const keyOf = (e: { marketplace: string; plugin: string }) => `${e.marketplace}/${e.plugin}`

@@ -129,13 +129,21 @@ describe('이번 변경과 기존 줄', () => {
   test('출력의 꼴: 머리 둘, 발견 없음, 빈 줄, 기존 줄의 발견', () => {
     const root = makeRepo()
     write(join(root, 'doc.md'), OLD + '\n새로 더한 문장이다.\n')
-    assert.equal(diff(root).stdout, '## 이번 변경 (HEAD 이후 더한 줄)\n발견 없음\n\n## 기존 줄 (참고. 종료 코드에 넣지 않는다)\ndoc.md:3: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로\n')
+    assert.equal(
+      diff(root).stdout,
+      '## 이번 변경 (HEAD 이후 더한 줄)\n발견 없음\n\n## 기존 줄 (참고. 종료 코드에 넣지 않는다)\ndoc.md:3: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로\n',
+    )
   })
   test('금지어 검사기의 줄이 가독성 검사기의 줄보다 앞이다', () => {
     const root = makeRepo()
     write(join(root, 'doc.md'), OLD + '\n자세한 것은 §3 에 있다.\n\n결과를 스윕한다.\n')
-    const rows = sections(diff(root).stdout)[0].split('\n').filter((row) => row.startsWith(join('doc.md')))
-    assert.deepEqual(rows.map((row) => (row.includes('금지어') ? 'style' : 'read')), ['style', 'read'])
+    const rows = sections(diff(root).stdout)[0]
+      .split('\n')
+      .filter((row) => row.startsWith(join('doc.md')))
+    assert.deepEqual(
+      rows.map((row) => (row.includes('금지어') ? 'style' : 'read')),
+      ['style', 'read'],
+    )
   })
   test('바뀐 .md 가 없으면 통과 한 줄이다', () => {
     const root = makeRepo()
@@ -207,7 +215,13 @@ describe('범위', () => {
     write(join(root, 'docs', 'sub.md'), '결과를 스파이크한다.\n')
     const done = run(DIFF, { cwd: join(root, 'docs'), env: GIT_ENV })
     assert.equal(done.code, 1)
-    assert.deepEqual(sections(done.stdout)[0].split('\n').filter((row) => row.includes('금지어')).map((row) => row.split(':')[0]), ['../doc.md', 'sub.md'])
+    assert.deepEqual(
+      sections(done.stdout)[0]
+        .split('\n')
+        .filter((row) => row.includes('금지어'))
+        .map((row) => row.split(':')[0]),
+      ['../doc.md', 'sub.md'],
+    )
   })
 })
 
@@ -230,7 +244,12 @@ describe('옵션과 오류', () => {
   test('옵션 뒤나 앞에 파일을 둘 수 있고 -- 뒤는 파일이다', () => {
     const root = makeRepo()
     write(join(root, 'doc.md'), OLD + '\n결과를 스윕한다.\n')
-    for (const args of [['doc.md', '--base', 'HEAD'], ['--base', 'HEAD', 'doc.md'], ['--', 'doc.md']]) assert.equal(diff(root, ...args).code, 1, args.join(' '))
+    for (const args of [
+      ['doc.md', '--base', 'HEAD'],
+      ['--base', 'HEAD', 'doc.md'],
+      ['--', 'doc.md'],
+    ])
+      assert.equal(diff(root, ...args).code, 1, args.join(' '))
   })
   test('모르는 기준은 2 다', () => {
     const done = diff(makeRepo(), '--base', 'no-such-ref')
@@ -315,8 +334,13 @@ describe('--staged', () => {
   test('금지어가 같은 줄이 여럿이어도 권장 표현은 낱말마다 한 줄이다', () => {
     const root = makeRepo()
     stage(root, 'doc.md', OLD + '\n결과를 스윕한다.\n\n다시 스윕한다.\n\n결과를 트리아지한다.\n')
-    const hints = staged(root).stdout.split('\n').filter((row) => row.startsWith('권장 표현:'))
-    assert.deepEqual(hints.map((row) => /"([^"]+)"/.exec(row)?.[1]), ['스윕', '트리아지'])
+    const hints = staged(root)
+      .stdout.split('\n')
+      .filter((row) => row.startsWith('권장 표현:'))
+    assert.deepEqual(
+      hints.map((row) => /"([^"]+)"/.exec(row)?.[1]),
+      ['스윕', '트리아지'],
+    )
   })
   test('더한 줄에 경고만 있으면 0 이고 경고 줄만 낸다', () => {
     const root = makeRepo()
@@ -504,7 +528,10 @@ describe('--staged', () => {
     const done = staged(root)
     assert.equal(done.code, 1, done.stdout + done.stderr)
     const rows = done.stdout.split('\n').filter((row) => row.includes(': 금지어 "'))
-    assert.deepEqual(rows.map((row) => row.split(': 금지어')[0]), ['-draft.md:3', 'plain.md:1'])
+    assert.deepEqual(
+      rows.map((row) => row.split(': 금지어')[0]),
+      ['-draft.md:3', 'plain.md:1'],
+    )
   })
   test('검사기가 돌지 못하면 2 다', () => {
     const root = makeRepo()

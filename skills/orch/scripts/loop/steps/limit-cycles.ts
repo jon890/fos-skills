@@ -10,17 +10,23 @@ import { log, oneLine } from './shared.ts'
 
 export const LIMIT_CYCLES_INTERVAL_MS = 30 * 60_000
 // 제공자마다 기본 한도 창을 고르는 모델. 모델 전용 창(Opus 주간, Codex 모델별 한도)도 함께 나오면 기록만 한다
-const PROBES = [['claude', 'claude-opus-5-5'], ['codex', 'gpt-6.2-sol'], ['grok', 'grok-4.7']] as const
+const PROBES = [
+  ['claude', 'claude-opus-5-5'],
+  ['codex', 'gpt-6.2-sol'],
+  ['grok', 'grok-4.7'],
+] as const
 
 // 저장소마다 마지막으로 판독을 시도한 시각. 판독이 모두 실패해 기록이 갱신되지 않아도 다음 시도까지 간격을 지키려는 것이다.
 // 상주 루프 안에서만 기억한다. 루프를 다시 띄우면 첫 틱에 한 번 더 읽는다
 const attempted = new Map<string, number>()
-export const markLimitCyclesAttempt = (repo: string, now: number): void => { attempted.set(repo, now) }
+export const markLimitCyclesAttempt = (repo: string, now: number): void => {
+  attempted.set(repo, now)
+}
 
 export function limitCyclesDue(repo: string, now: number): boolean {
   const cycles = Object.values(readLimitCycles(repo))
   if (!cycles.length) return false
-  const last = Math.max(0, attempted.get(repo) ?? 0, ...cycles.map(c => Date.parse(c.last_at)).filter(Number.isFinite))
+  const last = Math.max(0, attempted.get(repo) ?? 0, ...cycles.map((c) => Date.parse(c.last_at)).filter(Number.isFinite))
   return now - last >= LIMIT_CYCLES_INTERVAL_MS
 }
 

@@ -133,4 +133,3 @@ export function cmdInstall(argv: string[]): number {
   print(`  cp ${shQuote(`${dirname(src)}/browser.config.example.json`)} ${shQuote(configPath())}`)
   return 0
 }
-

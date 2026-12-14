@@ -67,22 +67,26 @@ describe('cwdHolders', () => {
     const real = realpathSync(target)
     const bin = join(tmp, 'bin-ok')
     mkdirSync(bin)
-    const listing = [
-      'p100', 'fcwd', `n${real}`,
-      'p200', 'fcwd', `n${real}/sub`,
-      'p300', 'fcwd', `n${real}x`,
-      'p400', 'fcwd', 'n/elsewhere',
-    ].join('\n') + '\n'
+    const listing = ['p100', 'fcwd', `n${real}`, 'p200', 'fcwd', `n${real}/sub`, 'p300', 'fcwd', `n${real}x`, 'p400', 'fcwd', 'n/elsewhere'].join('\n') + '\n'
     fakeBin(bin, 'lsof', [{ stdout: listing }])
     const r = withPath(bin, () => cwdHolders(target))
-    assert.deepEqual(r, { ok: true, holders: [{ pid: 100, cwd: real }, { pid: 200, cwd: `${real}/sub` }] })
+    assert.deepEqual(r, {
+      ok: true,
+      holders: [
+        { pid: 100, cwd: real },
+        { pid: 200, cwd: `${real}/sub` },
+      ],
+    })
   })
 
   test('lsof 가 1 로 끝나면 맞는 프로세스가 없는 것이라 빈 목록이다', () => {
     const bin = join(tmp, 'bin-none')
     mkdirSync(bin)
     fakeBin(bin, 'lsof', [{ code: 1 }])
-    assert.deepEqual(withPath(bin, () => cwdHolders(tmp)), { ok: true, holders: [] })
+    assert.deepEqual(
+      withPath(bin, () => cwdHolders(tmp)),
+      { ok: true, holders: [] },
+    )
   })
 
   test('lsof 가 2 로 끝나면 ok: false 다', () => {
@@ -125,13 +129,18 @@ describe('cwdHolders', () => {
   })
 })
 
-
 test('캐시 잠금 확인은 ESRCH 만 종료로 보고 알 수 없는 오류는 남긴다', (t) => {
-  const kill = t.mock.method(process, 'kill', () => { throw errno('EINVAL') })
+  const kill = t.mock.method(process, 'kill', () => {
+    throw errno('EINVAL')
+  })
   assert.equal(alive(4242), false)
   assert.equal(alive(4242, { keepOnUnknownError: true }), true)
-  kill.mock.mockImplementation(() => { throw errno('EPERM') })
+  kill.mock.mockImplementation(() => {
+    throw errno('EPERM')
+  })
   assert.equal(alive(4242, { keepOnUnknownError: true }), true)
-  kill.mock.mockImplementation(() => { throw errno('ESRCH') })
+  kill.mock.mockImplementation(() => {
+    throw errno('ESRCH')
+  })
   assert.equal(alive(4242, { keepOnUnknownError: true }), false)
 })

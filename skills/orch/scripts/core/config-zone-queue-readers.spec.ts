@@ -87,7 +87,10 @@ test('필수 체크 이름(requiredNames)은 옮기기 전처럼 목록의 빈 �
 })
 
 test('queue 키 목록은 표에서 오고 show --all 의 설명과 하위 경로 판정은 옮기기 전과 같다', () => {
-  const before = JSON.parse(readFileSync(fileURLToPath(new URL('../../tests/fixtures/config-zone-pr5-docs.json', import.meta.url)), 'utf8')) as { queue: Record<string, unknown>; knownPath: Record<string, string> }
+  const before = JSON.parse(readFileSync(fileURLToPath(new URL('../../tests/fixtures/config-zone-pr5-docs.json', import.meta.url)), 'utf8')) as {
+    queue: Record<string, unknown>
+    knownPath: Record<string, string>
+  }
   assert.deepEqual(Object.keys(CONFIG_KEYS.queue), Object.keys(before.queue))
   for (const key of Object.keys(before.queue)) assert.deepEqual(docOf('queue', key), before.queue[key], key)
   for (const [path, expected] of Object.entries(before.knownPath)) assert.equal(knownPath(path.split('.')), expected, path)
@@ -96,12 +99,35 @@ test('queue 키 목록은 표에서 오고 show --all 의 설명과 하위 경�
 test('머지 큐 옵션(queueDefaults)은 설정에 있는 키만 옮기기 전과 같은 인자로 바꾼다', () => {
   assert.deepEqual(queueDefaults([], {}), [])
   const body = {
-    required: ['a,b', 'c'], method: 'squash', docs_glob: ['docs/**', '', '*.md'], shared_paths: ['^a/', '^b/'], poll_min_sec: 5,
-    require_up_to_date: true, update_docs_on_overlap: false, sweep_args: [], unit_groups: [['x', 'y']], shared_groups: { g: ['^p/', '^q/'] },
+    required: ['a,b', 'c'],
+    method: 'squash',
+    docs_glob: ['docs/**', '', '*.md'],
+    shared_paths: ['^a/', '^b/'],
+    poll_min_sec: 5,
+    require_up_to_date: true,
+    update_docs_on_overlap: false,
+    sweep_args: [],
+    unit_groups: [['x', 'y']],
+    shared_groups: { g: ['^p/', '^q/'] },
   }
   assert.deepEqual(queueDefaults([], queue(body)), [
-    '--required-check', 'a,b', '--required-check', 'c', '--docs-glob', 'docs/**,,*.md', '--method', 'squash', '--shared-paths', '^a/|^b/', '--poll-min-sec', '5',
-    '--require-up-to-date', '--unit-group', 'x,y', '--shared-group', 'g=^p/|^q/',
+    '--required-check',
+    'a,b',
+    '--required-check',
+    'c',
+    '--docs-glob',
+    'docs/**,,*.md',
+    '--method',
+    'squash',
+    '--shared-paths',
+    '^a/|^b/',
+    '--poll-min-sec',
+    '5',
+    '--require-up-to-date',
+    '--unit-group',
+    'x,y',
+    '--shared-group',
+    'g=^p/|^q/',
   ])
   assert.deepEqual(queueDefaults([], queue({ required: 'a,b' })), ['--required', 'a,b'])
 })
@@ -141,5 +167,9 @@ test('최신화 판정(refreshSettings)은 queue 절이 비면 옮기기 전 기
   // 끈 저장소는 queue 절을 읽지 않는다
   assert.equal(refreshSettings({ queue: { up_to_date_when: 'code' } }).slots, 0)
   // 검사표는 지금처럼 null 을 거절한다
-  for (const key of ['require_up_to_date', 'up_to_date_when', 'unit_prefix', 'unit_groups']) assert.ok(problems(queue({ [key]: null })).some((p) => p.path === `queue.${key}`), key)
+  for (const key of ['require_up_to_date', 'up_to_date_when', 'unit_prefix', 'unit_groups'])
+    assert.ok(
+      problems(queue({ [key]: null })).some((p) => p.path === `queue.${key}`),
+      key,
+    )
 })

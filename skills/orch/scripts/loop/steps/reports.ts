@@ -16,14 +16,20 @@ export async function checkReports(ctx: StepContext, state: StepState): Promise<
   const { report, errors } = reporter(ctx)
   for (const { run } of runs) {
     if (!run) continue
-    try { flushDigest(ctx.repo, run, ctx.digestSec) } catch (e) { log(`orch-loop: DIGEST 를 보내지 못했다: ${oneLine(e)}`) }
+    try {
+      flushDigest(ctx.repo, run, ctx.digestSec)
+    } catch (e) {
+      log(`orch-loop: DIGEST 를 보내지 못했다: ${oneLine(e)}`)
+    }
     const actions = [
       ['done', () => watchCompletions(ctx.repo, run, defaultBase(ctx.repo) ?? '', ctx.completions.get(run))],
       ['lost', () => watchLost(ctx.repo, run, defaultBase(ctx.repo) ?? '', rowsOf(run, ctx.lookup))],
     ] as const
     for (const [source, action] of actions) {
-      try { await action(); report(source, null, { run }) }
-      catch (e) {
+      try {
+        await action()
+        report(source, null, { run })
+      } catch (e) {
         // 질문 조회가 같은 틱에 실패했으면 그 알림 하나로 둔다. 감시 자체는 독립적으로 실행한다.
         if (waiting.get(run) === null) {
           log(`WATCH-ERROR ${source}: ${oneLine(e)}`)

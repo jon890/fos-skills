@@ -19,27 +19,51 @@ function gate(t: TestContext, level: number, fixed: boolean, reviewedHead = BEFO
   const bot = { ...BOT_SETTING, request_comment: '@codex review' }
   writeFileSync(join(tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [bot] } } }))
   const comments = [receipt(reviewedHead)]
-  if (requested) comments.push({
-    author: { __typename: 'User', login: 'review-requester' }, createdAt: REVIEWED_AT,
-    body: `@codex review\n\n<!-- orch-bot-review-request:${HEAD} -->`,
-  })
+  if (requested)
+    comments.push({
+      author: { __typename: 'User', login: 'review-requester' },
+      createdAt: REVIEWED_AT,
+      body: `@codex review\n\n<!-- orch-bot-review-request:${HEAD} -->`,
+    })
   const stateFile = join(tmp, 'state.json')
-  writeFileSync(stateFile, JSON.stringify({ '1': {
-    state: 'OPEN', mergeable: 'MERGEABLE', headRefName: 'feat', baseRefName: 'main', headRefOid: HEAD,
-    url: 'https://git.example.com/owner/repo/pull/1', isCrossRepository: false,
-    statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
-    bot_review: {
-      comments, commits: [BEFORE, HEAD], ...(files ? { files } : {}),
-      reviewThreads: [{ isResolved: true, comments: { nodes: [{
-        author: BOT, createdAt: REVIEWED_AT, body: `![P${level} Badge] 지적`, originalCommit: { oid: fixed ? BEFORE : HEAD },
-      }] } }],
-    },
-  } }))
+  writeFileSync(
+    stateFile,
+    JSON.stringify({
+      '1': {
+        state: 'OPEN',
+        mergeable: 'MERGEABLE',
+        headRefName: 'feat',
+        baseRefName: 'main',
+        headRefOid: HEAD,
+        url: 'https://git.example.com/owner/repo/pull/1',
+        isCrossRepository: false,
+        statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
+        bot_review: {
+          comments,
+          commits: [BEFORE, HEAD],
+          ...(files ? { files } : {}),
+          reviewThreads: [
+            {
+              isResolved: true,
+              comments: {
+                nodes: [
+                  {
+                    author: BOT,
+                    createdAt: REVIEWED_AT,
+                    body: `![P${level} Badge] 지적`,
+                    originalCommit: { oid: fixed ? BEFORE : HEAD },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    }),
+  )
   const log = join(tmp, 'log.txt')
-  const env = { ...process.env, ORCH_DIR: undefined, FAKE_STATE: stateFile, FAKE_LOG: log,
-    FAKE_REMOTE_HEAD: HEAD, MERGE_QUEUE_FAKE_GIT: '1', MERGE_QUEUE_SLEEP_SCALE: '0' }
-  return spawnDone([process.execPath, RUNNER, '--repo', tmp, '--threads-cmd', 'echo 0',
-    '--wait', '--review-timeout', '1', '--max-wait', '180', '1'], { env })
+  const env = { ...process.env, ORCH_DIR: undefined, FAKE_STATE: stateFile, FAKE_LOG: log, FAKE_REMOTE_HEAD: HEAD, MERGE_QUEUE_FAKE_GIT: '1', MERGE_QUEUE_SLEEP_SCALE: '0' }
+  return spawnDone([process.execPath, RUNNER, '--repo', tmp, '--threads-cmd', 'echo 0', '--wait', '--review-timeout', '1', '--max-wait', '180', '1'], { env })
 }
 
 for (const level of [0, 1]) {

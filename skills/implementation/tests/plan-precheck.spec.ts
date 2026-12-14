@@ -73,8 +73,7 @@ function setup() {
     const done = spawnSync(COMMAND[0], [...COMMAND.slice(1), ...args], { env, encoding: 'utf8' })
     return { code: done.status, stdout: done.stdout, stderr: done.stderr }
   }
-  const index = (dir: string, extra: Record<string, unknown> = {}) =>
-    write(`${dir}/index.json`, JSON.stringify({ status: 'pending', current_phase: 1, total_phases: 1, ...extra }))
+  const index = (dir: string, extra: Record<string, unknown> = {}) => write(`${dir}/index.json`, JSON.stringify({ status: 'pending', current_phase: 1, total_phases: 1, ...extra }))
   return { root, repo, git, write, commit, run, answer, index }
 }
 
@@ -202,10 +201,13 @@ describe('판정과 출력', () => {
     const s = setup()
     planBranch(s, { extra: { status: 'completed' } })
     const done = s.run(['plan001', '--repo', s.repo, '--base', 'main'])
-    assert.deepEqual([done.code, done.stdout], [
-      1,
-      'plan001-x: 사용자 결정이 필요하다.\n  - index.json 상태가 completed 다. 이미 끝난 plan 을 다시 도는 중일 수 있다.\n  - completed 인데 브랜치가 main 에 머지되지 않았다. 완료 표기가 실제와 어긋난다.\n',
-    ])
+    assert.deepEqual(
+      [done.code, done.stdout],
+      [
+        1,
+        'plan001-x: 사용자 결정이 필요하다.\n  - index.json 상태가 completed 다. 이미 끝난 plan 을 다시 도는 중일 수 있다.\n  - completed 인데 브랜치가 main 에 머지되지 않았다. 완료 표기가 실제와 어긋난다.\n',
+      ],
+    )
   })
 
   test('취소된 계획은 사유를 낸다, 사유가 없으면 사유 없음', () => {
@@ -262,7 +264,10 @@ describe('판정과 출력', () => {
     const s = setup()
     s.answer({ stdout: '[]' }, { stdout: JSON.stringify([{ number: 41, title: '로그인', url: 'u' }]) })
     const done = s.run(['plan/fe-027-login', '--repo', s.repo, '--base', 'main'])
-    assert.deepEqual([done.code, done.stdout], [1, 'plan/fe-027-login: 사용자 결정이 필요하다.\n  - `plan/fe-027-login` 브랜치로 머지된 PR 이 있다: #41 로그인. 구현을 마치고 계획서를 지운 뒤 squash 머지한 plan 일 수 있다.\n'])
+    assert.deepEqual(
+      [done.code, done.stdout],
+      [1, 'plan/fe-027-login: 사용자 결정이 필요하다.\n  - `plan/fe-027-login` 브랜치로 머지된 PR 이 있다: #41 로그인. 구현을 마치고 계획서를 지운 뒤 squash 머지한 plan 일 수 있다.\n'],
+    )
   })
 
   test('머지된 PR 조회가 실패해도 처음 안내로 돌아간다', () => {

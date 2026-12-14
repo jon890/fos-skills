@@ -18,16 +18,20 @@ const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 
 test('계약의 add, check, cancel 을 orch board approval 로 그대로 넘기고 다른 꼴은 사용법 오류다', () => {
   const env = { ORCA_TERMINAL_HANDLE: 'term_c' }
-  assert.deepEqual(orchArgs(['add', 'pr-x', '--kind', 'post', '--title', '제목', '--preview', '/p.html', '--then', '등록'], env),
-    { args: ['board', 'approval', 'add', 'pr-x', '--kind', 'post', '--title', '제목', '--preview', '/p.html', '--then', '등록'] })
+  assert.deepEqual(orchArgs(['add', 'pr-x', '--kind', 'post', '--title', '제목', '--preview', '/p.html', '--then', '등록'], env), {
+    args: ['board', 'approval', 'add', 'pr-x', '--kind', 'post', '--title', '제목', '--preview', '/p.html', '--then', '등록'],
+  })
   assert.deepEqual(orchArgs(['check', 'pr-x', '--version', '3'], env), { args: ['board', 'approval', 'check', 'pr-x', '--version', '3'] })
   assert.deepEqual(orchArgs(['cancel', 'pr-x', '--reason', 'chat'], {}), { args: ['board', 'approval', 'cancel', 'pr-x', '--reason', 'chat'] })
   for (const argv of [[], ['list'], ['add'], ['add', '--kind', 'post']]) assert.equal((orchArgs(argv, env) as { code: number }).code, 2, argv.join(' '))
 })
 
 test('Orca 터미널이 아닌 세션의 add 는 1 로 끝내 스킬이 채팅 확인으로 돌아가게 한다', () => {
-  const result = spawnSync(wrapper, ['add', 'pr-x', '--kind', 'post', '--title', '제목', '--preview', '/p.html'],
-    { encoding: 'utf8', env: { ...process.env, ORCA_TERMINAL_HANDLE: '' }, timeout: 15000 })
+  const result = spawnSync(wrapper, ['add', 'pr-x', '--kind', 'post', '--title', '제목', '--preview', '/p.html'], {
+    encoding: 'utf8',
+    env: { ...process.env, ORCA_TERMINAL_HANDLE: '' },
+    timeout: 15000,
+  })
   assert.equal(result.status, 1)
   assert.match(result.stderr, /채팅으로 확인받는다/)
 })
@@ -55,7 +59,9 @@ test('Run 에 묶인 코디네이터 터미널에서 감싸기 add 가 보드 �
     assert.match(cancelled.stdout, /^APPROVAL-CANCEL pr-x$/m)
     orca.setRules([{ args: ['run-current'], stdout: envelope({ run: null }) }, { stdout: workers }])
     assert.equal(call(['add', 'pr-y', '--kind', 'post', '--title', '제목', '--preview', preview]).status, 1)
-  } finally { rmSync(root, { recursive: true, force: true }) }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('SessionStart 훅은 승인 도구 변수가 비었거나 orch 감싸기일 때만 지금 감싸기로 정하고 사용자 도구는 그대로 둔다', () => {
@@ -65,12 +71,13 @@ test('SessionStart 훅은 승인 도구 변수가 비었거나 orch 감싸기일
     const ran = spawnSync(process.execPath, [hook], { input: '{}', encoding: 'utf8', env: { ...process.env, CLAUDE_ENV_FILE: envFile } })
     assert.equal(ran.status, 0)
     assert.equal(readFileSync(envFile, 'utf8'), approvalEnvLines())
-    const after = (before: string) => spawnSync('sh', ['-c', `. '${envFile}'; printf %s "$AI_SDT_APPROVAL_CMD"`],
-      { encoding: 'utf8', env: { ...process.env, AI_SDT_APPROVAL_CMD: before } }).stdout
+    const after = (before: string) => spawnSync('sh', ['-c', `. '${envFile}'; printf %s "$AI_SDT_APPROVAL_CMD"`], { encoding: 'utf8', env: { ...process.env, AI_SDT_APPROVAL_CMD: before } }).stdout
     assert.equal(after(''), APPROVAL_CMD)
     assert.equal(after('/old/plugins/cache/fos-skills/0.1.0/skills/orch/scripts/lib/approval-cmd/approval'), APPROVAL_CMD)
     assert.equal(after('/Users/me/bin/approval'), '/Users/me/bin/approval')
-  } finally { rmSync(root, { recursive: true, force: true }) }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('플러그인을 다시 읽은 뒤 옛 감싸기를 호출하면 현재 번들의 승인 명령이 인자와 종료 코드를 이어받는다', () => {
@@ -90,20 +97,30 @@ test('플러그인을 다시 읽은 뒤 옛 감싸기를 호출하면 현재 번
     }
     mkdirSync(join(old, 'skills/orch/bin'))
     writeFileSync(join(old, 'skills/orch/bin/orch.ts'), 'process.exitCode = 8')
-    writeFileSync(join(current, approvalDir, 'approval-cmd.ts'), `
+    writeFileSync(
+      join(current, approvalDir, 'approval-cmd.ts'),
+      `
       export function main(args) {
         console.log(JSON.stringify(args))
         return 7
       }
-    `)
-    writeFileSync(join(plugins, 'installed_plugins.json'), JSON.stringify({
-      plugins: { 'fos-skills@fos-skills': [{ scope: 'user', installPath: current }] },
-    }))
+    `,
+    )
+    writeFileSync(
+      join(plugins, 'installed_plugins.json'),
+      JSON.stringify({
+        plugins: { 'fos-skills@fos-skills': [{ scope: 'user', installPath: current }] },
+      }),
+    )
     const args = ['check', '카드 이름', '--version', '3']
     const result = spawnSync(process.execPath, [join(old, approvalDir, 'approval'), ...args], {
-      encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: root }, timeout: 15000,
+      encoding: 'utf8',
+      env: { ...process.env, CLAUDE_CONFIG_DIR: root },
+      timeout: 15000,
     })
     assert.equal(result.status, 7, result.stderr)
     assert.deepEqual(JSON.parse(result.stdout), args)
-  } finally { rmSync(root, { recursive: true, force: true }) }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

@@ -47,8 +47,12 @@ function refusedKind(plan: BoardOp[] | unknown, kind: BoardOp['kind']) {
 const row = (role = 'impl', worktree = 'old') => ({ role, worktree, branch: 'feat/a', dispatch: 'd0', pr: null, status: 'working', at: '2026-01-01', endedAt: null })
 const orcaShape = { taskId: 'task', agentTerminalHandle: 'term', resource: { worktreeId: 'repo::old', ownershipState: 'agent_owned' } }
 const base = (extra = {}) => ({ id: 'a', status: 'doing', pr: 7, worktree: 'old', branch: 'feat/a', details: [{ text: '1. 구현', done: false }], workers: [row()], ...extra })
-function board(...items: object[]) { writeFileSync(file, JSON.stringify({ items })) }
-function items(): any[] { return JSON.parse(readFileSync(file, 'utf8')).items }
+function board(...items: object[]) {
+  writeFileSync(file, JSON.stringify({ items }))
+}
+function items(): any[] {
+  return JSON.parse(readFileSync(file, 'utf8')).items
+}
 function launch(text: string, wt = 'new', branch = 'feat/new', dispatch = 'd1') {
   writeFileSync(spec, '# 테스트\n' + text)
   return register(repo, spec, join(repo, wt), wt, branch, dispatch)
@@ -69,7 +73,10 @@ test('PR 없는 지시서는 보드에 보고 단계만 만든다', () => {
   board(base({ status: 'done', pr: null, stages: 'merge=1', details: [{ text: '1. 머지', done: true }] }))
   launch('보드 항목 id: a\n허락: PR 은 열지 않는다.')
   assert.ok(!items()[0].stages)
-  assert.deepEqual(items()[0].details, [{ text: '1. 머지', done: true }, { text: '2. 보고 받기(worker_done)', done: false }])
+  assert.deepEqual(items()[0].details, [
+    { text: '1. 머지', done: true },
+    { text: '2. 보고 받기(worker_done)', done: false },
+  ])
 })
 
 test('리뷰는 열린 항목과 완료 항목의 상태·단계·대표를 보존한다', () => {
@@ -127,7 +134,9 @@ test('옛 대표를 보존하고 현재 리뷰 이력은 옛 역할 판정에서
   assert.equal(items()[0].workers[0].status, 'done')
   board(legacy)
   mkdirSync(join(repo, 'old'))
-  process.env.ORCA = fakeBin(repo, 'orca', [{ stdout: JSON.stringify({ ok: true, result: { workers: [{ ...orcaShape, dispatchId: 'old-dispatch', dispatchStatus: 'running', workerState: 'working' }] } }) }]).path
+  process.env.ORCA = fakeBin(repo, 'orca', [
+    { stdout: JSON.stringify({ ok: true, result: { workers: [{ ...orcaShape, dispatchId: 'old-dispatch', dispatchStatus: 'running', workerState: 'working' }] } }) },
+  ]).path
   recordHistory(repo, { at: '2026-01-02', dispatch: 'old-dispatch', worktree: join(repo, 'old'), run: 'run-old' } as any)
   launch('보드 항목 id: a')
   assert.equal(items()[0].workers[0].dispatch, 'old-dispatch')
@@ -147,7 +156,14 @@ test('끝난 Orca dispatch 나 사라진 워크트리의 옛 대표를 되살리
   process.env.ORCA = orca.path
   for (const outcome of ['succeeded', 'failed', null]) {
     board(legacy)
-    orca.setRules([{ stdout: JSON.stringify({ ok: true, result: { workers: [{ ...orcaShape, dispatchId: 'old-dispatch', dispatchStatus: outcome ? 'completed' : 'running', workerState: outcome ? 'stopped' : 'working', projection: { outcome } }] } }) }])
+    orca.setRules([
+      {
+        stdout: JSON.stringify({
+          ok: true,
+          result: { workers: [{ ...orcaShape, dispatchId: 'old-dispatch', dispatchStatus: outcome ? 'completed' : 'running', workerState: outcome ? 'stopped' : 'working', projection: { outcome } }] },
+        }),
+      },
+    ])
     if (!outcome) rmSync(old, { recursive: true })
     launch('보드 항목 id: a')
     assert.equal(items()[0].workers[0].status, 'done', String(outcome))
@@ -180,14 +196,22 @@ test('worker-add 실패면 기존 대표 칸 쓰기로 돌아간다', () => {
 
 test('PR 없는 지시서는 할 일의 번호 줄을 단계로 쓰고 기본 단계를 붙이지 않는다', () => {
   board()
-  launch('허락: PR 없음\n## 할 일\n\n1. **dev** 전체 회차를 돌린다. 결과를 표로 남긴다.\n   - 하위 줄은 단계가 아니다\n2. `orch` 결과를 보고한다\n```text\n3. 예시 블록 줄\n```\n## 완료 기준\n1. 다른 절의 번호 줄')
+  launch(
+    '허락: PR 없음\n## 할 일\n\n1. **dev** 전체 회차를 돌린다. 결과를 표로 남긴다.\n   - 하위 줄은 단계가 아니다\n2. `orch` 결과를 보고한다\n```text\n3. 예시 블록 줄\n```\n## 완료 기준\n1. 다른 절의 번호 줄',
+  )
   assert.equal(items()[0].stages, undefined)
-  assert.deepEqual(items()[0].details, [{ text: '1. dev 전체 회차를 돌린다.', done: false }, { text: '2. orch 결과를 보고한다', done: false }])
+  assert.deepEqual(items()[0].details, [
+    { text: '1. dev 전체 회차를 돌린다.', done: false },
+    { text: '2. orch 결과를 보고한다', done: false },
+  ])
   assert.equal(items()[0].workers[0]['todo-steps'], '1=1,2=2')
   // 끝난 항목을 다시 열면 할 일 번호를 뒤로 밀린 단계 번호와 짝지어 담당 줄에 남긴다
   board(base({ status: 'done', pr: null, details: [{ text: '1. 옛 일', done: true }] }))
   launch('보드 항목 id: a\n허락: PR 없음\n## 할 일\n1. 결과를 비교한다. A 로\n2. 결과를 비교한다. B 로')
-  assert.deepEqual(items()[0].details.map((d: { text: string }) => d.text), ['1. 옛 일', '2. 결과를 비교한다.', '3. 결과를 비교한다.'])
+  assert.deepEqual(
+    items()[0].details.map((d: { text: string }) => d.text),
+    ['1. 옛 일', '2. 결과를 비교한다.', '3. 결과를 비교한다.'],
+  )
   assert.equal(items()[0].workers.find((one: { worktree: string }) => one.worktree === 'new')['todo-steps'], '1=2,2=3')
 })
 
@@ -222,9 +246,16 @@ test('기본 「PR 머지」 한 줄 항목에 새 브랜치 후속을 붙이면
   assert.equal(item.workers[1].stages, 'merge=2')
 })
 
-const milestone = (extra = {}) => base({
-  stages: 'pr=1,merge=2', details: [{ text: '1. PR', done: true }, { text: '2. 머지', done: false }], workers: [row()], ...extra,
-})
+const milestone = (extra = {}) =>
+  base({
+    stages: 'pr=1,merge=2',
+    details: [
+      { text: '1. PR', done: true },
+      { text: '2. 머지', done: false },
+    ],
+    workers: [row()],
+    ...extra,
+  })
 const texts = (item: any) => item.details.map((d: any) => d.text)
 
 test('앞 PR 이 열린 항목에 새 브랜치 후속을 붙이면 PR·머지 두 단계를 더하고 줄에 번호를 적는다', () => {
@@ -266,7 +297,17 @@ test('앞 PR 이 없거나 머지된 항목은 단계를 더하지 않고 다시
   launch('두레이 업무: P/123 「테스트」', 'wb', 'feat/b')
   assert.equal(items()[0].details.length, 2)
   // 단계를 모두 끝낸 doing 항목: 마일스톤 전체
-  board(milestone({ pr: undefined, 'merged-pr': 7, 'task-ref': 'P/123', details: [{ text: '1. PR', done: true }, { text: '2. 머지', done: true }] }))
+  board(
+    milestone({
+      pr: undefined,
+      'merged-pr': 7,
+      'task-ref': 'P/123',
+      details: [
+        { text: '1. PR', done: true },
+        { text: '2. 머지', done: true },
+      ],
+    }),
+  )
   launch('두레이 업무: P/123 「테스트」', 'wb', 'feat/b')
   assert.deepEqual(texts(items()[0]), ['1. PR', '2. 머지', '3. PR 머지'])
   assert.equal(items()[0].stages, 'merge=3')
@@ -281,7 +322,17 @@ test('단계 항목이 아닌 옛 항목은 열린 PR 이 있어도 단계를 �
 
 test('보드 단계 설정의 pr·merge 글을 쓰고 지시서 절이 있으면 그 글을 쓴다', () => {
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ board: { steps: ['[pr] 리뷰 요청', '[merge] 반영', '[deploy] 배포'] } }))
-  board(milestone({ 'task-ref': 'P/123', stages: 'pr=1,merge=2,deploy=3', details: [{ text: '1. 리뷰 요청', done: true }, { text: '2. 반영', done: false }, { text: '3. 배포', done: false }] }))
+  board(
+    milestone({
+      'task-ref': 'P/123',
+      stages: 'pr=1,merge=2,deploy=3',
+      details: [
+        { text: '1. 리뷰 요청', done: true },
+        { text: '2. 반영', done: false },
+        { text: '3. 배포', done: false },
+      ],
+    }),
+  )
   launch('두레이 업무: P/123 「테스트」', 'wb', 'feat/b')
   assert.deepEqual(texts(items()[0]).slice(3), ['4. 리뷰 요청 (wb)', '5. 반영 (wb)'])
   assert.equal(items()[0].workers[1].stages, 'pr=4,merge=5')
@@ -349,14 +400,15 @@ test('새 스펙은 폴더 없이 기능 단계로 등록한다', () => {
 test('설계 PR 머지 뒤 같은 워크트리에서 구현 PR 이 새 단계를 맡는다', () => {
   const text = '보드 항목 id: a\n기능 단계: implementation 1/1\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)'
   for (const branch of ['feat/impl', 'feat/a']) {
-    board(base({ pr: undefined, 'merged-pr': 7, details: ['✓ 1. 기능 technical-design', '2. [ask] 기능 implementation 1/1'],
-      workers: [{ ...row(), status: 'done', pr: 7, 'feature-steps': '1' }] }))
+    board(base({ pr: undefined, 'merged-pr': 7, details: ['✓ 1. 기능 technical-design', '2. [ask] 기능 implementation 1/1'], workers: [{ ...row(), status: 'done', pr: 7, 'feature-steps': '1' }] }))
     launch(text, 'old', branch)
     const [item] = items()
     assert.equal(item['merged-pr'], 7)
     assert.equal(item.pr, undefined)
-    assert.deepEqual(item.details, [{ text: '1. 기능 technical-design', done: true },
-      { text: '2. 기능 implementation 1/1', done: false }])
+    assert.deepEqual(item.details, [
+      { text: '1. 기능 technical-design', done: true },
+      { text: '2. 기능 implementation 1/1', done: false },
+    ])
     assert.equal(item.workers.length, 1)
     assert.equal(item.workers[0].pr, null)
     assert.equal(item.workers[0]['feature-steps'], '2')
@@ -388,8 +440,10 @@ test('`보드 항목 없음:` 지시서는 항목을 만들지도 붙이지도 �
 
 test('id 없는 기능 지시서는 같은 기능 폴더의 항목에 붙고, 다른 기능 항목은 같은 업무여도 고르지 않는다', () => {
   const ask = { text: '1. [ask] 기능 technical-design', done: false }
-  board({ id: 'feature-b', status: 'doing', 'task-ref': 'P/1', feature: 'docs/features/b', 'feature-repo': repo, details: [ask] },
-    { id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo, details: [ask] })
+  board(
+    { id: 'feature-b', status: 'doing', 'task-ref': 'P/1', feature: 'docs/features/b', 'feature-repo': repo, details: [ask] },
+    { id: 'feature-a', status: 'doing', feature: 'docs/features/a', 'feature-repo': repo, details: [ask] },
+  )
   const r = launch('두레이 업무: P/1\n기능 단계: technical-design\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)', 'design-a', 'docs/a-design')
   assert.equal(r?.item, 'feature-a')
   const [b, a] = items()
@@ -408,21 +462,35 @@ test('요청 항목에는 첫 작업 지시서에 맞는 단계만 추가하고 
   const pr = items()[0]
   assert.equal(pr.status, 'doing')
   assert.equal(pr.stages, 'pr=1,merge=2')
-  assert.deepEqual(pr.details.map((line: { text: string }) => line.text), ['요청 기록', '1. PR 열기', '2. 머지 확인'])
+  assert.deepEqual(
+    pr.details.map((line: { text: string }) => line.text),
+    ['요청 기록', '1. PR 열기', '2. 머지 확인'],
+  )
 
   board(request)
   launch(head + '\n허락: PR 은 열지 않는다.\n## 할 일\n1. 요청 확인')
   const report = items()[0]
   assert.equal(report.status, 'doing')
   assert.equal(report.stages, undefined)
-  assert.deepEqual(report.details.map((line: { text: string }) => line.text), ['요청 기록', '1. 요청 확인'])
+  assert.deepEqual(
+    report.details.map((line: { text: string }) => line.text),
+    ['요청 기록', '1. 요청 확인'],
+  )
   assert.equal(report.workers[0]['todo-steps'], '1=1')
 })
 
 // PR 줄이 있는 기능 항목에 구현 worker 를 띄우면 단계 줄이 아니라 PR 줄에 붙는다(docs/features/board-feature-pr-rows 의 REQ6)
 const prRow = (id: string, number: number, name: string, after: string[] = []) => ({ id, number, name, requirements: [], after, status: after.length ? '차례 전' : '계획 전', prs: [] })
-const rowsBoard = () => board(base({ pr: undefined, feature: 'docs/features/a', 'feature-repo': repo, details: [{ text: '1. 기능 technical-design', done: true }],
-  'pr-rows': [prRow('r1', 1, '저장'), prRow('r2', 2, '화면', ['r1'])] }))
+const rowsBoard = () =>
+  board(
+    base({
+      pr: undefined,
+      feature: 'docs/features/a',
+      'feature-repo': repo,
+      details: [{ text: '1. 기능 technical-design', done: true }],
+      'pr-rows': [prRow('r1', 1, '저장'), prRow('r2', 2, '화면', ['r1'])],
+    }),
+  )
 
 test('지시서가 PR 줄 번호를 정하지 않으면 설계 PR 나눔 번호(implementation N/M 의 N) 줄에 붙고 붙은 줄을 돌려준다', () => {
   rowsBoard()
@@ -440,16 +508,25 @@ test('줄을 고를 근거가 없는 기능 단계 worker 는 PR 줄에 붙이�
   rowsBoard()
   const written: string[] = []
   const original = process.stderr.write.bind(process.stderr)
-  process.stderr.write = ((chunk: string) => { written.push(String(chunk)); return true }) as typeof process.stderr.write
+  process.stderr.write = ((chunk: string) => {
+    written.push(String(chunk))
+    return true
+  }) as typeof process.stderr.write
   let got
-  try { got = launch('보드 항목 id: a\n기능 단계: verify\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)', 'new', 'feat/a-verify') }
-  finally { process.stderr.write = original }
+  try {
+    got = launch('보드 항목 id: a\n기능 단계: verify\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)', 'new', 'feat/a-verify')
+  } finally {
+    process.stderr.write = original
+  }
   assert.equal(got?.prRow, undefined)
   assert.match(written.join(''), /BOARD-PR-ROW-UNPICKED PR 줄을 고를 근거.*orch board pr-row a <번호> --assign new/)
   const [item] = items()
   assert.equal(item.workers.at(-1).worktree, 'new')
   assert.equal(item.workers.at(-1)['pr-row'], undefined)
-  assert.deepEqual(item['pr-rows'].map((one: { status: string }) => one.status), ['계획 전', '차례 전'])
+  assert.deepEqual(
+    item['pr-rows'].map((one: { status: string }) => one.status),
+    ['계획 전', '차례 전'],
+  )
 })
 
 test('지시서의 PR 줄 번호가 있으면 그 줄에 붙고, 없는 번호면 보드 줄을 쓰지 않고 이유를 알린다', () => {

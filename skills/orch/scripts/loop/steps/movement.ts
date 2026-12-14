@@ -41,10 +41,7 @@ const ORCH_BIN = fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url))
 const IDLE_NUDGE = '지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다'
 
 function nudgeIdle(dispatch: string): void {
-  const done = runCommand([
-    process.execPath, '--disable-warning=ExperimentalWarning', ORCH_BIN,
-    'worker', 'send', '--dispatch', dispatch, '--no-reply', '--body', IDLE_NUDGE,
-  ])
+  const done = runCommand([process.execPath, '--disable-warning=ExperimentalWarning', ORCH_BIN, 'worker', 'send', '--dispatch', dispatch, '--no-reply', '--body', IDLE_NUDGE])
   if (done.code !== 0) throw new Error(`worker send 가 ${done.code} 로 끝났다: ${oneLine(done.stderr || done.stdout)}`)
 }
 
@@ -65,12 +62,12 @@ function mergeWaits(paths: Map<string, string>, prs: Prs, now: number, refresh: 
       ready.set(key, matches)
     }
   }
-  return (worktree) => (ready.get(worktree) ?? []).some((pr) => {
-    const state = stateOf(pr)
-    const record = refresh[String(pr.number)]
-    return state === 'passed' || (record?.action === 'update' && record.value === 'updated' &&
-      pr.head !== record.from && inFlight(record, pr.head, state, now))
-  })
+  return (worktree) =>
+    (ready.get(worktree) ?? []).some((pr) => {
+      const state = stateOf(pr)
+      const record = refresh[String(pr.number)]
+      return state === 'passed' || (record?.action === 'update' && record.value === 'updated' && pr.head !== record.from && inFlight(record, pr.head, state, now))
+    })
 }
 
 function foreignMergeWaits(repo: string, localOrchDir: string, now: number): (worktree: string) => boolean {
@@ -120,10 +117,15 @@ function watchMovement(
   const repo = mainCheckout(ctx.repo)
   const localOrchDir = real(orchDir(repo))
   const localPaths = new Set([...lookup.paths.values()].map(real))
-  const waits = new Map([[repo, mergeWaits(lookup.paths, prs, now, readRefresh(refreshFile(repo)), (pr) => {
-    const entry = ci?.[String(pr.number)]
-    return entry?.head === pr.head ? entry.state : null
-  })]])
+  const waits = new Map([
+    [
+      repo,
+      mergeWaits(lookup.paths, prs, now, readRefresh(refreshFile(repo)), (pr) => {
+        const entry = ci?.[String(pr.number)]
+        return entry?.head === pr.head ? entry.state : null
+      }),
+    ],
+  ])
   const waitingOf = (run: string, row: Record<string, unknown>, worktree: string | null, wouldBeIdle: boolean): string | null => {
     const asked = waiting.get(run)
     // 질문을 읽지 못한 Run 은 질문을 기다리는지 모른다. 모르는 것을 멈춤으로 알리지 않는다
@@ -136,8 +138,11 @@ function watchMovement(
     const path = real(worktree)
     const target = localPaths.has(path) ? repo : mainCheckout(path)
     if (!waits.has(target)) {
-      try { waits.set(target, foreignMergeWaits(target, localOrchDir, now)) }
-      catch { waits.set(target, () => false) }
+      try {
+        waits.set(target, foreignMergeWaits(target, localOrchDir, now))
+      } catch {
+        waits.set(target, () => false)
+      }
     }
     return waits.get(target)?.(path) ? '머지를 기다린다' : null
   }
@@ -178,11 +183,10 @@ function watchMovement(
   let error: string | null = null
   if (workers.errors.size === 0) {
     try {
-      const rows = runs.map(run => rowsOf(run, lookup))
-      const known = rows.every(got => got.ok && got.shapeOk !== false)
-      const dispatches = liveSteps(rows.flatMap(got => got.ok ? got.rows : [])).dispatches
-      const openPrs = prs.ok && known && prs.mine.every(pr => pr.branch.trim())
-        ? prs.mine.map(pr => ({ number: String(pr.number), branch: pr.branch })) : null
+      const rows = runs.map((run) => rowsOf(run, lookup))
+      const known = rows.every((got) => got.ok && got.shapeOk !== false)
+      const dispatches = liveSteps(rows.flatMap((got) => (got.ok ? got.rows : []))).dispatches
+      const openPrs = prs.ok && known && prs.mine.every((pr) => pr.branch.trim()) ? prs.mine.map((pr) => ({ number: String(pr.number), branch: pr.branch })) : null
       const stagesNow = collectStages(ctx.repo, workers.live, settings, now, { openPrs, dispatches, branches: lookup.paths })
       const found = stageNotices(previous.stages, stagesNow, now, settings.idleMin)
       stages = found.records

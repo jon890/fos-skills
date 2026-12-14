@@ -34,8 +34,23 @@ import { outsideFences } from '../lib/spec/common-rules.ts'
 import { specDeclaresFollowUp } from '../lib/pr/last-pr.ts'
 import { reviewPrOfSpec, reviewPrOfSpecName, verifyTargetOfSpec } from '../lib/review/review.ts'
 import {
-  assignsMergeToHuman, autoStepNumberOf, boardIdOf, boardNewOf, boardNoneOf, experimentOf, featureSpecTarget, featureStageLine,
-  interimOf, launchBranch, permissionsOf, prRowLine, prRowOf, selectionsOf, skipsPrReady, taskFirstLine, workerRoleOf,
+  assignsMergeToHuman,
+  autoStepNumberOf,
+  boardIdOf,
+  boardNewOf,
+  boardNoneOf,
+  experimentOf,
+  featureSpecTarget,
+  featureStageLine,
+  interimOf,
+  launchBranch,
+  permissionsOf,
+  prRowLine,
+  prRowOf,
+  selectionsOf,
+  skipsPrReady,
+  taskFirstLine,
+  workerRoleOf,
 } from '../lib/spec/spec.ts'
 import { BLOCK_END, BLOCK_START, reserveRequestsOf, type Reserved } from '../lib/spec/spec-reserve.ts'
 import { legacyLines, PERMISSIONS, readSpecFrontmatter, writeSpecFrontmatter, type Permission, type SpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
@@ -71,15 +86,21 @@ function reservedResults(text: string): Reserved[] {
   const start = text.indexOf(BLOCK_START)
   const end = text.indexOf(BLOCK_END)
   if (start < 0 || end < start) return []
-  return text.slice(start, end).split('\n').flatMap((line) => {
-    const m = RESULT.exec(line.trim())
-    return m ? [{ kind: m[1] as Reserved['kind'], module: m[2], name: m[3], label: m[4], path: m[5] }] : []
-  })
+  return text
+    .slice(start, end)
+    .split('\n')
+    .flatMap((line) => {
+      const m = RESULT.exec(line.trim())
+      return m ? [{ kind: m[1] as Reserved['kind'], module: m[2], name: m[3], label: m[4], path: m[5] }] : []
+    })
 }
 
 export function migrateSpec(raw: string, options: MigrateOptions = {}): Migration {
   const result: Migration = { text: null, meta: {}, removed: [], notes: [], problems: [] }
-  const fail = (message: string) => { result.problems.push(message); return result }
+  const fail = (message: string) => {
+    result.problems.push(message)
+    return result
+  }
   const document = readSpecFrontmatter(raw)
   if (document.format !== 'legacy') return fail(document.format === 'frontmatter' ? '이미 새 형식이다' : '프론트매터가 깨진 지시서다. 먼저 오류를 고친다')
   const text = raw.startsWith('﻿') ? raw.slice(1) : raw
@@ -129,7 +150,11 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   else {
     const reason = /(?:^|[.\s])이유\s*:\s*(.+?)\.?\s*$/.exec(lines[selection.no - 1])?.[1] ?? ''
     meta.worker = {
-      agent: selection.agent, model: selection.model, effort: selection.effort, row: selection.row, reason,
+      agent: selection.agent,
+      model: selection.model,
+      effort: selection.effort,
+      row: selection.row,
+      reason,
       ...(selection.outsideReason ? { outside: selection.outsideReason } : {}),
     }
   }
@@ -141,8 +166,7 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   if (boardId) {
     board.id = boardId.id
     if (boardId.note) result.notes.push(`보드 항목 id 뒤 설명은 옮기지 않는다: ${boardId.note}`)
-  }
-  else if (boardNewOf(text)) board.new = true
+  } else if (boardNewOf(text)) board.new = true
   else if (none) board.none = none.reason
   else if (!(kind !== 'work' && meta.pr !== undefined)) problems.push('보드 항목 줄이 없다. `보드 항목 id: <id>`, `보드 항목: 새로`, `보드 항목 없음: <이유>` 가운데 하나를 적고 다시 돌린다')
   try {
@@ -215,7 +239,9 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   // 허락 줄은 실행 값이 프론트매터로 가지만 조건과 제한(draft, force push 금지, 다른 PR)은 원문에만 있어 머리를 바꾼 평문으로 남긴다
   const removed = new Set(legacyLines(text, 1).map(({ line }) => line))
   if (prRow) removed.add(prRow.line)
-  head.forEach((line, index) => { if (COMMON_LINE.test(line)) removed.add(index + 1) })
+  head.forEach((line, index) => {
+    if (COMMON_LINE.test(line)) removed.add(index + 1)
+  })
   const kept = new Map<number, string>()
   lines.forEach((line, index) => {
     const m = removed.has(index + 1) ? PERMISSION_LINE.exec(line) : null
@@ -225,21 +251,23 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   const blockEnd = lines.findIndex((line) => line.includes(BLOCK_END))
   if (blockStart >= 0 && blockEnd >= blockStart) for (let i = blockStart; i <= blockEnd; i += 1) removed.add(i + 1)
   result.removed = [...removed].sort((a, b) => a - b)
-  const rest = lines.flatMap((line, index) => kept.has(index + 1) ? [kept.get(index + 1)!] : removed.has(index + 1) ? [] : [line])
-  const body = rest.join(newline).replace(/^(?:\s*\r?\n)+/, '').replace(/(\r?\n){3,}/g, `${newline}${newline}`)
+  const rest = lines.flatMap((line, index) => (kept.has(index + 1) ? [kept.get(index + 1)!] : removed.has(index + 1) ? [] : [line]))
+  const body = rest
+    .join(newline)
+    .replace(/^(?:\s*\r?\n)+/, '')
+    .replace(/(\r?\n){3,}/g, `${newline}${newline}`)
   let written: string
   try {
-    written = writeSpecFrontmatter(meta as SpecFrontmatter, body).replaceAll('\n', newline).replaceAll('\r\r\n', '\r\n')
+    written = writeSpecFrontmatter(meta as SpecFrontmatter, body)
+      .replaceAll('\n', newline)
+      .replaceAll('\r\r\n', '\r\n')
   } catch (e) {
     problems.push(...(e as Error).message.split('\n'))
     return result
   }
   // 옛 판독과 새 판독이 갈리면 쓰지 않는다. 완료 판정과 남은 PR 판정이 조용히 바뀌는 것을 막는다.
   // review, verify 는 새 형식에서 PR 준비 보고 없이 끝나도록 정한 유형이라(lib/spec/spec.ts 의 skipsPrReady) 그 판정은 비교하지 않는다
-  const judges = [
-    ...(kind === 'work' || kind === 'pr' ? [['PR 준비 보고 없이 끝나는지', skipsPrReady] as const] : []),
-    ['같은 브랜치에 후속 PR 이 남는지', specDeclaresFollowUp] as const,
-  ]
+  const judges = [...(kind === 'work' || kind === 'pr' ? [['PR 준비 보고 없이 끝나는지', skipsPrReady] as const] : []), ['같은 브랜치에 후속 PR 이 남는지', specDeclaresFollowUp] as const]
   const differs = judges.filter(([, judge]) => judge(text) !== judge(written))
   if (differs.length) {
     problems.push(...differs.map(([what]) => `옮기면 ${what}의 판정이 달라진다. 지시서를 고치거나 직접 옮긴다`))
@@ -250,7 +278,10 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
 }
 
 function permissionList(value: string): Permission[] {
-  const names = value.split(',').map((name) => name.trim()).filter(Boolean)
+  const names = value
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean)
   const unknown = names.filter((name) => !(PERMISSIONS as readonly string[]).includes(name))
   if (unknown.length) throw new Error(`모르는 허락: ${unknown.join(', ')}. 받는 값: ${PERMISSIONS.join(', ')}`)
   return names as Permission[]

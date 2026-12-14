@@ -19,7 +19,7 @@ const KEYS = ['input', 'output', 'cache_read', 'cache_write'] as const
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
 
 export function tokenCost(tokens: Tokens | null | undefined, model: string | null | undefined, prices: Prices): Cost {
-  if (!tokens || !KEYS.some(k => count(tokens[k]))) return { value: null, reason: NO_TOKENS }
+  if (!tokens || !KEYS.some((k) => count(tokens[k]))) return { value: null, reason: NO_TOKENS }
   const price = prices.get(canonicalModel(model) ?? '')
   if (!price) return { value: null, reason: NO_PRICE }
   let total = 0
@@ -38,9 +38,10 @@ export function tokenCost(tokens: Tokens | null | undefined, model: string | nul
 }
 
 type RecordLike = {
-  tokens?: Tokens | null; tokens_source?: string | null; tokens_reader?: number | null
-  dispatches: Array<{ agent?: string | null; effective?: { agent?: string | null; model?: string | null } | null; model?: string | null
-    opened_pr?: boolean; tokens?: Tokens | null }>
+  tokens?: Tokens | null
+  tokens_source?: string | null
+  tokens_reader?: number | null
+  dispatches: Array<{ agent?: string | null; effective?: { agent?: string | null; model?: string | null } | null; model?: string | null; opened_pr?: boolean; tokens?: Tokens | null }>
 }
 export const isLegacyReader = (record: RecordLike): boolean => record.tokens_reader == null
 
@@ -49,11 +50,11 @@ export function recordTokens(record: RecordLike, factor: number | null): Tokens 
   const tokens = record.tokens
   if (!tokens) return null
   if (!isLegacyReader(record) || record.tokens_source !== 'session') return tokens
-  const agents = new Set(record.dispatches.map(d => d.effective?.agent ?? d.agent ?? null))
+  const agents = new Set(record.dispatches.map((d) => d.effective?.agent ?? d.agent ?? null))
   if (!agents.has('codex')) return tokens
   if (agents.size > 1) return null
   const by = factor && factor > 0 ? factor : 1
-  const div = (v: number | null) => v == null ? null : v / by
+  const div = (v: number | null) => (v == null ? null : v / by)
   return { input: div(tokens.input), output: div(tokens.output), cache_read: div(tokens.cache_read), cache_write: div(tokens.cache_write) }
 }
 
@@ -62,7 +63,7 @@ export function recordTokens(record: RecordLike, factor: number | null): Tokens 
 // dispatch 별 토큰이 없는 옛 기록은 보정한 PR 토큰(recordTokens)을 PR 을 연 모델 단가로 계산한다
 export function recordCost(record: RecordLike, factor: number | null, prices: Prices): Cost {
   const model = (d: RecordLike['dispatches'][number]) => d.effective?.model ?? d.model ?? null
-  if (record.dispatches.length && record.dispatches.every(d => d.tokens)) {
+  if (record.dispatches.length && record.dispatches.every((d) => d.tokens)) {
     let total = 0
     for (const d of record.dispatches) {
       const cost = tokenCost(d.tokens, model(d), prices)
@@ -74,6 +75,6 @@ export function recordCost(record: RecordLike, factor: number | null, prices: Pr
     }
     return { value: total }
   }
-  const opener = record.dispatches.find(d => d.opened_pr) ?? record.dispatches[0]
+  const opener = record.dispatches.find((d) => d.opened_pr) ?? record.dispatches[0]
   return tokenCost(recordTokens(record, factor), opener ? model(opener) : null, prices)
 }

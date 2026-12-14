@@ -22,14 +22,21 @@ describe('checkFragment', () => {
   })
 
   for (const name of ['fix.md', 'fix.major.md', 'Fix.patch.md', 'fix_x.patch.md', '.patch.md']) {
-    test(`틀린 이름 ${name}`, () => assert.ok(checkFragment(name, '- a\n').some((p) => p.includes('이름')), name))
+    test(`틀린 이름 ${name}`, () =>
+      assert.ok(
+        checkFragment(name, '- a\n').some((p) => p.includes('이름')),
+        name,
+      ))
   }
 
   test('목록이 아닌 줄, 빈 조각, 빈 항목, 개수, 길이, 호환성', () => {
     assert.ok(checkFragment('a.patch.md', '# 제목\n- a\n').some((p) => p.includes('항목(`- `)이 아닌')))
     assert.ok(checkFragment('a.patch.md', '\n').some((p) => p.includes('항목이 없다')))
     for (const text of ['- 정상\n- \n', '- 정상\n-   \n- 둘\n']) {
-      assert.ok(checkFragment('a.patch.md', text).some((p) => p.includes('내용이 빈 항목')), JSON.stringify(text))
+      assert.ok(
+        checkFragment('a.patch.md', text).some((p) => p.includes('내용이 빈 항목')),
+        JSON.stringify(text),
+      )
     }
     assert.ok(checkFragment('a.patch.md', Array.from({ length: 6 }, (_, n) => `- 항목 ${n}\n`).join('')).some((p) => p.includes('6개')))
     assert.ok(checkFragment('a.patch.md', `- ${'가'.repeat(161)}\n`).some((p) => p.includes('160자')))
@@ -132,7 +139,10 @@ describe('임시 저장소의 조각', () => {
     commit('first')
     write('skills/orch/changes/aaa-second.patch.md', '- 나중\n')
     commit('second')
-    assert.deepEqual(apply().applied, [['orch', '5.16.0'], ['orch', '5.16.1']])
+    assert.deepEqual(apply().applied, [
+      ['orch', '5.16.0'],
+      ['orch', '5.16.1'],
+    ])
     assert.ok(read('skills/orch/CHANGELOG.md').includes('## 5.16.1 (2026-11-04)\n\n- 나중\n\n## 5.16.0 (2026-11-04)\n\n- 먼저\n\n## 5.15.0'))
   })
 
@@ -141,7 +151,11 @@ describe('임시 저장소의 조각', () => {
     write('skills/plan/changes/b.patch.md', '- plan\n')
     write('extensions/work-board/changes/c.minor.md', '- board\n')
     commit('many')
-    assert.deepEqual(apply().applied, [['orch', '5.16.0'], ['plan', '2.0.1'], ['work-board', '1.5.0']])
+    assert.deepEqual(apply().applied, [
+      ['orch', '5.16.0'],
+      ['plan', '2.0.1'],
+      ['work-board', '1.5.0'],
+    ])
   })
 
   test('SKILL.md 가 없는 확장은 CHANGELOG 만 바꾼다', () => {
@@ -210,11 +224,17 @@ describe('임시 저장소의 조각', () => {
     git(root, ['checkout', '-q', 'main'])
     git(root, ['merge', '-q', '--no-ff', '-m', 'Merge first', 'first'])
     git(root, ['merge', '-q', '--no-ff', '-m', 'Merge second', 'second'])
-    assert.deepEqual(apply().applied, [['orch', '5.16.0'], ['orch', '5.16.1']])
+    assert.deepEqual(apply().applied, [
+      ['orch', '5.16.0'],
+      ['orch', '5.16.1'],
+    ])
   })
 
   test('squash 머지도 main 의 순서를 따른다', () => {
-    for (const [branch, name] of [['first', 'zzz.minor.md'], ['second', 'aaa.patch.md']]) {
+    for (const [branch, name] of [
+      ['first', 'zzz.minor.md'],
+      ['second', 'aaa.patch.md'],
+    ]) {
       git(root, ['checkout', '-q', '-b', branch, 'main'])
       write(`skills/orch/changes/${name}`, `- ${branch}\n`)
       commit(`feat: ${branch}`)
@@ -222,7 +242,10 @@ describe('임시 저장소의 조각', () => {
       git(root, ['merge', '-q', '--squash', branch])
       commit(`${branch} (#1)`)
     }
-    assert.deepEqual(apply().applied, [['orch', '5.16.0'], ['orch', '5.16.1']])
+    assert.deepEqual(apply().applied, [
+      ['orch', '5.16.0'],
+      ['orch', '5.16.1'],
+    ])
   })
 
   test('폴더를 옮긴 조각은 순서를 모르니 이름순이다', () => {
@@ -232,7 +255,10 @@ describe('임시 저장소의 조각', () => {
     commit('second')
     git(root, ['mv', 'skills/orch', 'skills/orch2'])
     commit('move')
-    assert.deepEqual(apply().applied, [['orch2', '5.15.1'], ['orch2', '5.16.0']])
+    assert.deepEqual(apply().applied, [
+      ['orch2', '5.15.1'],
+      ['orch2', '5.16.0'],
+    ])
   })
 
   test('다시 쓴 슬러그는 마지막으로 더한 자리를 쓴다', () => {
@@ -244,7 +270,10 @@ describe('임시 저장소의 조각', () => {
     commit('zzz')
     write('skills/orch/changes/fix-docs.patch.md', '- 다시 쓴 조각\n')
     commit('fix-docs again')
-    assert.deepEqual(apply().applied, [['orch', '5.16.0'], ['orch', '5.16.1']])
+    assert.deepEqual(apply().applied, [
+      ['orch', '5.16.0'],
+      ['orch', '5.16.1'],
+    ])
     assert.ok(read('skills/orch/CHANGELOG.md').includes('## 5.16.1 (2026-11-04)\n\n- 다시 쓴 조각'))
   })
 

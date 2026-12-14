@@ -76,17 +76,27 @@ function kind(path: string): 'file' | 'dir' | null {
   try {
     const stat = lstatSync(path)
     return stat.isFile() ? 'file' : stat.isDirectory() ? 'dir' : null
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
 function list(dir: string): string[] {
-  try { return readdirSync(dir).sort() } catch { return [] }
+  try {
+    return readdirSync(dir).sort()
+  } catch {
+    return []
+  }
 }
 
 // 폴더면 안의 가장 늦은 수정 시각이다. 링크는 따라가지 않는다
 export function newestMtime(path: string): number {
   let stat
-  try { stat = lstatSync(path) } catch { return Number.POSITIVE_INFINITY }
+  try {
+    stat = lstatSync(path)
+  } catch {
+    return Number.POSITIVE_INFINITY
+  }
   let newest = stat.mtimeMs
   if (stat.isDirectory()) for (const name of list(path)) newest = Math.max(newest, newestMtime(join(path, name)))
   return newest
@@ -188,11 +198,18 @@ function holdOf(entry: Approval, host: PreviewHost): Hold {
 // 있는데 읽지 못하면 던진다. 빈 집합으로 보면 남기라고 적은 이름까지 옮긴다
 export function keepNames(dir: string): Set<string> {
   let text: string
-  try { text = readFileSync(join(dir, '.keep'), 'utf8') } catch (e) {
+  try {
+    text = readFileSync(join(dir, '.keep'), 'utf8')
+  } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return new Set()
     throw e
   }
-  return new Set(text.split(/\r\n|[\n\r\u2028\u2029]/).map((line) => line.trim()).filter((line) => line))
+  return new Set(
+    text
+      .split(/\r\n|[\n\r\u2028\u2029]/)
+      .map((line) => line.trim())
+      .filter((line) => line),
+  )
 }
 
 // previews/ 의 옮길 후보와 만료 카드(머리 주석의 previews/). keep 은 .keep 의 이름, statuses 는 보드 항목 id 별 상태다.
@@ -235,7 +252,10 @@ export function expireApprovals(repo: string, expired: readonly ExpiredCard[], f
   const targets = expired.filter(({ names }) => !names.some((name) => failed.has(name))).map(({ entry }) => entry)
   if (!targets.length) return
   const line = (entry: Approval) => log(`APPROVAL-EXPIRED ${entry.id} ${entry.run} ${entry.title.replace(/\s+/g, ' ').trim()}`)
-  if (!apply) { targets.forEach(line); return }
+  if (!apply) {
+    targets.forEach(line)
+    return
+  }
   const only = new Set(targets.map(({ id, version }) => `${id}@${version}`))
   try {
     updateApprovals(repo, (file, now) => {
@@ -260,7 +280,12 @@ export function liveItemOf(name: string, statuses: ReadonlyMap<unknown, unknown>
 }
 
 function taken(path: string): boolean {
-  try { lstatSync(path); return true } catch { return false }
+  try {
+    lstatSync(path)
+    return true
+  } catch {
+    return false
+  }
 }
 
 // <trash>/<폴더>/<rel> 로 옮긴다. 같은 이름이 있으면 번호를 붙인다. 폴더도 옮긴다
@@ -281,11 +306,17 @@ export function moveRetained(candidate: RetentionCandidate, trash: string, folde
 
 export function reasonText(candidate: RetentionCandidate, days: number): string {
   switch (candidate.reason) {
-    case 'pr-closed': return `PR #${candidate.pr} 이 머지되거나 닫혔다`
-    case 'stale': return `그 워크트리가 없고 ${days}일 넘게 바뀌지 않았다`
-    case 'board-removed': return `보드에 그 항목이 없고 ${days}일 넘게 바뀌지 않았다`
-    case 'approval-closed': return '그 폴더를 가리키는 승인 카드가 모두 쓰였거나 닫혔다'
-    case 'preview-stale': return `그 미리보기를 지키는 승인 카드가 없고 ${days}일 넘게 바뀌지 않았다`
-    default: return `정한 이름 꼴 밖이고 ${days}일 넘게 바뀌지 않았다`
+    case 'pr-closed':
+      return `PR #${candidate.pr} 이 머지되거나 닫혔다`
+    case 'stale':
+      return `그 워크트리가 없고 ${days}일 넘게 바뀌지 않았다`
+    case 'board-removed':
+      return `보드에 그 항목이 없고 ${days}일 넘게 바뀌지 않았다`
+    case 'approval-closed':
+      return '그 폴더를 가리키는 승인 카드가 모두 쓰였거나 닫혔다'
+    case 'preview-stale':
+      return `그 미리보기를 지키는 승인 카드가 없고 ${days}일 넘게 바뀌지 않았다`
+    default:
+      return `정한 이름 꼴 밖이고 ${days}일 넘게 바뀌지 않았다`
   }
 }

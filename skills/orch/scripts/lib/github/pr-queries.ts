@@ -17,8 +17,7 @@ export function validPrs(value: unknown): PrRow[] | null {
 // 이름 목록으로 GraphQL 질의 하나를 만든다. 이름은 JSON 문자열로 넣는다. GraphQL 문자열의 탈출 규칙이 JSON 과 같다
 export function headsQuery(owner: string, name: string, heads: readonly string[]): string {
   const parts = heads.map(
-    (head, i) =>
-      `h${i}: pullRequests(headRefName: ${JSON.stringify(head)}, first: 5, states: [OPEN, CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ${NODE_FIELDS} } }`,
+    (head, i) => `h${i}: pullRequests(headRefName: ${JSON.stringify(head)}, first: 5, states: [OPEN, CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ${NODE_FIELDS} } }`,
   )
   return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${parts.join(' ')} } }`
 }
@@ -29,8 +28,10 @@ export const CLOSED_PAGE = 100
 
 // 브랜치 목록으로 닫힌 PR 질의 하나를 만든다. `gh pr list --head <브랜치> --state closed` 와 같은 조건과 순서(만든 시각 역순)다
 export function closedQuery(owner: string, name: string, branches: readonly string[]): string {
-  const parts = branches.map((branch, i) =>
-    `h${i}: pullRequests(headRefName: ${JSON.stringify(branch)}, first: ${CLOSED_PAGE}, states: [CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { pageInfo { hasNextPage } nodes { ${CLOSED_FIELDS.replaceAll(',', ' ')} } }`)
+  const parts = branches.map(
+    (branch, i) =>
+      `h${i}: pullRequests(headRefName: ${JSON.stringify(branch)}, first: ${CLOSED_PAGE}, states: [CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { pageInfo { hasNextPage } nodes { ${CLOSED_FIELDS.replaceAll(',', ' ')} } }`,
+  )
   return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${parts.join(' ')} } }`
 }
 
@@ -64,9 +65,11 @@ export function parseNumbers(data: unknown, numbers: readonly number[]): Map<num
 }
 
 export function titlesQuery(keys: readonly TitleKey[]): string {
-  const fields = keys.map((key, i) => typeof key === 'number'
-    ? `p${i}:pullRequest(number:${key}){number title}`
-    : `p${i}:pullRequests(headRefName:${JSON.stringify(key)},states:OPEN,first:1,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title}}`)
+  const fields = keys.map((key, i) =>
+    typeof key === 'number'
+      ? `p${i}:pullRequest(number:${key}){number title}`
+      : `p${i}:pullRequests(headRefName:${JSON.stringify(key)},states:OPEN,first:1,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title}}`,
+  )
   return `query($owner:String!,$name:String!){ repository(owner:$owner,name:$name){${fields.join(' ')}}}`
 }
 

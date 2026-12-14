@@ -161,7 +161,10 @@ export function autoMergeOn(repo: string): boolean {
 }
 
 function readTail(files: string[]): string {
-  const text = files.filter((file) => existsSync(file)).map((file) => readFileSync(file, 'utf8')).join('\n')
+  const text = files
+    .filter((file) => existsSync(file))
+    .map((file) => readFileSync(file, 'utf8'))
+    .join('\n')
   if (text.length <= LOG_TAIL_BYTES) return text
   const tail = text.slice(-LOG_TAIL_BYTES)
   return tail.slice(tail.indexOf('\n') + 1)
@@ -174,7 +177,11 @@ export function readView(state: string, isQueue: (pid: number, marker: string) =
   let running = false
   const activePrs = new Set<number>()
   const turnDir = join(state, 'queue-turn')
-  const names = existsSync(turnDir) ? readdirSync(turnDir).filter((n) => /^\d+\.json$/.test(n)).sort() : []
+  const names = existsSync(turnDir)
+    ? readdirSync(turnDir)
+        .filter((n) => /^\d+\.json$/.test(n))
+        .sort()
+    : []
   for (const name of names) {
     let turn: Turn | null = null
     try {

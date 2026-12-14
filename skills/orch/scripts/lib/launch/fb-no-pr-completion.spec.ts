@@ -17,18 +17,25 @@ const saved = { ...process.env }
 const envelope = (messages: unknown[]) => JSON.stringify({ ok: true, result: { messages } })
 const done = { id: 'm1', type: 'worker_done', run_id: 'R', task_id: 'task', dispatch_id: 'd', from_handle: 'worker', created_at: '2026-12-06T00:01:00Z' }
 
-beforeEach(t => {
-  repo = tempDir('fb-no-pr-completion-', t); process.env.ORCH_DIR = join(repo, '.orch'); process.env.GIT_CEILING_DIRECTORIES = repo
-  bin = fakeBin(repo, 'orca', []); process.env.ORCA = bin.path
+beforeEach((t) => {
+  repo = tempDir('fb-no-pr-completion-', t)
+  process.env.ORCH_DIR = join(repo, '.orch')
+  process.env.GIT_CEILING_DIRECTORIES = repo
+  bin = fakeBin(repo, 'orca', [])
+  process.env.ORCA = bin.path
   mkdirSync(join(repo, '.orch', 'state', 'done-seen'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'state', 'done-seen', 'R.json'), JSON.stringify({ ids: ['old'], last: '2026-12-06T00:00:00Z', suspects: [], events: [] }))
   bin.setRules([
-    { args: ['check', 'worker_done'], stdout: envelope([done]) }, { args: ['check', 'status,question,merge_ready'], stdout: envelope([]) },
+    { args: ['check', 'worker_done'], stdout: envelope([done]) },
+    { args: ['check', 'status,question,merge_ready'], stdout: envelope([]) },
     { args: ['inbox'], stdout: envelope([]) },
     { args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) },
   ])
 })
-afterEach(() => { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved) })
+afterEach(() => {
+  for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+  Object.assign(process.env, saved)
+})
 
 // 띄우기가 기록하는 값과 같은 규칙으로 기록을 만들고, 정리처럼 띄우기 기록을 지우고 지시서를 휴지통으로 옮긴다
 function launchThenSweep(text: string) {
@@ -36,14 +43,22 @@ function launchThenSweep(text: string) {
   mkdirSync(join(repo, '.orch', 'specs'), { recursive: true })
   mkdirSync(join(repo, '.orch', 'trash'), { recursive: true })
   writeFileSync(spec, text)
-  const launch = { dispatch: 'd', task: 'task', terminal: 'worker', worktree: repo, run: 'R', spec, branch: 'ops/x',
-    ...(skipsPrReady(text) || noPrInstruction(text) ? { completion: 'none' as const } : {}) }
+  const launch = {
+    dispatch: 'd',
+    task: 'task',
+    terminal: 'worker',
+    worktree: repo,
+    run: 'R',
+    spec,
+    branch: 'ops/x',
+    ...(skipsPrReady(text) || noPrInstruction(text) ? { completion: 'none' as const } : {}),
+  }
   recordLaunch(repo, launch)
   recordHistory(repo, { ...launch, at: '2026-12-06T00:00:10Z', title: null, row: null, retry_of: null })
   forgetLaunch(repo, 'd')
   renameSync(spec, join(repo, '.orch', 'trash', 'spec-x.md'))
 }
-const notices = () => bin.calls().filter(c => c.argv.includes('send'))
+const notices = () => bin.calls().filter((c) => c.argv.includes('send'))
 const suspects = () => JSON.parse(readFileSync(join(repo, '.orch', 'state', 'done-seen', 'R.json'), 'utf8')).suspects
 
 test('허락 줄이 PR 을 열지 않는 작업은 지시서를 옮긴 뒤에도 의심 완료가 아니다', async () => {

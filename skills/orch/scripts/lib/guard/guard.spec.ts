@@ -89,13 +89,19 @@ test('코어와 가드가 gh 를 중복 기록하지 않고 가드의 쓰기도 
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stdout, '{}')
   }
-  core(); core()
+  core()
+  core()
   assert.equal(fake.gh.calls().length - start, 1)
   assert.equal(shim('gh', ['pr', 'comment', '7'], { ORCH_DIR: root }).code, 0)
   core()
   assert.equal(fake.gh.calls().length - start, 3)
   const logDir = join(root, 'state/gh/logs')
-  const rows = readdirSync(logDir).flatMap((name) => readFileSync(join(logDir, name), 'utf8').trim().split('\n').map((line) => JSON.parse(line)))
+  const rows = readdirSync(logDir).flatMap((name) =>
+    readFileSync(join(logDir, name), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line)),
+  )
   assert.equal(rows.length, 4)
   assert.equal(rows.filter((row) => row.cacheHit).length, 1)
 })

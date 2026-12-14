@@ -14,7 +14,9 @@ test('가짜 렌더러로 성공한 블록만 바꾸고 재실행해도 유지�
   const file = join(dir, 'report.html')
   const chrome = join(dir, 'chrome')
   writeFileSync(chrome, '', { mode: 0o755 })
-  writeFileSync(join(dir, 'npx'), `#!${process.execPath}
+  writeFileSync(
+    join(dir, 'npx'),
+    `#!${process.execPath}
 const assert = require('node:assert/strict')
 const { readFileSync, writeFileSync } = require('node:fs')
 const args = process.argv.slice(2)
@@ -34,14 +36,17 @@ if (source === 'external') {
 }
 assert.equal(source, 'flowchart LR\\nA --> B')
 writeFileSync(arg('--output'), '<svg id="' + arg('--svgId') + '"><defs><g id="dot"/></defs><use href="#dot" fill="url(#dot)"/></svg>')
-`, { mode: 0o755 })
+`,
+    { mode: 0o755 },
+  )
   const ignored = `<!-- ${code('invalid')} -->`
   const source = code('flowchart LR\nA --&gt; B')
   const original = wrap(ignored + source + code('invalid') + source + code('external'))
   writeFileSync(file, original)
-  const run = () => runCommand([...COMMAND, file], {
-    env: { ...process.env, REPORT_CHROME_PATH: chrome, PATH: dir + delimiter + process.env.PATH },
-  })
+  const run = () =>
+    runCommand([...COMMAND, file], {
+      env: { ...process.env, REPORT_CHROME_PATH: chrome, PATH: dir + delimiter + process.env.PATH },
+    })
 
   const done = run()
   assert.equal(done.code, 1, done.stderr)

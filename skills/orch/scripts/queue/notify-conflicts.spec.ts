@@ -62,10 +62,7 @@ process.exit(3)
 // GitHub 는 실행기(tests/fixtures/notify-conflicts-run.ts)의 메모리 모델이다. pr list 는 prs.json, 로그인은 me, GH_FAILS 면 모든 조회가 실패한다.
 
 // launch-worker 대역. 후속 지시가 거절된 끝난 dispatch 를 다시 띄우는 자리다. FAKE_OUT 을 내고 FAKE_EXIT(없으면 1)로 끝난다.
-const FAKE_LAUNCH = [
-  "if (process.env.FAKE_OUT) console.log(process.env.FAKE_OUT)",
-  "process.exitCode = Number(process.env.FAKE_EXIT || '1')",
-].join('\n')
+const FAKE_LAUNCH = ['if (process.env.FAKE_OUT) console.log(process.env.FAKE_OUT)', "process.exitCode = Number(process.env.FAKE_EXIT || '1')"].join('\n')
 
 // stdin 의 입력을 HOOK_LOG 에 한 줄로 적고 code 로 끝나는 핸들러.
 function recordingHook(code: number): string {
@@ -385,7 +382,6 @@ describe('살아 있는 dispatch', () => {
     // 끝난 dispatch 에는 본문을 보내지 않으므로 두 실행 모두 Orca 에 보낸 것이 없다
     assert.deepEqual(sent(), [])
   })
-
 })
 
 describe('끝난 dispatch', () => {
@@ -407,12 +403,26 @@ describe('끝난 dispatch', () => {
     const records = join(repo, '.orch/state/launched-workers')
     mkdirSync(records, { recursive: true })
     writeFileSync(join(records, 'ctx_old.json'), JSON.stringify({ dispatch: 'ctx_old', worktree, spec }))
-    writeFileSync(spec, malformed ? '---\nversion: 1\n' : [
-      '---', 'version: 1', 'kind: work', `branch: ${branch}`, `common: ${JSON.stringify(common)}`, 'paths: [a.txt]',
-      'worker: {agent: codex, model: gpt-6.2-sol, effort: low, row: impl-planned, reason: 테스트}',
-      'board: {id: feature}', 'loop: {none: 테스트}', `permissions: ${permissions}`,
-      'merge: {hold: 배포 대기}', '---', '# 충돌 해결 전 구현',
-    ].join('\n'))
+    writeFileSync(
+      spec,
+      malformed
+        ? '---\nversion: 1\n'
+        : [
+            '---',
+            'version: 1',
+            'kind: work',
+            `branch: ${branch}`,
+            `common: ${JSON.stringify(common)}`,
+            'paths: [a.txt]',
+            'worker: {agent: codex, model: gpt-6.2-sol, effort: low, row: impl-planned, reason: 테스트}',
+            'board: {id: feature}',
+            'loop: {none: 테스트}',
+            `permissions: ${permissions}`,
+            'merge: {hold: 배포 대기}',
+            '---',
+            '# 충돌 해결 전 구현',
+          ].join('\n'),
+    )
     return common
   }
 
@@ -733,7 +743,12 @@ describe('계약 머리 자동 합치기', () => {
     assert.equal(git(repo, 'rev-parse', `${head}^1`), before)
     assert.equal(git(repo, 'rev-parse', `${head}^2`), baseSha())
     assert.equal(git(repo, 'show', `${head}:a.txt`), '1\nboth\n3')
-    assert.equal(git(repo, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length, 3)
+    assert.equal(
+      git(repo, 'worktree', 'list', '--porcelain')
+        .split('\n')
+        .filter((l) => l.startsWith('worktree ')).length,
+      3,
+    )
   })
 
   test('명령이 풀지 못하면 CONTRACT-MERGE-FAIL 을 내고 지금처럼 worker 에게 알린다', () => {

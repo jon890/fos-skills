@@ -15,11 +15,16 @@ const OFFLINE = { code: 1, stdout: '', stderr: 'error connecting to api.github.c
 
 test('틱 안에서 연결 실패 뒤 다음 gh() 는 실행 없이 skipped 로 끝나고 gh 구현은 이를 건너뜀으로 읽는다', async () => {
   const ran: string[][] = []
-  const results = await withGhTick(async () => withRun((argv: string[], opts?: RunOptions) => {
-    if (argv[0] !== ghBin()) return runProcess(argv, opts)
-    ran.push(argv)
-    return OFFLINE
-  }, () => [gh(['pr', 'view', '5'], { cache: false }), gh(['pr', 'view', '6'], { cache: false })]))
+  const results = await withGhTick(async () =>
+    withRun(
+      (argv: string[], opts?: RunOptions) => {
+        if (argv[0] !== ghBin()) return runProcess(argv, opts)
+        ran.push(argv)
+        return OFFLINE
+      },
+      () => [gh(['pr', 'view', '5'], { cache: false }), gh(['pr', 'view', '6'], { cache: false })],
+    ),
+  )
   assert.equal(ran.length, 1, '연결 실패 뒤의 gh 를 실행했다')
   assert.equal(results[0].skipped, undefined)
   assert.deepEqual(results[1], { code: 1, stdout: '', stderr: GH_TICK_SKIPPED, timedOut: false, skipped: true })
@@ -29,10 +34,13 @@ test('틱 안에서 연결 실패 뒤 다음 gh() 는 실행 없이 skipped 로 
 
 test('틱 밖에서는 연결 실패 뒤에도 다음 gh() 를 실행한다', () => {
   let ran = 0
-  withRun((argv: string[], opts?: RunOptions) => {
-    if (argv[0] !== ghBin()) return runProcess(argv, opts)
-    ran++
-    return OFFLINE
-  }, () => [gh(['pr', 'view', '5'], { cache: false }), gh(['pr', 'view', '6'], { cache: false })])
+  withRun(
+    (argv: string[], opts?: RunOptions) => {
+      if (argv[0] !== ghBin()) return runProcess(argv, opts)
+      ran++
+      return OFFLINE
+    },
+    () => [gh(['pr', 'view', '5'], { cache: false }), gh(['pr', 'view', '6'], { cache: false })],
+  )
   assert.equal(ran, 2)
 })

@@ -48,7 +48,9 @@ function kind(path: string): 'file' | 'dir' | 'other' | null {
   try {
     const stat = lstatSync(path)
     return stat.isDirectory() ? 'dir' : stat.isFile() ? 'file' : 'other'
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
 function within(path: string, dir: string): boolean {
@@ -58,12 +60,18 @@ function within(path: string, dir: string): boolean {
 
 export function readMoves(repo: string): Moves | null {
   let text: string
-  try { text = readFileSync(movesFile(repo), 'utf8') } catch { return null }
+  try {
+    text = readFileSync(movesFile(repo), 'utf8')
+  } catch {
+    return null
+  }
   try {
     const data = JSON.parse(text) as Partial<Moves>
     const moves = Array.isArray(data.moves) ? data.moves.filter((m): m is Move => typeof m?.from === 'string' && typeof m?.to === 'string') : []
     return { migratedAt: typeof data.migratedAt === 'string' ? data.migratedAt : '', moves }
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
 function writeMoves(repo: string, data: Moves): void {
@@ -109,14 +117,20 @@ function filesUnder(path: string): string[] {
   const type = kind(path)
   if (type === null) return []
   if (type !== 'dir') return [path]
-  return readdirSync(path).sort().flatMap((name) => filesUnder(join(path, name)))
+  return readdirSync(path)
+    .sort()
+    .flatMap((name) => filesUnder(join(path, name)))
 }
 
 // 빈 폴더를 아래에서부터 지운다. 파일이 남은 폴더는 남긴다
 function removeEmpty(path: string): void {
   if (kind(path) !== 'dir') return
   for (const name of readdirSync(path)) removeEmpty(join(path, name))
-  try { rmdirSync(path) } catch { /* 비지 않았다 */ }
+  try {
+    rmdirSync(path)
+  } catch {
+    /* 비지 않았다 */
+  }
 }
 
 export type MigrateOptions = {
@@ -140,7 +154,7 @@ export function migrateLegacyHandoff(repo: string, opts: MigrateOptions): number
   const candidates = opts.judge(legacy) ?? []
   const trashed = new Map(candidates.map((c) => [c.path, c]))
   const run = (): number => {
-    const data = apply ? readMoves(repo) ?? { migratedAt: new Date().toISOString(), moves: [] } : null
+    const data = apply ? (readMoves(repo) ?? { migratedAt: new Date().toISOString(), moves: [] }) : null
     let count = 0
     const record = (move: Move) => {
       if (!data) return

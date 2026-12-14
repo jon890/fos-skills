@@ -11,7 +11,15 @@ import { withIssuesGitHub } from '../../../tests/fixtures/issues-github.ts'
 const URL1 = `https://github.com/${SLUG}/issues/1`
 
 async function withRequest(f: ReturnType<typeof issueFixture>, item: string): Promise<number> {
-  const record = newRecord({ repo: f.repo, number: 3, title: '회사 쪽 요청 제목', body: '요청 본문 사내 글', from: { repo: '/company/repo', run: 'run-x', terminal: null }, toRun: 'run-y', now: new Date().toISOString() })
+  const record = newRecord({
+    repo: f.repo,
+    number: 3,
+    title: '회사 쪽 요청 제목',
+    body: '요청 본문 사내 글',
+    from: { repo: '/company/repo', run: 'run-x', terminal: null },
+    toRun: 'run-y',
+    now: new Date().toISOString(),
+  })
   writeRequest({ ...record, board: { to: item, from: null } })
   return record.number
 }
@@ -107,7 +115,10 @@ test('켜기 전부터 있던 기능 항목은 루프가 만들지 않고 그 �
   Object.assign(process.env, f.env)
   try {
     const lines = await withIssuesGitHub(f.state, () => syncIssues(f.repo))
-    assert.ok(lines.some((line) => line === `ISSUE-CREATED feat-b ${URL1}`), lines.join('\n'))
+    assert.ok(
+      lines.some((line) => line === `ISSUE-CREATED feat-b ${URL1}`),
+      lines.join('\n'),
+    )
   } finally {
     process.env = saved
   }

@@ -48,9 +48,15 @@ describe('gh', () => {
 
   test('host 를 주면 GH_HOST 로 가고 주지 않으면 GH_HOST 가 없다', () => {
     const withHost = newCalls(() => gh(['pr', 'list'], { host: 'github.example.com' }))
-    assert.deepEqual(withHost.map((c) => c.env.GH_HOST), ['github.example.com'])
+    assert.deepEqual(
+      withHost.map((c) => c.env.GH_HOST),
+      ['github.example.com'],
+    )
     const without = newCalls(() => gh(['pr', 'list']))
-    assert.deepEqual(without.map((c) => c.env.GH_HOST), [null])
+    assert.deepEqual(
+      without.map((c) => c.env.GH_HOST),
+      [null],
+    )
   })
 
   test('ghJson 은 stdout 을 JSON 으로 읽고 깨진 JSON 은 ok: false 다', () => {
@@ -127,7 +133,10 @@ describe('isOwnPr', () => {
 describe('updateBranch', () => {
   test('draft 인 PR 은 behind-draft 로 부를 수 있다', () => {
     const calls = newCalls(() => updateBranch('o/r', { number: 8, isDraft: true }, 'behind-draft'))
-    assert.deepEqual(calls.map((c) => c.argv), [['api', '-X', 'PUT', 'repos/o/r/pulls/8/update-branch']])
+    assert.deepEqual(
+      calls.map((c) => c.argv),
+      [['api', '-X', 'PUT', 'repos/o/r/pulls/8/update-branch']],
+    )
   })
 
   test('draft 가 아닌 PR 에 behind-draft 로 부르면 gh 를 부르지 않고 2 로 거부한다', () => {
@@ -225,7 +234,10 @@ describe('ciState', () => {
   })
   test('HEAD 키로 옛 캐시를 격리하고 같은 HEAD 재실행은 refresh 로 읽어 캐시도 갱신한다', (t) => {
     process.env.ORCH_GH_CACHE = '1'
-    t.after(() => { process.env.ORCH_GH_CACHE = '0'; fake.setRules(RULES) })
+    t.after(() => {
+      process.env.ORCH_GH_CACHE = '0'
+      fake.setRules(RULES)
+    })
     const repo = mkdtempSync(join(dir, 'snapshots-'))
     const set = (head: string, conclusion: string) => fake.setRules([{ args: ['pr', 'view'], stdout: JSON.stringify({ headRefOid: head, statusCheckRollup: [run('test', conclusion)] }) }])
     set('old', 'FAILURE')
@@ -247,7 +259,10 @@ describe('ciState', () => {
     assert.equal(fake.calls().filter((call) => call.cwd === repo).length, 3)
   })
   const attempt = (conclusion: string | null, startedAt: string, workflow = 'CI', status = 'COMPLETED', headSha = 'head') => ({
-    ...run('test', conclusion, status), startedAt, headSha, checkSuite: { workflowRun: { workflow: { name: workflow } } },
+    ...run('test', conclusion, status),
+    startedAt,
+    headSha,
+    checkSuite: { workflowRun: { workflow: { name: workflow } } },
   })
   test('같은 HEAD 와 workflow 의 새 실행이 있으면 옛 취소를 세지 않는다', () => {
     const old = attempt('CANCELLED', '2026-10-30T01:00:00Z')
@@ -256,10 +271,17 @@ describe('ciState', () => {
     assert.equal(ciState([old, { ...newer, conclusion: null, status: 'IN_PROGRESS' }], ['test'], 'head').state, 'pending')
     assert.equal(ciState([old, { ...newer, conclusion: 'FAILURE' }], ['test'], 'head').state, 'failed')
     // gh pr view 의 실제 JSON 은 checkSuite 대신 workflowName 으로 낸다.
-    assert.equal(ciState([
-      { ...run('test', 'CANCELLED'), workflowName: 'CI', startedAt: '2026-10-30T01:00:00Z' },
-      { ...run('test', 'SUCCESS'), workflowName: 'CI', startedAt: '2026-10-30T02:00:00Z' },
-    ], ['test'], 'head').state, 'passed')
+    assert.equal(
+      ciState(
+        [
+          { ...run('test', 'CANCELLED'), workflowName: 'CI', startedAt: '2026-10-30T01:00:00Z' },
+          { ...run('test', 'SUCCESS'), workflowName: 'CI', startedAt: '2026-10-30T02:00:00Z' },
+        ],
+        ['test'],
+        'head',
+      ).state,
+      'passed',
+    )
   })
   test('같은 이름의 이전 실패보다 새 통과를 센다', () => {
     const old = attempt('FAILURE', '2026-10-30T01:00:00Z')
@@ -400,8 +422,10 @@ test('base workflow 실패는 체크 이름 대신 run 의 workflow 를 대조�
 test('base 실패가 없는 체크가 섞이면 worker 전달을 막지 않는다', async () => {
   const { baseWorkflowFailed } = await import('./gh.ts')
   const check = { name: 'ci', status: 'COMPLETED', conclusion: 'FAILURE', url: 'https://github.com/o/r/actions/runs/123/job/1' }
-  const read = ((args: string[]) => ({ ok: true, data: args.at(-1)?.includes('/workflows/')
-    ? { workflow_runs: [{ status: 'completed', updated_at: new Date(Date.now() - 1000).toISOString(), conclusion: 'failure' }] } : { workflow_id: 42 } })) as typeof import('./gh.ts').ghJson
+  const read = ((args: string[]) => ({
+    ok: true,
+    data: args.at(-1)?.includes('/workflows/') ? { workflow_runs: [{ status: 'completed', updated_at: new Date(Date.now() - 1000).toISOString(), conclusion: 'failure' }] } : { workflow_id: 42 },
+  })) as typeof import('./gh.ts').ghJson
   assert.equal(baseWorkflowFailed('/tmp', 'github.com', 'o/r', 'main', [check, { ...check, url: 'https://external.test/check' }], read), false)
   for (const data of [null, {}, { workflow_runs: [] }, { workflow_runs: [{ status: 'in_progress', conclusion: 'failure' }] }]) {
     const pending = ((args: string[]) => ({ ok: true, data: args.at(-1)?.includes('/workflows/') ? data : { workflow_id: 42 } })) as typeof import('./gh.ts').ghJson
@@ -414,9 +438,10 @@ test('base 의 오래된 실패와 미래 시각은 PR 전달을 막지 않는�
   const now = Date.parse('2026-11-02T12:00:00Z')
   const check = { name: 'ci', status: 'COMPLETED', conclusion: 'FAILURE', url: 'https://github.com/o/r/actions/runs/123/job/1' }
   for (const age of [0, BASE_FAILURE_MAX_AGE_MS, BASE_FAILURE_MAX_AGE_MS + 1, -1]) {
-    const read = ((args: string[]) => ({ ok: true, data: args.at(-1)?.includes('/workflows/')
-      ? { workflow_runs: [{ status: 'completed', conclusion: 'failure', updated_at: new Date(now - age).toISOString() }] }
-      : { workflow_id: 42 } })) as typeof import('./gh.ts').ghJson
+    const read = ((args: string[]) => ({
+      ok: true,
+      data: args.at(-1)?.includes('/workflows/') ? { workflow_runs: [{ status: 'completed', conclusion: 'failure', updated_at: new Date(now - age).toISOString() }] } : { workflow_id: 42 },
+    })) as typeof import('./gh.ts').ghJson
     assert.equal(baseWorkflowFailed('/tmp', 'github.com', 'o/r', 'main', [check], read, now), age >= 0 && age <= BASE_FAILURE_MAX_AGE_MS)
   }
 })

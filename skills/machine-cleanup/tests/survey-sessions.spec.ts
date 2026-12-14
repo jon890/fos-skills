@@ -17,7 +17,13 @@ const psLine = (r: Row) => `  ${r.pid}     ${r.ppid} ${r.etime} ${r.tty}  ${r.rs
 function setup(rows: Row[] = [], cwds: Record<number, string> = {}, extraPs: string[] = []) {
   const box = new Sandbox()
   box.fake('ps', [{ args: PS_ARGS, stdout: `${[...rows.map(psLine), ...extraPs].join('\n')}\n` }])
-  box.fake('lsof', [{ stdout: Object.entries(cwds).map(([pid, cwd]) => `p${pid}\nn${cwd}\n`).join('') }])
+  box.fake('lsof', [
+    {
+      stdout: Object.entries(cwds)
+        .map(([pid, cwd]) => `p${pid}\nn${cwd}\n`)
+        .join(''),
+    },
+  ])
   const projects = join(box.home, '.claude/projects')
   const now = Math.floor(Date.now() / 1000)
   const age = (path: string, days: number) => utimesSync(path, now - days * DAY, now - days * DAY)
@@ -49,7 +55,7 @@ describe('에이전트 세션', () => {
     assert.equal(out[2], `${pad('101', 7)} ${pad('51.1', 6)}h ${'ttys001'.padEnd(8)} ${human9('200.0MB')} ${pad('1.5', 5)}  ${'오래됨'.padEnd(5)}  /work/a`)
     assert.equal(out[3], `${pad(String(process.pid), 7)} ${pad('5.0', 6)}h ${'ttys002'.padEnd(8)} ${human9('2.0MB')} ${pad('12.3', 5)}  ${'현재'.padEnd(5)}  /work/me`)
     assert.equal(out[4], `${pad('102', 7)} ${pad('0.5', 6)}h ${'??'.padEnd(8)} ${human9('1.0MB')} ${pad('0.0', 5)}  ${''.padEnd(5)}  ?`)
-    assert.equal(out[5], '현재 세션과 조상은 \'현재\' 로 표시했다. 종료 대상에 넣지 않는다.')
+    assert.equal(out[5], "현재 세션과 조상은 '현재' 로 표시했다. 종료 대상에 넣지 않는다.")
   })
 
   test('--min-age-hours 는 오래됨 기준을 바꾼다', () => {
@@ -65,20 +71,41 @@ describe('에이전트 세션', () => {
   test('조상 PID 는 모두 현재로 표시한다', () => {
     const rows = [R(process.pid, 900, '01:00:00', 'ttys001', 1, '0.0', 'claude'), R(900, 1, '01:00:00', 'ttys001', 1, '0.0', 'claude'), R(901, 1, '01:00:00', 'ttys001', 1, '0.0', 'claude')]
     const { run } = setup(rows)
-    const marks = run().stdout.split('\n').filter((l) => /^ +\d+ +/.test(l) && l.includes('h ')).map((l) => (l.includes('현재') ? '현재' : '-'))
+    const marks = run()
+      .stdout.split('\n')
+      .filter((l) => /^ +\d+ +/.test(l) && l.includes('h '))
+      .map((l) => (l.includes('현재') ? '현재' : '-'))
     assert.deepEqual(marks, ['현재', '현재', '-'])
   })
 
   test('ps 의 etime 꼴: 분:초, 시:분:초, 일-시:분:초', () => {
-    const rows = [R(1001, 1, '05:30', 't', 1, '0', 'claude'), R(1002, 1, '02:00:00', 't', 1, '0', 'claude'), R(1003, 1, '3-04:30:00', 't', 1, '0', 'claude'), R(1004, 1, '1-00:00:00', 't', 1, '0', 'claude')]
+    const rows = [
+      R(1001, 1, '05:30', 't', 1, '0', 'claude'),
+      R(1002, 1, '02:00:00', 't', 1, '0', 'claude'),
+      R(1003, 1, '3-04:30:00', 't', 1, '0', 'claude'),
+      R(1004, 1, '1-00:00:00', 't', 1, '0', 'claude'),
+    ]
     const { run } = setup(rows)
     const hours = run(['--json']).stdout
     const parsed = JSON.parse(hours).sessions as { pid: number; hours: number }[]
-    assert.deepEqual(parsed.map((s) => [s.pid, s.hours]), [[1001, 0.09], [1002, 2], [1003, 76.5], [1004, 24]])
+    assert.deepEqual(
+      parsed.map((s) => [s.pid, s.hours]),
+      [
+        [1001, 0.09],
+        [1002, 2],
+        [1003, 76.5],
+        [1004, 24],
+      ],
+    )
   })
 
   test('읽을 수 없는 ps 줄은 건너뛴다', () => {
-    const { run } = setup([R(101, 1, '01:00:00', 'ttys001', 1024, '0.0', 'claude')], {}, ['bad line', '  x  1 01:00:00 t 1 0.0 claude', '  7  1 1:2:3:4 t 1 0.0 claude', '  8  1 01:00:00 t 1 abc claude'])
+    const { run } = setup([R(101, 1, '01:00:00', 'ttys001', 1024, '0.0', 'claude')], {}, [
+      'bad line',
+      '  x  1 01:00:00 t 1 0.0 claude',
+      '  7  1 1:2:3:4 t 1 0.0 claude',
+      '  8  1 01:00:00 t 1 abc claude',
+    ])
     assert.ok(run().stdout.startsWith('## 에이전트 세션 1개'))
   })
 
@@ -152,7 +179,10 @@ describe('반복 helper 와 대화 기록', () => {
     const { box, run } = setup()
     write(join(box.home, '.codex/sessions/s.jsonl'), 'c')
     assert.ok(!run().stdout.includes('심볼릭 링크'))
-    assert.deepEqual(JSON.parse(run(['--json']).stdout).logs.map((l: object) => Object.keys(l)), [['dir', 'total', 'older_than_days']])
+    assert.deepEqual(
+      JSON.parse(run(['--json']).stdout).logs.map((l: object) => Object.keys(l)),
+      [['dir', 'total', 'older_than_days']],
+    )
   })
 
   test('링크만 있고 실제 경로가 목록에 없으면 먼저 나온 링크를 대표로 쓴다', () => {
@@ -200,16 +230,32 @@ describe('워크트리가 사라진 대화 기록', () => {
     const live = join(box.root, 'live')
     mkdirSync(live)
     session('live', live)
-    for (const [name, days, size] of [['g1', 1, 100], ['g5', 5, 1000], ['g10', 10, 10000], ['g40', 40, 100000], ['g20', 20, 100], ['g2', 2, 50]] as const) session(name, join(box.root, `gone-${name}`), days, size)
+    for (const [name, days, size] of [
+      ['g1', 1, 100],
+      ['g5', 5, 1000],
+      ['g10', 10, 10000],
+      ['g40', 40, 100000],
+      ['g20', 20, 100],
+      ['g2', 2, 50],
+    ] as const)
+      session(name, join(box.root, `gone-${name}`), days, size)
     const rows = run().stdout.split('\n')
     const start = rows.findIndex((l) => l.startsWith('## 워크트리가 사라진'))
     assert.equal(rows[start], `## 워크트리가 사라진 대화 기록 (${projects})`)
     const count = (line: string) => /^ *(\d+)일 넘은 것 +(\d+)개/.exec(line)!.slice(1, 3).map(Number)
-    assert.deepEqual(rows.slice(start + 1, start + 5).map(count), [[3, 4], [7, 3], [14, 2], [30, 1]])
+    assert.deepEqual(rows.slice(start + 1, start + 5).map(count), [
+      [3, 4],
+      [7, 3],
+      [14, 2],
+      [30, 1],
+    ])
     assert.ok(rows[start + 5].startsWith('전체 6개 '), rows[start + 5])
     assert.ok(rows[start + 5].endsWith('. 크기 상위 5개:'))
     const tails = rows.slice(start + 6, start + 11).map((l) => l.split('일 전  ')[1])
-    assert.deepEqual(tails, ['g40', 'g10', 'g5', 'g20', 'g1'].map((n) => join(box.root, `gone-${n}`)))
+    assert.deepEqual(
+      tails,
+      ['g40', 'g10', 'g5', 'g20', 'g1'].map((n) => join(box.root, `gone-${n}`)),
+    )
     assert.match(rows[start + 6], /^ +\d+\.\dKB +40일 전  /)
   })
 
@@ -239,7 +285,10 @@ describe('워크트리가 사라진 대화 기록', () => {
     const file = join(box.root, 'o.json')
     run(['--json-out', file])
     const data = JSON.parse(readFileSync(file, 'utf8')) as { orphans: { path: string; cwd: string }[] }
-    assert.deepEqual(data.orphans.map((o) => [o.path.split('/').at(-1), o.cwd]).sort(), [['after', gone], ['order', join(box.root, 'a-gone')]])
+    assert.deepEqual(data.orphans.map((o) => [o.path.split('/').at(-1), o.cwd]).sort(), [
+      ['after', gone],
+      ['order', join(box.root, 'a-gone')],
+    ])
   })
 
   test('폴더 안 가장 늦은 수정 시각과 전체 크기를 JSON 에 쓴다', () => {
@@ -251,7 +300,10 @@ describe('워크트리가 사라진 대화 기록', () => {
     const done = run(['--json-out', file])
     assert.equal(done.code, 0, done.stderr)
     const text = readFileSync(file, 'utf8')
-    assert.match(text, /^\{\n {2}"base": ".+\/\.claude\/projects",\n {2}"created": \d+\.\d+,\n {2}"orphans": \[\n {4}\{\n {6}"path": ".+\/projects\/a",\n {6}"cwd": ".+\/gone",\n {6}"newest_mtime": \d+\.0,\n {6}"size_bytes": \d+\n {4}\}\n {2}\]\n\}$/)
+    assert.match(
+      text,
+      /^\{\n {2}"base": ".+\/\.claude\/projects",\n {2}"created": \d+\.\d+,\n {2}"orphans": \[\n {4}\{\n {6}"path": ".+\/projects\/a",\n {6}"cwd": ".+\/gone",\n {6}"newest_mtime": \d+\.0,\n {6}"size_bytes": \d+\n {4}\}\n {2}\]\n\}$/,
+    )
     const data = JSON.parse(text)
     assert.equal(data.base, projects)
     assert.equal(data.orphans[0].newest_mtime, now - 2 * DAY)

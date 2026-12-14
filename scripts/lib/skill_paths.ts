@@ -25,7 +25,9 @@ export function isFile(path: string): boolean {
 
 // 이름순 자식. Python 의 sorted(Path.iterdir()) 와 같은 순서다(같은 부모 아래에서는 이름 비교)
 export function sortedChildren(dir: string): string[] {
-  return readdirSync(dir).sort(pyStrCompare).map((name) => join(dir, name))
+  return readdirSync(dir)
+    .sort(pyStrCompare)
+    .map((name) => join(dir, name))
 }
 
 // 이름 → 스킬 폴더. SKILL.md 가 있는 폴더만 고른다. 같은 이름이 두 곳에 있으면 던진다

@@ -14,8 +14,13 @@ function cleanWorktree(team: string, base: string): void {
   if (commit(team, 'HEAD') !== base || commit(team, MAIN) !== base) {
     throw new ExportError(`팀 워크트리의 HEAD를 최신 팀 main과 맞춘다: ${base}`)
   }
-  if (git(team, ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none']).length ||
-    git(team, ['ls-files', '-v', '-z']).toString().split('\0').some((line) => /^[a-zS] /.test(line))) {
+  if (
+    git(team, ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none']).length ||
+    git(team, ['ls-files', '-v', '-z'])
+      .toString()
+      .split('\0')
+      .some((line) => /^[a-zS] /.test(line))
+  ) {
     throw new ExportError('변경이 없고 모든 파일을 체크아웃한 팀 워크트리에서 실행한다')
   }
 }
@@ -89,7 +94,10 @@ export function applyExport(team: string, teamBase: string, sourceCommit: string
       checkParents(team, relative, deletes)
       const path = join(team, relative)
       // 삭제할 일반 파일 밑의 새 경로는 삭제가 끝난 뒤에 생긴다.
-      const ancestors = relative.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))
+      const ancestors = relative
+        .split('/')
+        .slice(0, -1)
+        .map((_, i, parts) => parts.slice(0, i + 1).join('/'))
       const info = ancestors.some((parent) => deletes.has(parent)) ? undefined : stat(path)
       const previous = expected.get(relative)
       if (previous) {
@@ -109,8 +117,7 @@ export function applyExport(team: string, teamBase: string, sourceCommit: string
     checkParents(team, EXPORT_RECORD, deletes)
     const recordInfo = stat(recordPath)
     const recorded = git(team, ['ls-tree', teamBase, '--', EXPORT_RECORD]).toString()
-    if (recordInfo ? !recordInfo.isFile() || !recorded.startsWith('100644 blob ') ||
-      !readFileSync(recordPath).equals(git(team, ['show', `${teamBase}:${EXPORT_RECORD}`])) : Boolean(recorded)) {
+    if (recordInfo ? !recordInfo.isFile() || !recorded.startsWith('100644 blob ') || !readFileSync(recordPath).equals(git(team, ['show', `${teamBase}:${EXPORT_RECORD}`])) : Boolean(recorded)) {
       throw new ExportError(`팀 워크트리의 갱신 기록을 확인한다: ${EXPORT_RECORD}`)
     }
     const record: ExportRecord = {

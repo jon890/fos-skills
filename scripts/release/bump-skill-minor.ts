@@ -26,12 +26,12 @@ export function planBump(root: string, name: string, options: BumpOptions): Bump
   const to = nextVersion(from, 'minor')
   const changelogText = pyReadText(join(dir, 'CHANGELOG.md'))
   if (currentVersion(changelogText) !== from) throw new Error(`${name}/CHANGELOG.md: 첫 버전이 metadata.version 과 다르다`)
-  const notes = options.notes.map(note => {
+  const notes = options.notes.map((note) => {
     const text = note.trim().replace(/^- /, '')
     return `- ${text.startsWith('호환성:') ? text : `호환성: ${text}`}`
   })
   const problems: string[] = []
-  if (notes.length === 0 || notes.some(note => note.trim() === '- 호환성:')) {
+  if (notes.length === 0 || notes.some((note) => note.trim() === '- 호환성:')) {
     problems.push('--note 에서 무엇이 깨지는지 한 줄 이상 적는다')
   }
   const changelog = prependSection(changelogText, to, options.date ?? todaySeoul(), notes.join('\n'))

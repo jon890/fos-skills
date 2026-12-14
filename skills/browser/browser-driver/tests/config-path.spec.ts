@@ -84,7 +84,13 @@ describe('설치 캐시의 설정 경로', () => {
   test('캐시 배치가 아닌 이름 조합은 캐시로 보지 않는다', (t) => {
     const lay = new Layout(t)
     lay.putData()
-    for (const dir of ['plugins/cache/m/p/1.0.0/skills/browser/other', 'plugins/cache/m/p/skills/browser/browser-driver', 'plugins/cache/m/p/1.0.0/x/skills/browser/browser-driver/..', 'cache/m/p/1.0.0/skills/browser/browser-driver', 'plugins/cache/m/1.0.0/skills/browser/browser-driver']) {
+    for (const dir of [
+      'plugins/cache/m/p/1.0.0/skills/browser/other',
+      'plugins/cache/m/p/skills/browser/browser-driver',
+      'plugins/cache/m/p/1.0.0/x/skills/browser/browser-driver/..',
+      'cache/m/p/1.0.0/skills/browser/browser-driver',
+      'plugins/cache/m/1.0.0/skills/browser/browser-driver',
+    ]) {
       const copy = copyDriver(join(lay.root, 'alt', dir.replace(/\/\.\.$/, '')))
       assert.equal(lay.configPath({}, commandIn(copy)), lay.legacy, dir)
     }
@@ -390,10 +396,7 @@ describe('미리보기의 설정 경로 조회', () => {
   // content-preview 는 이 저장소에서는 다른 스킬 루트에, 팀 저장소처럼 스킬을 한 폴더에 모은 배치에서는 browser 의 형제에 놓인다.
   // DRIVER_DIR 는 <스킬 루트>/browser/browser-driver 이므로 두 단 올라가면 스킬 루트다.
   const SKILLS_ROOT = join(DRIVER_DIR, '..', '..')
-  const CANDIDATES = [
-    join(SKILLS_ROOT, 'content-preview', 'scripts', 'show-preview.ts'),
-    join(SKILLS_ROOT, '..', 'export-only-skills', 'content-preview', 'scripts', 'show-preview.ts'),
-  ]
+  const CANDIDATES = [join(SKILLS_ROOT, 'content-preview', 'scripts', 'show-preview.ts'), join(SKILLS_ROOT, '..', 'export-only-skills', 'content-preview', 'scripts', 'show-preview.ts')]
   const SHOW_PREVIEW = CANDIDATES.find((p) => existsSync(p))
 
   function setup(t: T) {

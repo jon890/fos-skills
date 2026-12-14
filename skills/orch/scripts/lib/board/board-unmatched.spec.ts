@@ -29,7 +29,10 @@ test('재기록·재시작 뒤 중복 전송을 막고 실패·Run 없음 뒤에
   const repo = fixture(t)
   assert.equal(recordUnmatched(repo, { id: 'a' }, pending, '70'), 'BOARD-UNMATCHED a PR #70')
   let attempts = 0
-  const success = () => { attempts++; return { ok: true as const, id: 'sent' } }
+  const success = () => {
+    attempts++
+    return { ok: true as const, id: 'sent' }
+  }
   notifyUnmatched(repo, null, success)
   notifyUnmatched(repo, 'run', () => ({ ok: false, error: 'offline' }))
   assert.equal(unmatchedRecords(repo).a['70'].notified, null)
@@ -46,14 +49,20 @@ test('재기록·재시작 뒤 중복 전송을 막고 실패·Run 없음 뒤에
 
 test('머지 꼬리표가 모두 끝나면 배포 단계가 남아도 후속 머지는 알리지 않는다', (t) => {
   const repo = fixture(t)
-  const steps = [{ number: 1, done: true, text: '1. 머지 (#69 merge)' }, { number: 2, done: false, text: '2. 배포 (#69 deploy)' }]
+  const steps = [
+    { number: 1, done: true, text: '1. 머지 (#69 merge)' },
+    { number: 2, done: false, text: '2. 배포 (#69 deploy)' },
+  ]
   assert.equal(recordUnmatched(repo, { id: 'a' }, steps, '70'), null)
   assert.deepEqual(unmatchedRecords(repo), {})
 })
 
 test('다른 PR 의 머지 꼬리표가 아직 열려 있으면 못 맞춘 머지를 알린다', (t) => {
   const repo = fixture(t)
-  const steps = [{ number: 1, done: true, text: '1. 첫 머지 (#69 merge)' }, { number: 2, done: false, text: '2. 둘째 머지 (#71 merge)' }]
+  const steps = [
+    { number: 1, done: true, text: '1. 첫 머지 (#69 merge)' },
+    { number: 2, done: false, text: '2. 둘째 머지 (#71 merge)' },
+  ]
   assert.equal(recordUnmatched(repo, { id: 'a' }, steps, '70'), 'BOARD-UNMATCHED a PR #70')
   assert.equal(recordUnmatched(repo, { id: 'a' }, steps, '71'), null)
 })
@@ -67,10 +76,15 @@ test('머지 꼬리표가 없으면 배포 꼬리표만 끝나도 못 맞춘 머
 test('사라진 항목·끝난 단계·해당 PR 의 끝난 꼬리표만 기록을 지운다', (t) => {
   const repo = fixture(t)
   for (const id of ['gone', 'all', 'tag', 'failed']) for (const pr of ['70', '71']) recordUnmatched(repo, { id }, pending, pr)
-  pruneUnmatched(repo, new Map([
-    ['gone', null], ['all', []], ['failed', undefined],
-    ['tag', [{ number: 1, done: true, text: '1. 머지 (#70 merge)' }, ...pending]],
-  ]))
+  pruneUnmatched(
+    repo,
+    new Map([
+      ['gone', null],
+      ['all', []],
+      ['failed', undefined],
+      ['tag', [{ number: 1, done: true, text: '1. 머지 (#70 merge)' }, ...pending]],
+    ]),
+  )
   const records = unmatchedRecords(repo)
   assert.deepEqual(Object.keys(records).sort(), ['failed', 'tag'])
   assert.deepEqual(Object.keys(records.tag), ['71'])
@@ -102,7 +116,10 @@ test('진입점은 orch board show 를 board-edit.ts 의 show 로 넘긴다', as
   const repo = fixture(t)
   const r = await throughEntry((start) => orch(['board', 'show', 'a', '--repo', repo], start), repo)
   assert.equal(r.code, 0, r.stderr)
-  assert.deepEqual(r.started.map((s) => s.script), ['board/board-edit.ts'])
+  assert.deepEqual(
+    r.started.map((s) => s.script),
+    ['board/board-edit.ts'],
+  )
   assert.deepEqual(r.started[0].args.slice(0, 2), ['show', 'a'])
 })
 
@@ -145,7 +162,10 @@ function loopWorld(t: TestContext, scripts: Record<string, { code: number; stdou
       calls.push({ script: argv[at], args: argv.slice(at + 1) })
       return { ...scripts[argv[at]], stderr: '', timedOut: false }
     }
-    return repoGit((stray) => { strays.push(stray); return { code: 127, stdout: '', stderr: 'unexpected call', timedOut: false } })(argv, opts)
+    return repoGit((stray) => {
+      strays.push(stray)
+      return { code: 127, stdout: '', stderr: 'unexpected call', timedOut: false }
+    })(argv, opts)
   }
   t.after(() => assert.deepEqual(strays, [], '가짜가 모르는 명령을 띄우려 했다'))
   const loop = <T>(action: () => Promise<T>) => withRun(runner, () => withRunAsync(async (argv, opts) => runner(argv, opts), action))
@@ -170,7 +190,12 @@ test('루프 보드 단계는 다음 틱에 주 Run 으로 한 번 보내고 새
   })
   const previous = { ORCA: process.env.ORCA, BOARD_SYNC: process.env.BOARD_SYNC, BOARD_FOLLOW: process.env.BOARD_FOLLOW }
   Object.assign(process.env, { ORCA: orca, BOARD_SYNC: sync, BOARD_FOLLOW: follow })
-  t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value } })
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
   recordUnmatched(repo, { id: 'a' }, pending, '70')
   const context = { repo, primary: 'primary-run', previous: {}, completions: new Map() } as StepContext
   const state = { prs: { ok: false } } as StepState
@@ -197,14 +222,25 @@ test('루프 보드 단계는 board-sync 가 성공한 뒤에만 다른 세션 P
   const world = loopWorld(t, scripts)
   const previous = { BOARD_SYNC: process.env.BOARD_SYNC, BOARD_FOLLOW: process.env.BOARD_FOLLOW }
   Object.assign(process.env, { BOARD_SYNC: sync, BOARD_FOLLOW: follow })
-  t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value } })
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
   const context = { repo, primary: 'primary-run', previous: {}, completions: new Map() } as StepContext
   const state = { prs: { ok: false } } as StepState
   await world.loop(() => syncBoard(context, state))
-  assert.deepEqual(world.calls.filter((call) => call.script === follow), [])
+  assert.deepEqual(
+    world.calls.filter((call) => call.script === follow),
+    [],
+  )
   scripts[sync] = { code: 0, stdout: 'BOARD-SYNC 0\n' }
   const result = await world.loop(() => syncBoard(context, state))
   const calls = world.calls.filter((call) => call.script === follow).map((call) => call.args)
   assert.deepEqual(calls, [['--repo', repo, '--run', 'primary-run']])
-  assert.ok(Object.values(result.errors).every((error) => error === null), JSON.stringify(result.errors))
+  assert.ok(
+    Object.values(result.errors).every((error) => error === null),
+    JSON.stringify(result.errors),
+  )
 })

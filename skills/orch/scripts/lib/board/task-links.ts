@@ -12,7 +12,10 @@ import { makeParent, pathOf } from '../paths.ts'
 type Failure = { ref: string; at: string; reason: string }
 type RecordFile = { items: Record<string, Failure>; config?: string }
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()
-export async function fillTaskUrls(repo: string, opts: { now?: () => number; budgetMs?: number; log: (line: string) => void; resolve?: typeof resolveTaskUrl }): Promise<{ filled: string[]; failed: string[] }> {
+export async function fillTaskUrls(
+  repo: string,
+  opts: { now?: () => number; budgetMs?: number; log: (line: string) => void; resolve?: typeof resolveTaskUrl },
+): Promise<{ filled: string[]; failed: string[] }> {
   const result = { filled: [] as string[], failed: [] as string[] }
   const board = boardPath(repo)
   if (!existsSync(board)) return result
@@ -21,30 +24,48 @@ export async function fillTaskUrls(repo: string, opts: { now?: () => number; bud
   try {
     const raw = JSON.parse(readFileSync(file, 'utf8'))
     if (raw && raw.items && typeof raw.items === 'object' && !Array.isArray(raw.items)) {
-      const items = Object.fromEntries(Object.entries(raw.items).filter(([, v]) => {
-        const row = v as Failure | null
-        return row && typeof row.ref === 'string' && typeof row.reason === 'string' && typeof row.at === 'string' && Number.isFinite(Date.parse(row.at))
-      })) as Record<string, Failure>
+      const items = Object.fromEntries(
+        Object.entries(raw.items).filter(([, v]) => {
+          const row = v as Failure | null
+          return row && typeof row.ref === 'string' && typeof row.reason === 'string' && typeof row.at === 'string' && Number.isFinite(Date.parse(row.at))
+        }),
+      ) as Record<string, Failure>
       record = { items, ...(typeof raw.config === 'string' ? { config: raw.config } : {}) }
     }
   } catch {}
-  const save = () => { makeParent(file, repo); writeFileSync(`${file}.tmp`, JSON.stringify(record)); renameSync(`${file}.tmp`, file) }
+  const save = () => {
+    makeParent(file, repo)
+    writeFileSync(`${file}.tmp`, JSON.stringify(record))
+    renameSync(`${file}.tmp`, file)
+  }
   let adapter
-  try { adapter = taskAdapter(repo) }
-  catch (e) { const reason = oneLine(e); if (record.config !== reason) opts.log(`TASK-LINK-CONFIG ${reason}`); record.config = reason; save(); return result }
+  try {
+    adapter = taskAdapter(repo)
+  } catch (e) {
+    const reason = oneLine(e)
+    if (record.config !== reason) opts.log(`TASK-LINK-CONFIG ${reason}`)
+    record.config = reason
+    save()
+    return result
+  }
   delete record.config
   const clean = () => {
-    const rows = new Map(readBoard(board).map(row => [String(row.id), row]))
+    const rows = new Map(readBoard(board).map((row) => [String(row.id), row]))
     for (const [id, old] of Object.entries(record.items)) {
       const row = rows.get(id)
       if (!row || row.status === 'done' || row['task-ref'] !== old.ref || row.task) delete record.items[id]
     }
   }
   clean()
-  if (!adapter) { if (existsSync(file)) save(); return result }
-  const now = opts.now ?? Date.now, start = now()
+  if (!adapter) {
+    if (existsSync(file)) save()
+    return result
+  }
+  const now = opts.now ?? Date.now,
+    start = now()
   for (const row of readBoard(board)) {
-    const id = String(row.id), ref = row['task-ref']
+    const id = String(row.id),
+      ref = row['task-ref']
     if (row.status === 'done' || typeof ref !== 'string' || !ref || row.task) continue
     const old = record.items[id]
     if (old?.ref === ref && now() - Date.parse(old.at) < 30 * 60 * 1000) continue
@@ -55,7 +76,9 @@ export async function fillTaskUrls(repo: string, opts: { now?: () => number; bud
       // 읽은 뒤 업무 번호가 바뀌었거나 항목이 지워졌으면 다음 틱에 다시 본다
       if (!done.result.ok && ['condition', 'no-item'].includes(done.result.refusal.kind)) continue
       if (done.code !== 0) throw new Error(done.stderr.trim() || `보드 명령 종료 코드 ${done.code}`)
-      delete record.items[id]; result.filled.push(id); opts.log(`TASK-LINK ${id} ${ref}`)
+      delete record.items[id]
+      result.filled.push(id)
+      opts.log(`TASK-LINK ${id} ${ref}`)
     } catch (e) {
       const reason = oneLine(e)
       if (old?.ref !== ref) opts.log(`TASK-LINK-FAIL ${id} ${ref} ${reason}`)
@@ -63,6 +86,7 @@ export async function fillTaskUrls(repo: string, opts: { now?: () => number; bud
       result.failed.push(id)
     }
   }
-  clean(); save()
+  clean()
+  save()
   return result
 }

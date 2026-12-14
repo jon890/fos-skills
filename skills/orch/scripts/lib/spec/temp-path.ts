@@ -24,9 +24,7 @@ export function sessionTempPaths(text: string, tmpdir: string | undefined = proc
   for (const m of text.matchAll(TEMP_PATH)) {
     const path = clean(m[1])
     const plain = unprivate(path)
-    const session = path.startsWith('$')
-      || SESSION_PREFIXES.some((prefix) => plain.startsWith(prefix))
-      || (root.length > 1 && plain.startsWith(`${root}/`))
+    const session = path.startsWith('$') || SESSION_PREFIXES.some((prefix) => plain.startsWith(prefix)) || (root.length > 1 && plain.startsWith(`${root}/`))
     if (session && !found.includes(path)) found.push(path)
   }
   return found

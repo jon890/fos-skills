@@ -13,11 +13,13 @@ function localBranches(repo: string): (branch: string) => boolean {
     throw new Error(config.error)
   }
 
-  const launches = new Set([...allLaunches(repo), ...launchHistory(repo)].map(launch => launch.branch))
-  const handoffs = new Map(readRecords(repo)
-    .filter(record => record.branch)
-    .sort((a, b) => recordedAtOf(a) - recordedAtOf(b))
-    .map(record => [record.branch, record]))
+  const launches = new Set([...allLaunches(repo), ...launchHistory(repo)].map((launch) => launch.branch))
+  const handoffs = new Map(
+    readRecords(repo)
+      .filter((record) => record.branch)
+      .sort((a, b) => recordedAtOf(a) - recordedAtOf(b))
+      .map((record) => [record.branch, record]),
+  )
   const policy = loadMachinePolicy()
   const self = policy.ok ? policy.value.self : undefined
   let board: ReturnType<typeof readReadinessBoard> | undefined

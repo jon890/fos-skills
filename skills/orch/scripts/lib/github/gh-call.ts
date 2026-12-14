@@ -14,7 +14,10 @@ import { git, mainCheckout } from '../git.ts'
 import { accountKey, headerResetAt, headerResource, rateLimitApiReset, rateLimitOutput } from './gh-rate-limit.ts'
 import type { RateLimitedResult } from './gh-rate-limit.ts'
 
-export type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<BudgetOptions, 'cacheKey' | 'ttlSeconds' | 'refresh' | 'prHistory'>
+export type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<
+  BudgetOptions,
+  'cacheKey' | 'ttlSeconds' | 'refresh' | 'prHistory'
+>
 const contexts = new Map<string, { root: string; origin: string; expires: number }>()
 const retryableErrors = new AsyncLocalStorage<boolean>()
 // gh() 에 넘긴 인자와 옵션을 차례로 받는 함수. 고정 입력 기록이 옮기기 전과 뒤의 호출 차례를 비교하려고 쓴다. 운영 경로에는 없다
@@ -83,14 +86,12 @@ export function apiHostname(host: string, cwd?: string): string {
   return name
 }
 
-
 export function ghBin(): string {
   return process.env.GH || 'gh'
 }
 
 function networkHost(args: string[], opts: GhOptions, origin: string): string {
-  const option = (name: string) => args.find((arg) => arg.startsWith(name + '='))?.slice(name.length + 1)
-    ?? (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
+  const option = (name: string) => args.find((arg) => arg.startsWith(name + '='))?.slice(name.length + 1) ?? (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
   if (args[0] === 'api') return option('--hostname') || opts.host || process.env.GH_HOST || 'github.com'
   const selectedRepo = option('--repo') ?? option('-R') ?? (opts.repoFromCwd ? undefined : process.env.GH_REPO)
   return selectedRepo?.match(/^([^/]+)\/[^/]+\/[^/]+$/)?.[1] || opts.host || process.env.GH_HOST || remoteHost(origin) || 'github.com'
@@ -107,8 +108,9 @@ export function gh(args: string[], opts: GhOptions = {}): GhResult {
     const selection = openPrSelection(args)
     if (selection && readTtl(args) > 0) {
       const snapshot = ghDirect(openPrSnapshotArgs, {
-        ...opts, cacheKey: 'open-pr-snapshot',
-        ttlSeconds: (result) => validOpenPrSnapshot(result) ? readTtl(openPrSnapshotArgs) : 0,
+        ...opts,
+        cacheKey: 'open-pr-snapshot',
+        ttlSeconds: (result) => (validOpenPrSnapshot(result) ? readTtl(openPrSnapshotArgs) : 0),
       })
       if (snapshot.code !== 0) return snapshot
       const selected = selectOpenPrs(snapshot, selection)
@@ -126,25 +128,43 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
     context = { root: mainCheckout(repo), origin: git(repo, ['remote', 'get-url', 'origin']).stdout.trim(), expires: Date.now() + 60_000 }
     contexts.set(repo, context)
   }
-  const identity = [ghBin(), context.root, context.origin, opts.host ?? process.env.GH_HOST, opts.repoFromCwd ? undefined : process.env.GH_REPO, process.env.GH_CONFIG_DIR,
-    process.env.GH_TOKEN, process.env.GITHUB_TOKEN, process.env.GH_ENTERPRISE_TOKEN, process.env.GITHUB_ENTERPRISE_TOKEN,
+  const identity = [
+    ghBin(),
+    context.root,
+    context.origin,
+    opts.host ?? process.env.GH_HOST,
+    opts.repoFromCwd ? undefined : process.env.GH_REPO,
+    process.env.GH_CONFIG_DIR,
+    process.env.GH_TOKEN,
+    process.env.GITHUB_TOKEN,
+    process.env.GH_ENTERPRISE_TOKEN,
+    process.env.GITHUB_ENTERPRISE_TOKEN,
     // 브랜치에서 PR 을 추론하는 호출은 다른 워크트리와 섞지 않는다.
-    args[0] === 'pr' && ['view', 'checks'].includes(args[1]) && (!args[2] || args[2].startsWith('-')) ? repo : null]
+    args[0] === 'pr' && ['view', 'checks'].includes(args[1]) && (!args[2] || args[2].startsWith('-')) ? repo : null,
+  ]
   const env = { ...(opts.host ? { GH_HOST: opts.host } : {}), ...(opts.repoFromCwd ? { GH_REPO: undefined } : {}), ORCH_GH_BUDGET_PARENT: String(process.pid) }
   const host = networkHost(args, opts, context.origin)
   const resource = ghResource(args)
   // 한도 초과 공유 표시(lib/github/gh-rate-limit.ts). 캐시를 끈 실행(테스트 포함)에서는 쓰지 않아 별칭 해석과 한도 조회도 하지 않는다
-  const limit = process.env.ORCH_GH_CACHE === '0' ? undefined : (() => {
-    const api = apiHostname(host, opts.cwd)
-    const resetLookup = (name: string) =>
-      rateLimitApiReset(run([ghBin(), 'api', '--hostname', api, 'rate_limit'], { cwd: opts.cwd, env, timeoutMs: 15_000 }).stdout, name, Date.now())
-    return { account: accountKey(process.env), host: api, resource, resetLookup }
-  })()
-  const result = budgetGh(args, repo, identity, () => {
-    const result = run([ghBin(), ...args], { cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, killSignal: opts.killSignal })
-    recordGhNetworkResult(result, host)
-    return result
-  }, { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh, prHistory: opts.prHistory, limit })
+  const limit =
+    process.env.ORCH_GH_CACHE === '0'
+      ? undefined
+      : (() => {
+          const api = apiHostname(host, opts.cwd)
+          const resetLookup = (name: string) => rateLimitApiReset(run([ghBin(), 'api', '--hostname', api, 'rate_limit'], { cwd: opts.cwd, env, timeoutMs: 15_000 }).stdout, name, Date.now())
+          return { account: accountKey(process.env), host: api, resource, resetLookup }
+        })()
+  const result = budgetGh(
+    args,
+    repo,
+    identity,
+    () => {
+      const result = run([ghBin(), ...args], { cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, killSignal: opts.killSignal })
+      recordGhNetworkResult(result, host)
+      return result
+    },
+    { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh, prHistory: opts.prHistory, limit },
+  )
   if (retryableErrors.getStore() && result.code !== 0) {
     if (ghTransportFailed(result)) throw new GhOffline()
     if (result.rateLimitedUntil !== undefined) {
@@ -167,13 +187,11 @@ export function ghJson<T>(args: string[], opts?: GhOptions): { ok: true; data: T
   }
 }
 
-
 // 필수 체크 규칙 해석 ---------------------------------------------------------
 
 // 저장소 규칙(repos/<owner>/<repo>/rules/branches/<base>)에서 필수 상태 체크 이름을 JSON 배열 문자열로 낸다.
 // 체크 이름에는 쉼표가 들 수 있어 쉼표로 이어 내지 않는다
-export const RULES_JQ =
-  '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] ' + '| unique | tojson'
+export const RULES_JQ = '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] ' + '| unique | tojson'
 
 // RULES_JQ 의 출력을 이름 목록으로 읽는다. 배열이 아니면 Error 다
 export function parseNames(text: string): string[] {

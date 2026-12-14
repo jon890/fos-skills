@@ -45,7 +45,8 @@ import { emit, short } from '../lib/output.ts'
 const USAGE = '사용법: board-release.ts (--release PR | --pr N [--pr N ...]) [--repo DIR] [--board PATH] [--dry-run]'
 const SKIP_STATUS = new Set(['done'])
 
-const OPTIONS = { ...MAIN_GUARD_OPTIONS,
+const OPTIONS = {
+  ...MAIN_GUARD_OPTIONS,
   release: { type: 'string' },
   pr: { type: 'string', multiple: true },
   repo: { type: 'string' },

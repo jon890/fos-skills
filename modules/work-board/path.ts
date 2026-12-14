@@ -17,7 +17,11 @@ let topOf: (cwd: string) => string = gitTop
 export function withGitTop<T>(finder: (cwd: string) => string, action: () => T): T {
   const before = topOf
   topOf = finder
-  try { return action() } finally { topOf = before }
+  try {
+    return action()
+  } finally {
+    topOf = before
+  }
 }
 
 // 호출한 git 작업 트리의 최상위. git 밖에서는 세션의 홈 보드를 쓴다.
@@ -27,8 +31,8 @@ export function boardRoot(cwd: string, home: string = homedir()): string {
 
 // 루트 아래 보드 파일. BOARD_PATHS 순서로 있는 첫 파일이고, 없으면 새 위치다
 export function boardPathIn(root: string): string {
-  const paths = BOARD_PATHS.map(path => join(root, path))
-  return paths.find(path => existsSync(path)) ?? paths[0]
+  const paths = BOARD_PATHS.map((path) => join(root, path))
+  return paths.find((path) => existsSync(path)) ?? paths[0]
 }
 
 export function defaultBoardPath(cwd: string, home?: string): string {

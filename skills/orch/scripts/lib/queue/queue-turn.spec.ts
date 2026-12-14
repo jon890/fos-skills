@@ -29,7 +29,10 @@ describe('기록', () => {
     writeTurn(repo, turn({ phase: '머지' }))
     assert.equal(turnFile(repo, 4242), join(repo, '.orch', 'state', 'queue-turn', '4242.json'))
     assert.deepEqual(readdirSync(turnDir(repo)), ['4242.json'])
-    assert.deepEqual(readTurns(repo, () => true), [turn({ phase: '머지' })])
+    assert.deepEqual(
+      readTurns(repo, () => true),
+      [turn({ phase: '머지' })],
+    )
     clearTurn(repo, 4242)
     assert.equal(existsSync(turnFile(repo, 4242)), false)
     clearTurn(repo, 4242)
@@ -41,12 +44,21 @@ describe('기록', () => {
     writeFileSync(join(turnDir(repo), '8.json'), '{')
     writeFileSync(join(turnDir(repo), '5.json'), JSON.stringify(turn({ pid: 6 })))
     writeFileSync(join(turnDir(repo), '11.json'), JSON.stringify({ ...turn({ pid: 11 }), prs: ['9'] }))
-    assert.deepEqual(readTurns(repo, (pid) => pid !== 7).map((t) => t.pid), [4242])
+    assert.deepEqual(
+      readTurns(repo, (pid) => pid !== 7).map((t) => t.pid),
+      [4242],
+    )
   })
 
   test('폴더가 없으면 빈 목록이다', () => {
-    assert.deepEqual(readTurns(repo, () => true), [])
-    assert.deepEqual(finishedTurns(repo, () => true), [])
+    assert.deepEqual(
+      readTurns(repo, () => true),
+      [],
+    )
+    assert.deepEqual(
+      finishedTurns(repo, () => true),
+      [],
+    )
   })
 
   test('held 는 형식이 맞는 항목만 읽고 없으면 빈 목록이다. 끝난 큐의 기록은 finishedTurns 가 낸다', () => {
@@ -56,11 +68,14 @@ describe('기록', () => {
     writeFileSync(join(turnDir(repo), '5.json'), '{')
     assert.deepEqual(readTurns(repo, (pid) => pid === 4242)[0].held, [{ pr: 9, reason: '9 실패한 체크 1 개' }])
     const done = finishedTurns(repo, (pid) => pid === 4242)
-    assert.deepEqual(done.map((d) => [d.file.split('/').at(-1), d.turn?.held ?? null]), [
-      ['5.json', null],
-      ['6.json', []],
-      ['7.json', [{ pr: 8, reason: 'r' }]],
-    ])
+    assert.deepEqual(
+      done.map((d) => [d.file.split('/').at(-1), d.turn?.held ?? null]),
+      [
+        ['5.json', null],
+        ['6.json', []],
+        ['7.json', [{ pr: 8, reason: 'r' }]],
+      ],
+    )
   })
 })
 
@@ -74,20 +89,31 @@ describe('turnLine', () => {
 
 describe('멈춘 큐 판정', () => {
   const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
-  const never = () => { throw new Error('MERGED 를 묻지 않아야 한다') }
+  const never = () => {
+    throw new Error('MERGED 를 묻지 않아야 한다')
+  }
 
   test('한 단계에 기준 시간 넘게 머물면 멈춘 것이고, 그 전에는 아니다', () => {
-    assert.equal(stuckTurn(turn({ since: ago(STUCK_PHASE_MIN - 1) }), NOW, () => false), null)
+    assert.equal(
+      stuckTurn(turn({ since: ago(STUCK_PHASE_MIN - 1) }), NOW, () => false),
+      null,
+    )
     const stuck = stuckTurn(turn({ since: ago(STUCK_PHASE_MIN) }), NOW, () => false)
     assert.deepEqual(stuck && { minutes: stuck.minutes, merged: stuck.merged }, { minutes: STUCK_PHASE_MIN, merged: false })
   })
 
   test('머지 단계에서 차례 PR 이 이미 MERGED 면 짧은 시간에도 멈춘 것이다', () => {
     const asked: number[] = []
-    const stuck = stuckTurn(turn({ phase: '머지', since: ago(STUCK_MERGED_MIN) }), NOW, (pr) => { asked.push(pr); return true })
+    const stuck = stuckTurn(turn({ phase: '머지', since: ago(STUCK_MERGED_MIN) }), NOW, (pr) => {
+      asked.push(pr)
+      return true
+    })
     assert.deepEqual(asked, [9])
     assert.equal(stuck?.merged, true)
-    assert.equal(stuckTurn(turn({ phase: '머지', since: ago(STUCK_MERGED_MIN) }), NOW, () => false), null)
+    assert.equal(
+      stuckTurn(turn({ phase: '머지', since: ago(STUCK_MERGED_MIN) }), NOW, () => false),
+      null,
+    )
   })
 
   test('기준보다 이르거나 머지 전 단계가 아니면 MERGED 를 묻지 않는다', () => {
@@ -103,8 +129,10 @@ describe('멈춘 큐 판정', () => {
 
   test('알림 본문은 판정 줄, 멈추는 명령, 프로세스 줄이고 열쇠는 단계마다 다르다', () => {
     const stuck = stuckTurn(turn({ phase: '머지', since: ago(1260) }), NOW, () => true)!
-    assert.equal(stuckText(stuck, 'orch queue stop --pid 4242', ['4242 1 21:00:00 node merge_queue.ts']),
-      'pid 4242 #9 머지 1260분째 그대로다(PR 은 이미 MERGED)\n멈추기: orch queue stop --pid 4242\n프로세스(pid ppid 경과 명령줄):\n  4242 1 21:00:00 node merge_queue.ts')
+    assert.equal(
+      stuckText(stuck, 'orch queue stop --pid 4242', ['4242 1 21:00:00 node merge_queue.ts']),
+      'pid 4242 #9 머지 1260분째 그대로다(PR 은 이미 MERGED)\n멈추기: orch queue stop --pid 4242\n프로세스(pid ppid 경과 명령줄):\n  4242 1 21:00:00 node merge_queue.ts',
+    )
     assert.equal(stuckText(stuck, 'orch queue stop', []), 'pid 4242 #9 머지 1260분째 그대로다(PR 은 이미 MERGED)\n멈추기: orch queue stop')
     const later = stuckTurn(turn({ phase: '머지', since: ago(1200) }), NOW, () => true)!
     assert.notEqual(stuckKey(stuck), stuckKey(later))
@@ -112,11 +140,17 @@ describe('멈춘 큐 판정', () => {
 
   test('프로세스 줄은 큐와 그 자손만 고른다', (t) => {
     const fake = join(repo, 'fake-ps')
-    writeFileSync(fake, '#!/bin/sh\nprintf "1 0 99:00 launchd\\n4242 1 21:00:00 node merge_queue.ts\\n4300 4242 20:00 bash -c finish\\n4301 4300 20:00 git fetch origin\\n5000 1 01:00 node other.ts\\n"\n')
+    writeFileSync(
+      fake,
+      '#!/bin/sh\nprintf "1 0 99:00 launchd\\n4242 1 21:00:00 node merge_queue.ts\\n4300 4242 20:00 bash -c finish\\n4301 4300 20:00 git fetch origin\\n5000 1 01:00 node other.ts\\n"\n',
+    )
     chmodSync(fake, 0o755)
     const before = process.env.PS
     process.env.PS = fake
-    t.after(() => { if (before === undefined) delete process.env.PS; else process.env.PS = before })
+    t.after(() => {
+      if (before === undefined) delete process.env.PS
+      else process.env.PS = before
+    })
     assert.deepEqual(queueTree(4242), ['4242 1 21:00:00 node merge_queue.ts', '4300 4242 20:00 bash -c finish', '4301 4300 20:00 git fetch origin'])
   })
 })

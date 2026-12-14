@@ -59,7 +59,11 @@ export type PrFetcher = (repo: string, branch: string, limit: number, timeout: n
 
 // 브랜치의 PR 목록(최근 limit 건, 상태 무관). 실패하면 null. 표준 입력을 닫지 않으면 gh 가 셸 반복문의 입력을 읽는다
 export const ghPrs: PrFetcher = (repo, branch, limit, timeout) => {
-  const done = runText(['gh', 'pr', 'list', '--head', branch, '--state', 'all', '--limit', String(limit), '--json', 'number,state,headRefOid,mergedAt'], { cwd: repo, timeoutSec: timeout, closeStdin: true })
+  const done = runText(['gh', 'pr', 'list', '--head', branch, '--state', 'all', '--limit', String(limit), '--json', 'number,state,headRefOid,mergedAt'], {
+    cwd: repo,
+    timeoutSec: timeout,
+    closeStdin: true,
+  })
   if (done.failure || done.code !== 0) return null
   try {
     const parsed = loadJson(done.stdout)

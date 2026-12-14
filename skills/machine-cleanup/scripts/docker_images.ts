@@ -38,7 +38,14 @@ const ENTRY: Entry = {
   prog: 'docker_images.ts',
   usage: USAGE,
   help: HELP,
-  spec: { options: [{ name: 'context', value: true }, { name: 'recent-hours', value: true, float: true }, { name: 'json-out', value: true }], positionals: [] },
+  spec: {
+    options: [
+      { name: 'context', value: true },
+      { name: 'recent-hours', value: true, float: true },
+      { name: 'json-out', value: true },
+    ],
+    positionals: [],
+  },
 }
 
 // 태그가 없으면 :latest 를 붙인다. digest(@sha256) 가 있으면 그대로 둔다. 레지스트리 포트의 ':' 는 태그로 보지 않는다
@@ -57,7 +64,9 @@ export function classifyImage(image: { ref: string; id: string; created_ts: numb
 
 // `sha256:` 접두사를 떼고 12자리로 줄인다. `docker images` 가 보이는 짧은 ID 와 같다
 export function shortId(imageId: string): string {
-  return Array.from(imageId.startsWith('sha256:') ? imageId.slice(7) : imageId).slice(0, 12).join('')
+  return Array.from(imageId.startsWith('sha256:') ? imageId.slice(7) : imageId)
+    .slice(0, 12)
+    .join('')
 }
 
 // `docker rmi` 에 그대로 넘길 값. 저장소나 태그가 <none> 이면 repo:<none> 이 invalid reference format 이라 이미지 ID 를 쓴다.
@@ -77,7 +86,10 @@ export function dockerRefResolves(ref: string): boolean {
 // --json-out 파일의 이미지 한 줄. 텍스트 출력의 한 줄과 같은 값이다
 export type ImageRow = { class: string; size: string; size_bytes: number | null; ref: string; rmi: string; id: string; created: string; created_since: string }
 
-const jsonLines = (text: string): Record<string, any>[] => pySplitLines(text).filter((l) => l).map((l) => loadJson(l) as Record<string, any>)
+const jsonLines = (text: string): Record<string, any>[] =>
+  pySplitLines(text)
+    .filter((l) => l)
+    .map((l) => loadJson(l) as Record<string, any>)
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
@@ -106,7 +118,9 @@ export function main(argv: string[]): number {
   for (const img of images) {
     const ref = img.Repository === '<none>' ? '<none>' : `${img.Repository}:${img.Tag}`
     const inspected = (loadJson(docker(['inspect', img.ID], 60)) as Record<string, any>[])[0]
-    const createdText = Array.from(inspected.Created ?? '').slice(0, 19).join('')
+    const createdText = Array.from(inspected.Created ?? '')
+      .slice(0, 19)
+      .join('')
     const createdTs = createdText ? mktimeLocal(createdText) : 0
     const cls = classifyImage({ ref, id: inspected.Id, created_ts: createdTs }, usedRefs, usedIds, now, recentHours)
     const resolves = img.Repository === '<none>' || img.Tag === '<none>' || dockerRefResolves(ref)

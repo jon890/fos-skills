@@ -7,7 +7,13 @@ import { Repo } from './helpers.ts'
 const WARNING =
   '\n주의 — 이 검사는 줄 단위 문자열 일치만 본다.\n0건은 의미 중복이 없다는 뜻이 아니다. 같은 규칙을 문서마다 다르게 표현해 두면 잡히지 않는다.\n같은 개념(레이어 경계, 배포 정책, 검증 순서 등)을 언급하는 파일이 몇 개인지는 사람이 센다.'
 
-const LINES = ['배포는 항상 PR 로 한다고 적어 둔다', '머지 전에 테스트를 돌려야 한다고 적었다', '브랜치 이름은 영문 소문자로 짓는다고 한다', '커밋은 관심사별로 나눈다고 문서에 있다', '푸시 전에 원격을 먼저 받아 온다고 한다']
+const LINES = [
+  '배포는 항상 PR 로 한다고 적어 둔다',
+  '머지 전에 테스트를 돌려야 한다고 적었다',
+  '브랜치 이름은 영문 소문자로 짓는다고 한다',
+  '커밋은 관심사별로 나눈다고 문서에 있다',
+  '푸시 전에 원격을 먼저 받아 온다고 한다',
+]
 
 describe('중복 구간', () => {
   test('겹침이 없으면 0건과 주의 문구와 종료 코드 0', () => {
@@ -83,7 +89,10 @@ describe('중복 구간', () => {
     const rows = done.stdout.split('\n').filter((l) => l.includes('  ↔  '))
     assert.equal(rows.length, 25)
     const lens = rows.map((l) => Number(l.trim().split('줄')[0]))
-    assert.deepEqual(lens, [...lens].sort((x, y) => y - x))
+    assert.deepEqual(
+      lens,
+      [...lens].sort((x, y) => y - x),
+    )
   })
 
   test('대상 파일이 없으면 2', () => {

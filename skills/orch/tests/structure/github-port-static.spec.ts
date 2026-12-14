@@ -36,7 +36,16 @@ export function directGhUses(source: string): string[] {
   const lineOf = (index: number) => source.slice(0, index).split('\n').length
   for (const match of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) {
     if (!/(?:^|\/)gh(?:-call)?\.ts$/.test(match[2])) continue
-    const names = match[1].split(',').map((name) => name.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0]).filter(Boolean)
+    const names = match[1]
+      .split(',')
+      .map(
+        (name) =>
+          name
+            .trim()
+            .replace(/^type\s+/, '')
+            .split(/\s+as\s+/)[0],
+      )
+      .filter(Boolean)
     for (const name of names) if (FORBIDDEN.has(name)) found.push(`${lineOf(match.index)}: ${match[2].split('/').at(-1)} 의 ${name} 을 import 한다`)
   }
   lines.forEach((line, i) => {
@@ -63,7 +72,11 @@ describe('GitHub 포트 영역의 정적 검사', () => {
 
   test('허용 목록의 파일은 있고 지금도 직접 호출이 있다(옮긴 뒤 목록에서 빼지 않은 줄을 잡는다)', () => {
     const stale = Object.keys(ALLOWED).filter((file) => {
-      try { return directGhUses(readFileSync(join(SCRIPTS, file), 'utf8')).length === 0 } catch { return true }
+      try {
+        return directGhUses(readFileSync(join(SCRIPTS, file), 'utf8')).length === 0
+      } catch {
+        return true
+      }
     })
     assert.deepEqual(stale, [])
   })
@@ -72,23 +85,22 @@ describe('GitHub 포트 영역의 정적 검사', () => {
     const source = [
       "import { apiTarget, gh } from './gh.ts'",
       "import { ghJson as read } from '../../lib/gh.ts'",
-      '// 주석의 \'gh\' 는 보지 않는다',
+      "// 주석의 'gh' 는 보지 않는다",
       "const done = run(['gh', 'pr', 'view'])",
       "import { checkSnapshot } from './gh.ts'",
       "import { gh as call } from './gh-call.ts'",
     ].join('\n')
-    assert.deepEqual(directGhUses(source), [
-      '1: gh.ts 의 gh 을 import 한다',
-      '2: gh.ts 의 ghJson 을 import 한다',
-      '6: gh-call.ts 의 gh 을 import 한다',
-      '4: gh 실행 파일 이름을 쓴다',
-    ])
+    assert.deepEqual(directGhUses(source), ['1: gh.ts 의 gh 을 import 한다', '2: gh.ts 의 ghJson 을 import 한다', '6: gh-call.ts 의 gh 을 import 한다', '4: gh 실행 파일 이름을 쓴다'])
   })
 
   test('운영 스크립트와 훅은 테스트의 메모리 모델을 import 하지 않는다', () => {
     const memory = fileURLToPath(new URL('../fixtures/github-memory-model.ts', import.meta.url))
-    const importers = [...tsFiles(SCRIPTS), ...tsFiles(join(SCRIPTS, '../hooks'))].filter((file) => [...readFileSync(file, 'utf8').matchAll(/(?:import|export)[^'"]*from\s*['"](\.[^'"]+)['"]/g)]
-      .some((match) => resolve(dirname(file), match[1]) === memory))
-    assert.deepEqual(importers.map((file) => relative(SCRIPTS, file)), [])
+    const importers = [...tsFiles(SCRIPTS), ...tsFiles(join(SCRIPTS, '../hooks'))].filter((file) =>
+      [...readFileSync(file, 'utf8').matchAll(/(?:import|export)[^'"]*from\s*['"](\.[^'"]+)['"]/g)].some((match) => resolve(dirname(file), match[1]) === memory),
+    )
+    assert.deepEqual(
+      importers.map((file) => relative(SCRIPTS, file)),
+      [],
+    )
   })
 })

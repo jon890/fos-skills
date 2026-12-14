@@ -11,19 +11,30 @@ import { copyFromRepo, REPO_ROOT } from '../scripts/lib/boundary.ts'
 const HOOK = join(REPO_ROOT, 'githooks/post-commit')
 const SYNC = 'scripts/team-export/export-to-team.ts'
 const INSTALL = ['node', 'githooks/install.ts']
-const HOOK_FILES = ['githooks/install.ts', 'scripts/lib/is-main.ts', 'scripts/lib/skill_paths.ts', 'scripts/team-export/export-lists.ts', 'modules/kit/py.ts', 'githooks/post-commit', 'githooks/post-commit.ts']
+const HOOK_FILES = [
+  'githooks/install.ts',
+  'scripts/lib/is-main.ts',
+  'scripts/lib/skill_paths.ts',
+  'scripts/team-export/export-lists.ts',
+  'modules/kit/py.ts',
+  'githooks/post-commit',
+  'githooks/post-commit.ts',
+]
 const PENDING = '    수정 skills/alpha/SKILL.md\n'
 
 function setup(t: { after(fn: () => void): void }, code = 3): string {
   const repo = join(tempDir('post-commit-', t), 'repo')
   copyFromRepo(repo, HOOK_FILES)
   const output = code === 3 ? PENDING : '팀 변경을 대조한 기준을 확인할 수 없다\n'
-  writeFileSync(join(repo, SYNC), [
-    "export const SHARED_SKILLS = ['alpha', 'beta', 'browser']",
-    "if (process.argv.slice(2).join(' ') !== '--team-changes --cached') throw new Error('unexpected arguments')",
-    `process.${code === 2 ? 'stderr' : 'stdout'}.write(${JSON.stringify(output)})`,
-    `process.exitCode = ${code}`,
-  ].join('\n'))
+  writeFileSync(
+    join(repo, SYNC),
+    [
+      "export const SHARED_SKILLS = ['alpha', 'beta', 'browser']",
+      "if (process.argv.slice(2).join(' ') !== '--team-changes --cached') throw new Error('unexpected arguments')",
+      `process.${code === 2 ? 'stderr' : 'stdout'}.write(${JSON.stringify(output)})`,
+      `process.exitCode = ${code}`,
+    ].join('\n'),
+  )
   git(repo, ['init', '-q', '-b', 'main'])
   git(repo, ['add', '-A'])
   git(repo, ['commit', '-q', '-m', 'init', '--no-verify'])

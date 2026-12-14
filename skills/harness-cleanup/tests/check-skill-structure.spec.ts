@@ -111,7 +111,10 @@ describe('long-line, long-cell 규칙', () => {
     const text = good(`\n${'가'.repeat(201)}\n\n| 가 | 나 |\n| --- | --- |\n| ${'나'.repeat(151)} | 짧다 |\n`)
     const done = check({ 'skills/s/SKILL.md': text })
     assert.equal(warns(done, 'long-line').length, 1, done.stdout)
-    assert.deepEqual(warns(done, 'long-cell').map((l) => l.split(' ').slice(3).join(' ')), ['1번째 칸이 151자다(기준 150자)'])
+    assert.deepEqual(
+      warns(done, 'long-cell').map((l) => l.split(' ').slice(3).join(' ')),
+      ['1번째 칸이 151자다(기준 150자)'],
+    )
   })
 
   test('기준값 그대로인 줄과 칸, 코드 블록 안의 긴 줄은 걸리지 않는다', () => {

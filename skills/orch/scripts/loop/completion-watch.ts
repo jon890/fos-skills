@@ -55,7 +55,7 @@ function messages(args: string[]): Json[] {
 const time = (m: Json): string => String(m.created_at ?? m.createdAt ?? '')
 
 export function completionMessages(run: string): Json[] {
-  return messages(['check', '--run', run, '--all', '--types', 'worker_done']).filter(m => m.type === 'worker_done')
+  return messages(['check', '--run', run, '--all', '--types', 'worker_done']).filter((m) => m.type === 'worker_done')
 }
 
 // finish 가 워크트리를 지웠으면 worktreeId 의 앞부분(`<Orca 저장소 id>::<경로>`)으로 Orca 에 등록된 저장소를 찾는다. 모르면 null
@@ -88,7 +88,11 @@ function branchMerged(repo: string, launch: { branch?: string | null; spec?: str
   if (Number.isNaN(after)) return false
   let branch = launch?.branch ?? null
   if (!branch && launch?.spec) {
-    try { branch = branchesOf(readFileSync(launch.spec, 'utf8'))[0] ?? null } catch { branch = null }
+    try {
+      branch = branchesOf(readFileSync(launch.spec, 'utf8'))[0] ?? null
+    } catch {
+      branch = null
+    }
   }
   if (!branch) return false
   // 열린 PR 은 따로 조회한다. 머지된 PR 이 많으면 한 번의 --state all 목록에서 열린 PR 이 밀려날 수 있다
@@ -96,7 +100,7 @@ function branchMerged(repo: string, launch: { branch?: string | null; spec?: str
   if (!open.ok || open.pr) return false
   const got = jsonResult<Json[]>(github().pulls.list({ state: 'merged', head: branch, limit: 5, fields: 'number,state,mergedAt', order: 'head-first' }, { cwd: repo, prHistory: false }))
   if (!got.ok || !Array.isArray(got.data)) return false
-  return got.data.some(pr => Date.parse(String(pr?.mergedAt ?? '')) >= after)
+  return got.data.some((pr) => Date.parse(String(pr?.mergedAt ?? '')) >= after)
 }
 
 // 띄운 시각. 이어 맡기기(origin returned, stopped)로 생긴 dispatch 는 retry_of 를 거슬러 처음 띄운 dispatch 의 시각이다.
@@ -119,33 +123,35 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   const oldest = (rows: Json[]) => rows.map(time).filter(Boolean).sort()[0] ?? ''
   if (done.length >= 100 && before && oldest(done) > before.last) {
     const inbox = messages(['inbox', '--terminal', `run:${run}`, '--limit', '3000'])
-    const mine = inbox.filter(m => m.type === 'worker_done' && (m.run_id ?? m.runId) === run)
+    const mine = inbox.filter((m) => m.type === 'worker_done' && (m.run_id ?? m.runId) === run)
     if (!mine.length || oldest(mine) > before.last) throw new Error('완료 보고 일부를 읽지 못했다')
-    done = [...new Map([...mine, ...done].map(m => [String(m.id), m])).values()]
+    done = [...new Map([...mine, ...done].map((m) => [String(m.id), m])).values()]
   }
   done.sort((a, b) => time(a).localeCompare(time(b)))
   const seen: Seen = before ?? { ids: [], last: new Date().toISOString(), suspects: [], events: [] }
-  seen.suspects ??= []; seen.events ??= []
+  seen.suspects ??= []
+  seen.events ??= []
   const save = () => {
     makeParent(file, repo)
     writeFileSync(`${file}.tmp`, JSON.stringify(seen))
     renameSync(`${file}.tmp`, file)
   }
   if (!before) {
-    seen.ids = done.map(m => String(m.id))
+    seen.ids = done.map((m) => String(m.id))
     if (done.length) seen.last = time(done.at(-1)!) || seen.last
-    save(); return
+    save()
+    return
   }
-  const fresh = done.filter(m => !seen.ids.includes(String(m.id)))
+  const fresh = done.filter((m) => !seen.ids.includes(String(m.id)))
   if (!fresh.length) return
   let statuses = messages(['check', '--run', run, '--all', '--types', [...REPORT_TYPES].join(',')])
   const history = launchHistory(repo)
-  const historyByDispatch = new Map(history.map(row => [row.dispatch, row]))
+  const historyByDispatch = new Map(history.map((row) => [row.dispatch, row]))
   const launchOf = (dispatch: string) => readLaunch(repo, dispatch) ?? historyByDispatch.get(dispatch)
   const isReview = (dispatch: string) => reviewPrOfDispatch(repo, dispatch, historyByDispatch) !== null
   const launchedInOtherRepo = (worktree: string) => {
     if (!existsSync(repo) || !existsSync(worktree)) return false
-    const [current, target] = [repo, worktree].map(path => git(path, ['rev-parse', '--show-toplevel']))
+    const [current, target] = [repo, worktree].map((path) => git(path, ['rev-parse', '--show-toplevel']))
     return current.code === 0 && target.code === 0 && mainCheckout(repo) !== mainCheckout(worktree)
   }
   const options = {
@@ -156,13 +162,17 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       if (launch?.completion === 'none') return true
       if (launch?.worktree && launchedInOtherRepo(launch.worktree)) return true
       if (!launch?.spec) return false
-      try { return noPrInstruction(readFileSync(launch.spec, 'utf8')) } catch { return 'unreadable' }
+      try {
+        return noPrInstruction(readFileSync(launch.spec, 'utf8'))
+      } catch {
+        return 'unreadable'
+      }
     },
   }
   let classified = classify(fresh, statuses, options)
-  if (classified.some(m => m.type === 'suspicious_worker_done')) {
+  if (classified.some((m) => m.type === 'suspicious_worker_done')) {
     const inbox = messages(['inbox', '--terminal', `run:${run}`, '--limit', '3000'])
-    const mine = inbox.filter(m => isReport(m) && (m.run_id ?? m.runId) === run)
+    const mine = inbox.filter((m) => isReport(m) && (m.run_id ?? m.runId) === run)
     statuses = [...statuses, ...mine]
     classified = classify(fresh, statuses, options)
   }
@@ -177,15 +187,15 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       const listed = orcaJson<Json>(['orchestration', 'task-list', '--run', run])
       tasks = listed.ok && Array.isArray(listed.data.tasks) ? listed.data.tasks : []
     }
-    const spec = tasks.find(row => row.id === task)?.spec
+    const spec = tasks.find((row) => row.id === task)?.spec
     const firstLine = typeof spec === 'string' ? spec.split('\n', 1)[0] : ''
     if (!firstLine.startsWith(`PR #${ready.pr} 이 MERGED 됐다`)) return null
     const got = jsonResult<Json>(github().pulls.viewJson(String(ready.pr), `${PR_FIELDS},mergeCommit`, { cwd: repo }))
     if (!got.ok) return null
     const { data } = got
     const commit = data.mergeCommit?.oid
-    if (data.state !== 'MERGED' || data.headRefName !== original.branch || data.headRefOid !== ready.head
-      || typeof commit !== 'string' || !commit || firstLine !== mergeNotice(ready.pr, commit)) return null
+    if (data.state !== 'MERGED' || data.headRefName !== original.branch || data.headRefOid !== ready.head || typeof commit !== 'string' || !commit || firstLine !== mergeNotice(ready.pr, commit))
+      return null
     return { data, verified: { status: 'ready', ...ready } }
   }
 
@@ -195,10 +205,12 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     const id = String(message.id)
     const launch = launchOf(dispatch)
     let verified = message.completionVerification as Json | undefined
-    const shown = !launch && dispatch && verified?.status === 'suspicious'
-      ? orcaJson<Json>(['orchestration', 'worker-show', '--dispatch', dispatch]) : null
+    const shown = !launch && dispatch && verified?.status === 'suspicious' ? orcaJson<Json>(['orchestration', 'worker-show', '--dispatch', dispatch]) : null
     if (shown && foreignDispatch(repo, run, dispatch, shown)) {
-      seen.ids.push(id); if (time(message) > seen.last) seen.last = time(message); save(); continue
+      seen.ids.push(id)
+      if (time(message) > seen.last) seen.last = time(message)
+      save()
+      continue
     }
     if (launch?.completion !== 'none' && (verified?.status === 'ready' || verified?.status === 'suspicious')) {
       let pr: Json | null = null
@@ -210,7 +222,12 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         const got = jsonResult<Json>(github().pulls.viewJson(String(verified.pr), PR_FIELDS, { cwd: repo }))
         // 이 저장소가 띄우지 않은 dispatch(기록 없음)의 PR 번호는 다른 저장소의 것일 수 있다. 여러 저장소의 루프가 한 Run 에 있으면
         // 남의 PR 번호로 조회가 실패하므로, 그 dispatch 는 건너뛰고 띄운 저장소의 루프가 맡는다
-        if (!got.ok && !launch) { seen.ids.push(id); if (time(message) > seen.last) seen.last = time(message); save(); continue }
+        if (!got.ok && !launch) {
+          seen.ids.push(id)
+          if (time(message) > seen.last) seen.last = time(message)
+          save()
+          continue
+        }
         if (!got.ok) throw new Error(got.error)
         v = got.data
       }
@@ -220,8 +237,13 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         if (existsSync(boardPath(repo)) && typeof pr.branch === 'string') linkBoardPr(boardPath(repo), String(pr.number), pr.branch, prTaskRef(repo, String(pr.title ?? '')))
       }
       if (!seen.events.includes(id)) {
-        await fire('worker-done', { worker: { task, dispatch, terminal: senderOf(message) || null, worktree: null, spec: null }, outcome: message.outcome ?? payload(message).outcome ?? null, evidence: verified.status, pr }, { repo, run, base })
-        seen.events.push(id); save()
+        await fire(
+          'worker-done',
+          { worker: { task, dispatch, terminal: senderOf(message) || null, worktree: null, spec: null }, outcome: message.outcome ?? payload(message).outcome ?? null, evidence: verified.status, pr },
+          { repo, run, base },
+        )
+        seen.events.push(id)
+        save()
       }
       let notice = verified.status === 'suspicious' ? String(verified.reason) : ''
       // 사람이 머지할 PR 은 worker 에게 되돌리지 않는다. 필요한 준비 보고가 없으면 알림만 보낸다.
@@ -234,16 +256,22 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         }
       }
       // 인계하려고 표시했거나 넘기는 중인 기능의 worker 는 되돌리지 않는다(lib/distribution/handoff-hold.ts). 알림은 한 번만 보낸다
-      const hold = shouldReturn && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)
-        ? handoffHold(repo, { worktree: launch?.worktree, dispatch, branch: launch?.branch ?? (typeof pr?.branch === 'string' ? pr.branch : null) }) : null
+      const hold =
+        shouldReturn && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)
+          ? handoffHold(repo, { worktree: launch?.worktree, dispatch, branch: launch?.branch ?? (typeof pr?.branch === 'string' ? pr.branch : null) })
+          : null
       if (hold) {
-        const sent = notifyRun(run, 'DONE-HANDOFF', `${dispatch} ${hold.item} 은 인계 준비 중이라(${hold.handoff}) 되돌리지 않았다. 인계를 거두려면 orch board handoff ${hold.item} --prepare --cancel 뒤 orch worker continue --dispatch ${dispatch}`)
+        const sent = notifyRun(
+          run,
+          'DONE-HANDOFF',
+          `${dispatch} ${hold.item} 은 인계 준비 중이라(${hold.handoff}) 되돌리지 않았다. 인계를 거두려면 orch board handoff ${hold.item} --prepare --cancel 뒤 orch worker continue --dispatch ${dispatch}`,
+        )
         if (!sent.ok) throw new Error(`NOTICE-FAIL DONE-HANDOFF ${sent.error}`)
         seen.suspects.push(dispatch)
         notice = ''
       } else if (shouldReturn && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)) {
-        const exclude = (seen.returned ?? []).flatMap(key => /^pr:(\d+)$/.exec(key)?.[1] ?? []).map(Number)
-        const excludeBranches = (seen.returned ?? []).flatMap(key => /^branch:(.+)$/.exec(key)?.[1] ?? [])
+        const exclude = (seen.returned ?? []).flatMap((key) => /^pr:(\d+)$/.exec(key)?.[1] ?? []).map(Number)
+        const excludeBranches = (seen.returned ?? []).flatMap((key) => /^branch:(.+)$/.exec(key)?.[1] ?? [])
         // PR 을 열지 않는 지시서(허락 줄의 `PR 은 열지 않는다`)는 보고 형식만 틀려도 근거 없는 완료가 된다. PR 을 열라는 글로 되돌리지 않는다
         const early = verified.status === 'suspicious' && options.isNoPr(dispatch) === false
         const back = await continueWorker(repo, dispatch, { run, knownPr: typeof pr?.number === 'number' ? pr.number : null, exclude, excludeBranches, early })
@@ -269,7 +297,8 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       if (pending) {
         const sent = notifyRun(run, 'DONE-RETURNED', pending)
         if (!sent.ok) throw new Error(`NOTICE-FAIL DONE-RETURNED ${sent.error}`)
-        delete seen.returnNotes![dispatch]; save()
+        delete seen.returnNotes![dispatch]
+        save()
       }
       if (notice && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)) {
         const sent = notifyRun(run, 'DONE-SUSPECT', `${dispatch} ${notice}`)

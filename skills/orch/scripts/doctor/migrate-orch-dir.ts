@@ -322,7 +322,12 @@ function holdsClaimOrBoard(plan: Plan, target: string): boolean {
 function trackedFiles(root: string): Set<string> {
   const done = git(root, ['ls-files', '-z'])
   if (done.code !== 0) return new Set()
-  return new Set(done.stdout.split('\0').filter((f) => f).map((f) => join(root, f)))
+  return new Set(
+    done.stdout
+      .split('\0')
+      .filter((f) => f)
+      .map((f) => join(root, f)),
+  )
 }
 
 function expand(plan: Plan, src: string, dst: string, tracked: Set<string>): void {
@@ -429,7 +434,14 @@ function isScript(target: string): boolean {
 
 function localFiles(folder: string): string[] {
   if (!isDir(folder)) return []
-  return walk(folder).filter((p) => isFile(p) && !relative(folder, p).split(sep).slice(0, -1).some((part) => LOCAL_SKIP.has(part)))
+  return walk(folder).filter(
+    (p) =>
+      isFile(p) &&
+      !relative(folder, p)
+        .split(sep)
+        .slice(0, -1)
+        .some((part) => LOCAL_SKIP.has(part)),
+  )
 }
 
 type Ref = { path: string; no: number; line: string }
@@ -645,14 +657,16 @@ function finish(plan: Plan, rules: Rule[], apply: boolean): { did: boolean; skip
   if (apply && isFile(configPath)) {
     let read = false
     try {
-      updateConfig(plan.root, (raw) => { read = true; return change(raw) })
+      updateConfig(plan.root, (raw) => {
+        read = true
+        return change(raw)
+      })
     } catch (error) {
       // 읽기 실패만 건너뛴다. 변경 함수나 저장·잠금 실패는 그대로 실패한다.
       if (read || !(error instanceof ConfigError)) throw error
       skipConfig(error.message)
     }
-  }
-  else {
+  } else {
     const read = readConfigFile(plan.root)
     if (read.error) skipConfig(`설정 파일을 읽지 못했다: ${read.file}: ${read.error}`)
     else change(read.exists ? read.value : {})
@@ -797,12 +811,13 @@ function migrateFolders(repo: string, runId: string | null, extra: Pair[], apply
   }
   const plan = makePlan(root, orch, extra)
   let board
-  try { board = planBoardMove(realPath(repo)) }
-  catch (error) {
+  try {
+    board = planBoardMove(realPath(repo))
+  } catch (error) {
     err(`보드 이전을 준비하지 못했다: ${(error as Error).message}`)
     return 1
   }
-  if (board) plan.boards = plan.boards.filter(path => realPath(path) !== board.from)
+  if (board) plan.boards = plan.boards.filter((path) => realPath(path) !== board.from)
   const rules = replacements(plan)
   report(plan, references(plan, rules))
   const plannedBoardSource = board && plannedSource(plan, board.to)
@@ -818,12 +833,12 @@ function migrateFolders(repo: string, runId: string | null, extra: Pair[], apply
       for (const { file, value } of board.configs) {
         out(`수동으로 바꿀 보드 설정 ${rel(afterMove(file, plan) ?? file, root)} finish.board -> ${value}`)
       }
-    }
-    else {
+    } else {
       out(`옮길 것 ${from} -> ${to}`)
-      if (!apply) for (const { file, value } of board.configs) {
-        out(`바꿀 보드 설정 ${rel(afterMove(file, plan) ?? file, root)} finish.board -> ${value}`)
-      }
+      if (!apply)
+        for (const { file, value } of board.configs) {
+          out(`바꿀 보드 설정 ${rel(afterMove(file, plan) ?? file, root)} finish.board -> ${value}`)
+        }
     }
   }
   const conflict = plan.conflicts.length > 0 || !!boardConflict
@@ -853,8 +868,11 @@ function migrateFolders(repo: string, runId: string | null, extra: Pair[], apply
   if (!applyMoves(plan)) return 1
   if (boardMove) {
     try {
-      applyBoardMove(boardMove, file => afterMove(file, plan) ?? file,
-        (file, value) => out(`보드 설정을 바꿈 ${rel(file, root)} finish.board -> ${value}`))
+      applyBoardMove(
+        boardMove,
+        (file) => afterMove(file, plan) ?? file,
+        (file, value) => out(`보드 설정을 바꿈 ${rel(file, root)} finish.board -> ${value}`),
+      )
       out(`옮김 ${rel(boardMove.from, root)} -> ${rel(boardMove.to, root)}`)
     } catch (error) {
       err(`보드를 옮기다 실패했다: ${(error as Error).message}. 원인을 고친 뒤 다시 돌린다`)
@@ -1160,13 +1178,14 @@ function migrateHooks(repo: string, apply: boolean): number {
   if (written.length > 0) {
     ensureIgnored(root)
     // 잠금 밖의 config 를 쓰지 않고, 실제로 옮긴 키만 최신 객체에서 지운다.
-    updateConfig(root, raw => {
+    updateConfig(root, (raw) => {
       if (!isObject(raw)) throw new Usage('설정 파일의 최상위는 객체여야 한다')
       const fresh = structuredClone(raw)
-      for (const w of written) for (const [s, k] of w.keys) {
-        if (!isObject(fresh[s])) throw new Usage(`설정 파일의 ${s} 절은 객체여야 한다`)
-        delete fresh[s][k]
-      }
+      for (const w of written)
+        for (const [s, k] of w.keys) {
+          if (!isObject(fresh[s])) throw new Usage(`설정 파일의 ${s} 절은 객체여야 한다`)
+          delete fresh[s][k]
+        }
       return fresh
     })
     for (const w of written) for (const [s, k] of w.keys) out(`설정에서 지움 ${s}.${k}`)

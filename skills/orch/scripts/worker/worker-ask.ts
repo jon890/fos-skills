@@ -157,7 +157,7 @@ function bodyOf(value: unknown): string {
 
 function messages(result: Json): Json[] {
   const list = Array.isArray(result.messages) ? result.messages : []
-  return list.map(value => objectOr(value, null)).filter((m): m is Json => m !== null && m.type !== 'heartbeat')
+  return list.map((value) => objectOr(value, null)).filter((m): m is Json => m !== null && m.type !== 'heartbeat')
 }
 
 function answerOf(output: string): string {
@@ -311,7 +311,9 @@ async function main(argv: string[]): Promise<number> {
   const temps = values['temp-ok'] ? [] : sessionTempPaths(question)
   if (temps.length) {
     for (const path of temps) err(`worker-ask: 질문에 세션 임시 폴더 경로가 있어 보내지 않았다: ${path}`)
-    err('worker-ask: 코디네이터는 세션 임시 폴더가 달라 그 파일을 열지 못한다. 코디네이터가 읽을 파일이면 "$(orch paths root)/from-workers/" 로 옮기고 그 절대경로로 다시 보낸다. 읽을 필요 없는 기록용 경로면 --temp-ok 를 붙인다')
+    err(
+      'worker-ask: 코디네이터는 세션 임시 폴더가 달라 그 파일을 열지 못한다. 코디네이터가 읽을 파일이면 "$(orch paths root)/from-workers/" 로 옮기고 그 절대경로로 다시 보낸다. 읽을 필요 없는 기록용 경로면 --temp-ok 를 붙인다',
+    )
     return 2
   }
   // 옛 handoff/ 는 더 읽지 않는다. 질문의 옛 경로마다 옮긴 곳을 알리고 2 로 끝난다(lib/cleanup/legacy-handoff.ts)

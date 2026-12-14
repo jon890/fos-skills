@@ -35,7 +35,9 @@ function hookDirs(cwd: string): HookDirs | { status: number; stderr: string } {
 
 // githooks/ 의 확장자 없는 파일(훅 진입) 이름
 function hookNames(src: string): string[] {
-  return readdirSync(src).sort().filter((name) => !name.includes('.') && isFile(join(src, name)))
+  return readdirSync(src)
+    .sort()
+    .filter((name) => !name.includes('.') && isFile(join(src, name)))
 }
 
 // cwd 가 githooks/ 를 둔 저장소인데 .git/hooks 에 그 훅으로 이어진 링크가 없는 훅 이름. 저장소가 아니거나 githooks/ 가 없으면 빈 목록이다

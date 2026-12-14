@@ -72,13 +72,15 @@ function finding(commit: string | undefined, id: string, resolved = true) {
     id,
     isResolved: resolved,
     comments: {
-      nodes: [{
-        id: `${id}-c`,
-        author: BOT,
-        createdAt: at(1),
-        body: '![P1 Badge] 고칠 것',
-        ...(commit === undefined ? {} : { originalCommit: { oid: commit } }),
-      }],
+      nodes: [
+        {
+          id: `${id}-c`,
+          author: BOT,
+          createdAt: at(1),
+          body: '![P1 Badge] 고칠 것',
+          ...(commit === undefined ? {} : { originalCommit: { oid: commit } }),
+        },
+      ],
     },
   }
 }
@@ -106,16 +108,28 @@ function pullRequest(head: string, rows: BotReviewData) {
     reviews: page(rows.reviews),
     reviewThreads: page(rows.reviewThreads),
     timelineItems: { nodes: [], pageInfo: { hasPreviousPage: false } },
-    ...(rows.reactions ? {
-      reactionGroups: rows.reactions.map((reaction) => ({ content: reaction.content, reactors: { nodes: [reaction.reactor] } })),
-    } : {}),
+    ...(rows.reactions
+      ? {
+          reactionGroups: rows.reactions.map((reaction) => ({ content: reaction.content, reactors: { nodes: [reaction.reactor] } })),
+        }
+      : {}),
   }
 }
 
 function ownPr(head: string): OwnPr {
   return {
-    number: 12, head, branch: 'fix/example', author: 'worker', draft: false, body: '',
-    base: 'main', title: 'example', url: 'https://github.test/o/r/pull/12', host: 'github.test', slug: 'o/r', rollup: [],
+    number: 12,
+    head,
+    branch: 'fix/example',
+    author: 'worker',
+    draft: false,
+    body: '',
+    base: 'main',
+    title: 'example',
+    url: 'https://github.test/o/r/pull/12',
+    host: 'github.test',
+    slug: 'o/r',
+    rollup: [],
   }
 }
 
@@ -145,8 +159,12 @@ function harness(t: TestContext, maxRounds: number | undefined = 4, request = tr
 function speak(t: TestContext) {
   const out: string[] = []
   const err: string[] = []
-  t.mock.method(console, 'log', (...args: unknown[]) => { out.push(args.map(String).join(' ')) })
-  t.mock.method(console, 'error', (...args: unknown[]) => { err.push(args.map(String).join(' ')) })
+  t.mock.method(console, 'log', (...args: unknown[]) => {
+    out.push(args.map(String).join(' '))
+  })
+  t.mock.method(console, 'error', (...args: unknown[]) => {
+    err.push(args.map(String).join(' '))
+  })
   return { out, err }
 }
 
@@ -199,17 +217,20 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
 
   test('지적 없는 댓글과 변경 요청 리뷰를 서로 다른 커밋으로 세고, 표식 없는 댓글과 대기 중 리뷰는 세지 않는다', () => {
     const rows = data({
-      comments: [
-        comment(C1, 1),
-        { author: BOT, createdAt: at(3), body: `리뷰했습니다\n\n**Reviewed commit:** \`${C3.slice(0, 10)}\`` },
-      ],
+      comments: [comment(C1, 1), { author: BOT, createdAt: at(3), body: `리뷰했습니다\n\n**Reviewed commit:** \`${C3.slice(0, 10)}\`` }],
       reviews: [review(C2, 2, 'CHANGES_REQUESTED'), review(C3, 4, 'PENDING')],
       reviewThreads: fixedP1(C1),
     })
     const counted = reviewRounds(rows, bots())
     assert.equal(counted.rounds, 2)
-    assert.equal(counted.commits.some((commit) => C1.startsWith(commit)), true)
-    assert.equal(counted.commits.some((commit) => commit === C2), true)
+    assert.equal(
+      counted.commits.some((commit) => C1.startsWith(commit)),
+      true,
+    )
+    assert.equal(
+      counted.commits.some((commit) => commit === C2),
+      true,
+    )
   })
 
   test('P2 만 고친 push 나 지적 없는 push 뒤에 봇이 스스로 다시 돈 리뷰는 상한 회차에 세지 않고, P1 을 고친 뒤의 리뷰만 센다', () => {
@@ -257,7 +278,10 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     })
     arm(C4, rows)
     const printed: string[] = []
-    t.mock.method(process.stdout, 'write', (chunk: unknown) => { printed.push(String(chunk)); return true })
+    t.mock.method(process.stdout, 'write', (chunk: unknown) => {
+      printed.push(String(chunk))
+      return true
+    })
     tick(C4, 0)
     tick(C4, 180_000)
     assert.equal(posts().length, 1)
@@ -288,7 +312,10 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     assert.equal(again.ok, false)
     if (!again.ok) assert.doesNotMatch(again.wait, /사람 판단 필요/)
     const printed: string[] = []
-    t.mock.method(process.stdout, 'write', (chunk: unknown) => { printed.push(String(chunk)); return true })
+    t.mock.method(process.stdout, 'write', (chunk: unknown) => {
+      printed.push(String(chunk))
+      return true
+    })
     tick(C5, 0)
     tick(C5, 180_000)
     assert.equal(posts().length, 0)
@@ -355,13 +382,16 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
   test('짧은 출력은 REVIEW-CAP, REVIEW-CAP-EXCEEDED, REVIEW-CAP-ACK 를 남기고 시각 붙은 진행 줄은 버린다', async () => {
     // 진입점이 넘기는 짧은 출력 신호(ORCH_OUTPUT=short)를 이 프로세스의 환경으로 주고 머지 큐의 출력 함수를 부른다
     const { log } = await import('./steps/runtime.ts')
-    const done = await inProcess(() => {
-      log('REVIEW-CAP #12 4/4')
-      log('REVIEW-CAP-EXCEEDED #12 5/4')
-      log('REVIEW-CAP-ACK #12 상한을 넘었다')
-      log('그냥 진행')
-      return 0
-    }, { env: { ORCH_OUTPUT: 'short' } })
+    const done = await inProcess(
+      () => {
+        log('REVIEW-CAP #12 4/4')
+        log('REVIEW-CAP-EXCEEDED #12 5/4')
+        log('REVIEW-CAP-ACK #12 상한을 넘었다')
+        log('그냥 진행')
+        return 0
+      },
+      { env: { ORCH_OUTPUT: 'short' } },
+    )
     assert.equal(done.code, 0, done.stderr)
     assert.match(done.stdout, /REVIEW-CAP #12 4\/4/)
     assert.match(done.stdout, /REVIEW-CAP-EXCEEDED #12 5\/4/)
@@ -381,11 +411,13 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
       const fake = withFake(t, repo)
       writeReviewConfig(repo, { trusted_bots: [BOT_SETTING], max_rounds: 4 })
       fake.showReviews(12, pullRequest(C5, rows))
-      return fake.run(() => checkReadiness(
-        { repo, number: 12, head: C5, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
-        { scope: 'light', only: ['review'], ...(ack === undefined ? {} : { reviewCapAck: ack }) },
-        { known: { reviewRollup: { ok: true, value: [], head: C5 } } },
-      ))
+      return fake.run(() =>
+        checkReadiness(
+          { repo, number: 12, head: C5, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
+          { scope: 'light', only: ['review'], ...(ack === undefined ? {} : { reviewCapAck: ack }) },
+          { known: { reviewRollup: { ok: true, value: [], head: C5 } } },
+        ),
+      )
     }
     const failed = await judged()
     assert.ok(failed.reasons.some((reason) => reason.text === '사람 판단 필요: 리뷰 5/4회차가 상한을 넘었다'))
@@ -396,7 +428,10 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     const passed = await judged('상한을 넘었다')
     assert.equal(passed.reasons.length, 0)
     assert.ok(passed.notes.includes('REVIEW-CAP-ACK #12 상한을 넘었다'))
-    assert.equal(passed.notes.some((note) => note.startsWith('REVIEW-CAP-EXCEEDED ')), false)
+    assert.equal(
+      passed.notes.some((note) => note.startsWith('REVIEW-CAP-EXCEEDED ')),
+      false,
+    )
   })
 
   test('이유는 상한 회차의 새 지적과 고친 HEAD 의 영수증 요구를 넘기고 머지 기록 줄을 남긴다', async (t) => {
@@ -410,16 +445,22 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     if (!blocked.ok) assert.equal(blocked.wait, '사람 판단 필요: 리뷰 4/4회차의 마지막 영수증에 새 지적이 있다')
     const acked = judgeTrustedBotReviews(C5, rows, bots(), undefined, 4, true)
     assert.equal(acked.ok, true)
-    if (acked.ok) assert.deepEqual(acked.receipts.map((note) => ({ bot: note.receiptBot, commit: note.commit, capAck: note.capAck })), [{ bot: bots()[0].login, commit: C5, capAck: true }])
+    if (acked.ok)
+      assert.deepEqual(
+        acked.receipts.map((note) => ({ bot: note.receiptBot, commit: note.commit, capAck: note.capAck })),
+        [{ bot: bots()[0].login, commit: C5, capAck: true }],
+      )
     const repo = gitRepo(t)
     const fake = withFake(t, repo)
     writeReviewConfig(repo, { trusted_bots: [BOT_SETTING], max_rounds: 4 })
     fake.showReviews(12, pullRequest(C5, rows))
-    const readiness = await fake.run(() => checkReadiness(
-      { repo, number: 12, head: C5, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
-      { scope: 'light', only: ['review'], reviewCapAck: '사람이 diff 를 보고 넘겼다' },
-      { known: { reviewRollup: { ok: true, value: [], head: C5 } } },
-    ))
+    const readiness = await fake.run(() =>
+      checkReadiness(
+        { repo, number: 12, head: C5, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
+        { scope: 'light', only: ['review'], reviewCapAck: '사람이 diff 를 보고 넘겼다' },
+        { known: { reviewRollup: { ok: true, value: [], head: C5 } } },
+      ),
+    )
     assert.equal(readiness.reasons.length, 0, JSON.stringify(readiness.reasons))
     assert.ok(readiness.notes.includes('REVIEW-CAP-ACK #12 사람이 diff 를 보고 넘겼다'))
   })
@@ -443,19 +484,33 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     const fake = withFake(t, repo)
     writeReviewConfig(repo, { trusted_bots: [BOT_SETTING], max_rounds: 4 })
     fake.showReviews(12, pullRequest(C3, rows))
-    const readiness = await fake.run(() => checkReadiness(
-      { repo, number: 12, head: C3, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
-      { scope: 'light', only: ['review'], reviewCapAck: '상한 전이다' },
-      { known: { reviewRollup: { ok: true, value: [], head: C3 } } },
-    ))
+    const readiness = await fake.run(() =>
+      checkReadiness(
+        { repo, number: 12, head: C3, base: 'main', branch: 'fix/example', host: 'github.test', slug: 'o/r', draft: false },
+        { scope: 'light', only: ['review'], reviewCapAck: '상한 전이다' },
+        { known: { reviewRollup: { ok: true, value: [], head: C3 } } },
+      ),
+    )
     assert.ok(readiness.reasons.length > 0)
-    assert.equal(readiness.notes.some((note) => note.startsWith('REVIEW-CAP-ACK ')), false)
+    assert.equal(
+      readiness.notes.some((note) => note.startsWith('REVIEW-CAP-ACK ')),
+      false,
+    )
   })
 
   test('재리뷰 상한 이유는 비우거나 공백만 주면 거절하고 앞뒤 공백은 벗긴다', () => {
-    assert.throws(() => parseArgs(['--review-cap-ack', '', '12'], 'gate'), (error: unknown) => error instanceof Usage && /값이 없다/.test((error as Usage).message))
-    assert.throws(() => parseArgs(['12', '--review-cap-ack'], 'gate'), (error: unknown) => error instanceof Usage && /값이 없다/.test((error as Usage).message))
-    assert.throws(() => parseArgs(['--review-cap-ack', '   ', '12'], 'gate'), (error: unknown) => error instanceof Usage && /비울 수 없다/.test((error as Usage).message))
+    assert.throws(
+      () => parseArgs(['--review-cap-ack', '', '12'], 'gate'),
+      (error: unknown) => error instanceof Usage && /값이 없다/.test((error as Usage).message),
+    )
+    assert.throws(
+      () => parseArgs(['12', '--review-cap-ack'], 'gate'),
+      (error: unknown) => error instanceof Usage && /값이 없다/.test((error as Usage).message),
+    )
+    assert.throws(
+      () => parseArgs(['--review-cap-ack', '   ', '12'], 'gate'),
+      (error: unknown) => error instanceof Usage && /비울 수 없다/.test((error as Usage).message),
+    )
     assert.equal(parseArgs(['--review-cap-ack', '  상한을 넘었다  ', '12'], 'gate').reviewCapAck, '상한을 넘었다')
   })
 
@@ -479,11 +534,11 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     })
     fake.showPr(12, { headRefOid: C5, url: 'https://github.test/o/r/pull/12' }).showReviews(12, pullRequest(C5, rows))
     const { out } = speak(t)
-    assert.equal(fake.run(() => main(['12', '--repo', repo])), 1)
-    assert.deepEqual(out, [
-      'REVIEW-CAP #12 4/4',
-      '사람 판단 필요: 리뷰 4/4회차의 마지막 영수증에 새 지적이 있다',
-    ])
+    assert.equal(
+      fake.run(() => main(['12', '--repo', repo])),
+      1,
+    )
+    assert.deepEqual(out, ['REVIEW-CAP #12 4/4', '사람 판단 필요: 리뷰 4/4회차의 마지막 영수증에 새 지적이 있다'])
     assert.equal(fake.posts().length, 0)
   })
 
@@ -494,7 +549,10 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     const rows = data({ comments: [comment(C1, 1)] })
     fake.showPr(12, { headRefOid: C2, url: 'https://github.test/o/r/pull/12' }).showReviews(12, pullRequest(C2, rows))
     const { out } = speak(t)
-    assert.equal(fake.run(() => main(['12', '--repo', repo])), 0)
+    assert.equal(
+      fake.run(() => main(['12', '--repo', repo])),
+      0,
+    )
     assert.deepEqual(out, ['리뷰 1/4회차라 요청할 수 있지만 request_comment 가 없다'])
   })
 
@@ -506,7 +564,10 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     const rows = data({ comments: [comment(C1, 1), comment(C1, 2, other, OTHER_MARKER)] })
     fake.showPr(12, { headRefOid: C2, url: 'https://github.test/o/r/pull/12' }).showReviews(12, pullRequest(C2, rows))
     const { err } = speak(t)
-    assert.equal(fake.run(() => main(['12', '--repo', repo])), 2)
+    assert.equal(
+      fake.run(() => main(['12', '--repo', repo])),
+      2,
+    )
     assert.equal(err[0], '믿는 리뷰 봇이 없다: queue.auto_review.trusted_bots 가 비어 있어 요청할 봇을 모른다')
     assert.equal(err[1], '이 PR 에 리뷰나 댓글을 남긴 봇: chatgpt-codex-connector[bot], other-reviewer[bot]')
     assert.match(err[2], /^코디네이터가 넣을 설정: orch config set queue\.auto_review '\{"trusted_bots":\[\{"login":"chatgpt-codex-connector\[bot\]"/)
@@ -520,7 +581,10 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     writeReviewConfig(repo, { max_rounds: 4 })
     fake.showPr(12, { headRefOid: C2, url: 'https://github.test/o/r/pull/12' })
     const { err } = speak(t)
-    assert.equal(fake.run(() => main(['12', '--repo', repo])), 2)
+    assert.equal(
+      fake.run(() => main(['12', '--repo', repo])),
+      2,
+    )
     assert.match(err.join('\n'), /이 PR 에 리뷰한 봇을 읽지 못했다/)
   })
 
@@ -531,7 +595,10 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     const rows = data({ comments: [comment(C2, 1)] })
     fake.showPr(12, { headRefOid: C2, url: 'https://github.test/o/r/pull/12' }).showReviews(12, pullRequest(C2, rows))
     const { out } = speak(t)
-    assert.equal(fake.run(() => main(['12', '--repo', repo])), 0)
+    assert.equal(
+      fake.run(() => main(['12', '--repo', repo])),
+      0,
+    )
     assert.deepEqual(out, ['요청하지 않는다: 지금 HEAD bbbbbbbb 의 봇 영수증이 이미 있다'])
   })
 
@@ -539,6 +606,9 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
     const repo = gitRepo(t)
     const r = await throughEntry((start) => orch(['queue', 'review-request', '12', '--repo', repo], start), repo)
     assert.equal(r.code, 0, r.stderr)
-    assert.deepEqual(r.started.map((s) => [s.script, s.args]), [['queue/review-request.ts', ['12', '--repo', repo]]])
+    assert.deepEqual(
+      r.started.map((s) => [s.script, s.args]),
+      [['queue/review-request.ts', ['12', '--repo', repo]]],
+    )
   })
 })

@@ -14,14 +14,15 @@ function findBlocks(html: string) {
     start(tag, attrs, line, offset) {
       if (tag === 'pre') {
         pre = { start: offset, line, source: '', state: 'before' }
-      } else if (pre?.state === 'before' && tag === 'code' &&
-        attrs.some(([name, value]) => name === 'class' && value?.split(/\s+/).includes('language-mermaid'))) {
+      } else if (pre?.state === 'before' && tag === 'code' && attrs.some(([name, value]) => name === 'class' && value?.split(/\s+/).includes('language-mermaid'))) {
         pre.state = 'inside'
       } else {
         pre = undefined
       }
     },
-    startend() { pre = undefined },
+    startend() {
+      pre = undefined
+    },
     end(tag, _line, offset) {
       if (!pre) return
       if (tag === 'code' && pre.state === 'inside') {
@@ -43,10 +44,15 @@ function findBlocks(html: string) {
 
 function findChrome(): string | undefined {
   const override = process.env.REPORT_CHROME_PATH
-  const candidates = override ? [override] : [
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    ...((process.env.PATH ?? '').split(delimiter).filter(Boolean).flatMap((dir) => ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'].map((name) => join(dir, name)))),
-  ]
+  const candidates = override
+    ? [override]
+    : [
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        ...(process.env.PATH ?? '')
+          .split(delimiter)
+          .filter(Boolean)
+          .flatMap((dir) => ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'].map((name) => join(dir, name))),
+      ]
   return candidates.find((candidate) => {
     try {
       accessSync(candidate, constants.X_OK)
@@ -63,17 +69,32 @@ function render(source: string, dir: string): string {
   const svgId = `report-mermaid-${randomUUID()}`
   writeFileSync(input, source)
   rmSync(output, { force: true })
-  const result = spawnSync('npx', [
-    '--yes', MERMAID_CLI, '--input', input, '--output', output,
-    '--configFile', join(dir, 'mermaid.json'),
-    '--puppeteerConfigFile', join(dir, 'puppeteer.json'),
-    '--svgId', svgId,
-    '--backgroundColor', 'transparent', '--no-font-embed', '--quiet',
-  ], {
-    encoding: 'utf8',
-    env: { ...process.env, PUPPETEER_SKIP_DOWNLOAD: 'true' },
-    timeout: 120_000,
-  })
+  const result = spawnSync(
+    'npx',
+    [
+      '--yes',
+      MERMAID_CLI,
+      '--input',
+      input,
+      '--output',
+      output,
+      '--configFile',
+      join(dir, 'mermaid.json'),
+      '--puppeteerConfigFile',
+      join(dir, 'puppeteer.json'),
+      '--svgId',
+      svgId,
+      '--backgroundColor',
+      'transparent',
+      '--no-font-embed',
+      '--quiet',
+    ],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, PUPPETEER_SKIP_DOWNLOAD: 'true' },
+      timeout: 120_000,
+    },
+  )
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error(result.stderr.trim() || `mermaid-cli 종료 코드 ${result.status}`)
   const svg = readFileSync(output, 'utf8').trim()
@@ -97,18 +118,19 @@ function scopeSvgIds(svg: string, svgId: string): string {
     }
   }
   if (ids.size === 0) return svg
-  const scoped = svg.replace(tag, (markup) => markup.replace(attribute, (attr, name: string, value: string) => {
-    if (name === 'id') return ` id="${ids.get(value) ?? value}"`
-    if (name === 'aria-labelledby' || name === 'aria-describedby') {
-      return ` ${name}="${value.replace(/\S+/g, (id) => ids.get(id) ?? id)}"`
-    }
-    if ((name === 'href' || name === 'xlink:href') && value.startsWith('#')) {
-      return ` ${name}="#${ids.get(value.slice(1)) ?? value.slice(1)}"`
-    }
-    return attr
-  }))
-  return scoped.replace(/url\((['"]?)#([^'")\s]+)\1\)/g, (ref, quote: string, id: string) =>
-    ids.has(id) ? `url(${quote}#${ids.get(id)}${quote})` : ref)
+  const scoped = svg.replace(tag, (markup) =>
+    markup.replace(attribute, (attr, name: string, value: string) => {
+      if (name === 'id') return ` id="${ids.get(value) ?? value}"`
+      if (name === 'aria-labelledby' || name === 'aria-describedby') {
+        return ` ${name}="${value.replace(/\S+/g, (id) => ids.get(id) ?? id)}"`
+      }
+      if ((name === 'href' || name === 'xlink:href') && value.startsWith('#')) {
+        return ` ${name}="#${ids.get(value.slice(1)) ?? value.slice(1)}"`
+      }
+      return attr
+    }),
+  )
+  return scoped.replace(/url\((['"]?)#([^'")\s]+)\1\)/g, (ref, quote: string, id: string) => (ids.has(id) ? `url(${quote}#${ids.get(id)}${quote})` : ref))
 }
 
 function main(file: string): number {

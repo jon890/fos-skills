@@ -44,24 +44,28 @@ export function implementerOf(history: LaunchHistory[], branch: string): { found
 // 모델과 effort 는 모델 표(agent-selection.md)의 review 행 후보에서 읽는다. 표가 새 세대로 바뀌면 리뷰 지시서도 따라간다. 표를 읽지 못하면 아래 기본값이다
 const NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok' }
 const FALLBACK: Record<string, { model: string; effort: string }> = {
-  claude: { model: 'claude-sonnet-5-5', effort: 'high' }, codex: { model: 'gpt-6.2-sol', effort: 'medium' },
+  claude: { model: 'claude-sonnet-5-5', effort: 'high' },
+  codex: { model: 'gpt-6.2-sol', effort: 'medium' },
 }
 export function reviewerFor(agent: string, table: string | null = null): Reviewer | null {
   if (!Object.hasOwn(NAMES, agent)) return null
   let workers: { agent: string | null; model: string | null; effort: string | null }[] = []
   try {
     workers = modelPolicies(table ?? readSelectionTable()).get('review')?.workers ?? []
-  } catch { /* 표를 읽지 못하면 기본값을 쓴다 */ }
+  } catch {
+    /* 표를 읽지 못하면 기본값을 쓴다 */
+  }
   // 자동 생성은 Grok 을 고르지 않는다. Grok 이 만든 PR 은 행의 Grok 이 아닌 첫 후보다
   const opposite = agent === 'claude' ? 'codex' : agent === 'codex' ? 'claude' : null
-  const row = workers.find(w => w.agent !== 'grok' && w.agent !== agent && (opposite === null || w.agent === opposite))
+  const row = workers.find((w) => w.agent !== 'grok' && w.agent !== agent && (opposite === null || w.agent === opposite))
   const other = row?.agent ?? opposite ?? 'claude'
   const fallback = FALLBACK[other]
   const model = row?.model ?? fallback.model
   const effort = row?.effort ?? fallback.effort
-  const reason = agent === 'grok'
-    ? `구현 worker 가 Grok 이라 review 행 후보 가운데 Grok 이 아닌 첫 후보인 ${NAMES[other]} 로 고른다`
-    : `구현 worker 가 ${NAMES[agent]} 라 다른 제공자인 ${NAMES[other]} 로 고른다. review 행의 ${NAMES[other]} 후보 ${model} effort ${effort} 를 쓴다`
+  const reason =
+    agent === 'grok'
+      ? `구현 worker 가 Grok 이라 review 행 후보 가운데 Grok 이 아닌 첫 후보인 ${NAMES[other]} 로 고른다`
+      : `구현 worker 가 ${NAMES[agent]} 라 다른 제공자인 ${NAMES[other]} 로 고른다. review 행의 ${NAMES[other]} 후보 ${model} effort ${effort} 를 쓴다`
   return { agent: other, model, effort, reason }
 }
 
@@ -92,11 +96,15 @@ const SEE_HEADING = /^## 특히 볼 것[ \t]*$/m
 const COMMENT_LINE = /^<!--.*-->[ \t]*\n/gm
 
 export type Fill = {
-  number: number; title: string; url: string; specsDir: string
+  number: number
+  title: string
+  url: string
+  specsDir: string
   branch?: string
   // 같은 PR 의 두 번째 이후 리뷰면 true. 「범위」 절이 앞 지적과 그 뒤 바뀐 줄로 줄어든다
   rereview?: boolean
-  implementer: Implementer; reviewer: Reviewer
+  implementer: Implementer
+  reviewer: Reviewer
 }
 
 // 틀의 `{{...}}` 를 채운다. 알 수 없는 자리표시가 남으면 던진다
@@ -104,7 +112,7 @@ export function fillReviewSpec(template: string, fill: Fill): string {
   const { number, title, url, specsDir, implementer, reviewer, rereview = false, branch = `review/pr-${fill.number}` } = fill
   const built = `${implementer.agent}${implementer.model ? ` ${implementer.model}` : ''}${implementer.effort ? ` effort ${implementer.effort}` : ''}`
   const frontmatterTemplate = template.startsWith('---\n') || template.startsWith('---\r\n')
-  const field = (value: string) => frontmatterTemplate ? JSON.stringify(value) : value
+  const field = (value: string) => (frontmatterTemplate ? JSON.stringify(value) : value)
   const values: Record<string, string> = {
     'PR 제목': title.replace(/\s+/g, ' ').trim(),
     N: String(number),
@@ -125,7 +133,7 @@ export function fillReviewSpec(template: string, fill: Fill): string {
     if (!TASK_HEADING.test(text)) throw new Error('틀에 `## 할 일` 절이 없어 「특히 볼 것」 을 넣을 곳을 찾지 못했다')
     text = text.replace(TASK_HEADING, `## 특히 볼 것\n\n- {{${FILL}: 리뷰어가 특히 볼 곳과 이유}}\n\n## 할 일`)
   }
-  text = text.replace(/\{\{([^}]*)\}\}/g, (whole, name: string) => name.startsWith(`${FILL}:`) ? whole : name in values ? values[name] : whole)
+  text = text.replace(/\{\{([^}]*)\}\}/g, (whole, name: string) => (name.startsWith(`${FILL}:`) ? whole : name in values ? values[name] : whole))
   const left = [...text.matchAll(/\{\{([^}]*)\}\}/g)].map((m) => m[1]).filter((name) => !name.startsWith(`${FILL}:`))
   if (left.length) throw new Error(`틀에 채우지 못한 자리표시가 있다: ${[...new Set(left)].join(', ')}. 틀이 이 명령보다 새것이면 명령을 고친다`)
   const document = readSpecFrontmatter(text)

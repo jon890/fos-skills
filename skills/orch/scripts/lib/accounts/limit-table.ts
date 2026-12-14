@@ -25,12 +25,22 @@ export function limitRows(table: string): LimitRow[] {
   const rows: LimitRow[] = []
   for (const line of lines.slice(start + 1)) {
     if (/^#{1,6} /.test(line)) break
-    const cells = line.split('|').slice(1, -1).map(cell => cell.trim())
+    const cells = line
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim())
     // 옛 표의 넷째 칸(교대 등급)은 읽지 않는다
     if (cells.length !== 3 && cells.length !== 4) continue
     const from = entryOf(cells[0])
     if (!from) continue
-    rows.push({ from, same: cells[1].split(/,\s*/).map(entryOf).filter((e): e is Entry => e !== null), cell: cells[1] })
+    rows.push({
+      from,
+      same: cells[1]
+        .split(/,\s*/)
+        .map(entryOf)
+        .filter((e): e is Entry => e !== null),
+      cell: cells[1],
+    })
   }
   return rows
 }
@@ -41,7 +51,7 @@ export function limitRowOf(table: string, worker: { model: string | null; effort
   const exact = (r: LimitRow) => r.from.model === worker.model
   const family = (r: LimitRow) => sameFamily(r.from.model, worker.model)
   for (const match of [exact, family]) {
-    const found = rows.find(r => match(r) && r.from.effort === worker.effort) ?? rows.find(r => match(r) && r.from.effort === null)
+    const found = rows.find((r) => match(r) && r.from.effort === worker.effort) ?? rows.find((r) => match(r) && r.from.effort === null)
     if (found) return found
   }
   return null

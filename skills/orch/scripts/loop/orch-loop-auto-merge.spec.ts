@@ -203,10 +203,7 @@ function noteFiles(count: number): Json[] {
 }
 
 function restFiles(count: number, hidden: string): string {
-  const rows = [
-    ...Array.from({ length: count }, (_, i) => ({ filename: `notes/${i}.md`, status: 'added' })),
-    { filename: hidden, status: 'added' },
-  ]
+  const rows = [...Array.from({ length: count }, (_, i) => ({ filename: `notes/${i}.md`, status: 'added' })), { filename: hidden, status: 'added' }]
   return `${JSON.stringify(rows)}\n`
 }
 
@@ -214,7 +211,11 @@ function restFiles(count: number, hidden: string): string {
 // failView 는 pr view 가 실패하는 PR 이다. botReview 는 봇 리뷰 GraphQL 의 pullRequest 노드, state 는 더할 메모리 상태(저장소 주소, 파일 목록)다.
 // 명세는 루프를 부를 때 쓴다. 스레드 수는 그때의 threads-<PR> 파일(없으면 0)이다
 type GithubOpts = {
-  views?: Record<number, Json>; open?: Json[]; rules?: string[] | MemoryFailure; botReview?: Json; failView?: number
+  views?: Record<number, Json>
+  open?: Json[]
+  rules?: string[] | MemoryFailure
+  botReview?: Json
+  failView?: number
   state?: Partial<MemoryState>
 }
 let githubRows: Json[] = []
@@ -229,17 +230,21 @@ function writeGithub(): void {
   const opts = githubOpts
   const numbers = [...new Set([...rows.map((row) => String(row.number)), ...Object.keys(opts.views ?? {})])]
   // pr view 는 그 PR 의 목록 행과 같은 HEAD 와 롤업을 기본으로 낸다. 루프가 읽은 HEAD 를 틱의 HEAD 와 대조한다
-  const prs = Object.fromEntries(numbers.map((n) => {
-    const row = rows.find((one) => String(one.number) === n)
-    const base = { reviews: [], comments: [], files: [], ...(row ? { headRefOid: row.headRefOid, statusCheckRollup: row.statusCheckRollup } : {}) }
-    return [n, { ...base, ...opts.views?.[Number(n)], ...opts.state?.prs?.[n] }]
-  }))
-  const threads = Object.fromEntries(numbers.map((n) => {
-    const file = join(tmp, `threads-${n}`)
-    return [n, existsSync(file) ? readFileSync(file, 'utf8').trim() : '0']
-  }))
+  const prs = Object.fromEntries(
+    numbers.map((n) => {
+      const row = rows.find((one) => String(one.number) === n)
+      const base = { reviews: [], comments: [], files: [], ...(row ? { headRefOid: row.headRefOid, statusCheckRollup: row.statusCheckRollup } : {}) }
+      return [n, { ...base, ...opts.views?.[Number(n)], ...opts.state?.prs?.[n] }]
+    }),
+  )
+  const threads = Object.fromEntries(
+    numbers.map((n) => {
+      const file = join(tmp, `threads-${n}`)
+      return [n, existsSync(file) ? readFileSync(file, 'utf8').trim() : '0']
+    }),
+  )
   const review = opts.botReview
-  const connection = (name: string) => ((review?.[name] as { nodes?: Json[] } | undefined)?.nodes ?? [])
+  const connection = (name: string) => (review?.[name] as { nodes?: Json[] } | undefined)?.nodes ?? []
   const failed = opts.rules !== undefined && !Array.isArray(opts.rules)
   writeMemorySpec(env.GITHUB_MEMORY!, {
     state: {
@@ -248,10 +253,19 @@ function writeGithub(): void {
       ...opts.state,
       prs,
       threads,
-      ...(review ? { reviews: { 1: {
-        pr: Object.fromEntries(Object.entries(review).filter(([key]) => !['comments', 'reviews', 'reviewThreads', 'timelineItems'].includes(key))),
-        comments: connection('comments'), reviews: connection('reviews'), reviewThreads: connection('reviewThreads'), timelineItems: connection('timelineItems'),
-      } } } : {}),
+      ...(review
+        ? {
+            reviews: {
+              1: {
+                pr: Object.fromEntries(Object.entries(review).filter(([key]) => !['comments', 'reviews', 'reviewThreads', 'timelineItems'].includes(key))),
+                comments: connection('comments'),
+                reviews: connection('reviews'),
+                reviewThreads: connection('reviewThreads'),
+                timelineItems: connection('timelineItems'),
+              },
+            },
+          }
+        : {}),
     },
     failures: {
       ...(failed ? { 'repos.requiredChecks': [opts.rules as MemoryFailure] } : {}),
@@ -295,7 +309,9 @@ function useDiffGit(diff: { stdout?: string; code?: number }): void {
   assert.equal(found.status, 0, found.stderr)
   const bin = join(tmp, 'bin')
   mkdirSync(bin)
-  writeFileSync(join(bin, 'git'), `#!/usr/bin/env node
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process')
 const args = process.argv.slice(2)
 if (args.includes('diff') && args.includes('--name-status') && args.includes('-M')) {
@@ -309,7 +325,9 @@ const done = spawnSync(${JSON.stringify(found.stdout.trim())}, args, { encoding:
 if (done.stdout) process.stdout.write(done.stdout)
 if (done.stderr) process.stderr.write(done.stderr)
 process.exit(done.status === null ? 1 : done.status)
-`, { mode: 0o755 })
+`,
+    { mode: 0o755 },
+  )
   chmodSync(join(bin, 'git'), 0o755)
   env.PATH = `${bin}${delimiter}${env.PATH ?? ''}`
 }
@@ -342,7 +360,9 @@ function jsonl(file: string): Json[] {
 }
 
 function events(kind?: string): Json[] {
-  const rows = jsonl(join(tmp, 'orca-calls.jsonl')).flatMap((args: any) => args[1] === 'send' && args.includes('--payload') ? [{ ...JSON.parse(args[args.indexOf('--payload') + 1]), text: args[args.indexOf('--body') + 1] }] : [])
+  const rows = jsonl(join(tmp, 'orca-calls.jsonl')).flatMap((args: any) =>
+    args[1] === 'send' && args.includes('--payload') ? [{ ...JSON.parse(args[args.indexOf('--payload') + 1]), text: args[args.indexOf('--body') + 1] }] : [],
+  )
   const all = [...rows, ...queuedNotices(orchFile())]
   return kind ? all.filter((row) => row.kind === kind) : all
 }
@@ -389,21 +409,35 @@ describe('대상 고르기', () => {
     const self = { id: 'local', name: 'local-mac' }
     const policy = join(tmp, 'machine-policy.json')
     write(policy, JSON.stringify({ ...POLICY, self }))
-    write(orchFile('state', 'launched-workers', 'ctx_local.json'), JSON.stringify({
-      dispatch: 'ctx_local', worktree: join(tmp, 'local'), branch: 'feat-1',
-    }))
-    write(orchFile('state', 'launched-workers', 'ctx_sent.json'), JSON.stringify({
-      dispatch: 'ctx_sent', worktree: join(tmp, 'sent'), branch: 'feat-4',
-    }))
+    write(
+      orchFile('state', 'launched-workers', 'ctx_local.json'),
+      JSON.stringify({
+        dispatch: 'ctx_local',
+        worktree: join(tmp, 'local'),
+        branch: 'feat-1',
+      }),
+    )
+    write(
+      orchFile('state', 'launched-workers', 'ctx_sent.json'),
+      JSON.stringify({
+        dispatch: 'ctx_sent',
+        worktree: join(tmp, 'sent'),
+        branch: 'feat-4',
+      }),
+    )
     const handoff = {
-      version: 1 as const, issue: 'https://github.com/o/r/issues/10', item: 'item',
-      peer: REPO_CONFIG.peers[0], commit: HEAD_A, summary: '', messages: [], updatedAt: '',
+      version: 1 as const,
+      issue: 'https://github.com/o/r/issues/10',
+      item: 'item',
+      peer: REPO_CONFIG.peers[0],
+      commit: HEAD_A,
+      summary: '',
+      messages: [],
+      updatedAt: '',
     }
     writeRecord(repo, { ...handoff, id: 'ho-20261208000000-in', branch: 'feat-3', role: 'receive', state: 'replied' })
     writeRecord(repo, { ...handoff, id: 'ho-20261208000001-out', branch: 'feat-4', role: 'send', state: 'done' })
-    write(orchFile('board.json'), JSON.stringify({ items: [
-      { id: 'claimed', status: 'doing', branch: 'feat-5', issue: 'https://github.com/o/r/issues/15' },
-    ] }))
+    write(orchFile('board.json'), JSON.stringify({ items: [{ id: 'claimed', status: 'doing', branch: 'feat-5', issue: 'https://github.com/o/r/issues/15' }] }))
     const claim = { id: 1, login: 'me', body: claimBody({ kind: 'claim', mac: self.id }, 'me') }
     github([pr(1), pr(2), pr(3), pr(4), pr(5)], {
       views: { 5: { body: 'Refs #15', createdAt: '2026-12-08T00:00:00Z' } },
@@ -474,7 +508,10 @@ describe('대상 고르기', () => {
   })
 
   test('스레드 명령이 실패하거나 숫자가 아닌 것을 내면 그 문구를 WATCH-ERROR auto-merge 로 알리고 걸지 않는다', () => {
-    const autoErrors = () => events('WATCH-ERROR').filter((row) => String(row.text).startsWith('auto-merge: ')).map((row) => String(row.text))
+    const autoErrors = () =>
+      events('WATCH-ERROR')
+        .filter((row) => String(row.text).startsWith('auto-merge: '))
+        .map((row) => String(row.text))
     spec('specs', 'spec-a.md', ['feat-1', 'feat-2'])
     writeFileSync(join(tmp, 'threads-1'), 'abc\n')
     github([pr(1), pr(2)])
@@ -498,7 +535,9 @@ describe('대상 고르기', () => {
   test('PR 조회가 실패하면 그 문구를 WATCH-ERROR auto-merge 로 알리고 걸지 않는다', () => {
     github([pr(1)], { failView: 1 })
     once()
-    const texts = events('WATCH-ERROR').map((row) => String(row.text)).filter((text) => text.startsWith('auto-merge: '))
+    const texts = events('WATCH-ERROR')
+      .map((row) => String(row.text))
+      .filter((text) => text.startsWith('auto-merge: '))
     assert.equal(texts.length, 1, JSON.stringify(events()))
     assert.match(texts[0], /^auto-merge: #1 의 리뷰와 파일을 읽지 못했다: /)
     assert.deepEqual(queueCalls(), [])
@@ -557,11 +596,29 @@ describe('리뷰', () => {
     config({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } })
     const withReceipt = (commit: string, threads: Json[] = []) => {
       const page = (nodes: Json[] = []) => ({ nodes, pageInfo: { hasNextPage: false } })
-      const pullRequest = { headRefOid: HEAD_A, commits: { nodes: [HEAD_B, HEAD_A].map((oid) => ({ commit: { oid } })) }, comments: page([receipt(commit)]), reviews: page(), reviewThreads: page(threads) }
+      const pullRequest = {
+        headRefOid: HEAD_A,
+        commits: { nodes: [HEAD_B, HEAD_A].map((oid) => ({ commit: { oid } })) },
+        comments: page([receipt(commit)]),
+        reviews: page(),
+        reviewThreads: page(threads),
+      }
       Object.assign(pullRequest, { timelineItems: { nodes: [], pageInfo: { hasPreviousPage: false } } })
       github([pr(1)], { views: { 1: phrases }, botReview: pullRequest })
     }
-    const finding = (level: number) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: '2026-01-01T00:02:00Z', body: `**<sub><sub>![P${level} Badge](https://img.shields.io/badge/P${level}-yellow?style=flat)</sub></sub>  제목**`, originalCommit: { oid: HEAD_B } }] } })
+    const finding = (level: number) => ({
+      isResolved: true,
+      comments: {
+        nodes: [
+          {
+            author: BOT,
+            createdAt: '2026-01-01T00:02:00Z',
+            body: `**<sub><sub>![P${level} Badge](https://img.shields.io/badge/P${level}-yellow?style=flat)</sub></sub>  제목**`,
+            originalCommit: { oid: HEAD_B },
+          },
+        ],
+      },
+    })
     withReceipt(HEAD_B, [finding(1)])
     assert.match(once(), /AUTO-MERGE-WAIT #1 chatgpt-codex-connector 봇이 재리뷰가 필요한 지적\(P0·P1\)을 남겼다/)
     assert.deepEqual(queueCalls(), [])
@@ -657,10 +714,7 @@ describe('보류 표시', () => {
 
   test('pr 칸에 그 번호가 든 보드 항목에 끝나지 않은 머지 보류 줄이 있으면 걸지 않는다', () => {
     config({ finish: { board: 'chosen.json' } })
-    write(
-      join(repo, 'chosen.json'),
-      JSON.stringify({ items: [{ id: 'job', status: 'doing', pr: '#1', next: [{ text: '머지 보류: 배포 창 대기', done: false }] }] }),
-    )
+    write(join(repo, 'chosen.json'), JSON.stringify({ items: [{ id: 'job', status: 'doing', pr: '#1', next: [{ text: '머지 보류: 배포 창 대기', done: false }] }] }))
     github([pr(1)])
     const output = once()
     assert.match(output, /AUTO-MERGE-WAIT #1 보드 보류: 머지 보류: 배포 창 대기/)
@@ -773,7 +827,10 @@ describe('큐가 도는 동안', () => {
     assert.deepEqual(await queued(2), ['--repo', repo, '--run', RUN, '--join', String(queuePid), '--join-head', HEAD_A, '2'])
     assert.match(output, /AUTO-MERGE-WAIT #3 마이그레이션을 더해 도는 큐에 넘기지 않는다/)
     assert.match(String(events('AUTO-MERGE')[1]?.text), new RegExp(`^#2 run=${RUN} log=.*-join-2\\.log join=${queuePid}$`))
-    assert.deepEqual((autoMergeState().joins as Json[]).map((j) => j.pr), [2])
+    assert.deepEqual(
+      (autoMergeState().joins as Json[]).map((j) => j.pr),
+      [2],
+    )
     // 넘긴 PR 이 아직 기다리면 다시 넘기지 않는다
     once(hold)
     assert.equal(queueCalls().length, 2)
@@ -848,10 +905,7 @@ describe('큐가 도는 동안', () => {
   test('큐가 뺀 PR 의 이유를 QUEUE-DROPPED 로 한 번만 옮기고, 끝난 큐의 기록은 옮긴 뒤 지운다', () => {
     writeFileSync(join(tmp, 'ps-lines.txt'), '99998 node merge_queue.ts 9 10\n')
     const since = new Date().toISOString()
-    write(
-      orchFile('state', 'queue-turn', '99998.json'),
-      JSON.stringify({ pid: 99998, prs: [10], pr: 10, phase: '체크 대기', since, held: [{ pr: 9, reason: '9 실패한 체크 1 개' }] }),
-    )
+    write(orchFile('state', 'queue-turn', '99998.json'), JSON.stringify({ pid: 99998, prs: [10], pr: 10, phase: '체크 대기', since, held: [{ pr: 9, reason: '9 실패한 체크 1 개' }] }))
     write(orchFile('state', 'queue-turn', '99997.json'), JSON.stringify({ pid: 99997, prs: [], pr: null, phase: '끝', since, held: [{ pr: 8, reason: '8 HOOK-REJECT' }] }))
     github([pr(1)])
     const first = once()
@@ -861,7 +915,15 @@ describe('큐가 도는 동안', () => {
     assert.equal(existsSync(orchFile('state', 'queue-turn', '99998.json')), true)
     assert.deepEqual(dropped(once()), [])
     // 뺀 PR 번호와 이유를 바로 보내고, 같은 PR 의 같은 이유는 큐를 다시 돌려도 한 번만 보낸다
-    assert.deepEqual(events('QUEUE-DROPPED').map((row) => [row.pr, row.text]).sort(), [[8, '#8 8 HOOK-REJECT'], [9, '#9 9 실패한 체크 1 개']])
+    assert.deepEqual(
+      events('QUEUE-DROPPED')
+        .map((row) => [row.pr, row.text])
+        .sort(),
+      [
+        [8, '#8 8 HOOK-REJECT'],
+        [9, '#9 9 실패한 체크 1 개'],
+      ],
+    )
     write(orchFile('state', 'queue-turn', '99997.json'), JSON.stringify({ pid: 99997, prs: [], pr: null, phase: '끝', since, held: [{ pr: 8, reason: '8 HOOK-REJECT' }] }))
     once()
     assert.equal(events('QUEUE-DROPPED').length, 2)
@@ -880,7 +942,11 @@ describe('큐가 도는 동안', () => {
     rmSync(join(tmp, 'send-fail'))
     once()
     assert.equal(existsSync(turn), false)
-    assert.deepEqual(events('QUEUE-DROPPED').map((row) => row.pr), [8, 8], '다음 틱이 다시 보낸다')
+    assert.deepEqual(
+      events('QUEUE-DROPPED').map((row) => row.pr),
+      [8, 8],
+      '다음 틱이 다시 보낸다',
+    )
   })
 
   test('도는 큐의 차례 기록이 있으면 무엇을 기다리는지 AUTO-MERGE-HELD 한 줄로 남긴다', () => {
@@ -1284,7 +1350,10 @@ test('리뷰 설정(trusted_bots, review_checks)이 없으면 기능 PR 이 아�
   assert.match(output, /AUTO-MERGE-WAIT #1 자동 머지는 queue\.auto_review 의 trusted_bots 나 review_checks 가 필요하다/)
   assert.doesNotMatch(output, /AUTO-MERGE-WAIT #1 기능 /)
   assert.equal(queueCalls().length, 0)
-  assert.deepEqual([...portCalls('pulls.view'), ...portCalls('pulls.viewJson')].filter((call) => String(call.args[0]) === '1'), [])
+  assert.deepEqual(
+    [...portCalls('pulls.view'), ...portCalls('pulls.viewJson')].filter((call) => String(call.args[0]) === '1'),
+    [],
+  )
 })
 
 test('지시서 없는 PR 은 본문에 근거 블록 표시가 있어도 기능 PR 로 보지 않는다', async () => {

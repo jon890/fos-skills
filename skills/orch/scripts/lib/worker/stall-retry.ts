@@ -27,12 +27,7 @@ function readTries(file: string): Tries {
 }
 
 // 보낼 차례면 횟수를 올려 쓰고 true 다. send 가 던지면 올린 횟수는 그대로 둔다(같은 멈춤을 무한히 다시 시도하지 않는다)
-export function retryStalled(
-  repo: string,
-  stall: { dispatch: string; state: string; since: string },
-  limit: number,
-  send: (dispatch: string, body: string) => void,
-): boolean {
+export function retryStalled(repo: string, stall: { dispatch: string; state: string; since: string }, limit: number, send: (dispatch: string, body: string) => void): boolean {
   if (stall.state !== 'error' || limit <= 0) return false
   const dir = join(orchDir(repo), NAMES.state)
   const file = join(dir, 'stall-retries.json')

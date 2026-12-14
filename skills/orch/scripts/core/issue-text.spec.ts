@@ -52,8 +52,12 @@ test('항목이 done 이면 머지된 PR 목록과 함께 완료로 닫는다', 
 })
 
 test('중간 PR 이 머지돼도 항목이 doing 이면 닫지 않고 기록만 고친다', () => {
-  assert.deepEqual(closeDecision({ ...base, item: { id: 'a', status: 'doing', 'merged-pr': '12', 'feature-final-pr': '15' } }),
-    { action: 'update', lastStatus: 'doing', mergedPrs: '12', finalPr: '15' })
+  assert.deepEqual(closeDecision({ ...base, item: { id: 'a', status: 'doing', 'merged-pr': '12', 'feature-final-pr': '15' } }), {
+    action: 'update',
+    lastStatus: 'doing',
+    mergedPrs: '12',
+    finalPr: '15',
+  })
 })
 
 test('보드를 읽지 못한 틱에는 아무것도 하지 않는다', () => {

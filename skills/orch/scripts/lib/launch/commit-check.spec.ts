@@ -127,7 +127,10 @@ describe('걸기', () => {
     rmSync(join(hooks, 'korean-check', 'references', 'korean-style.md'))
     assert.deepEqual(installCommitCheck(wt), { status: 'set', hooks })
     assert.ok(existsSync(join(hooks, 'korean-check', 'references', 'korean-style.md')))
-    assert.deepEqual(readdirNames(gitDir(wt)).filter((name) => name.startsWith('orch-hooks')), ['orch-hooks'])
+    assert.deepEqual(
+      readdirNames(gitDir(wt)).filter((name) => name.startsWith('orch-hooks')),
+      ['orch-hooks'],
+    )
     assert.notEqual(commit(wt, 'doc.md', BANNED).status, 0)
   })
 

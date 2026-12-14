@@ -22,7 +22,7 @@ import { specHold as legacySpecHold } from '../../core/auto-merge.ts'
 export function specHold(text: string): string | null {
   const spec = readSpecFrontmatter(text)
   if (spec.format === 'invalid') throw new Error(specDiagnostics(spec).join('\n'))
-  return spec.format === 'frontmatter' ? spec.meta.merge?.hold ?? null : legacySpecHold(text)
+  return spec.format === 'frontmatter' ? (spec.meta.merge?.hold ?? null) : legacySpecHold(text)
 }
 
 // 줄 머리의 `브랜치: \`x\``. 목록 기호(-, *)와 굵은 글씨(**브랜치:**, **브랜치**:)를 모두 받는다.
@@ -83,10 +83,9 @@ const HUMAN_MERGE = /^(?:머지는\s+(?:사람이|사용자가|담당자가)\s+(
 const LIST_PREFIX = /^\s*(?:(?:[-*]|\d+[.)])\s+)?/
 
 function hasHumanMergeInstruction(visible: string[]): boolean {
-  return visible.some(line => {
+  return visible.some((line) => {
     const permission = PERMISSION.exec(line)?.[1]
-    return HUMAN_MERGE.test(line.replace(LIST_PREFIX, ''))
-      || (permission !== undefined && permission.split(/\.\s+/).some(sentence => HUMAN_MERGE.test(sentence)))
+    return HUMAN_MERGE.test(line.replace(LIST_PREFIX, '')) || (permission !== undefined && permission.split(/\.\s+/).some((sentence) => HUMAN_MERGE.test(sentence)))
   })
 }
 
@@ -114,9 +113,7 @@ export function skipsPrReady(text: string): boolean {
     if (completionLevel && line.includes('준비됨')) return false
   }
   if (spec.format === 'frontmatter') return ['review', 'verify'].includes(spec.meta.kind) || spec.meta.merge?.by === 'human'
-  return selectionsOf(visible.join('\n'))[0]?.row === 'review'
-    || visible.some(line => /^머지하지 않는다(?:[.\s]|$)/.test(line.replace(LIST_PREFIX, '')))
-    || hasHumanMergeInstruction(visible)
+  return selectionsOf(visible.join('\n'))[0]?.row === 'review' || visible.some((line) => /^머지하지 않는다(?:[.\s]|$)/.test(line.replace(LIST_PREFIX, ''))) || hasHumanMergeInstruction(visible)
 }
 
 // no 는 줄 형식에서 `experiment:` 줄, 새 형식에서 프론트매터의 experiment 값이 시작하는 줄이다
@@ -143,11 +140,14 @@ export function experimentOf(text: string): Experiment | null {
   if (!head) problems.push('experiment 이름과 후보 형식이 틀렸다')
   for (const part of (head?.[2] ?? '').split('/')) {
     const m = /^\s*`([^`]+)`\s+`([^`]+)`\s+effort\s+`([^`]+)`\s*$/.exec(part)
-    if (!m) { problems.push('experiment 후보 형식이 틀렸다'); continue }
+    if (!m) {
+      problems.push('experiment 후보 형식이 틀렸다')
+      continue
+    }
     candidates.push({ agent: m[1], model: m[2], effort: m[3] })
   }
   if (candidates.length < 2) problems.push('experiment 후보는 둘 이상이어야 한다')
-  if (new Set(candidates.map(c => JSON.stringify(c))).size !== candidates.length) problems.push('experiment 후보가 겹친다')
+  if (new Set(candidates.map((c) => JSON.stringify(c))).size !== candidates.length) problems.push('experiment 후보가 겹친다')
   return { no, name: head?.[1] ?? '', candidates, problems }
 }
 
@@ -165,24 +165,20 @@ function lines(text: string): string[] {
 // 브랜치 줄들이 가리키는 브랜치 이름. 지시서에 나온 순서이고 겹쳐도 그대로 낸다.
 // 브랜치 줄이 하나여야 하는 쪽(워크트리 만들기)이 같은 줄이 둘인 지시서도 둘로 세게 하려는 것이다.
 function branchLines(text: string): { no: number; branch: string | null }[] {
-  return outsideFences(lines(text)).flatMap((line, index) => BRANCH_FIELD.test(line)
-    ? [{ no: index + 1, branch: BRANCH_LINE.exec(line)?.[1] ?? null }]
-    : [])
+  return outsideFences(lines(text)).flatMap((line, index) => (BRANCH_FIELD.test(line) ? [{ no: index + 1, branch: BRANCH_LINE.exec(line)?.[1] ?? null }] : []))
 }
 
 export function branchesOf(text: string): string[] {
   const spec = readSpecFrontmatter(text)
   if (spec.format === 'frontmatter') return spec.meta.branch ? [spec.meta.branch] : []
   if (spec.format === 'invalid') return []
-  return branchLines(text).flatMap(({ branch }) => branch === null ? [] : [branch])
+  return branchLines(text).flatMap(({ branch }) => (branch === null ? [] : [branch]))
 }
 
 export function launchBranch(text: string): { branch: string } | { no: number; error: string } {
   const spec = readSpecFrontmatter(text)
   if (spec.format === 'invalid') return { no: spec.errors[0].line, error: spec.errors[0].message }
-  if (spec.format === 'frontmatter') return spec.meta.branch
-    ? { branch: spec.meta.branch }
-    : { no: spec.line(['kind']), error: '워크트리를 만들 브랜치를 프론트매터의 `branch` 에 적는다' }
+  if (spec.format === 'frontmatter') return spec.meta.branch ? { branch: spec.meta.branch } : { no: spec.line(['kind']), error: '워크트리를 만들 브랜치를 프론트매터의 `branch` 에 적는다' }
   const found = branchLines(text)
   if (found.length > 1) {
     const labels = found.map(({ no, branch }) => branch ?? `${no}줄(백틱 필요)`)
@@ -363,7 +359,7 @@ export function remoteWithCodex(text: string): { no: number; phrase: string } | 
     const m = PERMISSION.exec(line)
     if (!m) continue
     for (const sentence of m[1].split(/[;!?]|\.(?=\s|$)/)) {
-      const parts = sentence.split(/(,|(?:하고|이고)(?:\s*,\s*|\s+))/).map(part => part.trim())
+      const parts = sentence.split(/(,|(?:하고|이고)(?:\s*,\s*|\s+))/).map((part) => part.trim())
       for (let at = 0; at < parts.length; at += 2) {
         const clause = parts[at]
         const hit = REMOTE.exec(clause)
@@ -403,16 +399,28 @@ function readAll<K extends string>(args: string[], key: K, onFailure: (reason: s
   let cursor: string | null = null
   for (let first = true; first || cursor !== null; first = false) {
     const got = orcaJson<Page<K>>(cursor === null ? args : [...args, '--cursor', cursor])
-    if (!got.ok) { onFailure(got.error); return null }
-    if (typeof got.data !== 'object' || got.data === null) { onFailure(`${args.join(' ')} 의 응답이 객체가 아니다`); return null }
+    if (!got.ok) {
+      onFailure(got.error)
+      return null
+    }
+    if (typeof got.data !== 'object' || got.data === null) {
+      onFailure(`${args.join(' ')} 의 응답이 객체가 아니다`)
+      return null
+    }
     if (first) source = got.data.scope?.source
     const list = got.data[key]
-    if (!Array.isArray(list)) { onFailure(`${args.join(' ')} 의 ${key} 목록이 배열이 아니다`); return null }
+    if (!Array.isArray(list)) {
+      onFailure(`${args.join(' ')} 의 ${key} 목록이 배열이 아니다`)
+      return null
+    }
     for (const row of list) if (typeof row === 'object' && row !== null) rows.push(row as Record<string, unknown>)
     const next = got.data.page?.nextCursor
     cursor = typeof next === 'string' && next ? next : null
     if (cursor !== null) {
-      if (seen.has(cursor)) { onFailure(`${args.join(' ')} 의 cursor 가 반복된다`); return null }
+      if (seen.has(cursor)) {
+        onFailure(`${args.join(' ')} 의 cursor 가 반복된다`)
+        return null
+      }
       seen.add(cursor)
     }
   }
@@ -459,10 +467,11 @@ export function liveSpecPaths(run: string | null, knownWorkers?: Record<string, 
       return null
     }
     const known = new Set(tasks.rows.map((task) => task.id))
-    for (const id of activeTasks) if (!known.has(id)) {
-      onFailure(`살아 있는 dispatch 의 Task ${String(id)} 가 task-list 에 없다`)
-      return null
-    }
+    for (const id of activeTasks)
+      if (!known.has(id)) {
+        onFailure(`살아 있는 dispatch 의 Task ${String(id)} 가 task-list 에 없다`)
+        return null
+      }
   }
   const paths = new Set<string>()
   for (const task of tasks.rows) {
@@ -518,7 +527,10 @@ function scanAllRuns(knownWorkers?: Record<string, unknown>[], onFailure: (reaso
   let cursor: string | null = null
   for (;;) {
     const got = orcaJson<{ runs?: unknown; nextCursor?: unknown }>(['orchestration', 'run-list', '--limit', PAGE_LIMIT, ...(cursor ? ['--cursor', cursor] : [])])
-    if (!got.ok) { onFailure(got.error); return null }
+    if (!got.ok) {
+      onFailure(got.error)
+      return null
+    }
     if (typeof got.data !== 'object' || got.data === null || !Array.isArray(got.data.runs)) {
       onFailure('run-list 의 runs 목록이 배열이 아니다')
       return null
@@ -532,8 +544,14 @@ function scanAllRuns(knownWorkers?: Record<string, unknown>[], onFailure: (reaso
     }
     const next = got.data.nextCursor
     if (next === undefined || next === null || next === '') break
-    if (typeof next !== 'string') { onFailure('run-list 의 cursor 가 문자열이 아니다'); return null }
-    if (seen.has(next)) { onFailure('run-list 의 cursor 가 반복된다'); return null }
+    if (typeof next !== 'string') {
+      onFailure('run-list 의 cursor 가 문자열이 아니다')
+      return null
+    }
+    if (seen.has(next)) {
+      onFailure('run-list 의 cursor 가 반복된다')
+      return null
+    }
     seen.add(next)
     cursor = next
   }
@@ -669,15 +687,10 @@ export function cleanupTrashDir(root = process.env.ORCH_TRASH_ROOT || join(homed
 //   - 지시서를 옮기면(미리 보기는 옮길 것이면) 옆의 첨부 폴더 <지시서 폴더>/<spec- 를 뗀 이름>/ 도 같은 자리로 옮긴다(attachmentOf).
 //     줄은 `지시서 첨부를 휴지통으로 옮길 것 <폴더>`, `지시서 첨부 옮김 <폴더> -> <휴지통>`, 실패는 `지시서 첨부를 남긴다 <폴더>: <이유>` 다.
 //     남긴 지시서의 첨부는 건드리지 않는다
-export function deleteSpecs(opts: {
-  root: string
-  specs: string[]
-  prBodies: string[]
-  live: Set<string> | null
-  mode: { trash: string }
-  apply: boolean
-  log: (line: string) => void
-}): { removed: string[]; kept: { path: string; reason: string }[] } {
+export function deleteSpecs(opts: { root: string; specs: string[]; prBodies: string[]; live: Set<string> | null; mode: { trash: string }; apply: boolean; log: (line: string) => void }): {
+  removed: string[]
+  kept: { path: string; reason: string }[]
+} {
   const { live, mode, apply, log } = opts
   const root = resolve(opts.root)
   const rootReal = realPath(root)
@@ -687,10 +700,7 @@ export function deleteSpecs(opts: {
     kept.push({ path: target, reason })
     log(`${KIND[kind].object} 남긴다 ${target}: ${reason}`)
   }
-  const items = [
-    ...opts.specs.map((target) => ({ target, kind: 'spec' as const })),
-    ...opts.prBodies.map((target) => ({ target, kind: 'pr' as const })),
-  ]
+  const items = [...opts.specs.map((target) => ({ target, kind: 'spec' as const })), ...opts.prBodies.map((target) => ({ target, kind: 'pr' as const }))]
   for (const { target, kind } of items) {
     if (!isFile(target)) continue
     if (live === null) {
@@ -821,7 +831,12 @@ export function featureStagesOf(text: string) {
 
 export function featureSpecTarget(first: string): string | null {
   const match = /^루프를 쓴다\s*\(스펙\s*:\s*(.*?)\s*\)/.exec(first)
-  return match ? match[1].trim().replace(/^`+|`+$/g, '').trim() : null
+  return match
+    ? match[1]
+        .trim()
+        .replace(/^`+|`+$/g, '')
+        .trim()
+    : null
 }
 
 export function featureSpecOf(text: string): string | null {

@@ -318,12 +318,12 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
   const posts = reviewCommentPosts(command, cwd).filter((post) => post.bodies.length > 0)
   if (posts.length === 0) return null
   const confirming = posts.some((post) => post.bodies.some((body) => body.includes(REVIEW_CAP_CONFIRM_PREFIX)))
-  if (confirming && await isWorkerTerminal(Date.now() + WORKER_MS)) return CONFIRM_DENIAL
+  if (confirming && (await isWorkerTerminal(Date.now() + WORKER_MS))) return CONFIRM_DENIAL
   let comments: string[] = []
   let limit = DEFAULT_REVIEW_MAX_ROUNDS
   try {
     const review = autoMergeConfig(loadConfig(cwd)).review
-    comments = (review?.trustedBots ?? []).flatMap((bot) => bot.requestComment ? [bot.requestComment] : [])
+    comments = (review?.trustedBots ?? []).flatMap((bot) => (bot.requestComment ? [bot.requestComment] : []))
     limit = review?.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS
   } catch {
     return null

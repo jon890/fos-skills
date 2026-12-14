@@ -63,8 +63,26 @@ import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { findReceivingMain, resolveReceiver, runAlive } from '../lib/coordinator/main-coordinator.ts'
 import { shQuote } from '../lib/py.ts'
 import {
-  allocateNumber, answerRequest, boardLines, listRequests, newRecord, openRequest, parseRequestId, readDelivery, readRequestStrict,
-  changeRequestScope, registerDelivery, repoName, requestId, requestName, requestNotice, requestResponse, requestText, retryDelivery, sendNotice, validResult,
+  allocateNumber,
+  answerRequest,
+  boardLines,
+  listRequests,
+  newRecord,
+  openRequest,
+  parseRequestId,
+  readDelivery,
+  readRequestStrict,
+  changeRequestScope,
+  registerDelivery,
+  repoName,
+  requestId,
+  requestName,
+  requestNotice,
+  requestResponse,
+  requestText,
+  retryDelivery,
+  sendNotice,
+  validResult,
 } from '../lib/coordinator/requests.ts'
 
 const USAGE = [
@@ -99,10 +117,21 @@ class RequestFailure extends Error {
   }
 }
 
-const OPTIONS = { ...MAIN_GUARD_OPTIONS,
-  to: { type: 'string' }, title: { type: 'string' }, body: { type: 'string' }, 'body-file': { type: 'string' },
-  repo: { type: 'string' }, run: { type: 'string' }, id: { type: 'string' }, reason: { type: 'string' }, open: { type: 'boolean' }, notice: { type: 'boolean' },
-  'delivery-id': { type: 'string' }, 'after-version': { type: 'string' }, json: { type: 'boolean' },
+const OPTIONS = {
+  ...MAIN_GUARD_OPTIONS,
+  to: { type: 'string' },
+  title: { type: 'string' },
+  body: { type: 'string' },
+  'body-file': { type: 'string' },
+  repo: { type: 'string' },
+  run: { type: 'string' },
+  id: { type: 'string' },
+  reason: { type: 'string' },
+  open: { type: 'boolean' },
+  notice: { type: 'boolean' },
+  'delivery-id': { type: 'string' },
+  'after-version': { type: 'string' },
+  json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const
 const SCOPE_VERBS = ['propose-scope', 'answer-scope', 'mark-scope-applied']
@@ -134,9 +163,20 @@ function bodyOf(values: Values): string {
 }
 
 type Values = Partial<Record<keyof typeof OPTIONS | keyof typeof FINISH_OPTIONS | keyof typeof SCOPE_OPTIONS, string | boolean>> & {
-  body?: string; 'body-file'?: string; to?: string; repo?: string; run?: string; title?: string;
-  id?: string; 'delivery-id'?: string; 'after-version'?: string;
-  'scope-version'?: string; 'result-file'?: string; 'proposal-id'?: string; decision?: string; reason?: string;
+  body?: string
+  'body-file'?: string
+  to?: string
+  repo?: string
+  run?: string
+  title?: string
+  id?: string
+  'delivery-id'?: string
+  'after-version'?: string
+  'scope-version'?: string
+  'result-file'?: string
+  'proposal-id'?: string
+  decision?: string
+  reason?: string
 }
 
 function required(value: string | undefined, name: string): string {
@@ -145,7 +185,7 @@ function required(value: string | undefined, name: string): string {
 }
 
 function checkOptions(values: Values, allowed: (keyof Values)[]): void {
-  const unexpected = Object.keys(values).find(key => !allowed.includes(key as keyof Values))
+  const unexpected = Object.keys(values).find((key) => !allowed.includes(key as keyof Values))
   if (unexpected) throw new Usage(`이 명령에서는 --${unexpected} 를 받지 않는다`)
 }
 
@@ -195,7 +235,7 @@ function receiverMain(repo: string, readOnly = false, number?: number): void {
     const who = caller.run === null ? callerRun() : caller
     if (who.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-CALLER-UNKNOWN', who.error)
     // 요청을 받은 메인(기록의 to_run)이면 허용한다. 보내기가 고른 메인과 같다. 그 메인이 끝났을 때만 맡은 메인 판정으로 넘긴다
-    const toRun = number === undefined ? null : readRequestStrict(repo, number)?.to_run ?? null
+    const toRun = number === undefined ? null : (readRequestStrict(repo, number)?.to_run ?? null)
     if (who.run !== null && toRun !== null && who.run === toRun) return
     if (toRun !== null && runAlive(toRun) !== false) throw new RequestFailure(1, 'NOT-MAIN', `요청을 받은 메인 ${toRun} 에서 호출한다`)
     const covering = who.run === null ? null : findReceivingMain(repo, repo).main
@@ -214,13 +254,18 @@ function scope(verb: string, values: Values): number {
   let action: Parameters<typeof changeRequestScope>[2]
   if (proposing) {
     checkOptions(values, ['id', 'to', 'repo', 'run', 'proposal-id', 'scope-version', 'body-file', 'json'])
-    action = { kind: 'propose', id: required(values['proposal-id'], 'proposal-id'), scopeVersion: scopeVersion(values['scope-version']),
-      body: bodyOf(values).replace(/\r\n?/g, '\n').trim(), senderRepo: source, senderRun: required(values.run, 'run') }
+    action = {
+      kind: 'propose',
+      id: required(values['proposal-id'], 'proposal-id'),
+      scopeVersion: scopeVersion(values['scope-version']),
+      body: bodyOf(values).replace(/\r\n?/g, '\n').trim(),
+      senderRepo: source,
+      senderRun: required(values.run, 'run'),
+    }
   } else if (verb === 'answer-scope') {
     checkOptions(values, ['id', 'repo', 'run', 'proposal-id', 'decision', 'reason', 'json'])
     if (values.decision !== 'accept' && values.decision !== 'reject') throw new Usage('--decision 에 accept 또는 reject 를 준다')
-    action = { kind: 'answer', id: required(values['proposal-id'], 'proposal-id'), decision: values.decision === 'accept' ? 'accepted' : 'rejected',
-      reason: required(values.reason, 'reason').trim() }
+    action = { kind: 'answer', id: required(values['proposal-id'], 'proposal-id'), decision: values.decision === 'accept' ? 'accepted' : 'rejected', reason: required(values.reason, 'reason').trim() }
   } else {
     checkOptions(values, ['id', 'repo', 'scope-version', 'json'])
     action = { kind: 'apply', scopeVersion: scopeVersion(values['scope-version']) }
@@ -294,7 +339,7 @@ function get(values: Values): number {
   const repoArg = required(values.repo, 'repo')
   const number = id === undefined ? null : parseRequestId(id)
   if (id !== undefined && (number === null || !Number.isSafeInteger(number) || number < 1)) throw new Usage('--id 에 요청 번호를 준다')
-  if (to !== undefined && ((id === undefined) === (deliveryId === undefined))) throw new Usage('--id 와 --delivery-id 가운데 하나를 준다')
+  if (to !== undefined && (id === undefined) === (deliveryId === undefined)) throw new Usage('--id 와 --delivery-id 가운데 하나를 준다')
   const version = rawVersion === undefined ? null : Number(rawVersion)
   if (rawVersion !== undefined && (!/^\d+$/.test(rawVersion) || !Number.isSafeInteger(version))) throw new Usage('--after-version 에 0 이상의 정수를 준다')
   if (to === undefined) {
@@ -363,7 +408,9 @@ function send(values: Values): number {
   }
   out(`REQUEST-SENT ${record.id} repo=${toRepo} main=${main.run}${via ? ` via=${via}` : ''} ${requestName(record)}`)
   if (fromRun === null) {
-    out(`  보낸 세션에 Run 이 없어 답 알림은 오지 않는다. 받는 저장소의 요청 목록에서 확인한다: ${orchWord()} request list --repo ${shQuote(toRepo)}, ${orchWord()} request get --repo ${shQuote(toRepo)} --id ${record.number} --json`)
+    out(
+      `  보낸 세션에 Run 이 없어 답 알림은 오지 않는다. 받는 저장소의 요청 목록에서 확인한다: ${orchWord()} request list --repo ${shQuote(toRepo)}, ${orchWord()} request get --repo ${shQuote(toRepo)} --id ${record.number} --json`,
+    )
   }
   for (const line of boardLines(opened.boards)) out(line)
   return 0
@@ -386,12 +433,18 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
   let resultFile
   if (filename !== undefined) {
     const raw = readFileSync(resolve(filename), 'utf8')
-    try { resultFile = JSON.parse(raw) as unknown } catch { throw new Usage('--result-file 의 JSON 을 읽을 수 없다') }
+    try {
+      resultFile = JSON.parse(raw) as unknown
+    } catch {
+      throw new Usage('--result-file 의 JSON 을 읽을 수 없다')
+    }
     if (!validResult(resultFile)) throw new Usage('--result-file 에 merged_prs, deployment, summary 를 준다')
   }
   const config = action === 'done' && resultFile ? rawSection(loadConfig(repo), 'finish') : {}
   const result = answerRequest(repo, number, action, reason, values.run ?? null, new Date().toISOString(), {
-    scopeVersion: version, result: resultFile, deploymentRequired: Boolean(config.deploy_workflow || config.deploy_branch),
+    scopeVersion: version,
+    result: resultFile,
+    deploymentRequired: Boolean(config.deploy_workflow || config.deploy_branch),
   })
   if (!result.ok) {
     if (result.code === 2) {

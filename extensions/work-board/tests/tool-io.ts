@@ -7,10 +7,12 @@ export type ToolIo = { stdout(text: string): void; stderr(text: string): void }
 export type ToolMain = (argv: string[], io: ToolIo) => number
 
 // 저장소 밖 폴더에서 부른 git 처럼 128 로 끝난다. 다른 명령은 others 가 답한다
-export function noRepoGit(others: (argv: string[]) => RunResult = (argv) => { throw new Error(`가짜가 모르는 명령: ${argv.join(' ')}`) }) {
-  return (argv: string[]): RunResult => argv[0] === 'git'
-    ? { code: 128, stdout: '', stderr: 'fatal: not a git repository\n', timedOut: false }
-    : others(argv)
+export function noRepoGit(
+  others: (argv: string[]) => RunResult = (argv) => {
+    throw new Error(`가짜가 모르는 명령: ${argv.join(' ')}`)
+  },
+) {
+  return (argv: string[]): RunResult => (argv[0] === 'git' ? { code: 128, stdout: '', stderr: 'fatal: not a git repository\n', timedOut: false } : others(argv))
 }
 
 // env 의 값이 undefined 인 키는 부르는 동안 지운다
@@ -23,12 +25,24 @@ export function withEnv<T>(env: Record<string, string | undefined>, action: () =
     }
   }
   apply(env)
-  try { return action() } finally { apply(before) }
+  try {
+    return action()
+  } finally {
+    apply(before)
+  }
 }
 
 export function callTool(main: ToolMain, argv: string[], opts: { env?: Record<string, string | undefined>; run?: (argv: string[]) => RunResult } = {}): ToolResult {
-  let stdout = '', stderr = ''
-  const io: ToolIo = { stdout: (text) => { stdout += text }, stderr: (text) => { stderr += text } }
+  let stdout = '',
+    stderr = ''
+  const io: ToolIo = {
+    stdout: (text) => {
+      stdout += text
+    },
+    stderr: (text) => {
+      stderr += text
+    },
+  }
   const code = withEnv(opts.env ?? {}, () => withRun(opts.run ?? noRepoGit(), () => main(argv, io)))
   return { code, stdout, stderr }
 }

@@ -155,8 +155,11 @@ export async function lockQueue(state: StepState): Promise<void> {
     const signal = stopping()
     if (signal) throw new Usage(`QUEUE-WAIT ${signal} 를 받아 큐 대기를 끝냈다`)
     let token: string | null
-    try { token = acquireQueueLock(lock) }
-    catch (error) { throw new Usage(`QUEUE-CHECK-FAILED 큐 잠금을 확인하지 못했다: ${(error as Error).message}`) }
+    try {
+      token = acquireQueueLock(lock)
+    } catch (error) {
+      throw new Usage(`QUEUE-CHECK-FAILED 큐 잠금을 확인하지 못했다: ${(error as Error).message}`)
+    }
     if (token) {
       state.queueLock = lock
       state.queueLockToken = token

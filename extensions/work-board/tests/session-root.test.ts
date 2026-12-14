@@ -39,13 +39,25 @@ async function start($, on, launch: string, moved: string) {
     }
     return { value: { exitCode: 1, stdout: '', stderr: '없음' } }
   })
-  on('fs.exists', (_, e) => { seen.reads.push(e.path); return { value: Object.hasOwn(BOARDS, e.path) } })
-  on('fs.read', (_, e) => { seen.reads.push(e.path); return { value: BOARDS[e.path] ?? '' } })
+  on('fs.exists', (_, e) => {
+    seen.reads.push(e.path)
+    return { value: Object.hasOwn(BOARDS, e.path) }
+  })
+  on('fs.read', (_, e) => {
+    seen.reads.push(e.path)
+    return { value: BOARDS[e.path] ?? '' }
+  })
   on('clock.now', () => ({ value: Date.parse('2026-11-26T10:05:00+09:00') }))
   on('clock.every', () => ({ value: undefined }))
   on('clock.after', () => ({ value: undefined }))
-  on('ui.status', (_, e) => { seen.statuses.push(e.text); return { value: undefined } })
-  on('ui.toast', (_, e) => { seen.toasts.push(e.text); return { value: undefined } })
+  on('ui.status', (_, e) => {
+    seen.statuses.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.toast', (_, e) => {
+    seen.toasts.push(e.text)
+    return { value: undefined }
+  })
   await $.session.start({ cwd: moved, surface: 'terminal', isInteractive: true })
   return seen
 }

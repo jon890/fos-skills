@@ -68,7 +68,9 @@ const CANCELLED_ONLY = '취소만 있음'
 function failuresForNotice(ctx: Context, pr: OwnPr, failed: CiCheck[]): CiCheck[] {
   const name = ctx.holdCheck
   if (name === null || !failed.some((check) => check.name === name)) return failed
-  const viewed = jsonResult<{ body?: unknown; headRefOid?: unknown }>(github().pulls.viewJson(String(pr.number), 'body,headRefOid', { cwd: ctx.repo, cache: false, repo: `${pr.host}/${pr.slug}`, repoFirst: true }))
+  const viewed = jsonResult<{ body?: unknown; headRefOid?: unknown }>(
+    github().pulls.viewJson(String(pr.number), 'body,headRefOid', { cwd: ctx.repo, cache: false, repo: `${pr.host}/${pr.slug}`, repoFirst: true }),
+  )
   if (!viewed.ok) {
     log(`orch-loop: #${pr.number} 의 머지 보류 줄을 확인하지 못했다`)
     return failed
@@ -82,8 +84,7 @@ function failuresForNotice(ctx: Context, pr: OwnPr, failed: CiCheck[]): CiCheck[
 // 읽지 못하면 한도로 보지 않는다. 고칠 실패로 알리는 쪽이 실패를 숨기는 쪽보다 낫다
 function reviewQuotaOf(ctx: Context, pr: OwnPr, failed: CiCheck[]): { names: string[]; resets: string[] } {
   const configured = ctx.autoMerge.review?.checks ?? []
-  const rows = failed.filter((check) => reviewCheckName(check.name, configured))
-    .map((check) => ({ name: check.name, status: check.status, conclusion: check.conclusion, detailsUrl: check.url }))
+  const rows = failed.filter((check) => reviewCheckName(check.name, configured)).map((check) => ({ name: check.name, status: check.status, conclusion: check.conclusion, detailsUrl: check.url }))
   if (rows.length === 0) return { names: [], resets: [] }
   try {
     return readReviewQuotaDetail(ctx.repo, pr.host, pr.slug, rows)
@@ -182,7 +183,7 @@ async function watchCi(
       continue
     }
     judgedNames.set(pr.number, names.names)
-    const runs = hasCancelled(currentChecks(pr.rollup, pr.head)) ? readHeadRuns(ctx.repo, pr.host, pr.slug, pr.head) ?? [] : []
+    const runs = hasCancelled(currentChecks(pr.rollup, pr.head)) ? (readHeadRuns(ctx.repo, pr.host, pr.slug, pr.head) ?? []) : []
     const judged = ciState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)
     // 최신화는 필수 체크만 본다(refresh.ts 머리 주석의 「최신화」). 알림은 지금처럼 state 로 판정한다
     const required = requiredCiState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)
@@ -226,9 +227,12 @@ async function watchCi(
             log(`orch-loop: base CI 를 확인하지 못했다: ${oneLine(e)}`)
           }
         }
-        told = cancelled ? { text: CANCELLED_ONLY, run: runOfPr(ctx, pr, lookup) }
-          : fixable.length === 0 ? { text: quotaOnlyText(quota.resets), run: runOfPr(ctx, pr, lookup) }
-            : baseFailed ? { text: `${pr.base} 도 실패`, run: runOfPr(ctx, pr, lookup) }
+        told = cancelled
+          ? { text: CANCELLED_ONLY, run: runOfPr(ctx, pr, lookup) }
+          : fixable.length === 0
+            ? { text: quotaOnlyText(quota.resets), run: runOfPr(ctx, pr, lookup) }
+            : baseFailed
+              ? { text: `${pr.base} 도 실패`, run: runOfPr(ctx, pr, lookup) }
               : await tellWorker(ctx, pr, fixable, lookup, quota)
         if (fixable.length > 0 && quotaNames.length > 0) told.text += `; 리뷰 계정 한도: ${quotaNames.join(', ')}(${resetText(quota.resets)})`
       } catch (e) {

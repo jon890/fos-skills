@@ -3,13 +3,36 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  candidates, DEFAULT_INSTANCE_MAX, DEFAULT_WAIT_MIN, dueFeatures, eligibility, machineDistribute, machineDistributeProblems, pickInstance, repoDistribute,
-  RETRY_MS, retryAction, specLocalRefs, summaryHead, summaryText, type Facts, type Instance, type WaitRow, type Waiting,
+  candidates,
+  DEFAULT_INSTANCE_MAX,
+  DEFAULT_WAIT_MIN,
+  dueFeatures,
+  eligibility,
+  machineDistribute,
+  machineDistributeProblems,
+  pickInstance,
+  repoDistribute,
+  RETRY_MS,
+  retryAction,
+  specLocalRefs,
+  summaryHead,
+  summaryText,
+  type Facts,
+  type Instance,
+  type WaitRow,
+  type Waiting,
 } from './distribute.ts'
 
 const MIN = 60_000
 const NOW = 1_800_000_000_000
-const row = (id: string, minutesAgo: number, extra: Partial<WaitRow> = {}): WaitRow => ({ id, command: 'launch', args: ['--spec', `${id}.md`], registeredAt: NOW - minutesAgo * MIN, item: 'feat-a', ...extra })
+const row = (id: string, minutesAgo: number, extra: Partial<WaitRow> = {}): WaitRow => ({
+  id,
+  command: 'launch',
+  args: ['--spec', `${id}.md`],
+  registeredAt: NOW - minutesAgo * MIN,
+  item: 'feat-a',
+  ...extra,
+})
 const waiting = (rows: WaitRow[], item: string | null = 'feat-a'): Waiting => ({ item, rows, registeredAt: Math.min(...rows.map((r) => r.registeredAt)) })
 const FREE: Facts = { working: false, dirty: false, received: [], holder: 'self', handoff: null }
 const inst = (id: string, max = 2): Instance => ({ id, max })
@@ -39,7 +62,11 @@ describe('분배 설정', () => {
   test('머신 설정에 적지 않은 값은 인스턴스 상한 2, 대기 10분이고 절이 없으면 인스턴스가 없다', () => {
     assert.deepEqual(machineDistribute(undefined), { instances: [], waitMin: DEFAULT_WAIT_MIN })
     assert.deepEqual(machineDistribute({ instances: [{ id: 'env-b' }, { id: 'env-h', max: 1, unattended: true }], wait_min: 3 }), {
-      instances: [{ id: 'env-b', max: DEFAULT_INSTANCE_MAX }, { id: 'env-h', max: 1 }], waitMin: 3,
+      instances: [
+        { id: 'env-b', max: DEFAULT_INSTANCE_MAX },
+        { id: 'env-h', max: 1 },
+      ],
+      waitMin: 3,
     })
     assert.equal(DEFAULT_INSTANCE_MAX, 2)
     assert.equal(DEFAULT_WAIT_MIN, 10)
@@ -59,15 +86,25 @@ describe('분배 설정', () => {
   test('후보는 저장소가 고른 순서, 없으면 머신 설정 순서이고 경계가 허용하고 등록한 상대만 남는다', () => {
     const machine = [inst('env-b'), inst('env-h'), inst('env-x')]
     const all = { allowed: ['env-b', 'env-h', 'env-x'], registered: ['env-b', 'env-h', 'env-x'] }
-    assert.deepEqual(candidates({ machine, picked: null, ...all }).list.map((r) => r.id), ['env-b', 'env-h', 'env-x'], '머신 설정 순서')
-    assert.deepEqual(candidates({ machine, picked: ['env-h', 'env-b'], ...all }).list.map((r) => r.id), ['env-h', 'env-b'], '저장소 설정 순서')
+    assert.deepEqual(
+      candidates({ machine, picked: null, ...all }).list.map((r) => r.id),
+      ['env-b', 'env-h', 'env-x'],
+      '머신 설정 순서',
+    )
+    assert.deepEqual(
+      candidates({ machine, picked: ['env-h', 'env-b'], ...all }).list.map((r) => r.id),
+      ['env-h', 'env-b'],
+      '저장소 설정 순서',
+    )
     const cut = candidates({ machine, picked: ['env-b', 'env-h', 'env-x', 'env-none'], allowed: ['env-b', 'env-x'], registered: ['env-b', 'env-h'] })
-    assert.deepEqual(cut.list.map((r) => r.id), ['env-b'])
-    assert.deepEqual(cut.dropped.map((r) => `${r.id} ${r.why}`), [
-      'env-h 머신 정책이 이 저장소에 허용한 상대가 아니다',
-      'env-x 저장소 경계 설정에 등록한 상대가 아니다',
-      'env-none 머신 설정 distribute.instances 에 없다',
-    ])
+    assert.deepEqual(
+      cut.list.map((r) => r.id),
+      ['env-b'],
+    )
+    assert.deepEqual(
+      cut.dropped.map((r) => `${r.id} ${r.why}`),
+      ['env-h 머신 정책이 이 저장소에 허용한 상대가 아니다', 'env-x 저장소 경계 설정에 등록한 상대가 아니다', 'env-none 머신 설정 distribute.instances 에 없다'],
+    )
   })
 })
 
@@ -77,17 +114,27 @@ describe('기다린 기능 고르기', () => {
     rows[0].registeredAt = NOW - 10 * MIN + 1
     assert.deepEqual(dueFeatures(rows, NOW, 10), [])
     rows[0].registeredAt = NOW - 10 * MIN
-    assert.deepEqual(dueFeatures(rows, NOW, 10).map((w) => w.item), ['feat-a'])
+    assert.deepEqual(
+      dueFeatures(rows, NOW, 10).map((w) => w.item),
+      ['feat-a'],
+    )
   })
 
   test('같은 기능의 띄우기는 하나로 묶고 가장 이른 등록 시각으로 본다. 결과가 붙었거나 선점된 항목은 뺀다', () => {
     const rows = [
-      row('late', 2, { item: 'feat-b' }), row('b-old', 30, { item: 'feat-b' }),
-      row('a', 20), row('done', 50, { item: 'feat-c', outcome: { kind: 'x', text: 'y' } }), row('claimed', 50, { item: 'feat-d', claimedAt: NOW }),
+      row('late', 2, { item: 'feat-b' }),
+      row('b-old', 30, { item: 'feat-b' }),
+      row('a', 20),
+      row('done', 50, { item: 'feat-c', outcome: { kind: 'x', text: 'y' } }),
+      row('claimed', 50, { item: 'feat-d', claimedAt: NOW }),
       row('free', 40, { item: undefined }),
     ]
     const due = dueFeatures(rows, NOW, 10)
-    assert.deepEqual(due.map((w) => `${w.item ?? '-'}:${w.rows.map((r) => r.id).join('+')}`), ['-:free', 'feat-b:late+b-old', 'feat-a:a'], '등록 순서. 보드 항목이 없는 띄우기는 한 줄짜리 묶음이다')
+    assert.deepEqual(
+      due.map((w) => `${w.item ?? '-'}:${w.rows.map((r) => r.id).join('+')}`),
+      ['-:free', 'feat-b:late+b-old', 'feat-a:a'],
+      '등록 순서. 보드 항목이 없는 띄우기는 한 줄짜리 묶음이다',
+    )
   })
 
   const refusals: Array<[string, Waiting, Facts, string | null]> = [
@@ -117,7 +164,10 @@ describe('기다린 기능 고르기', () => {
 describe('인스턴스 고르기', () => {
   test('순서대로 보고 상한이 남은 첫 인스턴스를 고른다', () => {
     const list = [inst('env-b', 2), inst('env-h', 1)]
-    const id = (counts: Record<string, number>) => { const got = pickInstance(list, counts); return 'instance' in got ? got.instance.id : got.reason }
+    const id = (counts: Record<string, number>) => {
+      const got = pickInstance(list, counts)
+      return 'instance' in got ? got.instance.id : got.reason
+    }
     assert.equal(id({}), 'env-b')
     assert.equal(id({ 'env-b': 1 }), 'env-b', '상한 2 가운데 하나가 남았다')
     assert.equal(id({ 'env-b': 2 }), 'env-h', '첫 인스턴스가 차면 다음을 본다')
@@ -134,8 +184,16 @@ describe('인스턴스 고르기', () => {
 
   test('사람 없는 인스턴스도 단계와 관계없이 상한만으로 고르고 needs-decision 이유는 없다', () => {
     // 머신 설정에 unattended 를 적은 인스턴스도 읽으면 같은 꼴이다. 단계 조건이 없으므로 첫 인스턴스부터 상한만 본다
-    const list = machineDistribute({ instances: [{ id: 'env-h', max: 2, unattended: true }, { id: 'env-b', max: 2 }] }).instances
-    const id = (counts: Record<string, number>) => { const got = pickInstance(list, counts); return 'instance' in got ? got.instance.id : got.reason }
+    const list = machineDistribute({
+      instances: [
+        { id: 'env-h', max: 2, unattended: true },
+        { id: 'env-b', max: 2 },
+      ],
+    }).instances
+    const id = (counts: Record<string, number>) => {
+      const got = pickInstance(list, counts)
+      return 'instance' in got ? got.instance.id : got.reason
+    }
     assert.equal(id({}), 'env-h', '사람 없는 인스턴스가 첫 순서면 그대로 고른다')
     assert.equal(id({ 'env-h': 2 }), 'env-b')
     assert.equal(id({ 'env-b': 2, 'env-h': 2 }), 'full', '모두 차면 full 이고 needs-decision 은 없다')
@@ -146,7 +204,9 @@ describe('지시서가 가리키는 로컬 파일', () => {
   test('본문의 절대 경로와 홈 경로 가운데 이 맥에만 있는 것만 처음 나온 순서로 내고, 프론트매터와 URL 은 보지 않는다', () => {
     const local = new Set(['/home/me/.orch/handoff/a.md', '~/notes/b.md'])
     const text = [
-      '---', 'common: "/home/me/.orch/handoff/a.md"', '---',
+      '---',
+      'common: "/home/me/.orch/handoff/a.md"',
+      '---',
       '근거는 /home/me/.orch/handoff/a.md 와 `~/notes/b.md`, 그리고 /home/me/.orch/handoff/a.md. 이다.',
       '링크 https://example.com/home/me/.orch/handoff/a.md 와 명령 /fos-skills:orch, 시스템 경로 /bin/sh 는 아니다.',
     ].join('\n')
@@ -156,7 +216,11 @@ describe('지시서가 가리키는 로컬 파일', () => {
       return local.has(path)
     })
     assert.deepEqual(found, ['/home/me/.orch/handoff/a.md', '~/notes/b.md'])
-    assert.equal(asked.some((path) => path.includes('example.com')), false, 'URL 안의 경로는 묻지 않는다')
+    assert.equal(
+      asked.some((path) => path.includes('example.com')),
+      false,
+      'URL 안의 경로는 묻지 않는다',
+    )
   })
 
   test('저장소 상대 경로도 경로로 보고 판정에 넘긴다', () => {
@@ -171,7 +235,10 @@ describe('지시서가 가리키는 로컬 파일', () => {
   })
 
   test('가리키는 로컬 파일이 없으면 빈 목록이다', () => {
-    assert.deepEqual(specLocalRefs('저장소 안의 skills/orch/SKILL.md 만 가리킨다.', () => false), [])
+    assert.deepEqual(
+      specLocalRefs('저장소 안의 skills/orch/SKILL.md 만 가리킨다.', () => false),
+      [],
+    )
   })
 })
 

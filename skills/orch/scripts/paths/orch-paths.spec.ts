@@ -90,13 +90,15 @@ describe('orch_paths.ts', () => {
   })
 
   test('모르는 이름과 이름이 없는 호출은 사용법 오류(2)다', () => {
-    for (const args of [['--repo', repo, 'nope'], ['--repo', repo]]) {
+    for (const args of [
+      ['--repo', repo, 'nope'],
+      ['--repo', repo],
+    ]) {
       const r = cmd('orch_paths.ts', args)
       assert.equal(r.code, 2, `${args.join(' ')}: ${r.stdout}${r.stderr}`)
       assert.equal(r.stdout, '')
     }
   })
-
 })
 
 describe('옛 구조', () => {
@@ -179,7 +181,10 @@ describe('.omc 가 없는 저장소의 띄우기 준비', () => {
     const overlay = cmd('orch_paths.ts', ['--repo', repo, '--ensure', 'overlay']).stdout.trim()
     writeFileSync(overlay, '# 오버레이\n\n- 검증: `src/app.py` 를 고친 뒤 테스트를 돌린다\n')
     spec = join(cmd('orch_paths.ts', ['--repo', repo, '--ensure', 'specs']).stdout.trim(), 'spec-feat-a.md')
-    writeFileSync(spec, '# 일\n\n브랜치: `feat/a`\n허락: push 를 허락했다.\nworker 선택: `claude` `m` effort `기본`. 행: impl-planned. 이유: 테스트. 후보 밖: 경로 검사에 쓰는 가짜 모델.\n\n## 담당\n\n- `src/app.py` 의 `run()`\n\n## 할 일\n\n루프 없이: 테스트 지시서다\n')
+    writeFileSync(
+      spec,
+      '# 일\n\n브랜치: `feat/a`\n허락: push 를 허락했다.\nworker 선택: `claude` `m` effort `기본`. 행: impl-planned. 이유: 테스트. 후보 밖: 경로 검사에 쓰는 가짜 모델.\n\n## 담당\n\n- `src/app.py` 의 `run()`\n\n## 할 일\n\n루프 없이: 테스트 지시서다\n',
+    )
   })
 
   test('지시서 검사, 첫 지시 줄, 워크트리 만들기가 .omc 없이 돈다', () => {

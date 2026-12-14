@@ -60,7 +60,16 @@ export function makeRepo(files: Record<string, string>, opts: { orch?: { config?
 }
 
 export function initEnv(repo: Repo, rules: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...GIT_ISOLATION, GH: repo.gh, FAKE_RULES: rules, FAKE_GH_LOG: repo.log, ORCH_OUTPUT: '', CLAUDE_CONFIG_DIR: join(repo.tmp, 'no-profile'), SPEC_TEMPLATE: TEMPLATE }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...GIT_ISOLATION,
+    GH: repo.gh,
+    FAKE_RULES: rules,
+    FAKE_GH_LOG: repo.log,
+    ORCH_OUTPUT: '',
+    CLAUDE_CONFIG_DIR: join(repo.tmp, 'no-profile'),
+    SPEC_TEMPLATE: TEMPLATE,
+  }
   delete env.ORCH_DIR
   return env
 }

@@ -8,9 +8,19 @@ import { itemOf, kindOf, seed, tx, type BoardOp } from './board-tx.ts'
 
 type Row = { id: string; prs: { repo: string; number: number }[] }
 const step = (text: string, done = false) => ({ text, done })
-const THREE = ([[1, '저장', []], [2, '화면', [1]], [3, '알림', [1, 2]]] as const).map(([number, name, predecessors]) => ({ number, name, requirements: [`REQ${number}`], predecessors }))
+const THREE = (
+  [
+    [1, '저장', []],
+    [2, '화면', [1]],
+    [3, '알림', [1, 2]],
+  ] as const
+).map(([number, name, predecessors]) => ({ number, name, requirements: [`REQ${number}`], predecessors }))
 const designItem = () => ({
-  id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': '/repo', pr: 77,
+  id: 'a',
+  status: 'doing',
+  feature: 'docs/features/a',
+  'feature-repo': '/repo',
+  pr: 77,
   workers: [{ worktree: 'd', role: 'impl', pr: 77, 'feature-steps': '2', status: 'done' }],
   details: [step('1. 기능 spec', true), step('2. 기능 technical-design')],
 })
@@ -40,94 +50,124 @@ const PATHS: Record<string, BoardOp[]> = {
   '단계 없는 경로로 새 브랜치를 2번 줄에 배정하면': [add('follow', 'bw2', { prRow: '2' })],
   '단계 없는 경로로 PR #150 을 주며 2번 줄에 배정하면': [add('follow', 'bw', { prRow: '2', pr: '150' })],
   'pr-row --assign 으로 2번 줄에 배정하면': [{ kind: 'pr-row', id: 'a', number: 2, assign: 'w' }],
-  'pr-row --assign 의 자동 반영을 되돌리면': [{ kind: 'pr-row', id: 'a', number: 2, assign: 'w', auto: { kind: 'link', pr: '150', extend: false } }, { kind: 'undo', id: 'a' }],
+  'pr-row --assign 의 자동 반영을 되돌리면': [
+    { kind: 'pr-row', id: 'a', number: 2, assign: 'w', auto: { kind: 'link', pr: '150', extend: false } },
+    { kind: 'undo', id: 'a' },
+  ],
   '단계 줄로 일하는 설계 worker 로 다시 띄우면': [add('impl', 'bw', { featureStages: ['기능 technical-design'] })],
 }
 
 // 칸 순서: pr-row, pr-row-lost, feature-steps, feature-report, pr, 줄 r1~r3 에 걸린 PR, 마지막 명령이 거절되는가
 type Want = [string | null, boolean | null, string | null, string | null, number | null, number[][], boolean?]
 const WANT: [string, Want[]][] = [
-  ['기능 단계 경로로 2번 줄에 배정하면', [
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[101], [], []]],
-    ['r2', null, null, null, 102, [[], [102], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-  ]],
-  ['기능 단계 경로로 새 브랜치를 2번 줄에 배정하면', [
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[101], [], []]],
-    ['r2', null, null, null, null, [[], [102], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-  ]],
-  ['기능 단계 경로로 PR #150 을 주며 2번 줄에 배정하면', [
-    ['r2', null, null, null, 150, [[], [150], []]],
-    ['r2', null, null, null, 150, [[101], [150], []]],
-    ['r2', null, null, null, 150, [[], [102, 150], []]],
-    ['r2', null, null, null, 150, [[], [150], []]],
-    ['r2', null, null, null, 150, [[], [150], []]],
-    ['r2', null, null, null, 150, [[], [150], []]],
-    ['r2', null, null, null, 150, [[], [150], []]],
-  ]],
-  ['단계 없는 경로로 2번 줄에 배정하면', [
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[101], [], []]],
-    ['r2', null, null, null, 102, [[], [102], []]],
-    ['r2', null, null, null, 103, [[], [103], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, 104, [[], [104], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-  ]],
-  ['단계 없는 경로로 새 브랜치를 2번 줄에 배정하면', [
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[101], [], []]],
-    ['r2', null, null, null, null, [[], [102], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-  ]],
-  ['단계 없는 경로로 PR #150 을 주며 2번 줄에 배정하면', [
-    ['r2', null, null, null, 150, [[], [150], []]],
-    ['r2', null, null, null, 150, [[101], [150], []]],
-    ['r2', null, null, null, 150, [[], [102, 150], []]],
-    ['r2', null, null, null, 150, [[], [150], []]],
-    ['r2', null, null, null, 150, [[], [150], []]],
-    ['r2', null, null, null, 150, [[], [150], []]],
-    ['r2', null, null, null, 150, [[], [150], []]],
-  ]],
-  ['pr-row --assign 으로 2번 줄에 배정하면', [
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, 101, [[101], [101], []]],
-    ['r2', null, null, null, 102, [[], [102], []]],
-    ['r2', null, null, null, 103, [[], [103], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-    ['r2', null, null, null, 104, [[], [104], []]],
-    ['r2', null, null, null, null, [[], [], []]],
-  ]],
-  ['pr-row --assign 의 자동 반영을 되돌리면', [
-    [null, null, null, null, null, [[], [], []]],
-    ['r1', null, null, null, 101, [[101], [], []]],
-    ['r2', null, null, null, 102, [[], [102], []], true],
-    [null, null, null, null, 103, [[], [], []]],
-    [null, null, null, 'pending', null, [[], [], []]],
-    [null, null, null, null, 104, [[], [], []]],
-    ['r1', null, null, null, null, [[], [], []]],
-  ]],
-  ['단계 줄로 일하는 설계 worker 로 다시 띄우면', [
-    [null, null, '3', null, null, [[], [], []]],
-    [null, null, '3', null, null, [[101], [], []]],
-    [null, null, '3', null, null, [[], [102], []]],
-    [null, null, '3', null, null, [[], [], []]],
-    [null, null, '2', 'pending', null, [[], [], []]],
-    [null, true, '3', null, null, [[], [], []]],
-    [null, null, '3', null, null, [[], [], []]],
-  ]],
+  [
+    '기능 단계 경로로 2번 줄에 배정하면',
+    [
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[101], [], []]],
+      ['r2', null, null, null, 102, [[], [102], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+    ],
+  ],
+  [
+    '기능 단계 경로로 새 브랜치를 2번 줄에 배정하면',
+    [
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[101], [], []]],
+      ['r2', null, null, null, null, [[], [102], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+    ],
+  ],
+  [
+    '기능 단계 경로로 PR #150 을 주며 2번 줄에 배정하면',
+    [
+      ['r2', null, null, null, 150, [[], [150], []]],
+      ['r2', null, null, null, 150, [[101], [150], []]],
+      ['r2', null, null, null, 150, [[], [102, 150], []]],
+      ['r2', null, null, null, 150, [[], [150], []]],
+      ['r2', null, null, null, 150, [[], [150], []]],
+      ['r2', null, null, null, 150, [[], [150], []]],
+      ['r2', null, null, null, 150, [[], [150], []]],
+    ],
+  ],
+  [
+    '단계 없는 경로로 2번 줄에 배정하면',
+    [
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[101], [], []]],
+      ['r2', null, null, null, 102, [[], [102], []]],
+      ['r2', null, null, null, 103, [[], [103], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, 104, [[], [104], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+    ],
+  ],
+  [
+    '단계 없는 경로로 새 브랜치를 2번 줄에 배정하면',
+    [
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[101], [], []]],
+      ['r2', null, null, null, null, [[], [102], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+    ],
+  ],
+  [
+    '단계 없는 경로로 PR #150 을 주며 2번 줄에 배정하면',
+    [
+      ['r2', null, null, null, 150, [[], [150], []]],
+      ['r2', null, null, null, 150, [[101], [150], []]],
+      ['r2', null, null, null, 150, [[], [102, 150], []]],
+      ['r2', null, null, null, 150, [[], [150], []]],
+      ['r2', null, null, null, 150, [[], [150], []]],
+      ['r2', null, null, null, 150, [[], [150], []]],
+      ['r2', null, null, null, 150, [[], [150], []]],
+    ],
+  ],
+  [
+    'pr-row --assign 으로 2번 줄에 배정하면',
+    [
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, 101, [[101], [101], []]],
+      ['r2', null, null, null, 102, [[], [102], []]],
+      ['r2', null, null, null, 103, [[], [103], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+      ['r2', null, null, null, 104, [[], [104], []]],
+      ['r2', null, null, null, null, [[], [], []]],
+    ],
+  ],
+  [
+    'pr-row --assign 의 자동 반영을 되돌리면',
+    [
+      [null, null, null, null, null, [[], [], []]],
+      ['r1', null, null, null, 101, [[101], [], []]],
+      ['r2', null, null, null, 102, [[], [102], []], true],
+      [null, null, null, null, 103, [[], [], []]],
+      [null, null, null, 'pending', null, [[], [], []]],
+      [null, null, null, null, 104, [[], [], []]],
+      ['r1', null, null, null, null, [[], [], []]],
+    ],
+  ],
+  [
+    '단계 줄로 일하는 설계 worker 로 다시 띄우면',
+    [
+      [null, null, '3', null, null, [[], [], []]],
+      [null, null, '3', null, null, [[101], [], []]],
+      [null, null, '3', null, null, [[], [102], []]],
+      [null, null, '3', null, null, [[], [], []]],
+      [null, null, '2', 'pending', null, [[], [], []]],
+      [null, true, '3', null, null, [[], [], []]],
+      [null, null, '3', null, null, [[], [], []]],
+    ],
+  ],
 ]
 
 const workerOf = (file: string) => (itemOf(file, 'a')!.workers as Record<string, unknown>[]).find((one) => one.worktree === 'w')!
@@ -153,9 +193,17 @@ for (const [path, wants] of WANT) {
           assert.equal(kindOf(result), refused ? 'invalid' : 'ok', `${op.kind}: ${JSON.stringify(result)}`)
         })
         const worker = workerOf(b.file)
-        assert.deepEqual([worker['pr-row'] ?? null, worker['pr-row-lost'] ?? null, worker['feature-steps'] ?? null, worker['feature-report'] ?? null, worker.pr ?? null], [pick, lost, steps, report, pr])
-        assert.deepEqual((itemOf(b.file, 'a')!['pr-rows'] as Row[]).map((row) => row.prs.map((one) => one.number)), rowPrs)
-      } finally { b.cleanup() }
+        assert.deepEqual(
+          [worker['pr-row'] ?? null, worker['pr-row-lost'] ?? null, worker['feature-steps'] ?? null, worker['feature-report'] ?? null, worker.pr ?? null],
+          [pick, lost, steps, report, pr],
+        )
+        assert.deepEqual(
+          (itemOf(b.file, 'a')!['pr-rows'] as Row[]).map((row) => row.prs.map((one) => one.number)),
+          rowPrs,
+        )
+      } finally {
+        b.cleanup()
+      }
     })
   })
 }

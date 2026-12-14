@@ -15,7 +15,14 @@ let tmp = ''
 let repo = ''
 
 const env = (): NodeJS.ProcessEnv => {
-  const e: NodeJS.ProcessEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com', CLAUDE_CODE_SESSION_ID: 'sess-test' }
+  const e: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 't',
+    GIT_AUTHOR_EMAIL: 't@example.com',
+    GIT_COMMITTER_NAME: 't',
+    GIT_COMMITTER_EMAIL: 't@example.com',
+    CLAUDE_CODE_SESSION_ID: 'sess-test',
+  }
   delete e.ORCH_DIR
   return e
 }

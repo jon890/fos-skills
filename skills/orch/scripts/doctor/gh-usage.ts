@@ -17,7 +17,11 @@ if (!repo) {
   const prList = { calls: 0, hits: 0 }
   for (const date of new Set([now, now - day].map((time) => new Date(time).toISOString().slice(0, 10)))) {
     let lines: string[] = []
-    try { lines = readFileSync(join(orchDir(repo), 'state/gh/logs', `${date}.jsonl`), 'utf8').split('\n') } catch { /* 첫 호출 전 */ }
+    try {
+      lines = readFileSync(join(orchDir(repo), 'state/gh/logs', `${date}.jsonl`), 'utf8').split('\n')
+    } catch {
+      /* 첫 호출 전 */
+    }
     for (const line of lines) {
       try {
         const row = JSON.parse(line)
@@ -29,10 +33,12 @@ if (!repo) {
         daily[count]++
         if (time >= now - hour) hourly[count]++
         if (row.command === 'pr list') prList[count]++
-      } catch { /* 쓰는 중인 마지막 줄은 다음 실행에서 읽는다. */ }
+      } catch {
+        /* 쓰는 중인 마지막 줄은 다음 실행에서 읽는다. */
+      }
     }
   }
-  const rate = ({ calls, hits }: typeof daily) => (100 * hits / Math.max(1, calls + hits)).toFixed(1) + '%'
+  const rate = ({ calls, hits }: typeof daily) => ((100 * hits) / Math.max(1, calls + hits)).toFixed(1) + '%'
   process.stdout.write(`GH-USAGE last-hour calls=${hourly.calls} cache-hits=${hourly.hits}\n`)
   process.stdout.write(`GH-USAGE last-day calls=${daily.calls} cache-hits=${daily.hits} hit-rate=${rate(daily)} pr-list-calls=${prList.calls} pr-list-hit-rate=${rate(prList)}\n`)
 }

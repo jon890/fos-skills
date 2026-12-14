@@ -15,7 +15,11 @@ import type { Mac } from '../../../tests/helpers/distribute-tick-world.ts'
 const HANDOFF = fileURLToPath(new URL('../../board/board-handoff.ts', import.meta.url))
 const STATUS = fileURLToPath(new URL('../../distribute/distribute-status.ts', import.meta.url))
 const node = (mac: Mac, script: string, args: string[], extra: NodeJS.ProcessEnv = {}) =>
-  spawnSync(process.execPath, script === DRIVER ? ['--disable-warning=ExperimentalWarning', script, ...args] : viaMemory(script, ...args), { cwd: mac.repo, env: { ...mac.env, ...extra }, encoding: 'utf8' })
+  spawnSync(process.execPath, script === DRIVER ? ['--disable-warning=ExperimentalWarning', script, ...args] : viaMemory(script, ...args), {
+    cwd: mac.repo,
+    env: { ...mac.env, ...extra },
+    encoding: 'utf8',
+  })
 
 describe('회신이 없는 인계와 넘긴 수', () => {
   test('보낸 뒤 30분 동안 회신이 없으면 같은 인계를 한 번 다시 보내고, 다시 30분 뒤 한 번 알린다', () => {
@@ -91,7 +95,10 @@ describe('회신이 없는 인계와 넘긴 수', () => {
     const [record] = readRecords(w.a.repo)
     rmSync(join(w.a.machine, 'distribute'), { recursive: true })
     tick(w.a, 12)
-    assert.deepEqual(ledger(w.a).map((row) => [row.instance, row.item, row.handoff, row.recordedAt]), [[B.id, 'feat-a', record.id, record.recordedAt]])
+    assert.deepEqual(
+      ledger(w.a).map((row) => [row.instance, row.item, row.handoff, row.recordedAt]),
+      [[B.id, 'feat-a', record.id, record.recordedAt]],
+    )
   })
 
   test('루프가 죽어 남은 예약은 10분 뒤 인계 기록이 없으면 지운다', () => {

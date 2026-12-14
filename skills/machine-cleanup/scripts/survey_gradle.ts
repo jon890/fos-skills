@@ -54,7 +54,10 @@ function duSize(paths: string[], pick: 'first' | 'last' = 'first'): string | nul
   const done = runText(['du', '-sh', ...paths], { timeoutSec: 600 })
   if (done.failure) return null
   // awk '{print $1}' 처럼 앞 공백(BSD du -h 는 크기를 오른쪽 맞춤한다)을 건너뛰고 첫 칸을 읽는다
-  const rows = done.stdout.split('\n').map((l) => l.split(/[ \t]+/).find(Boolean)).filter((cell): cell is string => cell !== undefined)
+  const rows = done.stdout
+    .split('\n')
+    .map((l) => l.split(/[ \t]+/).find(Boolean))
+    .filter((cell): cell is string => cell !== undefined)
   return (pick === 'last' ? rows.at(-1) : rows[0]) ?? null
 }
 
@@ -121,7 +124,9 @@ export function main(argv: string[]): number {
   const distsDir = osJoin(GRADLE, 'wrapper/dists')
   let distNames: string[] = []
   try {
-    distNames = readdirSync(distsDir).filter((n) => n.startsWith('gradle-')).sort(byteCompare)
+    distNames = readdirSync(distsDir)
+      .filter((n) => n.startsWith('gradle-'))
+      .sort(byteCompare)
   } catch {
     distNames = []
   }

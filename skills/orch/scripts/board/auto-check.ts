@@ -15,10 +15,20 @@ const OPTIONS = { repo: { type: 'string' }, run: { type: 'string' }, board: { ty
 
 function main(): number {
   let args
-  try { args = parseArgs({ args: expandArgs(process.argv.slice(2), OPTIONS), options: OPTIONS, allowPositionals: true }) }
-  catch { process.stderr.write(`${USAGE}\n`); return 2 }
-  if (args.values.help) { emit(USAGE); return 0 }
-  if (args.positionals.length !== 1) { process.stderr.write(`${USAGE}\n`); return 2 }
+  try {
+    args = parseArgs({ args: expandArgs(process.argv.slice(2), OPTIONS), options: OPTIONS, allowPositionals: true })
+  } catch {
+    process.stderr.write(`${USAGE}\n`)
+    return 2
+  }
+  if (args.values.help) {
+    emit(USAGE)
+    return 0
+  }
+  if (args.positionals.length !== 1) {
+    process.stderr.write(`${USAGE}\n`)
+    return 2
+  }
   const id = args.positionals[0]
   try {
     const repo = args.values.repo ? resolve(args.values.repo) : mainCheckout(process.cwd())

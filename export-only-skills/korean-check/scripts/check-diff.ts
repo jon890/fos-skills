@@ -289,7 +289,7 @@ function stagedMarkdown(root: string): Staged[] | null {
   // -z 출력은 「상태\0경로\0」 이고, 이름을 바꾼 항목은 「R<점수>\0옛 경로\0새 경로\0」 다
   const tokens = (done.stdout ?? '').split('\0')
   const found: Staged[] = []
-  for (let i = 0; i < tokens.length; ) {
+  for (let i = 0; i < tokens.length;) {
     const status = tokens[i++]
     if (!status) continue
     const old = status.startsWith('R') ? tokens[i++] : null
@@ -454,7 +454,10 @@ function checkStaged(root: string): number {
   }
   const listed = stagedMarkdown(root)?.filter((item) => !isExcluded(item.path, exclusions)) ?? null
   if (listed === null) return fail('스테이징된 파일을 읽지 못했다')
-  const regular = regularEntries(root, listed.map((item) => item.path))
+  const regular = regularEntries(
+    root,
+    listed.map((item) => item.path),
+  )
   if (regular === null) return fail('스테이징된 파일의 종류를 읽지 못했다')
   const rules = rulesPath()
   let items = listed.filter((item) => regular.has(item.path) && !sameFile(join(root, item.path), rules))
@@ -465,7 +468,10 @@ function checkStaged(root: string): number {
   try {
     // 스테이징된 내용을 git 에 저장된 그대로 한 번에 읽는다. checkout-index 로 풀면 smudge 필터와 인코딩 변환을 타서
     // 커밋될 내용과 달라지거나 풀지 못한다. git 은 저장소 루트에서 부르고 임시 폴더에서는 부르지 않는다
-    const blobs = readBlobs(root, items.map((item) => regular.get(item.path) as string))
+    const blobs = readBlobs(
+      root,
+      items.map((item) => regular.get(item.path) as string),
+    )
     if (blobs === null) return fail('스테이징된 내용을 읽지 못했다')
     const blobOf = new Map<string, Buffer>()
     items.forEach((item, i) => {
@@ -511,7 +517,11 @@ function checkStaged(root: string): number {
     for (const script of [STYLE, READABILITY]) {
       // 경로 앞에 ./ 를 붙여 넘긴다. - 로 시작하는 이름을 자식 검사기가 옵션으로 읽으면 그 커밋의 검사가 통째로 빠진다.
       // 발견 줄의 경로는 다시 저장소 루트 기준으로 되돌린다
-      const { code, out, err } = runChecker(script, items.map((item) => `./${item.path}`), tmp)
+      const { code, out, err } = runChecker(
+        script,
+        items.map((item) => `./${item.path}`),
+        tmp,
+      )
       if (code === 2) {
         write(2, err || `check-diff: 검사기가 돌지 못했다: ${script}\n`)
         return 2

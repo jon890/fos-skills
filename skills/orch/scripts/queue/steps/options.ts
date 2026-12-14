@@ -91,13 +91,11 @@ export function parseArgs(argv: string[], command: 'merge' | 'gate' = 'merge'): 
         if (!matched) throw new Usage(`${DECLINED_BOT_OPTION} 은 PR번호:지적ID:RunID:질문ID 형식이다`)
         const [, pr, finding, run, question] = matched
         o.declinedBot.push({ pr, finding, run, question })
-      }
-      else if (arg === '--review-cap-ack') {
+      } else if (arg === '--review-cap-ack') {
         const reason = value.trim()
         if (!reason) throw new Usage('--review-cap-ack 의 이유는 비울 수 없다')
         o.reviewCapAck = reason
-      }
-      else if (arg === '--up-to-date-when') o.upToDateWhen = value
+      } else if (arg === '--up-to-date-when') o.upToDateWhen = value
       else if (arg === '--shared-paths') o.sharedPaths = value
       else if (arg === '--shared-group') o.sharedGroups.push(value)
       else if (arg === '--unit-prefix') o.unitPrefix = value
@@ -133,7 +131,11 @@ export function validate(o: Options): Options {
   if (!isDigits(o.checkTimeout)) throw new Usage('--check-timeout 은 분 단위 정수다')
   if (!isDigits(o.missingTimeout)) throw new Usage('--missing-timeout 은 분 단위 정수다')
   if (!isDigits(o.reviewTimeout)) throw new Usage('--review-timeout 은 분 단위 정수다')
-  for (const [name, value] of [['--poll-min-sec', o.pollMinSec], ['--poll-max-sec', o.pollMaxSec], ['--ci-expected-sec', o.ciExpectedSec || '1']]) {
+  for (const [name, value] of [
+    ['--poll-min-sec', o.pollMinSec],
+    ['--poll-max-sec', o.pollMaxSec],
+    ['--ci-expected-sec', o.ciExpectedSec || '1'],
+  ]) {
     if (!isDigits(value) || Number(value) < 1) throw new Usage(`${name} 는 1 이상의 정수(초)다`)
   }
   if (Number(o.pollMinSec) > Number(o.pollMaxSec)) throw new Usage('--poll-min-sec 는 --poll-max-sec 보다 클 수 없다')

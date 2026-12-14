@@ -14,21 +14,7 @@
 // 종료 코드: 0 통과, 1 점검 실패, 2 실행 불가(모르는 인자, claude·git·bash 없음, 격리 실패)
 
 import { spawnSync } from 'node:child_process'
-import {
-  accessSync,
-  constants,
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-} from 'node:fs'
+import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { isDir } from '../lib/skill_paths.ts'
 import { isMainModule } from '../lib/is-main.ts'
@@ -203,7 +189,11 @@ function check(T: string): number {
   // 캐시 디렉터리
   const cacheRoot = join(config, 'plugins/cache/fos-skills/fos-skills')
   // 옛 셸의 "$CACHE_ROOT"/* 와 [ -d ] 다. 점으로 시작하는 이름은 빼고 링크는 따라간다
-  const caches = existsSync(cacheRoot) ? readdirSync(cacheRoot).filter((name) => !name.startsWith('.') && isDir(join(cacheRoot, name))).sort() : []
+  const caches = existsSync(cacheRoot)
+    ? readdirSync(cacheRoot)
+        .filter((name) => !name.startsWith('.') && isDir(join(cacheRoot, name)))
+        .sort()
+    : []
   const version = manifest.version
   let cache = ''
   if (caches.length === 1 && caches[0] === version) {

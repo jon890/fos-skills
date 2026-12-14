@@ -125,7 +125,9 @@ export const configPath = (): string => configResolution().path
 
 // 용도별 프로필 설정이 없을 때 실제 탐색 경로와 복구 명령을 안내한다
 export function profileConfigGuidance(): string {
-  const paths = configResolution().searched.map((p) => `  ${p}`).join('\n')
+  const paths = configResolution()
+    .searched.map((p) => `  ${p}`)
+    .join('\n')
   const legacy = shQuote(configResolution().legacy)
   return (
     `\n설정 파일: ${configPath()}\n설정 판정: ${configResolution().reason}` +
@@ -152,4 +154,3 @@ export function configValue(key: string): unknown {
   const value = data.get(key)
   return pyTruthy(value) ? value : null
 }
-

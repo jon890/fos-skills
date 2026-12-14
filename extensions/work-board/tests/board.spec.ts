@@ -76,7 +76,10 @@ test('같은 id 를 동시에 만들면 먼저 쓴 항목 하나만 남는다', 
   assert.equal(kindOf(second as TxResult), 'ok')
   assert.equal(first.ok, false)
   assert.match(first.ok ? '' : first.refusal.message, /이미 있는 항목이다: req-repo-1/)
-  assert.deepEqual(items().map(({ id, title }) => [id, title]), [['req-repo-1', '둘째 요청']])
+  assert.deepEqual(
+    items().map(({ id, title }) => [id, title]),
+    [['req-repo-1', '둘째 요청']],
+  )
 })
 
 describe('step 과 steps', () => {
@@ -256,10 +259,7 @@ describe('set', () => {
   })
 
   test('섞인 형식은 쓸 때 옮기고 객체의 done 값은 지킨다', () => {
-    write(
-      { id: 'a', status: 'doing', details: ['[x] 1 a', { text: '2 b', done: false }, { text: '3 c', done: true }, '참고'] },
-      { id: 'b', status: 'wait', next: '✓ 1 d' },
-    )
+    write({ id: 'a', status: 'doing', details: ['[x] 1 a', { text: '2 b', done: false }, { text: '3 c', done: true }, '참고'] }, { id: 'b', status: 'wait', next: '✓ 1 d' })
     let before = readFileSync(file)
     assert.ok(cli('list').stdout.split('\n')[0].endsWith('2/3 (67%)'))
     assert.deepEqual(readFileSync(file), before)
@@ -451,15 +451,31 @@ describe('기본 보드 위치', () => {
   // --file 없이 main 을 부른다. HOME 은 io.env 로 넘긴다
   function runDefault(cwd: string, top: string, env: Record<string, string>, ...args: string[]) {
     let stderr = ''
-    const io = { stdout: () => {}, stderr: (text: string) => { stderr += text }, env, cwd }
-    const code = withGitTop(() => top, () => main(args, io))
+    const io = {
+      stdout: () => {},
+      stderr: (text: string) => {
+        stderr += text
+      },
+      env,
+      cwd,
+    }
+    const code = withGitTop(
+      () => top,
+      () => main(args, io),
+    )
     return { code, stderr }
   }
 
   test('git 작업 트리에서 새 보드가 없을 때만 옛 보드를 고른다', () => {
     const repo = join(tmp, 'repo')
     mkdirSync(join(repo, 'sub'), { recursive: true })
-    assert.equal(withGitTop(() => repo, () => defaultBoardPath(join(repo, 'sub'))), join(repo, '.orch/board.json'))
+    assert.equal(
+      withGitTop(
+        () => repo,
+        () => defaultBoardPath(join(repo, 'sub')),
+      ),
+      join(repo, '.orch/board.json'),
+    )
     mkdirSync(join(repo, '.omc/handoffs'), { recursive: true })
     writeFileSync(join(repo, '.omc/board.json'), '{}')
     assert.equal(boardPathIn(repo), join(repo, '.omc/board.json'))
@@ -474,7 +490,13 @@ describe('기본 보드 위치', () => {
     const plain = join(tmp, 'plain')
     const home = join(tmp, 'home')
     mkdirSync(plain)
-    assert.equal(withGitTop(() => '', () => boardRoot(plain, home)), home)
+    assert.equal(
+      withGitTop(
+        () => '',
+        () => boardRoot(plain, home),
+      ),
+      home,
+    )
     const set = (id: string) => runDefault(plain, '', { HOME: home }, 'set', id, 'wait')
     assert.equal(set('new').code, 0)
     assert.ok(existsSync(join(home, '.orch/board.json')))
@@ -511,7 +533,11 @@ describe('stepAt', () => {
   })
 
   test('step 과 mark 와 status 바꾸기는 stepAt 을 새로 남긴다 (R6)', () => {
-    const ops: BoardOp[] = [{ kind: 'step', id: 'n', number: 1 }, { kind: 'mark', id: 'n', number: 1 }, { kind: 'set', id: 'n', status: 'wait' }]
+    const ops: BoardOp[] = [
+      { kind: 'step', id: 'n', number: 1 },
+      { kind: 'mark', id: 'n', number: 1 },
+      { kind: 'set', id: 'n', status: 'wait' },
+    ]
     for (const op of ops) {
       write({ id: 'n', status: 'doing', next: rows(['1. a', false], ['2. b', false]), stepAt: OLD })
       ok(op)
@@ -635,8 +661,7 @@ test('feature-advance 는 더할 단계를 맡은 열린 줄이 있으면 줄을
 })
 
 test('clear-done 은 worker 의 남은 기능 단계 번호를 맞춘다', () => {
-  write({ id: 'a', status: 'doing', details: rows(['1. 기능 spec', true], ['2. 기능 technical-design', false]),
-    workers: [{ worktree: 'wt', 'feature-steps': '1,2' }] })
+  write({ id: 'a', status: 'doing', details: rows(['1. 기능 spec', true], ['2. 기능 technical-design', false]), workers: [{ worktree: 'wt', 'feature-steps': '1,2' }] })
   ok({ kind: 'clear-done', id: 'a' })
   assert.deepEqual(item('a').workers, [{ worktree: 'wt', 'feature-steps': '1' }])
   assert.deepEqual(item('a').details, rows(['1. 기능 technical-design', false]))

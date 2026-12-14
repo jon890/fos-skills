@@ -42,16 +42,18 @@ type State = { running?: boolean; used?: (number | null)[]; trimFail?: boolean; 
 function setup(state: State = {}) {
   const box = new Sandbox('mc-', [])
   const cfg = join(box.root, 'colima.json')
-  const write = (next: State) =>
-    writeFileSync(cfg, JSON.stringify({ running: true, used: [38 * GIB], trimFail: false, trimmed: 47028871168, ...next }))
+  const write = (next: State) => writeFileSync(cfg, JSON.stringify({ running: true, used: [38 * GIB], trimFail: false, trimmed: 47028871168, ...next }))
   write(state)
   box.script('colima', COLIMA)
-  const du = box.fake('du', [{ stdout: `${(state.duKb ?? 40 * 1024 * 1024)}\t/disk\n` }])
+  const du = box.fake('du', [{ stdout: `${state.duKb ?? 40 * 1024 * 1024}\t/disk\n` }])
   const env = box.env({ FAKE_CFG: cfg })
   const run = (args: string[] = []) => box.run('colima_trim', ['--interval', '0', ...args], { env })
   const calls = () => {
     try {
-      return readFileSync(`${cfg}.calls`, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[])
+      return readFileSync(`${cfg}.calls`, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as string[])
     } catch {
       return []
     }
@@ -73,7 +75,10 @@ describe('성공 경로', () => {
     assert.match(out[3], sizeLine('후', '40\\.0', '38\\.0', '2\\.0'))
     assert.match(out[4], /^디스크 파일 40\.0GiB -> 40\.0GiB, 호스트 확보 -?\d+\.\dGiB$/)
     assert.equal(out.length, 6)
-    assert.deepEqual(calls().map((c) => c.slice(0, 3).join(' ')), ['status -p default', 'ssh -p default', 'ssh -p default', 'ssh -p default'])
+    assert.deepEqual(
+      calls().map((c) => c.slice(0, 3).join(' ')),
+      ['status -p default', 'ssh -p default', 'ssh -p default', 'ssh -p default'],
+    )
   })
 
   test('trim 은 sync 뒤에 fstrim -v 를 sh -c 로 돌리고 측정은 df -B1 --output=used 다', () => {

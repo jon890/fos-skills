@@ -66,7 +66,15 @@ function board(items: Json[]): void {
 
 function run(...args: string[]) {
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, ...args], { env, cwd: tmp, encoding: 'utf8' })
-  return { code: done.status, lines: done.stdout.split('\n').filter(Boolean).map((line) => line.split('\t')), stderr: done.stderr, stdout: done.stdout }
+  return {
+    code: done.status,
+    lines: done.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => line.split('\t')),
+    stderr: done.stderr,
+    stdout: done.stdout,
+  }
 }
 
 describe('stalled-workers', () => {

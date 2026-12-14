@@ -146,7 +146,10 @@ type Json = Record<string, any>
 
 function state(values: Json): void {
   // 기존 복구 사례는 send 가 거절된 서버를 나타낸다. 후속 일 사례는 receipt 를 명시한다.
-  writeFileSync(stateFile, JSON.stringify({ send_rejected: !!values.dispatches?.ctx_1 && !['pending', 'dispatched', 'running'].includes(values.dispatches.ctx_1.dispatch.status) && !values.receipt, ...values }))
+  writeFileSync(
+    stateFile,
+    JSON.stringify({ send_rejected: !!values.dispatches?.ctx_1 && !['pending', 'dispatched', 'running'].includes(values.dispatches.ctx_1.dispatch.status) && !values.receipt, ...values }),
+  )
 }
 
 function readState(): Json {
@@ -235,7 +238,15 @@ describe('함수로 부르기', () => {
     ['살아 있는 dispatch 에 --spec 만 주면', 2, () => state({ dispatches: worker('running') }), ['--spec', 'next.md']],
     ['끝났고 터미널도 없으면', 3, () => state({ dispatches: worker('completed'), terminals: [] }), ['--body', '확인해 줘']],
     ['Orca 가 보내기를 거절하면', 5, () => state({ dispatches: worker('running'), send_error: true }), ['--body', '확인해 줘', '--no-reply', '--run', 'run_y']],
-    ['끝난 dispatch 를 다시 띄우지 못하면', 1, () => { state({ dispatches: worker('completed'), terminals: [] }); env.FAKE_EXIT = '1' }, ['--spec', 'next.md']],
+    [
+      '끝난 dispatch 를 다시 띄우지 못하면',
+      1,
+      () => {
+        state({ dispatches: worker('completed'), terminals: [] })
+        env.FAKE_EXIT = '1'
+      },
+      ['--spec', 'next.md'],
+    ],
   ]
   for (const [label, code, setup, raw] of cases) {
     for (const short of [false, true]) {
@@ -315,8 +326,7 @@ describe('살아 있는 dispatch', () => {
       assert.equal(r.code, 0, both(r))
       assert.doesNotMatch(r.stdout, /warning:/)
       const args = lines('orca orchestration reply')[0].split(' ')
-      const answer = { id: 'msg_new', type: 'reply', run_id: 'run_x', from_handle: args[args.indexOf('--from') + 1],
-        to_handle: 'dispatch:ctx_1', thread_id: args[args.indexOf('--id') + 1] }
+      const answer = { id: 'msg_new', type: 'reply', run_id: 'run_x', from_handle: args[args.indexOf('--from') + 1], to_handle: 'dispatch:ctx_1', thread_id: args[args.indexOf('--id') + 1] }
       assert.deepEqual(pending([question, answer]), [])
     })
   }
@@ -338,12 +348,15 @@ describe('살아 있는 dispatch', () => {
   }
 
   test('다른 dispatch 의 질문과 자동 알림은 단일 질문 경고의 수에 넣지 않는다', () => {
-    state({ dispatches: worker('dispatched'), inbox: [
-      { ...message('q_other', 'dispatch:ctx_other', 'question'), payload: { dispatchId: 'ctx_other' } },
-      { ...message('q_only', 'term_w', 'escalation', 2), subject: 'Worker stopped without reporting' },
-      message('msg_stop_auto', 'term_w', 'escalation', 3),
-      message('msg_chaterr_auto', 'term_w', 'escalation', 4),
-    ] })
+    state({
+      dispatches: worker('dispatched'),
+      inbox: [
+        { ...message('q_other', 'dispatch:ctx_other', 'question'), payload: { dispatchId: 'ctx_other' } },
+        { ...message('q_only', 'term_w', 'escalation', 2), subject: 'Worker stopped without reporting' },
+        message('msg_stop_auto', 'term_w', 'escalation', 3),
+        message('msg_chaterr_auto', 'term_w', 'escalation', 4),
+      ],
+    })
     env.ORCH_OUTPUT = 'short'
     const r = send('--body', '답')
     assert.equal(r.code, 0, both(r))
@@ -385,12 +398,14 @@ describe('살아 있는 dispatch', () => {
     assert.deepEqual(lines('launch'), [])
   })
   test('status 에 밀린 질문은 Run 질문 조회로 찾고 전역 inbox 는 읽지 않는다', () => {
-    state({ dispatches: worker('dispatched'), inbox: [message('status', 'term_w', 'status', 20)],
-      questions: [{ ...message('q', 'term_w', 'question', 2), payload: { dispatchId: 'ctx_1' } }] })
+    state({ dispatches: worker('dispatched'), inbox: [message('status', 'term_w', 'status', 20)], questions: [{ ...message('q', 'term_w', 'question', 2), payload: { dispatchId: 'ctx_1' } }] })
     const r = send('--body', '답')
     assert.equal(r.code, 0, both(r))
     assert.match(lines('orca orchestration reply')[0], /--id q /)
-    assert.ok(lines('orca orchestration inbox').every((line) => line.includes('--terminal')), logText())
+    assert.ok(
+      lines('orca orchestration inbox').every((line) => line.includes('--terminal')),
+      logText(),
+    )
   })
 
   test('최신 질문에 답했으면 앞선 재전송 질문에 다시 답하지 않는다', () => {
@@ -405,11 +420,7 @@ describe('살아 있는 dispatch', () => {
   })
 
   test('질문 뒤에 status 가 와도 최신 미답변 질문에 답한다', () => {
-    state({ dispatches: worker('dispatched'), inbox: [
-      message('old', 'term_w', 'question', 2),
-      message('latest', 'term_w', 'question', 4),
-      message('progress', 'term_w', 'status', 10),
-    ] })
+    state({ dispatches: worker('dispatched'), inbox: [message('old', 'term_w', 'question', 2), message('latest', 'term_w', 'question', 4), message('progress', 'term_w', 'status', 10)] })
     const r = send('--body', '권장안으로 한다')
     assert.equal(r.code, 0, both(r))
     assert.match(lines('orca orchestration reply')[0], /--id latest /)
@@ -586,12 +597,7 @@ describe('끝난 dispatch', () => {
   })
 
   test('--reply-to 가 없으면 미답변 question 과 escalation 중 마지막에 답한다', () => {
-    const inbox = [
-      message('m_hb', 'term_w', 'heartbeat', 9),
-      message('m_q', 'dispatch:ctx_1', 'question', 5),
-      message('m_esc', 'term_w', 'escalation', 7),
-      message('m_st', 'term_w', 'status', 8),
-    ]
+    const inbox = [message('m_hb', 'term_w', 'heartbeat', 9), message('m_q', 'dispatch:ctx_1', 'question', 5), message('m_esc', 'term_w', 'escalation', 7), message('m_st', 'term_w', 'status', 8)]
     state({ dispatches: worker('succeeded'), terminals: [], inbox })
     const r = send('--body', 'x')
     assert.equal(r.code, 0, both(r))
@@ -633,7 +639,10 @@ describe('끝난 dispatch', () => {
     const from = sent[sent.indexOf('--from') + 1]
     const escalation = { id: 'm_esc', run_id: 'run_x', type: 'escalation', from_handle: 'term_w', to_handle: 'run:run_x', thread_id: 'm_esc' }
     const answer = { id: 'msg_new', run_id: 'run_x', type: 'reply', from_handle: from, to_handle: 'dispatch:ctx_1', thread_id: 'm_esc' }
-    assert.deepEqual(unanswered([escalation], 'run_x').map((m) => m.id), ['m_esc'])
+    assert.deepEqual(
+      unanswered([escalation], 'run_x').map((m) => m.id),
+      ['m_esc'],
+    )
     assert.deepEqual(unanswered([escalation, answer], 'run_x'), [])
   })
 
@@ -641,10 +650,7 @@ describe('끝난 dispatch', () => {
     state({ dispatches: worker('succeeded'), terminals: [], fenced: true })
     const r = send('--body', 'x', '--reply-to', 'm_esc')
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lines('orca orchestration reply'), [
-      'orca orchestration reply --id m_esc --body x --run run_x --from run:run_x',
-      'orca orchestration reply --id m_esc --body x --run run_x',
-    ])
+    assert.deepEqual(lines('orca orchestration reply'), ['orca orchestration reply --id m_esc --body x --run run_x --from run:run_x', 'orca orchestration reply --id m_esc --body x --run run_x'])
     assert.match(r.stdout, /^retry: .*consumer_fenced/m)
     assert.match(r.stdout, /^replied: m_esc 에 답했다 \(msg_new\)/m)
   })
@@ -733,10 +739,7 @@ describe('코디네이터 터미널의 pane 신원이 없을 때', () => {
     state({ dispatches: worker('dispatched'), inbox: [message('m_q', 'dispatch:ctx_1', 'question', 5)], no_pane_scoped: true })
     const r = send('--body', '그렇게 한다')
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lines('orca orchestration reply'), [
-      'orca orchestration reply --id m_q --body 그렇게 한다 --run run_x --from run:run_x',
-      'orca orchestration reply --id m_q --body 그렇게 한다',
-    ])
+    assert.deepEqual(lines('orca orchestration reply'), ['orca orchestration reply --id m_q --body 그렇게 한다 --run run_x --from run:run_x', 'orca orchestration reply --id m_q --body 그렇게 한다'])
     assert.deepEqual(lines('orca orchestration send'), [])
     assert.match(r.stdout, /^retry: reply 가 stable_pane_required 로 거부돼 --run 과 --from 없이 다시 보냈다$/m)
     assert.deepEqual(lines('nudge'), [])
@@ -781,7 +784,10 @@ describe('코디네이터 터미널의 pane 신원이 없을 때', () => {
     const question = { id: 'm_q', type: 'question', run_id: 'run_x', to_handle: 'run:run_x', from_handle: 'dispatch:ctx_1', thread_id: 'm_q' }
     // send 가 만드는 메시지의 꼴: 스레드가 그 질문이고 받는 곳이 worker 의 dispatch 다
     const answer = { id: 'msg_sent', type: 'status', run_id: 'run_x', to_handle: 'dispatch:ctx_1', from_handle: 'run:run_x', thread_id: 'm_q' }
-    assert.deepEqual(unanswered([question], 'run_x').map((m) => m.id), ['m_q'])
+    assert.deepEqual(
+      unanswered([question], 'run_x').map((m) => m.id),
+      ['m_q'],
+    )
     assert.deepEqual(unanswered([question, answer], 'run_x'), [])
   })
 })
@@ -791,10 +797,13 @@ describe('Orca 후속 일과 기록', () => {
     state({
       dispatches: {
         ...worker('completed'),
-        ctx_new: { dispatch: { id: 'ctx_new', status: 'dispatched' }, worker: {
-          agentTerminalHandle: 'term_new',
-          startOptions: { launch: { effective: { agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium' } } },
-        } },
+        ctx_new: {
+          dispatch: { id: 'ctx_new', status: 'dispatched' },
+          worker: {
+            agentTerminalHandle: 'term_new',
+            startOptions: { launch: { effective: { agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium' } } },
+          },
+        },
       },
       terminals: [],
       receipt: { delivery, dispatchId: 'ctx_new', taskId: 'task_new' },
@@ -942,7 +951,10 @@ describe('Orca 후속 일과 기록', () => {
     writeFileSync(spec, '자동 진행 단계: 2\n보드 항목 id: next\n' + readFileSync(spec, 'utf8'))
     const r = send('--spec', spec)
     assert.equal(r.code, 0, both(r))
-    const rows = readFileSync(join(tmp, 'orch/state/step-launches.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    const rows = readFileSync(join(tmp, 'orch/state/step-launches.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
     assert.equal(rows[0].dispatch, 'ctx_new')
     assert.equal(rows[0].item, 'next')
     assert.equal(rows[0].step, '2. [auto] 다음 (계획: docs/p)')
@@ -972,7 +984,10 @@ describe('Orca 후속 일과 기록', () => {
       const hook = join(tmp, 'orch/hooks/worker-launched.ts')
       mkdirSync(dirname(hook), { recursive: true })
       const captured = join(tmp, 'event.json')
-      writeFileSync(hook, `import { readFileSync, writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(captured)}, readFileSync(0, 'utf8'))\nprocess.exitCode = ${broken === 'hook' ? 1 : 0}\n`)
+      writeFileSync(
+        hook,
+        `import { readFileSync, writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(captured)}, readFileSync(0, 'utf8'))\nprocess.exitCode = ${broken === 'hook' ? 1 : 0}\n`,
+      )
       const r = send('--spec', spec)
       assert.equal(r.code, 0, both(r))
       const event = JSON.parse(readFileSync(captured, 'utf8'))
@@ -1158,10 +1173,7 @@ describe('agent_unconfigured 뒤 다시 띄우기', () => {
 
   test('다음 페이지의 활성 dispatch 도 닫기를 막는다', () => {
     restartSetup({
-      worker_pages: [
-        { workers: [], page: { hasMore: true, nextCursor: 'page2' } },
-        { workers: [{ agentTerminalHandle: 'term_w', dispatchStatus: 'running' }] },
-      ],
+      worker_pages: [{ workers: [], page: { hasMore: true, nextCursor: 'page2' } }, { workers: [{ agentTerminalHandle: 'term_w', dispatchStatus: 'running' }] }],
     })
     assert.equal(send('--body', 'x', '--spec', join(tmp, 'next.md')).code, 1)
     assert.deepEqual(lines('orca terminal close'), [])

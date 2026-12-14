@@ -57,7 +57,10 @@ function list(text: string): string {
 describe('목록', () => {
   test('한 줄에 낱말 하나이고 빈 줄과 # 줄은 건너뛴다(REQ1)', () => {
     const words = readPrivateWords(list(`# 주석\n\n  ${WORD}  \nOther-Host\n`))
-    assert.deepEqual(words, [{ word: WORD, line: 3 }, { word: 'other-host', line: 4 }])
+    assert.deepEqual(words, [
+      { word: WORD, line: 3 },
+      { word: 'other-host', line: 4 },
+    ])
   })
 
   test('없거나 비었으면 빈 목록이다(REQ2)', () => {
@@ -96,14 +99,25 @@ describe('머신 정책의 상대 장치 이름(REQ7)', () => {
       { id: 'p2', names: ['desktop'], addresses: ['host-b'] },
       { id: 'p3', names: ['server'], addresses: ['host-c'], devices: ['  Second-Fake  ', '', 7] },
     ])
-    assert.deepEqual(readPrivateWords(list(`${WORD}
-`), file), [
-      { word: WORD, line: 1 },
-      { word: DEVICE.toLowerCase(), line: -1 },
-      { word: 'second-fake', line: -2 },
-    ])
-    assert.deepEqual(readListedWords(list(`${WORD}
-`)), [{ word: WORD, line: 1 }])
+    assert.deepEqual(
+      readPrivateWords(
+        list(`${WORD}
+`),
+        file,
+      ),
+      [
+        { word: WORD, line: 1 },
+        { word: DEVICE.toLowerCase(), line: -1 },
+        { word: 'second-fake', line: -2 },
+      ],
+    )
+    assert.deepEqual(
+      readListedWords(
+        list(`${WORD}
+`),
+      ),
+      [{ word: WORD, line: 1 }],
+    )
   })
 
   test('정책이 없거나 깨졌으면 목록만 쓴다', () => {
@@ -112,8 +126,14 @@ describe('머신 정책의 상대 장치 이름(REQ7)', () => {
     assert.deepEqual(readDeviceWords(join(tmp, 'none.json')), [])
     assert.deepEqual(readDeviceWords(broken), [])
     assert.deepEqual(readDeviceWords(policy([{ id: 'p', names: ['n'], addresses: ['a'] }])), [])
-    assert.deepEqual(readPrivateWords(list(`${WORD}
-`), broken), [{ word: WORD, line: 1 }])
+    assert.deepEqual(
+      readPrivateWords(
+        list(`${WORD}
+`),
+        broken,
+      ),
+      [{ word: WORD, line: 1 }],
+    )
   })
 
   test('장치 이름에 걸린 위치는 값 대신 정책 안의 순번을 알린다', () => {
@@ -191,7 +211,10 @@ describe('찾기', () => {
   })
 
   test('댓글 줄은 [id, body] JSON 이고 깨지면 null 이다', () => {
-    assert.deepEqual(commentRows('[1,"a\\nb"]\n[2,null]\n'), [{ id: '1', body: 'a\nb' }, { id: '2', body: '' }])
+    assert.deepEqual(commentRows('[1,"a\\nb"]\n[2,null]\n'), [
+      { id: '1', body: 'a\nb' },
+      { id: '2', body: '' },
+    ])
     assert.equal(commentRows('not json\n'), null)
   })
 })
@@ -206,7 +229,10 @@ describe('공개 여부 기억(REQ6)', () => {
   test('같은 저장소는 기한 안에 다시 묻지 않는다', () => {
     const dir = repo()
     let calls = 0
-    const lookup = (): Visibility => { calls += 1; return 'public' }
+    const lookup = (): Visibility => {
+      calls += 1
+      return 'public'
+    }
     assert.equal(repoVisibility(dir, lookup, 1000), 'public')
     assert.equal(repoVisibility(dir, lookup, 1000 + VISIBILITY_TTL_MS - 1), 'public')
     assert.equal(calls, 1)
@@ -217,7 +243,10 @@ describe('공개 여부 기억(REQ6)', () => {
   test('읽지 못한 결과는 짧게 기억한다', () => {
     const dir = repo()
     let calls = 0
-    const lookup = (): Visibility => { calls += 1; return 'unknown' }
+    const lookup = (): Visibility => {
+      calls += 1
+      return 'unknown'
+    }
     assert.equal(repoVisibility(dir, lookup, 0), 'unknown')
     assert.equal(repoVisibility(dir, lookup, FAILED_TTL_MS - 1), 'unknown')
     assert.equal(calls, 1)
@@ -244,11 +273,23 @@ describe('doctor 안내(REQ2)', () => {
     assert.equal(lines.filter((line) => !line.startsWith('  ')).length, 1)
     home('# 비었다\n')
     assert.equal(privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => 'public').length, 2)
-    assert.deepEqual(privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => 'private'), [])
-    assert.deepEqual(privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => 'unknown'), [])
+    assert.deepEqual(
+      privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => 'private'),
+      [],
+    )
+    assert.deepEqual(
+      privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => 'unknown'),
+      [],
+    )
     home(`${WORD}\n`)
     let asked = false
-    assert.deepEqual(privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => { asked = true; return 'public' }), [])
+    assert.deepEqual(
+      privateWordsLines(mkdtempSync(join(tmp, 'doctor-')), () => {
+        asked = true
+        return 'public'
+      }),
+      [],
+    )
     assert.equal(asked, false)
   })
 

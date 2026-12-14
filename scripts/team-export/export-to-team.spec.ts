@@ -12,7 +12,16 @@ import { copyFromRepo, REPO_ROOT } from '../lib/boundary.ts'
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const INTERPRETER = ['node']
 const SCRIPT = 'scripts/team-export/export-to-team.ts'
-const FILES = ['scripts/team-export/export-to-team.ts', 'scripts/team-export/export-lists.ts', 'scripts/lib/is-main.ts', 'scripts/lib/skill_paths.ts', 'modules/kit/py.ts', 'scripts/team-export/team-skill-content.ts', 'scripts/team-export/team-skill-records.ts', 'scripts/team-export/team-skill-worktree.ts']
+const FILES = [
+  'scripts/team-export/export-to-team.ts',
+  'scripts/team-export/export-lists.ts',
+  'scripts/lib/is-main.ts',
+  'scripts/lib/skill_paths.ts',
+  'modules/kit/py.ts',
+  'scripts/team-export/team-skill-content.ts',
+  'scripts/team-export/team-skill-records.ts',
+  'scripts/team-export/team-skill-worktree.ts',
+]
 // 내보내는 목록을 명령 파일에서 읽는다. 목록을 테스트에 다시 적지 않는다
 const parsedNames = sharedSkills(readFileSync(join(REPO_ROOT, SCRIPT), 'utf8'))
 assert.ok(parsedNames, 'SHARED_SKILLS 를 찾지 못했다')
@@ -64,10 +73,13 @@ function publishTeam(e: Pick<Env, 'team'>): string {
 }
 
 function acknowledge(e: Env): void {
-  write(join(e.repo, IMPORT_RECORD), JSON.stringify({
-    teamCommit: git(e.team, ['rev-parse', 'origin/main']),
-    reviewed: [{ skill: e.skill, disposition: 'imported', reason: '공용 수정 반영' }],
-  }))
+  write(
+    join(e.repo, IMPORT_RECORD),
+    JSON.stringify({
+      teamCommit: git(e.team, ['rev-parse', 'origin/main']),
+      reviewed: [{ skill: e.skill, disposition: 'imported', reason: '공용 수정 반영' }],
+    }),
+  )
   publishSource(e)
 }
 
@@ -137,8 +149,7 @@ describe('export-to-team 원본과 어긋남', () => {
     const e = setup(t)
     const done = run(e, '--source-ref', 'HEAD')
     assert.equal(done.code, 1, done.stdout + done.stderr)
-    const missing = sharedNames.map((name) => `skills/${name}`)
-      .map((dir) => `  없음   ${dir}/NOTE.md`)
+    const missing = sharedNames.map((name) => `skills/${name}`).map((dir) => `  없음   ${dir}/NOTE.md`)
     assert.equal(
       done.stdout,
       [`원본: HEAD (${e.sha})`, '팀 저장소의 사본이 원본과 어긋난다:', ...missing, '', `팀 저장소: ${e.team}`, `미반영 팀 변경 조회: node ${SCRIPT} --team-changes`, ''].join('\n'),
@@ -269,16 +280,19 @@ describe('export-to-team 이 내보내지 않는 파일과 권한', () => {
     const sourceCommit = publishSource(e)
     const teamBase = git(e.team, ['rev-parse', 'HEAD'])
     const legacy: Snapshot = new Map()
-    for (const [file, content] of [
-      ...sharedNames.map((name) => [`${name}/NOTE.md`, 'committed\n']),
-      [hook, read(join(e.repo, 'export-only-skills', hook))],
-    ]) {
+    for (const [file, content] of [...sharedNames.map((name) => [`${name}/NOTE.md`, 'committed\n']), [hook, read(join(e.repo, 'export-only-skills', hook))]]) {
       write(join(e.team, 'skills', file), content)
       legacy.set(file, fileContent(file, Buffer.from(content), false))
     }
-    write(join(e.team, EXPORT_RECORD), JSON.stringify({
-      sourceCommit, teamBase, beforeHash: hashSnapshot(new Map()), afterHash: hashSnapshot(legacy),
-    }))
+    write(
+      join(e.team, EXPORT_RECORD),
+      JSON.stringify({
+        sourceCommit,
+        teamBase,
+        beforeHash: hashSnapshot(new Map()),
+        afterHash: hashSnapshot(legacy),
+      }),
+    )
     publishTeam(e)
 
     const reported = run(e, '--team-changes')
@@ -412,13 +426,16 @@ describe('팀 main 기준과 쓰기 전 검사', () => {
     git(e.team, ['config', `url.${remote}.insteadOf`, url])
     git(e.team, ['remote', 'set-url', 'origin', url])
     const bin = join(e.repo, 'fixture-bin')
-    write(join(bin, 'gh'), [
-      '#!/usr/bin/env node',
-      `const expected = 'repos/group/skills/commits/${pending}/pulls'`,
-      "if (process.argv.includes(expected) && process.argv.includes('team.example.com'))",
-      "  console.log('https://team.example.com/group/skills/pull/345')",
-      'else process.exitCode = 1',
-    ].join('\n'))
+    write(
+      join(bin, 'gh'),
+      [
+        '#!/usr/bin/env node',
+        `const expected = 'repos/group/skills/commits/${pending}/pulls'`,
+        "if (process.argv.includes(expected) && process.argv.includes('team.example.com'))",
+        "  console.log('https://team.example.com/group/skills/pull/345')",
+        'else process.exitCode = 1',
+      ].join('\n'),
+    )
     chmodSync(join(bin, 'gh'), 0o755)
     const result = runCommand(['node', join(e.repo, SCRIPT), '--team-changes'], {
       env: { ...gitEnv(), TEAM_SKILLS_DIR: e.team, PATH: `${bin}:${process.env.PATH}` },
@@ -460,10 +477,13 @@ describe('팀 main 기준과 쓰기 전 검사', () => {
     const teamFile = join(e.team, 'skills', e.skill, 'TEAM.md')
     write(teamFile, '팀 배포 안내\n')
     const teamCommit = publishTeam(e)
-    write(join(e.repo, IMPORT_RECORD), JSON.stringify({
-      teamCommit,
-      reviewed: [{ skill: e.skill, disposition: 'team-only', paths: ['TEAM.md'], reason: '팀 설치용 안내' }],
-    }))
+    write(
+      join(e.repo, IMPORT_RECORD),
+      JSON.stringify({
+        teamCommit,
+        reviewed: [{ skill: e.skill, disposition: 'team-only', paths: ['TEAM.md'], reason: '팀 설치용 안내' }],
+      }),
+    )
     publishSource(e)
     apply(e)
     assert.equal(read(teamFile), '팀 배포 안내\n')
@@ -535,10 +555,13 @@ describe('팀 main 기준과 쓰기 전 검사', () => {
     publishTeam(e)
 
     const reviewFile = join(e.repo, 'first.json')
-    write(reviewFile, JSON.stringify([
-      { skill: one, sourceCommit: sourceBase, teamCommit: teamBase },
-      { skill: two, sourceCommit: otherSourceBase, teamCommit: otherTeamBase },
-    ]))
+    write(
+      reviewFile,
+      JSON.stringify([
+        { skill: one, sourceCommit: sourceBase, teamCommit: teamBase },
+        { skill: two, sourceCommit: otherSourceBase, teamCommit: otherTeamBase },
+      ]),
+    )
     const result = run(e, '--first-review', reviewFile)
     assert.equal(result.code, 3, result.stdout + result.stderr)
     assert.ok(result.stdout.includes(`원본 변경 skills/${one}/source.md`))
@@ -688,7 +711,9 @@ describe('export-to-team 의 링크 옮기기', () => {
       '`[문서](../../export-only-skills/korean-check/NOTE.md)`\n' +
       '``[문서](../../export-only-skills/korean-check/NOTE.md) `code` ``\n' +
       '`여러 줄\n[문서](../../export-only-skills/korean-check/NOTE.md)`\n' +
-      '```python\n' + code + '```\n' +
+      '```python\n' +
+      code +
+      '```\n' +
       '~~~markdown\n[문서](../../export-only-skills/korean-check/NOTE.md)\n~~~~\n' +
       '    [문서](../../export-only-skills/korean-check/NOTE.md)\n' +
       '평문 ./pkg/scripts/profile/\n' +
@@ -737,10 +762,6 @@ describe('export-to-team 의 링크 옮기기', () => {
     write(join(e.repo, e.skill, 'a', 'b.md'), 'x\n')
     const done = run(e)
     const lines = done.stdout.split('\n').filter((line) => line.includes(`skills/${e.skill}/`))
-    assert.deepEqual(lines, [
-      `  없음   skills/${e.skill}/NOTE.md`,
-      `  없음   skills/${e.skill}/a/b.md`,
-      `  없음   skills/${e.skill}/a-c.md`,
-    ])
+    assert.deepEqual(lines, [`  없음   skills/${e.skill}/NOTE.md`, `  없음   skills/${e.skill}/a/b.md`, `  없음   skills/${e.skill}/a-c.md`])
   })
 })

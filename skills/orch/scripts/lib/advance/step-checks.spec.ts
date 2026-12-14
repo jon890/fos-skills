@@ -25,10 +25,23 @@ function setup(t: TestContext) {
   const board = join(repo, 'board.json')
   const saved = { ...process.env }
   Object.assign(process.env, { ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: join(root, 'machine') })
-  t.after(() => { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved) })
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+    Object.assign(process.env, saved)
+  })
   writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board } }))
   const check = (extra: Json = {}) => ({ step: 2, run: 'gh pr view 12 --json state', expect: 'MERGED', pr: '12', attachedAt: new Date(T0).toISOString(), body: STEP.slice(3), ...extra })
-  const item = (extra: Json = {}, text = STEP) => ({ id: 'a', status: 'wait', details: [{ text: '1. 구현', done: true }, { text, done: false }, { text: '3. [auto] 정리', done: false }], checks: [check()], ...extra })
+  const item = (extra: Json = {}, text = STEP) => ({
+    id: 'a',
+    status: 'wait',
+    details: [
+      { text: '1. 구현', done: true },
+      { text, done: false },
+      { text: '3. [auto] 정리', done: false },
+    ],
+    checks: [check()],
+    ...extra,
+  })
   const put = (...items: Json[]) => writeFileSync(board, JSON.stringify({ items }))
   const row = () => JSON.parse(readFileSync(board, 'utf8')).items[0]
   const state = () => JSON.parse(readFileSync(stepChecksFile(repo), 'utf8')).checks
@@ -40,23 +53,54 @@ function setup(t: TestContext) {
   const runs: string[][] = []
   const sent: string[] = []
   const finished: number[] = []
-  const tick = (deploy: { workflow: string; branch: string } | null = { workflow: 'deploy.yml', branch: 'main' }) => checkStepChecks(repo, {
-    now: () => now, deploy, tools: ['curl'],
-    deployed: deploy ? () => deployedNow : undefined,
-    merged: () => merge,
-    execute: async (argv) => { runs.push(argv); return reply },
-    finishFollowup: async (pr) => { finished.push(pr); return finishOk ? { ok: true, lines: [`FOLLOWUP-DONE #${pr}`] } : { ok: false, lines: [`FOLLOWUP-ALREADY #${pr}`, `FINISH-START-FAIL ${pr} x`] } },
-    notify: (kind, text) => { sent.push(`${kind} ${text}`) },
-    log: () => {},
-  })
+  const tick = (deploy: { workflow: string; branch: string } | null = { workflow: 'deploy.yml', branch: 'main' }) =>
+    checkStepChecks(repo, {
+      now: () => now,
+      deploy,
+      tools: ['curl'],
+      deployed: deploy ? () => deployedNow : undefined,
+      merged: () => merge,
+      execute: async (argv) => {
+        runs.push(argv)
+        return reply
+      },
+      finishFollowup: async (pr) => {
+        finished.push(pr)
+        return finishOk ? { ok: true, lines: [`FOLLOWUP-DONE #${pr}`] } : { ok: false, lines: [`FOLLOWUP-ALREADY #${pr}`, `FINISH-START-FAIL ${pr} x`] }
+      },
+      notify: (kind, text) => {
+        sent.push(`${kind} ${text}`)
+      },
+      log: () => {},
+    })
   put(item())
   return {
-    repo, board, put, item, check, row, state, tick, runs, sent, finished,
-    at: (ms: number) => { now = ms },
-    setMerge: (value: MergeInfo | null) => { merge = value },
-    setDeployed: (value: boolean) => { deployedNow = value },
-    setReply: (value: Executed) => { reply = value },
-    setFinishOk: (value: boolean) => { finishOk = value },
+    repo,
+    board,
+    put,
+    item,
+    check,
+    row,
+    state,
+    tick,
+    runs,
+    sent,
+    finished,
+    at: (ms: number) => {
+      now = ms
+    },
+    setMerge: (value: MergeInfo | null) => {
+      merge = value
+    },
+    setDeployed: (value: boolean) => {
+      deployedNow = value
+    },
+    setReply: (value: Executed) => {
+      reply = value
+    },
+    setFinishOk: (value: boolean) => {
+      finishOk = value
+    },
   }
 }
 
@@ -118,7 +162,11 @@ test('실패는 60초 간격으로 다시 돌고, 30분이 지나면 마지막 �
   assert.equal(c.sent.length, 1)
   assert.equal(c.row().details[1].done, false, '단계는 열어 둔다')
   // clear-done 으로 번호가 바뀌어도 멈춘 확인은 다시 돌지 않는다
-  const cleared = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', join(import.meta.dirname, '../../../../../extensions/work-board/bin/board.ts'), 'clear-done', 'a', '--file', c.board], { encoding: 'utf8' })
+  const cleared = spawnSync(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', join(import.meta.dirname, '../../../../../extensions/work-board/bin/board.ts'), 'clear-done', 'a', '--file', c.board],
+    { encoding: 'utf8' },
+  )
   assert.equal(cleared.status, 0, cleared.stderr)
   assert.equal(c.row().checks[0].step, 1)
   c.at(T0 + 50 * MIN)
@@ -266,13 +314,54 @@ test('실제 실행은 셸 없이 인자 목록으로 한다', async (t) => {
 })
 
 test('확인이 붙은 미러 줄의 할 일은 배포 뒤 할 일 알림에서 빠진다', () => {
-  const items = [{ id: 'a', status: 'wait', details: [{ text: '1. 구현', done: true }, { text: STEP, done: false }], checks: [{ step: 2, run: 'x', expect: 'y', pr: '12' }] },
-    { id: 'b', status: 'wait', details: [{ text: '1. [wait] 배포 뒤 확인 (PR 13) · 확인', done: false }] }]
+  const items = [
+    {
+      id: 'a',
+      status: 'wait',
+      details: [
+        { text: '1. 구현', done: true },
+        { text: STEP, done: false },
+      ],
+      checks: [{ step: 2, run: 'x', expect: 'y', pr: '12' }],
+    },
+    { id: 'b', status: 'wait', details: [{ text: '1. [wait] 배포 뒤 확인 (PR 13) · 확인', done: false }] },
+  ]
   const checked = checkedFollowups(items)
   assert.deepEqual([...checked], ['a#12'])
-  const followup = (pr: number, boardItem?: string): Followup => ({ pr, title: 't', text: 'x', merge_commit: 'a', deploy: 'success', added_at: '', notified_at: null, done_at: null, note: null, finish_args: [], pid_file: null, ...(boardItem ? { board_item: boardItem } : {}) })
-  assert.deepEqual(dueFollowups([followup(12, 'a'), followup(13, 'b')], checked).map((one) => one.pr), [13])
+  const followup = (pr: number, boardItem?: string): Followup => ({
+    pr,
+    title: 't',
+    text: 'x',
+    merge_commit: 'a',
+    deploy: 'success',
+    added_at: '',
+    notified_at: null,
+    done_at: null,
+    note: null,
+    finish_args: [],
+    pid_file: null,
+    ...(boardItem ? { board_item: boardItem } : {}),
+  })
+  assert.deepEqual(
+    dueFollowups([followup(12, 'a'), followup(13, 'b')], checked).map((one) => one.pr),
+    [13],
+  )
   // 같은 보드를 쓰는 다른 저장소의 같은 PR 번호(다른 보드 항목이나 별도 항목)는 빼지 않는다
-  assert.deepEqual(dueFollowups([followup(12, 'other'), followup(12)], checked).map((one) => one.pr), [12, 12])
-  assert.deepEqual(checkedFollowups([{ ...items[0], details: [{ text: '1. 구현', done: true }, { text: STEP, done: true }] }]).size, 0, '끝난 줄은 빼지 않는다')
+  assert.deepEqual(
+    dueFollowups([followup(12, 'other'), followup(12)], checked).map((one) => one.pr),
+    [12, 12],
+  )
+  assert.deepEqual(
+    checkedFollowups([
+      {
+        ...items[0],
+        details: [
+          { text: '1. 구현', done: true },
+          { text: STEP, done: true },
+        ],
+      },
+    ]).size,
+    0,
+    '끝난 줄은 빼지 않는다',
+  )
 })

@@ -45,7 +45,10 @@ export function pointerPath(text: string, home: string): string | null {
   for (const line of text.split('\n')) {
     const at = line.indexOf(POINTER)
     if (at < 0) continue
-    const value = line.slice(at + POINTER.length).trim().replace(/^`|`$/g, '')
+    const value = line
+      .slice(at + POINTER.length)
+      .trim()
+      .replace(/^`|`$/g, '')
     if (!value) continue
     return value.startsWith('~/') ? `${home}/${value.slice(2)}` : value
   }
@@ -78,21 +81,39 @@ export function validate(value: unknown): Json {
   need(isStr(value.daily_prune) && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.daily_prune), 'daily_prune', '"HH:MM" 이어야 한다')
   const backup = value.backup
   need(isObj(backup) && isStr(backup.root) && isStr(backup.rules) && isStr(backup.section), 'backup', 'root, rules, section 문자열이 있어야 한다')
-  need(Array.isArray(value.owned_images) && value.owned_images.every((i: unknown) => isObj(i) && isStr(i.pattern) && isStr(i.owner) && (i.keep === undefined || (Number.isInteger(i.keep) && i.keep >= 0))), 'owned_images', '{ pattern, owner, keep? } 목록이어야 한다')
+  need(
+    Array.isArray(value.owned_images) &&
+      value.owned_images.every((i: unknown) => isObj(i) && isStr(i.pattern) && isStr(i.owner) && (i.keep === undefined || (Number.isInteger(i.keep) && i.keep >= 0))),
+    'owned_images',
+    '{ pattern, owner, keep? } 목록이어야 한다',
+  )
   need(Array.isArray(value.owned_paths) && value.owned_paths.every((i: unknown) => isObj(i) && isStr(i.path) && isStr(i.owner)), 'owned_paths', '{ path, owner } 목록이어야 한다')
   const ci = value.configured_images
   need(
-    isObj(ci) && isStrList(ci.compose) && isStrList(ci.dockerfile) && isStrList(ci.settings) &&
-      Array.isArray(ci.content_tags) && ci.content_tags.every((t: unknown) => isObj(t) && isStr(t.name) && isStrList(t.files) && Number.isInteger(t.length) && t.length > 0),
-    'configured_images', 'compose, dockerfile, settings 목록과 content_tags[{ name, files, length }] 가 있어야 한다',
+    isObj(ci) &&
+      isStrList(ci.compose) &&
+      isStrList(ci.dockerfile) &&
+      isStrList(ci.settings) &&
+      Array.isArray(ci.content_tags) &&
+      ci.content_tags.every((t: unknown) => isObj(t) && isStr(t.name) && isStrList(t.files) && Number.isInteger(t.length) && t.length > 0),
+    'configured_images',
+    'compose, dockerfile, settings 목록과 content_tags[{ name, files, length }] 가 있어야 한다',
   )
   need(
-    Array.isArray(value.repos) && value.repos.length > 0 &&
-      value.repos.every((r: unknown) => isObj(r) && isStr(r.path) && (r.survey_only === undefined || typeof r.survey_only === 'boolean') && (r.build_worktrees === undefined || isStrList(r.build_worktrees))),
-    'repos', '{ path, survey_only?, build_worktrees? } 가 하나 이상 있어야 한다',
+    Array.isArray(value.repos) &&
+      value.repos.length > 0 &&
+      value.repos.every(
+        (r: unknown) => isObj(r) && isStr(r.path) && (r.survey_only === undefined || typeof r.survey_only === 'boolean') && (r.build_worktrees === undefined || isStrList(r.build_worktrees)),
+      ),
+    'repos',
+    '{ path, survey_only?, build_worktrees? } 가 하나 이상 있어야 한다',
   )
   const h = value.hermes
-  need(isObj(h) && isStr(h.container) && isStr(h.data) && isStrList(h.delete) && h.delete.length > 0 && isStrList(h.linked) && h.linked.length > 0, 'hermes', 'container, data 문자열과 delete, linked argv 목록이 있어야 한다')
+  need(
+    isObj(h) && isStr(h.container) && isStr(h.data) && isStrList(h.delete) && h.delete.length > 0 && isStrList(h.linked) && h.linked.length > 0,
+    'hermes',
+    'container, data 문자열과 delete, linked argv 목록이 있어야 한다',
+  )
   if (isObj(h) && isStrList(h.delete)) need(h.delete.includes('{session}'), 'hermes.delete', '"{session}" 낱말이 있어야 한다')
   if (errors.length) throw new OverlayError(errors.join('\n'))
   return value

@@ -54,11 +54,7 @@ describe('마지막 메시지 묶음', () => {
 
   test('이어 가게 한 worker 가 같은 오류로 다시 끝나면 묶음은 같아도 오류 줄이 늘어 해시가 다르다', () => {
     const first = readScreen(codexScreen('Context 47% used'))
-    const again = readScreen(
-      codexScreen('Context 47% used').flatMap((line) =>
-        line.startsWith('■') ? [line, '› 계속 진행해', line] : [line],
-      ),
-    )
+    const again = readScreen(codexScreen('Context 47% used').flatMap((line) => (line.startsWith('■') ? [line, '› 계속 진행해', line] : [line])))
     assert.equal(again.state, 'error')
     assert.deepEqual(again.block, first.block)
     assert.deepEqual([first.errors, again.errors], [1, 2])
@@ -71,7 +67,8 @@ describe('마지막 메시지 묶음', () => {
 })
 
 describe('오류 줄과 끊김 줄', () => {
-  const claude = (body: string) => `❯ 결과를 정리해
+  const claude = (body: string) =>
+    `❯ 결과를 정리해
 ${body}
 ───────────────
 ❯
@@ -112,7 +109,8 @@ ${body}
 })
 
 describe('백그라운드 작업', () => {
-  const claude = (footer: string) => `⏺ 빌드를 백그라운드로 돌렸다. 끝나면 이어 간다.
+  const claude = (footer: string) =>
+    `⏺ 빌드를 백그라운드로 돌렸다. 끝나면 이어 간다.
 ───────────────────────────────────────────────
 ❯
 ───────────────────────────────────────────────

@@ -8,8 +8,14 @@ import { join, resolve } from 'node:path'
 import type { TokenReader, Tokens, Window } from '../../core/token-reader.ts'
 import { readSessionFile, type SessionFileReader } from './session-files.ts'
 
-const num = (v: unknown): number => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0
-const names = (dir: string): string[] => { try { return readdirSync(dir) } catch { return [] } }
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+const names = (dir: string): string[] => {
+  try {
+    return readdirSync(dir)
+  } catch {
+    return []
+  }
+}
 
 export function codexHomes(): string[] {
   const homes = [process.env.CODEX_HOME, join(homedir(), '.codex')]
@@ -21,7 +27,11 @@ export function codexHomes(): string[] {
 function parseRollout(text: string) {
   const lines = text.split('\n')
   let meta: any
-  try { meta = JSON.parse(lines[0]) } catch { return null }
+  try {
+    meta = JSON.parse(lines[0])
+  } catch {
+    return null
+  }
   const cwd = meta?.payload?.cwd
   const start = Date.parse(meta?.payload?.timestamp ?? meta?.timestamp)
   if (meta?.type !== 'session_meta' || typeof cwd !== 'string' || !Number.isFinite(start)) return null
@@ -33,9 +43,10 @@ function parseRollout(text: string) {
       const usage = row?.payload?.info?.total_token_usage
       if (!usage) continue
       const cached = num(usage.cached_input_tokens)
-      turns.push({ at: Date.parse(row.timestamp), tokens: { input: Math.max(0, num(usage.input_tokens) - cached),
-        output: num(usage.output_tokens), cache_read: cached, cache_write: 0 } })
-    } catch { continue }
+      turns.push({ at: Date.parse(row.timestamp), tokens: { input: Math.max(0, num(usage.input_tokens) - cached), output: num(usage.output_tokens), cache_read: cached, cache_write: 0 } })
+    } catch {
+      continue
+    }
   }
   return { cwd: resolve(cwd), start, turns }
 }
@@ -50,25 +61,34 @@ export function codexTokens(w: Window, readFile: SessionFileReader = readSession
   for (let t = w.from - 86400_000; t <= Math.min(w.until, Date.now()) + 86400_000; t += 86400_000) {
     days.add(new Date(t).toISOString().slice(0, 10).split('-').join('/'))
   }
-  for (const home of codexHomes()) for (const day of days) {
-    const dir = join(home, 'sessions', day)
-    for (const file of names(dir).filter(n => n.startsWith('rollout-') && n.endsWith('.jsonl'))) {
-      let real: string
-      try { real = realpathSync(join(dir, file)) } catch { continue }
-      if (read.has(real)) continue
-      read.add(real)
-      let rollout
-      try { rollout = readFile(real, parseRollout) } catch { continue }
-      if (!rollout || rollout.cwd !== worktree || !(rollout.start >= w.from && rollout.start < w.until)) continue
-      // 집계를 끝낼 시각 뒤의 누적값은 다른 일의 토큰이라 until 앞의 마지막 token_count 를 쓴다.
-      const last = rollout.turns.findLast(turn => turn.at < w.until)?.tokens
-      if (!last) continue
-      total.input += last.input ?? 0
-      total.output += last.output ?? 0
-      total.cache_read += last.cache_read ?? 0
-      found = true
+  for (const home of codexHomes())
+    for (const day of days) {
+      const dir = join(home, 'sessions', day)
+      for (const file of names(dir).filter((n) => n.startsWith('rollout-') && n.endsWith('.jsonl'))) {
+        let real: string
+        try {
+          real = realpathSync(join(dir, file))
+        } catch {
+          continue
+        }
+        if (read.has(real)) continue
+        read.add(real)
+        let rollout
+        try {
+          rollout = readFile(real, parseRollout)
+        } catch {
+          continue
+        }
+        if (!rollout || rollout.cwd !== worktree || !(rollout.start >= w.from && rollout.start < w.until)) continue
+        // 집계를 끝낼 시각 뒤의 누적값은 다른 일의 토큰이라 until 앞의 마지막 token_count 를 쓴다.
+        const last = rollout.turns.findLast((turn) => turn.at < w.until)?.tokens
+        if (!last) continue
+        total.input += last.input ?? 0
+        total.output += last.output ?? 0
+        total.cache_read += last.cache_read ?? 0
+        found = true
+      }
     }
-  }
   return found ? total : null
 }
 

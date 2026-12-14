@@ -89,7 +89,10 @@ function readIf(file: string): string {
 
 // 메모리 모델이 받은 호출의 메서드 이름 차례
 function methods(c: Ctx): string[] {
-  return readIf(c.env.FAKE_PORT_CALLS!).split('\n').filter(Boolean).map((line) => line.split('\t')[0])
+  return readIf(c.env.FAKE_PORT_CALLS!)
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.split('\t')[0])
 }
 
 function queue(c: Ctx, state: Json): Promise<Done> {
@@ -103,11 +106,18 @@ function both(r: Done): string {
 
 // 시각이 붙은 진행 줄을 뺀 출력 줄
 function verdict(r: Done): string[] {
-  return r.stdout.trim().split('\n').filter((line) => !/^\d\d:\d\d /.test(line))
+  return r.stdout
+    .trim()
+    .split('\n')
+    .filter((line) => !/^\d\d:\d\d /.test(line))
 }
 
 function gateReason(r: Done): string {
-  return r.stdout.split('\n').filter((line) => line.startsWith('  ')).map((line) => line.trim()).join('; ')
+  return r.stdout
+    .split('\n')
+    .filter((line) => line.startsWith('  '))
+    .map((line) => line.trim())
+    .join('; ')
 }
 
 describe('통합 테스트 기록 머지 전 검사', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {

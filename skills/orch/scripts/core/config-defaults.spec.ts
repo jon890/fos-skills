@@ -77,8 +77,14 @@ test('상주 루프와 lib 가 읽는 키의 기본값은 읽는 쪽 상수와 �
 })
 
 test('핸들러 시간 제한의 계산 설명은 이벤트 표의 긴 제한 목록과 같다', () => {
-  const long = Object.entries(EVENTS).filter(([, spec]) => spec.timeoutSec === 1800).map(([name]) => name)
-  const short = new Set(Object.values(EVENTS).map((spec) => spec.timeoutSec).filter((sec) => sec !== 1800))
+  const long = Object.entries(EVENTS)
+    .filter(([, spec]) => spec.timeoutSec === 1800)
+    .map(([name]) => name)
+  const short = new Set(
+    Object.values(EVENTS)
+      .map((spec) => spec.timeoutSec)
+      .filter((sec) => sec !== 1800),
+  )
   assert.deepEqual([...short], [120])
   const timeout = docOf('hooks', 'timeouts')
   assert.ok(timeout)

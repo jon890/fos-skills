@@ -57,8 +57,14 @@ describe('런타임 표와 코드의 표', () => {
 
 describe('REQ6 문서가 런타임 이름을 전제하지 않는다', () => {
   test('SKILL.md 와 targets.md 에 특정 런타임 이름이 없고 런타임 표를 가리킨다', () => {
-    assert.deepEqual(skill.split('\n').filter((l) => NAMES.test(l)), [])
-    assert.deepEqual(targets.split('\n').filter((l) => NAMES.test(l)), [])
+    assert.deepEqual(
+      skill.split('\n').filter((l) => NAMES.test(l)),
+      [],
+    )
+    assert.deepEqual(
+      targets.split('\n').filter((l) => NAMES.test(l)),
+      [],
+    )
     assert.ok(skill.includes('references/runtimes.md') && targets.includes('references/runtimes.md'))
   })
 

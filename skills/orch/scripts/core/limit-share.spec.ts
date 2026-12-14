@@ -10,14 +10,25 @@ import { parseModelPrices } from '../lib/usage/model-prices.ts'
 import { combineCycles, cycleKey, mergeReadings, readLimitCycles, recordLimitCycles } from '../lib/usage/limit-cycles.ts'
 import { limitCyclesDue, markLimitCyclesAttempt } from '../loop/steps/limit-cycles.ts'
 
-const prices = parseModelPrices('## 단가\n| 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 |\n| --- | --- | --- | --- | --- |\n| `claude-opus-5-5` | 1 | 0 | 0 | 0 |\n| `gpt-6.2-sol` | 1 | 0 | 0 | - |\n')
+const prices = parseModelPrices(
+  '## 단가\n| 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 |\n| --- | --- | --- | --- | --- |\n| `claude-opus-5-5` | 1 | 0 | 0 | 0 |\n| `gpt-6.2-sol` | 1 | 0 | 0 | - |\n',
+)
 const M = 1_000_000
 const tokens = (input: number) => ({ input, output: 0, cache_read: 0, cache_write: 0 })
 const cycle = (extra: Partial<Cycle> = {}): Cycle => ({ provider: 'claude', account: 'acct-a', limit: '주간', label: '주간', max_used: 30, resets_at: '2026-12-14T08:00:00.000Z', ...extra })
 function task(pr: number, extra: Partial<ShareRecord['dispatches'][number]> = {}, record: Partial<ShareRecord> = {}): ShareRecord {
-  return { repo: 'test/a', pr, merged_at: '2026-12-10T10:00:00Z', closed_at: null, tokens: tokens(M), tokens_reader: 2,
-    dispatches: [{ dispatch: `d${pr}`, at: '2026-12-10T08:00:00Z', agent: 'claude', opened_pr: true, effective: { agent: 'claude', model: 'claude-opus-5-5' },
-      tokens: tokens(M), account: 'acct-a', ...extra }], ...record }
+  return {
+    repo: 'test/a',
+    pr,
+    merged_at: '2026-12-10T10:00:00Z',
+    closed_at: null,
+    tokens: tokens(M),
+    tokens_reader: 2,
+    dispatches: [
+      { dispatch: `d${pr}`, at: '2026-12-10T08:00:00Z', agent: 'claude', opened_pr: true, effective: { agent: 'claude', model: 'claude-opus-5-5' }, tokens: tokens(M), account: 'acct-a', ...extra },
+    ],
+    ...record,
+  }
 }
 
 test('주기의 늘어난 % 를 그 주기 작업들의 API 환산 비용 비율대로 나눈다', () => {
@@ -28,9 +39,7 @@ test('주기의 늘어난 % 를 그 주기 작업들의 API 환산 비용 비율
 
 test('계정이 다르면 다른 주기로 나누고 주기가 다르면 그 주기 안에서만 나눈다', () => {
   const cycles = [cycle(), cycle({ account: 'acct-b', max_used: 10 }), cycle({ resets_at: '2026-12-07T08:00:00.000Z', max_used: 50 })]
-  const shares = limitShares([
-    task(1), task(2, { account: 'acct-b' }), task(3, { at: '2026-12-03T00:00:00Z' }, { merged_at: '2026-12-03T05:00:00Z' }),
-  ], cycles, prices)
+  const shares = limitShares([task(1), task(2, { account: 'acct-b' }), task(3, { at: '2026-12-03T00:00:00Z' }, { merged_at: '2026-12-03T05:00:00Z' })], cycles, prices)
   assert.deepEqual(shares.get('test/a#1'), { value: 30 })
   assert.deepEqual(shares.get('test/a#2'), { value: 10 })
   assert.deepEqual(shares.get('test/a#3'), { value: 50 })
@@ -45,9 +54,17 @@ test('계정을 모르는 옛 dispatch 는 그 주기 계정이 하나일 때만
 
 test('초기화 전후로 나뉜 조각은 각 주기에 따로 들어간다', () => {
   const cycles = [cycle({ resets_at: '2026-12-07T08:00:00.000Z', max_used: 40 }), cycle({ max_used: 2 })]
-  const split = task(1, { at: '2026-12-07T06:00:00Z', segments: [
-    { from: '2026-12-07T05:55:00Z', until: '2026-12-07T08:00:00.000Z', tokens: tokens(M) },
-    { from: '2026-12-07T08:00:00.000Z', until: '2026-12-07T10:00:00Z', tokens: tokens(M) }] }, { merged_at: '2026-12-07T10:00:00Z' })
+  const split = task(
+    1,
+    {
+      at: '2026-12-07T06:00:00Z',
+      segments: [
+        { from: '2026-12-07T05:55:00Z', until: '2026-12-07T08:00:00.000Z', tokens: tokens(M) },
+        { from: '2026-12-07T08:00:00.000Z', until: '2026-12-07T10:00:00Z', tokens: tokens(M) },
+      ],
+    },
+    { merged_at: '2026-12-07T10:00:00Z' },
+  )
   const other = task(2, { at: '2026-12-07T01:00:00Z' }, { merged_at: '2026-12-07T05:00:00Z' })
   const shares = limitShares([split, other], cycles, prices)
   assert.deepEqual(shares.get('test/a#1'), { value: 20 + 2 })
@@ -57,9 +74,13 @@ test('초기화 전후로 나뉜 조각은 각 주기에 따로 들어간다', (
 
 test('이어 띄우기로 계정이 바뀐 뒤의 조각은 바뀐 계정 주기에 넣는다', () => {
   const cycles = [cycle(), cycle({ account: 'acct-b', max_used: 6 })]
-  const moved = task(1, { accounts: [{ at: '2026-12-10T09:00:00Z', account: 'acct-b' }], segments: [
-    { from: '2026-12-10T07:55:00Z', until: '2026-12-10T09:00:00Z', tokens: tokens(M) },
-    { from: '2026-12-10T09:00:00Z', until: '2026-12-10T10:00:00Z', tokens: tokens(M) }] })
+  const moved = task(1, {
+    accounts: [{ at: '2026-12-10T09:00:00Z', account: 'acct-b' }],
+    segments: [
+      { from: '2026-12-10T07:55:00Z', until: '2026-12-10T09:00:00Z', tokens: tokens(M) },
+      { from: '2026-12-10T09:00:00Z', until: '2026-12-10T10:00:00Z', tokens: tokens(M) },
+    ],
+  })
   assert.deepEqual(limitShares([moved], cycles, prices).get('test/a#1'), { value: 36 })
 })
 
@@ -87,7 +108,9 @@ beforeEach(() => {
   process.env.GIT_CEILING_DIRECTORIES = dir
 })
 afterEach(() => {
-  for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+  for (const [k, v] of Object.entries(saved))
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -95,12 +118,22 @@ test('한도 주기 기록은 초기화 시각을 시 단위로 맞춘 열쇠마
   const at = Date.parse('2026-12-10T00:00:00Z')
   const reset = Date.parse('2026-12-14T07:59:59.986Z')
   recordLimitCycles(dir, [{ provider: 'claude', account: 'acct-a', at, windows: [{ label: '주간', used: 40, resetsAt: reset }] }])
-  recordLimitCycles(dir, [{ provider: 'claude', account: 'acct-a', at: at + 3600_000, windows: [{ label: '주간', used: 25, resetsAt: reset + 20 }] },
-    { provider: 'codex', account: null, at, windows: [{ label: '주간', used: 90, resetsAt: reset, limit: 'codex' }] }])
+  recordLimitCycles(dir, [
+    { provider: 'claude', account: 'acct-a', at: at + 3600_000, windows: [{ label: '주간', used: 25, resetsAt: reset + 20 }] },
+    { provider: 'codex', account: null, at, windows: [{ label: '주간', used: 90, resetsAt: reset, limit: 'codex' }] },
+  ])
   const cycles = readLimitCycles(dir)
   assert.deepEqual(Object.keys(cycles), [cycleKey('claude', 'acct-a', '주간', reset)])
-  assert.deepEqual(Object.values(cycles)[0], { provider: 'claude', account: 'acct-a', limit: '주간', label: '주간', max_used: 40,
-    first_at: '2026-12-10T00:00:00.000Z', last_at: '2026-12-10T01:00:00.000Z', resets_at: '2026-12-14T08:00:00.000Z' })
+  assert.deepEqual(Object.values(cycles)[0], {
+    provider: 'claude',
+    account: 'acct-a',
+    limit: '주간',
+    label: '주간',
+    max_used: 40,
+    first_at: '2026-12-10T00:00:00.000Z',
+    last_at: '2026-12-10T01:00:00.000Z',
+    resets_at: '2026-12-14T08:00:00.000Z',
+  })
   const codex = mergeReadings({}, [{ provider: 'codex', account: 'system-default', at, windows: [{ label: '주간', used: 5, resetsAt: reset, limit: 'codex' }] }])
   assert.equal(Object.values(codex)[0].limit, 'codex 주간')
   assert.equal(Object.values(combineCycles([cycles, { [Object.keys(cycles)[0]]: { ...Object.values(cycles)[0], max_used: 70 } }]))[0].max_used, 70)
@@ -133,8 +166,16 @@ test('월간 주기는 앞 주기 초기화 뒤부터 세어 31일 결제 기간
 })
 
 test('초기화 뒤 토큰을 쓰지 않은 조각은 새 주기 기록이 없어도 알려진 한도 비율을 지우지 않는다', () => {
-  const idle = task(1, { at: '2026-12-14T06:00:00Z', segments: [
-    { from: '2026-12-14T05:55:00Z', until: '2026-12-14T08:00:00.000Z', tokens: tokens(M) },
-    { from: '2026-12-14T08:00:00.000Z', until: '2026-12-14T09:00:00Z', tokens: tokens(0) }] }, { merged_at: '2026-12-14T09:00:00Z' })
+  const idle = task(
+    1,
+    {
+      at: '2026-12-14T06:00:00Z',
+      segments: [
+        { from: '2026-12-14T05:55:00Z', until: '2026-12-14T08:00:00.000Z', tokens: tokens(M) },
+        { from: '2026-12-14T08:00:00.000Z', until: '2026-12-14T09:00:00Z', tokens: tokens(0) },
+      ],
+    },
+    { merged_at: '2026-12-14T09:00:00Z' },
+  )
   assert.deepEqual(limitShares([idle], [cycle()], prices).get('test/a#1'), { value: 30 })
 })

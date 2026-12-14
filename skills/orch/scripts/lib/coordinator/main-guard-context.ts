@@ -35,11 +35,21 @@ export function loopCaller(repo: string): string | null {
   try {
     const value = JSON.parse(process.env[LOOP_CALLER_ENV] ?? '')
     const state = readLoop(repo)
-    return value && typeof value.repo === 'string' && typeof value.run === 'string' &&
-      typeof value.identity === 'string' && mainCheckout(value.repo) === mainCheckout(repo) &&
-      registeredRuns(repo)[0]?.run === value.run && state !== null && state.run === value.run && state.pid === value.pid &&
-      loopAncestor(value.pid, value.identity) ? value.run : null
-  } catch { return null }
+    return value &&
+      typeof value.repo === 'string' &&
+      typeof value.run === 'string' &&
+      typeof value.identity === 'string' &&
+      mainCheckout(value.repo) === mainCheckout(repo) &&
+      registeredRuns(repo)[0]?.run === value.run &&
+      state !== null &&
+      state.run === value.run &&
+      state.pid === value.pid &&
+      loopAncestor(value.pid, value.identity)
+      ? value.run
+      : null
+  } catch {
+    return null
+  }
 }
 
 export async function withLoopCaller<T>(repo: string, run: string | null, action: () => Promise<T>): Promise<T> {
@@ -49,8 +59,9 @@ export async function withLoopCaller<T>(repo: string, run: string | null, action
   if (run && state?.run === run && registeredRuns(repo)[0]?.run === run && identity && loopAncestor(state.pid, identity)) {
     process.env[LOOP_CALLER_ENV] = JSON.stringify({ repo: mainCheckout(repo), run, pid: state.pid, identity })
   } else delete process.env[LOOP_CALLER_ENV]
-  try { return await action() }
-  finally {
+  try {
+    return await action()
+  } finally {
     if (previous === undefined) delete process.env[LOOP_CALLER_ENV]
     else process.env[LOOP_CALLER_ENV] = previous
   }
@@ -78,18 +89,26 @@ export const overrideHash = (token: string): string => createHash('sha256').upda
 export function inheritOverride(repo: string, command: string, reason: unknown): { main: string; reason: string } | null {
   try {
     const marker = JSON.parse(process.env[RECEIPT_ENV] ?? '')
-    if (typeof marker.file !== 'string' || typeof marker.pid !== 'number' || (marker.pid === process.pid && !inProcess.getStore()) ||
-        typeof marker.token !== 'string' || !/^[a-f0-9]{64}$/.test(marker.token) ||
-        !TRANSITIONS[marker.command]?.includes(command)) return null
+    if (
+      typeof marker.file !== 'string' ||
+      typeof marker.pid !== 'number' ||
+      (marker.pid === process.pid && !inProcess.getStore()) ||
+      typeof marker.token !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(marker.token) ||
+      !TRANSITIONS[marker.command]?.includes(command)
+    )
+      return null
     if (dirname(realPath(marker.file)) !== realPath(join(pathOf('state', repo), 'launched-workers', 'not-main'))) return null
     const row = JSON.parse(readFileSync(marker.file, 'utf8'))
-    if (row.repo !== mainCheckout(repo) || row.notified !== true || typeof row.main_run !== 'string' ||
-        typeof row.caller_run !== 'string' || typeof row.reason !== 'string' || !row.reason.trim()) return null
+    if (row.repo !== mainCheckout(repo) || row.notified !== true || typeof row.main_run !== 'string' || typeof row.caller_run !== 'string' || typeof row.reason !== 'string' || !row.reason.trim())
+      return null
     if (overrideHash(marker.token) !== row.receipt_hash) return null
     if (reason !== undefined && reason !== row.reason) return null
     shareOverride(marker.file, marker.token, command)
     return { main: row.main_run, reason: row.reason }
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
 export function shareOverride(file: string, token: string, command: string): void {

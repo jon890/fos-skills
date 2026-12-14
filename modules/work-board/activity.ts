@@ -24,7 +24,7 @@ function assignedStep(row: WorkerRow, steps: readonly Step[]): number | undefine
 }
 
 function uniquePendingStep(steps: readonly Step[], numbers: ReadonlySet<number>): number | undefined {
-  const candidates = steps.flatMap((step, index) => step.counted && step.state !== 'done' && numbers.has(step.number ?? 0) ? [index] : [])
+  const candidates = steps.flatMap((step, index) => (step.counted && step.state !== 'done' && numbers.has(step.number ?? 0) ? [index] : []))
   return candidates.length === 1 ? candidates[0] : undefined
 }
 
@@ -49,8 +49,7 @@ function queueActivity(item: PrStages, rows: readonly WorkerRow[], steps: readon
     const candidates = workerPrs.get(pr)
     if (!itemPrs.has(pr) && !candidates) continue
     active = true
-    const merge = candidates?.size === 1 ? candidates.values().next().value
-      : !candidates?.size && basePrs.length === 1 && basePrs[0] === pr ? baseMerge : undefined
+    const merge = candidates?.size === 1 ? candidates.values().next().value : !candidates?.size && basePrs.length === 1 && basePrs[0] === pr ? baseMerge : undefined
     if (merge === undefined || merge <= 0) continue
     const step = uniquePendingStep(steps, new Set([merge]))
     if (step !== undefined) activeSteps.add(step)
@@ -58,12 +57,7 @@ function queueActivity(item: PrStages, rows: readonly WorkerRow[], steps: readon
   return { active, steps: activeSteps }
 }
 
-export function answeringDispatches(
-  run: string,
-  questions: ReadonlyMap<string, string>,
-  asking: readonly string[],
-  approvals: readonly { id: string; run?: string }[],
-): Set<string> {
+export function answeringDispatches(run: string, questions: ReadonlyMap<string, string>, asking: readonly string[], approvals: readonly { id: string; run?: string }[]): Set<string> {
   const answering = new Set(asking)
   for (const approval of approvals) {
     if (approval.run !== run || !approval.id.startsWith('decision-')) continue
@@ -109,8 +103,7 @@ export function boardActivity(
     const worker = assignedWorker(row, input.workers)
     if (!worker) continue
     const terminal = input.terminals.find((t) => t.host === worker.host && t.handle === worker.terminal)
-    const answering = (worker.id !== undefined && input.answering?.has(worker.id) === true) ||
-      worker.activity === 'needs-input' || worker.activity === 'needs-you' || worker.activity === 'permission'
+    const answering = (worker.id !== undefined && input.answering?.has(worker.id) === true) || worker.activity === 'needs-input' || worker.activity === 'needs-you' || worker.activity === 'permission'
     const gateKnown = worker.host !== 'local' || input.gateWaits !== null
     const gateWaiting = worker.host === 'local' && input.gateWaits?.has(worker.terminal)
     const working = !answering && input.answering !== null && gateKnown && !gateWaiting && worker.activity === 'working'

@@ -220,14 +220,17 @@ function workers(rows: { id: string; status: string; path: string }[], extra: Js
 //   ended     worker-list 를 읽은 뒤 dispatch 가 끝나 터미널도 없다(send-to-worker 3)
 //   sleep     보내는 데 걸리는 초
 function send(value: { relaunch?: { stdout: string; code: number }; ended?: boolean; sleep?: number; receipt?: Json }): void {
-  const current = existsSync(join(tmp, 'send.json')) ? JSON.parse(readFileSync(join(tmp, 'send.json'), 'utf8')) as Json : {}
-  writeFileSync(join(tmp, 'send.json'), JSON.stringify({
-    ...current,
-    ...(value.relaunch ? { reject: true } : {}),
-    ...(value.ended ? { show: 'completed' } : {}),
-    ...(value.sleep ? { sleep: value.sleep } : {}),
-    ...(value.receipt ? { receipt: value.receipt } : {}),
-  }))
+  const current = existsSync(join(tmp, 'send.json')) ? (JSON.parse(readFileSync(join(tmp, 'send.json'), 'utf8')) as Json) : {}
+  writeFileSync(
+    join(tmp, 'send.json'),
+    JSON.stringify({
+      ...current,
+      ...(value.relaunch ? { reject: true } : {}),
+      ...(value.ended ? { show: 'completed' } : {}),
+      ...(value.sleep ? { sleep: value.sleep } : {}),
+      ...(value.receipt ? { receipt: value.receipt } : {}),
+    }),
+  )
   if (value.relaunch) writeFileSync(join(tmp, 'launch.json'), JSON.stringify(value.relaunch))
 }
 
@@ -363,7 +366,10 @@ describe('끝난 dispatch', () => {
     assert.match(text, /^중간 과정: PR #7$/m)
     assert.match(text, /^- a\.txt$/m)
     // 끝난 dispatch 에는 후속 지시서를 가리키는 한 줄을 보낸다
-    assert.deepEqual(sends().map((sent) => [sent.to, sent.run, sent.body.includes(spec)]), [['dispatch:d1', 'r', true]])
+    assert.deepEqual(
+      sends().map((sent) => [sent.to, sent.run, sent.body.includes(spec)]),
+      [['dispatch:d1', 'r', true]],
+    )
     const [input] = hookInputs()
     assert.equal(input.action, 'resumed')
     assert.deepEqual(input.worker, { task: 'task_d1', dispatch: 'd1', terminal: 'term_d1', worktree: path, spec })
@@ -385,13 +391,16 @@ describe('끝난 dispatch', () => {
     send({ relaunch: { code: 1, stdout: 'STALLED-START d2 worktree_creating watch=90s,no-signs-of-life' } })
     once()
     assert.equal(hookInputs()[0]?.action, 'stalled')
-    assert.deepEqual(events().filter(e => e.kind === 'CONFLICT-STALLED').map(e => ({ pr: e.pr, text: e.text })), [
-      { pr: 7, text: 'd2 worktree_creating watch=90s,no-signs-of-life 사용자 판단 필요' },
-    ])
+    assert.deepEqual(
+      events()
+        .filter((e) => e.kind === 'CONFLICT-STALLED')
+        .map((e) => ({ pr: e.pr, text: e.text })),
+      [{ pr: 7, text: 'd2 worktree_creating watch=90s,no-signs-of-life 사용자 판단 필요' }],
+    )
     assert.deepEqual(record(), { [featKey()]: 'd1' })
     once()
     assert.equal(sends().length, 1)
-    assert.equal(events().filter(e => e.kind === 'CONFLICT-STALLED').length, 1)
+    assert.equal(events().filter((e) => e.kind === 'CONFLICT-STALLED').length, 1)
   })
 
   test('send-to-worker 가 1 이고 LAUNCHED 줄이 없으면 기록하지 않아 다음 틱이 다시 보낸다', () => {
@@ -422,11 +431,20 @@ describe('이어 쓰지 못함', () => {
     const worktree = setupConflict('running')
     git(repo, 'worktree', 'remove', '--force', worktree)
     write(orchFile('peer-boundary.json'), JSON.stringify(REPO_CONFIG))
-    write(orchFile('state', 'launch-history.jsonl'), JSON.stringify({
-      dispatch: 'd1', at: new Date().toISOString(), branch: 'feat', worktree,
-    }) + '\n')
+    write(
+      orchFile('state', 'launch-history.jsonl'),
+      JSON.stringify({
+        dispatch: 'd1',
+        at: new Date().toISOString(),
+        branch: 'feat',
+        worktree,
+      }) + '\n',
+    )
     once()
-    assert.deepEqual(events().map(row => [row.kind, row.pr]), [['CONFLICT-ORPHAN', 7]])
+    assert.deepEqual(
+      events().map((row) => [row.kind, row.pr]),
+      [['CONFLICT-ORPHAN', 7]],
+    )
     assert.deepEqual(record(), { [featKey()]: 'orphan' })
   })
 
@@ -484,8 +502,21 @@ describe('send-to-worker 의 사용법 오류', () => {
       { id: 'd7', status: 'completed', path: one.path },
       { id: 'd9', status: 'completed', path: two.path },
     ])
-    for (const [id, path] of [['d7', one.path], ['d9', two.path]]) {
-      write(orchFile('state', 'launched-workers', `${id}.json`), JSON.stringify({ dispatch: id, worktree: path, agent: 'claude', model: 'claude-opus-5-5', effort: 'medium', effective: { candidateOverride: { row: 'no-such-row', reason: '테스트용으로 없는 행' } } }))
+    for (const [id, path] of [
+      ['d7', one.path],
+      ['d9', two.path],
+    ]) {
+      write(
+        orchFile('state', 'launched-workers', `${id}.json`),
+        JSON.stringify({
+          dispatch: id,
+          worktree: path,
+          agent: 'claude',
+          model: 'claude-opus-5-5',
+          effort: 'medium',
+          effective: { candidateOverride: { row: 'no-such-row', reason: '테스트용으로 없는 행' } },
+        }),
+      )
     }
     write(orchFile('config.json'), JSON.stringify({ queue: { required: ['test'] }, pipeline: { tick_sec: 0.2 } }))
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--run', 'r', '--foreground'], { env, cwd: tmp })
@@ -501,7 +532,10 @@ describe('send-to-worker 의 사용법 오류', () => {
     // 지시서 오류는 보내기 전에 나므로 보낸 기록이 없다. 충돌 지시서는 보내기 직전에 만들므로 PR 7 의 것만 있고 PR 9 의 것은 없다
     assert.deepEqual(sends(), [])
     assert.ok(Number(loopState()?.ticks ?? 0) >= 2)
-    assert.deepEqual(readdirSync(orchFile('specs')).filter((file) => file.startsWith('spec-conflict-')), ['spec-conflict-7.md'])
+    assert.deepEqual(
+      readdirSync(orchFile('specs')).filter((file) => file.startsWith('spec-conflict-')),
+      ['spec-conflict-7.md'],
+    )
     assert.equal((loopState()?.errors as Json | undefined)?.['conflicts@r'], 'send-to-worker 사용법 오류')
     assert.deepEqual(
       conflictErrors().map((line) => line.text),

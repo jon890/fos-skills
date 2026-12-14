@@ -65,7 +65,11 @@ const ENTRY: Entry = {
       { name: 'images-json', value: true },
       { name: 'class', value: true, choices: ['미사용', '확인 필요(최근 생성)'], append: true },
     ],
-    positionals: [{ name: 'runtimes_json', nargs: 1 }, { name: 'action', nargs: 1 }, { name: 'refs', nargs: '*' }],
+    positionals: [
+      { name: 'runtimes_json', nargs: 1 },
+      { name: 'action', nargs: 1 },
+      { name: 'refs', nargs: '*' },
+    ],
   },
 }
 

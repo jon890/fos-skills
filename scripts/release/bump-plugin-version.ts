@@ -163,7 +163,10 @@ export function run(base: string, head: string, day: string, root: string = ROOT
   const version = bump(manifestVersion(manifestText), level)
   // 키 순서와 들여쓰기를 지키려고 version 줄만 바꾼다
   if (!VERSION_FIELD.test(manifestText)) throw new Fatal(`bump-plugin-version: ${MANIFEST} 에 version 칸이 없어요`)
-  writeFileSync(manifestPath, manifestText.replace(VERSION_FIELD, (_all, before: string, after: string) => before + version + after))
+  writeFileSync(
+    manifestPath,
+    manifestText.replace(VERSION_FIELD, (_all, before: string, after: string) => before + version + after),
+  )
   const changelogPath = join(root, CHANGELOG)
   writeFileSync(changelogPath, prepend(pyReadText(changelogPath), version, day, summary(entries, changed, prNumbers(base, head, root))))
   return version

@@ -38,7 +38,7 @@ import { taskFirstLine } from '../../core/text.ts'
 import { TEMP_PATH } from './temp-path.ts'
 
 export const PERMISSIONS = ['push', 'pr-create', 'ci-rerun', 'review-comment', 'pr-comment'] as const
-export type Permission = typeof PERMISSIONS[number]
+export type Permission = (typeof PERMISSIONS)[number]
 export const KINDS = ['work', 'pr', 'review', 'verify'] as const
 
 // yaml 과 zod 는 새 형식을 읽을 때만 불러온다. 옛 형식만 읽는 상주 루프와 상태 명령은 의존이 빠진 설치본에서도 돌아야 한다
@@ -97,20 +97,26 @@ function buildSchema(z: typeof Z) {
     permissions: z.array(z.enum(PERMISSIONS)),
     pr_base: text.optional(),
     follow_up: z.literal(true).optional(),
-    merge: z.strictObject({
-      by: z.enum(['coordinator', 'human']).optional(),
-      hold: text.optional(),
-    }).optional(),
+    merge: z
+      .strictObject({
+        by: z.enum(['coordinator', 'human']).optional(),
+        hold: text.optional(),
+      })
+      .optional(),
     // 모델 비교 실험의 이름과 후보. 줄 형식 `experiment:` 줄(lib/spec/spec.ts 의 experimentOf)과 같은 값이다.
     // 새로 띄우는 지시서는 줄 형식처럼 거절하고(lib/spec/selection.ts), 옮긴 옛 실험 지시서를 이어 띄울 때 실험 이름을 기록에 남긴다
-    experiment: z.strictObject({
-      name: z.string().regex(/^[a-zA-Z0-9][\w-]*$/, { error: '실험 이름은 영문, 숫자, _, - 로 쓰고 영문이나 숫자로 시작한다' }),
-      candidates: z.array(z.strictObject({ agent: text, model: text, effort: text })).min(2, { error: '후보는 둘 이상이어야 한다' }),
-    }).optional(),
-    reserve: z.strictObject({
-      requests: z.array(z.strictObject({ kind: z.enum(['sql', 'java', 'adr']), module: text, name: text })).min(1),
-      results: z.array(z.strictObject({ kind: z.enum(['sql', 'java', 'adr']), module: text, name: text, label: text, path: text })).optional(),
-    }).optional(),
+    experiment: z
+      .strictObject({
+        name: z.string().regex(/^[a-zA-Z0-9][\w-]*$/, { error: '실험 이름은 영문, 숫자, _, - 로 쓰고 영문이나 숫자로 시작한다' }),
+        candidates: z.array(z.strictObject({ agent: text, model: text, effort: text })).min(2, { error: '후보는 둘 이상이어야 한다' }),
+      })
+      .optional(),
+    reserve: z
+      .strictObject({
+        requests: z.array(z.strictObject({ kind: z.enum(['sql', 'java', 'adr']), module: text, name: text })).min(1),
+        results: z.array(z.strictObject({ kind: z.enum(['sql', 'java', 'adr']), module: text, name: text, label: text, path: text })).optional(),
+      })
+      .optional(),
   })
 }
 
@@ -272,13 +278,15 @@ export function legacyLines(body: string, bodyLine: number): Diagnostic[] {
   return found.sort((a, b) => a.line - b.line)
 }
 
-const MANAGED_PATH = /^(?:pr[-_]?(?:body|description)[\w.-]*\.md|body\.md)$|(?:^|\/)\.orch\/data\/|\bpaths root\s*\)\/data\/|\bdocs\/features\/[^\s]+\/tasks\/|\$(?:\{TMPDIR\}|TMPDIR\b)|^scratchpad(?:\/|$)|^\$\(\s*orch paths tmp\s*\)/i
+const MANAGED_PATH =
+  /^(?:pr[-_]?(?:body|description)[\w.-]*\.md|body\.md)$|(?:^|\/)\.orch\/data\/|\bpaths root\s*\)\/data\/|\bdocs\/features\/[^\s]+\/tasks\/|\$(?:\{TMPDIR\}|TMPDIR\b)|^scratchpad(?:\/|$)|^\$\(\s*orch paths tmp\s*\)/i
 const PATH_VALUE = /^(?:(?:[~./]|[^\s]+\/)\S*|[$](?:\{?TMPDIR|\(\s*orch paths (?:tmp|root)\s*\))|scratchpad$)|^[^\s]+\.[a-z0-9]{1,6}$/i
 const QUOTED = /(`+).*?\1|"[^"]*"|'[^']*'|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』/g
 const DESTINATION = /(?:^|[\s(])(\S+?)\s*(?:아래에|안에|으로|에|로)\s+([\p{L}]+)/gu
 const WRITE_VERB = /^(?:쓰|쓴|써|두|넣|저장|작성|만들|만든|기록|남기|남긴|생성)/
 const OUTPUT_SUBJECT = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:은|는|을|를|에|경로\s*[:은는=])\s*$/i
-const DIRECT_OUTPUT = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:은|는|을|를)\s+\S+\s*(?:아래에|안에|으로|에|로)\s+((?:쓰|쓴|써|두|둔|넣|저장|작성|만들|만든|기록|남기|남긴|생성)[^\s]*)/i
+const DIRECT_OUTPUT =
+  /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:은|는|을|를)\s+\S+\s*(?:아래에|안에|으로|에|로)\s+((?:쓰|쓴|써|두|둔|넣|저장|작성|만들|만든|기록|남기|남긴|생성)[^\s]*)/i
 const NAMED_PATH = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?경로\s*[:은는=]\s*(\S+)/i
 const EXPLICIT_DESTINATION = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:경로\s*[:은는=]|(?:은|는)\s+)(\S+)|(?:^|\s)(?:--out(?:put)?(?:-file)?|>>)\s+(\S+)/gi
 
@@ -298,13 +306,15 @@ const NEGATED_CLAUSE = /\S+\s*(?:아래에|안에|으로|에|로)\s+[\p{L}]+지\
 
 function specifiesOutput(line: string): boolean {
   const paths: string[] = []
-  const visible = line.replace(QUOTED, (quoted, fence?: string) => {
-    const edge = fence?.length ?? 1
-    const value = quoted.slice(edge, -edge).trim()
-    if (!PATH_VALUE.test(value)) return ' '
-    paths.push(value)
-    return `@${paths.length - 1}@`
-  }).replace(NEGATED_CLAUSE, '')
+  const visible = line
+    .replace(QUOTED, (quoted, fence?: string) => {
+      const edge = fence?.length ?? 1
+      const value = quoted.slice(edge, -edge).trim()
+      if (!PATH_VALUE.test(value)) return ' '
+      paths.push(value)
+      return `@${paths.length - 1}@`
+    })
+    .replace(NEGATED_CLAUSE, '')
   const managed = (token: string, prefix = '') => {
     const ref = /^@(\d+)@$/.exec(token)
     const path = ref ? paths[Number(ref[1])] : token.replace(/[.,;]+$/, '')
@@ -371,7 +381,11 @@ export function readSpecFrontmatter(raw: string): FrontmatterRead {
   const { lines, close, yamlText } = parts
   if (close < 0) return { format: 'invalid', errors: [{ line: 1, message: '프론트매터를 닫는 `---` 줄이 없다' }] }
 
-  const { yaml: { LineCounter, parseDocument, visit, isAlias, isMap }, schema, ko } = deps()
+  const {
+    yaml: { LineCounter, parseDocument, visit, isAlias, isMap },
+    schema,
+    ko,
+  } = deps()
   const counter = new LineCounter()
   const doc = parseDocument(yamlText, { version: '1.2', schema: 'core', uniqueKeys: true, stringKeys: true, merge: false, lineCounter: counter })
   const errors: Diagnostic[] = [...doc.errors, ...doc.warnings].map((error) => ({
@@ -397,9 +411,7 @@ export function readSpecFrontmatter(raw: string): FrontmatterRead {
   const parsed = schema.safeParse(value, { error: ko })
   const problems = [
     ...plainInts(doc, counter, yamlText),
-    ...(parsed.success
-      ? kindProblems(parsed.data).map((p) => ({ line: pathLine(doc, counter, p.path), message: p.message }))
-      : zodProblems(doc, counter, parsed.error.issues)),
+    ...(parsed.success ? kindProblems(parsed.data).map((p) => ({ line: pathLine(doc, counter, p.path), message: p.message })) : zodProblems(doc, counter, parsed.error.issues)),
     ...legacyLines(body, bodyLine),
   ]
   if (problems.length || !parsed.success) return { format: 'invalid', errors: problems.sort((a, b) => a.line - b.line) }
@@ -500,12 +512,16 @@ function rewriteFrontmatter(raw: string, edit: (doc: Document) => void): string 
 
 // 닫는 구분자와 본문은 원문 그대로 둔다. 갱신 결과를 같은 판독기로 확인한다.
 export function updateSpecFrontmatter(raw: string, path: string[], value: unknown): string {
-  return rewriteFrontmatter(raw, (doc) => { doc.setIn(path, value) })
+  return rewriteFrontmatter(raw, (doc) => {
+    doc.setIn(path, value)
+  })
 }
 
 // 칸 하나를 지운다. 고친 결과가 스키마에 맞지 않으면 오류다
 export function deleteSpecFrontmatter(raw: string, path: string[]): string {
-  return rewriteFrontmatter(raw, (doc) => { doc.deleteIn(path) })
+  return rewriteFrontmatter(raw, (doc) => {
+    doc.deleteIn(path)
+  })
 }
 
 // 검증한 값이 그 동작을 허락하는지. 빈 목록은 아무 외부 쓰기도 허락하지 않는다

@@ -78,12 +78,7 @@ function isReservation(value: unknown): value is Reservation {
   if (!isObject(value)) return false
   const text = (key: string) => typeof value[key] === 'string' && value[key] !== ''
   const version = value.version
-  return (
-    ['module', 'label', 'branch', 'name', 'path', 'at'].every(text) &&
-    Array.isArray(version) &&
-    version.length > 0 &&
-    version.every((n) => Number.isInteger(n) && n >= 0)
-  )
+  return ['module', 'label', 'branch', 'name', 'path', 'at'].every(text) && Array.isArray(version) && version.length > 0 && version.every((n) => Number.isInteger(n) && n >= 0)
 }
 
 export function readReservations(repo: string, store: ReservationStore = 'migration'): { list: Reservation[]; skipped: number } {
@@ -327,7 +322,11 @@ export function ownReservation(reservations: Reservation[], branch: string, modu
 
 // V13 과 13, ADR-084 와 084 를 같은 번호로 본다
 function sameLabel(stored: string, given: string): boolean {
-  const bare = (text: string) => text.trim().replace(/^(V|ADR-)/i, '').toLowerCase()
+  const bare = (text: string) =>
+    text
+      .trim()
+      .replace(/^(V|ADR-)/i, '')
+      .toLowerCase()
   return stored === given.trim() || bare(stored) === bare(given)
 }
 
@@ -493,8 +492,7 @@ export function choose(input: {
   // 설명만 바뀐 --again. 번호가 아직 이 브랜치 것이면 유지하고 경로의 설명만 바꾼다. 무효면 아래 재배정으로 내려간다.
   if (mine && input.again && mine.name !== name && reservationDir(mine.path) === input.dir.replace(/\/+$/, '') && sameFileKind(mine.path, kind)) {
     const stale = base !== null && compareVersion(mine.version, base.version) <= 0
-    const clash =
-      open.some((o) => o.branch !== branch && o.migrations.some((m) => same(m, mine))) || rest.some((r) => same(r, mine))
+    const clash = open.some((o) => o.branch !== branch && o.migrations.some((m) => same(m, mine))) || rest.some((r) => same(r, mine))
     if (!stale && !clash) {
       const keepAdrPrefix = kind === 'adr' ? Boolean(adrFileNumber(mine.path)?.prefix) : undefined
       const reservation: Reservation = { ...mine, name, path: migrationPath(input.dir, mine.label, name, kind, keepAdrPrefix) }
@@ -506,8 +504,7 @@ export function choose(input: {
     const stale = base !== null && compareVersion(mine.version, base.version) <= 0
     const keepAdrPrefix = kind === 'adr' ? Boolean(adrFileNumber(mine.path)?.prefix) : undefined
     const moved = mine.path !== migrationPath(input.dir, mine.label, name, kind, keepAdrPrefix)
-    const clash =
-      open.some((o) => o.branch !== branch && o.migrations.some((m) => same(m, mine))) || rest.some((r) => same(r, mine))
+    const clash = open.some((o) => o.branch !== branch && o.migrations.some((m) => same(m, mine))) || rest.some((r) => same(r, mine))
     if (!stale && !clash && !moved) return { reservation: mine, reused: true, renewed: false, list: reservations }
   }
 

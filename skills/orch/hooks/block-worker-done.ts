@@ -21,11 +21,13 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
   for (const { start, end } of pieces(masked)) {
     const piece = masked.slice(start, end)
     if (!SEND.test(piece)) continue
-    const flags = new Map([...piece.matchAll(OPTIONS)].map((match) => {
-      const valueStart = start + match.index + match[0].length - match[2].length
-      const value = text.slice(valueStart, valueStart + match[2].length).replace(/^(['"])(.*)\1$/, '$2')
-      return [match[1], value]
-    }))
+    const flags = new Map(
+      [...piece.matchAll(OPTIONS)].map((match) => {
+        const valueStart = start + match.index + match[0].length - match[2].length
+        const value = text.slice(valueStart, valueStart + match[2].length).replace(/^(['"])(.*)\1$/, '$2')
+        return [match[1], value]
+      }),
+    )
     if (flags.get('type') !== 'worker_done' || flags.get('outcome') === 'failed') continue
     const handle = process.env.ORCA_TERMINAL_HANDLE || flags.get('from')
     if (!handle || !/^term_[\w-]+$/.test(handle)) continue
@@ -48,8 +50,7 @@ async function blockReason(command: string, cwd: string): Promise<string | null>
     )
     if (!listed.ok || !Array.isArray(listed.value)) continue
     const rows = listed.value as { number: number; headRefName: string; isCrossRepository: boolean }[]
-    const pr = rows.find((row) => row?.headRefName === branch &&
-      row.isCrossRepository === false && Number.isSafeInteger(row.number) && row.number > 0)
+    const pr = rows.find((row) => row?.headRefName === branch && row.isCrossRepository === false && Number.isSafeInteger(row.number) && row.number > 0)
     if (pr) return `PR #${pr.number} 이 열려 있다. CI 와 리뷰를 기다려 \`orch worker report --ready ${pr.number}\` 로 준비됨을 보내고, 머지를 확인한 뒤에 worker_done 을 보낸다.`
   }
   return null

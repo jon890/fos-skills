@@ -52,25 +52,23 @@ export function currentChecks(rollup: unknown, head?: string, runs: readonly Hea
     return typeof name === 'string' && name ? name : null
   }
   const sameSource = (a: Record<string, unknown>, b: Record<string, unknown>): boolean => {
-    const left = workflow(a), right = workflow(b)
-    return left !== null && left === right || left === null && right === null && !!field(a, 'context') && !!field(b, 'context')
+    const left = workflow(a),
+      right = workflow(b)
+    return (left !== null && left === right) || (left === null && right === null && !!field(a, 'context') && !!field(b, 'context'))
   }
   const started = (row: Record<string, unknown>): number => {
     const value = field(row, 'startedAt') ?? ''
     return value.startsWith('0001-') ? Number.NaN : Date.parse(value)
   }
   const superseded = (row: Record<string, unknown>): boolean => cancelledRow(row, runs) && newerRuns(row, runs).length > 0
-  const latest = rows.filter((row) => !rows.some((newer) =>
-    sameSource(row, newer) && !!checkName(row) && checkName(newer) === checkName(row) &&
-    started(newer) > started(row) && !superseded(newer),
-  ))
+  const latest = rows.filter((row) => !rows.some((newer) => sameSource(row, newer) && !!checkName(row) && checkName(newer) === checkName(row) && started(newer) > started(row) && !superseded(newer)))
   return runs.length > 0 ? supersedeCancelled(latest, runs, rows) : latest
 }
 
 export function headCheckRows(rollup: unknown, head?: string): Record<string, unknown>[] {
-  return (Array.isArray(rollup) ? rollup : []).filter(
-    (row): row is Record<string, unknown> => typeof row === 'object' && row !== null && !Array.isArray(row),
-  ).filter((row) => !head || !field(row, 'headSha') || field(row, 'headSha') === head)
+  return (Array.isArray(rollup) ? rollup : [])
+    .filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null && !Array.isArray(row))
+    .filter((row) => !head || !field(row, 'headSha') || field(row, 'headSha') === head)
 }
 
 // 같은 HEAD 의 Actions 워크플로 실행이다. GET repos/<slug>/actions/runs?head_sha=<HEAD> 의 workflow_runs 에서 읽는다.
@@ -86,9 +84,16 @@ export function actionsIds(url: string | null): { run: number; job: number | nul
 // 롤업에 취소되거나 실패한 Actions 체크가 있는가. 있을 때만 실행 목록을 읽어 조회를 아낀다.
 // 실패한 체크도 본다. 새 실행에 밀려 취소된 실행의 always() 후속 job 은 CANCELLED 가 아니라 FAILURE 로 끝난다
 export function hasCancelled(rows: unknown): boolean {
-  return Array.isArray(rows) && rows.some((row) => typeof row === 'object' && row !== null &&
-    FAILED_CONCLUSIONS.includes(field(row as Record<string, unknown>, 'conclusion') ?? '') &&
-    actionsIds(field(row as Record<string, unknown>, 'detailsUrl')) !== null)
+  return (
+    Array.isArray(rows) &&
+    rows.some(
+      (row) =>
+        typeof row === 'object' &&
+        row !== null &&
+        FAILED_CONCLUSIONS.includes(field(row as Record<string, unknown>, 'conclusion') ?? '') &&
+        actionsIds(field(row as Record<string, unknown>, 'detailsUrl')) !== null,
+    )
+  )
 }
 
 // 같은 HEAD 의 워크플로 실행 목록 응답(actions/runs?head_sha=)을 읽는다. 꼴이 다르면 null 이고 부르는 쪽은 취소를 그대로 실패로 센다.
@@ -98,12 +103,17 @@ export function parseHeadRuns(data: unknown): HeadRun[] | null {
   if (!Array.isArray(list)) return null
   return list.flatMap((run: Record<string, unknown>) =>
     Number.isSafeInteger(run.id) && Number.isSafeInteger(run.workflow_id)
-      ? [{
-        id: Number(run.id), workflowId: Number(run.workflow_id), status: typeof run.status === 'string' ? run.status : '',
-        conclusion: typeof run.conclusion === 'string' ? run.conclusion : null,
-        ...(typeof run.updated_at === 'string' ? { updatedAt: run.updated_at } : {}),
-      }]
-      : [])
+      ? [
+          {
+            id: Number(run.id),
+            workflowId: Number(run.workflow_id),
+            status: typeof run.status === 'string' ? run.status : '',
+            conclusion: typeof run.conclusion === 'string' ? run.conclusion : null,
+            ...(typeof run.updated_at === 'string' ? { updatedAt: run.updated_at } : {}),
+          },
+        ]
+      : [],
+  )
 }
 
 // 이 체크가 속한 실행. Actions 체크가 아니거나 실행 목록에 없으면 undefined 다
@@ -137,8 +147,7 @@ function seenRunIds(rows: readonly Record<string, unknown>[]): Set<number> {
 export function rollupMissesCompletedRun(rows: readonly Record<string, unknown>[], runs: readonly HeadRun[]): boolean {
   if (runs.length === 0) return false
   const seen = seenRunIds(rows)
-  return rows.some((row) => cancelledRow(row, runs) &&
-    newerRuns(row, runs).some((run) => run.status === 'completed' && !seen.has(run.id)))
+  return rows.some((row) => cancelledRow(row, runs) && newerRuns(row, runs).some((run) => run.status === 'completed' && !seen.has(run.id)))
 }
 
 // 취소된 Actions 체크가 같은 워크플로의 더 새 실행(run id 가 더 큰 실행)에 밀렸으면 실패로 세지 않는다.
@@ -160,8 +169,10 @@ export function supersedeCancelled(rows: readonly Record<string, unknown>[], run
 
 // 실패 줄에 붙이는 체크 이름과 결론. 예: `size-label(CANCELLED), merge-hold(FAILURE)`. 이름이 없는 체크는 적지 않는다
 export function failedNames(checks: readonly CiCheck[], allowFail: readonly string[] = []): string {
-  return checks.filter((check) => check.name && failedCheck(check) && !allowFail.includes(check.name))
-    .map((check) => `${check.name}(${check.conclusion ?? check.status ?? '?'})`).join(', ')
+  return checks
+    .filter((check) => check.name && failedCheck(check) && !allowFail.includes(check.name))
+    .map((check) => `${check.name}(${check.conclusion ?? check.status ?? '?'})`)
+    .join(', ')
 }
 
 // 체크 실패 이유 줄. 머지 전 검사와 머지 큐가 같은 문구를 낸다. 끝에 실패 job 로그의 오류 줄을 볼 명령을 안내한다.
@@ -201,22 +212,19 @@ export function judgeChecks(rows: readonly Record<string, unknown>[], options: C
   })
   const missing = required.filter((name) => !seen.has(name))
   const none = rows.length === 0
-  const state: CiState['state'] = failed.length > 0 ? 'failed'
-    : pending > 0 || missing.length > 0 || (none && !allowNoChecks) ? 'pending' : 'passed'
+  const state: CiState['state'] = failed.length > 0 ? 'failed' : pending > 0 || missing.length > 0 || (none && !allowNoChecks) ? 'pending' : 'passed'
   return { state, failed, allowedFailed, pending, missing, none, checks }
 }
 
 // runs 는 headRuns 의 실행 목록이다. 주면 새 실행에 밀려 취소된 체크를 supersedeCancelled 로 다시 판정한다
-export function ciState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false,
-  runs: readonly HeadRun[] = []): CiState {
+export function ciState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false, runs: readonly HeadRun[] = []): CiState {
   const rows = currentChecks(rollup, head, runs)
   const { state, checks } = judgeChecks(rows, { required, allowNoChecks })
   return { state, checks }
 }
 
 // 루프의 최신화는 필수 체크만 본다. 필수 체크 이름이 비면 나타난 체크를 모두 본다.
-export function requiredCiState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false,
-  runs: readonly HeadRun[] = []): CiState['state'] {
+export function requiredCiState(rollup: unknown, required: readonly string[], head?: string, allowNoChecks = false, runs: readonly HeadRun[] = []): CiState['state'] {
   const rows = currentChecks(rollup, head, runs)
   const wanted = new Set(required)
   const selected = wanted.size === 0 ? rows : rows.filter((row) => wanted.has(checkName(row) ?? ''))

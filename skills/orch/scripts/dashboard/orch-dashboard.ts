@@ -21,7 +21,20 @@ import { createCoordinatorReader } from '../lib/usage/coordinator-tokens.ts'
 import { launchLimits } from '../lib/accounts/launch-limits.ts'
 import { createSessionFileReader } from '../lib/usage/session-files.ts'
 import { createPrTitleReader } from '../lib/usage/dashboard-pr-titles.ts'
-import { candidatesJson, diagnosisJson, limitStateReader, overviewJson, PERIODS, reposJson, snapshot, taskLogJson, tasksJson, tasksReading, type Context, type Period } from '../lib/usage/dashboard-data.ts'
+import {
+  candidatesJson,
+  diagnosisJson,
+  limitStateReader,
+  overviewJson,
+  PERIODS,
+  reposJson,
+  snapshot,
+  taskLogJson,
+  tasksJson,
+  tasksReading,
+  type Context,
+  type Period,
+} from '../lib/usage/dashboard-data.ts'
 import type { TaskTokenRequest, TaskTokenResult } from './task-tokens.ts'
 
 const USAGE = 'orch dashboard [--port N]'
@@ -54,13 +67,23 @@ function main(): Promise<number> | number {
   let port: number
   try {
     const { values } = parseArgs({ args: process.argv.slice(2), options: { port: { type: 'string' }, help: { type: 'boolean', short: 'h' } } })
-    if (values.help) { process.stdout.write(`${USAGE}\n`); return 0 }
+    if (values.help) {
+      process.stdout.write(`${USAGE}\n`)
+      return 0
+    }
     port = values.port === undefined ? 7788 : Number(values.port)
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('--port 는 1~65535 정수다')
-  } catch (e) { process.stderr.write(`${USAGE}\n${(e as Error).message}\n`); return 2 }
+  } catch (e) {
+    process.stderr.write(`${USAGE}\n${(e as Error).message}\n`)
+    return 2
+  }
 
   let home: string | null = null
-  try { home = mainCheckout(process.cwd()) } catch { home = null }
+  try {
+    home = mainCheckout(process.cwd())
+  } catch {
+    home = null
+  }
   const coordinator = createCoordinatorReader()
   const readSessionFile = createSessionFileReader()
   const readPrTitles = createPrTitleReader()
@@ -82,7 +105,7 @@ function main(): Promise<number> | number {
         cached.data.setActiveRecords(active)
         for (const [repo, turns] of coordinatorTurns) cached.ctx.coordinatorTurns!.set(repo, turns)
       })
-      worker.on('error', error => {
+      worker.on('error', (error) => {
         if (cached?.tokensStarted) cached.tokenError = error
         tokenWorker = undefined
       })
@@ -105,8 +128,7 @@ function main(): Promise<number> | number {
       const now = Date.now()
       if (!cached || now - cached.readAt >= SNAPSHOT_TTL_MS) {
         if (!limits || now - limits.at >= LIMIT_TTL_MS) limits = { at: now, read: limitStateReader(launchLimits(false, now), now) }
-        const ctx: Context = { now, prices: readModelPrices(), home, coordinator, memo, readSessionFile,
-          coordinatorTurns: new Map(), limits: limits.read }
+        const ctx: Context = { now, prices: readModelPrices(), home, coordinator, memo, readSessionFile, coordinatorTurns: new Map(), limits: limits.read }
         const data = snapshot(ctx)
         cached = { id: ++snapshotId, readAt: Date.now(), ctx, data, tokensStarted: false }
       }
@@ -125,8 +147,7 @@ function main(): Promise<number> | number {
           if (reading || readingTitles) res.setHeader('x-orch-tasks-reading', '1')
         }
         body = groups
-      }
-      else if (url.pathname === '/api/tasks/log') body = taskLogJson(s, url.searchParams.get('repo') ?? '', url.searchParams.get('key') ?? '')
+      } else if (url.pathname === '/api/tasks/log') body = taskLogJson(s, url.searchParams.get('repo') ?? '', url.searchParams.get('key') ?? '')
       else if (url.pathname === '/api/diagnosis') body = diagnosisJson(s, ctx, repo, period, Date.now() + DIAGNOSIS_READ_BUDGET_MS)
       else return send(res, 404, JSON.stringify({ error: '없는 경로' }))
       if (body === null) return send(res, 404, JSON.stringify({ error: '기록 없음' }))
@@ -138,7 +159,7 @@ function main(): Promise<number> | number {
   }
 
   const server = createServer(handle)
-  return new Promise<number>(resolveCode => {
+  return new Promise<number>((resolveCode) => {
     server.once('error', (e: NodeJS.ErrnoException) => {
       if (e.code === 'EADDRINUSE') process.stderr.write(`DASHBOARD-PORT-BUSY ${port}\n다른 프로그램이 포트 ${port} 를 쓴다. --port 로 다른 포트를 준다: ${USAGE}\n`)
       else process.stderr.write(`DASHBOARD-FAIL ${e.message}\n`)
@@ -146,7 +167,11 @@ function main(): Promise<number> | number {
     })
     server.listen(port, '127.0.0.1', () => {
       process.stdout.write(`DASHBOARD http://127.0.0.1:${port}/\n`)
-      const stop = () => { server.close(); server.closeAllConnections(); resolveCode(0) }
+      const stop = () => {
+        server.close()
+        server.closeAllConnections()
+        resolveCode(0)
+      }
       process.once('SIGINT', stop)
       process.once('SIGTERM', stop)
     })
@@ -155,6 +180,13 @@ function main(): Promise<number> | number {
 
 if (import.meta.main) {
   // 열린 연결이 남아도 끄도록 바로 끝낸다
-  Promise.resolve(main()).then(code => { setImmediate(() => process.exit(code)) },
-    e => { process.stderr.write(`DASHBOARD-FAIL ${(e as Error).message}\n`); process.exit(1) })
+  Promise.resolve(main()).then(
+    (code) => {
+      setImmediate(() => process.exit(code))
+    },
+    (e) => {
+      process.stderr.write(`DASHBOARD-FAIL ${(e as Error).message}\n`)
+      process.exit(1)
+    },
+  )
 }

@@ -17,8 +17,17 @@ const REPO_URL = { stdout: 'https://example.invalid/o/r\n' }
 
 // gh 가 읽는 환경 변수. 이 맥의 값이 새지 않게 부르는 동안 모두 정한다
 const GH_ENV = {
-  GH: 'gh', ORCH_GH_CACHE: '1', ORCH_GH_CACHE_TTL_SECONDS: undefined, GH_HOST: undefined, GH_REPO: undefined, GH_CONFIG_DIR: undefined,
-  GH_TOKEN: undefined, GITHUB_TOKEN: undefined, GH_ENTERPRISE_TOKEN: undefined, GITHUB_ENTERPRISE_TOKEN: undefined, XDG_CACHE_HOME: undefined,
+  GH: 'gh',
+  ORCH_GH_CACHE: '1',
+  ORCH_GH_CACHE_TTL_SECONDS: undefined,
+  GH_HOST: undefined,
+  GH_REPO: undefined,
+  GH_CONFIG_DIR: undefined,
+  GH_TOKEN: undefined,
+  GITHUB_TOKEN: undefined,
+  GH_ENTERPRISE_TOKEN: undefined,
+  GITHUB_ENTERPRISE_TOKEN: undefined,
+  XDG_CACHE_HOME: undefined,
 }
 
 function fixture(t: TestContext) {
@@ -27,27 +36,54 @@ function fixture(t: TestContext) {
   // 주 checkout 의 .git 폴더. 가짜 git 이 이 폴더를 공통 git 폴더로 답해 워크트리도 같은 주 checkout 을 가리킨다
   mkdirSync(join(dir, '.git'))
   const calls: string[][] = []
-  let rule: (argv: string[]) => Rule = (argv) => argv[1] === 'pr' ? PR_LIST : REPO_URL
+  let rule: (argv: string[]) => Rule = (argv) => (argv[1] === 'pr' ? PR_LIST : REPO_URL)
   const runner = (argv: string[]): RunResult => {
     const answer = (r: Rule): RunResult => ({ code: r.code ?? 0, stdout: r.stdout ?? '', stderr: r.stderr ?? '', timedOut: false })
-    if (argv[0] === 'gh') { calls.push(argv); return answer(rule(argv)) }
+    if (argv[0] === 'gh') {
+      calls.push(argv)
+      return answer(rule(argv))
+    }
     if (argv[0] !== 'git') return answer({ code: 1, stderr: `가짜가 모르는 명령: ${argv[0]}` })
     const sub = argv.slice(3).join(' ')
     if (sub === 'rev-parse --path-format=absolute --git-common-dir') return answer({ stdout: `${join(dir, '.git')}\n` })
     if (sub === 'remote get-url origin') return answer({ stdout: 'https://example.invalid/o/r.git\n' })
     return answer({ code: 128, stderr: 'fatal: 가짜 git' })
   }
-  const worktree = (name: string) => { const wt = join(dir, name); mkdirSync(wt); return wt }
+  const worktree = (name: string) => {
+    const wt = join(dir, name)
+    mkdirSync(wt)
+    return wt
+  }
   const run = (query: string, extra: Record<string, string | undefined> = {}, cwd = dir) => {
-    let stdout = '', stderr = ''
+    let stdout = '',
+      stderr = ''
     const env = { ...GH_ENV, ORCH_DIR: join(dir, '.orch'), ...extra }
-    const code = withEnv(env, () => withRun(runner, () => main(query === '' ? [] : [query], {
-      cwd, env: process.env, gh,
-      stdout: (text) => { stdout += text }, stderr: (text) => { stderr += text },
-    })))
+    const code = withEnv(env, () =>
+      withRun(runner, () =>
+        main(query === '' ? [] : [query], {
+          cwd,
+          env: process.env,
+          gh,
+          stdout: (text) => {
+            stdout += text
+          },
+          stderr: (text) => {
+            stderr += text
+          },
+        }),
+      ),
+    )
     return { code, stdout, stderr }
   }
-  return { dir, run, worktree, calls, setRule: (next: (argv: string[]) => Rule) => { rule = next } }
+  return {
+    dir,
+    run,
+    worktree,
+    calls,
+    setRule: (next: (argv: string[]) => Rule) => {
+      rule = next
+    },
+  }
 }
 
 test('같은 저장소의 세션과 워크트리가 orch 캐시를 나누고, 일반 orch 조회도 같은 결과를 읽는다', (t) => {
@@ -58,13 +94,19 @@ test('같은 저장소의 세션과 워크트리가 orch 캐시를 나누고, �
   assert.deepEqual(one, two)
   assert.deepEqual(two, three)
   assert.equal(f.calls.length, 1)
-  const ordinary = withEnv({ ...GH_ENV, ORCH_DIR: join(f.dir, '.orch') }, () => withRun((argv) => {
-    if (argv[0] === 'gh') f.calls.push(argv)
-    return argv[0] === 'git' && argv.slice(3).join(' ') === 'remote get-url origin'
-      ? { code: 0, stdout: 'https://example.invalid/o/r.git\n', stderr: '', timedOut: false }
-      : argv[0] === 'git' ? { code: 0, stdout: `${join(f.dir, '.git')}\n`, stderr: '', timedOut: false }
-        : { code: 0, stdout: '[]', stderr: '', timedOut: false }
-  }, () => gh(PR_ARGS, { cwd: f.dir })))
+  const ordinary = withEnv({ ...GH_ENV, ORCH_DIR: join(f.dir, '.orch') }, () =>
+    withRun(
+      (argv) => {
+        if (argv[0] === 'gh') f.calls.push(argv)
+        return argv[0] === 'git' && argv.slice(3).join(' ') === 'remote get-url origin'
+          ? { code: 0, stdout: 'https://example.invalid/o/r.git\n', stderr: '', timedOut: false }
+          : argv[0] === 'git'
+            ? { code: 0, stdout: `${join(f.dir, '.git')}\n`, stderr: '', timedOut: false }
+            : { code: 0, stdout: '[]', stderr: '', timedOut: false }
+      },
+      () => gh(PR_ARGS, { cwd: f.dir }),
+    ),
+  )
   assert.equal(ordinary.code, 0, ordinary.stderr)
   assert.equal(ordinary.stdout, one.stdout)
   assert.equal(f.calls.length, 1)

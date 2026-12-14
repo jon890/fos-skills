@@ -223,8 +223,7 @@ function quotaNotes(checks: string[]): string[] {
 
 export function missingReviewChecks(facts: FactValues, policy: ReadinessPolicy): string[] {
   const rollup = facts.reviewRollup?.ok ? currentChecks(facts.reviewRollup.value) : []
-  return (policy.review?.checks ?? []).filter((name) => !rollup.some((row) => checkName(row) === name ||
-    (checkName(row) === `${name}-run` && row.conclusion !== 'SKIPPED')))
+  return (policy.review?.checks ?? []).filter((name) => !rollup.some((row) => checkName(row) === name || (checkName(row) === `${name}-run` && row.conclusion !== 'SKIPPED')))
 }
 
 function quotaReviewChecks(ctx: Ctx): string[] {
@@ -240,14 +239,24 @@ function reviewPassed(ctx: Ctx): string[] {
 // 조건 표. 순서와 문구는 설계의 「조건 표」 와 같다. 루프만 보는 두 조건은 머지 전 검사와 머지 큐가 쓰지 않아 출력 순서를 끝에 둔다
 export const CONDITIONS: readonly Condition[] = [
   {
-    id: 'draft', kind: 'draft', stage: 'ready', scope: 'light', evaluate: 1, output: 1,
+    id: 'draft',
+    kind: 'draft',
+    stage: 'ready',
+    scope: 'light',
+    evaluate: 1,
+    output: 1,
     needs: () => [],
     judge(ctx) {
       return ctx.pr.draft ? { reasons: [reason(this, 'draft', 'draft PR 이다', 'draft', 'draft')] } : {}
     },
   },
   {
-    id: 'ci', kind: 'ci', stage: 'ready', scope: 'light', evaluate: 2, output: 2,
+    id: 'ci',
+    kind: 'ci',
+    stage: 'ready',
+    scope: 'light',
+    evaluate: 2,
+    output: 2,
     // 실패한 리뷰 체크가 있으면 한도인지 본다. 한도 판정을 읽지 못하면 실패 그대로다
     needs: (ctx) => chain(ctx, ['checks'], () => (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0 ? ['reviewQuota'] : [])),
     tolerates: ['checks', 'reviewQuota'],
@@ -276,7 +285,12 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
-    id: 'attempted', kind: 'attempted', stage: 'merge', scope: 'light', evaluate: 3, output: 12,
+    id: 'attempted',
+    kind: 'attempted',
+    stage: 'merge',
+    scope: 'light',
+    evaluate: 3,
+    output: 12,
     active: (ctx) => ctx.ask.auto !== undefined,
     needs: () => [],
     judge(ctx) {
@@ -289,7 +303,12 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
-    id: 'hold-spec', kind: 'hold', stage: 'merge', scope: 'light', evaluate: 4, output: 9,
+    id: 'hold-spec',
+    kind: 'hold',
+    stage: 'merge',
+    scope: 'light',
+    evaluate: 4,
+    output: 9,
     needs: () => ['specHold'],
     judge(ctx) {
       const hold = value(ctx, 'specHold')
@@ -297,7 +316,12 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
-    id: 'hold-board', kind: 'hold', stage: 'merge', scope: 'light', evaluate: 5, output: 11,
+    id: 'hold-board',
+    kind: 'hold',
+    stage: 'merge',
+    scope: 'light',
+    evaluate: 5,
+    output: 11,
     needs: () => ['boardItems'],
     judge(ctx) {
       const items = value(ctx, 'boardItems') ?? []
@@ -311,7 +335,12 @@ export const CONDITIONS: readonly Condition[] = [
   },
   {
     // 리뷰 설정이 없으면 루프는 어떤 PR 도 스스로 걸지 않는다. 설정만 보므로 값을 읽는 조건(스레드, PR 조회)보다 먼저 본다(설계 DECISION11)
-    id: 'review-config', kind: 'review', stage: 'merge', scope: 'light', evaluate: 6, output: 13,
+    id: 'review-config',
+    kind: 'review',
+    stage: 'merge',
+    scope: 'light',
+    evaluate: 6,
+    output: 13,
     active: (ctx) => ctx.ask.auto !== undefined && ctx.policy.review === null,
     needs: () => [],
     judge() {
@@ -320,7 +349,12 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
-    id: 'threads', kind: 'threads', stage: 'ready', scope: 'light', evaluate: 7, output: 3,
+    id: 'threads',
+    kind: 'threads',
+    stage: 'ready',
+    scope: 'light',
+    evaluate: 7,
+    output: 3,
     needs: () => ['threads'],
     judge(ctx) {
       const count = value(ctx, 'threads') as string
@@ -329,7 +363,12 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
-    id: 'hold-body', kind: 'hold', stage: 'merge', scope: 'light', evaluate: 8, output: 10,
+    id: 'hold-body',
+    kind: 'hold',
+    stage: 'merge',
+    scope: 'light',
+    evaluate: 8,
+    output: 10,
     needs: () => ['holdBody'],
     judge(ctx) {
       const hold = value(ctx, 'holdBody')
@@ -337,20 +376,28 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
-    id: 'review', kind: 'review', stage: 'ready', scope: 'light', evaluate: 9, output: 5,
+    id: 'review',
+    kind: 'review',
+    stage: 'ready',
+    scope: 'light',
+    evaluate: 9,
+    output: 5,
     active: (ctx) => ctx.policy.review !== null || Boolean(ctx.ask.declinedBot?.length),
     // 리뷰 체크가 실패했으면 한도인지도 본다(ci 조건과 같은 값이다)
-    needs: (ctx) => ctx.ask.declinedBot?.length ? ['reviewRollup', 'receipts'] : chain(ctx, ['reviewRollup'], () => {
-      if (reviewPassed(ctx).length > 0) return []
-      const names: FactName[] = ctx.policy.review?.trustedBots ? ['receipts'] : []
-      if (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0) names.push('reviewQuota')
-      if (names.some((name) => ctx.facts[name] === undefined)) return names
-      const got = value(ctx, 'receipts')
-      if (got && ('rejected' in got || got.receipts.length > 0)) return names
-      if (quotaReviewChecks(ctx).length === 0 && missingReviewChecks(ctx.facts, ctx.policy).length > 0) names.push('inheritedReviewQuota')
-      if (ctx.ask.requireQuotaConfirmation && quotaReviewChecks(ctx).length > 0) names.push('reviewQuotaConfirmed')
-      return names
-    }),
+    needs: (ctx) =>
+      ctx.ask.declinedBot?.length
+        ? ['reviewRollup', 'receipts']
+        : chain(ctx, ['reviewRollup'], () => {
+            if (reviewPassed(ctx).length > 0) return []
+            const names: FactName[] = ctx.policy.review?.trustedBots ? ['receipts'] : []
+            if (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0) names.push('reviewQuota')
+            if (names.some((name) => ctx.facts[name] === undefined)) return names
+            const got = value(ctx, 'receipts')
+            if (got && ('rejected' in got || got.receipts.length > 0)) return names
+            if (quotaReviewChecks(ctx).length === 0 && missingReviewChecks(ctx.facts, ctx.policy).length > 0) names.push('inheritedReviewQuota')
+            if (ctx.ask.requireQuotaConfirmation && quotaReviewChecks(ctx).length > 0) names.push('reviewQuotaConfirmed')
+            return names
+          }),
     tolerates: ['reviewQuota', 'inheritedReviewQuota', 'reviewQuotaConfirmed'],
     judge(ctx) {
       const review = ctx.policy.review as ReviewConfig
@@ -375,16 +422,18 @@ export const CONDITIONS: readonly Condition[] = [
         const text = `리뷰 체크(${quota.join(', ')})가 리뷰 계정의 사용 한도로 실패했다. 코디네이터가 diff 를 읽고 머지한다`
         return { reasons: [reason(this, 'review-quota', text, 'review', text)], notes }
       }
-      const sources = [
-        ...(review.trustedBots ? ['현재 HEAD 를 확인한 봇 영수증'] : []),
-        ...(review.checks.length > 0 ? [`리뷰 체크(${review.checks.join(', ')}) 성공`] : []),
-      ]
+      const sources = [...(review.trustedBots ? ['현재 HEAD 를 확인한 봇 영수증'] : []), ...(review.checks.length > 0 ? [`리뷰 체크(${review.checks.join(', ')}) 성공`] : [])]
       const text = `HEAD ${short(ctx.pr.head)} 에 ${sources.join('이나 ')}이 없다`
       return { reasons: [reason(this, 'review-missing', text, 'review', text)], notes }
     },
   },
   {
-    id: 'migration', kind: 'migration', stage: 'ready', scope: 'light', evaluate: 10, output: 7,
+    id: 'migration',
+    kind: 'migration',
+    stage: 'ready',
+    scope: 'light',
+    evaluate: 10,
+    output: 7,
     active: (ctx) => Object.keys(ctx.policy.migrationDirs).length > 0,
     needs: (ctx) => chain(ctx, ['files'], () => (migrationsOf(value(ctx, 'files') ?? [], ctx.policy.migrationDirs).length > 0 ? ['baseMigrations'] : [])),
     judge(ctx) {
@@ -393,29 +442,45 @@ export const CONDITIONS: readonly Condition[] = [
       if (mine.length === 0) return {}
       const base = maxByModule(value(ctx, 'baseMigrations') ?? [], dirs)
       return {
-        reasons: judgeMigrations(ctx.pr.number, mine, base, []).clashes.map((clash) => reason(this, 'migration',
-          `${clash.module} ${clash.label}: ${clash.reason}. 기존 예약 인자로 orch queue reserve ... --again --rename 을 실행해 새 번호를 받고 파일 이름을 바꾼다`)),
+        reasons: judgeMigrations(ctx.pr.number, mine, base, []).clashes.map((clash) =>
+          reason(this, 'migration', `${clash.module} ${clash.label}: ${clash.reason}. 기존 예약 인자로 orch queue reserve ... --again --rename 을 실행해 새 번호를 받고 파일 이름을 바꾼다`),
+        ),
       }
     },
   },
   {
-    id: 'conflict', kind: 'conflict', stage: 'ready', scope: 'full', evaluate: 11, output: 4,
+    id: 'conflict',
+    kind: 'conflict',
+    stage: 'ready',
+    scope: 'full',
+    evaluate: 11,
+    output: 4,
     needs: () => ['mergeable'],
     judge(ctx) {
       const m = value(ctx, 'mergeable') ?? ''
-      const reasons = m === 'CONFLICTING' ? [reason(this, 'conflict', `base(${ctx.pr.base}) 와 충돌한다(mergeable=CONFLICTING)`)]
-        : m !== 'MERGEABLE' ? [reason(this, 'mergeable', `mergeable=${m || '조회 실패'}`, 'mergeable')] : []
+      const reasons =
+        m === 'CONFLICTING'
+          ? [reason(this, 'conflict', `base(${ctx.pr.base}) 와 충돌한다(mergeable=CONFLICTING)`)]
+          : m !== 'MERGEABLE'
+            ? [reason(this, 'mergeable', `mergeable=${m || '조회 실패'}`, 'mergeable')]
+            : []
       return { reasons, summary: [`mergeable=${m}`] }
     },
   },
   {
-    id: 'evidence', kind: 'evidence', stage: 'ready', scope: 'full', evaluate: 12, output: 6,
+    id: 'evidence',
+    kind: 'evidence',
+    stage: 'ready',
+    scope: 'full',
+    evaluate: 12,
+    output: 6,
     // 본문은 규칙이 없어도 읽는다. 읽는 사이 HEAD 가 바뀌었는지도 이 값으로 본다
-    needs: (ctx) => chain(ctx, ['body'], () => {
-      const rules = ctx.policy.integrationRules
-      if (rules.length === 0) return []
-      return chain(ctx, ['integrationFiles'], () => (evidenceCandidates(ctx).length > 0 ? ['acceptedCommits'] : []))
-    }),
+    needs: (ctx) =>
+      chain(ctx, ['body'], () => {
+        const rules = ctx.policy.integrationRules
+        if (rules.length === 0) return []
+        return chain(ctx, ['integrationFiles'], () => (evidenceCandidates(ctx).length > 0 ? ['acceptedCommits'] : []))
+      }),
     judge(ctx) {
       const rules = ctx.policy.integrationRules
       if (rules.length === 0) return {}
@@ -426,7 +491,12 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
-    id: 'plan', kind: 'plan', stage: 'ready', scope: 'full', evaluate: 14, output: 14,
+    id: 'plan',
+    kind: 'plan',
+    stage: 'ready',
+    scope: 'full',
+    evaluate: 14,
+    output: 14,
     needs: () => ['newPlanDirs'],
     judge(ctx) {
       const dirs = value(ctx, 'newPlanDirs') ?? []
@@ -435,7 +505,12 @@ export const CONDITIONS: readonly Condition[] = [
   },
   {
     // 이슈를 연결한 항목의 PR 은 본문에 그 이슈 링크가 있어야 하고 닫는 낱말로 가리키면 안 된다. 사람이 넘기는 허용이 없다(닫는 낱말을 넘기면 머지가 이슈를 닫는다)
-    id: 'issue-ref', kind: 'issue', stage: 'ready', scope: 'light', evaluate: 15, output: 15,
+    id: 'issue-ref',
+    kind: 'issue',
+    stage: 'ready',
+    scope: 'light',
+    evaluate: 15,
+    output: 15,
     needs: (ctx) => chain(ctx, ['boardItems'], () => (prIssue(ctx) ? ['body', 'issueLink'] : [])),
     judge(ctx) {
       if (!prIssue(ctx)) return {}
@@ -445,7 +520,12 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
-    id: 'private', kind: 'private', stage: 'ready', scope: 'full', evaluate: 13, output: 8,
+    id: 'private',
+    kind: 'private',
+    stage: 'ready',
+    scope: 'full',
+    evaluate: 13,
+    output: 8,
     active: (ctx) => ctx.policy.privateWords,
     // 본문은 있으면 함께 본다. 읽지 못했으면 댓글만 본다(본문의 조회 실패는 evidence 자리에 한 번 낸다)
     needs: () => ['body', 'privateWords'],
@@ -543,14 +623,20 @@ export function judgeReadiness(snapshot: ReadinessSnapshot, policy: ReadinessPol
   }
   for (const { output, reason: r } of lookups.values()) found.push({ output, reason: r })
   // 같은 조건 안에서는 판단 함수가 낸 순서다(체크 조회 실패는 진행 중 줄 앞, 비공개 낱말의 댓글 조회 실패는 찾은 위치 뒤)
-  const byOutput = <T extends { output: number }>(rows: T[]): T[] => rows.map((row, i) => ({ row, i })).sort((a, b) => a.row.output - b.row.output || a.i - b.i).map(({ row }) => row)
+  const byOutput = <T extends { output: number }>(rows: T[]): T[] =>
+    rows
+      .map((row, i) => ({ row, i }))
+      .sort((a, b) => a.row.output - b.row.output || a.i - b.i)
+      .map(({ row }) => row)
   const reasons = byOutput(found).map((row) => row.reason)
   return {
     reasons,
     need,
     // 같은 알림 줄(한도 판정은 ci 와 review 조건이 함께 낸다)은 한 번만 낸다
     notes: [...new Set(byOutput(notes).map((row) => row.note))],
-    summary: byOutput(summary).map((row) => row.fact).join(' '),
+    summary: byOutput(summary)
+      .map((row) => row.fact)
+      .join(' '),
     basis,
   }
 }
@@ -579,18 +665,14 @@ export function matchBoardItems(all: readonly BoardItem[], pr: string, branch: s
   const byPr = items.filter((i) => prNumbers(i.pr).has(pr) || boardWorkerRows(i).some((one) => (one.role === 'impl' || one.role === 'follow') && prNumbers(one.pr).has(pr)))
   if (byPr.length > 0) return { by: 'pr', ids: byPr.map(boardId) }
   const open = (i: BoardItem) => i.status !== 'done' && !prNumbers(i['merged-pr']).has(pr)
-  const byBranch = items.filter(
-    (i) =>
-      prNumbers(i.pr).size === 0 &&
-      open(i) &&
-      ((branch && i.branch === branch) || (worktree && i.worktree === worktree)),
-  )
+  const byBranch = items.filter((i) => prNumbers(i.pr).size === 0 && open(i) && ((branch && i.branch === branch) || (worktree && i.worktree === worktree)))
   // 일치하는 구현·후속 줄(pr 이 빔)이 있으면 그 줄의 워크트리를 rows 에 담는다. 항목을 대표 칸으로 찾았어도 같다
   const rows: Record<string, string> = {}
-  const rowOf = (i: BoardItem) => boardWorkerRows(i)
-    .filter((one) => (one.role === 'impl' || one.role === 'follow') && prNumbers(one.pr).size === 0 &&
-      ((branch && one.branch === branch) || (worktree && one.worktree === worktree)))
-    .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? ''))).at(-1)
+  const rowOf = (i: BoardItem) =>
+    boardWorkerRows(i)
+      .filter((one) => (one.role === 'impl' || one.role === 'follow') && prNumbers(one.pr).size === 0 && ((branch && one.branch === branch) || (worktree && one.worktree === worktree)))
+      .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')))
+      .at(-1)
   const byRow = items.filter((i) => open(i) && !byBranch.includes(i) && rowOf(i) !== undefined)
   for (const i of [...byBranch, ...byRow]) {
     const row = rowOf(i)

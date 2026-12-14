@@ -6,25 +6,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { ConfigError } from '../config.ts'
-import {
-  boardSettings,
-  DEFAULT_STEPS,
-  doneStep,
-  eventKinds,
-  eventNumbers,
-  milestoneLines,
-  parseSteps,
-  prStages,
-  specSteps,
-  stagesOf,
-  stagesText,
-} from './milestones.ts'
+import { boardSettings, DEFAULT_STEPS, doneStep, eventKinds, eventNumbers, milestoneLines, parseSteps, prStages, specSteps, stagesOf, stagesText } from './milestones.ts'
 import type { Stages } from './milestones.ts'
 import { advanceOps, mergedOps, opArgs, prMergeOps } from './board-ops.ts'
 
 // 동작을 명령 꼴 글로 바꿔 기대값을 읽기 쉽게 둔다
-const advanceCommands = (...given: Parameters<typeof advanceOps>) => { const got = advanceOps(...given); return { cmds: got.ops.map(opArgs), done: got.done } }
-const mergedCommands = (...given: Parameters<typeof mergedOps>) => { const got = mergedOps(...given); return { cmds: got.ops.map(opArgs), done: got.done } }
+const advanceCommands = (...given: Parameters<typeof advanceOps>) => {
+  const got = advanceOps(...given)
+  return { cmds: got.ops.map(opArgs), done: got.done }
+}
+const mergedCommands = (...given: Parameters<typeof mergedOps>) => {
+  const got = mergedOps(...given)
+  return { cmds: got.ops.map(opArgs), done: got.done }
+}
 const prMergeEdits = (...given: Parameters<typeof prMergeOps>) => prMergeOps(...given).map(opArgs)
 
 const saved = { ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
@@ -90,10 +84,29 @@ describe('단계 정의', () => {
     assert.deepEqual(prMergeEdits(one, ['12']), [['step-edit', 'a', '1', '1. PR #12 머지']])
     assert.deepEqual(prMergeEdits({ ...one, details: [{ text: '1. PR #12 머지', done: false }] }, ['12']), [])
     assert.deepEqual(prMergeEdits({ ...one, details: [{ text: '1. 배포 전 머지', done: false }] }, ['12']), [['step-edit', 'a', '1', '1. 배포 전 머지 #12']])
-    assert.deepEqual(prMergeEdits({ id: 'a', stages: 'pr=1,merge=2', details: [{ text: '1. PR', done: false }, { text: '2. 머지', done: false }] }, ['12']), [])
+    assert.deepEqual(
+      prMergeEdits(
+        {
+          id: 'a',
+          stages: 'pr=1,merge=2',
+          details: [
+            { text: '1. PR', done: false },
+            { text: '2. 머지', done: false },
+          ],
+        },
+        ['12'],
+      ),
+      [],
+    )
     // 후속 묶음 줄(merge=2)의 PR 은 그 줄에 적는다
-    const follow = { ...one, details: [{ text: '1. PR #12 머지', done: true }, { text: '2. PR 머지 (wb)', done: false }],
-      workers: [{ role: 'follow', worktree: 'wb', branch: 'b', pr: 13, stages: 'merge=2', status: 'working', at: '2026-01-02', endedAt: null }] }
+    const follow = {
+      ...one,
+      details: [
+        { text: '1. PR #12 머지', done: true },
+        { text: '2. PR 머지 (wb)', done: false },
+      ],
+      workers: [{ role: 'follow', worktree: 'wb', branch: 'b', pr: 13, stages: 'merge=2', status: 'working', at: '2026-01-02', endedAt: null }],
+    }
     assert.deepEqual(prMergeEdits(follow, ['12', '13']), [['step-edit', 'a', '2', '2. PR #13 머지 (wb)']])
   })
 
@@ -128,7 +141,17 @@ describe('boardSettings', () => {
   })
 
   test('틀린 값과 모르는 키는 ConfigError 다', () => {
-    for (const board of [{ steps: [] }, { steps: 'PR' }, { steps: ['[qa] x'] }, { done_after: 'pr' }, { done_after: 'later' }, { colour: 'red' }, { task_line: '' }, { task_line: '(' }, { task_line: '이슈: #\\d+' }]) {
+    for (const board of [
+      { steps: [] },
+      { steps: 'PR' },
+      { steps: ['[qa] x'] },
+      { done_after: 'pr' },
+      { done_after: 'later' },
+      { colour: 'red' },
+      { task_line: '' },
+      { task_line: '(' },
+      { task_line: '이슈: #\\d+' },
+    ]) {
       assert.throws(() => boardSettings(repo({ board })), ConfigError, JSON.stringify(board))
     }
   })
@@ -153,13 +176,26 @@ describe('사건마다 끝낼 단계', () => {
 
   test('마지막 PR 의 배포는 앞 단계까지 끝내고 done 지점 전이면 doing 으로 둔다', () => {
     const got = advanceCommands('a', steps([1, true], [2, false], [3, false], [4, false]), stages, 'deploy', { last: true, doneAfter: 'release' })
-    assert.deepEqual(got, { cmds: [['step', 'a', '2'], ['step', 'a', '3']], done: false })
+    assert.deepEqual(got, {
+      cmds: [
+        ['step', 'a', '2'],
+        ['step', 'a', '3'],
+      ],
+      done: false,
+    })
   })
 
   test('마지막 PR 이 done 지점에 닿으면 그 번호까지의 수동 단계도 끝내고 done 으로 바꾼다', () => {
     const custom = { pr: 1, merge: 3 }
     const got = advanceCommands('a', steps([1, true], [2, false], [3, false]), custom, 'merge', { last: true, doneAfter: null })
-    assert.deepEqual(got, { cmds: [['step', 'a', '2'], ['step', 'a', '3'], ['set', 'a', 'done', '--worktree', '']], done: true })
+    assert.deepEqual(got, {
+      cmds: [
+        ['step', 'a', '2'],
+        ['step', 'a', '3'],
+        ['set', 'a', 'done', '--worktree', ''],
+      ],
+      done: true,
+    })
   })
 
   test('done 지점 뒤에 끝나지 않은 수동 단계가 남으면 사건 단계만 끝내고 done 으로 가지 않는다', () => {
@@ -169,16 +205,36 @@ describe('사건마다 끝낼 단계', () => {
 
   test('done 지점 뒤에 남은 것이 나중 사건 단계뿐이면 done 으로 바꾼다', () => {
     const got = advanceCommands('a', steps([1, true], [2, false], [3, false], [4, false]), stages, 'merge', { last: true, doneAfter: null })
-    assert.deepEqual(got, { cmds: [['step', 'a', '2'], ['set', 'a', 'done', '--worktree', '']], done: true })
+    assert.deepEqual(got, {
+      cmds: [
+        ['step', 'a', '2'],
+        ['set', 'a', 'done', '--worktree', ''],
+      ],
+      done: true,
+    })
   })
 
   test('중간 PR 은 deploy 까지만 끝내고 done 으로 가지 않는다', () => {
     const got = advanceCommands('a', steps([1, false], [2, false], [3, false], [4, false]), stages, 'release', { last: false, doneAfter: null })
-    assert.deepEqual(got, { cmds: [['step', 'a', '1'], ['step', 'a', '2'], ['step', 'a', '3']], done: false })
+    assert.deepEqual(got, {
+      cmds: [
+        ['step', 'a', '1'],
+        ['step', 'a', '2'],
+        ['step', 'a', '3'],
+      ],
+      done: false,
+    })
   })
 
   test('중간 PR 의 머지는 남은 일 줄을 두고 pr 칸을 비우고 merged-pr 에 쌓는다', () => {
-    const item = { id: 'a', details: [{ text: '1. 구현과 PR', done: false }, { text: '2. 머지', done: false }], 'merged-pr': 5 }
+    const item = {
+      id: 'a',
+      details: [
+        { text: '1. 구현과 PR', done: false },
+        { text: '2. 머지', done: false },
+      ],
+      'merged-pr': 5,
+    }
     const got = mergedCommands(item, steps([1, false], [2, false]), { pr: 1, merge: 2 }, '7', 'merge', { last: false, doneAfter: null, note: '남은 일: PR #8' })
     assert.deepEqual(got.cmds, [
       ['set', 'a', '--detail', '1. 구현과 PR', '--detail', '2. 머지', '--detail', '남은 일: PR #8'],
@@ -214,7 +270,13 @@ describe('PR 묶음', () => {
   })
 
   test('줄에 stages 가 없거나 형식이 틀리면 항목 stages 를 쓴다', () => {
-    const plain = { ...item, workers: [{ ...row, stages: undefined }, { ...row, worktree: 'wc', stages: 'pr=4' }] }
+    const plain = {
+      ...item,
+      workers: [
+        { ...row, stages: undefined },
+        { ...row, worktree: 'wc', stages: 'pr=4' },
+      ],
+    }
     assert.deepEqual(prStages(plain, '9'), { pr: 1, merge: 2, deploy: 3 })
     assert.deepEqual([...eventNumbers(plain)].sort(), [1, 2, 3])
   })
@@ -222,11 +284,26 @@ describe('PR 묶음', () => {
   test('끝난 PR 단계를 지워 merge 만 남은 줄도 그 PR 의 머지 단계를 갖는다', () => {
     const cleared = { ...item, stages: 'deploy=1', workers: [{ ...row, stages: 'merge=2' }] }
     assert.deepEqual(prStages(cleared, '9'), { deploy: 1, merge: 2 })
-    assert.deepEqual([...eventKinds(cleared)], [[1, 'deploy'], [2, 'merge']])
+    assert.deepEqual(
+      [...eventKinds(cleared)],
+      [
+        [1, 'deploy'],
+        [2, 'merge'],
+      ],
+    )
   })
 
   test('사건 단계의 번호와 종류는 항목과 모든 줄을 합친다', () => {
-    assert.deepEqual([...eventKinds(item)], [[1, 'pr'], [2, 'merge'], [3, 'deploy'], [4, 'pr'], [5, 'merge']])
+    assert.deepEqual(
+      [...eventKinds(item)],
+      [
+        [1, 'pr'],
+        [2, 'merge'],
+        [3, 'deploy'],
+        [4, 'pr'],
+        [5, 'merge'],
+      ],
+    )
     assert.deepEqual([...eventNumbers(item)].sort(), [1, 2, 3, 4, 5])
     assert.deepEqual([...eventNumbers({ id: 'a' })], [])
   })
@@ -234,37 +311,83 @@ describe('PR 묶음', () => {
   test('kinds 를 주면 마지막 PR 이 다른 묶음의 앞 단계를 끝내고 배포는 남긴다', () => {
     const all = steps([1, true], [2, true], [3, false], [4, false], [5, false])
     const got = advanceCommands('a', all, prStages(item, '9') as Stages, 'merge', { last: true, doneAfter: null, kinds: eventKinds(item) })
-    assert.deepEqual(got, { cmds: [['step', 'a', '4'], ['step', 'a', '5'], ['set', 'a', 'done', '--worktree', '']], done: true })
+    assert.deepEqual(got, {
+      cmds: [
+        ['step', 'a', '4'],
+        ['step', 'a', '5'],
+        ['set', 'a', 'done', '--worktree', ''],
+      ],
+      done: true,
+    })
   })
 
   test('kinds 를 줘도 done 지점 뒤에 끝나지 않은 수동 단계가 있으면 done 이 아니다', () => {
     const all = steps([1, true], [2, true], [3, false], [4, false], [5, false], [6, false])
     const got = advanceCommands('a', all, prStages(item, '9') as Stages, 'merge', { last: true, doneAfter: null, kinds: eventKinds(item) })
-    assert.deepEqual(got, { cmds: [['step', 'a', '4'], ['step', 'a', '5']], done: false })
+    assert.deepEqual(got, {
+      cmds: [
+        ['step', 'a', '4'],
+        ['step', 'a', '5'],
+      ],
+      done: false,
+    })
   })
 
   test('앞 PR 의 묶음이 아직 끝나지 않았으면 마지막 PR 이 그 단계도 끝낸다', () => {
     const all = steps([1, false], [2, false], [3, false], [4, false], [5, false])
     const got = advanceCommands('a', all, prStages(item, '9') as Stages, 'merge', { last: true, doneAfter: null, kinds: eventKinds(item) })
-    assert.deepEqual(got.cmds, [['step', 'a', '1'], ['step', 'a', '2'], ['step', 'a', '4'], ['step', 'a', '5'], ['set', 'a', 'done', '--worktree', '']])
+    assert.deepEqual(got.cmds, [
+      ['step', 'a', '1'],
+      ['step', 'a', '2'],
+      ['step', 'a', '4'],
+      ['step', 'a', '5'],
+      ['set', 'a', 'done', '--worktree', ''],
+    ])
   })
 
   test('kinds 없이 부르면 번호 순서의 지금 결과와 같다', () => {
     const all = steps([1, true], [2, true], [3, false], [4, false], [5, false])
     const got = advanceCommands('a', all, { pr: 4, merge: 5, deploy: 3 }, 'merge', { last: true, doneAfter: null })
-    assert.deepEqual(got.cmds, [['step', 'a', '3'], ['step', 'a', '4'], ['step', 'a', '5'], ['set', 'a', 'done', '--worktree', '']])
+    assert.deepEqual(got.cmds, [
+      ['step', 'a', '3'],
+      ['step', 'a', '4'],
+      ['step', 'a', '5'],
+      ['set', 'a', 'done', '--worktree', ''],
+    ])
   })
 
   test('done_after 가 deploy 이면 마지막 PR 의 배포가 끝나야 done 이다', () => {
     const all = steps([1, true], [2, true], [3, false], [4, false], [5, false])
     const merged = advanceCommands('a', all, prStages(item, '9') as Stages, 'merge', { last: true, doneAfter: 'deploy', kinds: eventKinds(item) })
-    assert.deepEqual(merged, { cmds: [['step', 'a', '4'], ['step', 'a', '5']], done: false })
-    const deployed = advanceCommands('a', steps([1, true], [2, true], [3, false], [4, true], [5, true]), prStages(item, '9') as Stages, 'deploy', { last: true, doneAfter: 'deploy', kinds: eventKinds(item) })
-    assert.deepEqual(deployed, { cmds: [['step', 'a', '3'], ['set', 'a', 'done', '--worktree', '']], done: true })
+    assert.deepEqual(merged, {
+      cmds: [
+        ['step', 'a', '4'],
+        ['step', 'a', '5'],
+      ],
+      done: false,
+    })
+    const deployed = advanceCommands('a', steps([1, true], [2, true], [3, false], [4, true], [5, true]), prStages(item, '9') as Stages, 'deploy', {
+      last: true,
+      doneAfter: 'deploy',
+      kinds: eventKinds(item),
+    })
+    assert.deepEqual(deployed, {
+      cmds: [
+        ['step', 'a', '3'],
+        ['set', 'a', 'done', '--worktree', ''],
+      ],
+      done: true,
+    })
   })
 
   test('mergedOps 의 remaining 은 중간 PR 의 pr 칸에 남은 열린 PR 을 둔다', () => {
-    const base = { id: 'a', details: [{ text: '1. PR', done: false }, { text: '2. 머지', done: false }] }
+    const base = {
+      id: 'a',
+      details: [
+        { text: '1. PR', done: false },
+        { text: '2. 머지', done: false },
+      ],
+    }
     const mid = mergedCommands(base, steps([1, false], [2, false]), { pr: 1, merge: 2 }, '9', 'merge', { last: false, doneAfter: null, note: null, remaining: ['7'] })
     assert.deepEqual(mid.cmds.at(-1), ['set', 'a', '--pr', '7', '--merged-pr', '9'])
     const both = mergedCommands(base, steps([1, false], [2, false]), { pr: 1, merge: 2 }, '9', 'merge', { last: false, doneAfter: null, note: null, remaining: ['7', '8'] })

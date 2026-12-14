@@ -40,7 +40,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
     url: '',
   })
 
-  const st = snapshot?.state ?? await field(stepContext, state, n, 'state', '.state')
+  const st = snapshot?.state ?? (await field(stepContext, state, n, 'state', '.state'))
   if (st === 'MERGED') {
     log(`${n} 이미 MERGED`)
     state.sweepBase = state.sweepBase || (await field(stepContext, state, n, 'baseRefName', '.baseRefName'))
@@ -49,8 +49,8 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
   if (st !== 'OPEN') stop(`${n} state=${st || '조회 실패'}`)
 
   // 검사 대상 HEAD 를 체크를 보기 전에 고정한다
-  p.ph = snapshot?.headRefOid ?? await field(stepContext, state, n, 'headRefOid', '.headRefOid')
-  p.branch = snapshot?.headRefName ?? await field(stepContext, state, n, 'headRefName', '.headRefName')
+  p.ph = snapshot?.headRefOid ?? (await field(stepContext, state, n, 'headRefOid', '.headRefOid'))
+  p.branch = snapshot?.headRefName ?? (await field(stepContext, state, n, 'headRefName', '.headRefName'))
   const cross = await field(stepContext, state, n, 'isCrossRepository', '.isCrossRepository')
   if (!p.ph) stop(`${n} headRefOid 조회 실패`)
   if (!p.branch) stop(`${n} headRefName 조회 실패`)
@@ -76,7 +76,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
   } catch {
     stop(`${n} title, author, isDraft 조회 실패`)
   }
-  p.base = snapshot?.baseRefName ?? await field(stepContext, state, n, 'baseRefName', '.baseRefName')
+  p.base = snapshot?.baseRefName ?? (await field(stepContext, state, n, 'baseRefName', '.baseRefName'))
   if (!p.base) stop(`${n} baseRefName 조회 실패`)
   state.sweepBase = p.base
 
@@ -136,8 +136,7 @@ export function gateConflict(state: StepState): GateReason {
   const head = fetchPrHead(state.repoDir, { number: Number(p.n), headRefName: p.branch, headRefOid: p.ph, isCrossRepository: p.cross })
   if (!head.ok) return { kind: 'conflict', stage: 'ready', text: `${reason}. 충돌 파일을 읽지 못했다: ${head.error}` }
   const found = conflicts(state.repoDir, base.sha, p.ph)
-  const detail = !found.ok ? `충돌 파일을 읽지 못했다: ${found.error}`
-    : found.files.length > 0 ? `충돌 파일: ${found.files.join(', ')}` : '현재 기준 브랜치에서 충돌 파일을 찾지 못했다'
+  const detail = !found.ok ? `충돌 파일을 읽지 못했다: ${found.error}` : found.files.length > 0 ? `충돌 파일: ${found.files.join(', ')}` : '현재 기준 브랜치에서 충돌 파일을 찾지 못했다'
   return { kind: 'conflict', stage: 'ready', text: `${reason}. ${detail}` }
 }
 
@@ -159,7 +158,11 @@ export function holdWith(state: StepState, reasons: GateReason[]): never {
   if (reasons.some((r) => r.kind === 'conflict')) throw new Conflict(`${n} ${joined}`)
   if (reasons.some((r) => r.kind === 'threads' || r.kind === 'evidence' || r.kind === 'migration' || r.kind === 'private' || r.kind === 'plan')) {
     // 스레드는 worker 가 고치는 동안 다른 PR 을 먼저 처리하고 정리 전에 한 번 다시 본다
-    throw new WorkerFix(`${n} ${joined}`, joined, reasons.some((r) => r.kind === 'threads'))
+    throw new WorkerFix(
+      `${n} ${joined}`,
+      joined,
+      reasons.some((r) => r.kind === 'threads'),
+    )
   }
   throw new Stop(`${n} ${joined}`)
 }

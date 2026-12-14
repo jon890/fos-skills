@@ -19,7 +19,10 @@ const SCRIPTS = resolve(fileURLToPath(new URL('..', import.meta.url)))
 async function main(argv: string[]): Promise<number> {
   let values
   try {
-    values = parseArgs({ args: argv, options: { repo: { type: 'string' }, json: { type: 'boolean' }, out: { type: 'string' }, apply: { type: 'string' }, help: { type: 'boolean', short: 'h' } } }).values
+    values = parseArgs({
+      args: argv,
+      options: { repo: { type: 'string' }, json: { type: 'boolean' }, out: { type: 'string' }, apply: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
+    }).values
   } catch (e) {
     process.stderr.write(`orch init: ${(e as Error).message}\n${USAGE}\n`)
     return 2
@@ -86,12 +89,12 @@ async function main(argv: string[]): Promise<number> {
   let result: ReturnType<typeof apply.applyPlan>
   try {
     result = apply.applyPlan(ev.repo, plan, {
-    state: (input as { state: { config: string; spec: string } }).state,
-    specFile: evidence.specCommonPath(ev.repo),
-    template,
-    tracked: evidence.trackedFiles(ev.workdir),
-    // 기준 브랜치를 유지하거나 고르지 않았으면 설정의 값, 없으면 origin/HEAD 로 새 지시서를 채운다
-    fallbackBase: typeof plan.baseCurrent === 'string' && plan.baseCurrent ? plan.baseCurrent : ev.originBase,
+      state: (input as { state: { config: string; spec: string } }).state,
+      specFile: evidence.specCommonPath(ev.repo),
+      template,
+      tracked: evidence.trackedFiles(ev.workdir),
+      // 기준 브랜치를 유지하거나 고르지 않았으면 설정의 값, 없으면 origin/HEAD 로 새 지시서를 채운다
+      fallbackBase: typeof plan.baseCurrent === 'string' && plan.baseCurrent ? plan.baseCurrent : ev.originBase,
     })
   } catch (e) {
     if (!(e instanceof LockTimeout)) throw e

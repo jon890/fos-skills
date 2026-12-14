@@ -20,22 +20,39 @@ const result = (value: unknown) => JSON.stringify({ ok: true, result: value })
 const PR = [{ number: 7, title: '제목', url: 'https://x/7', headRefName: 'feat/x' }]
 
 type Stage = { activity?: string; backgroundWait?: unknown }
-function setup(options: { status?: string; stage?: Stage; prs?: unknown[]; merged?: unknown[]; spec?: string; completion?: 'none'; sendFail?: boolean; branch?: false; at?: string; showRun?: string } = {}) {
+function setup(
+  options: { status?: string; stage?: Stage; prs?: unknown[]; merged?: unknown[]; spec?: string; completion?: 'none'; sendFail?: boolean; branch?: false; at?: string; showRun?: string } = {},
+) {
   const spec = join(repo, 'spec-x.md')
   if (options.at) {
     process.env.ORCH_DIR = join(repo, '.orch')
     recordHistory(repo, { dispatch: 'd1', terminal: 'worker', worktree: repo, run: 'R', spec, branch: 'feat/x', at: options.at, title: null, row: null, retry_of: null })
   }
   writeFileSync(spec, options.spec ?? '# 작업\n\n브랜치: `feat/x`\n허락: PR 생성까지 허락했다.\nworker 선택: `claude` `claude-sonnet-5-5` effort `high`. 행: impl-planned. 이유: 이어 간다.\n')
-  recordLaunch(repo, { dispatch: 'd1', terminal: 'worker', worktree: repo, run: 'R', spec, ...(options.branch === false ? {} : { branch: 'feat/x' }), ...(options.completion ? { completion: options.completion } : {}) })
+  recordLaunch(repo, {
+    dispatch: 'd1',
+    terminal: 'worker',
+    worktree: repo,
+    run: 'R',
+    spec,
+    ...(options.branch === false ? {} : { branch: 'feat/x' }),
+    ...(options.completion ? { completion: options.completion } : {}),
+  })
   const projection = options.stage ? { projection: { stage: options.stage } } : {}
-  orca.setRules([{ args: ['worker-show'], stdout: result({ dispatch: { id: 'd1', runId: options.showRun ?? 'R', status: options.status ?? 'completed' }, worker: { worktreeId: repo }, ...projection }) }])
-  gh.setRules([{ args: ['merged'], stdout: JSON.stringify(options.merged ?? []) }, { args: ['list'], stdout: JSON.stringify(options.prs ?? PR) }])
+  orca.setRules([
+    { args: ['worker-show'], stdout: result({ dispatch: { id: 'd1', runId: options.showRun ?? 'R', status: options.status ?? 'completed' }, worker: { worktreeId: repo }, ...projection }) },
+  ])
+  gh.setRules([
+    { args: ['merged'], stdout: JSON.stringify(options.merged ?? []) },
+    { args: ['list'], stdout: JSON.stringify(options.prs ?? PR) },
+  ])
   // d1 의 worker-show 는 위 규칙이 받는다. 끝난 dispatch 의 후속 지시는 새 dispatch d2 와 Task task2 영수증을 받는다
-  send.set({ dispatches: {
-    d1: { show: false, sendFail: options.sendFail, ...(['dispatched', 'running'].includes(options.status ?? '') ? {} : { receipt: { delivery: 'follow_up', dispatchId: 'd2', taskId: 'task2' } }) },
-    d2: { status: 'dispatched', run: 'R', worktree: repo, handle: 'term2' },
-  } })
+  send.set({
+    dispatches: {
+      d1: { show: false, sendFail: options.sendFail, ...(['dispatched', 'running'].includes(options.status ?? '') ? {} : { receipt: { delivery: 'follow_up', dispatchId: 'd2', taskId: 'task2' } }) },
+      d2: { status: 'dispatched', run: 'R', worktree: repo, handle: 'term2' },
+    },
+  })
 }
 function run(...args: string[]) {
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], { cwd: repo, env, encoding: 'utf8', timeout: 60_000 })
@@ -45,9 +62,10 @@ const sent = () => send.sent()
 // 후속 지시가 남긴 이력 줄(앞 dispatch d1 을 이어 받은 것)
 const followed = () => launchHistory(repo).filter((row) => row.retry_of === 'd1')
 
-beforeEach(t => {
+beforeEach((t) => {
   repo = tempDir('continue-worker-', t)
-  orca = fakeBin(repo, 'orca', []); gh = fakeBin(repo, 'gh', [])
+  orca = fakeBin(repo, 'orca', [])
+  gh = fakeBin(repo, 'gh', [])
   send = sendOrca(repo, orca.path)
   env = { ...process.env, ORCH_DIR: join(repo, '.orch'), GIT_CEILING_DIRECTORIES: repo, ORCA: send.orca, GH: gh.path, ORCH_GH_CACHE: '0', ORCH_MACHINE_DIR: join(repo, 'machine') }
   // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
@@ -56,7 +74,10 @@ beforeEach(t => {
   writeFileSync(join(repo, 'launch.ts'), 'process.exitCode = 1\n')
   env.LAUNCH_WORKER = join(repo, 'launch.ts')
 })
-afterEach(() => { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved) })
+afterEach(() => {
+  for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+  Object.assign(process.env, saved)
+})
 
 test('열린 PR 이 있고 dispatch 가 끝났으면 지시서와 이유를 후속 지시로 보내고 CONTINUED 를 낸다', () => {
   setup()
@@ -67,7 +88,10 @@ test('열린 PR 이 있고 dispatch 가 끝났으면 지시서와 이유를 후�
   assert.deepEqual([message.kind, message.to, message.subject, message.run], ['send', 'dispatch:d1', '작업', 'R'])
   assert.ok(message.body.includes(join(repo, 'spec-x.md')), message.body)
   assert.ok(message.body.endsWith(continueNote(7)), message.body)
-  assert.deepEqual(followed().map((row) => [row.dispatch, row.origin]), [['d2', 'returned']])
+  assert.deepEqual(
+    followed().map((row) => [row.dispatch, row.origin]),
+    [['d2', 'returned']],
+  )
   assert.match(continueNote(7), /PR #7 이 아직 열려 있다.*머지될 때까지 이 worker 가 맡는다/)
   assert.match(continueNote(7), /orch worker report --ready 7/)
 })
@@ -85,13 +109,15 @@ for (const [name, options, reason] of [
   ['리뷰 worker 면', { spec: '# 리뷰\n\n리뷰 PR: #9\n브랜치: `review/pr-9`\n' }, /리뷰 worker/],
   ['PR 없는 작업이면', { completion: 'none' as const }, /PR 없는 작업/],
   ['브랜치를 모르면', { spec: '# 작업\n허락: x\n', branch: false as const }, /브랜치를 모른다/],
-] as const) test(`${name} CONTINUE-SKIP 이고 보내지 않는다`, () => {
-  setup(options)
-  const r = run('--dispatch', 'd1')
-  assert.equal(r.code, 3, r.stdout + r.stderr)
-  assert.match(r.stdout, /^CONTINUE-SKIP d1 /); assert.match(r.stdout, reason)
-  assert.deepEqual(sent(), [])
-})
+] as const)
+  test(`${name} CONTINUE-SKIP 이고 보내지 않는다`, () => {
+    setup(options)
+    const r = run('--dispatch', 'd1')
+    assert.equal(r.code, 3, r.stdout + r.stderr)
+    assert.match(r.stdout, /^CONTINUE-SKIP d1 /)
+    assert.match(r.stdout, reason)
+    assert.deepEqual(sent(), [])
+  })
 test('send-to-worker 가 실패하면 CONTINUE-FAIL 과 1 이다', () => {
   setup({ sendFail: true })
   const r = run('--dispatch', 'd1')
@@ -101,9 +127,11 @@ test('send-to-worker 가 실패하면 CONTINUE-FAIL 과 1 이다', () => {
 test('기록에 없는 dispatch 는 CONTINUE-SKIP 이고 --dispatch 가 없으면 사용법 오류 2 다', () => {
   setup()
   const missing = run('--dispatch', 'nope')
-  assert.equal(missing.code, 3); assert.match(missing.stdout, /이 dispatch 가 없다/)
+  assert.equal(missing.code, 3)
+  assert.match(missing.stdout, /이 dispatch 가 없다/)
   const usage = run()
-  assert.equal(usage.code, 2); assert.match(usage.stderr, /--dispatch 가 필요하다/)
+  assert.equal(usage.code, 2)
+  assert.match(usage.stderr, /--dispatch 가 필요하다/)
 })
 test('PR 을 열기 전에 끝난 dispatch 는 남은 할 일을 후속 지시로 보내고 횟수를 적는다', () => {
   setup({ prs: [] })
@@ -111,7 +139,10 @@ test('PR 을 열기 전에 끝난 dispatch 는 남은 할 일을 후속 지시�
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.equal(r.stdout, `CONTINUED d1 d2 task2 pr=- tries=1/${STOP_LIMIT}`)
   assert.ok(sent()[0].body.endsWith(stoppedNote(null)), sent()[0].body)
-  assert.deepEqual(followed().map((row) => [row.dispatch, row.origin]), [['d2', 'stopped']])
+  assert.deepEqual(
+    followed().map((row) => [row.dispatch, row.origin]),
+    [['d2', 'stopped']],
+  )
   assert.match(stoppedNote(null), /^앞 턴이 보고 없이 끝났다\. 이 턴에서 바로 지시서의 남은 할 일을 이어 한다.*아직 PR 이 없다/)
 })
 test('살아 있지만 턴을 끝낸 dispatch 에는 본문만 보낸다', () => {
@@ -119,7 +150,10 @@ test('살아 있지만 턴을 끝낸 dispatch 에는 본문만 보낸다', () =>
   const r = run('--dispatch', 'd1')
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.equal(r.stdout, `CONTINUED d1 d1 - pr=- tries=1/${STOP_LIMIT}`)
-  assert.deepEqual(sent().map((m) => [m.kind, m.to, bodyOf(m), m.run]), [['send', 'dispatch:d1', stoppedNote(null), 'R']])
+  assert.deepEqual(
+    sent().map((m) => [m.kind, m.to, bodyOf(m), m.run]),
+    [['send', 'dispatch:d1', stoppedNote(null), 'R']],
+  )
 })
 test('열린 PR 이 있고 턴을 끝낸 살아 있는 dispatch 에는 머지까지 맡으라고 보낸다', () => {
   setup({ status: 'dispatched', stage: { activity: 'done' } })

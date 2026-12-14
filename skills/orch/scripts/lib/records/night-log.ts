@@ -37,7 +37,13 @@ export type NightRecord = { date: string } & Record<Section, Item[]>
 export type Parsed = { ok: true; record: NightRecord } | { ok: false; reason: string }
 
 const seoul = new Intl.DateTimeFormat('en-CA', {
-  timeZone: NIGHT_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  timeZone: NIGHT_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
 })
 
 function seoulParts(at: Date): { date: string; time: string } {
@@ -142,11 +148,17 @@ export type RecordFile = { date: string; path: string }
 export function listRecords(repo: string): RecordFile[] {
   const dir = nightDir(repo)
   let names: string[]
-  try { names = readdirSync(dir) } catch { return [] }
-  return names.flatMap((name) => {
-    const m = FILE_RE.exec(name)
-    return m ? [{ date: m[1], path: join(dir, name) }] : []
-  }).sort((a, b) => a.date.localeCompare(b.date))
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return []
+  }
+  return names
+    .flatMap((name) => {
+      const m = FILE_RE.exec(name)
+      return m ? [{ date: m[1], path: join(dir, name) }] : []
+    })
+    .sort((a, b) => a.date.localeCompare(b.date))
 }
 
 export type Broken = { path: string; date: string; reason: string }
@@ -154,7 +166,9 @@ export type DueRecords = { ok: Array<NightRecord & { path: string }>; broken: Br
 
 export function readRecordFile(file: RecordFile): (NightRecord & { path: string }) | Broken {
   let source: string
-  try { source = readFileSync(file.path, 'utf8') } catch (e) {
+  try {
+    source = readFileSync(file.path, 'utf8')
+  } catch (e) {
     return { path: file.path, date: file.date, reason: `읽지 못했다(${(e as NodeJS.ErrnoException).code ?? (e as Error).message})` }
   }
   const parsed = parseRecord(source, file.date)
@@ -197,12 +211,18 @@ function text(value: unknown): string | null {
 export function readProgress(repo: string): Progress {
   const file = progressFile(repo)
   let source: string
-  try { source = readFileSync(file, 'utf8') } catch (e) {
+  try {
+    source = readFileSync(file, 'utf8')
+  } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return emptyProgress()
     throw e
   }
   let body: unknown
-  try { body = JSON.parse(source) } catch (e) { throw new Error(`${file}: 진행 표시를 읽지 못했다(${(e as Error).message})`) }
+  try {
+    body = JSON.parse(source)
+  } catch (e) {
+    throw new Error(`${file}: 진행 표시를 읽지 못했다(${(e as Error).message})`)
+  }
   if (!isObject(body)) throw new Error(`${file}: 진행 표시가 객체가 아니다`)
   const progress = emptyProgress()
   progress.notifiedOn = text(body.notifiedOn)

@@ -51,9 +51,10 @@ test('orca 는 CSS 선택자와 특수 문자가 든 경로를 같은 탭에 넘
   const done = box.run(['upload', 'page-1', 'input[type="file"]', file])
 
   assert.deepEqual(done, { code: 0, stdout: '', stderr: '' })
-  assert.deepEqual(backend.calls().map((call) => call.argv), [
-    ['exec', '--command', `upload 'input[type="file"]' '${box.root}/both'"'"'"\\, 파일.txt'`, '--page', 'page-1', '--json'],
-  ])
+  assert.deepEqual(
+    backend.calls().map((call) => call.argv),
+    [['exec', '--command', `upload 'input[type="file"]' '${box.root}/both'"'"'"\\, 파일.txt'`, '--page', 'page-1', '--json']],
+  )
 })
 
 test('agent-browser 는 요청한 세션에 파일을 넘기고 백엔드 실패는 1을 반환한다', (t) => {
@@ -65,9 +66,10 @@ test('agent-browser 는 요청한 세션에 파일을 넘기고 백엔드 실패
 
   const deprecation = '경고: agent-browser 백엔드는 더 이상 관리하지 않음. ego lite(https://lite.ego.app/)로 옮기길 권한다.\n'
   assert.deepEqual(done, { code: 0, stdout: '', stderr: deprecation })
-  assert.deepEqual(backend.calls().map((call) => call.argv), [
-    ['--session', 'session-a', 'upload', '--', '#pick', file],
-  ])
+  assert.deepEqual(
+    backend.calls().map((call) => call.argv),
+    [['--session', 'session-a', 'upload', '--', '#pick', file]],
+  )
 
   backend.setRules([{ code: 1, stderr: 'invalid file input' }])
   assert.deepEqual(box.run(args), { code: 1, stdout: '', stderr: `${deprecation}invalid file input\n` })
@@ -94,11 +96,16 @@ test('cmux 는 선택자와 파일 목록을 지정한 화면에 전달한다', 
   const args = ['upload', 'surface:2', '#pick', ...files]
 
   assert.deepEqual(box.run(args), { code: 0, stdout: '', stderr: '' })
-  assert.deepEqual(backend.calls().map((call) => call.argv), [
-    ['browser', 'surface:2', 'set-input-files', '--selector', '#pick', '--file', files[0], '--file', files[1]],
-  ])
+  assert.deepEqual(
+    backend.calls().map((call) => call.argv),
+    [['browser', 'surface:2', 'set-input-files', '--selector', '#pick', '--file', files[0], '--file', files[1]]],
+  )
 
-  const uploadHelp = () => box.run(['help']).stdout.split('\n').find((line) => line.startsWith('  upload ')) ?? ''
+  const uploadHelp = () =>
+    box
+      .run(['help'])
+      .stdout.split('\n')
+      .find((line) => line.startsWith('  upload ')) ?? ''
   backend.setRules([{ args: ['browser', '--help'], stdout: '  set-input-files --selector <css>\n' }])
   const supportedHelp = uploadHelp()
   assert.match(supportedHelp, /CSS 선택자/)

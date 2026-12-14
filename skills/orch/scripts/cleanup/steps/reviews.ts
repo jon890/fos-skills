@@ -70,7 +70,9 @@ async function sweepReviews(repo: string, args: Args, checkedOut: Set<string>, s
   if (specsDir) {
     let names: string[] = []
     try {
-      names = readdirSync(specsDir).filter((name) => name.endsWith('.md')).sort()
+      names = readdirSync(specsDir)
+        .filter((name) => name.endsWith('.md'))
+        .sort()
     } catch {
       // 폴더가 없으면 지시서 후보가 없다
     }
@@ -84,7 +86,10 @@ async function sweepReviews(repo: string, args: Args, checkedOut: Set<string>, s
   let livePaths: Set<string> | null | undefined
   for (const [n, { branches, specs }] of [...found].sort(([a], [b]) => a - b)) {
     const pr = reviewPrState(repo, n)
-    if (pr === null) { log(`리뷰 흔적 남김 #${n}: PR 을 읽지 못했다`); continue }
+    if (pr === null) {
+      log(`리뷰 흔적 남김 #${n}: PR 을 읽지 못했다`)
+      continue
+    }
     if (pr.state === 'OPEN') continue
     if (livePaths === undefined) livePaths = await (args.allLiveSpecs ?? allLiveSpecPaths)()
     const live = liveReviewPrs(livePaths)

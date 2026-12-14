@@ -21,32 +21,68 @@ function runAt(cwd: string, ...args: string[]) {
   delete env.ORCH_DIR
   return spawnSync(process.execPath, [SCRIPT, ...args], { cwd, env, encoding: 'utf8' })
 }
-function run(...args: string[]) { return runAt(repo, ...args) }
-const fields = ['--slug', 'a', '--title', '필수 칸이 빠진 메모를 저장했다', '--target', 'core 스킬', '--skill', 'orch', '--file', 'skills/orch/SKILL.md', '--situation', '후보를 적다가', '--problem', '칸이 빠져 다시 조사했다', '--want', '필수 칸을 검사한다', '--evidence', '로그:12', '--significance', '조사를 줄인다', '--nontrivial', '수기 양식의 반복 문제다', '--structural', '명령이 검사한다']
+function run(...args: string[]) {
+  return runAt(repo, ...args)
+}
+const fields = [
+  '--slug',
+  'a',
+  '--title',
+  '필수 칸이 빠진 메모를 저장했다',
+  '--target',
+  'core 스킬',
+  '--skill',
+  'orch',
+  '--file',
+  'skills/orch/SKILL.md',
+  '--situation',
+  '후보를 적다가',
+  '--problem',
+  '칸이 빠져 다시 조사했다',
+  '--want',
+  '필수 칸을 검사한다',
+  '--evidence',
+  '로그:12',
+  '--significance',
+  '조사를 줄인다',
+  '--nontrivial',
+  '수기 양식의 반복 문제다',
+  '--structural',
+  '명령이 검사한다',
+]
 
 test('다른 저장소의 후보를 모을 때 기존 칸 뒤에 후보 이름과 절대경로를 붙인다', () => {
   const other = join(repo, 'other repo')
   mkdirSync(other)
   const added = runAt(other, 'add', ...fields)
   assert.equal(added.status, 0, added.stderr)
-  const duplicate = runAt(other, 'add', ...fields.map((value, index) => index === 1 ? 'duplicate' : value))
+  const duplicate = runAt(other, 'add', ...fields.map((value, index) => (index === 1 ? 'duplicate' : value)))
   assert.equal(duplicate.status, 0, duplicate.stderr)
   const updated = runAt(other, 'set', '--slug', 'duplicate', '--status', '기각(중복: a)')
   assert.equal(updated.status, 0, updated.stderr)
 
   const orca = join(repo, 'orca-stub')
-  const repos = [{ path: repo, displayName: 'fos-skills' }, { path: other, displayName: 'sample' }]
+  const repos = [
+    { path: repo, displayName: 'fos-skills' },
+    { path: other, displayName: 'sample' },
+  ]
   writeFileSync(orca, `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ok:true,result:{repos:${JSON.stringify(repos)}}}))\n`, { mode: 0o755 })
   const env = { ...process.env, ORCA: orca }
   delete env.ORCH_DIR
   const result = spawnSync(process.execPath, [SCRIPT, 'collect'], { cwd: repo, env, encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(result.stdout.trimEnd().split('\n').map(line => line.split('\t')), [
-    ['[판정할 core 후보]'],
-    ['sample', 'core 스킬', '후보', fields[3], 'a', join(other, '.orch', 'feedback', 'a.md')],
-    ['[버전 대기]'],
-    ['sample', 'core 스킬', '기각(중복: a)', fields[3], '대표 후보 a의 반영 대기', 'duplicate', join(other, '.orch', 'feedback', 'duplicate.md')],
-  ])
+  assert.deepEqual(
+    result.stdout
+      .trimEnd()
+      .split('\n')
+      .map((line) => line.split('\t')),
+    [
+      ['[판정할 core 후보]'],
+      ['sample', 'core 스킬', '후보', fields[3], 'a', join(other, '.orch', 'feedback', 'a.md')],
+      ['[버전 대기]'],
+      ['sample', 'core 스킬', '기각(중복: a)', fields[3], '대표 후보 a의 반영 대기', 'duplicate', join(other, '.orch', 'feedback', 'duplicate.md')],
+    ],
+  )
 })
 
 test('필수 옵션은 하나씩 빠지거나 비면 사용법 오류이고 파일을 만들지 않는다', () => {
@@ -54,7 +90,8 @@ test('필수 옵션은 하나씩 빠지거나 비면 사용법 오류이고 파�
     const args = fields.filter((_, index) => index !== i && index !== i + 1)
     const result = run('add', ...args)
     assert.equal(result.status, 2, `${fields[i]}: ${result.stderr}`)
-    const blank = [...fields]; blank[i + 1] = '  '
+    const blank = [...fields]
+    blank[i + 1] = '  '
     assert.equal(run('add', ...blank).status, 2, fields[i])
   }
   assert.equal(existsSync(dir), false)
@@ -115,9 +152,9 @@ test('옛 메모는 기본으로 미리 보기만 하고 모르는 칸과 상태
   const applied = run('migrate', '--apply', '--trash', trash)
   assert.equal(applied.status, 0, applied.stderr)
   assert.equal(readFileSync(join(trash, 'old.md'), 'utf8'), text)
-  assert.ok(readdirSync(dir).every(name => parse(readFileSync(join(dir, name), 'utf8'))!.values.근거.startsWith(join(trash, 'old.md') + ':')))
+  assert.ok(readdirSync(dir).every((name) => parse(readFileSync(join(dir, name), 'utf8'))!.values.근거.startsWith(join(trash, 'old.md') + ':')))
   assert.equal(existsSync(file), false)
-  assert.ok(readdirSync(dir).every(name => parse(readFileSync(join(dir, name), 'utf8'))))
+  assert.ok(readdirSync(dir).every((name) => parse(readFileSync(join(dir, name), 'utf8'))))
   assert.match(run('migrate').stdout, /DRY-RUN 0 files 0 candidates/)
 })
 
@@ -167,7 +204,6 @@ test('워크트리에서 실행해도 주 checkout 의 후보 폴더에 쌓인�
   assert.equal(runAt(wt, 'list').stdout, run('list').stdout)
 })
 
-
 test('공통 지시서 동기화가 후보 기록 명령만 옮기고 상세 인자는 도움말에 둔다', () => {
   const template = readFileSync(new URL('../../templates/spec-common.md', import.meta.url), 'utf8')
   const result = syncCommon('## 스킬 개선 후보 보고\n', template, repo)
@@ -177,7 +213,6 @@ test('공통 지시서 동기화가 후보 기록 명령만 옮기고 상세 인
   assert.match(run('add', '--help').stdout, /--structural/)
 })
 
-
 test('하이픈으로 시작하는 설명도 옵션 대신 값으로 저장한다', () => {
   const args = [...fields]
   args[args.indexOf('--want') + 1] = '--dry-run 을 기본으로'
@@ -186,14 +221,12 @@ test('하이픈으로 시작하는 설명도 옵션 대신 값으로 저장한�
   assert.equal(parse(readFileSync(join(dir, 'a.md'), 'utf8'))!.values['바라는 기능'], '--dry-run 을 기본으로')
 })
 
-
 test('옛 메모의 새 판단 이름을 우선하고 실제로 쓰던 변형과 표도 읽는다', () => {
   const [candidate] = parseLegacy('## 문제\n- 유의미: 옛 값\n- 유의미한가: 새 값\n- 단순 함정 여부: 반복 구조 문제\n- 구조로 막는 방법: 검사기를 둔다\n', 'old.md')
   assert.equal(candidate.values.판단, '유의미한가: 새 값 / 단순 함정이 아닌가: 반복 구조 문제 / 구조로 막을 수 있는가: 검사기를 둔다')
   const [table] = parseLegacy('## 문제\n| 유의미함 | 시간을 줄인다 |\n| 단순 함정이 아님 | 반복된다 |\n| 구조로 막을 수 있음 | 검사를 둔다 |\n', 'old.md')
   assert.ok(!table.values.판단.includes('확인 필요'))
 })
-
 
 test('다시 보기와 보류 기록은 앞 후보의 근거에 붙이고 별도 후보로 만들지 않는다', () => {
   const candidates = parseLegacy('## 원래 문제\n- 문제: 실패\n## 다시 보기 (2026-11-04): 보류\n재발을 기다린다\n## 보류\n추가 근거\n## 다른 문제\n다른 기록\n', 'old.md')
@@ -204,7 +237,6 @@ test('다시 보기와 보류 기록은 앞 후보의 근거에 붙이고 별도
   assert.equal(table.title, '후보 모음')
   assert.match(table.values.근거, /다음에 본다/)
 })
-
 
 test('휴지통 준비가 실패해도 원본을 지키고 같은 옮기기 명령을 다시 실행할 수 있다', () => {
   mkdirSync(dir, { recursive: true })
@@ -226,22 +258,23 @@ test('휴지통 준비가 실패해도 원본을 지키고 같은 옮기기 명�
   assert.equal(readFileSync(join(repo, 'trash', 'old.md'), 'utf8'), '## 문제\n원문\n')
 })
 
-
 test('같은 이름을 동시에 적으면 하나만 저장하고 다른 실행은 안내하며 끝난다', async () => {
   const env = { ...process.env }
   delete env.ORCH_DIR
-  const add = () => new Promise<{ code: number | null; stderr: string }>(resolve => {
-    const child = spawn(process.execPath, [SCRIPT, 'add', ...fields], { cwd: repo, env })
-    let stderr = ''
-    child.stderr.on('data', value => { stderr += String(value) })
-    child.on('close', code => resolve({ code, stderr }))
-  })
+  const add = () =>
+    new Promise<{ code: number | null; stderr: string }>((resolve) => {
+      const child = spawn(process.execPath, [SCRIPT, 'add', ...fields], { cwd: repo, env })
+      let stderr = ''
+      child.stderr.on('data', (value) => {
+        stderr += String(value)
+      })
+      child.on('close', (code) => resolve({ code, stderr }))
+    })
   const results = await Promise.all([add(), add()])
-  assert.deepEqual(results.map(r => r.code).sort(), [0, 1])
-  assert.ok(results.every(r => !r.stderr.includes('Error:') && !r.stderr.includes(' at ')))
+  assert.deepEqual(results.map((r) => r.code).sort(), [0, 1])
+  assert.ok(results.every((r) => !r.stderr.includes('Error:') && !r.stderr.includes(' at ')))
   assert.ok(parse(readFileSync(join(dir, 'a.md'), 'utf8')))
 })
-
 
 test('옛 메모의 대상 줄이 코드 파일을 가리켜도 옮긴 후보를 다시 읽고 원래 값을 상황 앞에 남긴다', () => {
   mkdirSync(dir, { recursive: true })
@@ -256,7 +289,6 @@ test('옛 메모의 대상 줄이 코드 파일을 가리켜도 옮긴 후보를
   assert.equal(kept.values.대상, '이 저장소')
   assert.equal(kept.values.상황, '확인 필요')
 })
-
 
 test('옮긴 후보를 다시 읽지 못하는 원본은 남기고 다른 원본은 계속 옮긴다', () => {
   mkdirSync(dir, { recursive: true })
@@ -273,5 +305,9 @@ test('옮긴 후보를 다시 읽지 못하는 원본은 남기고 다른 원본
   assert.ok(existsSync(join(dir, 'bad.md')))
   assert.equal(existsSync(join(dir, 'good.md')), false)
   assert.deepEqual(readdirSync(join(repo, 'trash')), ['good.md'])
-  assert.ok(readdirSync(dir).filter(name => name !== 'bad.md').every(name => parse(readFileSync(join(dir, name), 'utf8'))))
+  assert.ok(
+    readdirSync(dir)
+      .filter((name) => name !== 'bad.md')
+      .every((name) => parse(readFileSync(join(dir, name), 'utf8'))),
+  )
 })

@@ -33,9 +33,10 @@ function checkPlan(repo: Repo, data: Plan, ...flags: string[]): Result {
 const lines = (r: Result) => r.stdout.split('\n').filter(Boolean)
 
 test('스펙 표의 소스 경로, 줄 번호와 코드 개수는 경고만 낸다', () => {
-  const spec = VALID_REQ
-    .replace('| 권한 | 타 사용자는 거부 |', '| `src/jobs/` 아래에서 확인 | `CancelService.java` 의 123번째 줄을 읽는다 |')
-    .replace('| 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |', '| 1,336곳 변경 | `Job.java` 와 12개 파일을 고친다 | 작성자 | 기존 `cancel.ts` 의 동작을 따른다 |')
+  const spec = VALID_REQ.replace('| 권한 | 타 사용자는 거부 |', '| `src/jobs/` 아래에서 확인 | `CancelService.java` 의 123번째 줄을 읽는다 |').replace(
+    '| 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |',
+    '| 1,336곳 변경 | `Job.java` 와 12개 파일을 고친다 | 작성자 | 기존 `cancel.ts` 의 동작을 따른다 |',
+  )
   for (const flags of [[], ['--draft']]) {
     const result = check(feature(spec), SPEC, ...flags)
     assert.equal(result.code, 0)
@@ -52,9 +53,10 @@ test('스펙 표의 소스 경로, 줄 번호와 코드 개수는 경고만 낸�
 })
 
 test('화면에 보일 줄 수 범위와 개수는 허용하고 파일의 줄 번호는 경고한다', () => {
-  const spec = VALID_REQ
-    .replace('| 권한 | 타 사용자는 거부 |', '| 이렇게 할게요 단계 2~4줄 | 화면에 3줄을 보여 준다 |')
-    .replace('| 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |', '| 이렇게 할게요 단계 2~4줄 | 최대 4줄 | 작성자 | 화면에 항상 3줄을 보여 준다 |')
+  const spec = VALID_REQ.replace('| 권한 | 타 사용자는 거부 |', '| 이렇게 할게요 단계 2~4줄 | 화면에 3줄을 보여 준다 |').replace(
+    '| 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |',
+    '| 이렇게 할게요 단계 2~4줄 | 최대 4줄 | 작성자 | 화면에 항상 3줄을 보여 준다 |',
+  )
   const result = check(feature(spec), SPEC, '--draft')
   assert.equal(result.code, 0, result.stdout)
   assert.equal(result.stderr, '')
@@ -65,8 +67,7 @@ test('화면에 보일 줄 수 범위와 개수는 허용하고 파일의 줄 �
 })
 
 test('동작 한도와 결정 근거의 날짜가 붙은 실측 및 링크는 경고하지 않는다', () => {
-  const spec = VALID_REQ
-    .replace('| 권한 | 타 사용자는 거부 |', '| 최대 1000개 파일을 받는다 | 1000개 파일까지 저장하고 넘으면 거부한다 |')
+  const spec = VALID_REQ.replace('| 권한 | 타 사용자는 거부 |', '| 최대 1000개 파일을 받는다 | 1000개 파일까지 저장하고 넘으면 거부한다 |')
     .replace('기존 멱등 관례', '2026-12-01 실측 1,336곳. [`src/cancel.ts` 12번째 줄](https://example.org/blob/abc/src/cancel.ts#L12)을 참고한다')
     .replace('## 설계\n', '## 설계\n`src/cancel.ts` 의 12번째 줄을 고친다.\n')
   assert.equal(check(feature(spec), SPEC).stderr, '')
@@ -79,11 +80,13 @@ test('동작 한도와 결정 근거의 날짜가 붙은 실측 및 링크는 �
 })
 
 test('스펙의 지금 동작 절, 고칠 문서 목록 절과 절 본문의 코드 경로는 경고만 낸다', () => {
-  const spec = VALID_REQ
-    .replace('소유자의 작업\n', '소유자의 작업. `web/src/run/cancel.ts` 화면을 고친다\n')
+  const spec = VALID_REQ.replace('소유자의 작업\n', '소유자의 작업. `web/src/run/cancel.ts` 화면을 고친다\n')
     .replace('## 목표\n작업 취소\n', '## 목표\n작업 취소. `CancelService.java:42` 를 따른다\n')
     .replace('## 요구사항과 인수 조건\n', '## 요구사항과 인수 조건\n참조는 `src/cancel` 에 있다.\n')
-    .replace('## 결정\n', '## 지금 동작(2026-12-01 main)\n화면은 `web/src/run/cancel.ts` 다\n## 다른 스펙의 결정 변경\n| 문서 | 바꿀 내용 |\n| --- | --- |\n| [ADR-3](../../adr/003-cancel.md) | 지금 규칙 추가 |\n## 결정\n')
+    .replace(
+      '## 결정\n',
+      '## 지금 동작(2026-12-01 main)\n화면은 `web/src/run/cancel.ts` 다\n## 다른 스펙의 결정 변경\n| 문서 | 바꿀 내용 |\n| --- | --- |\n| [ADR-3](../../adr/003-cancel.md) | 지금 규칙 추가 |\n## 결정\n',
+    )
   for (const flags of [[], ['--draft']]) {
     const result = check(feature(spec), SPEC, ...flags)
     assert.equal(result.code, 0, result.stdout)
@@ -97,9 +100,10 @@ test('스펙의 지금 동작 절, 고칠 문서 목록 절과 절 본문의 코
 })
 
 test('다른 문서로 가는 링크, 문서 경로, 기술 설계 절의 코드 경로는 경고하지 않는다', () => {
-  const spec = VALID_REQ
-    .replace('소유자의 작업\n', '소유자의 작업. 다른 기능의 [취소 스펙](../retry/spec.md#결정)의 DECISION2 가 바뀐다. `docs/domain/job.md` 의 RULE1 을 따른다\n<!-- 예: src/run/cancel.ts -->\n')
-    .replace('## 설계\n', '## 기술 설계\n`src/cancel.ts` 의 12번째 줄과 `cancel.ts:12` 를 고친다.\n## 설계\n`src/cancel.ts` 를 고친다.\n')
+  const spec = VALID_REQ.replace(
+    '소유자의 작업\n',
+    '소유자의 작업. 다른 기능의 [취소 스펙](../retry/spec.md#결정)의 DECISION2 가 바뀐다. `docs/domain/job.md` 의 RULE1 을 따른다\n<!-- 예: src/run/cancel.ts -->\n',
+  ).replace('## 설계\n', '## 기술 설계\n`src/cancel.ts` 의 12번째 줄과 `cancel.ts:12` 를 고친다.\n## 설계\n`src/cancel.ts` 를 고친다.\n')
   assert.equal(check(feature(spec), SPEC).stderr, '')
 })
 
@@ -187,7 +191,10 @@ function lineNo(text: string, needle: string): number {
 }
 
 test('스펙의 다른 절에 붙인 요구사항과 결정 행은 줄 번호와 함께 실패한다', () => {
-  for (const [base, req, decision] of [[VALID_REQ, 'REQ9', 'DECISION9'], [VALID, 'R9', 'D9']]) {
+  for (const [base, req, decision] of [
+    [VALID_REQ, 'REQ9', 'DECISION9'],
+    [VALID, 'R9', 'D9'],
+  ]) {
     const orphan = `| ${decision} | 추가 결정 | 유지 | 작성자 | 근거 |`
     const misplaced = `| ${req} | 추가 요구사항 | 조건 |`
     const spec = `${base}\n## 도메인 규칙 변경\n도메인 규칙 변경 없음: 기존 동작 유지\n${orphan}\n\n## 참고\n| ID | 항목 | 조건 |\n| --- | --- | --- |\n${misplaced}\n`
@@ -233,22 +240,10 @@ test('스펙 안 기술 설계의 검증 전략 밖 표에 쓴 REQ 행은 여전
 
 test('한 줄에 붙은 요구사항·결정 행과 머리 행과 다른 칸 수는 줄 번호와 함께 실패한다', () => {
   const cases = [
-    VALID_REQ.replace(
-      '| DECISION2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |',
-      '| DECISION2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 || DECISION3 | 추가 | 유지 | 작성자 | 근거 |',
-    ),
-    VALID_REQ.replace(
-      '| REQ2 | 멱등성 | 반복해도 부작용 없음 |',
-      '| REQ2 | 멱등성 | 반복해도 부작용 없음 || REQ3 | 추가 | 조건 |',
-    ),
-    VALID.replace(
-      '| D2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |',
-      '| D2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 || D3 | 추가 | 유지 | 작성자 | 근거 |',
-    ),
-    VALID.replace(
-      '| R2 | 멱등성 | 반복해도 부작용 없음 |',
-      '| R2 | 멱등성 | 반복해도 부작용 없음 || R3 | 추가 | 조건 |',
-    ),
+    VALID_REQ.replace('| DECISION2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |', '| DECISION2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 || DECISION3 | 추가 | 유지 | 작성자 | 근거 |'),
+    VALID_REQ.replace('| REQ2 | 멱등성 | 반복해도 부작용 없음 |', '| REQ2 | 멱등성 | 반복해도 부작용 없음 || REQ3 | 추가 | 조건 |'),
+    VALID.replace('| D2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |', '| D2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 || D3 | 추가 | 유지 | 작성자 | 근거 |'),
+    VALID.replace('| R2 | 멱등성 | 반복해도 부작용 없음 |', '| R2 | 멱등성 | 반복해도 부작용 없음 || R3 | 추가 | 조건 |'),
   ]
   for (const spec of cases) {
     const r = check(feature(spec), SPEC, '--draft')
@@ -273,22 +268,15 @@ test('인라인 코드와 이스케이프한 파이프는 칸 수로 세지 않�
     VALID_REQ.replace('| REQ1 | 권한 | 타 사용자는 거부 |', '| REQ1 | `a|b` 권한 | 타 사용자는 `x|y` 거부 |'),
     VALID_REQ.replace('| REQ1 | 권한 | 타 사용자는 거부 |', '| REQ1 | ``a|b`` 권한 | 타 사용자는 거부 |'),
     VALID_REQ.replace('| REQ1 | 권한 | 타 사용자는 거부 |', '| REQ1 | a \\| b 권한 | 타 사용자는 거부 |'),
-    VALID_REQ.replace(
-      '| DECISION2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |',
-      '| DECISION2 | `|| DECISION9 |` 예시 | 200 | 작성자 | 기존 멱등 관례 |',
-    ),
-    VALID_REQ.replace(
-      '## 결정\n',
-      '## 결정\n```md\n| DECISION9 | 예시 | 예시 | 예시 | 예시 || DECISION8 | 예시 | 예시 | 예시 | 예시 |\n```\n',
-    ),
+    VALID_REQ.replace('| DECISION2 | 반복 응답 | 200 | 작성자 | 기존 멱등 관례 |', '| DECISION2 | `|| DECISION9 |` 예시 | 200 | 작성자 | 기존 멱등 관례 |'),
+    VALID_REQ.replace('## 결정\n', '## 결정\n```md\n| DECISION9 | 예시 | 예시 | 예시 | 예시 || DECISION8 | 예시 | 예시 | 예시 | 예시 |\n```\n'),
   ]
   for (const spec of passes) assert.equal(check(feature(spec), SPEC).code, 0, spec)
 
-  const design = DESIGN.replace('| REQ1 | 작업 모듈이 권한을 검사한다 |', '| REQ1 | `a|b` 를 검사한다 |')
-    .replace(
-      '| REQ2 | 조건부 상태 갱신을 사용한다 |',
-      '| REQ2 | 조건부 상태 갱신을 사용한다 || REQ3 | 다른 방법 |',
-    )
+  const design = DESIGN.replace('| REQ1 | 작업 모듈이 권한을 검사한다 |', '| REQ1 | `a|b` 를 검사한다 |').replace(
+    '| REQ2 | 조건부 상태 갱신을 사용한다 |',
+    '| REQ2 | 조건부 상태 갱신을 사용한다 || REQ3 | 다른 방법 |',
+  )
   const requirement = check(designRepo(VALID_REQ, design), SPEC, '--design', DESIGN_PATH, '--draft')
   assert.equal(requirement.code, 1, requirement.stdout)
   assert.match(requirement.stdout, new RegExp(`${lineNo(design, '|| REQ3')}행: 한 줄에 다음 표 행이 붙었다`))
@@ -299,7 +287,11 @@ test('인라인 코드와 이스케이프한 파이프는 칸 수로 세지 않�
   assert.equal(decision.code, 1, decision.stdout)
   assert.match(decision.stdout, new RegExp(`${lineNo(decisionDesign, '|| DECISION2')}행: 표 칸 수가 머리 행과 다르다`))
 
-  const nested = decisionDesign.split('\n').slice(1).map((row) => (row.startsWith('## ') ? `### ${row.slice(3)}` : row)).join('\n')
+  const nested = decisionDesign
+    .split('\n')
+    .slice(1)
+    .map((row) => (row.startsWith('## ') ? `### ${row.slice(3)}` : row))
+    .join('\n')
   const inline = `${VALID_REQ}\n## 기술 설계\n${nested}`
   const embedded = check(feature(inline), SPEC, '--design', SPEC, '--draft')
   assert.equal(embedded.code, 1, embedded.stdout)
@@ -314,9 +306,21 @@ test('올바른 스펙과 위임한 결정은 통과한다', () => {
 test('사용자 날짜 뒤 괄호 설명은 스펙과 설계에서 받고 미확정 결정은 막는다', () => {
   const annotated = VALID.replace('사용자 2026-11-02 |', '사용자 2026-11-02 (설계 리뷰 뒤) |')
   assert.equal(check(feature(annotated), SPEC).code, 0)
-  const design = DESIGN.replace('없음: 기존 구조를 유지한다.', '| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n| DECISION1 | 저장소 | 기존 DB | 사용자 2026-11-02 (리뷰 뒤) | 합의 |')
+  const design = DESIGN.replace(
+    '없음: 기존 구조를 유지한다.',
+    '| ID | 결정 | 답 | 누가 | 근거 |\n| --- | --- | --- | --- | --- |\n| DECISION1 | 저장소 | 기존 DB | 사용자 2026-11-02 (리뷰 뒤) | 합의 |',
+  )
   assert.equal(check(designRepo(VALID_REQ, design), SPEC, '--design', DESIGN_PATH).code, 0)
-  for (const decider of ['사용자 대기', '사용자 2026-11-02 설명', '사용자 2026-11-02 ()', '작성자(임의)', '사용자 2026-11-02 (확인 대기)', '사용자 2026-11-02 (미정)', '사용자 2026-11-02 (TBD)', '사용자 2026-11-02 (tbd)']) {
+  for (const decider of [
+    '사용자 대기',
+    '사용자 2026-11-02 설명',
+    '사용자 2026-11-02 ()',
+    '작성자(임의)',
+    '사용자 2026-11-02 (확인 대기)',
+    '사용자 2026-11-02 (미정)',
+    '사용자 2026-11-02 (TBD)',
+    '사용자 2026-11-02 (tbd)',
+  ]) {
     assert.equal(check(feature(VALID.replace('사용자 2026-11-02', decider)), SPEC).code, 1, decider)
   }
   const waitingDesign = design.replace('사용자 2026-11-02 (리뷰 뒤)', '사용자 2026-11-02 (확인 대기)')
@@ -327,15 +331,24 @@ test('사용자 날짜 뒤 괄호 설명은 스펙과 설계에서 받고 미확
 test('확인 뒤 결정을 고치며 날짜를 둘 이상 적은 누가 칸과 확인 줄은 고칠 꼴을 알려 준다', () => {
   const decider = check(feature(VALID.replace('사용자 2026-11-02', '사용자 2026-11-29, 사용자가 뺌 2026-11-30')), SPEC)
   assert.equal(decider.code, 1)
-  assert.ok(lines(decider).some((line) => line.includes('예: 사용자 2026-12-01') && line.includes('마지막 결정자 하나만 두고 이전 결정은 답이나 근거 칸으로 옮긴다')), decider.stdout)
+  assert.ok(
+    lines(decider).some((line) => line.includes('예: 사용자 2026-12-01') && line.includes('마지막 결정자 하나만 두고 이전 결정은 답이나 근거 칸으로 옮긴다')),
+    decider.stdout,
+  )
   // 날짜가 하나뿐인 틀린 꼴에는 예시만 붙인다
   const single = check(feature(VALID.replace('사용자 2026-11-02', '사용자 2026-11-02 확정')), SPEC)
-  assert.ok(lines(single).some((line) => line.includes('예: 사용자 2026-12-01') && !line.includes('마지막 결정자')), single.stdout)
+  assert.ok(
+    lines(single).some((line) => line.includes('예: 사용자 2026-12-01') && !line.includes('마지막 결정자')),
+    single.stdout,
+  )
 
   const confirmed = check(feature(VALID.replace('확인: 2026-11-02', '확인: 2026-11-30, 결정 고침 2026-12-01')), SPEC)
   assert.equal(confirmed.code, 1)
   const problem = lines(confirmed).filter((line) => line.includes('확인'))
-  assert.ok(problem.some((line) => line.includes('예: 확인: 2026-12-01') && line.includes('마지막으로 확인받은 날짜 하나만')), confirmed.stdout)
+  assert.ok(
+    problem.some((line) => line.includes('예: 확인: 2026-12-01') && line.includes('마지막으로 확인받은 날짜 하나만')),
+    confirmed.stdout,
+  )
   assert.ok(!problem.some((line) => line.includes('확인 줄(제목 아래')), confirmed.stdout)
   // 고친 꼴은 통과한다
   assert.equal(check(feature(VALID.replace('확인: 2026-11-02', '확인: 2026-12-01')), SPEC).code, 0)
@@ -369,13 +382,19 @@ test('옛 미결정 절은 결정 표로 바꾸라고 알린다', () => {
   const head = VALID.split('## 결정\n')[0]
   const r = check(feature(head + '## 미결정\n없음\n'), SPEC)
   assert.equal(r.code, 1)
-  assert.ok(lines(r).some((line) => line.includes('미결정')), r.stdout)
+  assert.ok(
+    lines(r).some((line) => line.includes('미결정')),
+    r.stdout,
+  )
 })
 
 test('확인 줄은 최종 검사만 막고 draft 는 막지 않는다', () => {
   const unconfirmed = check(feature(UNCONFIRMED), SPEC)
   assert.equal(unconfirmed.code, 1)
-  assert.ok(lines(unconfirmed).some((line) => line.includes('확인')), unconfirmed.stdout)
+  assert.ok(
+    lines(unconfirmed).some((line) => line.includes('확인')),
+    unconfirmed.stdout,
+  )
   assert.equal(check(feature(UNCONFIRMED), SPEC, '--draft').code, 0)
   assert.equal(check(feature(VALID.replace('2026-11-02\n## 목표', '2026-13-40\n## 목표')), SPEC).code, 1)
   // 본문 안의 확인 줄은 머리가 아니라서 세지 않는다
@@ -435,7 +454,10 @@ test('새 스펙은 계획을 만들 때까지 기술 설계가 필요 없다', 
   delete data.design
   const r = checkPlan(repo, data)
   assert.equal(r.code, 1)
-  assert.ok(lines(r).some((line) => line.includes('design')), r.stdout)
+  assert.ok(
+    lines(r).some((line) => line.includes('design')),
+    r.stdout,
+  )
 })
 
 test('없는 설계와 저장소 밖 설계는 계획을 막는다', () => {
@@ -507,7 +529,10 @@ test('양식은 여러 사례를 받고 요구사항 누락을 막는다', () =>
     .join('\n')
   const r = checkVerification(verificationRepo(without), withVerification())
   assert.equal(r.code, 1)
-  assert.ok(lines(r).some((line) => line.includes('R2') && line.includes('없는 요구사항')), r.stdout)
+  assert.ok(
+    lines(r).some((line) => line.includes('R2') && line.includes('없는 요구사항')),
+    r.stdout,
+  )
   const both = checkVerification(verificationRepo(VERIFICATION.replace('| R2 |', '| R1 |')), withVerification({ requirements: ['R1'], phases: [{ requirements: ['R1'] }] }))
   assert.equal(both.code, 0, both.stdout)
 })
@@ -526,7 +551,10 @@ test('worker 가 할 수 없는 실행 환경의 검증은 담당이 코디네�
   const orca = VERIFICATION.replace('격리된 API·DB 테스트 환경 | worker', '실제 Orca 로 worker 띄우기 | worker')
   const r = checkVerification(verificationRepo(orca), withVerification())
   assert.equal(r.code, 1)
-  assert.ok(lines(r).some((line) => line.includes('R1') && line.includes('코디네이터')), r.stdout)
+  assert.ok(
+    lines(r).some((line) => line.includes('R1') && line.includes('코디네이터')),
+    r.stdout,
+  )
   assert.equal(checkVerification(verificationRepo(orca.replace('띄우기 | worker', '띄우기 | 코디네이터')), withVerification()).code, 0)
   // 양식은 낱말 목록을 적는다. 목록의 낱말이 실제로 검사를 일으킨다
   const template = readFileSync(join(SKILL_DIR, 'templates', 'verification-plan.md'), 'utf8')
@@ -607,11 +635,7 @@ test('스펙의 모든 요구사항을 한 PR에 맡기면 통과한다', () => 
 })
 
 test('한 요구사항을 여러 PR이 나누고 앞 PR을 쉼표로 이으면 통과한다', () => {
-  const result = checkPrRows(
-    '| 1 | 권한 확인 | REQ1 | - |\n' +
-    '| 2 | 취소 API | REQ1 | 1 |\n' +
-    '| 3 | 이력 저장 | REQ2 | 1, 2 |\n\n의존 관계를 본문에서 설명한다.\n',
-  )
+  const result = checkPrRows('| 1 | 권한 확인 | REQ1 | - |\n' + '| 2 | 취소 API | REQ1 | 1 |\n' + '| 3 | 이력 저장 | REQ2 | 1, 2 |\n\n의존 관계를 본문에서 설명한다.\n')
   assert.equal(result.code, 0, result.stdout)
 })
 
@@ -664,8 +688,7 @@ test('설계 양식 주석의 결정 표 예시를 검사기가 받는다', () =
   const designTemplate = join(ROOT, 'skills/technical-design/templates/design.md')
   if (!existsSync(specTemplate) || !existsSync(designTemplate)) return
   const design = readFileSync(designTemplate, 'utf8')
-  const tables = [...design.matchAll(/(?:^<!-- \|.*\| -->\n)+/gm)]
-    .map(([block]) => block.replace(/^<!-- (\|.*\|) -->$/gm, '$1').trimEnd())
+  const tables = [...design.matchAll(/(?:^<!-- \|.*\| -->\n)+/gm)].map(([block]) => block.replace(/^<!-- (\|.*\|) -->$/gm, '$1').trimEnd())
   const decision = tables.find((table) => table.startsWith('| ID |'))
   const adr = tables.find((table) => table.startsWith('| 결정 | 종류 |'))
   assert.ok(decision, '양식에 DECISION 표가 있다')
@@ -710,7 +733,10 @@ test('요구사항 칸의 쉼표로 나눈 ID 를 각각 검사한다', () => {
     const ok = checkVerification(verificationRepo(text), withVerification())
     assert.equal(ok.code, 0, ok.stdout)
     const bad = checkVerification(verificationRepo(text.replace(`R1${separator}R2`, `R1${separator}R3`)), withVerification())
-    assert.ok(lines(bad).some((line) => line.includes('범위 밖의 요구사항: R3')), bad.stdout)
+    assert.ok(
+      lines(bad).some((line) => line.includes('범위 밖의 요구사항: R3')),
+      bad.stdout,
+    )
     assert.ok(!lines(bad).some((line) => line.includes('범위 밖의 요구사항: R1')), bad.stdout)
   }
   for (const cell of ['R1,', 'R1,,R2']) {
@@ -719,7 +745,10 @@ test('요구사항 칸의 쉼표로 나눈 ID 를 각각 검사한다', () => {
     assert.equal(result.code, 0, result.stdout)
   }
   const invalid = checkVerification(verificationRepo(VERIFICATION.replace('| R1 |', '| R1 R2 |')), withVerification())
-  assert.ok(lines(invalid).some((line) => line.includes('한 칸에 ID 를 쉼표로 나눠 적는다')), invalid.stdout)
+  assert.ok(
+    lines(invalid).some((line) => line.includes('한 칸에 ID 를 쉼표로 나눠 적는다')),
+    invalid.stdout,
+  )
 })
 
 test('선행 PR 은 prerequisite_for 가 있으면 requirements 가 비어도 통과하고 스펙과 설계 연결은 그대로 본다', () => {
@@ -734,7 +763,10 @@ test('선행 PR 은 prerequisite_for 가 있으면 requirements 가 비어도 �
   delete plain.prerequisite_for
   const missing = checkPlan(repo, plain)
   assert.equal(missing.code, 1)
-  assert.ok(lines(missing).some((line) => line.includes('prerequisite_for')), missing.stdout)
+  assert.ok(
+    lines(missing).some((line) => line.includes('prerequisite_for')),
+    missing.stdout,
+  )
   const broken: [Plan, string][] = [
     [prerequisite({ prerequisite_for: ' ' }), '이유를 적은 문장'],
     [prerequisite({ requirements: ['REQ1'] }), 'requirements 가 빈 선행 PR 에만'],

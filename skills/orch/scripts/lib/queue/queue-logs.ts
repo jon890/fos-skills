@@ -34,7 +34,11 @@ export const lsofOpenedBy = (file: string): boolean | null => {
 }
 
 function tail(text: string): string {
-  return text.split(/\r?\n/).filter((line) => line.trim() !== '').slice(-TAIL_LINES).join('\n')
+  return text
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '')
+    .slice(-TAIL_LINES)
+    .join('\n')
 }
 
 function prNumbers(text: string): number[] {
@@ -56,23 +60,24 @@ export function closedPr(state: string | undefined): boolean {
 export function oldFiles(dir: string, pattern: RegExp, cutoff: number): { file: string; name: string; mtime: number }[] {
   try {
     if (!lstatSync(dir).isDirectory()) return []
-    return readdirSync(dir).sort().flatMap((name) => {
-      if (!pattern.test(name)) return []
-      const file = join(dir, name)
-      try {
-        const stat = lstatSync(file)
-        return stat.isFile() && stat.mtimeMs < cutoff ? [{ file, name, mtime: stat.mtimeMs }] : []
-      } catch { return [] }
-    })
-  } catch { return [] }
+    return readdirSync(dir)
+      .sort()
+      .flatMap((name) => {
+        if (!pattern.test(name)) return []
+        const file = join(dir, name)
+        try {
+          const stat = lstatSync(file)
+          return stat.isFile() && stat.mtimeMs < cutoff ? [{ file, name, mtime: stat.mtimeMs }] : []
+        } catch {
+          return []
+        }
+      })
+  } catch {
+    return []
+  }
 }
 
-export function queueLogCandidates(opts: {
-  dir: string
-  host: QueueLogHost
-  days?: number
-  kind?: 'queue' | 'handoff' | 'auto-merge'
-}): string[] {
+export function queueLogCandidates(opts: { dir: string; host: QueueLogHost; days?: number; kind?: 'queue' | 'handoff' | 'auto-merge' }): string[] {
   const { dir, host, kind = 'queue', days = QUEUE_DAYS } = opts
   const now = host.now()
   const cutoff = now - days * RETENTION_DAY_MS
@@ -101,7 +106,9 @@ export function queueLogCandidates(opts: {
       }
       if ((FAILED_END.test(end) || (finish && !ended)) && now - mtime < FAIL_HOLD_MS) return []
       return [{ files: pid && pidFile ? [file, pidFile] : [file], numbers }]
-    } catch { return [] }
+    } catch {
+      return []
+    }
   })
   const numbers = [...new Set(candidates.flatMap((item) => item.numbers))]
   const states = numbers.length ? host.prStates(numbers) : new Map<number, string>()
@@ -111,8 +118,12 @@ export function queueLogCandidates(opts: {
       return files.every((file) => {
         const stat = lstatSync(file)
         return stat.isFile() && stat.mtimeMs < cutoff
-      }) ? files : []
-    } catch { return [] }
+      })
+        ? files
+        : []
+    } catch {
+      return []
+    }
   })
 }
 

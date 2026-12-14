@@ -5,10 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
 
 const REPO_OPTION = /(?:(?:--repo(?:=|\s+)|-R(?:=|\s+)?)\S+\s+)*/
-const PR_COMMAND = new RegExp(
-  /^\s*(?:(?:\w+=\S+|command|env)\s+)*(?:\S*\/)?gh\s+/.source
-  + REPO_OPTION.source + /pr\s+/.source + REPO_OPTION.source + /(?:create|new|edit)(?=\s|$)/.source,
-)
+const PR_COMMAND = new RegExp(/^\s*(?:(?:\w+=\S+|command|env)\s+)*(?:\S*\/)?gh\s+/.source + REPO_OPTION.source + /pr\s+/.source + REPO_OPTION.source + /(?:create|new|edit)(?=\s|$)/.source)
 // gh pr create 는 값을 받지 않는 -d, -e, -f, -w 를 -F 앞에 묶을 수 있다.
 const BODY_FILE = /(?:^|\s)(?:--body-file(?:=|\s+)|-[defw]*F(?:=|\s+)?)(\S+)/g
 const CD = /^\s*cd\s+(?:--\s+)?(\S+)\s*$/
@@ -25,8 +22,7 @@ function literalPath(argument: string): string | null {
   const root = tmpdir()
   const expand = (value: string) => value.replace(/^\$(?:\{TMPDIR\}|TMPDIR(?!\w))(?=\/|$)/, () => root)
   // "$TMPDIR/file" 과 "${TMPDIR}"/file 모두 받는다. 작은따옴표 안의 변수는 셸도 펼치지 않는다.
-  const file = argument.replace(/^"([^"]*)"|^'([^']*)'|^[^'"]+/, (part, double, single) =>
-    single ?? expand(double ?? part))
+  const file = argument.replace(/^"([^"]*)"|^'([^']*)'|^[^'"]+/, (part, double, single) => single ?? expand(double ?? part))
   if (file === '-' || /[$`]/.test(file)) return null
   return file
 }

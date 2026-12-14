@@ -83,9 +83,20 @@ describe('리뷰 worker 준비', () => {
     const accounts = { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } } }
     codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
     recordHistory(proj, {
-      dispatch: 'ctx_impl', task: 'task_impl', run: null, terminal: null, at: '2026-11-20T00:00:00.000Z',
-      branch: 'feat/impl', worktree, spec, title: '구현', agent: 'claude', model: 'opus', effort: 'medium',
-      row: 'impl-explore', retry_of: null,
+      dispatch: 'ctx_impl',
+      task: 'task_impl',
+      run: null,
+      terminal: null,
+      at: '2026-11-20T00:00:00.000Z',
+      branch: 'feat/impl',
+      worktree,
+      spec,
+      title: '구현',
+      agent: 'claude',
+      model: 'opus',
+      effort: 'medium',
+      row: 'impl-explore',
+      retry_of: null,
     })
     state({ accounts, next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     const result = launch(['--repo', proj, '--name', 'review-pr-5', '--', ...args], 'bash', false)
@@ -238,7 +249,10 @@ describe('중간 과정과 다시 열기', () => {
       pr: 7,
       worktree: 'old-wt',
       branch: 'feat/x',
-      details: [{ text: '1. 구현', done: true }, { text: '2. 머지', done: false }],
+      details: [
+        { text: '1. 구현', done: true },
+        { text: '2. 머지', done: false },
+      ],
     }
     const other = { id: 'other', title: '다른 일', status: 'doing', worktree: 'wt', details: [{ text: '1. 구현', done: false }] }
     writeFileSync(file, JSON.stringify({ items: [target, other] }))
@@ -249,7 +263,10 @@ describe('중간 과정과 다시 열기', () => {
       assert.doesNotMatch(r.stderr, /보드를 갱신하지 못했다/)
     }
     const after = items()
-    assert.deepEqual(after.map((i) => i.id), ['feat', 'other'])
+    assert.deepEqual(
+      after.map((i) => i.id),
+      ['feat', 'other'],
+    )
     const item = after[0]
     assert.equal(item.title, '기능')
     assert.equal(item.status, 'doing')
@@ -452,7 +469,10 @@ describe('보드 항목 제목과 같은 업무', () => {
       worktree: 'pr1-wt',
       branch: 'feat/pr1',
       stages: 'pr=1,merge=2',
-      details: [{ text: '1. PR', done: true }, { text: '2. 머지', done: false }],
+      details: [
+        { text: '1. PR', done: true },
+        { text: '2. 머지', done: false },
+      ],
     }
     const other = { id: 'other', title: 'EXAMPLE-PROJECT/2821 다른 일', status: 'doing', worktree: 'x', details: [{ text: '1. PR', done: false }] }
     writeFileSync(file, JSON.stringify({ items: [other, first] }))
@@ -461,7 +481,10 @@ describe('보드 항목 제목과 같은 업무', () => {
     assert.match(attached.stdout, /BOARD-ATTACH attention follow/)
     const after = items()
     assert.equal(after[1].workers.length, 2)
-    assert.deepEqual(after.map((i) => i.id), ['other', 'attention'])
+    assert.deepEqual(
+      after.map((i) => i.id),
+      ['other', 'attention'],
+    )
     assert.equal(after[1].worktree, 'wt')
     assert.equal(after[1].title, first.title)
     assert.deepEqual(after[1].details, first.details)
@@ -473,12 +496,20 @@ describe('보드 항목 제목과 같은 업무', () => {
     writeFileSync(join(worktree, '.orch/config.json'), JSON.stringify({ board: { task: { adapter: 'dooray', web_url: 'https://x.dooray.com', project: 'P' } } }))
     const called = join(tmp, 'dooray-called')
     env.DOORAY_BIN = join(tmp, 'fake-dooray')
-    writeFileSync(env.DOORAY_BIN, `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(called)}, 'called')`); chmodSync(env.DOORAY_BIN, 0o755)
+    writeFileSync(env.DOORAY_BIN, `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(called)}, 'called')`)
+    chmodSync(env.DOORAY_BIN, 0o755)
     const line = '두레이 업무: P/458 https://x.dooray.com/project/tasks/9 「제목」'
     for (const variant of ['fresh', 'existing', 'reopen', 'interim', 'list']) {
       const old = variant === 'fresh' || variant === 'list' ? [] : [{ id: 'a', title: '기존 제목', status: variant === 'reopen' ? 'done' : 'doing', worktree: 'wt', pr: 77, details: ['1. PR'] }]
       writeFileSync(file, JSON.stringify({ items: old }))
-      writeFileSync(spec, '# 제목\n허락: push\n\n' + (variant === 'list' ? '- ' : '') + line + '\nhttps://x.dooray.com/wiki/1\n' + (variant === 'reopen' ? '보드 항목 id: a\n' : variant === 'interim' ? '중간 과정: PR #77\n' : ''))
+      writeFileSync(
+        spec,
+        '# 제목\n허락: push\n\n' +
+          (variant === 'list' ? '- ' : '') +
+          line +
+          '\nhttps://x.dooray.com/wiki/1\n' +
+          (variant === 'reopen' ? '보드 항목 id: a\n' : variant === 'interim' ? '중간 과정: PR #77\n' : ''),
+      )
       run()
       assert.equal(items()[0]['task-ref'], 'P/458', variant)
       assert.equal(items()[0].task, 'https://x.dooray.com/project/tasks/9', variant)
@@ -488,15 +519,24 @@ describe('보드 항목 제목과 같은 업무', () => {
   })
 
   test('번호 칸을 먼저 찾고 이미 있는 업무 칸과 제목을 지킨다', () => {
-    const rows = [{ id: 'wrong', title: 'P/458 옛 제목', 'task-ref': 'P/1', status: 'wait' }, { id: 'right', title: '번호 없는 제목', 'task-ref': 'P/458', task: 'https://x/old', status: 'wait' }]
+    const rows = [
+      { id: 'wrong', title: 'P/458 옛 제목', 'task-ref': 'P/1', status: 'wait' },
+      { id: 'right', title: '번호 없는 제목', 'task-ref': 'P/458', task: 'https://x/old', status: 'wait' },
+    ]
     writeFileSync(file, JSON.stringify({ items: rows }))
     writeFileSync(spec, '# 다음 작업\n허락: push\n두레이 업무: P/458\n')
     run()
-    assert.equal(items().length, 2); assert.equal(items()[1].worktree, 'wt'); assert.equal(items()[1].title, rows[1].title); assert.equal(items()[1].task, 'https://x/old')
+    assert.equal(items().length, 2)
+    assert.equal(items()[1].worktree, 'wt')
+    assert.equal(items()[1].title, rows[1].title)
+    assert.equal(items()[1].task, 'https://x/old')
     writeFileSync(file, JSON.stringify({ items: [{ ...rows[0], worktree: 'wt', task: 'https://x/1' }] }))
-    run(); assert.equal(items()[0]['task-ref'], 'P/1'); assert.equal(items()[0].task, 'https://x/1')
+    run()
+    assert.equal(items()[0]['task-ref'], 'P/1')
+    assert.equal(items()[0].task, 'https://x/1')
     writeFileSync(file, JSON.stringify({ items: [{ id: 'url-only', title: '주소만', status: 'wait', worktree: 'wt', task: 'https://x/1' }] }))
-    run(); assert.equal(items()[0]['task-ref'], undefined)
+    run()
+    assert.equal(items()[0]['task-ref'], undefined)
   })
 
   test('틀린 어댑터여도 번호를 그대로 저장한다', () => {
@@ -504,7 +544,9 @@ describe('보드 항목 제목과 같은 업무', () => {
     writeFileSync(join(worktree, '.orch/config.json'), JSON.stringify({ board: { task: { adapter: 'unknown' } } }))
     writeFileSync(spec, '# 제목\n허락: push\n두레이 업무: P/458\n')
     const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
-    assert.equal(r.code, 0, both(r)); assert.match(r.stderr, /설정 board.task/); assert.equal(items()[0]['task-ref'], 'P/458')
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stderr, /설정 board.task/)
+    assert.equal(items()[0]['task-ref'], 'P/458')
   })
 
   test('업무 번호도 제목 줄도 목표 절도 없으면 id 를 제목으로 쓰고 번호가 든 항목에 붙지 않는다', () => {
@@ -668,7 +710,7 @@ describe('worker 셸의 orch 판정', () => {
   })
 
   // 원격 확인 터미널의 화면. 명령을 친 줄과 결과 줄이 함께 보인다
-  const probeScreen = (orch: string, node: string) => ["% printf '__ORCH_%s__ orch=%s node=%s\\n' PROBE \"$(command -v orch)\" \"$(command -v node)\"", `__ORCH_PROBE__ orch=${orch} node=${node}`]
+  const probeScreen = (orch: string, node: string) => ['% printf \'__ORCH_%s__ orch=%s node=%s\\n\' PROBE "$(command -v orch)" "$(command -v node)"', `__ORCH_PROBE__ orch=${orch} node=${node}`]
 
   for (const option of [['--on', 'macbook'], ['--environment', 'macbook'], ['--on=macbook']]) {
     test(`원격 환경(${option.join(' ')})은 이 머신의 PATH 가 아니라 원격 터미널에서 orch 와 node 를 찾고 확인 터미널을 닫는다`, () => {
@@ -693,7 +735,11 @@ describe('worker 셸의 orch 판정', () => {
     assert.ok(lines('orca terminal create')[0].includes('--pairing-code orca://pair?x'))
   })
 
-  for (const [name, orch, node, missing] of [['orch', '', '/r/node', 'orch'], ['node', '/r/orch', '', 'node'], ['둘', '', '', 'orch, node']]) {
+  for (const [name, orch, node, missing] of [
+    ['orch', '', '/r/node', 'orch'],
+    ['node', '/r/orch', '', 'node'],
+    ['둘', '', '', 'orch, node'],
+  ]) {
     test(`원격 PATH 에 ${name} 가 없으면 원격 install-cli 를 안내하고 worker-start 없이 멈추며 확인 터미널을 닫는다`, () => {
       withoutOrchOnPath(false)
       state({ next_ids: ['ctx_1'], screen: probeScreen(orch, node), dispatches: { ctx_1: shown('input_accepted') } })

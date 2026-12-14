@@ -226,7 +226,8 @@ export function main(argv: string[], runner?: Runner): Promise<number> {
 }
 
 async function executeMain(argv: string[]): Promise<number> {
-  const options = { ...MAIN_GUARD_OPTIONS,
+  const options = {
+    ...MAIN_GUARD_OPTIONS,
     'delete-branch': { type: 'boolean', default: false },
     'merged-head': { type: 'string', default: '' },
     wait: { type: 'string', default: '0' },
@@ -320,10 +321,7 @@ async function executeMain(argv: string[]): Promise<number> {
     const joined = holders.join(', ')
     if (waited >= limit) {
       const note = hooks.length ? ` 그중 OMC session-end hook ${hooks.join(', ')} 는 스스로 끝난다.` : ''
-      out(
-        `거부: ${target} 를 쓰는 프로세스 ${holders.length} 개 (pid ${joined}), ${waited}초 기다림.${note} ` +
-          `끝난 dispatch 의 프로세스면 ${orchWord()} cleanup sweep --kill-holders 가 끈다`,
-      )
+      out(`거부: ${target} 를 쓰는 프로세스 ${holders.length} 개 (pid ${joined}), ${waited}초 기다림.${note} ` + `끝난 dispatch 의 프로세스면 ${orchWord()} cleanup sweep --kill-holders 가 끈다`)
       return 1
     }
     if (!waited && onlyHooks) out(`대기: ${target} 에 OMC session-end hook ${joined} 만 남았다. 끝날 때까지 최대 ${limit}초 기다린다`)
@@ -365,8 +363,7 @@ export function reportError(e: unknown): void {
 }
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
-  main(process.argv.slice(2)).then(
-    (code) => { process.exitCode = code },
-    reportError,
-  )
+  main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code
+  }, reportError)
 }

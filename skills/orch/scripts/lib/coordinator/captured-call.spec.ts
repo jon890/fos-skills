@@ -62,26 +62,44 @@ describe('함수로 부른 결과가 자식 프로세스와 같다', () => {
 
 describe('경계', () => {
   test('호출 안에서 쓴 stdout, stderr 는 결과로만 모이고, 예외는 그대로 던진다', () => {
-    const got = callCaptured(() => {
-      process.stdout.write('나감\n')
-      process.stderr.write('오류\n')
-      return 3
-    }, { timeoutMs: 10_000 })
+    const got = callCaptured(
+      () => {
+        process.stdout.write('나감\n')
+        process.stderr.write('오류\n')
+        return 3
+      },
+      { timeoutMs: 10_000 },
+    )
     assert.deepEqual(got, { code: 3, stdout: '나감\n', stderr: '오류\n', timedOut: false })
-    assert.throws(() => callCaptured(() => { throw new Error('깨짐') }, { timeoutMs: 10_000 }), /깨짐/)
+    assert.throws(
+      () =>
+        callCaptured(
+          () => {
+            throw new Error('깨짐')
+          },
+          { timeoutMs: 10_000 },
+        ),
+      /깨짐/,
+    )
   })
 
   test('시간 한도를 넘긴 명령 실행은 자식을 끊었을 때처럼 124 와 timedOut 이다. 스크립트가 한도 오류를 잡아 1 로 끝나도 같다', async () => {
-    assert.deepEqual(callCaptured(() => run(['sleep', '5']).code, { timeoutMs: 200 }), { code: 124, stdout: '', stderr: '', timedOut: true })
-    const caught = await callCapturedAsync(async () => {
-      try {
-        run(['sleep', '5'])
-        return 0
-      } catch {
-        process.stderr.write('잡음\n')
-        return 1
-      }
-    }, { timeoutMs: 200 })
+    assert.deepEqual(
+      callCaptured(() => run(['sleep', '5']).code, { timeoutMs: 200 }),
+      { code: 124, stdout: '', stderr: '', timedOut: true },
+    )
+    const caught = await callCapturedAsync(
+      async () => {
+        try {
+          run(['sleep', '5'])
+          return 0
+        } catch {
+          process.stderr.write('잡음\n')
+          return 1
+        }
+      },
+      { timeoutMs: 200 },
+    )
     assert.equal(caught.code, 124)
     assert.equal(caught.timedOut, true)
   })
@@ -90,16 +108,22 @@ describe('경계', () => {
     const before = process.env[RECEIPT_ENV]
     try {
       delete process.env[RECEIPT_ENV]
-      callCaptured(() => {
-        process.env[RECEIPT_ENV] = '{"남김":1}'
-        return 0
-      }, { timeoutMs: 10_000 })
+      callCaptured(
+        () => {
+          process.env[RECEIPT_ENV] = '{"남김":1}'
+          return 0
+        },
+        { timeoutMs: 10_000 },
+      )
       assert.equal(process.env[RECEIPT_ENV], undefined)
       process.env[RECEIPT_ENV] = '원래'
-      callCaptured(() => {
-        process.env[RECEIPT_ENV] = '{"남김":1}'
-        return 0
-      }, { timeoutMs: 10_000 })
+      callCaptured(
+        () => {
+          process.env[RECEIPT_ENV] = '{"남김":1}'
+          return 0
+        },
+        { timeoutMs: 10_000 },
+      )
       assert.equal(process.env[RECEIPT_ENV], '원래')
     } finally {
       if (before === undefined) delete process.env[RECEIPT_ENV]

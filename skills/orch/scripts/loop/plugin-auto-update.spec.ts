@@ -20,7 +20,13 @@ function fixture(t: { after: (fn: () => void) => void }) {
     writeFileSync(join(installPath, '.claude-plugin', 'plugin.json'), JSON.stringify({ version }))
     const row = { scope, version, installPath, ...(projectPath ? { projectPath } : {}) }
     const file = join(configDir, 'plugins', 'installed_plugins.json')
-    const old = (() => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return { plugins: {} } } })()
+    const old = (() => {
+      try {
+        return JSON.parse(readFileSync(file, 'utf8'))
+      } catch {
+        return { plugins: {} }
+      }
+    })()
     old.plugins['fos-skills@fos-skills'] = [...(old.plugins['fos-skills@fos-skills'] || []), row]
     writeFileSync(file, JSON.stringify(old))
     return file
@@ -38,7 +44,7 @@ test('버전은 숫자 순서로 비교하고 알 수 없는 꼴은 갱신하지
   assert.equal(comparePluginVersion('sha', '1.0.0'), null)
 })
 
-test('설정 폴더와 scope 별 갱신, 설치 기록 검증, 30분 대기를 임시 폴더에서 확인한다', async t => {
+test('설정 폴더와 scope 별 갱신, 설치 기록 검증, 30분 대기를 임시 폴더에서 확인한다', async (t) => {
   const f = fixture(t)
   const project = join(f.root, 'project')
   mkdirSync(project)
@@ -60,15 +66,24 @@ test('설정 폴더와 scope 별 갱신, 설치 기록 검증, 30분 대기를 �
   const options = { home: f.home, profiles: f.profiles, stateDir: f.stateDir, repository: 'https://github.com/jon890/fos-skills', exec }
   const report = await updatePlugins({ ...options, now: 1000 })
   assert.equal(report?.results.length, 2)
-  assert.ok(report?.results.every(result => result.result === 'success'))
-  assert.deepEqual(calls.filter(call => call.argv[2] === 'update').map(call => [call.cwd, call.config]), [[f.home, f.home], [project, f.profile]])
-  assert.equal((await updatePlugins({ ...options, now: 1000 + UPDATE_MS - 1 })), null)
-  assert.equal(calls.filter(call => call.argv[2] === 'update').length, 2)
-  assert.deepEqual((await updatePlugins({ ...options, now: 1000 + UPDATE_MS }))?.results.map(row => row.result), ['success', 'success'])
+  assert.ok(report?.results.every((result) => result.result === 'success'))
+  assert.deepEqual(
+    calls.filter((call) => call.argv[2] === 'update').map((call) => [call.cwd, call.config]),
+    [
+      [f.home, f.home],
+      [project, f.profile],
+    ],
+  )
+  assert.equal(await updatePlugins({ ...options, now: 1000 + UPDATE_MS - 1 }), null)
+  assert.equal(calls.filter((call) => call.argv[2] === 'update').length, 2)
+  assert.deepEqual(
+    (await updatePlugins({ ...options, now: 1000 + UPDATE_MS }))?.results.map((row) => row.result),
+    ['success', 'success'],
+  )
   assert.equal(readUpdateReport(f.stateDir)?.version, '0.21.1')
 })
 
-test('갱신 명령이 성공해도 설치 기록이 그대로면 실패하며 다음 확인에 재시도한다', async t => {
+test('갱신 명령이 성공해도 설치 기록이 그대로면 실패하며 다음 확인에 재시도한다', async (t) => {
   const f = fixture(t)
   f.add(f.home, 'user', '1.0.0')
   let updates = 0
@@ -87,7 +102,7 @@ test('갱신 명령이 성공해도 설치 기록이 그대로면 실패하며 �
   assert.equal(updates, 2)
 })
 
-test('개발용 폴더는 건드리지 않고 잠금 중에는 확인하지 않는다', async t => {
+test('개발용 폴더는 건드리지 않고 잠금 중에는 확인하지 않는다', async (t) => {
   const f = fixture(t)
   const file = join(f.home, 'plugins', 'installed_plugins.json')
   writeFileSync(file, JSON.stringify({ plugins: { 'fos-skills@fos-skills': [{ scope: 'user', version: '1.0.0', installPath: join(f.root, 'checkout') }] } }))
@@ -95,10 +110,21 @@ test('개발용 폴더는 건드리지 않고 잠금 중에는 확인하지 않�
   const token = acquireUpdateLock(lock)
   assert.ok(token)
   assert.equal(acquireUpdateLock(lock), null)
-  assert.equal(await updatePlugins({ home: f.home, profiles: f.profiles, stateDir: f.stateDir, repository: 'https://github.com/jon890/fos-skills', exec: async () => { throw new Error('명령 호출 금지') } }), null)
+  assert.equal(
+    await updatePlugins({
+      home: f.home,
+      profiles: f.profiles,
+      stateDir: f.stateDir,
+      repository: 'https://github.com/jon890/fos-skills',
+      exec: async () => {
+        throw new Error('명령 호출 금지')
+      },
+    }),
+    null,
+  )
 })
 
-test('작업 폴더를 읽는 설치본에는 갱신 명령이나 폴더 안 git 명령을 실행하지 않는다', async t => {
+test('작업 폴더를 읽는 설치본에는 갱신 명령이나 폴더 안 git 명령을 실행하지 않는다', async (t) => {
   const f = fixture(t)
   const checkout = join(f.root, 'checkout')
   mkdirSync(checkout)
@@ -115,20 +141,26 @@ test('작업 폴더를 읽는 설치본에는 갱신 명령이나 폴더 안 git
   const report = await updatePlugins({ home: f.home, profiles: f.profiles, stateDir: f.stateDir, repository: 'https://github.com/jon890/fos-skills', exec, now: 1000 })
   assert.equal(report, null)
   assert.deepEqual(calls, [], '개발용 설치만 있으면 main 조회를 포함해 외부 명령을 부르지 않는다')
-  assert.ok(calls.every(call => call.cwd !== checkout))
+  assert.ok(calls.every((call) => call.cwd !== checkout))
 })
 
-test('설치본이 없는 임시 홈과 프로필에서는 git, curl, claude 명령을 전혀 부르지 않는다', async t => {
+test('설치본이 없는 임시 홈과 프로필에서는 git, curl, claude 명령을 전혀 부르지 않는다', async (t) => {
   const f = fixture(t)
   const commands: string[] = []
-  const report = await updatePlugins({ home: f.home, profiles: f.profiles, stateDir: f.stateDir,
-    exec: async argv => { commands.push(argv.join(' ')); throw new Error('외부 명령 금지') },
+  const report = await updatePlugins({
+    home: f.home,
+    profiles: f.profiles,
+    stateDir: f.stateDir,
+    exec: async (argv) => {
+      commands.push(argv.join(' '))
+      throw new Error('외부 명령 금지')
+    },
   })
   assert.equal(report, null)
   assert.deepEqual(commands, [])
 })
 
-test('main 보다 높은 설치본을 낮추지 않고 local scope 는 기록된 프로젝트에서 갱신한다', async t => {
+test('main 보다 높은 설치본을 낮추지 않고 local scope 는 기록된 프로젝트에서 갱신한다', async (t) => {
   const f = fixture(t)
   const project = join(f.root, 'local-project')
   mkdirSync(project)
@@ -147,11 +179,14 @@ test('main 보다 높은 설치본을 낮추지 않고 local scope 는 기록된
     return { code: 0, stdout: '', stderr: '', timedOut: false }
   }
   const report = await updatePlugins({ home: f.home, profiles: f.profiles, stateDir: f.stateDir, repository: 'https://github.com/jon890/fos-skills', exec, now: 1000 })
-  assert.deepEqual(report?.results.map(row => row.result), ['skipped', 'success'])
+  assert.deepEqual(
+    report?.results.map((row) => row.result),
+    ['skipped', 'success'],
+  )
   assert.deepEqual(updates, [{ cwd: project, scope: 'local', config: f.profile }])
 })
 
-test('Orca 프로필 기록이 다른 설정 폴더의 캐시를 가리켜도 해당 프로필을 갱신한다', async t => {
+test('Orca 프로필 기록이 다른 설정 폴더의 캐시를 가리켜도 해당 프로필을 갱신한다', async (t) => {
   const f = fixture(t)
   f.add(f.home, 'user', '1.0.0')
   const profileFile = f.add(f.profile, 'user', '1.0.0')
@@ -172,36 +207,54 @@ test('Orca 프로필 기록이 다른 설정 폴더의 캐시를 가리켜도 �
     return { code: 0, stdout: '', stderr: '', timedOut: false }
   }
   const report = await updatePlugins({ home: f.home, profiles: f.profiles, stateDir: f.stateDir, repository: 'https://github.com/jon890/fos-skills', exec, now: 1000 })
-  assert.deepEqual(report?.results.map(row => row.result), ['success', 'success'])
+  assert.deepEqual(
+    report?.results.map((row) => row.result),
+    ['success', 'success'],
+  )
   assert.deepEqual(updatedDirs, [f.home, f.profile])
 })
 
-test('같은 scope 의 프로젝트 설치본은 각각의 갱신 결과를 유지한다', async t => {
+test('같은 scope 의 프로젝트 설치본은 각각의 갱신 결과를 유지한다', async (t) => {
   const f = fixture(t)
   const projects = [join(f.root, 'a'), join(f.root, 'b')]
-  for (const project of projects) { mkdirSync(project); f.add(f.home, 'project', '1.0.0', project) }
+  for (const project of projects) {
+    mkdirSync(project)
+    f.add(f.home, 'project', '1.0.0', project)
+  }
   const exec = async (argv: string[], opts: { cwd?: string; env?: Record<string, string | undefined> } = {}) => {
     if (argv[0] === 'git') return { code: 0, stdout: `${SHA}\trefs/heads/main\n`, stderr: '', timedOut: false }
     if (argv[0] === 'curl') return { code: 0, stdout: '{"version":"1.2.0"}', stderr: '', timedOut: false }
     if (argv[2] === 'marketplace') return { code: 0, stdout: '', stderr: '', timedOut: false }
     const file = join(opts.env!.CLAUDE_CONFIG_DIR!, 'plugins', 'installed_plugins.json')
     const value = JSON.parse(readFileSync(file, 'utf8'))
-    value.plugins['fos-skills@fos-skills'].find(row => row.projectPath === opts.cwd).version = '1.2.0'
+    value.plugins['fos-skills@fos-skills'].find((row) => row.projectPath === opts.cwd).version = '1.2.0'
     writeFileSync(file, JSON.stringify(value))
     return { code: 0, stdout: '', stderr: '', timedOut: false }
   }
   const options = { home: f.home, profiles: f.profiles, stateDir: f.stateDir, repository: 'https://github.com/jon890/fos-skills', exec }
   const first = await updatePlugins({ ...options, now: 1000 })
   const second = await updatePlugins({ ...options, now: 1000 + UPDATE_MS })
-  assert.deepEqual(first?.results.map(row => row.projectPath), projects)
-  assert.deepEqual(second?.results.map(row => row.projectPath), projects)
-  assert.deepEqual(second?.results.map(row => row.result), ['success', 'success'])
+  assert.deepEqual(
+    first?.results.map((row) => row.projectPath),
+    projects,
+  )
+  assert.deepEqual(
+    second?.results.map((row) => row.projectPath),
+    projects,
+  )
+  assert.deepEqual(
+    second?.results.map((row) => row.result),
+    ['success', 'success'],
+  )
 })
 
-test('프로필마다 update 전에 마켓플레이스를 한 번 갱신하고, 실패해도 update 는 시도한다', async t => {
+test('프로필마다 update 전에 마켓플레이스를 한 번 갱신하고, 실패해도 update 는 시도한다', async (t) => {
   const f = fixture(t)
   const projects = [join(f.root, 'a'), join(f.root, 'b')]
-  for (const project of projects) { mkdirSync(project); f.add(f.profile, 'project', '1.0.0', project) }
+  for (const project of projects) {
+    mkdirSync(project)
+    f.add(f.profile, 'project', '1.0.0', project)
+  }
   f.add(f.home, 'user', '1.0.0')
   const calls: { command: string; config?: string }[] = []
   const exec = async (argv: string[], opts: { cwd?: string; env?: Record<string, string | undefined> } = {}) => {
@@ -209,12 +262,10 @@ test('프로필마다 update 전에 마켓플레이스를 한 번 갱신하고, 
     if (argv[0] === 'curl') return { code: 0, stdout: '{"version":"1.2.0"}', stderr: '', timedOut: false }
     const config = opts.env!.CLAUDE_CONFIG_DIR!
     calls.push({ command: argv.slice(1, argv[2] === 'marketplace' ? 5 : 4).join(' '), config })
-    if (argv[2] === 'marketplace') return config === f.profile
-      ? { code: 1, stdout: '', stderr: 'fetching\nnetwork down\n', timedOut: false }
-      : { code: 0, stdout: '', stderr: '', timedOut: false }
+    if (argv[2] === 'marketplace') return config === f.profile ? { code: 1, stdout: '', stderr: 'fetching\nnetwork down\n', timedOut: false } : { code: 0, stdout: '', stderr: '', timedOut: false }
     const file = join(config, 'plugins', 'installed_plugins.json')
     const value = JSON.parse(readFileSync(file, 'utf8'))
-    const row = value.plugins['fos-skills@fos-skills'].find((r: { scope: string; projectPath?: string }) => argv.at(-2) === 'user' ? r.scope === 'user' : r.projectPath === opts.cwd)
+    const row = value.plugins['fos-skills@fos-skills'].find((r: { scope: string; projectPath?: string }) => (argv.at(-2) === 'user' ? r.scope === 'user' : r.projectPath === opts.cwd))
     if (config === f.home) row.version = '1.2.0'
     writeFileSync(file, JSON.stringify(value))
     return { code: 0, stdout: '', stderr: '', timedOut: false }
@@ -227,14 +278,17 @@ test('프로필마다 update 전에 마켓플레이스를 한 번 갱신하고, 
     { command: 'plugin update fos-skills@fos-skills', config: f.profile },
     { command: 'plugin update fos-skills@fos-skills', config: f.profile },
   ])
-  assert.deepEqual(report?.results.map(row => [row.result, row.reason]), [
-    ['success', undefined],
-    ['failed', `설치 기록의 version 1.0.0 이 main 1.2.0 보다 낮다(${f.profile}) (마켓플레이스 갱신 실패: network down)`],
-    ['failed', `설치 기록의 version 1.0.0 이 main 1.2.0 보다 낮다(${f.profile}) (마켓플레이스 갱신 실패: network down)`],
-  ])
+  assert.deepEqual(
+    report?.results.map((row) => [row.result, row.reason]),
+    [
+      ['success', undefined],
+      ['failed', `설치 기록의 version 1.0.0 이 main 1.2.0 보다 낮다(${f.profile}) (마켓플레이스 갱신 실패: network down)`],
+      ['failed', `설치 기록의 version 1.0.0 이 main 1.2.0 보다 낮다(${f.profile}) (마켓플레이스 갱신 실패: network down)`],
+    ],
+  )
 })
 
-test('plugins 가 ~/.claude/plugins 링크인 프로필은 ~/.claude 와 묶어 한 번만 갱신한다', async t => {
+test('plugins 가 ~/.claude/plugins 링크인 프로필은 ~/.claude 와 묶어 한 번만 갱신한다', async (t) => {
   const f = fixture(t)
   const linked = join(f.profiles, 'two', 'home')
   mkdirSync(linked, { recursive: true })
@@ -255,10 +309,14 @@ test('plugins 가 ~/.claude/plugins 링크인 프로필은 ~/.claude 와 묶어 
   }
   const report = await updatePlugins({ home: f.home, profiles: f.profiles, stateDir: f.stateDir, repository: 'https://github.com/jon890/fos-skills', exec, now: 1000 })
   assert.deepEqual(updates, [f.home])
-  assert.deepEqual(report?.results.map(row => [row.configDir, row.result]), [[f.home, 'success']], 'main 보다 높은 기록도 성공이다')
+  assert.deepEqual(
+    report?.results.map((row) => [row.configDir, row.result]),
+    [[f.home, 'success']],
+    'main 보다 높은 기록도 성공이다',
+  )
 })
 
-test('마켓플레이스가 로컬 폴더면 실패 이유에 그 폴더와 version 을 적는다', async t => {
+test('마켓플레이스가 로컬 폴더면 실패 이유에 그 폴더와 version 을 적는다', async (t) => {
   const f = fixture(t)
   f.add(f.home, 'user', '1.0.0')
   const checkout = join(f.root, 'checkout')

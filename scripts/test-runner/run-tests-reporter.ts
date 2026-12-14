@@ -8,34 +8,34 @@
 //
 // 내는 줄: {"file", "passed", "ms", "failureType", "exitCode", "signal", "timedOut"}. 그 밖의 사건은 버린다.
 
-import { realpathSync } from "node:fs";
+import { realpathSync } from 'node:fs'
 
 function real(file: unknown): string {
-  if (typeof file !== "string") return "";
+  if (typeof file !== 'string') return ''
   try {
-    return realpathSync(file);
+    return realpathSync(file)
   } catch {
-    return file;
+    return file
   }
 }
 
 export default async function* reporter(source: AsyncIterable<{ type: string; data: any }>) {
-  let names: Set<string>;
+  let names: Set<string>
   try {
-    names = new Set(JSON.parse(process.env.RUN_TESTS_FILES ?? "[]"));
+    names = new Set(JSON.parse(process.env.RUN_TESTS_FILES ?? '[]'))
   } catch {
-    names = new Set();
+    names = new Set()
   }
-  const timedOut = new Set<string>();
+  const timedOut = new Set<string>()
   for await (const event of source) {
-    const data = event.data ?? {};
-    const error = data.details?.error;
+    const data = event.data ?? {}
+    const error = data.details?.error
     // test:complete 는 끝난 순서로 바로 오고 test:fail 은 선언 순서로 늦게 올 수 있어 둘 다 본다.
-    if ((event.type === "test:fail" || event.type === "test:complete") && error?.failureType === "testTimeoutFailure") {
-      timedOut.add(real(data.file));
-      continue;
+    if ((event.type === 'test:fail' || event.type === 'test:complete') && error?.failureType === 'testTimeoutFailure') {
+      timedOut.add(real(data.file))
+      continue
     }
-    if (event.type !== "test:complete" || data.nesting !== 0 || !names.has(data.name)) continue;
+    if (event.type !== 'test:complete' || data.nesting !== 0 || !names.has(data.name)) continue
     yield (
       JSON.stringify({
         file: data.name,
@@ -45,7 +45,7 @@ export default async function* reporter(source: AsyncIterable<{ type: string; da
         exitCode: error?.exitCode ?? null,
         signal: error?.signal ?? null,
         timedOut: timedOut.has(real(data.file)),
-      }) + "\n"
-    );
+      }) + '\n'
+    )
   }
 }

@@ -107,14 +107,19 @@ describe('agent-browser 관리 중단 표시', () => {
   })
 
   test('doctor 의 agent-browser 줄에 관리 중단 표시가 붙는다', (t) => {
-    const lines = env(t, { installed: ['agent-browser'] }).run(['doctor']).stdout.split('\n')
+    const lines = env(t, { installed: ['agent-browser'] })
+      .run(['doctor'])
+      .stdout.split('\n')
     const line = lines.find((l) => l.includes('agent-browser'))
     assert.ok(line?.includes('더 이상 관리하지 않음'), line)
     assert.ok(line?.includes('ego lite'), line)
   })
 
   test('doctor 에서 설치 안 된 agent-browser 줄에도 표시가 붙는다', (t) => {
-    const line = env(t, { installed: ['orca'] }).run(['doctor']).stdout.split('\n').find((l) => l.includes('agent-browser'))
+    const line = env(t, { installed: ['orca'] })
+      .run(['doctor'])
+      .stdout.split('\n')
+      .find((l) => l.includes('agent-browser'))
     assert.ok(line?.includes('설치 안 됨') && line.includes('더 이상 관리하지 않음'), line)
   })
 })

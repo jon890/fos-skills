@@ -7,23 +7,45 @@ import type { Candidate, Summary, Value } from './routing-candidates.ts'
 const v = (value: number): Value => ({ value })
 const none = (reason: string): Value => ({ value: null, reason })
 function cand(model: string, over: Partial<Summary> = {}): Candidate {
-  const base: Summary = { prs: 10, merged: 8, cost_prs: 10, cost_token_missing_prs: 0, cost_per_pr: v(4), merge_minutes_median: v(60), limit_share_per_pr: v(1),
-    ci_failures_per_pr: v(0.2), severe_per_pr: v(0.5), redispatch_ratio: v(0.1) }
+  const base: Summary = {
+    prs: 10,
+    merged: 8,
+    cost_prs: 10,
+    cost_token_missing_prs: 0,
+    cost_per_pr: v(4),
+    merge_minutes_median: v(60),
+    limit_share_per_pr: v(1),
+    ci_failures_per_pr: v(0.2),
+    severe_per_pr: v(0.5),
+    redispatch_ratio: v(0.1),
+  }
   return { agent: 'codex', model, effort: null, in_table: true, ...base, ...over, by_size: {}, by_repo: {} }
 }
 const ok = (): LimitState => 'ok'
 
 test('비용과 시간을 각각 가장 낮은 후보로 나눠 같은 비중으로 합쳐 1등 점수가 1 이고 점수순으로 선다', () => {
-  const got = rankCandidates([cand('b', { cost_per_pr: v(8), merge_minutes_median: v(60) }), cand('a', { cost_per_pr: v(4), merge_minutes_median: v(60) }),
-    cand('c', { cost_per_pr: v(4), merge_minutes_median: v(120) })], ok)
-  assert.deepEqual(got.map(c => [c.model, c.rank, c.score]), [['a', 1, 1], ['b', 2, 1.5], ['c', 3, 1.5]])
+  const got = rankCandidates(
+    [cand('b', { cost_per_pr: v(8), merge_minutes_median: v(60) }), cand('a', { cost_per_pr: v(4), merge_minutes_median: v(60) }), cand('c', { cost_per_pr: v(4), merge_minutes_median: v(120) })],
+    ok,
+  )
+  assert.deepEqual(
+    got.map((c) => [c.model, c.rank, c.score]),
+    [
+      ['a', 1, 1],
+      ['b', 2, 1.5],
+      ['c', 3, 1.5],
+    ],
+  )
   assert.equal(got[0].top, true)
   assert.equal(labelOf(got[0]), '1등(추천)')
 })
 
 test('점수가 같으면 PR 이 많은 후보가 앞선다', () => {
   const got = rankCandidates([cand('few', { prs: 6 }), cand('many', { prs: 12 })], ok)
-  assert.deepEqual(got.map(c => c.model), ['many', 'few'])
+  assert.deepEqual(
+    got.map((c) => c.model),
+    ['many', 'few'],
+  )
 })
 
 test('표본이 5건 미만이면 측정 부족으로 순위 없이 보인다', () => {
@@ -52,16 +74,25 @@ test('단가가 없으면 단가 없음, 비용을 아는 PR 이 5건 미만이�
 
 test('순위 밖 후보는 가장 낮은 값을 고를 때 빠져 1등 점수가 그대로 1 이다', () => {
   const got = rankCandidates([cand('cheap-but-few', { prs: 2, cost_per_pr: v(0.1) }), cand('a'), cand('b', { cost_per_pr: v(8) })], ok)
-  assert.equal(got.find(c => c.model === 'a')!.score, 1)
+  assert.equal(got.find((c) => c.model === 'a')!.score, 1)
 })
 
 test('한도가 바닥난 후보는 순위를 받지만 1등은 한도가 남은 다음 후보다', () => {
-  const got = rankCandidates([cand('a'), cand('b', { cost_per_pr: v(8) })], w => w.model === 'a' ? 'exhausted' : 'unknown')
-  assert.deepEqual(got.map(c => [c.model, c.rank, c.top, c.limit]), [['a', 1, false, 'exhausted'], ['b', 2, true, 'unknown']])
+  const got = rankCandidates([cand('a'), cand('b', { cost_per_pr: v(8) })], (w) => (w.model === 'a' ? 'exhausted' : 'unknown'))
+  assert.deepEqual(
+    got.map((c) => [c.model, c.rank, c.top, c.limit]),
+    [
+      ['a', 1, false, 'exhausted'],
+      ['b', 2, true, 'unknown'],
+    ],
+  )
   assert.equal(labelOf(got[0]), '1등 한도 소진')
   assert.equal(labelOf(got[1]), '2등(추천) 한도 모름')
 })
 
 test('모든 후보의 한도가 바닥나면 1등이 없다', () => {
-  assert.equal(rankCandidates([cand('a')], () => 'exhausted').some(c => c.top), false)
+  assert.equal(
+    rankCandidates([cand('a')], () => 'exhausted').some((c) => c.top),
+    false,
+  )
 })

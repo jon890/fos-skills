@@ -240,13 +240,15 @@ export async function main(argv: string[], start: EntryStart = run): Promise<num
       process.stdout.write(commands.helpText(first))
       return 0
     }
-    if ((rest[1] === '--help' || rest[1] === '-h') &&
-      !commands.COMMANDS.some(c => c.group === first && c.verb === rest[0]) &&
-      commands.COMMANDS.some(c => c.group === first && c.verb?.startsWith(rest[0] + ' '))) {
+    if (
+      (rest[1] === '--help' || rest[1] === '-h') &&
+      !commands.COMMANDS.some((c) => c.group === first && c.verb === rest[0]) &&
+      commands.COMMANDS.some((c) => c.group === first && c.verb?.startsWith(rest[0] + ' '))
+    ) {
       process.stdout.write(commands.helpText(first, rest[0]))
       return 0
     }
-    const retired = commands.COMMANDS.find(c => c.retired && c.group === first && (c.verb === null || c.verb === rest[0]))
+    const retired = commands.COMMANDS.find((c) => c.retired && c.group === first && (c.verb === null || c.verb === rest[0]))
     if (retired?.retired) {
       const { retiredMessage } = await import('../scripts/lib/retired.ts')
       err(retiredMessage(commands.form(retired), retired.retired.doc, retired.retired.guidance))

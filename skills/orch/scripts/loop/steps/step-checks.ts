@@ -22,6 +22,8 @@ export async function runStepChecks(ctx: StepContext, _state: StepState): Promis
     if (result.errors.length || Object.keys(ctx.previous).some((key) => key === 'step-checks' || key.startsWith('step-checks@'))) {
       report('step-checks', result.errors.length ? result.errors.join('; ') : null)
     }
-  } catch (e) { report('step-checks', oneLine(e)) }
+  } catch (e) {
+    report('step-checks', oneLine(e))
+  }
   return { errors }
 }

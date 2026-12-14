@@ -31,20 +31,39 @@ const err = (line: string) => process.stderr.write(line + '\n')
 
 async function main(): Promise<number> {
   let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>
-  try { parsed = parseArgs({ args: process.argv.slice(2), options: OPTIONS, allowPositionals: true }) } catch (error) { err((error as Error).message); return 2 }
+  try {
+    parsed = parseArgs({ args: process.argv.slice(2), options: OPTIONS, allowPositionals: true })
+  } catch (error) {
+    err((error as Error).message)
+    return 2
+  }
   const { values: v, positionals } = parsed
   const [verb, id, versionText, action] = positionals
-  if (verb === 'where' && positionals.length === 1 && v.repo) { out(boardApprovalPath(resolve(v.repo))); return 0 }
+  if (verb === 'where' && positionals.length === 1 && v.repo) {
+    out(boardApprovalPath(resolve(v.repo)))
+    return 0
+  }
   if (verb === 'self' && positionals.length === 1) {
     const terminal = process.env.ORCA_TERMINAL_HANDLE || null
     const { worker, timeout } = !terminal ? { worker: false, timeout: false } : v.live ? await checkLiveWorkerTerminal(terminal) : await checkSelfWorker()
     out(JSON.stringify({ terminal, worker, timeout }))
     return 0
   }
-  if (verb === 'press' && positionals.length === 4 && v.repo && v.origin && /^\d+$/.test(versionText) && Number(versionText) > 0 &&
-    Number.isSafeInteger(Number(versionText)) && (action === 'approve' || action === 'revise')) {
+  if (
+    verb === 'press' &&
+    positionals.length === 4 &&
+    v.repo &&
+    v.origin &&
+    /^\d+$/.test(versionText) &&
+    Number(versionText) > 0 &&
+    Number.isSafeInteger(Number(versionText)) &&
+    (action === 'approve' || action === 'revise')
+  ) {
     const done = await recordPress(resolve(v.repo), { id, version: Number(versionText), action, note: v.note ?? null, origin: v.origin })
-    if (done.ok) { out(`PRESS-OK ${done.messageId}`); return 0 }
+    if (done.ok) {
+      out(`PRESS-OK ${done.messageId}`)
+      return 0
+    }
     err(done.reason)
     return 1
   }
@@ -52,4 +71,9 @@ async function main(): Promise<number> {
   return 2
 }
 const OPTIONS = { repo: { type: 'string' }, live: { type: 'boolean' }, origin: { type: 'string' }, note: { type: 'string' } } as const
-try { process.exitCode = await main() } catch (error) { err((error as Error).message); process.exitCode = 1 }
+try {
+  process.exitCode = await main()
+} catch (error) {
+  err((error as Error).message)
+  process.exitCode = 1
+}

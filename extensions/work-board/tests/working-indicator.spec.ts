@@ -13,7 +13,11 @@ const steps = [
 ]
 const worker = (id: string) => ({ id, worktree: 'tree-' + id, host: 'local', terminal: 'term_' + id, activity: 'working' })
 const row = (id: string, properties = {}) => ({
-  status: 'working', worktree: 'tree-' + id, dispatch: id, at: '2026-12-08T01:00:00Z', ...properties,
+  status: 'working',
+  worktree: 'tree-' + id,
+  dispatch: id,
+  at: '2026-12-08T01:00:00Z',
+  ...properties,
 })
 const terminal = (id: string) => ({ host: 'local', handle: 'term_' + id, lastOutputAt: now - 180_000 })
 const workers = [worker('a'), worker('b')]
@@ -25,13 +29,22 @@ test('살아 있는 최신 관측에서만 Orca의 작업 중과 사람 입력 �
   const stale = { ...live, evidence: { liveStatus: 'stale' } }
   const ended = { ...live, liveness: { verdict: 'exited' } }
   const rows = [
-    ['working', live], ['done', live], ['working', stale], ['working', ended], ['permission', live],
+    ['working', live],
+    ['done', live],
+    ['working', stale],
+    ['working', ended],
+    ['permission', live],
   ].map(([activity, projection], dispatchId) => ({
-    dispatchId: String(dispatchId), workerState: 'ready', dispatchStatus: 'dispatched',
+    dispatchId: String(dispatchId),
+    workerState: 'ready',
+    dispatchStatus: 'dispatched',
     projection: { ...(projection as object), stage: { activity }, host: { id: 'local' } },
   }))
   const values = await readBoardWorkers('r', async () => JSON.stringify({ ok: true, result: { workers: rows } }))
-  assert.deepEqual(values.map((value) => value.activity), ['working', 'done', undefined, undefined, 'permission'])
+  assert.deepEqual(
+    values.map((value) => value.activity),
+    ['working', 'done', undefined, undefined, 'permission'],
+  )
 })
 
 test('같은 핸들을 호스트별로 대조하고 목록 하나가 실패해도 다른 터미널과 시각을 읽는다', async () => {
@@ -40,11 +53,16 @@ test('같은 핸들을 호스트별로 대조하고 목록 하나가 실패해�
     const host = argv[argv.indexOf('--environment') + 1]
     calls.push(host)
     if (host === 'remote') throw new Error('연결이 닫혔다')
-    return JSON.stringify({ ok: true, result: { terminals: [
-      { handle: 'term_a', executionHostId: 'remote', connected: true, orphaned: false, lastOutputAt: now },
-      { handle: 'term_a', executionHostId: 'local', connected: true, orphaned: false, lastOutputAt: terminal('a').lastOutputAt },
-      { handle: 'term_b', executionHostId: 'local', connected: true, orphaned: true, lastOutputAt: now },
-    ] } })
+    return JSON.stringify({
+      ok: true,
+      result: {
+        terminals: [
+          { handle: 'term_a', executionHostId: 'remote', connected: true, orphaned: false, lastOutputAt: now },
+          { handle: 'term_a', executionHostId: 'local', connected: true, orphaned: false, lastOutputAt: terminal('a').lastOutputAt },
+          { handle: 'term_b', executionHostId: 'local', connected: true, orphaned: true, lastOutputAt: now },
+        ],
+      },
+    })
   })
   assert.deepEqual(calls, ['local', 'remote'])
   assert.deepEqual(found, [terminal('a')])
@@ -54,7 +72,13 @@ test('저장된 실제 단계 번호로 두 줄을 동시에 표시하고 완료
   const rows = [row('a', { 'feature-steps': '1,2' }), row('b', { 'todo-steps': '1=3,2=4' })]
   const view = boardActivity(rows, steps, input)
   assert.equal(view.active, true)
-  assert.deepEqual([...view.steps].map(([index, one]) => [index, one.terminal]), [[1, terminal('a')], [2, terminal('b')]])
+  assert.deepEqual(
+    [...view.steps].map(([index, one]) => [index, one.terminal]),
+    [
+      [1, terminal('a')],
+      [2, terminal('b')],
+    ],
+  )
   assert.equal(view.workers.get(rows[0])?.relativeTime, '3분 전')
 })
 
@@ -79,8 +103,19 @@ test('새 배정과 같은 워크트리를 써도 옛 dispatch에는 활동과 �
 
 test('같은 Run의 열린 결정과 Gate 대기가 해제되면 현재 활동을 다시 계산한다', () => {
   const rows = [row('a', { 'feature-steps': '2' }), row('b', { 'feature-steps': '3' })]
-  const questions = new Map([['q1', 'a'], ['q2', 'b']])
-  const answering = answeringDispatches('r', questions, [], [{ id: 'decision-q1', run: 'r' }, { id: 'decision-q2', run: 'other' }])
+  const questions = new Map([
+    ['q1', 'a'],
+    ['q2', 'b'],
+  ])
+  const answering = answeringDispatches(
+    'r',
+    questions,
+    [],
+    [
+      { id: 'decision-q1', run: 'r' },
+      { id: 'decision-q2', run: 'other' },
+    ],
+  )
   const waiting = boardActivity(rows, steps, { ...input, answering, gateWaits: new Set(['term_b']) })
   assert.equal(waiting.active, false)
   assert.deepEqual(waiting.steps.get(1), { working: false, answering: true, terminal: undefined })
@@ -109,7 +144,10 @@ test('워커가 없어도 차례 PR의 항목 제목과 지정한 머지 단계�
 test('끝난 후속 워커의 PR도 자기 머지 단계에 붙고 앞 PR은 항목의 머지 단계에 붙는다', () => {
   const item = { pr: '#41, #42', stages: 'merge=2' }
   const follow = row('a', { status: 'done', pr: 42, stages: 'merge=3' })
-  for (const [pr, index] of [[41, 1], [42, 2]]) {
+  for (const [pr, index] of [
+    [41, 1],
+    [42, 2],
+  ]) {
     const view = boardActivity([follow], steps, input, { item, activePrs: [pr] })
     assert.equal(view.active, true)
     assert.deepEqual([...view.steps.keys()], [index])
@@ -137,9 +175,15 @@ test('머지 단계가 완료됐거나 현재 PR의 단계를 특정할 수 없�
 
 test('큐와 워커가 같은 단계에 있으면 단계 단추만 숨기고 다른 단계의 답 기다림은 유지한다', () => {
   const rows = [row('a', { 'feature-steps': '2' }), row('b', { 'feature-steps': '3' })]
-  const view = boardActivity(rows, steps, { ...input, answering: new Set(['b']) }, {
-    item: { pr: 41, stages: 'merge=2' }, activePrs: [41],
-  })
+  const view = boardActivity(
+    rows,
+    steps,
+    { ...input, answering: new Set(['b']) },
+    {
+      item: { pr: 41, stages: 'merge=2' },
+      activePrs: [41],
+    },
+  )
   assert.deepEqual(view.steps.get(1), { working: true, answering: false, terminal: undefined })
   assert.deepEqual(view.steps.get(2), { working: false, answering: true, terminal: undefined })
   assert.equal(view.workers.get(rows[0])?.terminal?.handle, 'term_a')

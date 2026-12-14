@@ -213,7 +213,7 @@ function gradleLines(hash: string | null): string[] {
 const BROWSER_DIR_JS = [
   "let text = ''",
   "process.stdin.setEncoding('utf8')",
-  'process.stdin.on(\'data\', (chunk) => { text += chunk })',
+  "process.stdin.on('data', (chunk) => { text += chunk })",
   "process.stdin.on('end', () => {",
   '  const name = process.argv[1]',
   '  const found = (JSON.parse(text).browsers || []).find((b) => b.name === name)',
@@ -268,12 +268,7 @@ export function gradleHash(worktree: string, files: string[]): string | null {
 }
 
 // 원격으로 보낼 명령줄(머리 주석의 "보내는 명령줄"). worktree 는 실체 경로다. 바꿀 수 없으면 reason 을 낸다
-export function remoteArgv(
-  argv: string[],
-  worktree: string,
-  cwd: string,
-  execPath: string = process.execPath,
-): { argv: string[]; dir: string } | { reason: string } {
+export function remoteArgv(argv: string[], worktree: string, cwd: string, execPath: string = process.execPath): { argv: string[]; dir: string } | { reason: string } {
   const real = (target: string) => {
     try {
       return realpathSync(target)
@@ -316,7 +311,8 @@ export function remoteArgv(
 export function judge(sshCode: number, started: boolean, exitCode: number | null): RunResult {
   if (exitCode !== null) return { kind: 'result', code: exitCode }
   if (sshCode === SSH_FAILED && !started) return { kind: 'unavailable', reason: '접속하지 못했다(ssh 종료 코드 255)' }
-  if (sshCode === SETUP_FAILED && !started) return { kind: 'unavailable', reason: '원격 준비(임시 폴더, 전송, git 저장소, node 버전, 의존성 설치, JDK, Gradle 캐시, 브라우저)가 실패했다(종료 코드 70)' }
+  if (sshCode === SETUP_FAILED && !started)
+    return { kind: 'unavailable', reason: '원격 준비(임시 폴더, 전송, git 저장소, node 버전, 의존성 설치, JDK, Gradle 캐시, 브라우저)가 실패했다(종료 코드 70)' }
   if (started) return { kind: 'unavailable', reason: `검사가 도는 중 연결이 끊겼다(ssh 종료 코드 ${sshCode})` }
   return { kind: 'unavailable', reason: `검사를 시작하지 못했다(ssh 종료 코드 ${sshCode})` }
 }

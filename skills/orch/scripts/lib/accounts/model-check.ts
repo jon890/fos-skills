@@ -23,7 +23,9 @@ function suggestion(settings: LaunchSettings, table: string | null): string {
   let cell: string | null = null
   try {
     cell = limitRowOf(table ?? readSelectionTable(), settings)?.cell ?? null
-  } catch { /* 표를 읽지 못하면 안내를 빼고 거절 사유만 낸다 */ }
+  } catch {
+    /* 표를 읽지 못하면 안내를 빼고 거절 사유만 낸다 */
+  }
   return cell ? `\n같은 등급 대체 모델: ${cell} — agent-selection.md 의 한도 표를 확인한다` : ''
 }
 
@@ -33,13 +35,19 @@ function checkCodex(settings: LaunchSettings, table: string | null, worker?: Wor
   if (list.failure !== null) return { reject: null, warnings: [`${bin} debug models ${list.failure}라 --model, --effort 를 검사하지 못했다`] }
   const models: CodexModel[] = list.models
   // 이 계정의 선택 목록에 보이는 모델만 launch 대상으로 삼는다.
-  const available = models.filter((m) => m.visibility === 'list').map((m) => `  ${m.slug}: ${m.efforts.join(', ')}`).join('\n')
+  const available = models
+    .filter((m) => m.visibility === 'list')
+    .map((m) => `  ${m.slug}: ${m.efforts.join(', ')}`)
+    .join('\n')
   const model = models.find((m) => m.slug === settings.model)
   if (!model) {
     return { reject: `MODEL-UNAVAILABLE ${settings.model} ${settings.effort || '기본'}${suggestion(settings, table)}\n쓸 수 있는 모델과 effort:\n${available}`, warnings: [] }
   }
   if (settings.effort && !model.efforts.includes(settings.effort)) {
-    return { reject: `EFFORT-UNAVAILABLE ${settings.model} ${settings.effort}${suggestion(settings, table)}\n${settings.model} 의 effort: ${model.efforts.join(', ')}\n쓸 수 있는 모델과 effort:\n${available}`, warnings: [] }
+    return {
+      reject: `EFFORT-UNAVAILABLE ${settings.model} ${settings.effort}${suggestion(settings, table)}\n${settings.model} 의 effort: ${model.efforts.join(', ')}\n쓸 수 있는 모델과 effort:\n${available}`,
+      warnings: [],
+    }
   }
   return { reject: null, warnings: [] }
 }

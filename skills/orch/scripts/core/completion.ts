@@ -73,13 +73,14 @@ const ELSEWHERE = /다른\s*[^\s.]+\s*$/
 
 // 괄호와 낫표 안은 이유와 인용이라 보지 않는다(`허락했다(「…하지 말고…」)` 의 부정 표현을 세지 않는다)
 function sentences(line: string): string[] {
-  return line.replace(PERMISSION_LINE, '').replace(/\([^()]*\)|「[^「」]*」/g, '').split(/(?<=[.!?。])\s+/)
+  return line
+    .replace(PERMISSION_LINE, '')
+    .replace(/\([^()]*\)|「[^「」]*」/g, '')
+    .split(/(?<=[.!?。])\s+/)
 }
 
 function hereMatches(sentence: string, pattern: RegExp): string[] {
-  return [...sentence.matchAll(pattern)]
-    .filter(m => !ELSEWHERE.test(sentence.slice(0, m.index).replace(/(?:의|는|은|에서는|에서|에는)\s*$/, '')))
-    .map(m => sentence.slice(m.index))
+  return [...sentence.matchAll(pattern)].filter((m) => !ELSEWHERE.test(sentence.slice(0, m.index).replace(/(?:의|는|은|에서는|에서|에는)\s*$/, ''))).map((m) => sentence.slice(m.index))
 }
 
 function sentenceDecision(sentence: string): PrDecision {
@@ -88,7 +89,7 @@ function sentenceDecision(sentence: string): PrDecision {
   if (creates.length === 0) return 'unknown'
   // 부정 표현은 `PR 생성` 을 받는 서술어 절에서만 본다.
   // `PR 생성까지 허락한다, 머지는 하지 않는다` 와 `PR 생성은 허락하되 머지는 하지 않는다` 는 PR 을 연다
-  return creates.some(rest => NEGATED.test(rest.split(CLAUSE_END)[0])) ? 'no-pr' : 'pr'
+  return creates.some((rest) => NEGATED.test(rest.split(CLAUSE_END)[0])) ? 'no-pr' : 'pr'
 }
 
 // 허락 줄 한 줄의 결정. 허락 줄이 아니면 null
@@ -100,8 +101,11 @@ export function permissionDecision(line: string): PrDecision | null {
 
 function visibleLines(text: string): string[] {
   let inFence = false
-  return text.split('\n').map(line => {
-    if (/^\s*```/.test(line)) { inFence = !inFence; return '' }
+  return text.split('\n').map((line) => {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence
+      return ''
+    }
     return inFence || /^\s*>/.test(line) ? '' : line
   })
 }
@@ -118,7 +122,7 @@ export function prDecisionOf(text: string): { decision: PrDecision; line: number
     if (decision === 'no-pr') return { decision, line: index + 1 }
     if (decision === 'pr') allow ??= index + 1
   }
-  const standalone = visible.findIndex(line => NO_PR_LINE.test(line))
+  const standalone = visible.findIndex((line) => NO_PR_LINE.test(line))
   if (standalone >= 0) return { decision: 'no-pr', line: standalone + 1 }
   return allow !== null ? { decision: 'pr', line: allow } : { decision: 'unknown', line: first }
 }
@@ -136,7 +140,10 @@ export function doneSteps(message: Json): number[] | null {
   const text = `${typeof given === 'string' ? `steps=${given}` : ''}\n${String(message.subject || '')}\n${String(message.body || '')}`
   const match = /(?<![\w-])steps\s*=\s*(\d+(?:\s*,\s*\d+)*)(?![\d,])/i.exec(text)
   if (!match) return null
-  const numbers = match[1].split(',').map((n) => Number(n.trim())).filter((n) => n > 0)
+  const numbers = match[1]
+    .split(',')
+    .map((n) => Number(n.trim()))
+    .filter((n) => n > 0)
   return numbers.length > 0 ? [...new Set(numbers)] : null
 }
 
@@ -213,12 +220,12 @@ function earlier(candidate: Json, item: Json, batch: Json[], equal: (a: unknown,
 
 // 이전 Task 의 준비 보고는 Orca 가 지정한 발신 dispatch 와 Task 의 보고만 읽는다.
 export function priorReadyOf(history: Json[], item: Json, task: string, dispatch: string) {
-  const latest = history.filter(candidate => {
-    const [candidateTask, candidateDispatch] = context(candidate)
-    return candidateTask === task && candidateDispatch === dispatch && isReport(candidate) && sender(candidate)
-      && readyOf(candidate) && earlier(candidate, item, [], jsonEqual)
-  }).sort((a, b) => isoTime(b.created_at || b.createdAt)! - isoTime(a.created_at || a.createdAt)!
-    || (Number(b.sequence) || 0) - (Number(a.sequence) || 0))[0]
+  const latest = history
+    .filter((candidate) => {
+      const [candidateTask, candidateDispatch] = context(candidate)
+      return candidateTask === task && candidateDispatch === dispatch && isReport(candidate) && sender(candidate) && readyOf(candidate) && earlier(candidate, item, [], jsonEqual)
+    })
+    .sort((a, b) => isoTime(b.created_at || b.createdAt)! - isoTime(a.created_at || a.createdAt)! || (Number(b.sequence) || 0) - (Number(a.sequence) || 0))[0]
   return latest ? { ...readyOf(latest)!, statusMessageId: latest.id ?? null } : null
 }
 
@@ -267,9 +274,15 @@ export function classify(messages: Json[], history: Json[] = [], options: Classi
         if (!ready && task && dispatch) {
           const from = sender(item)
           const isReview = options.isReview?.(String(dispatch)) === true
-          const own = previous.filter((candidate) => isReport(candidate) && from && sender(candidate) === from
-            && context(candidate)[0] === task && context(candidate)[1] === dispatch
-            && earlier(candidate, item, messages.slice(0, output.length), equal))
+          const own = previous.filter(
+            (candidate) =>
+              isReport(candidate) &&
+              from &&
+              sender(candidate) === from &&
+              context(candidate)[0] === task &&
+              context(candidate)[1] === dispatch &&
+              earlier(candidate, item, messages.slice(0, output.length), equal),
+          )
           // 리뷰 지시서로 띄운 dispatch 는 결과 줄 전부를, 기록을 모르는 dispatch 는 첫 status 가 `판정:` 일 때만 리뷰로 본다
           const first = own.reduce<Json | null>((best, candidate) => {
             if (!best) return candidate

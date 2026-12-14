@@ -33,7 +33,11 @@ export function claimFile(lock: string, key: string): string {
 
 function exclusive(file: string, token: string): void {
   const fd = openSync(file, 'wx')
-  try { writeFileSync(fd, token) } finally { closeSync(fd) }
+  try {
+    writeFileSync(fd, token)
+  } finally {
+    closeSync(fd)
+  }
 }
 
 export function claimStale(lock: string, seen: Seen, token: string): boolean {
@@ -57,8 +61,12 @@ export function replaceStale(lock: string, seen: Seen, token: string): boolean {
     renameSync(tmp, lock)
     return true
   } finally {
-    // oxlint-disable-next-line eslint/no-unsafe-finally -- 임시 파일 삭제 실패는 호출자에게 알려야 한다.
-    try { unlinkSync(tmp) } catch (error) { if (!missing(error)) throw error }
+    try {
+      unlinkSync(tmp)
+    } catch (error) {
+      // oxlint-disable-next-line eslint/no-unsafe-finally -- 임시 파일 삭제 실패는 호출자에게 알려야 한다.
+      if (!missing(error)) throw error
+    }
   }
 }
 
@@ -77,7 +85,10 @@ export function withFileLock<T>(target: string, work: (lock: Lock) => T, opts: L
       exclusive(file, token)
       break
     } catch (error) {
-      if (missing(error)) { mkdirSync(dirname(file), { recursive: true }); continue }
+      if (missing(error)) {
+        mkdirSync(dirname(file), { recursive: true })
+        continue
+      }
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     }
     const seen = peekLock(file, staleMs)
@@ -93,15 +104,26 @@ export function withFileLock<T>(target: string, work: (lock: Lock) => T, opts: L
         if (seen.stale && Date.now() - statSync(pending).mtimeMs > staleMs) {
           message += `\n넘겨받기가 끝나지 않은 채 남아 있다. 다른 쓰기가 돌고 있지 않으면 ${file} 과 ${pending} 을 지운다`
         }
-      } catch (error) { if (!missing(error)) throw error }
+      } catch (error) {
+        if (!missing(error)) throw error
+      }
       throw new LockTimeout(message)
     }
     pause(Math.min(pollMs, Math.max(0, waitMs - (Date.now() - started))))
   }
-  const lock: Lock = { file, held() {
-    try { return readFileSync(file, 'utf8') === token } catch { return false }
-  } }
-  try { return work(lock) } finally {
+  const lock: Lock = {
+    file,
+    held() {
+      try {
+        return readFileSync(file, 'utf8') === token
+      } catch {
+        return false
+      }
+    },
+  }
+  try {
+    return work(lock)
+  } finally {
     if (lock.held()) {
       if (claim) unlinkSync(claim)
       unlinkSync(file)

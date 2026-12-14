@@ -3,7 +3,25 @@ import { createHash } from 'node:crypto'
 import { rowsRevText } from './pr-rows.ts'
 
 export const LEAD_MARK = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/
-export const FIELDS = ['title', 'owner', 'pr', 'worktree', 'branch', 'merged-pr', 'task', 'task-ref', 'progress', 'stages', 'feature', 'feature-repo', 'request-from', 'request-to', 'issue', 'claim', 'handoff'] as const
+export const FIELDS = [
+  'title',
+  'owner',
+  'pr',
+  'worktree',
+  'branch',
+  'merged-pr',
+  'task',
+  'task-ref',
+  'progress',
+  'stages',
+  'feature',
+  'feature-repo',
+  'request-from',
+  'request-to',
+  'issue',
+  'claim',
+  'handoff',
+] as const
 export const GET_FIELDS = ['status', ...FIELDS, 'priority', 'step'] as const
 
 const DONE_MARKS = ['✓', '[x]', '[X]']
@@ -34,7 +52,7 @@ export function normalizeLines(value: unknown): Line[] {
 
 // 줄 글과 끝냄 값을 함께 비교한다. 저장 형식이 달라도 같은 줄은 같은 지문이다.
 export function linesRev(item: Record<string, unknown> | undefined): string {
-  const lists = ['details', 'next'].map((key) => item && key in item ? normalizeLines(item[key]).map(({ text, done }) => [text, done]) : [])
+  const lists = ['details', 'next'].map((key) => (item && key in item ? normalizeLines(item[key]).map(({ text, done }) => [text, done]) : []))
   return createHash('sha1').update(JSON.stringify(lists)).digest('hex').slice(0, 12)
 }
 

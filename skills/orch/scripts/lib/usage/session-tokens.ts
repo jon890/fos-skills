@@ -22,5 +22,4 @@ export const READERS: Readonly<Record<string, SessionTokenReader>> = { claude: c
 // 판독 버전. 실측 기록의 tokens_reader 로 남는다. 이 칸이 없는 옛 기록의 Codex 토큰은 읽을 때 보정한다(core/task-cost.ts)
 export const TOKENS_READER = 2
 
-export const sessionTokens = (agent: string, w: Window, readFile?: SessionFileReader): Tokens | null =>
-  Object.hasOwn(READERS, agent) ? READERS[agent].dispatch(w, readFile) : null
+export const sessionTokens = (agent: string, w: Window, readFile?: SessionFileReader): Tokens | null => (Object.hasOwn(READERS, agent) ? READERS[agent].dispatch(w, readFile) : null)

@@ -55,7 +55,13 @@ describe('orca', () => {
     const before = fake.calls().length
     const r = orca(['terminal', 'list'])
     assert.equal(r.code, 0)
-    assert.deepEqual(fake.calls().slice(before).map((c) => c.argv), [['terminal', 'list']])
+    assert.deepEqual(
+      fake
+        .calls()
+        .slice(before)
+        .map((c) => c.argv),
+      [['terminal', 'list']],
+    )
   })
 })
 
@@ -70,7 +76,13 @@ describe('withFull', () => {
   test('orca 도 orchestration 명령에 --full 을 붙인다', () => {
     const before = fake.calls().length
     orca(['orchestration', 'run-current'])
-    assert.deepEqual(fake.calls().slice(before).map((c) => c.argv), [['orchestration', 'run-current', '--full']])
+    assert.deepEqual(
+      fake
+        .calls()
+        .slice(before)
+        .map((c) => c.argv),
+      [['orchestration', 'run-current', '--full']],
+    )
   })
 })
 
@@ -79,7 +91,13 @@ describe('orcaJson', () => {
     const before = fake.calls().length
     const r = orcaJson<{ workers: { id: string }[] }>(['orchestration', 'worker-list', 'good'])
     assert.deepEqual(r, { ok: true, data: { workers: [{ id: 'w1' }] } })
-    assert.deepEqual(fake.calls().slice(before).map((c) => c.argv), [['orchestration', 'worker-list', 'good', '--json', '--full']])
+    assert.deepEqual(
+      fake
+        .calls()
+        .slice(before)
+        .map((c) => c.argv),
+      [['orchestration', 'worker-list', 'good', '--json', '--full']],
+    )
   })
 
   test('여러 줄로 들여 쓴 --full 의 JSON 도 읽는다', () => {
@@ -130,7 +148,13 @@ describe('repoVisibility', () => {
     fake.setRules([{ args: ['repo', 'show'], stdout: JSON.stringify({ ok: true, result: { repo: { externalWorktreeVisibility: 'hide' } } }) }])
     const before = fake.calls().length
     assert.equal(repoVisibility('/r/proj'), 'hide')
-    assert.deepEqual(fake.calls().slice(before).map((c) => c.argv), [['repo', 'show', '--repo', 'path:/r/proj', '--json']])
+    assert.deepEqual(
+      fake
+        .calls()
+        .slice(before)
+        .map((c) => c.argv),
+      [['repo', 'show', '--repo', 'path:/r/proj', '--json']],
+    )
   })
 
   test('조회 실패, 깨진 JSON, 값이 없거나 문자열이 아니면 빈 문자열이다', () => {
@@ -155,11 +179,19 @@ describe('repoVisibilityActions', () => {
   })
 })
 
-
 test('예외형 JSON 읽기는 stdout 과 stderr 및 구조화된 오류 여부를 보존한다', () => {
   fake.setRules([{ stdout: '{"ok":false,"error":{"code":"answer_conflict"}}', stderr: 'already has a different answer', code: 1 }])
   let structured: boolean | undefined
-  assert.throws(() => orcaJsonOrThrow(['orchestration', 'reply'], { failure: (message, coded) => { structured = coded; return new Error(message) } }), /orca orchestration reply 실패: .*answer_conflict.*already has a different answer/)
+  assert.throws(
+    () =>
+      orcaJsonOrThrow(['orchestration', 'reply'], {
+        failure: (message, coded) => {
+          structured = coded
+          return new Error(message)
+        },
+      }),
+    /orca orchestration reply 실패: .*answer_conflict.*already has a different answer/,
+  )
   assert.equal(structured, true)
   fake.setRules([{ stdout: '{"ok":true}' }])
   assert.deepEqual(orcaJsonOrThrow(['good']), {})
@@ -169,9 +201,15 @@ test('예외형 JSON 읽기는 stdout 과 stderr 및 구조화된 오류 여부�
 test('실패 출력은 Orca 오류의 code 와 message 를 한 줄로 만든다', () => {
   const pretty = JSON.stringify({ ok: false, error: { code: 'consumer_fenced', message: 'not bound\nto Run run_x' } }, null, 2)
   fake.setRules([{ stdout: pretty, stderr: 'error: consumer_fenced: not bound\nto Run run_x', code: 1 }])
-  assert.throws(() => orcaJsonOrThrow(['orchestration', 'check']), (e: Error) => e.message === 'orca orchestration check 실패: consumer_fenced: not bound to Run run_x')
+  assert.throws(
+    () => orcaJsonOrThrow(['orchestration', 'check']),
+    (e: Error) => e.message === 'orca orchestration check 실패: consumer_fenced: not bound to Run run_x',
+  )
   fake.setRules([{ stdout: '{\n  "ok": false', code: 1 }])
-  assert.throws(() => orcaJsonOrThrow(['orchestration', 'check']), (e: Error) => e.message === 'orca orchestration check 실패: { "ok": false')
+  assert.throws(
+    () => orcaJsonOrThrow(['orchestration', 'check']),
+    (e: Error) => e.message === 'orca orchestration check 실패: { "ok": false',
+  )
 })
 test('터미널 닫기는 호출자가 쓰던 응답 검사 기준을 유지한다', () => {
   fake.setRules([{ stdout: 'broken', code: 0 }])

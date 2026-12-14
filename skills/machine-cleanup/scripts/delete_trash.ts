@@ -99,7 +99,21 @@ export function main(argv: string[]): number {
     items = data.items
     // 삭제 전에 모든 항목을 검사한다. 하나라도 틀리면 아무것도 지우지 않고 입력 오류로 끝낸다
     const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
-    if (typeof base !== 'string' || !Array.isArray(items) || items.some((i) => i === null || typeof i !== 'object' || typeof i.name !== 'string' || typeof i.dev !== 'string' || typeof i.ino !== 'string' || !finite(i.mtime_ms) || typeof i.birthtime_ns !== 'string' || (i.size_bytes !== undefined && i.size_bytes !== null && !finite(i.size_bytes)))) {
+    if (
+      typeof base !== 'string' ||
+      !Array.isArray(items) ||
+      items.some(
+        (i) =>
+          i === null ||
+          typeof i !== 'object' ||
+          typeof i.name !== 'string' ||
+          typeof i.dev !== 'string' ||
+          typeof i.ino !== 'string' ||
+          !finite(i.mtime_ms) ||
+          typeof i.birthtime_ns !== 'string' ||
+          (i.size_bytes !== undefined && i.size_bytes !== null && !finite(i.size_bytes)),
+      )
+    ) {
       throw new Error('survey_system.ts --trash-json-out 형식이 아니다')
     }
     const bad = checkBase(base)

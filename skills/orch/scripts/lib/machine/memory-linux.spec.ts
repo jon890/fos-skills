@@ -9,7 +9,9 @@ import { after, test } from 'node:test'
 import { linuxFreePct } from './memory.ts'
 
 const roots: string[] = []
-after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
+after(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true })
+})
 
 const GIB = 1024 * 1024 * 1024
 // 장비 27 GiB 가운데 16 GiB 가 남았다(59%)
@@ -41,8 +43,11 @@ test('자기 cgroup 의 메모리 상한에 남은 여유가 장비보다 작으
 
 test('자기 cgroup 에는 상한이 없고 부모(계정 slice)에 상한이 있으면 부모의 여유를 쓴다', () => {
   const root = fixture({
-    'proc/meminfo': MEMINFO, 'proc/self/cgroup': `0::/${OWN}\n`,
-    ...group(OWN, 'max', 1 * GIB), ...group('user.slice/user-1001.slice', String(10 * GIB), 9 * GIB), ...group('user.slice', 'max', 12 * GIB),
+    'proc/meminfo': MEMINFO,
+    'proc/self/cgroup': `0::/${OWN}\n`,
+    ...group(OWN, 'max', 1 * GIB),
+    ...group('user.slice/user-1001.slice', String(10 * GIB), 9 * GIB),
+    ...group('user.slice', 'max', 12 * GIB),
   })
   assert.equal(linuxFreePct(root), 10)
 })

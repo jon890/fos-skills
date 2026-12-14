@@ -132,10 +132,12 @@ describe('넘기기', () => {
     installRecord(config, [{ scope: 'user', installPath: bundle }])
     const child = spawn(process.execPath, [LAUNCHER], { env: env({ CLAUDE_CONFIG_DIR: config }) })
     let out = ''
-    await new Promise<void>((done) => child.stdout.on('data', (d) => {
-      out += String(d)
-      if (out.includes('ready')) done()
-    }))
+    await new Promise<void>((done) =>
+      child.stdout.on('data', (d) => {
+        out += String(d)
+        if (out.includes('ready')) done()
+      }),
+    )
     child.kill('SIGTERM')
     assert.equal(await new Promise<number | null>((done) => child.on('close', (c) => done(c))), 143)
   })
@@ -171,10 +173,7 @@ describe('checkout 의 다른 번들 알림', () => {
     const r = launch(launcher, ['x'], { CLAUDE_CONFIG_DIR: config, HELLO_EXIT: '5' })
     assert.equal(r.code, 5)
     assert.equal(r.stdout.trim(), 'installed x')
-    assert.equal(
-      r.stderr,
-      `orch: 설치된 번들 ${bundle}(version 9.9.9)를 쓴다. checkout ${root} 의 코드로 부르려면 ORCH_SCRIPTS_DIR=${join(root, 'skills', 'orch', 'scripts')} 를 준다\n`,
-    )
+    assert.equal(r.stderr, `orch: 설치된 번들 ${bundle}(version 9.9.9)를 쓴다. checkout ${root} 의 코드로 부르려면 ORCH_SCRIPTS_DIR=${join(root, 'skills', 'orch', 'scripts')} 를 준다\n`)
   })
 
   test('고른 번들이 이 checkout 이면 알리지 않는다', () => {
@@ -234,10 +233,7 @@ describe('checkout 의 다른 번들 알림', () => {
     const r = launch(copy, ['x'], { HOME: home, HELLO_EXIT: '4' }, sub)
     assert.equal(r.code, 4, '알림이 종료 코드를 바꿨다')
     assert.equal(r.stdout.trim(), 'installed x', '번들 선택 규칙이 바뀌었다')
-    assert.equal(
-      r.stderr,
-      `orch: 설치된 번들 ${bundle}(version 9.9.9)를 쓴다. checkout ${root} 의 코드로 부르려면 ORCH_SCRIPTS_DIR=${join(root, 'skills', 'orch', 'scripts')} 를 준다\n`,
-    )
+    assert.equal(r.stderr, `orch: 설치된 번들 ${bundle}(version 9.9.9)를 쓴다. checkout ${root} 의 코드로 부르려면 ORCH_SCRIPTS_DIR=${join(root, 'skills', 'orch', 'scripts')} 를 준다\n`)
   })
 
   test('다른 checkout 의 실행기를 불러도 작업 폴더의 checkout 을 알린다', () => {

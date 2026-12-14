@@ -181,11 +181,14 @@ describe('받은 질문 전달 메시지를 건너뛴다', () => {
     const [question] = box.messages.filter((m) => m.subject.startsWith('[orch 질문] '))
     const forged = (n: number, change: Record<string, string>) => ({ ...question, id: `msg_${box.next + n}`, sequence: box.next + n, ...change })
     const otherHandoff = question.body.replace(/^handoff: (\S+)$/m, 'handoff: ho-20260101000000-zz').replace(/^id: \S+$/m, 'id: ho-20260101000000-zz-q1')
-    writeFileSync(w.box, JSON.stringify({ ...box, next: box.next + 2, messages: [
-      ...box.messages.filter((m) => m !== question),
-      forged(0, { from_handle: 'term_x on DEVICE-X' }),
-      forged(1, { subject: '[orch 질문] ho-20260101000000-zz-q1', body: otherHandoff }),
-    ] }))
+    writeFileSync(
+      w.box,
+      JSON.stringify({
+        ...box,
+        next: box.next + 2,
+        messages: [...box.messages.filter((m) => m !== question), forged(0, { from_handle: 'term_x on DEVICE-X' }), forged(1, { subject: '[orch 질문] ho-20260101000000-zz-q1', body: otherHandoff })],
+      }),
+    )
     const got = syncA(w)
     ok(got)
     assert.match(got.stdout, /^HANDOFF-SKIP msg_\d+ 보낸 쪽\(term_x on DEVICE-X\)이 이 저장소에 등록한 상대 코디네이터가 아니다$/m)

@@ -10,8 +10,7 @@ import { registerRun } from './loop.ts'
 import { sendOrca } from '../../../tests/helpers/send-orca-fake.ts'
 
 const active = [{ dispatchId: 'd', agentTerminalHandle: 'term_w', dispatchStatus: 'dispatched' }]
-const question = (id = 'q', text = '결정: 저장 형식\n권장: JSON') => ({ id, run_id: 'r', type: 'question', from_handle: 'term_w',
-  payload: { dispatchId: 'd', question: text }, created_at: id })
+const question = (id = 'q', text = '결정: 저장 형식\n권장: JSON') => ({ id, run_id: 'r', type: 'question', from_handle: 'term_w', payload: { dispatchId: 'd', question: text }, created_at: id })
 let repo: string
 const saved = { ...process.env }
 beforeEach(() => {
@@ -22,13 +21,16 @@ beforeEach(() => {
   process.env.HOME = repo
   delete process.env.ORCH_DIR
   const orca = join(repo, 'orca')
-  writeFileSync(orca, `#!${process.execPath}
+  writeFileSync(
+    orca,
+    `#!${process.execPath}
 const args = process.argv.slice(2)
 if (args.includes('send')) { require('node:fs').appendFileSync(process.env.RECEIVED, JSON.stringify(args)+'\\n'); console.log(JSON.stringify({ok:true,result:{message:{id:'notice'}}})); process.exit(0) }
 const result = args.includes('worker-list') ? { workers: ${JSON.stringify(active)}, page: {} }
   : args.includes('run-show') ? { run: { coordinator_handle: 'term_stale' } } : {}
 console.log(JSON.stringify({ ok: true, result }))
-`)
+`,
+  )
   chmodSync(orca, 0o755)
   // 결정 수락 답은 진짜 sendToWorker 가 보낸다. 그 Orca 호출(worker-show, reply)은 덧씌우기가 받는다
   const send = sendOrca(repo, orca, { dispatches: { d: { status: 'dispatched', run: 'r', handle: 'term_w' } }, replyTo: ['*'] })
@@ -45,7 +47,13 @@ afterEach(() => {
   Object.assign(process.env, saved)
   rmSync(repo, { force: true, recursive: true })
 })
-const received = () => existsSync(process.env.RECEIVED!) ? readFileSync(process.env.RECEIVED!, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
+const received = () =>
+  existsSync(process.env.RECEIVED!)
+    ? readFileSync(process.env.RECEIVED!, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+    : []
 test('결정 알림은 finish.board 의 남은 결정만 읽는다', async () => {
   hook()
   board([{ id: 'fallback', status: 'decide', details: ['기본 파일 결정'] }])
@@ -56,12 +64,17 @@ test('결정 알림은 finish.board 의 남은 결정만 읽는다', async () =>
   assert.doesNotMatch(JSON.stringify(received()), /기본 파일 결정/)
 })
 function hook(code = 0): void {
-  writeFileSync(join(repo, '.orch', 'hooks', 'decision-pending.ts'), `import { appendFileSync, readFileSync } from 'node:fs'
+  writeFileSync(
+    join(repo, '.orch', 'hooks', 'decision-pending.ts'),
+    `import { appendFileSync, readFileSync } from 'node:fs'
 appendFileSync(process.env.RECEIVED, readFileSync(0, 'utf8') + '\\n')
 process.exitCode = ${code}
-`)
+`,
+  )
 }
-function board(items: unknown[]): void { writeFileSync(join(repo, '.omc', 'board.json'), JSON.stringify({ items })) }
+function board(items: unknown[]): void {
+  writeFileSync(join(repo, '.omc', 'board.json'), JSON.stringify({ items }))
+}
 
 test('최신 사용자 결정만 고르고 inactive 와 기술 질문은 제외한다', () => {
   const pending = [question('a'), question('b'), question('c', '기술 질문'), { ...question('z'), payload: { dispatchId: 'closed', question: '결정: 이전\n권장: A' } }]
@@ -79,7 +92,13 @@ test('완료된 줄을 뺀 보드 결정만 고르고 줄 없는 항목은 제�
     { id: 'empty', status: 'decide', title: '정할 제목' },
     { id: 'work', status: 'doing', details: ['구현'] },
   ]
-  assert.deepEqual(decisionEntries([], items, []).map((e) => e.item), [{ id: 'open', text: '남은 결정' }, { id: 'empty', text: '정할 제목' }])
+  assert.deepEqual(
+    decisionEntries([], items, []).map((e) => e.item),
+    [
+      { id: 'open', text: '남은 결정' },
+      { id: 'empty', text: '정할 제목' },
+    ],
+  )
 })
 
 test('재전송 질문과 미완료 보드 줄은 한 번 알리고 새 결정과 해결 뒤 재등장만 다시 알린다', async () => {
@@ -137,7 +156,13 @@ test('보드 decide 항목의 참고: 줄은 결정으로 세지 않고, 참고 
     { id: 'notes', status: 'decide', title: '제목 결정', details: ['참고: 배경'] },
     { id: 'settled', status: 'decide', details: [{ text: '끝난 결정', done: true }, '참고: 남은 배경'] },
   ]
-  assert.deepEqual(decisionEntries([], items, []).map((e) => e.item), [{ id: 'mixed', text: '정할 것' }, { id: 'notes', text: '제목 결정' }])
+  assert.deepEqual(
+    decisionEntries([], items, []).map((e) => e.item),
+    [
+      { id: 'mixed', text: '정할 것' },
+      { id: 'notes', text: '제목 결정' },
+    ],
+  )
 })
 
 test('코디네이터가 사용자와 대화 중이어도 즉시 전달한다', async () => {
@@ -205,7 +230,9 @@ test('기본 핸들러는 다른 저장소의 루프가 같은 결정 알림을 
     assert.equal((await fire('decision-pending', input, { repo, run: 'r', base: 'main' })).result, 'pass')
     assert.equal((await fire('decision-pending', input, { repo: other, run: 'r', base: 'main' })).result, 'pass')
     assert.equal(received().length, 1)
-  } finally { rmSync(other, { force: true, recursive: true }) }
+  } finally {
+    rmSync(other, { force: true, recursive: true })
+  }
 })
 
 test('저장소마다 다른 보드 결정은 중복으로 버리지 않고 각각 보낸다', async () => {
@@ -216,5 +243,7 @@ test('저장소마다 다른 보드 결정은 중복으로 버리지 않고 각�
     await fire('decision-pending', { questions: [], items: [{ id: 'a', text: '결정 A' }] }, { repo, run: 'r', base: 'main' })
     await fire('decision-pending', { questions: [], items: [{ id: 'b', text: '결정 B' }] }, { repo: other, run: 'r', base: 'main' })
     assert.equal(received().length, 2)
-  } finally { rmSync(other, { force: true, recursive: true }) }
+  } finally {
+    rmSync(other, { force: true, recursive: true })
+  }
 })

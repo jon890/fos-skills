@@ -44,7 +44,15 @@ function repoWith(config: Config): string {
 
 const loopValues = (repo: string) => {
   const ctx = context(repo, undefined, undefined)
-  return { tickSec: ctx.tickSec, slowSec: ctx.slowSec, digestSec: ctx.digestSec, requestAckSec: ctx.requestAckSec, stallTicks: ctx.stallTicks, stallErrorRetries: ctx.stallErrorRetries, watchAuthors: ctx.watchAuthors }
+  return {
+    tickSec: ctx.tickSec,
+    slowSec: ctx.slowSec,
+    digestSec: ctx.digestSec,
+    requestAckSec: ctx.requestAckSec,
+    stallTicks: ctx.stallTicks,
+    stallErrorRetries: ctx.stallErrorRetries,
+    watchAuthors: ctx.watchAuthors,
+  }
 }
 
 // 옮기기 전 코드(loop/steps/context.ts, lib/advance/movement.ts, core/refresh.ts, lib/github/gh.ts)의 기본값
@@ -60,7 +68,16 @@ test('빈 설정으로 읽는 명령은 옮기기 전과 같은 기본값을 받
 
 test('표의 value 기본값은 실제 읽는 함수가 쓰는 값과 같다', () => {
   // main_repos 는 lib/coordinator/main-coordinator.ts 가 표 밖에서 읽어 대조하지 않는다
-  const actual: Record<string, unknown> = { tick_sec: BEFORE.tickSec, digest_sec: BEFORE.digestSec, request_ack_sec: BEFORE.requestAckSec, stall_ticks: BEFORE.stallTicks, stall_error_retries: BEFORE.stallErrorRetries, idle_min: 30, idle_exited: true, refresh_slots: 0 }
+  const actual: Record<string, unknown> = {
+    tick_sec: BEFORE.tickSec,
+    digest_sec: BEFORE.digestSec,
+    request_ack_sec: BEFORE.requestAckSec,
+    stall_ticks: BEFORE.stallTicks,
+    stall_error_retries: BEFORE.stallErrorRetries,
+    idle_min: 30,
+    idle_exited: true,
+    refresh_slots: 0,
+  }
   for (const [key, def] of Object.entries(PIPELINE)) {
     if (def.default.kind !== 'value' || key === 'main_repos') continue
     assert.ok(Object.hasOwn(actual, key), `${key} 의 읽는 쪽 대조가 없다`)
@@ -119,10 +136,20 @@ test('zod 를 찾지 못하는 번들에서도 루프 설정을 읽고, 틀린 �
   cpSync(join(root, 'extensions/work-board'), join(bundle, 'extensions/work-board'), { recursive: true, filter: (source) => !source.includes('/tests') })
   cpSync(join(root, 'modules'), join(bundle, 'modules'), { recursive: true })
   const target = join(bundle, 'skills/orch/scripts/loop/steps/context.ts')
-  const read = (repo: string) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `
+  const read = (repo: string) =>
+    spawnSync(
+      process.execPath,
+      [
+        '--disable-warning=ExperimentalWarning',
+        '--input-type=module',
+        '-e',
+        `
     const { context } = await import(${JSON.stringify(target)})
     try { console.log(JSON.stringify(context(${JSON.stringify(repo)}, undefined, undefined).tickSec)) } catch (e) { console.error(e.message); process.exit(2) }
-  `], { cwd: bundle, env: { ...process.env, GIT_CEILING_DIRECTORIES: tmp }, encoding: 'utf8', timeout: 30_000 })
+  `,
+      ],
+      { cwd: bundle, env: { ...process.env, GIT_CEILING_DIRECTORIES: tmp }, encoding: 'utf8', timeout: 30_000 },
+    )
   const good = read(repoWith({ pipeline: { tick_sec: 45 } }))
   assert.equal(good.status, 0, good.stderr)
   assert.equal(good.stdout.trim(), '45')

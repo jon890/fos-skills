@@ -8,33 +8,66 @@ import { afterEach, beforeEach, test } from 'node:test'
 import { selectionReject } from '../worker/launch-worker.ts'
 
 let dir: string
-beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'routing-recommend-'))) })
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'routing-recommend-')))
+})
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
 const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
 function record(pr: number, worker = opus, row = 'impl-planned', hours = 1) {
   const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
-  return { version: 1, recorded_at: ago(pr), repo: 'test/a', pr, branch: `feat/${pr}`, outcome: 'merged', merged_at: ago(pr), closed_at: null, task_row: row,
-    tokens_reader: 2, tokens_source: 'session', tokens, minutes_waiting_user_to_end: 0, ci_failures: 0, first_review: { P1: 0, P2: 0, P3: 0, P4: 0, P5: 0 },
-    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: worker.agent, model: null, effort: null, effective: worker, row, opened_pr: true, tokens }] }
+  return {
+    version: 1,
+    recorded_at: ago(pr),
+    repo: 'test/a',
+    pr,
+    branch: `feat/${pr}`,
+    outcome: 'merged',
+    merged_at: ago(pr),
+    closed_at: null,
+    task_row: row,
+    tokens_reader: 2,
+    tokens_source: 'session',
+    tokens,
+    minutes_waiting_user_to_end: 0,
+    ci_failures: 0,
+    first_review: { P1: 0, P2: 0, P3: 0, P4: 0, P5: 0 },
+    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: worker.agent, model: null, effort: null, effective: worker, row, opened_pr: true, tokens }],
+  }
 }
 function cli(args: string[], rows: unknown[]) {
   const root = join(dir, 'a')
   mkdirSync(join(root, '.orch/state'), { recursive: true })
-  writeFileSync(join(root, '.orch/state/routing-log.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n')
+  writeFileSync(join(root, '.orch/state/routing-log.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
   // 한도 판독이 실제 계정을 읽지 않게 Orca 와 Grok 실행 파일을 없는 경로로 둔다. 그러면 모든 후보가 한도 모름이다
-  const env = { ...process.env, ORCH_DIR: '.orch', GIT_CEILING_DIRECTORIES: dir, ORCH_SCRIPTS_DIR: resolve('skills/orch/scripts'), HOME: dir,
-    ORCH_DASHBOARD_REPOS: root, ORCA: join(dir, 'no-orca'), GROK_BIN: join(dir, 'no-grok'), ORCA_CLAUDE_PROFILES: join(dir, 'profiles'), ORCA_CODEX_ACCOUNTS: join(dir, 'codex') }
+  const env = {
+    ...process.env,
+    ORCH_DIR: '.orch',
+    GIT_CEILING_DIRECTORIES: dir,
+    ORCH_SCRIPTS_DIR: resolve('skills/orch/scripts'),
+    HOME: dir,
+    ORCH_DASHBOARD_REPOS: root,
+    ORCA: join(dir, 'no-orca'),
+    GROK_BIN: join(dir, 'no-grok'),
+    ORCA_CLAUDE_PROFILES: join(dir, 'profiles'),
+    ORCA_CODEX_ACCOUNTS: join(dir, 'codex'),
+  }
   delete env.ORCH_OUTPUT
   return spawnSync(process.execPath, ['skills/orch/bin/orch.ts', 'routing', 'recommend', ...args], { encoding: 'utf8', env, cwd: resolve('.') })
 }
 
 test('후보마다 PR 수, 비용, 시간, 한도 비율, 품질 값, 판정을 한 줄씩 점수순으로 내고 1등 줄을 붙인다', () => {
-  const result = cli(['--row', 'impl-planned'], [1, 2, 3, 4, 5, 6].map(pr => record(pr)))
+  const result = cli(
+    ['--row', 'impl-planned'],
+    [1, 2, 3, 4, 5, 6].map((pr) => record(pr)),
+  )
   assert.equal(result.status, 0, result.stderr)
   const lines = result.stdout.trim().split('\n')
-  assert.match(lines[0], /^ROUTING-RECOMMEND row=impl-planned rank=1 candidate="claude claude-opus-5-5 medium" verdict=- score=1 prs=6 merged=6 cost_per_pr_usd=\d+(?:\.\d+)? merge_minutes_median=60 limit_share_pct=.+ ci_failures_per_pr=0 severe_per_pr=0 redispatch_ratio=0 limit=unknown top=yes$/)
+  assert.match(
+    lines[0],
+    /^ROUTING-RECOMMEND row=impl-planned rank=1 candidate="claude claude-opus-5-5 medium" verdict=- score=1 prs=6 merged=6 cost_per_pr_usd=\d+(?:\.\d+)? merge_minutes_median=60 limit_share_pct=.+ ci_failures_per_pr=0 severe_per_pr=0 redispatch_ratio=0 limit=unknown top=yes$/,
+  )
   assert.match(lines[1], /candidate="codex gpt-6.2-sol low" verdict="측정 부족" .* top=no$/)
   assert.equal(lines.at(-1), 'ROUTING-RECOMMEND-TOP row=impl-planned candidate="claude claude-opus-5-5 medium"')
 })
@@ -50,7 +83,7 @@ test('기록이 더 좋은 후보 밖 모델과 이전 세대는 순위 없이 �
   const current = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }
   const outside = { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }
   const previous = { ...current, model: 'gpt-6.1-sol' }
-  const records = [1, 2, 3, 4, 5, 6].flatMap(pr => [record(pr, current, row, 2), record(pr + 6, outside, row), record(pr + 12, previous, row)])
+  const records = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, current, row, 2), record(pr + 6, outside, row), record(pr + 12, previous, row)])
   const result = cli(['--row', row, '--json'], records)
   assert.equal(result.status, 0, result.stderr)
   const { candidates, top } = JSON.parse(result.stdout)
@@ -98,7 +131,7 @@ test('토큰이 없는 PR 건수는 단가가 없는 조각 수와 별도로 일
   const worker = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }
   const known = record(1, worker)
   const absent = record(2, worker)
-  const rows = [known, { ...absent, tokens: null, dispatches: absent.dispatches.map(d => ({ ...d, tokens: null })) }]
+  const rows = [known, { ...absent, tokens: null, dispatches: absent.dispatches.map((d) => ({ ...d, tokens: null })) }]
   const plain = cli(['--row', 'impl-planned'], rows)
   assert.equal(plain.status, 0, plain.stderr)
   assert.match(plain.stdout, /candidate="codex gpt-6\.2-sol low".*cost_per_pr_usd=2.*cost_token_missing_prs=1/)

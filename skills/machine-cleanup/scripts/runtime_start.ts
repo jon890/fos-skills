@@ -42,7 +42,11 @@ const ENTRY: Entry = {
   usage: USAGE,
   help: HELP,
   spec: {
-    options: [{ name: 'runtime', value: true, required: true }, { name: 'timeout', value: true, float: true }, { name: 'interval', value: true, float: true }],
+    options: [
+      { name: 'runtime', value: true, required: true },
+      { name: 'timeout', value: true, float: true },
+      { name: 'interval', value: true, float: true },
+    ],
     positionals: [{ name: 'runtimes_json', nargs: 1 }],
   },
 }

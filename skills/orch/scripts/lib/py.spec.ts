@@ -34,7 +34,10 @@ describe('pyRegExp', () => {
   })
 
   test('JS 가 읽지 못하는 인라인 플래그 (?i)abc 는 원문을 담은 Error 다', () => {
-    assert.throws(() => pyRegExp('(?i)abc'), (e: unknown) => e instanceof Error && e.message.includes('"(?i)abc"'))
+    assert.throws(
+      () => pyRegExp('(?i)abc'),
+      (e: unknown) => e instanceof Error && e.message.includes('"(?i)abc"'),
+    )
   })
 })
 
@@ -57,7 +60,7 @@ describe('shSplit', () => {
   })
 
   test('따옴표 밖의 역슬래시는 다음 글자를 그대로 둔다', () => {
-    assert.deepEqual(shSplit('a\\ b c\\\'d'), ['a b', "c'd"])
+    assert.deepEqual(shSplit("a\\ b c\\'d"), ['a b', "c'd"])
   })
 
   test('빈 따옴표는 빈 인자이고 이어 붙은 따옴표는 한 인자다', () => {

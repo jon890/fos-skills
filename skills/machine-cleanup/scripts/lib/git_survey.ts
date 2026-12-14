@@ -220,10 +220,12 @@ export function surveyRepo(repo: string, cwds: Set<string> | null, orca: Set<str
     br.class = classifyBranch(br, baseName, checkedOut, br.pr_state)
     branches.push(br)
   }
-  const ghErrors = [...prCache].filter(([, state]) => state === 'error').map(([name]) => name).sort(pyStrCompare)
+  const ghErrors = [...prCache]
+    .filter(([, state]) => state === 'error')
+    .map(([name]) => name)
+    .sort(pyStrCompare)
   return { repo, base, gh_errors: ghErrors, worktrees, branches }
 }
 
 // int(text or 0)
 const parsePyIntOrZero = (text: string): number => (text ? parsePyInt(text) : 0)
-

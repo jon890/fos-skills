@@ -33,7 +33,9 @@ export async function syncBoard(ctx: StepContext, state: StepState): Promise<Ste
       const byItem = reviewPrsByItem(ctx.repo)
       const boardItems = readBoard(boardPath(ctx.repo))
       const origins = reviewOriginsByItem(ctx.repo, boardItems)
-      const openItems = boardItems.filter((item) => item.status !== 'done' && isReviewItem(item, origins) && (rowsReviewPr(item) ?? reviewPrOfItem(String(item.id), byItem)) !== null).map((item) => String(item.id))
+      const openItems = boardItems
+        .filter((item) => item.status !== 'done' && isReviewItem(item, origins) && (rowsReviewPr(item) ?? reviewPrOfItem(String(item.id), byItem)) !== null)
+        .map((item) => String(item.id))
       const watched = workingDispatches(boardItems)
       // 끊김으로 적힌 줄도 틱마다 다시 본다. 그 사이 dispatch 가 다시 살아 있거나 성공으로 끝났으면 줄을 고친다
       const lost = lostDispatches(boardItems)
@@ -43,10 +45,12 @@ export async function syncBoard(ctx: StepContext, state: StepState): Promise<Ste
           const result = rowsOf(run.run, ctx.lookup)
           return result.ok ? result.rows : []
         })
-        const reported = new Set([...ctx.completions.values()].flat().flatMap((message) => {
-          const dispatch = context(message)[1]
-          return dispatch ? [String(dispatch)] : []
-        }))
+        const reported = new Set(
+          [...ctx.completions.values()].flat().flatMap((message) => {
+            const dispatch = context(message)[1]
+            return dispatch ? [String(dispatch)] : []
+          }),
+        )
         const ends = workerEnds(rows, reported, watched)
         const revivals = workerRevivals(rows, reported, lost)
         // PR 이 머지된 뒤 완료 보고 없이 프로세스가 끝난 worker 는 남은 일이 없어 끊김이 아니라 완료로 본다
@@ -57,7 +61,7 @@ export async function syncBoard(ctx: StepContext, state: StepState): Promise<Ste
         if (Object.keys(ends).length) args.push('--worker-ends', JSON.stringify(ends))
         if (Object.keys(revivals).length) args.push('--worker-revivals', JSON.stringify(revivals))
       }
-      const pending = new Set(openItems.flatMap((id) => /^review-pr-(\d+)$/.test(id) ? [Number(id.slice('review-pr-'.length))] : []))
+      const pending = new Set(openItems.flatMap((id) => (/^review-pr-(\d+)$/.test(id) ? [Number(id.slice('review-pr-'.length))] : [])))
       const items = new Set<string>()
       const messages = [...ctx.completions.values()].flat().filter((message) => (message.outcome ?? payload(message).outcome) === 'succeeded')
       if (openItems.length && messages.length) {
@@ -86,16 +90,22 @@ export async function syncBoard(ctx: StepContext, state: StepState): Promise<Ste
       let follow: Awaited<ReturnType<typeof runAsync>> | null = null
       if (done.code === 0) {
         // 다른 세션 PR 연결(board/board-follow.ts). board-sync 가 먼저 돌아 그쪽이 맡는 PR 을 반영한 뒤에 본다
-        follow = await runAsync(scriptCommand(process.env.BOARD_FOLLOW || scriptPath('board-follow'), ['--repo', ctx.repo, ...(ctx.primary ? ['--run', ctx.primary] : [])]),
-          { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS })
+        follow = await runAsync(scriptCommand(process.env.BOARD_FOLLOW || scriptPath('board-follow'), ['--repo', ctx.repo, ...(ctx.primary ? ['--run', ctx.primary] : [])]), {
+          cwd: ctx.repo,
+          timeoutMs: SWEEP_TIMEOUT_MS,
+        })
         // 연결이 없는 틱의 끝 줄(BOARD-FOLLOW-DONE 0)만 나왔으면 로그에 남기지 않는다
         if (follow.code !== 0 || follow.stderr.trim() || follow.stdout.trim() !== 'BOARD-FOLLOW-DONE 0') relay(follow)
         notifyUnmatched(ctx.repo, ctx.primary)
-        try { notifyAuto(ctx.repo, boardPath(ctx.repo), ctx.primary) }
-        catch (e) { console.error(`NOTICE-FAIL BOARD-AUTO ${oneLine(e)}`) }
+        try {
+          notifyAuto(ctx.repo, boardPath(ctx.repo), ctx.primary)
+        } catch (e) {
+          console.error(`NOTICE-FAIL BOARD-AUTO ${oneLine(e)}`)
+        }
       }
-      report('board', done.code !== 0 ? `종료 코드 ${done.code}` : follow && follow.code !== 0 ? `board-follow 종료 코드 ${follow.code}` : null,
-        { output: done.code !== 0 ? done.stderr || done.stdout : follow?.stderr || done.stderr || done.stdout })
+      report('board', done.code !== 0 ? `종료 코드 ${done.code}` : follow && follow.code !== 0 ? `board-follow 종료 코드 ${follow.code}` : null, {
+        output: done.code !== 0 ? done.stderr || done.stdout : follow?.stderr || done.stderr || done.stdout,
+      })
     } else {
       report('board', null)
     }
@@ -117,7 +127,11 @@ export function workerSteps(repo: string, messages: Record<string, unknown>[]): 
     history ??= new Map(launchHistory(repo).map((row) => [row.dispatch, row]))
     const spec = history?.get(id)?.spec
     let text = ''
-    try { text = spec ? readFileSync(spec, 'utf8') : '' } catch { text = '' }
+    try {
+      text = spec ? readFileSync(spec, 'utf8') : ''
+    } catch {
+      text = ''
+    }
     const noPr = Boolean(text) && prDecisionOf(text).decision === 'no-pr'
     const steps = doneSteps(message) ?? found[id]?.steps ?? null
     if (steps || noPr) found[id] = { steps, noPr }

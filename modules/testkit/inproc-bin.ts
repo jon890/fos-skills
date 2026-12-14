@@ -61,8 +61,12 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
     return true
   }
   const fakeFs = Object.create(fs, {
-    writeSync: { value: (fd: number, data: unknown, ...rest: unknown[]) => (fd === 1 || fd === 2 ? (write(fd, data), String(data).length) : (fs.writeSync as (...a: unknown[]) => number)(fd, data, ...rest)) },
-    readFileSync: { value: (target: unknown, ...rest: unknown[]) => (target === 0 || target === '/dev/stdin' ? opts.input ?? '' : (fs.readFileSync as (...a: unknown[]) => unknown)(target, ...rest)) },
+    writeSync: {
+      value: (fd: number, data: unknown, ...rest: unknown[]) => (fd === 1 || fd === 2 ? (write(fd, data), String(data).length) : (fs.writeSync as (...a: unknown[]) => number)(fd, data, ...rest)),
+    },
+    readFileSync: {
+      value: (target: unknown, ...rest: unknown[]) => (target === 0 || target === '/dev/stdin' ? (opts.input ?? '') : (fs.readFileSync as (...a: unknown[]) => unknown)(target, ...rest)),
+    },
   })
   const realRequire = createRequire(file)
   const fakeRequire = Object.assign((id: string) => (id === 'node:fs' || id === 'fs' ? fakeFs : realRequire(id)), realRequire) as NodeJS.Require
@@ -70,7 +74,11 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
     argv: { value: [process.execPath, file, ...argv.slice(1)] },
     env: { value: env },
     exitCode: { value: undefined as number | undefined, writable: true },
-    exit: { value: (code?: number) => { throw new Exit(code ?? fakeProcess.exitCode ?? 0) } },
+    exit: {
+      value: (code?: number) => {
+        throw new Exit(code ?? fakeProcess.exitCode ?? 0)
+      },
+    },
     stdout: { value: { write: (text: unknown) => write(1, text), isTTY: false } },
     stderr: { value: { write: (text: unknown) => write(2, text), isTTY: false } },
     cwd: { value: () => resolve(opts.cwd ?? process.cwd()) },

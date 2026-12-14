@@ -11,9 +11,15 @@ import type { Json } from '../../tests/helpers/board-sync-world.ts'
 test('설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단계는 하나다', () => {
   states['77'] = 'MERGED'
   mergeCommit('77')
-  const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
+  const item = {
+    id: 'a',
+    status: 'doing',
+    feature: 'docs/features/a',
+    'feature-repo': tmp,
+    pr: 77,
     workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
-    details: [step('1. 기능 technical-design', false)] }
+    details: [step('1. 기능 technical-design', false)],
+  }
   const got = sync([item])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a.status, 'doing')
@@ -29,9 +35,15 @@ test('설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단
 test('설계 PR 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 은 다음 동기화에서 다시 반영하지 않는다', () => {
   states['77'] = 'MERGED'
   mergeCommit('77')
-  const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
+  const item = {
+    id: 'a',
+    status: 'doing',
+    feature: 'docs/features/a',
+    'feature-repo': tmp,
+    pr: 77,
     workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
-    details: [step('1. 기능 technical-design', false)] }
+    details: [step('1. 기능 technical-design', false)],
+  }
   const got = sync([item])
   assert.equal(got.code, 0, got.result.stderr)
   const record = got.board.a['auto-undo'] as Json
@@ -53,9 +65,15 @@ test('설계 PR 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 
 test('반영 다음 틱의 상태 맞추기는 같은 기록에 들어가 되돌리기가 반영 전 상태로 돌린다', () => {
   states['77'] = 'MERGED'
   mergeCommit('77')
-  const item = { id: 'a', status: 'doing', feature: 'docs/features/a', 'feature-repo': tmp, pr: 77,
+  const item = {
+    id: 'a',
+    status: 'doing',
+    feature: 'docs/features/a',
+    'feature-repo': tmp,
+    pr: 77,
     workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
-    details: [step('1. 기능 technical-design', false)] }
+    details: [step('1. 기능 technical-design', false)],
+  }
   const got = sync([item])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a.status, 'doing')
@@ -91,11 +109,17 @@ test('한 틱에 머지 사건 PR 이 둘이면 하나만 반영하고 다음 �
   const item = { id: 'a', status: 'doing', details: [step('1. 구현 (#5 merge)', false), step('2. 후속 (#6 merge)', false), step('3. 확인', false)] }
   const got = sync([item])
   assert.equal(got.code, 0, got.result.stderr)
-  assert.deepEqual((got.board.a.details as Json[]).map((line) => line.done), [true, false, false])
+  assert.deepEqual(
+    (got.board.a.details as Json[]).map((line) => line.done),
+    [true, false, false],
+  )
   assert.equal((got.board.a['auto-undo'] as Json).pr, '5')
   const next = run(['--board', board, '--repo', tmp])
   assert.equal(next.code, 0, next.stderr)
-  assert.deepEqual((load().a.details as Json[]).map((line) => line.done), [true, true, false])
+  assert.deepEqual(
+    (load().a.details as Json[]).map((line) => line.done),
+    [true, true, false],
+  )
   assert.equal((load().a['auto-undo'] as Json).pr, '6')
 })
 
@@ -103,13 +127,23 @@ test('기능 단계를 확인하지 못한 항목만 건너뛰고 경고를 낸 
   states['77'] = 'MERGED'
   mergeCommit('77')
   states['78'] = 'MERGED'
-  const good = { id: 'a', status: 'doing', feature: 'docs/features/a', pr: 77,
+  const good = {
+    id: 'a',
+    status: 'doing',
+    feature: 'docs/features/a',
+    pr: 77,
     workers: [{ worktree: 'old-a', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
-    details: [step('1. 기능 technical-design', false)] }
+    details: [step('1. 기능 technical-design', false)],
+  }
   // 줄이 맡은 단계 2 는 기능 단계 줄이 아니다
-  const broken = { id: 'b', status: 'doing', feature: 'docs/features/b', pr: 78,
+  const broken = {
+    id: 'b',
+    status: 'doing',
+    feature: 'docs/features/b',
+    pr: 78,
     workers: [{ worktree: 'old-b', role: 'impl', pr: 78, 'feature-steps': '1,2', status: 'done' }],
-    details: [step('1. 기능 implementation 1/1', false), step('2. 수동 확인', false)] }
+    details: [step('1. 기능 implementation 1/1', false), step('2. 수동 확인', false)],
+  }
   const got = sync([broken, good])
   assert.equal(got.code, 0, got.result.stderr)
   assert.match(got.result.stdout, /^BOARD-SYNC-SKIP b stage-count: PR #78 /m)
@@ -122,20 +156,33 @@ test('중간 구현 PR 은 검증까지 끝내고 다음 구현 차수를 준비
   states['77'] = 'MERGED'
   const wait = step('1. [wait: 보류] 수동 확인', false)
   const manual = step('2. 사용자가 확인', false)
-  const got = sync([{ id: 'a', status: 'doing', feature: 'docs/features/a', pr: 77,
-    workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '3,4', status: 'done' }],
-    details: [wait, manual, step('3. 기능 implementation 1/2', false), step('4. 기능 verify', false)] }])
+  const got = sync([
+    {
+      id: 'a',
+      status: 'doing',
+      feature: 'docs/features/a',
+      pr: 77,
+      workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '3,4', status: 'done' }],
+      details: [wait, manual, step('3. 기능 implementation 1/2', false), step('4. 기능 verify', false)],
+    },
+  ])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a.status, 'doing')
-  assert.deepEqual(got.board.a.details, [wait, manual, step('3. 기능 implementation 1/2', true),
-    step('4. 기능 verify', true), step('5. [ask] 기능 implementation 2/2', false)])
+  assert.deepEqual(got.board.a.details, [wait, manual, step('3. 기능 implementation 1/2', true), step('4. 기능 verify', true), step('5. [ask] 기능 implementation 2/2', false)])
 })
 
 test('기능의 마지막 PR 머지만 항목을 완료한다', () => {
   states['77'] = 'MERGED'
-  const got = sync([{ id: 'a', status: 'doing', pr: 77, worktree: 'old',
-    workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
-    details: [step('1. 기능 docs-consolidate', false)] }])
+  const got = sync([
+    {
+      id: 'a',
+      status: 'doing',
+      pr: 77,
+      worktree: 'old',
+      workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
+      details: [step('1. 기능 docs-consolidate', false)],
+    },
+  ])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a.status, 'done')
   assert.equal(got.board.a.worktree, undefined)
@@ -146,9 +193,7 @@ test('스펙 PR 을 브랜치로 찾아 연결하고 머지 파일에서 기능 
   states['77'] = 'MERGED'
   states['files:77'] = { files: [{ path: 'docs/features/a/spec.md', additions: 15 }] }
   states.list = [{ number: 77, headRefName: 'feat/spec-a', state: 'MERGED' }]
-  const got = sync([{ id: 'a', status: 'doing',
-    workers: [{ worktree: 'old', branch: 'feat/spec-a', role: 'impl', 'feature-steps': '1', status: 'done' }],
-    details: [step('1. 기능 spec', false)] }])
+  const got = sync([{ id: 'a', status: 'doing', workers: [{ worktree: 'old', branch: 'feat/spec-a', role: 'impl', 'feature-steps': '1', status: 'done' }], details: [step('1. 기능 spec', false)] }])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a['merged-pr'], 77)
   assert.equal(got.board.a.feature, 'docs/features/a')
@@ -158,9 +203,16 @@ test('스펙 PR 을 브랜치로 찾아 연결하고 머지 파일에서 기능 
 
 test('마지막 기능 PR 머지 뒤 완료 줄을 정리해도 수동 단계가 끝나면 항목을 닫는다', () => {
   states['77'] = 'MERGED'
-  const got = sync([{ id: 'a', status: 'doing', feature: 'docs/features/a', pr: 77,
-    workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
-    details: [step('1. 기능 docs-consolidate', false), step('2. 수동 확인', false)] }])
+  const got = sync([
+    {
+      id: 'a',
+      status: 'doing',
+      feature: 'docs/features/a',
+      pr: 77,
+      workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
+      details: [step('1. 기능 docs-consolidate', false), step('2. 수동 확인', false)],
+    },
+  ])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a.status, 'doing')
   assert.equal(got.board.a['merged-pr'], 77)
@@ -183,17 +235,23 @@ test('마지막 기능 PR 머지 뒤 완료 줄을 정리해도 수동 단계가
 })
 
 test('사용자가 기능 단계 줄을 끝내도 마지막 PR 의 머지 기록이 없으면 닫지 않는다', () => {
-  const got = sync([{ id: 'a', status: 'doing', feature: 'docs/features/a', 'merged-pr': 76,
-    workers: [{ worktree: 'old', role: 'impl', pr: 76, 'feature-steps': '1', status: 'done' }],
-    details: [step('1. 기능 verify', true), step('2. 기능 docs-consolidate', true)] }])
+  const got = sync([
+    {
+      id: 'a',
+      status: 'doing',
+      feature: 'docs/features/a',
+      'merged-pr': 76,
+      workers: [{ worktree: 'old', role: 'impl', pr: 76, 'feature-steps': '1', status: 'done' }],
+      details: [step('1. 기능 verify', true), step('2. 기능 docs-consolidate', true)],
+    },
+  ])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a.status, 'doing')
 })
 
 test('PR 없는 기능 단계는 담당자의 성공 보고로만 다음 차례를 준비한다', () => {
   mkdirSync(join(tmp, 'report'))
-  const initial = { id: 'a', status: 'doing', details: [step('1. 기능 spec', false)],
-    workers: [worker('impl', 'report', 'd1', { 'feature-steps': '1', 'feature-report': 'pending' })] }
+  const initial = { id: 'a', status: 'doing', details: [step('1. 기능 spec', false)], workers: [worker('impl', 'report', 'd1', { 'feature-steps': '1', 'feature-report': 'pending' })] }
   states['77'] = 'MERGED'
   states.list = [{ number: 77, headRefName: 'feat/a', state: 'MERGED' }]
   for (const ends of ['{"other":"done"}', '{"d1":"lost"}']) {
@@ -216,9 +274,14 @@ test('PR 없는 기능 단계는 담당자의 성공 보고로만 다음 차례�
 
 test('사람이 이미 끝낸 기능 단계의 머지 사건은 다음 단계를 더하지 않고 머지 기록만 남긴다', () => {
   states['77'] = 'MERGED'
-  const item = { id: 'a', status: 'doing', feature: 'docs/features/a', pr: 77,
+  const item = {
+    id: 'a',
+    status: 'doing',
+    feature: 'docs/features/a',
+    pr: 77,
     workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
-    details: [step('1. 기능 spec', true)] }
+    details: [step('1. 기능 spec', true)],
+  }
   const got = sync([item])
   assert.equal(got.code, 0, got.result.stderr)
   assert.deepEqual(got.board.a.details, item.details, '사람이 끝낸 단계의 머지로 다음 단계를 더했다')
@@ -232,14 +295,20 @@ test('사람이 이미 끝낸 기능 단계의 머지 사건은 다음 단계를
 
 test('스펙을 새로 만든 PR 의 머지는 worker 줄이 다음 설계 단계를 가리켜도 그 단계를 끝내지 않는다', () => {
   states['77'] = 'MERGED'
-  states['files:77'] = { files: [
-    { path: 'docs/features/browser/x/spec.md', changeType: 'ADDED', additions: 50 },
-    { path: 'docs/features/browser/y/spec.md', changeType: 'MODIFIED', additions: 2 },
-  ] }
+  states['files:77'] = {
+    files: [
+      { path: 'docs/features/browser/x/spec.md', changeType: 'ADDED', additions: 50 },
+      { path: 'docs/features/browser/y/spec.md', changeType: 'MODIFIED', additions: 2 },
+    ],
+  }
   // 사람이 스펙 단계를 끝내고 설계 단계를 기다림으로 적었는데, 스펙 worker 줄의 단계 번호가 설계 줄을 가리킨다
-  const item = { id: 'a', status: 'wait', pr: 77,
+  const item = {
+    id: 'a',
+    status: 'wait',
+    pr: 77,
     workers: [{ worktree: 'old', role: 'follow', pr: 77, 'feature-steps': '2', status: 'done' }],
-    details: [step('1. 기능 spec: 스펙', true), step('2. [wait: 선행 머지] 기능 technical-design: 설계', false)] }
+    details: [step('1. 기능 spec: 스펙', true), step('2. [wait: 선행 머지] 기능 technical-design: 설계', false)],
+  }
   const got = sync([item])
   assert.equal(got.code, 0, got.result.stderr)
   assert.deepEqual(got.board.a.details, item.details, '스펙 PR 의 머지로 설계 단계를 끝냈다')

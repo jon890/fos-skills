@@ -54,13 +54,13 @@ async function scene(t: TestContext) {
   const repo = join(root, 'repo')
   const orch = join(root, 'orch')
   const cfg = join(root, 'cfg with space')
-  const bundles = ['1.0.0', '2.0.0'].map(v => join(cfg, 'plugins/cache/fos-skills/fos-skills', v))
+  const bundles = ['1.0.0', '2.0.0'].map((v) => join(cfg, 'plugins/cache/fos-skills/fos-skills', v))
   mkdirSync(repo)
   mkdirSync(orch)
   for (const bundle of bundles) {
     mkdirSync(join(bundle, 'skills'), { recursive: true })
     // 루프는 orch 의 tests 폴더를 읽지 않는다. 복사량을 절반 가까이 줄인다
-    cpSync(join(REPO, 'skills/orch'), join(bundle, 'skills/orch'), { recursive: true, filter: source => source !== ORCH_TESTS })
+    cpSync(join(REPO, 'skills/orch'), join(bundle, 'skills/orch'), { recursive: true, filter: (source) => source !== ORCH_TESTS })
     cpSync(join(REPO, 'extensions/work-board'), join(bundle, 'extensions/work-board'), { recursive: true })
     cpSync(join(REPO, 'modules'), join(bundle, 'modules'), { recursive: true })
     cpSync(join(REPO, '.claude-plugin'), join(bundle, '.claude-plugin'), { recursive: true })
@@ -85,15 +85,33 @@ async function scene(t: TestContext) {
   const ps = fakeBin(root, 'ps', [{ stdout: '' }])
   const noop = join(root, 'noop.ts')
   writeFileSync(noop, '')
-  const env: NodeJS.ProcessEnv = { ...process.env, ORCH_DIR: orch, CLAUDE_CONFIG_DIR: cfg, ORCH_MACHINE_DIR: join(root, 'machine'), CODEX_BIN: join(root, 'no-codex'), ORCH_PLUGIN_UPDATE_HOME: join(root, 'claude'), ORCA_CLAUDE_PROFILES: join(root, 'profiles'), ORCH_PLUGIN_UPDATE_STATE_DIR: join(root, 'plugin-update-state'), ORCA: orca.path, GH: gh.path, PS: ps.path, CLEANUP_SWEEP: noop, BOARD_SYNC: noop, ORCH_LOOP_ALIVE_SEC: '1', ORCH_LOOP_BOUND: '{"run":null}', GIT_CEILING_DIRECTORIES: root }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ORCH_DIR: orch,
+    CLAUDE_CONFIG_DIR: cfg,
+    ORCH_MACHINE_DIR: join(root, 'machine'),
+    CODEX_BIN: join(root, 'no-codex'),
+    ORCH_PLUGIN_UPDATE_HOME: join(root, 'claude'),
+    ORCA_CLAUDE_PROFILES: join(root, 'profiles'),
+    ORCH_PLUGIN_UPDATE_STATE_DIR: join(root, 'plugin-update-state'),
+    ORCA: orca.path,
+    GH: gh.path,
+    PS: ps.path,
+    CLEANUP_SWEEP: noop,
+    BOARD_SYNC: noop,
+    ORCH_LOOP_ALIVE_SEC: '1',
+    ORCH_LOOP_BOUND: '{"run":null}',
+    GIT_CEILING_DIRECTORIES: root,
+  }
   delete env.NODE_OPTIONS
   delete env.ORCH_LOOP_HANDOVER
   // 테스트 프로세스에서 ORCH_DIR 을 읽는 호출(loopStatus)만 이 장면의 값으로 잠깐 바꿔 부른다. 동기 호출이라 함께 도는 장면과 섞이지 않는다
   const withOrch = <T>(read: () => T): T => {
     const previous = process.env.ORCH_DIR
     process.env.ORCH_DIR = orch
-    try { return read() }
-    finally {
+    try {
+      return read()
+    } finally {
       if (previous === undefined) delete process.env.ORCH_DIR
       else process.env.ORCH_DIR = previous
     }
@@ -101,12 +119,14 @@ async function scene(t: TestContext) {
   const children: ChildProcess[] = []
   const stateFile = join(orch, 'state/loop.json')
   const logFile = join(orch, 'state/loop.log')
-  const text = (file: string) => existsSync(file) ? readFileSync(file, 'utf8') : ''
-  const state = () => text(stateFile) ? JSON.parse(text(stateFile)) : null
+  const text = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '')
+  const state = () => (text(stateFile) ? JSON.parse(text(stateFile)) : null)
   const log = () => text(logFile)
   const lock = () => Number(text(join(orch, 'state/loop.lock')))
-  const foregrounds = () => spawnSync('ps', ['-Ao', 'pid=,command='], { encoding: 'utf8' }).stdout.split('\n')
-    .filter(line => line.includes(root) && line.includes('orch-loop.ts') && line.includes('--foreground'))
+  const foregrounds = () =>
+    spawnSync('ps', ['-Ao', 'pid=,command='], { encoding: 'utf8' })
+      .stdout.split('\n')
+      .filter((line) => line.includes(root) && line.includes('orch-loop.ts') && line.includes('--foreground'))
   const wait = async (predicate: () => boolean, message = '기대한 상태가 오지 않았다') => {
     const until = Date.now() + 40_000
     while (!predicate()) {
@@ -117,19 +137,34 @@ async function scene(t: TestContext) {
   // 이 장면이 띄운 프로세스 전부(루프, 넘겨받은 루프, 틱 자식과 그 그룹). 명령줄에 장면의 임시 폴더가 들어 있다.
   // 틱 자식은 루프와 다른 프로세스 그룹이라, 루프를 KILL 로 끝내면 틱이 부모 PID 1 로 남는다(2026-12-14 22시간 남은 일)
   const sentinel = guard(root)
-  const owned = () => spawnSync('ps', ['-Ao', 'pid=,command='], { encoding: 'utf8' }).stdout.split('\n')
-    .filter(line => line.includes(root)).map(line => Number(/^\s*(\d+)/.exec(line)?.[1]))
-    .filter(pid => pid > 0 && pid !== sentinel.pid)
+  const owned = () =>
+    spawnSync('ps', ['-Ao', 'pid=,command='], { encoding: 'utf8' })
+      .stdout.split('\n')
+      .filter((line) => line.includes(root))
+      .map((line) => Number(/^\s*(\d+)/.exec(line)?.[1]))
+      .filter((pid) => pid > 0 && pid !== sentinel.pid)
   t.after(async () => {
     // 루프에 먼저 TERM 을 보내 틱 자식을 스스로 끝내게 하고, 유예 뒤 남은 것을 모두 KILL 한다
     for (const row of foregrounds()) {
       const pid = Number(/^\s*(\d+)/.exec(row)?.[1])
-      if (pid > 0) { try { process.kill(pid, 'SIGTERM') } catch { /* 끝났다 */ } }
+      if (pid > 0) {
+        try {
+          process.kill(pid, 'SIGTERM')
+        } catch {
+          /* 끝났다 */
+        }
+      }
     }
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
     const until = Date.now() + 7000
     while (owned().length && Date.now() < until) await sleep(100)
-    for (const pid of owned()) { try { process.kill(pid, 'SIGKILL') } catch { /* 끝났다 */ } }
+    for (const pid of owned()) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        /* 끝났다 */
+      }
+    }
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
     while (owned().length && Date.now() < until + 3000) await sleep(100)
     assert.deepEqual(owned(), [], '장면이 띄운 프로세스가 남았다')
@@ -138,9 +173,14 @@ async function scene(t: TestContext) {
   const start = async () => {
     const child = spawn(process.execPath, [entry(bundles[0]), '--repo', repo, '--run', 'r1', '--foreground'], { env, stdio: ['ignore', 'ignore', 'pipe'] })
     let output = ''
-    child.stderr?.on('data', chunk => { output += String(chunk) })
+    child.stderr?.on('data', (chunk) => {
+      output += String(chunk)
+    })
     children.push(child)
-    await wait(() => { assert.equal(child.exitCode, null, output); return state()?.ticks >= 2 }, '옛 루프가 두 틱을 끝내지 못했다')
+    await wait(() => {
+      assert.equal(child.exitCode, null, output)
+      return state()?.ticks >= 2
+    }, '옛 루프가 두 틱을 끝내지 못했다')
     const runFile = join(orch, 'state/loop-runs/r2.json')
     writeFileSync(runFile, JSON.stringify({ run: 'r2', specs_dir: null, registered_at: new Date().toISOString(), coordinator_terminal: null }))
     return child
@@ -153,32 +193,38 @@ async function scene(t: TestContext) {
     writeFileSync(file, String(child.pid))
     return child
   }
-  const notices = (kind: string) => orca.calls().filter(c => c.argv.includes('send') && c.argv[c.argv.indexOf('--subject') + 1]?.startsWith(`${kind} `))
+  const notices = (kind: string) => orca.calls().filter((c) => c.argv.includes('send') && c.argv[c.argv.indexOf('--subject') + 1]?.startsWith(`${kind} `))
   // DIGEST 로 모은 알림(lib/coordinator/notice-digest.ts). 주기 전이라 아직 보내지 않은 것이다
   const digested = (run: string, kind: string): { kind: string; text: string }[] => {
     const file = join(orch, 'state/notice-digest', `${run}.json`)
     if (!existsSync(file)) return []
-    return (JSON.parse(readFileSync(file, 'utf8')).items as { kind: string; text: string }[]).filter(item => item.kind === kind)
+    return (JSON.parse(readFileSync(file, 'utf8')).items as { kind: string; text: string }[]).filter((item) => item.kind === kind)
   }
   const cli = (args: string[]) => spawnSync(process.execPath, [entry(bundles[0]), '--repo', repo, ...args], { env, encoding: 'utf8' })
   // stop 을 동기로 기다리면 이 테스트가 띄운 옛 자식의 종료 회수가 막혀 zombie 를 살아 있다고 읽는다.
-  const cliAsync = (args: string[]) => new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, [entry(bundles[0]), '--repo', repo, ...args], { env })
-    children.push(child)
-    let stdout = '', stderr = ''
-    child.stdout.on('data', chunk => { stdout += String(chunk) })
-    child.stderr.on('data', chunk => { stderr += String(chunk) })
-    child.on('error', reject)
-    child.on('close', status => resolve({ status, stdout, stderr }))
-  })
+  const cliAsync = (args: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(process.execPath, [entry(bundles[0]), '--repo', repo, ...args], { env })
+      children.push(child)
+      let stdout = '',
+        stderr = ''
+      child.stdout.on('data', (chunk) => {
+        stdout += String(chunk)
+      })
+      child.stderr.on('data', (chunk) => {
+        stderr += String(chunk)
+      })
+      child.on('error', reject)
+      child.on('close', (status) => resolve({ status, stdout, stderr }))
+    })
   return { root, repo, orch, bundles, env, install, start, finish, wait, state, log, lock, foregrounds, notices, digested, cli, cliAsync, withOrch }
 }
 
 describe('루프 넘기기', { concurrency: 2 }, () => {
-  test('넘기기는 Run 전부와 명의를 보존하고 새 상태를 쓴 뒤 옛 루프를 끝낸다', { timeout: 90_000 }, async t => {
+  test('넘기기는 Run 전부와 명의를 보존하고 새 상태를 쓴 뒤 옛 루프를 끝낸다', { timeout: 90_000 }, async (t) => {
     const s = await scene(t)
     const file = entry(s.bundles[1])
-    writeFileSync(file, "await new Promise(resolve => setTimeout(resolve, 2000))\n" + readFileSync(file, 'utf8'))
+    writeFileSync(file, 'await new Promise(resolve => setTimeout(resolve, 2000))\n' + readFileSync(file, 'utf8'))
     const old = await s.start()
     const live: boolean[] = []
     const during: boolean[] = []
@@ -204,8 +250,20 @@ describe('루프 넘기기', { concurrency: 2 }, () => {
     const status = s.cli(['--status'])
     assert.equal(status.status, 0, status.stderr)
     assert.match(status.stdout, / bundle=2\.0\.0$/m)
-    assert.equal(s.log().split('\n').filter(line => line.startsWith('LOOP-STALE ')).length, 1)
-    assert.equal(s.log().split('\n').filter(line => line.startsWith('LOOP-HANDOVER ')).length, 1)
+    assert.equal(
+      s
+        .log()
+        .split('\n')
+        .filter((line) => line.startsWith('LOOP-STALE ')).length,
+      1,
+    )
+    assert.equal(
+      s
+        .log()
+        .split('\n')
+        .filter((line) => line.startsWith('LOOP-HANDOVER ')).length,
+      1,
+    )
     assert.equal(s.notices('LOOP-UPDATED').length, 0, 'LOOP-UPDATED 는 코디네이터를 깨우지 않고 DIGEST 로 모은다')
     for (const run of ['r1', 'r2']) {
       const items = s.digested(run, 'LOOP-UPDATED')
@@ -217,7 +275,7 @@ describe('루프 넘기기', { concurrency: 2 }, () => {
     assert.equal(existsSync(join(s.orch, 'state/handover.err')), false)
   })
 
-  test('기다림 동안 경고를 쌓지 않고 마무리가 끝난 다음 틱 뒤 넘긴다', { timeout: 90_000 }, async t => {
+  test('기다림 동안 경고를 쌓지 않고 마무리가 끝난 다음 틱 뒤 넘긴다', { timeout: 90_000 }, async (t) => {
     const s = await scene(t)
     await s.start()
     const finishing = s.finish()
@@ -226,8 +284,20 @@ describe('루프 넘기기', { concurrency: 2 }, () => {
     const ticks = s.state().ticks
     await s.wait(() => s.state()?.ticks >= ticks + 2)
     assert.equal(s.state().bundle_version, '1.0.0')
-    assert.equal(s.log().split('\n').filter(line => line.startsWith('LOOP-STALE ')).length, 1)
-    assert.equal(s.log().split('\n').filter(line => line.startsWith('LOOP-STALE-WAIT ')).length, 1)
+    assert.equal(
+      s
+        .log()
+        .split('\n')
+        .filter((line) => line.startsWith('LOOP-STALE ')).length,
+      1,
+    )
+    assert.equal(
+      s
+        .log()
+        .split('\n')
+        .filter((line) => line.startsWith('LOOP-STALE-WAIT ')).length,
+      1,
+    )
     assert.ok(!s.log().includes('STALE-BUNDLE '))
     assert.ok(alive(finishing.pid!))
     finishing.kill('SIGTERM')
@@ -235,11 +305,15 @@ describe('루프 넘기기', { concurrency: 2 }, () => {
     assert.equal(s.state().bundle_version, '2.0.0')
   })
 
-  test('설정 오류인 틱은 마무리를 끊지 않고 바로 넘긴다', { timeout: 90_000 }, async t => {
+  test('설정 오류인 틱은 마무리를 끊지 않고 바로 넘긴다', { timeout: 90_000 }, async (t) => {
     const s = await scene(t)
     const marker = join(s.root, 'bad-config')
     const oldEntry = entry(s.bundles[0])
-    writeFileSync(oldEntry, `if (process.argv.includes('--tick') && (await import('node:fs')).existsSync(${JSON.stringify(marker)})) { process.stderr.write('orch-loop: 모르는 절이 있다: adr\\n'); process.exit(2) }\n` + readFileSync(oldEntry, 'utf8'))
+    writeFileSync(
+      oldEntry,
+      `if (process.argv.includes('--tick') && (await import('node:fs')).existsSync(${JSON.stringify(marker)})) { process.stderr.write('orch-loop: 모르는 절이 있다: adr\\n'); process.exit(2) }\n` +
+        readFileSync(oldEntry, 'utf8'),
+    )
     await s.start()
     const finishing = s.finish()
     writeFileSync(marker, '')
@@ -251,7 +325,7 @@ describe('루프 넘기기', { concurrency: 2 }, () => {
     assert.ok(alive(finishing.pid!))
   })
 
-  test('실패하면 잠금을 되찾고 Run 마다 한 번 알린 뒤 같은 진입점은 다시 시도하지 않는다', { timeout: 90_000 }, async t => {
+  test('실패하면 잠금을 되찾고 Run 마다 한 번 알린 뒤 같은 진입점은 다시 시도하지 않는다', { timeout: 90_000 }, async (t) => {
     const s = await scene(t)
     writeFileSync(entry(s.bundles[1]), 'process.exit(1)\n')
     const old = await s.start()
@@ -263,12 +337,18 @@ describe('루프 넘기기', { concurrency: 2 }, () => {
     const ticks = s.state().ticks
     await s.wait(() => s.state()?.ticks >= ticks + 3)
     assert.equal(s.notices('LOOP-UPDATE-FAIL').length, 2)
-    assert.equal(s.log().split('\n').filter(line => line.startsWith('LOOP-UPDATE-FAIL ')).length, 1)
+    assert.equal(
+      s
+        .log()
+        .split('\n')
+        .filter((line) => line.startsWith('LOOP-UPDATE-FAIL ')).length,
+      1,
+    )
     for (const call of s.notices('LOOP-UPDATE-FAIL')) assert.match(call.argv[call.argv.indexOf('--body') + 1], /종료 코드 1/)
     assert.equal(s.foregrounds().length, 1)
   })
 
-  test('넘기기가 실패하면 stderr 마지막 줄을 알림과 로그에 붙인다', { timeout: 90_000 }, async t => {
+  test('넘기기가 실패하면 stderr 마지막 줄을 알림과 로그에 붙인다', { timeout: 90_000 }, async (t) => {
     const s = await scene(t)
     writeFileSync(entry(s.bundles[1]), "process.stderr.write('앞줄\\norch-loop: 지운 절이 있다\\n(node:9) Warning: skip\\n    at ignored\\n', () => process.exit(2))\n")
     const old = await s.start()
@@ -287,10 +367,10 @@ describe('루프 넘기기', { concurrency: 2 }, () => {
     assert.equal(existsSync(join(s.orch, 'state/handover.err')), false)
   })
 
-  test('넘기는 사이 stop 은 옛 루프와 새 루프를 모두 끝낸다', { timeout: 90_000 }, async t => {
+  test('넘기는 사이 stop 은 옛 루프와 새 루프를 모두 끝낸다', { timeout: 90_000 }, async (t) => {
     const s = await scene(t)
     const file = entry(s.bundles[1])
-    writeFileSync(file, "await new Promise(resolve => setTimeout(resolve, 2000))\n" + readFileSync(file, 'utf8'))
+    writeFileSync(file, 'await new Promise(resolve => setTimeout(resolve, 2000))\n' + readFileSync(file, 'utf8'))
     const old = await s.start()
     s.install(s.bundles[1])
     await s.wait(() => s.lock() > 0 && s.lock() !== old.pid)
@@ -300,10 +380,10 @@ describe('루프 넘기기', { concurrency: 2 }, () => {
     await s.wait(() => s.foregrounds().length === 0, '넘겨받는 루프가 남았다')
   })
 
-  test('넘기는 사이 뺀 Run 은 새 루프가 다시 등록하지 않는다', { timeout: 90_000 }, async t => {
+  test('넘기는 사이 뺀 Run 은 새 루프가 다시 등록하지 않는다', { timeout: 90_000 }, async (t) => {
     const s = await scene(t)
     const file = entry(s.bundles[1])
-    writeFileSync(file, "await new Promise(resolve => setTimeout(resolve, 2000))\n" + readFileSync(file, 'utf8'))
+    writeFileSync(file, 'await new Promise(resolve => setTimeout(resolve, 2000))\n' + readFileSync(file, 'utf8'))
     const old = await s.start()
     s.install(s.bundles[1])
     await s.wait(() => s.lock() > 0 && s.lock() !== old.pid)
@@ -316,12 +396,12 @@ describe('루프 넘기기', { concurrency: 2 }, () => {
   })
 
   for (const mode of ['진입점이 없다', '시작 대기 한도를 넘겼다']) {
-    test(`${mode}: 새 루프를 남기지 않고 옛 루프가 계속 돈다`, { timeout: 90_000 }, async t => {
+    test(`${mode}: 새 루프를 남기지 않고 옛 루프가 계속 돈다`, { timeout: 90_000 }, async (t) => {
       const s = await scene(t)
       if (mode === '진입점이 없다') unlinkSync(entry(s.bundles[1]))
       else {
         s.env.ORCH_LOOP_START_WAIT_SEC = '0.3'
-        writeFileSync(entry(s.bundles[1]), "await new Promise(resolve => setTimeout(resolve, 10000))\n")
+        writeFileSync(entry(s.bundles[1]), 'await new Promise(resolve => setTimeout(resolve, 10000))\n')
       }
       const old = await s.start()
       s.install(s.bundles[1])

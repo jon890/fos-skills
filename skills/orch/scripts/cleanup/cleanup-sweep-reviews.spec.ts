@@ -47,7 +47,10 @@ describe('리뷰 흔적', () => {
     has(out, '리뷰 브랜치 삭제 pr-11 (#11 MERGED)')
     has(out, '리뷰 브랜치 삭제 review/pr-12 (#12 CLOSED)')
     const left = branches()
-    assert.deepEqual(['pr-11', 'review/pr-12', 'review/pr-12-3', 'review/pr-13'].filter((b) => left.has(b)), ['review/pr-13'])
+    assert.deepEqual(
+      ['pr-11', 'review/pr-12', 'review/pr-12-3', 'review/pr-13'].filter((b) => left.has(b)),
+      ['review/pr-13'],
+    )
     lacks(out, '#13')
   })
 
@@ -152,7 +155,15 @@ describe('리뷰 흔적', () => {
 
   // 다른 Run 의 살아 있는 dispatch 가 그 경로를 이어 쓴다. --run current 의 worker 목록에는 없다
   function reusedBy(path: string, row: Record<string, unknown>): void {
-    const full = { runId: 'run_other', taskId: 'task_other', dispatchId: 'ctx_other', dispatchStatus: 'running', workerState: 'working', resource: { ownershipState: 'owned', worktreeId: `repo::${path}` }, ...row }
+    const full = {
+      runId: 'run_other',
+      taskId: 'task_other',
+      dispatchId: 'ctx_other',
+      dispatchStatus: 'running',
+      workerState: 'working',
+      resource: { ownershipState: 'owned', worktreeId: `repo::${path}` },
+      ...row,
+    }
     fx.runs = { run_current: [], run_other: [full] }
     fx.allWorkers = [full]
   }
@@ -160,11 +171,16 @@ describe('리뷰 흔적', () => {
   test('다른 Run 의 살아 있는 dispatch 가 옛 리뷰 워크트리를 이어 쓰면 남긴다', () => {
     const cases: [number, string, Record<string, unknown>, (path: string) => void][] = [
       // 다른 PR 의 리뷰가 옛 리뷰 워크트리를 재사용한다. 지시서 번호(77)로는 옛 리뷰가 리뷰가 끝난 것으로 보인다
-      [76, '다른 PR 리뷰', { agentTerminalHandle: 'term_other' }, () => {
-        const spec = join(specsDir(), 'spec-review-pr-77.md')
-        writeFileSync(spec, '# 리뷰\n\n리뷰 PR: #77\n')
-        fx.tasks = [{ id: 'task_other', status: 'running', spec: `지시서 ${spec} 를 읽는다` }]
-      }],
+      [
+        76,
+        '다른 PR 리뷰',
+        { agentTerminalHandle: 'term_other' },
+        () => {
+          const spec = join(specsDir(), 'spec-review-pr-77.md')
+          writeFileSync(spec, '# 리뷰\n\n리뷰 PR: #77\n')
+          fx.tasks = [{ id: 'task_other', status: 'running', spec: `지시서 ${spec} 를 읽는다` }]
+        },
+      ],
       [78, '일반 작업', { agentTerminalHandle: 'term_other' }, () => {}],
       // 터미널 없는 구조화 worker 라 터미널 목록으로는 보이지 않는다
       [79, '터미널 없는 구조화 worker', { agentTerminalHandle: 'structworker_other' }, () => {}],

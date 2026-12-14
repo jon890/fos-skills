@@ -25,14 +25,26 @@ const USAGE = [
   '후보는 주 checkout 의 orch 루트 아래 feedback/ 에 쌓인다. 1 은 중복 또는 처리 실패, 2 는 빠진 인자나 사용법 오류다.',
 ].join('\n')
 const OPTIONS = {
-  ...Object.fromEntries(['slug', 'title', 'target', 'skill', 'file', 'situation', 'problem', 'want', 'evidence', 'significance', 'nontrivial', 'structural', 'status', 'repo', 'trash'].map(key => [key, { type: 'string' as const }])),
-  open: { type: 'boolean' as const }, apply: { type: 'boolean' as const }, help: { type: 'boolean' as const, short: 'h' },
+  ...Object.fromEntries(
+    ['slug', 'title', 'target', 'skill', 'file', 'situation', 'problem', 'want', 'evidence', 'significance', 'nontrivial', 'structural', 'status', 'repo', 'trash'].map((key) => [
+      key,
+      { type: 'string' as const },
+    ]),
+  ),
+  open: { type: 'boolean' as const },
+  apply: { type: 'boolean' as const },
+  help: { type: 'boolean' as const, short: 'h' },
 }
 class Usage extends Error {}
 class Refused extends Error {}
 
 function migratedSlug(file: string, index: number): string {
-  const name = basename(file, '.md').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 45).replace(/-$/, '') || 'memo'
+  const name =
+    basename(file, '.md')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 45)
+      .replace(/-$/, '') || 'memo'
   const hash = createHash('sha256').update(basename(file)).digest('hex').slice(0, 8)
   return `migrated-${name}-${hash}-${index + 1}`
 }
@@ -40,15 +52,29 @@ function migratedSlug(file: string, index: number): string {
 function main(): number {
   try {
     let parsed
-    try { parsed = parseArgs({ args: expandArgs(process.argv.slice(2), OPTIONS, ['title', 'skill', 'file', 'situation', 'problem', 'want', 'evidence', 'significance', 'nontrivial', 'structural', 'status']), options: OPTIONS, allowPositionals: true }) }
-    catch (error) { throw new Usage((error as Error).message) }
+    try {
+      parsed = parseArgs({
+        args: expandArgs(process.argv.slice(2), OPTIONS, ['title', 'skill', 'file', 'situation', 'problem', 'want', 'evidence', 'significance', 'nontrivial', 'structural', 'status']),
+        options: OPTIONS,
+        allowPositionals: true,
+      })
+    } catch (error) {
+      throw new Usage((error as Error).message)
+    }
     const { values, positionals } = parsed
-    if (values.help) { process.stdout.write(`${USAGE}\n`); return 0 }
+    if (values.help) {
+      process.stdout.write(`${USAGE}\n`)
+      return 0
+    }
     const [command, ...rest] = positionals
     if (!['add', 'list', 'set', 'migrate', 'collect', 'notify'].includes(command) || rest.length) throw new Usage('add, list, set, migrate, collect, notify 가운데 하나를 준다')
     const allowed: Record<string, string[]> = {
       add: ['slug', 'title', 'target', 'skill', 'file', 'situation', 'problem', 'want', 'evidence', 'significance', 'nontrivial', 'structural'],
-      list: ['open'], set: ['slug', 'status', 'target'], migrate: ['apply', 'trash'], collect: ['trash'], notify: ['trash'],
+      list: ['open'],
+      set: ['slug', 'status', 'target'],
+      migrate: ['apply', 'trash'],
+      collect: ['trash'],
+      notify: ['trash'],
     }
     for (const key of Object.keys(values)) if (!['repo', ...allowed[command]].includes(key)) throw new Usage(`${command} 에 --${key} 를 쓸 수 없다`)
     const need = (key: string): string => {
@@ -62,10 +88,13 @@ function main(): number {
       const collected = collectFeedback(undefined, trash)
       if (command === 'collect') {
         for (const group of ['판정할 core 후보', '저장소 몫', '보낼 알림', '버전 대기', 'PR 머지 대기', '닫힌 PR', '조회 실패', '보류', '받은 알림']) {
-          const rows = collected.rows.filter(row => row.group === group)
+          const rows = collected.rows.filter((row) => row.group === group)
           if (!rows.length) continue
           process.stdout.write(`[${group}]\n`)
-          for (const row of rows) process.stdout.write(`${row.repo.name}\t${targetOf(row.candidate)}\t${row.candidate.values.상태}\t${row.candidate.title}${row.version ? `\t${row.version}` : ''}${row.detail ? `\t${row.detail}` : ''}\t${row.candidate.slug}\t${resolve(row.candidate.file)}\n`)
+          for (const row of rows)
+            process.stdout.write(
+              `${row.repo.name}\t${targetOf(row.candidate)}\t${row.candidate.values.상태}\t${row.candidate.title}${row.version ? `\t${row.version}` : ''}${row.detail ? `\t${row.detail}` : ''}\t${row.candidate.slug}\t${resolve(row.candidate.file)}\n`,
+            )
         }
         for (const error of collected.errors) process.stdout.write(`READ-FAIL ${error}\n`)
       } else {
@@ -89,10 +118,14 @@ function main(): number {
       if (command === 'add') {
         const title = need('title')
         const target = need('target')
-        if (!TARGETS.includes(target as typeof TARGETS[number])) throw new Usage('--target 은 "core 스킬" 또는 "이 저장소" 다')
+        if (!TARGETS.includes(target as (typeof TARGETS)[number])) throw new Usage('--target 은 "core 스킬" 또는 "이 저장소" 다')
         const fields: Record<Field, string> = {
-          스킬: `${need('skill')} (${need('file')})`, 대상: target, 상황: need('situation'), 문제: need('problem'),
-          '바라는 기능': need('want'), 근거: need('evidence'),
+          스킬: `${need('skill')} (${need('file')})`,
+          대상: target,
+          상황: need('situation'),
+          문제: need('problem'),
+          '바라는 기능': need('want'),
+          근거: need('evidence'),
           판단: `유의미한가: ${need('significance')} / 단순 함정이 아닌가: ${need('nontrivial')} / 구조로 막을 수 있는가: ${need('structural')}`,
           상태: '후보',
         }
@@ -104,8 +137,8 @@ function main(): number {
         const status = need('status')
         if (!validStatus(status) || status.startsWith('반영됨 ')) throw new Usage('--status 는 후보, 채택 #PR, 기각(이유), 보류(이유) 가운데 하나다')
         const target = values.target === undefined ? undefined : need('target')
-        if (target !== undefined && !TARGETS.includes(target as typeof TARGETS[number])) throw new Usage('--target 은 "core 스킬" 또는 "이 저장소" 다')
-        const candidate = found.candidates.find(c => c.slug === slug)
+        if (target !== undefined && !TARGETS.includes(target as (typeof TARGETS)[number])) throw new Usage('--target 은 "core 스킬" 또는 "이 저장소" 다')
+        const candidate = found.candidates.find((c) => c.slug === slug)
         if (!candidate) throw new Refused(`${slug} 후보가 없다. feedback list 로 이름을 본다`)
         const temp = `${file}.tmp-${process.pid}`
         writeFileSync(temp, render(candidate.title, { ...candidate.values, ...(target === undefined ? {} : { 대상: target }), 상태: status }))
@@ -116,23 +149,25 @@ function main(): number {
       const trash = resolve(typeof values.trash === 'string' ? values.trash : join(homedir(), '.Trash', 'orch-feedback'))
       if (trash === resolve(dir) || trash.startsWith(`${resolve(dir)}${sep}`)) throw new Usage('--trash 는 후보 폴더 밖에 둔다')
       const parsed = found.legacy.map((file) => ({
-        file, dest: join(trash, basename(file)),
+        file,
+        dest: join(trash, basename(file)),
         candidates: parseLegacy(readFileSync(file, 'utf8'), join(trash, basename(file))).map((candidate, i) => ({
           file: join(dir, `${migratedSlug(file, i)}.md`),
           text: render(candidate.title, candidate.values),
         })),
       }))
       // 옮긴 후보를 같은 파서로 다시 읽지 못하면 그 원본은 옮기지 않고 다른 원본은 계속 옮긴다.
-      const refused = parsed.filter(plan => plan.candidates.some(candidate => !parse(candidate.text)))
+      const refused = parsed.filter((plan) => plan.candidates.some((candidate) => !parse(candidate.text)))
       for (const plan of refused) {
-        const bad = plan.candidates.filter(candidate => !parse(candidate.text)).map(candidate => candidate.file)
+        const bad = plan.candidates.filter((candidate) => !parse(candidate.text)).map((candidate) => candidate.file)
         process.stderr.write(`REFUSED ${plan.file} 옮긴 후보를 다시 읽지 못해 원본을 남긴다: ${bad.join(', ')}\n`)
       }
-      const plans = parsed.filter(plan => !refused.includes(plan))
+      const plans = parsed.filter((plan) => !refused.includes(plan))
       // 쓰기 전에 모두 확인하고 기존 후보와 휴지통 파일을 덮어쓰지 않는다.
       for (const plan of plans) {
         if (existsSync(plan.dest)) throw new Refused(`휴지통에 같은 이름이 있다: ${plan.dest}`)
-        for (const candidate of plan.candidates) if (existsSync(candidate.file) && readFileSync(candidate.file, 'utf8') !== candidate.text) throw new Refused(`옮길 파일이 이미 있다: ${candidate.file}`)
+        for (const candidate of plan.candidates)
+          if (existsSync(candidate.file) && readFileSync(candidate.file, 'utf8') !== candidate.text) throw new Refused(`옮길 파일이 이미 있다: ${candidate.file}`)
       }
       for (const plan of plans) {
         const created: string[] = []
@@ -145,12 +180,17 @@ function main(): number {
             }
           }
           if (values.apply) {
-            try { renameSync(plan.file, plan.dest) }
-            catch (error) {
+            try {
+              renameSync(plan.file, plan.dest)
+            } catch (error) {
               if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
               copyFileSync(plan.file, plan.dest, constants.COPYFILE_EXCL)
-              try { unlinkSync(plan.file) }
-              catch (error) { rmSync(plan.dest); throw error }
+              try {
+                unlinkSync(plan.file)
+              } catch (error) {
+                rmSync(plan.dest)
+                throw error
+              }
             }
           }
         } catch (error) {
@@ -165,9 +205,18 @@ function main(): number {
     }
     return 0
   } catch (error) {
-    if (error instanceof Usage) { process.stderr.write(`${USAGE}\n${error.message}\n`); return 2 }
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') { process.stderr.write(`다른 실행이 같은 이름을 먼저 저장했다. feedback list 로 확인한다: ${(error as NodeJS.ErrnoException).path ?? ''}\n`); return 1 }
-    if (error instanceof Refused) { process.stderr.write(`${error.message}\n`); return 1 }
+    if (error instanceof Usage) {
+      process.stderr.write(`${USAGE}\n${error.message}\n`)
+      return 2
+    }
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      process.stderr.write(`다른 실행이 같은 이름을 먼저 저장했다. feedback list 로 확인한다: ${(error as NodeJS.ErrnoException).path ?? ''}\n`)
+      return 1
+    }
+    if (error instanceof Refused) {
+      process.stderr.write(`${error.message}\n`)
+      return 1
+    }
     process.stderr.write(`feedback: ${(error as Error).message}\n`)
     return 1
   }

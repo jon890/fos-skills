@@ -149,7 +149,8 @@ function target(dispatch: string, run: string, repoArg: string | null): Target {
   const latest = objectOr(lookup(['orchestration', 'dispatch-show', '--task', task]).dispatch)
   if (text(latest.id) && text(latest.id) !== dispatch) {
     const newer = text(latest.id)
-    if (LIVE_DISPATCH.has(text(latest.status))) throw new Refused(`새 worker 가 이미 떠 있다(같은 Task 의 dispatch ${newer}, 상태 ${text(latest.status)}). 다시 띄우지 않는다. orch worker status 로 그 worker 를 본다`)
+    if (LIVE_DISPATCH.has(text(latest.status)))
+      throw new Refused(`새 worker 가 이미 떠 있다(같은 Task 의 dispatch ${newer}, 상태 ${text(latest.status)}). 다시 띄우지 않는다. orch worker status 로 그 worker 를 본다`)
     throw new Refused(`같은 Task 에 더 새 dispatch ${newer} 가 있다. 그 dispatch 로 다시 부른다`)
   }
   if (status === 'completed') throw new Refused(`dispatch ${dispatch} 는 completed 다. PR 이 열려 있으면 ${orchWord()} worker continue --dispatch ${shQuote(dispatch)} 를 쓴다`)
@@ -157,7 +158,15 @@ function target(dispatch: string, run: string, repoArg: string | null): Target {
   const terminal = text(worker.agentTerminalHandle) || text(head.assigneeHandle) || recorded.terminal || null
   const requested = recorded.effective?.alternation?.from ?? recorded.effective?.candidateOverride?.from ?? recorded
   return {
-    dispatch, run, task, status, terminal, worktree, repo, spec, shown,
+    dispatch,
+    run,
+    task,
+    status,
+    terminal,
+    worktree,
+    repo,
+    spec,
+    shown,
     previous: { agent: requested.agent ?? null, model: requested.model ?? null, effort: requested.effort ?? null, spec: recorded.spec ?? null },
   }
 }
@@ -177,10 +186,11 @@ function selectionCheck(t: Target, passthru: string[]): string[] {
   const [selection] = selectionsOf(textOf)
   const differs = !!selection && (selection.agent !== agent || selection.model !== model || (selection.effort === '기본' ? null : selection.effort) !== effort)
   if (!differs) throw new Refused(`지시서의 \`worker 선택:\` 줄이 선택 검사를 통과하지 못한다: ${rejected}`)
-  if (document.format === 'frontmatter') return [
-    `RELAUNCH-FIX ${t.spec}:${selection.no} worker.agent: ${agent}, worker.model: ${model}, worker.effort: ${effort ?? '기본'}`,
-    '프론트매터의 worker 값을 고친 뒤 다시 부른다. 행의 후보가 아니면 worker.outside 에 이유를 적는다',
-  ]
+  if (document.format === 'frontmatter')
+    return [
+      `RELAUNCH-FIX ${t.spec}:${selection.no} worker.agent: ${agent}, worker.model: ${model}, worker.effort: ${effort ?? '기본'}`,
+      '프론트매터의 worker 값을 고친 뒤 다시 부른다. 행의 후보가 아니면 worker.outside 에 이유를 적는다',
+    ]
   const line = textOf.split('\n')[selection.no - 1] ?? ''
   const fixed = fixedSelectionLine(line, agent, model, effort)
   return [
@@ -236,10 +246,24 @@ async function closeReopenedShells(worktree: string, before: Set<string>): Promi
 
 // 목록에 남은 터미널 handle. 꺼진 터미널도 센다. launch-worker 의 남은 터미널 검사(leftTerminals)가 상태를 보지 않고 세기 때문이다
 function listedHandles(): Set<string> {
-  return new Set(terminalRows().map((t) => text(t.handle)).filter(Boolean))
+  return new Set(
+    terminalRows()
+      .map((t) => text(t.handle))
+      .filter(Boolean),
+  )
 }
 
-type Args = { dispatch: string; run: string; repo: string | null; dirtyAck: string | null; workingAck: string | null; lintAck: string | null; watch: string | null; notMain?: string; passthru: string[] }
+type Args = {
+  dispatch: string
+  run: string
+  repo: string | null
+  dirtyAck: string | null
+  workingAck: string | null
+  lintAck: string | null
+  watch: string | null
+  notMain?: string
+  passthru: string[]
+}
 
 function parse(argv: string[]): Args | 'help' | string {
   const split = argv.includes('--') ? argv.indexOf('--') : argv.length
@@ -273,8 +297,15 @@ function parse(argv: string[]): Args | 'help' | string {
   if (ack('dirty-ack') === '' || ack('working-ack') === '' || ack('lint-ack') === '') return '--dirty-ack, --working-ack, --lint-ack 에는 이유를 적는다'
   if (values.watch !== undefined && !/^\d+$/.test(values.watch)) return '--watch 는 초 단위 정수다'
   return {
-    dispatch: values.dispatch, run: values.run, repo: values.repo ?? null, dirtyAck: ack('dirty-ack'), workingAck: ack('working-ack'), lintAck: ack('lint-ack'),
-    watch: values.watch ?? null, notMain: values['not-main'], passthru,
+    dispatch: values.dispatch,
+    run: values.run,
+    repo: values.repo ?? null,
+    dirtyAck: ack('dirty-ack'),
+    workingAck: ack('working-ack'),
+    lintAck: ack('lint-ack'),
+    watch: values.watch ?? null,
+    notMain: values['not-main'],
+    passthru,
   }
 }
 
@@ -362,7 +393,8 @@ async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<n
     }
     // 6-1. 옛 dispatch 로 이력을 찾게 --retry-of 를 준다. 띄우지 않으므로 Task 상태와 상관없다
     const pre = await execute(scriptCommand(launcher, [...childArgs(a, t, true), '--preflight', '--', ...a.passthru]), {
-      timeoutMs: LAUNCH_MS, env,
+      timeoutMs: LAUNCH_MS,
+      env,
     })
     if (pre.code !== 0 || !/^PREFLIGHT-OK$/m.test(pre.stdout)) {
       relay(pre)
@@ -424,7 +456,9 @@ async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<n
     return 1
   }
   if (!TASK_STARTABLE.has(taskStatus)) {
-    out(`RELAUNCH-FAIL task Task ${t.task} 의 상태 ${taskStatus} 에서는 다시 띄울 수 없다(ready, failed, blocked 만). 워크트리 보존 표시는 남겼다 NEXT orca orchestration task-list --run ${shQuote(t.run)} 로 상태를 본 뒤 ${next}`)
+    out(
+      `RELAUNCH-FAIL task Task ${t.task} 의 상태 ${taskStatus} 에서는 다시 띄울 수 없다(ready, failed, blocked 만). 워크트리 보존 표시는 남겼다 NEXT orca orchestration task-list --run ${shQuote(t.run)} 로 상태를 본 뒤 ${next}`,
+    )
     return 1
   }
   const args = childArgs(a, t, taskStatus === 'failed' || taskStatus === 'blocked')
@@ -448,7 +482,9 @@ async function relaunch(a: Args, t: Target, execute: typeof runAsync): Promise<n
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
   main(process.argv.slice(2)).then(
-    (code) => { process.exitCode = code },
+    (code) => {
+      process.exitCode = code
+    },
     (e) => {
       process.stderr.write(`relaunch-worker: ${(e as Error)?.stack ?? String(e)}\n`)
       process.exitCode = 1

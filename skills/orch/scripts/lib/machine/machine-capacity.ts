@@ -163,9 +163,7 @@ function readJson<T>(file: string): T | null {
 
 function validSamples(raw: unknown): Sample[] {
   if (!Array.isArray(raw)) return []
-  return raw.filter(
-    (s): s is Sample => s !== null && typeof s === 'object' && ['at', 'boot', 'busy', 'idle'].every((k) => typeof (s as Record<string, unknown>)[k] === 'number'),
-  )
+  return raw.filter((s): s is Sample => s !== null && typeof s === 'object' && ['at', 'boot', 'busy', 'idle'].every((k) => typeof (s as Record<string, unknown>)[k] === 'number'))
 }
 
 function validState(raw: unknown): State | null {
@@ -239,7 +237,15 @@ export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observ
     const lastSampleAgeSec = prev ? (at - prev.lastSampleAt) / 1000 : Infinity
     const next = decide(prev, { cpuIdlePct: idlePct, memFreePct, windowSec, lastSampleAgeSec, shortCheck }, at)
     writeFileSync(stateFile, JSON.stringify(next))
-    const observed: Observed = { open: next.open, reason: next.reason, cpuIdlePct: Math.round(idlePct), memFreePct, load1: Math.round(load1 * 10) / 10, windowSec: Math.round(windowSec), ...(shortCheck ? { shortCheck: true } : {}) }
+    const observed: Observed = {
+      open: next.open,
+      reason: next.reason,
+      cpuIdlePct: Math.round(idlePct),
+      memFreePct,
+      load1: Math.round(load1 * 10) / 10,
+      windowSec: Math.round(windowSec),
+      ...(shortCheck ? { shortCheck: true } : {}),
+    }
     writeLog(dir, at, observed)
     writeFileSync(join(dir, 'last.json'), JSON.stringify({ at, observed }))
     return observed
@@ -341,8 +347,9 @@ export async function reserveWorker(
   if (!token) return { reason: '다른 worker 띄우기를 확인 중이다', cause: 'busy', retryAt: clock() + LAUNCH_LOCK_RETRY_MS }
   try {
     let rows
-    try { rows = await workers() }
-    catch (error) {
+    try {
+      rows = await workers()
+    } catch (error) {
       if (!(error instanceof LookupError)) throw error
       return { reason: error.message, cause: 'other' }
     }
@@ -353,8 +360,7 @@ export async function reserveWorker(
     const listed = new Set(rows.map((row) => row.dispatchId))
     const allowanceFile = join(dir, 'allowance.json')
     const saved = readJson<WorkerAllowance>(allowanceFile)
-    const allowance = saved && Number.isSafeInteger(saved.count) && Number.isFinite(saved.raisedAt) && saved.raisedAt <= now
-      ? saved : { count: 0, raisedAt: 0 }
+    const allowance = saved && Number.isSafeInteger(saved.count) && Number.isFinite(saved.raisedAt) && saved.raisedAt <= now ? saved : { count: 0, raisedAt: 0 }
     let pending = 0
     const replacing = new Set<string>()
     for (const name of readdirSync(dir).filter((name) => name.startsWith('start-') && name.endsWith('.json'))) {
@@ -397,7 +403,12 @@ export async function reserveWorker(
     const owner = identity(process.pid)
     if (!owner) throw new Error('띄우기 프로세스를 확인하지 못했다')
     const start: WorkerStart = {
-      pid: process.pid, identity: owner, at: now, growth: !replacement && !cooling, startedAt: null, dispatch: null,
+      pid: process.pid,
+      identity: owner,
+      at: now,
+      growth: !replacement && !cooling,
+      startedAt: null,
+      dispatch: null,
       ...(replacement ? { replaces: replacement } : {}),
     }
     if (start.growth) writeWorkerState(allowanceFile, { count: occupied + 1, raisedAt: now })
@@ -412,14 +423,19 @@ export async function reserveWorker(
         identify(dispatch) {
           start.startedAt = clock()
           start.dispatch = dispatch
-          try { writeWorkerState(file, start) }
-          catch (e) { process.stderr.write(`worker 시작 식별자를 기록하지 못했다: ${(e as Error).message}\n`) }
+          try {
+            writeWorkerState(file, start)
+          } catch (e) {
+            process.stderr.write(`worker 시작 식별자를 기록하지 못했다: ${(e as Error).message}\n`)
+          }
         },
         finish() {
           try {
             if (start.startedAt === null) rmSync(file, { force: true })
             else if (!start.dispatch) writeWorkerState(file, { ...start, at: clock(), pid: 0 })
-          } catch (e) { process.stderr.write(`worker 시작 기록을 마치지 못했다: ${(e as Error).message}\n`) }
+          } catch (e) {
+            process.stderr.write(`worker 시작 기록을 마치지 못했다: ${(e as Error).message}\n`)
+          }
         },
       },
     }

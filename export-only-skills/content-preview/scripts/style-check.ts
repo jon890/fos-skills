@@ -114,8 +114,7 @@ export function main(argv: string[]): number {
     return 2
   }
 
-  const modeIndex = argv[0]?.startsWith('-') && !argv[0].startsWith('--mode') ? -1
-    : argv.findIndex((arg) => arg === '--mode' || arg.startsWith('--mode='))
+  const modeIndex = argv[0]?.startsWith('-') && !argv[0].startsWith('--mode') ? -1 : argv.findIndex((arg) => arg === '--mode' || arg.startsWith('--mode='))
   if (modeIndex >= 0) {
     const option = argv[modeIndex]
     const mode = option === '--mode' ? argv[modeIndex + 1] : option.slice('--mode='.length)
