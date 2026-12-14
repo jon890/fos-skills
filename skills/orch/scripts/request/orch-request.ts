@@ -45,10 +45,13 @@
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
 import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { legacyHandoffRefusal } from '../lib/cleanup/legacy-handoff.ts'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { callCaptured } from '../lib/captured-call.ts'
+import type { RunResult } from '../lib/proc.ts'
 import { isClosed, needsReason, REQUEST_ACTIONS } from '../core/main-coordinator.ts'
 import type { RequestAction } from '../core/main-coordinator.ts'
 import { expandArgs } from '../lib/args.ts'
@@ -448,9 +451,21 @@ function jsonError(e: unknown): number {
   return status
 }
 
-try {
-  process.exitCode = main(process.argv.slice(2))
-} catch (e) {
-  process.stderr.write(`orch-request: ${(e as Error)?.stack ?? String(e)}\n`)
-  process.exitCode = 1
+// 명령의 마지막 예외 처리까지 포함한 종료 코드다. CLI 와 함수 호출(orchRequest)이 함께 쓴다
+function entry(argv: string[]): number {
+  try {
+    return main(argv)
+  } catch (e) {
+    process.stderr.write(`orch-request: ${(e as Error)?.stack ?? String(e)}\n`)
+    return 1
+  }
+}
+
+// 다른 orch 스크립트가 자식 프로세스 대신 부르는 함수다. 인자는 CLI 와 같고 결과는 자식 실행과 같은 꼴이다(lib/captured-call.ts)
+export function orchRequest(argv: string[], opts: { timeoutMs: number }): RunResult {
+  return callCaptured(() => entry(argv), opts)
+}
+
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = entry(process.argv.slice(2))
 }
