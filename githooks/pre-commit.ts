@@ -1,7 +1,7 @@
 // 인덱스에서 변경 조각, 내보내는 스킬 파일, 코드 파일을 읽어 커밋될 내용을 검사한다.
 //   - 변경 조각은 scripts/release/skill_changes.ts 의 형식(항목 수, 항목 길이)을 본다.
 //   - 팀 저장소로 내보내는 스킬의 파일은 개인 도구 이름이 없는지 본다. 규칙은 scripts/team-export/neutral-wording.ts 가 소유하고
-//     전체 테스트(exported-neutral-wording.spec.ts)와 같다. 내보내기 목록 파일이 없는 저장소에서는 보지 않는다.
+//     전체 테스트(exported-neutral-wording.spec.ts)와 같다. 목록은 인덱스에서 읽고, 인덱스에 목록 파일이 없는 저장소에서는 보지 않는다.
 //   - TypeScript 는 Oxlint 로 본다. 전역 oxlint 가 지정 버전이 아니거나 없으면 CI 와 같은 `npx -y oxlint@<버전>` 으로 돌린다.
 //     npx 도 없으면 설치 방법을 한 줄로 안내하고 통과한다.
 //   - Oxfmt 는 지정 버전이 PATH 에 없으면 설치 방법을 한 줄로 안내한다.
@@ -10,7 +10,7 @@
 // 설치: node githooks/install.ts
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -67,13 +67,16 @@ function checkVersion(tool: string, name: string, expected: string): 'available'
 }
 
 // 스테이징한 내보내는 스킬 파일의 개인 도구 이름. read 는 스테이징된 내용이고 읽지 못하면 null 이다.
-// 스킬 폴더 밖의 파일만 스테이징했거나 내보내기 목록 파일이 없는 저장소면 보지 않는다
+// 내보내기 목록도 스테이징된 내용으로 읽어 커밋될 목록을 기준으로 본다.
+// 스킬 폴더 밖의 파일만 스테이징했거나 인덱스에 내보내기 목록 파일이 없는 저장소면 보지 않는다
 export function neutralFindings(root: string, staged: string[], read: (path: string) => Buffer | null): { findings: string[]; unreadable: string[]; skipped?: string } {
   const candidates = staged.filter((path) => SKILL_ROOTS.some((r) => path.startsWith(`${r}/`)))
-  if (candidates.length === 0 || !existsSync(join(root, EXPORT_LIST))) return { findings: [], unreadable: [] }
+  if (candidates.length === 0) return { findings: [], unreadable: [] }
+  const listText = read(EXPORT_LIST)
+  if (listText === null) return { findings: [], unreadable: [] }
   let list: { shared: string[]; folders: string[] }
   try {
-    list = exportedList(root)
+    list = exportedList(root, listText.toString('utf8'))
   } catch (e) {
     return { findings: [], unreadable: [], skipped: (e as Error).message }
   }

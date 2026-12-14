@@ -51,9 +51,10 @@ export function textViolations(label: string, buffer: Buffer, patterns: Pattern[
   return found
 }
 
-// 내보내는 스킬 이름과 그 폴더(`skills/<이름>` 같은 저장소 상대 경로). 목록 파일이 없거나 읽지 못하면 던진다
-export function exportedList(root: string): { shared: string[]; folders: string[] } {
-  const shared = sharedSkills(readFileSync(join(root, EXPORT_LIST), 'utf8'))
+// 내보내는 스킬 이름과 그 폴더(`skills/<이름>` 같은 저장소 상대 경로). 목록 파일이 없거나 읽지 못하면 던진다.
+// listText 를 주면 목록 파일 대신 그 글을 읽는다(커밋 훅이 스테이징된 목록을 준다)
+export function exportedList(root: string, listText?: string): { shared: string[]; folders: string[] } {
+  const shared = sharedSkills(listText ?? readFileSync(join(root, EXPORT_LIST), 'utf8'))
   if (!shared) throw new Error(`${EXPORT_LIST} 에서 SHARED_SKILLS 를 찾지 못했다`)
   const folders = shared.map((name) => {
     const found = SKILL_ROOTS.map((r) => `${r}/${name}`).find((p) => existsSync(join(root, p)))

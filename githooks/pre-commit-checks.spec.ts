@@ -42,7 +42,12 @@ describe('pre-commit 의 내보내는 스킬 파일 개인 도구 이름 검사'
     }
     return root
   }
-  const staged = (blobs: Record<string, string>) => (path: string) => (path in blobs ? Buffer.from(blobs[path]) : null)
+  const LIST = 'scripts/team-export/export-to-team.ts'
+  // 인덱스의 내용. 내보내기 목록은 따로 주지 않으면 공용 스킬 shared 하나다
+  const staged =
+    (blobs: Record<string, string>, list: string | null = "export const SHARED_SKILLS = ['shared']\n") =>
+    (path: string) =>
+      path === LIST && !(path in blobs) ? (list === null ? null : Buffer.from(list)) : path in blobs ? Buffer.from(blobs[path]) : null
 
   test('내보내는 스킬 문서의 스테이징된 내용에 orch 가 있으면 줄과 이름을 낸다', () => {
     const blobs = { 'skills/shared/SKILL.md': '첫 줄\n`orch pr reply` 로 회신한다\n' }
@@ -58,15 +63,21 @@ describe('pre-commit 의 내보내는 스킬 파일 개인 도구 이름 검사'
     assert.deepEqual(neutralFindings(repo(), ['skills/shared/SKILL.md'], staged({})), { findings: [], unreadable: ['skills/shared/SKILL.md'] })
   })
 
-  test('내보내기 목록 파일이 없는 저장소에서는 보지 않는다', () => {
-    const root = tempDir('pre-commit-neutral-')
-    assert.deepEqual(neutralFindings(root, ['skills/shared/SKILL.md'], staged({ 'skills/shared/SKILL.md': 'orch\n' })), { findings: [], unreadable: [] })
+  test('인덱스에 내보내기 목록 파일이 없는 저장소에서는 보지 않는다', () => {
+    assert.deepEqual(neutralFindings(repo(), ['skills/shared/SKILL.md'], staged({ 'skills/shared/SKILL.md': 'orch\n' }, null)), { findings: [], unreadable: [] })
+  })
+
+  test('작업 트리의 목록이 아니라 스테이징된 내보내기 목록으로 대상과 금지 이름을 정한다', () => {
+    const root = repo()
+    writeFileSync(join(root, LIST), "export const SHARED_SKILLS = ['shared']\n")
+    mkdirSync(join(root, 'skills/plan'))
+    const blobs = { 'skills/shared/SKILL.md': '`plan` 이 맡는다\n', 'skills/plan/SKILL.md': 'orch 를 쓴다\n' }
+    const list = "export const SHARED_SKILLS = ['shared', 'plan']\n"
+    assert.deepEqual(neutralFindings(root, Object.keys(blobs), staged(blobs, list)), { findings: ['skills/plan/SKILL.md:1: orch'], unreadable: [] })
   })
 
   test('내보내기 목록을 읽지 못하면 검사하지 못한 이유를 돌려준다', () => {
-    const root = repo()
-    writeFileSync(join(root, 'scripts/team-export/export-to-team.ts'), '// 목록 없음\n')
-    const result = neutralFindings(root, ['skills/shared/SKILL.md'], staged({ 'skills/shared/SKILL.md': 'orch\n' }))
+    const result = neutralFindings(repo(), ['skills/shared/SKILL.md'], staged({ 'skills/shared/SKILL.md': 'orch\n' }, '// 목록 없음\n'))
     assert.match(result.skipped ?? '', /SHARED_SKILLS/)
     assert.deepEqual(result.findings, [])
   })
