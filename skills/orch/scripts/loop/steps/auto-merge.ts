@@ -102,7 +102,6 @@
 //     오류 이유는 `; ` 로 이어 errors 의 auto-merge 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」). 바꿀 수 있는 명령은 orch-loop.ts 머리 주석의 「환경 변수」 의
 //     MERGE_WITH_FINISH, THREADS_CMD, PS 다.
 
-import { spawn } from 'node:child_process'
 import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -122,7 +121,7 @@ import { checkReadiness, defaultThreadsCmd, readReadinessBoard } from '../../lib
 import type { PrTarget } from '../../lib/pr/merge-readiness.ts'
 import { specReadError, specTargets } from '../../lib/pr/spec-targets.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
-import { run as runSync, scriptCommand } from '../../lib/proc.ts'
+import { launchDetached, run as runSync, scriptCommand } from '../../lib/proc.ts'
 import { turnLine } from '../../lib/queue/queue-turn.ts'
 import { repoQueues } from '../../lib/queue/queue-process.ts'
 import type { PrivateWord } from '../../lib/private-words.ts'
@@ -499,17 +498,6 @@ function migrationContext(
     if (typeof row.headRefName === 'string') openByBranch.set(row.headRefName, [...(openByBranch.get(row.headRefName) ?? []), ...migrations])
   }
   return { ok: true, baseMax, others, reserved, openByBranch }
-}
-
-function launchDetached(argv: string[], cwd: string, fd: number): Promise<{ ok: true; pid: number } | { ok: false; error: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, stdio: ['ignore', fd, fd], detached: true })
-    child.once('error', (e) => resolve({ ok: false, error: e.message }))
-    child.once('spawn', () => {
-      child.unref()
-      resolve(child.pid === undefined ? { ok: false, error: 'pid 가 없다' } : { ok: true, pid: child.pid })
-    })
-  })
 }
 
 // 자동 머지(머리 주석의 「자동 머지」). 결과는 errors.auto-merge 에 둘 이유다. 기록은 단계가 끝나거나 예외로 끝날 때 쓴다

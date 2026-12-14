@@ -12,6 +12,7 @@
 //   생성기가 쓰지 않고 끝나면 <orch 루트>/state/config-reference.json 에 { stamp, reason, at } 을 남긴다. 같은 지문이면
 //   reason kept(Git 이 추적해 보존)는 번들이 바뀔 때까지, failed 는 RETRY_MS 동안 다시 띄우지 않는다. 명령마다 생성기를 띄워 느려지지 않게 하려는 것이다.
 //   생성기가 실패해도 부른 명령은 계속한다. 이유는 생성기가 stderr 에 낸다.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -104,8 +105,15 @@ function held(repo: string, stamp: string, now: number): boolean {
 
 const isCheckout = (scriptsDir: string) => existsSync(join(resolve(scriptsDir, '..', '..', '..'), '.git'))
 
+// 생성기를 띄우는 함수의 주입 자리다. 테스트가 상주 루프를 같은 프로세스에서 부를 때 생성기를 띄우지 않게 바꿔 끼운다.
+// lib/proc.ts 의 withRun 과 같게 이 호출에서 시작한 비동기 흐름에만 적용한다
+const spawners = new AsyncLocalStorage<typeof spawnSync>()
+export function withReferenceSpawn<T>(spawn: typeof spawnSync, action: () => T): T {
+  return spawners.run(spawn, action)
+}
+
 // 진입점과 상주 루프가 부른다. 던지지 않는다. 돌린 결과(확인만 했는지, 생성기를 띄웠는지)를 돌려준다
-export function refreshInChild(repo: string, scriptsDir: string, spawn: typeof spawnSync = spawnSync, now = Date.now()): 'no-root' | 'current' | 'foreign' | 'held' | 'spawned' | 'failed' {
+export function refreshInChild(repo: string, scriptsDir: string, spawn: typeof spawnSync = spawners.getStore() ?? spawnSync, now = Date.now()): 'no-root' | 'current' | 'foreign' | 'held' | 'spawned' | 'failed' {
   try {
     if (!existsSync(join(mainCheckout(repo), '.git'))) return 'no-root'
     const root = orchDir(repo)
