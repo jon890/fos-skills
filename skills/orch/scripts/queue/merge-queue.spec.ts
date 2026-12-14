@@ -1,5 +1,5 @@
 // merge_queue.ts 를 GitHub 포트의 메모리 모델과 가짜 git 으로 본다(tests/fixtures/merge-queue-run.ts). orca 와 GitHub 에는 닿지 않는다.
-// 포트 호출은 FAKE_LOG 에 `<메서드> <인자>` 줄로 남는다. 실제 프로세스로 띄우는 진입점 사례만 가짜 gh 실행 파일을 쓴다(PR4 가 바꾼다).
+// 포트 호출은 FAKE_LOG 에 `<메서드> <인자>` 줄로 남는다. 실제 프로세스로 띄우는 진입점 사례는 GitHub 에 닿지 않는 사용법 오류만 본다.
 // 겹침 판정과 합친 사본 검사는 진짜 git 저장소가 필요해 merge-queue-overlap.spec.ts 가 본다.
 // 정리 명령(CLEANUP_SWEEP)의 가짜는 `.py` 라 확장자대로 python3 로 돈다. 겹침 판정은 진짜 함수가 가짜 git 의 diff 목록으로 한다.
 
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { BOT, BOT_SETTING, receipt } from '../../tests/fixtures/codex-review.ts'
-import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
 import { assertNoPortedGh } from '../../tests/fixtures/github-memory.ts'
 import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
 import { scriptServerPool } from '../../tests/fixtures/script-server.ts'
@@ -42,7 +42,6 @@ type Ctx = {
 let bindir = ''
 before(() => {
   bindir = mkdtempSync(join(tmpdir(), 'merge-queue-bin-'))
-  writeNodeBin(bindir, 'gh', FAKE_GH)
   writeNodeBin(bindir, 'git', FAKE_GIT)
   writeNodeBin(bindir, 'orca', `const fs = require('node:fs'); fs.appendFileSync(process.env.NOTICE_LOG, JSON.stringify(process.argv.slice(2)) + '\\n'); console.log(JSON.stringify({ok:true,result:{message:{id:'notice'}}}))`)
 })
@@ -150,7 +149,7 @@ function editStateCmd(c: Ctx, fields: Record<string, unknown>, target = ''): str
   return `python3 -c "import json; p='${c.stateFile}'; d=json.load(open(p)); ${sets}; json.dump(d, open(p, 'w'))"`
 }
 
-describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   const reviewHead = 'a'.repeat(40)
   const oldReviewHead = 'b'.repeat(40)
   const reviewer = { __typename: 'Bot', login: 'chatgpt-codex-connector' }
@@ -229,18 +228,14 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     }
   })
 
+  // 메모리 모델은 공유 캐시를 흉내 내지 않는다. 옛 completed 실패 캐시를 건너뛰는지는 STOP 전 체크 조회가 refresh 로 새로 읽는지로 본다.
+  // refresh 가 캐시를 건너뛰는 동작 자체는 lib/github/gh-budget.spec.ts 가 본다
   test('옛 completed 실패 캐시가 있어도 STOP 전에 새 실행의 성공을 읽는다', async (t) => {
     const c = setup(t)
-    c.env.ORCH_GH_CACHE = '1'
-    c.writeState({ '1': pr({ statusCheckRollup: [check('verify', 'FAILURE')] }) })
-    const module = join(SCRIPTS, 'lib/github/gh.ts')
-    const repo = realpathSync(c.tmp)
-    const code = `import { checkSnapshot } from ${JSON.stringify(module)}; process.chdir(${JSON.stringify(repo)}); if (!checkSnapshot(${JSON.stringify(repo)}, '1', 'abc', false, ['verify']).ok) process.exitCode=1`
-    const seeded = await spawnDone([process.execPath, '--input-type=module', '-e', code], { env: c.env })
-    assert.equal(seeded.code, 0, both(seeded))
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('verify')] }) }, ['--required', 'verify', '1'])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'QUEUE-DONE')
+    assert.ok(c.log().split('\n').some((line) => line.startsWith('checks.rollup 1 abc ') && line.includes('"refresh":true')), c.log())
   })
   test('머지 전 명령 중 같은 HEAD 에 재실행이 시작되면 completed 캐시로 머지하지 않는다', async (t) => {
     const c = setup(t)
@@ -651,7 +646,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
   })
 })
 
-describe('merge_queue 필수 체크', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue 필수 체크', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   test('필수 체크가 나타날 때까지 기다린다. 대기 0 을 완료로 보지 않는다', async (t) => {
     const c = setup(t)
     const p = pr({ statusCheckRollup: [], appear: { left: 8, checks: [check('backend')] } })
@@ -806,7 +801,7 @@ describe('merge_queue 필수 체크', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
   })
 })
 
-describe('merge_queue --require-up-to-date', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue --require-up-to-date', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   test('캐시를 켜도 쓰기 직후 HEAD 와 머지 상태가 늦게 반영되면 다시 조회한다', async (t) => {
     const c = setup(t)
     c.env.ORCH_GH_CACHE = '1'
@@ -835,18 +830,19 @@ describe('merge_queue --require-up-to-date', { skip: !HAS_TOOLS && 'jq 와 bash 
     const p = pr({ url: 'https://ghe.example.com/owner/repo/pull/1', statusCheckRollup: [check('backend')], after_update: [check('backend')] })
     c.writeState({ '1': p, _rules: rules('backend'), _behind: 1 })
     delete c.env.GH_HOST
-    const r = await spawnDone([...NODE, '--repo', c.tmp, '--require-up-to-date', '--threads-cmd', `echo "$GH_HOST" > ${hostSeen}; echo 0`, '1'], {
+    // 스레드 명령이 echo N 이 아니라 실행기가 gh 구현처럼 bash 로 띄운다. 포트 호출의 저장소 호스트는 FAKE_LOG 의 포트 줄로 본다
+    const r = await spawnDone([process.execPath, FUNCTION_RUNNER, '--repo', c.tmp, '--require-up-to-date', '--threads-cmd', `echo "$GH_HOST" > ${hostSeen}; echo 0`, '1'], {
       env: c.env,
     })
     assert.equal(r.code, 0, both(r))
     const api = c
       .log()
       .split('\n')
-      .filter((line) => line.startsWith('api '))
-    for (const endpoint of ['/rules/branches/', '/compare/', '/update-branch', '/files?']) {
-      assert.ok(api.some((line) => line.includes(endpoint)), api.join('\n'))
+      .filter((line) => line.includes('"host":'))
+    for (const method of ['repos.requiredChecks', 'repos.behindBy', 'pulls.updateBranch', 'pulls.files']) {
+      assert.ok(api.some((line) => line.startsWith(`${method} `)), api.join('\n'))
     }
-    for (const line of api) assert.ok(line.startsWith('api --hostname ghe.example.com '), line)
+    for (const line of api) assert.ok(line.includes('"host":"ghe.example.com"'), line)
     assert.equal(readFileSync(hostSeen, 'utf8'), 'ghe.example.com\n')
   })
 
@@ -855,9 +851,9 @@ describe('merge_queue --require-up-to-date', { skip: !HAS_TOOLS && 'jq 와 bash 
     const hostSeen = join(c.tmp, 'threads-host.txt')
     c.env.GH_HOST = 'github.com'
     c.writeState({ '1': pr(), _rules: rules() })
-    const r = await spawnDone([...NODE, '--repo', c.tmp, '--threads-cmd', `echo "$GH_HOST" > ${hostSeen}; echo 0`, '1'], { env: c.env })
+    const r = await spawnDone([process.execPath, FUNCTION_RUNNER, '--repo', c.tmp, '--threads-cmd', `echo "$GH_HOST" > ${hostSeen}; echo 0`, '1'], { env: c.env })
     assert.equal(r.code, 0, both(r))
-    has(c.log(), 'api --hostname git.example.com repos/owner/repo/rules/branches/main')
+    has(c.log(), 'repos.requiredChecks {"host":"git.example.com","slug":"owner/repo"} main')
     assert.equal(readFileSync(hostSeen, 'utf8'), 'git.example.com\n')
   })
 
@@ -914,7 +910,7 @@ function overlapQueue(c: Ctx, judged: Json, extra: string[] = [], behind = 2): P
   return c.runQueue({ '1': p, _behind: behind, ...judged }, [...UP_TO_DATE_OVERLAP, ...extra, '1'])
 }
 
-describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   const settled = () => [{ ...check('backend'), completedAt: new Date(Date.now() - 5 * 60_000).toISOString() }]
 
   test('차례 PR 이 갱신 뒤 체크를 기다리는 동안 준비된 뒤 PR 을 먼저 머지하고 돌아온다', async (t) => {
@@ -1182,7 +1178,7 @@ function allowFailState(...failed: string[]): Json {
   return { '1': pr({ statusCheckRollup: [check('backend'), ...failed.map((name) => check(name, 'FAILURE'))] }) }
 }
 
-describe('merge_queue --allow-fail 과 사용법 오류', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue --allow-fail 과 사용법 오류', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   test('--allow-fail 이 없으면 비필수 체크의 실패로 멈춘다', async (t) => {
     const c = setup(t)
     const r = await c.runQueue(allowFailState('claude-review'), ['--required', 'backend', '1'])
@@ -1281,7 +1277,7 @@ describe('merge_queue --allow-fail 과 사용법 오류', { skip: !HAS_TOOLS && 
   })
 })
 
-describe('merge_queue 보류', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue 보류', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   test('--stop-on-hold 는 첫 보류에서 멈추고 정리를 부르지 않는다', async (t) => {
     const c = setup(t)
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: FAILED }), '2': pr({ headRefName: 'b' }) }, ['--stop-on-hold', '1', '2'])
@@ -1442,7 +1438,7 @@ function config(c: Ctx, body: Json): void {
 const MINE = { number: 7, author: { login: 'me' }, url: 'https://git.example.com/owner/repo/pull/7' }
 const THEIRS = { number: 8, author: { login: 'other' }, url: 'https://git.example.com/owner/repo/pull/8' }
 
-describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   test('대기 중 새로 붙은 보류 줄도 실제 머지 전에 확인한다', async (t) => {
     const c = setup(t)
     const specs = join(c.tmp, '.orch', 'specs')
@@ -1647,7 +1643,7 @@ function alivePid(pid: number): boolean {
   }
 }
 
-describe('merge_queue 신호', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 2 }, () => {
+describe('merge_queue 신호', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 2 }, () => {
   for (const [signal, code] of [
     ['SIGTERM', 143],
     ['SIGINT', 130],
@@ -1669,7 +1665,7 @@ describe('merge_queue 신호', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
         ].join('\n'),
       )
       c.writeState({ '1': pr() })
-      const queue = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', c.tmp, '--threads-cmd', 'echo 0', '1'], {
+      const queue = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_RUNNER, '--repo', c.tmp, '--threads-cmd', 'echo 0', '1'], {
         env: c.env,
         stdio: 'ignore',
       })
@@ -1700,7 +1696,7 @@ describe('merge_queue 신호', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     const c = setup(t)
     const pidFile = join(c.tmp, 'cmd.pid')
     c.writeState({ '1': pr() })
-    const queue = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', c.tmp, '--threads-cmd', 'echo 0', `1:echo $$ > ${pidFile}; exec sleep 300`], {
+    const queue = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_RUNNER, '--repo', c.tmp, '--threads-cmd', 'echo 0', `1:echo $$ > ${pidFile}; exec sleep 300`], {
       env: c.env,
       stdio: 'ignore',
     })
@@ -1812,7 +1808,7 @@ function hookCalls(file: string): number {
   return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((x) => x).length : 0
 }
 
-describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   test('요청을 받으면 보류 없이 update-branch 하고 체크를 다시 기다린 뒤 새 HEAD 에서 다시 판정해 머지한다. 큐를 건 경로와 최신화 설정과 관계없이 같다', async (t) => {
     const variants: string[][] = [[], ['--continue-on-hold'], ['--stop-on-hold'], ['--required', 'backend', '--require-up-to-date'], [...UP_TO_DATE_OVERLAP]]
     for (const extra of variants) {
@@ -1956,7 +1952,7 @@ describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOL
 })
 
 // 상주 루프가 도는 큐에 넘긴 PR(queue/steps/join.ts). merge-with-finish 가 주는 ORCH_QUEUE_JOIN_DIR 를 테스트가 직접 준다
-describe('merge_queue 넘김', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue 넘김', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   const RUN_ID = 'run_t'
   const settled = () => [{ ...check('backend'), completedAt: new Date(Date.now() - 5 * 60_000).toISOString() }]
   // 차례 PR 1 의 필수 체크가 몇 번 조회한 뒤에 나타난다. 가짜 gh 는 그 PR 의 모든 조회에서 수를 줄이고, 차례를 볼 때마다 조회가 여덟 번쯤이다

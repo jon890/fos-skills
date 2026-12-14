@@ -47,6 +47,7 @@ function cases(): Record<string, Input> {
         ],
         git: [{ args: ['--git-common-dir'], code: 128 }, { args: ['worktree', 'list'], stdout: 'worktree <TMP>/repo\nHEAD abc\nbranch refs/heads/main\n\n' }, { args: ['fetch'], code: 0 }, { args: ['rev-parse', '--verify'], stdout: 'abc\n' }, { args: ['cat-file'], code: 0 }, { args: ['merge-tree'], code: 1, stdout: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsrc/conflict.ts\n' }, { code: 1 }],
       },
+      inproc: true,
     }
   }
   const settled = structuredClone(found['two-runs-busy'])

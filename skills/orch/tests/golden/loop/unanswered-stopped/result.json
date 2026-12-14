@@ -12,5 +12,23 @@
     "state/questions-seen.json": "{\"r\": {\"q\": 1794268800}}\n",
     "state/unanswered/r.json": "{\"hash\":\"ecdcb213e02a9c3c73f2c376e58590249d30e1db6af461f1f97a9bf0d327e512\",\"ids\":[\"q\"]}",
     "state/wait-important-lost.json": "{\n \"r\": {}\n}\n"
-  }
+  },
+  "ghCalls": [
+    {
+      "args": [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        "200",
+        "--json",
+        "number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "repoFromCwd": false
+      }
+    }
+  ]
 }

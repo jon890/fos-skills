@@ -11,7 +11,7 @@ import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { declinedAnswer } from '../lib/pr/merge-readiness.ts'
 import { gateLines } from './gate.ts'
-import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
 import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from '../../tests/fixtures/codex-review.ts'
 
@@ -27,7 +27,6 @@ type Ctx = { tmp: string; env: NodeJS.ProcessEnv; writeState: (state: Json) => v
 let bindir = ''
 before(() => {
   bindir = mkdtempSync(join(tmpdir(), 'queue-gate-bin-'))
-  writeNodeBin(bindir, 'gh', FAKE_GH)
   writeNodeBin(bindir, 'git', FAKE_GIT)
   writeNodeBin(bindir, 'orca', `
     const fs = require('node:fs')
@@ -144,7 +143,7 @@ function queueReason(r: Done): string {
   return line.replace(/^(STOP|CONFLICT) 1 /, '')
 }
 
-describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('orch queue gate', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   test('통과하면 GATE-OK 한 줄과 종료 코드 0 이다', async (t) => {
     const c = setup(t)
     const r = await gate(c, { '1': pr() }, 0)
@@ -430,18 +429,12 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       c.writeState(state)
       const entry = new URL(`../../scripts/queue/${mode === 'gate' ? 'gate' : 'merge_queue'}.ts`, import.meta.url).href
       const fake = new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url).href
+      // 머지 큐는 가짜 상태를 메모리 모델로 옮겨 돈다(withFakeState). _quota_api 의 저장소 응답도 메모리 모델이 답한다
       const run = `
-        import { readFileSync } from 'node:fs';
         import { main } from ${JSON.stringify(entry)};
-        import { statefulRun } from ${JSON.stringify(fake)};
+        import { statefulRun, withFakeState } from ${JSON.stringify(fake)};
         Date.now = () => Date.parse(${JSON.stringify(now)});
-        const api = JSON.parse(readFileSync(process.env.FAKE_STATE, 'utf8'))._quota_api;
-        const fallback = statefulRun(true);
-        process.exitCode = await main(process.argv.slice(1), (argv, opts) => {
-          const key = argv.find((arg) => arg.startsWith('repos/owner/repo/'))?.slice('repos/owner/repo/'.length);
-          if (key && Object.hasOwn(api, key)) return { code: 0, stdout: JSON.stringify(api[key]), stderr: '', timedOut: false };
-          return fallback(argv, opts);
-        });`
+        process.exitCode = await withFakeState('0', () => main(process.argv.slice(1), statefulRun(true)));`
       return spawnDone([process.execPath, '--input-type=module', '--eval', run, '--', '--repo', c.tmp, '--threads-cmd', 'echo 0',
         ...(mode === 'queue' ? ['--no-sweep', '--stop-on-hold', '--review-timeout', '0'] : []), ...flags, '1'], { env: c.env })
     }
@@ -623,7 +616,7 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
       assert.equal(q.code, 0, both(q))
       assert.match(q.stdout, new RegExp(`경고: 1 ${NOTE}`))
       assert.doesNotMatch(q.stdout, /실패를 허용한 체크 claude-review/)
-      assert.match(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge/)
+      assert.match(readFileSync(c.env.FAKE_LOG!, 'utf8'), /^pulls\.merge 1 /m)
     })
   })
 

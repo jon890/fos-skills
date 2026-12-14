@@ -1,34 +1,33 @@
 // 큐의 판정 함수는 별도 환경에서 실행하고 GitHub 는 메모리 모델, git 가짜는 같은 프로세스의 함수로 부른다.
-// 실제 CLI 와 신호 경계 테스트는 merge_queue.ts 를 직접 실행한다(가짜 gh 실행 파일. PR4 가 바꾼다).
+// 실제 CLI 와 신호 경계 테스트는 merge_queue.ts 를 직접 실행한다. GitHub 에 닿지 않는 사례(사용법, 신호, 종료 코드)만 그렇게 본다.
 //
 // serve 와 직접 실행 갈래는 FAKE_STATE 의 가짜 상태를 memoryFromFakeState 로 옮겨 withGitHub(memory, () => main(argv, runner)) 를 부른다.
 // 포트 호출은 한 줄에 하나씩 `<메서드> <인자>`(github-memory.ts 의 portCallLine)로 FAKE_LOG 에 적는다. 끝나면 바뀐 가짜 상태를 FAKE_STATE 에 되돌려 쓴다.
-// 포트를 거치지 않은 gh 호출(아직 옮기지 않은 영역)은 argv 를 FAKE_GH_CALLS 에 적고 지금처럼 FAKE_GH 본문 함수가 답한다.
+// 포트를 거치지 않은 gh 호출은 argv 를 FAKE_GH_CALLS 에 적고 종료 코드 97 로 끝난다. 테스트는 그 파일이 비었는지 본다.
 import * as fs from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ghPort } from '../../scripts/lib/github/gh-port.ts'
 import { withGitHub } from '../../scripts/lib/github/port.ts'
-import { main } from '../../scripts/queue/merge_queue.ts'
+import { main, onSignal } from '../../scripts/queue/merge_queue.ts'
 import { runProcess } from '../../scripts/lib/proc.ts'
 import type { RunOptions, RunResult } from '../../scripts/lib/proc.ts'
-import { FAKE_GH, FAKE_GIT } from './merge-queue-fakes.ts'
+import { FAKE_GIT } from './merge-queue-fakes.ts'
 import { resetEntry } from './entry-reset.ts'
 import { fakeStateFromMemory, memoryFromFakeState, portCallLine } from './github-memory.ts'
 import type { FakeStateGitHub } from './github-memory.ts'
 
 const require = createRequire(import.meta.url)
-const bodies = {
-  gh: new Function('require', 'process', FAKE_GH),
-  git: new Function('require', 'process', FAKE_GIT),
-}
+const gitBody = new Function('require', 'process', FAKE_GIT)
 
-// 실행 파일과 같은 본문에 argv, 환경, 출력, 종료 경계만 제공한다. 상태 파일과 jq 는 실제로 쓴다.
+// 가짜 git 은 실행 파일과 같은 본문에 argv, 환경, 출력, 종료 경계만 제공한다. 상태 파일은 실제로 쓴다.
+// gh 는 띄우지 않는다. 포트를 거치지 않은 gh 호출이라 종료 코드 97 로 끝낸다
 export function statefulRun(fakeGit: boolean) {
   return (argv: string[], opts: RunOptions = {}): RunResult => {
     const command = basename(argv[0])
-    if (command !== 'gh' && !(command === 'git' && fakeGit)) return runProcess(argv, opts)
+    if (command === 'gh') return { code: 97, stdout: '', stderr: `머지 큐 실행기는 gh 를 띄우지 않는다: ${argv.slice(1).join(' ')}\n`, timedOut: false }
+    if (!(command === 'git' && fakeGit)) return runProcess(argv, opts)
     let stdout = ''
     let stderr = ''
     let code = 0
@@ -44,7 +43,7 @@ export function statefulRun(fakeGit: boolean) {
       },
     }
     try {
-      bodies[command as keyof typeof bodies]((name: string) => name === 'node:fs' ? fakeFs : require(name), {
+      gitBody((name: string) => name === 'node:fs' ? fakeFs : require(name), {
         argv: [process.execPath, argv[0], ...argv.slice(1)],
         env: { ...process.env, ...opts.env },
         exit(status = 0) { code = status; throw exited },
@@ -59,7 +58,7 @@ export function statefulRun(fakeGit: boolean) {
   }
 }
 
-// 포트를 거치지 않은 gh argv 를 FAKE_GH_CALLS 에 적고 가짜 gh 본문이 답한다. git 은 fakeGit 이면 가짜다
+// 포트를 거치지 않은 gh argv 를 FAKE_GH_CALLS 에 적는다(statefulRun 이 97 로 끝낸다). git 은 fakeGit 이면 가짜다
 export function portRunner(fakeGit: boolean) {
   const run = statefulRun(fakeGit)
   return (argv: string[], opts?: RunOptions): RunResult => {
@@ -110,7 +109,10 @@ export async function serve(argv: string[]): Promise<number> {
   return runQueue(argv)
 }
 
+// 직접 실행하면 진입점처럼 신호 처리기를 건다. 신호 테스트가 메모리 모델로 큐를 띄워 끊는다
 if (import.meta.main || (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.on('SIGTERM', onSignal)
+  process.on('SIGINT', onSignal)
   runQueue(process.argv.slice(2)).then(
     (code) => { process.exitCode = code },
     (error) => { console.error(error); process.exitCode = 1 },

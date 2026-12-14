@@ -13,5 +13,53 @@
     "state/questions-seen.json": "{\"r\": {}}\n",
     "state/unanswered/r.json": "{\"hash\":\"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\"ids\":[]}",
     "state/wait-important-lost.json": "{\n \"r\": {}\n}\n"
-  }
+  },
+  "ghCalls": [
+    {
+      "args": [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        "200",
+        "--json",
+        "number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "repoFromCwd": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/rules/branches/main",
+        "--jq",
+        "[.[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks[].context] | unique | tojson"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--base",
+        "main",
+        "--limit",
+        "200",
+        "--json",
+        "number,title,headRefName,headRefOid,isCrossRepository,isDraft,author,url"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo"
+      }
+    }
+  ]
 }

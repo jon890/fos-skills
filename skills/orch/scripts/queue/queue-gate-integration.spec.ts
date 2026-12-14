@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
 import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
 
 const GATE_RUNNER = fileURLToPath(new URL('../../tests/fixtures/gate-memory-run.ts', import.meta.url))
@@ -23,7 +23,6 @@ type Ctx = { tmp: string; env: NodeJS.ProcessEnv; writeState: (state: Json) => v
 let bindir = ''
 before(() => {
   bindir = mkdtempSync(join(tmpdir(), 'queue-gate-it-bin-'))
-  writeNodeBin(bindir, 'gh', FAKE_GH)
   writeNodeBin(bindir, 'git', FAKE_GIT)
   writeNodeBin(bindir, 'orca', `console.log(JSON.stringify({ok:true,result:process.argv.includes('run-current') ? {run:null} : {message:{id:'notice'}}}))`)
 })
@@ -111,7 +110,7 @@ function gateReason(r: Done): string {
   return r.stdout.split('\n').filter((line) => line.startsWith('  ')).map((line) => line.trim()).join('; ')
 }
 
-describe('통합 테스트 기록 머지 전 검사', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('통합 테스트 기록 머지 전 검사', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   test('통합 테스트 규칙이 없으면 계획 폴더만 확인하고 GATE-OK 한 줄을 낸다', async (t) => {
     const c = setup(t, null)
     const r = await gate(c, { '1': pr({ body: '' }) })

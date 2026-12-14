@@ -61,6 +61,19 @@ export function queueCases(): Record<string, Input> {
       args: ['--keep-branch', '--require-up-to-date'],
       before: [{ args: [`repos/o/r/compare/main...${HEAD}`], stdout: '0\n' }],
     }),
+    // 체크가 실패해 머지하지 않고 멈춘다(옛 실행 파일 갈래의 queue/ci-failure 를 옮겼다)
+    'queue-port/ci-failure': queue({
+      args: ['--keep-branch'],
+      before: [{ args: ['--json', 'statusCheckRollup,headRefOid'], stdout: json({ statusCheckRollup: [{ name: 'Tests', status: 'COMPLETED', conclusion: 'FAILURE', completedAt: '2026-01-01T00:00:00Z' }], headRefOid: HEAD }) }],
+    }),
+    // base 와 충돌해 머지하지 않고 멈춘다(옛 queue/conflict 를 옮겼다)
+    'queue-port/conflict': queue({
+      args: ['--keep-branch'],
+      before: [
+        { args: ['--json', 'state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit'], stdout: json({ state: 'OPEN', headRefOid: HEAD, headRefName: 'feat', baseRefName: 'main', mergeable: 'CONFLICTING', mergeCommit: null }) },
+        { args: ['--json', 'mergeable'], stdout: 'CONFLICTING\n' },
+      ],
+    }),
     // 머지된 PR 을 읽어 마무리한다
     'finish/merged': {
       script: 'queue/finish-pr.ts', args: ['1', '--repo', '<TMP>/repo', '--worker-done-timeout', '0', '--merge-timeout', '1', '--poll-interval', '1'],

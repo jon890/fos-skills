@@ -59,14 +59,7 @@ if (args[0] === 'terminal' && args[1] === 'list') answer(true, { terminals: [] }
 process.exit(3)
 `
 
-// pr list 에 prs.json 을, api user 에 me 를 내는 가짜 gh.
-const FAKE_GH = `const fs = require('node:fs')
-const args = process.argv.slice(2)
-if (process.env.GH_FAILS) process.exit(1)
-if (args[0] === 'api' && args[1] === 'user') fs.writeSync(1, 'me\\n')
-else if (args[0] === 'pr' && args[1] === 'list') fs.writeSync(1, fs.readFileSync(process.env.FAKE_PRS, 'utf8'))
-else process.exit(3)
-`
+// GitHub 는 실행기(tests/fixtures/notify-conflicts-run.ts)의 메모리 모델이다. pr list 는 prs.json, 로그인은 me, GH_FAILS 면 모든 조회가 실패한다.
 
 // launch-worker 대역. 후속 지시가 거절된 끝난 dispatch 를 다시 띄우는 자리다. FAKE_OUT 을 내고 FAKE_EXIT(없으면 1)로 끝난다.
 const FAKE_LAUNCH = [
@@ -245,21 +238,16 @@ beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'notify-conflicts-')))
   sendLog = join(tmp, 'send.jsonl')
   hookLog = join(tmp, 'hooks.jsonl')
-  for (const [name, body] of [
-    ['orca', FAKE_ORCA],
-    ['gh', FAKE_GH],
-  ]) {
-    linkBin(tmp, name, body)
-  }
+  linkBin(tmp, 'orca', FAKE_ORCA)
   writeFileSync(join(tmp, 'launch.ts'), FAKE_LAUNCH)
   writeFileSync(join(tmp, 'state.json'), '{}')
   env = {
     ...gitEnv(),
-    // 가짜 orca 와 gh 의 #! 줄이 이 테스트의 node 를 쓰게 한다
+    // 가짜 orca 의 #! 줄이 이 테스트의 node 를 쓰게 한다
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     GIT_CEILING_DIRECTORIES: tmp,
     ORCA: join(tmp, 'orca'),
-    GH: join(tmp, 'gh'),
+    GH: join(tmp, 'no-gh'),
     LAUNCH_WORKER: join(tmp, 'launch.ts'),
     SEND_STATE: join(tmp, 'send.json'),
     // 메인 가드가 쓰는 결정 대기 기록과 보내기 대기 기록을 이 머신의 폴더에 쓰지 않는다
@@ -709,18 +697,18 @@ describe('실제 notify CLI 대표 경계', () => {
     assert.match(bad.stderr, /사용법:/)
   })
 
+  // GitHub 에 닿는 경계는 실행기를 프로세스로 띄워 메모리 모델로 본다
   test('충돌 없음은 0, 충돌과 알림은 1, 조회 실패는 2 다', () => {
-    env.ORCH_GH_CACHE = '0' // 이 대표 사례 안에서만 바꾼 PR 목록을 매번 읽는다.
     prs()
-    const clear = notifyWith(SCRIPT, [])
+    const clear = notifyWith(FUNCTION_SCRIPT, [])
     assert.equal(clear.code, 0, clear.both)
     assert.match(clear.stdout, /충돌한 열린 PR 이 없다/)
     setupConflict()
-    const conflict = notifyWith(SCRIPT, [])
+    const conflict = notifyWith(FUNCTION_SCRIPT, [])
     assert.equal(conflict.code, 1, conflict.both)
     assert.match(conflict.stdout, /#7 CONFLICTING feat: a\.txt/)
     env.GH_FAILS = '1'
-    assert.equal(notifyWith(SCRIPT, []).code, 2)
+    assert.equal(notifyWith(FUNCTION_SCRIPT, []).code, 2)
   })
 })
 

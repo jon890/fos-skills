@@ -12,10 +12,9 @@ import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { copyRepo, git as templateGit, GIT_ISOLATION, templateRepo } from '../../../../modules/testkit/git.ts'
 import type { Repo } from '../../../../modules/testkit/git.ts'
-import { FAKE_GH, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { HAS_TOOLS, spawnDone } from '../../tests/fixtures/merge-queue-fakes.ts'
 import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
 
-const SCRIPT = fileURLToPath(new URL('./merge_queue.ts', import.meta.url))
 const FUNCTION_RUNNER = fileURLToPath(new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url))
 const SUCCESS = { status: 'COMPLETED', conclusion: 'SUCCESS' }
 const CI = { name: 'CI', ...SUCCESS }
@@ -41,7 +40,6 @@ let bindir = ''
 let template: Repo
 before(() => {
   bindir = mkdtempSync(join(tmpdir(), 'merge-queue-overlap-bin-'))
-  writeNodeBin(bindir, 'gh', FAKE_GH)
   // testkit 의 빈 초기 커밋 위에 이 묶음의 공통 파일을 한 번만 만든다.
   template = templateRepo()
   writeFileSync(join(template.dir, 'a.txt'), FIVE)
@@ -178,7 +176,7 @@ function patchPr(c: Ctx, fields: Json, behind?: number): void {
   c.writeState(state)
 }
 
-describe('merge_queue 겹침', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue 겹침', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   test('--stop-on-overlap 은 겹친 파일만 찍고 멈춘다', async (t) => {
     const c = setup(t)
     c.branches({ 'a.txt': `${FIVE}feat\n`, 'c.txt': 'c\n' }, { 'a.txt': `main\n${FIVE}` })
@@ -254,7 +252,7 @@ describe('merge_queue 겹침', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     assert.equal(c.worktreeCount(), 1)
   })
 })
-describe('merge_queue 합친 사본 검사', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue 합친 사본 검사', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   test('합친 사본의 실경로에서 검사하고 TMPDIR 도 실경로로 준다. 끝나면 사본을 지운다', async (t) => {
     const c = setup(t)
     c.branches({ 'a.txt': `${FIVE}feat\n` }, { 'a.txt': `main\n${FIVE}` })
@@ -448,7 +446,8 @@ describe('merge_queue 합친 사본 검사', { skip: !HAS_TOOLS && 'jq 와 bash 
       'setInterval(() => {}, 1000)',
     ].join('\n'))
     const args = ['--repo', c.repo, '--threads-cmd', 'echo 0', '--no-sweep', '1']
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], { env: c.env, stdio: 'ignore' })
+    // 실행기를 프로세스로 띄워 진입점처럼 신호 처리기를 걸고 GitHub 는 메모리 모델로 둔다
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_RUNNER, ...args], { env: c.env, stdio: 'ignore' })
     const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)))
     const deadline = Date.now() + 30_000
     while (!(existsSync(seen) && readFileSync(seen, 'utf8').trim()) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
@@ -472,7 +471,7 @@ describe('merge_queue 합친 사본 검사', { skip: !HAS_TOOLS && 'jq 와 bash 
   })
 })
 
-describe('merge_queue 문서 PR 갱신', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue 문서 PR 갱신', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   // update-branch 가 돌려줄 실제 커밋을 준비한다. 처음 조회하는 PR HEAD 는 갱신 전 값이다
   function docsOverlap(c: Ctx, clean = 'CLEAN'): void {
     c.branches({ 'a.txt': `${FIVE}feat\n` }, { 'a.txt': `main\n${FIVE}` })
@@ -524,7 +523,7 @@ describe('merge_queue 문서 PR 갱신', { skip: !HAS_TOOLS && 'jq 와 bash 가 
   })
 })
 
-describe('merge_queue 와 진짜 판정 명령', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue 와 진짜 판정 명령', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   function judgeQueue(c: Ctx, extra: string[] = []): Promise<Done> {
     return c.runQueue(['--required', 'CI', '--require-up-to-date', '--up-to-date-when', 'overlap', ...extra])
   }
@@ -583,7 +582,7 @@ describe('merge_queue 와 진짜 판정 명령', { skip: !HAS_TOOLS && 'jq 와 b
 })
 
 // 계약 머리 자동 합치기(lib/pr/contract-merge.ts). 차례가 온 PR 이 뒤처졌고 충돌 파일이 계약 파일뿐이면 update-branch 대신 로컬에서 합쳐 push 한다
-describe('merge_queue 계약 머리 자동 합치기', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue 계약 머리 자동 합치기', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   const RESOLVE = "printf 'version: 3\\n' > contracts/a.yaml && git add contracts/a.yaml"
   // 설정은 branches 뒤에 쓴다. 먼저 쓰면 feat 커밋에 들어가 main 으로 돌아올 때 사라진다
   function contracts(c: Ctx, command = RESOLVE): void {
@@ -641,7 +640,7 @@ describe('merge_queue 계약 머리 자동 합치기', { skip: !HAS_TOOLS && 'jq
   })
 })
 
-describe('merge_queue 검사 중 들어온 기준 브랜치 합치기', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
+describe('merge_queue 검사 중 들어온 기준 브랜치 합치기', { skip: !HAS_TOOLS && 'bash 가 필요하다', concurrency: 4 }, () => {
   // 검사하던 HEAD 위에 base 를 합친 merge 커밋을 만든다(push 는 하지 않는다). committer 로 누가 만들었는지 흉내 낸다.
   // GitHub 의 update-branch 는 committer 가 noreply@github.com(web-flow)이고, worker 가 로컬에서 합치면 자기 주소다
   function baseMerge(c: Ctx, committer: string): string {
