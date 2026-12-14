@@ -48,6 +48,7 @@
 //     HEAVY_STATE_WAIT  맥 상태(까닭 cpu) 대기를 넘기기까지(초). 기본 1800
 //     ORCH_CAPACITY_FORCE  테스트용. 맥 상태를 재지 않고 open, cpu, memory 로 정한다(lib/machine/machine-capacity.ts)
 //     HEAVY_EXCLUSIVE   1 이면 혼자 실행한다(--exclusive 와 같다)
+//     HEAVY_LOCAL       1 이면 원격 대상이어도 원격 인스턴스로 보내지 않고 이 맥에서 돈다. run-tests.ts 가 플러그인 검사와 --local 에 준다
 //     HEAVY_POLL        자리와 wait_idle 을 다시 보는 간격(초). 기본 5
 //     HEAVY_PROGRESS_SEC  맥 공용 대기열에서 차례를 기다리는 동안 진행 줄을 다시 내는 간격(초). 기본 60.
 //                       줄은 "heavy-slot: <n>분째 차례를 기다린다(앞 <m>개, <이유>)" 다.
@@ -1052,8 +1053,9 @@ async function main(argv: string[]): Promise<number> {
     process.stderr.write(`heavy-slot: ${e.message}\n`)
     return 2
   }
-  const target: Target = remoteTarget(parts(args.command), remote, localOnly)
+  const target: Target = remoteTarget(parts(args.command), remote, localOnly, process.env.HEAVY_LOCAL === '1')
   if (!target.remote && target.why === 'local-only') process.stderr.write('heavy-slot: heavy.local_only 에 맞아 원격으로 보내지 않는다\n')
+  if (!target.remote && target.why === 'forced-local') process.stderr.write('heavy-slot: HEAVY_LOCAL=1 이라 원격으로 보내지 않는다\n')
   let plan: RemotePlan | null = null
   if (target.remote && remote && worktree) {
     const sent = remoteArgv(args.command, worktree, cwd)

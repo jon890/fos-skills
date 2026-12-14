@@ -34,7 +34,6 @@
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
 import { existsSync } from 'node:fs'
-import { resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { orchWord } from '../lib/commands.ts'
@@ -52,9 +51,10 @@ import { loopStatus, registeredRuns } from '../lib/coordinator/loop.ts'
 import { findMain } from '../lib/coordinator/main-coordinator.ts'
 import { readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand } from '../lib/coordinator/main-guard.ts'
 import { listRequests, openRequests } from '../lib/coordinator/requests.ts'
-import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine, worktreeOf } from '../lib/advance/movement.ts'
+import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine } from '../lib/advance/movement.ts'
 import { boardPath } from '../lib/board/board-file.ts'
 import { workerRows } from '../lib/worker/workers.ts'
+import { ownWorktree } from '../lib/worker/worktree-scope.ts'
 import { oldWorkerReports } from '../loop/takeover.ts'
 
 const USAGE = '사용법: orch-status.ts --repo DIR [--run ID]...'
@@ -63,16 +63,6 @@ class Usage extends Error {}
 
 function out(line: string): void {
   process.stdout.write(`${line}\n`)
-}
-
-// worker 행의 워크트리가 이 저장소의 것인가. Run 하나가 여러 저장소의 worker 를 맡을 수 있어(ADR-035) Run 의 행을 그대로 세면
-// 다른 저장소의 worker 를 이 저장소 설정과 화면 기록으로 판정하게 된다. 폴더가 있으면 그 주 checkout 으로, 없으면 경로 접두로 가린다
-function ownWorktree(repo: string, row: Record<string, unknown>): boolean {
-  const path = worktreeOf(row)
-  if (!path) return false
-  const full = resolve(path)
-  if (existsSync(full)) return mainCheckout(full) === repo
-  return full === repo || full.startsWith(repo + sep)
 }
 
 function runsOf(repo: string, given: string[]): string[] {

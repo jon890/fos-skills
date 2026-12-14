@@ -200,12 +200,14 @@ describe('원격으로 보낼지 정하기', () => {
     assert.deepEqual(sshCalls(), [])
   })
 
-  test('remoteTarget 판정: 없음, 대상 아님, local_only, 대상', () => {
+  test('remoteTarget 판정: 없음, 대상 아님, local_only, 대상, HEAVY_LOCAL 로 이 맥 강제', () => {
     const remote = remoteSettings(REMOTE)
     assert.deepEqual(remoteTarget(['./check.sh'], null, []), { remote: false, why: 'off' })
     assert.deepEqual(remoteTarget(['make'], remote, []), { remote: false, why: 'not-target' })
     assert.deepEqual(remoteTarget(['./check.sh'], remote, [/check/]), { remote: false, why: 'local-only' })
     assert.deepEqual(remoteTarget(['./check.sh'], remote, []), { remote: true })
+    assert.deepEqual(remoteTarget(['./check.sh'], remote, [], true), { remote: false, why: 'forced-local' })
+    assert.deepEqual(remoteTarget(['make'], remote, [], true), { remote: false, why: 'not-target' })
     assert.equal(remoteSettings({}), null)
     assert.equal(remoteSettings(REMOTE)?.when, 'always')
     assert.equal(remoteSettings(REMOTE)?.slots, 2)

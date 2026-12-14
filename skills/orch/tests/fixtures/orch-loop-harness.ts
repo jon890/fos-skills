@@ -414,6 +414,26 @@ export function failingPs(): NodeJS.ProcessEnv {
   return { PATH: `${dir}${delimiter}${env.PATH ?? ''}` }
 }
 
+// 실제 ps 를 부르는 가짜 ps. 환경 변수 FAKE_PS_HOLD(파일 경로)가 있으면 그 프로세스의 첫 ps 호출에서 <경로>.entered 를 만들고
+// <경로>.release 가 생길 때까지 기다린다. --stop 이 등록을 뺀 뒤 루프 프로세스를 확인하는 자리에서 멈춘다(확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다)
+const HOLDING_PS = `const fs = require('node:fs')
+const { spawnSync } = require('node:child_process')
+const hold = process.env.FAKE_PS_HOLD
+if (hold && !fs.existsSync(hold + '.entered')) {
+  fs.writeFileSync(hold + '.entered', '')
+  while (!fs.existsSync(hold + '.release')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+}
+const done = spawnSync('/bin/ps', process.argv.slice(2), { stdio: 'inherit' })
+process.exit(done.status ?? 1)
+`
+
+// 위 가짜 ps 를 PATH 앞에 두고 hold 에서 멈추게 하는 환경
+export function holdingPs(hold: string): NodeJS.ProcessEnv {
+  const dir = join(tmp, 'holding-ps-bin')
+  linkBin(dir, 'ps', HOLDING_PS)
+  return { PATH: `${dir}${delimiter}${env.PATH ?? ''}`, FAKE_PS_HOLD: hold }
+}
+
 export async function waitDead(pids: number[], ms: number): Promise<void> {
   const until = Date.now() + ms
   while (pids.some(pidAlive) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50))

@@ -756,25 +756,56 @@ describe('merge-with-finish --run', { skip: !HAS_BASH && 'bash 가 필요하다'
     assert.equal(count(r.stderr, '경고: 정리 단계가 Run 으로 한정되지 않는다'), 1, both(r))
   })
 
-  test('명령줄에 Run 이 없으면 finish.run 을 정리 단계에 넘긴다', async (t) => {
+  test('명령줄에 Run 이 없으면 finish.run 을 정리 단계와 마무리 명령줄에 넘긴다', async (t) => {
     const c = setup(t)
     c.writeConfig({ finish: { run: 'run_cfg' }, queue: { sweep_args: ['--close-own-taken-over'] } })
-    const r = await c.wrap(['--repo', c.tmp, '--no-finish', '449'])
+    const r = await c.wrap(['--repo', c.tmp, '449'])
     assert.equal(r.code, 0, both(r))
     const [line] = await c.lines('queue')
     has(line, '--sweep-arg --run --sweep-arg run_cfg')
     has(line, '--sweep-arg --close-own-taken-over')
     lacks(r.stderr, '경고:')
+    assert.equal(count((await c.finishes(1))['449'], '--run run_cfg'), 1)
   })
 
-  test('명령줄의 Run 이 finish.run 보다 우선한다', async (t) => {
+  test('명령줄의 Run 이 finish.run 보다 우선하고 마무리 명령줄에는 한 번만 간다', async (t) => {
     const c = setup(t)
     c.writeConfig({ finish: { run: 'run_cfg' } })
-    const r = await c.wrap(['--run', 'run_cli', '--repo', c.tmp, '--no-finish', '449'])
+    const r = await c.wrap(['--run', 'run_cli', '--repo', c.tmp, '449'])
     assert.equal(r.code, 0, both(r))
     const [line] = await c.lines('queue')
     has(line, '--sweep-arg --run --sweep-arg run_cli')
     lacks(line, 'run_cfg')
+    const finish = (await c.finishes(1))['449']
+    assert.equal(count(finish, '--run '), 1, finish)
+    has(finish, '--run run_cli')
+  })
+
+  test('--run=값 꼴로 준 마무리 인자나 정리 인자의 Run 이 있으면 finish.run 을 마무리 명령줄에 더하지 않는다', async (t) => {
+    const c = setup(t)
+    c.writeConfig({ finish: { run: 'run_cfg' } })
+    const r = await c.wrap(['--repo', c.tmp, '--no-sweep', '--finish-arg=--run=run_cli', '449'])
+    assert.equal(r.code, 0, both(r))
+    const finish = (await c.finishes(1))['449']
+    has(finish, '--run=run_cli')
+    lacks(finish, 'run_cfg')
+    c.reset()
+    c.writeConfig({ finish: { run: 'run_cfg' } })
+    const swept = await c.wrap(['--repo', c.tmp, '--sweep-arg', '--run=run_sweep', '449'])
+    assert.equal(swept.code, 0, both(swept))
+    lacks((await c.finishes(1))['449'], 'run_cfg')
+  })
+
+  // 정리 인자의 Run 을 마무리에 넘기면 마무리가 스스로 읽는 finish.run 과 다른 Run 을 쓰게 되는 동작 변경이다
+  test('정리 인자로만 준 Run 은 finish.run 이 있어도 마무리 명령줄에 넘기지 않는다', async (t) => {
+    const c = setup(t)
+    c.writeConfig({ finish: { run: 'run_cfg' } })
+    const r = await c.wrap(['--repo', c.tmp, '--sweep-arg', '--run', '--sweep-arg', 'run_sweep', '449'])
+    assert.equal(r.code, 0, both(r))
+    const [line] = await c.lines('queue')
+    assert.equal(count(line, '--sweep-arg --run'), 1, line)
+    has(line, '--sweep-arg --run --sweep-arg run_sweep')
+    lacks((await c.finishes(1))['449'], '--run')
   })
 
   // 2026-11-02: queue.sweep_args 에 --close-own-taken-over 만 둔 저장소에서 --run 없이 건 큐의 정리가 사용법 오류로 끝났다

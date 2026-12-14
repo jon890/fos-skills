@@ -87,6 +87,7 @@ orch config set heavy.local_only '["test:visual"]' --json
 - 원격 임시 폴더에는 보낸 파일을 추적하는 git 저장소를 새로 만든다(커밋과 기준 브랜치는 없다). `git ls-files` 를 보는 검사는 맥과 같게 돌고, `run-tests.ts --changed` 는 대기열로 다시 띄울 때 고른 목록을 인자로 넘겨 원격에서도 같은 것을 돈다.
 - 원격 검사의 `TMPDIR` 은 끝나면 함께 지우는 원격 임시 폴더다. 원격에서 돈 `run-tests.ts` 가 실패하면 실패한 테스트의 로그를 `원격 로그 <파일>:` 아래에 내므로 맥 출력에서 원인을 본다.
 - `heavy.local_only` 에 맞는 macOS 전용 검사(화면 비교처럼 macOS 에서만 같은 결과가 나오는 검사)는 원격 대상이어도 맥에서 돈다.
+- 부른 쪽이 `HEAVY_LOCAL=1` 을 주면 원격 대상이어도 맥에서 돈다. `run-tests.ts --changed` 는 플러그인 검사(`claude` 가 필요하다)가 들었거나 `--local` 을 받았을 때 이 값을 준다.
 
 시도마다 `<orch 루트>/state/remote-runs.jsonl` 에 저장소, 별칭, 실제 호스트, 명령, 결과가 남는다.
 `orch doctor` 는 별칭이 ssh 설정에 없으면 `REMOTE-ALIAS-MISSING` 을, 원격 인스턴스에 필요한 준비(접속, node, 의존성, 비밀값 이름, JDK, 브라우저, Gradle 캐시)를 `REMOTE-READY` 목록으로 낸다. 그 목록으로 인스턴스를 맡은 저장소의 메인 세션에 준비를 요청한다.

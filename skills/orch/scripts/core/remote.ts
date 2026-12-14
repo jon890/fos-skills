@@ -49,12 +49,14 @@ export function remoteSettings(body: unknown): Remote | null {
 }
 
 // 명령 조각(heavy-slot 의 분류와 같은 나누기)이 원격 대상인지. 이유는 기록과 출력에 쓴다
-export type Target = { remote: true } | { remote: false; why: 'off' | 'not-target' | 'local-only' }
+export type Target = { remote: true } | { remote: false; why: 'off' | 'not-target' | 'local-only' | 'forced-local' }
 
-export function remoteTarget(pieces: string[], remote: Remote | null, localOnly: RegExp[]): Target {
+// forceLocal 은 부른 쪽이 HEAVY_LOCAL=1 로 이 맥에서 돌라고 한 경우다(claude 가 필요한 플러그인 검사, 이 맥의 실측)
+export function remoteTarget(pieces: string[], remote: Remote | null, localOnly: RegExp[], forceLocal = false): Target {
   if (!remote) return { remote: false, why: 'off' }
   const any = (patterns: RegExp[]) => pieces.some((piece) => patterns.some((pattern) => pattern.test(piece)))
   if (!any(remote.commands)) return { remote: false, why: 'not-target' }
   if (any(localOnly)) return { remote: false, why: 'local-only' }
+  if (forceLocal) return { remote: false, why: 'forced-local' }
   return { remote: true }
 }

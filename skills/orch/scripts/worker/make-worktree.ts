@@ -151,7 +151,7 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
   return 0
 }
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   let values
   try {
     const options = {
@@ -198,4 +198,5 @@ function main(argv: string[]): number {
   }
 }
 
-process.exitCode = main(process.argv.slice(2))
+// 직접 실행할 때만 돈다. 테스트는 main 을 import 해 부른다
+if (import.meta.main) process.exitCode = main(process.argv.slice(2))

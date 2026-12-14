@@ -26,7 +26,7 @@ import { emit, short } from '../lib/output.ts'
 import { discoverAll, discoverSessions, handover } from '../lib/worker/sessions.ts'
 
 const USAGE = '사용법: adopt-sessions.ts [--repo DIR] [--json] [--apply TERMINAL --run RUN [--spec FILE]]'
-async function main(): Promise<number> {
+export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const options = {
     ...MAIN_GUARD_OPTIONS,
     repo: { type: 'string' },
@@ -38,7 +38,7 @@ async function main(): Promise<number> {
   } as const
   let values
   try {
-    values = parseArgs({ args: expandArgs(process.argv.slice(2), options), options }).values
+    values = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (error) {
     process.stderr.write(`${USAGE}\n${(error as Error).message}\n`)
     return 2
@@ -121,4 +121,5 @@ async function main(): Promise<number> {
     return 1
   }
 }
-process.exitCode = await main()
+// 직접 실행할 때만 돈다. 테스트는 main 을 import 해 부른다
+if (import.meta.main) process.exitCode = await main()

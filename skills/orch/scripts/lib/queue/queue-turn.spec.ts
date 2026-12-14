@@ -77,6 +77,27 @@ describe('기록', () => {
       ],
     )
   })
+
+  test('run 이 있는 기록은 그대로 읽고, run 이 없거나 빈 문자열이거나 숫자인 옛 기록은 필드 없이 읽는다', () => {
+    writeTurn(repo, turn({ run: 'run_x' }))
+    writeFileSync(join(turnDir(repo), '7.json'), JSON.stringify(turn({ pid: 7 })))
+    writeFileSync(join(turnDir(repo), '8.json'), JSON.stringify({ ...turn({ pid: 8 }), run: '' }))
+    writeFileSync(join(turnDir(repo), '9.json'), JSON.stringify({ ...turn({ pid: 9 }), run: 3 }))
+    const turns = readTurns(repo, () => true)
+    assert.deepEqual(
+      turns.map((t) => [t.pid, 'run' in t ? t.run : '없음']),
+      [
+        [4242, 'run_x'],
+        [7, '없음'],
+        [8, '없음'],
+        [9, '없음'],
+      ],
+    )
+    assert.deepEqual(
+      turns.find((t) => t.pid === 4242),
+      turn({ run: 'run_x' }),
+    )
+  })
 })
 
 describe('turnLine', () => {

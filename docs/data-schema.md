@@ -249,6 +249,34 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 
 띄우기는 `board.ts worker-add`로 줄을 쓰고, 보드 맞추기는 루프가 넘긴 `--worker-ends`와 사라진 워크트리를 보고 `worker-end`를 부른다. 줄과 대표 칸은 같은 보드 잠금 안에서 바뀐다. 옛 대표 워크트리가 비었으면 옮길 줄을 만들지 않는다. 옛 대표를 처음 옮길 때 이력의 워크트리와 현재 Orca dispatch 가 살아 있는지 확인하고, 끝났으면 끝난 줄로 남긴다. Orca 조회 실패는 모름으로 보고 dispatch 를 작업 중으로 옮겨 다음 동기화에서 확인한다. worker 줄만 바꾸면 `stepAt`과 단계 줄 지문은 그대로다.
 
+## 세션 마무리 출력
+
+`orch session wrapup [--force]`(`skills/orch/scripts/session/session-wrapup.ts`)의 stdout 이다. 코디네이터가 이 줄을 읽어 대화에 보고한다.
+판정 기준은 [세션 마무리 설계](features/coordinator-session-wrapup/design.md)가 소유하고, 이 절은 줄 꼴만 정한다.
+
+묶음 제목은 아래 순서로 한 번씩 나온다. 제목 줄은 `[<제목>]` 이고, 항목은 `- ` 로 시작한다.
+
+| 제목 | 항목 |
+| --- | --- |
+| `남은 일` | 부른 Run 의 루프 종료를 막는 일이다. worker 는 `<Task 또는 dispatch> <워크트리> <사유>` 이고 사유는 `작업 중`, `답 대기`, `입력 대기`, `PR 열림(<브랜치>)` 이다. 큐는 `머지 큐 pid <pid> PR #<번호>`, 마무리는 `머지 뒤 마무리 pid <pid> PR #<번호>` 다. 소유 Run 을 확인하지 못한 큐와 마무리는 뒤에 `Run 을 확인하지 못했다` 가 붙는다 |
+| `오류, 끊김 worker` | 루프를 막지 않는 worker 다. 사유는 `오류로 멈춤`, `연결 끊김(<이유>)` 이다 |
+| `정리 결과` | `orch cleanup sweep --apply` 상세 출력의 줄마다 `- ` 를 붙인 것이다. 정리가 실패하면 stderr 줄과 `확인 실패: 정리 명령이 종료 코드 <N> 로 끝났다` 가 더 붙는다 |
+| `루프 상태` | 항목 하나다. 첫 낱말이 판정이다(아래 표) |
+| `다른 Run의 남은 일` | 같은 저장소의 다른 Run 의 worker, 큐, 마무리다. 줄 앞에 `Run <Run ID> ` 가 붙는다 |
+
+빈 묶음은 `- 없음`, 읽지 못한 묶음은 `- 확인 실패: <이유>` 다. 제목, 경로, 사유 안의 줄바꿈은 공백으로 바꾼다.
+
+| 루프 상태 첫 낱말 | 뜻 | 종료 코드 |
+| --- | --- | --- |
+| `STOPPED` | 이 Run 의 마지막 등록을 빼고 루프 프로세스가 끝났다. `pid=<pid>` 가 붙는다 | 0 |
+| `LEFT` | 이 Run 의 등록만 뺐다. 다른 Run 때문에 루프는 계속 돈다. `pid=<pid> runs=<남은 Run>` 이 붙는다 | 0 |
+| `ABSENT` | 끌 루프가 없다. 다른 Run 의 루프나 Run 없는 루프가 돌면 `pid=<pid> runs=<Run 또는 ->` 가 붙는다 | 0 |
+| `BUSY` | 남은 일이 있고 `--force` 가 없어 끄지 않았다 | 3 |
+| `UNBOUND` | 루프가 도는데 세션이 Run 에 묶이지 않았다 | 4 |
+| `FAILED <이유>` | 조회, 정리, 종료가 실패했거나 큐, 마무리의 소유 Run 을 확인하지 못했다. 루프는 끄지 않았거나 끝났는지 모른다 | 1 |
+
+다른 Run 의 조회 실패처럼 루프 판정과 무관한 실패가 있으면 루프 상태는 실제 상태로 두고 종료 코드만 1 이다. 사용법 오류는 stderr 에 쓰고 종료 코드 2 다.
+
 ## orch 루트에 더하는 파일
 
 이 표에는 다른 저장소나 보드가 읽는 파일만 적는다.
@@ -278,7 +306,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `state/issues.json` | 보드 이슈 기록. `baseline` 은 저장소와 생성 범위별 기존 항목 목록, `items` 는 보드 항목별 연결과 상태, `closures` 는 이슈별 닫기와 완료 댓글 기록이다. 칸과 상태는 [기능 이슈 추적 설계의 이슈 기록](features/issue-tracking/design.md#이슈-기록)과 `skills/orch/scripts/lib/board/issues.ts` 머리 주석이 소유한다. `state/handoffs/.lock` 을 잡고 임시 파일을 쓴 뒤 원래 파일 이름으로 바꾼다 | 닫은 기록도 보존해 재실행에서 중복 댓글과 닫기를 막는다 |
 | `state/auto-merge.json` | 상주 루프의 자동 머지 기록. `ready`(PR 번호에서 `{"head", "at"}` 로. 그 HEAD 에서 준비를 처음 본 시각), `tried`(`<PR>@<HEAD>` 에서 건 시각으로. 같은 HEAD 는 다시 걸지 않는다. 큐가 `QUEUE-DUP` 나 `QUEUE-CLAIM-FAIL` 로 걸지 못하고 끝났으면 그때 건 PR 의 항목을 지워 다시 건다), `clashes`(`<PR>@<HEAD>` 에서 알린 `MIGRATION-CLASH` 이유로), `unreviewed`(`<PR>@<HEAD>` 에서 `AUTO-MERGE-NO-REVIEW` 를 쓴 시각으로. 같은 HEAD 는 다시 알리지 않는다), `blocked`(PR 번호에서 `{"head", "since", "fired"}` 로), `queue`(루프가 건 큐 하나. `{"pid", "log", "run", "prs", "at", "announced"}` 또는 null. `announced` 가 false 면 시작 알림을 다시 보낸다. 옛 기록에는 없다. `log` 는 아래 `state/auto-merge/` 의 파일이다), `joins`(그 큐가 도는 동안 넘긴 PR 마다 `{"pid", "log", "run", "pr", "head", "at"}`. `pid` 는 `merge-with-finish --join` 프로세스다. 옛 기록에는 없다). 틱 자식이 옆 파일에 쓰고 rename 한다 | 닫히거나 머지된 PR 의 항목은 틱이 뺀다. `blocked` 는 그 틱의 걸 후보에서 빠진 PR 의 항목도 지운다. `queue` 는 그 pid 가 끝난 것을 본 틱이 `AUTO-MERGE-END` 를 쓰고 비운다. `joins` 의 항목도 그 pid 가 끝난 것을 본 틱이 `AUTO-MERGE-END` 를 쓰고 지운다. 머지하지 못했으면 그 PR 의 `tried` 도 지운다 |
 | `state/hook-update-limit.json` | before-merge 핸들러의 base 합치기 요청이 한도를 넘어 머지 큐가 보류한 PR. PR 번호에서 `{"head", "at", "reason"}` 로 간다(보류할 때의 HEAD, 시각, 핸들러의 마지막 이유). 누가 큐를 걸었든 머지 큐가 쓰고, 상주 루프가 자동 머지와 최신화 판정에 읽기만 한다. head 가 지금 HEAD 와 다르면 새 push 로 보고 무시한다. 형식은 `lib/queue/hook-update-limit.ts` 가 소유한다 | 머지 큐가 그 PR 을 머지하면 항목을 지운다. 닫힌 PR 의 항목은 남는다. 한도 보류는 드물고 항목이 작아 정리 규칙을 두지 않는다 |
-| `state/queue-turn/<pid>.json` | 머지 큐 하나의 차례 기록. `pid`, `prs`(남은 PR. 차례 PR 이 맨 앞이다), `pr`(차례 PR 또는 null), `phase`(단계 이름. 끝나면 `끝`), `since`(그 단계를 시작한 시각), `held`(이번 실행에서 뺀 PR 과 이유 `[{"pr", "reason"}]`). 누가 큐를 걸었든 머지 큐가 쓴다. 상주 루프가 `AUTO-MERGE-HELD`, `QUEUE-DROPPED` 줄과 최신화 판정에 읽는다. 형식과 단계 이름은 `lib/queue/queue-turn.ts` 가 소유한다 | 머지 큐는 지우지 않는다. pid 의 명령줄이 머지 큐가 아니게 된 뒤의 틱이 `held` 를 루프 로그에 옮기고 지운다 |
+| `state/queue-turn/<pid>.json` | 머지 큐 하나의 차례 기록. `pid`, `prs`(남은 PR. 차례 PR 이 맨 앞이다), `pr`(차례 PR 또는 null), `phase`(단계 이름. 끝나면 `끝`), `since`(그 단계를 시작한 시각), `held`(이번 실행에서 뺀 PR 과 이유 `[{"pr", "reason"}]`), `run`(실행 당시 정리 인자의 Run). `run` 은 옛 기록과 Run 없이 띄운 큐에 없고, 읽는 쪽은 필드가 없으면 그 큐가 어느 Run 의 것인지 확인하지 못한 기록으로 본다. 누가 큐를 걸었든 머지 큐가 쓴다. 상주 루프가 `AUTO-MERGE-HELD`, `QUEUE-DROPPED` 줄과 최신화 판정에 읽는다. 형식과 단계 이름은 `lib/queue/queue-turn.ts` 가 소유한다 | 머지 큐는 지우지 않는다. pid 의 명령줄이 머지 큐가 아니게 된 뒤의 틱이 `held` 를 루프 로그에 옮기고 지운다 |
 | `state/queue-stuck.json` | 상주 루프가 이미 알린 멈춘 머지 큐. `<pid>:<차례 PR>:<단계 시작 시각>` 열쇠에서 알린 시각(ISO)으로 간다. 같은 기록을 `QUEUE-STUCK` 으로 한 번만 알리려는 것이다. 판정은 `lib/queue/queue-turn.ts` 머리 주석의 "멈춘 큐 판정", 쓰기는 `loop/steps/queue-turns.ts` 머리 주석의 "멈춘 큐" 가 소유한다 | 틱마다 도는 머지 큐가 아닌 pid 의 열쇠를 지운다 |
 | `state/queue-join/<merge-with-finish pid>/<PR>.json` | 도는 머지 큐에 넘긴 PR 하나. `pr`, `item`(머지 큐 인자), `head`(루프가 판정한 HEAD), `run`, `last`, `pid`(넘긴 `merge-with-finish --join` 프로세스), `at`, `status`(`pending`, `merged`, `declined`, `held`), `reason`. `--join` 이 쓰고 머지 큐가 결과를 적는다. 형식은 `queue/steps/join.ts` 가 소유한다 | 큐를 띄운 `merge-with-finish` 가 큐가 끝나면 폴더째 지운다 |
 | `state/auto-merge/<YYYYMMDDTHHMMSSZ>.log` | 루프가 건 `merge-with-finish` 의 출력. 넘김(`--join`)의 출력은 `<YYYYMMDDTHHMMSSZ>-join-<PR>.log` 다. 머지 큐 로그 폴더(`queue/`)에 두지 않는 것은 정리가 끝난 큐 로그를 휴지통으로 옮겨 루프가 끝 줄을 읽기 전에 사라지기 때문이다 | 마지막으로 바뀐 지 7일이 넘은 로그를 자동 머지 단계가 지운다. `queue` 기록이 가리키는 로그는 남긴다 |

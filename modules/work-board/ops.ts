@@ -127,9 +127,10 @@ export type BoardOp =
       guard: Pick<Guard, 'rev' | 'prRev'>
     })
   | (Common & { kind: 'pr-rows-apply'; prRows: unknown; design: string; pr?: string; links?: unknown; guard?: Pick<Guard, 'design'> })
-  | (Common & { kind: 'pr-row'; number?: Num; rowId?: string; progress?: string; wait?: string; assign?: string; drop?: boolean; detach?: string; move?: string; repo?: string })
+  | (Common & { kind: 'pr-row'; number?: Num; rowId?: string; progress?: string; wait?: string; assign?: string; drop?: boolean; detach?: string; move?: string; merged?: boolean; repo?: string })
   | (Common & { kind: 'pr-row-sync'; facts: unknown })
-  | (Common & { kind: 'pr-row-merge'; pr: string; repo?: string; guard?: Pick<Guard, 'prRev'> })
+  // row 를 주면 어느 줄에도 없던 PR 을 그 번호의 빈 줄에 걸고 머지한다(lib/board/feature-advance.ts 의 stageRowMerge)
+  | (Common & { kind: 'pr-row-merge'; pr: string; repo?: string; row?: number; guard?: Pick<Guard, 'prRev'> })
 
 // 결과 JSON 과 같은 자료다. CLI 는 이 값을 JSON 한 줄로 낸다
 export type OpValue = Record<string, unknown>
@@ -189,6 +190,7 @@ type A = {
   drop?: boolean
   detach?: string
   move?: string
+  merged?: boolean
   fields: Fields
   priority?: string
   detail?: string[]
@@ -291,13 +293,14 @@ function argsOf(op: BoardOp): A {
         drop: op.drop ?? false,
         detach: op.detach,
         move: op.move,
+        merged: op.merged,
         repo: op.repo,
         fields: op.progress === undefined ? {} : { progress: op.progress },
       }
     case 'pr-row-sync':
       return { ...base, facts: op.facts }
     case 'pr-row-merge':
-      return { ...base, fields: { pr: op.pr }, repo: op.repo, ifPrRev: op.guard?.prRev }
+      return { ...base, fields: { pr: op.pr }, repo: op.repo, prRow: str(op.row), ifPrRev: op.guard?.prRev }
   }
 }
 
@@ -557,7 +560,8 @@ function applyDesign(item: Item, raw: unknown, commit: string, mergedPr?: Merged
 }
 
 // pr-row --detach, --move. 줄의 PR 을 떼거나 이 줄로 옮기고, 그 PR 을 맡은 worker 줄의 배정도 함께 옮긴다.
-// 어느 줄에도 없던 PR 을 옮기면 항목의 merged-pr 에 있을 때 머지로 적는다
+// 어느 줄에도 없던 PR 을 옮기면 항목의 merged-pr 에 있을 때 머지로 적는다.
+// --merged 면 merged-pr 에 없어도 머지로 걸고 항목의 pr 칸에서 merged-pr 로 옮긴다. 머지 반영을 놓친 PR 을 바로잡는 경로다
 function fixRowPr(item: Item, id: string, row: PrRow, a: A) {
   const repo = a.repo ?? ''
   const number = Number(a.detach ?? a.move)
@@ -571,7 +575,7 @@ function fixRowPr(item: Item, id: string, row: PrRow, a: A) {
     settleStatus(item)
     return { 'pr-row': { ...briefRow(row), text: rowText(row), detached: number, status: item.status } }
   }
-  const merged = mergedPrs(item).has(String(number))
+  const merged = a.merged === true || mergedPrs(item).has(String(number))
   const fromIds = rowsOfPr(item, repo, number)
     .filter((one) => one !== row)
     .map((one) => one.id)
@@ -579,6 +583,7 @@ function fixRowPr(item: Item, id: string, row: PrRow, a: A) {
   const { from, changed } = moveRowPr(item, row, repo, number, merged)
   if (!changed) throw new Refused(`PR #${number} 는 이미 이 줄에만 걸려 있다: ${id} ${rowLabel(row) || row.name}`)
   for (const worker of workers) setWorkerRow(worker, { via: 'restore', rowId: row.id })
+  if (a.merged && !mergedPrs(item).has(String(number))) movePrToMerged(item, String(number))
   settleRows(item)
   settleStatus(item)
   return { 'pr-row': { ...briefRow(row), text: rowText(row), moved: number, from: from.map(briefRow), status: item.status } }
@@ -1299,6 +1304,11 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const pr = a.fields.pr!
     if (mergedPrs(item).has(pr) || undonePrs(item).includes(pr)) return false
     if (a.ifPrRev !== undefined && prRowsRev(item) !== a.ifPrRev) throw new Refused(`읽은 뒤 ${id} 의 PR 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다`, 'stale')
+    if (a.prRow !== undefined && rowsOfPr(item, a.repo ?? '', Number(pr)).length === 0) {
+      const target = prRowsOf(item).find((row) => row.number === Number(a.prRow))
+      if (!target || target.prs.length > 0) throw new Refused(`PR #${pr} 를 걸 빈 PR 줄 ${a.prRow} 이 없다: ${id}`)
+      addRowPr(target, a.repo ?? '', Number(pr))
+    }
     const rows = mergeRowPr(item, a.repo ?? '', Number(pr))
     if (!rows.length) throw new Refused(`PR #${pr} 가 걸린 PR 줄이 없다: ${id}`)
     movePrToMerged(item, pr)

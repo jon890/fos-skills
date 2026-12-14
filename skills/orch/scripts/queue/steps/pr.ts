@@ -8,9 +8,11 @@ import { git as gitIn } from '../../lib/git.ts'
 import { checkSnapshot, currentChecks } from '../../lib/github/gh.ts'
 import { github, renderShape } from '../../lib/github/port.ts'
 import { TURN_PHASES, writeTurn, writeTurnAt } from '../../lib/queue/queue-turn.ts'
+import type { QueueTurn } from '../../lib/queue/queue-turn.ts'
 import type { StepContext } from './model.ts'
 import { HeadChanged } from './model.ts'
 import type { StepState } from './model.ts'
+import { sweepRun } from './options.ts'
 import { chomp, nap, stop } from './runtime.ts'
 
 // PR 하나의 필드. 호출이 실패하면 ghRetries 번까지 다시 부르고, 그래도 실패하면 빈 문자열이다
@@ -109,7 +111,9 @@ export function eventContext(stepContext: StepContext, state: StepState): FireCo
 export function turn(stepContext: StepContext, state: StepState, phase: string, pr: number | null = state.pr ? Number(state.pr.n) : null): void {
   if (!state.repoDir) return
   try {
-    const turn = { pid: process.pid, prs: state.remaining, pr, phase, since: new Date().toISOString(), held: state.heldReasons }
+    const turn: QueueTurn = { pid: process.pid, prs: state.remaining, pr, phase, since: new Date().toISOString(), held: state.heldReasons }
+    const run = sweepRun(state.o.sweepArgs)
+    if (run) turn.run = run
     if (state.turnPath) writeTurnAt(state.turnPath, turn)
     else state.turnPath = writeTurn(state.repoDir, turn)
   } catch (e) {

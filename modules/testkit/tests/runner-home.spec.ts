@@ -48,7 +48,7 @@ test('실행기가 띄운 테스트에서 git 밖 폴더의 기본 보드가 임
   assert.equal(statSync(board, { bigint: true }).mtimeNs, before)
 })
 
-test('테스트가 원래 홈의 보드 파일에 쓰면 실행기가 실패한다', (t) => {
+test('실행 중에 원래 홈의 보드 파일이 바뀌면 실행기는 실패로 세지 않고 알림 줄만 낸다', (t) => {
   const { board, run } = fixture(t)
   const result = run(`
     import { writeFileSync } from 'node:fs'
@@ -57,7 +57,9 @@ test('테스트가 원래 홈의 보드 파일에 쓰면 실행기가 실패한�
       writeFileSync(${JSON.stringify(board)}, '{"changed":true}')
     })
   `)
-  assert.equal(result.status, 1, result.error?.message ?? result.stdout + result.stderr)
-  assert.match(result.stdout, /실패 홈 보드 검사/)
+  // 다른 세션(코디네이터)이 보드를 고친 경우와 구분할 수 없어 실패로 세지 않는다. 테스트는 임시 홈과 세션 변수 제거로 고립한다
+  assert.equal(result.status, 0, result.error?.message ?? result.stdout + result.stderr)
+  assert.match(result.stdout, /^홈 보드 검사: 실행 중에 .* 바뀌었다\. 다른 세션이 고쳤을 수 있어 실패로 세지 않는다/m)
+  assert.doesNotMatch(result.stdout, /실패 홈 보드 검사/)
   assert.equal(readFileSync(board, 'utf8'), '{"changed":true}')
 })

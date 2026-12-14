@@ -27,6 +27,8 @@
 //                    분리해(detached, stdio ignore) 띄우고, 자식이 loop.json 에 자기 pid 를 쓸 때까지 10초까지 기다린다.
 //                    하네스의 백그라운드 명령이 아니라 시간 한도에 묶이지 않는다.
 //                    LOOP-STARTED <pid> run=<Run id 또는 -> 와 0. 30초 안에 쓰지 않으면 자식을 끝내고 LOOP-START-FAIL <이유> 와 1.
+//                    등록 잠금(lifecycle.ts 머리 주석의 「등록 잠금」)을 한도 안에 얻지 못하면 LOOP-RUNS-BUSY <잠금 경로> 와 1.
+//                    합류하려던 루프가 등록 직전에 끝나면 처음부터 한 번 더 보고, 두 번째도 그러면 LOOP-START-FAIL 과 1.
 //                    run 이 - 면(Run 없이 띄웠다) 뒤에 LOOP-NO-RUN 과 Run 을 만들고 묶는 다음 명령을 한 줄로 낸다. LOOP-RUNNING run=- 도 같다.
 //                    살아 있는 루프가 없을 때의 등록은 registered_at 을 지금으로 새로 쓴다(lifecycle.ts 머리 주석의 「Run」).
 //                    자식이 4(다른 --start 가 띄운 루프가 먼저 잠금을 쥐었다)로 끝나면 그 루프가 살아 있는지 다시 보고, 있으면 아래 합류와 같다.
@@ -66,6 +68,8 @@
 //                    pid 가 살아 있어도 그 명령줄에 orch-loop 가 없으면 루프가 아니다. 죽은 루프의 pid 를 다른 프로세스가 다시 받았을 수 있다.
 //                    ps 로 판정할 수 없으면(lib/coordinator/loop.ts 의 isLoopProcess 가 null) 신호를 보내지 않고 LOOP-STOP-UNKNOWN <pid> <이유> 와 1.
 //                    루프가 아닌 프로세스에 TERM 을 보내지 않으려는 것이다
+//                    --run 의 등록 해제부터 루프가 끝날 때까지 등록 잠금을 쥔다. 한도 안에 얻지 못하면 등록도 루프도 건드리지 않고 LOOP-STOP-BUSY <잠금 경로> 와 1.
+//                    판정은 lifecycle.ts 의 stopRun 이 줄 없이 결과 타입(RunStopResult)으로 돌려주고, --stop 은 그 값을 위 줄과 종료 코드로 바꾼다.
 //     --status       LOOP-ALIVE <pid> run=<…> last_tick=<…> alive_at=<…> bundle=<버전 또는 -> 와 0, LOOP-DEAD <repo> <이유> 와 1. 판정은 lib/coordinator/loop.ts 의 loopStatus
 //     --foreground   지금 프로세스에서 틱을 돈다. --start 의 자식과 테스트가 쓴다. 신호를 받으면 진행 중인 틱 자식을 끝내고(lifecycle.ts 머리 주석의 「틱 자식」)
 //                    128 + 신호 번호. --repo 폴더가 사라지면 LOOP-REPO-GONE <repo> 를 내고 143 으로 끝난다. 상태 폴더를 다시 만들지 않는다
@@ -150,7 +154,7 @@
 //
 // 종료 코드:
 //     0  성공. --start 가 띄웠다, --stop 이 멈췄거나 루프가 없다, --status 가 살아 있다, --once 와 --tick 이 끝났다
-//     1  --start 실패, --stop 시간 초과나 루프 프로세스인지 판정하지 못함, --status 가 죽었다, 잡지 않은 예외
+//     1  --start 실패(LOOP-RUNS-BUSY 포함), --stop 시간 초과나 루프 프로세스인지 판정하지 못함이나 등록 잠금 대기 초과(LOOP-STOP-BUSY), --status 가 죽었다, 잡지 않은 예외
 //     2  사용법 오류와 설정 오류(ConfigError, ORCH_LOOP_ALIVE_SEC 가 양수가 아님)
 //     4  살아 있는 루프가 있다(LOOP-RUNNING)
 //     5  --start 가 명의 때문에 띄우지도 합류하지도 않았다(LOOP-START-FENCED, LOOP-START-UNBOUND), --stop 이 다른 Run 의 루프라 멈추지 않았다(LOOP-STOP-FOREIGN)

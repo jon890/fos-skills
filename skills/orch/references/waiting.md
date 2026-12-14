@@ -41,7 +41,7 @@ PR 없는 완료 보고는 허락 줄에 PR 을 열지 않는다는 문장(`PR �
 
 DONE-SUSPECT 는 `state/done-seen/<Run>.json` 의 `suspects`(dispatch 목록), 되돌린 기록은 같은 파일의 `returned`(dispatch 와 `pr:<번호>`, PR 없이 되돌렸으면 `branch:<브랜치>`), WORKER-LOST 는 `state/wait-important-lost.json` 의 `<Run>.<dispatch>` 가 보낸 기록이다. Run 키가 아직 없으면 이미 끊긴 dispatch 를 `history` 로만 적고 보내지 않는다. 루프를 다시 띄워도 이 파일이 남아 같은 dispatch 의 알림을 한 번만 보낸다. 끝난 task(`completed`, `failed`, `abandoned`, `canceled`, `cancelled`)와 해제된 dispatch(`released`, `dispatch_inactive`, 터미널이나 소유가 released)는 보내지 않는다.
 UNANSWERED 는 600초 넘게 남은 기술 질문 id 묶음이다. 같은 묶음은 다시 보내지 않고 질문이 추가되거나 해결되면 다시 확인한다.
-끝나거나 해제된 dispatch, 끝난 Task, `dispatch_inactive` 로 닫은 질문은 제외한다. Task 상태를 읽지 못하면 경고 한 줄을 남기고 질문을 유지한다.
+끝나거나 해제된 dispatch, 끝난 Task, `dispatch_inactive` 로 닫은 질문은 제외한다. Orca 의 전달 실패 알림(`msg_undelivered_*`, 보류되거나 읽히지 않은 메일)도 그 dispatch 가 끝났거나 해제됐으면 답할 질문이 아니라 제외한다. `orch doctor` 의 UNANSWERED 도 같다. Task 상태를 읽지 못하면 경고 한 줄을 남기고 질문을 유지한다.
 승인이나 거절로 답한 권한 요청(같은 승인 번호의 결과 status 가 답함이나 만료)도 제외한다. 결과를 읽지 못하면 경고 한 줄을 남기고 요청을 유지한다.
 다른 맥에서 온 질문은 답해도 이쪽에서 알 수 없어, 답한 뒤 `orch question close <질문 id> --reason <이유>` 로 닫는다. UNANSWERED 본문이 그 질문마다 이 명령을 안내한다.
 질문을 보낸 터미널이 사라진 질문(계정 전환이나 한도로 worker 가 새 터미널에서 다시 떴다)은 답(reply)이 `terminal_not_found` 로 실패한다. 답할 곳이 없으면 같은 명령으로 닫는다. 질문 알림 줄과 UNANSWERED 본문이 그 질문마다 이 명령을 안내한다.
@@ -84,6 +84,8 @@ Claude Code 가 대화 문맥을 압축하면 `SessionStart` 훅이 현재 Run �
 
 압축·계정 전환 뒤 `orch status` 와 `orch doctor --run` 으로 루프가 살아 있는지 확인한다. LOOP-DEAD 는 루프를 다시 시작하라는 뜻이다. 다시 시작한 루프는 앞서 멈춘 시간을 LOOP-RESTARTED 로 알린다.
 같은 Run 을 `orca orchestration run-use` 로 새 코디네이터 터미널에 묶고 `orch loop start` 를 부르면, 옛 터미널에서 돌던 루프를 새 터미널로 다시 띄운다. 성공하면 `LOOP-RESTARTED-HANDLE <옛 핸들> → <새 핸들>` 이 나온다. 옛 터미널의 코디네이터가 일하는 중(화면이 작업 중이거나 30분 안에 출력했다)이면 옮기지 않고 `LOOP-REPLACE-HELD <옛 핸들> <이유>` 와 Run 을 앞 터미널에 되돌리는 `LOOP-REBIND` 명령을 낸다. 같은 Run 에 코디네이터가 둘이면 질문이 갈려 유실과 중복 답이 생긴다. 그 세션은 코디네이터를 맡지 않고 `LOOP-REBIND` 명령으로 되돌린다. 사용자가 넘겨받기를 확인했을 때만 `--take-over --confirmed "<사용자 답>"` 으로 옮긴다. 옮길 때는 옛 터미널에 `LOOP-HANDLE-MOVED` 를 먼저 보낸다. 터미널 기록이 없는 옛 루프는 `orch loop stop` 뒤 `orch loop start` 로 다시 띄운다.
+세션을 끝낼 때는 `orch session wrapup` 을 부른다. 끝난 워크트리와 브랜치를 정리하고, 이 Run 에 남은 worker, 머지 큐, 머지 뒤 마무리가 없을 때만 이 Run 의 루프를 끈다. 다른 Run 의 루프와 Orca 메시지 깨움은 그대로 둔다.
+루프 상태가 `BUSY`(종료 코드 3)이면 남은 일 목록을 사용자에게 보이고, 기다렸다 다시 부를지 강제로 끌지 묻는다. 사용자가 강제 종료를 고른 뒤에만 `--force` 를 붙인다. `--force` 는 루프만 끄고 worker 는 멈추지 않는다. 줄 꼴과 종료 코드는 `docs/data-schema.md` 의 "세션 마무리 출력" 절이 소유한다.
 WAITER-LEFT 는 옛 대기 프로세스가 남았다는 뜻이다. 출력의 pid 를 확인하고 안내한 kill 명령으로 직접 끝낸다. 스크립트는 자동 종료하지 않는다.
 `orch wait` 와 하위 명령, 옛 NEXT_WAIT, `orch worker nudge` 는 RETIRED 한 줄과 종료 코드 2 로 끝난다. worker 메시지는 `orch worker send`, 화면 조회는 `orch worker screen <터미널>` 을 쓴다. 보고 없이 턴을 끝낸 worker(「Worker stopped without reporting」)는 PR 이 없어도 `orch worker continue --dispatch <id>` 로 이어 가게 한다(규칙은 [`replying.md`](replying.md) 의 후속 지시 절). PR 없는 작업은 띄울 때 `orch worker launch --no-pr` 로 기록한다.
 

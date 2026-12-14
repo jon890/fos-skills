@@ -1,0 +1,223 @@
+// 코디네이터 세션 마무리 `orch session wrapup`. 정리, 남은 일 확인, 부른 세션 Run 의 상주 루프 종료를 이 순서로 하고 결과를 묶음으로 낸다.
+// 스펙은 docs/features/coordinator-session-wrapup/spec.md, 설계는 같은 폴더의 design.md 다. 출력 형식은 docs/data-schema.md 의 「세션 마무리 출력」 이 소유한다.
+//
+// 사용법:
+//     session-wrapup.ts --repo DIR [--force]
+//
+//     --repo   대상 저장소. 주 checkout 기준으로 읽고 정리한다
+//     --force  부른 Run 의 남은 일이 있어도 루프를 끈다. worker, 큐, 마무리는 멈추지 않는다.
+//              소유를 확인하지 못한 큐, 마무리와 조회 실패는 이 옵션으로도 넘기지 않는다(설계 「실패와 일관성」)
+//     대상 Run 을 바꾸는 인자는 없다. 부른 세션의 Run 은 lib/coordinator/main-guard.ts 의 callerRun 으로만 읽는다.
+//     config.json 의 finish.run 으로 채우면 예전 세션의 루프를 끌 수 있다
+//
+// 순서:
+//     1. 부른 세션의 Run(callerRun)
+//     2. 정리: cleanup-sweep --repo <주 checkout> --kill-holders --apply [--run <Run>] 을 자식으로 부르고 출력 줄마다 `- ` 를 붙여 옮긴다.
+//        직접 부른 스크립트는 상세 출력이다. 0 이 아니면 이미 나온 줄을 두고 루프 종료를 시작하지 않는다
+//     3. 남은 일(session/remaining.ts): 정리가 끝난 뒤의 worker, 머지 큐, 머지 뒤 마무리를 읽는다. 정리 도중 생긴 일도 여기서 잡는다
+//     4. 루프: 이 Run 의 등록이나 옛 루프가 없으면 ABSENT, Run 이 없는데 루프가 돌면 UNBOUND, 남은 일이 있고 --force 가 없으면 BUSY,
+//        아니면 loop/lifecycle.ts 의 stopRun 결과를 STOPPED, LEFT, ABSENT, FAILED 로 바꾼다
+//
+// 출력(stdout, 이 순서로 한 번씩): [남은 일], [오류, 끊김 worker], [정리 결과], [루프 상태], [다른 Run의 남은 일].
+//     항목은 `- ` 로 시작하고, 빈 묶음은 `- 없음`, 읽기 실패는 `- 확인 실패: <이유>` 다. 루프 상태의 첫 항목이 판정 낱말이다
+//
+// 종료 코드:
+//     0  STOPPED, LEFT, ABSENT
+//     1  조회, 정리, 종료 가운데 실패가 있다(루프 상태는 실제 상태나 FAILED <이유>)
+//     2  사용법 오류(stderr)
+//     3  BUSY. 부른 Run 의 남은 일 때문에 루프를 끄지 않았다
+//     4  UNBOUND. 루프가 도는데 세션이 Run 에 묶이지 않았다
+// 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
+
+import { parseArgs } from 'node:util'
+import { expandArgs } from '../lib/args.ts'
+import { scriptPath } from '../lib/commands.ts'
+import { callerRun } from '../lib/coordinator/main-guard.ts'
+import { isLoopProcess, isRegistered, loopStatus, readLoop, registeredRuns } from '../lib/coordinator/loop.ts'
+import { real } from '../lib/fs.ts'
+import { mainCheckout } from '../lib/git.ts'
+import { github, jsonResult } from '../lib/github/port.ts'
+import { allLaunches } from '../lib/launch/launched.ts'
+import { runAsync, scriptCommand } from '../lib/proc.ts'
+import { processes } from '../lib/queue/queue-process.ts'
+import { stopRun, type RunStopResult } from '../loop/lifecycle.ts'
+import { SWEEP_TIMEOUT_MS } from '../loop/steps/shared.ts'
+import { procText, processWork, runWork, workerText, type OpenBranches, type ProcLine } from './remaining.ts'
+
+const USAGE = '사용법: session-wrapup.ts --repo DIR [--force]'
+
+export type SweepResult = { code: number; stdout: string; stderr: string }
+// 테스트가 정리와 루프 종료를 바꿔 끼운다. 없으면 실제 명령과 stopRun 이다
+export type Deps = { sweep?: (repo: string, run: string | null) => Promise<SweepResult>; stop?: (repo: string, run: string) => Promise<RunStopResult> }
+
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+async function realSweep(repo: string, run: string | null): Promise<SweepResult> {
+  const args = ['--repo', repo, '--kill-holders', '--apply', ...(run ? ['--run', run] : [])]
+  try {
+    return await runAsync(scriptCommand(process.env.CLEANUP_SWEEP || scriptPath('cleanup-sweep'), args), { cwd: repo, timeoutMs: SWEEP_TIMEOUT_MS })
+  } catch (e) {
+    return { code: 1, stdout: '', stderr: (e as Error).message }
+  }
+}
+
+function openBranches(repo: string): OpenBranches {
+  return () => {
+    const got = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: 1000, fields: 'headRefName' }, { cwd: repo, cache: false }))
+    if (!got.ok) return { ok: false, error: oneLine(got.error) }
+    if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
+    return { ok: true, branches: new Set(got.data.flatMap((row) => (typeof row?.headRefName === 'string' ? [row.headRefName] : []))) }
+  }
+}
+
+// 조회할 다른 Run. 같은 저장소의 루프 등록, 띄우기 기록, 큐와 마무리의 Run 이다
+function otherRuns(repo: string, own: string | null, procs: ProcLine[]): string[] {
+  const runs = new Set<string>()
+  for (const entry of registeredRuns(repo)) runs.add(entry.run)
+  for (const launch of allLaunches(repo)) if (launch.run) runs.add(launch.run)
+  for (const p of procs) if (p.run) runs.add(p.run)
+  if (own) runs.delete(own)
+  return [...runs].sort()
+}
+
+// 루프가 돌고 있으면 pid 와 Run(등록, 없으면 옛 루프의 run, 그것도 없으면 -)을 붙인다
+function runningLoop(repo: string): string {
+  const status = loopStatus(repo, Date.now())
+  if (!status.alive) return ''
+  const runs = registeredRuns(repo).map((e) => e.run)
+  const shown = runs.length > 0 ? runs.join(',') : status.state.run || '-'
+  return ` pid=${status.state.pid ?? '-'} runs=${shown}`
+}
+
+// 이 Run 이 끌 루프를 가졌는가. 등록이 있거나, Run 등록을 모르는 옛 루프가 이 Run 으로 살아 있다
+function ownsLoop(repo: string, run: string): boolean {
+  if (isRegistered(repo, run)) return true
+  const state = readLoop(repo)
+  return state !== null && !Array.isArray(state.runs) && state.run === run && isLoopProcess(Number(state.pid)) !== false
+}
+
+type Loop = { line: string; code: 0 | 1 | 3 | 4 }
+
+function stopLine(result: RunStopResult, repo: string): Loop {
+  switch (result.kind) {
+    case 'stopped':
+      return { line: `STOPPED 이 Run의 루프를 껐다 pid=${result.pid}`, code: 0 }
+    case 'left':
+      return { line: `LEFT 이 Run은 뺐지만 다른 Run 때문에 루프는 계속 돈다 pid=${result.pid ?? '-'} runs=${result.runs.join(',')}`, code: 0 }
+    case 'not-registered':
+      return {
+        line: `ABSENT 끌 루프 없음${result.legacy ? ` pid=${String(result.legacy.pid ?? '-')} runs=${String(result.legacy.run || '-')}` : runningLoop(repo)}`,
+        code: 0,
+      }
+    case 'not-running':
+      return { line: 'ABSENT 끌 루프 없음', code: 0 }
+    case 'foreign':
+      return { line: `FAILED 루프가 다른 Run(${result.runs.join(',')})의 것으로 보여 끄지 않았다 pid=${result.pid ?? '-'}`, code: 1 }
+    case 'unknown-process':
+      return { line: `FAILED ps 로 루프 프로세스인지 확인하지 못해 신호를 보내지 않았다 pid=${result.pid}`, code: 1 }
+    case 'timeout':
+      return { line: `FAILED 종료 신호를 보냈지만 루프가 끝나지 않았다 pid=${result.pid}`, code: 1 }
+    case 'busy':
+      return { line: `FAILED 등록 잠금을 얻지 못해 등록도 루프도 건드리지 않았다 lock=${result.lock}`, code: 1 }
+  }
+}
+
+function section(title: string, items: string[]): void {
+  process.stdout.write(`[${title}]\n`)
+  for (const item of items.length > 0 ? items : ['없음']) process.stdout.write(`- ${oneLine(item)}\n`)
+}
+
+export async function main(argv: string[], deps: Deps = {}): Promise<number> {
+  const options = { repo: { type: 'string' }, force: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } as const
+  let values
+  try {
+    ;({ values } = parseArgs({ args: expandArgs(argv, options, ['repo']), options, allowPositionals: false }))
+  } catch (e) {
+    process.stderr.write(`${USAGE}\nsession-wrapup: ${(e as Error).message}\n`)
+    return 2
+  }
+  if (values.help) {
+    process.stdout.write(`${USAGE}\n`)
+    return 0
+  }
+  if (!values.repo) {
+    process.stderr.write(`${USAGE}\nsession-wrapup: --repo 가 필요하다\n`)
+    return 2
+  }
+  const repo = mainCheckout(real(values.repo))
+  const caller = callerRun()
+  const run = caller.kind === 'caller' ? caller.run : null
+
+  // 2. 정리
+  const swept = await (deps.sweep ?? realSweep)(repo, run)
+  const sweepLines = `${swept.stdout}${swept.code !== 0 ? swept.stderr : ''}`.split('\n').filter((line) => line.trim())
+  if (swept.code !== 0) sweepLines.push(`확인 실패: 정리 명령이 종료 코드 ${swept.code} 로 끝났다`)
+
+  // 3. 남은 일
+  const own: string[] = []
+  const stopped: string[] = []
+  let ownFailed: string | null = null
+  const procs = processes()
+  const procWork = procs === null ? null : processWork(repo, procs)
+  if (procWork === null) ownFailed = 'ps 로 머지 큐와 마무리 프로세스를 읽지 못했다'
+  const unknown = (procWork ?? []).filter((p) => p.run === null)
+  for (const p of unknown) own.push(`${procText(p)} Run 을 확인하지 못했다`)
+  if (unknown.length > 0) ownFailed ??= `소유 Run 을 확인하지 못한 ${unknown.map(procText).join(', ')}`
+  const branches = openBranches(repo)
+  if (run) {
+    const work = runWork(repo, run, branches)
+    if (work.ok) {
+      own.push(...work.busy.map(workerText))
+      stopped.push(...work.stopped.map(workerText))
+    } else ownFailed ??= work.error
+    for (const p of procWork ?? []) if (p.run === run) own.push(procText(p))
+  }
+  if (caller.kind === 'unknown') ownFailed ??= `이 세션의 Run 을 읽지 못했다: ${oneLine(caller.error)}`
+  const ownBusy = own.length > 0
+
+  const others: string[] = []
+  let otherFailed = false
+  for (const other of otherRuns(repo, run, procWork ?? [])) {
+    const work = runWork(repo, other, branches)
+    if (!work.ok) {
+      otherFailed = true
+      others.push(`확인 실패: Run ${other} ${work.error}`)
+      continue
+    }
+    for (const line of work.busy) others.push(`Run ${other} ${workerText(line)}`)
+    for (const line of work.stopped) others.push(`Run ${other} ${workerText(line)}`)
+    for (const p of procWork ?? []) if (p.run === other) others.push(`Run ${other} ${procText(p)}`)
+  }
+
+  // 4. 루프
+  let loop: Loop
+  if (swept.code !== 0) loop = { line: `FAILED 정리가 실패해 루프 종료를 시작하지 않았다${runningLoop(repo)}`, code: 1 }
+  else if (caller.kind === 'unknown' || run === null) {
+    const alive = runningLoop(repo)
+    if (!alive) loop = { line: 'ABSENT 끌 루프 없음', code: 0 }
+    else if (caller.kind === 'unknown') loop = { line: `FAILED ${ownFailed}${alive}`, code: 1 }
+    else loop = { line: `UNBOUND 세션이 Run에 묶이지 않아 끄지 못했다${alive}`, code: 4 }
+  } else if (!ownsLoop(repo, run)) loop = { line: `ABSENT 끌 루프 없음${runningLoop(repo)}`, code: 0 }
+  else if (ownFailed !== null) loop = { line: `FAILED ${ownFailed}`, code: 1 }
+  else if (ownBusy && !values.force) loop = { line: 'BUSY 남은 일 때문에 루프를 끄지 않았다', code: 3 }
+  else loop = stopLine(await (deps.stop ?? stopRun)(repo, run), repo)
+
+  if (ownFailed !== null && !own.some((line) => line.startsWith('확인 실패'))) own.push(`확인 실패: ${ownFailed}`)
+  section('남은 일', own)
+  section('오류, 끊김 worker', stopped)
+  section('정리 결과', sweepLines)
+  section('루프 상태', [loop.line])
+  section('다른 Run의 남은 일', others)
+  if (loop.code === 1 || ownFailed !== null || otherFailed || swept.code !== 0) return 1
+  return loop.code
+}
+
+// 직접 실행할 때만 돈다. 테스트는 main 을 import 해 부른다
+if (import.meta.main) {
+  try {
+    process.exitCode = await main(process.argv.slice(2))
+  } catch (e) {
+    process.stderr.write(`session-wrapup: ${(e as Error)?.stack ?? String(e)}\n`)
+    process.exitCode = 1
+  }
+}

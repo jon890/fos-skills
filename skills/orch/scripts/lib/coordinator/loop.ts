@@ -4,6 +4,7 @@
 //
 //   loop.json            루프 상태. 루프의 부모 프로세스만 쓴다(옆 파일에 쓰고 rename). runs 가 없으면 Run 등록을 모르는 옛 루프다
 //   loop.lock            한 저장소에 루프 하나. orch-loop.ts --foreground 가 쥔다
+//   loop-runs.lock       --start 의 등록과 마지막 Run 의 --stop 종료 신호를 직렬화한다(loop/lifecycle.ts 머리 주석의 「등록 잠금」)
 //   loop-runs/<Run>.json         루프에 등록된 Run 하나. {"run", "specs_dir", "registered_at", "coordinator_terminal"}. 아래 「Run 등록」
 //   <Run> 은 runKey 로 바꾼 이름이다(영문, 숫자, _, ., - 밖의 글자를 _ 로).
 //
@@ -116,6 +117,11 @@ export function registeredRuns(repo: string): RunEntry[] {
 
 export function lockFile(repo: string): string {
   return join(pathOf('state', repo), 'loop.lock')
+}
+
+// 루프 시작의 등록과 마지막 Run 의 종료 신호를 직렬화하는 잠금(loop/lifecycle.ts 머리 주석의 「등록 잠금」)
+export function runsLockFile(repo: string): string {
+  return join(pathOf('state', repo), 'loop-runs.lock')
 }
 
 function readText(file: string): string | null {

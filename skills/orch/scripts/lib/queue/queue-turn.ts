@@ -2,13 +2,15 @@
 //
 // 파일: <orch 루트>/state/queue-turn/<pid>.json. 머지 큐 프로세스 하나에 파일 하나다. 누가 큐를 걸었는지(루프의 자동 머지,
 //   코디네이터의 merge-with-finish)와 상관없이 같은 자리에 쓴다. 루프가 코디네이터가 건 큐도 같은 방법으로 읽게 하려는 것이다.
-//   값: { pid, prs, pr, phase, since, held }
+//   값: { pid, prs, pr, phase, since, held, run? }
 //     pid    머지 큐 프로세스
 //     prs    아직 끝나지 않은 PR 번호. 큐의 순서이고 차례 PR 이 맨 앞이다. 머지했거나 뺀 PR 은 들지 않는다
 //     pr     차례 PR. 큐가 PR 을 보기 전과 마지막 PR 뒤에는 null 이다
 //     phase  차례 PR 의 단계 이름(TURN_PHASES)
 //     since  그 단계를 시작한 시각(ISO 8601 UTC)
 //     held   이번 실행에서 큐에서 뺀 PR 과 이유([{pr, reason}]). 이유는 STOP, CONFLICT, SKIP 줄의 본문이다. 옛 기록에 없으면 빈 목록이다
+//     run    실행 당시 정리 인자(--sweep-arg --run)의 Run. 옛 기록과 Run 없이 띄운 큐에는 필드가 없다.
+//            읽는 쪽은 필드가 없으면 그 큐가 어느 Run 의 것인지 확인하지 못한 것으로 본다. 빈 문자열이나 설정 값으로 채우지 않는다
 //   쓰기는 옆 파일에 쓰고 rename 한다. 읽는 쪽이 반쯤 쓴 파일을 읽지 않게 하려는 것이다.
 //   큐는 끝나도 지우지 않는다. 끝난 뒤 들어온 틱이 held 를 루프 로그에 옮긴 뒤 지운다(loop/steps/queue-turns.ts 머리 주석의 「큐 기록」).
 //   읽는 쪽은 pid 가 지금 머지 큐 프로세스인지로 도는 큐와 끝난 큐를 구분한다(readTurns 의 isQueue, finishedTurns).
@@ -44,7 +46,7 @@ export const TURN_PHASES = {
 } as const
 
 export type Held = { pr: number; reason: string }
-export type QueueTurn = { pid: number; prs: number[]; pr: number | null; phase: string; since: string; held: Held[] }
+export type QueueTurn = { pid: number; prs: number[]; pr: number | null; phase: string; since: string; held: Held[]; run?: string }
 
 export function turnDir(repo: string): string {
   return join(pathOf('state', repo), 'queue-turn')
@@ -84,7 +86,9 @@ export function parseTurn(text: string): QueueTurn | null {
   if (!Number.isInteger(row.pid) || !Array.isArray(row.prs) || !row.prs.every((n) => Number.isInteger(n))) return null
   if (!(row.pr === null || Number.isInteger(row.pr)) || typeof row.phase !== 'string' || typeof row.since !== 'string') return null
   const held = Array.isArray(row.held) ? row.held.filter((h): h is Held => typeof h === 'object' && h !== null && Number.isInteger((h as Held).pr) && typeof (h as Held).reason === 'string') : []
-  return { pid: row.pid as number, prs: row.prs as number[], pr: row.pr as number | null, phase: row.phase, since: row.since, held }
+  const turn: QueueTurn = { pid: row.pid as number, prs: row.prs as number[], pr: row.pr as number | null, phase: row.phase, since: row.since, held }
+  if (typeof row.run === 'string' && row.run) turn.run = row.run
+  return turn
 }
 
 // 살아 있는 머지 큐의 차례 기록. isQueue 는 그 pid 가 지금 머지 큐 프로세스인지 판정한다(루프는 ps 의 명령줄로 본다).

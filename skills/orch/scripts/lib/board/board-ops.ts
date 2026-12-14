@@ -247,6 +247,7 @@ export function opArgs(op: BoardOp): string[] {
     case 'pr-row-merge':
       flag('pr', op.pr)
       flag('repo', op.repo)
+      flag('pr-row', op.row)
       break
     case 'pr-row-sync':
       flag('facts', op.facts)

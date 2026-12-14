@@ -17,7 +17,11 @@ import {
   compileCacheEnv,
   countCompileCacheEntries,
   discover,
+  exitCode,
+  heavyEnv,
+  homeBoardNote,
   installMismatch,
+  notRunLine,
   parseArgs,
   pickShard,
   reconcile,
@@ -427,9 +431,21 @@ test('release', async () => { while (!existsSync(${JSON.stringify(release)})) aw
 })
 
 describe('테스트 환경', () => {
-  test('Orca 창 신원을 빼고 등록 저장소 목록을 비운 환경을 만든다', () => {
-    const base = { ORCA_TERMINAL_HANDLE: 'term_a', ORCA_PANE_KEY: 'tab:leaf', ORCA_WORKTREE_ID: 'w', PATH: '/bin', ORCH_DASHBOARD_REPOS: '/registered-repo' }
-    assert.deepEqual(testEnv(base), { ORCA_WORKTREE_ID: 'w', PATH: '/bin', ORCH_DASHBOARD_REPOS: '' })
+  test('실행한 세션의 ORCA, ORCA_*, ORCH_* 변수와 HEAVY_LOCAL 을 모두 빼고 등록 저장소 목록만 빈 값으로 둔다', () => {
+    const base = {
+      ORCA: '/usr/local/bin/orca',
+      ORCA_TERMINAL_HANDLE: 'term_a',
+      ORCA_PANE_KEY: 'tab:leaf',
+      ORCA_WORKTREE_ID: 'w',
+      ORCH_SESSION_CWD: '/repo',
+      ORCH_DIR: '/home/.orch',
+      ORCH_DASHBOARD_REPOS: '/registered-repo',
+      HEAVY_LOCAL: '1',
+      HEAVY_SLOT_HELD: '123',
+      ORCAX: 'keep',
+      PATH: '/bin',
+    }
+    assert.deepEqual(testEnv(base), { HEAVY_SLOT_HELD: '123', ORCAX: 'keep', PATH: '/bin', ORCH_DASHBOARD_REPOS: '' })
     assert.equal(base.ORCA_TERMINAL_HANDLE, 'term_a')
   })
 
@@ -463,7 +479,10 @@ describe('changedAction', () => {
     for (const s of [sel({ full: true, reason: '실행 설정이 바뀌었다(package.json)', tests: many, tsc: true }), sel({ plugin: true }), sel({ tests: many })]) {
       const wrapped = changedAction(s, { list: false }, {})
       assert.equal(wrapped.kind, 'wrap')
-      assert.match(wrapped.lines.at(-1)!, /orch slot heavy/)
+      assert.ok(
+        wrapped.lines.some((line) => /orch slot heavy/.test(line)),
+        wrapped.lines.join('\n'),
+      )
       assert.equal(changedAction(s, { list: false }, { HEAVY_SLOT_HELD: '123' }).kind, 'run')
     }
   })
@@ -488,6 +507,23 @@ describe('changedAction', () => {
     assert.deepEqual(changedAction(selection, all, {}, CHANGED_LOAD_PER_CPU).targets.node, selection.tests)
     assert.deepEqual(wrappedArgs(['--changed', '--changed-all'], { node: selection.tests, tsc: false }), selection.tests)
     assert.throws(() => parseArgs(['--changed-all']), /--changed 와 함께/)
+  })
+
+  test('플러그인 검사가 들었거나 --local 을 주면 대기열을 거쳐도 원격 인스턴스로 보내지 않고 이 맥에서 돈다고 알린다', () => {
+    const plugin = changedAction(sel({ plugin: true }), { list: false }, {})
+    assert.equal(plugin.local, true)
+    assert.equal(plugin.lines.at(-1), '골라 돌리기: 플러그인 검사가 있어 원격 인스턴스로 보내지 않고 이 맥에서 돈다')
+    const local = changedAction(sel({ tests: many }), parseArgs(['--changed', '--local']), {})
+    assert.equal(local.local, true)
+    assert.match(local.lines.at(-1)!, /--local 이라/)
+    assert.equal(changedAction(sel({ tests: many }), { list: false }, {}).local, false)
+    assert.throws(() => parseArgs(['--local']), /--changed 와 함께/)
+  })
+
+  test('대기열에 넘기는 환경은 이 맥에서 돌 때만 HEAVY_LOCAL=1 이고, 다시 띄울 인자에는 --local 을 넘기지 않는다', () => {
+    assert.equal(heavyEnv({ PATH: '/bin', NODE_TEST_CONTEXT: 'child' }, true).HEAVY_LOCAL, '1')
+    assert.deepEqual(heavyEnv({ PATH: '/bin', NODE_TEST_CONTEXT: 'child', HEAVY_LOCAL: '1' }, false), { PATH: '/bin' })
+    assert.deepEqual(wrappedArgs(['--changed', '--local'], { node: ['t/a.spec.ts'], tsc: false }), ['t/a.spec.ts'])
   })
 
   test('대기열로 다시 띄울 때 --changed 와 --base 를 빼고 고른 목록과 tsc, 플러그인 테스트를 명시해 git 없이도 같은 것을 돈다', () => {
@@ -536,6 +572,24 @@ describe('changedAction', () => {
   })
 })
 
+describe('돌지 않은 실행과 홈 보드', () => {
+  test('하나도 돌지 않았으면 2, 실패가 있으면 1, 모두 통과면 0 이다', () => {
+    assert.equal(exitCode(0, 0), 2)
+    assert.equal(exitCode(3, 1), 1)
+    assert.equal(exitCode(3, 0), 0)
+  })
+
+  test('돌기 전에 멈춘 실행은 표준 출력의 결과 줄로 돌지 않았다고 알린다', () => {
+    assert.equal(notRunLine('이유'), '결과: 테스트를 돌지 않았다(종료 코드 2). 이유')
+  })
+
+  test('실행 중에 홈 보드가 바뀌면 실패로 세지 않고 다른 세션일 수 있다는 줄만 내고, 그대로면 아무것도 내지 않는다', () => {
+    assert.equal(homeBoardNote('/h/.orch/board.json', 'a', 'a'), null)
+    assert.equal(homeBoardNote('/h/.orch/board.json', undefined, undefined), null)
+    assert.match(homeBoardNote('/h/.orch/board.json', 'a', 'b')!, /^홈 보드 검사: .*다른 세션이 고쳤을 수 있어 실패로 세지 않는다/)
+  })
+})
+
 describe('의존 설치 확인', () => {
   const lock = (version: string) => JSON.stringify({ packages: { '': {}, 'node_modules/zod': { version } } })
 
@@ -552,7 +606,7 @@ describe('의존 설치 확인', () => {
     write(root, 't/a.spec.mjs', PASS)
     const done = await runner(root, ['t/a.spec.mjs'])
     assert.equal(done.code, 2, done.out + done.err)
-    assert.match(done.err, /^run-tests: 의존 설치가 lock 과 다르다\(zod\)\. 저장소 루트에서 npm ci 를 돈다$/m)
+    assert.match(done.out, /^결과: 테스트를 돌지 않았다\(종료 코드 2\)\. 의존 설치가 lock 과 다르다\(zod\)\. 저장소 루트에서 npm ci --ignore-scripts 를 돌린 뒤 다시 실행한다$/m)
     assert.doesNotMatch(done.out, /통과/)
   })
 
@@ -563,7 +617,7 @@ describe('의존 설치 확인', () => {
     write(root, 't/a.spec.mjs', PASS)
     const done = await runner(root, ['t/a.spec.mjs'])
     assert.equal(done.code, 2, done.out + done.err)
-    assert.match(done.err, /다르다\(zod\)/)
+    assert.match(done.out, /다르다\(zod\)/)
   })
 
   test('버전이 같으면 다음 단계로 간다', async () => {
