@@ -352,6 +352,12 @@ test('한도 초과를 받으면 초기화 시각까지 같은 자원 호출을 
   assert.equal(calls, 2, '표시가 있는데 gh 를 실행했다')
   assert.equal(skipped.rateLimitedUntil, reset)
   assert.equal(list('[2]').stdout, '[1]', '캐시 적중은 표시가 있어도 돌려준다')
+  const merge = budgetGh(['pr', 'merge', '7'], repo, 'same', () => {
+    calls++
+    return { code: 0, stdout: '', stderr: '', timedOut: false }
+  }, { limit })
+  assert.equal(merge.rateLimitedUntil, reset, '표시가 있으면 쓰기도 실행하지 않는다')
+  assert.equal(list('[3]').stdout, '[1]', '실행하지 않은 쓰기는 캐시를 비우지 않는다')
   const rest = budgetGh(['api', 'repos/o/r/pulls/7'], repo, 'same', () => {
     calls++
     return { code: 0, stdout: '{}', stderr: '', timedOut: false }
@@ -362,7 +368,7 @@ test('한도 초과를 받으면 초기화 시각까지 같은 자원 호출을 
   const logs = readdirSync(join(repo, '.orch/state/gh/logs'))
   const rows = logs.flatMap((file) => readFileSync(join(repo, '.orch/state/gh/logs', file), 'utf8').trim().split('\n').map((line) => JSON.parse(line)))
   assert.ok(rows.every((row) => row.caller === 'queue reserve'), JSON.stringify(rows))
-  assert.deepEqual(rows.map((row) => row.rateLimited === true), [false, false, true, false, false])
+  assert.deepEqual(rows.map((row) => row.rateLimited === true), [false, false, true, false, true, false, false])
 
   process.env.ORCH_GH_CACHE = '0'
   calls = 0

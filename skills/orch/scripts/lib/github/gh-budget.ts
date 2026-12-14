@@ -181,6 +181,12 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         }
       } catch { /* 없거나 깨진 캐시는 새로 읽는다. */ }
     }
+    // 실행하지 않을 쓰기는 캐시를 비우지 않는다. 비우면 표시가 풀릴 때까지 캐시로 답하던 조회까지 실패한다
+    const mark = limit ? activeMark(readMarks(root), limit.host, limit.resource, Date.now()) : null
+    if (mark) {
+      limited = true
+      return result = rateLimitedResult(mark)
+    }
     // 쓰기 실패도 서버에서 반영됐을 수 있다. 저장소 전체를 비워 PR 목록과 run 조회도 무효화한다.
     if (writable) {
       invalidate(root)
@@ -188,11 +194,6 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         rmSync(join(root, 'cache'), { recursive: true, force: true })
         mkdirSync(join(root, 'cache'), { mode: 0o700 })
       } catch { /* 저장소 쓰기 권한이 바뀌어도 gh 는 실행한다. */ }
-    }
-    const mark = limit ? activeMark(readMarks(root), limit.host, limit.resource, Date.now()) : null
-    if (mark) {
-      limited = true
-      return result = rateLimitedResult(mark)
     }
     result = execute()
     if (limit && result.code !== 0) result = markRateLimit(root, limit, result)
@@ -208,7 +209,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     return result
   } finally {
     // 쓰기가 끝나기 전에 시작한 읽기도 다음 호출에서 다시 조회하게 한다.
-    if (!hit && writable) invalidate(root)
+    if (!hit && !limited && writable) invalidate(root)
     if (locked) {
       try { rmSync(lock, { recursive: true, force: true }) } catch { /* 호출 결과를 유지한다. */ }
     }
