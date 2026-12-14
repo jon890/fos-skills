@@ -116,6 +116,7 @@ test('세션 끝내기 요청문은 마무리 명령을 부르고, 한 번 보�
   for (const text of [
     '보드를 연 이 저장소에서 orch session wrapup',
     '처음에는 --force 를 붙이지 마',
+    '출력에 나온 묶음을 빠짐없이',
     '짧게 한 번만 보고',
     'BUSY',
     '기다렸다 다시 부를지',
@@ -124,6 +125,8 @@ test('세션 끝내기 요청문은 마무리 명령을 부르고, 한 번 보�
   ]) {
     assert.ok(WRAPUP_PROMPT.includes(text), text)
   }
+  // 묶음 이름을 나열하지 않는다. 마무리 명령이 묶음을 더해도 요청문이 낡지 않게 하려는 것이다
+  assert.doesNotMatch(WRAPUP_PROMPT, /정리 결과|다른 Run 의 남은 일/)
   // 오늘 마무리처럼 밤새 일을 이어 가라고 하지 않는다
   assert.doesNotMatch(WRAPUP_PROMPT, /아침까지|대신 결정/)
 })

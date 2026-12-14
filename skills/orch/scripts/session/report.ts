@@ -1,0 +1,117 @@
+// 세션 마무리(session-wrapup.ts)의 보고 묶음. 루프를 끌지 정하는 데는 쓰지 않고, 정리 뒤 상태를 다시 읽어 코디네이터가 보고에 옮길 줄만 만든다.
+// 원본을 읽기만 한다. 계약은 docs/features/coordinator-session-wrapup/design.md 의 「보고 자료」, 출력 형식은 docs/data-schema.md 의 「세션 마무리 출력」 이다.
+//
+//     보드 대기          보드 파일(lib/board/board-file.ts 의 boardPath)의 status 가 wait 인 항목의 id 와 제목. 보드 창과 같은 우선순위 차례다
+//     외부 대기          그 항목들의 대기 사유 가운데 외부 답, 회신, 배포를 기다리는 줄(extensions/work-board/hooks/wait-reasons.js 의 externalWaitReasons)
+//     승인 대기          보드 창과 같은 승인 읽기 경로(lib/board-queries/board-approval-view.ts)의 열린 카드. 모든 Run 의 카드다
+//     판정할 개선 후보   collectFeedback(lib/records/feedback-loop.ts)의 상태가 「후보」 인 줄. 보드의 개선 후보 수와 같은 범위다.
+//                        이 저장소가 core 저장소면 core 후보와 이 저장소의 후보, 아니면 이 저장소의 저장소 몫 후보다.
+//                        collectFeedback 은 후보 파일을 옮기거나 고치지 않는다(휴지통은 읽기만). notifyFeedback, saveStatus 는 부르지 않는다
+//     열린 PR            보드 창과 같은 조회 인자(extensions/work-board/bin/github.ts 의 PR_LIMIT, PR_FIELDS)와 정렬(register.js 의 sortPullRequests)
+//
+// 묶음마다 읽기에 실패하면 그 묶음만 `확인 실패: <이유>` 한 줄이고 failed 가 true 다. 보드 파일을 읽지 못하면 보드 대기와 외부 대기가 함께 실패한다.
+
+import { existsSync, readFileSync } from 'node:fs'
+import { PR_FIELDS, PR_LIMIT } from '../../../../extensions/work-board/bin/github.ts'
+import { mergeVerdict, parsePullRequests, sortPullRequests } from '../../../../extensions/work-board/hooks/register.js'
+import { externalWaitReasons } from '../../../../extensions/work-board/hooks/wait-reasons.js'
+import { isBoardPriority } from '../../../../modules/work-board/priority.ts'
+import { readBoardOrEmpty } from '../../../../modules/work-board/store.ts'
+import { boardPath } from '../lib/board/board-file.ts'
+import { approvalsFile } from '../lib/board/approvals.ts'
+import { boardApprovalReader } from '../lib/board-queries/board-approval-view.ts'
+import { real } from '../lib/fs.ts'
+import { github, jsonResult } from '../lib/github/port.ts'
+import { collectFeedback, type FeedbackCollected } from '../lib/records/feedback-loop.ts'
+import { isCore } from '../lib/records/feedback.ts'
+
+export type ReportSection = { title: string; items: string[]; failed: boolean }
+// 테스트가 피드백 모으기를 바꿔 끼운다. 없으면 실제 collectFeedback 이다(Orca 저장소 목록과 gh 를 읽는다)
+export type ReportDeps = { feedback?: () => FeedbackCollected }
+
+export const REPORT_TITLES = ['보드 대기', '외부 대기', '승인 대기', '판정할 개선 후보', '열린 PR'] as const
+
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+const message = (error: unknown) => oneLine(error instanceof Error ? error.message : String(error))
+const failed = (title: string, reason: string): ReportSection => ({ title, items: [`확인 실패: ${oneLine(reason)}`], failed: true })
+const canonical = (path: string) => {
+  try {
+    return real(path)
+  } catch {
+    return path
+  }
+}
+
+type Item = { id?: unknown; title?: unknown; status?: unknown; priority?: unknown }
+
+function boardSections(repo: string): ReportSection[] {
+  let items: Item[]
+  try {
+    items = readBoardOrEmpty(boardPath(repo)).items as Item[]
+  } catch (error) {
+    return [failed('보드 대기', `보드를 읽지 못했다: ${message(error)}`), failed('외부 대기', `보드를 읽지 못했다: ${message(error)}`)]
+  }
+  const rank = (item: Item) => (isBoardPriority(item.priority) ? item.priority : Number.MAX_SAFE_INTEGER + 1)
+  const waiting = items.filter((item) => item.status === 'wait').sort((a, b) => rank(a) - rank(b))
+  const name = (item: Item) => String(item.id ?? '-')
+  return [
+    { title: '보드 대기', items: waiting.map((item) => `${name(item)} ${String(item.title || item.id || '')}`), failed: false },
+    { title: '외부 대기', items: waiting.flatMap((item) => (externalWaitReasons(item) as string[]).map((reason) => `${name(item)} ${reason}`)), failed: false },
+  ]
+}
+
+async function approvalSection(repo: string): Promise<ReportSection> {
+  try {
+    // 창은 승인 파일 경로를 별도 프로세스로 받는다(훅이 Node 내장 모듈을 못 쓴다). 여기서는 같은 경로 함수를 바로 부른다
+    const read = await boardApprovalReader(repo, '', async () => approvalsFile(repo), {
+      exists: async (file) => existsSync(file),
+      read: async (file) => readFileSync(file, 'utf8'),
+    })
+    const view = await read()
+    if (view.error !== undefined) return failed('승인 대기', `승인 파일을 읽지 못했다: ${view.error}`)
+    return { title: '승인 대기', items: view.open.map((card) => `${card.id} ${card.title}`), failed: false }
+  } catch (error) {
+    return failed('승인 대기', `승인 파일을 읽지 못했다: ${message(error)}`)
+  }
+}
+
+function feedbackSection(repo: string, deps: ReportDeps): ReportSection {
+  let collected: FeedbackCollected
+  try {
+    collected = (deps.feedback ?? (() => collectFeedback()))()
+  } catch (error) {
+    return failed('판정할 개선 후보', `피드백을 모으지 못했다: ${message(error)}`)
+  }
+  const current = canonical(repo)
+  const coreRepo = canonical(collected.core.path) === current
+  const rows = collected.rows.filter((row) => {
+    if (row.candidate.values.상태 !== '후보') return false
+    const here = canonical(row.repo.path) === current
+    return coreRepo ? isCore(row.candidate) || here : here && !isCore(row.candidate)
+  })
+  const items = rows.map((row) => `${row.repo.name} ${row.candidate.title} (${row.candidate.slug})`)
+  for (const error of collected.errors) items.push(`확인 실패: ${oneLine(error)}`)
+  return { title: '판정할 개선 후보', items, failed: collected.errors.length > 0 }
+}
+
+type Pr = { number: number; title: string; branch: string }
+
+function prSection(repo: string): ReportSection {
+  const got = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: PR_LIMIT, fields: PR_FIELDS }, { cwd: repo, cache: false }))
+  if (!got.ok) return failed('열린 PR', `gh pr list 가 실패했다: ${got.error}`)
+  if (!Array.isArray(got.data)) return failed('열린 PR', 'gh pr list 의 출력이 목록이 아니다')
+  let prs: Pr[]
+  try {
+    prs = sortPullRequests(parsePullRequests(JSON.stringify(got.data))) as Pr[]
+  } catch (error) {
+    return failed('열린 PR', `gh pr list 의 출력을 읽지 못했다: ${message(error)}`)
+  }
+  const items = prs.map((pr) => `#${pr.number} ${pr.title} (${pr.branch}, ${(mergeVerdict(pr) as { label: string }).label})`)
+  if (prs.length >= PR_LIMIT) items.push(`보드와 같은 한도 ${PR_LIMIT}개까지만 보였다. 나머지는 gh pr list 로 본다`)
+  return { title: '열린 PR', items, failed: false }
+}
+
+// 묶음을 REPORT_TITLES 차례로 돌려준다. 예외를 던지지 않고 실패는 묶음 안에 담는다
+export async function readReport(repo: string, deps: ReportDeps = {}): Promise<ReportSection[]> {
+  return [...boardSections(repo), await approvalSection(repo), feedbackSection(repo, deps), prSection(repo)]
+}

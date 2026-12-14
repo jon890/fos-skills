@@ -5,12 +5,14 @@ import { autoAlertKind, isQuestionCandidate, STOP_NOTES, stopReason as stopReaso
 import { BOARD_PATHS } from '../../../modules/work-board/locations.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
 import { answeringDispatches, boardActivity } from '../../../modules/work-board/activity.ts'
-import { hasPrRows, hiddenStageLine, prRowsOf, rowMerged, rowText, rowViews, rowsProgress } from '../../../modules/work-board/pr-rows.ts'
+import { hasPrRows, prRowsOf, rowMerged, rowViews, rowsProgress } from '../../../modules/work-board/pr-rows.ts'
 import { compareFosPluginVersions } from '../../../modules/kit/fos-plugin-version.ts'
-import { STEP, hideEventTag } from './event-tags.js'
+import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from './wait-reasons.js'
 import { requestNumberText, requestView } from './request-tag.js'
 import { PR_MS, createNetworkPoll } from './network-poll.js'
 import { updateSchedules, visibleSchedules, sortSchedules, scheduleLine, scheduleDetail, scheduleSoon } from './schedules.js'
+// 단계 줄과 대기 사유는 wait-reasons.js 가 갖는다. 이 창의 이름으로 불러 쓰던 곳(테스트, orch 훅)을 위해 다시 내보낸다
+export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from './wait-reasons.js'
 /** @typedef {import('../../../types/index.d.ts').BoardSchedule} BoardSchedule */
 
 // 저장소의 작업 현황을 창과 상태 줄에 보여 준다.
@@ -583,56 +585,6 @@ export function workerLine(worker, prs) {
   return (worker.worktree || worker.id) + (pr ? '  PR #' + pr.number + ' ' + checkSummary(pr) : '') + (worker.state && worker.state !== 'ready' ? '  ' + worker.state : '')
 }
 
-const DONE_MARKS = ['✓', '[x]', '[X]']
-const LEAD_MARK = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/
-
-// 옛 문자열의 앞 표시를 떼고 객체의 done 값은 그대로 쓴다.
-function normalizeLine(line) {
-  const object = line && typeof line === 'object'
-  const text = object ? String(line.text || '') : String(line)
-  const mark = LEAD_MARK.exec(text)
-  return { text: text.replace(LEAD_MARK, ''), done: object ? line.done === true : Boolean(mark && DONE_MARKS.includes(mark[1])) }
-}
-
-function normalizeLines(value) {
-  return (Array.isArray(value) ? value : String(value || '').split('\n')).map(normalizeLine)
-}
-
-// 단계 줄이면 { number, done } 을, 아니면 null 을 돌려준다.
-export function parseStep(line) {
-  const normalized = normalizeLine(line)
-  const match = STEP.exec(normalized.text)
-  return match ? { number: Number(match[2]), done: normalized.done } : null
-}
-
-// 항목의 details 와 next 를 줄마다 나눠 상태를 붙인다. 빈 줄은 뺀다
-// state: done(끝낸 줄), now(지금 단계), todo(남은 단계), note(번호 없는 참고 줄)
-// step 은 단계 줄인지, counted 는 진행률을 세는 쪽(details 에 단계가 있으면 details, 아니면 next)의 줄인지다
-// check 는 세는 쪽의 끝나지 않은 단계에 배포 뒤 확인(항목의 checks 칸)이 붙었을 때만 true 로 둔다
-// 지금 단계는 세는 쪽의 끝나지 않은 첫 단계다
-// 거기 없으면 다른 쪽의 끝나지 않은 첫 단계, 단계 줄이 하나도 없으면 첫 참고 줄을 지금 단계로 둔다
-// 단계가 모두 끝났으면 지금 단계는 없다
-// PR 줄이 있는 항목은 구현 이후 자동 단계 줄을 뺀다. 그 진행은 PR 줄이 보인다(prRowLines). PR 줄이 모두 머지된 뒤 끝나지 않은 기능 verify, docs-consolidate 줄은 보인다
-export function stepRows(item) {
-  const shown = (lines) => lines.filter((line) => !hiddenStageLine(item, line.text.trim(), line.done))
-  const details = shown(normalizeLines(item.details))
-  const counted = stepProgress(details) ? 'details' : 'next'
-  const checked = new Set((Array.isArray(item.checks) ? item.checks : []).map((one) => one && one.step))
-  const rows = [...details.map((line) => ({ ...line, from: 'details' })), ...shown(normalizeLines(item.next)).map((line) => ({ ...line, from: 'next' }))]
-    .filter((row) => row.text.trim())
-    .map((row) => {
-      const text = row.text.trim()
-      const parsed = parseStep(text)
-      const step = Boolean(parsed)
-      const check = !row.done && row.from === counted && parsed !== null && checked.has(parsed.number)
-      return { text: hideEventTag(text), state: row.done ? 'done' : step ? 'todo' : 'note', step, counted: row.from === counted, ...(check ? { check } : {}) }
-    })
-  let current = rows.findIndex((row) => row.state === 'todo' && row.counted)
-  if (current < 0) current = rows.findIndex((row) => row.state === 'todo')
-  if (current < 0 && !rows.some((row) => row.step)) current = rows.findIndex((row) => row.state === 'note')
-  return rows.map((row, i) => (i === current ? { ...row, state: 'now' } : row))
-}
-
 // 접힌 보기에 쓸 요약: 지금 단계 줄, 끝낸 단계 수, 지금 단계 뒤에 남은 단계 수
 // 막대와 수가 맞도록 진행률을 세는 쪽의 단계 줄만 센다. 지금 단계가 다른 쪽에서 왔으면 남은 단계는 그쪽에서 센다
 // progress(「N/M」, 항목의 progress 필드)를 주면 막대가 그 값을 쓰므로 수도 그 값에서 낸다
@@ -666,18 +618,6 @@ export const STEP_MARK_WIDTH = 2
 export function stepMark(row) {
   return row.state === 'done' ? '✓' : row.state === 'now' ? '▶' : ' '
 }
-export function stepBody(text) {
-  return String(text).replace(LEAD_MARK, '')
-}
-
-// 줄 가운데 단계 줄을 세어 「끝낸/전체」 문자열로 돌려준다. 단계가 없으면 null
-export function stepProgress(lines) {
-  if (!Array.isArray(lines)) return null
-  const steps = lines.map(parseStep).filter(Boolean)
-  if (steps.length === 0) return null
-  return steps.filter((step) => step.done).length + '/' + steps.length
-}
-
 const PROGRESS = /^\s*(\d+)\s*\/\s*(\d+)\s*$/
 
 // progress 가 「N/M」 이면 그 값을, 아니면 details 의 단계, 그것도 없으면 next 의 줄을 센다. 없으면 null
@@ -703,13 +643,6 @@ export function prRowLines(item) {
       ? { key: 'merged', id: null, text: view.text, state: 'done' }
       : { key: view.row.id, id: view.row.id, text: view.text, state: rowMerged(view.row) ? 'done' : view.row.status === '차례 전' ? 'todo' : 'now' },
   )
-}
-
-// 끝나지 않은 PR 줄의 글. 상태 확인 요청문과 대기 사유, 압축 뒤 복원 목록이 단계 줄과 함께 쓴다
-export function openPrRowTexts(item) {
-  return prRowsOf(item)
-    .filter((row) => !rowMerged(row))
-    .map(rowText)
 }
 
 // 활동 판정(modules/work-board/activity.ts)에 넘길 PR 줄. 큐는 이 창의 저장소에서만 읽으므로 줄의 미머지 PR 가운데 저장소가 root 이거나 비어 있는 것만 넘긴다.
@@ -969,17 +902,6 @@ export function checkPrompt(item, worker, prs) {
     CHECK_PROMPT,
     ...(prRows.length ? ['PR 줄의 진행과 기다림은 단계 줄을 더하지 말고 orch board pr-row ' + item.id + ' <번호> --progress "<문구>" --wait "<문구>" 로 적어 줘.'] : []),
   ].join('\n')
-}
-
-// 대기 사유로 보는 줄. 끝나지 않은 단계와, 끝나지 않은 참고 줄 가운데 기다림을 적은 줄이다
-const WAIT_WORDS = /대기|기다|회신/
-export function waitReasons(item) {
-  return [
-    ...stepRows(item)
-      .filter((row) => row.state === 'now' || row.state === 'todo' || (row.state === 'note' && WAIT_WORDS.test(row.text)))
-      .map((row) => stepBody(row.text)),
-    ...openPrRowTexts(item),
-  ]
 }
 
 // 대기 항목 재개 요청문의 지시 부분. resumePrompt 가 항목 정보 뒤에 붙인다
@@ -1939,7 +1861,7 @@ export const NIGHT_PROMPT = [
 export const WRAPUP_PROMPT = [
   '이 세션을 끝내자.',
   '1. 보드를 연 이 저장소에서 orch session wrapup 을 불러 줘. 처음에는 --force 를 붙이지 마.',
-  '2. 출력의 묶음(남은 일, 오류나 끊김 worker, 정리 결과, 루프 상태, 다른 Run 의 남은 일)을 대화에 짧게 한 번만 보고해 줘. 없음인 묶음은 한 줄로 모아 줘.',
+  '2. 출력에 나온 묶음을 빠짐없이, 나온 차례대로 대화에 짧게 한 번만 보고해 줘. 없음인 묶음은 한 줄로 모아 줘.',
   '3. 루프 상태가 BUSY 면 남은 일이 끝나길 기다렸다 다시 부를지, --force 로 루프를 강제로 끌지 나에게 물어봐 줘. --force 는 내가 강제로 끄기를 고른 뒤에만 붙여 줘.',
   '4. 루프 상태가 UNBOUND 나 FAILED 면 출력에 나온 이유를 알리고, 다시 부르기 전에 어떻게 할지 물어봐 줘.',
 ].join('\n')

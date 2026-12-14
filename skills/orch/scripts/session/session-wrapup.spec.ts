@@ -13,6 +13,7 @@ import { withRun, type RunResult } from '../lib/proc.ts'
 import { loopStatus } from '../lib/coordinator/loop.ts'
 import type { RunStopResult } from '../loop/lifecycle.ts'
 import { main, type Deps, type SweepResult } from './session-wrapup.ts'
+import { REPORT_TITLES, type ReportSection } from './report.ts'
 
 const KEYS = ['ORCA', 'GH', 'ORCH_DIR', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_PANE', 'ORCA_PANE_KEY', 'ORCH_LOOP_RUNS_LOCK_WAIT_SEC', 'GIT_CEILING_DIRECTORIES'] as const
 const saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]))
@@ -94,7 +95,10 @@ function alert(id: string, dispatch: string, at: string, extra: Json = {}): Json
 type Out = { code: number; out: string; sections: Record<string, string[]>; stopCalls: string[]; sweepCalls: (string | null)[] }
 
 // sweep 과 stop 을 바꿔 끼우고 main 을 부른다. stdout 을 묶음으로 나눈다
-async function call(args: string[] = [], opts: { sweep?: SweepResult; onSweep?: () => void; stop?: RunStopResult | 'real' } = {}): Promise<Out> {
+// 보고 묶음은 session-report.spec.ts 가 본다. 여기서는 빈 묶음을 기본으로 두고 순서와 실패 전달만 본다
+const emptyReport = (): ReportSection[] => REPORT_TITLES.map((title) => ({ title, items: [], failed: false }))
+
+async function call(args: string[] = [], opts: { sweep?: SweepResult; onSweep?: () => void; stop?: RunStopResult | 'real'; report?: ReportSection[] } = {}): Promise<Out> {
   const stopCalls: string[] = []
   const sweepCalls: (string | null)[] = []
   const deps: Deps = {
@@ -103,6 +107,7 @@ async function call(args: string[] = [], opts: { sweep?: SweepResult; onSweep?: 
       opts.onSweep?.()
       return opts.sweep ?? { code: 0, stdout: 'REMOVED wt/merged PR #1 MERGED\nKEPT wt/open PR #2 OPEN\n', stderr: '' }
     },
+    report: async () => opts.report ?? emptyReport(),
     ...(opts.stop === 'real'
       ? {}
       : {
@@ -165,8 +170,21 @@ describe('세션 마무리의 루프 종료', () => {
     assert.match(got.sections['루프 상태'][0], /^- STOPPED 이 Run의 루프를 껐다/)
     assert.deepEqual(got.stopCalls, ['r1'])
     assert.deepEqual(got.sweepCalls, ['r1'])
-    assert.deepEqual(Object.keys(got.sections), ['남은 일', '오류, 끊김 worker', '정리 결과', '루프 상태', '다른 Run의 남은 일'])
+    assert.deepEqual(Object.keys(got.sections), ['남은 일', '오류, 끊김 worker', '정리 결과', '루프 상태', '보드 대기', '외부 대기', '승인 대기', '판정할 개선 후보', '열린 PR', '다른 Run의 남은 일'])
     assert.deepEqual(got.sections['남은 일'], ['- 없음'])
+    for (const title of REPORT_TITLES) assert.deepEqual(got.sections[title], ['- 없음'])
+  })
+
+  test('보고 묶음 하나가 읽기에 실패하면 그 묶음만 확인 실패 줄이고 루프 상태 줄은 그대로 두며 종료 코드 1 이다', async () => {
+    register('r1')
+    loopJson(['r1'])
+    const report = emptyReport().map((one) => (one.title === '열린 PR' ? { ...one, items: ['확인 실패: gh pr list 가 실패했다'], failed: true } : one))
+    const got = await call([], { report })
+    assert.equal(got.code, 1)
+    assert.match(got.sections['루프 상태'][0], /^- STOPPED 이 Run의 루프를 껐다/)
+    assert.deepEqual(got.sections['열린 PR'], ['- 확인 실패: gh pr list 가 실패했다'])
+    assert.deepEqual(got.sections['보드 대기'], ['- 없음'])
+    assert.deepEqual(got.stopCalls, ['r1'])
   })
 
   test('stopRun 이 실제로 등록을 빼면 뒤이은 루프 상태 조회는 이 Run 의 루프가 없다고 낸다', async () => {
