@@ -2,8 +2,6 @@ import { context, isoTime, readyOf } from './completion.ts'
 import { recipientOf, senderOf, threadOf } from './message-fields.ts'
 import { isQuietStop } from './stop-reports.ts'
 import { objectOr } from './json.ts'
-import { dispatchReleased } from './lost-workers.ts'
-import { LIVE_DISPATCH } from './workers.ts'
 
 export const KINDS = new Set(['question', 'escalation'])
 
@@ -22,11 +20,16 @@ export function isDeliveryNotice(message: Message): boolean {
   return String(message.id ?? '').startsWith('msg_undelivered_')
 }
 
-// worker 목록 행의 dispatch 가 더 이상 살아 있지 않은가. 상태가 비어도 터미널이나 자원이 해제됐으면 끝난 것이다
+// worker 목록 행의 dispatch 가 더 이상 살아 있지 않은가. 상태가 비어도 터미널이나 자원이 해제됐으면 끝난 것이다.
+// 살아 있는 상태는 core/workers.ts 의 LIVE_DISPATCH, 해제 판정은 core/lost-workers.ts 의 dispatchReleased 와 같다.
+// 이 파일은 플러그인 hooks 모듈이 불러 node: 모듈을 가져오는 두 파일을 import 하지 않는다
+const LIVE = new Set(['pending', 'dispatched', 'running'])
 export function dispatchEnded(row: Record<string, unknown>): boolean {
   const status = typeof row.dispatchStatus === 'string' ? row.dispatchStatus : ''
+  const resource = objectOr(row.resource)
   const outcome = String(objectOr(row.projection).outcome ?? '')
-  return (status !== '' && !LIVE_DISPATCH.has(status)) || dispatchReleased(row) || outcome === 'succeeded' || outcome === 'cancelled'
+  const released = status === 'dispatch_inactive' || row.terminalState === 'released' || resource.ownershipState === 'released' || resource.releaseState === 'released'
+  return (status !== '' && !LIVE.has(status)) || released || outcome === 'succeeded' || outcome === 'cancelled'
 }
 
 // 끝난 dispatch 의 전달 실패 알림이면 판정 근거, 아니면 null 이다. 행이 없으면 끝났는지 몰라 닫지 않는다
