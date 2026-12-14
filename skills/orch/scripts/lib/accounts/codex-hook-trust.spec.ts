@@ -6,11 +6,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
+import { linkBin } from '../../../../../modules/testkit/fake-bin.ts'
 import {
   codexHomes, forgetHookTrust, installedPlugins, keepHookTrust, parseHookTrust, pendingSummary, shortHash, trustDecision, trustEntry, type PendingHook,
-} from '../scripts/lib/accounts/codex-hook-trust.ts'
-import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
+} from './codex-hook-trust.ts'
+import { FAKE_CODEX_HOOKS_BODY } from '../../../tests/fixtures/fake-codex-hooks.ts'
 
 const hook = (trustStatus: string, extra: Record<string, unknown> = {}) => ({ command: 'c', source: 'plugin', pluginId: 'p@m', enabled: true, trustStatus, ...extra })
 const reply = (hooks: unknown[]) => JSON.stringify({ id: 2, result: { data: [{ cwd: '/', hooks, warnings: [], errors: [] }] } })

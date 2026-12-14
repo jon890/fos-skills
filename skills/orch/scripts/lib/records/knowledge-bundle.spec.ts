@@ -7,10 +7,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { applyAdd, latest } from '../scripts/core/approvals.ts'
-import { readApprovals, updateApprovals } from '../scripts/lib/board/approvals.ts'
-import { addCandidate, bundleStep, type BundleDeps, setStatus } from '../scripts/lib/records/knowledge.ts'
-import { bundleDue, readKnowledgeState } from '../scripts/lib/records/knowledge-due.ts'
+import { applyAdd, latest } from '../../core/approvals.ts'
+import { readApprovals, updateApprovals } from '../board/approvals.ts'
+import { addCandidate, bundleStep, type BundleDeps, setStatus } from './knowledge.ts'
+import { bundleDue, readKnowledgeState } from './knowledge-due.ts'
 
 const NOW = new Date('2026-12-12T01:00:00Z') // 한국 시간 10:00, 묶음 날짜 2026-12-12
 let sandbox: string

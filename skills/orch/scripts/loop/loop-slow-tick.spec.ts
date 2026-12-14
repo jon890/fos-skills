@@ -8,9 +8,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { queuedNotices } from './fixtures/queued-notices.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
 
 function startLoop(t: TestContext, pipeline: Record<string, unknown>, extraEnv: Record<string, string> = {}) {
   // t.after 는 등록한 차례로 돈다. 루프를 멈추는 정리를 임시 폴더 정리보다 먼저 등록한다(loop-tick-failure.spec.ts 와 같다)
@@ -42,7 +42,7 @@ const until = Date.now() + 60_000
 while (!existsSync(${JSON.stringify(release)}) && Date.now() < until) await new Promise((r) => setTimeout(r, 50))
 appendFileSync(${JSON.stringify(sweeps)}, 'end\\n')
 `)
-  const script = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
+  const script = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
   const env = { ...process.env, ORCH_DIR: orch, ORCH_MACHINE_DIR: join(root, 'machine'), CODEX_BIN: join(root, 'no-codex'), CLAUDE_CONFIG_DIR: join(root, 'cfg'), ORCA: orca.path, GH: gh.path, CLEANUP_SWEEP: sweep, BOARD_SYNC: noop, ORCH_LOOP_BOUND: '{"run":null}', GIT_CEILING_DIRECTORIES: root, ...extraEnv }
   delete env.NODE_OPTIONS
   const child = spawn(process.execPath, [script, '--repo', repo, '--run', 'r', '--foreground'], { env, stdio: 'ignore' })

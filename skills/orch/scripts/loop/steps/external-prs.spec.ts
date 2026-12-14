@@ -7,12 +7,12 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { ConfigError } from '../scripts/lib/config.ts'
-import { watchAuthors } from '../scripts/lib/github/gh.ts'
-import { authorReplies, readWatchState, watchedPrs, watchStep } from '../scripts/loop/steps/external-prs.ts'
-import type { Reply, WatchDeps, WatchState } from '../scripts/loop/steps/external-prs.ts'
-import type { OtherPr } from '../scripts/loop/steps/shared.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { ConfigError } from '../../lib/config.ts'
+import { watchAuthors } from '../../lib/github/gh.ts'
+import { authorReplies, readWatchState, watchedPrs, watchStep } from './external-prs.ts'
+import type { Reply, WatchDeps, WatchState } from './external-prs.ts'
+import type { OtherPr } from './shared.ts'
 
 const HEAD_A = 'a'.repeat(40)
 const HEAD_B = 'b'.repeat(40)

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { blocksMerge, blocksReady, CONDITIONS, judgeReadiness, matchBoardItems, reviewQuotaHit, reviewQuotaReset } from '../scripts/core/merge-readiness.ts'
-import { waitText } from '../../../extensions/work-board/hooks/register.js'
-import type { FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../scripts/core/merge-readiness.ts'
+import { blocksMerge, blocksReady, CONDITIONS, judgeReadiness, matchBoardItems, reviewQuotaHit, reviewQuotaReset } from './merge-readiness.ts'
+import { waitText } from '../../../../extensions/work-board/hooks/register.js'
+import type { FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from './merge-readiness.ts'
 
 const HEAD = 'a'.repeat(40)
 const OTHER = 'b'.repeat(40)

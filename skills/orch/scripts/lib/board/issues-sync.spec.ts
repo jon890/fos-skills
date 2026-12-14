@@ -5,10 +5,10 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
-import { claimBody } from '../scripts/lib/distribution/claims.ts'
-import { ensureIssueForDistribution, featureKey, launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues } from '../scripts/lib/board/issues.ts'
-import { ME, PEER } from './claims-fake-gh.ts'
-import { boardIssue, boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, orch, patchGh, SLUG, SPEC_TEXT, type IssueFixture } from './issues-fixture.ts'
+import { claimBody } from '../distribution/claims.ts'
+import { ensureIssueForDistribution, featureKey, launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues } from './issues.ts'
+import { ME, PEER } from '../../../tests/helpers/claims-fake-gh.ts'
+import { boardIssue, boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, orch, patchGh, SLUG, SPEC_TEXT, type IssueFixture } from '../../../tests/helpers/issues-fixture.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
 
@@ -325,7 +325,7 @@ test('같은 보드를 두 프로세스에서 마무리해도 완료 댓글과 �
   const f = linked()
   setBoard(f, [item(f, { status: 'done', 'merged-pr': '12' })])
   const run = promisify(execFile)
-  const moduleUrl = new URL('../scripts/lib/board/issues.ts', import.meta.url).href
+  const moduleUrl = new URL('./issues.ts', import.meta.url).href
   const args = ['--input-type=module', '--eval', `import { syncIssues } from ${JSON.stringify(moduleUrl)}; await syncIssues(process.cwd())`]
   await Promise.all([run(process.execPath, args, { cwd: f.repo, env: f.env }), run(process.execPath, args, { cwd: f.repo, env: f.env })])
   assert.equal(completionComments(f).length, 1)

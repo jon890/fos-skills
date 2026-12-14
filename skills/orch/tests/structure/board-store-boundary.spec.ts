@@ -6,7 +6,7 @@ import { join, relative } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const ORCH = fileURLToPath(new URL('..', import.meta.url))
+const ORCH = fileURLToPath(new URL('../..', import.meta.url))
 const SCRIPTS = join(ORCH, 'scripts')
 
 function sources(dir: string): string[] {
@@ -45,7 +45,7 @@ test('orch 스크립트는 board.ts 를 띄우거나 import 하지 않고, 지�
 })
 
 test('루프 단계 준비 테스트는 BOARD_BIN 을 주지 않는다', () => {
-  assert.doesNotMatch(readFileSync(join(ORCH, 'tests/orch-loop-step-ready.spec.ts'), 'utf8'), /\bBOARD_BIN\b/)
+  assert.doesNotMatch(readFileSync(join(ORCH, 'scripts/loop/orch-loop-step-ready.spec.ts'), 'utf8'), /\bBOARD_BIN\b/)
 })
 
 test('검사기는 주석 밖의 board.ts 경로와 비지 않은 지문을 잡고 주석 속 설명은 넘긴다', () => {
@@ -57,7 +57,7 @@ test('검사기는 주석 밖의 board.ts 경로와 비지 않은 지문을 잡�
 })
 
 test('테스트용 쓰기 자리(boardWriteSeam)는 운영 코드에서 비어 있고, 운영 스크립트 어디에서도 채우지 않는다', async () => {
-  const { boardWriteSeam } = await import('../scripts/lib/board/board-file.ts')
+  const { boardWriteSeam } = await import('../../scripts/lib/board/board-file.ts')
   assert.equal(boardWriteSeam.before, undefined)
   const setters = sources(SCRIPTS).filter((path) => /\bboardWriteSeam\s*\.\s*before\s*=(?!=)/.test(code(path))).map((path) => relative(ORCH, path))
   assert.deepEqual(setters, [])

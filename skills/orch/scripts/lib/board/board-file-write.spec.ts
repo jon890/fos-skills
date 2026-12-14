@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { boardText, boardWriteSeam, writeBoard } from '../scripts/lib/board/board-file.ts'
+import { boardText, boardWriteSeam, writeBoard } from './board-file.ts'
 
 let dir = ''
 let file = ''

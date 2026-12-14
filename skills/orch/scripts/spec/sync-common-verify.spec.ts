@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { syncCommon, verifyCandidates, verifyCommandOf, withVerifyCommand } from '../scripts/spec/sync-common.ts'
+import { syncCommon, verifyCandidates, verifyCommandOf, withVerifyCommand } from './sync-common.ts'
 
-const TEMPLATE = fileURLToPath(new URL('../templates/spec-common.md', import.meta.url))
-const SCRIPT = fileURLToPath(new URL('../scripts/spec/sync-common.ts', import.meta.url))
+const TEMPLATE = fileURLToPath(new URL('../../templates/spec-common.md', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./sync-common.ts', import.meta.url))
 const template = '### 검증\n\n- 검증 명령(`{{VERIFY_CMD}}`)을 실제로 실행한다. <!-- orch-rule: verify -->\n- 다른 규칙 <!-- orch-rule: other -->\n'
 
 let repo: string

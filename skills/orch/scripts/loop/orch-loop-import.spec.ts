@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 
 test('루프를 import 하면 CLI 를 실행하거나 신호 처리기를 걸지 않고 main 을 내보낸다', () => {
-  const url = new URL('../scripts/loop/orch-loop.ts', import.meta.url).href
+  const url = new URL('./orch-loop.ts', import.meta.url).href
   const done = spawnSync(process.execPath, ['--input-type=module', '-e', `
     const events = ['SIGTERM', 'SIGINT', 'SIGHUP', 'uncaughtException', 'unhandledRejection']
     const before = events.map((event) => process.listenerCount(event))

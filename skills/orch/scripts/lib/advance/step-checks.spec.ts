@@ -5,16 +5,16 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { checkStepChecks, stepChecksFile } from '../scripts/lib/advance/step-checks.ts'
-import type { Executed, MergeInfo } from '../scripts/lib/advance/step-checks.ts'
-import { checkedFollowups, dueFollowups } from '../scripts/core/followups.ts'
-import type { Followup } from '../scripts/core/followups.ts'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { checkStepChecks, stepChecksFile } from './step-checks.ts'
+import type { Executed, MergeInfo } from './step-checks.ts'
+import { checkedFollowups, dueFollowups } from '../../core/followups.ts'
+import type { Followup } from '../../core/followups.ts'
 
 type Json = Record<string, any>
 const T0 = Date.parse('2026-12-06T01:00:00.000Z')
 const MIN = 60_000
-const BOARD = join(import.meta.dirname, '../../../extensions/work-board/bin/board.ts')
+const BOARD = join(import.meta.dirname, '../../../../../extensions/work-board/bin/board.ts')
 const STEP = '2. [wait] 배포 뒤 확인 (PR 12) · 화면 확인'
 
 function setup(t: TestContext) {
@@ -118,7 +118,7 @@ test('실패는 60초 간격으로 다시 돌고, 30분이 지나면 마지막 �
   assert.equal(c.sent.length, 1)
   assert.equal(c.row().details[1].done, false, '단계는 열어 둔다')
   // clear-done 으로 번호가 바뀌어도 멈춘 확인은 다시 돌지 않는다
-  const cleared = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', join(import.meta.dirname, '../../../extensions/work-board/bin/board.ts'), 'clear-done', 'a', '--file', c.board], { encoding: 'utf8' })
+  const cleared = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', join(import.meta.dirname, '../../../../../extensions/work-board/bin/board.ts'), 'clear-done', 'a', '--file', c.board], { encoding: 'utf8' })
   assert.equal(cleared.status, 0, cleared.stderr)
   assert.equal(c.row().checks[0].step, 1)
   c.at(T0 + 50 * MIN)
@@ -258,7 +258,7 @@ test('확인으로 끝낸 단계를 사람이 다시 열면 처음부터 다시 
 
 test('실제 실행은 셸 없이 인자 목록으로 한다', async (t) => {
   const root = tempDir('step-checks-exec-', t)
-  const { runGroup } = await import('../scripts/lib/proc.ts')
+  const { runGroup } = await import('../proc.ts')
   const marker = join(root, 'touched')
   const done = await runGroup([process.execPath, '-e', 'console.log(JSON.stringify(process.argv.slice(1)))', `a; touch ${marker}`, '$(id)'], { cwd: root, timeoutMs: 10_000 })
   assert.deepEqual(JSON.parse(done.stdout), [`a; touch ${marker}`, '$(id)'])

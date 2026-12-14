@@ -239,7 +239,7 @@ describe('대상 문서를 읽는 테스트 후보', () => {
   test('다른 스킬이 경로를 이어 읽으면 후보에 포함하고 변수만인 경로는 빼며 한계를 알린다', () => {
     const r = base()
     r.file('export-only-skills/content-preview/SKILL.md', '# 미리보기\n')
-    r.file('skills/orch/tests/docs-contract.spec.ts', `
+    r.file('skills/orch/tests/structure/docs-contract.spec.ts', `
       const callers = [
         ['content-preview', join(ORCH, '..', '..', 'export-only-skills', 'content-preview', 'SKILL.md'), '\`--kind post\`'],
       ]
@@ -258,7 +258,7 @@ describe('대상 문서를 읽는 테스트 후보', () => {
       'skills/c/tests/concat.spec.ts',
       'skills/d/tests/whole.spec.ts',
       'skills/e/tests/template.spec.ts',
-      'skills/orch/tests/docs-contract.spec.ts',
+      'skills/orch/tests/structure/docs-contract.spec.ts',
     ])
     assert.ok(done.stdout.includes('변수만으로 만든 경로는 찾지 못한다.'), done.stdout)
     assert.ok(!done.stdout.includes('skills/f/'), done.stdout)

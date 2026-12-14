@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { showAllRows } from '../scripts/lib/setup/config-reference.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { showAllRows } from '../lib/setup/config-reference.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
-const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))
-const BIN = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+const SCRIPTS = fileURLToPath(new URL('..', import.meta.url))
+const BIN = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
 const cleanup: string[] = []
 afterEach(() => {
   for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true })

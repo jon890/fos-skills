@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { REMOVE, branches, calls, exists, fx, git, gone, has, idleShell, lacks, makeRepo, remoteBranches, renamedWorktree, runSweep, save, squashMerge, worktree } from './fixtures/cleanup-sweep.ts'
+import { REMOVE, branches, calls, exists, fx, git, gone, has, idleShell, lacks, makeRepo, remoteBranches, renamedWorktree, runSweep, save, squashMerge, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
 
 // 그 이름의 PR 이 예전에 squash 머지되고 브랜치와 워크트리가 지워진 상태. 옛 PR HEAD 를 돌려준다.
 function oldMergedPr(name: string): string {

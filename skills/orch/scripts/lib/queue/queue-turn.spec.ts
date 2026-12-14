@@ -6,8 +6,8 @@ import { chmodSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { clearTurn, finishedTurns, queueTree, readTurns, STUCK_MERGED_MIN, STUCK_PHASE_MIN, stuckKey, stuckText, stuckTurn, turnDir, turnFile, turnLine, writeTurn } from '../scripts/lib/queue/queue-turn.ts'
-import type { QueueTurn } from '../scripts/lib/queue/queue-turn.ts'
+import { clearTurn, finishedTurns, queueTree, readTurns, STUCK_MERGED_MIN, STUCK_PHASE_MIN, stuckKey, stuckText, stuckTurn, turnDir, turnFile, turnLine, writeTurn } from './queue-turn.ts'
+import type { QueueTurn } from './queue-turn.ts'
 
 const NOW = Date.parse('2026-11-04T12:00:00Z')
 let repo: string

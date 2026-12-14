@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const tests = dirname(fileURLToPath(import.meta.url))
-const scripts = resolve(tests, '../scripts')
+const scripts = resolve(tests, '../../scripts')
 const core = join(scripts, 'core')
 function sources(root: string): string[] {
   return readdirSync(root, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? sources(join(root, entry.name)) : entry.name.endsWith('.ts') ? [join(root, entry.name)] : [])

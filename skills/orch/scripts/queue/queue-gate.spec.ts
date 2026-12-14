@@ -9,17 +9,17 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { declinedAnswer } from '../scripts/lib/pr/merge-readiness.ts'
-import { gateLines } from '../scripts/queue/gate.ts'
-import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
-import type { Done } from './fixtures/merge-queue-fakes.ts'
-import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from './fixtures/codex-review.ts'
+import { declinedAnswer } from '../lib/pr/merge-readiness.ts'
+import { gateLines } from './gate.ts'
+import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from '../../tests/fixtures/codex-review.ts'
 
-import { copyRepo, git as templateGit } from '../../../modules/testkit/git.ts'
+import { copyRepo, git as templateGit } from '../../../../modules/testkit/git.ts'
 
-const GATE_RUNNER = fileURLToPath(new URL('./fixtures/gate-memory-run.ts', import.meta.url))
+const GATE_RUNNER = fileURLToPath(new URL('../../tests/fixtures/gate-memory-run.ts', import.meta.url))
 // 리뷰 요청 댓글을 다는 사례만 가짜 gh 로 돈다. 댓글 쓰기가 포트로 옮겨지는 PR2 에서 지운다
-const QUEUE_RUNNER = fileURLToPath(new URL('./fixtures/merge-queue-run.ts', import.meta.url))
+const QUEUE_RUNNER = fileURLToPath(new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url))
 const HEAD = 'a'.repeat(40)
 
 type Json = Record<string, unknown>
@@ -429,8 +429,8 @@ describe('orch queue gate', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다'
         }
       }
       c.writeState(state)
-      const entry = new URL(`../scripts/queue/${mode === 'gate' ? 'gate' : 'merge_queue'}.ts`, import.meta.url).href
-      const fake = new URL('./fixtures/merge-queue-run.ts', import.meta.url).href
+      const entry = new URL(`../../scripts/queue/${mode === 'gate' ? 'gate' : 'merge_queue'}.ts`, import.meta.url).href
+      const fake = new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url).href
       const run = `
         import { readFileSync } from 'node:fs';
         import { main } from ${JSON.stringify(entry)};

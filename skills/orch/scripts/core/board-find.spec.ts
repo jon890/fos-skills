@@ -2,10 +2,10 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { featureStageLineHead } from '../scripts/core/feature-stages.ts'
-import { FINISH_STAGE_HINT, findBoardItem, isNextStageMismatch, similarItems, startStageProblem, type BoardQuery } from '../scripts/core/board-find.ts'
-import type { BoardItem } from '../scripts/core/board-details.ts'
-import { adoptsAskStage as adopts, stepSource } from '../../../modules/work-board/item.ts'
+import { featureStageLineHead } from './feature-stages.ts'
+import { FINISH_STAGE_HINT, findBoardItem, isNextStageMismatch, similarItems, startStageProblem, type BoardQuery } from './board-find.ts'
+import type { BoardItem } from './board-details.ts'
+import { adoptsAskStage as adopts, stepSource } from '../../../../modules/work-board/item.ts'
 
 const steps = (item: BoardItem | undefined) => (item ? stepSource(item)[1] : [])
 

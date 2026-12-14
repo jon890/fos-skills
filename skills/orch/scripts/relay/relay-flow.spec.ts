@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import { ok, rawBox, syncA, syncB } from './handoff-world.ts'
-import { ask, board, cards, DECISION, idOf, relay, relays, relayWorld, sent, subjects, workerState } from './relay-world.ts'
-import { bodyOf } from './send-orca-fake.ts'
+import { ok, rawBox, syncA, syncB } from '../../tests/helpers/handoff-world.ts'
+import { ask, board, cards, DECISION, idOf, relay, relays, relayWorld, sent, subjects, workerState } from '../../tests/helpers/relay-world.ts'
+import { bodyOf } from '../../tests/helpers/send-orca-fake.ts'
 
 describe('원격 인스턴스의 질문을 맥에서 답한다', () => {
   test('질문을 보내면 맥에 승인 카드가 뜨고, 맥의 답이 원격의 worker 에게 전해진다', () => {

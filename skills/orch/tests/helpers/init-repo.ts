@@ -6,12 +6,12 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
-export const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))
-export const BIN = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
-export const SCRIPT = fileURLToPath(new URL('../scripts/init/orch-init.ts', import.meta.url))
-export const TEMPLATE = fileURLToPath(new URL('../templates/spec-common.md', import.meta.url))
+export const SCRIPTS = fileURLToPath(new URL('../../scripts', import.meta.url))
+export const BIN = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
+export const SCRIPT = fileURLToPath(new URL('../../scripts/init/orch-init.ts', import.meta.url))
+export const TEMPLATE = fileURLToPath(new URL('../../templates/spec-common.md', import.meta.url))
 
 const made: string[] = []
 export function cleanupRepos(): void {

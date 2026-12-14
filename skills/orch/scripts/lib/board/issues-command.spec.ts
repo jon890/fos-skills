@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { newRecord, readRequest, requestResponse, requestText, writeRequest } from '../scripts/lib/coordinator/requests.ts'
-import { boardIssue, boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, orch, SLUG } from './issues-fixture.ts'
-import { syncIssues } from '../scripts/lib/board/issues.ts'
+import { newRecord, readRequest, requestResponse, requestText, writeRequest } from '../coordinator/requests.ts'
+import { boardIssue, boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, orch, SLUG } from '../../../tests/helpers/issues-fixture.ts'
+import { syncIssues } from './issues.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
 

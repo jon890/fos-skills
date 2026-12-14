@@ -4,9 +4,9 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, test } from 'node:test'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { codexOutdatedLines, compareVersion, findCodex, updateCommand, versionOf } from '../scripts/doctor/codex-version.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { codexOutdatedLines, compareVersion, findCodex, updateCommand, versionOf } from './codex-version.ts'
 
 let tmp: string
 let saved: NodeJS.ProcessEnv

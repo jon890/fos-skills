@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
 
 test('옛 명령과 NEXT_WAIT 직접 경로는 Orca 조회 없이 한 줄과 2 로 끝난다', t => {
   const bin = fakeBin(tempDir('retired-', t), 'orca', [{ code: 9 }])

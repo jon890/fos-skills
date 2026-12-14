@@ -6,10 +6,10 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { tellBranchWorker } from '../scripts/lib/pr/tell-worker.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
-import { bodyOf, sendOrca } from './send-orca-fake.ts'
-import type { SendOrca } from './send-orca-fake.ts'
+import { tellBranchWorker } from './tell-worker.ts'
+import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
+import { bodyOf, sendOrca } from '../../../tests/helpers/send-orca-fake.ts'
+import type { SendOrca } from '../../../tests/helpers/send-orca-fake.ts'
 
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')

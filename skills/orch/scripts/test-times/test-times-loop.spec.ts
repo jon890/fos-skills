@@ -9,13 +9,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { BOARD_FIRST_LINE, BOARD_ITEM_ID, DAY_MS } from '../scripts/core/test-times.ts'
-import type { TimesRecord } from '../scripts/core/test-times.ts'
-import { appendRecord, readRecords, testTimesTick } from '../scripts/lib/records/test-times.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { BOARD_FIRST_LINE, BOARD_ITEM_ID, DAY_MS } from '../core/test-times.ts'
+import type { TimesRecord } from '../core/test-times.ts'
+import { appendRecord, readRecords, testTimesTick } from '../lib/records/test-times.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 const NOW = Date.parse('2026-12-06T12:00:00Z')
-const FIXTURES = fileURLToPath(new URL('./fixtures/test-times/', import.meta.url))
+const FIXTURES = fileURLToPath(new URL('../../tests/fixtures/test-times/', import.meta.url))
 const dirs: string[] = []
 after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }) })
 
@@ -150,7 +150,7 @@ describe('CI 기록 모으기', () => {
     const t = setup({ runs: [ciRun(1)] })
     assert.deepEqual(t.tick().collected?.skipped, ['1'])
     assert.deepEqual(t.tick().collected?.skipped, [])
-    const cli = new URL('../scripts/test-times/orch-test-times.ts', import.meta.url)
+    const cli = new URL('./orch-test-times.ts', import.meta.url)
     const top = spawnSync(process.execPath, [fileURLToPath(cli), 'top', '--repo', t.repo], { encoding: 'utf8' })
     assert.equal(top.stdout.trim(), 'TEST-TIMES-NONE test-times-*에 맞는 artifact가 없다', top.stderr)
   })

@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { chooseWithinLimits, exhaustedWindows, refusalLines } from '../scripts/core/model-limits.ts'
-import { readClaudeIdentity, readClaudeLimits } from '../scripts/lib/accounts/claude-limits.ts'
-import { readCodexLimits } from '../scripts/lib/accounts/codex-limits.ts'
-import { parseAccountList } from '../scripts/lib/accounts/worker-account.ts'
-import { claudeProfile, CREDENTIAL_ID, CREATOR, rollout, session, token, turn, window } from './fixtures/usage-limits.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { chooseWithinLimits, exhaustedWindows, refusalLines } from './model-limits.ts'
+import { readClaudeIdentity, readClaudeLimits } from '../lib/accounts/claude-limits.ts'
+import { readCodexLimits } from '../lib/accounts/codex-limits.ts'
+import { parseAccountList } from '../lib/accounts/worker-account.ts'
+import { claudeProfile, CREDENTIAL_ID, CREATOR, rollout, session, token, turn, window } from '../../tests/fixtures/usage-limits.ts'
 
 const now = Date.now()
 const future = Math.ceil(now / 1000) + 3600

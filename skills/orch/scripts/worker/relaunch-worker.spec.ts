@@ -7,16 +7,16 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { readLaunch, recordLaunch } from '../scripts/lib/launch/launched.ts'
-import { fixedSelectionLine } from '../scripts/worker/relaunch-worker.ts'
-import { claudeProfile, codexUsage, CREATOR } from './fixtures/usage-limits.ts'
-import { workerPathWithOrch } from './fixtures/worker-orch.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
+import { fixedSelectionLine } from './relaunch-worker.ts'
+import { claudeProfile, codexUsage, CREATOR } from '../../tests/fixtures/usage-limits.ts'
+import { workerPathWithOrch } from '../../tests/fixtures/worker-orch.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/worker/relaunch-worker.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./relaunch-worker.ts', import.meta.url))
 // 가짜 orca 를 새 프로세스 없이 평가하는 진입점. 가짜를 실제로 띄우는 경계는 relaunchSpawned 를 쓰는 테스트가 본다
-const INPROC = fileURLToPath(new URL('./fake-inproc-launch.ts', import.meta.url))
+const INPROC = fileURLToPath(new URL('../../tests/helpers/fake-inproc-launch.ts', import.meta.url))
 
 // 상태 파일로 움직이는 가짜 orca. 받은 인자를 한 줄씩 기록한다. 확장자가 없어 타입 문법 없이 쓴다.
 // worker-abandon 은 dispatch 를 abandoned 로, Task 를 after_abandon 상태로 바꾼다. terminal close 는 목록에서 뺀다.
@@ -147,7 +147,7 @@ beforeEach(() => {
     ORCA: join(binDir, 'orca'),
     FAKE_INPROC_BINS: join(binDir, 'orca'),
     CODEX_BIN: join(tmp, 'no-codex'),
-    // Orca 계정 조회(orca account list)를 부르지 않고 셸의 codex 환경을 쓴다. 계정 홈 판정은 lib-model-generation.spec.ts 가 본다
+    // Orca 계정 조회(orca account list)를 부르지 않고 셸의 codex 환경을 쓴다. 계정 홈 판정은 model-generation.spec.ts 가 본다
     ORCH_WORKER_CODEX_HOME: '',
     // 감지 기록도 이 기계의 것을 읽지 않는다
     ORCH_MACHINE_DIR: join(tmp, 'machine'),
@@ -564,7 +564,7 @@ describe('다시 띄우기의 갈래', () => {
     assert.equal(waiting.code, 0, waiting.out)
     assert.match(waiting.stdout, /^LAUNCH-QUEUED /m)
     assert.ok(existsSync(holdFile()))
-    const step = new URL('../scripts/loop/steps/launch-queue.ts', import.meta.url).href
+    const step = new URL('../loop/steps/launch-queue.ts', import.meta.url).href
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
       import { retryLaunchWaits } from ${JSON.stringify(step)}
       await retryLaunchWaits(${JSON.stringify(repo)}, 'run_1', { notify: () => ({ ok: true, id: 'sent' }) })

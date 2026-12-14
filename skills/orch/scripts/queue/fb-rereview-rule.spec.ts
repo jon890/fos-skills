@@ -5,10 +5,10 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from './fixtures/codex-review.ts'
-import { HAS_TOOLS, spawnDone } from './fixtures/merge-queue-fakes.ts'
+import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from '../../tests/fixtures/codex-review.ts'
+import { HAS_TOOLS, spawnDone } from '../../tests/fixtures/merge-queue-fakes.ts'
 
-const RUNNER = fileURLToPath(new URL('./fixtures/gate-memory-run.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../../tests/fixtures/gate-memory-run.ts', import.meta.url))
 const BEFORE = 'b'.repeat(40)
 const HEAD = 'a'.repeat(40)
 

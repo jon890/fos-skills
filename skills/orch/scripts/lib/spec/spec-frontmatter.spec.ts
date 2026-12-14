@@ -5,12 +5,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { allows, deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec, specOutputPaths } from '../scripts/lib/spec/spec-frontmatter.ts'
-import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, prRowLine, selectionsOf, specInstruction } from '../scripts/lib/spec/spec.ts'
-import { prDecisionOf } from '../scripts/lib/spec/completion.ts'
-import { selectionVerdict } from '../scripts/lib/spec/selection.ts'
-import { reserveRequestsOf, withReservedBlock } from '../scripts/lib/spec/spec-reserve.ts'
-import { specTargets } from '../scripts/lib/pr/spec-targets.ts'
+import { allows, deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec, specOutputPaths } from './spec-frontmatter.ts'
+import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, prRowLine, selectionsOf, specInstruction } from './spec.ts'
+import { prDecisionOf } from './completion.ts'
+import { selectionVerdict } from './selection.ts'
+import { reserveRequestsOf, withReservedBlock } from './spec-reserve.ts'
+import { specTargets } from '../pr/spec-targets.ts'
 
 const HEAD = [
   '---',

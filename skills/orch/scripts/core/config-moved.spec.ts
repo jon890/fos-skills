@@ -2,12 +2,12 @@
 // 호출자(lib, slot, loop)의 동작은 지금 테스트가 보증하고, 여기서는 core 경로의 정상 하나와 ConfigError 하나를 본다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ConfigError } from '../scripts/core/config.ts'
-import { contractSettings } from '../scripts/core/contracts.ts'
-import { dockerRules } from '../scripts/core/docker.ts'
-import { compileHeavy } from '../scripts/core/heavy.ts'
-import { DEFAULT_STALL_TICKS, stallTicks } from '../scripts/core/loop.ts'
-import { adrDirs } from '../scripts/core/reservations.ts'
+import { ConfigError } from './config.ts'
+import { contractSettings } from './contracts.ts'
+import { dockerRules } from './docker.ts'
+import { compileHeavy } from './heavy.ts'
+import { DEFAULT_STALL_TICKS, stallTicks } from './loop.ts'
+import { adrDirs } from './reservations.ts'
 
 test('contractSettings: 두 키가 있으면 명령과 정규식을 낸다. 하나만 있으면 ConfigError', () => {
   const settings = contractSettings({ contracts: { merge_command: 'make merge', paths: ['a/.*\\.yaml', 'b/.*'] } })

@@ -1,14 +1,14 @@
-import { autoStepNumberOf, boardNewOf, prRowLine, prRowOf, workerRoleOf } from '../scripts/lib/spec/spec.ts'
+import { autoStepNumberOf, boardNewOf, prRowLine, prRowOf, workerRoleOf } from './spec.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
-import { allLiveSpecPaths, BRANCH_LINE, boardIdOf, branchesOf, deleteSpecs, experimentOf, liveSpecPaths, permissionsOf, selectionsOf, specCandidates } from '../scripts/lib/spec/spec.ts'
+import { allLiveSpecPaths, BRANCH_LINE, boardIdOf, branchesOf, deleteSpecs, experimentOf, liveSpecPaths, permissionsOf, selectionsOf, specCandidates } from './spec.ts'
 import { fileURLToPath } from 'node:url'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { copyWorkerSpec, workerSpecLine } from '../scripts/lib/launch/worker-spec-copy.ts'
-import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { copyWorkerSpec, workerSpecLine } from '../launch/worker-spec-copy.ts'
+import type { FakeBin, FakeRule } from '../../../tests/fixtures/fake-bin.ts'
 
 const saved = { ORCA: process.env.ORCA }
 let base: string
@@ -260,8 +260,8 @@ describe('deleteSpecs', () => {
   })
 
   test('스크립트는 지시서를 바로 지우지 않고 deleteSpecs 의 휴지통 이동만 쓴다', () => {
-    const scripts = fileURLToPath(new URL('../scripts', import.meta.url))
-    const specFile = fileURLToPath(new URL('../scripts/lib/spec/spec.ts', import.meta.url))
+    const scripts = fileURLToPath(new URL('../..', import.meta.url))
+    const specFile = fileURLToPath(new URL('./spec.ts', import.meta.url))
     const text = readFileSync(specFile, 'utf8')
     const body = text.slice(text.indexOf('export function deleteSpecs'), text.indexOf('export function taskFirstLine'))
     assert.equal(body.includes('unlinkSync'), false)

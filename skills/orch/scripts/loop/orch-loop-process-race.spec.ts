@@ -7,8 +7,8 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { SCRIPT, tmp, repo, env, spawned, orca, alive, orchFile, write, config, loop, loopState, waitDead, useLoopHarness } from './fixtures/orch-loop-harness.ts'
-import type { Result } from './fixtures/orch-loop-harness.ts'
+import { SCRIPT, tmp, repo, env, spawned, orca, alive, orchFile, write, config, loop, loopState, waitDead, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
+import type { Result } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
 

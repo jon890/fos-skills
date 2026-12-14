@@ -7,15 +7,15 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { launchHistory, recordHistory } from '../scripts/lib/launch/launch-history.ts'
-import { recordLaunch } from '../scripts/lib/launch/launched.ts'
-import { prReadyCases } from './fixtures/pr-ready-cases.ts'
-import { CLAUDE, CODEX, both, env, gitRepo, hasShell, launch, lines, resetLog, shown, spec, state, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
-import type { Launch } from './launch-worker-world.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { launchHistory, recordHistory } from '../lib/launch/launch-history.ts'
+import { recordLaunch } from '../lib/launch/launched.ts'
+import { prReadyCases } from '../../tests/fixtures/pr-ready-cases.ts'
+import { CLAUDE, CODEX, both, env, gitRepo, hasShell, launch, lines, resetLog, shown, spec, state, tmp, worktree, useLaunchWorld } from '../../tests/helpers/launch-worker-world.ts'
+import type { Launch } from '../../tests/helpers/launch-worker-world.ts'
 
 // 함수 진입점 서버가 아니라 명령 전체를 띄워 진입점 계약(셸, 인자 오류, 종료 코드)을 보는 테스트가 쓴다
-const SCRIPT = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./launch-worker.ts', import.meta.url))
 
 useLaunchWorld()
 

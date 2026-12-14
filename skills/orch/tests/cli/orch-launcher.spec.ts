@@ -8,11 +8,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { CASES, layout } from './fixtures/install-records.ts'
+import { CASES, layout } from '../fixtures/install-records.ts'
 
-const LAUNCHER = fileURLToPath(new URL('../../../bin/orch', import.meta.url))
-const INSTALL = fileURLToPath(new URL('../scripts/doctor/install-cli.ts', import.meta.url))
-const OVERLAY = fileURLToPath(new URL('../references/overlay.md', import.meta.url))
+const LAUNCHER = fileURLToPath(new URL('../../../../bin/orch', import.meta.url))
+const INSTALL = fileURLToPath(new URL('../../scripts/doctor/install-cli.ts', import.meta.url))
+const OVERLAY = fileURLToPath(new URL('../../references/overlay.md', import.meta.url))
 
 type Result = { code: number | null; stdout: string; stderr: string }
 let tmp: string

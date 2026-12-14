@@ -14,21 +14,21 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { notifiedKey } from '../scripts/lib/pr/conflicts.ts'
-import { loopStatus } from '../scripts/lib/coordinator/loop.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { scriptServer } from './fixtures/script-server.ts'
-import type { FakeBin } from './fixtures/fake-bin.ts'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { loopRepo } from './fixtures/orch-loop-repo.ts'
-import { queuedNotices } from './fixtures/queued-notices.ts'
-import { REPO_CONFIG } from './fixtures/multi-mac.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
-import { withoutFollowUpTurn } from '../scripts/core/follow-up-turn.ts'
+import { notifiedKey } from '../lib/pr/conflicts.ts'
+import { loopStatus } from '../lib/coordinator/loop.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { scriptServer } from '../../tests/fixtures/script-server.ts'
+import type { FakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
+import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
+import { REPO_CONFIG } from '../../tests/fixtures/multi-mac.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
+import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
-const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url))
-const NOTIFY = fileURLToPath(new URL('../scripts/queue/notify-conflicts.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
+const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
+const NOTIFY = fileURLToPath(new URL('../queue/notify-conflicts.ts', import.meta.url))
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. orca.json 의 workers 를 내고, workers_fail 이면 worker-list 만 실패한다.
 // worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. 그 함수가 부르는 명령은 send.json 으로 움직인다.

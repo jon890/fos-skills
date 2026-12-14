@@ -8,17 +8,17 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, s
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { recordHistory } from '../scripts/lib/launch/launch-history.ts'
-import { launchWaits } from '../scripts/lib/launch/launch-queue.ts'
-import { grokRules, itemFinishRunning, lintLaunchLines, unackableRefusal } from '../scripts/worker/launch-worker.ts'
-import type { Finding } from '../scripts/spec/spec-lint.ts'
-import { claimMarker, ME, PEER } from './claims-fake-gh.ts'
-import { boardItems, creates, issueFixture, patchGh, type IssueFixture } from './issues-fixture.ts'
-import { CLAUDE, CODEX, both, env, launch, lines, log, resetLog, shown, spec, state, stateFile, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { recordHistory } from '../lib/launch/launch-history.ts'
+import { launchWaits } from '../lib/launch/launch-queue.ts'
+import { grokRules, itemFinishRunning, lintLaunchLines, unackableRefusal } from './launch-worker.ts'
+import type { Finding } from '../spec/spec-lint.ts'
+import { claimMarker, ME, PEER } from '../../tests/helpers/claims-fake-gh.ts'
+import { boardItems, creates, issueFixture, patchGh, type IssueFixture } from '../../tests/helpers/issues-fixture.ts'
+import { CLAUDE, CODEX, both, env, launch, lines, log, resetLog, shown, spec, state, stateFile, tmp, worktree, useLaunchWorld } from '../../tests/helpers/launch-worker-world.ts'
 
 // 함수 진입점 서버가 아니라 명령 전체를 띄워 진입점 계약(셸, 인자 오류, 종료 코드)을 보는 테스트가 쓴다
-const SCRIPT = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./launch-worker.ts', import.meta.url))
 
 useLaunchWorld()
 
@@ -685,7 +685,7 @@ describe('Codex worker 의 ssh-agent 설정', () => {
 
   const gitOut = (cwd: string, ...args: string[]) => spawnSync('git', ['-C', cwd, ...args], { env, encoding: 'utf8' })
 
-  // lib-ssh-agent.spec.ts 가 설정 함수를 따로 본다. 여기서는 launch-worker 가 Codex 에만 부르는지 본다.
+  // ssh-agent.spec.ts 가 설정 함수를 따로 본다. 여기서는 launch-worker 가 Codex 에만 부르는지 본다.
   beforeEach(() => {
     proj = join(tmp, 'sshproj')
     wt = join(tmp, 'sshwt')
@@ -737,7 +737,7 @@ describe('한국어 커밋 검사 걸기', () => {
   const gitOut = (cwd: string, ...args: string[]) => spawnSync('git', ['-C', cwd, ...args], { env, encoding: 'utf8' })
   const hooksPath = () => gitOut(wt, 'config', '--worktree', '--get', 'core.hooksPath').stdout.trim()
 
-  // lib-commit-check.spec.ts 가 설치와 훅 동작을 따로 본다. 여기서는 launch-worker 가 에이전트와 상관없이 부르고 결과 줄을 내는지 본다.
+  // commit-check.spec.ts 가 설치와 훅 동작을 따로 본다. 여기서는 launch-worker 가 에이전트와 상관없이 부르고 결과 줄을 내는지 본다.
   beforeEach(() => {
     proj = join(tmp, 'checkproj')
     wt = join(tmp, 'checkwt')

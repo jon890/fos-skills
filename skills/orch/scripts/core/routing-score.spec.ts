@@ -1,8 +1,8 @@
 // 후보 점수와 판정(smart-routing 스펙 REQ17, REQ18). 후보 값을 직접 만들어 core/routing-score.ts 를 본다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { labelOf, rankCandidates, type LimitState } from '../scripts/core/routing-score.ts'
-import type { Candidate, Summary, Value } from '../scripts/core/routing-candidates.ts'
+import { labelOf, rankCandidates, type LimitState } from './routing-score.ts'
+import type { Candidate, Summary, Value } from './routing-candidates.ts'
 
 const v = (value: number): Value => ({ value })
 const none = (reason: string): Value => ({ value: null, reason })

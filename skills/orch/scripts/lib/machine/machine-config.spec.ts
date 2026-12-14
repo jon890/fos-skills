@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { machineProblems } from '../scripts/core/machine-config.ts'
-import { distributeSettings, loadMachineConfig, unattended, workerMax } from '../scripts/lib/machine/machine-config.ts'
+import { machineProblems } from '../../core/machine-config.ts'
+import { distributeSettings, loadMachineConfig, unattended, workerMax } from './machine-config.ts'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const entry = join(root, 'skills/orch/bin/orch.ts')

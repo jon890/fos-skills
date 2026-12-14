@@ -1,7 +1,7 @@
 // 토큰 절약 진단 네 패턴(smart-routing 스펙 REQ14, DECISION19, DECISION34).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { diagnose, type DiagTask } from '../scripts/core/token-diagnosis.ts'
+import { diagnose, type DiagTask } from './token-diagnosis.ts'
 
 const base: DiagTask = { key: 'a#1', cache_read: 0, cache_read_rate: 0.5, cost: 10, local_test_sec: 0, review_rounds: 0 }
 const find = (tasks: DiagTask[], id: string) => diagnose(tasks).find(p => p.id === id)!

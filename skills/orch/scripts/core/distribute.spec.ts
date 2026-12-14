@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import {
   candidates, DEFAULT_INSTANCE_MAX, DEFAULT_WAIT_MIN, dueFeatures, eligibility, machineDistribute, machineDistributeProblems, pickInstance, repoDistribute,
   RETRY_MS, retryAction, specLocalRefs, summaryHead, summaryText, type Facts, type Instance, type WaitRow, type Waiting,
-} from '../scripts/core/distribute.ts'
+} from './distribute.ts'
 
 const MIN = 60_000
 const NOW = 1_800_000_000_000

@@ -10,10 +10,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { identity } from '../scripts/lib/process.ts'
-import { watchQueueStuck } from '../scripts/loop/steps/queue-turns.ts'
+import { identity } from '../lib/process.ts'
+import { watchQueueStuck } from '../loop/steps/queue-turns.ts'
 
-const STOP = fileURLToPath(new URL('../scripts/queue/queue-stop.ts', import.meta.url))
+const STOP = fileURLToPath(new URL('./queue-stop.ts', import.meta.url))
 const GIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
 
 let dir: string

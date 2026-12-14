@@ -3,9 +3,9 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { ConfigError } from '../scripts/lib/config.ts'
-import { contractSettings, onlyContracts } from '../scripts/lib/pr/contract-merge.ts'
-import { BLOCK_END, BLOCK_START, reservedLine, reserveRequestsOf, withReservedBlock } from '../scripts/lib/spec/spec-reserve.ts'
+import { ConfigError } from '../config.ts'
+import { contractSettings, onlyContracts } from './contract-merge.ts'
+import { BLOCK_END, BLOCK_START, reservedLine, reserveRequestsOf, withReservedBlock } from '../spec/spec-reserve.ts'
 
 describe('contractSettings', () => {
   test('절이 없으면 null 이고 두 키가 있으면 명령과 정규식을 낸다', () => {

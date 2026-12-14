@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-const skill = fileURLToPath(new URL('../', import.meta.url))
+const skill = fileURLToPath(new URL('../../', import.meta.url))
 test('보드 승인 처리와 한계의 원본은 replying 이고 waiting 은 가리킨다', () => {
   const replying = readFileSync(join(skill, 'references/replying.md'), 'utf8')
   const waiting = readFileSync(join(skill, 'references/waiting.md'), 'utf8')

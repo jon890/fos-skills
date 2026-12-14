@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
-import { ORDER } from '../scripts/core/feature-stages.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
+import { ORDER } from '../core/feature-stages.ts'
 
-const script = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
+const script = fileURLToPath(new URL('./spec-lint.ts', import.meta.url))
 
 function lint(t: TestContext, stageLine: string) {
   const folder = mkdtempSync(join(tmpdir(), 'fb-stage-line-error-'))

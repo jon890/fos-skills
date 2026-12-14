@@ -1,4 +1,4 @@
-// GitHub 포트 계약 테스트(tests/github-contract.spec.ts)의 시나리오를 github-recorded/<이름>.json 으로 쓴다.
+// GitHub 포트 계약 테스트(scripts/lib/github/github-contract.spec.ts)의 시나리오를 github-recorded/<이름>.json 으로 쓴다.
 //   node skills/orch/tests/fixtures/github-record.ts            합성 시나리오만 다시 쓴다(네트워크 없음)
 //   node skills/orch/tests/fixtures/github-record.ts --record   공개 저장소에서 읽기 응답을 녹화하고 합성 시나리오도 쓴다
 // 녹화는 공개 저장소 jon890/fos-skills 의 머지된 PR 과 그 HEAD 의 Actions 실행을 읽기만 한다.

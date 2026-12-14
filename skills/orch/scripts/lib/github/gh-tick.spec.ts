@@ -3,11 +3,11 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { gh, GH_TICK_SKIPPED, ghBin } from '../scripts/lib/github/gh.ts'
-import { withGhTick } from '../scripts/lib/github/gh-tick.ts'
-import { failureOf } from '../scripts/lib/github/gh-port.ts'
-import { runProcess, withRun } from '../scripts/lib/proc.ts'
-import type { RunOptions } from '../scripts/lib/proc.ts'
+import { gh, GH_TICK_SKIPPED, ghBin } from './gh.ts'
+import { withGhTick } from './gh-tick.ts'
+import { failureOf } from './gh-port.ts'
+import { runProcess, withRun } from '../proc.ts'
+import type { RunOptions } from '../proc.ts'
 
 process.env.ORCH_GH_CACHE = '0'
 

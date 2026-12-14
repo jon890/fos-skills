@@ -11,9 +11,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { COMMANDS, GROUPS } from '../scripts/lib/commands.ts'
+import { COMMANDS, GROUPS } from '../../scripts/lib/commands.ts'
 
-const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url)).replace(/\/$/, '')
+const SCRIPTS = fileURLToPath(new URL('../../scripts', import.meta.url)).replace(/\/$/, '')
 const ROOT = resolve(SCRIPTS, '..', '..', '..')
 // 폐기된 명령은 명령 표에 안내만 남기고 스크립트를 지울 수 있다.
 const SCRIPT_ROWS = COMMANDS.filter((c) => !c.retired || existsSync(join(SCRIPTS, c.script)))

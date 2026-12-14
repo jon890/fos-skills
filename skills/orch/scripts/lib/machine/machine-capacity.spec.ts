@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { cpuIdlePct, decide, observe } from '../scripts/lib/machine/machine-capacity.ts'
-import type { State } from '../scripts/lib/machine/machine-capacity.ts'
+import { cpuIdlePct, decide, observe } from './machine-capacity.ts'
+import type { State } from './machine-capacity.ts'
 
 const T0 = 1_800_000_000_000
 const open = (at = T0): State => ({ open: true, changedAt: at, reason: null, lastSampleAt: at })

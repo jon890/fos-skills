@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { launchIssueInput, linkPreparedIssue, prepareIssue, type LaunchInput } from '../scripts/lib/board/issues.ts'
-import { claimMarker, PEER } from './claims-fake-gh.ts'
-import { boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, SLUG, type IssueFixture } from './issues-fixture.ts'
+import { launchIssueInput, linkPreparedIssue, prepareIssue, type LaunchInput } from './issues.ts'
+import { claimMarker, PEER } from '../../../tests/helpers/claims-fake-gh.ts'
+import { boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, SLUG, type IssueFixture } from '../../../tests/helpers/issues-fixture.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
 const URL7 = `https://github.com/${SLUG}/issues/7`

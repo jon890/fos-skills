@@ -5,19 +5,19 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import type { MemorySpec } from './fixtures/github-memory-main.ts'
-import { BOT_SETTING } from './fixtures/codex-review.ts'
-import { recordHistory, type LaunchHistory } from '../scripts/lib/launch/launch-history.ts'
-import { fillReviewSpec, implementerOf, reviewBranchFor, reviewerFor, unfilled } from '../scripts/lib/review/review-spec.ts'
-import { reviewPrOfSpec } from '../scripts/lib/review/review.ts'
-import { branchesOf, selectionsOf } from '../scripts/lib/spec/spec.ts'
-import { readSpecFrontmatter } from '../scripts/lib/spec/spec-frontmatter.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import type { MemorySpec } from '../../tests/fixtures/github-memory-main.ts'
+import { BOT_SETTING } from '../../tests/fixtures/codex-review.ts'
+import { recordHistory, type LaunchHistory } from '../lib/launch/launch-history.ts'
+import { fillReviewSpec, implementerOf, reviewBranchFor, reviewerFor, unfilled } from '../lib/review/review-spec.ts'
+import { reviewPrOfSpec } from '../lib/review/review.ts'
+import { branchesOf, selectionsOf } from '../lib/spec/spec.ts'
+import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/spec/review-spec.ts', import.meta.url))
-const RUNNER = fileURLToPath(new URL('./fixtures/github-memory-main.ts', import.meta.url))
-const LINT = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
-const TEMPLATE = fileURLToPath(new URL('../templates/spec-review.md', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./review-spec.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../../tests/fixtures/github-memory-main.ts', import.meta.url))
+const LINT = fileURLToPath(new URL('./spec-lint.ts', import.meta.url))
+const TEMPLATE = fileURLToPath(new URL('../../templates/spec-review.md', import.meta.url))
 // memory 는 PR 사실과 조회 실패다(github-memory-main.ts 의 GITHUB_MEMORY). make 가 실행마다 파일로 쓴다
 let repo: string, specs: string, memory: MemorySpec, env: NodeJS.ProcessEnv
 const VIEW = { number: 262, title: 'fix: 변경 조각 형식을 검사한다', url: 'https://github.com/o/r/pull/262', headRefName: 'fix/precommit', state: 'OPEN' }

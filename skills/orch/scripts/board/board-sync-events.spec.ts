@@ -5,8 +5,8 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { tmp, board, states, setStates, run, sync, load, step, worker } from './board-sync-world.ts'
-import type { Json } from './board-sync-world.ts'
+import { tmp, board, states, setStates, run, sync, load, step, worker } from '../../tests/helpers/board-sync-world.ts'
+import type { Json } from '../../tests/helpers/board-sync-world.ts'
 
 describe('단계를 모두 끝낸 doing 항목', () => {
   test('열린 PR, 워크트리, 남은 일 줄이 없고 단계가 모두 끝났으면 done 으로 바꾼다', () => {

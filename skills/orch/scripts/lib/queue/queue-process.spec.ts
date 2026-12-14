@@ -5,8 +5,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { isQueueCommand, repoArgOf, repoQueues } from '../scripts/lib/queue/queue-process.ts'
-import { turnFile } from '../scripts/lib/queue/queue-turn.ts'
+import { isQueueCommand, repoArgOf, repoQueues } from './queue-process.ts'
+import { turnFile } from './queue-turn.ts'
 
 let tmp: string
 let repo: string

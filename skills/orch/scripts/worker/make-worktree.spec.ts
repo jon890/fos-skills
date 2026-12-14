@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
-import { addDenyRules } from '../scripts/worker/worktree-deny.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
+import { addDenyRules } from './worktree-deny.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/worker/make-worktree.ts', import.meta.url))
-const DENY_SCRIPT = fileURLToPath(new URL('../scripts/worker/worktree-deny.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./make-worktree.ts', import.meta.url))
+const DENY_SCRIPT = fileURLToPath(new URL('./worktree-deny.ts', import.meta.url))
 const DENY = ['Bash(pkill:*)', 'Bash(killall:*)', 'Bash(gh pr merge:*)']
 
 let tmp: string

@@ -1,22 +1,22 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fakeRun } from '../../../modules/testkit/fake-run.ts'
-import { run, runProcess, withRun } from '../scripts/lib/proc.ts'
-import { main } from '../scripts/queue/merge_queue.ts'
-import { ConfigError } from '../scripts/lib/config.ts'
-import { Conflict, Deferred, HeadChanged, NotReady, StepState, WorkerFix } from '../scripts/queue/steps/model.ts'
-import { parseArgs } from '../scripts/queue/steps/options.ts'
-import { setup } from '../scripts/queue/steps/setup.ts'
-import { afterQueue } from '../scripts/queue/steps/finish.ts'
-import { attempt } from '../scripts/queue/steps/select.ts'
+import { fakeRun } from '../../../../modules/testkit/fake-run.ts'
+import { run, runProcess, withRun } from '../lib/proc.ts'
+import { main } from './merge_queue.ts'
+import { ConfigError } from '../lib/config.ts'
+import { Conflict, Deferred, HeadChanged, NotReady, StepState, WorkerFix } from './steps/model.ts'
+import { parseArgs } from './steps/options.ts'
+import { setup } from './steps/setup.ts'
+import { afterQueue } from './steps/finish.ts'
+import { attempt } from './steps/select.ts'
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { runCommand } from '../../../modules/testkit/command.ts'
-import { FAKE_GH, FAKE_GIT, HAS_TOOLS, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
-import { statefulRun } from './fixtures/merge-queue-run.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { runCommand } from '../../../../modules/testkit/command.ts'
+import { FAKE_GH, FAKE_GIT, HAS_TOOLS, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { statefulRun } from '../../tests/fixtures/merge-queue-run.ts'
 
 test('주입은 비동기 호출 범위에만 남고 실제 실행으로 넘길 수 있다', async () => {
   const left = fakeRun({ probe: [{ stdout: 'left' }] })
@@ -38,7 +38,7 @@ test('큐를 import 하면 CLI 와 신호 처리기를 실행하지 않는다', 
 })
 
 
-const script = fileURLToPath(new URL('../scripts/queue/merge_queue.ts', import.meta.url))
+const script = fileURLToPath(new URL('./merge_queue.ts', import.meta.url))
 const open = {
   state: 'OPEN', headRefOid: 'abc', headRefName: 'feat', baseRefName: 'main',
   url: 'https://git.example.com/owner/repo/pull/1', isCrossRepository: false,
@@ -137,7 +137,7 @@ test('가짜 본문의 예외도 실행 파일처럼 종료 코드와 stderr로 
 
 
 test('단계 파일을 각각 import 해도 실행 환경과 신호 처리기를 바꾸지 않는다', () => {
-  const folder = new URL('../scripts/queue/steps/', import.meta.url)
+  const folder = new URL('./steps/', import.meta.url)
   const urls = readdirSync(folder).filter((name) => name.endsWith('.ts')).map((name) => new URL(name, folder).href)
   const code = `
     const before = { cwd: process.cwd(), term: process.listenerCount('SIGTERM'), int: process.listenerCount('SIGINT') }
@@ -168,7 +168,7 @@ for (const [error, kind, conflict, retryable] of [
       if (basename(argv[0]) !== 'git') throw error
       return { code: 0, stdout: '', stderr: '', timedOut: false }
     }
-    const context = { script, here: new URL('../scripts/queue/', import.meta.url).pathname, sleepScale: 0 }
+    const context = { script, here: new URL('./', import.meta.url).pathname, sleepScale: 0 }
     const result = await withRun(runner, () => attempt(context, state, '1', 'quick'))
     assert.equal(result.kind, kind)
     assert.equal(state.mode, 'normal')

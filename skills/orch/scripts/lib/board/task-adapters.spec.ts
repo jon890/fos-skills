@@ -3,8 +3,8 @@ import { test } from 'node:test'
 import { mkdtempSync, writeFileSync, chmodSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { taskAdapter, resolveTaskUrl } from '../scripts/lib/board/task-adapters.ts'
-import { taskAdapterOf } from '../scripts/core/task-adapters.ts'
+import { taskAdapter, resolveTaskUrl } from './task-adapters.ts'
+import { taskAdapterOf } from '../../core/task-adapters.ts'
 test('가짜 CLI 의 성공·오류·응답 오류·시간 초과와 설정 파일', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'task-adapter-'))
   const cli = join(dir, 'dooray')

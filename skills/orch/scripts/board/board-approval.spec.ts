@@ -5,15 +5,15 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import type { ApprovalFile } from '../scripts/core/approvals.ts'
-import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from '../scripts/lib/cleanup/folder-retention.ts'
-import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying } from '../scripts/lib/board/approvals.ts'
-import type { SelfCheck } from '../scripts/lib/board/approvals.ts'
-const script = fileURLToPath(new URL('../scripts/board/board-approval.ts', import.meta.url))
-const cli = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
-const generator = fileURLToPath(new URL('../../../export-only-skills/content-preview/scripts/github-preview/generate.ts', import.meta.url))
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import type { ApprovalFile } from '../core/approvals.ts'
+import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from '../lib/cleanup/folder-retention.ts'
+import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying } from '../lib/board/approvals.ts'
+import type { SelfCheck } from '../lib/board/approvals.ts'
+const script = fileURLToPath(new URL('./board-approval.ts', import.meta.url))
+const cli = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
+const generator = fileURLToPath(new URL('../../../../export-only-skills/content-preview/scripts/github-preview/generate.ts', import.meta.url))
 // content-preview 생성기가 head 에 넣는 표지를 가진 최소 HTML. post 카드는 이 표지가 있어야 올라간다
 const marked = (body: string) => `<!DOCTYPE html><html><head><meta name="generator" content="content-preview"></head><body>${body}</body></html>`
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })

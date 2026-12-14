@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseEvidence, withoutEvidence } from '../scripts/core/evidence.ts'
-import { prSteps } from '../scripts/core/board.ts'
+import { parseEvidence, withoutEvidence } from './evidence.ts'
+import { prSteps } from './board.ts'
 
 test('스펙·계획·앞 사건 근거만 읽고 같은 괄호를 뗀다', () => {
   assert.deepEqual(parseEvidence('PR4 (계획: docs/a/tasks/pr4)'), [{ kind: 'plan', path: 'docs/a/tasks/pr4', text: '계획: docs/a/tasks/pr4' }])

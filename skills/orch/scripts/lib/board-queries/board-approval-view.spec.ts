@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { boardApprovalReader } from '../scripts/lib/board-queries/board-approval-view.ts'
+import { boardApprovalReader } from './board-approval-view.ts'
 
 test('보드 승인 조회는 표시할 열린 대기만 버전 순으로 내고 매번 파일을 새로 읽는다', async () => {
   const entry = { id: 'a', title: '제목', state: 'open', version: 2, preview: { path: '/tmp/a.html', sha256: 'hash' }, run: 'run', press: null }

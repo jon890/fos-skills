@@ -4,9 +4,9 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, test } from 'node:test'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { activeProfile, codexArgsLines } from '../scripts/doctor/codex-orca-args.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { activeProfile, codexArgsLines } from './codex-orca-args.ts'
 
 let tmp: string
 let orca: string

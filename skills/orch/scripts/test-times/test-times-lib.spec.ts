@@ -7,10 +7,10 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { DAY_MS } from '../scripts/core/test-times.ts'
-import type { TimesRecord } from '../scripts/core/test-times.ts'
-import { appendRecord, readRecords, recordLocal } from '../scripts/lib/records/test-times.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { DAY_MS } from '../core/test-times.ts'
+import type { TimesRecord } from '../core/test-times.ts'
+import { appendRecord, readRecords, recordLocal } from '../lib/records/test-times.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 const NOW = Date.parse('2026-12-06T12:00:00Z')
 const dirs: string[] = []
@@ -57,7 +57,7 @@ describe('기록 파일', () => {
 
   test('로컬 전체 실행의 요약은 맥 상태와 함께 source local 로 남고, 끝 줄이 없는 요약은 남지 않는다', () => {
     const dir = repo()
-    const fixture = (name: string) => new URL(`./fixtures/test-times/${name}`, import.meta.url).pathname
+    const fixture = (name: string) => new URL(`../../tests/fixtures/test-times/${name}`, import.meta.url).pathname
     const machine = { open: false, reason: 'cpu', cpuIdlePct: 5, memFreePct: 40 }
     assert.equal(recordLocal(dir, fixture('summary-shard1.txt'), machine, NOW), 'recorded')
     assert.equal(recordLocal(dir, fixture('summary-cut.txt'), machine, NOW), 'incomplete')
@@ -69,8 +69,8 @@ describe('기록 파일', () => {
 })
 
 describe('orch test-times 명령', () => {
-  const CLI = new URL('../scripts/test-times/orch-test-times.ts', import.meta.url).pathname
-  const fixture = (name: string) => new URL(`./fixtures/test-times/${name}`, import.meta.url).pathname
+  const CLI = new URL('./orch-test-times.ts', import.meta.url).pathname
+  const fixture = (name: string) => new URL(`../../tests/fixtures/test-times/${name}`, import.meta.url).pathname
   const cli = (dir: string, ...args: string[]) => spawnSync(process.execPath, [CLI, ...args, '--repo', dir], { encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(dir, '.orch') } })
 
   test('record 로 CI 결과 파일을 더하면 top 이 최근 중앙값 순서로 내고 check 는 기록이 모자라 판단을 미룬다', () => {

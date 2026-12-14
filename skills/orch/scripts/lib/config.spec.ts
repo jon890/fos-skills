@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { ConfigError, RemovedConfigError, readConfigFile, updateConfig, REMOVED_CONFIG_KEYS, loadConfig, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS } from '../scripts/lib/config.ts'
-import { CONFIG_KEYS } from '../scripts/core/config-keys.ts'
-import { rawSection } from '../scripts/core/config-zone.ts'
-import { QUEUE_FLAGS, QUEUE_GROUPS, QUEUE_NAMED, QUEUE_REPEATED, QUEUE_VALUES } from '../scripts/core/queue-options.ts'
-import { QUEUE_READINESS_KEYS } from '../scripts/core/config.ts'
-import type { Section } from '../scripts/lib/config.ts'
+import { ConfigError, RemovedConfigError, readConfigFile, updateConfig, REMOVED_CONFIG_KEYS, loadConfig, QUEUE_LOOP_KEYS, QUEUE_GATE_KEYS } from './config.ts'
+import { CONFIG_KEYS } from '../core/config-keys.ts'
+import { rawSection } from '../core/config-zone.ts'
+import { QUEUE_FLAGS, QUEUE_GROUPS, QUEUE_NAMED, QUEUE_REPEATED, QUEUE_VALUES } from '../core/queue-options.ts'
+import { QUEUE_READINESS_KEYS } from '../core/config.ts'
+import type { Section } from './config.ts'
 
-const OVERLAY = fileURLToPath(new URL('../references/overlay.md', import.meta.url))
+const OVERLAY = fileURLToPath(new URL('../../references/overlay.md', import.meta.url))
 const SECTIONS: readonly Section[] = ['finish', 'cleanup', 'queue', 'hooks', 'pipeline', 'heavy', 'migrations', 'board']
 const saved = { ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
 

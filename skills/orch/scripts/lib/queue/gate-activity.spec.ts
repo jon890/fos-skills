@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { readGateActivity, recordGateWait } from '../scripts/lib/queue/gate-activity.ts'
-import { nap } from '../scripts/queue/steps/runtime.ts'
+import { readGateActivity, recordGateWait } from './gate-activity.ts'
+import { nap } from '../../queue/steps/runtime.ts'
 
 test('Gate는 검사 사이에만 대기를 읽을 수 있고 다른 프로세스로 바뀐 PID는 무시한다', async () => {
   const root = mkdtempSync(join(tmpdir(), 'gate-activity-'))

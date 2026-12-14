@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 for (const entry of ['worker/launch-worker', 'doctor/orch-doctor']) {
-  const url = new URL(`../scripts/${entry}.ts`, import.meta.url)
+  const url = new URL(`../../scripts/${entry}.ts`, import.meta.url)
   test(`${entry} import 는 출력과 종료 코드 변경이 없다`, () => {
     const done = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(url.href)}); if (typeof m.main !== 'function' || typeof m.reportError !== 'function') throw Error('exports'); console.log('imported')`], { encoding: 'utf8' })
     assert.equal(done.status, 0, done.stderr)

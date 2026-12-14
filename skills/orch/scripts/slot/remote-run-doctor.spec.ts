@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { remoteLines } from '../scripts/doctor/orch-doctor.ts'
+import { remoteLines } from '../doctor/orch-doctor.ts'
 
 let repo: string
 

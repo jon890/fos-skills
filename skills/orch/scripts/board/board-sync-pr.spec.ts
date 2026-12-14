@@ -5,8 +5,8 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { tmp, board, states, run, sync, load, step, worker } from './board-sync-world.ts'
-import type { Json } from './board-sync-world.ts'
+import { tmp, board, states, run, sync, load, step, worker } from '../../tests/helpers/board-sync-world.ts'
+import type { Json } from '../../tests/helpers/board-sync-world.ts'
 
 describe('board-sync', () => {
   test('리뷰 완료 보고는 PR 이 열려 있어도 리뷰 항목의 남은 단계를 끝낸다', () => {

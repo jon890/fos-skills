@@ -3,8 +3,8 @@
 // 스펙: docs/features/instance-distribution/spec.md 의 REQ20(다시 보내기), REQ23(무응답 표시), REQ24(루프에서 도는 자리).
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { byEnvironment, notifyAddress, ok, syncA, syncB } from './handoff-world.ts'
-import { ask, board, DECISION, idOf, relay, relays, relayTick, relayWorld, subjects, workerState } from './relay-world.ts'
+import { byEnvironment, notifyAddress, ok, syncA, syncB } from '../../../tests/helpers/handoff-world.ts'
+import { ask, board, DECISION, idOf, relay, relays, relayTick, relayWorld, subjects, workerState } from '../../../tests/helpers/relay-world.ts'
 
 // 주 Run 에 알린 줄(notices)과 loop.log 에만 남는 줄(RELAY-RESENT 같은)을 함께 본다. 알림 줄은 log 에도 있다
 const kinds = (tick: { log: string[] }) => tick.log

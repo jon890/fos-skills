@@ -13,17 +13,17 @@ import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
-import type { Done } from './fixtures/merge-queue-fakes.ts'
-import { copyRepo, git as templateGit, GIT_ISOLATION, gitEnv, templateRepo } from '../../../modules/testkit/git.ts'
-import { run as editBoard } from '../../../extensions/work-board/tests/board-run.ts'
-import type { Repo } from '../../../modules/testkit/git.ts'
+import { spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { copyRepo, git as templateGit, GIT_ISOLATION, gitEnv, templateRepo } from '../../../../modules/testkit/git.ts'
+import { run as editBoard } from '../../../../extensions/work-board/tests/board-run.ts'
+import type { Repo } from '../../../../modules/testkit/git.ts'
 
 // 다른 프로세스가 쥔 마무리 실행권을 흉내 낸다
-const CLAIM_HOLDER = fileURLToPath(new URL('./fixtures/claim-holder.ts', import.meta.url))
+const CLAIM_HOLDER = fileURLToPath(new URL('../../tests/fixtures/claim-holder.ts', import.meta.url))
 
-const SCRIPT = fileURLToPath(new URL('../scripts/queue/finish-pr.ts', import.meta.url))
-const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/finish-pr-run.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./finish-pr.ts', import.meta.url))
+const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/finish-pr-run.ts', import.meta.url))
 const NODE = [process.execPath, '--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT]
 // 정리 스크립트를 다시 부르는 횟수. finish-pr.ts 의 동작 규칙 값이다
 const CLEANUP_TRIES = 5
@@ -131,8 +131,8 @@ if os.environ.get("FAKE_SWEEP_REMOVES") == "1" or (os.environ.get("FAKE_SWEEP_RE
     subprocess.run(["git", "-C", repo, "branch", "-D", os.environ["FAKE_BRANCH"]], check=True, capture_output=True)
 `
 // 보드 쓰기는 실제 보드 저장소가 하고, 쓰기마다 FAKE_LOG 에 `board <동작> --file <파일>` 줄을 남긴다(fixtures/board-write-log-preload.ts)
-const LOG_PRELOAD = new URL('./fixtures/board-write-log-preload.ts', import.meta.url).href
-const RACE_PRELOAD = new URL('./fixtures/board-write-race-preload.ts', import.meta.url).href
+const LOG_PRELOAD = new URL('../../tests/fixtures/board-write-log-preload.ts', import.meta.url).href
+const RACE_PRELOAD = new URL('../../tests/fixtures/board-write-race-preload.ts', import.meta.url).href
 
 const PATTERN = '^\\[?(PROJ-[0-9]+)'
 const COMPLETE = ['--complete', '--task-pattern', PATTERN]
@@ -2007,7 +2007,7 @@ describe('finish-pr 실제 CLI 대응', () => {
 
   test('import는 실행 없이 main을 내보낸다', () => {
     const done = spawnSync(process.execPath, ['--input-type=module', '-e', `
-      const { main } = await import(${JSON.stringify(new URL('../scripts/queue/finish-pr.ts', import.meta.url).href)})
+      const { main } = await import(${JSON.stringify(new URL('./finish-pr.ts', import.meta.url).href)})
       if (typeof main !== 'function') process.exitCode = 1
     `], { encoding: 'utf8' })
     assert.equal(done.status, 0, done.stderr)
@@ -2037,7 +2037,7 @@ test('설계 PR 의 마무리는 업무를 닫지 않고 다음 단계를 한 �
   assert.equal(row.pr, undefined)
   assert.deepEqual(row.details, [{ text: '1. 기능 technical-design', done: true },
     { text: '2. [ask] 기능 implementation 1/1', done: false }])
-  const synced = await spawnDone([process.execPath, fileURLToPath(new URL('../scripts/board/board-sync.ts', import.meta.url)),
+  const synced = await spawnDone([process.execPath, fileURLToPath(new URL('../board/board-sync.ts', import.meta.url)),
     '--board', file, '--repo', c.repo], { env: c.env })
   assert.equal(synced.code, 0, both(synced))
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).items[0].details, row.details)

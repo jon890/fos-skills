@@ -9,14 +9,14 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { bodyMatchesRequest, reviewCommentPosts } from '../hooks/block-review-cap-comment.ts'
-import { BOT, BOT_SETTING, receipt } from './fixtures/codex-review.ts'
-import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
-import type { MemorySpec } from './fixtures/github-memory-main.ts'
+import { bodyMatchesRequest, reviewCommentPosts } from './block-review-cap-comment.ts'
+import { BOT, BOT_SETTING, receipt } from '../tests/fixtures/codex-review.ts'
+import { fakeBin, type FakeBin } from '../tests/fixtures/fake-bin.ts'
+import type { MemorySpec } from '../tests/fixtures/github-memory-main.ts'
 
 // 훅을 GitHub 포트의 메모리 모델로 돌리는 같은 프로세스 실행기
-const RUNNER = fileURLToPath(new URL('./fixtures/github-memory-main.ts', import.meta.url))
-const HOOK = new URL('../hooks/block-review-cap-comment.ts', import.meta.url)
+const RUNNER = fileURLToPath(new URL('../tests/fixtures/github-memory-main.ts', import.meta.url))
+const HOOK = new URL('./block-review-cap-comment.ts', import.meta.url)
 const HANDLE = 'term-worker'
 const REQUEST = '@codex review'
 
@@ -81,7 +81,7 @@ test('요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령�
 })
 
 test('재리뷰 상한 댓글 훅을 Bash 훅에 등록한다', () => {
-  const config = JSON.parse(readFileSync(new URL('../hooks/hooks.json', import.meta.url), 'utf8'))
+  const config = JSON.parse(readFileSync(new URL('./hooks.json', import.meta.url), 'utf8'))
   assert.ok(config.hooks.PreToolUse.some((entry: { matcher?: string; hooks?: { command?: string }[] }) =>
     entry.matcher === 'Bash' && entry.hooks?.some((hook) => hook.command?.includes('block-review-cap-comment.ts'))))
 })

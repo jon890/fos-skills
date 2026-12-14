@@ -8,10 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { addCandidate, bundleStep, type Deliver, type ReplyQuery, sendBundle, type SendDeps, setStatus } from '../scripts/lib/records/knowledge.ts'
-import { bundleDue, readKnowledgeState } from '../scripts/lib/records/knowledge-due.ts'
+import { addCandidate, bundleStep, type Deliver, type ReplyQuery, sendBundle, type SendDeps, setStatus } from './knowledge.ts'
+import { bundleDue, readKnowledgeState } from './knowledge-due.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/knowledge/knowledge-candidates.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('../../knowledge/knowledge-candidates.ts', import.meta.url))
 const NOW = new Date('2026-12-12T01:00:00Z')
 const CARD = 'knowledge-2026-12-12'
 let sandbox: string

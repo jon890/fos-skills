@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { frontmatterPending, syncCommon, untaggedDrift } from '../scripts/spec/sync-common.ts'
-import { atomicWrite } from '../scripts/lib/fs.ts'
+import { frontmatterPending, syncCommon, untaggedDrift } from './sync-common.ts'
+import { atomicWrite } from '../lib/fs.ts'
 
-const TEMPLATE = fileURLToPath(new URL('../templates/spec-common.md', import.meta.url))
+const TEMPLATE = fileURLToPath(new URL('../../templates/spec-common.md', import.meta.url))
 
 let repo: string
 const rule = (name: string, body: string, keep = false) => `- ${body} <!-- orch-rule: ${name}${keep ? ' keep' : ''} -->\n`
@@ -85,7 +85,7 @@ test('실제 진입점은 기본 diff 만 내고 --apply 일 때만 쓰며 오�
   const template = join(repo, 'template.md')
   writeFileSync(file, rule('ready', '옛것'))
   writeFileSync(template, rule('ready', '준비 알림'))
-  const entry = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+  const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
   const run = (...args: string[]) => spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
     encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: template },
   })
@@ -119,7 +119,7 @@ test('표지 없는 항목은 틀에만 있는 것과 사본에만 있는 것을
   const templateFile = join(repo, 'template.md')
   writeFileSync(file, copy)
   writeFileSync(templateFile, template)
-  const entry = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+  const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
   for (const args of [[], ['--apply']]) {
     const run = spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
       encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: templateFile },
@@ -361,7 +361,7 @@ test('실제 적용은 모호한 중복을 보존하고 안전한 항목을 쓰�
   const ambiguous = '- 같은 항목\n- 같은 항목\n'
   writeFileSync(file, ambiguous + rule('safe', '옛것'))
   writeFileSync(template, rule('a', '같은 항목') + rule('safe', '새것'))
-  const entry = fileURLToPath(new URL('../scripts/spec/sync-common.ts', import.meta.url))
+  const entry = fileURLToPath(new URL('./sync-common.ts', import.meta.url))
   const result = spawnSync(process.execPath, [entry, '--repo', repo, '--apply'], {
     encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(repo, '.orch'), SPEC_TEMPLATE: template },
   })
@@ -482,7 +482,7 @@ test('sync-common 의 마지막 줄은 새 형식 안내의 전환 상태이고 
   const templateFile = join(repo, 'template.md')
   writeFileSync(file, OLD_PR_ITEMS.replace('  - 저장소가 더한 하위 규칙.\n', ''))
   writeFileSync(templateFile, frontmatterTemplate())
-  const entry = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+  const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
   const sync = (...args: string[]) => spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
     encoding: 'utf8', env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: templateFile },
   })

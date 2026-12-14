@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { finishStarted, markFinishStarted } from '../scripts/lib/queue/finish-marks.ts'
+import { finishStarted, markFinishStarted } from './finish-marks.ts'
 
 let repo: string
 const saved = process.env.ORCH_DIR

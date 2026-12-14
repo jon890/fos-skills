@@ -1,9 +1,9 @@
 // 보드와 달라진 PR 줄의 사실만 고르는지(lib/board/pr-row-sync.ts) 조회를 가짜로 바꿔 본다
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { rowFacts, type RowLookups } from '../scripts/lib/board/pr-row-sync.ts'
-import type { OpenFact } from '../scripts/core/pr-row-facts.ts'
-import type { BoardItem } from '../scripts/core/board.ts'
+import { rowFacts, type RowLookups } from './pr-row-sync.ts'
+import type { OpenFact } from '../../core/pr-row-facts.ts'
+import type { BoardItem } from '../../core/board.ts'
 
 const row = (id: string, number: number, extra: Record<string, unknown> = {}) => ({ id, number, name: `줄${number}`, requirements: [], after: [], status: '계획 전', prs: [], ...extra })
 const lookups = (open: Record<number, OpenFact | null>, closed: Record<number, boolean | null> = {}, decisions: string[] | null = []): RowLookups => ({

@@ -5,8 +5,8 @@ import { spawnSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { DOCTOR, B, world, tick, waits, enqueue, box, kinds } from './distribute-tick-world.ts'
-import type { Mac } from './distribute-tick-world.ts'
+import { DOCTOR, B, world, tick, waits, enqueue, box, kinds } from '../../../tests/helpers/distribute-tick-world.ts'
+import type { Mac } from '../../../tests/helpers/distribute-tick-world.ts'
 
 describe('분배 설정과 경계', () => {
   test('머신 정책이 이 저장소에 허용하지 않았거나 등록하지 않은 인스턴스는 후보에서 빼고 인계를 부르지 않는다', () => {

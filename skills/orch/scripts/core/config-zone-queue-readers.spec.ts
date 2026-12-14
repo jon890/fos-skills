@@ -5,17 +5,17 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { autoMergeConfig } from '../scripts/core/auto-merge.ts'
-import { botPrRules } from '../scripts/core/bot-prs.ts'
-import { CONFIG_KEYS } from '../scripts/core/config-keys.ts'
-import { docOf, knownPath, problems } from '../scripts/core/config-schema.ts'
-import { ConfigError } from '../scripts/core/config.ts'
-import type { Config } from '../scripts/core/config.ts'
-import { integrationRules } from '../scripts/core/integration-evidence.ts'
-import { allowNoChecksOf, holdCheckOf } from '../scripts/core/queue-settings.ts'
-import { refreshSettings } from '../scripts/core/refresh.ts'
-import { requiredNames } from '../scripts/lib/github/gh.ts'
-import { queueDefaults } from '../scripts/lib/queue/queue-defaults.ts'
+import { autoMergeConfig } from './auto-merge.ts'
+import { botPrRules } from './bot-prs.ts'
+import { CONFIG_KEYS } from './config-keys.ts'
+import { docOf, knownPath, problems } from './config-schema.ts'
+import { ConfigError } from './config.ts'
+import type { Config } from './config.ts'
+import { integrationRules } from './integration-evidence.ts'
+import { allowNoChecksOf, holdCheckOf } from './queue-settings.ts'
+import { refreshSettings } from './refresh.ts'
+import { requiredNames } from '../lib/github/gh.ts'
+import { queueDefaults } from '../lib/queue/queue-defaults.ts'
 
 // 설정 오류의 한 꼴(설정 파일의 <경로> 는 <이유>: <값>)
 function throwsAt(fn: () => unknown, path: string, value: string): void {
@@ -87,7 +87,7 @@ test('필수 체크 이름(requiredNames)은 옮기기 전처럼 목록의 빈 �
 })
 
 test('queue 키 목록은 표에서 오고 show --all 의 설명과 하위 경로 판정은 옮기기 전과 같다', () => {
-  const before = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/config-zone-pr5-docs.json', import.meta.url)), 'utf8')) as { queue: Record<string, unknown>; knownPath: Record<string, string> }
+  const before = JSON.parse(readFileSync(fileURLToPath(new URL('../../tests/fixtures/config-zone-pr5-docs.json', import.meta.url)), 'utf8')) as { queue: Record<string, unknown>; knownPath: Record<string, string> }
   assert.deepEqual(Object.keys(CONFIG_KEYS.queue), Object.keys(before.queue))
   for (const key of Object.keys(before.queue)) assert.deepEqual(docOf('queue', key), before.queue[key], key)
   for (const [path, expected] of Object.entries(before.knownPath)) assert.equal(knownPath(path.split('.')), expected, path)

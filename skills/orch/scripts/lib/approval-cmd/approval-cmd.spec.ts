@@ -6,14 +6,14 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import type { ApprovalFile } from '../scripts/core/approvals.ts'
-import { orchArgs } from '../scripts/lib/approval-cmd/approval-cmd.ts'
-import { APPROVAL_CMD, approvalEnvLines } from '../hooks/approval-env.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import type { ApprovalFile } from '../../core/approvals.ts'
+import { orchArgs } from './approval-cmd.ts'
+import { APPROVAL_CMD, approvalEnvLines } from '../../../hooks/approval-env.ts'
 
-const wrapper = fileURLToPath(new URL('../scripts/lib/approval-cmd/approval', import.meta.url))
-const hook = fileURLToPath(new URL('../hooks/approval-env.ts', import.meta.url))
-const scripts = fileURLToPath(new URL('../scripts', import.meta.url))
+const wrapper = fileURLToPath(new URL('./approval', import.meta.url))
+const hook = fileURLToPath(new URL('../../../hooks/approval-env.ts', import.meta.url))
+const scripts = fileURLToPath(new URL('../..', import.meta.url))
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 
 test('계약의 add, check, cancel 을 orch board approval 로 그대로 넘기고 다른 꼴은 사용법 오류다', () => {

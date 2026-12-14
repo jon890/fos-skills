@@ -7,14 +7,14 @@ import { delimiter, join, sep } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { ConfigError, HOOK_EVENT_NAMES } from '../scripts/lib/config.ts'
-import { EVENTS, fire, handlerFile, reclaim, unknownHandlers } from '../scripts/lib/coordinator/events.ts'
-import type { FireContext } from '../scripts/lib/coordinator/events.ts'
-import { alive } from '../scripts/lib/process.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import type { FakeBin } from './fixtures/fake-bin.ts'
+import { ConfigError, HOOK_EVENT_NAMES } from '../config.ts'
+import { EVENTS, fire, handlerFile, reclaim, unknownHandlers } from './events.ts'
+import type { FireContext } from './events.ts'
+import { alive } from '../process.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import type { FakeBin } from '../../../tests/fixtures/fake-bin.ts'
 
-const GUARD = fileURLToPath(new URL('../scripts/lib/guard', import.meta.url))
+const GUARD = fileURLToPath(new URL('../guard', import.meta.url))
 const ENV_KEYS = ['ORCH_DIR', 'GIT_CEILING_DIRECTORIES', 'ORCA', 'GH', 'PATH', 'ORCH_REAL_ORCA', 'ORCH_REAL_GH']
 const saved: Record<string, string | undefined> = {}
 
@@ -312,7 +312,7 @@ console.log(JSON.stringify({ PATH: e.PATH, ORCA: e.ORCA, GH: e.GH, ORCH_REAL_ORC
     for (const key of ['ORCH_REAL_ORCA', 'ORCH_REAL_GH']) assert.equal(String(env[key]).startsWith(GUARD + sep), false, `${key} 가 가드 폴더 안이다`)
     assert.deepEqual([env.ORCH_EVENT, env.ORCH_REPO, env.ORCH_DIR], ['tick', repo, join(repo, '.orch')])
     // 핸들러가 새 꼴로 부르는 진입점 절대경로
-    assert.equal(env.ORCH_BIN, fileURLToPath(new URL('../bin/orch.ts', import.meta.url)))
+    assert.equal(env.ORCH_BIN, fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url)))
     assert.ok(existsSync(String(env.ORCH_BIN)))
   })
 

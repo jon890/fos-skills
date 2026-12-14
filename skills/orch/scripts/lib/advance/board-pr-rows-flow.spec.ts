@@ -5,12 +5,12 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { item, run, write } from '../../../extensions/work-board/tests/board-run.ts'
-import { itemProgress, prRowLines } from '../../../extensions/work-board/hooks/register.js'
-import { readyNotices, type ReadyNotice } from '../scripts/core/step-ready.ts'
-import { boardReadySteps } from '../scripts/lib/advance/step-ready.ts'
-import { featureAdvance } from '../scripts/lib/board/feature-advance.ts'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { item, run, write } from '../../../../../extensions/work-board/tests/board-run.ts'
+import { itemProgress, prRowLines } from '../../../../../extensions/work-board/hooks/register.js'
+import { readyNotices, type ReadyNotice } from '../../core/step-ready.ts'
+import { boardReadySteps } from './step-ready.ts'
+import { featureAdvance } from '../board/feature-advance.ts'
 
 const TABLE = JSON.stringify([
   { number: 1, name: '저장', requirements: ['REQ1'], predecessors: [] },

@@ -8,8 +8,8 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const REPORT = fileURLToPath(new URL('../scripts/worker/worker-report.ts', import.meta.url))
-const ASK = fileURLToPath(new URL('../scripts/worker/worker-ask.ts', import.meta.url))
+const REPORT = fileURLToPath(new URL('./worker-report.ts', import.meta.url))
+const ASK = fileURLToPath(new URL('./worker-ask.ts', import.meta.url))
 const TERM = 'term_w'
 
 // 하위 명령마다 FAKE_<이름>_OUT 을 내고 FAKE_<이름>_RC 로 끝난다. 인자는 한 줄씩 기록한다

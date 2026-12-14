@@ -10,12 +10,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { alive } from '../scripts/lib/process.ts'
-import { loopStatus } from '../scripts/lib/coordinator/loop.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { alive } from '../lib/process.ts'
+import { loopStatus } from '../lib/coordinator/loop.ts'
 
-const REPO = fileURLToPath(new URL('../../../', import.meta.url))
+const REPO = fileURLToPath(new URL('../../../../', import.meta.url))
 const ORCH_TESTS = join(REPO, 'skills/orch/tests')
 const entry = (bundle: string) => join(bundle, 'skills/orch/scripts/loop/orch-loop.ts')
 

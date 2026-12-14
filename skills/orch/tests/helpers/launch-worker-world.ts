@@ -10,13 +10,13 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { selectionsOf } from '../scripts/lib/spec/spec.ts'
-import { workerPathWithOrch } from './fixtures/worker-orch.ts'
-import { scriptServer } from './fixtures/script-server.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { selectionsOf } from '../../scripts/lib/spec/spec.ts'
+import { workerPathWithOrch } from '../fixtures/worker-orch.ts'
+import { scriptServer } from '../fixtures/script-server.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
-const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/launch-worker-run.ts', import.meta.url))
+const FUNCTION_RUNNER = fileURLToPath(new URL('../fixtures/launch-worker-run.ts', import.meta.url))
 // FUNCTION_RUNNER 호출은 파일마다 하나 띄운 서버에서 돈다. 진입점 계약(셸, 인자 오류, 종료 코드)은 SCRIPT 를 실제로 띄우는 테스트가 본다
 export const server = scriptServer(FUNCTION_RUNNER)
 
@@ -169,7 +169,7 @@ export function useLaunchWorld(): void {
       ORCA: join(binDir, 'orca'),
       // 실제 codex 의 모델 목록에 기대지 않게 없는 실행 파일로 고정한다(검사 불능이라 경고만 나온다)
       CODEX_BIN: join(tmp, 'no-codex'),
-      // Orca 계정 조회(orca account list)를 부르지 않고 셸의 codex 환경을 쓴다. 계정 홈 판정은 lib-model-generation.spec.ts 가 본다
+      // Orca 계정 조회(orca account list)를 부르지 않고 셸의 codex 환경을 쓴다. 계정 홈 판정은 model-generation.spec.ts 가 본다
       ORCH_WORKER_CODEX_HOME: '',
       // 직접 고른 옛 세대 판정이 이 기계의 모델 감지 기록을 읽지 않게 한다
       ORCH_MACHINE_DIR: join(tmp, 'machine'),

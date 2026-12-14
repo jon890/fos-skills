@@ -8,13 +8,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { migrateSpec } from '../scripts/spec/spec-migrate.ts'
-import { readSpecFrontmatter } from '../scripts/lib/spec/spec-frontmatter.ts'
-import { assignsMergeToHuman, boardIdOf, branchesOf, experimentOf, prRowLine, prRowOf, skipsPrReady, specHold } from '../scripts/lib/spec/spec.ts'
-import { reserveRequestsOf } from '../scripts/lib/spec/spec-reserve.ts'
-import { reviewPrOfSpec, verifyTargetOfSpec } from '../scripts/lib/review/review.ts'
+import { migrateSpec } from './spec-migrate.ts'
+import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
+import { assignsMergeToHuman, boardIdOf, branchesOf, experimentOf, prRowLine, prRowOf, skipsPrReady, specHold } from '../lib/spec/spec.ts'
+import { reserveRequestsOf } from '../lib/spec/spec-reserve.ts'
+import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review/review.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/spec/spec-migrate.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./spec-migrate.ts', import.meta.url))
 
 const WORK = `기능 단계: implementation 2/3
 

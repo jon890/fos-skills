@@ -10,17 +10,17 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { scriptServer } from './fixtures/script-server.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { tailHash } from '../scripts/lib/advance/movement.ts'
-import { screenLines, screenTail } from '../scripts/core/screen.ts'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { git, gitEnv } from '../../../modules/testkit/git.ts'
-import { loopRepo } from './fixtures/orch-loop-repo.ts'
-import { queuedNotices } from './fixtures/queued-notices.ts'
+import { scriptServer } from '../../tests/fixtures/script-server.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { tailHash } from '../lib/advance/movement.ts'
+import { screenLines, screenTail } from '../core/screen.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { git, gitEnv } from '../../../../modules/testkit/git.ts'
+import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
+import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
-const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
+const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
 // 틱 호출은 파일마다 하나 띄운 서버에서 돈다. 진입점 계약을 보는 호출만 FUNCTION_SCRIPT 를 실제로 띄운다
 const server = scriptServer(FUNCTION_SCRIPT)
 
@@ -116,7 +116,7 @@ beforeEach(() => {
     ...process.env,
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
     // 이 머신의 설치본으로 넘기지 않고 이 체크아웃을 쓴다
-    ORCH_SCRIPTS_DIR: fileURLToPath(new URL('../scripts', import.meta.url)),
+    ORCH_SCRIPTS_DIR: fileURLToPath(new URL('..', import.meta.url)),
     ORCA: join(binDir, 'orca'),
     GH: gh.path,
     CLEANUP_SWEEP: join(binDir, 'sweep.ts'),
@@ -965,14 +965,14 @@ test('한도 알림 뒤 회복했다 일반 오류로 멈추면 오류 감시를
 })
 
 test('한도 안내가 남아 있어도 작업 중인 화면은 한도 멈춤이 아니다', async () => {
-  const { limitedScreen } = await import('../scripts/lib/worker/sessions.ts')
+  const { limitedScreen } = await import('../lib/worker/sessions.ts')
   assert.equal(limitedScreen(['Your workspace is out of credits']), true)
   assert.equal(limitedScreen(['Your workspace is out of credits', ...CLAUDE_WORKING.split('\n')]), false)
   assert.equal(limitedScreen(['테스트가 통과했다']), false)
 })
 
 test('Grok 의 주간 한도 선택창(You hit your weekly limit)도 한도 멈춤으로 본다', async () => {
-  const { limitedScreen, structuredScreen } = await import('../scripts/lib/worker/sessions.ts')
+  const { limitedScreen, structuredScreen } = await import('../lib/worker/sessions.ts')
   const grok = ['  You hit your weekly limit', '  Weekly limit left: 0%', '  ❯ 1. Upgrade tier', '    2. Buy more credits', '    3. Try Again']
   assert.equal(limitedScreen(grok), true)
   assert.equal(structuredScreen({ worker: { stage: 'input_accepted', lastError: 'You hit your weekly limit' } }).limited, true)

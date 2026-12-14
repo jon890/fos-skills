@@ -4,8 +4,8 @@ import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { createCoordinatorReader } from '../scripts/lib/usage/coordinator-tokens.ts'
-import { claudeProjectName } from '../scripts/lib/usage/tokens-claude.ts'
+import { createCoordinatorReader } from './coordinator-tokens.ts'
+import { claudeProjectName } from './tokens-claude.ts'
 
 const KEYS = ['HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ORCA_CLAUDE_PROFILES', 'ORCA_CODEX_ACCOUNTS', 'GROK_HOME']
 let dir: string, checkout: string, saved: Record<string, string | undefined>

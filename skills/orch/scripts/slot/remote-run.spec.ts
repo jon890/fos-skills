@@ -12,12 +12,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { Queue } from '../scripts/slot/heavy-slot.ts'
-import { gradleHash, judge, packList, remoteArgv, remoteScript } from '../scripts/slot/remote-run.ts'
-import { remoteSettings, remoteTarget } from '../scripts/core/remote.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { Queue } from './heavy-slot.ts'
+import { gradleHash, judge, packList, remoteArgv, remoteScript } from './remote-run.ts'
+import { remoteSettings, remoteTarget } from '../core/remote.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/slot/heavy-slot.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./heavy-slot.ts', import.meta.url))
 const NODE = process.execPath
 // 저장소 루트 기준 경로. 임시 저장소에도 같은 자리에 둔다
 const RUN_TESTS_FILES = ['scripts/run-tests.ts', 'scripts/test-runner/run-tests-reporter.ts', 'scripts/test-runner/test-select.ts', 'scripts/lib/is-main.ts']
@@ -479,7 +479,7 @@ describe('run-tests.ts 가 스스로 대기열을 거쳐 원격으로 갈 때', 
   function setupRunTests(spec: string): Record<string, string> {
     for (const file of RUN_TESTS_FILES) {
       mkdirSync(dirname(join(repo, file)), { recursive: true })
-      writeFileSync(join(repo, file), readFileSync(fileURLToPath(new URL(`../../../${file}`, import.meta.url))))
+      writeFileSync(join(repo, file), readFileSync(fileURLToPath(new URL(`../../../../${file}`, import.meta.url))))
     }
     mkdirSync(join(repo, 'tests'), { recursive: true })
     writeFileSync(join(repo, 'tests', 'ok.spec.ts'), spec)

@@ -9,13 +9,13 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { Script } from 'node:vm'
-import type { ApprovalFile } from '../scripts/core/approvals.ts'
-import { dueRecords, nightDate, parseRecord, readProgress, recordPath, renderRecord, summaryCardId } from '../scripts/lib/records/night-log.ts'
-import { addEntry, morning } from '../scripts/night/night-log.ts'
-import { addCandidate } from '../scripts/lib/records/knowledge.ts'
+import type { ApprovalFile } from '../core/approvals.ts'
+import { dueRecords, nightDate, parseRecord, readProgress, recordPath, renderRecord, summaryCardId } from '../lib/records/night-log.ts'
+import { addEntry, morning } from './night-log.ts'
+import { addCandidate } from '../lib/records/knowledge.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/night/night-log.ts', import.meta.url))
-const LIB = fileURLToPath(new URL('../scripts/lib/records/night-log.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./night-log.ts', import.meta.url))
+const LIB = fileURLToPath(new URL('../lib/records/night-log.ts', import.meta.url))
 
 let sandbox: string
 let repo: string
@@ -293,7 +293,7 @@ describe('아침 처리', () => {
 
 describe('명령 표', () => {
   test('orch night add, check, morning 이 night/night-log.ts 로 풀린다', async () => {
-    const { COMMANDS } = await import('../scripts/lib/commands.ts')
+    const { COMMANDS } = await import('../lib/commands.ts')
     const rows = COMMANDS.filter((c) => c.group === 'night').map((c) => [c.verb, c.script])
     assert.deepEqual(rows, [['add', 'night/night-log.ts'], ['check', 'night/night-log.ts'], ['morning', 'night/night-log.ts']])
   })

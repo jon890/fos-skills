@@ -25,10 +25,10 @@ import {
   trimmedText,
   trueOnly,
   valued,
-} from '../scripts/core/config-keys.ts'
-import type { Form } from '../scripts/core/config-keys.ts'
-import { ConfigError, SECTIONS } from '../scripts/core/config.ts'
-import { configError, readFrom, readKeys } from '../scripts/core/config-zone.ts'
+} from './config-keys.ts'
+import type { Form } from './config-keys.ts'
+import { ConfigError, SECTIONS } from './config.ts'
+import { configError, readFrom, readKeys } from './config-zone.ts'
 
 const accepted = <T>(form: Form<T>, raw: unknown) => form(raw).ok
 const source = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
@@ -134,7 +134,7 @@ test('작은 절의 값 꼴은 읽는 쪽이 지금 받는 값과 거절하는 �
 })
 
 test('표와 타입 구역은 zod 와 검사표를 불러오지 않는다', () => {
-  for (const file of ['../scripts/core/config-keys.ts', '../scripts/core/config-zone.ts']) {
+  for (const file of ['../../scripts/core/config-keys.ts', '../../scripts/core/config-zone.ts']) {
     const text = source(file)
     assert.doesNotMatch(text, /from\s+['"]zod['"]/, file)
     assert.doesNotMatch(text, /config-schema\.ts['"]/, file)

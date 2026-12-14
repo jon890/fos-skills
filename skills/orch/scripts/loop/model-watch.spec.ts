@@ -4,12 +4,12 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { copyRepo, git, gitEnv } from '../../../modules/testkit/git.ts'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { run } from '../scripts/lib/proc.ts'
-import type { RunOptions } from '../scripts/lib/proc.ts'
-import { BOARD_SKIPPED, boardDecisions, boardWriter, FIRST_COMPARE, newModels, olderList, readWatch, TABLE_PATH, WATCH_MS, watchModels, type Notice } from '../scripts/loop/model-watch.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { copyRepo, git, gitEnv } from '../../../../modules/testkit/git.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { run } from '../lib/proc.ts'
+import type { RunOptions } from '../lib/proc.ts'
+import { BOARD_SKIPPED, boardDecisions, boardWriter, FIRST_COMPARE, newModels, olderList, readWatch, TABLE_PATH, WATCH_MS, watchModels, type Notice } from './model-watch.ts'
 
 const DAY = WATCH_MS
 const entry = (slug: string, description: string, visibility = 'list') => ({ slug, visibility, description, supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'high' }] })
@@ -240,7 +240,7 @@ describe('보드 다시 쓰기', () => {
 
 describe('낡은 표 행', () => {
   const NEXT = [...TODAY, entry('gpt-6.3-sol', 'Fast, go-to model for coding.')]
-  const SOL_ROWS = (readFileSync(join(import.meta.dirname, '..', 'references', 'agent-selection.md'), 'utf8').split('\n## 모델\n')[1].split('\n#')[0])
+  const SOL_ROWS = (readFileSync(join(import.meta.dirname, '..', '..', 'references', 'agent-selection.md'), 'utf8').split('\n## 모델\n')[1].split('\n#')[0])
     .split('\n').filter(line => line.startsWith('| `') && !line.startsWith('| `security-review`') && line.includes('`gpt-6.2-sol`')).map(line => line.split('|')[1].trim().replace(/`/g, ''))
 
   test('옛 세대를 가리키는 행마다 MODEL-TABLE-STALE 을 한 번 보내고 새 세대마다 보드 항목 하나를 더한다', () => {
@@ -261,7 +261,7 @@ describe('낡은 표 행', () => {
   test('표 문서가 있는 저장소는 표를 고치지 않고, 다른 체크아웃이 기본 브랜치에 더한 옛 세대 행도 받아 알린다', () => {
     const { dir: repo, origin } = copyRepo(join(tmp, 'fos'))
     mkdirSync(join(repo, 'skills/orch/references'), { recursive: true })
-    writeFileSync(join(repo, TABLE_PATH), readFileSync(join(import.meta.dirname, '..', 'references', 'agent-selection.md'), 'utf8'))
+    writeFileSync(join(repo, TABLE_PATH), readFileSync(join(import.meta.dirname, '..', '..', 'references', 'agent-selection.md'), 'utf8'))
     git(repo, ['add', '-A'])
     git(repo, ['commit', '-q', '-m', 'table'])
     git(repo, ['push', '-q', 'origin', 'main'])
@@ -286,7 +286,7 @@ describe('낡은 표 행', () => {
   test('작업 브랜치만 받은 체크아웃도 기본 브랜치를 받아 그 표를 본다', () => {
     const { dir: repo, origin } = copyRepo(join(tmp, 'fos'))
     mkdirSync(join(repo, 'skills/orch/references'), { recursive: true })
-    writeFileSync(join(repo, TABLE_PATH), readFileSync(join(import.meta.dirname, '..', 'references', 'agent-selection.md'), 'utf8'))
+    writeFileSync(join(repo, TABLE_PATH), readFileSync(join(import.meta.dirname, '..', '..', 'references', 'agent-selection.md'), 'utf8'))
     git(repo, ['add', '-A'])
     git(repo, ['commit', '-q', '-m', 'table'])
     git(repo, ['push', '-q', 'origin', 'main'])

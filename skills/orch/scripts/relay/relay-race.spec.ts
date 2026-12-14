@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { ok, rawBox, syncA, syncB } from './handoff-world.ts'
-import { ask, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, sent, subjects } from './relay-world.ts'
+import { ok, rawBox, syncA, syncB } from '../../tests/helpers/handoff-world.ts'
+import { ask, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, sent, subjects } from '../../tests/helpers/relay-world.ts'
 
 describe('질문 전달의 엇갈림', () => {
   test('원격 세션이 먼저 닫으면 맥의 늦은 답은 적용하지 않고 맥에 RELAY-LATE 를 낸다', () => {

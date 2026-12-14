@@ -5,9 +5,9 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { threadsScript } from '../scripts/lib/pr/merge-readiness.ts'
+import { threadsScript } from '../../scripts/lib/pr/merge-readiness.ts'
 
-const loop = fileURLToPath(new URL('../scripts/loop/', import.meta.url))
+const loop = fileURLToPath(new URL('../../scripts/loop/', import.meta.url))
 const entry = readFileSync(join(loop, 'orch-loop.ts'), 'utf8')
 // 단계가 아닌 공통 파일. 단계가 주고받는 값, 오류 기록, 로그와 worker 찾기를 둔다
 const COMMON = ['context.ts', 'errors.ts', 'shared.ts']
@@ -28,7 +28,7 @@ test('tick 은 머리 주석 「틱」 에 적은 순서대로 단계 파일을 
   // 단계 함수가 어느 파일의 것인지
   const owner = new Map<string, string>()
   for (const file of stepFiles) {
-    const module = await import(new URL(`../scripts/loop/steps/${file}`, import.meta.url).href)
+    const module = await import(new URL(`../../scripts/loop/steps/${file}`, import.meta.url).href)
     const steps = Object.keys(module).filter((name) => typeof module[name] === 'function' && calls.includes(name))
     assert.equal(steps.length, 1, `${file} 의 단계 함수는 하나여야 한다: ${steps.join(', ')}`)
     owner.set(steps[0], file)
@@ -53,7 +53,7 @@ test('lifecycle 은 공통 파일만, 단계 파일은 lifecycle 을 import 하�
   }
   assert.deepEqual(imports(lifecycle).filter((path) => path.includes('orch-loop')), [])
   assert.deepEqual(imports(readFileSync(join(loop, 'self-update.ts'), 'utf8')).filter(path => /lifecycle|orch-loop/.test(path)), [])
-  const api = await import(new URL('../scripts/loop/lifecycle.ts', import.meta.url).href)
+  const api = await import(new URL('../../scripts/loop/lifecycle.ts', import.meta.url).href)
   for (const name of ['start', 'stop', 'status', 'foreground']) assert.equal(typeof api[name], 'function', name)
 })
 

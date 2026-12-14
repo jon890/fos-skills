@@ -10,13 +10,13 @@ import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { copyRepo, git as templateGit, GIT_ISOLATION, templateRepo } from '../../../modules/testkit/git.ts'
-import type { Repo } from '../../../modules/testkit/git.ts'
-import { FAKE_GH, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
-import type { Done } from './fixtures/merge-queue-fakes.ts'
+import { copyRepo, git as templateGit, GIT_ISOLATION, templateRepo } from '../../../../modules/testkit/git.ts'
+import type { Repo } from '../../../../modules/testkit/git.ts'
+import { FAKE_GH, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/queue/merge_queue.ts', import.meta.url))
-const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/merge-queue-run.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./merge_queue.ts', import.meta.url))
+const FUNCTION_RUNNER = fileURLToPath(new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url))
 const SUCCESS = { status: 'COMPLETED', conclusion: 'SUCCESS' }
 const CI = { name: 'CI', ...SUCCESS }
 const FIVE = '1\n2\n3\n4\n5\n'

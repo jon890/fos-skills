@@ -1,9 +1,9 @@
 // 실제 대기 없이 실행 경계에서 가짜 Orca 의 stdout 과 시간 초과를 재현한다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { orcaJson, orcaJsonOrThrow } from '../scripts/lib/orca.ts'
-import { withRun, type RunResult } from '../scripts/lib/proc.ts'
-import { workerRows } from '../scripts/lib/worker/workers.ts'
+import { orcaJson, orcaJsonOrThrow } from './orca.ts'
+import { withRun, type RunResult } from './proc.ts'
+import { workerRows } from './worker/workers.ts'
 
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 const response = (stdout: string, timedOut = true, code = 124): RunResult => ({ stdout, stderr: '', timedOut, code })

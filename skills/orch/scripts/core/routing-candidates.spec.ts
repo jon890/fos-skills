@@ -1,9 +1,9 @@
 // 모델 표 행 하나의 후보별 실측 값(smart-routing 스펙 REQ11). 점수와 순위는 PR 3 이 붙인다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { candidateValues, mergeMinutes, severeOf, type CandidateRecord } from '../scripts/core/routing-candidates.ts'
-import { limitShareBreakdown } from '../scripts/core/limit-share.ts'
-import type { Prices } from '../scripts/core/task-cost.ts'
+import { candidateValues, mergeMinutes, severeOf, type CandidateRecord } from './routing-candidates.ts'
+import { limitShareBreakdown } from './limit-share.ts'
+import type { Prices } from './task-cost.ts'
 
 const NOW = Date.parse('2026-12-12T00:00:00Z')
 const prices: Prices = new Map([['claude-opus-5-5', { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 }], ['gpt-6.2-sol', { input: 2, output: 10, cache_read: 0.2, cache_write: null }]])

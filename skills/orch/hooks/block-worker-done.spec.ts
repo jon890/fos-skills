@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { fakeBin } from '../tests/fixtures/fake-bin.ts'
 
-const hook = fileURLToPath(new URL('../hooks/block-worker-done.ts', import.meta.url))
+const hook = fileURLToPath(new URL('./block-worker-done.ts', import.meta.url))
 // 훅을 GitHub 포트의 메모리 모델로 돌리는 같은 프로세스 실행기
-const RUNNER = fileURLToPath(new URL('./fixtures/github-memory-main.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../tests/fixtures/github-memory-main.ts', import.meta.url))
 const handle = 'term_test'
 const dispatch = 'ctx_test'
 const branch = 'fix/worker'

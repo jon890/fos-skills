@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { cleanupDoctorTemp } from './fixtures/doctor-temp-cleanup.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { cleanupDoctorTemp } from '../../tests/fixtures/doctor-temp-cleanup.ts'
 
 const notEmpty = () => Object.assign(new Error('directory not empty'), { code: 'ENOTEMPTY' })
 

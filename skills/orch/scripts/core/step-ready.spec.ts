@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { humanTurn, LIMITED_PAUSE_MS as PAUSE, readyNotices, waitTimeMs } from '../scripts/core/step-ready.ts'
-import type { ReadyNotice, ReadyStep } from '../scripts/core/step-ready.ts'
+import { humanTurn, LIMITED_PAUSE_MS as PAUSE, readyNotices, waitTimeMs } from './step-ready.ts'
+import type { ReadyNotice, ReadyStep } from './step-ready.ts'
 
 const now = 2_000_000_000
 const step: ReadyStep = { id: 'a', active: true, done: false, step: '2. [auto] 다음', mark: 'auto', busy: false, launched: false }

@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { type Row, branches, calls, exists, fx, gone, has, lacks, runSweep, squashMerge, sweepCalls, worktree } from './fixtures/cleanup-sweep.ts'
+import { type Row, branches, calls, exists, fx, gone, has, lacks, runSweep, squashMerge, sweepCalls, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
 
 const WORKING = ['⏺ 테스트를 고친다.', '✳ Thinking… (12s · esc to interrupt)']
 const IDLE = ['⏺ 끝났다.', '───────────', '❯ ', '───────────']

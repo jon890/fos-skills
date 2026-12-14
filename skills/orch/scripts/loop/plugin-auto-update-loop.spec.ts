@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { checkPluginUpdates, pluginUpdateNoticeSuffix } from '../scripts/loop/lifecycle.ts'
-import type { UpdateReport } from '../scripts/loop/plugin-auto-update.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { checkPluginUpdates, pluginUpdateNoticeSuffix } from './lifecycle.ts'
+import type { UpdateReport } from './plugin-auto-update.ts'
 
 test('저장소 설정이 false 면 확인을 부르지 않고 비불리언 값은 거부한다', async t => {
   const repo = tempDir('plugin-update-setting-', t)

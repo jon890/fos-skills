@@ -1003,7 +1003,7 @@ export function valueAt(raw: unknown, at: string | undefined): unknown {
   return match[2] !== undefined && isObject(item) && Object.hasOwn(item, match[2]) ? item[match[2]] : item
 }
 
-// 모든 절의 표다. core/config.ts 의 SECTIONS 와 같은 절을 갖는다(core-config-zone.spec.ts 가 본다)
+// 모든 절의 표다. core/config.ts 의 SECTIONS 와 같은 절을 갖는다(config-zone.spec.ts 가 본다)
 export const CONFIG_KEYS = {
   queue: QUEUE,
   board: BOARD,

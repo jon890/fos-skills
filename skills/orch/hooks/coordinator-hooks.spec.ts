@@ -11,11 +11,11 @@ import { delimiter, dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { WorkerRunCache } from '../scripts/lib/worker/worker-run-cache.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
+import { fakeBin } from '../tests/fixtures/fake-bin.ts'
+import type { FakeBin, FakeRule } from '../tests/fixtures/fake-bin.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
-const HOOKS = fileURLToPath(new URL('../hooks', import.meta.url))
+const HOOKS = fileURLToPath(new URL('.', import.meta.url))
 
 let root: string
 before(() => {

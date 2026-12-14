@@ -4,15 +4,15 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
-import { writeRecord } from '../scripts/lib/distribution/handoff-records.ts'
-import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, REPLAY_ID, WAIT_NOTICE_MS, type LaunchRequest } from '../scripts/lib/launch/launch-queue.ts'
-import { reserveWorker } from '../scripts/lib/machine/machine-capacity.ts'
-import { runAsync, scriptCommand } from '../scripts/lib/proc.ts'
-import { acquireQueueLock, releaseQueueLock } from '../scripts/lib/queue/queue-lock.ts'
-import { exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from '../scripts/loop/steps/launch-queue.ts'
-import { launchHistory } from '../scripts/lib/launch/launch-history.ts'
-import { readLaunch } from '../scripts/lib/launch/launched.ts'
+import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
+import { writeRecord } from '../../lib/distribution/handoff-records.ts'
+import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, REPLAY_ID, WAIT_NOTICE_MS, type LaunchRequest } from '../../lib/launch/launch-queue.ts'
+import { reserveWorker } from '../../lib/machine/machine-capacity.ts'
+import { runAsync, scriptCommand } from '../../lib/proc.ts'
+import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
+import { exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from './launch-queue.ts'
+import { launchHistory } from '../../lib/launch/launch-history.ts'
+import { readLaunch } from '../../lib/launch/launched.ts'
 
 let root: string
 let repo: string
@@ -233,7 +233,7 @@ console.log(JSON.stringify({ ok: true, result }))
     ORCA_CLAUDE_PROFILES: join(root, 'no-profiles'),
     PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
   }
-  const script = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
+  const script = fileURLToPath(new URL('../../worker/launch-worker.ts', import.meta.url))
   const args = ['--worktree', repo, '--spec', spec, '--run', 'run_a', '--',
     '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
   const first = await runAsync(scriptCommand(script, args), {
@@ -242,14 +242,14 @@ console.log(JSON.stringify({ ok: true, result }))
   assert.equal(first.code, 0, first.stdout + first.stderr)
   assert.match(first.stdout, /^LAUNCH-QUEUED /m)
   assert.equal(existsSync(reached), false)
-  const cli = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
-  const scripts = fileURLToPath(new URL('../scripts', import.meta.url))
+  const cli = fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url))
+  const scripts = fileURLToPath(new URL('../..', import.meta.url))
   const listed = await runAsync(scriptCommand(cli, ['worker', 'wait-list', '--repo', repo, '--json']), {
     cwd: repo, env: { ...fakeEnv, ORCH_SCRIPTS_DIR: scripts },
   })
   assert.equal(listed.code, 0, listed.stdout + listed.stderr)
   assert.deepEqual(JSON.parse(listed.stdout), launchWaits(repo))
-  const loop = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
+  const loop = fileURLToPath(new URL('../orch-loop.ts', import.meta.url))
   const tick = async (n: number) => {
     const result = await runAsync(scriptCommand(loop, ['--repo', repo, '--run', 'run_a', '--tick', '--fast', '--tick-number', String(n)]), {
       cwd: repo, env: { ...fakeEnv, ORCH_CAPACITY_FORCE: process.env.ORCH_CAPACITY_FORCE },

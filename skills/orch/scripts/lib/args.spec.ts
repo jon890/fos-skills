@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { parseArgs } from 'node:util'
-import { expandArgs } from '../scripts/lib/args.ts'
+import { expandArgs } from './args.ts'
 
 const OPTIONS = {
   repo: { type: 'string' },

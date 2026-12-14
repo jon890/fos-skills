@@ -2,8 +2,8 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { idleShellVerdict, loginShell } from '../scripts/lib/cleanup/idle-shells.ts'
-import type { Holder, ShellTerminal } from '../scripts/lib/cleanup/idle-shells.ts'
+import { idleShellVerdict, loginShell } from './idle-shells.ts'
+import type { Holder, ShellTerminal } from './idle-shells.ts'
 
 const PATH = '/w/repo/worktrees/feat'
 const shell = (handle: string, extra: ShellTerminal = {}): ShellTerminal => ({ handle, worktreePath: PATH, title: 'Terminal 1', ...extra })

@@ -1,7 +1,7 @@
 // core/review-checks.ts 의 리뷰 체크 판정을 본다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { reviewCheckPassed, reviewRunning } from '../scripts/core/review-checks.ts'
+import { reviewCheckPassed, reviewRunning } from './review-checks.ts'
 
 const run = (over: Record<string, unknown>) => ({ __typename: 'CheckRun', name: 'claude-review', ...over })
 

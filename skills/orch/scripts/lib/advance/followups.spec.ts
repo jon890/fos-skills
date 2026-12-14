@@ -8,10 +8,10 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { markDone, upsertFollowup } from '../scripts/core/followups.ts'
-import type { Followup } from '../scripts/core/followups.ts'
-import { boardWriteSeam } from '../scripts/lib/board/board-file.ts'
-import { followupDone, followupsFile, followupTick, loadFollowups, updateFollowups, updateWithBoard } from '../scripts/lib/advance/followups.ts'
+import { markDone, upsertFollowup } from '../../core/followups.ts'
+import type { Followup } from '../../core/followups.ts'
+import { boardWriteSeam } from '../board/board-file.ts'
+import { followupDone, followupsFile, followupTick, loadFollowups, updateFollowups, updateWithBoard } from './followups.ts'
 
 delete process.env.ORCH_DIR
 
@@ -153,8 +153,8 @@ test('늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다', async (t) => {
   const log = join(dir, 'board.log')
   const started = join(dir, 'started')
   const env = { ...process.env, SLOW_LOG: log, SLOW_STARTED: started }
-  const lib = fileURLToPath(new URL('../scripts/lib/advance/followups.ts', import.meta.url))
-  const seam = fileURLToPath(new URL('../scripts/lib/board/board-file.ts', import.meta.url))
+  const lib = fileURLToPath(new URL('./followups.ts', import.meta.url))
+  const seam = fileURLToPath(new URL('../board/board-file.ts', import.meta.url))
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', WAITER(lib, seam), dir, board], { env, stdio: ['ignore', 'ignore', 'pipe'] })
   t.after(() => child.kill('SIGKILL'))
   let errors = ''

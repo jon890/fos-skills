@@ -7,11 +7,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { ConfigError } from '../scripts/lib/config.ts'
-import type { Config } from '../scripts/lib/config.ts'
-import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshSettings, verdict, writeRefresh } from '../scripts/lib/queue/refresh.ts'
-import type { ForkFiles, RefreshRecord } from '../scripts/lib/queue/refresh.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { ConfigError } from '../config.ts'
+import type { Config } from '../config.ts'
+import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshSettings, verdict, writeRefresh } from './refresh.ts'
+import type { ForkFiles, RefreshRecord } from './refresh.ts'
+import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
 
 const NOW = Date.parse('2026-11-04T12:00:00Z')
 const MIN = 60_000

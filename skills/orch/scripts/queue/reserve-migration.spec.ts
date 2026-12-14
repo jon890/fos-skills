@@ -11,12 +11,12 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { localDateDigits } from '../scripts/lib/pr/reservations.ts'
-import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr/pr-files.ts'
-import type { ListAnswer, MemorySpec } from './fixtures/github-memory-main.ts'
+import { localDateDigits } from '../lib/pr/reservations.ts'
+import { GITHUB_PR_FILES_MAX } from '../lib/pr/pr-files.ts'
+import type { ListAnswer, MemorySpec } from '../../tests/fixtures/github-memory-main.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/queue/reserve-migration.ts', import.meta.url))
-const RUNNER = fileURLToPath(new URL('./fixtures/github-memory-main.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./reserve-migration.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../../tests/fixtures/github-memory-main.ts', import.meta.url))
 const OLD = '2020-01-01T00:00:00Z'
 const LATER = '2099-01-01T00:00:00Z'
 

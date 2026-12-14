@@ -6,19 +6,19 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { autoMergeConfig } from '../scripts/core/auto-merge.ts'
-import { CONFIG_KEYS } from '../scripts/core/config-keys.ts'
-import { docOf, knownPath } from '../scripts/core/config-schema.ts'
-import type { Section } from '../scripts/core/config.ts'
-import { contractSettings } from '../scripts/core/contracts.ts'
-import { dockerRules } from '../scripts/core/docker.ts'
-import { compileHeavy } from '../scripts/core/heavy.ts'
-import { remoteSettings } from '../scripts/core/remote.ts'
-import { adrDirs } from '../scripts/core/reservations.ts'
-import { testTimesSettings } from '../scripts/core/test-times.ts'
-import { showAllRows } from '../scripts/lib/setup/config-reference.ts'
-import { ConfigError } from '../scripts/lib/config.ts'
-import { cleanupRepos, initScript, makeRepo } from './init-repo.ts'
+import { autoMergeConfig } from './auto-merge.ts'
+import { CONFIG_KEYS } from './config-keys.ts'
+import { docOf, knownPath } from './config-schema.ts'
+import type { Section } from './config.ts'
+import { contractSettings } from './contracts.ts'
+import { dockerRules } from './docker.ts'
+import { compileHeavy } from './heavy.ts'
+import { remoteSettings } from './remote.ts'
+import { adrDirs } from './reservations.ts'
+import { testTimesSettings } from './test-times.ts'
+import { showAllRows } from '../lib/setup/config-reference.ts'
+import { ConfigError } from '../lib/config.ts'
+import { cleanupRepos, initScript, makeRepo } from '../../tests/helpers/init-repo.ts'
 
 afterEach(cleanupRepos)
 
@@ -119,7 +119,7 @@ test('null 은 키마다 옮기기 전처럼 거절하거나 생략과 같게 �
 
 test('show --all 과 참고 파일이 읽는 설명과 기본값은 옮기기 전 글자 그대로이고 null 을 받는 키에만 뜻이 붙는다', () => {
   // fixtures 파일은 옮기기 전 검사표(KEYS)의 doc 을 그대로 떠 둔 것이다. 키 순서도 show --all 의 행 순서라 함께 본다
-  const before = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/config-zone-pr3-docs.json', import.meta.url)), 'utf8')) as Record<string, Record<string, Record<string, unknown>>>
+  const before = JSON.parse(readFileSync(fileURLToPath(new URL('../../tests/fixtures/config-zone-pr3-docs.json', import.meta.url)), 'utf8')) as Record<string, Record<string, Record<string, unknown>>>
   // 옮기기 전 판정 함수가 null 을 생략으로 봐 검사표도 받던 키다. 지금 뜻을 적는다
   const notes: Record<string, string> = {
     'migrations.blocked_after_sec': '기본값을 쓴다', 'docker.containers': '빈 목록과 같다', 'docker.images': '빈 목록과 같다',

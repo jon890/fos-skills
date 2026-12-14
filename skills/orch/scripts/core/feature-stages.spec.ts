@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { featureMergePlan, featurePlanProblem, openFeatureStageLine, featureStageLineHead, featureStageOfLine, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages, unreadFeatureStageLine } from '../scripts/core/feature-stages.ts'
-import { featureFolderOf, featureStageLine } from '../scripts/lib/spec/spec.ts'
+import { featureMergePlan, featurePlanProblem, openFeatureStageLine, featureStageLineHead, featureStageOfLine, featureStageText, isFeatureItem, nextFeatureStage, parseFeatureStages, unreadFeatureStageLine } from './feature-stages.ts'
+import { featureFolderOf, featureStageLine } from '../lib/spec/spec.ts'
 
 test('보드 기능 단계의 설명은 단계 판정에 쓰지 않는다', () => {
   assert.deepEqual(featureStageOfLine('3. 기능 implementation 1/2: 기존 응답 확인'), { name: 'implementation', part: 1, total: 2 })

@@ -1,7 +1,7 @@
 // 지식 후보에 적는 글의 비밀값 꼴과 이메일 주소 판정(core/knowledge-secrets.ts)을 본다(스펙 REQ4).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findSecret } from '../scripts/core/knowledge-secrets.ts'
+import { findSecret } from './knowledge-secrets.ts'
 
 test('꼴마다 걸리는 글은 그 꼴 이름을 낸다', () => {
   const cases: Array<[string, string]> = [

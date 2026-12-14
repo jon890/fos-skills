@@ -9,16 +9,16 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { copyRepo, gitEnv, templateRepo, type Repo } from '../../../modules/testkit/git.ts'
-import { notifiedKey, sentVerdict } from '../scripts/lib/pr/conflicts.ts'
-import { withoutFollowUpTurn } from '../scripts/core/follow-up-turn.ts'
-import { readSpecFrontmatter } from '../scripts/lib/spec/spec-frontmatter.ts'
-import { selectionVerdict } from '../scripts/lib/spec/selection.ts'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
+import { copyRepo, gitEnv, templateRepo, type Repo } from '../../../../modules/testkit/git.ts'
+import { notifiedKey, sentVerdict } from '../lib/pr/conflicts.ts'
+import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
+import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
+import { selectionVerdict } from '../lib/spec/selection.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/queue/notify-conflicts.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./notify-conflicts.ts', import.meta.url))
 
-const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/notify-conflicts-run.ts', import.meta.url))
+const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/notify-conflicts-run.ts', import.meta.url))
 
 // 상태 파일의 workers 를 worker-list 로 내는 가짜 orca. 확장자가 없어 타입 문법 없이 쓴다.
 // worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. 그 함수가 부르는 명령은 send.json(SEND_STATE)으로 움직인다.

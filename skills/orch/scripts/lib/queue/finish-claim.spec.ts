@@ -9,10 +9,10 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { askRerun, beginFinish, rerunFile, rerunOrRelease, retakeForRerun, takeRerun } from '../scripts/lib/queue/finish-claim.ts'
-import { claimFile } from '../scripts/lib/queue/pr-claim.ts'
+import { askRerun, beginFinish, rerunFile, rerunOrRelease, retakeForRerun, takeRerun } from './finish-claim.ts'
+import { claimFile } from './pr-claim.ts'
 
-const HOLDER = fileURLToPath(new URL('./fixtures/claim-holder.ts', import.meta.url))
+const HOLDER = fileURLToPath(new URL('../../../tests/fixtures/claim-holder.ts', import.meta.url))
 
 function setup(t: TestContext): { repo: string; pidFile: string; marker: string } {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'finish-claim-')))

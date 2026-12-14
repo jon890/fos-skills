@@ -12,17 +12,17 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { scriptServer } from './fixtures/script-server.ts'
-import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { loopRepo } from './fixtures/orch-loop-repo.ts'
-import { queuedNotices } from './fixtures/queued-notices.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
-import { withoutFollowUpTurn } from '../scripts/core/follow-up-turn.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { scriptServer } from '../../tests/fixtures/script-server.ts'
+import type { FakeBin, FakeRule } from '../../tests/fixtures/fake-bin.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
+import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
+import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
-const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
+const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. orca.json 의 workers 를 낸다. 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
 // worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. worker-show 는 같은 workers 행으로 답하고, dispatch 에 보낸 send 는 send.jsonl 에 적는다

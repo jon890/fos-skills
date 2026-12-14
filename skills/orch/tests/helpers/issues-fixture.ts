@@ -11,7 +11,7 @@ import { claimFixture, type ClaimFixture } from './claims-fake-gh.ts'
 export const SLUG = 'jon890/fos-skills'
 export const FOLDER = 'docs/features/a'
 export const SPEC_TEXT = '# 기능 A 를 만든다\n\n확인: 2026-12-07\n\n## 목표\n\n기능 A 의 목표 첫 문장이다. 둘째 문장이다. 셋째 문장이다.\n\n## 범위\n\n범위\n'
-export const SCRIPTS = fileURLToPath(new URL('../scripts/', import.meta.url))
+export const SCRIPTS = fileURLToPath(new URL('../../scripts/', import.meta.url))
 
 export type IssueFixture = ClaimFixture & { config: string; words: string }
 

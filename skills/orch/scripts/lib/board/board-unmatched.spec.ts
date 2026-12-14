@@ -6,13 +6,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { notifyUnmatched, recordUnmatched, unmatchedRecords, pruneUnmatched } from '../scripts/lib/board/board-unmatched.ts'
-import { syncBoard } from '../scripts/loop/steps/board.ts'
-import type { StepContext, StepState } from '../scripts/loop/steps/context.ts'
-import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
+import { notifyUnmatched, recordUnmatched, unmatchedRecords, pruneUnmatched } from './board-unmatched.ts'
+import { syncBoard } from '../../loop/steps/board.ts'
+import type { StepContext, StepState } from '../../loop/steps/context.ts'
+import { writeNodeBin } from '../../../tests/fixtures/merge-queue-fakes.ts'
 
-const moduleFile = fileURLToPath(new URL('../scripts/lib/board/board-unmatched.ts', import.meta.url))
-const cli = fileURLToPath(new URL('../scripts/board/board-edit.ts', import.meta.url))
+const moduleFile = fileURLToPath(new URL('./board-unmatched.ts', import.meta.url))
+const cli = fileURLToPath(new URL('../../board/board-edit.ts', import.meta.url))
 const pending = [{ number: 1, done: false, text: '1. 수동 확인' }]
 
 function fixture(t: { after(fn: () => void): void }): string {

@@ -6,8 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { adrDateName } from '../scripts/core/reservations.ts'
-import { ConfigError } from '../scripts/lib/config.ts'
+import { adrDateName } from '../../core/reservations.ts'
+import { ConfigError } from '../config.ts'
 import {
   adrDirs,
   adrOf,
@@ -25,9 +25,9 @@ import {
   ReserveRejected,
   slug,
   writeReservations,
-} from '../scripts/lib/pr/reservations.ts'
-import type { Migration } from '../scripts/lib/pr/auto-merge.ts'
-import type { Reservation } from '../scripts/lib/pr/reservations.ts'
+} from './reservations.ts'
+import type { Migration } from './auto-merge.ts'
+import type { Reservation } from './reservations.ts'
 
 const AT = '2026-10-27T00:00:00.000Z'
 const NOW = '2026-10-27T01:00:00.000Z'

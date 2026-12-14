@@ -12,14 +12,14 @@ import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { BOT, BOT_SETTING, receipt } from './fixtures/codex-review.ts'
-import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
-import { assertNoPortedGh } from './fixtures/github-memory.ts'
-import type { Done } from './fixtures/merge-queue-fakes.ts'
-import { scriptServerPool } from './fixtures/script-server.ts'
+import { BOT, BOT_SETTING, receipt } from '../../tests/fixtures/codex-review.ts'
+import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { assertNoPortedGh } from '../../tests/fixtures/github-memory.ts'
+import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { scriptServerPool } from '../../tests/fixtures/script-server.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/queue/merge_queue.ts', import.meta.url))
-const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/merge-queue-run.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./merge_queue.ts', import.meta.url))
+const FUNCTION_RUNNER = fileURLToPath(new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url))
 const SCRIPTS = dirname(dirname(SCRIPT))
 // runQueue 호출은 서버 풀에서 돈다. describe 의 concurrency 만큼 서버를 띄워 테스트가 함께 돌게 둔다.
 // 진입점 계약(사용법 오류, 신호, 종료 코드)은 NODE 로 실제 실행하는 테스트가 본다

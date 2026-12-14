@@ -6,9 +6,9 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { orphanNote, orphansAt } from '../scripts/lib/cleanup/orphans.ts'
-import type { OrphanHost } from '../scripts/lib/cleanup/orphans.ts'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { orphanNote, orphansAt } from './orphans.ts'
+import type { OrphanHost } from './orphans.ts'
 
 function host(ps: string, lsof: string, lsofCode = 0): OrphanHost & { asked: number[][] } {
   const asked: number[][] = []

@@ -7,15 +7,15 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr/pr-files.ts'
-import { orderedMigrations } from '../scripts/queue/steps/migrations.ts'
-import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
+import { GITHUB_PR_FILES_MAX } from '../lib/pr/pr-files.ts'
+import { orderedMigrations } from './steps/migrations.ts'
+import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
 
-const runner = fileURLToPath(new URL('./fixtures/merge-queue-run.ts', import.meta.url))
-const cli = fileURLToPath(new URL('../scripts/queue/merge_queue.ts', import.meta.url))
+const runner = fileURLToPath(new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url))
+const cli = fileURLToPath(new URL('./merge_queue.ts', import.meta.url))
 // 머지 전 검사는 메모리 모델로 돈다. 머지 큐는 PR2 까지 가짜 gh 를 쓴다
-const gate = fileURLToPath(new URL('./fixtures/gate-memory-run.ts', import.meta.url))
-const wrapper = fileURLToPath(new URL('../scripts/queue/merge-with-finish.ts', import.meta.url))
+const gate = fileURLToPath(new URL('../../tests/fixtures/gate-memory-run.ts', import.meta.url))
+const wrapper = fileURLToPath(new URL('./merge-with-finish.ts', import.meta.url))
 const migration = (version: number, module = 'app') => ({ module, version: [version], label: `V${version}`, path: `${module}/V${version}__x.sql` })
 const item = (pr: number, version: number) => ({ pr, readyAt: new Date(pr).toISOString(), migrations: [migration(version)] })
 

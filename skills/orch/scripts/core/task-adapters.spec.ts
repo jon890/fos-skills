@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { taskAdapterOf, normalizeRef, urlFromLine, templateUrl, doorayParts } from '../scripts/core/task-adapters.ts'
+import { taskAdapterOf, normalizeRef, urlFromLine, templateUrl, doorayParts } from './task-adapters.ts'
 const dooray = taskAdapterOf({ board: { task: { adapter: 'dooray', web_url: 'https://x.dooray.com/', project: 'P' } } })!
 const template = taskAdapterOf({ board: { task: { adapter: 'url-template', url: 'https://x/browse/{number}' } } })!
 test('어댑터 설정과 번호·주소 변환', () => {

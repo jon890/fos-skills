@@ -8,13 +8,13 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { readLaunch, recordLaunch } from '../scripts/lib/launch/launched.ts'
-import { LAUNCHER_MARK } from '../scripts/lib/commands.ts'
-import { workerPathWithOrch } from './fixtures/worker-orch.ts'
+import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
+import { LAUNCHER_MARK } from '../lib/commands.ts'
+import { workerPathWithOrch } from '../../tests/fixtures/worker-orch.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/worker/resume-worker.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./resume-worker.ts', import.meta.url))
 // 가짜 orca 를 새 프로세스 없이 평가하는 진입점. 가짜를 실제로 띄우는 경계는 runAsync 로 두 실행을 동시에 띄우는 잠금 테스트가 본다
-const INPROC = fileURLToPath(new URL('./fake-inproc-launch.ts', import.meta.url))
+const INPROC = fileURLToPath(new URL('../../tests/helpers/fake-inproc-launch.ts', import.meta.url))
 
 // 확장자 없는 실행 파일은 타입 제거 대상이 아니라 타입 문법을 쓰지 않는다
 const FAKE_ORCA = `#!/usr/bin/env node

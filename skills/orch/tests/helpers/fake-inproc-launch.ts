@@ -11,9 +11,9 @@
 import { readFileSync } from 'node:fs'
 import { delimiter } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { inprocRunner } from '../../../modules/testkit/inproc-bin.ts'
-import { runAsync, runProcess, withRun, withRunAsync } from '../scripts/lib/proc.ts'
-import type { AsyncRunner, Runner } from '../scripts/lib/proc.ts'
+import { inprocRunner } from '../../../../modules/testkit/inproc-bin.ts'
+import { runAsync, runProcess, withRun, withRunAsync } from '../../scripts/lib/proc.ts'
+import type { AsyncRunner, Runner } from '../../scripts/lib/proc.ts'
 
 const script = process.argv[2]
 if (!script) {

@@ -6,9 +6,9 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { causeKey, tickCause } from '../scripts/loop/lifecycle.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { causeKey, tickCause } from './lifecycle.ts'
 
 test('틱 원인 줄은 경고를 빼고 stderr 마지막 줄, stdout 오류 줄 순서로 고른다', () => {
   assert.equal(tickCause(['Error stdout'], ['first', 'last', ' ']), 'last')
@@ -52,7 +52,7 @@ test('설정 오류는 세 번째 실패에 한 번 바로 알리고 성공 뒤 
   const gh = fakeBin(root, 'gh', [{ args: ['api', 'user'], stdout: 'me' }, { stdout: '[]' }])
   const noop = join(root, 'noop.ts')
   writeFileSync(noop, '')
-  const script = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
+  const script = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
   const env = { ...process.env, ORCH_DIR: orch, ORCH_MACHINE_DIR: join(root, 'machine'), CODEX_BIN: join(root, 'no-codex'), CLAUDE_CONFIG_DIR: join(root, 'cfg'), ORCA: orca.path, GH: gh.path, CLEANUP_SWEEP: noop, BOARD_SYNC: noop, ORCH_LOOP_BOUND: '{"run":null}', GIT_CEILING_DIRECTORIES: root }
   delete env.NODE_OPTIONS
   const child = spawn(process.execPath, [script, '--repo', repo, '--run', 'r', '--foreground'], { env, stdio: 'ignore' })

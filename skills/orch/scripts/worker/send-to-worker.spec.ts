@@ -7,14 +7,14 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { unanswered } from '../scripts/lib/coordinator/questions.ts'
-import { parseQuestions } from '../../../extensions/work-board/hooks/register.js'
+import { unanswered } from '../lib/coordinator/questions.ts'
+import { parseQuestions } from '../../../../extensions/work-board/hooks/register.js'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/worker/send-to-worker.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./send-to-worker.ts', import.meta.url))
 // 가짜 orca 를 새 프로세스 없이 평가하는 진입점. 가짜를 실제로 띄우는 경계는 sendSpawned 를 쓰는 테스트가 본다
-const INPROC = fileURLToPath(new URL('./fake-inproc-launch.ts', import.meta.url))
+const INPROC = fileURLToPath(new URL('../../tests/helpers/fake-inproc-launch.ts', import.meta.url))
 // 다시 띄우라는 안내 줄이 가리키는 명령. 실행 규칙의 꼴이다
-const LAUNCH_HINT = `node --disable-warning=ExperimentalWarning ${fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))}`
+const LAUNCH_HINT = `node --disable-warning=ExperimentalWarning ${fileURLToPath(new URL('./launch-worker.ts', import.meta.url))}`
 
 // 상태 파일로 움직이는 가짜 orca. 받은 인자를 한 줄씩 기록한다. 확장자가 없어 타입 문법 없이 쓴다.
 // macOS 에서 파이프로 가는 process.stdout 쓰기는 비동기라 process.exit 가 출력을 자를 수 있어 writeSync 로 쓴다.
@@ -207,7 +207,7 @@ function both(r: Result): string {
   return r.stdout + r.stderr
 }
 
-const CALL = fileURLToPath(new URL('./fixtures/send-to-worker-call.ts', import.meta.url))
+const CALL = fileURLToPath(new URL('../../tests/fixtures/send-to-worker-call.ts', import.meta.url))
 
 // 다른 orch 스크립트가 부르는 함수(sendToWorker)로 보낸다. 짧은 출력은 환경 변수가 아니라 옵션으로 준다
 function sendCalled(short: boolean, ...args: string[]): Result {

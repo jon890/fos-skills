@@ -4,13 +4,13 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, w
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { git, gitEnv } from '../../../modules/testkit/git.ts'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { inspectFragments, updatedText } from '../scripts/lib/setup/shared-fragments.ts'
+import { git, gitEnv } from '../../../../../modules/testkit/git.ts'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { inspectFragments, updatedText } from './shared-fragments.ts'
 
-const entry = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
-const scripts = fileURLToPath(new URL('../scripts', import.meta.url))
-const review = readFileSync(new URL('../fragments/code-review.md', import.meta.url), 'utf8')
+const entry = fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url))
+const scripts = fileURLToPath(new URL('../..', import.meta.url))
+const review = readFileSync(new URL('../../../fragments/code-review.md', import.meta.url), 'utf8')
 const begin = (name: string) => `<!-- orch-fragment: ${name} begin -->`
 const end = (name: string) => `<!-- orch-fragment: ${name} end -->`
 const block = (name: string, body: string) => `${begin(name)}\n${body}${end(name)}\n`

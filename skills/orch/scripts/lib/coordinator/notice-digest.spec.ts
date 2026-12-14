@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test, beforeEach, afterEach } from 'node:test'
 import { join } from 'node:path'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
-import { deliverNotice, sendNotice, setNoticeOwner } from '../scripts/lib/coordinator/run-notice.ts'
-import { flushDigest, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from '../scripts/lib/coordinator/notice-digest.ts'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { fakeBin, type FakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { deliverNotice, sendNotice, setNoticeOwner } from './run-notice.ts'
+import { flushDigest, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from './notice-digest.ts'
 let repo: string, bin: FakeBin
 const saved = { ...process.env }
 beforeEach(t => {

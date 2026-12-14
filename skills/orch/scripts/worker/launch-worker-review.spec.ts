@@ -8,13 +8,13 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, w
 import { dirname, join } from 'node:path'
 import { after, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { recordHistory } from '../scripts/lib/launch/launch-history.ts'
-import { codexUsage, CREATOR } from './fixtures/usage-limits.ts'
-import { CLAUDE, CODEX, both, env, launch, lines, shown, spec, state, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
-import type { Launch } from './launch-worker-world.ts'
+import { recordHistory } from '../lib/launch/launch-history.ts'
+import { codexUsage, CREATOR } from '../../tests/fixtures/usage-limits.ts'
+import { CLAUDE, CODEX, both, env, launch, lines, shown, spec, state, tmp, worktree, useLaunchWorld } from '../../tests/helpers/launch-worker-world.ts'
+import type { Launch } from '../../tests/helpers/launch-worker-world.ts'
 
 // 함수 진입점 서버가 아니라 명령 전체를 띄워 진입점 계약(셸, 인자 오류, 종료 코드)을 보는 테스트가 쓴다
-const SCRIPT = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./launch-worker.ts', import.meta.url))
 
 useLaunchWorld()
 

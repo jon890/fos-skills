@@ -5,8 +5,8 @@ import assert from 'node:assert/strict'
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { missingSpecMessage } from '../scripts/worker/launch-worker.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { missingSpecMessage } from './launch-worker.ts'
 
 test('지시서가 없으면 휴지통에 남은 같은 이름을 최근 것부터 알린다', () => {
   const root = tempDir('missing-spec-')

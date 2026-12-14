@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { HOOK, type Proc, type Row, branches, calls, exists, fx, git, gone, has, idleShell, lacks, runSweep, squashMerge, sweepCalls, worktree } from './fixtures/cleanup-sweep.ts'
+import { HOOK, type Proc, type Row, branches, calls, exists, fx, git, gone, has, idleShell, lacks, runSweep, squashMerge, sweepCalls, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
 
 function releasedWorkerWithShell(name: string, child = false): string {
   const path = worktree(name)

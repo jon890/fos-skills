@@ -9,14 +9,14 @@ import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import type { FakeBin } from './fixtures/fake-bin.ts'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { scriptServer } from './fixtures/script-server.ts'
-import { loopRepo } from './fixtures/orch-loop-repo.ts'
-import { queuedNotices } from './fixtures/queued-notices.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import type { FakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { scriptServer } from '../../tests/fixtures/script-server.ts'
+import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
+import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
 
-const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url))
+const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
 const RUN = 'run_t'
 const HEAD_A = 'a'.repeat(40)
 const HEAD_B = 'b'.repeat(40)

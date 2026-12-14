@@ -6,10 +6,10 @@ import { realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { claimMarker, PEER } from './claims-fake-gh.ts'
-import { boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, patchGh, SLUG, type IssueFixture } from './issues-fixture.ts'
+import { claimMarker, PEER } from '../../../tests/helpers/claims-fake-gh.ts'
+import { boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, patchGh, SLUG, type IssueFixture } from '../../../tests/helpers/issues-fixture.ts'
 
-const DRIVER = fileURLToPath(new URL('./distribute-driver.ts', import.meta.url))
+const DRIVER = fileURLToPath(new URL('../../../tests/helpers/distribute-driver.ts', import.meta.url))
 const URL1 = `https://github.com/${SLUG}/issues/1`
 
 function ensure(f: IssueFixture, item = 'feat-a'): { ok: boolean; lines: string[]; issue: string | null } {

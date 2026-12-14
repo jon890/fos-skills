@@ -4,9 +4,9 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { run as editBoard } from '../../../extensions/work-board/tests/board-run.ts'
-import { tmp, board, states, run, mergeCommit, sync, load, step, worker } from './board-sync-world.ts'
-import type { Json } from './board-sync-world.ts'
+import { run as editBoard } from '../../../../extensions/work-board/tests/board-run.ts'
+import { tmp, board, states, run, mergeCommit, sync, load, step, worker } from '../../tests/helpers/board-sync-world.ts'
+import type { Json } from '../../tests/helpers/board-sync-world.ts'
 
 test('설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단계는 하나다', () => {
   states['77'] = 'MERGED'

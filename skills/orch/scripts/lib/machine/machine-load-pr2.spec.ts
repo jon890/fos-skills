@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { reserveWorker, type WorkerLease } from '../scripts/lib/machine/machine-capacity.ts'
-import { LookupError } from '../scripts/lib/cleanup/ownership.ts'
+import { reserveWorker, type WorkerLease } from './machine-capacity.ts'
+import { LookupError } from '../cleanup/ownership.ts'
 
 let root: string
 let old: NodeJS.ProcessEnv

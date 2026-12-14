@@ -6,8 +6,8 @@ import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const HOOK = fileURLToPath(new URL('../hooks/block-background-wait.ts', import.meta.url))
-const HOOKS_JSON = fileURLToPath(new URL('../hooks/hooks.json', import.meta.url))
+const HOOK = fileURLToPath(new URL('./block-background-wait.ts', import.meta.url))
+const HOOKS_JSON = fileURLToPath(new URL('./hooks.json', import.meta.url))
 const PLUGIN = fileURLToPath(new URL('../../../.claude-plugin/plugin.json', import.meta.url))
 
 function runHook(input: string) {

@@ -16,10 +16,10 @@ import {
   prHold,
   specHold,
   sweepArgs,
-} from '../scripts/lib/pr/auto-merge.ts'
-import { ConfigError } from '../scripts/lib/config.ts'
-import type { Migration, QueueItem, ReviewConfig, ReviewNote } from '../scripts/lib/pr/auto-merge.ts'
-import type { Config } from '../scripts/lib/config.ts'
+} from './auto-merge.ts'
+import { ConfigError } from '../config.ts'
+import type { Migration, QueueItem, ReviewConfig, ReviewNote } from './auto-merge.ts'
+import type { Config } from '../config.ts'
 
 const DIRS = { api: 'db/api', web: 'db/web' }
 

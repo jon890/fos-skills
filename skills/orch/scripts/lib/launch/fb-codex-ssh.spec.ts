@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
-import { configureShellSshAgent } from '../scripts/lib/launch/ssh-agent.ts'
-import { workerPathWithOrch } from './fixtures/worker-orch.ts'
+import { linkBin } from '../../../../../modules/testkit/fake-bin.ts'
+import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
+import { configureShellSshAgent } from './ssh-agent.ts'
+import { workerPathWithOrch } from '../../../tests/fixtures/worker-orch.ts'
 
 const key = 'orch.sshAgentSocket'
 const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
@@ -76,7 +76,7 @@ if (group === 'orchestration' && action === 'worker-start') {
 }
 console.log(JSON.stringify({ ok: true, result }))
 `)
-  const script = fileURLToPath(new URL('../scripts/worker/launch-worker.ts', import.meta.url))
+  const script = fileURLToPath(new URL('../../worker/launch-worker.ts', import.meta.url))
   const launch = spawnSync(process.execPath, [script, '--spec', spec, '--worktree', worktree, '--watch', '0', '--', '--agent', agent, '--model', 'm'], {
     cwd: repo,
     encoding: 'utf8',

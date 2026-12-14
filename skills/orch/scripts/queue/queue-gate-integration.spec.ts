@@ -8,11 +8,11 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
-import type { Done } from './fixtures/merge-queue-fakes.ts'
+import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
 
-const GATE_RUNNER = fileURLToPath(new URL('./fixtures/gate-memory-run.ts', import.meta.url))
-const QUEUE_RUNNER = fileURLToPath(new URL('./fixtures/merge-queue-run.ts', import.meta.url))
+const GATE_RUNNER = fileURLToPath(new URL('../../tests/fixtures/gate-memory-run.ts', import.meta.url))
+const QUEUE_RUNNER = fileURLToPath(new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url))
 const HEAD = 'a'.repeat(40)
 const OLD = 'b'.repeat(40)
 const RULES = { queue: { integration_tests: [{ paths: 'modules/<모듈>/src/main/**', command: './gradlew :<모듈>:integrationTest' }] } }

@@ -8,10 +8,10 @@ import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { DECISION_ACK } from '../scripts/core/decisions.ts'
-import { runKey } from '../scripts/lib/coordinator/loop.ts'
-import { tmp, repo, alive, env, gh, pidAlive, orca, legacyRun, fake, MINE, THEIRS, prs, orchFile, write, config, hook, board, loop, once, jsonl, events, sentEvents, queuedEvents, received, argsOf, loopState, logText, question, useLoopHarness, useRepo } from './fixtures/orch-loop-harness.ts'
-import type { Json } from './fixtures/orch-loop-harness.ts'
+import { DECISION_ACK } from '../core/decisions.ts'
+import { runKey } from '../lib/coordinator/loop.ts'
+import { tmp, repo, alive, env, gh, pidAlive, orca, legacyRun, fake, MINE, THEIRS, prs, orchFile, write, config, hook, board, loop, once, jsonl, events, sentEvents, queuedEvents, received, argsOf, loopState, logText, question, useLoopHarness, useRepo } from '../../tests/fixtures/orch-loop-harness.ts'
+import type { Json } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
 
@@ -31,7 +31,7 @@ test('보드 자식에서 gh 전송이 실패하면 정리 자식의 gh 를 건�
   const head = 'a'.repeat(40)
   const opened = { ...MINE, headRefName: 'feat/offline', headRefOid: head, baseRefName: 'main',
     statusCheckRollup: [{ __typename: 'CheckRun', name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS' }] }
-  const libGh = new URL('../scripts/lib/github/gh.ts', import.meta.url).href
+  const libGh = new URL('../lib/github/gh.ts', import.meta.url).href
   const boardChild = join(tmp, 'board-gh.ts')
   const sweepChild = join(tmp, 'sweep-gh.ts')
   write(boardChild, `import { gh } from ${JSON.stringify(libGh)}
@@ -845,7 +845,7 @@ test('등록된 루프 한 틱의 자식은 닫힌 터미널의 run-current 없�
   legacyRun('r')
   orca({ ...alive('r'), fail_run_current: true })
   const child = join(tmp, 'guarded-sweep.ts')
-  const guard = new URL('../scripts/lib/coordinator/main-guard.ts', import.meta.url).href
+  const guard = new URL('../lib/coordinator/main-guard.ts', import.meta.url).href
   const resultFile = join(tmp, 'guard-results.json')
   writeFileSync(child, `import { writeFileSync } from 'node:fs'
 import { guardWrite } from ${JSON.stringify(guard)}

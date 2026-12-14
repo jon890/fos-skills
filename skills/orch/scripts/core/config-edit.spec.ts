@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { distinctPaths, getAt, parsePath, rejectedProblems, setAt, unsetAt } from '../scripts/core/config-edit.ts'
+import { distinctPaths, getAt, parsePath, rejectedProblems, setAt, unsetAt } from './config-edit.ts'
 
 test('경로 문법과 서로 겹치는 경로를 거절한다', () => {
   assert.deepEqual(parsePath('hooks.timeouts.after-queue'), ['hooks', 'timeouts', 'after-queue'])

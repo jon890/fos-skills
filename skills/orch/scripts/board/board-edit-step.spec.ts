@@ -6,10 +6,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { repo, file, save, item, git, orchEnv } from './board-edit-world.ts'
+import { repo, file, save, item, git, orchEnv } from '../../tests/helpers/board-edit-world.ts'
 
 // 진입점을 띄우는 도우미는 파일마다 둔다. scripts/test-runner/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
-const ENTRY = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+const ENTRY = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
 function orch(args: string[], cwd = repo) {
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ENTRY, 'board', ...args], { cwd, env: orchEnv(), encoding: 'utf8', timeout: 15_000 })
   assert.ifError(done.error)

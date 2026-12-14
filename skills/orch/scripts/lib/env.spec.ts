@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, test } from 'node:test'
 
-import { envMs, killGraceMs } from '../scripts/lib/env.ts'
+import { envMs, killGraceMs } from './env.ts'
 
 const NAME = 'ORCH_TEST_ENV_SEC'
 

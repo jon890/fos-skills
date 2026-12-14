@@ -7,10 +7,10 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { makeFixture, type Fixture } from './fixtures/multi-mac.ts'
+import { makeFixture, type Fixture } from '../tests/fixtures/multi-mac.ts'
 
-const HOOK = fileURLToPath(new URL('../hooks/block-cross-mac.ts', import.meta.url))
-const HOOKS_JSON = fileURLToPath(new URL('../hooks/hooks.json', import.meta.url))
+const HOOK = fileURLToPath(new URL('./block-cross-mac.ts', import.meta.url))
+const HOOKS_JSON = fileURLToPath(new URL('./hooks.json', import.meta.url))
 
 describe('block-cross-mac 훅', () => {
   let fx: Fixture

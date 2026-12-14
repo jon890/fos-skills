@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
-import { cleanupRepos, initScript, makeRepo, orchInit, readMaybe, trackedChanges } from './init-repo.ts'
+import { cleanupRepos, initScript, makeRepo, orchInit, readMaybe, trackedChanges } from '../../tests/helpers/init-repo.ts'
 
 afterEach(cleanupRepos)
 

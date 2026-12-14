@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import type { RetentionCandidate } from '../scripts/lib/cleanup/folder-retention.ts'
-import { legacyHandoffRefusal, legacyHandoffRefusals, migrateLegacyHandoff, movesFile, pruneMoves, readMoves, REAPPEARED } from '../scripts/lib/cleanup/legacy-handoff.ts'
+import type { RetentionCandidate } from './folder-retention.ts'
+import { legacyHandoffRefusal, legacyHandoffRefusals, migrateLegacyHandoff, movesFile, pruneMoves, readMoves, REAPPEARED } from './legacy-handoff.ts'
 
 let root: string
 let orch: string

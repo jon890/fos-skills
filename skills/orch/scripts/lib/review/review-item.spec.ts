@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
+import { writeNodeBin } from '../../../tests/fixtures/merge-queue-fakes.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { boardItemOfDispatch, reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from '../scripts/lib/review/review.ts'
+import { boardItemOfDispatch, reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from './review.ts'
 
 let tmp: string
 let saved: string | undefined
@@ -36,7 +36,7 @@ test('항목 id 의 가장 최근 띄우기 지시서에 리뷰 PR 줄이 없으
     { dispatch: 'ctx_a', at: '2026-11-13T01:00:00Z', worktree: 'w1', spec: old },
     { dispatch: 'ctx_b', at: '2026-11-13T02:00:00Z', worktree: 'w2', spec: now },
   ].map((row) => JSON.stringify(row)).join('\n') + '\n'
-  const { pathOf } = await import('../scripts/lib/paths.ts')
+  const { pathOf } = await import('../paths.ts')
   writeFileSync(join(pathOf('state', tmp), 'launch-history.jsonl'), lines)
   const byItem = reviewPrsByItem(tmp)
   assert.equal(reviewPrOfItem('review-pr-5-x', byItem), null)
@@ -76,7 +76,7 @@ test('명시한 항목에 붙은 리뷰 이력이 구현 항목을 닫지 않는
   const file = join(tmp, 'board.json')
   for (const role of ['impl', null, 'review']) {
     writeFileSync(file, JSON.stringify({ items: [{ id: 'attached', status: 'doing', details: ['1. 구현'], ...(role ? { workers: [{ role, worktree: 'w', status: 'done', at: '2026-01-01', pr: 7 }] } : {}) }] }))
-    const r = spawnSync(process.execPath, [new URL('../scripts/board/board-sync.ts', import.meta.url).pathname, '--repo', tmp, '--board', file, '--completed-items', '["attached"]'], { env: { ...process.env, GH: gh, GIT_CEILING_DIRECTORIES: tmp }, encoding: 'utf8' })
+    const r = spawnSync(process.execPath, [new URL('../../board/board-sync.ts', import.meta.url).pathname, '--repo', tmp, '--board', file, '--completed-items', '["attached"]'], { env: { ...process.env, GH: gh, GIT_CEILING_DIRECTORIES: tmp }, encoding: 'utf8' })
     assert.equal(r.status, 0, r.stderr)
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, role === 'impl' ? 'doing' : 'done')
   }

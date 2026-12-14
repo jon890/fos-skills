@@ -1,9 +1,9 @@
 // core/main-coordinator.ts 의 메인 판정, 답 대상, 요청 상태 전이를 값만으로 본다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ackOverdue, boardIds, isClosed, judgeMain, needsReason, nextRequestState, replyKind, replyTarget } from '../scripts/core/main-coordinator.ts'
-import type { TerminalFact } from '../scripts/core/main-coordinator.ts'
-import type { RunEntry } from '../scripts/core/loop.ts'
+import { ackOverdue, boardIds, isClosed, judgeMain, needsReason, nextRequestState, replyKind, replyTarget } from './main-coordinator.ts'
+import type { TerminalFact } from './main-coordinator.ts'
+import type { RunEntry } from './loop.ts'
 
 const entry = (run: string, terminal: string | null = null, at = '2026-11-17T00:00:00.000Z'): RunEntry => ({ run, specs_dir: null, registered_at: at, coordinator_terminal: terminal })
 const fact = (handle: string, agent: boolean, connected = true): [string, TerminalFact] => [handle, { handle, agent, connected }]

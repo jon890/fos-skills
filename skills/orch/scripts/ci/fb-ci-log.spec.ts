@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
-import { cleanLog, parseTarget, pickLines, splitChecks } from '../scripts/core/ci-log.ts'
+import { writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { cleanLog, parseTarget, pickLines, splitChecks } from '../core/ci-log.ts'
 
 const ESC = '\x1b'
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/u
@@ -138,8 +138,8 @@ test('롤업을 실패 job, 외부 실패, 진행 중으로 나눈다', () => {
 
 // ---------- 진입점 ----------
 // 가짜 gh 는 상태 파일의 응답을 돌려주고 받은 인자를 한 줄씩 남긴다. runs 의 응답은 목록이면 조회마다 다음 것을 쓴다
-const ENTRY = fileURLToPath(new URL('../scripts/ci/ci-log.ts', import.meta.url))
-const ORCH = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+const ENTRY = fileURLToPath(new URL('./ci-log.ts', import.meta.url))
+const ORCH = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
 const FAKE_GH = `const fs=require('node:fs');const a=process.argv.slice(2);const S=process.env.FAKE_STATE;const s=JSON.parse(fs.readFileSync(S,'utf8'));
 fs.appendFileSync(process.env.FAKE_CALLS,a.join(' ')+'\\n');
 const say=(v)=>{fs.writeSync(1,typeof v==='string'?v:JSON.stringify(v));process.exit(0)};
@@ -184,7 +184,7 @@ function entrySetup(t: { after(fn: () => void): void }, { ignoreOrch = true } = 
       ORCH_DIR: join(root, 'orch'), ORCH_MACHINE_DIR: join(root, 'machine'), TMPDIR: join(root, 'tmp'), GH_REPO: '',
       ORCA_TERMINAL_HANDLE: 'term-ci-worker',
       ORCA: join(bin, 'orca'),
-      ORCH_SCRIPTS_DIR: fileURLToPath(new URL('../scripts', import.meta.url)), ORCH_OUTPUT: '',
+      ORCH_SCRIPTS_DIR: fileURLToPath(new URL('..', import.meta.url)), ORCH_OUTPUT: '',
     } })
     return { ...result, lines: result.stdout.trim().split('\n') }
   }

@@ -1,7 +1,7 @@
 // PR 줄의 자동 상태에 넘길 사실(core/pr-row-facts.ts)을 머지 전 검사의 이유만으로 본다
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { openState, rowOpenFact, type OpenFact } from '../scripts/core/pr-row-facts.ts'
+import { openState, rowOpenFact, type OpenFact } from './pr-row-facts.ts'
 
 const reason = (code: string, kind: string, text = code) => ({ code, kind, text })
 

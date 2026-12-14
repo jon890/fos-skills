@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { tmp, pidAlive, orca, alive, config, loop, jsonl, loopState, useLoopHarness } from './fixtures/orch-loop-harness.ts'
+import { tmp, pidAlive, orca, alive, config, loop, jsonl, loopState, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
 

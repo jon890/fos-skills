@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/knowledge/knowledge-candidates.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./knowledge-candidates.ts', import.meta.url))
 
 let sandbox: string
 let repo: string

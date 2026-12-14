@@ -10,9 +10,9 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
-import { git } from '../../../modules/testkit/git.ts'
-import { sshCommandFor } from '../scripts/lib/launch/ssh-agent.ts'
-import { tmp, repo, pidAlive, orca, alive, legacyRun, orchFile, write, config, loop, jsonl, loopState, fakeLoop, useLoopHarness } from './fixtures/orch-loop-harness.ts'
+import { git } from '../../../../modules/testkit/git.ts'
+import { sshCommandFor } from '../lib/launch/ssh-agent.ts'
+import { tmp, repo, pidAlive, orca, alive, legacyRun, orchFile, write, config, loop, jsonl, loopState, fakeLoop, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
 
@@ -50,7 +50,7 @@ describe('--start, --status, --stop', () => {
     const status = loop(['--status'])
     assert.equal(status.code, 0, status.stdout + status.stderr)
     assert.match(status.stdout, new RegExp(`^LOOP-ALIVE ${pid} run=r1 last_tick=\\S+ alive_at=\\S+ bundle=\\S+$`, 'm'))
-    assert.equal(JSON.parse(readFileSync(orchFile('state', 'loop.json'), 'utf8')).bundle_version, JSON.parse(readFileSync(fileURLToPath(new URL('../../../.claude-plugin/plugin.json', import.meta.url)), 'utf8')).version)
+    assert.equal(JSON.parse(readFileSync(orchFile('state', 'loop.json'), 'utf8')).bundle_version, JSON.parse(readFileSync(fileURLToPath(new URL('../../../../.claude-plugin/plugin.json', import.meta.url)), 'utf8')).version)
     // 메인이 없는 저장소의 루프에는 묶인 터미널만 합류한다. 띄운 r1 의 터미널로 부른다
     const same = loop(['--run', 'r1', '--start'], { FAKE_ORCA_CALLER: 'r1' })
     assert.equal(same.code, 4, same.stdout + same.stderr)

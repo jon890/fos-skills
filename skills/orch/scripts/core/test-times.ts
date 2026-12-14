@@ -16,7 +16,7 @@
 //   절대    최근 줄이 min_samples 이상이면 중앙값을 file_sec, total_sec 과 비교한다
 //   느려짐  최근 줄이 min_samples 이상이고 4주 전 줄이 samples 개 모두 있을 때만, 최근 중앙값이 4주 전 중앙값의 (1 + slowdown_pct/100) 배를 넘는지 본다
 //
-// core 경계: core 안의 상대 모듈만 import 한다(skills/orch/tests/core-boundary.spec.ts).
+// core 경계: core 안의 상대 모듈만 import 한다(skills/orch/tests/structure/core-boundary.spec.ts).
 
 import { DEFAULT_TEST_TIMES as TABLE_DEFAULT } from './config-keys.ts'
 import type { TimesFormat } from './config-keys.ts'

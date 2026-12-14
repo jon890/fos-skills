@@ -6,22 +6,22 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from '../scripts/core/auto-merge.ts'
-import { ConfigError } from '../scripts/lib/config.ts'
-import type { BotReviewData } from '../scripts/lib/review/review-bot.ts'
-import { checkReadiness } from '../scripts/lib/pr/merge-readiness.ts'
-import { botRereviewAwaited, judgeTrustedBotReviews, reviewRounds } from '../scripts/lib/review/review-bot.ts'
-import { requestBotReview } from '../scripts/lib/review/review-request.ts'
-import { context, initialState, stepContext } from '../scripts/loop/steps/context.ts'
-import { requestMissingBotReviews } from '../scripts/loop/steps/review-request.ts'
-import type { OwnPr } from '../scripts/loop/steps/shared.ts'
-import { main } from '../scripts/queue/review-request.ts'
-import { Usage } from '../scripts/queue/steps/model.ts'
-import { parseArgs } from '../scripts/queue/steps/options.ts'
-import { BOT, BOT_SETTING, MARKER } from './fixtures/codex-review.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { ReviewGitHub } from './fixtures/review-memory.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from '../core/auto-merge.ts'
+import { ConfigError } from '../lib/config.ts'
+import type { BotReviewData } from '../lib/review/review-bot.ts'
+import { checkReadiness } from '../lib/pr/merge-readiness.ts'
+import { botRereviewAwaited, judgeTrustedBotReviews, reviewRounds } from '../lib/review/review-bot.ts'
+import { requestBotReview } from '../lib/review/review-request.ts'
+import { context, initialState, stepContext } from '../loop/steps/context.ts'
+import { requestMissingBotReviews } from '../loop/steps/review-request.ts'
+import type { OwnPr } from '../loop/steps/shared.ts'
+import { main } from './review-request.ts'
+import { Usage } from './steps/model.ts'
+import { parseArgs } from './steps/options.ts'
+import { BOT, BOT_SETTING, MARKER } from '../../tests/fixtures/codex-review.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { ReviewGitHub } from '../../tests/fixtures/review-memory.ts'
 
 const C1 = 'a'.repeat(40)
 const C2 = 'b'.repeat(40)
@@ -343,7 +343,7 @@ describe('리뷰 회차 상한', { concurrency: 1 }, () => {
   })
 
   test('짧은 출력은 REVIEW-CAP, REVIEW-CAP-EXCEEDED, REVIEW-CAP-ACK 를 남기고 시각 붙은 진행 줄은 버린다', () => {
-    const runtime = fileURLToPath(new URL('../scripts/queue/steps/runtime.ts', import.meta.url))
+    const runtime = fileURLToPath(new URL('./steps/runtime.ts', import.meta.url))
     const code = `const r = await import(${JSON.stringify(runtime)});\nr.log('REVIEW-CAP #12 4/4');\nr.log('REVIEW-CAP-EXCEEDED #12 5/4');\nr.log('REVIEW-CAP-ACK #12 상한을 넘었다');\nr.log('그냥 진행');`
     const env = { ...process.env, ORCH_OUTPUT: 'short' }
     const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', code, '--', 'script.ts'], { env, encoding: 'utf8' })

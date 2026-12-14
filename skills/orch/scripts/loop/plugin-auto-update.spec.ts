@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { acquireUpdateLock, comparePluginVersion, configDirs, distinctConfigDirs, readUpdateReport, updatePlugins, UPDATE_MS } from '../scripts/loop/plugin-auto-update.ts'
+import { acquireUpdateLock, comparePluginVersion, configDirs, distinctConfigDirs, readUpdateReport, updatePlugins, UPDATE_MS } from './plugin-auto-update.ts'
 
 const SHA = 'a'.repeat(40)
 function fixture(t: { after: (fn: () => void) => void }) {

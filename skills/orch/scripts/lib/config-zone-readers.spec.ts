@@ -7,15 +7,15 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { PIPELINE } from '../scripts/core/config-keys.ts'
-import { refreshSettings } from '../scripts/core/refresh.ts'
-import { ConfigError } from '../scripts/lib/config.ts'
-import type { Config } from '../scripts/lib/config.ts'
-import { watchAuthors } from '../scripts/lib/github/gh.ts'
-import { movementSettings } from '../scripts/lib/advance/movement.ts'
-import { context } from '../scripts/loop/steps/context.ts'
+import { PIPELINE } from '../core/config-keys.ts'
+import { refreshSettings } from '../core/refresh.ts'
+import { ConfigError } from './config.ts'
+import type { Config } from './config.ts'
+import { watchAuthors } from './github/gh.ts'
+import { movementSettings } from './advance/movement.ts'
+import { context } from '../loop/steps/context.ts'
 
-const scripts = fileURLToPath(new URL('../scripts/', import.meta.url))
+const scripts = fileURLToPath(new URL('../', import.meta.url))
 const root = resolve(scripts, '../../..')
 const saved = { ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
 let tmp: string

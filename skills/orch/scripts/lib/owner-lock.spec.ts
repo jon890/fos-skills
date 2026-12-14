@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { OwnerLockBusy, peek, reclaimDead, withOwnerLock } from '../scripts/lib/owner-lock.ts'
+import { OwnerLockBusy, peek, reclaimDead, withOwnerLock } from './owner-lock.ts'
 
 function dir(t: TestContext): string {
   const made = mkdtempSync(join(tmpdir(), 'owner-lock-'))

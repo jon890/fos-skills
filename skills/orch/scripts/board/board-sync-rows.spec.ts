@@ -5,8 +5,8 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { tmp, board, states, run, mergeCommit, sync, load, step, worker } from './board-sync-world.ts'
-import type { Json } from './board-sync-world.ts'
+import { tmp, board, states, run, mergeCommit, sync, load, step, worker } from '../../tests/helpers/board-sync-world.ts'
+import type { Json } from '../../tests/helpers/board-sync-world.ts'
 
 describe('사람 차례만 남은 항목', () => {
   const line = (text: string) => [step(text, false)]

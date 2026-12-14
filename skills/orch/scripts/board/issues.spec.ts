@@ -4,8 +4,8 @@ import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { claimMarker, PEER } from './claims-fake-gh.ts'
-import { boardIssue, boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, patchGh, SCRIPTS, SLUG } from './issues-fixture.ts'
+import { claimMarker, PEER } from '../../tests/helpers/claims-fake-gh.ts'
+import { boardIssue, boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, patchGh, SCRIPTS, SLUG } from '../../tests/helpers/issues-fixture.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
 

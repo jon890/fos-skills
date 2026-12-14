@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { pyRegExp, shSplit } from '../scripts/lib/py.ts'
+import { pyRegExp, shSplit } from './py.ts'
 
 describe('pyRegExp', () => {
   test('(?P<이름> 은 JS 의 이름 붙은 묶음이 된다', () => {

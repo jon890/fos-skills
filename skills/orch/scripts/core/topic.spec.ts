@@ -1,8 +1,8 @@
 // 공부 후보와 지식 후보가 함께 쓰는 같은 주제 판정(core/topic.ts)을 본다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { normTopic, sameTopic } from '../scripts/core/topic.ts'
-import { sameTopic as studySameTopic } from '../scripts/lib/records/study.ts'
+import { normTopic, sameTopic } from './topic.ts'
+import { sameTopic as studySameTopic } from '../lib/records/study.ts'
 
 test('빈칸, 대소문자, 한글 정규화 차이만 다른 주제는 같은 주제다', () => {
   assert.ok(sameTopic('배포 서버  DNS', ' 배포 서버 dns'))

@@ -6,12 +6,12 @@ import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { claimMarker, KEY } from './claims-fake-gh.ts'
-import { DRIVER, B, MIN, T0, world, gitA, tick, waitFile, waits, enqueue, items, setItems, box, patchGh, ledger, kinds } from './distribute-tick-world.ts'
-import type { Mac, World } from './distribute-tick-world.ts'
+import { claimMarker, KEY } from '../../../tests/helpers/claims-fake-gh.ts'
+import { DRIVER, B, MIN, T0, world, gitA, tick, waitFile, waits, enqueue, items, setItems, box, patchGh, ledger, kinds } from '../../../tests/helpers/distribute-tick-world.ts'
+import type { Mac, World } from '../../../tests/helpers/distribute-tick-world.ts'
 
 // 스크립트를 띄우는 도우미는 파일마다 둔다. scripts/test-runner/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
-const HANDOFF = fileURLToPath(new URL('../scripts/board/board-handoff.ts', import.meta.url))
+const HANDOFF = fileURLToPath(new URL('../../board/board-handoff.ts', import.meta.url))
 const node = (mac: Mac, script: string, args: string[], extra: NodeJS.ProcessEnv = {}) =>
   spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], { cwd: mac.repo, env: { ...mac.env, ...extra }, encoding: 'utf8' })
 

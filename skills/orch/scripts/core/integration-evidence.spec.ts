@@ -1,8 +1,8 @@
 // 통합 테스트 기록 판정(core/integration-evidence.ts)의 규칙 읽기, 바뀐 모듈 찾기, 본문 판정을 본다.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { ConfigError } from '../scripts/core/config.ts'
-import { integrationNeeds, integrationProblems, integrationRules } from '../scripts/core/integration-evidence.ts'
+import { ConfigError } from './config.ts'
+import { integrationNeeds, integrationProblems, integrationRules } from './integration-evidence.ts'
 
 const HEAD = 'a'.repeat(40)
 const OLD = 'b'.repeat(40)

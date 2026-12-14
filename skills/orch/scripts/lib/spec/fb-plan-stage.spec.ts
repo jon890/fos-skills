@@ -8,17 +8,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
-import { adoptsAskStage as adopts, stepSource } from '../../../modules/work-board/item.ts'
-import { readBoard, transact, type BoardOp } from '../../../modules/work-board/store.ts'
-import { startStageProblem } from '../scripts/core/board-find.ts'
-import type { BoardItem } from '../scripts/core/board-details.ts'
-import { prDecisionOf } from '../scripts/lib/spec/completion.ts'
-import { featureStagesOf } from '../scripts/lib/spec/spec.ts'
-import { readSpecFrontmatter } from '../scripts/lib/spec/spec-frontmatter.ts'
-import { advanceLines, featureStageOfLine, featureStageText, nextFeatureStage, parseFeatureStages, prlessStages, sameFeatureStage, unreadFeatureStageLine } from '../scripts/core/feature-stages.ts'
+import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
+import { adoptsAskStage as adopts, stepSource } from '../../../../../modules/work-board/item.ts'
+import { readBoard, transact, type BoardOp } from '../../../../../modules/work-board/store.ts'
+import { startStageProblem } from '../../core/board-find.ts'
+import type { BoardItem } from '../../core/board-details.ts'
+import { prDecisionOf } from './completion.ts'
+import { featureStagesOf } from './spec.ts'
+import { readSpecFrontmatter } from './spec-frontmatter.ts'
+import { advanceLines, featureStageOfLine, featureStageText, nextFeatureStage, parseFeatureStages, prlessStages, sameFeatureStage, unreadFeatureStageLine } from '../../core/feature-stages.ts'
 
-const lintScript = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))
+const lintScript = fileURLToPath(new URL('../../spec/spec-lint.ts', import.meta.url))
 
 test('plan 은 설계와 구현 사이의 고를 수 있는 단계로 읽고, 설계 다음 차례는 여전히 구현이다', () => {
   assert.deepEqual(parseFeatureStages('plan')?.map(featureStageText), ['plan'])
@@ -141,7 +141,7 @@ test('plan worker 는 [ask] 구현 줄 옆에 plan 줄을 더하고, 완료 보�
 })
 
 test('feature-loop.md 의 plan 지시서 프론트매터 예시는 형식 검사를 통과하고 PR 없는 plan 단계로 읽힌다', () => {
-  const doc = readFileSync(fileURLToPath(new URL('../references/feature-loop.md', import.meta.url)), 'utf8')
+  const doc = readFileSync(fileURLToPath(new URL('../../../references/feature-loop.md', import.meta.url)), 'utf8')
   const yaml = /```yaml\n(---\n[\s\S]*?\n---)\n```/.exec(doc)?.[1]
   assert.ok(yaml, 'feature-loop.md 에 plan 지시서 예시가 없다')
   const text = `${yaml}\n# 계획\n\n## 할 일\n\n- 계획을 만든다\n`

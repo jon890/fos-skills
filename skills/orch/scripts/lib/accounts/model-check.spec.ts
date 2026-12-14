@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { checkLaunchSettings } from '../scripts/lib/accounts/model-check.ts'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { checkLaunchSettings } from './model-check.ts'
 
 test('한 프로세스에서 모델 목록을 한 번만 조회하고 읽을 수 없는 항목만 건너뛴다', (t) => {
   const dir = tempDir('model-check-', t)

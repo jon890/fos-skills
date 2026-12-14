@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { sessionTempPaths } from '../scripts/lib/spec/temp-path.ts'
+import { sessionTempPaths } from './temp-path.ts'
 
 test('세션 임시 폴더 경로만 낸다', () => {
   const text = [

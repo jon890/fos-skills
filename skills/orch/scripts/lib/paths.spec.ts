@@ -1,4 +1,4 @@
-import { boardPath } from '../scripts/lib/board/board-file.ts'
+import { boardPath } from './board/board-file.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -15,8 +15,8 @@ import {
   pathOf,
   requireMigrated,
   warnLegacy,
-} from '../scripts/lib/paths.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+} from './paths.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 // CI 에는 git 작성자 설정이 없어 커밋이 실패하고, 로컬의 전역 설정은 결과를 바꿀 수 있어 둘 다 고정한다.
 // 라이브러리가 부르는 git 도 같은 값을 받도록 process.env 에 둔다. 테스트 파일마다 프로세스가 나뉘어 다른 파일에 새지 않는다.

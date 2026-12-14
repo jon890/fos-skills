@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { APPROVAL_STATES, LIVE_STATES, lookupWorkerTerminals } from '../scripts/lib/worker/worker-terminal.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
+import { APPROVAL_STATES, LIVE_STATES, lookupWorkerTerminals } from './worker-terminal.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { linkBin } from '../../../../../modules/testkit/fake-bin.ts'
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 const rows = (handles: string[], scope = 'all', next: string | null = null) => envelope({ workers: handles.map(agentTerminalHandle => ({ agentTerminalHandle, dispatchId: 'd' })), scope: { source: scope }, page: { nextCursor: next } })
 test('approval 은 released 를 읽고 hook 상태 목록은 읽지 않는다', async () => {

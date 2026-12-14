@@ -5,14 +5,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { cleanupSettings } from '../scripts/lib/cleanup/cleanup-settings.ts'
-import { CONFIG_KEYS } from '../scripts/core/config-keys.ts'
-import { readKeys } from '../scripts/core/config-zone.ts'
-import { docOf, problems } from '../scripts/core/config-schema.ts'
-import { CLEANUP_KEYS, ConfigError, SWEEP_RETENTION_DAYS } from '../scripts/core/config.ts'
-import type { Config } from '../scripts/core/config.ts'
-import { FOLDER_DAYS } from '../scripts/lib/cleanup/folder-retention.ts'
-import { QUEUE_DAYS } from '../scripts/lib/queue/queue-logs.ts'
+import { cleanupSettings } from '../lib/cleanup/cleanup-settings.ts'
+import { CONFIG_KEYS } from './config-keys.ts'
+import { readKeys } from './config-zone.ts'
+import { docOf, problems } from './config-schema.ts'
+import { CLEANUP_KEYS, ConfigError, SWEEP_RETENTION_DAYS } from './config.ts'
+import type { Config } from './config.ts'
+import { FOLDER_DAYS } from '../lib/cleanup/folder-retention.ts'
+import { QUEUE_DAYS } from '../lib/queue/queue-logs.ts'
 
 // 설정 오류의 한 꼴(설정 파일의 <경로> 는 <이유>: <값>)
 function throwsAt(fn: () => unknown, path: string, value: string): void {
@@ -80,7 +80,7 @@ test('specs_days 는 지금처럼 Number() 로 읽어 참거짓, 빈 글자, 빈
 })
 
 test('show --all 의 cleanup 설명과 기본값은 옮기기 전 글자 그대로이고 키 목록은 표에서 온다', () => {
-  const before = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/config-zone-pr4-docs.json', import.meta.url)), 'utf8')) as Record<string, Record<string, unknown>>
+  const before = JSON.parse(readFileSync(fileURLToPath(new URL('../../tests/fixtures/config-zone-pr4-docs.json', import.meta.url)), 'utf8')) as Record<string, Record<string, unknown>>
   assert.deepEqual(Object.keys(CONFIG_KEYS.cleanup), Object.keys(before.cleanup))
   assert.deepEqual([...CLEANUP_KEYS], Object.keys(before.cleanup))
   for (const key of Object.keys(before.cleanup)) assert.deepEqual(docOf('cleanup', key), before.cleanup[key], key)

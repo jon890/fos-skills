@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import {
   answerVerdict, askProblems, bodyHash, formatRelay, isRelaySubject, nextSeq, parseRelay, questionVerdict, relayId, resendAction, RETRY_MS, splitRelayId,
   type RelayMessage,
-} from '../scripts/core/relay.ts'
+} from './relay.ts'
 
 const HO = 'ho-20261212010101-ab12'
 const ID = relayId(HO, 1)

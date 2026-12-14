@@ -5,13 +5,13 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, test } from 'node:test'
-import { SECTIONS } from '../scripts/core/config.ts'
-import { CONFIG_KEYS } from '../scripts/core/config-keys.ts'
-import type { Section } from '../scripts/core/config.ts'
-import { KEYS, PAIRS, RESTART_KEYS, TIMER_MAX_SEC, knownPath, problems } from '../scripts/core/config-schema.ts'
-import type { Problem } from '../scripts/core/config-schema.ts'
-import { SAMPLES } from './fixtures/config-samples.ts'
-import { BOT_SETTING } from './fixtures/codex-review.ts'
+import { SECTIONS } from './config.ts'
+import { CONFIG_KEYS } from './config-keys.ts'
+import type { Section } from './config.ts'
+import { KEYS, PAIRS, RESTART_KEYS, TIMER_MAX_SEC, knownPath, problems } from './config-schema.ts'
+import type { Problem } from './config-schema.ts'
+import { SAMPLES } from '../../tests/fixtures/config-samples.ts'
+import { BOT_SETTING } from '../../tests/fixtures/codex-review.ts'
 
 // 절마다 키 정의 표(core/config-keys.ts)의 키. 검사표의 키가 이 목록과 같아야 한다
 const READER_KEYS = Object.fromEntries(SECTIONS.map((name) => [name, Object.keys(CONFIG_KEYS[name])])) as Record<Section, readonly string[]>
@@ -204,7 +204,7 @@ test('루프를 다시 띄워야 반영되는 키', () => {
 })
 
 test('config-schema.ts 를 가져오는 파일은 doctor, config, init 명령의 모듈뿐이다(정적 import 와 동적 import 모두)', () => {
-  const scripts = join(dirname(fileURLToPath(import.meta.url)), '../scripts')
+  const scripts = join(dirname(fileURLToPath(import.meta.url)), '../../scripts')
   const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(join(dir, entry.name)) : /\.ts$/.test(entry.name) ? [join(dir, entry.name)] : []))
   // from '…', import('…'), new URL('…', import.meta.url) 의 경로 문자열에 config-schema 가 든 파일
   const pattern = /(?:\bfrom\s*|\bimport\s*\(\s*|\bnew\s+URL\s*\(\s*)(['"`])[^'"`\n]*config-schema(?:\.ts)?\1/

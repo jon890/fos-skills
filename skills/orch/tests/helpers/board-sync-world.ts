@@ -13,12 +13,12 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
-import { scriptServer } from './fixtures/script-server.ts'
+import { writeNodeBin } from '../fixtures/merge-queue-fakes.ts'
+import { scriptServer } from '../fixtures/script-server.ts'
 
-export const SCRIPT = fileURLToPath(new URL('../scripts/board/board-sync.ts', import.meta.url))
+export const SCRIPT = fileURLToPath(new URL('../../scripts/board/board-sync.ts', import.meta.url))
 // 호출은 파일마다 하나 띄운 서버에서 돈다. 진입점 계약(인자 오류, 종료 코드, 출력)을 보는 테스트만 spawn 으로 실제 실행한다
-const server = scriptServer(fileURLToPath(new URL('./fixtures/board-sync-run.ts', import.meta.url)))
+const server = scriptServer(fileURLToPath(new URL('../fixtures/board-sync-run.ts', import.meta.url)))
 
 // 배포 확인의 조회: \`pr view N --json mergeCommit\` 은 state['merge:N'], \`run list\` 는 state.runs 를 낸다.
 // 마지막 PR 판정의 조회: \`pr view N --json title,headRefName\` 은 state['info:N'], 열린 PR 목록(\`--json number,title\`)은 state.open,

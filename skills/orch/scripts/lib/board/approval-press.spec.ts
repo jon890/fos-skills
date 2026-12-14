@@ -5,10 +5,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { applyAdd, applyPress, emptyFile, revertPress } from '../scripts/core/approvals.ts'
-import type { AddInput, ApprovalFile } from '../scripts/core/approvals.ts'
-import { recordPress } from '../scripts/lib/board/approvals.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { applyAdd, applyPress, emptyFile, revertPress } from '../../core/approvals.ts'
+import type { AddInput, ApprovalFile } from '../../core/approvals.ts'
+import { recordPress } from './approvals.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
 
 const T0 = new Date('2026-11-10T03:00:00.000Z')
 const base = (over: Partial<AddInput> = {}): AddInput => ({

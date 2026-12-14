@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { alive, cwdHolders } from '../scripts/lib/process.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { alive, cwdHolders } from './process.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
 
 let tmp: string
 

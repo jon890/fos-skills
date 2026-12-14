@@ -5,12 +5,12 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { claimBody, claimText, judgeClaims, parseIssueUrl, parseMarker, type IssueComment, type Marker } from '../scripts/lib/distribution/claims.ts'
-import { claimChip } from '../../../extensions/work-board/hooks/register.js'
-import { claimFixture, claimMarker, ISSUE, KEY, ME, PEER } from './claims-fake-gh.ts'
-import { POLICY } from './fixtures/multi-mac.ts'
+import { claimBody, claimText, judgeClaims, parseIssueUrl, parseMarker, type IssueComment, type Marker } from './claims.ts'
+import { claimChip } from '../../../../../extensions/work-board/hooks/register.js'
+import { claimFixture, claimMarker, ISSUE, KEY, ME, PEER } from '../../../tests/helpers/claims-fake-gh.ts'
+import { POLICY } from '../../../tests/fixtures/multi-mac.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/board/board-claim.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('../../board/board-claim.ts', import.meta.url))
 
 let seq = 1
 const comment = (login: string, marker: Marker): IssueComment => ({ id: seq++, login, body: claimBody(marker, login) })

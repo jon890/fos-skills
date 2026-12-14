@@ -17,14 +17,14 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { loadConfig } from '../scripts/lib/config.ts'
-import type { Config } from '../scripts/lib/config.ts'
-import { queueDefaults } from '../scripts/lib/queue/queue-defaults.ts'
-import { parseArgs } from '../scripts/queue/steps/options.ts'
-import { SAMPLES } from './fixtures/config-samples.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { loadConfig } from './config.ts'
+import type { Config } from './config.ts'
+import { queueDefaults } from './queue/queue-defaults.ts'
+import { parseArgs } from '../queue/steps/options.ts'
+import { SAMPLES } from '../../tests/fixtures/config-samples.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
-const FINISH_PR = fileURLToPath(new URL('../scripts/queue/finish-pr.ts', import.meta.url))
+const FINISH_PR = fileURLToPath(new URL('../queue/finish-pr.ts', import.meta.url))
 
 // PR 이 닫혔다고 답하는 가짜 gh. 설정을 읽고 나면 FINISH-FAIL(종료 코드 1)로 바로 끝난다. 다른 호출은 실패한다
 const FAKE_GH = `#!/usr/bin/env node

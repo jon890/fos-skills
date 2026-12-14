@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { COMMANDS, GROUPS, form, helpText, isGroup, orchWord, resolveLegacy, resolveNew, scriptIn, scriptPath, SCRIPTS_DIR, type Command } from '../scripts/lib/commands.ts'
+import { COMMANDS, GROUPS, form, helpText, isGroup, orchWord, resolveLegacy, resolveNew, scriptIn, scriptPath, SCRIPTS_DIR, type Command } from './commands.ts'
 
-const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))
+const SCRIPTS = fileURLToPath(new URL('..', import.meta.url))
 
 function argvOf(c: Command, extra: string[] = []): string[] {
   return [c.group, ...(c.verb ? c.verb.split(' ') : []), ...extra]
@@ -255,7 +255,7 @@ test('scriptPath 는 모든 행의 스크립트를 이 번들의 묶음 폴더 �
 test('orchWord 는 PATH 의 첫 orch 가 표지 있는 실행기면 orch, 아니면 진입점 경로다', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'orch-word-'))
   try {
-    const entry = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+    const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
     const marked = join(tmp, 'marked')
     const other = join(tmp, 'other')
     for (const [dir, body] of [[marked, '#!/usr/bin/env node\n// fos-skills orch launcher\n'], [other, '#!/bin/sh\n']]) {

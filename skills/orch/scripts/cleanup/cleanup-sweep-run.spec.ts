@@ -5,10 +5,10 @@ import { chmodSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:f
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { linkBin, fakeBin } from '../../../modules/testkit/fake-bin.ts'
-import { runProcess } from '../scripts/lib/proc.ts'
-import { statefulRun } from './fixtures/cleanup-sweep-run.ts'
-import { fx, SCRIPT, REMOVE, save, worktree } from './fixtures/cleanup-sweep.ts'
+import { linkBin, fakeBin } from '../../../../modules/testkit/fake-bin.ts'
+import { runProcess } from '../lib/proc.ts'
+import { statefulRun } from '../../tests/fixtures/cleanup-sweep-run.ts'
+import { fx, SCRIPT, REMOVE, save, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
 
 function cli(args: string[]) {
   return spawnSync(process.execPath, [SCRIPT, ...args], { env: fx.env, encoding: 'utf8' })
@@ -135,10 +135,10 @@ test('같은 가짜 본문은 링크 경로가 달라도 같은 inode 를 쓴다
 
 
 test('실제 CLI 와 함수 fixture 는 같은 예외 출력·종료 코드를 낸다', () => {
-  const config = new URL('../scripts/lib/config.ts', import.meta.url).href
+  const config = new URL('../lib/config.ts', import.meta.url).href
   const entries = [
-    { script: SCRIPT, fixture: fileURLToPath(new URL('./fixtures/cleanup-sweep-run.ts', import.meta.url)), code: 1, prefix: 'cleanup-sweep' },
-    { script: fileURLToPath(new URL('../scripts/queue/notify-conflicts.ts', import.meta.url)), fixture: fileURLToPath(new URL('./fixtures/notify-conflicts-run.ts', import.meta.url)), code: 2, prefix: 'notify-conflicts' },
+    { script: SCRIPT, fixture: fileURLToPath(new URL('../../tests/fixtures/cleanup-sweep-run.ts', import.meta.url)), code: 1, prefix: 'cleanup-sweep' },
+    { script: fileURLToPath(new URL('../queue/notify-conflicts.ts', import.meta.url)), fixture: fileURLToPath(new URL('../../tests/fixtures/notify-conflicts-run.ts', import.meta.url)), code: 2, prefix: 'notify-conflicts' },
   ]
   for (const name of ['Error', 'ConfigError']) {
     const preload = join(fx.tmp, `error-${name}.mjs`)

@@ -5,10 +5,10 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { sweepLine } from '../scripts/cleanup/cleanup-sweep.ts'
-import { allLaunches, recordLaunch } from '../scripts/lib/launch/launched.ts'
-import type { SweepContext } from '../scripts/cleanup/cleanup-sweep.ts'
-import { type Row, branches, calls, exists, freshGoneBranch, fx, git, gone, has, lacks, mergedWorkerWithTerminal, remoteBranches, renamedWorktree, runSweep, squashMerge, sweepCalls, worktree } from './fixtures/cleanup-sweep.ts'
+import { sweepLine } from './cleanup-sweep.ts'
+import { allLaunches, recordLaunch } from '../lib/launch/launched.ts'
+import type { SweepContext } from './cleanup-sweep.ts'
+import { type Row, branches, calls, exists, freshGoneBranch, fx, git, gone, has, lacks, mergedWorkerWithTerminal, remoteBranches, renamedWorktree, runSweep, squashMerge, sweepCalls, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
 
 describe('머지 판정과 기본 정리', () => {
   // 사용자 결정 2026-11-24: PR 본문의 완료 근거 블록은 정리를 막지 않는다

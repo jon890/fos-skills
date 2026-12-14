@@ -4,14 +4,14 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { checkSnapshot, currentUser, ghRepoFacts, GhRateLimit, rateLimitReset, RULES_JQ, ruleChecks, updateBranch } from '../scripts/lib/github/gh.ts'
-import type { GhOptions, GhResult } from '../scripts/lib/github/gh.ts'
-import { ghPort, withGhCall } from '../scripts/lib/github/gh-port.ts'
-import { NO_LIMIT_MS } from '../scripts/lib/proc.ts'
-import { completePullFiles } from '../scripts/lib/pr/pr-files.ts'
-import { readJobLog } from '../scripts/lib/github/action-job-log.ts'
-import { repoWriter } from '../scripts/lib/review/review-bot.ts'
-import { activeReviewRuns } from '../scripts/lib/review/review-runs.ts'
+import { checkSnapshot, currentUser, ghRepoFacts, GhRateLimit, rateLimitReset, RULES_JQ, ruleChecks, updateBranch } from './gh.ts'
+import type { GhOptions, GhResult } from './gh.ts'
+import { ghPort, withGhCall } from './gh-port.ts'
+import { NO_LIMIT_MS } from '../proc.ts'
+import { completePullFiles } from '../pr/pr-files.ts'
+import { readJobLog } from './action-job-log.ts'
+import { repoWriter } from '../review/review-bot.ts'
+import { activeReviewRuns } from '../review/review-runs.ts'
 
 type Call = { args: string[]; opts: GhOptions }
 const ok = (stdout: string): GhResult => ({ code: 0, stdout, stderr: '', timedOut: false })

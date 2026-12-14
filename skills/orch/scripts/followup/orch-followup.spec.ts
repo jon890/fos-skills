@@ -10,7 +10,7 @@ import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/followup/orch-followup.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./orch-followup.ts', import.meta.url))
 const FAKE_FINISH = `import os, sys
 open(os.environ["FAKE_LOG"], "a").write("finish " + " ".join(sys.argv[1:]) + "\\n")
 `
@@ -172,7 +172,7 @@ test('같은 PR 의 마무리가 없으면 다시 돌기 표시를 둔 채 새�
   // 분리 실행한 가짜 마무리가 기록을 쓴 뒤에 끝낸다. 먼저 끝내면 임시 폴더를 지우는 사이에 파일이 생긴다
   const deadline = Date.now() + 5000
   while (!existsSync(c.log) && Date.now() < deadline) await sleep(50)
-  // 표시는 띄운 마무리가 실행권을 잡으면 지운다. 끝나던 마무리가 아직 쥐고 있어 잡지 못하면 그 마무리가 놓은 뒤 가져간다(lib-finish-claim.spec.ts)
+  // 표시는 띄운 마무리가 실행권을 잡으면 지운다. 끝나던 마무리가 아직 쥐고 있어 잡지 못하면 그 마무리가 놓은 뒤 가져간다(finish-claim.spec.ts)
   assert.equal(existsSync(join(c.repo, '.orch', 'state', 'finish-rerun', '787')), true)
 })
 

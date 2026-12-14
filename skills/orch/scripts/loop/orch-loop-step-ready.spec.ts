@@ -6,13 +6,13 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { scriptServer } from './fixtures/script-server.ts'
-import { loopRepo } from './fixtures/orch-loop-repo.ts'
-import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { scriptServer } from '../../tests/fixtures/script-server.ts'
+import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
+import { writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
 
-const script = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
-const server = scriptServer(fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url)))
+const script = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
+const server = scriptServer(fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url)))
 let spawnedOnce = false
 const NOW = new Date(2026, 10, 12, 12).getTime()
 const MIN = 60_000
@@ -43,7 +43,7 @@ else reply({messages:[]});`)
   const tick = (now = NOW, expected = 0, target = repo) => {
     const args = ['--repo', target, '--run', 'R', '--tick', '--tick-number', String(++tickNumber)]
     const tickEnv = { ...process.env, ORCH_DIR: join(target, '.orch'), ORCH_MACHINE_DIR: join(root, 'machine'),
-      ORCH_SCRIPTS_DIR: fileURLToPath(new URL('../scripts', import.meta.url)), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'),
+      ORCH_SCRIPTS_DIR: fileURLToPath(new URL('..', import.meta.url)), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'),
       ORCH_GH_CACHE: '0', BOARD_SYNC: '', CLEANUP_SWEEP: join(bin, 'sweep.ts'), ORCH_OUTPUT: '', TEST_NOW: String(now) }
     // 파일의 첫 틱만 실제 진입점과 시계 preload 로 띄워 진입점 계약을 본다. 나머지는 서버에서 같은 시계로 돈다
     const done = !spawnedOnce && (spawnedOnce = true)

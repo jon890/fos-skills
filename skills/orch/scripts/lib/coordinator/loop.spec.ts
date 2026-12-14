@@ -6,8 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync,
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { isLoopProcess, loopFile, loopStatus, recheckMs, registerRun, registeredRuns } from '../scripts/lib/coordinator/loop.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { isLoopProcess, loopFile, loopStatus, recheckMs, registerRun, registeredRuns } from './loop.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
 
 let tmp: string
 let repo: string
@@ -92,7 +92,7 @@ describe('loopStatus', () => {
     await new Promise((resolve) => fakeLoop.once('spawn', resolve))
     writeState({ pid: fakeLoop.pid, tick_sec: 10, alive_at: ago(121) })
     assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음`, recheck: true })
-    // 이 테스트 프로세스의 명령줄(lib-loop.spec.ts)에는 orch-loop 가 없다
+    // 이 테스트 프로세스의 명령줄(loop.spec.ts)에는 orch-loop 가 없다
     writeState({ tick_sec: 10, alive_at: ago(121) })
     assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음` })
   })

@@ -6,9 +6,9 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { readRecords } from '../scripts/lib/distribution/handoff-records.ts'
-import { byEnvironment, handoff, ok, rawBox, syncA, syncB } from './handoff-world.ts'
-import { ask, cards, idOf, relays, relayTick, relayWorld, subjects } from './relay-world.ts'
+import { readRecords } from '../lib/distribution/handoff-records.ts'
+import { byEnvironment, handoff, ok, rawBox, syncA, syncB } from '../../tests/helpers/handoff-world.ts'
+import { ask, cards, idOf, relays, relayTick, relayWorld, subjects } from '../../tests/helpers/relay-world.ts'
 
 const sentId = (w: { a: { repo: string } }) => readRecords(w.a.repo).find((r) => r.role === 'send')!.id
 

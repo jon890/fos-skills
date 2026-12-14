@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const OUTPUT = fileURLToPath(new URL('../scripts/lib/output.ts', import.meta.url))
+const OUTPUT = fileURLToPath(new URL('./output.ts', import.meta.url))
 
 // body 는 output.ts 를 o 로 가져온 뒤 도는 코드다. args 는 그 자식의 process.argv.slice(2) 다(-e 는 스크립트 경로 자리가 없어 하나를 채운다)
 function runWith(body: string, env: Record<string, string | undefined>, args: string[] = []): { stdout: string; code: number | null; stderr: string } {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyAdd, applyCancel, applyExpire, applyUsed, checkVerdict, COMMAND_STEP_HINT, commandStepRefusal, emptyFile, formatLine, latest, parseFile, pressExpired, prune, signalMatches, validateAdd, waitedText } from '../scripts/core/approvals.ts'
-import type { AddInput, Approval, ApprovalKind, CheckFacts } from '../scripts/core/approvals.ts'
+import { applyAdd, applyCancel, applyExpire, applyUsed, checkVerdict, COMMAND_STEP_HINT, commandStepRefusal, emptyFile, formatLine, latest, parseFile, pressExpired, prune, signalMatches, validateAdd, waitedText } from './approvals.ts'
+import type { AddInput, Approval, ApprovalKind, CheckFacts } from './approvals.ts'
 const now = new Date('2026-11-10T12:00:00Z')
 function input(kind: ApprovalKind = 'post'): AddInput {
   return { id: 'demo', kind, title: '제목', run: 'R', terminal: 'term_c', preview: kind === 'command' ? null : { path: '/preview', sha256: 'hash' }, item: 'item', step: 2, then: null, real: { target: '대상', change: '변경', rollback: '복구' }, command: 'echo yes' }

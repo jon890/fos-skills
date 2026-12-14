@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { backgroundWork, readScreen, stallHash } from '../scripts/core/screen.ts'
+import { backgroundWork, readScreen, stallHash } from './screen.ts'
 
 function claudeScreen(status: string): string[] {
   return `⏺ 검사를 다시 돌린다.

@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { claimBody } from '../scripts/lib/distribution/claims.ts'
-import { writeRecord } from '../scripts/lib/distribution/handoff-records.ts'
-import { claimStartRefusal } from '../scripts/worker/launch-worker.ts'
-import { claimFixture, claimMarker, ISSUE, ME, PEER } from './claims-fake-gh.ts'
+import { claimBody } from './claims.ts'
+import { writeRecord } from './handoff-records.ts'
+import { claimStartRefusal } from '../../worker/launch-worker.ts'
+import { claimFixture, claimMarker, ISSUE, ME, PEER } from '../../../tests/helpers/claims-fake-gh.ts'
 
 const roots: string[] = []
 after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })

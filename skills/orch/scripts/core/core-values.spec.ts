@@ -1,15 +1,15 @@
 // 순수 층은 입력 값으로 확인한다. 외부 실행 파일이나 환경을 바꾸지 않는다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { classify } from '../scripts/core/completion.ts'
-import { autoMergeConfig } from '../scripts/core/auto-merge.ts'
-import { ConfigError } from '../scripts/core/config.ts'
-import { deployVerdict, parseRuns } from '../scripts/core/deploy.ts'
-import { FINISH_KEYS, FINISH_OPTIONS } from '../scripts/core/finish-options.ts'
-import { QUEUE_VALUE_OPTIONS } from '../scripts/core/queue-options.ts'
-import { boardSettingsFromConfig } from '../scripts/core/milestones.ts'
-import { mergeNotice } from '../scripts/core/merge-notice.ts'
-import { isObject, jsonEqual, objectOr } from '../scripts/core/json.ts'
+import { classify } from './completion.ts'
+import { autoMergeConfig } from './auto-merge.ts'
+import { ConfigError } from './config.ts'
+import { deployVerdict, parseRuns } from './deploy.ts'
+import { FINISH_KEYS, FINISH_OPTIONS } from './finish-options.ts'
+import { QUEUE_VALUE_OPTIONS } from './queue-options.ts'
+import { boardSettingsFromConfig } from './milestones.ts'
+import { mergeNotice } from './merge-notice.ts'
+import { isObject, jsonEqual, objectOr } from './json.ts'
 
 test('객체 기본값과 JSON 값 비교는 키 순서와 잘못된 입력을 구분한다', () => {
   assert.equal(isObject([]), false)
@@ -40,13 +40,13 @@ test('배포 결과와 완료 보고는 값만으로 정한다', () => {
   assert.deepEqual(classify([ready, done])[1].completionVerification, { status: 'ready', pr: 1, head, statusMessageId: 'ready' })
 })
 
-import { judgeLoop, type LoopState } from '../scripts/core/loop.ts'
-import { judgeWorker } from '../scripts/core/movement.ts'
-import { unanswered, ageSeconds } from '../scripts/core/questions.ts'
-import { decisionEntries } from '../scripts/core/decisions.ts'
-import { notifiedKey } from '../scripts/core/conflicts.ts'
-import { retriedLost } from '../scripts/core/lost-workers.ts'
-import { inFlight } from '../scripts/core/refresh.ts'
+import { judgeLoop, type LoopState } from './loop.ts'
+import { judgeWorker } from './movement.ts'
+import { unanswered, ageSeconds } from './questions.ts'
+import { decisionEntries } from './decisions.ts'
+import { notifiedKey } from './conflicts.ts'
+import { retriedLost } from './lost-workers.ts'
+import { inFlight } from './refresh.ts'
 
 test('루프의 만료와 프로세스 확인 삼상태를 입력으로 보존한다', () => {
   const state: LoopState = { pid: 10, run: 'r', repo: '/repo', tick_sec: 1, started_at: '', alive_at: '2026-01-01T00:00:00Z', last_tick: null, ticks: 0, errors: {} }
@@ -78,7 +78,7 @@ test('머지 알림 글은 조건 없이 끝내라고 하지 않고 머지 뒤 �
   assert.doesNotMatch(mergeNotice(7, ''), /머지 커밋/)
 })
 
-import { prSteps, unmatchedMerge, unmatchedResolved } from '../scripts/core/board.ts'
+import { prSteps, unmatchedMerge, unmatchedResolved } from './board.ts'
 
 test('PR 줄 판정은 끝난 줄을 선택해 세고 근거 괄호의 번호는 제외한다', () => {
   const steps = [

@@ -2,8 +2,8 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { isFinished, isLive, judge, screenHandles } from '../scripts/lib/worker/worker-state.ts'
-import type { ScreenState } from '../scripts/core/screen.ts'
+import { isFinished, isLive, judge, screenHandles } from './worker-state.ts'
+import type { ScreenState } from '../../core/screen.ts'
 
 type Row = Record<string, unknown>
 

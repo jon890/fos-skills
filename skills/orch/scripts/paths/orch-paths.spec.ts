@@ -1,6 +1,6 @@
 // orch_paths.ts 명령과 옛 구조 검사, 그리고 .omc 가 없는 저장소에서 띄우기 준비 단계가 도는지 본다.
 //
-// 경로 규칙 자체(orchDir, pathOf, ensure, makeParent, boardPath, legacyPaths)의 사례는 lib-paths.spec.ts 가 다룬다.
+// 경로 규칙 자체(orchDir, pathOf, ensure, makeParent, boardPath, legacyPaths)의 사례는 paths.spec.ts 가 다룬다.
 // 여기서는 셸이 부르는 명령과, 옛 구조에서 멈추거나 알리기만 하는 명령의 진입점을 본다.
 // 임시 git 저장소만 쓴다. 띄우기 준비는 실제 터미널 없이 되는 부분(지시서 검사, 첫 지시 줄, 워크트리 만들기)이다.
 
@@ -10,8 +10,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, st
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { scriptPath } from '../scripts/lib/commands.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { scriptPath } from '../lib/commands.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 const ENV: NodeJS.ProcessEnv = {
   ...process.env,

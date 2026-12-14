@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { EVENTS } from '../scripts/lib/coordinator/events.ts'
+import { EVENTS } from '../../scripts/lib/coordinator/events.ts'
 
-const ORCH = fileURLToPath(new URL('..', import.meta.url))
+const ORCH = fileURLToPath(new URL('../..', import.meta.url))
 const FLOW = join(ORCH, '..', '..', 'docs', 'flow.md')
 const EVENTS_TS = join(ORCH, 'scripts', 'lib', 'coordinator', 'events.ts')
 const HOOKS = join(ORCH, 'references', 'hooks.md')

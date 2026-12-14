@@ -15,20 +15,20 @@ import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr/pr-files.ts'
-import { claimBody } from '../scripts/lib/distribution/claims.ts'
-import { writeRecord } from '../scripts/lib/distribution/handoff-records.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { scriptServer } from './fixtures/script-server.ts'
-import { loopRepo } from './fixtures/orch-loop-repo.ts'
-import { queuedNotices } from './fixtures/queued-notices.ts'
-import { POLICY, REPO_CONFIG } from './fixtures/multi-mac.ts'
-import { BOT, BOT_SETTING, receipt } from './fixtures/codex-review.ts'
+import { GITHUB_PR_FILES_MAX } from '../lib/pr/pr-files.ts'
+import { claimBody } from '../lib/distribution/claims.ts'
+import { writeRecord } from '../lib/distribution/handoff-records.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import type { FakeBin, FakeRule } from '../../tests/fixtures/fake-bin.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { scriptServer } from '../../tests/fixtures/script-server.ts'
+import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
+import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
+import { POLICY, REPO_CONFIG } from '../../tests/fixtures/multi-mac.ts'
+import { BOT, BOT_SETTING, receipt } from '../../tests/fixtures/codex-review.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
-const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
+const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
 const RULES_PATH = 'repos/o/r/rules/branches/main'
 const RUN = 'run_t'
 const HEAD_A = 'a'.repeat(40)

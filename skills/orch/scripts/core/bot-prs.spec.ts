@@ -2,8 +2,8 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { botPrRules, dueBotPrs, heldReason, matchesRule } from '../scripts/core/bot-prs.ts'
-import { ConfigError } from '../scripts/core/config.ts'
+import { botPrRules, dueBotPrs, heldReason, matchesRule } from './bot-prs.ts'
+import { ConfigError } from './config.ts'
 
 const NOW = Date.parse('2026-12-11T12:00:00Z')
 

@@ -9,9 +9,9 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const ENTRY = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
-const OWN_SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))
-const PLUGIN_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
+const ENTRY = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
+const OWN_SCRIPTS = fileURLToPath(new URL('../../scripts', import.meta.url))
+const PLUGIN_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 
 type Result = { code: number | null; stdout: string; stderr: string }
 type Entry = { scope: string; installPath: string }
@@ -457,8 +457,8 @@ process.stdin.resume()
 })
 
 describe('overlay.md 의 실행기 경로 한 줄', () => {
-  const OVERLAY = fileURLToPath(new URL('../references/overlay.md', import.meta.url))
-  const LAUNCHER = fileURLToPath(new URL('../../../bin/orch', import.meta.url))
+  const OVERLAY = fileURLToPath(new URL('../../references/overlay.md', import.meta.url))
+  const LAUNCHER = fileURLToPath(new URL('../../../../bin/orch', import.meta.url))
 
   // 저장소 스크립트가 붙여 쓰는 줄. `ORCH=$(...) && "$ORCH" <명령>` 꼴이라 앞의 대입만 떼어 쓴다
   function resolver(): string {

@@ -5,8 +5,8 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { formatAddress, readRecords } from '../scripts/lib/distribution/handoff-records.ts'
-import { ADDRESS_DRIVER, A, B, type Mac, world, send, syncB, syncA, items, ok, byEnvironment, rawBox, peerConfig, orcaSend, notifyAddress } from './handoff-world.ts'
+import { formatAddress, readRecords } from './handoff-records.ts'
+import { ADDRESS_DRIVER, A, B, type Mac, world, send, syncB, syncA, items, ok, byEnvironment, rawBox, peerConfig, orcaSend, notifyAddress } from '../../../tests/helpers/handoff-world.ts'
 
 describe('환경으로 알아보는 상대와 주소 변경', () => {
   test('세션이 다시 떠 터미널이 바뀐 상대의 인계와 회신을 장치 이름으로 알아보고 받는다', () => {
@@ -62,7 +62,7 @@ describe('환경으로 알아보는 상대와 주소 변경', () => {
   })
 
   test('doctor 는 환경으로 알아보는 상대가 있는 저장소의 받은편지함에서 등록되지 않은 장치 이름을 알린다', () => {
-    const doctor = fileURLToPath(new URL('../scripts/doctor/orch-doctor.ts', import.meta.url))
+    const doctor = fileURLToPath(new URL('../../doctor/orch-doctor.ts', import.meta.url))
     const lines = (mac: Mac) => {
       const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
         `import { peerDeviceLines } from ${JSON.stringify(doctor)}\nfor (const line of peerDeviceLines(${JSON.stringify(mac.repo)}, 'run_b')) console.log(line)`], { cwd: mac.repo, env: mac.env, encoding: 'utf8' })

@@ -5,8 +5,8 @@ import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { readRecords } from '../scripts/lib/distribution/handoff-records.ts'
-import { SLUG, B, world, tick, waits, enqueue, items, setItems, box, ghState, ledger, kinds, syncB } from './distribute-tick-world.ts'
+import { readRecords } from './handoff-records.ts'
+import { SLUG, B, world, tick, waits, enqueue, items, setItems, box, ghState, ledger, kinds, syncB } from '../../../tests/helpers/distribute-tick-world.ts'
 
 describe('기다린 기능을 다른 인스턴스로 넘긴다', () => {
   test('대기 10분이 되기 전에는 넘기지 않고, 10분이 되면 인계를 보내고 대기 항목을 지우고 코디네이터에게 알린다', () => {

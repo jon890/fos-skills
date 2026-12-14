@@ -7,8 +7,8 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { test } from 'node:test'
-import { tmp, board, states, setStates, run, sync, load, step, worker } from './board-sync-world.ts'
-import type { Json } from './board-sync-world.ts'
+import { tmp, board, states, setStates, run, sync, load, step, worker } from '../../tests/helpers/board-sync-world.ts'
+import type { Json } from '../../tests/helpers/board-sync-world.ts'
 
 test('PR 없는 보고 단계는 담당 worker 의 완료를 받으면 끝난다', () => {
   mkdirSync(join(tmp, 'report'))

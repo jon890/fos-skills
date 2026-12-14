@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { isQuietStop, stopDispatch, stopReason } from '../scripts/core/stop-reports.ts'
+import { isQuietStop, stopDispatch, stopReason } from './stop-reports.ts'
 
 // Orca 1.4.246 이 보내는 멈춤 보고의 꼴. 전체 기록(--full)의 payload 는 JSON 문자열이다
 function report(reason: string, subject: string, payloadAsString = true) {

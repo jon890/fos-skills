@@ -1,10 +1,10 @@
 // 새 실행에 밀려 취소된 체크의 판정. 표본은 fos-assistant PR 의 실제 체크 목록(gh pr view --json statusCheckRollup)에서 줄였다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { actionsIds, ciState, failedNames, hasCancelled, parseHeadRuns, requiredCiState, rollupMissesCompletedRun, supersedeCancelled } from '../scripts/core/checks.ts'
-import type { GhOptions, GhResult } from '../scripts/lib/github/gh.ts'
-import { ghPort, withGhCall } from '../scripts/lib/github/gh-port.ts'
-import type { HeadRun } from '../scripts/core/checks.ts'
+import { actionsIds, ciState, failedNames, hasCancelled, parseHeadRuns, requiredCiState, rollupMissesCompletedRun, supersedeCancelled } from '../../core/checks.ts'
+import type { GhOptions, GhResult } from './gh.ts'
+import { ghPort, withGhCall } from './gh-port.ts'
+import type { HeadRun } from '../../core/checks.ts'
 
 const HEAD = '4e9f4c91'
 const url = (run: number, job: number) => `https://github.com/o/r/actions/runs/${run}/job/${job}`

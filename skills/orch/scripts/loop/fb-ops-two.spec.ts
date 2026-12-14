@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { git, gitEnv } from '../../../modules/testkit/git.ts'
-import { updatePlugins } from '../scripts/loop/plugin-auto-update.ts'
-import { run } from '../scripts/lib/proc.ts'
-import type { RunOptions } from '../scripts/lib/proc.ts'
+import { git, gitEnv } from '../../../../modules/testkit/git.ts'
+import { updatePlugins } from './plugin-auto-update.ts'
+import { run } from '../lib/proc.ts'
+import type { RunOptions } from '../lib/proc.ts'
 
 for (const scenario of ['clean', 'dirty', 'other-branch', 'diverged'] as const) {
   test(`뒤처진 로컬 마켓플레이스 갱신 (${scenario})`, async t => {

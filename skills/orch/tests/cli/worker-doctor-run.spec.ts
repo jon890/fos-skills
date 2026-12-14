@@ -5,11 +5,11 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { runProcess } from '../scripts/lib/proc.ts'
-import { statefulRun as launchRun } from './fixtures/launch-worker-run.ts'
-import { statefulRun as doctorRun } from './fixtures/orch-doctor-run.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { runProcess } from '../../scripts/lib/proc.ts'
+import { statefulRun as launchRun } from '../fixtures/launch-worker-run.ts'
+import { statefulRun as doctorRun } from '../fixtures/orch-doctor-run.ts'
 
 test('launch·doctor 가짜의 성공·실패·상태·출력이 실제 명령과 같다', (t) => {
   const dir = tempDir('worker-doctor-run-', t)
@@ -51,7 +51,7 @@ for (const [entry, fixture, prefix] of [
     const dir = tempDir('worker-doctor-error-', t)
     const preload = join(dir, 'error.cjs')
     writeFileSync(preload, "process.stdout.write = () => { throw new Error('forced-output-error') }")
-    for (const relative of [`../scripts/${entry}.ts`, `./fixtures/${fixture}.ts`]) {
+    for (const relative of [`../../scripts/${entry}.ts`, `../fixtures/${fixture}.ts`]) {
       const script = fileURLToPath(new URL(relative, import.meta.url))
       const done = spawnSync(process.execPath, [script, '--help'], {
         encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: `--require=${preload}` },

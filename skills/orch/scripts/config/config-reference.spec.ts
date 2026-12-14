@@ -8,13 +8,13 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { activeKeys } from '../scripts/core/config-schema.ts'
-import { parseReference, refreshReference, renderReference } from '../scripts/lib/setup/config-reference.ts'
-import { readStamp, referenceStamp, refreshInChild, RETRY_MS } from '../scripts/lib/config-reference-stamp.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { activeKeys } from '../core/config-schema.ts'
+import { parseReference, refreshReference, renderReference } from '../lib/setup/config-reference.ts'
+import { readStamp, referenceStamp, refreshInChild, RETRY_MS } from '../lib/config-reference-stamp.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
-const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))
-const BIN = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+const SCRIPTS = fileURLToPath(new URL('..', import.meta.url))
+const BIN = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
 const cleanup: string[] = []
 afterEach(() => {
   for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true })

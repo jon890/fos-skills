@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { selectionReject } from '../scripts/worker/launch-worker.ts'
+import { selectionReject } from '../worker/launch-worker.ts'
 
 let dir: string
 beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'routing-recommend-'))) })

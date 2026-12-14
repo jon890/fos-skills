@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { orchWord } from '../scripts/lib/commands.ts'
-import { activeHandles, handover, matchingSpecs } from '../scripts/lib/worker/sessions.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
+import { orchWord } from '../lib/commands.ts'
+import { activeHandles, handover, matchingSpecs } from '../lib/worker/sessions.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import type { FakeBin, FakeRule } from '../../tests/fixtures/fake-bin.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/worker/adopt-sessions.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./adopt-sessions.ts', import.meta.url))
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 let root: string, repo: string, worktree: string, spec: string, orca: FakeBin, gh: FakeBin
 let rules: FakeRule[]

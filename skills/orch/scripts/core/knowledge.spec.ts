@@ -1,7 +1,7 @@
 // 지식 후보 파일의 꼴과 같은 후보 판정, 상태 전이, 오래된 쪽 판정(core/knowledge.ts)을 본다(스펙 REQ2, REQ5, REQ11).
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { canSet, compareIds, decideAdd, factBlocks, factLine, fixBlocked, freeId, idBase, isStale, keepFacts, keyOf, parse, parseReplySummary, parseSearchTsv, render, replyOutcome, statusAfterMerge, statusOf, textProblem, withFact, withMemo } from '../scripts/core/knowledge.ts'
+import { canSet, compareIds, decideAdd, factBlocks, factLine, fixBlocked, freeId, idBase, isStale, keepFacts, keyOf, parse, parseReplySummary, parseSearchTsv, render, replyOutcome, statusAfterMerge, statusOf, textProblem, withFact, withMemo } from './knowledge.ts'
 
 function candidate(id: string, head: Record<string, string>) {
   const c = parse(render(head, [{ date: '2026-12-12', fact: '사실', source: 's', from: '코디네이터' }]), id)

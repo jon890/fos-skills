@@ -1,6 +1,6 @@
 // bin/merge-queue.ts 가 orch 설정, 상태 파일과 루프 로그에서 머지 큐의 순서, 머지 가능 여부, 대기 이유를 내는지 본다. 상태 폴더는 임시 폴더다.
 //
-// 실행: node --test skills/orch/tests/board-merge-queue.spec.ts
+// 실행: node --test skills/orch/scripts/lib/board-queries/board-merge-queue.spec.ts
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -9,9 +9,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { autoMergeOn, clockAt, queueRows, readView, turnRows, waitRows } from '../scripts/lib/board-queries/board-merge-queue.ts'
+import { autoMergeOn, clockAt, queueRows, readView, turnRows, waitRows } from './board-merge-queue.ts'
 
-const SCRIPT = fileURLToPath(new URL('../../../extensions/work-board/bin/merge-queue.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('../../../../../extensions/work-board/bin/merge-queue.ts', import.meta.url))
 
 let tmp: string
 let state: string

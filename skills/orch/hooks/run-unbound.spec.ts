@@ -12,7 +12,7 @@ import { registerRun } from '../scripts/lib/coordinator/loop.ts'
 import { fakeBin, linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { git } from '../../../modules/testkit/git.ts'
 
-const hook = fileURLToPath(new URL('../hooks/run-unbound.ts', import.meta.url))
+const hook = fileURLToPath(new URL('./run-unbound.ts', import.meta.url))
 const rebound = (run: string) => `RUN-UNBOUND ${run} 다시 묶기: orca orchestration run-use --id ${run}`
 const fact = (handle: string, agent = true, connected = true): TerminalFact => ({ handle, agent, connected })
 
@@ -30,7 +30,7 @@ test('이 터미널이 코디네이터이거나 다른 코디네이터가 살아
 })
 
 test('hooks.json 의 SessionStart 에 등록돼 있다', () => {
-  const config = JSON.parse(readFileSync(new URL('../hooks/hooks.json', import.meta.url), 'utf8'))
+  const config = JSON.parse(readFileSync(new URL('./hooks.json', import.meta.url), 'utf8'))
   const groups = config.hooks.SessionStart as { matcher?: string; hooks: { command: string }[] }[]
   assert.ok(groups.some((group) => group.matcher === undefined && group.hooks.some((item) => item.command.includes('skills/orch/hooks/run-unbound.ts'))))
 })

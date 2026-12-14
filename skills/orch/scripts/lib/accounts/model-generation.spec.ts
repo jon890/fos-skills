@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync } from 'node:fs'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { tempDir } from '../../../modules/testkit/temp.ts'
+import { linkBin } from '../../../../../modules/testkit/fake-bin.ts'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   claudeGeneration, codexGeneration, compareGeneration, isCurrent, forgetCodexModels, parseCodexModels, parseModel, pinnedCheck, staleRows, readCodexModels, sameFamily, workerCodexHome, type CodexModel,
-} from '../scripts/lib/accounts/model-generation.ts'
-import { limitRowOf } from '../scripts/lib/accounts/limit-table.ts'
+} from './model-generation.ts'
+import { limitRowOf } from './limit-table.ts'
 
-const TABLE = readFileSync(join(import.meta.dirname, '..', 'references', 'agent-selection.md'), 'utf8')
+const TABLE = readFileSync(join(import.meta.dirname, '..', '..', '..', 'references', 'agent-selection.md'), 'utf8')
 const model = (slug: string, description = 'Current model.', efforts = ['low', 'medium', 'high'], visibility = 'list'): CodexModel => ({ slug, visibility, description, efforts })
 
 // 2026-11-20 이 머신의 `codex debug models`(Codex CLI 0.166.0) 가운데 표에 닿는 것

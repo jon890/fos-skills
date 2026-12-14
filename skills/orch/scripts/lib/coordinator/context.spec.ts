@@ -6,10 +6,10 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
-import { resolveNew, type Command } from '../scripts/lib/commands.ts'
-import { contextEnv, contextNote, fillContext } from '../scripts/lib/coordinator/context.ts'
-import { registerRun } from '../scripts/lib/coordinator/loop.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { resolveNew, type Command } from '../commands.ts'
+import { contextEnv, contextNote, fillContext } from './context.ts'
+import { registerRun } from './loop.ts'
+import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
 
 let tmp: string
 let main: string

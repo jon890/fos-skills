@@ -2,8 +2,8 @@
 // 질문과 회신의 짝 맞추기는 queue-gate.spec.ts 가 본다
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { FOLLOW_UP_TURN, withFollowUpTurn } from '../scripts/core/follow-up-turn.ts'
-import { declinedAnswer } from '../scripts/lib/pr/merge-readiness.ts'
+import { FOLLOW_UP_TURN, withFollowUpTurn } from '../../core/follow-up-turn.ts'
+import { declinedAnswer } from './merge-readiness.ts'
 
 const run = 'run_decision'
 const question = 'msg_question'

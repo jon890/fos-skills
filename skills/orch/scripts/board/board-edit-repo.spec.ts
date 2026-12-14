@@ -6,10 +6,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { repo, file, save, item, git, config, orchEnv } from './board-edit-world.ts'
+import { repo, file, save, item, git, config, orchEnv } from '../../tests/helpers/board-edit-world.ts'
 
 // 진입점을 띄우는 도우미는 파일마다 둔다. scripts/test-runner/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
-const ENTRY = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+const ENTRY = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
 function orch(args: string[], cwd = repo) {
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ENTRY, 'board', ...args], { cwd, env: orchEnv(), encoding: 'utf8', timeout: 15_000 })
   assert.ifError(done.error)
@@ -111,7 +111,7 @@ test('상태 없이 업무 칸을 넣고 고치고 지운다', () => {
 
 test('orch board undo 는 마지막 자동 반영을 되돌리고, 되돌릴 것이 없으면 이유와 함께 1 로 끝낸다', () => {
   save([{ id: 'x', status: 'doing', title: '작업', pr: 5, details: [{ text: '1. 구현', done: false }, { text: '2. 확인', done: false }] }])
-  const board = fileURLToPath(new URL('../../../extensions/work-board/bin/board.ts', import.meta.url))
+  const board = fileURLToPath(new URL('../../../../extensions/work-board/bin/board.ts', import.meta.url))
   const marked = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', board, 'step', 'x', '1', '--auto', 'merge:5', '--file', file], { encoding: 'utf8' })
   assert.equal(marked.status, 0, marked.stderr)
   ok(['undo', 'x'], 'BOARD-UNDO x merge PR #5')

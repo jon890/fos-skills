@@ -11,12 +11,12 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { noticeOutcome } from '../scripts/lib/coordinator/notice-transport.ts'
-import { noticeSubject } from '../scripts/lib/coordinator/requests.ts'
+import { noticeOutcome } from '../lib/coordinator/notice-transport.ts'
+import { noticeSubject } from '../lib/coordinator/requests.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/request/orch-request.ts', import.meta.url))
-const CLI = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
-const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./orch-request.ts', import.meta.url))
+const CLI = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
+const SCRIPTS = fileURLToPath(new URL('..', import.meta.url))
 const exec = promisify(execFile)
 
 const FAKE_ORCA = `#!/usr/bin/env node

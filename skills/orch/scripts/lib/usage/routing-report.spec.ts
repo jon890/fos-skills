@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { canonicalModel, reportRows, UNKNOWN_SOURCE } from '../scripts/lib/usage/routing-report.ts'
-import { readModelPrices } from '../scripts/lib/usage/model-prices.ts'
-import type { RoutingRecord } from '../scripts/lib/usage/routing-log.ts'
+import { canonicalModel, reportRows, UNKNOWN_SOURCE } from './routing-report.ts'
+import { readModelPrices } from './model-prices.ts'
+import type { RoutingRecord } from './routing-log.ts'
 
 let dir: string
 beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'routing-report-'))) })

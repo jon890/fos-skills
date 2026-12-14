@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ciState, currentChecks, judgeChecks, requiredCiState } from '../scripts/core/checks.ts'
+import { ciState, currentChecks, judgeChecks, requiredCiState } from './checks.ts'
 
 const success = { name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS' }
 const options = { required: ['Tests'], allowNoChecks: true }

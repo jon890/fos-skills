@@ -15,12 +15,12 @@ import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { QUEUE_VALUE_OPTIONS } from '../scripts/core/queue-options.ts'
-import { main as mergeWithFinish, withLaunch } from '../scripts/queue/merge-with-finish.ts'
-import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
-import type { Done } from './fixtures/merge-queue-fakes.ts'
+import { QUEUE_VALUE_OPTIONS } from '../core/queue-options.ts'
+import { main as mergeWithFinish, withLaunch } from './merge-with-finish.ts'
+import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/queue/merge-with-finish.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./merge-with-finish.ts', import.meta.url))
 const NODE = [process.execPath, '--disable-warning=ExperimentalWarning', SCRIPT]
 const HAS_BASH = spawnSync('sh', ['-c', 'command -v bash']).status === 0
 
@@ -888,8 +888,8 @@ const deadline = Date.now() + 30000
 while (!fs.existsSync(process.env.FAKE_QUEUE_GATE!) && Date.now() < deadline) await sleep(20)
 console.log('QUEUE-DONE')
 `
-const MERGE_QUEUE = fileURLToPath(new URL('../scripts/queue/merge_queue.ts', import.meta.url))
-const CLAIM_HOLDER = fileURLToPath(new URL('./fixtures/claim-holder.ts', import.meta.url))
+const MERGE_QUEUE = fileURLToPath(new URL('./merge_queue.ts', import.meta.url))
+const CLAIM_HOLDER = fileURLToPath(new URL('../../tests/fixtures/claim-holder.ts', import.meta.url))
 
 describe('같은 PR 의 머지 큐 중복 막기', { skip: !HAS_BASH && 'bash 가 필요하다' }, () => {
   type Slow = Ctx & { gate: string; slowEnv: Record<string, string>; claims: string; open: () => void; start: (args: string[]) => { child: ChildProcess; done: Promise<Done> } }

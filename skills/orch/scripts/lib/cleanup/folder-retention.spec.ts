@@ -5,8 +5,8 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import type { Approval } from '../scripts/core/approvals.ts'
-import { keepNames, PREVIEW_GRACE_MS, previewCandidates } from '../scripts/lib/cleanup/folder-retention.ts'
+import type { Approval } from '../../core/approvals.ts'
+import { keepNames, PREVIEW_GRACE_MS, previewCandidates } from './folder-retention.ts'
 
 const DAY = 86_400_000
 const NOW = Date.parse('2026-12-12T03:00:00Z')

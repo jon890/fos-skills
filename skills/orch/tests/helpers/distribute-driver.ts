@@ -7,10 +7,10 @@
 // ORCA 가 가리키는 가짜 orca(handoff-fake-orca.ts 를 띄우는 감싸개)는 새 프로세스 없이 fakeOrca 로 평가한다. 가짜 gh, git 은 실제로 띄운다.
 // 가짜 orca 를 실제로 띄우는 경계는 board-handoff.ts 를 띄우는 테스트(syncB, 되돌리기)가 본다.
 import { resolve } from 'node:path'
-import { distributeTick, relaySyncTick, reserveInstance } from '../scripts/lib/distribution/distribute.ts'
-import { ensureIssueForDistribution } from '../scripts/lib/board/issues.ts'
-import { runAsync, runProcess, withRun, withRunAsync } from '../scripts/lib/proc.ts'
-import type { RunOptions, RunResult } from '../scripts/lib/proc.ts'
+import { distributeTick, relaySyncTick, reserveInstance } from '../../scripts/lib/distribution/distribute.ts'
+import { ensureIssueForDistribution } from '../../scripts/lib/board/issues.ts'
+import { runAsync, runProcess, withRun, withRunAsync } from '../../scripts/lib/proc.ts'
+import type { RunOptions, RunResult } from '../../scripts/lib/proc.ts'
 import { fakeOrca } from './handoff-fake-orca.ts'
 
 const ORCA = process.env.ORCA ? resolve(process.env.ORCA) : ''

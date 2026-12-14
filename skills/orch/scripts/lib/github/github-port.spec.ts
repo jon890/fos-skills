@@ -5,12 +5,12 @@ import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { GhRateLimit, withGhRetryableErrors } from '../scripts/lib/github/gh-call.ts'
-import { ghPort } from '../scripts/lib/github/gh-port.ts'
-import { MemoryGitHub } from './fixtures/github-memory-model.ts'
-import { failureText, github, renderShape, withGitHub } from '../scripts/lib/github/port.ts'
+import { GhRateLimit, withGhRetryableErrors } from './gh-call.ts'
+import { ghPort } from './gh-port.ts'
+import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
+import { failureText, github, renderShape, withGitHub } from './port.ts'
 
-const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '../scripts/lib/github')
+const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '../../../scripts/lib/github')
 
 describe('포트 고르기', () => {
   test('withGitHub 밖이면 gh 구현, 안이면 준 포트를 쓴다', async () => {

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { appendStepLaunch, stepLaunches } from '../scripts/lib/advance/step-launches.ts'
-import { recordStepLaunch } from '../scripts/lib/advance/auto-advance.ts'
+import { appendStepLaunch, stepLaunches } from './step-launches.ts'
+import { recordStepLaunch } from './auto-advance.ts'
 
 test('띄운 기록은 항목과 단계로 고르고 깨진 줄과 마지막 줄바꿈 누락을 견딘다', t => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'step-launches-')))

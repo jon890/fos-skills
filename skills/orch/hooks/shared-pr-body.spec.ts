@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const HOOK = new URL('../hooks/block-shared-pr-body.ts', import.meta.url)
+const HOOK = new URL('./block-shared-pr-body.ts', import.meta.url)
 const ORCH = new URL('../bin/orch.ts', import.meta.url)
 const SCRIPTS = new URL('../scripts/', import.meta.url)
 
@@ -76,7 +76,7 @@ test('Bash 훅은 공유 임시 폴더 바로 아래의 PR 본문만 막는다',
 })
 
 test('PR 본문 검사를 Bash 훅에 등록한다', () => {
-  const config = JSON.parse(readFileSync(new URL('../hooks/hooks.json', import.meta.url), 'utf8'))
+  const config = JSON.parse(readFileSync(new URL('./hooks.json', import.meta.url), 'utf8'))
   assert.ok(config.hooks.PreToolUse.some((entry) =>
     entry.matcher === 'Bash' && entry.hooks.some((hook) => hook.command.includes('block-shared-pr-body.ts'))))
 })

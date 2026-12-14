@@ -4,10 +4,10 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { integrationRules } from '../scripts/core/integration-evidence.ts'
-import { acceptsVerifiedCommit, baseMergesOnly, featureBranch, featureLoopRequested, planDeletionOnly } from '../scripts/lib/pr/feature-evidence.ts'
-import { recordLaunch } from '../scripts/lib/launch/launched.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { integrationRules } from '../../core/integration-evidence.ts'
+import { acceptsVerifiedCommit, baseMergesOnly, featureBranch, featureLoopRequested, planDeletionOnly } from './feature-evidence.ts'
+import { recordLaunch } from '../launch/launched.ts'
+import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
 
 test('dispatch 지시서를 우선 보고 기록이 없을 때만 브랜치 지시서를 모은다', (t) => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'feature-branch-')))

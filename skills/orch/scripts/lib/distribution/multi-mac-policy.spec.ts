@@ -23,8 +23,8 @@ import {
   setRepoCoordinator,
   shellWords,
   type Context,
-} from '../scripts/lib/distribution/multi-mac-policy.ts'
-import { POLICY, REPO_CONFIG } from './fixtures/multi-mac.ts'
+} from './multi-mac-policy.ts'
+import { POLICY, REPO_CONFIG } from '../../../tests/fixtures/multi-mac.ts'
 
 function ctx(over: Partial<Context> = {}): Context {
   return {

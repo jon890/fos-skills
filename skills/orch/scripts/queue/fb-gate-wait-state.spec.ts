@@ -4,12 +4,12 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { copyRepo, git, gitEnv } from '../../../modules/testkit/git.ts'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { HAS_TOOLS, spawnDone } from './fixtures/merge-queue-fakes.ts'
+import { copyRepo, git, gitEnv } from '../../../../modules/testkit/git.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { HAS_TOOLS, spawnDone } from '../../tests/fixtures/merge-queue-fakes.ts'
 
 // 머지 전 검사를 메모리 모델로 돌린다. git 은 임시 저장소의 실제 git 이다
-const RUNNER = fileURLToPath(new URL('./fixtures/gate-memory-run.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../../tests/fixtures/gate-memory-run.ts', import.meta.url))
 const MERGE = 'b'.repeat(40)
 const PASSED = [{ name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2020-01-01T00:00:00Z' }]
 const RUNNING = [{ name: 'Tests', status: 'IN_PROGRESS' }]

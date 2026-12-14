@@ -10,11 +10,11 @@ import { once } from 'node:events'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { peek, reclaimDead } from '../scripts/lib/owner-lock.ts'
-import { claimFile, claimPrs, refusal, releaseByToken, releaseClaim, sweepClaims, takeClaim } from '../scripts/lib/queue/pr-claim.ts'
-import { identity } from '../scripts/lib/process.ts'
+import { peek, reclaimDead } from '../owner-lock.ts'
+import { claimFile, claimPrs, refusal, releaseByToken, releaseClaim, sweepClaims, takeClaim } from './pr-claim.ts'
+import { identity } from '../process.ts'
 
-const HOLDER = fileURLToPath(new URL('./fixtures/claim-holder.ts', import.meta.url))
+const HOLDER = fileURLToPath(new URL('../../../tests/fixtures/claim-holder.ts', import.meta.url))
 
 function dir(t: TestContext): string {
   const made = mkdtempSync(join(tmpdir(), 'pr-claim-'))

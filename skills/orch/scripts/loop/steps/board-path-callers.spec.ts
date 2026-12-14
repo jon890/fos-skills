@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { readBoard, registerBoard } from '../scripts/lib/board/board.ts'
-import { collectStages, movementSettings } from '../scripts/lib/advance/movement.ts'
-import { context, initialState } from '../scripts/loop/steps/context.ts'
-import type { StepContext } from '../scripts/loop/steps/context.ts'
-import { syncBoard } from '../scripts/loop/steps/board.ts'
-import { raceWrites } from './fixtures/board-write-race.ts'
-import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
+import { readBoard, registerBoard } from '../../lib/board/board.ts'
+import { collectStages, movementSettings } from '../../lib/advance/movement.ts'
+import { context, initialState } from './context.ts'
+import type { StepContext } from './context.ts'
+import { syncBoard } from './board.ts'
+import { raceWrites } from '../../../tests/fixtures/board-write-race.ts'
+import { writeNodeBin } from '../../../tests/fixtures/merge-queue-fakes.ts'
 
 let repo: string
 let chosen: string
@@ -37,7 +37,7 @@ afterEach(() => {
   rmSync(repo, { recursive: true, force: true })
 })
 function cli(script: string, args: string[] = []) {
-  return spawnSync(process.execPath, [fileURLToPath(new URL(`../scripts/${script}.ts`, import.meta.url)), ...args], { cwd: repo, env: process.env, encoding: 'utf8' })
+  return spawnSync(process.execPath, [fileURLToPath(new URL(`../../../scripts/${script}.ts`, import.meta.url)), ...args], { cwd: repo, env: process.env, encoding: 'utf8' })
 }
 function board(items: Record<string, unknown>[]) { writeFileSync(chosen, JSON.stringify({ items })) }
 function items() { return JSON.parse(readFileSync(chosen, 'utf8')).items }
@@ -225,7 +225,7 @@ for (const command of ['release']) {
     const row = (id: string) => ({ id, status: 'doing', pr: '#7', ...(command === 'release' ? { stages: 'release=1' } : {}), details: ['1. 구현 #7', '남은 일: 옛 줄'] })
     board([row('a'), row('b')])
     process.env.ORCH_OUTPUT = 'short'
-    process.env.NODE_OPTIONS = `--import ${new URL('./fixtures/board-write-race-preload.ts', import.meta.url).href}`
+    process.env.NODE_OPTIONS = `--import ${new URL('../../../tests/fixtures/board-write-race-preload.ts', import.meta.url).href}`
     const done = cli(`board/board-${command}`, ['--repo', repo, ...(command === 'release' ? ['--pr', '7'] : [])])
     assert.equal(done.status, 1, done.stderr)
     assert.match(done.stdout, /BOARD a stale/)

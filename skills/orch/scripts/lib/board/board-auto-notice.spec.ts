@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { git } from '../../../modules/testkit/git.ts'
-import { autoNoticeLine, notifyAuto, type AutoRecord } from '../scripts/lib/board/board-auto-notice.ts'
+import { git } from '../../../../../modules/testkit/git.ts'
+import { autoNoticeLine, notifyAuto, type AutoRecord } from './board-auto-notice.ts'
 
 let root: string
 let repo: string

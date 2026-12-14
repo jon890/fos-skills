@@ -8,19 +8,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { CONFIG_KEYS } from '../scripts/core/config-keys.ts'
-import { docOf } from '../scripts/core/config-schema.ts'
-import type { Section } from '../scripts/core/config.ts'
-import { readKeys } from '../scripts/core/config-zone.ts'
-import { repoDistribute } from '../scripts/core/distribute.ts'
-import { ConfigError } from '../scripts/lib/config.ts'
-import type { Config } from '../scripts/lib/config.ts'
-import { eventTimeoutSec } from '../scripts/lib/coordinator/events.ts'
-import { issuesConfig } from '../scripts/lib/board/issues.ts'
-import { configuredLayers, knowledgeSettings } from '../scripts/lib/records/knowledge.ts'
-import { reviewSources } from '../scripts/lib/usage/routing-log.ts'
-import { readonlyTools } from '../scripts/lib/advance/step-checks.ts'
-import { checkPluginUpdates } from '../scripts/loop/lifecycle.ts'
+import { CONFIG_KEYS } from './config-keys.ts'
+import { docOf } from './config-schema.ts'
+import type { Section } from './config.ts'
+import { readKeys } from './config-zone.ts'
+import { repoDistribute } from './distribute.ts'
+import { ConfigError } from '../lib/config.ts'
+import type { Config } from '../lib/config.ts'
+import { eventTimeoutSec } from '../lib/coordinator/events.ts'
+import { issuesConfig } from '../lib/board/issues.ts'
+import { configuredLayers, knowledgeSettings } from '../lib/records/knowledge.ts'
+import { reviewSources } from '../lib/usage/routing-log.ts'
+import { readonlyTools } from '../lib/advance/step-checks.ts'
+import { checkPluginUpdates } from '../loop/lifecycle.ts'
 
 const SMALL = ['hooks', 'plugin', 'review', 'feedback', 'routing', 'worker', 'issues', 'distribute', 'knowledge'] as const
 const saved = { ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
@@ -108,7 +108,7 @@ test('표의 value 기본값은 실제 읽는 함수가 쓰는 값과 같다', (
 
 test('show --all 과 참고 파일이 읽는 설명, 기본값, null 설명은 옮기기 전 글자 그대로다', () => {
   // fixtures 파일은 옮기기 전 검사표(KEYS)의 doc 을 그대로 떠 둔 것이다. 키 순서도 show --all 의 행 순서라 함께 본다
-  const before = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/config-zone-small-docs.json', import.meta.url)), 'utf8')) as Record<string, Record<string, unknown>>
+  const before = JSON.parse(readFileSync(fileURLToPath(new URL('../../tests/fixtures/config-zone-small-docs.json', import.meta.url)), 'utf8')) as Record<string, Record<string, unknown>>
   for (const section of SMALL) {
     assert.deepEqual(Object.keys(CONFIG_KEYS[section]), Object.keys(before[section]), section)
     for (const key of Object.keys(before[section])) assert.deepEqual(docOf(section as Section, key), before[section][key], `${section}.${key}`)

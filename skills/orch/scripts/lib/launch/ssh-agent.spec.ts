@@ -1,12 +1,12 @@
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
-import { configureSshAgent, sshCommandFor, shellSshAgentLines } from '../scripts/lib/launch/ssh-agent.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { configureSshAgent, sshCommandFor, shellSshAgentLines } from './ssh-agent.ts'
+import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
 
 // 전역 설정과 작성자를 고정한다. 프로세스가 파일마다 나뉘어 다른 파일에 새지 않는다.
 const GIT_ENV: Record<string, string> = {

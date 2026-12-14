@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { COMMANDS } from '../scripts/lib/commands.ts'
-import { bundleVersion, currentBundle, ownBundle, staleBundleWarning } from '../scripts/lib/bundle.ts'
+import { COMMANDS } from './commands.ts'
+import { bundleVersion, currentBundle, ownBundle, staleBundleWarning } from './bundle.ts'
 
-const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))
+const SCRIPTS = fileURLToPath(new URL('..', import.meta.url))
 let root: string, config: string, old: string, current: string
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'orch-bundle-')))

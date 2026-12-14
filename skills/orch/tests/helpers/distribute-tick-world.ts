@@ -14,8 +14,8 @@ import { claimMarker, fakeGhState, git, ISSUE, KEY } from './claims-fake-gh.ts'
 export const FAKE_GH = fileURLToPath(new URL('./claims-fake-gh.ts', import.meta.url))
 export const FAKE_ORCA = fileURLToPath(new URL('./handoff-fake-orca.ts', import.meta.url))
 export const DRIVER = fileURLToPath(new URL('./distribute-driver.ts', import.meta.url))
-const HANDOFF = fileURLToPath(new URL('../scripts/board/board-handoff.ts', import.meta.url))
-export const DOCTOR = new URL('../scripts/doctor/orch-doctor.ts', import.meta.url).href
+const HANDOFF = fileURLToPath(new URL('../../scripts/board/board-handoff.ts', import.meta.url))
+export const DOCTOR = new URL('../../scripts/doctor/orch-doctor.ts', import.meta.url).href
 export const SLUG = 'jon890/fos-skills'
 export const A = { id: 'env-a', name: '개인 맥', environment: 'mac-a', coordinator: 'term_aaaa', device: 'DEVICE-A' }
 export const B = { id: 'env-b', name: '회사 맥', environment: 'mac-b', coordinator: 'term_bbbb', device: 'DEVICE-B' }

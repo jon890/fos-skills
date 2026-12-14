@@ -6,12 +6,12 @@ import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import {
   allShards, boardLines, DAY_MS, DEFAULT_TEST_TIMES, judge, mergeShards, parseJunit, parseRecord, parseRunTestsSummary, prune, testTimesSettings, topFiles, weeklyText,
-} from '../scripts/core/test-times.ts'
-import type { TestTimesSettings, TimesRecord } from '../scripts/core/test-times.ts'
-import { ConfigError } from '../scripts/core/config.ts'
-import { problems } from '../scripts/core/config-schema.ts'
+} from './test-times.ts'
+import type { TestTimesSettings, TimesRecord } from './test-times.ts'
+import { ConfigError } from './config.ts'
+import { problems } from './config-schema.ts'
 
-const fixture = (name: string) => readFileSync(new URL(`./fixtures/test-times/${name}`, import.meta.url), 'utf8')
+const fixture = (name: string) => readFileSync(new URL(`../../tests/fixtures/test-times/${name}`, import.meta.url), 'utf8')
 const NOW = Date.parse('2026-12-06T12:00:00Z')
 const S: TestTimesSettings = { ...DEFAULT_TEST_TIMES, workflow: 'ci.yml' }
 

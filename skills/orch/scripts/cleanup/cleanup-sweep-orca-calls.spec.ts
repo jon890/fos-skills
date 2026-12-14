@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { calls, exists, fx, git, runSweep, squashMerge, worktree } from './fixtures/cleanup-sweep.ts'
+import { calls, exists, fx, git, runSweep, squashMerge, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
 
 function shareWorkers(): void {
   const dir = join(fx.tmp, 'tick')

@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { READERS, sessionTokens } from '../scripts/lib/usage/session-tokens.ts'
-import { claudeProjectName } from '../scripts/lib/usage/tokens-claude.ts'
-import { codexTokenFactor, measureCodexFactor, readCodexFactor } from '../scripts/lib/usage/codex-token-factor.ts'
+import { READERS, sessionTokens } from './session-tokens.ts'
+import { claudeProjectName } from './tokens-claude.ts'
+import { codexTokenFactor, measureCodexFactor, readCodexFactor } from './codex-token-factor.ts'
 
 const KEYS = ['HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ORCA_CODEX_ACCOUNTS', 'ORCA_CLAUDE_PROFILES', 'GROK_HOME', 'ORCH_DIR', 'GIT_CEILING_DIRECTORIES']
 let dir: string

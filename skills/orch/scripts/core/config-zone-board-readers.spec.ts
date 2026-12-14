@@ -5,14 +5,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { autoAdvanceOf } from '../scripts/core/auto-advance.ts'
-import { CONFIG_KEYS } from '../scripts/core/config-keys.ts'
-import { docOf, knownPath, problems } from '../scripts/core/config-schema.ts'
-import { ConfigError } from '../scripts/core/config.ts'
-import type { Config } from '../scripts/core/config.ts'
-import { boardSettingsFromConfig, DEFAULT_STEPS } from '../scripts/core/milestones.ts'
-import { taskAdapterOf } from '../scripts/core/task-adapters.ts'
-import { waitEventsOf } from '../scripts/core/wait-events.ts'
+import { autoAdvanceOf } from './auto-advance.ts'
+import { CONFIG_KEYS } from './config-keys.ts'
+import { docOf, knownPath, problems } from './config-schema.ts'
+import { ConfigError } from './config.ts'
+import type { Config } from './config.ts'
+import { boardSettingsFromConfig, DEFAULT_STEPS } from './milestones.ts'
+import { taskAdapterOf } from './task-adapters.ts'
+import { waitEventsOf } from './wait-events.ts'
 
 const DOORAY = { adapter: 'dooray', web_url: 'https://nhn.dooray.com/', project: 'p' }
 
@@ -99,7 +99,7 @@ test('null 은 board 의 모든 키에서 옮기기 전처럼 거절한다', () 
 
 test('show --all 의 board 설명과 기본값은 옮기기 전 글자 그대로이고 하위 경로 판정도 같다', () => {
   // fixtures 파일은 옮기기 전 검사표(KEYS)의 doc 을 그대로 떠 둔 것이다. 키 순서도 show --all 의 행 순서라 함께 본다
-  const before = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/config-zone-pr4-docs.json', import.meta.url)), 'utf8')) as Record<string, Record<string, unknown>>
+  const before = JSON.parse(readFileSync(fileURLToPath(new URL('../../tests/fixtures/config-zone-pr4-docs.json', import.meta.url)), 'utf8')) as Record<string, Record<string, unknown>>
   assert.deepEqual(Object.keys(CONFIG_KEYS.board), Object.keys(before.board))
   for (const key of Object.keys(before.board)) assert.deepEqual(docOf('board', key), before.board[key], key)
   assert.equal(knownPath(['board', 'task', 'adapter']), 'known')

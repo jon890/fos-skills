@@ -5,9 +5,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { classify, doneSteps, isoTime, noPrInstruction, prDecisionOf } from '../scripts/lib/spec/completion.ts'
-import { recordLaunch } from '../scripts/lib/launch/launched.ts'
-import { reviewPrOfDispatch } from '../scripts/lib/review/review.ts'
+import { classify, doneSteps, isoTime, noPrInstruction, prDecisionOf } from './completion.ts'
+import { recordLaunch } from '../launch/launched.ts'
+import { reviewPrOfDispatch } from '../review/review.ts'
 
 type Json = Record<string, unknown>
 

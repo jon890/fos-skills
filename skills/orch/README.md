@@ -159,12 +159,12 @@ PR 생성은 사용자가 미리 허락한 경우에만 worker 에게 맡기고,
 ## 코드 구조와 동작 보존 검사
 
 입력 값으로 결과를 정하는 함수는 `scripts/core/`, 파일, 프로세스, 외부 명령을 다루는 함수는 `scripts/lib/` 와 명령 파일에 둔다.
-기존 lib import 경로는 계속 쓸 수 있다. 선택 이유는 [ADR-028](../../docs/adr/028-orch-core-layer.md), 허용 의존과 금지 접근은 [경계 검사](tests/core-boundary.spec.ts)가 소유한다.
+기존 lib import 경로는 계속 쓸 수 있다. 선택 이유는 [ADR-028](../../docs/adr/028-orch-core-layer.md), 허용 의존과 금지 접근은 [경계 검사](tests/structure/core-boundary.spec.ts)가 소유한다.
 
 구조를 고친 뒤에는 바꾼 함수의 테스트와 함께 아래 검사를 실행한다. `core-values.spec.ts` 는 가짜 실행 파일 없이 값만으로 확인한다.
 
 ```bash
-node scripts/run-tests.ts skills/orch/tests/core-boundary.spec.ts skills/orch/tests/core-dedup.spec.ts skills/orch/tests/core-values.spec.ts
+node scripts/run-tests.ts skills/orch/tests/structure/core-boundary.spec.ts skills/orch/tests/structure/core-dedup.spec.ts skills/orch/scripts/core/core-values.spec.ts
 node skills/orch/tests/fixtures/golden-run.ts
 ```
 

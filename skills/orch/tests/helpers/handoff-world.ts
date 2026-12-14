@@ -9,16 +9,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { judgeClaims } from '../scripts/lib/distribution/claims.ts'
-import { readRecords, writeRecord } from '../scripts/lib/distribution/handoff-records.ts'
+import { judgeClaims } from '../../scripts/lib/distribution/claims.ts'
+import { readRecords, writeRecord } from '../../scripts/lib/distribution/handoff-records.ts'
 import { claimMarker, fakeGhState, git, ISSUE, KEY } from './claims-fake-gh.ts'
-import { POLICY } from './fixtures/multi-mac.ts'
+import { POLICY } from '../fixtures/multi-mac.ts'
 
 const FAKE_GH = fileURLToPath(new URL('./claims-fake-gh.ts', import.meta.url))
 const FAKE_ORCA = fileURLToPath(new URL('./handoff-fake-orca.ts', import.meta.url))
-const SCRIPT = fileURLToPath(new URL('../scripts/board/board-handoff.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('../../scripts/board/board-handoff.ts', import.meta.url))
 export const ADDRESS_DRIVER = fileURLToPath(new URL('./address-notice-driver.ts', import.meta.url))
-export const BOARD = fileURLToPath(new URL('../../../extensions/work-board/bin/board.ts', import.meta.url))
+export const BOARD = fileURLToPath(new URL('../../../../extensions/work-board/bin/board.ts', import.meta.url))
 // coordinator 는 실제처럼 터미널 handle, device 는 Orca 가 다른 맥 메시지의 보낸 쪽 뒤에 붙이는 장치 이름이다
 export const A = { id: 'env-a', name: '개인 맥', environment: 'mac-a', coordinator: 'term_aaaa', device: 'DEVICE-A' }
 export const B = { id: 'env-b', name: '회사 맥', environment: 'mac-b', coordinator: 'term_bbbb', device: 'DEVICE-B' }

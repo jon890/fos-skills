@@ -1,9 +1,9 @@
 // 단가표(references/model-prices.md) 판독과 비용 계산(core/task-cost.ts). 계약은 docs/features/smart-routing/design.md 의 「단가표」 다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { canonicalModel } from '../scripts/core/model-names.ts'
-import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost } from '../scripts/core/task-cost.ts'
-import { parseModelPrices, readModelPrices } from '../scripts/lib/usage/model-prices.ts'
+import { canonicalModel } from '../../core/model-names.ts'
+import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost } from '../../core/task-cost.ts'
+import { parseModelPrices, readModelPrices } from './model-prices.ts'
 
 const TABLE = '# x\n\n## 단가\n\n| 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 | 확인한 날 | 출처 |\n| --- | --- | --- | --- | --- | --- | --- |\n' +
   '| `claude-opus-5-5` | 4 | 20 | 0.2 | 5 | 2026-11-06 | a |\n| `gpt-6.2-sol` | 2 | 10 | 0.1 | - | 2026-11-27 | b |\n| `half` | 1 |  | 0.1 | - | 2026-12-12 | c |\n'

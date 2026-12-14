@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { registerRun } from '../scripts/lib/coordinator/loop.ts'
-import { notifyRun, setNoticeOwner } from '../scripts/lib/coordinator/run-notice.ts'
-import { migrateLegacyNotices } from '../scripts/cleanup/legacy-notices.ts'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { registerRun } from './loop.ts'
+import { notifyRun, setNoticeOwner } from './run-notice.ts'
+import { migrateLegacyNotices } from '../../cleanup/legacy-notices.ts'
 
 const ok = JSON.stringify({ ok: true, result: { message: { id: 'm' } } })
 test('STEP-READY 는 제목과 본문을 나누고 같은 Run 의 다른 저장소 알림은 억제하지 않는다', t => {

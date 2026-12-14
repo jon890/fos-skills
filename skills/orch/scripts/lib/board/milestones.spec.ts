@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { ConfigError } from '../scripts/lib/config.ts'
+import { ConfigError } from '../config.ts'
 import {
   boardSettings,
   DEFAULT_STEPS,
@@ -18,9 +18,9 @@ import {
   specSteps,
   stagesOf,
   stagesText,
-} from '../scripts/lib/board/milestones.ts'
-import type { Stages } from '../scripts/lib/board/milestones.ts'
-import { advanceOps, mergedOps, opArgs, prMergeOps } from '../scripts/lib/board/board-ops.ts'
+} from './milestones.ts'
+import type { Stages } from './milestones.ts'
+import { advanceOps, mergedOps, opArgs, prMergeOps } from './board-ops.ts'
 
 // 동작을 명령 꼴 글로 바꿔 기대값을 읽기 쉽게 둔다
 const advanceCommands = (...given: Parameters<typeof advanceOps>) => { const got = advanceOps(...given); return { cmds: got.ops.map(opArgs), done: got.done } }

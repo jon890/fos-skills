@@ -4,11 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { boardHold } from '../scripts/core/auto-merge.ts'
-import { readBoard } from '../scripts/lib/board/board.ts'
+import { boardHold } from '../../core/auto-merge.ts'
+import { readBoard } from './board.ts'
 
 // 작업 보고와 수정 요청 보내기를 GitHub 포트의 메모리 모델로 돌리는 같은 프로세스 실행기
-const RUNNER = join(import.meta.dirname, 'fixtures/github-memory-main.ts')
+const RUNNER = join(import.meta.dirname, '../../../tests/fixtures/github-memory-main.ts')
 const BEFORE = 'a'.repeat(40)
 const AFTER = 'b'.repeat(40)
 const MANUAL = { text: '머지 보류: 배포 창 대기', done: false }
@@ -54,7 +54,7 @@ process.stdout.write(JSON.stringify({ ok: true, result }))
       GITHUB_MEMORY: memoryFile, FAKE_GH_CALLS: ghArgv }
     const pr = { headRefName: env.FAKE_BRANCH, headRefOid: env.FAKE_HEAD, state: 'OPEN', url: 'https://github.com/o/r/pull/42' }
     writeFileSync(memoryFile, JSON.stringify({ state: { prs: { 42: pr } } }))
-    const done = spawnSync(process.execPath, [RUNNER, join(import.meta.dirname, '../scripts/worker', script), ...args], { cwd: repo, encoding: 'utf8', env })
+    const done = spawnSync(process.execPath, [RUNNER, join(import.meta.dirname, '../../../scripts/worker', script), ...args], { cwd: repo, encoding: 'utf8', env })
     // 포트를 거치지 않은 gh 호출은 없어야 한다
     assert.equal(existsSync(ghArgv) ? readFileSync(ghArgv, 'utf8') : '', '')
     return done

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
-import { type Row, branches, calls, exists, fx, git, gone, has, hook, idleShell, lacks, mergedWorkerWithTerminal, remoteBranches, runSweep, runSweepFull, save, squashMerge, worktree } from './fixtures/cleanup-sweep.ts'
+import { type Row, branches, calls, exists, fx, git, gone, has, hook, idleShell, lacks, mergedWorkerWithTerminal, remoteBranches, runSweep, runSweepFull, save, squashMerge, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
 
 type TakeOver = { row?: Row; entry?: Row; child?: boolean; otherRun?: boolean }
 

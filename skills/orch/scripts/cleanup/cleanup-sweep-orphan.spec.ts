@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { fakeBin } from '../../../modules/testkit/fake-bin.ts'
-import { recordLaunch } from '../scripts/lib/launch/launched.ts'
-import { calls, exists, fx, gone, has, lacks, runSweep, squashMerge, worktree } from './fixtures/cleanup-sweep.ts'
+import { fakeBin } from '../../../../modules/testkit/fake-bin.ts'
+import { recordLaunch } from '../lib/launch/launched.ts'
+import { calls, exists, fx, gone, has, lacks, runSweep, squashMerge, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
 
 function launch(name: string, directory: string): void {
   recordLaunch(fx.repo, { dispatch: `dispatch-${name}`, branch: name, worktree: directory, run: 'old', terminal: null })

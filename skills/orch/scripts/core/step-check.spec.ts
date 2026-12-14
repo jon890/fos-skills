@@ -1,7 +1,7 @@
 // core/step-check.ts 의 확인 명령 허용 판정(보안 경계), 통과 판정, 재시도 시간을 표로 본다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { STEP_CHECK_INTERVAL_MS, STEP_CHECK_WINDOW_MS, checkCommand, checkPassed, checkWindow, splitWords } from '../scripts/core/step-check.ts'
+import { STEP_CHECK_INTERVAL_MS, STEP_CHECK_WINDOW_MS, checkCommand, checkPassed, checkWindow, splitWords } from './step-check.ts'
 
 const TOOLS = ['curl', 'jq']
 

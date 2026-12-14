@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-export const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))
+export const SCRIPTS = fileURLToPath(new URL('../../scripts', import.meta.url))
 export let repo: string
 export let file: string
 beforeEach(() => {

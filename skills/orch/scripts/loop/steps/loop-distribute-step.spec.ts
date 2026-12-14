@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
-import { distributeStep } from '../scripts/loop/steps/distribute.ts'
-import type { StepContext, StepState } from '../scripts/loop/steps/context.ts'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { fakeBin, type FakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { distributeStep } from './distribute.ts'
+import type { StepContext, StepState } from './context.ts'
 
 let repo: string, bin: FakeBin
 const saved = { ...process.env }

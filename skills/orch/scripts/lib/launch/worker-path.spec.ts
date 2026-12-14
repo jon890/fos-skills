@@ -5,9 +5,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { LAUNCHER_MARK } from '../scripts/lib/commands.ts'
-import { checkWorkerOrch, installedLauncherDir, workerShellPath } from '../scripts/lib/launch/worker-path.ts'
-import { workerPathWithOrch } from './fixtures/worker-orch.ts'
+import { LAUNCHER_MARK } from '../commands.ts'
+import { checkWorkerOrch, installedLauncherDir, workerShellPath } from './worker-path.ts'
+import { workerPathWithOrch } from '../../../tests/fixtures/worker-orch.ts'
 
 let tmp: string
 beforeEach(() => {

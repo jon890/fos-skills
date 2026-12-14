@@ -7,12 +7,12 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmS
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { makeFixture, type Fixture } from './fixtures/multi-mac.ts'
+import { makeFixture, type Fixture } from '../../../tests/fixtures/multi-mac.ts'
 
-const GUARD = fileURLToPath(new URL('../scripts/lib/multi-mac', import.meta.url))
-const ENV_HOOK = fileURLToPath(new URL('../hooks/multi-mac-env.ts', import.meta.url))
-const CHECK = fileURLToPath(new URL('../scripts/lib/multi-mac/multi-mac-check.ts', import.meta.url))
-const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
+const GUARD = import.meta.dirname
+const ENV_HOOK = fileURLToPath(new URL('../../../hooks/multi-mac-env.ts', import.meta.url))
+const CHECK = fileURLToPath(new URL('./multi-mac-check.ts', import.meta.url))
+const ROOT = fileURLToPath(new URL('../../../../../', import.meta.url))
 
 describe('orca 래퍼', () => {
   let fx: Fixture

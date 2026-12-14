@@ -4,9 +4,9 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { boardReadySteps } from '../scripts/lib/advance/step-ready.ts'
-import { collectStages } from '../scripts/lib/advance/movement.ts'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { boardReadySteps } from './step-ready.ts'
+import { collectStages } from './movement.ts'
 
 function setup(t: TestContext) {
   const saved = { ...process.env }, repo = tempDir('lib-step-ready-', t)

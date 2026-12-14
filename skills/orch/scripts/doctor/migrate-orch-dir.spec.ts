@@ -14,15 +14,15 @@ import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { fire } from '../scripts/lib/coordinator/events.ts'
-import { spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
-import type { Done } from './fixtures/merge-queue-fakes.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { fire } from '../lib/coordinator/events.ts'
+import { spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/doctor/migrate-orch-dir.ts', import.meta.url))
-const ORCH_PATHS = fileURLToPath(new URL('../scripts/paths/orch_paths.ts', import.meta.url))
-const CONFIG_ENTRY = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
-const OWN_SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./migrate-orch-dir.ts', import.meta.url))
+const ORCH_PATHS = fileURLToPath(new URL('../paths/orch_paths.ts', import.meta.url))
+const CONFIG_ENTRY = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
+const OWN_SCRIPTS = fileURLToPath(new URL('..', import.meta.url))
 
 const FAKE_ORCA = `const fs = require('node:fs')
 if (process.env.FAKE_ORCA_FAILS === '1') process.exit(1)

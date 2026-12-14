@@ -1,17 +1,17 @@
-// lib/pr/merge-readiness.ts 의 값 읽기만 본다. 조건의 뜻은 core-merge-readiness.spec.ts 가 본다
+// lib/pr/merge-readiness.ts 의 값 읽기만 본다. 조건의 뜻은 core/merge-readiness.spec.ts 가 본다
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { fakeRun } from '../../../modules/testkit/fake-run.ts'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { checkReadiness, defaultThreadsCmd } from '../scripts/lib/pr/merge-readiness.ts'
-import type { PrTarget } from '../scripts/lib/pr/merge-readiness.ts'
-import { withGitHub } from '../scripts/lib/github/port.ts'
-import { emptyMemoryState, MemoryGitHub } from './fixtures/github-memory-model.ts'
-import type { PrFacts } from '../scripts/lib/github/port.ts'
-import { withRun } from '../scripts/lib/proc.ts'
-import { diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from '../scripts/lib/pr/pr-files.ts'
+import { fakeRun } from '../../../../../modules/testkit/fake-run.ts'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { checkReadiness, defaultThreadsCmd } from './merge-readiness.ts'
+import type { PrTarget } from './merge-readiness.ts'
+import { withGitHub } from '../github/port.ts'
+import { emptyMemoryState, MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
+import type { PrFacts } from '../github/port.ts'
+import { withRun } from '../proc.ts'
+import { diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from './pr-files.ts'
 
 const HEAD = 'a'.repeat(40)
 process.env.ORCH_GH_CACHE = '0'

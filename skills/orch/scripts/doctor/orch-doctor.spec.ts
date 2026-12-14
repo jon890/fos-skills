@@ -3,7 +3,7 @@
 // 핸들러와 설정은 작업 디렉터리(임시 폴더)의 .orch/ 에 둔다.
 
 import assert from 'node:assert/strict'
-import { render as renderFeedback } from '../scripts/lib/records/feedback.ts'
+import { render as renderFeedback } from '../lib/records/feedback.ts'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,20 +12,20 @@ import { createServer } from 'node:net'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { copyRepo, git as templateGit, GIT_ISOLATION, templateRepo } from '../../../modules/testkit/git.ts'
-import type { Repo } from '../../../modules/testkit/git.ts'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { cleanupDoctorTemp } from './fixtures/doctor-temp-cleanup.ts'
-import { scriptServer } from './fixtures/script-server.ts'
-import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
-import { sshCommandFor } from '../scripts/lib/launch/ssh-agent.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { copyRepo, git as templateGit, GIT_ISOLATION, templateRepo } from '../../../../modules/testkit/git.ts'
+import type { Repo } from '../../../../modules/testkit/git.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { cleanupDoctorTemp } from '../../tests/fixtures/doctor-temp-cleanup.ts'
+import { scriptServer } from '../../tests/fixtures/script-server.ts'
+import { FAKE_CODEX_HOOKS_BODY } from '../../tests/fixtures/fake-codex-hooks.ts'
+import { sshCommandFor } from '../lib/launch/ssh-agent.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/doctor/orch-doctor.ts', import.meta.url))
-const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/orch-doctor-run.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./orch-doctor.ts', import.meta.url))
+const FUNCTION_RUNNER = fileURLToPath(new URL('../../tests/fixtures/orch-doctor-run.ts', import.meta.url))
 // 호출은 파일마다 하나 띄운 서버에서 돈다. 진입점 계약을 보는 테스트만 spawn 이나 cli 로 실제 실행한다
 const server = scriptServer(FUNCTION_RUNNER)
-const LAUNCHER = fileURLToPath(new URL('../../../bin/orch', import.meta.url))
+const LAUNCHER = fileURLToPath(new URL('../../../../bin/orch', import.meta.url))
 // 안내 줄의 앞 낱말. beforeEach 가 표지 있는 실행기를 PATH 에 두므로 orch 다(lib/commands.ts 의 orchWord)
 const WORD = 'orch'
 
@@ -1092,7 +1092,7 @@ describe('저장소 판정', () => {
   })
 
   test('지금 틀의 공통 지시서 사본에는 은퇴 문구 경고를 내지 않는다', () => {
-    write(join(tmp, '.orch', 'specs', 'spec-common.md'), readFileSync(fileURLToPath(new URL('../templates/spec-common.md', import.meta.url)), 'utf8'))
+    write(join(tmp, '.orch', 'specs', 'spec-common.md'), readFileSync(fileURLToPath(new URL('../../templates/spec-common.md', import.meta.url)), 'utf8'))
     const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /^(?:DRAFT-CI-RETIRED|RETIRED-TEXT|HANDOFF-RETIRED) /m)
@@ -1278,7 +1278,7 @@ describe('저장소 판정', () => {
     assert.equal(doctor(['--skip-version', '--skip-questions', '--skill-dir', skill]).stdout, 'OK-SCRIPTS 0\n')
     write(join(dir, 'broken.md'), '# 머리가 없다\n')
     // ai-analysis 의 .orch/study/candidates.md 를 2026-11-01 에 복사한 것이다. 원본은 고치지 않는다
-    write(join(dir, 'candidates.md'), readFileSync(fileURLToPath(new URL('./fixtures/study/candidates.md', import.meta.url)), 'utf8'))
+    write(join(dir, 'candidates.md'), readFileSync(fileURLToPath(new URL('../../tests/fixtures/study/candidates.md', import.meta.url)), 'utf8'))
     const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, 'OK-SCRIPTS 0\n')

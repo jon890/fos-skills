@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { waiterPids } from '../scripts/lib/coordinator/waiters.ts'
+import { waiterPids } from './waiters.ts'
 
 let dir: string
 const saved = process.env.PS

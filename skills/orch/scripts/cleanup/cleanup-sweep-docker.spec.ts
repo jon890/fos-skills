@@ -1,12 +1,12 @@
-// cleanup/steps/docker.ts 의 Docker 자원 정리를 본다. 판정의 세부는 lib-docker.spec.ts 가 본다.
+// cleanup/steps/docker.ts 의 Docker 자원 정리를 본다. 판정의 세부는 docker.spec.ts 가 본다.
 // 가짜 실행 파일, 상태와 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다. 여기서는 docker 만 상태를 가진 가짜로 바꾼다.
 
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
-import { linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { fx, has, runSweep, runSweepFull } from './fixtures/cleanup-sweep.ts'
+import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { fx, has, runSweep, runSweepFull } from '../../tests/fixtures/cleanup-sweep.ts'
 
 let dockerState: string
 

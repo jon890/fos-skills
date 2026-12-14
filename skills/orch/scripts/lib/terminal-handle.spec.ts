@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { orca, orcaJson } from '../scripts/lib/orca.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { orca, orcaJson } from './orca.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
 
 let dir: string
 let saved: NodeJS.ProcessEnv

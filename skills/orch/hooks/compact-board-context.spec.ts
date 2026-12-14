@@ -9,7 +9,7 @@ import { applyAdd, emptyFile } from '../scripts/core/approvals.ts'
 import { fakeBin, linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { git } from '../../../modules/testkit/git.ts'
 
-const hook = fileURLToPath(new URL('../hooks/compact-board-context.ts', import.meta.url))
+const hook = fileURLToPath(new URL('./compact-board-context.ts', import.meta.url))
 const run = 'run_test'
 const coordinator = 'term_coord'
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
@@ -44,7 +44,7 @@ function fixture(t: TestContext) {
 }
 
 test('compact 이벤트를 코디네이터 문맥에 연결한다', () => {
-  const config = JSON.parse(readFileSync(new URL('../hooks/hooks.json', import.meta.url), 'utf8'))
+  const config = JSON.parse(readFileSync(new URL('./hooks.json', import.meta.url), 'utf8'))
   const entry = config.hooks.SessionStart.find((group: { matcher: string }) => group.matcher === 'compact')
   assert.ok(entry?.hooks.some((handler: { command: string }) => handler.command.includes('compact-board-context.ts')))
 })

@@ -9,14 +9,14 @@ import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/worker/worker-report.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./worker-report.ts', import.meta.url))
 const SHA = 'b'.repeat(40)
 // send 는 인자를 한 줄로 기록하고 FAKE_SEND_OUT 을 낸다
 const FAKE_ORCA = `#!/usr/bin/env bash
 for a in "$@"; do printf '[%s]' "$a" >> "$FAKE_LOG"; done; echo >> "$FAKE_LOG"
 echo "$FAKE_SEND_OUT"; printf '%s\\n' "\${FAKE_SEND_STDERR:-}" >&2; exit "\${FAKE_SEND_RC:-0}"
 `
-const RUNNER = fileURLToPath(new URL('./fixtures/github-memory-main.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../../tests/fixtures/github-memory-main.ts', import.meta.url))
 const SENT = '{"ok":true,"result":{"message":{"id":"msg_r"}}}'
 const PASSIVE = '{"ok":true,"result":{"recordedOnTask":"task_1","dispatchId":"ctx_1","next":"Recorded as passive progress note on task task_1; NOT delivered as mail and did not wake your coordinator."}}'
 

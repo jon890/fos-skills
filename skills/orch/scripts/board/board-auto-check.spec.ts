@@ -6,9 +6,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
+import { writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
 
-const script = fileURLToPath(new URL('../scripts/board/auto-check.ts', import.meta.url))
+const script = fileURLToPath(new URL('./auto-check.ts', import.meta.url))
 function setup(t: { after(fn: () => void): void }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'auto-check-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -35,7 +35,7 @@ function setup(t: { after(fn: () => void): void }) {
     const result = spawnSync(process.execPath, [entry, ...args], { cwd, encoding: 'utf8', env: { ...process.env,
       ORCH_DIR: join(repo, '.orch'), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'), ORCH_GH_CACHE: '0',
       ORCH_MACHINE_DIR: join(root, 'machine'),
-      ORCH_SCRIPTS_DIR: fileURLToPath(new URL('../scripts', import.meta.url)), ORCH_OUTPUT: '', ...extraEnv,
+      ORCH_SCRIPTS_DIR: fileURLToPath(new URL('..', import.meta.url)), ORCH_OUTPUT: '', ...extraEnv,
     } })
     return { ...result, first: result.stdout.trim().split('\n')[0] }
   }
@@ -51,7 +51,7 @@ test('통과는 읽기만 하고 진입점에서는 판정 줄만 보인다', t 
   assert.equal(r.first, 'AUTO-OK a 2 계획: docs/plan')
   assert.equal(readFileSync(c.board, 'utf8'), before)
   assert.equal(existsSync(join(c.repo, '.orch/state/step-launches.jsonl')), false)
-  const entry = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
+  const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
   const short = c.run(['board', 'auto-check', 'a', '--run', 'R'], c.repo, entry)
   assert.equal(short.status, 0, short.stderr)
   assert.equal(short.stdout.trim(), r.first)

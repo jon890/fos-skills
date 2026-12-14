@@ -6,8 +6,8 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { readRecords } from '../scripts/lib/distribution/handoff-records.ts'
-import { BOARD, handoff, syncA, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog } from './handoff-world.ts'
+import { readRecords } from '../lib/distribution/handoff-records.ts'
+import { BOARD, handoff, syncA, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog } from '../../tests/helpers/handoff-world.ts'
 
 describe('넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을 push 한다', () => {
   test('항목에 브랜치가 다른 worker 가 함께 있으면 그 브랜치의 변경도 push 하고 요약에 브랜치 이름을 적는다', () => {

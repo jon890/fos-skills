@@ -1,8 +1,8 @@
 // 다른 세션 PR 의 기능 폴더와 단계 판정(core/feature-link.ts). 파일 목록과 본문만 넣는 표 테스트다
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bodyFolders, featureFolders, linkStages, linkVerdict, type LinkInput } from '../scripts/core/feature-link.ts'
-import { featureLinkOp, opArgs, redesignOp } from '../scripts/lib/board/board-ops.ts'
+import { bodyFolders, featureFolders, linkStages, linkVerdict, type LinkInput } from './feature-link.ts'
+import { featureLinkOp, opArgs, redesignOp } from '../lib/board/board-ops.ts'
 
 const F = 'docs/features/demo'
 const input = (part: Partial<LinkInput>): LinkInput => ({ finalFiles: [], commitFiles: [], body: '', ...part })

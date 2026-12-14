@@ -5,9 +5,9 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { exists, fx, git, gone, has, lacks, runSweep, runSweepFull } from './fixtures/cleanup-sweep.ts'
-import { recordLaunch } from '../scripts/lib/launch/launched.ts'
-import { VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from '../scripts/lib/cleanup/verify-records.ts'
+import { exists, fx, git, gone, has, lacks, runSweep, runSweepFull } from '../../tests/fixtures/cleanup-sweep.ts'
+import { recordLaunch } from '../lib/launch/launched.ts'
+import { VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from '../lib/cleanup/verify-records.ts'
 
 const HOUR = 60 * 60 * 1000
 

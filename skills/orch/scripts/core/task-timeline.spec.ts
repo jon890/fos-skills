@@ -1,7 +1,7 @@
 // 작업 하나의 처리 로그(smart-routing 스펙 REQ13).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { timeline } from '../scripts/core/task-timeline.ts'
+import { timeline } from './task-timeline.ts'
 
 const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
 const sol = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }

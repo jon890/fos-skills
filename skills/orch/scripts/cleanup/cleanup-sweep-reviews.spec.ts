@@ -5,8 +5,8 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { branches, fx, git, has, lacks, runSweep } from './fixtures/cleanup-sweep.ts'
-import { recordLaunch } from '../scripts/lib/launch/launched.ts'
+import { branches, fx, git, has, lacks, runSweep } from '../../tests/fixtures/cleanup-sweep.ts'
+import { recordLaunch } from '../lib/launch/launched.ts'
 
 // 원격에 PR head 를 올리고(refs/pull/<n>/head) 그 커밋을 돌려준다. fetch 는 하지 않는다
 function prHead(n: number): string {

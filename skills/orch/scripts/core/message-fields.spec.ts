@@ -3,9 +3,9 @@
 // `check --full --json` 과 `inbox --full --json` 은 from_handle, to_handle, thread_id, created_at, sequence 가 있다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { classify } from '../scripts/core/completion.ts'
-import { unanswered } from '../scripts/core/questions.ts'
-import { payloadOf, recipientOf, senderOf, subjectOf, threadOf } from '../scripts/core/message-fields.ts'
+import { classify } from './completion.ts'
+import { unanswered } from './questions.ts'
+import { payloadOf, recipientOf, senderOf, subjectOf, threadOf } from './message-fields.ts'
 
 const status = (rows: Record<string, unknown>[], i = 0) => (rows[i].completionVerification as { status?: string } | undefined)?.status
 const SHA = 'a'.repeat(40)

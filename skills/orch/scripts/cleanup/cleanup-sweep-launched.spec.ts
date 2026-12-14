@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { chmodSync, existsSync, mkdirSync, rmSync, utimesSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { type Row, branches, calls, exists, fx, git, gone, has, lacks, runSweep, runSweepFull, save, squashMerge, worktree } from './fixtures/cleanup-sweep.ts'
+import { type Row, branches, calls, exists, fx, git, gone, has, lacks, runSweep, runSweepFull, save, squashMerge, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
 
 type Own = { record?: boolean | Row; status?: string; state?: string; otherTerminal?: boolean; detail?: string }
 
@@ -75,8 +75,8 @@ else { const r = require('node:child_process').spawnSync(${JSON.stringify(origin
     mkdirSync(join(fx.repo, '.orch', 'hooks'), { recursive: true })
     writeFileSync(join(fx.repo, '.orch', 'hooks', 'after-cleanup.ts'), `import { writeFileSync, symlinkSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'called')`)
     save()
-    const finish = fileURLToPath(new URL('../scripts/queue/finish-pr.ts', import.meta.url))
-    const sweep = fileURLToPath(new URL('../scripts/cleanup/cleanup-sweep.ts', import.meta.url))
+    const finish = fileURLToPath(new URL('../queue/finish-pr.ts', import.meta.url))
+    const sweep = fileURLToPath(new URL('./cleanup-sweep.ts', import.meta.url))
     const argv = command === 'finish'
       ? [finish, '1', '--repo', fx.repo, '--poll-interval', '0.01', '--merge-timeout', '0.005', '--deploy-timeout', '0.005']
       : [sweep, '--repo', fx.repo, '--apply', '--wait', '0', '--poll-interval', '0.01']
@@ -121,7 +121,7 @@ const result = args[1] === 'send'
 console.log(JSON.stringify({ ok: true, result }))
 `)
     chmodSync(fake, 0o755)
-    const script = fileURLToPath(new URL('../scripts/worker/send-to-worker.ts', import.meta.url))
+    const script = fileURLToPath(new URL('../worker/send-to-worker.ts', import.meta.url))
     const sent = spawnSync(process.execPath, [script, '--dispatch', 'ctx_old', '--spec', spec], {
       env: { ...fx.env, ORCA: fake, ORCH_DIR: join(fx.repo, '.orch') }, encoding: 'utf8',
     })

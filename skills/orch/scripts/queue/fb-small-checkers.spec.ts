@@ -8,9 +8,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/queue/reserve-migration.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./reserve-migration.ts', import.meta.url))
 
 let tmp: string
 let repo: string

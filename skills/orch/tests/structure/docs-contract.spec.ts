@@ -8,12 +8,12 @@ import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { readTtl } from '../scripts/lib/github/gh-budget.ts'
-import { openPrSnapshotArgs } from '../scripts/lib/github/gh-open-prs.ts'
-import { COMMANDS } from '../scripts/lib/commands.ts'
-import { ADVANCE_REASONS } from '../scripts/core/auto-advance.ts'
+import { readTtl } from '../../scripts/lib/github/gh-budget.ts'
+import { openPrSnapshotArgs } from '../../scripts/lib/github/gh-open-prs.ts'
+import { COMMANDS } from '../../scripts/lib/commands.ts'
+import { ADVANCE_REASONS } from '../../scripts/core/auto-advance.ts'
 
-const ORCH = fileURLToPath(new URL('..', import.meta.url))
+const ORCH = fileURLToPath(new URL('../..', import.meta.url))
 const read = (...parts: string[]) => readFileSync(join(ORCH, ...parts), 'utf8')
 
 test('자동 진행 표시와 거절 이유, 코디네이터의 다음 단계 처리는 문서와 같다', () => {

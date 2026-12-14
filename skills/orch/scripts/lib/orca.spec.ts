@@ -1,12 +1,12 @@
-import { workerRows } from '../scripts/lib/worker/workers.ts'
+import { workerRows } from './worker/workers.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { orca, orcaBin, orcaJson, orcaJsonOrThrow, closeTerminal, repoVisibility, repoVisibilityActions, withFull } from '../scripts/lib/orca.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import type { FakeBin } from './fixtures/fake-bin.ts'
+import { orca, orcaBin, orcaJson, orcaJsonOrThrow, closeTerminal, repoVisibility, repoVisibilityActions, withFull } from './orca.ts'
+import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import type { FakeBin } from '../../tests/fixtures/fake-bin.ts'
 
 let dir: string
 let fake: FakeBin

@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { groupLive, killGroup, liveInGroup, run, RunDeadline, runAsync, runGroup, runInherit, scriptCommand, withRunDeadline } from '../scripts/lib/proc.ts'
-import type { RunResult } from '../scripts/lib/proc.ts'
-import { alive } from '../scripts/lib/process.ts'
+import { groupLive, killGroup, liveInGroup, run, RunDeadline, runAsync, runGroup, runInherit, scriptCommand, withRunDeadline } from './proc.ts'
+import type { RunResult } from './proc.ts'
+import { alive } from './process.ts'
 
 const NODE = process.execPath
 
@@ -213,7 +213,7 @@ describe('scriptCommand', () => {
 })
 
 describe('execCommand', () => {
-  const PROC = fileURLToPath(new URL('../scripts/lib/proc.ts', import.meta.url))
+  const PROC = fileURLToPath(new URL('./proc.ts', import.meta.url))
 
   // execCommand 를 부르는 node 를 띄운다. 바꾸지 못하면 execCommand 가 낸 코드로 끝난다
   function exec(argv: string[]) {
@@ -276,7 +276,7 @@ describe('runGroup', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'run-group-stop-'))
     t.after(() => rmSync(tmp, { recursive: true, force: true }))
     const pidFile = join(tmp, 'pgid')
-    const proc = fileURLToPath(new URL('../scripts/lib/proc.ts', import.meta.url))
+    const proc = fileURLToPath(new URL('./proc.ts', import.meta.url))
     // 손자는 TERM 을 무시하고 출력을 돌려 셸이 끝나도 남는다
     const ignore = join(tmp, 'ignore.sh')
     writeFileSync(ignore, "trap '' TERM\nsleep 30\n")

@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { openPrSnapshotArgs } from '../scripts/lib/github/gh-open-prs.ts'
-import { run } from '../scripts/lib/proc.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { openPrSnapshotArgs } from './gh-open-prs.ts'
+import { run } from '../proc.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
 
-const module = fileURLToPath(new URL('../scripts/lib/github/gh.ts', import.meta.url))
+const module = fileURLToPath(new URL('./gh.ts', import.meta.url))
 const row = (number: number, headRefName: string, baseRefName: string) => ({
   number, headRefName, baseRefName, title: `PR ${number}`, url: `https://github.com/o/r/pull/${number}`,
 })

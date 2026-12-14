@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { ConfigError } from '../scripts/lib/config.ts'
+import { ConfigError } from '../config.ts'
 import {
   collectWorkers,
   DEFAULT_IDLE_MIN,
@@ -22,9 +22,9 @@ import {
   stalledStages,
   tailHash,
   worktreeState,
-} from '../scripts/lib/advance/movement.ts'
-import type { WorkerVerdict } from '../scripts/lib/advance/movement.ts'
-import type { StageOptions } from '../scripts/core/movement.ts'
+} from './movement.ts'
+import type { WorkerVerdict } from './movement.ts'
+import type { StageOptions } from '../../core/movement.ts'
 
 type Json = Record<string, unknown>
 

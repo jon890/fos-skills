@@ -7,8 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { privateWordsLines } from '../scripts/doctor/orch-doctor.ts'
-import type { Visibility } from '../scripts/lib/private-words.ts'
+import { privateWordsLines } from '../doctor/orch-doctor.ts'
+import type { Visibility } from './private-words.ts'
 import {
   commentRows,
   devicePolicyPath,
@@ -26,7 +26,7 @@ import {
   repoVisibility,
   textFindings,
   VISIBILITY_TTL_MS,
-} from '../scripts/lib/private-words.ts'
+} from './private-words.ts'
 
 const WORD = 'example-secret'
 const DEVICE = 'Fake-Device-MBP'

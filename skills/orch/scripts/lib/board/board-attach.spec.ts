@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, afterEach, test } from 'node:test'
-import { registerBoard } from '../scripts/lib/board/board.ts'
-import { boardWriteSeam } from '../scripts/lib/board/board-file.ts'
-import type { BoardOp } from '../../../modules/work-board/ops.ts'
-import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
-import { recordHistory } from '../scripts/lib/launch/launch-history.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { registerBoard } from './board.ts'
+import { boardWriteSeam } from './board-file.ts'
+import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
+import { writeNodeBin } from '../../../tests/fixtures/merge-queue-fakes.ts'
+import { recordHistory } from '../launch/launch-history.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
 
 let repo: string, file: string, spec: string, saved: NodeJS.ProcessEnv
 beforeEach(() => {

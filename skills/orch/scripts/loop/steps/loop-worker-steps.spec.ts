@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { workerSteps } from '../scripts/loop/steps/board.ts'
-import { recordHistory } from '../scripts/lib/launch/launch-history.ts'
+import { workerSteps } from './board.ts'
+import { recordHistory } from '../../lib/launch/launch-history.ts'
 
 test('worker_done 의 steps= 와 PR 없는 지시서를 dispatch 별로 모은다', (t) => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'loop-worker-steps-')))

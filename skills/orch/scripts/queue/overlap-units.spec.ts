@@ -8,11 +8,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { groupMap, judge as judgeRaw, parseSharedGroup, unitOf, verdictText } from '../scripts/core/overlap.ts'
-import type { JudgeOptions } from '../scripts/core/overlap.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { groupMap, judge as judgeRaw, parseSharedGroup, unitOf, verdictText } from '../core/overlap.ts'
+import type { JudgeOptions } from '../core/overlap.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/queue/overlap_units.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./overlap_units.ts', import.meta.url))
 const SHARED = '^(modules/common/|build\\.gradle$|\\.github/)'
 const DOCS = ['docs/*', '*.md']
 

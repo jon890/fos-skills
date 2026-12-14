@@ -6,14 +6,14 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
-import { continueNote, STOP_LIMIT, stoppedNote } from '../scripts/lib/worker/continue-worker.ts'
-import { recordLaunch } from '../scripts/lib/launch/launched.ts'
-import { launchHistory, recordHistory } from '../scripts/lib/launch/launch-history.ts'
-import { bodyOf, sendOrca, type SendOrca } from './send-orca-fake.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { fakeBin, type FakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { continueNote, STOP_LIMIT, stoppedNote } from '../lib/worker/continue-worker.ts'
+import { recordLaunch } from '../lib/launch/launched.ts'
+import { launchHistory, recordHistory } from '../lib/launch/launch-history.ts'
+import { bodyOf, sendOrca, type SendOrca } from '../../tests/helpers/send-orca-fake.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/worker/continue-worker.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./continue-worker.ts', import.meta.url))
 let repo: string, orca: FakeBin, gh: FakeBin, send: SendOrca, env: NodeJS.ProcessEnv
 const saved = { ...process.env }
 const result = (value: unknown) => JSON.stringify({ ok: true, result: value })

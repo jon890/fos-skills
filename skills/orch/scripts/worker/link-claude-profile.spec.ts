@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { COPY_FILES, missingItems, pickSource, selectedProfile, selectedReadiness, stamp } from '../scripts/lib/accounts/claude-profile.ts'
+import { COPY_FILES, missingItems, pickSource, selectedProfile, selectedReadiness, stamp } from '../lib/accounts/claude-profile.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/worker/link-claude-profile.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./link-claude-profile.ts', import.meta.url))
 
 let tmp: string
 let root: string

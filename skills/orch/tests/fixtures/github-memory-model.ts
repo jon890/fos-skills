@@ -4,7 +4,7 @@
 //   - 결과를 틱에 알린다(recordGhNetworkResult). 연결 실패면 다음 호출부터 건너뛴다.
 //   - 머지 전 검사(withGhRetryableErrors) 안이면 연결 실패는 GhOffline, 한도는 GhRateLimit 으로 던진다.
 // 응답 캐시는 흉내 내지 않는다. 실패 값의 command 는 gh 구현이 부를 명령줄(ghArgv)이다.
-// 테스트만 이 파일을 import 한다(tests/github-port-static.spec.ts 가 본다).
+// 테스트만 이 파일을 import 한다(tests/structure/github-port-static.spec.ts 가 본다).
 
 import { GH_TICK_SKIPPED, ghResource, ghRetryable, GhOffline, throwOnGhRateLimit } from '../../scripts/lib/github/gh-call.ts'
 import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../../scripts/lib/github/gh-tick.ts'

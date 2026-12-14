@@ -5,12 +5,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { machineProblems } from '../scripts/core/machine-config.ts'
-import { machineConfigLines } from '../scripts/doctor/orch-doctor.ts'
-import { admitLaunch, editLaunchWaits, launchWaits, type LaunchRequest } from '../scripts/lib/launch/launch-queue.ts'
-import { earlierWaiter, publishWaiting, TURN_STALE_MS } from '../scripts/lib/machine/launch-turn.ts'
-import { slotMax, workerMax } from '../scripts/lib/machine/machine-config.ts'
-import { reserveWorker, thresholds } from '../scripts/lib/machine/machine-capacity.ts'
+import { machineProblems } from '../../core/machine-config.ts'
+import { machineConfigLines } from '../../doctor/orch-doctor.ts'
+import { admitLaunch, editLaunchWaits, launchWaits, type LaunchRequest } from '../launch/launch-queue.ts'
+import { earlierWaiter, publishWaiting, TURN_STALE_MS } from './launch-turn.ts'
+import { slotMax, workerMax } from './machine-config.ts'
+import { reserveWorker, thresholds } from './machine-capacity.ts'
 
 let root: string
 let config: string

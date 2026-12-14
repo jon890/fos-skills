@@ -4,11 +4,11 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { isRatioCycle, LIMIT_UNKNOWN, limitShares, resetCuts, type Cycle, type ShareRecord } from '../scripts/core/limit-share.ts'
-import { NO_PRICE } from '../scripts/core/task-cost.ts'
-import { parseModelPrices } from '../scripts/lib/usage/model-prices.ts'
-import { combineCycles, cycleKey, mergeReadings, readLimitCycles, recordLimitCycles } from '../scripts/lib/usage/limit-cycles.ts'
-import { limitCyclesDue, markLimitCyclesAttempt } from '../scripts/loop/steps/limit-cycles.ts'
+import { isRatioCycle, LIMIT_UNKNOWN, limitShares, resetCuts, type Cycle, type ShareRecord } from './limit-share.ts'
+import { NO_PRICE } from './task-cost.ts'
+import { parseModelPrices } from '../lib/usage/model-prices.ts'
+import { combineCycles, cycleKey, mergeReadings, readLimitCycles, recordLimitCycles } from '../lib/usage/limit-cycles.ts'
+import { limitCyclesDue, markLimitCyclesAttempt } from '../loop/steps/limit-cycles.ts'
 
 const prices = parseModelPrices('## 단가\n| 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 |\n| --- | --- | --- | --- | --- |\n| `claude-opus-5-5` | 1 | 0 | 0 | 0 |\n| `gpt-6.2-sol` | 1 | 0 | 0 | - |\n')
 const M = 1_000_000

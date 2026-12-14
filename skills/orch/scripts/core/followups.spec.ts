@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   dueFollowups, followupLine, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups, upsertFollowup,
-} from '../scripts/core/followups.ts'
-import type { Followup } from '../scripts/core/followups.ts'
+} from './followups.ts'
+import type { Followup } from './followups.ts'
 
 const AT = '2026-11-20T01:00:00.000Z'
 const entry = (pr: number, deploy: Followup['deploy'] = 'success') => ({ pr, title: `제목 ${pr}`, text: `배포 후 smoke ${pr}`, merge_commit: 'a'.repeat(40), deploy })

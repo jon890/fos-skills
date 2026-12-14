@@ -8,7 +8,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '../scripts')
+const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '../../scripts')
 
 // PR1, PR2 영역. 다음 영역 PR 이 이 목록을 넓힌다. 훅은 scripts 기준 경로(../hooks/)로 적는다
 const AREA = [
@@ -69,7 +69,7 @@ describe('GitHub 포트 영역의 정적 검사', () => {
   })
 
   test('운영 스크립트와 훅은 테스트의 메모리 모델을 import 하지 않는다', () => {
-    const memory = fileURLToPath(new URL('./fixtures/github-memory-model.ts', import.meta.url))
+    const memory = fileURLToPath(new URL('../fixtures/github-memory-model.ts', import.meta.url))
     const importers = [...tsFiles(SCRIPTS), ...tsFiles(join(SCRIPTS, '../hooks'))].filter((file) => [...readFileSync(file, 'utf8').matchAll(/(?:import|export)[^'"]*from\s*['"](\.[^'"]+)['"]/g)]
       .some((match) => resolve(dirname(file), match[1]) === memory))
     assert.deepEqual(importers.map((file) => relative(SCRIPTS, file)), [])

@@ -5,14 +5,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { CONFIG_KEYS } from '../scripts/core/config-keys.ts'
-import { rawSection } from '../scripts/core/config-zone.ts'
-import { docOf, knownPath, problems } from '../scripts/core/config-schema.ts'
-import { ConfigError } from '../scripts/core/config.ts'
-import type { Config } from '../scripts/core/config.ts'
-import { FINISH_KEYS, FINISH_OPTIONS } from '../scripts/core/finish-options.ts'
-import { boardSettingsFromConfig } from '../scripts/core/milestones.ts'
-import { finishSettings } from '../scripts/queue/finish-pr.ts'
+import { CONFIG_KEYS } from './config-keys.ts'
+import { rawSection } from './config-zone.ts'
+import { docOf, knownPath, problems } from './config-schema.ts'
+import { ConfigError } from './config.ts'
+import type { Config } from './config.ts'
+import { FINISH_KEYS, FINISH_OPTIONS } from './finish-options.ts'
+import { boardSettingsFromConfig } from './milestones.ts'
+import { finishSettings } from '../queue/finish-pr.ts'
 
 // 설정 오류의 한 꼴(설정 파일의 <경로> 는 <이유>: <값>)
 function throwsAt(fn: () => unknown, path: string, value: string): void {
@@ -88,7 +88,7 @@ test('설정 키 목록은 표에서 오고 finish-pr 옵션 이름과 짝이 �
 })
 
 test('show --all 의 finish 설명과 기본값은 옮기기 전 글자 그대로이고 하위 경로 판정도 같다', () => {
-  const before = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/config-zone-pr4-docs.json', import.meta.url)), 'utf8')) as Record<string, Record<string, unknown>>
+  const before = JSON.parse(readFileSync(fileURLToPath(new URL('../../tests/fixtures/config-zone-pr4-docs.json', import.meta.url)), 'utf8')) as Record<string, Record<string, unknown>>
   assert.deepEqual(Object.keys(CONFIG_KEYS.finish), Object.keys(before.finish))
   for (const key of Object.keys(before.finish)) assert.deepEqual(docOf('finish', key), before.finish[key], key)
   assert.equal(knownPath(['finish', 'run']), 'known')

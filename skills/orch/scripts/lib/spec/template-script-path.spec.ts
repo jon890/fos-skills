@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { ruleBodies } from '../scripts/lib/spec/common-rules.ts'
+import { ruleBodies } from './common-rules.ts'
 
-const template = readFileSync(new URL('../templates/spec-common.md', import.meta.url), 'utf8')
-const entry = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
-const scripts = fileURLToPath(new URL('../scripts', import.meta.url))
+const template = readFileSync(new URL('../../../templates/spec-common.md', import.meta.url), 'utf8')
+const entry = fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url))
+const scripts = fileURLToPath(new URL('../..', import.meta.url))
 
 // 명령은 주 checkout 의 설정과 orch 폴더를 읽는다. 테스트 실행 위치의 설정이 바뀌어도 결과가 같도록 임시 저장소와 임시 폴더로 돌린다.
 const sandbox = mkdtempSync(join(tmpdir(), 'orch-template-path-'))
@@ -76,7 +76,7 @@ test('공통 지시서는 머지 전 검사 종료 코드 3 에 같은 전경 �
 
 test('자동 리뷰 workflow 를 바꾼 경우 독립 리뷰를 요청한다', () => {
   const policy = ruleBodies(template).get('review-workflow')?.body ?? ''
-  const replying = readFileSync(new URL('../references/replying.md', import.meta.url), 'utf8')
+  const replying = readFileSync(new URL('../../../references/replying.md', import.meta.url), 'utf8')
   for (const text of [policy, replying]) {
     assert.match(text, /workflow/)
     assert.match(text, /Ready 뒤 자동 리뷰를 기다리지 않고 코디네이터에게 독립 리뷰를 요청/)

@@ -6,8 +6,8 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { selectBundle } from '../scripts/lib/install-record.ts'
-import { CASES, layout } from './fixtures/install-records.ts'
+import { selectBundle } from './install-record.ts'
+import { CASES, layout } from '../../tests/fixtures/install-records.ts'
 
 let tmp: string
 beforeEach(() => {

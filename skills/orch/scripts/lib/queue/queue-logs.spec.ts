@@ -5,8 +5,8 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, utimes
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { run } from '../scripts/lib/proc.ts'
-import { lsofOpenedBy, type QueueLogHost, queueLogCandidates, trashRetainedFile } from '../scripts/lib/queue/queue-logs.ts'
+import { run } from '../proc.ts'
+import { lsofOpenedBy, type QueueLogHost, queueLogCandidates, trashRetainedFile } from './queue-logs.ts'
 
 const NOW = Date.parse('2026-10-26T12:00:00Z')
 const HOUR = 3600_000

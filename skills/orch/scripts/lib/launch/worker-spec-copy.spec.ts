@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { copyWorkerSpec, workerSpecLine } from '../scripts/lib/launch/worker-spec-copy.ts'
-import { coordinatorCommandWarning } from '../scripts/lib/spec/spec.ts'
+import { copyWorkerSpec, workerSpecLine } from './worker-spec-copy.ts'
+import { coordinatorCommandWarning } from '../spec/spec.ts'
 
 test('지시서와 공통 지시서, 명시한 커밋 전 파일을 워크트리 안에서 읽는다', () => {
   const root = mkdtempSync(join(tmpdir(), 'worker-spec-copy-'))

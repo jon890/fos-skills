@@ -5,10 +5,10 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { main, replyBatchArgs, Usage } from '../scripts/pr/pr-reply.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { main, replyBatchArgs, Usage } from './pr-reply.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/pr/pr-reply.ts', import.meta.url))
+const SCRIPT = fileURLToPath(new URL('./pr-reply.ts', import.meta.url))
 const SHA = 'a'.repeat(40)
 
 function speak(t: TestContext) {

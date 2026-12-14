@@ -5,9 +5,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { linkBoardPr, prTaskRef, findBoardItems, interimOf, noteLine, prNumbers } from '../scripts/lib/board/board.ts'
-import { intermediateOps, opArgs, rewriteFirst } from '../scripts/lib/board/board-ops.ts'
-import type { BoardOp } from '../../../modules/work-board/ops.ts'
+import { linkBoardPr, prTaskRef, findBoardItems, interimOf, noteLine, prNumbers } from './board.ts'
+import { intermediateOps, opArgs, rewriteFirst } from './board-ops.ts'
+import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
 
 const intermediateCommands = (...given: Parameters<typeof intermediateOps>) => intermediateOps(...given).map(opArgs)
 

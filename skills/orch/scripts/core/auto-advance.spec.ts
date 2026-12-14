@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ADVANCE_REASONS as R, autoAdvanceOf, eventDone, itemBusy, judgeAdvance } from '../scripts/core/auto-advance.ts'
-import type { AdvanceInput, BoardView } from '../scripts/core/auto-advance.ts'
-import { ConfigError } from '../scripts/core/config.ts'
+import { ADVANCE_REASONS as R, autoAdvanceOf, eventDone, itemBusy, judgeAdvance } from './auto-advance.ts'
+import type { AdvanceInput, BoardView } from './auto-advance.ts'
+import { ConfigError } from './config.ts'
 
 test('보드의 완료 사건을 꼬리표와 마일스톤, 머지 기록에서 읽는다', () => {
   const row: BoardView = { pr: ['665'], mergedPr: [], stages: null, steps: [{ number: 1, done: false, tag: { pr: '665', event: 'merge' } }] }

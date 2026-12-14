@@ -3,13 +3,13 @@ import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { candidateOverrideOf, modelPolicies, modelRowIds, riskyGrokChoice, selectionVerdict } from '../scripts/lib/spec/selection.ts'
-import { readLaunch, recordLaunch } from '../scripts/lib/launch/launched.ts'
+import { candidateOverrideOf, modelPolicies, modelRowIds, riskyGrokChoice, selectionVerdict } from './selection.ts'
+import { readLaunch, recordLaunch } from '../launch/launched.ts'
 
 let repo: string
 beforeEach(() => { repo = mkdtempSync(join(tmpdir(), 'selection-')) })
 afterEach(() => { rmSync(repo, { recursive: true, force: true }) })
-const source = readFileSync(join(import.meta.dirname, '..', 'references', 'agent-selection.md'), 'utf8')
+const source = readFileSync(join(import.meta.dirname, '..', '..', '..', 'references', 'agent-selection.md'), 'utf8')
 const sol = 'worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: 계획서가 수정 위치를 정했다.'
 
 test('REQ2: 모델 표의 행마다 적힌 후보 조합을 표 순서대로 읽고 그 조합은 이유만으로 통과한다', () => {

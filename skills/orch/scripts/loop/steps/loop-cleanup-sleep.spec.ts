@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { SLEEP_GAP_MS, sweepVerdict } from '../scripts/loop/steps/cleanup.ts'
+import { SLEEP_GAP_MS, sweepVerdict } from './cleanup.ts'
 
 const MIN = 60_000
 

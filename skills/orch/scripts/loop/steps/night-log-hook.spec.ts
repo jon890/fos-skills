@@ -8,12 +8,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { nightDate, readProgress, recordPath, renderRecord } from '../scripts/lib/records/night-log.ts'
-import { nightLogLines } from '../scripts/doctor/orch-doctor.ts'
-import { nightLogTick } from '../scripts/loop/steps/night-log.ts'
-import { addCandidate } from '../scripts/lib/records/knowledge.ts'
+import { nightDate, readProgress, recordPath, renderRecord } from '../../lib/records/night-log.ts'
+import { nightLogLines } from '../../doctor/orch-doctor.ts'
+import { nightLogTick } from './night-log.ts'
+import { addCandidate } from '../../lib/records/knowledge.ts'
 
-const HOOK = fileURLToPath(new URL('../hooks/night-log-morning.ts', import.meta.url))
+const HOOK = fileURLToPath(new URL('../../../hooks/night-log-morning.ts', import.meta.url))
 const DAY = 86_400_000
 
 let sandbox: string
@@ -235,7 +235,7 @@ describe('정리', () => {
     writeFileSync(join(other, 'a.md'), 'x')
     const old = new Date(Date.now() - 30 * DAY)
     for (const target of [file, join(repo, '.orch', 'night-log'), join(other, 'a.md'), other]) utimesSync(target, old, old)
-    const script = fileURLToPath(new URL('../scripts/cleanup/handoff-cleanup.ts', import.meta.url))
+    const script = fileURLToPath(new URL('../../cleanup/handoff-cleanup.ts', import.meta.url))
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, ORCH_TRASH_ROOT: join(sandbox, 'trash') }
     delete env.ORCH_DIR
     const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, '--repo', repo, '--apply', '--folder-days', '0'], { cwd: repo, encoding: 'utf8', env })

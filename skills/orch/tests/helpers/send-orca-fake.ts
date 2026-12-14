@@ -11,7 +11,7 @@
 //     terminal list                                   terminals 를 적었을 때만 받는다
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { withoutFollowUpTurn } from '../scripts/core/follow-up-turn.ts'
+import { withoutFollowUpTurn } from '../../scripts/core/follow-up-turn.ts'
 
 // show 가 false 면 worker-show 는 inner 가 받는다(테스트가 따로 정한 응답을 쓸 때). receipt 는 send 의 응답 result 다
 export type FakeDispatch = { status?: string; run?: string; worktree?: string; handle?: string; agent?: string; sendFail?: boolean; show?: boolean; receipt?: unknown }

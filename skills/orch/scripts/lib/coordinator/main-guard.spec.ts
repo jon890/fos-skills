@@ -6,17 +6,17 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { inheritOverride, overrideHash, withInProcessChild } from '../scripts/lib/coordinator/main-guard-context.ts'
-import { callerRun, guardWrite, mainDoctorLines } from '../scripts/lib/coordinator/main-guard.ts'
-import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from '../scripts/lib/launch/launched.ts'
-import { recordHistory } from '../scripts/lib/launch/launch-history.ts'
-import { registerRun } from '../scripts/lib/coordinator/loop.ts'
-import { pathOf } from '../scripts/lib/paths.ts'
-import { withRun } from '../scripts/lib/proc.ts'
-import type { RunResult } from '../scripts/lib/proc.ts'
+import { inheritOverride, overrideHash, withInProcessChild } from './main-guard-context.ts'
+import { callerRun, guardWrite, mainDoctorLines } from './main-guard.ts'
+import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from '../launch/launched.ts'
+import { recordHistory } from '../launch/launch-history.ts'
+import { registerRun } from './loop.ts'
+import { pathOf } from '../paths.ts'
+import { withRun } from '../proc.ts'
+import type { RunResult } from '../proc.ts'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'orch-main-guard-')))
-const source = fileURLToPath(new URL('..', import.meta.url))
+const source = fileURLToPath(new URL('../../..', import.meta.url))
 const originalEnv = { ...process.env }
 const orca = join(root, 'orca')
 const state = join(root, 'state.json')
@@ -383,7 +383,7 @@ test('루프 밖에서 만든 표시는 등록된 메인이나 다른 Run 도 �
 
 test('머지 명령의 자식 체인은 바깥 우회 기록과 알림을 한 번만 남긴다', () => {
   const script = join(root, 'override-chain.ts')
-  const module = new URL('../scripts/lib/coordinator/main-guard.ts', import.meta.url).href
+  const module = new URL('./main-guard.ts', import.meta.url).href
   writeFileSync(script, `import { appendFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { guardWrite } from ${JSON.stringify(module)}
@@ -481,8 +481,8 @@ function sharedBoardSync(items: unknown[], env: Record<string, string> = {}) {
   mkdirSync(join(repo, '.orch'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ finish: { board } }))
   settings({ caller: 'main' })
-  const loopModule = new URL('../scripts/lib/coordinator/loop.ts', import.meta.url).href
-  const contextModule = new URL('../scripts/lib/coordinator/main-guard-context.ts', import.meta.url).href
+  const loopModule = new URL('./loop.ts', import.meta.url).href
+  const contextModule = new URL('./main-guard-context.ts', import.meta.url).href
   const script = join(root, `fake-orch-loop-${counter++}.ts`)
   writeFileSync(script, `import { spawnSync } from 'node:child_process'
 import { writeLoop } from ${JSON.stringify(loopModule)}

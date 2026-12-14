@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { check } from '../scripts/lib/guard/guard.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import type { FakeBin } from './fixtures/fake-bin.ts'
+import { check } from './guard.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import type { FakeBin } from '../../../tests/fixtures/fake-bin.ts'
 
-const GUARD = fileURLToPath(new URL('../scripts/lib/guard', import.meta.url))
+const GUARD = import.meta.dirname
 const SHIM = { orca: join(GUARD, 'orca'), gh: join(GUARD, 'gh') }
 
 let tmp: string
@@ -80,7 +80,7 @@ test('코어와 가드가 gh 를 중복 기록하지 않고 가드의 쓰기도 
   const root = join(tmp, 'budget')
   fake.gh.setRules([{ stdout: '{}' }])
   t.after(() => fake.gh.setRules([{ args: ['view'], stdout: 'gh-out\n', code: 3 }, { code: 0 }]))
-  const module = fileURLToPath(new URL('../scripts/lib/github/gh.ts', import.meta.url))
+  const module = fileURLToPath(new URL('../github/gh.ts', import.meta.url))
   const code = `import { gh } from ${JSON.stringify(module)}; process.stdout.write(gh(['pr','view','7'], {cwd:${JSON.stringify(tmp)}}).stdout)`
   const env = { ...process.env, GH: SHIM.gh, ORCH_REAL_GH: fake.gh.path, ORCH_REPO: tmp, ORCH_DIR: root, ORCH_GH_CACHE: '1' }
   const start = fake.gh.calls().length

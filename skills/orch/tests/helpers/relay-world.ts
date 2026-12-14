@@ -2,12 +2,12 @@
 // 원격 인스턴스(B, 사람 없는 인스턴스)와 맥(A)의 `orch relay` 명령, worker 송신을 받는 가짜 orca 덧씌우기(send-orca-fake.ts), 기록 읽기를 더한다. 실제 원격 인스턴스나 다른 맥으로 보내지 않는다.
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { readApprovals } from '../scripts/lib/board/approvals.ts'
-import { readRelays, type RelayRecord } from '../scripts/lib/distribution/relay-records.ts'
+import { readApprovals } from '../../scripts/lib/board/approvals.ts'
+import { readRelays, type RelayRecord } from '../../scripts/lib/distribution/relay-records.ts'
 import { BOARD, handedOver, rawBox, type Mac, type World } from './handoff-world.ts'
 import { sendOrca, type Sent, type SendOrca } from './send-orca-fake.ts'
 
-export const RELAY = fileURLToPath(new URL('../scripts/relay/orch-relay.ts', import.meta.url))
+export const RELAY = fileURLToPath(new URL('../../scripts/relay/orch-relay.ts', import.meta.url))
 export const DECISION = '결정: 캐시 만료 시간\n배경: 오래 두면 낡은 값을 보인다\n선택지:\n- 1시간: 자주 새로 읽는다\n- 1일: 덜 읽는다\n권장: 1시간. 값이 자주 바뀐다'
 
 export type RelayWorld = World & { wtB: string; worker: SendOrca }

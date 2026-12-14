@@ -5,9 +5,9 @@ import { join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { budgetGh, pollSeconds, queuePollSeconds, readTtl } from '../scripts/lib/github/gh-budget.ts'
-import { run } from '../scripts/lib/proc.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
+import { budgetGh, pollSeconds, queuePollSeconds, readTtl } from './gh-budget.ts'
+import { run } from '../proc.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
 
 import { createHash } from 'node:crypto'
 
@@ -143,7 +143,7 @@ test('동시에 시작한 두 프로세스가 같은 조회를 한 번만 실행
   const repo = mkdtempSync(join(tmpdir(), 'gh-concurrent-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   const fake = fakeBin(repo, 'gh', [{ stdout: '{"number":7}' }])
-  const module = fileURLToPath(new URL('../scripts/lib/github/gh.ts', import.meta.url))
+  const module = fileURLToPath(new URL('./gh.ts', import.meta.url))
   const code = `import { gh } from ${JSON.stringify(module)}; process.stdout.write(gh(['pr', 'view', '7'], {cwd: ${JSON.stringify(repo)}}).stdout)`
   const env = { ...process.env, GH: fake.path, ORCH_GH_CACHE: '1', ORCH_DIR: join(repo, '.orch') }
   function child(): Promise<string> {
@@ -233,7 +233,7 @@ test('워크트리끼리는 명시한 PR 캐시를 공유하고 인증값이 다
     assert.equal(done.code, 0, done.stderr)
   }
   const fake = fakeBin(repo, 'gh', [{ stdout: '{"number":7}' }])
-  const module = fileURLToPath(new URL('../scripts/lib/github/gh.ts', import.meta.url))
+  const module = fileURLToPath(new URL('./gh.ts', import.meta.url))
   const invoke = (cwd: string, token: string) => {
     const code = `import { gh } from ${JSON.stringify(module)}; process.stdout.write(gh(['pr','view','7'], {cwd:${JSON.stringify(cwd)}}).stdout)`
     const result = run([process.execPath, '--input-type=module', '-e', code], { env: { GH: fake.path, GH_TOKEN: token, ORCH_GH_CACHE: '1', ORCH_DIR: join(repo, '.orch') } })
@@ -257,7 +257,7 @@ test('호출 수 명령은 UTC 날짜 경계를 넘어 최근 한 시간과 하�
     { time: '2026-01-01T00:29:59Z', command: 'pr list', cacheHit: false },
   ].map((row) => JSON.stringify(row)).join('\n'))
   writeFileSync(join(logs, '2026-01-02.jsonl'), JSON.stringify({ time: '2026-01-02T00:15:00Z', command: 'pr list', cacheHit: true }) + '\n{partial')
-  const module = fileURLToPath(new URL('../scripts/doctor/gh-usage.ts', import.meta.url))
+  const module = fileURLToPath(new URL('../../doctor/gh-usage.ts', import.meta.url))
   const code = `Date.now=()=>Date.parse('2026-01-02T00:30:00Z'); process.argv=['node','gh-usage','--repo',${JSON.stringify(repo)}]; await import(${JSON.stringify(module)})`
   const result = run([process.execPath, '--input-type=module', '-e', code], { env: { ORCH_DIR: join(repo, '.orch') } })
   assert.equal(result.code, 0, result.stderr)

@@ -73,7 +73,7 @@
 //                 줄 번호와 앵커는 떼고 보며, `>`, `--out` 뒤의 출력 파일과 4칸 들여쓴 코드 블록은 보지 않는다.
 //                 스킬 폴더를 옮긴 뒤 공통 지시서의 검사 명령이 없는 파일을 가리켜 worker 마다 같은 실패를 되풀이했다
 //     폴더        담당 경로가 `skills/orch/scripts/<폴더>/` 아래인데 그 폴더가 명령 표(lib/commands.ts 의 GROUPS)의 묶음과
-//                 SCRIPT_BASE_DIRS 밖이다. 묶음은 tests/script-folders.spec.ts 의 폴더 규칙과 같은 원본(GROUPS)에서 읽는다.
+//                 SCRIPT_BASE_DIRS 밖이다. 묶음은 tests/structure/script-folders.spec.ts 의 폴더 규칙과 같은 원본(GROUPS)에서 읽는다.
 //                 폴더 이름에 glob 이 든 담당과 scripts 바로 아래 파일은 보지 않는다. --active 지시서는 보지 않는다.
 //                 담당 `skills/orch/scripts/guard/**` 가 폴더 규칙을 어겨 전체 테스트에서야 실패했다(PR #833, 후보 spec-path-folder-rule).
 //                 경고이고 종료 코드에 넣지 않는다
@@ -267,7 +267,7 @@ const HANDOFF_RETIRED = /(?<![\w-])handoff\//
 const FROM_WORKERS_PATH = /(?<![\w-])from-workers\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
 // 지시서 첨부를 셸 치환으로 적은 경로. worker 사본 복사기(lib/launch/worker-spec-copy.ts)가 풀지 못한다
 const SHELL_SPECS_PATH = /\$\(\s*orch paths root\s*\)["']?\/specs\/[^\s`'"()<]*/g
-// orch scripts 바로 아래에 둘 수 있는 묶음 밖 폴더. 묶음은 tests/script-folders.spec.ts 와 같이 명령 표의 GROUPS 에서 읽는다
+// orch scripts 바로 아래에 둘 수 있는 묶음 밖 폴더. 묶음은 tests/structure/script-folders.spec.ts 와 같이 명령 표의 GROUPS 에서 읽는다
 export const SCRIPT_BASE_DIRS = ['core', 'handlers', 'lib']
 const ORCH_SCRIPTS = 'skills/orch/scripts/'
 

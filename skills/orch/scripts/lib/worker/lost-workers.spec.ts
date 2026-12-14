@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { fakeBin } from './fixtures/fake-bin.ts'
-import { watchLost } from '../scripts/lib/worker/lost-workers.ts'
+import { tempDir } from '../../../../../modules/testkit/temp.ts'
+import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { watchLost } from './lost-workers.ts'
 const env = { ...process.env }
 // 기록이 있는 Run 으로 만든다. 기록이 없으면 첫 판정이라 알리지 않는다.
 function seen(repo: string) {

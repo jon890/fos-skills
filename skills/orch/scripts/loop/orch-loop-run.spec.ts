@@ -4,10 +4,10 @@ import { fileURLToPath } from 'node:url'
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { fakeBin, linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { tempDir } from '../../../modules/testkit/temp.ts'
-import { runProcess } from '../scripts/lib/proc.ts'
-import { statefulRun } from './fixtures/orch-loop-run.ts'
+import { fakeBin, linkBin } from '../../../../modules/testkit/fake-bin.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { runProcess } from '../lib/proc.ts'
+import { statefulRun } from '../../tests/fixtures/orch-loop-run.ts'
 
 test('gh 함수와 실행 파일의 규칙·환경·cwd·기록·종료가 같다', (t) => {
   const dir = tempDir('loop-run-gh-', t)
@@ -124,7 +124,7 @@ process.stdout.write = function (...args) {
   if (once) { once = false; throw new Error('forced-main-error') }
   return write.apply(this, args)
 }`)
-  const results = ['../scripts/loop/orch-loop.ts', './fixtures/orch-loop-run.ts'].map((relative) =>
+  const results = ['../../scripts/loop/orch-loop.ts', '../../tests/fixtures/orch-loop-run.ts'].map((relative) =>
     spawnSync(process.execPath, [fileURLToPath(new URL(relative, import.meta.url)), '--status', '--repo', dir], {
       encoding: 'utf8', env: { ...process.env, ORCH_OUTPUT: 'full', NODE_OPTIONS: `--require=${preload}` },
     }),

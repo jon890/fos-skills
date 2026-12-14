@@ -2,7 +2,7 @@
 // 설계: docs/features/instance-distribution/design.md 의 "책임과 경계" 에서 core/decision-blocks.ts 행.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { decisionBlocks, decisionLines, decisionProblems, hasPreviewLine, MAX_DECISION_BLOCKS, missingAnswers } from '../scripts/core/decision-blocks.ts'
+import { decisionBlocks, decisionLines, decisionProblems, hasPreviewLine, MAX_DECISION_BLOCKS, missingAnswers } from './decision-blocks.ts'
 
 const block = (title: string) => `결정: ${title}\n배경: 지금 정해야 한다\n선택지:\n- 가: 결과\n- 나: 결과\n권장: 가. 이유`
 const noFile = { isFile: () => false }

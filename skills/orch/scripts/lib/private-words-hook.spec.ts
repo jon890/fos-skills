@@ -8,8 +8,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, beforeEach, describe, test } from 'node:test'
-import { installCommitCheck } from '../scripts/lib/launch/commit-check.ts'
-import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { installCommitCheck } from './launch/commit-check.ts'
+import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 const WORD = 'example-secret'
 const DEVICE = 'Fake-Device-MBP'

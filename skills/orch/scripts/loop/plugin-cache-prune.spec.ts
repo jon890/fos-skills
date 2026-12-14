@@ -4,9 +4,9 @@ import { test } from 'node:test'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pruneOldVersions } from '../../machine-cleanup/scripts/delete_plugin_cache.ts'
-import { parseEtime, sessionStarts } from '../../machine-cleanup/scripts/lib/plugin_cache.ts'
-import { updatePlugins, updateSummary, type Prune } from '../scripts/loop/plugin-auto-update.ts'
+import { pruneOldVersions } from '../../../machine-cleanup/scripts/delete_plugin_cache.ts'
+import { parseEtime, sessionStarts } from '../../../machine-cleanup/scripts/lib/plugin_cache.ts'
+import { updatePlugins, updateSummary, type Prune } from './plugin-auto-update.ts'
 
 const SHA = 'a'.repeat(40)
 

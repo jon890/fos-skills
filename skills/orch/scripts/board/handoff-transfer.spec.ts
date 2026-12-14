@@ -6,10 +6,10 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { parseMarker } from '../scripts/lib/distribution/claims.ts'
-import { formatAddress, formatMessage, formatReturnFailed, parseAddress, parseMessage, parseReturnFailed, readRecords, remoteSender, summaryProblem } from '../scripts/lib/distribution/handoff-records.ts'
-import { claimMarker, ISSUE, KEY } from './claims-fake-gh.ts'
-import { A, B, SUMMARY, world, handoff, send, syncB, syncA, items, issue, box, ok, holder } from './handoff-world.ts'
+import { parseMarker } from '../lib/distribution/claims.ts'
+import { formatAddress, formatMessage, formatReturnFailed, parseAddress, parseMessage, parseReturnFailed, readRecords, remoteSender, summaryProblem } from '../lib/distribution/handoff-records.ts'
+import { claimMarker, ISSUE, KEY } from '../../tests/helpers/claims-fake-gh.ts'
+import { A, B, SUMMARY, world, handoff, send, syncB, syncA, items, issue, box, ok, holder } from '../../tests/helpers/handoff-world.ts'
 
 describe('맥 사이 인계', () => {
   test('보내기, 받기, 회신, 원본 정리가 이어지고 다시 돌려도 바뀌지 않는다', () => {

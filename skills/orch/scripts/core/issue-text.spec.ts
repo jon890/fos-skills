@@ -1,8 +1,8 @@
 // 기능 이슈의 글과 판단(core/issue-text.ts)과 설정 issues 절의 검사를 본다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { closeDecision, issueBody, issueLine, issueRef, issueToken, prIssueProblems, repoAllowed, specGoal, specIssueLine, specTitle, specUrl, type CloseInput } from '../scripts/core/issue-text.ts'
-import { problems } from '../scripts/core/config-schema.ts'
+import { closeDecision, issueBody, issueLine, issueRef, issueToken, prIssueProblems, repoAllowed, specGoal, specIssueLine, specTitle, specUrl, type CloseInput } from './issue-text.ts'
+import { problems } from './config-schema.ts'
 
 const SPEC = '# 기능 단위의 일을 이슈로 추적한다\n\n확인: 2026-12-06\n\n## 목표\n\n첫 문장이다. 둘째 문장이다. 셋째 문장은 빠진다.\n\n## 범위\n\n범위 글\n'
 const ISSUE = 'https://github.com/jon890/fos-skills/issues/7'
