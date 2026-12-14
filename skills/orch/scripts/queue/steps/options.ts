@@ -125,6 +125,15 @@ export function parseArgs(argv: string[], command: 'merge' | 'gate' = 'merge'): 
   }
   return validate(o)
 }
+// 정리 인자의 Run(`--run X` 또는 `--run=X`). 없으면 undefined 다. 실행권 메모와 차례 기록(steps/pr.ts 의 turn)이 같은 값을 쓴다
+export function sweepRun(sweepArgs: readonly string[]): string | undefined {
+  for (let i = 0; i < sweepArgs.length; i++) {
+    if (sweepArgs[i] === '--run') return sweepArgs[i + 1] || undefined
+    if (sweepArgs[i].startsWith('--run=')) return sweepArgs[i].slice('--run='.length) || undefined
+  }
+  return undefined
+}
+
 export function validate(o: Options): Options {
   if (o.items.length === 0) throw new Usage('')
   if (!['merge', 'squash', 'rebase'].includes(o.method)) throw new Usage('--method 는 merge, squash, rebase 중 하나다')
