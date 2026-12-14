@@ -1,39 +1,78 @@
+// orch board approval(add, list, cancel, check)을 board-approval.ts 와 진입점(bin/orch.ts)의 main 으로 본다. 프로세스를 띄우지 않는다.
+// Orca 는 규칙 표로 답하는 메모리 가짜(orca 실행기)이고, 저장소 위치를 묻는 git 은 repo-git.ts 가 답한다.
+// 신호 조회 중의 경쟁(다른 세션이 다시 올리거나 미리보기를 고침)은 가짜 Orca 가 inbox 에 답하기 전에 그 변경을 직접 일으켜 본다.
+
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
-import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
-import type { ApprovalFile } from '../core/approvals.ts'
+import { main as generate } from '../../../../export-only-skills/content-preview/scripts/github-preview/generate.ts'
+import { matchRule } from '../../../../modules/testkit/fake-bin.ts'
+import type { FakeRule } from '../../../../modules/testkit/fake-bin.ts'
+import { main as entry } from '../../bin/orch.ts'
+import { freshReference, startScript } from '../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { repoGit } from '../../tests/helpers/repo-git.ts'
+import { applyAdd } from '../core/approvals.ts'
+import type { AddInput, ApprovalFile } from '../core/approvals.ts'
 import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from '../lib/cleanup/folder-retention.ts'
-import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying } from '../lib/board/approvals.ts'
+import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying, previewSha, updateApprovals } from '../lib/board/approvals.ts'
 import type { SelfCheck } from '../lib/board/approvals.ts'
-const script = fileURLToPath(new URL('./board-approval.ts', import.meta.url))
-const cli = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
+import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
+import { main as approval } from './board-approval.ts'
+const SCRIPTS = fileURLToPath(new URL('..', import.meta.url))
 const generator = fileURLToPath(new URL('../../../../export-only-skills/content-preview/scripts/github-preview/generate.ts', import.meta.url))
 // content-preview 생성기가 head 에 넣는 표지를 가진 최소 HTML. post 카드는 이 표지가 있어야 올라간다
 const marked = (body: string) => `<!DOCTYPE html><html><head><meta name="generator" content="content-preview"></head><body>${body}</body></html>`
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 const workers = (handles: string[] = []) => envelope({ workers: handles.map((agentTerminalHandle) => ({ agentTerminalHandle, dispatchId: 'd' })), scope: { source: 'all' }, page: {} })
+// 가짜 Orca 의 실행 파일 이름. ORCA 환경 변수로 주면 lib/orca.ts 가 이 이름으로 부르고, 실행기가 받아 규칙 표로 답한다
+const ORCA = 'fake-orca'
+const answer = (rule: FakeRule | undefined): RunResult => ({ code: rule?.code ?? 0, stdout: rule?.stdout ?? '', stderr: rule?.stderr ?? '', timedOut: false })
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'approval-'))
-  spawnSync('git', ['init', '-q', root])
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'approval-')))
+  mkdirSync(join(root, '.git'))
   // 기본 미리보기는 previews 폴더 안이라 그대로 기록된다. 밖의 미리보기 복사는 아래 별도 테스트가 본다
   const preview = join(root, '.orch/previews/demo/preview.html')
   mkdirSync(join(root, '.orch/previews/demo'), { recursive: true })
   writeFileSync(preview, marked('<p>확인</p>'))
-  const fake = fakeBin(root, 'orca', [{ stdout: workers() }])
-  const env = { ...process.env, ORCH_DIR: join(root, '.orch'), ORCA: fake.path, ORCA_TERMINAL_HANDLE: 'term_c', ORCH_SCRIPTS_DIR: resolve(script, '../..') }
+  freshReference(join(root, '.orch'))
+  // 가짜 Orca: 규칙은 modules/testkit/fake-bin.ts 와 같은 뜻이다(args 가 모두 든 첫 규칙). inbox 를 받으면 before 를 먼저 부른다
+  let rules: FakeRule[] = [{ stdout: workers() }]
+  let beforeInbox: (() => void) | null = null
+  const calls: string[][] = []
+  const fake = {
+    calls: () => calls,
+    setRules: (next: FakeRule[]) => {
+      rules = next
+    },
+    onInbox: (action: () => void) => {
+      beforeInbox = action
+    },
+  }
+  const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
+    if (argv[0] !== ORCA) return repoGit(refuse)(argv, opts)
+    const args = argv.slice(1)
+    calls.push(args)
+    if (beforeInbox && args.includes('inbox')) beforeInbox()
+    return answer(matchRule(rules, args))
+  }
+  const env = { ORCH_DIR: join(root, '.orch'), ORCA, ORCA_TERMINAL_HANDLE: 'term_c', ORCH_SCRIPTS_DIR: SCRIPTS }
   const file = join(root, '.orch/state/approvals.json')
   const read = () => JSON.parse(readFileSync(file, 'utf8')) as ApprovalFile
   const write = (value: ApprovalFile) => writeFileSync(file, JSON.stringify(value))
-  function run(args: string[], entry = script, extra: NodeJS.ProcessEnv = {}) {
-    const result = spawnSync(process.execPath, [entry, ...args, '--repo', root], { cwd: root, env: { ...env, ...extra }, encoding: 'utf8', timeout: 15000 })
-    return { code: result.status, out: result.stdout.trim(), err: result.stderr.trim() }
+  async function call(action: () => Promise<number>, extra: Record<string, string>) {
+    const result = await inProcess(action, { cwd: root, env: { ...env, ...extra }, runner })
+    assert.deepEqual(result.spawned, [])
+    return { code: result.code, out: result.stdout.trim(), err: result.stderr.trim() }
   }
+  // board-approval.ts 의 main 을 부른다
+  const run = (args: string[], extra: Record<string, string> = {}) => call(() => approval([...args, '--repo', root]), extra)
+  // 진입점(bin/orch.ts)의 main 으로 `orch <args>` 를 부른다. 진입점이 고른 스크립트의 main 을 이 프로세스에서 부른다
+  // 진입점 호출은 한 줄에 둔다. check-subcommand-tests.ts 가 한 줄 화살표 도우미를 부르는 곳의 인자를 따라가 하위 명령 확인으로 센다
+  const orch = (args: string[]) => call(() => entry([...args, '--repo', root], startScript), {})
   const add = (id = 'demo', kind = 'post', extra: string[] = []) => run(['add', id, '--title', '제목', '--kind', kind, '--preview', preview, '--run', 'R', ...extra])
   function approve() {
     const data = read()
@@ -46,9 +85,9 @@ function fixture() {
     fake.setRules([{ args: ['inbox'], stdout: envelope({ messages: [{ from_handle: 'term_sender', payload }] }) }, { stdout: workers() }])
     return payload
   }
-  return { root, preview, env, file, fake, read, write, run, add, approve, clean: () => rmSync(root, { recursive: true, force: true }) }
+  return { root, preview, env, file, fake, read, write, run, orch, add, approve, clean: () => rmSync(root, { recursive: true, force: true }) }
 }
-test('종류별 필수 인자, 미리보기 해시와 Run·터미널 저장, 입력 거절', () => {
+test('종류별 필수 인자, 미리보기 해시와 Run·터미널 저장, 입력 거절', async () => {
   const f = fixture()
   try {
     for (const [kind, extra] of [
@@ -58,7 +97,7 @@ test('종류별 필수 인자, 미리보기 해시와 Run·터미널 저장, 입
       ['real', ['--target', '대상', '--change', '변경', '--rollback', '복구']],
       ['command', ['--command', 'echo ok']],
     ] as const) {
-      const result = f.add(kind, kind, [...extra])
+      const result = await f.add(kind, kind, [...extra])
       assert.equal(result.code, 0, result.err)
       assert.match(result.out, new RegExp(`^APPROVAL-ADD ${kind} ${kind} \\d+$`))
       const entry = f.read().entries.at(-1)!
@@ -67,20 +106,20 @@ test('종류별 필수 인자, 미리보기 해시와 Run·터미널 저장, 입
       assert.equal(entry.preview?.path ?? null, kind === 'command' ? null : f.preview)
       if (entry.preview) assert.match(entry.preview.sha256, /^[a-f0-9]{64}$/)
     }
-    const bad = f.add('bad', 'real', ['--target', 'x'])
+    const bad = await f.add('bad', 'real', ['--target', 'x'])
     assert.equal(bad.code, 2)
     assert.match(bad.err, /--change, --rollback/)
-    assert.equal(f.add('bad', 'step').code, 2)
-    const missingKind = f.run(['add', 'bad', '--preview', f.preview, '--run', 'R'])
+    assert.equal((await f.add('bad', 'step')).code, 2)
+    const missingKind = await f.run(['add', 'bad', '--preview', f.preview, '--run', 'R'])
     assert.equal(missingKind.code, 2)
     assert.match(missingKind.err, /--title, --kind/)
-    for (const id of ['a b', 'a:b']) assert.equal(f.add(id).code, 2)
-    assert.equal(f.run(['add', 'c', '--title', '명령', '--kind', 'command', '--command', 'echo x', '--run', 'R'], script, { ORCA_TERMINAL_HANDLE: '' }).code, 1)
+    for (const id of ['a b', 'a:b']) assert.equal((await f.add(id)).code, 2)
+    assert.equal((await f.run(['add', 'c', '--title', '명령', '--kind', 'command', '--command', 'echo x', '--run', 'R'], { ORCA_TERMINAL_HANDLE: '' })).code, 1)
   } finally {
     f.clean()
   }
 })
-test('옛 handoff/ 의 미리보기는 기록하지 않고 옮긴 곳 안내와 함께 2 로 끝난다', () => {
+test('옛 handoff/ 의 미리보기는 기록하지 않고 옮긴 곳 안내와 함께 2 로 끝난다', async () => {
   const f = fixture()
   try {
     const old = join(f.root, '.orch/handoff/pending/wt/decision.md')
@@ -89,7 +128,7 @@ test('옛 handoff/ 의 미리보기는 기록하지 않고 옮긴 곳 안내와 
     const moves = join(f.root, '.orch/state/from-workers-moves.json')
     mkdirSync(join(f.root, '.orch/state'), { recursive: true })
     writeFileSync(moves, JSON.stringify({ migratedAt: 'x', moves: [{ from: old, to: join(f.root, '.orch/from-workers/pending/wt/decision.md'), at: 'x' }] }))
-    const result = f.run(['add', 'q1', '--title', '결정', '--kind', 'spec', '--preview', old, '--run', 'R'])
+    const result = await f.run(['add', 'q1', '--title', '결정', '--kind', 'spec', '--preview', old, '--run', 'R'])
     assert.equal(result.code, 2, result.err)
     assert.equal(result.err, `옛 handoff/ 경로다: ${old}. 옮긴 곳: ${join(f.root, '.orch/from-workers/pending/wt/decision.md')}`)
     assert.equal(existsSync(f.file), false, '카드를 기록하지 않는다')
@@ -98,7 +137,7 @@ test('옛 handoff/ 의 미리보기는 기록하지 않고 옮긴 곳 안내와 
   }
 })
 
-test('표지 없는 post 미리보기는 저장하지 않고 orch 와 같은 설치본의 content-preview 생성기 절대 경로로 만드는 명령을 안내한다', () => {
+test('표지 없는 post 미리보기는 저장하지 않고 orch 와 같은 설치본의 content-preview 생성기 절대 경로로 만드는 명령을 안내한다', async () => {
   const f = fixture()
   try {
     const plain = join(f.root, '.orch/previews/demo/plain.html')
@@ -109,7 +148,7 @@ test('표지 없는 post 미리보기는 저장하지 않고 orch 와 같은 설
     const markdown = join(f.root, '.orch/previews/demo/body.md')
     writeFileSync(markdown, '# 직접 쓴 본문')
     for (const file of [plain, inBody, markdown]) {
-      const result = f.run(['add', 'demo', '--title', '제목', '--kind', 'post', '--preview', file, '--run', 'R'])
+      const result = await f.run(['add', 'demo', '--title', '제목', '--kind', 'post', '--preview', file, '--run', 'R'])
       assert.equal(result.code, 1, file)
       assert.equal(result.out, '')
       assert.equal(result.err.split('\n').length, 1)
@@ -123,20 +162,22 @@ test('표지 없는 post 미리보기는 저장하지 않고 orch 와 같은 설
     f.clean()
   }
 })
-test('content-preview 생성기가 만든 미리보기는 post 카드로 올라간다', () => {
+test('content-preview 생성기가 만든 미리보기는 post 카드로 올라간다', async () => {
   const f = fixture()
   try {
     const out = join(f.root, '.orch/previews/demo/generated.html')
-    const made = spawnSync(process.execPath, [generator, '--type', 'pr', '--repo', 'o/r', '--title', '제목', '--md-file', '-', '--out', out], { input: '본문', encoding: 'utf8', timeout: 15000 })
-    assert.equal(made.status, 0, made.stderr)
-    const result = f.run(['add', 'demo', '--title', '제목', '--kind', 'post', '--preview', out, '--run', 'R'])
+    const body = join(f.root, 'body.md')
+    writeFileSync(body, '본문')
+    const made = await inProcess(() => generate(['--type', 'pr', '--repo', 'o/r', '--title', '제목', '--md-file', body, '--out', out]))
+    assert.equal(made.code, 0, made.stderr)
+    const result = await f.run(['add', 'demo', '--title', '제목', '--kind', 'post', '--preview', out, '--run', 'R'])
     assert.equal(result.code, 0, result.err)
     assert.equal(result.out, 'APPROVAL-ADD demo post 1')
   } finally {
     f.clean()
   }
 })
-test('post 가 아닌 종류는 표지 없는 미리보기도 그대로 받는다', () => {
+test('post 가 아닌 종류는 표지 없는 미리보기도 그대로 받는다', async () => {
   const f = fixture()
   try {
     const plain = join(f.root, '.orch/previews/demo/plan.md')
@@ -146,7 +187,7 @@ test('post 가 아닌 종류는 표지 없는 미리보기도 그대로 받는�
       ['step', ['--item', 'item', '--step', '2']],
       ['real', ['--target', '대상', '--change', '변경', '--rollback', '복구']],
     ] as const) {
-      const result = f.run(['add', kind, '--title', '제목', '--kind', kind, '--preview', plain, '--run', 'R', ...extra])
+      const result = await f.run(['add', kind, '--title', '제목', '--kind', kind, '--preview', plain, '--run', 'R', ...extra])
       assert.equal(result.code, 0, result.err)
       assert.match(result.out, new RegExp(`^APPROVAL-ADD ${kind} ${kind} \\d+$`))
     }
@@ -154,36 +195,36 @@ test('post 가 아닌 종류는 표지 없는 미리보기도 그대로 받는�
     f.clean()
   }
 })
-test('없는 미리보기와 빈 Run 은 저장하지 않고 진입점도 Run 누락을 1로 낸다', () => {
+test('없는 미리보기와 빈 Run 은 저장하지 않고 진입점도 Run 누락을 1로 낸다', async () => {
   const f = fixture()
   try {
-    assert.equal(f.run(['add', 'a', '--title', '제목', '--kind', 'post', '--preview', 'missing', '--run', 'R']).code, 1)
+    assert.equal((await f.run(['add', 'a', '--title', '제목', '--kind', 'post', '--preview', 'missing', '--run', 'R'])).code, 1)
     assert.equal(existsSync(f.file), false)
-    assert.equal(f.run(['add', 'a', '--title', '제목', '--kind', 'post', '--preview', f.preview]).code, 1)
+    assert.equal((await f.run(['add', 'a', '--title', '제목', '--kind', 'post', '--preview', f.preview])).code, 1)
     assert.equal(existsSync(f.file), false)
-    assert.equal(f.run(['board', 'approval', 'add', 'a', '--title', '제목', '--kind', 'post', '--preview', f.preview], cli).code, 1)
+    assert.equal((await f.orch(['board', 'approval', 'add', 'a', '--title', '제목', '--kind', 'post', '--preview', f.preview])).code, 1)
     assert.equal(existsSync(f.file), false)
-    const help = spawnSync(process.execPath, [cli, 'board', 'approval', '--help'], { encoding: 'utf8', env: f.env })
-    assert.equal(help.status, 0)
-    for (const verb of ['add', 'list', 'cancel', 'check']) assert.match(help.stdout, new RegExp(`approval ${verb}`))
-    assert.doesNotMatch(help.stdout, /board sync|approval approve|approval revise/)
+    const help = await f.orch(['board', 'approval', '--help'])
+    assert.equal(help.code, 0)
+    for (const verb of ['add', 'list', 'cancel', 'check']) assert.match(help.out, new RegExp(`approval ${verb}`))
+    assert.doesNotMatch(help.out, /board sync|approval approve|approval revise/)
   } finally {
     f.clean()
   }
 })
-test('잘못된 인자는 Orca 없이 거절하고 worker 조회 실패는 구분해 안내한다', () => {
+test('잘못된 인자는 Orca 없이 거절하고 worker 조회 실패는 구분해 안내한다', async () => {
   const f = fixture()
   try {
     f.fake.setRules([{ code: 1 }])
-    const missing = f.run(['add', 'demo'])
+    const missing = await f.run(['add', 'demo'])
     assert.equal(missing.code, 2)
     assert.match(missing.err, /--title, --kind/)
-    assert.equal(f.run(['add', 'a', '--title', '제목', '--kind', 'post', '--preview', 'missing', '--run', 'R']).code, 1)
-    assert.equal(f.run(['add', 'a', '--title', '제목', '--kind', 'post', '--preview', f.preview]).code, 1)
-    assert.equal(f.run(['add', 'a', '--step', 'bad']).code, 2)
-    assert.equal(f.run(['cancel', 'bad:id']).code, 2)
+    assert.equal((await f.run(['add', 'a', '--title', '제목', '--kind', 'post', '--preview', 'missing', '--run', 'R'])).code, 1)
+    assert.equal((await f.run(['add', 'a', '--title', '제목', '--kind', 'post', '--preview', f.preview])).code, 1)
+    assert.equal((await f.run(['add', 'a', '--step', 'bad'])).code, 2)
+    assert.equal((await f.run(['cancel', 'bad:id'])).code, 2)
     assert.equal(f.fake.calls().length, 0)
-    for (const result of [f.add(), f.run(['cancel', 'demo'])]) {
+    for (const result of [await f.add(), await f.run(['cancel', 'demo'])]) {
       assert.equal(result.code, 1)
       assert.equal(result.err, 'worker 터미널인지 판정하지 못했다. 잠시 뒤 다시 부른다')
     }
@@ -192,36 +233,36 @@ test('잘못된 인자는 Orca 없이 거절하고 worker 조회 실패는 구�
     f.clean()
   }
 })
-test('다시 올리기, 끝난 기록 보존, keep-open, list 와 cancel', () => {
+test('다시 올리기, 끝난 기록 보존, keep-open, list 와 cancel', async () => {
   const f = fixture()
   try {
-    assert.equal(f.add().code, 0)
-    assert.match(f.add('demo', 'post', ['--keep-open']).out, /1 kept$/)
-    assert.match(f.add().out, /2 replaced$/)
+    assert.equal((await f.add()).code, 0)
+    assert.match((await f.add('demo', 'post', ['--keep-open'])).out, /1 kept$/)
+    assert.match((await f.add()).out, /2 replaced$/)
     f.approve()
-    assert.equal(f.add().code, 0)
-    assert.match(f.run(['check', 'demo']).out, /아직 누르지 않음$/)
+    assert.equal((await f.add()).code, 0)
+    assert.match((await f.run(['check', 'demo'])).out, /아직 누르지 않음$/)
     assert.equal(f.read().entries[1].state, 'approved')
     const file = f.read()
     file.entries.at(-1)!.state = 'revise'
     file.entries.at(-1)!.closedAt = new Date().toISOString()
     f.write(file)
-    assert.equal(f.add().code, 0)
-    assert.match(f.run(['board', 'approval', 'list', '--full'], cli).out, /revise v3/)
-    assert.equal(f.add('second').code, 0)
-    assert.equal(f.run(['list']).out.split('\n').length, 2)
-    assert.equal(f.run(['cancel', 'demo', '--reason', 'chat']).out, 'APPROVAL-CANCEL demo')
-    assert.equal(f.run(['list']).out.split('\n').length, 1)
-    assert.equal(f.run(['cancel', 'missing']).code, 1)
+    assert.equal((await f.add()).code, 0)
+    assert.match((await f.orch(['board', 'approval', 'list', '--full'])).out, /revise v3/)
+    assert.equal((await f.add('second')).code, 0)
+    assert.equal((await f.orch(['board', 'approval', 'list'])).out.split('\n').length, 2)
+    assert.equal((await f.orch(['board', 'approval', 'cancel', 'demo', '--reason', 'chat'])).out, 'APPROVAL-CANCEL demo')
+    assert.equal((await f.run(['list'])).out.split('\n').length, 1)
+    assert.equal((await f.run(['cancel', 'missing'])).code, 1)
     assert.equal(f.read().entries.find((e) => e.version === 4)?.reason, 'chat')
   } finally {
     f.clean()
   }
 })
-test('제목이나 미리보기 내용이 다르면 기존 대기를 보존하고 명시한 교체만 받는다', () => {
+test('제목이나 미리보기 내용이 다르면 기존 대기를 보존하고 명시한 교체만 받는다', async () => {
   const f = fixture()
   try {
-    assert.equal(f.add().code, 0)
+    assert.equal((await f.add()).code, 0)
     const before = readFileSync(f.file, 'utf8')
     const nextPreview = join(f.root, 'new.html')
     writeFileSync(nextPreview, marked('<p>다른 내용</p>'))
@@ -230,15 +271,15 @@ test('제목이나 미리보기 내용이 다르면 기존 대기를 보존하�
       ['--preview', nextPreview],
       ['--preview', nextPreview, '--replace-kind'],
     ]) {
-      const refused = f.add('demo', 'post', args)
+      const refused = await f.add('demo', 'post', args)
       assert.equal(refused.code, 1)
       assert.equal(refused.out, '')
       assert.match(refused.err, /다른 항목에 올리거나 --replace/)
     }
     assert.equal(readFileSync(f.file, 'utf8'), before)
     assert.deepEqual(readdirSync(join(f.root, '.orch/previews/demo')), ['preview.html'])
-    assert.equal(f.add('demo', 'post', ['--keep-open', '--replace']).code, 2)
-    const replaced = f.add('demo', 'post', ['--preview', nextPreview, '--replace'])
+    assert.equal((await f.add('demo', 'post', ['--keep-open', '--replace'])).code, 2)
+    const replaced = await f.add('demo', 'post', ['--preview', nextPreview, '--replace'])
     assert.equal(replaced.code, 0, replaced.err)
     assert.equal(replaced.out, 'APPROVAL-ADD demo post 2 replaced')
     assert.deepEqual(
@@ -249,13 +290,13 @@ test('제목이나 미리보기 내용이 다르면 기존 대기를 보존하�
     f.clean()
   }
 })
-test('제목과 미리보기 내용이 같으면 새 경로에서도 다시 올린다', () => {
+test('제목과 미리보기 내용이 같으면 새 경로에서도 다시 올린다', async () => {
   const f = fixture()
   try {
-    assert.equal(f.add().code, 0)
+    assert.equal((await f.add()).code, 0)
     const nextPreview = join(f.root, '.orch/previews/demo/updated.html')
     writeFileSync(nextPreview, readFileSync(f.preview))
-    const added = f.add('demo', 'post', ['--preview', nextPreview])
+    const added = await f.add('demo', 'post', ['--preview', nextPreview])
     assert.equal(added.code, 0, added.err)
     assert.equal(added.out, 'APPROVAL-ADD demo post 2 replaced')
     assert.equal(f.read().entries.at(-1)?.preview?.path, nextPreview)
@@ -263,12 +304,12 @@ test('제목과 미리보기 내용이 같으면 새 경로에서도 다시 올�
     f.clean()
   }
 })
-test('열린 real 대기가 있는 항목에 post 를 올리면 거절하고, --replace-kind 를 줘야 바꾼다', () => {
+test('열린 real 대기가 있는 항목에 post 를 올리면 거절하고, --replace-kind 를 줘야 바꾼다', async () => {
   const f = fixture()
   try {
     const realArgs = ['--target', '대상', '--change', '변경', '--rollback', '복구']
-    assert.equal(f.add('item', 'real', realArgs).code, 0)
-    const blocked = f.add('item', 'post')
+    assert.equal((await f.add('item', 'real', realArgs)).code, 0)
+    const blocked = await f.add('item', 'post')
     assert.equal(blocked.code, 1)
     assert.equal(blocked.out, '')
     assert.match(blocked.err, /열린 real 대기가 있다/)
@@ -281,8 +322,8 @@ test('열린 real 대기가 있는 항목에 post 를 올리면 거절하고, --
         .map((entry) => entry.kind),
       ['real'],
     )
-    assert.match(f.run(['list']).out, /^APPROVAL item real /)
-    const kept = f.add('item', 'spec', ['--keep-open'])
+    assert.match((await f.run(['list'])).out, /^APPROVAL item real /)
+    const kept = await f.add('item', 'spec', ['--keep-open'])
     assert.equal(kept.code, 0)
     assert.match(kept.out, /^APPROVAL-ADD item real 1 kept$/)
     assert.deepEqual(
@@ -292,10 +333,10 @@ test('열린 real 대기가 있는 항목에 post 를 올리면 거절하고, --
         .map((entry) => entry.kind),
       ['real'],
     )
-    const same = f.add('item', 'real', realArgs)
+    const same = await f.add('item', 'real', realArgs)
     assert.equal(same.code, 0)
     assert.match(same.out, /^APPROVAL-ADD item real 2 replaced$/)
-    const replaced = f.add('item', 'post', ['--replace-kind'])
+    const replaced = await f.add('item', 'post', ['--replace-kind'])
     assert.equal(replaced.code, 0)
     assert.match(replaced.out, /^APPROVAL-ADD item post 3 replaced$/)
     assert.deepEqual(
@@ -305,7 +346,7 @@ test('열린 real 대기가 있는 항목에 post 를 올리면 거절하고, --
         .map((entry) => entry.kind),
       ['post'],
     )
-    const clash = f.add('item', 'spec', ['--replace-kind', '--keep-open'])
+    const clash = await f.add('item', 'spec', ['--replace-kind', '--keep-open'])
     assert.equal(clash.code, 2)
     assert.match(clash.err, /--keep-open 과 --replace-kind/)
     assert.deepEqual(
@@ -315,23 +356,23 @@ test('열린 real 대기가 있는 항목에 post 를 올리면 거절하고, --
         .map((entry) => entry.kind),
       ['post'],
     )
-    const help = spawnSync(process.execPath, [cli, 'board', 'approval', '--help'], { encoding: 'utf8', env: f.env })
-    assert.match(help.stdout, /--replace-kind/)
+    const help = await f.orch(['board', 'approval', '--help'])
+    assert.match(help.out, /--replace-kind/)
   } finally {
     f.clean()
   }
 })
-test('check 는 승인 신호·미리보기·버전을 대조하고 승인 한 번만 사용한다', () => {
+test('check 는 승인 신호·미리보기·버전을 대조하고 승인 한 번만 사용한다', async () => {
   const f = fixture()
   try {
-    assert.equal(f.run(['check', 'missing']).out, 'APPROVAL-REJECT missing 기록 없음')
-    f.add()
-    assert.match(f.run(['check', 'demo']).out, /아직 누르지 않음$/)
+    assert.equal((await f.run(['check', 'missing'])).out, 'APPROVAL-REJECT missing 기록 없음')
+    await f.add()
+    assert.match((await f.run(['check', 'demo'])).out, /아직 누르지 않음$/)
     f.approve()
-    assert.match(f.run(['check', 'demo', '--version', '2']).out, /버전이 다름$/)
-    assert.equal(f.run(['check', 'demo', '--version', '1']).out, 'APPROVAL-OK demo')
+    assert.match((await f.run(['check', 'demo', '--version', '2'])).out, /버전이 다름$/)
+    assert.equal((await f.orch(['board', 'approval', 'check', 'demo', '--version', '1'])).out, 'APPROVAL-OK demo')
     assert.equal(f.read().entries[0].state, 'used')
-    assert.match(f.run(['check', 'demo']).out, /이미 사용함$/)
+    assert.match((await f.run(['check', 'demo'])).out, /이미 사용함$/)
     for (const [state, reason] of [
       ['revise', '고쳐 달라'],
       ['cancelled', '취소됨'],
@@ -339,70 +380,70 @@ test('check 는 승인 신호·미리보기·버전을 대조하고 승인 한 �
       const data = f.read()
       data.entries[0].state = state
       f.write(data)
-      assert.match(f.run(['check', 'demo']).out, new RegExp(reason + '$'))
+      assert.match((await f.run(['check', 'demo'])).out, new RegExp(reason + '$'))
     }
     const payload = f.approve()
     f.fake.setRules([{ args: ['inbox'], stdout: envelope({ messages: [{ from_handle: 'worker', payload }] }) }, { args: ['released'], stdout: workers(['worker']) }, { stdout: workers() }])
-    assert.match(f.run(['check', 'demo']).out, /worker 가 보냄$/)
+    assert.match((await f.run(['check', 'demo'])).out, /worker 가 보냄$/)
     f.fake.setRules([{ args: ['inbox'], stdout: envelope({ messages: [{ payload: { ...payload, nonce: 'other' } }] }) }, { stdout: workers() }])
-    assert.match(f.run(['check', 'demo']).out, /신호를 읽지 못함$/)
+    assert.match((await f.run(['check', 'demo'])).out, /신호를 읽지 못함$/)
     writeFileSync(f.preview, '바뀜')
-    assert.match(f.run(['check', 'demo']).out, /미리보기가 바뀜$/)
+    assert.match((await f.run(['check', 'demo'])).out, /미리보기가 바뀜$/)
   } finally {
     f.clean()
   }
 })
-test('worker 는 대기를 올리거나 거둘 수 없고 조회 실패도 거절한다', () => {
+test('worker 는 대기를 올리거나 거둘 수 없고 조회 실패도 거절한다', async () => {
   const f = fixture()
   try {
-    f.add()
+    await f.add()
     const before = readFileSync(f.file, 'utf8')
     for (const rules of [[{ stdout: workers(['term_c']) }], [{ code: 1 }]]) {
       f.fake.setRules(rules)
-      assert.equal(f.add().code, 1)
-      assert.equal(f.run(['cancel', 'demo']).code, 1)
+      assert.equal((await f.add()).code, 1)
+      assert.equal((await f.run(['cancel', 'demo'])).code, 1)
       assert.equal(readFileSync(f.file, 'utf8'), before)
     }
   } finally {
     f.clean()
   }
 })
-test('같은 단계의 keep-open 은 열린 대기를 하나만 남긴다', () => {
+test('같은 단계의 keep-open 은 열린 대기를 하나만 남긴다', async () => {
   const f = fixture()
   try {
     const args = ['--item', 'x', '--step', '2', '--keep-open']
-    assert.equal(f.add('step-x-2', 'step', args).code, 0)
-    assert.match(f.add('step-x-2', 'step', args).out, /1 kept$/)
-    assert.equal(f.run(['list']).out.split('\n').length, 1)
+    assert.equal((await f.add('step-x-2', 'step', args)).code, 0)
+    assert.match((await f.add('step-x-2', 'step', args)).out, /1 kept$/)
+    assert.equal((await f.run(['list'])).out.split('\n').length, 1)
     assert.equal(f.read().seq, 1)
   } finally {
     f.clean()
   }
 })
-test('check 호출자가 worker 이면 다른 세션의 승인을 소모하지 않는다', () => {
+test('check 호출자가 worker 이면 다른 세션의 승인을 소모하지 않는다', async () => {
   const f = fixture()
   try {
-    f.add()
+    await f.add()
     const payload = f.approve()
     f.fake.setRules([{ args: ['inbox'], stdout: envelope({ messages: [{ from_handle: 'term_sender', payload }] }) }, { stdout: workers(['term_worker']) }])
-    const result = f.run(['check', 'demo'], script, { ORCA_TERMINAL_HANDLE: 'term_worker' })
+    const result = await f.run(['check', 'demo'], { ORCA_TERMINAL_HANDLE: 'term_worker' })
     assert.equal(result.code, 1)
     assert.match(result.out, /worker 가 보냄$/)
     assert.equal(f.read().entries[0].state, 'approved')
     f.fake.setRules([{ args: ['inbox'], stdout: envelope({ messages: [{ from_handle: 'term_sender', payload }] }) }, { code: 1 }])
-    assert.match(f.run(['check', 'demo'], script, { ORCA_TERMINAL_HANDLE: 'term_worker' }).out, /신호를 읽지 못함$/)
+    assert.match((await f.run(['check', 'demo'], { ORCA_TERMINAL_HANDLE: 'term_worker' })).out, /신호를 읽지 못함$/)
     assert.equal(f.read().entries[0].state, 'approved')
   } finally {
     f.clean()
   }
 })
-test('깨진 파일은 add 만 옮겨 보존하고 쓰기 때 끝난 지 7일 넘은 기록만 정리한다', () => {
+test('깨진 파일은 add 만 옮겨 보존하고 쓰기 때 끝난 지 7일 넘은 기록만 정리한다', async () => {
   const f = fixture()
   try {
-    f.add()
+    await f.add()
     writeFileSync(f.file, '{')
-    assert.equal(f.run(['list']).code, 1)
-    const result = f.add()
+    assert.equal((await f.run(['list'])).code, 1)
+    const result = await f.add()
     assert.equal(result.code, 0)
     assert.match(result.err, /broken-/)
     const broken = readdirSync(resolve(f.file, '..')).find((name) => name.includes('.broken-'))!
@@ -414,7 +455,7 @@ test('깨진 파일은 add 만 옮겨 보존하고 쓰기 때 끝난 지 7일 �
     data.seq++
     data.entries.push({ ...old, id: 'old', version: data.seq, state: 'used', closedAt: new Date(Date.now() - 8 * 86400000).toISOString() })
     f.write(data)
-    f.add('new')
+    await f.add('new')
     assert.deepEqual(
       f.read().entries.map((e) => e.id),
       ['demo', 'new'],
@@ -423,33 +464,39 @@ test('깨진 파일은 add 만 옮겨 보존하고 쓰기 때 끝난 지 7일 �
     f.clean()
   }
 })
-test('잠금 기다림을 넘기면 1이고 30초 넘은 잠금은 넘겨받는다', () => {
+test('잠금 기다림을 넘기면 1이고 30초 넘은 잠금은 넘겨받는다', async () => {
   const f = fixture()
   try {
-    f.add()
+    await f.add()
     const lock = f.file + '.lock'
     writeFileSync(lock, 'other')
-    const result = f.add('locked')
+    const result = await f.add('locked')
     assert.equal(result.code, 1)
     assert.match(result.err, /잠금을/)
     const old = new Date(Date.now() - 31000)
     utimesSync(lock, old, old)
-    assert.equal(f.add('stale').code, 0)
+    assert.equal((await f.add('stale')).code, 0)
   } finally {
     f.clean()
   }
 })
-test('신호 조회 중 같은 id 로 다시 올리면 이전 승인을 쓰지 않는다', () => {
+test('신호 조회 중 같은 id 로 다시 올리면 이전 승인을 쓰지 않는다', async () => {
   const f = fixture()
   try {
-    f.add()
+    await f.add()
     const payload = f.approve()
-    const race = linkBin(
-      f.root,
-      'orca-race',
-      `const {spawnSync}=require('node:child_process'); const args=process.argv.slice(2); if(args.includes('inbox')) { const r=spawnSync(process.execPath, [${JSON.stringify(script)},'add','demo','--title','새 제목','--kind','post','--preview',${JSON.stringify(f.preview)},'--run','R','--repo',${JSON.stringify(f.root)}], {env:{...process.env,ORCA:${JSON.stringify(f.fake.path)}}}); if(r.status!==0) process.exit(2); console.log(${JSON.stringify(envelope({ messages: [{ from_handle: 'term_c', payload }] }))}); } else console.log(${JSON.stringify(workers())});`,
-    )
-    const result = f.run(['check', 'demo'], script, { ORCA: race })
+    // 신호를 읽는 동안 다른 세션이 같은 id 로 다시 올린다. 그 add 가 하는 갱신(core/approvals.ts 의 applyAdd)을 inbox 답 전에 일으킨다
+    f.fake.onInbox(() => {
+      const preview = { path: f.preview, sha256: previewSha(f.preview)! }
+      const input: AddInput = { id: 'demo', title: '새 제목', kind: 'post', run: 'R', terminal: 'term_c', links: [], preview, item: null, step: null, then: null, real: null, command: null }
+      const added = updateApprovals(f.root, (file, now) => {
+        const result = applyAdd(file, input, now)
+        return { file: 'file' in result ? result.file : file, result }
+      })
+      assert.ok(!('error' in added), JSON.stringify(added))
+    })
+    f.fake.setRules([{ args: ['inbox'], stdout: envelope({ messages: [{ from_handle: 'term_c', payload }] }) }, { stdout: workers() }])
+    const result = await f.run(['check', 'demo'])
     assert.equal(result.code, 1, result.err)
     assert.match(result.out, /아직 누르지 않음$/)
     assert.deepEqual(
@@ -460,17 +507,14 @@ test('신호 조회 중 같은 id 로 다시 올리면 이전 승인을 쓰지 �
     f.clean()
   }
 })
-test('신호 조회 중 미리보기가 바뀌면 승인을 소모하지 않는다', () => {
+test('신호 조회 중 미리보기가 바뀌면 승인을 소모하지 않는다', async () => {
   const f = fixture()
   try {
-    f.add()
-    const payload = f.approve()
-    const race = linkBin(
-      f.root,
-      'orca-preview-race',
-      `const fs=require('node:fs'); if(process.argv.includes('inbox')) { fs.writeFileSync(${JSON.stringify(f.preview)}, '바뀐 내용'); console.log(${JSON.stringify(envelope({ messages: [{ from_handle: 'term_sender', payload }] }))}); } else console.log(${JSON.stringify(workers())});`,
-    )
-    const result = f.run(['check', 'demo'], script, { ORCA: race })
+    await f.add()
+    // 승인 신호는 approve 가 정한 가짜 Orca 규칙이 낸다. 신호를 읽는 동안 미리보기 파일이 바뀐다
+    f.approve()
+    f.fake.onInbox(() => writeFileSync(f.preview, '바뀐 내용'))
+    const result = await f.run(['check', 'demo'])
     assert.equal(result.code, 1)
     assert.match(result.out, /미리보기가 바뀜$/)
     assert.equal(f.read().entries[0].state, 'approved')
@@ -478,7 +522,7 @@ test('신호 조회 중 미리보기가 바뀌면 승인을 소모하지 않는�
     f.clean()
   }
 })
-test('previews 폴더 밖의 미리보기는 본문과 함께 복사본을 기록하고 check 와 정리가 복사본을 본다', () => {
+test('previews 폴더 밖의 미리보기는 본문과 함께 복사본을 기록하고 check 와 정리가 복사본을 본다', async () => {
   const f = fixture()
   try {
     // content-preview 산출물 꼴: 한 폴더에 preview.html 과 body.md
@@ -491,7 +535,7 @@ test('previews 폴더 밖의 미리보기는 본문과 함께 복사본을 기�
     writeFileSync(join(outside, 'big.md'), 'x'.repeat(BODY_COPY_MAX_BYTES + 1))
     writeFileSync(join(outside, 'note.txt'), '그 밖')
     symlinkSync(join(outside, 'body.md'), join(outside, 'link.md'))
-    const result = f.run(['add', 'cab', '--title', '제목', '--kind', 'post', '--preview', source, '--run', 'R'])
+    const result = await f.run(['add', 'cab', '--title', '제목', '--kind', 'post', '--preview', source, '--run', 'R'])
     assert.equal(result.code, 0, result.err)
     assert.match(result.out, /^APPROVAL-ADD cab post 1$/)
     const entry = f.read().entries.at(-1)!
@@ -507,27 +551,27 @@ test('previews 폴더 밖의 미리보기는 본문과 함께 복사본을 기�
     // check 는 복사본으로 sha256 을 맞춘다. 원본이 지워지거나 바뀌어도 통과하고, 복사본이 바뀌면 거절한다
     rmSync(outside, { recursive: true })
     f.approve()
-    assert.equal(f.run(['check', 'cab']).out, 'APPROVAL-OK cab')
+    assert.equal((await f.run(['check', 'cab'])).out, 'APPROVAL-OK cab')
     // 미리보기가 같아도 본문만 바뀌면 새 폴더에 복사해 앞 복사본을 덮지 않는다. keep-open 으로 남은 카드도 그대로다
     mkdirSync(outside, { recursive: true })
     writeFileSync(source, marked('<p>밖</p>'))
     writeFileSync(join(outside, 'body.md'), '본문 v1')
     const addCab = (extra: string[] = []) => f.run(['add', 'cab', '--title', '제목', '--kind', 'post', '--preview', source, '--run', 'R', ...extra])
-    assert.equal(addCab().code, 0)
+    assert.equal((await addCab()).code, 0)
     const v1 = f.read().entries.at(-1)!
     writeFileSync(join(outside, 'body.md'), '본문 v2')
-    assert.match(addCab(['--keep-open']).out, /kept$/)
+    assert.match((await addCab(['--keep-open'])).out, /kept$/)
     assert.equal(readFileSync(join(resolve(v1.preview!.path, '..'), 'body.md'), 'utf8'), '본문 v1')
     assert.equal(f.read().entries.at(-1)!.preview!.path, v1.preview!.path)
     writeFileSync(source, marked('<p>고침</p>'))
-    assert.equal(addCab(['--replace']).code, 0)
+    assert.equal((await addCab(['--replace'])).code, 0)
     const next = f.read().entries.at(-1)!
     assert.notEqual(next.preview!.path, v1.preview!.path)
     assert.ok(existsSync(entry.preview!.path))
     assert.ok(existsSync(v1.preview!.path))
     f.approve()
     writeFileSync(next.preview!.path, '바뀜')
-    assert.match(f.run(['check', 'cab']).out, /미리보기가 바뀜$/)
+    assert.match((await f.run(['check', 'cab'])).out, /미리보기가 바뀜$/)
     // 카드가 모두 닫히면 정기 정리가 previews/cab/ 를 통째로 옮길 후보로 낸다. 열려 있으면 남긴다
     const previews = join(f.root, '.orch/previews')
     const host = { now: Date.now(), graceMs: PREVIEW_GRACE_MS, folderDays: FOLDER_DAYS }
@@ -550,10 +594,10 @@ test('previews 폴더 밖의 미리보기는 본문과 함께 복사본을 기�
     f.clean()
   }
 })
-test('previews 폴더 안의 미리보기는 복사하지 않고 받은 경로를 기록한다', () => {
+test('previews 폴더 안의 미리보기는 복사하지 않고 받은 경로를 기록한다', async () => {
   const f = fixture()
   try {
-    const result = f.add()
+    const result = await f.orch(['board', 'approval', 'add', 'demo', '--title', '제목', '--kind', 'post', '--preview', f.preview, '--run', 'R'])
     assert.equal(result.code, 0, result.err)
     assert.equal(f.read().entries.at(-1)!.preview!.path, f.preview)
     assert.deepEqual(readdirSync(join(f.root, '.orch/previews')), ['demo'])
@@ -562,27 +606,27 @@ test('previews 폴더 안의 미리보기는 복사하지 않고 받은 경로�
     f.clean()
   }
 })
-test('command 카드에 한글 문장을 주면 저장하지 않고 --kind step 을 안내한다', () => {
+test('command 카드에 한글 문장을 주면 저장하지 않고 --kind step 을 안내한다', async () => {
   const f = fixture()
   try {
-    const result = f.run(['add', 'cmd', '--title', '명령', '--kind', 'command', '--command', '다른 맥에서 배포를 확인해 주세요', '--run', 'R'])
+    const result = await f.run(['add', 'cmd', '--title', '명령', '--kind', 'command', '--command', '다른 맥에서 배포를 확인해 주세요', '--run', 'R'])
     assert.equal(result.code, 2)
     assert.match(result.err, /--kind step/)
     assert.equal(existsSync(f.file), false)
-    const ok = f.run(['add', 'cmd', '--title', '명령', '--kind', 'command', '--command', 'gcloud auth login', '--run', 'R'])
+    const ok = await f.run(['add', 'cmd', '--title', '명령', '--kind', 'command', '--command', 'gcloud auth login', '--run', 'R'])
     assert.equal(ok.code, 0, ok.err)
   } finally {
     f.clean()
   }
 })
-test('--link 를 여러 번 받아 저장하고 list 줄 끝에 보이며 https 가 아닌 주소는 거절한다', () => {
+test('--link 를 여러 번 받아 저장하고 list 줄 끝에 보이며 https 가 아닌 주소는 거절한다', async () => {
   const f = fixture()
   try {
-    const added = f.add('demo', 'post', ['--link', 'https://github.com/o/r/pull/1', '--link', 'https://example.com/task/2'])
+    const added = await f.add('demo', 'post', ['--link', 'https://github.com/o/r/pull/1', '--link', 'https://example.com/task/2'])
     assert.equal(added.code, 0, added.err)
     assert.deepEqual(f.read().entries.at(-1)!.links, ['https://github.com/o/r/pull/1', 'https://example.com/task/2'])
-    assert.match(f.run(['list']).out, /^APPROVAL demo post .* 제목 https:\/\/github\.com\/o\/r\/pull\/1 https:\/\/example\.com\/task\/2$/)
-    const bad = f.add('other', 'post', ['--link', 'http://example.com/x'])
+    assert.match((await f.run(['list'])).out, /^APPROVAL demo post .* 제목 https:\/\/github\.com\/o\/r\/pull\/1 https:\/\/example\.com\/task\/2$/)
+    const bad = await f.add('other', 'post', ['--link', 'http://example.com/x'])
     assert.equal(bad.code, 2)
     assert.match(bad.err, /https 주소만 받는다: http:\/\/example\.com\/x/)
     assert.equal(
