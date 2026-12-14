@@ -2,8 +2,10 @@
 // 사용법: auto-check.ts <항목 id> [--repo DIR] [--run ID] [--board FILE]
 // 출력: AUTO-OK <항목> <번호> <근거>, AUTO-REJECT <항목> <번호 또는 -> <이유>.
 // 종료 코드: 0 통과, 1 거절이나 읽기 실패, 2 사용법·설정 오류. 보드와 상태는 쓰지 않는다.
+import { existsSync, realpathSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expandArgs } from '../lib/args.ts'
 import { checkAdvance } from '../lib/advance/auto-advance.ts'
 import { ConfigError } from '../lib/config.ts'
@@ -13,10 +15,10 @@ import { emit } from '../lib/output.ts'
 const USAGE = '사용법: auto-check.ts <항목 id> [--repo DIR] [--run ID] [--board FILE]'
 const OPTIONS = { repo: { type: 'string' }, run: { type: 'string' }, board: { type: 'string' }, help: { type: 'boolean', short: 'h' } } as const
 
-function main(): number {
+export function main(argv: string[] = process.argv.slice(2)): number {
   let args
   try {
-    args = parseArgs({ args: expandArgs(process.argv.slice(2), OPTIONS), options: OPTIONS, allowPositionals: true })
+    args = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true })
   } catch {
     process.stderr.write(`${USAGE}\n`)
     return 2
@@ -44,4 +46,6 @@ function main(): number {
   }
 }
 
-process.exitCode = main()
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = main()
+}

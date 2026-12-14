@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fakeRun } from '../../../../modules/testkit/fake-run.ts'
-import { run, runProcess, withRun } from '../lib/proc.ts'
-import { main } from './merge_queue.ts'
+import { currentRunner, run, withRun } from '../lib/proc.ts'
+import { directRun, main } from './merge_queue.ts'
 import { ConfigError } from '../lib/config.ts'
 import { Conflict, Deferred, HeadChanged, NotReady, StepState, WorkerFix } from './steps/model.ts'
 import { parseArgs } from './steps/options.ts'
@@ -14,11 +14,11 @@ import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
-import { runCommand } from '../../../../modules/testkit/command.ts'
-import { FAKE_GIT, HAS_TOOLS, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { FAKE_GIT } from '../../tests/fixtures/queue-fake-git.ts'
 import { statefulRun } from '../../tests/fixtures/merge-queue-run.ts'
+import { callIn, queueIn } from '../../tests/helpers/queue-world.ts'
 
-test('주입은 비동기 호출 범위에만 남고 실제 실행으로 넘길 수 있다', async () => {
+test('주입은 비동기 호출 범위에만 남고 바깥 실행 함수로 넘길 수 있다', async () => {
   const left = fakeRun({ probe: [{ stdout: 'left' }] })
   const right = fakeRun({ probe: [{ stdout: 'right' }] })
   const invoke = (runner: typeof run) =>
@@ -27,12 +27,17 @@ test('주입은 비동기 호출 범위에만 남고 실제 실행으로 넘길 
       return run(['probe']).stdout
     })
   assert.deepEqual(await Promise.all([invoke(left.run), invoke(right.run)]), ['left', 'right'])
-  const actual = withRun(
-    () => runProcess([process.execPath, '-e', 'process.stdout.write("actual")']),
-    () => run(['probe']),
-  )
-  assert.equal(actual.stdout, 'actual')
-  assert.equal(run(['probe']).code, 127)
+  // 안쪽 주입이 모르는 명령은 들어가기 전에 받아 둔 바깥 실행 함수로 넘긴다(merge-queue-run.ts 의 statefulRun 이 쓰는 꼴)
+  const passed = withRun(left.run, () => {
+    const outer = currentRunner()
+    return withRun(
+      (argv) => (argv[0] === 'inner' ? right.run(['probe']) : outer(argv)),
+      () => [run(['inner']).stdout, run(['probe']).stdout],
+    )
+  })
+  assert.deepEqual(passed, ['right', 'left'])
+  // 주입이 없으면 실제 실행(proc.ts 의 runProcess)이다. 부르지 않고 이름만 본다
+  assert.equal(currentRunner().name, 'runProcess')
 })
 
 test('큐를 import 하면 CLI 와 신호 처리기를 실행하지 않는다', () => {
@@ -48,7 +53,6 @@ test('큐를 import 하면 CLI 와 신호 처리기를 실행하지 않는다', 
 })
 
 const script = fileURLToPath(new URL('./merge_queue.ts', import.meta.url))
-const RUNNER = fileURLToPath(new URL('../../tests/fixtures/merge-queue-run.ts', import.meta.url))
 const open = {
   state: 'OPEN',
   headRefOid: 'abc',
@@ -60,36 +64,28 @@ const open = {
   statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
 }
 
+// 함수 가짜(statefulRun)는 가짜 git 본문을 이 프로세스에서 돌린다. 실행 파일로 돌릴 때와 같은 응답과 상태 변화를 낸다
 for (const example of [
-  { command: 'git', args: ['diff', '--name-only', 'base'], state: { _diff_sequence: [['a.txt']] } },
-  { command: 'git', args: ['rev-parse', '--git-dir'], state: {} },
-  { command: 'git', args: ['ls-remote', 'origin', 'main'], state: { _ls_remote_fails: true } },
+  {
+    args: ['diff', '--name-only', 'base'],
+    state: { _diff_sequence: [['a.txt']] },
+    expect: { code: 0, stdout: 'a.txt\n', stderr: '' },
+    after: { _diff_sequence: [['a.txt']], _diff_index: 1 },
+  },
+  { args: ['rev-parse', '--git-dir'], state: {}, expect: { code: 128, stdout: '', stderr: '' }, after: {} },
+  { args: ['ls-remote', 'origin', 'main'], state: { _ls_remote_fails: true }, expect: { code: 2, stdout: '', stderr: '' }, after: { _ls_remote_fails: true } },
 ]) {
-  test(`함수 가짜와 실행 파일의 응답·상태가 같다: ${example.command} ${example.args.join(' ')}`, { skip: !HAS_TOOLS }, (t) => {
+  test(`함수 가짜가 실행 파일과 같은 응답과 상태를 낸다: git ${example.args.join(' ')}`, (t) => {
     const dir = tempDir('queue-parity-', t)
-    const bin = writeNodeBin(dir, example.command, FAKE_GIT)
     const state = join(dir, 'state.json')
     const log = join(dir, 'calls.txt')
     const env = { ...process.env, FAKE_STATE: state, FAKE_LOG: log }
-    const reset = () => {
-      writeFileSync(state, JSON.stringify(example.state))
-      writeFileSync(log, '')
-    }
-    const snapshot = () => [readFileSync(state, 'utf8'), readFileSync(log, 'utf8')]
-    reset()
-    const command = runCommand([bin, ...example.args], { env })
-    const expected = snapshot()
-    reset()
-    const result = statefulRun(true)([example.command, ...example.args], { env })
-    assert.deepEqual(
-      { code: result.code, stdout: result.stdout, stderr: result.stderr },
-      {
-        code: command.code,
-        stdout: command.stdout,
-        stderr: command.stderr,
-      },
-    )
-    assert.deepEqual(snapshot(), expected)
+    writeFileSync(state, JSON.stringify(example.state))
+    writeFileSync(log, '')
+    const result = statefulRun(true)(['git', ...example.args], { env })
+    assert.deepEqual({ code: result.code, stdout: result.stdout, stderr: result.stderr }, example.expect)
+    assert.deepEqual(JSON.parse(readFileSync(state, 'utf8')), example.after)
+    assert.equal(readFileSync(log, 'utf8'), `git ${example.args.join(' ')}\n`)
   })
 }
 
@@ -99,29 +95,28 @@ for (const [label, fields, args, code, output] of [
   ['후처리 실패', {}, ['--no-sweep', '1'], 3, /AFTER-MERGED-FAILED 1/],
   ['사용법 오류', {}, ['--unknown'], 2, /모르는 옵션: --unknown/],
 ] as const) {
-  // GitHub 에 닿는 사례는 머지 큐 실행기(tests/fixtures/merge-queue-run.ts)를 프로세스로 띄워 메모리 모델과 가짜 git 으로 돈다.
-  // 사용법 오류는 GitHub 에 닿지 않아 실제 CLI 를 띄운다
-  test(`실제 CLI 의 ${label} 종료 코드와 출력`, { skip: !HAS_TOOLS }, (t) => {
+  // 머지 큐 실행기(tests/fixtures/merge-queue-run.ts)를 테스트 프로세스 안에서 메모리 모델과 가짜 git 으로 돌린다
+  test(`실행기의 ${label} 종료 코드와 출력`, async (t) => {
     const dir = tempDir('queue-cli-', t)
     const state = join(dir, 'state.json')
     writeFileSync(state, JSON.stringify({ '1': { ...open, ...fields } }))
-    const env = {
+    const env: NodeJS.ProcessEnv = {
       ...process.env,
-      PATH: `${dir}:${process.env.PATH}`,
       FAKE_STATE: state,
       FAKE_LOG: join(dir, 'calls.txt'),
       FAKE_REMOTE_HEAD: 'abc',
       MERGE_QUEUE_SLEEP_SCALE: '0',
       MERGE_QUEUE_FAKE_GIT: '1',
     }
+    const hooks: Record<string, () => { code: number }> = {}
     if (code === 3) {
       mkdirSync(join(dir, '.orch', 'hooks'), { recursive: true })
       writeFileSync(join(dir, '.orch', 'hooks', 'after-queue.ts'), 'process.exit(1)\n')
+      hooks['after-queue.ts'] = () => ({ code: 1 })
     }
     delete env.GH
     delete env.ORCH_DIR
-    const entry = code === 2 ? script : RUNNER
-    const result = runCommand([process.execPath, entry, '--repo', dir, '--threads-cmd', 'echo 0', ...args], { env })
+    const result = await queueIn(['--repo', dir, '--threads-cmd', 'echo 0', ...args], env, { git: FAKE_GIT }, { hooks })
     assert.equal(result.code, code, result.stdout + result.stderr)
     assert.match(result.stdout + result.stderr, output)
     if (code === 0) assert.equal(JSON.parse(readFileSync(state, 'utf8'))['1'].state, 'MERGED')
@@ -129,49 +124,40 @@ for (const [label, fields, args, code, output] of [
   })
 }
 
-test('링크 경로로 직접 실행해도 사용법 오류를 반환한다', (t) => {
+// 링크 경로로 실행해도 직접 실행으로 보고 사용법 오류를 낸다. 경로를 실체로 바꾸는 것은 운영체제가 맡고, 여기서는 그 판단만 본다
+test('링크 경로로 직접 실행해도 진입으로 보고 사용법 오류를 반환한다', async (t) => {
   const dir = tempDir('queue-link-', t)
   const linked = join(dir, 'queue.ts')
   symlinkSync(script, linked)
-  for (const entry of new Set([linked, join(tmpdir(), basename(dir), 'queue.ts')])) {
-    const result = runCommand([process.execPath, entry, '--unknown'])
-    assert.equal(result.code, 2, result.stdout + result.stderr)
-    assert.equal(result.stderr, '모르는 옵션: --unknown\n')
-  }
+  for (const entry of new Set([linked, join(tmpdir(), basename(dir), 'queue.ts')])) assert.equal(directRun(entry, undefined), true, entry)
+  assert.equal(directRun(join(dir, 'other.ts'), undefined), false)
+  assert.equal(directRun(undefined, undefined), false)
+  const result = await callIn(() => main(['--unknown']), process.env)
+  assert.equal(result.code, 2, result.stdout + result.stderr)
+  assert.equal(result.stderr, '모르는 옵션: --unknown\n')
 })
 
-test('가짜 본문의 예외도 실행 파일처럼 종료 코드와 stderr로 반환한다', { skip: !HAS_TOOLS }, (t) => {
+test('가짜 본문의 예외도 실행 파일처럼 종료 코드와 stderr로 반환한다', (t) => {
   const dir = tempDir('queue-exception-', t)
-  const bin = writeNodeBin(dir, 'git', FAKE_GIT)
   const state = join(dir, 'state.json')
   writeFileSync(state, 'JSON 이 아니다')
   const env = { ...process.env, FAKE_STATE: state, FAKE_LOG: join(dir, 'calls.txt') }
-  const args = ['ls-tree', 'HEAD']
-  const command = runCommand([bin, ...args], { env })
-  const result = statefulRun(true)(['git', ...args], { env })
-  assert.equal(command.code, 1)
-  assert.equal(result.code, command.code)
-  assert.equal(result.stdout, command.stdout)
-  const error = /SyntaxError:.*(?:\n|$)/
-  assert.match(command.stderr, error)
-  assert.equal(result.stderr.match(error)?.[0], command.stderr.match(error)?.[0])
+  const result = statefulRun(true)(['git', 'ls-tree', 'HEAD'], { env })
+  assert.equal(result.code, 1)
+  assert.equal(result.stdout, '')
+  assert.match(result.stderr, /SyntaxError:.*JSON/)
 })
 
-test('단계 파일을 각각 import 해도 실행 환경과 신호 처리기를 바꾸지 않는다', () => {
+// 단계 파일을 새로 평가한다(주소에 쿼리를 붙이면 그 파일을 새 모듈로 다시 읽는다). 맨 위 코드가 작업 폴더와 신호 처리기를 바꾸면 여기서 드러난다
+test('단계 파일을 각각 import 해도 실행 환경과 신호 처리기를 바꾸지 않는다', async () => {
   const folder = new URL('./steps/', import.meta.url)
   const urls = readdirSync(folder)
     .filter((name) => name.endsWith('.ts') && !name.endsWith('.spec.ts'))
     .map((name) => new URL(name, folder).href)
-  const code = `
-    const before = { cwd: process.cwd(), term: process.listenerCount('SIGTERM'), int: process.listenerCount('SIGINT') }
-    for (const url of ${JSON.stringify(urls)}) await import(url)
-    console.log(JSON.stringify({ before, after: { cwd: process.cwd(), term: process.listenerCount('SIGTERM'), int: process.listenerCount('SIGINT') } }))
-  `
-  const result = runCommand([process.execPath, '--input-type=module', '-e', code])
-  assert.equal(result.code, 0, result.stderr)
-  assert.equal(result.stderr, '')
-  const { before, after } = JSON.parse(result.stdout)
-  assert.deepEqual(after, before)
+  const snapshot = () => ({ cwd: process.cwd(), term: process.listenerCount('SIGTERM'), int: process.listenerCount('SIGINT') })
+  const before = snapshot()
+  for (const url of urls) await import(`${url}?fresh=${Date.now()}`)
+  assert.deepEqual(snapshot(), before)
 })
 
 for (const [error, kind, conflict, retryable] of [

@@ -27,7 +27,7 @@
 // 진행 줄이 자식이 끝난 뒤에 몰려 나오면 코디네이터가 그동안 멈춘 것으로 본다.
 // 반환은 { code, timedOut } 이고 code 와 시간 제한, TERM 뒤 KILL 은 runAsync 와 같다. 출력 한도는 없다.
 // 띄우기 전에 이 프로세스의 stdout 과 stderr 를 비운다. macOS 에서 파이프로 가는 쓰기는 비동기라,
-// 비우지 않으면 앞서 쓴 줄이 자식의 출력보다 뒤에 나온다.
+// 비우지 않으면 앞서 쓴 줄이 자식의 출력보다 뒤에 나온다. 테스트는 withRunInherit 로 실행 함수를 바꿔 넣는다.
 //
 // launchDetached 는 명령을 새 세션(detached)으로 띄우고 띄워지면 바로 pid 를 낸다. 출력은 열어 둔 파일(fd)로 간다. 끝나기를 기다리지 않는다.
 // 상주 루프의 자동 머지와 봇 PR 단계가 머지 큐를 틱보다 오래 돌게 띄울 때 쓴다. 테스트는 withDetached 로 띄우는 함수를 바꿔 넣는다.
@@ -247,6 +247,12 @@ export function launchDetached(argv: string[], cwd: string, fd: number): Promise
       resolve(child.pid === undefined ? { ok: false, error: 'pid 가 없다' } : { ok: true, pid: child.pid })
     })
   })
+}
+
+// 지금 흐름의 run 이 부를 실행 함수다. withRun 으로 넣은 것이 없으면 runProcess 다.
+// 테스트 실행기가 자기 가짜 위에 바깥 주입을 그대로 이어 쓸 때, 안쪽 withRun 에 들어가기 전에 받아 둔다
+export function currentRunner(): Runner {
+  return runners.getStore() ?? runProcess
 }
 
 export function run(argv: string[], given: RunOptions = {}): RunResult {
@@ -536,12 +542,23 @@ function flush(stream: NodeJS.WriteStream): Promise<void> {
   })
 }
 
+export type InheritRunner = (argv: string[], opts: Omit<RunOptions, 'input' | 'maxBuffer'>) => Promise<{ code: number; timedOut: boolean }>
+const inheritRunners = new AsyncLocalStorage<InheritRunner>()
+
+// runInherit 용 주입이다. withRun 과 같게 이 호출에서 시작한 비동기 흐름에만 적용한다.
+// 주입한 함수는 자식이 쓸 출력을 이 프로세스의 stdout, stderr 에 직접 쓴다. 정지 확인(stopChildren 뒤)은 주입 전에 그대로 한다
+export function withRunInherit<T>(runner: InheritRunner, action: () => T): T {
+  return inheritRunners.run(runner, action)
+}
+
 export async function runInherit(argv: string[], opts: Omit<RunOptions, 'input' | 'maxBuffer'> = {}): Promise<{ code: number; timedOut: boolean }> {
   await Promise.all([flush(process.stdout), flush(process.stderr)])
   if (stopSignal) {
     process.stderr.write(`${stoppedReason(argv, stopSignal)}\n`)
     return { code: signalCode(stopSignal), timedOut: false }
   }
+  const injected = inheritRunners.getStore()
+  if (injected) return injected(argv, opts)
   return new Promise((resolve) => {
     let timedOut = false
     let settled = false

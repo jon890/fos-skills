@@ -171,6 +171,12 @@ async function coordinatorProblem(run: string, coordinator: string, answer: stri
 type QuotaRead = { hit: boolean; reset: string | null }
 const quotaJobs = new Map<string, QuotaRead>()
 
+// 한 실행에서만 기억하는 값(회신 확인과 한도 판정)을 비운다. 테스트가 같은 프로세스에서 실행을 여러 번 부를 때 실행마다 새로 시작하게 한다
+export function forgetRunMemo(): void {
+  verifiedDecisionAnswers.clear()
+  quotaJobs.clear()
+}
+
 function quotaRead(text: string): QuotaRead {
   return reviewQuotaHit(text) ? { hit: true, reset: reviewQuotaReset(text) } : { hit: false, reset: null }
 }

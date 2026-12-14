@@ -406,7 +406,12 @@ async function claimedMain(argv: string[]): Promise<number> {
   }
 }
 
-if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+// 이 파일이 직접 실행된 진입인가. 링크 경로나 /var 와 /private/var 처럼 다른 경로로 불러도 실체 경로로 비교한다
+export function directRun(entry: string | undefined, flag: boolean | undefined): boolean {
+  return Boolean(flag || (entry && existsSync(entry) && realpathSync(entry) === fileURLToPath(import.meta.url)))
+}
+
+if (directRun(process.argv[1], import.meta.main)) {
   process.on('SIGTERM', onSignal)
   process.on('SIGINT', onSignal)
   main(process.argv.slice(2)).then(

@@ -1165,6 +1165,12 @@ export class MemoryGit {
 
   cmdRevList(args: string[], cwd: string, all: string[]): GitResult {
     const { repo, tree } = this.locate(cwd)
+    // 커밋 하나와 그 부모들(rev-list --parents -n 1 <커밋>)
+    if (args[0] === '--parents') {
+      if (args.length !== 4 || args[1] !== '-n' || args[2] !== '1') return unsupported(all)
+      const sha = this.mustResolve(repo, tree, args[3])
+      return ok(`${[sha, ...this.commit(sha).parents].join(' ')}\n`)
+    }
     const count = args.includes('--count')
     const { include, exclude } = this.revRange(
       repo,
@@ -1417,6 +1423,21 @@ export class MemoryGit {
     return ok()
   }
 
+  // ls-tree -r --name-only <커밋> [-- <경로>...]. 경로는 그 파일이나 그 폴더 아래 파일이다
+  cmdLsTree(args: string[], cwd: string, all: string[]): GitResult {
+    const dash = args.indexOf('--')
+    const head = dash < 0 ? args : args.slice(0, dash)
+    const paths = dash < 0 ? [] : args.slice(dash + 1).map((path) => path.replace(/\/+$/, ''))
+    if (head.length !== 3 || head[0] !== '-r' || head[1] !== '--name-only') return unsupported(all)
+    const { repo, tree } = this.locate(cwd)
+    const sha = this.resolveRev(repo, tree, head[2])
+    if (!sha) return fail(128, `fatal: Not a valid object name ${head[2]}\n`)
+    const files = Object.keys(this.treeOf(sha))
+      .filter((file) => paths.length === 0 || paths.some((path) => file === path || file.startsWith(`${path}/`)))
+      .sort()
+    return ok(files.map((file) => `${file}\n`).join(''))
+  }
+
   cmdCommitTree(args: string[], cwd: string, all: string[]): GitResult {
     const { repo, tree } = this.locate(cwd)
     let message: string | undefined
@@ -1523,6 +1544,7 @@ const COMMANDS: Record<string, Handler> = {
   'merge-tree': MemoryGit.prototype.cmdMergeTree,
   pull: MemoryGit.prototype.cmdPull,
   'commit-tree': MemoryGit.prototype.cmdCommitTree,
+  'ls-tree': MemoryGit.prototype.cmdLsTree,
   reflog: MemoryGit.prototype.cmdReflog,
   clone: MemoryGit.prototype.cmdClone,
 }
