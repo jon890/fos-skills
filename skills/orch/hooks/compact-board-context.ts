@@ -1,5 +1,5 @@
 // 압축 뒤 복원 목록. 코디네이터 터미널의 SessionStart(compact)에서 주 checkout 의 보드, 보드 승인, 미답변 메시지를 모은다.
-// 두 자식을 동시에 띄운다. --collect 가 기존 절을, --collect-events 가 「보드에 반영 안 된 사건」 절(lib/board-events.ts)을 계산한다.
+// 두 자식을 동시에 띄운다. --collect 가 기존 절을, --collect-events 가 「보드에 반영 안 된 사건」 절(lib/board/board-events.ts)을 계산한다.
 // 전체 예산은 READ_BUDGET_MS(6초), 사건 쪽은 그 안의 EVENTS_BUDGET_MS(4초)다. 사건 쪽이 늦거나 실패하면 그 절만 빠지고 나머지는 그대로 보인다.
 // 훅은 보드와 상태 파일을 쓰지 않는다.
 import { readFileSync } from 'node:fs'
@@ -11,16 +11,16 @@ import { boardWorkerRows } from '../scripts/core/board-workers.ts'
 import { subjectOf } from '../scripts/core/message-fields.ts'
 import { brief } from '../scripts/core/questions.ts'
 import { isObject } from '../scripts/core/json.ts'
-import { readApprovals } from '../scripts/lib/approvals.ts'
-import { readBoard } from '../scripts/lib/board.ts'
-import { boardPath } from '../scripts/lib/board-file.ts'
+import { readApprovals } from '../scripts/lib/board/approvals.ts'
+import { readBoard } from '../scripts/lib/board/board.ts'
+import { boardPath } from '../scripts/lib/board/board-file.ts'
 import { mainCheckout } from '../scripts/lib/git.ts'
 import { orcaJson } from '../scripts/lib/orca.ts'
 import { runAsync } from '../scripts/lib/proc.ts'
-import { snapshot } from '../scripts/lib/questions.ts'
-import { workerRows } from '../scripts/lib/workers.ts'
+import { snapshot } from '../scripts/lib/coordinator/questions.ts'
+import { workerRows } from '../scripts/lib/worker/workers.ts'
 import { completionMessages } from '../scripts/loop/completion-watch.ts'
-import { eventLines, unreflectedEvents } from '../scripts/lib/board-events.ts'
+import { eventLines, unreflectedEvents } from '../scripts/lib/board/board-events.ts'
 import { overdueTechnicalQuestions } from '../scripts/loop/steps/unanswered.ts'
 
 const LIST_LIMIT = 6

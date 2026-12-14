@@ -71,7 +71,7 @@ delivery 는 질문 외의 보고와 터미널 처리까지 마친 뒤 ack 한�
 
 **다른 세션이 띄운 worker(다른 Run 의 dispatch)에게도 같은 명령으로 보낸다.** 스크립트가 `worker-show` 로 dispatch 가 속한 Run 을 읽어 그 Run 으로 보낸다. `--run` 을 다르게 줘도 dispatch 의 Run 이 우선이다(Orca 는 다른 Run 이면 `dispatch_run_mismatch` 로 거절한다). 이 코디네이터의 Run 과 다르면 `--from run:<Run>` 을 붙이지 않고, 그 Run 에 묶여야 읽는 `check --run` 대신 그 Run 의 메일함(`inbox --terminal run:<Run>`)에서 답할 질문을 찾는다. 어떤 실패든 Orca 오류는 `code: message` 한 줄로 나온다. 직접 `orca orchestration send --run` 으로 테스트하지 않는다. 테스트 본문이 worker 에게 그대로 간다.
 
-**끝난 dispatch 의 질문은 보드에서 제외한다.** 닫는 근거(PR 종료 상태와 워크트리 대조)와 닫은 질문 처리는 `lib/questions.ts` 의 「닫은 질문」 과 `send-to-worker.ts` 머리 주석이 소유한다([ADR-015](../../../docs/adr/015-board-decide-clear.md)). 살아 있는 dispatch 의 질문은 이 근거로 닫지 않고, 닫으려고 같은 답을 반복하지 않는다. 실제 후속 일이 있으면 `send-to-worker --spec` 으로 이어 쓴다. 세션이 바뀐 뒤 reply 가 계속 거부되면 사용자에게 알린다.
+**끝난 dispatch 의 질문은 보드에서 제외한다.** 닫는 근거(PR 종료 상태와 워크트리 대조)와 닫은 질문 처리는 `lib/coordinator/questions.ts` 의 「닫은 질문」 과 `send-to-worker.ts` 머리 주석이 소유한다([ADR-015](../../../docs/adr/015-board-decide-clear.md)). 살아 있는 dispatch 의 질문은 이 근거로 닫지 않고, 닫으려고 같은 답을 반복하지 않는다. 실제 후속 일이 있으면 `send-to-worker --spec` 으로 이어 쓴다. 세션이 바뀐 뒤 reply 가 계속 거부되면 사용자에게 알린다.
 
 `$DISPATCH_ID` 는 그 worker 의 dispatch, `$MSG_ID` 는 원래 질문이나 막힘의 메시지 ID, `$BODY` 는 답이다.
 
@@ -321,7 +321,7 @@ orch worker send --dispatch "$DISPATCH_ID" --spec "$SPEC_FILE"
 
 - 스크립트가 같은 워크트리에서 터미널을 바꿔 다시 띄우는 것(`agent_unconfigured`)도 이어 받기로 본다. 워크트리와 터미널 수가 늘지 않는다
 - 후속 지시서를 보내도 종료 코드 3 이면 안내를 읽고 코디네이터에게 알린다
-- 루프가 만든 충돌 지시서는 원래 dispatch 의 에이전트, 모델, effort 로 worker 선택을 채운다. 찾지 못하면 지시서를 만들지 않고 `CONFLICT-ORPHAN` 을 한 번 보낸다. 받으면 worker 선택을 정해 후속 지시서를 직접 보낸다. 규칙은 `scripts/lib/conflicts.ts` 머리 주석이 소유한다
+- 루프가 만든 충돌 지시서는 원래 dispatch 의 에이전트, 모델, effort 로 worker 선택을 채운다. 찾지 못하면 지시서를 만들지 않고 `CONFLICT-ORPHAN` 을 한 번 보낸다. 받으면 worker 선택을 정해 후속 지시서를 직접 보낸다. 규칙은 `scripts/lib/pr/conflicts.ts` 머리 주석이 소유한다
 - **PR 이 열려 있는데 worker 가 `worker_done` 을 보내 닫힌 경우**에는 `orch worker continue --dispatch "$DISPATCH_ID"` 로 같은 지시서에 「PR #N 이 아직 열려 있다. 머지될 때까지 맡는다」 를 붙여 이어 맡긴다. 상주 루프가 먼저 같은 일을 하므로(DONE-RETURNED) 직접 부르는 것은 루프가 못 했을 때다. 출력은 `CONTINUED`(이어 맡김), `CONTINUE-SKIP`(대상이 아님: 머지됐다, 리뷰 worker 다, 작업 중이다, 상한에 닿았다), `CONTINUE-FAIL`(조회나 전송 실패, 같은 명령을 다시)이다. 원본은 `scripts/worker/continue-worker.ts` 머리 주석이다
 - **worker 가 보고 없이 턴을 끝낸 경우**(Orca 의 「Worker stopped without reporting」)에도 PR 이 열리기 전이든 뒤든 같은 `orch worker continue --dispatch "$DISPATCH_ID"` 를 먼저 부른다. 「이어 가겠다」 한 줄로 턴을 끝내는 worker 는 답장 문구를 바꿔도 다시 멈췄다(2026-11-27). 그래서 답장을 다시 쓰지 않고 이 명령으로 「남은 할 일을 이 턴에서 이어 한다」 를 보낸다
   - Orca 가 턴이 끝났다고 보는 살아 있는 dispatch(작업 중도 백그라운드 대기도 아니다)에는 본문만 보내고, 끝난 dispatch 에는 지시서로 후속 Task 를 연다

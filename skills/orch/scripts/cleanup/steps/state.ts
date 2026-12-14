@@ -7,23 +7,23 @@ import { isObject } from '../../core/json.ts'
 import { loadConfig } from '../../lib/config.ts'
 import { readKeys } from '../../core/config-zone.ts'
 import { realPath } from '../../lib/fs.ts'
-import { dataCandidates, expireApprovals, handoffCandidates, keepNames, moveRetained, PREVIEW_GRACE_MS, previewCandidates, reasonText } from '../../lib/folder-retention.ts'
-import type { RetentionCandidate } from '../../lib/folder-retention.ts'
-import { readApprovals } from '../../lib/approvals.ts'
-import { boardPath } from '../../lib/board-file.ts'
-import { readLaunch } from '../../lib/launched.ts'
-import { readBoard } from '../../lib/board.ts'
-import { openRows, readLedger } from '../../lib/handoff-ledger.ts'
-import { migrateLegacyHandoff, pruneMoves } from '../../lib/legacy-handoff.ts'
-import { readRecords } from '../../lib/handoff-records.ts'
-import { relayCleanupCandidates } from '../../lib/relay-records.ts'
-import { LookupError } from '../../lib/ownership.ts'
+import { dataCandidates, expireApprovals, handoffCandidates, keepNames, moveRetained, PREVIEW_GRACE_MS, previewCandidates, reasonText } from '../../lib/cleanup/folder-retention.ts'
+import type { RetentionCandidate } from '../../lib/cleanup/folder-retention.ts'
+import { readApprovals } from '../../lib/board/approvals.ts'
+import { boardPath } from '../../lib/board/board-file.ts'
+import { readLaunch } from '../../lib/launch/launched.ts'
+import { readBoard } from '../../lib/board/board.ts'
+import { openRows, readLedger } from '../../lib/distribution/handoff-ledger.ts'
+import { migrateLegacyHandoff, pruneMoves } from '../../lib/cleanup/legacy-handoff.ts'
+import { readRecords } from '../../lib/distribution/handoff-records.ts'
+import { relayCleanupCandidates } from '../../lib/distribution/relay-records.ts'
+import { LookupError } from '../../lib/cleanup/ownership.ts'
 import { orchDir, pathOf } from '../../lib/paths.ts'
-import { claimFile } from '../../lib/pr-claim.ts'
-import { pruneMerged } from '../../lib/pr-lookup.ts'
+import { claimFile } from '../../lib/queue/pr-claim.ts'
+import { pruneMerged } from '../../lib/pr/pr-lookup.ts'
 import { pidFileAlive } from '../../lib/process.ts'
-import { closedPr, RETENTION_DAY_MS, lsofOpenedBy, oldFiles, queueLogCandidates, trashRetainedFile } from '../../lib/queue-logs.ts'
-import { isFinished } from '../../lib/worker-state.ts'
+import { closedPr, RETENTION_DAY_MS, lsofOpenedBy, oldFiles, queueLogCandidates, trashRetainedFile } from '../../lib/queue/queue-logs.ts'
+import { isFinished } from '../../lib/worker/worker-state.ts'
 import { migrateLegacyNotices } from '../legacy-notices.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { lookupOf, prCandidates } from './prs.ts'
@@ -118,7 +118,7 @@ function trashRetained(ctx: StepContext, candidates: RetentionCandidate[], label
   return failed
 }
 
-// 옛 handoff/ 를 from-workers/ 나 휴지통으로 옮긴다(lib/legacy-handoff.ts). 정리할 것은 from-workers 와 같은 규칙으로 고르고,
+// 옛 handoff/ 를 from-workers/ 나 휴지통으로 옮긴다(lib/cleanup/legacy-handoff.ts). 정리할 것은 from-workers 와 같은 규칙으로 고르고,
 // PR 상태를 읽지 못하면 모두 새 자리로 옮긴다
 function sweepLegacyHandoff(ctx: StepContext, state: StepState, now: number, handoffDays: number): void {
   const { repo, args, log } = ctx
@@ -139,7 +139,7 @@ function sweepLegacyHandoff(ctx: StepContext, state: StepState, now: number, han
   })
 }
 
-// from-workers 의 끝난 산출물(references/overlay.md 「orch 작업 폴더」). 판정은 lib/folder-retention.ts 가 소유한다
+// from-workers 의 끝난 산출물(references/overlay.md 「orch 작업 폴더」). 판정은 lib/cleanup/folder-retention.ts 가 소유한다
 function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDays: number): void {
   const { repo, log } = ctx
   const dir = pathOf('from-workers', repo)
@@ -178,9 +178,9 @@ function sweepData(ctx: StepContext, now: number, handoffDays: number): void {
   trashRetained(ctx, dataCandidates(dir, { now, days: handoffDays, boardIds: statuses ? new Set(statuses.keys()) : null }), 'data 자료', 'data 자료를', 'data', handoffDays)
 }
 
-// previews/ 의 끝난 미리보기와 누른 뒤 기한이 지난 승인 카드(lib/folder-retention.ts 의 previewCandidates).
+// previews/ 의 끝난 미리보기와 누른 뒤 기한이 지난 승인 카드(lib/cleanup/folder-retention.ts 의 previewCandidates).
 // 승인 파일을 읽지 못하면 남긴다. 보드 파일을 읽지 못하면 미리보기를 모두 남기고, 보드 파일이 없으면 지킬 항목이 없다고 본다.
-// --apply 면 폴더를 옮긴 뒤 만료 카드를 닫고(lib/folder-retention.ts 의 expireApprovals) 카드마다 APPROVAL-EXPIRED 줄을 낸다. 미리 보기는 줄만 낸다
+// --apply 면 폴더를 옮긴 뒤 만료 카드를 닫고(lib/cleanup/folder-retention.ts 의 expireApprovals) 카드마다 APPROVAL-EXPIRED 줄을 낸다. 미리 보기는 줄만 낸다
 function sweepPreviews(ctx: StepContext, now: number, folderDays: number): void {
   const { repo, args, log } = ctx
   const dir = pathOf('previews', repo)
@@ -208,7 +208,7 @@ function sweepPreviews(ctx: StepContext, now: number, folderDays: number): void 
   expireApprovals(repo, found.expired, failed, folderDays, args.apply, log)
 }
 
-// 질문 전달 기록(state/relay). 그 기능이 끝난 뒤 state_days 가 지난 기록만 옮긴다(lib/relay-records.ts 의 relayCleanupCandidates).
+// 질문 전달 기록(state/relay). 그 기능이 끝난 뒤 state_days 가 지난 기록만 옮긴다(lib/distribution/relay-records.ts 의 relayCleanupCandidates).
 // 원격 쪽은 보드 항목이 없거나 끝났거나 가져오기로 넘긴 기능, 맥 쪽은 넘김 장부의 그 인계 줄이 끝난 기능이다. 보드나 기록을 읽지 못하면 옮기지 않는다
 function relayCandidates(repo: string, cutoff: number): string[] {
   try {

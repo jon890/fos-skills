@@ -1,5 +1,5 @@
 // PreToolUse(Bash): worker 터미널이 재리뷰 상한에 닿은 PR에 설정의 리뷰 요청 댓글을 다는 호출을 거부한다.
-// worker 터미널이 코디네이터 확인 표지(lib/review-bot.ts 의 REVIEW_CAP_CONFIRM_PREFIX)를 담은 댓글을 다는 호출도 거부한다.
+// worker 터미널이 코디네이터 확인 표지(lib/review/review-bot.ts 의 REVIEW_CAP_CONFIRM_PREFIX)를 담은 댓글을 다는 호출도 거부한다.
 // 그 표지는 on_cap: coordinator 에서 상한 회차를 넘기는 근거라 코디네이터만 단다.
 // 회차를 읽지 못하거나 worker 인지 확인하지 못하면 막지 않는다(fail-open).
 // 훅 프로세스가 시간을 넘겨 죽으면 Claude Code 도 명령을 실행한다. gh 조회는 그 전에 끊는다.
@@ -10,11 +10,11 @@ import { isAbsolute, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from '../scripts/core/auto-merge.ts'
 import { loadConfig } from '../scripts/lib/config.ts'
-import { apiTarget } from '../scripts/lib/gh.ts'
+import { apiTarget } from '../scripts/lib/github/gh.ts'
 import { github } from '../scripts/lib/github/port.ts'
-import { loadBotReviewSnapshot, REVIEW_CAP_CONFIRM_PREFIX, reviewRounds } from '../scripts/lib/review-bot.ts'
-import type { ReviewTarget } from '../scripts/lib/review-bot.ts'
-import { activeWorkers } from '../scripts/lib/worker-terminal.ts'
+import { loadBotReviewSnapshot, REVIEW_CAP_CONFIRM_PREFIX, reviewRounds } from '../scripts/lib/review/review-bot.ts'
+import type { ReviewTarget } from '../scripts/lib/review/review-bot.ts'
+import { activeWorkers } from '../scripts/lib/worker/worker-terminal.ts'
 import { hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
 
 const COMMENT_PATH = /(?:^|\/)repos\/([^/]+)\/([^/]+)\/(?:issues|pulls)\/(\d+)\/comments\/?$/

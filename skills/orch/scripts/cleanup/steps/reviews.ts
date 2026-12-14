@@ -1,12 +1,12 @@
 // 리뷰 흔적 (저장소마다 워크트리와 로컬 브랜치 정리 뒤에 한 번. --run 이 없어도 한다):
-//     리뷰 worker 는 PR 을 열지 않아 prs.ts 파일 맨 위 설명의 「PR 찾기」 로는 그 브랜치를 찾지 못한다. 이름과 지시서 줄로 PR 번호를 읽는다(lib/review.ts).
+//     리뷰 worker 는 PR 을 열지 않아 prs.ts 파일 맨 위 설명의 「PR 찾기」 로는 그 브랜치를 찾지 못한다. 이름과 지시서 줄로 PR 번호를 읽는다(lib/review/review.ts).
 //     후보는 리뷰 브랜치(`pr-<N>`, `review/pr-<N>[-<꼬리>]`)와, --specs-dir 를 줬으면 그 폴더 바로 아래의 리뷰 지시서
 //     (`spec-review-pr-<N>[-<꼬리>].md` 이거나 본문에 `리뷰 PR: #<N>` 줄이 있는 것)다.
-//     남은 워크트리가 쓰는 브랜치는 후보가 아니다. detached 워크트리는 그것을 만든 브랜치(lib/review.ts 의 originBranch)를 쓰는 것으로 본다.
+//     남은 워크트리가 쓰는 브랜치는 후보가 아니다. detached 워크트리는 그것을 만든 브랜치(lib/review/review.ts 의 originBranch)를 쓰는 것으로 본다.
 //     PR 번호마다 `gh pr view <N> --json state,headRefOid` 를 한 번 읽고, 아래를 모두 채우면 그 번호의 후보를 지운다.
 //       - state 가 MERGED 나 CLOSED 다. OPEN 이면 줄 없이 남긴다
-//       - 그 리뷰 dispatch 가 끝났다. --run 과 상관없이 모든 Run 의 살아 있는 dispatch 지시서(lib/spec.ts 의 allLiveSpecPaths) 가운데
-//         같은 번호의 리뷰 지시서가 없다. 후보가 있을 때만 이 목록을 읽는다. 목록을 읽지 못하면 그 번호를 남긴다(lib/review.ts 의 reviewKeepReason)
+//       - 그 리뷰 dispatch 가 끝났다. --run 과 상관없이 모든 Run 의 살아 있는 dispatch 지시서(lib/spec/spec.ts 의 allLiveSpecPaths) 가운데
+//         같은 번호의 리뷰 지시서가 없다. 후보가 있을 때만 이 목록을 읽는다. 목록을 읽지 못하면 그 번호를 남긴다(lib/review/review.ts 의 reviewKeepReason)
 //     브랜치는 아래를 모두 채울 때만 `git branch -D` 로 지운다.
 //       - 기준 브랜치, `release/*`, 다른 열린 PR 의 base 가 아니다(worktrees.ts 파일 맨 위 설명의 「실행 순서」 의 보호와 같다)
 //       - 그 브랜치 이름(upstream, `branch.<b>.merge`, 로컬 이름)을 head 로 둔 열린 PR 이 없다. 조회가 실패하면 남긴다
@@ -19,11 +19,11 @@
 
 import type { Args, Log } from './shared.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
-import { allLiveSpecPaths, deleteSpecs } from '../../lib/spec.ts'
+import { allLiveSpecPaths, deleteSpecs } from '../../lib/spec/spec.ts'
 import { dirname, join } from 'node:path'
 import { git, lines, readText, worktrees } from './shared.ts'
 import { hasCommit, prCandidates, prList, protectedReason } from './prs.ts'
-import { liveReviewPrs, originBranch, reviewKeepReason, reviewPrOf, reviewPrOfBranch, reviewPrState } from '../../lib/review.ts'
+import { liveReviewPrs, originBranch, reviewKeepReason, reviewPrOf, reviewPrOfBranch, reviewPrState } from '../../lib/review/review.ts'
 import { readdirSync } from 'node:fs'
 import { realPath } from '../../lib/fs.ts'
 

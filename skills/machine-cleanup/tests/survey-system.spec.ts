@@ -143,7 +143,7 @@ describe('큰 디렉터리와 도구 캐시', () => {
   })
 
   test('크기 서식: 10 미만은 소수 한 자리, 10 이상은 정수, 정확히 반인 값은 짝수로 반올림한다', () => {
-    const { home, run } = setup({
+    const { run } = setup({
       extra: (b) => {
         const h = b.home
         b.fake('du', [duDirs(h, [[1, join(h, 'k1')], [1536, join(h, 'm15')], [1792, join(h, 'm175')], [1280, join(h, 'm125')], [10240 + 512, join(h, 'm105')], [11, join(h, 'k11')], [1024 * 1024 * 1024 * 5, join(h, 't')]])])
@@ -260,7 +260,7 @@ describe('~/.cache, Codex, Cursor', () => {
   })
 
   test('Codex 릴리스는 current 와 실행 중인 경로를 남길 것으로 센다', () => {
-    const { run, home } = setup({
+    const { run } = setup({
       extra: (b) => {
         const rel = join(b.home, '.codex/packages/standalone/releases')
         for (const v of ['0.1', '0.2', '0.3']) mkdirSync(join(rel, v), { recursive: true })
@@ -269,7 +269,6 @@ describe('~/.cache, Codex, Cursor', () => {
         b.fake('du', [duDirs(rel, [[300, join(rel, '0.3')], [100, join(rel, '0.1')], [900, rel], [200, join(rel, '0.2')]])])
       },
     })
-    const rel = join(home, '.codex/packages/standalone/releases')
     assert.equal(section(run().stdout, 'Codex 이전 버전'), `  100K  0.1\n  200K  0.2 실행중\n  300K  0.3 current\n버전 3개, 합계 600K, 남길 것(current 또는 실행중) 2개\n`)
   })
 

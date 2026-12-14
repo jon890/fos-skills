@@ -1,8 +1,8 @@
 // base 와 합친 임시 사본의 검사.
 
 import { mkdirSync, realpathSync } from 'node:fs'
-import type { FireContext } from '../../lib/events.ts'
-import { fire } from '../../lib/events.ts'
+import type { FireContext } from '../../lib/coordinator/events.ts'
+import { fire } from '../../lib/coordinator/events.ts'
 import type { StepContext } from './model.ts'
 import { WorkerFix } from './model.ts'
 import type { StepState } from './model.ts'
@@ -15,7 +15,6 @@ import { remoteBase } from './update.ts'
 // origin/BASE 에 PR HEAD 를 merge 한 임시 사본에서 verify-merged 를 낸다. 통과하지 않으면 멈춘다
 export async function verifyMerged(stepContext: StepContext, state: StepState): Promise<void> {
   const p = state.p
-  const o = state.o
   let parent = ''
   try {
     mkdirSync(state.copyDir, { recursive: true })

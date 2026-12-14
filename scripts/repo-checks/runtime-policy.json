@@ -1,0 +1,31 @@
+{
+  "pending": [],
+  "legacy": [],
+  "entry_js": [
+    "bin/orch",
+    "githooks/commit-msg",
+    "githooks/post-commit",
+    "githooks/pre-commit",
+    "extensions/work-board/hooks/event-tags.js",
+    "extensions/work-board/hooks/step-marks.js",
+    "extensions/work-board/hooks/line-rules.js",
+    "extensions/work-board/hooks/network-poll.js",
+    "extensions/work-board/hooks/register.js",
+    "extensions/work-board/hooks/request-tag.js",
+    "extensions/work-board/hooks/schedules.js",
+    "skills/orch/githooks/dispatch.mjs",
+    "skills/orch/scripts/lib/approval-cmd/approval",
+    "skills/orch/scripts/lib/guard/gh",
+    "skills/orch/scripts/lib/guard/orca",
+    "skills/orch/scripts/lib/multi-mac/orca"
+  ],
+  "migrated_docs": ["githooks/", "scripts/", "skills/pr-review/", "skills/report/", "skills/presentation/", "skills/browser/", "skills/plan/", "skills/harness-cleanup/", "skills/machine-cleanup/", "skills/spec/", "skills/technical-design/", "skills/implementation/", "skills/docs-audit/", "skills/docs-consolidate/", "skills/review-fix/", "skills/test-speed/", "export-only-skills/content-preview/", "export-only-skills/korean-check/"],
+  "bare_imports": [
+    { "path": "extensions/work-board/tests/*.test.ts", "name": "claude-code/testing" },
+    { "path": "skills/orch/scripts/core/config-schema.ts", "name": "zod" },
+    { "path": "skills/orch/scripts/lib/spec/spec-frontmatter.ts", "name": "yaml" },
+    { "path": "skills/orch/scripts/lib/spec/spec-frontmatter.ts", "name": "zod" }
+  ],
+  "kit_sources": ["modules/kit/"],
+  "min_node": [24, 0]
+}

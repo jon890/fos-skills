@@ -5,7 +5,7 @@
 
 ## 공유 캐시
 
-orch 의 gh 실행은 `scripts/lib/gh.ts` 를 거친다. 같은 인자의 읽기 조회 결과를 orch 작업 폴더의
+orch 의 gh 실행은 `scripts/lib/github/gh.ts` 를 거친다. 같은 인자의 읽기 조회 결과를 orch 작업 폴더의
 `state/gh/cache/` 에 저장한다. 같은 저장소의 워크트리와 프로세스가 잠금과 응답 파일을 함께 쓴다.
 호스트, 저장소, 실행 파일과 인자가 다르면 다른 키다. PR 번호를 생략한 조회는 작업 폴더도 구분한다.
 
@@ -27,7 +27,7 @@ orch 의 gh 실행은 `scripts/lib/gh.ts` 를 거친다. 같은 인자의 읽기
 worker 를 띄우기 직전의 `orch board auto-check`, 머지 직후의 후속 PR 조회와 마지막 PR 판정, 삭제할 브랜치의 열린 PR 보호 조건은 GitHub 에서 새로 읽는다.
 
 비공개 낱말 검사(worker 훅, 머지 전 검사, doctor)의 저장소 공개 여부는 이 캐시와 따로 머신 폴더의 `repo-visibility.json` 에 저장소마다 1시간(읽지 못한 결과는 10분) 기억한다.
-훅 사본은 `scripts/lib/gh.ts` 를 쓰지 못해 gh 를 직접 부르므로, 같은 저장소의 연속 커밋이 커밋마다 묻지 않게 하려는 것이다. 목록이 비었으면 묻지 않는다.
+훅 사본은 `scripts/lib/github/gh.ts` 를 쓰지 못해 gh 를 직접 부르므로, 같은 저장소의 연속 커밋이 커밋마다 묻지 않게 하려는 것이다. 목록이 비었으면 묻지 않는다.
 
 실패 응답은 캐시하지 않는다. 표시용 `pr checks` 의 진행 중 응답(종료 코드 8)은 캐시한다.
 GraphQL 은 인자에 직접 쓴 query 만 캐시한다. mutation 이거나 query 파일·stdin 처럼 읽기 여부를
@@ -36,17 +36,32 @@ GraphQL 은 인자에 직접 쓴 query 만 캐시한다. mutation 이거나 quer
 다른 도구가 바꾼 표시용 메타데이터는 TTL 이 지난 뒤 반영된다.
 
 다른 세션 PR 연결(`scripts/board/board-follow.ts`)은 루프 틱마다 `git fetch` 로 기준 브랜치를 받고, 새 머지 커밋이 있는 틱에만 `gh pr list --state merged` 한 번을 부른다. 목록에는 커밋 제목을 넣지 않는다. rebase 머지인지 보려면 그 PR 만 `gh pr view <번호> --json commits` 로 제목을 읽는다. 목록에 없는 머지 커밋만 PR 마다 `gh pr view` 한다. 바꾼 파일은 로컬 git 으로 읽는다.
-배포 뒤 확인(`scripts/lib/step-checks.ts`)은 기다리는 PR 의 배포를 보기 전까지 정의마다 틱마다 `gh pr view` 한 번(공유 캐시)과 배포 판정의 `gh run list` 를 부른다. 배포를 본 뒤의 확인 명령은 코디네이터가 적은 명령을 그대로 실행해 캐시 밖이고, 정의마다 60초에 한 번, 30분까지로 묶는다.
+배포 뒤 확인(`scripts/lib/advance/step-checks.ts`)은 기다리는 PR 의 배포를 보기 전까지 정의마다 틱마다 `gh pr view` 한 번(공유 캐시)과 배포 판정의 `gh run list` 를 부른다. 배포를 본 뒤의 확인 명령은 코디네이터가 적은 명령을 그대로 실행해 캐시 밖이고, 정의마다 60초에 한 번, 30분까지로 묶는다.
 
 ## 판정 조회
 
-머지 큐와 CI 루프의 판정 읽기(체크 스냅샷, HEAD, mergeable, mergeStateStatus, 브랜치 비교·필수 규칙·리뷰 스레드, ready)는 표시 캐시를 쓰지 않거나 HEAD 별 스냅샷으로 짧게(진행 중이거나 비었으면 60초, 모두 끝났으면 300초) 공유한다. 실패로 멈추기 전, 대기 한도를 넘기기 전, 머지 직전에는 응답을 새로 읽는다. 분류와 규칙은 `scripts/lib/gh-budget.ts` 와 `scripts/lib/gh.ts` 의 `currentChecks` 머리 주석이 소유한다. 미해결 스레드 명령에도 `ORCH_GH_CACHE=0` 을 넘긴다.
+머지 큐와 CI 루프의 판정 읽기(체크 스냅샷, HEAD, mergeable, mergeStateStatus, 브랜치 비교·필수 규칙·리뷰 스레드, ready)는 표시 캐시를 쓰지 않거나 HEAD 별 스냅샷으로 짧게(진행 중이거나 비었으면 60초, 모두 끝났으면 300초) 공유한다. 실패로 멈추기 전, 대기 한도를 넘기기 전, 머지 직전에는 응답을 새로 읽는다. 분류와 규칙은 `scripts/lib/github/gh-budget.ts` 와 `scripts/lib/github/gh.ts` 의 `currentChecks` 머리 주석이 소유한다. 미해결 스레드 명령에도 `ORCH_GH_CACHE=0` 을 넘긴다.
 
 - `ORCH_GH_CACHE=0`: 캐시를 끈다.
 - `ORCH_GH_CACHE_TTL_SECONDS`: 읽기 조회의 TTL 을 초 단위로 바꾼다. `0` 은 끄기다.
 - `ORCH_DIR`: 기존 orch 경로 규칙대로 캐시와 기록의 루트를 바꾼다.
 
 응답 파일은 소유자만 읽고 쓸 수 있게 만들고 기록에는 인자·응답·인증값을 남기지 않는다. 캐시 폴더를 쓸 수 없으면 gh 를 직접 실행한다.
+
+## 한도 초과 공유 표시
+
+한 호출이 GitHub API 한도 초과로 실패하면 orch 작업 폴더의 `state/gh/rate-limit.json` 에 인증 주체, 호스트, 자원(`graphql`, `core`, `search`)마다 초기화 시각을 적는다.
+인증 주체는 `GH_TOKEN`, `GH_CONFIG_DIR` 같은 인증 환경 변수의 해시라, 다른 계정으로 바꾼 호출은 표시에 걸리지 않는다.
+그 시각까지 같은 저장소의 orch 프로세스는 같은 인증 주체, 호스트, 자원의 gh 호출을 실행하지 않고 `RATE-LIMITED <ISO 시각>` 으로 시작하는 오류로 바로 끝낸다.
+한도가 바닥난 뒤에도 루프, 머지 큐, 예약이 계속 불러 한도가 풀리자마자 다시 바닥나는 일을 막고, 부른 쪽에 다시 시도할 시각을 주려는 것이다.
+
+- 캐시 적중은 표시가 있어도 그대로 돌려준다. GraphQL 한도가 바닥나도 REST(`core`) 조회는 부른다.
+- 초기화 시각은 오류 헤더에서 읽고, 없으면 한도를 쓰지 않는 `gh api rate_limit` 로 읽는다. 둘 다 없으면 60초 뒤로 적고, 한 시간을 넘겨 적지 않는다.
+- 처음 실패한 호출의 오류에도 첫 줄에 `RATE-LIMITED <ISO 시각>` 을 붙인다. `orch queue reserve` 는 이 줄을 `LOOKUP-FAIL` 바로 앞에 그대로 낸다.
+- 머지 전 검사와 머지 큐는 이 시각을 한도 예외의 초기화 시각으로 받아 기존처럼 기다린다.
+- `ORCH_GH_CACHE=0` 이면 캐시와 함께 이 표시도 쓰지 않는다.
+
+판정과 파일 형식은 `scripts/lib/github/gh-rate-limit.ts` 머리 주석이 소유한다.
 
 ## 폴링과 측정
 
@@ -60,7 +75,9 @@ HTTP 오류 응답은 기존 실패 처리로 이어진다. 보드 동기화와 
 
 호출마다 `state/gh/logs/YYYY-MM-DD.jsonl` 에 UTC 날짜별로 줄을 더한다.
 각 줄의 `time`, `command`, `durationMs`, `cacheHit` 는 시각, 명령 종류, 잠금 대기를 포함한 시간, 캐시 적중 여부다.
-캐시 적중 줄은 실제 gh 프로세스를 띄우지 않은 조회다. 정리 작업은 `cleanup.gh_log_days` 기준으로 지난 기록을 옮긴다.
+`caller` 는 부른 단계다. 상주 루프는 `loop <단계 함수 이름>`(예: `loop readOpenPrs`), orch 명령은 `queue merge`, `queue reserve`, `queue gate` 처럼 명령 이름이고, 그 명령이 띄운 자식도 같은 이름을 물려받는다. 둘 다 아니면 실행한 스크립트 파일 이름이다. 이름을 정하는 규칙은 `scripts/lib/github/gh-caller.ts` 가 소유한다.
+`rateLimited` 는 한도 초과 공유 표시 때문에 실행하지 않은 호출에만 `true` 로 붙는다.
+캐시 적중 줄과 `rateLimited` 줄은 실제 gh 프로세스를 띄우지 않은 조회다. 정리 작업은 `cleanup.gh_log_days` 기준으로 지난 기록을 옮긴다.
 
 ```bash
 orch doctor gh-usage --repo "$REPO"
@@ -69,4 +86,10 @@ orch doctor gh-usage --repo "$REPO"
 첫 줄 `GH-USAGE last-hour` 는 최근 한 시간의 실제 호출과 캐시 적중 횟수다.
 둘째 줄 `GH-USAGE last-day` 는 최근 24시간의 실제 호출, 캐시 적중 횟수와 비율, `pr list` 실제 호출과 적중률을 보인다.
 적중률은 기록된 호출 시도 중 캐시에서 응답한 비율이다. 조회 기록이 없으면 0% 로 보인다.
+`rateLimited` 줄은 세지 않는다.
+어느 단계가 많이 부르는지는 기록을 `caller` 로 묶어 본다.
+
+```bash
+jq -r 'select(.cacheHit == false and .rateLimited != true) | "\(.caller) \(.command)"' "$(orch paths root)/state/gh/logs/$(date -u +%F).jsonl" | sort | uniq -c | sort -rn | head
+```
 실측을 비교할 때는 같은 PR, 같은 시간, 같은 동시 프로세스 조건을 쓴다. 재현하지 못하면 테스트에서 센 호출 수임을 밝힌다.

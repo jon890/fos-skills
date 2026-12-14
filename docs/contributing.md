@@ -24,6 +24,16 @@ claude plugin test .
 - `node scripts/run-tests.ts` 는 Node 24 이상에서 node 테스트와 tsc 타입 검사를 함께 돌아요. CI 는 같은 실행기를 여러 shard 로 나눠 돌려요.
 - `claude plugin test .` 는 `claude-code/testing` 을 쓰는 TypeScript 테스트를 돌려요. 로그인이나 API 키가 필요하지 않아요. 인자 없는 전체 실행에는 들지 않아요.
 
+### Oxlint 검사
+
+저장소 루트에서 Oxlint를 돌리면 TypeScript와 JavaScript의 정확성 규칙을 검사해요. CI와 같은 명령으로 경고도 실패로 처리해요.
+
+```bash
+npx -y oxlint@1.97.0 --deny-warnings
+```
+
+커밋할 때도 검사하려면 `node githooks/install.ts`로 훅을 걸고 `npm install -g oxlint@1.97.0`으로 Oxlint를 설치해요. 훅은 스테이징된 `.ts` 파일의 커밋 예정 내용을 검사해요. PATH에서 지정한 버전을 찾지 못하면 설치 방법을 한 줄로 안내하고 커밋을 계속해요.
+
 ### 고치는 중의 검증
 
 worker 와 로컬 검증은 전체 대신 `--changed` 로 바뀐 파일이 영향을 주는 테스트만 돌려요. 전체 테스트는 CI 와 머지 전 검사가 맡아요.
@@ -36,8 +46,8 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 
 - 바뀐 파일을 import 하거나 경로로 읽고 띄우는 테스트를 거슬러 찾아 골라요. 바뀐 `.ts` 가 있으면 tsc 도 돌아요.
 - 폴더를 훑는 구조 검사도 관련 경로가 바뀌면 골라요. 새로 만든 파일과 지운 파일에도 같은 규칙을 적용해요.
-  스킬의 TypeScript 스크립트, orch 코어와 루프, 스킬 Markdown 에 걸리는 검사는 `scripts/test-select.ts` 의 `STRUCTURAL_CHECKS` 표에서 확인해요.
-- 실행 설정(`package.json`, `package-lock.json`, `tsconfig*.json`, 실행기와 고르기 모듈)을 바꿨으면 전체를 돌아요. 목록은 `scripts/test-select.ts` 의 `RUNTIME_FILES` 가 가져요.
+  스킬의 TypeScript 스크립트, orch 코어와 루프, 스킬 Markdown 에 걸리는 검사는 `scripts/test-runner/test-select.ts` 의 `STRUCTURAL_CHECKS` 표에서 확인해요.
+- 실행 설정(`package.json`, `package-lock.json`, `tsconfig*.json`, 실행기와 고르기 모듈)을 바꿨으면 전체를 돌아요. 목록은 `scripts/test-runner/test-select.ts` 의 `RUNTIME_FILES` 가 가져요.
 - `.claude-plugin/` 아래나 `SKILL.md` 를 바꿨으면 `claude plugin test .` 도 같은 결과 폴더에서 돌아요.
 - 고른 테스트가 60개를 넘거나 1분 평균 부하가 사용 가능한 CPU 수 이상이면 대기열을 건너뛰고 직접 관련 테스트를 한 파일씩 돌리면서 타입 검사도 해요. 나머지 검사는 CI 에 맡겨요.
 - 전체를 돌거나, 플러그인 테스트를 돌거나, 실행할 파일이 20개 이상이면 스스로 `orch slot heavy` 대기열을 거쳐요. 밖에서 감싸지 않아도 돼요.
@@ -54,7 +64,25 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 | 동시 수 낮추기 | `node scripts/run-tests.ts --concurrency 4` | 기본은 CPU 수 이하, 최대 8이에요. worker 여럿이 함께 검증할 때 낮춰요 |
 | 오래 걸릴 때 | `--background` 로 띄우고 `--wait` 로 기다리기 | 한 번의 `--wait` 는 Bash 도구의 600초 안에 끝나요 |
 
-CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. 첫 shard 에서 `claude plugin test .` 와 타입 검사도 해요. `Tests` job 은 모든 shard 의 결과를 모아요.
+### orch 테스트 자리
+
+orch 테스트는 확인하는 스크립트 바로 옆에 `<이름>.spec.ts` 로 둬요. 스크립트를 고칠 때 볼 테스트가 같은 폴더에 있게 하려는 거예요. 경로는 `skills/orch/` 기준이에요.
+
+| 대상 | 자리 |
+| --- | --- |
+| 스크립트 하나를 확인하는 테스트 | 그 스크립트와 같은 폴더(`scripts/core/config.ts` 의 테스트는 `scripts/core/config.spec.ts`) |
+| 여러 스크립트를 다루는 테스트 | 테스트 이름과 앞 낱말이 가장 많이 겹치는 스크립트 옆. 겹치는 것이 없으면 가장 많이 가리킨 폴더 |
+| 진입점으로 명령 하나를 띄우는 테스트 | 그 명령 스크립트 옆(`board-edit.spec.ts` 는 `scripts/board/`) |
+| 훅 테스트 | `hooks/` 의 훅 스크립트 옆 |
+| 폴더 구조, 문서와 코드의 대조, 금지 import 처럼 대상이 하나가 아닌 검사 | `tests/structure/` |
+| 진입점과 실행기 자체, 여러 명령을 한 번에 도는 고정 입력 기록 | `tests/cli/` |
+| 여러 테스트가 쓰는 도우미 | `tests/helpers/` |
+| 가짜 실행 파일, 녹화, 고정 입력 기록 | `tests/fixtures/`, `tests/golden/`, `tests/loop-order/` |
+
+- 스크립트 폴더에는 운영 코드와 `*.spec.ts` 만 둬요. 도우미와 고정 입력을 두면 묶음 폴더의 `.ts` 를 세는 검사가 운영 스크립트와 구분하지 못해요. 스크립트 폴더를 훑는 코드는 `.spec.ts` 를 빼고 세요.
+- 스크립트 옆 테스트는 타입 검사에서 빠져 있어요(`tsconfig.json` 의 `exclude`).
+
+CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. 첫 shard 에서 플러그인 테스트, 타입 검사, Oxlint도 실행해요. `Tests` job 은 모든 shard 의 결과를 모아요.
 
 각 shard 는 파일별 시간이 든 `summary.txt` 를 `test-times-<shard>` artifact 로 14일 동안 올려요. orch 상주 루프가 설정 `test_times.workflow` 를 가진 저장소에서 이 기록을 모아 느린 테스트를 보드에 올려요. 느린 테스트를 줄이는 일은 [`test-speed`](../skills/test-speed/README.md) 가 맡아요.
 
@@ -104,19 +132,19 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 
 | 스크립트 | 하는 일 |
 | --- | --- |
-| `scripts/export-to-team.ts` | 미반영 팀 변경을 조회하고 공용 스킬을 팀 저장소로 내보내요 |
-| `scripts/install-hooks.ts` | `githooks/` 의 훅을 `.git/hooks` 에 걸어요. `pre-commit` 은 스테이징된 변경 조각 형식을, `commit-msg` 는 커밋 메시지의 금지어를 검사해요. `post-commit` 은 받아 둔 팀 main에서 미반영 변경을 확인해요 |
+| `scripts/team-export/export-to-team.ts` | 미반영 팀 변경을 조회하고 공용 스킬을 팀 저장소로 내보내요 |
+| `githooks/install.ts` | `githooks/` 의 훅을 `.git/hooks` 에 걸어요. `pre-commit` 은 스테이징된 변경 조각과 TypeScript를, `commit-msg` 는 커밋 메시지의 금지어를 검사해요. `post-commit` 은 받아 둔 팀 main에서 미반영 변경을 확인해요 |
 | `scripts/run-tests.ts` | node 테스트와 tsc 를 함께 돌고 결과 폴더에 요약을 남겨요. 시작할 때 변경 이력 조각 형식을 먼저 검사해요. 사용법은 위 "테스트" 절에 있어요. 인자 없는 전체 실행은 끝에 `orch test-times record` 로 걸린 시간을 로컬 기록에 남기고(`RUN_TESTS_NO_RECORD=1` 이면 남기지 않아요), 이 기록은 느린 테스트 판단에 쓰이지 않아요 |
-| `scripts/test-select.ts` | `--changed` 가 바뀐 파일에서 영향받는 테스트를 고르는 모듈이에요. 규칙은 파일 맨 위 설명에 있어요 |
-| `scripts/sync-kit.ts` | `modules/kit/` 의 원본으로 스킬과 도구의 복사본을 맞춰요. `--check` 로 다른 복사본을 찾아요 |
-| `scripts/runtime-policy.ts` | 남은 Python·셸 파일과 허용한 JS 진입을 `scripts/runtime-policy.json` 과 대조해 새 파일을 막아요. 새 스크립트는 TypeScript 로 써요([ADR-025](adr/025-script-runtime-typescript.md)) |
-| `scripts/test-plugin-install.ts` | 격리된 설정 폴더에서 플러그인 설치를 테스트해요 |
-| `scripts/check-skill-docs.ts` | 스킬 README 와 CHANGELOG, 변경 이력 조각이 아래 「스킬 README」, 「버전과 변경 이력」 의 형식을 따르는지 검사해요 |
-| `scripts/check-subcommand-tests.ts` | orch 하위 명령마다 명령 전체를 자식 프로세스로 띄우는 테스트가 있는지 세고, 0 개인 하위 명령을 내요. `test-speed` 스킬이 테스트를 가볍게 한 뒤 확인에 써요 |
-| `scripts/skill_changes.ts` | 변경 이력 조각의 이름·내용 규칙과 조각으로 스킬 버전과 CHANGELOG 를 올리는 코드예요. 검사기와 `bump-plugin-version.ts` 가 같이 써요 |
-| `scripts/bump-skill-minor.ts` | 호환성 변경으로 스킬의 minor 를 직접 올려요. 기본은 미리보기이며 `--apply` 로 써요 |
-| `scripts/render-development-loop.ts` | 루트 README 의 Mermaid 원본으로 손그림 SVG 를 다시 그려요 |
-| `scripts/bump-plugin-version.ts` | main 에 들어온 변경 이력 조각과 변경으로 스킬 버전, 플러그인 version, `.claude-plugin/CHANGELOG.md` 를 올려요. `plugin-version.yml` workflow 가 불러요 |
+| `scripts/test-runner/test-select.ts` | `--changed` 가 바뀐 파일에서 영향받는 테스트를 고르는 모듈이에요. 규칙은 파일 맨 위 설명에 있어요 |
+| `scripts/repo-checks/sync-kit.ts` | `modules/kit/` 의 원본으로 스킬과 도구의 복사본을 맞춰요. `--check` 로 다른 복사본을 찾아요 |
+| `scripts/repo-checks/runtime-policy.ts` | 남은 Python 과 셸 파일, 허용한 JS 진입을 `scripts/repo-checks/runtime-policy.json` 과 대조해 새 파일을 막아요. 새 스크립트는 TypeScript 로 써요([ADR-025](adr/025-script-runtime-typescript.md)) |
+| `scripts/repo-checks/test-plugin-install.ts` | 격리된 설정 폴더에서 플러그인 설치를 테스트해요 |
+| `scripts/release/check-skill-docs.ts` | 스킬 README 와 CHANGELOG, 변경 이력 조각이 아래 "스킬 README" 와 "버전과 변경 이력" 절의 형식을 따르는지 검사해요 |
+| `scripts/test-runner/check-subcommand-tests.ts` | orch 하위 명령마다 명령 전체를 자식 프로세스로 띄우는 테스트가 있는지 세고, 0 개인 하위 명령을 내요. `test-speed` 스킬이 테스트를 가볍게 한 뒤 확인에 써요 |
+| `scripts/release/skill_changes.ts` | 변경 이력 조각의 이름과 내용 규칙, 조각으로 스킬 버전과 CHANGELOG 를 올리는 코드예요. 검사기와 `bump-plugin-version.ts` 가 같이 써요 |
+| `scripts/release/bump-skill-minor.ts` | 호환성 변경으로 스킬의 minor 를 직접 올려요. 기본은 미리보기이며 `--apply` 로 써요 |
+| `scripts/docs/render-development-loop.ts` | 루트 README 의 Mermaid 원본으로 손그림 SVG 를 다시 그려요 |
+| `scripts/release/bump-plugin-version.ts` | main 에 들어온 변경 이력 조각과 변경으로 스킬 버전, 플러그인 version, `.claude-plugin/CHANGELOG.md` 를 올려요. `plugin-version.yml` workflow 가 불러요 |
 
 ## 공용 스킬 내보내기
 
@@ -124,7 +152,7 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 원본 저장소에서 `git fetch origin` 으로 원본 main을 가져온 뒤 매주 아래 명령으로 미반영 팀 변경을 확인해요. 명령이 팀 main을 새로 받아 커밋, 파일, 연결된 PR을 보여 줘요. PR을 찾지 못한 변경도 목록에 남아요.
 
 ```bash
-node scripts/export-to-team.ts --team-changes
+node scripts/team-export/export-to-team.ts --team-changes
 ```
 
 첫 대조는 `--first-review "$BASELINES"` 로 시작해요. `BASELINES` 는 스킬별 마지막 내보내기 때의 `skill`, `sourceCommit`, `teamCommit` 을 담은 JSON 배열 파일이에요.
@@ -138,7 +166,7 @@ node scripts/export-to-team.ts --team-changes
 `--source-ref` 로 원본 main에 포함된 커밋을 지정할 수 있어요. 이미 반영한 팀 변경과 마지막 갱신의 원본을 포함하는 커밋을 써요.
 
 ```bash
-node scripts/export-to-team.ts --apply
+node scripts/team-export/export-to-team.ts --apply
 ```
 
 팀 PR에 스킬 변경, 팀의 변경 이력 조각, `upstream/team-skill-export.json` 을 함께 올려요.
@@ -151,7 +179,7 @@ node scripts/export-to-team.ts --apply
 [렌더링 설정](diagrams/development-loop.config.json)이 손그림 스타일과 고정 seed 를 정해요.
 
 ```bash
-node scripts/render-development-loop.ts --mmdc /path/to/mmdc
+node scripts/docs/render-development-loop.ts --mmdc /path/to/mmdc
 ```
 
 Mermaid CLI 12.2.0 을 준비한 뒤 위 명령으로 `docs/images/development-loop.svg` 를 갱신해요.
@@ -164,9 +192,9 @@ SVG 를 함께 저장해 GitHub 에서도 같은 손그림 모양으로 볼 수 
 - `.claude-plugin/plugin.json` 의 `skills` 배열
 - `.codex-plugin/plugin.json` 의 `skills` 배열. Codex 에는 완료 보고를 막는 훅만 등록해요([ADR-007](adr/007-codex-manifest-without-hooks.md))
 - 루트 README 의 스킬 목록 표
-- 팀에도 내보낼 스킬이면 `scripts/export-to-team.ts` 의 `SHARED_SKILLS`
+- 팀에도 내보낼 스킬이면 `scripts/team-export/export-to-team.ts` 의 `SHARED_SKILLS`
 
-두 `skills` 배열 가운데 하나라도 빠뜨리면 `node scripts/run-tests.ts scripts/tests` 가 실패해요.
+두 `skills` 배열 가운데 하나라도 빠뜨리면 `node scripts/run-tests.ts scripts/repo-checks` 가 실패해요.
 
 ## 코어와 오버레이
 
@@ -224,7 +252,7 @@ SVG 를 함께 저장해 GitHub 에서도 같은 손그림 모양으로 볼 수 
 - 등급은 파일 이름 끝의 `.patch.md` 나 `.minor.md` 둘뿐이에요. 기준은 아래 「등급 기준」 표를 따라요.
 - 내용은 CHANGELOG 항목 그대로 `- ` 줄 1~5개예요. 제목과 버전은 적지 않아요.
   - 항목 하나는 `- ` 뒤 160자까지예요. 넘으면 커밋 훅(`pre-commit`)이 커밋을 막고, `scripts/run-tests.ts` 도 테스트를 돌기 전에 1 로 끝나요.
-  - 커밋 훅은 `node scripts/install-hooks.ts` 로 걸어요. 안 걸려 있으면 `run-tests.ts` 가 시작할 때 한 줄로 알려요.
+  - 커밋 훅은 `node githooks/install.ts` 로 걸어요. 안 걸려 있으면 `run-tests.ts` 가 시작할 때 한 줄로 알려요.
 - main 에 머지되면 `plugin-version.yml` 이 조각마다 버전 하나를 머지 순서대로 올려요.
   - CHANGELOG 맨 위에 `## 0.Y.Z (한국 시간 날짜)` 절을 만들어요.
   - `SKILL.md` 가 있으면 `metadata.version` 도 바꾸고 조각을 지워요.
@@ -238,7 +266,7 @@ SVG 를 함께 저장해 GitHub 에서도 같은 손그림 모양으로 볼 수 
 버전을 직접 정해야 할 때는 아래 명령으로 `SKILL.md` 와 CHANGELOG 를 함께 갱신할 수 있어요.
 
 ```bash
-node scripts/bump-skill-minor.ts "$SKILL" --note "$NOTE"
+node scripts/release/bump-skill-minor.ts "$SKILL" --note "$NOTE"
 ```
 
 `SKILL` 은 스킬 이름, `NOTE` 는 깨지는 것이에요. 위 명령이 미리보기를 보이고 `--apply` 를 주면 버전 줄과 CHANGELOG 를 함께 고쳐요.
@@ -266,7 +294,7 @@ main 에 머지될 때마다 `.github/workflows/plugin-version.yml` 이 등급�
 - 기존 사용법이 깨지면 그 항목을 `호환성:` 으로 시작해요.
 - 경위, 실측 수치, 내부 리팩터링, 테스트 추가는 적지 않아요. 커밋 메시지와 PR 본문이 이것을 가져요.
 
-항목 수와 줄 길이의 상한은 `scripts/check-skill-docs.ts` 가 소유하고, `node scripts/run-tests.ts scripts/tests` 가 README 형식과 함께 검사해요.
+항목 수와 줄 길이의 상한은 `scripts/release/check-skill-docs.ts` 가 소유하고, `node scripts/run-tests.ts scripts/release` 가 README 형식과 함께 검사해요.
 
 이력을 두는 자리와 태그는 아래를 따라요.
 

@@ -6,7 +6,7 @@
 //     NAME 은 lib/paths.ts 의 NAMES(overlay, config, specs, queue, state, heavy-slot, hooks, hooks-state, bin)나
 //     root, board, tmp 다. 절대경로 한 줄을 낸다. --repo 의 기본은 현재 디렉터리다.
 //     tmp 는 호출할 때마다 임시 폴더를 하나 만든다. 필요한 동안 그 경로를 재사용한다.
-//     board 는 lib/board-file.ts 의 boardPath 가 고른 보드 위치다.
+//     board 는 lib/board/board-file.ts 의 boardPath 가 고른 보드 위치다.
 //     --ensure  폴더를 만들고 git 이 루트를 무시하게 한다. 파일 이름이면 그 부모 폴더를 만든다.
 //               옛 구조가 남아 있으면 만들지 않고 종료 코드 2 다. 빈 새 폴더에서 조용히 시작하지 않게 한다
 //     check     옛 구조가 남아 있으면 옮기는 명령을 알리고 종료 코드 2 다. 셸 스크립트가 시작할 때 부른다
@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { boardPath } from '../lib/board-file.ts'
+import { boardPath } from '../lib/board/board-file.ts'
 import { ConfigError } from '../lib/config.ts'
 import { ensure, ensureIgnored, NAMES, orchDir, pathOf, requireMigrated } from '../lib/paths.ts'
 

@@ -1,15 +1,16 @@
-// 열린 PR 조회(틱 2): gh pr list 한 번으로 읽어 보드, CI, tick, 자동 머지, 충돌 처리, 최신화가 함께 쓴다. 내 PR 은 lib/gh.ts 의 ownAuthors 와 isOwnPr 로 가린다.
+// 열린 PR 조회(틱 2): gh pr list 한 번으로 읽어 보드, CI, tick, 자동 머지, 충돌 처리, 최신화가 함께 쓴다. 내 PR 은 lib/github/gh.ts 의 ownAuthors 와 isOwnPr 로 가린다.
 // 내 PR 이 아닌 PR 은 others 에 두고 봇 PR 단계(bot-prs.ts)와 외부 PR 감시(external-prs.ts)만 읽는다
 
 import { isObject } from '../../core/json.ts'
 import type { Config } from '../../lib/config.ts'
-import { apiTarget, ghJson, isOwnPr, ownAuthors } from '../../lib/gh.ts'
+import { apiTarget, ghJson, isOwnPr, ownAuthors } from '../../lib/github/gh.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { oneLine } from './shared.ts'
 import type { OtherPr, OwnPr, Prs } from './shared.ts'
 
-const PR_FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt'
+// 열린 PR 공유 목록(lib/github/gh-open-prs.ts)의 필드 안에 있어야 루프 조회가 공유 목록을 나눠 쓴다
+export const PR_FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt'
 
 export function openPrs(repo: string, foreignConfig?: Config): Prs {
   const got = ghJson<unknown>(['pr', 'list', '--state', 'open', '--limit', '200', '--json', PR_FIELDS], { cwd: repo, repoFromCwd: foreignConfig !== undefined })
@@ -58,7 +59,7 @@ export function openNumbers(prs: Prs): number[] | null {
   return prs.ok ? prs.mine.map((pr) => pr.number) : null
 }
 
-export async function readOpenPrs(ctx: StepContext, state: StepState): Promise<StepResult> {
+export async function readOpenPrs(ctx: StepContext, _state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
   // 2. 열린 PR 은 한 번만 읽어 보드, CI 감시와 tick 이벤트가 함께 쓴다
   let prs: Prs

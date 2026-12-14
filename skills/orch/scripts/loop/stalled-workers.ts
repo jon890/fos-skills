@@ -5,13 +5,13 @@
 //     stalled-workers.ts --repo DIR [--run ID]... [--idle-min N] [--json]
 //
 //     --repo      대상 저장소. 설정, 보드, 루프 기록을 이 저장소에서 읽는다
-//     --run       볼 Run. 여러 번 준다. 없으면 상주 루프에 등록된 Run(lib/loop.ts 의 registeredRuns), 그것도 없으면
+//     --run       볼 Run. 여러 번 준다. 없으면 상주 루프에 등록된 Run(lib/coordinator/loop.ts 의 registeredRuns), 그것도 없으면
 //                 config.json 의 finish.run 이다. 셋 다 없으면 사용법 오류다
 //     --idle-min  idle 로 볼 분. 없으면 pipeline.idle_min(기본 30). 0 이면 idle 과 멈춘 단계를 보지 않는다
 //     --json      아래 줄 대신 한 줄 JSON {"workers": [...], "stages": [...], "errors": {<Run>: <이유>}} 을 낸다.
-//                 workers 의 항목은 lib/movement.ts 의 WorkerVerdict, stages 의 항목은 StageVerdict 다
+//                 workers 의 항목은 lib/advance/movement.ts 의 WorkerVerdict, stages 의 항목은 StageVerdict 다
 //
-// 판정은 lib/movement.ts 머리 주석이 소유한다. 화면이 바뀐 시각은 상주 루프가 적은 <orch 루트>/state/movement.json 의 screens 를
+// 판정은 lib/advance/movement.ts 머리 주석이 소유한다. 화면이 바뀐 시각은 상주 루프가 적은 <orch 루트>/state/movement.json 의 screens 를
 // 읽기만 한다. 루프가 없으면 파일 수정 시각과 커밋 시각만 본다. 미답변 질문은 보지 않는다. 루프의 알림은 질문을 보낸 worker 를 뺀다.
 //
 // 출력(탭으로 나눈다. 멈춘 worker, 움직이는 worker, 멈춘 단계 순서이고 같은 묶음 안에서는 오래 멈춘 것이 먼저다):
@@ -29,11 +29,11 @@ import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { rawSection } from '../core/config-zone.ts'
 import { real } from '../lib/fs.ts'
-import { registeredRuns } from '../lib/loop.ts'
-import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine } from '../lib/movement.ts'
-import type { StageVerdict, WorkerVerdict } from '../lib/movement.ts'
+import { registeredRuns } from '../lib/coordinator/loop.ts'
+import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine } from '../lib/advance/movement.ts'
+import type { StageVerdict, WorkerVerdict } from '../lib/advance/movement.ts'
 import { short } from '../lib/output.ts'
-import { workerRows } from '../lib/workers.ts'
+import { workerRows } from '../lib/worker/workers.ts'
 
 const USAGE = '사용법: stalled-workers.ts --repo DIR [--run ID]... [--idle-min N] [--json]'
 

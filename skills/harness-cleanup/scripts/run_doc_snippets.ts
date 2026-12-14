@@ -96,7 +96,7 @@ function listBlocks(text: string): Row[] {
   let number = 0
   for (const m of text.matchAll(BLOCK)) {
     number++
-    const line = [...text.slice(0, m.index)].filter((ch) => ch === '\n').length + 1
+    const line = text.slice(0, m.index).split('\n').length
     const before = pySplitLines(text.slice(0, m.index)).map(pyStrip).filter((x) => x)
     const heading = before.length ? before[before.length - 1] : ''
     const body = m[1]

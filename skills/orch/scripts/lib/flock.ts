@@ -1,4 +1,4 @@
-// 파일 하나에 flock 을 잡은 채로 동기 함수를 부른다. 무거운 검사 대기열(slot/heavy-slot.ts)과 맥 상태(lib/machine-capacity.ts)가 함께 쓴다.
+// 파일 하나에 flock 을 잡은 채로 동기 함수를 부른다. 무거운 검사 대기열(slot/heavy-slot.ts)과 맥 상태(lib/machine/machine-capacity.ts)가 함께 쓴다.
 //
 // Node 에는 flock 이 없어 perl 자식이 잠금을 쥐고 "locked" 를 낸 뒤 stdin 이 닫힐 때까지 기다린다.
 // 옛 heavy-slot.py 가 같은 파일에 fcntl.flock 을 걸었으므로, 옮기는 동안 옛 버전과 같은 slot 폴더를 써도 서로를 막는다.

@@ -12,7 +12,7 @@
 //
 //     --repo   대상 저장소. 기본은 현재 디렉터리. 작업 파일은 주 checkout, 기본 보드는 지정한 작업 트리 기준으로 옮긴다
 //     --run    살아 있는 dispatch 를 찾을 Orca Run. 없으면 설정(옛 위치나 새 위치)의 finish.run, 그것도 없으면 범위 없이 읽는다.
-//              범위 없이 읽은 worker-list 가 모든 Run 의 목록(scope.source all)이 아니면 orca 조회 실패로 막는다(lib/spec.ts 의 liveSpecPaths)
+//              범위 없이 읽은 worker-list 가 모든 Run 의 목록(scope.source all)이 아니면 orca 조회 실패로 막는다(lib/spec/spec.ts 의 liveSpecPaths)
 //     --move   기본 쌍 밖의 옛 위치를 더한다. 두 경로 모두 주 checkout 기준 상대경로다. 여러 번 줄 수 있다.
 //              예: --move .omc/handoffs/bin=.orch/bin
 //     --hooks  옛 셸 명령 칸을 핸들러로 바꾼다. 아래 「--hooks」 다. --move 와 함께 주면 사용법 오류다
@@ -64,7 +64,7 @@
 //        핸들러 자신은 주 checkout 에서 돌지만, 옛 칸은 연결된 워크트리를 --repo 로 주면 그 워크트리에서 돌았기 때문이다.
 //        사용자 저장소에 남고 설치 캐시의 경로가 바뀌므로 이 스킬의 lib/ 를 import 하지 않는다.
 //        after-deploy.ts 의 정규식은 lib/py.ts 의 pyRegExp 로 바꾼 결과를, 인자 목록은 shSplit 으로 나눈 결과를 파일에 적는다.
-//        finish.task_pattern 은 마지막 PR 판정(lib/last-pr.ts)도 읽으므로 설정에서 지우지 않는다
+//        finish.task_pattern 은 마지막 PR 판정(lib/pr/last-pr.ts)도 읽으므로 설정에서 지우지 않는다
 //     3. --apply 이고 옮길 것이 있으면 머지 큐나 마무리 프로세스만 확인한다. 돌고 있거나 pgrep 을 돌리지 못하면
 //        `막음 <이유>` 를 stderr 에 내고 3 이다. dispatch, worker, orca 조회 실패는 막지 않는다.
 //        worker 는 지시서와 폴더 위치만 쓰므로, 머지 큐와 마무리만 읽는 옛 설정 칸을 바꿔도 작업을 이어 갈 수 있다
@@ -86,7 +86,7 @@
 // GIT, ORCA, PGREP 환경 변수로 실행 파일을 바꾼다.
 
 import { ConfigError, readConfigFile, updateConfig } from '../lib/config.ts'
-import { workerRows } from '../lib/workers.ts'
+import { workerRows } from '../lib/worker/workers.ts'
 import { gitBin } from '../lib/git.ts'
 import { isObject } from '../core/json.ts'
 import {
@@ -116,7 +116,7 @@ import { mainCheckout } from '../lib/git.ts'
 import { DEFAULT_MOVES, ensureIgnored, hasFiles, LEGACY_MARKERS, legacyPaths, NAMES, orchDir, pathOf } from '../lib/paths.ts'
 import { run } from '../lib/proc.ts'
 import { pyRegExp, pyStr, shQuote, shSplit } from '../lib/py.ts'
-import { LINE_BREAK, liveSpecPaths } from '../lib/spec.ts'
+import { LINE_BREAK, liveSpecPaths } from '../lib/spec/spec.ts'
 import { emit } from '../lib/output.ts'
 import type { Rule as ShortRule } from '../lib/output.ts'
 import { applyBoardMove, planBoardMove } from './migrate-board.ts'
@@ -581,7 +581,7 @@ function move(src: string, dst: string, root: string, movingRoot = src): void {
 // [새 설정, 설명 목록]. 바꿀 것이 없으면 [null, []]
 function configChanges(config: unknown): [Record<string, unknown> | null, string[]] {
   if (!isObject(config) || (config.cleanup !== undefined && !isObject(config.cleanup))) return [null, []]
-  const cleanup: Record<string, unknown> = { ...((config.cleanup as Record<string, unknown> | undefined) ?? {}) }
+  const cleanup: Record<string, unknown> = { ...(config.cleanup as Record<string, unknown> | undefined) }
   const notes: string[] = []
   for (const key of ['omc', 'handoffs']) {
     if (Object.hasOwn(cleanup, key)) {
@@ -871,7 +871,7 @@ function migrateFolders(repo: string, runId: string | null, extra: Pair[], apply
 
 type HookWrite = { event: string; keys: [string, string][]; file: string; body: string }
 
-// 만든 핸들러가 옛 명령을 띄우고 그 종료 코드로 끝나는 부분. 이벤트 실행기(lib/events.ts)가 옛 칸을 돌릴 때와 같게
+// 만든 핸들러가 옛 명령을 띄우고 그 종료 코드로 끝나는 부분. 이벤트 실행기(lib/coordinator/events.ts)가 옛 칸을 돌릴 때와 같게
 // stdin 의 입력을 옛 명령에 그대로 넘기고, 시그널로 죽으면 128 + 신호 번호, 띄우지 못하면 127(없음)이나 1 이다.
 // 옛 명령이 stdin 을 읽기 전에 끝나면 EPIPE 가 붙지만 종료 코드는 채워지므로 실패로 보지 않는다
 const HANDLER_RUN = `function runOld(argv: string[], opts: { env?: NodeJS.ProcessEnv; cwd?: string } = {}): number {
@@ -904,7 +904,7 @@ function handlerHead(keys: string[], what: string, fsNames: string[] = ['readFil
   ].join('\n')
 }
 
-// 옛 칸이 돌던 작업 디렉터리. 이벤트 실행기가 부른 명령의 --repo 경로를 ORCH_CHECKOUT 으로 준다(lib/events.ts 머리 주석)
+// 옛 칸이 돌던 작업 디렉터리. 이벤트 실행기가 부른 명령의 --repo 경로를 ORCH_CHECKOUT 으로 준다(lib/coordinator/events.ts 머리 주석)
 const CHECKOUT = `// 옛 명령은 --repo 로 준 경로에서 돌았다. 이벤트 실행기가 그 경로를 ORCH_CHECKOUT 으로 준다
 const checkout = process.env.ORCH_CHECKOUT || undefined`
 
@@ -1050,7 +1050,7 @@ function hookPlan(config: Record<string, unknown>, root: string, orch: string): 
   const finishSection = sectionOf('finish')
   const command = finishSection.complete_cmd
   const pattern = finishSection.task_pattern
-  // task_pattern 은 마지막 PR 판정(lib/last-pr.ts)도 읽어 설정에 남긴다. 업무 완료 명령이 없으면 옮길 것이 없다
+  // task_pattern 은 마지막 PR 판정(lib/pr/last-pr.ts)도 읽어 설정에 남긴다. 업무 완료 명령이 없으면 옮길 것이 없다
   if (command === undefined) return { writes, problems }
   const names = ['finish.complete_cmd', 'finish.task_pattern']
   const fail = (reason: string) => problems.push(`옮기지 못함 ${names.join(', ')}: ${reason}`)

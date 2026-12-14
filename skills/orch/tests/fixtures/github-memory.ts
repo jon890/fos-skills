@@ -15,7 +15,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { rulesPlanLimited } from '../../scripts/lib/gh.ts'
+import { rulesPlanLimited } from '../../scripts/lib/github/gh.ts'
 import { emptyMemoryState, MemoryGitHub } from './github-memory-model.ts'
 import type { MemoryFailure, MemoryMethod, MemoryState } from './github-memory-model.ts'
 import type { PrFacts, PrListQuery, PrText } from '../../scripts/lib/github/port.ts'
@@ -47,9 +47,9 @@ export function memoryStateFromFake(fake: Json, threads: string | null): MemoryS
   const rules = typeof fake._rules_error === 'string' && rulesPlanLimited(fake._rules_error) ? 'plan-limited' as const : ruleNames(fake._rules)
   state.user = typeof fake._user === 'string' ? fake._user : 'me'
   state.repo = { visibility: String(fake._visibility ?? 'PUBLIC'), url: String(fake._url ?? 'https://git.example.com/owner/repo') }
-  state.runs = { ...(fake._runs as Json ?? {}) }
-  state.jobs = { ...(fake._jobs as Json ?? {}) }
-  state.checkRuns = { ...(fake._check_runs as Json ?? {}) }
+  state.runs = { ...(fake._runs as Json) }
+  state.jobs = { ...(fake._jobs as Json) }
+  state.checkRuns = { ...(fake._check_runs as Json) }
   state.jobLogs = Object.fromEntries(Object.entries(fake._job_logs as Json ?? {}).map(([id, text]) => [id, `${String(text)}\n`]))
   state.reruns = ((fake._reruns as unknown[]) ?? []).map(String)
   state.mergeStdout = 'merged\n'

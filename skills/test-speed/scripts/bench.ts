@@ -10,7 +10,7 @@
 //   --no-slot  orch slot heavy 를 거치지 않는다(orch 가 없는 저장소, 테스트)
 //
 // 기준 복사본: 임시 폴더(os.tmpdir())에 `git clone --shared` 로 만들고 기준 커밋을 detach 로 꺼낸다.
-//   git 저장소라 git ls-files 를 쓰는 도구(scripts/check-subcommand-tests.ts)가 복사본에서도 같은 목록을 본다.
+//   git 저장소라 git ls-files 를 쓰는 도구(scripts/test-runner/check-subcommand-tests.ts)가 복사본에서도 같은 목록을 본다.
 //   부분 복사(git archive 로 일부 폴더)는 저장소 곳곳을 가리키는 import 가 깨져 쓰지 않는다.
 //   워크트리 폴더가 아니라 임시 폴더를 써서 워크트리 자리 훅에 걸리지 않는다.
 //   저장소의 package.json 옆 node_modules 는 복사본의 같은 자리에 링크한다.

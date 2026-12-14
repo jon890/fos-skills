@@ -1,6 +1,6 @@
 // 작업마다 주간 한도 가운데 쓴 비율(smart-routing 스펙 REQ5, DECISION14, DECISION28). 계약은 docs/features/smart-routing/design.md 의 「한도 비율 계산」 이다.
 //
-// 주기: 한도 주기 기록(lib/limit-cycles.ts)의 항목 하나. 비율에 쓰는 창은 Claude 의 `주간`, Codex 기본 한도의 `codex 주간`,
+// 주기: 한도 주기 기록(lib/usage/limit-cycles.ts)의 항목 하나. 비율에 쓰는 창은 Claude 의 `주간`, Codex 기본 한도의 `codex 주간`,
 //     Grok 이 준 주기(`주간`, `월간`)다. 모델 전용 창은 기록만 하고 쓰지 않는다(isRatioCycle).
 //     주기마다 늘어난 % 는 그 주기의 max_used 다. 주기는 초기화 직후 0 에서 시작하기 때문이다.
 // 조각: 작업의 비용을 주기에 넣는 단위. 시각 at 이 든 주기(앞 주기의 초기화 뒤부터 이 주기의 초기화까지. 앞 주기 기록이 없으면 한 주기 길이)에 넣는다.

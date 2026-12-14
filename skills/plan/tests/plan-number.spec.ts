@@ -6,7 +6,6 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { baseEnv, git, PLAN_NUMBER, run, tempDir, write } from './helpers.ts'
 
-type Case = ReturnType<typeof setup>
 
 function setup() {
   const root = tempDir('plan-number-')

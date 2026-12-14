@@ -16,19 +16,19 @@
 import type { Args, Log, Pr, Sweep } from './shared.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { branchTip, prList } from './prs.ts'
-import { allLiveSpecPaths, branchesOf, deleteSpecs, specCandidates, specsOnBranch } from '../../lib/spec.ts'
+import { allLiveSpecPaths, branchesOf, deleteSpecs, specCandidates, specsOnBranch } from '../../lib/spec/spec.ts'
 import { basename, dirname, join, resolve } from 'node:path'
-import { launchesAt, allLaunches } from '../../lib/launched.ts'
-import { launchWaits } from '../../lib/launch-queue.ts'
+import { launchesAt, allLaunches } from '../../lib/launch/launched.ts'
+import { launchWaits } from '../../lib/launch/launch-queue.ts'
 import { readText, truthy } from './shared.ts'
 import { readdirSync, statSync } from 'node:fs'
 import { loadConfig } from '../../lib/config.ts'
 import { readKeys } from '../../core/config-zone.ts'
-import { loadFollowups } from '../../lib/followups.ts'
+import { loadFollowups } from '../../lib/advance/followups.ts'
 import { inside, realPath } from '../../lib/fs.ts'
 import { mainCheckout } from '../../lib/git.ts'
-import { unsuccessfulEnd } from '../../lib/worker-state.ts'
-import { allWorkers, runWorkers, workerWorktree, type WorkerRow } from '../../lib/ownership.ts'
+import { unsuccessfulEnd } from '../../lib/worker/worker-state.ts'
+import { allWorkers, runWorkers, workerWorktree, type WorkerRow } from '../../lib/cleanup/ownership.ts'
 
 export function queuedSpecPaths(repo: string): string[] {
   return launchWaits(repo).flatMap((row) =>
@@ -72,7 +72,7 @@ export async function unsuccessfulSpecPaths(repo: string, specsDir: string, run:
 }
 
 // 지시서와 PR 본문 파일을 휴지통(trash)으로 옮긴다. 잘못 옮겨도 되살릴 수 있게 바로 지우지 않는다. live 는 살아 있는 dispatch 의 지시서 실경로 집합이고 null 이면 둘 다 남긴다.
-// root 는 지시서 폴더 실경로의 부모다. 지시서와 PR 본문은 그 아래에 있어 lib/spec.ts 의 「orch 루트 밖」 에 걸리지 않는다.
+// root 는 지시서 폴더 실경로의 부모다. 지시서와 PR 본문은 그 아래에 있어 lib/spec/spec.ts 의 「orch 루트 밖」 에 걸리지 않는다.
 export function deleteSpecFiles(specsDir: string | null, name: string, apply: boolean, log: Log, live: Set<string> | null, branch: string, pr: Pr | null, trash: string): void {
   if (!specsDir) return
   const prNumber = pr && truthy(pr.number) ? pr.number : undefined
@@ -89,7 +89,7 @@ export async function liveSpecsAllRuns(args: Args): Promise<Set<string> | null> 
   return all === null ? null : new Set([...args.liveSpecs, ...all])
 }
 
-// 그 워크트리에 launch-worker 가 준 지시서(lib/launched.ts 의 기록)를 휴지통으로 옮긴다. 이름 규칙에 기대지 않는다.
+// 그 워크트리에 launch-worker 가 준 지시서(lib/launch/launched.ts 의 기록)를 휴지통으로 옮긴다. 이름 규칙에 기대지 않는다.
 // live 에 든 지시서(살아 있는 dispatch 가 쓴다)와 orch 루트 밖의 지시서는 남긴다. 지시서 폴더를 받지 않았으면 하지 않는다
 export function trashLaunchedSpecs(repo: string, specsDir: string | null, path: string, apply: boolean, log: Log, live: Set<string> | null, trash: string): void {
   if (!specsDir) return

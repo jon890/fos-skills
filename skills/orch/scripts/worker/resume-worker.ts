@@ -1,11 +1,11 @@
 // 사용 한도로 멈췄거나 재부팅으로 끊긴 worker 를 같은 워크트리에서 claude --resume / codex resume 으로 다시 띄워 같은 Task 에 잇는다.
 // 사용법: resume-worker.ts --dispatch ID [--run ID] [--repo DIR] [--timeout-ms N]   (진입점: orch worker resume --dispatch <id>)
-// 계약은 docs/features/limit-resume/spec.md 와 design.md 다. 세션 찾기와 실행 줄은 lib/resume.ts, 새 터미널 쪽은 resume-exec.ts 가 맡는다.
+// 계약은 docs/features/limit-resume/spec.md 와 design.md 다. 세션 찾기와 실행 줄은 lib/launch/resume.ts, 새 터미널 쪽은 resume-exec.ts 가 맡는다.
 //
 // 차례:
 //     1. 잠금을 잡고 대상을 판정한다. limited 면 옛 화면 끝 20줄을 RESUME-SCREEN 으로 남긴다
 //     2. request.json 을 쓰고 같은 워크트리에 새 터미널을 연다. 그 셸이 `node resume-exec.ts <폴더> && . <폴더>/launch.sh` 를 돈다.
-//        Codex 면 새 터미널의 셸이 PATH 로 orch 를 못 찾으면(lib/worker-path.ts) 그 줄 앞에 `export PATH=~/.local/bin:"$PATH";` 를 더한다. 깔린 사본도 없으면 find 단계로 멈춘다
+//        Codex 면 새 터미널의 셸이 PATH 로 orch 를 못 찾으면(lib/launch/worker-path.ts) 그 줄 앞에 `export PATH=~/.local/bin:"$PATH";` 를 더한다. 깔린 사본도 없으면 find 단계로 멈춘다
 //     3. 새 터미널의 실행기가 자기 계정 환경에서 찾은 세션(found.json)을 기다린다(시한의 3할)
 //     4. limited 면 옛 dispatch 를 abandon 하고 옛 터미널을 닫는다
 //     5. 이번 실행의 nonce 를 담은 go 를 쓴다. 이때부터 셸이 exec 로 에이전트가 되어 세션에 붙는다. 옛 터미널을 닫은 뒤라 한 세션에 두 프로세스가 붙지 않는다
@@ -13,12 +13,12 @@
 //        (resume 한 화면은 앞 대화의 한도 오류 줄이 다시 그려져 error 로 보일 수 있다)
 //     7. worker-start --task <T> --terminal <새> --worktree path:<W> --run <Run> 으로 같은 Task 에 잇는다.
 //        Task 가 failed, blocked 면 --retry-of <옛 dispatch> 를 붙인다
-//     8. launched-workers 기록(실행 설정 agent, model, effort, 계정 포함)을 쓰고(계정이 바뀌었으면 state/account-switches.jsonl 에도 남긴다), 보드의 옛 dispatch 줄을 새 dispatch 로 바꾼 뒤(lib/board-relink.ts) RESUMED 를 낸다. 요청 폴더를 지운다. 실패하면 진단을 위해 남긴다
+//     8. launched-workers 기록(실행 설정 agent, model, effort, 계정 포함)을 쓰고(계정이 바뀌었으면 state/account-switches.jsonl 에도 남긴다), 보드의 옛 dispatch 줄을 새 dispatch 로 바꾼 뒤(lib/board/board-relink.ts) RESUMED 를 낸다. 요청 폴더를 지운다. 실패하면 진단을 위해 남긴다
 // Run 은 옛 dispatch 의 runId 다. --run 을 주면 그 값과 같은지만 본다. 다른 Run 의 worker 를 지금 Run 으로 잇지 않는다.
 //
 // 실행 설정은 그 dispatch 의 launched-workers 기록(앞 resume 이 적은 것)을 먼저, 없으면 worker-show 의 launch.effective, requested 를 본다.
 // 대상 판정(worker-show, task-list, dispatch-show, terminal list):
-//     limited  살아 있는 dispatch, 터미널이 열려 있고 화면이 사용 한도 안내(lib/sessions.ts 의 limitedScreen)    1~8 전부
+//     limited  살아 있는 dispatch, 터미널이 열려 있고 화면이 사용 한도 안내(lib/worker/sessions.ts 의 limitedScreen)    1~8 전부
 //     restart  failed dispatch, Task 가 ready, 그 Task 의 마지막 dispatch, 그 터미널이 열려 있지 않음          화면·abandon·닫기 건너뜀
 //     settled  abandoned dispatch, 그 Task 의 마지막 dispatch, 그 터미널이 열려 있지 않음(앞 실행이 정리한 뒤 실패) 화면·abandon·닫기 건너뜀
 //     그 밖(정상 작업 중인 dispatch, 터미널이 열린 failed·abandoned, 구조화 worker, claude·codex 밖의 에이전트, 더 새 dispatch)은 거부한다.
@@ -46,7 +46,7 @@
 // 잠금(<orch 루트>/state/resume/<dispatch>/lock): 이미 있으면 그 pid 가 살아 있거나 그 terminal 이 열려 있을 때 RESUME-FAIL target 이다.
 // 둘 다 아니면 옛 폴더를 비우고 새로 잡는다. 회수는 reclaim 파일을 잡은 실행 하나만 한다. 그래서 link 실패로 남은 터미널이 열려 있는 동안 같은 세션에 두 번째 프로세스를 띄우지 않는다.
 
-import { dispatchRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { dispatchRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { closeTerminal as closeOrcaTerminal } from '../lib/orca.ts'
 import { alive } from '../lib/process.ts'
 import { objectOr } from '../core/json.ts'
@@ -58,24 +58,24 @@ import { expandArgs } from '../lib/args.ts'
 import { orchWord } from '../lib/commands.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
-import { readLaunch, recordLaunch } from '../lib/launched.ts'
-import { launchLimits } from '../lib/launch-limits.ts'
-import { recordAccountSwitch } from '../lib/account-switches.ts'
-import { admitLaunch } from '../lib/launch-queue.ts'
-import type { WorkerLease } from '../lib/machine-capacity.ts'
-import { relinkBoard } from '../lib/board-relink.ts'
+import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
+import { launchLimits } from '../lib/accounts/launch-limits.ts'
+import { recordAccountSwitch } from '../lib/usage/account-switches.ts'
+import { admitLaunch } from '../lib/launch/launch-queue.ts'
+import type { WorkerLease } from '../lib/machine/machine-capacity.ts'
+import { relinkBoard } from '../lib/board/board-relink.ts'
 import { orca, orcaJson } from '../lib/orca.ts'
 import { emit } from '../lib/output.ts'
 import { ensure } from '../lib/paths.ts'
 import { run } from '../lib/proc.ts'
-import { checkLaunchSettings } from '../lib/model-check.ts'
+import { checkLaunchSettings } from '../lib/accounts/model-check.ts'
 import { shQuote } from '../lib/py.ts'
-import { FOUND, GO, LOCK, readFound, writeRequest } from '../lib/resume.ts'
-import type { Agent } from '../lib/resume.ts'
+import { FOUND, GO, LOCK, readFound, writeRequest } from '../lib/launch/resume.ts'
+import type { Agent } from '../lib/launch/resume.ts'
 import { classify, screenLines, screenTail } from '../core/screen.ts'
-import { checkWorkerOrch, installedLauncherDir } from '../lib/worker-path.ts'
-import { isStructured, limitedScreen, terminalRows } from '../lib/sessions.ts'
-import { LIVE_DISPATCH, worktreePaths } from '../lib/workers.ts'
+import { checkWorkerOrch, installedLauncherDir } from '../lib/launch/worker-path.ts'
+import { isStructured, limitedScreen, terminalRows } from '../lib/worker/sessions.ts'
+import { LIVE_DISPATCH, worktreePaths } from '../lib/worker/workers.ts'
 
 type Json = Record<string, unknown>
 type Kind = 'limited' | 'restart' | 'settled'
@@ -465,7 +465,7 @@ async function main(): Promise<number> {
     return 0
   }
   const dispatch = values.dispatch ?? ''
-  // dispatch id 는 요청 폴더 경로와 재귀 삭제에 쓰인다. lib/launched.ts 와 같은 규칙이다
+  // dispatch id 는 요청 폴더 경로와 재귀 삭제에 쓰인다. lib/launch/launched.ts 와 같은 규칙이다
   if (!/^[\w.-]+$/.test(dispatch) || dispatch.startsWith('.')) {
     process.stderr.write(`${USAGE}\n--dispatch 는 영문, 숫자, _, ., - 로 된 한 단계 이름이어야 한다\n`)
     return 2

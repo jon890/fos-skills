@@ -1,16 +1,18 @@
 // gh 호출 한 벌의 몸통이다. 실행 파일은 GH 환경 변수, 없으면 gh 다.
-// 응답 캐시와 호출 기록(budgetGh), 열린 PR 목록 묶기, 틱 건너뛰기, 머지 전 검사의 연결 실패와 한도 예외, 호스트 고르기가 모두 gh() 아래에 있다.
-// lib/gh.ts 가 이 파일의 이름을 그대로 다시 내보낸다. GitHub 포트의 gh 구현(gh-port.ts)은 lib/gh.ts 대신 이 파일을 import 해
-// lib/gh.ts -> port.ts -> gh-port.ts -> gh-call.ts 한 방향으로 의존한다(lib/gh.ts 를 import 하면 순환이 된다).
+// 응답 캐시와 호출 기록(budgetGh), 한도 초과 공유 표시(gh-rate-limit.ts), 열린 PR 목록 묶기, 틱 건너뛰기, 머지 전 검사의 연결 실패와 한도 예외, 호스트 고르기가 모두 gh() 아래에 있다.
+// lib/github/gh.ts 가 이 파일의 이름을 그대로 다시 내보낸다. GitHub 포트의 gh 구현(gh-port.ts)은 lib/github/gh.ts 대신 이 파일을 import 해
+// lib/github/gh.ts -> port.ts -> gh-port.ts -> gh-call.ts 한 방향으로 의존한다(lib/github/gh.ts 를 import 하면 순환이 된다).
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { run } from '../proc.ts'
 import type { RunResult } from '../proc.ts'
-import { budgetGh, readTtl } from '../gh-budget.ts'
-import type { BudgetOptions } from '../gh-budget.ts'
-import { openPrSelection, openPrSnapshotArgs, selectOpenPrs, validOpenPrSnapshot } from '../gh-open-prs.ts'
-import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../gh-tick.ts'
+import { budgetGh, readTtl } from './gh-budget.ts'
+import type { BudgetOptions } from './gh-budget.ts'
+import { openPrSelection, openPrSnapshotArgs, selectOpenPrs, validOpenPrSnapshot } from './gh-open-prs.ts'
+import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from './gh-tick.ts'
 import { git, mainCheckout } from '../git.ts'
+import { accountKey, headerResetAt, headerResource, rateLimitApiReset, rateLimitOutput } from './gh-rate-limit.ts'
+import type { RateLimitedResult } from './gh-rate-limit.ts'
 
 export type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<BudgetOptions, 'cacheKey' | 'ttlSeconds' | 'refresh' | 'prHistory'>
 const contexts = new Map<string, { root: string; origin: string; expires: number }>()
@@ -57,20 +59,28 @@ export function ghResource(args: readonly string[]): string {
 }
 
 // 이번 틱에 연결 실패가 있어 실행 없이 끝낸 결과다. lib/github/gh-port.ts 가 실패 종류(skipped)로 읽는다
-export type GhResult = RunResult & { skipped?: true }
+export type GhResult = RateLimitedResult & { skipped?: true }
 export const GH_TICK_SKIPPED = '이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다'
 
 export function throwOnGhRateLimit(result: RunResult, host: string, resource: string, now = Date.now()): void {
   if (!retryableErrors.getStore() || result.code === 0) return
   const output = `${result.stderr}\n${result.stdout}`
-  const secondary = /\bsecondary rate limit\b/i.test(output)
-  if (!secondary && !/\b(?:API rate limit (?:already )?exceeded|RATE_LIMITED|HTTP 429)\b/i.test(output)) return
-  const header = (name: string) => output.match(new RegExp(`^${name}: *([^\\r\\n]+)`, 'im'))?.[1].trim()
-  const retry = header('retry-after')
-  const retryAt = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry ?? '')
-  const resetAt = header('x-ratelimit-remaining') === '0' ? Number(header('x-ratelimit-reset')) * 1000 : NaN
-  const deadlines = [retryAt, resetAt].filter((value) => Number.isFinite(new Date(value).getTime()) && value > now)
-  throw new GhRateLimit(host, header('x-ratelimit-resource') || resource, deadlines.length > 0 ? Math.max(...deadlines) : undefined, secondary)
+  const found = rateLimitOutput(output)
+  if (!found) return
+  throw new GhRateLimit(host, headerResource(output) ?? resource, headerResetAt(output, now), found.secondary)
+}
+
+// `gh api --hostname` 에 줄 실제 호스트. pr view 는 origin 의 SSH 별칭(github-personal 같은 점 없는 이름)을 해석하지만 api --hostname 은 실제 호스트를 받는다.
+// 별칭은 `ssh -G` 로 한 번 풀어 프로세스 안에 기억한다
+const hostnames = new Map<string, string>()
+export function apiHostname(host: string, cwd?: string): string {
+  if (host.includes('.') || !/^[a-z\d][a-z\d-]*$/i.test(host)) return host
+  let name = hostnames.get(host)
+  if (name === undefined) {
+    name = run(['ssh', '-G', host], { cwd }).stdout.match(/^hostname (\S+)$/m)?.[1] ?? host
+    hostnames.set(host, name)
+  }
+  return name
 }
 
 
@@ -122,14 +132,26 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
     args[0] === 'pr' && ['view', 'checks'].includes(args[1]) && (!args[2] || args[2].startsWith('-')) ? repo : null]
   const env = { ...(opts.host ? { GH_HOST: opts.host } : {}), ...(opts.repoFromCwd ? { GH_REPO: undefined } : {}), ORCH_GH_BUDGET_PARENT: String(process.pid) }
   const host = networkHost(args, opts, context.origin)
+  const resource = ghResource(args)
+  // 한도 초과 공유 표시(lib/github/gh-rate-limit.ts). 캐시를 끈 실행(테스트 포함)에서는 쓰지 않아 별칭 해석과 한도 조회도 하지 않는다
+  const limit = process.env.ORCH_GH_CACHE === '0' ? undefined : (() => {
+    const api = apiHostname(host, opts.cwd)
+    const resetLookup = (name: string) =>
+      rateLimitApiReset(run([ghBin(), 'api', '--hostname', api, 'rate_limit'], { cwd: opts.cwd, env, timeoutMs: 15_000 }).stdout, name, Date.now())
+    return { account: accountKey(process.env), host: api, resource, resetLookup }
+  })()
   const result = budgetGh(args, repo, identity, () => {
     const result = run([ghBin(), ...args], { cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, killSignal: opts.killSignal })
     recordGhNetworkResult(result, host)
     return result
-  }, { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh, prHistory: opts.prHistory })
+  }, { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh, prHistory: opts.prHistory, limit })
   if (retryableErrors.getStore() && result.code !== 0) {
     if (ghTransportFailed(result)) throw new GhOffline()
-    throwOnGhRateLimit(result, host, ghResource(args))
+    if (result.rateLimitedUntil !== undefined) {
+      const output = `${result.stderr}\n${result.stdout}`
+      throw new GhRateLimit(host, headerResource(output) ?? resource, result.rateLimitedUntil, rateLimitOutput(output)?.secondary ?? false)
+    }
+    throwOnGhRateLimit(result, host, resource)
   }
   return result
 }

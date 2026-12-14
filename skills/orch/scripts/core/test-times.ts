@@ -1,4 +1,4 @@
-// 테스트 시간 기록의 해석과 판단이다. 파일과 네트워크를 만지지 않는다. 읽기, 쓰기, CI 조회와 보드 반영은 lib/test-times.ts 가 맡는다.
+// 테스트 시간 기록의 해석과 판단이다. 파일과 네트워크를 만지지 않는다. 읽기, 쓰기, CI 조회와 보드 반영은 lib/records/test-times.ts 가 맡는다.
 // 스펙: docs/features/test-speed/spec.md 의 REQ1 부터 REQ4, REQ9, REQ10. 설계: docs/features/test-speed/design.md 「기록 줄」, 「판단」.
 //
 // 결과 파일
@@ -16,11 +16,10 @@
 //   절대    최근 줄이 min_samples 이상이면 중앙값을 file_sec, total_sec 과 비교한다
 //   느려짐  최근 줄이 min_samples 이상이고 4주 전 줄이 samples 개 모두 있을 때만, 최근 중앙값이 4주 전 중앙값의 (1 + slowdown_pct/100) 배를 넘는지 본다
 //
-// core 경계: core 안의 상대 모듈만 import 한다(skills/orch/tests/core-boundary.spec.ts).
+// core 경계: core 안의 상대 모듈만 import 한다(skills/orch/tests/structure/core-boundary.spec.ts).
 
 import { DEFAULT_TEST_TIMES as TABLE_DEFAULT } from './config-keys.ts'
 import type { TimesFormat } from './config-keys.ts'
-import { TEST_TIMES_KEYS } from './config.ts'
 import { configError, readKeys } from './config-zone.ts'
 import type { Config } from './config.ts'
 import { isObject } from './json.ts'
@@ -30,8 +29,6 @@ export const DAY_MS = 24 * 60 * 60 * 1000
 export const KEEP_DAYS = 56
 export const COMPARE_DAYS = 28
 export const TOP_LIMIT = 10
-
-export { TEST_TIMES_KEYS }
 
 export type { TimesFormat }
 

@@ -1,8 +1,8 @@
 // 읽기 전용 모델 추천(smart-routing 스펙 REQ16~REQ18). 모델 표의 행 하나에서 후보를 점수순으로 낸다.
-// 계약은 docs/features/smart-routing/design.md 의 「후보 값과 점수」 다. 계산은 lib/dashboard-data.ts 의 recommendation 이 맡아 대시보드 추천 탭과 같다.
+// 계약은 docs/features/smart-routing/design.md 의 「후보 값과 점수」 다. 계산은 lib/usage/dashboard-data.ts 의 recommendation 이 맡아 대시보드 추천 탭과 같다.
 // 사용법: orch routing recommend --row <행> [--json]
 //     기록은 이 맥에 등록된 모든 저장소의 최근 4주 실측 기록이다(DECISION35). 저장소 목록은 ORCH_DASHBOARD_REPOS(줄로 나눈 경로)가 있으면 그것이다.
-//     한도는 띄우기와 같은 판독(lib/launch-limits.ts)으로 순위를 받은 후보만 읽는다.
+//     한도는 띄우기와 같은 판독(lib/accounts/launch-limits.ts)으로 순위를 받은 후보만 읽는다.
 // 출력 줄:
 //     ROUTING-RECOMMEND row=<행> rank=<순위|-> candidate="<에이전트 모델 effort>" verdict=<판정|-> score=<점수|-> prs=<PR 수> merged=<머지 수>
 //         cost_per_pr_usd=<값|이유> merge_minutes_median=<값|이유> limit_share_pct=<값|이유> ci_failures_per_pr=<값|이유>
@@ -14,10 +14,10 @@
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { mainCheckout } from '../lib/git.ts'
-import { readModelPrices } from '../lib/model-prices.ts'
-import { launchLimits } from '../lib/launch-limits.ts'
-import { createCoordinatorReader } from '../lib/coordinator-tokens.ts'
-import { limitStateReader, recommendation, snapshot, type Context } from '../lib/dashboard-data.ts'
+import { readModelPrices } from '../lib/usage/model-prices.ts'
+import { launchLimits } from '../lib/accounts/launch-limits.ts'
+import { createCoordinatorReader } from '../lib/usage/coordinator-tokens.ts'
+import { limitStateReader, recommendation, snapshot, type Context } from '../lib/usage/dashboard-data.ts'
 import { workerName, type Ranked } from '../core/routing-score.ts'
 import type { Value } from '../core/routing-candidates.ts'
 

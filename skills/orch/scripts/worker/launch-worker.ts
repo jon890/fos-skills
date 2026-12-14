@@ -5,13 +5,13 @@
 //         [--task ID [--retry-of DISPATCH] [--preflight]] [--base BRANCH] [--resume-remote] [--run ID] [--watch SEC] [--lint-ack REASON] [--dirty-ack REASON] -- WORKER_ARGS...
 //
 //     --spec           지시서. spec-line 으로 첫 지시 줄을 만든다. `허락:` 줄이 없으면 거부한다.
-//                      `worker 선택:` 줄(형식은 lib/spec.ts 의 selectionsOf)이 없거나 빠진 요소가 있거나, 그 줄의 에이전트, 모델, effort 가
+//                      `worker 선택:` 줄(형식은 lib/spec/spec.ts 의 selectionsOf)이 없거나 빠진 요소가 있거나, 그 줄의 에이전트, 모델, effort 가
 //                      WORKER_ARGS 의 --agent, --model, --effort 와 다르면 거부한다. effort `기본` 은 옵션을 주지 않는다.
 //                      --terminal 도 선택 정책은 검사한다. --lint-ack 으로 넘길 수 없다.
 //                      WORKER_ARGS 에 --agent, --model, --effort, --terminal 이 모두 없으면 그 줄의 값을 넣고 띄운다(stderr 에 넣은 값을 알린다).
 //                      하나라도 주면 넣지 않고 준 값을 대조한다
 //     --lint-ack       spec-lint 가 막을 발견을 냈지만 의도한 것이라 넘기는 이유. 이유 없이 넘기는 옵션은 없다(빈 값은 사용법 오류).
-//                      이유는 `lint-ack: <이유>` 줄로 출력하고 띄운 worker 의 기록(lib/launched.ts 의 lint_ack)에 남긴다
+//                      이유는 `lint-ack: <이유>` 줄로 출력하고 띄운 worker 의 기록(lib/launch/launched.ts 의 lint_ack)에 남긴다
 //                      「보드」 발견(붙일 보드 항목을 정하지 못함)은 넘기지 못한다(1-1)
 //     --task           같은 Task 다시 띄우기. failed/blocked 는 --retry-of 를 함께 주고 ready 는 생략한다.
 //                      워크트리는 이전 이력에서 읽는다. 이력 도입 전 기록은 launched-workers 에서 읽는다
@@ -39,27 +39,27 @@
 //        새 실행은 agent/model/effort 도 대조한다. 지시서와 다른 조합은 같은 행의 후보라도 거부한다. 같은 지시서·설정의 이어하기는 옛 형식을 허용한다.
 //     0-0. 지시서의 조합 그대로 세대를 정한다(교대 없음, worker-model-choice 스펙 REQ1). 사용 한도가 소진됐으면 한도 표의 같은 등급 대응으로 바꾼다.
 //        옛 저장소 설정 worker.prefer_provider 가 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다. 제공자는 바꾸지 않는다.
-//        Grok 은 `grok usage --json` 의 요금제 한도를 읽는다(lib/grok-limits.ts). 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
+//        Grok 은 `grok usage --json` 의 요금제 한도를 읽는다(lib/accounts/grok-limits.ts). 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
 //        Grok 이 소진되면 지시서 행의 Grok 이 아닌 후보를 표 순서로, Codex 나 Claude 가 소진되면 한도 표의 같은 등급 대응 뒤에 그 행의 Grok 후보를 본다.
 //        행 후보로 바꿀 때 effort 는 그 후보 칸의 값이다. 한도로 Grok 이 정해졌는데 지시서 본문에 결제나 잠금 낱말이 있으면 경고 한 줄을 낸다(멈추지 않는다).
 //        모든 후보가 소진됐으면 워크트리와 Task 를 만들기 전에 초기화 시각을 안내하고 멈춘다. 자료가 없으면 USAGE-UNKNOWN 을 내고 이용을 허용한다.
 //        직접 고른 모델(후보 밖:)에도 한도 검사를 한다. 세대 고정 규칙은 원래 모델에만 적용한다.
-//        codex 후보는 그 계정 홈에서 `codex app-server` 의 hooks/list 로 신뢰를 기다리는 hook(untrusted, modified)이 있는지 본다(lib/codex-hook-trust.ts).
+//        codex 후보는 그 계정 홈에서 `codex app-server` 의 hooks/list 로 신뢰를 기다리는 hook(untrusted, modified)이 있는지 본다(lib/accounts/codex-hook-trust.ts).
 //        있으면 설치된 플러그인과 그 홈 hooks.json 의 hook 을 먼저 신뢰로 기록하고(keepHookTrust, HOOK-* 줄을 stdout 에 낸다) 다시 읽는다.
 //        그래도 남으면 codex 가 「Hooks need review」 에서 멈추므로 codex 후보를 빼고 같은 등급의 다음 후보로 바꾸며, 경고 한 줄에 사람이 신뢰를 고를 방법을 적는다.
 //        기록에는 candidateOverride 의 이유로 남긴다. 다른 후보가 없으면 1 로 멈춘다. 상태를 읽지 못하면 codex 를 그대로 띄운다.
 //     0-1. 최종 모델과 effort 를 검사한다. relaunch-worker 는 abandon 전에 launch-worker --preflight 를 불러 같은 검사를 한다.
-//     0-2. --agent claude 면 지금 선택된 Orca 의 Claude 프로필에 plugins 링크와 settings.json 이 있는지 본다(lib/claude-profile.ts).
+//     0-2. --agent claude 면 지금 선택된 Orca 의 Claude 프로필에 plugins 링크와 settings.json 이 있는지 본다(lib/accounts/claude-profile.ts).
 //        선택된 프로필에 빠진 것이 있으면 link-claude-profile.ts 로 맞추는 명령을 내고 1 로 멈춘다.
 //        로컬에서 띄울 때 전역과 대상 저장소·워크트리의 설치 기록을 확인한다. 대체 경로가 있으면 경고하고, 없으면 1 로 멈춘다.
-//     0-3. 새 터미널이고(--terminal 이 없고) claude 가 아닌 에이전트면 worker 의 셸이 PATH 로 orch 실행기를 찾는지 본다(lib/worker-path.ts). 못 찾으면 고칠 명령을 내고 1 이다.
+//     0-3. 새 터미널이고(--terminal 이 없고) claude 가 아닌 에이전트면 worker 의 셸이 PATH 로 orch 실행기를 찾는지 본다(lib/launch/worker-path.ts). 못 찾으면 고칠 명령을 내고 1 이다.
 //        공통 지시서가 `orch …` 로만 부르고 Orca 의 worker-start 가 터미널 환경을 받지 않아서, 띄우는 쪽이 PATH 를 넣을 수 없다. 워크트리를 만들기 전에 멈춘다.
 //        원격 환경 옵션(--on, --environment, --pairing-code)이 있으면 이 머신의 PATH 를 보지 않는다. 워크트리가 정해진 뒤 before-launch 이전에 같은 워크트리의 원격 터미널을
 //        `orca terminal create --environment … --command` 로 열어 `command -v orch`, `command -v node` 를 찍고 `terminal read` 로 읽은 뒤 닫는다.
 //        둘 중 없는 것이 있으면 원격에서 install-cli 를 하라고 안내하며 1 로 멈추고(워크트리는 남는다), 확인하지 못하면(터미널을 못 열었거나 LAUNCH_PROBE_WAIT 초=20 안에 못 읽음) 경고만 내고 띄운다
 //     1. spec-line 의 specLine(--require-permission 과 같다)으로 첫 지시 줄을 만든다
 //     1-1. spec-lint 로 이 지시서를 검사한다. 함께 넘기는 활성 지시서는 살아 있는 dispatch(pending, dispatched, running)가 쓰는 지시서
-//        가운데 이 지시서와 같은 폴더에 있는 것이다(lib/spec.ts 의 liveSpecPaths. 이 지시서 자신과 spec-common.md 는 뺀다).
+//        가운데 이 지시서와 같은 폴더에 있는 것이다(lib/spec/spec.ts 의 liveSpecPaths. 이 지시서 자신과 spec-common.md 는 뺀다).
 //        활성 지시서는 --active 로 넘겨 선택 검사를 하지 않는다. 활성 지시서끼리의 겹침은 경고만 낸다.
 //        띄울 지시서끼리 겹치는 것은 먼저 띄운 쪽이 활성이 된 뒤 나중 지시서를 띄울 때 잡힌다. 아직 안 띄운 지시서는 보지 않는다.
 //        spec-lint 가 1 로 끝나면(막을 발견) 워크트리를 만들기 전에 발견 줄을 내고 5 로 멈춘다. --lint-ack 이 있으면 이유와 함께 넘긴다.
@@ -81,7 +81,7 @@
 //        워크트리를 만들기 전에 `orca repo add --path <저장소>` 를 안내하고 1 로 멈춘다. 등록되지 않은 저장소의 워크트리는 Orca 가 알아보지 못해
 //        worker-start 전에 실패하고, 다시 부르면 남은 경로 때문에 make-worktree 가 거부했다(2026-11-20 OCR.Metering).
 //        읽지 못하면 경고만 내고 진행한다. 원격 환경 옵션이 있으면 이 머신의 Orca 를 보지 않으므로 건너뛴다
-//     1-2. 지시서에 `번호 예약:` 줄(lib/spec-reserve.ts)이 있으면 줄마다 reserve-migration(`orch queue reserve`)을
+//     1-2. 지시서에 `번호 예약:` 줄(lib/spec/spec-reserve.ts)이 있으면 줄마다 reserve-migration(`orch queue reserve`)을
 //        --branch <지시서의 첫 브랜치 줄> --kind --module --name 으로 부르고(--base 는 넘긴다), 받은 번호를 지시서의 예약 블록에 적는다.
 //        줄마다 `RESERVED-FOR-SPEC <종류> <모듈> <label> <경로>` 를 낸다. 같은 브랜치, 모듈, 이름이면 다시 띄워도 같은 번호다(reused).
 //        줄 꼴이 틀리거나 브랜치 줄이 없거나 예약이 2(사용법 오류, 모르는 모듈 같은 것)로 끝나면 워크트리를 만들기 전에 2 로 멈춘다.
@@ -89,7 +89,7 @@
 //        잡은 번호는 지금 예약처럼 PR 이 머지되거나 브랜치가 없어지면(지시서 정리와 워크트리 정리가 지운다) 다음 예약의 정리가 푼다.
 //        RESERVE_MIGRATION 으로 예약 명령을 바꾼다
 //     2. 워크트리를 만들거나 확인한다
-//     2-0-1. 한국어 커밋 검사를 건다(lib/commit-check.ts). 에이전트를 보지 않는다. 그 워크트리에만 걸리는 git 설정 core.hooksPath 를
+//     2-0-1. 한국어 커밋 검사를 건다(lib/launch/commit-check.ts). 에이전트를 보지 않는다. 그 워크트리에만 걸리는 git 설정 core.hooksPath 를
 //        워크트리 git 관리 폴더의 훅 폴더로 두고, 훅 pre-commit 이 금지어가 든 .md 커밋을 거절한다(docs/adr/036-worker-commit-korean-check.md).
 //        걸었으면 진행 줄 `한국어 커밋 검사를 걸었다: <훅 폴더>` 를 낸다. 걸지 않았으면 `COMMIT-CHECK-SKIP <이유>`(주 checkout, 원격 환경 옵션,
 //        검사기 번들 없음, 워크트리에 사용자가 둔 core.hooksPath, 켤 수 없는 공유 설정), 쓰지 못했으면 `COMMIT-CHECK-FAIL <이유>` 를 stdout 에 낸다.
@@ -97,10 +97,10 @@
 //        config.json 의 worker.commit_check 가 false 면 걸지 않고, 앞서 건 훅이 있으면 푼 뒤 진행 줄만 낸다. 풀지 못하면 `COMMIT-CHECK-FAIL` 이다.
 //        그 값은 워크트리를 만들기 전에 읽고, true 나 false 가 아니면 설정 오류(2)로 멈춘다
 //     2-0. --agent codex 이고 코디네이터 환경에 SSH_AUTH_SOCK 이 있으면 그 워크트리에만 걸리는 git 설정 core.sshCommand 에
-//        `ssh -o IdentityAgent=<소켓>` 을 둔다(lib/ssh-agent.ts). Codex 의 `inherit = "core"` 가 SSH_AUTH_SOCK 을 빼 git 의 SSH 인증이
+//        `ssh -o IdentityAgent=<소켓>` 을 둔다(lib/launch/ssh-agent.ts). Codex 의 `inherit = "core"` 가 SSH_AUTH_SOCK 을 빼 git 의 SSH 인증이
 //        막히는 것을 막는다. worker-start 에는 Codex 인자(-c)를 넘길 옵션이 없다. 이미 정한 core.sshCommand 는 덮지 않고, 설정이 실패해도 띄운다.
 //        로컬 Codex worker 에는 일반 ssh 가 명령 단위로 읽을 소켓도 설정한다. 새 Task 의 첫 지시 줄과 띄우기 출력에 사용법을 적는다.
-//     2-1. 리뷰 worker 준비. 지시서에 `리뷰 PR: #<N>` 줄(lib/review.ts 의 reviewPrOfSpec)이 있을 때만 한다. 새 워크트리도 --worktree 도 같다.
+//     2-1. 리뷰 worker 준비. 지시서에 `리뷰 PR: #<N>` 줄(lib/review/review.ts 의 reviewPrOfSpec)이 있을 때만 한다. 새 워크트리도 --worktree 도 같다.
 //        PR head 는 이 프로세스가 주 checkout 에서 `git fetch origin +refs/pull/<N>/head:refs/orch/review/pr-<N>` 로 받는다.
 //        worker 가 직접 fetch 하지 않게 하려는 것이다. 원격이 SSH 별칭이면 worker 세션에서는 인증이 막혔다(10-31 실측).
 //        받은 커밋을 읽은 뒤 그 임시 ref 는 지운다. 받지 못하면 `리뷰 PR head 를 받지 못했다` 를 내고 1 이다.
@@ -113,7 +113,7 @@
 //        환경에 ORCH_REVIEW_PR(<N>)과 ORCH_REPO(주 checkout)를 둔다. 시간 제한은 PREPARE_MS(30분)이고 그룹 전체를 끝낸다.
 //        끝나면 `REVIEW-PREPARE <종료 코드>` 를 낸다. 0 이 아니면 출력 끝 20줄과 경고를 stderr 에 내고 그대로 띄운다.
 //        생성물이 없어도 코드 읽기 리뷰는 할 수 있어서다. review.prepare 가 문자열이 아니면 설정 오류(2)다
-//     2-2. PR 전 검증 worker 준비. `리뷰 PR:` 줄이 없고 `검증 대상: \`<브랜치>\` [<SHA>]` 줄(lib/review.ts 의 verifyTargetOfSpec)이 있을 때만 한다.
+//     2-2. PR 전 검증 worker 준비. `리뷰 PR:` 줄이 없고 `검증 대상: \`<브랜치>\` [<SHA>]` 줄(lib/review/review.ts 의 verifyTargetOfSpec)이 있을 때만 한다.
 //        줄 꼴이 틀리면 워크트리를 만들기 전에 `거부:` 를 내고 2 다. 주 checkout 에서 `git fetch origin +refs/heads/<브랜치>:refs/orch/verify/<해시>` 로
 //        브랜치 끝을 받고 임시 ref 는 지운다. SHA 를 적었으면 그 커밋, 아니면 브랜치 끝을 꺼낸다. 받지 못하거나 SHA 가 그 브랜치에 없으면 1 이다.
 //        꺼내기와 준비 명령은 2-1 과 같고 출력은 `VERIFY-CHECKOUT <브랜치> <SHA>` 다. 준비 명령 환경에는 ORCH_REVIEW_PR 대신 ORCH_VERIFY_BRANCH 를 둔다.
@@ -148,11 +148,11 @@
 //        시작 확인 시간 초과는 `STALLED-START <dispatch> <단계 또는 -> <근거>` 다. 성공으로 알리지 않고 기록·이벤트 처리를 마친 뒤 1 로 끝난다.
 //        첫 화면의 사람 대기는 `LAUNCH-WAITING-PERSON <dispatch> <터미널 또는 -> <워크트리> <이유>` 다. 종료 코드는 멈춤과 같은 1 이다.
 //        ack 줄과 REVIEW-*, SSH-AGENT*, COMMIT-CHECK-* 판정 줄 밖의 진행 줄과 worker-start JSON 은 내지 않는다
-//        그에 앞서 띄운 worker 의 터미널 handle, dispatch id, 워크트리와 브랜치를 orch 상태 폴더에 기록한다(lib/launched.ts).
+//        그에 앞서 띄운 worker 의 터미널 handle, dispatch id, 워크트리와 브랜치를 orch 상태 폴더에 기록한다(lib/launch/launched.ts).
 //        cleanup-sweep 이 그 터미널을 코디네이터의 것으로 알아보는 근거다. 다시 띄우기와 `--terminal` 이어 쓰기도 새 dispatch 로 기록한다.
 //        기록 실패는 stderr 로만 알리고 LAUNCHED 와 종료 코드는 유지한다.
 //        붙인 worker 는 `BOARD-ATTACH <항목> <역할>` 한 줄을 낸다. PR 줄에 붙었으면 `BOARD-PR-ROW <항목> PR<번호> <이름>` 도 낸다.
-//        보드가 있으면 지시서의 항목 id, 제목과 마일스톤 단계(lib/milestones.ts)로 doing 항목을 갱신한다. 실패는 stderr 로 알리고 LAUNCHED 는 유지한다.
+//        보드가 있으면 지시서의 항목 id, 제목과 마일스톤 단계(lib/board/milestones.ts)로 doing 항목을 갱신한다. 실패는 stderr 로 알리고 LAUNCHED 는 유지한다.
 //        설정이 보드를 가리키는데 파일이 없으면 그 사실을 알린다.
 //        핸들러의 실패와 이벤트 실행기의 예외(설정 파일 오류, state 폴더를 쓰지 못함 같은 것)가 모두 그렇다.
 //        stderr 에 `worker-launched 를 내지 못했다: <이유>` 를 남긴다. worker 가 이미 떠 있어 코디네이터는 LAUNCHED 를 믿고 다음 단계로 가야 한다
@@ -160,7 +160,7 @@
 //     그때 stderr 에 `--worktree` 로 이어 띄우는 명령(`node --disable-warning=ExperimentalWarning <이 파일의 절대경로> ...`)을 낸다.
 //     worker-start 가 이미 성공했으면 내지 않는다(같은 일의 Task 가 하나 더 생긴다)
 //
-// 이벤트 입력(lib/events.ts 머리 주석의 「이벤트별 필드」):
+// 이벤트 입력(lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」):
 //     repo     --repo, --worktree 로 불렀으면 그 경로의 주 checkout
 //     base     --base, 없으면 origin/HEAD 의 브랜치, 그것도 없으면 빈 문자열. 앞의 `origin/` 은 뗀다(--base origin/main 도 main)
 //     run      --run, 없으면 null
@@ -170,7 +170,7 @@
 //     branch   워크트리의 현재 브랜치. 없으면 null
 //     agent, model, effort   WORKER_ARGS 의 값. 없으면 null
 //
-// 종료 코드: 0 LAUNCHED, LAUNCH-QUEUED, 1 STALLED-START, LAUNCH-WAITING-PERSON, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, --repo 를 저장소 루트로 풀지 못함(lib/main-coordinator.ts 의 resolveRepoArg), orch 폴더 미이전, 설정 파일 오류,
+// 종료 코드: 0 LAUNCHED, LAUNCH-QUEUED, 1 STALLED-START, LAUNCH-WAITING-PERSON, 거부, 실행 실패, before-launch 가 막음, 리뷰 PR head 를 받거나 꺼내지 못함, 2 사용법 오류, --repo 를 저장소 루트로 풀지 못함(lib/coordinator/main-coordinator.ts 의 resolveRepoArg), orch 폴더 미이전, 설정 파일 오류,
 //            3 --terminal 의 터미널이 에이전트를 인식하지 못함(agent_unconfigured),
 //            4 --agent 에 없는 --model, 그 모델이 지원하지 않는 --effort, `후보 밖:` 으로 고른 낡은 세대(MODEL-OUTDATED)(worktree 를 만들기 전에 멈춘다),
 //            5 spec-lint 가 막을 발견을 냈고 --lint-ack 이 없거나, 넘길 수 없는 발견을 냈다. 단계 불일치만 있고 같은 항목의 정리가 돌면 LAUNCH-QUEUED 다(worktree 를 만들기 전에 멈춘다)
@@ -180,7 +180,7 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts). WORKER_ARGS 는 펼치지 않는다.
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -188,34 +188,34 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard } from '../lib/board.ts'
+import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard } from '../lib/board/board.ts'
 import { findBoardItem, isNextStageMismatch } from '../core/board-find.ts'
 import { specLine } from '../spec/spec-line.ts'
 import { fixedRecommend, lintSpecs, renderFinding, UsageError as LintUsageError, type Finding, type LintOptions } from '../spec/spec-lint.ts'
 import { prNumbers } from '../core/board-pr-stages.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
-import { boardPath, staleBoardSetting } from '../lib/board-file.ts'
-import { startCheck, syncClaim } from '../lib/claims.ts'
+import { boardPath, staleBoardSetting } from '../lib/board/board-file.ts'
+import { startCheck, syncClaim } from '../lib/distribution/claims.ts'
 import { featureStageText } from '../core/feature-stages.ts'
 import { issueLine } from '../core/issue-text.ts'
-import { issuesConfig, launchIssueInput, linkPreparedIssue, prepareIssue, type Prepared } from '../lib/issues.ts'
+import { issuesConfig, launchIssueInput, linkPreparedIssue, prepareIssue, type Prepared } from '../lib/board/issues.ts'
 import { locked } from '../lib/flock.ts'
-import { activeHandoff, lockFile } from '../lib/handoff-records.ts'
+import { activeHandoff, lockFile } from '../lib/distribution/handoff-records.ts'
 import { expandArgs } from '../lib/args.ts'
 import { readKeys } from '../core/config-zone.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
-import { fire } from '../lib/events.ts'
-import type { FireContext } from '../lib/events.ts'
+import { fire } from '../lib/coordinator/events.ts'
+import type { FireContext } from '../lib/coordinator/events.ts'
 import { atomicWrite, isFile, realPath } from '../lib/fs.ts'
-import { homeOf, profilesRoot, selectedReadiness } from '../lib/claude-profile.ts'
+import { homeOf, profilesRoot, selectedReadiness } from '../lib/accounts/claude-profile.ts'
 import { checkInstallPaths } from '../lib/install-record.ts'
-import { checkLaunchSettings } from '../lib/model-check.ts'
-import { claudeGeneration, codexGeneration, parseModel, pinnedCheck, readCodexModels, sameFamily, type Generation, type WorkerHome } from '../lib/model-generation.ts'
-import { claudeModelOf } from '../lib/tokens-claude.ts'
+import { checkLaunchSettings } from '../lib/accounts/model-check.ts'
+import { claudeGeneration, codexGeneration, parseModel, pinnedCheck, readCodexModels, sameFamily, type Generation, type WorkerHome } from '../lib/accounts/model-generation.ts'
+import { claudeModelOf } from '../lib/usage/tokens-claude.ts'
 import { defaultBase, git, mainCheckout } from '../lib/git.ts'
-import { launchesAt, latestTaskLaunch, readLaunch, recordLaunch, type CandidateOverride, type Effective } from '../lib/launched.ts'
+import { launchesAt, latestTaskLaunch, readLaunch, recordLaunch, type CandidateOverride, type Effective } from '../lib/launch/launched.ts'
 import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisibilityActions, withFull } from '../lib/orca.ts'
-import { writeReviewLaunch } from '../lib/review-launch.ts'
+import { writeReviewLaunch } from '../lib/review/review-launch.ts'
 import { pathOf, requireMigrated } from '../lib/paths.ts'
 import { pidFileAlive } from '../lib/process.ts'
 import { readScreen, screenLines } from '../core/screen.ts'
@@ -226,32 +226,32 @@ import { orchWord, scriptPath } from '../lib/commands.ts'
 import { shQuote } from '../lib/py.ts'
 import { emit, oneLine, short } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
-import { installCommitCheck, removeCommitCheck } from '../lib/commit-check.ts'
-import { configureShellSshAgent, configureSshAgent } from '../lib/ssh-agent.ts'
-import { checkWorkerOrch } from '../lib/worker-path.ts'
-import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review.ts'
-import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch-history.ts'
-import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, selectionVerdict } from '../lib/selection.ts'
-import { limitRowOf, readSelectionTable } from '../lib/limit-table.ts'
-import { launchLimits, type LimitReading } from '../lib/launch-limits.ts'
-import { limitStateReader, topFor } from '../lib/dashboard-data.ts'
+import { installCommitCheck, removeCommitCheck } from '../lib/launch/commit-check.ts'
+import { configureShellSshAgent, configureSshAgent } from '../lib/launch/ssh-agent.ts'
+import { checkWorkerOrch } from '../lib/launch/worker-path.ts'
+import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review/review.ts'
+import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch/launch-history.ts'
+import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, selectionVerdict } from '../lib/spec/selection.ts'
+import { limitRowOf, readSelectionTable } from '../lib/accounts/limit-table.ts'
+import { launchLimits, type LimitReading } from '../lib/accounts/launch-limits.ts'
+import { limitStateReader, topFor } from '../lib/usage/dashboard-data.ts'
 import type { LimitEvidence } from '../core/model-limits.ts'
 import type { Worker } from '../core/routing-candidates.ts'
-import { recordLimitCycles } from '../lib/limit-cycles.ts'
-import { admitLaunch, deferLaunch, START_CALL, type LaunchRequest } from '../lib/launch-queue.ts'
-import { resolveRepoArg } from '../lib/main-coordinator.ts'
-import type { WorkerLease } from '../lib/machine-capacity.ts'
-import { releaseRelaunch } from '../lib/relaunch-hold.ts'
+import { recordLimitCycles } from '../lib/usage/limit-cycles.ts'
+import { admitLaunch, deferLaunch, START_CALL, type LaunchRequest } from '../lib/launch/launch-queue.ts'
+import { resolveRepoArg } from '../lib/coordinator/main-coordinator.ts'
+import type { WorkerLease } from '../lib/machine/machine-capacity.ts'
+import { releaseRelaunch } from '../lib/launch/relaunch-hold.ts'
 import { chooseWithinLimits, refusalLines } from '../core/model-limits.ts'
-import { keepHookTrust, pendingSummary, type HookTrust } from '../lib/codex-hook-trust.ts'
-import type { Candidate } from '../lib/spec.ts'
-import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec-reserve.ts'
-import type { Reserved } from '../lib/spec-reserve.ts'
-import { launchSkipsPr } from '../lib/completion.ts'
-import { artifactInstruction, autoStepNumberOf, boardIdOf, boardNewOf, branchesOf, coordinatorCommandWarning, experimentOf, featureStagesOf, launchBranch, liveSpecPaths, SELECTION_FORMAT, selectionsOf } from '../lib/spec.ts'
-import { recordStepLaunch } from '../lib/auto-advance.ts'
-import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
-import { readSpecFrontmatter, specDiagnostics, specOutputPaths } from '../lib/spec-frontmatter.ts'
+import { keepHookTrust, pendingSummary, type HookTrust } from '../lib/accounts/codex-hook-trust.ts'
+import type { Candidate } from '../lib/spec/spec.ts'
+import { reservedLine, reserveRequestsOf, withReservedBlock } from '../lib/spec/spec-reserve.ts'
+import type { Reserved } from '../lib/spec/spec-reserve.ts'
+import { launchSkipsPr } from '../lib/spec/completion.ts'
+import { artifactInstruction, autoStepNumberOf, boardIdOf, boardNewOf, branchesOf, coordinatorCommandWarning, experimentOf, featureStagesOf, launchBranch, liveSpecPaths, SELECTION_FORMAT, selectionsOf } from '../lib/spec/spec.ts'
+import { recordStepLaunch } from '../lib/advance/auto-advance.ts'
+import { workerSpecLine as copiedWorkerSpecLine } from '../lib/launch/worker-spec-copy.ts'
+import { readSpecFrontmatter, specDiagnostics, specOutputPaths } from '../lib/spec/spec-frontmatter.ts'
 import { prRowsOf } from '../../../../modules/work-board/pr-rows.ts'
 
 const USAGE = [
@@ -541,7 +541,7 @@ function loopSource(a: Args, specPath: string): Pick<LintOptions, 'specRoot' | '
 }
 
 // 지시서의 보드 항목이 이슈를 연결했으면 맡음을 판정하고 보드의 맡은 쪽 표시를 이슈에 맞춘다. 시작을 막을 이유가 있으면 그 글, 없으면 null.
-// 인계 송신과 같은 잠금(lib/handoff-records.ts 의 lockFile) 안에서 판정한다. 보드를 읽지 못하면 이슈를 알 수 없어 경고하고 지금처럼 시작한다
+// 인계 송신과 같은 잠금(lib/distribution/handoff-records.ts 의 lockFile) 안에서 판정한다. 보드를 읽지 못하면 이슈를 알 수 없어 경고하고 지금처럼 시작한다
 export async function claimStartRefusal(repo: string, id: string | undefined): Promise<string | null> {
   if (!id) return null
   const board = boardPath(repo)
@@ -729,7 +729,7 @@ async function lintGate(a: Args, continuation: boolean, execute: typeof runAsync
 
 // 띄울 때의 1등(smart-routing REQ19, REQ20). 판정에서 이미 읽은 제공자의 한도만 다시 쓰고 새로 읽지 않는다.
 // 한도 판독은 동기로 오래 걸릴 수 있어(Orca 조회, Grok 사용량 조회) 판정에서 읽지 않은 제공자는 "한도 모름" 이다.
-// 1등이 없거나, 읽기에 실패하거나, 5초를 넘기면 null 이다(lib/dashboard-data.ts 의 topFor)
+// 1등이 없거나, 읽기에 실패하거나, 5초를 넘기면 null 이다(lib/usage/dashboard-data.ts 의 topFor)
 function launchTop(specPath: string, repo: string, decided: Decided): Worker | null {
   let text: string
   try { text = readFileSync(specPath, 'utf8') } catch { return null }
@@ -865,7 +865,7 @@ export function decideSettings(specPath: string, passthru: string[], repo: strin
     }
     for (const worker of row) if (worker.agent === 'grok') yield fromRow(worker)
   }
-  // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 믿을 출처의 hook 은 먼저 신뢰로 기록하고(lib/codex-hook-trust.ts 의 keepHookTrust),
+  // Codex 는 신뢰를 기다리는 hook 이 있으면 시작 화면에서 멈춘다. 믿을 출처의 hook 은 먼저 신뢰로 기록하고(lib/accounts/codex-hook-trust.ts 의 keepHookTrust),
   // 그래도 남으면 codex 후보를 빼고 같은 등급의 다른 제공자로 띄운다
   let hookTrust: HookTrust | null = null
   const hooksPending = (candidate: Candidate): boolean => {
@@ -977,7 +977,7 @@ type Args = {
   spec: string
   task: string
   retryOf: string
-  // 이어 맡기기(lib/continue-worker.ts)의 후속 전송이 거절돼 send-to-worker 가 다시 띄울 때 넘기는 까닭과 앞 dispatch. 영구 이력의 origin, retry_of 가 된다
+  // 이어 맡기기(lib/worker/continue-worker.ts)의 후속 전송이 거절돼 send-to-worker 가 다시 띄울 때 넘기는 까닭과 앞 dispatch. 영구 이력의 origin, retry_of 가 된다
   origin: 'returned' | 'stopped' | null
   continuedFrom: string
   repo: string
@@ -1249,7 +1249,7 @@ export function missingSpecMessage(spec: string, trashRoot = process.env.ORCH_TR
     try { files = readdirSync(join(trashRoot, day), { recursive: true }).map(String) } catch { continue }
     for (const rel of files) {
       const file = basename(rel)
-      // 같은 이름이 이미 있으면 정리가 `<이름>.2` 처럼 번호를 붙인다(lib/spec.ts 의 uniqueDest)
+      // 같은 이름이 이미 있으면 정리가 `<이름>.2` 처럼 번호를 붙인다(lib/spec/spec.ts 의 uniqueDest)
       if (!file.startsWith(name) || !/^(\.\d+)?$/.test(file.slice(name.length))) continue
       const path = join(trashRoot, day, rel)
       try { found.push({ path, mtime: statSync(path).mtimeMs }) } catch { /* 사라진 파일은 건너뛴다 */ }
@@ -1496,11 +1496,11 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     out('PREFLIGHT-OK')
     return 0
   }
-  // 띄우기 판정에서 읽은 한도를 주기 기록에 더한다(lib/limit-cycles.ts). 실패해도 띄우기를 계속한다
+  // 띄우기 판정에서 읽은 한도를 주기 기록에 더한다(lib/usage/limit-cycles.ts). 실패해도 띄우기를 계속한다
   try { recordLimitCycles(retryRepo, decided.limitReadings()) }
   catch (e) { err(`LIMIT-CYCLES-FAIL ${(e as Error).message}`) }
 
-  // 보드 항목의 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/issues.ts, docs/features/issue-tracking/design.md 의 "띄우기의 순서").
+  // 보드 항목의 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/board/issues.ts, docs/features/issue-tracking/design.md 의 "띄우기의 순서").
   // 자동 만들기의 실패와 건너뜀은 알리고 지금처럼 띄운다. 맡음 거절과 지시서가 고른 이슈의 붙이기 실패만 멈춘다
   const issueRepo = a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, '')))
   let preparedIssue: Prepared = { ok: true, lines: [], issue: null, key: null }
@@ -1530,7 +1530,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 1
   }
 
-  // 이슈를 연결한 항목은 이 맥이 맡았을 때만 시작한다(lib/claims.ts, docs/features/multi-mac/design.md). 실행 자리와 번호 예약 전에 본다
+  // 이슈를 연결한 항목은 이 맥이 맡았을 때만 시작한다(lib/distribution/claims.ts, docs/features/multi-mac/design.md). 실행 자리와 번호 예약 전에 본다
   // 지시서에 id 가 없어도 이슈 준비가 같은 기능 폴더로 찾은 항목이면 그 항목으로 본다
   const claimRefusal = await claimStartRefusal(issueRepo, preparedIssue.item ?? boardIdOf(readFileSync(a.spec, 'utf8'))?.id)
   if (claimRefusal) {
@@ -1884,7 +1884,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     // 시작 실패는 다시 띄우기용 기록만 남긴다. 보드와 worker-launched 는 일하는 worker 에만 쓴다
     if (startFailed) return 1
     // 멈춤도 정리·재개용 기록은 남긴다. 모델 배정 통계의 성공 이력에는 넣지 않는다.
-    // 지시서의 worker.reason 과 띄울 때의 1등(smart-routing REQ20). 줄 형식 지시서는 이유를 읽지 않는다. 실측 기록(lib/routing-log.ts 의 launchNote)이 dispatch 마다 옮긴다
+    // 지시서의 worker.reason 과 띄울 때의 1등(smart-routing REQ20). 줄 형식 지시서는 이유를 읽지 않는다. 실측 기록(lib/usage/routing-log.ts 의 launchNote)이 dispatch 마다 옮긴다
     const note = { reason: workerReason(text), recommended }
     if (!stalled) try {
       recordHistory(repo, {
@@ -1939,6 +1939,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         const left = leftTerminals(worktree)
         if (left) err(`실패한 띄우기가 남긴 터미널을 확인한다:\n${left}`)
       } catch (e) {
+        // oxlint-disable-next-line eslint/no-unsafe-finally -- 진단을 읽는 중 발생한 예상 밖 오류를 호출자에게 전한다.
         if (!(e instanceof Stop)) throw e
       }
     }

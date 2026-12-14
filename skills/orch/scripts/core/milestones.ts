@@ -1,4 +1,4 @@
-// 보드 항목의 마일스톤 단계 한 벌이다(ADR-018). 띄우기(lib/board.ts 의 registerBoard)가 단계를 만들고,
+// 보드 항목의 마일스톤 단계 한 벌이다(ADR-018). 띄우기(lib/board/board.ts 의 registerBoard)가 단계를 만들고,
 // 보드 동기화(board-sync.ts), 마무리(finish-pr.ts), 릴리스 확인(board-release.ts)이 사건마다 단계를 끝낸다.
 //
 // 단계 정의: 문자열 하나가 단계 하나다. 앞에 꼬리표 `[pr]`, `[merge]`, `[deploy]`, `[release]` 가 있으면 그 사건이 끝내는 단계이고,
@@ -50,7 +50,7 @@ export type BoardSettings = {
 }
 
 // board.task_line 이 없을 때의 업무 연결 줄. `두레이 업무: <프로젝트>/<번호>` 뒤 같은 줄의 「」 안이 제목이다.
-// 번호 뒤에 붙은 `(중간 PR)` 같은 괄호 글은 제목으로 읽지 않는다. lib/board.ts 의 taskOf 가 읽는다
+// 번호 뒤에 붙은 `(중간 PR)` 같은 괄호 글은 제목으로 읽지 않는다. lib/board/board.ts 의 taskOf 가 읽는다
 export const DEFAULT_TASK_LINE = /^\s*(?:[-*]\s*)?두레이 업무\s*:\s*`?(?<number>[^\s`「(.,]+\/\d+)`?[^「\n]*(?:「(?<title>[^」\n]+)」)?/mu
 
 
@@ -173,7 +173,7 @@ export function advanceSteps(
   const left = steps.filter((step) => !step.done && !closing.includes(step) && !events.has(step.number))
   const done = reaches && left.length === 0
   const finish = done ? closing : steps.filter((step) => !step.done && numbers.has(step.number))
-  // done 이면 부르는 쪽(lib/board-ops.ts 의 advanceOps)이 단계를 끝낸 뒤 항목을 done 으로 바꾸고 worktree 칸을 비운다
+  // done 이면 부르는 쪽(lib/board/board-ops.ts 의 advanceOps)이 단계를 끝낸 뒤 항목을 done 으로 바꾸고 worktree 칸을 비운다
   return { steps: finish.map((step) => step.number), done }
 }
 

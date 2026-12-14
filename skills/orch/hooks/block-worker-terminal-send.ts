@@ -11,12 +11,12 @@
 //     - 값이 모든 Run 의 active worker 터미널이면 거부한다. 첫 화면 승인은 아래 예외다
 //     - 어느 Run 의 worker 도 아니면 통과한다
 //
-// worker 조회 범위와 페이지·Run 순회는 scripts/lib/worker-terminal.ts 가 소유한다.
+// worker 조회 범위와 페이지·Run 순회는 scripts/lib/worker/worker-terminal.ts 가 소유한다.
 // active 조회 뒤 이 hook 고유의 기억과 terminal show 를 거쳐 LIVE_STATES 를 조회한다.
 // 호출 전체는 7초 한도이며 ORCH_SEND_HOOK_BUDGET_MS 는 테스트에서만 한도를 바꾼다.
 // 조회가 끝나지 않았어도 아래 process.exit 로 hook 을 끝낸다.
 //
-// 판정 기억: 3~5단계로 worker 가 아니라고 정한 에이전트 터미널은 머신 폴더(lib/machine.ts)의 send-hook-cache.json 에
+// 판정 기억: 3~5단계로 worker 가 아니라고 정한 에이전트 터미널은 머신 폴더(lib/machine/machine.ts)의 send-hook-cache.json 에
 //     {handle: 정한 epoch ms} 로 남긴다. ORCH_SEND_HOOK_CACHE_SEC(기본 600)초 안에는 3~5단계를 건너뛴다. 1단계는 늘 읽으므로
 //     그사이 새 dispatch 가 그 터미널을 쓰면 찾는다. 읽지 못하거나 쓰지 못하면 기억 없이 판정한다. 시간 초과로 끝난 판정은 남기지 않는다
 //
@@ -48,8 +48,8 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { activeWorkers, remainingWorkers, LIVE_STATES, type LookupStats } from '../scripts/lib/worker-terminal.ts'
-import { machineDir } from '../scripts/lib/machine.ts'
+import { activeWorkers, remainingWorkers, LIVE_STATES, type LookupStats } from '../scripts/lib/worker/worker-terminal.ts'
+import { machineDir } from '../scripts/lib/machine/machine.ts'
 import { orcaBin, withFull } from '../scripts/lib/orca.ts'
 import { runAsync } from '../scripts/lib/proc.ts'
 import type { RunResult } from '../scripts/lib/proc.ts'

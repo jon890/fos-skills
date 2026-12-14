@@ -1,7 +1,7 @@
-// 창이 읽을 보드 파일 경로를 orch 와 같은 규칙(skills/orch/scripts/lib/board-file.ts 의 boardPath)으로 정한다.
+// 창이 읽을 보드 파일 경로를 orch 와 같은 규칙(skills/orch/scripts/lib/board/board-file.ts 의 boardPath)으로 정한다.
 // stdout: { path: string|null, error: string|null } 한 줄. 설정이 잘못되면 path 는 null, error 에 이유다.
 import { parseArgs } from 'node:util'
-import { boardPath } from '../../../skills/orch/scripts/lib/board-file.ts'
+import { boardPath } from '../../../skills/orch/scripts/lib/board/board-file.ts'
 import { ConfigError } from '../../../skills/orch/scripts/core/config.ts'
 function main(): number {
   let repo: string | undefined

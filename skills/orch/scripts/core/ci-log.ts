@@ -95,7 +95,7 @@ export type Split = { failedJobs: FailedJob[]; external: { name: string; url: st
 const DONE_STATUSES = new Set(['COMPLETED', 'SUCCESS', 'FAILURE', 'ERROR'])
 
 // 지금 실행의 롤업 행을 실패 job, 외부 실패, 진행 중으로 나눈다.
-// job 행은 주소의 호스트와 저장소가 PR 과 같고 경로가 /<저장소>/actions/runs/<n>/job/<n> 인 행이다(lib/gh.ts 의 baseWorkflowFailed 와 같은 기준).
+// job 행은 주소의 호스트와 저장소가 PR 과 같고 경로가 /<저장소>/actions/runs/<n>/job/<n> 인 행이다(lib/github/gh.ts 의 baseWorkflowFailed 와 같은 기준).
 // 실패인데 job 행이 아니면 Actions 가 아닌 앱의 체크나 외부 CI 의 커밋 상태라 외부 실패다.
 export function splitChecks(rollup: unknown, head: string | undefined, host: string, slug: string): Split {
   const rows = currentChecks(rollup, head)

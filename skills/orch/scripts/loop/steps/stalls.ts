@@ -1,10 +1,10 @@
 // 멈춤 확인: 맡은 Run 마다 그 Run 의 worker-list(shared.ts 머리 주석의 「worker 찾기」 와 같은 조회)에서 살아 있는 dispatch(LIVE_DISPATCH)의 터미널 화면을
 //     `orca terminal read --screen` 으로 읽고 core/screen.ts 의 readScreen 으로 판정한다. 등록되지 않은 Run 의 worker 화면은 읽지 않는다.
 //     구조화 worker(터미널 handle 이 structworker_ 로 시작하거나 startOptions.mode.mode 가 structured)는 화면이 없어 읽지 않는다.
-//     `orca orchestration worker-show` 의 worker.stage 와 worker.lastError 로 판정한다(lib/sessions.ts 의 structuredScreen).
+//     `orca orchestration worker-show` 의 worker.stage 와 worker.lastError 로 판정한다(lib/worker/sessions.ts 의 structuredScreen).
 //     lastError 가 있으면 error 멈춤이고, 한도 문구면 사용 한도다. 움직임 확인에 넘길 화면은 없다. worker-show 를 읽지 못하면 화면을 읽지 못한 것과 같다.
 //     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(references/hooks.md, ADR-013). 핸들러가 없으면 코어 기본이 돈다:
-//     state=error 멈춤마다 pipeline.stall_error_retries(기본 3, 0 이면 끈다)번까지 `orch worker send` 로 「계속 진행해」 를 보낸다(lib/stall-retry.ts).
+//     state=error 멈춤마다 pipeline.stall_error_retries(기본 3, 0 이면 끈다)번까지 `orch worker send` 로 「계속 진행해」 를 보낸다(lib/worker/stall-retry.ts).
 //     상한에 닿았거나 error 가 아닌 멈춤이면 코디네이터에게 알린다.
 //     사용 한도 화면은 stall_ticks 와 무관하게 dispatch 마다 WORKER-LIMITED 알림을 한 번 쓰고 state/limit-stops.jsonl 에 한 줄 남긴다. 터미널 worker 는 사용자에게 계정 전환을 요청한 뒤
 //     `orch worker resume --dispatch <id>` 를 부르고, 바꿀 계정이 없거나 resume 이 실패하면 agent-selection.md 의 한도 복구로 가라고 안내한다.
@@ -18,8 +18,8 @@
 //     멈춤 항목(loop.json 의 stalls[<dispatch>]): run, terminal, state, hash(core/screen.ts 의 stallHash), errors(그 멈춤에서 본 가장 많은
 //     오류 줄 수), since(그 상태를 처음 본 틱의 ISO 8601 UTC 시각), ticks(같은 상태와 같은 hash 를 본 틱 수. 핸들러가 처리한 뒤로 다시 센다),
 //     fired(코디네이터에게 알렸는지), limitedNotified(선택. 이 dispatch 의 사용 한도를 이미 알렸는지).
-//     한도 알림을 쓰지 못하면 다음 틱에 다시 시도한다. 머신 한도 기록(lib/worker-limited.ts)에 dispatch 를 함께 적어,
-//     그 기록이 있는 동안 질문 확인이 이 dispatch 의 Orca 멈춤 경보를 질문에서 뺀다(lib/questions.ts 의 「한도에 걸린 dispatch」).
+//     한도 알림을 쓰지 못하면 다음 틱에 다시 시도한다. 머신 한도 기록(lib/worker/worker-limited.ts)에 dispatch 를 함께 적어,
+//     그 기록이 있는 동안 질문 확인이 이 dispatch 의 Orca 멈춤 경보를 질문에서 뺀다(lib/coordinator/questions.ts 의 「한도에 걸린 dispatch」).
 //     사용 한도를 알린 뒤에는 회복한 화면에서도 limitedNotified 를 보존한다. 일반 멈춤이 없으면 state=limited 인 항목으로 기록만 둔다.
 //     입력란 아래 상태 줄(경과 시간, 컨텍스트 사용량)은 hash 에 들지 않아 그 줄만 바뀐 화면은 같은 멈춤이다.
 //     상태나 터미널이 바뀌면 새 항목이다. 같은 상태에서 hash 만 바뀌면 since 는 두고 ticks 1 로 다시 센다.
@@ -41,18 +41,18 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isObject } from '../../core/json.ts'
 import { orchWord } from '../../lib/commands.ts'
-import { fire } from '../../lib/events.ts'
+import { fire } from '../../lib/coordinator/events.ts'
 import { defaultBase } from '../../lib/git.ts'
 import { orcaJson } from '../../lib/orca.ts'
 import { ensure } from '../../lib/paths.ts'
 import { run as runCommand } from '../../lib/proc.ts'
 import { shQuote } from '../../lib/py.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
-import { retryStalled } from '../../lib/stall-retry.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
+import { retryStalled } from '../../lib/worker/stall-retry.ts'
 import { backgroundWork, readScreen, screenLines, screenTail, stallHash } from '../../core/screen.ts'
-import { isStructured, limitedScreen, structuredScreen } from '../../lib/sessions.ts'
-import { addLimitedDispatch, recordWorkerLimited } from '../../lib/worker-limited.ts'
-import { LIVE_DISPATCH } from '../../lib/workers.ts'
+import { isStructured, limitedScreen, structuredScreen } from '../../lib/worker/sessions.ts'
+import { addLimitedDispatch, recordWorkerLimited } from '../../lib/worker/worker-limited.ts'
+import { LIVE_DISPATCH } from '../../lib/worker/workers.ts'
 import type { Context, StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { iso, log, oneLine, rowsOf, stallEntries } from './shared.ts'
@@ -102,7 +102,7 @@ async function watchStalls(
       let limited: boolean
       let screen: ReturnType<typeof readScreen>
       if (isStructured(terminal, row.startOptions)) {
-        // 구조화 worker 는 화면이 없다. worker-show 의 단계와 마지막 오류로 판정한다(lib/sessions.ts 의 structuredScreen)
+        // 구조화 worker 는 화면이 없다. worker-show 의 단계와 마지막 오류로 판정한다(lib/worker/sessions.ts 의 structuredScreen)
         const shown = orcaJson<Record<string, unknown>>(['orchestration', 'worker-show', '--dispatch', dispatch])
         if (!shown.ok || !isObject(shown.data)) {
           keep(dispatch)
@@ -201,7 +201,7 @@ async function watchStalls(
   return { stalls, errors }
 }
 
-// 핸들러가 없을 때의 코어 기본(lib/stall-retry.ts). 다시 진행시켰으면 true 다. 보내지 못하면 알림으로 넘긴다
+// 핸들러가 없을 때의 코어 기본(lib/worker/stall-retry.ts). 다시 진행시켰으면 true 다. 보내지 못하면 알림으로 넘긴다
 function coreRetry(ctx: Context, dispatch: string, entry: Stall, runId: string): boolean {
   try {
     return retryStalled(ctx.repo, { dispatch, state: entry.state, since: entry.since }, ctx.stallErrorRetries, (id, body) => {

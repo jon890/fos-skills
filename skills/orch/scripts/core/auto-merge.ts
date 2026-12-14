@@ -8,7 +8,7 @@
 //                      값이 잘못됐으면 ConfigError 다. 정규식을 읽지 못한 것도 ConfigError 로 바꿔 명령이 종료 코드 2 로 끝나게 한다.
 //                      queue.auto_review.require 의 모르는 조건 이름만은 ConfigError 가 아니라 review.unknown 에 둔다.
 //                      루프가 멈추지 않고 PR 만 걸지 않으며, orch-doctor 가 INVALID-CONFIG 로 알린다
-//   - specHold         지시서의 첫 `머지 보류:` 줄의 이유. 줄 꼴은 lib/spec.ts 의 BRANCH_LINE 과 같다(목록 기호, 굵은 글씨)
+//   - specHold         지시서의 첫 `머지 보류:` 줄의 이유. 줄 꼴은 lib/spec/spec.ts 의 BRANCH_LINE 과 같다(목록 기호, 굵은 글씨)
 //   - prHold           PR 본문의 첫 `머지 보류:` 줄의 이유. 줄 꼴과 이유 규칙은 specHold 와 같고 본문 어디에 있어도 줄 머리면 읽는다.
 //                      worker 가 PR 을 연 뒤 본문에만 적은 보류도 자동 머지·gate·merge 가 지시서 보류와 같게 지키게 하려는 것이다
 //   - boardHold        보드 항목의 next 와 details 가운데 끝나지 않은 줄이 `머지 보류:` 로 시작하면 그 줄. 콜론 없이 머지 보류를 주제로 쓴 단계는 보류가 아니다.
@@ -16,16 +16,16 @@
 //   - judgeReview      지금 HEAD 의 독립 리뷰가 있는지 본다. 리뷰 댓글의 문구로는 정하지 않는다(사용자 결정 2026-11-24. 누가 쓴 댓글이든
 //                      문구만 있으면 통과하는 가짜 통과를 막으려는 것이다). 아래 가운데 하나가 있으면 통과다
 //                        봇 영수증   queue.auto_review.trusted_bots 의 봇이 지금 HEAD 를 확인한 영수증. 봇의 마지막 리뷰에 P1·P2 지적이 없으면
-//                                    앞 커밋의 영수증도 인정한다(스펙 DECISION15, lib/review-bot.ts 의 judgeTrustedBotReviews).
+//                                    앞 커밋의 영수증도 인정한다(스펙 DECISION15, lib/review/review-bot.ts 의 judgeTrustedBotReviews).
 //                                    P2 줄 댓글은 스레드를 해결하면 재리뷰 없이 앞 영수증을 인정한다. 문서만 바꾼 PR 과 loop none 지시서 PR 은
-//                                    모든 줄 댓글 지적이 그렇다(lib/review-once.ts. 사용자 결정 2026-12-12).
+//                                    모든 줄 댓글 지적이 그렇다(lib/review/review-once.ts. 사용자 결정 2026-12-12).
 //                                    영수증이 가리키는 서로 다른 커밋(앞 영수증에 P0·P1 이 없던 것은 빼고)이 max_rounds(기본 2, 첫 리뷰 포함)를 넘으면 마지막 회차의
 //                                    지적 여부와 관계없이 사람 판단 필요로 막는다. 상한과 같고 마지막 회차에 새 지적이 있으면
 //                                    사람 판단 필요로 막는다. 상한과 같고 새 지적이 없으면 앞 커밋의 영수증을 인정한다.
-//                                    그때는 재요청하지 않는다(lib/review-bot.ts 의 reviewRounds).
+//                                    그때는 재요청하지 않는다(lib/review/review-bot.ts 의 reviewRounds).
 //                                    --review-cap-ack 의 이유는 상한을 넘긴 차단만 건너뛴다.
 //                                    on_cap 이 coordinator 면 상한과 같은 회차의 새 지적을 고친 뒤 지금 HEAD 를 가리키는
-//                                    코디네이터 확인 댓글로 넘긴다(lib/review-bot.ts 의 coordinatorCapState)
+//                                    코디네이터 확인 댓글로 넘긴다(lib/review/review-bot.ts 의 coordinatorCapState)
 //                        리뷰 체크   queue.auto_review.review_checks 의 CI 체크가 지금 HEAD 에서 success 다(core/review-checks.ts).
 //                                    롤업이 지금 HEAD 의 체크만 담고 등급을 알 수 없어 앞 커밋의 결과는 인정하지 않는다. push 마다 CI 로 다시 돈다
 //                      리뷰 체크를 먼저 보고, success 면 봇 영수증을 조회하지 않는다(봇 조회 실패로 막지 않는다. core/merge-readiness.ts 의 review 조건).
@@ -261,8 +261,8 @@ export function boardHold(item: BoardItem, pr?: number, repository?: string, lin
   return null
 }
 
-// 봇 영수증(lib/review-bot.ts). commit 은 영수증이 확인한 커밋, receiptBot 은 봇 계정이다
-// earlier 는 지금 HEAD 앞 커밋의 영수증을 인정한 것이다(재리뷰할 지적 없음. lib/review-bot.ts 의 judgeTrustedBotReviews)
+// 봇 영수증(lib/review/review-bot.ts). commit 은 영수증이 확인한 커밋, receiptBot 은 봇 계정이다
+// earlier 는 지금 HEAD 앞 커밋의 영수증을 인정한 것이다(재리뷰할 지적 없음. lib/review/review-bot.ts 의 judgeTrustedBotReviews)
 // capAck 은 영수증 대신 사람이 재리뷰 상한을 넘기기로 한 근거다(--review-cap-ack)
 // capConfirmed 는 capAck 의 근거가 사람의 이유가 아니라 지금 HEAD 를 가리키는 코디네이터 확인 댓글이라는 뜻이다(on_cap: coordinator)
 export type ReviewNote = { body: string; at: string; commit?: string | null; id?: string; receiptBot?: string; earlier?: boolean; capAck?: boolean; capConfirmed?: boolean }

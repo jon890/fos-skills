@@ -4,10 +4,10 @@ import { actionsIds, checkName, failedCheck, failedChecksText, failedNames, hasC
 import { autoMergeConfig } from '../../core/auto-merge.ts'
 import { reviewCheckName } from '../../core/merge-readiness.ts'
 import { loadConfig } from '../../lib/config.ts'
-import { queuePollSeconds } from '../../lib/gh-budget.ts'
-import { readHeadRuns, ruleChecks } from '../../lib/gh.ts'
+import { queuePollSeconds } from '../../lib/github/gh-budget.ts'
+import { readHeadRuns, ruleChecks } from '../../lib/github/gh.ts'
 import { github } from '../../lib/github/port.ts'
-import { readReviewQuota } from '../../lib/merge-readiness.ts'
+import { readReviewQuota } from '../../lib/pr/merge-readiness.ts'
 import { run } from '../../lib/proc.ts'
 import type { StepContext } from './model.ts'
 import { CheckPending, CheckStop, Deferred, NotReady, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from './model.ts'
@@ -41,7 +41,7 @@ export function requiredChecks(state: StepState): string[] {
 }
 
 // 실패한 리뷰 체크 가운데 리뷰 계정의 사용 한도로 실패한 것. 판정은 머지 전 조건 표의 ci 조건과 같은 함수다
-// (core/merge-readiness.ts 의 REVIEW_QUOTA_PHRASES 와 reviewCheckName, lib/merge-readiness.ts 의 readReviewQuota).
+// (core/merge-readiness.ts 의 REVIEW_QUOTA_PHRASES 와 reviewCheckName, lib/pr/merge-readiness.ts 의 readReviewQuota).
 // 리뷰 체크 설정이 없으면 이름에 review 가 든 체크를 본다
 function reviewQuota(state: StepState, rows: Record<string, unknown>[]): string[] {
   state.reviewChecks ??= autoMergeConfig(loadConfig(state.repoDir || state.o.repo)).review?.checks ?? []

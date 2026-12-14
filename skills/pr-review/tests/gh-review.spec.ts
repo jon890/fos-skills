@@ -2,7 +2,7 @@
 // 가짜 gh 와 ssh 를 PATH 앞에 두고 stdout 바이트, 가짜 gh 가 받은 인자와 payload, 종료 코드를 본다. GitHub 에는 닿지 않는다.
 
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { runCommand } from '../../../modules/testkit/command.ts'

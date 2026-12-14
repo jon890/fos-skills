@@ -7,10 +7,10 @@
 //     merge-with-finish.ts [래퍼 옵션] [merge_queue.ts 옵션] PR[!|~][:머지 전 명령] ...
 //     --declined-bot PR번호:지적ID:RunID:질문ID 는 머지 큐에 넘긴다. 여러 번 줄 수 있다.
 //
-//     0. PR 마다 머지 큐 실행권(lib/pr-claim.ts 의 queue)을 잡는다. 같은 PR 을 다른 머지 큐(상주 루프의 자동 머지, 다른 코디네이터 호출)가
+//     0. PR 마다 머지 큐 실행권(lib/queue/pr-claim.ts 의 queue)을 잡는다. 같은 PR 을 다른 머지 큐(상주 루프의 자동 머지, 다른 코디네이터 호출)가
 //        이미 맡았으면 `QUEUE-DUP <PR> 이미 진행 중이다: pid <pid> <시작 시각> <명령과 Run>` 을 내고 마무리도 머지 큐도 걸지 않고 4 로 끝난다.
 //        머지와 마무리는 진행 중인 쪽이 끝낸다. 인자의 PR 가운데 하나만 겹쳐도 아무것도 걸지 않는다. 겹친 PR 을 빼고 다시 부른다.
-//        번호가 낮은 PR 부터 잡고 처음 막힌 PR 에서 멈추므로 줄은 그 PR 하나만 나온다(lib/pr-claim.ts 의 claimPrs)
+//        번호가 낮은 PR 부터 잡고 처음 막힌 PR 에서 멈추므로 줄은 그 PR 하나만 나온다(lib/queue/pr-claim.ts 의 claimPrs)
 //        쥔 쪽이 살아 있는지 읽지 못하면(ps 실패) `QUEUE-CLAIM-FAIL <이유>` 와 1 로 끝난다. 아무것도 걸지 않았으니 같은 명령을 다시 부른다.
 //        실행권은 이 프로세스가 끝날 때 놓고, 죽으면 다음 호출이 회수한다. 큐가 보류로 뺀 PR 의 실행권은 자식 큐가 그 자리에서 놓는다. 자식 머지 큐에는 ORCH_QUEUE_CLAIM_TOKEN 으로 넘긴다.
 //        SIGTERM, SIGINT, SIGHUP 을 받으면 자식 머지 큐에 넘기고 그 종료를 기다린 뒤 끝난다. 실행권을 놓은 채 자식 큐만 남지 않게 하려는 것이다
@@ -19,7 +19,7 @@
 //        스크립트가 없거나 띄우지 못하면(인터프리터가 없다 같은 것) 이유를 stderr 에 내고 머지 큐를 걸지 않고 1 로 끝난다.
 //        마무리 없이 머지하면 머지 뒤 정리와 업무 완료가 빠지기 때문이다. 앞 PR 의 마무리는 이미 떠 있으면 그대로 돈다
 //        그 PR 의 마무리가 이미 돌고 있으면(<로그 폴더>/finish-<PR>.pid 의 프로세스가 살아 있으면) 새로 시작하지 않는다.
-//        이 확인은 알리려는 것이고, 겹침은 마무리가 스스로 막는다(lib/finish-claim.ts). 확인과 띄우기 사이에 다른 마무리가 시작했으면 띄운 마무리가 FINISH-RUNNING 으로 끝난다
+//        이 확인은 알리려는 것이고, 겹침은 마무리가 스스로 막는다(lib/queue/finish-claim.ts). 확인과 띄우기 사이에 다른 마무리가 시작했으면 띄운 마무리가 FINISH-RUNNING 으로 끝난다
 //        신호를 보낼 권한이 없는 pid(EPERM)도 살아 있는 것으로 본다(lib/process.ts 의 alive).
 //        머지 큐가 STOP 으로 멈춘 뒤 남은 PR 만 다시 걸어도 마무리가 겹치지 않는다
 //     2. `merge_queue.ts` 를 같은 인자로 돌리고 그 종료 코드로 끝난다.
@@ -93,30 +93,30 @@
 //           옮기기 전이라는 뜻이기도 하다. 1 은 마무리를 띄우지 못했거나 실행권을 확인하지 못해(QUEUE-CLAIM-FAIL) 머지 큐를 걸지 않았다는 뜻이기도 하다.
 //           4 는 같은 PR 을 다른 머지 큐가 이미 맡았다(QUEUE-DUP)
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join } from 'node:path'
+import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import type { Config } from '../lib/config.ts'
-import { eventTimeoutSec, handlerFile } from '../lib/events.ts'
+import { eventTimeoutSec, handlerFile } from '../lib/coordinator/events.ts'
 import { FINISH_OPTIONS } from '../core/finish-options.ts'
 import { readKeys } from '../core/config-zone.ts'
 import { isFile, real } from '../lib/fs.ts'
 import { repoArgProblem } from '../lib/git.ts'
 import { makeParent, pathOf, requireMigrated } from '../lib/paths.ts'
-import { claimPrs, newToken, refusal, releaseClaim } from '../lib/pr-claim.ts'
-import type { Claim } from '../lib/pr-claim.ts'
+import { claimPrs, newToken, refusal, releaseClaim } from '../lib/queue/pr-claim.ts'
+import type { Claim } from '../lib/queue/pr-claim.ts'
 import { NO_LIMIT_MS, runInherit, scriptCommand, signalCode, stopChildren } from '../lib/proc.ts'
 import { alive, pidFileAlive } from '../lib/process.ts'
-import { queueDefaults } from '../lib/queue-defaults.ts'
+import { queueDefaults } from '../lib/queue/queue-defaults.ts'
 import { QUEUE_VALUE_OPTIONS } from '../core/queue-options.ts'
 import { emit, shortEnv } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'

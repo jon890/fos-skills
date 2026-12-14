@@ -1,11 +1,11 @@
 // 공개 저장소에 비공개 낱말(사용자가 목록에 적은 운영 정보)이 들어가지 않게 찾는다. 스펙은 docs/features/private-leak-guard/spec.md 다.
 // worker 훅(githooks/dispatch.mjs), 머지 전 검사(queue/steps/private-words.ts), doctor 가 이 파일 하나를 함께 쓴다.
-// lib/commit-check.ts 가 이 파일을 worker 워크트리의 훅 폴더에 복사해 그대로 실행하므로 Node 내장 모듈만 import 한다.
+// lib/launch/commit-check.ts 가 이 파일을 worker 워크트리의 훅 폴더에 복사해 그대로 실행하므로 Node 내장 모듈만 import 한다.
 //
 // 목록: ~/.config/orch/private-words.txt(ORCH_PRIVATE_WORDS 가 있으면 그 경로. 테스트가 실제 목록과 떼어 놓는 자리다).
 //     한 줄에 낱말 하나, 앞뒤 빈칸은 뺀다. 빈 줄과 `#` 로 시작하는 줄은 건너뛴다.
 //     형식은 docs/data-schema.md 의 「사용자 설정 파일」 이 소유한다.
-// 장치 이름: 머신 정책(lib/multi-mac-policy.ts 의 machinePolicyFile 과 같은 자리)의 peers[].devices 도 낱말로 본다.
+// 장치 이름: 머신 정책(lib/distribution/multi-mac-policy.ts 의 machinePolicyFile 과 같은 자리)의 peers[].devices 도 낱말로 본다.
 //     상대 맥 장치 이름은 회사 정보라 공개 저장소에 들어가면 안 되는데, 사용자 목록에 따로 적지 않아도 막으려는 것이다.
 //     상대 맥 이름(peers[].names)은 일반 낱말일 수 있어 넣지 않는다. 정책이 없거나 깨졌으면 장치 이름 없이 목록만 본다.
 //     multi-mac-policy.ts 가 이 파일을 import 하고 이 파일은 훅 폴더에서 혼자 돌아야 해서, 정책 파일을 여기서 직접 읽는다.
@@ -17,7 +17,7 @@
 //
 // 공개 여부(repoVisibility): 머신 폴더(ORCH_MACHINE_DIR, 없으면 ~/.cache/orch)의 repo-visibility.json 에 저장소(공통 git 폴더)마다 기억한다.
 //     읽은 값은 VISIBILITY_TTL_MS, 읽지 못한 결과는 FAILED_TTL_MS 동안 다시 묻지 않는다. 읽지 못하면 unknown 이고 부르는 쪽이 공개로 보고 검사한다.
-//     조회는 부르는 쪽이 넘긴다. 훅은 gh 를 직접 부르고(ghVisibility), 머지 전 검사와 doctor 는 lib/gh.ts 를 거친다.
+//     조회는 부르는 쪽이 넘긴다. 훅은 gh 를 직접 부르고(ghVisibility), 머지 전 검사와 doctor 는 lib/github/gh.ts 를 거친다.
 //
 // 명령줄(훅 폴더의 사본으로 dispatch.mjs 가 부른다):
 //     node private-words.ts pre-commit          스테이징한 추가 줄과 생기거나 바뀌는 파일의 이름을 본다
@@ -277,7 +277,7 @@ export function parseVisibility(value: unknown): Visibility {
   return 'unknown'
 }
 
-// 훅이 쓰는 조회. GH 환경 변수로 실행 파일을 바꾼다(lib/gh.ts 와 같다)
+// 훅이 쓰는 조회. GH 환경 변수로 실행 파일을 바꾼다(lib/github/gh.ts 와 같다)
 export function ghVisibility(cwd: string): Visibility {
   const done = spawnSync(process.env.GH || 'gh', ['repo', 'view', '--json', 'visibility', '--jq', '.visibility'], { cwd, encoding: 'utf8', timeout: 20_000 })
   return done.status === 0 ? parseVisibility(done.stdout.trim()) : 'unknown'

@@ -1,8 +1,8 @@
 // 같은 PC 의 무거운 검사를 FIFO 대기열에서 실행한다.
 //
 // 방식(스펙 docs/features/machine-load/spec.md, 설계 design.md "검사 대기열(PR1)"):
-//     맥 상태 방식    기본 폴더(lib/machine.ts 의 machineSlotDir, 머신 폴더의 heavy-slot/)를 쓰는 호출. 모든 저장소가 함께 쓴다.
-//                    자리 수는 맥 상태(lib/machine-capacity.ts 의 열림, 닫힘)와 안전 상한(lib/machine-config.ts 의 slotMax, 기본 4)이 정한다.
+//     맥 상태 방식    기본 폴더(lib/machine/machine.ts 의 machineSlotDir, 머신 폴더의 heavy-slot/)를 쓰는 호출. 모든 저장소가 함께 쓴다.
+//                    자리 수는 맥 상태(lib/machine/machine-capacity.ts 의 열림, 닫힘)와 안전 상한(lib/machine/machine-config.ts 의 slotMax, 기본 4)이 정한다.
 //                    --slots, HEAVY_SLOTS, heavy.slots 는 경고하고 쓰지 않는다
 //     고정 자리 수 방식  --slot-dir 이나 HEAVY_SLOT_DIR 로 다른 폴더를 준 호출(테스트와 진단). "맥 공용 대기열이 아닌 <폴더> 를 쓴다" 를 내고
 //                    자리 수는 --slots, HEAVY_SLOTS, 기본 3 순이다. 맥 상태를 보지 않는다
@@ -46,7 +46,7 @@
 //     HEAVY_SLOTS       고정 자리 수 방식의 자리 수. --slots, HEAVY_SLOTS, 기본 3 순으로 적용한다
 //     HEAVY_RAISE_SEC   맥 상태 방식에서 허용량을 다시 늘리기까지의 간격(초). 기본 120
 //     HEAVY_STATE_WAIT  맥 상태(까닭 cpu) 대기를 넘기기까지(초). 기본 1800
-//     ORCH_CAPACITY_FORCE  테스트용. 맥 상태를 재지 않고 open, cpu, memory 로 정한다(lib/machine-capacity.ts)
+//     ORCH_CAPACITY_FORCE  테스트용. 맥 상태를 재지 않고 open, cpu, memory 로 정한다(lib/machine/machine-capacity.ts)
 //     HEAVY_EXCLUSIVE   1 이면 혼자 실행한다(--exclusive 와 같다)
 //     HEAVY_POLL        자리와 wait_idle 을 다시 보는 간격(초). 기본 5
 //     HEAVY_PROGRESS_SEC  맥 공용 대기열에서 차례를 기다리는 동안 진행 줄을 다시 내는 간격(초). 기본 60.
@@ -83,7 +83,7 @@
 // 대기열: slot 폴더의 <pid>.json 이 등록 하나다. 등록과 자리 잡기, 반납은 queue.lock 의 flock 아래에서 한다.
 // 같은 git 워크트리에서는 한 번에 검사 하나만 자리를 잡는다. 저장소 밖에서는 워크트리 제한을 적용하지 않는다.
 // 자리를 잡으면 등록에 held_at(잡은 시각, epoch ms)과 command(명령줄을 공백으로 이은 것)를 더한다. 상주 루프가 이것으로
-// 자리를 오래 쥔 검사를 알린다(lib/heavy-hold.ts, 상한은 HEAVY_HOLD_MAX). 이 명령은 그 값을 판정에 쓰지 않는다.
+// 자리를 오래 쥔 검사를 알린다(lib/machine/heavy-hold.ts, 상한은 HEAVY_HOLD_MAX). 이 명령은 그 값을 판정에 쓰지 않는다.
 // 등록이나 자리 잡기에서 잠금을 기다리는 중에 INT, TERM, HUP 을 받으면 기다림을 멈추고 128+신호 번호로 끝난다.
 // 등록 전이면 지울 등록이 없고, 등록 뒤면 반납할 때 잠금을 다시 기다려 등록을 지운다.
 // 끝난 pid 의 등록은 다음 검사에서 회수하고, 정상 종료와 INT, TERM, HUP 때는 명령이 끝난 뒤 자리를 반납한다.
@@ -100,8 +100,7 @@ import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { accessSync, appendFileSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { constants } from 'node:os'
-import { basename, dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { basename, join } from 'node:path'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { compileHeavy } from '../core/heavy.ts'
 import type { Heavy } from '../core/heavy.ts'
@@ -113,9 +112,9 @@ import { execCommand, killGroup, run, scriptCommand, signalCode } from '../lib/p
 import { alive } from '../lib/process.ts'
 import { scriptPath } from '../lib/commands.ts'
 import { locked as lockedFile } from '../lib/flock.ts'
-import { describe, observe } from '../lib/machine-capacity.ts'
-import { slotMax } from '../lib/machine-config.ts'
-import { machineDir, machineSlotDir } from '../lib/machine.ts'
+import { describe, observe } from '../lib/machine/machine-capacity.ts'
+import { slotMax } from '../lib/machine/machine-config.ts'
+import { machineDir, machineSlotDir } from '../lib/machine/machine.ts'
 import { remoteTarget } from '../core/remote.ts'
 import type { Remote, Target } from '../core/remote.ts'
 import { loadRemote, record, recordBase, remoteArgv, runRemote, sshHostname } from './remote-run.ts'

@@ -1,4 +1,4 @@
-// 보드의 기능 항목에 GitHub 이슈를 만들거나 이미 있는 이슈를 붙인다. 동작과 출력 줄은 lib/issues.ts 머리 주석과
+// 보드의 기능 항목에 GitHub 이슈를 만들거나 이미 있는 이슈를 붙인다. 동작과 출력 줄은 lib/board/issues.ts 머리 주석과
 // docs/features/issue-tracking/design.md 의 "명령과 출력" 이 소유한다.
 //
 // 사용법:
@@ -12,10 +12,10 @@
 
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { boardPath } from '../lib/board-file.ts'
-import { readBoard } from '../lib/board.ts'
-import { attachIssue, ensureIssue, featureRepoOf, issueCreationBlockedByStatus, issuesConfig, readIssues } from '../lib/issues.ts'
-import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { boardPath } from '../lib/board/board-file.ts'
+import { readBoard } from '../lib/board/board.ts'
+import { attachIssue, ensureIssue, featureRepoOf, issueCreationBlockedByStatus, issuesConfig, readIssues } from '../lib/board/issues.ts'
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 
 const USAGE = '사용법: board-issue.ts <항목> [--attach <번호 또는 주소>] [--repo DIR]'
 

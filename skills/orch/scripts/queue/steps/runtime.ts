@@ -1,7 +1,7 @@
 // 머지 큐의 출력과 명령 실행 도우미.
 
 import { statSync } from 'node:fs'
-import type { FireResult } from '../../lib/events.ts'
+import type { FireResult } from '../../lib/coordinator/events.ts'
 import type { Rule } from '../../lib/output.ts'
 import { emit } from '../../lib/output.ts'
 import type { RunResult } from '../../lib/proc.ts'

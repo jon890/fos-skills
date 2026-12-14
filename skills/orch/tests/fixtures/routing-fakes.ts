@@ -1,9 +1,9 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { recordHistory } from '../../scripts/lib/launch-history.ts'
-import type { LaunchHistory } from '../../scripts/lib/launch-history.ts'
-import { routingRecords } from '../../scripts/lib/routing-log.ts'
+import { recordHistory } from '../../scripts/lib/launch/launch-history.ts'
+import type { LaunchHistory } from '../../scripts/lib/launch/launch-history.ts'
+import { routingRecords } from '../../scripts/lib/usage/routing-log.ts'
 
 export const PR = { number: 7, url: 'https://github.com/test/repo/pull/7', headRefName: 'feat/a', headRefOid: 'head2',
   createdAt: '2026-11-06T01:10:00Z', mergedAt: '2026-11-06T02:00:00Z', closedAt: null, state: 'MERGED', additions: 100, deletions: 30, changedFiles: 3 }
@@ -22,7 +22,7 @@ export function fixture() {
     files: [{ filename: 'skills/orch/scripts/lib/a.ts' }, { filename: 'skills/orch/scripts/lib/b.ts' }, { filename: 'docs/x/y.md' }],
     commits: [{ sha: 'head1', commit: { committer: { date: '2026-11-06T01:10:00Z' } } }, { sha: 'head2', commit: { committer: { date: '2026-11-06T01:40:00Z' } } }],
     attempts: {} as Record<string, unknown>,
-    runs: { head1: [{ id: 1, conclusion: 'failure' }], head2: [{ id: 2, conclusion: 'success' }] }, fail: '',
+    runs: { head1: [{ id: 1, conclusion: 'failure' }], head2: [{ id: 2, conclusion: 'success' }] }, fail: '', limit: '', paged: [] as string[],
   }
   const file = join(dir, 'fake.json'), log = join(dir, 'calls.jsonl')
   process.env.ROUTING_FAKE = file
@@ -43,6 +43,18 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args)+'\\n');
 const value = name => args[args.indexOf(name)+1];
 const out = data => { fs.writeSync(1, JSON.stringify(data)); process.exit(0) };
 if (state.fail && args.join(' ').includes(state.fail)) process.exit(1);
+if (state.limit && args.join(' ').includes(state.limit)) { fs.writeSync(2, 'GraphQL: API rate limit already exceeded for user ID 1.'); process.exit(1) }
+if (args[0] === 'repo' && args[1] === 'view') out({ url: 'https://github.com/test/repo' });
+if (args[0] === 'api' && args[1] === 'graphql') {
+ // lib/usage/closed-prs.ts 의 묶음 조회. 브랜치마다 --head --state closed 조회와 같은 답을 별칭에 담는다. paged 에 든 브랜치는 다음 쪽이 있다고 답한다
+ const q = value('-f').slice('query='.length); const repo = {};
+ for (const m of q.matchAll(/(h\\d+): pullRequests\\(headRefName: ("(?:[^"\\\\]|\\\\.)*")/g)) {
+  const b = JSON.parse(m[2]);
+  const nodes = (state.siblings.length ? state.siblings : [state.pr]).filter(p => p.headRefName === b && (p.state === 'CLOSED' || p.state === 'MERGED'));
+  repo[m[1]] = { pageInfo: { hasNextPage: state.paged.includes(b) }, nodes };
+ }
+ out({ data: { repository: repo } });
+}
 if (args[0] === 'pr' && args[1] === 'view') out(state.pr);
 if (args[0] === 'pr' && args[1] === 'list') out(state.siblings.length ? state.siblings : [state.pr]);
 if (args[0] === 'api') {

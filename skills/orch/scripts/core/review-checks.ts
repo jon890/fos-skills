@@ -1,6 +1,6 @@
 // 리뷰로 인정하는 CI 체크(queue.auto_review.review_checks)의 상태를 statusCheckRollup 에서 읽는다.
 //
-// 이름이 같은 실행이 여럿이면 가장 늦게 시작한 것만 본다(lib/gh.ts 의 currentChecks 와 같다. 다시 돌린 실행이 앞 결과를 가린다).
+// 이름이 같은 실행이 여럿이면 가장 늦게 시작한 것만 본다(lib/github/gh.ts 의 currentChecks 와 같다. 다시 돌린 실행이 앞 결과를 가린다).
 // StatusContext 는 이름이 context, 결과가 state 에 있다.
 //
 // 통과(reviewCheckPassed): 마지막 실행이 success 로 끝났다. 자동 머지와 gate 의 리뷰 판정(core/auto-merge.ts 의 judgeReview)이 쓴다.

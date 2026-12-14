@@ -9,7 +9,7 @@ import { runGolden, type Input } from './golden-run.ts'
 const here = dirname(fileURLToPath(import.meta.url))
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result }) + '\n'
 const json = (value: unknown) => JSON.stringify(value) + '\n'
-// 앞에 등록한 r1 이 주 Run 이다(lib/loop.ts 의 registeredRuns 는 registered_at 순이다)
+// 앞에 등록한 r1 이 주 Run 이다(lib/coordinator/loop.ts 의 registeredRuns 는 registered_at 순이다)
 const registration = (run: string, at: string) => json({ run, specs_dir: null, registered_at: at })
 const worker = (run: string) => ({ taskId: `t-${run}`, dispatchId: `d-${run}`, dispatchStatus: 'running', workerState: 'running', terminalState: 'active', agentTerminalHandle: `term_${run}`, resource: { worktreeId: `repo::<TMP>/worktree-${run}`, ownershipState: 'owned' }, projection: { liveness: { verdict: 'exited' } } })
 const question = { id: 'q1', type: 'question', from_handle: 'term_r1', to_handle: 'run:r1', run_id: 'r1', task_id: 't-r1', dispatch_id: 'd-r1', created_at: '2026-11-09T23:00:00Z', body: '방법을 알려 주세요', payload: { question: '방법을 알려 주세요' } }

@@ -1,14 +1,14 @@
 // 현재 HEAD 를 처음 본 시각을 기록한다. 주기가 지나면 GitHub 에서 HEAD 와 봇 상태를 새로 확인한다.
 // 봇의 마지막 리뷰를 지금 HEAD 에도 인정하면 다시 요청하지 않는다. P0·P1 을 고친 push 에만 재리뷰를 부르고, P2 이하만 고친 push 와
-// 첫 리뷰 한 번으로 끝내는 PR(문서만 바꾼 PR, loop none 지시서. lib/review-once.ts)은 다시 요청하지 않는다.
+// 첫 리뷰 한 번으로 끝내는 PR(문서만 바꾼 PR, loop none 지시서. lib/review/review-once.ts)은 다시 요청하지 않는다.
 // 요청 뒤에도 봇이 실행에 실패했는지 주기마다 다시 확인한다.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_REQUEST_AFTER_SEC } from '../../core/auto-merge.ts'
-import { reviewCapLine } from '../../lib/review-bot.ts'
+import { reviewCapLine } from '../../lib/review/review-bot.ts'
 import { withOwnerLock } from '../../lib/owner-lock.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
-import { requestBotReview } from '../../lib/review-request.ts'
+import { requestBotReview } from '../../lib/review/review-request.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { log, oneLine } from './shared.ts'

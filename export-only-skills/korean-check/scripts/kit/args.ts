@@ -1,5 +1,5 @@
 // 명령줄 인자를 parseArgs 에 넘기기 전에 옛 Python(argparse) 명령과 같은 꼴로 고친다. 옮긴 명령은 모두 parseArgs 전에 expandArgs 를 부른다.
-// 원본은 코디네이터 도구의 lib/args.ts 이고, 같은 입력에 같은 글자를 내는지 원본 저장소의 scripts/tests/kit-copies.spec.ts 가 본다.
+// 원본은 코디네이터 도구의 lib/args.ts 이고, 같은 입력에 같은 글자를 내는지 원본 저장소의 scripts/repo-checks/kit-copies.spec.ts 가 본다.
 // argparse 의 -h 와 --help 도 접두 대상이다. options 에 help 를 넣어야 --he 가 --head 와 --help 사이에서 모호함(종료 코드 2)이 된다.
 //
 // 고유 접두: argparse 처럼 긴 옵션의 고유한 접두를 온 이름으로 펼친다(`--wor` → `--worktree`, `--wor=x` → `--worktree=x`).

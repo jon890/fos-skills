@@ -4,7 +4,7 @@
 
 import { isObject } from '../../core/json.ts'
 
-// 봇 리뷰 판정(lib/review-bot.ts)이 읽는 GraphQL 노드의 꼴
+// 봇 리뷰 판정(lib/review/review-bot.ts)이 읽는 GraphQL 노드의 꼴
 export type Actor = { __typename: string; login: string } | null
 export type Comment = { id?: string; author: Actor; body: string; createdAt: string; updatedAt?: string }
 export type Review = { id?: string; author: Actor; body: string; submittedAt: string | null; state: string; commit: { oid: string } | null; comments?: { totalCount: number } }
@@ -20,10 +20,10 @@ export type Thread = { id?: string; isResolved: boolean; comments: { nodes: Thre
 // commits 는 PR 커밋의 oid 를 오래된 순으로 둔 것이다(마지막 100개). 없으면 커밋 순서를 모르는 것이다
 // reactions 는 PR 본문에 단 리액션의 종류(EYES 같은 것)와 단 계정이다. 없으면 읽지 않은 것이다
 // author 는 PR 을 연 계정이다. 없으면 읽지 않았거나 지워진 계정이다
-// firstReviewOnly 는 첫 리뷰 한 번으로 끝내는 PR 의 까닭이다(문서만 바꾼 PR, loop none 지시서). 없으면 보통 PR 이다(lib/review-once.ts)
-// lib/review-bot.ts 의 BotReviewData 는 여기에 첫 리뷰 한 번으로 끝내는 까닭(firstReviewOnly)을 더한 것이다
+// firstReviewOnly 는 첫 리뷰 한 번으로 끝내는 PR 의 까닭이다(문서만 바꾼 PR, loop none 지시서). 없으면 보통 PR 이다(lib/review/review-once.ts)
+// lib/review/review-bot.ts 의 BotReviewData 는 여기에 첫 리뷰 한 번으로 끝내는 까닭(firstReviewOnly)을 더한 것이다
 export type ReviewNodes = { author?: Actor; comments: Comment[]; reviews: Review[]; reviewThreads: Thread[]; commits?: string[]; reactions?: { content: string; reactor: Actor }[]; timelineItems?: ReviewTimelineItem[] }
-// PR 의 바뀐 파일 수와 앞 100개 경로(lib/review-once.ts 의 PrFiles 와 같은 꼴). review-once.ts 를 import 하면 순환이 생겨 여기 둔다
+// PR 의 바뀐 파일 수와 앞 100개 경로(lib/review/review-once.ts 의 PrFiles 와 같은 꼴). review-once.ts 를 import 하면 순환이 생겨 여기 둔다
 export type PrFiles = { total: number; paths: string[] }
 export type ReviewTimelineItem = { __typename: string; id?: string; commit?: { oid: string }; afterCommit?: { oid: string } | null; requestedReviewer?: Actor }
 
@@ -36,7 +36,7 @@ export type ReviewPageRequest = { read: Connection[]; cursors: Partial<Record<Co
 // 한 쪽의 pullRequest 노드. 읽지 못하면 undefined 다
 export type ReviewPageFetch = (request: ReviewPageRequest) => Record<string, unknown> | undefined
 
-// branch 와 files 는 첫 리뷰 한 번으로 끝내는 PR 인지 정하는 데 쓴다(lib/review-once.ts)
+// branch 와 files 는 첫 리뷰 한 번으로 끝내는 PR 인지 정하는 데 쓴다(lib/review/review-once.ts)
 export type ReviewPages =
   | { ok: true; data: ReviewNodes; ready: boolean; branch?: string; files?: PrFiles }
   | { ok: false; wait: string }

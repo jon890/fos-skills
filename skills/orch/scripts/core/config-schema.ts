@@ -1,13 +1,14 @@
 // 설정 파일(<orch 루트>/config.json)의 키 검사표. 아는 키마다 값 검사를 두고, 파일 전체의 문제를 모은다.
 //
-// 부르는 곳은 orch doctor 의 설정 검사(doctor/orch-doctor.ts), `orch config`(config/orch-config.ts), 설정 초기화(core/init.ts, lib/init-apply.ts)와 참고 파일(lib/config-reference.ts)이다.
+// 부르는 곳은 orch doctor 의 설정 검사(doctor/orch-doctor.ts), `orch config`(config/orch-config.ts), 설정 초기화(core/init.ts, lib/setup/init-apply.ts)와 참고 파일(lib/setup/config-reference.ts)이다.
 // zod 는 이 파일만 import 한다(docs/features/orch-config-cli/design.md 「zod 와 의존 설치」). 그래서 의존 설치가 실패한 머신에서도
 // 다른 명령은 돈다. 이 파일은 파일을 읽지 않고 오류를 던지지 않는다. 틀린 곳은 모두 Problem 으로 돌려준다.
 //
 // 기준: 「그 키를 읽는 모든 곳이 오류 없이 뜻대로 쓰는 값」. 키별 기준과 근거는 design.md 「키별 검사 기준」 이 소유한다.
 //   읽는 쪽이 조용히 무시하거나 뜻과 다르게 도는 값(0 이하의 대기 시간, Node 타이머 상한 초과)도 받지 않는다.
-//   읽는 쪽과 어긋나지 않는지는 skills/orch/tests/config-schema-readers.spec.ts 가 본다.
-//   옮긴 절(core/config-keys.ts 의 CONFIG_KEYS)은 fromKeys 로 키 정의 표의 값 꼴을 먼저 돌리고 엄격한 검사만 더한다.
+//   모든 절(core/config-keys.ts 의 CONFIG_KEYS)은 fromKeys 로 키 정의 표의 값 꼴을 먼저 돌리고 엄격한 검사만 더한다.
+//   읽는 쪽도 같은 꼴(core/config-zone.ts 의 readKeys)로 읽으므로 받는 값이 어긋나지 않는다.
+//   표 밖에서 따로 거절하는 읽는 쪽(머지 큐 옵션 판정)만 skills/orch/scripts/lib/config-schema-readers.spec.ts 가 표본으로 본다.
 //   그 절의 키, 설명, 기본값은 표가 갖는다(docs/features/config-zone/design.md 「검사표와의 관계」).
 //
 // 내보내는 것
@@ -23,7 +24,7 @@
 //
 // 거절 이유는 zod 의 한국어 로케일(z.locales.ko())을 파싱마다 넘겨 만든다. 전역 z.config 는 부르지 않는다.
 //
-// core 경계: core 안의 상대 모듈, node:path, node:crypto 와 이 파일의 zod 만 import 한다(skills/orch/tests/core-boundary.spec.ts).
+// core 경계: core 안의 상대 모듈, node:path, node:crypto 와 이 파일의 zod 만 import 한다(skills/orch/tests/structure/core-boundary.spec.ts).
 
 import * as z from 'zod'
 import { autoMergeConfig, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
@@ -32,13 +33,12 @@ import {
   isFeedbackReviewer,
   REMOVED_CONFIG_KEYS,
   REMOVED_SECTIONS,
-  REMOTE_KEYS,
   RETIRED_DRAFT_CI_EVENTS,
   SECTIONS,
 } from './config.ts'
-import type { Config, Section } from './config.ts'
+import type { Section } from './config.ts'
 import { ADR, atPath, BOARD, CLEANUP, CONTRACTS, FINISH, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, QUEUE, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
-import type { DefaultInfo, FieldDoc, Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
+import type { Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
 import { isObject } from './json.ts'
 import { groupMap } from './overlap.ts'
 import { groupCount, pyRegExp } from './regexp.ts'
@@ -118,16 +118,16 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
 
 // ---- 키 설명과 기본값 ---------------------------------------------------------------------------------------
 //
-// 키마다 설명과 기본값을 검사와 함께 둔다. `orch config show --all` 과 참고 파일(lib/config-reference.ts)이 이 값을 읽는다.
+// 키마다 설명과 기본값을 검사와 함께 둔다. `orch config show --all` 과 참고 파일(lib/setup/config-reference.ts)이 이 값을 읽는다.
 // 기본값은 그 키를 읽는 core 모듈의 이름 붙은 상수를 쓴다. core 밖(lib, 명령)이 읽는 키는 core 경계 때문에 import 하지 못해
-// 값을 여기 적고, skills/orch/tests/config-defaults.spec.ts 가 읽는 쪽 상수와 인자 기본값에 맞는지 본다.
+// 값을 여기 적고, skills/orch/scripts/core/config-defaults.spec.ts 가 읽는 쪽 상수와 인자 기본값에 맞는지 본다.
 //   value     키를 생략했을 때 읽는 쪽이 쓰는 값
 //   none      기본 동작 자체가 없다. note 가 생략했을 때의 동작이다
 //   computed  저장소 정보나 실행 환경으로 정해진다. note 가 정하는 규칙이다
 // nullNote 는 null 을 받는 키에서 명시한 null 의 뜻이다(대부분 생략과 같다)
 // status 가 legacy 인 키는 호환 안내를 위해서만 받는다. 참고 파일에 넣지 않고, 값이 남아 있으면 show --all 이 note 의 조치를 보여 준다.
 
-// 타입은 키 정의 표(config-keys.ts)가 갖고 지금 이름으로 다시 내보낸다(lib/config-reference.ts 가 여기서 불러온다)
+// 타입은 키 정의 표(config-keys.ts)가 갖고 지금 이름으로 다시 내보낸다(lib/setup/config-reference.ts 가 여기서 불러온다)
 export type { DefaultInfo, FieldDoc, KeyDoc } from './config-keys.ts'
 
 
@@ -352,7 +352,7 @@ const filled = (body: Record<string, unknown>, key: string) => typeof body[key] 
 export const PAIRS: Readonly<Partial<Record<Section, readonly Pair[]>>> = {
   remote: [
     {
-      keys: REMOTE_KEYS,
+      keys: Object.keys(REMOTE),
       check: (body) => (Object.keys(body).length > 0 && (!present(body, 'host') || !present(body, 'commands')) ? 'remote 절을 두면 host 와 commands 가 함께 있어야 한다' : null),
     },
   ],

@@ -2,7 +2,7 @@
 //
 // 이 표가 원본이고 나머지는 여기서 만든다.
 //   - 명령은 core/config-zone.ts 의 readKeys 로 자기가 읽는 키만 받는다. 생략한 키에는 이 표의 기본값이 채워진다
-//   - core/config.ts 의 <절>_KEYS(아는 키 목록)는 Object.keys(표) 다. 키 순서는 `orch config show --all` 의 행 순서다
+//   - 절의 아는 키 목록은 Object.keys(표) 다. 키 순서는 `orch config show --all` 의 행 순서다. docs-refresh 의 check-drift.ts 도 이 표를 읽는다
 //   - 검사표(core/config-schema.ts)는 fromKeys 로 이 표의 꼴을 먼저 돌리고 값 범위 같은 엄격한 zod 검사만 더한다
 // 키를 더할 때는 이 표와 검사표의 fromKeys 두 번째 인자(엄격한 검사가 없으면 null 한 줄)만 고친다.
 //
@@ -143,7 +143,7 @@ export function orAbsent<T>(form: Form<T>): Form<T> {
   }
 }
 
-// routing.review_sources 의 항목. 읽는 쪽은 lib/routing-log.ts 의 reviewSources 다
+// routing.review_sources 의 항목. 읽는 쪽은 lib/usage/routing-log.ts 의 reviewSources 다
 export type ReviewSourceConfig = { author: string; kind?: 'table' | 'badges'; pattern?: string; size_pattern?: string; clean_pattern?: string }
 
 export const reviewSourceList: Form<ReviewSourceConfig[]> = (raw) => {
@@ -173,7 +173,7 @@ export function regexpSourceList(glue: string): Form<RegExp> {
 }
 
 // ---- 기본값 상수 ---------------------------------------------------------------------------------------------
-// 지금 이름(core/loop.ts, core/movement.ts, lib/notice-digest.ts, lib/stall-retry.ts, loop/steps/context.ts)은 이 값을 다시 내보낸다
+// 지금 이름(core/loop.ts, core/movement.ts, lib/coordinator/notice-digest.ts, lib/worker/stall-retry.ts, loop/steps/context.ts)은 이 값을 다시 내보낸다
 
 export const DEFAULT_TICK_SEC = 300
 export const DEFAULT_DIGEST_SEC = 1800
@@ -216,7 +216,7 @@ export const PIPELINE = {
   slow_sec: optional(positiveNumber, '느린 단계도 틱마다 함께 돈다', '느린 단계(보드 동기화, 정리)를 따로 도는 주기(초)', ABSENT),
   digest_sec: valued(positiveNumber, DEFAULT_DIGEST_SEC, '안내성 루프 알림을 DIGEST 하나로 모아 보내는 주기(초)', ABSENT),
   request_ack_sec: valued(positiveNumber, DEFAULT_REQUEST_ACK_SEC, '받은 요청에 답이 없을 때 보낸 쪽에 알리기까지의 시간(초)', ABSENT),
-  // 읽는 lib/main-coordinator.ts 의 coveredRepos 는 설정 오류를 내지 않고 틀린 항목만 빼므로 readKeys 로 읽지 않는다(표 밖 읽기).
+  // 읽는 lib/coordinator/main-coordinator.ts 의 coveredRepos 는 설정 오류를 내지 않고 틀린 항목만 빼므로 readKeys 로 읽지 않는다(표 밖 읽기).
   // 그래서 꼴은 무엇이든 받고, 비지 않은 문자열 목록인지는 검사표만 본다
   main_repos: valued(anything, [] as unknown, '이 저장소의 메인이 함께 맡는 다른 저장소 경로 목록. 그 저장소에 메인이 없으면 이 메인이 요청을 받는다', ABSENT),
   ready_slots: legacy('폐기된 draft CI 슬롯 키다. 지운다'),
@@ -261,7 +261,7 @@ export const FEEDBACK = {
   reviewer: optional(anything, '판정자를 정하지 않는다', '스킬 개선 후보의 판정을 맡는 이름'),
 } as const satisfies SectionKeys
 
-// 읽는 곳: commit_check 는 worker/launch-worker.ts, readonly_tools 는 lib/step-checks.ts, require_frontmatter 는 spec/spec-lint.ts.
+// 읽는 곳: commit_check 는 worker/launch-worker.ts, readonly_tools 는 lib/advance/step-checks.ts, require_frontmatter 는 spec/spec-lint.ts.
 // readonly_tools 와 require_frontmatter 는 틀린 값을 설정 오류로 막지 않는다
 export const WORKER = {
   commit_check: valued(bool, true, 'worker 워크트리에 커밋 검사 훅(한국어, 비공개 낱말)을 걸지'),
@@ -271,13 +271,13 @@ export const WORKER = {
   require_frontmatter: valued(trueOnly, false, 'true 면 처음 띄우는 지시서에 YAML 프론트매터를 요구한다. 이미 띄운 기록이 있는 줄 형식 지시서는 경고만 낸다'),
 } as const satisfies SectionKeys
 
-// 읽는 곳: lib/events.ts 의 timeoutSec. 표는 객체인지만 보고, 모르는 이벤트와 그 이벤트의 값은 읽는 쪽이 configError 로 판정한다.
+// 읽는 곳: lib/coordinator/events.ts 의 timeoutSec. 표는 객체인지만 보고, 모르는 이벤트와 그 이벤트의 값은 읽는 쪽이 configError 로 판정한다.
 // 표에서 모르는 이벤트를 막으면 검사표가 zod 의 unknown 문제 대신 value 문제를 내기 때문이다
 export const HOOKS = {
   timeouts: computedBy(objectOf('이벤트 이름에서 초로 가는 객체여야 한다'), '이벤트마다 120초. before-merge, verify-merged, after-queue, after-deploy 는 1800초', '이벤트 이름에서 핸들러 시간 제한(초)으로 가는 객체'),
 } as const satisfies SectionKeys
 
-// 읽는 곳: lib/knowledge.ts 의 configuredLayers, knowledgeSettings. 모두 틀린 값을 설정 오류로 막지 않는다.
+// 읽는 곳: lib/records/knowledge.ts 의 configuredLayers, knowledgeSettings. 모두 틀린 값을 설정 오류로 막지 않는다.
 // layers 는 틀리면 읽는 쪽이 경고 한 줄을 내므로 원본 값을 넘긴다
 export const KNOWLEDGE = {
   repo: optional(orAbsent(trimmedText), '지식 후보는 모으기만 하고 넘기지 않는다', '맥락 문서 저장소의 경로나 이름. orch request send --to 와 같은 값이다'),
@@ -287,7 +287,7 @@ export const KNOWLEDGE = {
   stale_days: valued(orAbsent(positiveInt), DEFAULT_KNOWLEDGE_STALE_DAYS, '겹침 검색에 걸린 쪽의 마지막 확인이 이 날수보다 오래면 묶음 단계가 고침 후보를 만든다'),
 } as const satisfies SectionKeys
 
-// 읽는 곳: lib/routing-log.ts 의 reviewSources. 옛 키 셋은 참인 값만 String() 으로 읽고, review_sources 는 null 이면 빈 목록이다
+// 읽는 곳: lib/usage/routing-log.ts 의 reviewSources. 옛 키 셋은 참인 값만 String() 으로 읽고, review_sources 는 null 이면 빈 목록이다
 export const ROUTING = {
   review_author: optional(anything, '첫 리뷰와 크기 등급을 기록하지 않는다', '첫 자동 리뷰를 남기는 GitHub 계정'),
   review_pattern: computedBy(anything, 'P1~P5 머리의 Markdown 표를 읽는 내장 정규식', '첫 자동 리뷰 본문에서 P1~P5 지적 수를 읽는 JS 정규식'),
@@ -296,7 +296,7 @@ export const ROUTING = {
   usage_boost: legacy('읽지 않는 옛 키다. 지운다'),
 } as const satisfies SectionKeys
 
-// 표 밖 읽기: lib/issues.ts 의 issuesConfig 는 설정 오류면 꺼짐으로 보고 절의 모르는 키를 보지 않는다(docs/features/issue-tracking/design.md 의 "저장소 설정")
+// 표 밖 읽기: lib/board/issues.ts 의 issuesConfig 는 설정 오류면 꺼짐으로 보고 절의 모르는 키를 보지 않는다(docs/features/issue-tracking/design.md 의 "저장소 설정")
 export const ISSUES = {
   enabled: valued(anything, false as unknown, 'true 면 이 저장소의 새 보드 항목 중 scope 가 정한 항목에 GitHub 이슈를 만든다'),
   scope: valued(anything, 'feature' as unknown, '이슈를 자동으로 만드는 범위. feature 는 기능 항목, all 은 모든 새 작업 항목'),
@@ -426,7 +426,7 @@ export const ADR = {
   dirs: optional(mapOf('객체여야 한다', repoDir), 'ADR 번호를 예약하지 않는다', '이름에서 ADR 폴더로 가는 객체. orch queue reserve --kind adr 가 번호를 예약한다'),
 } as const satisfies SectionKeys
 
-// 읽는 곳: core/contracts.ts 의 contractSettings(lib/contract-merge.ts). 두 키가 함께 있는지는 그 함수가 본다
+// 읽는 곳: core/contracts.ts 의 contractSettings(lib/pr/contract-merge.ts). 두 키가 함께 있는지는 그 함수가 본다
 export const CONTRACTS = {
   merge_command: optional<string>((raw) => (typeof raw === 'string' && raw.trim() !== '' ? ok(raw) : fail('비지 않은 문자열이어야 한다')), '자동으로 합치지 않는다', '계약 머리만 충돌한 PR 을 합치다 멈춘 워크트리에서 돌릴 명령. paths 와 함께 둔다'),
   paths: optional(regexpSourceList('|'), '계약 파일이 없다', '계약 파일의 Python 정규식. merge_command 와 함께 둔다'),
@@ -453,7 +453,7 @@ export const MIGRATIONS = {
   blocked_after_sec: valued(positiveNumber, DEFAULT_BLOCKED_AFTER_SEC, '낮은 번호 마이그레이션에 막혀 기다린 시간이 이 초를 넘으면 MIGRATION-BLOCKED 를 낸다', nullMeans('기본값을 쓴다')),
 } as const satisfies SectionKeys
 
-// 읽는 곳: core/docker.ts 의 dockerRules(lib/docker.ts, cleanup/steps/docker.ts). 정규식은 전체 일치(^(?:…)$)로 컴파일한다
+// 읽는 곳: core/docker.ts 의 dockerRules(lib/cleanup/docker.ts, cleanup/steps/docker.ts). 정규식은 전체 일치(^(?:…)$)로 컴파일한다
 export const DEFAULT_KEEP = 1
 
 export type ContainerRule = { label: string | null; name: RegExp | null; pattern: string | null }
@@ -657,8 +657,8 @@ export const BOARD = {
 // 값을 판정하며 읽는 곳: queue/finish-pr.ts 의 parse(모든 키), loop/steps/context.ts 의 context(run, specs_dir),
 // queue/merge-with-finish.ts 의 configRun(run). 명령줄 값이 있는 키는 지금처럼 설정 값을 보지 않는다.
 // 모르는 키만 막고 값은 문자열일 때만 쓰는 곳(readKeys(config, 'finish', []) 뒤 원본 값을 읽는다): status/orch-status.ts, loop/stalled-workers.ts,
-// loop/steps/followups.ts, lib/context.ts, lib/board.ts 의 prTaskRef, board/board-sync.ts 의 lastPrRules, request/orch-request.ts, core/milestones.ts.
-// 표 밖 읽기(모르는 키를 보지 않고 원본 값을 바로 읽는다): lib/board-file.ts, lib/spec-targets.ts, lib/feature-evidence.ts, doctor/, core/init.ts, lib/init-evidence.ts.
+// loop/steps/followups.ts, lib/coordinator/context.ts, lib/board/board.ts 의 prTaskRef, board/board-sync.ts 의 lastPrRules, request/orch-request.ts, core/milestones.ts.
+// 표 밖 읽기(모르는 키를 보지 않고 원본 값을 바로 읽는다): lib/board/board-file.ts, lib/pr/spec-targets.ts, lib/pr/feature-evidence.ts, doctor/, core/init.ts, lib/setup/init-evidence.ts.
 // 시간 키는 수나 Number() 로 읽히는 글자를 받고 음수도 받는다. 양수 같은 범위는 검사표의 zod 만 본다
 
 const SAME_AS_ABSENT = { nullIsAbsent: true, nullNote: '생략과 같다' }
@@ -716,11 +716,11 @@ export const FINISH = {
 // 읽는 곳: cleanup/handoff-cleanup.ts 의 cleanupSettings(명령줄 값이 있는 키는 지금처럼 설정 값을 보지 않는다),
 // cleanup/steps/state.ts 의 sweepRetention(queue_days, state_days, gh_log_days, handoff_days, folder_days), cleanup/steps/specs.ts 의 cleanupSpecs(specs_days).
 // 일수 키는 정기 정리(state.ts)가 0 이상만 받고, handoff-cleanup 은 음수도 받는다(읽는 명령 꼴 handoff-cleanup).
-// 표 밖 읽기(모르는 키를 보지 않고 원본 값을 바로 읽는다): lib/board.ts 의 보드 절 안내, doctor/orch-doctor.ts, doctor/migrate-orch-dir.ts
+// 표 밖 읽기(모르는 키를 보지 않고 원본 값을 바로 읽는다): lib/board/board.ts 의 보드 절 안내, doctor/orch-doctor.ts, doctor/migrate-orch-dir.ts
 
 // 정기 정리가 읽는 일수 키의 기본값. core/config.ts 가 지금 이름으로 다시 내보낸다
 export const SWEEP_RETENTION_DAYS = { state_days: 3, gh_log_days: 1, handoff_days: 3, specs_days: 3 } as const
-// lib/queue-logs.ts 의 QUEUE_DAYS, lib/folder-retention.ts 의 FOLDER_DAYS 가 다시 내보낸다
+// lib/queue/queue-logs.ts 의 QUEUE_DAYS, lib/cleanup/folder-retention.ts 의 FOLDER_DAYS 가 다시 내보낸다
 export const DEFAULT_QUEUE_DAYS = 1
 export const DEFAULT_FOLDER_DAYS = 3
 
@@ -764,8 +764,8 @@ export const CLEANUP = {
 } as const satisfies SectionKeys
 
 // ---- queue 절 -------------------------------------------------------------------------------------------------
-// 공통 꼴은 머지 큐 옵션을 만드는 lib/queue-defaults.ts 의 queueDefaults 기준이다(merge-with-finish, orch queue gate).
-// 명령별 꼴: refresh 는 core/refresh.ts 의 refreshSettings, required-names 는 lib/gh.ts 의 requiredNames 다.
+// 공통 꼴은 머지 큐 옵션을 만드는 lib/queue/queue-defaults.ts 의 queueDefaults 기준이다(merge-with-finish, orch queue gate).
+// 명령별 꼴: refresh 는 core/refresh.ts 의 refreshSettings, required-names 는 lib/github/gh.ts 의 requiredNames 다.
 // 나머지 읽는 곳: core/queue-settings.ts(allow_no_checks, hold_check), core/auto-merge.ts 의 autoMergeConfig(auto_merge, auto_review),
 // core/bot-prs.ts 의 botPrRules, core/integration-evidence.ts 의 integrationRules.
 // auto_review 의 하위 키는 표 밖에서 판정한다. 표는 객체인지만 보고 core/auto-merge.ts 의 reviewRule 이 configError 로 판정한다.
@@ -1003,7 +1003,7 @@ export function valueAt(raw: unknown, at: string | undefined): unknown {
   return match[2] !== undefined && isObject(item) && Object.hasOwn(item, match[2]) ? item[match[2]] : item
 }
 
-// 옮긴 절만 더한다. 옮기지 않은 절은 core/config.ts 의 section 과 <절>_KEYS 로 읽는다
+// 모든 절의 표다. core/config.ts 의 SECTIONS 와 같은 절을 갖는다(config-zone.spec.ts 가 본다)
 export const CONFIG_KEYS = {
   queue: QUEUE,
   board: BOARD,

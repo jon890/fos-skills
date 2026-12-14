@@ -1,4 +1,4 @@
-// GitHub 포트 계약 테스트(tests/github-contract.spec.ts)의 시나리오를 github-recorded/<이름>.json 으로 쓴다.
+// GitHub 포트 계약 테스트(scripts/lib/github/github-contract.spec.ts)의 시나리오를 github-recorded/<이름>.json 으로 쓴다.
 //   node skills/orch/tests/fixtures/github-record.ts            합성 시나리오만 다시 쓴다(네트워크 없음)
 //   node skills/orch/tests/fixtures/github-record.ts --record   공개 저장소에서 읽기 응답을 녹화하고 합성 시나리오도 쓴다
 // 녹화는 공개 저장소 jon890/fos-skills 의 머지된 PR 과 그 HEAD 의 Actions 실행을 읽기만 한다.
@@ -10,8 +10,8 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gh } from '../../scripts/lib/gh.ts'
-import type { GhOptions, GhResult } from '../../scripts/lib/gh.ts'
+import { gh } from '../../scripts/lib/github/gh.ts'
+import type { GhOptions, GhResult } from '../../scripts/lib/github/gh.ts'
 import { ghPort, withGhCall } from '../../scripts/lib/github/gh-port.ts'
 import type { MemoryFailure, MemoryMethod, MemoryReviews, MemoryState } from './github-memory-model.ts'
 import type { GitHub, Got, RepoRef } from '../../scripts/lib/github/port.ts'
@@ -264,7 +264,7 @@ function synthetic(): Scenario[] {
   add('rerun-failed', 'checks.rerunFailed', [SYN_REF, 10, { cwd }], [
     { args: ['api', '--hostname', 'github.com', '-X', 'POST', 'repos/octo-owner/fos-skills/actions/runs/10/rerun-failed-jobs'], opts: { cwd, cache: false }, result: ok('') },
   ], {})
-  // 머지 큐 동작(PR2). calls 는 옛 호출부의 리터럴(queue/steps/merge.ts, update.ts, lib/review-request.ts, queue/finish-pr.ts, hooks/*)에서 옮겼다
+  // 머지 큐 동작(PR2). calls 는 옛 호출부의 리터럴(queue/steps/merge.ts, update.ts, lib/review/review-request.ts, queue/finish-pr.ts, hooks/*)에서 옮겼다
   const head = 'a'.repeat(40)
   const slug = 'octo-owner/fos-skills'
   const pr5 = { headRefOid: head, url: `https://github.com/${slug}/pull/5`, state: 'OPEN', headRefName: 'feat', baseRefName: 'main', isCrossRepository: false }

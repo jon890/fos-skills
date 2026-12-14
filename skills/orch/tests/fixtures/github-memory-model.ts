@@ -4,14 +4,14 @@
 //   - 결과를 틱에 알린다(recordGhNetworkResult). 연결 실패면 다음 호출부터 건너뛴다.
 //   - 머지 전 검사(withGhRetryableErrors) 안이면 연결 실패는 GhOffline, 한도는 GhRateLimit 으로 던진다.
 // 응답 캐시는 흉내 내지 않는다. 실패 값의 command 는 gh 구현이 부를 명령줄(ghArgv)이다.
-// 테스트만 이 파일을 import 한다(tests/github-port-static.spec.ts 가 본다).
+// 테스트만 이 파일을 import 한다(tests/structure/github-port-static.spec.ts 가 본다).
 
 import { GH_TICK_SKIPPED, ghResource, ghRetryable, GhOffline, throwOnGhRateLimit } from '../../scripts/lib/github/gh-call.ts'
-import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../../scripts/lib/gh-tick.ts'
+import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../../scripts/lib/github/gh-tick.ts'
 import type { RunResult } from '../../scripts/lib/proc.ts'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
 import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
-import type { CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrListQuery, PrText, PrTextKind, RateLimits, RepoRef } from '../../scripts/lib/github/types.ts'
+import type { CheckSnapshot, GhFailure, GitHub, Got, PrFacts, PrListQuery, PrText, PrTextKind, RateLimits } from '../../scripts/lib/github/types.ts'
 import { CONNECTIONS, readReviewPages } from '../../scripts/lib/github/review-pages.ts'
 import type { Connection, ReviewPageRequest } from '../../scripts/lib/github/review-pages.ts'
 
@@ -302,7 +302,7 @@ function pick(pr: PrFacts, fields: string): PrFacts {
   return Object.fromEntries(fields.split(',').map((field) => [field, pr[field] ?? null]))
 }
 
-// 꾸민 실패를 gh 가 냈을 결과로 바꾼다. 연결 실패와 한도의 stderr 는 gh 가 내는 글과 같은 꼴이라 lib/gh-tick.ts 와 lib/gh.ts 의 판별을 그대로 지난다
+// 꾸민 실패를 gh 가 냈을 결과로 바꾼다. 연결 실패와 한도의 stderr 는 gh 가 내는 글과 같은 꼴이라 lib/github/gh-tick.ts 와 lib/github/gh.ts 의 판별을 그대로 지난다
 function failedResult(failure: MemoryFailure): RunResult {
   switch (failure.kind) {
     case 'exit': return { code: failure.code ?? 1, stdout: failure.stdout ?? '', stderr: failure.stderr ?? '', timedOut: false }

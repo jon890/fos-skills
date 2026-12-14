@@ -42,15 +42,15 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { readJobLog } from '../lib/action-job-log.ts'
+import { readJobLog } from '../lib/github/action-job-log.ts'
 import { expandArgs } from '../lib/args.ts'
-import { apiTarget, gh, ghJson, requiredNames } from '../lib/gh.ts'
+import { apiTarget, gh, ghJson, requiredNames } from '../lib/github/gh.ts'
 import { git, mainCheckout } from '../lib/git.ts'
 import { NO_LIMIT_MS } from '../lib/proc.ts'
 import { shQuote } from '../lib/py.ts'
-import { readLaunch } from '../lib/launched.ts'
+import { readLaunch } from '../lib/launch/launched.ts'
 import { orcaJson } from '../lib/orca.ts'
-import { allows, readSpecFrontmatter, specDiagnostics } from '../lib/spec-frontmatter.ts'
+import { allows, readSpecFrontmatter, specDiagnostics } from '../lib/spec/spec-frontmatter.ts'
 import { cleanLog, parseTarget, pickLines, splitChecks } from '../core/ci-log.ts'
 import type { FailedJob } from '../core/ci-log.ts'
 
@@ -270,7 +270,7 @@ function main(argv: string[]): number {
         sleep(Math.min(poll, deadline - Date.now()))
       }
       first = false
-      for (const [run, entry] of [...left]) {
+      for (const [run, entry] of left) {
         const info = api<Run>(where, `actions/runs/${run}`, top)
         // 조회 실패 한 번으로 포기하지 않고 다음 조회에서 다시 본다. 한도까지 실패하면 오류로 끝낸다
         if (!info.ok) { lastError.set(run, info.error); continue }

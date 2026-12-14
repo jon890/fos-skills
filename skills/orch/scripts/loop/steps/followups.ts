@@ -1,4 +1,4 @@
-// 배포 뒤 할 일 알림: 틱마다 한 번 lib/followups.ts 의 followupTick 을 부른다. 판정과 기록 규칙은 그 머리 주석의 「루프 확인」 이 소유한다.
+// 배포 뒤 할 일 알림: 틱마다 한 번 lib/advance/followups.ts 의 followupTick 을 부른다. 판정과 기록 규칙은 그 머리 주석의 「루프 확인」 이 소유한다.
 //     배포 설정은 config.json 의 finish.deploy_workflow 와 deploy_branch 다. 둘 다 있어야 배포를 다시 본다.
 //     알림은 이 틱의 주 Run(StepContext.primary)에 FOLLOWUP-READY kind 로 바로 보낸다. 코디네이터가 확인할 일이라 모아 보내지 않는다.
 //     로그: 배포를 새로 확인한 PR 은 `FOLLOWUP-DEPLOYED #a #b`, 알린 PR 은 `FOLLOWUP-READY #a #b`, 보내지 못하면 `NOTICE-FAIL FOLLOWUP-READY <이유>`.
@@ -6,9 +6,9 @@
 
 import { loadConfig } from '../../lib/config.ts'
 import { rawSection } from '../../core/config-zone.ts'
-import { followupTick } from '../../lib/followups.ts'
-import type { DeploySettings } from '../../lib/followups.ts'
-import { notifyRun } from '../../lib/run-notice.ts'
+import { followupTick } from '../../lib/advance/followups.ts'
+import type { DeploySettings } from '../../lib/advance/followups.ts'
+import { notifyRun } from '../../lib/coordinator/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
 

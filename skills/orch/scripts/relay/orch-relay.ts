@@ -1,5 +1,5 @@
 // 사람 없는 원격 인스턴스의 사용자 질문을 그 기능을 넘긴 맥으로 보내고 답을 돌려받는 명령(orch relay).
-// 설계: docs/features/instance-distribution/design.md 「질문 전달(PR4)」. 흐름은 lib/relay.ts, 메시지 꼴은 core/relay.ts 가 소유한다.
+// 설계: docs/features/instance-distribution/design.md 「질문 전달(PR4)」. 흐름은 lib/distribution/relay.ts, 메시지 꼴은 core/relay.ts 가 소유한다.
 // 안내: references/unattended.md 「질문 전달」.
 //
 // 사용법:
@@ -12,20 +12,20 @@
 //   orch relay status                     끝나지 않은 질문 기록 목록
 //   공통 [--repo DIR] [--board PATH] [--run <Run>]. --run 은 worker 에게 안내를 보낼 때 쓴다(orch 실행기가 지금 Run 을 붙인다).
 //
-// 잠금: 기록을 바꾸는 일은 저장소 인계 잠금(lib/handoff-records.ts 의 lockFile) 안에서 한다. worker 에게 보내는 안내는 잠금을 푼 뒤 보낸다.
-// 짧은 출력: lib/relay.ts 머리 주석의 RELAY-* 줄과 MISSING. show 는 JSON 한 줄, status 는 기록마다 RELAY-STATUS <번호> <역할> <상태> <항목|이슈>.
+// 잠금: 기록을 바꾸는 일은 저장소 인계 잠금(lib/distribution/handoff-records.ts 의 lockFile) 안에서 한다. worker 에게 보내는 안내는 잠금을 푼 뒤 보낸다.
+// 짧은 출력: lib/distribution/relay.ts 머리 주석의 RELAY-* 줄과 MISSING. show 는 JSON 한 줄, status 는 기록마다 RELAY-STATUS <번호> <역할> <상태> <항목|이슈>.
 // 종료 코드: 0 성공, 1 거절(검사에 걸림, 기록 없음, 이미 닫힘), 2 사용법 오류.
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { handoffEnv, Refused } from '../board/board-handoff.ts'
-import { boardPath } from '../lib/board-file.ts'
-import { ClaimError } from '../lib/claims.ts'
+import { boardPath } from '../lib/board/board-file.ts'
+import { ClaimError } from '../lib/distribution/claims.ts'
 import { locked } from '../lib/flock.ts'
-import { lockFile } from '../lib/handoff-records.ts'
-import { answerRelay, askRelay, closeRelay, noticeWorker, type Result } from '../lib/relay.ts'
-import { readRelay, readRelays, writeRelay } from '../lib/relay-records.ts'
+import { lockFile } from '../lib/distribution/handoff-records.ts'
+import { answerRelay, askRelay, closeRelay, noticeWorker, type Result } from '../lib/distribution/relay.ts'
+import { readRelay, readRelays, writeRelay } from '../lib/distribution/relay-records.ts'
 
 const USAGE = [
   '사용법: orch relay ask <항목> [--kind decision|confirm] (--question <글> | --question-file <파일>) [--dispatch <d> --message <질문 id>]',

@@ -167,7 +167,7 @@ export class StepState {
   repoDir = ''
   queueLock = ''
   queueLockToken = ''
-  // 이 큐가 쥔 PR 실행권의 token(부모가 넘긴 것과 스스로 잡은 것). 보류로 뺀 PR 의 실행권을 놓는 데 쓴다(lib/pr-claim.ts)
+  // 이 큐가 쥔 PR 실행권의 token(부모가 넘긴 것과 스스로 잡은 것). 보류로 뺀 PR 의 실행권을 놓는 데 쓴다(lib/queue/pr-claim.ts)
   claimTokens: string[] = []
   // 큐를 시작할 때 있던 핸들러 파일의 이벤트. 입력에 조회가 드는 이벤트(after-merge)와 검사를 켜는 이벤트(verify-merged)가 본다
   hooks = new Set<QueueEvent>()
@@ -185,7 +185,7 @@ export class StepState {
   // 설정의 리뷰 체크(queue.auto_review.review_checks). 한도로 실패했는지 볼 체크다. 비었으면 이름에 review 가 든 체크를 본다.
   // 처음 쓸 때 읽는다(steps/checks.ts 의 queueChecks)
   reviewChecks: string[] | null = null
-  // 차례 기록(lib/queue-turn.ts)의 prs. 차례 PR 부터 큐 끝까지다
+  // 차례 기록(lib/queue/queue-turn.ts)의 prs. 차례 PR 부터 큐 끝까지다
   remaining: number[] = []
   turnWarned = false
   // 처음 쓴 차례 기록의 경로. 다음부터는 폴더와 git 무시 확인 없이 바로 쓴다

@@ -20,7 +20,7 @@ import { oneLine } from '../lib/output.ts'
 
 export const USAGE = '사용법: orch pr reply --pr <N> <회신 map> [--resolve --fix-commit <SHA>] [--dry-run] [--repo <owner>/<repo>]'
 const SHA = /^[0-9a-fA-F]{40}$/
-// 플러그인 번들에서 orch 와 review-fix 는 같은 skills 폴더 아래에 있다(lib/merge-readiness.ts 의 threadsScript 와 같은 자리)
+// 플러그인 번들에서 orch 와 review-fix 는 같은 skills 폴더 아래에 있다(lib/pr/merge-readiness.ts 의 threadsScript 와 같은 자리)
 export const THREADS_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'review-fix', 'scripts', 'review_threads.ts')
 
 export class Usage extends Error {}

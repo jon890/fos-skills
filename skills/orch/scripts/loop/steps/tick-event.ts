@@ -1,7 +1,7 @@
 // tick 이벤트(틱 7): Run 마다 공통 필드 run 을 그 Run 으로 낸다. 입력은 tick(틱 번호), open_prs(내 열린 PR 번호 목록. 읽지 못하면 null),
-//     primary(주 Run 이면 true)다(lib/events.ts 머리 주석의 「이벤트별 필드」).
+//     primary(주 Run 이면 true)다(lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」).
 
-import { fire } from '../../lib/events.ts'
+import { fire } from '../../lib/coordinator/events.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { openNumbers } from './prs.ts'

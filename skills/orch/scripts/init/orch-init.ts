@@ -2,7 +2,7 @@
 // 사용법: orch init [--repo DIR] [--json] [--out <확인 파일>] | orch init [--repo DIR] --apply <확인 파일>
 //   제안: 설정과 공통 지시서를 쓰지 않고 조사 중 찾은 명령을 실행하지 않는다. --out 은 확인 파일 초안을 준 경로에만 쓴다.
 //   적용: 확인 파일의 지문이 지금 설정과 공통 지시서와 같을 때만 쓴다. 다르면 쓰지 않고 새 제안을 낸다.
-// 판정은 core/init.ts, 근거는 lib/init-evidence.ts, 쓰기는 lib/init-apply.ts 가 맡는다. 확인 파일 형식은 skills/orch/references/onboarding.md 다.
+// 판정은 core/init.ts, 근거는 lib/setup/init-evidence.ts, 쓰기는 lib/setup/init-apply.ts 가 맡는다. 확인 파일 형식은 skills/orch/references/onboarding.md 다.
 // 종료 코드: 0 제안이나 적용 성공, 1 적용하지 않았거나 일부를 거절했다(이유를 INIT- 줄로 낸다), 2 사용법이나 파일 오류.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -36,10 +36,10 @@ async function main(argv: string[]): Promise<number> {
   if (!requireMigrated(dir, 'orch-init', null)) return 2
   // 검사표가 zod 를 읽는다. 의존 설치가 실패한 머신에서는 다른 명령처럼 이유를 알린다
   let core: typeof import('../core/init.ts')
-  let evidence: typeof import('../lib/init-evidence.ts')
+  let evidence: typeof import('../lib/setup/init-evidence.ts')
   try {
     core = await import('../core/init.ts')
-    evidence = await import('../lib/init-evidence.ts')
+    evidence = await import('../lib/setup/init-evidence.ts')
   } catch (e) {
     process.stderr.write(`orch init: 의존을 읽지 못했다. 플러그인을 다시 설치하거나 플러그인 폴더에서 npm ci 를 돈다: ${(e as Error).message}\n`)
     return 2
@@ -81,7 +81,7 @@ async function main(argv: string[]): Promise<number> {
     for (const error of errors) console.log(`INIT-INVALID ${error}`)
     return 2
   }
-  const apply = await import('../lib/init-apply.ts')
+  const apply = await import('../lib/setup/init-apply.ts')
   const template = readFileSync(process.env.SPEC_TEMPLATE || join(bundleRoot(), 'templates', 'spec-common.md'), 'utf8')
   let result: ReturnType<typeof apply.applyPlan>
   try {
@@ -106,7 +106,7 @@ async function main(argv: string[]): Promise<number> {
   for (const line of result.lines) console.log(line)
   // 참고 파일은 설정 잠금을 쓰므로 적용의 잠금을 놓은 뒤 맞춘다. 실패해도 적용 결과는 그대로다
   try {
-    const reference = await import('../lib/config-reference.ts')
+    const reference = await import('../lib/setup/config-reference.ts')
     const done = reference.refreshReference(ev.repo, { scriptsDir: SCRIPTS, create: true })
     const kept = reference.keptMessage(done.status, done.file)
     if (kept) process.stderr.write(`${kept}\n`)

@@ -163,7 +163,7 @@ export function checkEvents(flow: string, events: Map<string, boolean>): Omit<Dr
   return out
 }
 
-// 5. docs/data-schema.md 「config.json 에 더하는 절」 과 core/config.ts 의 절별 키
+// 5. docs/data-schema.md 「config.json 에 더하는 절」 과 키 정의 표(core/config-keys.ts 의 CONFIG_KEYS)의 절별 키
 // finish, cleanup 과 queue 의 나머지 키는 skills/orch/references/overlay.md 「마무리 설정 파일」 이 소유해 이 표에서 뺀다
 export function checkConfig(schema: string, keys: Map<string, readonly string[]>): Omit<Drift, 'doc'>[] {
   const table = sectionTable(schema, 'config.json 에 더하는 절')
@@ -175,27 +175,34 @@ export function checkConfig(schema: string, keys: Map<string, readonly string[]>
     if (!section) continue
     const known = keys.get(section)
     if (!known) {
-      out.push({ line: row.line, message: `절 ${section} 가 core/config.ts 에 없다` })
+      out.push({ line: row.line, message: `절 ${section} 가 키 정의 표에 없다` })
       continue
     }
     for (const key of codes(row.cells[1] ?? '')) {
       seen.add(`${section}.${key}`)
-      if (!known.includes(key)) out.push({ line: row.line, message: `키 ${section}.${key} 가 core/config.ts 에 없다` })
+      if (!known.includes(key)) out.push({ line: row.line, message: `키 ${section}.${key} 가 키 정의 표에 없다` })
     }
   }
   for (const [section, known] of keys)
-    for (const key of known) if (!seen.has(`${section}.${key}`)) out.push({ line: table.headingLine, message: `표에 ${section}.${key} 가 없다(core/config.ts 에 있다)` })
+    for (const key of known) if (!seen.has(`${section}.${key}`)) out.push({ line: table.headingLine, message: `표에 ${section}.${key} 가 없다(키 정의 표에 있다)` })
   return out
 }
 
 // data-schema 표가 갖는 절별 키. finish, cleanup 은 다른 문서가 갖는다.
-// queue 는 머지 큐 옵션으로 바꾸지 않는 키(QUEUE_SCHEMA_KEYS)만 표에 적는다
-export function schemaKeys(config: Record<string, unknown>): Map<string, readonly string[]> {
+// 절별 키는 키 정의 표(CONFIG_KEYS)에서 읽고, queue 는 머지 큐 옵션으로 바꾸지 않는 키(QUEUE_SCHEMA_KEYS)만 표에 적는다.
+// 표에 없는 절은 조용히 건너뛰지 않고 실행을 실패시킨다
+export type SchemaSource = { SECTIONS: readonly string[]; CONFIG_KEYS: Record<string, object>; QUEUE_SCHEMA_KEYS: readonly string[] }
+export function schemaKeys(source: SchemaSource): Map<string, readonly string[]> {
   const keys = new Map<string, readonly string[]>()
-  for (const s of config.SECTIONS as string[]) {
+  for (const s of source.SECTIONS) {
     if (s === 'finish' || s === 'cleanup') continue
-    const list = config[s === 'queue' ? 'QUEUE_SCHEMA_KEYS' : `${s.toUpperCase()}_KEYS`] as readonly string[] | undefined
-    if (list) keys.set(s, list)
+    if (s === 'queue') {
+      keys.set(s, source.QUEUE_SCHEMA_KEYS)
+      continue
+    }
+    const table = source.CONFIG_KEYS[s]
+    if (!table) throw new Error(`절 ${s} 가 키 정의 표(core/config-keys.ts 의 CONFIG_KEYS)에 없다`)
+    keys.set(s, Object.keys(table))
   }
   return keys
 }
@@ -204,7 +211,7 @@ export function schemaKeys(config: Record<string, unknown>): Map<string, readonl
 // 스킬 README 의 상대 경로는 루트나 그 스킬 폴더 기준이다(pathBases).
 // 전역 문서(루트 README, docs/)는 어느 스킬인지 문맥으로 정하는 경로(`scripts/lib/x.ts`)를 쓰므로 루트와 모든 스킬 폴더 가운데 한 곳에 있으면 있는 것으로 본다.
 // `.claude/`, `.orch/` 는 다른 저장소나 각자의 PC 에 있는 자리를 가리키는 일이 많아 보지 않는다
-// 팀 저장소의 배치를 가리키는 경로는 이 저장소에 없는 것이 맞다(scripts/export-to-team.ts 의 SHARED_TOOLS)
+// 팀 저장소의 배치를 가리키는 경로는 이 저장소에 없는 것이 맞다(scripts/team-export/export-to-team.ts 의 SHARED_TOOLS)
 const ELSEWHERE = ['tools/browser-driver']
 const PREFIXES = ['skills/', 'export-only-skills/', 'extensions/', 'scripts/', 'tools/', 'modules/', 'githooks/', 'bin/', '.claude-plugin/', '.codex-plugin/', '.github/', 'references/', 'templates/', 'hooks/', 'tests/', 'changes/']
 
@@ -281,10 +288,11 @@ export async function collect(root: string): Promise<Drift[]> {
   add('README.md', checkSkillList(read('README.md'), JSON.parse(read('.claude-plugin/plugin.json')).skills))
   add('README.md', checkReadmeOutline(read('README.md')))
   add('extensions/work-board/README.md', checkBoardHotkeys(read('extensions/work-board/README.md'), boardHotkeys(read('extensions/work-board/hooks/register.js'))))
-  add('docs/flow.md', checkEvents(read('docs/flow.md'), eventSpecs(read('skills/orch/scripts/lib/events.ts'))))
+  add('docs/flow.md', checkEvents(read('docs/flow.md'), eventSpecs(read('skills/orch/scripts/lib/coordinator/events.ts'))))
 
   const config = await import(pathToFileURL(join(root, 'skills/orch/scripts/core/config.ts')).href)
-  add('docs/data-schema.md', checkConfig(read('docs/data-schema.md'), schemaKeys(config)))
+  const keyTable = await import(pathToFileURL(join(root, 'skills/orch/scripts/core/config-keys.ts')).href)
+  add('docs/data-schema.md', checkConfig(read('docs/data-schema.md'), schemaKeys({ SECTIONS: config.SECTIONS, CONFIG_KEYS: keyTable.CONFIG_KEYS, QUEUE_SCHEMA_KEYS: config.QUEUE_SCHEMA_KEYS })))
 
   const commands = await import(pathToFileURL(join(root, 'skills/orch/scripts/lib/commands.ts')).href)
   const table: CommandTable = { groups: commands.GROUPS, resolve: commands.resolveNew }

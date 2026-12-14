@@ -7,9 +7,9 @@ import { basename, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { ensure, pathOf } from '../lib/paths.ts'
-import { isOpen, parse, parseLegacy, render, scan, targetOf, TARGETS, validStatus, type Field } from '../lib/feedback.ts'
-import { collectFeedback, notifyFeedback } from '../lib/feedback-loop.ts'
-import { oneLine, validSlug } from '../lib/study.ts'
+import { isOpen, parse, parseLegacy, render, scan, targetOf, TARGETS, validStatus, type Field } from '../lib/records/feedback.ts'
+import { collectFeedback, notifyFeedback } from '../lib/records/feedback-loop.ts'
+import { oneLine, validSlug } from '../lib/records/study.ts'
 
 const USAGE = [
   '사용법: orch feedback add --slug 이름 --title 제목 --target "core 스킬 | 이 저장소" --skill 스킬 --file 스킬파일 --situation 상황 --problem 문제 --want 바라는기능 --evidence 근거 --significance 유의미한이유 --nontrivial 단순함정이아닌이유 --structural 구조로막는방법 [--repo DIR]',

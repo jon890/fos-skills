@@ -1,6 +1,6 @@
 // 보드 항목의 기능을 등록한 상대 맥으로 넘기고(송신), 받은편지함의 인계 요청과 회신을 처리한다(--sync).
 // 설계: docs/features/multi-mac/design.md 「인터페이스와 데이터」, 「실패와 일관성」. 안내: references/multi-mac.md 「맡음과 인계」.
-// 기록과 메시지 꼴은 lib/handoff-records.ts, 맡음 판정은 lib/claims.ts 가 소유한다.
+// 기록과 메시지 꼴은 lib/distribution/handoff-records.ts, 맡음 판정은 lib/distribution/claims.ts 가 소유한다.
 //
 // 사용법:
 //     board-handoff.ts <항목> --on <환경> --summary <글> [--repo DIR] [--board PATH]
@@ -15,9 +15,9 @@
 //   같은 이슈로 끝나지 않은 인계가 있으면 그 번호와 본문으로 다시 보낸다(재시도). 자동 해제와 취소는 하지 않는다.
 //   브랜치 없는 인계: 항목에 브랜치가 없거나, 그 브랜치가 GitHub 에도 로컬(브랜치, 워크트리)에도 없으면 브랜치 없이 보낸다. 받는 쪽이 만든다.
 //     로컬에만 있고 push 하지 않은 브랜치는 지금처럼 거절한다.
-//   넘김 장부: 기록을 남기면 머신 폴더의 넘김 장부(lib/handoff-ledger.ts)에 적는다. 사람이 직접 넘긴 인계도 인스턴스별 상한에 센다.
+//   넘김 장부: 기록을 남기면 머신 폴더의 넘김 장부(lib/distribution/handoff-ledger.ts)에 적는다. 사람이 직접 넘긴 인계도 인스턴스별 상한에 센다.
 // --prepare: 인계 준비 표시다. 인계 기록을 preparing 상태로 만들고 보드 handoff 칸에 번호를 적는다. 이슈 댓글과 메시지는 보내지 않는다.
-//   상주 루프의 되돌리기와 다시 띄우기가 이 표시를 보고 멈춘다(lib/handoff-records.ts 의 activeHandoff). 표시를 단 뒤 worker 를 끝내고
+//   상주 루프의 되돌리기와 다시 띄우기가 이 표시를 보고 멈춘다(lib/distribution/handoff-records.ts 의 activeHandoff). 표시를 단 뒤 worker 를 끝내고
 //   같은 명령에 --summary 를 붙이면 그 기록의 번호로 송신을 이어 간다. --prepare --cancel 은 preparing 기록만 지운다.
 // --pull: 맥이 원격 인스턴스에 넘긴 기능을 가져오라고 요청한다(docs/features/instance-distribution/design.md 「가져오기」).
 //   이 맥이 보낸 인계 기록이 있고, 넘김 장부의 그 줄이 끝나지 않았고, 상대가 환경으로 알아보는 상대일 때만 `[orch 가져오기]` 를 보낸다.
@@ -26,7 +26,7 @@
 //   원격 인스턴스의 --sync 가 가져오기 요청을 받으면 잠금 밖에서 부른다(runRelayFollowups). 순서는 아래와 같고, 같은 명령을 다시 부르면 이어 간다.
 //   1. 사람 없는 인스턴스(머신 설정 machine.unattended)인데 비공개 낱말 목록이 없으면 아무것도 하지 않고 원래 맥에 실패만 알린다.
 //   2. 인계 준비 표시(preparing)를 남긴다. 멈춘 worker 를 상주 루프가 되살리지 않는다.
-//   3. 그 항목의 일하는 worker 를 멈춘다(lib/workers.ts stopWorker).
+//   3. 그 항목의 일하는 worker 를 멈춘다(lib/worker/workers.ts stopWorker).
 //   4. 브랜치 워크트리에 변경이 있으면 `wip: <항목> 원래 맥으로 되돌림` 커밋을 만든다. 커밋 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣고
 //      걸리면 커밋하지 않는다. 검사는 여기서 했고 진행 중 변경은 저장소 훅을 통과하지 못할 수 있어 `--no-verify` 로 커밋한다.
 //   5. 브랜치를 push 하고 받은 인계 기록의 상대(원래 맥)로 송신한다. 요약은 `사용자 요청으로 맥으로 가져온다.` 다.
@@ -38,17 +38,17 @@
 // 상대 알아보기: 머신 정책의 저장소 규칙이 `match: "environment"` 인 상대는 보낸 쪽 터미널이 아니라 장치 이름(peers[].devices)으로 알아본다.
 //   그 상대의 회신은 기록에 적힌 코디네이터 주소와 지금 주소가 달라도 받는다. 그 밖의 상대는 지금처럼 터미널 주소로 대조한다.
 // 주소 변경: --sync 는 `[orch 주소 변경]` 메시지도 처리한다. 환경으로 알아보는 상대의 장치에서 왔으면 저장소 경계 설정의 그 상대 coordinator 와
-//   끝나지 않은 인계 기록의 peer.coordinator 를 새 값으로 바꾼다. 머신 정책은 바꾸지 않는다. 보내는 쪽은 lib/address-notice.ts 다.
+//   끝나지 않은 인계 기록의 peer.coordinator 를 새 값으로 바꾼다. 머신 정책은 바꾸지 않는다. 보내는 쪽은 lib/distribution/address-notice.ts 다.
 //   그 상대의 장치에서 온 인계 요청과 회신도 보낸 터미널이 설정의 주소와 다르면 같은 방법으로 바꾼다(걸린 기능 없이 다시 뜬 상대는 주소 변경을 보내지 않는다).
 // --sync: 코디네이터 Run 의 받은편지함을 읽기만 한다(읽음 처리는 코디네이터의 일반 흐름). 인계 제목과 질문 전달 제목의 메시지만 본다.
-//   질문 전달 제목(`[orch 질문]` `[orch 답]` `[orch 받음]` `[orch 질문 닫힘]` `[orch 가져오기]`)은 보낸 상대를 확인한 뒤 lib/relay.ts 의 handleRelayMessage 가 처리한다.
+//   질문 전달 제목(`[orch 질문]` `[orch 답]` `[orch 받음]` `[orch 질문 닫힘]` `[orch 가져오기]`)은 보낸 상대를 확인한 뒤 lib/distribution/relay.ts 의 handleRelayMessage 가 처리한다.
 //   잠금을 푼 뒤 runRelayFollowups 가 맥의 답을 질문한 worker 에게 전하고, 받은 가져오기 요청의 되돌림을 한다.
 //   --relay-only 는 질문 전달 제목만 보고 GitHub 에 닿는 일(인계 받기, 되돌림)은 하지 않는다. 상주 루프가 GitHub 에 닿지 않는 틱에 쓴다.
 //   되돌아온 인계를 받은 맥은 그 기능의 질문 기록과 승인 카드를 닫는다.
-//   보낸 쪽은 다른 맥 꼴(`<handle> on <장치 이름>`)이고 handle 이 등록한 상대 코디네이터여야 한다(lib/handoff-records.ts remoteSender).
+//   보낸 쪽은 다른 맥 꼴(`<handle> on <장치 이름>`)이고 handle 이 등록한 상대 코디네이터여야 한다(lib/distribution/handoff-records.ts remoteSender).
 //   요청: 저장소, 받는 맥, 보낸 코디네이터, 브랜치 끝을 확인하고 같은 이슈의 항목을 이어 쓰거나 새로 올린 뒤 맡음 댓글을 달고 회신한다.
 //     브랜치 없는 인계(branch 와 commit 이 `-`)는 브랜치 확인을 건너뛰고 항목만 올린다.
-//     맡은 뒤 이슈 기록(lib/issues.ts)에 그 이슈를 연결 상태로 적어, 항목이 끝날 때 이슈 추적의 닫기 규칙이 이슈를 닫게 한다.
+//     맡은 뒤 이슈 기록(lib/board/issues.ts)에 그 이슈를 연결 상태로 적어, 항목이 끝날 때 이슈 추적의 닫기 규칙이 이슈를 닫게 한다.
 //     이 맥이 넘겼던 이슈가 돌아오면 받은 기록에 returned 를 적고 넘김 장부의 그 줄을 끝낸다.
 //     요청에 specs 칸이 있으면 지시서 본문을 <orch 루트>/specs/spec-handoff-<번호>.md 에 저장한다. 본문이 여럿이면 spec-handoff-<번호>-1.md 부터다.
 //     저장할 때 프론트매터의 보드 항목은 받은 항목 id 로, 절대 경로나 홈 경로인 공통 지시서는 이 맥의 spec-common.md 로 바꾼다.
@@ -68,53 +68,52 @@
 //   HANDOFF-STOPPED <항목> <워크트리>, HANDOFF-WIP <항목> <커밋>, HANDOFF-RETURN-FAILED <항목> <번호> <이유>(보낸 쪽과 받은 쪽 모두),
 //   HANDOFF-ADDRESS <상대 id> <옛 주소> <새 주소>, HANDOFF-PR-ROWS <항목> <설계 표로 맞춘 줄 또는 지시서에서 뺀 이유>,
 //   HANDOFF-STAGE <항목> <만든 기능 단계 줄 또는 만들지 못한 이유>, HANDOFF-PULL <항목> <번호> <환경>, HANDOFF-PULL-RECEIVED <항목> <번호>,
-//   질문 전달의 RELAY-* 줄(lib/relay.ts 머리 주석).
+//   질문 전달의 RELAY-* 줄(lib/distribution/relay.ts 머리 주석).
 // 종료 코드: 0 성공(--sync 는 기다리는 일이 있어도 0), 1 송신을 거절했거나 보내지 못했다, 2 사용법 오류
 
 import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { boardPath, writeBoard } from '../lib/board-file.ts'
-import { readBoard } from '../lib/board.ts'
+import { boardPath, writeBoard } from '../lib/board/board-file.ts'
+import { readBoard } from '../lib/board/board.ts'
 import type { BoardOp, Fields, RefusalKind } from '../../../../modules/work-board/ops.ts'
-import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from '../lib/claims.ts'
+import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from '../lib/distribution/claims.ts'
 import { senderOf } from '../core/message-fields.ts'
 import { featureStageOfLine, featureStageText, parseFeatureStages } from '../core/feature-stages.ts'
 import { prRowsOf } from '../../../../modules/work-board/pr-rows.ts'
 import { locked } from '../lib/flock.ts'
-import { readLaunch } from '../lib/launched.ts'
+import { readLaunch } from '../lib/launch/launched.ts'
 import { git } from '../lib/git.ts'
-import { endByHandoff, openRows, readLedger, recordSend } from '../lib/handoff-ledger.ts'
+import { endByHandoff, openRows, readLedger, recordSend } from '../lib/distribution/handoff-ledger.ts'
 import { isRelaySubject, parseRelay, PULL_SUMMARY } from '../core/relay.ts'
-import { closeRelaysOfHandoff, deliverAnswer, handleRelayMessage, markResend, pullHandoff, takeFollowups } from '../lib/relay.ts'
+import { closeRelaysOfHandoff, deliverAnswer, handleRelayMessage, markResend, pullHandoff, takeFollowups } from '../lib/distribution/relay.ts'
 import {
   activeSend, ADDRESS_SUBJECT, finished, formatMessage, formatReturnFailed, lockFile, newHandoffId, parseAddress, parseMessage, parseReturnFailed, readRecord, readRecords, readSeen, recordedAtOf,
   remoteSender, removeRecord, RETURN_FAILED_SUBJECT, RETURN_REASONS, summaryProblem, writeRecord, writeSeen,
   type Env, type HandoffMessage, type HandoffPrLink, type HandoffRecord, type Peer, type ReturnReason,
-} from '../lib/handoff-records.ts'
-import { adoptLinkedIssue, readIssues, repoKey } from '../lib/issues.ts'
+} from '../lib/distribution/handoff-records.ts'
+import { adoptLinkedIssue, readIssues, repoKey } from '../lib/board/issues.ts'
 import { issueKey } from '../core/issue-text.ts'
-import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
-import { unattended } from '../lib/machine-config.ts'
-import { environmentPeers, loadMachinePolicy, loadRepoConfig, repoConfigPath, repoIdentity, setRepoCoordinator } from '../lib/multi-mac-policy.ts'
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { unattended } from '../lib/machine/machine-config.ts'
+import { environmentPeers, loadMachinePolicy, loadRepoConfig, repoConfigPath, repoIdentity, setRepoCoordinator } from '../lib/distribution/multi-mac-policy.ts'
 import { orcaJson } from '../lib/orca.ts'
 import { ensure } from '../lib/paths.ts'
-import { tableOfDocs } from '../lib/design-table.ts'
-import { deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec } from '../lib/spec-frontmatter.ts'
+import { tableOfDocs } from '../lib/board/design-table.ts'
+import { deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec } from '../lib/spec/spec-frontmatter.ts'
 import { diffFindings, findingsText, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from '../lib/private-words.ts'
-import { run } from '../lib/proc.ts'
-import { stopWorker } from '../lib/workers.ts'
+import { stopWorker } from '../lib/worker/workers.ts'
 
 const USAGE = '사용법: board-handoff.ts <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | <항목> --return [--run <Run>] | --pull <인계 번호> | --sync [--relay-only] --run <Run>  [--repo DIR] [--board PATH]'
 
 export class Refused extends Error {}
-// 출력 줄을 받는 곳. 명령은 stdout 에 쓰고, 상주 루프(lib/distribute.ts)는 줄을 모아 알림으로 쓴다
+// 출력 줄을 받는 곳. 명령은 stdout 에 쓰고, 상주 루프(lib/distribution/distribute.ts)는 줄을 모아 알림으로 쓴다
 let say = (line: string) => { process.stdout.write(line + '\n') }
 
 // peer 는 지금 다루는 상대다. 송신은 --on 으로 고르고, --sync 는 메시지를 보낸 상대나 기록의 상대로 바꿔 넣는다
 // devices 는 환경과 장치로 알아보는 상대(머신 정책 `match: "environment"`)의 id 와 장치 이름이다. 여기 없는 상대는 터미널 주소로 대조한다
-// 저장소 경계 설정과 이 맥의 문맥. 꼴은 lib/handoff-records.ts 가 소유한다(lib/relay.ts 도 쓴다)
+// 저장소 경계 설정과 이 맥의 문맥. 꼴은 lib/distribution/handoff-records.ts 가 소유한다(lib/distribution/relay.ts 도 쓴다)
 export type { Env }
 
 function registeredPeers(repo: string): Peer[] {
@@ -855,7 +854,7 @@ export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolea
   // 상대마다 받은편지함에서 가장 나중에 온 orch 메시지의 순서. 다음 --sync 로 미룬 옛 요청이 그 뒤에 받은 새 주소를 옛 터미널로 되돌리지 않게 한다
   const newest = new Map<string, number>()
   for (const row of messages) {
-    const sender = /^\[orch /.test(row.subject ?? '') ? remoteSender(senderOf(row)) : null
+    const sender = (row.subject ?? '').startsWith('[orch ') ? remoteSender(senderOf(row)) : null
     const peer = sender ? peerOfSender(env, sender) : undefined
     if (peer) newest.set(peer.id, Math.max(newest.get(peer.id) ?? 0, row.sequence ?? 0))
   }
@@ -871,7 +870,7 @@ export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolea
     }
     if (opts.relayOnly) continue
     const special = subject.startsWith(ADDRESS_SUBJECT) ? applyAddress : subject.startsWith(RETURN_FAILED_SUBJECT) ? returnFailed : null
-    if (!special && !/^\[orch 인계/.test(subject)) continue
+    if (!special && !subject.startsWith('[orch 인계')) continue
     const m = special ? null : parseMessage(subject, row.body ?? '')
     const from = senderOf(row)
     const sender = remoteSender(from)

@@ -41,7 +41,7 @@ PR1 만 머지돼도 doctor 가 틀린 값을 알려 쓸모가 있다. PR2 는 P
 - **사용자 머신:** Claude Code 가 플러그인을 캐시에 복사할 때(설치, 버전 갱신, 캐시가 없을 때의 세션 시작) `<캐시>/<버전>/node_modules` 에 설치한다. 이 자동 설치는 끌 수 없다.
 - **개발과 CI:** 체크아웃과 worker 워크트리는 `npm ci` 로 설치한다. CI 의 테스트 job 은 테스트 앞에 `npm ci` 를 돈다. 이 저장소의 `.orch/overlay.md` 「로컬 검증」 첫 단계에 `npm ci` 를 두어 worker 가 워크트리에서 돈다.
 - **설치 확인:** `node scripts/run-tests.ts` 는 저장소 루트(워크트리면 그 워크트리)의 `node_modules/.package-lock.json` 이 `package-lock.json` 의 패키지 버전과 맞는지 본다. 없거나 다르면 `npm ci` 를 안내하고 종료 코드 2 로 끝난다. 워크트리는 `<주 checkout>/worktrees/` 아래에 있어(`worker/make-worktree.ts`) 설치가 없으면 Node 가 주 checkout 의 `node_modules` 를 찾아 쓰므로, 있는지만 보면 zod 를 올리는 PR 이 옛 zod 로 통과할 수 있다.
-- **불러오는 범위:** zod 는 `core/config-schema.ts` 만 import 하고, 그 모듈은 `config/orch-config.ts` 와 `doctor/orch-doctor.ts` 만 부른다. `lib/config.ts` 와 루프, worker 명령, 훅은 zod 를 불러오지 않는다. 의존 설치가 실패한 머신에서도 그 명령들은 돈다.
+- **불러오는 범위:** zod 는 `core/config-schema.ts` 만 import 한다. 그 모듈은 `config/orch-config.ts` 와 `doctor/orch-doctor.ts` 가 동적으로 부르고, 저장소 초기화와 참고 파일(`core/init.ts`, `lib/init-apply.ts`, `lib/config-reference.ts`)이 정적으로 부른다. `lib/config.ts` 와 설정 타입 구역(`core/config-zone.ts`), 루프, worker 명령, 훅은 zod 를 불러오지 않는다. 의존 설치가 실패한 머신에서도 그 명령들은 돈다.
 - **설치 실패:** `orch-config.ts` 는 검사표를 동적으로 불러온다. 못 불러오면 종료 코드 1 과 「의존을 읽지 못했다. 플러그인을 다시 설치하거나 플러그인 폴더에서 npm ci 를 돈다」 를 낸다. `orch doctor` 는 같은 상황에서 `CLI-DEPS-MISSING <이유>` 한 줄을 내고 설정 검사만 건너뛴다.
 - **Codex 설치본:** Codex 는 이 설치를 하지 않는다. `orch` 실행기는 Claude 설치 기록에서 번들을 고르므로(`skills/orch/scripts/lib/install-record.ts`) Codex worker 가 부른 `orch` 도 Claude 캐시의 번들로 돈다. 그 번들을 못 찾아 자기 번들로 돌면 위 「설치 실패」 와 같다.
 - **메시지:** 거절 이유는 zod 의 한국어 로케일(`z.locales.ko()`)을 파싱 호출마다 넘겨 만든다. 전역 `z.config` 는 부르지 않는다. 같은 프로세스의 다른 코드에 영향을 주지 않기 위해서다.
@@ -168,7 +168,7 @@ orch config unset <경로>...
 - `knownPath(names: string[]): 'known' | 'unknown' | 'removed'`. `KEYS` 를 따라 내려간다. zod `strictObject` 는 `shape` 의 키, `record` 는 어떤 이름이든 안다. 기존 core 판정인 키는 아래 이름 목록을 함께 적는다(`queue.auto_review` 는 `pass`, `block`, `require`, `feature_head`, 원본은 `core/auto-merge.ts` 의 키 목록).
 - `RESTART_KEYS`: `pipeline.tick_sec`, `finish.run`, `finish.specs_dir`.
 
-절마다 아는 키는 `KEYS` 의 키다. 지금 키 목록(`QUEUE_KEYS` 따위)은 그대로 두고, 테스트가 두 목록이 같은지 본다(「검증 전략」).
+절마다 아는 키는 `KEYS` 의 키다. 설정 타입 구역(ADR-045) 뒤로 아는 키의 원본은 키 정의 표(`core/config-keys.ts` 의 `CONFIG_KEYS`)이고, 검사표는 그 표에서 항목을 만든다. 테스트가 검사표의 키와 표의 키가 같은지 본다.
 
 ### 키별 검사 기준
 
@@ -288,9 +288,9 @@ orch config unset <경로>...
 | 요구사항 | 경계 | 확인 |
 | --- | --- | --- |
 | REQ6 | 의존 설치 | PR1 의 플러그인을 임시 `CLAUDE_CONFIG_DIR` 에 로컬 마켓플레이스로 설치해 캐시에 `node_modules/zod` 가 생기고 `orch doctor` 가 `CLI-DEPS-MISSING` 없이 도는지 본다. `node_modules` 를 지운 체크아웃에서 `orch doctor` 가 `CLI-DEPS-MISSING` 을 내고, `orch loop status` 가 그대로 도는지 본다 |
-| REQ6 | 저장소 검사 | `node scripts/runtime-policy.ts` 가 루트 밖 `package.json` 과 허용 목록 밖의 bare import 를 막는다. core 경계 검사가 통과하고, `core/config-schema.ts` 를 import 하는 파일이 두 명령뿐이다 |
-| REQ6 | core 단위 테스트 | 절마다 `KEYS` 의 키와 지금 키 목록(`QUEUE_KEYS`, `FINISH_KEYS` 따위)이 같다. 키마다 맞는 값과 틀린 값 표본이 하나 이상 있고, 표본이 없는 키가 있으면 실패한다 |
-| REQ6 | 대조 테스트 | 읽는 곳이 여럿이거나 검사를 새로 쓴 키(`queue.required`, `docs_glob`, `shared_paths`, `unit_groups`, `sweep_args`, `tick_sec`, `digest_sec`, `ready_slots`, finish 의 시간 키)는 같은 표본을 읽는 함수에도 넣는다. 검사표가 받은 값을 읽는 곳이 거절하면 실패한다. repo 를 받는 함수는 임시 저장소에 설정을 써서 부른다 |
+| REQ6 | 저장소 검사 | `node scripts/runtime-policy.ts` 가 루트 밖 `package.json` 과 허용 목록 밖의 bare import 를 막는다. core 경계 검사가 통과하고, 루프와 worker 명령에서 따라간 import 가 `core/config-schema.ts` 에 닿지 않는다 |
+| REQ6 | core 단위 테스트 | 절마다 `KEYS` 의 키와 키 정의 표(`CONFIG_KEYS`)의 키가 같다. 키마다 맞는 값과 틀린 값 표본이 하나 이상 있고, 표본이 없는 키가 있으면 실패한다 |
+| REQ6 | 대조 테스트 | 검사표와 읽는 쪽은 키 정의 표의 같은 값 꼴을 돌리므로 받는 값이 어긋나지 않는다. 읽는 쪽이 표 밖에서 따로 거절하는 곳(머지 큐 옵션 판정 `queue/steps/options.ts`)만 같은 표본을 그 함수에 넣어 본다(`config-schema-readers.spec.ts`). 글자로 적은 finish 시간 키는 마무리 명령을 끝까지 돌려 본다 |
 | REQ6 | 동작 보존 | 옮긴 다섯 함수의 기존 테스트가 고치지 않고 통과한다. 글자 `"30"` 인 `finish.merge_timeout` 으로 마무리 옵션 풀이가 지금처럼 돈다 |
 | REQ5, REQ7 | 검사 흐름 테스트 | 같은 절에 오타 키가 있을 때 짝 규칙을 어기는 `set` 이 거절되고 doctor 가 그 짝 규칙을 알린다. 틀린 값을 다른 틀린 값으로 바꾸는 `set` 이 거절된다. 오타 키를 `unset` 해도 다른 문제가 새로 보이지 않는다 |
 | REQ7 | doctor 테스트 | 틀린 값, 오타 키, 모르는 절, 깨진 JSON, 옛 설정 칸을 하나씩 넣은 임시 저장소마다 `INVALID-CONFIG` 줄과 종료 코드 1 |
@@ -311,7 +311,7 @@ orch config unset <경로>...
 | DECISION6 | 이름 하나의 경로 | `get`, `set` 은 사용법 오류, `unset` 은 절을 통째로 지우되 옛 설정 칸이 있으면 거절한다 | 작성자 | 스펙 REQ8 이 파일의 모르는 절을 지우게 했고, DECISION9 가 옛 칸을 지우지 않게 했다 |
 | DECISION7 | `finish.run`·`finish.specs_dir` 재시작 알림 | 루프가 살아 있거나 다시 확인이 필요하면 「--run 없이 띄웠다면」 조건을 붙여 늘 알린다 | 작성자 | 루프 기록이 값의 출처를 남기지 않는다. 출처를 새로 기록하는 것보다 조건 붙은 알림 한 줄이 싸다. 스펙 REQ11 보다 넓게 알리는 쪽이라 놓치는 경우가 없다 |
 | DECISION8 | `doctor migrate` 의 쓰기 | 두 길 모두 `updateConfig` 로 옮기고 잠금 안에서 다시 읽은 값에 적용한다 | 작성자 | 잠금 밖에서 만든 값을 쓰면 그 사이의 `set` 이 지워진다(설계 검토) |
-| DECISION9 | 키 목록의 원본 | 지금 키 목록을 그대로 두고 `KEYS` 와 같은지 테스트로 본다 | 작성자 | 키 목록은 읽는 쪽이 `section` 에 넘기는 값이라 바꾸면 읽기 동작이 바뀔 수 있다. 같은지만 지키면 두 벌이 어긋나지 않는다 |
+| DECISION9 | 키 목록의 원본 | 지금 키 목록을 그대로 두고 `KEYS` 와 같은지 테스트로 본다. 뒤에 [ADR-045](../../adr/045-config-key-table.md) 가 키 정의 표를 원본으로 바꿨다 | 작성자 | 키 목록은 읽는 쪽이 `section` 에 넘기는 값이라 바꾸면 읽기 동작이 바뀔 수 있다. 같은지만 지키면 두 벌이 어긋나지 않는다 |
 | DECISION10 | PR 나누기 | PR1 의존 설치와 검사표와 doctor, PR2 명령과 문서 | 작성자 | PR1 만으로도 doctor 가 틀린 값을 알린다. 명령은 검사표에 기댄다 |
 | DECISION11 | 검사 표현 | zod 4 | 사용자 2026-11-12 | 타입·범위 검사를 선언으로 쓴다. 의존 규칙의 예외는 [ADR-030](../../adr/030-plugin-npm-dependencies.md) |
 | DECISION12 | zod 를 갖추는 방법 | 루트 `package.json`·`package-lock.json` 을 두고 Claude Code 의 플러그인 의존 설치에 맡긴다. `node_modules` 는 커밋하지 않고 빌드도 두지 않는다 | 사용자 2026-11-12 | 「설계 단계 실측」 의 자동 설치. 저장소에는 소스만 남는다 |
