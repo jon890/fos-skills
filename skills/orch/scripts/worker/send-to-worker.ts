@@ -413,11 +413,25 @@ function dismiss(msgId: string, reason: string): void {
   }
 }
 
+// 자식의 출력을 이 프로세스의 stdout, stderr 로 그대로 흘리는 실행. 테스트가 withInherit 로 바꿔 넣는다
+export type Inherit = (argv: string[], opts: { timeoutMs: number; env: Record<string, string> }) => Promise<{ code: number }>
+let inherit: Inherit = runInherit
+
+export async function withInherit<T>(fake: Inherit, action: () => Promise<T>): Promise<T> {
+  const before = inherit
+  inherit = fake
+  try {
+    return await action()
+  } finally {
+    inherit = before
+  }
+}
+
 // 자식의 출력을 그대로 흘리고 종료 코드를 낸다. 짧은 출력이면 자식도 짧은 출력이다(lib/output.ts 의 shortEnv)
 // 함수로 부르면 출력을 모아 그 호출의 결과에 더한다. 자식이 받던 짧은 출력 신호와 작업 폴더를 그대로 준다
 async function passThrough(argv: string[], timeoutMs: number): Promise<number> {
   const call = current()
-  if (!call.capture) return (await runInherit(argv, { timeoutMs, env: shortEnv() })).code
+  if (!call.capture) return (await inherit(argv, { timeoutMs, env: shortEnv() })).code
   const done = await runAsync(argv, { timeoutMs, cwd: call.cwd, env: call.short ? { ORCH_OUTPUT: 'short' } : {} })
   call.stdout += done.stdout
   call.stderr += done.stderr
@@ -891,17 +905,19 @@ export async function sendToWorker(args: string[], options: SendOptions): Promis
   return { code: timedOut ? 124 : code, stdout: call.stdout, stderr: call.stderr, timedOut }
 }
 
-if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+// CLI 입구(orch worker send). 출력을 모으지 않고 이 프로세스의 stdout, stderr 에 낸다. 테스트는 이 함수를 부른다
+export async function cliMain(argv: string[]): Promise<number> {
   const cli: Call = { capture: false, short: short(), cwd: process.cwd(), stdout: '', stderr: '', crossRun: false, noted: false }
-  calls
-    .run(cli, () => main(process.argv.slice(2)))
-    .then(
-      (code) => {
-        process.exitCode = code
-      },
-      (e: unknown) => {
-        calls.run(cli, () => err(`send-to-worker: ${(e as Error)?.stack ?? String(e)}`))
-        process.exitCode = 1
-      },
-    )
+  try {
+    return await calls.run(cli, () => main(argv))
+  } catch (e) {
+    calls.run(cli, () => err(`send-to-worker: ${(e as Error)?.stack ?? String(e)}`))
+    return 1
+  }
+}
+
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  cliMain(process.argv.slice(2)).then((code) => {
+    process.exitCode = code
+  })
 }
