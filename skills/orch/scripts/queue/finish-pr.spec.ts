@@ -685,13 +685,14 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     }
   })
 
-  test('요청 완료를 보내지 못해도 마무리는 FINISH-DONE 이고 다시 보낼 표시를 남긴다', async (t) => {
+  test('요청 완료를 보내지 못해도 마무리는 FINISH-DONE 이고 다시 보낼 표시를 남기며, 바로 보내는 안내에 지식 옵션 둘을 보인다', async (t) => {
     const c = setup(t)
     const record = requestScene(c)
     c.state.orca = { runs: [{ id: 'run_from', coordinator_handle: 'term_f' }], terminals: [{ handle: 'term_f', agentIdentity: 'claude', connected: true }], send_fails: true }
     const r = await c.finish([...COMPLETE, '--board', join(c.tmp, 'board.json'), '--board-id', 'req-1'])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'REQUEST-DONE-FAIL R1')
+    has(both(r), '--knowledge <후보 id> 나 --no-knowledge "<이유>"')
     assert.equal(lastLine(r), 'FINISH-DONE')
     const saved = JSON.parse(readFileSync(record, 'utf8'))
     assert.equal(saved.state, 'accepted')
@@ -725,7 +726,7 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(starting(c.calls(), 'orca orchestration send').length, 0, c.calls().join('\n'))
   })
 
-  test('마지막 PR 인지 판정하지 못해도 보드는 닫고 요청은 열어 둔다', async (t) => {
+  test('마지막 PR 인지 판정하지 못해도 보드는 닫고 요청은 열어 두며, 직접 닫는 안내에 지식 옵션 둘을 보인다', async (t) => {
     const c = setup(t)
     const record = requestScene(c)
     const file = join(c.tmp, 'board.json')
@@ -736,7 +737,7 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     has(r.stdout, 'task_pattern 이 없다')
     has(r.stdout, '보드 req-1 done')
     has(r.stdout, 'REQUEST-OPEN R1 마지막 PR 인지 판정하지 못했다')
-    has(r.stdout, 'request done R1 --reason <결과>')
+    has(r.stdout, 'request done R1 --reason <결과> --knowledge <후보 id> 나 --no-knowledge "<이유>"')
     lacks(r.stdout, 'REQUEST-DONE')
     assert.equal(lastLine(r), 'FINISH-DONE')
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'done')
