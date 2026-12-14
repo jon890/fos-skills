@@ -69,7 +69,8 @@ describe('에이전트 세션', () => {
   })
 
   test('조상 PID 는 모두 현재로 표시한다', () => {
-    const rows = [R(process.pid, 900, '01:00:00', 'ttys001', 1, '0.0', 'claude'), R(900, 1, '01:00:00', 'ttys001', 1, '0.0', 'claude'), R(901, 1, '01:00:00', 'ttys001', 1, '0.0', 'claude')]
+    // 명령은 이 프로세스 안에서 돈다. 명령의 부모는 이 테스트 프로세스의 부모(process.ppid)다
+    const rows = [R(process.ppid, 900, '01:00:00', 'ttys001', 1, '0.0', 'claude'), R(900, 1, '01:00:00', 'ttys001', 1, '0.0', 'claude'), R(901, 1, '01:00:00', 'ttys001', 1, '0.0', 'claude')]
     const { run } = setup(rows)
     const marks = run()
       .stdout.split('\n')

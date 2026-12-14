@@ -1,37 +1,24 @@
-// machine-cleanup 명령 경계 테스트의 공용 helper. 임시 홈, 가짜 실행 파일, 명령 실행, 임시 git 저장소, 「명령 경계」 상수를 둔다.
+// machine-cleanup 명령 경계 테스트의 공용 helper. 임시 홈, 가짜 실행 파일, 명령 실행, 임시 git 저장소를 둔다.
 // 이 스킬은 팀으로 내보내지 않아 modules/testkit 을 쓴다.
 //
-// 「명령 경계」 상수(IMPL)가 구현을 가린다. 테스트 사례는 이 상수만 보고 명령을 부르고, 구현을 바꿀 때 이 상수만 바꾼다.
-//
-// 이 스킬의 명령은 파일과 컨테이너 자원을 지우는 명령을 부른다. 그래서 테스트는 임시 홈과 임시 저장소, PATH 맨 앞의 가짜 실행 파일만 쓴다.
-// 자식의 PATH 는 가짜 폴더와, 실제 실행 파일을 링크한 폴더 하나로 한정한다. 이 머신의 docker, gh, colima 가 섞이지 않는다.
+// 명령은 프로세스로 띄우지 않고 host.ts 의 runMain 으로 이 프로세스 안에서 부른다. 명령이 부르는 외부 명령도 프로세스가 아니다.
+// gh, docker, colima 같은 것은 PATH 맨 앞 폴더의 가짜 실행 파일(testkit fake-bin)을 inproc-bin 으로 평가하고,
+// git 은 메모리 가짜(testkit git-memory), du 는 host.ts 의 같은 프로세스 판이다.
+// 자식의 PATH 는 가짜 폴더와 git, du 자리표시 폴더뿐이다. 이 머신의 docker, gh, colima 가 섞이지 않는다.
 
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
-import { runCommand } from '../../../modules/testkit/command.ts'
 import { fakeBin, linkBin, type FakeBin, type FakeRule } from '../../../modules/testkit/fake-bin.ts'
-import { git, gitEnv } from '../../../modules/testkit/git.ts'
+import { MemoryGit } from '../../../modules/testkit/git-memory.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
+import { duBuiltin, registerBuiltin, runMain, type Builtin, type Result } from './host.ts'
 
-export const SCRIPTS_DIR = join(import.meta.dirname, '..', 'scripts')
+export { SCRIPTS_DIR, type Result } from './host.ts'
 
-// PATH 에서 실행 파일의 실제 경로를 찾는다
-export function findExecutable(name: string, searchPath = process.env.PATH ?? ''): string {
-  for (const dir of searchPath.split(delimiter)) {
-    const candidate = join(dir, name)
-    if (dir && existsSync(candidate)) return candidate
-  }
-  throw new Error(`${name} 을 PATH 에서 찾지 못했다`)
-}
+// 이 프로세스의 모든 임시 저장소가 함께 쓰는 git 메모리 가짜. 저장소 폴더가 테스트마다 달라 섞이지 않는다
+export const memoryGit = new MemoryGit()
 
-// 명령 경계. 실행기와 확장자다
-export const IMPL = { argv: [process.execPath], ext: '.ts' }
-
-export type Result = { code: number | null; stdout: string; stderr: string }
-
-export function command(name: string): string[] {
-  return [...IMPL.argv, join(SCRIPTS_DIR, `${name}${IMPL.ext}`)]
-}
+export type Tool = 'git' | 'du'
 
 export function write(path: string, text = '', mode = 0o644): string {
   mkdirSync(dirname(path), { recursive: true })
@@ -39,14 +26,14 @@ export function write(path: string, text = '', mode = 0o644): string {
   return path
 }
 
-// 임시 홈과 가짜 실행 파일 폴더. env 의 PATH 는 가짜 폴더와 링크 폴더뿐이다
+// 임시 홈과 가짜 실행 파일 폴더. env 의 PATH 는 가짜 폴더와 도구(git, du) 자리표시 폴더뿐이다
 export class Sandbox {
   readonly root: string
   readonly home: string
   readonly fakes: string
   readonly tools: string
 
-  constructor(prefix = 'mc-', realTools: string[] = ['git', 'du']) {
+  constructor(prefix = 'mc-', tools: Tool[] = ['git', 'du']) {
     this.root = tempDir(prefix)
     this.home = join(this.root, 'home')
     this.fakes = join(this.root, 'fakes')
@@ -54,11 +41,22 @@ export class Sandbox {
     mkdirSync(this.home, { recursive: true })
     mkdirSync(this.fakes, { recursive: true })
     mkdirSync(this.tools, { recursive: true })
-    for (const name of realTools) symlinkSync(findExecutable(name), join(this.tools, name))
+    for (const name of tools) {
+      if (name !== 'git' && name !== 'du') throw new Error(`Sandbox 가 아는 도구는 git 과 du 뿐이다: ${name}`)
+      const path = write(join(this.tools, name), '', 0o755)
+      registerBuiltin(path, name === 'git' ? ({ args, cwd, env }) => memoryGit.run(args, { cwd, env }) : duBuiltin)
+    }
   }
 
   fake(name: string, rules: FakeRule[], opts: { recordEnv?: string[] } = {}): FakeBin {
     return fakeBin(this.fakes, name, rules, opts)
+  }
+
+  // 가짜 폴더에 함수로 대신하는 명령을 둔다. 메모리 git 을 감싸 부르는 사이에 상태를 바꾸는 경우에 쓴다
+  builtin(name: string, fn: Builtin): string {
+    const path = write(join(this.fakes, name), '', 0o755)
+    registerBuiltin(path, fn)
+    return path
   }
 
   // 본문을 직접 쓰는 가짜 실행 파일(호출 사이에 상태가 바뀌는 경우)
@@ -67,7 +65,7 @@ export class Sandbox {
   }
 
   env(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
-    return gitEnv({
+    return {
       PATH: [this.fakes, this.tools].join(delimiter),
       HOME: this.home,
       LANG: 'C',
@@ -75,16 +73,22 @@ export class Sandbox {
       PYTHONUTF8: '1',
       TZ: 'UTC',
       ...extra,
-    } as NodeJS.ProcessEnv)
+    }
   }
 
-  run(name: string, args: string[] = [], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string; timeoutMs?: number } = {}): Result {
-    const done = runCommand([...command(name), ...args], { cwd: opts.cwd, env: opts.env ?? this.env(), input: opts.input, timeoutMs: opts.timeoutMs })
-    return { code: done.code, stdout: done.stdout, stderr: done.stderr }
+  run(name: string, args: string[] = [], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string } = {}): Result {
+    return runMain(name, args, { cwd: opts.cwd, env: opts.env ?? this.env(), input: opts.input })
   }
 }
 
-// 임시 git 저장소. 커밋은 빈 커밋이고 필요하면 날짜를 고정한다
+// 메모리 git 을 부르고 실패하면 던진다. 출력의 끝 줄바꿈을 뗀다
+export function gitOk(cwd: string, args: string[], env: Record<string, string> = {}): string {
+  const done = memoryGit.run(args, { cwd, env })
+  if (done.code !== 0) throw new Error(`git ${args.join(' ')} 실패(${done.code}): ${done.stderr}`)
+  return done.stdout.replace(/\n$/, '')
+}
+
+// 임시 git 저장소(메모리 git). 커밋은 빈 커밋이고 필요하면 날짜를 고정한다
 export class Repo {
   readonly dir: string
   constructor(dir: string, init = true) {
@@ -93,20 +97,15 @@ export class Repo {
     if (init) this.git('init', '-q', '-b', 'main')
   }
   git(...args: string[]): string {
-    return git(this.dir, args)
+    return gitOk(this.dir, args)
   }
   commit(message: string, epoch?: number): string {
-    const env = epoch === undefined ? gitEnv() : gitEnv({ ...process.env, GIT_COMMITTER_DATE: `${epoch} +0000`, GIT_AUTHOR_DATE: `${epoch} +0000` })
-    git(this.dir, ['commit', '-q', '--allow-empty', '-m', message], env)
+    const env = epoch === undefined ? {} : { GIT_COMMITTER_DATE: `${epoch} +0000`, GIT_AUTHOR_DATE: `${epoch} +0000` }
+    gitOk(this.dir, ['commit', '-q', '--allow-empty', '-m', message], env)
     return this.git('rev-parse', 'HEAD')
   }
   has(branch: string): boolean {
-    try {
-      this.git('rev-parse', '-q', '--verify', `refs/heads/${branch}`)
-      return true
-    } catch {
-      return false
-    }
+    return memoryGit.run(['rev-parse', '-q', '--verify', `refs/heads/${branch}`], { cwd: this.dir }).code === 0
   }
 }
 

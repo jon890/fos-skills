@@ -1,11 +1,11 @@
 // hs_delete.ts 가 승인한 것만, 지우기 직전에 다시 확인한 뒤 지우는지 본다(스펙 REQ7, REQ9, REQ10).
 
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, rmSync, utimesSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, symlinkSync, utimesSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { Repo, Sandbox, write } from './helpers.ts'
+import { memoryGit, Repo, Sandbox, write } from './helpers.ts'
 import { applyArgs, DAY, fakeProc, hermesDb, nowSec, sampleConfig } from './hs-helpers.ts'
 import { keptReason, parseImageItem } from '../scripts/hs_delete.ts'
 
@@ -364,19 +364,12 @@ describe('Hermes 세션을 루트마다 다시 확인한다(REQ10, 리뷰 P1)', 
 })
 
 // 진짜 git 을 부르고, 첫 워크트리를 지울 때 둘째 워크트리 안에서 프로세스가 시작된 것처럼 가짜 /proc 을 고친다
-const GIT_STARTS_PROC = `
-const { spawnSync } = require('node:child_process')
-const fs = require('node:fs')
-const a = process.argv.slice(2)
-const done = spawnSync(process.env.REAL_GIT, a, { stdio: 'inherit' })
-if (a.includes('remove') && a[a.length - 1] === process.env.FIRST_WT) {
-  const dir = process.env.HS_ROOT + '/proc/77'
-  fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(dir + '/status', 'Name:\\tnew\\nUid:\\t' + process.getuid() + '\\t0\\t0\\t0\\n')
-  fs.symlinkSync(process.env.SECOND_WT, dir + '/cwd')
+// 가짜 /proc 에 cwd 가 dir 인 프로세스를 하나 더한다. 지우는 도중에 그 폴더에서 프로세스가 시작된 것을 흉내 낸다
+function startProc(root: string, pid: number, dir: string): void {
+  const proc = join(root, 'proc', String(pid))
+  write(join(proc, 'status'), `Name:\tnew\nUid:\t${process.getuid!()}\t0\t0\t0\n`)
+  symlinkSync(dir, join(proc, 'cwd'))
 }
-process.exit(done.status ?? 1)
-`
 
 describe('워크트리 다시 확인(REQ9, 리뷰 P2)', () => {
   function setup() {
@@ -402,8 +395,13 @@ describe('워크트리 다시 확인(REQ9, 리뷰 P2)', () => {
 
   test('앞 워크트리를 지우는 동안 뒤 워크트리에서 프로세스가 시작되면 뒤 것은 남긴다', () => {
     const { box, survey, w1, w2 } = setup()
-    box.script('git', GIT_STARTS_PROC)
-    const env = box.env({ ...LOCKED, HS_ROOT: box.root, REAL_GIT: join(box.tools, 'git'), FIRST_WT: w1, SECOND_WT: w2 })
+    // 앞 워크트리를 지운 직후 뒤 워크트리에서 프로세스가 시작된다
+    box.builtin('git', ({ args, cwd, env }) => {
+      const done = memoryGit.run(args, { cwd, env })
+      if (args.includes('remove') && args.at(-1) === w1) startProc(box.root, 77, w2)
+      return done
+    })
+    const env = box.env({ ...LOCKED, HS_ROOT: box.root })
     const r = box.run('hs_delete', ['worktrees', '--survey', survey, ...applyArgs(box), w1, w2], { env })
     assert.match(r.stdout, /지움 .*w1/)
     assert.match(r.stdout, /남김 .*w2: 안에서 도는 프로세스가 있다/)
@@ -471,20 +469,6 @@ describe('Hermes 확인 순서(리뷰 P1)', () => {
 })
 
 // git status 가 도는 동안 그 워크트리 안에서 프로세스가 시작된 것처럼 가짜 /proc 을 고친다
-const GIT_STATUS_STARTS_PROC = `
-const { spawnSync } = require('node:child_process')
-const fs = require('node:fs')
-const a = process.argv.slice(2)
-if (a.includes('status') && !fs.existsSync(process.env.HS_ROOT + '/proc/88')) {
-  const dir = process.env.HS_ROOT + '/proc/88'
-  fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(dir + '/status', 'Name:\\tnew\\nUid:\\t' + process.getuid() + '\\t0\\t0\\t0\\n')
-  fs.symlinkSync(a.includes('-C') ? a[a.indexOf('-C') + 1] : process.cwd(), dir + '/cwd')
-}
-const done = spawnSync(process.env.REAL_GIT, a, { stdio: 'inherit' })
-process.exit(done.status ?? 1)
-`
-
 describe('워크트리 확인 순서(리뷰 P2)', () => {
   test('git 상태를 읽는 동안 시작한 프로세스도 잡아 남긴다', () => {
     const box = new Sandbox('hsd-')
@@ -500,8 +484,12 @@ describe('워크트리 확인 순서(리뷰 P2)', () => {
       .find((l) => l.endsWith('/w1'))!
     fakeProc(box.root, [{ pid: 20, uid: process.getuid!(), cwd: box.home }])
     const survey = write(join(box.root, 'git.json'), JSON.stringify([{ repo: repo.dir, base: 'origin/main', worktrees: [{ path: w1, class: '제거 후보', tip }], branches: [] }]))
-    box.script('git', GIT_STATUS_STARTS_PROC)
-    const r = box.run('hs_delete', ['worktrees', '--survey', survey, ...applyArgs(box), w1], { env: box.env({ ...LOCKED, HS_ROOT: box.root, REAL_GIT: join(box.tools, 'git') }) })
+    // git status 를 처음 읽는 동안 그 워크트리에서 프로세스가 시작된다
+    box.builtin('git', ({ args, cwd, env }) => {
+      if (args.includes('status') && !existsSync(join(box.root, 'proc/88'))) startProc(box.root, 88, args.includes('-C') ? args[args.indexOf('-C') + 1] : cwd)
+      return memoryGit.run(args, { cwd, env })
+    })
+    const r = box.run('hs_delete', ['worktrees', '--survey', survey, ...applyArgs(box), w1], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
     assert.match(r.stdout, /남김 .*w1: 안에서 도는 프로세스가 있다/)
     assert.ok(existsSync(w1))
   })

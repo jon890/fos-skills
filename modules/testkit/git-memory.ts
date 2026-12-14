@@ -155,8 +155,10 @@ export class MemoryGit {
     const sha = createHash('sha1')
       .update(JSON.stringify([parents, tree, message, ++this.counter]))
       .digest('hex')
+    // GIT_COMMITTER_DATE 는 `<초> <시간대>`, `@<초>`, ISO 날짜를 읽는다. 없으면 지금이다
     const date = this.callEnv.GIT_COMMITTER_DATE
-    const time = Math.floor((date ? (date.startsWith('@') ? Number(date.slice(1)) * 1000 : Date.parse(date)) : Date.now()) / 1000)
+    const seconds = date ? /^@?(\d+)(?:\s|$)/.exec(date) : null
+    const time = seconds ? Number(seconds[1]) : Math.floor((date ? Date.parse(date) : Date.now()) / 1000)
     this.commits.set(sha, { sha, parents, tree: { ...tree }, message, time })
     return sha
   }
@@ -332,6 +334,13 @@ export class MemoryGit {
       const url = repo.remotes.get(args[1])
       return url === undefined ? fail(2, `error: No such remote '${args[1]}'\n`) : ok(`${url}\n`)
     }
+    // set-head <원격> <브랜치>: refs/remotes/<원격>/HEAD 가 그 원격 추적 브랜치를 가리키게 한다
+    if (args[0] === 'set-head' && args.length === 3) {
+      const target = `refs/remotes/${args[1]}/${args[2]}`
+      if (!repo.refs.has(target)) return fail(1, `error: Not a valid ref: ${target}\n`)
+      repo.symrefs.set(`refs/remotes/${args[1]}/HEAD`, target)
+      return ok()
+    }
     if (args[0] === 'set-url' && args.length === 3) {
       if (!repo.remotes.has(args[1])) return fail(2, `error: No such remote '${args[1]}'\n`)
       repo.remotes.set(args[1], args[2])
@@ -457,8 +466,9 @@ export class MemoryGit {
     const { repo, tree } = this.locate(cwd)
     const rest = args.filter((a) => a !== '-q' && a !== '--quiet')
     if (rest.length === 1 && rest[0] === '--show-current') return ok(tree && 'branch' in tree.head ? `${tree.head.branch}\n` : '')
-    if (rest[0] === '-D' || rest[0] === '--delete') {
+    if (rest[0] === '-D' || rest[0] === '-d' || rest[0] === '--delete') {
       if (rest[0] === '--delete' || rest.length < 2) return unsupported(all)
+      const safe = rest[0] === '-d'
       let out = ''
       let err = ''
       let code = 0
@@ -470,6 +480,9 @@ export class MemoryGit {
           code = 1
         } else if (holder) {
           err += `error: cannot delete branch '${name}' used by worktree at '${holder.dir}'\n`
+          code = 1
+        } else if (safe && !this.mergedForDelete(repo, tree, name, sha)) {
+          err += `error: the branch '${name}' is not fully merged\nhint: If you are sure you want to delete it, run 'git branch -D ${name}'\nhint: Disable this message with "git config set advice.forceDeleteBranch false"\n`
           code = 1
         } else {
           repo.refs.delete(`refs/heads/${name}`)
@@ -529,6 +542,13 @@ export class MemoryGit {
   }
 
   // 브랜치가 따라가는 원격 추적 참조. 설정이 없으면 null 이다
+  // branch -d 가 지워도 되는가. upstream 이 있으면 그 원격 추적 브랜치에, 없으면 지금 HEAD 에 포함돼야 한다
+  private mergedForDelete(repo: Repo, tree: Worktree | null, branch: string, sha: string): boolean {
+    const upstream = this.upstreamOf(repo, branch)
+    const reference = (upstream && repo.refs.get(upstream)) || this.headSha(repo, tree)
+    return reference !== undefined && this.reachable(repo, [reference]).has(sha)
+  }
+
   private upstreamOf(repo: Repo, branch: string): string | null {
     const remote = repo.config.get(`branch.${branch}.remote`)
     const merge = repo.config.get(`branch.${branch}.merge`)
@@ -587,12 +607,36 @@ export class MemoryGit {
     return repo.refs.has(rest[1]) ? ok() : fail(1, '')
   }
 
+  // `--short <이름>` 과 `-q <이름>` 은 읽고, `<이름> <대상>` 은 쓴다. -q 는 기호 참조가 아니어도 말없이 1 로 끝난다
   cmdSymbolicRef(args: string[], cwd: string, all: string[]): GitResult {
-    if (args.length !== 2 || args[0] !== '--short') return unsupported(all)
     const { repo } = this.locate(cwd)
+    if (args.length === 2 && !args[0].startsWith('-')) {
+      repo.symrefs.set(args[0], args[1])
+      return ok()
+    }
+    if (args.length !== 2 || (args[0] !== '--short' && args[0] !== '-q')) return unsupported(all)
     const target = repo.symrefs.get(args[1])
-    if (!target) return fail(128, `fatal: ref ${args[1]} is not a symbolic ref\n`)
-    return ok(`${shortRef(target)}\n`)
+    if (!target) return args[0] === '-q' ? fail(1, '') : fail(128, `fatal: ref ${args[1]} is not a symbolic ref\n`)
+    return ok(`${args[0] === '--short' ? shortRef(target) : target}\n`)
+  }
+
+  // update-ref <참조> <커밋> 과 update-ref -d <참조>
+  cmdUpdateRef(args: string[], cwd: string, all: string[]): GitResult {
+    const { repo, tree } = this.locate(cwd)
+    if (args.length === 2 && args[0] === '-d') {
+      repo.refs.delete(args[1])
+      return ok()
+    }
+    if (args.length !== 2 || args.some((a) => a.startsWith('-')) || !args[0].startsWith('refs/')) return unsupported(all)
+    repo.refs.set(args[0], this.mustResolve(repo, tree, args[1]))
+    return ok()
+  }
+
+  // 가짜는 stash 를 두지 않는다. 목록은 늘 비었다
+  cmdStash(args: string[], _cwd: string, all: string[]): GitResult {
+    if (args[0] !== 'list' || args.slice(1).some((a) => !a.startsWith('--format='))) return unsupported(all)
+    this.locate(_cwd)
+    return ok()
   }
 
   // ---- status, diff ----
@@ -1194,6 +1238,12 @@ export class MemoryGit {
           return sha.slice(0, 7)
         case 'objecttype':
           return 'commit'
+        case 'committerdate:unix':
+          return String(this.commit(sha).time)
+        case 'worktreepath': {
+          const holder = branch ? repo.worktrees.find((t) => 'branch' in t.head && t.head.branch === branch) : undefined
+          return holder?.dir ?? ''
+        }
         case 'symref':
           return repo.symrefs.get(name) ?? ''
         case 'upstream':
@@ -1446,6 +1496,8 @@ const COMMANDS: Record<string, Handler> = {
   config: MemoryGit.prototype.cmdConfig,
   'show-ref': MemoryGit.prototype.cmdShowRef,
   'symbolic-ref': MemoryGit.prototype.cmdSymbolicRef,
+  'update-ref': MemoryGit.prototype.cmdUpdateRef,
+  stash: MemoryGit.prototype.cmdStash,
   'rev-list': MemoryGit.prototype.cmdRevList,
   'merge-base': MemoryGit.prototype.cmdMergeBase,
   cherry: MemoryGit.prototype.cmdCherry,

@@ -34,10 +34,10 @@ export const LOG_DIRS = ['~/.claude/projects', '~/.codex/sessions']
 const SWAP_TOP = 10
 const AGENT_OLD_HOURS = 24
 
-const ROOT = process.env.HS_ROOT ?? ''
-const HOME = process.env.HOME || homedir()
-export const expandHome = (path: string, home = HOME): string => (path === '~' ? home : path.startsWith('~/') ? `${home}/${path.slice(2)}` : path)
-const sys = (path: string): string => `${ROOT}${path}`
+// 환경 변수는 부를 때 읽는다. 테스트가 main 을 같은 프로세스에서 환경을 바꿔 가며 부른다
+const homeDir = (): string => process.env.HOME || homedir()
+export const expandHome = (path: string, home = homeDir()): string => (path === '~' ? home : path.startsWith('~/') ? `${home}/${path.slice(2)}` : path)
+const sys = (path: string): string => `${process.env.HS_ROOT ?? ''}${path}`
 
 const run = (argv: string[], timeoutSec = 60): string | null => {
   const done = runText(argv, { timeoutSec, closeStdin: true })
@@ -721,7 +721,7 @@ export function main(argv: string[]): number {
   const data = {
     now: now.getTime() / 1000,
     last_daily_prune: lastDailyPrune(now, cfg.daily_prune),
-    home: HOME,
+    home: homeDir(),
     host: { disk_total: disk.blocks * disk.bsize, disk_free: disk.bavail * disk.bsize },
     memory: section(memorySection),
     docker: section(() => dockerSection(configuredRefs(expandHome(cfg.checkout), cfg.configured_images))),
