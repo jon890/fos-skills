@@ -3,6 +3,11 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.4.2 (2026-12-15)
+
+- 손그림 Mermaid 그림에서 `classDef` 의 진한 `stroke` 가 칸 안 빗금까지 칠해 글자를 가리던 것을 고친다. `render-mermaid.ts` 가 렌더링 뒤 classDef 의 path 규칙에서 `stroke` 를 뺀다.
+- `check-report.ts` 가 `<html>`, `<head>`, `<body>`, `<main>` 이 두 번 이상 나오거나(`once`) 틀의 예시 문구가 남으면(`template`) 실패한다.
+
 ## 0.4.1 (2026-12-13)
 
 - 결론 카드에 문단을 여러 개 넣어도 제목과 모든 문단을 번호 오른쪽에 표시해요.
