@@ -206,6 +206,7 @@ critic 이 `REVISE` 로 판정했는데 worker 가 계획서를 고치지 않고
 
 worker 의 `gh pr create` 와 GitHub 회신은 권한 분류기에 자주 막힌다.
 리뷰 스레드 회신과 해결은 worker 가 `orch pr reply` 로 직접 한다. 워크트리 권한 설정(`orch worker deny`)이 이 명령만 허용해 분류기를 거치지 않는다. 사용자 확인이 필요한 `--with-pending`, `--allow-refs` 는 받지 않으므로, 그 확인으로 멈추면(종료 코드 3) worker 가 ask 로 묻는다.
+고친 스레드는 `--resolve --fix-commit <SHA>` 로 닫는다. 범위 밖 지적처럼 고치지 않는 스레드는 그 근거를 회신 본문에 적고 `--resolve --no-fix` 로 닫는다. 두 경우는 map 을 나눠 따로 부른다.
 반복해서 막히는 저장소는 worker 프로필의 사용자 `settings.json` 에 저장소를 한정한 `autoMode.allow` 를 두면 풀린다([`launch.md`](launch.md) 의 `.claude/settings.local.json` 복사 설명).
 지시서대로 worker 가 push 한 뒤 본문 파일의 절대경로(`from-workers/pending/<워크트리 이름>/` 의 파일)를 `orch worker report --body` 로 보내면 코디네이터가 처리한다.
 
@@ -261,6 +262,7 @@ P1·P2 를 고쳤으면 새 커밋에서 다시 리뷰받는다. **재리뷰의 
 재리뷰가 상한에 닿았고 고친 커밋에 새 영수증이 필요하면 머지 전 검사는 대기 없이 `GATE-FAIL` 과 "코디네이터 판단 필요"를 낸다. 이 이유를 코디네이터에게 보낸다.
 
 새 비차단 제안은 다음에 다룬다고 회신하고 resolve 하며, 이 회신에는 ask 가 필요 없다. 차단 지적은 계속 반영한다.
+고치지 않고 닫는 회신(다음에 다룰 제안, 범위 밖 지적)은 `orch pr reply --resolve --no-fix` 로 단다. 회신 본문에 고치지 않는 근거를 적는다.
 
 ## 다음 단계 이어 가기
 

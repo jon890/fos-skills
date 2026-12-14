@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.9.0 (2026-12-15)
+
+- `reply-batch` 와 `reply` 가 `--resolve --no-fix` 를 받아, 고치지 않고 근거를 회신한 스레드를 수정 커밋 확인 없이 닫는다
+
 ## 0.8.3 (2026-12-14)
 
 - 권한 설정이 `reply-batch` 를 감싼 명령만 허용하는 작업 환경이면 그 명령으로 회신한다고 회신 절에 적는다.

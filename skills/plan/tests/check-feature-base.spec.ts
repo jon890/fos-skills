@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { FEATURE, Repo, type Result, VALID_REQ } from './helpers.ts'
+// check_feature.ts 가 통과일 때 표준 출력에 내는 결과 요약 줄
+const PASSED = 'check_feature: 통과(종료 코드 0)\n'
 
 const SPEC = 'docs/features/cancel/spec.md'
 // 이미 머지된 예전 행. 누가 칸 꼴이 지금 규칙과 다르다
@@ -33,7 +35,7 @@ test('--base 를 주면 예전 줄의 누가 칸 위반은 경고로 낮추고 �
   repo.file(SPEC, VALID_REQ + LEGACY + GOOD_NEW)
   const good = check(repo, '--base', 'HEAD')
   assert.equal(good.code, 0, good.stdout)
-  assert.equal(good.stdout, '')
+  assert.equal(good.stdout, PASSED)
   assert.match(good.stderr, /DECISION3: 누가 칸/)
 })
 

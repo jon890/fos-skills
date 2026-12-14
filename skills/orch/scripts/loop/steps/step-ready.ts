@@ -10,7 +10,7 @@ import { boardPath } from '../../lib/board/board-file.ts'
 import { sendNotice } from '../../lib/coordinator/run-notice.ts'
 import { boardReadySteps, liveSteps, withBoardNotices } from '../../lib/advance/step-ready.ts'
 import { notifyLimitChecks, recordWorkerLimited, workerLimitedAt } from '../../lib/worker/worker-limited.ts'
-import { missingRowKeys, worktreePaths } from '../../lib/worker/workers.ts'
+import { brokenRow, worktreePaths } from '../../lib/worker/workers.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { log, oneLine, rowsOf, stallEntries } from './shared.ts'
@@ -46,10 +46,11 @@ export async function notifyStepReady(ctx: StepContext, state: StepState): Promi
       return { errors }
     }
     const rows: Record<string, unknown>[] = []
+    // 끝난 옛 dispatch 행은 resource 가 비어 있어도 판정을 막지 않는다. 살아 있는 행의 키가 빠졌을 때만 모른다고 본다(brokenRow)
     let known = ctx.runs.some((row) => row.run !== null)
     for (const { run } of ctx.runs) {
       const got = rowsOf(run ?? '', ctx.lookup)
-      if (!got.ok || got.shapeOk === false || got.rows.some((row) => missingRowKeys(row).length > 0)) known = false
+      if (!got.ok || got.shapeOk === false || got.rows.some((row) => brokenRow(row))) known = false
       else rows.push(...got.rows)
     }
     ctx.lookup.paths ??= worktreePaths(ctx.repo)

@@ -6,6 +6,8 @@ import { existsSync, readFileSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { DESIGN, FEATURE, Repo, SKILL_DIR, type Result, UNCONFIRMED, VALID, VALID_REQ } from './helpers.ts'
+// check_feature.ts 가 통과일 때 표준 출력에 내는 결과 요약 줄
+const PASSED = 'check_feature: 통과(종료 코드 0)\n'
 
 const ROOT = join(SKILL_DIR, '..', '..')
 
@@ -40,7 +42,7 @@ test('스펙 표의 소스 경로, 줄 번호와 코드 개수는 경고만 낸�
   for (const flags of [[], ['--draft']]) {
     const result = check(feature(spec), SPEC, ...flags)
     assert.equal(result.code, 0)
-    assert.equal(result.stdout, '')
+    assert.equal(result.stdout, PASSED)
     assert.match(result.stderr, /경고: REQ1 요구사항 칸의 소스 경로/)
     assert.match(result.stderr, /경고: REQ1 인수 조건 칸의 .*줄 번호/)
     assert.match(result.stderr, /경고: DECISION2 결정 칸의 코드 개수/)
