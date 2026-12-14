@@ -1,23 +1,57 @@
-// 임시 저장소에서 공통 지시서 미리보기와 적용, lint 와의 비교 규칙을 확인한다.
+// 임시 저장소에서 공통 지시서 미리보기와 적용, lint 와의 비교 규칙을 확인한다. 프로세스를 띄우지 않는다.
+//   판단은 syncCommon 같은 함수로 직접 부른다.
+//   CLI 와 진입점 경로는 진입점(bin/orch.ts)의 main 에 startScript 를 넘겨 sync-common.ts 의 main 까지 같은 프로세스에서 돈다(inProcess).
+//     진입점이 부르는 git 은 inProcess 의 기본대로 거절되고, orch 루트는 ORCH_DIR 로 준다. 설정 참고 파일은 freshReference 로 미리 둔다.
+//   진입점이 `orch spec sync-common` 을 sync-common.ts 로 푸는지는 throughEntry 로 본다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { frontmatterPending, syncCommon, untaggedDrift } from './sync-common.ts'
+import { main as orch } from '../../bin/orch.ts'
+import { freshReference, startScript, throughEntry } from '../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { frontmatterPending, main as syncMain, syncCommon as syncText, untaggedDrift } from './sync-common.ts'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { withRun, type RunOptions, type RunResult } from '../lib/proc.ts'
 import { atomicWrite } from '../lib/fs.ts'
 
 const TEMPLATE = fileURLToPath(new URL('../../templates/spec-common.md', import.meta.url))
 
 let repo: string
+
+// 임시 폴더는 git 저장소가 아니다. 설정을 찾으며 부르는 git 은 빈 메모리 가짜가 실제 git 처럼 "저장소가 아니다"로 답한다
+function noRepo(argv: string[], opts: RunOptions = {}): RunResult {
+  if (argv[0] !== 'git') throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+  return new MemoryGit().run(argv.slice(1), { cwd: opts.cwd })
+}
+const syncCommon = (...args: Parameters<typeof syncText>) => withRun(noRepo, () => syncText(...args))
 const rule = (name: string, body: string, keep = false) => `- ${body} <!-- orch-rule: ${name}${keep ? ' keep' : ''} -->\n`
 beforeEach(() => {
   repo = mkdtempSync(join(tmpdir(), 'sync-common-'))
   mkdirSync(join(repo, '.orch', 'specs'), { recursive: true })
 })
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
+
+// `orch spec sync-common --repo <repo> ...` 을 진입점부터 같은 프로세스에서 돈다. 결과의 status 는 종료 코드다
+async function syncThroughEntry(template: string, ...args: string[]): Promise<{ status: number; stdout: string; stderr: string }> {
+  freshReference(join(repo, '.orch'))
+  const done = await inProcess(() => orch(['spec', 'sync-common', '--repo', repo, ...args], startScript), {
+    runner: (argv, opts, refuse) => (argv[0] === 'git' ? noRepo(argv, opts) : refuse(argv, opts)),
+    env: {
+      ORCH_DIR: join(repo, '.orch'),
+      CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'),
+      ORCA: join(repo, 'no-orca'),
+      SPEC_TEMPLATE: template,
+      ORCH_OUTPUT: undefined,
+      ORCH_CONTEXT: undefined,
+      ORCH_ENTRY_HOP: undefined,
+    },
+  })
+  assert.deepEqual(done.spawned, [])
+  return { status: done.code, stdout: done.stdout, stderr: done.stderr }
+}
 
 test('낡은 본문과 빠진 표지만 바꾸고 저장소 항목은 그대로 보존하며 재실행은 같다', () => {
   const local = '- 저장소에서만 쓰는 규칙\n'
@@ -80,35 +114,40 @@ test('여러 빠진 항목의 틀 순서와 번호, CRLF, 이어지는 코드 �
   assert.equal(syncCommon(result.text, template, repo).text, result.text)
 })
 
-test('실제 진입점은 기본 diff 만 내고 --apply 일 때만 쓰며 오류를 구분한다', () => {
+test('실제 진입점은 기본 diff 만 내고 --apply 일 때만 쓰며 오류를 구분한다', async () => {
   const file = join(repo, '.orch', 'specs', 'spec-common.md')
   const template = join(repo, 'template.md')
   writeFileSync(file, rule('ready', '옛것'))
   writeFileSync(template, rule('ready', '준비 알림'))
-  const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
-  const run = (...args: string[]) =>
-    spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
-      encoding: 'utf8',
-      env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: template },
-    })
-  const preview = run()
+  const run = (...args: string[]) => syncThroughEntry(template, ...args)
+  const preview = await run()
   assert.equal(preview.status, 0, preview.stderr)
   assert.match(preview.stdout, /SYNC-PREVIEW/)
   assert.match(preview.stdout, /-.*옛것/)
   assert.match(preview.stdout, /\+.*준비 알림/)
   assert.equal(readFileSync(file, 'utf8'), rule('ready', '옛것'))
-  const applied = run('--apply')
+  const applied = await run('--apply')
   assert.equal(applied.status, 0, applied.stderr)
   assert.match(applied.stdout, /SYNC-APPLIED/)
   assert.equal(readFileSync(file, 'utf8'), rule('ready', '준비 알림'))
-  assert.match(run('--apply').stdout, /SYNC-UNCHANGED/)
+  assert.match((await run('--apply')).stdout, /SYNC-UNCHANGED/)
   writeFileSync(template, rule('ready', '{{VALUE}} 변경'))
-  assert.equal(run('--apply').status, 1)
+  assert.equal((await run('--apply')).status, 1)
   assert.equal(readFileSync(file, 'utf8'), rule('ready', '준비 알림'))
-  assert.equal(run('--unknown').status, 2)
+  assert.equal((await run('--unknown')).status, 2)
 })
 
-test('표지 없는 항목은 틀에만 있는 것과 사본에만 있는 것을 정보 줄로 알리고 채운 자리표시자 줄은 같은 줄로 본다', () => {
+test('진입점은 orch spec sync-common 을 sync-common.ts 로 받은 인자 그대로 부른다', async () => {
+  const r = await throughEntry((start) => orch(['spec', 'sync-common', '--repo', repo, '--apply'], start), repo)
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(
+    r.started.map((s) => [s.script, s.args]),
+    // 진입점은 orch 루트의 지시서 폴더를 --specs-dir 로 앞에 붙인다
+    [['spec/sync-common.ts', ['--specs-dir', join(realpathSync(repo), '.orch', 'specs'), '--repo', repo, '--apply']]],
+  )
+})
+
+test('표지 없는 항목은 틀에만 있는 것과 사본에만 있는 것을 정보 줄로 알리고 채운 자리표시자 줄은 같은 줄로 본다', async () => {
   const template = '- 대상 저장소는 {{REPO}} 이다.\n  - 하위 설명\n- 새로 생긴 공통 규칙\n- {{EXTRA_RULE}}\n' + rule('ready', '준비 알림') + '  - 표지 규칙의 하위 줄\n'
   const copy = '- 대상 저장소는 example/app 이다.\n- 저장소에서 더한 규칙\n' + rule('ready', '준비 알림') + '  - 표지 규칙의 하위 줄\n'
   assert.deepEqual(untaggedDrift(copy, template), ['SYNC-UNTAGGED-MISSING 틀 3줄: 새로 생긴 공통 규칙', 'SYNC-COPY-ONLY 사본 2줄: 저장소에서 더한 규칙'])
@@ -118,12 +157,8 @@ test('표지 없는 항목은 틀에만 있는 것과 사본에만 있는 것을
   const templateFile = join(repo, 'template.md')
   writeFileSync(file, copy)
   writeFileSync(templateFile, template)
-  const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
   for (const args of [[], ['--apply']]) {
-    const run = spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
-      encoding: 'utf8',
-      env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: templateFile },
-    })
+    const run = await syncThroughEntry(templateFile, ...args)
     assert.equal(run.status, 0, run.stderr)
     assert.match(run.stdout, /SYNC-UNTAGGED-MISSING 틀 3줄: 새로 생긴 공통 규칙\nSYNC-COPY-ONLY 사본 2줄: 저장소에서 더한 규칙\nSYNC-UNCHANGED/)
     assert.equal(readFileSync(file, 'utf8'), copy)
@@ -350,18 +385,18 @@ test('옛 항목 옆의 다른 저장소 항목과 코드 예시의 같은 머�
   assert.equal(result.text, example + template + '- 저장소 항목\n  ```text\n  keep me\n  ```\n')
 })
 
-test('실제 적용은 모호한 중복을 보존하고 안전한 항목을 쓰며 코드 1 로 끝난다', () => {
+test('실제 적용은 모호한 중복을 보존하고 안전한 항목을 쓰며 코드 1 로 끝난다', async () => {
   const file = join(repo, '.orch', 'specs', 'spec-common.md')
   const template = join(repo, 'template.md')
   const ambiguous = '- 같은 항목\n- 같은 항목\n'
   writeFileSync(file, ambiguous + rule('safe', '옛것'))
   writeFileSync(template, rule('a', '같은 항목') + rule('safe', '새것'))
-  const entry = fileURLToPath(new URL('./sync-common.ts', import.meta.url))
-  const result = spawnSync(process.execPath, [entry, '--repo', repo, '--apply'], {
-    encoding: 'utf8',
-    env: { ...process.env, ORCH_DIR: join(repo, '.orch'), SPEC_TEMPLATE: template },
+  const result = await inProcess(() => syncMain(['--repo', repo, '--apply']), {
+    env: { ORCH_DIR: join(repo, '.orch'), SPEC_TEMPLATE: template },
+    runner: (argv, opts, refuse) => (argv[0] === 'git' ? noRepo(argv, opts) : refuse(argv, opts)),
   })
-  assert.equal(result.status, 1, result.stderr)
+  assert.deepEqual(result.spawned, [])
+  assert.equal(result.code, 1, result.stderr)
   assert.match(result.stdout, /SYNC-MANUAL 사본: 중복 머리 줄/)
   assert.match(result.stdout, /SYNC-APPLIED/)
   assert.equal(readFileSync(file, 'utf8'), ambiguous + rule('safe', '새것'))
@@ -477,22 +512,17 @@ test('저장소가 하위 줄을 더하거나 지운 옛 항목은 바꾸지 않
   assert.deepEqual(frontmatterPending(syncCommon(kept, template, repo).text, template), [], 'keep 을 붙이면 저장소 문장을 지킨 채 전환을 마친다')
 })
 
-test('sync-common 의 마지막 줄은 새 형식 안내의 전환 상태이고 적용한 뒤에는 ready 다', () => {
+test('sync-common 의 마지막 줄은 새 형식 안내의 전환 상태이고 적용한 뒤에는 ready 다', async () => {
   const file = join(repo, '.orch', 'specs', 'spec-common.md')
   const templateFile = join(repo, 'template.md')
   writeFileSync(file, OLD_PR_ITEMS.replace('  - 저장소가 더한 하위 규칙.\n', ''))
   writeFileSync(templateFile, frontmatterTemplate())
-  const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
-  const sync = (...args: string[]) =>
-    spawnSync(process.execPath, [entry, 'spec', 'sync-common', '--repo', repo, ...args], {
-      encoding: 'utf8',
-      env: { ...process.env, ORCH_DIR: join(repo, '.orch'), CLAUDE_CONFIG_DIR: join(repo, 'empty-profile'), ORCA: join(repo, 'no-orca'), SPEC_TEMPLATE: templateFile },
-    })
-  const preview = sync()
+  const sync = (...args: string[]) => syncThroughEntry(templateFile, ...args)
+  const preview = await sync()
   assert.equal(preview.status, 0, preview.stderr)
   assert.match(preview.stdout, /SYNC-PREVIEW .*\nSYNC-FRONTMATTER pending: pr-permission, pr-body-path\n$/)
-  const applied = sync('--apply')
+  const applied = await sync('--apply')
   assert.equal(applied.status, 0, applied.stderr)
   assert.match(applied.stdout, /SYNC-APPLIED .*\nSYNC-FRONTMATTER ready\n$/)
-  assert.match(sync().stdout, /SYNC-UNCHANGED .*\nSYNC-FRONTMATTER ready\n$/)
+  assert.match((await sync()).stdout, /SYNC-UNCHANGED .*\nSYNC-FRONTMATTER ready\n$/)
 })

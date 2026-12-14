@@ -1,23 +1,35 @@
 // 공통 지시서의 검증 줄(verify 표지) 이행을 확인한다. 저장소가 채운 검증 명령과 덧붙인 문장은 그대로 두고 표지만 붙인다.
 // 설계: docs/features/orch-onboarding/design.md 「책임과 경계」 의 sync-common 이행.
+// 프로세스를 띄우지 않는다. 판단은 함수로 부르고, --apply 는 sync-common.ts 의 main 을 inProcess 로 부른다.
+// 저장소의 git 은 메모리 가짜(modules/testkit/git-memory.ts)가 답한다. 잠금이 실제로 다른 쓰기를 막는 것은 운영체제와 modules/file-lock.ts 의 몫이라 여기서는 잠금 파일이 남지 않는지만 본다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { syncCommon, verifyCandidates, verifyCommandOf, withVerifyCommand } from './sync-common.ts'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { withRun } from '../lib/proc.ts'
+import { main, syncCommon as syncText, verifyCandidates, verifyCommandOf, withVerifyCommand } from './sync-common.ts'
 
 const TEMPLATE = fileURLToPath(new URL('../../templates/spec-common.md', import.meta.url))
-const SCRIPT = fileURLToPath(new URL('./sync-common.ts', import.meta.url))
 const template = '### 검증\n\n- 검증 명령(`{{VERIFY_CMD}}`)을 실제로 실행한다. <!-- orch-rule: verify -->\n- 다른 규칙 <!-- orch-rule: other -->\n'
 
 let repo: string
+let fake: MemoryGit
 beforeEach(() => {
   repo = mkdtempSync(join(tmpdir(), 'sync-verify-'))
   mkdirSync(join(repo, '.orch', 'specs'), { recursive: true })
+  fake = new MemoryGit()
 })
+
+// 설정을 찾으며 부르는 git 은 메모리 가짜가 답한다. 임시 폴더는 git init 전에는 저장소가 아니다
+const gitOnly = (argv: string[], opts: { cwd?: string } = {}) => {
+  if (argv[0] !== 'git') throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+  return fake.run(argv.slice(1), { cwd: opts.cwd })
+}
+const syncCommon = (...args: Parameters<typeof syncText>) => withRun(gitOnly, () => syncText(...args))
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
 test('틀의 검증 줄에 verify 표지가 있다', () => {
@@ -62,17 +74,21 @@ test('코드 예시 안의 검증 줄과 다른 표지 항목의 하위 줄은 �
   assert.deepEqual(verifyCandidates(text), [5])
 })
 
-test('--apply 는 지시서 잠금 안에서 쓰고 잠금 파일을 남기지 않는다', () => {
+test('--apply 는 지시서 잠금 안에서 쓰고 잠금 파일을 남기지 않는다', async () => {
   const file = join(repo, '.orch', 'specs', 'spec-common.md')
   writeFileSync(file, '### 검증\n\n- 검증 명령(`npm test`)을 실제로 실행한다.\n- 다른 규칙 <!-- orch-rule: other -->\n')
   const templateFile = join(repo, 'template.md')
   writeFileSync(templateFile, template)
-  spawnSync('git', ['init', '-q'], { cwd: repo })
-  const done = spawnSync(process.execPath, [SCRIPT, '--repo', repo, '--apply'], { encoding: 'utf8', env: { ...process.env, SPEC_TEMPLATE: templateFile, ORCH_DIR: '' } })
-  assert.equal(done.status, 0, done.stderr)
+  assert.equal(fake.run(['init', '-q', repo]).code, 0)
+  const done = await inProcess(() => main(['--repo', repo, '--apply']), {
+    env: { SPEC_TEMPLATE: templateFile, ORCH_DIR: '' },
+    runner: (argv, opts, refuse) => (argv[0] === 'git' ? gitOnly(argv, opts) : refuse(argv, opts)),
+  })
+  assert.deepEqual(done.spawned, [])
+  assert.equal(done.code, 0, done.stderr)
   assert.match(done.stdout, /SYNC-APPLIED/)
   assert.ok(readFileSync(file, 'utf8').includes('<!-- orch-rule: verify -->'))
-  assert.equal(spawnSync('ls', [join(repo, '.orch', 'specs')], { encoding: 'utf8' }).stdout.trim(), 'spec-common.md')
+  assert.deepEqual(readdirSync(join(repo, '.orch', 'specs')), ['spec-common.md'])
 })
 
 test('다른 문장 뒤에 이어 쓴 검증 줄과 두 겹 백틱도 후보로 찾아 명령만 읽고 바꾼다', () => {

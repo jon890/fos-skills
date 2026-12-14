@@ -1,43 +1,63 @@
-// spec-lint.ts 를 실제 git 저장소와 지시서 파일로 본다.
-// 대부분은 같은 프로세스에서 main 을 부르고 추천 1등은 고정값(없음)으로 둔다. 실제 프로세스와 실제 추천 조회는 따로 표시한 몇 사례만 본다.
+// spec-lint.ts 를 저장소와 지시서 파일로 본다. 프로세스를 띄우지 않는다.
+//   main 과 lintSpecs 를 같은 프로세스에서 부른다. 제품 코드가 부르는 git 은 메모리 가짜(modules/testkit/git-memory.ts)가 답한다.
+//     저장소 파일은 디스크에 쓰고 색인과 커밋, 참조는 가짜에 둔다. 다른 명령은 거절하고 기록해, 몰래 띄우지 않았는지 본다.
+//   추천 1등은 고정값(없음)으로 둔다. 실제 조회의 계산은 routing-recommend.ts 의 main 을 함수로 불러 그 출력을 recommendTop 으로 읽어 넘긴다.
+//     조회를 시간 제한이 있는 자식 프로세스로 띄우는 것(liveRecommend)은 운영체제의 동작이라 보지 않는다.
+//   짧은 출력(ORCH_OUTPUT=short)은 in-process.ts 의 inProcess 로 진입 신호를 다시 읽혀 본다.
+//   진입점(bin/orch.ts)이 `orch spec lint` 를 spec-lint.ts 로 푸는지 함수로 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
+import { withGitExec } from '../../../../modules/kit/git-exec.ts'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { main as orch } from '../../bin/orch.ts'
+import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
 import { orchDir } from '../lib/paths.ts'
+import { withRun, type RunOptions, type RunResult } from '../lib/proc.ts'
 import { branchesOf } from '../lib/spec/spec.ts'
 import { ruleBodies } from '../lib/spec/common-rules.ts'
 import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
 import { prDecisionOf } from '../lib/spec/completion.ts'
 import { FINISH_STAGE_HINT } from '../core/board-find.ts'
 import { GROUPS } from '../lib/commands.ts'
-import { fixedRecommend, lintSpecs, main, renderFinding, SCRIPT_BASE_DIRS, scriptFolderOutsideRule, type Recommend } from './spec-lint.ts'
+import { main as recommendMain } from '../routing/routing-recommend.ts'
+import { fixedRecommend, lintSpecs, main, recommendTop, renderFinding, SCRIPT_BASE_DIRS, scriptFolderOutsideRule, type Recommend } from './spec-lint.ts'
 
-const SCRIPT = fileURLToPath(new URL('./spec-lint.ts', import.meta.url))
 const TEMPLATE = fileURLToPath(new URL('../../templates/spec-common.md', import.meta.url))
-// 로컬의 전역 git 설정이 결과를 바꾸지 않게 하고, CI 에 없는 작성자 설정을 채운다.
-const ENV: NodeJS.ProcessEnv = {
-  ...process.env,
-  ...GIT_ISOLATION,
-  GIT_AUTHOR_NAME: 't',
-  GIT_AUTHOR_EMAIL: 't@t',
-  GIT_COMMITTER_NAME: 't',
-  GIT_COMMITTER_EMAIL: 't@t',
-}
+const ENV: NodeJS.ProcessEnv = { ...process.env }
 
 let tmp: string
 let repo: string
 let specs: string
+let fake: MemoryGit
+// 제품 코드가 git 말고 띄우려 한 명령. 테스트마다 비어 있어야 한다
+let spawned: string[][]
 
+// 테스트의 git 준비. 메모리 가짜에 부르고 실패하면 멈춘다
 function git(...args: string[]): string {
-  const done = spawnSync('git', args, { env: ENV, encoding: 'utf8' })
-  assert.equal(done.status, 0, `git ${args.join(' ')} 실패: ${done.stderr}`)
+  const done = fake.run(args)
+  assert.equal(done.code, 0, `git ${args.join(' ')} 실패: ${done.stderr}`)
   return done.stdout.trim()
+}
+
+// 제품 코드가 부르는 git 을 메모리 가짜로 돌린다. lib/proc.ts 의 run 과 보드 위치를 찾는 modules/kit/git-exec.ts 를 함께 바꾼다
+function withFake<T>(action: () => T): T {
+  return withGitExec(
+    (args, opts) => fake.run(args, { cwd: opts.cwd }),
+    () => withRun(runner, action),
+  )
+}
+
+// 제품 코드의 run 을 대신한다. git 은 메모리 가짜가 답하고, 다른 명령은 거절하고 기록한다
+function runner(argv: string[], opts: RunOptions = {}): RunResult {
+  if (argv[0] === 'git') return fake.run(argv.slice(1), { cwd: opts.cwd })
+  spawned.push(argv)
+  return { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false }
 }
 
 function write(file: string, body: string): string {
@@ -59,17 +79,34 @@ beforeEach(() => {
     'docs/ui.md': '# UI\n',
   }
   for (const [name, body] of Object.entries(files)) write(join(repo, name), body)
+  fake = new MemoryGit()
+  spawned = []
   git('init', '-q', repo)
   git('-C', repo, 'add', '-A')
   specs = join(tmp, 'specs')
   mkdirSync(specs)
 })
 
-afterEach(() => rmSync(tmp, { recursive: true, force: true }))
+afterEach(() => {
+  rmSync(tmp, { recursive: true, force: true })
+  assert.deepEqual(spawned, [], '검사는 git 말고 다른 명령을 띄우지 않는다')
+})
 
 // 제목 경고와 선택, 루프 발견이 다른 검사의 출력에 섞이지 않게 끝에 제목 줄과 선택 줄, 할 일 절을 둔다. 줄 번호는 그대로다
 const SELECTED = 'worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: CI 리뷰가 Claude 다.'
 const NO_LOOP = '## 할 일\n루프 없이: 테스트 지시서다'
+
+// 진입점 확인은 파일 앞쪽에 둔다. check-subcommand-tests.ts 의 문자열 판독이 뒤쪽의 백틱 든 정규식에서 길을 잃어 그 뒤의 호출을 세지 못한다
+describe('진입점', () => {
+  test('orch spec lint 는 spec-lint.ts 를 받은 인자로 부른다', async () => {
+    const r = await throughEntry((start) => orch(['spec', 'lint', '--repo', repo, '--check-overlay'], start), tmp)
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(
+      r.started.map((s) => [s.script, s.args]),
+      [['spec/spec-lint.ts', ['--repo', repo, '--check-overlay']]],
+    )
+  })
+})
 
 test('자동 진행 단계에서 항목 id가 빠졌거나 번호가 틀리면 실행 지시서를 거절한다', () => {
   for (const header of ['자동 진행 단계: 2', '보드 항목 id: a\n자동 진행 단계: zero']) {
@@ -109,12 +146,6 @@ function overlay(text: string): string {
 // 줄 형식 지시서마다 나오는 전환 경고 줄. 그 경고를 보는 테스트만 raw 로 받고, 나머지는 이 줄을 빼고 비교한다
 const TRANSITION = /^\S+:1: 전환: 줄 형식 지시서는 계속 읽는다\. 새 지시서는 YAML 프론트매터를 쓴다\n/gm
 
-// 실제 프로세스로 CLI 를 띄운다. 추천은 --recommended 가 없으면 실제로 조회한다
-function spawnLint(args: string[], extra?: NodeJS.ProcessEnv): { code: number | null; stdout: string; stderr: string } {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], { env: { ...ENV, ...extra }, encoding: 'utf8' })
-  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
-}
-
 // 환경 변수를 ENV 와 extra 로 바꾼 채 fn 을 부르고 되돌린다. 검사가 띄우는 git 도 이 환경을 받는다
 function withEnv<T>(extra: NodeJS.ProcessEnv | undefined, fn: () => T): T {
   const saved = { ...process.env }
@@ -142,7 +173,7 @@ function runInProcess(args: string[], extra?: NodeJS.ProcessEnv, recommend: Reco
     return true
   }) as typeof process.stderr.write
   try {
-    return { code: withEnv(extra, () => main(args, recommend)), stdout, stderr }
+    return { code: withEnv(extra, () => withFake(() => main(args, recommend))), stdout, stderr }
   } finally {
     process.stdout.write = write.out
     process.stderr.write = write.err
@@ -273,11 +304,16 @@ describe('지시서 검사', () => {
     assert.match(r.stdout, /spec-net\.md:1: 겹침: `src\/net\/\*\*` 와 spec-retry\.md 의 `src\/net\/retry\.ts`/)
   })
 
-  test('짧은 출력은 막을 발견에 SPEC-ERROR 를 붙인다(실제 프로세스)', () => {
+  test('짧은 출력은 막을 발견에 SPEC-ERROR 를 붙인다', async () => {
     const a = spec('spec-net', '담당: `src/net/**`\n')
     const b = spec('spec-retry', '- 담당: `src/net/retry.ts`\n')
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, a, b], { env: { ...ENV, ORCH_OUTPUT: 'short' }, encoding: 'utf8' })
-    assert.equal(done.status, 1, done.stdout)
+    // 진입 신호(ORCH_OUTPUT)는 모듈을 읽을 때 정해지므로 inProcess 가 호출마다 다시 읽힌다
+    const done = await inProcess(() => withGitExec(fake.exec, () => main(['--repo', repo, a, b], fixedRecommend(null))), {
+      env: { ORCH_OUTPUT: 'short' },
+      runner: (argv, opts, refuse) => (argv[0] === 'git' ? fake.run(argv.slice(1), { cwd: opts.cwd }) : refuse(argv, opts)),
+    })
+    assert.deepEqual(done.spawned, [])
+    assert.equal(done.code, 1, done.stdout)
     assert.match(done.stdout, /^SPEC-ERROR .*spec-net\.md:1: 겹침: /m)
     assert.ok(
       done.stdout
@@ -519,7 +555,15 @@ describe('지시서 검사', () => {
     ]) {
       assert.ok(badRun.stdout.includes(`인계: \`${shown}\` 는 orch 루트 밖에 있다`), badRun.stdout)
     }
-    assert.ok(badRun.stdout.includes(`${join(orchDir(repo), 'from-workers')}/`), badRun.stdout)
+    assert.ok(
+      badRun.stdout.includes(
+        `${join(
+          withFake(() => orchDir(repo)),
+          'from-workers',
+        )}/`,
+      ),
+      badRun.stdout,
+    )
     assert.equal(count(badRun.stdout, '인계:'), 5, badRun.stdout)
 
     const good = spec(
@@ -614,28 +658,31 @@ describe('지시서 검사', () => {
   test('옛 handoff/ 경로는 접두와 꼴에 상관없이 오류이고 from-workers/ 의 같은 꼴을 안내한다', () => {
     const r = lint([spec('spec-old', '본문은 `$(orch paths root)/handoff/pending/old/body.md` 에 두고 짧게는 `handoff/pr-3/x.md` 다')])
     assert.equal(r.code, 1, r.stdout)
-    const fromWorkers = join(orchDir(repo), 'from-workers')
+    const fromWorkers = join(
+      withFake(() => orchDir(repo)),
+      'from-workers',
+    )
     assert.ok(r.stdout.includes(`인계: \`handoff/pending/old/body.md\` 는 옛 자리라 아무도 읽지 않는다. worker 가 돌려줄 파일은 \`${fromWorkers}/pending/old/body.md\` 에 둔다`), r.stdout)
     assert.equal(count(r.stdout, '옛 자리라'), 2, r.stdout)
   })
 
   test('옛 경로를 옮긴 대응이 있고 그 파일이 남아 있으면 코디네이터 입력으로 보고 지시서 첨부 자리를 안내한다', () => {
-    const orch = orchDir(repo)
-    const moved = write(join(orch, 'from-workers', 'pending', 'other', 'audit.md'), '감사 표')
-    write(join(orch, 'state', 'from-workers-moves.json'), JSON.stringify({ migratedAt: 'x', moves: [{ from: join(orch, 'handoff', 'pending', 'other', 'audit.md'), to: moved, at: 'x' }] }))
+    const root = withFake(() => orchDir(repo))
+    const moved = write(join(root, 'from-workers', 'pending', 'other', 'audit.md'), '감사 표')
+    write(join(root, 'state', 'from-workers-moves.json'), JSON.stringify({ migratedAt: 'x', moves: [{ from: join(root, 'handoff', 'pending', 'other', 'audit.md'), to: moved, at: 'x' }] }))
     const r = lint([spec('spec-audit', '감사 표는 `.orch/handoff/pending/other/audit.md` 를 읽는다')])
     assert.equal(r.code, 1, r.stdout)
-    assert.ok(r.stdout.includes(`옮긴 곳 \`${moved}\` 은 코디네이터 입력이라 \`${join(orch, 'specs', 'audit')}/\` 에 둔다`), r.stdout)
+    assert.ok(r.stdout.includes(`옮긴 곳 \`${moved}\` 은 코디네이터 입력이라 \`${join(root, 'specs', 'audit')}/\` 에 둔다`), r.stdout)
   })
 
   test('이미 있는 from-workers/ 파일을 자기 반환 자리 밖에서 가리키면 코디네이터 입력이라 오류이고 자기 자리와 재개 절은 통과한다', () => {
-    const orch = orchDir(repo)
-    write(join(orch, 'from-workers', 'pending', 'other', 'audit.md'), '감사 표')
-    write(join(orch, 'from-workers', 'pending', 'fake', 'result.md'), '앞 worker 결과')
+    const root = withFake(() => orchDir(repo))
+    write(join(root, 'from-workers', 'pending', 'other', 'audit.md'), '감사 표')
+    write(join(root, 'from-workers', 'pending', 'fake', 'result.md'), '앞 worker 결과')
     const input = lint([spec('spec-input', '감사 표는 `.orch/from-workers/pending/other/audit.md` 를 읽는다')])
     assert.equal(input.code, 1, input.stdout)
     assert.ok(
-      input.stdout.includes(`인계: \`from-workers/pending/other/audit.md\` 는 이미 있는 파일이라 코디네이터 입력으로 본다. worker 에게 줄 입력은 \`${join(orch, 'specs', 'input')}/\` 에 두고`),
+      input.stdout.includes(`인계: \`from-workers/pending/other/audit.md\` 는 이미 있는 파일이라 코디네이터 입력으로 본다. worker 에게 줄 입력은 \`${join(root, 'specs', 'input')}/\` 에 두고`),
       input.stdout,
     )
     // 브랜치 feat/fake 의 워크트리 이름(fake)이 자기 반환 자리다
@@ -1918,7 +1965,7 @@ test('추천: 같은 계열에서 한 세대 이전 모델을 고르면 이유�
   assert.match(r.stdout, /1등은 `codex gpt-6\.2-sol low`.*고른 `codex gpt-6\.1-sol low`/)
 })
 
-test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있어도 행 안의 1등을 권한다(실제 프로세스)', () => {
+test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있어도 행 안의 1등을 권한다', async () => {
   const root = join(tmp, 'records')
   const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
   const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
@@ -1943,15 +1990,28 @@ test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있�
   const rows = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, opus, 2), record(pr + 6, sonnet, 1)])
   write(join(root, '.orch', 'state', 'routing-log.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
   const file = spec('recommend-live', '보드 항목 없음: 테스트')
-  // 한도 판독이 실제 계정을 읽지 않게 Orca 와 Grok 실행 파일을 없는 경로로 둔다(한도 모름은 쓸 수 있는 후보다)
-  const r = spawnLint(['--repo', repo, file], {
-    ORCH_DASHBOARD_REPOS: root,
-    ORCA: join(tmp, 'no-orca'),
-    GROK_BIN: join(tmp, 'no-grok'),
-    HOME: tmp,
-    ORCA_CLAUDE_PROFILES: join(tmp, 'profiles'),
-    ORCA_CODEX_ACCOUNTS: join(tmp, 'codex'),
+  // liveRecommend 가 자식으로 띄우는 `orch routing recommend --json` 을 함수로 부른다. 그 출력을 recommendTop 으로 읽어 넘긴다.
+  // 한도 판독이 실제 계정을 읽지 않게 Orca 와 Grok 실행 파일을 없는 경로로 둔다(한도 모름은 쓸 수 있는 후보다). 띄우려 한 명령은 거절된다
+  const looked = await inProcess(() => withGitExec(fake.exec, () => recommendMain(['--row', 'impl-planned', '--json'])), {
+    cwd: repo,
+    env: {
+      ORCH_DASHBOARD_REPOS: root,
+      ORCA: join(tmp, 'no-orca'),
+      GROK_BIN: join(tmp, 'no-grok'),
+      HOME: tmp,
+      ORCA_CLAUDE_PROFILES: join(tmp, 'profiles'),
+      ORCA_CODEX_ACCOUNTS: join(tmp, 'codex'),
+    },
+    runner: (argv, opts, refuse) => (argv[0] === 'git' ? fake.run(argv.slice(1), { cwd: opts.cwd }) : refuse(argv, opts)),
   })
+  assert.equal(looked.code, 0, looked.stderr)
+  const top = recommendTop(looked.stdout)
+  const asked: string[] = []
+  const r = runInProcess(['--repo', repo, file], undefined, (root, row) => {
+    asked.push(`${root} ${row}`)
+    return top
+  })
+  assert.deepEqual(asked, [`${repo} impl-planned`])
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /추천: 행 impl-planned 의 1등은 `claude claude-opus-5-5 medium` 다/)
 })
@@ -1971,7 +2031,7 @@ describe('발견 목록(lintSpecs)', () => {
       asked.push(`${root} ${row}`)
       return { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
     }
-    const findings = withEnv(undefined, () => lintSpecs({ repo, specs: [a, b], recommend }))
+    const findings = withEnv(undefined, () => withFake(() => lintSpecs({ repo, specs: [a, b], recommend })))
     const overlap = findings.find((f) => f.kind === '겹침')
     assert.deepEqual(overlap && { ...overlap, text: undefined }, { kind: '겹침', blocking: true, file: 'spec-net.md', line: 1, text: undefined }, JSON.stringify(findings))
     const recommends = findings.filter((f) => f.kind === '추천')
@@ -1984,15 +2044,29 @@ describe('발견 목록(lintSpecs)', () => {
     assert.ok(findings.findIndex((f) => !f.blocking) > findings.findIndex((f) => f.blocking), '막을 발견이 경고보다 앞이다')
   })
 
-  test('--json 은 발견 줄과 같은 발견을 목록으로 내고 요약과 종료 코드는 그대로다(실제 프로세스)', () => {
+  test('--json 은 발견 줄과 같은 발견을 목록으로 내고 요약과 종료 코드는 그대로다', () => {
     const a = spec('spec-net', '담당: `src/net/**`\n')
     const b = spec('spec-retry', '- 담당: `src/net/retry.ts`\n')
     const args = ['--repo', repo, '--recommended', 'none', a, b]
-    const lines = spawnLint(args)
-    const json = spawnLint([...args, '--json'])
+    const lines = runInProcess(args)
+    const json = runInProcess([...args, '--json'])
     assert.equal(json.code, lines.code)
     assert.equal(json.stderr, lines.stderr)
     const { findings } = JSON.parse(json.stdout) as { findings: Parameters<typeof renderFinding>[0][] }
     assert.equal(findings.map(renderFinding).join('\n') + '\n', lines.stdout)
+  })
+})
+
+describe('추천 1등 읽기(recommendTop)', () => {
+  test('routing recommend --json 출력의 top 을 읽고, 없거나 읽지 못하면 null 이다', () => {
+    assert.deepEqual(recommendTop(JSON.stringify({ top: { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' } })), {
+      agent: 'claude',
+      model: 'claude-opus-5-5',
+      effort: 'medium',
+    })
+    assert.deepEqual(recommendTop(JSON.stringify({ top: { agent: 'codex', model: 'gpt-6.1-sol' } })), { agent: 'codex', model: 'gpt-6.1-sol', effort: null })
+    assert.equal(recommendTop(JSON.stringify({ top: null })), null)
+    assert.equal(recommendTop(JSON.stringify({ top: { agent: 'claude' } })), null)
+    assert.equal(recommendTop('ROUTING-RECOMMEND-TOP row=x none'), null)
   })
 })
