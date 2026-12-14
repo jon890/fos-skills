@@ -12,7 +12,7 @@ node scripts/run-tests.ts skills/orch/scripts/board/board-edit.spec.ts
 ```
 
 - 기록이 없을 때: `node --test` 를 파일 하나씩 돌려 `duration_ms` 를 본다.
-- 확인 세기: `node scripts/test-runner/check-subcommand-tests.ts` 를 쓴다(`checks.md`).
+- 확인 세기: `node scripts/test-runner/check-subcommand-tests.ts` 를 쓴다(`checks.md`). 새 테스트가 프로세스를 띄우지 않는지는 CI 의 `check-no-process-tests` 가 본다.
 
 ## Gradle
 

@@ -64,6 +64,17 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 | 동시 수 낮추기 | `node scripts/run-tests.ts --concurrency 4` | 기본은 CPU 수 이하, 최대 8이에요. worker 여럿이 함께 검증할 때 낮춰요 |
 | 오래 걸릴 때 | `--background` 로 띄우고 `--wait` 로 기다리기 | 한 번의 `--wait` 는 Bash 도구의 600초 안에 끝나요 |
 
+### 테스트에서 프로세스를 띄우지 않기
+
+테스트는 자식 프로세스를 띄우지 않아요(test-speed 스펙 DECISION20, 2026-12-14). 남은 프로세스가 CPU 를 오래 쓰거나, 이 맥의 환경 변수가 테스트로 새는 일을 막으려는 거예요.
+
+- 판단은 함수로 직접 불러요. GitHub 와 git 은 메모리 가짜로 대신해요.
+- 프로세스 교체, 잠금 다툼, 종료 신호처럼 운영체제가 맡는 동작은 그렇게 동작한다고 봐요. 우리 코드의 판단만 함수로 뽑아 테스트해요.
+- orch 하위 명령의 실행 경로는 진입점이 그 하위 명령을 함수로 찾아 부르는 확인으로 지켜요. 하위 명령마다 하나씩 있는지는 `scripts/test-runner/check-subcommand-tests.ts` 가 세요.
+- `scripts/test-runner/check-no-process-tests.ts` 가 테스트 파일과 테스트 도우미를 검사해요. CI 에서도 돌아요. 지금 프로세스를 띄우는 파일은 `scripts/test-runner/no-process-allowlist.txt` 에 있고, 이 목록은 줄기만 해요.
+  - 목록에 없는 파일이 프로세스를 띄우면 `NEW` 로 실패해요.
+  - 목록의 파일을 옮겨 더는 띄우지 않으면 `STALE` 로 실패해요. `--prune` 으로 목록에서 빼요.
+
 ### orch 테스트 자리
 
 orch 테스트는 확인하는 스크립트 바로 옆에 `<이름>.spec.ts` 로 둬요. 스크립트를 고칠 때 볼 테스트가 같은 폴더에 있게 하려는 거예요. 경로는 `skills/orch/` 기준이에요.
@@ -72,7 +83,7 @@ orch 테스트는 확인하는 스크립트 바로 옆에 `<이름>.spec.ts` 로
 | --- | --- |
 | 스크립트 하나를 확인하는 테스트 | 그 스크립트와 같은 폴더(`scripts/core/config.ts` 의 테스트는 `scripts/core/config.spec.ts`) |
 | 여러 스크립트를 다루는 테스트 | 테스트 이름과 앞 낱말이 가장 많이 겹치는 스크립트 옆. 겹치는 것이 없으면 가장 많이 가리킨 폴더 |
-| 진입점으로 명령 하나를 띄우는 테스트 | 그 명령 스크립트 옆(`board-edit.spec.ts` 는 `scripts/board/`) |
+| 진입점으로 명령 하나를 부르는 테스트 | 그 명령 스크립트 옆(`board-edit.spec.ts` 는 `scripts/board/`) |
 | 훅 테스트 | `hooks/` 의 훅 스크립트 옆 |
 | 폴더 구조, 문서와 코드의 대조, 금지 import 처럼 대상이 하나가 아닌 검사 | `tests/structure/` |
 | 진입점과 실행기 자체, 여러 명령을 한 번에 도는 고정 입력 기록 | `tests/cli/` |
@@ -140,7 +151,8 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 | `scripts/repo-checks/runtime-policy.ts` | 남은 Python 과 셸 파일, 허용한 JS 진입을 `scripts/repo-checks/runtime-policy.json` 과 대조해 새 파일을 막아요. 새 스크립트는 TypeScript 로 써요([ADR-025](adr/025-script-runtime-typescript.md)) |
 | `scripts/repo-checks/test-plugin-install.ts` | 격리된 설정 폴더에서 플러그인 설치를 테스트해요 |
 | `scripts/release/check-skill-docs.ts` | 스킬 README 와 CHANGELOG, 변경 이력 조각이 아래 "스킬 README" 와 "버전과 변경 이력" 절의 형식을 따르는지 검사해요 |
-| `scripts/test-runner/check-subcommand-tests.ts` | orch 하위 명령마다 명령 전체를 자식 프로세스로 띄우는 테스트가 있는지 세고, 0 개인 하위 명령을 내요. `test-speed` 스킬이 테스트를 가볍게 한 뒤 확인에 써요 |
+| `scripts/test-runner/check-subcommand-tests.ts` | orch 하위 명령마다 진입점을 함수로 불러 확인하는 테스트가 있는지 세요. 옮기는 중인 자식 프로세스 확인도 함께 세고, 확인이 0 개인 하위 명령을 내요. `test-speed` 스킬이 테스트를 가볍게 한 뒤 확인에 써요 |
+| `scripts/test-runner/check-no-process-tests.ts` | 테스트 파일과 테스트 도우미가 자식 프로세스를 띄우는지 검사하고 허용 목록과 대조해요. 사용법은 위 "테스트에서 프로세스를 띄우지 않기" 에 있어요 |
 | `scripts/release/skill_changes.ts` | 변경 이력 조각의 이름과 내용 규칙, 조각으로 스킬 버전과 CHANGELOG 를 올리는 코드예요. 검사기와 `bump-plugin-version.ts` 가 같이 써요 |
 | `scripts/release/bump-skill-minor.ts` | 호환성 변경으로 스킬의 minor 를 직접 올려요. 기본은 미리보기이며 `--apply` 로 써요 |
 | `scripts/docs/render-development-loop.ts` | 루트 README 의 Mermaid 원본으로 손그림 SVG 를 다시 그려요 |
