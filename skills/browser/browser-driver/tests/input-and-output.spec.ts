@@ -5,8 +5,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { join } from 'node:path'
-import { egoOut, MARKER, NOTICE, write, type T } from './helpers.ts'
-import { FunctionBox as Box } from './function-box.ts'
+import { Box, egoOut, MARKER, NOTICE, write, type T } from './helpers.ts'
 
 function ego(t: T, stdout = '') {
   const box = new Box(t)
