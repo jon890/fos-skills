@@ -5,7 +5,7 @@
 
 ## 공유 캐시
 
-orch 의 gh 실행은 `scripts/lib/github/gh.ts` 를 거친다. 같은 인자의 읽기 조회 결과를 orch 작업 폴더의
+orch 의 gh 실행은 `scripts/lib/github/gh.ts` 를 거친다. PR 과 이슈 조회는 그 위의 GitHub 포트(`lib/github/port.ts`)가 같은 인자로 이 함수를 부르므로 캐시와 예산 규칙이 그대로 적용된다. 같은 인자의 읽기 조회 결과를 orch 작업 폴더의
 `state/gh/cache/` 에 저장한다. 같은 저장소의 워크트리와 프로세스가 잠금과 응답 파일을 함께 쓴다.
 호스트, 저장소, 실행 파일과 인자가 다르면 다른 키다. PR 번호를 생략한 조회는 작업 폴더도 구분한다.
 
