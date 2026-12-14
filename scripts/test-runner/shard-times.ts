@@ -4,7 +4,7 @@
 // 기록이 없는 파일(새 테스트)은 기록된 시간의 중앙값으로 친다. 시간 파일이 없거나 깨졌으면 모든 파일을 같은 시간으로 쳐 개수로 나눈다.
 //
 // 시간 파일 갱신: node scripts/test-runner/shard-times.ts [--runs N]
-//   main 에서 성공한 최근 N 회(기본 5) CI 실행의 test-times-* artifact(summary.txt)를 gh 로 받아 파일마다 중앙값을 쓴다.
+//   main 에서 성공한 최근 N 회(기본 3) CI 실행의 test-times-* artifact(summary.txt)를 gh 로 받아 파일마다 중앙값을 쓴다.
 //   테스트를 옮겨 파일 시간이 크게 바뀌면 같은 PR 이나 뒤 PR 에서 돌려 커밋한다. 낡아도 몫이 덜 고르게 될 뿐 빠지는 파일은 없다.
 //
 // 종료 코드: 0 썼다, 1 gh 조회나 다운로드가 실패했거나 기록을 하나도 읽지 못했다, 2 사용법 오류
@@ -17,7 +17,9 @@ import { isMainModule } from '../lib/is-main.ts'
 import { TEST_FILE } from './test-select.ts'
 
 export const SHARD_TIMES = 'scripts/test-runner/shard-times.json'
-const DEFAULT_RUNS = 5
+// 테스트를 옮기면 그 파일 시간이 한 번에 크게 준다. 5회 중앙값은 옮긴 뒤 3회가 쌓일 때까지 옛 값을 내 갈래 파일 시간 합이 928초와 1368초로 벌어졌다(#1175 첫 CI).
+// 3회면 실행 한 번이 튀어도 버티면서 옮긴 뒤 2회면 새 값을 낸다
+const DEFAULT_RUNS = 3
 
 export type Times = Record<string, number>
 
