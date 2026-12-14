@@ -1,12 +1,13 @@
 // content-preview 명령 경계 테스트의 공용 helper. 임시 폴더, 명령 실행, 가짜 실행 파일을 둔다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다. 실제 브라우저와 드라이버에는 닿지 않는다.
+// 명령은 프로세스를 띄우지 않고 inproc.ts 로 main 을 부른다. node 밖 명령은 아래 가짜가 받는다.
 
-import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, appendFileSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import { runInProcess, type CommandCall, type Commands, type Result } from './inproc.ts'
 
-export type Result = { code: number | null; stdout: string; stderr: string }
+export type { Result } from './inproc.ts'
 type T = { after(fn: () => void): void }
 
 export const SKILL_DIR = join(import.meta.dirname, '..')
@@ -22,11 +23,11 @@ export function tempDir(prefix: string, t?: T): string {
   return dir
 }
 
-export function run(argv: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string } = {}): Result {
+// commands 를 주지 않으면 linkFake 와 placeFake 로 놓은 가짜를 PATH 와 경로로 찾는다
+export function run(argv: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string; commands?: Commands } = {}): Result {
   const env = { ...(opts.env ?? process.env) }
   delete env.NODE_TEST_CONTEXT
-  const done = spawnSync(argv[0], argv.slice(1), { cwd: opts.cwd, env, input: opts.input, encoding: 'utf8' })
-  return { code: done.status, stdout: done.stdout ?? '', stderr: done.stderr ?? '' }
+  return runInProcess(argv, { cwd: opts.cwd ?? process.cwd(), env, input: opts.input, commands: opts.commands ?? fakeCommands() })
 }
 
 export function write(path: string, text: string, mode = 0o644): string {
@@ -36,58 +37,94 @@ export function write(path: string, text: string, mode = 0o644): string {
   return path
 }
 
-// 가짜 실행 파일은 프로세스에서 한 번만 만들고 테스트마다 심볼릭 링크로 놓는다.
-// macOS 는 새로 만든 실행 파일을 처음 실행할 때 0.3초 안팎을 검사하는 데 쓴다. 파일을 테스트마다 만들면 그 비용이 쌓이고, 링크는 비용이 없다.
-// 동작은 파일 내용이 아니라 환경 변수로 정한다. FAKE_LOG 에 호출 기록을 남긴다.
-const FAKES: Record<string, string> = {
-  dooray: `printf '%s\\n' "$*" >> "$FAKE_LOG"
-printf '%s\\n' "$FAKE_DOORAY_JSON"
-exit "\${FAKE_DOORAY_RC:-0}"`,
-  // 호출마다 `<이름> <인자들> BD=<BROWSER_DRIVER>` 를 남기고, FAKE_<서브명령> 에 든 셸 조각을 돈다. 조각이 끝내지 않으면 종료 코드 1 이다
-  driver: `echo "$(basename "$0") $* BD=$BROWSER_DRIVER" >> "$FAKE_LOG"
-var="FAKE_$(echo "$1" | tr 'a-z-' 'A-Z_')"
-eval "$(printenv "$var")"
-exit 1`,
-  uname: `echo "$(basename "$0") $* BD=$BROWSER_DRIVER" >> "$FAKE_LOG"
-echo "\${FAKE_UNAME:-Darwin}"`,
-  open: `echo "$(basename "$0") $* BD=$BROWSER_DRIVER" >> "$FAKE_LOG"
-exit "\${OPEN_RC:-0}"`,
-  'xdg-open': `echo "$(basename "$0") $* BD=$BROWSER_DRIVER" >> "$FAKE_LOG"
-exit "\${XDG_RC:-0}"`,
+// 가짜 실행 파일. 테스트는 디스크에 실행 파일 자리(공용 빈 파일의 심볼릭 링크)를 두고, 명령을 부르면 inproc.ts 가 이 파일의 JS 가짜를 부른다.
+// 자리를 두는 것은 제품 코드가 PATH 와 실행 권한으로 후보를 고르기 때문이다. 자리의 내용은 실행되지 않는다.
+// 동작은 환경 변수로 정한다. FAKE_LOG 에 호출 기록을 남긴다.
+export type Reply = { status: number; stdout?: string }
+export type Fake = (args: string[], call: CommandCall) => Reply
+
+// 호출마다 `<이름> <인자들> BD=<BROWSER_DRIVER>` 를 남긴다. 이름은 불린 경로의 basename 이다
+function logCall(name: string, args: string[], call: CommandCall): void {
+  if (call.env.FAKE_LOG) appendFileSync(call.env.FAKE_LOG, `${basename(name)} ${args.join(' ')} BD=${call.env.BROWSER_DRIVER ?? ''}\n`)
+}
+
+const APPS: [string, string][] = [
+  ['process "Google Chrome"', 'CHROME'],
+  ['process "Microsoft Edge"', 'EDGE'],
+  ['process "Brave Browser"', 'BRAVE'],
+  ['process "Safari"', 'SAFARI'],
+]
+
+const FAKES: Record<string, (name: string) => Fake> = {
+  dooray: () => (args, call) => {
+    if (call.env.FAKE_LOG) appendFileSync(call.env.FAKE_LOG, `${args.join(' ')}\n`)
+    return { status: Number(call.env.FAKE_DOORAY_RC || 0), stdout: `${call.env.FAKE_DOORAY_JSON ?? ''}\n` }
+  },
+  uname: (name) => (args, call) => {
+    logCall(name, args, call)
+    return { status: 0, stdout: `${call.env.FAKE_UNAME || 'Darwin'}\n` }
+  },
+  open: (name) => (args, call) => {
+    logCall(name, args, call)
+    return { status: Number(call.env.OPEN_RC || 0) }
+  },
+  'xdg-open': (name) => (args, call) => {
+    logCall(name, args, call)
+    return { status: Number(call.env.XDG_RC || 0) }
+  },
   // 스크립트(stdin)를 FAKE_OSA_IN 에 모으고 앱 이름에 맞는 응답을 낸다
-  osascript: `echo "$(basename "$0") $* BD=$BROWSER_DRIVER" >> "$FAKE_LOG"
-in=$(cat)
-printf '%s\\n=====\\n' "$in" >> "$FAKE_OSA_IN"
-case "$in" in
-*'process "Google Chrome"'*) echo "\${CHROME:-absent}";;
-*'process "Microsoft Edge"'*) echo "\${EDGE:-absent}";;
-*'process "Brave Browser"'*) echo "\${BRAVE:-absent}";;
-*'process "Safari"'*) echo "\${SAFARI:-absent}";;
-*) echo absent;;
-esac`,
-  // 불린 경로와 인자를 대괄호로 묶어 stdout 에 낸다. FAKE_CAT 이 있으면 stdin 도 낸다. 종료 코드는 FAKE_RC
-  check: `printf '%s:' "$0"
-for a in "$@"; do printf '[%s]' "$a"; done
-printf '\\n'
-[ -n "$FAKE_CAT" ] && cat
-exit "\${FAKE_RC:-0}"`,
+  osascript: (name) => (args, call) => {
+    logCall(name, args, call)
+    if (call.env.FAKE_OSA_IN) appendFileSync(call.env.FAKE_OSA_IN, `${call.input}\n=====\n`)
+    const app = APPS.find(([needle]) => call.input.includes(needle))
+    return { status: 0, stdout: `${(app && call.env[app[1]]) || 'absent'}\n` }
+  },
 }
 
-const made: Record<string, string> = {}
-function shared(kind: string): string {
-  return (made[kind] ??= write(join(sharedDir(), kind), `#!/bin/sh\n${FAKES[kind]}\n`, 0o755))
-}
-let sharedRoot: string | undefined
-function sharedDir(): string {
-  return (sharedRoot ??= tempDir('content-preview-fakes-'))
+// 자리 파일은 프로세스에서 한 번만 만들고 자리마다 심볼릭 링크로 놓는다
+let placeholder: string | undefined
+function placeholderFile(): string {
+  return (placeholder ??= write(join(tempDir('content-preview-fakes-'), 'fake'), '#!/bin/sh\nexit 0\n', 0o755))
 }
 
-// path 에 가짜 실행 파일(kind: driver, uname, open, xdg-open, osascript, check)의 링크를 놓는다. 이미 있으면 바꾼다
+// 경로로 정한 가짜(드라이버, 가짜 check.ts). 경로 그대로 찾는다
+const byPath = new Map<string, Fake>()
+
+// path 에 가짜 실행 파일(kind: uname, open, xdg-open, osascript, dooray)의 자리를 놓는다. 이미 있으면 바꾼다. PATH 의 이름으로 찾는다
 export function linkFake(path: string, kind: keyof typeof FAKES): string {
+  return placeFake(path, FAKES[kind](path))
+}
+
+// path 에 handler 로 답하는 가짜의 자리를 놓는다. 경로 그대로 찾는다(드라이버, node 로 부르는 가짜 check.ts)
+export function placeFake(path: string, handler: Fake): string {
   mkdirSync(dirname(path), { recursive: true })
   rmSync(path, { force: true })
-  symlinkSync(shared(kind), path)
+  symlinkSync(placeholderFile(), path)
+  byPath.set(path, handler)
   return path
+}
+
+const isExecutable = (path: string) => {
+  try {
+    accessSync(path, constants.X_OK)
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+// 실제 실행처럼 이름은 env.PATH 에서 실행 권한이 있는 첫 파일을 찾는다. 찾은 파일이 가짜 자리가 아니면(시스템 명령) 띄우지 못한 것으로 본다.
+// 경로는 그 자리의 가짜를 부른다. extra 는 이름으로 먼저 찾는 가짜다(git 처럼 테스트가 답을 정하는 명령)
+export function fakeCommands(extra: Record<string, Fake> = {}): Commands {
+  return (command, env) => {
+    if (extra[command]) return extra[command]
+    if (command.includes('/')) return existsSync(command) ? byPath.get(command) : undefined
+    for (const dir of (env.PATH ?? '').split(':')) {
+      const found = join(dir || '.', command)
+      if (isExecutable(found)) return byPath.get(found)
+    }
+    return undefined
+  }
 }
 
 export function lines(file: string): string[] {
@@ -100,23 +137,4 @@ export function copyScripts(root: string): string {
   const dest = join(root, 'skills', 'content-preview', 'scripts')
   cpSync(SCRIPTS_DIR, dest, { recursive: true, filter: (src) => !src.includes('__pycache__') })
   return dest
-}
-
-// 실제 python3 실행 파일. 옛 셸 구현이 설정 파일을 읽을 때 쓴다. 없으면 null
-let python: string | null | undefined
-export function realPython(): string | null {
-  if (python === undefined) {
-    const done = spawnSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' })
-    python = done.status === 0 ? done.stdout.trim() : null
-  }
-  return python
-}
-
-export function linkTools(bin: string, names: string[]): void {
-  for (const name of names) {
-    const found = spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim()
-    if (!found) continue
-    const target = name === 'python3' ? (realPython() ?? found) : found
-    symlinkSync(target, join(bin, name))
-  }
 }

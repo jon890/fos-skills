@@ -812,6 +812,17 @@ describe('handoff-cleanup', () => {
       assert.match(r.stdout, /옮김 \.orch\/from-workers\/old-reply\.md/)
     })
 
+    test('옮기지 않은 지식 파일이 있는 from-workers/knowledge 는 오래돼도 남기고, 옮김 기록이 깨졌으면 경고하고 지금 규칙대로 옮긴다', () => {
+      const note = make('.orch/from-workers/knowledge/deploy.md', '배포 절차\n', 9)
+      age(join(orch, 'from-workers/knowledge'), 9)
+      ok(['--apply'], { FAKE_RUN_TASKS: '{}' })
+      assert.equal(existsSync(note), true)
+      make('.orch/state/knowledge-harvest.json', '{깨짐', 0)
+      const r = ok(['--apply'], { FAKE_RUN_TASKS: '{}' })
+      assert.match(r.stderr, /지식 파일 옮김 기록을 읽지 못해/)
+      assert.equal(existsSync(note), false)
+    })
+
     test('이름에 PR 번호가 든 파일과 폴더는 그 PR 이 머지되거나 닫히면 기한 없이 옮긴다', () => {
       const review = make('.orch/from-workers/pr-565-review-3n09s8zy/out.md', '리뷰')
       const reviewPr = make('.orch/from-workers/review-pr-561-Zd4Ck9/A.diff', 'diff')

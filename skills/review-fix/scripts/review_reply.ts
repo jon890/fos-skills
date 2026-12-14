@@ -10,6 +10,8 @@
 //   3. 스레드마다 `addPullRequestReviewThreadReply` 에 그 리뷰 ID 를 넘긴다
 //   4. `submitPullRequestReview(event: COMMENT)` 를 한 번 부른다
 //   5. `--resolve` 면 스레드를 resolve 한다. resolve 는 리뷰를 만들지 않아 알림이 가지 않는다
+//      수정 커밋(`--fix-commit`)이 있으면 그 커밋이 원격 PR head 에 들어갔는지 먼저 확인한다.
+//      고치지 않고 닫는 회신(`--no-fix`)은 커밋을 확인하지 않는다. 고치지 않은 근거는 회신 본문에 적는다
 //
 // 3이나 4에서 실패하면, 이번에 만든 pending 리뷰는 지워 남기지 않는다. 다시 돌리면 처음부터 단다.
 // 원래 있던 pending 리뷰는 사용자가 쓰던 것일 수 있어 지우지 않는다. 다시 돌리면 이미 붙은 답글을 건너뛰고 이어서 낸다.
@@ -31,7 +33,8 @@ type Json = any
 
 export type Gh = (args: string[]) => [number, string, string]
 export type Entry = { tid: string; body: string }
-export type Options = { pr?: number; host: string; repo?: string; fixCommit?: string; dryRun: boolean; withPending?: boolean }
+// fixCommit 이나 noFix 가 있으면 회신 뒤 스레드를 resolve 한다. noFix 는 고치지 않고 근거를 회신해 닫는 경우다
+export type Options = { pr?: number; host: string; repo?: string; fixCommit?: string; noFix?: boolean; dryRun: boolean; withPending?: boolean }
 export const COMMIT_SHA = /^[0-9a-f]{40}$/i
 
 const THREAD_QUERY = `
@@ -266,7 +269,7 @@ export function replyAsReview(gh: Gh, entries: Entry[], opts: Options): number {
     // 원래 있던 pending 리뷰의 댓글 중 이번 map 에 없는 것. 리뷰를 내면 함께 나간다
     const others = pending ? Math.max(0, pending.comments - p.skippedPending) : 0
     const submit = p.todo.length > 0 || p.skippedPending > 0
-    const resolveIds = opts.fixCommit ? p.unresolved : []
+    const resolveIds = opts.fixCommit || opts.noFix ? p.unresolved : []
     if (opts.fixCommit && resolveIds.length) checkFixCommit(gh, p, opts.fixCommit)
     const mark = opts.dryRun ? '할 일: ' : ''
 

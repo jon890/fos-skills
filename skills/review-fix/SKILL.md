@@ -6,7 +6,7 @@ description: |
   "봇 코멘트 반영", "리뷰 코멘트 확인해서 수정", "리뷰 처리해줘" 같은 요청이면 이 스킬을 쓴다.
   남의 PR 에 리뷰를 새로 쓰고 등록하는 일은 이 스킬의 범위가 아니다. 방향이 반대다.
 metadata:
-  version: "0.8.3"
+  version: "0.9.0"
 ---
 
 # review-fix
@@ -310,6 +310,7 @@ node "$SKILL_DIR/scripts/review_threads.ts" reply-batch --repo "$OWNER/$REPO" --
 `--dry-run` 은 읽기만 하고 할 일을 낸다. 달 답글과 건너뛸 스레드, 새로 만들지 이어 쓸지를 보고 넘어간다.
 수정을 반영한 스레드를 닫을 때는 `--resolve --fix-commit "$FIX_SHA"` 를 붙인다. `FIX_SHA` 는 수정이 모두 들어간 40자리 커밋 해시다.
 스크립트는 수정 커밋이 현재 원격 PR head 와 같거나 그 조상인지 확인한다. 확인에 실패하면 push 와 PR head 를 확인한 뒤 다시 실행한다.
+보류나 범위 밖처럼 고치지 않고 닫는 스레드는 그 근거를 회신 본문에 적고 `--resolve --no-fix` 를 붙인다. 수정 커밋을 확인하지 않으므로 고친 스레드와 map 을 나눠 따로 돌린다.
 
 | 명령 | 종료 코드 |
 | --- | --- |
@@ -327,7 +328,7 @@ node "$SKILL_DIR/scripts/review_threads.ts" reply-batch --repo "$OWNER/$REPO" --
 
 ### 8. 마무리
 
-**스레드를 직접 resolve 하지 않는다.** 수정한 스레드는 회신 단계의 `--resolve --fix-commit` 으로 닫는다. 보류나 중복처럼 코드 변경 없이 처리한 스레드는 아래 스크립트로 닫는다. 결과 보고 양식과 규칙 후보는 `references/finish.md` 를 읽고 따른다.
+**스레드를 직접 resolve 하지 않는다.** 수정한 스레드는 회신 단계의 `--resolve --fix-commit` 으로, 근거를 회신한 보류 스레드는 `--resolve --no-fix` 로 닫는다. 회신 없이 중복처럼 코드 변경 없이 처리한 스레드는 아래 스크립트로 닫는다. 결과 보고 양식과 규칙 후보는 `references/finish.md` 를 읽고 따른다.
 
 ```bash
 # cwd: 대상 저장소 루트

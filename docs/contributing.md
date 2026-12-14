@@ -95,6 +95,7 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 - 프로세스 교체, 잠금 다툼, 종료 신호처럼 운영체제가 맡는 동작은 그렇게 동작한다고 봐요. 우리 코드의 판단만 함수로 뽑아 테스트해요.
 - orch 하위 명령의 실행 경로는 진입점이 그 하위 명령을 함수로 찾아 부르는 확인으로 지켜요. 하위 명령마다 하나씩 있는지는 `scripts/test-runner/check-subcommand-tests.ts` 가 세요.
 - `scripts/test-runner/check-no-process-tests.ts` 가 테스트 파일과 테스트 도우미를 검사해요. CI 에서도 돌아요. 지금 프로세스를 띄우는 파일은 `scripts/test-runner/no-process-allowlist.txt` 에 있고, 이 목록은 줄기만 해요.
+  - 테스트 파일이나 테스트 도우미가 바뀌면 로컬의 `--changed` 도 이 검사를 골라요.
   - 목록에 없는 파일이 프로세스를 띄우면 `NEW` 로 실패해요.
   - 목록의 파일을 옮겨 더는 띄우지 않으면 `STALE` 로 실패해요. `--prune` 으로 목록에서 빼요.
 

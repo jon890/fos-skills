@@ -553,6 +553,7 @@ export function main(argv: string[]): number {
       return look.ask(`pr:${num}`, () => prSnapshot(num, repo))
     }
     const rules = (): LastPrRules | null => look.ask('last-pr-rules', () => lastPrRules(repo))
+    const judgeOnce = (num: string, taskRef: unknown): LastPrVerdict | null => look.ask(`judge:${num}:${String(taskRef ?? '')}`, () => judge(repo, num, rules(), taskRef))
     return {
       snapshotFor,
       stateFor: (pr: unknown): string | null => snapshotFor(pr).state,
@@ -597,7 +598,7 @@ export function main(argv: string[]): number {
           }
         }),
       rules,
-      judge: (num: string, taskRef: unknown): LastPrVerdict | null => look.ask(`judge:${num}:${String(taskRef ?? '')}`, () => judge(repo, num, rules(), taskRef)),
+      judge: judgeOnce,
       reviewItems: (): Map<string, number | null> => look.ask('review-prs', () => reviewPrsByItem(repo)),
       // worker 생존은 orca 로 확인한다. 작업 중 줄의 dispatch 목록이 같으면 결과가 같으므로 그 목록을 키로 둔다
       activeWorker: (rows: WorkerRow[]): boolean => {
@@ -617,7 +618,9 @@ export function main(argv: string[]): number {
         const key = createHash('sha256')
           .update(JSON.stringify([it, steps, source]))
           .digest('hex')
-        return look.ask(`feature-advance:${key}`, () => featureAdvance(repo, it, steps, source))
+        // 마지막 구현 단계는 뒤 PR 이 남았다고 판정하면 닫지 않는다(lib/board/feature-advance.ts). 판정은 틱 안에서 한 번이라 키에 넣지 않는다
+        const laterPr = (): boolean => typeof source === 'string' && judgeOnce(source, it['task-ref'])?.last === false
+        return look.ask(`feature-advance:${key}`, () => featureAdvance(repo, it, steps, source, { laterPr }))
       },
     }
   }

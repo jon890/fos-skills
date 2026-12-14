@@ -1,6 +1,10 @@
 // 압축 뒤 복원 목록. 코디네이터 터미널의 SessionStart(compact)에서 주 checkout 의 보드, 보드 승인, 미답변 메시지를 모은다.
 // 두 자식을 동시에 띄운다. --collect 가 기존 절을, --collect-events 가 「보드에 반영 안 된 사건」 절(lib/board/board-events.ts)을 계산한다.
 // 전체 예산은 READ_BUDGET_MS(6초), 사건 쪽은 그 안의 EVENTS_BUDGET_MS(4초)다. 사건 쪽이 늦거나 실패하면 그 절만 빠지고 나머지는 그대로 보인다.
+// --collect 자식은 끝에 「지식 점검」 절을 더한다. 압축 전 대화 기록 위치(압축 직전 훅 compact-transcript-mark.ts 가 남긴
+// state/compact/<세션 id>.json, 없으면 직후 훅 입력의 transcript_path), 출처 꼴 예, 옮기지 않은 지식 파일을 보인다.
+// 부모가 훅 입력의 session_id, transcript_path 를 --session, --transcript 인자로 넘긴다. 코디네이터 Run 이 확인되면 이 절은 늘 나와,
+// 보드 파일이 없거나 깨져도 보드 절만 빠진다. 근거는 docs/features/knowledge-harvest/design.md 의 「압축 직전 기록과 직후 안내」 다.
 // 훅은 보드와 상태 파일을 쓰지 않는다.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -22,12 +26,33 @@ import { workerRows } from '../scripts/lib/worker/workers.ts'
 import { completionMessages } from '../scripts/loop/completion-watch.ts'
 import { eventLines, unreflectedEvents } from '../scripts/lib/board/board-events.ts'
 import { overdueTechnicalQuestions } from '../scripts/loop/steps/unanswered.ts'
+import { SOURCE_EXAMPLE, UNMOVED_PREFIX } from '../scripts/core/knowledge-harvest.ts'
+import { readCompactMark, unmovedKnowledgeFilesOf } from '../scripts/lib/records/knowledge-harvest.ts'
 
 const LIST_LIMIT = 6
 const READ_BUDGET_MS = 6_000
 const EVENTS_BUDGET_MS = 4_000
 const HEADING = '압축 직후 orch 상태'
 const EVENTS_HEADING = '보드에 반영 안 된 사건'
+const KNOWLEDGE_HEADING = '지식 점검'
+
+// 직후 훅 입력에서 자식에 넘기는 값
+export type CompactHint = { session: string | null; transcript: string | null }
+
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+// 「지식 점검」 절. 읽기 실패는 그 줄 안에서만 알린다
+function knowledgeLines(repo: string, hint: CompactHint): string[] {
+  const mark = hint.session ? readCompactMark(repo, hint.session) : null
+  const transcript = mark ? `${mark.transcript_path}${mark.size === null ? '' : ` (압축 때 ${mark.size} 바이트까지)`}` : (hint.transcript ?? '찾지 못했다')
+  let files: string[]
+  try {
+    files = unmovedKnowledgeFilesOf(repo).map((file) => `- ${UNMOVED_PREFIX}${file}`)
+  } catch (error) {
+    files = [`- ${UNMOVED_PREFIX}확인 실패: ${oneLine(error instanceof Error ? error.message : String(error))}`]
+  }
+  return [KNOWLEDGE_HEADING, '- 압축 전 대화에서 적지 않은 지식을 점검한다. 적을 것은 orch knowledge add 로 적는다', `- 압축 전 대화 기록: ${transcript}`, `- 출처 꼴 예: ${SOURCE_EXAMPLE}`, ...files]
+}
 
 function coordinatorRun(handle: string): string | null {
   type Run = { id?: unknown; coordinator_handle?: unknown }
@@ -78,16 +103,21 @@ function boardLine(item: BoardItem): string {
   ].join('\n')
 }
 
-function collect(cwd: string, handle: string): string {
+function collect(cwd: string, handle: string, hint: CompactHint): string {
   const run = coordinatorRun(handle)
   if (!run) return ''
   const repo = mainCheckout(cwd)
-  const items = readBoard(boardPath(repo))
-  if (items.some((item) => !isObject(item) || typeof item.id !== 'string' || typeof item.status !== 'string')) return ''
-
-  const board = items.filter((item) => item.status === 'doing' || item.status === 'wait')
   const sections: string[] = []
-  if (board.length) sections.push('진행 중인 보드 항목', ...limited(board, LIST_LIMIT, boardLine, '`orch board list`'))
+  // 보드 파일이 없거나 깨졌으면 보드 절만 빼고 나머지 절은 그대로 낸다
+  try {
+    const items = readBoard(boardPath(repo))
+    if (!items.some((item) => !isObject(item) || typeof item.id !== 'string' || typeof item.status !== 'string')) {
+      const board = items.filter((item) => item.status === 'doing' || item.status === 'wait')
+      if (board.length) sections.push('진행 중인 보드 항목', ...limited(board, LIST_LIMIT, boardLine, '`orch board list`'))
+    }
+  } catch {
+    /* 보드를 읽지 못해도 승인, 질문, 지식 절은 낸다. */
+  }
 
   try {
     const approvals = readApprovals(repo)
@@ -114,7 +144,8 @@ function collect(cwd: string, handle: string): string {
     /* 답변 여부를 확인할 수 없으면 질문을 싣지 않는다. */
   }
 
-  return sections.length ? [HEADING, ...sections].join('\n') : ''
+  sections.push(...knowledgeLines(repo, hint))
+  return [HEADING, ...sections].join('\n')
 }
 
 // 「보드에 반영 안 된 사건」 절. 예산을 넘기면 던져 이 자식이 0 이 아닌 코드로 끝난다
@@ -133,21 +164,35 @@ function merged(base: string, events: string): string {
   return base.startsWith(`${HEADING}\n`) ? `${HEADING}\n${events}\n${base.slice(HEADING.length + 1)}` : `${HEADING}\n${events}\n${base}`
 }
 
-// 자식 모드의 절이다. --collect 는 기존 절, --collect-events 는 사건 절이다. 사건 절은 예산을 넘기면 던진다
-export function section(mode: string, cwd: string, handle: string): string {
-  if (mode === '--collect') return collect(cwd, handle)
+// 자식 인자의 --session, --transcript 값
+function hintOf(args: readonly string[]): CompactHint {
+  const value = (name: string) => {
+    const at = args.indexOf(name)
+    return at >= 0 && typeof args[at + 1] === 'string' && args[at + 1] !== '' ? args[at + 1] : null
+  }
+  return { session: value('--session'), transcript: value('--transcript') }
+}
+
+// 자식 모드의 절이다. --collect 는 기존 절과 지식 절, --collect-events 는 사건 절이다. 사건 절은 예산을 넘기면 던진다.
+// args 는 모드 뒤 인자(--session <id>, --transcript <경로>)다
+export function section(mode: string, cwd: string, handle: string, args: readonly string[] = []): string {
+  if (mode === '--collect') return collect(cwd, handle, hintOf(args))
   if (mode === '--collect-events') return collectEvents(cwd, handle)
   throw new Error(`모르는 모드: ${mode}`)
 }
 
 // 훅 입력이 압축 뒤 SessionStart 면 두 자식을 동시에 띄워 모은 복원 목록을 훅 출력 JSON 한 줄로 낸다. 아니면 빈 글이다
 export async function hookOutput(input: unknown): Promise<string> {
-  const event = input as { hook_event_name?: unknown; source?: unknown; cwd?: unknown } | null
+  const event = input as { hook_event_name?: unknown; source?: unknown; cwd?: unknown; session_id?: unknown; transcript_path?: unknown } | null
   if (event?.hook_event_name !== 'SessionStart' || event.source !== 'compact' || typeof event.cwd !== 'string') return ''
   const cwd = event.cwd
+  const hint = [
+    ...(typeof event.session_id === 'string' && event.session_id ? ['--session', event.session_id] : []),
+    ...(typeof event.transcript_path === 'string' && event.transcript_path ? ['--transcript', event.transcript_path] : []),
+  ]
   // 동기 파일 읽기와 여러 CLI 조회를 한 프로세스 그룹으로 묶어 훅 종료 전에 끊는다.
-  const child = (mode: string, timeoutMs: number) =>
-    runAsync([process.execPath, fileURLToPath(import.meta.url), mode], {
+  const child = (mode: string, timeoutMs: number, args: string[] = []) =>
+    runAsync([process.execPath, fileURLToPath(import.meta.url), mode, ...args], {
       cwd,
       group: true,
       timeoutMs,
@@ -156,7 +201,7 @@ export async function hookOutput(input: unknown): Promise<string> {
       (result) => (result.code === 0 ? result.stdout : ''),
       () => '',
     )
-  const [base, events] = await Promise.all([child('--collect', READ_BUDGET_MS), child('--collect-events', EVENTS_BUDGET_MS)])
+  const [base, events] = await Promise.all([child('--collect', READ_BUDGET_MS, hint), child('--collect-events', EVENTS_BUDGET_MS)])
   const context = merged(base, events)
   return context ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } }) + '\n' : ''
 }
@@ -166,7 +211,7 @@ export async function hookOutput(input: unknown): Promise<string> {
 export async function main(argv: string[], readInput: () => string = () => readFileSync(0, 'utf8')): Promise<number> {
   try {
     const handle = process.env.ORCA_TERMINAL_HANDLE
-    if (handle && (argv[0] === '--collect' || argv[0] === '--collect-events')) process.stdout.write(section(argv[0], process.cwd(), handle))
+    if (handle && (argv[0] === '--collect' || argv[0] === '--collect-events')) process.stdout.write(section(argv[0], process.cwd(), handle, argv.slice(1)))
     else if (handle) process.stdout.write(await hookOutput(JSON.parse(readInput())))
   } catch {
     /* 복구 문맥을 읽지 못해도 세션 시작을 계속한다. */

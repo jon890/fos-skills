@@ -65,9 +65,9 @@ export function workerRows(
     if (!got.ok) return got
     if (options.strict && !isObject(got.data)) return { ok: false, error: 'worker-list 의 응답이 객체가 아니다' }
     const result = objectOr(got.data)
-    shapeOk &&= isObject(got.data) && Array.isArray(result.workers) && result.workers.every((row) => isObject(row) && missingRowKeys(row).length === 0)
-    // 자동 진행과 세션 마무리는 살아 있는 행의 형식을 확인하지 못하면 worker 가 없다고 판단하지 않는다(brokenRow).
-    // doctor 의 strict 조회는 누락 키를 따로 출력하므로 기존 동작을 유지한다.
+    // 자동 진행(shapeStatus)과 세션 마무리(requireShape)는 살아 있는 행의 형식을 확인하지 못하면 worker 가 없다고 판단하지 않는다.
+    // 끝난 옛 행은 키가 빠져도 형식 실패로 보지 않는다(brokenRow). doctor 의 strict 조회는 모든 행의 누락 키를 따로 출력하므로 기존 동작을 유지한다.
+    shapeOk &&= isObject(got.data) && Array.isArray(result.workers) && result.workers.every((row) => isObject(row) && !brokenRow(row))
     if (options.requireShape && (!Array.isArray(result.workers) || result.workers.some((row) => !isObject(row) || brokenRow(row)))) {
       return { ok: false, error: 'worker-list 의 worker 목록이나 필수 키가 올바르지 않다' }
     }
