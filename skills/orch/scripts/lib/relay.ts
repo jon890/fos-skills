@@ -173,7 +173,7 @@ function cardAdd(repo: string, rec: RelayRecord, environment: string, runId: str
   const added = updateApprovals(repo, (file, now) => {
     const result = applyAdd(file, {
       id: cardId(rec.id), title: `[원격 ${environment}] ${rec.title ?? rec.issue} 질문`, kind: 'spec', run: runId, terminal: null, preview: { path: preview, sha256 },
-      item: null, step: null, then, real: null, command: null, links: [], keepOpen: !replace, replaceKind: true,
+      item: null, step: null, then, real: null, command: null, links: [], keepOpen: !replace, replaceKind: true, replace,
     }, now)
     return { file: result.file, result }
   }, { recoverBroken: true })

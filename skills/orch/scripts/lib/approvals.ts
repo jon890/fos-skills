@@ -44,6 +44,7 @@ export function updateApprovals<T>(repo: string, change: (file: ApprovalFile, no
       file = { seq: now.getTime(), entries: [] }
     }
     const next = change(file, now)
+    if (next.file === file) return next.result
     const tmp = `${target}.${process.pid}.tmp`
     try {
       writeFileSync(tmp, JSON.stringify(prune(next.file, now), null, 2) + '\n')
