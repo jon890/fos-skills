@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DESIGN, FEATURE, Repo, VALID, VALID_REQ } from './helpers.ts'
+// check_feature.ts 가 통과일 때 표준 출력에 내는 결과 요약 줄
+const PASSED = 'check_feature: 통과(종료 코드 0)\n'
 
 const SPEC = 'spec.md'
 const DESIGN_PATH = 'design.md'
@@ -19,15 +21,15 @@ test('대리 결정 조회는 사용자와 작성자 결정 없이 결정 ID, �
   const spec = VALID_REQ.replace('사용자 2026-11-02', PROXY).replace('| 작성자 |', '| 작성자(위임) |').replace('확인: 2026-11-02\n', '')
   const regular = check(spec, ['--draft'])
   assert.equal(regular.code, 0, regular.stdout)
-  assert.equal(regular.stdout, '')
+  assert.equal(regular.stdout, PASSED)
   const listed = check(spec, ['--draft', '--list-proxy-decisions'])
   assert.equal(listed.code, 0, listed.stdout)
-  assert.equal(listed.stdout.trim(), `spec.md (스펙) 대리 결정 DECISION1 (${PROXY}) 취소 권한 → 소유자만`)
+  assert.equal(listed.stdout, `spec.md (스펙) 대리 결정 DECISION1 (${PROXY}) 취소 권한 → 소유자만\n${PASSED}`)
 
   const confirmed = spec.replace(PROXY, '사용자 2026-12-07').replace('# 취소\n', '# 취소\n확인: 2026-12-07\n')
   const relisted = check(confirmed, ['--list-proxy-decisions'])
   assert.equal(relisted.code, 0, relisted.stdout)
-  assert.equal(relisted.stdout, '')
+  assert.equal(relisted.stdout, PASSED)
 })
 
 test('설계에서도 대리 결정을 받고 스펙과 같은 결정 ID 는 문서 이름으로 구분한다', () => {
