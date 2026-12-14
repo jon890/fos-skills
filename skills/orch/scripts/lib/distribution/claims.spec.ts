@@ -7,7 +7,7 @@ import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { claimBody, claimText, judgeClaims, parseIssueUrl, parseMarker, type IssueComment, type Marker } from './claims.ts'
 import { claimChip } from '../../../../../extensions/work-board/hooks/register.js'
-import { claimFixture, claimMarker, ISSUE, KEY, ME, PEER } from '../../../tests/helpers/claims-fake-gh.ts'
+import { claimFixture, claimMarker, ISSUE, KEY, ME, PEER, viaMemory } from '../../../tests/helpers/claims-fixture.ts'
 import { POLICY } from '../../../tests/fixtures/multi-mac.ts'
 
 const SCRIPT = fileURLToPath(new URL('../../board/board-claim.ts', import.meta.url))
@@ -90,7 +90,7 @@ const roots: string[] = []
 after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }) })
 const setup = (...args: Parameters<typeof claimFixture>) => { const e = claimFixture(...args); roots.push(e.root); return e }
 
-const runClaim = (e: Env, ...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args, '--repo', e.repo, '--board', e.board], { cwd: e.repo, env: e.env, encoding: 'utf8' })
+const runClaim = (e: Env, ...args: string[]) => spawnSync(process.execPath, viaMemory(SCRIPT, ...args, '--repo', e.repo, '--board', e.board), { cwd: e.repo, env: e.env, encoding: 'utf8' })
 const ghState = (e: Env) => JSON.parse(readFileSync(e.state, 'utf8'))
 const boardItem = (e: Env) => JSON.parse(readFileSync(e.board, 'utf8')).items[0]
 

@@ -80,7 +80,8 @@ async function scene(t: TestContext) {
     { args: ['run-current'], stdout: reply({ run: { id: 'r1' } }) },
     { stdout: reply({ messages: [] }) },
   ])
-  const gh = fakeBin(root, 'gh', [{ args: ['api', 'user'], stdout: 'me' }, { stdout: '[]' }])
+  // 복사한 묶음의 루프는 메모리 모델이 닿지 않는 다른 프로세스다. gh 는 없는 경로로 둬 GitHub 조회는 실패하고, 이 테스트가 보는 잠금 인계만 돈다
+  const gh = { path: join(root, 'no-gh') }
   const ps = fakeBin(root, 'ps', [{ stdout: '' }])
   const noop = join(root, 'noop.ts')
   writeFileSync(noop, '')

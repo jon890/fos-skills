@@ -7,8 +7,9 @@ import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { claimBody } from '../distribution/claims.ts'
 import { ensureIssueForDistribution, featureKey, launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues } from './issues.ts'
-import { ME, PEER } from '../../../tests/helpers/claims-fake-gh.ts'
+import { ME, PEER } from '../../../tests/helpers/claims-fixture.ts'
 import { boardIssue, boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, orch, patchGh, SLUG, SPEC_TEXT, type IssueFixture } from '../../../tests/helpers/issues-fixture.ts'
+import { withIssuesGitHub } from '../../../tests/fixtures/issues-github.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
 
@@ -16,7 +17,7 @@ async function inFixture<T>(f: IssueFixture, callback: () => Promise<T>): Promis
   const saved = { ...process.env }
   Object.assign(process.env, f.env)
   try {
-    return await callback()
+    return await withIssuesGitHub(f.state, callback)
   } finally {
     process.env = saved
   }
@@ -170,7 +171,7 @@ test('띄울 때 준비한 이슈는 보드 항목이 생기면 틱이 보드 �
   Object.assign(process.env, f.env)
   let key: string | null
   try {
-    const prepared = await prepareIssue(f.repo, { item: null, featureRepo: f.repo, folder: FOLDER, ref: null })
+    const prepared = await withIssuesGitHub(f.state, () => prepareIssue(f.repo, { item: null, featureRepo: f.repo, folder: FOLDER, ref: null }))
     assert.equal(prepared.ok, true, prepared.lines.join('\n'))
     key = prepared.key
   } finally {
@@ -189,7 +190,7 @@ test('준비한 이슈의 보드 항목이 24시간 넘게 없으면 한 번 알
   const saved = { ...process.env }
   Object.assign(process.env, f.env)
   try {
-    await prepareIssue(f.repo, { item: null, featureRepo: f.repo, folder: FOLDER, ref: null })
+    await withIssuesGitHub(f.state, () => prepareIssue(f.repo, { item: null, featureRepo: f.repo, folder: FOLDER, ref: null }))
   } finally {
     process.env = saved
   }
@@ -326,7 +327,8 @@ test('같은 보드를 두 프로세스에서 마무리해도 완료 댓글과 �
   setBoard(f, [item(f, { status: 'done', 'merged-pr': '12' })])
   const run = promisify(execFile)
   const moduleUrl = new URL('./issues.ts', import.meta.url).href
-  const args = ['--input-type=module', '--eval', `import { syncIssues } from ${JSON.stringify(moduleUrl)}; await syncIssues(process.cwd())`]
+  const memoryUrl = new URL('../../../tests/fixtures/issues-github.ts', import.meta.url).href
+  const args = ['--input-type=module', '--eval', `import { syncIssues } from ${JSON.stringify(moduleUrl)}; import { withIssuesGitHub } from ${JSON.stringify(memoryUrl)}; await withIssuesGitHub(process.env.GITHUB_ISSUES_STATE, () => syncIssues(process.cwd()))`]
   await Promise.all([run(process.execPath, args, { cwd: f.repo, env: f.env }), run(process.execPath, args, { cwd: f.repo, env: f.env })])
   assert.equal(completionComments(f).length, 1)
   assert.equal(writes(f).filter((call) => call.includes('issue close')).length, 1)

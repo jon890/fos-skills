@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { newRecord, readRequest, requestResponse, requestText, writeRequest } from '../coordinator/requests.ts'
 import { boardIssue, boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, orch, SLUG } from '../../../tests/helpers/issues-fixture.ts'
 import { syncIssues } from './issues.ts'
+import { withIssuesGitHub } from '../../../tests/fixtures/issues-github.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
 
@@ -39,7 +40,7 @@ test('요청을 받기만 한 항목은 기능 항목이 아니라 이슈가 생
   const saved = { ...process.env }
   Object.assign(process.env, f.env)
   try {
-    assert.deepEqual(await syncIssues(f.repo), [])
+    assert.deepEqual(await withIssuesGitHub(f.state, () => syncIssues(f.repo)), [])
   } finally {
     process.env = saved
   }
@@ -105,7 +106,7 @@ test('켜기 전부터 있던 기능 항목은 루프가 만들지 않고 그 �
   const saved = { ...process.env }
   Object.assign(process.env, f.env)
   try {
-    const lines = await syncIssues(f.repo)
+    const lines = await withIssuesGitHub(f.state, () => syncIssues(f.repo))
     assert.ok(lines.some((line) => line === `ISSUE-CREATED feat-b ${URL1}`), lines.join('\n'))
   } finally {
     process.env = saved
@@ -119,9 +120,9 @@ test('설정 파일을 직접 고쳐 켜면 처음 다루는 쪽이 기존 항�
   const saved = { ...process.env }
   Object.assign(process.env, f.env)
   try {
-    const first = await syncIssues(f.repo)
+    const first = await withIssuesGitHub(f.state, () => syncIssues(f.repo))
     assert.equal(first.filter((line) => line.startsWith('ISSUE-BASELINE ')).length, 1, first.join('\n'))
-    const second = await syncIssues(f.repo)
+    const second = await withIssuesGitHub(f.state, () => syncIssues(f.repo))
     assert.equal(second.filter((line) => line.startsWith('ISSUE-BASELINE ')).length, 0)
   } finally {
     process.env = saved

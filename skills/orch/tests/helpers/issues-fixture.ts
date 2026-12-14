@@ -1,4 +1,4 @@
-// 이슈 추적 테스트(issues*.spec.ts, launch-issue.spec.ts)의 준비. claims-fake-gh.ts 의 대역 gh 와 임시 저장소를 쓴다.
+// 이슈 추적 테스트(issues*.spec.ts, launch-issue.spec.ts)의 준비. claims-fixture.ts 의 GitHub 메모리 모델 상태 파일과 임시 저장소를 쓴다.
 // 기본: 공개 저장소 jon890/fos-skills, 기본 브랜치 main 에 기능 스펙 docs/features/a/spec.md, 보드 기능 항목 feat-a(doing, 이슈 없음),
 //   설정 issues.enabled true, 낱말 목록 한 줄(secret-word), self 가 있는 머신 정책.
 
@@ -6,7 +6,8 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { claimFixture, type ClaimFixture } from './claims-fake-gh.ts'
+import { claimFixture, viaMemory, type ClaimFixture } from './claims-fixture.ts'
+import { withIssuesGitHub } from '../fixtures/issues-github.ts'
 
 export const SLUG = 'jon890/fos-skills'
 export const FOLDER = 'docs/features/a'
@@ -71,9 +72,9 @@ export function issueRecords(f: ClaimFixture): { baseline: Record<string, string
   }
 }
 
-// orch 스크립트 하나를 fixture 환경으로 부른다
+// orch 스크립트 하나를 fixture 환경과 메모리 모델 실행기로 부른다
 export function orch(f: ClaimFixture, script: string, args: string[], env: NodeJS.ProcessEnv = {}): { code: number; stdout: string; stderr: string } {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', join(SCRIPTS, script), ...args], { cwd: f.repo, encoding: 'utf8', env: { ...f.env, ...env } })
+  const done = spawnSync(process.execPath, viaMemory(join(SCRIPTS, script), ...args), { cwd: f.repo, encoding: 'utf8', env: { ...f.env, ...env } })
   return { code: done.status ?? -1, stdout: done.stdout, stderr: done.stderr }
 }
 
@@ -84,4 +85,15 @@ export const creates = (f: ClaimFixture): string[] => ghState(f).calls.filter((c
 // 설정을 켠 뒤 올린 항목처럼 기존 항목 목록을 비워 둔다
 export function emptyBaseline(f: ClaimFixture): void {
   writeFileSync(join(f.repo, '.orch', 'state', 'issues.json'), JSON.stringify({ baseline: { [realpathSync(f.repo)]: [] }, items: {} }))
+}
+
+// fixture 환경 변수를 넣고 GitHub 를 상태 파일의 메모리 모델로 둔 채 같은 프로세스에서 부른다
+export async function inIssues<T>(f: ClaimFixture, callback: () => Promise<T> | T): Promise<T> {
+  const saved = { ...process.env }
+  Object.assign(process.env, f.env)
+  try {
+    return await withIssuesGitHub(f.state, callback)
+  } finally {
+    process.env = saved
+  }
 }

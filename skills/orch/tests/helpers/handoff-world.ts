@@ -11,10 +11,9 @@ import { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { judgeClaims } from '../../scripts/lib/distribution/claims.ts'
 import { readRecords, writeRecord } from '../../scripts/lib/distribution/handoff-records.ts'
-import { claimMarker, fakeGhState, git, ISSUE, KEY } from './claims-fake-gh.ts'
+import { claimMarker, issuesState, git, ISSUE, KEY, viaMemory } from './claims-fixture.ts'
 import { POLICY } from '../fixtures/multi-mac.ts'
 
-const FAKE_GH = fileURLToPath(new URL('./claims-fake-gh.ts', import.meta.url))
 const FAKE_ORCA = fileURLToPath(new URL('./handoff-fake-orca.ts', import.meta.url))
 const SCRIPT = fileURLToPath(new URL('../../scripts/board/board-handoff.ts', import.meta.url))
 export const ADDRESS_DRIVER = fileURLToPath(new URL('./address-notice-driver.ts', import.meta.url))
@@ -44,10 +43,9 @@ export function world(): World {
   // git 이 부르는 ssh: 마지막 인자(git-upload-pack 'jon890/fos-skills.git')의 저장소 자리를 bare 경로로 바꿔 실행한다
   const ssh = exe(join(root, 'ssh'), `#!/bin/sh\nfor last; do :; done\nexec sh -c "$(printf '%s' "$last" | sed "s#'jon890/fos-skills.git'#'${bare}'#")"\n`)
   const gh = join(root, 'gh-state.json')
-  writeFileSync(gh, JSON.stringify(fakeGhState({ [KEY]: { title: '두 맥 인계', comments: [{ id: 1, ...claimMarker('jon890', A) }] } })))
+  writeFileSync(gh, JSON.stringify(issuesState({ [KEY]: { title: '두 맥 인계', comments: [{ id: 1, ...claimMarker('jon890', A) }] } })))
   const box = join(root, 'box.json')
   writeFileSync(box, JSON.stringify({ next: 1, messages: [] }))
-  const ghBin = exe(join(root, 'gh'), `#!/bin/sh\nexec "${process.execPath}" --disable-warning=ExperimentalWarning "${FAKE_GH}" "$@"\n`)
   const orcaBin = exe(join(root, 'orca'), `#!/bin/sh\nexec "${process.execPath}" --disable-warning=ExperimentalWarning "${FAKE_ORCA}" "$@"\n`)
   const mac = (self: typeof A, peer: typeof A, name: string): Mac => {
     const repo = join(root, name)
@@ -60,7 +58,7 @@ export function world(): World {
     const board = join(repo, '.orch', 'board.json')
     writeFileSync(board, JSON.stringify({ items: [] }))
     const env: NodeJS.ProcessEnv = {
-      ...process.env, GH: ghBin, ORCA: orcaBin, FAKE_GH_STATE: gh, FAKE_ORCA_BOX: box, FAKE_ORCA_ENV: self.environment, FAKE_ORCA_SELF: self.coordinator, FAKE_ORCA_DEVICE: self.device,
+      ...process.env, GH: join(root, 'no-gh'), ORCA: orcaBin, GITHUB_ISSUES_STATE: gh, FAKE_ORCA_BOX: box, FAKE_ORCA_ENV: self.environment, FAKE_ORCA_SELF: self.coordinator, FAKE_ORCA_DEVICE: self.device,
       ORCH_MULTI_MAC_POLICY: policy, ORCH_OUTPUT: 'short', ORCH_PRIVATE_WORDS: join(root, 'words.txt'), GIT_SSH_COMMAND: ssh,
       // 넘김 장부는 머신 폴더에 쓴다. 맥마다 따로 둔다
       ORCH_MACHINE_DIR: join(root, `${name}-machine`),
@@ -68,7 +66,7 @@ export function world(): World {
       ORCH_MACHINE_CONFIG: join(root, `${name}-machine-config.json`),
       GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
     }
-    for (const key of ['ORCA_TERMINAL_HANDLE', 'ORCH_DIR', 'FAKE_GH_LOGIN', 'FAKE_ORCA_FAIL', 'GIT_DIR']) delete env[key]
+    for (const key of ['ORCA_TERMINAL_HANDLE', 'ORCH_DIR', 'GITHUB_ISSUES_LOGIN', 'FAKE_ORCA_FAIL', 'GIT_DIR']) delete env[key]
     return { repo, board, env }
   }
   writeFileSync(join(root, 'words.txt'), 'secretword\n')
@@ -89,7 +87,7 @@ export function world(): World {
   return { root, a, b, gh, box, worktree }
 }
 
-export const handoff = (mac: Mac, ...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args, '--repo', mac.repo, '--board', mac.board], { cwd: mac.repo, env: mac.env, encoding: 'utf8' })
+export const handoff = (mac: Mac, ...args: string[]) => spawnSync(process.execPath, viaMemory(SCRIPT, ...args, '--repo', mac.repo, '--board', mac.board), { cwd: mac.repo, env: mac.env, encoding: 'utf8' })
 export const send = (w: World, extra: NodeJS.ProcessEnv = {}, summary = SUMMARY) => handoff({ ...w.a, env: { ...w.a.env, ...extra } }, 'feat-a', '--on', B.environment, '--summary', summary)
 export const syncB = (w: World, extra: NodeJS.ProcessEnv = {}) => handoff({ ...w.b, env: { ...w.b.env, ...extra } }, '--sync', '--run', 'run_b')
 export const syncA = (w: World) => handoff(w.a, '--sync', '--run', 'run_a')

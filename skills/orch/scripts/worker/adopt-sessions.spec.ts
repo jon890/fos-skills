@@ -1,5 +1,5 @@
 // 가짜 Orca 와 임시 git 저장소로 발견, 읽기 전용 기본값, 명시적 재연결 경계를 검증한다.
-// GitHub 는 메모리 모델이 답한다(fixtures/toplevel-memory-main.ts). 열린 PR 은 feat/old 의 #8 하나다.
+// GitHub 는 메모리 모델이 답한다(fixtures/memory-main.ts). 열린 PR 은 feat/old 의 #8 하나다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -12,9 +12,10 @@ import { activeHandles, handover, matchingSpecs } from '../lib/worker/sessions.t
 import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
 import type { FakeBin, FakeRule } from '../../tests/fixtures/fake-bin.ts'
 import { writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
+import { portCallLine } from '../../tests/fixtures/github-memory.ts'
 
 const SCRIPT = fileURLToPath(new URL('./adopt-sessions.ts', import.meta.url))
-const RUNNER = fileURLToPath(new URL('../../tests/fixtures/toplevel-memory-main.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../../tests/fixtures/memory-main.ts', import.meta.url))
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 let root: string, repo: string, worktree: string, spec: string, orca: FakeBin
 let rules: FakeRule[]
@@ -51,6 +52,8 @@ const PATH = `${dirname(process.execPath)}${delimiter}${process.env.PATH}`
 // gh 실행 파일을 부른 호출이 있으면 실패한다(열린 PR 조회는 포트를 지난다)
 function run(args: string[] = []) {
   const ghCalls = join(root, 'gh-calls.log')
+  // 실행기는 포트 호출을 붙여 쓴다. 마지막 실행의 호출만 보게 지운다
+  rmSync(join(root, 'github-calls.log'), { force: true })
   const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, '--repo', repo, ...args], {
     encoding: 'utf8', env: { ...process.env, ORCA: orca.path, GH: join(root, 'gh'), CLAUDE_CONFIG_DIR: join(root, 'config'),
       PATH, ORCH_GH_CACHE: '0', GITHUB_MEMORY: join(root, 'github.json'), GITHUB_MEMORY_CALLS: join(root, 'github-calls.log'), FAKE_GH_CALLS: ghCalls },
@@ -58,7 +61,7 @@ function run(args: string[] = []) {
   assert.equal(existsSync(ghCalls), false, `포트를 거치지 않은 gh 호출: ${existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : ''}`)
   return done
 }
-const portCalls = () => existsSync(join(root, 'github-calls.log')) ? readFileSync(join(root, 'github-calls.log'), 'utf8').split('\n').filter(Boolean) : []
+const portCalls = () => existsSync(join(root, 'github-calls.log')) ? readFileSync(join(root, 'github-calls.log'), 'utf8').split('\n').filter(Boolean).map((line) => portCallLine(JSON.parse(line) as { method: string; args: unknown[] })) : []
 test('살아 있는 dispatch, 끝난 dispatch, 사람 셸을 구분하고 기본 실행은 읽기만 한다', () => {
   const r = run(['--json'])
   assert.equal(r.status, 0, r.stderr)

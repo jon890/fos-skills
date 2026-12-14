@@ -1,6 +1,7 @@
 // 실제 보드 도구와 임시 git 저장소를 사용하며 Orca 는 가짜, GitHub 조회는 메모리 모델이다.
-// 스크립트는 board-script-memory-main.ts 로 띄운다. 상태의 prs 는 열린 PR 목록이고 ghFail 이면 목록 조회가 실패한다.
-// bin/orch.ts 진입점은 child_process.spawn 으로 auto-check.ts 를 띄워 메모리 모델이 닿지 않는다. 그 한 경우만 같은 상태를 답하는 가짜 gh 를 쓴다.
+// 스크립트는 memory-main.ts 로 띄운다. 상태의 prs 는 열린 PR 목록이고 ghFail 이면 목록 조회가 실패한다.
+// bin/orch.ts 진입점은 child_process.spawn 으로 auto-check.ts 를 띄워 메모리 모델이 닿지 않는다. 그 사례는 gh 가 없는 환경(GH 가 없는 경로)에서
+// 목록 조회가 실패한 판정 줄을 메모리 모델의 같은 실패와 비교한다. 가짜 gh 실행 파일은 두지 않는다.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -12,7 +13,7 @@ import { memoryCalls, writeMemorySpec } from '../../tests/fixtures/github-spec.t
 import { writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
 
 const script = fileURLToPath(new URL('./auto-check.ts', import.meta.url))
-const runner = fileURLToPath(new URL('../../tests/fixtures/board-script-memory-main.ts', import.meta.url))
+const runner = fileURLToPath(new URL('../../tests/fixtures/memory-main.ts', import.meta.url))
 function setup(t: { after(fn: () => void): void }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'auto-check-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -28,7 +29,6 @@ function setup(t: { after(fn: () => void): void }) {
   mkdirSync(bin)
   const common = `const fs=require('node:fs'); const s=JSON.parse(fs.readFileSync(${JSON.stringify(state)},'utf8')); `
   writeNodeBin(bin, 'orca', common + `fs.appendFileSync(${JSON.stringify(log)},'orca\\n'); if(s.orcaFail) process.exit(1); fs.writeSync(1,JSON.stringify({ok:true,result:s.rawResult||{workers:s.workers||[]}}));`)
-  writeNodeBin(bin, 'gh', common + `if(s.ghFail) process.exit(1); fs.writeSync(1,JSON.stringify(s.prs||[]));`)
   const memory = join(root, 'github.json')
   const calls = join(root, 'github-calls.jsonl')
   const setState = (value: { prs?: unknown[]; ghFail?: boolean } & Record<string, unknown>) => {
@@ -47,7 +47,7 @@ function setup(t: { after(fn: () => void): void }) {
   const run = (args: string[] = ['a', '--run', 'R'], cwd = repo, entry?: string) => {
     const argv = entry ? [entry, ...args] : [runner, script, ...args]
     const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ...argv], { cwd, encoding: 'utf8', env: { ...process.env,
-      ORCH_DIR: join(repo, '.orch'), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'), ORCH_GH_CACHE: '0',
+      ORCH_DIR: join(repo, '.orch'), ORCA: join(bin, 'orca'), GH: join(bin, 'no-gh'), ORCH_GH_CACHE: '0',
       GITHUB_MEMORY: memory, GITHUB_MEMORY_CALLS: calls, FAKE_GH_CALLS: join(root, 'gh-calls.log'),
       ORCH_MACHINE_DIR: join(root, 'machine'),
       ORCH_SCRIPTS_DIR: fileURLToPath(new URL('..', import.meta.url)), ORCH_OUTPUT: '', ...extraEnv,
@@ -68,10 +68,13 @@ test('통과는 읽기만 하고 진입점에서는 판정 줄만 보인다', t 
   assert.deepEqual(c.githubCalls().map((call) => [call.method, (call.args[0] as { state?: string }).state]), [['pulls.list', 'open']], '열린 PR 목록만 읽는다')
   assert.equal(readFileSync(c.board, 'utf8'), before)
   assert.equal(existsSync(join(c.repo, '.orch/state/step-launches.jsonl')), false)
+  // 진입점은 gh 없이 띄워 목록 조회가 실패한다. 같은 실패를 메모리 모델로 꾸민 판정 줄과 같은 한 줄만 보인다
+  c.setState({ ghFail: true })
+  const failed = c.run()
   const entry = fileURLToPath(new URL('../../bin/orch.ts', import.meta.url))
   const short = c.run(['board', 'auto-check', 'a', '--run', 'R'], c.repo, entry)
-  assert.equal(short.status, 0, short.stderr)
-  assert.equal(short.stdout.trim(), r.first)
+  assert.equal(short.stdout.trim(), failed.first, short.stderr)
+  assert.equal(short.status, failed.status, short.stderr)
 })
 
 test('스펙 확인 줄과 경로, 근거 유무를 확인한다', t => {

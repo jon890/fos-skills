@@ -2,7 +2,7 @@
 //
 // 판정(큐 로그가 끝났는지, 지시서가 끝났는지, 폴더를 남길지, 겹친 후보를 한 번만 세는지)은 모두 명령을 돌려
 // 출력과 남은 파일로 본다. 가짜 orca, git 은 이 테스트를 도는 node 를 shebang 에 박은 실행 파일이다.
-// GitHub 는 메모리 모델이 답한다(fixtures/toplevel-memory-main.ts 의 HandoffGitHub). gh 실행 파일은 띄우지 않는다.
+// GitHub 는 메모리 모델이 답한다(fixtures/memory-main.ts 의 HandoffGitHub). gh 실행 파일은 띄우지 않는다.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -12,11 +12,12 @@ import { dirname, join } from 'node:path'
 import { after, before, beforeEach, afterEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
-import type { HandoffModel } from '../../tests/fixtures/toplevel-memory-main.ts'
+import type { HandoffModel } from '../../tests/fixtures/memory-main.ts'
+import { portCallLine } from '../../tests/fixtures/github-memory.ts'
 import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('./handoff-cleanup.ts', import.meta.url))
-const RUNNER = fileURLToPath(new URL('../../tests/fixtures/toplevel-memory-main.ts', import.meta.url))
+const RUNNER = fileURLToPath(new URL('../../tests/fixtures/memory-main.ts', import.meta.url))
 const DAY = 86400
 
 // git 을 부를 때마다 인자를 FAKE_GIT_LOG 에 한 줄로 남기고 PATH 의 git 으로 넘긴다.
@@ -116,6 +117,7 @@ function runScript(args: string[], opts: { env?: NodeJS.ProcessEnv; cwd?: string
   const ghCalls = join(tmp, 'gh-calls.log')
   writeFileSync(spec, JSON.stringify({ handoff: opts.github ?? {} }))
   rmSync(ghCalls, { force: true })
+  rmSync(join(tmp, 'github-calls.log'), { force: true })
   const done = spawnSync(
     process.execPath,
     ['--disable-warning=ExperimentalWarning', RUNNER, SCRIPT, ...args],
@@ -128,7 +130,7 @@ function runScript(args: string[], opts: { env?: NodeJS.ProcessEnv; cwd?: string
 // 마지막 실행의 포트 호출(`<메서드> <인자>` 줄)
 function portCalls(): string[] {
   const file = join(tmp, 'github-calls.log')
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line) : []
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line).map((line) => portCallLine(JSON.parse(line) as { method: string; args: unknown[] })) : []
 }
 
 function clean(args: string[] = [], extra: Record<string, string> = {}, opts: { noBoard?: boolean; github?: HandoffModel } = {}): Result {

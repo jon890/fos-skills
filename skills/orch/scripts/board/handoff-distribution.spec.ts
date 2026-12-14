@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { readRecords } from '../lib/distribution/handoff-records.ts'
-import { ISSUE } from '../../tests/helpers/claims-fake-gh.ts'
+import { ISSUE } from '../../tests/helpers/claims-fixture.ts'
 import { A, B, SUMMARY, type World, world, handoff, send, syncB, syncA, items, issue, box, ok } from '../../tests/helpers/handoff-world.ts'
 
 describe('분배에 쓰는 인계 확장', () => {

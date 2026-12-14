@@ -1,4 +1,4 @@
-// 상주 루프의 분배 테스트(distribute-tick*.spec.ts)가 함께 쓰는 준비 도구다. 두 임시 저장소, 대역 gh, 가짜 orca CLI 를 만들고 틱을 자식 프로세스(distribute-driver.ts)로 돌린다.
+// 상주 루프의 분배 테스트(distribute-tick*.spec.ts)가 함께 쓰는 준비 도구다. 두 임시 저장소, GitHub 메모리 모델의 상태 파일, 가짜 orca CLI 를 만들고 틱을 자식 프로세스(distribute-driver.ts)로 돌린다.
 // 스펙: docs/features/instance-distribution/spec.md 의 REQ1~REQ8, REQ18. 다른 맥에 실제로 접속하지 않는다. 시각은 틱마다 넣는다.
 // 테스트가 늘어 한 파일이 1분을 넘자, 실행기가 묶음을 동시에 돌리도록 파일을 나누며 이 파일로 뺐다.
 
@@ -9,9 +9,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { claimMarker, fakeGhState, git, ISSUE, KEY } from './claims-fake-gh.ts'
+import { claimMarker, issuesState, git, ISSUE, KEY, viaMemory } from './claims-fixture.ts'
 
-export const FAKE_GH = fileURLToPath(new URL('./claims-fake-gh.ts', import.meta.url))
 export const FAKE_ORCA = fileURLToPath(new URL('./handoff-fake-orca.ts', import.meta.url))
 export const DRIVER = fileURLToPath(new URL('./distribute-driver.ts', import.meta.url))
 const HANDOFF = fileURLToPath(new URL('../../scripts/board/board-handoff.ts', import.meta.url))
@@ -46,13 +45,12 @@ export function world(): World {
   git(root, 'init', '-q', '--bare', bare)
   const ssh = exe(join(root, 'ssh'), `#!/bin/sh\nfor last; do :; done\nexec sh -c "$(printf '%s' "$last" | sed "s#'jon890/fos-skills.git'#'${bare}'#")"\n`)
   const gh = join(root, 'gh-state.json')
-  writeFileSync(gh, JSON.stringify(fakeGhState(
+  writeFileSync(gh, JSON.stringify(issuesState(
     { [KEY]: { title: '두 맥 인계', state: 'open', comments: [{ id: 1, ...claimMarker('jon890', A) }] } },
     { repos: { [SLUG]: { visibility: 'public', owner: 'jon890', default_branch: 'main' } }, files: {} },
   )))
   const box = join(root, 'box.json')
   writeFileSync(box, JSON.stringify({ next: 1, messages: [] }))
-  const ghBin = exe(join(root, 'gh'), `#!/bin/sh\nexec "${process.execPath}" --disable-warning=ExperimentalWarning "${FAKE_GH}" "$@"\n`)
   const orcaBin = exe(join(root, 'orca'), `#!/bin/sh\nexec "${process.execPath}" --disable-warning=ExperimentalWarning "${FAKE_ORCA}" "$@"\n`)
   writeFileSync(join(root, 'words.txt'), 'secretword\n')
   const mac = (self: typeof A, peer: typeof A, name: string): Mac => {
@@ -72,12 +70,12 @@ export function world(): World {
     const machine = join(root, `${name}-machine`)
     const machineConfig = join(root, `${name}-machine.json`)
     const env: NodeJS.ProcessEnv = {
-      ...process.env, GH: ghBin, ORCA: orcaBin, FAKE_GH_STATE: gh, FAKE_ORCA_BOX: box, FAKE_ORCA_ENV: self.environment, FAKE_ORCA_SELF: self.coordinator, FAKE_ORCA_DEVICE: self.device,
+      ...process.env, GH: join(root, 'no-gh'), ORCA: orcaBin, GITHUB_ISSUES_STATE: gh, FAKE_ORCA_BOX: box, FAKE_ORCA_ENV: self.environment, FAKE_ORCA_SELF: self.coordinator, FAKE_ORCA_DEVICE: self.device,
       ORCH_MULTI_MAC_POLICY: policy, ORCH_OUTPUT: 'short', ORCH_PRIVATE_WORDS: join(root, 'words.txt'), GIT_SSH_COMMAND: ssh, ORCH_GH_CACHE: '0',
       ORCH_MACHINE_DIR: machine, ORCH_MACHINE_CONFIG: machineConfig, CLAUDECODE: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
     }
-    for (const key of ['ORCA_TERMINAL_HANDLE', 'ORCH_DIR', 'FAKE_GH_LOGIN', 'FAKE_ORCA_FAIL', 'GIT_DIR', 'ORCH_SESSION_CWD']) delete env[key]
+    for (const key of ['ORCA_TERMINAL_HANDLE', 'ORCH_DIR', 'GITHUB_ISSUES_LOGIN', 'FAKE_ORCA_FAIL', 'GIT_DIR', 'ORCH_SESSION_CWD']) delete env[key]
     return { repo, board, env, machine, machineConfig }
   }
   const a = mac(A, B, 'mac-a')
@@ -97,7 +95,7 @@ export function gitA(w: World, cwd: string, ...args: string[]): string {
 }
 
 const node = (mac: Mac, script: string, args: string[], extra: NodeJS.ProcessEnv = {}) =>
-  spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], { cwd: mac.repo, env: { ...mac.env, ...extra }, encoding: 'utf8' })
+  spawnSync(process.execPath, script === DRIVER ? ['--disable-warning=ExperimentalWarning', script, ...args] : viaMemory(script, ...args), { cwd: mac.repo, env: { ...mac.env, ...extra }, encoding: 'utf8' })
 
 export function tick(mac: Mac, minutes: number, extra: NodeJS.ProcessEnv = {}): Tick {
   const done = node(mac, DRIVER, ['tick', mac.repo, 'run_main', String(T0 + minutes * MIN)], extra)

@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { claimMarker, PEER } from '../../tests/helpers/claims-fake-gh.ts'
+import { claimMarker, PEER, viaMemory } from '../../tests/helpers/claims-fixture.ts'
 import { boardIssue, boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, patchGh, SCRIPTS, SLUG } from '../../tests/helpers/issues-fixture.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
@@ -122,7 +122,7 @@ test('만들기 응답을 놓친 뒤 다시 부르면 토큰으로 앞서 만든
 test('두 프로세스가 같은 항목에 동시에 불러도 이슈는 하나만 만든다', async () => {
   const f = issueFixture()
   const runOne = () => new Promise<number>((resolve) => {
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(SCRIPTS, 'board/board-issue.ts'), 'feat-a', '--repo', f.repo], { cwd: f.repo, env: f.env, stdio: 'ignore' })
+    const child = spawn(process.execPath, viaMemory(join(SCRIPTS, 'board/board-issue.ts'), 'feat-a', '--repo', f.repo), { cwd: f.repo, env: f.env, stdio: 'ignore' })
     child.on('close', (code) => resolve(code ?? -1))
   })
   await Promise.all([runOne(), runOne()])
