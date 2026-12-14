@@ -68,11 +68,21 @@ test('PR 번호, map 개수, 해결 커밋이 틀리면 사용법 오류다', ()
   }
 })
 
-test('인자가 틀리면 reply-batch 를 부르지 않고 사용법과 함께 2 로 끝난다', (t) => {
-  const err = speak(t)
-  assert.equal(main(['--pr', '12'], '/nonexistent/review_threads.ts'), 2)
-  assert.match(err.join('\n'), /사용법: orch pr reply/)
-})
+for (const { scenario, argv, stream, status } of [
+  { scenario: '회신 도움말에 JSON 과 TSV map 형식과 호출 예시를 출력한다', argv: ['--help'], stream: 'log', status: 0 },
+  { scenario: '회신 인자가 없으면 JSON 과 TSV map 형식과 호출 예시를 오류로 출력한다', argv: [], stream: 'error', status: 2 },
+] as const) {
+  test(scenario, (t) => {
+    const output = t.mock.method(console, stream, () => {})
+    assert.equal(main([...argv], '/nonexistent/review_threads.ts'), status)
+    const usage = output.mock.calls.flatMap((call) => call.arguments).join('\n')
+    assert.match(usage, /사용법: orch pr reply/)
+    assert.match(usage, /\{"THREAD_ID": "본문"\}/)
+    assert.match(usage, /THREAD_ID<탭>본문파일/)
+    assert.match(usage, /orch pr reply --repo owner\/repo --pr 1 map\.json/)
+    assert.match(usage, /orch pr reply --repo owner\/repo --pr 1 map\.tsv/)
+  })
+}
 
 test('review-fix 스크립트가 설치돼 있지 않으면 3 으로 끝나고 무엇이 빠졌는지 알린다', (t) => {
   const err = speak(t)
