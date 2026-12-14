@@ -1,4 +1,5 @@
 // gh 실행 결과만 캐시한다. 인자와 응답은 호출 기록에 남기지 않는다.
+// 호출 기록 한 줄은 {time, command, durationMs, cacheHit, caller, rateLimited?} 다. caller 는 lib/github/gh-caller.ts, 한도 초과 공유 표시는 lib/github/gh-rate-limit.ts 가 정한다.
 
 import { alive } from '../process.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -8,6 +9,9 @@ import { orchDir } from '../paths.ts'
 import type { RunResult } from '../proc.ts'
 import { runDeadlineLeft } from '../proc.ts'
 import { isObject } from '../../core/json.ts'
+import { ghCaller } from './gh-caller.ts'
+import { activeMark, exemptFromMark, headerResetAt, headerResource, markUntil, rateLimitedLine, rateLimitedResult, rateLimitOutput, readMarks, recordMark } from './gh-rate-limit.ts'
+import type { RateLimitedResult } from './gh-rate-limit.ts'
 
 function digest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -118,11 +122,16 @@ export type BudgetOptions = {
   refresh?: boolean
   // 지금 막 끝난 PR 을 찾는 목록은 과거 이력 TTL 을 쓰지 않는다.
   prHistory?: boolean
+  // 한도 초과 공유 표시(lib/github/gh-rate-limit.ts)의 키. account 는 accountKey, host 는 API 호스트 이름이다.
+  // resetLookup 은 오류에 초기화 시각이 없을 때 자원의 초기화 시각을 읽는다(`gh api rate_limit`). 주지 않으면 표시를 읽지도 쓰지도 않는다
+  limit?: { account: string; host: string; resource: string; resetLookup?: (resource: string) => number | undefined }
 }
 
-export function budgetGh(args: string[], repo: string, identity: unknown, execute: () => RunResult, options: BudgetOptions = {}): RunResult {
+export function budgetGh(args: string[], repo: string, identity: unknown, execute: () => RunResult, options: BudgetOptions = {}): RateLimitedResult {
   const start = Date.now()
   const root = cacheRoot(repo)
+  const limit = options.limit && process.env.ORCH_GH_CACHE !== '0' && !exemptFromMark(args) ? options.limit : undefined
+  let limited = false
   const writable = !readOnly(args)
   const configuredTtl = process.env.ORCH_GH_CACHE_TTL_SECONDS
   const disabled = options.passthrough || process.env.ORCH_GH_CACHE === '0' || (configuredTtl !== undefined && Number(configuredTtl) === 0)
@@ -135,7 +144,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   const lock = join(root, 'lock')
   let locked = false
   let hit = false
-  let result: RunResult
+  let result: RateLimitedResult
   let epoch = ''
   try {
     mkdirSync(join(root, 'cache'), { recursive: true, mode: 0o700 })
@@ -172,6 +181,12 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         }
       } catch { /* 없거나 깨진 캐시는 새로 읽는다. */ }
     }
+    // 실행하지 않을 쓰기는 캐시를 비우지 않는다. 비우면 표시가 풀릴 때까지 캐시로 답하던 조회까지 실패한다
+    const mark = limit ? activeMark(readMarks(root), limit.account, limit.host, limit.resource, Date.now()) : null
+    if (mark) {
+      limited = true
+      return result = rateLimitedResult(mark)
+    }
     // 쓰기 실패도 서버에서 반영됐을 수 있다. 저장소 전체를 비워 PR 목록과 run 조회도 무효화한다.
     if (writable) {
       invalidate(root)
@@ -181,6 +196,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       } catch { /* 저장소 쓰기 권한이 바뀌어도 gh 는 실행한다. */ }
     }
     result = execute()
+    if (limit && result.code !== 0) result = markRateLimit(root, limit, result)
     if (locked && ttl > 0 && (result.code === 0 || (args[0] === 'pr' && args[1] === 'checks' && result.code === 8))) {
       try {
         const seconds = options.ttlSeconds?.(result) ?? readTtl(args, result, options.prHistory)
@@ -193,7 +209,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     return result
   } finally {
     // 쓰기가 끝나기 전에 시작한 읽기도 다음 호출에서 다시 조회하게 한다.
-    if (!hit && writable) invalidate(root)
+    if (!hit && !limited && writable) invalidate(root)
     if (locked) {
       try { rmSync(lock, { recursive: true, force: true }) } catch { /* 호출 결과를 유지한다. */ }
     }
@@ -201,7 +217,18 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       const now = new Date()
       mkdirSync(join(root, 'logs'), { recursive: true, mode: 0o700 })
       const command = args[0] === 'api' ? (args.includes('graphql') ? 'api graphql' : 'api') : args.slice(0, 2).join(' ')
-      appendFileSync(join(root, 'logs', `${now.toISOString().slice(0, 10)}.jsonl`), JSON.stringify({ time: now.toISOString(), command, durationMs: Date.now() - start, cacheHit: hit }) + '\n', { mode: 0o600 })
+      appendFileSync(join(root, 'logs', `${now.toISOString().slice(0, 10)}.jsonl`), JSON.stringify({ time: now.toISOString(), command, durationMs: Date.now() - start, cacheHit: hit, caller: ghCaller(), ...(limited ? { rateLimited: true } : {}) }) + '\n', { mode: 0o600 })
     } catch { /* 기록 오류로 gh 결과를 바꾸지 않는다. */ }
   }
+}
+
+// 한도 초과로 끝난 호출이면 초기화 시각을 표시에 적고, 결과 첫 줄에 `RATE-LIMITED <시각>` 을 붙여 부른 쪽이 다시 시도할 시각을 알게 한다
+function markRateLimit(root: string, limit: NonNullable<BudgetOptions['limit']>, result: RunResult): RateLimitedResult {
+  const text = `${result.stderr}\n${result.stdout}`
+  if (!rateLimitOutput(text)) return result
+  const now = Date.now()
+  const resource = headerResource(text) ?? limit.resource
+  const until = markUntil(headerResetAt(text, now) ?? limit.resetLookup?.(resource), now)
+  recordMark(root, { account: limit.account, host: limit.host, resource, until, at: now }, now)
+  return { ...result, stderr: `${rateLimitedLine(until)}\n${result.stderr}`, rateLimitedUntil: until }
 }

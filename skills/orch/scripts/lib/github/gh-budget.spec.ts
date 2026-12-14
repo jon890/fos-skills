@@ -313,3 +313,71 @@ test('머지 큐의 확인 간격은 기본이 pollSeconds 와 같고, 보통 CI
   // 남은 시간이 길면 백오프를 그대로 쓴다
   assert.equal(queuePollSeconds(0, 60, 300, 900), 60)
 })
+
+test('한도 초과를 받으면 초기화 시각까지 같은 자원 호출을 실행하지 않고 기록에 caller 와 건너뜀을 남긴다', (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'gh-rate-limit-budget-'))
+  const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCH_GH_CACHE: process.env.ORCH_GH_CACHE, ORCH_GH_CACHE_TTL_SECONDS: process.env.ORCH_GH_CACHE_TTL_SECONDS, ORCH_GH_CALLER: process.env.ORCH_GH_CALLER }
+  t.after(() => {
+    rmSync(repo, { recursive: true, force: true })
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.ORCH_DIR = join(repo, '.orch')
+  process.env.ORCH_GH_CACHE = '1'
+  process.env.ORCH_GH_CALLER = 'queue reserve'
+  delete process.env.ORCH_GH_CACHE_TTL_SECONDS
+  const reset = Date.now() + 20 * 60_000
+  const lookups: string[] = []
+  const limit = { account: 'me', host: 'github.com', resource: 'graphql', resetLookup: (resource: string) => { lookups.push(resource); return reset } }
+  let calls = 0
+  const list = (stdout: string) => budgetGh(['pr', 'list', '--json', 'number'], repo, 'same', () => {
+    calls++
+    return { code: 0, stdout, stderr: '', timedOut: false }
+  }, { limit })
+  assert.equal(list('[1]').stdout, '[1]')
+
+  const view = (stderr: string) => budgetGh(['pr', 'view', '7', '--json', 'state'], repo, 'same', () => {
+    calls++
+    return { code: 1, stdout: '', stderr, timedOut: false }
+  }, { limit })
+  const first = view('GraphQL: API rate limit already exceeded for user ID 1.\n')
+  assert.equal(calls, 2)
+  assert.deepEqual(lookups, ['graphql'])
+  assert.equal(first.rateLimitedUntil, reset)
+  assert.ok(first.stderr.startsWith(`RATE-LIMITED ${new Date(reset).toISOString()}\n`), first.stderr)
+
+  const skipped = view('실행하면 안 된다')
+  assert.equal(calls, 2, '표시가 있는데 gh 를 실행했다')
+  assert.equal(skipped.rateLimitedUntil, reset)
+  assert.equal(list('[2]').stdout, '[1]', '캐시 적중은 표시가 있어도 돌려준다')
+  const merge = budgetGh(['pr', 'merge', '7'], repo, 'same', () => {
+    calls++
+    return { code: 0, stdout: '', stderr: '', timedOut: false }
+  }, { limit })
+  assert.equal(merge.rateLimitedUntil, reset, '표시가 있으면 쓰기도 실행하지 않는다')
+  assert.equal(list('[3]').stdout, '[1]', '실행하지 않은 쓰기는 캐시를 비우지 않는다')
+  const rest = budgetGh(['api', 'repos/o/r/pulls/7'], repo, 'same', () => {
+    calls++
+    return { code: 0, stdout: '{}', stderr: '', timedOut: false }
+  }, { limit: { ...limit, resource: 'core' } })
+  assert.equal(rest.code, 0, 'GraphQL 한도가 바닥나도 REST(core)는 부른다')
+  assert.equal(calls, 3)
+  const other = budgetGh(['pr', 'view', '8', '--json', 'state'], repo, 'other', () => {
+    calls++
+    return { code: 0, stdout: '{}', stderr: '', timedOut: false }
+  }, { limit: { ...limit, account: 'other' } })
+  assert.equal(other.code, 0, '다른 계정의 호출은 표시에 걸리지 않는다')
+  assert.equal(calls, 4)
+
+  const logs = readdirSync(join(repo, '.orch/state/gh/logs'))
+  const rows = logs.flatMap((file) => readFileSync(join(repo, '.orch/state/gh/logs', file), 'utf8').trim().split('\n').map((line) => JSON.parse(line)))
+  assert.ok(rows.every((row) => row.caller === 'queue reserve'), JSON.stringify(rows))
+  assert.deepEqual(rows.map((row) => row.rateLimited === true), [false, false, true, false, true, false, false, false])
+
+  process.env.ORCH_GH_CACHE = '0'
+  calls = 0
+  view('GraphQL: API rate limit already exceeded\n')
+  assert.equal(calls, 1, '캐시를 끄면 한도 표시도 쓰지 않는다')
+})

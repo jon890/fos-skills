@@ -166,6 +166,7 @@ import { ConfigError } from '../lib/config.ts'
 import { ghNetworkObservations, ghTickOffline, withGhTick, withGhTickChild } from '../lib/github/gh-tick.ts'
 import { reportNetworkChanges } from '../lib/coordinator/notice-digest.ts'
 import { withLoopCaller } from '../lib/coordinator/main-guard-context.ts'
+import { withGhCaller } from '../lib/github/gh-caller.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { DEFAULT_ALIVE_SEC } from '../lib/coordinator/loop.ts'
 import { withRun } from '../lib/proc.ts'
@@ -234,11 +235,13 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
     return 0
   }
   const ctx = stepContext(config, n, kind)
-  return withGhTick(() => withLoopCaller(ctx.repo, ctx.primary ?? ctx.run, async () => {
+  // gh 호출 기록의 caller 칸에 단계 이름을 남긴다(lib/github/gh-caller.ts). 단계 밖의 호출은 `loop` 이다
+  const step = <T>(name: string, action: () => T): T => withGhCaller(`loop ${name}`, action)
+  return withGhTick(() => withGhCaller('loop', () => withLoopCaller(ctx.repo, ctx.primary ?? ctx.run, async () => {
     const state = initialState()
     const fast = kind !== 'slow'
     if (fast) {
-      collect(state, await checkQuestions(ctx, state))
+      collect(state, await step('checkQuestions', () => checkQuestions(ctx, state)))
       if (ctx.primary) {
         try {
           const errors = notifyOldWorkers(ctx.repo, ctx.primary)
@@ -250,16 +253,16 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
         }
       }
     } else loadCompletions(ctx)
-    collect(state, await readOpenPrs(ctx, state))
+    collect(state, await step('readOpenPrs', () => readOpenPrs(ctx, state)))
     const slow = kind !== 'fast'
-    if (slow) collect(state, await withGhTickChild(() => syncBoard(ctx, state)))
+    if (slow) collect(state, await step('syncBoard', () => withGhTickChild(() => syncBoard(ctx, state))))
     // 결정 알림은 질문 확인이 읽은 미답변 질문(state.pending)을 쓰므로 질문 확인이 도는 틱에 함께 돈다
-    if (fast) collect(state, await notifyPendingDecisions(ctx, state))
+    if (fast) collect(state, await step('notifyPendingDecisions', () => notifyPendingDecisions(ctx, state)))
     if (slow) {
-      collect(state, await checkWaitEventLines(ctx, state))
-      collect(state, await fillTaskLinks(ctx, state))
-      collect(state, await withGhTickChild(() => syncIssueStep(ctx, state)))
-      collect(state, await withGhTickChild(() => sweepRuns(ctx, state)))
+      collect(state, await step('checkWaitEventLines', () => checkWaitEventLines(ctx, state)))
+      collect(state, await step('fillTaskLinks', () => fillTaskLinks(ctx, state)))
+      collect(state, await step('syncIssueStep', () => withGhTickChild(() => syncIssueStep(ctx, state))))
+      collect(state, await step('sweepRuns', () => withGhTickChild(() => sweepRuns(ctx, state))))
     }
     const reportNetwork = () => {
       if (ghTickOffline()) log(`LOOP-GH-OFFLINE ${kind} ${n}`)
@@ -274,38 +277,38 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
       return 0
     }
     // 이미 읽은 PR 과 설정으로 CI 를 판정할 수 있다. 필요한 gh 조회만 실행기에서 막는다.
-    collect(state, await checkCi(ctx, state))
-    if (!ghTickOffline()) collect(state, await notifyMerged(ctx, state))
-    if (!ghTickOffline()) collect(state, await requestMissingBotReviews(ctx, state))
-    collect(state, await checkStalls(ctx, state))
-    collect(state, await checkMovement(ctx, state))
-    collect(state, await runStepChecks(ctx, state))
+    collect(state, await step('checkCi', () => checkCi(ctx, state)))
+    if (!ghTickOffline()) collect(state, await step('notifyMerged', () => notifyMerged(ctx, state)))
+    if (!ghTickOffline()) collect(state, await step('requestMissingBotReviews', () => requestMissingBotReviews(ctx, state)))
+    collect(state, await step('checkStalls', () => checkStalls(ctx, state)))
+    collect(state, await step('checkMovement', () => checkMovement(ctx, state)))
+    collect(state, await step('runStepChecks', () => runStepChecks(ctx, state)))
     // PR 줄의 자동 상태는 CI 감시가 읽은 필수 체크 이름을 쓰고, 차례 알림이 그 결과를 본다
-    if (!ghTickOffline()) collect(state, await syncPrRows(ctx, state))
-    collect(state, await notifyStepReady(ctx, state))
-    collect(state, await fireTick(ctx, state))
-    if (!ghTickOffline()) collect(state, await runAutoMerge(ctx, state))
-    if (!ghTickOffline()) collect(state, await runBotPrs(ctx, state))
-    if (!ghTickOffline()) collect(state, await watchExternalPrs(ctx, state))
-    collect(state, await relayQueueTurns(ctx, state))
-    if (!ghTickOffline()) collect(state, await settleConflicts(ctx, state))
-    if (!ghTickOffline()) collect(state, await refreshPrs(ctx, state))
-    collect(state, await checkHeavySlot(ctx, state))
-    collect(state, await checkUnanswered(ctx, state))
-    collect(state, await checkReports(ctx, state))
-    collect(state, await notifyUnacked(ctx, state))
-    collect(state, await notifyFollowups(ctx, state))
-    collect(state, await notifyNightLog(ctx, state))
-    collect(state, await checkLaunchQueue(ctx, state))
-    collect(state, await distributeStep(ctx, state))
-    collect(state, await recordTestTimes(ctx, state))
-    collect(state, await recordCycles(ctx, state))
+    if (!ghTickOffline()) collect(state, await step('syncPrRows', () => syncPrRows(ctx, state)))
+    collect(state, await step('notifyStepReady', () => notifyStepReady(ctx, state)))
+    collect(state, await step('fireTick', () => fireTick(ctx, state)))
+    if (!ghTickOffline()) collect(state, await step('runAutoMerge', () => runAutoMerge(ctx, state)))
+    if (!ghTickOffline()) collect(state, await step('runBotPrs', () => runBotPrs(ctx, state)))
+    if (!ghTickOffline()) collect(state, await step('watchExternalPrs', () => watchExternalPrs(ctx, state)))
+    collect(state, await step('relayQueueTurns', () => relayQueueTurns(ctx, state)))
+    if (!ghTickOffline()) collect(state, await step('settleConflicts', () => settleConflicts(ctx, state)))
+    if (!ghTickOffline()) collect(state, await step('refreshPrs', () => refreshPrs(ctx, state)))
+    collect(state, await step('checkHeavySlot', () => checkHeavySlot(ctx, state)))
+    collect(state, await step('checkUnanswered', () => checkUnanswered(ctx, state)))
+    collect(state, await step('checkReports', () => checkReports(ctx, state)))
+    collect(state, await step('notifyUnacked', () => notifyUnacked(ctx, state)))
+    collect(state, await step('notifyFollowups', () => notifyFollowups(ctx, state)))
+    collect(state, await step('notifyNightLog', () => notifyNightLog(ctx, state)))
+    collect(state, await step('checkLaunchQueue', () => checkLaunchQueue(ctx, state)))
+    collect(state, await step('distributeStep', () => distributeStep(ctx, state)))
+    collect(state, await step('recordTestTimes', () => recordTestTimes(ctx, state)))
+    collect(state, await step('recordCycles', () => recordCycles(ctx, state)))
     const { errors, ci, stalls } = state
     const result: TickResult = { tick_at: iso(), errors, open_prs: openNumbers(state.prs), ...(ci ? { ci } : {}), ...(stalls ? { stalls } : {}) }
     reportNetwork()
     process.stdout.write(`${JSON.stringify(result)}\n`)
     return 0
-  }))
+  })))
 }
 
 // 단계 결과를 합친다. 오류 이유는 출처마다 덧쓰고 나머지 칸은 통째로 바꾼다

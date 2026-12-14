@@ -3,7 +3,7 @@ import { isObject } from '../../core/json.ts'
 import type { RunResult } from '../proc.ts'
 
 const LIMIT = 1000
-const FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,isCrossRepository,statusCheckRollup,body'
+const FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,isCrossRepository,statusCheckRollup,body,createdAt,updatedAt'
 const fieldNames = new Set(FIELDS.split(','))
 const flags = new Set(['--state', '--limit', '--head', '--base', '--json'])
 export const openPrSnapshotArgs = ['pr', 'list', '--state', 'open', '--limit', String(LIMIT), '--json', FIELDS]
