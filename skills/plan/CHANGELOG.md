@@ -1,5 +1,9 @@
 # CHANGELOG: plan
 
+## 0.21.1 (2026-12-14)
+
+- 새 JS 파일을 대조하는 실행 정책 파일 경로를 `scripts/repo-checks/runtime-policy.json` 으로 바꿨다. 이 저장소가 정책 파일을 그 폴더로 옮겼다.
+
 ## 0.21.0 (2026-12-14)
 
 - 계획 폴더를 다른 이름으로 복사하면서 `index.json` 의 name 을 새 폴더 이름으로 맞추는 `scripts/plan_copy.ts` 를 더한다.
