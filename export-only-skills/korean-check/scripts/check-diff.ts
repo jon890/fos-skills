@@ -54,12 +54,11 @@
 // 한계: 가독성 검사기의 TILDE 발견은 단락의 첫 줄 번호로 나온다.
 // 단락 중간에 더한 줄 때문에 걸려도 첫 줄이 기존 줄이면 「기존 줄」 로 분류된다.
 
-import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { ExclusionError, isExcluded, readExclusions } from './exclude.ts'
-import { isMain, write } from './io.ts'
+import { isMain, spawnSync, write } from './io.ts'
 import { loadAdvice, loadTerms, rulesPath } from './korean-style-check.ts'
 import { normalizeNewlines, pyDecode, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
 
@@ -214,7 +213,7 @@ function parseArgs(argv: string[]): Parsed {
 }
 
 // 명령 본체. stdout 과 stderr 에 직접 쓰고 종료 코드를 돌려준다. argv 는 명령 이름 뒤의 인자다.
-export async function main(argv: string[]): Promise<number> {
+export function main(argv: string[]): number {
   const parsed = parseArgs(argv)
   if ('help' in parsed) {
     write(1, HELP)
@@ -560,4 +559,4 @@ function isFile(path: string): boolean {
   }
 }
 
-if (isMain(import.meta.url, import.meta.main)) process.exitCode = await main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

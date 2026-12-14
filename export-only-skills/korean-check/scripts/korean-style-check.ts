@@ -39,11 +39,10 @@
 //
 // 이 파일은 명령으로 실행될 때만 스스로 돈다.
 
-import { spawnSync } from 'node:child_process'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { check as checkReadability, findingRows, isFailure } from './check-readability.ts'
-import { isMain, readStdin, write } from './io.ts'
+import { isMain, readStdin, spawnSync, write } from './io.ts'
 import { pyJson, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from './kit/py.ts'
 
 // 금지어를 부분 문자열로 품고 있지만 그 자체로는 정당한 합성어.
@@ -561,7 +560,7 @@ export function runHook(input: string, rules: string, matchers: Matcher[]): obje
 }
 
 // 명령 본체. stdout 과 stderr 에 직접 쓰고 종료 코드를 돌려준다. argv 는 명령 이름 뒤의 인자다.
-export async function main(argv: string[]): Promise<number> {
+export function main(argv: string[]): number {
   const rules = rulesPath()
   if (!isFile(rules)) {
     write(2, `korean-style-check: 매핑 표를 찾지 못했다: ${rules}\n`)
@@ -602,4 +601,4 @@ export async function main(argv: string[]): Promise<number> {
   return check(argv, rules, buildMatchers(terms))
 }
 
-if (isMain(import.meta.url, import.meta.main)) process.exitCode = await main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))
