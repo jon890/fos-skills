@@ -1,0 +1,1 @@
+- 진입점(bin/orch.ts)과 queue stop, board-edit 명령을 테스트가 함수로 부를 수 있게 main 을 내보내고 직접 실행할 때만 스스로 돈다. 동작과 출력은 그대로다
