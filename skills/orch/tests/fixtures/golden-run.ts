@@ -12,6 +12,7 @@ import type { GoldenRule } from './golden-inproc.ts'
 import { gateCases } from './golden-gate-cases.ts'
 import { queueCases } from './golden-queue-cases.ts'
 import { loopCases } from './golden-loop-cases.ts'
+import { issueCases } from './golden-issue-cases.ts'
 
 const ORCH_DIR = fileURLToPath(new URL('../../', import.meta.url))
 
@@ -84,7 +85,7 @@ function cases(): Record<string, Input> {
   const applied = structuredClone(found['cleanup/merged-worktree'])
   applied.args.push('--apply')
   found['cleanup/merged-worktree-apply'] = applied
-  return { ...found, ...gateCases(), ...queueCases(), ...loopCases() }
+  return { ...found, ...gateCases(), ...queueCases(), ...loopCases(), ...issueCases() }
 }
 
 function filesAt(root: string): Record<string, string> {

@@ -1,0 +1,84 @@
+{
+  "script": "board/board-claim.ts",
+  "args": [
+    "claim",
+    "feat-a",
+    "--repo",
+    "<TMP>/repo",
+    "--board",
+    "<TMP>/repo/.orch/board.json"
+  ],
+  "files": {
+    "repo/.git/HEAD": "ref: refs/heads/main\n",
+    "repo/.git/config": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote \"origin\"]\n\turl = https://github.com/jon890/fos-skills.git\n",
+    "repo/.git/objects/.keep": "",
+    "repo/.git/refs/heads/.keep": "",
+    "repo/.orch/board.json": "{\"items\":[{\"id\":\"feat-a\",\"title\":\"기능 A\",\"status\":\"wait\",\"issue\":\"https://github.com/jon890/fos-skills/issues/7\"}]}\n",
+    "repo/.orch/config.json": "{}\n",
+    "repo/.orch/state/.keep": "",
+    "home/.config/orch/peer-boundary.json": "{\"version\":1,\"role\":\"personal\",\"owner\":\"jon890\",\"peers\":[{\"id\":\"env-peer-1\",\"names\":[\"peer-mac\",\"🟥 상대맥\"],\"addresses\":[\"100.64.0.9\",\"peer-host\"]}],\"repos\":[{\"repo\":\"jon890/fos-skills\",\"peer\":\"env-peer-1\",\"coordinators\":[\"term_peer\"]}],\"self\":{\"id\":\"env-me-1\",\"name\":\"개인 맥\"}}\n",
+    "words.txt": "secret-word\n"
+  },
+  "rules": {
+    "gh": [
+      {
+        "args": [
+          "api",
+          "user"
+        ],
+        "stdout": "jon890\n"
+      },
+      {
+        "args": [
+          "api",
+          "repos/jon890/fos-skills/issues/7/comments",
+          "--paginate"
+        ],
+        "times": 1,
+        "stdout": ""
+      },
+      {
+        "args": [
+          "api",
+          "repos/jon890/fos-skills/issues/7/comments",
+          "--paginate"
+        ],
+        "stdout": "{\"id\":101,\"login\":\"jon890\",\"body\":\"<!-- orch-claim v1 {\\\"kind\\\":\\\"claim\\\",\\\"mac\\\":\\\"env-me-1\\\",\\\"name\\\":\\\"개인 맥\\\"} -->\\n**맡음** jon890 / 개인 맥\"}\n"
+      },
+      {
+        "args": [
+          "api",
+          "repos/jon890/fos-skills/collaborators/jon890/permission"
+        ],
+        "stdout": "admin\n"
+      },
+      {
+        "args": [
+          "api",
+          "repos/jon890/fos-skills/issues/7/comments"
+        ],
+        "stdout": "101\n"
+      },
+      {
+        "args": [
+          "api",
+          "-X",
+          "POST",
+          "repos/jon890/fos-skills/issues/7/assignees"
+        ],
+        "stdout": "7\n"
+      },
+      {
+        "code": 1,
+        "stderr": "unexpected\n"
+      }
+    ]
+  },
+  "inproc": true,
+  "env": {
+    "ORCH_PRIVATE_WORDS": "<TMP>/words.txt",
+    "ORCH_OUTPUT": "short",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1"
+  }
+}

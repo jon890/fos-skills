@@ -1,0 +1,180 @@
+{
+  "script": "loop/orch-loop.ts",
+  "args": [
+    "--repo",
+    "<TMP>/repo",
+    "--run",
+    "r",
+    "--tick",
+    "--tick-number",
+    "1",
+    "--slow"
+  ],
+  "files": {
+    "repo/.orch/config.json": "{\"pipeline\":{\"authors\":[\"me\"]},\"issues\":{\"enabled\":true}}\n",
+    "repo/.orch/state/loop-runs/r.json": "{\"run\":\"r\",\"specs_dir\":null,\"registered_at\":\"2026-01-01T00:00:00Z\"}\n",
+    "repo/.git/HEAD": "ref: refs/heads/main\n",
+    "repo/.git/config": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote \"origin\"]\n\turl = https://github.com/jon890/fos-skills.git\n",
+    "repo/.git/objects/.keep": "",
+    "repo/.git/refs/heads/.keep": "",
+    "repo/.orch/board.json": "{\"items\":[{\"id\":\"feat-a\",\"title\":\"기능 A\",\"status\":\"done\",\"feature\":\"docs/features/a\",\"feature-repo\":\"<TMP>/repo\",\"details\":[\"1. 기능 technical-design\"],\"merged-pr\":\"12\",\"issue\":\"https://github.com/jon890/fos-skills/issues/1\",\"claim\":\"맡음: jon890 / 개인 맥\"}]}\n",
+    "repo/.orch/state/.keep": "",
+    "home/.config/orch/peer-boundary.json": "{\"version\":1,\"role\":\"personal\",\"owner\":\"jon890\",\"peers\":[{\"id\":\"env-peer-1\",\"names\":[\"peer-mac\",\"🟥 상대맥\"],\"addresses\":[\"100.64.0.9\",\"peer-host\"]}],\"repos\":[{\"repo\":\"jon890/fos-skills\",\"peer\":\"env-peer-1\",\"coordinators\":[\"term_peer\"]}],\"self\":{\"id\":\"env-me-1\",\"name\":\"개인 맥\"}}\n",
+    "words.txt": "secret-word\n",
+    "repo/.orch/state/issues.json": "{\"baseline\":{},\"items\":{\"feat-a\":{\"item\":\"feat-a\",\"feature\":{\"repo\":\"<TMP>/repo\",\"folder\":\"docs/features/a\"},\"issue\":\"https://github.com/jon890/fos-skills/issues/1\",\"token\":\"token-1\",\"state\":\"linked\",\"reason\":null,\"specSha\":\"d8fb9230b9fcd795eaa2cf5c298525d93c030179\",\"lastStatus\":\"doing\",\"mergedPrs\":null,\"finalPr\":null,\"missing\":0,\"project\":\"none\",\"request\":null,\"linkedAt\":\"2026-11-09T00:00:00.000Z\",\"createdAt\":\"2026-11-09T00:00:00.000Z\",\"updatedAt\":\"2026-11-09T00:00:00.000Z\",\"source\":\"explicit\"}},\"closures\":{}}\n"
+  },
+  "rules": {
+    "orca": [
+      {
+        "args": [
+          "worker-list"
+        ],
+        "stdout": "{\"ok\":true,\"result\":{\"workers\":[{\"taskId\":\"t\",\"dispatchId\":\"d\",\"dispatchStatus\":\"running\",\"workerState\":\"running\",\"terminalState\":\"active\",\"agentTerminalHandle\":\"term_worker\",\"resource\":{\"worktreeId\":\"repo::<TMP>/worktree\",\"ownershipState\":\"owned\"},\"projection\":{\"liveness\":{\"verdict\":\"exited\"}}}],\"page\":{},\"scope\":{\"source\":\"all\"}}}\n"
+      },
+      {
+        "args": [
+          "task-list"
+        ],
+        "stdout": "{\"ok\":true,\"result\":{\"tasks\":[]}}\n"
+      },
+      {
+        "args": [
+          "check"
+        ],
+        "stdout": "{\"ok\":true,\"result\":{\"messages\":[]}}\n"
+      },
+      {
+        "args": [
+          "terminal",
+          "read"
+        ],
+        "stdout": "{\"ok\":true,\"result\":{\"lines\":[]}}\n"
+      },
+      {
+        "stdout": "{\"ok\":true,\"result\":{\"messages\":[],\"workers\":[],\"runs\":[],\"message\":{\"id\":\"notice\"},\"page\":{},\"scope\":{\"source\":\"all\"}}}\n"
+      }
+    ],
+    "gh": [
+      {
+        "args": [
+          "api",
+          "user"
+        ],
+        "stdout": "jon890\n"
+      },
+      {
+        "args": [
+          "api",
+          "repos/jon890/fos-skills"
+        ],
+        "stdout": "{\"visibility\":\"public\",\"owner\":{\"login\":\"jon890\",\"type\":\"User\"},\"default_branch\":\"main\"}\n"
+      },
+      {
+        "args": [
+          "api",
+          "repos/jon890/fos-skills/issues/1/comments",
+          "--paginate"
+        ],
+        "stdout": "{\"id\":101,\"login\":\"jon890\",\"body\":\"<!-- orch-claim v1 {\\\"kind\\\":\\\"claim\\\",\\\"mac\\\":\\\"env-me-1\\\",\\\"name\\\":\\\"개인 맥\\\"} -->\\n**맡음** jon890 / 개인 맥\"}\n"
+      },
+      {
+        "args": [
+          "api",
+          "repos/jon890/fos-skills/collaborators/jon890/permission"
+        ],
+        "stdout": "admin\n"
+      },
+      {
+        "args": [
+          "api",
+          "repos/jon890/fos-skills/issues/1/comments",
+          "-f"
+        ],
+        "stdout": "102\n"
+      },
+      {
+        "args": [
+          "api",
+          "repos/jon890/fos-skills/issues/1"
+        ],
+        "stdout": "{\"number\":1,\"state\":\"open\",\"title\":\"기능 A\",\"body\":\"\"}\n"
+      },
+      {
+        "args": [
+          "issue",
+          "close"
+        ],
+        "stdout": ""
+      },
+      {
+        "args": [
+          "pr",
+          "list"
+        ],
+        "stdout": "[]\n"
+      },
+      {
+        "stdout": "[]\n"
+      }
+    ],
+    "git": [
+      {
+        "args": [
+          "--git-common-dir"
+        ],
+        "code": 128
+      },
+      {
+        "args": [
+          "worktree",
+          "list"
+        ],
+        "stdout": "worktree <TMP>/repo\nHEAD abc\nbranch refs/heads/main\n\nworktree <TMP>/worktree\nHEAD abc\nbranch refs/heads/feat\n\n"
+      },
+      {
+        "args": [
+          "remote",
+          "get-url",
+          "origin"
+        ],
+        "stdout": "https://github.example/o/r.git\n"
+      },
+      {
+        "args": [
+          "fetch"
+        ],
+        "code": 0
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--verify"
+        ],
+        "stdout": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+      },
+      {
+        "args": [
+          "cat-file"
+        ],
+        "code": 0
+      },
+      {
+        "args": [
+          "merge-tree"
+        ],
+        "code": 1,
+        "stdout": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nsrc/conflict.ts\n"
+      },
+      {
+        "code": 1
+      }
+    ]
+  },
+  "inproc": true,
+  "env": {
+    "ORCH_PRIVATE_WORDS": "<TMP>/words.txt",
+    "ORCH_OUTPUT": "short",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1"
+  }
+}

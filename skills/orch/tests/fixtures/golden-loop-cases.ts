@@ -31,7 +31,7 @@ const loopGit: GoldenRule[] = [
   { code: 1 },
 ]
 
-function loop(gh: GoldenRule[], files: Record<string, string> = {}): Input {
+export function loop(gh: GoldenRule[], files: Record<string, string> = {}): Input {
   return {
     script: 'loop/orch-loop.ts', args: ['--repo', '<TMP>/repo', '--run', 'r', '--tick', '--tick-number', '1'],
     files: { 'repo/.orch/config.json': json({ pipeline: { authors: ['me'] } }), 'repo/.orch/state/loop-runs/r.json': registration, ...files },

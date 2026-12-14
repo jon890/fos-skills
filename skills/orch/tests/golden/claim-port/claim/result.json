@@ -1,0 +1,100 @@
+{
+  "stdout": "CLAIM feat-a 맡음: jon890 / 개인 맥\n",
+  "stderr": "",
+  "code": 0,
+  "states": {
+    "board.json": "{\n \"items\": [\n  {\n   \"id\": \"feat-a\",\n   \"title\": \"기능 A\",\n   \"status\": \"wait\",\n   \"issue\": \"https://github.com/jon890/fos-skills/issues/7\",\n   \"claim\": \"맡음: jon890 / 개인 맥\"\n  }\n ],\n \"updatedAt\": \"2026-11-10T00:00:00+00:00\"\n}",
+    "config.json": "{}\n",
+    "state/.keep": "",
+    "state/gh/generation": "00000000-0000-4000-8000-000000000008",
+    "state/gh/logs/2026-11-10.jsonl": "{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n"
+  },
+  "ghCalls": [
+    {
+      "args": [
+        "api",
+        "user",
+        "--jq",
+        ".login"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "api",
+        "repos/jon890/fos-skills/issues/7/comments",
+        "--paginate",
+        "--jq",
+        ".[] | {id, login: .user.login, body}"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "api",
+        "repos/jon890/fos-skills/issues/7/comments",
+        "-f",
+        "body=<!-- orch-claim v1 {\"kind\":\"claim\",\"mac\":\"env-me-1\",\"name\":\"개인 맥\"} -->\n**맡음** jon890 / 개인 맥",
+        "--jq",
+        ".id"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "api",
+        "repos/jon890/fos-skills/issues/7/comments",
+        "--paginate",
+        "--jq",
+        ".[] | {id, login: .user.login, body}"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "api",
+        "repos/jon890/fos-skills/collaborators/jon890/permission",
+        "--jq",
+        ".permission"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "api",
+        "-X",
+        "POST",
+        "repos/jon890/fos-skills/issues/7/assignees",
+        "-f",
+        "assignees[]=jon890",
+        "--jq",
+        ".number"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "stdout": "CLAIM-REFUSED feat-a peer-login 의 저장소 권한을 확인하지 못했다: HTTP 502: Bad Gateway\n",
+  "stderr": "",
+  "code": 1,
+  "states": {
+    "board.json": "{\"items\":[{\"id\":\"feat-a\",\"title\":\"기능 A\",\"status\":\"wait\",\"issue\":\"https://github.com/jon890/fos-skills/issues/7\"}]}\n",
+    "config.json": "{}\n",
+    "state/.keep": "",
+    "state/gh/logs/2026-11-10.jsonl": "{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false,\"caller\":\"golden-inproc\"}\n"
+  },
+  "ghCalls": [
+    {
+      "args": [
+        "api",
+        "user",
+        "--jq",
+        ".login"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "api",
+        "repos/jon890/fos-skills/issues/7/comments",
+        "--paginate",
+        "--jq",
+        ".[] | {id, login: .user.login, body}"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    },
+    {
+      "args": [
+        "api",
+        "repos/jon890/fos-skills/collaborators/peer-login/permission",
+        "--jq",
+        ".permission"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false,
+        "timeoutMs": 30000
+      }
+    }
+  ]
+}
