@@ -38,7 +38,7 @@ import { orcaJson, orcaJsonOrThrow, closeTerminal } from '../lib/orca.ts'
 import { objectOr } from '../core/json.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { real } from '../lib/fs.ts'
 import { parseArgs } from 'node:util'
@@ -46,7 +46,7 @@ import { expandArgs } from '../lib/args.ts'
 import { context } from '../lib/completion.ts'
 import { emit, oneLine, shortEnv, short, shortLine } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
-import { RunDeadline, runAsync, runInherit, scriptCommand, withRunDeadline } from '../lib/proc.ts'
+import { RunDeadline, runAsync, runInherit, scriptCommand, withRunCwd, withRunDeadline } from '../lib/proc.ts'
 import type { RunResult } from '../lib/proc.ts'
 import { RECEIPT_ENV } from '../lib/main-guard-context.ts'
 import { pyStr, shQuote } from '../lib/py.ts'
@@ -817,6 +817,16 @@ async function send(argv: string[]): Promise<number> {
 
 export type SendOptions = { cwd?: string; timeoutMs: number; short?: boolean }
 
+// 예전 자식은 cwd 에서 돌아 --spec 과 --body-file 의 상대 경로를 그 폴더에서 읽었다. 함수로 부를 때는 그 폴더 기준의 절대 경로로 바꾼다
+function atCwd(args: string[], cwd: string): string[] {
+  const files = ['--spec', '--body-file']
+  return args.map((arg, i) => {
+    const flag = files.find((name) => arg.startsWith(`${name}=`))
+    if (flag) return `${flag}=${resolve(cwd, arg.slice(flag.length + 1))}`
+    return i > 0 && files.includes(args[i - 1]) ? resolve(cwd, arg) : arg
+  })
+}
+
 // 머리 주석의 「함수로 부르기」
 export async function sendToWorker(args: string[], options: SendOptions): Promise<RunResult> {
   captureStreams()
@@ -826,7 +836,7 @@ export async function sendToWorker(args: string[], options: SendOptions): Promis
   const receipt = process.env[RECEIPT_ENV]
   let code: number
   try {
-    code = await calls.run(call, () => withRunDeadline(deadline, () => main(args)))
+    code = await calls.run(call, () => withRunCwd(call.cwd, () => withRunDeadline(deadline, () => main(atCwd(args, call.cwd)))))
   } catch (e) {
     if (e instanceof RunDeadline) code = 124
     else {

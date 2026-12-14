@@ -24,6 +24,7 @@ const file = process.env.FAKE_STATE
 const state = JSON.parse(fs.readFileSync(file, 'utf8'))
 const args = process.argv.slice(2).filter((a) => a !== '--json' && a !== '--full')
 fs.appendFileSync(process.env.FAKE_LOG, 'orca ' + args.join(' ') + '\\n')
+if (process.env.FAKE_CWD_LOG) fs.appendFileSync(process.env.FAKE_CWD_LOG, process.cwd() + '\\n')
 // --full 없이 부른 orchestration 명령은 따로 적는다. Orca 1.4.246 의 줄인 보기는 판정에 쓰는 키를 뺀다
 if (args[0] === 'orchestration' && !process.argv.includes('--full')) fs.appendFileSync(process.env.FAKE_LOG + '.concise', args.join(' ') + '\\n')
 function print(text, code) {
@@ -210,7 +211,13 @@ const CALL = fileURLToPath(new URL('./fixtures/send-to-worker-call.ts', import.m
 
 // 다른 orch 스크립트가 부르는 함수(sendToWorker)로 보낸다. 짧은 출력은 환경 변수가 아니라 옵션으로 준다
 function sendCalled(short: boolean, ...args: string[]): Result {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CALL, ...(short ? ['--short'] : []), '--dispatch', 'ctx_1', ...args], {
+  return sendCalledIn(undefined, short, ...args)
+}
+
+// 부른 프로세스의 작업 폴더(binDir)와 다른 cwd 옵션으로 부른다
+function sendCalledIn(cwd: string | undefined, short: boolean, ...args: string[]): Result {
+  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CALL, ...(cwd ? ['--cwd', cwd] : []), ...(short ? ['--short'] : []), '--dispatch', 'ctx_1', ...args], {
+    cwd: cwd ? binDir : undefined,
     env,
     encoding: 'utf8',
     timeout: 60_000,
@@ -245,6 +252,18 @@ describe('함수로 부르기', () => {
       })
     }
   }
+})
+
+test('함수로 부를 때 cwd 옵션의 폴더에서 상대 경로를 읽고 Orca 를 띄운다', () => {
+  writeFileSync(join(tmp, 'body.txt'), '본문 파일\n')
+  state({ dispatches: worker('running'), terminals: [] })
+  env.FAKE_CWD_LOG = join(tmp, 'cwd.log')
+  const r = sendCalledIn(tmp, false, '--body-file', 'body.txt', '--no-reply')
+  delete env.FAKE_CWD_LOG
+  assert.equal(r.code, 0, both(r))
+  assert.match(logText(), /--body 본문 파일/)
+  const cwds = new Set(readFileSync(join(tmp, 'cwd.log'), 'utf8').trim().split('\n'))
+  assert.deepEqual([...cwds], [tmp])
 })
 
 describe('살아 있는 dispatch', () => {
