@@ -21,7 +21,7 @@ const entry = (bundle: string) => join(bundle, 'skills/orch/scripts/loop/orch-lo
 
 // 테스트 프로세스가 t.after 없이 끝나도(실행기의 시간 초과, KILL) 장면의 프로세스를 남기지 않는 감시 프로세스.
 // 루프와 넘겨받은 루프는 분리해 띄워(detached) 테스트 프로세스와 함께 죽지 않는다. 테스트 프로세스가 사라지면
-// 명령줄에 root 가 든 프로세스를 모두 KILL 하고 root 를 지운다. root 가 먼저 사라지면(정상 정리) 그냥 끝난다
+// 명령줄에 root 가 든 프로세스를 모두 KILL 하고 root 를 지운다(TESTKIT_KEEP=1 이면 남긴다). root 가 먼저 사라지면(정상 정리) 그냥 끝난다
 const GUARD = `
 const { spawnSync } = require('node:child_process')
 const { existsSync, rmSync } = require('node:fs')
@@ -36,7 +36,8 @@ setInterval(() => {
   if (!existsSync(root)) process.exit(0)
   try { process.kill(Number(owner), 0) } catch {
     sweep()
-    rmSync(root, { recursive: true, force: true })
+    // TESTKIT_KEEP=1 이면 testkit 처럼 폴더를 남긴다(modules/testkit/temp.ts). 프로세스만 끈다
+    if (process.env.TESTKIT_KEEP !== '1') rmSync(root, { recursive: true, force: true })
     process.exit(0)
   }
 }, 1000)
