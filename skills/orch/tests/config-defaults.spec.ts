@@ -1,15 +1,15 @@
 // 설정 검사표(core/config-schema.ts)의 키별 설명과 기본값이 빠짐없고, 값 기본값이 그 키를 읽는 쪽의 기본값과 같은지 본다.
 // core 밖(lib, 명령)이 읽는 키는 검사표가 상수를 import 하지 못해 값을 직접 적는다. 그 값이 어긋나지 않게 읽는 쪽과 대조한다.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { activeKeys, docOf, KEYS, problems } from '../scripts/core/config-schema.ts'
 import { CONFIG_KEYS } from '../scripts/core/config-keys.ts'
 import type { DefaultInfo } from '../scripts/core/config-schema.ts'
-import { allowNoChecksOf, SECTIONS } from '../scripts/core/config.ts'
+import { SECTIONS } from '../scripts/core/config.ts'
+import { allowNoChecksOf } from '../scripts/core/queue-settings.ts'
 import { autoAdvanceOf } from '../scripts/core/auto-advance.ts'
 import { refreshSettings } from '../scripts/core/refresh.ts'
 import { EVENTS } from '../scripts/lib/events.ts'
@@ -20,7 +20,6 @@ import { DEFAULT_STALL_ERROR_RETRIES } from '../scripts/lib/stall-retry.ts'
 import { DEFAULT_REQUEST_ACK_SEC } from '../scripts/loop/steps/context.ts'
 import { parseArgs } from '../scripts/queue/steps/options.ts'
 
-const source = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
 const valueOf = (section: (typeof SECTIONS)[number], key: string): unknown => {
   const info = docOf(section, key)?.default as DefaultInfo
   assert.equal(info.kind, 'value', `${section}.${key} 의 기본값이 값이 아니다`)
@@ -88,14 +87,8 @@ test('핸들러 시간 제한의 계산 설명은 이벤트 표의 긴 제한 �
 })
 
 test('명령 스크립트가 인라인으로 읽는 기본값은 검사표와 같다', () => {
-  const finish = source('../scripts/queue/finish-pr.ts')
-  for (const [key, option] of [['merge_timeout', 'merge-timeout'], ['deploy_timeout', 'deploy-timeout'], ['poll_interval', 'poll-interval'], ['worker_done_timeout', 'worker-done-timeout']]) {
-    assert.ok(finish.includes(`num('${option}', ${valueOf('finish', key)})`), key)
-  }
-  const cleanup = source('../scripts/cleanup/handoff-cleanup.ts')
-  assert.ok(cleanup.includes(`num('folder-days', ${valueOf('cleanup', 'folder_days')})`))
-  assert.ok(cleanup.includes(`num('data-days', ${valueOf('cleanup', 'data_days')})`))
-  assert.ok(cleanup.includes(`?? '${valueOf('cleanup', 'data_ext')}'`))
+  // finish 절은 키 정의 표로 옮겨 config-zone-finish-readers.spec.ts 가 finishSettings 로 대조한다
+  // cleanup 절도 키 정의 표로 옮겨 config-zone-cleanup-readers.spec.ts 가 cleanupSettings 로 대조한다
   // plugin.auto_update 는 키 정의 표로 옮겨 config-zone-small-readers.spec.ts 가 실제 함수로 대조한다
   assert.equal(valueOf('plugin', 'auto_update'), true)
 })

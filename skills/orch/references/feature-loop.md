@@ -72,7 +72,29 @@ worker 지시서에는 공통 지시서 틀의 `spec-interview` 표지 줄이 �
 
 **기능 루프의 단계 하나는 worker 한 번이 맡는다(사용자 결정 2026-12-11).** 단계마다 PR 하나를 열고, 그 지시서의 완료 기준은 PR 하나의 MERGED 다.
 한 단계가 PR 여럿으로 나뉘면 PR 마다 새 worker 를 띄운다.
-계획만 만드는 plan 단계는 계획을 `.orch/data/<보드 항목 id>/plan/` 에 두어 머지할 변경이 없으므로 PR 없이 끝난다. 그 지시서는 [`spec-writing.md`](spec-writing.md) 의 PR 을 열지 않는 예외대로 허락 줄과 `완료:` 보고를 쓰고, 계획 경로를 보고에 넣는다. 다음 단계 worker 는 위 「전이」 대로 앞 PR 이 머지된 뒤 코디네이터가 새 지시서로 띄운다.
+계획만 만드는 plan 단계는 계획을 `.orch/data/<보드 항목 id>/plan/` 에 두어 머지할 변경이 없으므로 PR 없이 끝난다. 그 지시서는 [`spec-writing.md`](spec-writing.md) 의 PR 을 열지 않는 예외대로 `완료:` 보고를 쓰고, 계획 경로를 보고에 넣는다. 다음 단계 worker 는 위 「전이」 대로 그 보고를 받은 뒤 코디네이터가 새 지시서로 띄운다.
+plan 은 고를 수 있는 단계다. 설계 PR 이 머지되면 보드는 `[ask] 기능 implementation 1/1` 줄을 남기고, 계획을 따로 맡길 때만 그 앞에 plan 지시서를 띄운다. plan 보고를 받으면 보드는 plan 줄을 끝내고 구현 줄을 다음 차례로 둔다.
+plan 단계만 맡는 지시서가 PR 을 연다고 정하면 `spec-lint` 의 `단계` 발견이 막는다. 보드가 오지 않을 PR 머지를 기다리게 되기 때문이다.
+
+```yaml
+---
+version: 1
+kind: work
+branch: "plan/run-cancel-pr1"
+common: "/abs/.orch/specs/spec-common.md"
+worker: { agent: "claude", model: "<모델>", effort: "high", row: "plan", reason: "<이유>" }
+board:
+  id: "run-cancel"
+loop:
+  spec: "docs/features/run-cancel/spec.md"
+  stages: "plan"
+  plan_handoff: true
+permissions: []
+---
+```
+
+완료 기준에는 `worker_done` 첫 줄을 `완료:` 로 쓰고 계획 경로(`.orch/data/run-cancel/plan/run-cancel-pr1/`)를 적는다고 쓴다. push 하지 않으므로 `paths` 는 적지 않는다.
+다음 구현 worker 가 그 계획을 기능 폴더의 `tasks/` 로 가져올 때는 plan 의 `plan_copy.ts` 를 쓴다([계획 수명 규칙](../../plan/references/plan-lifecycle.md#계획-폴더의-자리와-머지-전-검사)).
 지시서에는 이번 단계와 전체 차례(`spec → technical-design → plan → implementation → verify → docs-consolidate 후보 추출`)를 적고, 「할 일」 첫 줄은 위 「루프를 쓸지 정한다」 의 꼴로 쓴다.
 implementation 단계는 verify 와 docs-consolidate 후보 추출까지 같은 PR 에서 마친다. 스펙, 설계, 계획이 이미 있으면 필요한 단계부터 시작한다.
 implementation 의 구현 완료는 중간 상태다. worker_done 으로 dispatch 를 끝내지 않는다.

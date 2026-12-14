@@ -1,0 +1,69 @@
+{
+  "name": "list-head-first",
+  "source": "synthetic",
+  "method": "pulls.list",
+  "params": [
+    {
+      "state": "open",
+      "head": "feat",
+      "fields": "number,headRefName,isCrossRepository",
+      "order": "head-first"
+    },
+    {
+      "cwd": "<REPO>",
+      "timeoutMs": 1000,
+      "killSignal": "SIGKILL",
+      "cache": false,
+      "repoFromCwd": true
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "pr",
+        "list",
+        "--head",
+        "feat",
+        "--state",
+        "open",
+        "--json",
+        "number,headRefName,isCrossRepository"
+      ],
+      "opts": {
+        "cwd": "<REPO>",
+        "timeoutMs": 1000,
+        "killSignal": "SIGKILL",
+        "cache": false,
+        "repoFromCwd": true
+      },
+      "result": {
+        "code": 0,
+        "stdout": "[{\"number\":5,\"headRefName\":\"feat\",\"isCrossRepository\":false}]\n",
+        "stderr": "",
+        "timedOut": false
+      }
+    }
+  ],
+  "memory": {
+    "prs": {
+      "5": {
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://github.com/octo-owner/fos-skills/pull/5",
+        "state": "OPEN",
+        "headRefName": "feat",
+        "baseRefName": "main",
+        "isCrossRepository": false
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "value": [
+      {
+        "number": 5,
+        "headRefName": "feat",
+        "isCrossRepository": false
+      }
+    ]
+  }
+}

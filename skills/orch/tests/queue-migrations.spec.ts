@@ -67,7 +67,7 @@ test('뒤바뀐 두 PR 은 번호가 낮은 것부터 실제 머지한다', { sk
   const result = await c.run('1:echo high', '2:echo low')
   assert.equal(result.code, 0, result.stdout + result.stderr)
   assert.match(result.stdout, /QUEUE-ORDER 2 1/)
-  assert.deepEqual(c.log().match(/^pr merge \d+/gm), ['pr merge 2', 'pr merge 1'])
+  assert.deepEqual(c.log().match(/^pulls\.merge \d+/gm), ['pulls.merge 2', 'pulls.merge 1'])
   assert.match(result.stdout, /머지 전 명령: echo low/)
 })
 
@@ -77,7 +77,7 @@ test('낮은 번호 PR 이 보류되면 높은 번호 PR 도 머지하지 않는
   const result = await c.run('1', '2')
   assert.equal(result.code, 1)
   assert.match(result.stdout, /SKIP 1 묶음의 앞 PR 2/)
-  assert.doesNotMatch(c.log(), /^pr merge /m)
+  assert.doesNotMatch(c.log(), /^pulls\.merge /m)
 })
 
 test('수동 순서와 번호 순서가 모순되면 머지 전에 거절하고 잠금을 푼다', { skip: !HAS_TOOLS }, async (t) => {
@@ -86,7 +86,7 @@ test('수동 순서와 번호 순서가 모순되면 머지 전에 거절하고 
   const result = await c.run('--chain', '1,2', '1', '2')
   assert.equal(result.code, 2, result.stdout + result.stderr)
   assert.match(result.stderr, /--chain.*모순/)
-  assert.doesNotMatch(c.log(), /^pr merge /m)
+  assert.doesNotMatch(c.log(), /^pulls\.merge /m)
   assert.equal(existsSync(join(c.dir, '.orch', 'state', 'merge-queue.lock')), false)
 })
 
@@ -100,7 +100,7 @@ test('죽은 큐가 남긴 잠금은 다음 큐가 회수하고 머지한다', {
   writeFileSync(join(state, 'merge-queue.lock'), JSON.stringify({ pid: ended.pid, identity: '끝난 큐' }))
   const result = await c.run('1')
   assert.equal(result.code, 0, result.stdout + result.stderr)
-  assert.match(c.log(), /^pr merge 1/m)
+  assert.match(c.log(), /^pulls\.merge 1 /m)
 })
 
 test('프로세스 목록 조회 실패는 중복 큐와 구분하고 잠금을 남기지 않는다', { skip: !HAS_TOOLS }, async (t) => {
@@ -112,7 +112,7 @@ test('프로세스 목록 조회 실패는 중복 큐와 구분하고 잠금을 
   assert.match(result.stderr, /QUEUE-CHECK-FAILED.*프로세스 목록/)
   assert.doesNotMatch(result.stderr, /QUEUE-BUSY/)
   assert.equal(existsSync(join(c.dir, '.orch', 'state', 'merge-queue.lock')), false)
-  assert.doesNotMatch(c.log(), /^pr merge /m)
+  assert.doesNotMatch(c.log(), /^pulls\.merge /m)
 })
 
 test('base 최고 이하인 번호는 머지하지 않고 gate 에도 새 번호 안내를 낸다', { skip: !HAS_TOOLS }, async (t) => {
@@ -123,7 +123,7 @@ test('base 최고 이하인 번호는 머지하지 않고 gate 에도 새 번호
     assert.equal(result.code, 1, result.stdout + result.stderr)
     assert.match(result.stdout, /base 최고 V[78] 이하.*orch queue reserve .*--again/)
     assert.match(result.stdout, /worker 에게 알리지 않는다\(Run 모름\)/)
-    assert.doesNotMatch(c.log(), /^pr merge /m)
+    assert.doesNotMatch(c.log(), /^pulls\.merge /m)
   }
   const ghCalls = join(c.dir, 'gh-calls.txt')
   const result = await spawnDone([process.execPath, gate, ...c.args.filter((arg) => !['--no-sweep', '--keep-branch'].includes(arg)), '1'], { env: { ...c.env, FAKE_GH_CALLS: ghCalls } })
@@ -138,7 +138,7 @@ test('base 파일을 읽지 못하면 번호 검사를 건너뛰지 않고 보�
   const result = await c.run('1')
   assert.equal(result.code, 1, result.stdout + result.stderr)
   assert.match(result.stdout, /base 마이그레이션 파일 조회 실패/)
-  assert.doesNotMatch(c.log(), /^pr merge /m)
+  assert.doesNotMatch(c.log(), /^pulls\.merge /m)
 })
 
 test('머지 전 명령이 실행되는 동안 base 가 바뀌어도 다시 번호를 확인한다', { skip: !HAS_TOOLS }, async (t) => {
@@ -149,7 +149,7 @@ test('머지 전 명령이 실행되는 동안 base 가 바뀌어도 다시 번�
   const result = await c.run(`1:${process.execPath} '${update}'`)
   assert.equal(result.code, 1, result.stdout + result.stderr)
   assert.match(result.stdout, /--again/)
-  assert.doesNotMatch(c.log(), /^pr merge /m)
+  assert.doesNotMatch(c.log(), /^pulls\.merge /m)
 })
 
 test('migrations 설정이 없으면 입력 순서를 유지하고 파일 조회도 더하지 않는다', { skip: !HAS_TOOLS }, async (t) => {
@@ -157,8 +157,8 @@ test('migrations 설정이 없으면 입력 순서를 유지하고 파일 조회
   c.write({ 1: c.pr(8), 2: c.pr(7) })
   const result = await c.run('1', '2')
   assert.equal(result.code, 0, result.stdout + result.stderr)
-  assert.deepEqual(c.log().match(/^pr merge \d+/gm), ['pr merge 1', 'pr merge 2'])
-  assert.doesNotMatch(c.log(), /--json files|ls-tree/)
+  assert.deepEqual(c.log().match(/^pulls\.merge \d+/gm), ['pulls.merge 1', 'pulls.merge 2'])
+  assert.doesNotMatch(c.log(), /--json files|ls-tree|^pulls\.view \d+ files/m)
 })
 
 function notes(count: number): { path: string; changeType: string }[] {
@@ -178,8 +178,8 @@ test('PR 파일이 100개로 잘리고 101번째가 더 낮은 번호면 그 번
   const result = await c.run('2', '1')
   assert.equal(result.code, 0, result.stdout + result.stderr)
   assert.match(result.stdout, /QUEUE-ORDER 1 2/)
-  assert.deepEqual(c.log().match(/^pr merge \d+/gm), ['pr merge 1', 'pr merge 2'])
-  assert.match(c.log(), /pulls\/1\/files$/m)
+  assert.deepEqual(c.log().match(/^pulls\.merge \d+/gm), ['pulls.merge 1', 'pulls.merge 2'])
+  assert.match(c.log(), /^pulls\.files \S+ 1 all /m)
 })
 
 test('PR 파일이 99개면 잘린 뒤 번호를 만들지 않고 파일 목록을 다시 읽지 않는다', { skip: !HAS_TOOLS }, async (t) => {
@@ -188,8 +188,8 @@ test('PR 파일이 99개면 잘린 뒤 번호를 만들지 않고 파일 목록�
   const result = await c.run('2', '1')
   assert.equal(result.code, 0, result.stdout + result.stderr)
   assert.doesNotMatch(result.stdout, /QUEUE-ORDER/)
-  assert.deepEqual(c.log().match(/^pr merge \d+/gm), ['pr merge 2', 'pr merge 1'])
-  assert.doesNotMatch(c.log(), /pulls\/1\/files$/m)
+  assert.deepEqual(c.log().match(/^pulls\.merge \d+/gm), ['pulls.merge 2', 'pulls.merge 1'])
+  assert.doesNotMatch(c.log(), /^pulls\.files \S+ 1 all /m)
 })
 
 function cappedRest(count: number): { filename: string; status: string }[] {
@@ -210,7 +210,7 @@ test('PR 파일이 3000개에서 잘리고 diff 에만 더 낮은 번호가 있�
   const result = await c.run('2', '1')
   assert.equal(result.code, 0, result.stdout + result.stderr)
   assert.match(result.stdout, /QUEUE-ORDER 1 2/)
-  assert.deepEqual(c.log().match(/^pr merge \d+/gm), ['pr merge 1', 'pr merge 2'])
+  assert.deepEqual(c.log().match(/^pulls\.merge \d+/gm), ['pulls.merge 1', 'pulls.merge 2'])
 })
 
 test('PR 파일이 3000개에서 git diff 를 구하지 못하면 머지하지 않는다', { skip: !HAS_TOOLS }, async (t) => {
@@ -222,7 +222,7 @@ test('PR 파일이 3000개에서 git diff 를 구하지 못하면 머지하지 �
   const result = await c.run('1')
   assert.equal(result.code, 2, result.stdout + result.stderr)
   assert.match(result.stderr, /3000개에서 잘려/)
-  assert.doesNotMatch(c.log(), /^pr merge /m)
+  assert.doesNotMatch(c.log(), /^pulls\.merge /m)
 })
 
 for (const entry of [[cli], [wrapper, '--no-finish']]) test(`${entry.length === 1 ? '직접 건 큐' : '루프가 쓰는 래퍼'}와 두 번째 큐는 겹쳐 돌지 않는다`, { skip: !HAS_TOOLS }, async (t) => {
@@ -251,7 +251,7 @@ for (const entry of [[cli], [wrapper, '--no-finish']]) test(`${entry.length === 
   await ended
   const secondCode = await secondEnded
   assert.equal(secondCode, 0)
-  assert.match(c.log(), /^pr merge 1/m)
+  assert.match(c.log(), /^pr merge 1 /m)
   assert.ok(!existsSync(join(c.dir, '.orch', 'state', 'merge-queue.lock')))
   rmSync(hooks, { recursive: true })
 })

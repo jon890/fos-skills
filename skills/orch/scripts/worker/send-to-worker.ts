@@ -579,7 +579,15 @@ function parse(argv: string[]): Args | 'help' | null {
   }
 }
 
-async function main(argv: string[]): Promise<number> {
+// 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다. 예상하지 못한 예외는 위로 던진다
+// 호출 문맥 밖에서 부르면 CLI 처럼 출력을 그대로 낸다
+export async function main(argv: string[]): Promise<number> {
+  if (calls.getStore()) return send(argv)
+  const cli: Call = { capture: false, short: short(), cwd: process.cwd(), stdout: '', stderr: '', crossRun: false, noted: false }
+  return calls.run(cli, () => send(argv))
+}
+
+async function send(argv: string[]): Promise<number> {
   const a = parse(argv)
   if (a === null) return 2
   if (a === 'help') {

@@ -6,8 +6,8 @@
 
 import { loadConfig } from '../../lib/config.ts'
 import { contractSettings, mergeContracts, onlyContracts } from '../../lib/contract-merge.ts'
-import { gh, updateBranch } from '../../lib/gh.ts'
-import type { RunResult } from '../../lib/proc.ts'
+import { updateBranch } from '../../lib/gh.ts'
+import { github } from '../../lib/github/port.ts'
 import { recordHookUpdateLimit } from '../../lib/hook-update-limit.ts'
 import { conflicts, git as gitIn } from '../../lib/git.ts'
 import { TURN_PHASES } from '../../lib/queue-turn.ts'
@@ -19,9 +19,11 @@ import { docsOnly, fetchPrRefs, needsUpdate, overlapFiles, prFiles } from './ove
 import { field, turn } from './pr.ts'
 import { chomp, git, isDigits, log, nap, out, refuseWhenStopping, stop } from './runtime.ts'
 
-// base 와 HEAD 비교 같은 REST 조회. 머지 큐의 쓰기 구역(PR2)이 포트로 옮긴다
-function api(stepContext: StepContext, state: StepState, ...args: string[]): RunResult {
-  return gh(['api', '--hostname', state.p.apiHost, ...args], { cache: false })
+// base 가 HEAD 보다 앞선 커밋 수(compare 의 behind_by). 조회하지 못하면 빈 글이라 호출부가 비교 실패로 멈춘다
+function behindBy(state: StepState): string {
+  const p = state.p
+  const compared = github().repos.behindBy({ host: p.apiHost, slug: `${p.owner}/${p.repo}` }, p.base, p.ph)
+  return compared.ok ? chomp(compared.value) : ''
 }
 
 // 원격 base 의 지금 SHA. 조회하지 못하면 base 가 움직인 것으로 읽지 않고 멈춘다
@@ -87,8 +89,7 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
     if (!(o.upToDate || updateDocs)) return
     // 비교보다 먼저 읽는다. 그 사이 base 가 움직였으면 나중에 다른 값으로 보여 다시 판정한다
     const baseAtCompare = o.upToDateWhen === 'overlap' ? remoteBase(stepContext, state) : null
-    const compared = api(stepContext, state, `repos/${p.owner}/${p.repo}/compare/${p.base}...${p.ph}`, '--jq', '.behind_by')
-    const behind = compared.code === 0 ? chomp(compared.stdout) : ''
+    const behind = behindBy(state)
     if (!isDigits(behind)) stop(`${n} base 와 비교 실패`)
     if (behind === '0') {
       // 최신이라 판정은 거치지 않는다. 이 뒤(스레드 조회, mergeable 재시도, 머지 전 명령)에 base 가
@@ -167,8 +168,7 @@ export async function mergeForHook(stepContext: StepContext, state: StepState, r
     out(`HOOK-UPDATE-LIMIT ${n} ${p.ph}`)
     stop(`${n} HOOK-UPDATE 한도(${HOOK_UPDATE_LIMIT}번)를 넘었다: ${reason}`)
   }
-  const compared = api(stepContext, state, `repos/${p.owner}/${p.repo}/compare/${p.base}...${p.ph}`, '--jq', '.behind_by')
-  const behind = compared.code === 0 ? chomp(compared.stdout) : ''
+  const behind = behindBy(state)
   if (!isDigits(behind)) stop(`${n} base 와 비교 실패`)
   if (behind === '0') stop(`${n} 합치기 요청을 받았지만 base(${p.base}) 보다 뒤처지지 않았다: ${reason}`)
   state.hookUpdates.set(n, count + 1)

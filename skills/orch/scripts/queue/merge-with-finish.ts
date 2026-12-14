@@ -94,19 +94,21 @@
 //           4 는 같은 PR 을 다른 머지 큐가 이미 맡았다(QUEUE-DUP)
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join, resolve } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { ConfigError, loadConfig, QUEUE_KEYS, section } from '../lib/config.ts'
+import { ConfigError, loadConfig } from '../lib/config.ts'
 import type { Config } from '../lib/config.ts'
 import { eventTimeoutSec, handlerFile } from '../lib/events.ts'
-import { FINISH_KEYS, FINISH_OPTIONS } from '../lib/finish-options.ts'
+import { FINISH_OPTIONS } from '../lib/finish-options.ts'
+import { readKeys } from '../core/config-zone.ts'
 import { isFile, real } from '../lib/fs.ts'
 import { repoArgProblem } from '../lib/git.ts'
 import { makeParent, pathOf, requireMigrated } from '../lib/paths.ts'
@@ -210,12 +212,9 @@ function scopeSweep(wrapper: Wrapper, queue: string[], configRun: string | null)
   return queue
 }
 
-// 설정 파일의 finish.run. 없거나 빈 문자열이면 null 이고, 문자열이 아니면 ConfigError 다
-function configRun(path: string, config: Config): string | null {
-  const value = section<Record<string, unknown>>(config, 'finish', FINISH_KEYS).run
-  if (value === undefined || value === null || value === '') return null
-  if (typeof value !== 'string') throw new ConfigError(`${path} 의 finish.run 은 문자열이어야 한다`)
-  return value
+// 설정 파일의 finish.run. 없거나 빈 문자열이면 null 이고, 문자열이 아니면 ConfigError 다(키 정의 표의 값 꼴)
+function configRun(config: Config): string | null {
+  return readKeys(config, 'finish', ['run']).run || null
 }
 
 // (래퍼 옵션, 머지 큐 인자 목록, PR 목록). 모르는 래퍼 옵션 값이면 Usage
@@ -292,10 +291,6 @@ function splitArgs(argv: string[]): { wrapper: Wrapper; queue: string[]; prs: Pr
   return { wrapper, queue, prs }
 }
 
-function configPath(wrapper: Wrapper): string {
-  return wrapper.finishConfig ? resolve(wrapper.finishConfig) : pathOf('config', wrapper.repo)
-}
-
 // 마무리 인자가 잘못됐으면 머지나 마무리를 시작하기 전에 멈춘다.
 function validateFinishArgs(wrapper: Wrapper): void {
   try {
@@ -303,6 +298,19 @@ function validateFinishArgs(wrapper: Wrapper): void {
   } catch (e) {
     throw new Usage(`--finish-arg: ${(e as Error).message}`)
   }
+}
+
+// 머지 큐 실행과 마무리 띄우기를 바꿔 넣는 자리다. 운영 경로는 아래 기본 함수를 쓰고, 테스트가 withLaunch 로 바꾼다
+export type Launcher = { runInherit: typeof runInherit; launch: typeof launch }
+const launchers = new AsyncLocalStorage<Partial<Launcher>>()
+
+export function withLaunch<T>(swap: Partial<Launcher>, action: () => T): T {
+  return launchers.run(swap, action)
+}
+
+export function launcher(): Launcher {
+  const swap = launchers.getStore() ?? {}
+  return { runInherit: swap.runInherit ?? runInherit, launch: swap.launch ?? launch }
 }
 
 // 새 세션으로 띄워 이 명령이 끝나도 마무리가 이어 돌게 한다. 프로세스가 시작되면 null, 띄우지 못하면 이유다
@@ -344,7 +352,7 @@ async function startFinish(wrapper: Wrapper, pr: PrArg, started: StartedFinish[]
   const fd = openSync(outFile, 'w')
   let launched: ChildProcess | string
   try {
-    launched = await launch(scriptCommand(script, args), fd)
+    launched = await launcher().launch(scriptCommand(script, args), fd)
   } finally {
     closeSync(fd)
   }
@@ -421,7 +429,8 @@ async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
   }
 }
 
-async function main(argv: string[]): Promise<number> {
+// 테스트는 withLaunch 로 머지 큐 실행과 마무리 띄우기를 바꿔 같은 프로세스에서 부른다
+export async function main(argv: string[]): Promise<number> {
   let parsed: ReturnType<typeof splitArgs>
   try {
     parsed = splitArgs(argv)
@@ -445,7 +454,6 @@ async function main(argv: string[]): Promise<number> {
   let config: Config
   let queue: string[]
   try {
-    const path = configPath(wrapper)
     config = loadConfig(wrapper.repo, wrapper.finishConfig ? { file: wrapper.finishConfig } : {})
     if (!wrapper.noFinish) {
       validateFinishArgs(wrapper)
@@ -453,7 +461,7 @@ async function main(argv: string[]): Promise<number> {
       if (handlerFile('after-deploy', wrapper.repo)) eventTimeoutSec('after-deploy', wrapper.repo)
     }
     const lastOfTask = prs.filter((pr) => pr.mark === '!').flatMap((pr) => ['--last-of-task', pr.number])
-    queue = [...lastOfTask, ...scopeSweep(wrapper, [...queueDefaults(path, parsed.queue, config), ...parsed.queue], configRun(path, config))]
+    queue = [...lastOfTask, ...scopeSweep(wrapper, [...queueDefaults(parsed.queue, config), ...parsed.queue], configRun(config))]
     if (wrapper.run && pairValue(wrapper.finishArg, '--run') === null) wrapper.finishArg.push('--run', wrapper.run)
   } catch (e) {
     if (!(e instanceof Usage) && !(e instanceof ConfigError)) throw e
@@ -493,7 +501,7 @@ async function main(argv: string[]): Promise<number> {
     }
     if (joins) makeParent(join(joins, 'x'), wrapper.repo)
     // 코드 2 여도 큐가 이미 시작됐으면 머지된 PR 의 마무리를 남긴다.
-    const done = await runInherit(queueCommand(process.env.MERGE_QUEUE || scriptPath('merge_queue'), queue), { timeoutMs: NO_LIMIT_MS, env: { ...shortEnv(), MERGE_QUEUE_ACCEPTED_FILE: accepted, ORCH_QUEUE_CLAIM_TOKEN: token, ...(joins ? { [JOIN_DIR_ENV]: joins } : {}) } })
+    const done = await launcher().runInherit(queueCommand(process.env.MERGE_QUEUE || scriptPath('merge_queue'), queue), { timeoutMs: NO_LIMIT_MS, env: { ...shortEnv(), MERGE_QUEUE_ACCEPTED_FILE: accepted, ORCH_QUEUE_CLAIM_TOKEN: token, ...(joins ? { [JOIN_DIR_ENV]: joins } : {}) } })
     keepFinishes = done.code !== 2 || existsSync(accepted)
     return done.code
   } finally {
@@ -517,16 +525,18 @@ function onSignal(signal: NodeJS.Signals): void {
   signalled ??= signal
   void stopChildren(signal, QUEUE_STOP_GRACE_MS)
 }
-process.on('SIGTERM', onSignal)
-process.on('SIGINT', onSignal)
-process.on('SIGHUP', onSignal)
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === SCRIPT)) {
+  process.on('SIGTERM', onSignal)
+  process.on('SIGINT', onSignal)
+  process.on('SIGHUP', onSignal)
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code
-  },
-  (e) => {
-    process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
-    process.exitCode = 1
-  },
-)
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code
+    },
+    (e) => {
+      process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
+      process.exitCode = 1
+    },
+  )
+}

@@ -28,6 +28,7 @@
 //     발표 자료나 보고서는 아직 쓰는 중일 수 있다(2026-12-07 doing 항목의 previews/<항목 id>/ 가 승인 카드가 닫힌 뒤 옮겨졌다)
 // 폴더는 안의 가장 늦은 수정 시각으로 본다. 심볼릭 링크와 파일·폴더가 아닌 것은 건드리지 않는다.
 
+import { DEFAULT_FOLDER_DAYS } from '../core/config-keys.ts'
 import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { applyExpire, pressExpired } from '../core/approvals.ts'
@@ -153,7 +154,7 @@ const CLOSED = new Set<Approval['state']>(['used', 'cancelled', 'replaced'])
 // 카드가 닫힌 뒤 미리보기를 옮기기까지 기다리는 시간. 확인(approval check)을 통과한 코디네이터가 그 폴더의 본문으로 등록할 시간이다
 export const PREVIEW_GRACE_MS = 30 * 60_000
 // cleanup.folder_days 의 기본값. 카드가 지키지 않는 미리보기와 누른 카드의 기한이다
-export const FOLDER_DAYS = 3
+export const FOLDER_DAYS = DEFAULT_FOLDER_DAYS
 
 // 카드가 가리키는 미리보기 파일이 든 previews/ 바로 아래 이름과, 그 이름 안(어느 깊이든)에 파일이 있는지(nested).
 // 지키는 판정과 옮길 후보 판정이 함께 쓰는 한 곳이다. 심볼릭 링크는 어디에 있든(파일, 미리보기 폴더, 중간 폴더,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { fakeBin } from './fixtures/fake-bin.ts'
 
 const hook = fileURLToPath(new URL('../hooks/block-worker-done.ts', import.meta.url))
+// 훅을 GitHub 포트의 메모리 모델로 돌리는 같은 프로세스 실행기
+const RUNNER = fileURLToPath(new URL('./fixtures/github-memory-main.ts', import.meta.url))
 const handle = 'term_test'
 const dispatch = 'ctx_test'
 const branch = 'fix/worker'
@@ -27,12 +29,16 @@ function fixture(t: TestContext, options: { instruction?: string; state?: string
     args: ['worker-list'],
     stdout: JSON.stringify({ result: { workers: [{ agentTerminalHandle: handle, dispatchId: dispatch }], scope: { source: 'all' } } }),
   }])
-  const gh = fakeBin(cwd, 'gh', [{
-    args: ['pr', 'list', '--head', branch, '--state', 'open'],
-    code: options.ghFailure ? 1 : 0,
-    stdout: JSON.stringify(!options.state || options.state === 'OPEN'
-      ? [{ number: 42, headRefName: branch, isCrossRepository: false }] : []),
-  }])
+  // GitHub 은 메모리 모델이다(fixtures/github-memory-main.ts). PR 42 가 맡은 브랜치의 PR 이다
+  const memoryFile = join(cwd, 'memory.json')
+  const callsFile = join(cwd, 'memory-calls')
+  const ghArgv = join(cwd, 'gh-argv')
+  writeFileSync(memoryFile, JSON.stringify({
+    state: { prs: { 42: { state: options.state ?? 'OPEN', headRefName: branch, isCrossRepository: false } } },
+    failures: options.ghFailure ? { 'pulls.list': [{ kind: 'exit', code: 1 }] } : {},
+  }))
+  // 마지막 실행에서 메모리 모델이 받은 GitHub 호출
+  const gh = { calls: () => existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split('\n').filter(Boolean) : [] }
   function invoke(shell = command, agent: 'claude' | 'codex' = 'claude') {
     const input = { cwd, tool_name: 'Bash', tool_input: { command: shell } }
     // Codex CLI 0.177.3 의 exec_command 호출에서 받은 PreToolUse 필드다.
@@ -46,17 +52,20 @@ function fixture(t: TestContext, options: { instruction?: string; state?: string
       model: 'test',
       permission_mode: 'default',
     } : input
-    const result = spawnSync(process.execPath, [hook], {
+    const result = spawnSync(process.execPath, [RUNNER, hook], {
       cwd,
       input: JSON.stringify(payload),
       encoding: 'utf8',
       timeout: 10_000,
       env: {
-        ...process.env, ORCH_DIR: cwd, ORCA: orca.path, GH: gh.path, ORCA_TERMINAL_HANDLE: '',
+        ...process.env, ORCH_DIR: cwd, ORCA: orca.path, ORCA_TERMINAL_HANDLE: '',
+        GITHUB_MEMORY: memoryFile, GITHUB_MEMORY_CALLS: callsFile, FAKE_GH_CALLS: ghArgv,
         PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
       },
     })
     assert.equal(result.status, 0, result.stderr)
+    // 포트를 거치지 않은 gh 호출은 없어야 한다
+    assert.equal(existsSync(ghArgv) ? readFileSync(ghArgv, 'utf8') : '', '')
     return result.stdout ? JSON.parse(result.stdout).hookSpecificOutput : null
   }
   return { invoke, orca, gh }

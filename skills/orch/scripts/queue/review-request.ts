@@ -8,18 +8,21 @@
 // queue.auto_review.on_cap 이 coordinator 면 그 새 지적은 사람 판단 필요 대신 coordinatorCapState 의 안내를 내고,
 // 지금 HEAD 의 코디네이터 확인 댓글이 있으면 종료 코드 0 이다.
 // 상한 전이고 request_comment 가 있으면 루프와 같은 요청을 단다.
-// 믿는 봇이 없거나 설정이 잘못되면 종료 코드 2 다. 조회가 실패하면 종료 코드 1 이다.
+// 요청하지 않으면 `요청하지 않는다: <까닭>` 이나 `이미 요청했다: <까닭>` 한 줄을 낸다(lib/review-request.ts 의 reason).
+// 믿는 봇이 없거나 설정이 잘못되면 종료 코드 2 다. 믿는 봇이 없으면 이 PR 에 리뷰한 봇과 코디네이터가 넣을 설정 명령도 낸다.
+// 조회가 실패하면 종료 코드 1 이다.
 
 import { parseArgs } from 'node:util'
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from '../core/auto-merge.ts'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
-import { apiTarget, ghJson } from '../lib/gh.ts'
+import { apiTarget } from '../lib/gh.ts'
+import { failureText, github } from '../lib/github/port.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { oneLine } from '../lib/output.ts'
 import { coordinatorCapState, loadBotReviewSnapshot, repoWriter, reviewCapLine, reviewJudgment, reviewRounds } from '../lib/review-bot.ts'
 import type { ReviewRounds } from '../lib/review-bot.ts'
-import { requestBotReview } from '../lib/review-request.ts'
+import { autoReviewHint, requestBotReview } from '../lib/review-request.ts'
 
 const USAGE = 'usage: orch queue review-request <PR> [--repo DIR]'
 
@@ -32,17 +35,14 @@ function judgmentLine(rounds: number, limit: number, needed: boolean): string | 
 function request(repo: string, pr: string): number {
   const review = autoMergeConfig(loadConfig(repo)).review
   const bots = review?.trustedBots
-  if (!bots || bots.length === 0) {
-    console.error('믿는 리뷰 봇이 없다')
-    return 2
-  }
-  const viewed = ghJson<{ headRefOid?: unknown; url?: unknown }>(['pr', 'view', pr, '--json', 'headRefOid,url'], { cwd: repo })
+  const viewed = github().pulls.viewJson(pr, 'headRefOid,url', { cwd: repo })
   if (!viewed.ok) {
-    console.error(viewed.error)
+    console.error(failureText(viewed.failure))
     return 1
   }
-  const head = typeof viewed.data.headRefOid === 'string' ? viewed.data.headRefOid.toLowerCase() : ''
-  const url = typeof viewed.data.url === 'string' ? viewed.data.url : ''
+  const data = viewed.value as { headRefOid?: unknown; url?: unknown }
+  const head = typeof data.headRefOid === 'string' ? data.headRefOid.toLowerCase() : ''
+  const url = typeof data.url === 'string' ? data.url : ''
   if (!/^[0-9a-f]{40}$/.test(head)) {
     console.error('PR HEAD 를 읽지 못했다')
     return 1
@@ -53,6 +53,11 @@ function request(repo: string, pr: string): number {
     return 1
   }
   const target = { ...located, number: pr }
+  if (!review || !bots || bots.length === 0) {
+    console.error('믿는 리뷰 봇이 없다: queue.auto_review.trusted_bots 가 비어 있어 요청할 봇을 모른다')
+    for (const line of autoReviewHint(repo, target, head)) console.error(line)
+    return 2
+  }
   const snapshot = loadBotReviewSnapshot(repo, target, head)
   if (!snapshot.ok) {
     console.error(snapshot.wait)
@@ -85,7 +90,7 @@ function request(repo: string, pr: string): number {
     console.error(result.reason)
     return 1
   }
-  console.log(result.kind === 'already' ? '이미 요청했다' : '요청하지 않는다')
+  console.log(`${result.kind === 'already' ? '이미 요청했다' : '요청하지 않는다'}: ${result.reason}`)
   return 0
 }
 

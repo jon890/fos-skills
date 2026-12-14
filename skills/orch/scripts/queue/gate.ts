@@ -9,6 +9,8 @@
 //   3. base 와 충돌하지 않는다(mergeable 이 MERGEABLE)
 //   4. queue.auto_review 에 trusted_bots 나 review_checks 가 있으면 지금 HEAD 의 봇 영수증이나 리뷰 체크 success 가 있다(core/auto-merge.ts 의 judgeReview)
 //      둘 다 없으면 리뷰 영수증 검사를 건너뛴다고 stderr 로 알린다. 통과 여부에는 영향이 없다.
+//      그때 이 PR 에 리뷰한 봇과 코디네이터가 넣을 설정 명령도 함께 낸다(lib/review-request.ts 의 autoReviewHintLines).
+//      봇 리뷰 요청을 건너뛰면 `REVIEW-REQUEST-SKIP #<PR> <까닭>` 을 까닭이 바뀔 때만 한 줄 낸다(steps/review.ts).
 //      리뷰 체크(review_checks 의 체크, 설정이 없으면 이름에 review 가 든 체크)가 리뷰 계정의 사용 한도로 실패했으면
 //      (그 실행의 요약이나 job 로그에 core/merge-readiness.ts 의 REVIEW_QUOTA_PHRASES 문구가 있다)
 //      1 과 4 에서 막는 실패로 세지 않고 `자동 리뷰 한도, 코디네이터 리뷰로 대신: <체크>` 알림 줄을 낸다.
@@ -88,7 +90,7 @@ import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSy
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { autoMergeConfig } from '../core/auto-merge.ts'
-import { allowNoChecksOf } from '../core/config.ts'
+import { allowNoChecksOf } from '../core/queue-settings.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { GhOffline, GhRateLimit, rateLimitReset, withGhRetryableErrors } from '../lib/gh.ts'
 import { repoArgProblem } from '../lib/git.ts'
@@ -99,6 +101,7 @@ import { RunDeadline, withRun, withRunDeadline } from '../lib/proc.ts'
 import { queuePollSeconds } from '../lib/gh-budget.ts'
 import { queueDefaults } from '../lib/queue-defaults.ts'
 import { QUEUE_VALUE_OPTIONS } from '../lib/queue-options.ts'
+import { autoReviewHint } from '../lib/review-request.ts'
 import { activeReviewRuns } from '../lib/review-runs.ts'
 import { recordGateWait } from '../lib/gate-activity.ts'
 import type { ReviewWaitResult } from './steps/review.ts'
@@ -237,6 +240,10 @@ async function gate(stepContext: StepContext, state: StepState, n: string, reque
       const current = await gatePr(stepContext, state, n)
       if (current.state === 'MERGED') merged(n, current.mergeCommit?.oid)
       await loadPr(stepContext, state, n, current)
+      if (autoMergeConfig(loadConfig(state.repoDir)).review === null) {
+        const p = state.p
+        for (const line of autoReviewHint(state.repoDir, { host: p.apiHost, slug: `${p.owner}/${p.repo}`, number: p.n }, p.ph)) process.stderr.write(`${line}\n`)
+      }
       if (!state.o.wait) return await gateReasons(stepContext, state, 'all')
       file = checkpointFile(state)
       prior = readCheckpoint(file)
@@ -390,7 +397,7 @@ async function mainImpl(argv: string[]): Promise<number> {
     const repoPre = repoArgProblem(repoArg)
     if (repoPre) throw new Usage(repoPre)
     const config = loadConfig(repoArg)
-    const opts = parseArgs([...queueDefaults(pathOf('config', repoArg), args, config), ...args], 'gate')
+    const opts = parseArgs([...queueDefaults(args, config), ...args], 'gate')
     if (opts.items.length !== 1 || opts.items[0].includes(':')) throw new Usage('PR 번호를 하나만 준다(PR:명령 꼴은 받지 않는다)')
     n = opts.items[0]
     const repoProblem = repoArgProblem(opts.repo)

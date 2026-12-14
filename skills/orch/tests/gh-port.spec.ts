@@ -155,3 +155,31 @@ describe('머지 전 검사가 읽는 다른 호출', () => {
     assert.deepEqual(withCwd.calls[0].opts, { cwd: '/repo', cache: false })
   })
 })
+
+describe('머지 큐 동작이 부르는 PR 조회와 쓰기(PR2)', () => {
+  test('viewJson 은 번호가 없으면 번호 낱말을, repo 가 없으면 --repo 를 빼고 옵션은 준 칸만 넘긴다', () => {
+    const current = calls([ok('{"number":5}')], () => ghPort.pulls.viewJson(null, 'headRefOid,url,number', { cwd: '/w', cache: false, timeoutMs: 900 }))
+    assert.deepEqual(current.calls, [{ args: ['pr', 'view', '--json', 'headRefOid,url,number'], opts: { cwd: '/w', cache: false, timeoutMs: 900 } }])
+    const other = calls([ok('{"number":5}')], () => ghPort.pulls.viewJson('5', 'number', { repo: 'o/r' }))
+    assert.deepEqual(other.calls, [{ args: ['pr', 'view', '5', '--json', 'number', '--repo', 'o/r'], opts: {} }])
+    const shaped = calls([ok('MERGED\n')], () => ghPort.pulls.viewJson('5', 'state', { cwd: '/w', timeoutMs: 300_000, shape: '.state' }))
+    assert.deepEqual(shaped.calls[0].args, ['pr', 'view', '5', '--json', 'state', '--jq', '.state'])
+    assert.deepEqual(shaped.value, { ok: true, value: { state: 'MERGED' } })
+  })
+
+  test('list 는 옛 호출부의 두 인자 차례를 그대로 만들고 배열이 아닌 JSON 도 그대로 돌려준다', () => {
+    const stateFirst = calls([ok('[]')], () => ghPort.pulls.list({ state: 'all', head: 'feat', limit: 20, fields: 'state,mergedAt,closedAt' }, { cwd: '/r' }))
+    assert.deepEqual(stateFirst.calls[0].args, ['pr', 'list', '--state', 'all', '--head', 'feat', '--limit', '20', '--json', 'state,mergedAt,closedAt'])
+    const headFirst = calls([ok('{}')], () => ghPort.pulls.list({ state: 'merged', head: 'feat', limit: 5, fields: 'number', order: 'head-first' }, { cwd: '/r', prHistory: false }))
+    assert.deepEqual(headFirst.calls[0], { args: ['pr', 'list', '--head', 'feat', '--state', 'merged', '--json', 'number', '--limit', '5'], opts: { cwd: '/r', prHistory: false } })
+    assert.deepEqual(headFirst.value, { ok: true, value: {} })
+  })
+
+  test('merge 는 실패해도 gh 출력을 실패 값에 담고, 성공하면 출력을 값으로 돌려준다', () => {
+    const merged = calls([{ code: 0, stdout: 'merged\n', stderr: 'note\n', timedOut: false }], () => ghPort.pulls.merge('1', { method: 'squash', matchHead: 'abc' }))
+    assert.deepEqual(merged.calls, [{ args: ['pr', 'merge', '1', '--squash', '--match-head-commit', 'abc'], opts: { timeoutMs: NO_LIMIT_MS } }])
+    assert.deepEqual(merged.value, { ok: true, value: { stdout: 'merged\n', stderr: 'note\n' } })
+    const refused = calls([failed('Head branch was modified\n')], () => ghPort.pulls.merge('1', { method: 'merge', matchHead: 'abc' })).value
+    assert.ok(!refused.ok && refused.failure.kind === 'exit' && refused.failure.stderr === 'Head branch was modified\n')
+  })
+})

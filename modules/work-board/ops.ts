@@ -12,7 +12,7 @@
 import { FIELDS, GET_FIELDS, LEAD_MARK, adoptsAskStage, stepSource, fieldText, itemTitle, linesRev, normalizeLine, normalizeLines, prRowsRev, type Line } from './item.ts'
 import { OPEN_ORDER, addRowPr, applyTable, detachRowPr, handLineRow, hasPrRows, hiddenStageLine, laterStage, mergeRowPr, moveRowPr, pickRow, prRowsOf, rowCore, rowLabel, rowMerged, rowText, rowsItemDone, rowsOfPr, rowsProgress, samePr, setWorkerRow, settleRows, stagePart, unpickedText, type MergedTablePr, type PrRow, type RowMove, type TableRow } from './pr-rows.ts'
 import { isBoardPriority } from './priority.ts'
-import { featureStageLineHead, featureStageOfLine, openFeatureStageLine } from '../../skills/orch/scripts/core/feature-stages.ts'
+import { featureStageLineHead, featureStageOfLine, openFeatureStageLine, sameFeatureStage } from '../../skills/orch/scripts/core/feature-stages.ts'
 import { STEP, parseEventTag, stageTag, withEventTag } from '../../extensions/work-board/hooks/event-tags.js'
 import { withStepMark, parseStepMark } from '../../extensions/work-board/hooks/step-marks.js'
 import { lineProblem, waitConditionProblem } from '../../extensions/work-board/hooks/line-rules.js'
@@ -1238,14 +1238,23 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
           if (a.featureReport) row['feature-report'] = 'pending'
           else delete row['feature-report']
           const target = source ?? 'details'
-          const steps = source ? lines : normalizeLines(item[target] ?? [])
+          let steps = source ? lines : normalizeLines(item[target] ?? [])
           let max = Math.max(0, ...steps.map((line) => parseStep(line)?.[0] ?? 0))
           const assigned = new Set<number>()
+          const head = (line: Line) => featureStageLineHead(line.text).replace(STEP, '').trim()
+          const wanted = a.featureStages.map((stage) => featureStageOfLine(`1. ${stage}`))
+          // 같은 단계를 맡은 열린 줄. 진행 표시([auto], [wait])와 구현 전체 수가 달라도 같은 단계면 그 줄을 쓴다(core/feature-stages.ts 의 sameFeatureStage).
+          // [ask] 줄은 아래 이어받기가 맡는다. 코디네이터가 먼저 적은 줄 옆에 같은 단계 줄을 하나 더 만들던 일을 막는다
+          const sameOpen = (line: Line, index: number) => {
+            if (line.done || head(line).startsWith('[ask] ')) return false
+            const stage = featureStageOfLine(line.text)
+            return stage && wanted[index] ? sameFeatureStage(stage, wanted[index]!) : head(line) === a.featureStages![index]
+          }
           row['feature-steps'] = a.featureStages.map((stage, index) => {
             refuseLine(stage)
             const existing = steps.find((line) => {
               const number = parseStep(line)?.[0]
-              return number !== undefined && !line.done && !assigned.has(number) && featureStageLineHead(line.text).replace(STEP, '').trim() === stage
+              return number !== undefined && !assigned.has(number) && sameOpen(line, index)
             })
             if (existing) {
               const number = parseStep(existing)![0]
@@ -1265,6 +1274,13 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
             assigned.add(max)
             return max
           }).join(',')
+          // 맡은 단계와 같은 단계를 기다리던 열린 [ask] 줄은 이 worker 가 이어받았으므로 지운다. 남기면 같은 단계 줄이 둘이 된다
+          steps = steps.filter((line) => {
+            const number = parseStep(line)?.[0]
+            if (number === undefined || line.done || assigned.has(number) || !head(line).startsWith('[ask] ')) return true
+            const stage = featureStageOfLine(line.text)
+            return !a.featureStages!.some((text, index) => adoptsAskStage(text, featureStageLineHead(line.text)) || (stage && wanted[index] && sameFeatureStage(stage, wanted[index]!)))
+          })
           item[target] = steps
           item.status = 'doing'
           delete item['feature-final-pr']

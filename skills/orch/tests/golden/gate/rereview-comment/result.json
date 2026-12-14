@@ -1,0 +1,568 @@
+{
+  "stdout": "00:00 1 체크가 60초 넘게 전에 끝나 있어 다시 보는 대기를 건너뛴다\n00:00 BOT-REVIEW-REQUEST #1 aaaaaaaa\n00:00 REVIEW-WAIT 1 1분째 봇 리뷰를 기다린다(chatgpt-codex-connector 봇이 재리뷰가 필요한 지적(P0·P1)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다)\n00:00 REVIEW-REQUEST-SKIP #1 지금 HEAD aaaaaaaa 에 이미 요청했다\nGATE-PENDING 1\n  고친 커밋의 봇 재리뷰를 1분 기다렸지만 끝나지 않았다\n  chatgpt-codex-connector 봇이 재리뷰가 필요한 지적(P0·P1)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다\n",
+  "stderr": "",
+  "code": 3,
+  "states": {
+    "config.json": "{\"queue\":{\"auto_review\":{\"trusted_bots\":[{\"login\":\"chatgpt-codex-connector[bot]\",\"receipt_marker\":\"<!-- codex-review-receipt:v1 -->\",\"reviewed_commit\":\"^\\\\*\\\\*Reviewed commit:\\\\*\\\\* `([0-9a-fA-F]{7,40})`[ \\\\t]*\\\\r?$\",\"request_comment\":\"@codex review\"}]}}}\n",
+    "state/bot-review-requests/f7fd3a2cdb19cd3fc35463c69f81ab9e7e146236f73740b104cb7b3dcb3fc7c4": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "state/gh/generation": "00000000-0000-4000-8000-000000000006",
+    "state/gh/logs/2026-11-10.jsonl": "{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api graphql\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api graphql\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api graphql\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api graphql\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api graphql\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"api graphql\",\"durationMs\":0,\"cacheHit\":false}\n{\"time\":\"2026-11-10T00:00:00.000Z\",\"command\":\"pr view\",\"durationMs\":0,\"cacheHit\":false}\n"
+  },
+  "ghCalls": [
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "isCrossRepository",
+        "--jq",
+        ".isCrossRepository"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "url",
+        "--jq",
+        ".url"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "title,author,isDraft",
+        "--jq",
+        "{title, author: .author.login, isDraft} | tojson"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/rules/branches/main",
+        "--jq",
+        "[.[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks[].context] | unique | tojson"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "statusCheckRollup,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
+        "refresh": false,
+        "ttlSeconds": "<fn>"
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "statusCheckRollup,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
+        "refresh": false,
+        "ttlSeconds": "<fn>"
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "statusCheckRollup,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
+        "refresh": false,
+        "ttlSeconds": "<fn>"
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "statusCheckRollup,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
+        "refresh": false,
+        "ttlSeconds": "<fn>"
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "statusCheckRollup,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
+        "refresh": false,
+        "ttlSeconds": "<fn>"
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "mergeable",
+        "--jq",
+        ".mergeable"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "statusCheckRollup,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "--hostname",
+        "github.example",
+        "-f",
+        "query=\nquery($owner:String!, $repo:String!, $number:Int!,\n    $readComments:Boolean!, $readReviews:Boolean!, $readThreads:Boolean!,\n    $readTimeline:Boolean!, $commentsAfter:String, $reviewsAfter:String, $threadsAfter:String, $timelineBefore:String) {\n  repository(owner:$owner, name:$repo) {\n    pullRequest(number:$number) {\n      headRefOid\n      headRefName\n      files(first:100) { totalCount nodes { path } }\n      author { __typename login }\n      commits(last:100) { nodes { commit { oid } } }\n      reactionGroups { content reactors(first:20) { nodes { __typename ... on Bot { login } ... on User { login } } } }\n      state\n      isDraft\n      comments(first:50, after:$commentsAfter) @include(if:$readComments) {\n        pageInfo { hasNextPage endCursor }\n        nodes { id author { __typename login } body createdAt updatedAt }\n      }\n      reviews(first:50, after:$reviewsAfter) @include(if:$readReviews) {\n        pageInfo { hasNextPage endCursor }\n        nodes { id author { __typename login } body submittedAt state commit { oid } comments(first:1) { totalCount } }\n      }\n      timelineItems(last:50, before:$timelineBefore, itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]) @include(if:$readTimeline) {\n        pageInfo { hasPreviousPage startCursor }\n        nodes {\n          __typename\n          ... on IssueComment { id }\n          ... on PullRequestReview { id }\n          ... on PullRequestCommit { commit { oid } }\n          ... on HeadRefForcePushedEvent { afterCommit { oid } }\n          ... on ReviewRequestedEvent { requestedReviewer { __typename ... on Bot { login } } }\n          ... on ReviewRequestRemovedEvent { requestedReviewer { __typename ... on Bot { login } } }\n        }\n      }\n      reviewThreads(first:50, after:$threadsAfter) @include(if:$readThreads) {\n        pageInfo { hasNextPage endCursor }\n        nodes {\n          id isResolved\n          comments(first:1) { nodes { id author { __typename login } createdAt body originalCommit { oid } pullRequestReview { id } } }\n          replies: comments(last:20) { nodes { author { __typename login } pullRequestReview { commit { oid } } } }\n        }\n      }\n    }\n  }\n}",
+        "-f",
+        "owner=o",
+        "-f",
+        "repo=r",
+        "-F",
+        "number=1",
+        "-F",
+        "readComments=true",
+        "-F",
+        "readReviews=true",
+        "-F",
+        "readThreads=true",
+        "-F",
+        "readTimeline=true"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "body,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/pulls/1/files?per_page=100",
+        "--paginate",
+        "--jq",
+        ".[] | {filename, previous_filename, status} | @json"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "body",
+        "--jq",
+        ".body"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "--hostname",
+        "github.example",
+        "-f",
+        "query=\nquery($owner:String!, $repo:String!, $number:Int!,\n    $readComments:Boolean!, $readReviews:Boolean!, $readThreads:Boolean!,\n    $readTimeline:Boolean!, $commentsAfter:String, $reviewsAfter:String, $threadsAfter:String, $timelineBefore:String) {\n  repository(owner:$owner, name:$repo) {\n    pullRequest(number:$number) {\n      headRefOid\n      headRefName\n      files(first:100) { totalCount nodes { path } }\n      author { __typename login }\n      commits(last:100) { nodes { commit { oid } } }\n      reactionGroups { content reactors(first:20) { nodes { __typename ... on Bot { login } ... on User { login } } } }\n      state\n      isDraft\n      comments(first:50, after:$commentsAfter) @include(if:$readComments) {\n        pageInfo { hasNextPage endCursor }\n        nodes { id author { __typename login } body createdAt updatedAt }\n      }\n      reviews(first:50, after:$reviewsAfter) @include(if:$readReviews) {\n        pageInfo { hasNextPage endCursor }\n        nodes { id author { __typename login } body submittedAt state commit { oid } comments(first:1) { totalCount } }\n      }\n      timelineItems(last:50, before:$timelineBefore, itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]) @include(if:$readTimeline) {\n        pageInfo { hasPreviousPage startCursor }\n        nodes {\n          __typename\n          ... on IssueComment { id }\n          ... on PullRequestReview { id }\n          ... on PullRequestCommit { commit { oid } }\n          ... on HeadRefForcePushedEvent { afterCommit { oid } }\n          ... on ReviewRequestedEvent { requestedReviewer { __typename ... on Bot { login } } }\n          ... on ReviewRequestRemovedEvent { requestedReviewer { __typename ... on Bot { login } } }\n        }\n      }\n      reviewThreads(first:50, after:$threadsAfter) @include(if:$readThreads) {\n        pageInfo { hasNextPage endCursor }\n        nodes {\n          id isResolved\n          comments(first:1) { nodes { id author { __typename login } createdAt body originalCommit { oid } pullRequestReview { id } } }\n          replies: comments(last:20) { nodes { author { __typename login } pullRequestReview { commit { oid } } } }\n        }\n      }\n    }\n  }\n}",
+        "-f",
+        "owner=o",
+        "-f",
+        "repo=r",
+        "-F",
+        "number=1",
+        "-F",
+        "readComments=true",
+        "-F",
+        "readReviews=true",
+        "-F",
+        "readThreads=true",
+        "-F",
+        "readTimeline=true"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "--hostname",
+        "github.example",
+        "-f",
+        "query=\nquery($owner:String!, $repo:String!, $number:Int!,\n    $readComments:Boolean!, $readReviews:Boolean!, $readThreads:Boolean!,\n    $readTimeline:Boolean!, $commentsAfter:String, $reviewsAfter:String, $threadsAfter:String, $timelineBefore:String) {\n  repository(owner:$owner, name:$repo) {\n    pullRequest(number:$number) {\n      headRefOid\n      headRefName\n      files(first:100) { totalCount nodes { path } }\n      author { __typename login }\n      commits(last:100) { nodes { commit { oid } } }\n      reactionGroups { content reactors(first:20) { nodes { __typename ... on Bot { login } ... on User { login } } } }\n      state\n      isDraft\n      comments(first:50, after:$commentsAfter) @include(if:$readComments) {\n        pageInfo { hasNextPage endCursor }\n        nodes { id author { __typename login } body createdAt updatedAt }\n      }\n      reviews(first:50, after:$reviewsAfter) @include(if:$readReviews) {\n        pageInfo { hasNextPage endCursor }\n        nodes { id author { __typename login } body submittedAt state commit { oid } comments(first:1) { totalCount } }\n      }\n      timelineItems(last:50, before:$timelineBefore, itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]) @include(if:$readTimeline) {\n        pageInfo { hasPreviousPage startCursor }\n        nodes {\n          __typename\n          ... on IssueComment { id }\n          ... on PullRequestReview { id }\n          ... on PullRequestCommit { commit { oid } }\n          ... on HeadRefForcePushedEvent { afterCommit { oid } }\n          ... on ReviewRequestedEvent { requestedReviewer { __typename ... on Bot { login } } }\n          ... on ReviewRequestRemovedEvent { requestedReviewer { __typename ... on Bot { login } } }\n        }\n      }\n      reviewThreads(first:50, after:$threadsAfter) @include(if:$readThreads) {\n        pageInfo { hasNextPage endCursor }\n        nodes {\n          id isResolved\n          comments(first:1) { nodes { id author { __typename login } createdAt body originalCommit { oid } pullRequestReview { id } } }\n          replies: comments(last:20) { nodes { author { __typename login } pullRequestReview { commit { oid } } } }\n        }\n      }\n    }\n  }\n}",
+        "-f",
+        "owner=o",
+        "-f",
+        "repo=r",
+        "-F",
+        "number=1",
+        "-F",
+        "readComments=true",
+        "-F",
+        "readReviews=true",
+        "-F",
+        "readThreads=true",
+        "-F",
+        "readTimeline=true"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "-X",
+        "POST",
+        "repos/o/r/issues/1/comments",
+        "-f",
+        "body=@codex review\n\n<!-- orch-bot-review-request:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "statusCheckRollup,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cacheKey": "[\"checks\",\"1\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",[\"Tests\"]]",
+        "refresh": false,
+        "ttlSeconds": "<fn>"
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "mergeable",
+        "--jq",
+        ".mergeable"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "statusCheckRollup,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "--hostname",
+        "github.example",
+        "-f",
+        "query=\nquery($owner:String!, $repo:String!, $number:Int!,\n    $readComments:Boolean!, $readReviews:Boolean!, $readThreads:Boolean!,\n    $readTimeline:Boolean!, $commentsAfter:String, $reviewsAfter:String, $threadsAfter:String, $timelineBefore:String) {\n  repository(owner:$owner, name:$repo) {\n    pullRequest(number:$number) {\n      headRefOid\n      headRefName\n      files(first:100) { totalCount nodes { path } }\n      author { __typename login }\n      commits(last:100) { nodes { commit { oid } } }\n      reactionGroups { content reactors(first:20) { nodes { __typename ... on Bot { login } ... on User { login } } } }\n      state\n      isDraft\n      comments(first:50, after:$commentsAfter) @include(if:$readComments) {\n        pageInfo { hasNextPage endCursor }\n        nodes { id author { __typename login } body createdAt updatedAt }\n      }\n      reviews(first:50, after:$reviewsAfter) @include(if:$readReviews) {\n        pageInfo { hasNextPage endCursor }\n        nodes { id author { __typename login } body submittedAt state commit { oid } comments(first:1) { totalCount } }\n      }\n      timelineItems(last:50, before:$timelineBefore, itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]) @include(if:$readTimeline) {\n        pageInfo { hasPreviousPage startCursor }\n        nodes {\n          __typename\n          ... on IssueComment { id }\n          ... on PullRequestReview { id }\n          ... on PullRequestCommit { commit { oid } }\n          ... on HeadRefForcePushedEvent { afterCommit { oid } }\n          ... on ReviewRequestedEvent { requestedReviewer { __typename ... on Bot { login } } }\n          ... on ReviewRequestRemovedEvent { requestedReviewer { __typename ... on Bot { login } } }\n        }\n      }\n      reviewThreads(first:50, after:$threadsAfter) @include(if:$readThreads) {\n        pageInfo { hasNextPage endCursor }\n        nodes {\n          id isResolved\n          comments(first:1) { nodes { id author { __typename login } createdAt body originalCommit { oid } pullRequestReview { id } } }\n          replies: comments(last:20) { nodes { author { __typename login } pullRequestReview { commit { oid } } } }\n        }\n      }\n    }\n  }\n}",
+        "-f",
+        "owner=o",
+        "-f",
+        "repo=r",
+        "-F",
+        "number=1",
+        "-F",
+        "readComments=true",
+        "-F",
+        "readReviews=true",
+        "-F",
+        "readThreads=true",
+        "-F",
+        "readTimeline=true"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "body,headRefOid",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "--hostname",
+        "github.example",
+        "repos/o/r/pulls/1/files?per_page=100",
+        "--paginate",
+        "--jq",
+        ".[] | {filename, previous_filename, status} | @json"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "body",
+        "--jq",
+        ".body"
+      ],
+      "opts": {
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "--hostname",
+        "github.example",
+        "-f",
+        "query=\nquery($owner:String!, $repo:String!, $number:Int!,\n    $readComments:Boolean!, $readReviews:Boolean!, $readThreads:Boolean!,\n    $readTimeline:Boolean!, $commentsAfter:String, $reviewsAfter:String, $threadsAfter:String, $timelineBefore:String) {\n  repository(owner:$owner, name:$repo) {\n    pullRequest(number:$number) {\n      headRefOid\n      headRefName\n      files(first:100) { totalCount nodes { path } }\n      author { __typename login }\n      commits(last:100) { nodes { commit { oid } } }\n      reactionGroups { content reactors(first:20) { nodes { __typename ... on Bot { login } ... on User { login } } } }\n      state\n      isDraft\n      comments(first:50, after:$commentsAfter) @include(if:$readComments) {\n        pageInfo { hasNextPage endCursor }\n        nodes { id author { __typename login } body createdAt updatedAt }\n      }\n      reviews(first:50, after:$reviewsAfter) @include(if:$readReviews) {\n        pageInfo { hasNextPage endCursor }\n        nodes { id author { __typename login } body submittedAt state commit { oid } comments(first:1) { totalCount } }\n      }\n      timelineItems(last:50, before:$timelineBefore, itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]) @include(if:$readTimeline) {\n        pageInfo { hasPreviousPage startCursor }\n        nodes {\n          __typename\n          ... on IssueComment { id }\n          ... on PullRequestReview { id }\n          ... on PullRequestCommit { commit { oid } }\n          ... on HeadRefForcePushedEvent { afterCommit { oid } }\n          ... on ReviewRequestedEvent { requestedReviewer { __typename ... on Bot { login } } }\n          ... on ReviewRequestRemovedEvent { requestedReviewer { __typename ... on Bot { login } } }\n        }\n      }\n      reviewThreads(first:50, after:$threadsAfter) @include(if:$readThreads) {\n        pageInfo { hasNextPage endCursor }\n        nodes {\n          id isResolved\n          comments(first:1) { nodes { id author { __typename login } createdAt body originalCommit { oid } pullRequestReview { id } } }\n          replies: comments(last:20) { nodes { author { __typename login } pullRequestReview { commit { oid } } } }\n        }\n      }\n    }\n  }\n}",
+        "-f",
+        "owner=o",
+        "-f",
+        "repo=r",
+        "-F",
+        "number=1",
+        "-F",
+        "readComments=true",
+        "-F",
+        "readReviews=true",
+        "-F",
+        "readThreads=true",
+        "-F",
+        "readTimeline=true"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "--hostname",
+        "github.example",
+        "-f",
+        "query=\nquery($owner:String!, $repo:String!, $number:Int!,\n    $readComments:Boolean!, $readReviews:Boolean!, $readThreads:Boolean!,\n    $readTimeline:Boolean!, $commentsAfter:String, $reviewsAfter:String, $threadsAfter:String, $timelineBefore:String) {\n  repository(owner:$owner, name:$repo) {\n    pullRequest(number:$number) {\n      headRefOid\n      headRefName\n      files(first:100) { totalCount nodes { path } }\n      author { __typename login }\n      commits(last:100) { nodes { commit { oid } } }\n      reactionGroups { content reactors(first:20) { nodes { __typename ... on Bot { login } ... on User { login } } } }\n      state\n      isDraft\n      comments(first:50, after:$commentsAfter) @include(if:$readComments) {\n        pageInfo { hasNextPage endCursor }\n        nodes { id author { __typename login } body createdAt updatedAt }\n      }\n      reviews(first:50, after:$reviewsAfter) @include(if:$readReviews) {\n        pageInfo { hasNextPage endCursor }\n        nodes { id author { __typename login } body submittedAt state commit { oid } comments(first:1) { totalCount } }\n      }\n      timelineItems(last:50, before:$timelineBefore, itemTypes:[ISSUE_COMMENT,PULL_REQUEST_REVIEW,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,REVIEW_REQUESTED_EVENT,REVIEW_REQUEST_REMOVED_EVENT]) @include(if:$readTimeline) {\n        pageInfo { hasPreviousPage startCursor }\n        nodes {\n          __typename\n          ... on IssueComment { id }\n          ... on PullRequestReview { id }\n          ... on PullRequestCommit { commit { oid } }\n          ... on HeadRefForcePushedEvent { afterCommit { oid } }\n          ... on ReviewRequestedEvent { requestedReviewer { __typename ... on Bot { login } } }\n          ... on ReviewRequestRemovedEvent { requestedReviewer { __typename ... on Bot { login } } }\n        }\n      }\n      reviewThreads(first:50, after:$threadsAfter) @include(if:$readThreads) {\n        pageInfo { hasNextPage endCursor }\n        nodes {\n          id isResolved\n          comments(first:1) { nodes { id author { __typename login } createdAt body originalCommit { oid } pullRequestReview { id } } }\n          replies: comments(last:20) { nodes { author { __typename login } pullRequestReview { commit { oid } } } }\n        }\n      }\n    }\n  }\n}",
+        "-f",
+        "owner=o",
+        "-f",
+        "repo=r",
+        "-F",
+        "number=1",
+        "-F",
+        "readComments=true",
+        "-F",
+        "readReviews=true",
+        "-F",
+        "readThreads=true",
+        "-F",
+        "readTimeline=true"
+      ],
+      "opts": {
+        "cwd": "<TMP>/repo",
+        "cache": false
+      }
+    },
+    {
+      "args": [
+        "pr",
+        "view",
+        "1",
+        "--json",
+        "state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit",
+        "--jq",
+        "."
+      ],
+      "opts": {
+        "cache": false
+      }
+    }
+  ]
+}

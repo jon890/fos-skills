@@ -221,8 +221,25 @@ describe('deny 규칙', () => {
     assert.equal(again.status, 0, again.stderr)
     const got = settings()
     assert.equal(got.model, 'opus')
-    assert.deepEqual(got.permissions.allow, ['Bash(ls:*)'])
+    assert.deepEqual(got.permissions.allow, ['Bash(ls:*)', 'Bash(orch pr reply:*)'])
     assert.deepEqual(got.permissions.deny, DENY)
+  })
+
+  test('새 워크트리에서 worker 가 리뷰 회신 명령 orch pr reply 를 권한 확인 없이 부를 수 있게 allow 규칙을 둔다', () => {
+    make()
+    assert.deepEqual(settings().permissions.allow, ['Bash(orch pr reply:*)'])
+    // 두 번 돌려도 같은 규칙을 다시 더하지 않는다
+    assert.equal(node(DENY_SCRIPT, [wt()]).status, 0)
+    assert.deepEqual(settings().permissions.allow, ['Bash(orch pr reply:*)'])
+  })
+
+  test('allow 가 목록이 아니면 설정을 고치지 않고 2 로 끝난다', () => {
+    make()
+    const file = join(wt(), '.claude/settings.local.json')
+    writeFileSync(file, JSON.stringify({ permissions: { allow: 'Bash(ls:*)' } }))
+    const done = node(DENY_SCRIPT, [wt()])
+    assert.equal(done.status, 2)
+    assert.match(done.stderr, /permissions.allow 가 목록이 아니다/)
   })
 
   test('새 워크트리에 browser-driver reset 의 deny 규칙을 두지 않는다', () => {
@@ -239,7 +256,7 @@ describe('deny 규칙', () => {
     assert.equal(done.status, 0, done.stderr)
     const got = settings()
     assert.equal(got.model, 'opus')
-    assert.deepEqual(got.permissions.allow, ['Bash(ls:*)'])
+    assert.deepEqual(got.permissions.allow, ['Bash(ls:*)', 'Bash(orch pr reply:*)'])
     assert.deepEqual(got.permissions.deny, ['Bash(pkill:*)', 'Bash(rm:*)', 'Bash(killall:*)', 'Bash(gh pr merge:*)'])
     // 두 번째는 바꾸지 않는다
     const before = readFileSync(file, 'utf8')

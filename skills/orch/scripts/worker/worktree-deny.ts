@@ -1,4 +1,6 @@
 // 워크트리의 `.claude/settings.local.json` 에 다른 worker 의 자원을 빼앗는 명령과 PR 머지의 deny 규칙을 더한다.
+// worker 가 자기 PR 의 리뷰 스레드에 회신하는 `orch pr reply` 는 allow 규칙으로 더한다. `gh api` 로 직접 단 회신은
+// auto mode 분류기가 거부해 코디네이터가 대신 달았다(PR #1118). 명령 하나만 허용해 허락 범위를 좁힌다.
 //
 // 한 머신에서 worker 여럿이 같은 이름의 프로세스와 같은 브라우저를 쓴다.
 // 하위 에이전트가 `pkill -f 'node server/local-host.cjs'` 로 자기 호스트를 끄다 다른 worker 의 호스트까지 껐고,
@@ -12,7 +14,7 @@
 // 사용법:
 //     worktree-deny.ts <워크트리>
 //
-//     기존 설정의 다른 키와 규칙은 그대로 두고, 없는 deny 규칙만 더한다. 몇 번을 돌려도 같다.
+//     기존 설정의 다른 키와 규칙은 그대로 두고, 없는 deny 규칙과 allow 규칙만 더한다. 몇 번을 돌려도 같다.
 //     예전에 더했다가 이제 막지 않는 규칙(STALE)이 이미 있으면 그 줄만 지운다.
 //     그 파일을 git 이 추적하면 쓰지 않고 종료 코드 1 을 낸다. 고치면 워크트리가 dirty 해져 정리가 거부된다.
 //     새로 만든 설정 파일은 git 이 무시하게 공통 git 폴더의 info/exclude 에 한 줄을 더한다.
@@ -32,6 +34,7 @@ import { git } from '../lib/git.ts'
 
 const USAGE = '사용법: worktree-deny.ts <워크트리>'
 const DENY = ['Bash(pkill:*)', 'Bash(killall:*)', 'Bash(gh pr merge:*)']
+const ALLOW = ['Bash(orch pr reply:*)']
 // 이미 만들어진 워크트리 설정에 남은 낡은 규칙. 이름 준 공간의 reset 까지 막는다
 const STALE = ['Bash(browser-driver reset:*)']
 const REL = '.claude/settings.local.json'
@@ -80,10 +83,17 @@ export function addDenyRules(wt: string, err: (line: string) => void): number {
     err(`worktree-deny: ${file} 의 permissions.deny 가 목록이 아니다`)
     return 2
   }
+  const allow = permissions.allow ?? []
+  if (!Array.isArray(allow)) {
+    err(`worktree-deny: ${file} 의 permissions.allow 가 목록이 아니다`)
+    return 2
+  }
   const added = DENY.filter((rule) => !deny.includes(rule))
+  const allowed = ALLOW.filter((rule) => !allow.includes(rule))
   const stale = deny.filter((rule) => STALE.includes(rule as string))
-  if (added.length > 0 || stale.length > 0) {
+  if (added.length > 0 || stale.length > 0 || allowed.length > 0) {
     permissions.deny = [...deny.filter((rule) => !STALE.includes(rule as string)), ...added]
+    if (allowed.length > 0) permissions.allow = [...allow, ...allowed]
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, 'utf8')
   }

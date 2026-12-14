@@ -2,7 +2,7 @@
 
 import { readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { allowNoChecksOf } from '../../core/config.ts'
+import { allowNoChecksOf } from '../../core/queue-settings.ts'
 import { ConfigError, loadConfig } from '../../lib/config.ts'
 import { readKeys } from '../../core/config-zone.ts'
 import { eventTimeoutSec, handlerFile } from '../../lib/events.ts'

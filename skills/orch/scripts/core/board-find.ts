@@ -117,7 +117,8 @@ function stageLines(steps: { text: string; done: boolean }[]): StageLine[] {
 //     단계 줄이 모두 끝났어도 PR 나눔을 고치는 재설계(technical-design)를 받는다. steps 에는 숨긴 구현 이후 단계 줄을 뺀 줄을 준다
 //   - PR 줄이 모두 머지됐어도 숨긴 줄(opts.rows.later) 가운데 끝나지 않은 기능 verify, docs-consolidate 줄이 있으면 그 단계를 받는다.
 //     마지막 PR 머지 뒤 기능 전체 검증과 문서 정리를 따로 띄우는 경우다(docs/features/board-feature-pr-rows/spec.md DECISION10)
-//   - 기능 단계 줄이 없으면 새 스펙(`스펙: 새로 쓴다`)은 spec, 확인된 스펙은 technical-design, 설계가 있으면 implementation 1/n 도 받는다
+//   - plan 은 고를 수 있는 단계라 끝나지 않은 `[ask] 기능 implementation 1/n` 줄이 있으면 plan 도 받는다
+//   - 기능 단계 줄이 없으면 새 스펙(`스펙: 새로 쓴다`)은 spec, 확인된 스펙은 technical-design, 설계가 있으면 plan 과 implementation 1/n 도 받는다
 // adopts 는 보드 명령의 worker-add 가 [ask] 줄을 이어받는 판정이다(modules/work-board/item.ts 의 adoptsAskStage). core 는 core 밖을 읽지 않아 부르는 쪽이 넘긴다
 export type AdoptsAskStage = (stage: string, lineText: string) => boolean
 
@@ -167,11 +168,13 @@ function stageProblem(steps: { text: string; done: boolean }[], first: FeatureSt
     const texts = [...new Set(allowed.map((line) => featureStageText(line.stage)))]
     // [ask] 줄은 보드 명령의 worker-add 가 이어받는 규칙(adoptsAskStage)과 같게 본다
     const ok = asked.length > 0 ? asked.some((line) => opts.adopts(`기능 ${want}`, line.text)) : texts.includes(want)
-    return ok ? null : stageMismatch(opts.id, texts.join(', '), want)
+    // plan 은 고를 수 있는 단계라 설계 머지 뒤의 `[ask] 기능 implementation 1/n` 앞에 끼워 띄울 수 있다. 그 [ask] 줄은 plan 이 끝난 뒤 구현이 이어받는다
+    const planFirst = first.name === 'plan' && asked.some((line) => line.stage.name === 'implementation' && line.stage.part === 1)
+    return ok || planFirst ? null : stageMismatch(opts.id, texts.join(', '), want)
   }
   if (lines.length > 0 && opts.rows && first.name === 'technical-design') return null
   if (lines.length > 0) return `항목 ${opts.id} 의 기능 단계 줄이 모두 끝났고 다음 단계 줄이 없다. 단계 줄을 정리하거나 \`보드 항목 id:\` 로 다른 항목을 고른다`
   if (opts.newSpec) return first.name === 'spec' ? null : stageMismatch(opts.id, 'spec', want)
-  if (first.name === 'technical-design' || (opts.hasDesign && first.name === 'implementation' && first.part === 1)) return null
-  return stageMismatch(opts.id, opts.hasDesign ? 'technical-design, implementation 1/n' : 'technical-design', want)
+  if (first.name === 'technical-design' || (opts.hasDesign && (first.name === 'plan' || (first.name === 'implementation' && first.part === 1)))) return null
+  return stageMismatch(opts.id, opts.hasDesign ? 'technical-design, plan, implementation 1/n' : 'technical-design', want)
 }

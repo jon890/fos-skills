@@ -25,53 +25,19 @@
 // accept 는 기록 커밋 뒤의 예외(base 만 합친 merge, 계획 폴더 삭제, 규칙의 paths 밖만 바꾼 커밋.
 //   lib/feature-evidence.ts 의 acceptsVerifiedCommit)를 받는다.
 
-import { ConfigError, QUEUE_KEYS, section } from './config.ts'
+import { readKeys } from './config-zone.ts'
 import type { Config } from './config.ts'
-import { isObject } from './json.ts'
+import { MODULE_MARK } from './config-keys.ts'
+import type { IntegrationRule } from './config-keys.ts'
 
-export const MODULE_MARK = '<모듈>'
-
-export type IntegrationRule = { paths: RegExp[]; command: string; modules?: ReadonlySet<string> }
+// 규칙의 꼴과 판정은 키 정의 표(config-keys.ts 의 QUEUE.integration_tests)가 갖는다
+export { MODULE_MARK }
+export type { IntegrationRule }
 export type IntegrationNeed = { module: string; command: string }
-
-function globSource(glob: string, key: string): string {
-  const pieces = glob.split(MODULE_MARK)
-  if (pieces.length !== 2) throw new ConfigError(`설정 파일의 ${key} 에는 ${MODULE_MARK} 가 꼭 하나 있어야 한다: ${glob}`)
-  const part = (text: string): string => text.replace(/\*\*\/|\*\*|[*?]|[.+^${}()|[\]\\]/g, (match) => {
-    if (match === '**/') return '(?:.*/)?'
-    if (match === '**') return '.*'
-    if (match === '*') return '[^/]*'
-    if (match === '?') return '[^/]'
-    return `\\${match}`
-  })
-  return `^${part(pieces[0])}([^/]+)${part(pieces[1])}$`
-}
 
 // 규칙 목록. 꼴이 틀리면 ConfigError 다
 export function integrationRules(config: Config): IntegrationRule[] {
-  const body = section<Record<string, unknown>>(config, 'queue', QUEUE_KEYS)
-  const raw = body.integration_tests
-  if (raw === undefined) return []
-  if (!Array.isArray(raw)) throw new ConfigError('설정 파일의 queue.integration_tests 는 { paths, command, modules? } 규칙의 목록이어야 한다')
-  return raw.map((rule, i) => {
-    const key = `queue.integration_tests[${i}]`
-    if (!isObject(rule)) throw new ConfigError(`설정 파일의 ${key} 는 { paths, command, modules? } 객체여야 한다`)
-    const unknown = Object.keys(rule).filter((name) => !['paths', 'command', 'modules'].includes(name)).sort()
-    if (unknown.length > 0) throw new ConfigError(`설정 파일의 ${key} 에 모르는 키가 있다: ${unknown.join(', ')}`)
-    const paths = typeof rule.paths === 'string' ? [rule.paths] : rule.paths
-    if (!Array.isArray(paths) || paths.length === 0 || !paths.every((p) => typeof p === 'string' && p !== '')) {
-      throw new ConfigError(`설정 파일의 ${key}.paths 는 비지 않은 glob 문자열이나 그 목록이어야 한다`)
-    }
-    const command = rule.command
-    if (typeof command !== 'string' || !command.trim()) throw new ConfigError(`설정 파일의 ${key}.command 는 비지 않은 문자열이어야 한다`)
-    const parsed: IntegrationRule = { paths: (paths as string[]).map((p) => new RegExp(globSource(p, `${key}.paths`))), command: command.trim() }
-    const modules = rule.modules
-    if (modules === undefined) return parsed
-    if (!Array.isArray(modules) || modules.length === 0 || !modules.every((name) => typeof name === 'string' && name !== '' && !/[/\s]/.test(name))) {
-      throw new ConfigError(`설정 파일의 ${key}.modules 는 슬래시와 공백이 없는 모듈 이름의 비지 않은 목록이어야 한다`)
-    }
-    return { ...parsed, modules: new Set(modules) }
-  })
+  return readKeys(config, 'queue', ['integration_tests']).integration_tests ?? []
 }
 
 // 바뀐 파일이 맞는 (모듈, 명령). 모듈 이름 순서이고 겹치지 않는다

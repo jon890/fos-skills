@@ -1,4 +1,5 @@
-// merge_queue.ts 를 가짜 gh, git 으로 본다(tests/fixtures/merge-queue-fakes.ts). orca 와 GitHub 에는 닿지 않는다.
+// merge_queue.ts 를 GitHub 포트의 메모리 모델과 가짜 git 으로 본다(tests/fixtures/merge-queue-run.ts). orca 와 GitHub 에는 닿지 않는다.
+// 포트 호출은 FAKE_LOG 에 `<메서드> <인자>` 줄로 남는다. 실제 프로세스로 띄우는 진입점 사례만 가짜 gh 실행 파일을 쓴다(PR4 가 바꾼다).
 // 겹침 판정과 합친 사본 검사는 진짜 git 저장소가 필요해 merge-queue-overlap.spec.ts 가 본다.
 // 판정 명령(OVERLAP_UNITS)과 정리 명령(CLEANUP_SWEEP)의 가짜는 `.py` 라 확장자대로 python3 로 돈다.
 
@@ -13,6 +14,7 @@ import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { BOT, BOT_SETTING, receipt } from './fixtures/codex-review.ts'
 import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
+import { assertNoPortedGh } from './fixtures/github-memory.ts'
 import type { Done } from './fixtures/merge-queue-fakes.ts'
 import { scriptServerPool } from './fixtures/script-server.ts'
 
@@ -51,6 +53,7 @@ function setup(t: TestContext): Ctx {
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
   const stateFile = join(tmp, 'state.json')
   const logFile = join(tmp, 'log.txt')
+  const ghCalls = join(tmp, 'gh-calls.txt')
   const sweepLog = join(tmp, 'sweep.txt')
   const sweep = join(tmp, 'sweep.py')
   writeFileSync(sweep, `import sys\nopen(${JSON.stringify(sweepLog)}, 'w').write(' '.join(sys.argv[1:]))\n`)
@@ -61,6 +64,7 @@ function setup(t: TestContext): Ctx {
     NOTICE_LOG: join(tmp, 'notices.jsonl'),
     FAKE_STATE: stateFile,
     FAKE_LOG: logFile,
+    FAKE_GH_CALLS: ghCalls,
     FAKE_REMOTE_HEAD: 'abc',
     MERGE_QUEUE_FAKE_GIT: '1',
     MERGE_QUEUE_SLEEP_SCALE: '0',
@@ -82,7 +86,11 @@ function setup(t: TestContext): Ctx {
     runQueue: (state, args, threads = '0') => {
       writeState(state)
       return servers.call(['--repo', tmp, '--threads-cmd', `echo ${threads}`, ...args], { env, cwd: process.cwd() })
-        .then((r) => ({ code: r.code, stdout: r.stdout, stderr: r.stderr }))
+        .then((r) => {
+          // 이 PR 이 포트로 옮긴 명령은 가짜 gh 로 가면 안 된다
+          assertNoPortedGh(existsSync(ghCalls) ? readFileSync(ghCalls, 'utf8') : '')
+          return { code: r.code, stdout: r.stdout, stderr: r.stderr }
+        })
     },
   }
 }
@@ -163,7 +171,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     const result = await c.runQueue(state, ['--no-sweep', '1'])
     assert.equal(result.code, 0, both(result))
     has(result.stdout, 'REVIEW-WAIT 1 1분째 봇 리뷰를 기다린다')
-    has(c.log(), `pr merge 1 --merge --match-head-commit ${reviewHead}`)
+    has(c.log(), `pulls.merge 1 {"method":"merge","matchHead":"${reviewHead}"}`)
   })
 
   test('현재 HEAD 리뷰가 대기 한도를 넘기면 이유를 남기고 보류한다', async (t) => {
@@ -174,7 +182,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     lacks(result.stdout, 'REVIEW-WAIT 1 2분째')
     has(result.stdout, 'STOP 1')
     has(result.stdout, '현재 HEAD 를 확인한 봇 영수증이 없다')
-    lacks(c.log(), 'pr merge 1')
+    lacks(c.log(), 'pulls.merge 1')
   })
 
   test('요청 댓글만 있으면 큐가 앞 영수증으로 머지하지 않는다', async (t) => {
@@ -188,7 +196,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     assert.equal(result.code, 1, both(result))
     has(result.stdout, '요청한 현재 HEAD 의 리뷰 결과를 기다린다')
     has(result.stdout, 'REVIEW-WAIT 1 1분째 봇 리뷰를 기다린다')
-    lacks(c.log(), 'pr merge 1')
+    lacks(c.log(), 'pulls.merge 1')
   })
 
   test('처음 판정한 뒤 들어온 리뷰 요청도 머지 직전에 확인한다', async (t) => {
@@ -203,7 +211,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     const result = await c.runQueue(reviewState(c, snapshot), ['--no-sweep', '--review-timeout', '1', '1'])
     assert.equal(result.code, 1, both(result))
     has(result.stdout, '요청한 현재 HEAD 의 리뷰 결과를 기다린다')
-    lacks(c.log(), 'pr merge 1')
+    lacks(c.log(), 'pulls.merge 1')
   })
 
   // 사용자 결정 2026-11-24: 머지 전 검사는 PR 본문의 완료 근거 블록을 보지 않는다
@@ -242,7 +250,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     assert.equal(r.code, 1, both(r))
     // 머지 직전 확인도 조건 표(checkReadiness)로 묻는다. 캐시 없이 읽은 체크가 진행 중이라 멈춘다
     has(r.stdout, 'STOP 1 체크가 아직 끝나지 않았다(진행 중 1')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
   // fos-study 2026-11-27: CI 가 없는 저장소에서 큐가 5분 동안 짧은 출력 없이 기다려 멈춘 것으로 보였다
   test('체크가 하나도 없으면 기다리지 않고 머지 전 검사와 같은 이유로 멈추고 설정을 켜면 머지한다', async (t) => {
@@ -256,7 +264,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     assert.equal(held.code, 1, both(held))
     has(held.stdout, 'STOP 1 PR 에 CI 체크가 하나도 없다. CI 가 없는 저장소면 queue.allow_no_checks 를 켠다')
     lacks(held.stdout, 'CHECK-WAIT')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
     delete c.env.ORCH_OUTPUT
 
     config(c, { queue: { allow_no_checks: true } })
@@ -287,7 +295,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     assert.equal(held.code, 1, `${both(held)}\n${c.log()}`)
     has(held.stdout, '체크가 아직 끝나지 않았다(진행 중 1')
     assert.equal(existsSync(marker), false)
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
   test('취소 뒤 같은 HEAD 의 새 실행이 성공하면 머지하고 다른 HEAD 성공은 쓰지 않는다', async (t) => {
     const rollup = [
@@ -302,7 +310,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     const d = setup(t)
     const failed = await d.runQueue({ '1': pr({ statusCheckRollup: [rollup[0], { ...rollup[1], headSha: 'old' }] }) }, ['--required', 'verify', '1'])
     assert.equal(failed.code, 1, both(failed))
-    lacks(d.log(), 'pr merge')
+    lacks(d.log(), 'pulls.merge')
   })
   test('캐시가 꺼져 있어도 draft 전환으로 취소된 옛 실행 대신 뒤의 성공을 쓴다', async (t) => {
     const c = setup(t)
@@ -325,7 +333,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'QUEUE-DONE')
     assert.equal(readFileSync(marker, 'utf8'), '1 feat owner/repo\n')
-    has(c.log(), 'pr merge 1 --merge --match-head-commit abc')
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"abc"}')
     has(c.log(), 'git push -q origin --delete feat')
     t.diagnostic(`기본 PR 머지의 gh 호출: ${c.log().split('\n').filter((line) => /^(pr|api) /.test(line)).length}`)
   })
@@ -385,7 +393,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'threads=2')
     has(r.stdout, 'STOP 1 미해결 리뷰 스레드 2 개\n')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('멈춘 이유가 둘이면 STOP 줄과 worker 에게 보내는 이유에 모두 낸다', async (t) => {
@@ -395,7 +403,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     let r = await c.runQueue({ '1': failed }, ['--stop-on-hold', '1'], '1')
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'STOP 1 실패한 체크 1 개. 실패 로그는 orch ci log 1 로 본다; 미해결 리뷰 스레드 1 개\n')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
     // 이유가 둘이어도 worker 에게 알리는 보류로 간다(워크트리가 없어 보내지는 못한다)
     r = await c.runQueue({ '1': failed }, ['--stop-on-hold', '--sweep-arg', '--run', '--sweep-arg', 'run_x', '1'], '2')
     has(r.stdout, '1 worker 에게 알리지 않았다: 워크트리 없음')
@@ -428,7 +436,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'QUEUE-DONE')
     has(r.stdout, '1 MERGED')
-    assert.equal(count(c.log(), 'pr merge 1 '), 1)
+    assert.equal(count(c.log(), 'pulls.merge 1 '), 1)
   })
 
   test('HEAD 변경은 새 HEAD 의 CI 를 기다려 다시 판정한다', async (t) => {
@@ -438,7 +446,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('ci')] }), _remote_head: 'new' }, ['--required-check', 'ci', `1:python3 ${change}`])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 MERGED')
-    has(c.log(), '--match-head-commit new')
+    has(c.log(), '"matchHead":"new"')
   })
 
   test('해소되지 않은 스레드는 한 번만 재판정하고 계속 도는 새 CI 는 한도에서 보류한다', async (t) => {
@@ -452,7 +460,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     r = await c.runQueue({ '1': pr(), _remote_head: 'new' }, [`1:python3 ${change}`])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, '체크 대기 5분 초과')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('--stop-on-hold 는 재판정 대상 스레드도 한 번만 보고 끝낸다', async (t) => {
@@ -470,7 +478,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: FAILED }) }, ['1'])
     assert.equal(r.code, 1, both(r))
     lacks(r.stdout, '보류 사유를 다시 판정한다')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('worker 가 고쳐야 하는 보류는 worker 에게 알리려 하고, Run 이나 워크트리가 없으면 그 이유를 찍는다', async (t) => {
@@ -596,7 +604,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     const r = await c.runQueue({ '1': pr() }, ['1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'STOP 1 head 불일치 pr=abc remote=def')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('머지 전 명령이 실패하면 멈춘다', async (t) => {
@@ -606,12 +614,12 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'HOOK-FAIL before-merge 3')
     has(r.stdout, 'STOP 1 HOOK-FAIL')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
     const next = setup(t)
     const second = await next.runQueue({ '1': pr() }, ['1:exit 3'])
     assert.equal(second.code, 1, both(second))
     has(second.stdout, 'STOP 1 머지 전 명령 실패')
-    lacks(next.log(), 'pr merge')
+    lacks(next.log(), 'pulls.merge')
   })
 
   test('이미 MERGED 인 PR 은 건너뛰고 fork PR 의 브랜치는 지우지 않는다', async (t) => {
@@ -630,7 +638,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     has(r.stdout, 'STOP 1 검사 중 HEAD 가 바뀌었다 checked=abc now=new')
     // 체크를 읽다 본 HEAD 변경도 다시 시도한다. 새 HEAD 로 다시 판정한 뒤 원격 브랜치 대조에서 멈춘다
     has(r.stdout, 'STOP 1 head 불일치 pr=new remote=abc')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('release 브랜치와 다른 열린 PR 의 base 인 브랜치는 남긴다', async (t) => {
@@ -669,7 +677,7 @@ describe('merge_queue 필수 체크', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     ])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, '나타나지 않은 필수 체크 frontend')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('--required-check 는 쉼표가 든 이름 하나를 나누지 않고, 그 체크가 통과하면 머지한다', async (t) => {
@@ -730,7 +738,7 @@ describe('merge_queue 필수 체크', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     has(r.stdout, '[" Test & Build","Lint"]')
     has(r.stdout, '이름이 틀렸을 수 있다')
     lacks(r.stdout, '체크 대기 60분 초과')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('--missing-timeout 으로 기준 시간을 바꾼다. 0 이면 끈다', async (t) => {
@@ -763,7 +771,7 @@ describe('merge_queue 필수 체크', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     const r = await c.runQueue({ '1': pr(), _api_fails: true }, ['1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, '필수 체크 규칙 조회 실패')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('플랜 제한의 403 은 필수 체크 목록이 빈 것으로 다룬다', async (t) => {
@@ -773,7 +781,7 @@ describe('merge_queue 필수 체크', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '저장소 규칙을 읽을 수 없다')
     has(r.stdout, '필수 체크 목록이 비어 있다')
-    has(c.log(), 'pr merge')
+    has(c.log(), 'pulls.merge')
   })
 
   test('그 밖의 규칙 조회 실패는 멈춘다', async (t) => {
@@ -786,7 +794,7 @@ describe('merge_queue 필수 체크', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
       const r = await c.runQueue({ '1': pr(), _rules_error: msg }, ['1'])
       assert.equal(r.code, 1, `${msg}\n${both(r)}`)
       has(r.stdout, '필수 체크 규칙 조회 실패')
-      lacks(c.log(), 'pr merge')
+      lacks(c.log(), 'pulls.merge')
     }
   })
 
@@ -805,7 +813,7 @@ describe('merge_queue --require-up-to-date', { skip: !HAS_TOOLS && 'jq 와 bash 
     const p = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')], after_update_delay: 1, merge_delay: 1 })
     const r = await c.runQueue({ '1': p, _behind: 2 }, ['--required', 'backend', '--require-up-to-date', '1'])
     assert.equal(r.code, 0, both(r))
-    has(c.log(), 'pr merge 1 --merge --match-head-commit new')
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
     has(r.stdout, '1 MERGED')
   })
 
@@ -815,9 +823,9 @@ describe('merge_queue --require-up-to-date', { skip: !HAS_TOOLS && 'jq 와 bash 
     const r = await c.runQueue({ '1': p, _behind: 2 }, ['--required', 'backend', '--require-up-to-date', '1'])
     assert.equal(r.code, 0, both(r))
     const log = c.log()
-    has(log, 'api --hostname git.example.com -X PUT repos/owner/repo/pulls/1/update-branch -f expected_head_sha=abc\n')
-    has(log, 'pr merge 1 --merge --match-head-commit new')
-    assert.ok(log.indexOf('update-branch') < log.indexOf('pr merge'), log)
+    has(log, 'pulls.updateBranch {"slug":"owner/repo","host":"git.example.com"} 1 abc\n')
+    has(log, 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
+    assert.ok(log.indexOf('pulls.updateBranch') < log.indexOf('pulls.merge'), log)
     has(r.stdout, '1 base(main) 보다 2 커밋 뒤처졌다. update-branch 후 체크를 다시 기다린다')
   })
 
@@ -857,15 +865,15 @@ describe('merge_queue --require-up-to-date', { skip: !HAS_TOOLS && 'jq 와 bash 
     const c = setup(t)
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('backend')] }), _behind: 2 }, ['--required', 'backend', '1'])
     assert.equal(r.code, 0, both(r))
-    lacks(c.log(), 'update-branch')
-    has(c.log(), 'pr merge 1 --merge --match-head-commit abc')
+    lacks(c.log(), 'pulls.updateBranch')
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"abc"}')
   })
 
   test('최신이면 update-branch 를 부르지 않는다', async (t) => {
     const c = setup(t)
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('backend')] }), _behind: 0 }, ['--required', 'backend', '--require-up-to-date', '1'])
     assert.equal(r.code, 0, both(r))
-    lacks(c.log(), 'update-branch')
+    lacks(c.log(), 'pulls.updateBranch')
   })
 
   test('update-branch 가 실패하면 멈춘다', async (t) => {
@@ -875,7 +883,7 @@ describe('merge_queue --require-up-to-date', { skip: !HAS_TOOLS && 'jq 와 bash 
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'STOP 1 update-branch 실패')
     lacks(r.stdout, 'CONFLICT')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('필수 체크 목록이 없으면 쓸 수 없다', async (t) => {
@@ -940,9 +948,9 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     has(r.stdout, '2 차례 PR 1 보다 먼저 머지했다')
     has(r.stdout, '1 차례로 돌아와 체크를 기다린다')
     const log = c.log()
-    assert.ok(log.indexOf('pr merge 2') >= 0 && log.indexOf('pr merge 2') < log.indexOf('pr merge 1'), log)
-    has(log, 'pr merge 1 --merge --match-head-commit new')
-    assert.equal(count(log, 'update-branch'), 1)
+    assert.ok(log.indexOf('pulls.merge 2') >= 0 && log.indexOf('pulls.merge 2') < log.indexOf('pulls.merge 1'), log)
+    has(log, 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
+    assert.equal(count(log, 'pulls.updateBranch'), 1)
   })
 
   test('앞지를 PR 에 리뷰 대기가 필요하면 앞 PR 을 먼저 머지한다', async (t) => {
@@ -960,7 +968,7 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     assert.equal(result.code, 0, both(result))
     has(result.stdout, '2 앞지르지 않는다: 봇 리뷰 결과를 기다린다')
     const log = c.log()
-    assert.ok(log.indexOf('pr merge 1') >= 0 && log.indexOf('pr merge 1') < log.indexOf('pr merge 2'), log)
+    assert.ok(log.indexOf('pulls.merge 1') >= 0 && log.indexOf('pulls.merge 1') < log.indexOf('pulls.merge 2'), log)
   })
 
   test('옛 경로의 단위와 겹치는 뒤 PR 은 앞지르지 않는다', async (t) => {
@@ -981,7 +989,7 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     has(r.stdout, '2 앞지르지 않는다: #1 과 겹친다(단위 겹침: api)')
     lacks(r.stdout, '2 차례 PR 1 보다 먼저 머지했다')
     const log = c.log()
-    assert.ok(log.indexOf('pr merge 1') >= 0 && log.indexOf('pr merge 1') < log.indexOf('pr merge 2'), log)
+    assert.ok(log.indexOf('pulls.merge 1') >= 0 && log.indexOf('pulls.merge 1') < log.indexOf('pulls.merge 2'), log)
     has(log, 'diff --name-only --no-renames')
   })
 
@@ -996,7 +1004,7 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     has(r.stdout, '2 앞지르지 않는다: 체크가 끝난 지 60초가 지나지 않았다')
     lacks(r.stdout, '3 앞지르지 않는다')
     const log = c.log()
-    assert.ok(log.indexOf('pr merge 1') < log.indexOf('pr merge 2') && log.indexOf('pr merge 2') < log.indexOf('pr merge 3'), log)
+    assert.ok(log.indexOf('pulls.merge 1') < log.indexOf('pulls.merge 2') && log.indexOf('pulls.merge 2') < log.indexOf('pulls.merge 3'), log)
   })
 
   test('--stop-on-hold 면 앞지르지 않는다', async (t) => {
@@ -1008,7 +1016,7 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     assert.equal(r.code, 0, both(r))
     lacks(r.stdout, '앞지르')
     const log = c.log()
-    assert.ok(log.indexOf('pr merge 1') < log.indexOf('pr merge 2'), log)
+    assert.ok(log.indexOf('pulls.merge 1') < log.indexOf('pulls.merge 2'), log)
   })
 
   test('체크 확인 간격 옵션은 1 이상의 정수이고 최소가 최대보다 클 수 없다', async (t) => {
@@ -1035,8 +1043,8 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     ])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 판정: 바로 머지')
-    lacks(c.log(), 'update-branch')
-    has(c.log(), 'pr merge 1 --merge --match-head-commit abc')
+    lacks(c.log(), 'pulls.updateBranch')
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"abc"}')
     assert.equal(
       judgeArgs(c),
       '--base origin/main --head abc --shared-paths=^modules/common/ --unit-prefix=apps/ --docs-glob=docs/*,*.md --unit-group=web,bff --unit-group=a,b\n',
@@ -1055,8 +1063,8 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     const r = await overlapQueue(c, '갱신 필요(단위 겹침: api)', 1)
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 판정: 갱신 필요(단위 겹침: api)')
-    has(c.log(), 'pulls/1/update-branch')
-    has(c.log(), 'pr merge 1 --merge --match-head-commit new')
+    has(c.log(), 'pulls.updateBranch {"slug":"owner/repo","host":"git.example.com"} 1')
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
   })
 
   test('판정하지 못하면 갱신 필요로 다룬다', async (t) => {
@@ -1064,7 +1072,7 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     const r = await overlapQueue(c, '오류: git diff 실패', 2)
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 판정: 갱신 필요(판정 실패: 오류: git diff 실패)')
-    has(c.log(), 'pulls/1/update-branch')
+    has(c.log(), 'pulls.updateBranch {"slug":"owner/repo","host":"git.example.com"} 1')
   })
 
   test('최신인 브랜치는 판정하지 않는다', async (t) => {
@@ -1081,7 +1089,7 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     const p = pr({ statusCheckRollup: [check('backend')], after_update: [check('backend')] })
     const r = await c.runQueue({ '1': p, _behind: 2 }, ['--required', 'backend', '--require-up-to-date', '--up-to-date-when', 'always', '1'])
     assert.equal(r.code, 0, both(r))
-    has(c.log(), 'pulls/1/update-branch')
+    has(c.log(), 'pulls.updateBranch {"slug":"owner/repo","host":"git.example.com"} 1')
     assert.equal(judgeArgs(c), '')
   })
 
@@ -1108,8 +1116,8 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '1 판정한 뒤 base(main) 가 움직였다. 새로 들어온 변경으로 다시 판정한다')
     assert.equal(count(r.stdout, '1 판정: 바로 머지'), 2, r.stdout)
-    lacks(c.log(), 'update-branch')
-    has(c.log(), 'pr merge 1 --merge --match-head-commit abc')
+    lacks(c.log(), 'pulls.updateBranch')
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"abc"}')
   })
 
   test('최신이라 판정 없이 지나갔어도 그 뒤 base 가 움직이면 다시 판정한다', async (t) => {
@@ -1121,8 +1129,8 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     has(r.stdout, '1 판정한 뒤 base(main) 가 움직였다. 새로 들어온 변경으로 다시 판정한다')
     assert.equal(judgedCount(c), 1)
     assert.equal(count(r.stdout, '1 판정: 바로 머지'), 1, r.stdout)
-    lacks(c.log(), 'update-branch')
-    has(c.log(), 'pr merge 1 --merge --match-head-commit abc')
+    lacks(c.log(), 'pulls.updateBranch')
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"abc"}')
   })
 
   test('최신이었다가 움직인 base 가 겹치면 그때 갱신한다', async (t) => {
@@ -1132,8 +1140,8 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     hook(c, 'before-merge', stateHook(c, { _base_head: 'moved', _behind: 3 }))
     const r = await c.runQueue({ '1': p, _behind: 0 }, [...UP_TO_DATE_OVERLAP, '1'])
     assert.equal(r.code, 0, both(r))
-    assert.equal(count(c.log(), 'update-branch'), 1, c.log())
-    has(c.log(), 'pr merge 1 --merge --match-head-commit new')
+    assert.equal(count(c.log(), 'pulls.updateBranch'), 1, c.log())
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
   })
 
   test('base 조회가 실패하면 움직인 것으로 읽지 않고 멈춘다', async (t) => {
@@ -1145,7 +1153,7 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     has(r.stdout, 'STOP 1 base 조회 실패')
     lacks(r.stdout, '다시 판정한다')
     assert.equal(judgedCount(c), 1)
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('머지 직전에 움직인 base 가 겹치면 그때 갱신하고 새 HEAD 로 머지한다', async (t) => {
@@ -1158,8 +1166,8 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     hook(c, 'before-merge', stateHook(c, { _base_head: 'moved', _behind: 3 }))
     const r = await c.runQueue({ '1': p, _behind: 2 }, [...UP_TO_DATE_OVERLAP, '1'])
     assert.equal(r.code, 0, both(r))
-    assert.equal(count(c.log(), 'update-branch'), 1, c.log())
-    has(c.log(), 'pr merge 1 --merge --match-head-commit new')
+    assert.equal(count(c.log(), 'pulls.updateBranch'), 1, c.log())
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
     // 갱신으로 base 를 모두 품으면 더 판정하지 않는다
     assert.equal(judgedCount(c), 2)
   })
@@ -1173,8 +1181,8 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     has(r.stdout, '1 판정: 갱신 필요(단위 겹침: api)')
     has(r.stdout, '1 판정: 바로 머지')
     assert.ok(r.stdout.indexOf('갱신 필요') < r.stdout.indexOf('1 판정: 바로 머지'), r.stdout)
-    assert.equal(count(c.log(), 'update-branch'), 1, c.log())
-    has(c.log(), 'pr merge 1 --merge --match-head-commit new')
+    assert.equal(count(c.log(), 'pulls.updateBranch'), 1, c.log())
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
     assert.equal(judgedCount(c), 2)
   })
 
@@ -1186,7 +1194,7 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     has(r.stdout, 'STOP 1 다시 판정을 5번 했는데도 base(main) 가 계속 움직인다')
     // 처음 한 번과 다시 판정 5번
     assert.equal(judgedCount(c), 6)
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('한 단위가 두 묶음에 들면 시작할 때 사용법 오류다', async (t) => {
@@ -1195,7 +1203,7 @@ describe('merge_queue --up-to-date-when overlap', { skip: !HAS_TOOLS && 'jq 와 
     assert.equal(r.code, 2, both(r))
     has(r.stderr, '--unit-group')
     has(r.stderr, '묶음 둘에 들어 있다')
-    lacks(c.log(), 'pr view')
+    lacks(c.log(), 'pulls.view')
   })
 
   test('--docs-glob 은 --up-to-date-when overlap 과만 함께 써도 된다', async (t) => {
@@ -1215,7 +1223,7 @@ describe('merge_queue --allow-fail 과 사용법 오류', { skip: !HAS_TOOLS && 
     const r = await c.runQueue(allowFailState('claude-review'), ['--required', 'backend', '1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, '실패한 체크 1 개')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('--allow-fail 로 준 체크의 실패는 경고하고 머지한다', async (t) => {
@@ -1232,7 +1240,7 @@ describe('merge_queue --allow-fail 과 사용법 오류', { skip: !HAS_TOOLS && 
     const r = await c.runQueue(allowFailState('claude-review', 'browser'), ['--required', 'backend', '--allow-fail', 'claude-review', '1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, '실패한 체크 1 개')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('--required 에 든 이름을 --allow-fail 로 주면 사용법 오류다', async (t) => {
@@ -1248,7 +1256,7 @@ describe('merge_queue --allow-fail 과 사용법 오류', { skip: !HAS_TOOLS && 
     const r = await c.runQueue(state, ['--allow-fail', 'backend', '1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, '필수 체크의 실패는 허용할 수 없다')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('--allow-fail 은 따옴표를 받지 않는다', async (t) => {
@@ -1303,7 +1311,7 @@ describe('merge_queue --allow-fail 과 사용법 오류', { skip: !HAS_TOOLS && 
       const r = await c.runQueue({ '1': pr() }, [option, 'true', '1'])
       assert.equal(r.code, 2, `${option}\n${both(r)}`)
       has(r.stderr, `모르는 옵션: ${option}`)
-      lacks(c.log(), 'pr merge')
+      lacks(c.log(), 'pulls.merge')
     }
   })
 })
@@ -1313,7 +1321,7 @@ describe('merge_queue 보류', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     const c = setup(t)
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: FAILED }), '2': pr({ headRefName: 'b' }) }, ['--stop-on-hold', '1', '2'])
     assert.equal(r.code, 1, both(r))
-    lacks(c.log(), 'pr merge 2')
+    lacks(c.log(), 'pulls.merge 2')
     lacks(r.stdout, 'QUEUE-')
     assert.equal(existsSync(c.sweepLog), false)
   })
@@ -1324,7 +1332,7 @@ describe('merge_queue 보류', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'STOP 1 실패한 체크 1 개')
     has(r.stdout, '1 보류. 다음 PR 로 간다')
-    has(c.log(), 'pr merge 2 --merge')
+    has(c.log(), 'pulls.merge 2 {"method":"merge"')
     has(r.stdout, 'QUEUE-HELD 1')
     const dir = join(realpathSync(c.tmp), '.orch', 'state', 'queue-turn')
     const [name] = readdirSync(dir)
@@ -1339,7 +1347,7 @@ describe('merge_queue 보류', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'STOP 1 실패한 체크 1 개')
     has(r.stdout, '1 보류. 다음 PR 로 간다')
-    has(c.log(), 'pr merge 2 --merge')
+    has(c.log(), 'pulls.merge 2 {"method":"merge"')
     has(r.stdout, 'QUEUE-HELD 1 3')
     lacks(r.stdout, 'QUEUE-DONE')
     // 머지된 PR 이 있으니 정리는 돈다. base 는 마지막으로 읽은 PR(3) 의 것이다
@@ -1359,8 +1367,8 @@ describe('merge_queue 보류', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     has(r.stdout, 'CONFLICT 1 update-branch 가 충돌로 실패했다')
     has(r.stdout, '1 충돌. 큐에서 빼고 다음 PR 로 간다')
     lacks(r.stdout, 'STOP 1')
-    lacks(c.log(), 'pr merge 1 ')
-    has(c.log(), 'pr merge 2 --merge')
+    lacks(c.log(), 'pulls.merge 1 ')
+    has(c.log(), 'pulls.merge 2 {"method":"merge"')
     has(r.stdout, 'QUEUE-CONFLICT 1\nQUEUE-HELD 1\n')
     const events = readFileSync(join(c.tmp, 'notices.jsonl'), 'utf8').trim().split('\n').map(line => { const args = JSON.parse(line); assert.equal(args[args.indexOf('--to') + 1], 'run:run_q'); return { ...JSON.parse(args[args.indexOf('--payload') + 1]), text: args[args.indexOf('--body') + 1] } })
     assert.deepEqual(
@@ -1376,7 +1384,7 @@ describe('merge_queue 보류', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     const r = await c.runQueue({ '1': pr({ mergeable: 'CONFLICTING' }), '2': pr({ headRefName: 'b' }) }, ['1', '2'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'CONFLICT 1 base(main) 와 충돌한다(mergeable=CONFLICTING)')
-    has(c.log(), 'pr merge 2 --merge')
+    has(c.log(), 'pulls.merge 2 {"method":"merge"')
     has(r.stdout, 'QUEUE-HELD 1')
   })
 
@@ -1387,8 +1395,8 @@ describe('merge_queue 보류', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'SKIP 2 묶음의 앞 PR 1 가 머지되지 않았다')
     has(r.stdout, 'SKIP 4 묶음의 앞 PR 1 가 머지되지 않았다')
-    has(c.log(), 'pr merge 3 --merge')
-    for (const n of ['2', '4']) lacks(c.log(), `pr merge ${n} `)
+    has(c.log(), 'pulls.merge 3 {"method":"merge"')
+    for (const n of ['2', '4']) lacks(c.log(), `pulls.merge ${n} `)
     has(r.stdout, 'QUEUE-CONFLICT 1\nQUEUE-HELD 1 2 4\n')
   })
 
@@ -1396,7 +1404,7 @@ describe('merge_queue 보류', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     const c = setup(t)
     const r = await c.runQueue({ '1': pr(), '2': pr({ headRefName: 'b' }) }, ['--chain', '1,2', '1', '2'])
     assert.equal(r.code, 0, both(r))
-    has(c.log(), 'pr merge 2 --merge')
+    has(c.log(), 'pulls.merge 2 {"method":"merge"')
     has(r.stdout, 'QUEUE-DONE')
   })
 
@@ -1414,7 +1422,7 @@ describe('merge_queue 보류', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
       assert.equal(r.code, 2, `${args.join(' ')}: ${both(r)}`)
       has(r.stderr, message)
     }
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('--continue-on-hold 에서 보류가 없으면 QUEUE-DONE 이다', async (t) => {
@@ -1480,7 +1488,7 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요�
     const r = await c.runQueue({ '1': pr() }, ['1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'GATE-HOLD 최종 확인 대기')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('before-merge 뒤에 생긴 보드 보류도 실제 머지를 막는다', async (t) => {
@@ -1492,7 +1500,7 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요�
     const r = await c.runQueue({ '1': pr() }, ['1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'GATE-HOLD 보드 보류: 머지 보류: 최종 확인')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('before-merge 가 10 이면 그 PR 은 HOOK-REJECT 로 멈추고 머지하지 않는다', async (t) => {
@@ -1502,7 +1510,7 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요�
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'HOOK-REJECT before-merge 백업이 없다')
     has(r.stdout, 'STOP 1 HOOK-REJECT')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('before-merge 입력은 pr, owner, name 과 --last-of-task 로 정한 last_of_task 다', async (t) => {
@@ -1533,7 +1541,7 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요�
     const r = await c.runQueue({ '1': pr() }, ['--last-of-task', '3', '1'])
     assert.equal(r.code, 2, both(r))
     has(r.stderr, '--last-of-task 3')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('큐가 낼 이벤트의 hooks.timeouts 값이 틀리면 첫 머지 전에 2 로 끝난다', async (t) => {
@@ -1543,7 +1551,7 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요�
     const r = await c.runQueue({ '1': pr() }, ['1'])
     assert.equal(r.code, 2, both(r))
     has(r.stderr, 'hooks.timeouts.after-merge 는 양수(초)여야 한다')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('pipeline.authors 가 문자열이면 머지하지 않고 2 로 끝난다', async (t) => {
@@ -1552,7 +1560,7 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요�
     const r = await c.runQueue({ '1': pr() }, ['1'])
     assert.equal(r.code, 2, both(r))
     has(r.stderr, 'pipeline.authors')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('PR:명령 은 해당 PR의 머지 전에 돈다', async (t) => {
@@ -1589,7 +1597,7 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요�
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'HOOK-FAIL before-merge timeout')
     has(r.stdout, 'STOP 1 HOOK-FAIL')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('내 PR 이 머지한 브랜치를 base 로 두면 base 를 옮긴 뒤 원격 브랜치를 지운다', async (t) => {
@@ -1599,7 +1607,7 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요�
     const r = await c.runQueue({ '1': pr(), _based: [MINE] }, ['1'])
     assert.equal(r.code, 0, both(r))
     const log = c.log()
-    const edit = log.indexOf('pr edit 7 --base main')
+    const edit = log.indexOf('pulls.editBase 7 main')
     const push = log.indexOf('git push -q origin --delete feat')
     assert.ok(edit >= 0 && push > edit, `base 를 옮긴 뒤 지워야 한다:\n${log}`)
     const [input] = inputs(file)
@@ -1614,7 +1622,7 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요�
     hook(c, 'after-merge', recorder(file))
     const r = await c.runQueue({ '1': pr(), _based: [MINE, THEIRS] }, ['1'])
     assert.equal(r.code, 0, both(r))
-    lacks(c.log(), 'pr edit')
+    lacks(c.log(), 'pulls.editBase')
     lacks(c.log(), '--delete')
     const [input] = inputs(file)
     assert.deepEqual(input.retargeted, [])
@@ -1628,7 +1636,7 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요�
     lacks(c.log(), '--delete')
     r = await c.runQueue({ '1': pr(), _based: [MINE], _edit_fails: true }, ['1'])
     assert.equal(r.code, 0, both(r))
-    has(c.log(), 'pr edit 7 --base main')
+    has(c.log(), 'pulls.editBase 7 main')
     lacks(c.log(), '--delete')
   })
 
@@ -1638,8 +1646,8 @@ describe('merge_queue 이벤트', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요�
     const r = await c.runQueue({ '1': pr(), '2': pr({ headRefName: 'b' }) }, ['1', '2'])
     assert.equal(r.code, 3, both(r))
     assert.equal(count(r.stdout, 'HOOK-FAIL after-merge 1'), 2, r.stdout)
-    has(c.log(), 'pr merge 1')
-    has(c.log(), 'pr merge 2')
+    has(c.log(), 'pulls.merge 1')
+    has(c.log(), 'pulls.merge 2')
     has(r.stdout, 'QUEUE-DONE')
   })
 
@@ -1719,7 +1727,7 @@ describe('merge_queue 신호', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
         [],
         `남은 프로세스가 있다(핸들러 ${seen[0]}, 손자 ${seen[1]})`,
       )
-      lacks(c.log(), 'pr merge')
+      lacks(c.log(), 'pulls.merge')
     })
   }
 
@@ -1744,7 +1752,7 @@ describe('merge_queue 신호', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     const gone = Date.now() + 3000
     while (alivePid(pid) && Date.now() < gone) await sleep(50)
     assert.equal(alivePid(pid), false, `PR:명령 의 자식 ${pid} 가 남았다`)
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
   })
 })
 
@@ -1850,11 +1858,11 @@ describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOL
       const detail = `${extra.join(' ')}\n${both(r)}\n${c.log()}`
       assert.equal(r.code, 0, detail)
       assert.equal(c.state()['1'].state, 'MERGED', detail)
-      assert.equal(count(c.log(), 'update-branch'), 1, detail)
+      assert.equal(count(c.log(), 'pulls.updateBranch'), 1, detail)
       assert.equal(hookCalls(calls), 2, detail)
       has(r.stdout, 'HOOK-UPDATE before-merge docs 도 겹쳐 base 를 다시 합쳐야 한다', detail)
       has(r.stdout, '1 before-merge 가 base 합치기를 요청했다(1/3)', detail)
-      has(c.log(), 'pr merge 1 --merge --match-head-commit new', detail)
+      has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}', detail)
       lacks(r.stdout, 'STOP 1', detail)
     }
   })
@@ -1875,7 +1883,7 @@ describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOL
     const r = await c.runQueue({ '1': pr({ after_update: [check('lint')], after_update_left: 10 }), _behind: 0 }, ['--stop-on-hold', '1'])
     assert.equal(r.code, 0, `${both(r)}\n${c.log()}`)
     lacks(r.stdout, 'CI 체크가 하나도 없다')
-    has(c.log(), 'pr merge 1 --merge --match-head-commit new')
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
   })
 
   test('합칠 때 충돌하면 지금의 충돌 처리처럼 빼고 뒤 PR 을 머지한다', async (t) => {
@@ -1891,8 +1899,8 @@ describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOL
     has(r.stdout, 'CONFLICT 1 update-branch 가 충돌로 실패했다')
     has(r.stdout, '1 충돌. 큐에서 빼고 다음 PR 로 간다')
     has(r.stdout, 'QUEUE-CONFLICT 1\nQUEUE-HELD 1\n')
-    has(c.log(), 'pr merge 2 --merge')
-    lacks(c.log(), 'pr merge 1 ')
+    has(c.log(), 'pulls.merge 2 {"method":"merge"')
+    lacks(c.log(), 'pulls.merge 1 ')
   })
 
   test('요청이 되풀이되면 update-branch 를 3번 한 뒤 보류하고 한도 보류 기록을 남긴다', async (t) => {
@@ -1901,12 +1909,12 @@ describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOL
     const p = pr({ after_update: [check('backend')], after_update_heads: ['h1', 'h2', 'h3'] })
     const r = await c.runQueue({ '1': p, _behind: 0, _behind_after_update: 1 }, ['--stop-on-hold', '1'])
     assert.equal(r.code, 1, `${both(r)}\n${c.log()}`)
-    assert.equal(count(c.log(), 'update-branch'), 3, c.log())
+    assert.equal(count(c.log(), 'pulls.updateBranch'), 3, c.log())
     assert.equal(hookCalls(calls), 4)
     assert.equal(count(r.stdout, 'HOOK-UPDATE before-merge '), 4, r.stdout)
     has(r.stdout, 'HOOK-UPDATE-LIMIT 1 h3\n')
     has(r.stdout, 'STOP 1 HOOK-UPDATE 한도(3번)를 넘었다: docs 도 겹쳐 base 를 다시 합쳐야 한다\n')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.merge')
     const record = JSON.parse(readFileSync(join(c.tmp, '.orch', 'state', 'hook-update-limit.json'), 'utf8')) as Record<string, Json>
     assert.equal(record['1'].head, 'h3')
     assert.equal(record['1'].reason, 'docs 도 겹쳐 base 를 다시 합쳐야 한다')
@@ -1937,8 +1945,8 @@ describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOL
     const r = await c.runQueue({ '1': pr(), _behind: 0 }, ['1'])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, 'STOP 1 합치기 요청을 받았지만 base(main) 보다 뒤처지지 않았다: docs 도 겹쳐 base 를 다시 합쳐야 한다')
-    lacks(c.log(), 'update-branch')
-    lacks(c.log(), 'pr merge')
+    lacks(c.log(), 'pulls.updateBranch')
+    lacks(c.log(), 'pulls.merge')
   })
 
   test('앞지르기 시도에서 요청을 받은 PR 은 앞지르지 않고 제 차례에 다시 본다', async (t) => {
@@ -1952,9 +1960,9 @@ describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOL
     assert.equal(r.code, 0, `${both(r)}\n${c.log()}`)
     has(r.stdout, '2 앞지르지 않는다: 훅이 base 합치기를 요청했다')
     const log = c.log()
-    assert.ok(log.indexOf('pr merge 1') >= 0 && log.indexOf('pr merge 1') < log.indexOf('pr merge 2'), log)
+    assert.ok(log.indexOf('pulls.merge 1') >= 0 && log.indexOf('pulls.merge 1') < log.indexOf('pulls.merge 2'), log)
     // 앞지르기 시도의 요청은 합치지도 세지도 않는다. 차례 PR 1 의 최신화 한 번뿐이다
-    assert.equal(count(log, 'update-branch'), 1, log)
+    assert.equal(count(log, 'pulls.updateBranch'), 1, log)
     assert.ok(hookCalls(calls) >= 3)
   })
 
@@ -1969,7 +1977,7 @@ describe('merge_queue before-merge 의 base 합치기 요청', { skip: !HAS_TOOL
     assert.equal(r.code, 0, `${both(r)}\n${c.log()}`)
     lacks(r.stdout, '먼저 머지한다')
     const log = c.log()
-    assert.ok(log.indexOf('pr merge 1') >= 0 && log.indexOf('pr merge 1') < log.indexOf('pr merge 2'), log)
+    assert.ok(log.indexOf('pulls.merge 1') >= 0 && log.indexOf('pulls.merge 1') < log.indexOf('pulls.merge 2'), log)
   })
 
   test('PR 을 머지하면 그 PR 의 한도 보류 기록을 지우고 다른 PR 의 기록은 둔다', async (t) => {
@@ -2013,7 +2021,7 @@ describe('merge_queue 넘김', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     has(r.stdout, '2 넘겨받은 PR 을 차례 PR 1 보다 먼저 머지했다')
     has(r.stdout, '1 차례로 돌아와 체크를 기다린다')
     const log = c.log()
-    assert.ok(log.indexOf('pr merge 2 --merge --match-head-commit abc') >= 0 && log.indexOf('pr merge 2') < log.indexOf('pr merge 1'), log)
+    assert.ok(log.indexOf('pulls.merge 2 {"method":"merge","matchHead":"abc"}') >= 0 && log.indexOf('pulls.merge 2') < log.indexOf('pulls.merge 1'), log)
     assert.equal(result(file).status, 'merged')
   })
 
@@ -2023,7 +2031,7 @@ describe('merge_queue 넘김', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     const r = await c.runQueue({ '1': waiting(), '2': joined() }, args('1'))
     assert.equal(r.code, 0, both(r))
     has(r.stdout, '2 앞지르지 않는다: HEAD(abc) 가 넘길 때 판정한 HEAD(ffffffff) 와 다르다')
-    lacks(c.log(), 'pr merge 2')
+    lacks(c.log(), 'pulls.merge 2')
     assert.equal(result(file).status, 'declined')
   })
 
@@ -2043,7 +2051,7 @@ describe('merge_queue 넘김', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     offer(c, { pid: 2 ** 22 + 1 })
     r = await c.runQueue({ '1': waiting(), '2': joined() }, args('1'))
     has(r.stdout, '넘긴 프로세스(pid 4194305) 가 끝났다')
-    lacks(c.log(), 'pr merge 2')
+    lacks(c.log(), 'pulls.merge 2')
   })
 
   test('체크를 기다리지 않은 큐, --stop-on-hold 큐, 넘김 폴더가 없는 큐는 넘긴 PR 을 머지하지 않고 끝날 때 큐가 끝났다로 적는다', async (t) => {
@@ -2051,20 +2059,20 @@ describe('merge_queue 넘김', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하�
     let file = offer(c)
     let r = await c.runQueue({ '1': pr({ statusCheckRollup: settled() }), '2': joined() }, args('1'))
     assert.equal(r.code, 0, both(r))
-    lacks(c.log(), 'pr merge 2')
+    lacks(c.log(), 'pulls.merge 2')
     assert.deepEqual([result(file).status, result(file).reason], ['declined', '큐가 끝났다'])
 
     file = offer(c)
     r = await c.runQueue({ '1': waiting(), '2': joined() }, args('--stop-on-hold', '1'))
     assert.equal(r.code, 0, both(r))
-    lacks(c.log(), 'pr merge 2')
+    lacks(c.log(), 'pulls.merge 2')
     assert.equal(result(file).status, 'declined')
 
     file = offer(c)
     delete c.env.ORCH_QUEUE_JOIN_DIR
     r = await c.runQueue({ '1': waiting(), '2': joined() }, args('1'))
     assert.equal(r.code, 0, both(r))
-    lacks(c.log(), 'pr merge 2')
+    lacks(c.log(), 'pulls.merge 2')
     assert.equal(result(file).status, 'pending')
   })
 })

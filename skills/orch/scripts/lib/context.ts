@@ -16,8 +16,8 @@
 
 import { resolve } from 'node:path'
 import { beforeDashes, hasFlag, orchWord, type Command, type ContextName } from './commands.ts'
-import { loadConfig, section } from './config.ts'
-import { FINISH_KEYS } from './finish-options.ts'
+import { loadConfig } from './config.ts'
+import { rawSection } from '../core/config-zone.ts'
 import { mainCheckout } from './git.ts'
 import { isRegistered } from './loop.ts'
 import { orcaJson } from './orca.ts'
@@ -44,7 +44,7 @@ function runCurrent(timeoutMs: number): string | null {
 
 function finishOf(repo: string): { run?: unknown; specs_dir?: unknown } {
   try {
-    return section<{ run?: unknown; specs_dir?: unknown }>(loadConfig(repo), 'finish', FINISH_KEYS)
+    return rawSection(loadConfig(repo), 'finish')
   } catch {
     return {}
   }

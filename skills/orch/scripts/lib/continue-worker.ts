@@ -39,7 +39,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path'
 import { isObject } from '../core/json.ts'
 import { NAMES, orchDir } from './paths.ts'
-import { ghJson } from './gh.ts'
+import { failureText, github } from './github/port.ts'
 import { launchHistory } from './launch-history.ts'
 import { readLaunch } from './launched.ts'
 import type { Launch } from './launched.ts'
@@ -93,8 +93,9 @@ export function specOf(repo: string, dispatch: string): { spec: string; text: st
 
 // 브랜치의 열린 PR. 조회가 실패하면 error, 없으면 null
 export function openPrOf(repo: string, branch: string): { ok: true; pr: OpenPr | null } | { ok: false; error: string } {
-  const got = ghJson<Json[]>(['pr', 'list', '--head', branch, '--state', 'open', '--json', 'number,title,url,headRefName', '--limit', '5'], { cwd: repo })
-  if (!got.ok) return got
+  const listed = github().pulls.list({ state: 'open', head: branch, fields: 'number,title,url,headRefName', limit: 5, order: 'head-first' }, { cwd: repo })
+  if (!listed.ok) return { ok: false, error: failureText(listed.failure) }
+  const got = { data: listed.value as Json[] }
   if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
   const row = got.data.find(item => item && typeof item.number === 'number' && item.headRefName === branch)
   if (!row) return { ok: true, pr: null }
@@ -135,8 +136,9 @@ function launchedSince(repo: string, spec: string, branch: string): number | nul
 
 // 브랜치에 since 뒤 MERGED PR 이 있는지. since 가 null 이면 머지된 PR 이 하나라도 있는지다. 조회가 실패하면 error
 function mergedPrOf(repo: string, branch: string, since: number | null): { ok: true; merged: boolean } | { ok: false; error: string } {
-  const got = ghJson<Json[]>(['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,headRefName,mergedAt', '--limit', '5'], { cwd: repo, prHistory: false })
-  if (!got.ok) return got
+  const listed = github().pulls.list({ state: 'merged', head: branch, fields: 'number,headRefName,mergedAt', limit: 5, order: 'head-first' }, { cwd: repo, prHistory: false })
+  if (!listed.ok) return { ok: false, error: failureText(listed.failure) }
+  const got = { data: listed.value as Json[] }
   if (!Array.isArray(got.data)) return { ok: false, error: 'gh pr list 의 출력이 목록이 아니다' }
   return { ok: true, merged: got.data.some(item => item && typeof item.number === 'number' && item.headRefName === branch &&
     (since === null || Date.parse(String(item.mergedAt ?? '')) >= since)) }

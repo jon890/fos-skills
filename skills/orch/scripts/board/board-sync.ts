@@ -124,8 +124,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { ConfigError, loadConfig, section } from '../lib/config.ts'
-import { FINISH_KEYS } from '../lib/finish-options.ts'
+import { ConfigError, loadConfig } from '../lib/config.ts'
+import { rawSection } from '../core/config-zone.ts'
 import { taggedItemSteps, itemSteps, detailText as textOf, NOTE, noteLine, prNumbers, prSteps, withNote } from '../lib/board.ts'
 import type { BoardDetail as Detail } from '../lib/board.ts'
 import { deployVerdict, parseRuns } from '../lib/deploy.ts'
@@ -376,7 +376,7 @@ function deployedNow(repo: string, num: string, deploy: { workflow: string; bran
 // finish 절의 판정 규칙. 설정이 틀리면 알리고 null 이다(PR 번호의 단계만 끝낸다)
 function lastPrRules(repo: string): LastPrRules | null {
   try {
-    return rulesFrom(section<Record<string, unknown>>(loadConfig(repo), 'finish', FINISH_KEYS), repo)
+    return rulesFrom(rawSection(loadConfig(repo), 'finish'), repo)
   } catch (e) {
     if (!(e instanceof ConfigError) && !(e instanceof Error)) throw e
     err(`board-sync: 마지막 PR 판정 규칙을 읽지 못해 PR 번호의 단계만 끝낸다: ${(e as Error).message}`)

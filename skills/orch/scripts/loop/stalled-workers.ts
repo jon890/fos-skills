@@ -26,8 +26,8 @@
 
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { ConfigError, loadConfig, section } from '../lib/config.ts'
-import { FINISH_KEYS } from '../lib/finish-options.ts'
+import { ConfigError, loadConfig } from '../lib/config.ts'
+import { rawSection } from '../core/config-zone.ts'
 import { real } from '../lib/fs.ts'
 import { registeredRuns } from '../lib/loop.ts'
 import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine } from '../lib/movement.ts'
@@ -43,7 +43,7 @@ function runsOf(repo: string, given: string[]): string[] {
   if (given.length > 0) return [...new Set(given)]
   const registered = registeredRuns(repo).map((entry) => entry.run)
   if (registered.length > 0) return registered
-  const run = section<Record<string, unknown>>(loadConfig(repo), 'finish', FINISH_KEYS).run
+  const run = rawSection(loadConfig(repo), 'finish').run
   if (typeof run === 'string' && run) return [run]
   throw new Usage('--run 이 필요하다. 루프에 등록된 Run 도 finish.run 도 없다')
 }

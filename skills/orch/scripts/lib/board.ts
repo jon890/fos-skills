@@ -22,8 +22,7 @@ import { mainCheckout } from './git.ts'
 import { featureStageText } from '../core/feature-stages.ts'
 import { boardSettings, DEFAULT_STEPS, DEFAULT_TASK_LINE, milestoneLines, specSteps, stagesOf, stagesText } from './milestones.ts'
 import type { MilestoneStep } from './milestones.ts'
-import { section } from '../core/config.ts'
-import { FINISH_KEYS } from '../core/finish-options.ts'
+import { rawSection } from '../core/config-zone.ts'
 import { rulesFrom } from './last-pr.ts'
 import { loadConfig } from './config.ts'
 import { boardPath, writeBoard } from './board-file.ts'
@@ -515,7 +514,7 @@ export function boardSteps(id: string, file: string): BoardStep[] | null {
 // 보드 연결 기능 때문에 마지막 PR 판정의 허용 문자를 넓히지 않는다.
 export function prTaskRef(repo: string, title: string): string | null {
   try {
-    const finish = section<Record<string, unknown>>(loadConfig(repo), 'finish', FINISH_KEYS)
+    const finish = rawSection(loadConfig(repo), 'finish')
     const ref = rulesFrom(finish, repo).taskPattern?.exec(title)?.[1]
     return ref && /^[\p{L}\p{N}._/-]+$/u.test(ref) ? normalizeRef(taskAdapter(repo), ref) : null
   } catch { return null }

@@ -1,5 +1,10 @@
 # CHANGELOG: plan
 
+## 0.21.0 (2026-12-14)
+
+- 계획 폴더를 다른 이름으로 복사하면서 `index.json` 의 name 을 새 폴더 이름으로 맞추는 `scripts/plan_copy.ts` 를 더한다.
+- 이미 옮긴 계획은 `plan_copy.ts --rename` 으로 name 만 고친다. `verify_task.ts` 의 name 불일치 위반이 이 명령을 안내한다.
+
 ## 0.20.2 (2026-12-13)
 
 - `check_feature.ts` 에 `--base <ref>` 를 더해, 기준 브랜치에 이미 있던 행의 형식 위반은 경고로 낮추고 이번에 바뀐 행의 위반만 실패로 본다

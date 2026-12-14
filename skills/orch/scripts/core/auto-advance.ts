@@ -1,7 +1,7 @@
 import { basename } from 'node:path'
 import type { StageKind, Stages } from './milestones.ts'
 import { liveWorkerOn } from './workers.ts'
-import { BOARD_KEYS, ConfigError, section } from './config.ts'
+import { readKeys } from './config-zone.ts'
 import type { Config } from './config.ts'
 
 export type BoardView = {
@@ -82,9 +82,7 @@ export function judgeAdvance(input: AdvanceInput): AdvanceVerdict {
   return { ok: true, number: input.step.number, evidence: input.evidence.map(row => row.text).join(', ') }
 }
 
+// 값 꼴과 기본값(true)은 키 정의 표(config-keys.ts 의 BOARD)가 정한다
 export function autoAdvanceOf(config: Config): boolean {
-  const value = section<Record<string, unknown>>(config, 'board', BOARD_KEYS).auto_advance
-  if (value === undefined) return true
-  if (typeof value !== 'boolean') throw new ConfigError('설정 파일의 board.auto_advance 는 true 나 false 다')
-  return value
+  return readKeys(config, 'board', ['auto_advance']).auto_advance
 }

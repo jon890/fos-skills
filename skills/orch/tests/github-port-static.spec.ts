@@ -1,4 +1,4 @@
-// GitHub 포트로 옮긴 영역(PR1: 머지 전 검사의 읽기)의 파일이 gh 를 직접 부르지 않는지 본다(스펙 REQ1).
+// GitHub 포트로 옮긴 영역(PR1: 머지 전 검사의 읽기, PR2: 머지 큐의 동작과 작업 보고, 스펙 리뷰, 훅)의 파일이 gh 를 직접 부르지 않는지 본다(스펙 REQ1).
 // 영역 파일은 lib/gh.ts 의 gh, ghJson, ghBin 을 import 하지 않고 gh 실행 파일 이름도 쓰지 않는다.
 // 메모리 모델(lib/github/memory.ts)은 테스트만 쓴다. 운영 코드가 import 하지 않는다.
 
@@ -10,11 +10,15 @@ import { fileURLToPath } from 'node:url'
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '../scripts')
 
-// PR1 영역. 다음 영역 PR 이 이 목록을 넓힌다
+// PR1, PR2 영역. 다음 영역 PR 이 이 목록을 넓힌다. 훅은 scripts 기준 경로(../hooks/)로 적는다
 const AREA = [
   'lib/merge-readiness.ts', 'lib/action-job-log.ts', 'lib/review-bot.ts', 'lib/review-runs.ts', 'lib/pr-files.ts',
   'queue/gate.ts', 'queue/steps/pr.ts', 'queue/steps/checks.ts', 'queue/steps/migrations.ts', 'queue/steps/gate.ts',
   'queue/steps/review.ts', 'core/checks.ts',
+  'queue/steps/merge.ts', 'queue/steps/update.ts', 'queue/steps/setup.ts', 'queue/notify-conflicts.ts',
+  'queue/merge-with-finish.ts', 'queue/finish-pr.ts', 'queue/reserve-migration.ts', 'queue/review-request.ts',
+  'lib/review-request.ts', 'worker/worker-report.ts', 'lib/fix-hold.ts', 'spec/review-spec.ts', 'lib/review-launch.ts',
+  'lib/continue-worker.ts', '../hooks/block-worker-done.ts', '../hooks/block-review-cap-comment.ts',
 ]
 const FORBIDDEN = new Set(['gh', 'ghJson', 'ghBin'])
 

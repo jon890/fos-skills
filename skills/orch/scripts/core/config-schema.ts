@@ -26,31 +26,22 @@
 // core 경계: core 안의 상대 모듈, node:path, node:crypto 와 이 파일의 zod 만 import 한다(skills/orch/tests/core-boundary.spec.ts).
 
 import * as z from 'zod'
-import { taskAdapterOf } from './task-adapters.ts'
-import { autoMergeConfig, DEFAULT_AUTO_MERGE, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_ON_CAP, DEFAULT_REVIEW_REQUEST_AFTER_SEC, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
-import { autoAdvanceOf } from './auto-advance.ts'
-import { botPrRules } from './bot-prs.ts'
-import { DEFAULT_WAIT_EVENT_TIMEOUT_SEC, waitEventsOf } from './wait-events.ts'
+import { autoMergeConfig, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
 import {
   HOOK_EVENT_NAMES,
-  holdCheckOf,
   isFeedbackReviewer,
   REMOVED_CONFIG_KEYS,
   REMOVED_SECTIONS,
   REMOTE_KEYS,
   RETIRED_DRAFT_CI_EVENTS,
   SECTIONS,
-  SWEEP_RETENTION_DAYS,
 } from './config.ts'
 import type { Config, Section } from './config.ts'
-import { ADR, atPath, CONTRACTS, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
+import { ADR, atPath, BOARD, CLEANUP, CONTRACTS, FINISH, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, QUEUE, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
 import type { DefaultInfo, FieldDoc, Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
-import { integrationRules } from './integration-evidence.ts'
 import { isObject } from './json.ts'
-import { boardSettingsFromConfig, DEFAULT_DONE_AFTER, DEFAULT_STEP_LINES } from './milestones.ts'
 import { groupMap } from './overlap.ts'
-import { joined, sharedGroupsOf } from './refresh.ts'
-import { pyRegExp } from './regexp.ts'
+import { groupCount, pyRegExp } from './regexp.ts'
 
 export type ProblemKind = 'structure' | 'unknown' | 'removed' | 'value' | 'pair'
 export type Problem = { path: string; reason: string; kind: ProblemKind }
@@ -75,7 +66,6 @@ const KO = { error: z.locales.ko().localeError }
 
 // ---- 값 조각 ---------------------------------------------------------------------------------------------
 
-const isString = (value: unknown): value is string => typeof value === 'string'
 const isNonEmpty = (value: unknown): value is string => typeof value === 'string' && value !== ''
 const isNonEmptyList = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every(isNonEmpty)
 
@@ -91,21 +81,6 @@ function validRegExp(source: string): string | null {
   } catch (e) {
     return (e as Error).message
   }
-}
-
-function groupCountOf(source: RegExp): number {
-  return (new RegExp(`(?:${source.source})|`).exec('') as RegExpExecArray).length - 1
-}
-
-// 비지 않은 문자열이나 비지 않은 문자열만 든 비지 않은 목록. 목록은 glue 로 이어 정규식으로 읽는 키가 있다
-const stringOrList = (name: string) => leaf((value) => isNonEmpty(value) || isNonEmptyList(value), `${name} 는 비지 않은 문자열이나 그 목록이어야 한다`)
-
-// 문자열이나 목록을 glue 로 이어 파이썬 정규식으로 읽을 수 있는 값
-function regexpSource(name: string, glue: string) {
-  return leaf((value) => {
-    if (!(isNonEmpty(value) || isNonEmptyList(value))) return false
-    return validRegExp(joined(value, name, glue)) === null
-  }, `${name} 는 비지 않은 문자열이나 그 목록이고 정규식으로 읽혀야 한다`)
 }
 
 const timer = z.number().positive().max(TIMER_MAX_SEC)
@@ -134,7 +109,7 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
     if (mode === 'py-or-none' && (value === null || value === '')) return true
     if (typeof value !== 'string' || value === '') return false
     try {
-      return groupCountOf(mode === 'js' ? new RegExp(value, 'm') : pyRegExp(value)) >= minGroups
+      return groupCount(mode === 'js' ? new RegExp(value, 'm') : pyRegExp(value)) >= minGroups
     } catch {
       return false
     }
@@ -155,14 +130,6 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
 // 타입은 키 정의 표(config-keys.ts)가 갖고 지금 이름으로 다시 내보낸다(lib/config-reference.ts 가 여기서 불러온다)
 export type { DefaultInfo, FieldDoc, KeyDoc } from './config-keys.ts'
 
-const value = (v: unknown): DefaultInfo => ({ kind: 'value', value: v })
-const none = (note: string): DefaultInfo => ({ kind: 'none', note })
-const computed = (note: string): DefaultInfo => ({ kind: 'computed', note })
-const doc = (text: string, def: DefaultInfo, fields?: Record<string, FieldDoc>): KeyDoc => (fields ? { text, default: def, fields } : { text, default: def })
-// null 을 받는 키. note 는 명시한 null 의 뜻이고, show --all 이 현재 값 뒤에 붙인다
-const SAME = '생략과 같다'
-const orNull = (info: KeyDoc, note = SAME): KeyDoc => ({ ...info, nullNote: note })
-const legacy = (text: string): KeyDoc => ({ text, default: none('읽지 않는다'), status: 'legacy' })
 
 // ---- 기존 core 판정을 키 하나에 거는 꼴 -----------------------------------------------------------------------
 
@@ -170,38 +137,11 @@ function asProblem(path: string, e: unknown): Problem[] {
   return [{ path, reason: e instanceof Error ? e.message : String(e), kind: 'value' }]
 }
 
-// config 를 받는 core 판정을 그 키 하나만 담은 설정으로 부른다. 판정이 절의 모르는 키를 먼저 막거나 첫 오류만 던져도 다른 키에 가리지 않는다
-function viaConfig(name: Section, key: string, judge: (config: Config) => unknown, info: KeyDoc, names?: readonly string[] | 'free'): Check {
-  const path = `${name}.${key}`
-  return {
-    kind: 'core',
-    names,
-    doc: info,
-    check: (value) => {
-      try {
-        judge({ [name]: { [key]: value } } as Config)
-        return []
-      } catch (e) {
-        return asProblem(path, e)
-      }
-    },
-  }
-}
-
-const REVIEW_ENTRY: Check = {
-  kind: 'core',
-  // 옛 문구 판정 키는 읽지 않지만 설정 오류로 막지 않는다. orch-doctor 가 LEGACY-REVIEW-KEY 로 지우라고 알린다
+// queue.auto_review 의 하위 키는 표 밖에서 core/auto-merge.ts 의 reviewRule 이 판정한다. 같은 판정을 autoMergeConfig 로 부른다.
+// 옛 문구 판정 키는 읽지 않지만 설정 오류로 막지 않는다. orch-doctor 가 LEGACY-REVIEW-KEY 로 지우라고 알린다
+const REVIEW_JUDGE: Judge = {
   names: [...REVIEW_CONFIG_KEYS, ...LEGACY_REVIEW_KEYS],
-  doc: doc('상주 루프의 자동 머지와 머지 전 검사가 확인할 독립 리뷰 조건', none('리뷰 조건을 보지 않는다'), {
-    review_checks: { text: '지금 HEAD 에서 success 여야 하는 리뷰 CI 체크 이름 목록', default: none('리뷰 체크를 보지 않는다') },
-    review_workflows: { text: '리뷰 체크 이름에서 그 체크를 내는 .github/workflows 파일 이름으로 가는 객체. 판정에는 쓰지 않는다', default: none('워크플로를 연결하지 않는다') },
-    trusted_bots: { text: '영수증으로 리뷰를 인정할 봇 목록({login, receipt_marker, reviewed_commit, request_comment})', default: none('봇 영수증을 보지 않는다') },
-    request_after_sec: { text: '믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초', default: value(DEFAULT_REVIEW_REQUEST_AFTER_SEC) },
-    gate_request_after_sec: { text: '머지 전 검사가 믿는 봇에게 리뷰를 다시 요청하기까지 기다리는 초', default: value(DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC) },
-    max_rounds: { text: '믿는 봇 영수증으로 세는 리뷰 회차 상한. 첫 리뷰를 포함한다', default: value(DEFAULT_REVIEW_MAX_ROUNDS) },
-    on_cap: { text: '상한과 같은 회차에 새 지적이 있을 때 넘기는 쪽. human 은 사람 판단(--review-cap-ack)을 기다리고, coordinator 는 지적을 고치고 스레드를 해결한 뒤 지금 HEAD 를 가리키는 코디네이터 확인 댓글이 있으면 넘긴다', default: value(DEFAULT_REVIEW_ON_CAP) },
-  }),
-  check: (value) => {
+  judge: (value) => {
     try {
       autoMergeConfig({ queue: { auto_review: value } })
       return []
@@ -209,10 +149,6 @@ const REVIEW_ENTRY: Check = {
       return asProblem('queue.auto_review', e)
     }
   },
-}
-
-function zodCheck(schema: z.ZodType, info: KeyDoc): Check {
-  return { kind: 'zod', schema, doc: info }
 }
 
 // 표의 꼴을 모두 돌려 틀린 곳을 모은다. 같은 경로와 이유는 한 번만 낸다
@@ -232,14 +168,24 @@ function formProblems(forms: TableForms, value: unknown): Problem[] {
 // strict 는 표의 꼴을 통과한 값에만 더 거는 zod 검사이고, 없으면 null 이다. 표와 strict 의 키 집합이 다르면 타입 검사가 실패한다.
 // null 은 nullIsAbsent 이면서 nullNote 가 있는 키만 통과시킨다. 그래야 지금 검사표가 null 을 받던 키만 받는다
 // FREE 는 엄격한 검사 없이 하위 경로를 모두 아는 이름으로 보는 키다(이름에서 값으로 가는 객체). orch config set 이 하위 경로를 고칠 수 있다
+// Judge 는 표 밖에서 하위 키를 판정하는 읽는 쪽의 판정을 표의 꼴 뒤에 거는 키다. names 는 아는 하위 키다
 const FREE = 'free'
+type Judge = { judge: (value: unknown) => Problem[]; names?: readonly string[] }
+const isJudge = (value: unknown): value is Judge => isObject(value) && typeof value.judge === 'function'
 
-function fromKeys<T extends SectionKeys>(name: Section, table: T, strict: { readonly [K in keyof T]: z.ZodType | null | typeof FREE }): Record<string, Check> {
+function fromKeys<T extends SectionKeys>(name: Section, table: T, strict: { readonly [K in keyof T]: z.ZodType | null | typeof FREE | Judge }): Record<string, Check> {
   return Object.fromEntries(
     Object.entries(table).map(([key, def]: [string, KeyDef<any, any>]) => {
       const forms: TableForms = { path: `${name}.${key}`, list: [def.form, ...Object.values(def.readers ?? {})], passNull: def.nullIsAbsent && def.nullNote !== undefined }
       const schema = strict[key as keyof T]
       const info = keyDocOf(def)
+      if (isJudge(schema)) {
+        const check: Check = { kind: 'core', doc: info, ...(schema.names === undefined ? {} : { names: schema.names }), check: (value) => {
+          const own = formProblems(forms, value)
+          return own.length > 0 ? own : schema.judge(value)
+        } }
+        return [key, check]
+      }
       const names = schema === FREE ? FREE : def.fields ? Object.keys(def.fields) : undefined
       const check: Check = schema && schema !== FREE
         ? { kind: 'zod', schema, doc: info, forms }
@@ -267,15 +213,6 @@ const unitGroups = leaf((value) => {
   }
 }, 'queue.unit_groups 는 단위 이름이 둘 이상인 문자열 목록의 목록이어야 하고 한 단위가 두 묶음에 들 수 없다')
 
-const sharedGroups = leaf((value) => {
-  try {
-    sharedGroupsOf(value)
-    return value !== undefined
-  } catch {
-    return false
-  }
-}, 'queue.shared_groups 는 이름(영문, 숫자, _, -)에서 비지 않은 정규식 문자열이나 그 목록으로 가는 비지 않은 객체여야 하고 정규식으로 읽혀야 한다')
-
 const requiredChecks = leaf((value) => {
   if (typeof value === 'string') return value.split(',').some((piece) => piece) && !/["\\]/.test(value)
   return isNonEmptyList(value) && !value.some((name) => /["\\]/.test(name))
@@ -283,30 +220,31 @@ const requiredChecks = leaf((value) => {
 
 export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = {
   hooks: fromKeys('hooks', HOOKS, { timeouts: eventTimeouts }),
-  queue: {
-    required: zodCheck(requiredChecks, doc('머지 전에 통과해야 하는 필수 CI 체크 이름', computed('GitHub 브랜치 보호와 규칙의 필수 체크'))),
-    verify_merged_when: zodCheck(z.enum(['overlap', 'code', 'always']), doc('합친 사본 검사를 언제 할지. overlap, code, always', value('overlap'))),
-    docs_glob: zodCheck(stringOrList('queue.docs_glob'), doc('검사 없이 머지할 문서 파일 glob', none('문서 PR 도 다른 PR 과 같게 검사한다'))),
-    method: zodCheck(z.enum(['merge', 'squash', 'rebase']), doc('머지 방식. merge, squash, rebase', value('merge'))),
-    up_to_date_when: zodCheck(z.enum(['always', 'overlap']), doc('base 최신화를 요구할 때. always 나 overlap(require_up_to_date 가 true 일 때)', value('always'))),
-    shared_paths: zodCheck(regexpSource('queue.shared_paths', '|'), doc('overlap 판정에서 모든 단위가 함께 쓰는 파일의 Python 정규식', none('공용 파일이 없다'))),
-    shared_groups: zodCheck(sharedGroups, doc('이름에서 정규식으로 가는 객체. PR 과 base 가 같은 묶음을 바꿨을 때만 겹침이다', none('묶음이 없다'))),
-    unit_prefix: zodCheck(nonEmptyText, doc('overlap 판정에서 폴더 하나를 단위로 보는 경로 접두', value('modules/'))),
-    skipped_is_missing: zodCheck(z.unknown(), legacy('읽지 않는 옛 키다. 지운다')),
-    update_docs_on_overlap: zodCheck(bool, doc('true 면 겹친 문서 PR 에 base 를 합친 뒤 필수 CI 로 확인한다', value(false))),
-    require_up_to_date: zodCheck(bool, doc('true 면 머지 전에 PR 이 base 최신을 품어야 한다', value(false))),
-    sweep_args: zodCheck(stringList, doc('머지 뒤 정리(cleanup-sweep)에 넘길 인자 목록', value([]))),
-    unit_groups: zodCheck(unitGroups, doc('한 단위로 셀 단위 이름의 목록의 목록', none('묶지 않는다'))),
-    poll_min_sec: zodCheck(wholeSec, doc('진행 중인 체크를 다시 보는 첫 간격(초). 두 배씩 늘린다', value(60))),
-    poll_max_sec: zodCheck(wholeSec, doc('체크를 다시 보는 간격의 상한(초)', value(300))),
-    ci_expected_sec: zodCheck(wholeSec, doc('이 저장소의 보통 PR CI 시간(초). 그 시각을 넘겨 자지 않는다', none('CI 시간을 가정하지 않는다'))),
-    allow_no_checks: zodCheck(bool, doc('true 면 CI 체크가 없는 HEAD 도 체크를 통과로 본다. CI 없는 저장소용', value(false))),
-    auto_merge: zodCheck(bool, doc('true 면 상주 루프가 머지할 수 있는 PR 을 스스로 머지 큐에 건다', value(DEFAULT_AUTO_MERGE))),
-    auto_review: REVIEW_ENTRY,
-    hold_check: viaConfig('queue', 'hold_check', holdCheckOf, doc('PR 본문의 머지 보류 줄과 대조할 검사 이름', none('보류 검사를 따로 보지 않는다'))),
-    bot_prs: viaConfig('queue', 'bot_prs', botPrRules, doc('상주 루프가 머지 큐에 넣을 봇 PR 규칙 목록({author, head, after_min})', none('봇 PR 을 머지 큐에 넣지 않는다'))),
-    integration_tests: viaConfig('queue', 'integration_tests', integrationRules, doc('바뀐 모듈의 통합 테스트 기록을 확인하는 규칙 목록({paths, command, modules})', none('통합 테스트 기록을 보지 않는다'))),
-  },
+  // 키와 설명, 기본값은 키 정의 표(config-keys.ts 의 QUEUE)가 갖는다. 여기는 표의 꼴 위에 더하는 엄격한 검사만 둔다
+  queue: fromKeys('queue', QUEUE, {
+    required: requiredChecks,
+    verify_merged_when: z.enum(['overlap', 'code', 'always']),
+    docs_glob: null,
+    method: z.enum(['merge', 'squash', 'rebase']),
+    up_to_date_when: z.enum(['always', 'overlap']),
+    shared_paths: null,
+    shared_groups: null,
+    unit_prefix: null,
+    skipped_is_missing: null,
+    update_docs_on_overlap: null,
+    require_up_to_date: null,
+    sweep_args: null,
+    unit_groups: unitGroups,
+    poll_min_sec: wholeSec,
+    poll_max_sec: wholeSec,
+    ci_expected_sec: wholeSec,
+    allow_no_checks: null,
+    auto_merge: null,
+    auto_review: REVIEW_JUDGE,
+    hold_check: null,
+    bot_prs: null,
+    integration_tests: null,
+  }),
   // 키와 설명, 기본값은 키 정의 표(config-keys.ts 의 PIPELINE)가 갖는다. 여기는 표의 꼴 위에 더하는 엄격한 검사만 둔다
   pipeline: fromKeys('pipeline', PIPELINE, {
     enabled: bool,
@@ -335,20 +273,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
   adr: fromKeys('adr', ADR, { dirs: FREE }),
   // 두 키가 함께 있는지는 짝 규칙이 본다
   contracts: fromKeys('contracts', CONTRACTS, { merge_command: null, paths: null }),
-  board: {
-    task: viaConfig('board', 'task', taskAdapterOf, doc('보드 항목의 업무 번호를 맞추고 주소를 만드는 어댑터', none('업무 주소를 만들지 않는다'), {
-      adapter: { text: 'dooray 나 url-template', default: none('필수') },
-      web_url: { text: 'dooray 의 웹 주소', default: none('dooray 에서 필수') },
-      project: { text: 'dooray 의 기본 프로젝트', default: none('번호만 쓴다') },
-      url: { text: 'url-template 의 주소 틀({number} 포함)', default: none('url-template 에서 필수') },
-      name: { text: '칩에 보일 도구 이름', default: computed('어댑터 이름') },
-    }), ['adapter', 'web_url', 'project', 'url', 'name']),
-    steps: viaConfig('board', 'steps', boardSettingsFromConfig, doc('띄울 때 만드는 보드 마일스톤 단계. 지시서의 ## 보드 단계 절이 앞선다', value([...DEFAULT_STEP_LINES]))),
-    done_after: viaConfig('board', 'done_after', boardSettingsFromConfig, doc('마지막 PR 이 이 사건 단계에 닿으면 보드 항목을 done 으로 바꾼다. merge, deploy, release', value(DEFAULT_DONE_AFTER))),
-    task_line: viaConfig('board', 'task_line', boardSettingsFromConfig, doc('지시서에서 업무 번호(?<number>)와 제목(?<title>)을 읽는 정규식', computed('"두레이 업무: <프로젝트>/<번호>" 줄을 읽는 내장 정규식'))),
-    auto_advance: viaConfig('board', 'auto_advance', autoAdvanceOf, doc('false 면 STEP-READY 를 끄고 orch board auto-check 가 거절한다', value(true))),
-    wait_events: viaConfig('board', 'wait_events', waitEventsOf, doc(`사건 이름에서 {command, timeout_sec} 로 가는 객체. timeout_sec 기본은 ${DEFAULT_WAIT_EVENT_TIMEOUT_SEC}`, none('사건 대기 줄을 확인하지 않는다')), 'free'),
-  },
+  board: fromKeys('board', BOARD, { task: null, steps: null, done_after: null, task_line: null, auto_advance: null, wait_events: FREE }),
   review: fromKeys('review', REVIEW, { prepare: text }),
   feedback: fromKeys('feedback', FEEDBACK, { reviewer: leaf(isFeedbackReviewer, 'feedback.reviewer 는 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 콜론, 하이픈만 쓰는 문자열이어야 한다') }),
   routing: fromKeys('routing', ROUTING, {
@@ -364,46 +289,21 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     usage_boost: null,
   }),
   docker: fromKeys('docker', DOCKER, { containers: null, images: null }),
-  finish: {
-    repo: zodCheck(textOrNull, orNull(doc('마무리할 저장소 경로', computed('명령의 --repo 나 작업 폴더')))),
-    gh_host: zodCheck(textOrNull, orNull(doc('gh 에 줄 호스트. github.com 이 아닌 저장소에서만', computed('gh 의 기본 호스트')))),
-    base_branch: zodCheck(textOrNull, orNull(doc('머지 뒤 정리의 기준 브랜치', computed('origin/HEAD')))),
-    board_id: zodCheck(textOrNull, orNull(doc('마무리할 보드 항목 id', computed('PR 번호나 브랜치로 찾는다')))),
-    board_bin: zodCheck(textOrNull, orNull(doc('쓰지 않는다. 예전 설정을 읽을 수 있게 남긴 키다', computed('없음')))),
-    pid_file: zodCheck(textOrNull, orNull(doc('마무리 프로세스의 PID 파일', none('PID 파일을 쓰지 않는다')))),
-    run: zodCheck(textOrNull, orNull(doc('worker 를 찾을 Orca Run id', computed('지금 등록된 Run')))),
-    deploy_workflow: zodCheck(textOrNull, orNull(doc('배포 워크플로 파일 이름. deploy_branch 와 함께 둔다', none('배포를 기다리지 않는다')))),
-    deploy_branch: zodCheck(textOrNull, orNull(doc('배포 워크플로가 도는 브랜치. deploy_workflow 와 함께 둔다', none('배포를 기다리지 않는다')))),
-    task_pattern: zodCheck(capturePattern('finish.task_pattern', 1, 'py-or-none'), orNull(doc('PR 제목에서 업무 번호를 뽑는 Python 정규식', none('업무 번호를 뽑지 않는다')))),
-    spec_task_pattern: zodCheck(capturePattern('finish.spec_task_pattern', 1, 'py-or-none'), orNull(doc('지시서의 줄에서 업무 번호를 뽑는 Python 정규식', none('남은 지시서를 찾지 않는다')))),
-    specs_dir: zodCheck(text, doc('지시서 폴더', computed('orch 루트의 specs/'))),
-    board: zodCheck(text, doc('보드 파일 경로', computed('Git 루트나 홈의 .orch/board.json'))),
-    sweep_arg: zodCheck(z.array(z.string()), doc('정리 명령에 넘길 인자 목록', value([]))),
-    complete: zodCheck(bool, doc('true 면 모든 PR 을 판정 없이 업무의 마지막 PR 로 본다', value(false))),
-    intermediate: zodCheck(bool, doc('true 면 모든 PR 을 판정 없이 업무의 중간 PR 로 본다', value(false))),
-    merge_timeout: zodCheck(numberLike('finish.merge_timeout', 'positive'), orNull(doc('머지 대기 한도(분)', value(180)))),
-    deploy_timeout: zodCheck(numberLike('finish.deploy_timeout', 'positive'), orNull(doc('배포 대기 한도(분)', value(120)))),
-    poll_interval: zodCheck(numberLike('finish.poll_interval', 'positive', TIMER_MAX_SEC), orNull(doc('확인 간격(초)', value(60)))),
-    worker_done_timeout: zodCheck(numberLike('finish.worker_done_timeout', 'nonnegative'), orNull(doc('머지 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 0 이면 알리기만 한다', value(10)))),
-  },
-  cleanup: {
-    repo: zodCheck(textOrNull, orNull(doc('정리할 저장소', computed('명령의 --repo 나 작업 폴더')))),
-    gh_host: zodCheck(textOrNull, orNull(doc('GitHub 호스트', computed('gh 의 기본 호스트')))),
-    run: zodCheck(textOrNull, orNull(doc('Orca Run id', computed('지금 등록된 Run')))),
-    orch_dir: zodCheck(textOrNull, orNull(doc('orch 작업 폴더', computed('orch 루트')))),
-    previews: zodCheck(textOrNull, orNull(doc('함께 정리할 미리보기 폴더. null 이면 보지 않는다', computed('orch 루트의 previews/')), '미리보기 폴더를 보지 않는다')),
-    trash: zodCheck(textOrNull, orNull(doc('휴지통 폴더', computed('~/.Trash/orch-cleanup-<날짜>')))),
-    board: zodCheck(textOrNull, orNull(doc('보드 파일', computed('Git 루트나 홈의 .orch/board.json')))),
-    data_ext: zodCheck(textOrNull, orNull(doc('정리할 데이터 파일 확장자(쉼표로 잇는다)', value('csv,tsv')))),
-    state_days: zodCheck(numberLike('cleanup.state_days', 'nonnegative'), orNull(doc('상태 파일의 기준 일수', value(SWEEP_RETENTION_DAYS.state_days)))),
-    gh_log_days: zodCheck(numberLike('cleanup.gh_log_days', 'nonnegative'), orNull(doc('GitHub 조회 로그의 기준 일수', value(SWEEP_RETENTION_DAYS.gh_log_days)))),
-    handoff_days: zodCheck(numberLike('cleanup.handoff_days', 'nonnegative'), orNull(doc('handoff 파일의 기준 일수', value(SWEEP_RETENTION_DAYS.handoff_days)))),
-    specs_days: zodCheck(numberLike('cleanup.specs_days', 'nonnegative'), orNull(doc('지시서의 기준 일수', value(SWEEP_RETENTION_DAYS.specs_days)))),
-    queue_days: zodCheck(numberLike('cleanup.queue_days', 'nonnegative'), orNull(doc('큐 로그의 기준 일수', value(1)))),
-    folder_days: zodCheck(numberLike('cleanup.folder_days', 'nonnegative'), orNull(doc('orch 루트 아래 폴더의 기준 일수', value(3)))),
-    data_days: zodCheck(numberLike('cleanup.data_days', 'nonnegative'), orNull(doc('데이터 파일의 기준 일수', value(1)))),
-    apply: zodCheck(bool, doc('true 면 미리보기 없이 정리를 적용한다', value(false))),
-  },
+  finish: fromKeys('finish', FINISH, {
+    repo: textOrNull, gh_host: textOrNull, base_branch: textOrNull, board_id: textOrNull, board_bin: textOrNull, pid_file: textOrNull, run: textOrNull,
+    deploy_workflow: textOrNull, deploy_branch: textOrNull,
+    task_pattern: capturePattern('finish.task_pattern', 1, 'py-or-none'), spec_task_pattern: capturePattern('finish.spec_task_pattern', 1, 'py-or-none'),
+    specs_dir: text, board: text, sweep_arg: null, complete: null, intermediate: null,
+    merge_timeout: numberLike('finish.merge_timeout', 'positive'), deploy_timeout: numberLike('finish.deploy_timeout', 'positive'),
+    poll_interval: numberLike('finish.poll_interval', 'positive', TIMER_MAX_SEC), worker_done_timeout: numberLike('finish.worker_done_timeout', 'nonnegative'),
+  }),
+  cleanup: fromKeys('cleanup', CLEANUP, {
+    repo: textOrNull, gh_host: textOrNull, run: textOrNull, orch_dir: textOrNull, previews: textOrNull, trash: textOrNull, board: textOrNull, data_ext: textOrNull,
+    state_days: numberLike('cleanup.state_days', 'nonnegative'), gh_log_days: numberLike('cleanup.gh_log_days', 'nonnegative'),
+    handoff_days: numberLike('cleanup.handoff_days', 'nonnegative'), specs_days: numberLike('cleanup.specs_days', 'nonnegative'),
+    queue_days: numberLike('cleanup.queue_days', 'nonnegative'), folder_days: numberLike('cleanup.folder_days', 'nonnegative'),
+    data_days: numberLike('cleanup.data_days', 'nonnegative'), apply: null,
+  }),
   worker: fromKeys('worker', WORKER, {
     commit_check: bool,
     readonly_tools: z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)),

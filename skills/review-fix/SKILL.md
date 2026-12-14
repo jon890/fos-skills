@@ -6,7 +6,7 @@ description: |
   "봇 코멘트 반영", "리뷰 코멘트 확인해서 수정", "리뷰 처리해줘" 같은 요청이면 이 스킬을 쓴다.
   남의 PR 에 리뷰를 새로 쓰고 등록하는 일은 이 스킬의 범위가 아니다. 방향이 반대다.
 metadata:
-  version: "0.8.1"
+  version: "0.8.3"
 ---
 
 # review-fix
@@ -181,7 +181,7 @@ GitHub formal review, 인라인 댓글, 일반 코멘트를 모두 본다.
 
 **지적 하나를 고치면 그 자리에서 커밋하고 다음 지적으로 간다.**
 
-이번 커밋에서 `docs/features/*/{spec,design}.md` 를 고쳤으면 커밋 전에 기능별로 `node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN"` 을 실행한다.
+이번 커밋에서 `docs/features/*/{spec,design}.md` 를 고쳤으면 커밋 전에 기능별로 `node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN" --base "$BASE"` 을 실행한다. `$BASE` 는 아래 ADR 문서 검사와 같은 값(`origin/<PR 의 base>`)이다. 기준 브랜치에 이미 있던 행의 형식 위반은 경고로 낮춘다.
 설계가 없으면 `--design` 을 빼고, 설계가 스펙 안에 있으면 두 인자에 같은 경로를 준다. 실패하면 해당 문서를 고친다.
 
 반영한 지적이 여섯이면 fix 커밋도 여섯이다.
@@ -303,6 +303,8 @@ MAP=""     # JSON 객체 {"THREAD_ID": "본문"} 파일, 또는 줄마다 `THREA
 node "$SKILL_DIR/scripts/review_threads.ts" reply-batch --repo "$OWNER/$REPO" --pr "$PR" --dry-run "$MAP"
 node "$SKILL_DIR/scripts/review_threads.ts" reply-batch --repo "$OWNER/$REPO" --pr "$PR" "$MAP"
 ```
+
+권한 설정이 `gh api` 호출을 막고 이 `reply-batch` 를 감싼 명령만 허용하는 작업 환경이면, 지시서가 가리키는 그 명령으로 같은 일을 한다. 그 명령이 `--with-pending`, `--allow-refs` 를 받지 않으면 종료 코드 3 일 때 작업을 맡긴 쪽에 묻는다.
 
 `reply-batch` 는 GitHub 를 부르기 전에 본문마다 `check_reply_body.ts` 와 같은 검사를 돈다. JSON map 도 값마다 검사하므로 `check_reply_body.ts` 를 따로 돌리지 않는다.
 `--dry-run` 은 읽기만 하고 할 일을 낸다. 달 답글과 건너뛸 스레드, 새로 만들지 이어 쓸지를 보고 넘어간다.
