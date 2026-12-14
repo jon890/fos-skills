@@ -304,6 +304,8 @@ node "$SKILL_DIR/scripts/review_threads.ts" reply-batch --repo "$OWNER/$REPO" --
 node "$SKILL_DIR/scripts/review_threads.ts" reply-batch --repo "$OWNER/$REPO" --pr "$PR" "$MAP"
 ```
 
+권한 설정이 `gh api` 호출을 막고 이 `reply-batch` 를 감싼 명령만 허용하는 작업 환경이면, 지시서가 가리키는 그 명령으로 같은 일을 한다. 그 명령이 `--with-pending`, `--allow-refs` 를 받지 않으면 종료 코드 3 일 때 작업을 맡긴 쪽에 묻는다.
+
 `reply-batch` 는 GitHub 를 부르기 전에 본문마다 `check_reply_body.ts` 와 같은 검사를 돈다. JSON map 도 값마다 검사하므로 `check_reply_body.ts` 를 따로 돌리지 않는다.
 `--dry-run` 은 읽기만 하고 할 일을 낸다. 달 답글과 건너뛸 스레드, 새로 만들지 이어 쓸지를 보고 넘어간다.
 수정을 반영한 스레드를 닫을 때는 `--resolve --fix-commit "$FIX_SHA"` 를 붙인다. `FIX_SHA` 는 수정이 모두 들어간 40자리 커밋 해시다.

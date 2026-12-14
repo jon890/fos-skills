@@ -13,7 +13,7 @@
 //       --resume-remote 는 기존 origin 브랜치의 최신 커밋에서 만들고 upstream 을 연결한다.
 //       Orca 의 externalWorktreeVisibility 가 hide 면 만들지 않는다. 그 워크트리를 Orca 가 숨겨 worker-start 가 찾지 못한다.
 //       만든 뒤 /worktrees/ 를 info/exclude 에 더하고, 저장소의 .claude/settings.local.json 을 복사하고,
-//       worktree-deny.ts 의 addDenyRules 를 같은 프로세스에서 불러 deny 규칙을 더한다. 이유 줄은 내지 않는다(자식 프로세스로 부를 때 stderr 를 버린 것과 같다).
+//       worktree-deny.ts 의 addDenyRules 를 같은 프로세스에서 불러 deny 규칙과 `orch pr reply` 의 allow 규칙을 더한다. 이유 줄은 내지 않는다(자식 프로세스로 부를 때 stderr 를 버린 것과 같다).
 //       deny 규칙을 더하지 못해도 워크트리는 낸다(경고 한 줄).
 //     검사(--check): 워크트리의 브랜치, upstream, 원격 끝이 지시서 브랜치와 HEAD 에 맞는지 본다.
 //       맞으면 `일치: <브랜치> (HEAD <sha>)`, 아니면 어긋난 것마다 `불일치: <항목> <실제>, 지시서 <기대>` 를 stdout 에 낸다.

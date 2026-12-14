@@ -79,6 +79,7 @@
 | `status` | `orch status` | (새로) | 사람용 요약. 루프 상태, 멈춘 worker 와 단계, 보드 항목 수를 읽기만 한다(DECISION12) |
 | `slot` | `orch slot heavy -- <명령>`, `orch slot mem -- <명령>` | `heavy-slot`, `mem-gate` | 없음 |
 | `ci` | `orch ci log [<PR> \| <job 주소>] [--job <번호>] [--rerun]` | (새로) | 실패 job 로그를 실행이 끝나기 전에도 받는다. 저장소 문맥을 쓰지 않는다([orch-ci-log](../orch-ci-log/spec.md)) |
+| `pr` | `orch pr reply --pr <N> <회신 map> [--resolve --fix-commit <SHA>] [--dry-run]` | (새로) | worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결한다. 안에서 review-fix 의 `reply-batch` 를 부른다. 워크트리 권한 설정이 허용한다 |
 
 ## 출력
 
