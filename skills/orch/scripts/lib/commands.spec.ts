@@ -67,6 +67,8 @@ describe('표의 행', () => {
       'orch fragments sync repo': '공통 조각은 주 checkout 대신 현재 워크트리의 파일을 비교하고 반영한다',
       'orch status run': '스펙 DECISION22. 주지 않으면 루프에 등록된 Run 을 모두 요약한다',
       'orch request get repo': '조회할 원본 또는 대상 저장소를 명시한다',
+      'orch request receiver repo': '송신 저장소를 인자로 명시한다',
+      'orch request receiver run': '요청을 보내기 전 조회라 현재 Run 을 찾지 않는다',
       'orch request get run': '송신 쪽 조회는 최초 송신 Run 을 명시한다',
       'orch request propose-scope repo': '제안에는 원본 저장소를 명시한다',
       'orch request propose-scope run': '제안에는 최초 송신 Run 을 명시한다',
