@@ -28,6 +28,8 @@ const ROWS: Row[] = [
   row('old', null, 'old/old-wait.ts', [], { retired: { since: 'x' } }),
 ]
 const SCRIPTS = new Set([...ROWS.map((r) => r.script), 'tool/tool-helper.ts'])
+// 명령 경계 고정 입력의 테스트 파일은 실제 테스트처럼 child_process 를 import 해야 옛 확인으로 센다
+const IMPORT = "import { spawnSync } from 'node:child_process'\n"
 const forms = (source: string) => [...scanTest(source, ROWS, SCRIPTS).rows].map((r) => `${r.group} ${r.verb}`).sort()
 
 describe('문자열 리터럴', () => {
@@ -44,6 +46,32 @@ describe('문자열 리터럴', () => {
     assert.deepEqual(
       scanLiterals(source).map((lit) => lit.value),
       ['in', 'set', 'z'],
+    )
+  })
+})
+
+describe('정규식 리터럴', () => {
+  test('백틱이나 따옴표가 든 정규식 리터럴을 건너뛰고 뒤의 리터럴을 제대로 읽는다', () => {
+    const source = "const re = /a`b'c/g\nspawnSync(process.execPath, [ENTRY, 'demo', 'set'])"
+    assert.deepEqual(
+      scanLiterals(source).map((lit) => lit.value),
+      ['demo', 'set'],
+    )
+  })
+
+  test('나눗셈의 / 는 정규식으로 보지 않는다', () => {
+    const source = "const half = total / 2 / count\nrun('set')"
+    assert.deepEqual(
+      scanLiterals(source).map((lit) => lit.value),
+      ['set'],
+    )
+  })
+
+  test('return 뒤와 템플릿 식 안의 정규식도 건너뛴다', () => {
+    const source = "function f(s) { return /`/.test(s) }\nconst t = `${s.replace(/`/g, '')} x`\nrun('del')"
+    assert.deepEqual(
+      scanLiterals(source).map((lit) => lit.value),
+      ['', 'del'],
     )
   })
 })
@@ -143,6 +171,19 @@ describe('하위 명령 세기', () => {
     assert.equal(scriptsBase(old.path), null)
   })
 
+  test('git.run( 이나 /re/.exec( 같은 메서드 호출만 있는 파일은 옛 확인으로 세지 않는다', () => {
+    assert.deepEqual(forms("const SCRIPT = '../scripts/demo/demo-sync.ts'\nawait git.run(['status'])\n/x/.exec(SCRIPT)"), [])
+    assert.deepEqual(forms("const SCRIPT = '../scripts/demo/demo-sync.ts'\nrun(SCRIPT)"), ['demo sync'])
+  })
+
+  test('프로세스를 띄우는 import 가 없는 파일(spawning 밖)은 옛 확인으로 세지 않는다', () => {
+    const moved = { path: 'tests/moved.spec.ts', source: "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])" }
+    const spawns = { path: 'tests/spawns.spec.ts', source: "spawnSync(process.execPath, ['../scripts/demo/demo-edit.ts', 'set'])" }
+    const coverage = countCoverage([moved, spawns], ROWS, SCRIPTS, new Set([spawns.path]))
+    assert.deepEqual(coverage.counts.get('orch demo sync'), [])
+    assert.deepEqual(coverage.counts.get('orch demo set'), [spawns.path])
+  })
+
   test('확인이 0 개인 하위 명령을 ZERO 줄로 내고 은퇴한 행은 목록에 넣지 않는다', () => {
     const files = [{ path: 'tests/a.spec.ts', source: "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])" }]
     const { lines, zero, processOnly } = render(countCoverage(files, ROWS, SCRIPTS))
@@ -213,7 +254,7 @@ describe('명령 경계', () => {
   }
 
   test('확인이 0 개인 하위 명령이 있으면 ZERO 와 UNMAPPED 줄, 요약을 내고 종료 코드 1 이다', (t) => {
-    const root = repo(t, { 'skills/orch/tests/a.spec.ts': "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\nspawnSync(process.execPath, ['../scripts/tool/tool-helper.ts'])\n" })
+    const root = repo(t, { 'skills/orch/tests/a.spec.ts': IMPORT + "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\nspawnSync(process.execPath, ['../scripts/tool/tool-helper.ts'])\n" })
     const done = runCommand(nodeScript(CHECKER, ['--repo', root]))
     assert.equal(done.code, 1, done.stderr)
     assert.equal(
@@ -226,7 +267,7 @@ describe('명령 경계', () => {
 
   test('모든 하위 명령에 확인이 있으면 종료 코드 0 이고 --json 은 명령마다 테스트 경로를 낸다', (t) => {
     const root = repo(t, {
-      'skills/orch/tests/a.spec.ts': "const S = '../scripts/demo/demo-edit.ts'\nspawnSync(process.execPath, [S, 'set'])\nspawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n",
+      'skills/orch/tests/a.spec.ts': IMPORT + "const S = '../scripts/demo/demo-edit.ts'\nspawnSync(process.execPath, [S, 'set'])\nspawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n",
     })
     const done = runCommand(nodeScript(CHECKER, ['--repo', root, '--json']))
     assert.equal(done.code, 0, done.stderr)
@@ -245,7 +286,7 @@ describe('명령 경계', () => {
     const copy = join(root, 'copy')
     for (const [path, text] of Object.entries({
       'skills/orch/scripts/lib/commands.ts': "export const COMMANDS = [{ group: 'demo', verb: 'sync', script: 'demo/demo-sync.ts', prepend: [], legacy: null }]\n",
-      'skills/orch/tests/a.spec.ts': "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n",
+      'skills/orch/tests/a.spec.ts': IMPORT + "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n",
     })) {
       mkdirSync(dirname(join(copy, path)), { recursive: true })
       writeFileSync(join(copy, path), text)
@@ -259,7 +300,7 @@ describe('명령 경계', () => {
   test('하위 명령 목록(COMMANDS)이 비면 종료 코드 2 다', (t) => {
     const root = repo(t, {
       'skills/orch/scripts/lib/commands.ts': 'export const COMMANDS = []\n',
-      'skills/orch/tests/a.spec.ts': "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n",
+      'skills/orch/tests/a.spec.ts': IMPORT + "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n",
     })
     const done = runCommand(nodeScript(CHECKER, ['--repo', root]))
     assert.equal(done.code, 2, done.stdout)

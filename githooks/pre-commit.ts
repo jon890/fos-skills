@@ -2,9 +2,8 @@
 //   - 변경 조각은 scripts/release/skill_changes.ts 의 형식(항목 수, 항목 길이)을 본다.
 //   - 팀 저장소로 내보내는 스킬의 파일은 개인 도구 이름이 없는지 본다. 규칙은 scripts/team-export/neutral-wording.ts 가 소유하고
 //     전체 테스트(exported-neutral-wording.spec.ts)와 같다. 목록은 인덱스에서 읽고, 인덱스에 목록 파일이 없는 저장소에서는 보지 않는다.
-//   - TypeScript 는 Oxlint 로 본다. 전역 oxlint 가 지정 버전이 아니거나 없으면 CI 와 같은 `npx -y oxlint@<버전>` 으로 돌린다.
-//     npx 도 없으면 설치 방법을 한 줄로 안내하고 통과한다.
-//   - Oxfmt 는 지정 버전이 PATH 에 없으면 설치 방법을 한 줄로 안내한다.
+//   - TypeScript 는 Oxlint 로, 코드 파일의 형식은 Oxfmt 로 본다. 전역 도구가 지정 버전이 아니거나 없으면 CI 와 같은 `npx -y <도구>@<버전>` 으로 돌린다.
+//     npx 도 없으면 설치 방법을 한 줄로 안내하고 통과한다. Oxfmt 는 스테이징된 내용에 포맷 설정(.oxfmtrc.json)이 있을 때만 본다.
 //
 // 종료 코드: 0 커밋한다, 1 검사에 걸리거나 스테이징된 내용을 읽지 못해 막는다
 // 설치: node githooks/install.ts
@@ -45,25 +44,35 @@ function checkFragments(fragments: string[]): number {
 type Probe = { error?: Error; status: number | null; stdout: string; stderr: string }
 type Runner = { command: string; args: string[] }
 
-// 전역 oxlint 의 `--version` 결과로 실행할 명령을 고른다. 지정 버전이면 전역을, 없거나 다른 버전이면 CI 와 같은 고정 버전 npx 를 쓴다
-export function oxlintRunner(probe: Probe): Runner | { error: string } {
+type Tool = { command: string; name: string; version: string }
+const OXLINT: Tool = { command: 'oxlint', name: 'Oxlint', version: OXLINT_VERSION }
+const OXFMT: Tool = { command: 'oxfmt', name: 'Oxfmt', version: OXFMT_VERSION }
+
+// 전역 도구의 `--version` 결과로 실행할 명령을 고른다. 지정 버전이면 전역을, 없거나 다른 버전이면 CI 와 같은 고정 버전 npx 를 쓴다
+function pinnedRunner(tool: Tool, probe: Probe): Runner | { error: string } {
   const missing = (probe.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
-  if (missing || (probe.status === 0 && probe.stdout.trim() !== `Version: ${OXLINT_VERSION}`)) return { command: 'npx', args: ['-y', `oxlint@${OXLINT_VERSION}`] }
-  if (probe.error || probe.status !== 0) return { error: `pre-commit: Oxlint 실행에 실패했다. ${probe.error?.message ?? probe.stderr.trim()}` }
-  return { command: 'oxlint', args: [] }
+  if (missing || (probe.status === 0 && probe.stdout.trim() !== `Version: ${tool.version}`)) return { command: 'npx', args: ['-y', `${tool.command}@${tool.version}`] }
+  if (probe.error || probe.status !== 0) return { error: `pre-commit: ${tool.name} 실행에 실패했다. ${probe.error?.message ?? probe.stderr.trim()}` }
+  return { command: tool.command, args: [] }
 }
 
-function checkVersion(tool: string, name: string, expected: string): 'available' | 'missing' | 'error' {
-  const version = spawnSync(tool, ['--version'], { encoding: 'utf8' })
-  if ((version.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT' || (version.status === 0 && version.stdout.trim() !== `Version: ${expected}`)) {
-    process.stderr.write(`pre-commit: ${name} ${expected} 설치 방법 npm install -g ${tool}@${expected}\n`)
-    return 'missing'
+export function oxlintRunner(probe: Probe): Runner | { error: string } {
+  return pinnedRunner(OXLINT, probe)
+}
+
+export function oxfmtRunner(probe: Probe): Runner | { error: string } {
+  return pinnedRunner(OXFMT, probe)
+}
+
+// 고른 명령으로 도구를 돌린다. npx 도 없으면 설치 방법을 한 줄로 안내하고 통과한다. 반환은 막을지 여부다
+function runPinned(tool: Tool, runner: Runner, args: string[], cwd: string): boolean {
+  const result = spawnSync(runner.command, [...runner.args, ...args], { cwd, stdio: 'inherit' })
+  if (runner.command === 'npx' && (result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+    process.stderr.write(`pre-commit: ${tool.name} ${tool.version} 설치 방법 npm install -g ${tool.command}@${tool.version}\n`)
+    return false
   }
-  if (version.error || version.status !== 0) {
-    process.stderr.write(`pre-commit: ${name} 실행에 실패했다. ${version.error?.message ?? version.stderr.trim()}\n`)
-    return 'error'
-  }
-  return 'available'
+  if (result.error) process.stderr.write(`pre-commit: ${tool.name} 실행에 실패했다. ${result.error.message}\n`)
+  return result.status !== 0
 }
 
 // 스테이징한 내보내는 스킬 파일의 개인 도구 이름. read 는 스테이징된 내용이고 읽지 못하면 null 이다.
@@ -121,13 +130,16 @@ function checkSources(files: string[]): number {
     process.stderr.write(`pre-commit: 포맷 설정을 확인하지 못했다. ${config.error?.message ?? config.stderr.trim()}\n`)
     return 1
   }
-  const format = config.stdout ? checkVersion('oxfmt', 'Oxfmt', OXFMT_VERSION) : 'missing'
-  if (format === 'error') return 1
-  if (!lint && format === 'missing') return 0
+  const format = config.stdout ? oxfmtRunner(spawnSync('oxfmt', ['--version'], { encoding: 'utf8' })) : null
+  if (format && 'error' in format) {
+    process.stderr.write(`${format.error}\n`)
+    return 1
+  }
+  if (!lint && !format) return 0
 
   const snapshot = mkdtempSync(join(tmpdir(), 'pre-commit-code-'))
   try {
-    const snapshotFiles = format === 'available' ? [OXFMT_CONFIG, ...files] : typescript
+    const snapshotFiles = format ? [OXFMT_CONFIG, ...files] : typescript
     for (const file of snapshotFiles) {
       const blob = spawnSync('git', ['show', `:${file}`], { maxBuffer: 64 * 1024 * 1024 })
       if (blob.error || blob.status !== 0) {
@@ -138,21 +150,9 @@ function checkSources(files: string[]): number {
       mkdirSync(dirname(copy), { recursive: true })
       writeFileSync(copy, blob.stdout)
     }
-    if (lint) {
-      const result = spawnSync(lint.command, [...lint.args, '--config', OXLINT_CONFIG, '--deny-warnings', '--', ...typescript], { cwd: snapshot, stdio: 'inherit' })
-      if (lint.command === 'npx' && (result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
-        process.stderr.write(`pre-commit: Oxlint ${OXLINT_VERSION} 설치 방법 npm install -g oxlint@${OXLINT_VERSION}\n`)
-      } else {
-        if (result.error) process.stderr.write(`pre-commit: Oxlint 실행에 실패했다. ${result.error.message}\n`)
-        if (result.status !== 0) return 1
-      }
-    }
-    if (format === 'available') {
-      const paths = files.map((file) => `./${file}`)
-      const result = spawnSync('oxfmt', ['--config', OXFMT_CONFIG, '--check', '--no-error-on-unmatched-pattern', '--', ...paths], { cwd: snapshot, stdio: 'inherit' })
-      if (result.error) process.stderr.write(`pre-commit: Oxfmt 실행에 실패했다. ${result.error.message}\n`)
-      if (result.status !== 0) return 1
-    }
+    if (lint && runPinned(OXLINT, lint, ['--config', OXLINT_CONFIG, '--deny-warnings', '--', ...typescript], snapshot)) return 1
+    const paths = files.map((file) => `./${file}`)
+    if (format && runPinned(OXFMT, format, ['--config', OXFMT_CONFIG, '--check', '--no-error-on-unmatched-pattern', '--', ...paths], snapshot)) return 1
     return 0
   } finally {
     rmSync(snapshot, { recursive: true, force: true })

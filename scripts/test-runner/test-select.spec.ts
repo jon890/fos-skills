@@ -379,3 +379,29 @@ test('실행기와 고르기 모듈 자신, lock 파일, 루트의 tsconfig 는 
   assert.equal(isRuntime('bin/package.json'), false)
   assert.equal(isRuntime('extensions/x/tsconfig.json'), false)
 })
+
+describe('hooks 모듈이 불러오는 파일과 플러그인 테스트', () => {
+  // 프로세스 없이 select 에 메모리 파일을 준다. hooks 모듈은 플러그인 테스트에서만 읽혀 node: import 문제가 거기서만 드러난다(PR #1164)
+  const files: Record<string, string> = {
+    'ext/board/hooks/hooks.json': '{"description":"board","modules":["./register.js"]}\n',
+    'ext/board/hooks/register.js': "import { ask } from '../../../skills/a/scripts/lib/questions.ts'\n",
+    'skills/a/scripts/lib/questions.ts': "import { team } from './workers.ts'\nexport const ask = team\n",
+    'skills/a/scripts/lib/workers.ts': 'export const team = 1\n',
+    'skills/a/scripts/lib/alone.ts': 'export const alone = 1\n',
+    'skills/a/hooks/hooks.json': '{"hooks":{"PreToolUse":[]}}\n',
+  }
+  const run = (changed: string[]) => select({ changes: { changed, deleted: [] }, known: Object.keys(files).sort(), tests: [], read: (file) => files[file] })
+
+  test('hooks 모듈이 거슬러 불러오는 core 파일이 바뀌면 플러그인 테스트를 고른다', () => {
+    assert.equal(run(['skills/a/scripts/lib/workers.ts']).plugin, true)
+  })
+
+  test('hooks 모듈 진입점과 hooks.json 이 바뀌어도 플러그인 테스트를 고른다', () => {
+    assert.equal(run(['ext/board/hooks/register.js']).plugin, true)
+    assert.equal(run(['skills/a/hooks/hooks.json']).plugin, true)
+  })
+
+  test('hooks 모듈이 불러오지 않는 파일만 바뀌면 플러그인 테스트를 고르지 않는다', () => {
+    assert.equal(run(['skills/a/scripts/lib/alone.ts']).plugin, false)
+  })
+})
