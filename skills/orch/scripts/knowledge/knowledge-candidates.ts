@@ -9,6 +9,8 @@
 //     knowledge-candidates.ts set --id ID --status 뺌|넘김 --note 글 [--repo DIR]
 //     knowledge-candidates.ts bundle [--rebuild] [--repo DIR]
 //     knowledge-candidates.ts send --card ID (--version V | --chat) [--direct] --run RUN [--repo DIR]
+//     knowledge-candidates.ts moved --file 경로 (--id ID[,ID...] | --none 이유) [--repo DIR]
+//     knowledge-candidates.ts harvest [--repo DIR]
 //
 //     add    같은 후보(층, 주제, 종류, 원본 문서나 고칠 쪽이 같은 것)가 보류나 후보면 사실 줄을 더하고, 뺌이면 적지 않고,
 //            없거나 보냄, 넘김뿐이면 새 파일을 만든다. 출처가 비면 보류로 둔다. --repo-doc 은 이 저장소 문서가 원본인 사실이다.
@@ -19,6 +21,10 @@
 //            previews/knowledge-<날짜>/bundle.md 에 쓴다. --rebuild 는 오늘 묶음을 지금 후보로 다시 만든다. 메인 코디네이터만 부른다
 //     send   승인된 묶음 카드 knowledge-<날짜> 를 확인하고 빼지 않은 후보를 맥락 문서 저장소 메인에 요청 하나로 보낸다.
 //            --chat 은 채팅 승인이라 카드를 닫고 보낸다. --direct 는 받는 메인 없이 보낼 본문만 만든다. 메인 코디네이터만 부른다
+//     moved  <orch 루트>/from-workers/knowledge/ 의 지식 파일 하나를 후보로 옮겼다고(--id) 또는 옮길 것이 없다고(--none) 적는다.
+//            파일은 고치지 않고, 지금 내용의 지문을 state/knowledge-harvest.json 에 적는다. 내용이 바뀌면 다시 옮기지 않은 파일이 된다.
+//            --file 은 작업 디렉터리 기준이다. 근거는 docs/features/knowledge-harvest/design.md 의 「지식 파일 거두기」 다
+//     harvest 옮기지 않은 지식 파일을 한 줄에 하나씩 낸다. 세션 마무리 보고와 압축 직후 안내도 같은 목록을 보인다
 //     --repo orch 루트를 찾을 저장소. 기본은 작업 디렉터리다. 워크트리에서 불러도 주 checkout 의 orch 루트에 쌓인다
 //
 // 출력:
@@ -37,11 +43,16 @@
 //     KNOWLEDGE-REPLY-UNKNOWN R<번호> <이유>    회신을 조회하지 못했다
 //     KNOWLEDGE-SENT R<번호> <후보 수>, KNOWLEDGE-ALREADY-SENT R<번호>, KNOWLEDGE-DIRECT <본문 파일>,
 //     KNOWLEDGE-NO-MAIN <저장소>, KNOWLEDGE-NO-CONFIG <설정 명령>(0), KNOWLEDGE-SEND-FAIL <이유>, APPROVAL-REJECT <이유>(1)
+//     KNOWLEDGE-MOVED <상대경로> <지문 앞 8자>  moved 가 옮김을 적었다
+//     KNOWLEDGE-MOVE-REFUSED <이유>            폴더 밖이거나 없는 파일, 없는 후보 id, 깨진 옮김 기록이라 적지 않았다(1)
+//     KNOWLEDGE-FILE <절대경로>                harvest 가 찾은 옮기지 않은 지식 파일
+//     KNOWLEDGE-FILE-ERROR <이유>              옮김 기록을 읽지 못했다(1)
 //
 // 종료 코드:
 //     0  했다
-//     1  하지 않았다. 뺀 후보, 비밀값, 층 밖의 값, 후보가 없다, 바꿀 수 없는 상태다, 승인 뒤 다시 묶기, 보내기 실패, 메인이 아니다
-//     2  사용법 오류. 빠진 칸, 줄바꿈이나 사실 줄 구분자 " | " 가 든 입력
+//     1  하지 않았다. 뺀 후보, 비밀값, 층 밖의 값, 후보가 없다, 바꿀 수 없는 상태다, 승인 뒤 다시 묶기, 보내기 실패, 메인이 아니다,
+//        moved 의 폴더 밖 파일이나 없는 후보 id, 깨진 옮김 기록
+//     2  사용법 오류. 빠진 칸, 줄바꿈이나 사실 줄 구분자 " | " 가 든 입력, moved 의 빠진 --file 이나 --id 와 --none 을 함께 주거나 둘 다 빠짐
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
@@ -51,7 +62,9 @@ import { parseArgs } from 'node:util'
 import { findSecret } from '../core/knowledge-secrets.ts'
 import { textProblem } from '../core/knowledge.ts'
 import { expandArgs } from '../lib/args.ts'
+import { harvestRecordFile, markKnowledgeMoved, unmovedKnowledgeFilesOf } from '../lib/records/knowledge-harvest.ts'
 import { addCandidate, bundleStep, configuredLayers, isOpen, knowledgeDir, scan, sendBundle, setStatus, writerOf } from '../lib/records/knowledge.ts'
+import { orchDir } from '../lib/paths.ts'
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 
 const USAGE = [
@@ -60,6 +73,8 @@ const USAGE = [
   '        orch knowledge set --id ID --status 뺌|넘김 --note 글 [--repo DIR]',
   '        orch knowledge bundle [--rebuild] [--repo DIR]',
   '        orch knowledge send --card knowledge-<날짜> (--version V | --chat) [--direct] [--repo DIR]',
+  '        orch knowledge moved --file <from-workers/knowledge 아래 파일> (--id 후보 id[,...] | --none 이유) [--repo DIR]',
+  '        orch knowledge harvest [--repo DIR]',
   '--fact 에는 특정 조직, 팀, 환경에서만 맞는 절차나 사실 하나를 적고, --source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.',
   '출처가 비면 보류로 남고 넘기지 않는다. 비밀값과 이메일 주소는 적지 않는다. 사람 이름 대신 역할을 쓴다.',
   '이 저장소 문서가 원본인 사실은 --repo-doc 에 그 문서 경로를 준다. 맥락 문서의 틀린 쪽은 --fix 에 그 쪽 경로를 주고 --fact 에 맞는 사실을 적는다.',
@@ -84,6 +99,8 @@ const OPTIONS = {
   chat: { type: 'boolean' },
   direct: { type: 'boolean' },
   run: { type: 'string' },
+  file: { type: 'string' },
+  none: { type: 'string' },
   ...MAIN_GUARD_OPTIONS,
   help: { type: 'boolean', short: 'h' },
 } as const
@@ -106,6 +123,8 @@ type Values = {
   chat?: boolean
   direct?: boolean
   run?: string
+  file?: string
+  none?: string
   'not-main'?: string
   help?: boolean
 }
@@ -256,10 +275,49 @@ async function send(repo: string, values: Values): Promise<number> {
   return code
 }
 
+function moved(repo: string, values: Values): number {
+  const file = values.file?.trim()
+  if (!file) throw new Usage('--file 에 from-workers/knowledge 아래 파일 경로를 준다')
+  const ids = (values.id ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter((id) => id !== '')
+  const none = values.none?.trim()
+  if (ids.length > 0 === (none !== undefined && none !== '')) throw new Usage('--id 와 --none 가운데 하나를 준다')
+  if (none) {
+    checked([['이유', none]])
+    const secret = secretIn([['이유', none]])
+    if (secret) {
+      out(`KNOWLEDGE-SECRET ${secret[0]} ${secret[1]}`)
+      return 1
+    }
+  }
+  const result = markKnowledgeMoved(repo, file, { ids, none: none || null })
+  if (!result.ok) {
+    out(`KNOWLEDGE-MOVE-REFUSED ${result.reason}`)
+    return 1
+  }
+  out(`KNOWLEDGE-MOVED ${result.rel} ${result.sha256.slice(0, 8)}`)
+  return 0
+}
+
+function harvest(repo: string): number {
+  let files: string[]
+  try {
+    files = unmovedKnowledgeFilesOf(repo)
+  } catch (e) {
+    out(`KNOWLEDGE-FILE-ERROR ${(e as Error).message.replace(/\s+/g, ' ')}`)
+    warn(`옮김 기록(${harvestRecordFile(orchDir(repo))})을 고치거나 지운 뒤 다시 부른다`)
+    return 1
+  }
+  for (const file of files) out(`KNOWLEDGE-FILE ${file}`)
+  return 0
+}
+
 export async function main(argv: string[]): Promise<number> {
   let parsed
   try {
-    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['layer', 'topic', 'fact', 'source', 'repo-doc', 'fix', 'note']), options: OPTIONS, allowPositionals: true })
+    parsed = parseArgs({ args: expandArgs(argv, OPTIONS, ['layer', 'topic', 'fact', 'source', 'repo-doc', 'fix', 'note', 'none']), options: OPTIONS, allowPositionals: true })
   } catch (e) {
     process.stderr.write(`${USAGE}\nknowledge: ${(e as Error).message}\n`)
     return 2
@@ -270,8 +328,8 @@ export async function main(argv: string[]): Promise<number> {
     return 0
   }
   const [command, ...rest] = parsed.positionals
-  if (!['add', 'list', 'set', 'bundle', 'send'].includes(command ?? '') || rest.length > 0) {
-    process.stderr.write(`${USAGE}\nknowledge: 명령은 add, list, set, bundle, send 가운데 하나다\n`)
+  if (!['add', 'list', 'set', 'bundle', 'send', 'moved', 'harvest'].includes(command ?? '') || rest.length > 0) {
+    process.stderr.write(`${USAGE}\nknowledge: 명령은 add, list, set, bundle, send, moved, harvest 가운데 하나다\n`)
     return 2
   }
   const repo = values.repo ?? process.cwd()
@@ -280,6 +338,8 @@ export async function main(argv: string[]): Promise<number> {
     if (command === 'list') return list(repo, values)
     if (command === 'bundle') return bundle(repo, values)
     if (command === 'send') return await send(repo, values)
+    if (command === 'moved') return moved(repo, values)
+    if (command === 'harvest') return harvest(repo)
     return set(repo, values)
   } catch (e) {
     if (e instanceof Usage) {

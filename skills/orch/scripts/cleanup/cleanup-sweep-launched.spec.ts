@@ -2,6 +2,7 @@
 // 가짜 실행 파일, 상태와 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { chmodSync, existsSync, mkdirSync, rmSync, utimesSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -584,6 +585,20 @@ describe('상태 파일 보존 기한', () => {
     gone(owned, out)
     for (const target of [openPr, fresh]) exists(target, out)
     assert.ok(existsSync(join(trash, 'from-workers/pr-565-review-3n09s8zy/out.md')))
+  })
+
+  test('옮기지 않은 지식 파일이 있는 from-workers/knowledge 는 기한이 지나도 정기 정리가 남기고, 모두 옮기면 지금 규칙대로 옮긴다', async () => {
+    const trash = join(fx.tmp, 'trash')
+    const note = file('from-workers/knowledge/deploy.md', '배포 절차 메모')
+    utimesSync(dirname(note), new Date(Date.now() - 9 * 86_400_000), new Date(Date.now() - 9 * 86_400_000))
+    const kept = await runSweep(['--apply', '--trash', trash])
+    exists(note, kept)
+    const record = join(fx.repo, '.orch', 'state', 'knowledge-harvest.json')
+    const digest = createHash('sha256').update('배포 절차 메모').digest('hex')
+    mkdirSync(dirname(record), { recursive: true })
+    writeFileSync(record, JSON.stringify({ version: 1, files: { 'deploy.md': { sha256: digest, at: '2026-12-14T00:00:00Z', ids: [], none: '이유' } } }))
+    const out = await runSweep(['--apply', '--trash', trash])
+    gone(note, out)
   })
 
   test('정기 정리는 옛 handoff/ 를 미리 보기에서 목록만 내고 --apply 에서 옮긴 뒤 짧은 출력에 MOVED 를 낸다', async () => {

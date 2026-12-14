@@ -607,7 +607,7 @@ const isFile = (path: string): boolean => {
 }
 
 // 명령 본체. stdout 과 stderr 에 직접 쓰고 종료 코드를 돌려준다. argv 는 명령 이름 뒤의 인자다.
-export async function main(argv: string[]): Promise<number> {
+export function main(argv: string[]): number {
   if (argv.length < 1) {
     write(2, USAGE)
     return 2
@@ -656,4 +656,4 @@ export async function main(argv: string[]): Promise<number> {
   return missing ? 2 : status(found)
 }
 
-if (isMain(import.meta.url, import.meta.main)) process.exitCode = await main(process.argv.slice(2))
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

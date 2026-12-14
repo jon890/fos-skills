@@ -9,6 +9,8 @@
 //     - 두 꼴 밖의 이름: 이름에 `pr-<번호>` 가 있고 그 PR 이 MERGED·CLOSED 면 기한 없이 `pr-closed`.
 //       그 밖에는 days 일 넘게 바뀌지 않았으면 `nonconforming`. 옛 정리가 `pr-<번호>` 만 봐서 `pr-565-review-…`,
 //       `plan-…-preview.html` 같은 이름이 쌓였다(2026-11-24)
+//     - host.keep 의 이름은 어떤 이유로도 옮기지 않는다. 부르는 쪽이 옮기지 않은 지식 파일이 있으면 `knowledge` 를 넘긴다
+//       (lib/records/knowledge-harvest.ts 의 harvestKeep). 이 파일은 지식 모듈을 import 하지 않는다(docs/features/knowledge-harvest/design.md 결정 DECISION10)
 // data/ 의 이름 꼴은 `data/<보드 항목 id>/` 다.
 //     - 보드에 그 id 가 없고 days 일 넘게 바뀌지 않은 폴더는 `board-removed`. 보드를 읽지 못하면(null) 남긴다.
 //       요청 본문이 보드 항목 id 가 아닌 이름(`data/grok-trial/`)을 정해 쓰던 기록을 같은 날 옮겨 두 번 잃었다(2026-12-04).
@@ -45,6 +47,8 @@ export type HandoffHost = {
   prStates: (numbers: number[]) => Map<number, string>
   // 살아 있는 워크트리의 폴더 이름. 읽지 못하면 null
   worktrees: Set<string> | null
+  // 바로 아래에서 남길 이름. 없으면 빈 집합이다
+  keep?: ReadonlySet<string>
 }
 export type PreviewHost = {
   now: number
@@ -115,6 +119,7 @@ export function handoffCandidates(dir: string, host: HandoffHost): RetentionCand
   const owned: { path: string; name: string; pr: number; conforming: boolean }[] = []
 
   for (const name of list(dir)) {
+    if (host.keep?.has(name)) continue
     const path = join(dir, name)
     const type = kind(path)
     if (!type) continue

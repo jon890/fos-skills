@@ -510,18 +510,29 @@ function parse(argv: string[]): { repo: string; prune: boolean; values: Record<s
   return { repo: values.repo, prune: values.prune, values, againLabel }
 }
 
+function modulePaths(dirs: Record<string, string | string[]>): string {
+  return Object.keys(dirs)
+    .sort()
+    .flatMap((name) => {
+      const configured = dirs[name]
+      const paths = typeof configured === 'string' ? [configured] : configured
+      return paths.map((dir) => `${name}=${dir}`)
+    })
+    .join(', ')
+}
+
 function sqlDir(dirs: Record<string, string>, module: string): string {
   if (Object.hasOwn(dirs, module)) return dirs[module]
-  const known = Object.keys(dirs).sort()
-  throw new Usage(`설정의 migrations.dirs 에 모듈 ${module} 이 없다. ${known.length > 0 ? `있는 모듈: ${known.join(', ')}` : 'migrations.dirs 가 비었다'}`)
+  const known = modulePaths(dirs)
+  throw new Usage(`설정의 migrations.dirs 에 모듈 ${module} 이 없다. ${known ? `있는 모듈: ${known}` : 'migrations.dirs 가 비었다'}`)
 }
 
 // Java 마이그레이션 폴더. 그 모듈의 migrations.watch 가 하나면 그것, 여럿이면 --dir 로 고른 것이다
 function javaDir(watch: Record<string, string[]>, module: string, picked: string | undefined): string {
   const found = Object.hasOwn(watch, module) ? watch[module] : []
   if (found.length === 0) {
-    const known = Object.keys(watch).sort()
-    throw new Usage(`--kind java 는 migrations.watch 의 폴더에 만든다. 모듈 ${module} 이 없다. ${known.length > 0 ? `있는 모듈: ${known.join(', ')}` : 'migrations.watch 가 비었다'}`)
+    const known = modulePaths(watch)
+    throw new Usage(`--kind java 는 migrations.watch 의 폴더에 만든다. 모듈 ${module} 이 없다. ${known ? `있는 모듈: ${known}` : 'migrations.watch 가 비었다'}`)
   }
   if (picked === undefined) {
     if (found.length === 1) return found[0]
@@ -534,8 +545,8 @@ function javaDir(watch: Record<string, string[]>, module: string, picked: string
 
 function adrDir(dirs: Record<string, string>, module: string): string {
   if (Object.hasOwn(dirs, module)) return dirs[module]
-  const known = Object.keys(dirs).sort()
-  throw new Usage(`--kind adr 는 adr.dirs 의 폴더에 만든다. 모듈 ${module} 이 없다. ${known.length > 0 ? `있는 모듈: ${known.join(', ')}` : 'adr.dirs 가 비었다'}`)
+  const known = modulePaths(dirs)
+  throw new Usage(`--kind adr 는 adr.dirs 의 폴더에 만든다. 모듈 ${module} 이 없다. ${known ? `있는 모듈: ${known}` : 'adr.dirs 가 비었다'}`)
 }
 
 // 예약 종류마다 예약을 만들 폴더, base 에서 읽을 폴더, 경로를 번호로 바꾸는 판정. 설정 오류는 ConfigError, 모듈과 폴더 오류는 Usage 다

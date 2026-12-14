@@ -1,15 +1,26 @@
-// 요청 닫기와 세션 마무리의 지식 후보 읽기(lib/records/knowledge-harvest.ts)를 본다. 프로세스를 띄우지 않는다.
+// 요청 닫기와 세션 마무리의 지식 후보 읽기, from-workers/knowledge 지식 파일 거두기, 압축 기록(lib/records/knowledge-harvest.ts)을 본다. 프로세스를 띄우지 않는다.
 // 보드와 후보 파일은 임시 저장소의 .orch 에 실제로 쓰고, git 최상위는 withGitTop 이 답한다.
 
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
 import { withGitTop } from '../../../../../modules/work-board/path.ts'
 import { render } from '../../core/knowledge.ts'
 import { real } from '../fs.ts'
-import { chosenLines, requestWorkerLines, todayKnowledge } from './knowledge-harvest.ts'
+import {
+  chosenLines,
+  compactMarkFile,
+  harvestKeep,
+  harvestRecordFile,
+  markKnowledgeMoved,
+  readCompactMark,
+  requestWorkerLines,
+  todayKnowledge,
+  unmovedKnowledgeFiles,
+  writeCompactMark,
+} from './knowledge-harvest.ts'
 import { nightDate } from './night-log.ts'
 import { localDate } from './study.ts'
 
@@ -129,5 +140,143 @@ describe('세션 마무리의 오늘 후보', () => {
     const lateGot = inRepo(() => todayKnowledge(repo, late))
     assert.deepEqual(lateGot, expected(late))
     assert.ok(lateGot.some((one) => one.id === '2026-12-14-bbbbbbbb'))
+  })
+})
+
+describe('from-workers/knowledge 지식 파일 거두기', () => {
+  const root = () => join(repo, '.orch')
+  const filesDir = () => join(root(), 'from-workers', 'knowledge')
+  const file = (rel: string, text: string) => write(join(filesDir(), rel), text)
+
+  test('하위 폴더까지 옮기지 않은 파일을 보이고, 점으로 시작하는 파일과 심볼릭 링크는 뺀다', () => {
+    file('b.md', '둘')
+    file('a.md', '하나')
+    file('sub/c.txt', '셋')
+    file('.hidden.md', '숨김')
+    symlinkSync(join(filesDir(), 'a.md'), join(filesDir(), 'link.md'))
+    const got = inRepo(() => unmovedKnowledgeFiles(root()))
+    assert.deepEqual(got, [join(filesDir(), 'a.md'), join(filesDir(), 'b.md'), join(filesDir(), 'sub', 'c.txt')])
+  })
+
+  test('후보 id 로 옮김을 표시하면 그 파일이 빠지고 파일 바이트와 수정 시각은 그대로다', () => {
+    candidate('2026-12-14-aaaaaaaa', '배포', '후보', [{ date: '2026-12-14', fact: '사실', from: 'main', source: 's' }])
+    file('a.md', '배포 절차 메모')
+    const target = join(filesDir(), 'a.md')
+    const before = { bytes: readFileSync(target), mtime: statSync(target).mtimeMs }
+    const got = inRepo(() => markKnowledgeMoved(repo, target, { ids: ['2026-12-14-aaaaaaaa'], none: null, now: new Date('2026-12-14T10:00:00Z') }))
+    assert.equal(got.ok, true)
+    assert.equal(got.ok && got.rel, 'a.md')
+    assert.deepEqual(readFileSync(target), before.bytes)
+    assert.equal(statSync(target).mtimeMs, before.mtime)
+    assert.deepEqual(
+      inRepo(() => unmovedKnowledgeFiles(root())),
+      [],
+    )
+    const record = JSON.parse(readFileSync(harvestRecordFile(root()), 'utf8'))
+    assert.deepEqual(record.files['a.md'].ids, ['2026-12-14-aaaaaaaa'])
+    assert.equal(record.files['a.md'].none, null)
+  })
+
+  test('옮긴 뒤 내용이 바뀌면 다시 옮기지 않은 파일이 된다', () => {
+    file('a.md', '처음')
+    const target = join(filesDir(), 'a.md')
+    inRepo(() => markKnowledgeMoved(repo, target, { ids: [], none: '이미 맥락 문서에 있다' }))
+    assert.deepEqual(
+      inRepo(() => unmovedKnowledgeFiles(root())),
+      [],
+    )
+    file('a.md', '바뀐 내용')
+    assert.deepEqual(
+      inRepo(() => unmovedKnowledgeFiles(root())),
+      [target],
+    )
+  })
+
+  test('옮길 것 없음 이유로 표시하면 이유가 기록에 남는다', () => {
+    file('sub/a.md', '메모')
+    const got = inRepo(() => markKnowledgeMoved(repo, 'sub/a.md', { ids: [], none: '일반 기술이라 공부 후보로 적었다', cwd: filesDir() }))
+    assert.equal(got.ok && got.rel, 'sub/a.md')
+    const record = JSON.parse(readFileSync(harvestRecordFile(root()), 'utf8'))
+    assert.equal(record.files['sub/a.md'].none, '일반 기술이라 공부 후보로 적었다')
+  })
+
+  test('없는 후보 id, 폴더 밖 파일, 점으로 시작하는 파일은 기록을 만들지 않고 거절한다', () => {
+    file('a.md', '메모')
+    file('.draft.md', '초안')
+    write(join(repo, 'outside.md'), '밖')
+    const target = join(filesDir(), 'a.md')
+    const missing = inRepo(() => markKnowledgeMoved(repo, target, { ids: ['2026-12-14-zzzzzzzz'], none: null }))
+    assert.equal(missing.ok, false)
+    assert.match(!missing.ok ? missing.reason : '', /없는 후보 id 다: 2026-12-14-zzzzzzzz/)
+    const outside = inRepo(() => markKnowledgeMoved(repo, join(repo, 'outside.md'), { ids: [], none: '이유' }))
+    assert.match(!outside.ok ? outside.reason : '', /밖의 파일이다/)
+    const hidden = inRepo(() => markKnowledgeMoved(repo, join(filesDir(), '.draft.md'), { ids: [], none: '이유' }))
+    assert.match(!hidden.ok ? hidden.reason : '', /점으로 시작하는 이름/)
+    assert.equal(existsSync(harvestRecordFile(root())), false)
+  })
+
+  test('깨진 옮김 기록은 목록에서 예외이고 표시는 기록을 고치지 않고 거절한다', () => {
+    file('a.md', '메모')
+    write(harvestRecordFile(root()), '{깨짐')
+    assert.throws(() => inRepo(() => unmovedKnowledgeFiles(root())))
+    const got = inRepo(() => markKnowledgeMoved(repo, join(filesDir(), 'a.md'), { ids: [], none: '이유' }))
+    assert.match(!got.ok ? got.reason : '', /옮김 기록을 읽지 못해 고치지 않았다/)
+    assert.equal(readFileSync(harvestRecordFile(root()), 'utf8'), '{깨짐')
+  })
+
+  test('정리가 남길 이름은 옮기지 않은 파일이 있으면 knowledge, 모두 옮겼으면 빈 집합, 기록이 깨졌으면 빈 집합과 경고다', () => {
+    assert.deepEqual(
+      inRepo(() => harvestKeep(root())),
+      { keep: new Set(), warning: null },
+    )
+    file('a.md', '메모')
+    assert.deepEqual(
+      inRepo(() => harvestKeep(root())),
+      { keep: new Set(['knowledge']), warning: null },
+    )
+    inRepo(() => markKnowledgeMoved(repo, join(filesDir(), 'a.md'), { ids: [], none: '이유' }))
+    assert.deepEqual(
+      inRepo(() => harvestKeep(root())),
+      { keep: new Set(), warning: null },
+    )
+    write(harvestRecordFile(root()), '[]')
+    const broken = inRepo(() => harvestKeep(root()))
+    assert.deepEqual(broken.keep, new Set())
+    assert.match(broken.warning ?? '', /옮김 기록을 읽지 못해/)
+  })
+})
+
+describe('압축 기록', () => {
+  test('세션 id 의 기록에 대화 기록 경로, 크기, trigger 를 쓰고 같은 id 로 읽는다', () => {
+    const file = inRepo(() => writeCompactMark(repo, { sessionId: 'sess-1', transcriptPath: '/t/s.jsonl', trigger: 'manual', size: 42 }, new Date('2026-12-14T10:00:00Z')))
+    assert.equal(file, join(repo, '.orch', 'state', 'compact', 'sess-1.json'))
+    const got = inRepo(() => readCompactMark(repo, 'sess-1'))
+    assert.deepEqual(got, { version: 1, session_id: 'sess-1', transcript_path: '/t/s.jsonl', trigger: 'manual', size: 42, at: '2026-12-14T10:00:00.000Z' })
+  })
+
+  test('영문, 숫자, -, _ 밖의 글자가 든 세션 id 는 쓰지도 읽지도 않는다', () => {
+    assert.equal(
+      inRepo(() => writeCompactMark(repo, { sessionId: '../x', transcriptPath: '/t', trigger: null, size: null })),
+      null,
+    )
+    assert.equal(compactMarkFile(repo, 'a/b'), null)
+    assert.equal(
+      inRepo(() => readCompactMark(repo, '../x')),
+      null,
+    )
+    assert.equal(existsSync(join(repo, '.orch', 'state', 'x.json')), false)
+  })
+
+  test('쓸 때 수정 시각이 7일 지난 다른 세션의 기록을 지운다', () => {
+    const now = new Date('2026-12-14T10:00:00Z')
+    const old = join(repo, '.orch', 'state', 'compact', 'old.json')
+    const fresh = join(repo, '.orch', 'state', 'compact', 'fresh.json')
+    write(old, '{}')
+    write(fresh, '{}')
+    utimesSync(old, new Date(now.getTime() - 8 * 86_400_000), new Date(now.getTime() - 8 * 86_400_000))
+    utimesSync(fresh, new Date(now.getTime() - 86_400_000), new Date(now.getTime() - 86_400_000))
+    inRepo(() => writeCompactMark(repo, { sessionId: 'new', transcriptPath: '/t', trigger: 'auto', size: 1 }, now))
+    assert.equal(existsSync(old), false)
+    assert.equal(existsSync(fresh), true)
   })
 })

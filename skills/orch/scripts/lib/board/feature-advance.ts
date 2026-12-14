@@ -4,11 +4,13 @@
 //     표가 깨졌거나 머지 커밋을 읽지 못하면 { problem } 을 돌려준다. 부르는 쪽이 이유를 알리고 다음 실행에서 다시 읽는다
 //   - PR 줄에 걸린 PR 은 줄 머지로 반영한다(pr-row-merge)
 //   - PR 나눔 표보다 먼저 띄운 구현 worker 의 PR(계획 단계 worker 안에서 연 첫 PR)은 그 단계의 PR 나눔 번호 줄에 걸고 머지로 반영한다(stageRowMerge)
+//   - PR 줄이 없는 항목의 마지막 구현 단계는 같은 단계의 다른 worker 줄이 머지 전이거나 뒤 PR 이 남았으면(laterPr) 닫지 않고 머지만 적는다
+//     (core/feature-stages.ts 의 implementationHold). 구현 PR 이 여럿인 기능에서 첫 PR 머지가 verify 로 넘기지 않게 한다
 // 계약은 docs/features/board-feature-pr-rows/design.md 의 「머지 반영」 이 소유한다
 
 import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
 import { addRowPr, applyTable, branchRowNumber, hasPrRows, hiddenStageLine, mergeRowPr, prRowsOf, rowsItemDone, rowsOfPr } from '../../../../../modules/work-board/pr-rows.ts'
-import { featureMergePlan, featureStageOfLine, isFeatureItem } from '../../core/feature-stages.ts'
+import { featureMergePlan, featureStageOfLine, implementationHold, isFeatureItem } from '../../core/feature-stages.ts'
 import { prNumbers, type BoardItem, type BoardStep } from '../../core/board.ts'
 import { boardWorkerRows } from '../../core/board-workers.ts'
 import { designNewer, designTable } from './design-table.ts'
@@ -38,7 +40,14 @@ function rowsStatus(item: Record<string, unknown>, steps: BoardStep[], closing: 
   return rowsItemDone(item, steps.filter((step) => !step.done && !closing.includes(step.number) && !hiddenStageLine(item, step.text, false)).length) ? 'done' : 'doing'
 }
 
-export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[], source: string | { report: string }): FeatureAdvance | AdvanceProblem | null {
+// laterPr 은 머지 마무리의 마지막 PR 판정이 뒤 PR 이 남았다고 했는가다. 마지막 구현 단계를 닫으려 할 때만 부른다
+export function featureAdvance(
+  repo: string,
+  item: BoardItem,
+  steps: BoardStep[],
+  source: string | { report: string },
+  { laterPr }: { laterPr?: () => boolean } = {},
+): FeatureAdvance | AdvanceProblem | null {
   const pr = typeof source === 'string' ? source : null
   if (!isFeatureItem(item) || (pr && prNumbers(item['merged-pr']).has(pr))) return null
   const plan = featureMergePlan(item, steps, source, [])
@@ -90,6 +99,11 @@ export function featureAdvance(repo: string, item: BoardItem, steps: BoardStep[]
     // PR 줄이 있는 항목은 구현 이후 단계 줄을 더하지 않고, 끝낼지는 줄로 정한다
     const status = rowsStatus(item, steps, resolved.done)
     return { ...resolved, add: null, status, lastStage: status === 'done', op: { ...head, status, ...tail } }
+  }
+  const hold = implementationHold(item, steps, source, laterPr)
+  if (hold) {
+    const done = resolved.done.filter((number) => !hold.steps.includes(number))
+    return { ...resolved, done, add: null, status: 'doing', lastStage: false, op: { ...head, done: done.join(','), status: 'doing', ...tail } }
   }
   const op: BoardOp = { ...head, status: resolved.status, ...(resolved.add ? { add: resolved.add } : {}), ...(resolved.lastStage ? { final: true } : {}), ...tail }
   return { ...resolved, op }

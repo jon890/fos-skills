@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { CHECK, GIT_ENV, SKILL_DIR, cleanEnv, git, initRepo, run, tempDir, write } from './helpers.ts'
+import { CHECK, SKILL_DIR, cleanEnv, run, tempDir, write } from './helpers.ts'
 
 const check = (args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) => run(CHECK, { ...opts, args })
 const PASS = (what: string) => `표기 검사 통과: ${what}. 의미 점검은 별도\n`
@@ -115,59 +115,8 @@ describe('--text', () => {
   test('옵션처럼 보이는 글도 문자열로 본다', () => assert.equal(check(['--text', '--bogus']).stdout, PASS('문자열')))
 })
 
+// git 저장소가 필요한 --diff 와 --staged 사례는 check-diff.spec.ts 의 「check --diff, --staged」 에 있다
 describe('--diff', () => {
-  const OLD = '# 문서\n\n장애를 트리아지한다.\n\n둘째 단락이다.\n'
-  function makeRepo() {
-    const root = initRepo(tempDir())
-    write(join(root, 'doc.md'), OLD)
-    git(root, 'add', '.')
-    git(root, 'commit', '-q', '-m', 'init')
-    return root
-  }
-  const diff = (root: string, ...args: string[]) => check(['--diff', ...args], { cwd: root, env: GIT_ENV })
-
-  test('기본 기준은 HEAD 다. 기존 줄의 발견은 실패가 아니다', () => {
-    const root = makeRepo()
-    write(join(root, 'doc.md'), OLD + '\n새로 더한 문장이다.\n')
-    const done = diff(root)
-    assert.equal(done.code, 0, done.stdout)
-    assert.ok(done.stdout.startsWith('## 이번 변경 (HEAD 이후 더한 줄)\n'))
-  })
-  test('더한 줄의 금지어는 1 이다', () => {
-    const root = makeRepo()
-    write(join(root, 'doc.md'), OLD + '\n결과를 스윕한다.\n')
-    assert.equal(diff(root).code, 1)
-  })
-  test('첫 인자는 기준이고 -- 뒤나 기준 바로 뒤가 파일이다', () => {
-    const root = makeRepo()
-    git(root, 'checkout', '-q', '-b', 'work')
-    write(join(root, 'doc.md'), OLD + '\n결과를 스윕한다.\n')
-    write(join(root, 'other.md'), '결과를 스파이크한다.\n')
-    git(root, 'add', '.')
-    git(root, 'commit', '-qm', 'work')
-    assert.equal(diff(root, 'main').code, 1)
-    const only = diff(root, 'main', '--', 'doc.md')
-    assert.ok(only.stdout.includes('(main 이후 더한 줄)') && only.stdout.includes('doc.md:7') && !only.stdout.includes('other.md'), only.stdout)
-    const plain = diff(root, 'main', 'other.md')
-    assert.ok(plain.stdout.includes('other.md:1') && !plain.stdout.includes('doc.md:7'), plain.stdout)
-    const headOnly = diff(root, '--', 'doc.md')
-    assert.ok(headOnly.stdout.includes('(HEAD 이후 더한 줄)'), headOnly.stdout)
-  })
-  test('모르는 기준과 저장소 밖은 2 다', () => {
-    assert.equal(diff(makeRepo(), 'no-such-ref').code, 2)
-    const outside = check(['--diff'], { cwd: tempDir(), env: cleanEnv({ GIT_CEILING_DIRECTORIES: tempDir() }) })
-    assert.equal(outside.code, 2)
-  })
-  test('--staged 는 스테이징한 내용의 더한 줄을 보고 check-diff 의 종료 코드와 출력을 그대로 낸다', () => {
-    const root = makeRepo()
-    assert.deepEqual(Object.values(check(['--staged'], { cwd: root, env: GIT_ENV })), [0, '', ''])
-    write(join(root, 'doc.md'), OLD + '\n결과를 스윕한다.\n')
-    git(root, 'add', '.')
-    const done = check(['--staged'], { cwd: root, env: GIT_ENV })
-    assert.equal(done.code, 1, done.stdout + done.stderr)
-    assert.ok(done.stdout.startsWith('doc.md:7: 금지어 "스윕"') && done.stdout.includes('권장 표현: "스윕"'), done.stdout)
-    assert.equal(check(['--staged', '--base', 'main'], { cwd: root, env: GIT_ENV }).code, 2)
-  })
   test('--diff 는 첫 인자일 때만 이 모드다', () => {
     const path = file('문제 없다.\n')
     const done = check([path, '--diff'])
