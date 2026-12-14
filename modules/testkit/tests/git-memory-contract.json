@@ -2193,6 +2193,317 @@
     "stdout": "",
     "stderr": "fatal: cannot change to '<root>/none': No such file or directory\n"
    }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "e"
+   ],
+   "note": "날짜를 고정할 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "dated"
+   ],
+   "note": "커밋 시각을 고정한 커밋",
+   "env": {
+    "GIT_COMMITTER_DATE": "1700000000 +0000",
+    "GIT_AUTHOR_DATE": "1700000000 +0000"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "worktree",
+    "add",
+    "-q",
+    "-b",
+    "side",
+    "<root>/e-side"
+   ],
+   "note": "다른 브랜치의 워크트리",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "branch",
+    "idle"
+   ],
+   "note": "빈 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "for-each-ref",
+    "--format=%(refname:short)|%(committerdate:unix)|%(worktreepath)",
+    "refs/heads/"
+   ],
+   "note": "브랜치의 커밋 시각과 워크트리 자리",
+   "expect": {
+    "code": 0,
+    "stdout": "idle|1700000000|\nmain|1700000000|<root>/e\nside|1700000000|<root>/e-side\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "log",
+    "-1",
+    "--format=%ct",
+    "main"
+   ],
+   "note": "커밋 시각",
+   "expect": {
+    "code": 0,
+    "stdout": "1700000000\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "update-ref",
+    "refs/remotes/origin/main",
+    "HEAD"
+   ],
+   "note": "원격 추적 브랜치를 직접 만든다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "rev-parse",
+    "refs/remotes/origin/main"
+   ],
+   "note": "만든 원격 추적 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": "<c14>\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "remote",
+    "set-head",
+    "origin",
+    "none"
+   ],
+   "note": "없는 원격 추적 브랜치로 HEAD 를 둔다",
+   "stderr": true,
+   "expect": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "error: Not a valid ref: refs/remotes/origin/none\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "remote",
+    "set-head",
+    "origin",
+    "main"
+   ],
+   "note": "원격 HEAD 를 둔다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "symbolic-ref",
+    "-q",
+    "refs/remotes/origin/HEAD"
+   ],
+   "note": "원격 HEAD 를 읽는다",
+   "expect": {
+    "code": 0,
+    "stdout": "refs/remotes/origin/main\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "symbolic-ref",
+    "refs/remotes/origin/HEAD",
+    "refs/remotes/origin/side"
+   ],
+   "note": "원격 HEAD 를 다시 쓴다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "symbolic-ref",
+    "--short",
+    "refs/remotes/origin/HEAD"
+   ],
+   "note": "다시 쓴 원격 HEAD 짧은 이름",
+   "expect": {
+    "code": 0,
+    "stdout": "origin/side\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "symbolic-ref",
+    "-q",
+    "refs/heads/main"
+   ],
+   "note": "기호 참조가 아닌 이름을 조용히 읽는다",
+   "stderr": true,
+   "expect": {
+    "code": 1,
+    "stdout": "",
+    "stderr": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "update-ref",
+    "-d",
+    "refs/remotes/origin/main"
+   ],
+   "note": "원격 추적 브랜치를 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "refs/remotes/origin/main"
+   ],
+   "note": "지운 원격 추적 브랜치",
+   "stderr": true,
+   "expect": {
+    "code": 1,
+    "stdout": "",
+    "stderr": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "stash",
+    "list",
+    "--format=%gs"
+   ],
+   "note": "비어 있는 stash 목록",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "branch",
+    "-d",
+    "idle"
+   ],
+   "note": "HEAD 에 포함된 브랜치를 안전하게 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": "Deleted branch idle (was <c14:short>).\n"
+   }
+  },
+  {
+   "cwd": "e-side",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "ahead"
+   ],
+   "note": "앞선 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "branch",
+    "ahead",
+    "side"
+   ],
+   "note": "앞선 브랜치를 가리키는 다른 이름",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "branch",
+    "-d",
+    "ahead"
+   ],
+   "note": "HEAD 에 포함되지 않은 브랜치는 안전하게 지우지 못한다",
+   "stderr": true,
+   "expect": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "error: the branch 'ahead' is not fully merged\nhint: If you are sure you want to delete it, run 'git branch -D ahead'\nhint: Disable this message with \"git config set advice.forceDeleteBranch false\"\n"
+   }
+  },
+  {
+   "cwd": "e",
+   "git": [
+    "branch",
+    "-d",
+    "side"
+   ],
+   "note": "워크트리가 쓰는 브랜치는 안전하게도 지우지 못한다",
+   "stderr": true,
+   "expect": {
+    "code": 1,
+    "stdout": "",
+    "stderr": "error: cannot delete branch 'side' used by worktree at '<root>/e-side'\n"
+   }
   }
  ]
 }

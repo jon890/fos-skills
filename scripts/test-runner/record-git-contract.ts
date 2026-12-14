@@ -13,7 +13,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export type Step = { cwd: string; git: string[]; stderr?: boolean; note: string } | { write: string; text: string } | { rm: string }
+// env 는 그 단계에만 더하는 환경 변수다(커밋 시각을 고정하는 GIT_COMMITTER_DATE 같은 것)
+export type Step = { cwd: string; git: string[]; stderr?: boolean; note: string; env?: Record<string, string> } | { write: string; text: string } | { rm: string }
 export type Recorded = Step & { expect?: { code: number; stdout: string; stderr?: string } }
 
 const OUT = fileURLToPath(new URL('../../modules/testkit/tests/git-memory-contract.json', import.meta.url))
@@ -220,6 +221,28 @@ export const STEPS: Step[] = [
   g('c', '사라진 워크트리 표시', 'worktree', 'list', '--porcelain'),
   gErr('c', '사라진 워크트리를 정리한다', 'worktree', 'prune', '-v'),
   gErr('c', '없는 폴더에서 부른다', '-C', '<root>/none', 'status', '--porcelain'),
+  g('.', '날짜를 고정할 저장소', 'init', '-q', '-b', 'main', 'e'),
+  { ...g('e', '커밋 시각을 고정한 커밋', 'commit', '-q', '--allow-empty', '-m', 'dated'), env: { GIT_COMMITTER_DATE: '1700000000 +0000', GIT_AUTHOR_DATE: '1700000000 +0000' } },
+  g('e', '다른 브랜치의 워크트리', 'worktree', 'add', '-q', '-b', 'side', '<root>/e-side'),
+  g('e', '빈 브랜치', 'branch', 'idle'),
+  g('e', '브랜치의 커밋 시각과 워크트리 자리', 'for-each-ref', '--format=%(refname:short)|%(committerdate:unix)|%(worktreepath)', 'refs/heads/'),
+  g('e', '커밋 시각', 'log', '-1', '--format=%ct', 'main'),
+  g('e', '원격 추적 브랜치를 직접 만든다', 'update-ref', 'refs/remotes/origin/main', 'HEAD'),
+  g('e', '만든 원격 추적 브랜치', 'rev-parse', 'refs/remotes/origin/main'),
+  gErr('e', '없는 원격 추적 브랜치로 HEAD 를 둔다', 'remote', 'set-head', 'origin', 'none'),
+  g('e', '원격 HEAD 를 둔다', 'remote', 'set-head', 'origin', 'main'),
+  g('e', '원격 HEAD 를 읽는다', 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD'),
+  g('e', '원격 HEAD 를 다시 쓴다', 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/side'),
+  g('e', '다시 쓴 원격 HEAD 짧은 이름', 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'),
+  gErr('e', '기호 참조가 아닌 이름을 조용히 읽는다', 'symbolic-ref', '-q', 'refs/heads/main'),
+  g('e', '원격 추적 브랜치를 지운다', 'update-ref', '-d', 'refs/remotes/origin/main'),
+  gErr('e', '지운 원격 추적 브랜치', 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'),
+  g('e', '비어 있는 stash 목록', 'stash', 'list', '--format=%gs'),
+  g('e', 'HEAD 에 포함된 브랜치를 안전하게 지운다', 'branch', '-d', 'idle'),
+  g('e-side', '앞선 커밋', 'commit', '-q', '--allow-empty', '-m', 'ahead'),
+  g('e', '앞선 브랜치를 가리키는 다른 이름', 'branch', 'ahead', 'side'),
+  gErr('e', 'HEAD 에 포함되지 않은 브랜치는 안전하게 지우지 못한다', 'branch', '-d', 'ahead'),
+  gErr('e', '워크트리가 쓰는 브랜치는 안전하게도 지우지 못한다', 'branch', '-d', 'side'),
 ]
 
 // 기록과 대조가 함께 쓰는 정규화. 테스트도 이 함수를 쓴다
@@ -263,7 +286,7 @@ function record(): Recorded[] {
         rmSync(join(root, step.rm), { recursive: true })
         return step
       }
-      const done = spawnSync('git', expandArgs(step.git, root), { cwd: join(root, step.cwd), env, encoding: 'utf8' })
+      const done = spawnSync('git', expandArgs(step.git, root), { cwd: join(root, step.cwd), env: { ...env, ...step.env }, encoding: 'utf8' })
       const expect = { code: done.status ?? 1, stdout: norm(done.stdout), ...(step.stderr ? { stderr: norm(done.stderr) } : {}) }
       return { ...step, expect }
     })
