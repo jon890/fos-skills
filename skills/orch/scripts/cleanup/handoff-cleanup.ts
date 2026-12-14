@@ -570,7 +570,7 @@ function parse(argv: string[]): Args | null {
   }
 }
 
-async function main(argv: string[]): Promise<number> {
+export async function main(argv: string[]): Promise<number> {
   let args: Args | null
   try {
     args = parse(argv)
@@ -652,9 +652,12 @@ async function main(argv: string[]): Promise<number> {
   return 0
 }
 
-try {
-  process.exitCode = await main(process.argv.slice(2))
-} catch (e) {
-  err(`handoff-cleanup: ${(e as Error)?.stack ?? String(e)}`)
-  process.exitCode = 1
+// 직접 실행할 때만 돈다. 테스트는 main 을 import 해 부른다
+if (import.meta.main) {
+  try {
+    process.exitCode = await main(process.argv.slice(2))
+  } catch (e) {
+    err(`handoff-cleanup: ${(e as Error)?.stack ?? String(e)}`)
+    process.exitCode = 1
+  }
 }

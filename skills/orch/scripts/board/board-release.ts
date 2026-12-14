@@ -97,7 +97,7 @@ function ensureCommit(repo: string, oid: string, pr: string): boolean {
   return has()
 }
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   let values
   try {
     values = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: false }).values
@@ -284,4 +284,5 @@ function main(argv: string[]): number {
   return stale ? 1 : 0
 }
 
-process.exitCode = main(process.argv.slice(2))
+// 직접 실행할 때만 돈다. 테스트는 main 을 import 해 부른다
+if (import.meta.main) process.exitCode = main(process.argv.slice(2))

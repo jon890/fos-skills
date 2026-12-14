@@ -83,7 +83,7 @@ function runsOf(repo: string, given: string[]): string[] {
   return typeof run === 'string' && run ? [run] : []
 }
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   const options = { repo: { type: 'string' }, run: { type: 'string', multiple: true }, help: { type: 'boolean', short: 'h' } } as const
   let values
   try {
@@ -194,9 +194,12 @@ function main(argv: string[]): number {
   return failed ? 1 : 0
 }
 
-try {
-  process.exitCode = main(process.argv.slice(2))
-} catch (e) {
-  process.stderr.write(`orch-status: ${(e as Error)?.stack ?? String(e)}\n`)
-  process.exitCode = 1
+// 직접 실행할 때만 돈다. 테스트는 main 을 import 해 부른다
+if (import.meta.main) {
+  try {
+    process.exitCode = main(process.argv.slice(2))
+  } catch (e) {
+    process.stderr.write(`orch-status: ${(e as Error)?.stack ?? String(e)}\n`)
+    process.exitCode = 1
+  }
 }

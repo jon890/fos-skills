@@ -48,7 +48,7 @@ function runsOf(repo: string, given: string[]): string[] {
   throw new Usage('--run 이 필요하다. 루프에 등록된 Run 도 finish.run 도 없다')
 }
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   const options = {
     repo: { type: 'string' },
     run: { type: 'string', multiple: true },
@@ -115,9 +115,12 @@ function main(argv: string[]): number {
   return sorted.some((v) => v.reason) || stages.length > 0 ? 3 : 0
 }
 
-try {
-  process.exitCode = main(process.argv.slice(2))
-} catch (e) {
-  process.stderr.write(`stalled-workers: ${(e as Error)?.stack ?? String(e)}\n`)
-  process.exitCode = 1
+// 직접 실행할 때만 돈다. 테스트는 main 을 import 해 부른다
+if (import.meta.main) {
+  try {
+    process.exitCode = main(process.argv.slice(2))
+  } catch (e) {
+    process.stderr.write(`stalled-workers: ${(e as Error)?.stack ?? String(e)}\n`)
+    process.exitCode = 1
+  }
 }

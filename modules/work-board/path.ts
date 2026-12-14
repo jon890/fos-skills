@@ -12,12 +12,17 @@ export function gitTop(cwd: string): string {
   return done.status === 0 ? (done.stdout ?? '').trim() : ''
 }
 
-// 테스트가 git 을 띄우지 않고 작업 트리 최상위를 정해 넣는 자리다. 동기 호출 안에서만 바꾼다
+// 테스트가 git 을 띄우지 않고 작업 트리 최상위를 정해 넣는 자리다. action 이 끝날 때까지 바꾼다.
+// action 이 Promise 를 돌려주면 그 Promise 가 끝날 때 되돌린다. 프로세스 전체 값이라 겹쳐 도는 호출은 같은 값을 본다
 let topOf: (cwd: string) => string = gitTop
 export function withGitTop<T>(finder: (cwd: string) => string, action: () => T): T {
   const before = topOf
   topOf = finder
-  try { return action() } finally { topOf = before }
+  let result: T
+  try { result = action() } catch (e) { topOf = before; throw e }
+  if (result instanceof Promise) return result.finally(() => { topOf = before }) as T
+  topOf = before
+  return result
 }
 
 // 호출한 git 작업 트리의 최상위. git 밖에서는 세션의 홈 보드를 쓴다.
