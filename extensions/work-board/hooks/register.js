@@ -1885,7 +1885,7 @@ async function approveApproval($, entry, event) {
 
 // ---- 훅 ----
 
-// 「오늘 시작」, 「정할 것 묻기」, 「오늘 마무리」 버튼이 입력란에 채우는 요청문. 사용자가 Enter 를 눌러 보낸다.
+// 「오늘 시작」, 「정할 것 묻기」, 「오늘 마무리」, 「세션 끝내기」 버튼이 입력란에 채우는 요청문. 사용자가 Enter 를 눌러 보낸다.
 // 훅이 직접 보내는 prompt.submit 은 모델에 닿지 않아 쓰지 않는다
 const WORKER_REPLY_PROMPT =
   '질문과 막힘에 답할 때는 orch worker send --dispatch <id> --reply-to <질문 id> 로 원래 질문의 스레드에 답해 줘. 보드가 스레드에 보낸 답만 「답함」 으로 세기 때문이야. --reply-to 없는 send 는 질문이 없는 새 지시에만 써 줘. 답과 무관한 새 지시는 --no-reply 로 보내 줘. 자세한 절차는 orch 스킬의 references/replying.md 를 따라 줘.'
@@ -1932,6 +1932,16 @@ export const NIGHT_PROMPT = [
   '4. 머지, 정리, 다음 PR 띄우기는 평소대로 해 줘. 운영 쓰기와 외부 게시처럼 사람 승인이 필요한 일은 하지 말고 아침 목록에 올려 줘.',
   ...blockerRules(5, { askHuman: '사람이 정할 것은 묻지 말고 3번처럼 아침 목록에 모아 줘.', replyRule: '아래 답장 규칙대로' }),
   WORKER_REPLY_PROMPT,
+].join('\n')
+
+// 「세션 끝내기」 는 「오늘 마무리」 와 달리 일을 이어 가지 않고 이 세션의 루프를 끈다.
+// 출력 형식과 종료 코드는 docs/data-schema.md 의 「세션 마무리 출력」 이 소유한다. 강제 종료는 사용자가 고른 뒤에만 한다
+export const WRAPUP_PROMPT = [
+  '이 세션을 끝내자.',
+  '1. 보드를 연 이 저장소에서 orch session wrapup 을 불러 줘. 처음에는 --force 를 붙이지 마.',
+  '2. 출력의 묶음(남은 일, 오류나 끊김 worker, 정리 결과, 루프 상태, 다른 Run 의 남은 일)을 대화에 짧게 한 번만 보고해 줘. 없음인 묶음은 한 줄로 모아 줘.',
+  '3. 루프 상태가 BUSY 면 남은 일이 끝나길 기다렸다 다시 부를지, --force 로 루프를 강제로 끌지 나에게 물어봐 줘. --force 는 내가 강제로 끄기를 고른 뒤에만 붙여 줘.',
+  '4. 루프 상태가 UNBOUND 나 FAILED 면 출력에 나온 이유를 알리고, 다시 부르기 전에 어떻게 할지 물어봐 줘.',
 ].join('\n')
 
 export const FEEDBACK_PROMPT = [
@@ -2767,6 +2777,16 @@ export function register(on) {
                   plain: true,
                   onPress: () => {
                     fillPrompt($, NIGHT_PROMPT)
+                  },
+                }),
+                // 루프 설정과 상관없이 늘 보인다. 루프가 없는 저장소에서는 명령이 끌 루프가 없다고 알리고 정리와 보고만 한다
+                Button({
+                  key: 'end-session',
+                  label: '세션 끝내기',
+                  hotkey: 'e',
+                  plain: true,
+                  onPress: () => {
+                    fillPrompt($, WRAPUP_PROMPT)
                   },
                 }),
                 ...(feedbackCount > 0
