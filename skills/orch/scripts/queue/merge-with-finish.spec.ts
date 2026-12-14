@@ -781,6 +781,21 @@ describe('merge-with-finish --run', { skip: !HAS_BASH && 'bash 가 필요하다'
     has(finish, '--run run_cli')
   })
 
+  test('--run=값 꼴로 준 마무리 인자나 정리 인자의 Run 이 있으면 finish.run 을 마무리 명령줄에 더하지 않는다', async (t) => {
+    const c = setup(t)
+    c.writeConfig({ finish: { run: 'run_cfg' } })
+    const r = await c.wrap(['--repo', c.tmp, '--no-sweep', '--finish-arg=--run=run_cli', '449'])
+    assert.equal(r.code, 0, both(r))
+    const finish = (await c.finishes(1))['449']
+    has(finish, '--run=run_cli')
+    lacks(finish, 'run_cfg')
+    c.reset()
+    c.writeConfig({ finish: { run: 'run_cfg' } })
+    const swept = await c.wrap(['--repo', c.tmp, '--sweep-arg', '--run=run_sweep', '449'])
+    assert.equal(swept.code, 0, both(swept))
+    lacks((await c.finishes(1))['449'], 'run_cfg')
+  })
+
   // 정리 인자의 Run 을 마무리에 넘기면 마무리가 스스로 읽는 finish.run 과 다른 Run 을 쓰게 되는 동작 변경이다
   test('정리 인자로만 준 Run 은 finish.run 이 있어도 마무리 명령줄에 넘기지 않는다', async (t) => {
     const c = setup(t)

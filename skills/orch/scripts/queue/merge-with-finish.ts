@@ -221,10 +221,17 @@ function sweepArgRun(queue: string[]): string | null {
 
 // 마무리 인자에 더할 Run. 명령줄 --run 이 먼저고, 마무리 인자와 정리 인자에 Run 이 없을 때만 설정의 finish.run 을 쓴다.
 // 그 값은 마무리가 스스로 읽는 값과 같아 동작이 바뀌지 않는다. 정리 인자로만 준 Run 은 넘기지 않는다(머리 주석의 --run)
+// `--run=값` 꼴도 Run 이 있는 것으로 본다. 마무리(parseArgs)와 정리는 그 꼴도 읽으므로 놓치면 설정 값이 뒤에 붙어 Run 이 바뀐다
 function finishRun(wrapper: Wrapper, queue: string[], configRun: string | null): string | null {
-  if (pairValue(wrapper.finishArg, '--run') !== null) return null
+  const sweep: string[] = []
+  for (let i = 0; i < queue.length - 1; i++) if (queue[i] === '--sweep-arg') sweep.push(queue[i + 1])
+  if (hasRun(wrapper.finishArg)) return null
   if (wrapper.run) return wrapper.run
-  return sweepArgRun(queue) === null ? configRun : null
+  return hasRun(sweep) ? null : configRun
+}
+
+function hasRun(args: readonly string[]): boolean {
+  return args.some((arg, i) => (arg === '--run' && i + 1 < args.length) || arg.startsWith('--run='))
 }
 
 // 설정 파일의 finish.run. 없거나 빈 문자열이면 null 이고, 문자열이 아니면 ConfigError 다(키 정의 표의 값 꼴)
