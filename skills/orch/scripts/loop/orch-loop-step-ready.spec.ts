@@ -1,21 +1,17 @@
-// 실제 틱과 보드 도구를 돌린다. 외부 CLI 와 시간만 격리한다.
+// 실제 틱과 보드 도구를 테스트 프로세스에서 돌린다(helpers/loop-tick.ts). 외부 CLI 와 시간만 격리한다.
+// git 은 메모리 가짜가, orca 는 fake.json 상태로 답하는 함수가 답한다. 프로세스를 띄우지 않는다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
-import { scriptServer } from '../../tests/fixtures/script-server.ts'
-import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
-import { writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
+import { memoryLoopRepo, tickCall } from '../../tests/helpers/loop-tick.ts'
 import { prsState, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
+import type { RunResult } from '../lib/proc.ts'
 
-// 실제로 띄우는 틱도 GitHub 메모리 모델을 읽는 루프 진입점(orch-loop-run.ts)이다
-const script = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
-const server = scriptServer(script)
-let spawnedOnce = false
 const NOW = new Date(2026, 10, 12, 12).getTime()
 const MIN = 60_000
 type Json = Record<string, any>
@@ -23,26 +19,28 @@ function setup(t: TestContext) {
   const root = tempDir('loop-step-ready-', t),
     repo = join(root, 'repo'),
     bin = join(root, 'bin')
-  loopRepo(repo)
+  const git = new MemoryGit()
+  memoryLoopRepo(git, repo)
   mkdirSync(bin)
   mkdirSync(join(repo, '.omc'), { recursive: true })
   mkdirSync(join(repo, '.orch/state'), { recursive: true })
   const state = join(root, 'fake.json'),
-    calls = join(root, 'calls.jsonl'),
-    clock = join(root, 'clock.mjs')
-  writeFileSync(clock, 'Date.now = () => Number(process.env.TEST_NOW)\n')
-  writeFileSync(join(bin, 'sweep.ts'), 'process.exitCode = 0\n')
-  const common = `const fs=require('node:fs'); const args=process.argv.slice(2); const st=JSON.parse(fs.readFileSync(${JSON.stringify(state)},'utf8')); const flag=n=>args[args.indexOf(n)+1]; `
-  writeNodeBin(
-    bin,
-    'orca',
-    common +
-      `fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify(args)+'\\n'); const reply=result=>fs.writeSync(1,JSON.stringify({ok:true,result}));
-if(args[1]==='send'){ if((st.sendFail && flag('--subject').startsWith('STEP-READY')) || (st.limitFail && flag('--subject').startsWith('LIMIT-CHECK')))process.exit(1); reply({message:{id:'m'}}) }
-else if(args[1]==='worker-list'){ if(st.workerFail)process.exit(1); reply(st.rawWorkers || {workers:st.workers||[],page:{}}) }
-else if(args[0]==='terminal' && args[1]==='read') reply({terminal:{tail:st.screen?st.screen.split('\\n'):[]}})
-else reply({messages:[]});`,
-  )
+    calls = join(root, 'calls.jsonl')
+  // 가짜 orca. fake.json 의 상태로 답하고 받은 인자를 calls.jsonl 에 적는다
+  const orca = (args: string[]): RunResult => {
+    appendFileSync(calls, JSON.stringify(args) + '\n')
+    const st = JSON.parse(readFileSync(state, 'utf8')) as Json
+    const flag = (n: string) => args[args.indexOf(n) + 1]
+    const failed: RunResult = { code: 1, stdout: '', stderr: '', timedOut: false }
+    const reply = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '', timedOut: false })
+    if (args[1] === 'send') {
+      if ((st.sendFail && flag('--subject').startsWith('STEP-READY')) || (st.limitFail && flag('--subject').startsWith('LIMIT-CHECK'))) return failed
+      return reply({ message: { id: 'm' } })
+    }
+    if (args[1] === 'worker-list') return st.workerFail ? failed : reply(st.rawWorkers || { workers: st.workers || [], page: {} })
+    if (args[0] === 'terminal' && args[1] === 'read') return reply({ terminal: { tail: st.screen ? st.screen.split('\n') : [] } })
+    return reply({ messages: [] })
+  }
   let config: Json = { pipeline: { idle_min: 0, idle_exited: false, authors: ['me'] } }
   const configure = (extra: Json = {}) => {
     config = { ...config, ...extra }
@@ -67,7 +65,7 @@ else reply({messages:[]});`,
   }
   fake({})
   let tickNumber = 0
-  const tick = (now = NOW, expected = 0, target = repo) => {
+  const tick = async (now = NOW, expected = 0, target = repo) => {
     const args = ['--repo', target, '--run', 'R', '--tick', '--tick-number', String(++tickNumber)]
     const tickEnv = {
       ...process.env,
@@ -81,20 +79,9 @@ else reply({messages:[]});`,
       BOARD_SYNC: '',
       CLEANUP_SWEEP: join(bin, 'sweep.ts'),
       ORCH_OUTPUT: '',
-      TEST_NOW: String(now),
     }
-    // 파일의 첫 틱만 실제 진입점과 시계 preload 로 띄워 진입점 계약을 본다. 나머지는 서버에서 같은 시계로 돈다
-    const done =
-      !spawnedOnce && (spawnedOnce = true)
-        ? (({ status, stdout, stderr }) => ({ code: status, stdout, stderr }))(
-            spawnSync(process.execPath, [script, ...args], {
-              cwd: target,
-              encoding: 'utf8',
-              env: { ...tickEnv, NODE_OPTIONS: `--import=${pathToFileURL(clock).href}` },
-              timeout: 30_000,
-            }),
-          )
-        : server.call(args, { env: tickEnv, cwd: target, now, timeoutMs: 30_000 })
+    const done = await tickCall(git, args, { env: tickEnv, cwd: target, now, orca })
+    assert.deepEqual(done.spawned, [], '틱이 프로세스를 띄우려 했다')
     assert.equal(done.code, expected, done.stderr + done.stdout)
     if (expected !== 0) return { ...done, result: null }
     const line = done.stdout.split('\n').find((line) => line.startsWith('{"tick_at":'))
@@ -125,7 +112,7 @@ else reply({messages:[]});`,
   })
   const launch = (text = '2. [auto] 다음', extra: Json = {}) =>
     writeFileSync(join(repo, '.orch/state/step-launches.jsonl'), JSON.stringify({ item: 'a', step: text, dispatch: 'd', branch: 'feat/a', ...extra }) + '\n')
-  return { root, repo, calls, config: configure, put, fake, tick, sent, records, item, launch }
+  return { root, repo, git, calls, config: configure, put, fake, tick, sent, records, item, launch }
 }
 // 바로 보낸 알림 가운데 제목이 kind 로 시작하는 것
 const direct = (c: { calls: string }, kind: string) =>
@@ -170,10 +157,10 @@ const pr = (extra: Json = {}) => ({
   ...extra,
 })
 
-test('idle_min=0 에서 알림을 바로 보내고 재시작·꼬리표 변경·worker 실행 뒤에도 중복을 막는다', (t) => {
+test('idle_min=0 에서 알림을 바로 보내고 재시작·꼬리표 변경·worker 실행 뒤에도 중복을 막는다', async (t) => {
   const c = setup(t)
   c.put([c.item()])
-  c.tick()
+  await c.tick()
   assert.equal(c.sent().length, 1)
   const args = c.sent()[0],
     value = (flag: string) => args[args.indexOf(flag) + 1]
@@ -181,36 +168,36 @@ test('idle_min=0 에서 알림을 바로 보내고 재시작·꼬리표 변경·
   assert.equal(value('--subject'), 'STEP-READY a auto 2. [auto] 다음')
   assert.equal(value('--body'), 'a auto 2. [auto] 다음')
   assert.deepEqual(JSON.parse(value('--payload')), { source: 'orch-loop', kind: 'STEP-READY', pr: null, repo: c.repo })
-  c.tick()
+  await c.tick()
   c.put([c.item('2. [auto] 다음 (#700 merge)')])
-  c.tick()
+  await c.tick()
   c.fake({ workers: [worker()] })
   c.put([c.item(undefined, { worktree: 'a' })])
-  c.tick()
+  await c.tick()
   c.fake({})
-  c.tick()
+  await c.tick()
   assert.equal(c.sent().length, 1)
   c.put([c.item('2. [auto] 바뀐 일')])
-  c.tick()
+  await c.tick()
   assert.equal(c.sent().length, 2)
   c.put([c.item(undefined, { status: 'done' })])
-  c.tick()
+  await c.tick()
   assert.deepEqual(c.records(), {})
 })
 
-test('여러 저장소의 루프가 같은 보드를 보면 같은 단계는 한 번만 알리고, 보드의 기록이 없으면 저장소의 옛 기록을 이어받는다', (t) => {
+test('여러 저장소의 루프가 같은 보드를 보면 같은 단계는 한 번만 알리고, 보드의 기록이 없으면 저장소의 옛 기록을 이어받는다', async (t) => {
   const c = setup(t)
   const other = join(c.root, 'other')
-  loopRepo(other)
+  memoryLoopRepo(c.git, other)
   mkdirSync(join(other, '.orch/state'), { recursive: true })
   writeFileSync(join(other, '.orch/config.json'), JSON.stringify({ pipeline: { idle_min: 0, idle_exited: false, authors: ['me'] }, finish: { board: join(c.repo, '.omc/board.json') } }))
   // 옛 기록: 이 저장소는 이미 알렸다. 보드 기록으로 이어받아 다시 알리지 않는다
   writeFileSync(join(c.repo, '.orch/state/step-ready.json'), JSON.stringify({ notices: { a: { step: '2. [ask] 결정', mark: 'ask', at: NOW - MIN, again: null } } }))
   c.put([c.item('2. [ask] 결정'), c.item('2. [ask] 결정', { id: 'b' })])
-  c.tick()
-  c.tick(NOW, 0, other)
-  c.tick(NOW + MIN)
-  c.tick(NOW + MIN, 0, other)
+  await c.tick()
+  await c.tick(NOW, 0, other)
+  await c.tick(NOW + MIN)
+  await c.tick(NOW + MIN, 0, other)
   assert.deepEqual(
     c.sent().map((args) => args[args.indexOf('--subject') + 1]),
     ['STEP-READY b ask 2. [ask] 결정'],
@@ -218,7 +205,7 @@ test('여러 저장소의 루프가 같은 보드를 보면 같은 단계는 한
   assert.deepEqual(Object.keys(c.records()).sort(), ['a', 'b'])
 })
 
-test('auto 는 worker·PR·조회 실패 때 보류하고 ask 는 바로 알린다', (t) => {
+test('auto 는 worker·PR·조회 실패 때 보류하고 ask 는 바로 알린다', async (t) => {
   const c = setup(t)
   for (const fake of [
     { workers: [worker({ resource: { worktreeId: `repo::${c.repo}`, ownershipState: 'owned' } })] },
@@ -231,38 +218,38 @@ test('auto 는 worker·PR·조회 실패 때 보류하고 ask 는 바로 알린�
   ]) {
     c.put([c.item(undefined, { worktree: 'repo', branch: 'main' })])
     c.fake(fake)
-    c.tick()
+    await c.tick()
     assert.equal(c.sent().length, 0)
   }
   c.put([c.item('2. [ask] 결정', { pr: 7, branch: 'feat/a' })])
   c.fake({ prs: [pr()], workers: [worker()] })
-  c.tick()
+  await c.tick()
   assert.equal(c.sent().length, 1)
   c.put([c.item('2. [ask] 다른 결정')])
   c.fake({ workerFail: true, prFail: true })
-  c.tick()
+  await c.tick()
   assert.equal(c.sent().length, 2)
 })
 
-test('실패 전송을 기록하지 않아 다음 틱에 재시도하고 목록 실패 때 기존 기록은 유지한다', (t) => {
+test('실패 전송을 기록하지 않아 다음 틱에 재시도하고 목록 실패 때 기존 기록은 유지한다', async (t) => {
   const c = setup(t)
   c.put([c.item()])
   c.fake({ sendFail: true })
-  c.tick()
+  await c.tick()
   assert.deepEqual(c.records(), {})
   c.fake({})
-  c.tick()
+  await c.tick()
   const before = c.records()
   assert.ok(before.a)
   c.fake({ workerFail: true })
-  c.tick()
+  await c.tick()
   assert.deepEqual(c.records(), before)
   c.fake({})
-  c.tick()
+  await c.tick()
   assert.equal(c.sent().length, 2) // 실패 요청과 성공 요청
 })
 
-test('지난 시각 wait 는 같은 틱에 끝나고 다음 auto 를 알리며 열린 auto 가 있으면 doing 이 된다', (t) => {
+test('지난 시각 wait 는 같은 틱에 끝나고 다음 auto 를 알리며 열린 auto 가 있으면 doing 이 된다', async (t) => {
   const c = setup(t)
   c.put([
     c.item(undefined, {
@@ -273,62 +260,62 @@ test('지난 시각 wait 는 같은 틱에 끝나고 다음 auto 를 알리며 �
       ],
     }),
   ])
-  c.tick()
+  await c.tick()
   const item = JSON.parse(readFileSync(join(c.repo, '.omc/board.json'), 'utf8')).items[0]
   assert.equal(item.details[0].done, true)
   assert.equal(item.status, 'doing')
   assert.equal(c.sent().length, 1)
 })
 
-test('false 면 알림을 끄고 시각 wait 는 끝낸다. 잘못된 설정은 시작을 거절한다', (t) => {
+test('false 면 알림을 끄고 시각 wait 는 끝낸다. 잘못된 설정은 시작을 거절한다', async (t) => {
   const c = setup(t)
   c.config({ board: { auto_advance: false } })
   c.put([c.item(undefined, { status: 'wait', details: ['1. [wait: 2020-01-01 00:00] 시간', '2. [auto] 다음'] })])
-  c.tick()
+  await c.tick()
   assert.equal(c.sent().length, 0)
   assert.equal(JSON.parse(readFileSync(join(c.repo, '.omc/board.json'), 'utf8')).items[0].details[0].done, true)
   c.config({ board: { auto_advance: 'no' } })
-  assert.match(c.tick(NOW, 2).stderr, /board.auto_advance/)
+  assert.match((await c.tick(NOW, 2)).stderr, /board.auto_advance/)
 })
 
-test('한도 알림의 최초 전이 시각을 기록하고 30분 뒤 미실행 auto 만 한 번 더 알린다', (t) => {
+test('한도 알림의 최초 전이 시각을 기록하고 30분 뒤 미실행 auto 만 한 번 더 알린다', async (t) => {
   const c = setup(t)
   c.put([c.item()])
-  c.tick()
+  await c.tick()
   const screen = `• 작업 중\nYou've hit your usage limit\n› Ask Codex to do anything\n  ? for shortcuts`
   c.fake({ workers: [worker()], screen })
-  c.tick(NOW + MIN)
+  await c.tick(NOW + MIN)
   const limited = join(c.root, 'machine/worker-limited.json')
   assert.ok(existsSync(limited), 'WORKER-LIMITED 시각 기록 없음')
   const at = JSON.parse(readFileSync(limited, 'utf8')).at
   assert.equal(at, NOW + MIN)
-  c.tick(NOW + 2 * MIN)
+  await c.tick(NOW + 2 * MIN)
   assert.equal(JSON.parse(readFileSync(limited, 'utf8')).at, at)
   c.fake({})
-  c.tick(at + 30 * MIN - 1)
+  await c.tick(at + 30 * MIN - 1)
   assert.equal(c.sent().length, 1)
-  c.tick(at + 30 * MIN)
+  await c.tick(at + 30 * MIN)
   assert.equal(c.sent().length, 2)
-  c.tick(at + 31 * MIN)
+  await c.tick(at + 31 * MIN)
   assert.equal(c.sent().length, 2)
 })
 
-test('실행한 auto 는 연결 필드가 빈 wait 항목이어도 worker 가 끝난 뒤 30분에 멈춤을 알린다', (t) => {
+test('실행한 auto 는 연결 필드가 빈 wait 항목이어도 worker 가 끝난 뒤 30분에 멈춤을 알린다', async (t) => {
   const c = setup(t)
   c.config({ pipeline: { idle_min: 30, idle_exited: false, authors: ['me'] } })
   c.put([c.item(undefined, { status: 'wait' })])
   c.launch()
   c.fake({ workers: [worker()] })
-  c.tick()
+  await c.tick()
   c.fake({})
-  c.tick(NOW + MIN)
-  const later = c.tick(NOW + 31 * MIN)
+  await c.tick(NOW + MIN)
+  const later = await c.tick(NOW + 31 * MIN)
   assert.match(later.stdout, /STAGE-STALLED a - 30분 2\. \[auto\] 다음/)
-  const again = c.tick(NOW + 61 * MIN)
+  const again = await c.tick(NOW + 61 * MIN)
   assert.doesNotMatch(again.stdout, /STAGE-STALLED a /)
 })
 
-test('번호 없는 참고 줄 앞에서도 wait 는 깨우지 않고 false 의 auto·ask 는 표시 줄의 멈춤을 알린다', (t) => {
+test('번호 없는 참고 줄 앞에서도 wait 는 깨우지 않고 false 의 auto·ask 는 표시 줄의 멈춤을 알린다', async (t) => {
   const c = setup(t)
   c.config({ board: { auto_advance: false }, pipeline: { idle_min: 30, idle_exited: false, authors: ['me'] } })
   c.put(
@@ -339,8 +326,8 @@ test('번호 없는 참고 줄 앞에서도 wait 는 깨우지 않고 false 의 
       }),
     ),
   )
-  c.tick()
-  const later = c.tick(NOW + 30 * MIN)
+  await c.tick()
+  const later = await c.tick(NOW + 30 * MIN)
   for (const format of ['string', 'object']) {
     assert.match(later.stdout, new RegExp(`STAGE-STALLED auto-${format} gone 30분 1\\. \\[auto\\] 다음`))
     assert.match(later.stdout, new RegExp(`STAGE-STALLED ask-${format} gone 30분 1\\. \\[ask\\] 다음`))
@@ -350,34 +337,34 @@ test('번호 없는 참고 줄 앞에서도 wait 는 깨우지 않고 false 의 
   assert.equal(c.sent().length, 0)
 })
 
-test('한도 확인은 보드 설정 없이 제공자를 읽어 한 시간 뒤 보내고 새 틱 프로세스에서도 중복하지 않는다', (t) => {
+test('한도 확인은 보드 설정 없이 제공자를 읽어 한 시간 뒤 보내고 새 틱 프로세스에서도 중복하지 않는다', async (t) => {
   const c = setup(t)
   c.config({ board: { auto_advance: false } })
   c.fake({ workers: [worker({ projection: { provider: { id: 'claude' } } })], screen: "You've hit your usage limit" })
-  c.tick()
+  await c.tick()
   c.fake({})
   const notices = () => limitChecks(c)
-  c.tick(NOW + 60 * MIN - 1)
+  await c.tick(NOW + 60 * MIN - 1)
   assert.equal(notices().length, 0)
-  c.tick(NOW + 60 * MIN)
+  await c.tick(NOW + 60 * MIN)
   assert.equal(notices().length, 1)
   assert.equal(direct(c, 'LIMIT-CHECK').length, 0, '한도 확인은 코디네이터를 깨우지 않고 DIGEST 로 모은다')
   assert.match(notices()[0], /claude:.*새로 띄우는 일부터 모델 표의 후보로 돌아온다/)
   assert.match(notices()[0], /24시간.*자동으로 끝난다/)
-  c.tick(NOW + 61 * MIN)
+  await c.tick(NOW + 61 * MIN)
   assert.equal(notices().length, 1)
-  c.tick(NOW + 120 * MIN)
+  await c.tick(NOW + 120 * MIN)
   assert.equal(notices().length, 2)
   assert.ok(direct(c, 'DIGEST').every((args) => args[args.indexOf('--to') + 1] === 'run:R'))
 })
 
-test('Grok worker 가 주간 한도 화면에서 멈추면 한 시간 뒤 grok 한도 확인을 보낸다', (t) => {
+test('Grok worker 가 주간 한도 화면에서 멈추면 한 시간 뒤 grok 한도 확인을 보낸다', async (t) => {
   const c = setup(t)
   c.config({ board: { auto_advance: false } })
   c.fake({ workers: [worker({ projection: { provider: { id: 'grok' } } })], screen: 'You hit your weekly limit' })
-  c.tick()
+  await c.tick()
   c.fake({})
-  c.tick(NOW + 60 * MIN)
+  await c.tick(NOW + 60 * MIN)
   const notices = limitChecks(c)
   assert.equal(notices.length, 1)
   assert.match(notices[0], /^grok:/)
@@ -391,10 +378,10 @@ test('Grok worker 가 주간 한도 화면에서 멈추면 한 시간 뒤 grok �
   assert.doesNotMatch(limited[0][limited[0].indexOf('--body') + 1], /worker resume/)
 })
 
-test('한도 확인 전송이 실패해도 같은 틱의 다음 단계 알림을 보내고 확인 알림은 재시도한다', (t) => {
+test('한도 확인 전송이 실패해도 같은 틱의 다음 단계 알림을 보내고 확인 알림은 재시도한다', async (t) => {
   const c = setup(t)
   c.fake({ workers: [worker({ projection: { provider: { id: 'claude' } } })], screen: "You've hit your usage limit" })
-  c.tick()
+  await c.tick()
   const file = join(c.root, 'machine/worker-limited.json')
   // 질문 확인이 이 dispatch 의 Orca 한도 경보를 질문에서 빼도록 dispatch 를 함께 적는다
   assert.deepEqual(
@@ -405,43 +392,43 @@ test('한도 확인 전송이 실패해도 같은 틱의 다음 단계 알림을
   const digest = join(c.repo, '.orch/state/notice-digest/R.json')
   mkdirSync(join(digest, 'blocked'), { recursive: true })
   c.put([c.item()])
-  c.tick(NOW + 60 * MIN)
+  await c.tick(NOW + 60 * MIN)
   assert.equal(c.sent().length, 1)
   assert.equal(
     Object.values(JSON.parse(readFileSync(file, 'utf8')).checks).some((row: any) => row.checkedAt),
     false,
   )
   rmSync(digest, { recursive: true })
-  c.tick(NOW + 61 * MIN)
+  await c.tick(NOW + 61 * MIN)
   assert.equal(
     Object.values(JSON.parse(readFileSync(file, 'utf8')).checks).some((row: any) => row.checkedAt),
     true,
   )
 })
 
-test('이미 한도를 알린 worker 도 한도 화면이면 dispatch 가 없는 옛 기록에 dispatch 를 보충한다', (t) => {
+test('이미 한도를 알린 worker 도 한도 화면이면 dispatch 가 없는 옛 기록에 dispatch 를 보충한다', async (t) => {
   const c = setup(t)
   c.fake({ workers: [worker({ projection: { provider: { id: 'claude' } } })], screen: "You've hit your usage limit" })
-  c.tick()
+  await c.tick()
   const file = join(c.root, 'machine/worker-limited.json')
   const legacy = JSON.parse(readFileSync(file, 'utf8'))
   for (const row of Object.values(legacy.checks) as any[]) delete row.dispatches
   writeFileSync(file, JSON.stringify(legacy))
-  c.tick()
+  await c.tick()
   assert.deepEqual(
     Object.values(JSON.parse(readFileSync(file, 'utf8')).checks).map((row: any) => row.dispatches),
     [['d']],
   )
 })
 
-test('머신 기록 쓰기가 실패해도 성공한 사용 한도 알림을 다음 틱에 중복 전송하지 않는다', (t) => {
+test('머신 기록 쓰기가 실패해도 성공한 사용 한도 알림을 다음 틱에 중복 전송하지 않는다', async (t) => {
   const c = setup(t)
   writeFileSync(join(c.root, 'machine'), 'not-a-directory')
   c.fake({ workers: [worker({ projection: { provider: { id: 'claude' } } })], screen: "You've hit your usage limit" })
-  const first = c.tick()
+  const first = await c.tick()
   assert.equal(first.result.stalls.d.limitedNotified, true)
   assert.match(first.stdout, /사용 한도 확인 기록을 쓰지 못했다/)
-  c.tick()
+  await c.tick()
   const sent = readFileSync(c.calls, 'utf8')
     .trim()
     .split('\n')
@@ -450,7 +437,7 @@ test('머신 기록 쓰기가 실패해도 성공한 사용 한도 알림을 다
   assert.equal(sent.length, 1)
 })
 
-test('PR 줄이 있는 항목은 틱이 열린 PR 의 상태를 줄에 적고, 차례가 된 줄과 표에서 빠져 남은 줄을 코디네이터에게 한 번씩 알린다', (t) => {
+test('PR 줄이 있는 항목은 틱이 열린 PR 의 상태를 줄에 적고, 차례가 된 줄과 표에서 빠져 남은 줄을 코디네이터에게 한 번씩 알린다', async (t) => {
   const c = setup(t)
   const row = (id: string, number: number | null, name: string, extra: Json = {}) => ({ id, number, name, requirements: [], after: [], status: '계획 전', prs: [], ...extra })
   c.put([
@@ -472,7 +459,7 @@ test('PR 줄이 있는 항목은 틱이 열린 PR 의 상태를 줄에 적고, �
   t.after(() => {
     delete process.env.THREADS_CMD
   })
-  const first = c.tick()
+  const first = await c.tick()
   const subjects = () =>
     readFileSync(c.calls, 'utf8')
       .trim()
@@ -499,7 +486,7 @@ test('PR 줄이 있는 항목은 틱이 열린 PR 의 상태를 줄에 적고, �
   )
   // 같은 상태의 다음 틱은 보드를 다시 쓰지 않고 알림도 다시 보내지 않는다
   const count = subjects().length
-  const second = c.tick()
+  const second = await c.tick()
   assert.equal(subjects().length, count)
   assert.doesNotMatch(second.stdout + second.stderr, /BOARD-PR-ROW-SYNC/)
 })

@@ -13,7 +13,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export type Step = { cwd: string; git: string[]; stderr?: boolean; note: string } | { write: string; text: string } | { rm: string }
+// env 는 그 단계에만 더하는 환경 변수다(커밋 시각 GIT_COMMITTER_DATE 처럼). 대조할 때도 가짜에 같은 값을 준다
+export type Step = { cwd: string; git: string[]; stderr?: boolean; note: string; env?: Record<string, string> } | { write: string; text: string } | { rm: string }
 export type Recorded = Step & { expect?: { code: number; stdout: string; stderr?: string } }
 
 const OUT = fileURLToPath(new URL('../../modules/testkit/tests/git-memory-contract.json', import.meta.url))
@@ -22,6 +23,7 @@ const GITCONFIG = fileURLToPath(new URL('../../modules/testkit/gitconfig', impor
 // 넘기기와 중계 흐름이 부르는 꼴을 그대로 적는다. cwd 와 경로는 임시 폴더(<root>) 기준이다
 const g = (cwd: string, note: string, ...args: string[]): Step => ({ cwd, git: args, note })
 const gErr = (cwd: string, note: string, ...args: string[]): Step => ({ cwd, git: args, note, stderr: true })
+const gAt = (cwd: string, note: string, date: string, ...args: string[]): Step => ({ cwd, git: args, note, env: { GIT_COMMITTER_DATE: date } })
 export const STEPS: Step[] = [
   g('.', 'bare 저장소를 만든다', 'init', '-q', '--bare', '-b', 'main', 'origin.git'),
   g('.', '보내는 맥 저장소를 만든다', 'init', '-q', '-b', 'main', 'a'),
@@ -220,6 +222,40 @@ export const STEPS: Step[] = [
   g('c', '사라진 워크트리 표시', 'worktree', 'list', '--porcelain'),
   gErr('c', '사라진 워크트리를 정리한다', 'worktree', 'prune', '-v'),
   gErr('c', '없는 폴더에서 부른다', '-C', '<root>/none', 'status', '--porcelain'),
+  // 상주 루프의 최신화와 멈춤 확인이 부르는 꼴(loop/steps/refresh.ts, lib/advance/movement.ts)
+  g('.', '합쳐 볼 bare 저장소', 'init', '-q', '--bare', '-b', 'main', 'm.git'),
+  g('.', '합쳐 볼 저장소', 'init', '-q', '-b', 'main', 'm'),
+  g('m', '원격을 더한다', 'remote', 'add', 'origin', '<root>/m.git'),
+  { write: 'm/v.txt', text: '1\n2\n3\n' },
+  { write: 'm/a.txt', text: 'a\n' },
+  g('m', '첫 파일들', 'add', '-A'),
+  gAt('m', '시각을 정한 커밋', '2026-01-02T03:04:05Z', 'commit', '-q', '-m', 'base'),
+  g('m', '커밋 시각(초)', 'log', '-1', '--format=%ct'),
+  g('m', 'main 을 올린다', 'push', '-q', 'origin', 'HEAD:refs/heads/main'),
+  g('m', '왼쪽 브랜치', 'checkout', '-q', '-b', 'left', 'main'),
+  { write: 'm/v.txt', text: '1a\n2\n3\n' },
+  g('m', '왼쪽 스테이징', 'add', '-A'),
+  g('m', '왼쪽 커밋', 'commit', '-q', '-m', 'left'),
+  g('m', '오른쪽 브랜치', 'checkout', '-q', '-b', 'right', 'main'),
+  { write: 'm/v.txt', text: '1\n2\n3c\n' },
+  { write: 'm/b.txt', text: 'b\n' },
+  g('m', '오른쪽 스테이징', 'add', '-A'),
+  g('m', '오른쪽 커밋', 'commit', '-q', '-m', 'right'),
+  g('m', '부딪는 브랜치', 'checkout', '-q', '-b', 'clash', 'main'),
+  { write: 'm/v.txt', text: '1b\n2\n3\n' },
+  g('m', '부딪는 스테이징', 'add', '-A'),
+  g('m', '부딪는 커밋', 'commit', '-q', '-m', 'clash'),
+  g('m', '떨어진 줄을 바꾼 두 브랜치를 합쳐 본다', 'merge-tree', '--write-tree', '--name-only', '--no-messages', 'left', 'right'),
+  g('m', '같은 줄을 바꾼 두 브랜치를 합쳐 본다', 'merge-tree', '--write-tree', '--name-only', '--no-messages', 'left', 'clash'),
+  g('m', '이미 담은 쪽을 합쳐 본다', 'merge-tree', '--write-tree', '--name-only', '--no-messages', 'left', 'main'),
+  g('m', '두 커밋 사이에 바뀐 파일', 'diff', '--name-only', '--no-renames', 'main', 'right'),
+  g('m', '바뀐 것 없는 두 커밋', 'diff', '--name-only', '--no-renames', 'main', 'main'),
+  g('.', '받을 저장소', 'clone', '-q', '<root>/m.git', 'm2'),
+  g('m', '왼쪽을 main 으로 올린다', 'push', '-q', 'origin', 'left:refs/heads/main'),
+  g('m2', '앞으로 당겨 받는다', 'pull', '-q', 'origin', 'main'),
+  g('m2', '받은 뒤 끝 커밋', 'log', '-1', '--format=%s'),
+  g('m2', '받은 파일', 'show', 'HEAD:v.txt'),
+  g('m2', '받을 것이 없다', 'pull', '-q', 'origin', 'main'),
 ]
 
 // 기록과 대조가 함께 쓰는 정규화. 테스트도 이 함수를 쓴다
@@ -263,7 +299,7 @@ function record(): Recorded[] {
         rmSync(join(root, step.rm), { recursive: true })
         return step
       }
-      const done = spawnSync('git', expandArgs(step.git, root), { cwd: join(root, step.cwd), env, encoding: 'utf8' })
+      const done = spawnSync('git', expandArgs(step.git, root), { cwd: join(root, step.cwd), env: { ...env, ...step.env }, encoding: 'utf8' })
       const expect = { code: done.status ?? 1, stdout: norm(done.stdout), ...(step.stderr ? { stderr: norm(done.stderr) } : {}) }
       return { ...step, expect }
     })
