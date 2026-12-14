@@ -5,56 +5,30 @@
 // 포트 호출은 한 줄에 하나씩 `<메서드> <인자>`(github-memory.ts 의 portCallLine)로 FAKE_LOG 에 적는다. 끝나면 바뀐 가짜 상태를 FAKE_STATE 에 되돌려 쓴다.
 // 포트를 거치지 않은 gh 호출은 argv 를 FAKE_GH_CALLS 에 적고 종료 코드 97 로 끝난다. 테스트는 그 파일이 비었는지 본다.
 import * as fs from 'node:fs'
-import { createRequire } from 'node:module'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ghPort } from '../../scripts/lib/github/gh-port.ts'
 import { withGitHub } from '../../scripts/lib/github/port.ts'
 import { main, onSignal } from '../../scripts/queue/merge_queue.ts'
-import { runProcess } from '../../scripts/lib/proc.ts'
-import type { RunOptions, RunResult } from '../../scripts/lib/proc.ts'
-import { FAKE_GIT } from './merge-queue-fakes.ts'
+import { currentRunner } from '../../scripts/lib/proc.ts'
+import type { RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
+import { runBody } from './node-body.ts'
+import { FAKE_GIT } from './queue-fake-git.ts'
 import { resetEntry } from './entry-reset.ts'
 import { fakeStateFromMemory, memoryFromFakeState, portCallLine } from './github-memory.ts'
 import type { FakeStateGitHub } from './github-memory.ts'
 
-const require = createRequire(import.meta.url)
-const gitBody = new Function('require', 'process', FAKE_GIT)
-
-// 가짜 git 은 실행 파일과 같은 본문에 argv, 환경, 출력, 종료 경계만 제공한다. 상태 파일은 실제로 쓴다.
-// gh 는 띄우지 않는다. 포트를 거치지 않은 gh 호출이라 종료 코드 97 로 끝낸다
-export function statefulRun(fakeGit: boolean) {
+// 가짜 git 은 실행 파일과 같은 본문을 이 프로세스에서 돌린다(fixtures/node-body.ts). 상태 파일은 실제로 쓴다.
+// gh 는 띄우지 않는다. 포트를 거치지 않은 gh 호출이라 종료 코드 97 로 끝낸다.
+// 그 밖의 명령은 만들 때의 바깥 실행 함수(proc.ts 의 currentRunner)로 넘긴다. 직접 실행이면 실제 명령이고,
+// 테스트가 in-process.ts 로 부르면 그 테스트의 가짜다. main 이 이 함수를 withRun 으로 다시 걸기 전에 받아 둔다
+export function statefulRun(fakeGit: boolean, fallback: Runner = currentRunner()) {
   return (argv: string[], opts: RunOptions = {}): RunResult => {
     const command = basename(argv[0])
     if (command === 'gh') return { code: 97, stdout: '', stderr: `머지 큐 실행기는 gh 를 띄우지 않는다: ${argv.slice(1).join(' ')}\n`, timedOut: false }
-    if (!(command === 'git' && fakeGit)) return runProcess(argv, opts)
-    let stdout = ''
-    let stderr = ''
-    let code = 0
-    const exited = Symbol('fake-exit')
-    const fakeFs = {
-      ...fs,
-      writeSync(fd: number, data: string | Uint8Array) {
-        const text = typeof data === 'string' ? data : Buffer.from(data).toString()
-        if (fd === 1) stdout += text
-        else if (fd === 2) stderr += text
-        else throw new Error(`가짜 출력 파일 번호: ${fd}`)
-        return Buffer.byteLength(text)
-      },
-    }
-    try {
-      gitBody((name: string) => name === 'node:fs' ? fakeFs : require(name), {
-        argv: [process.execPath, argv[0], ...argv.slice(1)],
-        env: { ...process.env, ...opts.env },
-        exit(status = 0) { code = status; throw exited },
-      })
-    } catch (error) {
-      if (error !== exited) {
-        code = 1
-        stderr += `${error instanceof Error ? error.stack ?? error.message : String(error)}\n`
-      }
-    }
-    return { code, stdout, stderr, timedOut: false }
+    if (!(command === 'git' && fakeGit)) return fallback(argv, opts)
+    // 가짜 호출의 cwd, input, timeoutMs 는 쓰지 않는다. env 는 지금 환경 위에 덮는다
+    return runBody(FAKE_GIT, argv, { env: opts.env })
   }
 }
 

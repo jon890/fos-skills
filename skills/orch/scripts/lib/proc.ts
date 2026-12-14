@@ -246,6 +246,12 @@ export function launchDetached(argv: string[], cwd: string, fd: number): Promise
   })
 }
 
+// 지금 흐름의 run 이 부를 실행 함수다. withRun 으로 넣은 것이 없으면 runProcess 다.
+// 테스트 실행기가 자기 가짜 위에 바깥 주입을 그대로 이어 쓸 때, 안쪽 withRun 에 들어가기 전에 받아 둔다
+export function currentRunner(): Runner {
+  return runners.getStore() ?? runProcess
+}
+
 export function run(argv: string[], given: RunOptions = {}): RunResult {
   const opts = withCwd(given)
   const timeoutMs = deadlineTimeout(opts)
