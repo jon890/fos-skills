@@ -196,7 +196,7 @@
 
 orch 의 값 판정은 `scripts/core/`, 외부 조회와 기록은 `scripts/lib/` 와 명령 파일이 맡는다.
 core 는 core 안의 상대 모듈, 허용한 내장 모듈과 `config-schema.ts` 의 `zod` 만 가져온다. 기존 lib 경로는 호환 재수출로 남는다.
-[ADR-028](adr/028-orch-core-layer.md)이 선택 이유를, [경계 검사](../skills/orch/tests/core-boundary.spec.ts)가 허용 의존과 외부 상태 접근 금지를 소유한다.
+[ADR-028](adr/028-orch-core-layer.md)이 선택 이유를, [경계 검사](../skills/orch/tests/structure/core-boundary.spec.ts)가 허용 의존과 외부 상태 접근 금지를 소유한다.
 
 ```
 skills/orch/scripts/<명령 묶음>/  사용자 명령. 묶음과 스크립트 경로는 lib/commands.ts 가 정한다
@@ -205,8 +205,10 @@ skills/orch/scripts/core/         입력값을 받아 결과를 정하는 순수
 skills/orch/scripts/lib/          Git, GitHub, 파일, 프로세스 등 외부 상태를 다루는 공용 코드
 skills/orch/hooks/                Claude Code 실행 훅
 skills/orch/githooks/             worker 워크트리용 Git 훅
-skills/orch/tests/                테스트와 테스트 데이터
+skills/orch/tests/                구조 검사, 진입점 테스트, 도우미와 테스트 데이터
 ```
+
+스크립트 하나를 확인하는 테스트는 그 스크립트 옆에 `<이름>.spec.ts` 로 둔다. 자리 규칙은 [기여 안내](contributing.md)의 orch 테스트 자리 절이 소유한다.
 
 파일별 책임은 파일 맨 위 설명을 따른다. 옛 Python 출력과 호환되는 규칙은 [`lib/py.ts`](../skills/orch/scripts/lib/py.ts)에 있다.
 
@@ -235,7 +237,7 @@ skills/orch/tests/                테스트와 테스트 데이터
 
 - `lib/commands.ts`, `lib/install-record.ts`, `lib/config-reference-stamp.ts` 는 다른 버전의 실행기와 진입점이 이 경로로 찾으므로 맨 위에서 옮기지 않는다.
 - `approval-cmd/`, `guard/`, `multi-mac/` 는 훅과 `runtime-policy.json` 이, `board-queries/` 는 work-board 확장이 폴더 경로로 쓰므로 자리를 바꾸지 않는다.
-- 맨 위에 둘 파일 목록과 두 import 규칙은 [경계 검사](../skills/orch/tests/core-boundary.spec.ts)가 막는다. 나머지 하위 폴더끼리는 서로 import 해도 되고, 파일 단위 순환만 같은 검사가 막는다.
+- 맨 위에 둘 파일 목록과 두 import 규칙은 [경계 검사](../skills/orch/tests/structure/core-boundary.spec.ts)가 막는다. 나머지 하위 폴더끼리는 서로 import 해도 되고, 파일 단위 순환만 같은 검사가 막는다.
 - 이름이 명령 묶음 폴더와 같은 파일(`lib/board/board-events.ts`)은 문서에서 `lib/` 를 붙여 가리킨다.
 
 `skills/orch/scripts/` 의 명령은 외부 조회, 기록에 `lib/`, 값 판정에 `core/` 를 import 한다. core 는 실행 모듈을 import 하지 않는다. 명령끼리는 import 하지 않고 자식 프로세스로 부른다.

@@ -40,7 +40,7 @@ export function referenceStamp(given: string): { stamp: string; version: string 
   const version = pluginVersion(bundle)
   const hash = createHash('sha256').update(version)
   const core = join(scriptsDir, 'core')
-  const files = [...readdirSync(core).filter((name) => name.endsWith('.ts')).sort().map((name) => join(core, name)), join(scriptsDir, 'lib', 'setup', 'config-reference.ts')]
+  const files = [...readdirSync(core).filter((name) => name.endsWith('.ts') && !name.endsWith('.spec.ts')).sort().map((name) => join(core, name)), join(scriptsDir, 'lib', 'setup', 'config-reference.ts')]
   for (const file of files) {
     const stat = statSync(file)
     hash.update(`\n${file.slice(scriptsDir.length)}:${stat.size}:${stat.mtimeMs}`)

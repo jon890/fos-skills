@@ -8,7 +8,7 @@
 //   읽는 쪽이 조용히 무시하거나 뜻과 다르게 도는 값(0 이하의 대기 시간, Node 타이머 상한 초과)도 받지 않는다.
 //   모든 절(core/config-keys.ts 의 CONFIG_KEYS)은 fromKeys 로 키 정의 표의 값 꼴을 먼저 돌리고 엄격한 검사만 더한다.
 //   읽는 쪽도 같은 꼴(core/config-zone.ts 의 readKeys)로 읽으므로 받는 값이 어긋나지 않는다.
-//   표 밖에서 따로 거절하는 읽는 쪽(머지 큐 옵션 판정)만 skills/orch/tests/config-schema-readers.spec.ts 가 표본으로 본다.
+//   표 밖에서 따로 거절하는 읽는 쪽(머지 큐 옵션 판정)만 skills/orch/scripts/lib/config-schema-readers.spec.ts 가 표본으로 본다.
 //   그 절의 키, 설명, 기본값은 표가 갖는다(docs/features/config-zone/design.md 「검사표와의 관계」).
 //
 // 내보내는 것
@@ -24,7 +24,7 @@
 //
 // 거절 이유는 zod 의 한국어 로케일(z.locales.ko())을 파싱마다 넘겨 만든다. 전역 z.config 는 부르지 않는다.
 //
-// core 경계: core 안의 상대 모듈, node:path, node:crypto 와 이 파일의 zod 만 import 한다(skills/orch/tests/core-boundary.spec.ts).
+// core 경계: core 안의 상대 모듈, node:path, node:crypto 와 이 파일의 zod 만 import 한다(skills/orch/tests/structure/core-boundary.spec.ts).
 
 import * as z from 'zod'
 import { autoMergeConfig, LEGACY_REVIEW_KEYS, REVIEW_CONFIG_KEYS } from './auto-merge.ts'
@@ -120,7 +120,7 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
 //
 // 키마다 설명과 기본값을 검사와 함께 둔다. `orch config show --all` 과 참고 파일(lib/setup/config-reference.ts)이 이 값을 읽는다.
 // 기본값은 그 키를 읽는 core 모듈의 이름 붙은 상수를 쓴다. core 밖(lib, 명령)이 읽는 키는 core 경계 때문에 import 하지 못해
-// 값을 여기 적고, skills/orch/tests/config-defaults.spec.ts 가 읽는 쪽 상수와 인자 기본값에 맞는지 본다.
+// 값을 여기 적고, skills/orch/scripts/core/config-defaults.spec.ts 가 읽는 쪽 상수와 인자 기본값에 맞는지 본다.
 //   value     키를 생략했을 때 읽는 쪽이 쓰는 값
 //   none      기본 동작 자체가 없다. note 가 생략했을 때의 동작이다
 //   computed  저장소 정보나 실행 환경으로 정해진다. note 가 정하는 규칙이다

@@ -1,7 +1,7 @@
 // 상주 루프와 직접 건 큐가 같은 명령줄 판정을 쓴다.
 //   isQueueCommand: 명령줄에 `merge_queue.`, `merge-queue.sh`, `merge-with-finish.` 가 들면 머지 큐다.
 //     테스트 프로세스(`--test` 낱말이나 `*.test.ts`, `*.spec.ts` 같은 테스트 파일 경로가 든 명령줄)는 큐가 아니다.
-//     `node --test skills/orch/tests/merge-with-finish.spec.ts` 처럼 테스트 파일 이름에 큐 이름이 들어도 자동 머지를 막지 않게 하려는 것이다.
+//     `node --test skills/orch/scripts/queue/merge-with-finish.spec.ts` 처럼 테스트 파일 이름에 큐 이름이 들어도 자동 머지를 막지 않게 하려는 것이다.
 //   repoQueues: 머신의 프로세스 가운데 그 저장소의 머지 큐만 고른다. 아래 둘 가운데 하나면 그 저장소의 큐다.
 //     1. 명령줄의 `--repo <폴더>`(또는 `--repo=<폴더>`)가 절대경로이고 그 주 checkout(lib/git.ts 의 mainCheckout)이 저장소의 주 checkout 과 같다.
 //        폴더 이름에 공백이 있으면 뒤 낱말을 이어 붙여 있는 폴더를 찾는다. 상대경로는 그 프로세스의 작업 폴더를 알 수 없어 이 판정에 쓰지 않는다.

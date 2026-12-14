@@ -292,9 +292,9 @@ describe("select", { concurrency: true }, () => {
 
 describe("폴더를 훑는 검사 선택", () => {
   const runtime = "scripts/repo-checks/runtime-policy.spec.ts";
-  const core = "skills/orch/tests/core-boundary.spec.ts";
-  const steps = "skills/orch/tests/loop-steps.spec.ts";
-  const folders = "skills/orch/tests/script-folders.spec.ts";
+  const core = "skills/orch/tests/structure/core-boundary.spec.ts";
+  const steps = "skills/orch/tests/structure/loop-steps.spec.ts";
+  const folders = "skills/orch/tests/structure/script-folders.spec.ts";
   const wording = "scripts/team-export/exported-neutral-wording.spec.ts";
   const dependency = "skills/orch/tests/sample.spec.ts";
   const guard = "skills/machine-cleanup/tests/rm-guard.spec.ts";
@@ -328,8 +328,8 @@ describe("폴더를 훑는 검사 선택", () => {
       tests: available,
       read: (file) => available.includes(file) ? 'import "../scripts/core/sample.ts";' : "",
     });
-    assert.deepEqual(s.tests, [core, dependency]);
-    assert.deepEqual(s.directTests, [core, dependency]);
+    assert.deepEqual(s.tests, [dependency, core]);
+    assert.deepEqual(s.directTests, [dependency, core]);
   });
 });
 

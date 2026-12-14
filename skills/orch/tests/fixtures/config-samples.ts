@@ -1,6 +1,6 @@
 // 설정 키별 표본. good 은 검사표(core/config-schema.ts)가 받는 값이고, bad 는 그 키 경로나 그 아래에 value 문제를 내야 하는 값이다.
-// core-config-schema.spec.ts 가 검사표의 판정을, config-schema-readers.spec.ts 가 표 밖에서 따로 거절하는 읽는 쪽(머지 큐 옵션 판정)이 good 값을 받는지를 본다.
-// 키를 더하면 표본도 함께 더한다(검사표의 모든 키가 이 표에 있는지 core-config-schema.spec.ts 가 본다).
+// config-schema.spec.ts 가 검사표의 판정을, config-schema-readers.spec.ts 가 표 밖에서 따로 거절하는 읽는 쪽(머지 큐 옵션 판정)이 good 값을 받는지를 본다.
+// 키를 더하면 표본도 함께 더한다(검사표의 모든 키가 이 표에 있는지 config-schema.spec.ts 가 본다).
 
 export type Sample = { good: unknown[]; bad: unknown[] }
 

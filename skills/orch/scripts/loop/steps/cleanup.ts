@@ -7,7 +7,7 @@
 //     `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄(lib/cleanup/folder-retention.ts 의 expireApprovals)은 그 카드의 Run 에 APPROVAL-EXPIRED 알림으로 옮긴다.
 //     모아 보내는 종류다(lib/coordinator/notice-digest.ts). 같은 카드 id 는 state/approval-expired.json 에 적어 한 번만 보내고,
 //     적은 지 EXPIRED_KEEP_DAYS(승인 파일의 기록 보관 기간과 같은 7일)가 지난 항목은 같은 단계에서 지운다.
-//     루프는 승인 모듈을 가져오지 않는다(tests/board-approval-docs.spec.ts)
+//     루프는 승인 모듈을 가져오지 않는다(tests/structure/board-approval-docs.spec.ts)
 //
 // 잠자기: 정리가 0 이 아니게 끝났는데 그동안 벽시계가 단조 시계(hrtime)보다 SLEEP_GAP_MS 넘게 더 갔으면 Mac 이 잠든 것으로 본다(sweepVerdict).
 //     잠자는 동안 네트워크와 ssh 가 끊겨 시간 초과(124)나 publickey 거절로 끝나지만 다음 회차에는 대개 성공한다.

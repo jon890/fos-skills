@@ -8,7 +8,7 @@ SKILL.md 의 1단계(찾기)에서 기록이 없을 때와 4단계(확인)에서
 - 시간: 실행이 끝나면 결과 폴더의 `summary.txt` 에 파일마다 시간이 남는다. 몇 개만 다시 재려면 파일을 넘긴다.
 
 ```bash
-node scripts/run-tests.ts skills/orch/tests/board-edit.spec.ts
+node scripts/run-tests.ts skills/orch/scripts/board/board-edit.spec.ts
 ```
 
 - 기록이 없을 때: `node --test` 를 파일 하나씩 돌려 `duration_ms` 를 본다.
