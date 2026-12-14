@@ -28,6 +28,7 @@
 // --hold 는 활성 dispatch 에 메시지를 전달한 뒤 재촉을 건너뛸 조건을 적는다. 같은 dispatch 에 다음 메시지를 전달하면 대기가 풀린다.
 // 결정 수락 답은 --reply-to 스레드에만 보내며 이미 답이 있으면 다시 보내지 않는다.
 // ORCA, LAUNCH_WORKER 환경 변수로 실행 파일을 바꾼다. --full 조회는 lib/orca.ts 가 붙인다.
+// 다른 orch 스크립트는 프로세스를 띄우지 않고 sendToWorker 를 부른다(아래 「함수로 부르기」). CLI 입구(orch worker send)는 그대로다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
 // RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. 복구 자식에는 짧은 출력 신호를 넘긴다.
 // 종료 코드: 0 전달됨, 1 다시 띄우기 실패, 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 5 Orca/영수증 오류.
@@ -35,16 +36,19 @@
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
 import { orcaJson, orcaJsonOrThrow, closeTerminal } from '../lib/orca.ts'
 import { objectOr } from '../core/json.ts'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
 import { real } from '../lib/fs.ts'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { context } from '../lib/completion.ts'
-import { emit, oneLine, shortEnv } from '../lib/output.ts'
+import { emit, oneLine, shortEnv, short, shortLine } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
-import { runInherit, scriptCommand } from '../lib/proc.ts'
+import { RunDeadline, runAsync, runInherit, scriptCommand, withRunCwd, withRunDeadline } from '../lib/proc.ts'
+import type { RunResult } from '../lib/proc.ts'
+import { RECEIPT_ENV, withInProcessChild } from '../lib/main-guard-context.ts'
 import { pyStr, shQuote } from '../lib/py.ts'
 import { dismissQuestion } from '../lib/questions.ts'
 import { scriptPath } from '../lib/commands.ts'
@@ -74,7 +78,8 @@ const USAGE = [
   '--fix-pr 는 활성 worker 에게 수정 요청을 보내기 전에 해당 PR 의 보드 머지 보류를 건다.',
   '--hold 는 활성 worker 에게 다음 메시지를 보낼 때까지 재촉을 건너뛸 대기 조건을 적는다.',
 ].join('\n')
-const LAUNCH_WORKER = process.env.LAUNCH_WORKER || scriptPath('launch-worker')
+// 부를 때마다 읽는다. 함수로 부르면 모듈을 읽은 뒤에 바뀐 환경도 봐야 자식으로 띄우던 때와 같다
+const launchWorker = (): string => process.env.LAUNCH_WORKER || scriptPath('launch-worker')
 // 이 상태의 dispatch 는 reply 를 받는다. 나머지(completed, failed 같은 것)는 끝난 것이다
 const ACTIVE = new Set(['pending', 'dispatched', 'running'])
 // 이미 답한 question 에 다시 reply 하면 orca 가 이 문구로 거부한다
@@ -121,17 +126,60 @@ const SHORT_RULES: Rule[] = [
   [/^send-to-worker: (.*)/, (m) => `FAIL ${oneLine(m[1])}`],
 ]
 
+// 함수로 부르기:
+//     sendToWorker(args, { cwd, timeoutMs, short }) 는 CLI 와 같은 인자를 받아 이 프로세스 안에서 돌고, 자식으로 띄웠을 때의
+//     종료 코드와 stdout, stderr 를 RunResult 로 낸다. 예전에 부르는 쪽이 자식에 주던 값을 그대로 받는다.
+//       cwd        자식의 작업 폴더였다. 워크트리를 모를 때의 기준 폴더와 launch-worker 의 작업 폴더로 쓴다
+//       timeoutMs  자식을 끊던 시간 제한이다. lib/proc.ts 의 withRunDeadline 으로 Orca 와 git, launch-worker 호출이 함께 쓴다.
+//                  한도를 넘기면 자식을 끊었을 때처럼 124 와 timedOut 을 낸다
+//       short      자식에 ORCH_OUTPUT=short 를 주던 호출(lib/relay.ts)이다. 부르는 프로세스의 짧은 출력 신호는 보지 않는다
+//     부르는 동안 이 호출의 비동기 흐름에서 process.stdout, stderr 에 쓰는 글(보드, 이벤트, 메인 가드가 직접 쓰는 줄)도
+//     결과로 모은다. 자식이 쓰던 줄이 부르는 쪽 로그로 새지 않고 예전처럼 결과에만 남게 하려는 것이다.
+//     launch-worker 는 그대로 자식으로 띄우고 출력을 모은다.
+type Call = { capture: boolean; short: boolean; cwd: string; stdout: string; stderr: string; crossRun: boolean; noted: boolean }
+const calls = new AsyncLocalStorage<Call>()
+
+function current(): Call {
+  const call = calls.getStore()
+  if (!call) throw new Error('send-to-worker: 호출 문맥 밖에서 불렸다')
+  return call
+}
+
 function out(line: string): void {
-  emit(line, SHORT_RULES)
+  const call = current()
+  if (!call.capture) return emit(line, SHORT_RULES)
+  if (!call.short) {
+    call.stdout += `${line}\n`
+    return
+  }
+  const shown = line.split('\n').flatMap((text) => shortLine(text, SHORT_RULES, false, false) ?? [])
+  if (shown.length) call.stdout += `${shown.join('\n')}\n`
 }
 
 function err(line: string): void {
-  process.stderr.write(`${line}\n`)
+  const call = current()
+  if (call.capture) call.stderr += `${line}\n`
+  else process.stderr.write(`${line}\n`)
 }
 
-// 코디네이터의 Run 이 dispatch 의 Run 과 다르다(다른 세션이 띄운 worker). main 이 worker-show 와 run-current 로 정한다
-let crossRun = false
-let noted = false
+let streamsCaptured = false
+
+// 함수로 부른 호출의 비동기 흐름에서 쓴 글만 그 호출의 결과로 돌린다. 나머지는 원래대로 쓴다
+function captureStreams(): void {
+  if (streamsCaptured) return
+  streamsCaptured = true
+  for (const [stream, key] of [[process.stdout, 'stdout'], [process.stderr, 'stderr']] as const) {
+    const write = stream.write.bind(stream) as (...args: unknown[]) => boolean
+    stream.write = ((chunk: unknown, ...rest: unknown[]) => {
+      const call = calls.getStore()
+      if (!call?.capture) return write(chunk, ...rest)
+      call[key] += typeof chunk === 'string' ? chunk : Buffer.from(chunk as Uint8Array).toString('utf8')
+      const done = rest.find((value) => typeof value === 'function') as (() => void) | undefined
+      done?.()
+      return true
+    }) as typeof stream.write
+  }
+}
 
 function rows(value: unknown): Json[] {
   return Array.isArray(value) ? value.map(value => objectOr(value)) : []
@@ -168,7 +216,7 @@ function describe(dispatchId: string): Described {
 // 그 Run 의 메시지. check --run 은 그 Run 의 코디네이터만 읽는다. 다른 Run 의 dispatch 거나 check 가 막히면
 // 그 Run 의 메일함(inbox --terminal run:<run>)과 전체 inbox 를 읽는다. 호출한 쪽이 run_id 로 한 번 더 가린다
 function runMessages(run: string, checks: string[][]): Json[] {
-  if (!crossRun) {
+  if (!current().crossRun) {
     try {
       return checks.flatMap((args) => rows(workerOrcaJson(args).messages))
     } catch (e) {
@@ -183,8 +231,9 @@ function runMessages(run: string, checks: string[][]): Json[] {
 }
 
 function noteOnce(text: string): void {
-  if (noted) return
-  noted = true
+  const call = current()
+  if (call.noted) return
+  call.noted = true
   out(`note: ${text}`)
 }
 
@@ -237,7 +286,7 @@ function liveHandles(): Set<string> {
 function sendAsResult(base: string[], run: string): Json {
   let result: Json
   try {
-    result = workerOrcaJson([...base, ...(run && !crossRun ? ['--from', `run:${run}`] : [])])
+    result = workerOrcaJson([...base, ...(run && !current().crossRun ? ['--from', `run:${run}`] : [])])
   } catch (e) {
     if (!run || !(e instanceof OrcaFailed) || !e.message.includes(FENCED)) throw e
     out(`retry: --from run:${run} 이 ${FENCED} 로 거부돼 --from 없이 다시 보낸다`)
@@ -367,8 +416,14 @@ function dismiss(msgId: string, reason: string): void {
 }
 
 // 자식의 출력을 그대로 흘리고 종료 코드를 낸다. 짧은 출력이면 자식도 짧은 출력이다(lib/output.ts 의 shortEnv)
+// 함수로 부르면 출력을 모아 그 호출의 결과에 더한다. 자식이 받던 짧은 출력 신호와 작업 폴더를 그대로 준다
 async function passThrough(argv: string[], timeoutMs: number): Promise<number> {
-  return (await runInherit(argv, { timeoutMs, env: shortEnv() })).code
+  const call = current()
+  if (!call.capture) return (await runInherit(argv, { timeoutMs, env: shortEnv() })).code
+  const done = await runAsync(argv, { timeoutMs, cwd: call.cwd, env: call.short ? { ORCH_OUTPUT: 'short' } : {} })
+  call.stdout += done.stdout
+  call.stderr += done.stderr
+  return done.code
 }
 
 // 후속 지시서는 같은 worker 의 설정을 이어 쓰므로 continuation 으로 검사한다. spec-line 과 같은 한 줄을 만든다.
@@ -399,7 +454,7 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
     out(`note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다: ${JSON.stringify({ delivery: receipt.delivery ?? null, dispatchId: dispatch, taskId: task })}. 중복 전송하지 말고 worker-show 로 확인한다`)
     return 5
   }
-  const repo = prior.worktree || process.cwd()
+  const repo = prior.worktree || current().cwd
   const inherited = readLaunch(repo, a.dispatch)
   const actual: Effective = { agent: null, model: null, effort: null }
   const apply = (settings: Json) => {
@@ -525,7 +580,14 @@ function parse(argv: string[]): Args | 'help' | null {
 }
 
 // 테스트는 같은 프로세스 실행기(tests/fixtures/github-memory-main.ts)로 부른다. 예상하지 못한 예외는 위로 던진다
+// 호출 문맥 밖에서 부르면 CLI 처럼 출력을 그대로 낸다
 export async function main(argv: string[]): Promise<number> {
+  if (calls.getStore()) return send(argv)
+  const cli: Call = { capture: false, short: short(), cwd: process.cwd(), stdout: '', stderr: '', crossRun: false, noted: false }
+  return calls.run(cli, () => send(argv))
+}
+
+async function send(argv: string[]): Promise<number> {
   const a = parse(argv)
   if (a === null) return 2
   if (a === 'help') {
@@ -556,7 +618,7 @@ export async function main(argv: string[]): Promise<number> {
   let spec: ReturnType<typeof followUpSpec> | undefined
   try {
     described = describe(a.dispatch)
-    const mainGuard = guardWrite(mainCheckout(described.worktree || process.cwd()), 'worker send', a.notMain, { dispatch: a.dispatch, worktree: described.worktree })
+    const mainGuard = guardWrite(mainCheckout(described.worktree || current().cwd), 'worker send', a.notMain, { dispatch: a.dispatch, worktree: described.worktree })
     if (mainGuard.code !== 0) return mainGuard.code
     const { status, handle } = described
     const decisionAck = a.replyTo && isDecisionAck(body) ? a.replyTo : null
@@ -573,7 +635,7 @@ export async function main(argv: string[]): Promise<number> {
     run = described.runId || a.run || ''
     if (a.run && described.runId && a.run !== described.runId) out(`note: --run ${a.run} 이 아니라 ${a.dispatch} 가 속한 Run ${described.runId} 로 보낸다`)
     const own = coordinatorRun()
-    crossRun = !!run && !!own && own !== run
+    const crossRun = current().crossRun = !!run && !!own && own !== run
     if (crossRun) out(`note: ${a.dispatch} 는 다른 Run ${run} 의 worker 다(이 코디네이터는 ${own}). 그 Run 으로 보내고 --from 은 붙이지 않는다`)
     if (decisionAck) return acknowledgeDecision(decisionAck, run, a.dispatch, handle, a.hold ?? DECISION_HOLD)
     if (ACTIVE.has(String(status))) {
@@ -616,11 +678,11 @@ export async function main(argv: string[]): Promise<number> {
       return 0
     }
     if (a.spec) {
-      try { spec = followUpSpec(a.spec, described.worktree || process.cwd(), a.note?.trim()) }
+      try { spec = followUpSpec(a.spec, described.worktree || current().cwd, a.note?.trim()) }
       catch (e) { err(`send-to-worker: ${(e as Error).message}`); return 2 }
-      const inherited = readLaunch(described.worktree || process.cwd(), a.dispatch)
+      const inherited = readLaunch(described.worktree || current().cwd, a.dispatch)
       if ((described.settings.agent || inherited?.agent || inherited?.effective?.agent) === 'claude') {
-        spec.line = copiedWorkerSpecLine(spec.line, a.spec, mainCheckout(described.worktree || process.cwd()), described.worktree, (message) => err(`경고: ${message}`))
+        spec.line = copiedWorkerSpecLine(spec.line, a.spec, mainCheckout(described.worktree || current().cwd), described.worktree, (message) => err(`경고: ${message}`))
       }
       if (described.worktree) {
         const repo = mainCheckout(described.worktree)
@@ -698,7 +760,7 @@ export async function main(argv: string[]): Promise<number> {
   const originArgs = a.origin ? ['--origin', a.origin, '--continued-from', a.dispatch] : []
   out(`relaunch: 끝난 ${a.dispatch} 의 터미널 ${handle} 에 새 Task 로 띄운다`)
   const code = await passThrough(
-    scriptCommand(LAUNCH_WORKER, ['--spec', a.spec, '--worktree', worktree, ...runArgs, ...originArgs, ...(a.notMain !== undefined ? ['--not-main', a.notMain] : []), '--', ...(alive ? ['--terminal', handle] : SETTING_KEYS.flatMap(key => a[key] || settings[key] ? [`--${key}`, String(a[key] || settings[key])] : []))]),
+    scriptCommand(launchWorker(), ['--spec', a.spec, '--worktree', worktree, ...runArgs, ...originArgs, ...(a.notMain !== undefined ? ['--not-main', a.notMain] : []), '--', ...(alive ? ['--terminal', handle] : SETTING_KEYS.flatMap(key => a[key] || settings[key] ? [`--${key}`, String(a[key] || settings[key])] : []))]),
     LAUNCH_MS,
   )
   if (code !== 3) return code === 0 ? 0 : 1
@@ -750,16 +812,53 @@ export async function main(argv: string[]): Promise<number> {
   const fresh = ['--spec', a.spec, '--worktree', worktree, ...runArgs, ...originArgs, ...(a.notMain !== undefined ? ['--not-main', a.notMain] : []), '--']
   for (const key of SETTING_KEYS) if (settings[key]) fresh.push(`--${key}`, String(settings[key]))
   out(`restart: ${handle} 을 닫고 같은 워크트리에 새 worker 를 띄운다`)
-  return (await passThrough(scriptCommand(LAUNCH_WORKER, fresh), LAUNCH_MS)) === 0 ? 0 : 1
+  return (await passThrough(scriptCommand(launchWorker(), fresh), LAUNCH_MS)) === 0 ? 0 : 1
+}
+
+export type SendOptions = { cwd?: string; timeoutMs: number; short?: boolean }
+
+// 예전 자식은 cwd 에서 돌아 --spec 과 --body-file 의 상대 경로를 그 폴더에서 읽었다. 함수로 부를 때는 그 폴더 기준의 절대 경로로 바꾼다
+function atCwd(args: string[], cwd: string): string[] {
+  const files = ['--spec', '--body-file']
+  return args.map((arg, i) => {
+    const flag = files.find((name) => arg.startsWith(`${name}=`))
+    if (flag) return `${flag}=${resolve(cwd, arg.slice(flag.length + 1))}`
+    return i > 0 && files.includes(args[i - 1]) ? resolve(cwd, arg) : arg
+  })
+}
+
+// 머리 주석의 「함수로 부르기」
+export async function sendToWorker(args: string[], options: SendOptions): Promise<RunResult> {
+  captureStreams()
+  const call: Call = { capture: true, short: options.short === true, cwd: options.cwd ?? process.cwd(), stdout: '', stderr: '', crossRun: false, noted: false }
+  const deadline = performance.now() + options.timeoutMs
+  // 메인 가드의 우회 영수증은 자식 프로세스의 환경에만 남던 값이다. 부른 프로세스에 남기지 않는다
+  const receipt = process.env[RECEIPT_ENV]
+  let code: number
+  try {
+    code = await calls.run(call, () => withInProcessChild(() => withRunCwd(call.cwd, () => withRunDeadline(deadline, () => main(atCwd(args, call.cwd))))))
+  } catch (e) {
+    if (e instanceof RunDeadline) code = 124
+    else {
+      call.stderr += `send-to-worker: ${(e as Error)?.stack ?? String(e)}\n`
+      code = 1
+    }
+  } finally {
+    if (receipt === undefined) delete process.env[RECEIPT_ENV]
+    else process.env[RECEIPT_ENV] = receipt
+  }
+  const timedOut = code === 124 || performance.now() >= deadline
+  return { code: timedOut ? 124 : code, stdout: call.stdout, stderr: call.stderr, timedOut }
 }
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
-  main(process.argv.slice(2)).then(
+  const cli: Call = { capture: false, short: short(), cwd: process.cwd(), stdout: '', stderr: '', crossRun: false, noted: false }
+  calls.run(cli, () => main(process.argv.slice(2))).then(
     (code) => {
       process.exitCode = code
     },
     (e: unknown) => {
-      err(`send-to-worker: ${(e as Error)?.stack ?? String(e)}`)
+      calls.run(cli, () => err(`send-to-worker: ${(e as Error)?.stack ?? String(e)}`))
       process.exitCode = 1
     },
   )

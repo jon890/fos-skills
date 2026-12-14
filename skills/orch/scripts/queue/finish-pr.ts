@@ -137,7 +137,7 @@
 //                           끝날 때 다시 돌기 표시(state/finish-rerun/<PR>, 도는 중에 `orch followup done` 이 남긴다)가 있으면 지우고 한 번 더 돈다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
-// CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, SEND_TO_WORKER 로 worker 에게 보내는 명령을, GH 와 GIT 로 실행 파일을, ORCA 로 orca 를 바꾼다.
+// CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, GH 와 GIT 로 실행 파일을, ORCA 로 orca 를 바꾼다.
 // ORCA_USAGE_DIR은 토큰을 읽을 사용량 폴더다. 없으면 macOS Orca 앱 데이터 폴더를 쓴다(lib/routing-log.ts).
 // 정리 스크립트와 보드 명령은 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand).
 //
@@ -205,6 +205,7 @@ import { objectOr } from '../core/json.ts'
 import { emit, oneLine, short } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
 import { orchWord, scriptPath } from '../lib/commands.ts'
+import { sendToWorker } from '../worker/send-to-worker.ts'
 
 const SCRIPT = fileURLToPath(import.meta.url)
 const CLEANUP_TRIES = 5
@@ -575,8 +576,7 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
   const beforeNotice = await waitForExit(Date.now() + grace)
   if (beforeNotice !== null) return exited(beforeNotice)
   const body = mergeNotice(args.pr, merge)
-  const send = process.env.SEND_TO_WORKER || scriptPath('send-to-worker')
-  const done = await runAsync(scriptCommand(send, ['--dispatch', dispatch, '--body', body, '--run', runId, '--no-reply']), {
+  const done = await sendToWorker(['--dispatch', dispatch, '--body', body, '--run', runId, '--no-reply'], {
     cwd: worktree,
     timeoutMs: SEND_TIMEOUT_MS,
   })
