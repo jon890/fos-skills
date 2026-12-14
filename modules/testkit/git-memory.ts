@@ -358,6 +358,7 @@ export class MemoryGit {
     }
     if (rest.length === 1 && rest[0] === '--is-inside-work-tree') return ok(`${tree ? 'true' : 'false'}\n`)
     if (rest.length === 1 && rest[0] === '--git-common-dir') return ok(`${absolute || !tree || tree.dir !== repo.dir ? repo.common : '.git'}\n`)
+    if (rest.length === 1 && rest[0] === '--absolute-git-dir') return ok(`${this.gitDirOf(repo, tree)}\n`)
     if (rest.length === 1 && rest[0] === '--git-dir') {
       const gitDir = this.gitDirOf(repo, tree)
       return ok(`${absolute || !tree || tree.dir !== cwd || gitDir !== join(repo.dir, '.git') ? gitDir : '.git'}\n`)

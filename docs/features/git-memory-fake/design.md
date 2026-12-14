@@ -36,12 +36,12 @@ GitHub 는 포트와 메모리 모델로 바꿨다([ADR-046](../../adr/046-githu
 | --- | --- |
 | `init` | `-q`, `--bare`, `-b <이름>`, 폴더 |
 | `remote` | `add`, `get-url`, `set-url` |
-| `rev-parse` | `--verify --quiet <rev>`, `--short`, `--show-toplevel`, `--is-inside-work-tree`, `--git-dir`, `--git-common-dir`, `--git-path`, `--path-format=absolute`, `--abbrev-ref HEAD`, `<rev>`, `<rev>^{tree}` |
+| `rev-parse` | `--verify --quiet <rev>`, `--short`, `--show-toplevel`, `--is-inside-work-tree`, `--git-dir`, `--absolute-git-dir`, `--git-common-dir`, `--git-path`, `--path-format=absolute`, `--abbrev-ref HEAD`, `<rev>`, `<rev>^{tree}` |
 | `commit` | `-q`, `-m`, `--allow-empty`, `--no-verify` |
 | `add`, `reset` | `add -A`, `add <경로>...`, `reset -q`, `reset -q --hard [<rev>]` |
 | `branch` | `<이름> [<rev>]`, `-q --track <이름> <rev>`, `--show-current`, `-D <이름>...`, `-m [<옛 이름>] <새 이름>`, `--unset-upstream [<이름>]`. 원격 추적 브랜치에서 만들면 그것을 따라간다 |
 | `checkout`, `merge` | `checkout -q --detach [<rev>]`, `checkout -q -b <이름> [<rev>]`, `checkout -q <브랜치나 rev>`, `merge -q [--no-ff \| --ff-only] [-m <메시지>] <rev>`(같은 파일을 양쪽이 바꾸면 다루지 않는다) |
-| `config` | `--get <열쇠>`, `--local`, `--type=bool`, `--worktree`(워크트리가 여럿이면 실제 git 처럼 거절), `<열쇠> <값>` |
+| `config` | `--get <열쇠>`, `--local`, `--type=bool`, `--worktree`, `--unset <열쇠>`, `<열쇠> <값>`. `--worktree` 는 extensions.worktreeConfig 가 켜졌으면 그 워크트리의 설정이고, 꺼졌는데 워크트리가 여럿이면 실제 git 처럼 거절한다 |
 | `for-each-ref` | `--format=`(`%(refname)`, `%(refname:short)`, `%(upstream)`, `%(upstream:short)`, `%(upstream:track)`, `%(objectname)`, `%(symref)`, `%00`), `--contains <rev>`, 참조 앞부분 |
 | `rev-list`, `merge-base`, `cherry` | `rev-list [--count] <범위>`(`A..B`, `--not`, `--remotes`), `merge-base [--is-ancestor] <A> <B>`, `cherry <upstream> [<head>]`(같은 변경이면 `-`) |
 | `reflog`, `show-ref`, `symbolic-ref` | `reflog show --format=%gs HEAD`, `show-ref --verify --quiet <참조>`, `symbolic-ref --short <참조>` |

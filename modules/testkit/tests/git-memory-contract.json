@@ -253,6 +253,30 @@
    "cwd": "a",
    "git": [
     "rev-parse",
+    "--absolute-git-dir"
+   ],
+   "note": "절대경로 git 폴더",
+   "expect": {
+    "code": 0,
+    "stdout": "<root>/a/.git\n"
+   }
+  },
+  {
+   "cwd": "wt-x",
+   "git": [
+    "rev-parse",
+    "--absolute-git-dir"
+   ],
+   "note": "연결 워크트리의 절대경로 git 폴더",
+   "expect": {
+    "code": 0,
+    "stdout": "<root>/a/.git/worktrees/wt-x\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "rev-parse",
     "--path-format=absolute",
     "--git-path",
     "info/exclude"

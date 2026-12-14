@@ -41,6 +41,8 @@ export const STEPS: Step[] = [
   g('wt-x', '워크트리 최상위', 'rev-parse', '--show-toplevel'),
   g('a', '작업 트리 안인가', 'rev-parse', '--is-inside-work-tree'),
   g('a', 'git 폴더', 'rev-parse', '--git-dir'),
+  g('a', '절대경로 git 폴더', 'rev-parse', '--absolute-git-dir'),
+  g('wt-x', '연결 워크트리의 절대경로 git 폴더', 'rev-parse', '--absolute-git-dir'),
   g('a', 'exclude 파일 자리', 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'),
   g('wt-x', 'HEAD 확인', 'rev-parse', '--verify', '--quiet', 'HEAD'),
   g('a', '로컬 브랜치 확인', 'rev-parse', '--verify', '--quiet', 'refs/heads/feat/x'),
