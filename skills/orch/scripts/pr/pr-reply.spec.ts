@@ -38,6 +38,11 @@ test('회신 map 과 PR 번호, 해결 옵션을 reply-batch 인자로 그대로
   assert.deepEqual(replyBatchArgs(['--pr', '12', '-']), ['reply-batch', '--pr', '12', '-'])
 })
 
+test('고치지 않고 근거를 회신해 닫는 --resolve --no-fix 는 수정 커밋 없이 reply-batch 로 넘긴다', () => {
+  assert.deepEqual(replyBatchArgs(['--pr', '12', '--resolve', '--no-fix', 'map.tsv']), ['reply-batch', '--pr', '12', '--resolve', '--no-fix', 'map.tsv'])
+  assert.deepEqual(replyBatchArgs(['--pr', '12', '--no-fix', '--resolve', '--dry-run', 'map.tsv']), ['reply-batch', '--pr', '12', '--resolve', '--no-fix', '--dry-run', 'map.tsv'])
+})
+
 test('사용자 확인이 필요한 --with-pending 과 --allow-refs 는 받지 않아 허용된 명령으로 확인을 건너뛰지 못한다', () => {
   for (const flag of ['--with-pending', '--allow-refs', '--allow-refs=1']) {
     assert.throws(
@@ -53,7 +58,9 @@ test('PR 번호, map 개수, 해결 커밋이 틀리면 사용법 오류다', ()
     [['--pr', 'x', 'map.tsv'], /--pr/],
     [['--pr', '12'], /map 파일을 하나/],
     [['--pr', '12', 'a.tsv', 'b.tsv'], /map 파일을 하나/],
-    [['--pr', '12', '--resolve', 'map.tsv'], /--fix-commit/],
+    [['--pr', '12', '--resolve', 'map.tsv'], /--fix-commit.*--no-fix/],
+    [['--pr', '12', '--no-fix', 'map.tsv'], /--no-fix 는 --resolve 와 함께/],
+    [['--pr', '12', '--resolve', '--no-fix', '--fix-commit', SHA, 'map.tsv'], /함께 주지 않는다/],
     [['--pr', '12', '--fix-commit', SHA, 'map.tsv'], /--resolve 와 함께/],
     [['--pr', '12', '--resolve', '--fix-commit', 'abc123', 'map.tsv'], /40자리/],
     [['--pr', '12', '--repo', '/tmp/repo', 'map.tsv'], /<owner>\/<repo>/],

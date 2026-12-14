@@ -601,7 +601,7 @@ const ROWS: Row[] = [
   // ci. 저장소 문맥을 쓰지 않는다. 워크트리에서도 주 checkout 을 채워 지금 브랜치의 PR 과 worker 판별이 틀어진다(docs/features/orch-ci-log/design.md)
   { group: 'ci', verb: 'log', script: 'ci/ci-log.ts', usage: 'orch ci log [<PR> | <job 주소>] [--job <job 번호>] [--rerun [--max-wait <초>]]' },
   // pr. worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결한다. --repo 는 <owner>/<repo> 라 저장소 폴더 문맥을 채우지 않는다
-  { group: 'pr', verb: 'reply', script: 'pr/pr-reply.ts', usage: 'orch pr reply --pr <N> <회신 map> [--resolve --fix-commit <SHA>] [--dry-run]' },
+  { group: 'pr', verb: 'reply', script: 'pr/pr-reply.ts', usage: 'orch pr reply --pr <N> <회신 map> [--resolve (--fix-commit <SHA> | --no-fix)] [--dry-run]' },
   // worktree. 검증 하위 에이전트의 워크트리(worktree/verify-worktree.ts). 정리는 cleanup sweep 이 맡는다
   { group: 'worktree', verb: 'verify-add', script: 'worktree/verify-worktree.ts', prepend: ['add'], context: ['repo'], usage: 'orch worktree verify-add --name <이름> --sha <커밋>' },
   { group: 'worktree', verb: 'verify-remove', script: 'worktree/verify-worktree.ts', prepend: ['remove'], context: ['repo'], usage: 'orch worktree verify-remove --name <이름>' },
