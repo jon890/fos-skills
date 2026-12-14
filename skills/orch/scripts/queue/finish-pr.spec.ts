@@ -5,6 +5,7 @@
 // 가짜 gh, orca, 업무 명령은 이 테스트를 도는 node 를 shebang 에 박은 실행 파일이다(tests/fixtures/merge-queue-fakes.ts 의 writeNodeBin).
 // 가짜 정리 스크립트와 보드 명령은 `.py` 라 확장자대로 python3 로 돈다.
 
+import { render as renderKnowledge } from '../core/knowledge.ts'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -628,19 +629,70 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     has(r.stdout, 'REQUEST-DONE R1 to=run_from')
     assert.equal(lastLine(r), 'FINISH-DONE')
     assert.equal(JSON.parse(readFileSync(record, 'utf8')).state, 'done')
+    assert.equal(JSON.parse(readFileSync(record, 'utf8')).result.summary, '지식 후보:\n- 지식 후보 기록 없음')
     assert.ok(
       starting(c.calls(), 'orca orchestration send').some((line) => line.includes('--to run:run_from')),
       c.calls().join('\n'),
     )
   })
 
-  test('요청 완료를 보내지 못해도 마무리는 FINISH-DONE 이고 다시 보낼 표시를 남긴다', async (t) => {
+  // 요청 보드 항목에 worker 줄을 달고, 그 worker 가 기간 안에 적은 지식 후보를 둔다. 요청 닫기는 저장소 설정의 보드를 읽으므로 finish.board 로 같은 파일을 가리킨다
+  function knowledgeScene(c: Ctx, details: string[] = []): string {
+    const file = join(c.tmp, 'board.json')
+    const worker = { role: 'impl', dispatch: null, worktree: 'wt-login', branch: null, pr: 77, status: 'done', at: '2026-12-10T10:00:00', endedAt: '2026-12-12T10:00:00' }
+    writeFileSync(file, JSON.stringify({ items: [{ id: 'req-1', status: 'doing', title: '요청 R1: 로그인', pr: '#77', details, workers: [worker] }] }))
+    writeFileSync(join(c.repo, '.orch', 'config.json'), JSON.stringify({ finish: { board: file } }))
+    const dir = join(c.repo, '.orch', 'knowledge')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, '2026-12-11-aaaaaaaa.md'),
+      renderKnowledge({ 종류: '새 사실', 층: 'team', 주제: '로그인 설정', 상태: '후보', '적은 날': '2026-12-11' }, [
+        { date: '2026-12-11', fact: '세션 만료는 30분이다', source: '실측', from: 'worker wt-login' },
+      ]),
+    )
+    return file
+  }
+
+  test('옛 요청의 마지막 PR 마무리는 worker 가 기간 안에 적은 지식 후보를 결과 요약 절에 붙인다', async (t) => {
+    const c = setup(t)
+    const record = requestScene(c)
+    const file = knowledgeScene(c)
+    c.state.orca = { runs: [{ id: 'run_from', coordinator_handle: 'term_f' }], terminals: [{ handle: 'term_f', agentIdentity: 'claude', connected: true }] }
+    const r = await c.finish([...COMPLETE, '--board', file, '--board-id', 'req-1'])
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, 'REQUEST-DONE R1 to=run_from')
+    const saved = JSON.parse(readFileSync(record, 'utf8'))
+    assert.equal(saved.state, 'done')
+    assert.equal(saved.result.summary, '지식 후보:\n- 로그인 설정: 세션 만료는 30분이다 (2026-12-11-aaaaaaaa)')
+  })
+
+  test('연동 요청의 마지막 PR 마무리는 후보가 없으면 지식 후보 기록 없음을, worker 후보가 있으면 그 줄을 결과 요약에 붙인다', async (t) => {
+    for (const withCandidate of [false, true]) {
+      const c = setup(t)
+      const record = requestScene(c)
+      const saved = () => JSON.parse(readFileSync(record, 'utf8'))
+      writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: 'approved', delivery_state: 'delivered', response_version: 1 }))
+      const file = join(c.tmp, 'board.json')
+      if (withCandidate) knowledgeScene(c, ['1. PR #77'])
+      else writeFileSync(file, JSON.stringify({ items: [{ id: 'req-1', status: 'doing', title: '로그인', pr: '#77', details: ['1. PR #77'] }] }))
+      c.state.orca = { runs: [{ id: 'run_from', coordinator_handle: 'term_f' }], terminals: [{ handle: 'term_f', agentIdentity: 'claude', connected: true }] }
+      const r = await c.finish([...COMPLETE, '--board', file])
+      assert.equal(r.code, 0, both(r))
+      has(r.stdout, 'REQUEST-DONE R1')
+      assert.equal(saved().state, 'done')
+      const section = withCandidate ? '- 로그인 설정: 세션 만료는 30분이다 (2026-12-11-aaaaaaaa)' : '- 지식 후보 기록 없음'
+      assert.equal(saved().result.summary, `지식 후보:\n${section}`)
+    }
+  })
+
+  test('요청 완료를 보내지 못해도 마무리는 FINISH-DONE 이고 다시 보낼 표시를 남기며, 바로 보내는 안내에 지식 옵션 둘을 보인다', async (t) => {
     const c = setup(t)
     const record = requestScene(c)
     c.state.orca = { runs: [{ id: 'run_from', coordinator_handle: 'term_f' }], terminals: [{ handle: 'term_f', agentIdentity: 'claude', connected: true }], send_fails: true }
     const r = await c.finish([...COMPLETE, '--board', join(c.tmp, 'board.json'), '--board-id', 'req-1'])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, 'REQUEST-DONE-FAIL R1')
+    has(both(r), '--knowledge <후보 id> 나 --no-knowledge "<이유>"')
     assert.equal(lastLine(r), 'FINISH-DONE')
     const saved = JSON.parse(readFileSync(record, 'utf8'))
     assert.equal(saved.state, 'accepted')
@@ -674,7 +726,7 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(starting(c.calls(), 'orca orchestration send').length, 0, c.calls().join('\n'))
   })
 
-  test('마지막 PR 인지 판정하지 못해도 보드는 닫고 요청은 열어 둔다', async (t) => {
+  test('마지막 PR 인지 판정하지 못해도 보드는 닫고 요청은 열어 두며, 직접 닫는 안내에 지식 옵션 둘을 보인다', async (t) => {
     const c = setup(t)
     const record = requestScene(c)
     const file = join(c.tmp, 'board.json')
@@ -685,7 +737,7 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     has(r.stdout, 'task_pattern 이 없다')
     has(r.stdout, '보드 req-1 done')
     has(r.stdout, 'REQUEST-OPEN R1 마지막 PR 인지 판정하지 못했다')
-    has(r.stdout, 'request done R1 --reason <결과>')
+    has(r.stdout, 'request done R1 --reason <결과> --knowledge <후보 id> 나 --no-knowledge "<이유>"')
     lacks(r.stdout, 'REQUEST-DONE')
     assert.equal(lastLine(r), 'FINISH-DONE')
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).items[0].status, 'done')
@@ -779,7 +831,7 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     const finished = await finishLast()
     assert.equal(finished.code, 0, both(finished))
     has(finished.stdout, 'REQUEST-DONE R1')
-    assert.deepEqual(saved().result, { merged_prs: urls, deployment: 'success', summary: null })
+    assert.deepEqual(saved().result, { merged_prs: urls, deployment: 'success', summary: '지식 후보:\n- 지식 후보 기록 없음' })
     assert.equal(saved().state, 'done')
     assert.equal(status(), 'done')
     assert.deepEqual(

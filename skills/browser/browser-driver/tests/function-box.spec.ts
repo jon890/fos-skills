@@ -113,7 +113,7 @@ for (const args of [['help'], ['driver'], ['nav', 'P']]) {
     }
     const direct = box.run(args)
     const cli = box.cli(args)
-    assert.match(cli.stderr, /^경고: 설치 캐시 밖에서 플러그인 데이터 설정 후보가 여러 개여서 옛 위치 사용:/)
+    assert.match(cli.stderr, /^경고: 설치 캐시 밖에서 플러그인 데이터 설정 후보가 여러 개여서 설정 없이 돈다\n/)
     assert.deepEqual(direct, cli)
   })
 }

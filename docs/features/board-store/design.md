@@ -74,7 +74,7 @@ flowchart LR
 readBoard(file: string): Board
 // 파일이 없으면 빈 보드다(지금 board.ts 의 읽기 명령과 같다). CLI 의 읽기 명령만 쓴다
 readBoardOrEmpty(file: string): Board
-// 정규화: items 가 객체면 목록으로, status 'goal' 은 'doing' 으로, details 와 next 의 줄은 {text, done} 으로
+// 정규화: details 와 next 의 줄은 {text, done} 으로. 옛 형식(items 객체, status 'goal')은 안내와 함께 예외다(2026-12-14, DECISION6 을 바꿈)
 
 // 트랜잭션
 transact(file: string, plan: (board: Board) => Plan, opts?: TxOptions): TxResult

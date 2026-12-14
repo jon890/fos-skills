@@ -41,7 +41,7 @@ import { workerEnds } from '../../core/board-workers.ts'
 import { matchBoardItems } from '../../core/merge-readiness.ts'
 import type { BoardMatch } from '../../core/merge-readiness.ts'
 
-// 보드 저장소의 읽기와 같은 정규화다(옛 items 객체 꼴, goal 상태, 줄을 {text, done} 으로). 읽기 모델을 하나로 둔다(스펙 DECISION7)
+// 보드 저장소의 읽기와 같은 정규화다(줄을 {text, done} 으로, 옛 형식은 안내와 함께 예외). 읽기 모델을 하나로 둔다(스펙 DECISION7)
 export function readBoard(file: string): BoardItem[] {
   return readStoreBoard(file).items
 }

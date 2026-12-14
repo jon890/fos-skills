@@ -251,13 +251,6 @@ describe('손으로 쓴 release 단계', () => {
   })
 })
 
-test('옛 목표 항목도 진행 중처럼 릴리스 단계를 끝낸다', async () => {
-  const r = await release([{ id: 'old', status: 'goal', pr: 7, stages: 'release=1', details: ['1. 릴리스'] }], ['--pr', '7'])
-  assert.equal(r.code, 0, r.result.stderr)
-  assert.equal(r.board.old.status, 'done')
-  assert.equal(r.board.old.details[0].done, true)
-})
-
 test('진입점의 orch board release 가 board-release.ts 를 짧은 출력으로 불러 항목을 끝낸다', async () => {
   const memory = new MemoryGitHub({ prs: states })
   writeFileSync(board, JSON.stringify({ items: [{ id: 'a', status: 'doing', pr: 7, stages: STAGES, details: four(3) }] }))

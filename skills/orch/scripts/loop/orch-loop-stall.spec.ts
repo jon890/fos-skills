@@ -1,57 +1,70 @@
 // orch-loop.ts 의 멈춤 확인을 가짜 orca 와 가짜 화면으로 본다. Orca 와 GitHub 에는 닿지 않는다.
-// 틱 자식(--tick)을 바로 돌리고, 부모가 하듯 결과의 stalls 와 errors 를 loop.json 에 옮겨 다음 틱으로 잇는다.
+// 틱(--tick)을 테스트 프로세스에서 돌리고(helpers/loop-tick.ts), 부모가 하듯 결과의 stalls 와 errors 를 loop.json 에 옮겨 다음 틱으로 넘긴다.
+// git 은 메모리 가짜가, 저장소 핸들러는 같은 프로세스의 함수가 답한다. 프로세스를 띄우지 않는다.
 // 가짜 orca 는 orca.json 의 workers_by_run(Run 마다의 worker-list 행), screens(터미널마다의 화면 문자열. 문자열이 아니면 tail 에 그대로 둔다),
 // questions_by_run(Run 마다의 미답변 질문), shows(dispatch 마다의 worker-show 결과)로 답하고 받은 인자를 orca-calls.jsonl 에 적는다. terminal send 에는 턴이 시작됐다고 답한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { scriptServer } from '../../tests/fixtures/script-server.ts'
 import { memoryCalls, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 import { tailHash } from '../lib/advance/movement.ts'
 import { screenLines, screenTail } from '../core/screen.ts'
-import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
-import { git, gitEnv } from '../../../../modules/testkit/git.ts'
-import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { lastJson, memoryLoopRepo, must, tickCall } from '../../tests/helpers/loop-tick.ts'
+import type { HookExec } from '../lib/coordinator/events.ts'
+import type { RunResult } from '../lib/proc.ts'
 import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
 
 const SCRIPT = fileURLToPath(new URL('./orch-loop.ts', import.meta.url))
-const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
-// 틱 호출은 파일마다 하나 띄운 서버에서 돈다. 진입점 계약을 보는 호출만 FUNCTION_SCRIPT 를 실제로 띄운다
-const server = scriptServer(FUNCTION_SCRIPT)
 
-// 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
-const FAKE_ORCA = `#!/usr/bin/env node
-const fs = require('node:fs')
-const dir = process.env.FAKE_DIR
-const argv = process.argv.slice(2)
-fs.appendFileSync(dir + '/orca-calls.jsonl', JSON.stringify(argv) + '\\n')
-const st = JSON.parse(fs.readFileSync(dir + '/orca.json', 'utf8'))
-const reply = (result) => process.stdout.write(JSON.stringify({ ok: true, result }) + '\\n')
-const flag = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : null)
-const sub = argv[1]
-if (sub === 'send') { if(st.send_fail) process.exit(1); reply({ message: { id: 'notice' } }); process.exit(0) }
-if (sub === 'worker-list') reply({ workers: (st.workers_by_run || {})[flag('--run')] || [], page: {} })
-else if (sub === 'check') reply({ messages: (st.questions_by_run || {})[flag('--run')] || [] })
-else if (sub === 'inbox') reply({ messages: [] })
-else if (sub === 'reply') reply({ message: { id: 'replied' } })
-else if (sub === 'worker-show') {
-  const shown = (st.shows || {})[flag('--dispatch')]
-  if (shown === undefined && !(st.workers_by_run?.A || []).some(row => row.agentTerminalHandle === 'structworker_a')) reply({ dispatch: { id: flag('--dispatch'), status: 'running', runId: 'A' }, worker: { agentTerminalHandle: 'tA' } })
-  else reply(shown)
+// 가짜 orca. orca.json 의 상태로 답하고 받은 인자를 orca-calls.jsonl 에 적는다
+function fakeOrca(argv: string[]): RunResult {
+  appendFileSync(join(tmp, 'orca-calls.jsonl'), JSON.stringify(argv) + '\n')
+  const st = JSON.parse(readFileSync(join(tmp, 'orca.json'), 'utf8')) as any
+  const out = (value: unknown, code = 0): RunResult => ({ code, stdout: JSON.stringify(value) + '\n', stderr: '', timedOut: false })
+  const reply = (result: unknown) => out({ ok: true, result })
+  const flag = (name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : null)
+  const sub = argv[1]
+  if (sub === 'send') return st.send_fail ? { code: 1, stdout: '', stderr: '', timedOut: false } : reply({ message: { id: 'notice' } })
+  if (sub === 'worker-list') return reply({ workers: (st.workers_by_run || {})[flag('--run')!] || [], page: {} })
+  if (sub === 'check') return reply({ messages: (st.questions_by_run || {})[flag('--run')!] || [] })
+  if (sub === 'inbox') return reply({ messages: [] })
+  if (sub === 'reply') return reply({ message: { id: 'replied' } })
+  if (sub === 'worker-show') {
+    const shown = (st.shows || {})[flag('--dispatch')!]
+    if (shown === undefined && !(st.workers_by_run?.A || []).some((row: Json) => row.agentTerminalHandle === 'structworker_a'))
+      return reply({ dispatch: { id: flag('--dispatch'), status: 'running', runId: 'A' }, worker: { agentTerminalHandle: 'tA' } })
+    return reply(shown)
+  }
+  if (argv[0] === 'terminal' && sub === 'read') {
+    const text = (st.screens || {})[flag('--terminal')!]
+    if (text === undefined) return out({ ok: false, error: { code: 'terminal_not_found' } })
+    return reply({ terminal: { tail: typeof text === 'string' ? text.split('\n') : text } })
+  }
+  if (argv[0] === 'terminal' && sub === 'send') return reply({ send: { prompt: { stages: ['turn_started'], requestId: 'r1' } } })
+  if (sub === 'run-current') return reply(st.run_current === undefined ? {} : st.run_current)
+  return reply({})
 }
-else if (argv[0] === 'terminal' && sub === 'read') {
-  const text = (st.screens || {})[flag('--terminal')]
-  if (text === undefined) process.stdout.write(JSON.stringify({ ok: false, error: { code: 'terminal_not_found' } }) + '\\n')
-  else reply({ terminal: { tail: typeof text === 'string' ? text.split('\\n') : text } })
-} else if (argv[0] === 'terminal' && sub === 'send') reply({ send: { prompt: { stages: ['turn_started'], requestId: 'r1' } } })
-else if (sub === 'run-current') reply(st.run_current === undefined ? {} : st.run_current)
-else reply({})
-`
+
+// 틱이 부른 `orch worker send`. 받은 인자를 worker-sends.jsonl 에 적고, orca 가 보내기를 거절하는 상태면 실패한다
+function workerSend(args: string[]): RunResult {
+  appendFileSync(join(tmp, 'worker-sends.jsonl'), JSON.stringify(args) + '\n')
+  const st = JSON.parse(readFileSync(join(tmp, 'orca.json'), 'utf8')) as Json
+  return st.send_fail ? { code: 1, stdout: '', stderr: 'send offline\n', timedOut: false } : { code: 0, stdout: '', stderr: '', timedOut: false }
+}
+
+// 저장소 핸들러. 받은 입력과 ORCH_SCRIPTS 를 received/ 에 적고 handler() 가 정한 종료 코드로 끝난다
+const hookCodes = new Map<string, number>()
+const runHook: HookExec = async (argv, opts) => {
+  const event = basename(argv.at(-1)!, '.ts')
+  appendFileSync(join(tmp, 'received', `${event}.jsonl`), opts.input + '\n')
+  appendFileSync(join(tmp, 'received', `${event}.env.jsonl`), JSON.stringify({ ORCH_SCRIPTS: opts.env.ORCH_SCRIPTS ?? null }) + '\n')
+  return { code: hookCodes.get(event) ?? 0, stdout: '', stderr: '' }
+}
 
 const CODEX_ERROR = (footer = 'Context 47% used') => `• 테스트를 고쳤다.
 ■ Selected model is at capacity. Please try a different model.
@@ -96,11 +109,11 @@ let binDir: string
 let tmp: string
 let repo: string
 let env: NodeJS.ProcessEnv
+let memGit: MemoryGit
 
+// 보조 스크립트(정리, 보드 동기화)는 tickCall 이 경로로 알아보고 띄우지 않는다
 before(() => {
   binDir = realpathSync(mkdtempSync(join(tmpdir(), 'orch-loop-stall-bin-')))
-  linkBin(binDir, 'orca', FAKE_ORCA.replace(/^#![^\n]*\n/, ''))
-  writeFileSync(join(binDir, 'sweep.ts'), 'process.exitCode = 0\n')
 })
 after(() => rmSync(binDir, { recursive: true, force: true }))
 
@@ -128,7 +141,9 @@ beforeEach(() => {
   delete env.ORCH_DIR
   delete env.ORCH_REAL_ORCA
   delete env.NODE_OPTIONS
-  loopRepo(repo)
+  memGit = new MemoryGit()
+  hookCodes.clear()
+  memoryLoopRepo(memGit, repo)
   // 기본은 코어 다시 진행시키기를 끈다. 알림 동작을 보는 테스트가 보내기에 가려지지 않게 한다. 보내는 테스트는 coreRetryOn 으로 켠다
   write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_error_retries: 0 } }))
 })
@@ -161,15 +176,10 @@ function orca(state: Json): void {
   writeFileSync(join(tmp, 'orca.json'), JSON.stringify(state))
 }
 
+// 핸들러 파일을 두고 종료 코드를 정한다. 실행은 runHook 이 같은 프로세스에서 한다
 function handler(event: string, code = 0): void {
-  write(
-    orchFile('hooks', `${event}.ts`),
-    `import { appendFileSync, readFileSync } from 'node:fs'
-appendFileSync(process.env.RECEIVED_DIR + '/${event}.jsonl', readFileSync(0, 'utf8') + '\\n')
-appendFileSync(process.env.RECEIVED_DIR + '/${event}.env.jsonl', JSON.stringify({ ORCH_SCRIPTS: process.env.ORCH_SCRIPTS ?? null }) + '\\n')
-process.exitCode = ${code}
-`,
-  )
+  write(orchFile('hooks', `${event}.ts`), 'process.exitCode = 0\n')
+  hookCodes.set(event, code)
 }
 
 function jsonl(file: string): Json[] {
@@ -199,10 +209,15 @@ function received(event: string): Json[] {
   return jsonl(join(tmp, 'received', `${event}.jsonl`))
 }
 
+// worker 에게 보낸 것. orca 로 바로 보낸 것과 orch worker send 로 보낸 것을 같은 꼴(--to dispatch:<id> --body <본문>)로 낸다
 function sends(): string[][] {
-  return jsonl(join(tmp, 'orca-calls.jsonl'))
+  const direct = jsonl(join(tmp, 'orca-calls.jsonl'))
     .map((argv) => argv as unknown as string[])
     .filter((argv) => argv[0] === 'orchestration' && argv[1] === 'send' && argv.includes('--to') && !String(argv[argv.indexOf('--to') + 1]).startsWith('run:'))
+  const viaWorkerSend = jsonl(join(tmp, 'worker-sends.jsonl'))
+    .map((argv) => argv as unknown as string[])
+    .map((argv) => ['orchestration', 'send', '--to', `dispatch:${argv[argv.indexOf('--dispatch') + 1]}`, '--body', argv[argv.indexOf('--body') + 1]])
+  return [...direct, ...viaWorkerSend]
 }
 
 function screenReads(): string[] {
@@ -213,10 +228,15 @@ function screenReads(): string[] {
 }
 
 // 틱 자식을 한 번 돌리고, 부모가 하듯 결과의 stalls 와 errors 를 loop.json 에 옮긴다
-function tick(): Json {
-  const done = server.call(['--repo', repo, '--tick', '--tick-number', '1'], { env, cwd: tmp })
+function tickOnce() {
+  return tickCall(memGit, ['--repo', repo, '--tick', '--tick-number', '1'], { env, cwd: tmp, orca: fakeOrca, hook: runHook, workerSend })
+}
+
+async function tick(): Promise<Json> {
+  const done = await tickOnce()
   assert.equal(done.code, 0, done.stdout + done.stderr)
-  const result = JSON.parse(done.stdout.trim().split('\n').at(-1) ?? '') as Json
+  assert.deepEqual(done.spawned, [], '틱이 프로세스를 띄우려 했다')
+  const result = lastJson(done)
   write(orchFile('state', 'loop.json'), JSON.stringify({ pid: 999999, errors: result.errors, stalls: result.stalls }))
   return result
 }
@@ -228,109 +248,109 @@ function stallOf(result: Json, dispatch: string): Json | undefined {
 describe('error 멈춤', () => {
   beforeEach(() => register('A', '2026-01-01T00:00:00Z'))
 
-  test('기준 틱 수(기본 2)만큼 이어지면 한 번만 알리고, 핸들러가 없으면 그 Run 의 알림 파일에 WORKER-STALLED 를 쓴다', () => {
+  test('기준 틱 수(기본 2)만큼 이어지면 한 번만 알리고, 핸들러가 없으면 그 Run 의 알림 파일에 WORKER-STALLED 를 쓴다', async () => {
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    const first = tick()
+    const first = await tick()
     assert.equal(stallOf(first, 'd1')?.ticks, 1)
     assert.deepEqual(stalledEvents('A'), [])
-    const second = tick()
+    const second = await tick()
     assert.equal(stallOf(second, 'd1')?.fired, true)
     assert.deepEqual(
       stalledEvents('A').map((row) => row.text),
       ['d1 error 2틱 tA'],
     )
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.equal(stalledEvents('A').length, 1, '같은 멈춤을 다시 알렸다')
   })
 
-  test('알린 뒤 이어 가게 한 worker 가 같은 오류로 다시 멈추면 다시 알리고, since 는 그대로다', () => {
+  test('알린 뒤 이어 가게 한 worker 가 같은 오류로 다시 멈추면 다시 알리고, since 는 그대로다', async () => {
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    tick()
-    const fired = stallOf(tick(), 'd1')
+    await tick()
+    const fired = stallOf(await tick(), 'd1')
     assert.equal(fired?.fired, true)
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR_AGAIN } })
-    const recounted = stallOf(tick(), 'd1')
+    const recounted = stallOf(await tick(), 'd1')
     assert.deepEqual([recounted?.ticks, recounted?.fired, recounted?.since], [1, false, fired?.since])
-    tick()
-    tick()
-    tick()
+    await tick()
+    await tick()
+    await tick()
     assert.deepEqual(
       stalledEvents('A').map((row) => row.text),
       ['d1 error 2틱 tA', 'd1 error 2틱 tA'],
     )
   })
 
-  test('창 크기가 바뀌어 오류 줄이 밀려났다 돌아와도 다시 알리지 않고, 오류 줄이 이제까지보다 늘 때만 다시 알린다', () => {
+  test('창 크기가 바뀌어 오류 줄이 밀려났다 돌아와도 다시 알리지 않고, 오류 줄이 이제까지보다 늘 때만 다시 알린다', async () => {
     // 창을 줄여 첫 오류 줄이 화면 위로 밀려난 화면과, 한 번 더 이어 가게 했는데 같은 오류로 끝난 화면이다
     const shrunk = CODEX_ERROR_AGAIN.split('\n').slice(2).join('\n')
     const third = CODEX_ERROR_AGAIN.replace('› Ask Codex', '› 계속 진행해\n■ Selected model is at capacity. Please try a different model.\n› Ask Codex')
     const screen = (text: string) => orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: text } })
     screen(CODEX_ERROR_AGAIN)
-    tick()
-    tick()
+    await tick()
+    await tick()
     for (const text of [shrunk, CODEX_ERROR_AGAIN]) {
       screen(text)
-      const entry = stallOf(tick(), 'd1')
+      const entry = stallOf(await tick(), 'd1')
       assert.deepEqual([entry?.errors, entry?.fired], [2, true])
-      tick()
+      await tick()
     }
     assert.equal(stalledEvents('A').length, 1, '창 크기만 바뀐 같은 멈춤을 다시 알렸다')
     screen(third)
-    assert.deepEqual([stallOf(tick(), 'd1')?.errors, stallOf(tick(), 'd1')?.fired], [3, true])
+    assert.deepEqual([stallOf(await tick(), 'd1')?.errors, stallOf(await tick(), 'd1')?.fired], [3, true])
     assert.equal(stalledEvents('A').length, 2)
   })
 
-  test('사람이 Esc 로 끊은 화면은 멈춤으로 세지 않고 핸들러도 부르지 않는다', () => {
+  test('사람이 Esc 로 끊은 화면은 멈춤으로 세지 않고 핸들러도 부르지 않는다', async () => {
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_INTERRUPTED } })
-    for (let i = 0; i < 4; i++) assert.deepEqual(tick().stalls, {})
+    for (let i = 0; i < 4; i++) assert.deepEqual((await tick()).stalls, {})
     assert.deepEqual(stalledEvents('A'), [])
     assert.deepEqual(sends(), [])
   })
 
-  test('멈춤 확인 전체가 예외로 끝나면 주 Run 에 WATCH-ERROR stalls 를 한 번 쓰고, 성공하면 이유를 지운다', () => {
+  test('멈춤 확인 전체가 예외로 끝나면 주 Run 에 WATCH-ERROR stalls 를 한 번 쓰고, 성공하면 이유를 지운다', async () => {
     // 문자열로 바꿀 수 없는 tail 이 화면 읽기에서 예외를 낸다
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: { toString: 1 } } })
-    const failed = tick()
+    const failed = await tick()
     assert.equal(failed.stalls, undefined)
     assert.match(String((failed.errors as Json)['stalls@A']), /^멈춤 확인을 하지 못했다: /)
-    tick()
+    await tick()
     assert.equal(runEvents('A').filter((row) => row.kind === 'WATCH-ERROR' && String(row.text).startsWith('stalls: 멈춤 확인을 하지 못했다')).length, 1)
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CLAUDE_WORKING } })
-    assert.equal((tick().errors as Json)['stalls@A'], null)
+    assert.equal(((await tick()).errors as Json)['stalls@A'], null)
   })
 
-  test('입력란 아래 상태 줄만 바뀌어도 같은 멈춤으로 센다', () => {
+  test('입력란 아래 상태 줄만 바뀌어도 같은 멈춤으로 센다', async () => {
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR('Context 47% used') } })
-    tick()
+    await tick()
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR('Context 52% used') } })
-    tick()
+    await tick()
     assert.equal(stalledEvents('A').length, 1)
   })
 
-  test('마지막 메시지 묶음이 바뀌면 처음부터 다시 센다', () => {
+  test('마지막 메시지 묶음이 바뀌면 처음부터 다시 센다', async () => {
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    tick()
+    await tick()
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR().replace('at capacity', 'overloaded') } })
-    const result = tick()
+    const result = await tick()
     assert.equal(stallOf(result, 'd1')?.ticks, 1)
     assert.deepEqual(stalledEvents('A'), [])
   })
 
-  test('작업 중으로 바뀌거나 dispatch 가 끝나면 항목을 지운다', () => {
+  test('작업 중으로 바뀌거나 dispatch 가 끝나면 항목을 지운다', async () => {
     orca({ workers_by_run: { A: [worker('d1', 'tA'), worker('d2', 'tB')] }, screens: { tA: CODEX_ERROR(), tB: CODEX_ERROR() } })
-    tick()
+    await tick()
     orca({ workers_by_run: { A: [worker('d1', 'tA'), worker('d2', 'tB', 'completed')] }, screens: { tA: CLAUDE_WORKING, tB: CODEX_ERROR() } })
-    const result = tick()
+    const result = await tick()
     assert.deepEqual(result.stalls, {})
     assert.deepEqual(stalledEvents('A'), [])
   })
 
-  test('핸들러가 0 으로 끝나면 알림 파일에 쓰지 않고, 입력에 run, worker, state, since, ticks, lines 가 있다', () => {
+  test('핸들러가 0 으로 끝나면 알림 파일에 쓰지 않고, 입력에 run, worker, state, since, ticks, lines 가 있다', async () => {
     handler('worker-stalled')
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.deepEqual(stalledEvents('A'), [])
     const inputs = received('worker-stalled')
     assert.equal(inputs.length, 1)
@@ -346,124 +366,125 @@ describe('error 멈춤', () => {
     assert.deepEqual(received('worker-stalled.env'), [{ ORCH_SCRIPTS: dirname(dirname(SCRIPT)) }])
   })
 
-  test('핸들러가 없으면 코어가 같은 오류 화면에 상한까지 다시 시도시키고, 상한에서 WORKER-STALLED 를 한 번 쓴다', () => {
+  test('핸들러가 없으면 코어가 같은 오류 화면에 상한까지 다시 시도시키고, 상한에서 WORKER-STALLED 를 한 번 쓴다', async () => {
     coreRetryOn()
     // 다시 시도한 worker 가 같은 오류로 바로 끝나 화면이 그대로인 경우다
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
     // 2틱마다 핸들러가 불린다. 세 번 입력하고, 네 번째 호출은 상한이라 코디네이터에게 넘긴다
-    for (let i = 0; i < 6; i++) tick()
+    for (let i = 0; i < 6; i++) await tick()
     assert.equal(sends().length, 3)
     assert.deepEqual(stalledEvents('A'), [])
     for (const argv of sends()) {
       assert.equal(argv[argv.indexOf('--to') + 1], 'dispatch:d1')
-      assert.match(argv[argv.indexOf('--body') + 1], /^계속 진행해\n\n할 일: /)
+      // 본문 끝의 후속 지시 줄(할 일, 완료 조건)은 send-to-worker 가 붙인다(worker/send-to-worker.spec.ts)
+      assert.equal(argv[argv.indexOf('--body') + 1], '계속 진행해')
     }
-    tick()
-    const result = tick()
+    await tick()
+    const result = await tick()
     assert.equal(stallOf(result, 'd1')?.fired, true)
     assert.deepEqual(
       stalledEvents('A').map((row) => row.text),
       ['d1 error 2틱 tA'],
     )
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.equal(sends().length, 3)
     assert.equal(stalledEvents('A').length, 1, '같은 멈춤을 다시 알렸다')
   })
 
-  test('코어 기본은 횟수를 멈춤(since)마다 센다', () => {
+  test('코어 기본은 횟수를 멈춤(since)마다 센다', async () => {
     coreRetryOn()
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    for (let i = 0; i < 8; i++) tick()
+    for (let i = 0; i < 8; i++) await tick()
     assert.equal(sends().length, 3)
     assert.equal(stalledEvents('A').length, 1)
     // 작업 중 화면을 거쳐 다시 멈추면 새 멈춤이라 다시 세 번까지 시도시킨다
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CLAUDE_WORKING } })
-    tick()
+    await tick()
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    for (let i = 0; i < 6; i++) tick()
+    for (let i = 0; i < 6; i++) await tick()
     assert.equal(sends().length, 6)
     assert.equal(stalledEvents('A').length, 1)
   })
 
-  test('저장소 핸들러가 있으면 코어 기본은 보내지 않는다', () => {
+  test('저장소 핸들러가 있으면 코어 기본은 보내지 않는다', async () => {
     coreRetryOn()
     handler('worker-stalled')
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    for (let i = 0; i < 6; i++) tick()
+    for (let i = 0; i < 6; i++) await tick()
     assert.equal(received('worker-stalled').length, 3)
     assert.deepEqual(sends(), [])
   })
 
-  test('핸들러가 10 으로 넘기면 코어 기본이 아니라 코디네이터에게 알린다', () => {
+  test('핸들러가 10 으로 넘기면 코어 기본이 아니라 코디네이터에게 알린다', async () => {
     coreRetryOn()
     handler('worker-stalled', 10)
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.deepEqual(sends(), [])
     assert.equal(stalledEvents('A').length, 1)
   })
 
-  test('pipeline.stall_error_retries 가 0 이면 바로 코디네이터에게 알린다', () => {
+  test('pipeline.stall_error_retries 가 0 이면 바로 코디네이터에게 알린다', async () => {
     write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_error_retries: 0 } }))
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.deepEqual(sends(), [])
     assert.equal(stalledEvents('A').length, 1)
   })
 
-  test('pipeline.stall_error_retries 가 횟수 상한이다', () => {
+  test('pipeline.stall_error_retries 가 횟수 상한이다', async () => {
     coreRetryOn({ stall_error_retries: 1 })
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    for (let i = 0; i < 6; i++) tick()
+    for (let i = 0; i < 6; i++) await tick()
     assert.equal(sends().length, 1)
     assert.equal(stalledEvents('A').length, 1)
   })
 
-  test('error 가 아닌 멈춤(idle)은 보내지 않고 코디네이터에게 알린다', () => {
+  test('error 가 아닌 멈춤(idle)은 보내지 않고 코디네이터에게 알린다', async () => {
     coreRetryOn({ stall_ticks: { idle: 2 } })
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CLAUDE_IDLE } })
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.deepEqual(sends(), [])
     assert.equal(stalledEvents('A').length, 1)
   })
 
-  test('pipeline.stall_error_retries 의 음수나 정수가 아닌 값은 설정 오류다', () => {
+  test('pipeline.stall_error_retries 의 음수나 정수가 아닌 값은 설정 오류다', async () => {
     register('A', '2026-01-01T00:00:00Z')
     orca({})
     for (const value of [-1, 1.5, 'x']) {
       write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_error_retries: value } }))
-      const done = server.call(['--repo', repo, '--tick', '--tick-number', '1'], { env, cwd: tmp })
+      const done = await tickOnce()
       assert.equal(done.code, 2, `${JSON.stringify(value)}: ${done.stdout}${done.stderr}`)
       assert.match(done.stderr, /pipeline\.stall_error_retries/)
     }
   })
 
-  test('핸들러가 실패하면 알림 파일에 쓴다', () => {
+  test('핸들러가 실패하면 알림 파일에 쓴다', async () => {
     handler('worker-stalled', 1)
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.equal(stalledEvents('A').length, 1)
   })
 
-  test('pipeline.stall_ticks.error 가 0 이면 보지 않는다', () => {
+  test('pipeline.stall_ticks.error 가 0 이면 보지 않는다', async () => {
     write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_ticks: { error: 0 } } }))
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    tick()
-    const result = tick()
+    await tick()
+    const result = await tick()
     assert.deepEqual(result.stalls, {})
     assert.deepEqual(stalledEvents('A'), [])
   })
 
-  test('화면을 읽지 못하면 항목을 그대로 두고 stalls@<Run> 으로 알린다', () => {
+  test('화면을 읽지 못하면 항목을 그대로 두고 stalls@<Run> 으로 알린다', async () => {
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CODEX_ERROR() } })
-    tick()
+    await tick()
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: {} })
-    const result = tick()
+    const result = await tick()
     assert.equal(stallOf(result, 'd1')?.ticks, 1)
     assert.match(String((result.errors as Json)['stalls@A']), /^tA 화면을 읽지 못했다/)
     assert.equal(runEvents('A').filter((row) => String(row.text).startsWith('stalls:')).length, 1)
@@ -474,10 +495,10 @@ describe('구조화 worker', () => {
   beforeEach(() => register('A', '2026-01-01T00:00:00Z'))
   const show = (lastError: unknown) => ({ worker: { stage: 'input_accepted', lastError } })
 
-  test('화면을 읽지 않고 worker-show 의 마지막 오류로 error 멈춤을 센다', () => {
+  test('화면을 읽지 않고 worker-show 의 마지막 오류로 error 멈춤을 센다', async () => {
     orca({ workers_by_run: { A: [worker('d1', 'structworker_a')] }, shows: { d1: show('Agent hit an error: model overloaded') } })
-    tick()
-    const result = tick()
+    await tick()
+    const result = await tick()
     assert.deepEqual(screenReads(), [])
     assert.equal(stallOf(result, 'd1')?.fired, true)
     assert.deepEqual(
@@ -487,19 +508,19 @@ describe('구조화 worker', () => {
     assert.equal((result.errors as Json)['stalls@A'], null)
   })
 
-  test('startOptions.mode.mode 가 structured 면 handle 이 term_ 이어도 화면을 읽지 않는다', () => {
+  test('startOptions.mode.mode 가 structured 면 handle 이 term_ 이어도 화면을 읽지 않는다', async () => {
     const row = { ...worker('d1', 'term_a'), startOptions: { mode: { mode: 'structured' } } }
     orca({ workers_by_run: { A: [row] }, shows: { d1: show(null) } })
-    const result = tick()
+    const result = await tick()
     assert.deepEqual(screenReads(), [])
     assert.deepEqual(result.stalls, {})
     assert.equal((result.errors as Json)['stalls@A'], null)
   })
 
-  test('세션 한도 오류는 사용 한도로 한 번 알린다', () => {
+  test('세션 한도 오류는 사용 한도로 한 번 알린다', async () => {
     orca({ workers_by_run: { A: [worker('d1', 'structworker_a')] }, shows: { d1: show({ message: 'Agent hit an error: You have reached your session limit' }) } })
-    tick()
-    tick()
+    await tick()
+    await tick()
     const limited = runEvents('A').filter((row) => row.kind === 'WORKER-LIMITED')
     assert.equal(limited.length, 1)
     // 구조화 worker 는 터미널이 없어 resume 을 안내하지 않는다
@@ -516,19 +537,19 @@ describe('구조화 worker', () => {
     assert.ok(Number.isFinite(Date.parse(stops[0].at)))
   })
 
-  test('worker-show 를 읽지 못하면 항목을 그대로 두고 stalls@<Run> 으로 알린다', () => {
+  test('worker-show 를 읽지 못하면 항목을 그대로 두고 stalls@<Run> 으로 알린다', async () => {
     orca({ workers_by_run: { A: [worker('d1', 'structworker_a')] }, shows: {} })
-    const result = tick()
+    const result = await tick()
     assert.match(String((result.errors as Json)['stalls@A']), /^d1 worker-show 를 읽지 못했다/)
     assert.deepEqual(screenReads(), [])
   })
 })
 
 describe('Orca 꺼짐', () => {
-  test('같은 틱에 질문 확인도 실패하면 멈춤 확인의 실패는 알리지 않고, 질문 확인이 살아난 뒤에도 실패하면 알린다', () => {
+  test('같은 틱에 질문 확인도 실패하면 멈춤 확인의 실패는 알리지 않고, 질문 확인이 살아난 뒤에도 실패하면 알린다', async () => {
     register('A', '2026-01-01T00:00:00Z')
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: {}, questions_by_run: { A: 'broken' } })
-    const both = tick()
+    const both = await tick()
     assert.match(String((both.errors as Json)['questions@A']), /./)
     assert.equal((both.errors as Json)['stalls@A'], null)
     assert.deepEqual(
@@ -536,13 +557,13 @@ describe('Orca 꺼짐', () => {
       ['questions'],
     )
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: {} })
-    tick()
+    await tick()
     assert.equal(runEvents('A').filter((row) => String(row.text).startsWith('stalls:')).length, 1)
   })
 })
 
 describe('Run 범위', () => {
-  test('등록된 Run 의 worker 화면만 보고, 알림은 그 worker 를 띄운 Run 에 간다', () => {
+  test('등록된 Run 의 worker 화면만 보고, 알림은 그 worker 를 띄운 Run 에 간다', async () => {
     register('A', '2026-01-01T00:00:00Z')
     register('B', '2026-01-02T00:00:00Z')
     // C 는 등록되지 않은 다른 세션의 Run 이다. 그 worker 화면은 읽지 않는다
@@ -550,8 +571,8 @@ describe('Run 범위', () => {
       workers_by_run: { A: [worker('d1', 'tA')], B: [worker('d2', 'tB')], C: [worker('d3', 'tC')] },
       screens: { tA: CLAUDE_WORKING, tB: CODEX_ERROR(), tC: CODEX_ERROR() },
     })
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.deepEqual([...new Set(screenReads())].sort(), ['tA', 'tB'])
     assert.deepEqual(stalledEvents('A'), [])
     assert.deepEqual(
@@ -561,13 +582,13 @@ describe('Run 범위', () => {
     assert.equal(existsSync(orchFile('state', 'loop-events', 'C.jsonl')), false)
   })
 
-  test('등록에서 빠진 Run 의 항목은 지운다', () => {
+  test('등록에서 빠진 Run 의 항목은 지운다', async () => {
     register('A', '2026-01-01T00:00:00Z')
     register('B', '2026-01-02T00:00:00Z')
     orca({ workers_by_run: { A: [worker('d1', 'tA')], B: [worker('d2', 'tB')] }, screens: { tA: CODEX_ERROR(), tB: CODEX_ERROR() } })
-    tick()
+    await tick()
     rmSync(orchFile('state', 'loop-runs', 'B.json'))
-    const result = tick()
+    const result = await tick()
     assert.deepEqual(Object.keys(result.stalls as Json), ['d1'])
   })
 })
@@ -575,18 +596,18 @@ describe('Run 범위', () => {
 describe('idle 멈춤', () => {
   beforeEach(() => register('A', '2026-01-01T00:00:00Z'))
 
-  test('기본값은 꺼져 있어 idle 화면을 세지 않는다', () => {
+  test('기본값은 꺼져 있어 idle 화면을 세지 않는다', async () => {
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CLAUDE_IDLE } })
-    for (let i = 0; i < 4; i++) tick()
+    for (let i = 0; i < 4; i++) await tick()
     assert.deepEqual(stalledEvents('A'), [])
   })
 
-  test('켜면 기준 틱 수만큼 이어진 idle 을 알리되, 코디네이터가 답하지 않은 질문을 보낸 dispatch 는 제외한다', () => {
+  test('켜면 기준 틱 수만큼 이어진 idle 을 알리되, 코디네이터가 답하지 않은 질문을 보낸 dispatch 는 제외한다', async () => {
     write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_ticks: { idle: 2 } } }))
     const question = { id: 'q1', type: 'question', run_id: 'A', to_handle: 'run:A', from_handle: 'tA', dispatch_id: 'd1', body: '어느 쪽?', created_at: '2026-01-01T00:00:00Z' }
     orca({ workers_by_run: { A: [worker('d1', 'tA'), worker('d2', 'tB')] }, screens: { tA: CLAUDE_IDLE, tB: CLAUDE_IDLE }, questions_by_run: { A: [question] } })
-    tick()
-    const result = tick()
+    await tick()
+    const result = await tick()
     assert.equal(stallOf(result, 'd1'), undefined)
     assert.deepEqual(
       stalledEvents('A').map((row) => row.text),
@@ -594,7 +615,7 @@ describe('idle 멈춤', () => {
     )
   })
 
-  test('미답변 질문은 dispatch_id 만 맞아도, from_handle 만 맞아도 그 worker 를 제외한다', () => {
+  test('미답변 질문은 dispatch_id 만 맞아도, from_handle 만 맞아도 그 worker 를 제외한다', async () => {
     write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_ticks: { idle: 2 } } }))
     const base = { type: 'question', run_id: 'A', to_handle: 'run:A', body: '어느 쪽?', created_at: '2026-01-01T00:00:00Z' }
     const questions = [
@@ -606,8 +627,8 @@ describe('idle 멈춤', () => {
       screens: { tA: CLAUDE_IDLE, tB: CLAUDE_IDLE, tC: CLAUDE_IDLE },
       questions_by_run: { A: questions },
     })
-    tick()
-    const result = tick()
+    await tick()
+    const result = await tick()
     assert.deepEqual(Object.keys(result.stalls as Json), ['d3'])
     assert.deepEqual(
       stalledEvents('A').map((row) => row.text),
@@ -615,11 +636,11 @@ describe('idle 멈춤', () => {
     )
   })
 
-  test('백그라운드 셸을 기다리는 idle 화면은 세지 않는다', () => {
+  test('백그라운드 셸을 기다리는 idle 화면은 세지 않는다', async () => {
     write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_ticks: { idle: 2 } } }))
     orca({ workers_by_run: { A: [worker('d1', 'tA'), worker('d2', 'tB')] }, screens: { tA: CLAUDE_BACKGROUND, tB: CLAUDE_IDLE } })
-    tick()
-    const result = tick()
+    await tick()
+    const result = await tick()
     assert.equal(stallOf(result, 'd1'), undefined)
     assert.deepEqual(
       stalledEvents('A').map((row) => row.text),
@@ -627,13 +648,13 @@ describe('idle 멈춤', () => {
     )
   })
 
-  test('질문을 읽지 못한 틱은 idle 을 세지도 지우지도 않는다', () => {
+  test('질문을 읽지 못한 틱은 idle 을 세지도 지우지도 않는다', async () => {
     write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_ticks: { idle: 2 } } }))
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CLAUDE_IDLE } })
-    tick()
+    await tick()
     // 질문 조회만 실패하게 check 의 답을 객체가 아닌 값으로 바꾼다
     orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: CLAUDE_IDLE }, questions_by_run: { A: 'broken' } })
-    const result = tick()
+    const result = await tick()
     assert.equal(stallOf(result, 'd1')?.ticks, 1)
     assert.deepEqual(stalledEvents('A'), [])
   })
@@ -643,7 +664,6 @@ describe('움직임 확인', () => {
   const MIN = 60_000
   beforeEach(() => {
     register('A', '2026-01-01T00:00:00Z')
-    writeFileSync(join(binDir, 'board-sync.ts'), 'process.exitCode = 0\n')
     env.BOARD_SYNC = join(binDir, 'board-sync.ts')
   })
 
@@ -681,9 +701,9 @@ describe('움직임 확인', () => {
 
   function idleBranch(source: string, branch: string): string {
     const path = join(tmp, branch)
-    git(source, ['worktree', 'add', '-qb', branch, path])
+    must(memGit, ['worktree', 'add', '-q', '-b', branch, path], source)
     const old = new Date(Date.now() - 45 * MIN)
-    git(path, ['commit', '--allow-empty', '-qm', 'old'], { ...gitEnv(), GIT_COMMITTER_DATE: old.toISOString() })
+    must(memGit, ['commit', '-q', '--allow-empty', '-m', 'old'], path, { GIT_COMMITTER_DATE: old.toISOString() })
     utimesSync(join(path, '.git'), old, old)
     return path
   }
@@ -702,7 +722,7 @@ describe('움직임 확인', () => {
     }
   }
 
-  test('루프가 최신화한 Ready PR 만 새 HEAD 의 CI 대기 중 머지 대기로 본다', () => {
+  test('루프가 최신화한 Ready PR 만 새 HEAD 의 CI 대기 중 머지 대기로 본다', async () => {
     write(orchFile('config.json'), JSON.stringify({ pipeline: { authors: ['me'] }, queue: { required: 'Tests' } }))
     const prs = [
       openPr(1, 'refreshed'),
@@ -725,14 +745,14 @@ describe('움직임 확인', () => {
       }),
     )
     orca({ workers_by_run: { A: prs.map((pr) => moving(`d${pr.number}`, `t${pr.number}`, idleBranch(repo, String(pr.headRefName)))) } })
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.deepEqual(idleEvents('A'), ['d2 idle N분 same-head t2', 'd3 idle N분 draft t3', 'd4 idle N분 failed t4', 'd5 idle N분 no-refresh t5', 'd6 idle N분 expired t6'])
   })
 
-  test('다른 저장소 worker 는 자기 저장소의 열린 PR 과 CI 로 머지 대기를 판정한다', () => {
+  test('다른 저장소 worker 는 자기 저장소의 열린 PR 과 CI 로 머지 대기를 판정한다', async () => {
     const foreign = join(tmp, 'foreign')
-    loopRepo(foreign)
+    memoryLoopRepo(memGit, foreign)
     env.ORCH_DIR = orchFile()
     env.GH_REPO = 'test/repo'
     write(orchFile('config.json'), JSON.stringify({ pipeline: { authors: ['me'] }, queue: { required: 'Tests' } }))
@@ -765,19 +785,19 @@ describe('움직임 확인', () => {
       workers_by_run: { A: [moving('d1', 't1', idleBranch(repo, 'local')), moving('d2', 't2', idleBranch(foreign, 'foreign-ready')), moving('d3', 't3', idleBranch(foreign, 'foreign-work'))] },
       run_current: { run: null },
     })
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.deepEqual(idleEvents('A'), ['d3 idle N분 foreign-work t3'])
     const queried = memoryCalls(env.GITHUB_MEMORY_CALLS!).filter((call) => call.method === 'pulls.list' && (call.args[1] as { cwd?: string }).cwd === foreign)
     // 틱마다 다른 저장소를 한 번만 묻는다. worker 둘을 따로 묻지 않는다.
     assert.equal(queried.length, 2)
   })
 
-  test('같은 멈춤은 먼저 한 번 재촉하고, 다음 틱에도 그대로면 WORKER-IDLE 을 한 번만 알린다', () => {
+  test('같은 멈춤은 먼저 한 번 재촉하고, 다음 틱에도 그대로면 WORKER-IDLE 을 한 번만 알린다', async () => {
     const path = worktree('wt-a', 45)
     orca({ workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_WORKING } })
     sameScreenSince('d1', CLAUDE_WORKING, 40)
-    tick()
+    await tick()
     assert.deepEqual(idleEvents('A'), [])
     assert.deepEqual(
       idleNudges().map((body) => body.split('\n')[0]),
@@ -785,10 +805,10 @@ describe('움직임 확인', () => {
     )
     const nudged = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as { workers: Record<string, Json> }
     assert.deepEqual([nudged.workers.d1.nudged, nudged.workers.d1.fired], [true, false])
-    tick()
+    await tick()
     assert.deepEqual(idleEvents('A'), ['d1 idle N분 wt-a tA'])
     assert.equal(idleNudges().length, 1)
-    tick()
+    await tick()
     assert.equal(idleEvents('A').length, 1)
     assert.equal(idleNudges().length, 1)
     const saved = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as { workers: Record<string, Json> }
@@ -796,64 +816,64 @@ describe('움직임 확인', () => {
     assert.equal(saved.workers.d1.fired, true)
   })
 
-  test('결정 수락 답이 건 대기가 있으면 질문 조회 범위에서 빠진 뒤에도 재촉과 멈춤 알림을 보내지 않는다', () => {
+  test('결정 수락 답이 건 대기가 있으면 질문 조회 범위에서 빠진 뒤에도 재촉과 멈춤 알림을 보내지 않는다', async () => {
     const path = worktree('wt-a', 45)
     const idle = { workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_WORKING }, run_current: { run: null } }
     const decision = { id: 'decision', type: 'question', run_id: 'A', from_handle: 'dispatch:d1', to_handle: 'run:A', body: '결정: 저장 형식\n권장: JSON' }
     orca({ ...idle, questions_by_run: { A: [decision] } })
     sameScreenSince('d1', CLAUDE_WORKING, 40)
-    tick()
+    await tick()
     orca(idle)
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.deepEqual(idleNudges(), [])
     assert.deepEqual(idleEvents('A'), [])
   })
 
-  test('움직인 뒤 다시 멈추면 재촉을 다시 보내고 바로 알리지 않는다', () => {
+  test('움직인 뒤 다시 멈추면 재촉을 다시 보내고 바로 알리지 않는다', async () => {
     const path = worktree('wt-a', 45)
     orca({ workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_WORKING } })
     sameScreenSince('d1', CLAUDE_WORKING, 40)
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.equal(idleEvents('A').length, 1)
     orca({ workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_IDLE } })
-    tick()
+    await tick()
     assert.equal(idleNudges().length, 1)
     assert.equal(idleEvents('A').length, 1)
     sameScreenSince('d1', CLAUDE_IDLE, 40)
-    tick()
+    await tick()
     assert.equal(idleNudges().length, 2)
     assert.equal(idleEvents('A').length, 1)
   })
 
-  test('재촉을 보내지 못하면 알리지 않고 다음 틱에 다시 보낸다', () => {
+  test('재촉을 보내지 못하면 알리지 않고 다음 틱에 다시 보낸다', async () => {
     const path = worktree('wt-a', 45)
     orca({ workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_WORKING }, send_fail: true })
     sameScreenSince('d1', CLAUDE_WORKING, 40)
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.deepEqual(idleEvents('A'), [])
     const held = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as { workers: Record<string, Json> }
     assert.equal(held.workers.d1, undefined)
     orca({ workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_WORKING } })
-    tick()
+    await tick()
     assert.deepEqual(idleEvents('A'), [])
     assert.equal(idleNudges().length, 3)
-    tick()
+    await tick()
     assert.deepEqual(idleEvents('A'), ['d1 idle N분 wt-a tA'])
   })
 
-  test('처음 본 화면은 지금 바뀐 것으로 보고, 화면이 바뀌면 멈춤이 아니다', () => {
+  test('처음 본 화면은 지금 바뀐 것으로 보고, 화면이 바뀌면 멈춤이 아니다', async () => {
     const path = worktree('wt-a', 45)
     orca({ workers_by_run: { A: [moving('d1', 'tA', path)] }, screens: { tA: CLAUDE_WORKING } })
-    tick()
+    await tick()
     sameScreenSince('d1', CLAUDE_IDLE, 40)
-    tick()
+    await tick()
     assert.deepEqual(idleEvents('A'), [])
   })
 
-  test('미답변 질문을 보낸 worker 는 알리지 않고, liveness 가 exited 면 알린다', () => {
+  test('미답변 질문을 보낸 worker 는 알리지 않고, liveness 가 exited 면 알린다', async () => {
     const question = { id: 'q1', type: 'question', run_id: 'A', to_handle: 'run:A', from_handle: 'tA', dispatch_id: 'd1', body: '어느 쪽?', created_at: '2026-01-01T00:00:00Z' }
     const exited = { projection: { liveness: { verdict: 'exited' } } }
     orca({
@@ -862,18 +882,18 @@ describe('움직임 확인', () => {
       questions_by_run: { A: [question] },
     })
     sameScreenSince('d1', CLAUDE_WORKING, 40)
-    tick()
+    await tick()
     assert.deepEqual(idleEvents('A'), ['d2 exited N분 wt-b tB'])
     assert.deepEqual(idleNudges(), [])
   })
 
-  test('백그라운드 작업 표시가 있는 화면은 오래 그대로여도 알리지 않고 그 표시를 movement.json 에 둔다', () => {
+  test('백그라운드 작업 표시가 있는 화면은 오래 그대로여도 알리지 않고 그 표시를 movement.json 에 둔다', async () => {
     orca({ workers_by_run: { A: [moving('d1', 'tA', worktree('wt-a', 45)), moving('d2', 'tB', worktree('wt-b', 45))] }, screens: { tA: CLAUDE_BACKGROUND, tB: CLAUDE_IDLE } })
     const hashOf = (text: string) => tailHash(screenTail(screenLines({ terminal: { tail: text.split('\n') } })))
     const since = Date.now() - 40 * MIN
     write(orchFile('state', 'movement.json'), JSON.stringify({ screens: { d1: { hash: hashOf(CLAUDE_BACKGROUND), changedAt: since }, d2: { hash: hashOf(CLAUDE_IDLE), changedAt: since } } }))
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.deepEqual(idleEvents('A'), ['d2 idle N분 wt-b tB'])
     const saved = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as { screens: Record<string, Json> }
     assert.equal(saved.screens.d1.background, '2 shells')
@@ -881,18 +901,18 @@ describe('움직임 확인', () => {
     assert.equal(saved.screens.d2.background, undefined)
   })
 
-  test('pipeline.idle_min 이 0 이고 idle_exited 가 false 면 돌지 않는다', () => {
+  test('pipeline.idle_min 이 0 이고 idle_exited 가 false 면 돌지 않는다', async () => {
     write(orchFile('config.json'), JSON.stringify({ pipeline: { idle_min: 0, idle_exited: false } }))
     orca({ workers_by_run: { A: [moving('d1', 'tA', worktree('wt-a', 45), { projection: { liveness: { verdict: 'exited' } } })] }, screens: { tA: CLAUDE_WORKING } })
-    tick()
+    await tick()
     assert.deepEqual(idleEvents('A'), [])
     assert.equal(existsSync(orchFile('state', 'movement.json')), false)
   })
 
-  test('worker 없는 doing 항목의 단계가 기준 분 넘게 이어지면 주 Run 에 STAGE-STALLED 를 한 번 쓴다', () => {
+  test('worker 없는 doing 항목의 단계가 기준 분 넘게 이어지면 주 Run 에 STAGE-STALLED 를 한 번 쓴다', async () => {
     write(join(repo, '.omc', 'board.json'), JSON.stringify({ items: [{ id: 'eval', status: 'doing', worktree: 'wt-gone', details: [{ text: '평가 결과 확인', done: false }] }] }))
     orca({ workers_by_run: { A: [] } })
-    tick()
+    await tick()
     assert.deepEqual(
       runEvents('A').filter((row) => row.kind === 'STAGE-STALLED'),
       [],
@@ -900,8 +920,8 @@ describe('움직임 확인', () => {
     const saved = JSON.parse(readFileSync(orchFile('state', 'movement.json'), 'utf8')) as { stages: Record<string, Json> }
     saved.stages.eval.since = Date.now() - 31 * MIN
     write(orchFile('state', 'movement.json'), JSON.stringify(saved))
-    tick()
-    tick()
+    await tick()
+    await tick()
     assert.deepEqual(
       runEvents('A')
         .filter((row) => row.kind === 'STAGE-STALLED')
@@ -911,9 +931,9 @@ describe('움직임 확인', () => {
   })
 
   for (const remoteBoard of [false, true]) {
-    test(`${remoteBoard ? '다른' : '이'} 저장소에 있는 공유 보드에서 이 저장소가 띄운 항목만 알린다`, () => {
+    test(`${remoteBoard ? '다른' : '이'} 저장소에 있는 공유 보드에서 이 저장소가 띄운 항목만 알린다`, async () => {
       const boardRepo = remoteBoard ? join(tmp, 'shared-board') : repo
-      if (remoteBoard) loopRepo(boardRepo)
+      if (remoteBoard) memoryLoopRepo(memGit, boardRepo)
       const board = join(boardRepo, '.omc', 'board.json')
       write(orchFile('config.json'), JSON.stringify({ finish: { board } }))
       const item = (id: string) => ({
@@ -943,8 +963,8 @@ describe('움직임 확인', () => {
         }),
       )
       orca({ workers_by_run: { A: [] } })
-      tick()
-      tick()
+      await tick()
+      await tick()
       const notices = runEvents('A').filter((row) => row.kind === 'STAGE-STALLED')
       assert.deepEqual(
         notices.map((row) => String(row.text).replace(/ \d+분 /, ' N분 ')),
@@ -955,34 +975,34 @@ describe('움직임 확인', () => {
     })
   }
 
-  test('pipeline.idle_min 이 틀리면 설정 오류다', () => {
+  test('pipeline.idle_min 이 틀리면 설정 오류다', async () => {
     write(orchFile('config.json'), JSON.stringify({ pipeline: { idle_min: 'x' } }))
     orca({})
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--tick', '--tick-number', '1'], { env, cwd: tmp, encoding: 'utf8' })
-    assert.equal(done.status, 2, done.stdout + done.stderr)
+    const done = await tickOnce()
+    assert.equal(done.code, 2, done.stdout + done.stderr)
     assert.match(done.stderr, /pipeline\.idle_min/)
   })
 })
 
 describe('설정', () => {
-  test('pipeline.stall_ticks 의 모르는 키나 음수는 설정 오류다', () => {
+  test('pipeline.stall_ticks 의 모르는 키나 음수는 설정 오류다', async () => {
     register('A', '2026-01-01T00:00:00Z')
     orca({})
     for (const value of [{ eror: 2 }, { error: -1 }, { idle: 1.5 }, 3]) {
       write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_ticks: value } }))
-      const done = server.call(['--repo', repo, '--tick', '--tick-number', '1'], { env, cwd: tmp })
+      const done = await tickOnce()
       assert.equal(done.code, 2, `${JSON.stringify(value)}: ${done.stdout}${done.stderr}`)
       assert.match(done.stderr, /pipeline\.stall_ticks/)
     }
   })
 })
 
-test('크레딧 소진은 멈춤 감시를 꺼도 dispatch 마다 한 번 알린다', () => {
+test('크레딧 소진은 멈춤 감시를 꺼도 dispatch 마다 한 번 알린다', async () => {
   register('A', '2026-01-01T00:00:00Z')
   write(orchFile('config.json'), JSON.stringify({ pipeline: { stall_ticks: { error: 0, idle: 0 } } }))
   orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: 'Your workspace is out of credits\n› Ask Codex to do anything' } })
-  tick()
-  tick()
+  await tick()
+  await tick()
   const notices = runEvents('A').filter((row) => String(row.text).includes('사용 한도'))
   assert.equal(notices.length, 1)
   assert.match(String(notices[0].text), /d1.*tA.*agent-selection.md/u)
@@ -991,22 +1011,22 @@ test('크레딧 소진은 멈춤 감시를 꺼도 dispatch 마다 한 번 알린
   assert.deepEqual(sends(), [])
 })
 
-test('한도 알림 뒤 회복했다 일반 오류로 멈추면 오류 감시를 계속한다', () => {
+test('한도 알림 뒤 회복했다 일반 오류로 멈추면 오류 감시를 계속한다', async () => {
   register('A', '2026-01-01T00:00:00Z')
   const state = { workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: 'Your workspace is out of credits' } }
   orca(state)
-  tick()
+  await tick()
   state.screens.tA = CLAUDE_WORKING
   orca(state)
-  tick()
+  await tick()
   state.screens.tA = CODEX_ERROR()
   orca(state)
-  tick()
-  tick()
+  await tick()
+  await tick()
   assert.equal(stalledEvents('A').length, 1)
   state.screens.tA = 'Your workspace is out of credits'
   orca(state)
-  tick()
+  await tick()
   assert.equal(runEvents('A').filter((row) => row.kind === 'WORKER-LIMITED').length, 1)
 })
 
@@ -1026,12 +1046,12 @@ test('Grok 의 주간 한도 선택창(You hit your weekly limit)도 한도 멈�
   assert.equal(limitedScreen(['retry when you hit your rate limit']), false)
 })
 
-test('한도 알림 파일 쓰기가 실패해도 틱은 끝나고 다음 틱에 다시 알린다', () => {
+test('한도 알림 파일 쓰기가 실패해도 틱은 끝나고 다음 틱에 다시 알린다', async () => {
   register('A', '2026-01-01T00:00:00Z')
   orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: 'Your workspace is out of credits' } })
   orca({ send_fail: true, workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: 'Your workspace is out of credits' } })
-  assert.equal(stallOf(tick(), 'd1')?.limitedNotified, false)
+  assert.equal(stallOf(await tick(), 'd1')?.limitedNotified, false)
   orca({ workers_by_run: { A: [worker('d1', 'tA')] }, screens: { tA: 'Your workspace is out of credits' } })
-  assert.equal(stallOf(tick(), 'd1')?.limitedNotified, true)
+  assert.equal(stallOf(await tick(), 'd1')?.limitedNotified, true)
   assert.equal(runEvents('A').filter((row) => row.kind === 'WORKER-LIMITED').length, 2)
 })

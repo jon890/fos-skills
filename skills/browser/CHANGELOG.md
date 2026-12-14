@@ -2,6 +2,11 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.0 (2026-12-14)
+
+- 호환성: browser-driver 가 예전 설정 위치 `~/.claude/browser.config.json` 을 더 이상 읽지 않는다. 그 파일만 있으면 옮기는 명령을 stderr 경고로 낸다
+- 설치 캐시 밖에서 설정 후보가 없거나 여럿이면 `config-path` 가 빈 줄을 내고 설정 없이 자동 감지로 돈다. 설정이 필요하면 `BROWSER_CONFIG` 로 지정한다
+
 ## 0.5.7 (2026-12-07)
 
 - browser-driver README 의 테스트 실행 안내를 저장소 배치와 상관없는 문장으로 고친다.
