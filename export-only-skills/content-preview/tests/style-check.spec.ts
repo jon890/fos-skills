@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { copyScripts, lines, linkFake, run, tempDir, write } from './helpers.ts'
+import { copyScripts, lines, linkFake, placeFake, run, tempDir, write } from './helpers.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const command = (scripts: string) => [process.execPath, join(scripts, 'style-check.ts')]
@@ -22,16 +22,12 @@ function layout(t: { after(fn: () => void): void }) {
   delete env.FAKE_RC
   delete env.FAKE_CAT
   const exec = (args: string[], extra: NodeJS.ProcessEnv = {}, input?: string) => run([...command(scripts), ...args], { cwd: root, env: { ...env, ...extra }, input })
-  // 가짜 check.ts 는 불린 경로와 받은 인자를 `경로:[인자][인자]` 로 stdout 에 낸다. node 로 실행하므로 실행 권한은 필요 없다
+  // 가짜 check.ts 는 불린 경로와 받은 인자를 `경로:[인자][인자]` 로 stdout 에 낸다. FAKE_CAT 이 있으면 표준 입력도 낸다. 종료 코드는 FAKE_RC 다
   const fake = (path: string) =>
-    write(
-      path,
-      `import { readFileSync } from 'node:fs'
-process.stdout.write(import.meta.filename + ':' + process.argv.slice(2).map((a) => '[' + a + ']').join('') + '\\n')
-if (process.env.FAKE_CAT) process.stdout.write(readFileSync(0, 'utf8'))
-process.exitCode = Number(process.env.FAKE_RC ?? 0)
-`,
-    )
+    placeFake(path, (args, call) => ({
+      status: Number(call.env.FAKE_RC ?? 0),
+      stdout: `${path}:${args.map((a) => `[${a}]`).join('')}\n${call.env.FAKE_CAT ? call.input : ''}`,
+    }))
   const said = (path: string, ...args: string[]) => `${path}:${args.map((a) => `[${a}]`).join('')}\n`
   return { root, sibling, personal, custom, exec, fake, said }
 }
