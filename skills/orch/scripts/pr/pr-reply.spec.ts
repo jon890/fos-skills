@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
-import { main, replyBatchArgs, Usage } from './pr-reply.ts'
+import { main, RATE_LIMIT_RETRIES, rateLimitWaitSeconds, replyBatchArgs, Usage } from './pr-reply.ts'
+import type { BatchRun, ReplyDeps } from './pr-reply.ts'
 
 const SCRIPT = fileURLToPath(new URL('./pr-reply.ts', import.meta.url))
 const SHA = 'a'.repeat(40)
@@ -77,6 +78,76 @@ test('review-fix 스크립트가 설치돼 있지 않으면 3 으로 끝나고 �
   const err = speak(t)
   assert.equal(main(['--pr', '12', 'map.tsv'], '/nonexistent/review_threads.ts'), 3)
   assert.match(err.join('\n'), /review-fix 스크립트가 없다/)
+})
+
+// reply-batch 를 부르는 대신 차례대로 결과를 내는 가짜. 부른 인자와 stdin, 기다린 초를 남긴다
+function fakeBatch(t: TestContext, results: BatchRun[], stdin = '') {
+  speak(t)
+  const calls: { args: string[]; input: string | undefined }[] = []
+  const slept: number[] = []
+  const err: string[] = []
+  const deps: ReplyDeps = {
+    runBatch: (args, input) => {
+      calls.push({ args, input })
+      return results[Math.min(calls.length - 1, results.length - 1)]
+    },
+    sleep: (seconds) => slept.push(seconds),
+    readStdin: () => stdin,
+    writeErr: (text) => err.push(text),
+  }
+  return { deps, calls, slept, err: () => err.join('') }
+}
+
+const SECONDARY: BatchRun = { status: 1, stderr: 'gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again.\n' }
+const PRIMARY: BatchRun = { status: 1, stderr: 'GraphQL: API rate limit already exceeded for user ID 1.\n' }
+const OK: BatchRun = { status: 0, stderr: '' }
+
+test('GitHub 보조 한도로 reply-batch 가 실패하면 API-WAIT 를 알리고 기다렸다가 같은 인자로 다시 회신한다', (t) => {
+  const script = fileURLToPath(import.meta.url)
+  const f = fakeBatch(t, [SECONDARY, PRIMARY, OK])
+  assert.equal(main(['--pr', '12', 'map.tsv'], script, f.deps), 0)
+  assert.equal(f.calls.length, 3)
+  assert.deepEqual(f.calls[2].args, [script, 'reply-batch', '--pr', '12', 'map.tsv'])
+  assert.deepEqual(f.slept, [60, 120])
+  assert.match(f.err(), /API-WAIT 12 GitHub API 한도 초과\. 60초 뒤 다시 회신한다/)
+  assert.match(f.err(), /secondary rate limit/)
+})
+
+test('한도가 아닌 실패와 확인이 필요해 멈춘 3 은 기다리지 않고 그 종료 코드로 끝난다', (t) => {
+  const script = fileURLToPath(import.meta.url)
+  for (const result of [
+    { status: 1, stderr: 'GraphQL: Could not resolve to a node\n' },
+    { status: 3, stderr: 'API rate limit exceeded\n' },
+  ]) {
+    const f = fakeBatch(t, [result])
+    assert.equal(main(['--pr', '12', 'map.tsv'], script, f.deps), result.status)
+    assert.equal(f.calls.length, 1)
+    assert.deepEqual(f.slept, [])
+  }
+})
+
+test('다시 시도해도 한도가 풀리지 않으면 정한 횟수만 기다린 뒤 1 로 끝나고 다시 돌릴 때를 알린다', (t) => {
+  const f = fakeBatch(t, [PRIMARY])
+  assert.equal(main(['--pr', '12', 'map.tsv'], fileURLToPath(import.meta.url), f.deps), 1)
+  assert.equal(f.calls.length, RATE_LIMIT_RETRIES + 1)
+  assert.deepEqual(
+    f.slept,
+    Array.from({ length: RATE_LIMIT_RETRIES }, (_, k) => rateLimitWaitSeconds(k)),
+  )
+  assert.match(f.err(), /한도가 풀린 뒤 같은 명령을 다시 돌린다/)
+})
+
+test('기다리는 시간은 60초에서 두 배씩 늘어 900초를 넘지 않는다', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(rateLimitWaitSeconds), [60, 120, 240, 480, 900, 900])
+})
+
+test('map 을 stdin 으로 받으면 처음 한 번 읽어 다시 회신할 때도 같은 내용을 넘긴다', (t) => {
+  const f = fakeBatch(t, [SECONDARY, OK], '{"T1": "고쳤습니다"}')
+  assert.equal(main(['--pr', '12', '-'], fileURLToPath(import.meta.url), f.deps), 0)
+  assert.deepEqual(
+    f.calls.map((c) => c.input),
+    ['{"T1": "고쳤습니다"}', '{"T1": "고쳤습니다"}'],
+  )
 })
 
 test('명령으로 띄우면 review-fix 의 reply-batch 까지 닿고, 그 스크립트의 종료 코드를 그대로 낸다', (t) => {
