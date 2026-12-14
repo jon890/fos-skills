@@ -1,4 +1,4 @@
-// pre-commit 훅의 판단(Oxlint 실행 명령 고르기, 내보내는 스킬 파일의 개인 도구 이름)을 함수로 직접 본다. 프로세스를 띄우지 않는다.
+// pre-commit 훅의 판단(Oxlint 와 Oxfmt 실행 명령 고르기, 내보내는 스킬 파일의 개인 도구 이름)을 함수로 직접 본다. 프로세스를 띄우지 않는다.
 // 실제 git commit 으로 보는 흐름은 pre-commit.spec.ts 가 맡는다.
 
 import assert from 'node:assert/strict'
@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { tempDir } from '../modules/testkit/temp.ts'
-import { neutralFindings, oxlintRunner } from './pre-commit.ts'
+import { neutralFindings, oxfmtRunner, oxlintRunner } from './pre-commit.ts'
 
 const enoent = Object.assign(new Error('spawnSync oxlint ENOENT'), { code: 'ENOENT' })
 
@@ -25,6 +25,24 @@ describe('pre-commit 의 Oxlint 실행 명령', () => {
 
   test('전역 oxlint 가 버전 확인에서 실패하면 이유를 내고 막는다', () => {
     assert.deepEqual(oxlintRunner({ status: 3, stdout: '', stderr: '깨진 설치\n' }), { error: 'pre-commit: Oxlint 실행에 실패했다. 깨진 설치' })
+  })
+})
+
+describe('pre-commit 의 Oxfmt 실행 명령', () => {
+  test('전역 oxfmt 가 없으면 형식 검사를 건너뛰지 않고 CI 와 같은 고정 버전 npx 로 돌린다', () => {
+    assert.deepEqual(oxfmtRunner({ error: enoent, status: null, stdout: '', stderr: '' }), { command: 'npx', args: ['-y', 'oxfmt@0.82.0'] })
+  })
+
+  test('전역 oxfmt 의 버전이 다르면 고정 버전 npx 로 돌린다', () => {
+    assert.deepEqual(oxfmtRunner({ status: 0, stdout: 'Version: 0.10.0\n', stderr: '' }), { command: 'npx', args: ['-y', 'oxfmt@0.82.0'] })
+  })
+
+  test('전역 oxfmt 가 지정 버전이면 그것을 쓴다', () => {
+    assert.deepEqual(oxfmtRunner({ status: 0, stdout: 'Version: 0.82.0\n', stderr: '' }), { command: 'oxfmt', args: [] })
+  })
+
+  test('전역 oxfmt 가 버전 확인에서 실패하면 이유를 내고 막는다', () => {
+    assert.deepEqual(oxfmtRunner({ status: 3, stdout: '', stderr: '깨진 설치\n' }), { error: 'pre-commit: Oxfmt 실행에 실패했다. 깨진 설치' })
   })
 })
 

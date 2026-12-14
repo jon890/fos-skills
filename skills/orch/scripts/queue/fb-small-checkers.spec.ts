@@ -12,7 +12,7 @@ import { memoryCalls, withMemorySpec, writeMemorySpec } from '../../tests/fixtur
 import type { MemoryCall } from '../../tests/fixtures/github-spec.ts'
 import { callIn } from '../../tests/helpers/queue-world.ts'
 import { main as orch } from '../../bin/orch.ts'
-import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { freshReference, throughEntry } from '../../tests/helpers/entry-start.ts'
 import { main } from './reserve-migration.ts'
 
 let tmp: string
@@ -77,6 +77,7 @@ function portCalls(): MemoryCall[] {
 }
 
 test('진입점은 orch queue reserve 를 reserve-migration.ts 에 같은 인자로 넘긴다', async () => {
+  freshReference(join(repo, '.orch'))
   const r = await throughEntry((start) => orch(['queue', 'reserve', '--module', 'api', '--name', 'x', '--repo', repo], start), repo)
   assert.equal(r.code, 0, r.stderr)
   assert.deepEqual(

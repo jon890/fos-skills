@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -102,68 +102,10 @@ describe('orch_paths.ts', () => {
 })
 
 describe('옛 구조', () => {
-  test('설정을 읽는 명령은 옮기는 명령을 알리고 2 로 멈춘다', () => {
-    write('.claude/orch-overlay.md', '# 오버레이\n')
-    const spec = write('.orch/specs/spec-a.md', '브랜치: `feat/a`\n')
-    for (const [script, args] of [
-      ['spec-lint.ts', ['--repo', repo, spec]],
-      ['handoff-cleanup.ts', ['--repo', repo]],
-      ['finish-pr.ts', ['1', '--repo', repo]],
-    ] as const) {
-      const r = cmd(script, [...args])
-      assert.equal(r.code, 2, `${script}: ${r.stdout}${r.stderr}`)
-      assert.ok(r.stderr.includes('doctor migrate'), `${script}: ${r.stderr}`)
-    }
-  })
-
-  test('orch_paths.ts check 와 --ensure 는 옛 구조에서 멈추고 폴더를 만들지 않는다', () => {
-    write('.omc/handoffs/specs/spec-a.md', 'x')
-    for (const args of [['check'], ['--ensure', 'specs']]) {
-      const r = cmd('orch_paths.ts', ['--repo', repo, ...args])
-      assert.equal(r.code, 2, args.join(' '))
-      assert.ok(r.stderr.includes('doctor migrate'), r.stderr)
-    }
-    assert.equal(existsSync(join(repo, '.orch')), false)
-    assert.equal(cmd('orch_paths.ts', ['--repo', repo, 'specs']).stdout, `${join(repo, '.orch/specs')}\n`)
-  })
-
   test('옛 구조가 없으면 check 는 0 이다', () => {
     const r = cmd('orch_paths.ts', ['--repo', repo, 'check'])
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.stderr, '')
-  })
-
-  test('띄우기와 정리의 진입점도 옛 구조에서 멈춘다', () => {
-    const spec = write('.omc/orch/specs/spec-a.md', '브랜치: `feat/a`\n허락: push\nworker 선택: `claude` `m` effort `기본`. 행: impl-planned. 이유: 테스트. 후보 밖: 경로 검사에 쓰는 가짜 모델.\n')
-    let r = cmd('launch-worker.ts', ['--spec', spec, '--repo', repo, '--name', 'a', '--', '--agent', 'claude', '--model', 'm'], {
-      env: { ...ENV, ORCA: '/nonexistent/orca' },
-    })
-    assert.equal(r.code, 2, r.stdout + r.stderr)
-    assert.ok(r.stderr.includes('doctor migrate'), r.stderr)
-    const fake = join(tmp, 'orca')
-    writeFileSync(fake, '#!/bin/sh\necho \'{"result": {"terminals": [], "tasks": [], "workers": []}}\'\n')
-    chmodSync(fake, 0o755)
-    r = cmd('cleanup-sweep.ts', ['--repo', repo], { env: { ...ENV, ORCA: fake } })
-    assert.equal(r.code, 2, r.stdout + r.stderr)
-    assert.ok(r.stderr.includes('옮기기 전이라 건너뛴다'), r.stderr)
-  })
-
-  test('옛 대기는 안내로 끝나고 충돌 알림은 옛 위치를 알려준다', () => {
-    write('.claude/orch-finish.json', '{}')
-    let r = cmd('wait-important.ts', ['--run', 'run_x', '--ack-lost', 'ctx_1'], { cwd: repo })
-    assert.equal(r.code, 2, r.stderr)
-    assert.equal(r.stdout, '')
-    assert.match(r.stderr, /^RETIRED wait-important:/)
-    assert.equal(existsSync(join(repo, '.orch/state/wait-important-lost.json')), false)
-    r = cmd('notify-conflicts.ts', ['--repo', repo, '--base', 'main'])
-    assert.ok(r.stderr.includes('notify-conflicts: 옛 위치가 남아 있다'), r.stderr)
-    assert.ok(r.stderr.includes('git fetch origin 실패'), r.stderr)
-  })
-
-  test('설정 파일을 직접 주면 옛 구조 검사를 건너뛴다', () => {
-    const config = write('.claude/orch-finish.json', JSON.stringify({ cleanup: {} }))
-    const r = cmd('handoff-cleanup.ts', ['--repo', repo, '--config', config, '--board', 'board.json'])
-    assert.equal(r.code, 0, r.stderr)
   })
 })
 

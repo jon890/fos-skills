@@ -1,5 +1,6 @@
 // orch knowledge add, list, set 명령(knowledge/knowledge-candidates.ts)이 후보 하나를 파일 하나로 적고, 같은 후보를 합치고,
 // 비밀값과 설정 밖 층을 막고, 상태 전이를 지키는지 본다(스펙 REQ1~REQ5, REQ12). 임시 git 저장소의 .orch 를 쓴다.
+// moved, harvest 가 from-workers/knowledge 지식 파일의 옮김을 적고 옮기지 않은 파일을 내는지도 본다(지식 거두기 스펙 REQ6).
 
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
@@ -288,5 +289,47 @@ describe('고침 후보 적기', () => {
     assert.match(done.stdout, /^KNOWLEDGE-SECRET 고칠 쪽 /m)
     assert.doesNotMatch(done.stdout + done.stderr, /owner@example\.com/)
     assert.equal(files().length, 0)
+  })
+})
+
+describe('지식 파일 거두기', () => {
+  const filesDir = () => join(repo, '.orch', 'from-workers', 'knowledge')
+  const note = (name: string, text: string) => {
+    mkdirSync(filesDir(), { recursive: true })
+    writeFileSync(join(filesDir(), name), text)
+  }
+
+  test('harvest 가 옮기지 않은 파일을 내고, moved 로 표시하면 다음 harvest 에서 빠진다', () => {
+    note('deploy.md', '배포 절차')
+    note('dns.md', 'DNS 절차')
+    const id = add('team', '배포 절차', '운영 담당에게 요청한다', '--source', '실측 2026-12-14').stdout.trim().split(' ')[1]
+    assert.deepEqual(run(['harvest']), { code: 0, stdout: `KNOWLEDGE-FILE ${join(filesDir(), 'deploy.md')}\nKNOWLEDGE-FILE ${join(filesDir(), 'dns.md')}\n`, stderr: '' })
+    const moved = run(['moved', '--file', join(filesDir(), 'deploy.md'), '--id', id])
+    assert.equal(moved.code, 0, moved.stderr)
+    assert.match(moved.stdout, /^KNOWLEDGE-MOVED deploy\.md [0-9a-f]{8}\n$/)
+    const none = run(['moved', '--file', join(filesDir(), 'dns.md'), '--none', '이미 맥락 문서에 있다'])
+    assert.equal(none.code, 0, none.stderr)
+    assert.deepEqual(run(['harvest']), { code: 0, stdout: '', stderr: '' })
+  })
+
+  test('없는 후보 id 와 폴더 밖 파일은 1, 빠진 --file 이나 --id 와 --none 을 함께 주면 2 다', () => {
+    note('a.md', '메모')
+    const missing = run(['moved', '--file', join(filesDir(), 'a.md'), '--id', '2026-12-14-zzzzzzzz'])
+    assert.equal(missing.code, 1)
+    assert.match(missing.stdout, /^KNOWLEDGE-MOVE-REFUSED 없는 후보 id 다/)
+    writeFileSync(join(repo, 'outside.md'), '밖')
+    assert.equal(run(['moved', '--file', join(repo, 'outside.md'), '--none', '이유']).code, 1)
+    assert.equal(run(['moved', '--none', '이유']).code, 2)
+    assert.equal(run(['moved', '--file', join(filesDir(), 'a.md'), '--id', 'x', '--none', '이유']).code, 2)
+    assert.equal(run(['moved', '--file', join(filesDir(), 'a.md')]).code, 2)
+  })
+
+  test('옮김 기록이 깨졌으면 harvest 가 KNOWLEDGE-FILE-ERROR 와 1 로 끝난다', () => {
+    note('a.md', '메모')
+    mkdirSync(join(repo, '.orch', 'state'), { recursive: true })
+    writeFileSync(join(repo, '.orch', 'state', 'knowledge-harvest.json'), '{깨짐')
+    const got = run(['harvest'])
+    assert.equal(got.code, 1)
+    assert.match(got.stdout, /^KNOWLEDGE-FILE-ERROR /)
   })
 })

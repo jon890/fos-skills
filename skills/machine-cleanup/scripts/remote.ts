@@ -21,8 +21,7 @@
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { spawnSync } from 'node:child_process'
-import { isMain, write } from './io.ts'
+import { isMain, spawnProcess, write } from './io.ts'
 
 export const LOCK_WAIT_SEC = 300
 export const LOCK_FAILED = 75
@@ -139,13 +138,13 @@ export function main(argv: string[]): number {
     }
     const args = rest.map((a) => mapped.get(a) ?? a)
     // ustar 는 확장 머리(xattr 등)를 담지 않아 GNU tar 가 경고하지 않는다. COPYFILE_DISABLE 는 macOS 의 ._ 파일을 막는다
-    const tar = spawnSync('tar', ['--format', 'ustar', '-cf', '-', '-C', stage, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' }, maxBuffer: 256 * 1024 * 1024 })
+    const tar = spawnProcess('tar', ['--format', 'ustar', '-cf', '-', '-C', stage, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' }, maxBuffer: 256 * 1024 * 1024 })
     if (tar.status !== 0) {
       write(2, `tar 로 묶지 못했다: ${tar.stderr?.toString() ?? tar.error}\n`)
       return 2
     }
     const body = remoteScript(script, args, values.lock)
-    const ssh = spawnSync('ssh', ['-o', 'BatchMode=yes', '-T', values.host, `sh -c ${shq(body)}`], {
+    const ssh = spawnProcess('ssh', ['-o', 'BatchMode=yes', '-T', values.host, `sh -c ${shq(body)}`], {
       input: tar.stdout,
       stdio: ['pipe', values['json-out'] ? 'pipe' : 'inherit', 'inherit'],
       maxBuffer: 512 * 1024 * 1024,

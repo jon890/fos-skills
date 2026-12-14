@@ -14,8 +14,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { isMain, ljust, runText, write } from './io.ts'
 import { expanduser, isDir, isSymlink, osJoin } from './pylike.ts'
 
-const HOME = expanduser('~')
-const GRADLE = osJoin(HOME, '.gradle')
+// 홈은 부를 때 읽는다. 테스트가 main 을 같은 프로세스에서 HOME 을 바꿔 가며 부른다
+const home = (): string => expanduser('~')
+const gradleDir = (): string => osJoin(home(), '.gradle')
 const PRUNE = new Set(['node_modules', 'worktrees', '.orca-worktree-trash'])
 const WRAPPER_SUFFIX = '/gradle/wrapper/gradle-wrapper.properties'
 const MAX_DEPTH = 6
@@ -61,11 +62,11 @@ function duSize(paths: string[], pick: 'first' | 'last' = 'first'): string | nul
   return (pick === 'last' ? rows.at(-1) : rows[0]) ?? null
 }
 
-const tilde = (path: string) => (path.startsWith(`${HOME}/`) ? `~${path.slice(HOME.length)}` : path)
+const tilde = (path: string) => (path.startsWith(`${home()}/`) ? `~${path.slice(home().length)}` : path)
 
 // 셸 glob `$G/wrapper/dists/gradle-$version-*` 와 같다. 이름순이다
 function distsFor(version: string): string[] {
-  const dists = osJoin(GRADLE, 'wrapper/dists')
+  const dists = osJoin(gradleDir(), 'wrapper/dists')
   let names: string[]
   try {
     names = readdirSync(dists)
@@ -92,7 +93,7 @@ function subdirs(parent: string): string[] {
 }
 
 export function main(argv: string[]): number {
-  const roots = argv.length ? argv : [osJoin(HOME, 'projects'), osJoin(HOME, 'personal')]
+  const roots = argv.length ? argv : [osJoin(home(), 'projects'), osJoin(home(), 'personal')]
   const used: string[] = []
 
   write(1, '## wrapper 버전과 사용처\n')
@@ -121,7 +122,7 @@ export function main(argv: string[]): number {
 
   write(1, '\n## 캐시된 배포판과 크기\n')
   const cached = new Set<string>()
-  const distsDir = osJoin(GRADLE, 'wrapper/dists')
+  const distsDir = osJoin(gradleDir(), 'wrapper/dists')
   let distNames: string[] = []
   try {
     distNames = readdirSync(distsDir)
@@ -135,12 +136,12 @@ export function main(argv: string[]): number {
     const v = versionIn(n)
     if (v) cached.add(v)
   }
-  for (const d of [...subdirs(osJoin(GRADLE, 'caches')), ...subdirs(osJoin(GRADLE, 'daemon'))]) cached.add(d.split('/').at(-1)!)
+  for (const d of [...subdirs(osJoin(gradleDir(), 'caches')), ...subdirs(osJoin(gradleDir(), 'daemon'))]) cached.add(d.split('/').at(-1)!)
   const sorted = [...cached].sort(byteCompare)
   for (const v of sorted) {
     const dists = duSize(distsFor(v), 'last') ?? '-'
-    const caches = duSize(isDir(osJoin(GRADLE, `caches/${v}`)) ? [osJoin(GRADLE, `caches/${v}`)] : []) ?? '-'
-    const daemon = duSize(isDir(osJoin(GRADLE, `daemon/${v}`)) ? [osJoin(GRADLE, `daemon/${v}`)] : []) ?? '-'
+    const caches = duSize(isDir(osJoin(gradleDir(), `caches/${v}`)) ? [osJoin(gradleDir(), `caches/${v}`)] : []) ?? '-'
+    const daemon = duSize(isDir(osJoin(gradleDir(), `daemon/${v}`)) ? [osJoin(gradleDir(), `daemon/${v}`)] : []) ?? '-'
     write(1, `${ljust(v, 8)} dists ${ljust(dists, 7)} caches ${ljust(caches, 7)} daemon ${ljust(daemon, 7)}\n`)
   }
 
@@ -163,7 +164,7 @@ export function main(argv: string[]): number {
   const paths: string[] = []
   for (const v of sorted) {
     if (used.includes(v) || running.has(v)) continue
-    for (const d of [...distsFor(v), osJoin(GRADLE, `caches/${v}`), osJoin(GRADLE, `daemon/${v}`)]) {
+    for (const d of [...distsFor(v), osJoin(gradleDir(), `caches/${v}`), osJoin(gradleDir(), `daemon/${v}`)]) {
       if (!isDir(d)) continue
       write(1, `${ljust(v, 8)} ${ljust(duSize([d]) ?? '', 7)} ${tilde(d)}\n`)
       paths.push(tilde(d))

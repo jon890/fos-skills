@@ -27,6 +27,7 @@
 //       (lib/paths.ts 에 정의한 orch 폴더는 건드리지 않는다. from-workers 는 아래 줄이 따로 본다. 옛 handoff 도 빼고 옮기기 단계만 다룬다)
 //     - <orch>/from-workers/ 의 끝난 산출물: 머지되거나 닫힌 PR 의 것, 이름 꼴 밖이거나 워크트리가 없어진 pending 으로
 //       cleanup.handoff_days(기본 3)일이 지난 것. 판정은 lib/cleanup/folder-retention.ts 의 handoffCandidates 다. --run 이면 보지 않는다.
+//       옮기지 않은 지식 파일이 있으면 knowledge/ 는 남긴다. 옮김 기록을 읽지 못하면 경고 줄(stderr)을 내고 지금 규칙을 따른다
 //       <orch>/data/ 는 여기서 보지 않는다(정기 정리가 본다)
 //     - <previews>/<폴더나 파일>: 미리보기 폴더. 기본은 <orch>/previews 이고 설정의 cleanup.previews 가 null 이면 보지 않는다.
 //       판정은 정기 정리와 같은 lib/cleanup/folder-retention.ts 의 previewCandidates 이고 --run 과 상관없이 본다. 아직 쓰는 승인 카드(열림,
@@ -94,6 +95,7 @@ import { github, jsonResult } from '../lib/github/port.ts'
 import { expireApprovals, handoffCandidates, keepNames, liveItemOf, PREVIEW_GRACE_MS, previewCandidates, reasonText } from '../lib/cleanup/folder-retention.ts'
 import type { HandoffHost } from '../lib/cleanup/folder-retention.ts'
 import { migrateLegacyHandoff, pruneMoves } from '../lib/cleanup/legacy-handoff.ts'
+import { harvestKeep } from '../lib/records/knowledge-harvest.ts'
 import type { ExpiredCard } from '../lib/cleanup/folder-retention.ts'
 import type { Approval } from '../core/approvals.ts'
 import { readApprovals } from '../lib/board/approvals.ts'
@@ -550,8 +552,11 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
 
   // from-workers 의 끝난 산출물. 판정은 lib/cleanup/folder-retention.ts 가 소유한다(정기 정리와 같은 규칙).
   // 워크트리 목록을 읽지 못하면 pending 은 남긴다
+  // 옮기지 않은 지식 파일이 있으면 from-workers/knowledge 를 남긴다(docs/features/knowledge-harvest/design.md 「지식 파일 거두기」)
   if (args.run === null) {
-    const candidates = handoffCandidates(join(orch, NAMES['from-workers']), handoffHost(args, repo, now))
+    const { keep, warning } = harvestKeep(orch)
+    if (warning) err(warning)
+    const candidates = handoffCandidates(join(orch, NAMES['from-workers']), { ...handoffHost(args, repo, now), keep })
     for (const candidate of candidates) push(candidate.path, orch)
   }
 

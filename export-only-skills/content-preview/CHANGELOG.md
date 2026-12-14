@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.9 (2026-12-14)
+
+- 테스트가 프로세스 없이 생성기와 미리보기 명령을 부를 수 있게 `io.ts` 에 출력, 표준 입력, 자식 실행을 바꿔 끼울 자리를 연다. 동작과 출력은 같다
+
 ## 0.6.8 (2026-12-11)
 
 - GitHub 와 Dooray 미리보기 생성기가 HTML `<head>` 에 `<meta name="generator" content="content-preview">` 표지를 넣는다.

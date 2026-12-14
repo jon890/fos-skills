@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { main as generate } from '../../../../export-only-skills/content-preview/scripts/github-preview/generate.ts'
+import { useIo } from '../../../../export-only-skills/content-preview/scripts/io.ts'
 import { matchRule } from '../../../../modules/testkit/fake-bin.ts'
 import type { FakeRule } from '../../../../modules/testkit/fake-bin.ts'
 import { main as entry } from '../../bin/orch.ts'
@@ -168,8 +169,23 @@ test('content-preview 생성기가 만든 미리보기는 post 카드로 올라�
     const out = join(f.root, '.orch/previews/demo/generated.html')
     const body = join(f.root, 'body.md')
     writeFileSync(body, '본문')
-    const made = await inProcess(() => generate(['--type', 'pr', '--repo', 'o/r', '--title', '제목', '--md-file', body, '--out', out]))
+    // 생성기는 본문 표기 검사를 node 자식으로 돌린다. 같은 프로세스 실행은 그 실행을 막으므로 검사 통과로 답하는 가짜를 끼운다
+    const checks: string[][] = []
+    const before = useIo({
+      write: () => undefined,
+      spawnSync: ((file: string, args: string[]) => {
+        checks.push([file, ...args])
+        return { pid: 0, output: [], stdout: '', stderr: '', status: 0, signal: null }
+      }) as never,
+    })
+    let made
+    try {
+      made = await inProcess(() => generate(['--type', 'pr', '--repo', 'o/r', '--title', '제목', '--md-file', body, '--out', out]))
+    } finally {
+      useIo(before)
+    }
     assert.equal(made.code, 0, made.stderr)
+    assert.equal(checks.length, 1)
     const result = await f.run(['add', 'demo', '--title', '제목', '--kind', 'post', '--preview', out, '--run', 'R'])
     assert.equal(result.code, 0, result.err)
     assert.equal(result.out, 'APPROVAL-ADD demo post 1')

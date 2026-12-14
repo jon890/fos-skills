@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { changedAction, parseArgs } from '../run-tests.ts'
 import { changedFiles, extractRefs, headline, isRuntime, isTestSide, knownFiles, needsHeavy, select, SELECT_HEAVY_MIN, selectInRepo, TEST_FILE, type Selection } from './test-select.ts'
 
 const roots: string[] = []
@@ -292,6 +293,24 @@ describe('select', { concurrency: true }, () => {
 })
 
 describe('폴더를 훑는 검사 선택', () => {
+  const noProcess = 'scripts/test-runner/check-no-process-tests.spec.ts'
+
+  test('새 spec 파일 하나만 추가하면 --changed --list 에 프로세스 금지 검사가 나온다', () => {
+    const added = 'skills/a/scripts/new.spec.ts'
+    const tests = [added, noProcess]
+    const selection = select({ changes: { changed: [added], deleted: [] }, known: tests, tests, read: () => '' })
+    const action = changedAction(selection, parseArgs(['--changed', '--list'], 1), {})
+    assert.equal(action.kind, 'list')
+    assert.deepEqual(action.lines.slice(1), [noProcess, added, 'tsc'])
+  })
+
+  test('테스트 도우미를 바꾸면 프로세스 금지 검사를 직접 검사로 고른다', () => {
+    const helper = 'skills/a/test/helpers/process.mjs'
+    const tests = [noProcess]
+    const selection = select({ changes: { changed: [helper], deleted: [] }, known: [helper, ...tests], tests, read: () => '' })
+    assert.deepEqual(selection.directTests, [noProcess])
+  })
+
   const runtime = 'scripts/repo-checks/runtime-policy.spec.ts'
   const core = 'skills/orch/tests/structure/core-boundary.spec.ts'
   const steps = 'skills/orch/tests/structure/loop-steps.spec.ts'
@@ -359,4 +378,30 @@ test('실행기와 고르기 모듈 자신, lock 파일, 루트의 tsconfig 는 
   }
   assert.equal(isRuntime('bin/package.json'), false)
   assert.equal(isRuntime('extensions/x/tsconfig.json'), false)
+})
+
+describe('hooks 모듈이 불러오는 파일과 플러그인 테스트', () => {
+  // 프로세스 없이 select 에 메모리 파일을 준다. hooks 모듈은 플러그인 테스트에서만 읽혀 node: import 문제가 거기서만 드러난다(PR #1164)
+  const files: Record<string, string> = {
+    'ext/board/hooks/hooks.json': '{"description":"board","modules":["./register.js"]}\n',
+    'ext/board/hooks/register.js': "import { ask } from '../../../skills/a/scripts/lib/questions.ts'\n",
+    'skills/a/scripts/lib/questions.ts': "import { team } from './workers.ts'\nexport const ask = team\n",
+    'skills/a/scripts/lib/workers.ts': 'export const team = 1\n',
+    'skills/a/scripts/lib/alone.ts': 'export const alone = 1\n',
+    'skills/a/hooks/hooks.json': '{"hooks":{"PreToolUse":[]}}\n',
+  }
+  const run = (changed: string[]) => select({ changes: { changed, deleted: [] }, known: Object.keys(files).sort(), tests: [], read: (file) => files[file] })
+
+  test('hooks 모듈이 거슬러 불러오는 core 파일이 바뀌면 플러그인 테스트를 고른다', () => {
+    assert.equal(run(['skills/a/scripts/lib/workers.ts']).plugin, true)
+  })
+
+  test('hooks 모듈 진입점과 hooks.json 이 바뀌어도 플러그인 테스트를 고른다', () => {
+    assert.equal(run(['ext/board/hooks/register.js']).plugin, true)
+    assert.equal(run(['skills/a/hooks/hooks.json']).plugin, true)
+  })
+
+  test('hooks 모듈이 불러오지 않는 파일만 바뀌면 플러그인 테스트를 고르지 않는다', () => {
+    assert.equal(run(['skills/a/scripts/lib/alone.ts']).plugin, false)
+  })
 })

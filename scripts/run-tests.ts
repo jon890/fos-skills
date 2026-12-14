@@ -18,7 +18,7 @@
 //   이름순으로 번갈아 나누던 때는 2개 갈래의 파일 시간 합이 282초 벌어졌다(2026-12-14 CI 기록).
 //   --changed 는 기준(--base, 기본 origin/main)과 갈라진 곳부터 바뀐 파일이 영향을 주는 테스트만 고른다. 고르는 규칙은 test-select.ts 가 소유한다.
 //   많이 골랐거나 부하가 높으면 직접 관련 테스트와 타입 검사부터 돈다. --changed-all 은 고른 검사를 모두 돈다.
-//   첫 줄에 `골라 돌리기: ...` 를 쓴다. 실행 설정이 바뀌었으면 전체를 돌고, `.claude-plugin/` 이나 SKILL.md 가 바뀌었으면
+//   첫 줄에 `골라 돌리기: ...` 를 쓴다. 실행 설정이 바뀌었으면 전체를 돌고, `.claude-plugin/` 이나 SKILL.md, hooks 모듈이 불러오는 파일이 바뀌었으면
 //   `claude plugin test .` 도 같은 결과 폴더에서 `plugin test` 줄로 돈다. 고른 것이 없으면 「CI 에 맡긴다」 를 쓰고 0 이다.
 //   전체, 플러그인 테스트, 고른 파일이 많을 때는 HEAVY_SLOT_HELD 가 없으면 `orch slot heavy -- node run-tests.ts --with-tsc ... <고른 파일>` 로
 //   스스로 다시 띄운다. 다시 띄운 실행은 고른 목록을 인자로 받아 기준 브랜치 없이 돈다. 대기열이 원격 임시 폴더(커밋 없는 새 git 저장소)로 보내도 같은 것을 돈다.
@@ -534,7 +534,7 @@ async function tscPhase(r: Runner) {
   r.record(ok, 'tsc', seconds(started), exit.error ? `실행 실패 ${exit.error.code}` : why(exit), log)
 }
 
-// .claude-plugin/ 이나 SKILL.md 를 바꾼 --changed 실행만 돈다(스펙 DECISION21). 인자 없는 전체 실행은 예전처럼 따로 부른다.
+// .claude-plugin/ 이나 SKILL.md, hooks 모듈이 불러오는 파일을 바꾼 --changed 실행만 돈다(스펙 DECISION21, 고르기는 test-select.ts). 인자 없는 전체 실행은 예전처럼 따로 부른다.
 async function pluginPhase(r: Runner) {
   const log = join(r.out, 'plugin.log')
   writeFileSync(log, '')

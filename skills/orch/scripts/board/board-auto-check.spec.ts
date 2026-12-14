@@ -12,7 +12,7 @@ import { memoryCalls, withMemorySpec, writeMemorySpec } from '../../tests/fixtur
 import { main } from './auto-check.ts'
 import { main as orch } from '../../bin/orch.ts'
 import { callIn } from '../../tests/helpers/queue-world.ts'
-import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { freshReference, throughEntry } from '../../tests/helpers/entry-start.ts'
 
 function setup(t: { after(fn: () => void): void }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'auto-check-')))
@@ -92,6 +92,7 @@ test('통과는 읽기만 하고 진입점에서는 판정 줄만 보인다', as
   // 진입점은 auto-check.ts 를 짧은 출력으로 넘기고, 짧은 출력에서는 판정 줄 한 줄만 보인다
   c.setState({ ghFail: true })
   const failed = await c.run()
+  freshReference(join(c.repo, '.orch'))
   const entry = await throughEntry((start) => orch(['board', 'auto-check', 'a', '--run', 'R'], start), c.repo)
   assert.equal(entry.code, 0, entry.stderr)
   assert.deepEqual(

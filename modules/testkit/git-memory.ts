@@ -24,8 +24,8 @@ type Tree = Record<string, string>
 // time 은 커밋 시각(초)이다. 호출 env 의 GIT_COMMITTER_DATE 가 있으면 그 값, 없으면 지금이다
 type Commit = { sha: string; parents: string[]; tree: Tree; message: string; time: number }
 type Head = { branch: string } | { detached: string }
-// reflog 는 HEAD 의 기록(%gs)이고 오래된 것부터 둔다
-type Worktree = { dir: string; head: Head; index: Tree; fetchHead?: string; reflog: string[] }
+// reflog 는 HEAD 의 기록(%gs)이고 오래된 것부터 둔다. config 는 워크트리 단위 설정(config.worktree)이고 extensions.worktreeConfig 가 켜졌을 때만 쓴다
+type Worktree = { dir: string; head: Head; index: Tree; fetchHead?: string; reflog: string[]; config?: Map<string, string> }
 // config 는 저장소 설정(열쇠는 소문자 섹션과 이름, 가운데 부분은 그대로), symrefs 는 기호 참조(refs/remotes/origin/HEAD 같은 것)다
 type Repo = {
   dir: string
@@ -155,8 +155,10 @@ export class MemoryGit {
     const sha = createHash('sha1')
       .update(JSON.stringify([parents, tree, message, ++this.counter]))
       .digest('hex')
+    // GIT_COMMITTER_DATE 는 `<초> <시간대>`, `@<초>`, ISO 날짜를 읽는다. 없으면 지금이다
     const date = this.callEnv.GIT_COMMITTER_DATE
-    const time = Math.floor((date ? (date.startsWith('@') ? Number(date.slice(1)) * 1000 : Date.parse(date)) : Date.now()) / 1000)
+    const seconds = date ? /^@?(\d+)(?:\s|$)/.exec(date) : null
+    const time = seconds ? Number(seconds[1]) : Math.floor((date ? Date.parse(date) : Date.now()) / 1000)
     this.commits.set(sha, { sha, parents, tree: { ...tree }, message, time })
     return sha
   }
@@ -332,6 +334,13 @@ export class MemoryGit {
       const url = repo.remotes.get(args[1])
       return url === undefined ? fail(2, `error: No such remote '${args[1]}'\n`) : ok(`${url}\n`)
     }
+    // set-head <원격> <브랜치>: refs/remotes/<원격>/HEAD 가 그 원격 추적 브랜치를 가리키게 한다
+    if (args[0] === 'set-head' && args.length === 3) {
+      const target = `refs/remotes/${args[1]}/${args[2]}`
+      if (!repo.refs.has(target)) return fail(1, `error: Not a valid ref: ${target}\n`)
+      repo.symrefs.set(`refs/remotes/${args[1]}/HEAD`, target)
+      return ok()
+    }
     if (args[0] === 'set-url' && args.length === 3) {
       if (!repo.remotes.has(args[1])) return fail(2, `error: No such remote '${args[1]}'\n`)
       repo.remotes.set(args[1], args[2])
@@ -364,6 +373,7 @@ export class MemoryGit {
     }
     if (rest.length === 1 && rest[0] === '--is-inside-work-tree') return ok(`${tree ? 'true' : 'false'}\n`)
     if (rest.length === 1 && rest[0] === '--git-common-dir') return ok(`${absolute || !tree || tree.dir !== repo.dir ? repo.common : '.git'}\n`)
+    if (rest.length === 1 && rest[0] === '--absolute-git-dir') return ok(`${this.gitDirOf(repo, tree)}\n`)
     if (rest.length === 1 && rest[0] === '--git-dir') {
       const gitDir = this.gitDirOf(repo, tree)
       return ok(`${absolute || !tree || tree.dir !== cwd || gitDir !== join(repo.dir, '.git') ? gitDir : '.git'}\n`)
@@ -457,8 +467,9 @@ export class MemoryGit {
     const { repo, tree } = this.locate(cwd)
     const rest = args.filter((a) => a !== '-q' && a !== '--quiet')
     if (rest.length === 1 && rest[0] === '--show-current') return ok(tree && 'branch' in tree.head ? `${tree.head.branch}\n` : '')
-    if (rest[0] === '-D' || rest[0] === '--delete') {
+    if (rest[0] === '-D' || rest[0] === '-d' || rest[0] === '--delete') {
       if (rest[0] === '--delete' || rest.length < 2) return unsupported(all)
+      const safe = rest[0] === '-d'
       let out = ''
       let err = ''
       let code = 0
@@ -470,6 +481,9 @@ export class MemoryGit {
           code = 1
         } else if (holder) {
           err += `error: cannot delete branch '${name}' used by worktree at '${holder.dir}'\n`
+          code = 1
+        } else if (safe && !this.mergedForDelete(repo, tree, name, sha)) {
+          err += `error: the branch '${name}' is not fully merged\nhint: If you are sure you want to delete it, run 'git branch -D ${name}'\nhint: Disable this message with "git config set advice.forceDeleteBranch false"\n`
           code = 1
         } else {
           repo.refs.delete(`refs/heads/${name}`)
@@ -529,6 +543,13 @@ export class MemoryGit {
   }
 
   // 브랜치가 따라가는 원격 추적 참조. 설정이 없으면 null 이다
+  // branch -d 가 지워도 되는가. upstream 이 있으면 그 원격 추적 브랜치에, 없으면 지금 HEAD 에 포함돼야 한다
+  private mergedForDelete(repo: Repo, tree: Worktree | null, branch: string, sha: string): boolean {
+    const upstream = this.upstreamOf(repo, branch)
+    const reference = (upstream && repo.refs.get(upstream)) || this.headSha(repo, tree)
+    return reference !== undefined && this.reachable(repo, [reference]).has(sha)
+  }
+
   private upstreamOf(repo: Repo, branch: string): string | null {
     const remote = repo.config.get(`branch.${branch}.remote`)
     const merge = repo.config.get(`branch.${branch}.merge`)
@@ -549,34 +570,49 @@ export class MemoryGit {
   }
 
   cmdConfig(args: string[], cwd: string, all: string[]): GitResult {
-    const { repo } = this.locate(cwd)
+    const { repo, tree } = this.locate(cwd)
     let get = false
     let bool = false
     let worktree = false
+    let local = false
+    let unset = false
     const plain: string[] = []
     for (const a of args) {
       if (a === '--get') get = true
       else if (a === '--type=bool' || a === '--bool') bool = true
       else if (a === '--worktree') worktree = true
-      else if (a === '--local') continue
+      else if (a === '--local') local = true
+      else if (a === '--unset') unset = true
       else if (a.startsWith('-')) return unsupported(all)
       else plain.push(a)
     }
+    const perTree = repo.config.get('extensions.worktreeconfig') === 'true'
     // worktreeConfig 를 켜지 않은 저장소에 워크트리가 여럿이면 --worktree 를 거절한다(실제 git 과 같다)
-    if (worktree && repo.worktrees.length > 1 && repo.config.get('extensions.worktreeconfig') !== 'true') {
+    if (worktree && repo.worktrees.length > 1 && !perTree) {
       return fail(
         128,
         'fatal: --worktree cannot be used with multiple working trees unless the config\nextension worktreeConfig is enabled. Please read "CONFIGURATION FILE"\nsection in "git help worktree" for details\n',
       )
     }
+    // --worktree 는 확장이 켜졌으면 그 워크트리의 config.worktree, 꺼졌으면(워크트리 하나) 공유 설정이다
+    const own = worktree && perTree && tree ? (tree.config ??= new Map()) : null
+    const target = own ?? repo.config
+    if (unset) {
+      if (plain.length !== 1 || get) return unsupported(all)
+      // 없는 열쇠를 지우면 실제 git 처럼 5 로 끝난다
+      return target.delete(this.configKey(plain[0])) ? ok() : fail(5, '')
+    }
     if (get || plain.length === 1) {
       if (plain.length !== 1) return unsupported(all)
-      const value = repo.config.get(this.configKey(plain[0]))
+      const key = this.configKey(plain[0])
+      // 범위를 주지 않으면 워크트리 설정이 공유 설정을 덮는다
+      const scoped = !worktree && !local && perTree ? tree?.config?.get(key) : undefined
+      const value = scoped ?? target.get(key)
       if (value === undefined) return fail(1, '')
       return ok(`${bool ? (['true', 'yes', 'on', '1'].includes(value.toLowerCase()) ? 'true' : 'false') : value}\n`)
     }
     if (plain.length !== 2) return unsupported(all)
-    repo.config.set(this.configKey(plain[0]), plain[1])
+    target.set(this.configKey(plain[0]), plain[1])
     return ok()
   }
 
@@ -587,12 +623,36 @@ export class MemoryGit {
     return repo.refs.has(rest[1]) ? ok() : fail(1, '')
   }
 
+  // `--short <이름>` 과 `-q <이름>` 은 읽고, `<이름> <대상>` 은 쓴다. -q 는 기호 참조가 아니어도 말없이 1 로 끝난다
   cmdSymbolicRef(args: string[], cwd: string, all: string[]): GitResult {
-    if (args.length !== 2 || args[0] !== '--short') return unsupported(all)
     const { repo } = this.locate(cwd)
+    if (args.length === 2 && !args[0].startsWith('-')) {
+      repo.symrefs.set(args[0], args[1])
+      return ok()
+    }
+    if (args.length !== 2 || (args[0] !== '--short' && args[0] !== '-q')) return unsupported(all)
     const target = repo.symrefs.get(args[1])
-    if (!target) return fail(128, `fatal: ref ${args[1]} is not a symbolic ref\n`)
-    return ok(`${shortRef(target)}\n`)
+    if (!target) return args[0] === '-q' ? fail(1, '') : fail(128, `fatal: ref ${args[1]} is not a symbolic ref\n`)
+    return ok(`${args[0] === '--short' ? shortRef(target) : target}\n`)
+  }
+
+  // update-ref <참조> <커밋> 과 update-ref -d <참조>
+  cmdUpdateRef(args: string[], cwd: string, all: string[]): GitResult {
+    const { repo, tree } = this.locate(cwd)
+    if (args.length === 2 && args[0] === '-d') {
+      repo.refs.delete(args[1])
+      return ok()
+    }
+    if (args.length !== 2 || args.some((a) => a.startsWith('-')) || !args[0].startsWith('refs/')) return unsupported(all)
+    repo.refs.set(args[0], this.mustResolve(repo, tree, args[1]))
+    return ok()
+  }
+
+  // 가짜는 stash 를 두지 않는다. 목록은 늘 비었다
+  cmdStash(args: string[], _cwd: string, all: string[]): GitResult {
+    if (args[0] !== 'list' || args.slice(1).some((a) => !a.startsWith('--format='))) return unsupported(all)
+    this.locate(_cwd)
+    return ok()
   }
 
   // ---- status, diff ----
@@ -1200,6 +1260,12 @@ export class MemoryGit {
           return sha.slice(0, 7)
         case 'objecttype':
           return 'commit'
+        case 'committerdate:unix':
+          return String(this.commit(sha).time)
+        case 'worktreepath': {
+          const holder = branch ? repo.worktrees.find((t) => 'branch' in t.head && t.head.branch === branch) : undefined
+          return holder?.dir ?? ''
+        }
         case 'symref':
           return repo.symrefs.get(name) ?? ''
         case 'upstream':
@@ -1467,6 +1533,8 @@ const COMMANDS: Record<string, Handler> = {
   config: MemoryGit.prototype.cmdConfig,
   'show-ref': MemoryGit.prototype.cmdShowRef,
   'symbolic-ref': MemoryGit.prototype.cmdSymbolicRef,
+  'update-ref': MemoryGit.prototype.cmdUpdateRef,
+  stash: MemoryGit.prototype.cmdStash,
   'rev-list': MemoryGit.prototype.cmdRevList,
   'merge-base': MemoryGit.prototype.cmdMergeBase,
   cherry: MemoryGit.prototype.cmdCherry,

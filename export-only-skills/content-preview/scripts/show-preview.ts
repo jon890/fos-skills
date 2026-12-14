@@ -31,10 +31,9 @@
 //
 // browser-driver(browser_driver.ts)는 node shebang 이 있는 실행 파일이라 그대로 부른다.
 
-import { spawnSync } from 'node:child_process'
 import { accessSync, constants, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { isMain, write } from './io.ts'
+import { isMain, spawnSync, write } from './io.ts'
 import { pyStr } from './kit/py.ts'
 
 const isFile = (path: string) => {

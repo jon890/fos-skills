@@ -48,7 +48,7 @@
 // 환경: process.env 위에 아래를 둔다.
 //   ORCH_EVENT, ORCH_REPO(주 checkout), ORCH_DIR(orch 루트 절대경로)
 //   ORCH_CHECKOUT  ctx.repo 로 받은 경로의 실경로. 부른 명령이 --repo 로 받은 checkout 이고, 연결된 워크트리면 그 워크트리다.
-//                  명령이 호출된 작업 디렉터리다. migrate-orch-dir --hooks 가 만든 핸들러가 옛 명령을 이 경로에서 부른다
+//                  명령이 호출된 작업 디렉터리다. orch doctor migrate-hooks 가 만든 핸들러가 옛 명령을 이 경로에서 부른다
 //   PATH        맨 앞에 가드 폴더(lib/guard)
 //   ORCA, GH    가드 폴더의 shim 절대경로
 //   ORCH_REAL_ORCA, ORCH_REAL_GH  진짜 실행 파일의 절대경로. 찾지 못하면 넘기지 않는다
@@ -450,6 +450,22 @@ async function executeInjected(
   return { timedOut: done.timedOut ?? false, code: done.code, error: null, lastLine }
 }
 
+type Ended = { status: number | null; signal: NodeJS.Signals | null }
+
+// 파이프가 닫혔을 때의 판정. 시간 제한으로 끝냈으면 timeout 이다. 핸들러가 먼저 끝났으면(exit) 손자가 파이프를 쥐고 있었어도
+// 그 종료로 판정하고, 아니면 close 가 받은 종료로 판정한다. 신호로 끝났으면 128 + 신호 번호, 종료 코드가 없으면 1 이다
+export function closedOutcome(timedOut: boolean, exited: Ended | null, closed: Ended): Omit<Outcome, 'lastLine'> {
+  if (timedOut) return { timedOut: true, code: null, error: null }
+  const end = exited ?? closed
+  if (end.signal) return { timedOut: false, code: signalCode(end.signal), error: null }
+  return { timedOut: false, code: end.status ?? 1, error: null }
+}
+
+// 핸들러를 띄우지 못했을 때의 판정. 실행 파일이나 작업 폴더가 없으면(ENOENT) 셸처럼 127, 그 밖은 1 이다
+export function spawnFailed(command: string, e: NodeJS.ErrnoException): Omit<Outcome, 'lastLine'> {
+  return { timedOut: false, code: e.code === 'ENOENT' ? 127 : 1, error: `${command} 를 실행하지 못했다: ${e.message}` }
+}
+
 function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; input: string; timeoutMs: number; prefix: string; out: (line: string) => void }): Promise<Outcome> {
   const injected = hookExecs.getStore()
   if (injected) return executeInjected(injected, argv, opts)
@@ -462,7 +478,7 @@ function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; in
     let timer: NodeJS.Timeout | undefined
     let killTimer: NodeJS.Timeout | undefined
     let pipeTimer: NodeJS.Timeout | undefined
-    let exited: { status: number | null; signal: NodeJS.Signals | null } | null = null
+    let exited: Ended | null = null
     const child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
     trackChild(child, true)
     const outLines = lines((line) => {
@@ -490,7 +506,7 @@ function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; in
 
     child.on('error', (e: NodeJS.ErrnoException) => {
       // 띄우지 못한 경우만 여기서 끝낸다(node 가 없거나 작업 디렉터리가 없다). 띄운 뒤의 오류는 close 에서 판정한다.
-      if (child.pid === undefined) finish({ timedOut: false, code: e.code === 'ENOENT' ? 127 : 1, error: `${argv[0]} 를 실행하지 못했다: ${e.message}` })
+      if (child.pid === undefined) finish(spawnFailed(argv[0], e))
     })
     // 끝 판정은 exit 가 아니라 close 로 한다. exit 직후에는 파이프에 남은 출력이 아직 out 으로 오지 않았을 수 있다.
     // 핸들러가 백그라운드 자식에게 stdout 을 넘기면 close 가 그 자식이 끝날 때까지 늦어진다.
@@ -512,12 +528,7 @@ function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; in
         }, PIPE_GRACE_MS)
       }, PIPE_GRACE_MS)
     })
-    child.on('close', (status: number | null, signal: NodeJS.Signals | null) => {
-      if (timedOut) return finish({ timedOut: true, code: null, error: null })
-      const end = exited ?? { status, signal }
-      if (end.signal) return finish({ timedOut: false, code: signalCode(end.signal), error: null })
-      finish({ timedOut: false, code: end.status ?? 1, error: null })
-    })
+    child.on('close', (status: number | null, signal: NodeJS.Signals | null) => finish(closedOutcome(timedOut, exited, { status, signal })))
 
     timer = setTimeout(() => {
       if (child.pid === undefined) return

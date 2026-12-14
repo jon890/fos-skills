@@ -1,35 +1,35 @@
+// lib/setup/shared-fragments.ts 와 orch fragments sync(fragments/sync.ts)를 같은 프로세스에서 본다. git 은 메모리 가짜다(사용자 결정 2026-12-14).
+// doctor 의 FRAGMENT 줄은 doctor 가 부르는 fragmentDoctorLines 로 보고, 진입점이 두 명령을 어느 스크립트로 넘기는지는 throughEntry 로 본다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { git, gitEnv } from '../../../../../modules/testkit/git.ts'
+import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
-import { inspectFragments, updatedText } from './shared-fragments.ts'
+import { main as orch } from '../../../bin/orch.ts'
+import { throughEntry } from '../../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { main as sync } from '../../fragments/sync.ts'
+import { withRun, type RunOptions } from '../proc.ts'
+import { fragmentDoctorLines, inspectFragments, updatedText } from './shared-fragments.ts'
 
-const entry = fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url))
-const scripts = fileURLToPath(new URL('../..', import.meta.url))
 const review = readFileSync(new URL('../../../fragments/code-review.md', import.meta.url), 'utf8')
 const begin = (name: string) => `<!-- orch-fragment: ${name} begin -->`
 const end = (name: string) => `<!-- orch-fragment: ${name} end -->`
 const block = (name: string, body: string) => `${begin(name)}\n${body}${end(name)}\n`
 
-function run(cwd: string, args: string[], home = cwd) {
-  const out = spawnSync(process.execPath, [entry, ...args], {
-    cwd,
-    env: gitEnv({
-      PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
-      HOME: home,
-      CLAUDE_CONFIG_DIR: home,
-      ORCH_SCRIPTS_DIR: scripts,
-    }),
-    encoding: 'utf8',
-    timeout: 20_000,
-  })
-  if (out.error) throw out.error
-  return out
+let mem = new MemoryGit()
+const gitRunner = (argv: string[], opts: RunOptions = {}) => {
+  if (argv[0] !== 'git') throw new Error(`git 밖의 명령을 불렀다: ${argv.join(' ')}`)
+  return mem.run(argv.slice(1), { cwd: opts.cwd })
 }
+
+// orch fragments sync 를 같은 프로세스에서 부른다
+function run(repo: string, args: string[] = []) {
+  return inProcess(() => sync(['--repo', repo, ...args]), { runner: (argv, opts) => gitRunner(argv, opts) })
+}
+
+const doctorLines = (dir: string) => withRun(gitRunner, () => fragmentDoctorLines(dir))
 
 test('여러 조각을 비교하고 코드 예시와 표지 밖 바이트를 보존한다', (t) => {
   const root = tempDir('fragments-', t)
@@ -54,55 +54,52 @@ test('여러 조각을 비교하고 코드 예시와 표지 밖 바이트를 보
   assert.equal(readFileSync(file, 'utf8'), before)
 })
 
-test('워크트리에서만 미리보고 적용하며 doctor 는 같은 워크트리의 상태를 읽는다', (t) => {
+test('워크트리에서만 미리보고 적용하며 doctor 는 같은 워크트리의 상태를 읽는다', async (t) => {
   const root = tempDir('fragments-', t)
   const repo = join(root, 'main')
   const worktree = join(root, 'review checkout')
-  const home = join(root, 'home')
-  git(root, ['init', '-q', '-b', 'main', repo])
-  mkdirSync(home)
+  mem = new MemoryGit()
+  mem.run(['init', '-q', '-b', 'main', repo])
   const original = `## Code Review Rules\n\n${block('code-review', '옛 규칙\n')}\n### 특히 볼 것\n\n저장소 규칙\n`
   writeFileSync(join(repo, 'AGENTS.md'), original)
-  git(repo, ['add', 'AGENTS.md'])
-  git(repo, ['commit', '-qm', 'fixture'])
-  git(repo, ['worktree', 'add', '-qb', 'review', worktree])
+  mem.run(['-C', repo, 'add', 'AGENTS.md'])
+  mem.run(['-C', repo, 'commit', '-q', '-m', 'fixture'])
+  assert.equal(mem.run(['-C', repo, 'worktree', 'add', '-q', '-b', 'review', worktree]).code, 0)
   const file = join(worktree, 'AGENTS.md')
   chmodSync(file, 0o640)
   const cwd = join(worktree, 'docs')
   mkdirSync(cwd)
-  const invoke = (...args: string[]) => run(cwd, args, home)
 
-  const preview = invoke('fragments', 'sync')
-  assert.equal(preview.status, 0, preview.stderr)
+  const preview = await run(cwd)
+  assert.equal(preview.code, 0, preview.stderr)
   assert.match(preview.stdout, /FRAGMENT-PREVIEW code-review .*AGENTS\.md:3\n-옛 규칙\n\+/)
   assert.equal(readFileSync(file, 'utf8'), original)
-  const stale = invoke('doctor', '--skip-version', '--skip-questions')
-  assert.equal(stale.status, 0, stale.stderr)
-  assert.ok(stale.stdout.includes(`FRAGMENT-STALE code-review ${file}:3\n`), stale.stdout)
-  assert.match(stale.stdout, /fragments sync --repo/)
+  const stale = doctorLines(cwd)
+  assert.equal(stale[0], `FRAGMENT-STALE code-review ${file}:3`)
+  assert.match(stale[1], /fragments sync --repo/)
   assert.equal(readFileSync(file, 'utf8'), original)
 
-  const applied = invoke('fragments', 'sync', '--apply')
-  assert.equal(applied.status, 0, applied.stderr)
+  const applied = await run(cwd, ['--apply'])
+  assert.equal(applied.code, 0, applied.stderr)
   assert.match(applied.stdout, /FRAGMENT-APPLIED code-review/)
   assert.equal(readFileSync(file, 'utf8'), original.replace('옛 규칙\n', review))
   assert.equal(statSync(file).mode & 0o777, 0o640)
   const inode = statSync(file).ino
-  assert.match(invoke('fragments', 'sync', '--apply').stdout, /FRAGMENT-OK code-review/)
+  assert.match((await run(cwd, ['--apply'])).stdout, /FRAGMENT-OK code-review/)
   assert.equal(statSync(file).ino, inode)
-  const checked = invoke('doctor', '--skip-version', '--skip-questions')
-  assert.equal(checked.status, 0, checked.stderr)
-  assert.ok(checked.stdout.includes(`FRAGMENT-OK code-review ${file}:3\n`), checked.stdout)
+  assert.deepEqual(doctorLines(cwd), [`FRAGMENT-OK code-review ${file}:3`])
   assert.equal(statSync(file).ino, inode)
   assert.equal(readFileSync(join(repo, 'AGENTS.md'), 'utf8'), original)
+  assert.deepEqual(doctorLines(root), [], '저장소 밖이면 doctor 줄이 없다')
 })
 
-test('미등록 문서는 그대로 두고 잘못된 조각이 있으면 적용을 전부 중단한다', (t) => {
+test('미등록 문서는 그대로 두고 잘못된 조각이 있으면 적용을 전부 중단한다', async (t) => {
   const root = tempDir('fragments-', t)
-  git(root, ['init', '-q'])
+  mem = new MemoryGit()
+  mem.run(['init', '-q', root])
   const file = join(root, 'AGENTS.md')
-  const apply = () => run(root, ['fragments', 'sync', '--apply'])
-  assert.match(apply().stdout, /FRAGMENT-SKIP/)
+  const apply = () => run(root, ['--apply'])
+  assert.match((await apply()).stdout, /FRAGMENT-SKIP/)
 
   const valid = block('code-review', '')
   for (const invalid of [
@@ -114,29 +111,45 @@ test('미등록 문서는 그대로 두고 잘못된 조각이 있으면 적용�
     '<!-- orch-fragment: ../outside begin -->\n',
   ]) {
     writeFileSync(file, valid + invalid)
-    const failed = apply()
-    assert.equal(failed.status, 2)
+    const failed = await apply()
+    assert.equal(failed.code, 2)
     assert.match(failed.stderr, /FRAGMENT-INVALID/)
     assert.equal(readFileSync(file, 'utf8'), valid + invalid)
   }
   const invalidUtf8 = Buffer.concat([Buffer.from(valid), Buffer.from([0xff])])
   writeFileSync(file, invalidUtf8)
-  assert.equal(apply().status, 2)
+  assert.equal((await apply()).code, 2)
   assert.deepEqual(readFileSync(file), invalidUtf8)
 })
 
-test('심볼릭 링크를 통해 다른 파일을 반영하지 않는다', (t) => {
+test('심볼릭 링크를 통해 다른 파일을 반영하지 않는다', async (t) => {
   const root = tempDir('fragments-', t)
   const repo = join(root, 'repo')
-  git(root, ['init', '-q', repo])
+  mem = new MemoryGit()
+  mem.run(['init', '-q', repo])
   const file = join(repo, 'AGENTS.md')
   const outside = join(root, 'outside.md')
   const original = block('code-review', '')
   writeFileSync(outside, original)
   symlinkSync(outside, file)
-  const failed = run(repo, ['fragments', 'sync', '--apply'], root)
-  assert.equal(failed.status, 2)
+  const failed = await run(repo, ['--apply'])
+  assert.equal(failed.code, 2)
   assert.match(failed.stderr, /FRAGMENT-INVALID.*일반 파일/)
   assert.equal(readFileSync(outside, 'utf8'), original)
   assert.ok(lstatSync(file).isSymbolicLink())
+})
+
+test('진입점은 orch fragments sync 와 doctor 를 fragments/sync.ts 와 doctor/orch-doctor.ts 로 넘긴다', async (t) => {
+  const root = tempDir('fragments-', t)
+  const synced = await throughEntry((start) => orch(['fragments', 'sync', '--repo', root, '--apply'], start), root)
+  assert.equal(synced.code, 0, synced.stderr)
+  const doctor = await throughEntry((start) => orch(['doctor', '--skip-version', '--skip-questions'], start), root)
+  assert.equal(doctor.code, 0, doctor.stderr)
+  assert.deepEqual(
+    [...synced.started, ...doctor.started].map((s) => [s.script, s.args]),
+    [
+      ['fragments/sync.ts', ['--repo', realpathSync(root), '--apply']],
+      ['doctor/orch-doctor.ts', ['--skip-version', '--skip-questions']],
+    ],
+  )
 })

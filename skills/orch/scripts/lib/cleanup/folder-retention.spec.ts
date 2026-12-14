@@ -1,4 +1,4 @@
-// lib/cleanup/folder-retention.ts 의 previewCandidates(두 정리가 함께 쓰는 미리보기 판정). 정리 명령을 거친 확인은
+// lib/cleanup/folder-retention.ts 의 previewCandidates(두 정리가 함께 쓰는 미리보기 판정)와 handoffCandidates 의 남길 이름(keep). 정리 명령을 거친 확인은
 // cleanup-sweep-launched.spec.ts 와 handoff-cleanup.spec.ts 가 맡는다
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import type { Approval } from '../../core/approvals.ts'
-import { keepNames, PREVIEW_GRACE_MS, previewCandidates } from './folder-retention.ts'
+import { handoffCandidates, keepNames, PREVIEW_GRACE_MS, previewCandidates } from './folder-retention.ts'
 
 const DAY = 86_400_000
 const NOW = Date.parse('2026-12-12T03:00:00Z')
@@ -178,4 +178,14 @@ test('.keep 이 없으면 빈 목록이고 있는데 읽지 못하면 던져 남
   assert.deepEqual(keepNames(dir), new Set())
   mkdirSync(join(dir, '.keep'))
   assert.throws(() => keepNames(dir))
+})
+
+test('from-workers 판정은 keep 의 이름을 기한이 지나도 후보로 내지 않고, keep 이 없으면 같은 폴더를 이름 꼴 밖으로 옮긴다', () => {
+  file('knowledge/deploy.md', 10)
+  const handoff = { now: NOW, days: 3, prStates: () => new Map<number, string>(), worktrees: new Set<string>() }
+  assert.deepEqual(handoffCandidates(dir, { ...handoff, keep: new Set(['knowledge']) }), [])
+  assert.deepEqual(
+    handoffCandidates(dir, handoff).map((c) => [c.rel, c.reason]),
+    [['knowledge', 'nonconforming']],
+  )
 })

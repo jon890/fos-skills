@@ -123,7 +123,7 @@ if (live.length >= LIMIT) {
 
 `INVALID-CONFIG ... migrate-hooks` 가 나오면 머지 큐와 worker 가 돌지 않을 때 `orch doctor migrate-hooks` 로 미리보기를 보고 `--apply` 로 옮긴다. 지운 칸마다 같은 일을 하는 핸들러를 만들고 그 칸을 설정에서 지운다.
 만든 `.orch/hooks/<이벤트>.ts` 를 열어 옛 명령이 그대로 들었는지 본다. `추적 파일` 줄이 나왔으면 공개 저장소에 올리면 안 되는 값이 없는지 본 뒤 그 `git add -f` 명령으로 더해 커밋한다.
-지운 칸의 목록은 `scripts/lib/config.ts` 의 `REMOVED_CONFIG_KEYS` 가, 판정과 종료 코드는 `scripts/doctor/migrate-orch-dir.ts` 머리 주석의 「--hooks」 가 소유한다.
+지운 칸의 목록은 `scripts/lib/config.ts` 의 `REMOVED_CONFIG_KEYS` 가, 판정과 종료 코드는 `scripts/doctor/migrate-hooks.ts` 머리 주석이 소유한다.
 
 ## 가드가 막는 호출
 

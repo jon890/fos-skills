@@ -27,7 +27,9 @@
 //   폴더를 훑는 검사는 STRUCTURAL_CHECKS 에 등록된 경로가 바뀌면 함께 고른다.
 //   실행 설정(RUNTIME_FILES)이 바뀌었거나 그래프 계산이 실패하면 전체를 돈다. 고르기 실패가 통과로 보이지 않게 하려는 것이다.
 //   tsc 는 바뀐 .ts 파일이 하나라도 있으면 돈다(지운 것 포함). 타입 오류는 import 그래프 밖으로도 번진다.
-//   플러그인 테스트(claude plugin test .)는 `.claude-plugin/` 아래나 SKILL.md 가 바뀌었을 때만 돈다(스펙 DECISION21).
+//   플러그인 테스트(claude plugin test .)는 `.claude-plugin/` 아래나 SKILL.md 가 바뀌었을 때 돈다(스펙 DECISION21).
+//   hooks.json 의 modules 가 가리키는 hooks 모듈이 거슬러 불러오는 파일이 바뀌어도 돈다. 그 파일이 hooks 모듈에서 못 읽는 node: 모듈을
+//   새로 불러오면 플러그인 테스트에서만 드러나기 때문이다(PR #1164).
 //   전체, 플러그인 테스트, 고른 파일 SELECT_HEAVY_MIN 개 이상이면 무거운 검사 대기열을 거친다(needsHeavy).
 
 import { spawnSync } from 'node:child_process'
@@ -40,6 +42,7 @@ const RUNTIME_PATTERN = /^tsconfig[^/]*\.json$/
 
 // 파일 이름을 직접 참조하지 않는 검사를 바뀐 경로로 고른다.
 const STRUCTURAL_CHECKS = [
+  { path: { test: (file: string) => TEST_FILE.test(file) || TEST_HELPER_FILE.test(file) }, tests: ['scripts/test-runner/check-no-process-tests.spec.ts'] },
   { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ['scripts/repo-checks/runtime-policy.spec.ts'] },
   { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ['skills/orch/tests/structure/core-boundary.spec.ts'] },
   { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ['skills/machine-cleanup/tests/rm-guard.spec.ts'] },
@@ -56,6 +59,8 @@ export const SELECT_HEAVY_MIN = 20
 
 // 테스트 파일. tests/ 폴더 아래에 두는 방식과 스크립트 옆에 두는 방식을 함께 받는다. run-tests.ts 의 수집도 이 값을 쓴다.
 export const TEST_FILE = /\.spec\.ts$/
+// 프로세스 금지 검사가 테스트와 함께 훑는 도우미 파일.
+export const TEST_HELPER_FILE = /(?:^|\/)(?:tests?|fixtures|helpers|testkit)\/.*\.(?:ts|mts|js|mjs|cjs)$/s
 const TESTS_DIR = /(^|\/)tests\//
 
 // 테스트 쪽 파일. tests/ 아래 도우미와 fixtures, 어디에 있든 *.spec.ts 다.
@@ -327,6 +332,24 @@ export function isPluginFile(file: string) {
   return file.startsWith('.claude-plugin/') || file === 'SKILL.md' || file.endsWith('/SKILL.md')
 }
 
+const HOOKS_JSON = /(?:^|\/)hooks\/hooks\.json$/
+
+// hooks.json 의 modules 가 가리키는 hooks 모듈 진입점. 저장소 루트 기준 경로다. 읽지 못하거나 modules 가 없는 파일은 건너뛴다
+export function hookModules(known: string[], read: (file: string) => string): string[] {
+  const out: string[] = []
+  for (const file of known.filter((f) => HOOKS_JSON.test(f))) {
+    let modules: unknown
+    try {
+      modules = (JSON.parse(read(file)) as { modules?: unknown }).modules
+    } catch {
+      continue
+    }
+    if (!Array.isArray(modules)) continue
+    for (const entry of modules) if (typeof entry === 'string') out.push(posix.normalize(posix.join(posix.dirname(file), entry)))
+  }
+  return out.sort()
+}
+
 type SelectInput = {
   changes: Changes
   // 지금 있는 파일(git 이 추적하거나 무시하지 않는 것)
@@ -376,7 +399,8 @@ export function select(input: SelectInput): Selection {
     }
     if (runtime.length) return fallback(`실행 설정이 바뀌었다(${runtime.join(', ')})`)
     const picked = new Set([...reach(graph, all, available), ...direct])
-    return { full: false, changed: all.length, tests: [...picked].sort(), directTests: [...direct].sort(), tsc, plugin }
+    const hooks = plugin || all.some((file) => HOOKS_JSON.test(file)) || reach(graph, all, new Set(hookModules(known, read))).length > 0
+    return { full: false, changed: all.length, tests: [...picked].sort(), directTests: [...direct].sort(), tsc, plugin: hooks }
   } catch (error) {
     return fallback(`영향 계산이 실패했다(${(error as Error).message})`)
   }

@@ -6,10 +6,8 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { Sandbox, write } from './helpers.ts'
 
-const TOOLS = ['mktemp', 'find', 'grep', 'head', 'sort', 'awk', 'du', 'basename', 'rm', 'cat']
-
 function setup(daemons: string[] = []) {
-  const box = new Sandbox('mc-', TOOLS)
+  const box = new Sandbox('mc-', ['du'])
   const gradle = (rel: string) => join(box.home, '.gradle', rel)
   const dirs = (...rels: string[]) => {
     for (const rel of rels) write(gradle(`${rel}/f`), 'x'.repeat(100))

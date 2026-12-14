@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
+import { main as orch } from '../../../bin/orch.ts'
+import { throughEntry } from '../../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { main as routingReport } from '../../routing/routing-report.ts'
 import { canonicalModel, reportRows, UNKNOWN_SOURCE } from './routing-report.ts'
 import { readModelPrices } from './model-prices.ts'
 import type { RoutingRecord } from './routing-log.ts'
@@ -48,13 +51,13 @@ function repo(name: string, rows: RoutingRecord[], text = ''): string {
   writeFileSync(join(root, '.orch/state/routing-log.jsonl'), text + rows.map((row) => JSON.stringify(row)).join('\n') + '\n')
   return root
 }
-function cli(args: string[]) {
-  const env = { ...process.env, ORCH_DIR: '.orch', GIT_CEILING_DIRECTORIES: dir, ORCH_SCRIPTS_DIR: resolve('skills/orch/scripts') }
-  delete env.ORCH_OUTPUT
-  return spawnSync(process.execPath, ['skills/orch/bin/orch.ts', 'routing', 'report', ...args], { encoding: 'utf8', env })
+// orch routing report 를 같은 프로세스에서 부른다. git 은 거절되어 저장소 밖 폴더가 그대로 주 checkout 이 된다
+async function cli(args: string[]) {
+  const done = await inProcess(() => routingReport(args), { env: { ORCH_DIR: '.orch', ORCH_OUTPUT: undefined } })
+  return { status: done.code, stdout: done.stdout, stderr: done.stderr }
 }
 
-test('실제 진입점으로 두 저장소를 모아 중앙값·평균·요청과 다른 effective·비용을 계산한다', () => {
+test('실제 진입점으로 두 저장소를 모아 중앙값·평균·요청과 다른 effective·비용을 계산한다', async () => {
   const a = repo('a', [
     record(1),
     record(2, {
@@ -67,7 +70,7 @@ test('실제 진입점으로 두 저장소를 모아 중앙값·평균·요청�
     }),
   ])
   const b = repo('b', [record(1, { repo: 'test/b', minutes_to_ready: null, first_review: null, tokens: null, ci_failures: null, questions: null, fix_commits_after_review: null })])
-  const result = cli(['--repo', a, '--repo', b, '--json'])
+  const result = await cli(['--repo', a, '--repo', b, '--json'])
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(JSON.parse(result.stdout), [
     {
@@ -89,14 +92,14 @@ test('실제 진입점으로 두 저장소를 모아 중앙값·평균·요청�
       retried_pr_ratio: 0,
     },
   ])
-  const full = cli(['--repo', a, '--repo', b, '--full'])
+  const full = await cli(['--repo', a, '--repo', b, '--full'])
   assert.match(full.stdout, /^\| agent \|/)
   assert.match(full.stdout, /표본 적음/)
   assert.match(full.stdout, /준비 중앙\(시간\)/)
   assert.match(full.stdout, /0\.333333/)
   assert.match(full.stdout, /첫 리뷰 출처 미기록 \|/)
   assert.match(full.stdout, /P1 1, P2 3 \(2건\)/)
-  const short = cli(['--repo', a])
+  const short = await cli(['--repo', a])
   assert.match(short.stdout, /^ROUTING-ROW /)
   assert.match(short.stdout, /samples=2/)
 })
@@ -118,7 +121,7 @@ test('품질은 PR을 연 모델에, 재시도 비율만 시각상 첫 모델에
   assert.equal(b.retried_pr_ratio, 1)
 })
 
-test('단가표의 모델 id를 읽고 표에 없는 모델과 단가표 부재는 비용을 비운다', () => {
+test('단가표의 모델 id를 읽고 표에 없는 모델과 단가표 부재는 비용을 비운다', async () => {
   const prices = readModelPrices()
   assert.deepEqual(prices.get('gpt-6.1-sol'), { input: 2, output: 10, cache_read: 0.1, cache_write: null })
   const r = record(1)
@@ -126,7 +129,7 @@ test('단가표의 모델 id를 읽고 표에 없는 모델과 단가표 부재�
   assert.equal(reportRows([r], prices)[0].estimated_cost_usd_median, null)
   assert.equal(reportRows([record(1)], readModelPrices(join(dir, 'missing')))[0].estimated_cost_usd_median, null)
   const unknownRepo = repo('unknown', [r])
-  const full = cli(['--repo', unknownRepo, '--full'])
+  const full = await cli(['--repo', unknownRepo, '--full'])
   assert.equal(full.status, 0, full.stderr)
   const head = full.stdout
     .trim()
@@ -147,13 +150,13 @@ test('Claude 캐시 읽기와 5분 쓰기 배수를 쓴다', () => {
   assert.equal(reportRows([r], readModelPrices())[0].estimated_cost_usd_median, 11.2)
 })
 
-test('깨진 줄과 잘못된 집계 필드를 경고하고 뒤의 정상 줄을 읽으며 원본은 바꾸지 않는다', () => {
+test('깨진 줄과 잘못된 집계 필드를 경고하고 뒤의 정상 줄을 읽으며 원본은 바꾸지 않는다', async () => {
   const malformed = record(3)
   ;(malformed.dispatches[0] as unknown as { opened_pr: string }).opened_pr = 'false'
   const a = repo('a', [record(1), { ...record(2), dispatches: null } as unknown as RoutingRecord, malformed], '\n{PRIVATE broken\n')
   const file = join(a, '.orch/state/routing-log.jsonl'),
     original = readFileSync(file, 'utf8')
-  const result = cli(['--repo', a, '--json'])
+  const result = await cli(['--repo', a, '--json'])
   assert.equal(result.status, 0, result.stderr)
   assert.equal(JSON.parse(result.stdout)[0].samples, 1)
   assert.match(result.stderr, new RegExp('routing-log.jsonl:2:'))
@@ -163,13 +166,13 @@ test('깨진 줄과 잘못된 집계 필드를 경고하고 뒤의 정상 줄을
   assert.equal(readFileSync(file, 'utf8'), original)
 })
 
-test('종료일 필터는 UTC 경계를 포함하고 중복 저장소·PR을 중복 집계하지 않는다', () => {
+test('종료일 필터는 UTC 경계를 포함하고 중복 저장소·PR을 중복 집계하지 않는다', async () => {
   const a = repo('a', [record(1, { merged_at: '2026-11-05T23:59:59Z' }), record(2, { outcome: 'closed', merged_at: null, closed_at: '2026-11-06T00:00:00Z' })])
   const b = repo('b', [record(2, { outcome: 'closed', merged_at: null, closed_at: '2026-11-06T00:00:00Z' })])
-  const result = cli(['--repo', a, '--repo', a, '--repo', b, '--since', '2026-11-06', '--json'])
+  const result = await cli(['--repo', a, '--repo', a, '--repo', b, '--since', '2026-11-06', '--json'])
   assert.equal(result.status, 0, result.stderr)
   assert.equal(JSON.parse(result.stdout)[0].samples, 1)
-  for (const since of ['2026-02-30', 'yesterday', '2026-13-01']) assert.equal(cli(['--repo', a, '--since', since]).status, 2)
+  for (const since of ['2026-02-30', 'yesterday', '2026-13-01']) assert.equal((await cli(['--repo', a, '--since', since])).status, 2)
 })
 
 test('10건부터 표본 적음 표시를 없애며 누락 effective는 요청 모델로 대체하지 않는다', () => {
@@ -182,17 +185,17 @@ test('10건부터 표본 적음 표시를 없애며 누락 effective는 요청 �
   assert.equal(row.estimated_cost_usd_median, null)
 })
 
-test('없는 폴더와 기록 파일마다 경고하며 빈 JSON을 내고 읽기 실패는 1이다', () => {
+test('없는 폴더와 기록 파일마다 경고하며 빈 JSON을 내고 읽기 실패는 1이다', async () => {
   const missing = resolve(dir, 'empty')
   const a = repo('a', [])
   const file = join(a, '.orch/state/routing-log.jsonl')
   rmSync(file)
-  const result = cli(['--repo', missing, '--repo', a, '--json'])
+  const result = await cli(['--repo', missing, '--repo', a, '--json'])
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trim(), '[]')
   assert.deepEqual(result.stderr.trim().split('\n').sort(), [`ROUTING-LOG-WARN ${join(missing, '.orch/state/routing-log.jsonl')}: 기록 없음`, `ROUTING-LOG-WARN ${file}: 기록 없음`].sort())
   mkdirSync(file)
-  assert.equal(cli(['--repo', a]).status, 1)
+  assert.equal((await cli(['--repo', a])).status, 1)
 })
 
 test('Codex 캐시 쓰기는 단가가 - 라 더하지 않고 캐시 읽기 단가가 빈 모델의 비용은 비운다', () => {
@@ -215,13 +218,13 @@ test('PR을 연 뒤 붙은 후속 dispatch는 다시 띄운 PR로 세지 않는�
   }
 })
 
-test('JSON과 전체 표 출력을 함께 고르면 진입점에서 사용법 오류로 끝낸다', () => {
+test('JSON과 전체 표 출력을 함께 고르면 진입점에서 사용법 오류로 끝낸다', async () => {
   const a = repo('a', [record(1)])
   for (const flags of [
     ['--json', '--full'],
     ['--full', '--json'],
   ]) {
-    const result = cli(['--repo', a, ...flags])
+    const result = await cli(['--repo', a, ...flags])
     assert.equal(result.status, 2)
     assert.equal(result.stdout, '')
     assert.match(result.stderr, /--json 과 --full 은 함께 쓸 수 없다/)
@@ -267,14 +270,14 @@ test('첫 리뷰는 출처마다 따로 세고 되돌림·멈춤 평균을 낸�
   assert.equal(row.stopped_mean, 1)
 })
 
-test('--compare 는 지침 행과 크기 구간마다 두 모델을 한 줄에 나란히 둔다', () => {
+test('--compare 는 지침 행과 크기 구간마다 두 모델을 한 줄에 나란히 둔다', async () => {
   const opusRecord = (pr: number, bucket: 'small' | 'large') => {
     const r = record(pr, { size: { lines: 10, files: 1, modules: 1, bucket } })
     r.dispatches[0].effective = opus
     return r
   }
   const a = repo('a', [record(1, { size: { lines: 10, files: 1, modules: 1, bucket: 'small' } }), opusRecord(2, 'small'), opusRecord(3, 'large'), record(4)])
-  const json = cli(['--repo', a, '--compare', '--json'])
+  const json = await cli(['--repo', a, '--compare', '--json'])
   assert.equal(json.status, 0, json.stderr)
   const groups = JSON.parse(json.stdout)
   assert.deepEqual(
@@ -285,13 +288,23 @@ test('--compare 는 지침 행과 크기 구간마다 두 모델을 한 줄에 �
       [null, 1],
     ],
   )
-  const full = cli(['--repo', a, '--compare', '--full'])
+  const full = await cli(['--repo', a, '--compare', '--full'])
   assert.equal(full.status, 0, full.stderr)
   const small = full.stdout.split('\n').find((line) => line.includes('| 작음 |'))!
   assert.match(small, /claude claude-opus-5-5 medium \/ codex gpt-6\.1-sol medium/)
   assert.match(small, /\| 1 \/ 1 \|/)
   assert.match(full.stdout, /\| 미기록 \|/)
-  const bySize = cli(['--repo', a, '--by-size', '--full'])
+  const bySize = await cli(['--repo', a, '--by-size', '--full'])
   assert.match(bySize.stdout, /\| 크기 \|/)
-  assert.equal(cli(['--repo', a, '--by-size', '--compare']).status, 2)
+  assert.equal((await cli(['--repo', a, '--by-size', '--compare'])).status, 2)
+})
+
+test('진입점은 orch routing report 를 routing/routing-report.ts 로 넘긴다', async () => {
+  const a = repo('a', [record(1)])
+  const done = await throughEntry((start) => orch(['routing', 'report', '--repo', a, '--json'], start), dir)
+  assert.equal(done.code, 0, done.stderr)
+  assert.deepEqual(
+    done.started.map((s) => [s.script, s.args]),
+    [['routing/routing-report.ts', ['--repo', a, '--json']]],
+  )
 })

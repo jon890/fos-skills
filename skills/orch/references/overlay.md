@@ -261,7 +261,7 @@ orch 의 파일은 주 checkout 의 `.orch/` 아래에 둔다. 워크트리에�
 | 폴더 | 담는 것 | 이름 꼴 | 지우는 때 |
 | --- | --- | --- | --- |
 | 세션 임시 폴더 | 한 번 쓰고 끝나는 파일(PR 본문 초안, 조사 결과). 미리보기 위치는 아래 행에 따른다 | 자유 | OS 가 지운다 |
-| `from-workers/` | worker 가 코디네이터에게 돌려주는 파일(대신 게시할 본문, ask 로 확인받을 본문). 코디네이터가 worker 에게 주는 입력은 두지 않는다 | `pr-<번호>/`, `pending/<워크트리 이름>/` 두 꼴만 | `pr-<번호>/` 는 그 PR 이 머지되거나 닫히면 바로. `pending/` 은 그 워크트리가 없어지고 `cleanup.handoff_days`(기본 3)일 뒤. 두 꼴 밖의 이름은 이름에 든 PR 이 닫혔으면 바로, 아니면 같은 기한 뒤 |
+| `from-workers/` | worker 가 코디네이터에게 돌려주는 파일(대신 게시할 본문, ask 로 확인받을 본문). 코디네이터가 worker 에게 주는 입력은 두지 않는다 | `pr-<번호>/`, `pending/<워크트리 이름>/` 두 꼴만 | `pr-<번호>/` 는 그 PR 이 머지되거나 닫히면 바로. `pending/` 은 그 워크트리가 없어지고 `cleanup.handoff_days`(기본 3)일 뒤. 두 꼴 밖의 이름은 이름에 든 PR 이 닫혔으면 바로, 아니면 같은 기한 뒤. 예외로 `knowledge/` 는 옮기지 않은 지식 파일(`orch knowledge harvest`)이 있는 동안 남기고, 모두 옮긴 뒤에는 두 꼴 밖 규칙을 따른다 |
 | 옛 `handoff/` | 바꾸기 전의 worker 반환 자리. 명령은 읽지 않는다 | `from-workers/` 와 같다 | `--apply` 로 도는 첫 정리(정기 정리와 `orch cleanup handoff`)가 지금 규칙으로 정리할 것은 휴지통, 나머지는 `from-workers/` 의 같은 상대 경로로 옮기고 폴더를 지운다. 대응은 `state/from-workers-moves.json` 에 남는다([`cleanup.md`](cleanup.md#옛-handoff-폴더-옮기기)) |
 | `previews/` | 사용자가 볼 미리보기(승인 카드와 결정 질문 사본, content-preview 본문, `/report` 보고서) | 승인 카드는 `previews/<보드 항목 id>/`, 그 밖에는 자유 | 정기 정리와 `orch cleanup handoff` 가 같은 판정(`scripts/lib/cleanup/folder-retention.ts` 의 `previewCandidates`)으로 Run 과 상관없이 옮긴다. 카드가 그 폴더 안을 가리키면, 그 카드가 모두 쓰였거나(확인 통과) 거둬졌거나 다른 카드로 바뀌고 30분이 지난 뒤 옮긴다. 승인 버튼이나 고쳐 달라 버튼이 눌린 뒤 확인 단계를 거치지 않은 카드는 눌린 지 `cleanup.folder_days`(기본 3)일이 지나면 닫힌 카드로 보아 30분 대기 없이 옮기고, 카드도 닫는다(`cancelled`, 이유 `expired`). 지키는 카드가 없는 미리보기는 마지막으로 바뀐 뒤 `cleanup.folder_days`(기본 3)일이 지나면 옮긴다. 열린 카드와 기한 안의 카드가 가리키는 이름, `previews/.keep` 의 이름, 끝나지 않은 보드 항목(done 이 아닌 항목)의 id 와 같거나 `<id>-`, `<id>.`, `<id>_` 로 시작하는 이름은 남긴다. 보드 파일 본문에 이름이 적힌 것만으로는 지키지 않는다. 승인 파일을 읽지 못하면 남긴다. 보드 파일을 읽지 못하면 폴더는 남기고 기한이 지난 눌린 카드는 닫는다. 카드 기한은 `folder_days` 가 1보다 작아도 1일이다 |
 | `data/` | 여러 날 다시 돌리는 검증 도구와 그 기준값(모델 비교 자료 포함) | `data/<보드 항목 id>/` | 보드에 그 이름의 항목이 없고(`orch board del`, `del --done` 포함) `cleanup.handoff_days` 일 넘게 바뀌지 않았을 때. 보드 항목 id 가 아닌 이름의 폴더도 같다. 폴더가 아닌 파일은 `cleanup.handoff_days` 일 뒤 |
@@ -292,28 +292,11 @@ ORCH=$(node -e 'const fs=require("node:fs"),os=require("node:os"),p=require("nod
 오버레이와 설정을 저장소에 커밋해 함께 쓰려면 `git add -f .orch/overlay.md` 로 추적한다.
 공개 저장소에 올리면 안 되는 값(서버 이름, 접속 설정 경로, 호스트 이름, 프로젝트 코드)이 있으면 추적하지 않는다.
 
-## 옛 구조에서 옮기기
+## 옛 구조가 남았을 때
 
 `.claude/orch-overlay.md`, `.claude/orch-finish.json`, `.omc/orch/`, `.omc/handoffs/specs/` 에 파일이 남은 저장소에서는
-설정, 오버레이, 지시서 폴더를 읽는 진입점이 옮기는 명령을 알리고 종료 코드 2 로 멈춘다. 옛 위치는 읽지 않는다.
-
-머지 큐와 worker 가 모두 끝난 때에 옮긴다. 먼저 미리보기로 옮길 것과 옛 경로를 적은 파일을 본다.
-`$REPO` 는 대상 저장소의 주 checkout 이다.
-
-```bash
-orch doctor migrate --repo "$REPO"
-orch doctor migrate --repo "$REPO" --apply
-```
-
-- 옮기는 쌍, `--move`, `--apply` 를 거부하는 조건과 종료 코드는 `scripts/doctor/migrate-orch-dir.ts` 머리 주석이 소유한다
-- `OLD-REF <파일>:<줄>` 로 나온 파일(포장 스크립트, 추적 문서, 로컬 설정)은 스크립트가 바꾸지 않는다. 그 저장소가 고친다
-- `TRACKED <명령>` 으로 나온 추적 파일은 보인 `git mv` 명령으로 옮겨 커밋한다
-- `OLD-REF-SCRIPT` 로 나온 스크립트는 옮긴 뒤 바로 고친다. 그 스크립트가 옛 폴더를 다시 만들면 진입점이 다시 멈춘다
-- 폴더를 옮긴 뒤 `config.json` 에 지운 칸이 남았으면 [`hooks.md`](hooks.md) 의 「옛 설정 칸 옮기기」 를 따른다
-
-옛 위치의 보드는 평소대로 읽고 쓴다. `orch doctor`의 `OLD-BOARD` 안내가 보이면 보드를 쓰는 세션을 멈춘 뒤 위 명령으로 옮긴다. Git 밖에서 실행하면 홈 보드를 옮긴다.
-같은 보드를 가리키는 `finish.board`는 보드가 있는 저장소와 Orca 등록 저장소에서 찾아 함께 바꾼다. 미리보기의 `WOULD-BOARD-CONFIG` 줄에서 갱신할 설정을 확인한다. 새 경로에 별개 보드가 있으면 `CONFLICT`가 표시되고 두 파일이 남는다.
-Git이 추적하는 보드는 `TRACKED` 줄의 명령으로 직접 옮기고, `MANUAL-BOARD-CONFIG` 줄에 나오는 설정 값을 함께 바꾼다.
+설정, 오버레이, 지시서 폴더를 읽는 진입점이 종료 코드 2 로 멈추고 옛 위치마다 옮길 새 자리를 알린다. 옛 위치는 읽지 않고, 옮기는 명령도 없다.
+머지 큐와 worker 가 모두 끝난 때에 알린 자리로 직접 옮긴다. `orch paths check` 가 같은 안내를 낸다.
 
 ## 예시
 

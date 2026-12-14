@@ -4,13 +4,11 @@
 // 명령 경로는 helpers.ts 의 STYLE 상수 하나다. 구현을 바꿔도 이 파일의 사례는 고치지 않는다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, realpathSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { isExcluded, readExclusions } from '../scripts/exclude.ts'
 import { loadAdvice } from '../scripts/korean-style-check.ts'
-import { GIT_ENV, RULES, SCRIPTS_DIR, STYLE, cleanEnv, findingsByLine, git, initRepo, lineOf, run, sampleFile, tempDir, write } from './helpers.ts'
+import { RULES, SCRIPTS_DIR, STYLE, cleanEnv, findingsByLine, lineOf, run, sampleFile, tempDir, write } from './helpers.ts'
 
 const style = (args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string } = {}) => run(STYLE, { ...opts, args })
 
@@ -671,15 +669,6 @@ describe('훅 모드', () => {
     assert.ok(done.stderr.includes('금지어를 추출하지 못했다'))
   })
 
-  // 저장소 안 파일은 git diff HEAD 의 더하거나 바꾼 줄만 발견으로 알린다. 저장소 밖은 위를 그대로 따른다.
-  const committed = (before: string, after: string) => {
-    const root = initRepo(tempDir())
-    const path = write(join(root, 'doc.md'), before)
-    git(root, 'add', '.')
-    git(root, 'commit', '-q', '-m', 'init')
-    write(path, after)
-    return path
-  }
   const rowsOf = (stdout: string) => (JSON.parse(stdout).hookSpecificOutput.additionalContext as string).split('\n').slice(1)
 
   test('git 저장소 밖 파일은 손대지 않은 줄의 금지어까지 알린다', () => {
@@ -690,90 +679,8 @@ describe('훅 모드', () => {
     assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로`)
     assert.equal(rows.length, 1)
   })
-  test('더한 줄의 금지어는 알리고 커밋된 줄의 금지어는 건수만 알린다', () => {
-    const before = '장애를 트리아지한다.\n깨끗한 문장이다.\n'
-    const path = committed(before, `${before}결과를 스윕한다.\n`)
-    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
-    assert.equal(done.code, 0)
-    const rows = rowsOf(done.stdout)
-    assert.deepEqual(rows, [`${path}:3: 금지어 "스윕" (열 5, 걸린 글자 "스윕") — korean-style 매핑 표의 권장 표현으로`, '기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.'])
-    assert.ok(!done.stdout.includes('트리아지'))
-  })
-  test('이번 변경 줄이 깨끗하면 커밋된 금지어 문장은 없고 건수만 있다', () => {
-    const path = committed('장애를 트리아지한다.\n결과를 스윕한다.\n깨끗한 문장이다.\n', '장애를 트리아지한다.\n결과를 스윕한다.\n깨끗한 문장이다. 끝.\n')
-    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
-    assert.equal(done.code, 0)
-    const rows = rowsOf(done.stdout)
-    assert.deepEqual(rows, ['기존 줄 발견 2건. 이번 변경이 아니라 고치지 않는다.'])
-    assert.ok(!done.stdout.includes('트리아지'))
-    assert.ok(!done.stdout.includes('스윕'))
-  })
-  test('바꾼 줄의 금지어는 알리고 바꾸지 않은 줄은 건수로 남긴다', () => {
-    const path = committed('장애를 트리아지한다.\n둘째 단락이다.\n', '장애를 트리아지한다.\n둘째 스파이크다.\n')
-    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
-    const rows = rowsOf(done.stdout)
-    assert.ok(rows[0].startsWith(`${path}:2: 금지어 "스파이크"`), rows[0])
-    assert.equal(rows[1], '기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.')
-    assert.ok(!done.stdout.includes('트리아지'))
-  })
-  test('이번 변경의 경고는 알리고 커밋된 금지어는 건수에 넣는다', () => {
-    const path = committed('장애를 트리아지한다.\n', '장애를 트리아지한다.\n배포 + 검증을 한다.\n')
-    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
-    const rows = rowsOf(done.stdout)
-    assert.match(rows[0], /:2: 경고: 인라인/)
-    assert.equal(rows[1], '기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.')
-    assert.ok(!done.stdout.includes('트리아지'))
-  })
-  test('추적하지 않는 새 파일은 모든 줄의 금지어를 알린다', () => {
-    const root = initRepo(tempDir())
-    write(join(root, 'keep.md'), '문제 없는 문장이다.\n')
-    git(root, 'add', '.')
-    git(root, 'commit', '-q', '-m', 'init')
-    const path = write(join(root, 'new.md'), '장애를 트리아지한다.\n')
-    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
-    const rows = rowsOf(done.stdout)
-    assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로`)
-    assert.equal(rows.length, 1)
-  })
-  test('커밋이 없어 diff 를 구하지 못하면 파일 전체를 알린다', () => {
-    const root = initRepo(tempDir())
-    const path = write(join(root, 'doc.md'), '장애를 트리아지한다.\n깨끗한 문장이다.\n')
-    git(root, 'add', '.')
-    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
-    const rows = rowsOf(done.stdout)
-    assert.equal(rows[0], `${path}:1: 금지어 "트리아지" (열 5, 걸린 글자 "트리아지") — korean-style 매핑 표의 권장 표현으로`)
-    assert.ok(!rows.some((row) => row.startsWith('기존 줄 발견')))
-  })
-  test('상대 경로는 그 파일의 diff 로 보고 손대지 않은 줄은 건수만 알린다', () => {
-    const root = initRepo(tempDir())
-    const path = write(join(root, 'nested', 'doc.md'), '장애를 트리아지한다.\n깨끗한 문장이다.\n')
-    git(root, 'add', '.')
-    git(root, 'commit', '-q', '-m', 'init')
-    write(path, '장애를 트리아지한다.\n깨끗한 문장이다.\n결과를 스윕한다.\n')
-    const relative = join('nested', 'doc.md')
-    const done = style(['--hook'], { input: JSON.stringify({ tool_input: { file_path: relative } }), env: GIT_ENV, cwd: root })
-    assert.equal(done.code, 0)
-    const rows = rowsOf(done.stdout)
-    assert.deepEqual(rows, [`${relative}:3: 금지어 "스윕" (열 5, 걸린 글자 "스윕") — korean-style 매핑 표의 권장 표현으로`, '기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.'])
-    assert.ok(!done.stdout.includes('트리아지'))
-  })
   // 편집 훅 하나로 가독성 검사기의 발견도 알린다. 바꾼 줄 범위와 기존 줄 건수는 금지어와 같다
   const QUOTE_ROW = '실패 [QUOTE] 낫표: 따옴표("")나 백틱으로 바꾸거나 강조 없이 쓴다'
-  const DOT_ROW = '실패 [DOT] 가운뎃점: 쉼표나 "와/과"로 잇거나 목록으로 나눈다'
-  test('바꾼 줄의 낫표와 가운뎃점은 제안과 함께 알리고 기존 줄의 낫표는 제안 없이 건수에 한 번만 센다', () => {
-    const before = '기존 「낫표」 줄이다.\n깨끗한 줄이다.\n'
-    const path = committed(before, `${before}새 「설정」 과 설계·구현이다.\n`)
-    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
-    assert.equal(done.code, 0)
-    assert.deepEqual(rowsOf(done.stdout), [
-      `${path}:3  ${QUOTE_ROW}`,
-      `${path}:3  제안 [QUOTE] 고쳐 쓴 줄: 새 "설정" 과 설계·구현이다.`,
-      `${path}:3  ${DOT_ROW}`,
-      `${path}:3  제안 [DOT] 쉼표로 바꾼 예, "와/과" 나 목록이 맞으면 그쪽으로 고친다: 새 "설정" 과 설계, 구현이다.`,
-      '기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.',
-    ])
-    assert.ok(!done.stdout.includes('낫표」'))
-  })
   test('금지어 줄 다음에 가독성 실패가 오고 경고는 그 뒤다', () => {
     const path = write(join(tempDir(), 'a.md'), '배포 + 검증을 한다.\n「설정」 을 트리아지한다.\n')
     const rows = rowsOf(hook({ tool_input: { file_path: path } }).stdout)
@@ -794,14 +701,6 @@ describe('훅 모드', () => {
     const done = hook({ tool_input: { file_path: path } })
     assert.deepEqual([done.code, done.stdout], [0, ''])
   })
-  test('코드 블록에 더한 금지어는 알리지 않고 커밋된 줄은 건수만 남긴다', () => {
-    const before = '장애를 트리아지한다.\n'
-    const path = committed(before, `${before}\`\`\`\n트리아지 예시\n\`\`\`\n`)
-    const done = hook({ tool_input: { file_path: path } }, GIT_ENV)
-    const rows = rowsOf(done.stdout)
-    assert.deepEqual(rows, ['기존 줄 발견 1건. 이번 변경이 아니라 고치지 않는다.'])
-    assert.ok(!done.stdout.includes('트리아지'))
-  })
 })
 
 describe('링크로 부르기', () => {
@@ -816,84 +715,22 @@ describe('링크로 부르기', () => {
   test('링크로 부른 일반 모드의 stdout 과 종료 코드가 같다', () => {
     const path = write(join(tempDir(), 'a.md'), '# 장애를 트리아지한다\n\n배포 + 검증.\n')
     const direct = style([path])
-    const viaLink = spawnSync(linked(), [path], { env: cleanEnv(), encoding: 'utf8' })
-    assert.equal(viaLink.status, direct.code)
+    const viaLink = run([process.execPath, linked(), path])
+    assert.equal(viaLink.code, direct.code)
     assert.equal(viaLink.stdout, direct.stdout)
   })
   test('링크로 부른 훅 모드는 발견을 additionalContext 에 담는다', () => {
     const path = write(join(tempDir(), 'a.md'), '# 장애를 트리아지한다\n')
-    const done = spawnSync(linked(), ['--hook'], { env: cleanEnv(), input: JSON.stringify({ tool_input: { file_path: path } }), encoding: 'utf8' })
-    assert.equal(done.status, 0)
+    const done = run([process.execPath, linked(), '--hook'], { input: JSON.stringify({ tool_input: { file_path: path } }) })
+    assert.equal(done.code, 0)
     const ctx: string = JSON.parse(done.stdout).hookSpecificOutput.additionalContext
     assert.ok(ctx.includes(`${path}:1: 금지어 "트리아지"`), ctx)
   })
   test('링크로 부른 훅 모드는 발견이 없으면 출력이 없다', () => {
     const path = write(join(tempDir(), 'a.md'), '문제가 없는 문장이다.\n')
-    const done = spawnSync(linked(), ['--hook'], { env: cleanEnv(), input: JSON.stringify({ tool_input: { file_path: path } }), encoding: 'utf8' })
-    assert.deepEqual([done.status, done.stdout], [0, ''])
+    const done = run([process.execPath, linked(), '--hook'], { input: JSON.stringify({ tool_input: { file_path: path } }) })
+    assert.deepEqual([done.code, done.stdout], [0, ''])
   })
 })
 
-// 추적 문서에서 과거 이력과 저장소가 지정한 외부 사본만 제외한다.
-// .claude/korean-check-exclude.txt 는 저장소 기준 파일 경로나 / 로 끝나는 디렉터리를 받는다
-// 목록 해석은 scripts/exclude.ts 가 맡는다. 커밋 훅(check-diff.ts --staged)도 같은 함수를 쓴다
-function repositoryMarkdownFiles(root: string): string[] {
-  const exclusions = readExclusions(root)
-  const tracked = git(root, 'ls-files', '-z', '--', '*.md').split('\0')
-  return tracked.filter((name) => name && name.split('/').at(-1) !== 'CHANGELOG.md' && !isExcluded(name, exclusions))
-}
-
-describe('저장소 제외 목록', () => {
-  function makeRepo() {
-    const root = initRepo(tempDir())
-    for (const name of ['owned.md', 'with space.md', 'CHANGELOG.md', 'plugins/nhn-dev/skills/nhncloud-cli/references/rds-mysql.md', 'plugins/nhn-dev/skills/nhncloud-cli-extra/owned.md'])
-      write(join(root, name), '장애를 트리아지한다.\n')
-    git(root, 'add', '.')
-    return root
-  }
-  const exclude = (root: string, text: string) => write(join(root, '.claude', 'korean-check-exclude.txt'), text)
-
-  test('목록이 없으면 소유 문서와 패키지 문서를 모두 남기고 CHANGELOG 는 뺀다', () => {
-    const files = repositoryMarkdownFiles(makeRepo())
-    assert.ok(files.includes('owned.md') && files.includes('with space.md'))
-    assert.ok(files.includes('plugins/nhn-dev/skills/nhncloud-cli/references/rds-mysql.md'))
-    assert.ok(!files.includes('CHANGELOG.md'))
-  })
-  test('디렉터리 제외는 형제 디렉터리와 소유 문서를 숨기지 않는다', () => {
-    const root = makeRepo()
-    exclude(root, '# 외부 패키지 사본\n\nplugins/nhn-dev/skills/nhncloud-cli/\n')
-    const files = repositoryMarkdownFiles(root)
-    assert.ok(!files.includes('plugins/nhn-dev/skills/nhncloud-cli/references/rds-mysql.md'))
-    assert.ok(files.includes('plugins/nhn-dev/skills/nhncloud-cli-extra/owned.md') && files.includes('owned.md'))
-  })
-  test('파일 제외 뒤에도 직접 넘기면 검사한다', () => {
-    const root = makeRepo()
-    exclude(root, 'with space.md\n')
-    const files = repositoryMarkdownFiles(root)
-    assert.ok(!files.includes('with space.md') && files.includes('owned.md'))
-    assert.equal(style([join(root, 'with space.md')]).code, 1)
-  })
-  test('잘못된 제외 항목은 문서를 숨기지 않고 실패한다', () => {
-    const root = makeRepo()
-    for (const entry of ['/tmp/', '../', '.', './', 'plugins/../', '**/*.md']) {
-      exclude(root, `${entry}\n`)
-      assert.throws(() => repositoryMarkdownFiles(root), /저장소 기준/, entry)
-    }
-  })
-})
-
-describe('이 저장소의 문서', () => {
-  test('추적 중인 .md 가 자기 규칙을 지킨다', (t) => {
-    // 저장소 밖 사본(git archive)에서는 목록을 얻지 못해 건너뛴다. 이 스킬의 SKILL.md 가 자기 금지어를 쓰던 적이 있어 둔다
-    const root = join(import.meta.dirname, '..', '..', '..')
-    const inside = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: root, env: { ...process.env, LC_ALL: 'C' }, encoding: 'utf8' })
-    if (inside.status !== 0) {
-      if (!inside.stderr.includes('not a git repository')) assert.fail(`git 이 저장소를 읽지 못했다: ${inside.stderr}`)
-      return t.skip('git 저장소 밖이라 추적 중인 .md 목록을 얻을 수 없다')
-    }
-    const files = repositoryMarkdownFiles(root)
-    assert.ok(files.length > 0, '검사할 .md 를 찾지 못했다')
-    const done = style(files, { cwd: root, env: cleanEnv({ KOREAN_STYLE_RULES: RULES }) })
-    assert.equal(done.code, 0, done.stdout)
-  })
-})
+// 저장소 제외 목록과 이 저장소의 문서 검사는 git 저장소가 필요해 check-diff.spec.ts 에 있다

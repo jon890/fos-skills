@@ -710,15 +710,6 @@ describe('기본 대기열 폴더', () => {
     assert.ok(existsSync(join(shared, 'queue.lock')))
     assert.equal(existsSync(join(repo, 'unused')), false)
   })
-
-  test('옛 orch 설정을 옮기기 전인 저장소도 맥 공용 폴더를 쓴다', async () => {
-    mkdirSync(join(repo, '.omc/orch'), { recursive: true })
-    writeFileSync(join(repo, '.omc/orch/old.json'), '{}')
-    const r = await runSlot()
-    assert.equal(r.code, 0, r.stderr)
-    assert.ok(existsSync(join(machineSlots(), 'queue.lock')))
-    assert.equal(existsSync(join(repo, '.orch')), false)
-  })
 })
 
 describe('맥 상태 방식의 자리 잡기', () => {

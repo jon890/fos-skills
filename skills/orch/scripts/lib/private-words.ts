@@ -323,7 +323,9 @@ function refuse(found: Finding[]): number {
   return 1
 }
 
-export function main(argv: string[]): number {
+// opts 는 테스트가 작업 폴더와 공개 여부 조회를 바꿔 끼우는 자리다. 명령줄은 지금 폴더와 gh 조회를 쓴다
+export function main(argv: string[], opts: { cwd?: string; lookup?: (cwd: string) => Visibility } = {}): number {
+  const cwd = opts.cwd ?? process.cwd()
   const words = readPrivateWords()
   if (words.length === 0) return 0
   const [hook, file] = argv
@@ -331,10 +333,10 @@ export function main(argv: string[]): number {
     say('사용법: private-words.ts pre-commit | commit-msg <파일>')
     return 2
   }
-  if (repoVisibility(process.cwd()) === 'private') return 0
+  if (repoVisibility(cwd, opts.lookup) === 'private') return 0
   if (hook === 'pre-commit') {
-    const names = stagedNames()
-    const diff = stagedDiff()
+    const names = stagedNames(cwd)
+    const diff = stagedDiff(cwd)
     if (names === null || diff === null) {
       say('orch 커밋 검사: 스테이징한 변경을 읽지 못해 비공개 낱말을 확인하지 못했다')
       return 2
