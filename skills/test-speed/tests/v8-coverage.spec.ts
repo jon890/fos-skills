@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { collect, coveredLines, executableLines, isProduct, parseArgs, PathMatcher, render, results, type ScriptCoverage } from '../scripts/v8-coverage.ts'
+import { collect, coveredLines, executableLines, isProduct, parseArgs, PathMatcher, render, results, stripTypes, type ScriptCoverage } from '../scripts/v8-coverage.ts'
 
 const ROOT = '/repo'
 const SRC = ['// 머리 주석', 'import type { A } from "./a"', 'export function f(x) {', '  if (x) {', '    return 1', '  }', '  return 2', '}', 'f(1)', ''].join('\n')
@@ -59,6 +59,17 @@ describe('제품 코드와 실행 줄', () => {
       [2],
     )
   })
+
+  test('여러 줄 타입 선언은 TypeScript 파일에서 모든 줄이 실행 줄에서 빠지고, 남은 줄의 위치는 원문과 같다', () => {
+    const text = ['type Section =', "  | 'a'", "  | 'b'", 'interface P {', '  x: number', '}', 'const y: number = 1', ''].join('\n')
+    const lines = executableLines(stripTypes('a.ts', text))
+    assert.deepEqual(
+      lines.map(([n]) => n),
+      [6],
+    )
+    assert.equal(lines[0][1], text.indexOf('const y'))
+    assert.equal(stripTypes('a.js', text), text)
+  })
 })
 
 describe('범위 칠하기', () => {
@@ -77,6 +88,12 @@ describe('저장소 밖 경로 맞추기', () => {
     const m = new PathMatcher(ROOT, files, read)
     assert.deepEqual(m.match('file:///repo/skills/k/scripts/check.ts'), { rel: 'skills/k/scripts/check.ts', mapped: false })
     assert.deepEqual(m.match('file:///tmp/x/skills/k/scripts/check.ts'), { rel: 'skills/k/scripts/check.ts', mapped: true })
+  })
+
+  test('쿼리나 조각을 붙여 다시 불러온 모듈은 그것을 뺀 파일 경로로 맞춘다', () => {
+    const m = new PathMatcher(ROOT, files, read)
+    assert.deepEqual(m.match('file:///repo/skills/k/scripts/check.ts?call=3'), { rel: 'skills/k/scripts/check.ts', mapped: false })
+    assert.deepEqual(m.match('file:///tmp/x/skills/k/scripts/check.ts#x'), { rel: 'skills/k/scripts/check.ts', mapped: true })
   })
 
   test('마지막 두 마디가 하나뿐이면 맞추고, 여럿이거나 복사본 내용이 다르거나 node_modules 면 맞추지 않는다', () => {

@@ -26,6 +26,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import * as nodeModule from 'node:module'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -66,6 +67,18 @@ export function isProduct(rel: string): boolean {
   if (!/\.(ts|mts|cts|js|mjs|cjs)$/.test(rel) || /\.d\.[cm]?ts$/.test(rel)) return false
   if (/\.(spec|test)\.[cm]?[jt]s$/.test(rel)) return false
   return !/(^|\/)(tests?|__tests__|fixtures|node_modules)\//.test(rel)
+}
+
+// TypeScript 파일은 Node 가 실행 전에 하는 것처럼 타입을 공백으로 지운다. 위치가 그대로라 V8 범위와 맞고,
+// 여러 줄 타입 선언은 빈 줄이 되어 실행 줄에서 빠진다. Node 가 지우지 못하는 문법이거나 API 가 없으면 원문을 쓴다
+export function stripTypes(rel: string, text: string): string {
+  const strip = (nodeModule as { stripTypeScriptTypes?: (code: string) => string }).stripTypeScriptTypes
+  if (!/\.[cm]?ts$/.test(rel) || typeof strip !== 'function') return text
+  try {
+    return strip(text)
+  } catch {
+    return text
+  }
 }
 
 // 실행 줄마다 [줄 번호(0부터), 첫 글자 위치] 를 낸다
@@ -144,7 +157,12 @@ export class PathMatcher {
 
   private resolve(url: string): { rel: string | null; mapped: boolean } {
     if (!url.startsWith('file://') || url.includes('/node_modules/')) return { rel: null, mapped: false }
-    const abs = decodeURIComponent(url.slice('file://'.length))
+    let abs: string
+    try {
+      abs = fileURLToPath(url)
+    } catch {
+      return { rel: null, mapped: false }
+    }
     if (abs.startsWith(this.prefix)) return { rel: abs.slice(this.prefix.length), mapped: false }
     const rel = this.files.find((f) => abs.endsWith(`/${f}`)) ?? this.tails.get(tail(abs)) ?? null
     if (rel === null) return { rel: null, mapped: false }
@@ -177,7 +195,7 @@ export function collect(records: Iterable<string>, matcher: PathMatcher, product
       if (rel === null || !products.has(rel)) continue
       if (!linesCache.has(rel)) {
         const text = source(rel)
-        linesCache.set(rel, text === null ? null : executableLines(text))
+        linesCache.set(rel, text === null ? null : executableLines(stripTypes(rel, text)))
       }
       const lines = linesCache.get(rel)
       if (!lines) continue
@@ -195,7 +213,7 @@ export function results(products: string[], collected: Collected, source: (rel: 
   for (const rel of products) {
     const text = source(rel)
     if (text === null) continue
-    const lines = executableLines(text)
+    const lines = executableLines(stripTypes(rel, text))
     const covered = collected.files.get(rel)
     out.set(rel, { exec: lines.length, covered: covered ? lines.filter(([n]) => covered.has(n)).length : 0, loaded: covered !== undefined })
   }
