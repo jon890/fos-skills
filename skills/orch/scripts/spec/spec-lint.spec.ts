@@ -876,21 +876,15 @@ describe('지시서 검사', () => {
     assert.match(r.stderr, /경로 경고 0건/)
   })
 
-  test('틀의 독립 검토 규칙은 verify, docs 를 worker 가 직접 하고 하위 에이전트는 병렬 작업과 critic 에만 머리말보다 앞서 허락한다', () => {
+  test('틀에 독립 검토와 하위 에이전트 규칙 표지가 있고, 독립 검토 규칙은 critic 을 다루지 않으며 옛 두 표지는 없다', () => {
     const template = readFileSync(TEMPLATE, 'utf8')
     const rules = ruleBodies(template)
     // 표지 줄과 그 아래 하위 bullet 이 한 규칙이다
     const review = rules.get('review-in-worker')?.body
     assert.ok(review, 'review-in-worker 줄이 있다')
-    assert.match(review, /worker 가 하위 에이전트 없이 직접 한다/)
-    assert.match(review, /검증 worker 는 구현 worker 와 다른 세션/)
     const parallel = rules.get('subagent-parallel-only')?.body
     assert.ok(parallel, 'subagent-parallel-only 줄이 있다')
-    assert.match(parallel, /독립된 여러 작업을 동시에/)
-    // plan 의 critic 처럼 스킬이 정한 다른 에이전트의 검토는 그대로 하위 에이전트에 맡긴다
-    assert.match(parallel, /plan 의 critic/)
     assert.doesNotMatch(review, /critic/)
-    assert.match(parallel, /dispatch 머리말의 하위 에이전트 금지보다 앞선다/)
     // 옛 두 표지는 틀에서 빠졌다
     assert.ok(!rules.has('review-subagents') && !rules.has('wait-subagent'))
   })

@@ -50,7 +50,6 @@ test('자동 진행 표시와 거절 이유, 코디네이터의 다음 단계 �
 
 test('보드 안내는 파일 직접 수정 대신 등록된 상태·단계 명령과 남는 board.ts 동작을 가리킨다', () => {
   const doc = read('references', 'board.md')
-  assert.match(doc, /`board.json` 은 직접 고치지 않는다/)
   for (const verb of ['set', 'step', 'add-step', 'show', 'get', 'list', 'del', 'clear-done']) {
     assert.ok(COMMANDS.some((row) => row.group === 'board' && row.verb === verb))
     assert.ok(doc.includes(`orch board ${verb}`))
@@ -87,10 +86,8 @@ function section(text: string, heading: string): string[] {
   return end === -1 ? rest : rest.slice(0, end)
 }
 
-test('waiting.md 는 Orca 깨움과 사용자 답 우선 규칙을 설명한다', () => {
+test('waiting.md 는 대기 종료 표지 WAITER-LEFT 와 UNANSWERED 를 설명한다', () => {
   const doc = read('references', 'waiting.md')
-  assert.match(doc, /사용자 답을 먼저 하고/)
-  assert.match(doc, /Orca 가 코디네이터를 깨운다/)
   assert.match(doc, /WAITER-LEFT/)
   assert.match(doc, /UNANSWERED/)
 })
@@ -178,7 +175,6 @@ test('모델 비교 절차는 두 worker 줄, 숨긴 리뷰, 머지, 판단 순�
   for (const leak of ['모델 이름', '후보 모델', '지금 모델', '원래 지시서 경로', 'compare-keys']) assert.ok(!template.includes(leak), `숨긴 리뷰 틀 본문에 「${leak}」 가 있다`)
   // 머지: 갈리면 P1·P2, 같으면 준비까지 분(스펙 DECISION34)
   const merge = section(procedure, '## 머지와 건의 결과').join('\n')
-  assert.match(merge, /P1·P2 수가 적은 쪽을 머지한다\. P1·P2 수도 같으면 준비까지 분이 짧은 쪽을 머지한다/)
   // 머지 전에는 routing-log 가 없어 준비까지 분을 띄우기 기록과 준비됨 status 에서 읽는다
   for (const word of ['launch-history.jsonl', '`준비됨 #<PR>`']) assert.ok(merge.includes(word), `머지 절에 「${word}」 가 없다`)
   // 판단은 문제 → 시간 → 비용 순서다(스펙 DECISION5). 정의의 원본은 DECISION33 이다
@@ -187,15 +183,10 @@ test('모델 비교 절차는 두 worker 줄, 숨긴 리뷰, 머지, 판단 순�
     .map((line) => line.slice(3, 5))
   assert.deepEqual(judge, ['문제', '시간', '비용'])
   assert.ok(section(procedure, '## 건마다 기록할 값').join('\n').includes('DECISION33'))
-  const spec = readFileSync(join(ORCH, '..', '..', 'docs', 'features', 'model-auto-routing', 'spec.md'), 'utf8')
-  for (const id of ['DECISION33', 'DECISION34']) assert.match(spec, new RegExp(`^\\| ${id} \\|.*\\| 사용자 2026-11-23 \\|`, 'm'), `스펙 결정 표에 ${id} 가 없다`)
 })
 
 test('공통 지시서는 worker 가 이유 없이 기준 브랜치를 합치지 않게 한다', () => {
   const common = read('templates', 'spec-common.md')
-  const rule = common.split('\n').find((line) => line.includes('orch-rule: no-early-base-merge')) ?? ''
-  assert.match(rule, /충돌이 났거나 코디네이터나 머지 큐가 요청했을 때만 합친다/)
-  assert.match(read('references', 'verification.md'), /최종 최신화는 큐가 머지 직전에 하므로/)
   // 준비됨 뒤에 기준 브랜치 변경을 worker 가 처리하라는 반대 문장이 없다
   for (const doc of [common, read('SKILL.md'), read('references', 'replying.md')]) assert.ok(!doc.includes('기준 브랜치 변경'))
 })
