@@ -1,12 +1,20 @@
 #!/usr/bin/env node
-// orch 하위 명령마다 명령 전체를 자식 프로세스로 띄워 확인하는 테스트가 몇 개인지 센다(test-speed 스펙 REQ6, DECISION20).
-// 테스트를 가볍게 하는 PR 이 하위 명령의 마지막 자식 프로세스 확인을 지우지 않았는지 보는 데 쓴다.
+// orch 하위 명령마다 진입점을 함수로 불러 그 하위 명령을 찾아 부르는 테스트가 몇 개인지 센다(test-speed 스펙 REQ6, DECISION20).
+// 테스트는 프로세스를 띄우지 않는다(DECISION20, 2026-12-14). 옮기는 동안에는 명령 전체를 자식 프로세스로 띄우는 옛 확인도 함께 센다.
+// 테스트를 옮기거나 가볍게 하는 PR 이 하위 명령의 마지막 확인을 지우지 않았는지 보는 데 쓴다.
 //
 // 사용: node scripts/test-runner/check-subcommand-tests.ts [--repo DIR] [--json]
 // 저장소 기본값은 이 파일의 상위 폴더다. 테스트 파일은 실행기와 같은 기준(어디에 있든 `*.spec.ts`)으로 고른다.
 // 명령 표는 skills/orch/scripts/lib/commands.ts 의 COMMANDS 다(은퇴한 행은 뺀다).
 //
-// 세는 법(정적 분석이라 근사치다):
+// 함수 확인을 세는 법(정적 분석이라 근사치다):
+//   - 테스트가 진입점 모듈(`skills/orch/bin/orch.ts`)을 import(정적 import, `await import()` 를 const 에 받는 꼴)하고
+//     그 모듈에서 받은 함수(이름 import, 기본 import, `* as m` 의 `m.f`)를 부른 자리를 찾는다
+//   - 그 호출의 괄호 안 리터럴을 인자로 보고 `<묶음> <동작>` 이나 옛 이름으로 명령 표에서 푼다.
+//     도우미 안에서 부르면 아래 옛 확인과 같은 규칙으로 도우미를 부르는 곳의 인자를 따라간다
+//   - 같은 파일 안의 호출만 센다. 다른 파일의 도우미가 부르는 진입점은 세지 않는다
+//
+// 옛 확인(자식 프로세스)을 세는 법:
 //   - 파일에 자식 프로세스 호출(node:child_process 와 lib/proc.ts 의 도우미)이 없으면 세지 않는다
 //   - 스크립트 경로: 문자열(또는 쉼표로 이어진 문자열 묶음을 `/` 로 이은 것)이 `scripts/<묶음>/<이름>.ts` 로 끝나는 것.
 //     스크립트는 명령 표의 스크립트와 스스로 실행되는 진입 파일(ENTRY_FILE)이다.
@@ -21,10 +29,13 @@
 //   - 진입점(`bin/orch.ts`, `bin/orch`)의 인자는 `<묶음> <동작>` 이나 옛 이름으로 명령 표에서 푼다
 //   - 공백이 든 문자열(셸 명령)은 낱말로 나눠 경로 낱말 뒤 낱말들을 인자로 본다
 //
-// 출력: 확인이 0 개인 하위 명령마다 `ZERO orch <묶음> <동작>`, 명령 표에 없는 orch 스크립트를 띄우면
-//       `UNMAPPED <스크립트> <- <테스트 경로>` 를 내고, 마지막 줄은 `결과: ` 로 시작하는 요약이다.
-//       --json 이면 { commands: [{ command, tests }], zero, unmapped: [{ script, tests }] } 하나를 낸다.
-// 종료 코드: 0 확인이 0 개인 하위 명령이 없다, 1 있다, 2 사용법 오류나 테스트 목록, 하위 명령 목록을 읽지 못했거나 비었다
+// 출력: 함수 확인도 옛 확인도 없는 하위 명령마다 `ZERO orch <묶음> <동작>`, 옛 확인만 있어 옮길 하위 명령마다
+//       `PROCESS-ONLY orch <묶음> <동작>`, 명령 표에 없는 orch 스크립트를 띄우면 `UNMAPPED <스크립트> <- <테스트 경로>` 를 내고,
+//       마지막 줄은 `결과: ` 로 시작하는 요약이다.
+//       --json 이면 { commands: [{ command, calls, processes }], zero, processOnly, unmapped: [{ script, tests }] } 하나를 낸다.
+//       calls 는 함수 확인, processes 는 옛 확인을 하는 테스트 경로다.
+// 종료 코드: 0 확인이 0 개인 하위 명령이 없다, 1 있다, 2 사용법 오류나 테스트 목록, 하위 명령 목록을 읽지 못했거나 비었다.
+//           PROCESS-ONLY 는 종료 코드를 바꾸지 않는다
 
 import { globSync, readFileSync } from 'node:fs'
 import { join, posix, resolve } from 'node:path'
@@ -42,7 +53,8 @@ export type Row = {
   retired?: unknown
 }
 export type TestFile = { path: string; source: string }
-export type Coverage = { counts: Map<string, string[]>; unmapped: Map<string, string[]> }
+// counts 는 옛 확인(자식 프로세스), calls 는 함수 확인을 하는 테스트 경로다
+export type Coverage = { counts: Map<string, string[]>; calls: Map<string, string[]>; unmapped: Map<string, string[]> }
 
 // node:child_process 의 호출과 orch 의 프로세스 도우미(lib/proc.ts)
 const SPAWN = /\b(?:spawn|spawnSync|execFile|execFileSync|fork|exec|execSync|run|runProcess|runAsync|runGroup|runInherit|scriptCommand)\s*\(/
@@ -51,6 +63,8 @@ const IMPORT_PATH = /(?:\bfrom\s*|\bimport\s*\(\s*|(?:^|\n)\s*import\s+)$/
 // 스스로 실행되는 파일. shebang, isMainModule, import.meta.main, 맨 앞에서 부르는 main()
 const ENTRY_FILE = /^#!|\bisMainModule\(|import\.meta\.main\b|^(?:process\.exitCode\s*=\s*)?(?:await\s+)?main\(/m
 const ORCH_ENTRY = /(?:^|\/)bin\/orch(?:\.ts)?$/
+// 함수로 import 할 수 있는 진입점 모듈. 플러그인 루트의 실행기 bin/orch 는 CommonJS 실행 파일이라 뺀다
+const ENTRY_MODULE = /(?:^|\/)bin\/orch\.ts$/
 
 export function formOf(row: Row): string {
   return row.verb ? `orch ${row.group} ${row.verb}` : `orch ${row.group}`
@@ -371,6 +385,54 @@ export function scanTest(source: string, rows: Row[], scripts: Set<string>, base
   return { rows: found, unmapped }
 }
 
+// 진입점 모듈에서 받은 이름. 함수(fns)는 `f(` 로, 모듈 객체(spaces)는 `m.f(` 로 부른다
+function entryBindings(text: string): { fns: string[]; spaces: string[] } {
+  const fns: string[] = []
+  const spaces: string[] = []
+  const names = (list: string) => {
+    for (const part of list.split(',')) {
+      const m = /^\s*(?:type\s+)?(\w+)(?:\s*(?:as|:)\s*(\w+))?\s*$/.exec(part)
+      if (m && !/^\s*type\s/.test(part)) fns.push(m[2] ?? m[1])
+    }
+  }
+  const from = `(['"])([^'"\\n]+)\\2`
+  // import 기본, { 이름 }, * as 모듈 from '경로'
+  for (const m of text.matchAll(new RegExp(`(?:^|\\n)\\s*import\\s+(?!type\\s)([^'";]*?)\\s+from\\s*${from}`, 'g'))) {
+    if (!ENTRY_MODULE.test(m[3])) continue
+    const clause = m[1]
+    const space = /\*\s*as\s+(\w+)/.exec(clause)
+    if (space) spaces.push(space[1])
+    const braces = /\{([^}]*)\}/.exec(clause)
+    if (braces) names(braces[1])
+    const def = /^\s*(\w+)\s*(?:,|$)/.exec(clause)
+    if (def) fns.push(def[1])
+  }
+  // const { 이름 } = await import('경로'), const 모듈 = await import('경로')
+  for (const m of text.matchAll(new RegExp(`\\b(?:const|let)\\s+(\\{[^}]*\\}|\\w+)\\s*=\\s*(?:await\\s+)?import\\s*\\(\\s*${from}`, 'g'))) {
+    if (!ENTRY_MODULE.test(m[3])) continue
+    if (m[1].startsWith('{')) names(m[1].slice(1, -1))
+    else spaces.push(m[1])
+  }
+  return { fns, spaces }
+}
+
+// 테스트 파일 하나가 진입점 모듈의 함수를 불러 확인하는 행을 낸다
+export function scanCalls(source: string, rows: Row[]): Set<Row> {
+  const found = new Set<Row>()
+  const { fns, spaces } = entryBindings(source)
+  if (fns.length === 0 && spaces.length === 0) return found
+  const src = new Source(source)
+  const active = rows.filter((r) => !r.retired)
+  const callee = [...fns.map((f) => `(?<![.\\w])${f}`), ...spaces.map((m) => `(?<![.\\w])${m}\\s*\\.\\s*\\w+`)].join('|')
+  for (const call of source.matchAll(new RegExp(`(?:${callee})\\s*\\(`, 'g'))) {
+    const at = (call.index as number) + call[0].length
+    // import 문 안의 이름은 호출이 아니다
+    if (/\bimport\b[^\n]*$/.test(source.slice(source.lastIndexOf('\n', call.index as number) + 1, call.index as number))) continue
+    for (const args of src.argLists(at)) for (const r of matchRows({ kind: 'entry' }, args, active)) found.add(r)
+  }
+  return found
+}
+
 const ORCH_SCRIPTS = 'skills/orch/scripts/'
 
 // 저장소 상대 경로의 테스트가 orch scripts 폴더 안에 있으면 그 폴더(scripts 폴더 기준), 아니면 null
@@ -380,9 +442,18 @@ export function scriptsBase(path: string): string | null {
 
 export function countCoverage(files: TestFile[], rows: Row[], scripts: Set<string>): Coverage {
   const counts = new Map<string, string[]>()
-  for (const r of rows) if (!r.retired) counts.set(formOf(r), counts.get(formOf(r)) ?? [])
+  const calls = new Map<string, string[]>()
+  for (const r of rows) {
+    if (r.retired) continue
+    counts.set(formOf(r), counts.get(formOf(r)) ?? [])
+    calls.set(formOf(r), calls.get(formOf(r)) ?? [])
+  }
   const unmapped = new Map<string, string[]>()
   for (const file of files) {
+    for (const r of scanCalls(file.source, rows)) {
+      const list = calls.get(formOf(r)) as string[]
+      if (!list.includes(file.path)) list.push(file.path)
+    }
     const hit = scanTest(file.source, rows, scripts, scriptsBase(file.path))
     for (const r of hit.rows) {
       if (r.retired) continue
@@ -391,17 +462,21 @@ export function countCoverage(files: TestFile[], rows: Row[], scripts: Set<strin
     }
     for (const s of hit.unmapped) unmapped.set(s, [...(unmapped.get(s) ?? []), file.path])
   }
-  return { counts, unmapped }
+  return { counts, calls, unmapped }
 }
 
-export function render(coverage: Coverage): { lines: string[]; zero: string[] } {
-  const zero = [...coverage.counts].filter(([, tests]) => tests.length === 0).map(([form]) => form)
+export function render(coverage: Coverage): { lines: string[]; zero: string[]; processOnly: string[] } {
+  const forms = [...coverage.counts.keys()]
+  const called = (form: string) => (coverage.calls.get(form) ?? []).length > 0
+  const zero = forms.filter((form) => !called(form) && (coverage.counts.get(form) as string[]).length === 0)
+  const processOnly = forms.filter((form) => !called(form) && (coverage.counts.get(form) as string[]).length > 0)
   const lines = [
     ...zero.map((form) => `ZERO ${form}`),
+    ...processOnly.map((form) => `PROCESS-ONLY ${form}`),
     ...[...coverage.unmapped].map(([script, tests]) => `UNMAPPED ${script} <- ${tests.join(', ')}`),
-    `결과: 하위 명령 ${coverage.counts.size}개 가운데 자식 프로세스 확인이 0개인 것 ${zero.length}개, 명령 표에 없는 스크립트 ${coverage.unmapped.size}개`,
+    `결과: 하위 명령 ${forms.length}개 가운데 확인이 0개인 것 ${zero.length}개, 자식 프로세스 확인만 있는 것 ${processOnly.length}개, 명령 표에 없는 스크립트 ${coverage.unmapped.size}개`,
   ]
-  return { lines, zero }
+  return { lines, zero, processOnly }
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -437,11 +512,11 @@ async function main(argv: string[]): Promise<number> {
   const scripts = new Set([...rows.map((r) => r.script), ...entries])
   const files = targets.node.map((path) => ({ path, source: readFileSync(join(repo, path), 'utf8') }))
   const coverage = countCoverage(files, rows, scripts)
-  const { lines, zero } = render(coverage)
+  const { lines, zero, processOnly } = render(coverage)
   if (json) {
-    const commands = [...coverage.counts].map(([command, tests]) => ({ command, tests }))
+    const commands = [...coverage.counts].map(([command, processes]) => ({ command, calls: coverage.calls.get(command) ?? [], processes }))
     const unmapped = [...coverage.unmapped].map(([script, tests]) => ({ script, tests }))
-    process.stdout.write(`${JSON.stringify({ commands, zero, unmapped }, null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify({ commands, zero, processOnly, unmapped }, null, 2)}\n`)
   } else process.stdout.write(`${lines.join('\n')}\n`)
   return zero.length > 0 ? 1 : 0
 }

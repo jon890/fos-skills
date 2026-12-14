@@ -1,4 +1,4 @@
-// 하위 명령별 자식 프로세스 확인 점검 명령(scripts/check-subcommand-tests)의 테스트.
+// 하위 명령별 확인 점검 명령(scripts/check-subcommand-tests)의 테스트. 진입점을 함수로 부르는 확인과 옮기는 중인 자식 프로세스 확인을 센다.
 // 세는 규칙은 작은 명령 표를 넣은 순수 함수로 보고, 명령 경계는 임시 git 저장소를 --repo 로 주어 자식 프로세스로 한 번씩 본다.
 
 import assert from 'node:assert/strict'
@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { nodeScript, runCommand } from '../../modules/testkit/command.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { countCoverage, render, scanLiterals, scanTest, scriptsBase, type Row } from './check-subcommand-tests.ts'
+import { countCoverage, render, scanCalls, scanLiterals, scanTest, scriptsBase, type Row } from './check-subcommand-tests.ts'
 import { REPO_ROOT } from '../lib/boundary.ts'
 
 const CHECKER = join(REPO_ROOT, 'scripts', 'test-runner', 'check-subcommand-tests.ts')
@@ -142,9 +142,48 @@ describe('하위 명령 세기', () => {
 
   test('확인이 0 개인 하위 명령을 ZERO 줄로 내고 은퇴한 행은 목록에 넣지 않는다', () => {
     const files = [{ path: 'tests/a.spec.ts', source: "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])" }]
-    const { lines, zero } = render(countCoverage(files, ROWS, SCRIPTS))
+    const { lines, zero, processOnly } = render(countCoverage(files, ROWS, SCRIPTS))
     assert.deepEqual(zero, ['orch demo set', 'orch demo del', 'orch cycle start', 'orch cycle status', 'orch demo pick add', 'orch demo pick list', 'orch make tree', 'orch make check', 'orch status'])
-    assert.match(lines.at(-1) as string, /^결과: 하위 명령 10개 가운데 자식 프로세스 확인이 0개인 것 9개, 명령 표에 없는 스크립트 0개$/)
+    assert.deepEqual(processOnly, ['orch demo sync'])
+    assert.match(lines.at(-1) as string, /^결과: 하위 명령 10개 가운데 확인이 0개인 것 9개, 자식 프로세스 확인만 있는 것 1개, 명령 표에 없는 스크립트 0개$/)
+  })
+})
+
+describe('진입점을 함수로 부르는 확인 세기', () => {
+  const called = (source: string) => [...scanCalls(source, ROWS)].map((r) => `${r.group} ${r.verb}`).sort()
+
+  test('진입점 모듈에서 import 한 함수에 묶음과 동작을 넘긴 호출을 센다', () => {
+    const source = "import { dispatch } from '../../bin/orch.ts'\nawait dispatch(['demo', 'set', '--id', 'x'])\nawait dispatch(['demo', 'pick', 'list'])"
+    assert.deepEqual(called(source), ['demo pick list', 'demo set'])
+  })
+
+  test('모듈 객체(* as), 이름을 바꾼 import, 동적 import 로 받은 함수도 센다', () => {
+    assert.deepEqual(called("import * as entry from '../bin/orch.ts'\nawait entry.main(['demo', 'sync'])"), ['demo sync'])
+    assert.deepEqual(called("import { main as orch } from '../bin/orch.ts'\nawait orch(['status'])"), ['status null'])
+    assert.deepEqual(called("const { main } = await import('../bin/orch.ts')\nawait main(['demo', 'del'])"), ['demo del'])
+  })
+
+  test('도우미에 넘긴 동작과 옛 이름 호출을 따라가 센다', () => {
+    const source = "import { main } from '../bin/orch.ts'\nconst orch = (...args) => main(['demo', ...args])\nawait orch('sync')\nawait main(['old-cycle', '--start'])"
+    assert.deepEqual(called(source), ['cycle start', 'demo sync'])
+  })
+
+  test('진입점이 아닌 모듈의 같은 이름 함수, 타입 import, 은퇴한 행은 세지 않는다', () => {
+    assert.deepEqual(called("import { dispatch } from '../scripts/demo/demo-sync.ts'\ndispatch(['demo', 'set'])"), [])
+    assert.deepEqual(called("import type { Main } from '../bin/orch.ts'\nMain(['demo', 'set'])"), [])
+    assert.deepEqual(called("import { main } from '../bin/orch.ts'\nmain(['old'])"), [])
+  })
+
+  test('함수 확인이 있으면 자식 프로세스 확인이 없어도 ZERO 도 PROCESS-ONLY 도 아니다', () => {
+    const files = [
+      { path: 'tests/a.spec.ts', source: "import { main } from '../bin/orch.ts'\nawait main(['demo', 'sync'])" },
+      { path: 'tests/b.spec.ts', source: "spawnSync(process.execPath, ['../scripts/demo/demo-edit.ts', 'set'])" },
+    ]
+    const coverage = countCoverage(files, ROWS, SCRIPTS)
+    assert.deepEqual(coverage.calls.get('orch demo sync'), ['tests/a.spec.ts'])
+    const { zero, processOnly } = render(coverage)
+    assert.equal(zero.includes('orch demo sync'), false)
+    assert.deepEqual(processOnly, ['orch demo set'])
   })
 })
 
@@ -174,7 +213,7 @@ describe('명령 경계', () => {
     const root = repo(t, { 'skills/orch/tests/a.spec.ts': "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\nspawnSync(process.execPath, ['../scripts/tool/tool-helper.ts'])\n" })
     const done = runCommand(nodeScript(CHECKER, ['--repo', root]))
     assert.equal(done.code, 1, done.stderr)
-    assert.equal(done.stdout, 'ZERO orch demo set\nUNMAPPED tool/tool-helper.ts <- skills/orch/tests/a.spec.ts\n결과: 하위 명령 2개 가운데 자식 프로세스 확인이 0개인 것 1개, 명령 표에 없는 스크립트 1개\n')
+    assert.equal(done.stdout, 'ZERO orch demo set\nPROCESS-ONLY orch demo sync\nUNMAPPED tool/tool-helper.ts <- skills/orch/tests/a.spec.ts\n결과: 하위 명령 2개 가운데 확인이 0개인 것 1개, 자식 프로세스 확인만 있는 것 1개, 명령 표에 없는 스크립트 1개\n')
     const json = runCommand(nodeScript(CHECKER, ['--repo', root, '--json']))
     assert.deepEqual(JSON.parse(json.stdout).unmapped, [{ script: 'tool/tool-helper.ts', tests: ['skills/orch/tests/a.spec.ts'] }])
   })
@@ -185,10 +224,11 @@ describe('명령 경계', () => {
     assert.equal(done.code, 0, done.stderr)
     const out = JSON.parse(done.stdout)
     assert.deepEqual(out.zero, [])
+    assert.deepEqual(out.processOnly, ['orch demo set', 'orch demo sync'])
     assert.deepEqual(out.unmapped, [])
     assert.deepEqual(out.commands, [
-      { command: 'orch demo set', tests: ['skills/orch/tests/a.spec.ts'] },
-      { command: 'orch demo sync', tests: ['skills/orch/tests/a.spec.ts'] },
+      { command: 'orch demo set', calls: [], processes: ['skills/orch/tests/a.spec.ts'] },
+      { command: 'orch demo sync', calls: [], processes: ['skills/orch/tests/a.spec.ts'] },
     ])
   })
 
