@@ -23,8 +23,8 @@ export type GitCall = { cwd?: string; env?: Record<string, string | undefined> }
 type Tree = Record<string, string>
 type Commit = { sha: string; parents: string[]; tree: Tree; message: string }
 type Head = { branch: string } | { detached: string }
-// reflog 는 HEAD 의 기록(%gs)이고 오래된 것부터 둔다
-type Worktree = { dir: string; head: Head; index: Tree; fetchHead?: string; reflog: string[] }
+// reflog 는 HEAD 의 기록(%gs)이고 오래된 것부터 둔다. config 는 워크트리 단위 설정(config.worktree)이고 extensions.worktreeConfig 가 켜졌을 때만 쓴다
+type Worktree = { dir: string; head: Head; index: Tree; fetchHead?: string; reflog: string[]; config?: Map<string, string> }
 // config 는 저장소 설정(열쇠는 소문자 섹션과 이름, 가운데 부분은 그대로), symrefs 는 기호 참조(refs/remotes/origin/HEAD 같은 것)다
 type Repo = {
   dir: string
@@ -543,34 +543,49 @@ export class MemoryGit {
   }
 
   cmdConfig(args: string[], cwd: string, all: string[]): GitResult {
-    const { repo } = this.locate(cwd)
+    const { repo, tree } = this.locate(cwd)
     let get = false
     let bool = false
     let worktree = false
+    let local = false
+    let unset = false
     const plain: string[] = []
     for (const a of args) {
       if (a === '--get') get = true
       else if (a === '--type=bool' || a === '--bool') bool = true
       else if (a === '--worktree') worktree = true
-      else if (a === '--local') continue
+      else if (a === '--local') local = true
+      else if (a === '--unset') unset = true
       else if (a.startsWith('-')) return unsupported(all)
       else plain.push(a)
     }
+    const perTree = repo.config.get('extensions.worktreeconfig') === 'true'
     // worktreeConfig 를 켜지 않은 저장소에 워크트리가 여럿이면 --worktree 를 거절한다(실제 git 과 같다)
-    if (worktree && repo.worktrees.length > 1 && repo.config.get('extensions.worktreeconfig') !== 'true') {
+    if (worktree && repo.worktrees.length > 1 && !perTree) {
       return fail(
         128,
         'fatal: --worktree cannot be used with multiple working trees unless the config\nextension worktreeConfig is enabled. Please read "CONFIGURATION FILE"\nsection in "git help worktree" for details\n',
       )
     }
+    // --worktree 는 확장이 켜졌으면 그 워크트리의 config.worktree, 꺼졌으면(워크트리 하나) 공유 설정이다
+    const own = worktree && perTree && tree ? (tree.config ??= new Map()) : null
+    const target = own ?? repo.config
+    if (unset) {
+      if (plain.length !== 1 || get) return unsupported(all)
+      // 없는 열쇠를 지우면 실제 git 처럼 5 로 끝난다
+      return target.delete(this.configKey(plain[0])) ? ok() : fail(5, '')
+    }
     if (get || plain.length === 1) {
       if (plain.length !== 1) return unsupported(all)
-      const value = repo.config.get(this.configKey(plain[0]))
+      const key = this.configKey(plain[0])
+      // 범위를 주지 않으면 워크트리 설정이 공유 설정을 덮는다
+      const scoped = !worktree && !local && perTree ? tree?.config?.get(key) : undefined
+      const value = scoped ?? target.get(key)
       if (value === undefined) return fail(1, '')
       return ok(`${bool ? (['true', 'yes', 'on', '1'].includes(value.toLowerCase()) ? 'true' : 'false') : value}\n`)
     }
     if (plain.length !== 2) return unsupported(all)
-    repo.config.set(this.configKey(plain[0]), plain[1])
+    target.set(this.configKey(plain[0]), plain[1])
     return ok()
   }
 
