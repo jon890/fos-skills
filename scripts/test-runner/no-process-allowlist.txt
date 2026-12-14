@@ -12,13 +12,6 @@ export-only-skills/content-preview/tests/preview-output.spec.ts
 export-only-skills/content-preview/tests/show-preview.spec.ts
 export-only-skills/content-preview/tests/style-check.spec.ts
 export-only-skills/korean-check/tests/check-diff.spec.ts
-export-only-skills/korean-check/tests/check-readability.spec.ts
-export-only-skills/korean-check/tests/check.spec.ts
-export-only-skills/korean-check/tests/helpers.ts
-export-only-skills/korean-check/tests/io.spec.ts
-export-only-skills/korean-check/tests/korean-style-check-internals.spec.ts
-export-only-skills/korean-check/tests/korean-style-check.spec.ts
-export-only-skills/korean-check/tests/legacy-entry.spec.ts
 githooks/commit-msg.spec.ts
 githooks/install.spec.ts
 githooks/post-commit.spec.ts

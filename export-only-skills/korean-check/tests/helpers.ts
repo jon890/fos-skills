@@ -1,12 +1,12 @@
-// korean-check 명령 경계 테스트의 공용 helper. 임시 폴더, 명령 실행, 임시 git 저장소, 「명령 경계」 상수를 둔다.
-// 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
+// korean-check 명령 경계 테스트의 공용 helper. 임시 폴더, 명령 실행, 「명령 경계」 상수를 둔다.
+// 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다. 명령은 프로세스를 띄우지 않고 inproc.ts 로 main 을 부른다.
 //
 // 「명령 경계」 상수가 구현을 가린다. 테스트 사례는 이 상수만 보고 명령을 부르고, 구현을 바꿀 때 이 상수만 바꾼다.
 
-import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { runInProcess, type Commands, type Result } from './inproc.ts'
 
 export const SKILL_DIR = join(import.meta.dirname, '..')
 export const SCRIPTS_DIR = join(SKILL_DIR, 'scripts')
@@ -18,7 +18,7 @@ export const READABILITY = [process.execPath, join(SCRIPTS_DIR, 'check-readabili
 export const DIFF = [process.execPath, join(SCRIPTS_DIR, 'check-diff.ts')]
 export const CHECK = [process.execPath, join(SCRIPTS_DIR, 'check.ts')]
 
-export type Result = { code: number | null; stdout: string; stderr: string }
+export type { Command, Commands, Result } from './inproc.ts'
 type T = { after(fn: () => void): void }
 
 const roots: string[] = []
@@ -37,9 +37,9 @@ export function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv 
   return { ...env, ...extra }
 }
 
-export function run(argv: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string; args?: string[] } = {}): Result {
-  const done = spawnSync(argv[0], [...argv.slice(1), ...(opts.args ?? [])], { cwd: opts.cwd, env: opts.env ?? cleanEnv(), input: opts.input, encoding: 'utf8' })
-  return { code: done.status, stdout: done.stdout ?? '', stderr: done.stderr ?? '' }
+// git 같은 node 밖 명령은 commands 의 가짜가 받는다
+export function run(argv: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string; args?: string[]; commands?: Commands } = {}): Result {
+  return runInProcess([...argv, ...(opts.args ?? [])], { cwd: opts.cwd, env: opts.env ?? cleanEnv(), input: opts.input, commands: opts.commands })
 }
 
 export function write(path: string, text: string, mode = 0o644): string {
@@ -47,20 +47,6 @@ export function write(path: string, text: string, mode = 0o644): string {
   writeFileSync(path, text)
   chmodSync(path, mode)
   return path
-}
-
-// 임시 git 저장소. 커밋 환경 변수를 고정한다
-export const GIT_ENV = cleanEnv({ GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' })
-
-export function git(cwd: string, ...args: string[]): string {
-  const done = spawnSync('git', args, { cwd, env: GIT_ENV, encoding: 'utf8' })
-  if (done.status !== 0) throw new Error(`git ${args.join(' ')} 실패: ${done.stderr}`)
-  return done.stdout
-}
-
-export function initRepo(dir: string): string {
-  git(dir, 'init', '-q', '-b', 'main')
-  return dir
 }
 
 // 파일 하나를 검사해 발견 줄을 낸다. 줄마다 따로 보려고 표본을 빈 줄로 나눠 한 파일에 담는다
