@@ -1,4 +1,4 @@
-// overlap_units 의 판정(lib/overlap.ts)은 순수 함수로, git 연동은 임시 저장소로 본다.
+// overlap_units 의 판정(core/overlap.ts)은 순수 함수로, git 연동은 임시 저장소로 본다.
 // 예시 경로는 가상의 모노레포(`modules/api/`, `modules/common/`)다.
 
 import assert from 'node:assert/strict'
@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { groupMap, judge as judgeRaw, parseSharedGroup, unitOf, verdictText } from '../scripts/lib/overlap.ts'
-import type { JudgeOptions } from '../scripts/lib/overlap.ts'
+import { groupMap, judge as judgeRaw, parseSharedGroup, unitOf, verdictText } from '../scripts/core/overlap.ts'
+import type { JudgeOptions } from '../scripts/core/overlap.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/queue/overlap_units.ts', import.meta.url))

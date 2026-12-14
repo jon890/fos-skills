@@ -25,7 +25,7 @@
 //   worker-done  worker, outcome, evidence(ready 또는 suspicious), pr(있으면).
 //       worker_done --outcome failed 같은 실패 보고와 --completion-contract none 의 대기에서는 내지 않는다
 //   worker-lost  worker, stage
-//   worker-stalled  worker, state(error 또는 idle. lib/screen.ts 의 화면 상태), since(그 상태를 처음 본 틱의 ISO 8601 UTC 시각),
+//   worker-stalled  worker, state(error 또는 idle. core/screen.ts 의 화면 상태), since(그 상태를 처음 본 틱의 ISO 8601 UTC 시각),
 //       ticks(같은 상태와 같은 마지막 메시지 묶음을 본 틱 수. 핸들러가 처리한 뒤로 다시 센다), lines(빈 줄을 뺀 화면 끝 줄 목록. 핸들러가 직접 판정할 때 쓴다).
 //       상주 루프가 그 Run 의 살아 있는 dispatch 화면에서 같은 멈춤을 pipeline.stall_ticks 의 틱 수만큼 본 때 낸다.
 //       핸들러가 0 으로 끝나면 같은 화면이 그 틱 수만큼 더 이어질 때 다시 내고, 아니면 그 멈춤에는 다시 내지 않는다(loop/steps/stalls.ts 의 「멈춤 확인」).

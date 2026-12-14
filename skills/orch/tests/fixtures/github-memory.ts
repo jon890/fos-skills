@@ -16,8 +16,8 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { rulesPlanLimited } from '../../scripts/lib/gh.ts'
-import { emptyMemoryState, MemoryGitHub } from '../../scripts/lib/github/memory.ts'
-import type { MemoryFailure, MemoryMethod, MemoryState } from '../../scripts/lib/github/memory.ts'
+import { emptyMemoryState, MemoryGitHub } from './github-memory-model.ts'
+import type { MemoryFailure, MemoryMethod, MemoryState } from './github-memory-model.ts'
 import type { PrFacts, PrListQuery, PrText } from '../../scripts/lib/github/port.ts'
 import type { ReviewPageRequest } from '../../scripts/lib/github/review-pages.ts'
 

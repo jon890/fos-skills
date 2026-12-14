@@ -24,12 +24,17 @@ import { loopRepo } from './fixtures/orch-loop-repo.ts'
 import { queuedNotices } from './fixtures/queued-notices.ts'
 import { REPO_CONFIG } from './fixtures/multi-mac.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
+import { withoutFollowUpTurn } from '../scripts/core/follow-up-turn.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/loop/orch-loop.ts', import.meta.url))
 const FUNCTION_SCRIPT = fileURLToPath(new URL('./fixtures/orch-loop-run.ts', import.meta.url))
 const NOTIFY = fileURLToPath(new URL('../scripts/queue/notify-conflicts.ts', import.meta.url))
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. orca.json 의 workers 를 내고, workers_fail 이면 worker-list 만 실패한다.
+// worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. 그 함수가 부르는 명령은 send.json 으로 움직인다.
+//   worker-show       workers 의 행으로 답한다. show 가 있으면 상태를 그 값으로 낸다(worker-list 를 읽은 뒤 dispatch 가 끝난 경우)
+//   send(dispatch)    받는 곳, 제목, 본문, Run 을 send.jsonl 에 적는다. sleep(초)만큼 자는 동안 send-start 파일을 두고 끝나면 send-end 를 둔다.
+//                     reject 면 거절하고(send-to-worker 가 launch-worker 로 다시 띄운다), 아니면 receipt(없으면 메시지 id)를 낸다
 // 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
@@ -40,7 +45,23 @@ const st = JSON.parse(fs.readFileSync(dir + '/orca.json', 'utf8'))
 const reply = (result) => process.stdout.write(JSON.stringify({ ok: true, result }) + '\\n')
 const sub = argv[1]
 if (sub === 'run-current') { reply({ run: null }); process.exit(0) }
+const opt = (name) => argv.includes(name) ? argv[argv.indexOf(name) + 1] : null
+const sendState = fs.existsSync(dir + '/send.json') ? JSON.parse(fs.readFileSync(dir + '/send.json', 'utf8')) : {}
+if (sub === 'send' && (opt('--to') || '').startsWith('dispatch:')) {
+  fs.appendFileSync(dir + '/send.jsonl', JSON.stringify({ to: opt('--to'), subject: opt('--subject'), body: opt('--body'), run: opt('--run') }) + '\\n')
+  fs.writeFileSync(dir + '/send-start', '')
+  if (sendState.sleep) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, sendState.sleep * 1000)
+  fs.writeFileSync(dir + '/send-end', '')
+  if (sendState.reject) { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'dispatch_inactive', message: 'fake refuses follow-up' } }) + '\\n'); process.exit(1) }
+  reply(sendState.receipt || { message: { id: 'msg_sent' } }); process.exit(0)
+}
 if (sub === 'send') { reply({ message: { id: 'notice' } }); process.exit(0) }
+if (sub === 'worker-show') {
+  const row = (st.workers || []).find((w) => w.dispatchId === opt('--dispatch'))
+  if (!row) { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'dispatch_not_found', message: opt('--dispatch') } }) + '\\n'); process.exit(1) }
+  reply({ dispatch: { id: row.dispatchId, status: sendState.show || row.dispatchStatus }, worker: { worktreeId: row.resource.worktreeId, agentTerminalHandle: row.agentTerminalHandle } })
+  process.exit(0)
+}
 if (sub === 'worker-list' && st.workers_fail) {
   process.stderr.write('worker-list offline\\n')
   process.exit(1)
@@ -50,17 +71,12 @@ else if (sub === 'check' || sub === 'inbox') reply({ messages: [] })
 else reply({})
 `
 
-// send-to-worker 대역. 받은 인자를 send.jsonl 에 적는다. send.json 의 sleep(초)만큼 자는 동안 send-start 파일을 두고,
-// 끝나면 send-end 파일을 둔 뒤 stdout 을 내고 code 로 끝난다
-const FAKE_SEND = `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+// launch-worker 대역. 보내기가 거절된 끝난 dispatch 를 다시 띄우는 자리다. launch.json 의 stdout 을 내고 code 로 끝난다
+const FAKE_LAUNCH = `import { existsSync, readFileSync } from 'node:fs'
 const dir = process.env.FAKE_DIR
-appendFileSync(dir + '/send.jsonl', JSON.stringify(process.argv.slice(2)) + '\\n')
-const st = existsSync(dir + '/send.json') ? JSON.parse(readFileSync(dir + '/send.json', 'utf8')) : {}
-writeFileSync(dir + '/send-start', '')
-if (st.sleep) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, st.sleep * 1000)
-writeFileSync(dir + '/send-end', '')
+const st = existsSync(dir + '/launch.json') ? JSON.parse(readFileSync(dir + '/launch.json', 'utf8')) : {}
 if (st.stdout) console.log(st.stdout)
-process.exitCode = st.code ?? 0
+process.exitCode = st.code ?? 1
 `
 
 const FAKE_SWEEP = 'process.exitCode = 0\n'
@@ -81,7 +97,7 @@ const spawned: ChildProcess[] = []
 before(() => {
   binDir = realpathSync(mkdtempSync(join(tmpdir(), 'orch-loop-conflict-bin-')))
   linkBin(binDir, 'orca', FAKE_ORCA.replace(/^#![^\n]*\n/, ''))
-  writeFileSync(join(binDir, 'send.ts'), FAKE_SEND)
+  writeFileSync(join(binDir, 'launch.ts'), FAKE_LAUNCH)
   writeFileSync(join(binDir, 'sweep.ts'), FAKE_SWEEP)
 })
 after(() => rmSync(binDir, { recursive: true, force: true }))
@@ -119,7 +135,7 @@ beforeEach(() => {
     // 루프 부모의 모델 감지가 실제 codex 를 부르지 않게 한다
     CODEX_BIN: join(tmp, 'no-codex'),
     CLEANUP_SWEEP: join(binDir, 'sweep.ts'),
-    SEND_TO_WORKER: join(binDir, 'send.ts'),
+    LAUNCH_WORKER: join(binDir, 'launch.ts'),
     FAKE_DIR: tmp,
     ORCH_MACHINE_DIR: join(tmp, 'machine'),
     ORCH_PLUGIN_UPDATE_HOME: join(tmp, 'claude'),
@@ -135,6 +151,8 @@ beforeEach(() => {
   }
   delete env.ORCH_DIR
   delete env.ORCH_LOOP_ALIVE_SEC
+  // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
+  delete env.ORCA_TERMINAL_HANDLE
   delete env.NODE_OPTIONS
   delete env.GH_HOST
   writeFileSync(join(tmp, 'orca.json'), '{}')
@@ -196,8 +214,20 @@ function workers(rows: { id: string; status: string; path: string }[], extra: Js
   writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ workers: list, ...extra }))
 }
 
-function send(value: Json): void {
-  writeFileSync(join(tmp, 'send.json'), JSON.stringify(value))
+// send-to-worker 가 낼 결과를 가짜 Orca 와 launch-worker 로 만든다.
+//   relaunch  끝난 dispatch 의 후속 지시가 거절돼 다시 띄운 launch-worker 의 stdout 과 종료 코드(send-to-worker 는 0 이 아니면 1)
+//   ended     worker-list 를 읽은 뒤 dispatch 가 끝나 터미널도 없다(send-to-worker 3)
+//   sleep     보내는 데 걸리는 초
+function send(value: { relaunch?: { stdout: string; code: number }; ended?: boolean; sleep?: number; receipt?: Json }): void {
+  const current = existsSync(join(tmp, 'send.json')) ? JSON.parse(readFileSync(join(tmp, 'send.json'), 'utf8')) as Json : {}
+  writeFileSync(join(tmp, 'send.json'), JSON.stringify({
+    ...current,
+    ...(value.relaunch ? { reject: true } : {}),
+    ...(value.ended ? { show: 'completed' } : {}),
+    ...(value.sleep ? { sleep: value.sleep } : {}),
+    ...(value.receipt ? { receipt: value.receipt } : {}),
+  }))
+  if (value.relaunch) writeFileSync(join(tmp, 'launch.json'), JSON.stringify(value.relaunch))
 }
 
 // feat(PR 7)이 base 와 a.txt 에서 충돌한다. 그 워크트리의 dispatch d1 의 상태는 status 다
@@ -208,6 +238,8 @@ function setupConflict(status: string): string {
   workers([{ id: 'd1', status, path: feat.path }])
   // 충돌 지시서의 worker 값은 띄우기 기록에서 온다(lib/conflicts.ts 머리 주석의 「후속 지시서 이름」)
   write(orchFile('state', 'launched-workers', 'd1.json'), JSON.stringify({ dispatch: 'd1', worktree: feat.path, agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }))
+  // 끝난 dispatch 의 후속 지시는 새 dispatch 와 Task 영수증을 받는다
+  if (status === 'completed') send({ receipt: { delivery: 'follow_up', dispatchId: 'd2', taskId: 'task_d2' } })
   return feat.path
 }
 
@@ -252,8 +284,9 @@ function events(): Json[] {
   return [...sent, ...queuedNotices(orchFile())]
 }
 
-function sends(): string[][] {
-  return jsonl(join(tmp, 'send.jsonl')) as unknown as string[][]
+// dispatch 에 보낸 것. 거절된 시도도 든다. 본문 끝에 send-to-worker 가 붙인 후속 턴 줄은 뗀다
+function sends(): { to: string; subject: string; body: string; run: string }[] {
+  return (jsonl(join(tmp, 'send.jsonl')) as { to: string; subject: string; body: string; run: string }[]).map((row) => ({ ...row, body: withoutFollowUpTurn(row.body) }))
 }
 
 function hookInputs(): Json[] {
@@ -292,10 +325,9 @@ describe('살아 있는 dispatch', () => {
     once()
     const calls = sends()
     assert.equal(calls.length, 1, JSON.stringify(calls))
-    const [argv] = calls
-    assert.deepEqual(argv.slice(0, 3), ['--dispatch', 'd1', '--body'])
-    assert.ok(argv[3].startsWith(`PR #7 이 base main(${baseSha().slice(0, 8)}) 와 충돌한다. 충돌 파일: a.txt.`), argv[3])
-    assert.deepEqual(argv.slice(4), ['--no-reply', '--run', 'r'])
+    const [sent] = calls
+    assert.deepEqual([sent.to, sent.run], ['dispatch:d1', 'r'])
+    assert.ok(sent.body.startsWith(`PR #7 이 base main(${baseSha().slice(0, 8)}) 와 충돌한다. 충돌 파일: a.txt.`), sent.body)
     const [input] = hookInputs()
     assert.equal(input.action, 'notified')
     assert.equal(input.base_head, baseSha())
@@ -329,7 +361,8 @@ describe('끝난 dispatch', () => {
     const text = readFileSync(spec, 'utf8')
     assert.match(text, /^중간 과정: PR #7$/m)
     assert.match(text, /^- a\.txt$/m)
-    assert.deepEqual(sends(), [['--dispatch', 'd1', '--spec', spec, '--run', 'r']])
+    // 끝난 dispatch 에는 후속 지시서를 가리키는 한 줄을 보낸다
+    assert.deepEqual(sends().map((sent) => [sent.to, sent.run, sent.body.includes(spec)]), [['dispatch:d1', 'r', true]])
     const [input] = hookInputs()
     assert.equal(input.action, 'resumed')
     assert.deepEqual(input.worker, { task: 'task_d1', dispatch: 'd1', terminal: 'term_d1', worktree: path, spec })
@@ -338,7 +371,7 @@ describe('끝난 dispatch', () => {
 
   test('send-to-worker 가 1 이어도 stdout 에 LAUNCHED 가 있으면 resumed 로 기록한다', () => {
     setupConflict('completed')
-    send({ code: 1, stdout: 'LAUNCHED d2' })
+    send({ relaunch: { code: 1, stdout: 'LAUNCHED d2' } })
     once()
     assert.equal(hookInputs()[0]?.action, 'resumed', JSON.stringify(hookInputs()))
     assert.deepEqual(record(), { [featKey()]: 'd1' })
@@ -348,7 +381,7 @@ describe('끝난 dispatch', () => {
 
   test('시작 확인 시간 초과는 기록해 다음 틱에 다시 보내지 않는다', () => {
     setupConflict('completed')
-    send({ code: 1, stdout: 'STALLED-START d2 worktree_creating watch=90s,no-signs-of-life' })
+    send({ relaunch: { code: 1, stdout: 'STALLED-START d2 worktree_creating watch=90s,no-signs-of-life' } })
     once()
     assert.equal(hookInputs()[0]?.action, 'stalled')
     assert.deepEqual(events().filter(e => e.kind === 'CONFLICT-STALLED').map(e => ({ pr: e.pr, text: e.text })), [
@@ -362,7 +395,7 @@ describe('끝난 dispatch', () => {
 
   test('send-to-worker 가 1 이고 LAUNCHED 줄이 없으면 기록하지 않아 다음 틱이 다시 보낸다', () => {
     setupConflict('completed')
-    send({ code: 1, stdout: 'relaunch: 끝난 d1 의 터미널에 새 Task 로 띄운다' })
+    send({ relaunch: { code: 1, stdout: '' } })
     once()
     assert.deepEqual(record(), {})
     assert.deepEqual(hookInputs(), [])
@@ -398,7 +431,7 @@ describe('이어 쓰지 못함', () => {
 
   test('send-to-worker 가 3 이면 CONFLICT-ORPHAN 한 줄을 쓰고 orphan 으로 기록한다', () => {
     setupConflict('running')
-    send({ code: 3 })
+    send({ ended: true })
     once()
     const lines = events()
     assert.equal(lines.length, 1, JSON.stringify(lines))
@@ -445,11 +478,14 @@ describe('send-to-worker 의 사용법 오류', () => {
     const two = branch('feat2', { 'a.txt': '1\nfeat2\n3\n' })
     advanceMain({ 'a.txt': '1\nmain\n3\n' })
     prs([7, 'feat', one.head], [9, 'feat2', two.head])
+    // 끝난 dispatch 의 후속 지시서에 모델 표에 없는 행이 들어가 send-to-worker 가 지시서 오류(2)로 끝난다
     workers([
-      { id: 'd7', status: 'running', path: one.path },
-      { id: 'd9', status: 'running', path: two.path },
+      { id: 'd7', status: 'completed', path: one.path },
+      { id: 'd9', status: 'completed', path: two.path },
     ])
-    send({ code: 2 })
+    for (const [id, path] of [['d7', one.path], ['d9', two.path]]) {
+      write(orchFile('state', 'launched-workers', `${id}.json`), JSON.stringify({ dispatch: id, worktree: path, agent: 'claude', model: 'claude-opus-5-5', effort: 'medium', effective: { candidateOverride: { row: 'no-such-row', reason: '테스트용으로 없는 행' } } }))
+    }
     write(orchFile('config.json'), JSON.stringify({ queue: { required: ['test'] }, pipeline: { tick_sec: 0.2 } }))
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--run', 'r', '--foreground'], { env, cwd: tmp })
     spawned.push(child)
@@ -461,12 +497,10 @@ describe('send-to-worker 의 사용법 오류', () => {
     }
     child.kill('SIGTERM')
     await closed
-    const dispatches = sends().map((argv) => argv[1])
-    assert.ok(dispatches.length >= 2, JSON.stringify(dispatches))
-    assert.ok(
-      dispatches.every((id) => id === 'd7'),
-      JSON.stringify(dispatches),
-    )
+    // 지시서 오류는 보내기 전에 나므로 보낸 기록이 없다. 충돌 지시서는 보내기 직전에 만들므로 PR 7 의 것만 있고 PR 9 의 것은 없다
+    assert.deepEqual(sends(), [])
+    assert.ok(Number(loopState()?.ticks ?? 0) >= 2)
+    assert.deepEqual(readdirSync(orchFile('specs')).filter((file) => file.startsWith('spec-conflict-')), ['spec-conflict-7.md'])
     assert.equal((loopState()?.errors as Json)['conflicts@r'], 'send-to-worker 사용법 오류')
     assert.deepEqual(
       conflictErrors().map((line) => line.text),

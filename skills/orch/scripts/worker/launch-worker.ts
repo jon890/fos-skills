@@ -139,7 +139,7 @@
 //     Grok: --agent grok 이면 첫 지시 끝에 워크트리의 AGENTS.md 를 먼저 읽으라는 문장을 붙인다. ~/.grok/config.toml(GROK_HOME)에
 //        paths.extra_rule_dirs 가 없으면 개인 지침을 받지 못한다고 stderr 에 경고한다(grokRules)
 //     일하는 흔적(하나라도 있으면): dispatch 의 lastHeartbeatAt, dispatch.status 가 running, worker-start 직전과 비교해
-//        워크트리의 HEAD 나 `git status --porcelain` 이 바뀜, worker 터미널 화면이 작업 중이거나 권한 확인 창(lib/screen.ts)
+//        워크트리의 HEAD 나 `git status --porcelain` 이 바뀜, worker 터미널 화면이 작업 중이거나 권한 확인 창(core/screen.ts)
 //     6. `LAUNCHED <dispatch id> <워크트리>` 를 낸 뒤 worker-launched 이벤트를 낸다. 그 실패는 종료 코드를 바꾸지 않는다.
 //        짧은 출력(진입점의 orch worker launch, lib/output.ts)은 `LAUNCHED <dispatch id> <터미널 또는 -> <워크트리>` 이고, worker-start 가 성공할 때마다
 //        `LAUNCH-EFFECTIVE <launch.effective 의 JSON 한 줄 또는 ->` 를, 실패하면 receipt 전체를 `START-FAIL <receipt 한 줄>` 로 낸다. 거부는 `REFUSED <이유 첫 줄>`,
@@ -218,7 +218,7 @@ import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisib
 import { writeReviewLaunch } from '../lib/review-launch.ts'
 import { pathOf, requireMigrated } from '../lib/paths.ts'
 import { pidFileAlive } from '../lib/process.ts'
-import { readScreen, screenLines } from '../lib/screen.ts'
+import { readScreen, screenLines } from '../core/screen.ts'
 import { runAsync, scriptCommand, withRun } from '../lib/proc.ts'
 import type { Runner } from '../lib/proc.ts'
 import type { RunResult } from '../lib/proc.ts'

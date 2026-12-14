@@ -394,7 +394,7 @@ describe('지시서 검사', () => {
 
   test('담당 경로가 orch scripts 폴더 규칙 밖 폴더면 허용 목록과 함께 경고하고, 묶음과 lib 는 조용하며 막지 않는다', () => {
     // 담당 `skills/orch/scripts/guard/**` 가 폴더 규칙을 어겨 전체 테스트에서야 실패한 사례(PR #833)를 띄우기 전에 알린다
-    const a = spec('spec-folder', '담당: `skills/orch/scripts/guard/**`, `skills/orch/scripts/spec/spec-lint.ts`, `skills/orch/scripts/lib/new.ts`\n담당: `skills/orch/scripts/*/x.ts`, `skills/orch/scripts/orch-doctor.py`\n')
+    const a = spec('spec-folder', '담당: `skills/orch/scripts/guard/**`, `skills/orch/scripts/spec/spec-lint.ts`, `skills/orch/scripts/lib/new.ts`\n담당: `skills/orch/scripts/*/x.ts`, `skills/orch/scripts/doctor/orch-doctor.ts`\n')
     const r = run(['--repo', repo, a])
     assert.equal(r.code, 0, `폴더 경고는 막을 발견이 아니라 종료 코드 0 이어야 한다\n${r.stdout}`)
     const found = r.stdout.split('\n').filter((line) => line.includes(': 폴더: '))
@@ -414,7 +414,7 @@ describe('지시서 검사', () => {
     for (const folder of [...GROUPS, ...SCRIPT_BASE_DIRS]) {
       assert.equal(scriptFolderOutsideRule(`skills/orch/scripts/${folder}/a.ts`), null, folder)
     }
-    for (const glob of ['skills/orch/scripts/**', 'skills/orch/scripts/*/a.ts', 'skills/orch/scripts/orch-doctor.py', 'skills/plan/scripts/guard/a.ts', 'src/guard/a.ts']) {
+    for (const glob of ['skills/orch/scripts/**', 'skills/orch/scripts/*/a.ts', 'skills/orch/scripts/doctor/orch-doctor.ts', 'skills/plan/scripts/guard/a.ts', 'src/guard/a.ts']) {
       assert.equal(scriptFolderOutsideRule(glob), null, glob)
     }
   })

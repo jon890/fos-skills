@@ -14,7 +14,7 @@
 //
 // 루프 확인(followupTick): 상주 루프가 틱마다 부른다(loop/steps/followups.ts).
 //     1. 배포를 확인하지 못한 항목(failure, timeout)은 배포 설정(finish.deploy_workflow 와 deploy_branch)이 있으면 그 머지 커밋이
-//        배포됐는지 다시 본다(lib/deploy.ts 의 deployVerdict, 배포 실행 목록은 틱마다 한 번). 성공이면 success 로 적는다.
+//        배포됐는지 다시 본다(core/deploy.ts 의 deployVerdict, 배포 실행 목록은 틱마다 한 번). 성공이면 success 로 적는다.
 //        배포 설정이 없으면 다시 보지 않는다. 마무리가 none 으로 적어 머지 즉시 확인한 것으로 보기 때문이다
 //     2. 배포를 확인했고 알리지 않은 항목을 모두 묶어 Run 에 FOLLOWUP-READY 한 번을 보낸다(core/followups.ts 의 noticeText).
 //        보드의 미러 줄에 배포 뒤 확인이 붙은 항목은 빼고 알리지 않는다. 확인이 통과하면 finishFollowup 으로 끝난다(lib/step-checks.ts)
@@ -39,8 +39,8 @@ import type { Followup } from '../core/followups.ts'
 import { boardPath, writeBoard } from './board-file.ts'
 import { find, itemView, type BoardOp } from '../../../../modules/work-board/ops.ts'
 import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
-import { deployVerdict, parseRuns } from './deploy.ts'
-import type { RunRow } from './deploy.ts'
+import { deployVerdict, parseRuns } from '../core/deploy.ts'
+import type { RunRow } from '../core/deploy.ts'
 import { gh } from './gh.ts'
 import { git } from './git.ts'
 import { makeParent, pathOf } from './paths.ts'

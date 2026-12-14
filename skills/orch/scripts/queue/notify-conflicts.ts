@@ -56,7 +56,7 @@
 //     worker 는 찾은 dispatch 의 worker-list 행에서 채우고(spec 은 후속 지시서 경로, 없으면 null) 워크트리나 dispatch 가 없으면 null 이다.
 //     핸들러의 실패는 HOOK-FAIL 줄만 남긴다. 이 이벤트는 충돌한 PR 이 있을 때만 나서 종료 코드가 이미 1 이다.
 //
-// GH, ORCA, SEND_TO_WORKER 환경 변수로 실행 파일과 스크립트 경로를 바꾼다. 스크립트는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand).
+// GH, ORCA 환경 변수로 실행 파일을 바꾼다. worker 에게는 프로세스를 띄우지 않고 send-to-worker 함수(sendToWorker)로 보낸다.
 //
 // 짧은 출력(진입점의 orch queue conflicts, lib/output.ts): 위 줄 대신 PR 마다 `CONFLICT <PR> <브랜치> <결과>` 한 줄이다. 결과는 notified, resumed,
 //     already(이미 알렸다), would-notify, would-relaunch(--dry-run), send-failed, workers-unread 다. worker 가 없는 PR 은 `CONFLICT-ORPHAN` 한 줄만 낸다.

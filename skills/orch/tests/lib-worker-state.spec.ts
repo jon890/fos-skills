@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { isFinished, isLive, judge, screenHandles } from '../scripts/lib/worker-state.ts'
-import type { ScreenState } from '../scripts/lib/screen.ts'
+import type { ScreenState } from '../scripts/core/screen.ts'
 
 type Row = Record<string, unknown>
 
