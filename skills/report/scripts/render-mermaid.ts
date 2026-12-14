@@ -5,6 +5,7 @@ import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { check, parseHtml } from './check-report.ts'
+import { classDefNames, dropClassPathStroke } from './hand-drawn.ts'
 
 const MERMAID_CLI = '@mermaid-js/mermaid-cli@12.2.0'
 function findBlocks(html: string) {
@@ -101,7 +102,7 @@ function render(source: string, dir: string): string {
   if (!/^<svg[\s>][\s\S]*<\/svg>$/.test(svg)) throw new Error('SVG 출력이 없다')
   const problems = check('report.html', `<html><body>${svg}</body></html>`)
   if (problems.length) throw new Error(problems.map(([, , message]) => message).join('\n'))
-  return scopeSvgIds(svg, svgId)
+  return dropClassPathStroke(scopeSvgIds(svg, svgId), classDefNames(source))
 }
 
 // Mermaid 는 SVG 루트 id 를 받아도 시퀀스의 actor0 같은 id 를 재사용한다.

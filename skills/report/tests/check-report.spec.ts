@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { runCommand } from '../../../modules/testkit/command.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
+import { extractText, TEMPLATE_SAMPLES } from '../scripts/check-report.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const SKILL = join(import.meta.dirname, '..')
@@ -281,10 +282,39 @@ describe('검사', () => {
     assert.match(s.run(s.write(OK_BODY.replace('<nav>', '<nav id="concl">'))).stdout, /: id: /)
   })
 
-  test('공통 틀은 통과한다', (t) => {
+  test('공통 틀을 그대로 두면 예시 문구로만 실패하고, 예시 문구를 바꾸면 통과한다', (t) => {
     const s = setup(t)
-    const done = s.run(s.write(readFileSync(join(SKILL, 'assets', 'template.html'), 'utf8'), 'template-sample.html'))
-    assert.equal(done.code, 0, done.stdout)
+    const template = readFileSync(join(SKILL, 'assets', 'template.html'), 'utf8')
+    const done = s.run(s.write(template, 'template-sample.html'))
+    assert.equal(done.code, 1, done.stdout)
+    const kinds = [...done.stdout.matchAll(/^\S+:\d+: ([a-z]+): /gm)].map((match) => match[1])
+    assert.deepEqual([...new Set(kinds)], ['template'], done.stdout)
+    const filled = TEMPLATE_SAMPLES.reduce((body, sample, i) => body.replaceAll(sample, `채운 문구 ${i}`), template)
+    const passed = s.run(s.write(filled, 'filled-report.html'))
+    assert.equal(passed.code, 0, passed.stdout)
+  })
+
+  test('틀의 예시 문구 목록은 모두 지금 틀의 보이는 글에 있다', () => {
+    const shown = extractText(readFileSync(join(SKILL, 'assets', 'template.html'), 'utf8')).join(' ')
+    for (const sample of TEMPLATE_SAMPLES) assert.ok(shown.includes(sample), `틀에 없는 예시 문구: ${sample}`)
+  })
+
+  test('보고서 </main> 뒤에 틀 본문을 한 번 더 붙이면 main 중복과 예시 문구로 실패한다', (t) => {
+    const s = setup(t)
+    const template = readFileSync(join(SKILL, 'assets', 'template.html'), 'utf8')
+    const main = template.slice(template.indexOf('<main>'), template.indexOf('</main>') + '</main>'.length)
+    const report = OK_BODY.replace('<body>', '<body><main>').replace('</body>', `</main>\n${main}\n</body>`)
+    const done = s.run(s.write(report))
+    assert.equal(done.code, 1)
+    assert.match(done.stdout, /:\d+: once: <main> 가 4줄에 이미 있다/)
+    assert.match(done.stdout, /: template: 틀의 예시 문구가 남았다: 캐시 적중률 대시보드 \(예시\)/)
+  })
+
+  test('html, head, body 가 두 번 나오면 각각 once 위반이다', (t) => {
+    const s = setup(t)
+    const done = s.run(s.write(`${OK_BODY}<html><head><title>u</title></head><body><p>뒤</p></body></html>\n`))
+    assert.equal(done.code, 1)
+    for (const tag of ['html', 'head', 'body']) assert.match(done.stdout, new RegExp(`: once: <${tag}> 가 \\d+줄에 이미 있다`), tag)
   })
 })
 

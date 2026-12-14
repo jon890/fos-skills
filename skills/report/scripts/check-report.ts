@@ -25,6 +25,8 @@
 //   id        같은 id 가 두 번 나온다
 //   diagram   흐름도 아래에 한 줄 설명이 없다
 //   name      파일 이름이 영문 소문자, 숫자와 - 로 된 슬러그가 아니다
+//   once      <html>, <head>, <body>, <main> 이 두 번 이상 나온다. 틀을 보고서 뒤에 한 번 더 붙인 경우를 잡는다
+//   template  틀(assets/template.html)의 예시 문구가 보이는 글에 남았다
 //
 // HTML 해석: Node 에 내장 해석기가 없어 이 파일에 작은 해석기를 둔다. 옛 Python html.parser 와 같은 규칙으로
 //   태그를 열고 닫고, script·style(과 title·textarea)의 안쪽은 끝 태그까지 글로 보고, 글과 속성 값의 문자 참조를 푼다.
@@ -105,6 +107,15 @@ const HIDDEN = new Set(['script', 'style', 'code', 'pre', 'template'])
 // plaintext 는 시작 태그 뒤 파일 끝까지가 원문이다
 const RAW_TEXT = new Set(['script', 'style', 'xmp', 'iframe', 'noembed', 'noframes'])
 const RCDATA = new Set(['title', 'textarea'])
+// 한 파일에 한 번만 나와야 하는 요소
+const ONCE = new Set(['html', 'head', 'body', 'main'])
+// 틀의 예시 본문에만 있는 문구. 틀을 고치면 tests/check-report.spec.ts 가 이 문구가 아직 틀에 있는지 본다
+export const TEMPLATE_SAMPLES = [
+  '상품 조회 캐시의 만료 정책: 고정 TTL 과 이벤트 무효화 비교',
+  '고정 TTL 5분을 유지하고, 가격이 바뀔 때만 이벤트로 지운다.',
+  '캐시 적중률 대시보드 (예시)',
+  '가격 변경 이벤트 명세 (예시)',
+]
 
 const SPACES = new RegExp(`${PY_SPACE}+`)
 // 태그 안의 공백. 옛 html.parser 는 NBSP 같은 글자를 속성 값에 남긴다
@@ -336,6 +347,7 @@ class Checker {
   problems: Problem[] = []
   ids = new Map<string, number>()
   links: [string, number][] = []
+  seen = new Map<string, number>()
   inStyle = false
   readonly externalStylesheets: ReadonlySet<string>
 
@@ -393,6 +405,11 @@ class Checker {
 
   start(tag: string, attrs: Attrs, line: number): void {
     this.attrs(tag, attrs, line)
+    if (ONCE.has(tag)) {
+      const first = this.seen.get(tag)
+      if (first === undefined) this.seen.set(tag, line)
+      else this.add('once', `<${tag}> 가 ${first}줄에 이미 있다. 한 파일에 한 번만 쓴다`, line)
+    }
     const parent = this.stack.at(-1)
     const elementClass = attrs.find(([name]) => name === 'class')?.[1] ?? ''
     const diagram = tag === 'figure' && elementClass.split(/\s+/).includes('diagram')
@@ -496,6 +513,9 @@ export function check(path: string, body: string, externalStylesheets: ReadonlyS
     data: (text, line) => checker.data(text, line),
   })
   const problems = checker.finish()
+  const shown = extractText(body).join(' ')
+  const samples = TEMPLATE_SAMPLES.filter((sample) => shown.includes(sample))
+  problems.unshift(...samples.map((sample): Problem => [1, 'template', `틀의 예시 문구가 남았다: ${sample}`]))
   if (!body.toLowerCase().includes('<html')) problems.unshift([1, 'tag', '<html> 요소가 없다. 틀을 복사해 채운 보고서가 아니다'])
   if (!SLUG.test(basename(path))) problems.unshift([1, 'name', `파일 이름 ${basename(path)} 이 슬러그(영문 소문자, 숫자, -)가 아니다`])
   return problems
