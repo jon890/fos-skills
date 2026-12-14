@@ -7,11 +7,11 @@ description: |
   node 실행기, Gradle, Playwright 저장소에서 같은 절차로 쓴다.
   테스트 시간 기록과 보드 알림은 orch 가, CI 구성(shard 수, 러너) 변경은 이 스킬 밖이다.
 metadata:
-  version: "0.2.2"
+  version: "0.3.0"
 ---
 # test-speed
 
-**목표: 느린 테스트 파일마다 원인과 고친 방법이 남고, 제품 동작과 하위 명령별 자식 프로세스 확인을 지킨 채 테스트 시간이 줄어든 PR 이 열린다.**
+**목표: 느린 테스트 파일마다 원인과 고친 방법이 남고, 제품 동작과 하위 명령별 진입 경로 확인을 지킨 채 테스트 시간이 줄어든 PR 이 열린다.**
 
 - 시간보다 확인 범위가 먼저다. 빨라졌어도 확인하던 동작을 잃었으면 실패다.
 - 기록은 `orch test-times top` 과 `orch test-times check` 로만 읽는다. 기록 파일을 직접 열지 않는다. 꼴이 바뀌어도 이 스킬이 깨지지 않게 하려는 것이다.
@@ -72,7 +72,7 @@ node <이 스킬 폴더>/scripts/bench.ts --base origin/main --runs 3 -- node sc
 ## 4. 확인
 
 [`checks.md`](references/checks.md) 의 확인 기준 세 가지를 채운다.
-fos-skills 저장소면 하위 명령별 자식 프로세스 확인을 아래 명령으로 고치기 전과 뒤에 돌려 `ZERO` 줄이 늘지 않았는지 본다.
+fos-skills 저장소면 하위 명령별 진입 경로 확인을 아래 명령으로 고치기 전과 뒤에 돌려 `ZERO` 줄이 늘지 않았는지 본다.
 
 ```bash
 node scripts/test-runner/check-subcommand-tests.ts
