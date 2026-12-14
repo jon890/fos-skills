@@ -7,6 +7,7 @@ import { isBoardPriority } from '../../../modules/work-board/priority.ts'
 import { answeringDispatches, boardActivity } from '../../../modules/work-board/activity.ts'
 import { hasPrRows, prRowsOf, rowMerged, rowViews, rowsProgress } from '../../../modules/work-board/pr-rows.ts'
 import { compareFosPluginVersions } from '../../../modules/kit/fos-plugin-version.ts'
+import { boardFormatProblem } from '../../../modules/work-board/format.ts'
 import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from './wait-reasons.js'
 import { requestNumberText, requestView } from './request-tag.js'
 import { PR_MS, createNetworkPoll } from './network-poll.js'
@@ -1288,9 +1289,8 @@ async function loadFile($) {
     raw = text
     try {
       board = JSON.parse(text)
-      for (const item of Array.isArray(board?.items) ? board.items : []) {
-        if (item.status === 'goal') item.status = 'doing'
-      }
+      const problem = boardFormatProblem(board)
+      if (problem) board = { items: [], error: problem }
     } catch (failure) {
       board = { items: [], error: String(failure && failure.message ? failure.message : failure) }
     }

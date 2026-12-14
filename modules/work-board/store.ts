@@ -24,12 +24,14 @@
 //
 // CLI(extensions/work-board/bin/board.ts)는 recompute 를 끄고 부른다. 출력과 종료 코드를 그대로 두라는 스펙 REQ3 때문이다.
 //
-// 읽기 정규화: items 가 객체면 값 목록으로, status 'goal' 은 'doing' 으로, details 와 next 의 줄은 {text, done} 으로 바꾼다.
+// 읽기 정규화: details 와 next 의 줄은 {text, done} 으로 바꾼다.
+// 옛 형식(items 객체, status 'goal')은 읽지 않고 format.ts 의 안내로 예외를 던진다.
 
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { LockTimeout, withFileLock, type Lock } from '../file-lock.ts'
+import { boardFormatProblem } from './format.ts'
 import { applyOp, autoRefusal, backsUp, find, localIso, normalizeItem, recordAuto, snapshot, stepKey, type Board, type BoardOp, type Item, type OpValue, type Refusal, type Warning } from './ops.ts'
 
 export { fieldOf, itemObject, itemView, stepsOf } from './ops.ts'
@@ -46,18 +48,18 @@ export type TxResult = { ok: true; saved: boolean; outcomes: OpOutcome[]; warnin
 // 다시 하기 한도. 처음 시도 뒤 두 번까지 다시 한다
 const RETRIES = 2
 
-function parseBoard(text: string): Board {
+function parseBoard(text: string, file: string): Board {
   const board = JSON.parse(text) as Record<string, unknown>
-  const raw = board.items
-  if (raw === null || typeof raw !== 'object') throw new Error('보드 items 가 목록이나 객체가 아니다')
-  const items = (Array.isArray(raw) ? raw : Object.values(raw)) as Item[]
+  const problem = board.items === undefined ? '보드 items 가 목록이 아니다' : boardFormatProblem(board)
+  if (problem) throw new Error(`${problem}: ${file}`)
+  const items = board.items as Item[]
   for (const item of items) normalizeItem(item)
   return { ...board, items }
 }
 
 // 잠그지 않는다. 파일이 없으면 예외다
 export function readBoard(file: string): Board {
-  return parseBoard(readFileSync(file, 'utf8'))
+  return parseBoard(readFileSync(file, 'utf8'), file)
 }
 
 // 파일이 없으면 빈 보드다. CLI 의 읽기 명령이 쓴다
@@ -120,7 +122,7 @@ export function transact(file: string, plan: PurePlan, opts: TxOptions = {}): Tx
 function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now: () => Date): TxResult | typeof AGAIN {
   const bytes = bytesOf(file)
   const hash = hashOf(bytes)
-  const board: Board = bytes === null ? { items: [] } : parseBoard(bytes.toString('utf8'))
+  const board: Board = bytes === null ? { items: [] } : parseBoard(bytes.toString('utf8'), file)
   const planned = plan(structuredClone(board))
   if (!Array.isArray(planned)) return { ok: false, refusal: planned.refuse, warnings: [] }
   const warnings: Warning[] = []

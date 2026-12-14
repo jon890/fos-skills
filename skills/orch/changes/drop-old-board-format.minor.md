@@ -1,0 +1,1 @@
+- 호환성: 보드 맞추기, 릴리스 반영, `orch cleanup handoff` 가 옛 형식 보드(`items` 객체, `goal` 상태)를 읽지 않고 고칠 것을 알리며 1 로 끝난다. `orch doctor` 는 그런 보드를 `BOARD-OLD-FORMAT` 으로 알린다
