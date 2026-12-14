@@ -1,7 +1,6 @@
 // 두 맥 경계의 공용 판정(lib/distribution/multi-mac-policy.ts)을 값만으로 본다. 임시 훅의 판정 사례를 옮겼다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,7 +23,7 @@ import {
   shellWords,
   type Context,
 } from './multi-mac-policy.ts'
-import { POLICY, REPO_CONFIG } from '../../../tests/fixtures/multi-mac.ts'
+import { offline, POLICY, REPO_CONFIG } from '../../../tests/fixtures/multi-mac.ts'
 
 function ctx(over: Partial<Context> = {}): Context {
   return {
@@ -39,7 +38,8 @@ function ctx(over: Partial<Context> = {}): Context {
   }
 }
 
-const shell = (command: string, over: Partial<Context> = {}) => judgeShell(command, ctx(over))
+// ssh 의 실제 접속 호스트는 tests/fixtures/multi-mac.ts 의 `ssh -G` 흉내가 답한다. 이 맥의 ~/.ssh/config 는 읽지 않는다
+const shell = (command: string, over: Partial<Context> = {}) => offline(() => judgeShell(command, ctx(over)))
 const allowed = (command: string, over: Partial<Context> = {}) => shell(command, over).allow
 
 describe('multi-mac-policy 셸 명령 판정', () => {
@@ -322,22 +322,31 @@ describe('multi-mac-policy 설정과 보조 함수', () => {
   })
 
   test('ssh Host 별칭은 실제 hostname 이 github.com 일 때만 GitHub 저장소로 본다', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'multi-mac-remote-'))
-    try {
-      const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
-      spawnSync('git', ['init', '-q'], { cwd: dir, env })
-      spawnSync('git', ['remote', 'add', 'origin', 'git@github-personal:jon890/fos-skills.git'], { cwd: dir, env })
+    // git 이 돌려줄 origin 주소는 가짜가 답한다. repoIdentity 가 그 폴더에서 `git remote get-url origin` 을 묻는지도 본다
+    const asked: string[] = []
+    const origin = (command: string, args: string[], opts: { cwd?: string }) => {
+      asked.push(`${opts.cwd}: ${command} ${args.join(' ')}`)
+      return { status: 0, stdout: 'git@github-personal:jon890/fos-skills.git\n' }
+    }
+    offline(() => {
       assert.equal(
-        repoIdentity(dir, (alias) => (alias === 'github-personal' ? 'github.com' : null)),
+        repoIdentity('/repo', (alias) => (alias === 'github-personal' ? 'github.com' : null)),
         'jon890/fos-skills',
       )
       assert.equal(
-        repoIdentity(dir, () => 'git.example.com'),
+        repoIdentity('/repo', () => 'git.example.com'),
         null,
       )
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+    }, origin)
+    assert.deepEqual(asked, ['/repo: git remote get-url origin', '/repo: git remote get-url origin'])
+    assert.equal(
+      offline(
+        () => repoIdentity('/repo'),
+        () => ({ status: 2, stdout: '' }),
+      ),
+      null,
+      'origin 이 없거나 git 저장소가 아니면 null 이다',
+    )
   })
 
   test('저장소가 상대 여럿을 등록하면 --on 이 가리키는 상대의 규칙으로 판정한다', () => {
@@ -403,10 +412,12 @@ describe('multi-mac-policy 설정과 보조 함수', () => {
       const saved = process.env.ORCH_DIR
       delete process.env.ORCH_DIR
       try {
-        assert.equal(setRepoCoordinator(dir, 'env-peer-1', 'term_new'), true)
-        assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { version: 1, peers: [{ ...REPO_CONFIG.peers[0], coordinator: 'term_new' }] })
-        assert.equal(setRepoCoordinator(dir, 'env-peer-1', 'term_new'), false, '같은 값이면 쓰지 않는다')
-        assert.equal(setRepoCoordinator(dir, 'env-none', 'term_new'), false, '등록하지 않은 상대는 바꾸지 않는다')
+        offline(() => {
+          assert.equal(setRepoCoordinator(dir, 'env-peer-1', 'term_new'), true)
+          assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { version: 1, peers: [{ ...REPO_CONFIG.peers[0], coordinator: 'term_new' }] })
+          assert.equal(setRepoCoordinator(dir, 'env-peer-1', 'term_new'), false, '같은 값이면 쓰지 않는다')
+          assert.equal(setRepoCoordinator(dir, 'env-none', 'term_new'), false, '등록하지 않은 상대는 바꾸지 않는다')
+        })
       } finally {
         if (saved !== undefined) process.env.ORCH_DIR = saved
       }
@@ -559,10 +570,9 @@ describe('multi-mac-policy 원격 지정 없는 reply 판정', () => {
   })
 
   test('inboxSender 는 받은편지함 JSON 에서 메일 id 의 보낸 쪽을 읽고, 없거나 실패하면 null 을 돌려준다', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'reply-lookup-'))
-    const fake = join(dir, 'orca')
     const previous = process.env.ORCA
     try {
+      process.env.ORCA = '/fake/orca'
       const inbox = JSON.stringify({
         ok: true,
         result: {
@@ -572,17 +582,33 @@ describe('multi-mac-policy 원격 지정 없는 reply 판정', () => {
           ],
         },
       })
-      writeFileSync(fake, `#!/bin/sh\n[ "$1 $2" = "orchestration inbox" ] || exit 9\nprintf '%s' '${inbox}'\n`, { mode: 0o755 })
-      process.env.ORCA = fake
-      assert.equal(inboxSender('msg_a'), REMOTE)
-      assert.equal(inboxSender('msg_b'), LOCAL)
-      assert.equal(inboxSender('msg_none'), null)
-      writeFileSync(fake, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
-      assert.equal(inboxSender('msg_a'), null)
+      const asked: string[] = []
+      const answer = (status: number, stdout: string) => (command: string, args: string[]) => {
+        asked.push(`${command} ${args.join(' ')}`)
+        return { status, stdout }
+      }
+      offline(
+        () => {
+          assert.equal(inboxSender('msg_a'), REMOTE)
+          assert.equal(inboxSender('msg_b'), LOCAL)
+          assert.equal(inboxSender('msg_none'), null)
+        },
+        answer(0, inbox),
+      )
+      assert.equal(asked[0], '/fake/orca orchestration inbox --json --limit 2000', 'ORCA 가 가리키는 orca 에 받은편지함을 묻는다')
+      assert.equal(
+        offline(() => inboxSender('msg_a'), answer(1, '')),
+        null,
+        '조회가 실패하면 null 이다',
+      )
+      assert.equal(
+        offline(() => inboxSender('msg_a'), answer(0, 'not json')),
+        null,
+        '읽지 못한 응답이면 null 이다',
+      )
     } finally {
       if (previous === undefined) delete process.env.ORCA
       else process.env.ORCA = previous
-      rmSync(dir, { recursive: true, force: true })
     }
   })
 })
