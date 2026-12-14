@@ -42,7 +42,8 @@ import { readBoard } from '../board/board.ts'
 import { claimContext, ClaimError, parseIssueUrl, readClaims, sameSide } from './claims.ts'
 import { readConfigFile } from '../config.ts'
 import { locked } from '../flock.ts'
-import { gh } from '../github/gh.ts'
+import { ghRepoVisibility } from '../github/gh.ts'
+import { github } from '../github/port.ts'
 import { git, mainCheckout } from '../git.ts'
 import { dropReservation, editLedger, endByHandoff, openCounts, openRow, openRows, readLedger, recordSend, RESERVE_STALE_MS, type EndReason, type LedgerRow } from './handoff-ledger.ts'
 import { activeHandoff, lockFile, readRecord, readRecords, recordedAtOf, SUMMARY_MAX, summaryProblem, writeRecord, type HandoffRecord } from './handoff-records.ts'
@@ -52,7 +53,7 @@ import { distributeSettings } from '../machine/machine-config.ts'
 import { agentOf } from '../multi-mac/orca-wrapper.ts'
 import { allowedPeers, judgeOrca, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity, type RepoPeer } from './multi-mac-policy.ts'
 import { ensure, orchDir, pathOf } from '../paths.ts'
-import { matchedEntry, readPrivateWords } from '../private-words.ts'
+import { matchedEntry, readPrivateWords, repoVisibility } from '../private-words.ts'
 import { acquireQueueLock, releaseQueueLock } from '../queue/queue-lock.ts'
 import { defaultBranch } from '../records/test-times.ts'
 import { relayTick, renotice } from './relay.ts'
@@ -119,7 +120,8 @@ export function distributePlan(repo: string): Plan {
   if (!identity) return { state: 'problem', text: 'origin 이 GitHub 저장소가 아니라 분배하지 않는다' }
   const picked = candidates({ machine: machine.instances, picked: mine.value.instances, allowed: allowedPeers(policy.value, identity), registered: config.value.peers.map((p) => p.id) })
   // 경계 판정을 먼저 불러 본다. 거절하는 상대는 후보에서 빼고 그 이유를 그대로 알린다
-  const ctx = { cwd: repo, agent: agentOf(process.env), policy, repoConfig: config }
+  // 공개 여부는 포트로 읽는다. 기억(repoVisibility)은 훅의 조회와 함께 쓴다(설계 "저장소 사실")
+  const ctx = { cwd: repo, agent: agentOf(process.env), policy, repoConfig: config, visibility: (cwd: string) => repoVisibility(cwd, ghRepoVisibility) }
   const list: Instance[] = []
   for (const row of picked.list) {
     const peer = config.value.peers.find((p) => p.id === row.id)!
@@ -135,13 +137,11 @@ export function distributePlan(repo: string): Plan {
 export function issueClosed(repo: string, url: string): boolean | null {
   const issue = parseIssueUrl(url)
   if (!issue) return null
-  const done = gh(['api', `repos/${issue.repo}/issues/${issue.number}`], { cwd: repo })
-  if (done.code !== 0) return null
-  try {
-    return (JSON.parse(done.stdout) as { state?: unknown }).state === 'closed'
-  } catch {
-    return null
-  }
+  const done = github().issues.view(issue.repo, issue.number, { cwd: repo })
+  if (!done.ok) return null
+  // 옛 호출부는 null 응답에서 칸을 읽다 던져 모름(null)으로 다뤘다
+  const data = done.value as { state?: unknown } | null
+  return data === null ? null : data.state === 'closed'
 }
 
 function records(repo: string): HandoffRecord[] | null {

@@ -34,7 +34,10 @@ import { claimIssue, claimText, currentLogin, parseIssueUrl, permissionReader, r
 import { ConfigError, loadConfig } from '../config.ts'
 import { locked } from '../flock.ts'
 import { realPath } from '../fs.ts'
-import { gh, ghRepoFacts } from '../github/gh.ts'
+import { ghRepoFacts } from '../github/gh.ts'
+import { github } from '../github/port.ts'
+import type { GhFailure } from '../github/port.ts'
+import { outside } from '../github/outside.ts'
 import { mainCheckout } from '../git.ts'
 import { lockFile, readRecords, recordedAtOf, type HandoffRecord } from '../distribution/handoff-records.ts'
 import { loadMachinePolicy, repoIdentity, type SelfMac } from '../distribution/multi-mac-policy.ts'
@@ -271,59 +274,57 @@ function machine(): Machine {
 }
 
 const firstLine = (text: string): string => text.trim().split('\n')[0] ?? ''
+// 실패한 gh 의 첫 줄. 옛 호출부의 firstLine(stderr || stdout) 과 같다
+const failLine = (f: GhFailure): string => firstLine(f.stderr || f.stdout)
 
 type Spec = { status: 'ok'; text: string; sha: string } | { status: 'missing' } | { status: 'error'; reason: string }
 
 function readSpec(cwd: string, slug: string, branch: string, folder: string): Spec {
   const path = `${folder.replace(/\/+$/, '')}/spec.md`
-  const done = gh(['api', `repos/${slug}/contents/${path}?ref=${encodeURIComponent(branch)}`], { cwd, cache: false })
-  if (done.code !== 0) {
-    if (/\b404\b|Not Found/i.test(done.stderr + done.stdout)) return { status: 'missing' }
-    return { status: 'error', reason: `스펙을 읽지 못했다: ${firstLine(done.stderr || done.stdout)}` }
+  const done = github().issues.file(slug, path, branch, { cwd, cache: false })
+  if (!done.ok) {
+    if (done.failure.kind === 'parse') return { status: 'error', reason: '스펙 내용 응답이 JSON 이 아니다' }
+    if (/\b404\b|Not Found/i.test(done.failure.stderr + done.failure.stdout)) return { status: 'missing' }
+    return { status: 'error', reason: `스펙을 읽지 못했다: ${failLine(done.failure)}` }
   }
-  try {
-    const data = JSON.parse(done.stdout) as { content?: unknown; sha?: unknown }
-    if (typeof data.content !== 'string' || typeof data.sha !== 'string') return { status: 'error', reason: '스펙 내용 응답에 content 나 sha 가 없다' }
-    return { status: 'ok', text: Buffer.from(data.content, 'base64').toString('utf8'), sha: data.sha }
-  } catch {
-    return { status: 'error', reason: '스펙 내용 응답이 JSON 이 아니다' }
-  }
+  const data = done.value
+  // 옛 호출부는 null 응답에서 칸을 읽다 던져 JSON 이 아닌 응답으로 다뤘다
+  if (data === null) return { status: 'error', reason: '스펙 내용 응답이 JSON 이 아니다' }
+  if (typeof data.content !== 'string' || typeof data.sha !== 'string') return { status: 'error', reason: '스펙 내용 응답에 content 나 sha 가 없다' }
+  return { status: 'ok', text: Buffer.from(data.content, 'base64').toString('utf8'), sha: data.sha }
 }
 
 function findByToken(cwd: string, slug: string, login: string, since: string, token: string): string | null | 'error' {
-  const done = gh(['api', `repos/${slug}/issues?creator=${encodeURIComponent(login)}&since=${encodeURIComponent(since)}&state=all&per_page=100`, '--paginate', '--jq', '.[] | {html_url, body}'], { cwd, cache: false })
-  if (done.code !== 0) return 'error'
-  for (const line of done.stdout.split('\n')) {
-    if (!line.trim()) continue
-    try {
-      const row = JSON.parse(line) as { html_url?: unknown; body?: unknown }
-      if (issueToken(row.body) === token && typeof row.html_url === 'string') return row.html_url
-    } catch { /* 다른 줄은 건너뛴다 */ }
+  const done = github().issues.byCreator(slug, login, since, { cwd, cache: false })
+  if (!done.ok) return 'error'
+  for (const row of done.value) {
+    if (issueToken(row.body) === token && typeof row.url === 'string') return row.url
   }
   return null
 }
 
 function createIssue(cwd: string, slug: string, title: string, body: string): { ok: true; url: string } | { ok: false; reason: string } {
-  const done = gh(['issue', 'create', '--repo', slug, '--title', title, '--body', body], { cwd, cache: false, timeoutMs: NO_LIMIT_MS })
-  const url = done.stdout.trim().split('\n').reverse().find((line) => parseIssueUrl(line.trim()))?.trim()
-  if (done.code !== 0 || !url) return { ok: false, reason: `이슈를 만들지 못했다: ${firstLine(done.stderr || done.stdout) || '주소를 읽지 못했다'}` }
+  const done = github().issues.create(slug, title, body, { cwd, cache: false, timeoutMs: NO_LIMIT_MS })
+  const out = done.ok ? { stdout: done.value, stderr: '' } : done.failure
+  const url = out.stdout.trim().split('\n').reverse().find((line) => parseIssueUrl(line.trim()))?.trim()
+  if (!done.ok || !url) return { ok: false, reason: `이슈를 만들지 못했다: ${firstLine(out.stderr || out.stdout) || '주소를 읽지 못했다'}` }
   return { ok: true, url }
 }
 
 function issueState(cwd: string, slug: string, number: number): { ok: true; state: string } | { ok: false; reason: string } {
-  const done = gh(['api', `repos/${slug}/issues/${number}`], { cwd, cache: false })
-  if (done.code !== 0) return { ok: false, reason: `이슈를 읽지 못했다: ${firstLine(done.stderr || done.stdout)}` }
-  try {
-    const data = JSON.parse(done.stdout) as { state?: unknown; pull_request?: unknown }
-    if (data.pull_request) return { ok: false, reason: '이슈가 아니라 PR 이다' }
-    return data.state === 'open' || data.state === 'closed' ? { ok: true, state: data.state } : { ok: false, reason: '이슈 상태를 읽지 못했다' }
-  } catch {
-    return { ok: false, reason: '이슈 응답이 JSON 이 아니다' }
+  const done = github().issues.view(slug, number, { cwd, cache: false })
+  if (!done.ok) {
+    if (done.failure.kind === 'parse') return { ok: false, reason: '이슈 응답이 JSON 이 아니다' }
+    return { ok: false, reason: `이슈를 읽지 못했다: ${failLine(done.failure)}` }
   }
+  const data = done.value as { state?: unknown; pull_request?: unknown } | null
+  if (data === null) return { ok: false, reason: '이슈 응답이 JSON 이 아니다' }
+  if (data.pull_request) return { ok: false, reason: '이슈가 아니라 PR 이다' }
+  return data.state === 'open' || data.state === 'closed' ? { ok: true, state: data.state } : { ok: false, reason: '이슈 상태를 읽지 못했다' }
 }
 
 function addToProject(cwd: string, project: NonNullable<IssuesConfig['project']>, url: string): string | null {
-  const done = gh(['project', 'item-add', project.number, '--owner', project.owner, '--url', url, '--format', 'json'], { cwd, cache: false, timeoutMs: NO_LIMIT_MS })
+  const done = outside().projectItemAdd(project, url, { cwd })
   return done.code === 0 ? null : firstLine(done.stderr || done.stdout) || `종료 코드 ${done.code}`
 }
 
@@ -939,19 +940,16 @@ function addSpecLink(repo: string, id: string): string[] {
   const words = readPrivateWords()
   if (!words.length) return [skipLine(id, '비공개 낱말 목록이 없다')]
   if (textFindings(line, words, '본문').length) return [`ISSUE-LEAK ${id}: 스펙 링크`]
-  const path = `repos/${issue.repo}/issues/${issue.number}`
-  const opts = { cwd, cache: false, timeoutMs: NO_LIMIT_MS }
-  const got = gh(['api', path], opts)
-  if (got.code !== 0) return [`ISSUE-ERROR ${id}: 이슈 본문을 읽지 못했다`]
-  let body: unknown
-  try { body = JSON.parse(got.stdout)?.body }
-  catch { return [`ISSUE-ERROR ${id}: 이슈 본문 응답이 JSON 이 아니다`] }
+  const opts = { cwd, cache: false, timeoutMs: NO_LIMIT_MS } as const
+  const got = github().issues.view(issue.repo, issue.number, opts)
+  if (!got.ok) return [got.failure.kind === 'parse' ? `ISSUE-ERROR ${id}: 이슈 본문 응답이 JSON 이 아니다` : `ISSUE-ERROR ${id}: 이슈 본문을 읽지 못했다`]
+  const body = (got.value as { body?: unknown } | null)?.body
   if (typeof body !== 'string' || issueToken(body) !== rec.token) return [`ISSUE-ERROR ${id}: 이슈 본문에서 만들기 표지를 확인하지 못했다`]
   if (!body.split(/\r?\n/).includes(line)) {
     const stamp = `<!-- orch-issue ${rec.token} -->`
     const next = body.replace(stamp, () => `${line}\n\n${stamp}`)
-    const updated = gh(['api', '-X', 'PATCH', path, '-f', `body=${next}`], opts)
-    if (updated.code !== 0) return [`ISSUE-ERROR ${id}: 이슈 본문에 스펙 링크를 적지 못했다`]
+    const updated = github().issues.editBody(issue.repo, issue.number, next, opts)
+    if (!updated.ok) return [`ISSUE-ERROR ${id}: 이슈 본문에 스펙 링크를 적지 못했다`]
   }
   rec.specSha = spec.sha
   rec.feature = { repo: rec.repo, folder: row.feature }
@@ -1258,7 +1256,7 @@ function closeSharedIssue(repo: string, key: string): string[] {
 
   const cwd = featureRepo
   const context = { cwd, issue }
-  const apiOptions = { cwd, cache: false, timeoutMs: NO_LIMIT_MS }
+  const apiOptions = { cwd, cache: false, timeoutMs: NO_LIMIT_MS } as const
   const snapshot = closeBoardSnapshot(board.items)
   const boardUnchanged = () => {
     const fresh = readBoardItems(repo, false)
@@ -1273,7 +1271,6 @@ function closeSharedIssue(repo: string, key: string): string[] {
     const previous = closure.comment
     if (decision.reason === 'completed') {
       const body = mergedComment(decision.prs)
-      const path = `repos/${issue.repo}/issues/${issue.number}/comments`
       const marker = previous ?? { token: randomUUID(), login }
       const stamp = `<!-- orch-issue-close ${marker.token} -->`
       const desired = `${body}\n\n${stamp}`
@@ -1287,15 +1284,15 @@ function closeSharedIssue(repo: string, key: string): string[] {
       if (found.length === 1) {
         marker.id = found[0].id
         if (found[0].body !== desired) {
-          const updated = gh(['api', '-X', 'PATCH', `repos/${issue.repo}/issues/comments/${marker.id}`, '-f', `body=${desired}`], apiOptions)
-          if (updated.code !== 0) return hold('완료 댓글을 고치지 못했다', 'ISSUE-ERROR')
+          const updated = github().issues.editComment(issue.repo, marker.id, desired, apiOptions)
+          if (!updated.ok) return hold('완료 댓글을 고치지 못했다', 'ISSUE-ERROR')
         }
       } else {
         closure.comment = marker
         writeIssues(repo, data)
-        const posted = gh(['api', path, '-f', `body=${desired}`, '--jq', '.id'], apiOptions)
-        const id = Number(posted.stdout.trim())
-        if (posted.code !== 0 || !Number.isSafeInteger(id) || id <= 0) return hold('완료 댓글의 작성 결과를 확인하지 못했다', 'ISSUE-ERROR')
+        const posted = github().issues.comment(issue.repo, issue.number, desired, apiOptions)
+        const id = posted.ok ? Number(posted.value.trim()) : NaN
+        if (!posted.ok || !Number.isSafeInteger(id) || id <= 0) return hold('완료 댓글의 작성 결과를 확인하지 못했다', 'ISSUE-ERROR')
         marker.id = id
       }
       closure.comment = marker
@@ -1312,8 +1309,8 @@ function closeSharedIssue(repo: string, key: string): string[] {
     if (taskLinkDisabled()) return hold(disabledReason)
     closure.reason = decision.reason
     writeIssues(repo, data)
-    const done = gh(['issue', 'close', url, '--reason', decision.reason], apiOptions)
-    if (done.code !== 0) return hold(`이슈를 닫지 못했다: ${firstLine(done.stderr || done.stdout)}`, 'ISSUE-ERROR')
+    const done = github().issues.close(url, decision.reason, apiOptions)
+    if (!done.ok) return hold(`이슈를 닫지 못했다: ${failLine(done.failure)}`, 'ISSUE-ERROR')
     closure.closed = true
     delete closure.hold
     writeIssues(repo, data)
