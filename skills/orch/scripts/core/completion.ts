@@ -141,7 +141,7 @@ export function doneSteps(message: Json): number[] | null {
 }
 
 function startsWithCompletion(message: Json): boolean {
-  return /^완료:/.test(`${String(message.subject || '')}\n${String(message.body || '')}`)
+  return `${String(message.subject || '')}\n${String(message.body || '')}`.startsWith('완료:')
 }
 
 // 메시지의 제목과 본문에 리뷰 결과 줄이 있는지

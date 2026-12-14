@@ -22,7 +22,7 @@ import { PY_SPACE, pyInt } from './kit/py.ts'
 
 export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-// \s, \S 를 Python re 의 공백 집합으로 바꾼다. JS 의 \s 는 ﻿ 를 공백으로 보고 \x1c~\x1f, \x85 를 보지 않는다
+// \s, \S 를 Python re 의 공백 집합으로 바꾼다. JS 의 \s 는 U+FEFF 를 공백으로 보고 \x1c~\x1f, \x85 를 보지 않는다
 const SPACE_INNER = PY_SPACE.slice(1, -1)
 
 export function pyre(re: RegExp): RegExp {

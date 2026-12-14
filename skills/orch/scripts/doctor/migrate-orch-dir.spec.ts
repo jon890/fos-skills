@@ -129,7 +129,7 @@ function setup(t: TestContext): Ctx {
   }
   const migrate = async (args: string[], opts: { code?: number; env?: Record<string, string>; repo?: string } = {}): Promise<Done> => {
     const done = await spawnDone([process.execPath, '--disable-warning=ExperimentalWarning', SCRIPT, '--repo', opts.repo ?? repo, ...args], {
-      env: { ...env, ...(opts.env ?? {}) },
+      env: { ...env, ...opts.env },
     })
     assert.equal(done.code, opts.code ?? 0, `종료 코드가 다르다\n${done.stdout}${done.stderr}`)
     return done

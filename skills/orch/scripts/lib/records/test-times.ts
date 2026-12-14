@@ -41,7 +41,6 @@ import { loadConfig } from '../config.ts'
 import { gh, ghJson } from '../github/gh.ts'
 import { git } from '../git.ts'
 import { makeParent, pathOf } from '../paths.ts'
-import { run } from '../proc.ts'
 
 export const POLL_MS = 30 * 60 * 1000
 export const WEEK_MS = 7 * DAY_MS

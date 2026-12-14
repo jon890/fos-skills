@@ -28,8 +28,7 @@
 
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { taggedBoardSteps, boardSteps, prNumbers, linesRev } from '../lib/board/board.ts'

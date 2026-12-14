@@ -91,7 +91,7 @@ export function parseLegacy(text: string, source: string): Legacy[] {
   const lines = text.split(/\r?\n/)
   const starts: number[] = []
   for (const [index, line] of lines.entries()) {
-    if (!/^## /.test(line)) continue
+    if (!line.startsWith('## ')) continue
     const followup = /^## (?:다시 보기|보류)(?:\s|[:(]|$)/.test(line)
     if (followup && starts.length > 0) continue
     if (followup && lines.slice(0, index).some(row => row.trim() && !row.startsWith('#'))) starts.push(0)

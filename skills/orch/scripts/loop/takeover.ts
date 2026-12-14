@@ -203,7 +203,7 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
         continue
       }
       try {
-        recordLaunch(repo, { ...(launch ?? {}), dispatch: moved, task: receiptValue(started.stdout, ['dispatch.taskId', 'taskId', 'task.id']) || null, terminal: handle, worktree, run: toRun, spec, branch })
+        recordLaunch(repo, { ...launch, dispatch: moved, task: receiptValue(started.stdout, ['dispatch.taskId', 'taskId', 'task.id']) || null, terminal: handle, worktree, run: toRun, spec, branch })
         forgetLaunch(repo, dispatch)
       } catch (e) { log(`takeover: ${moved} 의 띄우기 기록을 남기지 못했다: ${oneLine(e)}`) }
       const board = relinkBoard(repo, worktree, branch, dispatch, moved)

@@ -749,7 +749,6 @@ export function sendBundle(repo: string, opts: SendOptions): number {
     return 0
   }
   // 3. 받는 메인(카드를 쓰기 전에 본다)
-  let target: string | null = null
   if (!opts.direct) {
     const dir = (deps.contextDir ?? defaultContextDir(repo))(settings.repo)
     if (typeof dir !== 'string') {
@@ -766,7 +765,6 @@ export function sendBundle(repo: string, opts: SendOptions): number {
       out(`KNOWLEDGE-SEND-FAIL 받는 메인을 판정하지 못했다(${main.error})`)
       return 1
     }
-    target = dir
   }
   // 4. 카드 확인. 앞 실행이 이 카드로 승인을 받았으면 건너뛴다
   const approvedBefore = day0.approved?.card === opts.card

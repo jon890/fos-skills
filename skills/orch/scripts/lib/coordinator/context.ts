@@ -157,7 +157,7 @@ export function contextNote(filled: Filled, short: boolean): string | null {
   if (!filled.note) return null
   if (!short) return filled.note
   const sources = Object.values(filled.sources)
-  if (sources.length === 0 || sources.every((source) => QUIET_SOURCE.has(source))) return null
+  if (sources.every((source) => QUIET_SOURCE.has(source))) return null
   return filled.note
 }
 

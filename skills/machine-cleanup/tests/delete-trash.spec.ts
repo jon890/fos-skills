@@ -75,7 +75,7 @@ describe('지우기 직전 재확인', () => {
   })
 
   test('같은 이름과 수정 시각을 가진 다른 파일이 들어와도 inode 가 다르면 남긴다', () => {
-    const { trash, file, item, run, id } = setup()
+    const { file, item, run, id } = setup()
     const path = file('a.txt', 'original')
     const it = item('a.txt')
     // 복원한 뒤 같은 이름으로 다른 파일을 넣고 수정 시각을 원본에 맞춘다

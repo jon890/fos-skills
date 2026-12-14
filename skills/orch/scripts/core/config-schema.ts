@@ -36,9 +36,9 @@ import {
   RETIRED_DRAFT_CI_EVENTS,
   SECTIONS,
 } from './config.ts'
-import type { Config, Section } from './config.ts'
+import type { Section } from './config.ts'
 import { ADR, atPath, BOARD, CLEANUP, CONTRACTS, FINISH, DISTRIBUTE, DOCKER, FEEDBACK, HEAVY, HOOKS, ISSUES, keyDocOf, KNOWLEDGE, MIGRATIONS, PIPELINE, PLUGIN, QUEUE, REMOTE, REVIEW, ROUTING, TEST_TIMES, WORKER } from './config-keys.ts'
-import type { DefaultInfo, FieldDoc, Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
+import type { Form, KeyDef, KeyDoc, SectionKeys } from './config-keys.ts'
 import { isObject } from './json.ts'
 import { groupMap } from './overlap.ts'
 import { groupCount, pyRegExp } from './regexp.ts'

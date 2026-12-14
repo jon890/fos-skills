@@ -83,12 +83,6 @@ function stepsOf(item: BoardItem): BoardStep[] {
   })
 }
 
-function deployStep(step: BoardStep): boolean {
-  const tag = parseEventTag(step.text)?.event
-  const stage = stageTag(step.text)
-  return tag === 'deploy' || tag === 'release' || stage === 'deploy' || stage === 'release'
-}
-
 const stepFix = (id: string, step: number) => `orch board step ${id} ${step} done`
 
 // PR 없는 일의 「할 일 번호=단계 번호」 짝(worker 줄의 todo-steps). board-sync 의 --worker-steps 와 같은 값을 읽는다

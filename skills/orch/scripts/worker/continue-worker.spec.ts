@@ -2,7 +2,7 @@
 // 가짜 orca, gh 로 본다. 후속 지시는 진짜 send-to-worker 함수가 보내고, 그 Orca 호출은 send-orca-fake 가 받는다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'

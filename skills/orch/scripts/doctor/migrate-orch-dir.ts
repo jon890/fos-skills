@@ -581,7 +581,7 @@ function move(src: string, dst: string, root: string, movingRoot = src): void {
 // [새 설정, 설명 목록]. 바꿀 것이 없으면 [null, []]
 function configChanges(config: unknown): [Record<string, unknown> | null, string[]] {
   if (!isObject(config) || (config.cleanup !== undefined && !isObject(config.cleanup))) return [null, []]
-  const cleanup: Record<string, unknown> = { ...((config.cleanup as Record<string, unknown> | undefined) ?? {}) }
+  const cleanup: Record<string, unknown> = { ...(config.cleanup as Record<string, unknown> | undefined) }
   const notes: string[] = []
   for (const key of ['omc', 'handoffs']) {
     if (Object.hasOwn(cleanup, key)) {

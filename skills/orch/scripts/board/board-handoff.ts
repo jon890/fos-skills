@@ -103,7 +103,6 @@ import { ensure } from '../lib/paths.ts'
 import { tableOfDocs } from '../lib/board/design-table.ts'
 import { deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec } from '../lib/spec/spec-frontmatter.ts'
 import { diffFindings, findingsText, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from '../lib/private-words.ts'
-import { run } from '../lib/proc.ts'
 import { stopWorker } from '../lib/worker/workers.ts'
 
 const USAGE = '사용법: board-handoff.ts <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | <항목> --return [--run <Run>] | --pull <인계 번호> | --sync [--relay-only] --run <Run>  [--repo DIR] [--board PATH]'
@@ -855,7 +854,7 @@ export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolea
   // 상대마다 받은편지함에서 가장 나중에 온 orch 메시지의 순서. 다음 --sync 로 미룬 옛 요청이 그 뒤에 받은 새 주소를 옛 터미널로 되돌리지 않게 한다
   const newest = new Map<string, number>()
   for (const row of messages) {
-    const sender = /^\[orch /.test(row.subject ?? '') ? remoteSender(senderOf(row)) : null
+    const sender = (row.subject ?? '').startsWith('[orch ') ? remoteSender(senderOf(row)) : null
     const peer = sender ? peerOfSender(env, sender) : undefined
     if (peer) newest.set(peer.id, Math.max(newest.get(peer.id) ?? 0, row.sequence ?? 0))
   }
@@ -871,7 +870,7 @@ export function syncHandoffs(env: Env, runId: string, opts: { relayOnly?: boolea
     }
     if (opts.relayOnly) continue
     const special = subject.startsWith(ADDRESS_SUBJECT) ? applyAddress : subject.startsWith(RETURN_FAILED_SUBJECT) ? returnFailed : null
-    if (!special && !/^\[orch 인계/.test(subject)) continue
+    if (!special && !subject.startsWith('[orch 인계')) continue
     const m = special ? null : parseMessage(subject, row.body ?? '')
     const from = senderOf(row)
     const sender = remoteSender(from)

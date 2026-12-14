@@ -119,7 +119,7 @@ test('지시서를 모르는 worker 는 끊지 않는다', () => {
 })
 
 test('현재 띄우기 기록이 없으면 같은 브랜치와 워크트리의 이전 지시서를 찾는다', () => {
-  const a = scene()
+  scene()
   const previous = readLaunch(repo, 'd1')!
   rmSync(join(repo, '.orch/state/launched-workers/d1.json'))
   recordLaunch(repo, { ...previous, dispatch: 'd_before' })

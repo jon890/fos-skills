@@ -138,7 +138,7 @@ export function taskChip(item, tool) {
 // 이슈를 연결한 항목의 맡은 쪽 칩. claim 칸(orch board claim 이 쓴 표시 글)을 그리고 이슈로 연결한다.
 // 판정 전이라 claim 칸이 없으면 「확인 전」 으로 그린다. 이슈 칸이 없는 항목은 칩이 없다
 export function claimChip(item) {
-  const issue = typeof item.issue === 'string' && /^https:\/\/github\.com\//.test(item.issue) ? item.issue : ''
+  const issue = typeof item.issue === 'string' && item.issue.startsWith('https://github.com/') ? item.issue : ''
   if (!issue) return null
   const claim = typeof item.claim === 'string' && item.claim ? item.claim : '맡은 쪽 확인 전'
   return { tag: '이슈 #' + issue.replace(/.*\//, ''), label: claim, href: issue }
@@ -2480,7 +2480,7 @@ export function register(on) {
     }
     const scheduleView = activeSchedules.length ? [box('schedules', 'blue', '예약  ' + activeSchedules.length + '  · 이 세션 한정',
       activeSchedules.map(scheduleRow))] : []
-    if (board && !board.error) for (const id of [...folded]) if (!shownFolds.has(id)) folded.delete(id)
+    if (board && !board.error) for (const id of folded) if (!shownFolds.has(id)) folded.delete(id)
 
     // 전체 진행률: 진행 중 항목들의 끝낸 단계 합 / 전체 단계 합
     const overall = overallProgress(items)

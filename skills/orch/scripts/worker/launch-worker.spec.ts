@@ -12,7 +12,7 @@ import { readLaunch } from '../lib/launch/launched.ts'
 import { claudeProjectName } from '../lib/usage/tokens-claude.ts'
 import { claudeProfile, codexUsage, CREATOR } from '../../tests/fixtures/usage-limits.ts'
 import { FAKE_CODEX_HOOKS_BODY } from '../../tests/fixtures/fake-codex-hooks.ts'
-import { CLAUDE, CODEX, both, env, gitRepo, launch, lines, log, resetLog, server, shown, spec, state, tmp, worktree, useLaunchWorld } from '../../tests/helpers/launch-worker-world.ts'
+import { CLAUDE, CODEX, both, env, gitRepo, launch, lines, log, resetLog, shown, spec, state, tmp, worktree, useLaunchWorld } from '../../tests/helpers/launch-worker-world.ts'
 import type { Launch } from '../../tests/helpers/launch-worker-world.ts'
 
 useLaunchWorld()

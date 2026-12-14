@@ -169,10 +169,22 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
   const humanReviewed = args[0] === '--human-reviewed'
   if (humanReviewed) args.shift()
   const notice = humanReviewed ? HUMAN_NOTICE : AI_NOTICE
-  if (args[0] === '--reply') (mode = 'reply'), args.shift()
-  if (args[0] === '--summary') (mode = 'summary'), args.shift()
-  if (args[0] === '--batch') (mode = 'batch'), args.shift()
-  if (args[0] === '--edit') (mode = 'edit'), args.shift()
+  if (args[0] === '--reply') {
+    mode = 'reply'
+    args.shift()
+  }
+  if (args[0] === '--summary') {
+    mode = 'summary'
+    args.shift()
+  }
+  if (args[0] === '--batch') {
+    mode = 'batch'
+    args.shift()
+  }
+  if (args[0] === '--edit') {
+    mode = 'edit'
+    args.shift()
+  }
 
   let repo: string, pr: string, bodyFile: string
   let filePath = ''

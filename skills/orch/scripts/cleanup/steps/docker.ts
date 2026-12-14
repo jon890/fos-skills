@@ -26,6 +26,6 @@ function sweepDocker(repo: string, apply: boolean, log: Log): boolean {
   return true
 }
 
-export async function cleanupDocker(ctx: StepContext, state: StepState): Promise<StepResult> {
+export async function cleanupDocker(ctx: StepContext, _state: StepState): Promise<StepResult> {
   return sweepDocker(ctx.repo, ctx.args.apply, ctx.log) ? {} : { code: 2 }
 }

@@ -9,10 +9,8 @@ import { CONFIG_KEYS } from '../core/config-keys.ts'
 import { rawSection } from '../core/config-zone.ts'
 import { QUEUE_FLAGS, QUEUE_GROUPS, QUEUE_NAMED, QUEUE_REPEATED, QUEUE_VALUES } from '../core/queue-options.ts'
 import { QUEUE_READINESS_KEYS } from '../core/config.ts'
-import type { Section } from './config.ts'
 
 const OVERLAY = fileURLToPath(new URL('../../references/overlay.md', import.meta.url))
-const SECTIONS: readonly Section[] = ['finish', 'cleanup', 'queue', 'hooks', 'pipeline', 'heavy', 'migrations', 'board']
 const saved = { ORCH_DIR: process.env.ORCH_DIR, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES }
 
 let tmp: string
@@ -127,7 +125,7 @@ describe('rawSection(절 하나 꺼내기)', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ pipeline: { enabled: true, authors: ['octo'] } })) })
     assert.deepEqual(rawSection(config, 'pipeline'), { enabled: true, authors: ['octo'] })
     const typo = loadConfig(repo, { file: file(JSON.stringify({ pipeline: { enabled: true, authorz: ['octo'] } })) })
-    assert.throws(() => rawSection(typo, 'pipeline'), (e: unknown) => e instanceof ConfigError && /^설정 파일의 pipeline\.authorz 는 모르는 키다: /.test(e.message))
+    assert.throws(() => rawSection(typo, 'pipeline'), (e: unknown) => e instanceof ConfigError && e.message.startsWith('설정 파일의 pipeline.authorz 는 모르는 키다: '))
   })
 
   test('heavy 절은 자리 수와 분류 키가 함께 통과하고 모르는 키(exclusiv)는 ConfigError 다', () => {
@@ -135,7 +133,7 @@ describe('rawSection(절 하나 꺼내기)', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ heavy: body })) })
     assert.deepEqual(rawSection(config, 'heavy'), body)
     const typo = loadConfig(repo, { file: file(JSON.stringify({ heavy: { exclusiv: ['local-ci'] } })) })
-    assert.throws(() => rawSection(typo, 'heavy'), (e: unknown) => e instanceof ConfigError && /^설정 파일의 heavy\.exclusiv 는 모르는 키다: /.test(e.message))
+    assert.throws(() => rawSection(typo, 'heavy'), (e: unknown) => e instanceof ConfigError && e.message.startsWith('설정 파일의 heavy.exclusiv 는 모르는 키다: '))
   })
 
   test('다른 맥에 남은 지운 inbox 절은 모르는 절이 아니라 RemovedConfigError 로 config unset inbox 를 안내한다', () => {
@@ -147,7 +145,7 @@ describe('rawSection(절 하나 꺼내기)', () => {
 
   test('모르는 키는 ConfigError 이고 그 키 이름을 알린다', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ hooks: { timeout: {} }, finish: { run: 'r', bogus: 1 } })) })
-    assert.throws(() => rawSection(config, 'hooks'), (e: unknown) => e instanceof ConfigError && /^설정 파일의 hooks\.timeout 는 모르는 키다: /.test(e.message))
+    assert.throws(() => rawSection(config, 'hooks'), (e: unknown) => e instanceof ConfigError && e.message.startsWith('설정 파일의 hooks.timeout 는 모르는 키다: '))
     assert.throws(() => rawSection(config, 'finish'), (e: unknown) => e instanceof ConfigError && /^설정 파일의 finish\.bogus 는 모르는 키다: 1$/.test(e.message))
   })
 })
@@ -194,7 +192,7 @@ describe('queue 절의 키', () => {
     const config = loadConfig(repo, { file: file(JSON.stringify({ queue: { required: ['test'], method: 'squash', docs_glob: 'docs/**' } })) })
     assert.deepEqual(rawSection(config, 'queue'), { required: ['test'], method: 'squash', docs_glob: 'docs/**' })
     const typo = loadConfig(repo, { file: file(JSON.stringify({ queue: { requird: 'test' } })) })
-    assert.throws(() => rawSection(typo, 'queue'), (e: unknown) => e instanceof ConfigError && /^설정 파일의 queue\.requird 는 모르는 키다: /.test(e.message))
+    assert.throws(() => rawSection(typo, 'queue'), (e: unknown) => e instanceof ConfigError && e.message.startsWith('설정 파일의 queue.requird 는 모르는 키다: '))
   })
 })
 

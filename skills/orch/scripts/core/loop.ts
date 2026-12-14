@@ -33,7 +33,6 @@ export function runKey(run: string): string {
 
 export function judgeLoop(state: LoopState | null, now: number, pidAlive: boolean, loopProcess: boolean | null = null): LoopStatus {
   if (!state) return { alive: false, reason: '없음' }
-  const pid = Number(state.pid)
   if (!pidAlive) return { alive: false, reason: `pid ${String(state.pid)} 종료` }
   const tick = typeof state.tick_sec === 'number' && Number.isFinite(state.tick_sec) && state.tick_sec > 0 ? state.tick_sec : DEFAULT_TICK_SEC
   const at = typeof state.alive_at === 'string' ? Date.parse(state.alive_at) : Number.NaN

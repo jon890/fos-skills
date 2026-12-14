@@ -59,7 +59,7 @@ test('잡고 놓으면 실행권이 없어지고 묘비만 남는다. 같은 tok
   assert.equal(takeClaim(file, { inherit: 'tok' }).kind, 'mine')
   if (taken.kind === 'taken') releaseClaim(taken.claim)
   assert.equal(existsSync(file), false)
-  assert.deepEqual(readdirSync(join(base, 'pr-claims')).filter((name) => !/^queue-1\.dead-/.test(name)), [])
+  assert.deepEqual(readdirSync(join(base, 'pr-claims')).filter((name) => !name.startsWith('queue-1.dead-')), [])
 })
 
 test('여러 프로세스가 같은 PR 을 동시에 잡으려 하면 하나만 잡고 나머지는 쥔 쪽을 알려 준다', async (t) => {

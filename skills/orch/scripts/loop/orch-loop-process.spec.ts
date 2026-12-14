@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
-import { SCRIPT, binDir, killPid, pidsMatching, tmp, repo, env, spawned, pidAlive, orca, fake, config, loop, once, events, loopState, logText, waitDead, sampled, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
+import { SCRIPT, binDir, killPid, pidsMatching, tmp, repo, env, spawned, pidAlive, orca, fake, config, events, loopState, logText, waitDead, sampled, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
 import type { Json } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()

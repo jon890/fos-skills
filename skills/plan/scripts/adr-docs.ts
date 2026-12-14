@@ -642,7 +642,7 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
       }
     }
     if (REPLACED_PART.test(line)) inReplaced = true;
-    else if (/^- /.test(line) || /^#{1,6}\s/.test(line)) inReplaced = false;
+    else if (line.startsWith('- ') || /^#{1,6}\s/.test(line)) inReplaced = false;
     // 빈 줄 뒤 들여쓰지 않은 문단은 목록 항목 밖이다
     else if (i > 0 && lines[i - 1].trim() === "" && /^\S/.test(line)) inReplaced = false;
     if (!inReplaced) return;
@@ -1472,7 +1472,7 @@ function markerPointsAt(text: string, fromFile: string, targetPath: string): boo
     }
     const line = shown[i] ?? "";
     if (REPLACED_PART.test(line)) inReplaced = true;
-    else if (/^- /.test(line) || /^#{1,6}\s/.test(line)) inReplaced = false;
+    else if (line.startsWith('- ') || /^#{1,6}\s/.test(line)) inReplaced = false;
     else if (i > 0 && (shown[i - 1] ?? "").trim() === "" && /^\S/.test(line)) inReplaced = false;
     if (!inReplaced) continue;
     for (const link of inlineLinks(line)) {

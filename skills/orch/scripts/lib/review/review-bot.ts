@@ -4,7 +4,7 @@ import type { ReviewCapHandling, ReviewNote, TrustedReviewBot } from '../../core
 import { github } from '../github/port.ts'
 import { firstReviewOnly, type FirstReviewOnly } from './review-once.ts'
 import { timelineCommit } from '../github/review-pages.ts'
-import type { Actor, Comment, Review, ReviewNodes, ReviewTimelineItem, Thread } from '../github/review-pages.ts'
+import type { Actor, Comment, ReviewNodes, ReviewTimelineItem, Thread } from '../github/review-pages.ts'
 
 export type { Actor, ReviewTimelineItem }
 export type BotReviewData = ReviewNodes & { firstReviewOnly?: FirstReviewOnly }

@@ -1,7 +1,7 @@
 // delete_sessions 의 명령 경계 테스트. 임시 projects 폴더의 하위 폴더만 지운다.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, symlinkSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { Sandbox, write } from './helpers.ts'

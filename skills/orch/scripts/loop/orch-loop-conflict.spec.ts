@@ -501,7 +501,7 @@ describe('send-to-worker 의 사용법 오류', () => {
     assert.deepEqual(sends(), [])
     assert.ok(Number(loopState()?.ticks ?? 0) >= 2)
     assert.deepEqual(readdirSync(orchFile('specs')).filter((file) => file.startsWith('spec-conflict-')), ['spec-conflict-7.md'])
-    assert.equal((loopState()?.errors as Json)['conflicts@r'], 'send-to-worker 사용법 오류')
+    assert.equal((loopState()?.errors as Json | undefined)?.['conflicts@r'], 'send-to-worker 사용법 오류')
     assert.deepEqual(
       conflictErrors().map((line) => line.text),
       ['conflicts: send-to-worker 사용법 오류'],

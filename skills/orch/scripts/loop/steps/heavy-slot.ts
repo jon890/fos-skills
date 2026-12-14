@@ -33,7 +33,7 @@ function repoWorktrees(repo: string): Set<string> {
   return found
 }
 
-export async function checkHeavySlot(ctx: StepContext, state: StepState): Promise<StepResult> {
+export async function checkHeavySlot(ctx: StepContext, _state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
   // 10. 자리 보유 확인. 저장소 공유 일이라 주 Run 에 알린다. 같은 등록 목록이면 다시 쓰지 않는다
   try {

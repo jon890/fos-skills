@@ -1,0 +1,9 @@
+{
+  "categories": {
+    "correctness": "warn"
+  },
+  "rules": {
+    "unicorn/no-thenable": "off",
+    "eslint/no-control-regex": "off"
+  }
+}

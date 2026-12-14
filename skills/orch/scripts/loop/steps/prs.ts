@@ -58,7 +58,7 @@ export function openNumbers(prs: Prs): number[] | null {
   return prs.ok ? prs.mine.map((pr) => pr.number) : null
 }
 
-export async function readOpenPrs(ctx: StepContext, state: StepState): Promise<StepResult> {
+export async function readOpenPrs(ctx: StepContext, _state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
   // 2. 열린 PR 은 한 번만 읽어 보드, CI 감시와 tick 이벤트가 함께 쓴다
   let prs: Prs

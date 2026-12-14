@@ -150,7 +150,7 @@ import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts
 import { gitBin } from '../lib/git.ts'
 import { mergeNotice } from '../core/merge-notice.ts'
 import { recordRouting } from '../lib/usage/routing-log.ts'
-import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, unlinkSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'

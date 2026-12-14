@@ -25,7 +25,6 @@ import { loadFollowups } from '../advance/followups.ts'
 import { findMain, runAlive } from './main-coordinator.ts'
 import { makeParent, pathOf } from '../paths.ts'
 import { releaseClaim, takeClaim } from '../queue/pr-claim.ts'
-import { run } from '../proc.ts'
 import { shQuote } from '../py.ts'
 import { notifyRun } from './run-notice.ts'
 

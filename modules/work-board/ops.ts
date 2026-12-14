@@ -882,7 +882,6 @@ function restoreRows(item: Item, before: Snap): void {
   settleRows(item)
 }
 
-type View = ReturnType<typeof itemView>
 // 명령 갈래의 본문은 옛 인자 꼴(A)을 읽는다. 기존 쓰기는 true, 바뀐 것이 없으면 false, 결과를 내는 쓰기는 결과 값이다.
 // 거절은 Refused 를 던진다. 거절해도 받은 보드를 되돌리지 않는다
 function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | Unchanged {

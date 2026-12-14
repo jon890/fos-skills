@@ -270,7 +270,7 @@ function main(argv: string[]): number {
         sleep(Math.min(poll, deadline - Date.now()))
       }
       first = false
-      for (const [run, entry] of [...left]) {
+      for (const [run, entry] of left) {
         const info = api<Run>(where, `actions/runs/${run}`, top)
         // 조회 실패 한 번으로 포기하지 않고 다음 조회에서 다시 본다. 한도까지 실패하면 오류로 끝낸다
         if (!info.ok) { lastError.set(run, info.error); continue }
