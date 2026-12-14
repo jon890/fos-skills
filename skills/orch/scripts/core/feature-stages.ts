@@ -146,7 +146,7 @@ function featureOwner(item: BoardItem, steps: BoardStep[], source: string | { re
     const stage = featureStageOfLine(step.text)
     return stage ? [stage] : []
   })
-  return { owned, covered, stages }
+  return { row, owned, covered, stages }
 }
 
 // featureMergePlan 이 null 인 이유. `<꼬리표>: <설명>` 한 줄이고 null 이 아니면 null 이다.
@@ -186,6 +186,37 @@ export function advanceLines(steps: BoardStep[], covered: BoardStep[], stages: F
         ? add
         : null,
   }
+}
+
+// 머지 반영이 마지막 구현 단계 줄(`기능 implementation` 의 N/N)을 아직 닫지 않아야 하는가. 구현 PR 이 여럿인데 PR 줄이 없는 기능에서
+// 첫 PR 머지가 verify 로 넘기지 않게 한다(요청 137). 닫지 않을 단계 번호와 이유를 돌려주고, 아니면 null 이다.
+//   - other-rows: 같은 단계를 맡은 다른 worker 줄이 아직 머지 전이다. 걸린 PR 이 merged-pr 에 없거나, PR 없이 작업 중이다
+//   - later-pr: 머지 마무리의 마지막 PR 판정(lib/pr/last-pr.ts 의 judgeLastPr)이 뒤 PR 이 남았다고 했다. laterPr 은 필요할 때만 부른다
+// PR 줄이 있는 항목은 줄이 끝을 정하므로 부르는 쪽(lib/board/feature-advance.ts)이 이 판정을 쓰지 않는다
+export function implementationHold(
+  item: BoardItem,
+  steps: BoardStep[],
+  source: string | { report: string },
+  laterPr: () => boolean = () => false,
+): { steps: number[]; reason: 'other-rows' | 'later-pr' } | null {
+  const owner = featureOwner(item, steps, source)
+  if (!owner) return null
+  const held = owner.covered.filter((step) => {
+    const stage = featureStageOfLine(step.text)
+    return !step.done && stage?.name === 'implementation' && stage.part === stage.total
+  })
+  if (held.length === 0) return null
+  const numbers = held.map((step) => String(step.number))
+  const merged = prNumbers(item['merged-pr'])
+  const waiting = boardWorkerRows(item).some(
+    (row) =>
+      row !== owner.row &&
+      !row['feature-report'] &&
+      Boolean(row['feature-steps']?.split(',').some((number) => numbers.includes(number))) &&
+      (row.pr ? String(row.pr) !== source && !merged.has(String(row.pr)) : row.status === 'working'),
+  )
+  if (waiting) return { steps: held.map((step) => step.number), reason: 'other-rows' }
+  return laterPr() ? { steps: held.map((step) => step.number), reason: 'later-pr' } : null
 }
 
 export function featureMergePlan(item: BoardItem, steps: BoardStep[], source: string | { report: string }, files: string[]) {

@@ -1037,7 +1037,8 @@ async function finish(args: Args, repo: string): Promise<number> {
       if (alreadyReflected) {
         last &&= String(row['feature-final-pr']) === args.pr || featureMergePlan(row, got.steps, args.pr, [])?.lastStage === true
       } else {
-        const planned = featureAdvance(repo, row, got.steps, args.pr)
+        // 마지막 PR 이 아니라고 판정했으면(--intermediate 포함) 마지막 구현 단계를 닫지 않는다(lib/board/feature-advance.ts)
+        const planned = featureAdvance(repo, row, got.steps, args.pr, { laterPr: () => verdict.known && !verdict.last })
         if (!planned) return fail(`보드 ${candidate.id} 의 기능 단계를 확인하지 못했다`)
         // 설계 표가 깨졌거나 머지 커밋을 읽지 못했다. 고치거나 다시 실행하면 문서를 다시 읽는다
         if (advanceProblem(planned)) return fail(`보드 ${candidate.id} 에 PR ${args.pr} 의 PR 나눔 표를 반영하지 못했다. ${planned.problem}`)
