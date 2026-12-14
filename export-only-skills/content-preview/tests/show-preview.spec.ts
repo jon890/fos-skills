@@ -3,10 +3,10 @@
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다. 실제 브라우저와 드라이버에는 닿지 않는다.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { copyScripts, linkFake, linkTools, lines, realPython, run, tempDir, write } from './helpers.ts'
+import { copyScripts, fakeCommands, linkFake, lines, placeFake, run, tempDir, write, type Fake } from './helpers.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const command = (scripts: string) => [process.execPath, join(scripts, 'show-preview.ts')]
@@ -14,8 +14,24 @@ const command = (scripts: string) => [process.execPath, join(scripts, 'show-prev
 
 type T = { after(fn: () => void): void }
 
-// 서브명령별 셸 조각. 없는 서브명령은 종료 코드 1 이다
-type Handlers = Partial<Record<'url' | 'worktree' | 'nav' | 'open' | 'close' | 'config-path', string>>
+// 서브명령별 응답. 없는 서브명령은 종료 코드 1 이다. 받는 인자는 서브명령 뒤의 것이다
+type Reply = { status: number; stdout?: string }
+type Handlers = Partial<Record<'url' | 'worktree' | 'nav' | 'open' | 'close' | 'config-path', (args: string[]) => Reply>>
+const ok =
+  (stdout?: string): (() => Reply) =>
+  () => ({ status: 0, stdout: stdout === undefined ? '' : `${stdout}\n` })
+const exit =
+  (status: number): (() => Reply) =>
+  () => ({ status })
+
+// 가짜 드라이버. 호출마다 `<이름> <인자들> BD=<BROWSER_DRIVER>` 를 FAKE_LOG 에 남기고 서브명령의 응답을 낸다
+function driverFake(path: string, handlers: Handlers): Fake {
+  return (args, call) => {
+    appendFileSync(call.env.FAKE_LOG as string, `${basename(path)} ${args.join(' ')} BD=${call.env.BROWSER_DRIVER ?? ''}\n`)
+    const handler = handlers[args[0] as keyof Handlers]
+    return handler ? handler(args.slice(1)) : { status: 1 }
+  }
+}
 
 function setup(t: T, opts: { git?: boolean } = {}) {
   const root = tempDir('show-preview-', t)
@@ -31,19 +47,16 @@ function setup(t: T, opts: { git?: boolean } = {}) {
   const html = write(join(work, 'p.html'), '<p>x</p>')
   const shim = join(root, 'shim')
   for (const name of ['uname', 'open', 'xdg-open', 'osascript'] as const) linkFake(join(shim, name), name)
-  const python = realPython()
-  if (python) symlinkSync(python, join(shim, 'python3'))
-  if (opts.git) run(['git', 'init', '-q', wantDir])
   const env = { ...process.env, HOME: home, PATH: `${shim}:${process.env.PATH}`, ORCA_WORKTREE: `path:${wantDir}`, FAKE_LOG: log, FAKE_OSA_IN: osaIn } as NodeJS.ProcessEnv
   for (const name of ['BROWSER_CONFIG', 'PREVIEW_BROWSER_DRIVER', 'BROWSER_DRIVER_PATH', 'BROWSER_DRIVER', 'FAKE_UNAME', 'OPEN_RC', 'XDG_RC', 'CHROME', 'EDGE', 'BRAVE', 'SAFARI']) delete env[name]
-  // 가짜 드라이버를 path 에 놓고 서브명령별 응답(셸 조각)을 환경 변수로 정한다
-  const driverEnv: NodeJS.ProcessEnv = {}
-  const driver = (path: string, handlers: Handlers) => {
-    for (const [name, body] of Object.entries(handlers)) driverEnv[`FAKE_${name.toUpperCase().replace('-', '_')}`] = body
-    return linkFake(path, 'driver')
-  }
-  const exec = (args: string[], extra: NodeJS.ProcessEnv = {}, cwd = work) => run([...command(scripts), ...args], { cwd, env: { ...env, ...driverEnv, ...extra, PWD: cwd } })
-  return { root, scripts, log, osaIn, home, work, wantDir, html, shim, env, driver, exec, tabid: `${html}.tabid`, url: `file://${html}` }
+  // git 저장소는 wantDir 하나다. 그 안에서 부르면 rev-parse --show-toplevel 이 wantDir 를 답한다
+  const git: Fake = (args, call) =>
+    opts.git && args.join(' ') === 'rev-parse --show-toplevel' && (call.cwd === wantDir || call.cwd.startsWith(`${wantDir}/`)) ? { status: 0, stdout: `${wantDir}\n` } : { status: 128 }
+  const commands = fakeCommands({ git })
+  // 가짜 드라이버를 path 에 놓고 서브명령별 응답을 정한다
+  const driver = (path: string, handlers: Handlers) => placeFake(path, driverFake(path, handlers))
+  const exec = (args: string[], extra: NodeJS.ProcessEnv = {}, cwd = work) => run([...command(scripts), ...args], { cwd, env: { ...env, ...extra, PWD: cwd }, commands })
+  return { root, scripts, log, osaIn, home, work, wantDir, html, shim, env, driver, exec, commands, tabid: `${html}.tabid`, url: `file://${html}` }
 }
 
 // 링크를 실행 권한 없는 파일로 바꾼다. chmod 는 링크가 가리키는 공용 가짜 파일을 바꾸므로 쓰지 않는다
@@ -53,7 +66,7 @@ function disable(path: string): void {
 }
 
 // 드라이버가 정상일 때의 기본 응답. 열면 page id P1, worktree 는 사용자가 보는 곳이다
-const OK = (want: string): Handlers => ({ url: 'exit 0', worktree: `echo ${want}; exit 0`, nav: 'exit 0', open: 'echo P1; exit 0', close: 'exit 0' })
+const OK = (want: string): Handlers => ({ url: ok(), worktree: ok(want), nav: ok(), open: ok('P1'), close: ok() })
 
 describe('show-preview 인자', () => {
   test('경로가 없으면 1', (t) => {
@@ -126,9 +139,9 @@ describe('show-preview 드라이버 선택', () => {
     const s = setup(t)
     const deep = join(s.root, 'a', 'b', 'skills', 'content-preview', 'scripts')
     mkdirSync(join(s.root, 'a', 'b', 'skills', 'content-preview'), { recursive: true })
-    run(['cp', '-R', s.scripts, deep])
+    cpSync(s.scripts, deep, { recursive: true })
     s.driver(join(s.root, 'a', 'b', 'skills', 'browser', 'browser-driver', 'browser_driver.ts'), OK(s.wantDir))
-    const done = run([...command(deep), 'p.html'], { cwd: s.work, env: { ...s.env, PWD: s.work } })
+    const done = run([...command(deep), 'p.html'], { cwd: s.work, env: { ...s.env, PWD: s.work }, commands: s.commands })
     assert.equal(done.code, 0)
     assert.equal(lines(s.log)[0].split(' ')[0], 'browser_driver.ts')
   })
@@ -173,7 +186,7 @@ describe('show-preview 드라이버로 띄우기', () => {
   })
 
   test('탭이 닫혔으면 새로 연다', (t) => {
-    const { s, exec, calls } = withDriver(t, (want) => ({ ...OK(want), url: 'exit 1' }))
+    const { s, exec, calls } = withDriver(t, (want) => ({ ...OK(want), url: exit(1) }))
     write(s.tabid, 'P7\n')
     const done = exec()
     assert.equal(done.stdout, `새로 열었다: ${s.html}\n탭 위치: ${s.wantDir}\n`)
@@ -192,7 +205,7 @@ describe('show-preview 드라이버로 띄우기', () => {
   })
 
   test('다른 워크트리의 탭이면 알리고 새로 연다', (t) => {
-    const { s, exec, calls } = withDriver(t, (want) => ({ ...OK(want), worktree: `case "$2" in P7) echo /elsewhere;; *) echo ${want};; esac; exit 0`, open: 'echo P8; exit 0' }))
+    const { s, exec, calls } = withDriver(t, (want) => ({ ...OK(want), worktree: ([page]) => ok(page === 'P7' ? '/elsewhere' : want)(), open: ok('P8') }))
     write(s.tabid, 'P7\n')
     const done = exec()
     assert.equal(done.code, 0)
@@ -206,7 +219,7 @@ describe('show-preview 드라이버로 띄우기', () => {
   })
 
   test('갱신에 실패하면 알리고 새로 연다', (t) => {
-    const { s, exec } = withDriver(t, (want) => ({ ...OK(want), nav: 'exit 1' }))
+    const { s, exec } = withDriver(t, (want) => ({ ...OK(want), nav: exit(1) }))
     write(s.tabid, 'P7\n')
     const done = exec()
     assert.equal(done.code, 0)
@@ -215,7 +228,7 @@ describe('show-preview 드라이버로 띄우기', () => {
   })
 
   test('백엔드가 worktree 를 모르면 알리고 탭은 그대로 쓴다', (t) => {
-    const { s, exec } = withDriver(t, (want) => ({ ...OK(want), worktree: 'exit 1' }))
+    const { s, exec } = withDriver(t, (want) => ({ ...OK(want), worktree: exit(1) }))
     const opened = exec()
     assert.equal(opened.code, 0)
     assert.equal(opened.stdout, `새로 열었다: ${s.html}\n`)
@@ -226,7 +239,7 @@ describe('show-preview 드라이버로 띄우기', () => {
   })
 
   test('새로 연 탭이 사용자가 보는 워크트리가 아니면 닫고 기본 브라우저로 간다', (t) => {
-    const { s, exec, calls } = withDriver(t, (want) => ({ ...OK(want), worktree: 'echo /elsewhere; exit 0' }))
+    const { s, exec, calls } = withDriver(t, (want) => ({ ...OK(want), worktree: ok('/elsewhere') }))
     const done = exec()
     assert.equal(done.code, 0)
     assert.equal(done.stdout, `새로 열었다: ${s.html}\n탭 위치: /elsewhere\n새로 열었다: ${s.html}\n`)
@@ -246,7 +259,7 @@ describe('show-preview 드라이버로 띄우기', () => {
   })
 
   test('open 이 빈 page id 를 내면 열지 못한 것이다', (t) => {
-    const { s, exec } = withDriver(t, (want) => ({ ...OK(want), open: 'exit 0' }))
+    const { s, exec } = withDriver(t, (want) => ({ ...OK(want), open: ok() }))
     const done = exec()
     assert.equal(done.stderr, 'browser-driver(자동 감지) 로 열지 못했다. 기본 브라우저로 내려간다.\n')
     assert.equal(done.stdout, `새로 열었다: ${s.html}\n`)
@@ -285,7 +298,7 @@ describe('show-preview 백엔드 설정', () => {
   // 드라이버는 config-path 만 답하고 나머지는 실패한다. 호출마다 BROWSER_DRIVER 값이 로그에 남는다
   function configured(t: T, answer: string | null) {
     const s = setup(t)
-    const reply = answer === null ? 'exit 2' : `echo "${answer}"; exit 0`
+    const reply = answer === null ? exit(2) : ok(answer)
     const driver = s.driver(join(s.root, 'drv'), { 'config-path': reply })
     const config = (name: string, text: string) => write(join(s.root, name), text)
     const exec = (extra: NodeJS.ProcessEnv = {}) => s.exec(['p.html'], { BROWSER_DRIVER_PATH: driver, ...extra })
@@ -454,13 +467,10 @@ describe('show-preview 기본 브라우저', () => {
 
   test('열 방법이 없으면 2', (t) => {
     const s = setup(t)
-    // xdg-open 이 없는 PATH. uname 가짜와 스크립트가 쓰는 도구만 둔다
-    const bin = join(s.root, 'bin')
-    mkdirSync(bin)
-    linkTools(bin, ['bash', 'sh', 'dirname', 'basename', 'cat', 'git', 'rm', 'env', 'tr', 'printenv'])
+    // xdg-open 이 없는 PATH. uname 가짜만 둔다
     const only = join(s.root, 'only-uname')
     linkFake(join(only, 'uname'), 'uname')
-    const done = s.exec(['p.html'], { FAKE_UNAME: 'Linux', PATH: `${only}:${bin}` })
+    const done = s.exec(['p.html'], { FAKE_UNAME: 'Linux', PATH: only })
     assert.equal(done.code, 2)
     assert.equal(done.stderr, `브라우저를 열 방법을 찾지 못했다. 직접 열어야 한다: ${s.html}\n`)
   })

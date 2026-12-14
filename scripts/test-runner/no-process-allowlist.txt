@@ -3,14 +3,6 @@
 # 목록은 줄기만 한다. 새 파일을 더하지 않는다. 파일을 옮겨 더는 띄우지 않으면
 # `node scripts/test-runner/check-no-process-tests.ts --prune` 으로 뺀다.
 .claude/skills/docs-refresh/tests/check-drift.spec.ts
-export-only-skills/content-preview/tests/dooray-preview.spec.ts
-export-only-skills/content-preview/tests/generator.ts
-export-only-skills/content-preview/tests/github-preview.spec.ts
-export-only-skills/content-preview/tests/helpers.ts
-export-only-skills/content-preview/tests/leak-check.spec.ts
-export-only-skills/content-preview/tests/preview-output.spec.ts
-export-only-skills/content-preview/tests/show-preview.spec.ts
-export-only-skills/content-preview/tests/style-check.spec.ts
 export-only-skills/korean-check/tests/check-diff.spec.ts
 githooks/commit-msg.spec.ts
 githooks/install.spec.ts
