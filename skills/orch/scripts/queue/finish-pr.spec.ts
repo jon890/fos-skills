@@ -1627,6 +1627,19 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     lacks(r.stdout, 'BOARD-UNMATCHED')
   })
 
+  test('정부24 PR 머지 뒤 브라우저 서비스 배포를 기다리는 한 단계가 남아도 열린 채로 둔다', async (t) => {
+    const c = setup(t)
+    const steps = [
+      { number: 1, done: true, text: '1. 정부24 실측과 playbook PR' },
+      { number: 2, done: false, text: '2. [wait: 브라우저 서비스 6단계 배포] 정부24 등본 사람 확인 카드' },
+    ]
+    const bin = board(c, [{ id: 'gov24-playbook', status: 'doing', pr: 77, branch: 'feat/x', details: steps.map(({ text, done }) => ({ text, done })) }])
+    const r = await c.finish([...bin], { FAKE_STEPS: JSON.stringify(steps) })
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(starting(c.calls(), 'board step gov24-playbook'), [])
+    assert.deepEqual(starting(c.calls(), 'board set gov24-playbook done'), [])
+  })
+
   test('PR 번호를 적지 않은 단계가 둘 이상 남으면 어느 단계인지 알 수 없어 단계도 항목도 그대로 둔다', async (t) => {
     const c = setup(t)
     const steps = [{ number: 1, done: false, text: '1. 로그인 고침 PR' }, { number: 2, done: false, text: '2. 배포 확인' }]

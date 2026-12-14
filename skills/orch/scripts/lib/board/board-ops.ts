@@ -1,5 +1,5 @@
 // orch 가 보드 저장소에 넘기는 보드 동작(BoardOp)을 만든다. 예전에는 core 의 함수가 board.ts 명령 인자를 만들었다.
-// core 는 core 밖을 import 하지 못해(core-boundary.spec.ts) 동작 타입을 쓰는 조립은 여기 둔다. 판정(어느 단계를 끝낼지 따위)은 core 에 남는다.
+// 보드 저장소의 동작 타입과 단계 표시 파서를 쓰는 코드는 여기 둔다.
 // 설계: docs/features/board-store/design.md 「orch 호출부가 바뀌는 꼴」.
 import { linesRev, prRowsRev } from '../../../../../modules/work-board/item.ts'
 import { find, type AutoFlag, type BoardOp } from '../../../../../modules/work-board/ops.ts'
@@ -9,6 +9,20 @@ import type { WorkerRow } from '../../core/board-workers.ts'
 import { advanceSteps, mergedList, prMergeEditLines } from '../../core/milestones.ts'
 import type { StageKind, Stages } from '../../core/board-pr-stages.ts'
 import type { LinkPlan } from '../../core/feature-link.ts'
+import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-marks.js'
+
+// 일반 단계는 근거 괄호 밖의 번호를 본다. wait 단계는 조건 전체가 그 PR 머지를 가리켜야 한다.
+// 줄 끝 사건 꼬리표는 호출자가 별도로 처리한다.
+export function mergePrSteps(steps: BoardStep[], pr: string): number[] {
+  const numbered = new Set(prSteps(steps, pr))
+  return steps.filter((step) => {
+    if (step.done) return false
+    const mark = parseStepMark(step.text)
+    if (mark?.mark !== 'wait') return numbered.has(step.number)
+    const merge = /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? '')
+    return merge?.[1] === pr
+  }).map((step) => step.number)
+}
 
 // 끊김 줄 하나를 끝남으로 접는 동작. 같은 dispatch 로 다시 쓰고(배정 시각을 지킨다) 끝낸다.
 // 줄이 대표 칸이면 끝낼 때 대표 칸을 비우고, 아니면 대표 칸과 브랜치를 원래대로 되돌린다
@@ -113,7 +127,7 @@ export function intermediateOps(id: string, details: BoardDetail[], steps: Board
   const same = next.length === details.length && next.every((d, i) => d === details[i])
   return [
     ...(same ? [] : [{ kind: 'set', id, detail: detailLines(next) } as BoardOp]),
-    ...prSteps(steps, pr).map((n): BoardOp => ({ kind: 'step', id, number: String(n) })),
+    ...mergePrSteps(steps, pr).map((n): BoardOp => ({ kind: 'step', id, number: String(n) })),
     { kind: 'set', id, fields: { pr: '', 'merged-pr': [...new Set([...prNumbers(merged), pr])].join(', ') } },
   ]
 }
