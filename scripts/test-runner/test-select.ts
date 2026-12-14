@@ -42,6 +42,7 @@ const RUNTIME_PATTERN = /^tsconfig[^/]*\.json$/
 
 // 파일 이름을 직접 참조하지 않는 검사를 바뀐 경로로 고른다.
 const STRUCTURAL_CHECKS = [
+  { path: { test: (file: string) => TEST_FILE.test(file) || TEST_HELPER_FILE.test(file) }, tests: ['scripts/test-runner/check-no-process-tests.spec.ts'] },
   { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ['scripts/repo-checks/runtime-policy.spec.ts'] },
   { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ['skills/orch/tests/structure/core-boundary.spec.ts'] },
   { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ['skills/machine-cleanup/tests/rm-guard.spec.ts'] },
@@ -58,6 +59,8 @@ export const SELECT_HEAVY_MIN = 20
 
 // 테스트 파일. tests/ 폴더 아래에 두는 방식과 스크립트 옆에 두는 방식을 함께 받는다. run-tests.ts 의 수집도 이 값을 쓴다.
 export const TEST_FILE = /\.spec\.ts$/
+// 프로세스 금지 검사가 테스트와 함께 훑는 도우미 파일.
+export const TEST_HELPER_FILE = /(?:^|\/)(?:tests?|fixtures|helpers|testkit)\/.*\.(?:ts|mts|js|mjs|cjs)$/s
 const TESTS_DIR = /(^|\/)tests\//
 
 // 테스트 쪽 파일. tests/ 아래 도우미와 fixtures, 어디에 있든 *.spec.ts 다.

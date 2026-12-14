@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { changedAction, parseArgs } from '../run-tests.ts'
 import { changedFiles, extractRefs, headline, isRuntime, isTestSide, knownFiles, needsHeavy, select, SELECT_HEAVY_MIN, selectInRepo, TEST_FILE, type Selection } from './test-select.ts'
 
 const roots: string[] = []
@@ -292,6 +293,24 @@ describe('select', { concurrency: true }, () => {
 })
 
 describe('폴더를 훑는 검사 선택', () => {
+  const noProcess = 'scripts/test-runner/check-no-process-tests.spec.ts'
+
+  test('새 spec 파일 하나만 추가하면 --changed --list 에 프로세스 금지 검사가 나온다', () => {
+    const added = 'skills/a/scripts/new.spec.ts'
+    const tests = [added, noProcess]
+    const selection = select({ changes: { changed: [added], deleted: [] }, known: tests, tests, read: () => '' })
+    const action = changedAction(selection, parseArgs(['--changed', '--list'], 1), {})
+    assert.equal(action.kind, 'list')
+    assert.deepEqual(action.lines.slice(1), [noProcess, added, 'tsc'])
+  })
+
+  test('테스트 도우미를 바꾸면 프로세스 금지 검사를 직접 검사로 고른다', () => {
+    const helper = 'skills/a/test/helpers/process.mjs'
+    const tests = [noProcess]
+    const selection = select({ changes: { changed: [helper], deleted: [] }, known: [helper, ...tests], tests, read: () => '' })
+    assert.deepEqual(selection.directTests, [noProcess])
+  })
+
   const runtime = 'scripts/repo-checks/runtime-policy.spec.ts'
   const core = 'skills/orch/tests/structure/core-boundary.spec.ts'
   const steps = 'skills/orch/tests/structure/loop-steps.spec.ts'

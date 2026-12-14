@@ -24,6 +24,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, posix, resolve } from 'node:path'
 import { isMainModule } from '../lib/is-main.ts'
 import { scanLiterals } from './scan-literals.ts'
+import { TEST_FILE, TEST_HELPER_FILE } from './test-select.ts'
 
 export const ALLOWLIST = 'scripts/test-runner/no-process-allowlist.txt'
 
@@ -32,18 +33,16 @@ export type SourceFile = { path: string; source: string }
 export type Spawning = Map<string, string[]>
 export type Verdict = { added: [string, string[]][]; stale: string[] }
 
-const CODE = /\.(?:ts|mts|js|mjs|cjs)$/
-const HELPER_DIR = /(?:^|\/)(?:tests?|fixtures|helpers|testkit)\//
 const ALWAYS_SPAWNS = new Set(['runProcess', 'runGroup', 'runInherit'])
 // 건너뛰는 폴더 이름. .claude 아래에도 테스트가 있어 점 폴더를 다 건너뛰지 않는다
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.orch', '.omc'])
 
 export function isTestFile(path: string): boolean {
-  return path.endsWith('.spec.ts')
+  return TEST_FILE.test(path)
 }
 
 export function isHelper(path: string): boolean {
-  return !isTestFile(path) && CODE.test(path) && HELPER_DIR.test(path)
+  return !isTestFile(path) && TEST_HELPER_FILE.test(path)
 }
 
 // import 문의 이름 묶음에서 값으로 받는 이름. `type X` 와 `import type` 은 뺀다
