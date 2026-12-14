@@ -65,7 +65,7 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 - 폴더를 훑는 구조 검사도 관련 경로가 바뀌면 골라요. 새로 만든 파일과 지운 파일에도 같은 규칙을 적용해요.
   스킬의 TypeScript 스크립트, orch 코어와 루프, 스킬 Markdown 에 걸리는 검사는 `scripts/test-runner/test-select.ts` 의 `STRUCTURAL_CHECKS` 표에서 확인해요.
 - 실행 설정(`package.json`, `package-lock.json`, `tsconfig*.json`, 실행기와 고르기 모듈)을 바꿨으면 전체를 돌아요. 목록은 `scripts/test-runner/test-select.ts` 의 `RUNTIME_FILES` 가 가져요.
-- `.claude-plugin/` 아래나 `SKILL.md` 를 바꿨으면 `claude plugin test .` 도 같은 결과 폴더에서 돌아요.
+- `.claude-plugin/` 아래나 `SKILL.md`, hooks 모듈(`hooks.json` 의 `modules`)이 거슬러 불러오는 파일을 바꿨으면 `claude plugin test .` 도 같은 결과 폴더에서 돌아요. hooks 모듈에서 못 읽는 `node:` 모듈을 불러오면 플러그인 테스트에서만 드러나요.
 - 고른 테스트가 60개를 넘거나 1분 평균 부하가 사용 가능한 CPU 수 이상이면 대기열을 건너뛰고 직접 관련 테스트를 한 파일씩 돌리면서 타입 검사도 해요. 나머지 검사는 CI 에 맡겨요.
 - 전체를 돌거나, 플러그인 테스트를 돌거나, 실행할 파일이 20개 이상이면 스스로 `orch slot heavy` 대기열을 거쳐요. 밖에서 감싸지 않아도 돼요.
 - 플러그인 테스트가 들었거나 `--local` 을 주면 대기열이 원격 인스턴스로 보내지 않고 이 맥에서 돌아요. 원격에는 `claude` 가 없을 수 있고, 시간이나 캐시를 재는 검증은 이 맥에서 해야 하기 때문이에요.
