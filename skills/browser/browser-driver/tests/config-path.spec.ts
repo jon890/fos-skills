@@ -129,10 +129,7 @@ describe('캐시 밖의 설정 경로', () => {
     const first = put('a-m')
     const done = run(['config-path'])
     assert.deepEqual([done.code, done.stdout], [0, '\n'])
-    assert.equal(
-      done.stderr,
-      `경고: 설치 캐시 밖에서 플러그인 데이터 설정 후보가 여러 개여서 설정 없이 돈다\n후보 목록:\n  ${first}\n  ${second}\n쓸 파일을 BROWSER_CONFIG 로 지정한다.\n`,
-    )
+    assert.equal(done.stderr, `경고: 설치 캐시 밖에서 플러그인 데이터 설정 후보가 여러 개여서 설정 없이 돈다\n후보 목록:\n  ${first}\n  ${second}\n쓸 파일을 BROWSER_CONFIG 로 지정한다.\n`)
   })
 
   test('경고는 config-path 가 아닌 명령에서도 나온다', (t) => {
