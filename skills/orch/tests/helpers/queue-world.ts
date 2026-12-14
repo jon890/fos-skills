@@ -9,12 +9,17 @@
 //   ps -p      fake-ps.ts. 실행권과 잠금이 주인의 생존을 확인할 때 부른다
 //   ps -Ao     떠 있는 머지 큐 프로세스가 없다
 //   jq         머지 큐가 체크 시각을 고르는 두 식(queue/steps/model.ts)을 같은 뜻의 함수로 푼다. golden-inproc.ts 의 jqFilter 와 같다
+// runInherit(머지 전 명령 `PR:명령`, 정리 명령)도 같은 bins 로 돌리고 출력은 이 호출의 출력에 쓴다.
+// 저장소 핸들러(.orch/hooks/<이벤트>.ts)는 opts.hooks 의 함수가 답한다(lib/coordinator/events.ts 의 withHookExec). 키는 핸들러 파일 이름이다.
 // bins 에 없는 그 밖의 명령은 in-process.ts 가 거절하고, 이 도우미는 그 argv 를 담아 실패시킨다. 제품 코드가 몰래 프로세스를 띄우면 테스트가 알아챈다.
 
 import { basename } from 'node:path'
 import { runBody } from '../fixtures/node-body.ts'
 import { runGate } from '../fixtures/gate-memory-run.ts'
 import { serve } from '../fixtures/merge-queue-run.ts'
+import { withHookExec } from '../../scripts/lib/coordinator/events.ts'
+import type { HookExec } from '../../scripts/lib/coordinator/events.ts'
+import { run, withRunInherit } from '../../scripts/lib/proc.ts'
 import type { RunOptions, RunResult } from '../../scripts/lib/proc.ts'
 import { RUNNING_SINCE_JQ, SETTLED_JQ } from '../../scripts/queue/steps/model.ts'
 import { fakePs } from './fake-ps.ts'
@@ -23,6 +28,9 @@ import { inProcess } from './in-process.ts'
 export type Done = { code: number | null; stdout: string; stderr: string }
 export type Bin = string | ((argv: string[], opts: RunOptions) => RunResult)
 export type Bins = Record<string, Bin>
+// 핸들러 가짜. stdin 으로 받던 입력(JSON 글)과 환경을 받는다
+export type HookFake = (input: string, env: NodeJS.ProcessEnv) => { code: number; stdout?: string; stderr?: string }
+export type CallOptions = { cwd?: string; hooks?: Record<string, HookFake> }
 
 // 전체 환경을 in-process.ts 의 덮어쓰기 꼴로 바꾼다. 지금 환경에만 있는 키는 undefined 로 지운다
 export function overlayEnv(env: NodeJS.ProcessEnv): Record<string, string | undefined> {
@@ -72,16 +80,52 @@ export function binRunner(bins: Bins) {
   }
 }
 
-export async function callIn(action: () => Promise<number> | number, env: NodeJS.ProcessEnv, bins: Bins = {}, cwd?: string): Promise<Done> {
-  const r = await inProcess(action, { env: overlayEnv(env), cwd, runner: binRunner(bins) })
+// runInherit 자리. in-process.ts 가 건 실행 함수(run)로 돌리고 출력을 그대로 쓴다
+async function inherit(argv: string[], opts: RunOptions): Promise<{ code: number; timedOut: boolean }> {
+  const r = run(argv, opts)
+  process.stdout.write(r.stdout)
+  process.stderr.write(r.stderr)
+  return { code: r.code, timedOut: r.timedOut }
+}
+
+// `bash -c <명령>` 의 가짜. 명령 글로 commands 에서 찾고, 없으면 `echo <낱말>`, `exit N`, `true` 만 안다.
+// commands 의 함수는 환경을 받아 결과를 내거나, 아무것도 내지 않으면 출력 없이 0 이다
+export function shell(commands: Record<string, (env: NodeJS.ProcessEnv) => RunResult | void> = {}): Bin {
+  return (argv, opts) => {
+    if (argv[1] !== '-c') throw new Error(`모르는 bash 호출: ${argv.join(' ')}`)
+    const command = argv[2] ?? ''
+    const known = commands[command]
+    if (known) return known({ ...process.env, ...opts.env }) ?? result(0)
+    const echo = /^echo (.*)$/.exec(command)
+    if (echo) return result(0, `${echo[1]}\n`)
+    const exit = /^exit (\d+)$/.exec(command)
+    if (exit) return result(Number(exit[1]))
+    if (command === 'true') return result(0)
+    throw new Error(`모르는 셸 명령: ${command}`)
+  }
+}
+
+function hookExec(hooks: Record<string, HookFake>): HookExec {
+  return async (argv, opts) => {
+    const file = basename(argv.at(-1) ?? '')
+    const fake = hooks[file]
+    if (!fake) throw new Error(`가짜가 없는 핸들러: ${argv.join(' ')}`)
+    const done = fake(opts.input, opts.env)
+    return { code: done.code, stdout: done.stdout ?? '', stderr: done.stderr ?? '' }
+  }
+}
+
+export async function callIn(action: () => Promise<number> | number, env: NodeJS.ProcessEnv, bins: Bins = {}, opts: CallOptions = {}): Promise<Done> {
+  const wrapped = () => withHookExec(hookExec(opts.hooks ?? {}), () => withRunInherit(inherit, action))
+  const r = await inProcess(wrapped, { env: overlayEnv(env), cwd: opts.cwd, runner: binRunner(bins) })
   if (r.spawned.length) throw new Error(`가짜가 없는 명령을 띄우려 했다: ${r.spawned.map((argv) => argv.join(' ')).join(' | ')}\n${r.stderr}`)
   return { code: r.code, stdout: r.stdout, stderr: r.stderr }
 }
 
-export function gateIn(argv: string[], env: NodeJS.ProcessEnv, bins: Bins = {}): Promise<Done> {
-  return callIn(() => runGate(argv), env, bins)
+export function gateIn(argv: string[], env: NodeJS.ProcessEnv, bins: Bins = {}, opts: CallOptions = {}): Promise<Done> {
+  return callIn(() => runGate(argv), env, bins, opts)
 }
 
-export function queueIn(argv: string[], env: NodeJS.ProcessEnv, bins: Bins = {}): Promise<Done> {
-  return callIn(() => serve(argv), env, bins)
+export function queueIn(argv: string[], env: NodeJS.ProcessEnv, bins: Bins = {}, opts: CallOptions = {}): Promise<Done> {
+  return callIn(() => serve(argv), env, bins, opts)
 }

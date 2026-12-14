@@ -221,12 +221,9 @@ skills/orch/scripts/pr/pr-reply.spec.ts
 skills/orch/scripts/queue/fb-small-checkers.spec.ts
 skills/orch/scripts/queue/finish-pr.spec.ts
 skills/orch/scripts/queue/merge-queue-overlap.spec.ts
-skills/orch/scripts/queue/merge-queue-runner.spec.ts
 skills/orch/scripts/queue/merge-queue.spec.ts
 skills/orch/scripts/queue/merge-with-finish.spec.ts
 skills/orch/scripts/queue/notify-conflicts.spec.ts
-skills/orch/scripts/queue/overlap-units.spec.ts
-skills/orch/scripts/queue/queue-migrations.spec.ts
 skills/orch/scripts/queue/reserve-migration.spec.ts
 skills/orch/scripts/request/request.spec.ts
 skills/orch/scripts/routing/routing-recommend.spec.ts
