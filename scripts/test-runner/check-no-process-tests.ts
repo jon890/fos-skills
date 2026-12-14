@@ -78,13 +78,14 @@ export function importsOf(source: string): Import[] {
   return out
 }
 
-// 파일이 스스로 띄우는 까닭. 없으면 빈 목록이다
-export function directReasons(source: string): string[] {
+// 파일이 스스로 띄우는 까닭. 없으면 빈 목록이다. path(저장소 상대 경로)를 주면 `./proc.ts` 같은 상대 경로를 그 파일 자리에서 푼다
+export function directReasons(source: string, path = ''): string[] {
   const reasons = new Set<string>()
   const childProcess = /^(?:node:)?child_process$/
   for (const { clause, from } of importsOf(source)) {
     if (childProcess.test(from) && (clause === null || valueNames(clause).length > 0)) reasons.add('node:child_process')
-    if (/(?:^|\/)lib\/proc\.ts$/.test(from) && clause !== null) {
+    const target = path && /^\.\.?\//.test(from) ? posix.normalize(posix.join(posix.dirname(path), from)) : from
+    if (/(?:^|\/)lib\/proc\.ts$/.test(target) && clause !== null) {
       for (const name of valueNames(clause)) if (ALWAYS_SPAWNS.has(name)) reasons.add(`proc.ts ${name}`)
     }
   }
@@ -101,7 +102,7 @@ export function localImports(path: string, source: string): string[] {
 // 테스트 파일과 도우미 가운데 띄우는 것. 도우미를 import 하면 그 도우미가 띄울 때 띄운다고 본다
 export function findSpawning(files: SourceFile[]): Spawning {
   const scanned = files.filter((f) => isTestFile(f.path) || isHelper(f.path))
-  const direct = new Map(scanned.map((f) => [f.path, directReasons(f.source)]))
+  const direct = new Map(scanned.map((f) => [f.path, directReasons(f.source, f.path)]))
   const deps = new Map(scanned.map((f) => [f.path, localImports(f.path, f.source).filter((dep) => isHelper(dep) && direct.has(dep))]))
   // 띄우는 도우미 집합을 더 늘지 않을 때까지 넓힌다. 도우미끼리 서로 import 해도 끝난다
   const spawning = new Set([...direct].filter(([path, reasons]) => isHelper(path) && reasons.length > 0).map(([path]) => path))

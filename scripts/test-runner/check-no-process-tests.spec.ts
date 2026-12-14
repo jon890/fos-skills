@@ -42,6 +42,12 @@ describe('직접 띄우는지', () => {
     assert.deepEqual(directReasons("import { run, runAsync } from '../lib/proc.ts'"), [])
     assert.deepEqual(directReasons("import type { runGroup } from '../lib/proc.ts'"), [])
   })
+
+  test('lib 폴더 안의 테스트가 ./proc.ts, ../proc.ts 로 import 해도 파일 자리에서 풀어 센다', () => {
+    assert.deepEqual(directReasons("import { runProcess } from './proc.ts'", 'skills/orch/scripts/lib/new.spec.ts'), ['proc.ts runProcess'])
+    assert.deepEqual(directReasons("import { runGroup } from '../proc.ts'", 'skills/orch/scripts/lib/github/gh-tick.spec.ts'), ['proc.ts runGroup'])
+    assert.deepEqual(directReasons("import { runProcess } from './proc.ts'", 'skills/orch/scripts/queue/a.spec.ts'), [])
+  })
 })
 
 describe('도우미를 거쳐 띄우는지', () => {

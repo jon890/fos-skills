@@ -225,6 +225,8 @@ skills/orch/scripts/lib/distribution/relay-tick.spec.ts
 skills/orch/scripts/lib/git.spec.ts
 skills/orch/scripts/lib/github/gh-budget.spec.ts
 skills/orch/scripts/lib/github/gh-open-prs.spec.ts
+skills/orch/scripts/lib/github/gh-tick.spec.ts
+skills/orch/scripts/lib/github/github-contract.spec.ts
 skills/orch/scripts/lib/github/github-port.spec.ts
 skills/orch/scripts/lib/guard/guard.spec.ts
 skills/orch/scripts/lib/launch/commit-check.spec.ts
