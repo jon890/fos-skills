@@ -53,7 +53,8 @@ options:
 
 const ENTRY: Entry = { prog: 'survey_system.ts', usage: USAGE, help: HELP, spec: { options: [{ name: 'trash-json-out', value: true }], positionals: [] } }
 
-const HOME = expanduser('~')
+// 홈은 부를 때 읽는다. 테스트가 main 을 같은 프로세스에서 HOME 을 바꿔 가며 부른다
+const home = (): string => expanduser('~')
 const DU_TIMEOUT = 600
 
 // 명령을 돌려 표준 출력을 문자열로 돌려준다. 없거나 실패하거나 시간이 넘으면 null. mergeStderr 면 표준 오류도 합친다
@@ -180,7 +181,7 @@ export function groupByTool(rows: [string, string, string][]): Map<string, strin
 
 // mise 가 도구를 설치하는 데이터 디렉터리. MISE_DATA_DIR 이 있으면 그것, 없으면 ~/.local/share/mise
 export function miseDataDir(environ: Record<string, string | undefined> = process.env): string {
-  return environ.MISE_DATA_DIR || osJoin(osJoin(osJoin(HOME, '.local'), 'share'), 'mise')
+  return environ.MISE_DATA_DIR || osJoin(osJoin(osJoin(home(), '.local'), 'share'), 'mise')
 }
 
 // 같은 installs/<도구>/ 안에서 각 후보 버전 경로로 풀리는 심볼릭 링크(`24.15`, `lts` 등)를 {버전 경로: [링크 경로]} 로 읽는다
@@ -301,11 +302,11 @@ function surveyRss(): void {
 function surveyBigDirs(): void {
   section('큰 디렉터리')
   write(1, '-- ~ (상위 15)\n')
-  duTop(HOME, 15)
+  duTop(home(), 15)
   write(1, '-- ~/Library/Caches (상위 10)\n')
-  duTop(osJoin(HOME, 'Library/Caches'), 10)
+  duTop(osJoin(home(), 'Library/Caches'), 10)
   write(1, '-- ~/Library/Application Support (상위 10)\n')
-  duTop(osJoin(HOME, 'Library/Application Support'), 10)
+  duTop(osJoin(home(), 'Library/Application Support'), 10)
 }
 
 export function canMoveApp(ownerUid: number, currentUid: number | undefined, parentWritable: boolean): boolean {
@@ -351,24 +352,24 @@ function surveyApplications(): void {
 
 function surveyToolCaches(): void {
   section('도구 캐시')
-  sizeOf(osJoin(HOME, '.npm'))
-  sizeOf(osJoin(HOME, '.npm/_npx'))
+  sizeOf(osJoin(home(), '.npm'))
+  sizeOf(osJoin(home(), '.npm/_npx'))
   if (which('pnpm')) sizeOf(pyStrip(run(['pnpm', 'store', 'path']) || ''))
-  sizeOf(osJoin(HOME, '.gradle'))
-  sizeOf(osJoin(HOME, '.m2'))
-  sizeOf(osJoin(HOME, '.cache/uv'))
-  sizeOf(osJoin(HOME, '.cache/fos-skills/node-compile-cache'))
-  sizeOf(osJoin(HOME, '.bun/install/cache'))
+  sizeOf(osJoin(home(), '.gradle'))
+  sizeOf(osJoin(home(), '.m2'))
+  sizeOf(osJoin(home(), '.cache/uv'))
+  sizeOf(osJoin(home(), '.cache/fos-skills/node-compile-cache'))
+  sizeOf(osJoin(home(), '.bun/install/cache'))
   if (which('pip3')) sizeOf(pyStrip(run(['pip3', 'cache', 'dir']) || ''))
   if (which('brew')) sizeOf(pyStrip(run(['brew', '--cache']) || ''))
-  sizeOf(osJoin(HOME, '.cache/huggingface'))
-  const caches = osJoin(HOME, 'Library/Caches')
+  sizeOf(osJoin(home(), '.cache/huggingface'))
+  const caches = osJoin(home(), 'Library/Caches')
   if (isDir(caches)) for (const name of readdirSync(caches).sort(pyStrCompare)) if (name.startsWith('ms-playwright')) sizeOf(osJoin(caches, name))
 }
 
 function surveyUpdaters(): void {
   section('업데이트 캐시 (*-updater, *.ShipIt)')
-  const caches = osJoin(HOME, 'Library/Caches')
+  const caches = osJoin(home(), 'Library/Caches')
   let names: string[]
   try {
     names = readdirSync(caches).filter(isUpdaterDir).sort(pyStrCompare)
@@ -458,7 +459,7 @@ function surveyMisePrune(): void {
 
 function surveyDotCache(): void {
   section('~/.cache 하위 (큰 것)')
-  const root = osJoin(HOME, '.cache')
+  const root = osJoin(home(), '.cache')
   if (!isDir(root)) {
     write(1, '해당 디렉터리 없음\n')
     return
@@ -509,7 +510,7 @@ export function trashItems(trash: string, names: string[], sizesKb: Map<string, 
 
 // 휴지통 크기 아래에 맨 위 항목 수와 orch 사본 폴더마다 크기, 마지막 수정 시각을 보인다. jsonOut 이 있으면 맨 위 항목 목록을 그 파일에 쓴다
 function surveyTrash(jsonOut?: string): void {
-  const trash = osJoin(HOME, '.Trash')
+  const trash = osJoin(home(), '.Trash')
   if (!isDir(trash)) {
     write(1, '~/.Trash 없음\n')
     return

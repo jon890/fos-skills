@@ -19,7 +19,7 @@
 
 import { statfsSync } from 'node:fs'
 import { readArgs, type Entry } from './cli.ts'
-import { isMain, runText, sleep, write } from './io.ts'
+import { clock as hostClock, isMain, runText, sleep, write } from './io.ts'
 import { expanduser, osJoin, parsePyFloat, parsePyInt, pyFixed, pyPath } from './pylike.ts'
 import { pySplitLines } from './kit/py.ts'
 import { splitWhitespace } from './pylike.ts'
@@ -147,7 +147,7 @@ const line = (label: string, diskFile: number, used: number, free: number) =>
 
 // gap 이 기준값 이하가 되거나 횟수와 시간 상한에 닿을 때까지 trim 한다. [시도 횟수, 마지막 측정] 을 낸다
 export function trimUntilDone(trimFn: () => number, measureFn: () => Measure, threshold: number, maxAttempts: number, interval: number, maxSeconds: number, deps: Deps = {}): [number, Measure] {
-  const clock = deps.clock ?? (() => performance.now() / 1000)
+  const clock = deps.clock ?? hostClock
   const doSleep = deps.sleep ?? sleep
   const out = deps.out ?? ((text: string) => write(1, `${text}\n`))
   const start = clock()
