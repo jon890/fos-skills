@@ -19,6 +19,36 @@ const REPO = fileURLToPath(new URL('../../../../', import.meta.url))
 const ORCH_TESTS = join(REPO, 'skills/orch/tests')
 const entry = (bundle: string) => join(bundle, 'skills/orch/scripts/loop/orch-loop.ts')
 
+// 테스트 프로세스가 t.after 없이 끝나도(실행기의 시간 초과, KILL) 장면의 프로세스를 남기지 않는 감시 프로세스.
+// 루프와 넘겨받은 루프는 분리해 띄워(detached) 테스트 프로세스와 함께 죽지 않는다. 테스트 프로세스가 사라지면
+// 명령줄에 root 가 든 프로세스를 모두 KILL 하고 root 를 지운다(TESTKIT_KEEP=1 이면 남긴다). root 가 먼저 사라지면(정상 정리) 그냥 끝난다
+const GUARD = `
+const { spawnSync } = require('node:child_process')
+const { existsSync, rmSync } = require('node:fs')
+const [owner, root] = process.argv.slice(1)
+const sweep = () => {
+  for (const line of spawnSync('/bin/ps', ['-Ao', 'pid=,command='], { encoding: 'utf8' }).stdout.split('\\n')) {
+    const pid = Number(/^\\s*(\\d+)/.exec(line)?.[1])
+    if (pid > 0 && pid !== process.pid && line.includes(root)) { try { process.kill(pid, 'SIGKILL') } catch {} }
+  }
+}
+setInterval(() => {
+  if (!existsSync(root)) process.exit(0)
+  try { process.kill(Number(owner), 0) } catch {
+    sweep()
+    // TESTKIT_KEEP=1 이면 testkit 처럼 폴더를 남긴다(modules/testkit/temp.ts). 프로세스만 끈다
+    if (process.env.TESTKIT_KEEP !== '1') rmSync(root, { recursive: true, force: true })
+    process.exit(0)
+  }
+}, 1000)
+`
+
+function guard(root: string): ChildProcess {
+  const child = spawn(process.execPath, ['-e', GUARD, String(process.pid), root], { detached: true, stdio: 'ignore' })
+  child.unref()
+  return child
+}
+
 async function scene(t: TestContext) {
   const root = tempDir('loop-handover-')
   const repo = join(root, 'repo')
@@ -83,16 +113,26 @@ async function scene(t: TestContext) {
       await sleep(50)
     }
   }
+  // 이 장면이 띄운 프로세스 전부(루프, 넘겨받은 루프, 틱 자식과 그 그룹). 명령줄에 장면의 임시 폴더가 들어 있다.
+  // 틱 자식은 루프와 다른 프로세스 그룹이라, 루프를 KILL 로 끝내면 틱이 부모 PID 1 로 남는다(2026-12-14 22시간 남은 일)
+  const sentinel = guard(root)
+  const owned = () => spawnSync('ps', ['-Ao', 'pid=,command='], { encoding: 'utf8' }).stdout.split('\n')
+    .filter(line => line.includes(root)).map(line => Number(/^\s*(\d+)/.exec(line)?.[1]))
+    .filter(pid => pid > 0 && pid !== sentinel.pid)
   t.after(async () => {
+    // 루프에 먼저 TERM 을 보내 틱 자식을 스스로 끝내게 하고, 유예 뒤 남은 것을 모두 KILL 한다
     for (const row of foregrounds()) {
       const pid = Number(/^\s*(\d+)/.exec(row)?.[1])
       if (pid > 0) { try { process.kill(pid, 'SIGTERM') } catch { /* 끝났다 */ } }
     }
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
     const until = Date.now() + 7000
-    while (foregrounds().length && Date.now() < until) await sleep(100)
-    for (const row of foregrounds()) { try { process.kill(Number(/^\s*(\d+)/.exec(row)?.[1]), 'SIGKILL') } catch { /* 끝났다 */ } }
+    while (owned().length && Date.now() < until) await sleep(100)
+    for (const pid of owned()) { try { process.kill(pid, 'SIGKILL') } catch { /* 끝났다 */ } }
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    while (owned().length && Date.now() < until + 3000) await sleep(100)
+    assert.deepEqual(owned(), [], '장면이 띄운 프로세스가 남았다')
+    // 감시 프로세스는 끄지 않는다. 파일 끝에 root 가 지워지면 스스로 끝나고, 그 전에 테스트 프로세스가 죽으면 root 를 지운다
   })
   const start = async () => {
     const child = spawn(process.execPath, [entry(bundles[0]), '--repo', repo, '--run', 'r1', '--foreground'], { env, stdio: ['ignore', 'ignore', 'pipe'] })
