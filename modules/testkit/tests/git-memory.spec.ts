@@ -23,7 +23,7 @@ describe('git 메모리 가짜의 계약', () => {
         continue
       }
       if ('rm' in step) {
-        rmSync(join(root, step.rm))
+        rmSync(join(root, step.rm), { recursive: true })
         continue
       }
       const done = fake.run(expandArgs(step.git, root), { cwd: join(root, step.cwd) })
@@ -33,7 +33,7 @@ describe('git 메모리 가짜의 계약', () => {
   })
 
   test('계약 기록은 가짜가 지원하는 명령을 모두 한 번 이상 부른다', () => {
-    const called = new Set(CONTRACT.steps.flatMap((step) => ('git' in step ? [step.git[0] === '-c' ? step.git[2] : step.git[0]] : [])))
+    const called = new Set(CONTRACT.steps.flatMap((step) => ('git' in step ? [step.git[0] === '-c' || step.git[0] === '-C' ? step.git[2] : step.git[0]] : [])))
     assert.deepEqual(
       SUPPORTED_COMMANDS.filter((name) => !called.has(name)),
       [],

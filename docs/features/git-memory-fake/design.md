@@ -23,29 +23,36 @@ GitHub 는 포트와 메모리 모델로 바꿨다([ADR-046](../../adr/046-githu
 
 `modules/testkit/git-memory.ts` 의 `MemoryGit` 이다. `run(args, { cwd })` 가 git 뒤의 인자를 받아 `{ code, stdout, stderr }` 를 낸다.
 
-- 커밋, 참조, 원격, 워크트리 목록, 색인은 메모리에 둔다. 커밋 id 는 꼴만 실제와 같다.
+- 커밋, 참조, 원격, 워크트리 목록, 색인, 저장소 설정(upstream 같은 것), 워크트리마다의 HEAD reflog 는 메모리에 둔다. 커밋 id 는 꼴만 실제와 같고, 트리 id(`<rev>^{tree}`)는 실제 git 과 같은 값이다.
 - 작업 파일은 디스크의 실제 파일이다. `status` 와 `add` 는 디스크를 읽고, `worktree add` 는 커밋의 파일을 디스크에 쓴다. 테스트가 `writeFileSync` 로 만든 변경을 그대로 본다.
 - 디스크에는 `.git/info/exclude`(bare 면 `info/exclude`)와 연결 워크트리의 `.git` 파일만 만든다. 경로를 realpath 로 읽거나 exclude 에 쓰는 코드가 그대로 돈다.
 - 원격 주소는 `route(주소, bare 폴더)` 로 가짜 안의 bare 저장소로 연결한다. 예전 테스트의 가짜 ssh(`GIT_SSH_COMMAND`)가 하던 일이다.
 - 지원하지 않는 명령이나 옵션은 종료 코드 129 와 `git-memory: 지원하지 않는다` 로 끝난다. 조용히 다른 답을 내지 않는다.
 
-지원하는 명령은 넘기기와 중계 흐름이 부르는 꼴부터 넣었다. 목록의 원본은 그 파일의 `COMMANDS` 표다.
+지원하는 명령은 넘기기와 중계 흐름, 정리 도구(cleanup sweep, remove-worktree)가 부르는 꼴이다. 목록의 원본은 그 파일의 `COMMANDS` 표다.
+없는 폴더에서 부르면(`-C` 포함) 실제 git 처럼 128 로 끝난다.
 
 | 명령 | 지원하는 꼴 |
 | --- | --- |
 | `init` | `-q`, `--bare`, `-b <이름>`, 폴더 |
 | `remote` | `add`, `get-url`, `set-url` |
-| `rev-parse` | `--verify --quiet <rev>`, `--short`, `--show-toplevel`, `--is-inside-work-tree`, `--git-dir`, `--git-common-dir`, `--git-path`, `--path-format=absolute`, `--abbrev-ref HEAD`, `<rev>` |
+| `rev-parse` | `--verify --quiet <rev>`, `--short`, `--show-toplevel`, `--is-inside-work-tree`, `--git-dir`, `--git-common-dir`, `--git-path`, `--path-format=absolute`, `--abbrev-ref HEAD`, `<rev>`, `<rev>^{tree}` |
 | `commit` | `-q`, `-m`, `--allow-empty`, `--no-verify` |
-| `add`, `reset` | `add -A`, `reset -q` |
-| `branch` | `<이름> [<rev>]` |
+| `add`, `reset` | `add -A`, `add <경로>...`, `reset -q`, `reset -q --hard [<rev>]` |
+| `branch` | `<이름> [<rev>]`, `-q --track <이름> <rev>`, `--show-current`, `-D <이름>...`, `-m [<옛 이름>] <새 이름>`, `--unset-upstream [<이름>]`. 원격 추적 브랜치에서 만들면 그것을 따라간다 |
+| `checkout`, `merge` | `checkout -q --detach [<rev>]`, `checkout -q -b <이름> [<rev>]`, `checkout -q <브랜치나 rev>`, `merge -q [--no-ff \| --ff-only] [-m <메시지>] <rev>`(같은 파일을 양쪽이 바꾸면 다루지 않는다) |
+| `config` | `--get <열쇠>`, `--local`, `--type=bool`, `--worktree`(워크트리가 여럿이면 실제 git 처럼 거절), `<열쇠> <값>` |
+| `for-each-ref` | `--format=`(`%(refname)`, `%(refname:short)`, `%(upstream)`, `%(upstream:short)`, `%(upstream:track)`, `%(objectname)`, `%(symref)`, `%00`), `--contains <rev>`, 참조 앞부분 |
+| `rev-list`, `merge-base`, `cherry` | `rev-list [--count] <범위>`(`A..B`, `--not`, `--remotes`), `merge-base [--is-ancestor] <A> <B>`, `cherry <upstream> [<head>]`(같은 변경이면 `-`) |
+| `reflog`, `show-ref`, `symbolic-ref` | `reflog show --format=%gs HEAD`, `show-ref --verify --quiet <참조>`, `symbolic-ref --short <참조>` |
+| `clone`, `commit-tree` | `clone -q [-b <브랜치>] <원격> <폴더>`, `commit-tree <트리> -p <rev> -m <메시지>` |
 | `status` | `--porcelain` |
 | `diff` | `--cached` 의 `--name-only -z`, `-U0` 패치, `--diff-filter` |
-| `log` | `--format=`(`%s`, `%B`, `%H`, `%h`, `%P`), `-1`, `--name-only -z`, `-p -U0`, `--not`, `--remotes=<원격>`, `A..B` |
+| `log` | `--format=`(`%s`, `%B`, `%H`, `%h`, `%P`), `-1`, `--name-only -z`, `-p -U0`, `--not`, `--remotes[=<원격>]`, `-F --grep=<글>`, `A..B` |
 | `show`, `cat-file` | `show <rev>:<경로>`, `cat-file -e <rev>^{commit}` |
 | `check-ignore` | `-q [--no-index] <경로>`. `.gitignore` 와 `info/exclude` 의 `*` 와 끝 `/` 만 읽는다 |
-| `ls-remote`, `push`, `fetch` | `ls-remote <원격> <참조>`, `push -q <원격> <src>[:<dst>]`(앞서간 원격은 거절), `fetch -q <원격> <브랜치나 커밋>`(FETCH_HEAD 와 원격 추적 브랜치) |
-| `worktree` | `add -q [-b <브랜치>] <폴더> [<rev>]`, `list --porcelain`, `remove [--force] <폴더>` |
+| `ls-remote`, `push`, `fetch` | `ls-remote [--heads] <원격> [<참조>]`, `push -q [-u] [--force-with-lease=<참조>:<값>] <원격> <src>[:<dst>]`(앞서간 원격은 거절), 인자 없는 `push -q`(upstream 으로), `push -q <원격> --delete <브랜치>...`와 `:<브랜치>`, `fetch -q [--prune] <원격> [<브랜치나 커밋>[:<로컬 브랜치>]]`(FETCH_HEAD 와 원격 추적 브랜치) |
+| `worktree` | `add -q [-b <브랜치> \| --detach] [--no-track] <폴더> [<rev>]`, `list [--porcelain [-z]]`(사라진 폴더는 prunable), `remove [--force] <폴더>`, `prune [-v] [-n]` |
 
 ## 계약
 
@@ -64,4 +71,5 @@ GitHub 는 포트와 메모리 모델로 바꿨다([ADR-046](../../adr/046-githu
 
 ## 남은 일
 
-다른 묶음이 이 가짜를 쓰려면 그 흐름이 부르는 명령을 표와 계약에 더한다. 지금 `modules/testkit/git.ts` 를 쓰는 테스트(정리, 머지 큐)는 `clone`, `merge-tree` 같은 명령이 더 필요할 것이다.
+다른 묶음이 이 가짜를 쓰려면 그 흐름이 부르는 명령을 표와 계약에 더한다. 정리 도구 테스트(`tests/fixtures/cleanup-sweep.ts`, `remove-worktree.spec.ts`)는 이 가짜로 옮겼다.
+지금 `modules/testkit/git.ts` 를 쓰는 머지 큐 테스트는 `merge-tree` 같은 명령이 더 필요할 것이다.

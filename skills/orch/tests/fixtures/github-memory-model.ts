@@ -513,3 +513,9 @@ function reviewPage(stored: MemoryReviews, request: ReviewPageRequest): Record<s
   }
   return page
 }
+
+// 포트 호출 한 줄. 글자와 숫자는 그대로, 객체는 JSON 이다. 테스트가 FAKE_LOG 에서 gh 명령줄 대신 이 줄을 본다
+export function portCallLine(call: { method: string; args: unknown[] }): string {
+  const parts = call.args.filter((arg) => arg !== undefined).map((arg) => typeof arg === 'string' || typeof arg === 'number' ? String(arg) : JSON.stringify(arg))
+  return [call.method, ...parts].join(' ')
+}

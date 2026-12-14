@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT } from '../hooks/register.js'
+import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, WRAPUP_PROMPT } from '../hooks/register.js'
 
 const BOARD = JSON.stringify({
   updatedAt: '2026-10-22T10:00:00+09:00',
@@ -322,6 +322,16 @@ test('새로 읽기 버튼은 없고 오늘 시작, 정할 것 묻기, 오늘 �
   await ui.unmount()
 })
 
+// start 는 .orch/config.json 을 두지 않아 루프 설정이 없는 저장소의 창이다
+test('루프 설정이 없는 저장소의 창에도 세션 끝내기 버튼이 오늘 마무리 바로 뒤에 보인다', async ($, on) => {
+  await start($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const shortcuts = await ui.find({ type: 'Box', key: 'shortcuts' })
+  const buttons = (shortcuts.children as Drawn[])[1].children as Drawn[]
+  expect(buttons.map((button) => button.props.label).slice(0, 4)).toEqual(['오늘 시작', '정할 것 묻기', '오늘 마무리', '세션 끝내기'])
+  await ui.unmount()
+})
+
 test('완료 칸은 기본으로 접혀 있고, 누르면 펴지고, 펴진 칸의 맨 위 줄을 누르면 접힌다', async ($, on) => {
   await start(
     $,
@@ -356,6 +366,7 @@ for (const [key, hotkey, prompt] of [
   ['start-today', 's', START_PROMPT],
   ['ask-decisions', 'q', DECIDE_PROMPT],
   ['wrap-up-night', 'n', NIGHT_PROMPT],
+  ['end-session', 'e', WRAPUP_PROMPT],
 ] as const) {
   test(key + ' 버튼은 보내지 않고 입력란에 요청문을 채운다', async ($, on) => {
     const filled = []
@@ -549,7 +560,7 @@ for (const [name, boardAt, liveAt] of [
     expect(shortcuts.props.borderStyle).toBe('round')
     expect(await ui.find({ type: 'Text', text: /^단축키$/ })).toBeTruthy()
     const buttons = (shortcuts.children as Drawn[])[1].children as Drawn[]
-    expect(buttons.map((button) => button.props.hotkey)).toEqual(['s', 'q', 'n', 'a'])
+    expect(buttons.map((button) => button.props.hotkey)).toEqual(['s', 'q', 'n', 'e', 'a'])
     await ui.unmount()
   })
 }

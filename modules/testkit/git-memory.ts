@@ -23,10 +23,23 @@ export type GitCall = { cwd?: string; env?: Record<string, string | undefined> }
 type Tree = Record<string, string>
 type Commit = { sha: string; parents: string[]; tree: Tree; message: string }
 type Head = { branch: string } | { detached: string }
-type Worktree = { dir: string; head: Head; index: Tree; fetchHead?: string }
-type Repo = { dir: string; common: string; bare: boolean; objects: Set<string>; refs: Map<string, string>; remotes: Map<string, string>; worktrees: Worktree[] }
+// reflog 는 HEAD 의 기록(%gs)이고 오래된 것부터 둔다
+type Worktree = { dir: string; head: Head; index: Tree; fetchHead?: string; reflog: string[] }
+// config 는 저장소 설정(열쇠는 소문자 섹션과 이름, 가운데 부분은 그대로), symrefs 는 기호 참조(refs/remotes/origin/HEAD 같은 것)다
+type Repo = {
+  dir: string
+  common: string
+  bare: boolean
+  objects: Set<string>
+  refs: Map<string, string>
+  symrefs: Map<string, string>
+  remotes: Map<string, string>
+  config: Map<string, string>
+  worktrees: Worktree[]
+}
 
 const NOT_REPO = 'fatal: not a git repository (or any of the parent directories): .git\n'
+const PRUNABLE = 'gitdir file points to non-existent location'
 
 const ok = (stdout = '', stderr = ''): GitResult => ({ code: 0, stdout, stderr, timedOut: false })
 const fail = (code: number, stderr: string, stdout = ''): GitResult => ({ code, stdout, stderr, timedOut: false })
@@ -80,6 +93,8 @@ export class MemoryGit {
       const [flag, value] = rest.splice(0, 2)
       if (flag === '-C') cwd = realish(isAbsolute(value) ? value : join(cwd, value))
     }
+    // 없는 폴더에서는 실제 git 처럼 들어가지 못한다
+    if (!existsSync(cwd)) return fail(128, `fatal: cannot change to '${cwd}': No such file or directory\n`)
     try {
       const handler = COMMANDS[rest[0] as keyof typeof COMMANDS]
       if (!handler) return unsupported(args)
@@ -277,12 +292,27 @@ export class MemoryGit {
     const dir = realish(rest[0] ? (isAbsolute(rest[0]) ? rest[0] : join(cwd, rest[0])) : cwd)
     if (this.repoAt(dir)) return ok()
     const common = bare ? dir : join(dir, '.git')
-    mkdirSync(join(common, 'info'), { recursive: true })
-    const repo: Repo = { dir, common: realish(common), bare, objects: new Set(), refs: new Map(), remotes: new Map(), worktrees: [] }
-    if (bare) repo.refs.set('HEAD', `refs/heads/${initial}`)
-    else repo.worktrees.push({ dir, head: { branch: initial }, index: {} })
-    this.repos.push(repo)
+    this.newRepo(dir, common, bare, initial)
     return ok()
+  }
+
+  private newRepo(dir: string, common: string, bare: boolean, initial: string): Repo {
+    mkdirSync(join(common, 'info'), { recursive: true })
+    const repo: Repo = {
+      dir,
+      common: realish(common),
+      bare,
+      objects: new Set(),
+      refs: new Map(),
+      symrefs: new Map(),
+      remotes: new Map(),
+      config: new Map([['core.bare', String(bare)]]),
+      worktrees: [],
+    }
+    if (bare) repo.refs.set('HEAD', `refs/heads/${initial}`)
+    else repo.worktrees.push({ dir, head: { branch: initial }, index: {}, reflog: [] })
+    this.repos.push(repo)
+    return repo
   }
 
   cmdRemote(args: string[], cwd: string, all: string[]): GitResult {
@@ -307,7 +337,7 @@ export class MemoryGit {
   cmdRevParse(args: string[], cwd: string, all: string[]): GitResult {
     const absolute = args.includes('--path-format=absolute')
     const rest = args.filter((a) => a !== '--path-format=absolute')
-    if (rest[0] === '--verify') {
+    if (rest[0] === '--verify' || (rest[0] === '-q' && rest[1] === '--verify')) {
       const quiet = rest.includes('--quiet') || rest.includes('-q')
       const revs = rest.filter((a) => !a.startsWith('-'))
       if (revs.length !== 1) return unsupported(all)
@@ -343,6 +373,7 @@ export class MemoryGit {
     if (rest.length === 2 && rest[0] === '--abbrev-ref' && rest[1] === 'HEAD') {
       return ok(`${tree && 'branch' in tree.head ? tree.head.branch : 'HEAD'}\n`)
     }
+    if (rest.length === 1 && rest[0].endsWith('^{tree}')) return ok(`${this.treeId(this.treeOf(this.mustResolve(repo, tree, rest[0].slice(0, -'^{tree}'.length))))}\n`)
     if (rest.length === 1 && !rest[0].startsWith('-')) return ok(`${this.mustResolve(repo, tree, rest[0])}\n`)
     return unsupported(all)
   }
@@ -372,31 +403,190 @@ export class MemoryGit {
     }
     const sha = this.newCommit(parent ? [parent] : [], tree.index, message.endsWith('\n') ? message : `${message}\n`)
     repo.objects.add(sha)
-    if ('branch' in tree.head) repo.refs.set(`refs/heads/${tree.head.branch}`, sha)
-    else tree.head = { detached: sha }
+    this.moveHead(repo, tree, sha)
+    tree.reflog.push(`commit${parent ? '' : ' (initial)'}: ${message.split('\n')[0]}`)
     return ok()
   }
 
   cmdAdd(args: string[], cwd: string, all: string[]): GitResult {
-    if (args.length !== 1 || (args[0] !== '-A' && args[0] !== '--all')) return unsupported(all)
+    if (args.length === 0) return unsupported(all)
     const { repo, tree } = this.worktreeOf(cwd)
-    tree.index = this.disk(repo, tree).files
+    const files = this.disk(repo, tree).files
+    if (args.length === 1 && (args[0] === '-A' || args[0] === '--all')) {
+      tree.index = files
+      return ok()
+    }
+    if (args.some((a) => a.startsWith('-'))) return unsupported(all)
+    // 경로마다 디스크의 내용을 색인에 넣는다. 디스크에 없으면 색인에서 뺀다
+    for (const arg of args) {
+      const rel = relative(tree.dir, realish(isAbsolute(arg) ? arg : join(cwd, arg)))
+        .split(sep)
+        .join('/')
+      if (rel in files) tree.index[rel] = files[rel]
+      else if (rel in tree.index) delete tree.index[rel]
+      else return fail(128, `fatal: pathspec '${arg}' did not match any files\n`)
+    }
     return ok()
   }
 
   cmdReset(args: string[], cwd: string, all: string[]): GitResult {
-    if (args.some((a) => a !== '-q' && a !== '--quiet')) return unsupported(all)
+    const rest = args.filter((a) => a !== '-q' && a !== '--quiet')
     const { repo, tree } = this.worktreeOf(cwd)
-    tree.index = { ...this.treeOf(this.headSha(repo, tree)) }
+    if (rest.length === 0) {
+      tree.index = { ...this.treeOf(this.headSha(repo, tree)) }
+      return ok()
+    }
+    if (rest[0] !== '--hard' || rest.length > 2) return unsupported(all)
+    const rev = rest[1] ?? 'HEAD'
+    const sha = this.mustResolve(repo, tree, rev)
+    const next = this.treeOf(sha)
+    this.writeTree(tree.dir, this.disk(repo, tree).files, next)
+    this.moveHead(repo, tree, sha)
+    tree.index = { ...next }
+    tree.reflog.push(`reset: moving to ${rev}`)
     return ok()
   }
 
   cmdBranch(args: string[], cwd: string, all: string[]): GitResult {
-    if (args.length < 1 || args.length > 2 || args.some((a) => a.startsWith('-'))) return unsupported(all)
     const { repo, tree } = this.locate(cwd)
-    if (repo.refs.has(`refs/heads/${args[0]}`)) return fail(128, `fatal: a branch named '${args[0]}' already exists\n`)
-    repo.refs.set(`refs/heads/${args[0]}`, this.mustResolve(repo, tree, args[1] ?? 'HEAD'))
+    const rest = args.filter((a) => a !== '-q' && a !== '--quiet')
+    if (rest.length === 1 && rest[0] === '--show-current') return ok(tree && 'branch' in tree.head ? `${tree.head.branch}\n` : '')
+    if (rest[0] === '-D' || rest[0] === '--delete') {
+      if (rest[0] === '--delete' || rest.length < 2) return unsupported(all)
+      let out = ''
+      let err = ''
+      let code = 0
+      for (const name of rest.slice(1)) {
+        const sha = repo.refs.get(`refs/heads/${name}`)
+        const holder = repo.worktrees.find((t) => 'branch' in t.head && t.head.branch === name)
+        if (!sha) {
+          err += `error: branch '${name}' not found\n`
+          code = 1
+        } else if (holder) {
+          err += `error: cannot delete branch '${name}' used by worktree at '${holder.dir}'\n`
+          code = 1
+        } else {
+          repo.refs.delete(`refs/heads/${name}`)
+          this.dropBranchConfig(repo, name)
+          out += `Deleted branch ${name} (was ${sha.slice(0, 7)}).\n`
+        }
+      }
+      return { code, stdout: out, stderr: err, timedOut: false }
+    }
+    if (rest[0] === '-m') {
+      if (rest.length < 2 || rest.length > 3) return unsupported(all)
+      const [from, to] = rest.length === 3 ? [rest[1], rest[2]] : [tree && 'branch' in tree.head ? tree.head.branch : '', rest[1]]
+      const sha = repo.refs.get(`refs/heads/${from}`)
+      if (!sha) return fail(1, `error: refname refs/heads/${from} not found\nfatal: branch rename failed\n`)
+      if (from === to) return ok()
+      if (repo.refs.has(`refs/heads/${to}`)) return fail(128, `fatal: a branch named '${to}' already exists\n`)
+      repo.refs.delete(`refs/heads/${from}`)
+      repo.refs.set(`refs/heads/${to}`, sha)
+      for (const [key, value] of Array.from(repo.config)) {
+        if (!key.startsWith(`branch.${from}.`)) continue
+        repo.config.delete(key)
+        repo.config.set(`branch.${to}.${key.slice(`branch.${from}.`.length)}`, value)
+      }
+      for (const t of repo.worktrees) if ('branch' in t.head && t.head.branch === from) t.head = { branch: to }
+      return ok()
+    }
+    if (rest[0] === '--unset-upstream') {
+      if (rest.length > 2) return unsupported(all)
+      const name = rest[1] ?? (tree && 'branch' in tree.head ? tree.head.branch : '')
+      if (!repo.config.has(`branch.${name}.merge`)) return fail(128, `fatal: branch '${name}' has no upstream information\n`)
+      this.dropBranchConfig(repo, name)
+      return ok()
+    }
+    const track = rest[0] === '--track'
+    const plain = track ? rest.slice(1) : rest
+    if (plain.length < 1 || plain.length > 2 || plain.some((a) => a.startsWith('-'))) return unsupported(all)
+    if (repo.refs.has(`refs/heads/${plain[0]}`)) return fail(128, `fatal: a branch named '${plain[0]}' already exists\n`)
+    const start = plain[1] ?? 'HEAD'
+    repo.refs.set(`refs/heads/${plain[0]}`, this.mustResolve(repo, tree, start))
+    this.autoTrack(repo, plain[0], start)
     return ok()
+  }
+
+  // ---- 설정과 추적 브랜치 ----
+
+  // 원격 추적 브랜치에서 만든 브랜치는 그 브랜치를 따라간다(branch.autoSetupMerge 의 기본값)
+  private autoTrack(repo: Repo, branch: string, start: string): void {
+    const ref = [start, `refs/${start}`, `refs/remotes/${start}`].find((name) => name.startsWith('refs/remotes/') && repo.refs.has(name))
+    if (!ref) return
+    const [, , remote, ...rest] = ref.split('/')
+    repo.config.set(`branch.${branch}.remote`, remote)
+    repo.config.set(`branch.${branch}.merge`, `refs/heads/${rest.join('/')}`)
+  }
+
+  private dropBranchConfig(repo: Repo, branch: string): void {
+    for (const key of Array.from(repo.config.keys())) if (key.startsWith(`branch.${branch}.`)) repo.config.delete(key)
+  }
+
+  // 브랜치가 따라가는 원격 추적 참조. 설정이 없으면 null 이다
+  private upstreamOf(repo: Repo, branch: string): string | null {
+    const remote = repo.config.get(`branch.${branch}.remote`)
+    const merge = repo.config.get(`branch.${branch}.merge`)
+    if (!remote || !merge) return null
+    return remote === '.' ? merge : `refs/remotes/${remote}/${merge.replace(/^refs\/heads\//, '')}`
+  }
+
+  // 지금 워크트리의 HEAD 를 sha 로 옮긴다. 브랜치에 있으면 그 브랜치가 움직인다
+  private moveHead(repo: Repo, tree: Worktree, sha: string): void {
+    if ('branch' in tree.head) repo.refs.set(`refs/heads/${tree.head.branch}`, sha)
+    else tree.head = { detached: sha }
+  }
+
+  private configKey(key: string): string {
+    const parts = key.split('.')
+    if (parts.length < 2) return key.toLowerCase()
+    return [parts[0].toLowerCase(), ...parts.slice(1, -1), parts[parts.length - 1].toLowerCase()].join('.')
+  }
+
+  cmdConfig(args: string[], cwd: string, all: string[]): GitResult {
+    const { repo } = this.locate(cwd)
+    let get = false
+    let bool = false
+    let worktree = false
+    const plain: string[] = []
+    for (const a of args) {
+      if (a === '--get') get = true
+      else if (a === '--type=bool' || a === '--bool') bool = true
+      else if (a === '--worktree') worktree = true
+      else if (a === '--local') continue
+      else if (a.startsWith('-')) return unsupported(all)
+      else plain.push(a)
+    }
+    // worktreeConfig 를 켜지 않은 저장소에 워크트리가 여럿이면 --worktree 를 거절한다(실제 git 과 같다)
+    if (worktree && repo.worktrees.length > 1 && repo.config.get('extensions.worktreeconfig') !== 'true') {
+      return fail(
+        128,
+        'fatal: --worktree cannot be used with multiple working trees unless the config\nextension worktreeConfig is enabled. Please read "CONFIGURATION FILE"\nsection in "git help worktree" for details\n',
+      )
+    }
+    if (get || plain.length === 1) {
+      if (plain.length !== 1) return unsupported(all)
+      const value = repo.config.get(this.configKey(plain[0]))
+      if (value === undefined) return fail(1, '')
+      return ok(`${bool ? (['true', 'yes', 'on', '1'].includes(value.toLowerCase()) ? 'true' : 'false') : value}\n`)
+    }
+    if (plain.length !== 2) return unsupported(all)
+    repo.config.set(this.configKey(plain[0]), plain[1])
+    return ok()
+  }
+
+  cmdShowRef(args: string[], cwd: string, all: string[]): GitResult {
+    const rest = args.filter((a) => a !== '--quiet' && a !== '-q')
+    if (rest.length !== 2 || rest[0] !== '--verify' || !args.some((a) => a === '--quiet' || a === '-q')) return unsupported(all)
+    const { repo } = this.locate(cwd)
+    return repo.refs.has(rest[1]) ? ok() : fail(1, '')
+  }
+
+  cmdSymbolicRef(args: string[], cwd: string, all: string[]): GitResult {
+    if (args.length !== 2 || args[0] !== '--short') return unsupported(all)
+    const { repo } = this.locate(cwd)
+    const target = repo.symrefs.get(args[1])
+    if (!target) return fail(128, `fatal: ref ${args[1]} is not a symbolic ref\n`)
+    return ok(`${shortRef(target)}\n`)
   }
 
   // ---- status, diff ----
@@ -494,6 +684,8 @@ export class MemoryGit {
     const include: string[] = []
     const exclude: string[] = []
     let not = false
+    let grep: string | null = null
+    let fixed = false
     const passive = new Set(['-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--diff-merges=first-parent'])
     for (let i = 0; i < args.length; i++) {
       const a = args[i]
@@ -505,8 +697,10 @@ export class MemoryGit {
       else if (a === '-z') zero = true
       else if (a.startsWith('--diff-filter=')) filter = a.slice('--diff-filter='.length)
       else if (a === '--not') not = !not
-      else if (a.startsWith('--remotes=')) {
-        const prefix = `refs/remotes/${a.slice('--remotes='.length)}/`
+      else if (a === '-F' || a === '--fixed-strings') fixed = true
+      else if (a.startsWith('--grep=')) grep = a.slice('--grep='.length)
+      else if (a === '--remotes' || a.startsWith('--remotes=')) {
+        const prefix = a === '--remotes' ? 'refs/remotes/' : `refs/remotes/${a.slice('--remotes='.length)}/`
         const shas = [...repo.refs].filter(([name]) => name.startsWith(prefix)).map(([, sha]) => sha)
         ;(not ? exclude : include).push(...shas)
       } else if (passive.has(a)) continue
@@ -520,10 +714,8 @@ export class MemoryGit {
     if (format === null) return unsupported(all)
     if (include.length === 0) include.push(this.mustResolve(repo, tree, 'HEAD'))
     const hidden = this.reachable(repo, exclude)
-    const order = [...this.reachable(repo, include)].filter((sha) => !hidden.has(sha))
-    // 순번이 큰(나중에 만든) 커밋부터. 실제 git 의 기본 순서(커밋 시각 역순)와 같은 뜻이다
-    const rank = new Map([...this.commits.keys()].map((sha, i) => [sha, i]))
-    order.sort((x, y) => rank.get(y)! - rank.get(x)!)
+    const matches = (message: string) => grep === null || (fixed ? message.includes(grep) : new RegExp(grep).test(message))
+    const order = this.newestFirst([...this.reachable(repo, include)].filter((sha) => !hidden.has(sha) && matches(this.commit(sha).message)))
     let out = ''
     for (const sha of order.slice(0, limit)) {
       const c = this.commit(sha)
@@ -576,12 +768,13 @@ export class MemoryGit {
   // ---- 원격 ----
 
   cmdLsRemote(args: string[], cwd: string, all: string[]): GitResult {
-    const rest = args.filter((a) => a !== '-q' && a !== '--quiet')
+    const heads = args.includes('--heads')
+    const rest = args.filter((a) => a !== '-q' && a !== '--quiet' && a !== '--heads')
     if (rest.length < 1 || rest.some((a) => a.startsWith('-'))) return unsupported(all)
     const { repo } = this.locate(cwd)
     const { remote } = this.remoteRepo(repo, rest[0])
     const patterns = rest.slice(1)
-    const rows = [...remote.refs].filter(([name]) => name.startsWith('refs/') && (patterns.length === 0 || patterns.some((p) => name === p || name.endsWith(`/${p}`))))
+    const rows = [...remote.refs].filter(([name]) => name.startsWith(heads ? 'refs/heads/' : 'refs/') && (patterns.length === 0 || patterns.some((p) => name === p || name.endsWith(`/${p}`))))
     return ok(
       rows
         .sort(([x], [y]) => (x < y ? -1 : 1))
@@ -591,17 +784,69 @@ export class MemoryGit {
   }
 
   cmdPush(args: string[], cwd: string, all: string[]): GitResult {
-    const rest = args.filter((a) => a !== '-q' && a !== '--quiet')
-    if (rest.length !== 2 || rest.some((a) => a.startsWith('-'))) return unsupported(all)
+    let upstream = false
+    let remove = false
+    let force = false
+    // --force-with-lease=<참조>:<기대 값>. 원격의 그 참조가 기대 값과 다르면 거절한다
+    const lease: string[] = []
+    const rest: string[] = []
+    for (const a of args) {
+      if (a === '-q' || a === '--quiet') continue
+      else if (a === '-u' || a === '--set-upstream') upstream = true
+      else if (a === '-d' || a === '--delete') remove = true
+      else if (a === '-f' || a === '--force') force = true
+      else if (a.startsWith('--force-with-lease=')) lease.push(a.slice('--force-with-lease='.length))
+      else if (a.startsWith('-')) return unsupported(all)
+      else rest.push(a)
+    }
     const { repo, tree } = this.locate(cwd)
+    // 인자 없는 push 는 지금 브랜치를 따라가는 원격 브랜치로 보낸다
+    if (rest.length === 0 && !remove) {
+      const branch = tree && 'branch' in tree.head ? tree.head.branch : null
+      const remoteName = branch ? repo.config.get(`branch.${branch}.remote`) : undefined
+      const merge = branch ? repo.config.get(`branch.${branch}.merge`) : undefined
+      if (!branch) return fail(128, 'fatal: You are not currently on a branch.\n')
+      if (!remoteName || !merge)
+        return fail(
+          128,
+          `fatal: The current branch ${branch} has no upstream branch.\nTo push the current branch and set the remote as upstream, use\n\n    git push --set-upstream origin ${branch}\n\nTo have this happen automatically for branches without a tracking\nupstream, see 'push.autoSetupRemote' in 'git help config'.\n\n`,
+        )
+      rest.push(remoteName, `refs/heads/${branch}:${merge}`)
+    }
+    // :dst 는 그 원격 브랜치를 지운다
+    if (!remove && rest.length === 2 && rest[1].startsWith(':')) {
+      remove = true
+      rest[1] = rest[1].slice(1)
+    }
+    if (rest.length < 2 || (!remove && rest.length !== 2)) return unsupported(all)
     const { url, remote } = this.remoteRepo(repo, rest[0])
-    const [srcName, dstName] = rest[1].includes(':') ? rest[1].split(':') : [rest[1], rest[1]]
+    for (const item of lease) {
+      const [ref, expect] = item.split(':')
+      const name = ref.startsWith('refs/') ? ref : `refs/heads/${ref}`
+      if (expect !== undefined && (remote.refs.get(name) ?? '') !== (expect ? (this.resolveRev(repo, tree, expect) ?? expect) : '')) {
+        return fail(1, `To ${url}\n ! [rejected]        ${name.replace(/^refs\/heads\//, '')} (stale info)\nerror: failed to push some refs to '${url}'\n`)
+      }
+    }
+    if (remove) {
+      let err = ''
+      for (const name of rest.slice(1)) {
+        const dst = name.startsWith('refs/') ? name : `refs/heads/${name}`
+        if (!remote.refs.has(dst)) {
+          err += `error: unable to delete '${name}': remote ref does not exist\n`
+          continue
+        }
+        remote.refs.delete(dst)
+        if (dst.startsWith('refs/heads/')) repo.refs.delete(`refs/remotes/${rest[0]}/${dst.slice('refs/heads/'.length)}`)
+      }
+      return err ? fail(1, `${err}error: failed to push some refs to '${url}'\n`) : ok()
+    }
+    const [srcName, dstName] = rest[1].includes(':') ? rest[1].split(':') : [rest[1], rest[1] === 'HEAD' && tree && 'branch' in tree.head ? tree.head.branch : rest[1]]
     const src = this.resolveRev(repo, tree, srcName)
     if (!src) return fail(1, `error: src refspec ${srcName} does not match any\nerror: failed to push some refs to '${url}'\n`)
     const dst = dstName.startsWith('refs/') ? dstName : `refs/heads/${dstName}`
     const old = remote.refs.get(dst)
     const short = dst.replace(/^refs\/heads\//, '')
-    if (old && old !== src && !this.reachable(repo, [src]).has(old)) {
+    if (!force && old && old !== src && !this.reachable(repo, [src]).has(old)) {
       const why = repo.objects.has(old) ? 'non-fast-forward' : 'fetch first'
       const hint =
         why === 'fetch first'
@@ -615,19 +860,47 @@ export class MemoryGit {
     this.copyObjects(repo, remote, src)
     remote.refs.set(dst, src)
     if (dst.startsWith('refs/heads/')) repo.refs.set(`refs/remotes/${rest[0]}/${short}`, src)
+    // -u 는 보낸 로컬 브랜치가 그 원격 브랜치를 따라가게 한다
+    const local =
+      srcName === 'HEAD'
+        ? tree && 'branch' in tree.head
+          ? tree.head.branch
+          : null
+        : repo.refs.has(`refs/heads/${srcName.replace(/^refs\/heads\//, '')}`)
+          ? srcName.replace(/^refs\/heads\//, '')
+          : null
+    if (upstream && local && dst.startsWith('refs/heads/')) {
+      repo.config.set(`branch.${local}.remote`, rest[0])
+      repo.config.set(`branch.${local}.merge`, dst)
+    }
     return ok()
   }
 
   cmdFetch(args: string[], cwd: string, all: string[]): GitResult {
-    const rest = args.filter((a) => a !== '-q' && a !== '--quiet')
-    if (rest.length !== 2 || rest.some((a) => a.startsWith('-'))) return unsupported(all)
+    const prune = args.includes('--prune') || args.includes('-p')
+    const rest = args.filter((a) => a !== '-q' && a !== '--quiet' && a !== '--prune' && a !== '-p')
+    if (rest.length < 1 || rest.length > 2 || rest.some((a) => a.startsWith('-'))) return unsupported(all)
     const { repo, tree } = this.locate(cwd)
     const { remote } = this.remoteRepo(repo, rest[0])
-    const name = rest[1].startsWith('refs/') ? rest[1] : `refs/heads/${rest[1]}`
-    const sha = remote.refs.get(name) ?? (/^[0-9a-f]{40}$/.test(rest[1]) && remote.objects.has(rest[1]) ? rest[1] : undefined)
-    if (!sha) return fail(128, `fatal: couldn't find remote ref ${rest[1]}\n`)
+    if (rest.length === 1) {
+      // 원격의 모든 브랜치를 원격 추적 브랜치로 받는다. --prune 은 원격에 없는 추적 브랜치를 지운다
+      const prefix = `refs/remotes/${rest[0]}/`
+      for (const [name, sha] of remote.refs) {
+        if (!name.startsWith('refs/heads/')) continue
+        this.copyObjects(remote, repo, sha)
+        repo.refs.set(`${prefix}${name.slice('refs/heads/'.length)}`, sha)
+      }
+      if (prune) for (const name of Array.from(repo.refs.keys())) if (name.startsWith(prefix) && !remote.refs.has(`refs/heads/${name.slice(prefix.length)}`)) repo.refs.delete(name)
+      return ok()
+    }
+    const [srcSpec, dstSpec] = rest[1].includes(':') ? rest[1].split(':') : [rest[1], null]
+    const name = srcSpec.startsWith('refs/') ? srcSpec : `refs/heads/${srcSpec}`
+    const sha = remote.refs.get(name) ?? (/^[0-9a-f]{40}$/.test(srcSpec) && remote.objects.has(srcSpec) ? srcSpec : undefined)
+    if (!sha) return fail(128, `fatal: couldn't find remote ref ${srcSpec}\n`)
     this.copyObjects(remote, repo, sha)
     if (name.startsWith('refs/heads/') && remote.refs.has(name)) repo.refs.set(`refs/remotes/${rest[0]}/${name.slice('refs/heads/'.length)}`, sha)
+    // src:dst 는 받은 끝을 로컬 참조 dst 에 둔다
+    if (dstSpec) repo.refs.set(dstSpec.startsWith('refs/') ? dstSpec : `refs/heads/${dstSpec}`, sha)
     // FETCH_HEAD 는 워크트리마다 둔다. bare 저장소에서 부르면 첫 워크트리 칸이 없어 기억하지 않는다
     const target = tree ?? repo.worktrees[0]
     if (target) target.fetchHead = sha
@@ -636,28 +909,78 @@ export class MemoryGit {
 
   // ---- worktree ----
 
+  // 목록 순서. 주 워크트리가 먼저이고 연결 워크트리는 이름(.git/worktrees 아래 폴더 이름) 순이다(실제 git 과 같다)
+  private listed(repo: Repo): Worktree[] {
+    const main = repo.bare ? [] : repo.worktrees.slice(0, 1)
+    const linked = repo.worktrees.slice(main.length).sort((x, y) => (basename(x.dir) < basename(y.dir) ? -1 : 1))
+    return [...main, ...linked]
+  }
+
   cmdWorktree(args: string[], cwd: string, all: string[]): GitResult {
     const { repo } = this.locate(cwd)
     const sub = args[0]
     const rest = args.slice(1).filter((a) => a !== '-q' && a !== '--quiet')
+    if (sub === 'list' && rest.length === 2 && rest.includes('--porcelain') && rest.includes('-z')) {
+      const blocks: string[] = []
+      if (repo.bare) blocks.push(`worktree ${repo.dir}\0bare\0`)
+      for (const tree of this.listed(repo)) {
+        const sha = this.headSha(repo, tree)
+        const head = 'branch' in tree.head ? `branch refs/heads/${tree.head.branch}` : 'detached'
+        blocks.push(`worktree ${tree.dir}\0HEAD ${sha ?? '0'.repeat(40)}\0${head}\0${existsSync(tree.dir) ? '' : `prunable ${PRUNABLE}\0`}`)
+      }
+      return ok(blocks.map((b) => `${b}\0`).join(''))
+    }
+    if (sub === 'prune') {
+      if (rest.some((a) => !['-v', '--verbose', '-n', '--dry-run'].includes(a))) return unsupported(all)
+      const verbose = rest.includes('-v') || rest.includes('--verbose')
+      const dry = rest.includes('-n') || rest.includes('--dry-run')
+      // 폴더가 사라진 연결 워크트리를 목록에서 뺀다. -n 은 알리기만 한다. 알림은 stderr 다(실제 git 과 같다)
+      let err = ''
+      for (const tree of repo.worktrees.slice(1)) {
+        if (existsSync(tree.dir)) continue
+        if (verbose || dry) err += `Removing worktrees/${basename(tree.dir)}: ${PRUNABLE}\n`
+        if (dry) continue
+        repo.worktrees.splice(repo.worktrees.indexOf(tree), 1)
+        rmSync(join(repo.common, 'worktrees', basename(tree.dir)), { recursive: true, force: true })
+      }
+      return ok('', err)
+    }
     if (sub === 'list' && rest.length === 1 && rest[0] === '--porcelain') {
       const blocks: string[] = []
       if (repo.bare) blocks.push(`worktree ${repo.dir}\nbare\n`)
-      for (const tree of repo.worktrees) {
+      for (const tree of this.listed(repo)) {
         const sha = this.headSha(repo, tree)
         const head = 'branch' in tree.head ? `branch refs/heads/${tree.head.branch}` : 'detached'
-        blocks.push(`worktree ${tree.dir}\nHEAD ${sha ?? '0'.repeat(40)}\n${head}\n`)
+        blocks.push(`worktree ${tree.dir}\nHEAD ${sha ?? '0'.repeat(40)}\n${head}\n${existsSync(tree.dir) ? '' : `prunable ${PRUNABLE}\n`}`)
       }
       return ok(blocks.map((b) => `${b}\n`).join(''))
     }
+    if (sub === 'list' && rest.length === 0) {
+      // 사람이 읽는 꼴. 경로 칸을 가장 긴 경로에 맞추고 두 칸 띄운다
+      const width = Math.max(...repo.worktrees.map((t) => t.dir.length))
+      return ok(
+        this.listed(repo)
+          .map((tree) => {
+            const sha = this.headSha(repo, tree)
+            const label = 'branch' in tree.head ? `[${tree.head.branch}]` : '(detached HEAD)'
+            return `${tree.dir.padEnd(width)}  ${(sha ?? '0'.repeat(40)).slice(0, 7)} ${label}${existsSync(tree.dir) ? '' : ' prunable'}\n`
+          })
+          .join(''),
+      )
+    }
     if (sub === 'add') {
       let branch: string | undefined
+      let detach = false
+      let noTrack = false
       const plain: string[] = []
       for (let i = 0; i < rest.length; i++) {
         if (rest[i] === '-b') branch = rest[++i]
+        else if (rest[i] === '--detach') detach = true
+        else if (rest[i] === '--no-track') noTrack = true
         else if (rest[i].startsWith('-')) return unsupported(all)
         else plain.push(rest[i])
       }
+      if (detach && branch) return unsupported(all)
       if (plain.length < 1 || plain.length > 2) return unsupported(all)
       const dir = realish(isAbsolute(plain[0]) ? plain[0] : join(cwd, plain[0]))
       if (existsSync(dir) && readdirSync(dir).length > 0) return fail(128, `fatal: '${plain[0]}' already exists\n`)
@@ -668,7 +991,11 @@ export class MemoryGit {
         if (repo.refs.has(`refs/heads/${branch}`)) return fail(255, `fatal: a branch named '${branch}' already exists\n`)
         sha = this.mustResolve(repo, main, plain[1] ?? 'HEAD')
         repo.refs.set(`refs/heads/${branch}`, sha)
+        if (!noTrack) this.autoTrack(repo, branch, plain[1] ?? 'HEAD')
         head = { branch }
+      } else if (detach) {
+        sha = this.mustResolve(repo, main, plain[1] ?? 'HEAD')
+        head = { detached: sha }
       } else {
         const name = plain[1] ?? basename(dir)
         if (!repo.refs.has(`refs/heads/${name}`)) {
@@ -692,7 +1019,8 @@ export class MemoryGit {
       const gitDir = join(repo.common, 'worktrees', basename(dir))
       mkdirSync(gitDir, { recursive: true })
       writeFileSync(join(dir, '.git'), `gitdir: ${gitDir}\n`)
-      repo.worktrees.push({ dir, head, index: { ...tree } })
+      // 실제 git 의 첫 기록: 빈 줄 하나, 브랜치면 그 뒤에 reset 줄이다
+      repo.worktrees.push({ dir, head, index: { ...tree }, reflog: ['branch' in head ? ['', 'reset: moving to HEAD'] : ['']].flat() })
       return ok()
     }
     if (sub === 'remove') {
@@ -711,6 +1039,314 @@ export class MemoryGit {
       return ok()
     }
     return unsupported(all)
+  }
+
+  // ---- 커밋 그래프 ----
+
+  // 순번이 큰(나중에 만든) 커밋부터. 실제 git 의 기본 순서(커밋 시각 역순)와 같은 뜻이다
+  private newestFirst(shas: string[]): string[] {
+    const rank = new Map([...this.commits.keys()].map((sha, i) => [sha, i]))
+    return [...shas].sort((x, y) => rank.get(y)! - rank.get(x)!)
+  }
+
+  // 트리 id. 실제 git 의 트리 객체 id 와 같은 값이다(파일은 모두 100644 로 본다). commit-tree 가 다시 푼다
+  private readonly trees = new Map<string, Tree>([[EMPTY_TREE, {}]])
+  private treeId(tree: Tree): string {
+    const id = gitTreeHash(tree)
+    this.trees.set(id, { ...tree })
+    return id
+  }
+
+  // 커밋의 변경(첫 부모와의 차이)을 내용째 적은 글. 같은 글이면 cherry 가 같은 패치로 본다
+  private patchId(sha: string): string {
+    const c = this.commit(sha)
+    const before = this.treeOf(c.parents[0])
+    return JSON.stringify(this.changes(before, c.tree, null).map(({ path, kind }) => [path, kind, before[path] ?? null, c.tree[path] ?? null]))
+  }
+
+  // 범위 인자(A..B, --not, --remotes)를 포함과 제외 커밋으로 푼다
+  private revRange(repo: Repo, tree: Worktree | null, args: string[], all: string[]): { include: string[]; exclude: string[] } {
+    const include: string[] = []
+    const exclude: string[] = []
+    let not = false
+    for (const a of args) {
+      if (a === '--not') not = !not
+      else if (a === '--remotes' || a.startsWith('--remotes=')) {
+        const prefix = a === '--remotes' ? 'refs/remotes/' : `refs/remotes/${a.slice('--remotes='.length)}/`
+        ;(not ? exclude : include).push(...[...repo.refs].filter(([name]) => name.startsWith(prefix)).map(([, sha]) => sha))
+      } else if (a.startsWith('-')) unsupported(all)
+      else if (a.includes('..')) {
+        const [from, to] = a.split('..')
+        exclude.push(this.mustResolve(repo, tree, from || 'HEAD'))
+        include.push(this.mustResolve(repo, tree, to || 'HEAD'))
+      } else (not ? exclude : include).push(this.mustResolve(repo, tree, a))
+    }
+    return { include, exclude }
+  }
+
+  cmdRevList(args: string[], cwd: string, all: string[]): GitResult {
+    const { repo, tree } = this.locate(cwd)
+    const count = args.includes('--count')
+    const { include, exclude } = this.revRange(
+      repo,
+      tree,
+      args.filter((a) => a !== '--count'),
+      all,
+    )
+    if (include.length === 0) return unsupported(all)
+    const hidden = this.reachable(repo, exclude)
+    const shas = this.newestFirst([...this.reachable(repo, include)].filter((sha) => !hidden.has(sha)))
+    return ok(count ? `${shas.length}\n` : shas.map((sha) => `${sha}\n`).join(''))
+  }
+
+  cmdMergeBase(args: string[], cwd: string, all: string[]): GitResult {
+    const { repo, tree } = this.locate(cwd)
+    const ancestor = args[0] === '--is-ancestor'
+    const revs = ancestor ? args.slice(1) : args
+    if (revs.length !== 2 || revs.some((a) => a.startsWith('-'))) return unsupported(all)
+    const shas = revs.map((rev) => this.resolveRev(repo, tree, rev))
+    const missing = revs.find((_, i) => !shas[i] || !repo.objects.has(shas[i]!))
+    if (missing !== undefined) return fail(128, `fatal: Not a valid object name ${missing}\n`)
+    const [a, b] = shas as string[]
+    if (ancestor) return this.reachable(repo, [b]).has(a) ? ok() : fail(1, '')
+    const base = this.mergeBase(repo, a, b)
+    return base ? ok(`${base}\n`) : fail(1, '')
+  }
+
+  private mergeBase(repo: Repo, a: string, b: string): string | undefined {
+    const fromB = this.reachable(repo, [b])
+    return this.newestFirst([...this.reachable(repo, [a])].filter((sha) => fromB.has(sha)))[0]
+  }
+
+  cmdCherry(args: string[], cwd: string, all: string[]): GitResult {
+    if (args.length < 1 || args.length > 2 || args.some((a) => a.startsWith('-'))) return unsupported(all)
+    const { repo, tree } = this.locate(cwd)
+    const upstream = this.mustResolve(repo, tree, args[0])
+    const head = this.mustResolve(repo, tree, args[1] ?? 'HEAD')
+    const fromUp = this.reachable(repo, [upstream])
+    const fromHead = this.reachable(repo, [head])
+    const theirs = new Set([...fromUp].filter((sha) => !fromHead.has(sha) && this.commit(sha).parents.length < 2).map((sha) => this.patchId(sha)))
+    const mine = this.newestFirst([...fromHead].filter((sha) => !fromUp.has(sha) && this.commit(sha).parents.length < 2)).reverse()
+    return ok(mine.map((sha) => `${theirs.has(this.patchId(sha)) ? '-' : '+'} ${sha}\n`).join(''))
+  }
+
+  cmdForEachRef(args: string[], cwd: string, all: string[]): GitResult {
+    const { repo, tree } = this.locate(cwd)
+    let format = '%(objectname) %(objecttype)\t%(refname)'
+    let contains: string | null = null
+    const patterns: string[] = []
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]
+      if (a.startsWith('--format=')) format = a.slice('--format='.length)
+      else if (a === '--format') format = args[++i]
+      else if (a === '--contains') contains = this.mustResolve(repo, tree, args[++i])
+      else if (a.startsWith('--contains=')) contains = this.mustResolve(repo, tree, a.slice('--contains='.length))
+      else if (a.startsWith('-')) return unsupported(all)
+      else patterns.push(a)
+    }
+    const names = [...new Set([...repo.refs.keys(), ...repo.symrefs.keys()])]
+      .filter((name) => name.startsWith('refs/'))
+      .filter((name) => patterns.length === 0 || patterns.some((p) => (p.endsWith('/') ? name.startsWith(p) : name === p || name.startsWith(`${p}/`))))
+      .sort()
+    let out = ''
+    for (const name of names) {
+      const sha = repo.refs.get(name) ?? repo.refs.get(repo.symrefs.get(name)!)
+      if (!sha) continue
+      if (contains && !this.reachable(repo, [sha]).has(contains)) continue
+      out += `${this.formatRef(repo, name, sha, format, all)}\n`
+    }
+    return ok(out)
+  }
+
+  private formatRef(repo: Repo, name: string, sha: string, format: string, all: string[]): string {
+    const branch = name.startsWith('refs/heads/') ? name.slice('refs/heads/'.length) : null
+    const upstream = branch ? this.upstreamOf(repo, branch) : null
+    return format.replace(/%\((\w+(?::\w+)?)\)|%00|%%/g, (whole, atom: string | undefined) => {
+      if (whole === '%00') return '\0'
+      if (whole === '%%') return '%'
+      switch (atom) {
+        case 'refname':
+          return name
+        case 'refname:short':
+          return shortRef(name)
+        case 'objectname':
+          return sha
+        case 'objectname:short':
+          return sha.slice(0, 7)
+        case 'objecttype':
+          return 'commit'
+        case 'symref':
+          return repo.symrefs.get(name) ?? ''
+        case 'upstream':
+          return upstream ?? ''
+        case 'upstream:short':
+          return upstream ? shortRef(upstream) : ''
+        case 'upstream:track': {
+          if (!upstream) return ''
+          const up = repo.refs.get(upstream)
+          if (!up) return '[gone]'
+          const fromUp = this.reachable(repo, [up])
+          const fromMe = this.reachable(repo, [sha])
+          const ahead = [...fromMe].filter((x) => !fromUp.has(x)).length
+          const behind = [...fromUp].filter((x) => !fromMe.has(x)).length
+          const parts = [...(ahead ? [`ahead ${ahead}`] : []), ...(behind ? [`behind ${behind}`] : [])]
+          return parts.length ? `[${parts.join(', ')}]` : ''
+        }
+        default:
+          return unsupported(all)
+      }
+    })
+  }
+
+  cmdCheckout(args: string[], cwd: string, all: string[]): GitResult {
+    const rest = args.filter((a) => a !== '-q' && a !== '--quiet')
+    const { repo, tree } = this.worktreeOf(cwd)
+    const from = 'branch' in tree.head ? tree.head.branch : tree.head.detached
+    let head: Head
+    let to: string
+    if (rest[0] === '--detach') {
+      if (rest.length > 2) return unsupported(all)
+      to = rest[1] ?? 'HEAD'
+      head = { detached: this.mustResolve(repo, tree, to) }
+    } else if (rest[0] === '-b') {
+      if (rest.length < 2 || rest.length > 3) return unsupported(all)
+      to = rest[1]
+      if (repo.refs.has(`refs/heads/${to}`)) return fail(128, `fatal: a branch named '${to}' already exists\n`)
+      repo.refs.set(`refs/heads/${to}`, this.mustResolve(repo, tree, rest[2] ?? 'HEAD'))
+      this.autoTrack(repo, to, rest[2] ?? 'HEAD')
+      head = { branch: to }
+    } else if (rest.length === 1 && !rest[0].startsWith('-')) {
+      to = rest[0]
+      if (repo.refs.has(`refs/heads/${to}`)) {
+        const holder = repo.worktrees.find((t) => t !== tree && 'branch' in t.head && t.head.branch === to)
+        if (holder) return fail(128, `fatal: '${to}' is already used by worktree at '${holder.dir}'\n`)
+        head = { branch: to }
+      } else head = { detached: this.mustResolve(repo, tree, to) }
+    } else return unsupported(all)
+    const before = this.treeOf(this.headSha(repo, tree))
+    tree.head = head
+    const after = this.treeOf(this.headSha(repo, tree))
+    this.writeTree(tree.dir, before, after)
+    tree.index = { ...after }
+    tree.reflog.push(`checkout: moving from ${from} to ${to}`)
+    return ok()
+  }
+
+  cmdMerge(args: string[], cwd: string, all: string[]): GitResult {
+    let message: string | undefined
+    let noFf = false
+    let ffOnly = false
+    const revs: string[] = []
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]
+      if (a === '-q' || a === '--quiet') continue
+      else if (a === '--no-ff') noFf = true
+      else if (a === '--ff-only') ffOnly = true
+      else if (a === '-m') message = args[++i]
+      else if (a.startsWith('-')) return unsupported(all)
+      else revs.push(a)
+    }
+    if (revs.length !== 1) return unsupported(all)
+    const { repo, tree } = this.worktreeOf(cwd)
+    const ours = this.mustResolve(repo, tree, 'HEAD')
+    const theirs = this.mustResolve(repo, tree, revs[0])
+    if (this.reachable(repo, [ours]).has(theirs)) return ok()
+    const before = this.treeOf(ours)
+    if (ffOnly && !this.reachable(repo, [theirs]).has(ours)) return fail(128, 'fatal: Not possible to fast-forward, aborting.\n')
+    if (!noFf && this.reachable(repo, [theirs]).has(ours)) {
+      this.moveHead(repo, tree, theirs)
+      this.writeTree(tree.dir, before, this.treeOf(theirs))
+      tree.index = { ...this.treeOf(theirs) }
+      tree.reflog.push(`merge ${revs[0]}: Fast-forward`)
+      return ok()
+    }
+    // 세 갈래 병합. 같은 파일을 양쪽이 다르게 바꿨으면 이 가짜가 다루지 않는다
+    const base = this.treeOf(this.mergeBase(repo, ours, theirs))
+    const other = this.treeOf(theirs)
+    const merged: Tree = {}
+    for (const path of new Set([...Object.keys(base), ...Object.keys(before), ...Object.keys(other)])) {
+      const [b, o, t] = [base[path], before[path], other[path]]
+      const pick = o === b ? t : t === b || t === o ? o : unsupported(all)
+      if (pick !== undefined) merged[path] = pick
+    }
+    const subject = message ?? `Merge ${repo.refs.has(`refs/heads/${revs[0]}`) ? 'branch' : 'commit'} '${revs[0]}'`
+    const sha = this.newCommit([ours, theirs], merged, `${subject}\n`)
+    repo.objects.add(sha)
+    this.moveHead(repo, tree, sha)
+    this.writeTree(tree.dir, before, merged)
+    tree.index = { ...merged }
+    tree.reflog.push(`merge ${revs[0]}: Merge made by the 'ort' strategy.`)
+    return ok()
+  }
+
+  cmdCommitTree(args: string[], cwd: string, all: string[]): GitResult {
+    const { repo, tree } = this.locate(cwd)
+    let message: string | undefined
+    const parents: string[] = []
+    const plain: string[] = []
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '-p') parents.push(this.mustResolve(repo, tree, args[++i]))
+      else if (args[i] === '-m') message = args[++i]
+      else if (args[i].startsWith('-')) return unsupported(all)
+      else plain.push(args[i])
+    }
+    const files = plain.length === 1 ? this.trees.get(plain[0]) : undefined
+    if (!files || message === undefined) return unsupported(all)
+    const sha = this.newCommit(parents, files, `${message}\n`)
+    repo.objects.add(sha)
+    return ok(`${sha}\n`)
+  }
+
+  cmdReflog(args: string[], cwd: string, all: string[]): GitResult {
+    if (args.length !== 3 || args[0] !== 'show' || args[1] !== '--format=%gs' || args[2] !== 'HEAD') return unsupported(all)
+    const { tree } = this.worktreeOf(cwd)
+    return ok(
+      [...tree.reflog]
+        .reverse()
+        .map((line) => `${line}\n`)
+        .join(''),
+    )
+  }
+
+  cmdClone(args: string[], cwd: string, all: string[]): GitResult {
+    let branch: string | undefined
+    const plain: string[] = []
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '-q' || args[i] === '--quiet') continue
+      else if (args[i] === '-b' || args[i] === '--branch') branch = args[++i]
+      else if (args[i].startsWith('-')) return unsupported(all)
+      else plain.push(args[i])
+    }
+    if (plain.length !== 2) return unsupported(all)
+    const [url, target] = plain
+    const dir = realish(isAbsolute(target) ? target : join(cwd, target))
+    if (existsSync(dir) && readdirSync(dir).length > 0) return fail(128, `fatal: destination path '${target}' already exists and is not an empty directory.\n`)
+    const dirFor = this.routes.get(url) ?? (isAbsolute(url) ? realish(url) : realish(join(cwd, url)))
+    const remote = this.repoAt(dirFor)
+    if (!remote) return fail(128, `fatal: repository '${url}' does not exist\n`)
+    const defaultBranch = (remote.refs.get('HEAD') ?? 'refs/heads/main').replace(/^refs\/heads\//, '')
+    const local = branch ?? defaultBranch
+    const repo = this.newRepo(dir, join(dir, '.git'), false, local)
+    repo.remotes.set('origin', url)
+    repo.config.set('remote.origin.url', url)
+    repo.config.set('remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+    const heads = [...remote.refs].filter(([name]) => name.startsWith('refs/heads/'))
+    if (heads.length === 0) return ok('', 'warning: You appear to have cloned an empty repository.\n')
+    for (const [name, sha] of heads) {
+      this.copyObjects(remote, repo, sha)
+      repo.refs.set(`refs/remotes/origin/${name.slice('refs/heads/'.length)}`, sha)
+    }
+    if (remote.refs.has(`refs/heads/${defaultBranch}`)) repo.symrefs.set('refs/remotes/origin/HEAD', `refs/remotes/origin/${defaultBranch}`)
+    const sha = remote.refs.get(`refs/heads/${local}`)
+    if (!sha) return fail(128, `fatal: Remote branch ${local} not found in upstream origin\n`)
+    repo.refs.set(`refs/heads/${local}`, sha)
+    repo.config.set(`branch.${local}.remote`, 'origin')
+    repo.config.set(`branch.${local}.merge`, `refs/heads/${local}`)
+    const tree = repo.worktrees[0]
+    this.writeTree(dir, {}, this.treeOf(sha))
+    tree.index = { ...this.treeOf(sha) }
+    tree.reflog.push(`clone: from ${url}`)
+    return ok()
   }
 }
 
@@ -735,12 +1371,56 @@ const COMMANDS: Record<string, Handler> = {
   push: MemoryGit.prototype.cmdPush,
   fetch: MemoryGit.prototype.cmdFetch,
   worktree: MemoryGit.prototype.cmdWorktree,
+  config: MemoryGit.prototype.cmdConfig,
+  'show-ref': MemoryGit.prototype.cmdShowRef,
+  'symbolic-ref': MemoryGit.prototype.cmdSymbolicRef,
+  'rev-list': MemoryGit.prototype.cmdRevList,
+  'merge-base': MemoryGit.prototype.cmdMergeBase,
+  cherry: MemoryGit.prototype.cmdCherry,
+  'for-each-ref': MemoryGit.prototype.cmdForEachRef,
+  checkout: MemoryGit.prototype.cmdCheckout,
+  merge: MemoryGit.prototype.cmdMerge,
+  'commit-tree': MemoryGit.prototype.cmdCommitTree,
+  reflog: MemoryGit.prototype.cmdReflog,
+  clone: MemoryGit.prototype.cmdClone,
 }
 
 export const SUPPORTED_COMMANDS = Object.keys(COMMANDS)
 
+// refs/heads/x 는 x, refs/remotes/o/x 는 o/x, refs/tags/x 는 x 다
+function shortRef(name: string): string {
+  return name.replace(/^refs\/(?:heads|tags|remotes)\//, '')
+}
+
 function sorted(tree: Tree): Array<[string, string]> {
   return Object.entries(tree).sort(([x], [y]) => (x < y ? -1 : 1))
+}
+
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+// git 의 트리 객체 id. 항목은 `<모드> <이름>\0<20바이트 id>` 이고, 폴더는 이름 뒤에 / 를 붙인 순서로 정렬한다
+function gitTreeHash(tree: Tree): string {
+  const files: Record<string, string> = {}
+  const dirs: Record<string, Tree> = {}
+  for (const [path, text] of Object.entries(tree)) {
+    const at = path.indexOf('/')
+    if (at < 0) files[path] = text
+    else (dirs[path.slice(0, at)] ??= {})[path.slice(at + 1)] = text
+  }
+  const entries = [
+    ...Object.entries(files).map(([name, text]) => ({ key: name, mode: '100644', name, id: blobId(text) })),
+    ...Object.entries(dirs).map(([name, sub]) => ({ key: `${name}/`, mode: '40000', name, id: gitTreeHash(sub) })),
+  ].sort((x, y) => Buffer.compare(Buffer.from(x.key), Buffer.from(y.key)))
+  const body = Buffer.concat(entries.map((e) => Buffer.concat([Buffer.from(`${e.mode} ${e.name}\0`), Buffer.from(e.id, 'hex')])))
+  return createHash('sha1')
+    .update(Buffer.concat([Buffer.from(`tree ${body.length}\0`), body]))
+    .digest('hex')
+}
+
+function blobId(text: string): string {
+  return createHash('sha1')
+    .update(`blob ${Buffer.byteLength(text)}\0${text}`)
+    .digest('hex')
 }
 
 function blob(text: string): string {

@@ -105,7 +105,7 @@ test('오래된 이력과 이미 기록한 이력은 다시 조회하지 않는�
   assert.equal(f.calls().length, count)
 })
 
-test('cleanup CLI가 apply일 때만 run 없이 routing을 쓴다', () => {
+test('cleanup CLI가 apply일 때만 run 없이 routing을 쓴다', async () => {
   const state = join(fx.repo, '.orch/state')
   mkdirSync(state, { recursive: true })
   writeFileSync(join(state, 'launch-history.jsonl'), JSON.stringify(launch({ at: new Date(Date.now() - 3600_000).toISOString() })) + '\n')
@@ -113,9 +113,9 @@ test('cleanup CLI가 apply일 때만 run 없이 routing을 쓴다', () => {
   fx.ghRaw['feat/a'] = JSON.stringify([pr])
   fx.prViews['7'] = pr
   fx.env.ORCA_USAGE_DIR = join(fx.tmp, 'missing-usage')
-  runSweepFull([])
+  await runSweepFull([])
   assert.throws(() => readFileSync(join(state, 'routing-log.jsonl')))
-  const done = runSweepFull(['--apply'])
+  const done = await runSweepFull(['--apply'])
   assert.ok(!done.stderr.includes('ROUTING-LOG-FAIL'), done.stderr)
   const recorded = JSON.parse(readFileSync(join(state, 'routing-log.jsonl'), 'utf8'))
   assert.equal(recorded.pr, 7)

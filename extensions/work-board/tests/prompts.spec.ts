@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, FEEDBACK_PROMPT } from '../hooks/register.js'
+import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, FEEDBACK_PROMPT, WRAPUP_PROMPT } from '../hooks/register.js'
 
 test('피드백 요청문은 기존 판정 절차를 가리키고 알림까지 잇는다', () => {
   for (const text of ['orch feedback collect', 'references/feedback-review.md', 'core 에 필요한지', '사용자가 고른', 'worker', 'PR 머지', '플러그인 버전', 'orch feedback notify']) {
@@ -110,6 +110,29 @@ test('오늘 마무리 요청문은 정할 것 묻기를 보내지 않은 대화
 
 test('오늘 마무리 버튼은 n 이 요청문을 채운다', () => {
   assert.match(read('extensions/work-board/hooks/register.js'), /key: 'wrap-up-night',[\s\S]*?hotkey: 'n',[\s\S]*?fillPrompt\(\$, NIGHT_PROMPT\)/)
+})
+
+test('세션 끝내기 요청문은 마무리 명령을 부르고, 한 번 보고하고, BUSY 면 묻고, 강제 종료는 사용자가 고른 뒤에만 한다', () => {
+  for (const text of [
+    '보드를 연 이 저장소에서 orch session wrapup',
+    '처음에는 --force 를 붙이지 마',
+    '짧게 한 번만 보고',
+    'BUSY',
+    '기다렸다 다시 부를지',
+    '나에게 물어봐',
+    '--force 는 내가 강제로 끄기를 고른 뒤에만',
+  ]) {
+    assert.ok(WRAPUP_PROMPT.includes(text), text)
+  }
+  // 오늘 마무리처럼 밤새 일을 이어 가라고 하지 않는다
+  assert.doesNotMatch(WRAPUP_PROMPT, /아침까지|대신 결정/)
+})
+
+test('세션 끝내기 버튼은 오늘 마무리 바로 뒤에서 e 가 요청문을 채운다', () => {
+  assert.match(
+    read('extensions/work-board/hooks/register.js'),
+    /fillPrompt\(\$, NIGHT_PROMPT\)\s*\},\s*\}\),\s*(\/\/[^\n]*\n\s*)*Button\(\{\s*key: 'end-session',\s*label: '세션 끝내기',\s*hotkey: 'e',[\s\S]*?fillPrompt\(\$, WRAPUP_PROMPT\)/,
+  )
 })
 
 test('보드 스킬은 매니페스트에 없고 훅은 요청문을 직접 보내지 않는다', () => {

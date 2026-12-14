@@ -2,12 +2,11 @@
 // 가짜 실행 파일, 상태와 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { chmodSync, existsSync, mkdirSync, rmSync, utimesSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { type Row, branches, calls, exists, fx, git, gone, has, lacks, runSweep, runSweepFull, save, squashMerge, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
+import { type Fixture, type Row, branches, callIn, calls, exists, fx, git, gone, has, lacks, runSweep, runSweepFull, save, squashMerge, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
 
 type Own = { record?: boolean | Row; status?: string; state?: string; otherTerminal?: boolean; detail?: string }
 
@@ -37,7 +36,7 @@ function ownTerminal(path: string, opts: Own = {}): void {
 
 describe('launch-worker 가 기록한 user_owned 터미널', () => {
   for (const command of ['finish', 'sweep'])
-    test(`Run 옵션 없는 legacy ${command} 는 자기 worker 만 치우고 전역 단계는 생략한다`, () => {
+    test(`Run 옵션 없는 legacy ${command} 는 자기 worker 만 치우고 전역 단계는 생략한다`, async () => {
       const owned = worktree('feat-legacy-owned')
       const head = squashMerge('feat-legacy-owned', owned)
       const foreign = worktree('feat-legacy-foreign')
@@ -48,24 +47,15 @@ describe('launch-worker 가 기록한 user_owned 터미널', () => {
       const entries = join(fx.repo, '.orch', 'state', 'loop-runs')
       mkdirSync(entries, { recursive: true })
       writeFileSync(join(entries, 'main.json'), JSON.stringify({ run: 'main', registered_at: '2026-11-17T00:00:00Z', coordinator_terminal: 'tm' }))
-      const original = fx.env.ORCA!
-      const wrapper = join(fx.tmp, 'guard-orca.js')
-      writeFileSync(
-        wrapper,
-        `#!${process.execPath}
-const a = process.argv.slice(2)
-const fs = require('node:fs')
-if (a[1] === 'run-current') fs.writeSync(1, JSON.stringify({ ok: true, result: { run: { id: 'run_x' } } }))
-else if (a[1] === 'run-list') fs.writeSync(1, JSON.stringify({ ok: true, result: { runs: [{ id: 'main', coordinator_handle: 'tm' }, { id: 'run_x' }] } }))
-else { const r = require('node:child_process').spawnSync(${JSON.stringify(original)}, a, { env: process.env, encoding: 'utf8' }); fs.writeSync(1, r.stdout || ''); fs.writeSync(2, r.stderr || ''); process.exitCode = r.status }
-`,
-      )
-      chmodSync(wrapper, 0o755)
-      fx.env.ORCA = wrapper
-      // 실제 스크립트를 띄우므로 메모리 모델이 아니라 가짜 gh 실행 파일로 넘긴다
-      const originalGh = join(fx.bin, 'gh')
-      const gh = join(fx.tmp, 'guard-gh.js')
-      const pr = {
+      // 띄운 Run 을 묻는 두 조회만 여기서 답하고 나머지는 공용 가짜 orca 가 답한다
+      const ok = (body: unknown) => ({ code: 0, stdout: JSON.stringify(body), stderr: '', timedOut: false })
+      fx.answers.set(fx.env.ORCA!, (a) => {
+        if (a[1] === 'run-current') return ok({ ok: true, result: { run: { id: 'run_x' } } })
+        if (a[1] === 'run-list') return ok({ ok: true, result: { runs: [{ id: 'main', coordinator_handle: 'tm' }, { id: 'run_x' }] } })
+        return null
+      })
+      // 마무리는 PR 1 의 머지 정보를 읽는다. GitHub 는 정리 메모리 모델이 답한다
+      fx.prViews['1'] = {
         number: 1,
         state: 'MERGED',
         mergeCommit: { oid: head },
@@ -76,31 +66,22 @@ else { const r = require('node:child_process').spawnSync(${JSON.stringify(origin
         body: '',
         author: { login: 'me' },
         url: 'https://example.test/pr/1',
-      }
-      writeFileSync(
-        gh,
-        `#!${process.execPath}
-const a = process.argv.slice(2)
-const fs = require('node:fs')
-if (a[0] === 'pr' && a[1] === 'view') fs.writeSync(1, JSON.stringify(${JSON.stringify(pr)}))
-else { const r = require('node:child_process').spawnSync(${JSON.stringify(originalGh)}, a, { env: process.env, encoding: 'utf8' }); fs.writeSync(1, r.stdout || ''); fs.writeSync(2, r.stderr || ''); process.exitCode = r.status }
-`,
-      )
-      chmodSync(gh, 0o755)
-      fx.env.GH = gh
-      const trace = join(fx.tmp, 'git-trace.log')
-      fx.env.GIT_TRACE = trace
+      } as Fixture['prViews'][string]
       const marker = join(fx.tmp, 'after-cleanup-called')
       mkdirSync(join(fx.repo, '.orch', 'hooks'), { recursive: true })
-      writeFileSync(join(fx.repo, '.orch', 'hooks', 'after-cleanup.ts'), `import { writeFileSync, symlinkSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'called')`)
+      const handler = join(fx.repo, '.orch', 'hooks', 'after-cleanup.ts')
+      writeFileSync(handler, '// 정리 테스트의 핸들러. 실행은 fx.hooks 가 맡는다\n')
+      fx.hooks.set(handler, () => {
+        writeFileSync(marker, 'called')
+        return { code: 0 }
+      })
       save()
       const finish = fileURLToPath(new URL('../queue/finish-pr.ts', import.meta.url))
       const sweep = fileURLToPath(new URL('./cleanup-sweep.ts', import.meta.url))
-      const argv =
+      const done =
         command === 'finish'
-          ? [finish, '1', '--repo', fx.repo, '--poll-interval', '0.01', '--merge-timeout', '0.005', '--deploy-timeout', '0.005']
-          : [sweep, '--repo', fx.repo, '--apply', '--wait', '0', '--poll-interval', '0.01']
-      const done = spawnSync(process.execPath, argv, { env: fx.env, encoding: 'utf8', timeout: 60_000 })
+          ? await callIn(finish, ['1', '--repo', fx.repo, '--poll-interval', '0.01', '--merge-timeout', '0.005', '--deploy-timeout', '0.005'])
+          : await callIn(sweep, ['--repo', fx.repo, '--apply', '--wait', '0', '--poll-interval', '0.01'])
       assert.equal(done.status, 0, done.stdout + done.stderr)
       const out = done.stdout
       if (command === 'finish') assert.match(out, /FINISH-DONE/)
@@ -108,15 +89,14 @@ else { const r = require('node:child_process').spawnSync(${JSON.stringify(origin
       exists(foreign, out)
       assert.ok(branches().has('feat-legacy-foreign'))
       assert.equal(existsSync(marker), false)
-      const traced = readFileSync(trace, 'utf8')
-      assert.doesNotMatch(traced, /built-in: git (?:fetch|worktree prune)/)
+      assert.ok(!fx.gitCalls.some((line) => / (?:fetch|worktree prune)\b/.test(line)), fx.gitCalls.join('\n'))
     })
 
-  test('끝난 dispatch 면 닫고 PR 상태로 정리한다', () => {
+  test('끝난 dispatch 면 닫고 PR 상태로 정리한다', async () => {
     const path = worktree('feat-l1')
     squashMerge('feat-l1', path)
     ownTerminal(path)
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
     assert.ok(!branches().has('feat-l1'))
     has(calls(), 'orca terminal close --terminal term_o')
@@ -124,7 +104,7 @@ else { const r = require('node:child_process').spawnSync(${JSON.stringify(origin
     assert.ok(existsSync(join(fx.repo, '.orch/state/launched-workers/ctx_o.json')))
   })
 
-  test('send reopened 가 기록한 새 터미널도 코디네이터가 띄운 것으로 본다', () => {
+  test('send reopened 가 기록한 새 터미널도 코디네이터가 띄운 것으로 본다', async () => {
     const path = worktree('feat-reopened')
     squashMerge('feat-reopened', path)
     ownTerminal(path, { record: false })
@@ -145,80 +125,77 @@ console.log(JSON.stringify({ ok: true, result }))
     )
     chmodSync(fake, 0o755)
     const script = fileURLToPath(new URL('../worker/send-to-worker.ts', import.meta.url))
-    const sent = spawnSync(process.execPath, [script, '--dispatch', 'ctx_old', '--spec', spec], {
-      env: { ...fx.env, ORCA: fake, ORCH_DIR: join(fx.repo, '.orch') },
-      encoding: 'utf8',
-    })
+    const sent = await callIn(script, ['--dispatch', 'ctx_old', '--spec', spec], { env: { ...fx.env, ORCA: fake, ORCH_DIR: join(fx.repo, '.orch') } })
     assert.equal(sent.status, 0, sent.stdout + sent.stderr)
     assert.match(sent.stdout, /FOLLOW-UP ctx_old ctx_o task_new/)
-    const out = runSweep(['--run', 'run_x'])
+    const out = await runSweep(['--run', 'run_x'])
     has(out, '터미널을 닫을 것 term_o')
     lacks(out, '남김: 사용자 보유 터미널')
   })
 
-  test('failed 와 canceled 도 끝난 것으로 본다', () => {
+  test('failed 와 canceled 도 끝난 것으로 본다', async () => {
     for (const status of ['failed', 'canceled']) {
       const path = worktree(`feat-l-${status}`)
       squashMerge(`feat-l-${status}`, path)
       ownTerminal(path, { status, state: 'fenced' })
-      const out = runSweep(['--run', 'run_x', '--apply'])
+      const out = await runSweep(['--run', 'run_x', '--apply'])
       gone(path, out)
     }
   })
 
-  test('기록에 없는 터미널은 사람의 것으로 보고 남긴다', () => {
+  test('기록에 없는 터미널은 사람의 것으로 보고 남긴다', async () => {
     const path = worktree('feat-l2')
     squashMerge('feat-l2', path)
     ownTerminal(path, { record: false })
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '남김: 사용자 보유 터미널')
     lacks(calls(), 'terminal close')
   })
 
-  test('끝나지 않은 dispatch 는 남긴다', () => {
+  test('끝나지 않은 dispatch 는 남긴다', async () => {
     const path = worktree('feat-l3')
     squashMerge('feat-l3', path)
     ownTerminal(path, { status: 'dispatched', state: 'ready' })
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     lacks(calls(), 'terminal close')
   })
 
-  test('기록한 워크트리나 터미널이 다르면 남긴다', () => {
+  test('기록한 워크트리나 터미널이 다르면 남긴다', async () => {
     for (const [label, record] of Object.entries({ worktree: { worktree: '/elsewhere' }, terminal: { terminal: 'term_other' } })) {
       const path = worktree(`feat-l4-${label}`)
       squashMerge(`feat-l4-${label}`, path)
       ownTerminal(path, { record })
-      const out = runSweep(['--run', 'run_x', '--apply'])
+      const out = await runSweep(['--run', 'run_x', '--apply'])
       exists(path, out)
       has(out, '남김: 사용자 보유 터미널')
     }
   })
 
-  test('--run 이 없으면 어느 dispatch 의 것인지 몰라 남긴다', () => {
+  test('--run 이 없으면 어느 dispatch 의 것인지 몰라 남긴다', async () => {
     const path = worktree('feat-l5')
     squashMerge('feat-l5', path)
     ownTerminal(path)
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
     lacks(calls(), 'terminal close')
   })
 
-  test('PR 이 MERGED 가 아니면 터미널을 닫지 않는다', () => {
+  test('PR 이 MERGED 가 아니면 터미널을 닫지 않는다', async () => {
     const path = worktree('feat-l6')
     fx.prs['feat-l6'] = ['OPEN', git('-C', path, 'rev-parse', 'HEAD')]
     ownTerminal(path)
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     lacks(calls(), 'terminal close')
   })
 
-  test('dry-run 은 닫을 것만 낸다', () => {
+  test('dry-run 은 닫을 것만 낸다', async () => {
     const path = worktree('feat-l7')
     squashMerge('feat-l7', path)
     ownTerminal(path)
-    const out = runSweep(['--run', 'run_x'])
+    const out = await runSweep(['--run', 'run_x'])
     exists(path, out)
     has(out, '터미널을 닫을 것 term_o')
     lacks(calls(), 'terminal close')
@@ -235,35 +212,35 @@ function resumedTerminal(path: string, record: Row | false = {}): void {
 }
 
 describe('resume 으로 이은 끝난 worker 의 터미널', () => {
-  test('resume 기록이 있으면 닫고 워크트리를 치운다', () => {
+  test('resume 기록이 있으면 닫고 워크트리를 치운다', async () => {
     const path = worktree('feat-resumed')
     squashMerge('feat-resumed', path)
     resumedTerminal(path)
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
     lacks(out, '터미널 소유 상태 조회 실패')
     has(calls(), 'orca terminal close --terminal term_o')
   })
 
-  test('스냅샷 뒤에 사용자가 그 터미널을 넘겨받았으면 새로 읽은 소유 상태로 남긴다', () => {
+  test('스냅샷 뒤에 사용자가 그 터미널을 넘겨받았으면 새로 읽은 소유 상태로 남긴다', async () => {
     const path = worktree('feat-resumed-taken')
     squashMerge('feat-resumed-taken', path)
     resumedTerminal(path)
     // 이 fixture 에서 Run 목록 조회는 workers, 삭제 직전 새 조회는 all_workers 를 읽는다
     const [worker] = fx.workers
     fx.allWorkers = [{ ...worker, resource: { ...(worker.resource as Row), ownershipState: 'user_owned', retainedReason: 'user_takeover' } }]
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '남김: 사용자 보유 터미널')
     lacks(calls(), 'terminal close')
   })
 
-  test('기록이 없거나 기록한 터미널이 다르면 남긴다', () => {
+  test('기록이 없거나 기록한 터미널이 다르면 남긴다', async () => {
     for (const [label, record] of Object.entries({ none: false as const, other: { terminal: 'term_other' }, unknown: { terminal: null } })) {
       const path = worktree(`feat-resumed-${label}`)
       squashMerge(`feat-resumed-${label}`, path)
       resumedTerminal(path, record)
-      const out = runSweep(['--run', 'run_x', '--apply'])
+      const out = await runSweep(['--run', 'run_x', '--apply'])
       exists(path, out)
       has(out, '터미널 소유 상태 조회 실패')
       lacks(calls(), 'terminal close')
@@ -272,48 +249,48 @@ describe('resume 으로 이은 끝난 worker 의 터미널', () => {
 })
 
 describe('PR 없이 끝난 워크트리', () => {
-  test('앞선 커밋과 변경이 없으면 워크트리, 로컬과 원격 브랜치를 치운다', () => {
+  test('앞선 커밋과 변경이 없으면 워크트리, 로컬과 원격 브랜치를 치운다', async () => {
     const path = worktree('meas-1', { commits: 0 })
     ownTerminal(path)
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
     assert.ok(!branches().has('meas-1'))
     has(calls(), 'orca terminal close --terminal term_o')
   })
 
-  test('터미널이 없어도 치운다', () => {
+  test('터미널이 없어도 치운다', async () => {
     const path = worktree('meas-2', { commits: 0, push: false })
     ownTerminal(path)
     fx.terminals = []
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
   })
 
-  test('base 보다 앞선 커밋이 있으면 남기고 이유를 낸다', () => {
+  test('base 보다 앞선 커밋이 있으면 남기고 이유를 낸다', async () => {
     for (const push of [false, true]) {
       const path = worktree(`meas-3-${push}`, { push })
       ownTerminal(path)
-      const out = runSweep(['--run', 'run_x', '--apply'])
+      const out = await runSweep(['--run', 'run_x', '--apply'])
       exists(path, out)
       has(out, '치우지 않는 이유: 끝난 dispatch ctx_o, PR 없음, base 보다 앞선 커밋 1 개')
       lacks(calls(), 'terminal close')
     }
   })
 
-  test('커밋 안 된 변경이 있으면 남긴다', () => {
+  test('커밋 안 된 변경이 있으면 남긴다', async () => {
     const path = worktree('meas-4', { commits: 0, push: false })
     writeFileSync(join(path, 'wip.txt'), 'x')
     ownTerminal(path)
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '치우지 않는 이유: 커밋 안 된 변경')
   })
 
-  test('끝나지 않은 dispatch 는 PR 을 보기 전에 남긴다', () => {
+  test('끝나지 않은 dispatch 는 PR 을 보기 전에 남긴다', async () => {
     const path = worktree('meas-5', { commits: 0, push: false })
     ownTerminal(path, { status: 'dispatched', state: 'ready' })
     fx.terminals = []
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     // 그 터미널이 user_takeover 로 남았고 화면이 작업 중이 아니라 사용자 보유로 본다
     has(out, `남김: 사용자 보유 터미널 (${path}). 근거: 사용자가 넘겨받은 터미널(ctx_o user_takeover`)
@@ -321,15 +298,15 @@ describe('PR 없이 끝난 워크트리', () => {
     lacks(calls(), 'headRefName: "meas-5"')
   })
 
-  test('failed dispatch 도 끝난 것으로 보고 치운다', () => {
+  test('failed dispatch 도 끝난 것으로 보고 치운다', async () => {
     const path = worktree('meas-6', { commits: 0, push: false })
     ownTerminal(path, { status: 'failed', state: 'fenced' })
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
     has(calls(), 'orca terminal close --terminal term_o')
   })
 
-  test('재개를 기다리는 깨끗한 워크트리는 시작 결과가 나올 때까지 남긴다', () => {
+  test('재개를 기다리는 깨끗한 워크트리는 시작 결과가 나올 때까지 남긴다', async () => {
     const path = worktree('resume-wait', { commits: 0, push: false })
     ownTerminal(path, { status: 'failed', state: 'failed', detail: 'agent_readiness' })
     const queue = join(fx.repo, '.orch', 'queue')
@@ -346,11 +323,11 @@ describe('PR 없이 끝난 워크트리', () => {
       notifiedAt: null,
     }
     writeFileSync(file, JSON.stringify([row]))
-    const pending = runSweep(['--run', 'run_x', '--apply'])
+    const pending = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, pending)
     has(pending, 'worker 띄우기 대기 중 (resume-wait)')
     writeFileSync(file, JSON.stringify([{ ...row, outcome: { kind: 'LAUNCH-WAIT-FAILED', text: '시작 실패' } }]))
-    gone(path, runSweep(['--run', 'run_x', '--apply']))
+    gone(path, await runSweep(['--run', 'run_x', '--apply']))
   })
 
   // 성공으로 끝나지 않은 dispatch(띄우기 실패, worker-stop 으로 멈춤, 실패 보고, 버림)는 같은 지시서로 다시 띄운다.
@@ -364,7 +341,7 @@ describe('PR 없이 끝난 워크트리', () => {
     [undefined, 'completed', 'succeeded', null],
   ] as const
   for (const [detail, status, state, kept] of ends) {
-    test(`커밋 없이 끝난 워크트리는 치우고 성공하지 않은 dispatch 면 지시서를 남긴다: ${status} ${detail ?? state}`, () => {
+    test(`커밋 없이 끝난 워크트리는 치우고 성공하지 않은 dispatch 면 지시서를 남긴다: ${status} ${detail ?? state}`, async () => {
       const name = `meas-end-${status}-${(detail ?? state).replace('_', '-')}`
       const path = worktree(name, { commits: 0, push: false })
       const specs = join(fx.repo, '.orch/specs')
@@ -373,7 +350,7 @@ describe('PR 없이 끝난 워크트리', () => {
       writeFileSync(spec, `브랜치: \`${name}\`\n`)
       ownTerminal(path, { status, state, ...(detail ? { detail } : {}), record: { spec } })
       const trash = join(fx.tmp, `trash-${name}`)
-      const out = runSweep(['--run', 'run_x', '--specs-dir', '.orch/specs', '--trash', trash, '--apply'])
+      const out = await runSweep(['--run', 'run_x', '--specs-dir', '.orch/specs', '--trash', trash, '--apply'])
       gone(path, out)
       assert.equal(existsSync(spec), kept !== null, out)
       if (kept) has(out, `지시서 남김: dispatch ctx_o 가 ${kept}`)
@@ -385,30 +362,30 @@ describe('PR 없이 끝난 워크트리', () => {
     })
   }
 
-  test('dispatch 를 모르면(--run 이 없으면) 남긴다', () => {
+  test('dispatch 를 모르면(--run 이 없으면) 남긴다', async () => {
     const path = worktree('meas-7', { commits: 0, push: false })
     ownTerminal(path)
     fx.terminals = []
-    const out = runSweep(['--apply'])
+    const out = await runSweep(['--apply'])
     exists(path, out)
     has(out, '치우지 않는 이유: 그 경로의 dispatch 를 모른다')
   })
 
-  test('원격 브랜치에 앞선 커밋이 있으면 원격과 워크트리를 남긴다', () => {
+  test('원격 브랜치에 앞선 커밋이 있으면 원격과 워크트리를 남긴다', async () => {
     const path = worktree('meas-8')
     git('-C', path, 'reset', '-q', '--hard', 'origin/main')
     ownTerminal(path)
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, '치우지 않는 이유: 원격 브랜치 meas-8 에 base 보다 앞선 커밋 1 개')
     assert.ok(git('-C', fx.repo, 'ls-remote', '--heads', 'origin', 'meas-8').includes('meas-8'))
   })
 
-  test('기록 없는 터미널이 있으면 닫지 않고 남긴다', () => {
+  test('기록 없는 터미널이 있으면 닫지 않고 남긴다', async () => {
     const path = worktree('meas-9', { commits: 0, push: false })
     ownTerminal(path, { record: false })
     fx.allWorkers = []
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     lacks(calls(), 'terminal close')
   })
@@ -420,40 +397,40 @@ describe('PR 없이 끝난 워크트리', () => {
     writeFileSync(join(dir, 'ctx_o.json'), body ?? JSON.stringify({ dispatch: 'ctx_o', worktree: path, spec: null, at: at.toISOString() }))
   }
 
-  test('다시 띄우는 중인 워크트리는 끝난 dispatch 뿐이어도 터미널과 함께 남긴다', () => {
+  test('다시 띄우는 중인 워크트리는 끝난 dispatch 뿐이어도 터미널과 함께 남긴다', async () => {
     const path = worktree('meas-11', { commits: 0, push: false })
     ownTerminal(path, { status: 'abandoned', state: 'fenced' })
     relaunchHold(path, new Date())
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     exists(path, out)
     has(out, `남김 ${path}: 다시 띄우는 중(옛 dispatch ctx_o`)
     lacks(calls(), 'terminal close')
     lacks(calls(), 'worker-release')
   })
 
-  test('다른 경로의 보존 표시와 깨진 표시 파일은 이 워크트리를 지키지 않는다', () => {
+  test('다른 경로의 보존 표시와 깨진 표시 파일은 이 워크트리를 지키지 않는다', async () => {
     const path = worktree('meas-13', { commits: 0, push: false })
     ownTerminal(path, { status: 'abandoned', state: 'fenced' })
     relaunchHold(`${path}-other`, new Date())
-    gone(path, runSweep(['--run', 'run_x', '--apply']))
+    gone(path, await runSweep(['--run', 'run_x', '--apply']))
     const broken = worktree('meas-14', { commits: 0, push: false })
     ownTerminal(broken, { status: 'abandoned', state: 'fenced' })
     relaunchHold(broken, new Date(), '{"dispatch": "ctx_o", "worktree":')
-    gone(broken, runSweep(['--run', 'run_x', '--apply']))
+    gone(broken, await runSweep(['--run', 'run_x', '--apply']))
   })
 
-  test('24시간이 지난 보존 표시는 듣지 않는다', () => {
+  test('24시간이 지난 보존 표시는 듣지 않는다', async () => {
     const path = worktree('meas-12', { commits: 0, push: false })
     ownTerminal(path, { status: 'abandoned', state: 'fenced' })
     relaunchHold(path, new Date(Date.now() - 25 * 60 * 60 * 1000))
-    const out = runSweep(['--run', 'run_x', '--apply'])
+    const out = await runSweep(['--run', 'run_x', '--apply'])
     gone(path, out)
   })
 
-  test('dry-run 은 치울 것만 낸다', () => {
+  test('dry-run 은 치울 것만 낸다', async () => {
     const path = worktree('meas-10', { commits: 0, push: false })
     ownTerminal(path)
-    const out = runSweep(['--run', 'run_x'])
+    const out = await runSweep(['--run', 'run_x'])
     exists(path, out)
     has(out, 'worktree 와 로컬 브랜치를 지울 것 meas-10')
     lacks(calls(), 'terminal close')
@@ -461,7 +438,7 @@ describe('PR 없이 끝난 워크트리', () => {
 })
 
 describe('머지 큐 로그 폴더', () => {
-  test('하루 지난 마무리 로그는 옮기고 하루 안 된 로그와 모르는 파일은 남긴다', () => {
+  test('하루 지난 마무리 로그는 옮기고 하루 안 된 로그와 모르는 파일은 남긴다', async () => {
     const queue = join(fx.repo, '.orch/queue')
     mkdirSync(queue, { recursive: true })
     writeFileSync(join(queue, 'finish-41.out'), 'FINISH-DONE\n')
@@ -475,7 +452,7 @@ describe('머지 큐 로그 폴더', () => {
     fx.prViews['42'] = { state: 'MERGED' }
     writeFileSync(join(queue, 'memo.txt'), 'x')
     const trash = join(fx.tmp, 'trash-q')
-    const out = runSweep(['--trash', trash, '--apply'])
+    const out = await runSweep(['--trash', trash, '--apply'])
     has(out, '머지 큐 로그 옮김')
     assert.ok(!existsSync(join(queue, 'finish-41.out')))
     assert.ok(existsSync(join(trash, 'queue', 'finish-41.out')))
@@ -494,7 +471,7 @@ describe('상태 파일 보존 기한', () => {
     return target
   }
 
-  test('미리 본 파일만 휴지통으로 옮기고 보관 대상은 남긴다', () => {
+  test('미리 본 파일만 휴지통으로 옮기고 보관 대상은 남긴다', async () => {
     const trash = join(fx.tmp, 'retention trash')
     const launch = (dispatch: string, branch: string, days?: number, cwd = fx.wts) => file(`state/launched-workers/${dispatch}.json`, JSON.stringify({ dispatch, branch, worktree: cwd }), days)
     const activeAutoLog = file('state/auto-merge/20261001T100100Z.log', 'MERGED 41\nQUEUE-DONE\n')
@@ -546,7 +523,7 @@ describe('상태 파일 보존 기한', () => {
       { dispatchId: 'ctx_busy_legacy', dispatchStatus: 'dispatched', workerState: 'ready' },
     ]
     fx.env.ORCH_OUTPUT = 'short'
-    const preview = runSweepFull(['--trash', trash])
+    const preview = await runSweepFull(['--trash', trash])
     delete fx.env.ORCH_OUTPUT
     const text = preview.stdout
     lacks(text, 'WOULD-REMOVE ' + join(fx.repo, '.orch/state/launched-workers/ctx_retained.json'))
@@ -555,7 +532,7 @@ describe('상태 파일 보존 기한', () => {
       exists(target, text)
     }
     assert.ok(!existsSync(trash))
-    const out = runSweep(['--apply', '--trash', trash])
+    const out = await runSweep(['--apply', '--trash', trash])
     for (const [relative, target] of expired) {
       gone(target, out)
       exists(join(trash, relative), out)
@@ -563,24 +540,24 @@ describe('상태 파일 보존 기한', () => {
     for (const target of kept) exists(target, out)
   })
 
-  test('미리 보기 뒤 다시 열린 PR 의 로그와 마무리 표시는 남긴다', () => {
+  test('미리 보기 뒤 다시 열린 PR 의 로그와 마무리 표시는 남긴다', async () => {
     fx.env.ORCH_GH_CACHE = '1'
     fx.env.ORCH_GH_CACHE_TTL_SECONDS = '600'
     const log = file('queue/finish-61.out', 'FINISH-DONE\n')
     const mark = file('state/finish-started/61', '2026-10-01T10:00:00Z\n')
     const trash = join(fx.tmp, 'trash')
     fx.prViews['61'] = { state: 'CLOSED' }
-    const preview = runSweep(['--trash', trash])
+    const preview = await runSweep(['--trash', trash])
     has(preview, `휴지통으로 옮길 것 ${log}`)
     has(preview, `휴지통으로 옮길 것 ${mark}`)
     fx.prViews['61'] = { state: 'OPEN' }
-    const out = runSweep(['--apply', '--trash', trash])
+    const out = await runSweep(['--apply', '--trash', trash])
     exists(log, out)
     exists(mark, out)
     assert.ok(!existsSync(trash))
   })
 
-  test('from-workers 의 끝난 산출물을 정기 정리가 옮기고 열린 PR 과 기한 안의 것은 남긴다', () => {
+  test('from-workers 의 끝난 산출물을 정기 정리가 옮기고 열린 PR 과 기한 안의 것은 남긴다', async () => {
     const trash = join(fx.tmp, 'trash')
     const merged = file('from-workers/pr-565-review-3n09s8zy/out.md', '리뷰', 0)
     const openPr = file('from-workers/pr-570/body.md', '본문')
@@ -592,15 +569,15 @@ describe('상태 파일 보존 기한', () => {
     fx.prViews['565'] = { state: 'MERGED' }
     fx.prViews['570'] = { state: 'OPEN' }
     fx.prViews['571'] = { state: 'OPEN' }
-    const preview = runSweep(['--trash', trash])
+    const preview = await runSweep(['--trash', trash])
     for (const target of [dirname(merged), stray, dirname(pending)]) has(preview, `from-workers 산출물을 휴지통으로 옮길 것 ${target}`)
     fx.env.ORCH_OUTPUT = 'short'
-    const short = runSweepFull(['--trash', trash]).stdout
+    const short = (await runSweepFull(['--trash', trash])).stdout
     delete fx.env.ORCH_OUTPUT
     for (const target of [dirname(merged), stray, dirname(pending), owned]) has(short, `WOULD-REMOVE ${target}\n`)
     has(short, 'SWEEP-DRY 4 0')
     exists(merged, preview)
-    const out = runSweep(['--apply', '--trash', trash])
+    const out = await runSweep(['--apply', '--trash', trash])
     gone(merged, out)
     gone(stray, out)
     gone(pending, out)
@@ -609,18 +586,18 @@ describe('상태 파일 보존 기한', () => {
     assert.ok(existsSync(join(trash, 'from-workers/pr-565-review-3n09s8zy/out.md')))
   })
 
-  test('정기 정리는 옛 handoff/ 를 미리 보기에서 목록만 내고 --apply 에서 옮긴 뒤 짧은 출력에 MOVED 를 낸다', () => {
+  test('정기 정리는 옛 handoff/ 를 미리 보기에서 목록만 내고 --apply 에서 옮긴 뒤 짧은 출력에 MOVED 를 낸다', async () => {
     const trash = join(fx.tmp, 'trash')
     const merged = file('handoff/pr-565/out.md', '리뷰', 0)
     const body = file('handoff/pending/gone-worker/body.md', '대기', 0)
     fx.prViews['565'] = { state: 'MERGED' }
     const moved = join(fx.repo, '.orch', 'from-workers/pending/gone-worker/body.md')
-    const preview = runSweep(['--trash', trash])
+    const preview = await runSweep(['--trash', trash])
     has(preview, `옛 handoff 를 옮길 것 ${body} -> ${moved}`)
     has(preview, `옛 handoff 를 휴지통으로 옮길 것 ${dirname(merged)}`)
     exists(body, preview)
     fx.env.ORCH_OUTPUT = 'short'
-    const short = runSweepFull(['--apply', '--trash', trash]).stdout
+    const short = (await runSweepFull(['--apply', '--trash', trash])).stdout
     delete fx.env.ORCH_OUTPUT
     has(short, `MOVED ${body} ${moved}\n`)
     has(short, `REMOVED ${dirname(merged)}\n`)
@@ -629,7 +606,7 @@ describe('상태 파일 보존 기한', () => {
     assert.ok(!existsSync(join(fx.repo, '.orch', 'handoff')))
   })
 
-  test('data/ 의 보드에 없는 폴더는 보관 기한이 지나야 옮긴다', () => {
+  test('data/ 의 보드에 없는 폴더는 보관 기한이 지나야 옮긴다', async () => {
     const trash = join(fx.tmp, 'trash')
     writeFileSync(join(fx.repo, 'board.json'), JSON.stringify({ items: [{ id: 'item-live', status: 'doing' }] }))
     file('config.json', JSON.stringify({ finish: { board: 'board.json' } }))
@@ -641,7 +618,7 @@ describe('상태 파일 보존 기한', () => {
     // 보드 항목 id 가 아닌 이름이거나 막 지운 항목이라도 기한 안이면 남긴다(2026-12-04 data/grok-trial/ 을 같은 날 옮김)
     const fresh = file('data/grok-trial/fos-skills.md', '표', 0)
     const loose = file('data/raw.csv', 'a,b\n')
-    const out = runSweep(['--apply', '--trash', trash])
+    const out = await runSweep(['--apply', '--trash', trash])
     exists(live, out)
     exists(fresh, out)
     gone(removed, out)
@@ -650,10 +627,10 @@ describe('상태 파일 보존 기한', () => {
     assert.ok(existsSync(join(trash, 'data/item-gone/base.json')))
   })
 
-  test('보드를 읽지 못하면 data 폴더를 남긴다', () => {
+  test('보드를 읽지 못하면 data 폴더를 남긴다', async () => {
     file('config.json', JSON.stringify({ finish: { board: 'missing-board.json' } }))
     const kept = file('data/item-gone/base.json', '{}')
-    const out = runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
+    const out = await runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
     exists(kept, out)
   })
 
@@ -682,7 +659,7 @@ describe('상태 파일 보존 기한', () => {
     }
   }
 
-  test('승인 카드가 모두 닫히고 기다리는 시간이 지난 previews/<이름>/ 만 옮긴다', () => {
+  test('승인 카드가 모두 닫히고 기다리는 시간이 지난 previews/<이름>/ 만 옮긴다', async () => {
     const trash = join(fx.tmp, 'trash')
     const used = file('previews/item-used/body.md', '본문', 0)
     const cancelled = file('previews/item-cancel/body.md', '본문', 0)
@@ -711,10 +688,10 @@ describe('상태 파일 보존 기한', () => {
       card(10, 'item-nested', 'open', nestedOpen, null),
     ]
     file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
-    const preview = runSweep(['--trash', trash])
+    const preview = await runSweep(['--trash', trash])
     has(preview, `미리보기를 휴지통으로 옮길 것 ${dirname(used)}`)
     exists(used, preview)
-    const out = runSweep(['--apply', '--trash', trash])
+    const out = await runSweep(['--apply', '--trash', trash])
     gone(used, out)
     gone(cancelled, out)
     for (const target of [redone, fresh, pressed, nested, nestedOpen, loose, outside]) exists(target, out)
@@ -730,7 +707,7 @@ describe('상태 파일 보존 기한', () => {
     return { ...card(version, id, state, preview, 0), closedAt: at, press: { action: state === 'revise' ? 'revise' : 'approve', terminal: null, origin: 'human', at, nonce: 'n' } }
   }
 
-  test('누른 지 기한이 지난 승인됨과 고쳐 달라 카드는 미리보기를 옮긴 뒤 닫고 끝나지 않은 항목이 폴더를 지켜도 카드는 닫는다', () => {
+  test('누른 지 기한이 지난 승인됨과 고쳐 달라 카드는 미리보기를 옮긴 뒤 닫고 끝나지 않은 항목이 폴더를 지켜도 카드는 닫는다', async () => {
     const trash = join(fx.tmp, 'trash')
     writeFileSync(join(fx.repo, 'board.json'), JSON.stringify({ items: [{ id: 'item-live', status: 'doing' }] }))
     file('config.json', JSON.stringify({ finish: { board: 'board.json' } }))
@@ -749,32 +726,32 @@ describe('상태 파일 보존 기한', () => {
       (JSON.parse(readFileSync(join(fx.repo, '.orch', 'state', 'approvals.json'), 'utf8')).entries as { id: string; state: string; reason: string | null }[]).map(
         (e) => `${e.id}:${e.state}:${e.reason}`,
       )
-    const dry = runSweep(['--trash', trash])
+    const dry = await runSweep(['--trash', trash])
     has(dry, 'APPROVAL-EXPIRED item-approved run-1 item-approved')
     assert.deepEqual(states(), ['item-approved:approved:null', 'item-revise:revise:null', 'item-young:approved:null', 'item-live:approved:null'])
-    const out = runSweep(['--apply', '--trash', trash])
+    const out = await runSweep(['--apply', '--trash', trash])
     gone(approved, out)
     gone(revise, out)
     for (const target of [young, live]) exists(target, out)
     for (const id of ['item-approved', 'item-revise', 'item-live']) has(out, `APPROVAL-EXPIRED ${id} run-1 ${id}`)
     lacks(out, 'APPROVAL-EXPIRED item-young')
     assert.deepEqual(states(), ['item-approved:cancelled:expired', 'item-revise:cancelled:expired', 'item-young:approved:null', 'item-live:cancelled:expired'])
-    lacks(runSweep(['--apply', '--trash', trash]), 'APPROVAL-EXPIRED')
+    lacks(await runSweep(['--apply', '--trash', trash]), 'APPROVAL-EXPIRED')
   })
 
-  test('cleanup.folder_days 로 카드 없는 미리보기와 누른 카드의 기한을 바꾼다', () => {
+  test('cleanup.folder_days 로 카드 없는 미리보기와 누른 카드의 기한을 바꾼다', async () => {
     file('config.json', JSON.stringify({ cleanup: { folder_days: 10 } }))
     const stale = file('previews/report/index.html', '<p>', 5)
     const fiveDays = new Date(Date.now() - 5 * 86_400_000)
     utimesSync(dirname(stale), fiveDays, fiveDays)
     const pressed = file('previews/item-p/body.md', '본문', 0)
     file('state/approvals.json', JSON.stringify({ seq: 1, entries: [pressedCard(1, 'item-p', 'approved', pressed, 5)] }), 0)
-    const out = runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
+    const out = await runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
     for (const target of [stale, pressed]) exists(target, out)
     lacks(out, 'APPROVAL-EXPIRED')
   })
 
-  test('링크가 어디에 있든 열린 카드가 닿는 미리보기 폴더는 남긴다', () => {
+  test('링크가 어디에 있든 열린 카드가 닿는 미리보기 폴더는 남긴다', async () => {
     const trash = join(fx.tmp, 'trash')
     const previews = join(fx.repo, '.orch', 'previews')
     // 파일 링크: 열린 카드가 previews/current.md 링크로 item-file/body.md 를 본다
@@ -802,12 +779,12 @@ describe('상태 파일 보존 기한', () => {
       card(8, 'item-done', 'used', done, 120),
     ]
     file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
-    const out = runSweep(['--apply', '--trash', trash])
+    const out = await runSweep(['--apply', '--trash', trash])
     for (const target of [fileTarget, fileLink, realOld, aOld, bBody, join(previews, 'item-alias'), join(previews, 'item-a', 'current')]) exists(target, out)
     gone(done, out)
   })
 
-  test('previews 폴더 자체가 링크여도 같은 폴더로 판정한다', () => {
+  test('previews 폴더 자체가 링크여도 같은 폴더로 판정한다', async () => {
     const trash = join(fx.tmp, 'trash')
     const real = join(fx.repo, '.orch', 'previews-real')
     const openBody = join(real, 'item-open', 'body.md')
@@ -823,12 +800,12 @@ describe('상태 파일 보존 기한', () => {
       card(3, 'item-closed', 'used', join(fx.repo, '.orch', 'previews', 'item-closed', 'body.md'), 120),
     ]
     file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
-    const out = runSweep(['--apply', '--trash', trash])
+    const out = await runSweep(['--apply', '--trash', trash])
     exists(openBody, out)
     gone(closedBody, out)
   })
 
-  test('승인 카드가 모두 닫혀도 끝나지 않은 보드 항목의 미리보기 폴더는 남기고 끝난 항목의 것은 휴지통으로 옮긴다', () => {
+  test('승인 카드가 모두 닫혀도 끝나지 않은 보드 항목의 미리보기 폴더는 남기고 끝난 항목의 것은 휴지통으로 옮긴다', async () => {
     const trash = join(fx.tmp, 'trash')
     writeFileSync(
       join(fx.repo, 'board.json'),
@@ -852,7 +829,7 @@ describe('상태 파일 보존 기한', () => {
       card(4, 'item-removed', 'used', unlisted, 120),
     ]
     file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }), 0)
-    const out = runSweep(['--apply', '--trash', trash])
+    const out = await runSweep(['--apply', '--trash', trash])
     for (const target of [doing, waiting]) exists(target, out)
     gone(finished, out)
     gone(unlisted, out)
@@ -861,39 +838,39 @@ describe('상태 파일 보존 기한', () => {
     assert.ok(existsSync(join(trash, 'previews/item-removed/deck.html')))
   })
 
-  test('보드 파일을 읽지 못하면 닫힌 카드의 미리보기도 남기고 보드 파일이 없으면 카드 판정만 따른다', () => {
+  test('보드 파일을 읽지 못하면 닫힌 카드의 미리보기도 남기고 보드 파일이 없으면 카드 판정만 따른다', async () => {
     const closed = file('previews/item-doing/deck.html', '<p>', 0)
     file('state/approvals.json', JSON.stringify({ seq: 1, entries: [card(1, 'item-doing', 'used', closed, 120)] }), 0)
     file('config.json', JSON.stringify({ finish: { board: 'board.json' } }))
     writeFileSync(join(fx.repo, 'board.json'), '{')
-    const broken = runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
+    const broken = await runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
     exists(closed, broken)
     has(broken, '미리보기는 남긴다: 보드를 읽지 못했다')
     rmSync(join(fx.repo, 'board.json'))
-    gone(closed, runSweep(['--apply', '--trash', join(fx.tmp, 'trash')]))
+    gone(closed, await runSweep(['--apply', '--trash', join(fx.tmp, 'trash')]))
   })
 
-  test('승인 파일을 읽지 못하면 미리보기를 남긴다', () => {
+  test('승인 파일을 읽지 못하면 미리보기를 남긴다', async () => {
     const kept = file('previews/item-used/body.md', '본문', 0)
     file('state/approvals.json', '{', 0)
-    const out = runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
+    const out = await runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
     exists(kept, out)
     has(out, '미리보기는 남긴다: 승인 파일을 읽지 못했다')
   })
 
-  test('cleanup.handoff_days 로 from-workers 기한을 바꾼다', () => {
+  test('cleanup.handoff_days 로 from-workers 기한을 바꾼다', async () => {
     file('config.json', JSON.stringify({ cleanup: { handoff_days: 10 } }))
     const stray = file('from-workers/plan-old-preview.html', '<p>', 5)
-    const out = runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
+    const out = await runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
     exists(stray, out)
   })
 
-  test('저장소 설정으로 보존 기한을 바꾼다', () => {
+  test('저장소 설정으로 보존 기한을 바꾼다', async () => {
     file('config.json', JSON.stringify({ cleanup: { queue_days: 6, state_days: '5', gh_log_days: 3, folder_days: 2 } }))
     const kept = [file('queue/finish-51.out', 'FINISH-DONE\n', 5), file('state/finish-started/51', '2026-10-01T10:00:00Z\n', 4), file('state/gh/logs/2026-10-01.jsonl', '{}\n', 2)]
     const old = file('state/gh/logs/2026-10-02.jsonl', '{}\n', 4)
     fx.prViews['51'] = { state: 'CLOSED' }
-    const out = runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
+    const out = await runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
     for (const target of kept) exists(target, out)
     gone(old, out)
   })
