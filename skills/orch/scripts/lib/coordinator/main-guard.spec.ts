@@ -23,7 +23,7 @@ import type { PrFacts } from '../github/port.ts'
 import { main as orch } from '../../../bin/orch.ts'
 import { main as boardEdit } from '../../board/board-edit.ts'
 import { main as boardSync } from '../../board/board-sync.ts'
-import { SCRIPTS, startScript } from '../../../tests/helpers/entry-start.ts'
+import { freshReference, SCRIPTS, startScript } from '../../../tests/helpers/entry-start.ts'
 import { inProcess } from '../../../tests/helpers/in-process.ts'
 import type { InProcessResult } from '../../../tests/helpers/in-process.ts'
 import { repoGit } from '../../../tests/helpers/repo-git.ts'
@@ -123,6 +123,9 @@ function it(name: string, body: () => unknown): void {
 // 작업 폴더는 --repo 의 저장소(없으면 이 테스트의 저장소)다. 진입점은 작업 폴더의 설정으로 문맥을 채우므로 실제 checkout 에서 부르지 않는다
 async function cli(args: string[]): Promise<InProcessResult> {
   const at = args.indexOf('--repo')
+  const cwd = at >= 0 ? args[at + 1] : repo
+  // 진입점은 설정 참고 파일이 없으면 생성기를 자식 프로세스로 띄운다. 지금 번들의 참고 파일을 미리 둔다
+  freshReference(join(cwd, '.orch'))
   const r = await inProcess(() => withGitExec(gitExec, () => orch(args, startScript)), {
     cwd: at >= 0 ? args[at + 1] : repo,
     runner: answer,
