@@ -1,13 +1,14 @@
 // 외부 PR 감시(loop/steps/external-prs.ts 머리 주석)의 대상 고르기, 기록과 알림 판정, 답글 읽기, 설정 읽기를 본다.
-// 답글 읽기는 가짜 gh 로 본다. GitHub 와 Orca 에는 닿지 않는다.
+// 답글 읽기는 프로세스를 띄우지 않는 가짜 gh(modules/testkit/fake-run.ts)로 본다. GitHub 와 Orca 에는 닿지 않는다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { fakeRun } from '../../../../../modules/testkit/fake-run.ts'
+import type { FakeRule } from '../../../../../modules/testkit/fake-bin.ts'
+import { withRun } from '../../lib/proc.ts'
 import { ConfigError } from '../../lib/config.ts'
 import { watchAuthors } from '../../lib/github/gh.ts'
 import { authorReplies, readWatchState, watchedPrs, watchStep } from './external-prs.ts'
@@ -183,9 +184,8 @@ describe('작성자 답글 읽기', () => {
   let saved: string | undefined
   beforeEach(() => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), 'external-prs-gh-')))
-    spawnSync('git', ['init', '-q', dir])
-    spawnSync('git', ['-C', dir, 'remote', 'add', 'origin', 'https://github.com/o/r.git'])
     saved = process.env.GH
+    process.env.GH = 'gh'
   })
   afterEach(() => {
     if (saved === undefined) delete process.env.GH
@@ -193,23 +193,42 @@ describe('작성자 답글 읽기', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  // 가짜 gh 규칙으로 답하는 run 안에서 action 을 돌린다
+  const withGh = <T>(rules: FakeRule[], action: () => T) => {
+    // 저장소 위치와 origin 주소는 git 이 답한다. 임시 폴더를 github.com/o/r 의 checkout 으로 보이게 한다
+    const gh = fakeRun({
+      gh: rules,
+      git: [
+        { args: ['remote', 'get-url', 'origin'], stdout: 'https://github.com/o/r.git\n' },
+        { args: ['rev-parse'], stdout: `${dir}/.git\n` },
+      ],
+    })
+    return { gh, got: withRun(gh.run, action) }
+  }
+
   test('PR 댓글과 리뷰 줄 댓글에서 PR 작성자의 답글만 모은다', () => {
-    const gh = fakeBin(dir, 'gh', [
-      { args: ['repos/o/r/issues/7/comments?per_page=100'], stdout: 'Alice\t2026-12-01T01:00:00Z\thttps://c/1\nbob\t2026-12-01T02:00:00Z\thttps://c/2\n' },
-      { args: ['repos/o/r/pulls/7/comments?per_page=100'], stdout: 'alice\t2026-12-01T03:00:00Z\thttps://c/3\n' },
-    ])
-    process.env.GH = gh.path
-    assert.deepEqual(authorReplies(dir, pr(7)), [
+    const { gh, got } = withGh(
+      [
+        { args: ['repos/o/r/issues/7/comments?per_page=100'], stdout: 'Alice\t2026-12-01T01:00:00Z\thttps://c/1\nbob\t2026-12-01T02:00:00Z\thttps://c/2\n' },
+        { args: ['repos/o/r/pulls/7/comments?per_page=100'], stdout: 'alice\t2026-12-01T03:00:00Z\thttps://c/3\n' },
+      ],
+      () => authorReplies(dir, pr(7)),
+    )
+    assert.deepEqual(got, [
       { at: '2026-12-01T01:00:00Z', url: 'https://c/1' },
       { at: '2026-12-01T03:00:00Z', url: 'https://c/3' },
     ])
-    assert.ok(gh.calls().every((call) => call.argv.includes('--hostname') && call.argv.includes('github.com')))
+    assert.ok(
+      gh
+        .calls()
+        .filter((call) => call.argv[0] === 'gh')
+        .every((call) => call.argv.includes('--hostname') && call.argv.includes('github.com')),
+      JSON.stringify(gh.calls()),
+    )
   })
 
   test('gh 가 실패하면 오류 이유를 돌려준다', () => {
-    const gh = fakeBin(dir, 'gh', [{ stderr: 'HTTP 404', code: 1 }])
-    process.env.GH = gh.path
-    const got = authorReplies(dir, pr(7))
+    const { got } = withGh([{ stderr: 'HTTP 404', code: 1 }], () => authorReplies(dir, pr(7)))
     assert.equal(typeof got, 'string')
     assert.match(got as string, /HTTP 404/)
   })

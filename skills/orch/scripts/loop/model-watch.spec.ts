@@ -1,14 +1,15 @@
 // 루프 부모의 하루 한 번 모델 감지(scripts/loop/model-watch.ts). 실제 codex 와 gh 는 부르지 않는다.
-// codex 는 CODEX_BIN 의 가짜 실행 파일, git 은 임시 저장소와 임시 origin 이다. 루프는 표를 고치거나 PR 을 열지 않는다.
+// codex 와 git 은 프로세스를 띄우지 않는 exec 가짜가 답한다. codex 는 CODEX_BIN 경로마다 정해 둔 목록을 내고, 없는 경로는 실행 실패다.
+// git 은 origin 기본 브랜치(main)의 표 문서(originTable)를 받아 보여 주는 것만 흉내 낸다. 루프는 표를 고치거나 PR 을 열지 않는다.
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
-import { copyRepo, git, gitEnv } from '../../../../modules/testkit/git.ts'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
-import { run } from '../lib/proc.ts'
-import type { RunOptions } from '../lib/proc.ts'
+import { withGitTop } from '../../../../modules/work-board/path.ts'
+import { repoGit, repoTop } from '../../tests/helpers/repo-git.ts'
+import { withRun } from '../lib/proc.ts'
+import type { RunOptions, RunResult } from '../lib/proc.ts'
 import { BOARD_SKIPPED, boardDecisions, boardWriter, FIRST_COMPARE, newModels, olderList, readWatch, TABLE_PATH, WATCH_MS, watchModels, type Notice } from './model-watch.ts'
 
 const DAY = WATCH_MS
@@ -26,26 +27,57 @@ const TODAY = [
 
 let tmp: string
 let saved: NodeJS.ProcessEnv
+// CODEX_BIN 경로마다 codex debug models 가 낼 목록과 종료 코드
+let codexes: Map<string, { models: unknown[]; code: number }>
+// origin 기본 브랜치의 표 문서. null 이면 받을 것이 없다
+let originTable: string | null
+// exec 와 run 으로 부른 명령
+let calls: string[][]
 
 beforeEach(() => {
   tmp = tempDir('model-watch-')
   saved = { ...process.env }
-  // git 밖 폴더의 보드는 홈 보드로 간다(modules/work-board/path.ts 의 boardRoot). 실행기 밖에서 돌려도 실제 홈 보드에 쓰지 않게 홈을 임시 폴더로 둔다
+  // git 밖 저장소의 기본 보드는 홈에 생긴다. 실제 홈의 보드를 건드리지 않게 임시 홈을 쓴다
   process.env.HOME = join(tmp, 'home')
+  codexes = new Map()
+  originTable = null
+  calls = []
 })
 afterEach(() => {
   process.env = saved
 })
 
 function codexList(models: unknown[], code = 0): void {
-  process.env.CODEX_BIN = linkBin(tmp, 'codex', `console.log(${JSON.stringify(JSON.stringify({ models }))}); process.exit(${code})`)
+  const bin = join(tmp, `codex-${codexes.size}`)
+  codexes.set(bin, { models, code })
+  process.env.CODEX_BIN = bin
 }
 
-const exec = (argv: string[], opts: RunOptions = {}) => run(argv, { ...opts, env: { ...(gitEnv() as Record<string, string>), ...opts.env } })
+const result = (code: number, stdout = '', stderr = ''): RunResult => ({ code, stdout, stderr, timedOut: false })
+const exec = (argv: string[], _opts: RunOptions = {}): RunResult => {
+  calls.push(argv)
+  if (argv[0] === process.env.CODEX_BIN) {
+    const codex = codexes.get(argv[0])
+    return codex ? result(codex.code, `${JSON.stringify({ models: codex.models })}\n`) : result(127, '', `spawn ${argv[0]} ENOENT\n`)
+  }
+  const args = argv[0] === 'git' && argv[1] === '-C' ? argv.slice(3) : argv.slice(1)
+  if (argv[0] === 'git' && args[0] === 'symbolic-ref') return result(0, 'origin/main\n')
+  if (argv[0] === 'git' && args[0] === 'fetch') return result(0)
+  if (argv[0] === 'git' && args[0] === 'show') return originTable !== null && args[1] === `origin/main:${TABLE_PATH}` ? result(0, originTable) : result(128, '', 'fatal: invalid object name\n')
+  return repoGit((args) => result(127, '', `모르는 명령: ${args.join(' ')}\n`))(argv)
+}
+// 보드 위치는 work-board 가 git 으로 찾는다. git 을 띄우지 않고 `.git` 폴더로 정한다
+const boarded = <T>(action: () => T): T => withGitTop((cwd) => repoTop(cwd) ?? '', action)
+// 보드 파일을 둘 저장소. `.git` 폴더 하나로 git 저장소로 보이게 한다
+function boardRepo(): string {
+  const dir = join(tmp, 'boarded')
+  mkdirSync(join(dir, '.git'), { recursive: true })
+  return dir
+}
 
 function watch(repo: string, now: number, file = join(tmp, 'machine', 'model-watch.json'), board?: (id: string, title: string) => string | null): Notice[] {
   const notices: Notice[] = []
-  watchModels(repo, { stateFile: file, now, exec, notify: (n) => notices.push(n), ...(board ? { board } : {}) })
+  withRun(exec, () => watchModels(repo, { stateFile: file, now, exec, notify: (n) => notices.push(n), ...(board ? { board } : {}) }))
   return notices
 }
 
@@ -192,16 +224,22 @@ describe('보드와 여러 저장소', () => {
   })
 
   test('기본 보드 기록은 그 저장소의 보드 파일에 항목을 더한다. 보드 파일이 없으면 건너뛴다', () => {
-    const { dir: repo } = copyRepo(join(tmp, 'boarded'))
+    const repo = boardRepo()
     const file = join(repo, '.omc', 'board.json')
     mkdirSync(join(repo, '.omc'))
     writeFileSync(file, JSON.stringify({ updatedAt: new Date(0).toISOString(), items: [] }))
-    assert.equal(boardWriter(repo)('model-new-gpt-6-3-sol', '새 모델 gpt-6.3-sol'), null)
+    assert.equal(
+      boarded(() => boardWriter(repo)('model-new-gpt-6-3-sol', '새 모델 gpt-6.3-sol')),
+      null,
+    )
     const item = JSON.parse(readFileSync(file, 'utf8')).items.find((i: { id: string }) => i.id === 'model-new-gpt-6-3-sol')
     assert.deepEqual([item?.status, item?.title], ['decide', '새 모델 gpt-6.3-sol'])
     const bare = join(tmp, 'bare')
     mkdirSync(bare)
-    assert.equal(boardWriter(bare)('x', 'y'), BOARD_SKIPPED)
+    assert.equal(
+      boarded(() => boardWriter(bare)('x', 'y')),
+      BOARD_SKIPPED,
+    )
   })
 })
 
@@ -221,7 +259,7 @@ describe('결정 기록', () => {
     let done = new Set<string>()
     const run = (repo: string, now: number) => {
       const notices: Notice[] = []
-      watchModels(repo, { stateFile: file, now, exec, notify: (n) => notices.push(n), board, decisions: () => ({ ids: done, via: `${repo}/board.json` }) })
+      withRun(exec, () => watchModels(repo, { stateFile: file, now, exec, notify: (n) => notices.push(n), board, decisions: () => ({ ids: done, via: `${repo}/board.json` }) }))
       return notices.map((n) => n.kind)
     }
     assert.deepEqual(run(a, 0), ['MODEL-NEW'])
@@ -239,7 +277,7 @@ describe('결정 기록', () => {
   })
 
   test('기본 결정 읽기는 그 저장소 보드의 done 항목을 내고, 보드 기록은 이미 있는 항목을 decide 로 되살리지 않는다', () => {
-    const { dir: repo } = copyRepo(join(tmp, 'boarded'))
+    const repo = boardRepo()
     const file = join(repo, '.omc', 'board.json')
     mkdirSync(join(repo, '.omc'))
     writeFileSync(
@@ -252,11 +290,14 @@ describe('결정 기록', () => {
         ],
       }),
     )
-    assert.deepEqual([...boardDecisions(repo).ids], ['model-new-gpt-6-2-astra'])
-    assert.equal(boardWriter(repo)('model-new-gpt-6-2-astra', '새 모델 gpt-6.2-astra'), null)
+    assert.deepEqual([...boarded(() => boardDecisions(repo)).ids], ['model-new-gpt-6-2-astra'])
+    assert.equal(
+      boarded(() => boardWriter(repo)('model-new-gpt-6-2-astra', '새 모델 gpt-6.2-astra')),
+      null,
+    )
     const item = JSON.parse(readFileSync(file, 'utf8')).items.find((i: { id: string }) => i.id === 'model-new-gpt-6-2-astra')
     assert.equal(item.status, 'done')
-    assert.deepEqual([...boardDecisions(join(tmp, 'none')).ids], [])
+    assert.deepEqual([...boarded(() => boardDecisions(join(tmp, 'none'))).ids], [])
   })
 })
 
@@ -318,27 +359,20 @@ describe('낡은 표 행', () => {
   })
 
   test('표 문서가 있는 저장소는 표를 고치지 않고, 다른 체크아웃이 기본 브랜치에 더한 옛 세대 행도 받아 알린다', () => {
-    const { dir: repo, origin } = copyRepo(join(tmp, 'fos'))
+    const repo = join(tmp, 'fos')
+    const table = readFileSync(join(import.meta.dirname, '..', '..', 'references', 'agent-selection.md'), 'utf8')
     mkdirSync(join(repo, 'skills/orch/references'), { recursive: true })
-    writeFileSync(join(repo, TABLE_PATH), readFileSync(join(import.meta.dirname, '..', '..', 'references', 'agent-selection.md'), 'utf8'))
-    git(repo, ['add', '-A'])
-    git(repo, ['commit', '-q', '-m', 'table'])
-    git(repo, ['push', '-q', 'origin', 'main'])
+    writeFileSync(join(repo, TABLE_PATH), table)
+    originTable = table
     codexList(NEXT)
-    const head = git(origin, ['rev-parse', 'main'])
     assert.equal(watch(repo, 0, undefined, () => null).filter((n) => n.kind === 'MODEL-TABLE-STALE').length, SOL_ROWS.length)
-    // 루프는 브랜치를 만들거나 올리지 않는다
-    assert.equal(git(origin, ['rev-parse', 'main']), head)
-    assert.equal(git(origin, ['branch', '--list']).split('\n').filter(Boolean).length, 1)
-    // 다른 체크아웃이 옛 세대를 쓰는 행을 더했다
-    const other = join(tmp, 'other-checkout')
-    git(tmp, ['clone', '-q', origin, other])
-    const file = join(other, TABLE_PATH)
-    const text = readFileSync(file, 'utf8')
-    const row = text.split('\n').find((line) => line.startsWith('| `impl-explore` |'))!
-    writeFileSync(file, text.replace(row, `${row}\n${row.replace('`impl-explore`', '`impl-new`')}`))
-    git(other, ['commit', '-qam', 'new row'])
-    git(other, ['push', '-q', 'origin', 'main'])
+    // 루프는 기본 브랜치를 받고 읽기만 한다. 커밋, 브랜치, push 를 하지 않는다
+    const writes = calls.filter((argv) => argv[0] === 'git' && argv.some((a) => ['add', 'commit', 'push', 'branch', 'checkout', 'switch', 'worktree'].includes(a)))
+    assert.deepEqual(writes, [])
+    assert.ok(calls.some((argv) => argv[0] === 'git' && argv.includes('fetch')))
+    // 다른 체크아웃이 옛 세대를 쓰는 행을 기본 브랜치에 더했다. 이 체크아웃의 파일은 그대로다
+    const row = table.split('\n').find((line) => line.startsWith('| `impl-explore` |'))!
+    originTable = table.replace(row, `${row}\n${row.replace('`impl-explore`', '`impl-new`')}`)
     assert.deepEqual(
       watch(repo, DAY, undefined, () => null),
       [{ kind: 'MODEL-TABLE-STALE', text: 'impl-new gpt-6.2-sol → gpt-6.3-sol' }],
@@ -346,27 +380,21 @@ describe('낡은 표 행', () => {
   })
 
   test('작업 브랜치만 받은 체크아웃도 기본 브랜치를 받아 그 표를 본다', () => {
-    const { dir: repo, origin } = copyRepo(join(tmp, 'fos'))
+    const repo = join(tmp, 'single')
+    const table = readFileSync(join(import.meta.dirname, '..', '..', 'references', 'agent-selection.md'), 'utf8')
     mkdirSync(join(repo, 'skills/orch/references'), { recursive: true })
-    writeFileSync(join(repo, TABLE_PATH), readFileSync(join(import.meta.dirname, '..', '..', 'references', 'agent-selection.md'), 'utf8'))
-    git(repo, ['add', '-A'])
-    git(repo, ['commit', '-q', '-m', 'table'])
-    git(repo, ['push', '-q', 'origin', 'main'])
-    git(repo, ['push', '-q', 'origin', 'main:work'])
-    const single = join(tmp, 'single')
-    git(tmp, ['clone', '-q', '--single-branch', '--branch', 'work', origin, single])
+    writeFileSync(join(repo, TABLE_PATH), table)
     // 기본 브랜치에만 옛 세대 행이 더해졌다
-    const file = join(repo, TABLE_PATH)
-    const text = readFileSync(file, 'utf8')
-    const row = text.split('\n').find((line) => line.startsWith('| `impl-explore` |'))!
-    writeFileSync(file, text.replace(row, `${row}\n${row.replace('`impl-explore`', '`impl-new`')}`))
-    git(repo, ['commit', '-qam', 'new row'])
-    git(repo, ['push', '-q', 'origin', 'main'])
+    const row = table.split('\n').find((line) => line.startsWith('| `impl-explore` |'))!
+    originTable = table.replace(row, `${row}\n${row.replace('`impl-explore`', '`impl-new`')}`)
     codexList(NEXT)
-    const stale = watch(single, 0, undefined, () => null)
+    const stale = watch(repo, 0, undefined, () => null)
       .filter((n) => n.kind === 'MODEL-TABLE-STALE')
       .map((n) => n.text)
     assert.ok(stale.includes('impl-new gpt-6.2-sol → gpt-6.3-sol'))
+    // refspec 를 적어 받아야 --single-branch 체크아웃에도 origin/main 이 생긴다. 생기는 것은 git 이 맡는다
+    const fetch = calls.find((argv) => argv[0] === 'git' && argv[3] === 'fetch')
+    assert.deepEqual(fetch, ['git', '-C', repo, 'fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
   })
 
   test('보드가 없어 건너뛴 항목은 기록하지 않아, 보드를 나중에 만들면 다음에 목록을 읽을 때 더한다. Run 알림은 한 번이다', () => {

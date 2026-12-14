@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { test, beforeEach, afterEach } from 'node:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
-import { fakeBin, type FakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { fakeRun } from '../../../../modules/testkit/fake-run.ts'
+import { withRun, withRunAsync } from '../lib/proc.ts'
+import type { RunOptions, RunResult } from '../lib/proc.ts'
+import { linkedWorktree, repoGit } from '../../tests/helpers/repo-git.ts'
+import { fakePs } from '../../tests/helpers/fake-ps.ts'
 import { watchCompletions } from './completion-watch.ts'
 import { mergeNotice } from '../core/merge-notice.ts'
 import { forgetLaunch, recordLaunch } from '../lib/launch/launched.ts'
@@ -15,14 +18,15 @@ import { noPrInstruction } from '../core/completion.ts'
 import { prReadyCases } from '../../tests/fixtures/pr-ready-cases.ts'
 import { loopFile, registerRun } from '../lib/coordinator/loop.ts'
 import { launchHistory } from '../lib/launch/launch-history.ts'
-import { sendOrca, type SendOrca } from '../../tests/helpers/send-orca-fake.ts'
+import { sendOrcaRun, type SendOrcaRun } from '../../tests/helpers/send-orca-fake.ts'
 import { MemoryGitHub } from '../../tests/fixtures/github-memory-model.ts'
 import type { MemoryFailure } from '../../tests/fixtures/github-memory-model.ts'
 import { withGitHub } from '../lib/github/port.ts'
 import type { PrFacts } from '../lib/github/types.ts'
-import { memoryOf } from '../../tests/fixtures/github-memory-main.ts'
-// GitHub 는 메모리 모델(gh)이 답한다. 테스트는 githubHas 로 PR 사실을 꾸민다. ghBin 은 포트를 거치지 않은 gh 호출을 잡는 가짜 실행 파일이다
-let repo: string, bin: FakeBin, send: SendOrca, gh: MemoryGitHub, ghBin: FakeBin
+// GitHub 는 메모리 모델(gh)이 답한다. 테스트는 githubHas 로 PR 사실을 꾸민다. ghBin 은 포트를 거치지 않은 gh 호출을 잡는 가짜다.
+// orca, gh, git 은 모두 프로세스를 띄우지 않는 run 가짜(lib/proc.ts 의 withRun)가 답한다. git 은 저장소 위치만 답한다(tests/helpers/repo-git.ts)
+type Fake = ReturnType<typeof fakeRun>
+let repo: string, bin: Fake, send: SendOrcaRun, gh: MemoryGitHub, ghBin: Fake, refused: string[][]
 // PR 번호마다 사실(headRefName, state, mergedAt 같은 pr view 의 칸). 목록 조회는 이 사실에서 state 와 head 로 고른다
 const githubHas = (prs: Record<string, PrFacts>) => {
   gh = new MemoryGitHub({ prs })
@@ -33,15 +37,30 @@ class FailingGitHub extends MemoryGitHub {
     return { kind: 'exit', code: 1, stderr: 'Could not resolve to a PullRequest' }
   }
 }
+// 열린 PR 목록 조회만 실패한다. 나머지 조회는 prs 의 사실로 답한다
+class OpenListFails extends MemoryGitHub {
+  protected override failureOf(method: string, call: { args: string[] }): MemoryFailure | undefined {
+    return method === 'pulls.list' && call.args.includes('open') ? { kind: 'exit', code: 1, stderr: 'boom' } : undefined
+  }
+}
+const refuse = (argv: string[]): RunResult => (refused.push(argv), { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false })
+const runner = (argv: string[], opts: RunOptions = {}): RunResult =>
+  send.runner((args, o) => (args[0] === 'orca' ? bin.run(args, o) : args[0] === 'gh' ? ghBin.run(args, o) : repoGit(fakePs(refuse))(args, o)))(argv, opts)
 const watch = async () => {
   try {
-    return await withGitHub(gh, () => watchCompletions(repo, 'R', 'main'))
+    return await withRun(runner, () =>
+      withRunAsync(
+        async (argv, opts) => runner(argv, opts),
+        () => withGitHub(gh, () => watchCompletions(repo, 'R', 'main')),
+      ),
+    )
   } finally {
     assert.deepEqual(
       ghBin.calls().map((c) => c.argv.join(' ')),
       [],
       '포트를 거치지 않은 gh 호출',
     )
+    assert.deepEqual(refused, [], '가짜가 모르는 명령')
   }
 }
 const saved = { ...process.env }
@@ -51,17 +70,18 @@ beforeEach((t) => {
   repo = tempDir('completion-watch-', t)
   process.env.ORCH_DIR = join(repo, '.orch')
   process.env.GIT_CEILING_DIRECTORIES = repo
-  bin = fakeBin(repo, 'orca', [])
+  bin = fakeRun({ orca: [] })
+  refused = []
   // worker 에게 되돌리는 후속 지시는 진짜 send-to-worker 함수가 보낸다. 그 Orca 호출(dispatch 에 보내기, worker-show)은 덧씌우기가 받고
   // 코디네이터 알림은 bin 이 받는다. d1 을 되돌리면 d2, d2 를 되돌리면 d3 가 새 dispatch 다
-  send = sendOrca(repo, bin.path)
+  send = sendOrcaRun()
   dispatches()
-  process.env.ORCA = send.orca
+  process.env.ORCA = 'orca'
   process.env.ORCH_MACHINE_DIR = join(repo, 'machine')
   // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
   delete process.env.ORCA_TERMINAL_HANDLE
-  ghBin = fakeBin(repo, 'gh', [])
-  process.env.GH = ghBin.path
+  ghBin = fakeRun({ gh: [] })
+  process.env.GH = 'gh'
   gh = new MemoryGitHub()
   mkdirSync(join(repo, '.orch', 'state', 'done-seen'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'state', 'done-seen', 'R.json'), JSON.stringify({ ids: ['old'], last: '2026-11-10T00:00:00Z', suspects: [], events: [] }))
@@ -71,7 +91,7 @@ afterEach(() => {
   Object.assign(process.env, saved)
 })
 function rules(dones: unknown[], statuses: unknown[] = [], inbox: unknown[] = [], failSend = false) {
-  bin.setRules([
+  bin.setRules('orca', [
     { args: ['check', 'worker_done'], stdout: envelope(dones) },
     { args: ['check', 'status,question,merge_ready'], stdout: envelope(statuses) },
     { args: ['inbox'], stdout: envelope(inbox) },
@@ -166,7 +186,7 @@ for (const sample of [
     const spec = sample.spec ?? `${mergeNotice(7, merge)}\n\n할 일: 이 턴에서 실행한다.`
     const show = { dispatch: { id: 'followup', runId: 'R', taskId: 'task', followUpOf: 'original' } }
     const result = (data: unknown) => JSON.stringify({ ok: true, result: data })
-    bin.setRules([
+    bin.setRules('orca', [
       { args: ['check', 'worker_done'], stdout: envelope([completed]) },
       { args: ['check', 'status,question,merge_ready'], stdout: envelope([]) },
       { args: ['inbox'], stdout: envelope([ready]) },
@@ -223,8 +243,8 @@ test('지시서가 PR 없는 일로 정한 완료 보고는 첫 줄이 완료일
 test('다른 저장소에 띄운 dispatch 는 완료 기준에 PR 이 없어도 첫 줄 완료 보고를 인정한다', async () => {
   const otherRepo = join(repo, 'other-repo')
   mkdirSync(otherRepo)
-  execFileSync('git', ['init', '-q', repo])
-  execFileSync('git', ['init', '-q', otherRepo])
+  mkdirSync(join(repo, '.git'))
+  mkdirSync(join(otherRepo, '.git'))
   const spec = join(repo, 'export.md')
   writeFileSync(spec, '## 완료 기준\n- 내보낸 결과를 확인한다.')
   const launch = { dispatch: 'export', terminal: 'worker', worktree: otherRepo, run: 'R', spec }
@@ -324,7 +344,7 @@ function bounceSetup(options: { open?: boolean; dispatch?: string; humanMerge?: 
 }
 function bounceRules(dones: unknown[], statuses: unknown[] = [], status = 'completed') {
   if (status !== 'completed') dispatches(status)
-  bin.setRules([
+  bin.setRules('orca', [
     { args: ['check', 'worker_done'], stdout: envelope(dones) },
     { args: ['check', 'status,question,merge_ready'], stdout: envelope(statuses) },
     { args: ['inbox'], stdout: envelope([]) },
@@ -569,7 +589,7 @@ test('한 번 되돌린 PR 의 후속 worker 가 준비됨 뒤 또 일찍 끝내
 test('DONE-RETURNED 전송이 실패하면 다시 되돌리지 않고 알림만 다음 틱에 다시 보낸다', async () => {
   const sent = bounceSetup()
   bounceRules([done('d1')])
-  bin.setRules([
+  bin.setRules('orca', [
     { args: ['check', 'worker_done'], stdout: envelope([done('d1')]) },
     { args: ['check', 'status,question,merge_ready'], stdout: envelope([]) },
     { args: ['inbox'], stdout: envelope([]) },
@@ -673,7 +693,7 @@ test('같은 브랜치에 열린 PR 이 남았거나 PR 조회가 실패하면 �
   const worlds = (branch: string) => [
     () => githubHas({ ...merged(branch), 2: { headRefName: branch, state: 'OPEN', title: 't', url: 'u' } }),
     () => {
-      gh = memoryOf({ state: { prs: merged(branch) }, lists: [{ query: { state: 'open' }, failure: { kind: 'exit', code: 1, stderr: 'boom' } }] })
+      gh = new OpenListFails({ prs: merged(branch) })
     },
   ]
   for (const i of [0, 1]) {
@@ -700,8 +720,8 @@ test('같은 브랜치에 열린 PR 이 남았거나 PR 조회가 실패하면 �
 // 다른 저장소의 루프 상태는 그 저장소의 .orch 에 있다. ORCH_DIR 을 상대 경로로 두어 저장소마다 따로 읽게 한다
 function foreignSetup(t: Parameters<Parameters<typeof test>[1]>[0], dispatch: string, loop: 'live' | 'dead' | 'none', deleted = false) {
   const other = tempDir('completion-watch-other-', t)
-  execFileSync('git', ['init', '-q', repo])
-  execFileSync('git', ['init', '-q', other])
+  mkdirSync(join(repo, '.git'), { recursive: true })
+  mkdirSync(join(other, '.git'), { recursive: true })
   process.env.ORCH_DIR = '.orch'
   if (loop !== 'none') {
     registerRun(other, 'R', null)
@@ -709,7 +729,7 @@ function foreignSetup(t: Parameters<Parameters<typeof test>[1]>[0], dispatch: st
     mkdirSync(dirname(loopFile(other)), { recursive: true })
     writeFileSync(loopFile(other), JSON.stringify({ pid: process.pid, run: 'R', repo: other, tick_sec: 300, started_at: at, alive_at: at, last_tick: at, ticks: 1, errors: {} }))
   }
-  bin.setRules([
+  bin.setRules('orca', [
     { args: ['check', 'worker_done'], stdout: envelope([done(`${dispatch}-done`, dispatch)]) },
     { args: ['check', 'status,question,merge_ready'], stdout: envelope([]) },
     { args: ['inbox'], stdout: envelope([]) },
@@ -756,16 +776,15 @@ test('다른 저장소에 이 Run 을 보는 루프가 없거나 죽었으면 �
   }
 })
 test('띄우기 기록이 없어도 Orca 의 워크트리가 이 저장소의 git 워크트리이거나 지워져 저장소를 알 수 없으면 그대로 알린다', async (t) => {
-  execFileSync('git', ['init', '-q', repo])
-  execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init'])
-  // 저장소 폴더 밖에 만든 실제 워크트리. 경로 접두사가 아니라 git 이 알려 주는 주 checkout 으로 이 저장소의 것임을 안다
+  mkdirSync(join(repo, '.git'))
+  // 저장소 폴더 밖에 만든 워크트리. 경로 접두사가 아니라 git 이 알려 주는 주 checkout 으로 이 저장소의 것임을 안다
   const linked = join(tempDir('completion-watch-linked-', t), 'wt')
-  execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'wt', linked])
+  linkedWorktree(repo, linked)
   for (const [dispatch, worktree] of [
     ['linked', linked],
     ['here', join(repo, 'worktrees', 'gone')],
   ]) {
-    bin.setRules([
+    bin.setRules('orca', [
       { args: ['check', 'worker_done'], stdout: envelope([done(dispatch)]) },
       { args: ['check', 'status,question,merge_ready'], stdout: envelope([]) },
       { args: ['inbox'], stdout: envelope([]) },

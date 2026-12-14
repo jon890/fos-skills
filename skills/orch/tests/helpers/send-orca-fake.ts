@@ -12,6 +12,7 @@
 import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { withoutFollowUpTurn } from '../../scripts/core/follow-up-turn.ts'
+import type { Runner } from '../../scripts/lib/proc.ts'
 
 // show 가 false 면 worker-show 는 inner 가 받는다(테스트가 따로 정한 응답을 쓸 때). receipt 는 send 의 응답 result 다
 export type FakeDispatch = { status?: string; run?: string; worktree?: string; handle?: string; agent?: string; sendFail?: boolean; show?: boolean; receipt?: unknown }
@@ -146,4 +147,30 @@ function answer(state: SendState, raw: string[], record: (sent: Sent) => void): 
   if (is('orchestration', 'run-current') && 'currentRun' in state) return print({ ok: true, result: { runId: state.currentRun } })
   if (is('terminal', 'list') && Array.isArray(state.terminals)) return print({ ok: true, result: { terminals: state.terminals.map((handle) => ({ handle, connected: true })) } })
   return null
+}
+
+// sendOrca 와 같은 뜻의 덧씌우기를 파일 없이 run 가짜로 준다(lib/proc.ts 의 withRun 에 넣는다). 판단은 위 answer 가 한다.
+// argv[0] 이 ORCA(없으면 orca)인 명령 가운데 덧씌우기가 받는 것만 답하고, 나머지는 inner 로 넘긴다
+export type SendOrcaRun = {
+  runner(inner: Runner): Runner
+  set(state: SendState): void
+  sent(): Sent[]
+}
+
+export function sendOrcaRun(state: SendState = { dispatches: {} }): SendOrcaRun {
+  let current = state
+  const log: Sent[] = []
+  const runner =
+    (inner: Runner): Runner =>
+    (argv, opts) => {
+      if (argv[0] !== (process.env.ORCA || 'orca')) return inner(argv, opts)
+      return answer(current, argv.slice(1), (line) => log.push(line)) ?? inner(argv, opts)
+    }
+  return {
+    runner,
+    set: (next) => {
+      current = next
+    },
+    sent: () => log.slice(),
+  }
 }

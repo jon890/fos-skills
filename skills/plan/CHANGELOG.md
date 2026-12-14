@@ -1,5 +1,9 @@
 # CHANGELOG: plan
 
+## 0.21.2 (2026-12-14)
+
+- `check_feature.ts --plan` 에 계획 폴더를 주면 그 안의 `index.json` 을 읽는다. 폴더에 `index.json` 이 없으면 읽기 오류로 종료 코드 2 를 낸다.
+
 ## 0.21.1 (2026-12-14)
 
 - 새 JS 파일을 대조하는 실행 정책 파일 경로를 `scripts/repo-checks/runtime-policy.json` 으로 바꿨다. 이 저장소가 정책 파일을 그 폴더로 옮겼다.

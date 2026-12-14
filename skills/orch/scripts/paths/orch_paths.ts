@@ -32,7 +32,7 @@ const OPTIONS = {
   help: { type: 'boolean', short: 'h' },
 } as const
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   let values: { repo?: string; ensure?: boolean; help?: boolean }
   let positionals: string[]
   try {
@@ -84,4 +84,5 @@ function main(argv: string[]): number {
   return 0
 }
 
-process.exitCode = main(process.argv.slice(2))
+// 직접 실행할 때만 돈다. 테스트는 main 을 import 해 부른다
+if (import.meta.main) process.exitCode = main(process.argv.slice(2))
