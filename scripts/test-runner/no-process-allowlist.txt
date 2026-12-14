@@ -287,8 +287,6 @@ skills/orch/scripts/worker/resume-worker.spec.ts
 skills/orch/scripts/worker/send-to-worker.spec.ts
 skills/orch/scripts/worker/worker-ask.spec.ts
 skills/orch/scripts/worker/worker-report.spec.ts
-skills/orch/tests/cli/golden.spec.ts
-skills/orch/tests/cli/loop-order.spec.ts
 skills/orch/tests/cli/orch-entry.spec.ts
 skills/orch/tests/cli/orch-launcher.spec.ts
 skills/orch/tests/cli/worker-doctor-import.spec.ts
@@ -302,10 +300,7 @@ skills/orch/tests/fixtures/gate-memory-run.ts
 skills/orch/tests/fixtures/github-memory-main.ts
 skills/orch/tests/fixtures/github-memory.ts
 skills/orch/tests/fixtures/github-spec.ts
-skills/orch/tests/fixtures/golden-inproc.ts
-skills/orch/tests/fixtures/golden-run.ts
 skills/orch/tests/fixtures/launch-worker-run.ts
-skills/orch/tests/fixtures/loop-order-run.ts
 skills/orch/tests/fixtures/memory-main.ts
 skills/orch/tests/fixtures/merge-queue-fakes.ts
 skills/orch/tests/fixtures/merge-queue-run.ts

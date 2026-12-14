@@ -1,11 +1,14 @@
 // 기존 CLI 의 입력과 결과를 기록한다. --record 는 명시적으로만 기대값을 쓴다.
+// 사례마다 명령의 main 을 테스트 프로세스에서 부른다(golden-inproc.ts). 자식 프로세스를 띄우지 않는다(test-speed 스펙 DECISION20).
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { goldenMain, goldenRunner } from './golden-inproc.ts'
 import type { GoldenRule } from './golden-inproc.ts'
+import { withFixedClock } from './fixed-clock.ts'
+import { inProcess } from '../helpers/in-process.ts'
 import { gateCases } from './golden-gate-cases.ts'
 import { queueCases } from './golden-queue-cases.ts'
 import { loopCases } from './golden-loop-cases.ts'
@@ -13,7 +16,7 @@ import { issueCases } from './golden-issue-cases.ts'
 
 const ORCH_DIR = fileURLToPath(new URL('../../', import.meta.url))
 
-// 명령은 golden-inproc.ts 로 같은 프로세스에서 부르고 rules 를 함수 응답으로 준다. 가짜 실행 파일은 띄우지 않는다. 결과에 gh() 호출 차례(ghCalls)가 붙는다.
+// 명령은 golden-inproc.ts 로 같은 프로세스에서 부르고 rules 를 함수 응답으로 준다. 결과에 gh() 호출 차례(ghCalls)가 붙는다.
 // inproc 칸은 옛 기록과 맞추려고 남긴 표시다(모든 사례가 같은 프로세스 갈래다). env 는 실행 환경에 더할 값이다
 export type Input = { script: string; args: string[]; files: Record<string, string>; rules: Record<string, GoldenRule[]>; inproc: true; env?: Record<string, string> }
 // 기록 묶음. dir 아래 <사례>/input.json 과 result.json 을 둔다. calls 에 적은 명령은 받은 인자를 호출 순서대로 결과에 담는다(golden-inproc.ts 가 남긴다)
@@ -99,14 +102,8 @@ function filesAt(root: string): Record<string, string> {
   return found
 }
 
-// 가짜 명령이 받은 인자 목록. 호출 순서대로다. 한 번도 불리지 않았으면 빈 목록이다
-function callsOf(file: string): string[][] {
-  if (!existsSync(file)) return []
-  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as { argv: string[] }).argv)
-}
-
 // selected 는 사례 이름이나 기록 폴더 경로(그 아래 사례만 돈다)다
-export function runGolden(record = false, selected?: string, set: GoldenSet = { dir: golden, cases }): void {
+export async function runGolden(record = false, selected?: string, set: GoldenSet = { dir: golden, cases }): Promise<void> {
   const inputs = record ? set.cases() : Object.fromEntries(Object.keys(set.cases()).map((name) => [name, JSON.parse(readFileSync(join(set.dir, name, 'input.json'), 'utf8')) as Input]))
   const prefix = selected && existsSync(selected) ? `${relative(set.dir, realpathSync(selected))}/` : null
   if (selected && !prefix) assert.ok(Object.hasOwn(inputs, selected), `알 수 없는 고정 입력: ${selected}`)
@@ -128,22 +125,27 @@ export function runGolden(record = false, selected?: string, set: GoldenSet = { 
       const noop = join(tmp, 'noop.ts')
       writeFileSync(noop, '')
       // 머신 정책은 HOME 이 아니라 OS 사용자 홈에서 읽는다. 경로를 임시 홈으로 고정하지 않으면 정책 파일이 있는 맥에서만 gh 호출이 늘어난다
-      const env: NodeJS.ProcessEnv = { PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`, HOME: join(tmp, 'home'), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'), GIT: join(bin, 'git'), DOCKER: join(bin, 'docker'), ORCH_MACHINE_DIR: join(tmp, 'machine'), ORCH_MULTI_MAC_POLICY: join(tmp, 'home', '.config', 'orch', 'peer-boundary.json'), ORCH_GH_CACHE: '0', ORCH_CACHE_DIR: join(tmp, 'cache'), CLEANUP_SWEEP: noop, BOARD_SYNC: noop, GIT_CEILING_DIRECTORIES: tmp, LANG: 'C', TZ: 'UTC', NODE_OPTIONS: `--disable-warning=ExperimentalWarning --import=${join(here, 'fixed-clock.ts')}` }
-      Object.assign(env, JSON.parse(expand(JSON.stringify(input.env ?? {}))))
-      const trace = join(tmp, 'gh-trace.json')
-      writeFileSync(join(tmp, 'rules.json'), expand(JSON.stringify(input.rules)))
-      Object.assign(env, { GOLDEN_RULES: join(tmp, 'rules.json'), GOLDEN_GH_TRACE: trace, GOLDEN_CALLS_DIR: bin, GOLDEN_CALLS: (set.calls ?? []).join(',') })
-      const argv = [join(here, 'golden-inproc.ts'), join(scripts, input.script)]
-      const done = spawnSync(process.execPath, [...argv, ...input.args.map(expand)], { env, cwd: tmp, encoding: 'utf8', timeout: 30_000 })
-      assert.ifError(done.error)
+      // gh 호출 기록의 caller 칸은 기록을 만들 때 띄우던 스크립트 이름(golden-inproc)으로 둔다(lib/github/gh-caller.ts)
+      // 환경은 이 값만 둔다. 테스트 프로세스의 나머지 환경 변수는 호출 동안 지운다(새 프로세스에 이 값만 주던 것과 같다)
+      const given: Record<string, string> = { PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`, HOME: join(tmp, 'home'), ORCA: join(bin, 'orca'), GH: join(bin, 'gh'), GIT: join(bin, 'git'), DOCKER: join(bin, 'docker'), ORCH_MACHINE_DIR: join(tmp, 'machine'), ORCH_MULTI_MAC_POLICY: join(tmp, 'home', '.config', 'orch', 'peer-boundary.json'), ORCH_GH_CACHE: '0', ORCH_CACHE_DIR: join(tmp, 'cache'), CLEANUP_SWEEP: noop, BOARD_SYNC: noop, GIT_CEILING_DIRECTORIES: tmp, LANG: 'C', TZ: 'UTC', ORCH_GH_CALLER: 'golden-inproc' }
+      Object.assign(given, JSON.parse(expand(JSON.stringify(input.env ?? {}))))
+      const env: Record<string, string | undefined> = Object.fromEntries(Object.keys(process.env).map((key) => [key, undefined]))
+      Object.assign(env, given)
+      const { runner, trace } = goldenRunner({ rules: JSON.parse(expand(JSON.stringify(input.rules))) as Record<string, GoldenRule[]>, calls: set.calls })
+      const done = await inProcess(() => withFixedClock(() => goldenMain(join(scripts, input.script), input.args.map(expand), runner, trace.ghCalls)), {
+        env,
+        cwd: tmp,
+        runner: (argv, opts) => runner(argv, opts),
+      })
+      assert.deepEqual(trace.refused, [], `${name}: 고정 입력 실행이 모르는 명령을 불렀다`)
       const states = filesAt(join(tmp, 'repo', '.orch'))
       // 머신 폴더의 넘김 장부(분배 사례). 있을 때만 남긴다
       const ledger = join(tmp, 'machine', 'distribute', 'ledger.json')
       if (existsSync(ledger)) states['machine/distribute/ledger.json'] = readFileSync(ledger, 'utf8')
-      const calls = set.calls ? { calls: Object.fromEntries(set.calls.map((command) => [command, callsOf(join(bin, `${command}.calls.jsonl`))])) } : {}
-      const ghCalls = { ghCalls: existsSync(trace) ? JSON.parse(readFileSync(trace, 'utf8')) : null }
-      const normalized = normalize(JSON.stringify({ stdout: done.stdout, stderr: done.stderr, code: done.status, states, ...calls, ...ghCalls }))
-        .replace(new RegExp(`(?<![0-9])${done.pid}(?![0-9])`, 'g'), '<PID>')
+      const calls = set.calls ? { calls: trace.calls } : {}
+      const ghCalls = { ghCalls: trace.ghCalls }
+      const normalized = normalize(JSON.stringify({ stdout: done.stdout, stderr: done.stderr, code: done.code, states, ...calls, ...ghCalls }))
+        .replace(new RegExp(`(?<![0-9])${process.pid}(?![0-9])`, 'g'), '<PID>')
       const result = JSON.parse(normalized)
       const dest = join(set.dir, name)
       if (record) {
@@ -151,12 +153,12 @@ export function runGolden(record = false, selected?: string, set: GoldenSet = { 
         writeFileSync(join(dest, 'input.json'), JSON.stringify(input, null, 2) + '\n')
         writeFileSync(join(dest, 'result.json'), JSON.stringify(result, null, 2) + '\n')
       } else assert.deepEqual(result, JSON.parse(readFileSync(join(dest, 'result.json'), 'utf8')), name)
-      console.log(`GOLDEN ${name} code=${done.status}`)
+      console.log(`GOLDEN ${name} code=${done.code}`)
     } finally { rmSync(tmp, { recursive: true, force: true }) }
   }
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   const at = process.argv.indexOf('--case')
   const positional = process.argv.slice(2).find((arg, i, all) => !arg.startsWith('--') && all[i - 1] !== '--case')
-  runGolden(process.argv.includes('--record'), at >= 0 ? process.argv[at + 1] : positional)
+  await runGolden(process.argv.includes('--record'), at >= 0 ? process.argv[at + 1] : positional)
 }
