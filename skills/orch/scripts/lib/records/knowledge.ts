@@ -7,7 +7,7 @@
 // 설정: knowledge.layers 가 있으면 층 값이 그 안에 있어야 한다. 설정이 없거나 설정 파일을 읽지 못하면 층 값을 보지 않는다(스펙 DECISION12, REQ12).
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
 import { withFileLock } from '../../../../../modules/file-lock.ts'
 import { applyCancel, latest } from '../../core/approvals.ts'
@@ -55,36 +55,10 @@ import { git, mainCheckout } from '../git.ts'
 import { ensure, pathOf } from '../paths.ts'
 import { localDate } from './study.ts'
 import { findSecret } from '../../core/knowledge-secrets.ts'
+import { knowledgeDeliveryId } from '../../core/knowledge-harvest.ts'
+import { knowledgeDir, scan } from './knowledge-read.ts'
 
-export type Scan = { candidates: Candidate[]; broken: string[] }
-
-export function knowledgeDir(repo: string): string {
-  return pathOf('knowledge', repo)
-}
-
-// 폴더가 없으면 빈 결과다. README.md 와 `.` 으로 시작하는 파일은 후보가 아니다
-export function scan(dir: string): Scan {
-  const out: Scan = { candidates: [], broken: [] }
-  let names: string[]
-  try {
-    names = readdirSync(dir).sort()
-  } catch {
-    return out
-  }
-  for (const name of names) {
-    if (!name.endsWith('.md') || name === 'README.md' || name.startsWith('.')) continue
-    const file = join(dir, name)
-    try {
-      if (!statSync(file).isFile()) continue
-    } catch {
-      continue
-    }
-    const found = parse(readFileSync(file, 'utf8'), name.slice(0, -3))
-    if (found && found.values['주제']) out.candidates.push(found)
-    else out.broken.push(file)
-  }
-  return out
-}
+export { knowledgeDir, scan, type Scan } from './knowledge-read.ts'
 
 export function isOpen(candidate: Candidate): boolean {
   return candidate.status !== null && OPEN.has(candidate.status)
@@ -803,7 +777,7 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
     const day = state.days[date]
     if (!day) return null
     day.approved ??= approval
-    const deliveryId = day.delivery?.id ?? `knowledge-${date}-${day.approved.version}`
+    const deliveryId = day.delivery?.id ?? knowledgeDeliveryId(date, day.approved.version)
     day.delivery = { id: deliveryId, number: day.delivery?.number ?? null }
     day.run ??= opts.run
     writeState(repo, state)

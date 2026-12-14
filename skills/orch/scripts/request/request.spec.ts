@@ -27,6 +27,7 @@ import { noticeSubject, registerDelivery } from '../lib/coordinator/requests.ts'
 import { run } from '../lib/proc.ts'
 import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
 import { main as requestMain } from './orch-request.ts'
+import { render as renderKnowledge } from '../core/knowledge.ts'
 
 const SCRIPTS = fileURLToPath(new URL('..', import.meta.url))
 
@@ -450,7 +451,7 @@ test('같은 요청의 범위 제안은 수락과 적용 뒤에만 완료할 수
   const file = join(tmp, 'result.json')
   const result = { merged_prs: [], deployment: 'not_required', summary: '설정 위치를 확인했다' }
   writeFileSync(file, JSON.stringify(result))
-  const done = (version: string) => ['done', 'R1', '--repo', receiver, '--scope-version', version, '--result-file', file, '--json']
+  const done = (version: string) => ['done', 'R1', '--repo', receiver, '--scope-version', version, '--result-file', file, '--no-knowledge', '점검했다', '--json']
   assert.equal((await machine(done('1'))).value.code, 'REQUEST-SCOPE-VERSION-MISMATCH')
   assert.equal((await machine(done('2'))).value.code, 'REQUEST-SCOPE-NOT-APPLIED')
   assert.equal(board(receiver)[0].status, 'wait')
@@ -460,7 +461,7 @@ test('같은 요청의 범위 제안은 수락과 적용 뒤에만 완료할 수
   assert.equal((await machine(proposal('pending', '2'))).code, 0)
   const finished = (await machine(done('2'))).value
   assert.equal(finished.state, 'done')
-  assert.deepEqual(finished.result, result)
+  assert.deepEqual(finished.result, { ...result, summary: `${result.summary}\n\n지식 후보:\n- 지식 후보 없음: 점검했다` })
   assert.equal(finished.scope_proposals.at(-1).decision, 'rejected')
   assert.equal((await machine(proposal('closed', '2'))).value.code, 'REQUEST-CLOSED')
 })
@@ -470,12 +471,12 @@ test('배포가 미확인인 연동 요청은 성공 대신 결과와 실패 이
   const file = join(tmp, 'result.json')
   const result = { merged_prs: [], deployment: 'unknown', summary: '배포를 확인하지 못했다' }
   writeFileSync(file, JSON.stringify(result))
-  const args = ['R1', '--repo', receiver, '--scope-version', '1', '--result-file', file, '--json']
+  const args = ['R1', '--repo', receiver, '--scope-version', '1', '--result-file', file, '--no-knowledge', '점검했다', '--json']
   assert.equal((await machine(['done', ...args])).value.code, 'REQUEST-RESULT-UNCONFIRMED')
   const failed = (await machine(['fail', ...args, '--reason', '배포 실패'])).value
   assert.equal(failed.state, 'failed')
   assert.equal(failed.reason, '배포 실패')
-  assert.deepEqual(failed.result, result)
+  assert.deepEqual(failed.result, { ...result, summary: `${result.summary}\n\n지식 후보:\n- 지식 후보 없음: 점검했다` })
 })
 
 test('연동 요청의 done 에서 범위 버전을 빼면 버전 불일치가 아니라 사용 오류(종료 코드 2)로 알리고 요청은 그대로 둔다', async () => {
@@ -686,7 +687,7 @@ test('보드를 함께 쓰는 두 저장소의 R1 은 각각 남고 같은 보�
   )
   assert.equal(record(receiver, 'R1').board.from, null)
   assert.equal(record(sender, 'R1').board.from, null)
-  assert.equal((await request(['done', '--id', 'R1', '--repo', receiver, '--run', 'rB'])).code, 0)
+  assert.equal((await request(['done', '--id', 'R1', '--repo', receiver, '--run', 'rB', '--no-knowledge', '점검했다'])).code, 0)
   const [closed, open] = board(sender)
   assert.equal(closed.status, 'done')
   assert.equal(open.status, 'wait')
@@ -704,7 +705,7 @@ test('같은 id 가 있으면 새 요청과 다음 답의 보드 쓰기가 모�
   )
   assert.deepEqual(board(receiver), existing.items)
   assert.deepEqual(record(receiver, 'R1').board.pending, ['to'])
-  const answered = await request(['done', '--id', 'R1', '--repo', receiver, '--run', 'rB'])
+  const answered = await request(['done', '--id', 'R1', '--repo', receiver, '--run', 'rB', '--no-knowledge', '점검했다'])
   assert.ok(
     answered.lines.some((line) => line.startsWith(`BOARD-FAIL ${receiver} req-receiver-1`)),
     answered.lines.join('\n'),
@@ -718,7 +719,7 @@ test('보드가 뒤늦게 생기면 다음 답에서 요청 항목을 끝 상태
   rmSync(file)
   assert.ok((await send()).lines.some((line) => line.startsWith('BOARD-SKIP ')))
   writeFileSync(file, '{"items":[]}')
-  assert.deepEqual((await request(['done', '--id', 'R1', '--repo', receiver, '--run', 'rB'])).lines, ['REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
+  assert.deepEqual((await request(['done', '--id', 'R1', '--repo', receiver, '--run', 'rB', '--no-knowledge', '점검했다'])).lines, ['REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
   assert.equal(board(receiver)[0].status, 'done')
   assert.deepEqual(record(receiver, 'R1').board.pending, [])
 })
@@ -730,7 +731,7 @@ test('옛 요청은 기록에 있는 req-<n> 항목으로 답한다', async () =
   old.board = { to: 'req-1', from: 'req-receiver-1' }
   writeFileSync(file, JSON.stringify(old))
   writeFileSync(join(receiver, '.omc/board.json'), JSON.stringify({ items: [{ ...board(receiver)[0], id: 'req-1' }] }))
-  assert.deepEqual((await request(['done', '--id', 'R1', '--repo', receiver])).lines, ['REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
+  assert.deepEqual((await request(['done', '--id', 'R1', '--repo', receiver, '--no-knowledge', '점검했다'])).lines, ['REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
   assert.deepEqual(
     board(receiver).map((item) => [item.id, item.status]),
     [['req-1', 'done']],
@@ -943,7 +944,7 @@ test('요청 출력에 번호와 제목이 함께 나옴', async () => {
   for (const line of [
     (await request(['accept', '--id', 'R1', '--repo', receiver, '--run', 'rB'])).lines.at(-1),
     (await request(['list', '--repo', receiver])).lines[0],
-    (await request(['done', '--id', 'R1', '--repo', receiver])).lines.at(-1),
+    (await request(['done', '--id', 'R1', '--repo', receiver, '--no-knowledge', '점검했다'])).lines.at(-1),
   ])
     assert.ok(line?.includes('요청 1 「로그인 고침」'), line)
 })
@@ -961,7 +962,7 @@ test('받은 메인은 받음, 보류, 완료를 보내고 보낸 쪽 보드가 
   )
   assert.equal((await request(['hold', '--id', 'R1', '--repo', receiver])).code, 2)
   assert.deepEqual((await request(['hold', '--id', 'R1', '--reason', '다른 일 먼저', '--repo', receiver])).lines, ['REQUEST-HELD R1 to=rA 요청 1 「로그인 고침」'])
-  assert.deepEqual((await request(['done', '--id', 'r1', '--repo', receiver])).lines, ['REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
+  assert.deepEqual((await request(['done', '--id', 'r1', '--repo', receiver, '--no-knowledge', '점검했다'])).lines, ['REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
   assert.equal(board(sender)[0].status, 'done')
   assert.equal(board(receiver)[0].status, 'done')
   assert.deepEqual((await request(['fail', '--id', 'R1', '--reason', 'x', '--repo', receiver])).lines, ['REQUEST-CLOSED R1 done'])
@@ -1010,7 +1011,7 @@ test('보낸 Run 이 끝났고 보낸 저장소에 메인도 없으면 보내지
     ],
     send_fails: true,
   })
-  const r = await request(['done', '--id', 'R1', '--reason', '마침', '--repo', receiver])
+  const r = await request(['done', '--id', 'R1', '--reason', '마침', '--repo', receiver, '--no-knowledge', '점검했다'])
   assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
   assert.deepEqual(r.lines, [`REQUEST-NOTIFY-SKIP R1 보낸 Run rA 이 끝났고 sender 에 메인이 없다`, 'REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
   assert.equal(sends().length, before)
@@ -1063,7 +1064,7 @@ test('보드 줄 규칙에 걸리는 이유(기다림 문장, 줄 안의 ✓)는
 test('긴 이유는 보드 줄에서 80자 안으로 줄이고 기록에는 그대로 남긴다', async () => {
   assert.equal((await send()).code, 0)
   const reason = '설정 파일의 키 이름을 바꾸고 관련 테스트를 모두 고쳤으며 배포 뒤 확인까지 마쳤다. 남은 일은 다음 요청에서 다룬다고 합의했다'
-  const done = await request(['done', '--id', 'R1', '--repo', receiver, '--reason', reason])
+  const done = await request(['done', '--id', 'R1', '--repo', receiver, '--reason', reason, '--no-knowledge', '점검했다'])
   assert.equal(done.code, 0, done.lines.join('\n') + done.stderr)
   assert.ok(!`${done.lines.join('\n')}${done.stderr}`.includes('BOARD-FAIL'), done.lines.join('\n') + done.stderr)
   assert.equal(record(receiver, 'R1').reason, reason)
@@ -1284,4 +1285,193 @@ test('진입점은 답과 목록 하위 명령을 request/orch-request.ts 로 �
     assert.equal(r.started[0].script, 'request/orch-request.ts')
     assert.equal(r.started[0].args[0], verb)
   }
+})
+
+// --- 요청을 닫을 때의 지식 점검(docs/features/knowledge-harvest/spec.md REQ1~REQ3) ---
+
+function knowledgeCandidate(id: string, topic: string, status: string, facts: { date: string; fact: string; from: string; source?: string }[]): void {
+  const dir = join(receiver, '.orch/knowledge')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    join(dir, `${id}.md`),
+    renderKnowledge(
+      { 종류: '새 사실', 층: 'team', 주제: topic, 상태: status, '적은 날': facts[0].date },
+      facts.map((f) => ({ ...f, source: f.source ?? '' })),
+    ),
+  )
+}
+
+// 받는 쪽 보드 항목에 worker 줄을 단다. 기간은 at 부터 endedAt 까지다
+function receiverWorkers(workers: Json[]): void {
+  const to = record(receiver, 'R1').board.to as string
+  const items = board(receiver).map((item) => (item.id === to ? { ...item, workers } : item))
+  writeFileSync(join(receiver, '.omc/board.json'), JSON.stringify({ items }))
+}
+
+const worker = (worktree: string, at: string, endedAt: string | null) => ({ role: 'impl', dispatch: null, worktree, branch: null, pr: null, status: 'done', at, endedAt })
+const SUMMARY_NONE = '지식 후보:\n- 지식 후보 없음: 점검했다'
+const lastSend = () => JSON.stringify(sends().at(-1))
+const file = (repo: string, id: string) => readFileSync(join(repo, '.orch/state/requests', `${id}.json`), 'utf8')
+
+test('옛 요청을 지식 점검 없이 done, fail 로 닫으면 종료 코드 4 와 고치는 방법을 내고 기록과 보드를 그대로 둔다', async () => {
+  assert.equal((await send()).code, 0)
+  const before = file(receiver, 'R1')
+  const boards = [JSON.stringify(board(receiver)), JSON.stringify(board(sender))]
+  const sent = sends().length
+  for (const args of [['done'], ['fail', '--reason', '못 했다']]) {
+    const r = await request([...args, '--id', 'R1', '--repo', receiver])
+    assert.equal(r.code, 4, r.lines.join('\n') + r.stderr)
+    assert.equal(r.lines[0], 'REQUEST-KNOWLEDGE-REQUIRED R1')
+    assert.match(r.lines[1], /--knowledge <후보 id> 나 --no-knowledge "<이유>"/)
+  }
+  const json = await machine(['done', 'R1', '--repo', receiver, '--json'])
+  assert.equal(json.code, 4)
+  assert.equal(json.value.code, 'REQUEST-KNOWLEDGE-REQUIRED')
+  assert.equal(file(receiver, 'R1'), before)
+  assert.deepEqual([JSON.stringify(board(receiver)), JSON.stringify(board(sender))], boards)
+  assert.equal(sends().length, sent)
+})
+
+test('연동 요청을 지식 점검 없이 닫으면 종료 코드 4 이고 요청은 그대로다', async () => {
+  assert.equal((await machine(sendArgs())).code, 0)
+  const result = join(tmp, 'result.json')
+  writeFileSync(result, JSON.stringify({ merged_prs: [], deployment: 'not_required', summary: '확인했다' }))
+  const before = file(receiver, 'R1')
+  const done = await machine(['done', 'R1', '--repo', receiver, '--scope-version', '1', '--result-file', result, '--json'])
+  assert.equal(done.code, 4)
+  assert.equal(done.value.code, 'REQUEST-KNOWLEDGE-REQUIRED')
+  const text = await request(['fail', '--id', 'R1', '--reason', '못 했다', '--repo', receiver])
+  assert.equal(text.code, 4, text.lines.join('\n') + text.stderr)
+  assert.equal(text.lines[0], 'REQUEST-KNOWLEDGE-REQUIRED R1')
+  assert.equal(file(receiver, 'R1'), before)
+})
+
+test('--knowledge 로 닫으면 결과 요약 끝에 지식 후보 절이 붙고 get 과 답 알림에도 같은 절이 보인다', async () => {
+  assert.equal((await machine(sendArgs())).code, 0)
+  knowledgeCandidate('2026-12-10-aaaaaaaa', '배포 창', '후보', [{ date: '2026-12-10', fact: '배포는 화요일에 한다', from: '코디네이터', source: '실측' }])
+  const result = join(tmp, 'result.json')
+  writeFileSync(result, JSON.stringify({ merged_prs: [], deployment: 'not_required', summary: '확인했다' }))
+  const done = await machine(['done', 'R1', '--repo', receiver, '--scope-version', '1', '--result-file', result, '--knowledge', '2026-12-10-aaaaaaaa', '--json'])
+  assert.equal(done.code, 0, done.stderr)
+  const summary = '확인했다\n\n지식 후보:\n- 배포 창: 배포는 화요일에 한다 (2026-12-10-aaaaaaaa)'
+  assert.equal(done.value.result.summary, summary)
+  assert.equal((await machine(getArgs(['--id', 'R1']))).value.result.summary, summary)
+  assert.ok(lastSend().includes('지식 후보:\\n- 배포 창: 배포는 화요일에 한다 (2026-12-10-aaaaaaaa)'), lastSend())
+})
+
+test('--no-knowledge 로 닫으면 절이 없음 이유 한 줄이고, - 로 시작하는 이유도 받고 공백 이유는 사용 오류다', async () => {
+  assert.equal((await send()).code, 0)
+  const blank = await request(['done', '--id', 'R1', '--repo', receiver, '--no-knowledge', '   '])
+  assert.equal(blank.code, 2, blank.lines.join('\n'))
+  const r = await request(['done', '--id', 'R1', '--repo', receiver, '--no-knowledge', '-설정만 바꿨다'])
+  assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
+  assert.equal(record(receiver, 'R1').result.summary, '지식 후보:\n- 지식 후보 없음: -설정만 바꿨다')
+})
+
+test('--knowledge 와 --no-knowledge 를 함께 주면 사용 오류 2 다', async () => {
+  assert.equal((await send()).code, 0)
+  const r = await request(['done', '--id', 'R1', '--repo', receiver, '--knowledge', 'x', '--no-knowledge', '이유'])
+  assert.equal(r.code, 2)
+  assert.match(r.stderr, /함께 주지 않는다/)
+  assert.equal(record(receiver, 'R1').state, 'sent')
+})
+
+test('보드 항목의 worker 가 일한 기간에 적은 후보가 있으면 옵션 없이도 닫히고, 다른 기간의 같은 이름 후보는 나오지 않는다', async () => {
+  assert.equal((await send()).code, 0)
+  receiverWorkers([worker('wt-a', '2026-12-10T10:00:00', '2026-12-12T10:00:00')])
+  knowledgeCandidate('2026-12-11-aaaaaaaa', '안쪽', '후보', [{ date: '2026-12-11', fact: '기간 안 사실', from: 'worker wt-a', source: '실측' }])
+  knowledgeCandidate('2026-12-01-bbbbbbbb', '바깥', '후보', [{ date: '2026-12-01', fact: '기간 밖 사실', from: 'worker wt-a', source: '실측' }])
+  const r = await request(['done', '--id', 'R1', '--repo', receiver])
+  assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
+  assert.equal(record(receiver, 'R1').result.summary, '지식 후보:\n- 안쪽: 기간 안 사실 (2026-12-11-aaaaaaaa)')
+})
+
+test('worker 후보와 --knowledge 가 같으면 한 번만 나오고, 뺀 후보는 빠지고 보류는 (출처 없음) 이 붙는다', async () => {
+  assert.equal((await send()).code, 0)
+  receiverWorkers([worker('wt-a', '2026-12-10T10:00:00', '2026-12-12T10:00:00')])
+  knowledgeCandidate('2026-12-11-aaaaaaaa', '같은 것', '후보', [{ date: '2026-12-11', fact: '사실 하나', from: 'worker wt-a', source: '실측' }])
+  knowledgeCandidate('2026-12-11-bbbbbbbb', '보류 것', '보류', [{ date: '2026-12-11', fact: '출처 없는 사실', from: 'worker wt-a' }])
+  knowledgeCandidate('2026-12-11-cccccccc', '뺀 것', '뺌: 일반 지식', [{ date: '2026-12-11', fact: '뺀 사실', from: 'worker wt-a', source: '실측' }])
+  const r = await request(['done', '--id', 'R1', '--repo', receiver, '--knowledge', '2026-12-11-aaaaaaaa'])
+  assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
+  assert.equal(record(receiver, 'R1').result.summary, '지식 후보:\n- 같은 것: 사실 하나 (2026-12-11-aaaaaaaa)\n- 보류 것: 출처 없는 사실 (2026-12-11-bbbbbbbb) (출처 없음)')
+})
+
+test('worker 후보가 있는데 --no-knowledge 도 주면 닫히고 경고 줄이 나온다', async () => {
+  assert.equal((await send()).code, 0)
+  receiverWorkers([worker('wt-a', '2026-12-10T10:00:00', '2026-12-12T10:00:00')])
+  knowledgeCandidate('2026-12-11-aaaaaaaa', '안쪽', '후보', [{ date: '2026-12-11', fact: '기간 안 사실', from: 'worker wt-a', source: '실측' }])
+  const r = await request(['done', '--id', 'R1', '--repo', receiver, '--no-knowledge', '없다'])
+  assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
+  assert.ok(
+    r.lines.some((line) => line.startsWith('REQUEST-KNOWLEDGE-WARN R1 ')),
+    r.lines.join('\n'),
+  )
+  assert.equal(record(receiver, 'R1').result.summary, '지식 후보:\n- 안쪽: 기간 안 사실 (2026-12-11-aaaaaaaa)')
+})
+
+test('없는 후보 id 나 뺀 후보 id 를 --knowledge 로 주면 종료 코드 2 와 REQUEST-KNOWLEDGE-UNKNOWN 이다', async () => {
+  assert.equal((await send()).code, 0)
+  knowledgeCandidate('2026-12-11-cccccccc', '뺀 것', '뺌: 일반 지식', [{ date: '2026-12-11', fact: '뺀 사실', from: '코디네이터', source: '실측' }])
+  for (const id of ['2026-12-11-ffffffff', '2026-12-11-cccccccc']) {
+    const r = await request(['done', '--id', 'R1', '--repo', receiver, '--knowledge', id])
+    assert.equal(r.code, 2, r.lines.join('\n') + r.stderr)
+    assert.deepEqual(r.lines, [`REQUEST-KNOWLEDGE-UNKNOWN R1 ${id}`])
+    const json = await machine(['done', 'R1', '--repo', receiver, '--knowledge', id, '--json'])
+    assert.equal(json.code, 2)
+    assert.equal(json.value.code, 'REQUEST-KNOWLEDGE-UNKNOWN')
+  }
+  assert.equal(record(receiver, 'R1').state, 'sent')
+})
+
+test('결과 파일 없이 이유만 적어 닫은 옛 요청은 PR 근거가 없으면 배포가 unknown 이고 요약이 절이다', async () => {
+  assert.equal((await send()).code, 0)
+  assert.equal((await request(['fail', '--id', 'R1', '--reason', '못 했다', '--repo', receiver, '--no-knowledge', '점검했다'])).code, 0)
+  assert.deepEqual(record(receiver, 'R1').result, { merged_prs: [], deployment: 'unknown', summary: SUMMARY_NONE })
+  assert.deepEqual(record(receiver, 'R1').knowledge.lines, ['지식 후보 없음: 점검했다'])
+})
+
+test('닫은 뒤 후보를 뺌으로 바꾸거나 새 후보를 적어도 결과 요약은 그대로다', async () => {
+  assert.equal((await machine(sendArgs())).code, 0)
+  knowledgeCandidate('2026-12-10-aaaaaaaa', '배포 창', '후보', [{ date: '2026-12-10', fact: '배포는 화요일에 한다', from: '코디네이터', source: '실측' }])
+  assert.equal((await request(['fail', '--id', 'R1', '--reason', '못 했다', '--repo', receiver, '--knowledge', '2026-12-10-aaaaaaaa'])).code, 0)
+  const before = (await machine(getArgs(['--id', 'R1']))).value.result.summary
+  knowledgeCandidate('2026-12-10-aaaaaaaa', '배포 창', '뺌: 일반 지식', [{ date: '2026-12-10', fact: '배포는 화요일에 한다', from: '코디네이터', source: '실측' }])
+  knowledgeCandidate('2026-12-14-bbbbbbbb', '새 것', '후보', [{ date: '2026-12-14', fact: '새 사실', from: '코디네이터', source: '실측' }])
+  assert.equal((await machine(getArgs(['--id', 'R1']))).value.result.summary, before)
+  assert.match(before, /배포 창: 배포는 화요일에 한다/)
+})
+
+test('거절과 지식 묶음 요청의 done 은 옵션 없이 닫히고, 묶음 요청은 요약을 바꾸지 않고 요청 글에 지식 옵션이 없다', async () => {
+  assert.equal((await send()).code, 0)
+  assert.ok(lastSend().includes('--knowledge <후보 id> 나 --no-knowledge'), lastSend())
+  assert.equal((await request(['reject', '--id', 'R1', '--reason', '안 한다', '--repo', receiver])).code, 0)
+  assert.equal(record(receiver, 'R1').result, undefined)
+  for (const id of ['knowledge-2026-12-14-3', 'knowledge-2026-12-14-chat']) {
+    const sent = await machine(sendArgs().map((arg) => (arg === 'approved-1' ? id : arg)))
+    assert.equal(sent.code, 0, sent.stderr)
+    assert.ok(!lastSend().includes('--no-knowledge'), lastSend())
+    const number = sent.value.id as string
+    const result = join(tmp, `${id}.json`)
+    const summary = '2026-12-10-aaaaaaaa\t넘김\thttps://github.com/o/r/pull/1'
+    writeFileSync(result, JSON.stringify({ merged_prs: [], deployment: 'not_required', summary }))
+    const done = await machine(['done', number, '--repo', receiver, '--scope-version', '1', '--result-file', result, '--json'])
+    assert.equal(done.code, 0, done.stderr)
+    assert.equal(done.value.result.summary, summary)
+  }
+})
+
+test('옛 요청과 연동 요청 모두 닫힌 답 알림 글에 절이 붙고, 받음 답 알림에는 붙지 않는다', async () => {
+  assert.equal((await send()).code, 0)
+  assert.equal((await request(['accept', '--id', 'R1', '--repo', receiver])).code, 0)
+  assert.ok(!lastSend().includes('지식 후보:'), lastSend())
+  assert.equal((await request(['done', '--id', 'R1', '--repo', receiver, '--no-knowledge', '점검했다'])).code, 0)
+  assert.ok(lastSend().includes('지식 후보:\\n- 지식 후보 없음: 점검했다'), lastSend())
+  const sent = await machine(sendArgs())
+  assert.equal(sent.code, 0, sent.stderr)
+  const number = sent.value.id as string
+  assert.equal((await request(['accept', '--id', number, '--repo', receiver])).code, 0)
+  assert.ok(!lastSend().includes('지식 후보:'), lastSend())
+  assert.equal((await request(['fail', '--id', number, '--reason', '못 했다', '--repo', receiver, '--no-knowledge', '점검했다'])).code, 0)
+  assert.ok(lastSend().includes('지식 후보:\\n- 지식 후보 없음: 점검했다'), lastSend())
 })

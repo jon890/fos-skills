@@ -28,6 +28,8 @@ import { makeParent, pathOf } from '../paths.ts'
 import { releaseClaim, takeClaim } from '../queue/pr-claim.ts'
 import { shQuote } from '../py.ts'
 import { notifyRun } from './run-notice.ts'
+import { closingSection, type HarvestLine, isKnowledgeDelivery, SECTION_TITLE, withSection } from '../../core/knowledge-harvest.ts'
+import { chosenLines, requestWorkerLines } from '../records/knowledge-harvest.ts'
 
 export type RequestHistory = { at: string; state: RequestState; reason: string | null; run: string | null }
 const DEPLOYMENTS = ['success', 'not_required', 'unknown'] as const
@@ -36,7 +38,10 @@ export type RequestResult = { merged_prs: string[]; deployment: Deployment; summ
 type PrEvidence = { url: string; merge_commit: string; deployment: Deployment; deploy_commit: string | null; deploy_verdict?: 'failure' | 'timeout' }
 type ScopeProposal = { proposal_id: string; scope_version: number; body: string; decision: 'pending' | 'accepted' | 'rejected'; reason: string | null }
 type ScopeNotice = 'to' | 'from'
-type Completion = { scopeVersion?: number; result?: RequestResult; deploymentRequired?: boolean }
+// 닫을 때의 지식 점검(docs/features/knowledge-harvest/design.md 의 「요청 닫기」). 사람이 닫으면 person, 머지 뒤 마무리와 루프는 auto 다
+export type KnowledgeInput = { mode: 'person'; ids: string[]; none: string | null } | { mode: 'auto' }
+// knowledge 는 모든 동작에서 필수 칸이다. 받음, 보류, 거절은 읽지 않지만 부르는 쪽이 닫기에서 빠뜨리지 않게 기본값을 두지 않는다
+type Completion = { scopeVersion?: number; result?: RequestResult; deploymentRequired?: boolean; knowledge: KnowledgeInput }
 
 export type RequestRecord = {
   id: string
@@ -68,6 +73,8 @@ export type RequestRecord = {
   pending_done?: { reason: string; at: string } | null
   // 이 요청으로 올린 기능 항목의 GitHub 이슈 주소(lib/board/issues.ts). 요청 조회와 응답이 보인다
   issue?: string
+  // 닫을 때 고정한 지식 후보 절. 닫은 뒤 후보를 바꿔도 다시 만들지 않는다(스펙 DECISION16)
+  knowledge?: { lines: string[]; at: string }
 }
 
 export const SOURCE = 'orch-request'
@@ -211,6 +218,7 @@ export function readRequestStrict(repo: string, number: number): RequestRecord |
     !(r.board.from === null || typeof r.board.from === 'string') ||
     (r.board.pending !== undefined && (!Array.isArray(r.board.pending) || r.board.pending.some((s) => s !== 'to' && s !== 'from'))) ||
     (r.response_version !== undefined && (!Number.isSafeInteger(r.response_version) || r.response_version < 1)) ||
+    (r.knowledge !== undefined && (!r.knowledge || !Array.isArray(r.knowledge.lines) || !r.knowledge.lines.every((line) => typeof line === 'string') || typeof r.knowledge.at !== 'string')) ||
     (r.issue !== undefined && (typeof r.issue !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(r.issue))) ||
     (r.result !== undefined && !validResult(r.result)) ||
     (r.pr_evidence !== undefined && (!Array.isArray(r.pr_evidence) || !r.pr_evidence.every(validEvidence))) ||
@@ -354,6 +362,8 @@ export function runLabel(record: Pick<RequestRecord, 'from'>): string {
 export function requestText(record: RequestRecord): string {
   const word = orchWord()
   const repo = shQuote(record.repo)
+  // 지식 묶음 요청은 결과 요약이 후보별 회신 자리라 지식 점검을 하지 않는다
+  const knowledge = isKnowledgeDelivery(record.delivery_id) ? '' : ' --knowledge <후보 id> 나 --no-knowledge "<이유>"'
   return [
     `${repoName(record.from.repo)} 의 ${runLabel(record)} 이 ${repoName(record.repo)} 에 새 요청을 보냈다(${requestLabel(record)}): 「${record.title}」`,
     '',
@@ -361,7 +371,7 @@ export function requestText(record: RequestRecord): string {
     '',
     ...(record.issue ? [`이슈: ${record.issue}`, ''] : []),
     `답(받음·보류·거절 가운데 하나): ${word} request accept ${record.number} --repo ${repo} | ${word} request hold ${record.number} --reason "<이유>" --repo ${repo} | ${word} request reject ${record.number} --reason "<이유>" --repo ${repo}`,
-    `끝낼 때: 이 요청의 보드 항목을 확인한 뒤 worker 지시서에 \`보드 항목 id: ${record.board.to}\` 를 두면 마지막 PR 마무리가 완료를 보낸다. 그 밖은 ${word} request done ${record.number} --repo ${repo}${record.delivery_id === undefined ? '' : ' --scope-version <버전> --result-file <JSON>'} 나 ${word} request fail ${record.number} --reason "<이유>" --repo ${repo}`,
+    `끝낼 때: 이 요청의 보드 항목을 확인한 뒤 worker 지시서에 \`보드 항목 id: ${record.board.to}\` 를 두면 마지막 PR 마무리가 완료를 보낸다. 그 밖은 ${word} request done ${record.number} --repo ${repo}${record.delivery_id === undefined ? '' : ' --scope-version <버전> --result-file <JSON>'}${knowledge} 나 ${word} request fail ${record.number} --reason "<이유>" --repo ${repo}${knowledge}`,
   ].join('\n')
 }
 
@@ -558,12 +568,14 @@ export function sendNotice(target: string, input: { repo: string; fromRepo: stri
   return sent.unconfirmed ? { ok: false, error: sent.error, unconfirmed: true } : { ok: false, error: sent.error }
 }
 
-export type AnswerResult = { ok: true; record: RequestRecord; target: string | null; boards: BoardOutcome[]; skipped?: string; pending?: string } | { ok: false; code: 1 | 2 | 3; line: string }
+export type AnswerResult =
+  | { ok: true; record: RequestRecord; target: string | null; boards: BoardOutcome[]; skipped?: string; pending?: string; warning?: string }
+  | { ok: false; code: 1 | 2 | 3 | 4; line: string }
 
 // 받은 메인의 답(스펙 REQ6, REQ7). 기존 요청은 메시지를 먼저 보내고 연동 요청은 답과 미발송 알림을 먼저 쓴다.
 // 예외: 받을 곳이 확실히 없으면(replyPlan 의 unreachable) 보내지 않고 기록과 보드를 쓴 뒤 skipped 에 이유를 남긴다
 // 같은 요청에 두 답이 겹치지 않게 요청마다 잠근다(R<n>.json.lock). 보내기가 길 수 있어 기다림을 넉넉히 둔다
-export function answerRequest(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string, completion: Completion = {}): AnswerResult {
+export function answerRequest(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string, completion: Completion): AnswerResult {
   return lockRequest(repo, number, () => answerLocked(repo, number, action, reason, by, now, completion))
 }
 
@@ -576,9 +588,36 @@ function lockRequest<T>(repo: string, number: number, work: () => T): T {
 }
 
 function replyText(record: RequestRecord, state: RequestState, reason: string | null): string {
-  return [`${repoName(record.repo)} 에 보낸 ${requestLabel(record)}(「${record.title}」)이 ${stateWord(state)} 상태가 됐다.${reason ? ` 이유: ${reason}` : ''}`, `받은 저장소: ${record.repo}`].join(
-    '\n',
-  )
+  const section = (state === 'done' || state === 'failed') && record.knowledge ? [SECTION_TITLE, ...record.knowledge.lines.map((line) => `- ${line}`)] : []
+  return [
+    `${repoName(record.repo)} 에 보낸 ${requestLabel(record)}(「${record.title}」)이 ${stateWord(state)} 상태가 됐다.${reason ? ` 이유: ${reason}` : ''}`,
+    ...section,
+    `받은 저장소: ${record.repo}`,
+  ].join('\n')
+}
+
+type Closing = { ok: true; lines: string[] | null; warning?: string } | { ok: false; code: 2 | 4; line: string }
+
+// 닫을 때 고정할 지식 후보 절(설계 「요청 닫기」). done, failed 로 가는 답이 아니거나 지식 묶음 요청이면 절이 없다(lines null)
+function closingKnowledge(record: RequestRecord, next: RequestState, knowledge: KnowledgeInput, now: string): Closing {
+  if ((next !== 'done' && next !== 'failed') || isKnowledgeDelivery(record.delivery_id)) return { ok: true, lines: null }
+  const worker = requestWorkerLines(record.repo, record.board.to, new Date(now))
+  let chosen: HarvestLine[] = []
+  if (knowledge.mode === 'person') {
+    const picked = chosenLines(record.repo, knowledge.ids)
+    if (!picked.ok) return { ok: false, code: 2, line: `REQUEST-KNOWLEDGE-UNKNOWN ${record.id} ${picked.id}` }
+    chosen = picked.lines
+  }
+  const section = closingSection({ mode: knowledge.mode, worker, chosen, none: knowledge.mode === 'person' ? knowledge.none : null })
+  if (section.required) return { ok: false, code: 4, line: `REQUEST-KNOWLEDGE-REQUIRED ${record.id}` }
+  return section.warning ? { ok: true, lines: section.lines, warning: section.warning } : { ok: true, lines: section.lines }
+}
+
+// 닫을 때의 결과. 받은 결과가 없고 PR 근거도 없으면 배포는 모름(unknown)이다(설계 DECISION12)
+function closedResult(record: RequestRecord, given: RequestResult | undefined, lines: string[]): RequestResult {
+  const evidence = record.pr_evidence ?? []
+  const base = given ?? { ...resultFromEvidence(evidence), ...(evidence.length === 0 ? { deployment: 'unknown' as const } : {}) }
+  return { ...base, summary: withSection(base.summary, lines) }
 }
 
 function flushReply(record: RequestRecord) {
@@ -592,7 +631,10 @@ function flushReply(record: RequestRecord) {
   return { target }
 }
 
-function answerDelivery(record: RequestRecord, next: RequestState, reason: string | null, by: string | null, now: string, result?: RequestResult): AnswerResult {
+function answerDelivery(record: RequestRecord, next: RequestState, reason: string | null, by: string | null, now: string, given: RequestResult | undefined, knowledge: KnowledgeInput): AnswerResult {
+  const closing = closingKnowledge(record, next, knowledge, now)
+  if (!closing.ok) return closing
+  const result = closing.lines ? closedResult(record, given, closing.lines) : given
   const event = { at: now, state: next, reason, run: by }
   const changed = record.state !== next || record.reason !== reason || (result !== undefined && JSON.stringify(record.result) !== JSON.stringify(result))
   const updated = changed
@@ -606,12 +648,13 @@ function answerDelivery(record: RequestRecord, next: RequestState, reason: strin
         pending_replies: [...(record.pending_replies ?? []), event],
         board: { ...record.board, pending: record.board.from ? ['to', 'from'] : ['to'] },
         ...(result ? { result } : {}),
+        ...(closing.lines ? { knowledge: { lines: closing.lines, at: now } } : {}),
         ...(isClosed(next) ? { scope_proposals: rejectPending(record.scope_proposals ?? [], '요청이 끝났다'), pending_scope_notices: [] } : {}),
       })
     : record
   const boards = syncBoards(updated)
   const reply = flushReply(boards.record)
-  return { ok: true, record: boards.record, boards: boards.outcomes, ...reply }
+  return { ok: true, record: boards.record, boards: boards.outcomes, ...reply, ...(closing.warning ? { warning: closing.warning } : {}) }
 }
 
 function answerLocked(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string, completion: Completion): AnswerResult {
@@ -626,22 +669,28 @@ function answerLocked(repo: string, number: number, action: RequestAction, reaso
     if (record.delivery_id !== undefined) {
       if (isClosed(next) && requestIsClosing(record)) return completionRefusal(record, 'REQUEST-FINISHING')
       if (action === 'done' && !directWorkFinished(record)) return { ok: false, code: 3, line: `REQUEST-WORK-REMAINING ${record.id}` }
-      return answerDelivery(record, next, reason, by, now, completion.result)
+      return answerDelivery(record, next, reason, by, now, completion.result, completion.knowledge)
     }
   }
+  // 지식 점검은 기존 검사 뒤, 답 알림을 보내기 전에 한다. 막히면 기록과 보드를 바꾸지 않는다
+  const closing = closingKnowledge(record, next, completion.knowledge, now)
+  if (!closing.ok) return closing
+  // 답 알림이 성공하면 최초 보내기의 전달 미확인은 끝이다. 새 요청 알림을 다시 보내지 않는다.
+  const updated: RequestRecord = { ...withoutDeliveryState(record), state: next, reason, updated_at: now, pending_done: null, history: [...record.history, { at: now, state: next, reason, run: by }] }
+  if (closing.lines) {
+    updated.result = closedResult(record, completion.result, closing.lines)
+    updated.knowledge = { lines: closing.lines, at: now }
+  } else if (completion.result) updated.result = completion.result
+  if (record.state !== next || record.reason !== reason) updated.response_version = (record.response_version ?? 1) + 1
   const { target, unreachable } = replyPlan(record)
   const kind = replyKind(next)
   if (unreachable === null) {
-    const sent = requestNotice(target, kind, record, replyText(record, next, reason))
+    const sent = requestNotice(target, kind, record, replyText(updated, next, reason))
     if (!sent.ok) return { ok: false, code: 1, line: `REQUEST-SEND-FAIL ${record.id} ${sent.error.replace(/\s+/g, ' ').slice(0, 200)}` }
   }
-  // 답 알림이 성공하면 최초 보내기의 전달 미확인은 끝이다. 새 요청 알림을 다시 보내지 않는다.
-  const updated: RequestRecord = { ...withoutDeliveryState(record), state: next, reason, updated_at: now, pending_done: null, history: [...record.history, { at: now, state: next, reason, run: by }] }
-  if (completion.result) updated.result = completion.result
-  if (record.state !== next || record.reason !== reason) updated.response_version = (record.response_version ?? 1) + 1
   writeRequest(updated)
   const boards = syncBoards(updated)
-  return { ok: true, record: boards.record, target, boards: boards.outcomes, ...(unreachable === null ? {} : { skipped: unreachable }) }
+  return { ok: true, record: boards.record, target, boards: boards.outcomes, ...(unreachable === null ? {} : { skipped: unreachable }), ...(closing.warning ? { warning: closing.warning } : {}) }
 }
 
 // 보드 항목 id 로 받은 요청을 찾는다. finish-pr 의 자동 완료가 쓴다
@@ -909,7 +958,7 @@ export function recordRequestPr(record: RequestRecord, evidence: PrEvidence): vo
   })
 }
 
-function completionProblem(record: RequestRecord, action: RequestAction, completion: Completion): Extract<AnswerResult, { ok: false }> | null {
+function completionProblem(record: RequestRecord, action: RequestAction, completion: Omit<Completion, 'knowledge'>): Extract<AnswerResult, { ok: false }> | null {
   if (action !== 'done' && action !== 'fail') return null
   const { scopeVersion, result, deploymentRequired } = completion
   const scopeIssue = scopeCompletionProblem(record, scopeVersion, action === 'done')
@@ -1000,6 +1049,7 @@ export function finishDeliveryRequest(snapshot: RequestRecord, reason: string, b
     const checked = completionProblem(record, 'done', completion)
     if (checked) return checked
     if (!closeBoard()) return null
-    return answerDelivery(record, 'done', reason, by, new Date().toISOString(), completion.result)
+    // auto 는 막히지 않으므로 보드를 닫은 뒤 불러도 보드와 기록이 어긋나지 않는다
+    return answerDelivery(record, 'done', reason, by, new Date().toISOString(), completion.result, { mode: 'auto' })
   })
 }
