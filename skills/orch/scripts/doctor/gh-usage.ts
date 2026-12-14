@@ -23,6 +23,8 @@ if (!repo) {
         const row = JSON.parse(line)
         const time = Date.parse(row.time)
         if (!Number.isFinite(time) || time < now - day || time > now || typeof row.cacheHit !== 'boolean') continue
+        // 한도 초과 표시로 실행하지 않은 호출(rateLimited)은 GitHub 에 가지 않아 세지 않는다
+        if (row.rateLimited === true) continue
         const count = row.cacheHit ? 'hits' : 'calls'
         daily[count]++
         if (time >= now - hour) hourly[count]++
