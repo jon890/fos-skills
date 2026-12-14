@@ -209,7 +209,6 @@ describe('없는 기능 폴더', () => {
           { id: 'bad id', status: 'doing', feature: 'docs/features/missing-feature' },
           { id: 'space', status: 'doing', feature: 'docs/features/a b' },
           { id: 'finished', status: 'done', feature: 'docs/features/missing-feature' },
-          { id: 'goalitem', status: 'goal', feature: 'docs/features/missing-feature' },
           { id: 'waiting', status: 'wait', feature: 'docs/features/gone' },
           { id: 'fileitem', status: 'doing', feature: 'docs/features/not-dir' },
           { id: 'abslive', status: 'doing', feature: absolute },
@@ -289,10 +288,12 @@ describe('없는 기능 폴더', () => {
     assert.deepEqual(featureLines(number.stdout), [])
 
     write(join(tmp, '.orch/config.json'), '{}')
+    // 옛 형식 보드는 feature 검사 대신 고칠 것을 알린다
     write(join(tmp, '.orch/board.json'), JSON.stringify({ items: { mapped: { id: 'mapped', status: 'doing', feature: 'docs/features/nope' } } }))
     const map = doctor(args())
     assert.equal(map.code, 0, map.stdout + map.stderr)
-    assert.deepEqual(featureLines(map.stdout), ['BOARD-FEATURE-MISSING mapped docs/features/nope'])
+    assert.deepEqual(featureLines(map.stdout), [])
+    assert.match(map.stdout, /^BOARD-OLD-FORMAT .*board\.json\n  옛 보드 형식이다: items 가 id 로 묶은 객체다/m)
   })
 })
 

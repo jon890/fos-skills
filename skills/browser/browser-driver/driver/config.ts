@@ -1,6 +1,7 @@
 // 설정 파일과 기본 제한 시간.
 
 import { readdirSync, statSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { JsonDecodeError, exists, isFile, loadJson, osErrorMessage, pyExpanduser, pyHomePrefix, pyPath, pyReadText, pyResolve, pyStrCompare, pyTruthy, shQuote } from './pylike.ts'
 import { UsageError } from './errors.ts'
 import { eprint } from './io.ts'
@@ -12,8 +13,8 @@ export const WAIT_INTERVAL = 150
 
 type Env = Record<string, string | undefined>
 
-// Python 의 LEGACY_CONFIG = Path.home() / ".claude" / "browser.config.json"
-const legacyConfig = (): string => pyPath(`${pyHomePrefix()}/.claude/browser.config.json`)
+// 예전 버전이 읽던 설정 위치다. 이제 읽지 않고, 파일이 남아 있으면 옮기라고 경고만 한다.
+const oldConfig = (home?: string): string => pyPath(`${home === undefined ? pyHomePrefix() : home}/.claude/browser.config.json`)
 
 export function claudeConfigDir(env: Env, home?: string): string {
   if (env.CLAUDE_CONFIG_DIR) return pyResolve(pyExpanduser(env.CLAUDE_CONFIG_DIR))
@@ -44,44 +45,55 @@ export function pluginDataDir(moduleFile: string, env: Env, home?: string): stri
   return `${root}/plugins/data/${plugin}-${marketplace}`
 }
 
-export type ConfigResolution = { path: string; reason: string; searched: string[]; legacy: string; warning: string }
+// path 가 빈 문자열이면 쓸 설정 파일이 없다는 뜻이다. 설정 없이 자동 감지로 돈다.
+export type ConfigResolution = { path: string; reason: string; searched: string[]; warning: string }
 
-// 설정 경로와 판정 근거를 함께 낸다. 파일이 없어도 경로는 낸다.
+// 설정 경로와 판정 근거를 함께 낸다.
 //
-// BROWSER_CONFIG, 캐시의 해당 플러그인 데이터, 캐시 밖의 단일 후보, 옛 위치 순이다.
+// BROWSER_CONFIG, 캐시의 해당 플러그인 데이터, 캐시 밖의 단일 후보 순이다.
+// 캐시 안에서는 데이터 파일이 없어도 그 경로를 낸다. 캐시 밖에서 후보가 하나가 아니면 경로가 없다.
 // 캐시 밖에서는 Claude 설정 폴더의 plugins/data/*/browser.config.json 을 찾는다.
-// 후보가 여럿이면 고르지 않고 경고와 함께 옛 위치로 돌아간다.
+// 후보가 여럿이면 고르지 않고 경고한다.
+// 고른 파일이 없는데 예전 위치(~/.claude/browser.config.json)에 파일이 있으면 읽지 않고 옮기는 법을 경고에 담는다.
 // 읽기만 한다. 폴더를 만들거나 파일을 옮기지 않는다.
-export function resolveConfig(env: Env, moduleFile: string, legacyPath?: string, home?: string): ConfigResolution {
-  const legacy = pyPath(legacyPath ?? (home === undefined ? legacyConfig() : `${home}/.claude/browser.config.json`))
+export function resolveConfig(env: Env, moduleFile: string, home?: string): ConfigResolution {
   if (env.BROWSER_CONFIG) {
     const path = pyPath(env.BROWSER_CONFIG)
-    return { path, reason: '환경변수 BROWSER_CONFIG', searched: [path], legacy, warning: '' }
+    return { path, reason: '환경변수 BROWSER_CONFIG', searched: [path], warning: '' }
   }
   const searched: string[] = []
-  let warning = ''
+  const warnings: string[] = []
+  let path = ''
   let reason: string
   const data = pluginDataDir(moduleFile, env, home)
   if (data !== null) {
-    const path = `${data}/browser.config.json`
+    path = `${data}/browser.config.json`
     searched.push(path)
-    if (isFile(path)) return { path, reason: '설치 캐시의 해당 플러그인 데이터 폴더', searched, legacy, warning }
-    reason = '해당 플러그인 데이터 폴더에 설정이 없어 옛 위치 사용'
+    if (isFile(path)) return { path, reason: '설치 캐시의 해당 플러그인 데이터 폴더', searched, warning: '' }
+    reason = '해당 플러그인 데이터 폴더에 설정이 없어 설정 없이 돈다'
   } else {
     const dataRoot = `${claudeConfigDir(env, home)}/plugins/data`
     searched.push(`${dataRoot}/*/browser.config.json`)
     const candidates = globConfigs(dataRoot)
     searched.push(...candidates)
-    if (candidates.length === 1) return { path: candidates[0], reason: '설치 캐시 밖에서 플러그인 데이터 설정 후보가 하나', searched, legacy, warning }
+    if (candidates.length === 1) return { path: candidates[0], reason: '설치 캐시 밖에서 플러그인 데이터 설정 후보가 하나', searched, warning: '' }
     if (candidates.length > 0) {
-      reason = '설치 캐시 밖에서 플러그인 데이터 설정 후보가 여러 개여서 옛 위치 사용'
-      warning = `경고: ${reason}: ${legacy}\n후보 목록:\n${candidates.map((p) => `  ${p}`).join('\n')}\n쓸 파일을 BROWSER_CONFIG 로 지정한다.`
+      reason = '설치 캐시 밖에서 플러그인 데이터 설정 후보가 여러 개여서 설정 없이 돈다'
+      warnings.push(`경고: ${reason}\n후보 목록:\n${candidates.map((p) => `  ${p}`).join('\n')}\n쓸 파일을 BROWSER_CONFIG 로 지정한다.`)
     } else {
-      reason = '설치 캐시 밖에서 플러그인 데이터 설정 후보가 없어 옛 위치 사용'
+      reason = '설치 캐시 밖에서 플러그인 데이터 설정 후보가 없어 설정 없이 돈다'
     }
   }
-  searched.push(legacy)
-  return { path: legacy, reason, searched, legacy, warning }
+  const old = oldConfig(home)
+  if (isFile(old)) warnings.push(oldConfigNotice(old, path))
+  return { path, reason, searched, warning: warnings.join('\n') }
+}
+
+// 예전 위치의 설정을 읽지 않는다는 경고와 옮기는 명령이다
+function oldConfigNotice(old: string, target: string): string {
+  const head = `경고: ${old} 는 예전 설정 위치라 읽지 않는다.`
+  if (target) return `${head} 플러그인 데이터 폴더로 옮긴다:\n  mkdir -p ${shQuote(dirname(target))} && mv ${shQuote(old)} ${shQuote(target)}`
+  return `${head} 쓸 파일을 BROWSER_CONFIG 로 지정한다:\n  export BROWSER_CONFIG=${shQuote(old)}`
 }
 
 // Path(data_root).glob("*/browser.config.json") 가운데 파일인 것을 이름순으로. 폴더가 없거나 읽을 수 없으면 비었다
@@ -122,25 +134,25 @@ export function configResolution(): ConfigResolution {
   return resolution
 }
 export const configPath = (): string => configResolution().path
+// 안내 문구에 넣을 설정 파일 이름이다. 경로가 없으면 BROWSER_CONFIG 로 지정하라고 쓴다
+export const configTarget = (): string => configPath() || 'BROWSER_CONFIG 로 지정한 설정 파일'
 
 // 용도별 프로필 설정이 없을 때 실제 탐색 경로와 복구 명령을 안내한다
 export function profileConfigGuidance(): string {
   const paths = configResolution()
     .searched.map((p) => `  ${p}`)
     .join('\n')
-  const legacy = shQuote(configResolution().legacy)
   return (
-    `\n설정 파일: ${configPath()}\n설정 판정: ${configResolution().reason}` +
+    `\n설정 파일: ${configPath() || '(없음)'}\n설정 판정: ${configResolution().reason}` +
     `\n찾아본 경로:\n${paths}` +
     '\negoProfiles 가 있는 설정 파일을 BROWSER_CONFIG 로 지정한다.' +
-    '\n  export BROWSER_CONFIG="/실제/설정/browser.config.json"' +
-    `\n옛 위치가 없으면 지정한 파일에 링크를 건다:\n  ln -s "$BROWSER_CONFIG" ${legacy}`
+    '\n  export BROWSER_CONFIG="/실제/설정/browser.config.json"'
   )
 }
 
 // 설정 파일에서 키 하나를 읽는다. 파일이나 키가 없으면 null. 값이 거짓(0, 빈 문자열 등)이면 없는 것으로 본다
 export function configValue(key: string): unknown {
-  if (!exists(configPath())) return null
+  if (!configPath() || !exists(configPath())) return null
   let data: unknown
   try {
     data = loadJson(pyReadText(configPath()))

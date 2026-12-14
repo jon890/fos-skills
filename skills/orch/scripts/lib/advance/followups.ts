@@ -225,7 +225,7 @@ function checkedOnBoard(repo: string): Set<string> {
     const file = boardPath(repo)
     if (!existsSync(file)) return new Set()
     const raw = JSON.parse(readFileSync(file, 'utf8')).items
-    return checkedFollowups(Array.isArray(raw) ? raw : Object.values(raw ?? {}))
+    return checkedFollowups(Array.isArray(raw) ? raw : [])
   } catch {
     return new Set()
   }

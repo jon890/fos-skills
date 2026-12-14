@@ -187,9 +187,34 @@ describe('세션 마무리의 루프 종료', () => {
     assert.match(got.sections['루프 상태'][0], /^- STOPPED 이 Run의 루프를 껐다/)
     assert.deepEqual(got.stopCalls, ['r1'])
     assert.deepEqual(got.sweepCalls, ['r1'])
-    assert.deepEqual(Object.keys(got.sections), ['남은 일', '오류, 끊김 worker', '정리 결과', '루프 상태', '보드 대기', '외부 대기', '승인 대기', '판정할 개선 후보', '열린 PR', '다른 Run의 남은 일'])
+    assert.deepEqual(Object.keys(got.sections), [
+      '남은 일',
+      '오류, 끊김 worker',
+      '정리 결과',
+      '루프 상태',
+      '보드 대기',
+      '외부 대기',
+      '승인 대기',
+      '판정할 개선 후보',
+      '열린 PR',
+      '지식 점검',
+      '다른 Run의 남은 일',
+    ])
     assert.deepEqual(got.sections['남은 일'], ['- 없음'])
     for (const title of REPORT_TITLES) assert.deepEqual(got.sections[title], ['- 없음'])
+  })
+
+  test('지식 점검 묶음이 확인 실패 줄만 가져도 열린 PR 과 다른 Run의 남은 일 사이에 나오고 종료 코드는 루프 상태대로 0 이다', async () => {
+    register('r1')
+    loopJson(['r1'])
+    const report = emptyReport().map((one) => (one.title === '지식 점검' ? { ...one, items: ['확인 실패: 후보 폴더를 읽지 못했다'] } : one))
+    const got = await call([], { report })
+    assert.equal(got.code, 0)
+    assert.match(got.sections['루프 상태'][0], /^- STOPPED/)
+    const titles = Object.keys(got.sections)
+    assert.equal(titles.indexOf('지식 점검'), titles.indexOf('열린 PR') + 1)
+    assert.equal(titles.indexOf('다른 Run의 남은 일'), titles.indexOf('지식 점검') + 1)
+    assert.deepEqual(got.sections['지식 점검'], ['- 확인 실패: 후보 폴더를 읽지 못했다'])
   })
 
   test('보고 묶음 하나가 읽기에 실패하면 그 묶음만 확인 실패 줄이고 루프 상태 줄은 그대로 두며 종료 코드 1 이다', async () => {

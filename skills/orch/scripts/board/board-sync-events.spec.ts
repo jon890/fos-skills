@@ -481,14 +481,6 @@ describe('board-sync 동시에 열린 PR', () => {
   })
 })
 
-test('옛 목표 항목도 진행 중처럼 PR 머지를 반영한다', () => {
-  states['7'] = 'MERGED'
-  const r = sync([{ id: 'old', status: 'goal', pr: 7, details: ['1. 구현 #7'] }])
-  assert.equal(r.code, 0, r.result.stderr)
-  assert.equal(r.board.old.status, 'done')
-  assert.equal(r.board.old.details[0].done, true)
-})
-
 test('지운 목표 집계 옵션은 사용법 오류로 거절한다', () => {
   for (const flag of ['--goal', '--goal-items']) {
     const result = run([flag, 'x'], { spawn: true })

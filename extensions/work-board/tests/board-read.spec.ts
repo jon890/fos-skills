@@ -1,4 +1,4 @@
-// 읽기 명령의 출력 꼴은 runIn 으로, 쓰기의 상태 규칙(우선순위, 옛 goal)은 저장소 interface(transact)와 파일 바이트로 본다
+// 읽기 명령의 출력 꼴은 runIn 으로, 쓰기의 상태 규칙(우선순위, 옛 형식 안내)은 저장소 interface(transact)와 파일 바이트로 본다
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -48,56 +48,45 @@ test('set 은 우선순위를 숫자로 저장하고 잘못된 값을 거절한�
   assert.doesNotMatch(cmd('list').stdout, /우선순위/)
 })
 
-test('옛 goal 은 doing 으로 읽되 조회는 파일을 보존하고 새 goal 쓰기는 거절한다', () => {
+test('옛 형식 보드(items 객체, goal 상태)는 읽지도 쓰지도 않고 고칠 방법을 안내하며 파일을 보존하고, goal 쓰기는 거절한다', () => {
   const t = tempBoard()
   try {
-    seed(t.file, { id: 'old', status: 'goal', title: '기존 항목', details: ['1. 구현'], progress: '0/1' }, { id: 'bare', status: 'goal', title: '목표만' })
+    const cases: Array<[string, RegExp]> = [
+      [JSON.stringify({ items: { old: { id: 'old', status: 'doing' } } }), /옛 보드 형식이다: items 가 id 로 묶은 객체다\. items 를 항목 객체의 목록/],
+      [
+        JSON.stringify({
+          items: [
+            { id: 'old', status: 'goal' },
+            { id: 'b', status: 'goal' },
+          ],
+        }),
+        /옛 보드 형식이다: status "goal" 항목이 있다\(old, b\)\. 그 항목의 status 를 "doing" 으로 바꾼다/,
+      ],
+    ]
+    for (const [source, guide] of cases) {
+      writeFileSync(t.file, source)
+      assert.throws(() => readBoard(t.file), guide)
+      for (const args of [['list'], ['item', 'old'], ['set', 'old', '--title', '새 제목']]) {
+        const result = runIn(t.file, args)
+        assert.equal(result.code, 1, args.join(' '))
+        assert.match(result.stderr, guide, args.join(' '))
+        assert.ok(result.stderr.includes(t.file), result.stderr)
+      }
+      assert.equal(readFileSync(t.file, 'utf8'), source)
+    }
+    // 새 형식 보드에서도 goal 은 쓸 수 있는 상태가 아니다. 거절 글은 쓸 수 있는 상태를 알린다
+    seed(t.file, { id: 'old', status: 'doing', progress: '0/1' })
     const before = readFileSync(t.file, 'utf8')
-    // 저장소의 읽기도 goal 을 doing 으로 읽고 파일은 바꾸지 않는다
-    assert.deepEqual(
-      readBoard(t.file).items.map((one) => one.status),
-      ['doing', 'doing'],
-    )
-    for (const command of ['view', 'item']) {
-      const result = runIn(t.file, [command, 'old'])
-      assert.equal(result.code, 0, result.stderr)
-      assert.equal(JSON.parse(result.stdout).status, 'doing')
-    }
-    assert.equal(JSON.parse(runIn(t.file, ['get', 'old', 'status']).stdout).value, 'doing')
-    assert.equal(JSON.parse(runIn(t.file, ['items', 'doing']).stdout)[0].id, 'old')
-    assert.match(runIn(t.file, ['list']).stdout, /doing/)
-    const bare = JSON.parse(runIn(t.file, ['item', 'bare']).stdout)
-    assert.equal(bare.status, 'doing')
-    assert.equal(readFileSync(t.file, 'utf8'), before)
-    for (const id of ['old', 'new']) {
-      assert.equal(kindOf(tx(t.file, { kind: 'set', id, status: 'goal' })), 'invalid', id)
-      assert.equal(readFileSync(t.file, 'utf8'), before)
-    }
-    // 거절 글은 쓸 수 있는 상태를 알린다. items goal 은 읽기 명령의 거절이다
+    assert.equal(kindOf(tx(t.file, { kind: 'set', id: 'old', status: 'goal' })), 'invalid')
     for (const args of [
       ['set', 'old', 'goal'],
-      ['set', 'new', 'goal'],
       ['items', 'goal'],
     ]) {
       const result = runIn(t.file, args)
       assert.equal(result.code, 1, result.stderr)
       assert.match(result.stderr, /decide\|doing\|wait\|done/)
-      assert.equal(readFileSync(t.file, 'utf8'), before)
     }
-    ok(t.file, { kind: 'set', id: 'old', fields: { title: '수정한 제목' } })
-    const saved = raw(t.file, 'old')
-    assert.equal(saved.status, 'doing')
-    assert.equal(saved.progress, '0/1')
-    assert.deepEqual(saved.details, [{ text: '1. 구현', done: false }])
-    // 진행률도 단계도 없던 옛 항목은 다른 doing 항목처럼 진행률을 함께 줘야 고칠 수 있다
-    const unchanged = readFileSync(t.file, 'utf8')
-    assert.equal(kindOf(tx(t.file, { kind: 'set', id: 'bare', fields: { title: '이름 수정' } })), 'needs-progress')
-    assert.equal(readFileSync(t.file, 'utf8'), unchanged)
-    const refused = runIn(t.file, ['set', 'bare', '--title', '이름 수정'])
-    assert.equal(refused.code, 1)
-    assert.match(refused.stderr, /진행률이 필요하다/)
-    ok(t.file, { kind: 'set', id: 'bare', fields: { title: '이름 수정', progress: '0/1' } })
-    assert.equal(raw(t.file, 'bare').title, '이름 수정')
+    assert.equal(readFileSync(t.file, 'utf8'), before)
   } finally {
     t.cleanup()
   }

@@ -440,8 +440,6 @@ function inheritLines(texts: string[], old: Line[] | undefined): Line[] {
 }
 
 export function normalizeItem(item: Item): void {
-  // 옛 목표 상태는 내용을 보존해 진행 중으로 읽고 다음 쓰기 때 저장한다.
-  if (item.status === 'goal') item.status = 'doing'
   for (const key of ['details', 'next']) {
     if (key in item) item[key] = normalizeLines(item[key])
   }

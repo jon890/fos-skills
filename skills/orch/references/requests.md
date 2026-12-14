@@ -119,9 +119,18 @@ PR 없는 일, 메인이 직접 처리한 일, 마무리가 실패한 일은 직
 요청으로 올린 기능 항목에 GitHub 이슈가 생기면 요청 기록에 `issue` 가 적힌다. 요청 알림 글에는 `이슈: <주소>` 줄이, `orch request get` 의 응답에는 `issue` 칸이 보이고, 보낸 쪽은 다음 답에서 받는다. 이슈에는 요청 제목, 본문, 보낸 저장소를 적지 않는다.
 
 ```bash
-orch request done <n> [--reason "<이유>"]
-orch request fail <n> --reason "<이유>"
+orch request done <n> [--reason "<이유>"] (--knowledge <후보 id>[,<후보 id>] | --no-knowledge "<이유>")
+orch request fail <n> --reason "<이유>" (--knowledge <후보 id>[,<후보 id>] | --no-knowledge "<이유>")
 ```
+
+사람이 `done`, `fail` 로 닫을 때는 지식 점검을 함께 적는다. 이 일에서 적은 지식 후보 id 를 `--knowledge` 로 주거나, 적을 것이 없으면 `--no-knowledge` 로 이유를 준다.
+그 요청 보드 항목의 worker 가 일하던 기간에 적은 후보가 있으면 옵션 없이도 닫힌다.
+셋 다 없으면 기록과 보드를 바꾸지 않고 `REQUEST-KNOWLEDGE-REQUIRED R<n>` 과 고치는 방법 줄을 내고 종료 코드 4 로 끝난다.
+없는 후보나 뺀 후보 id 는 `REQUEST-KNOWLEDGE-UNKNOWN R<n> <id>` 와 종료 코드 2 다. 두 옵션을 함께 주거나 값이 비어도 사용 오류 2 다.
+후보 줄이 있는데 `--no-knowledge` 도 주면 이유는 쓰지 않고 `REQUEST-KNOWLEDGE-WARN` 경고 줄만 낸다.
+닫으면 결과 요약 끝에 `지식 후보:` 절이 고정된다. 줄은 `<주제>: <사실> (<후보 id>)` 이고 보류 후보는 끝에 `(출처 없음)` 이 붙는다. 닫은 뒤 후보를 바꿔도 절은 그대로다.
+머지 뒤 마무리와 루프의 자동 완료는 막지 않고, 고를 후보가 없으면 `지식 후보 기록 없음` 을 적는다.
+`accept`, `hold`, `reject` 와 지식 묶음 요청(전송 ID `knowledge-<날짜>-<버전>`)은 점검하지 않는다.
 
 전송 ID가 있는 요청의 직접 완료는 `done <번호> --scope-version <버전> --result-file <JSON>`을 쓴다. 위 표의 결과 객체를 파일에 담고 PR이 없으면 요약을 쓴다. PR이 있으면 마무리가 기록한 머지와 배포 결과를 사용한다. `fail <번호> --reason <이유>`에는 확인한 범위 버전과 결과 파일을 각각 붙일 수 있다. 배포 성공을 확인할 수 없으면 `unknown`을 쓴다. 두 명령에서 `--json`을 주면 전체 JSON 응답을 받는다.
 

@@ -11,8 +11,13 @@
 //                        실패로 세지 않는다. 그 저장소의 코디네이터가 자기 마무리에서 확인 실패로 보고, 이 세션이 고칠 일이 아니다.
 //                        Orca 저장소 목록을 읽지 못하면 이 저장소의 후보만 읽고 묶음이 실패다(core 저장소라면 다른 저장소의 core 후보를 놓친다)
 //     열린 PR            보드 창과 같은 조회 인자(extensions/work-board/bin/github.ts 의 PR_LIMIT, PR_FIELDS)와 정렬(register.js 의 sortPullRequests)
+//     지식 점검          오늘(한국 시간 06시 경계의 날과 이 머신의 날) 사실 줄이 적힌 지식 후보(lib/records/knowledge-harvest.ts 의 todayKnowledge).
+//                        상태와 적은 쪽을 가리지 않는다. 첫 줄은 건수, 후보마다 `<주제> [<상태>] (<id>)`, 끝에 출처 꼴 예와 적는 안내 줄이다.
+//                        설계는 docs/features/knowledge-harvest/design.md 의 「세션 마무리의 지식 점검 묶음」 이다
 //
 // 묶음마다 읽기에 실패하면 그 묶음만 `확인 실패: <이유>` 한 줄이고 failed 가 true 다. 보드 파일을 읽지 못하면 보드 대기와 외부 대기가 함께 실패한다.
+// 예외: 지식 점검 묶음은 읽기에 실패해도 failed 를 세우지 않는다. 건수 줄 자리에 `확인 실패: <이유>` 를 두고 안내 두 줄은 그대로 낸다.
+// 지식 점검은 보고 전 대화 점검을 돕는 안내라, 이 묶음 때문에 세션 마무리의 종료 코드가 바뀌지 않게 하려는 것이다.
 
 import { existsSync, readFileSync } from 'node:fs'
 import { PR_FIELDS, PR_LIMIT } from '../../../../extensions/work-board/bin/github.ts'
@@ -25,12 +30,14 @@ import { approvalsFile } from '../lib/board/approvals.ts'
 import { boardApprovalReader } from '../lib/board-queries/board-approval-view.ts'
 import { github, jsonResult } from '../lib/github/port.ts'
 import { feedbackRepos, pendingFeedback, type FeedbackRepo } from '../lib/records/feedback-loop.ts'
+import { SOURCE_EXAMPLE } from '../core/knowledge-harvest.ts'
+import { todayKnowledge } from '../lib/records/knowledge-harvest.ts'
 
 export type ReportSection = { title: string; items: string[]; failed: boolean }
-// 테스트가 Orca 저장소 목록을 바꿔 끼운다. 없으면 실제 feedbackRepos 다
-export type ReportDeps = { repos?: () => FeedbackRepo[] }
+// 테스트가 Orca 저장소 목록, 지금 시각, 오늘 지식 후보 읽기를 바꿔 끼운다. 없으면 실제 feedbackRepos, 지금 시각, todayKnowledge 다
+export type ReportDeps = { repos?: () => FeedbackRepo[]; now?: Date; knowledge?: (repo: string, now: Date) => ReturnType<typeof todayKnowledge> }
 
-export const REPORT_TITLES = ['보드 대기', '외부 대기', '승인 대기', '판정할 개선 후보', '열린 PR'] as const
+export const REPORT_TITLES = ['보드 대기', '외부 대기', '승인 대기', '판정할 개선 후보', '열린 PR', '지식 점검'] as const
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 const message = (error: unknown) => oneLine(error instanceof Error ? error.message : String(error))
@@ -110,7 +117,19 @@ function prSection(repo: string): ReportSection {
   return { title: '열린 PR', items, failed: false }
 }
 
+// 오늘 적힌 지식 후보와 적는 안내. 읽기에 실패해도 failed 는 늘 false 다(머리 주석의 예외)
+function knowledgeSection(repo: string, deps: ReportDeps): ReportSection {
+  let head: string[]
+  try {
+    const found = (deps.knowledge ?? todayKnowledge)(repo, deps.now ?? new Date())
+    head = found.length === 0 ? ['오늘 적힌 지식 후보 없음'] : [`오늘 적힌 지식 후보 ${found.length}건`, ...found.map((one) => `${one.topic} [${one.status}] (${one.id})`)]
+  } catch (error) {
+    head = [`확인 실패: ${message(error)}`]
+  }
+  return { title: '지식 점검', items: [...head, `출처 꼴 예: ${SOURCE_EXAMPLE}`, '대화에서 적지 않은 지식이 있으면 orch knowledge add 로 적는다'], failed: false }
+}
+
 // 묶음을 REPORT_TITLES 차례로 돌려준다. 예외를 던지지 않고 실패는 묶음 안에 담는다
 export async function readReport(repo: string, deps: ReportDeps = {}): Promise<ReportSection[]> {
-  return [...boardSections(repo), await approvalSection(repo), feedbackSection(repo, deps), prSection(repo)]
+  return [...boardSections(repo), await approvalSection(repo), feedbackSection(repo, deps), prSection(repo), knowledgeSection(repo, deps)]
 }
