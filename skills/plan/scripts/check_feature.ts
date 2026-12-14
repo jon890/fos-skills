@@ -48,7 +48,7 @@
 // 옵션은 argparse 처럼 긴 옵션의 고유한 접두(--dra)와 `--옵션=값` 을 받는다. 모르는 옵션은 사용법 오류(2)다.
 
 import { isAbsolutePath, pyre, isRelativeTo, lstripPy, pathParent, posixJoin, pyPath, pyResolve } from './pylike.ts'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { capture, isExpected, isMain, readTextFile as readText, ValueError, write } from './io.ts'
 import { type Spec, parseCli, UsageError } from './cli.ts'
@@ -96,7 +96,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --plan PLAN
+  --plan PLAN           계획 index.json 이나 그 파일이 든 계획 폴더
   --require-verification
                         새 기능 계획의 인수 검증 계획을 요구한다
   --design DESIGN       기술 설계 문서. 스펙의 기술 설계 절이면 스펙 경로를 준다
@@ -724,6 +724,12 @@ function checkPrerequisitePhases(data: Record<string, unknown>): string[] {
   return problems
 }
 
+// --plan 에 계획 폴더를 주면 그 안의 index.json 을 읽는다. 폴더에 index.json 이 없으면 읽기 오류로 종료 코드 2 를 낸다
+export function planIndexPath(path: string): string {
+  const isDirectory = statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
+  return isDirectory ? posixJoin(path, 'index.json') : path
+}
+
 export type Run = { code: number; stdout: string; stderr: string }
 
 // 인자를 읽고 검사한다. 출력은 쓰지 않고 돌려준다. verify_task 가 같은 폴더의 함수로 부른다
@@ -771,7 +777,7 @@ export function run(argv: string[], cwd: string): Run {
       problems.push(...checkDesign(design.text, ids, design.key === spec.key, designProxyDecisions, scopeFor?.(design)))
     }
     if (planArg !== undefined) {
-      const planPath = posixJoin(cwd, pyPath(planArg))
+      const planPath = planIndexPath(posixJoin(cwd, pyPath(planArg)))
       problems.push(...checkPlan(JSON.parse(readText(planPath)), cwd, spec.key, planPath, requireVerification, scopeFor))
     }
   } catch (error) {
