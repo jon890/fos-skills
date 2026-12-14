@@ -1,1 +1,0 @@
-- `check_feature.ts --plan` 에 계획 폴더를 주면 그 안의 `index.json` 을 읽는다. 폴더에 `index.json` 이 없으면 읽기 오류로 종료 코드 2 를 낸다.
