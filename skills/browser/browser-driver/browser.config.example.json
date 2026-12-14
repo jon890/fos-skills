@@ -1,5 +1,5 @@
 {
-  "_comment": "브라우저 자동화 드라이버 설정. ~/.claude/browser.config.json 으로 복사해 쓴다.",
+  "_comment": "브라우저 자동화 드라이버 설정. config-path 가 낸 경로나 BROWSER_CONFIG 로 지정한 경로로 복사해 쓴다.",
   "_drivers": {
     "ego": "ego lite(ego-browser). 로그인 세션이 필요한 자동화의 권장 백엔드다. 사용자가 로그인해 둔 프로필의 세션을 그대로 쓴다. 쓸 프로필은 BROWSER_EGO_PROFILE 이나 BROWSER_EGO_PURPOSE 로 정한다. 설치는 https://lite.ego.app/ 에서 한다.",
     "orca": "Orca 내장 브라우저. 사람이 읽을 화면을 IDE 안의 탭으로 띄울 때 맞다. previewDriver 가 이 값을 쓴다.",
