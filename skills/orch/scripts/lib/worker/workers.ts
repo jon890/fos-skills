@@ -5,6 +5,7 @@
 
 import { isObject, objectOr } from '../../core/json.ts'
 import { LIVE_DISPATCH } from '../../core/workers.ts'
+import { LIVE_WORKER } from './worker-state.ts'
 import { writeBoard } from '../board/board-file.ts'
 import { git } from '../git.ts'
 import { closeTerminal, orcaJson } from '../orca.ts'
@@ -22,6 +23,15 @@ export function missingRowKeys(row: Json): string[] {
     const [head, tail] = key.split('.')
     return tail === undefined ? !(head in row) : !(tail in objectOr(row[head]))
   })
+}
+
+// requireShape 가 목록 실패로 보는 행. dispatchId 나 dispatchStatus 가 없으면 끝났는지 알 수 없어 실패다.
+// 끝난 dispatch(dispatchStatus 가 LIVE_DISPATCH 밖이고 workerState 가 LIVE_WORKER 밖)는 키가 빠져도 실패로 보지 않는다.
+// Orca 는 끝난 옛 dispatch 의 resource 를 null 로 낸다(2026-12-14 실측: 143행 가운데 46행). 자동 진행과 세션 마무리는 살아 있는 행으로만 판정한다
+export function brokenRow(row: Json): boolean {
+  if (!row.dispatchId || typeof row.dispatchStatus !== 'string') return true
+  const live = LIVE_DISPATCH.has(row.dispatchStatus) || LIVE_WORKER.has(String(row.workerState ?? ''))
+  return live && missingRowKeys(row).length > 0
 }
 
 // {브랜치: 워크트리 경로}.
@@ -56,9 +66,9 @@ export function workerRows(
     if (options.strict && !isObject(got.data)) return { ok: false, error: 'worker-list 의 응답이 객체가 아니다' }
     const result = objectOr(got.data)
     shapeOk &&= isObject(got.data) && Array.isArray(result.workers) && result.workers.every((row) => isObject(row) && missingRowKeys(row).length === 0)
-    // 자동 진행은 목록 형식을 확인하지 못하면 worker 가 없다고 판단하지 않는다.
+    // 자동 진행과 세션 마무리는 살아 있는 행의 형식을 확인하지 못하면 worker 가 없다고 판단하지 않는다(brokenRow).
     // doctor 의 strict 조회는 누락 키를 따로 출력하므로 기존 동작을 유지한다.
-    if (options.requireShape && (!Array.isArray(result.workers) || result.workers.some((row) => !isObject(row) || missingRowKeys(row).length > 0))) {
+    if (options.requireShape && (!Array.isArray(result.workers) || result.workers.some((row) => !isObject(row) || brokenRow(row)))) {
       return { ok: false, error: 'worker-list 의 worker 목록이나 필수 키가 올바르지 않다' }
     }
     const listed = Array.isArray(result.workers) ? result.workers : []
