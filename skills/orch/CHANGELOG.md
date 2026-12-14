@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.112.1 (2026-12-14)
+
+- worker worktree, worker resume, worker adopt, worker continue, request 명령과 압축 뒤 복원 훅을 테스트가 함수로 부를 수 있게 main 과 훅 출력 함수를 내보내고 직접 실행할 때만 스스로 돈다. 동작과 출력은 그대로다
+
 ## 0.112.0 (2026-12-14)
 
 - 새 명령 `orch session wrapup [--force]` 가 끝난 워크트리를 정리하고, 이 Run 에 남은 worker, 머지 큐, 마무리가 없으면 이 Run 의 상주 루프를 끈다
