@@ -4,11 +4,11 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../../../modules/testkit/fake-bin.ts'
 import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
 import { configureShellSshAgent } from './ssh-agent.ts'
 import { workerPathWithOrch } from '../../../tests/fixtures/worker-orch.ts'
+import { launchInProcess } from '../../../tests/helpers/launch-worker-inproc.ts'
 
 const key = 'orch.sshAgentSocket'
 const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
@@ -57,12 +57,10 @@ for (const { agent, socket, environment, applies } of [
   { agent: 'codex', socket: undefined, environment: undefined, applies: false },
   { agent: 'claude', socket: '/tmp/agent.sock', environment: undefined, applies: false },
   { agent: 'codex', socket: '/tmp/agent.sock', environment: 'remote-test', applies: false },
-]) test(`${environment ? '원격' : '로컬'} ${agent} 소켓 ${socket ? '있음' : '없음'} 으로 띄울 때의 ssh 안내`, (t) => {
+]) test(`${environment ? '원격' : '로컬'} ${agent} 소켓 ${socket ? '있음' : '없음'} 으로 띄울 때의 ssh 안내`, async (t) => {
   const { root, repo, worktree } = setupWorktree(t)
   const spec = join(root, 'spec.md')
   const log = join(root, 'start.json')
-  const lint = join(root, 'lint.sh')
-  writeFileSync(lint, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
   writeFileSync(spec, `# 테스트\n\n허락: 읽기 전용 작업이다.\nworker 선택: \`${agent}\` \`m\` effort \`기본\`. 행: impl-planned. 이유: 테스트. 후보 밖: 가짜 모델.\n`)
   linkBin(root, 'orca', `
 const [group, action, ...args] = process.argv.slice(2)
@@ -76,20 +74,20 @@ if (group === 'orchestration' && action === 'worker-start') {
 }
 console.log(JSON.stringify({ ok: true, result }))
 `)
-  const script = fileURLToPath(new URL('../../worker/launch-worker.ts', import.meta.url))
-  const launch = spawnSync(process.execPath, [script, '--spec', spec, '--worktree', worktree, '--watch', '0', '--', '--agent', agent, '--model', 'm'], {
+  // launch-worker 는 이 프로세스에서 부른다. 지시서 검사는 이 테스트의 관심 밖이라 발견 없음으로 둔다
+  const launch = await launchInProcess(['--spec', spec, '--worktree', worktree, '--watch', '0', '--', '--agent', agent, '--model', 'm'], {
     cwd: repo,
-    encoding: 'utf8',
-    timeout: 30_000,
+    lint: () => [],
+    timeoutMs: 30_000,
     env: {
-      ...process.env, HOME: root, SPEC_LINT: lint, ORCA: join(root, 'orca'), ORCA_ENVIRONMENT: environment,
+      ...process.env, HOME: root, ORCA: join(root, 'orca'), ORCA_ENVIRONMENT: environment,
       ORCA_PAIRING_CODE: undefined, ORCH_DIR: undefined, CODEX_BIN: join(root, 'no-codex'),
       ORCH_MACHINE_DIR: join(root, 'machine'), ORCH_MACHINE_CONFIG: join(root, 'machine.json'), ORCH_CAPACITY_FORCE: 'open',
       ORCH_WORKER_CODEX_HOME: '', ORCA_CLAUDE_PROFILES: join(root, 'no-profiles'), ORCH_WORKER_PATH: workerPathWithOrch(root),
       SSH_AUTH_SOCK: socket, TEST_WORKTREE: worktree, TEST_START_LOG: log,
     },
   })
-  assert.equal(launch.status, 0, launch.stdout + launch.stderr)
+  assert.equal(launch.code, 0, launch.stdout + launch.stderr)
   const args: string[] = JSON.parse(readFileSync(log, 'utf8'))
   const firstInstruction = args[args.indexOf('--spec') + 1]
   assert.equal(firstInstruction.includes(key), applies)
