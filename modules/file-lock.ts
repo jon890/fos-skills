@@ -9,7 +9,8 @@ import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unl
 import { dirname } from 'node:path'
 
 export class LockTimeout extends Error {}
-export type LockOptions = { waitMs?: number; staleMs?: number; pollMs?: number }
+// pause 는 다시 시도하기 전에 기다리는 함수다. 테스트가 기다리는 사이에 다른 쓰기를 넣는 자리이고, 기본은 스레드를 재운다
+export type LockOptions = { waitMs?: number; staleMs?: number; pollMs?: number; pause?: (ms: number) => void }
 export type Lock = { file: string; held(): boolean }
 export type Seen = { key: string; stale: boolean; text: string; mtimeMs: number }
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
@@ -61,12 +62,15 @@ export function replaceStale(lock: string, seen: Seen, token: string): boolean {
   }
 }
 
+function sleepFor(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
 export function withFileLock<T>(target: string, work: (lock: Lock) => T, opts: LockOptions = {}): T {
-  const { waitMs = 5000, staleMs = 30000, pollMs = 50 } = opts
+  const { waitMs = 5000, staleMs = 30000, pollMs = 50, pause = sleepFor } = opts
   const file = `${target}.lock`
   const token = `${process.pid}-${randomBytes(8).toString('hex')}`
   const started = Date.now()
-  const sleep = new Int32Array(new SharedArrayBuffer(4))
   let claim: string | undefined
   for (;;) {
     try {
@@ -92,7 +96,7 @@ export function withFileLock<T>(target: string, work: (lock: Lock) => T, opts: L
       } catch (error) { if (!missing(error)) throw error }
       throw new LockTimeout(message)
     }
-    Atomics.wait(sleep, 0, 0, Math.min(pollMs, Math.max(0, waitMs - (Date.now() - started))))
+    pause(Math.min(pollMs, Math.max(0, waitMs - (Date.now() - started))))
   }
   const lock: Lock = { file, held() {
     try { return readFileSync(file, 'utf8') === token } catch { return false }

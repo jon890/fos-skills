@@ -604,7 +604,8 @@ export function main(argv: string[], io: BoardIo = processIo()): number {
     io.stderr(`--stages 는 사건=단계번호를 쉼표로 이은 값이다(예: pr=1,merge=2). 사건은 pr, merge, deploy, release 다: ${stages}\n`)
     return 1
   }
-  const path = a.file || defaultBoardPath(io.cwd)
+  // 홈은 io.env 의 HOME 이고, 없으면 os.homedir() 다. process.env 를 받으면 os.homedir() 와 같은 값이다
+  const path = a.file || defaultBoardPath(io.cwd, io.env.HOME || undefined)
   if (['list', 'steps', 'view', 'get', 'item', 'items'].includes(a.cmd)) return read(a, readBoardOrEmpty(path), io)
   const given = io.env.BOARD_LOCK_WAIT_MS
   const waitMs = given !== undefined && /^\d+$/.test(given) && Number.isSafeInteger(Number(given)) ? Number(given) : 5000
