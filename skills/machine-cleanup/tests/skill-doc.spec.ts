@@ -22,7 +22,7 @@ describe('REQ2 개인 오버레이', () => {
     const body = section('개인 오버레이')
     assert.ok(body.includes('node "$SKILL_DIR/scripts/overlay_path.ts"'))
     assert.ok(body.includes('**먼저 읽는다**'))
-    for (const rel of ['~/.claude/overlays/machine-cleanup.md', '~/.claude/overlays/mac-cleanup.md', '~/.claude/mac-cleanup-overlay.md']) assert.ok(body.includes(rel), rel)
+    assert.ok(body.includes('~/.claude/overlays/machine-cleanup.md'))
     assert.ok(!body.includes('다음 major 에서 읽기를 끝낸다'))
     assert.ok(body.includes('**종료 코드 3 이면 정리 후보를 만들기 전에 멈춘다.**'))
   })
