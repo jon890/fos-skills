@@ -30,6 +30,22 @@ gh 응답 캐시와 호출 예산의 기본값은 [`skills/orch/references/gh-ca
 | 타입 검사 범위 | 루트 `tsconfig.json` 은 `skills/orch/scripts` 를 보고 `skills/orch/tests` 는 보지 않는다 | `tsconfig.json` 의 `include` |
 | 가짜 gh 를 쓰는 테스트 | `skills/orch/tests` 에서 가짜 gh(`FAKE_GH`, `GH=`, `claims-fake-gh.ts`)를 쓰는 파일이 77개다 | `git grep -l "FAKE_GH\|claims-fake-gh\|GH: \|GH="` |
 
+## 구현 뒤 달라진 곳
+
+구현 PR 넷(#1116, #1119, #1136, #1145)이 머지된 `main` 2ab09c723 을 이 문서와 대조한 결과다. 문서의 나머지는 설계 시점의 경로와 이름을 그대로 둔다.
+
+| 항목 | 이 설계의 글 | 지금 코드 | 까닭 |
+| --- | --- | --- | --- |
+| 파일 경로 | `lib/gh.ts`, `lib/merge-readiness.ts` 처럼 `lib/` 바로 아래. 테스트는 `skills/orch/tests/*.spec.ts` | `lib/github/gh.ts`, `lib/pr/merge-readiness.ts` 처럼 목적별 하위 폴더. 테스트는 확인하는 스크립트 옆 | 설계 뒤에 #1130 과 #1132 가 폴더를 나눴다. 기능 변경이 아니다. 문서의 옛 경로는 이 두 PR 의 이동표로 읽는다 |
+| `gh()` 의 자리 | 몸통은 `lib/github/gh-call.ts`, `lib/gh.ts` 가 다시 내보낸다 | 같다. 다시 내보내는 파일이 `lib/github/gh.ts` 다 | 폴더 이동만 다르다 |
+| 메모리 모델 | `lib/github/memory.ts`(DECISION5) | `skills/orch/tests/fixtures/github-memory-model.ts` | PR3 가 테스트 폴더로 옮겼다. 이유는 커밋에 적히지 않았다. 아래 "타입 검사 밖" 을 본다 |
+| 포트 타입 | 위 코드 블록의 `Repos`, `Pulls`, `Checks`, `Issues` | `lib/github/types.ts` 의 `GitHub` 인터페이스. 메서드 이름과 인자는 PR 마다 달라졌다 | 이 문서가 "이름은 plan 이 바꿀 수 있다" 고 미리 정했다 |
+| 포트 밖 직접 호출 | `lib/github/outside.ts` 의 `withOutside` | 같다. 허용 목록은 `skills/orch/tests/structure/github-port-static.spec.ts` 의 `ALLOWED` 가 갖는다 | 허용 목록의 경로가 폴더 이동을 따라갔다 |
+
+**타입 검사 밖.** 루트 `tsconfig.json` 의 `include` 는 `skills/orch/scripts` 와 `hooks` 만 보고 `skills/orch/tests` 는 보지 않는다. 메모리 모델이 테스트 폴더로 가면서 DECISION5 의 근거(포트가 바뀌었을 때 메모리 모델이 어긋난 것을 CI 의 tsc 가 잡는다)가 지켜지지 않는다.
+2026-12-14 에 이 파일만 tsc 대상에 넣어 돌렸을 때 오류는 0 이었다. 지금 어긋난 곳은 없고, 앞으로의 어긋남은 계약 테스트가 덮는 메서드와 시나리오에서만 잡힌다.
+대응(tsc 대상에 넣거나 파일을 `scripts` 로 되돌리기)은 코드 변경이라 이 문서에서 정하지 않는다.
+
 ## 책임과 경계
 
 ```mermaid
@@ -241,7 +257,7 @@ orch 밖 두 곳은 이 표에 없다. review-fix 스킬의 `review_threads.ts` 
 | DECISION2 | 포트를 고르는 방법 | `AsyncLocalStorage` 의 `withGitHub` 와 `github()`. 밖이면 gh 구현 | 작성자 | 호출부가 머지 큐 단계, 루프 단계처럼 깊어 인자로 넘기면 수십 개 함수의 꼴이 바뀐다. 같은 일을 하는 `withRun`, `withGhRetryableErrors` 가 이미 같은 방식이다 |
 | DECISION3 | 메서드의 크기 | 메서드 하나는 옮기기 전 호출부 한 곳의 gh 호출과 같다. 인자, `--jq`, 옵션도 그대로 만든다 | 작성자 | 스펙 DECISION9 의 호출 수와 한도 소모, 캐시 열쇠와 열린 PR 묶기가 인자 꼴에 기댄다. 인자를 하나로 합치는 정리는 이 기능 뒤의 일이다 |
 | DECISION4 | 실패의 꼴 | 종류, 종료 코드, stderr, 명령줄을 가진 값. 옛 오류 글은 호출부가 이 값으로 만든다. 메모리 모델의 명령줄도 `ghArgv` 로 만든다 | 작성자 | 스펙 DECISION8 이 실패 글까지 같게 하라고 했다. 두 구현의 실패 값이 같아야 계약 테스트가 실패 갈래까지 본다 |
-| DECISION5 | 메모리 모델의 자리 | `skills/orch/scripts/lib/github/memory.ts`. 운영 코드의 import 는 정적 테스트가 막는다 | 작성자 | `skills/orch/tests` 는 타입 검사 밖이라 포트가 바뀌었을 때 메모리 모델이 어긋나도 CI 가 모른다. `modules/testkit` 은 `modules` 가 `skills` 에 기대게 된다 |
+| DECISION5 | 메모리 모델의 자리 | `skills/orch/scripts/lib/github/memory.ts`. 운영 코드의 import 는 정적 테스트가 막는다(구현에서 `skills/orch/tests/fixtures/github-memory-model.ts` 로 옮겼다. "구현 뒤 달라진 곳" 절) | 작성자 | `skills/orch/tests` 는 타입 검사 밖이라 포트가 바뀌었을 때 메모리 모델이 어긋나도 CI 가 모른다. `modules/testkit` 은 `modules` 가 `skills` 에 기대게 된다 |
 | DECISION6 | 메모리 모델이 흉내 내는 운영 처리 | 연결 실패, API 한도, 틱 건너뛰기는 `lib/gh.ts` 와 `lib/gh-tick.ts` 의 같은 함수로 낸다. 응답 캐시는 흉내 내지 않는다 | 작성자 | 머지 전 검사의 한도 대기와 루프의 건너뛰기는 판단 결과를 바꿔 메모리 모델 테스트에서 봐야 한다. 캐시는 호출 수만 바꾸므로 `(args, opts)` 대조가 맡는다 |
 | DECISION7 | 리뷰 스레드 수 | gh 구현이 `--threads-cmd` 나 review-fix 의 명령을 지금처럼 비동기로 띄운다 | 작성자 | review-fix 의 명령은 사람도 쓰는 CLI 이고 다른 스킬이다. 같은 질의를 포트에 다시 쓰면 두 벌이 된다 |
 | DECISION8 | 자식 프로세스의 테스트 | 운영은 지금처럼 프로세스로 띄운다. 테스트는 띄우는 길(`run`, `runAsync`, `runInherit`, 직접 `spawn`)마다 바꿔 넣을 자리에서 그 `main` 을 같은 `withGitHub` 안에서 부른다. 떼어 낸 프로세스는 띄운 사실만 본다 | 작성자 | 메모리 모델은 프로세스를 넘지 못한다. 운영의 프로세스 경계를 바꾸면 스펙 REQ3 의 출력과 시간 제한 동작이 흔들린다 |
