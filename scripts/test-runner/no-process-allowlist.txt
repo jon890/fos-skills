@@ -230,7 +230,6 @@ skills/orch/scripts/loop/orch-loop-process-stop.spec.ts
 skills/orch/scripts/loop/orch-loop-process.spec.ts
 skills/orch/scripts/loop/orch-loop-refresh.spec.ts
 skills/orch/scripts/loop/orch-loop-run.spec.ts
-skills/orch/scripts/loop/orch-loop-self-update.spec.ts
 skills/orch/scripts/loop/orch-loop-stall.spec.ts
 skills/orch/scripts/loop/orch-loop-step-ready.spec.ts
 skills/orch/scripts/loop/orch-loop.spec.ts
