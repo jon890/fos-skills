@@ -1,2 +1,0 @@
-- `scripts/v8-coverage.ts` 를 더한다. `NODE_V8_COVERAGE` 기록을 자식 프로세스까지 줄 단위로 합쳐 영역별 줄 커버리지와 얕은 파일 목록을 내고, 임시 폴더로 복사해 돌린 스크립트는 저장소 파일로 맞춘다.
-- `scripts/ci-runs.ts` 를 더한다. CI 실행 여러 개의 전체 시간, 가장 긴 시작 대기, runner 사용 합, job 별 시간을 표로 낸다. 갈래를 나눌 때 runner 사용 합을 함께 보는 기준을 `tools.md` 에 적는다.
