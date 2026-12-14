@@ -2375,6 +2375,104 @@
    }
   },
   {
+   "write": "m/dir/a.txt",
+   "text": "a\n"
+  },
+  {
+   "write": "m/dir/sub/b.txt",
+   "text": "b\n"
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "폴더 파일",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "dir"
+   ],
+   "note": "폴더 파일 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "ls-tree",
+    "-r",
+    "--name-only",
+    "side"
+   ],
+   "note": "커밋의 모든 파일 이름",
+   "expect": {
+    "code": 0,
+    "stdout": "dir/a.txt\ndir/sub/b.txt\nkeep.txt\nsame.txt\n"
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "ls-tree",
+    "-r",
+    "--name-only",
+    "side",
+    "--",
+    "dir"
+   ],
+   "note": "폴더 아래 파일 이름",
+   "expect": {
+    "code": 0,
+    "stdout": "dir/a.txt\ndir/sub/b.txt\n"
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "ls-tree",
+    "-r",
+    "--name-only",
+    "side",
+    "--",
+    "none"
+   ],
+   "note": "없는 폴더 아래 파일 이름",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "m",
+   "git": [
+    "ls-tree",
+    "-r",
+    "--name-only",
+    "nope",
+    "--",
+    "dir"
+   ],
+   "note": "모르는 커밋의 파일 이름",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: Not a valid object name nope\n"
+   }
+  },
+  {
    "cwd": "m",
    "git": [
     "diff",
@@ -2386,7 +2484,7 @@
    "note": "두 커밋 사이에 바뀐 이름",
    "expect": {
     "code": 0,
-    "stdout": "same.txt\n"
+    "stdout": "dir/a.txt\ndir/sub/b.txt\nsame.txt\n"
    }
   },
   {
@@ -2402,7 +2500,7 @@
    "note": "두 커밋 사이에 바뀐 이름(NUL)",
    "expect": {
     "code": 0,
-    "stdout": "same.txt\u0000"
+    "stdout": "dir/a.txt\u0000dir/sub/b.txt\u0000same.txt\u0000"
    }
   },
   {
