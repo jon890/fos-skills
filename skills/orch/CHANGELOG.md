@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.112.2 (2026-12-14)
+
+- 정리 도구(cleanup sweep)가 삭제 명령(remove-worktree.ts)과 저장소 핸들러를 부르는 자리에 테스트가 같은 프로세스의 함수를 끼울 자리를 열었다. 운영은 지금처럼 자식으로 띄우고 동작과 출력은 그대로다
+- 정리 도구가 실행 안에서만 기억하는 값(반납한 dispatch, PR 조회 묶음)을 실행이 시작될 때 비운다. 운영은 실행마다 새 프로세스라 동작이 같다
+
 ## 0.112.1 (2026-12-14)
 
 - worker worktree, worker resume, worker adopt, worker continue, request 명령과 압축 뒤 복원 훅을 테스트가 함수로 부를 수 있게 main 과 훅 출력 함수를 내보내고 직접 실행할 때만 스스로 돈다. 동작과 출력은 그대로다
