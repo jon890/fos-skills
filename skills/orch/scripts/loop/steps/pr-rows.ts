@@ -1,26 +1,26 @@
 // PR 줄의 자동 상태 갱신. CI 감시 뒤에 돈다. 계약은 docs/features/board-feature-pr-rows/design.md 의 「상태와 문구」 가 소유한다.
-//   - 보드의 PR 줄에 걸린 열린 PR 마다 머지 전 검사(lib/merge-readiness.ts)의 가벼운 범위로 CI, 스레드, 리뷰 판정을 받는다.
+//   - 보드의 PR 줄에 걸린 열린 PR 마다 머지 전 검사(lib/pr/merge-readiness.ts)의 가벼운 범위로 CI, 스레드, 리뷰 판정을 받는다.
 //     체크는 이 틱이 이미 읽은 롤업과 CI 감시가 읽은 필수 체크 이름을 쓴다. CI 감시가 판정하지 못한 PR 은 조회 실패로 본다
 //   - 결정 대기는 질문 확인이 읽은 미답변 결정 질문(state.pending)의 dispatch 로 본다. 질문을 읽지 못한 틱에는 고치지 않는다
-//   - 달라진 줄만 보드 명령 `pr-row-sync` 로 쓴다(lib/pr-row-sync.ts)
+//   - 달라진 줄만 보드 명령 `pr-row-sync` 로 쓴다(lib/board/pr-row-sync.ts)
 import { existsSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hasPrRows } from '../../../../../modules/work-board/pr-rows.ts'
 import { openState, type OpenFact } from '../../core/pr-row-facts.ts'
-import { readBoard } from '../../lib/board.ts'
-import { boardPath, writeBoard } from '../../lib/board-file.ts'
-import { context as questionContext } from '../../lib/completion.ts'
-import { isUserDecision } from '../../lib/decisions.ts'
-import { currentChecks } from '../../lib/gh.ts'
+import { readBoard } from '../../lib/board/board.ts'
+import { boardPath, writeBoard } from '../../lib/board/board-file.ts'
+import { context as questionContext } from '../../lib/spec/completion.ts'
+import { isUserDecision } from '../../lib/coordinator/decisions.ts'
+import { currentChecks } from '../../lib/github/gh.ts'
 import { github } from '../../lib/github/port.ts'
 import { mainCheckout } from '../../lib/git.ts'
-import { checkReadiness, defaultThreadsCmd, type PrTarget } from '../../lib/merge-readiness.ts'
-import { rowFacts } from '../../lib/pr-row-sync.ts'
+import { checkReadiness, defaultThreadsCmd, type PrTarget } from '../../lib/pr/merge-readiness.ts'
+import { rowFacts } from '../../lib/board/pr-row-sync.ts'
 import { run } from '../../lib/proc.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
-import { ghTickOffline } from '../../lib/gh-tick.ts'
+import { ghTickOffline } from '../../lib/github/gh-tick.ts'
 import { log, oneLine } from './shared.ts'
 
 const LOOP_DIR = dirname(dirname(fileURLToPath(import.meta.url)))

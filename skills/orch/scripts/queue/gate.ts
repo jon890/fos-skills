@@ -9,7 +9,7 @@
 //   3. base 와 충돌하지 않는다(mergeable 이 MERGEABLE)
 //   4. queue.auto_review 에 trusted_bots 나 review_checks 가 있으면 지금 HEAD 의 봇 영수증이나 리뷰 체크 success 가 있다(core/auto-merge.ts 의 judgeReview)
 //      둘 다 없으면 리뷰 영수증 검사를 건너뛴다고 stderr 로 알린다. 통과 여부에는 영향이 없다.
-//      그때 이 PR 에 리뷰한 봇과 코디네이터가 넣을 설정 명령도 함께 낸다(lib/review-request.ts 의 autoReviewHintLines).
+//      그때 이 PR 에 리뷰한 봇과 코디네이터가 넣을 설정 명령도 함께 낸다(lib/review/review-request.ts 의 autoReviewHintLines).
 //      봇 리뷰 요청을 건너뛰면 `REVIEW-REQUEST-SKIP #<PR> <까닭>` 을 까닭이 바뀔 때만 한 줄 낸다(steps/review.ts).
 //      리뷰 체크(review_checks 의 체크, 설정이 없으면 이름에 review 가 든 체크)가 리뷰 계정의 사용 한도로 실패했으면
 //      (그 실행의 요약이나 job 로그에 core/merge-readiness.ts 의 REVIEW_QUOTA_PHRASES 문구가 있다)
@@ -40,13 +40,13 @@
 //   걸린 이유가 모두 리뷰 조건(kind review)이고 그 가운데 하나라도 아래면 기다린다. 다른 이유가 함께 있으면 바로 GATE-FAIL 이다.
 //     - 지금 HEAD 의 봇 영수증도 리뷰 체크 success 도 없다(봇이 아직 리뷰를 시작하지 않았을 수 있다)
 //     - 믿는 봇이 지금 HEAD 를 리뷰하는 중이다. 요약 댓글의 codex-review-state 가 그 HEAD 를 진행 중으로 적었거나, 대기 중인 리뷰가 있거나,
-//       봇이 PR 본문에 👀 를 달았고 그 HEAD 의 영수증도 끝난 리뷰 상태도 없다(lib/review-bot.ts 의 botReviewInProgress)
+//       봇이 PR 본문에 👀 를 달았고 그 HEAD 의 영수증도 끝난 리뷰 상태도 없다(lib/review/review-bot.ts 의 botReviewInProgress)
 //     - 막는 지적이 모두 PR 커밋 순서로 지금 HEAD 보다 앞 커밋에 묶였고, 지적을 남긴 봇의 HEAD 영수증이 아직 없다.
-//       지적을 고친 커밋을 push 한 직후라 봇이 재리뷰를 시작하지 않았을 수 있다(lib/review-bot.ts 의 botRereviewAwaited).
+//       지적을 고친 커밋을 push 한 직후라 봇이 재리뷰를 시작하지 않았을 수 있다(lib/review/review-bot.ts 의 botRereviewAwaited).
 //       커밋 순서로만 보고, HEAD 에 묶이거나 커밋·순서를 모르는 막는 지적이 있으면 기다리지 않는다
 //     - 지금 HEAD 에 요청한 믿는 봇의 리뷰 결과가 아직 없다.
 //   P1·P2 판정은 바꾸지 않는다. 리뷰가 끝나 지금 HEAD 에 P1 지적이 남았거나 P2 스레드가 미해결이면 GATE-FAIL 이다.
-//   P2 만 고친 커밋과 첫 리뷰 한 번으로 끝내는 PR(lib/review-once.ts)은 재리뷰를 기다리지도 요청하지도 않는다.
+//   P2 만 고친 커밋과 첫 리뷰 한 번으로 끝내는 PR(lib/review/review-once.ts)은 재리뷰를 기다리지도 요청하지도 않는다.
 //   고친 커밋의 재리뷰는 대기 전에 요청한다. 그 밖의 봇 리뷰는 queue.auto_review.gate_request_after_sec(기본 600초)까지 시작 표시가 없으면 요청한다.
 //   같은 HEAD 에는 request_comment 를 한 번만 단다.
 //   영수증이 가리키는 서로 다른 커밋이 max_rounds(기본 2, 첫 리뷰 포함)에 닿으면 재요청하지 않고 REVIEW-CAP 을 남긴다.
@@ -57,7 +57,7 @@
 //   기다리는 동안 1분마다 `REVIEW-WAIT <PR> <분>분째 봇 리뷰를 기다린다(<이유>)` 를 낸다
 // 리뷰 워크플로 대기(--wait):
 //   queue.auto_review.review_workflows 가 있으면 체크와 봇 리뷰를 보기 전에 그 워크플로의 이 PR 실행이 끝나기를 기다린다
-//   (같은 PR 의 실행은 lib/review-runs.ts 머리 주석). 리뷰 체크만 두고 믿는 봇이 없는 저장소에서 `/review` 로 다시 돌린 리뷰가
+//   (같은 PR 의 실행은 lib/review/review-runs.ts 머리 주석). 리뷰 체크만 두고 믿는 봇이 없는 저장소에서 `/review` 로 다시 돌린 리뷰가
 //   커밋 상태를 pending 으로 바꾸기 전에 옛 error 를 보고 GATE-FAIL 로 끝나지 않게 하려는 것이다.
 //   대기 한도는 --review-timeout 이고 봇 리뷰 대기와 같은 시간을 나눠 쓴다. 한도 안에 끝나지 않으면 GATE-PENDING 이다.
 //   기다리는 동안 1분마다 `REVIEW-WAIT <PR> <분>분째 리뷰 워크플로를 기다린다(<워크플로> 실행 <id>)` 를 낸다.
@@ -92,18 +92,18 @@ import { fileURLToPath } from 'node:url'
 import { autoMergeConfig } from '../core/auto-merge.ts'
 import { allowNoChecksOf } from '../core/queue-settings.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
-import { GhOffline, GhRateLimit, rateLimitReset, withGhRetryableErrors } from '../lib/gh.ts'
+import { GhOffline, GhRateLimit, rateLimitReset, withGhRetryableErrors } from '../lib/github/gh.ts'
 import { repoArgProblem } from '../lib/git.ts'
 import { withOwnerLock } from '../lib/owner-lock.ts'
 import { makeParent, pathOf } from '../lib/paths.ts'
 import type { run } from '../lib/proc.ts'
 import { RunDeadline, withRun, withRunDeadline } from '../lib/proc.ts'
-import { queuePollSeconds } from '../lib/gh-budget.ts'
-import { queueDefaults } from '../lib/queue-defaults.ts'
+import { queuePollSeconds } from '../lib/github/gh-budget.ts'
+import { queueDefaults } from '../lib/queue/queue-defaults.ts'
 import { QUEUE_VALUE_OPTIONS } from '../core/queue-options.ts'
-import { autoReviewHint } from '../lib/review-request.ts'
-import { activeReviewRuns } from '../lib/review-runs.ts'
-import { recordGateWait } from '../lib/gate-activity.ts'
+import { autoReviewHint } from '../lib/review/review-request.ts'
+import { activeReviewRuns } from '../lib/review/review-runs.ts'
+import { recordGateWait } from '../lib/queue/gate-activity.ts'
 import type { ReviewWaitResult } from './steps/review.ts'
 import { DEFAULT_MAX_WAIT, waitReview } from './steps/review.ts'
 import { WAIT_NOTE_SEC, waitChecks } from './steps/checks.ts'
@@ -391,7 +391,7 @@ async function mainImpl(argv: string[]): Promise<number> {
     const scale = process.env.MERGE_QUEUE_SLEEP_SCALE ?? '1'
     stepContext.sleepScale = Number(scale)
     if (!scale.trim() || !Number.isFinite(stepContext.sleepScale) || stepContext.sleepScale < 0) throw new Usage(`MERGE_QUEUE_SLEEP_SCALE 는 0 이상의 수다: ${scale}`)
-    // 명령줄에 없는 옵션은 머지 큐와 같은 길로 설정 파일의 queue 절에서 채운다(lib/queue-defaults.ts). 명령줄이 우선한다
+    // 명령줄에 없는 옵션은 머지 큐와 같은 길로 설정 파일의 queue 절에서 채운다(lib/queue/queue-defaults.ts). 명령줄이 우선한다
     const repoAt = args.indexOf('--repo')
     const repoArg = repoAt >= 0 && repoAt + 1 < args.length ? args[repoAt + 1] : '.'
     const repoPre = repoArgProblem(repoArg)

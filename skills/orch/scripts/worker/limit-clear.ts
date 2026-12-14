@@ -3,7 +3,7 @@
 // 짧은 출력: LIMIT-CLEARED <제공자>. 종료 코드: 0 성공, 1 저장 오류, 2 사용법 오류.
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { clearLimitCheck } from '../lib/worker-limited.ts'
+import { clearLimitCheck } from '../lib/worker/worker-limited.ts'
 
 export function main(args: string[]): number {
   try {

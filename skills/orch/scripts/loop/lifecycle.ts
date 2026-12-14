@@ -3,7 +3,7 @@
 // 틱 자식이 끝날 때마다(--once 가 아니면) 플러그인 자동 갱신(plugin-auto-update.ts)과 하루 한 번의 모델 감지(model-watch.ts)를 부른다. 둘의 실패는 loop.log 에만 남는다.
 //
 // 한 저장소에 하나: --foreground 는 시작할 때 state/loop.lock 을 wx 로 만들어 자기 pid 를 적고, 끝날 때 자기 pid 가 든 잠금만 지운다.
-//     죽은 pid 의 잠금은 lib/events.ts 의 reclaim 으로 회수한다. pid 가 살아 있어도 루프 프로세스(lib/loop.ts 의 isLoopProcess)가
+//     죽은 pid 의 잠금은 lib/coordinator/events.ts 의 reclaim 으로 회수한다. pid 가 살아 있어도 루프 프로세스(lib/coordinator/loop.ts 의 isLoopProcess)가
 //     아니면 죽은 잠금으로 보고 회수한다. 죽은 루프의 pid 를 다른 프로세스가 다시 받았을 수 있다.
 //     pid 가 살아 있는데 ps 로 판정할 수 없으면(isLoopProcess 가 null) 루프가 쥔 것으로 보고 회수하지 않는다. 잘못 회수하면 루프가 둘이 된다.
 //     살아 있는 루프가 쥐고 있으면 LOOP-RUNNING 과 4 다.
@@ -21,7 +21,7 @@
 //     읽지 못하면 적지 않는다. 묶이지 않은 루프는 여러 Run 을 조회할 수 있어 합류를 받는다.
 //     루프를 띄운 터미널은 terminal_handle 에 적는다. 그 Run 에 묶인 다른 터미널이 --start 하면 이 값을 대조해 바뀐 명의로 다시 띄운다.
 //
-// Run(ADR-012 가 들였고 지금 Run 규칙은 ADR-035): 루프는 lib/loop.ts 의 「Run 등록」 이 정한 Run 들을 맡는다. 앞이 주 Run 이다.
+// Run(ADR-012 가 들였고 지금 Run 규칙은 ADR-035): 루프는 lib/coordinator/loop.ts 의 「Run 등록」 이 정한 Run 들을 맡는다. 앞이 주 Run 이다.
 //     부모는 틱마다 등록을 읽어 loop.json 의 runs(목록)와 run(주 Run)에 적는다. 등록된 Run 이 있던 루프는 마지막 Run 이 빠지면
 //     다음 틱 전에 LOOP-EMPTY 줄을 내고 0 으로 끝난다. 처음부터 등록이 없던 루프(Run 없이 띄웠다)는 --stop 까지 돈다.
 //     --foreground 는 시작할 때 다른 Run 의 등록 가운데 registered_at 이 앞 loop.json 의 alive_at(앞 루프가 마지막으로 살아 있던 때)
@@ -41,7 +41,7 @@
 //     따로 띄운다. 느린 틱은 앞 느린 틱이 끝났고 그 시작에서 slow_sec 이 지난 뒤, 빠른 틱을 띄우기 직전에 띄우고 기다리지 않는다.
 //     느린 틱끼리는 겹치지 않는다. 끝나면 결과 줄의 errors 만 합쳐 loop.json 에 쓰고, 0 이 아니거나 결과 줄이 없으면 errors 의 slow-tick 에
 //     이유를 두고 바뀐 이유일 때만 WATCH-ERROR slow-tick 을 보낸다. 루프가 끝나거나 넘겨줄 때는 도는 느린 틱이 끝나기를 기다린다.
-//     느린 틱은 lib/loop.ts 의 slowTickLimitMs(3 × slow_sec, 적어도 30분. ORCH_SLOW_TICK_LIMIT_SEC 로 바꾼다)를 넘기면 그룹째 끊는다. 걸린 정리 명령 때문에
+//     느린 틱은 lib/coordinator/loop.ts 의 slowTickLimitMs(3 × slow_sec, 적어도 30분. ORCH_SLOW_TICK_LIMIT_SEC 로 바꾼다)를 넘기면 그룹째 끊는다. 걸린 정리 명령 때문에
 //     정리와 보드 동기화가 알림 없이 영영 돌지 않거나, 넘겨주기가 그 끝을 끝없이 기다리지 않게 한다. 끊긴 것도 위와 같이 WATCH-ERROR slow-tick 이다.
 //     틱을 자식 프로세스로 떼어 낸 것은 lib 의 조회(질문 조회, gh)가 동기라, 같은 프로세스에서 돌면 그동안 생존 타이머가 돌지 못해서다.
 //     틱 자식은 자기 프로세스 그룹으로 띄운다(lib/proc.ts runAsync 의 group). 부모가 신호를 받으면 그 그룹 전체에 TERM 을 보내고,
@@ -58,7 +58,7 @@
 //
 //     실패 이유에는 출력의 원인 줄을 더하고, 숫자 묶음을 제외한 같은 원인이 연속 세 번째 틱이면 바로 한 번 알린다.
 //
-// 메인(ADR-035): --start 는 명의 확인 뒤, --run 이 아직 등록되지 않았으면 lib/main-coordinator.ts 의 findMain 으로 메인을 판정한다.
+// 메인(ADR-035): --start 는 명의 확인 뒤, --run 이 아직 등록되지 않았으면 lib/coordinator/main-coordinator.ts 의 findMain 으로 메인을 판정한다.
 //     메인이 다른 Run 이면 등록하지 않고 MAIN-EXISTS 와 6, --take-over 만 있으면 TAKEOVER-CONFIRM 과 6 이다.
 //     메인이 없거나(등록이 있었는데 살아 있는 Run 이 없다) --take-over --confirmed 면 takeover.ts 가 넘겨받는다. 판정하지 못하면 MAIN-UNKNOWN 과 1.
 //     이미 등록된 Run 과 등록이 없던 루프는 지금 흐름이다.
@@ -93,12 +93,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { isObject } from '../core/json.ts'
 import { bundleVersion, currentBundle, ownBundle } from '../lib/bundle.ts'
 import { envMs } from '../lib/env.ts'
-import { notifyAddress } from '../lib/address-notice.ts'
-import { issueClosed } from '../lib/distribute.ts'
-import { reclaim } from '../lib/events.ts'
-import { DEFAULT_ALIVE_SEC, slowTickLimitMs, isLoopProcess, isRegistered, lockFile, loopStatus, readLoop, registeredRuns, registerRun, unregisterRun, writeLoop } from '../lib/loop.ts'
-import type { LoopState } from '../lib/loop.ts'
-import { markStreakSent, watchStreak } from '../lib/notice-digest.ts'
+import { notifyAddress } from '../lib/distribution/address-notice.ts'
+import { issueClosed } from '../lib/distribution/distribute.ts'
+import { reclaim } from '../lib/coordinator/events.ts'
+import { DEFAULT_ALIVE_SEC, slowTickLimitMs, isLoopProcess, isRegistered, lockFile, loopStatus, readLoop, registeredRuns, registerRun, unregisterRun, writeLoop } from '../lib/coordinator/loop.ts'
+import type { LoopState } from '../lib/coordinator/loop.ts'
+import { markStreakSent, watchStreak } from '../lib/coordinator/notice-digest.ts'
 import { orcaJson } from '../lib/orca.ts'
 import { short } from '../lib/output.ts'
 import { makeParent, pathOf } from '../lib/paths.ts'
@@ -106,13 +106,13 @@ import { refreshInChild } from '../lib/config-reference-stamp.ts'
 import { NO_LIMIT_MS, runAsync, scriptCommand, signalCode, STOP_GRACE_MS, stopChildren, stopping } from '../lib/proc.ts'
 import type { RunOptions, RunResult } from '../lib/proc.ts'
 import { alive } from '../lib/process.ts'
-import { sendNotice } from '../lib/run-notice.ts'
-import { waiterPids } from '../lib/waiters.ts'
+import { sendNotice } from '../lib/coordinator/run-notice.ts'
+import { waiterPids } from '../lib/coordinator/waiters.ts'
 import { orchWord } from '../lib/commands.ts'
-import { findMain, otherLoopRepo } from '../lib/main-coordinator.ts'
-import { callerRun, readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand, runRebindTarget } from '../lib/main-guard.ts'
+import { findMain, otherLoopRepo } from '../lib/coordinator/main-coordinator.ts'
+import { callerRun, readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand, runRebindTarget } from '../lib/coordinator/main-guard.ts'
 import { shQuote } from '../lib/py.ts'
-import { createSteps, ownerNotice } from '../lib/run-guidance.ts'
+import { createSteps, ownerNotice } from '../lib/coordinator/run-guidance.ts'
 import { announce, coordinatorActivity, moveWorkers, notifyMoved, pendingRuns, settlePending, writePending } from './takeover.ts'
 import { busyReason, decide, HANDOVER_ENV, handOver, heirEntry, newSelfUpdate, observe, pendingHeir, releaseHandoverStderr } from './self-update.ts'
 import { watchModels } from './model-watch.ts'
@@ -122,7 +122,7 @@ import { loadConfig } from '../lib/config.ts'
 import type { Context, TickResult } from './steps/context.ts'
 import { dropStaleErrors } from './steps/errors.ts'
 import { ciEntries, iso, lines, log, oneLine, setLogFile, stallEntries } from './steps/shared.ts'
-import { worktreeSshAgentLines } from '../lib/ssh-agent.ts'
+import { worktreeSshAgentLines } from '../lib/launch/ssh-agent.ts'
 
 function startWaitMs(): number { return envMs('ORCH_LOOP_START_WAIT_SEC', 30) }
 
@@ -144,7 +144,7 @@ export function pluginUpdateNoticeSuffix(report: UpdateReport | null, targetVers
   return report?.version === targetVersion && report.results.length ? '\n' + updateSummary(report) : ''
 }
 
-// wx 로 만든 직후 pid 를 쓰기 전의 빈 잠금을 깨진 잠금으로 회수하지 않게, 이 시간 안의 빈 파일은 쥔 것으로 본다(lib/events.ts 와 같다)
+// wx 로 만든 직후 pid 를 쓰기 전의 빈 잠금을 깨진 잠금으로 회수하지 않게, 이 시간 안의 빈 파일은 쥔 것으로 본다(lib/coordinator/events.ts 와 같다)
 const EMPTY_LOCK_GRACE_MS = 2_000
 
 // 부모가 틱 자식 그룹에 TERM 을 보낸 뒤 KILL 까지 기다리는 시간. 틱 자식의 STOP_GRACE_MS 보다 길다(머리 주석의 「틱 자식」)
@@ -310,7 +310,7 @@ async function joinLoop(ctx: Context, found: { pid: number; run: string }, raced
   return 4
 }
 
-// Run 없이 뜬 루프는 성공처럼 보이지만 요청과 질문의 답을 받을 곳이 없다. 짧은 출력에도 남게 판정 줄로 다음 명령을 낸다(lib/run-guidance.ts)
+// Run 없이 뜬 루프는 성공처럼 보이지만 요청과 질문의 답을 받을 곳이 없다. 짧은 출력에도 남게 판정 줄로 다음 명령을 낸다(lib/coordinator/run-guidance.ts)
 function noRunWarning(repo: string): void {
   log(`LOOP-NO-RUN 이 루프에는 Run 이 없어 요청과 질문의 답을 받지 못한다. 받으려면: ${createSteps(repo)}`)
 }
@@ -704,7 +704,7 @@ async function launch(ctx: Context, entrypoint: string, renew = true, rejoin = f
   return 1
 }
 
-// 루프를 띄운 코디네이터 터미널을 진행 중인 기능이 걸린 상대 인스턴스에 알린다(lib/address-notice.ts). 같은 상대에게 같은 터미널로는 다시 보내지 않는다.
+// 루프를 띄운 코디네이터 터미널을 진행 중인 기능이 걸린 상대 인스턴스에 알린다(lib/distribution/address-notice.ts). 같은 상대에게 같은 터미널로는 다시 보내지 않는다.
 // 사람 없는 인스턴스에서는 다시 떴다는 알림이다. 실패해도 루프 시작은 성공이고, 보내지 못한 상대는 분배 단계가 틱마다 다시 보낸다
 function announceAddress(repo: string): void {
   try {

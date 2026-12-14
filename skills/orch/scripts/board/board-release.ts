@@ -1,4 +1,4 @@
-// 릴리스에 든 PR 의 보드 항목에서 [release] 단계를 끝낸다(lib/milestones.ts, ADR-018).
+// 릴리스에 든 PR 의 보드 항목에서 [release] 단계를 끝낸다(lib/board/milestones.ts, ADR-018).
 //
 // 코어는 릴리스가 무엇인지 정하지 않는다. 언제 이 명령을 부를지는 저장소가 정한다(오버레이의 절차나 after-deploy 같은 이벤트 핸들러).
 //
@@ -19,27 +19,27 @@
 // 대상 항목: done 이 아니고, stages 칸에 release 가 있고, 그 단계가 끝나지 않은 항목이다.
 //     --release 로 찾을 때는 pr 칸의 PR 만 본다. 마일스톤 항목은 업무의 마지막 PR 을 pr 칸에 남긴다(board-sync.ts).
 //     pr 칸이 비었거나 그 PR 이 머지되지 않았으면 건너뛴다. 업무의 뒤 PR 이 아직 남은 항목이다
-// 끝내기: lib/board-ops.ts 의 mergedOps 를 마지막 PR 로 부른다. [release] 와 그 앞 사건 단계를 끝내고 남은 일 줄을 지우고,
+// 끝내기: lib/board/board-ops.ts 의 mergedOps 를 마지막 PR 로 부른다. [release] 와 그 앞 사건 단계를 끝내고 남은 일 줄을 지우고,
 //     done 지점(board.done_after, 기본 merge)에 닿았으면 그 번호까지의 남은 단계를 끝내고 done 으로 바꾼다
 // GH 환경 변수로 gh 실행 파일을 바꾼다.
 //
 // 짧은 출력(진입점의 orch board release, lib/output.ts): 항목마다 `BOARD <id> release PR <N>[ done]`(dry-run 은 would-release), 끝 줄 `BOARD-RELEASE <바뀐 항목 수>` 다.
 // 종료 코드: 0 반영했다(또는 --dry-run, 대상 없음), 1 보드나 gh 를 읽지 못했거나 보드 명령이 실패했다, 2 사용법 오류(설정 파일 오류 포함)
 
-import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { taggedBoardSteps, boardSteps, prNumbers, linesRev } from '../lib/board.ts'
-import { mergedOps, opArgs, rewriteFirst, sameLinesPlan } from '../lib/board-ops.ts'
+import { taggedBoardSteps, boardSteps, prNumbers, linesRev } from '../lib/board/board.ts'
+import { mergedOps, opArgs, rewriteFirst, sameLinesPlan } from '../lib/board/board-ops.ts'
 import type { BoardOp } from '../../../../modules/work-board/ops.ts'
 import { ConfigError } from '../lib/config.ts'
 import { git } from '../lib/git.ts'
 import { github, jsonResult } from '../lib/github/port.ts'
-import { boardSettings, eventKinds, stagesOf } from '../lib/milestones.ts'
-import { boardPath, writeBoard } from '../lib/board-file.ts'
+import { boardSettings, eventKinds, stagesOf } from '../lib/board/milestones.ts'
+import { boardPath, writeBoard } from '../lib/board/board-file.ts'
 import { parseEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
 import { emit, short } from '../lib/output.ts'
 

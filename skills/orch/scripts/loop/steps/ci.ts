@@ -1,23 +1,23 @@
 // CI 감시: 내 열린 PR 가운데 draft 가 아닌 것마다 필수 체크 상태를 정한다. 다른 사람의 PR 과 draft 는 보지 않는다.
-//     필수 체크 이름은 lib/gh.ts 의 requiredNames(queue.required, 없으면 base 의 저장소 규칙. 같은 base 의 규칙은 틱마다 한 번 읽는다),
+//     필수 체크 이름은 lib/github/gh.ts 의 requiredNames(queue.required, 없으면 base 의 저장소 규칙. 같은 base 의 규칙은 틱마다 한 번 읽는다),
 //     상태는 ciState다. 머지 큐의 기본 판정(--allow-fail 없음)과 같다. 필수가 아닌 체크의 실패도
 //     failed 이고, passed 는 실패가 없고 필수 체크가 모두 나타났고 롤업의 체크가 모두 끝난 때다. 필수 체크 목록이 비면 나타난 체크 전부로
 //     판정한다. 체크가 하나도 없으면 queue.allow_no_checks 가 켜져 있고 필수 이름도 비었을 때만 passed 다.
 //     루프는 --allow-fail 을 모른다. 머지 큐에 --allow-fail 을 주는 저장소에서는 루프가 실패로 알린 PR 도 큐는 머지할 수 있다.
 //     base 조회가 실패하거나 예외가 나면 기존 worker 전달로 돌아간다.
 //     같은 워크플로의 base 최신 실행도 실패하면 worker 에게 보내지 않고 CI-FAILED 에 `<base> 도 실패` 를 쓴다. 조회는 공유 캐시를 쓴다.
-//     항목의 required 는 필수 체크만으로 정한 상태(lib/gh.ts 의 requiredCiState)이고 state 와 다를 때만 둔다. 최신화가 쓰고 알림은 보지 않는다.
+//     항목의 required 는 필수 체크만으로 정한 상태(lib/github/gh.ts 의 requiredCiState)이고 state 와 다를 때만 둔다. 최신화가 쓰고 알림은 보지 않는다.
 //     상대 맥 담당 PR 의 실패는 알림을 건너뛴 상태로 저장한다. 같은 HEAD 를 인계받으면 첫 실패처럼 처리한다.
 //     그 밖에 loop.json 의 ci[<PR>] 와 HEAD 와 상태가 같으면 머지 보류에 따른 알림 변화만 본다.
 //     다르면 새 값을 결과의 ci 에 담고, passed 로 바뀌었으면 ci-passed 를,
-//     failed 로 바뀌었으면 그 PR 의 worker 에게 보내고 Run 에 Orca 메시지로 CI-FAILED 를 쓴 뒤 ci-failed 를 낸다(입력은 lib/events.ts 머리 주석의
+//     failed 로 바뀌었으면 그 PR 의 worker 에게 보내고 Run 에 Orca 메시지로 CI-FAILED 를 쓴 뒤 ci-failed 를 낸다(입력은 lib/coordinator/events.ts 머리 주석의
 //     「이벤트별 필드」). 같은 HEAD 에서 다시 돌린 체크가 통과로 바뀌면 ci-passed 를 낸다. 새 HEAD 는 새로 판정한다.
 //     처음 본 PR(이전 값이 없는 PR)은 지금 상태를 한 번 알린다. 루프를 처음 띄운 때 이미 실패해 있던 PR 도 알리려는 의도다.
 //     결과의 ci 는 이번 틱에 본 내 열린 PR 의 값이라 닫힌 PR 의 항목은 빠진다. draft 와 규칙을 읽지 못한 base 의 PR 처럼 이번 틱에
 //     판정하지 않은 PR 은 이전 값을 그대로 옮긴다. 지우면 다음 틱에 같은 HEAD 의 실패를 다시 알린다.
 //     규칙을 읽지 못한 base 는 errors.ci 로 `WATCH-ERROR ci: …` 를 쓴다(errors.ts 머리 주석의 「오류 줄 억제」).
 //     이번 틱에 판정한 PR 의 필수 체크 이름은 ciNames 로 넘긴다. 자동 머지는 이 기록(ci)이 아니라 그 틱의 롤업과 이 이름으로 체크를 판단한다.
-//     worker 에게 보내기: 맡은 Run 에 Run id 가 있고, 그 PR 브랜치의 워크트리(lib/workers.ts 의 worktreePaths)에 살아 있는 dispatch
+//     worker 에게 보내기: 맡은 Run 에 Run id 가 있고, 그 PR 브랜치의 워크트리(lib/worker/workers.ts 의 worktreePaths)에 살아 있는 dispatch
 //     (shared.ts 머리 주석의 「worker 찾기」, LIVE_DISPATCH)가 있을 때만 send-to-worker --dispatch <id> --body <본문> --run <그 worker 의 Run> 으로 보낸다. 끝난 dispatch 에 후속 지시서로
 //     이어 쓰지 않는다. 그때는 CI-FAILED 로 코디네이터가 판단한다. CI-FAILED 의 text 는 `<실패한 체크 이름>: <worker 결과>` 이고 worker 결과는
 //     `보냈다 <dispatch>`, `깨우지 못했다(종료 코드 4)`, `보내지 못했다(종료 코드 <n>)`, `살아 있는 dispatch 없음`, `Run id 없음`,
@@ -26,32 +26,32 @@
 //     CI-FAILED 는 그 PR 의 worker 를 띄운 Run 에 쓴다. 리뷰 체크(queue.auto_review.review_checks)의 실패도 다른 체크처럼 worker 에게 보낸다.
 //     리뷰가 반영할 곳을 찾아 체크를 실패시킨 것이라 worker 가 고칠 일이다.
 //     리뷰 한도: 리뷰 체크(설정이 없으면 이름에 review 가 든 체크, core/merge-readiness.ts 의 reviewCheckName)가 리뷰 계정의 사용 한도로 실패했으면
-//     (lib/merge-readiness.ts 의 readReviewQuotaDetail, 머지 전 검사와 같은 판정) 고칠 실패가 아니라 worker 에게 보내지 않는다.
+//     (lib/pr/merge-readiness.ts 의 readReviewQuotaDetail, 머지 전 검사와 같은 판정) 고칠 실패가 아니라 worker 에게 보내지 않는다.
 //     그 체크만 실패했으면 worker 결과는 `리뷰 계정 한도로 실패했다(초기화 <시각>). 고칠 실패가 아니다` 이고 시각을 모르면 `초기화 시각 모름` 이다.
 //     다른 실패와 섞였으면 다른 실패만 worker 에게 보내고 CI-FAILED 의 text 끝에 `; 리뷰 계정 한도: <체크>(초기화 <시각>)` 를 붙인다.
-//     한도로만 실패한 알림은 알려진 리뷰 장애로 기록한다(lib/review-outage.ts). 같은 초기화 시각의 장애가 기록된 지 OUTAGE_SEC 안이면
+//     한도로만 실패한 알림은 알려진 리뷰 장애로 기록한다(lib/review/review-outage.ts). 같은 초기화 시각의 장애가 기록된 지 OUTAGE_SEC 안이면
 //     다른 PR 이나 새 HEAD 가 같은 한도로 실패해도 CI-FAILED 를 보내지 않고 loop.log 에 `CI-QUOTA` 만 남긴다. ci-failed 이벤트는 낸다.
 //     한도 실패만 있는 HEAD 는 항목에 quotaOnly 를 두고 같은 HEAD 라도 다음 틱에 다시 판정한다. 그 사이 다른 체크가 실패하면
 //     그 실패를 worker 에게 보낸다. 한도 실패만 그대로면 다시 알리지 않는다.
 //     queue.hold_check 와 이름이 같은 실패가 있으면 PR 본문을 한 번 읽는다. 같은 HEAD 의 본문에 머지 보류 줄이 있으면 그 검사만 알림에서 뺀다.
 //     남은 실패가 없으면 holdOnly 를 기록한다. 같은 HEAD 에서 보류 줄이 사라지거나 다른 검사가 실패하면 알린다.
-//     같은 체크 이름과 워크플로에 더 늦게 시작한 실행이 있으면 옛 취소는 애초에 실패로 세지 않는다(lib/gh.ts 의 currentChecks).
+//     같은 체크 이름과 워크플로에 더 늦게 시작한 실행이 있으면 옛 취소는 애초에 실패로 세지 않는다(lib/github/gh.ts 의 currentChecks).
 //     롤업에 취소된 Actions 체크가 있으면 같은 HEAD 의 실행 목록을 읽는다. 같은 워크플로의 더 새 실행(아직 체크가 없거나 `matrix` 이름이 다른 실행 포함)에
 //     밀린 취소는 실패로 세지 않고, 새 실행이 끝나지 않았거나 끝났는데 그 체크가 롤업에 없으면 진행 중으로 센다(core/checks.ts 의 supersedeCancelled). 머지 전 검사와 같은 판정이다.
 
 import { prHold } from '../../core/auto-merge.ts'
 import { reviewCheckName } from '../../core/merge-readiness.ts'
-import { SEND_MS } from '../../lib/conflicts.ts'
-import { fire } from '../../lib/events.ts'
+import { SEND_MS } from '../../lib/pr/conflicts.ts'
+import { fire } from '../../lib/coordinator/events.ts'
 import { currentChecks, hasCancelled } from '../../core/checks.ts'
-import { cancelledOnly, ciState, failedCheck, readHeadRuns, requiredCiState, requiredNames } from '../../lib/gh.ts'
+import { cancelledOnly, ciState, failedCheck, readHeadRuns, requiredCiState, requiredNames } from '../../lib/github/gh.ts'
 import { github, jsonResult } from '../../lib/github/port.ts'
 import { outside } from '../../lib/github/outside.ts'
-import type { CiCheck, Names } from '../../lib/gh.ts'
-import { readReviewQuotaDetail } from '../../lib/merge-readiness.ts'
-import { knownReviewOutage, recordReviewOutage } from '../../lib/review-outage.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
-import { LIVE_DISPATCH, worktreePaths } from '../../lib/workers.ts'
+import type { CiCheck, Names } from '../../lib/github/gh.ts'
+import { readReviewQuotaDetail } from '../../lib/pr/merge-readiness.ts'
+import { knownReviewOutage, recordReviewOutage } from '../../lib/review/review-outage.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
+import { LIVE_DISPATCH, worktreePaths } from '../../lib/worker/workers.ts'
 import type { Context, StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { ciEntries, log, oneLine, ownerOf, primaryRun, relay } from './shared.ts'
@@ -241,7 +241,7 @@ async function watchCi(
       }
       const text = `${failed.map((check) => check.name).join(', ')}: ${told.text}`
       const run = told.run ?? primaryRun(lookup)
-      // 알려진 리뷰 장애(lib/review-outage.ts)로만 실패했으면 다시 알리지 않는다. 이벤트는 지금처럼 낸다
+      // 알려진 리뷰 장애(lib/review/review-outage.ts)로만 실패했으면 다시 알리지 않는다. 이벤트는 지금처럼 낸다
       if (quotaOnly && knownReviewOutage(ctx.repo, quota.resets)) {
         log(`CI-QUOTA #${pr.number} ${text}: 알려진 리뷰 한도라 다시 알리지 않는다`)
         if (!sameState) await fireCi('ci-failed', ctx, pr, judged.checks, names.names, run)

@@ -4,35 +4,35 @@
 //                  (머신 설정 capacity.grow_interval_sec)을 기다린 뒤 맥 상태를 다시 보고 다음 건을 띄운다. 맥이 닫히거나, 다시 대기로 끝나거나
 //                  BATCH_MS 가 지나면 새로 띄우기를 멈춘다. 잠금 경쟁과 증원 간격은 기한 안에서 남은 시간을 기다렸다가 다시 시도한다.
 //                  띄운 실행은 모두 끝날 때까지 기다려 결과를 알린다.
-// 시도 기록        맥이 닫혀 시도하지 못해도 맨 앞 항목의 lastTry 를 고쳐 맥 공용 차례 등록부(lib/launch-turn.ts)에 이 저장소가 차례를 기다림을 알린다.
-// 인계 중인 기능    그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 띄우지 않고 LAUNCH-WAIT-HANDOFF 로 끝낸다(lib/handoff-hold.ts).
+// 시도 기록        맥이 닫혀 시도하지 못해도 맨 앞 항목의 lastTry 를 고쳐 맥 공용 차례 등록부(lib/machine/launch-turn.ts)에 이 저장소가 차례를 기다림을 알린다.
+// 인계 중인 기능    그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 띄우지 않고 LAUNCH-WAIT-HANDOFF 로 끝낸다(lib/distribution/handoff-hold.ts).
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
 // 실패 알림        LAUNCH-WAIT-FAILED 는 거부 이유 줄(`거부: `, `REFUSED `, `...-REFUSED `)을 맨 앞에 두고 출력 끝을 그 뒤에 붙인다.
 //                  경고 줄로 끝나는 출력의 끝만 보이면 원인이 묻힌다.
 // 판정 줄 없는 끝  실행이 LAUNCHED 같은 판정 줄 없이 끝났어도 worker-start 를 부르기 직전의 표지(START_CALL)가 있으면 이미 떴을 수 있다.
 //                  표지의 워크트리에 살아 있는 dispatch 가 Run 의 worker 목록에 있으면 LAUNCH-WAIT-STARTED 로 알리고, 띄우기 기록이 없으면
-//                  그 행으로 기록(lib/launched.ts, lib/launch-history.ts)을 남긴다. 끊긴 원인은 모르므로 종료 코드와 신호를 함께 적는다.
+//                  그 행으로 기록(lib/launch/launched.ts, lib/launch/launch-history.ts)을 남긴다. 끊긴 원인은 모르므로 종료 코드와 신호를 함께 적는다.
 //                  dispatch 가 없거나 목록을 읽지 못하면, 거부 이유 줄이나 worker-start 실패 줄(START-FAIL)이 있을 때만 실패이고 없으면 LAUNCH-WAIT-UNKNOWN 이다.
 //                  표지가 없으면 worker-start 전에 멈춘 것이라 지금처럼 실패다. 보드 항목 연결은 하지 않는다.
-// 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
+// 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/coordinator/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
 import { constants } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
-import { launchSkipsPr } from '../../lib/completion.ts'
+import { launchSkipsPr } from '../../lib/spec/completion.ts'
 import { git } from '../../lib/git.ts'
-import { handoffHold } from '../../lib/handoff-hold.ts'
-import { launchHistory, recordHistory } from '../../lib/launch-history.ts'
-import { editLaunchWaits, launchClaimActive, launchWaits, nextLaunchWait, publishLaunchTurn, REPLAY_ID, START_CALL, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch-queue.ts'
-import { readLaunch, recordLaunch } from '../../lib/launched.ts'
-import { TURN_BUSY_MS } from '../../lib/launch-turn.ts'
-import { describe, observe } from '../../lib/machine-capacity.ts'
-import { growIntervalSec } from '../../lib/machine-config.ts'
+import { handoffHold } from '../../lib/distribution/handoff-hold.ts'
+import { launchHistory, recordHistory } from '../../lib/launch/launch-history.ts'
+import { editLaunchWaits, launchClaimActive, launchWaits, nextLaunchWait, publishLaunchTurn, REPLAY_ID, START_CALL, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch/launch-queue.ts'
+import { readLaunch, recordLaunch } from '../../lib/launch/launched.ts'
+import { TURN_BUSY_MS } from '../../lib/machine/launch-turn.ts'
+import { describe, observe } from '../../lib/machine/machine-capacity.ts'
+import { growIntervalSec } from '../../lib/machine/machine-config.ts'
 import { pathOf } from '../../lib/paths.ts'
 import { runAsync, scriptCommand, type RunResult } from '../../lib/proc.ts'
-import { acquireQueueLock, releaseQueueLock } from '../../lib/queue-lock.ts'
-import { LIVE_DISPATCH, workerFor, workerRows } from '../../lib/workers.ts'
-import { deliverNotice, notifyRun } from '../../lib/run-notice.ts'
+import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
+import { LIVE_DISPATCH, workerFor, workerRows } from '../../lib/worker/workers.ts'
+import { deliverNotice, notifyRun } from '../../lib/coordinator/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
 

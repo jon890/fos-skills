@@ -28,7 +28,7 @@
 //       worker-start 가 --terminal 과 --worktree 를 받는다(이유: CLI 가 이어 붙이기를 모른다)
 //     abandon 이 실패하면 WORKER-NOT-MOVED <터미널> <dispatch> abandon 실패. worker-start 가 실패하면 다시 시도하지 않고
 //     WORKER-MOVE-FAIL <터미널> <이어받기 파일> 이다. 그 터미널은 dispatch 가 없어 orch worker adopt 로 잇는다.
-//     성공하면 앞 기록을 복사해 새 dispatch 로 띄우기 기록을 남기고 앞 기록은 지운다. 보드의 그 worker 줄은 lib/board-relink.ts 로 새 dispatch 로 바꾼다
+//     성공하면 앞 기록을 복사해 새 dispatch 로 띄우기 기록을 남기고 앞 기록은 지운다. 보드의 그 worker 줄은 lib/board/board-relink.ts 로 새 dispatch 로 바꾼다
 //     (끊긴 worker 로 보지 않게 한다). WORKER-MOVED <터미널> <앞 dispatch> <새 dispatch> 다.
 //     옮길 Run 의 worker 목록을 읽지 못하면 WORKER-LIST-FAIL <Run> <이유> 다.
 //     옮기지 못한 worker 와 조회에 실패한 Run 은 takeover.json 에 남긴다. 새 메인은 마지막 보고를 읽기 전용으로 확인한다.
@@ -57,17 +57,17 @@ import { context } from '../core/completion.ts'
 import { senderOf, subjectOf } from '../core/message-fields.ts'
 import { isQuietStop } from '../core/stop-reports.ts'
 import { isFile } from '../lib/fs.ts'
-import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from '../lib/launched.ts'
-import { relinkBoard } from '../lib/board-relink.ts'
-import { terminalFacts } from '../lib/main-coordinator.ts'
+import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from '../lib/launch/launched.ts'
+import { relinkBoard } from '../lib/board/board-relink.ts'
+import { terminalFacts } from '../lib/coordinator/main-coordinator.ts'
 import { orca, orcaJson } from '../lib/orca.ts'
-import { rowHandles } from '../lib/ownership.ts'
+import { rowHandles } from '../lib/cleanup/ownership.ts'
 import { makeParent, pathOf } from '../lib/paths.ts'
-import { openRequests } from '../lib/requests.ts'
-import { notifyRun } from '../lib/run-notice.ts'
-import { handover } from '../lib/sessions.ts'
-import type { Session } from '../lib/sessions.ts'
-import { worktreePaths, workerRows } from '../lib/workers.ts'
+import { openRequests } from '../lib/coordinator/requests.ts'
+import { notifyRun } from '../lib/coordinator/run-notice.ts'
+import { handover } from '../lib/worker/sessions.ts'
+import type { Session } from '../lib/worker/sessions.ts'
+import { worktreePaths, workerRows } from '../lib/worker/workers.ts'
 import { log, oneLine } from './steps/shared.ts'
 
 type Json = Record<string, unknown>

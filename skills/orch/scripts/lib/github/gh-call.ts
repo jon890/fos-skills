@@ -1,15 +1,15 @@
 // gh 호출 한 벌의 몸통이다. 실행 파일은 GH 환경 변수, 없으면 gh 다.
 // 응답 캐시와 호출 기록(budgetGh), 열린 PR 목록 묶기, 틱 건너뛰기, 머지 전 검사의 연결 실패와 한도 예외, 호스트 고르기가 모두 gh() 아래에 있다.
-// lib/gh.ts 가 이 파일의 이름을 그대로 다시 내보낸다. GitHub 포트의 gh 구현(gh-port.ts)은 lib/gh.ts 대신 이 파일을 import 해
-// lib/gh.ts -> port.ts -> gh-port.ts -> gh-call.ts 한 방향으로 의존한다(lib/gh.ts 를 import 하면 순환이 된다).
+// lib/github/gh.ts 가 이 파일의 이름을 그대로 다시 내보낸다. GitHub 포트의 gh 구현(gh-port.ts)은 lib/github/gh.ts 대신 이 파일을 import 해
+// lib/github/gh.ts -> port.ts -> gh-port.ts -> gh-call.ts 한 방향으로 의존한다(lib/github/gh.ts 를 import 하면 순환이 된다).
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { run } from '../proc.ts'
 import type { RunResult } from '../proc.ts'
-import { budgetGh, readTtl } from '../gh-budget.ts'
-import type { BudgetOptions } from '../gh-budget.ts'
-import { openPrSelection, openPrSnapshotArgs, selectOpenPrs, validOpenPrSnapshot } from '../gh-open-prs.ts'
-import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../gh-tick.ts'
+import { budgetGh, readTtl } from './gh-budget.ts'
+import type { BudgetOptions } from './gh-budget.ts'
+import { openPrSelection, openPrSnapshotArgs, selectOpenPrs, validOpenPrSnapshot } from './gh-open-prs.ts'
+import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from './gh-tick.ts'
 import { git, mainCheckout } from '../git.ts'
 
 export type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<BudgetOptions, 'cacheKey' | 'ttlSeconds' | 'refresh' | 'prHistory'>

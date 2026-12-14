@@ -5,7 +5,7 @@
 import { parseArgs } from 'node:util'
 import { resolve } from 'node:path'
 import { expandArgs } from '../lib/args.ts'
-import { checkAdvance } from '../lib/auto-advance.ts'
+import { checkAdvance } from '../lib/advance/auto-advance.ts'
 import { ConfigError } from '../lib/config.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { emit } from '../lib/output.ts'

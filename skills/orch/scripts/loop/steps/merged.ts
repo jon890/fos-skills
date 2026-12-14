@@ -2,7 +2,7 @@
 //     MERGED 이고 그 브랜치의 워크트리에 살아 있는 dispatch(shared.ts 머리 주석의 「worker 찾기」)가 있으면 send-to-worker --no-reply 로
 //     `PR #<N> 이 MERGED 됐다(머지 커밋 <SHA>). … 머지 뒤 할 일이 없으면 worker_done 을 보내고 끝낸다` 를 보낸다(core/merge-notice.ts). 로그에 `MERGED-NOTIFY #<N> <dispatch> 종료 코드 <n>` 을 쓴다.
 //     머지 알림을 받지 못한 worker 의 dispatch 가 열린 채 남아 정리가 그 워크트리를 「살아 있는 worker」 로 건너뛰었다(2026-11-02 #945, #288).
-//     마무리(finish-pr)가 돈 PR(lib/finish-marks.ts)은 마무리가 같은 알림을 보내므로 보지 않는다. 판정한 PR 은 결과와 함께
+//     마무리(finish-pr)가 돈 PR(lib/queue/finish-marks.ts)은 마무리가 같은 알림을 보내므로 보지 않는다. 판정한 PR 은 결과와 함께
 //     state/merged-notified.json 에 적어 다시 보지 않는다. 보내지 못해도 적는다. 닫힌 PR 은 다음 틱의 ci 에 없어 다시 볼 수 없다.
 //     PR 이나 worker 목록을 읽지 못하면 그 PR 은 적지 않고 errors 의 merged@<주 Run> 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
@@ -10,11 +10,11 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isObject } from '../../core/json.ts'
 import { mergeNotice } from '../../core/merge-notice.ts'
-import { SEND_MS } from '../../lib/conflicts.ts'
-import { finishStarted } from '../../lib/finish-marks.ts'
+import { SEND_MS } from '../../lib/pr/conflicts.ts'
+import { finishStarted } from '../../lib/queue/finish-marks.ts'
 import { github, jsonResult } from '../../lib/github/port.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
-import { LIVE_DISPATCH, worktreePaths } from '../../lib/workers.ts'
+import { LIVE_DISPATCH, worktreePaths } from '../../lib/worker/workers.ts'
 import type { Context, StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { ciEntries, iso, log, oneLine, ownerOf, relay } from './shared.ts'

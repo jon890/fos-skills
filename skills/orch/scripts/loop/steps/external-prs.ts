@@ -1,7 +1,7 @@
 // 외부 PR 감시: pipeline.watch_authors 에 맞는 외부 기여자의 열린 PR 에 새 head 커밋이나 작성자 답글이 생기면 주 Run 에 알린다.
-//     머지와 정리의 대상(lib/gh.ts 의 ownAuthors)은 넓히지 않는다. 이 단계는 알리기만 하고 PR 에 아무것도 쓰지 않는다.
+//     머지와 정리의 대상(lib/github/gh.ts 의 ownAuthors)은 넓히지 않는다. 이 단계는 알리기만 하고 PR 에 아무것도 쓰지 않는다.
 //     설정이 비었거나(기본) 열린 PR 을 읽지 못한 틱은 아무것도 하지 않는다.
-//     대상은 열린 PR 조회(prs.ts)의 others 가운데 작성자가 watch_authors 에 있는(`*` 면 모두) PR 이다. 봇(lib/gh.ts 의 isBotLogin)은 늘 뺀다.
+//     대상은 열린 PR 조회(prs.ts)의 others 가운데 작성자가 watch_authors 에 있는(`*` 면 모두) PR 이다. 봇(lib/github/gh.ts 의 isBotLogin)은 늘 뺀다.
 //     상대 맥 설정이 있으면 이 맥이 맡은 PR 만 본다(skipPeerPr).
 //     기록은 state/external-prs.json 이다(prs. 형식은 docs/data-schema.md). 없거나 깨졌으면 빈 기록이고, 옆 파일에 쓰고 rename 한다.
 //     1. 기록에서 이번 틱에 감시 대상이 아닌 PR 을 지운다. 머지됐거나 닫혔거나 설정에서 빠진 것이다.
@@ -16,10 +16,10 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isObject } from '../../core/json.ts'
-import { apiTarget, isBotLogin } from '../../lib/gh.ts'
+import { apiTarget, isBotLogin } from '../../lib/github/gh.ts'
 import { github } from '../../lib/github/port.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { log, oneLine } from './shared.ts'

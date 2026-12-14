@@ -107,7 +107,7 @@ export function gateCases(): Record<string, Input> {
         ...['in_progress', 'waiting', 'requested', 'pending'].map((status) => ({ args: [`repos/o/r/actions/workflows/review.yml/runs?status=${status}&per_page=100&page=1`], stdout: json({ workflow_runs: [] }) })),
       ],
     }, ['--wait', '--max-wait', '30'], reviewConfig({ trusted_bots: [BOT_SETTING], review_checks: ['claude-review'], review_workflows: { 'claude-review': 'review.yml' } })),
-    // P1 지적을 고친 HEAD 에 영수증이 없어 재리뷰 요청 댓글을 단다(lib/review-request.ts 의 댓글 POST)
+    // P1 지적을 고친 HEAD 에 영수증이 없어 재리뷰 요청 댓글을 단다(lib/review/review-request.ts 의 댓글 POST)
     'gate/rereview-comment': gate({
       before: [
         { args: ['graphql'], stdout: page({

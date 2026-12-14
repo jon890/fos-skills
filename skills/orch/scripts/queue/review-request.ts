@@ -1,6 +1,6 @@
 // 사용법: orch queue review-request <PR> [--repo DIR]
 //
-// 믿는 봇 리뷰의 재요청을 한 번 부른다. 회차는 영수증이 가리키는 서로 다른 커밋 수다(lib/review-bot.ts 의 reviewRounds).
+// 믿는 봇 리뷰의 재요청을 한 번 부른다. 회차는 영수증이 가리키는 서로 다른 커밋 수다(lib/review/review-bot.ts 의 reviewRounds).
 // 상한은 queue.auto_review.max_rounds 이고 기본 2 이며 첫 리뷰를 포함한다.
 // 상한에 닿으면 요청하지 않고 REVIEW-CAP #<PR> <회차>/<상한> 을 낸다.
 // 회차가 상한을 넘으면 지적 여부와 관계없이 사람 판단 필요 줄을 내고 종료 코드 1 이다.
@@ -8,7 +8,7 @@
 // queue.auto_review.on_cap 이 coordinator 면 그 새 지적은 사람 판단 필요 대신 coordinatorCapState 의 안내를 내고,
 // 지금 HEAD 의 코디네이터 확인 댓글이 있으면 종료 코드 0 이다.
 // 상한 전이고 request_comment 가 있으면 루프와 같은 요청을 단다.
-// 요청하지 않으면 `요청하지 않는다: <까닭>` 이나 `이미 요청했다: <까닭>` 한 줄을 낸다(lib/review-request.ts 의 reason).
+// 요청하지 않으면 `요청하지 않는다: <까닭>` 이나 `이미 요청했다: <까닭>` 한 줄을 낸다(lib/review/review-request.ts 의 reason).
 // 믿는 봇이 없거나 설정이 잘못되면 종료 코드 2 다. 믿는 봇이 없으면 이 PR 에 리뷰한 봇과 코디네이터가 넣을 설정 명령도 낸다.
 // 조회가 실패하면 종료 코드 1 이다.
 
@@ -16,13 +16,13 @@ import { parseArgs } from 'node:util'
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS } from '../core/auto-merge.ts'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
-import { apiTarget } from '../lib/gh.ts'
+import { apiTarget } from '../lib/github/gh.ts'
 import { failureText, github } from '../lib/github/port.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { oneLine } from '../lib/output.ts'
-import { coordinatorCapState, loadBotReviewSnapshot, repoWriter, reviewCapLine, reviewJudgment, reviewRounds } from '../lib/review-bot.ts'
-import type { ReviewRounds } from '../lib/review-bot.ts'
-import { autoReviewHint, requestBotReview } from '../lib/review-request.ts'
+import { coordinatorCapState, loadBotReviewSnapshot, repoWriter, reviewCapLine, reviewJudgment, reviewRounds } from '../lib/review/review-bot.ts'
+import type { ReviewRounds } from '../lib/review/review-bot.ts'
+import { autoReviewHint, requestBotReview } from '../lib/review/review-request.ts'
 
 const USAGE = 'usage: orch queue review-request <PR> [--repo DIR]'
 

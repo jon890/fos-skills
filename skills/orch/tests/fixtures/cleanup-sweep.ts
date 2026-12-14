@@ -86,7 +86,7 @@ if (has('repo', 'view')) {
   if (!st.gh_user) process.exit(1)
   console.log(st.gh_user)
 } else if (has('api', 'graphql')) {
-  // lib/pr-lookup.ts 의 묶음 조회. 이름마다 --head 조회와 같은 답을 별칭에 담는다. gh_raw 에 든 이름은 빼서 이름마다 다시 읽게 한다
+  // lib/pr/pr-lookup.ts 의 묶음 조회. 이름마다 --head 조회와 같은 답을 별칭에 담는다. gh_raw 에 든 이름은 빼서 이름마다 다시 읽게 한다
   if (st.graphql_fail) process.exit(1)
   const q = a[a.indexOf('-f') + 1] || ''
   const repo = {}

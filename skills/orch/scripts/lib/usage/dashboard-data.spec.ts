@@ -1,0 +1,313 @@
+// 로컬 대시보드 탭 JSON(smart-routing 스펙 REQ8~REQ15, REQ21). 가짜 기록을 넣은 임시 저장소 둘과 기록 없는 저장소 하나로 본다.
+import assert from 'node:assert/strict'
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, test } from 'node:test'
+import { candidatesJson, diagnosisJson, overviewJson, periodRange, reasonOf, reposJson, snapshot, taskLogJson, tasksJson, weekStart, type Context } from './dashboard-data.ts'
+import { createCoordinatorReader } from './coordinator-tokens.ts'
+import { claudeProjectName } from './tokens-claude.ts'
+import { createSessionFileReader } from './session-files.ts'
+import type { RoutingRecord } from './routing-log.ts'
+import type { Prices } from '../../core/task-cost.ts'
+
+const KEYS = ['HOME', 'ORCH_DIR', 'ORCH_DASHBOARD_REPOS', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ORCA_CLAUDE_PROFILES', 'ORCA_CODEX_ACCOUNTS', 'GROK_HOME', 'GIT_CEILING_DIRECTORIES']
+let dir: string, a: string, b: string, empty: string, saved: Record<string, string | undefined>
+const NOW = Date.parse('2026-12-12T03:00:00Z')
+const prices: Prices = new Map([['claude-opus-5-5', { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 }]])
+const TABLE = '## 모델\n\n| id | 성격 | 후보 | 기준 |\n| --- | --- | --- | --- |\n| `impl-planned` | 구현 | `claude` `claude-opus-5-5` `medium` / `codex` `gpt-6.2-sol` `기본` | 아무거나 |\n'
+const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
+const M = (input: number, cache_read = 0) => ({ input, output: 0, cache_read, cache_write: 0 })
+
+function record(repo: string, pr: number, ended: string, extra: Record<string, unknown> = {}, dispatches?: unknown[]) {
+  return { version: 1, recorded_at: ended, repo, pr, branch: `feat/task-${pr}`, outcome: 'merged', merged_at: ended, closed_at: null, task_row: 'impl-planned',
+    tokens_reader: 2, tokens_source: 'session', tokens: M(1_000_000), minutes_waiting_user_to_end: 0, review_rounds: 1, reviews: [{ source: 'bot', at: ended, commit: null }],
+    events: { ready_at: ended, questions: [], ci: [] },
+    dispatches: dispatches ?? [{ dispatch: `d-${repo}-${pr}`, at: new Date(Date.parse(ended) - 3600_000).toISOString(), agent: 'claude', effective: opus, opened_pr: true, tokens: M(1_000_000), account: 'acct' }],
+    ...extra }
+}
+function state(root: string) { const s = join(root, '.orch', 'state'); mkdirSync(s, { recursive: true }); return s }
+function write(root: string, name: string, rows: unknown[]) { writeFileSync(join(state(root), name), rows.map(r => JSON.stringify(r)).join('\n') + '\n') }
+const ctx = (): Context => ({ now: NOW, prices, home: null, coordinator: createCoordinatorReader(), table: TABLE })
+
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'dashboard-data-')))
+  saved = Object.fromEntries(KEYS.map(k => [k, process.env[k]]))
+  for (const k of KEYS) delete process.env[k]
+  process.env.HOME = join(dir, 'home')
+  process.env.ORCA_CLAUDE_PROFILES = join(dir, 'profiles')
+  process.env.ORCA_CODEX_ACCOUNTS = join(dir, 'codex-accounts')
+  process.env.GROK_HOME = join(dir, 'grok')
+  process.env.GIT_CEILING_DIRECTORIES = dir
+  a = join(dir, 'alpha'); b = join(dir, 'beta'); empty = join(dir, 'gamma')
+  for (const p of [a, b, empty, process.env.HOME]) mkdirSync(p, { recursive: true })
+  process.env.ORCH_DASHBOARD_REPOS = [a, b, empty, join(dir, 'gone')].join('\n')
+  const thisWeek = new Date(weekStart(NOW) + 3600_000).toISOString()
+  write(a, 'routing-log.jsonl', [
+    record('test/alpha', 1, thisWeek),
+    record('test/alpha', 2, thisWeek, { tokens: M(1_000_000, 70_000_000), review_rounds: 6 }, [{ dispatch: 'd-a-2', at: new Date(Date.parse(thisWeek) - 7200_000).toISOString(), agent: 'claude', effective: opus, opened_pr: true, tokens: M(1_000_000, 70_000_000) }]),
+    record('test/alpha', 3, '2026-11-01T00:00:00Z'),
+    record('test/alpha', 4, thisWeek, { tokens: null, tokens_source: 'unavailable' }, [{ dispatch: 'd-a-4', at: thisWeek, agent: 'claude', effective: opus, opened_pr: true, tokens: null }]),
+  ])
+  appendFileSync(join(state(a), 'routing-log.jsonl'), '{broken\n')
+  write(a, 'local-checks.jsonl', [{ at: thisWeek, worktree: a, branch: 'feat/task-1', ran_sec: 2400, waited_sec: 0, code: 0 }])
+  write(b, 'routing-log.jsonl', [record('test/beta', 7, new Date(weekStart(NOW) + 7200_000).toISOString(), { outcome: 'closed', merged_at: null, closed_at: new Date(weekStart(NOW) + 7200_000).toISOString() })])
+  // 진행 중인 작업 하나와, 이미 기록된(정리 전 머지된) 작업 하나
+  const wt = join(dir, 'wt-beta')
+  mkdirSync(join(state(b), 'launched-workers'), { recursive: true })
+  writeFileSync(join(state(b), 'launched-workers', 'live1.json'), JSON.stringify({ dispatch: 'live1', terminal: 't', worktree: wt, run: null, branch: 'feat/live', agent: 'claude', effective: opus }))
+  mkdirSync(join(state(a), 'launched-workers'), { recursive: true })
+  writeFileSync(join(state(a), 'launched-workers', 'd-a-2.json'), JSON.stringify({ dispatch: 'd-a-2', terminal: 't', worktree: join(dir, 'wt-alpha'), run: null, branch: 'feat/task-2' }))
+  write(a, 'launch-history.jsonl', [{ dispatch: 'd-a-2', at: thisWeek, worktree: join(dir, 'wt-alpha'), terminal: 't', run: null, branch: 'feat/task-2', title: null, row: null, retry_of: null }])
+  write(b, 'launch-history.jsonl', [{ dispatch: 'live1', at: new Date(NOW - 3600_000).toISOString(), worktree: wt, terminal: 't', run: null, branch: 'feat/live', agent: 'claude', effective: opus, row: 'impl-planned', title: null, retry_of: null }])
+  write(a, 'limit-cycles.json', [])
+  writeFileSync(join(state(a), 'limit-cycles.json'), JSON.stringify({ k: { provider: 'claude', account: 'acct', limit: '주간', label: '주간', max_used: 40, first_at: thisWeek, last_at: thisWeek, resets_at: '2026-12-14T08:00:00.000Z' } }))
+  // 코디네이터 세션 하나(alpha)
+  const project = join(dir, 'home', '.claude', 'projects', claudeProjectName(a))
+  mkdirSync(project, { recursive: true })
+  writeFileSync(join(project, 's.jsonl'), JSON.stringify({ type: 'assistant', timestamp: new Date(NOW - 600_000).toISOString(), message: { id: 'c1', model: 'claude-opus-5-5',
+    usage: { input_tokens: 2_000_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, content: [{ type: 'tool_use', input: { command: 'orca orchestration check' } }] } }) + '\n')
+})
+afterEach(() => {
+  for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('등록 저장소마다 기록 유무와 손상 줄 수를 보이고 기록이 없거나 경로가 없는 저장소는 기록 없음이다', () => {
+  const repos = reposJson(snapshot(ctx()))
+  assert.deepEqual(repos.map(r => [r.name, r.has_records, r.corrupt]), [['alpha', true, 1], ['beta', true, 0], ['gamma', false, 0], ['gone', false, 0]])
+  assert.equal(repos[2].status, '기록 없음')
+})
+
+test('기간 기본값 이번 주는 로컬 월요일 0시부터이고 전체는 앞 기간이 없다', () => {
+  const start = new Date(periodRange('this-week', NOW).current.from)
+  assert.equal(start.getDay(), 1)
+  assert.equal(start.getHours(), 0)
+  assert.equal(periodRange('all', NOW).previous, null)
+})
+
+test('개요 카드는 고른 저장소와 기간의 끝난 작업으로 계산하고 한도 카드는 저장소와 무관하며 빠진 수를 적는다', () => {
+  const s = snapshot(ctx())
+  const all = overviewJson(s, ctx(), 'all', 'this-week')
+  assert.equal(all.merged_prs, 3)
+  // alpha 두 건(5, 40)과 머지 없이 닫힌 beta 한 건(5). 토큰 없는 한 건은 빠진 수로 센다
+  assert.deepEqual(all.cost_total, { value: 50, missing: 1 })
+  assert.equal(all.merge_minutes_median.value, 60)
+  assert.deepEqual(all.merge_minutes_previous, { value: null, reason: '기록 없음' })
+  const beta = overviewJson(s, ctx(), b, 'this-week')
+  assert.equal(beta.merged_prs, 0)
+  assert.deepEqual(beta.limits, all.limits)
+  assert.match(beta.limits_note, /계정 전체/)
+  assert.deepEqual(overviewJson(s, ctx(), 'all', 'all').merge_minutes_previous, { value: null, reason: '앞 기간 없음' })
+  assert.ok(all.cache_read_ratio.value! > 0.9)
+})
+
+test('작업 목록은 저장소별로 진행 중인 작업과 기간 안의 끝난 작업, 코디네이터 행, PR 몫과 코디네이터 몫을 나눈 합계를 낸다', () => {
+  const groups = tasksJson(snapshot(ctx()), ctx(), 'all', 'this-week')
+  const alpha = groups[0], beta = groups[1]
+  assert.deepEqual(alpha.done.map(t => t.pr).sort(), [1, 2, 4])
+  assert.equal(alpha.total.prs, 3)
+  assert.deepEqual(alpha.total.cost, { value: 45, missing: 1 })
+  const missingTokens = alpha.done.find(t => t.pr === 4)!
+  assert.deepEqual(missingTokens.tokens, { value: null, reason: '토큰 기록 없음' })
+  assert.deepEqual(missingTokens.cost, { value: null, reason: '토큰 기록 없음' })
+  assert.equal(alpha.coordinator.turns, 1)
+  assert.deepEqual(alpha.total.coordinator_cost, { value: 10, missing_turns: 0 })
+  // 정리 전 머지된 작업(d-a-2)은 진행 중 목록에 다시 나오지 않는다
+  assert.equal(alpha.active.length, 0)
+  assert.equal(beta.active.length, 1)
+  assert.equal(beta.active[0].status, '진행 중')
+  assert.equal(beta.done[0].status, '닫힘')
+  assert.equal(beta.coordinator.status, '기록 없음')
+  assert.deepEqual(alpha.done[0].models, ['claude claude-opus-5-5 medium'])
+})
+
+test('코디네이터 턴의 단가를 하나도 모르면 0 이 아니라 단가 없음이고 토큰 기록이 모두 없는 저장소 합계는 토큰 기록 없음이다', () => {
+  const c = { ...ctx(), prices: new Map() }
+  const alpha = tasksJson(snapshot(c), c, a, 'this-week')[0]
+  assert.deepEqual(alpha.coordinator.cost, { value: null, reason: '단가 없음' })
+  write(b, 'routing-log.jsonl', [record('test/beta', 9, new Date(weekStart(NOW) + 3600_000).toISOString(), { tokens: null, tokens_source: 'unavailable' },
+    [{ dispatch: 'd9', at: new Date(weekStart(NOW) + 1800_000).toISOString(), agent: 'claude', effective: opus, opened_pr: true, tokens: null }])])
+  const beta = tasksJson(snapshot(ctx()), ctx(), b, 'this-week')[0]
+  assert.deepEqual(beta.total.tokens, { value: null, reason: '토큰 기록 없음', missing: 1 })
+})
+
+test('등록을 지운 저장소는 다음 읽기에서 바로 빠진다', () => {
+  const c = { ...ctx(), memo: new Map() }
+  assert.equal(reposJson(snapshot(c)).length, 4)
+  process.env.ORCH_DASHBOARD_REPOS = a
+  assert.deepEqual(reposJson(snapshot(c)).map(r => r.name), ['alpha'])
+})
+
+test('진행 중 작업이 한도 초기화를 걸치면 초기화 앞 사용량은 앞 주기에, 뒤 사용량은 지금 주기에 넣는다', () => {
+  const wt = join(dir, 'wt-beta')
+  const reset = new Date(NOW - 1800_000).toISOString()
+  write(b, 'launch-history.jsonl', [{ dispatch: 'live1', at: new Date(NOW - 3600_000).toISOString(), worktree: wt, terminal: 't', run: null, branch: 'feat/live', agent: 'claude', effective: opus, row: 'impl-planned', title: null, retry_of: null, account: 'acct2' }])
+  const cycle = (resets_at: string, max_used: number) => ({ provider: 'claude', account: 'acct2', limit: '주간', label: '주간', max_used, first_at: resets_at, last_at: resets_at, resets_at })
+  // 앞 주기를 세 시간 전 초기화로 잘라, 계정 없는 다른 옛 기록이 앞 주기에 섞이지 않게 한다
+  writeFileSync(join(state(b), 'limit-cycles.json'), JSON.stringify({ pp: cycle(new Date(NOW - 3 * 3600_000).toISOString(), 0), p: cycle(reset, 10), c: cycle('2026-12-17T00:00:00.000Z', 20) }))
+  const project = join(dir, 'home', '.claude', 'projects', claudeProjectName(wt))
+  mkdirSync(project, { recursive: true })
+  const turn = (id: string, at: number) => JSON.stringify({ type: 'assistant', timestamp: new Date(at).toISOString(), message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } })
+  writeFileSync(join(project, 'w.jsonl'), [turn('w1', NOW - 2400_000), turn('w2', NOW - 600_000)].join('\n') + '\n')
+  const live = tasksJson(snapshot(ctx()), ctx(), b, 'this-week')[0].active[0]
+  // 나누지 않으면 두 턴이 모두 지금 주기(20%)에 들어 20 이다
+  assert.deepEqual(live.limit_share, { value: 30 })
+  assert.deepEqual(live.cost, { value: 10 })
+})
+
+test('진행 중 토큰의 읽기 시간이 끝나면 같은 주기의 한도 비율을 읽는 중으로 표시하고 다음 요청에서 복구한다', () => {
+  const start = new Date(NOW - 3600_000).toISOString()
+  const end = new Date(NOW - 1800_000).toISOString()
+  const earlier = new Date(NOW - 2000_000).toISOString()
+  write(a, 'routing-log.jsonl', [
+    record('test/alpha', 1, end, {}, [
+      { dispatch: 'done', at: start, effective: opus, account: 'acct', opened_pr: true, tokens: M(1_000_000) },
+    ]),
+    record('test/alpha', 2, earlier, { outcome: 'closed', merged_at: null, closed_at: earlier }, [
+      { dispatch: 'other', at: start, effective: opus, account: 'other', opened_pr: true, tokens: M(1_000_000) },
+    ]),
+  ])
+  writeFileSync(join(state(a), 'limit-cycles.json'), JSON.stringify(Object.fromEntries(['acct', 'other'].map((account, i) => [
+    account, { provider: 'claude', account, limit: '주간', label: '주간', max_used: i === 0 ? 40 : 30,
+      first_at: end, last_at: end, resets_at: '2026-12-14T08:00:00.000Z' },
+  ]))))
+  const worktree = join(dir, 'wt-beta')
+  write(b, 'routing-log.jsonl', [])
+  write(b, 'launch-history.jsonl', [{ dispatch: 'live1', at: start, worktree, terminal: 't', run: null, branch: 'feat/live',
+    agent: 'claude', effective: opus, account: 'acct', row: 'impl-planned', title: null, retry_of: null }])
+  const project = join(dir, 'home', '.claude', 'projects', claudeProjectName(worktree))
+  mkdirSync(project, { recursive: true })
+  writeFileSync(join(project, 'live.jsonl'), JSON.stringify({ type: 'assistant', timestamp: end, message: { id: 'live',
+    usage: { input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }) + '\n')
+  const context = ctx()
+  const data = snapshot(context)
+  const shares = (deadline: number) => {
+    const groups = tasksJson(data, context, 'all', 'all', deadline)
+    return [...groups.find(g => g.repo === a)!.done, ...groups.find(g => g.repo === b)!.active].map(row => row.limit_share)
+  }
+  const reading = { value: null, reason: '읽는 중' }
+  assert.deepEqual(shares(Date.now() - 1), [reading, { value: 30 }, reading])
+  assert.deepEqual(shares(Date.now() + 5000), [{ value: 20 }, { value: 30 }, { value: 20 }])
+  assert.deepEqual(candidatesJson(data, context, 'impl-planned').candidates[0].limit_share_per_pr, { value: 40 })
+})
+
+test('진행 중 세션이 그대로면 판독 결과를 다시 쓰고 크기나 수정 시각이 바뀌면 새로 읽는다', () => {
+  const file = join(dir, 'session.jsonl')
+  const read = createSessionFileReader()
+  let reads = 0
+  const parse = (text: string) => { reads++; return JSON.parse(text).tokens }
+  writeFileSync(file, '{"tokens":1}')
+  assert.equal(read(file, parse), 1)
+  assert.equal(read(file, parse), 1)
+  assert.equal(reads, 1)
+  writeFileSync(file, '{"tokens":2}')
+  const newTime = new Date(Date.now() + 1000)
+  utimesSync(file, newTime, newTime)
+  assert.equal(read(file, parse), 2)
+  writeFileSync(file, '{"tokens":200}')
+  utimesSync(file, newTime, newTime)
+  assert.equal(read(file, parse), 200)
+  assert.equal(reads, 3)
+})
+
+test('작업 줄을 펼치면 처리 로그가 시각순이고 진행 중인 작업도 띄우기부터 보인다', () => {
+  const s = snapshot(ctx())
+  const log = taskLogJson(s, a, '1')!
+  assert.deepEqual(log.steps.map(x => x.kind), ['launch', 'review', 'ready', 'merged'])
+  const live = taskLogJson(s, b, 'live1')!
+  assert.equal(live.steps[0].kind, 'launch')
+})
+
+test('토큰 절약 진단은 패턴마다 해당 작업과 더 든 비용을 내고 저장소마다 코디네이터 몫 비율을 낸다', () => {
+  const d = diagnosisJson(snapshot(ctx()), ctx(), 'all', 'this-week')
+  const by = (id: string) => d.patterns.find(p => p.id === id)!
+  assert.deepEqual(by('cache-read').tasks.map(t => t.pr), [2])
+  assert.equal(by('cache-read').extra_total, 5)
+  assert.deepEqual(by('local-tests').tasks.map(t => t.pr), [1])
+  assert.deepEqual(by('reviews').tasks.map(t => t.pr), [2])
+  const alpha = d.coordinator.find(c => c.repo === a)!
+  assert.equal(alpha.coordinator_tokens, 2_000_000)
+  assert.ok(alpha.share.value! > 0 && alpha.share.value! < 1)
+})
+
+test('모델 추천 탭은 저장소 고르기와 상관없이 4주 모든 저장소 기록으로 후보 값을 내고 표본이 적으면 측정 부족으로 순위를 비운다', () => {
+  const c = candidatesJson(snapshot(ctx()), ctx(), null)
+  assert.equal(c.row, 'impl-planned')
+  assert.equal(c.candidates[0].prs, 4)
+  assert.equal(c.candidates[0].verdict, '측정 부족')
+  assert.equal(c.candidates[1].model, 'gpt-6.2-sol')
+  assert.equal(c.top, null)
+})
+
+test('표본이 모이면 추천 탭이 순위와 1등을 내고, 한도가 바닥난 후보는 순위를 두되 1등이 되지 않는다', () => {
+  const at = (h: number) => new Date(weekStart(NOW) + h * 3600_000).toISOString()
+  appendFileSync(join(state(b), 'routing-log.jsonl'), [11, 12, 13].map(pr => JSON.stringify(record('test/beta', pr, at(pr)))).join('\n') + '\n')
+  const ranked = candidatesJson(snapshot(ctx()), { ...ctx(), limits: () => 'ok' }, 'impl-planned')
+  const opusRow = ranked.candidates.find(x => x.model === 'claude-opus-5-5')!
+  assert.deepEqual([opusRow.rank, opusRow.score, opusRow.top, opusRow.limit], [1, 1, true, 'ok'])
+  assert.equal(ranked.top?.model, 'claude-opus-5-5')
+  const exhausted = candidatesJson(snapshot(ctx()), { ...ctx(), limits: () => 'exhausted' }, 'impl-planned')
+  assert.equal(exhausted.candidates[0].rank, 1)
+  assert.equal(exhausted.top, null)
+})
+
+test('띄울 때 1등과 다른 후보로 뜬 작업 줄은 지시서의 이유와 그때의 1등을 보이고, 1등으로 뜬 줄은 비운다', () => {
+  const at = new Date(weekStart(NOW) + 3600_000).toISOString()
+  const codex = { agent: 'codex', model: 'gpt-6.2-sol', effort: null }
+  const d = (id: string, recommended: unknown) => [{ dispatch: id, at, agent: 'claude', effective: opus, opened_pr: true, tokens: M(1), reason: 'CI 리뷰가 Claude 다', recommended }]
+  appendFileSync(join(state(b), 'routing-log.jsonl'), [record('test/beta', 21, at, {}, d('r1', codex)), record('test/beta', 22, at, {}, d('r2', opus))].map(r => JSON.stringify(r)).join('\n') + '\n')
+  const rows = tasksJson(snapshot(ctx()), ctx(), b, 'this-week')[0].done
+  assert.equal(rows.find(r => r.pr === 21)!.reason, 'CI 리뷰가 Claude 다 (띄울 때 1등: codex gpt-6.2-sol 기본)')
+  assert.equal(rows.find(r => r.pr === 22)!.reason, null)
+})
+
+test('화면을 읽어도 orch 루트에 파일이 생기거나 바뀌지 않고 기록을 더하면 다시 읽는다', () => {
+  const list = () => [a, b, empty].flatMap(r => { try { return readdirSync(join(r, '.orch', 'state')).map(f => `${f}:${statSync(join(r, '.orch', 'state', f)).mtimeMs}`) } catch { return [] } }).sort()
+  const before = list()
+  const s = snapshot(ctx())
+  overviewJson(s, ctx(), 'all', 'this-week'); tasksJson(s, ctx(), 'all', 'this-week'); diagnosisJson(s, ctx(), 'all', 'this-week'); candidatesJson(s, ctx(), null)
+  assert.deepEqual(list(), before)
+  appendFileSync(join(state(b), 'routing-log.jsonl'), JSON.stringify(record('test/beta', 8, new Date(weekStart(NOW) + 3600_000).toISOString())) + '\n')
+  assert.equal(overviewJson(snapshot(ctx()), ctx(), b, 'this-week').merged_prs, 1)
+})
+
+test('진행 중인 작업도 띄우기 이력의 이유와 그때의 1등으로 1등이 아닌 이유를 보인다', () => {
+  write(b, 'launch-history.jsonl', [{ dispatch: 'live1', at: new Date(NOW - 3600_000).toISOString(), worktree: join(dir, 'wt-beta'), terminal: 't', run: null, branch: 'feat/live',
+    agent: 'claude', effective: opus, row: 'impl-planned', title: null, retry_of: null, reason: '탐색이 많아 Claude 로 띄운다', recommended: { agent: 'codex', model: 'gpt-6.2-sol', effort: null } }])
+  const active = tasksJson(snapshot(ctx()), ctx(), b, 'this-week')[0].active
+  assert.equal(active[0].reason, '탐색이 많아 Claude 로 띄운다 (띄울 때 1등: codex gpt-6.2-sol 기본)')
+})
+
+test('모든 토큰과 비용 기록이 빠져도 작업 합계와 개요 평균에 빠진 건수가 남는다', () => {
+  const end = new Date(weekStart(NOW) + 3600_000).toISOString()
+  write(a, 'routing-log.jsonl', [
+    ...[1, 2].map(pr => record('test/alpha', pr, end, { tokens: null, tokens_source: 'unavailable' },
+      [{ dispatch: `missing-${pr}`, at: end, effective: opus, opened_pr: true, tokens: null }])),
+  ])
+  const context = ctx()
+  const data = snapshot(context)
+  const missing = { value: null, reason: '토큰 기록 없음', missing: 2 }
+  assert.deepEqual(tasksJson(data, context, a, 'all')[0].total.tokens, missing)
+  assert.deepEqual(overviewJson(data, context, a, 'all').cost_per_pr, missing)
+  assert.deepEqual(overviewJson(data, context, a, 'all').cache_read_ratio, missing)
+})
+
+test('같은 계열의 다른 세대를 고른 이유는 작업 목록에 남고 같은 정식 모델의 별칭은 생략한다', () => {
+  const dispatches = [
+    { dispatch: 'older', at: new Date(NOW).toISOString(), agent: 'codex', model: 'gpt-6.1-sol', effort: 'low',
+      recommended: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }, reason: '표에서 고른 세대' },
+    { dispatch: 'alias', at: new Date(NOW).toISOString(), agent: 'claude', model: 'opus', effort: '기본',
+      recommended: { agent: 'claude', model: 'claude-opus-5-5', effort: null }, reason: '별칭' },
+  ] as RoutingRecord['dispatches']
+  assert.equal(reasonOf(dispatches), '표에서 고른 세대 (띄울 때 1등: codex gpt-6.2-sol low)')
+})
+
+test('요청의 토큰 판독 예산을 다 쓰면 작업은 먼저 남기고 진행 중 작업과 코디네이터 토큰은 읽는 중으로 표시한다', () => {
+  const context = ctx()
+  const s = snapshot(context)
+  const groups = tasksJson(s, context, 'all', 'this-week', Date.now() - 1)
+  assert.ok(groups.find(x => x.repo === a)!.done.length)
+  assert.deepEqual(groups.find(x => x.repo === b)!.active[0].tokens, { value: null, reason: '읽는 중' })
+  assert.equal(groups.find(x => x.repo === a)!.coordinator.status, '읽는 중')
+})

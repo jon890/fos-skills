@@ -118,7 +118,7 @@
 | PR 링크의 저장소 URL | 주소를 얻을 때까지 45초 | PR 조회 때 주소가 없으면 읽음. orch 공유 캐시 TTL 5분 |
 | 플러그인 main 커밋과 manifest | 세션마다 30분 | 활성 상태에서 30분. 기존 git·curl 경로 유지 |
 
-PR 과 URL 은 `bin/github.ts prs|url` 이 orch 의 `lib/gh.ts` 를 부른다.
+PR 과 URL 은 `bin/github.ts prs|url` 이 orch 의 `lib/github/gh.ts` 를 부른다.
 별도 캐시 키나 잠금은 만들지 않는다. 같은 인자의 orch 조회와 같은 저장소의 워크트리·세션이
 `state/gh/cache/` 와 잠금을 공유한다. 인증 환경과 호스트 구분, 쓰기 뒤 무효화와 캐시 비활성화는
 [orch 호출 예산](../../../skills/orch/references/gh-call-budget.md) 을 따른다.

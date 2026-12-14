@@ -3,7 +3,7 @@
 // 테스트가 호출 사이에 명세 파일을 바꾸면 다음 호출이 바뀐 상태를 본다. 메모리 모델이 바꾼 상태(머지, 브랜치 갱신)는 명세에 돌려 쓰지 않는다.
 // 바뀐 상태를 보려면 호출 기록(memoryCalls)의 메서드와 인자를 본다.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { ghTickOffline } from '../../scripts/lib/gh-tick.ts'
+import { ghTickOffline } from '../../scripts/lib/github/gh-tick.ts'
 import { withGitHub } from '../../scripts/lib/github/port.ts'
 import type { PrFacts } from '../../scripts/lib/github/types.ts'
 import { memoryOf } from './github-memory-main.ts'

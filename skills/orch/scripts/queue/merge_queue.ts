@@ -44,17 +44,17 @@
 //      앞지르기 시도에서는 새 CI 를 기다리지 않고 제 차례에 다시 본다
 //   6. 처음 읽은 HEAD 로 --match-head-commit 머지하고 MERGED 를 확인한 뒤 원격을 fetch 하고 원격 브랜치를 지운다.
 //      fork PR, release/* 브랜치, --keep-branch 면 지우지 않는다. 그 브랜치를 base 로 둔 열린 PR 이 모두 내 PR 이면
-//      (작성자 목록은 lib/gh.ts 의 ownAuthors) 각각 `gh pr edit <n> --base <머지한 PR 의 base>` 로 옮긴 뒤 지운다.
+//      (작성자 목록은 lib/github/gh.ts 의 ownAuthors) 각각 `gh pr edit <n> --base <머지한 PR 의 base>` 로 옮긴 뒤 지운다.
 //      다른 사람의 PR 이 하나라도 있거나, 조회나 옮기기가 하나라도 실패하면 지우지 않는다
 //   7. after-merge 이벤트를 낸다. 실패하면 HOOK-FAIL 줄만 남기고 다음 PR 로 간다
 //
-// 이벤트: <orch 루트>/hooks/<이벤트>.ts 핸들러를 lib/events.ts 의 fire 로 부른다. 입력 필드는 lib/events.ts 머리 주석의 「이벤트별 필드」 다.
+// 이벤트: <orch 루트>/hooks/<이벤트>.ts 핸들러를 lib/coordinator/events.ts 의 fire 로 부른다. 입력 필드는 lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」 다.
 //   before-merge   4 의 자리. 거부면 `STOP <PR> HOOK-REJECT`, 실패와 시간 초과면 `STOP <PR> HOOK-FAIL`.
 //                  base 합치기 요청(11, `HOOK-UPDATE before-merge <이유>`)이면 큐 설정(--require-up-to-date, --stop-on-hold)과 관계없이
 //                  `<PR> before-merge 가 base 합치기를 요청했다(<횟수>/3)` 를 찍고 base 를 한 번 합쳐(update-branch. 계약 머리 자동 합치기와 충돌 처리는
 //                  최신화와 같다) 새 HEAD 의 체크를 기다린다. 체크가 아직 없어도 붙기를 기다리고, 앞지르기를 허용한 큐에서도 대기를 미루지 않는다.
 //                  새 HEAD 에서 before-merge 가 다시 난다. 큐 실행 하나에서 PR 마다 3번까지 따르고, 넷째 요청이면 `HOOK-UPDATE-LIMIT <PR> <HEAD>` 를 찍고
-//                  state/hook-update-limit.json(lib/hook-update-limit.ts)에 그 HEAD 를 남긴 뒤 `STOP <PR> HOOK-UPDATE 한도(3번)를 넘었다: <이유>` 다.
+//                  state/hook-update-limit.json(lib/queue/hook-update-limit.ts)에 그 HEAD 를 남긴 뒤 `STOP <PR> HOOK-UPDATE 한도(3번)를 넘었다: <이유>` 다.
 //                  상주 루프는 그 HEAD 를 다시 자동 머지하지 않는다. 그 PR 을 머지하면 기록에서 지운다.
 //                  base 보다 뒤처지지 않았으면 합치지 않고 `STOP <PR> 합치기 요청을 받았지만 base(<브랜치>) 보다 뒤처지지 않았다: <이유>` 다.
 //                  앞지르기 시도에서 요청을 받으면 앞지르지 않고(`<PR> 앞지르지 않는다: 훅이 base 합치기를 요청했다`) 제 차례에 다시 본다
@@ -73,7 +73,7 @@
 //   기본 모드에서는 미해결 스레드와 검사 중 HEAD 변경으로 뺀 PR 만 정리 전에 한 번 다시 판정한다. before-merge 의 합치기 요청 한도 보류는 다시 판정하지 않는다.
 //   재판정의 CI 대기 합계는 PR 마다 최대 5분(--check-timeout 이 더 짧으면 그 값)이고, 실패한 체크 등 다른 보류는 다시 보지 않는다.
 //   worker 가 고쳐야 하는 보류(통합 테스트 기록 누락, 미해결 리뷰 스레드, 합친 사본 검사 실패. 이유가 여럿이면 모두 한 번에)는 그 PR 브랜치의 살아 있는 worker 에게
-//   PR 을 머지 큐에서 뺀 이유와 준비 보고 방법을 보낸다(lib/tell-worker.ts). Run 은 --sweep-arg 로 준 --run 이고,
+//   PR 을 머지 큐에서 뺀 이유와 준비 보고 방법을 보낸다(lib/pr/tell-worker.ts). Run 은 --sweep-arg 로 준 --run 이고,
 //   Run 이나 worker 가 없으면 `<PR> worker 에게 알리지 않…` 줄만 찍는다. 체크 실패와 충돌은 보내지 않는다. 상주 루프의 CI 감시와
 //   충돌 처리가 그 worker 에게 이미 보낸다
 //
@@ -98,10 +98,10 @@
 //
 // 체크 확인 간격: 진행 중인 체크를 다시 보기까지 --poll-min-sec(기본 60)에서 시작해 두 배씩 늘리고 --poll-max-sec(기본 300)에서 멈춘다.
 //   --ci-expected-sec 를 주면 지금 도는 체크 가운데 가장 먼저 시작한 것에서 그 초가 지나는 시각을 넘겨 자지 않고, 그 뒤로는 --poll-min-sec 마다 본다.
-//   CI 가 끝난 뒤 다음 확인까지 최대 간격만큼 늦게 알아채지 않게 하려는 것이다(lib/gh-budget.ts 의 queuePollSeconds)
+//   CI 가 끝난 뒤 다음 확인까지 최대 간격만큼 늦게 알아채지 않게 하려는 것이다(lib/github/gh-budget.ts 의 queuePollSeconds)
 //
 // 차례 기록: 큐를 도는 동안 <orch 루트>/state/queue-turn/<pid>.json 에 남은 PR, 차례 PR, 단계, 단계 시작 시각을 적는다.
-//   형식과 단계 이름은 lib/queue-turn.ts 가 소유한다. 상주 루프가 읽어, 큐 때문에 자동 머지를 미룬 틱에 큐가 무엇을 기다리는지
+//   형식과 단계 이름은 lib/queue/queue-turn.ts 가 소유한다. 상주 루프가 읽어, 큐 때문에 자동 머지를 미룬 틱에 큐가 무엇을 기다리는지
 //   로그에 남기고(AUTO-MERGE-HELD), 차례 PR 은 미리 최신화하지 않는다. 차례 PR 의 HEAD 가 큐 밖에서 바뀌면 그 PR 이 STOP 으로 멈추기 때문이다.
 //   큐가 끝나거나 신호로 끝나면 단계를 `끝` 으로 남긴다. 지우는 것은 상주 루프다. 쓰지 못해도 머지는 이어 가고 첫 실패만 stderr 에 경고한다
 //
@@ -227,7 +227,7 @@
 //           4 같은 PR 을 다른 머지 큐가 이미 맡았다(QUEUE-DUP). 1 은 실행권을 확인하지 못했다(QUEUE-CLAIM-FAIL)는 뜻이기도 하다,
 //           143 SIGTERM 을 받았다, 130 SIGINT 를 받았다
 //
-// PR 실행권: 큐를 시작하기 전에 PR 마다 머지 큐 실행권(lib/pr-claim.ts 의 queue)을 잡는다. 같은 PR 을 다른 머지 큐가 맡고 있으면
+// PR 실행권: 큐를 시작하기 전에 PR 마다 머지 큐 실행권(lib/queue/pr-claim.ts 의 queue)을 잡는다. 같은 PR 을 다른 머지 큐가 맡고 있으면
 //   `QUEUE-DUP <PR> 이미 진행 중이다: pid <pid> <시작 시각> <명령과 Run>` 을 내고 4 로, 쥔 쪽이 살아 있는지 읽지 못하면 `QUEUE-CLAIM-FAIL <이유>` 와 1 로 끝난다.
 //   둘 다 아무것도 머지하지 않고, 아래 큐 잠금을 기다리지도 않는다. 같은 PR 을 든 큐가 기다렸다가 앞 큐 뒤에 그 PR 을 다시 판정하지 않게 하려는 것이다.
 //   merge-with-finish.ts 가 띄웠으면 ORCH_QUEUE_CLAIM_TOKEN 으로 받은 부모의 실행권을 제 것으로 읽고, 놓는 것은 부모다. 직접 부른 큐는 스스로 잡고 끝날 때 놓는다.
@@ -244,16 +244,16 @@
 //
 // MERGE_QUEUE_SLEEP_SCALE 는 모든 대기 시간에 곱할 배율이다(기본 1). tests 가 0 으로 둔다.
 
-import { guardWrite } from '../lib/main-guard.ts'
+import { guardWrite } from '../lib/coordinator/main-guard.ts'
 import { existsSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ConfigError } from '../lib/config.ts'
 import { repoArgProblem } from '../lib/git.ts'
-import { claimPrs, refusal, releaseClaim } from '../lib/pr-claim.ts'
-import type { Claim } from '../lib/pr-claim.ts'
+import { claimPrs, refusal, releaseClaim } from '../lib/queue/pr-claim.ts'
+import type { Claim } from '../lib/queue/pr-claim.ts'
 import { run, signalCode, stopChildren, withRun } from '../lib/proc.ts'
-import { TURN_PHASES } from '../lib/queue-turn.ts'
+import { TURN_PHASES } from '../lib/queue/queue-turn.ts'
 import { afterQueue, stopOnConfig, sweep } from './steps/finish.ts'
 import { closeJoins, JOIN_DIR_ENV } from './steps/join.ts'
 import type { StepContext } from './steps/model.ts'

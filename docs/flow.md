@@ -338,7 +338,7 @@ flowchart TD
 | `verify-merged` | `merge_queue` | `queue.verify_merged_when` 이 맞는 PR 의 합친 사본을 만든 뒤 | 예 | 사본 생성, HEAD 대조, 사본 삭제 | 사본에서 로컬 CI 실행 |
 | `after-merge` | `merge_queue` | PR 하나가 MERGED 인 것을 확인한 뒤 | 아니오 | 원격 브랜치 삭제, 그 브랜치를 base 로 둔 내 PR 의 base 옮기기 | 없음 |
 | `after-queue` | `merge_queue` | 큐가 끝나거나 보류나 큐 도중의 설정 오류로 멈춘 뒤, 하나라도 머지했고 핸들러가 있을 때 | 아니오 | 이번 큐에서 머지한 PR 목록을 핸들러에 넘기기 | 로컬 배포. `code_prs` 가 비면 건너뛴다 |
-| `after-deploy` | `finish-pr` | 배포 판정과 마지막 PR 판정 뒤, 보드 done 앞. 배포 워크플로가 없으면 정리 직후. `last_of_task` 는 마지막 PR 판정(`!`, `~`, 없으면 `lib/last-pr.ts`)이다. `deploy` 가 `failure` 나 `timeout` 이어도 내고, 그때는 보드 done 을 하지 않는다 | 아니오 | 보드 done | 업무의 마지막 PR 이면 업무 완료 처리 |
+| `after-deploy` | `finish-pr` | 배포 판정과 마지막 PR 판정 뒤, 보드 done 앞. 배포 워크플로가 없으면 정리 직후. `last_of_task` 는 마지막 PR 판정(`!`, `~`, 없으면 `lib/pr/last-pr.ts`)이다. `deploy` 가 `failure` 나 `timeout` 이어도 내고, 그때는 보드 done 을 하지 않는다 | 아니오 | 보드 done | 업무의 마지막 PR 이면 업무 완료 처리 |
 | `before-cleanup` | `cleanup-sweep` | 워크트리 하나를 지우기 직전. `--apply` 일 때만 | 예 | 소유와 머지 확인 | 저장소가 남길 워크트리 거부 |
 | `after-cleanup` | `cleanup-sweep` | 저장소 하나의 정리(`--apply`)가 끝난 뒤 | 아니오 | 지운 것과 남긴 것 출력 | 저장소 캐시 폴더 정리 |
 | `tick` | `orch-loop` | `pipeline.tick_sec` 마다 루프에 등록된 Run 하나에 한 번. 입력의 `run` 이 그 Run 이고, 주 Run 에서만 `primary` 가 true 다 | 아니오 | Run 마다 질문 확인과 정리. 원격 브랜치 정리, 보드 동기화, CI 감시는 틱마다 한 번. 충돌 처리는 `tick` 핸들러 뒤에 한다. 순서는 `orch-loop.ts` 머리 주석의 "틱" 이 소유한다 | 그 Run 의 산출물 정리. 저장소 공유 점검은 `primary` 일 때만 |
@@ -379,13 +379,13 @@ flowchart TD
 | 거부할 수 있는 이벤트의 핸들러가 거부한다 | `HOOK-REJECT <이벤트> <이유>` 를 내고 그 동작을 하지 않는다. 머지 큐는 그 PR 에서 `STOP` 이다 |
 | before-merge 핸들러가 base 합치기를 요청한다(종료 코드 11) | `HOOK-UPDATE before-merge <이유>` 를 낸다. 머지 큐는 보류하지 않고 그 PR 에 base 를 합친 뒤 CI 를 다시 기다려 before-merge 부터 다시 판정한다. 큐를 누가 걸었는지, 큐의 최신화 설정과 관계없이 같다. 큐 실행 하나에서 PR 마다 3번까지 따르고, 넷째 요청이면 `STOP <PR> HOOK-UPDATE 한도(3번)를 넘었다: <이유>` 로 보류하고 그 HEAD 를 `state/hook-update-limit.json` 에 남긴다. 상주 루프는 그 HEAD 를 자동 머지하지도 최신화하지도 않는다. 합칠 때 충돌하면 지금의 충돌 처리와 같다. base 보다 뒤처지지 않았으면 합치지 않고 보류한다. 다른 이벤트의 11 은 실패다 |
 | 거부할 수 있는 이벤트의 핸들러가 실패하거나 시간을 넘긴다 | 거부처럼 멈춘다. 줄은 `HOOK-FAIL <이벤트> <종료 코드>` 다. 시간을 넘기면 `HOOK-FAIL <이벤트> timeout`, 잠금을 기다리다 시간을 넘기면 `HOOK-FAIL <이벤트> lock` 이다. 모르는 실패로 머지하거나 지우지 않는다 |
-| 알림 이벤트의 핸들러가 실패하거나 시간을 넘긴다 | HOOK-FAIL 을 기록하고 코어 동작을 이어 간다. decision-pending 은 재시도 시각을 기록하고 다시 전달한다. 완료, 끊김 감시는 이미 보낸 메시지와 처리 기록을 보존한다. 거부할 수 있는 이벤트와 종료 코드의 정확한 계약은 `skills/orch/scripts/lib/events.ts` 가 소유한다 |
+| 알림 이벤트의 핸들러가 실패하거나 시간을 넘긴다 | HOOK-FAIL 을 기록하고 코어 동작을 이어 간다. decision-pending 은 재시도 시각을 기록하고 다시 전달한다. 완료, 끊김 감시는 이미 보낸 메시지와 처리 기록을 보존한다. 거부할 수 있는 이벤트와 종료 코드의 정확한 계약은 `skills/orch/scripts/lib/coordinator/events.ts` 가 소유한다 |
 | 같은 저장소의 같은 이벤트가 동시에 난다(PR 여럿의 `after-deploy`) | 이벤트마다 잠금을 잡아 하나씩 실행한다 |
 | worker 를 띄운 저장소가 둘 이상이다 | 이벤트는 그 PR 이나 워크트리의 저장소에서 나고, 그 저장소의 핸들러만 돈다 |
 | `config.json` 에 삭제한 셸 명령 칸이 있다 | 일반 런타임 명령은 사용법 오류(종료 코드 2)로 멈춘다. `orch-doctor`만 `INVALID-CONFIG`과 종료 코드 1로 알린다. worker와 머지 큐가 끝난 뒤 `orch doctor migrate-hooks --apply` 로 핸들러에 옮긴다 |
 | 머지한 브랜치를 base 로 둔 열린 PR 가운데 내 PR 이 아닌 것이 있거나, 그 조회 또는 base 옮기기가 실패한다 | 원격 브랜치를 남기고 `after-merge` 의 `remote_branch_deleted` 를 false 로 낸다 |
 | worker 가 `worker_done` 을 보냈는데 PR 이 아직 열려 있다 | 그 worker 터미널을 남긴다. 충돌이나 리뷰 반영을 같은 worker 가 이어 받는다. PR 이 머지되거나 닫히면 정리가 바로 닫는다 |
-| 상주 루프가 죽었거나 틱이 멈췄다 | doctor 와 status 가 pid, alive_at 기준으로 LOOP-DEAD 를 보인다. 코디네이터가 루프를 다시 시작하고 다음 틱이 상태를 다시 확인한다. 생존 기준은 `lib/loop.ts` 가 소유한다 |
+| 상주 루프가 죽었거나 틱이 멈췄다 | doctor 와 status 가 pid, alive_at 기준으로 LOOP-DEAD 를 보인다. 코디네이터가 루프를 다시 시작하고 다음 틱이 상태를 다시 확인한다. 생존 기준은 `lib/coordinator/loop.ts` 가 소유한다 |
 | `notify-conflicts` 와 상주 루프의 충돌 처리가 겹쳐 돈다 | 같은 (PR, PR HEAD, 충돌 파일) 을 두 번 보낼 수 있다. `state/notify-conflicts.json` 에 잠금이 없다. 차례로 돌면 한 번이다 |
 | 같은 저장소에 루프를 둘 띄운다 | 둘째 프로세스는 `state/loop.lock` 이나 `state/loop.json` 의 살아 있는 루프 프로세스(명령줄에 `orch-loop` 가 든 pid)를 보고 띄우지 않는다. `--run` 을 줬고 그 Run 이 아직 등록되지 않았으면 등록하고 `LOOP-JOINED` 와 0 으로 끝난다. 이미 등록됐거나 `--run` 이 없으면 `LOOP-RUNNING` 과 4 다. 등록을 모르는 옛 루프면 등록하지 못하고 4 와 안내 줄을 낸다. 부른 터미널이나 도는 루프가 다른 Run 에 묶였거나 루프의 명의를 모르면(`loop.json` 에 `bound_run` 이 없다) 그 Run 의 질문을 읽지 못하므로 띄우지도 합류하지도 않고 `LOOP-START-FENCED <Run> <묶인 Run>` 과 5 다. 부른 터미널이 어떤 Run 에도 묶이지 않았으면 `LOOP-START-UNBOUND <Run>` 과 `orca orchestration run-use --id <Run>` 안내 한 줄, 5 다. 등록된 Run 이 있고 메인이 없는데 부른 터미널이 묶이지 않았으면 `--run` 이 없어도 `LOOP-RUNNING` 대신 `LOOP-START-UNBOUND <주 Run>` 과 같은 안내, 5 다. 두 세션이 거의 동시에 `--start` 해 둘 다 루프를 띄우면 잠금을 먼저 쥔 쪽이 돌고, 진 쪽은 그 루프에 합류해 `LOOP-JOINED` 와 0 으로 끝난다. 새로 뜬 루프는 앞 루프의 `alive_at` 뒤에 쓴 등록을 지우지 않으므로 두 Run 이 함께 등록된다 |
 | Run 이 등록된 루프를 `--run` 없이 멈춘다 | 등록이 하나여도 다른 세션의 Run 일 수 있다. `finish.run` 도 없으면 다른 세션의 루프를 끊지 않게 신호를 보내지 않고 `LOOP-STOP-SHARED` 와 1 이다. 자기 Run 만 빼려면 `--stop --run`, 모두 멈추려면 `--stop --all` 이다. 마지막 Run 이 빠지면 루프가 끝난다 |
@@ -395,7 +395,7 @@ flowchart TD
 ### 머지 뒤 마지막 PR 판정
 
 머지 큐는 PR 마다 마무리를 함께 걸고, 마무리가 배포를 확인한 뒤 업무의 마지막 PR 인지 정한다.
-판정 조건은 `skills/orch/scripts/lib/last-pr.ts` 머리 주석이, 표시와 쓰는 때는 `skills/orch/references/cleanup.md` 의 "머지" 가 소유한다.
+판정 조건은 `skills/orch/scripts/lib/pr/last-pr.ts` 머리 주석이, 표시와 쓰는 때는 `skills/orch/references/cleanup.md` 의 "머지" 가 소유한다.
 
 ```mermaid
 flowchart TD

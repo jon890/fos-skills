@@ -623,7 +623,7 @@ async function run(opts: Options, cwd: string, preset?: Targets): Promise<number
     record(false, "홈 보드 검사", 0, `${homeBoard}의 내용이나 수정 시각이 바뀌었다`);
   }
   if (process.env.HEAVY_SLOT_HELD === "remote") for (const log of failedLogs) console.log(remoteLog(log).join("\n"));
-  // shard 로 돌았으면 끝 줄에 몫을 붙인다. 상주 루프가 모든 shard 의 요약을 받았는지 센다(skills/orch/scripts/lib/test-times.ts)
+  // shard 로 돌았으면 끝 줄에 몫을 붙인다. 상주 루프가 모든 shard 의 요약을 받았는지 센다(skills/orch/scripts/lib/records/test-times.ts)
   const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""}`;
   appendFileSync(summary, end + "\n");
   console.log(end);

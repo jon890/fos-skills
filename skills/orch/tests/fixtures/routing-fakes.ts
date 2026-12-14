@@ -1,9 +1,9 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { recordHistory } from '../../scripts/lib/launch-history.ts'
-import type { LaunchHistory } from '../../scripts/lib/launch-history.ts'
-import { routingRecords } from '../../scripts/lib/routing-log.ts'
+import { recordHistory } from '../../scripts/lib/launch/launch-history.ts'
+import type { LaunchHistory } from '../../scripts/lib/launch/launch-history.ts'
+import { routingRecords } from '../../scripts/lib/usage/routing-log.ts'
 
 export const PR = { number: 7, url: 'https://github.com/test/repo/pull/7', headRefName: 'feat/a', headRefOid: 'head2',
   createdAt: '2026-11-06T01:10:00Z', mergedAt: '2026-11-06T02:00:00Z', closedAt: null, state: 'MERGED', additions: 100, deletions: 30, changedFiles: 3 }

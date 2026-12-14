@@ -1,21 +1,21 @@
 // 완료 보고와 준비 상태를 따로 읽어 루프에서 확인한다. 메일을 소비하지 않는다.
 // 보낸 알림 기록: DONE-SUSPECT 는 state/done-seen/<runKey>.json 의 suspects(dispatch id 목록)에 남긴다. 키는 dispatch 이고 같은 dispatch 의
-//   worker_done 이 또 와도 다시 보내지 않는다. 파일이 디스크에 있어 루프를 다시 띄워도 이어진다. WORKER-LOST 는 lib/lost-workers.ts 가
+//   worker_done 이 또 와도 다시 보내지 않는다. 파일이 디스크에 있어 루프를 다시 띄워도 이어진다. WORKER-LOST 는 lib/worker/lost-workers.ts 가
 //   state/wait-important-lost.json 의 <Run>.<dispatch> 로 같은 방식으로 막는다. 전송이 성공한 뒤에만 기록해 실패는 다음 틱이 다시 보낸다.
 // 머지 전 완료 보고: PR 이 열린 채 온 worker_done(근거 없는 보고, 또는 준비됨 뒤 아직 열린 PR)은 DONE-SUSPECT 로 알리기 전에
-//   그 worker 를 같은 워크트리에서 이어 맡긴다(lib/continue-worker.ts). 이어 맡기면 DONE-RETURNED 를 알리고(실패하면 되돌리지 않고 알림만 다음 틱이 다시 보낸다) DONE-SUSPECT 는 보내지 않는다.
+//   그 worker 를 같은 워크트리에서 이어 맡긴다(lib/worker/continue-worker.ts). 이어 맡기면 DONE-RETURNED 를 알리고(실패하면 되돌리지 않고 알림만 다음 틱이 다시 보낸다) DONE-SUSPECT 는 보내지 않는다.
 //   dispatch 는 이미 completed 로 닫혀 send 는 ENDED, resume 은 RESUME-FAIL 이었다. 같은 PR 은 한 번만 되돌린다(state 의 returned: dispatch 와 `pr:<번호>`).
 //   이어 맡기지 못하면 이유와 `orch worker continue --dispatch <id>` 를 DONE-SUSPECT 에 적는다. 전송 기록은 되돌린 직후에 남겨 다음 틱이 다시 보내지 않는다.
 // PR 을 열기 전에 온 완료 보고: 근거 없는 worker_done 인데 브랜치에 열린 PR 도, 띄운 뒤 머지된 PR 도 없으면 같은 워크트리의 worker 에게
 //   한 번 되돌리고 DONE-RETURNED 를 알린다(사용자 결정 2026-12-05). 같은 브랜치는 한 번만 되돌린다(state 의 returned: `branch:<브랜치>`).
-//   그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 되돌리지 않고 DONE-HANDOFF 를 한 번 알린다(lib/handoff-hold.ts).
+//   그 기능에 끝나지 않은 맥 사이 인계 기록(준비 표시 포함)이 있으면 되돌리지 않고 DONE-HANDOFF 를 한 번 알린다(lib/distribution/handoff-hold.ts).
 //   두 번째나 전송 실패는 DONE-SUSPECT 에 이유와 수동 명령을 적는다. 실패 보고, PR 없는 작업, 리뷰 worker, 사람이 머지하는 지시서는 되돌리지 않는다.
-// 리뷰 dispatch 는 띄우기 기록이 지워져도 영구 이력의 spec 으로 알아본다(lib/review.ts).
+// 리뷰 dispatch 는 띄우기 기록이 지워져도 영구 이력의 spec 으로 알아본다(lib/review/review.ts).
 // 다른 저장소의 dispatch: 한 Run 에 저장소마다 루프가 있으면 모든 루프가 같은 worker_done 을 읽는다. 이 저장소에 띄우기 기록이 없고
 //   Orca 의 worker 워크트리가 다른 저장소의 것이고 그 저장소에 이 Run 을 보는 살아 있는 루프가 있으면, 근거 없는 보고를 알리지 않고 본 것으로만 남긴다.
 //   띄운 저장소의 루프가 맡는다. 그 저장소에 루프가 없으면 이 루프가 알린다. finish 가 워크트리를 지웠으면 worktreeId 앞부분의 Orca 저장소 id 로
 //   `orca repo list` 에서 저장소를 찾는다.
-//   띄운 루프는 지시서를 지운 뒤 「(지시서를 읽지 못했다)」 를 붙여 본문이 달라, Run 알림의 중복 억제(lib/run-notice.ts)를 지나 두 번 갔다(2026-11-19).
+//   띄운 루프는 지시서를 지운 뒤 「(지시서를 읽지 못했다)」 를 붙여 본문이 달라, Run 알림의 중복 억제(lib/coordinator/run-notice.ts)를 지나 두 번 갔다(2026-11-19).
 // 머지된 dispatch: 근거 없는 보고라도 띄우기 기록의 브랜치(없으면 지시서의 첫 `브랜치:` 줄)에 열린 PR 이 없고 MERGED PR 이 있으면
 //   이미 끝난 일이라 DONE-SUSPECT 를 보내지 않는다. PR 조회가 실패하면 판단하지 않고 그대로 알린다.
 //   띄운 시각 뒤에 머지된 PR 만 센다. 되돌린 dispatch 는 영구 이력의 retry_of 로 처음 띄운 dispatch 의 시각을 쓴다(launchedAt).
@@ -23,25 +23,25 @@
 //   머지 알림으로 열린 후속 Task 는 Orca 의 followUpOf 로 이전 준비 보고를 찾고, PR 의 브랜치·head·머지 커밋을 대조한다.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from '../lib/completion.ts'
+import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from '../lib/spec/completion.ts'
 import { senderOf } from '../core/message-fields.ts'
 import { mergeNotice } from '../core/merge-notice.ts'
 import { orcaJson } from '../lib/orca.ts'
 import { github, jsonResult } from '../lib/github/port.ts'
-import { linkBoardPr, prTaskRef } from '../lib/board.ts'
-import { boardPath } from '../lib/board-file.ts'
+import { linkBoardPr, prTaskRef } from '../lib/board/board.ts'
+import { boardPath } from '../lib/board/board-file.ts'
 import { makeParent, pathOf } from '../lib/paths.ts'
-import { isRegistered, loopStatus, runKey } from '../lib/loop.ts'
-import { reviewPrOfDispatch } from '../lib/review.ts'
-import { readLaunch } from '../lib/launched.ts'
-import { launchHistory, type LaunchHistory } from '../lib/launch-history.ts'
+import { isRegistered, loopStatus, runKey } from '../lib/coordinator/loop.ts'
+import { reviewPrOfDispatch } from '../lib/review/review.ts'
+import { readLaunch } from '../lib/launch/launched.ts'
+import { launchHistory, type LaunchHistory } from '../lib/launch/launch-history.ts'
 import { git, mainCheckout } from '../lib/git.ts'
-import { fire } from '../lib/events.ts'
-import { notifyRun } from '../lib/run-notice.ts'
-import { continueWorker, openPrOf } from '../lib/continue-worker.ts'
-import { handoffHold } from '../lib/handoff-hold.ts'
-import { dispatchRepo } from '../lib/main-guard.ts'
-import { assignsMergeToHuman, branchesOf } from '../lib/spec.ts'
+import { fire } from '../lib/coordinator/events.ts'
+import { notifyRun } from '../lib/coordinator/run-notice.ts'
+import { continueWorker, openPrOf } from '../lib/worker/continue-worker.ts'
+import { handoffHold } from '../lib/distribution/handoff-hold.ts'
+import { dispatchRepo } from '../lib/coordinator/main-guard.ts'
+import { assignsMergeToHuman, branchesOf } from '../lib/spec/spec.ts'
 
 type Json = Record<string, any>
 type Seen = { ids: string[]; last: string; suspects: string[]; events: string[]; returned?: string[]; returnNotes?: Record<string, string> }
@@ -233,7 +233,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
           // 지시서를 확인하지 못하면 기존 절차를 따른다.
         }
       }
-      // 인계하려고 표시했거나 넘기는 중인 기능의 worker 는 되돌리지 않는다(lib/handoff-hold.ts). 알림은 한 번만 보낸다
+      // 인계하려고 표시했거나 넘기는 중인 기능의 worker 는 되돌리지 않는다(lib/distribution/handoff-hold.ts). 알림은 한 번만 보낸다
       const hold = shouldReturn && !seen.suspects.includes(dispatch) && !seen.returned?.includes(dispatch)
         ? handoffHold(repo, { worktree: launch?.worktree, dispatch, branch: launch?.branch ?? (typeof pr?.branch === 'string' ? pr.branch : null) }) : null
       if (hold) {

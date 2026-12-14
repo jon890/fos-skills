@@ -33,7 +33,7 @@ export function isFeedbackReviewer(value: unknown): value is string {
 // 폐기된 이벤트의 시간 제한은 설정 파일에서 읽지 않고 doctor 에서 알린다.
 export const RETIRED_DRAFT_CI_EVENTS: readonly string[] = ['before-ready', 'pr-ready']
 
-// 이벤트 핸들러의 이벤트 이름. lib/events.ts 의 EVENTS 키와 같은 순서이고, skills/orch/tests/lib-events.spec.ts 가 두 목록이 같은지 본다.
+// 이벤트 핸들러의 이벤트 이름. lib/coordinator/events.ts 의 EVENTS 키와 같은 순서이고, skills/orch/scripts/lib/coordinator/events.spec.ts 가 두 목록이 같은지 본다.
 // hooks.timeouts 의 아는 이름이다
 export const HOOK_EVENT_NAMES: readonly string[] = [
   'before-launch',

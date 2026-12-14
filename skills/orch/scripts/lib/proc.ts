@@ -35,7 +35,7 @@
 // (heavy-slot 의 가벼운 검사와 중첩 호출, mem-gate 의 명령)에 쓴다. pid, 신호, 표준 입출력이 그대로 명령에 넘어간다.
 // 판정과 함정은 그 함수 위 주석이 소유한다.
 //
-// 진행 중인 자식: runAsync, runInherit 와 lib/events.ts 의 핸들러 실행이 띄운 자식을 끝날 때까지 기억한다(trackChild).
+// 진행 중인 자식: runAsync, runInherit 와 lib/coordinator/events.ts 의 핸들러 실행이 띄운 자식을 끝날 때까지 기억한다(trackChild).
 // 신호를 받은 명령은 끝내기 전에 stopChildren 을 불러 자식을 남기지 않는다. 기억한 자식에 TERM 을 보내고,
 // 유예(기본 STOP_GRACE_MS, 2초) 뒤에도 살아 있으면 KILL 을 보낸다. 그룹으로 띄운 자식(핸들러, group 을 준 runAsync)은 그룹 전체에 보낸다.
 // 자식도 stopChildren 으로 자기 자식을 끝내는 명령이면, 부르는 쪽은 유예를 STOP_GRACE_MS 보다 길게 준다.
@@ -158,7 +158,7 @@ export async function stopChildren(signal: NodeJS.Signals, graceMs = STOP_GRACE_
   for (const entry of targets) if (trackedAlive(entry)) signalTracked(entry, 'SIGKILL')
 }
 
-// stopChildren 뒤에 띄우지 않은 자식의 이유. lib/events.ts 도 같은 문구를 낸다
+// stopChildren 뒤에 띄우지 않은 자식의 이유. lib/coordinator/events.ts 도 같은 문구를 낸다
 export function stoppedReason(argv: string[], signal: NodeJS.Signals): string {
   return `${argv[0]} 를 띄우지 않았다: ${signal} 를 받아 끝내는 중이다`
 }
@@ -401,7 +401,7 @@ async function waitGroupGone(pid: number, ms: number): Promise<boolean> {
   return true
 }
 
-// 새 프로세스 그룹으로 띄우고 그룹이 모두 끝난 뒤에 돌아온다. 사건 대기(lib/wait-events.ts)가 쓴다.
+// 새 프로세스 그룹으로 띄우고 그룹이 모두 끝난 뒤에 돌아온다. 사건 대기(lib/advance/wait-events.ts)가 쓴다.
 // runAsync 와 다른 점: 셸이 끝나도 그룹에 남은 프로세스(TERM 을 무시한 손자, 백그라운드 손자)를 끝낸 뒤 돌아오고,
 // 시간 초과와 출력 한도 초과를 종료 코드가 아니라 결과 종류로 돌려준다. runAsync 는 출력 초과를 1 로 내 「아직」 과 구분되지 않는다.
 // 끝내기: 그룹에 TERM, killGraceMs 뒤 KILL, 다시 killGraceMs 까지 그룹이 사라지기를 기다린다. 그래도 남으면 orphan 이다.

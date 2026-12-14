@@ -1,15 +1,15 @@
 // 움직임 확인: 화면 상태가 아니라 무엇이 바뀌었는지로 오래 움직이지 않은 worker 와, worker 없이 멈춘 보드 단계를 찾는다.
-//     Orca 의 structured worker 는 화면이 대화 기록 꼴이라 멈춤 확인이 입력란을 찾지 못한다(늘 unknown). 판정과 기록 형식은 lib/movement.ts
+//     Orca 의 structured worker 는 화면이 대화 기록 꼴이라 멈춤 확인이 입력란을 찾지 못한다(늘 unknown). 판정과 기록 형식은 lib/advance/movement.ts
 //     머리 주석이 소유하고, 이 단계는 읽기, 기록, 알리기만 한다. 코디네이터가 지금 상태를 직접 볼 때는 stalled-workers.ts 가 같은 판정을 낸다.
 //     pipeline.idle_min 이 0 이고 pipeline.idle_exited 가 false 면 돌지 않는다.
 //     화면: 멈춤 확인이 이번 틱에 읽은 화면 끝 줄의 hash 를 state/movement.json 의 screens[<dispatch>] 에 바뀐 시각과 함께 둔다. 화면을 다시 읽지 않는다.
-//     같은 화면의 백그라운드 작업 표시(core/screen.ts 의 backgroundWork)도 background 로 둔다. 판정은 그 표시가 있으면 멈춤으로 보지 않는다(lib/movement.ts).
+//     같은 화면의 백그라운드 작업 표시(core/screen.ts 의 backgroundWork)도 background 로 둔다. 판정은 그 표시가 있으면 멈춤으로 보지 않는다(lib/advance/movement.ts).
 //     기다리는 이유: 그 Run 의 질문을 읽지 못했거나, 그 dispatch(또는 터미널)가 보낸 미답변 질문이 있거나, 그 워크트리의 열린 Ready PR 이
 //     지금 HEAD 로 CI 를 통과했거나 루프 최신화 뒤 CI 를 기다리는 중이거나 --hold 로 대기를 지시했으면 멈춤으로 보지 않는다. exited 는 이유가 있어도 알린다.
 //     worker: idle 로 처음 멈춘 dispatch 에는 `orch worker send --no-reply` 로 「지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다」를 한 번 보낸다.
 //     답하지 않은 질문이 있는 worker 는 멈춤이 아니라서 보내지 않는다. 그 말이 간 뒤에도 같은 멈춤이면 그 worker 를 띄운 Run 에 WORKER-IDLE 을 한 번 쓴다.
 //     exited 는 그 말 없이 바로 WORKER-IDLE 이다. text 는 `<dispatch> <idle 또는 exited> <움직임 뒤 분 또는 ->분 <워크트리 이름 또는 -> <터미널 또는 ->` 이다.
-//     다시 알리는 때와 재촉 기록은 lib/movement.ts 의 「알림 기록」 이다.
+//     다시 알리는 때와 재촉 기록은 lib/advance/movement.ts 의 「알림 기록」 이다.
 //     단계: 맡은 Run 의 worker 목록을 모두 읽은 틱에만 본다. 새로 멈춘 단계마다 주 Run 에 Orca 메시지로 STAGE-STALLED(text `<보드 항목 id>
 //     <worktree 칸, 없으면 branch 칸> <분>분 <끝나지 않은 첫 단계>`)를 쓴다. 못 읽은 Run 이 있으면 단계 기록을 그대로 둔다.
 //     보드를 읽지 못했거나 movement.json 을 쓰지 못하면 errors 의 movement 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」).
@@ -20,17 +20,17 @@ import { fileURLToPath } from 'node:url'
 import { allowNoChecksOf } from '../../core/queue-settings.ts'
 import { loadConfig } from '../../lib/config.ts'
 import { real } from '../../lib/fs.ts'
-import { ciState, requiredNames } from '../../lib/gh.ts'
+import { ciState, requiredNames } from '../../lib/github/gh.ts'
 import { mainCheckout } from '../../lib/git.ts'
-import { collectStages, collectWorkers, idleNotices, markScreen, readRecords, stageNotices, tailHash, workerHold } from '../../lib/movement.ts'
-import type { IdleRecord, ScreenMark } from '../../lib/movement.ts'
+import { collectStages, collectWorkers, idleNotices, markScreen, readRecords, stageNotices, tailHash, workerHold } from '../../lib/advance/movement.ts'
+import type { IdleRecord, ScreenMark } from '../../lib/advance/movement.ts'
 import { makeParent, orchDir, pathOf } from '../../lib/paths.ts'
 import { run as runCommand } from '../../lib/proc.ts'
-import { inFlight, readRefresh, refreshFile } from '../../lib/refresh.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
+import { inFlight, readRefresh, refreshFile } from '../../lib/queue/refresh.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
 import { backgroundWork } from '../../core/screen.ts'
-import { liveSteps } from '../../lib/step-ready.ts'
-import { worktreePaths } from '../../lib/workers.ts'
+import { liveSteps } from '../../lib/advance/step-ready.ts'
+import { worktreePaths } from '../../lib/worker/workers.ts'
 import type { Context, StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { openPrs } from './prs.ts'

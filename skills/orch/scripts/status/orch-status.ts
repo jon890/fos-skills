@@ -1,5 +1,5 @@
 // 사람용 요약 `orch status`. 저장소의 상주 루프, Run 마다의 worker, 보드를 한 번에 판정 줄로 낸다. 읽기만 하고 아무것도 쓰지 않는다.
-// 계약은 docs/features/orch-cli/design.md 의 「`orch status` (PR2)」 다. 판정은 각 lib 가 소유한다(루프 lib/loop.ts, 움직임 lib/movement.ts, 보드 lib/board.ts).
+// 계약은 docs/features/orch-cli/design.md 의 「`orch status` (PR2)」 다. 판정은 각 lib 가 소유한다(루프 lib/coordinator/loop.ts, 움직임 lib/advance/movement.ts, 보드 lib/board/board.ts).
 //
 // 사용법:
 //     orch-status.ts --repo DIR [--run ID]...
@@ -11,9 +11,9 @@
 // 출력(한 줄에 판정 하나):
 //     LOOP-ALIVE <pid> runs=<등록된 Run 을 쉼표로 또는 -> last_tick=<시각 또는 -> bundle=<버전 또는 ->   루프가 살았다
 //     LOOP-STALE <repo> <pid> <번들>                   살아 있지만 지금 세션의 user 설치본과 다른 번들이다(doctor 와 같은 판정)
-//     LOOP-DEAD <repo> <이유>                         루프가 없거나 죽었다(lib/loop.ts 의 loopStatus. 재확인을 기다리지 않는다)
+//     LOOP-DEAD <repo> <이유>                         루프가 없거나 죽었다(lib/coordinator/loop.ts 의 loopStatus. 재확인을 기다리지 않는다)
 //     LOOP-TERMINAL-MISMATCH <Run> registered=<터미널> MAIN=<터미널> ...   메인과 등록 터미널이 달라 루프 시작 명령을 안내한다
-//     MAIN <Run> terminal=<터미널>                   저장소의 메인 코디네이터(lib/main-coordinator.ts 의 findMain, ADR-035)
+//     MAIN <Run> terminal=<터미널>                   저장소의 메인 코디네이터(lib/coordinator/main-coordinator.ts 의 findMain, ADR-035)
 //     MAIN-NONE stale=<등록됐지만 살아 있지 않은 Run 을 쉼표로 또는 ->   메인이 없다. Run 에 묶인 터미널의 orch loop start 가 넘겨받는다
 //     MAIN-REBIND <Run> <Run 복구 명령>               stale 이 있을 때 MAIN-NONE 뒤에 낸다. 첫 stale Run 에 다시 묶거나 새 Run 을 만들고 루프를 시작한다
 //     MAIN-UNKNOWN <이유>                             메인을 판정하지 못했다(Orca 조회 실패)
@@ -27,7 +27,7 @@
 //     SKIP-BOARD <이유>                               보드를 읽지 못했다
 //     DISTRIBUTE <넘김 인스턴스 id 수/상한, …>         이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능이 있을 때만 낸다. 기능 목록은 orch distribute status
 //     SKIP-STAGES <이유>                              멈춘 단계를 판정하지 못했다
-//     STALLED …, STAGE …                              멈춘 worker 와 worker 없이 멈춘 보드 단계. 꼴은 stalled-workers 와 같다(lib/movement.ts 의 workerLine, stageLine)
+//     STALLED …, STAGE …                              멈춘 worker 와 worker 없이 멈춘 보드 단계. 꼴은 stalled-workers 와 같다(lib/advance/movement.ts 의 workerLine, stageLine)
 //
 // 짧은 출력과 --full 이 같다. 설명 줄이 없다.
 // 종료 코드: 0 읽었다(멈춘 것이 있어도 0. MAIN-UNKNOWN 도 0), 1 worker 목록이나 보드, 배포 뒤 할 일 목록을 하나라도 읽지 못했다, 2 사용법이나 설정 오류
@@ -40,21 +40,21 @@ import { expandArgs } from '../lib/args.ts'
 import { orchWord } from '../lib/commands.ts'
 import { shQuote } from '../lib/py.ts'
 import { followupLine, openFollowups } from '../core/followups.ts'
-import { loadFollowups } from '../lib/followups.ts'
-import { readBoard } from '../lib/board.ts'
-import { distributeSummary } from '../lib/distribute.ts'
+import { loadFollowups } from '../lib/advance/followups.ts'
+import { readBoard } from '../lib/board/board.ts'
+import { distributeSummary } from '../lib/distribution/distribute.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { rawSection } from '../core/config-zone.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
-import { staleLoopBundles } from '../lib/loop-bundle.ts'
-import { loopStatus, registeredRuns } from '../lib/loop.ts'
-import { findMain } from '../lib/main-coordinator.ts'
-import { readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand } from '../lib/main-guard.ts'
-import { listRequests, openRequests } from '../lib/requests.ts'
-import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine, worktreeOf } from '../lib/movement.ts'
-import { boardPath } from '../lib/board-file.ts'
-import { workerRows } from '../lib/workers.ts'
+import { staleLoopBundles } from '../lib/coordinator/loop-bundle.ts'
+import { loopStatus, registeredRuns } from '../lib/coordinator/loop.ts'
+import { findMain } from '../lib/coordinator/main-coordinator.ts'
+import { readRebindRun, RUN_LOOKUP_NOTICE, runRebindCommand } from '../lib/coordinator/main-guard.ts'
+import { listRequests, openRequests } from '../lib/coordinator/requests.ts'
+import { collectStages, collectWorkers, movementSettings, screenMarks, stageLine, workerLine, worktreeOf } from '../lib/advance/movement.ts'
+import { boardPath } from '../lib/board/board-file.ts'
+import { workerRows } from '../lib/worker/workers.ts'
 import { oldWorkerReports } from '../loop/takeover.ts'
 
 const USAGE = '사용법: orch-status.ts --repo DIR [--run ID]...'

@@ -21,7 +21,7 @@ export function github(): GitHub {
   return ports.getStore() ?? ghPort
 }
 
-// lib/gh.ts 의 ghJson 이 내던 실패 글과 같다
+// lib/github/gh.ts 의 ghJson 이 내던 실패 글과 같다
 export function failureText(f: GhFailure): string {
   if (f.kind === 'parse') return `${f.command} 의 출력이 JSON 이 아니다`
   return `${f.command} 가 종료 코드 ${f.code} 로 끝났다: ${(f.stderr || f.stdout).trim()}`

@@ -54,6 +54,24 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 | 동시 수 낮추기 | `node scripts/run-tests.ts --concurrency 4` | 기본은 CPU 수 이하, 최대 8이에요. worker 여럿이 함께 검증할 때 낮춰요 |
 | 오래 걸릴 때 | `--background` 로 띄우고 `--wait` 로 기다리기 | 한 번의 `--wait` 는 Bash 도구의 600초 안에 끝나요 |
 
+### orch 테스트 자리
+
+orch 테스트는 확인하는 스크립트 바로 옆에 `<이름>.spec.ts` 로 둬요. 스크립트를 고칠 때 볼 테스트가 같은 폴더에 있게 하려는 거예요. 경로는 `skills/orch/` 기준이에요.
+
+| 대상 | 자리 |
+| --- | --- |
+| 스크립트 하나를 확인하는 테스트 | 그 스크립트와 같은 폴더(`scripts/core/config.ts` 의 테스트는 `scripts/core/config.spec.ts`) |
+| 여러 스크립트를 다루는 테스트 | 테스트 이름과 앞 낱말이 가장 많이 겹치는 스크립트 옆. 겹치는 것이 없으면 가장 많이 가리킨 폴더 |
+| 진입점으로 명령 하나를 띄우는 테스트 | 그 명령 스크립트 옆(`board-edit.spec.ts` 는 `scripts/board/`) |
+| 훅 테스트 | `hooks/` 의 훅 스크립트 옆 |
+| 폴더 구조, 문서와 코드의 대조, 금지 import 처럼 대상이 하나가 아닌 검사 | `tests/structure/` |
+| 진입점과 실행기 자체, 여러 명령을 한 번에 도는 고정 입력 기록 | `tests/cli/` |
+| 여러 테스트가 쓰는 도우미 | `tests/helpers/` |
+| 가짜 실행 파일, 녹화, 고정 입력 기록 | `tests/fixtures/`, `tests/golden/`, `tests/loop-order/` |
+
+- 스크립트 폴더에는 운영 코드와 `*.spec.ts` 만 둬요. 도우미와 고정 입력을 두면 묶음 폴더의 `.ts` 를 세는 검사가 운영 스크립트와 구분하지 못해요. 스크립트 폴더를 훑는 코드는 `.spec.ts` 를 빼고 세요.
+- 스크립트 옆 테스트는 타입 검사에서 빠져 있어요(`tsconfig.json` 의 `exclude`).
+
 CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. 첫 shard 에서 `claude plugin test .` 와 타입 검사도 해요. `Tests` job 은 모든 shard 의 결과를 모아요.
 
 각 shard 는 파일별 시간이 든 `summary.txt` 를 `test-times-<shard>` artifact 로 14일 동안 올려요. orch 상주 루프가 설정 `test_times.workflow` 를 가진 저장소에서 이 기록을 모아 느린 테스트를 보드에 올려요. 느린 테스트를 줄이는 일은 [`test-speed`](../skills/test-speed/README.md) 가 맡아요.

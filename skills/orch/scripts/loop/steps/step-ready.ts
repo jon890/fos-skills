@@ -1,4 +1,4 @@
-// 6-2. 다음 단계 알림. movement 설정과 무관하게 돌며 전송 성공만 보드별 알림 기록(lib/step-ready.ts)에 남긴다.
+// 6-2. 다음 단계 알림. movement 설정과 무관하게 돌며 전송 성공만 보드별 알림 기록(lib/advance/step-ready.ts)에 남긴다.
 // PR 줄이 있는 항목은 앞 PR 이 모두 머지돼 차례가 된 미머지 줄마다 `STEP-READY <항목> ask PR<번호> <이름>` 을 보낸다.
 // 표에서 빠졌지만 열린 PR 이 걸려 남긴 줄은 `BOARD-PR-ROW-KEPT`, 배정된 줄이 없어진 worker 는 `BOARD-PR-ROW-UNASSIGNED` 로 알린다.
 // 같은 보드를 여러 저장소의 루프가 봐도 기록이 하나라 같은 단계는 한 번만 알린다.
@@ -6,11 +6,11 @@
 // 한도 알림의 새 전이는 보드 유무·자동 진행 설정과 관계없이 머신 파일에 남긴다.
 import { existsSync } from 'node:fs'
 import { readyNotices } from '../../core/step-ready.ts'
-import { boardPath } from '../../lib/board-file.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
-import { boardReadySteps, liveSteps, withBoardNotices } from '../../lib/step-ready.ts'
-import { notifyLimitChecks, recordWorkerLimited, workerLimitedAt } from '../../lib/worker-limited.ts'
-import { missingRowKeys, worktreePaths } from '../../lib/workers.ts'
+import { boardPath } from '../../lib/board/board-file.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
+import { boardReadySteps, liveSteps, withBoardNotices } from '../../lib/advance/step-ready.ts'
+import { notifyLimitChecks, recordWorkerLimited, workerLimitedAt } from '../../lib/worker/worker-limited.ts'
+import { missingRowKeys, worktreePaths } from '../../lib/worker/workers.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { log, oneLine, rowsOf, stallEntries } from './shared.ts'

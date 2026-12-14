@@ -9,10 +9,10 @@ import type { Section } from '../core/config.ts'
 import { distinctPaths, getAt, parsePath, rejectedProblems, setAt, touched, unsetAt, within } from '../core/config-edit.ts'
 import { isObject, jsonEqual } from '../core/json.ts'
 import { readConfigFile, updateConfig } from '../lib/config.ts'
-import { loadMachineConfig, machineConfigPath } from '../lib/machine-config.ts'
+import { loadMachineConfig, machineConfigPath } from '../lib/machine/machine-config.ts'
 import { MACHINE_SECTIONS, machineKnown, machineProblems } from '../core/machine-config.ts'
 import { orchContext } from '../lib/bundle.ts'
-import { loopStatus } from '../lib/loop.ts'
+import { loopStatus } from '../lib/coordinator/loop.ts'
 import { requireMigrated } from '../lib/paths.ts'
 
 const USAGE = '사용법: orch config show [--all] [<절>] | get <절.키> | set <절.키> <값> [<절.키> <값>...] [--json] | unset <경로>... [--repo <폴더> | --machine]\n--machine 은 저장소 대신 이 맥의 머신 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)을 읽고 쓴다.\nshow --all 은 저장소의 모든 활성 키를 설정 키, 현재 값, 기본값, 재정의 여부, 설명 열로 보인다.\n-- 로 시작하는 값은 -- 뒤에 둔다. 그때 --json 은 -- 앞에 둔다.'
@@ -106,7 +106,7 @@ function runMachine(verb: string, values: string[], paths: string[][], json: boo
 }
 
 // show --all 은 참고 파일도 지금 번들의 기본값에 맞춘다. orch 루트가 없으면 만들지 않는다. 실패해도 표는 이미 냈으므로 경고만 한다
-function refreshQuietly(reference: typeof import('../lib/config-reference.ts'), repo: string): void {
+function refreshQuietly(reference: typeof import('../lib/setup/config-reference.ts'), repo: string): void {
   try {
     const result = reference.refreshReference(repo, { scriptsDir: resolve(fileURLToPath(new URL('..', import.meta.url))) })
     const kept = reference.keptMessage(result.status, result.file)
@@ -139,7 +139,7 @@ async function main(): Promise<number> {
         const name = values[0]
         if (name !== undefined && !(SECTIONS as readonly string[]).includes(name)) throw new ConfigError(`모르는 절이다: ${name}. ${SECTIONS.join(', ')} 중 하나다`)
         if (options.all) {
-          const reference = await import('../lib/config-reference.ts')
+          const reference = await import('../lib/setup/config-reference.ts')
           process.stdout.write(reference.showAllTable(reference.showAllRows(raw, name as Section | undefined)))
           refreshQuietly(reference, repo)
           return 0
@@ -207,7 +207,7 @@ async function main(): Promise<number> {
     // 이슈 기능을 켜는 순간의 기능 항목은 기존 항목으로 남겨 자동으로 만들지 않는다(docs/features/issue-tracking/design.md 의 baseline)
     const issueChange = changes.find(change => change.changed && within('issues.enabled', change.names.join('.')))
     if (issueChange) {
-      const issues = await import('../lib/issues.ts')
+      const issues = await import('../lib/board/issues.ts')
       const enabled = issueChange.names.length === 1 ? getAt(issueChange.value, ['enabled']) : issueChange.value
       const before = issueChange.names.length === 1 ? getAt(issueChange.old, ['enabled']) : issueChange.old
       if (enabled === true && before !== true) {

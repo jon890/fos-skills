@@ -1,11 +1,11 @@
-// 배포 뒤 확인(보통 틱, 다음 단계 알림 바로 앞). 규칙은 lib/step-checks.ts 머리 주석이 소유한다.
+// 배포 뒤 확인(보통 틱, 다음 단계 알림 바로 앞). 규칙은 lib/advance/step-checks.ts 머리 주석이 소유한다.
 // 통과로 끝난 단계의 다음 단계 알림이 같은 틱에 나가도록 notifyStepReady 앞에서 돈다. 느린 틱과 gh 가 끊긴 틱에는 돌지 않는다.
 // 실패와 거절 알림은 주 Run 에 바로 보낸다. 오류는 step-checks 칸에 남긴다.
 import { existsSync } from 'node:fs'
-import { boardPath } from '../../lib/board-file.ts'
-import { ghTickOffline } from '../../lib/gh-tick.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
-import { checkStepChecks } from '../../lib/step-checks.ts'
+import { boardPath } from '../../lib/board/board-file.ts'
+import { ghTickOffline } from '../../lib/github/gh-tick.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
+import { checkStepChecks } from '../../lib/advance/step-checks.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { log, oneLine } from './shared.ts'

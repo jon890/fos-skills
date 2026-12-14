@@ -1,4 +1,4 @@
-// worker 셸의 PATH 를 가짜로 정하는 도구. lib/worker-path.ts 가 ORCH_WORKER_PATH 를 worker 셸의 PATH 로 읽는다.
+// worker 셸의 PATH 를 가짜로 정하는 도구. lib/launch/worker-path.ts 가 ORCH_WORKER_PATH 를 worker 셸의 PATH 로 읽는다.
 // launch 와 resume 을 돌리는 테스트가 이 기계의 셸 설정에 기대지 않게 한다.
 
 import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'

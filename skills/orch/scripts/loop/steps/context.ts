@@ -4,33 +4,33 @@
 // 틱의 Run: 틱 자식은 등록을 다시 읽는다. 등록이 없으면 --run(또는 finish.run) 하나를, 그것도 없으면 Run 없는 한 칸을 맡는다.
 //
 // 설정: pipeline.tick_sec(양수, 기본 300), pipeline.slow_sec(양수, 없으면 null. orch-loop.ts 머리 주석의 「느린 단계」), pipeline.digest_sec(양수, 기본 1800), pipeline.request_ack_sec(양수, 기본 1800. requests.ts), pipeline.stall_ticks({"error": 0 이상의 정수, "idle": 0 이상의 정수}. stalls.ts 머리 주석의 「멈춤 확인」),
-//     pipeline.stall_error_retries(0 이상의 정수, 기본 3. lib/stall-retry.ts),
-//     pipeline.idle_min, pipeline.idle_exited(movement.ts 머리 주석의 「움직임 확인」. lib/movement.ts 의 movementSettings 가 읽는다), finish.run, finish.specs_dir, queue.required,
-//     queue.auto_merge, queue.auto_review, queue.bot_prs(core/bot-prs.ts 의 botPrRules. bot-prs.ts 머리 주석의 「봇 PR」), pipeline.watch_authors(lib/gh.ts 의 watchAuthors. external-prs.ts 머리 주석), migrations.dirs, migrations.before, migrations.blocked_after_sec(lib/auto-merge.ts 의 autoMergeConfig 가 읽는다.
+//     pipeline.stall_error_retries(0 이상의 정수, 기본 3. lib/worker/stall-retry.ts),
+//     pipeline.idle_min, pipeline.idle_exited(movement.ts 머리 주석의 「움직임 확인」. lib/advance/movement.ts 의 movementSettings 가 읽는다), finish.run, finish.specs_dir, queue.required,
+//     queue.auto_merge, queue.auto_review, queue.bot_prs(core/bot-prs.ts 의 botPrRules. bot-prs.ts 머리 주석의 「봇 PR」), pipeline.watch_authors(lib/github/gh.ts 의 watchAuthors. external-prs.ts 머리 주석), migrations.dirs, migrations.before, migrations.blocked_after_sec(lib/pr/auto-merge.ts 의 autoMergeConfig 가 읽는다.
 //     auto-merge.ts 머리 주석의 「자동 머지」), queue.sweep_args(자동 머지가 큐에 --sweep-arg 로 넘긴다),
-//     pipeline.refresh_slots, pipeline.refresh_worker_paths 와 머지 큐의 최신화 키(lib/refresh.ts 의 refreshSettings 가 읽는다. refresh.ts 머리 주석의 「최신화」).
+//     pipeline.refresh_slots, pipeline.refresh_worker_paths 와 머지 큐의 최신화 키(lib/queue/refresh.ts 의 refreshSettings 가 읽는다. refresh.ts 머리 주석의 「최신화」).
 //     finish 절과 queue 절은 타입 구역(core/config-zone.ts 의 readKeys, rawSection)으로 읽는다.
 //     pipeline.enabled 는 읽지 않는다. 이 루프가 하는 일은 모두 그 값과 무관하게 돈다.
 
 import { autoAdvanceOf } from '../../core/auto-advance.ts'
 import { isObject } from '../../core/json.ts'
-import { autoMergeConfig } from '../../lib/auto-merge.ts'
+import { autoMergeConfig } from '../../lib/pr/auto-merge.ts'
 import { botPrRules } from '../../core/bot-prs.ts'
-import { watchAuthors } from '../../lib/gh.ts'
+import { watchAuthors } from '../../lib/github/gh.ts'
 import type { BotPrRule } from '../../core/bot-prs.ts'
-import type { AutoMergeConfig } from '../../lib/auto-merge.ts'
+import type { AutoMergeConfig } from '../../lib/pr/auto-merge.ts'
 import { allowNoChecksOf, holdCheckOf } from '../../core/queue-settings.ts'
 import { loadConfig } from '../../lib/config.ts'
 import { rawSection, readKeys } from '../../core/config-zone.ts'
-import type { Found } from '../../lib/conflicts.ts'
-import { readLoop, registeredRuns } from '../../lib/loop.ts'
-import type { LoopState } from '../../lib/loop.ts'
-import { movementSettings } from '../../lib/movement.ts'
-import type { MovementSettings } from '../../lib/movement.ts'
+import type { Found } from '../../lib/pr/conflicts.ts'
+import { readLoop, registeredRuns } from '../../lib/coordinator/loop.ts'
+import type { LoopState } from '../../lib/coordinator/loop.ts'
+import { movementSettings } from '../../lib/advance/movement.ts'
+import type { MovementSettings } from '../../lib/advance/movement.ts'
 import { peerPrFilter } from '../pr-ownership.ts'
-import { poll } from '../../lib/questions.ts'
-import { refreshSettings } from '../../lib/refresh.ts'
-import type { RefreshSettings } from '../../lib/refresh.ts'
+import { poll } from '../../lib/coordinator/questions.ts'
+import { refreshSettings } from '../../lib/queue/refresh.ts'
+import type { RefreshSettings } from '../../lib/queue/refresh.ts'
 import type { CiEntry, Lookup, Prs, Stall, StallState, TickRun, Waiting } from './shared.ts'
 
 // 기본값은 키 정의 표(core/config-keys.ts)가 갖는다
@@ -43,12 +43,12 @@ export type Context = {
   tickSec: number
   // pipeline.slow_sec. 느린 단계(보드 동기화, 정리)를 따로 도는 주기(초). null 이면 틱마다 함께 돈다(orch-loop.ts 머리 주석의 「느린 단계」)
   slowSec: number | null
-  // pipeline.digest_sec. 모아 보내는 알림의 주기(초, lib/notice-digest.ts)
+  // pipeline.digest_sec. 모아 보내는 알림의 주기(초, lib/coordinator/notice-digest.ts)
   digestSec: number
   // pipeline.request_ack_sec. 받은 요청에 받음 답이 없을 때 보낸 쪽에 알리기까지의 시간(초, steps/requests.ts)
   requestAckSec: number
   stallTicks: Record<StallState, number>
-  // pipeline.stall_error_retries. 저장소 핸들러가 없을 때 error 멈춤마다 다시 진행시키는 최대 횟수(lib/stall-retry.ts)
+  // pipeline.stall_error_retries. 저장소 핸들러가 없을 때 error 멈춤마다 다시 진행시키는 최대 횟수(lib/worker/stall-retry.ts)
   stallErrorRetries: number
   // pipeline.idle_min, pipeline.idle_exited(movement.ts 머리 주석의 「움직임 확인」)
   autoAdvance: boolean
@@ -56,13 +56,13 @@ export type Context = {
   autoMerge: AutoMergeConfig
   allowNoChecks: boolean
   holdCheck: string | null
-  // pipeline.refresh_slots 와 머지 큐의 최신화 기준(refresh.ts 머리 주석의 「최신화」, lib/refresh.ts 의 refreshSettings)
+  // pipeline.refresh_slots 와 머지 큐의 최신화 기준(refresh.ts 머리 주석의 「최신화」, lib/queue/refresh.ts 의 refreshSettings)
   refresh: RefreshSettings
-  // config 의 queue.sweep_args 그대로. 자동 머지가 lib/auto-merge.ts 의 sweepArgs 로 큐의 Run 에 맞춘다
+  // config 의 queue.sweep_args 그대로. 자동 머지가 lib/pr/auto-merge.ts 의 sweepArgs 로 큐의 Run 에 맞춘다
   sweepArgs: unknown
   // queue.bot_prs(core/bot-prs.ts 의 botPrRules). 비었으면 봇 PR 단계(bot-prs.ts)가 아무것도 하지 않는다
   botPrs: BotPrRule[]
-  // pipeline.watch_authors(lib/gh.ts 의 watchAuthors). 비었으면 외부 PR 감시(external-prs.ts)가 아무것도 하지 않는다
+  // pipeline.watch_authors(lib/github/gh.ts 의 watchAuthors). 비었으면 외부 PR 감시(external-prs.ts)가 아무것도 하지 않는다
   watchAuthors: string[]
 }
 
@@ -83,7 +83,7 @@ export function context(repo: string, run: string | undefined, specsDir: string 
   if (!run) finishKeys.push('run')
   if (!specsDir) finishKeys.push('specs_dir')
   const finish = readKeys(config, 'finish', finishKeys)
-  // sweep_args 는 원본 그대로 넘긴다. lib/auto-merge.ts 의 sweepArgs 가 틀린 값을 null 로 보므로 설정 오류로 막지 않는다
+  // sweep_args 는 원본 그대로 넘긴다. lib/pr/auto-merge.ts 의 sweepArgs 가 틀린 값을 null 로 보므로 설정 오류로 막지 않는다
   const queue = rawSection(config, 'queue')
   return {
     repo,

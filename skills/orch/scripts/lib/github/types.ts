@@ -102,7 +102,7 @@ export interface GitHub {
     titlesAsync(ref: RepoRef, keys: readonly TitleKey[], cwd: string): Promise<(Record<string, unknown> | null)[] | null>
   }
   checks: {
-    // HEAD 별 공유 스냅샷. ttl 은 체크가 끝났는지에 따라 정한다(lib/gh.ts 의 checkSnapshot)
+    // HEAD 별 공유 스냅샷. ttl 은 체크가 끝났는지에 따라 정한다(lib/github/gh.ts 의 checkSnapshot)
     rollup(n: string, head: string, opts: { cwd: string; refresh?: boolean; required?: readonly string[] }): Got<CheckSnapshot>
     headRuns(ref: RepoRef, head: string, opts: { cwd: string; refresh?: boolean }): Got<unknown>
     run(ref: RepoRef, id: number | string, read: Read): Got<unknown>

@@ -20,14 +20,14 @@ import { appendFileSync, renameSync, statSync } from 'node:fs'
 import { isObject } from '../../core/json.ts'
 import { emit } from '../../lib/output.ts'
 import type { RunResult } from '../../lib/proc.ts'
-import { LIVE_DISPATCH, workerFor, workerRows } from '../../lib/workers.ts'
+import { LIVE_DISPATCH, workerFor, workerRows } from '../../lib/worker/workers.ts'
 
 const LOG_LIMIT = 1_048_576
 
 // finish-pr 이 정리 명령에 주는 시간 제한과 같다
 export const SWEEP_TIMEOUT_MS = 600_000
 
-// required 는 필수 체크만으로 정한 상태다(lib/gh.ts 의 requiredCiState). state 와 다를 때만 있고 최신화가 쓴다
+// required 는 필수 체크만으로 정한 상태다(lib/github/gh.ts 의 requiredCiState). state 와 다를 때만 있고 최신화가 쓴다
 // holdOnly 는 머지 보류 검사 실패로, peerSkipped 는 상대 맥 담당이라 실패 알림을 건너뛰었을 때, quotaOnly 는 리뷰 계정 한도 실패만 있을 때 둔다
 export type CiEntry = { head: string; state: 'passed' | 'failed' | 'pending'; required?: 'passed' | 'failed' | 'pending'; holdOnly?: true; peerSkipped?: true; quotaOnly?: true }
 

@@ -3,11 +3,11 @@
 // 터미널, 지시서, PR 을 확인하지 못하면 통과시킨다(fail-open). 완료 보고를 영영 막으면 worker 가 멈춘다.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { launchSkipsPr } from '../scripts/lib/completion.ts'
+import { launchSkipsPr } from '../scripts/lib/spec/completion.ts'
 import { github } from '../scripts/lib/github/port.ts'
-import { readLaunch } from '../scripts/lib/launched.ts'
-import { assignsMergeToHuman, branchesOf } from '../scripts/lib/spec.ts'
-import { activeWorkers } from '../scripts/lib/worker-terminal.ts'
+import { readLaunch } from '../scripts/lib/launch/launched.ts'
+import { assignsMergeToHuman, branchesOf } from '../scripts/lib/spec/spec.ts'
+import { activeWorkers } from '../scripts/lib/worker/worker-terminal.ts'
 import { hookInvocation, mask, pieces, stripHeredocs } from './shell-text.ts'
 
 const SEND = /^\s*(?:(?:\w+=\S+|command|env)\s+)*(?:[^\s]+\/)?orca\s+orchestration\s+send(?=\s|$)/

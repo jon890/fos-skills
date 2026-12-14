@@ -1,5 +1,5 @@
 // orch doctor 의 「Codex CLI 판정」. 설치된 Codex CLI 가 최신 버전보다 낮으면 CODEX-OUTDATED 와 갱신 명령 한 줄을 낸다(스펙 REQ6).
-// Codex CLI 가 낡으면 `codex debug models` 에 새 세대가 나오지 않아, 띄우기의 새 세대 전환(lib/model-generation.ts)도 일어나지 않는다.
+// Codex CLI 가 낡으면 `codex debug models` 에 새 세대가 나오지 않아, 띄우기의 새 세대 전환(lib/accounts/model-generation.ts)도 일어나지 않는다.
 //
 // 대상: `codex` 명령이 있는 머신만이다. CODEX_BIN, 없으면 PATH 에서 처음 찾은 실행 파일 `codex` 다. 없으면 아무 줄도 내지 않는다.
 // 설치 버전: `<codex> --version` 출력의 첫 x.y.z. 읽지 못하면 줄을 내지 않는다.
@@ -13,7 +13,7 @@
 import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { machineDir } from '../lib/machine.ts'
+import { machineDir } from '../lib/machine/machine.ts'
 import { run } from '../lib/proc.ts'
 import { shQuote } from '../lib/py.ts'
 

@@ -4,7 +4,7 @@
 //     업무의 마지막 PR 표시(!, ~)는 붙이지 않는다. 마무리가 ADR-014 대로 판정한다.
 //     기록은 state/auto-merge.json 이다(ready, tried, clashes, blocked, queue. 형식은 docs/data-schema.md). 없거나 깨졌으면 빈 기록이고,
 //     단계가 끝날 때 옆 파일에 쓰고 rename 한다. 쓰지 못하면 로그에 남기고, 단계가 예외 없이 끝났으면 오류 이유로 낸다. 큐 로그는 state/auto-merge/<YYYYMMDDTHHMMSSZ>.log 다. queue 폴더에 두면 틱의 정리(cleanup.ts)가
-//     끝난 로그를 휴지통으로 옮겨(lib/queue-logs.ts) 끝 줄을 읽기 전에 사라진다.
+//     끝난 로그를 휴지통으로 옮겨(lib/queue/queue-logs.ts) 끝 줄을 읽기 전에 사라진다.
 //     1. 기록에서 이번 틱의 내 열린 PR 이 아닌 PR 의 ready, blocked 항목과 tried, clashes 의 `<PR>@…` 키를 지운다.
 //        오래된 로그는 정기 정리(cleanup/steps/state.ts)에서 휴지통으로 옮긴다.
 //     2. PS -Ao pid=,command= 를 읽는다. 0 이 아니면 `프로세스 목록을 읽지 못했다` 로 단계를 끝낸다.
@@ -13,13 +13,13 @@
 //        마지막 줄, 그것도 없으면 `끝 줄 없음` 이다. 머지 큐는 끝 줄 뒤에 after-queue 와 정리 출력을 같은 로그에 이어 쓰므로 마지막 줄이 끝 줄이 아니다.
 //        merge-with-finish 가 큐를 걸기 전에 끝나면(사용법 오류, 마무리를 띄우지 못함) 끝 줄은 `끝 줄 없음` 이고 이유는 로그에 있다.
 //        AUTO-MERGE-END(pr null, text `<끝 줄> log=<로그>`. 로그를 읽지 못하면 끝 줄 자리에 `로그 없음`)를 기록의 run 으로 쓰고 기록을 비운다.
-//        큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났으면(로그에 QUEUE-DUP 나 QUEUE-CLAIM-FAIL 줄이 있다. lib/pr-claim.ts) 끝 줄은 그 마지막 줄이고,
+//        큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났으면(로그에 QUEUE-DUP 나 QUEUE-CLAIM-FAIL 줄이 있다. lib/queue/pr-claim.ts) 끝 줄은 그 마지막 줄이고,
 //        그때 건 PR 의 tried 를 모두 지워 다음 틱이 다시 판정한다. QUEUE-DUP 줄에 나온 PR 도 지운다. 그 PR 을 쥔 큐도 다른 PR 에서 막혀
 //        물러났을 수 있어, 아무도 맡지 않은 PR 이 `이미 건 HEAD` 로 남는다(PR 558, PR 568 리뷰). 쥔 큐가 도는 동안에는 아래 큐 확인이 다시 걸기를 막는다
-//        아직 돌면 이 틱에는 새 큐를 걸지 않고 AUTO-MERGE-HELD 줄을 쓴 뒤 아래 「넘김」 만 한다. 이 저장소의 다른 머지 큐만 돌아도 걸지 않는다. 이 저장소의 큐인지는 lib/queue-process.ts 의 repoQueues 가 정한다
+//        아직 돌면 이 틱에는 새 큐를 걸지 않고 AUTO-MERGE-HELD 줄을 쓴 뒤 아래 「넘김」 만 한다. 이 저장소의 다른 머지 큐만 돌아도 걸지 않는다. 이 저장소의 큐인지는 lib/queue/queue-process.ts 의 repoQueues 가 정한다
 //        (명령줄의 --repo 가 같은 주 checkout 이거나 이 저장소에 그 pid 의 차례 기록이 있다). 다른 저장소의 큐와 테스트 프로세스(`node --test`,
 //        테스트 파일 경로가 든 명령줄)는 이 판정에 들지 않는다. 머신 전체를 보던 때 다른 저장소의 큐와 테스트 실행이 자동 머지를 몇십 분씩 막았다
-//        걸지 않은 틱에는 큐가 무엇을 기다리는지 로그에 한 줄씩 쓴다. 명령줄에 `merge_queue.` 가 든 프로세스의 차례 기록(lib/queue-turn.ts)마다
+//        걸지 않은 틱에는 큐가 무엇을 기다리는지 로그에 한 줄씩 쓴다. 명령줄에 `merge_queue.` 가 든 프로세스의 차례 기록(lib/queue/queue-turn.ts)마다
 //        `AUTO-MERGE-HELD pid <pid> #<차례 PR> <단계> <분>분 남은 #a #b` 이고, 차례 기록이 하나도 없으면 이 저장소의 큐 프로세스마다
 //        `AUTO-MERGE-HELD pid <pid> 차례 기록 없음: <명령줄 앞 160자>` 다. 코디네이터가 따로 건 큐가 자동 머지를 막을 때 무엇을 기다리는지
 //        loop.log 로 알게 하려는 것이다. Run 메시지로는 보내지 않는다. 도는 큐에 PR 을 덧붙이지 않는 이유는 docs/adr/020-orch-loop-refresh.md 에 있다
@@ -27,24 +27,24 @@
 //        시작하는 마지막 줄(없으면 `끝 줄 없음`, 로그를 읽지 못하면 `로그 없음`)이고, AUTO-MERGE-END(pr 그 PR, text `<끝 줄> log=<로그>`)를 그 넘김의 Run 으로 쓰고 항목을 지운다.
 //        끝 줄이 JOIN-MERGED 가 아니면 넘길 때 둔 tried 를 지워 다음 틱이 다시 판정한다. 큐가 받지 않았거나 큐가 끝난 PR 은 새 큐로 건다.
 //        넘김은 큐를 확인하기 전에 본다. 큐가 끝난 틱에 그 큐에 넘긴 PR 을 같은 틱에 다시 판정하게 하려는 것이다
-//     3. 대상: Run id 와 지시서 폴더가 둘 다 있는 Run 의 지시서(lib/last-pr.ts 의 specFiles)의 `브랜치:` 줄에 든 내 열린 PR 이다.
+//     3. 대상: Run id 와 지시서 폴더가 둘 다 있는 Run 의 지시서(lib/pr/last-pr.ts 의 specFiles)의 `브랜치:` 줄에 든 내 열린 PR 이다.
 //        상대 맥 설정이 있으면 이 맥이 맡은 PR 만 판정한다.
 //        같은 브랜치는 앞 Run 의 것이다. Run id 가 없는 칸은 큐의 --run 과 알림의 Run 을 정할 수 없어 보지 않는다.
 //        보드 파일이 있으면 한 번 읽는다. 읽지 못하면 `보드를 읽지 못했다: <이유>` 로 걸지 않는다. 보류 표시를 놓친 채 걸지 않으려는 것이다.
-//        판정은 lib/merge-readiness.ts 의 checkReadiness(light, auto, stopAtFirst, skip: migration)다. 조건, 순서, 대기 문구는
+//        판정은 lib/pr/merge-readiness.ts 의 checkReadiness(light, auto, stopAtFirst, skip: migration)다. 조건, 순서, 대기 문구는
 //        core/merge-readiness.ts 의 조건 표가 소유한다(ADR-037). 처음 걸린 이유의 wait 로 `AUTO-MERGE-WAIT #<PR> <wait>` 를 로그에만 쓰고 넘어간다.
-//        머지 큐가 before-merge 의 base 합치기 요청 한도로 보류한 PR(state/hook-update-limit.json, lib/hook-update-limit.ts)은 기록의 HEAD 가
+//        머지 큐가 before-merge 의 base 합치기 요청 한도로 보류한 PR(state/hook-update-limit.json, lib/queue/hook-update-limit.ts)은 기록의 HEAD 가
 //        이번 틱의 HEAD 와 같으면 걸지 않고 `AUTO-MERGE-WAIT #<PR> base 합치기 요청 한도로 보류한 HEAD` 를 쓴다(조건 표의 attempted).
 //        큐가 합칠 때마다 HEAD 가 바뀌어 tried 만으로는 막지 못한다. 그 브랜치에 새 커밋이 push 되어 HEAD 가 다르면 다시 판정한다.
 //        이 단계가 넘기는 값(known)은 아래다. 그 밖의 값(봇 영수증)은 checkReadiness 가 읽는다.
 //        - 체크: 이번 틱의 롤업(OwnPr.rollup)을 CI 감시가 읽은 필수 체크 이름(ciNames)으로 판단한다(core/checks.ts 의 currentChecks).
 //          CI 감시의 기록(ci)은 보지 않는다. 그 PR 의 base 규칙을 읽지 못했으면 `CI 규칙을 읽지 못했다`, 이번 틱에 이름이 없으면 `CI 없음` 이다.
-//        - 지시서 보류: lib/spec-targets.ts 에서 읽는다. 조회가 실패한 틱에는 자동 머지를 걸지 않는다. 이유에 비공개 낱말이 있으면 위치로 바꾼다(redactLine).
+//        - 지시서 보류: lib/pr/spec-targets.ts 에서 읽는다. 조회가 실패한 틱에는 자동 머지를 걸지 않는다. 이유에 비공개 낱말이 있으면 위치로 바꾼다(redactLine).
 //        - 보드 항목: 위에서 한 번 읽은 목록.
 //        - 미해결 스레드: THREADS_CMD(없으면 defaultThreadsCmd)를 저장소 폴더에서 OWNER, REPO, PR, GH_HOST 와 ORCH_GH_CACHE=0(gh 캐시를 쓰지 않는다)으로 돌린다. 숫자가 아니면 조회 실패다.
 //        - PR 본문 보류와 리뷰 체크: gh pr view --json statusCheckRollup,files,body,headRefOid 한 번(캐시 없음)을 나눠 쓴다. 본문 보류도 redactLine 을 거친다.
 //          읽은 headRefOid 를 두 값에 붙여, 틱이 읽은 HEAD 와 다르면 `HEAD 가 바뀌었다` 로 기다린다.
-//          그 조회의 files 는 4 의 마이그레이션 판정에 쓴다. files 가 100개 이상이면 lib/pr-files.ts 가 REST 로 다시 읽는다.
+//          그 조회의 files 는 4 의 마이그레이션 판정에 쓴다. files 가 100개 이상이면 lib/pr/pr-files.ts 가 REST 로 다시 읽는다.
 //          REST 가 3000개에서 잘리면 같은 함수가 git diff 로 전체를 읽는다. 구하지 못하면 잘린 목록으로 그 PR 을 넘긴다.
 //          다시 읽지 못하면 그 문구를 오류 이유로 남기고 그 PR 은 넘어간다.
 //        리뷰 판정 규칙은 core/auto-merge.ts 머리 주석의 「judgeReview」 가 소유한다. 리뷰 댓글의 문구는 보지 않는다.
@@ -59,8 +59,8 @@
 //        마무리(finish-<PR>.pid)가 살아 있는지는 보지 않는다. 마무리는 머지를 180분까지 기다려 큐가 그 PR 을 보류한 뒤에도 살아 있다.
 //        merge-with-finish 는 도는 마무리를 그대로 쓰므로 다시 걸어도 마무리가 겹치지 않는다.
 //        통과한 PR 은 ready[<PR>] 에 {head, at} 를 둔다. 같은 HEAD 면 at 을 그대로 둔다. at 이 큐 순서의 준비 시각이다
-//     4. 마이그레이션: 준비된 PR 이 더한 파일(lib/reservations.ts 의 addedPaths. changeType 이 ADDED, RENAMED, COPIED 이거나 없는 행)에
-//        migrationOf 가 있으면, 마이그레이션 번호 예약(ADR-017, lib/reservations.ts 의 readReservations. 잠금 없이 읽는다)과
+//     4. 마이그레이션: 준비된 PR 이 더한 파일(lib/pr/reservations.ts 의 addedPaths. changeType 이 ADDED, RENAMED, COPIED 이거나 없는 행)에
+//        migrationOf 가 있으면, 마이그레이션 번호 예약(ADR-017, lib/pr/reservations.ts 의 readReservations. 잠금 없이 읽는다)과
 //        PR 의 base 마다 git fetch --quiet origin <base> 와 모듈 폴더마다 git ls-tree -r --name-only origin/<base> 로 base 의 최고 번호를,
 //        gh pr list --state open --limit 200 --json number,headRefName,baseRefName,files 로 같은 base 의 열린 PR 의 번호와
 //        브랜치마다의 열린 PR 번호를 읽는다. 한 PR 의 files 가 100개 이상이면 3 과 같은 다시 읽기를 한다.
@@ -70,7 +70,7 @@
 //        잘린 파일 목록을 다시 읽지 못한 것도 같다. 뒤 파일의 번호를 놓친 채 높은 번호 PR 을 걸지 않으려는 것이다.
 //        형식이 틀린 예약 항목이 있으면(readReservations 의 skipped) `마이그레이션 예약 <n> 개의 형식이 틀렸다. reserve-migration.ts --prune 으로 뺀다`,
 //        열린 PR 조회가 200 줄 이상이면 `열린 PR 이 200 개 이상이라 마이그레이션 목록이 잘렸을 수 있다` 로 같게 다룬다. 버린 예약이나 잘린 PR 의 번호를 놓친 채 높은 번호 PR 을 걸지 않으려는 것이다.
-//        예약 가운데 그 PR 브랜치의 것과, 예약한 브랜치의 열린 PR 이 같은 (모듈, 번호)를 이미 더한 것은 뺀다(lib/auto-merge.ts 의 reservedFor).
+//        예약 가운데 그 PR 브랜치의 것과, 예약한 브랜치의 열린 PR 이 같은 (모듈, 번호)를 이미 더한 것은 뺀다(lib/pr/auto-merge.ts 의 reservedFor).
 //        judgeMigrations 의 clash 가 있으면 걸지 않는다. 이유는 `<모듈> <label>: <이유>` 를 `; ` 로 이은 것이고, clashes[<PR>@<HEAD>] 와
 //        다를 때만 MIGRATION-CLASH(pr 그 PR, text 그 이유)를 그 PR 지시서의 Run 으로 쓴다.
 //        lower 가운데 걸 후보(clash 가 없는 준비된 PR)에 없는 PR 이나 예약이 있으면 걸지 않는다. 예약은 걸 후보에 들 수 없어 늘 기다린다.
@@ -98,7 +98,7 @@
 //        MERGE_WITH_FINISH --repo <repo> --run <큐의 Run> --join <큐 pid> --join-head <HEAD> <PR> 를 6 과 같이 띄운다(로그는 state/auto-merge/<시각>-join-<PR>.log).
 //        띄웠으면 joins 에 {pid, log, run, pr, head, at}, tried[<PR>@<HEAD>] 에 그 시각을 두고, AUTO-MERGE-BASIS 줄과 AUTO-MERGE(pr null,
 //        text `#<PR> run=<Run> log=<로그> join=<큐 pid>`)를 6 과 같이 쓴다. 큐는 차례 PR 의 체크를 기다리는 동안 넘긴 PR 을 앞지르기 조건으로만 머지한다
-//        (merge_queue.ts 머리 주석의 「넘김」). 같은 PR 을 두 번 걸지 않는 것은 tried, joins, 큐의 prs 와 머지 큐 실행권(lib/pr-claim.ts)이 함께 막는다
+//        (merge_queue.ts 머리 주석의 「넘김」). 같은 PR 을 두 번 걸지 않는 것은 tried, joins, 큐의 prs 와 머지 큐 실행권(lib/queue/pr-claim.ts)이 함께 막는다
 //     오류 이유는 `; ` 로 이어 errors 의 auto-merge 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」). 바꿀 수 있는 명령은 orch-loop.ts 머리 주석의 「환경 변수」 의
 //     MERGE_WITH_FINISH, THREADS_CMD, PS 다.
 
@@ -109,27 +109,27 @@ import { fileURLToPath } from 'node:url'
 import { currentChecks } from '../../core/checks.ts'
 import { isObject } from '../../core/json.ts'
 import type { Fact, Facts } from '../../core/merge-readiness.ts'
-import { beforeCommand, prHold, judgeMigrations, maxByModule, migrationOf, queueOrder, reservedFor, sweepArgs, watchedDirs } from '../../lib/auto-merge.ts'
-import type { Migration, MigrationJudgement, OpenMigrations, ReservedMigrations } from '../../lib/auto-merge.ts'
-import type { BoardItem } from '../../lib/board.ts'
+import { beforeCommand, prHold, judgeMigrations, maxByModule, migrationOf, queueOrder, reservedFor, sweepArgs, watchedDirs } from '../../lib/pr/auto-merge.ts'
+import type { Migration, MigrationJudgement, OpenMigrations, ReservedMigrations } from '../../lib/pr/auto-merge.ts'
+import type { BoardItem } from '../../lib/board/board.ts'
 import { orchWord, scriptPath } from '../../lib/commands.ts'
 import { github, jsonResult } from '../../lib/github/port.ts'
-import { ghTickOffline, recordGhNetworkResult } from '../../lib/gh-tick.ts'
-import { readHookUpdateLimits, updateLimited } from '../../lib/hook-update-limit.ts'
-import type { HookUpdateLimits } from '../../lib/hook-update-limit.ts'
+import { ghTickOffline, recordGhNetworkResult } from '../../lib/github/gh-tick.ts'
+import { readHookUpdateLimits, updateLimited } from '../../lib/queue/hook-update-limit.ts'
+import type { HookUpdateLimits } from '../../lib/queue/hook-update-limit.ts'
 import { git } from '../../lib/git.ts'
-import { checkReadiness, defaultThreadsCmd, readReadinessBoard } from '../../lib/merge-readiness.ts'
-import type { PrTarget } from '../../lib/merge-readiness.ts'
-import { specReadError, specTargets } from '../../lib/spec-targets.ts'
+import { checkReadiness, defaultThreadsCmd, readReadinessBoard } from '../../lib/pr/merge-readiness.ts'
+import type { PrTarget } from '../../lib/pr/merge-readiness.ts'
+import { specReadError, specTargets } from '../../lib/pr/spec-targets.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
 import { run as runSync, scriptCommand } from '../../lib/proc.ts'
-import { turnLine } from '../../lib/queue-turn.ts'
-import { repoQueues } from '../../lib/queue-process.ts'
+import { turnLine } from '../../lib/queue/queue-turn.ts'
+import { repoQueues } from '../../lib/queue/queue-process.ts'
 import type { PrivateWord } from '../../lib/private-words.ts'
 import { readPrivateWords, redactLine } from '../../lib/private-words.ts'
-import { completePullFiles } from '../../lib/pr-files.ts'
-import { addedPaths, readReservations } from '../../lib/reservations.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
+import { completePullFiles } from '../../lib/pr/pr-files.ts'
+import { addedPaths, readReservations } from '../../lib/pr/reservations.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
 import type { Context, StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { processes, queueTurns } from './queue-turns.ts'
@@ -137,7 +137,7 @@ import type { Proc } from './queue-turns.ts'
 import { iso, lines, log, oneLine } from './shared.ts'
 import type { OwnPr, TickRun } from './shared.ts'
 
-// 진입 파일(orch-loop.ts)이 있는 loop 폴더. 기본 스레드 명령(lib/merge-readiness.ts 의 defaultThreadsCmd)의 경로를 잇는 데 쓴다
+// 진입 파일(orch-loop.ts)이 있는 loop 폴더. 기본 스레드 명령(lib/pr/merge-readiness.ts 의 defaultThreadsCmd)의 경로를 잇는 데 쓴다
 const LOOP_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 
 // AUTO-MERGE-HELD 줄에 옮기는 명령줄의 앞 글자 수
@@ -214,7 +214,7 @@ function isJoinRecord(value: unknown): value is JoinRecord {
     typeof value.run === 'string' && typeof value.head === 'string' && typeof value.at === 'string'
 }
 
-// lib/loop.ts 의 replace 와 같다. 옆 파일에 쓰고 rename 한다
+// lib/coordinator/loop.ts 의 replace 와 같다. 옆 파일에 쓰고 rename 한다
 function writeAutoMerge(file: string, repo: string, state: AutoMergeState): void {
   if (!existsSync(file)) makeParent(file, repo)
   const temporary = `${file}.${process.pid}.tmp`
@@ -297,7 +297,7 @@ function endJoins(ctx: Context, state: AutoMergeState, list: Proc[]): void {
   state.joins = kept
 }
 
-// 큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났을 때 로그에 남는 줄(lib/pr-claim.ts 의 refusal)
+// 큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났을 때 로그에 남는 줄(lib/queue/pr-claim.ts 의 refusal)
 const NOT_ADMITTED = /^(QUEUE-DUP|QUEUE-CLAIM-FAIL)\b/
 
 // 걸지 못하고 끝난 큐가 건 PR 의 tried 를 모두 지운다(머리 주석의 「자동 머지」 2)
@@ -314,7 +314,7 @@ function forgetNotAdmitted(state: AutoMergeState, queue: QueueRecord): void {
   }
 }
 
-// 더한 파일의 마이그레이션. 더한 파일은 lib/reservations.ts 의 addedPaths 가 고른다(머리 주석의 「자동 머지」 4)
+// 더한 파일의 마이그레이션. 더한 파일은 lib/pr/reservations.ts 의 addedPaths 가 고른다(머리 주석의 「자동 머지」 4)
 function addedMigrations(files: unknown, dirs: Record<string, string | string[]>): Migration[] {
   const found: Migration[] = []
   for (const path of addedPaths(files)) {
@@ -622,7 +622,7 @@ async function autoMergeStep(
   }
   const ready: Candidate[] = []
   const words = readPrivateWords()
-  // 머지 큐가 base 합치기 요청 한도로 보류한 HEAD(lib/hook-update-limit.ts). 루프는 읽기만 한다
+  // 머지 큐가 base 합치기 요청 한도로 보류한 HEAD(lib/queue/hook-update-limit.ts). 루프는 읽기만 한다
   const limits = readHookUpdateLimits(ctx.repo)
   for (const pr of mine) {
     const target = targets.get(pr.branch)

@@ -1,0 +1,669 @@
+// 「머지해도 되나」 를 묻는 함수(checkReadiness)와 그 값을 읽는 함수. 조건의 뜻, 순서, 범위는 core/merge-readiness.ts 의 조건 표가 소유한다.
+// 여기는 core 가 달라는 값만 읽는다. 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다(ADR-037).
+//
+// 읽는 순서는 READ_ORDER 다. 머지 전 검사의 gh 호출 순서와 같다. core 가 달라는 값 가운데 이 순서로 가장 앞의 값 하나를 읽고 다시 묻는다.
+// 그래서 앞 값에 따라 생기는 값(영수증, 인정 커밋, base 마이그레이션)이 지금 자리에서 읽히고, HEAD 가 다른 값을 읽으면 뒤 값을 읽지 않는다.
+// gh 와 git 의 인자, cwd, 캐시 옵션은 옮기기 전 호출과 같다. 테스트의 가짜 실행기가 인자로 응답을 고른다.
+// 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
+
+import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, prHold, watchedDirs } from '../../core/auto-merge.ts'
+import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headCheckRows, rollupMissesCompletedRun } from '../../core/checks.ts'
+import { cleanLog } from '../../core/ci-log.ts'
+import { isUserDecision } from '../../core/decisions.ts'
+import { withoutFollowUpTurn } from '../../core/follow-up-turn.ts'
+import { integrationRules } from '../../core/integration-evidence.ts'
+import { isObject } from '../../core/json.ts'
+import { acceptedCandidates, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from '../../core/merge-readiness.ts'
+import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../../core/merge-readiness.ts'
+import { payloadOf, recipientOf, senderOf, threadOf } from '../../core/message-fields.ts'
+import { dispatchOf } from '../../core/questions.ts'
+import { readJobLog } from '../github/action-job-log.ts'
+import { readBoard } from '../board/board.ts'
+import { boardPath } from '../board/board-file.ts'
+import { loadConfig } from '../config.ts'
+import { readIssues } from '../board/issues.ts'
+import { acceptsVerifiedCommit } from './feature-evidence.ts'
+import { apiTarget, checkSnapshot, ghRepoVisibility, readHeadRuns } from '../github/gh.ts'
+import { github, renderShape } from '../github/port.ts'
+import type { PrTextKind } from '../github/port.ts'
+import { git as repoGit, mainCheckout } from '../git.ts'
+import { orcaJson } from '../orca.ts'
+import { oneLine } from '../output.ts'
+import { findingsText, mask, readPrivateWords, redactLine, repoVisibility, textFindings } from '../private-words.ts'
+import { NO_LIMIT_MS, run } from '../proc.ts'
+import type { RunResult } from '../proc.ts'
+import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus } from './pr-files.ts'
+import { addedPaths, pullRequestFiles } from './reservations.ts'
+import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, repoWriter, reviewCapAckLine, reviewCapConfirmMarker, reviewCapExceededLine, reviewRounds } from '../review/review-bot.ts'
+import { specReadError, specTargets } from './spec-targets.ts'
+import { APPROVAL_STATES, lookupWorkerTerminals } from '../worker/worker-terminal.ts'
+
+export type { ConditionKind, Reason, ReasonKind, ReadinessAsk, ReadinessSnapshot } from '../../core/merge-readiness.ts'
+export { blocksMerge, blocksReady } from '../../core/merge-readiness.ts'
+
+// 스레드 수 명령의 기본값. dir 은 scripts 아래 진입 폴더(queue, loop)다. 옛 명령과 같은 글자를 내려고 정규화하지 않고 잇는다
+export function threadsScript(dir: string): string {
+  return `${dir}/../../../review-fix/scripts/review_threads.ts`
+}
+
+export function defaultThreadsCmd(dir: string): string {
+  return `node '${threadsScript(dir)}' list --count "$OWNER" "$REPO" "$PR"`
+}
+
+// 판단 대상. repo 는 저장소 폴더, head 는 부르는 쪽이 고정한 HEAD 다. cross 는 다른 저장소에서 온 PR 인지다(통합 테스트 기록의 커밋 받기)
+export type PrTarget = { repo: string; number: number; head: string; base: string; branch: string; host: string; slug: string; draft: boolean; cross?: boolean }
+
+type Known = { [K in FactName]?: Fact<Facts[K]> | (() => Fact<Facts[K]> | Promise<Fact<Facts[K]>>) }
+export type ReadOptions = {
+  // 이미 읽은 값이나 그 값을 읽는 함수. 함수는 core 가 그 값을 달라고 할 때만 불린다
+  known?: Known
+  // gh 조회의 cwd. 머지 큐는 --repo 값을 그대로 넘긴다. 없으면 target.repo 다
+  ghRepo?: string
+  threadsCmd?: string
+  required?: string[]
+  allowFail?: string[]
+  allowNoChecks?: boolean
+  retries?: number
+  retrySeconds?: number
+  nap?: (seconds: number) => Promise<void>
+}
+
+export type Readiness = { reasons: Reason[]; notes: string[]; summary: string; basis: string | null; snapshot: ReadinessSnapshot }
+
+// 값을 읽는 순서. core 가 여럿을 달라고 하면 이 순서로 앞의 것부터 하나씩 읽는다
+export const READ_ORDER: readonly FactName[] = [
+  'checks', 'threads', 'mergeable', 'reviewRollup', 'reviewQuota', 'inheritedReviewQuota', 'reviewQuotaConfirmed', 'receipts', 'body', 'integrationFiles', 'acceptedCommits', 'newPlanDirs',
+  'files', 'baseMigrations', 'privateWords', 'holdBody', 'specHold', 'boardItems', 'issueLink',
+]
+
+type PrFile = { filename: string; previous_filename: string | null; status: string | null }
+// filesCapped: API 가 3000개에서 잘렸고 git diff 로 전체를 구하지 못했다. 잘린 목록은 files 에 남기지 않는다.
+type ReadContext = { target: PrTarget; ask: ReadinessAsk; read: ReadOptions; policy: ReadinessPolicy; snapshot: ReadinessSnapshot; files?: PrFile[] | null; filesCapped?: boolean }
+
+const PLAN_FILES_ERROR = '계획 폴더 검사에 필요한 전체 PR 파일 목록을 읽지 못했다'
+const MIGRATION_FILES_ERROR = '마이그레이션 검사에 필요한 전체 PR 파일 목록을 읽지 못했다'
+
+const fail = (error: string, wait?: string): { ok: false; error: string; wait?: string } => (wait === undefined ? { ok: false, error } : { ok: false, error, wait })
+const nap = (read: ReadOptions, seconds: number): Promise<void> => (read.nap ?? ((s: number) => new Promise((resolve) => setTimeout(resolve, s * 1000))))(seconds)
+const chomp = (text: string): string => text.replace(/\n+$/, '')
+const git = (...args: string[]): RunResult => run(['git', ...args], { timeoutMs: NO_LIMIT_MS })
+
+// 질문과 같은 Run, 스레드, 받는 쪽의 가장 최근 회신을 본다.
+export function declinedAnswer(records: Record<string, unknown>[], coordinator: string, url: string, decision: DeclinedBotDecision): string | null {
+  const run = `run:${decision.run}`
+  const question = records.find((row) => row.id === decision.question)
+  if (!question || question.type !== 'question' || question.run_id !== decision.run ||
+    recipientOf(question) !== run || (threadOf(question) && threadOf(question) !== decision.question) || !isUserDecision(question)) return null
+  const text = String(payloadOf(question).question || question.body || '').trim().split(/\r?\n/)
+  if (text[0] !== `결정: ${url} 봇 지적 ${decision.finding} 처리` ||
+    !text.some((line) => /^- 반영하지 않음:\s*\S/.test(line))) return null
+  const sender = senderOf(question)
+  const dispatch = dispatchOf(question)
+  if (!sender || sender === run || sender === coordinator || typeof question.sequence !== 'number') return null
+  const after = question.sequence
+  const answer = records.filter((row) => {
+    const from = senderOf(row)
+    const to = recipientOf(row)
+    return row.run_id === decision.run && row.type === 'status' && threadOf(row) === decision.question &&
+      (from === run || from === coordinator) && (to === sender || (dispatch && to === `dispatch:${dispatch}`)) &&
+      typeof row.sequence === 'number' && row.sequence > after
+  }).sort((a, b) => Number(b.sequence) - Number(a.sequence))[0]
+  return typeof answer?.id === 'string' && /^msg_[a-zA-Z0-9]+$/.test(answer.id) &&
+    typeof answer.body === 'string' && withoutFollowUpTurn(answer.body) === '반영하지 않음' ? answer.id : null
+}
+
+function readDecisionRun(id: string): { coordinator: string; messages: Record<string, unknown>[] } | null {
+  const run = orcaJson<{ run?: { id?: unknown; coordinator_handle?: unknown } }>(['orchestration', 'run-show', '--id', id, '--full'])
+  const coordinator = run.ok && run.data?.run?.id === id ? run.data.run.coordinator_handle : null
+  if (typeof coordinator !== 'string' || !coordinator) return null
+  const inbox = orcaJson<{ messages?: unknown }>(['orchestration', 'inbox', '--run', id, '--limit', '200', '--full'])
+  if (!inbox.ok || !Array.isArray(inbox.data?.messages) || !inbox.data.messages.every(isObject)) return null
+  return { coordinator, messages: inbox.data.messages }
+}
+
+// 회신과 그 발신자 조합을 한 실행에서만 기억한다. 머지 직전에는 질문과 최신 회신을 다시 읽는다.
+const verifiedDecisionAnswers = new Set<string>()
+async function coordinatorProblem(run: string, coordinator: string, answer: string): Promise<string | null> {
+  const key = JSON.stringify([run, coordinator, answer])
+  if (verifiedDecisionAnswers.has(key)) return null
+  // 해제된 worker 의 기록까지 읽어서 일반 승인 조회보다 오래 걸릴 수 있다.
+  const workers = await lookupWorkerTerminals([coordinator], { states: APPROVAL_STATES, deadline: Date.now() + 90_000 })
+  if (!workers.ok) return '코디네이터의 worker 기록을 확인하지 못했다'
+  if (workers.found.has(coordinator)) return '회신을 보낸 Run 의 코디네이터가 worker 다'
+  verifiedDecisionAnswers.add(key)
+  return null
+}
+
+// 한도 판정을 마친 Actions job. 끝난 job 의 요약과 로그는 바뀌지 않아 한 실행에서 다시 읽지 않는다. 읽지 못한 job 은 기억하지 않는다.
+// reset 은 한도 문구 뒤의 초기화 시각이다(core 의 reviewQuotaReset). 없으면 null 이다
+type QuotaRead = { hit: boolean; reset: string | null }
+const quotaJobs = new Map<string, QuotaRead>()
+
+function quotaRead(text: string): QuotaRead {
+  return reviewQuotaHit(text) ? { hit: true, reset: reviewQuotaReset(text) } : { hit: false, reset: null }
+}
+
+// 체크 행 하나가 리뷰 계정의 사용 한도로 실패했는가와 그 초기화 시각. 판정 문구는 core 의 REVIEW_QUOTA_PHRASES 하나다.
+// Actions job 의 체크 실행 요약(output)을 먼저 보고, 없으면 job 로그를 본다. Actions 가 아닌 체크와 읽지 못한 체크는 한도로 보지 않는다
+function reviewQuotaOf(cwd: string, host: string, slug: string, row: Record<string, unknown>): QuotaRead {
+  const miss: QuotaRead = { hit: false, reset: null }
+  const url = typeof row.detailsUrl === 'string' ? row.detailsUrl : typeof row.targetUrl === 'string' ? row.targetUrl : null
+  const job = actionsIds(url)?.job ?? null
+  if (job === null) return miss
+  const key = `${host}/${slug}/${job}`
+  const known = quotaJobs.get(key)
+  if (known !== undefined) return known
+  const summary = github().checks.checkRun({ host, slug }, job, { cwd, cache: false })
+  let found = miss
+  if (summary.ok) {
+    try {
+      const output = (summary.value as { output?: Record<string, unknown> | null }).output ?? {}
+      found = quotaRead(['title', 'summary', 'text'].map((k) => (typeof output[k] === 'string' ? output[k] : '')).join('\n'))
+    } catch {
+      found = miss
+    }
+  }
+  if (found.hit) {
+    quotaJobs.set(key, found)
+    return found
+  }
+  const log = readJobLog(cwd, host, slug, job)
+  if (log.code !== 0) return miss
+  found = quotaRead(cleanLog(log.stdout))
+  quotaJobs.set(key, found)
+  return found
+}
+
+export function reviewQuotaRow(cwd: string, host: string, slug: string, row: Record<string, unknown>): boolean {
+  return reviewQuotaOf(cwd, host, slug, row).hit
+}
+
+// 저장소와 실행 번호가 같은 리뷰 job 만 커밋 상태의 한도 근거로 쓴다.
+function reviewActionsIds(host: string, slug: string, row: Record<string, unknown>) {
+  const url = typeof row.detailsUrl === 'string' ? row.detailsUrl : typeof row.targetUrl === 'string' ? row.targetUrl : ''
+  const target = apiTarget(url)
+  if (target?.host.toLowerCase() !== host.toLowerCase() || target.slug.toLowerCase() !== slug.toLowerCase()) return null
+  return actionsIds(url)
+}
+
+// 행 가운데 한도로 실패한 체크의 이름과 초기화 시각. 같은 이름의 실패 행 모두에 근거가 필요하다.
+export function readReviewQuotaDetail(cwd: string, host: string, slug: string, rows: readonly Record<string, unknown>[]): { names: string[]; resets: string[] } {
+  const failed = rows.filter((row) =>
+    FAILED_CONCLUSIONS.includes(String(row.conclusion ?? '')) || FAILED_STATES.includes(String(row.state ?? row.status ?? '')))
+  const byName = new Map<string, Record<string, unknown>[]>()
+  const jobsByRun = new Map<number, Record<string, unknown>[]>()
+  for (const row of failed) {
+    const name = checkName(row)
+    if (name) byName.set(name, [...(byName.get(name) ?? []), row])
+    const ids = reviewActionsIds(host, slug, row)
+    if (ids && ids.job !== null) jobsByRun.set(ids.run, [...(jobsByRun.get(ids.run) ?? []), row])
+  }
+  const statuses = new Map<Record<string, unknown>, { run: number; reads: QuotaRead[] }>()
+  for (const row of failed) {
+    const name = checkName(row)
+    const ids = reviewActionsIds(host, slug, row)
+    if (!name || ids?.job !== null || !FAILED_STATES.includes(String(row.state ?? row.status ?? ''))) continue
+    const jobs = jobsByRun.get(ids.run)?.filter((job) => [name, `${name}-run`].includes(checkName(job) ?? '')) ?? []
+    const statusRows = jobs.length > 0 ? jobs : failedReviewRunJobs(cwd, host, slug, ids.run, name)
+    const reads = statusRows.map((job) => reviewQuotaOf(cwd, host, slug, job))
+    statuses.set(row, { run: ids.run, reads: reads.length > 0 ? reads : [{ hit: false, reset: null }] })
+  }
+  function readsFor(row: Record<string, unknown>): QuotaRead[] {
+    const status = statuses.get(row)
+    if (status) return status.reads
+    const own = reviewQuotaOf(cwd, host, slug, row)
+    if (own.hit) return [own]
+    // /review 는 별도 실행이라 PR 롤업에 job 이 없다. 상태가 가리키는 새 실행이 이전 job 을 대체했는지 확인한다.
+    const ids = reviewActionsIds(host, slug, row)
+    const name = checkName(row)
+    if (!ids || ids.job === null || !name) return [own]
+    const replacement = [...statuses].find(([candidate, status]) => name === `${checkName(candidate)}-run` &&
+      status.run > ids.run && status.reads.every((got) => got.hit))?.[1]
+    if (!replacement) return [own]
+    const readWorkflowId = (run: number): number | undefined => {
+      const got = github().checks.run({ host, slug }, run, { cwd })
+      const workflow = got.ok ? (got.value as { workflow_id?: number } | null)?.workflow_id : undefined
+      return Number.isSafeInteger(workflow) ? workflow : undefined
+    }
+    const workflow = readWorkflowId(ids.run)
+    return workflow !== undefined && workflow === readWorkflowId(replacement.run) ? replacement.reads : [own]
+  }
+  const names: string[] = []
+  const resets = new Set<string>()
+  for (const [name, same] of byName) {
+    const reads = same.flatMap(readsFor)
+    if (!reads.every((got) => got.hit)) continue
+    names.push(name)
+    for (const got of reads) if (got.reset) resets.add(got.reset)
+  }
+  return { names, resets: [...resets] }
+}
+
+function failedReviewRunJobs(cwd: string, host: string, slug: string, run: number, check: string): Record<string, unknown>[] {
+  const got = github().checks.runJobs({ host, slug }, run, { cwd })
+  const data = got.ok ? got.value as { jobs?: unknown; total_count?: number } | null : null
+  if (!data || !Array.isArray(data.jobs) || (data.total_count ?? 0) > data.jobs.length) return []
+  return data.jobs.filter((row) => isObject(row) && [check, `${check}-run`].includes(String(row.name)) &&
+    row.conclusion === 'failure' && typeof row.html_url === 'string' &&
+    reviewActionsIds(host, slug, { detailsUrl: row.html_url })?.run === run)
+    .map((row) => ({ detailsUrl: row.html_url }))
+}
+
+export function readReviewQuota(cwd: string, host: string, slug: string, rows: readonly Record<string, unknown>[]): string[] {
+  return readReviewQuotaDetail(cwd, host, slug, rows).names
+}
+
+// 로그의 월·일과 시각은 로그에 나온 시간대로 비교한다. 연말을 건너는 초기화 시각의 연도는 상태가 기록된 시각에서 구한다.
+function quotaStillActive(reset: string, recorded: string, now: number): boolean {
+  const stamp = Date.parse(recorded)
+  const match = /^([a-z]{3}) (\d{1,2}),? (\d{1,2})(?::(\d{2}))?\s*([ap]m) \(([A-Za-z_+/-]+)\)$/iu.exec(reset)
+  if (!match || !Number.isFinite(stamp) || stamp > now) return false
+  const [, monthName, dayText, hourText, minuteText, meridiem, timeZone] = match
+  const month = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(monthName.toLowerCase())
+  const day = Number(dayText), hour = Number(hourText), minute = Number(minuteText ?? 0)
+  if (month < 0 || day < 1 || day > 31 || hour < 1 || hour > 12 || minute > 59) return false
+  try {
+    const time = new Intl.DateTimeFormat('sv-SE', { timeZone, dateStyle: 'short', timeStyle: 'medium' })
+    const local = (ms: number) => Date.parse(`${time.format(ms).replace(' ', 'T')}Z`)
+    const from = local(stamp)
+    const year = new Date(from).getUTCFullYear()
+    const resetHour = hour % 12 + (meridiem.toLowerCase() === 'pm' ? 12 : 0)
+    let until = Date.UTC(year, month, day, resetHour, minute)
+    if (until < from && month === 0 && new Date(from).getUTCMonth() === 11) until = Date.UTC(year + 1, month, day, resetHour, minute)
+    return new Date(until).getUTCDate() === day && until > from && until - from <= 7 * 24 * 60 * 60 * 1000 && local(now) < until
+  } catch {
+    return false
+  }
+}
+
+// 현재 HEAD 에 리뷰 상태가 없을 때만 같은 PR 의 최근 커밋을 거슬러 본다. 체크마다 가장 가까운 상태만 근거로 쓴다.
+function inheritedReviewQuota(c: ReadContext): Fact<Facts['inheritedReviewQuota']> {
+  const { target } = c
+  const cwd = c.read.ghRepo ?? target.repo
+  const remaining = new Set(missingReviewChecks(c.snapshot.facts, c.policy))
+  const got = github().pulls.view(target.number, 'commits,headRefOid', { cwd })
+  const pr = got.ok ? got.value as { commits?: unknown; headRefOid?: unknown } | null : null
+  if (typeof pr?.headRefOid !== 'string' || !Array.isArray(pr.commits)) return fail('이전 커밋의 리뷰 상태 조회 실패')
+  const head = pr.headRefOid
+  if (head !== target.head) return { ok: true, value: [], head }
+  const commits = pr.commits.slice(-11).reverse()
+  if (commits[0]?.oid !== head) return fail('최근 PR 커밋에서 현재 HEAD 를 확인하지 못했다')
+  const names: string[] = []
+  for (const commit of commits.slice(1)) {
+    if (remaining.size === 0) break
+    if (!isObject(commit) || typeof commit.oid !== 'string' || !/^[a-f0-9]{40}$/iu.test(commit.oid)) break
+    const read = github().checks.commitStatuses({ host: target.host, slug: target.slug }, commit.oid, { cwd, cache: false })
+    const statuses = read.ok ? (read.value as { statuses?: unknown } | null)?.statuses : undefined
+    if (!Array.isArray(statuses)) break
+    for (const status of statuses) {
+      if (!isObject(status) || typeof status.context !== 'string' || !remaining.delete(status.context)) continue
+      const recorded = status.created_at
+      if (typeof recorded !== 'string' || !FAILED_STATES.includes(String(status.state).toUpperCase())) continue
+      const row = { context: status.context, state: String(status.state).toUpperCase(), targetUrl: status.target_url }
+      const quota = readReviewQuotaDetail(cwd, target.host, target.slug, [row])
+      if (quota.resets.some((reset) => quotaStillActive(reset, recorded, Date.now()))) names.push(status.context)
+    }
+  }
+  return { ok: true, value: names, head }
+}
+
+// 보드가 없으면 빈 목록이다. 그 밖의 읽기 실패는 보류가 없는 것으로 판단하지 않는다
+export function readReadinessBoard(repo: string): Fact<Facts['boardItems']> {
+  const file = boardPath(repo)
+  try {
+    return { ok: true, value: readBoard(file).filter(isObject) }
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { ok: true, value: [] }
+      : fail(`보드를 읽지 못했다: ${oneLine((error as Error).message)}`)
+  }
+}
+
+// 포트에 넘기는 저장소. slug 가 owner/repo 꼴이 아니어도 옛 명령처럼 빈 조각으로 둔다
+function repoRef(target: PrTarget): { host: string; slug: string } {
+  const [o, r] = target.slug.split('/')
+  return { host: target.host, slug: `${o ?? ''}/${r ?? ''}` }
+}
+
+// PR 하나의 필드. 호출이 실패하면 retries 번까지 다시 부르고, 그래도 실패하면 빈 문자열이다
+async function field(c: ReadContext, jsonField: string, jq: string): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    const got = github().pulls.view(c.target.number, jsonField, { shape: jq })
+    if (got.ok) return chomp(renderShape(jq, got.value))
+    // 종료 코드 0 인데 꼴을 읽지 못한 출력은 옛 명령처럼 그대로 돌려준다
+    if (got.failure.kind === 'parse') return chomp(got.failure.stdout)
+    if (attempt >= (c.read.retries ?? 3)) return ''
+    await nap(c.read, c.read.retrySeconds ?? 10)
+  }
+}
+
+function changedFiles(c: ReadContext): PrFile[] | null {
+  if (c.files !== undefined) return c.files
+  const apiFiles = apiChangedFiles(c)
+  if (apiFiles === null) return c.files = null
+  if (apiFiles.length < GITHUB_PR_FILES_MAX) return c.files = apiFiles
+  // pulls files 는 3000개에서 잘린다. 같은 목록을 계획 폴더, 통합 테스트, 마이그레이션 검사가 쓴다.
+  const full = diffChangedFiles(c)
+  if (full === null) {
+    c.filesCapped = true
+    return c.files = null
+  }
+  return c.files = full
+}
+
+function apiChangedFiles(c: ReadContext): PrFile[] | null {
+  const done = github().pulls.files(repoRef(c.target), c.target.number, 'lines')
+  if (!done.ok) return null
+  {
+    const files = done.value as unknown[]
+    if (!files.every((file) => isObject(file) && typeof file.filename === 'string' &&
+      (file.previous_filename === null || typeof file.previous_filename === 'string') &&
+      (file.status === null || typeof file.status === 'string'))) return null
+    return files as PrFile[]
+  }
+}
+
+// PR head 를 받은 뒤 origin/<base>...<head> 의 전체 목록. 명령이 실패하거나 상한보다 짧으면 null.
+// 짧은 diff 는 ref 가 달라 변경이 빠진 것이다. 그 목록으로 통과시키면 3000개 너머의 계획 폴더를 놓친다.
+// 옛 경로(previous_filename)가 필요해 completePullFiles 가 아니라 readDiffNameStatus 를 쓴다.
+function diffChangedFiles(c: ReadContext): PrFile[] | null {
+  const { repo, base, head, number, branch, cross } = c.target
+  return readDiffNameStatus({ repo, base, head, branch, number, ...(cross === undefined ? {} : { cross }) })
+}
+
+// 계획 폴더를 찾는 규칙은 plan 스킬의 planFolderCandidates 하나다. implementation 이 PR 전에 돌리는 plan_folders.ts 도 같은 함수를 쓴다.
+async function planCandidates(repo: string, files: PrFile[]): Promise<string[]> {
+  const added = files.filter((file) => ['added', 'renamed', 'copied'].includes(file.status ?? ''))
+  if (added.length === 0) return []
+  // 루프와 config 같은 진입점은 계획 경로를 읽지 않으므로 plan 번들을 시작할 때 불러오지 않는다.
+  const { planFolderCandidates } = await import('../../../../plan/scripts/plan_folders.ts')
+  return planFolderCandidates(mainCheckout(repo), added.map((file) => file.filename))
+}
+
+// 단일 브랜치 clone 이어도 origin/BASE 가 갱신되도록 대상 ref 를 명시한다
+function fetchPrRefs(target: PrTarget): boolean {
+  if (git('fetch', '-q', 'origin', `+refs/heads/${target.base}:refs/remotes/origin/${target.base}`).code !== 0) return false
+  if (git('cat-file', '-e', `${target.head}^{commit}`).code !== 0) {
+    git('fetch', '-q', 'origin', target.cross ? `refs/pull/${target.number}/head` : target.branch)
+  }
+  return git('cat-file', '-e', `${target.head}^{commit}`).code === 0
+}
+
+const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<Fact<Facts[K]>> } = {
+  // 지금 HEAD 의 체크 롤업. HEAD 별 공유 캐시(checkSnapshot)를 쓰고 fresh 면 캐시를 건너뛴다
+  async checks(c) {
+    const { target, read } = c
+    for (let attempt = 1; ; attempt++) {
+      const got = checkSnapshot(read.ghRepo ?? target.repo, String(target.number), target.head, c.ask.fresh === true, c.policy.required)
+      if (got.ok) {
+        const pr = got.data
+        if (pr === null) return fail('체크 조회 실패')
+        const head = pr.headRefOid || ''
+        // 취소된 체크는 같은 HEAD 의 실행 목록으로 새 실행에 밀렸는지 다시 판정한다(core/checks.ts 의 supersedeCancelled). 머지 큐, 상주 루프와 같은 판정이다
+        const rows = headCheckRows(pr.statusCheckRollup, head)
+        let runs = hasCancelled(rows) && head ? readHeadRuns(read.ghRepo ?? target.repo, target.host, target.slug, head, c.ask.fresh === true) : null
+        // 체크 롤업이 실행 목록보다 앞서 끝난 새 실행의 체크가 없으면 한 번 다시 읽는다. 그래도 없으면 supersedeCancelled 가 진행 중으로 둔다
+        if (runs && head && c.ask.fresh !== true && rollupMissesCompletedRun(rows, runs)) {
+          const again = checkSnapshot(read.ghRepo ?? target.repo, String(target.number), target.head, true, c.policy.required)
+          if (again.ok && again.data) {
+            const freshHead = again.data.headRefOid || head
+            runs = readHeadRuns(read.ghRepo ?? target.repo, target.host, target.slug, freshHead, true) ?? (freshHead === head ? runs : [])
+            return { ok: true, value: currentChecks(again.data.statusCheckRollup, freshHead, runs), head: freshHead }
+          }
+        }
+        return { ok: true, value: currentChecks(rows, head, runs ?? []), head }
+      }
+      if (attempt >= (read.retries ?? 3)) return fail('체크 조회 실패')
+      await nap(read, read.retrySeconds ?? 10)
+    }
+  },
+  async threads(c) {
+    const threads = await github().pulls.unresolvedThreads(repoRef(c.target), { number: c.target.number, branch: c.target.branch }, c.read.threadsCmd ?? '')
+    const count = threads.ok ? threads.value : ''
+    if (!/^\d+$/.test(count)) return fail('스레드 조회 실패')
+    return { ok: true, value: count.replace(/^0+(?=\d)/, '') }
+  },
+  // UNKNOWN 이면 20초 간격으로 네 번까지 다시 읽는다
+  async mergeable(c) {
+    let m = await field(c, 'mergeable', '.mergeable')
+    for (let i = 0; i < 4; i++) {
+      if (m !== 'UNKNOWN') break
+      await nap(c.read, 20)
+      m = await field(c, 'mergeable', '.mergeable')
+    }
+    return { ok: true, value: m }
+  },
+  reviewRollup(c) {
+    const got = github().pulls.view(c.target.number, 'statusCheckRollup,headRefOid', { cwd: c.read.ghRepo ?? c.target.repo })
+    if (!got.ok || !got.value) return fail('리뷰 판정 조회 실패')
+    return { ok: true, value: got.value.statusCheckRollup, head: typeof got.value.headRefOid === 'string' ? got.value.headRefOid : '' }
+  },
+  // 실패한 리뷰 체크 가운데 한도로 실패한 것. 읽지 못한 체크는 한도로 보지 않으므로 이 값은 실패하지 않는다
+  reviewQuota(c) {
+    const rows = reviewQuotaCandidates(c.snapshot.facts, c.policy)
+    return { ok: true, value: readReviewQuota(c.read.ghRepo ?? c.target.repo, c.target.host, c.target.slug, rows) }
+  },
+  inheritedReviewQuota,
+  reviewQuotaConfirmed(c) {
+    const { target } = c
+    const reviewTarget = { host: target.host, slug: target.slug, number: String(target.number) }
+    const snapshot = loadBotReviewSnapshot(target.repo, reviewTarget, target.head)
+    if (!snapshot.ok) return fail(snapshot.wait)
+    const marker = reviewCapConfirmMarker(target.head)
+    const canConfirm = repoWriter(target.repo, reviewTarget)
+    return { ok: true, value: snapshot.data.comments.some((comment) => comment.author?.__typename === 'User' &&
+      comment.body.includes(marker) && canConfirm(comment.author.login)), head: target.head }
+  },
+  // 조회 실패는 ok: false, 봇이 남긴 거절은 rejected 값이다
+  async receipts(c) {
+    const bots = c.policy.review?.trustedBots ?? []
+    const decisions = c.ask.declinedBot ?? []
+    if (decisions.length > 0 && bots.length === 0) return fail('반영하지 않은 봇 지적을 확인하려면 믿는 리뷰 봇 설정이 필요하다')
+    const target = { host: c.target.host, slug: c.target.slug, number: String(c.target.number) }
+    const snapshot = loadBotReviewSnapshot(c.target.repo, target, c.target.head, decisions.length > 0)
+    if (!snapshot.ok) return fail(snapshot.wait, snapshot.wait)
+    const notes: string[] = []
+    const { allowed, missing } = declinedFindingIds(snapshot.data, bots, decisions.map((decision) => decision.finding))
+    if (missing.length > 0) return fail(`이 PR 에서 반영하지 않기로 한 봇 지적을 확인할 수 없다: ${missing.join(', ')}`)
+    const runs = new Map<string, ReturnType<typeof readDecisionRun>>()
+    for (const decision of decisions) {
+      if (!runs.has(decision.run)) runs.set(decision.run, readDecisionRun(decision.run))
+      const run = runs.get(decision.run)
+      if (!run) return fail(`결정 ${decision.question} 의 Orca Run 기록이나 코디네이터를 확인하지 못했다`)
+      const url = `https://${target.host}/${target.slug}/pull/${target.number}`
+      const answer = declinedAnswer(run.messages, run.coordinator, url, decision)
+      if (!answer) return fail(`결정 ${decision.question} 에서 지적 ${decision.finding} 을 반영하지 않는다는 코디네이터 회신을 확인하지 못했다`)
+      const problem = await coordinatorProblem(decision.run, run.coordinator, answer)
+      if (problem) return fail(`결정 ${decision.question}: ${problem}`)
+      notes.push(`BOT-FINDING-DECLINED ${target.number} ${decision.finding} ${decision.run} ${decision.question} ${answer}`)
+    }
+    const maxRounds = c.policy.review?.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS
+    const ack = c.ask.reviewCapAck?.trim() ?? ''
+    const counted = reviewRounds(snapshot.data, bots, maxRounds, allowed)
+    if (ack && counted.capped) notes.push(reviewCapAckLine(target.number, ack))
+    else if (counted.rounds > counted.limit) notes.push(reviewCapExceededLine(target.number, counted.rounds, counted.limit))
+    const judged = judgeTrustedBotReviews(c.target.head, snapshot.data, bots, allowed, maxRounds, Boolean(ack), { onCap: c.policy.review?.onCap, pr: target.number, canConfirm: repoWriter(c.target.repo, target) })
+    if (judged.ok && judged.receipts.some((note) => note.capConfirmed)) notes.push(reviewCapAckLine(target.number, `코디네이터 확인 댓글(${c.target.head.slice(0, 8)})`))
+    const value = judged.ok ? { receipts: judged.receipts } : { rejected: judged.wait }
+    return { ok: true, value: notes.length > 0 ? { ...value, notes } : value }
+  },
+  body(c) {
+    const got = github().pulls.view(c.target.number, 'body,headRefOid', { cwd: c.read.ghRepo ?? c.target.repo })
+    if (!got.ok) return fail('PR 본문 또는 HEAD 조회 실패')
+    return { ok: true, value: typeof got.value?.body === 'string' ? got.value.body : '', head: String(got.value?.headRefOid ?? '') }
+  },
+  // 바뀐 파일은 REST 로 끝까지 읽는다(gh pr view 의 files 는 100개까지다). 3000개에 닿으면 git diff 로 전체를 구한다.
+  // 이름을 바꾼 파일은 옛 경로도 본다. 잘린 목록은 쓰지 않는다.
+  integrationFiles(c) {
+    const files = changedFiles(c)
+    if (c.filesCapped) return fail(PLAN_FILES_ERROR)
+    return files === null ? fail('통합 테스트 대상 파일 조회 실패')
+      : { ok: true, value: files.flatMap((file) => file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]) }
+  },
+  async newPlanDirs(c) {
+    const files = changedFiles(c)
+    // 같은 파일 목록을 읽지 못한 이유를 통합 테스트 조건이 냈으면 한 번만 알린다.
+    if (files === null && c.snapshot.facts.integrationFiles?.ok === false) return { ok: true, value: [] }
+    if (files === null) return fail(PLAN_FILES_ERROR)
+    const { repo, base } = c.target
+    const candidates = await planCandidates(repo, files)
+    if (candidates.length === 0) return { ok: true, value: [] }
+    const ref = `refs/remotes/origin/${base}`
+    if (repoGit(repo, ['fetch', '-q', 'origin', `+refs/heads/${base}:${ref}`]).code !== 0) return fail('계획 폴더 검사에 필요한 base 를 받지 못했다')
+    const listed = repoGit(repo, ['--literal-pathspecs', 'ls-tree', '-z', '-d', '--full-tree', '--name-only', ref, '--', ...candidates])
+    if (listed.code !== 0) return fail('base 의 계획 폴더를 읽지 못했다')
+    const existing = new Set(listed.stdout.split('\0'))
+    return { ok: true, value: candidates.filter((dir) => !existing.has(dir)) }
+  },
+  // 통합 테스트 기록의 커밋은 그 뒤에 base 만 합친 merge, 계획 폴더 삭제, 규칙의 paths 밖 변경만 있으면 받는다
+  acceptedCommits(c) {
+    const rules = c.policy.integrationRules
+    const accepted = acceptedCandidates(c.snapshot, c.policy).filter((commit) =>
+      fetchPrRefs(c.target) && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base, { rules }))
+    return { ok: true, value: accepted }
+  },
+  // gh pr view 의 files 는 100개까지다. 그 개수면 completePullFiles 가 나머지를 다시 읽는다.
+  // REST 도 3000개에서 잘린다. 그 개수면 같은 함수가 git diff 로 전체를 읽고, 구하지 못하면 잘린 목록으로 통과시키지 않는다.
+  files(c) {
+    if (c.files && c.files.length >= GITHUB_PR_FILES_MAX) return { ok: true, value: addedPaths(pullRequestFiles(c.files)), head: c.target.head }
+    if (c.filesCapped) return fail(MIGRATION_FILES_ERROR)
+    const read = github().pulls.view(c.target.number, 'files,headRefOid', { cwd: c.target.repo })
+    if (!read.ok) return fail('마이그레이션 파일 조회 실패')
+    const head = String(read.value?.headRefOid ?? '')
+    const row: Record<string, unknown> = {
+      number: c.target.number,
+      files: read.value?.files,
+      baseRefName: c.target.base,
+      headRefOid: c.target.head,
+      headRefName: c.target.branch,
+    }
+    if (c.target.cross !== undefined) row.isCrossRepository = c.target.cross
+    const completed = completePullFiles(c.target.repo, row, { current: { slug: c.target.slug, host: c.target.host } })
+    if (!completed.ok) {
+      if (completed.capped) {
+        c.filesCapped = true
+        if (c.files === undefined) c.files = null
+      }
+      return fail(completed.capped ? MIGRATION_FILES_ERROR : completed.error)
+    }
+    return { ok: true, value: addedPaths(completed.files), head }
+  },
+  baseMigrations(c) {
+    const base = c.target.base
+    if (git('fetch', '--quiet', 'origin', base).code !== 0) return fail(`마이그레이션 검사: origin/${base} fetch 실패`)
+    const listed = git('ls-tree', '-r', '--name-only', `origin/${base}`, '--', ...new Set(Object.values(c.policy.migrationDirs).flat()))
+    if (listed.code !== 0) return fail('base 마이그레이션 파일 조회 실패')
+    return { ok: true, value: listed.stdout.trim().split('\n') }
+  },
+  // 공개 저장소면 PR 본문(이미 읽은 값), 일반 댓글, 리뷰 본문, 코드 줄 댓글을 본다. 댓글은 끝 페이지까지 캐시 없이 읽는다.
+  // 공개 여부는 머신 폴더에 기억한다(lib/private-words.ts). 비공개면 보지 않고, 읽지 못하면 공개로 보고 본다
+  privateWords(c) {
+    const words = readPrivateWords()
+    if (words.length === 0 || repoVisibility(c.target.repo || c.read.ghRepo || '', ghRepoVisibility) === 'private') return { ok: true, value: { findings: null, failed: [] } }
+    const body = c.snapshot.facts.body
+    const found = body?.ok ? textFindings(body.value, words, 'PR 본문') : []
+    const failed: string[] = []
+    const sources: { label: string; kind: PrTextKind }[] = [
+      { label: '일반 댓글', kind: 'comments' },
+      { label: '리뷰', kind: 'reviews' },
+      { label: '코드 줄 댓글', kind: 'lineComments' },
+    ]
+    for (const source of sources) {
+      const got = github().pulls.texts(repoRef(c.target), c.target.number, source.kind)
+      const rows = got.ok ? got.value : null
+      if (rows === null) {
+        failed.push(source.label)
+        continue
+      }
+      for (const row of rows) found.push(...textFindings(row.body, words, `${source.label} ${row.id}`))
+    }
+    return { ok: true, value: { findings: found.length > 0 ? findingsText(found) : null, failed } }
+  },
+  // 본문을 지금 읽는다. 열린 뒤에 본문만 고쳐 보류를 적을 수 있어서 캐시를 쓰지 않는다
+  holdBody(c) {
+    const got = github().pulls.view(c.target.number, 'body', { shape: '.body' })
+    if (!got.ok) return fail('PR 본문을 읽지 못해 머지 보류 줄을 확인할 수 없다')
+    // 옛 명령이 받던 --jq .body 출력과 같게 끝 줄바꿈을 붙인다
+    const text = renderShape('.body', got.value) + '\n'
+    const hold = prHold(text)
+    const words = readPrivateWords()
+    return { ok: true, value: hold === null || words.length === 0 ? hold : redactLine(hold, words, 'PR 본문', text) }
+  },
+  specHold(c) {
+    if (!c.target.branch) return { ok: true, value: null }
+    const { targets, unreadable } = specTargets(c.target.repo)
+    if (unreadable.length > 0) return fail(specReadError(unreadable))
+    const target = targets.get(c.target.branch)
+    const hold = target?.hold ?? null
+    const words = readPrivateWords()
+    return { ok: true, value: hold === null || words.length === 0 ? hold : redactLine(hold, words, '지시서', target?.text ?? '') }
+  },
+  boardItems(c) {
+    return readReadinessBoard(c.target.repo)
+  },
+  // 보드 항목의 이슈, 이슈 기록의 연결 시각, PR 을 만든 시각. 기록을 읽지 못하거나 PR 시각을 읽지 못하면 막는다
+  issueLink(c) {
+    const items = c.snapshot.facts.boardItems
+    const found = items?.ok ? prIssueOf(items.value, c.snapshot.pr) : null
+    if (!found) return fail('PR 의 보드 항목에 이슈가 없는데 이슈 참조를 물었다')
+    const { id, issue } = found
+    let linkedAt: string | null = null
+    try {
+      const rec = readIssues(c.target.repo).items[id]
+      linkedAt = rec?.issue === issue ? rec.linkedAt : null
+    } catch (error) {
+      return fail(`이슈 기록을 읽지 못했다: ${oneLine((error as Error).message)}`)
+    }
+    const got = github().pulls.view(c.target.number, 'createdAt', { shape: '.createdAt', cwd: c.read.ghRepo ?? c.target.repo })
+    const created = got.ok ? renderShape('.createdAt', got.value).trim() : ''
+    if (!got.ok || !Number.isFinite(Date.parse(created))) return fail('PR 을 만든 시각을 읽지 못했다')
+    return { ok: true, value: { issue, linkedAt, prCreatedAt: created } }
+  },
+}
+
+// 설정과 명령줄 값으로 판단 기준을 정한다
+export function readinessPolicy(repo: string, read: ReadOptions): ReadinessPolicy {
+  const config = loadConfig(repo)
+  const autoMerge = autoMergeConfig(config)
+  return {
+    required: read.required ?? [],
+    allowFail: read.allowFail ?? [],
+    allowNoChecks: read.allowNoChecks === true,
+    review: autoMerge.review,
+    integrationRules: integrationRules(config),
+    migrationDirs: config.migrations ? watchedDirs(autoMerge.dirs, autoMerge.watch) : {},
+    privateWords: readPrivateWords().length > 0,
+  }
+}
+
+async function readFact(name: FactName, c: ReadContext): Promise<Fact<unknown>> {
+  const known = c.read.known?.[name] as Fact<unknown> | (() => Fact<unknown> | Promise<Fact<unknown>>) | undefined
+  if (known !== undefined) return typeof known === 'function' ? await known() : known
+  const reader = READERS[name] as ((c: ReadContext) => Fact<unknown> | Promise<Fact<unknown>>) | undefined
+  // 모르는 값을 통과로 읽지 않는다
+  return reader ? await reader(c) : fail(`${name} 를 읽는 방법이 없다`)
+}
+
+// PR 하나가 질문(ask)의 범위에서 막히는 이유를 모두 돌려준다. 판단은 core 의 judgeReadiness 가 한다
+export async function checkReadiness(target: PrTarget, ask: ReadinessAsk, read: ReadOptions = {}): Promise<Readiness> {
+  const policy = readinessPolicy(target.repo, read)
+  const snapshot: ReadinessSnapshot = {
+    pr: { number: target.number, head: target.head, base: target.base, branch: target.branch, draft: target.draft,
+      repository: `${target.host}/${target.slug}`.toLowerCase() },
+    facts: {},
+  }
+  const c: ReadContext = { target, ask, read, policy, snapshot }
+  for (;;) {
+    const judged = judgeReadiness(snapshot, policy, ask)
+    if (judged.need.length > 0) {
+      const name = READ_ORDER.find((one) => judged.need.includes(one)) ?? judged.need[0]
+      ;(snapshot.facts as Record<string, Fact<unknown>>)[name] = await readFact(name, c)
+      continue
+    }
+    // 이유와 알림 줄에는 PR 본문에서 옮긴 글(통합 테스트 생략 이유)이 섞인다. 출력으로 나가기 전에 비공개 낱말을 가린다
+    const words = readPrivateWords()
+    const reasons = words.length === 0 ? judged.reasons : judged.reasons.map((r) => ({ ...r, text: mask(r.text, words) }))
+    const notes = words.length === 0 ? judged.notes : judged.notes.map((note) => mask(note, words))
+    return { reasons, notes, summary: judged.summary, basis: judged.basis, snapshot }
+  }
+}

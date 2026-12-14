@@ -22,7 +22,7 @@
 // 자식 프로세스는 이 진입점의 작업 폴더를 그대로 물려받고, 표준 입출력과 종료 신호를 그대로 잇는다.
 // 읽는 쪽이 stdout 파이프를 닫아 EPIPE가 나면 출력을 멈추고 0으로 끝낸다.
 // 신호(SIGINT, SIGTERM, SIGHUP)를 받으면 자식에게 전하고 자식이 끝나기를 기다린다. 스크립트 자식의 환경에서는 ORCH_ENTRY_HOP 을 지운다.
-// 새 꼴은 ../scripts/lib/context.ts 가 빠진 문맥 인자(--repo, --run, --specs-dir, --loop-repo)를 채우고, 채운 출처를
+// 새 꼴은 ../scripts/lib/coordinator/context.ts 가 빠진 문맥 인자(--repo, --run, --specs-dir, --loop-repo)를 채우고, 채운 출처를
 // 자식 환경 ORCH_CONTEXT(`run=run-current loop-repo=registered` 꼴)로 알린다. 스크립트는 lib/bundle.ts 의 orchContext() 로 읽는다.
 // stderr 의 `orch: 문맥` 줄은 --full 이거나, 설정, 기본 위치, 루프 등록처럼 짐작한 값이 있을 때만 낸다.
 // 작업 폴더와 run-current 만으로 채운 짧은 출력(기본)은 그 줄을 내지 않는다.
@@ -54,7 +54,7 @@ const NAME = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/
 
 type InstallRecord = typeof import('../scripts/lib/install-record.ts')
 type Commands = typeof import('../scripts/lib/commands.ts')
-type Context = typeof import('../scripts/lib/context.ts')
+type Context = typeof import('../scripts/lib/coordinator/context.ts')
 
 function real(path: string): string {
   try {
@@ -272,7 +272,7 @@ async function main(argv: string[]): Promise<number> {
       err(`${resolved.command.usage}\n옵션은 아래 스크립트 사용법을 따른다. 동작으로 바뀐 옛 모드 플래그(${resolved.command.forbid.join(', ') || '없음'})는 쓰지 않는다.`)
       return run(file, resolved.args, childEnv)
     }
-    const context = (await import(pathToFileURL(join(OWN_SCRIPTS, 'lib', 'context.ts')).href)) as Context
+    const context = (await import(pathToFileURL(join(OWN_SCRIPTS, 'lib', 'coordinator', 'context.ts')).href)) as Context
     const filled = context.fillContext(resolved.command, resolved.args, workDir())
     if ('error' in filled) {
       err(`orch: ${filled.error}`)

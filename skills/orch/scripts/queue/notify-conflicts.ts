@@ -15,13 +15,13 @@
 //     --dry-run  알리지 않고 충돌과 할 일만 낸다. 후속 지시서를 쓰지 않고, 보내지 않고, 이벤트를 내지 않고, 기록하지 않는다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
-// 충돌 찾기, PR 하나의 처리(resolveConflict, concludeConflict), 알린 기록은 lib/conflicts.ts 가, 브랜치의 워크트리와 worker 행 찾기는
-// lib/workers.ts 가 맡는다. 상주 루프(orch-loop.ts)도 같은 함수와 같은 기록, 아래 종료 코드 분류를 쓴다. 충돌 여부와 파일은 merge-tree 로 origin/<base> 와 PR HEAD 를 합쳐 본다.
+// 충돌 찾기, PR 하나의 처리(resolveConflict, concludeConflict), 알린 기록은 lib/pr/conflicts.ts 가, 브랜치의 워크트리와 worker 행 찾기는
+// lib/worker/workers.ts 가 맡는다. 상주 루프(orch-loop.ts)도 같은 함수와 같은 기록, 아래 종료 코드 분류를 쓴다. 충돌 여부와 파일은 merge-tree 로 origin/<base> 와 PR HEAD 를 합쳐 본다.
 // 다른 사람 PR 은 줄도 내지 않고 종료 코드에도 세지 않는다. 작성자 목록은 config.json 의 pipeline.authors,
-// 없으면 PR URL 호스트의 gh 현재 사용자다(lib/gh.ts 의 ownAuthors). 그 목록을 정하지 못하면 조회 실패다.
+// 없으면 PR URL 호스트의 gh 현재 사용자다(lib/github/gh.ts 의 ownAuthors). 그 목록을 정하지 못하면 조회 실패다.
 //
 // 충돌한 내 PR 마다 `#<PR> CONFLICTING <브랜치>: 파일...` 을 낸다. (PR, PR HEAD, 충돌 파일) 이 기록에 있으면
-// `이미 알렸다(<값>)` 로 넘어간다. 키는 lib/conflicts.ts 머리 주석의 「알린 기록」 이 소유한다. worker 가 push 해 HEAD 가 바뀌었거나
+// `이미 알렸다(<값>)` 로 넘어간다. 키는 lib/pr/conflicts.ts 머리 주석의 「알린 기록」 이 소유한다. worker 가 push 해 HEAD 가 바뀌었거나
 // 충돌 파일이 달라졌으면 새 충돌이라 다시 알린다. base 만 움직이고 HEAD 와 충돌 파일이 같으면 worker 가 풀고 있는 같은 충돌이라 다시 알리지 않는다. 처음 보면:
 //     1. 그 브랜치의 워크트리(git worktree list)와 그 워크트리의 dispatch(worker-list, 살아 있는 것을 먼저)를 찾는다
 //     2. dispatch 가 살아 있으면 본문을 `send-to-worker --dispatch <id> --body <본문>` 으로 보낸다
@@ -52,7 +52,7 @@
 //     stderr 에 경고를 낸다. 브랜치 줄, `중간 과정: PR #<PR>` 줄, 허락 줄(push 는 허락, PR 은 새로 열지 않는다), 할 일과 충돌 파일 목록을 둔다.
 //     중간 과정 줄이 있어 보드에 새 항목이 생기지 않는다. 그 PR 의 마무리(finish-pr.ts)가 머지 뒤 이 지시서를 지운다.
 //
-// pr-conflict 입력(lib/events.ts 머리 주석의 「이벤트별 필드」): pr, base_head, files, worker, action.
+// pr-conflict 입력(lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」): pr, base_head, files, worker, action.
 //     worker 는 찾은 dispatch 의 worker-list 행에서 채우고(spec 은 후속 지시서 경로, 없으면 null) 워크트리나 dispatch 가 없으면 null 이다.
 //     핸들러의 실패는 HOOK-FAIL 줄만 남긴다. 이 이벤트는 충돌한 PR 이 있을 때만 나서 종료 코드가 이미 1 이다.
 //
@@ -64,7 +64,7 @@
 //
 // 종료 코드: 0 충돌한 내 PR 이 없다, 1 충돌한 내 PR 이 있다(알렸든 못 알렸든), 2 사용법 오류(설정 파일 오류 포함)나 조회 실패
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { withRun } from '../lib/proc.ts'
 import type { Runner } from '../lib/proc.ts'
 import { resolve } from 'node:path'
@@ -72,13 +72,13 @@ import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { readKeys } from '../core/config-zone.ts'
-import { concludeConflict, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from '../lib/conflicts.ts'
-import type { OpenPr, WorkerFound } from '../lib/conflicts.ts'
-import type { FireContext } from '../lib/events.ts'
-import { apiTarget, isOwnPr, ownAuthors } from '../lib/gh.ts'
+import { concludeConflict, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from '../lib/pr/conflicts.ts'
+import type { OpenPr, WorkerFound } from '../lib/pr/conflicts.ts'
+import type { FireContext } from '../lib/coordinator/events.ts'
+import { apiTarget, isOwnPr, ownAuthors } from '../lib/github/gh.ts'
 import { defaultBase } from '../lib/git.ts'
 import { warnLegacy } from '../lib/paths.ts'
-import { workerFor, workerRows, worktreePaths } from '../lib/workers.ts'
+import { workerFor, workerRows, worktreePaths } from '../lib/worker/workers.ts'
 import { short } from '../lib/output.ts'
 
 const USAGE = '사용법: notify-conflicts.ts [--repo DIR] [--base BRANCH] [--run RUN] [--state FILE] [--dry-run]'

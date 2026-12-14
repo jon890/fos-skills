@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { MachinePolicy, RepoConfig } from '../../scripts/lib/multi-mac-policy.ts'
+import type { MachinePolicy, RepoConfig } from '../../scripts/lib/distribution/multi-mac-policy.ts'
 
 export const POLICY: MachinePolicy = {
   version: 1,

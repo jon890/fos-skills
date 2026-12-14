@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // orch 가 worker 워크트리에 거는 git 훅 본체다. 워크트리의 훅 폴더(<git 관리 폴더>/orch-hooks)에 복사되고,
-// 훅 이름마다 이 파일을 가리키는 심볼릭 링크로 불린다. 거는 일과 훅 폴더 구성은 scripts/lib/commit-check.ts 가 소유한다.
+// 훅 이름마다 이 파일을 가리키는 심볼릭 링크로 불린다. 거는 일과 훅 폴더 구성은 scripts/lib/launch/commit-check.ts 가 소유한다.
 // 선택 이유는 docs/adr/036-worker-commit-korean-check.md 다.
 //
 // 타입 문법 없는 ESM 이고 Node 내장 모듈만 쓴다. 확장자가 .mjs 라 대상 저장소 package.json 의 type 과 상관없이 ESM 으로 읽힌다.

@@ -19,32 +19,32 @@
 // pr-row 는 기능 항목의 PR 줄(board.ts 의 「PR 줄」) 하나의 진행 문구와 기다림을 따로 고치고 worker 줄을 그 줄에 배정한다. BOARD-PR-ROW <항목> <줄 글> 을 낸다.
 //   빈 글(--progress '')은 그 덮어쓰기를 지운다. 표에서 빠져 번호가 없는 줄은 show --json 의 줄 id 를 --row-id 로 준다. 자동 상태는 루프가 쓴다
 //   --drop 은 표에서 빠진 줄을 치우고 BOARD-PR-ROW <항목> dropped <줄 글> 을 낸다. 머지된 PR 이 걸린 줄과 표에 있는 줄은 거절한다
-// ignore 는 다른 세션 PR 연결 기록(lib/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 보드는 쓰지 않는다.
+// ignore 는 다른 세션 PR 연결 기록(lib/board/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 보드는 쓰지 않는다.
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
 import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
-import { unmatchedRecords, unmatchedLine, unmatchedResolved } from '../lib/board-unmatched.ts'
-import { setRecord, updateFollowState } from '../lib/board-follow-state.ts'
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { unmatchedRecords, unmatchedLine, unmatchedResolved } from '../lib/board/board-unmatched.ts'
+import { setRecord, updateFollowState } from '../lib/board/board-follow-state.ts'
 import { parseArgs } from 'node:util'
-import { taskAdapter } from '../lib/task-adapters.ts'
+import { taskAdapter } from '../lib/board/task-adapters.ts'
 import { normalizeRef } from '../core/task-adapters.ts'
 import { FEATURE_STAGE_FORM, unreadFeatureStageLine } from '../core/feature-stages.ts'
 import { expandArgs } from '../lib/args.ts'
-import { GET_FIELDS, itemTitle, readBoard } from '../lib/board.ts'
+import { GET_FIELDS, itemTitle, readBoard } from '../lib/board/board.ts'
 import { STATUSES, type BoardOp, type Fields, type GetField } from '../../../../modules/work-board/ops.ts'
 import { fieldOf, itemObject, itemView, readBoardOrEmpty } from '../../../../modules/work-board/store.ts'
-import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } from '../lib/issues.ts'
-import { boardPath, writeBoard } from '../lib/board-file.ts'
+import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } from '../lib/board/issues.ts'
+import { boardPath, writeBoard } from '../lib/board/board-file.ts'
 import { mainCheckout } from '../lib/git.ts'
 import { fullAsked } from '../lib/output.ts'
-import { readApprovals } from '../lib/approvals.ts'
-import { appendStepLaunch, stepLaunches } from '../lib/step-launches.ts'
+import { readApprovals } from '../lib/board/approvals.ts'
+import { appendStepLaunch, stepLaunches } from '../lib/advance/step-launches.ts'
 import { hideEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
 import { checkCommand } from '../core/step-check.ts'
 import { endCountsAsReport, boardWorkerRows } from '../core/board-workers.ts'
-import { foldLostOps } from '../lib/board-ops.ts'
-import { readonlyTools } from '../lib/step-checks.ts'
+import { foldLostOps } from '../lib/board/board-ops.ts'
+import { readonlyTools } from '../lib/advance/step-checks.ts'
 
 const USAGE = `사용법:
   orch board set <항목> [<상태>] [--title <제목>] [--task <주소>] [--task-ref <번호>] [--priority N|none] [--feature <폴더>]
@@ -138,7 +138,7 @@ function featureFields(repo: string, board: string, id: string, folder: string):
   throw new Error(`--feature 에는 기능 저장소 안에 있는 폴더를 준다: ${folder}`)
 }
 
-// 연결 기록(lib/board-follow-state.ts)의 그 PR 을 ignored 로 둔다. 아직 본 적 없는 PR 이면 미리 적어 나중에도 붙이지 않는다. 보드는 쓰지 않는다
+// 연결 기록(lib/board/board-follow-state.ts)의 그 PR 을 ignored 로 둔다. 아직 본 적 없는 PR 이면 미리 적어 나중에도 붙이지 않는다. 보드는 쓰지 않는다
 function ignoreLink(repo: string, id: string, pr: string): number {
   try {
     updateFollowState(repo, (state) => {
@@ -334,7 +334,7 @@ async function main(argv: string[]): Promise<number> {
     }
     if (values.all && held.size && 'op' in call && call.op.kind === 'clear-done') call.op.except = [...held]
   }
-  // 이슈를 연결한 항목은 지우기 전에 상태와 머지된 PR 을 이슈 기록에 남긴다. 틱 사이에 done 이 되고 바로 지운 항목도 루프가 완료로 닫는다(lib/issues.ts)
+  // 이슈를 연결한 항목은 지우기 전에 상태와 머지된 PR 을 이슈 기록에 남긴다. 틱 사이에 done 이 되고 바로 지운 항목도 루프가 완료로 닫는다(lib/board/issues.ts)
   if (verb === 'del') {
     try {
       const repo = values.repo ?? process.cwd()

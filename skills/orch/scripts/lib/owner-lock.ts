@@ -11,7 +11,7 @@
 // 묘비와 남은 임시 디렉터리는 한 시간이 지나면 다음 잡기가 지운다. 묘비는 회수한 시각부터 센다. 회수가 그보다 오래 멈추면 막지 못한다.
 // waitMs 안에 잡지 못하면 OwnerLockBusy 를 던진다. 부르는 쪽은 실패로 끝내고 잠금 없이 넘어가지 않는다.
 //
-// tryTake, release, peek, reclaimDead 는 프로세스가 사는 동안 쥐는 PR 실행권(lib/pr-claim.ts)도 쓴다. owner 의 내용과
+// tryTake, release, peek, reclaimDead 는 프로세스가 사는 동안 쥐는 PR 실행권(lib/queue/pr-claim.ts)도 쓴다. owner 의 내용과
 // 쥔 쪽이 살아 있는지의 판정은 부르는 쪽이 정하고, 디렉터리 rename 규칙만 여기 것을 쓴다.
 
 import { createHash, randomUUID } from 'node:crypto'

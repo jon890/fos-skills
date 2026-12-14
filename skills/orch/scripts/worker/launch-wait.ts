@@ -1,8 +1,8 @@
-// orch worker wait-list / wait-drop 의 진입점이다. 대기 목록은 lib/launch-queue.ts 가 소유한다.
+// orch worker wait-list / wait-drop 의 진입점이다. 대기 목록은 lib/launch/launch-queue.ts 가 소유한다.
 import { parseArgs } from 'node:util'
 import { mainCheckout } from '../lib/git.ts'
-import { dropLaunchWait, launchWaits } from '../lib/launch-queue.ts'
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { dropLaunchWait, launchWaits } from '../lib/launch/launch-queue.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 
 async function main([command, ...args]: string[]): Promise<number> {
   const { values } = parseArgs({

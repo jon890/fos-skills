@@ -1,4 +1,4 @@
-// 핸들러가 부르는 orca 와 gh 의 가드다. 이벤트 실행기(lib/events.ts)가 이 폴더를 핸들러 PATH 맨 앞에 두고,
+// 핸들러가 부르는 orca 와 gh 의 가드다. 이벤트 실행기(lib/coordinator/events.ts)가 이 폴더를 핸들러 PATH 맨 앞에 두고,
 // 같은 폴더의 확장자 없는 shim(orca, gh)이 main 을 부른다.
 //
 // 가드는 핸들러 작성자가 코어 전용 호출(머지, base 합치기, worker 터미널 입력)을 모르고 쓰는 실수를 막는 장치다.
@@ -26,7 +26,7 @@
 // 통과면 진짜 실행 파일을 같은 인자와 stdin 으로 실행하고 그 종료 코드를 낸다. 시그널로 죽으면 128 + 신호 번호다.
 
 import { spawnSync } from 'node:child_process'
-import { budgetGh } from '../gh-budget.ts'
+import { budgetGh } from '../github/gh-budget.ts'
 import { dirname, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inside, real } from '../fs.ts'

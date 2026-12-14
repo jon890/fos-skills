@@ -9,12 +9,12 @@
 //               git 작업 트리 안의 디렉터리가 아니면 사용법 오류다(lib/git.ts 의 repoArgProblem)
 //     --module  config.json 의 migrations.dirs 에 있는 모듈 이름. 없으면 사용법 오류다.
 //               --kind java 면 migrations.dirs 대신 migrations.watch 에, --kind adr 면 adr.dirs 에 그 모듈이 있어야 한다
-//     --name    마이그레이션 설명. 영문으로 준다. SQL 은 파일 이름 조각(lib/reservations.ts 의 slug)으로 바꿔 비면 사용법 오류다.
-//               Java 는 대소문자를 지켜 클래스 이름 조각으로 쓰고, ASCII Java 식별자가 아니면 사용법 오류다(lib/reservations.ts 의 migrationName).
-//               ADR 은 하이픈으로 이은 조각(lib/reservations.ts 의 adrSlug)으로 바꿔 비면 사용법 오류다
+//     --name    마이그레이션 설명. 영문으로 준다. SQL 은 파일 이름 조각(lib/pr/reservations.ts 의 slug)으로 바꿔 비면 사용법 오류다.
+//               Java 는 대소문자를 지켜 클래스 이름 조각으로 쓰고, ASCII Java 식별자가 아니면 사용법 오류다(lib/pr/reservations.ts 의 migrationName).
+//               ADR 은 하이픈으로 이은 조각(lib/pr/reservations.ts 의 adrSlug)으로 바꿔 비면 사용법 오류다
 //     --kind    sql(기본), java, adr. sql 은 migrations.dirs 의 폴더에 `V<버전>__<slug>.sql` 을,
 //               java 는 그 모듈의 migrations.watch 폴더에 `V<버전>__<이름>.java` 를 낸다. Flyway Java 마이그레이션은 클래스 이름이 파일 이름이다.
-//               adr 은 adr.dirs 폴더의 파일 이름 형식을 따른다. 번호 꼴은 lib/reservations.ts 의 「ADR 번호」 가 소유한다.
+//               adr 은 adr.dirs 폴더의 파일 이름 형식을 따른다. 번호 꼴은 lib/pr/reservations.ts 의 「ADR 번호」 가 소유한다.
 //               날짜 꼴(ADR-YYYYMMDD-<설명>.md)은 결정한 날을 쓰고 다음 번호로 밀지 않는다
 //     --date    YYYY-MM-DD. --kind adr 이고 폴더가 날짜 꼴일 때만. 없으면 예약한 날의 로컬 날짜를 쓴다.
 //               번호 꼴, 영역 꼴, 빈 폴더, adr 이 아닌 종류와 함께 주면 사용법 오류다. 없는 날도 사용법 오류다.
@@ -43,7 +43,7 @@
 //     --prune   번호를 받지 않고 정리만 한다. 형식이 틀린 예약도 파일에서 뺀다. --repo 밖의 옵션과 함께 주면 사용법 오류다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
-// 예약 파일: sql 과 java 는 마이그레이션 예약 파일에, adr 은 ADR 예약 파일에 둔다(lib/reservations.ts 의 ReservationStore).
+// 예약 파일: sql 과 java 는 마이그레이션 예약 파일에, adr 은 ADR 예약 파일에 둔다(lib/pr/reservations.ts 의 ReservationStore).
 //     예약할 때는 그 종류의 파일만 읽고 정리하고 쓴다. --prune 은 두 파일을 마이그레이션, ADR 순서로 모두 정리한다.
 //     ADR 예약은 상주 루프의 자동 머지가 읽지 않는다. 자동 머지의 번호 판정은 Flyway 마이그레이션만 본다.
 //
@@ -53,7 +53,7 @@
 //     날짜 꼴 ADR 은 그 덧셈을 하지 않는다. 결정한 날(--date, 없으면 예약한 날의 로컬 날짜)을 그대로 쓰고, 같은 날의 같은 설명은 거부한다.
 //     같은 브랜치, 모듈, 설명의 예약이 있으면 그 예약을 다시 준다. 설명이 다르고 그 브랜치와 모듈의 예약이 하나이며
 //     번호가 아직 유효하면 번호를 유지하고 설명과 경로만 바꾼다. 그 번호가 base 최고 이하가 됐거나(다른 PC 에서 같은 번호가 머지됨)
-//     다른 브랜치의 열린 PR 이나 다른 예약과 같으면 새로 정한다. 판정은 lib/reservations.ts 의 choose 가 소유한다.
+//     다른 브랜치의 열린 PR 이나 다른 예약과 같으면 새로 정한다. 판정은 lib/pr/reservations.ts 의 choose 가 소유한다.
 //     열린 PR 은 base 를 가리지 않고 모두 센다. 다른 base 로 가는 PR 의 번호도 나중에 같은 base 에 모일 수 있어 피하는 쪽을 고른다.
 //
 // 순서: 네트워크 조회는 잠금 밖에서 먼저 하고, 잠금 안에서는 파일만 다룬다.
@@ -62,13 +62,13 @@
 //        --json number,headRefName,baseRefName,files` 로 열린 PR 의 마이그레이션이나 ADR 을 읽는다. 하나라도 실패하면 예약하지 않는다.
 //        열린 PR 이 200 개 이상이면 목록이 잘렸을 수 있어 실패로 본다.
 //        gh pr list 의 files 는 PR 마다 100개에서 잘릴 수 있다. 한 PR 의 files 가 100개 이상이면
-//        lib/pr-files.ts 의 completePullFiles 가 `gh repo view --json url` 로 호스트와 owner/repo 를 읽고
+//        lib/pr/pr-files.ts 의 completePullFiles 가 `gh repo view --json url` 로 호스트와 owner/repo 를 읽고
 //        `gh api --hostname <호스트> --paginate repos/<owner>/<repo>/pulls/<번호>/files` 로 다시 읽는다.
 //        다시 읽은 목록이 3000개에서 잘리면 git diff 로 전체를 읽는다. 구하지 못하면 예약하지 않는다.
 //        자동 머지, 머지 전 검사, 머지 큐도 같은 함수를 쓴다.
 //        gh api 는 origin 을 보지 않아 호스트를 빼면 github.com 으로 간다. 다시 읽지 못하면 예약하지 않는다.
 //        모르는 번호를 피한 척 예약하면 겹친다. 정리 판정의 실패는 그 항목을 남길 뿐 실패가 아니다
-//     2. 예약 잠금(lib/reservations.ts 의 lockFile)을 잡는다. RESERVE_LOCK_WAIT_MS 동안 잡지 못하면 LOCK-TIMEOUT 이다
+//     2. 예약 잠금(lib/pr/reservations.ts 의 lockFile)을 잡는다. RESERVE_LOCK_WAIT_MS 동안 잡지 못하면 LOCK-TIMEOUT 이다
 //     3. 잠금 안: 예약을 다시 읽고 1 의 정리 판정을 (branch, module, name, at) 이 같은 항목에만 적용한다. 그 사이 더해지거나
 //        --again 으로 바뀐 항목은 판정하지 않은 것으로 보고 남긴다. 판정은 근거와 함께 넘긴다(merged 나 gone).
 //        근거가 gone(브랜치 없음)인 항목은 지우기 직전에 `git show-ref --verify --quiet refs/heads/<branch>` 로 로컬 브랜치를
@@ -79,7 +79,7 @@
 //        쌓인 PR 이 main 쪽 PR 을 막지 않게 하려고 고른 절충이다.
 //        머지됨은 시간이 지나도 뒤집히지 않고, 예약 파일을 잠금 안에서 다시 읽으므로 동시 예약도 서로 다른 번호를 받는다
 //     4. 쓰기 직전에 잠금이 아직 내 것인지 본다. 아니면 쓰지 않고 LOCK-LOST 다. 죽은 잠금을 세 실행이 함께 회수하는 경합을 막는다
-//        (lib/events.ts 의 「잠금」 이 적은 보장 범위)
+//        (lib/coordinator/events.ts 의 「잠금」 이 적은 보장 범위)
 //     5. 잠금을 푼다(예외 포함)
 //
 // 정리 판정(예약마다. 같은 브랜치의 조회는 한 번만 한다):
@@ -121,26 +121,26 @@
 //     RESERVE_LOCK_WAIT_MS  잠금을 기다리는 최대 시간(밀리초). 기본 10000. 0 이상의 정수가 아니면 기본값을 쓴다
 //     RESERVE_GONE_GRACE_MS 브랜치가 없어도 예약을 남기는 예약 뒤 유예(밀리초, 위 「정리 판정」). 기본 86400000(24시간).
 //                           0 이상의 정수가 아니면 기본값을 쓴다
-//     GH                    gh 실행 파일(lib/gh.ts). 기본 gh
+//     GH                    gh 실행 파일(lib/github/gh.ts). 기본 gh
 //     ORCH_DIR              orch 루트(lib/paths.ts). 기본은 주 checkout 의 .orch
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { isObject } from '../core/json.ts'
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { autoMergeConfig, compareVersion, migrationOf, watchedDirs } from '../lib/auto-merge.ts'
-import type { Migration } from '../lib/auto-merge.ts'
+import { autoMergeConfig, compareVersion, migrationOf, watchedDirs } from '../lib/pr/auto-merge.ts'
+import type { Migration } from '../lib/pr/auto-merge.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
-import { acquireLock, ownsLock, releaseLock } from '../lib/events.ts'
+import { acquireLock, ownsLock, releaseLock } from '../lib/coordinator/events.ts'
 import { failureText, github } from '../lib/github/port.ts'
 import { defaultBase, git, mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { makeParent } from '../lib/paths.ts'
-import { completePullFiles } from '../lib/pr-files.ts'
-import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, ReserveRejected, writeReservations } from '../lib/reservations.ts'
-import type { Reservation, ReservationStore, ReserveKind } from '../lib/reservations.ts'
+import { completePullFiles } from '../lib/pr/pr-files.ts'
+import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, ReserveRejected, writeReservations } from '../lib/pr/reservations.ts'
+import type { Reservation, ReservationStore, ReserveKind } from '../lib/pr/reservations.ts'
 
 const USAGE = [
   '사용법: orch queue reserve --module M --name TEXT [--kind sql|java|adr] [--date YYYY-MM-DD] [--repo DIR] [--dir DIR] [--branch B] [--base B] [--again [<옛 번호>] [--rename]]',
@@ -645,7 +645,7 @@ async function lookup(argv: string[]): Promise<number> {
       removedAll.push(...removed)
       let picked: ReturnType<typeof choose> | null = null
       if (target && lookup?.ok) {
-        // --rename 이 바꿀 파일. 옛 번호로 고른 예약, 설명이 달라도 예약이 하나면 그 경로다(lib/reservations.ts 의 ownReservation)
+        // --rename 이 바꿀 파일. 옛 번호로 고른 예약, 설명이 달라도 예약이 하나면 그 경로다(lib/pr/reservations.ts 의 ownReservation)
         const own = migrationName(target.name, target.kind)
         try {
           previous = ownReservation(current.list, target.branch, target.module, own, target.again, target.againLabel)

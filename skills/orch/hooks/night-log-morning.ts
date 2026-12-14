@@ -1,21 +1,21 @@
 // SessionStart(startup, resume)와 UserPromptSubmit: 처리하지 않은 밤사이 기록이 있으면 orch night morning 을 먼저 돌리라는 한 줄을 세션 문맥에 넣는다.
-// 설계: docs/features/orch-folder-roles/design.md 「훅」. 카드를 올리거나 파일을 옮기지 않고 Orca 를 부르지 않는다. 파일만 읽는다(lib/night-log.ts).
+// 설계: docs/features/orch-folder-roles/design.md 「훅」. 카드를 올리거나 파일을 옮기지 않고 Orca 를 부르지 않는다. 파일만 읽는다(lib/records/night-log.ts).
 //
 // 알리는 단위(설계 DECISION9):
 //   SessionStart        처리할 기록이 있으면 늘 알린다. claude --resume 은 세션 id 를 그대로 쓰므로 이어 연 세션도 여기서 다시 안내받는다
 //   UserPromptSubmit    세션 id 와 nightDate(now)마다 한 번. 그날 세션 시작에서 이미 알린 세션은 입력에서 다시 알리지 않는다. 밤새 켜진 세션의 06시 뒤 첫 입력이 여기 해당한다.
 //                       알린 표시는 <orch>/state/night-log-hook/<세션 id> 빈 파일의 수정 시각이다. 정기 정리가 state_days 로 옮긴다
 //   깨진 기록만 남았을 때  진행 표시의 notifiedOn 이 오늘(nightDate)이 아닐 때만 알리고 notifiedOn 을 오늘로 바꾼다
-// 지식 묶음: 처리할 기록이 없어도 지식 묶음 단계가 할 일이 있으면(lib/knowledge-due.ts 의 bundleDue) 같은 단위로 orch night morning 을 안내한다.
+// 지식 묶음: 처리할 기록이 없어도 지식 묶음 단계가 할 일이 있으면(lib/records/knowledge-due.ts 의 bundleDue) 같은 단위로 orch night morning 을 안내한다.
 // 아무것도 하지 않는 때: cwd 가 주 checkout 이 아니다(worker 는 워크트리에서 돈다), 사람 없는 원격 인스턴스다(machine.unattended),
 //   처리할 기록도 지식 묶음 할 일도 없다. 어떤 실패도 세션 시작과 입력을 막지 않는다.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { git, mainCheckout } from '../scripts/lib/git.ts'
 import { real } from '../scripts/lib/fs.ts'
-import { unattended } from '../scripts/lib/machine-config.ts'
-import { bundleDue } from '../scripts/lib/knowledge-due.ts'
-import { dueRecords, nightDate, nightDir, withProgress } from '../scripts/lib/night-log.ts'
+import { unattended } from '../scripts/lib/machine/machine-config.ts'
+import { bundleDue } from '../scripts/lib/records/knowledge-due.ts'
+import { dueRecords, nightDate, nightDir, withProgress } from '../scripts/lib/records/night-log.ts'
 import { pathOf } from '../scripts/lib/paths.ts'
 
 type Input = { hook_event_name?: unknown; cwd?: unknown; session_id?: unknown }

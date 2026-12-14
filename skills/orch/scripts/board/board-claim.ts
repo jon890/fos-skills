@@ -1,5 +1,5 @@
 // 보드 항목에 연결한 GitHub 이슈의 맡음, 놓음을 하고 보드의 맡은 쪽 표시(claim 칸)를 이슈 판정에 맞춘다.
-// 판정과 댓글 꼴은 lib/claims.ts, 동작 안내는 references/multi-mac.md 「맡음과 인계」 가 소유한다.
+// 판정과 댓글 꼴은 lib/distribution/claims.ts, 동작 안내는 references/multi-mac.md 「맡음과 인계」 가 소유한다.
 //
 // 사용법:
 //     board-claim.ts claim <항목> [--check] [--repo DIR] [--board PATH]
@@ -16,10 +16,10 @@
 
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { boardPath } from '../lib/board-file.ts'
-import { readBoard } from '../lib/board.ts'
-import { claimContext, claimIssue, claimText, ClaimError, readClaims, releaseIssue, syncClaim as syncClaimLines, type ClaimState } from '../lib/claims.ts'
-import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { boardPath } from '../lib/board/board-file.ts'
+import { readBoard } from '../lib/board/board.ts'
+import { claimContext, claimIssue, claimText, ClaimError, readClaims, releaseIssue, syncClaim as syncClaimLines, type ClaimState } from '../lib/distribution/claims.ts'
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 
 const USAGE = '사용법: board-claim.ts (claim <항목> [--check] | unclaim <항목>) [--repo DIR] [--board PATH]'
 

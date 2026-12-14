@@ -3,13 +3,13 @@
 //
 //     <PR>           리뷰할 PR 번호(`#12` 도 받는다)
 //     --specs-dir    지시서 폴더. 주지 않으면 진입점이 설정(finish.specs_dir)이나 기본 폴더로 채운다
-//     --out          만들 파일. 기본은 <지시서 폴더>/spec-review-pr-<N>.md. 같은 PR 을 다시 리뷰하면 `-<꼬리>` 를 붙인다(lib/review.ts 의 이름 규칙).
+//     --out          만들 파일. 기본은 <지시서 폴더>/spec-review-pr-<N>.md. 같은 PR 을 다시 리뷰하면 `-<꼬리>` 를 붙인다(lib/review/review.ts 의 이름 규칙).
 //                    파일 이름이 spec-review-pr-<N>-<꼬리>.md 꼴이면 branch 값이 review/pr-<N>-<꼬리> 가 된다. 아니면 review/pr-<N> 이다
 //     --impl-agent   구현 worker 의 제공자. 영구 이력에서 구현 worker 를 못 찾을 때(직접 띄운 PR, 이력 도입 전)만 준다
 //     --review-worker 믿는 봇을 설정한 저장소에서도 리뷰 worker 지시서를 만든다
 //     --force        있는 파일을 덮어쓴다. 코디네이터가 채운 「배경」 을 잃으므로 기본은 거부한다. 같은 리뷰 브랜치를 다시 쓰는 용도라 브랜치 중복도 보지 않는다
 //
-// 채우는 것(lib/review-spec.ts 가 소유): PR 번호, 제목, `리뷰 PR:`·`브랜치: review/pr-<N>[-<꼬리>]` 줄, 공통 지시서 경로,
+// 채우는 것(lib/review/review-spec.ts 가 소유): PR 번호, 제목, `리뷰 PR:`·`브랜치: review/pr-<N>[-<꼬리>]` 줄, 공통 지시서 경로,
 //     구현 worker 의 제공자와 다른 제공자의 `worker 선택:` 줄. 구현 worker 는 영구 이력에서 브랜치가 PR head 인 가장 늦은 행이다.
 //     「범위」 절은 첫 리뷰면 PR 전체 diff, 파일 이름에 꼬리가 있는 재리뷰면 앞 지적의 반영 여부와 그 뒤 바뀐 줄이다. 전체 재리뷰는 코디네이터가 그 절을 고쳐 고른다.
 // 남기는 것: 「배경」 의 첫 줄과 「특히 볼 것」 절의 `{{채울 것: …}}` 자리표시 둘. 코디네이터가 채운다. 남아 있으면 spec-lint 가 `채움` 경고를 낸다.
@@ -31,14 +31,14 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { bundleRoot } from '../lib/bundle.ts'
-import { autoMergeConfig } from '../lib/auto-merge.ts'
+import { autoMergeConfig } from '../lib/pr/auto-merge.ts'
 import { loadConfig } from '../lib/config.ts'
 import { failureText, github } from '../lib/github/port.ts'
 import { git, mainCheckout } from '../lib/git.ts'
-import { launchHistory } from '../lib/launch-history.ts'
+import { launchHistory } from '../lib/launch/launch-history.ts'
 import { oneLine } from '../lib/output.ts'
 import { pathOf } from '../lib/paths.ts'
-import { fillReviewSpec, implementerOf, isRereviewFile, reviewBranchFor, reviewerFor, unfilled } from '../lib/review-spec.ts'
+import { fillReviewSpec, implementerOf, isRereviewFile, reviewBranchFor, reviewerFor, unfilled } from '../lib/review/review-spec.ts'
 
 const USAGE = '사용법: orch spec review <PR> [--repo DIR] [--specs-dir DIR] [--out FILE] [--impl-agent claude|codex|grok] [--review-worker] [--force]'
 

@@ -186,7 +186,7 @@ export function useLoopHarness(): void {
       RECEIVED_DIR: join(tmp, 'received'),
       // 임시 폴더 위의 git 저장소를 올라가 찾지 않게 막는다
       GIT_CEILING_DIRECTORIES: tmp,
-      // 사용자 입력 기록과 닫은 질문(lib/machine.ts)을 이 머신의 폴더에서 읽지 않는다
+      // 사용자 입력 기록과 닫은 질문(lib/machine/machine.ts)을 이 머신의 폴더에서 읽지 않는다
       ORCH_MACHINE_DIR: join(tmp, 'machine'),
       // 루프 부모의 하루 한 번 모델 감지가 실제 codex 를 부르지 않게 없는 실행 파일로 고정한다(model-watch.spec.ts 가 따로 본다)
       CODEX_BIN: join(tmp, 'no-codex'),

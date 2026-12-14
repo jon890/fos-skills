@@ -4,10 +4,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ConfigError } from '../config.ts'
 import { real } from '../fs.ts'
-import { judgeWorker, lastCommitMs, latestMtime, movementSettings, openRows, readRecords, worktreeOf } from '../movement.ts'
-import type { MovementSettings, ScreenMark } from '../movement.ts'
+import { judgeWorker, lastCommitMs, latestMtime, movementSettings, openRows, readRecords, worktreeOf } from '../advance/movement.ts'
+import type { MovementSettings, ScreenMark } from '../advance/movement.ts'
 import { pathOf } from '../paths.ts'
-import { workerRows } from '../workers.ts'
+import { workerRows } from '../worker/workers.ts'
 
 type Json = Record<string, unknown>
 
@@ -30,7 +30,7 @@ function waitingOf(row: Json, asking: ReadonlySet<string>, merging: ReadonlySet<
   return merging.has(dispatch) ? 'CI 를 통과해 머지를 기다린다' : null
 }
 
-// 열린 dispatch 마다 판정한다. 워크트리 폴더가 없으면 파일과 커밋 시각을 읽지 않는다(lib/movement.ts 의 collectWorkers 와 같다)
+// 열린 dispatch 마다 판정한다. 워크트리 폴더가 없으면 파일과 커밋 시각을 읽지 않는다(lib/advance/movement.ts 의 collectWorkers 와 같다)
 function markWorkers(input: {
   rows: Json[]
   settings: MovementSettings

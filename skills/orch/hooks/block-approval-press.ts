@@ -6,7 +6,7 @@
 // 판정: 명령 조각(`;`, `&&`, `|` 로 나눈 한 줄) 안에 인터프리터(node, tsx, bun, deno) 뒤로 `approvals.ts` 가 있고, 그 뒤에 동작 낱말 `press` 가 있으면 거부한다.
 //     옵션이 사이에 끼어도(`approvals.ts --repo x press`), 경로를 따옴표로 감싸도(`node "$ROOT/bin/approvals.ts" press`),
 //     `press` 만 따옴표로 감싸도(`'press'`, `"press"`) 잡는다. 다른 글 속의 따옴표 안 press(`--note="press it"`)는 동작이 아니라 건너뛰고 뒤를 계속 본다.
-//     따옴표 안, heredoc 본문, 주석에 든 같은 글은 통과한다. `grep press lib/approvals.ts`(인터프리터 없음), 커밋 메시지의 같은 글, `approvals.ts where` 도 통과한다.
+//     따옴표 안, heredoc 본문, 주석에 든 같은 글은 통과한다. `grep press lib/board/approvals.ts`(인터프리터 없음), 커밋 메시지의 같은 글, `approvals.ts where` 도 통과한다.
 // 막지 못하는 것: 스크립트 파일 안에서 부르는 것, 다른 이름의 사본, 변수로 조립한 호출. 설계의 「막지 못함」 이다.
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.

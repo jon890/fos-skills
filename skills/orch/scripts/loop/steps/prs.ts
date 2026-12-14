@@ -1,9 +1,9 @@
-// 열린 PR 조회(틱 2): gh pr list 한 번으로 읽어 보드, CI, tick, 자동 머지, 충돌 처리, 최신화가 함께 쓴다. 내 PR 은 lib/gh.ts 의 ownAuthors 와 isOwnPr 로 가린다.
+// 열린 PR 조회(틱 2): gh pr list 한 번으로 읽어 보드, CI, tick, 자동 머지, 충돌 처리, 최신화가 함께 쓴다. 내 PR 은 lib/github/gh.ts 의 ownAuthors 와 isOwnPr 로 가린다.
 // 내 PR 이 아닌 PR 은 others 에 두고 봇 PR 단계(bot-prs.ts)와 외부 PR 감시(external-prs.ts)만 읽는다
 
 import { isObject } from '../../core/json.ts'
 import type { Config } from '../../lib/config.ts'
-import { apiTarget, isOwnPr, ownAuthors } from '../../lib/gh.ts'
+import { apiTarget, isOwnPr, ownAuthors } from '../../lib/github/gh.ts'
 import { github, jsonResult } from '../../lib/github/port.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'

@@ -1,0 +1,191 @@
+// 정리(cleanup-sweep.ts)의 PR 조회를 저장소마다 묶는 한 벌이다.
+//
+// 예전에는 브랜치마다 이름 변형까지 `gh pr list --head` 를 부르고, 열린 PR 의 base 인지 `gh pr list --base` 로 따로 물었다.
+// 워크트리 10 개, 로컬 브랜치 22 개인 저장소에서 정리 한 번이 gh 를 69 번 불러 90 초 넘게 걸렸다(2026-11-04 실측).
+//
+//   이름별 PR    headRefName 마다 GraphQL `pullRequests(headRefName:)` 를 별칭으로 묶어 BATCH 개씩 한 번에 읽는다.
+//                `gh pr list --head <이름> --state all --limit 5` 와 같은 조건(만든 시각 역순 5 개)이다.
+//                묶음 조회가 실패하거나 저장소 주소를 읽지 못하면 그 이름은 list 가 이름마다 `gh pr list --head` 로 읽는다
+//   열린 PR base `gh pr list --state open --limit 1000` 한 번이다. 실패하거나 1000 개가 다 찼으면 null 이고, 부르는 쪽이 이름마다 묻는다
+//   머지된 PR    로컬 브랜치 끝 커밋이 그 PR 의 것으로 확인된 MERGED PR 을 <orch 루트>/state/merged-prs.json 에 남긴다(rememberMerged).
+//                MERGED 는 다시 바뀌지 않는다. 같은 브랜치의 끝 커밋이 그대로면 다음 실행은 gh 를 부르지 않는다(cachedMerged).
+//                끝 커밋이 바뀌면 쓰지 않는다. 같은 이름으로 새로 만든 브랜치를 옛 PR 로 읽지 않으려는 것이다.
+//                로컬 브랜치가 사라진 항목은 pruneMerged 가 지운다
+//
+// 조회 결과의 PR 은 `gh pr list --json` 과 같은 꼴(author 는 { login })이다. 판정은 부르는 쪽이 한다.
+
+import { github, jsonResult } from '../github/port.ts'
+import { isObject } from '../../core/json.ts'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { apiTarget } from '../github/gh.ts'
+import { PR_STATES, validPrs } from '../github/pr-queries.ts'
+import { ensure, pathOf } from '../paths.ts'
+
+export type Pr = Record<string, unknown> & { number: number; state: string }
+export type Listed = { ok: boolean; prs: Pr[] }
+
+export const BATCH = 40
+export const OPEN_LIMIT = 1000
+const MERGED_FILE = 'merged-prs.json'
+
+export class PrLookup {
+  private readonly heads = new Map<string, Listed>()
+  private open: { baseRefName: string; headRefName?: string }[] | null | undefined
+  private target: { host: string; owner: string; name: string } | null | undefined
+
+  private readonly repo: string
+  // 이름마다 다시 읽을 때 쓰는 `gh pr list --json` 필드
+  private readonly fields: string
+
+  constructor(repo: string, fields: string) {
+    this.repo = repo
+    this.fields = fields
+  }
+
+  private repoTarget(): { host: string; owner: string; name: string } | null {
+    if (this.target !== undefined) return this.target
+    const view = jsonResult<{ url?: unknown }>(github().repos.info(null, 'url', { cwd: this.repo }))
+    const found = view.ok && isObject(view.data) && typeof view.data.url === 'string' ? apiTarget(view.data.url) : null
+    const [owner, name] = found ? found.slug.split('/') : []
+    this.target = found && owner && name ? { host: found.host, owner, name } : null
+    return this.target
+  }
+
+  // 아직 읽지 않은 이름을 묶어 읽는다. 읽지 못한 이름은 남겨 두고 list 가 이름마다 읽는다
+  prefetch(names: Iterable<string>): void {
+    const todo = [...new Set(names)].filter((name) => name && !this.heads.has(name))
+    if (todo.length === 0) return
+    const target = this.repoTarget()
+    if (!target) return
+    for (let at = 0; at < todo.length; at += BATCH) {
+      const chunk = todo.slice(at, at + BATCH)
+      const done = github().pulls.byHeads({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, { cwd: this.repo })
+      if (!done.ok) continue
+      for (const [head, prs] of done.value) {
+        this.heads.set(head, { ok: true, prs: prs.map((pr) => ({ ...pr, author: isObject(pr.author) ? pr.author : undefined })) })
+      }
+    }
+  }
+
+  // 그 이름을 head 로 둔 PR. 묶음으로 읽지 못한 이름은 `gh pr list --head` 로 읽는다.
+  // 빈 목록은 ok 와 [] 다. JSON 이 아니거나 목록이 아니거나 state 가 모르는 값이면 ok 가 false 다
+  list(name: string): Listed {
+    const known = this.heads.get(name)
+    if (known) return known
+    const done = github().pulls.list({ state: 'all', head: name, limit: 5, fields: this.fields, order: ['head', 'state', 'limit', 'json'] }, { cwd: this.repo })
+    let listed: Listed = { ok: false, prs: [] }
+    // 빈 출력은 빈 목록이다. 포트는 빈 출력을 해석 실패로 돌려주므로 그 출력을 보고 가린다
+    const value = done.ok ? done.value : done.failure.kind === 'parse' && !done.failure.stdout.trim() ? [] : undefined
+    if (value !== undefined) {
+      const prs = validPrs(value)
+      if (prs) listed = { ok: true, prs }
+    }
+    // 실패는 기억하지 않는다. 같은 실행 안에서 다시 물으면 다시 읽는다
+    if (listed.ok) this.heads.set(name, listed)
+    return listed
+  }
+
+  // PR 번호마다 state. GraphQL `pullRequest(number:)` 를 묶어 읽고, 읽지 못한 번호는 `gh pr view` 로 하나씩 읽는다.
+  // 닫힌 PR 이 다시 열릴 수 있어 보존 기한 정리에서는 캐시 대신 다시 읽는다. 끝내 읽지 못한 번호는 담지 않는다
+  states(numbers: readonly number[]): Map<number, string> {
+    return new Map([...this.details(numbers)].map(([number, detail]) => [number, detail.state]))
+  }
+
+  details(numbers: readonly number[], includeHead = false): Map<number, { state: string; head: string | null }> {
+    const found = new Map<number, { state: string; head: string | null }>()
+    const save = (n: number, node: unknown) => {
+      if (isObject(node) && PR_STATES.has(node.state as string)) {
+        found.set(n, { state: node.state as string, head: typeof node.headRefName === 'string' ? node.headRefName : null })
+      }
+    }
+    const todo = [...new Set(numbers)].filter((n) => Number.isInteger(n) && n > 0)
+    const target = todo.length ? this.repoTarget() : null
+    for (let at = 0; target && at < todo.length; at += BATCH) {
+      const chunk = todo.slice(at, at + BATCH)
+      const done = github().pulls.byNumbers({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, includeHead, { cwd: this.repo })
+      if (done.ok) for (const [n, node] of done.value) save(n, node)
+    }
+    for (const n of todo) {
+      if (found.has(n)) continue
+      const done = jsonResult<{ state?: unknown }>(github().pulls.viewJson(String(n), includeHead ? 'state,headRefName' : 'state', { cwd: this.repo, refresh: true }))
+      if (done.ok) save(n, done.data)
+    }
+    return found
+  }
+
+  // 열린 PR 의 base 와 head 를 한 번 읽는다. 읽지 못했거나 목록이 잘렸으면 null 이다
+  private openPrs(refresh = false) {
+    if (!refresh && this.open !== undefined) return this.open
+    const done = jsonResult<unknown>(github().pulls.list({ state: 'open', limit: OPEN_LIMIT, fields: 'baseRefName,headRefName' }, { cwd: this.repo, cache: false }))
+    this.open = null
+    if (done.ok && Array.isArray(done.data) && done.data.length < OPEN_LIMIT && done.data.every((pr) => isObject(pr) && typeof pr.baseRefName === 'string')) {
+      this.open = done.data
+    }
+    return this.open
+  }
+
+  openBases(): Set<string> | null {
+    const prs = this.openPrs()
+    return prs ? new Set(prs.map((pr) => pr.baseRefName)) : null
+  }
+
+  openHeads(): Set<string> | null {
+    const prs = this.openPrs(true)
+    return prs && prs.every((pr) => typeof pr.headRefName === 'string') ? new Set(prs.map((pr) => pr.headRefName!)) : null
+  }
+}
+
+type MergedEntry = { tip: string; pr: Pr }
+
+function mergedFile(repo: string): string {
+  return join(pathOf('state', repo), MERGED_FILE)
+}
+
+function readMerged(repo: string): Record<string, MergedEntry> {
+  try {
+    const file = mergedFile(repo)
+    if (!existsSync(file)) return {}
+    const data: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    return isObject(data) ? (data as Record<string, MergedEntry>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeMerged(repo: string, entries: Record<string, MergedEntry>): void {
+  try {
+    const dir = ensure('state', repo)
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, MERGED_FILE)
+    const temporary = `${file}.${process.pid}.tmp`
+    writeFileSync(temporary, `${JSON.stringify(entries)}\n`)
+    renameSync(temporary, file)
+  } catch {
+    // 캐시를 남기지 못하면 다음 실행이 gh 로 다시 읽을 뿐이다
+  }
+}
+
+// 그 브랜치의 끝 커밋이 tip 일 때 남긴 MERGED PR. 없거나 끝 커밋이 다르면 null 이다
+export function cachedMerged(repo: string, branch: string, tip: string): Pr | null {
+  const entry = readMerged(repo)[branch]
+  if (!entry || entry.tip !== tip || !isObject(entry.pr) || entry.pr.state !== 'MERGED' || !Number.isInteger(entry.pr.number)) return null
+  return entry.pr
+}
+
+export function rememberMerged(repo: string, branch: string, tip: string, pr: Pr): void {
+  if (pr.state !== 'MERGED' || !tip) return
+  const entries = readMerged(repo)
+  if (entries[branch]?.tip === tip) return
+  // 본문은 크고 판정에 쓰지 않는다. 필요한 쪽이 새로 읽는다
+  const { body: _body, ...rest } = pr
+  entries[branch] = { tip, pr: rest as Pr }
+  writeMerged(repo, entries)
+}
+
+// 로컬 브랜치가 사라진 항목을 지운다
+export function pruneMerged(repo: string, branches: ReadonlySet<string>): void {
+  const entries = readMerged(repo)
+  const kept = Object.fromEntries(Object.entries(entries).filter(([branch]) => branches.has(branch)))
+  if (Object.keys(kept).length !== Object.keys(entries).length) writeMerged(repo, kept)
+}
