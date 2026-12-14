@@ -1,45 +1,45 @@
 // worker 띄우기와 루프가 함께 쓰는 보드 연동. 쓰기는 board.ts 에 맡긴다.
 // 지시서에 `중간 과정:` 줄이 있으면 띄울 때 항목을 만들지 않고 그 PR 의 기존 항목에 한 줄만 남긴다.
 // `보드 항목 id:` 로 정한 항목이 done 이면 doing 으로 다시 열고 지난 단계 뒤에 새 단계를 잇는다(ADR-042).
-// id 는 백틱 안의 글이나 공백 앞 첫 토큰이다(lib/spec.ts 의 boardIdOf). 설명이 붙었는데 보드에 없는 id 면 항목을 만들지 않는다
-// 새 단계는 지시서의 「할 일」 이 아니라 사용자 마일스톤 단계다(lib/milestones.ts, ADR-018). 기본은 「PR 머지」 한 줄이다.
+// id 는 백틱 안의 글이나 공백 앞 첫 토큰이다(lib/spec/spec.ts 의 boardIdOf). 설명이 붙었는데 보드에 없는 id 면 항목을 만들지 않는다
+// 새 단계는 지시서의 「할 일」 이 아니라 사용자 마일스톤 단계다(lib/board/milestones.ts, ADR-018). 기본은 「PR 머지」 한 줄이다.
 // PR 없는 지시서(core/completion.ts 의 noPrInstruction)만 「할 일」 의 번호 줄을 단계로 쓴다(todoSteps)
 // 이미 있는 항목의 제목은 바꾸지 않는다. 새 항목도 set --create-only 로 만들어 그 사이 생긴 같은 id 를 덮지 않는다
 
-import { normalizeRef, urlFromLine } from '../core/task-adapters.ts'
-import type { TaskAdapter } from '../core/task-adapters.ts'
+import { normalizeRef, urlFromLine } from '../../core/task-adapters.ts'
+import type { TaskAdapter } from '../../core/task-adapters.ts'
 import { taskAdapter } from './task-adapters.ts'
-import { INTERIM, prNumbers, NOTE, detailText, detailLines, WORKER_REPORT_STEP } from '../core/board.ts'
-import { linesRev } from '../../../../modules/work-board/item.ts'
-import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
-import { find, normalizeItem, stepsOf, type BoardOp, type Fields, type Item } from '../../../../modules/work-board/ops.ts'
-import { itemObject, readBoard as readStoreBoard } from '../../../../modules/work-board/store.ts'
-import type { BoardItem, BoardDetail, BoardStep } from '../core/board.ts'
-import { parseEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
+import { INTERIM, prNumbers, NOTE, detailText, detailLines, WORKER_REPORT_STEP } from '../../core/board.ts'
+import { linesRev } from '../../../../../modules/work-board/item.ts'
+import { hasPrRows } from '../../../../../modules/work-board/pr-rows.ts'
+import { find, normalizeItem, stepsOf, type BoardOp, type Fields, type Item } from '../../../../../modules/work-board/ops.ts'
+import { itemObject, readBoard as readStoreBoard } from '../../../../../modules/work-board/store.ts'
+import type { BoardItem, BoardDetail, BoardStep } from '../../core/board.ts'
+import { parseEventTag } from '../../../../../extensions/work-board/hooks/event-tags.js'
 import { existsSync, readFileSync } from 'node:fs'
 import { basename } from 'node:path'
-import { mainCheckout } from './git.ts'
-import { featureStageText } from '../core/feature-stages.ts'
+import { mainCheckout } from '../git.ts'
+import { featureStageText } from '../../core/feature-stages.ts'
 import { boardSettings, DEFAULT_STEPS, DEFAULT_TASK_LINE, milestoneLines, specSteps, stagesOf, stagesText } from './milestones.ts'
 import type { MilestoneStep } from './milestones.ts'
-import { rawSection } from '../core/config-zone.ts'
-import { rulesFrom } from './last-pr.ts'
-import { loadConfig } from './config.ts'
+import { rawSection } from '../../core/config-zone.ts'
+import { rulesFrom } from '../pr/last-pr.ts'
+import { loadConfig } from '../config.ts'
 import { boardPath, writeBoard } from './board-file.ts'
-import { findBoardItem, hasTask, type BoardQuery } from '../core/board-find.ts'
-import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featureSpecOf, featureStagesOf, prRowOf, workerRoleOf, interimOf } from './spec.ts'
-import { readSpecFrontmatter, specDiagnostics } from './spec-frontmatter.ts'
-import { noPrInstruction } from './completion.ts'
-import { boardWorkerRows } from '../core/board-workers.ts'
-import type { WorkerRole } from '../core/board-workers.ts'
-import { reviewPrOfSpec, isReviewItem, reviewOriginsByItem } from './review.ts'
-import { launchHistory } from './launch-history.ts'
-import { ghJson } from './gh.ts'
-import { workerRows } from './workers.ts'
-import { isLive } from './worker-state.ts'
-import { workerEnds } from '../core/board-workers.ts'
-import { matchBoardItems } from '../core/merge-readiness.ts'
-import type { BoardMatch } from '../core/merge-readiness.ts'
+import { findBoardItem, hasTask, type BoardQuery } from '../../core/board-find.ts'
+import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featureSpecOf, featureStagesOf, prRowOf, workerRoleOf, interimOf } from '../spec/spec.ts'
+import { readSpecFrontmatter, specDiagnostics } from '../spec/spec-frontmatter.ts'
+import { noPrInstruction } from '../spec/completion.ts'
+import { boardWorkerRows } from '../../core/board-workers.ts'
+import type { WorkerRole } from '../../core/board-workers.ts'
+import { reviewPrOfSpec, isReviewItem, reviewOriginsByItem } from '../review/review.ts'
+import { launchHistory } from '../launch/launch-history.ts'
+import { ghJson } from '../github/gh.ts'
+import { workerRows } from '../worker/workers.ts'
+import { isLive } from '../worker/worker-state.ts'
+import { workerEnds } from '../../core/board-workers.ts'
+import { matchBoardItems } from '../../core/merge-readiness.ts'
+import type { BoardMatch } from '../../core/merge-readiness.ts'
 
 // 보드 저장소의 읽기와 같은 정규화다(옛 items 객체 꼴, goal 상태, 줄을 {text, done} 으로). 읽기 모델을 하나로 둔다(스펙 DECISION7)
 export function readBoard(file: string): BoardItem[] {
@@ -99,7 +99,7 @@ export function boardOwnership(repo: string, items: Record<string, unknown>[]): 
   return { ownItems, foreignWorktrees }
 }
 
-// 지시서 머리의 `중간 과정:` 줄은 lib/spec.ts 의 interimOf 가 읽는다. spec-lint 도 같은 판정을 써서 그쪽에 둔다
+// 지시서 머리의 `중간 과정:` 줄은 lib/spec/spec.ts 의 interimOf 가 읽는다. spec-lint 도 같은 판정을 써서 그쪽에 둔다
 export { interimOf }
 
 // board.ts 가 하위 항목 앞에 붙이는 완료 표시. hooks/register.js 의 STEP 과 같은 표시다
@@ -404,7 +404,7 @@ function allStagesDone(item: BoardItem): boolean {
 export type SpecTask = { number: string; title: string | null; line: string }
 
 // 지시서의 업무 연결 줄(`두레이 업무: EXAMPLE-PROJECT/282 「제목」`)에서 읽은 업무 번호와 제목. 줄이 없으면 null 이다.
-// pattern 은 board.task_line(lib/milestones.ts 의 boardSettings)이고 없으면 DEFAULT_TASK_LINE 이다.
+// pattern 은 board.task_line(lib/board/milestones.ts 의 boardSettings)이고 없으면 DEFAULT_TASK_LINE 이다.
 // 이름 붙은 묶음 number 가 번호, title 이 제목이다. 제목 묶음이 없거나 비었으면 title 은 null 이다
 export function taskOf(text: string, pattern: RegExp | null = null): SpecTask | null {
   const p = pattern ?? DEFAULT_TASK_LINE
@@ -467,7 +467,7 @@ export function specTitle(text: string, opts: { items: BoardItem[]; explicit?: s
   return title
 }
 
-export type { BoardMatch } from '../core/merge-readiness.ts'
+export type { BoardMatch } from '../../core/merge-readiness.ts'
 
 // 머지한 PR 의 보드 항목. pr 칸에 그 PR 이 든 항목을 먼저 찾고, 없으면 아래 항목을 찾는다. 둘 다 done 항목과 merged-pr 에 이미 그 PR 이 든 항목은 뺀다.
 // 이미 처리한 머지 PR 을 다시 연결하지 않기 위해서다.
@@ -562,7 +562,7 @@ export function hasEventTags(item: Record<string, unknown>): boolean {
   return candidates.some((line) => parseEventTag(detailText(line)))
 }
 
-export { INTERIM, prNumbers, NOTE, detailText, detailLines, noteLine, withNote, prSteps } from '../core/board.ts'
+export { INTERIM, prNumbers, NOTE, detailText, detailLines, noteLine, withNote, prSteps } from '../../core/board.ts'
 export { linesRev }
-export { GET_FIELDS, itemTitle } from '../../../../modules/work-board/item.ts'
-export type { BoardItem, BoardDetail, BoardStep } from '../core/board.ts'
+export { GET_FIELDS, itemTitle } from '../../../../../modules/work-board/item.ts'
+export type { BoardItem, BoardDetail, BoardStep } from '../../core/board.ts'

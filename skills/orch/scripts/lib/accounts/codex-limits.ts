@@ -1,7 +1,7 @@
 import { closeSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { isObject } from '../core/json.ts'
-import type { LimitEvidence, LimitWindow } from '../core/model-limits.ts'
+import { isObject } from '../../core/json.ts'
+import type { LimitEvidence, LimitWindow } from '../../core/model-limits.ts'
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 const WINDOW_LABELS = new Map([[300, '5시간'], [10080, '주간']])

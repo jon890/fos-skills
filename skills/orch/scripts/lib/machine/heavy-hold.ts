@@ -11,7 +11,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { alive } from './process.ts'
+import { alive } from '../process.ts'
 
 export const DEFAULT_HOLD_MAX_SEC = 1800
 

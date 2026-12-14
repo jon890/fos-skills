@@ -6,17 +6,17 @@
 //     그동안은 앞 실패와 같은 이유로 던져 루프가 같은 WATCH-ERROR 를 다시 쓰지 않는다. 묶음이 바뀌거나(새 결정, 답한 결정)
 //     코디네이터가 바뀌면 기다리지 않는다. 틱마다 다시 내던 때는 미룬 결정으로 「정할 것 묻기」 가 몇 분마다 왔다(2026-11-04).
 
-import { DECISION_ACK, DECISION_HOLD, isUserDecision, decisionEntries, sameKeys } from '../core/decisions.ts'
+import { DECISION_ACK, DECISION_HOLD, isUserDecision, decisionEntries, sameKeys } from '../../core/decisions.ts'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { readBoard } from './board.ts'
+import { readBoard } from '../board/board.ts'
 import { fire } from './events.ts'
 import { registeredRuns, runKey } from './loop.ts'
-import { boardPath } from './board-file.ts'
-import { makeParent, pathOf } from './paths.ts'
+import { boardPath } from '../board/board-file.ts'
+import { makeParent, pathOf } from '../paths.ts'
 import type { Message } from './questions.ts'
-import { LIVE_DISPATCH, workerRows } from './workers.ts'
-import { sendToWorker } from '../worker/send-to-worker.ts'
+import { LIVE_DISPATCH, workerRows } from '../worker/workers.ts'
+import { sendToWorker } from '../../worker/send-to-worker.ts'
 
 type Retry = { keys: string[]; failures: number; at: number; reason: string }
 type Seen = { announced: string[]; notified: string[]; acknowledged?: string[]; coordinator?: string | null; retry?: Retry | null }
@@ -99,5 +99,5 @@ export async function notifyDecisions(repo: string, run: string, pending: Messag
   if (ackErrors.length) throw new Error(`결정 수락 답 전송 실패: ${ackErrors.join(' / ')}`)
 }
 
-export { NOTE_LINE, hash, flatten, isUserDecision, lines, decisionEntries, sameKeys } from '../core/decisions.ts'
-export type { Entry } from '../core/decisions.ts'
+export { NOTE_LINE, hash, flatten, isUserDecision, lines, decisionEntries, sameKeys } from '../../core/decisions.ts'
+export type { Entry } from '../../core/decisions.ts'

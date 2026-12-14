@@ -1,7 +1,7 @@
 // agent-selection.md 의 한도 표를 시작 전 검사, 실행, 모델 알림에서 함께 읽는다.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bundleRoot } from './bundle.ts'
+import { bundleRoot } from '../bundle.ts'
 import { sameFamily } from './model-generation.ts'
 
 type Entry = { agent: string; model: string; effort: string | null }

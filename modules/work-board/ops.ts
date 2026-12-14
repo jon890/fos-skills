@@ -242,7 +242,7 @@ export const ROW_STAGES = /^\s*(?:pr=\d+\s*,\s*)?merge=\d+\s*$/
 const PR_FIELDS: ReadonlySet<string> = new Set(['pr', 'merged-pr'])
 // 번호 하나와 구분자만 든 값. 「#492, #495」 「492/495」 를 받는다
 export const PR_LIST = /^\s*#?\d+(?:\s*[,/ ]\s*#?\d+)*\s*$/
-// 보드 항목의 이슈 링크(issue 칸). 두 맥 협업의 맡음 판정이 이 이슈를 읽는다(skills/orch/scripts/lib/claims.ts)
+// 보드 항목의 이슈 링크(issue 칸). 두 맥 협업의 맡음 판정이 이 이슈를 읽는다(skills/orch/scripts/lib/distribution/claims.ts)
 const ISSUE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/
 
 // 자동 반영 기록이 보는 칸. 줄은 단계 번호로, 단계가 아닌 줄은 한 덩어리로 따로 본다

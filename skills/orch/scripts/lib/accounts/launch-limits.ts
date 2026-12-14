@@ -1,5 +1,5 @@
-import { jsonEqual } from '../core/json.ts'
-import type { LimitEvidence } from '../core/model-limits.ts'
+import { jsonEqual } from '../../core/json.ts'
+import type { LimitEvidence } from '../../core/model-limits.ts'
 import { readClaudeLimits } from './claude-limits.ts'
 import { readCodexLimits } from './codex-limits.ts'
 import { readGrokLimits } from './grok-limits.ts'
@@ -8,9 +8,9 @@ import { selectedClaudeAccount, selectedCodexAccount, type ClaudeAccount, type C
 type Accounts = { claude?: ClaudeAccount | null; codex?: CodexAccount }
 // 시스템 기본 계정의 id. null 은 계정을 모르는 것만 뜻한다(smart-routing 설계 「계정 기록」)
 export const SYSTEM_ACCOUNT = 'system-default'
-// 이번 판정에서 읽은 한도. 한도 주기 기록(lib/limit-cycles.ts)이 받는다. launchLimits 는 파일을 쓰지 않는다
+// 이번 판정에서 읽은 한도. 한도 주기 기록(lib/usage/limit-cycles.ts)이 받는다. launchLimits 는 파일을 쓰지 않는다
 export type LimitReading = { provider: LimitProvider; account: string | null; at: number; windows: LimitEvidence['windows'] }
-// 한도를 읽는 제공자. Grok 은 Orca 계정 목록이 없어 공식 명령의 요금제 한도를 읽는다(lib/grok-limits.ts)
+// 한도를 읽는 제공자. Grok 은 Orca 계정 목록이 없어 공식 명령의 요금제 한도를 읽는다(lib/accounts/grok-limits.ts)
 export type LimitProvider = Provider | 'grok'
 
 export function launchLimits(remote: boolean, now: number) {

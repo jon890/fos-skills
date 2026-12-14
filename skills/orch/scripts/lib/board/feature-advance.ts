@@ -5,14 +5,14 @@
 //   - PR 줄에 걸린 PR 은 줄 머지로 반영한다(pr-row-merge)
 // 계약은 docs/features/board-feature-pr-rows/design.md 의 「머지 반영」 이 소유한다
 
-import type { BoardOp } from '../../../../modules/work-board/ops.ts'
-import { applyTable, hasPrRows, hiddenStageLine, mergeRowPr, rowsItemDone, rowsOfPr } from '../../../../modules/work-board/pr-rows.ts'
-import { featureMergePlan, featureStageOfLine, isFeatureItem } from '../core/feature-stages.ts'
-import { prNumbers, type BoardItem, type BoardStep } from '../core/board.ts'
-import { boardWorkerRows } from '../core/board-workers.ts'
+import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
+import { applyTable, hasPrRows, hiddenStageLine, mergeRowPr, rowsItemDone, rowsOfPr } from '../../../../../modules/work-board/pr-rows.ts'
+import { featureMergePlan, featureStageOfLine, isFeatureItem } from '../../core/feature-stages.ts'
+import { prNumbers, type BoardItem, type BoardStep } from '../../core/board.ts'
+import { boardWorkerRows } from '../../core/board-workers.ts'
 import { designNewer, designTable } from './design-table.ts'
-import { ghJson } from './gh.ts'
-import { mainCheckout } from './git.ts'
+import { ghJson } from '../github/gh.ts'
+import { mainCheckout } from '../git.ts'
 
 export type FeatureAdvance = {
   // 보드에 쓸 동작. 잠금 안의 계획 함수가 지금 줄로 다시 계산하므로 지문(guard)을 두지 않는다

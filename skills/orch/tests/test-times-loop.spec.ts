@@ -1,4 +1,4 @@
-// lib/test-times.ts 의 틱(testTimesTick)을 가짜 gh 와 임시 보드 파일로 본다. 실제 GitHub 은 부르지 않는다.
+// lib/records/test-times.ts 의 틱(testTimesTick)을 가짜 gh 와 임시 보드 파일로 본다. 실제 GitHub 은 부르지 않는다.
 // CI 기록 모으기와 끊긴 실행 건너뛰기, 보드 항목 만들기와 목록 바꾸기, doing 항목 지키기, 닫힌 항목 다시 열기, 주간 알림과 30분 간격.
 // 스펙: docs/features/test-speed/spec.md 의 REQ1 부터REQ3, DECISION13, DECISION19. 설계: docs/features/test-speed/design.md 「보드 항목과 알림」, 「CI 조회」.
 
@@ -11,7 +11,7 @@ import { after, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { BOARD_FIRST_LINE, BOARD_ITEM_ID, DAY_MS } from '../scripts/core/test-times.ts'
 import type { TimesRecord } from '../scripts/core/test-times.ts'
-import { appendRecord, readRecords, testTimesTick } from '../scripts/lib/test-times.ts'
+import { appendRecord, readRecords, testTimesTick } from '../scripts/lib/records/test-times.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const NOW = Date.parse('2026-12-06T12:00:00Z')

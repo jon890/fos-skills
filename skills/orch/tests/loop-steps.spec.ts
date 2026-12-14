@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { threadsScript } from '../scripts/lib/merge-readiness.ts'
+import { threadsScript } from '../scripts/lib/pr/merge-readiness.ts'
 
 const loop = fileURLToPath(new URL('../scripts/loop/', import.meta.url))
 const entry = readFileSync(join(loop, 'orch-loop.ts'), 'utf8')
@@ -58,7 +58,7 @@ test('lifecycle 은 공통 파일만, 단계 파일은 lifecycle 을 import 하�
 })
 
 test('자동 머지의 기본 스레드 명령이 가리키는 스크립트가 있다', () => {
-  // 루프는 loop 폴더(steps/auto-merge.ts 의 LOOP_DIR)로 lib/merge-readiness.ts 의 defaultThreadsCmd 를 부른다
+  // 루프는 loop 폴더(steps/auto-merge.ts 의 LOOP_DIR)로 lib/pr/merge-readiness.ts 의 defaultThreadsCmd 를 부른다
   const text = readFileSync(join(loop, 'steps', 'auto-merge.ts'), 'utf8')
   assert.match(text, /defaultThreadsCmd\(LOOP_DIR\)/)
   assert.ok(existsSync(threadsScript(loop)), threadsScript(loop))
@@ -66,7 +66,7 @@ test('자동 머지의 기본 스레드 명령이 가리키는 스크립트가 �
 
 test('옮겨 간 절을 옛 이름으로 가리키는 주석이 남아 있지 않다', () => {
   // 정리의 머리 주석은 cleanup/steps/ 로, 「대기 확인」 은 「미답변 질문 확인」 으로 바뀌었다
-  const files = [join(loop, 'orch-loop.ts'), join(loop, 'lifecycle.ts'), ...readdirSync(join(loop, 'steps')).map((name) => join(loop, 'steps', name)), resolve(loop, '..', 'lib', 'review.ts'), resolve(loop, '..', 'lib', 'waiters.ts')]
+  const files = [join(loop, 'orch-loop.ts'), join(loop, 'lifecycle.ts'), ...readdirSync(join(loop, 'steps')).map((name) => join(loop, 'steps', name)), resolve(loop, '..', 'lib', 'review', 'review.ts'), resolve(loop, '..', 'lib', 'coordinator', 'waiters.ts')]
   for (const file of files) {
     const text = readFileSync(file, 'utf8')
     for (const old of ['cleanup-sweep 머리 주석', 'cleanup-sweep 의 「', '「대기 확인」', '대기 없음']) assert.ok(!text.includes(old), `${file}: ${old}`)

@@ -8,9 +8,9 @@ import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
-import { continueNote, STOP_LIMIT, stoppedNote } from '../scripts/lib/continue-worker.ts'
-import { recordLaunch } from '../scripts/lib/launched.ts'
-import { launchHistory, recordHistory } from '../scripts/lib/launch-history.ts'
+import { continueNote, STOP_LIMIT, stoppedNote } from '../scripts/lib/worker/continue-worker.ts'
+import { recordLaunch } from '../scripts/lib/launch/launched.ts'
+import { launchHistory, recordHistory } from '../scripts/lib/launch/launch-history.ts'
 import { bodyOf, sendOrca, type SendOrca } from './send-orca-fake.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/worker/continue-worker.ts', import.meta.url))

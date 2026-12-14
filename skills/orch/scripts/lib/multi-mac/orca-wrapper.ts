@@ -1,6 +1,6 @@
 // 두 맥 경계의 orca 래퍼 본체다. 같은 폴더의 확장자 없는 shim(orca)이 main 을 부른다.
 //
-// 하위 스크립트와 orch 내부 호출이 평소처럼 `orca` 를 불러도 PreToolUse 훅과 같은 판정(lib/multi-mac-policy.ts)을 거치게 한다.
+// 하위 스크립트와 orch 내부 호출이 평소처럼 `orca` 를 불러도 PreToolUse 훅과 같은 판정(lib/distribution/multi-mac-policy.ts)을 거치게 한다.
 // 셸이 이미 펼친 인자를 받으므로 변수와 명령 치환은 보지 않는다. ORCA_ENVIRONMENT 는 이 프로세스의 환경에서 읽는다.
 //
 // 에이전트 판별: CLAUDECODE=1 이면 claude 다. 그 밖(Codex, 사용자 셸, 판별 못 함)은 교차 맥 호출을 막는다.
@@ -19,7 +19,7 @@
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants, realpathSync } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
-import { judgeOrca, orcaCall } from '../multi-mac-policy.ts'
+import { judgeOrca, orcaCall } from '../distribution/multi-mac-policy.ts'
 import { signalCode } from '../proc.ts'
 
 const GUARD_TAILS = [join('skills', 'orch', 'scripts', 'lib', 'multi-mac'), join('skills', 'orch', 'scripts', 'lib', 'guard')]

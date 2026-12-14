@@ -6,7 +6,7 @@
 // 기간(DECISION27): this-week(로컬 월요일 0시부터), last-week, 4-weeks, all. 끝난 작업은 머지나 닫힌 시각으로 넣고 진행 중인 작업은 늘 넣는다(DECISION33).
 //     바로 앞 기간은 같은 길이의 앞 구간이고, all 이면 "앞 기간 없음" 이다.
 // 진행 중인 작업: state/launched-workers 가운데 completion 이 none 이 아닌 dispatch. 같은 dispatch 가 실측 기록에 있으면(정리 전 머지) 빼서 두 번 나오지 않는다.
-//     토큰은 띄운 때부터 지금까지 세션 판독(lib/session-tokens.ts), 한도 비율은 지금 닫힌 작업으로 보고 같은 계산(core/limit-share.ts)에 넣는다.
+//     토큰은 띄운 때부터 지금까지 세션 판독(lib/usage/session-tokens.ts), 한도 비율은 지금 닫힌 작업으로 보고 같은 계산(core/limit-share.ts)에 넣는다.
 // 빈 값은 {value: null, reason} 이다(REQ15). 합계와 평균은 값이 있는 작업만으로 내고 빠진 수(missing)를 함께 낸다.
 // 손상 줄: 실측 기록의 형식 오류 줄은 건너뛰고 저장소마다 corrupt 수로 낸다.
 // 로컬 테스트 기록은 작업 브랜치가 같고 시각이 첫 dispatch 와 끝 사이인 줄을 그 작업 몫으로 더한다.
@@ -16,32 +16,32 @@
 // 작업 줄의 reason: dispatch 가 띄울 때의 1등(recommended)과 다른 후보로 떴으면 그 dispatch 의 이유(지시서 worker.reason)를 보인다(REQ20).
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { mainCheckout } from './git.ts'
-import { orcaJson } from './orca.ts'
-import { pathOf } from './paths.ts'
-import { real } from './fs.ts'
+import { mainCheckout } from '../git.ts'
+import { orcaJson } from '../orca.ts'
+import { pathOf } from '../paths.ts'
+import { real } from '../fs.ts'
 import { accountsOf, launchNote, liveEvents, routingRecords, segmentsOf, type RoutingRecord } from './routing-log.ts'
 import { accountSwitches, type AccountSwitch } from './account-switches.ts'
-import { launchHistory, type LaunchHistory } from './launch-history.ts'
-import { allLaunches, type Launch } from './launched.ts'
+import { launchHistory, type LaunchHistory } from '../launch/launch-history.ts'
+import { allLaunches, type Launch } from '../launch/launched.ts'
 import { combineCycles, readLimitCycles, type LimitCycle } from './limit-cycles.ts'
 import { readCodexFactor } from './codex-token-factor.ts'
 import { readModelPrices } from './model-prices.ts'
-import { readSelectionTable } from './limit-table.ts'
-import { modelPolicies } from './selection.ts'
+import { readSelectionTable } from '../accounts/limit-table.ts'
+import { modelPolicies } from '../spec/selection.ts'
 import { SLACK_MS, sessionTokens } from './session-tokens.ts'
 import { createCoordinatorReader, type CoordinatorTurns, type Turn } from './coordinator-tokens.ts'
 import type { SessionFileReader } from './session-files.ts'
-import { canonicalModel, sameCandidate, sameWorker } from '../core/model-names.ts'
-import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from '../core/task-cost.ts'
-import { COORDINATOR_NOTE, isRatioCycle, LIMIT_UNKNOWN, limitShareBreakdown, limitTaskShares, resetCuts, type Cycle, type PendingShareWindow, type ShareRecord } from '../core/limit-share.ts'
-import { candidateValues, median, mergeMinutes, workerOf, type CandidateRecord, type Value } from '../core/routing-candidates.ts'
-import { timeline, type Step } from '../core/task-timeline.ts'
-import { rankCandidates, workerName, type LimitState, type Ranked } from '../core/routing-score.ts'
-import type { Worker } from '../core/routing-candidates.ts'
-import { exhaustedWindows } from '../core/model-limits.ts'
-import { launchLimits } from './launch-limits.ts'
-import { diagnose, type DiagTask } from '../core/token-diagnosis.ts'
+import { canonicalModel, sameCandidate, sameWorker } from '../../core/model-names.ts'
+import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost, type Prices, type Tokens } from '../../core/task-cost.ts'
+import { COORDINATOR_NOTE, isRatioCycle, LIMIT_UNKNOWN, limitShareBreakdown, limitTaskShares, resetCuts, type Cycle, type PendingShareWindow, type ShareRecord } from '../../core/limit-share.ts'
+import { candidateValues, median, mergeMinutes, workerOf, type CandidateRecord, type Value } from '../../core/routing-candidates.ts'
+import { timeline, type Step } from '../../core/task-timeline.ts'
+import { rankCandidates, workerName, type LimitState, type Ranked } from '../../core/routing-score.ts'
+import type { Worker } from '../../core/routing-candidates.ts'
+import { exhaustedWindows } from '../../core/model-limits.ts'
+import { launchLimits } from '../accounts/launch-limits.ts'
+import { diagnose, type DiagTask } from '../../core/token-diagnosis.ts'
 
 export const NO_RECORD = '기록 없음'
 export const PERIODS = ['this-week', 'last-week', '4-weeks', 'all'] as const
@@ -229,7 +229,7 @@ export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadR
 type Snapshot = ReturnType<typeof snapshot>
 
 // 진행 중인 작업을 기록 꼴로 만든다. 지금 닫혔다고 보고 지금까지 토큰을 dispatch 마다 읽는다.
-// 끝난 기록을 쓸 때(lib/routing-log.ts)처럼 한도 초기화 시각과 계정 전환 시각에서 기간을 나눠 segments 와 accounts 를 남긴다.
+// 끝난 기록을 쓸 때(lib/usage/routing-log.ts)처럼 한도 초기화 시각과 계정 전환 시각에서 기간을 나눠 segments 와 accounts 를 남긴다.
 // 그래야 초기화 전 사용량이 지금 주기에, 전환 뒤 사용량이 이전 계정에 붙지 않는다
 function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, cycles: Cycle[],
   readDispatches: Map<LaunchHistory, RoutingRecord['dispatches'][number]>) {
@@ -330,7 +330,7 @@ export function candidatesJson(s: Snapshot, ctx: Context, row: string | null) {
   return { ...fallback, note: '최근 4주 모든 등록 저장소의 기록으로 계산한다. 순위는 PR 하나 비용과 머지까지 시간을 각각 가장 낮은 후보로 나눠 더한 점수순이다. 품질 하한을 넘지 못하거나 표본이 적은 후보는 이유와 함께 순위 없이 보인다' }
 }
 
-// 띄우기와 같은 한도 판독(lib/launch-limits.ts)과 소진 기준(exhaustedWindows)으로 후보의 한도 상태를 낸다(DECISION28).
+// 띄우기와 같은 한도 판독(lib/accounts/launch-limits.ts)과 소진 기준(exhaustedWindows)으로 후보의 한도 상태를 낸다(DECISION28).
 // 판독은 후보 제공자마다 한 번이다. 읽지 못하면 "한도 모름" 이다
 export function limitStateReader(usage: Pick<ReturnType<typeof launchLimits>, 'read'>, now: number): (w: Worker) => LimitState {
   const seen = new Map<string, LimitState>()

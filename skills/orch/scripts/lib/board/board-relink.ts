@@ -4,10 +4,10 @@
 
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
-import { boardWorkerRows } from '../core/board-workers.ts'
+import { boardWorkerRows } from '../../core/board-workers.ts'
 import { readBoard } from './board.ts'
 import { boardPath, writeBoard } from './board-file.ts'
-import { oneLine } from './output.ts'
+import { oneLine } from '../output.ts'
 
 export function relinkBoard(repo: string, worktree: string, branch: string | null, before: string, after: string): string | null {
   const file = boardPath(repo)

@@ -2,7 +2,7 @@
 // 설계: docs/features/instance-distribution/design.md 의 "원격 인스턴스 코디네이터(PR3)" 의 주소 변경. 사람 없는 인스턴스에서는 이것이 「다시 떴다」 는 알림이다(스펙 REQ16).
 //
 // 부르는 곳: 루프를 띄운 `orch loop start`(loop/lifecycle.ts 의 launch. 터미널이 바뀌어 다시 띄운 것도 여기를 지난다)와
-//   상주 루프의 분배 단계(lib/distribute.ts 의 relaySyncTick, GitHub 에 닿는 틱만). 틱은 앞에서 보내지 못한 상대에게만 다시 보낸다.
+//   상주 루프의 분배 단계(lib/distribution/distribute.ts 의 relaySyncTick, GitHub 에 닿는 틱만). 틱은 앞에서 보내지 못한 상대에게만 다시 보낸다.
 //   둘 다 코디네이터 Claude 세션의 환경(CLAUDECODE, ORCA_TERMINAL_HANDLE)을 물려받은 프로세스라 경계 래퍼를 통과한다.
 // 알릴 상대: 저장소 경계 설정에 등록한 상대 가운데
 //   받은 쪽  받은 인계 기록의 상대. 그 이슈가 닫혔거나 그 상대로 다시 보낸(되돌린) 기록이 있으면 뺀다. 받은 기록은 회신 직후 끝난 것으로 보므로 기록 상태로는 정하지 않는다
@@ -10,17 +10,17 @@
 // 기억: <state>/address-notice.json = { told: { <상대 id>: 그 상대에게 마지막으로 알린 코디네이터 터미널 }, closed: [닫힌 것을 본 이슈 주소] }
 //   부를 때마다 상대를 다시 정하고, 지금 터미널을 아직 알리지 않은 상대에게만 보낸다. 다시 뜰 때 걸린 기능이 없던 상대도 뒤에 기능이 생기면 그때 알린다.
 //   이미 알린 상대의 기록과 닫힌 것을 본 이슈는 조회하지 않는다. 그래서 GitHub 조회는 아직 알리지 않은 상대의 열린 기능에만 든다.
-// 메시지 꼴은 lib/handoff-records.ts 의 formatAddress 가, 받는 쪽 처리는 board/board-handoff.ts 의 --sync 가 소유한다.
+// 메시지 꼴은 lib/distribution/handoff-records.ts 의 formatAddress 가, 받는 쪽 처리는 board/board-handoff.ts 의 --sync 가 소유한다.
 // 돌려주는 줄: ADDRESS-NOTICE <상대 id> <터미널>, ADDRESS-NOTICE-FAIL <상대 id> <이유>
 
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openRows, readLedger } from './handoff-ledger.ts'
 import { formatAddress, readRecords, recordedAtOf } from './handoff-records.ts'
-import { repoKey } from './issues.ts'
+import { repoKey } from '../board/issues.ts'
 import { loadMachinePolicy, loadRepoConfig, repoConfigPath } from './multi-mac-policy.ts'
-import { orcaJson } from './orca.ts'
-import { ensure, pathOf } from './paths.ts'
+import { orcaJson } from '../orca.ts'
+import { ensure, pathOf } from '../paths.ts'
 
 type Memo = { told: Record<string, string>; closed: string[] }
 

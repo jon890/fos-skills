@@ -1,15 +1,15 @@
 // 사람 없는 원격 인스턴스의 사용자 결정 질문과 확인 요청을 그 기능을 넘긴 맥으로 보내고 답을 돌려받는다.
-// 설계: docs/features/instance-distribution/design.md 의 "질문 전달(PR4)". 꼴과 판정은 core/relay.ts, 기록은 lib/relay-records.ts 가 소유한다.
+// 설계: docs/features/instance-distribution/design.md 의 "질문 전달(PR4)". 꼴과 판정은 core/relay.ts, 기록은 lib/distribution/relay-records.ts 가 소유한다.
 //
 // 양쪽이 같은 코드를 쓰고, 역할은 기록의 role 이 정한다. 원격 쪽은 ask, 맥 쪽은 relay 다.
 // 메시지는 인계와 같은 `orchestration send --on`(경계 래퍼를 지난다)로만 보낸다. 주소는 늘 그때의 저장소 경계 설정에서 상대 id 로 읽는다.
-// 잠금: 기록을 바꾸는 함수는 모두 저장소 인계 잠금(lib/handoff-records.ts 의 lockFile) 안에서 부른다. --sync 가 이미 그 잠금을 잡고 돈다.
+// 잠금: 기록을 바꾸는 함수는 모두 저장소 인계 잠금(lib/distribution/handoff-records.ts 의 lockFile) 안에서 부른다. --sync 가 이미 그 잠금을 잡고 돈다.
 //   worker 에게 답을 전하는 일과 가져오기의 되돌림은 잠금 밖에서 한다(takeFollowups 로 넘긴 일을 board-handoff.ts 의 runRelayFollowups 가 한다).
 //
 // 원격 쪽
 //   askRelay     받은 인계 기록을 찾고, 질문 검사(core/relay.ts 의 askProblems)와 비공개 낱말 검사 뒤 기록을 만들고 [orch 질문] 을 보낸다.
 //                같은 항목에 같은 해시의 열린 질문이 있으면 번호를 새로 만들지 않고 worker 만 바꾼다(RELAY-SAME). --revise 는 다음 버전이다.
-//                전한 worker 질문은 닫은 질문 기록(lib/questions.ts 의 dismissQuestion, 이유 relayed <번호>)에 적는다.
+//                전한 worker 질문은 닫은 질문 기록(lib/coordinator/questions.ts 의 dismissQuestion, 이유 relayed <번호>)에 적는다.
 //                그 항목의 첫 열린 질문이면 보드 첫 미완료 단계를 wait "맥에 질문을 전하고 답을 기다린다" 로 바꾸고 원래 표시를 stepMark 에 남긴다.
 //   closeRelay   원격 세션이나 worker 세션의 직접 답. open 일 때만 closed 로 바꾸고 [orch 질문 닫힘] 을 보낸다
 //   받은 답      open 일 때만 적용한다. 바꾼 쪽만 잠금 밖에서 worker 에게 전한다. 되물음은 기록을 닫지 않는다
@@ -29,28 +29,28 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
-import { applyAdd, applyCancel } from '../core/approvals.ts'
-import { missingAnswers } from '../core/decision-blocks.ts'
+import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-marks.js'
+import { applyAdd, applyCancel } from '../../core/approvals.ts'
+import { missingAnswers } from '../../core/decision-blocks.ts'
 import {
   answerVerdict, askProblems, bodyHash, FALLBACK_TEXT, formatRelay, nextSeq, questionVerdict, relayId, resendAction, splitRelayId, WAIT_ASKED, WAIT_UNREACHABLE,
   type AckMessage, type AckResult, type AnswerMessage, type ClosedBy, type ClosedMessage, type PullMessage, type QuestionMessage, type RelayKind, type RelayMessage,
-} from '../core/relay.ts'
-import { previewSha, updateApprovals } from './approvals.ts'
-import { boardSteps, readBoard } from './board.ts'
-import { writeBoard } from './board-file.ts'
-import type { BoardOp } from '../../../../modules/work-board/ops.ts'
+} from '../../core/relay.ts'
+import { previewSha, updateApprovals } from '../board/approvals.ts'
+import { boardSteps, readBoard } from '../board/board.ts'
+import { writeBoard } from '../board/board-file.ts'
+import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
 import { issueTitle, parseIssueUrl } from './claims.ts'
 import { lockFile, readRecord, readRecords, recordedAtOf, writeRecord, type Env, type HandoffRecord, type Peer } from './handoff-records.ts'
-import { unattended } from './machine-config.ts'
-import { orcaJson } from './orca.ts'
-import { pathOf } from './paths.ts'
-import { findingsText, readListedWords, readPrivateWords, textFindings } from './private-words.ts'
-import { run } from './proc.ts'
-import { locked } from './flock.ts'
-import { dismissQuestion } from './questions.ts'
+import { unattended } from '../machine/machine-config.ts'
+import { orcaJson } from '../orca.ts'
+import { pathOf } from '../paths.ts'
+import { findingsText, readListedWords, readPrivateWords, textFindings } from '../private-words.ts'
+import { run } from '../proc.ts'
+import { locked } from '../flock.ts'
+import { dismissQuestion } from '../coordinator/questions.ts'
 import { readRelay, readRelays, writeRelay, type RelayRecord } from './relay-records.ts'
-import { sendToWorker } from '../worker/send-to-worker.ts'
+import { sendToWorker } from '../../worker/send-to-worker.ts'
 
 export type Lines = string[]
 export type Result = { code: number; lines: Lines }

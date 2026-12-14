@@ -100,7 +100,7 @@ Grok 과 다른 모델은 서로 대체한다. 행 후보로 바꿀 때 effort �
 - `outside` 로 모델을 정한 지시서는 세대를 바꾸지 않는다. 다만 고른 Codex 모델에 같은 계열의 새 세대가 있으면 `MODEL-OUTDATED <옛> → <새>` 로 거절한다. 지시서를 새 세대로 고친다. worker 계정이 새 세대를 받지 못할 때만 옛 세대를 고를 수 있고, 그 이유가 `effective.generation` 에 남는다. 모델 목록을 읽지 못해도 감지 기록이 새 세대를 알면 거절한다.
 - 원격 worker(`--on`, `--environment`, `--pairing-code`)는 이 머신의 Codex 목록으로 세대를 바꾸거나 모델을 검사하지 않는다.
 - Claude: `claude-<계열>-<세대>` 를 계열 이름으로 넘긴다. Claude Code 가 그 계열의 최신 모델로 띄운다. 띄우기 기록의 model 에는 worker 세션이 실제로 쓴 모델 ID 가 남는다.
-- 기록: 바꾸면 `LAUNCH-EFFECTIVE` 와 띄우기 기록의 `effective.generation` 에 바꾸기 전, 바꾼 뒤, 이유를 남긴다. 판정은 `scripts/lib/model-generation.ts` 머리 주석이 소유한다.
+- 기록: 바꾸면 `LAUNCH-EFFECTIVE` 와 띄우기 기록의 `effective.generation` 에 바꾸기 전, 바꾼 뒤, 이유를 남긴다. 판정은 `scripts/lib/accounts/model-generation.ts` 머리 주석이 소유한다.
 - 감지: 상주 루프가 하루 한 번 `codex debug models` 를 읽는다. 첫 목록을 기준점으로 두고, 그 뒤에 나타난 현재 세대 모델을 저장소마다 한 번 보드의 decide 항목 「새 모델 <모델>」 과 `MODEL-NEW <모델> <설명>` 으로 알린다. 표의 행이 옛 세대를 가리키면(띄울 때와 같은 기준) 루프가 행마다 `MODEL-TABLE-STALE <행> <옛> → <새>` 를 한 번 보내고, 새 세대마다 보드에 「모델 표를 <새> 로 바꿀 때」 항목을 하나 더한다. 루프는 표를 고치지 않는다. 코디네이터가 작은 worker 로 이 표를 고치는 PR 을 낸다. 기록과 판정은 `scripts/loop/model-watch.ts` 머리 주석이 소유한다.
 - 낡은 Codex CLI: CLI 가 낡으면 새 세대가 목록에 나오지 않는다. `orch doctor` 가 `CODEX-OUTDATED <설치> <최신>` 과 다음 줄의 갱신 명령으로 알린다. Orca 계정 폴더처럼 `CODEX_HOME` 의 `packages` 가 링크면 `codex update` 가 설치 방식을 찾지 못하므로, 링크 대상의 부모를 준 `CODEX_HOME=<실제 설치 폴더> codex update` 를 낸다. 갱신은 사용자가 한다.
 
@@ -114,7 +114,7 @@ Grok 과 다른 모델은 서로 대체한다. 행 후보로 바꿀 때 effort �
 PR 마다 실측을 쌓는다. 기록 형식은 스펙 [「기록 항목」](../../../docs/features/orch-routing/spec.md) 을 따른다.
 
 - **기록.** `<orch 루트>/state/routing-log.jsonl` 에 PR 하나당 JSON 한 줄이다. `finish-pr` 와 `cleanup-sweep` 이 쓴다. 토큰만 남기고 금액은 집계 때 계산한다.
-- **집계.** `orch routing report --repo "$REPO" --since YYYY-MM-DD --full`. 같은 행의 모델을 크기 구간별로 나란히 보려면 `--compare` 를 더한다. 읽는 법과 비용 추정 규칙은 `routing-report.ts` 와 `lib/routing-report.ts` 머리 주석이 소유한다.
+- **집계.** `orch routing report --repo "$REPO" --since YYYY-MM-DD --full`. 같은 행의 모델을 크기 구간별로 나란히 보려면 `--compare` 를 더한다. 읽는 법과 비용 추정 규칙은 `routing-report.ts` 와 `lib/usage/routing-report.ts` 머리 주석이 소유한다.
 - **단가.** 비용은 [`model-prices.md`](model-prices.md) 의 단가표로 계산한다. 표에 없는 모델의 비용은 "단가 없음" 이다. 단가가 바뀌면 그 표를 PR 로 고친다.
 - **작업별 비용과 한도 비율.** `orch routing tasks --repo "$REPO"` 가 PR 마다 토큰, API 환산 비용, 주간 한도 가운데 쓴 비율을 낸다. 한도 비율은 띄우기와 상주 루프가 쌓는 `state/limit-cycles.json` 으로 나눈다. 코디네이터 세션이 쓴 몫도 작업들에 얹혀 조금 크게 나온다.
 - **로컬 화면.** `orch dashboard [--port N]` 이 127.0.0.1 에 읽기 전용 화면(개요, 모델 추천, 작업 목록, 토큰 절약 진단)을 띄운다. 이 맥에 등록된 모든 저장소의 실측 기록과 코디네이터 세션 토큰을 읽고, 작업 줄을 누르면 처리 로그가 펼쳐진다. 서버 동작은 `dashboard/orch-dashboard.ts` 머리 주석이 소유한다.

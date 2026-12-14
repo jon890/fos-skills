@@ -7,9 +7,9 @@
 //     브랜치   `pr-<N>`(옛 리뷰 지시서가 `git fetch origin pull/N/head:pr-N` 으로 만든 것),
 //              `review/pr-<N>` 과 그 뒤에 `-<꼬리>` 가 붙은 것(`review/pr-1123-3` 처럼 같은 PR 을 다시 리뷰한 것)
 //     지시서   `spec-review-pr-<N>.md` 와 `spec-review-pr-<N>-<꼬리>.md`, 그리고 본문에 `리뷰 PR: #<N>` 줄이 있는 지시서
-//     줄 머리의 `리뷰 PR: #N` 은 목록 기호와 굵은 글씨를 브랜치 줄(lib/spec.ts 의 BRANCH_LINE)처럼 받는다. `#` 는 없어도 된다
+//     줄 머리의 `리뷰 PR: #N` 은 목록 기호와 굵은 글씨를 브랜치 줄(lib/spec/spec.ts 의 BRANCH_LINE)처럼 받는다. `#` 는 없어도 된다
 //
-// 리뷰가 끝났는지(reviewKeepReason): PR 이 MERGED 나 CLOSED 이고, 모든 Run 의 살아 있는 dispatch 지시서(lib/spec.ts 의 allLiveSpecPaths)
+// 리뷰가 끝났는지(reviewKeepReason): PR 이 MERGED 나 CLOSED 이고, 모든 Run 의 살아 있는 dispatch 지시서(lib/spec/spec.ts 의 allLiveSpecPaths)
 //     가운데 같은 번호의 리뷰 지시서가 없어야 끝난 것이다. PR 을 읽지 못하거나 지시서 목록을 읽지 못하면 끝나지 않은 것으로 본다.
 //     cleanup-sweep 의 리뷰 흔적 정리와 remove-worktree 의 detached 브랜치 삭제가 같은 판정을 쓴다.
 //
@@ -18,9 +18,9 @@
 //     워크트리 HEAD 의 reflog 에서 가장 오래된 `checkout: moving from <브랜치> to ` 줄의 <브랜치> 를 읽는다.
 //     그 이름의 로컬 브랜치가 지금 있을 때만 낸다. reflog 가 없거나 checkout 줄이 없으면 null 이다.
 //
-// 리뷰 dispatch(reviewPrOfDispatch): launch-worker 의 띄우기 기록(lib/launched.ts)이 가리키는 지시서가 리뷰 지시서인 dispatch 다.
-//     완료 검증(lib/completion.ts)이 결과 status 를 근거로 세고, cleanup-sweep 이 detached 리뷰 워크트리를 알아보는 데 쓴다.
-//     기록이 없거나 지시서를 읽지 못하면 지시서 이름만 본다. 정리가 띄우기 기록을 지운 뒤에는 영구 이력(lib/launch-history.ts)의 spec 으로 본다.
+// 리뷰 dispatch(reviewPrOfDispatch): launch-worker 의 띄우기 기록(lib/launch/launched.ts)이 가리키는 지시서가 리뷰 지시서인 dispatch 다.
+//     완료 검증(lib/spec/completion.ts)이 결과 status 를 근거로 세고, cleanup-sweep 이 detached 리뷰 워크트리를 알아보는 데 쓴다.
+//     기록이 없거나 지시서를 읽지 못하면 지시서 이름만 본다. 정리가 띄우기 기록을 지운 뒤에는 영구 이력(lib/launch/launch-history.ts)의 spec 으로 본다.
 //
 // PR 전 검증(verifySpecOf, verifyTargetOfSpec): 머리에 `worker 역할: 검증` 줄이 있고 `리뷰 PR:` 줄이 없는 지시서다(references/spec-writing.md).
 //     `검증 대상: \`<브랜치>\` [<SHA>]` 줄이 있으면 launch-worker 가 그 브랜치의 커밋(SHA 를 적었으면 그 커밋)에 워크트리를 detached 로 둔다.
@@ -30,14 +30,14 @@
 
 import { readFileSync, realpathSync } from 'node:fs'
 import { basename } from 'node:path'
-import { ghJson } from './gh.ts'
-import { git } from './git.ts'
-import { launchesAt, readLaunch } from './launched.ts'
-import { launchHistory } from './launch-history.ts'
-import { allLiveSpecPaths, boardIdOf, workerRoleOf, LINE_BREAK } from './spec.ts'
-import { readSpecFrontmatter } from './spec-frontmatter.ts'
-import { boardWorkerRows, hasWorkRows } from '../core/board-workers.ts'
-import { prNumbers } from '../core/board.ts'
+import { ghJson } from '../github/gh.ts'
+import { git } from '../git.ts'
+import { launchesAt, readLaunch } from '../launch/launched.ts'
+import { launchHistory } from '../launch/launch-history.ts'
+import { allLiveSpecPaths, boardIdOf, workerRoleOf, LINE_BREAK } from '../spec/spec.ts'
+import { readSpecFrontmatter } from '../spec/spec-frontmatter.ts'
+import { boardWorkerRows, hasWorkRows } from '../../core/board-workers.ts'
+import { prNumbers } from '../../core/board.ts'
 
 const BRANCH = /^(?:pr-(\d+)|review\/pr-(\d+)(?:-[A-Za-z0-9._-]+)?)$/
 const SPEC_NAME = /^spec-review-pr-(\d+)(?:-[^/]*)?\.md$/

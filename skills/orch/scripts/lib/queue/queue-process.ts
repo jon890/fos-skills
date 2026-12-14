@@ -5,13 +5,13 @@
 //   repoQueues: 머신의 프로세스 가운데 그 저장소의 머지 큐만 고른다. 아래 둘 가운데 하나면 그 저장소의 큐다.
 //     1. 명령줄의 `--repo <폴더>`(또는 `--repo=<폴더>`)가 절대경로이고 그 주 checkout(lib/git.ts 의 mainCheckout)이 저장소의 주 checkout 과 같다.
 //        폴더 이름에 공백이 있으면 뒤 낱말을 이어 붙여 있는 폴더를 찾는다. 상대경로는 그 프로세스의 작업 폴더를 알 수 없어 이 판정에 쓰지 않는다.
-//     2. 그 pid 의 차례 기록(lib/queue-turn.ts)이 저장소의 state/queue-turn/ 에 있다. --repo 없이 저장소 폴더에서 직접 건 머지 큐를 잡는다.
+//     2. 그 pid 의 차례 기록(lib/queue/queue-turn.ts)이 저장소의 state/queue-turn/ 에 있다. --repo 없이 저장소 폴더에서 직접 건 머지 큐를 잡는다.
 //   둘 다 아니면 다른 저장소의 큐로 본다. --repo 없이 건 래퍼(merge-with-finish)가 자식 머지 큐를 띄우기 전 잠깐은 놓칠 수 있다.
-//   그 사이 루프가 큐를 걸어도 머지 큐의 잠금(state/merge-queue.lock)이 앞 큐를 기다리게 하고, 같은 PR 은 실행권(lib/pr-claim.ts 의 QUEUE-DUP)이 막는다.
+//   그 사이 루프가 큐를 걸어도 머지 큐의 잠금(state/merge-queue.lock)이 앞 큐를 기다리게 하고, 같은 PR 은 실행권(lib/queue/pr-claim.ts 의 QUEUE-DUP)이 막는다.
 import { existsSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
-import { mainCheckout } from './git.ts'
-import { run } from './proc.ts'
+import { mainCheckout } from '../git.ts'
+import { run } from '../proc.ts'
 import { readTurns } from './queue-turn.ts'
 
 export type Proc = { pid: number; command: string }

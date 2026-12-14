@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, afterEach, test } from 'node:test'
-import { registerBoard } from '../scripts/lib/board.ts'
-import { boardWriteSeam } from '../scripts/lib/board-file.ts'
+import { registerBoard } from '../scripts/lib/board/board.ts'
+import { boardWriteSeam } from '../scripts/lib/board/board-file.ts'
 import type { BoardOp } from '../../../modules/work-board/ops.ts'
 import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
-import { recordHistory } from '../scripts/lib/launch-history.ts'
+import { recordHistory } from '../scripts/lib/launch/launch-history.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 
 let repo: string, file: string, spec: string, saved: NodeJS.ProcessEnv

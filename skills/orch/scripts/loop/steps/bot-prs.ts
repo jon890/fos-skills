@@ -12,7 +12,7 @@
 //        알리지 못하면 end 를 비워 두어 다음 틱이 다시 알린다.
 //     2-1. queue.auto_review 가 없으면 넣지 않고 `BOT-PR-WAIT` 를 로그에 쓴 뒤 오류 이유 `queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다` 를 낸다.
 //        리뷰 설정이 없으면 머지 큐의 검사가 리뷰 조건을 건너뛰어 리뷰 없이 머지되기 때문이다. 자동 머지의 review-config 조건과 같다.
-//     3. 끝나지 않은 항목이 있거나 이 저장소의 다른 머지 큐가 돌면(lib/queue-process.ts 의 repoQueues) 이 틱에는 넣지 않고 `BOT-PR-WAIT` 를 로그에 쓴다.
+//     3. 끝나지 않은 항목이 있거나 이 저장소의 다른 머지 큐가 돌면(lib/queue/queue-process.ts 의 repoQueues) 이 틱에는 넣지 않고 `BOT-PR-WAIT` 를 로그에 쓴다.
 //     4. 넣을 PR 은 core/bot-prs.ts 의 dueBotPrs 가 고른 PR 가운데 기록에 없는 것이다. 모두 큐 하나로
 //        MERGE_WITH_FINISH --repo <repo> [--run <주 Run>] --continue-on-hold [--sweep-arg <값>]... <PR>~... 를 자동 머지와 같이 분리 실행으로 띄운다.
 //        `orch queue merge` 와 같은 경로라 머지 전 검사와 머지 뒤 마무리를 그대로 한다. `~` 는 업무의 중간 PR 표시다. 봇 PR 은 업무가 없어 업무를 완료하지 않는다.
@@ -26,12 +26,12 @@ import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSyn
 import { join } from 'node:path'
 import { dueBotPrs, heldReason, matchesRule } from '../../core/bot-prs.ts'
 import { isObject } from '../../core/json.ts'
-import { sweepArgs } from '../../lib/auto-merge.ts'
+import { sweepArgs } from '../../lib/pr/auto-merge.ts'
 import { scriptPath } from '../../lib/commands.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
 import { scriptCommand } from '../../lib/proc.ts'
-import { repoQueues } from '../../lib/queue-process.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
+import { repoQueues } from '../../lib/queue/queue-process.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { processes } from './queue-turns.ts'
@@ -43,7 +43,7 @@ type Entry = { pid: number; log: string; at: string; end: string | null; announc
 
 type BotPrState = { entries: Record<string, Entry> }
 
-// 큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났을 때 로그에 남는 줄(lib/pr-claim.ts 의 refusal)
+// 큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났을 때 로그에 남는 줄(lib/queue/pr-claim.ts 의 refusal)
 const NOT_ADMITTED = /^(QUEUE-DUP|QUEUE-CLAIM-FAIL)\b/m
 
 function stateFile(repo: string): string {

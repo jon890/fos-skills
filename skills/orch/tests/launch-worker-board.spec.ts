@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { before, beforeEach, describe, test } from 'node:test'
-import { readLaunch } from '../scripts/lib/launched.ts'
+import { readLaunch } from '../scripts/lib/launch/launched.ts'
 import { CODEX, both, env, launch, lines, shown, spec, state, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
 import type { Launch } from './launch-worker-world.ts'
 

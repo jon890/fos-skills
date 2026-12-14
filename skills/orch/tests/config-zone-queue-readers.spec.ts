@@ -14,8 +14,8 @@ import type { Config } from '../scripts/core/config.ts'
 import { integrationRules } from '../scripts/core/integration-evidence.ts'
 import { allowNoChecksOf, holdCheckOf } from '../scripts/core/queue-settings.ts'
 import { refreshSettings } from '../scripts/core/refresh.ts'
-import { requiredNames } from '../scripts/lib/gh.ts'
-import { queueDefaults } from '../scripts/lib/queue-defaults.ts'
+import { requiredNames } from '../scripts/lib/github/gh.ts'
+import { queueDefaults } from '../scripts/lib/queue/queue-defaults.ts'
 
 // 설정 오류의 한 꼴(설정 파일의 <경로> 는 <이유>: <값>)
 function throwsAt(fn: () => unknown, path: string, value: string): void {

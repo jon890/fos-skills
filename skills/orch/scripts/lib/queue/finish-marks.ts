@@ -7,7 +7,7 @@
 
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ensure, pathOf } from './paths.ts'
+import { ensure, pathOf } from '../paths.ts'
 
 const DIR = 'finish-started'
 

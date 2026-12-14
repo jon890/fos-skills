@@ -1,6 +1,6 @@
 // 설정 파일(<orch 루트>/config.json)의 키 검사표. 아는 키마다 값 검사를 두고, 파일 전체의 문제를 모은다.
 //
-// 부르는 곳은 orch doctor 의 설정 검사(doctor/orch-doctor.ts), `orch config`(config/orch-config.ts), 설정 초기화(core/init.ts, lib/init-apply.ts)와 참고 파일(lib/config-reference.ts)이다.
+// 부르는 곳은 orch doctor 의 설정 검사(doctor/orch-doctor.ts), `orch config`(config/orch-config.ts), 설정 초기화(core/init.ts, lib/setup/init-apply.ts)와 참고 파일(lib/setup/config-reference.ts)이다.
 // zod 는 이 파일만 import 한다(docs/features/orch-config-cli/design.md 「zod 와 의존 설치」). 그래서 의존 설치가 실패한 머신에서도
 // 다른 명령은 돈다. 이 파일은 파일을 읽지 않고 오류를 던지지 않는다. 틀린 곳은 모두 Problem 으로 돌려준다.
 //
@@ -118,7 +118,7 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
 
 // ---- 키 설명과 기본값 ---------------------------------------------------------------------------------------
 //
-// 키마다 설명과 기본값을 검사와 함께 둔다. `orch config show --all` 과 참고 파일(lib/config-reference.ts)이 이 값을 읽는다.
+// 키마다 설명과 기본값을 검사와 함께 둔다. `orch config show --all` 과 참고 파일(lib/setup/config-reference.ts)이 이 값을 읽는다.
 // 기본값은 그 키를 읽는 core 모듈의 이름 붙은 상수를 쓴다. core 밖(lib, 명령)이 읽는 키는 core 경계 때문에 import 하지 못해
 // 값을 여기 적고, skills/orch/tests/config-defaults.spec.ts 가 읽는 쪽 상수와 인자 기본값에 맞는지 본다.
 //   value     키를 생략했을 때 읽는 쪽이 쓰는 값
@@ -127,7 +127,7 @@ function capturePattern(name: string, minGroups: number, mode: 'py-or-none' | 'j
 // nullNote 는 null 을 받는 키에서 명시한 null 의 뜻이다(대부분 생략과 같다)
 // status 가 legacy 인 키는 호환 안내를 위해서만 받는다. 참고 파일에 넣지 않고, 값이 남아 있으면 show --all 이 note 의 조치를 보여 준다.
 
-// 타입은 키 정의 표(config-keys.ts)가 갖고 지금 이름으로 다시 내보낸다(lib/config-reference.ts 가 여기서 불러온다)
+// 타입은 키 정의 표(config-keys.ts)가 갖고 지금 이름으로 다시 내보낸다(lib/setup/config-reference.ts 가 여기서 불러온다)
 export type { DefaultInfo, FieldDoc, KeyDoc } from './config-keys.ts'
 
 

@@ -3,8 +3,8 @@ import { test, beforeEach, afterEach } from 'node:test'
 import { join } from 'node:path'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { fakeBin, type FakeBin } from './fixtures/fake-bin.ts'
-import { deliverNotice, sendNotice, setNoticeOwner } from '../scripts/lib/run-notice.ts'
-import { flushDigest, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from '../scripts/lib/notice-digest.ts'
+import { deliverNotice, sendNotice, setNoticeOwner } from '../scripts/lib/coordinator/run-notice.ts'
+import { flushDigest, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from '../scripts/lib/coordinator/notice-digest.ts'
 let repo: string, bin: FakeBin
 const saved = { ...process.env }
 beforeEach(t => {

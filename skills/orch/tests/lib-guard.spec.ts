@@ -80,7 +80,7 @@ test('코어와 가드가 gh 를 중복 기록하지 않고 가드의 쓰기도 
   const root = join(tmp, 'budget')
   fake.gh.setRules([{ stdout: '{}' }])
   t.after(() => fake.gh.setRules([{ args: ['view'], stdout: 'gh-out\n', code: 3 }, { code: 0 }]))
-  const module = fileURLToPath(new URL('../scripts/lib/gh.ts', import.meta.url))
+  const module = fileURLToPath(new URL('../scripts/lib/github/gh.ts', import.meta.url))
   const code = `import { gh } from ${JSON.stringify(module)}; process.stdout.write(gh(['pr','view','7'], {cwd:${JSON.stringify(tmp)}}).stdout)`
   const env = { ...process.env, GH: SHIM.gh, ORCH_REAL_GH: fake.gh.path, ORCH_REPO: tmp, ORCH_DIR: root, ORCH_GH_CACHE: '1' }
   const start = fake.gh.calls().length

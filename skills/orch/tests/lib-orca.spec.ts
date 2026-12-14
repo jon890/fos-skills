@@ -1,4 +1,4 @@
-import { workerRows } from '../scripts/lib/workers.ts'
+import { workerRows } from '../scripts/lib/worker/workers.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

@@ -3,11 +3,11 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { orcaJson } from './orca.ts'
-import { machineDir } from './machine.ts'
+import { orcaJson } from '../orca.ts'
+import { machineDir } from '../machine/machine.ts'
 
 // 한 Run 에 저장소마다 상주 루프가 등록되면 루프마다 같은 Run 알림을 보낸다(2026-11-10 DECISION-PENDING, WATCH-ERROR 가 두 번씩 왔다).
-// 루프는 자기 저장소(owner)를 setNoticeOwner 로 알린다. 보내기 전에 머신 폴더(lib/machine.ts)의 run-notices/<Run>/<해시> 를 본다.
+// 루프는 자기 저장소(owner)를 setNoticeOwner 로 알린다. 보내기 전에 머신 폴더(lib/machine/machine.ts)의 run-notices/<Run>/<해시> 를 본다.
 //   해시는 Run, kind, 본문이다. 다른 저장소가 NOTICE_PEER_SEC(600초) 안에 쓴 기록이 있으면 그 루프가 보냈으니 보내지 않는다.
 //   같은 저장소의 기록이거나 오래된 기록이면 보낸다. 같은 저장소의 되풀이 억제는 호출한 쪽의 기록이 맡는다. 보내지 못하면 기록을 지운다.
 export const NOTICE_PEER_SEC = 600
@@ -40,7 +40,7 @@ export function noticeOutcome(sent: NoticeDelivery): NoticeResult {
   return typeof id === 'string' && id ? { ok: true, id } : { ok: false, error: 'send 영수증에 메시지 id 가 없다', unconfirmed: true }
 }
 
-// options.source 는 payload 의 source 다. 기본 orch-loop 이고 요청 메시지(lib/requests.ts)는 orch-request 를 준다. options.extra 는 payload 에 더할 칸이다
+// options.source 는 payload 의 source 다. 기본 orch-loop 이고 요청 메시지(lib/coordinator/requests.ts)는 orch-request 를 준다. options.extra 는 payload 에 더할 칸이다
 // 확정 실패와 미확인 모두 중복 억제 기록을 지운다. 미확인을 보낸 것으로 보면 다른 저장소가 재전송을 건너뛴다.
 export function notifyRun(run: string, kind: string, text: string, pr: number | null = null, options: { subject?: string; repo?: string; source?: string; extra?: Record<string, unknown> } = {}): NoticeResult {
   const mine = noticeOwner ? claim(run, kind, text, noticeOwner, options.repo) : null

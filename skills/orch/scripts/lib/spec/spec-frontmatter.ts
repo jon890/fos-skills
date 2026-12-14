@@ -3,7 +3,7 @@
 // 스펙과 설계: docs/features/spec-frontmatter/spec.md, design.md.
 //
 // 형식 구분
-//   legacy       BOM 을 뗀 첫 줄이 `---` 가 아니다. 원문(text)을 그대로 돌려주고 기존 줄 판독(lib/spec.ts)이 읽는다
+//   legacy       BOM 을 뗀 첫 줄이 `---` 가 아니다. 원문(text)을 그대로 돌려주고 기존 줄 판독(lib/spec/spec.ts)이 읽는다
 //   frontmatter  첫 줄이 `---` 이고 닫는 `---` 줄까지가 YAML 1.2 매핑이다. 검증한 값(meta)과 나머지 본문(body)을 준다
 //   invalid      첫 줄이 `---` 인데 무엇이든 틀렸다. 원본 파일 기준 줄 번호가 붙은 오류 목록(errors)을 준다
 //   시작 구분자가 있으면 닫는 줄이 없거나 YAML 이 깨져도 invalid 다. 옛 형식으로 다시 읽으면 허락과 머지 보류가 달리 읽히기 때문이다.
@@ -31,10 +31,10 @@ import { isAbsolute, join, relative, sep } from 'node:path'
 import type * as Yaml from 'yaml'
 import type { Document, LineCounter, Node as YamlNode } from 'yaml'
 import type * as Z from 'zod'
-import { parseFeatureStagesWithError } from '../core/feature-stages.ts'
-import { HOLD_LINE } from '../core/auto-merge.ts'
+import { parseFeatureStagesWithError } from '../../core/feature-stages.ts'
+import { HOLD_LINE } from '../../core/auto-merge.ts'
 import { outsideFences } from './common-rules.ts'
-import { taskFirstLine } from '../core/text.ts'
+import { taskFirstLine } from '../../core/text.ts'
 import { TEMP_PATH } from './temp-path.ts'
 
 export const PERMISSIONS = ['push', 'pr-create', 'ci-rerun', 'review-comment', 'pr-comment'] as const
@@ -101,8 +101,8 @@ function buildSchema(z: typeof Z) {
       by: z.enum(['coordinator', 'human']).optional(),
       hold: text.optional(),
     }).optional(),
-    // 모델 비교 실험의 이름과 후보. 줄 형식 `experiment:` 줄(lib/spec.ts 의 experimentOf)과 같은 값이다.
-    // 새로 띄우는 지시서는 줄 형식처럼 거절하고(lib/selection.ts), 옮긴 옛 실험 지시서를 이어 띄울 때 실험 이름을 기록에 남긴다
+    // 모델 비교 실험의 이름과 후보. 줄 형식 `experiment:` 줄(lib/spec/spec.ts 의 experimentOf)과 같은 값이다.
+    // 새로 띄우는 지시서는 줄 형식처럼 거절하고(lib/spec/selection.ts), 옮긴 옛 실험 지시서를 이어 띄울 때 실험 이름을 기록에 남긴다
     experiment: z.strictObject({
       name: z.string().regex(/^[a-zA-Z0-9][\w-]*$/, { error: '실험 이름은 영문, 숫자, _, - 로 쓰고 영문이나 숫자로 시작한다' }),
       candidates: z.array(z.strictObject({ agent: text, model: text, effort: text })).min(2, { error: '후보는 둘 이상이어야 한다' }),
@@ -247,7 +247,7 @@ const HEAD_ONLY: [string, RegExp][] = [
   ['기능 단계', /^\s*(?:[-*]\s+)?기능 단계\s*:/],
 ]
 
-// lib/spec.ts 의 HUMAN_MERGE 와 `머지하지 않는다` 판독과 같은 꼴이다. 줄 전체가 지시일 때만 잡는다
+// lib/spec/spec.ts 의 HUMAN_MERGE 와 `머지하지 않는다` 판독과 같은 꼴이다. 줄 전체가 지시일 때만 잡는다
 const LIST_PREFIX = /^\s*(?:(?:[-*]|\d+[.)])\s+)?/
 const MERGE_SENTENCE = /^(?:머지는\s+(?:사람이|사용자가|담당자가)\s+(?:직접\s+)?한다|(?:사람이|사용자가|담당자가)\s+(?:직접\s+)?머지한다|머지하지 않는다)(?:[.!\s]|$)/
 

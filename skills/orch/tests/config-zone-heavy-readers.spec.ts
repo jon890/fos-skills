@@ -16,7 +16,7 @@ import { compileHeavy } from '../scripts/core/heavy.ts'
 import { remoteSettings } from '../scripts/core/remote.ts'
 import { adrDirs } from '../scripts/core/reservations.ts'
 import { testTimesSettings } from '../scripts/core/test-times.ts'
-import { showAllRows } from '../scripts/lib/config-reference.ts'
+import { showAllRows } from '../scripts/lib/setup/config-reference.ts'
 import { ConfigError } from '../scripts/lib/config.ts'
 import { cleanupRepos, initScript, makeRepo } from './init-repo.ts'
 

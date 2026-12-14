@@ -1,4 +1,4 @@
-// 마무리(queue/finish-pr.ts --pid-file)의 시작과 끝. PR 하나의 마무리는 실행권(lib/pr-claim.ts 의 finish)을 쥔 프로세스 하나만 돈다.
+// 마무리(queue/finish-pr.ts --pid-file)의 시작과 끝. PR 하나의 마무리는 실행권(lib/queue/pr-claim.ts 의 finish)을 쥔 프로세스 하나만 돈다.
 //
 // 띄우는 쪽(merge-with-finish.ts, orch followup done)의 pid 파일 확인은 「이미 돈다」 를 알리려는 것이고, 겹침은 마무리 자신이 막는다.
 // 실행권을 잡지 못한 마무리는 FINISH-RUNNING 을 내고 아무것도 하지 않고 끝난다.
@@ -18,7 +18,7 @@
 
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { makeParent, pathOf } from './paths.ts'
+import { makeParent, pathOf } from '../paths.ts'
 import { claimFile, prNumber, releaseClaim, takeClaim } from './pr-claim.ts'
 import type { Claim, Holder } from './pr-claim.ts'
 

@@ -26,14 +26,14 @@
 //
 // 환경 변수 DOCKER 로 docker 실행 파일을 바꾼다. 기본 docker.
 
-import { alive as pidAlive } from './process.ts'
-import { isObject } from '../core/json.ts'
-import { dockerRules, DEFAULT_KEEP } from '../core/docker.ts'
-import type { ContainerRule, DockerRules, ImageRule } from '../core/docker.ts'
-import { run } from './proc.ts'
-import type { RunResult } from './proc.ts'
+import { alive as pidAlive } from '../process.ts'
+import { isObject } from '../../core/json.ts'
+import { dockerRules, DEFAULT_KEEP } from '../../core/docker.ts'
+import type { ContainerRule, DockerRules, ImageRule } from '../../core/docker.ts'
+import { run } from '../proc.ts'
+import type { RunResult } from '../proc.ts'
 import { existsSync } from 'node:fs'
-import { realPath } from './fs.ts'
+import { realPath } from '../fs.ts'
 
 const WORKING_DIR = 'com.docker.compose.project.working_dir'
 const PROJECT = 'com.docker.compose.project'
@@ -71,7 +71,7 @@ function under(child: string, parent: string): boolean {
   const base = parent.replace(/\/+$/, '')
   return child === base || child.startsWith(`${base}/`)
 }
-export { alive as pidAlive } from './process.ts'
+export { alive as pidAlive } from '../process.ts'
 
 export type Verdict = { container: Container; remove: boolean; reason: string }
 

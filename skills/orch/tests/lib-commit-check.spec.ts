@@ -1,4 +1,4 @@
-// lib/commit-check.ts 와 githooks/dispatch.mjs 를 임시 저장소의 연결된 워크트리에서 실제 git commit 으로 본다.
+// lib/launch/commit-check.ts 와 githooks/dispatch.mjs 를 임시 저장소의 연결된 워크트리에서 실제 git commit 으로 본다.
 // 검사기는 이 번들의 export-only-skills/korean-check 를 그대로 복사해 쓴다. 금지어 낱말은 실제 매핑 표의 것이다.
 
 import assert from 'node:assert/strict'
@@ -7,7 +7,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
-import { HOOK_NAMES, installCommitCheck } from '../scripts/lib/commit-check.ts'
+import { HOOK_NAMES, installCommitCheck } from '../scripts/lib/launch/commit-check.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 // 전역 설정과 작성자를 고정한다. 프로세스가 파일마다 나뉘어 다른 파일에 새지 않는다.

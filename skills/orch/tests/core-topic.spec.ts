@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { normTopic, sameTopic } from '../scripts/core/topic.ts'
-import { sameTopic as studySameTopic } from '../scripts/lib/study.ts'
+import { sameTopic as studySameTopic } from '../scripts/lib/records/study.ts'
 
 test('빈칸, 대소문자, 한글 정규화 차이만 다른 주제는 같은 주제다', () => {
   assert.ok(sameTopic('배포 서버  DNS', ' 배포 서버 dns'))

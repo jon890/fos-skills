@@ -1,7 +1,7 @@
 // `orch worker resume` 가 연 새 터미널에서 도는 실행기다. 사용법: resume-exec.ts <요청 폴더>
 // 새 터미널의 셸이 `node resume-exec.ts <폴더> && . <폴더>/launch.sh` 로 부른다. 이 프로세스는 에이전트를 자식으로 띄우지 않는다.
 // launch.sh 를 쓰고 끝나면 셸이 그 줄을 exec 해 에이전트가 터미널의 직접 프로세스가 된다(설계 DECISION6).
-// lib/resume.ts 만 import 한다. lib/bundle.ts 의 경고나 orca 조회 없이 뜨게 하려는 것이다.
+// lib/launch/resume.ts 만 import 한다. lib/bundle.ts 의 경고나 orca 조회 없이 뜨게 하려는 것이다.
 //
 // 차례(docs/features/limit-resume/design.md 「실행기」):
 //     1. request.json 을 읽고 자기 계정 환경의 기록 폴더에서 세션을 찾는다.
@@ -16,8 +16,8 @@
 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { claudeResumeArgv, codexResumeArgv, findClaudeSession, findCodexSession, goFor, pickPluginDir, readRequest, writeFound, writeLaunch } from '../lib/resume.ts'
-import type { ResumeRequest } from '../lib/resume.ts'
+import { claudeResumeArgv, codexResumeArgv, findClaudeSession, findCodexSession, goFor, pickPluginDir, readRequest, writeFound, writeLaunch } from '../lib/launch/resume.ts'
+import type { ResumeRequest } from '../lib/launch/resume.ts'
 
 const POLL_MS = 200
 

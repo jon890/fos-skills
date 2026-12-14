@@ -17,39 +17,39 @@
 //        배포됐는지 다시 본다(core/deploy.ts 의 deployVerdict, 배포 실행 목록은 틱마다 한 번). 성공이면 success 로 적는다.
 //        배포 설정이 없으면 다시 보지 않는다. 마무리가 none 으로 적어 머지 즉시 확인한 것으로 보기 때문이다
 //     2. 배포를 확인했고 알리지 않은 항목을 모두 묶어 Run 에 FOLLOWUP-READY 한 번을 보낸다(core/followups.ts 의 noticeText).
-//        보드의 미러 줄에 배포 뒤 확인이 붙은 항목은 빼고 알리지 않는다. 확인이 통과하면 finishFollowup 으로 끝난다(lib/step-checks.ts)
+//        보드의 미러 줄에 배포 뒤 확인이 붙은 항목은 빼고 알리지 않는다. 확인이 통과하면 finishFollowup 으로 끝난다(lib/advance/step-checks.ts)
 //        보낸 뒤에만 notified_at 을 적는다. 보내지 못하면 다음 틱이 다시 보낸다. 알린 항목은 다시 알리지 않는다
 //     목록 파일이 없으면 gh 와 Orca 를 부르지 않는다.
 //
 // 끝내기(finishFollowup): `orch followup done` 과 배포 뒤 확인의 통과가 함께 쓴다. 목록을 끝내고 같은 잠금 안에서 보드를 쓴 뒤
 //     그 PR 의 마무리(finish-pr.ts)를 백그라운드로 다시 띄워 지시서 정리, 업무 완료, 보드 done 까지 가게 한다.
 //     pid 파일은 처음 마무리가 쓴 것(항목의 pid_file)이고, 없으면 <orch 루트>/queue/finish-<PR>.pid 다. 출력은 그 옆 finish-<PR>.out 이다.
-//     같은 PR 의 마무리가 이미 돌면 다시 돌기 표시(lib/finish-claim.ts 의 askRerun)만 남긴다.
+//     같은 PR 의 마무리가 이미 돌면 다시 돌기 표시(lib/queue/finish-claim.ts 의 askRerun)만 남긴다.
 //     다시 띄우는 마무리에는 처음 마무리의 옵션(finish_args)을 그대로 주고, run 을 주면 그 값이 앞선다
 
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { withOwnerLock } from './owner-lock.ts'
+import { withOwnerLock } from '../owner-lock.ts'
 import {
   boardItemId, boardTitle, checkedFollowups, dueFollowups, markDeployed, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups,
-} from '../core/followups.ts'
-import type { Followup } from '../core/followups.ts'
-import { boardPath, writeBoard } from './board-file.ts'
-import { find, itemView, type BoardOp } from '../../../../modules/work-board/ops.ts'
-import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
-import { deployVerdict, parseRuns } from '../core/deploy.ts'
-import type { RunRow } from '../core/deploy.ts'
-import { gh } from './gh.ts'
-import { git } from './git.ts'
-import { makeParent, pathOf } from './paths.ts'
-import { run, scriptCommand } from './proc.ts'
-import { scriptPath } from './commands.ts'
-import { askRerun } from './finish-claim.ts'
-import { pidFileAlive } from './process.ts'
+} from '../../core/followups.ts'
+import type { Followup } from '../../core/followups.ts'
+import { boardPath, writeBoard } from '../board/board-file.ts'
+import { find, itemView, type BoardOp } from '../../../../../modules/work-board/ops.ts'
+import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-marks.js'
+import { deployVerdict, parseRuns } from '../../core/deploy.ts'
+import type { RunRow } from '../../core/deploy.ts'
+import { gh } from '../github/gh.ts'
+import { git } from '../git.ts'
+import { makeParent, pathOf } from '../paths.ts'
+import { run, scriptCommand } from '../proc.ts'
+import { scriptPath } from '../commands.ts'
+import { askRerun } from '../queue/finish-claim.ts'
+import { pidFileAlive } from '../process.ts'
 
-export type { Followup } from '../core/followups.ts'
+export type { Followup } from '../../core/followups.ts'
 
 export function followupsFile(repo: string): string {
   return join(pathOf('state', repo), 'followups.json')
@@ -301,7 +301,7 @@ async function restartFinish(repo: string, pr: number, runId: string | undefined
   const pidFile = item?.pid_file ?? join(pathOf('queue', repo), `finish-${pr}.pid`)
   const dir = dirname(pidFile)
   makeParent(join(dir, 'x'), repo)
-  // 도는 마무리가 이미 대기 경로를 지났을 수 있어, 끝날 때 한 번 더 돌게 표시를 남긴다(규칙은 lib/finish-claim.ts 머리 주석).
+  // 도는 마무리가 이미 대기 경로를 지났을 수 있어, 끝날 때 한 번 더 돌게 표시를 남긴다(규칙은 lib/queue/finish-claim.ts 머리 주석).
   // 표시를 먼저 쓰고 pid 를 본다. 살아 있으면 그 마무리가 끝내기 전에 표시를 본다. 아니면 표시를 둔 채 새 마무리를 띄운다.
   // 새 마무리는 실행권을 잡으면 표시를 지우고, 끝나던 마무리가 아직 쥐고 있어 잡지 못하면 그 마무리가 놓은 뒤 표시를 보고 한 번 더 돈다
   askRerun(repo, pr)

@@ -2,10 +2,10 @@
 // 공통 worker 지시서는 항목별 예외를 해석하고, 여기서는 표지로 정한 문서 범위를 통째로 비교한다.
 import { constants, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bundleRoot } from './bundle.ts'
-import { orchWord } from './commands.ts'
-import { git } from './git.ts'
-import { shQuote } from './py.ts'
+import { bundleRoot } from '../bundle.ts'
+import { orchWord } from '../commands.ts'
+import { git } from '../git.ts'
+import { shQuote } from '../py.ts'
 
 const MARKER = /^<!-- orch-fragment: ([a-z][a-z0-9-]*) (begin|end) -->$/
 const MARKER_PREFIX = /^<!--\s*orch-fragment\b/

@@ -4,8 +4,8 @@
 // send-to-worker 의 0, 1, 4 는 보낸 것으로 본다(살아 있는 dispatch 에 1 은 깨우지 못한 것이다. notify-conflicts.ts 머리 주석의 표).
 
 import { SEND_MS } from './conflicts.ts'
-import { sendToWorker } from '../worker/send-to-worker.ts'
-import { LIVE_DISPATCH, workerFor, workerRows, worktreePaths } from './workers.ts'
+import { sendToWorker } from '../../worker/send-to-worker.ts'
+import { LIVE_DISPATCH, workerFor, workerRows, worktreePaths } from '../worker/workers.ts'
 
 export async function tellBranchWorker(repo: string, branch: string, run: string, body: string): Promise<{ sent: string } | { skipped: string }> {
   const path = worktreePaths(repo).get(branch)

@@ -1,6 +1,6 @@
 // cleanup/handoff-cleanup.ts 가 설정 파일의 cleanup 절에서 읽는 값. 그 명령은 불러오면 바로 돌아서, 테스트가 부를 수 있게 따로 둔다
-import { readKeys } from '../core/config-zone.ts'
-import type { Config } from '../core/config.ts'
+import { readKeys } from '../../core/config-zone.ts'
+import type { Config } from '../../core/config.ts'
 
 // 명령줄 값이 있으면 설정 값을 보지 않는 cleanup 키. 지금처럼 명령줄 값이 이긴다
 const OVERRIDDEN_KEYS = ['repo', 'gh_host', 'run', 'orch_dir', 'previews', 'board', 'trash', 'queue_days', 'folder_days', 'data_days', 'data_ext'] as const

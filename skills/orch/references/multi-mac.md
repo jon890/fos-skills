@@ -2,7 +2,7 @@
 
 두 맥의 코디네이터가 같은 저장소에서 일할 때 맥 사이로 나가는 orca 호출을 제한한다.
 제품 결정은 [스펙](../../../docs/features/multi-mac/spec.md), 구조는 [설계](../../../docs/features/multi-mac/design.md)가 소유한다.
-판정 규칙의 원본은 `scripts/lib/multi-mac-policy.ts` 머리 주석이다.
+판정 규칙의 원본은 `scripts/lib/distribution/multi-mac-policy.ts` 머리 주석이다.
 
 ## 막는 것과 여는 것
 
@@ -79,7 +79,7 @@ node "$(dirname "$(command -v orca)")/multi-mac-check.ts"
 
 ## 맡음과 인계
 
-GitHub 이슈를 연결한 보드 항목(`issue` 칸)만 대상이다. 규칙의 원본은 [이슈 추적의 맡음 규칙](../../../docs/features/issue-tracking/spec.md#맡음-규칙), 판정은 `scripts/lib/claims.ts` 머리 주석이다.
+GitHub 이슈를 연결한 보드 항목(`issue` 칸)만 대상이다. 규칙의 원본은 [이슈 추적의 맡음 규칙](../../../docs/features/issue-tracking/spec.md#맡음-규칙), 판정은 `scripts/lib/distribution/claims.ts` 머리 주석이다.
 
 | 명령 | 하는 일 |
 | --- | --- |

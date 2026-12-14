@@ -1,4 +1,4 @@
-// lib/folder-retention.ts 의 previewCandidates(두 정리가 함께 쓰는 미리보기 판정). 정리 명령을 거친 확인은
+// lib/cleanup/folder-retention.ts 의 previewCandidates(두 정리가 함께 쓰는 미리보기 판정). 정리 명령을 거친 확인은
 // cleanup-sweep-launched.spec.ts 와 handoff-cleanup.spec.ts 가 맡는다
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import type { Approval } from '../scripts/core/approvals.ts'
-import { keepNames, PREVIEW_GRACE_MS, previewCandidates } from '../scripts/lib/folder-retention.ts'
+import { keepNames, PREVIEW_GRACE_MS, previewCandidates } from '../scripts/lib/cleanup/folder-retention.ts'
 
 const DAY = 86_400_000
 const NOW = Date.parse('2026-12-12T03:00:00Z')

@@ -1,6 +1,6 @@
 import { hasPrRows, rowsItemDone } from '../../../../modules/work-board/pr-rows.ts'
-import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
-import { loopCaller } from '../lib/main-guard-context.ts'
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { loopCaller } from '../lib/coordinator/main-guard-context.ts'
 import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, supersededOnWorktree, type Revival } from '../core/board-workers.ts'
 // --worker-ends 는 루프 내부용이다. 끝난 worker 의 dispatch 와 done|lost 객체를 받아 작업 중 줄을 끝낸다.
 // --worker-steps 도 루프 내부용이다. 성공한 worker_done 의 dispatch 와 { steps: 끝낸 단계 번호 목록|null, noPr: PR 없는 지시서인지 } 객체를 받는다.
@@ -20,7 +20,7 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 // 하위 줄은 코디네이터가 쓰는 번호 붙은 단계만 둔다. 이 스크립트는 상태 줄을 쓰지 않는다.
 // PR 상태나 커밋 같은 자동 줄은 읽기 어렵고 단계와 섞여 보드를 흐린다(사용자 요청).
 //
-//     - pr 칸의 PR 이 MERGED 면 업무의 마지막 PR 인지 판정한다(lib/last-pr.ts 의 judgeLastPr, 규칙은 config.json 의 finish 절
+//     - pr 칸의 PR 이 MERGED 면 업무의 마지막 PR 인지 판정한다(lib/pr/last-pr.ts 의 judgeLastPr, 규칙은 config.json 의 finish 절
 //       task_pattern, spec_task_pattern, specs_dir). 마지막이어도 그 PR 번호의 단계만 끝내고, 남은 단계가 없을 때만 done 으로 바꾼다.
 //       중간이면 그 PR 번호(#N)가 적힌 단계만 끝내고 pr 칸을 비우고, 하위 항목에 `남은 일: PR #31 #33, 지시서 spec-b.md` 한 줄을 둔다.
 //       그 줄은 단계 줄이 아니라 진행률에 세지 않고, 다음 판정 때 새 줄로 바꾼다
@@ -54,11 +54,11 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //       그 항목만 저장하지 않고 다음 틱에 다시 읽는다. 알림과 기록 같은 부수 효과는 저장 결과를 본 뒤에 한다
 //     - 예전 버전이 남긴 「자동: 」 줄은 지운다
 //
-// 마일스톤 항목(stages 칸이 있는 항목, lib/milestones.ts, ADR-018)은 위 규칙 대신 사건으로 단계를 끝낸다:
+// 마일스톤 항목(stages 칸이 있는 항목, lib/board/milestones.ts, ADR-018)은 위 규칙 대신 사건으로 단계를 끝낸다:
 //     - pr 칸의 PR 이 열려 있으면 [pr] 단계를 끝낸다. [pr] 단계가 없는 묶음(기본 「PR 머지」 한 줄)은 그 줄에 PR 번호를 적고 머지 때 끝낸다
-//     - 머지됐으면 위와 같이 마지막 PR 인지 판정하고 lib/board-ops.ts 의 mergedOps 로 [pr], [merge] 단계를 끝낸다.
+//     - 머지됐으면 위와 같이 마지막 PR 인지 판정하고 lib/board/board-ops.ts 의 mergedOps 로 [pr], [merge] 단계를 끝낸다.
 //       판정하지 못하면(gh 조회 실패는 빼고) 마지막 PR 로 본다. 단, 판정 규칙이 없어 판정하지 못한 경우에는 모든 단계가 끝났고,
-//       열린 PR·작업 중 worker·남은 일 줄이 없을 때만 닫는다(lib/last-pr.ts 의 closeUnjudged. finish-pr.ts 도 같은 조건을 쓴다). 그 밖에는 닫지 않고 판정 가능한 단계를 반영한다.
+//       열린 PR·작업 중 worker·남은 일 줄이 없을 때만 닫는다(lib/pr/last-pr.ts 의 closeUnjudged. finish-pr.ts 도 같은 조건을 쓴다). 그 밖에는 닫지 않고 판정 가능한 단계를 반영한다.
 //       pr 칸에 다른 열린 PR 이 있으면 같은 업무의 후속 PR 로 보고, 머지된 PR 의 단계와 열린 PR 의 [pr] 단계는 계속 반영한다.
 //       마일스톤 항목은 마지막 PR 이어도 done 지점 전이면 doing 으로 남아 잘못 본 값이 업무 완료로 번지지 않는다.
 //       마지막 PR 은 pr 칸에 두고 merged-pr 에도 적어 다음 틱에 다시 판정하지 않는다.
@@ -76,7 +76,7 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 // 갱신 필요: 끝나지 않은 단계의 글에 이미 머지된 PR 번호(#N)가 있고 이 틱이 그 단계를 끝내지 않으면, 항목 id, 단계 번호, PR 번호를 알린다.
 //     자동으로 끝내지 않는다. 일이 끝났는지는 사람이 정한다. stages 가 가리키는 단계, 사건 꼬리표나 자동 진행 표시가 있는 단계,
 //     머지 반영을 미룬 항목(마무리 진행, 다시 판정)과 done 항목은 알리지 않는다. 짧은 출력은 `BOARD <id> update-needed <단계> PR #<번호>` 다.
-//     같은 항목·단계·PR·글은 한 번만 알린다(lib/board-stale.ts 의 기록). 해결돼 목록에서 빠졌다가 다시 생기거나 단계 글이 바뀌면 다시 알린다
+//     같은 항목·단계·PR·글은 한 번만 알린다(lib/board/board-stale.ts 의 기록). 해결돼 목록에서 빠졌다가 다시 생기거나 단계 글이 바뀌면 다시 알린다
 //
 // 모든 항목(done 포함)의 worktree 칸이 git 워크트리 목록에 없는 이름이면 칸을 비운다. 끝난 worker 의 워크트리를 정리한 뒤
 // 창이 「worker 없음」 을 보이지 않게 한다. 워크트리 목록을 읽지 못하면 비우지 않는다
@@ -96,7 +96,7 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //
 // done 이 아닌 항목의 pr 칸이 비었으면 worktree 브랜치(없으면 저장한 branch)로 PR 을 연결한다.
 // 후속 단계가 남아 비운 머지 PR 은 merged-pr 에 기록해 다시 연결하지 않는다.
-// 여러 저장소가 한 항목에 worker 줄을 두면 연결 키는 (줄의 저장소, PR 번호)다. 이 저장소의 PR 은 이 저장소가 띄운 줄(lib/board.ts 의 boardOwnership)에만
+// 여러 저장소가 한 항목에 worker 줄을 두면 연결 키는 (줄의 저장소, PR 번호)다. 이 저장소의 PR 은 이 저장소가 띄운 줄(lib/board/board.ts 의 boardOwnership)에만
 // 잇고, 다른 저장소의 구현·후속 줄만 있으면 대표 브랜치로도 잇지 않는다. 다른 저장소 줄의 PR 번호는 이 저장소에서 조회하지 않고, pr 칸을 다시 쓸 때 남긴다.
 // 그 PR 이 pr 칸에 남아 있는 동안(그 저장소가 머지를 반영해 merged-pr 로 옮기기 전)은 이 저장소 PR 이 머지돼도 항목을 done 으로 바꾸지 않는다.
 // GH 환경 변수로 gh 실행 파일을 바꾼다.
@@ -112,11 +112,11 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     PR 없는 보고, 배포, 시각 대기, 끊김 줄 반영은 기록하지 않는다. merged-pr 와 auto-undone 의 PR 을 함께 이미 반영한 PR 로 본다
 // 종료 코드: 0 반영했다(또는 --dry-run, 건너뛴 항목이 있어도), 1 보드를 읽지 못했거나 보드 명령이 실패했다, 2 사용법 오류
 
-import { reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from '../lib/review.ts'
-import { loadNotified, saveNotified, staleKey, textRev } from '../lib/board-stale.ts'
-import { prTaskRef } from '../lib/board.ts'
-import { eventReferences, recordUnmatched, unmatchedRecords, pruneUnmatched } from '../lib/board-unmatched.ts'
-import { boardOwnership, readBoard } from '../lib/board.ts'
+import { reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from '../lib/review/review.ts'
+import { loadNotified, saveNotified, staleKey, textRev } from '../lib/board/board-stale.ts'
+import { prTaskRef } from '../lib/board/board.ts'
+import { eventReferences, recordUnmatched, unmatchedRecords, pruneUnmatched } from '../lib/board/board-unmatched.ts'
+import { boardOwnership, readBoard } from '../lib/board/board.ts'
 import type { BoardItem, BoardStep } from '../core/board.ts'
 import { detailLines, isWorkerReportStep, mergeTagsComplete, reflectedPrs } from '../core/board.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
@@ -126,26 +126,26 @@ import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError, loadConfig } from '../lib/config.ts'
 import { rawSection } from '../core/config-zone.ts'
-import { taggedItemSteps, itemSteps, detailText as textOf, NOTE, noteLine, prNumbers, prSteps, withNote } from '../lib/board.ts'
-import type { BoardDetail as Detail } from '../lib/board.ts'
+import { taggedItemSteps, itemSteps, detailText as textOf, NOTE, noteLine, prNumbers, prSteps, withNote } from '../lib/board/board.ts'
+import type { BoardDetail as Detail } from '../lib/board/board.ts'
 import { deployVerdict, parseRuns } from '../core/deploy.ts'
 import type { DeployVerdict, RunRow } from '../core/deploy.ts'
 import { git, mainCheckout } from '../lib/git.ts'
-import { deliveryRequestItems } from '../lib/requests.ts'
-import { closeUnjudged, hasActiveWorker, judgeLastPr, rulesFrom } from '../lib/last-pr.ts'
-import { boardSettings, eventKinds, eventNumbers, hasPrGroup, prStages, stagesOf } from '../lib/milestones.ts'
-import { advanceOps, autoExtendable, autoFlag, foldLostOps, mergedOps, opArgs, prMergeOps, rewriteFirst, withAutoOps } from '../lib/board-ops.ts'
-import type { BoardSettings } from '../lib/milestones.ts'
+import { deliveryRequestItems } from '../lib/coordinator/requests.ts'
+import { closeUnjudged, hasActiveWorker, judgeLastPr, rulesFrom } from '../lib/pr/last-pr.ts'
+import { boardSettings, eventKinds, eventNumbers, hasPrGroup, prStages, stagesOf } from '../lib/board/milestones.ts'
+import { advanceOps, autoExtendable, autoFlag, foldLostOps, mergedOps, opArgs, prMergeOps, rewriteFirst, withAutoOps } from '../lib/board/board-ops.ts'
+import type { BoardSettings } from '../lib/board/milestones.ts'
 import { pidFileAlive } from '../lib/process.ts'
-import type { LastPrRules, LastPrVerdict } from '../lib/last-pr.ts'
-import { worktreePaths } from '../lib/workers.ts'
+import type { LastPrRules, LastPrVerdict } from '../lib/pr/last-pr.ts'
+import { worktreePaths } from '../lib/worker/workers.ts'
 import type { WorkerRow } from '../core/board-workers.ts'
-import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines } from '../lib/feature-advance.ts'
+import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines } from '../lib/board/feature-advance.ts'
 import { featurePlanProblem, finalFeatureStageFinished, isFeatureItem } from '../core/feature-stages.ts'
-import { gh, ghJson } from '../lib/gh.ts'
+import { gh, ghJson } from '../lib/github/gh.ts'
 import { mergeStageHold, type ChangedFile, type MergeStageHold } from '../core/merge-stage.ts'
 import { isObject } from '../core/json.ts'
-import { boardPath } from '../lib/board-file.ts'
+import { boardPath } from '../lib/board/board-file.ts'
 import { transact } from '../../../../modules/work-board/store.ts'
 import { find, normalizeItem, type BoardOp, type Fields, type Item } from '../../../../modules/work-board/ops.ts'
 import { createHash } from 'node:crypto'
@@ -884,7 +884,7 @@ export function main(argv: string[]): number {
         if (baseBranch) link(baseBranch, baseRow, baseBranch === repBranch)
       }
       const branch = repBranch
-      // 「PR 머지」 한 줄 묶음은 이은 PR 번호를 그 줄에 적는다(lib/board-ops.ts 의 prMergeOps)
+      // 「PR 머지」 한 줄 묶음은 이은 PR 번호를 그 줄에 적는다(lib/board/board-ops.ts 의 prMergeOps)
       // 줄 규칙(80자 따위)을 어기는 글이 되면 보드 명령이 거절해 이 틱이 멈추므로 번호를 적지 않는다
       if (stages && !feature) after.push(...prMergeOps(item, ownPrs()).filter((op) => lineProblem(op.text) === null))
       // 마일스톤 항목은 pr 칸의 PR 을 번호 순으로 모두 본다. 하나라도 상태를 읽지 못하면 이 항목은 이번 틱에 고치지 않는다

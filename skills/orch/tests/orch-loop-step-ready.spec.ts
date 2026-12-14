@@ -70,7 +70,7 @@ const direct = (c: { calls: string }, kind: string) => existsSync(c.calls)
   ? readFileSync(c.calls, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as string[])
     .filter(args => args[1] === 'send' && args[args.indexOf('--subject') + 1].startsWith(`${kind} `))
   : []
-// LIMIT-CHECK 는 DIGEST 로 모은다(lib/notice-digest.ts). 아직 쌓여 있는 것과 DIGEST 로 보낸 줄을 함께 센다
+// LIMIT-CHECK 는 DIGEST 로 모은다(lib/coordinator/notice-digest.ts). 아직 쌓여 있는 것과 DIGEST 로 보낸 줄을 함께 센다
 const limitChecks = (c: { calls: string; repo: string }): string[] => {
   const file = join(c.repo, '.orch/state/notice-digest/R.json')
   const queued = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')).items as { kind: string; text: string }[]).filter(item => item.kind === 'LIMIT-CHECK').map(item => item.text) : []

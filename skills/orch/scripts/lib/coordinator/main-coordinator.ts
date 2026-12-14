@@ -19,19 +19,19 @@
 //     main_repos 의 항목은 저장소 경로다. 상대경로는 그 설정을 가진 저장소의 주 checkout 기준이고 `~` 를 홈으로 푼다.
 //     설정을 읽지 못한 저장소는 건너뛴다. 아무도 맡지 않았는데 목록을 읽지 못했으면 unknown 이다.
 // runAlive(run): 그 Run 의 coordinator_handle 터미널에서 에이전트가 실행 중인가. 읽지 못하면 null.
-// 사용처: loop/lifecycle.ts(loop start), loop/takeover.ts, lib/requests.ts(받는 메인과 답 대상), status/orch-status.ts,
+// 사용처: loop/lifecycle.ts(loop start), loop/takeover.ts, lib/coordinator/requests.ts(받는 메인과 답 대상), status/orch-status.ts,
 //     request/orch-request.ts(resolveReceiver), worker/launch-worker.ts(resolveRepoArg).
 
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { judgeMain, liveTerminal } from '../core/main-coordinator.ts'
-import type { MainVerdict, TerminalFact } from '../core/main-coordinator.ts'
-import { loadConfig } from './config.ts'
-import { real } from './fs.ts'
-import { git, mainCheckout } from './git.ts'
+import { judgeMain, liveTerminal } from '../../core/main-coordinator.ts'
+import type { MainVerdict, TerminalFact } from '../../core/main-coordinator.ts'
+import { loadConfig } from '../config.ts'
+import { real } from '../fs.ts'
+import { git, mainCheckout } from '../git.ts'
 import { isRegistered, loopStatus, registeredRuns } from './loop.ts'
-import { orcaJson } from './orca.ts'
+import { orcaJson } from '../orca.ts'
 
 type Json = Record<string, unknown>
 export type MainResult = MainVerdict | { kind: 'unknown'; error: string }

@@ -11,11 +11,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { bundleVersion } from '../lib/bundle.ts'
 import { pathOf } from '../lib/paths.ts'
 import { signalCode, stopping } from '../lib/proc.ts'
-import { processes, repoQueues } from '../lib/queue-process.ts'
+import { processes, repoQueues } from '../lib/queue/queue-process.ts'
 import { alive, pidFileAlive } from '../lib/process.ts'
-import { isLoopProcess, readLoop, registeredRuns, writeLoop } from '../lib/loop.ts'
-import type { LoopState } from '../lib/loop.ts'
-import { sendNotice } from '../lib/run-notice.ts'
+import { isLoopProcess, readLoop, registeredRuns, writeLoop } from '../lib/coordinator/loop.ts'
+import type { LoopState } from '../lib/coordinator/loop.ts'
+import { sendNotice } from '../lib/coordinator/run-notice.ts'
 import type { Context } from './steps/context.ts'
 import { iso, log, oneLine } from './steps/shared.ts'
 
@@ -52,7 +52,7 @@ export function busyReason(repo: string): string | null {
     const pr = /^finish-(\d+)\.pid$/.exec(file)?.[1]
     if (pr && pidFileAlive(join(queue, file))) return `마무리 PR ${pr}`
   }
-  // 이 저장소의 큐만 본다. 다른 저장소의 큐와 테스트 프로세스는 기다리지 않는다(lib/queue-process.ts 의 repoQueues)
+  // 이 저장소의 큐만 본다. 다른 저장소의 큐와 테스트 프로세스는 기다리지 않는다(lib/queue/queue-process.ts 의 repoQueues)
   const list = processes()
   if (list === null) return '프로세스 목록을 읽지 못했다'
   const running = repoQueues(list, repo)[0]

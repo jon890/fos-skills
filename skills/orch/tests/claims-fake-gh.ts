@@ -14,7 +14,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from '
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { claimBody, type Marker } from '../scripts/lib/claims.ts'
+import { claimBody, type Marker } from '../scripts/lib/distribution/claims.ts'
 import { POLICY } from './fixtures/multi-mac.ts'
 
 type Comment = { id: number; login: string; body: string }

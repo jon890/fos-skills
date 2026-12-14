@@ -8,11 +8,11 @@ import { fileURLToPath } from 'node:url'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import type { MemorySpec } from './fixtures/github-memory-main.ts'
 import { BOT_SETTING } from './fixtures/codex-review.ts'
-import { recordHistory, type LaunchHistory } from '../scripts/lib/launch-history.ts'
-import { fillReviewSpec, implementerOf, reviewBranchFor, reviewerFor, unfilled } from '../scripts/lib/review-spec.ts'
-import { reviewPrOfSpec } from '../scripts/lib/review.ts'
-import { branchesOf, selectionsOf } from '../scripts/lib/spec.ts'
-import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
+import { recordHistory, type LaunchHistory } from '../scripts/lib/launch/launch-history.ts'
+import { fillReviewSpec, implementerOf, reviewBranchFor, reviewerFor, unfilled } from '../scripts/lib/review/review-spec.ts'
+import { reviewPrOfSpec } from '../scripts/lib/review/review.ts'
+import { branchesOf, selectionsOf } from '../scripts/lib/spec/spec.ts'
+import { readSpecFrontmatter } from '../scripts/lib/spec/spec-frontmatter.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/spec/review-spec.ts', import.meta.url))
 const RUNNER = fileURLToPath(new URL('./fixtures/github-memory-main.ts', import.meta.url))
@@ -197,7 +197,7 @@ test('같은 PR 의 두 번째와 세 번째 리뷰 지시서는 파일 이름�
     assert.equal(r.code, 0, r.stdout + r.stderr)
   }
   assert.deepEqual(['spec-review-pr-262.md', 'spec-review-pr-262-2.md', 'spec-review-pr-262-3.md'].map(branchOf), ['review/pr-262', 'review/pr-262-2', 'review/pr-262-3'])
-  // 리뷰 지시서 이름 규칙(lib/review.ts)이 읽는 브랜치 꼴이다
+  // 리뷰 지시서 이름 규칙(lib/review/review.ts)이 읽는 브랜치 꼴이다
   assert.equal(reviewPrOfSpec(readFileSync(join(specs, 'spec-review-pr-262-3.md'), 'utf8')), 262)
 })
 test('첫 리뷰 지시서의 범위는 전체 diff 이고 꼬리가 있는 재리뷰 지시서는 앞 지적의 반영 여부와 그 뒤 바뀐 줄로 줄인다', () => {

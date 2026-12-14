@@ -233,7 +233,7 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'jq 와 bash 가 필
     const c = setup(t)
     c.env.ORCH_GH_CACHE = '1'
     c.writeState({ '1': pr({ statusCheckRollup: [check('verify', 'FAILURE')] }) })
-    const module = join(SCRIPTS, 'lib/gh.ts')
+    const module = join(SCRIPTS, 'lib/github/gh.ts')
     const repo = realpathSync(c.tmp)
     const code = `import { checkSnapshot } from ${JSON.stringify(module)}; process.chdir(${JSON.stringify(repo)}); if (!checkSnapshot(${JSON.stringify(repo)}, '1', 'abc', false, ['verify']).ok) process.exitCode=1`
     const seeded = await spawnDone([process.execPath, '--input-type=module', '-e', code], { env: c.env })
@@ -1774,7 +1774,7 @@ describe('CI 조회', () => {
   test('어느 스크립트도 run list 를 커밋으로 필터링하지 않는다', () => {
     const files = scripts(SCRIPTS)
     assert.ok(files.includes(SCRIPT), '훑은 목록에 merge_queue.ts 가 없다')
-    assert.ok(files.includes(join(SCRIPTS, 'lib', 'gh.ts')), '훑은 목록에 lib/gh.ts 가 없다')
+    assert.ok(files.includes(join(SCRIPTS, 'lib', 'github', 'gh.ts')), '훑은 목록에 lib/github/gh.ts 가 없다')
     const pattern = /run["', ]+list[^\n]*--commit/
     const bad = files.filter((file) => pattern.test(readFileSync(file, 'utf8')))
     assert.deepEqual(bad, [])

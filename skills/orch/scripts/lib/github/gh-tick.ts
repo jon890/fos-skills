@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { RunResult } from './proc.ts'
+import type { RunResult } from '../proc.ts'
 
 const ENV = 'ORCH_GH_TICK_FAILURE'
 const tickFailure = new AsyncLocalStorage<string>()

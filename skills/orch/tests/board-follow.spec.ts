@@ -8,10 +8,10 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { fakeBin, type FakeBin } from '../../../modules/testkit/fake-bin.ts'
 import { followTick, linkPlan, redesignPlan } from '../scripts/board/board-follow.ts'
-import { featureLinkOp, redesignOp } from '../scripts/lib/board-ops.ts'
+import { featureLinkOp, redesignOp } from '../scripts/lib/board/board-ops.ts'
 import { linesRev } from '../../../modules/work-board/item.ts'
 import { transact } from '../../../modules/work-board/store.ts'
-import { peekFollowState } from '../scripts/lib/board-follow-state.ts'
+import { peekFollowState } from '../scripts/lib/board/board-follow-state.ts'
 
 const FEATURE = 'docs/features/demo'
 const editCli = fileURLToPath(new URL('../scripts/board/board-edit.ts', import.meta.url))

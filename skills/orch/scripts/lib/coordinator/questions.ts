@@ -1,6 +1,6 @@
 // 코디네이터가 아직 답하지 않은 질문을 Orca 에서 읽고, 알릴 줄과 알린 기록을 정한다. delivery 를 소비하지 않는다.
 // 사용처: watch-questions.ts(Monitor 의 이벤트 소스), orch-loop.ts(상주 루프의 틱), orch-doctor.ts(snapshot, ageSeconds).
-// lib/decisions.ts 와 handlers/decision-pending.ts 는 questionLocations 로 질문 위치를 표시한다.
+// lib/coordinator/decisions.ts 와 handlers/decision-pending.ts 는 questionLocations 로 질문 위치를 표시한다.
 //
 // 이 Run 의 질문(question, escalation)을 읽고, 그다음 질문을 보낸 쪽마다 받은 답을 읽는다. 전역 inbox 는 읽지 않는다.
 // 전역 기록은 수십 MB 까지 커져 조회가 느려지고 출력 한도에 닿는다.
@@ -11,7 +11,7 @@
 // 조회 범위: Orca 는 check 의 기록과 --peek 을 100건까지 낸다. 그 한도에 닿으면 stderr 에 조회 범위를 알린다.
 // 그 Run 에서는 조회마다 나오는 안내라 stdout 으로 내지 않는다(watch-questions 가 Monitor 를 깨우지 않게).
 // Orca 가 worker 대신 보낸 턴만 끝낸 멈춤 보고(core/stop-reports.ts 의 quiet)는 escalation 이어도 질문으로 세지 않는다.
-// 한도에 걸린 dispatch: orch 가 한도로 기록한 dispatch(lib/worker-limited.ts 의 limitedDispatches)의 Orca 멈춤 보고도 질문으로 세지 않는다.
+// 한도에 걸린 dispatch: orch 가 한도로 기록한 dispatch(lib/worker/worker-limited.ts 의 limitedDispatches)의 Orca 멈춤 보고도 질문으로 세지 않는다.
 //     기록은 limit-clear 나 24시간 만료로 풀린다. 그 dispatch 의 사용 한도 경보가 알린 resetsAt 가운데 가장 늦은 시각이 지나도 다시 센다.
 //     경보에 답하면 답이 worker 를 깨우고, 한도에 다시 걸린 worker 가 새 경보를 내 같은 답이 되풀이됐다(2026-12-01, 한 dispatch 에서 23건).
 //     뺀 경보는 snapshot 의 limited 로 내고, 상주 루프가 로그에 LIMIT-SKIP 으로 한 번 남긴다.
@@ -34,28 +34,28 @@
 //
 // 오류는 모두 Error 로 던진다. 부르는 쪽이 조회 실패로 다룬다.
 
-import { objectOr } from '../core/json.ts'
-import { isDecisionAck, isUserDecision } from '../core/decisions.ts'
-import { approvalOf, closeHint, isQuestionCandidate, isRemoteQuestion, settledApprovals, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../core/questions.ts'
-import { limitResetsAt, stopDispatch, stopReason } from '../core/stop-reports.ts'
-import { limitedDispatches } from './worker-limited.ts'
-import type { Message, Notice } from '../core/questions.ts'
+import { objectOr } from '../../core/json.ts'
+import { isDecisionAck, isUserDecision } from '../../core/decisions.ts'
+import { approvalOf, closeHint, isQuestionCandidate, isRemoteQuestion, settledApprovals, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../../core/questions.ts'
+import { limitResetsAt, stopDispatch, stopReason } from '../../core/stop-reports.ts'
+import { limitedDispatches } from '../worker/worker-limited.ts'
+import type { Message, Notice } from '../../core/questions.ts'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { context, isReport, readyOf, REPORT_TYPES } from './completion.ts'
-import { envMs } from './env.ts'
+import { context, isReport, readyOf, REPORT_TYPES } from '../spec/completion.ts'
+import { envMs } from '../env.ts'
 import { fire } from './events.ts'
-import { ghJson } from './gh.ts'
-import { defaultBase, mainCheckout } from './git.ts'
-import { orcaJson } from './orca.ts'
-import { readLaunch } from './launched.ts'
-import type { Launch } from './launched.ts'
-import { machineDir } from './machine.ts'
-import { makeParent } from './paths.ts'
-import { pyJson, pyStr as text } from './py.ts'
-import { workerRows, worktreePaths } from './workers.ts'
-import { recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
+import { ghJson } from '../github/gh.ts'
+import { defaultBase, mainCheckout } from '../git.ts'
+import { orcaJson } from '../orca.ts'
+import { readLaunch } from '../launch/launched.ts'
+import type { Launch } from '../launch/launched.ts'
+import { machineDir } from '../machine/machine.ts'
+import { makeParent } from '../paths.ts'
+import { pyJson, pyStr as text } from '../py.ts'
+import { workerRows, worktreePaths } from '../worker/workers.ts'
+import { recipientOf, senderOf, threadOf } from '../../core/message-fields.ts'
 
 export const HISTORY_LIMIT = 100
 export const REPLY_LIMIT = 200
@@ -288,7 +288,7 @@ export function poll(run: string | null, state: string, now: number, remindAfter
   return { ...found, notices }
 }
 
-// 알릴 줄 하나에 worker-question 이벤트를 낸다(lib/events.ts 머리 주석의 「이벤트별 필드」).
+// 알릴 줄 하나에 worker-question 이벤트를 낸다(lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」).
 // worker.task, worker.dispatch 는 질문 메시지에서, worker.terminal 은 보낸 쪽이다.
 // command 는 stderr 줄의 접두로 쓰는 부른 명령 이름이다(watch-questions, orch-loop).
 export async function notifyQuestion(notice: Notice, repo: string, run: string | null, command: string): Promise<void> {
@@ -486,7 +486,7 @@ export function writeClosed(file: string, closed: Closed, repo: string): void {
 // 답할 수 없거나 이미 답이 있는 질문이다. send-to-worker 가 reply 를 dispatch_inactive(끝난 dispatch)나
 // answer_conflict(Orca 에 다른 답이 이미 있다)로 거절받으면 적는다. 그 질문은 아무리 다시 답해도 닫히지 않아,
 // 루프를 다시 띄울 때마다 10월 질문 28건이 재알림됐다(2026-11-03).
-// 기록: 머신 폴더(lib/machine.ts)의 questions-dismissed.json, {<질문 id>: <이유>}. 메시지 id 는 Orca 전체에서 하나라 Run 으로 나누지 않는다.
+// 기록: 머신 폴더(lib/machine/machine.ts)의 questions-dismissed.json, {<질문 id>: <이유>}. 메시지 id 는 Orca 전체에서 하나라 Run 으로 나누지 않는다.
 // 루프와 doctor 가 미답변 질문에서 뺀다. 루프는 이 파일을 쓰지 않는다(위 닫힌 기록은 루프가 틱마다 다시 쓴다).
 
 export function dismissedFile(): string {
@@ -517,5 +517,5 @@ export function withoutDismissed(pending: Message[], dismissed = readDismissed()
   return pending.filter((m) => !Object.hasOwn(dismissed, String(m.id)))
 }
 
-export { KINDS, unanswered, ageSeconds, brief, questionLocations, dispatchOf } from '../core/questions.ts'
-export type { Message, Notice } from '../core/questions.ts'
+export { KINDS, unanswered, ageSeconds, brief, questionLocations, dispatchOf } from '../../core/questions.ts'
+export type { Message, Notice } from '../../core/questions.ts'

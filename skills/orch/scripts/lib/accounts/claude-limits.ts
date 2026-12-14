@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isObject } from '../core/json.ts'
-import type { LimitEvidence, LimitWindow } from '../core/model-limits.ts'
+import { isObject } from '../../core/json.ts'
+import type { LimitEvidence, LimitWindow } from '../../core/model-limits.ts'
 import { parseModel } from './model-generation.ts'
-import { run } from './proc.ts'
+import { run } from '../proc.ts'
 import type { ClaudeAccount } from './worker-account.ts'
 
 const AUTH_ENV = [

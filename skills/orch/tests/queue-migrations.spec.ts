@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr-files.ts'
+import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr/pr-files.ts'
 import { orderedMigrations } from '../scripts/queue/steps/migrations.ts'
 import { FAKE_GH, FAKE_GIT, HAS_TOOLS, spawnDone, writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 

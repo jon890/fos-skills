@@ -11,7 +11,7 @@
 // worker 판독기(lib/tokens-*.ts)는 바꾸지 않고 내보낸 홈과 경로 함수만 쓴다. 설계 표의 판독기별 coordinatorTurns 를 여기 모은 이유는 파일별 읽기 상태가 필요해서다.
 import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import type { Tokens } from '../core/task-cost.ts'
+import type { Tokens } from '../../core/task-cost.ts'
 import { claudeHomes, claudeProjectName, claudeSessionFiles } from './tokens-claude.ts'
 import { codexHomes } from './tokens-codex.ts'
 import { grokSessionDirs, grokTurns } from './tokens-grok.ts'

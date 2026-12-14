@@ -1,7 +1,7 @@
-// 보드와 달라진 PR 줄의 사실만 고르는지(lib/pr-row-sync.ts) 조회를 가짜로 바꿔 본다
+// 보드와 달라진 PR 줄의 사실만 고르는지(lib/board/pr-row-sync.ts) 조회를 가짜로 바꿔 본다
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { rowFacts, type RowLookups } from '../scripts/lib/pr-row-sync.ts'
+import { rowFacts, type RowLookups } from '../scripts/lib/board/pr-row-sync.ts'
 import type { OpenFact } from '../scripts/core/pr-row-facts.ts'
 import type { BoardItem } from '../scripts/core/board.ts'
 

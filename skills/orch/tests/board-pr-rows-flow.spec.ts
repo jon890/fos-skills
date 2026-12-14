@@ -1,5 +1,5 @@
 // 설계 머지부터 마지막 PR 머지까지를 임시 보드 파일 하나에서 이어서 본다(docs/features/board-feature-pr-rows 의 REQ10).
-// 보드 명령, 차례 알림 판정(lib/step-ready.ts, core/step-ready.ts), 화면에 그릴 줄(extensions/work-board/hooks/register.js)을 실제 코드로 부른다
+// 보드 명령, 차례 알림 판정(lib/advance/step-ready.ts, core/step-ready.ts), 화면에 그릴 줄(extensions/work-board/hooks/register.js)을 실제 코드로 부른다
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,8 +9,8 @@ import { tempDir } from '../../../modules/testkit/temp.ts'
 import { item, run, write } from '../../../extensions/work-board/tests/board-run.ts'
 import { itemProgress, prRowLines } from '../../../extensions/work-board/hooks/register.js'
 import { readyNotices, type ReadyNotice } from '../scripts/core/step-ready.ts'
-import { boardReadySteps } from '../scripts/lib/step-ready.ts'
-import { featureAdvance } from '../scripts/lib/feature-advance.ts'
+import { boardReadySteps } from '../scripts/lib/advance/step-ready.ts'
+import { featureAdvance } from '../scripts/lib/board/feature-advance.ts'
 
 const TABLE = JSON.stringify([
   { number: 1, name: '저장', requirements: ['REQ1'], predecessors: [] },

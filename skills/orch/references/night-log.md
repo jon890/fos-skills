@@ -1,7 +1,7 @@
 # 밤사이 기록
 
 사용자가 자리에 없을 때 코디네이터가 대신 정한 일과 미룬 질문을 한 파일에 남기고, 다음 날 아침 코디네이터가 스스로 읽어 보고와 질문으로 바꾼다.
-설계는 [`docs/features/orch-folder-roles/design.md`](../../../docs/features/orch-folder-roles/design.md) 의 "밤사이 기록 꼴" 과 "아침 처리와 진행 표시" 절이다. 날짜 경계와 파일 꼴은 `scripts/lib/night-log.ts`, 명령은 `scripts/night/night-log.ts` 머리 주석이 소유한다.
+설계는 [`docs/features/orch-folder-roles/design.md`](../../../docs/features/orch-folder-roles/design.md) 의 "밤사이 기록 꼴" 과 "아침 처리와 진행 표시" 절이다. 날짜 경계와 파일 꼴은 `scripts/lib/records/night-log.ts`, 명령은 `scripts/night/night-log.ts` 머리 주석이 소유한다.
 
 사람 없는 원격 인스턴스는 밤사이 기록을 쓰지 않는다. `orch night add` 는 거절하고, 아침 처리와 안내도 돌지 않는다. 물을 것은 [`unattended.md`](unattended.md) 대로 `orch relay ask` 로 맥에 전한다.
 

@@ -2,8 +2,8 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
-import { real } from './fs.ts'
-import { run } from './proc.ts'
+import { real } from '../fs.ts'
+import { run } from '../proc.ts'
 
 const SHA = /^[0-9a-f]{7,40}$/
 const VERSION_DIR = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/

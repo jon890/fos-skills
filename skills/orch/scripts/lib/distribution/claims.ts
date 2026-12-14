@@ -4,14 +4,14 @@
 // 댓글 꼴: 첫 줄 `<!-- orch-claim v1 {"kind":"claim","mac":"<맥 id>","name":"<맥 이름>"} -->` 와 사람이 읽는 한 줄.
 //   kind 는 claim(맡음), release(놓음), handoff(넘김)다. 넘김은 to(받는 맥 id), toName, handoff(인계 번호)를 더한다.
 //   맡음은 넘김을 받을 때 handoff(인계 번호)를 더한다. 진 맡음은 yield: true 를 더해 판정에서 빠진다.
-// 맡는 쪽: 댓글 작성자의 GitHub 계정과 표시의 mac 의 짝. 이 맥의 값은 머신 정책의 self 다(lib/multi-mac-policy.ts).
+// 맡는 쪽: 댓글 작성자의 GitHub 계정과 표시의 mac 의 짝. 이 맥의 값은 머신 정책의 self 다(lib/distribution/multi-mac-policy.ts).
 // 판정: 쓰기 권한(admin, maintain, write)이 있는 작성자의 꼴이 맞는 댓글만 댓글 id 순서로 읽는다.
 //   맡은 쪽이 없을 때 처음 맡음이 맡은 쪽이 된다. 맡은 쪽의 놓음은 맡은 쪽을 비우고, 맡은 쪽의 넘김은 넘기는 중을 만든다.
 //   넘기는 중에는 받는 맥의 맡음(인계 번호가 있으면 같아야 한다)만 유효하다. 그 밖의 맡음은 진 맡음(lost)이다.
-// GitHub 호출은 lib/gh.ts 의 gh 를 캐시 없이 쓴다. GH 환경 변수로 대역 실행 파일을 준다.
+// GitHub 호출은 lib/github/gh.ts 의 gh 를 캐시 없이 쓴다. GH 환경 변수로 대역 실행 파일을 준다.
 
-import { writeBoard } from './board-file.ts'
-import { gh } from './gh.ts'
+import { writeBoard } from '../board/board-file.ts'
+import { gh } from '../github/gh.ts'
 import { loadMachinePolicy, type SelfMac } from './multi-mac-policy.ts'
 
 export type ClaimKind = 'claim' | 'release' | 'handoff'

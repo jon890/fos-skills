@@ -13,10 +13,10 @@
 //                   그 목록을 읽지 못하면 이번 실행에서는 지시서와 PR 본문을 하나도 지우지 않는다.
 //                   같은 폴더의 부모(`<specs-dir>/..`)에 있는 그 PR 의 옛 위치 본문 파일 `pr-<이름>.md` 도 지운다(지금 PR 본문은 worker 세션 임시 폴더에 둔다).
 //                   이름은 worktree 이름, 브랜치의 `/` 를 `-` 로 바꾼 것, 브랜치의 첫 `/` 뒤, PR 번호다.
-//                   `브랜치:` 줄이 머지된 브랜치를 가리키는 지시서도 이름과 관계없이 지운다(lib/spec.ts 의 specsOnBranch).
+//                   `브랜치:` 줄이 머지된 브랜치를 가리키는 지시서도 이름과 관계없이 지운다(lib/spec/spec.ts 의 specsOnBranch).
 //                   앞 워크트리를 이어 쓴 후속 지시서처럼 이름이 워크트리와 다른 지시서가 남지 않게 한다
-//                   고르기와 지우기는 lib/spec.ts 의 specCandidates, specsOnBranch 와 deleteSpecs 다
-//                   워크트리를 지우면 launch-worker 가 그 워크트리에 준 지시서(lib/launched.ts 의 기록. 이어받기, 충돌 해소, 후속 지시서처럼
+//                   고르기와 지우기는 lib/spec/spec.ts 의 specCandidates, specsOnBranch 와 deleteSpecs 다
+//                   워크트리를 지우면 launch-worker 가 그 워크트리에 준 지시서(lib/launch/launched.ts 의 기록. 이어받기, 충돌 해소, 후속 지시서처럼
 //                   이름이 다른 것도 든다)를 --trash 로 옮긴다. 띄우기 기록에는 상태 파일 보존 기한이 따로 적용된다. 어느 Run 이든 살아 있는 dispatch 가 가리키는 지시서는 남긴다
 //                   워크트리가 먼저 지워져 위 순회가 만나지 못한 지시서도 치운다(specs.ts 파일 맨 위 설명의 「워크트리 없는 지시서」)
 //     --kill-holders  터미널을 닫은 뒤에도 그 경로를 쓰는 프로세스를 끈다(processes.ts 파일 맨 위 설명의 「남은 프로세스 끄기」)
@@ -51,17 +51,17 @@
 //        그 동작만 하지 않고 2 다
 //
 // 테스트가 waitFree, stopHolders 를
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../../lib/coordinator/main-guard.ts'
 import type { Args, Log, Terminal } from './shared.ts'
-import { LookupError, runWorkers, workerSnapshot } from '../../lib/ownership.ts'
+import { LookupError, runWorkers, workerSnapshot } from '../../lib/cleanup/ownership.ts'
 import type { SweepContext } from './output.ts'
-import type { WorkerRow } from '../../lib/ownership.ts'
+import type { WorkerRow } from '../../lib/cleanup/ownership.ts'
 import { err } from './shared.ts'
 import { expandArgs } from '../../lib/args.ts'
 import { liveTerminals } from './terminals.ts'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { allLiveSpecPaths, liveSpecPaths } from '../../lib/spec.ts'
+import { allLiveSpecPaths, liveSpecPaths } from '../../lib/spec/spec.ts'
 import { queuedSpecPaths } from './specs.ts'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'

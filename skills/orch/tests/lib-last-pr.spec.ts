@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
-import { branchRefs, judgeLastPr, specDeclaresFollowUp, taskNumberOf } from '../scripts/lib/last-pr.ts'
+import { branchRefs, judgeLastPr, specDeclaresFollowUp, taskNumberOf } from '../scripts/lib/pr/last-pr.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 function git(repo: string, ...args: string[]): string {

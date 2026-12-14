@@ -2,7 +2,7 @@
 // 없는 모델로 띄우면 worker 가 오류로 멈춘 채 WORKER-STALLED 로만 드러나, 워크트리와 Task 가 헛되이 생긴다.
 //
 // 정본:
-//     codex   `codex debug models` 의 JSON. 읽기와 캐시는 lib/model-generation.ts 의 readCodexModels 가 소유한다. CODEX_BIN 으로 실행 파일을 바꾼다
+//     codex   `codex debug models` 의 JSON. 읽기와 캐시는 lib/accounts/model-generation.ts 의 readCodexModels 가 소유한다. CODEX_BIN 으로 실행 파일을 바꾼다
 //     claude  모델 목록을 내는 명령이 없다(`claude --help` 의 명령 목록에 없다). 추측한 목록을 두지 않고 검사를 건너뛴다
 //
 // 결과:

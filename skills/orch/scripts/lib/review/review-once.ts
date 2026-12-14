@@ -1,11 +1,11 @@
 // 첫 리뷰 한 번으로 끝내는 PR 인지 본다(사용자 결정 2026-12-12). 해당하면 첫 리뷰 뒤 재리뷰를 요청하지 않고,
-// 첫 리뷰의 지적을 고친 커밋도 앞 영수증으로 인정한다(lib/review-bot.ts 의 minor 지적).
+// 첫 리뷰의 지적을 고친 커밋도 앞 영수증으로 인정한다(lib/review/review-bot.ts 의 minor 지적).
 //   - docs       바뀐 파일이 모두 Markdown(.md)이다. GitHub 가 PR 에 붙인 파일 목록(최대 100개)으로 본다.
 //                목록이 100개를 넘거나 비었으면 아니다
 //   - loop-none  PR 브랜치의 지시서 프론트매터에 loop.none 이 있다. 지시서를 찾지 못하거나 읽지 못하면 아니다
 // 어느 쪽도 확인하지 못하면 보통 PR 로 본다. 재리뷰를 한 번 더 받는 쪽이 안전하다
-import { readSpecFrontmatter } from './spec-frontmatter.ts'
-import { specTargets } from './spec-targets.ts'
+import { readSpecFrontmatter } from '../spec/spec-frontmatter.ts'
+import { specTargets } from '../pr/spec-targets.ts'
 
 export type FirstReviewOnly = 'docs' | 'loop-none'
 

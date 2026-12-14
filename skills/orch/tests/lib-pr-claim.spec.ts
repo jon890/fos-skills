@@ -1,4 +1,4 @@
-// lib/pr-claim.ts: PR 하나의 실행권은 한 프로세스만 쥔다. 쥔 쪽이 죽으면 회수하고, 살아 있는지 읽지 못하면 회수하지 않는다.
+// lib/queue/pr-claim.ts: PR 하나의 실행권은 한 프로세스만 쥔다. 쥔 쪽이 죽으면 회수하고, 살아 있는지 읽지 못하면 회수하지 않는다.
 // PR 558 리뷰에서 재현된 순서(동시 잡기, 확인 실패, 회수하다 죽은 상태, 늦은 회수)를 여기 고정한다.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { peek, reclaimDead } from '../scripts/lib/owner-lock.ts'
-import { claimFile, claimPrs, refusal, releaseByToken, releaseClaim, sweepClaims, takeClaim } from '../scripts/lib/pr-claim.ts'
+import { claimFile, claimPrs, refusal, releaseByToken, releaseClaim, sweepClaims, takeClaim } from '../scripts/lib/queue/pr-claim.ts'
 import { identity } from '../scripts/lib/process.ts'
 
 const HOLDER = fileURLToPath(new URL('./fixtures/claim-holder.ts', import.meta.url))

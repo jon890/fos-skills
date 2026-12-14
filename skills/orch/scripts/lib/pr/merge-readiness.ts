@@ -6,40 +6,40 @@
 // gh 와 git 의 인자, cwd, 캐시 옵션은 옮기기 전 호출과 같다. 테스트의 가짜 실행기가 인자로 응답을 고른다.
 // 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
 
-import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, prHold, watchedDirs } from '../core/auto-merge.ts'
-import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headCheckRows, rollupMissesCompletedRun } from '../core/checks.ts'
-import { cleanLog } from '../core/ci-log.ts'
-import { isUserDecision } from '../core/decisions.ts'
-import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
-import { integrationRules } from '../core/integration-evidence.ts'
-import { isObject } from '../core/json.ts'
-import { acceptedCandidates, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from '../core/merge-readiness.ts'
-import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../core/merge-readiness.ts'
-import { payloadOf, recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
-import { dispatchOf } from '../core/questions.ts'
-import { readJobLog } from './action-job-log.ts'
-import { readBoard } from './board.ts'
-import { boardPath } from './board-file.ts'
-import { loadConfig } from './config.ts'
-import { readIssues } from './issues.ts'
+import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, prHold, watchedDirs } from '../../core/auto-merge.ts'
+import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headCheckRows, rollupMissesCompletedRun } from '../../core/checks.ts'
+import { cleanLog } from '../../core/ci-log.ts'
+import { isUserDecision } from '../../core/decisions.ts'
+import { withoutFollowUpTurn } from '../../core/follow-up-turn.ts'
+import { integrationRules } from '../../core/integration-evidence.ts'
+import { isObject } from '../../core/json.ts'
+import { acceptedCandidates, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from '../../core/merge-readiness.ts'
+import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../../core/merge-readiness.ts'
+import { payloadOf, recipientOf, senderOf, threadOf } from '../../core/message-fields.ts'
+import { dispatchOf } from '../../core/questions.ts'
+import { readJobLog } from '../github/action-job-log.ts'
+import { readBoard } from '../board/board.ts'
+import { boardPath } from '../board/board-file.ts'
+import { loadConfig } from '../config.ts'
+import { readIssues } from '../board/issues.ts'
 import { acceptsVerifiedCommit } from './feature-evidence.ts'
-import { apiTarget, checkSnapshot, ghRepoVisibility, readHeadRuns } from './gh.ts'
-import { github, renderShape } from './github/port.ts'
-import type { PrTextKind } from './github/port.ts'
-import { git as repoGit, mainCheckout } from './git.ts'
-import { orcaJson } from './orca.ts'
-import { oneLine } from './output.ts'
-import { findingsText, mask, readPrivateWords, redactLine, repoVisibility, textFindings } from './private-words.ts'
-import { NO_LIMIT_MS, run } from './proc.ts'
-import type { RunResult } from './proc.ts'
+import { apiTarget, checkSnapshot, ghRepoVisibility, readHeadRuns } from '../github/gh.ts'
+import { github, renderShape } from '../github/port.ts'
+import type { PrTextKind } from '../github/port.ts'
+import { git as repoGit, mainCheckout } from '../git.ts'
+import { orcaJson } from '../orca.ts'
+import { oneLine } from '../output.ts'
+import { findingsText, mask, readPrivateWords, redactLine, repoVisibility, textFindings } from '../private-words.ts'
+import { NO_LIMIT_MS, run } from '../proc.ts'
+import type { RunResult } from '../proc.ts'
 import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus } from './pr-files.ts'
 import { addedPaths, pullRequestFiles } from './reservations.ts'
-import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, repoWriter, reviewCapAckLine, reviewCapConfirmMarker, reviewCapExceededLine, reviewRounds } from './review-bot.ts'
+import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, repoWriter, reviewCapAckLine, reviewCapConfirmMarker, reviewCapExceededLine, reviewRounds } from '../review/review-bot.ts'
 import { specReadError, specTargets } from './spec-targets.ts'
-import { APPROVAL_STATES, lookupWorkerTerminals } from './worker-terminal.ts'
+import { APPROVAL_STATES, lookupWorkerTerminals } from '../worker/worker-terminal.ts'
 
-export type { ConditionKind, Reason, ReasonKind, ReadinessAsk, ReadinessSnapshot } from '../core/merge-readiness.ts'
-export { blocksMerge, blocksReady } from '../core/merge-readiness.ts'
+export type { ConditionKind, Reason, ReasonKind, ReadinessAsk, ReadinessSnapshot } from '../../core/merge-readiness.ts'
+export { blocksMerge, blocksReady } from '../../core/merge-readiness.ts'
 
 // 스레드 수 명령의 기본값. dir 은 scripts 아래 진입 폴더(queue, loop)다. 옛 명령과 같은 글자를 내려고 정규화하지 않고 잇는다
 export function threadsScript(dir: string): string {
@@ -376,7 +376,7 @@ async function planCandidates(repo: string, files: PrFile[]): Promise<string[]> 
   const added = files.filter((file) => ['added', 'renamed', 'copied'].includes(file.status ?? ''))
   if (added.length === 0) return []
   // 루프와 config 같은 진입점은 계획 경로를 읽지 않으므로 plan 번들을 시작할 때 불러오지 않는다.
-  const { planFolderCandidates } = await import('../../../plan/scripts/plan_folders.ts')
+  const { planFolderCandidates } = await import('../../../../plan/scripts/plan_folders.ts')
   return planFolderCandidates(mainCheckout(repo), added.map((file) => file.filename))
 }
 

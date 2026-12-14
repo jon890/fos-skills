@@ -1,11 +1,11 @@
-// 맥이 새 일을 받을 수 있는지(열림, 닫힘)를 판단한다. 맥 공용 검사 대기열(slot/heavy-slot.ts)과 worker 띄우기(lib/launch-queue.ts)가 함께 쓴다.
+// 맥이 새 일을 받을 수 있는지(열림, 닫힘)를 판단한다. 맥 공용 검사 대기열(slot/heavy-slot.ts)과 worker 띄우기(lib/launch/launch-queue.ts)가 함께 쓴다.
 // 스펙: docs/features/machine-load/spec.md 「맥 상태 판단」. 설계: docs/features/machine-load/design.md 「맥 상태」.
 //
 // 지표
 //     CPU 여유  os.cpus() 의 코어별 누적 시간(user, nice, sys, idle, irq) 합의 표본 차이로 센 노는 비율(%).
 //               os.cpus() 는 커널 집계(macOS 의 host_processor_info)라 top 과 같은 출처다. ps 의 %CPU 합은 짧은 프로세스를
 //               세지 않아 쓰지 않는다(2026-12-06 측정 정정)
-//     메모리    lib/memory.ts 의 free 비율. 메모리 대기(mem-gate)와 같은 값이다
+//     메모리    lib/machine/memory.ts 의 free 비율. 메모리 대기(mem-gate)와 같은 값이다
 //     load      판단에 쓰지 않는다. 기준을 다시 정할 근거로 기록에만 남긴다
 //
 // 판단(decide)
@@ -17,7 +17,7 @@
 //     CPU 기준은 환경 변수 ORCH_CAPACITY_OPEN_CPU, ORCH_CAPACITY_CLOSE_CPU, 머신 설정 capacity.open_cpu, capacity.close_cpu, 위 상수 순서로 읽는다.
 //     머신 설정이 틀렸으면(닫힘이 열림 이상인 경우 포함) 한 번 알리고 설정 값 대신 상수를 쓴다. 메모리 기준은 테스트만 ORCH_CAPACITY_MEM 으로 바꾼다
 //
-// 파일(머신 폴더 lib/machine.ts 의 capacity/, 잠금 capacity/lock 아래에서만 쓴다)
+// 파일(머신 폴더 lib/machine/machine.ts 의 capacity/, 잠금 capacity/lock 아래에서만 쓴다)
 //     samples.json  최근 3분 표본 [{ at, boot, busy, idle }]. 부팅 시각이 지금과 다른 표본은 버린다(재부팅하면 누적값이 처음부터 다시 센다)
 //     state.json    { open, changedAt, reason, lastSampleAt }
 //     last.json     직전 판단 { at, observed }. 3초 안에 다시 부르면 재지 않고 이것을 낸다
@@ -34,25 +34,25 @@
 // reserveWorker(deps)
 //     맥 전체 worker 상한과 증원 간격(머신 설정 capacity.grow_interval_sec, 기본 120초)을 확인하고 Orca 목록에 반영되기 전까지 한 자리를 예약한다.
 //     증원 간격은 증원 예약을 잡은 시각(시작했으면 시작 시각)부터 센다. 준비가 길어도 간격이 지나면 다음 증원을 받는다(받은 요청 99).
-//     여러 저장소가 기다리면 등록 시각이 이른 요청에 차례를 준다(lib/launch-turn.ts). 다른 저장소의 더 이른 요청이 기다리면 이 요청은 양보한다.
+//     여러 저장소가 기다리면 등록 시각이 이른 요청에 차례를 준다(lib/machine/launch-turn.ts). 다른 저장소의 더 이른 요청이 기다리면 이 요청은 양보한다.
 //     띄우지 못하면 { reason, cause } 를 낸다. 잠금 경쟁이나 증원 간격이면 다시 시도할 시각도 낸다.
 
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus, loadavg, uptime } from 'node:os'
 import { join } from 'node:path'
-import { objectOr } from '../core/json.ts'
-import { locked } from './flock.ts'
+import { objectOr } from '../../core/json.ts'
+import { locked } from '../flock.ts'
 import { machineDir } from './machine.ts'
-import { ConfigError } from '../core/config.ts'
-import { DEFAULT_CLOSE_CPU, DEFAULT_OPEN_CPU } from '../core/machine-config.ts'
+import { ConfigError } from '../../core/config.ts'
+import { DEFAULT_CLOSE_CPU, DEFAULT_OPEN_CPU } from '../../core/machine-config.ts'
 import { describeWaiter, earlierWaiter, type WaitCause } from './launch-turn.ts'
 import { cpuLimits, growIntervalSec, workerMax } from './machine-config.ts'
 import { readMemory } from './memory.ts'
-import { allWorkers, LookupError, rowHandles, type WorkerRow } from './ownership.ts'
-import { identity } from './process.ts'
-import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
-import { isLive } from './worker-state.ts'
+import { allWorkers, LookupError, rowHandles, type WorkerRow } from '../cleanup/ownership.ts'
+import { identity } from '../process.ts'
+import { acquireQueueLock, releaseQueueLock } from '../queue/queue-lock.ts'
+import { isLive } from '../worker/worker-state.ts'
 
 export type Reason = 'cpu' | 'memory' | null
 export type State = { open: boolean; changedAt: number; reason: Reason; lastSampleAt: number }

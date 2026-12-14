@@ -1,4 +1,4 @@
-// 메모리 여유를 읽는다. 메모리 대기(slot/mem-gate.ts)와 맥 상태(lib/machine-capacity.ts)가 같은 값을 쓴다.
+// 메모리 여유를 읽는다. 메모리 대기(slot/mem-gate.ts)와 맥 상태(lib/machine/machine-capacity.ts)가 같은 값을 쓴다.
 //
 // macOS: free 는 `memory_pressure` 의 free percentage, swap 은 `sysctl -n vm.swapusage` 의 used(MB, 소수점 아래 버림)다.
 // Linux: free 는 아래 비율 가운데 가장 작은 값의 백분율(내림), swap 은 0 이다(설계 docs/features/instance-distribution/design.md DECISION14).
@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs'
 import { freemem, totalmem } from 'node:os'
 import { dirname, join } from 'node:path'
-import { run } from './proc.ts'
+import { run } from '../proc.ts'
 
 export type Memory = { freePct: number; swapMb: number }
 

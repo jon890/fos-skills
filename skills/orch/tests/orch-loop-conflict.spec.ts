@@ -14,8 +14,8 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { notifiedKey } from '../scripts/lib/conflicts.ts'
-import { loopStatus } from '../scripts/lib/loop.ts'
+import { notifiedKey } from '../scripts/lib/pr/conflicts.ts'
+import { loopStatus } from '../scripts/lib/coordinator/loop.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import { scriptServer } from './fixtures/script-server.ts'
 import type { FakeBin } from './fixtures/fake-bin.ts'
@@ -236,7 +236,7 @@ function setupConflict(status: string): string {
   advanceMain({ 'a.txt': '1\nmain\n3\n' })
   prs([7, 'feat', feat.head])
   workers([{ id: 'd1', status, path: feat.path }])
-  // 충돌 지시서의 worker 값은 띄우기 기록에서 온다(lib/conflicts.ts 머리 주석의 「후속 지시서 이름」)
+  // 충돌 지시서의 worker 값은 띄우기 기록에서 온다(lib/pr/conflicts.ts 머리 주석의 「후속 지시서 이름」)
   write(orchFile('state', 'launched-workers', 'd1.json'), JSON.stringify({ dispatch: 'd1', worktree: feat.path, agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }))
   // 끝난 dispatch 의 후속 지시는 새 dispatch 와 Task 영수증을 받는다
   if (status === 'completed') send({ receipt: { delivery: 'follow_up', dispatchId: 'd2', taskId: 'task_d2' } })

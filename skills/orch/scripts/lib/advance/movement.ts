@@ -41,28 +41,28 @@
 //   워크트리 상태가 있는 재촉 기록은 열린 dispatch 가 다시 멈출 때까지 둔다.
 // 조회(collectWorkers, collectStages)는 worker 목록, 워크트리 파일, git, 보드를 읽어 판정 함수에 넘긴다. 쓰지 않는다.
 
-import { DEFAULT_IDLE_MIN, worktreeOf, judgeWorker, openRows, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from '../core/movement.ts'
-import type { IdleRecord as CoreIdleRecord, Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict } from '../core/movement.ts'
-import { boardWorkerRows } from '../core/board-workers.ts'
-import { objectOr } from '../core/json.ts'
+import { DEFAULT_IDLE_MIN, worktreeOf, judgeWorker, openRows, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from '../../core/movement.ts'
+import type { IdleRecord as CoreIdleRecord, Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict } from '../../core/movement.ts'
+import { boardWorkerRows } from '../../core/board-workers.ts'
+import { objectOr } from '../../core/json.ts'
 import { firstPendingStep, mayHaveStepMark } from './auto-advance.ts'
-import { autoAdvanceOf } from '../core/auto-advance.ts'
+import { autoAdvanceOf } from '../../core/auto-advance.ts'
 import { stepLaunches } from './step-launches.ts'
-import type { StageOptions } from '../core/movement.ts'
+import type { StageOptions } from '../../core/movement.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { boardOwnership, readBoard } from './board.ts'
-import { loadConfig } from './config.ts'
-import { readKeys } from '../core/config-zone.ts'
-import { inside } from './fs.ts'
-import { git, gitMayFind, mainCheckout } from './git.ts'
-import { machineDir } from './machine.ts'
-import { boardPath } from './board-file.ts'
-import { boardRepo } from './main-guard.ts'
-import { pathOf } from './paths.ts'
-import { worktreePaths } from './workers.ts'
-import type { workerRows } from './workers.ts'
+import { boardOwnership, readBoard } from '../board/board.ts'
+import { loadConfig } from '../config.ts'
+import { readKeys } from '../../core/config-zone.ts'
+import { inside } from '../fs.ts'
+import { git, gitMayFind, mainCheckout } from '../git.ts'
+import { machineDir } from '../machine/machine.ts'
+import { boardPath } from '../board/board-file.ts'
+import { boardRepo } from '../coordinator/main-guard.ts'
+import { pathOf } from '../paths.ts'
+import { worktreePaths } from '../worker/workers.ts'
+import type { workerRows } from '../worker/workers.ts'
 
 export const SKIP_DIRS: ReadonlySet<string> = new Set(['.git', 'node_modules', 'build', 'dist', 'out', '.gradle', '.omc', '.orch', '.venv', '__pycache__', 'target'])
 // 큰 워크트리에서 틱이 길어지지 않게 보는 파일 수의 상한이다. 넘으면 그때까지 본 가장 늦은 시각을 쓴다
@@ -292,5 +292,5 @@ export function screenMarks(repo: string): ReturnType<typeof readRecords>['scree
   }
 }
 
-export { DEFAULT_IDLE_MIN, worktreeOf, livenessOf, tailHash, markScreen, judgeWorker, openRows, pendingStep, stalledStages, stageNotices, workerLine, stageLine } from '../core/movement.ts'
-export type { Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict, StageRecord } from '../core/movement.ts'
+export { DEFAULT_IDLE_MIN, worktreeOf, livenessOf, tailHash, markScreen, judgeWorker, openRows, pendingStep, stalledStages, stageNotices, workerLine, stageLine } from '../../core/movement.ts'
+export type { Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict, StageRecord } from '../../core/movement.ts'

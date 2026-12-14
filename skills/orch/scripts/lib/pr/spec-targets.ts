@@ -1,12 +1,12 @@
 // 앞 Run 의 첫 지시서로 브랜치를 연결하고, 같은 브랜치의 후속 지시서도 보류를 확인한다.
 import { isAbsolute, join } from 'node:path'
 import { specHold } from './auto-merge.ts'
-import { loadConfig } from './config.ts'
+import { loadConfig } from '../config.ts'
 import { readSpecFiles } from './last-pr.ts'
-import { mainCheckout } from './git.ts'
-import { registeredRuns } from './loop.ts'
-import { pathOf } from './paths.ts'
-import { branchesOf } from './spec.ts'
+import { mainCheckout } from '../git.ts'
+import { registeredRuns } from '../coordinator/loop.ts'
+import { pathOf } from '../paths.ts'
+import { branchesOf } from '../spec/spec.ts'
 
 type SpecRun = { run: string | null; specsDir: string | null }
 type SpecTarget = { run: string; text: string; hold: string | null }

@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { boardReadySteps } from '../scripts/lib/step-ready.ts'
-import { collectStages } from '../scripts/lib/movement.ts'
+import { boardReadySteps } from '../scripts/lib/advance/step-ready.ts'
+import { collectStages } from '../scripts/lib/advance/movement.ts'
 
 function setup(t: TestContext) {
   const saved = { ...process.env }, repo = tempDir('lib-step-ready-', t)

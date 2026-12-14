@@ -3,7 +3,7 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { pathOf } from './paths.ts'
+import { pathOf } from '../paths.ts'
 
 export type PrHandoffResult = { moved: boolean; legacy: number; trash: string | null }
 

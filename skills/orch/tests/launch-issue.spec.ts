@@ -1,9 +1,9 @@
-// 띄우기의 이슈 준비와 연결(lib/issues.ts 의 launchIssueInput, prepareIssue, linkPreparedIssue)을 대역 gh 로 본다.
+// 띄우기의 이슈 준비와 연결(lib/board/issues.ts 의 launchIssueInput, prepareIssue, linkPreparedIssue)을 대역 gh 로 본다.
 // 띄우기 main 을 통째로 돌리는 사례는 launch-worker-checks.spec.ts 의 "기능 이슈" 가 본다. 스펙: docs/features/issue-tracking/spec.md REQ1, REQ8
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { launchIssueInput, linkPreparedIssue, prepareIssue, type LaunchInput } from '../scripts/lib/issues.ts'
+import { launchIssueInput, linkPreparedIssue, prepareIssue, type LaunchInput } from '../scripts/lib/board/issues.ts'
 import { claimMarker, PEER } from './claims-fake-gh.ts'
 import { boardItems, creates, emptyBaseline, FOLDER, ghState, issueFixture, issueRecords, SLUG, type IssueFixture } from './issues-fixture.ts'
 

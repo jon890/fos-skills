@@ -8,15 +8,15 @@
 //     approved  승인을 확인한 카드 { card, version } . 채팅 승인이면 version 이 "chat" 이다
 //     delivery  { id: 전송 ID, number: 요청 번호 또는 null }. 전송 ID 는 보내기 전에, 번호는 받은 뒤 적는다
 //     run       처음 보낸 Run. 다시 보낼 때도 이 Run 으로 보낸다
-// 쓰기는 lib/knowledge.ts 가 후보와 같은 잠금 안에서 한다.
+// 쓰기는 lib/records/knowledge.ts 가 후보와 같은 잠금 안에서 한다.
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { latest, parseFile } from '../core/approvals.ts'
-import { isObject } from '../core/json.ts'
-import { kindOf, parse } from '../core/knowledge.ts'
+import { latest, parseFile } from '../../core/approvals.ts'
+import { isObject } from '../../core/json.ts'
+import { kindOf, parse } from '../../core/knowledge.ts'
 import { nightDate } from './night-log.ts'
-import { pathOf } from './paths.ts'
+import { pathOf } from '../paths.ts'
 
 export type KnowledgeDay = {
   candidates: Record<string, number>

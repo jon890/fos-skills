@@ -8,7 +8,7 @@
 // 이름과 경로 (루트 기준):
 //   overlay      overlay.md         사람이 읽는 저장소 규칙
 //   config       config.json        명령이 읽는 저장소 값. 읽기는 lib/config.ts 가 맡는다
-//   reference    config.reference.jsonc  활성 설정 키의 기본값과 설명. orch 가 만들고 갱신한다(lib/config-reference.ts)
+//   reference    config.reference.jsonc  활성 설정 키의 기본값과 설명. orch 가 만들고 갱신한다(lib/setup/config-reference.ts)
 //   specs        specs/             지시서와 spec-common.md. 옛 위치의 PR 본문 pr-<이름>.md 는 그 부모(루트)에 있다
 //   queue        queue/             머지 큐와 마무리 출력, pid
 //   state        state/             대기와 알림이 기억하는 것
@@ -21,10 +21,10 @@
 //   knowledge    knowledge/         맥락 문서 저장소로 넘길 지식 후보(references/knowledge-candidates.md)
 //   previews     previews/          사용자가 볼 미리보기(승인 카드, content-preview 본문, /report 보고서). 승인 카드는 previews/<보드 항목 id>/
 //   from-workers from-workers/      worker 가 코디네이터에게 돌려주는 파일. pr-<번호>/ 와 pending/<워크트리 이름>/ 두 꼴이다.
-//                                   옛 handoff/ 는 첫 --apply 정리가 이리로 옮긴다(lib/legacy-handoff.ts)
-//   night-log    night-log/         밤사이 기록 <YYYY-MM-DD>.md. orch night add 만 쓰고 orch night morning 이 처리 뒤 휴지통으로 옮긴다(lib/night-log.ts)
+//                                   옛 handoff/ 는 첫 --apply 정리가 이리로 옮긴다(lib/cleanup/legacy-handoff.ts)
+//   night-log    night-log/         밤사이 기록 <YYYY-MM-DD>.md. orch night add 만 쓰고 orch night morning 이 처리 뒤 휴지통으로 옮긴다(lib/records/night-log.ts)
 //
-// 보드 기본 위치는 work-board 가 정한다. lib/board-file.ts 가 finish.board 와 함께 해석한다.
+// 보드 기본 위치는 work-board 가 정한다. lib/board/board-file.ts 가 finish.board 와 함께 해석한다.
 //
 // 옛 구조: .claude/orch-overlay.md, .claude/orch-finish.json, .omc/orch/, .omc/handoffs/specs/ 가 남아 있으면
 // (폴더는 안에 파일이 있을 때만 센다) requireMigrated 가 옮기는 명령(migrate-orch-dir.ts)을 알린다.

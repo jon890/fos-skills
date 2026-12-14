@@ -1,4 +1,4 @@
-// lib/test-times.ts 의 기록 파일 쓰기를 임시 저장소에서 본다. 8주 지우기, 같은 run 무시, 깨진 줄 버리기, 로컬 기록.
+// lib/records/test-times.ts 의 기록 파일 쓰기를 임시 저장소에서 본다. 8주 지우기, 같은 run 무시, 깨진 줄 버리기, 로컬 기록.
 // 스펙: docs/features/test-speed/spec.md 의 REQ1, REQ10.
 
 import assert from 'node:assert/strict'
@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { DAY_MS } from '../scripts/core/test-times.ts'
 import type { TimesRecord } from '../scripts/core/test-times.ts'
-import { appendRecord, readRecords, recordLocal } from '../scripts/lib/test-times.ts'
+import { appendRecord, readRecords, recordLocal } from '../scripts/lib/records/test-times.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const NOW = Date.parse('2026-12-06T12:00:00Z')

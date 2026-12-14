@@ -1,8 +1,8 @@
 // 큐 잠금은 PID 와 시작 시각·명령줄을 함께 대조해 PID 재사용을 구분한다.
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { reclaim } from './events.ts'
-import { identity } from './process.ts'
+import { reclaim } from '../coordinator/events.ts'
+import { identity } from '../process.ts'
 import { isQueueCommand } from './queue-process.ts'
 
 function content(file: string): string | null {

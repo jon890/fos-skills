@@ -5,16 +5,16 @@
 // PR 본문의 기능 완료 근거 블록은 머지 전 검사, 마무리, 정리, 보드 어디서도 판정에 쓰지 않는다(사용자 결정 2026-11-24).
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { loadConfig } from './config.ts'
-import { contractSettings } from '../core/contracts.ts'
-import { integrationNeeds } from '../core/integration-evidence.ts'
-import type { IntegrationRule } from '../core/integration-evidence.ts'
-import { git } from './git.ts'
-import { pathOf } from './paths.ts'
-import { branchesOf, specsOnBranch, featureSpecOf, featureStagesOf } from './spec.ts'
-import { readSpecFrontmatter } from './spec-frontmatter.ts'
-import { readLaunch } from './launched.ts'
-import { worktreePaths } from './workers.ts'
+import { loadConfig } from '../config.ts'
+import { contractSettings } from '../../core/contracts.ts'
+import { integrationNeeds } from '../../core/integration-evidence.ts'
+import type { IntegrationRule } from '../../core/integration-evidence.ts'
+import { git } from '../git.ts'
+import { pathOf } from '../paths.ts'
+import { branchesOf, specsOnBranch, featureSpecOf, featureStagesOf } from '../spec/spec.ts'
+import { readSpecFrontmatter } from '../spec/spec-frontmatter.ts'
+import { readLaunch } from '../launch/launched.ts'
+import { worktreePaths } from '../worker/workers.ts'
 
 export function featureLoopRequested(text: string): boolean {
   return featureSpecOf(text) !== null
@@ -80,7 +80,7 @@ export function featureBranch(repo: string, branch: string, explicit?: string): 
 //   부모가 둘이다. 첫째 부모는 검증 커밋으로 이어지고, 둘째 부모는 origin/<base> 에 들거나 같은 규칙으로 검증 커밋에 이어진다.
 //   커밋의 tree 가 두 부모를 `git merge-tree --write-tree` 로 합친 tree 와 같다. 충돌을 풀거나 merge 커밋에 손댄 변경은 다르다.
 //   resolved(config.json 의 contracts.paths)를 주면, 합친 tree 가 충돌했고 충돌 파일과 커밋 tree 와 다른 파일이 모두 resolved 에 맞는
-//   base 직접 merge 도 받아들인다. 계약 머리 자동 합치기(lib/contract-merge.ts)나 worker 가 계약 파일 충돌만 푼 merge 다
+//   base 직접 merge 도 받아들인다. 계약 머리 자동 합치기(lib/pr/contract-merge.ts)나 worker 가 계약 파일 충돌만 푼 merge 다
 // 커밋이 로컬에 없거나 git 이 실패하면 false 다. 부르는 쪽은 origin/<base> 와 PR HEAD 를 받아 둔다.
 // 이 경우 머지 조건은 지금 HEAD 의 CI 통과로 대신한다. 머지 큐와 자동 머지는 지금 HEAD 의 필수 체크 통과를 따로 본다.
 export const BASE_MERGE_LIMIT = 50

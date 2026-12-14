@@ -15,14 +15,14 @@
 // 리뷰 제공자: 구현 worker 가 claude 면 codex, codex 면 claude 다. grok 이면 review 행 후보 가운데 grok 이 아닌 첫 후보다.
 //     자동 생성은 grok 을 고르지 않는다(스펙 DECISION12, DECISION18). 그 밖의 제공자는 고르지 않는다(--impl-agent 로 알려 준다).
 //     모델과 effort 는 agent-selection.md 의 `review` 행에서 고른 후보의 값이고, 생성기는 고른 이유를 줄에 남긴다.
-// 구현 worker: 영구 이력(lib/launch-history.ts)에서 브랜치가 PR head 인 행 가운데 가장 늦은 것이다. 리뷰 브랜치(`review/pr-N`)는 뺀다.
+// 구현 worker: 영구 이력(lib/launch/launch-history.ts)에서 브랜치가 PR head 인 행 가운데 가장 늦은 것이다. 리뷰 브랜치(`review/pr-N`)는 뺀다.
 
 import { basename, join } from 'node:path'
-import type { LaunchHistory } from './launch-history.ts'
+import type { LaunchHistory } from '../launch/launch-history.ts'
 import { reviewPrOfBranch } from './review.ts'
-import { modelPolicies } from './selection.ts'
-import { readSelectionTable } from './limit-table.ts'
-import { readSpecFrontmatter, specDiagnostics } from './spec-frontmatter.ts'
+import { modelPolicies } from '../spec/selection.ts'
+import { readSelectionTable } from '../accounts/limit-table.ts'
+import { readSpecFrontmatter, specDiagnostics } from '../spec/spec-frontmatter.ts'
 
 export type Implementer = { agent: string; model: string | null; effort: string | null; dispatch: string }
 export type Reviewer = { agent: string; model: string; effort: string; reason: string }

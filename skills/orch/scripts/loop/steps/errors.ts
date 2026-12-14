@@ -15,9 +15,9 @@
 //     하네스는 백그라운드 명령의 stderr 를 알리지 않으므로 실패도 Run 메시지로 보낸다. 틱마다 같은 실패로 코디네이터를 깨우지 않으려고 억제한다.
 //     Run 메시지의 HOOK-FAIL 은 tick 핸들러의 것만이다. worker-question 핸들러의 실패는 loop.log 의 HOOK-FAIL 줄로만 남는다.
 
-import { markStreakSent, watchStreak } from '../../lib/notice-digest.ts'
-import { ghTickOffline, ghTransportError } from '../../lib/gh-tick.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
+import { markStreakSent, watchStreak } from '../../lib/coordinator/notice-digest.ts'
+import { ghTickOffline, ghTransportError } from '../../lib/github/gh-tick.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
 import type { StepContext } from './context.ts'
 import { log, oneLine } from './shared.ts'
 

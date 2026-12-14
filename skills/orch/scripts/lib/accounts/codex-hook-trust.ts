@@ -27,10 +27,10 @@ import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync } fro
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { real } from './fs.ts'
+import { real } from '../fs.ts'
 import { codexBin, type WorkerHome } from './model-generation.ts'
-import { OwnerLockBusy, withOwnerLock } from './owner-lock.ts'
-import { run, scriptCommand } from './proc.ts'
+import { OwnerLockBusy, withOwnerLock } from '../owner-lock.ts'
+import { run, scriptCommand } from '../proc.ts'
 
 // key, hash(currentHash), sourcePath 는 응답에 없으면 null 이다. 그런 hook 은 자동 신뢰하지 않는다
 export type PendingHook = {

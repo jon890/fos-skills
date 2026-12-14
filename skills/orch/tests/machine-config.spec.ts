@@ -1,4 +1,4 @@
-// 머신 설정(lib/machine-config.ts)과 `orch config --machine` 을 실제 진입점과 임시 파일로 확인한다.
+// 머신 설정(lib/machine/machine-config.ts)과 `orch config --machine` 을 실제 진입점과 임시 파일로 확인한다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { machineProblems } from '../scripts/core/machine-config.ts'
-import { distributeSettings, loadMachineConfig, unattended, workerMax } from '../scripts/lib/machine-config.ts'
+import { distributeSettings, loadMachineConfig, unattended, workerMax } from '../scripts/lib/machine/machine-config.ts'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const entry = join(root, 'skills/orch/bin/orch.ts')

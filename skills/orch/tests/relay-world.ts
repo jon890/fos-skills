@@ -2,8 +2,8 @@
 // 원격 인스턴스(B, 사람 없는 인스턴스)와 맥(A)의 `orch relay` 명령, worker 송신을 받는 가짜 orca 덧씌우기(send-orca-fake.ts), 기록 읽기를 더한다. 실제 원격 인스턴스나 다른 맥으로 보내지 않는다.
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { readApprovals } from '../scripts/lib/approvals.ts'
-import { readRelays, type RelayRecord } from '../scripts/lib/relay-records.ts'
+import { readApprovals } from '../scripts/lib/board/approvals.ts'
+import { readRelays, type RelayRecord } from '../scripts/lib/distribution/relay-records.ts'
 import { BOARD, handedOver, rawBox, type Mac, type World } from './handoff-world.ts'
 import { sendOrca, type Sent, type SendOrca } from './send-orca-fake.ts'
 

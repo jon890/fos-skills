@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { showAllRows } from '../scripts/lib/config-reference.ts'
+import { showAllRows } from '../scripts/lib/setup/config-reference.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 
 const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))

@@ -1,5 +1,5 @@
 // 밤사이 기록을 쓰고(add), 검사하고(check), 아침에 처리한다(morning).
-// 설계: docs/features/orch-folder-roles/design.md 「밤사이 기록 꼴」, 「아침 처리와 진행 표시」. 날짜 경계, 꼴, 진행 표시는 lib/night-log.ts 가 소유한다.
+// 설계: docs/features/orch-folder-roles/design.md 「밤사이 기록 꼴」, 「아침 처리와 진행 표시」. 날짜 경계, 꼴, 진행 표시는 lib/records/night-log.ts 가 소유한다.
 // 절차: references/night-log.md.
 //
 // 사용법:
@@ -18,7 +18,7 @@
 //      그 뒤 남은 새 기록은 별도 묶음이다. 이 실행 전에 이미 보낸 기록은 NIGHT-REPORTED 만 낸다
 //   3. 물을 것은 항목마다 미리보기와 카드 night-ask-<날짜>-<해시>(keepOpen)를 올리고 진행 표시에 적은 뒤 NIGHT-ASK 를 낸다. 이미 올린 항목은 NIGHT-ASKED
 //   4. 요약과 물을 것이 모두 올라간 기록을 <휴지통>/night-log/ 로 옮기고 진행 표시에서 그 날짜를 지운 뒤 NIGHT-DONE 을 낸다
-//   5. 진행 표시 잠금을 놓은 뒤 지식 묶음 단계(lib/knowledge.ts 의 bundleStep)를 부르고 KNOWLEDGE-* 줄을 낸다.
+//   5. 진행 표시 잠금을 놓은 뒤 지식 묶음 단계(lib/records/knowledge.ts 의 bundleStep)를 부르고 KNOWLEDGE-* 줄을 낸다.
 //      묶음 단계가 실패해도 밤사이 기록 처리의 종료 코드는 바꾸지 않고 KNOWLEDGE-FAIL <이유> 를 낸다(references/knowledge-candidates.md)
 //   미리보기는 <orch>/previews/night-log-<오늘 nightDate>/ 에 둔다. 이미 있는 미리보기 파일은 다시 쓰지 않는다.
 //
@@ -42,16 +42,16 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { applyAdd, type AddInput } from '../core/approvals.ts'
-import { type BundleDeps, bundleStep } from '../lib/knowledge.ts'
-import { previewSha, updateApprovals } from '../lib/approvals.ts'
-import { unattended } from '../lib/machine-config.ts'
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { type BundleDeps, bundleStep } from '../lib/records/knowledge.ts'
+import { previewSha, updateApprovals } from '../lib/board/approvals.ts'
+import { unattended } from '../lib/machine/machine-config.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import {
   askCardId, askKey, dueRecords, emptyRecord, itemLine, listRecords, nightDate, nightTime, parseRecord, readRecordFile, recordPath, renderRecord,
   SECTION_ORDER, SECTIONS, summaryCardId, withProgress, type NightRecord, type Section,
-} from '../lib/night-log.ts'
+} from '../lib/records/night-log.ts'
 import { pathOf } from '../lib/paths.ts'
-import { cleanupTrashDir, moveToTrash } from '../lib/spec.ts'
+import { cleanupTrashDir, moveToTrash } from '../lib/spec/spec.ts'
 
 const USAGE = [
   '사용법: orch night add --section decided|handled|ask --text <한 줄>',

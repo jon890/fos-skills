@@ -10,11 +10,11 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { withFileLock } from '../../../../modules/file-lock.ts'
-import { applyCancel, latest } from '../core/approvals.ts'
-import { ConfigError } from '../core/config.ts'
-import { DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_SEC, DEFAULT_KNOWLEDGE_STALE_DAYS } from '../core/config-keys.ts'
-import { readKeys } from '../core/config-zone.ts'
+import { withFileLock } from '../../../../../modules/file-lock.ts'
+import { applyCancel, latest } from '../../core/approvals.ts'
+import { ConfigError } from '../../core/config.ts'
+import { DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_SEC, DEFAULT_KNOWLEDGE_STALE_DAYS } from '../../core/config-keys.ts'
+import { readKeys } from '../../core/config-zone.ts'
 import {
   type Candidate,
   canSet,
@@ -41,19 +41,19 @@ import {
   withFact,
   withField,
   withMemo,
-} from '../core/knowledge.ts'
-import { readApprovals, updateApprovals } from './approvals.ts'
+} from '../../core/knowledge.ts'
+import { readApprovals, updateApprovals } from '../board/approvals.ts'
 import { type KnowledgeDay, type KnowledgeState, readKnowledgeState } from './knowledge-due.ts'
-import { findReceivingMain, resolveReceiver } from './main-coordinator.ts'
+import { findReceivingMain, resolveReceiver } from '../coordinator/main-coordinator.ts'
 import { nightDate } from './night-log.ts'
-import { scriptCommand } from './proc.ts'
-import { parseRequestId } from './requests.ts'
-import { loadConfig } from './config.ts'
-import { real } from './fs.ts'
-import { git, mainCheckout } from './git.ts'
-import { ensure, pathOf } from './paths.ts'
+import { scriptCommand } from '../proc.ts'
+import { parseRequestId } from '../coordinator/requests.ts'
+import { loadConfig } from '../config.ts'
+import { real } from '../fs.ts'
+import { git, mainCheckout } from '../git.ts'
+import { ensure, pathOf } from '../paths.ts'
 import { localDate } from './study.ts'
-import { findSecret } from '../core/knowledge-secrets.ts'
+import { findSecret } from '../../core/knowledge-secrets.ts'
 
 export type Scan = { candidates: Candidate[]; broken: string[] }
 
@@ -205,7 +205,7 @@ export function setStatus(repo: string, id: string, next: '뺌' | '넘김', note
 
 // ── 아침 묶음, 보낸 결과 읽기, 보내기(설계 「묶음 단계와 진행 표시」, 「보내기」, 「보낸 결과 읽기」) ──
 //
-// 진행 표시: <orch 루트>/state/knowledge.json 이다. 꼴은 lib/knowledge-due.ts 의 KnowledgeState 이고 후보와 같은 잠금 안에서 읽고 쓴다.
+// 진행 표시: <orch 루트>/state/knowledge.json 이다. 꼴은 lib/records/knowledge-due.ts 의 KnowledgeState 이고 후보와 같은 잠금 안에서 읽고 쓴다.
 // 오래 걸리는 일(겹침 검색, 요청 보내기, 회신 조회, 카드 확인)은 잠금 밖에서 하고, 결과를 쓸 때 잠금 안에서 후보 상태를 다시 읽는다.
 // 겹침 검색은 맥락 문서 저장소 주 checkout 에서 `<knowledge.search> <주제>` 를 부르고 `<층>/<파일>\t<날짜 또는 ->` 줄을 읽는다(core 의 parseSearchTsv).
 
@@ -276,7 +276,7 @@ export type ReplyQuery = (q: { to: string; repo: string; run: string; deliveryId
   | { ok: false; error: string }
 
 function scriptPath(rel: string): string {
-  return fileURLToPath(new URL(`../${rel}`, import.meta.url))
+  return fileURLToPath(new URL(`../../${rel}`, import.meta.url))
 }
 
 function lastJson(stdout: string): Record<string, unknown> | null {

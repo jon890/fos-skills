@@ -20,8 +20,8 @@
 // idleShellVerdict 는 조회하지 않는다. 터미널은 orcaTerminals, 프로세스는 holderRows 로 읽어 넘긴다.
 
 import { basename } from 'node:path'
-import { orcaJson } from './orca.ts'
-import { run } from './proc.ts'
+import { orcaJson } from '../orca.ts'
+import { run } from '../proc.ts'
 
 export type ShellTerminal = Record<string, unknown>
 // 그 경로를 작업 디렉터리로 쓰는 프로세스. command 는 `ps -o command=` 의 값이다
@@ -84,4 +84,4 @@ export function orcaTerminals(): ShellTerminal[] | null {
   if (!done.ok || typeof done.data !== 'object' || done.data === null || !Array.isArray(done.data.terminals)) return null
   return done.data.terminals.filter((t): t is ShellTerminal => typeof t === 'object' && t !== null && !Array.isArray(t))
 }
-export { closeTerminal } from './orca.ts'
+export { closeTerminal } from '../orca.ts'

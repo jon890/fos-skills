@@ -1,9 +1,9 @@
 import { renameSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { apiTarget } from './gh.ts'
-import { github } from './github/port.ts'
-import { git } from './git.ts'
-import { launchHistory } from './launch-history.ts'
+import { apiTarget } from '../github/gh.ts'
+import { github } from '../github/port.ts'
+import { git } from '../git.ts'
+import { launchHistory } from '../launch/launch-history.ts'
 import { implementerOf } from './review-spec.ts'
 
 export function writeReviewLaunch(worktree: string, repo: string, pr: number, replacementAgent: string | null): void {

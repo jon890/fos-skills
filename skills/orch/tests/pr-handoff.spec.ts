@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { cleanupPrHandoff } from '../scripts/lib/pr-handoff.ts'
+import { cleanupPrHandoff } from '../scripts/lib/pr/pr-handoff.ts'
 
 test('머지된 PR 폴더만 휴지통으로 옮기고 옛 파일은 개수만 센다', () => {
   const root = mkdtempSync(join(tmpdir(), 'pr-handoff-'))

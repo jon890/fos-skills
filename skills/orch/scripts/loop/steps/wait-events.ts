@@ -1,9 +1,9 @@
-// 사건 대기(느린 틱, 보드 동기화 뒤). 규칙은 lib/wait-events.ts 머리 주석이 소유한다.
-// 느린 틱이면 이 틱 자식이 끊기는 시각(시작 + lib/loop.ts 의 slowTickLimitMs)을 마감으로 넘긴다. 한 틱에 모두 도는 틱은 마감이 없다.
+// 사건 대기(느린 틱, 보드 동기화 뒤). 규칙은 lib/advance/wait-events.ts 머리 주석이 소유한다.
+// 느린 틱이면 이 틱 자식이 끊기는 시각(시작 + lib/coordinator/loop.ts 의 slowTickLimitMs)을 마감으로 넘긴다. 한 틱에 모두 도는 틱은 마감이 없다.
 // 알림은 주 Run 에 바로 보낸다. 줄을 끝낸 뒤의 전송 실패와 보드 읽기 실패는 오류 줄 wait-events@<주 Run> 에 남긴다.
-import { checkWaitEvents } from '../../lib/wait-events.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
-import { slowTickLimitMs } from '../../lib/loop.ts'
+import { checkWaitEvents } from '../../lib/advance/wait-events.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
+import { slowTickLimitMs } from '../../lib/coordinator/loop.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { log, oneLine } from './shared.ts'

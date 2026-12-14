@@ -1,11 +1,11 @@
 // 오래된 머지 큐 로그를 고른다. 열린 PR 이 있거나 상태를 모르거나 연 프로세스가 있으면 남긴다.
 // 끝난 마무리 로그와 pid 는 한 묶음으로 본다. 실패 로그와 끝 표시 없이 pid 만 죽은 로그는 적어도 한 시간 남긴다.
-import { DEFAULT_QUEUE_DAYS } from '../core/config-keys.ts'
+import { DEFAULT_QUEUE_DAYS } from '../../core/config-keys.ts'
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { pidFileAlive } from './process.ts'
-import { run } from './proc.ts'
-import { moveToTrash } from './spec.ts'
+import { pidFileAlive } from '../process.ts'
+import { run } from '../proc.ts'
+import { moveToTrash } from '../spec/spec.ts'
 
 export const RETENTION_DAY_MS = 86_400_000
 export const QUEUE_DAYS = DEFAULT_QUEUE_DAYS

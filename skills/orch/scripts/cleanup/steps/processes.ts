@@ -4,7 +4,7 @@
 //     이 옵션은 아래가 모두 참일 때만 그 프로세스를 TERM, HUP, KILL 순으로 끈다. 신호마다 --wait 초(최소 --poll-interval 초) 기다리고,
 //     그때도 그 경로를 쓰는 pid 만 다시 골라 다음 신호를 보낸다. 로그인 셸은 TERM 을 무시해 HUP 이 필요하다.
 //       - PR 이 MERGED 이거나 PR 없이 끝난 워크트리다
-//       - lib/worker-state.ts 의 판정이 done 이다. --run 으로 찾은 그 경로의 worker 가 하나 이상이고 모두 끝났다
+//       - lib/worker/worker-state.ts 의 판정이 done 이다. --run 으로 찾은 그 경로의 worker 가 하나 이상이고 모두 끝났다
 //         (completed, failed, canceled, 반납). 반납되지 않은 채 끊긴 dispatch 는 끝났는지 몰라 끄지 않는다
 //       - 그 경로에 Orca 터미널이 남아 있지 않다
 //       - 프로세스의 작업 디렉터리가 그 경로이거나 그 아래다
@@ -18,7 +18,7 @@
 //     열린 파일로만 그 경로를 쥔 프로세스는 끄지 않는다.
 //     워크트리 삭제를 막는 것은 작업 디렉터리이고, 작업 디렉터리가 밖에 있는 Gradle daemon 같은 프로세스는
 //     다른 워크트리의 빌드도 맡을 수 있다.
-import type { Holder } from '../../lib/idle-shells.ts'
+import type { Holder } from '../../lib/cleanup/idle-shells.ts'
 import type { Log } from './shared.ts'
 import { basename } from 'node:path'
 import { lines, run, under } from './shared.ts'
@@ -190,7 +190,7 @@ export async function stopHolders(
   return holderPids(path, host)
 }
 
-// 그 경로를 작업 디렉터리로 쓰는 프로세스의 명령과 자식 유무(lib/idle-shells.ts 의 Holder)
+// 그 경로를 작업 디렉터리로 쓰는 프로세스의 명령과 자식 유무(lib/cleanup/idle-shells.ts 의 Holder)
 export function holdersOf(path: string, host: Host): Holder[] {
   const rows = host.psRows()
   const parents = new Set([...rows.values()].map(([ppid]) => ppid))

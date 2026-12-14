@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { readRecords } from '../scripts/lib/handoff-records.ts'
+import { readRecords } from '../scripts/lib/distribution/handoff-records.ts'
 import { BOARD, handoff, syncA, ok, rawBox, handedOver, giveBack, pullAsked, remoteLog } from './handoff-world.ts'
 
 describe('넘겨받은 기능을 원래 맥으로 되돌릴 때 하던 변경을 push 한다', () => {

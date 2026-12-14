@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, w
 import { dirname, join } from 'node:path'
 import { after, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { recordHistory } from '../scripts/lib/launch-history.ts'
+import { recordHistory } from '../scripts/lib/launch/launch-history.ts'
 import { codexUsage, CREATOR } from './fixtures/usage-limits.ts'
 import { CLAUDE, CODEX, both, env, launch, lines, shown, spec, state, tmp, worktree, useLaunchWorld } from './launch-worker-world.ts'
 import type { Launch } from './launch-worker-world.ts'
@@ -100,7 +100,7 @@ describe('리뷰 worker 준비', () => {
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).sameProviderDueToLimit, false)
   })
 
-  // PR 전 검증 지시서(lib/review.ts 의 「PR 전 검증」)의 검증 대상 줄. 구현 브랜치 feat/impl 의 끝은 prHead 다
+  // PR 전 검증 지시서(lib/review/review.ts 의 「PR 전 검증」)의 검증 대상 줄. 구현 브랜치 feat/impl 의 끝은 prHead 다
   function verifySpec(target: string): void {
     git('-C', proj, 'push', '-q', 'origin', `${prHead}:refs/heads/feat/impl`)
     writeFileSync(spec, `# 인수 검증\n\nworker 역할: 검증\n검증 대상: ${target}\n브랜치: \`verify/impl\`\n허락: 검증만 한다.\n`)

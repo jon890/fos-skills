@@ -4,10 +4,10 @@
 //   - 결정 대기는 그 줄에 배정된 작업 중 worker 의 dispatch 에 답하지 않은 결정 질문이 있을 때다. 질문을 읽지 못한 틱(decisions 가 null)에는 보내지 않는다
 //   - 보드와 달라진 줄만 `pr-row-sync` 로 쓴다. 달라진 줄이 없는 항목은 보드 명령을 부르지 않는다
 
-import { prRowsOf, rowMerged, type PrRow } from '../../../../modules/work-board/pr-rows.ts'
-import { rowOpenFact, type OpenFact, type RowFact } from '../core/pr-row-facts.ts'
-import { boardWorkerRows } from '../core/board-workers.ts'
-import type { BoardItem } from '../core/board.ts'
+import { prRowsOf, rowMerged, type PrRow } from '../../../../../modules/work-board/pr-rows.ts'
+import { rowOpenFact, type OpenFact, type RowFact } from '../../core/pr-row-facts.ts'
+import { boardWorkerRows } from '../../core/board-workers.ts'
+import type { BoardItem } from '../../core/board.ts'
 
 export type RowLookups = {
   // 열린 PR 의 상태. 이 저장소의 열린 PR 이 아니면 undefined, 조회에 실패했으면 null 이다

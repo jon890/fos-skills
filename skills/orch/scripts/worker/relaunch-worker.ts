@@ -6,24 +6,24 @@
 // 이 명령은 제공자나 모델을 바꿔 새 worker 로 이어받을 때다. 새 worker 는 앞 대화를 모르므로 지시서의 재개 절은 코디네이터가 쓴다.
 //
 // 차례. 1~6 은 아무것도 바꾸지 않는다. 하나라도 걸리면 옛 worker 를 건드리지 않고 멈춘다.
-//     잠금: 1 에서 저장소를 안 뒤 dispatch 하나에 실행 하나만 돌게 잠근다(lib/relaunch-hold.ts 의 lockRelaunch). 다른 실행이 살아 있으면 RELAUNCH-REFUSED 다
+//     잠금: 1 에서 저장소를 안 뒤 dispatch 하나에 실행 하나만 돌게 잠근다(lib/launch/relaunch-hold.ts 의 lockRelaunch). 다른 실행이 살아 있으면 RELAUNCH-REFUSED 다
 //     1. worker-show 로 옛 dispatch 의 Run, Task, 상태, 터미널, 워크트리를 읽는다
 //     2. 그 Run 이 --run(진입점은 run-current 로 채운다)과 같은지 본다. 다른 Run 의 worker 는 그 Run 의 코디네이터가 다시 띄운다
-//     3. 그 dispatch 의 띄우기 기록(lib/launched.ts, 없으면 lib/launch-history.ts)이 이 저장소에 있고, 기록의 워크트리가 1 의 워크트리와 같은지 본다.
+//     3. 그 dispatch 의 띄우기 기록(lib/launch/launched.ts, 없으면 lib/launch/launch-history.ts)이 이 저장소에 있고, 기록의 워크트리가 1 의 워크트리와 같은지 본다.
 //        지시서는 기록의 spec 이다. 기록이 없으면 이 Run 이 띄운 worker 인지 확인할 수 없어 멈춘다
 //     4. 같은 Task 에 더 새 dispatch 가 없는지 본다(dispatch-show --task). 그것이 살아 있으면 「새 worker 가 이미 떠 있다」 로 멈춘다.
 //        상태가 completed 면 다시 띄우지 않는다(`orch worker continue` 를 쓴다)
-//     4-1. 살아 있는 dispatch 는 화면이 사용 한도 안내인지 본다(lib/sessions.ts 의 limitedScreen, 구조화 worker 는 structuredScreen).
+//     4-1. 살아 있는 dispatch 는 화면이 사용 한도 안내인지 본다(lib/worker/sessions.ts 의 limitedScreen, 구조화 worker 는 structuredScreen).
 //        아니거나 화면을 읽지 못하면 정상 작업 중일 수 있어 멈춘다. 일부러 바꾸는 것이면 --working-ack <이유> 로 넘긴다
 //     5. 지시서의 `worker 선택:` 줄을 WORKER_ARGS 와 대조한다(launch-worker 의 selectionReject).
 //        에이전트, 모델, effort 가 다르면 `RELAUNCH-FIX <지시서>:<줄 번호>` 와 고칠 줄을 내고 멈춘다. 지시서는 고치지 않는다
 //     6-1. launch-worker --preflight 를 불러 모델 세대·한도·effort, 실행 환경, 지시서를 미리 검사한다.
 //        걸리면 자식의 출력을 그대로 내고 RELAUNCH-REFUSED 다. before-launch 이벤트의 거부는 9 의 자식에서만 난다
-//     7. 보존 표시(lib/relaunch-hold.ts)를 쓴다. 다시 띄우는 동안 cleanup 이 그 워크트리와 지시서를 지우지 않는다
+//     7. 보존 표시(lib/launch/relaunch-hold.ts)를 쓴다. 다시 띄우는 동안 cleanup 이 그 워크트리와 지시서를 지우지 않는다
 //     8. 옛 dispatch 가 살아 있으면 worker-abandon 한다. 오류가 나면 worker-show 로 다시 읽어 아직 살아 있을 때만 표시를 지운다
 //        (끝났거나 읽지 못하면 표시를 남긴다). 옛 터미널이 목록에 있으면(꺼진 것도) 닫는다.
 //        닫은 뒤 SHELL_WAIT_MS(2초, RELAUNCH_SHELL_WAIT_MS 로 바꾼다) 동안 그 워크트리에 새로 생긴 에이전트 없는 터미널을 닫는다.
-//        Orca 는 worker 터미널을 닫으면 그 탭에 빈 셸을 다시 연다(lib/idle-shells.ts). 남겨 두면 자식이 남은 터미널로 거부한다.
+//        Orca 는 worker 터미널을 닫으면 그 탭에 빈 셸을 다시 연다(lib/cleanup/idle-shells.ts). 남겨 두면 자식이 남은 터미널로 거부한다.
 //        6 에서 옛 터미널 밖의 터미널이 없음을 봤으므로 그 사이에 생긴 터미널만 닫는다. 닫을 때마다 `RELAUNCH-SHELL <handle>` 을 낸다
 //     9. Task 상태를 다시 읽어 failed, blocked 면 --retry-of <옛 dispatch> 를, ready 면 그것 없이(그 밖의 상태는 RELAUNCH-FAIL task)
 //        launch-worker --spec <기록의 지시서> --repo <주 checkout> --task <Task> --run <Run> 을 자식으로 부른다. 자식의 출력은 그대로 낸다
@@ -40,7 +40,7 @@
 //     자식이 STALLED-START 나 LAUNCH-WAITING-PERSON(첫 화면에서 사람 대기)으로 끝나면 자식의 종료 코드(1)를 그대로 낸다
 // 사용법 오류는 2 다. WORKER_ARGS 에 --terminal, --task, --retry-of 를 주면 사용법 오류다.
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -51,18 +51,18 @@ import { expandArgs } from '../lib/args.ts'
 import { orchWord, scriptPath } from '../lib/commands.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout } from '../lib/git.ts'
-import { launchHistory } from '../lib/launch-history.ts'
-import { readLaunch } from '../lib/launched.ts'
+import { launchHistory } from '../lib/launch/launch-history.ts'
+import { readLaunch } from '../lib/launch/launched.ts'
 import { closeTerminal, orcaJson } from '../lib/orca.ts'
 import { shortEnv } from '../lib/output.ts'
 import { runAsync, scriptCommand } from '../lib/proc.ts'
 import { shQuote } from '../lib/py.ts'
-import { holdRelaunch, lockRelaunch, releaseRelaunch, unlockRelaunch } from '../lib/relaunch-hold.ts'
-import { terminalRows } from '../lib/sessions.ts'
-import { limitedScreen, structuredScreen, isStructured } from '../lib/sessions.ts'
+import { holdRelaunch, lockRelaunch, releaseRelaunch, unlockRelaunch } from '../lib/launch/relaunch-hold.ts'
+import { terminalRows } from '../lib/worker/sessions.ts'
+import { limitedScreen, structuredScreen, isStructured } from '../lib/worker/sessions.ts'
 import { screenLines } from '../core/screen.ts'
-import { selectionsOf } from '../lib/spec.ts'
-import { readSpecFrontmatter, specDiagnostics } from '../lib/spec-frontmatter.ts'
+import { selectionsOf } from '../lib/spec/spec.ts'
+import { readSpecFrontmatter, specDiagnostics } from '../lib/spec/spec-frontmatter.ts'
 import { leftTerminals, selectionReject, uncommitted } from './launch-worker.ts'
 
 type Json = Record<string, unknown>

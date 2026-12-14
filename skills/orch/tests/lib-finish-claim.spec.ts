@@ -1,4 +1,4 @@
-// lib/finish-claim.ts: PR 하나의 마무리는 실행권을 쥔 프로세스 하나만 돌고, pid 파일은 쥔 동안에만 쓰고 지운다.
+// lib/queue/finish-claim.ts: PR 하나의 마무리는 실행권을 쥔 프로세스 하나만 돌고, pid 파일은 쥔 동안에만 쓰고 지운다.
 // PR 558 리뷰에서 재현된 「끝나는 마무리와 새 마무리의 겹침」 을 순서대로 고정한다.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -9,8 +9,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { askRerun, beginFinish, rerunFile, rerunOrRelease, retakeForRerun, takeRerun } from '../scripts/lib/finish-claim.ts'
-import { claimFile } from '../scripts/lib/pr-claim.ts'
+import { askRerun, beginFinish, rerunFile, rerunOrRelease, retakeForRerun, takeRerun } from '../scripts/lib/queue/finish-claim.ts'
+import { claimFile } from '../scripts/lib/queue/pr-claim.ts'
 
 const HOLDER = fileURLToPath(new URL('./fixtures/claim-holder.ts', import.meta.url))
 

@@ -28,13 +28,13 @@
 //     발표 자료나 보고서는 아직 쓰는 중일 수 있다(2026-12-07 doing 항목의 previews/<항목 id>/ 가 승인 카드가 닫힌 뒤 옮겨졌다)
 // 폴더는 안의 가장 늦은 수정 시각으로 본다. 심볼릭 링크와 파일·폴더가 아닌 것은 건드리지 않는다.
 
-import { DEFAULT_FOLDER_DAYS } from '../core/config-keys.ts'
+import { DEFAULT_FOLDER_DAYS } from '../../core/config-keys.ts'
 import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
-import { applyExpire, pressExpired } from '../core/approvals.ts'
-import type { Approval } from '../core/approvals.ts'
-import { updateApprovals } from './approvals.ts'
-import { realPath } from './fs.ts'
+import { applyExpire, pressExpired } from '../../core/approvals.ts'
+import type { Approval } from '../../core/approvals.ts'
+import { updateApprovals } from '../board/approvals.ts'
+import { realPath } from '../fs.ts'
 
 export type RetentionReason = 'pr-closed' | 'stale' | 'nonconforming' | 'board-removed' | 'approval-closed' | 'preview-stale'
 export type RetentionCandidate = { path: string; rel: string; reason: RetentionReason; pr: number | null }

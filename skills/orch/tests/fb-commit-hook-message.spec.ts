@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { git, gitEnv } from '../../../modules/testkit/git.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { installCommitCheck } from '../scripts/lib/commit-check.ts'
+import { installCommitCheck } from '../scripts/lib/launch/commit-check.ts'
 
 test('가독성 문제의 줄을 안내하고 고쳐서 스테이징하면 커밋한다', () => {
   const root = tempDir('fb-commit-hook-')

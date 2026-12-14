@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bodyFolders, featureFolders, linkStages, linkVerdict, type LinkInput } from '../scripts/core/feature-link.ts'
-import { featureLinkOp, opArgs, redesignOp } from '../scripts/lib/board-ops.ts'
+import { featureLinkOp, opArgs, redesignOp } from '../scripts/lib/board/board-ops.ts'
 
 const F = 'docs/features/demo'
 const input = (part: Partial<LinkInput>): LinkInput => ({ finalFiles: [], commitFiles: [], body: '', ...part })

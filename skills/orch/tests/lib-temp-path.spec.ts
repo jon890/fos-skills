@@ -1,8 +1,8 @@
-// lib/temp-path.ts 의 세션 임시 폴더 경로 판정.
+// lib/spec/temp-path.ts 의 세션 임시 폴더 경로 판정.
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { sessionTempPaths } from '../scripts/lib/temp-path.ts'
+import { sessionTempPaths } from '../scripts/lib/spec/temp-path.ts'
 
 test('세션 임시 폴더 경로만 낸다', () => {
   const text = [

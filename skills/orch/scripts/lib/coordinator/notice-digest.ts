@@ -13,11 +13,11 @@
 // 파일: { sent_at: ISO, items: [{ kind, text, at }], streaks: { <키>: { reason, count, sent } } }. 보낸 뒤에만 items 를 비운다.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { makeParent, pathOf } from './paths.ts'
+import { makeParent, pathOf } from '../paths.ts'
 import { runKey } from './loop.ts'
 import { notifyRun } from './notice-transport.ts'
-import type { GhNetworkObservation } from './gh-tick.ts'
-import { withFileLock } from '../../../../modules/file-lock.ts'
+import type { GhNetworkObservation } from '../github/gh-tick.ts'
+import { withFileLock } from '../../../../../modules/file-lock.ts'
 
 // 같은 틱의 끊김 본문. 호출한 쪽이 WORKER-LOST 로 바로 보낸다.
 export function lostNotice(lines: string[]): string {
@@ -25,7 +25,7 @@ export function lostNotice(lines: string[]): string {
 }
 
 // 기본값은 키 정의 표(core/config-keys.ts)가 갖는다
-export { DEFAULT_DIGEST_SEC } from '../core/config-keys.ts'
+export { DEFAULT_DIGEST_SEC } from '../../core/config-keys.ts'
 export const DIGEST_KINDS: ReadonlySet<string> = new Set(['WATCH-ERROR', 'LEGACY-NOTICE', 'STAGE-STALLED', 'LOOP-RESTARTED', 'TEST-TIMES-WEEKLY',
   'LOOP-UPDATED', 'BOARD-AUTO', 'LAUNCH-WAIT-STARTED', 'LAUNCH-WAIT-LONG', 'LIMIT-CHECK', 'NETWORK-DOWN', 'NETWORK-UP', 'APPROVAL-EXPIRED'])
 export const RELOAD_HINT = '루프가 새 설치본으로 다시 떴다. 코디네이터 세션에서 사람이 /reload-plugins 를 친다'

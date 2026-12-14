@@ -1,11 +1,11 @@
-// 기다린 기능을 다른 인스턴스로 넘기는 분배(lib/distribute.ts 의 distributeTick)의 기본 흐름을 본다. 준비 도구는 distribute-tick-world.ts 에 있다.
+// 기다린 기능을 다른 인스턴스로 넘기는 분배(lib/distribution/distribute.ts 의 distributeTick)의 기본 흐름을 본다. 준비 도구는 distribute-tick-world.ts 에 있다.
 // 넘기지 못하는 경우는 distribute-tick-blocked.spec.ts, 설정은 distribute-tick-config.spec.ts, 회신 대기는 distribute-tick-resend.spec.ts, 받는 쪽은 distribute-tick-receive.spec.ts 가 본다.
 
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { readRecords } from '../scripts/lib/handoff-records.ts'
+import { readRecords } from '../scripts/lib/distribution/handoff-records.ts'
 import { SLUG, B, world, tick, waits, enqueue, items, setItems, box, ghState, ledger, kinds, syncB } from './distribute-tick-world.ts'
 
 describe('기다린 기능을 다른 인스턴스로 넘긴다', () => {

@@ -13,13 +13,13 @@
 //     현재 세대는 목록에 보이고 설명이 `Legacy` 나 `Previous generation` 으로 시작하지 않는 것이다(스펙 REQ1).
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { machineDir } from './machine.ts'
+import { machineDir } from '../machine/machine.ts'
 import { selectedCodexAccount } from './worker-account.ts'
-import { run } from './proc.ts'
+import { run } from '../proc.ts'
 
 // 이름 맞추기와 계열, 세대 비교는 core/model-names.ts 가 소유한다. 이 파일은 그대로 다시 내보낸다
-export { CLAUDE_FAMILIES, compareGeneration, parseModel, sameFamily, type ModelName } from '../core/model-names.ts'
-import { compareGeneration, parseModel } from '../core/model-names.ts'
+export { CLAUDE_FAMILIES, compareGeneration, parseModel, sameFamily, type ModelName } from '../../core/model-names.ts'
+import { compareGeneration, parseModel } from '../../core/model-names.ts'
 
 export type CodexModel = { slug: string; visibility: string | null; description: string; efforts: string[] }
 export type CodexList = { models: CodexModel[]; failure: null } | { models: null; failure: string }

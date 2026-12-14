@@ -6,11 +6,11 @@
 // gh api 는 origin 을 보지 않아 호스트를 빼면 github.com 으로 간다. 두 조회 모두 캐시를 쓰지 않는다.
 // pulls files 가 GITHUB_PR_FILES_MAX 개에서 잘리면 readDiffNameStatus 로 전체를 구한다. 구하지 못하면 잘린 목록을 돌려주지 않는다.
 
-import { isObject } from '../core/json.ts'
-import { git } from './git.ts'
-import { apiTarget } from './gh.ts'
-import { failureText, github } from './github/port.ts'
-import { NO_LIMIT_MS } from './proc.ts'
+import { isObject } from '../../core/json.ts'
+import { git } from '../git.ts'
+import { apiTarget } from '../github/gh.ts'
+import { failureText, github } from '../github/port.ts'
+import { NO_LIMIT_MS } from '../proc.ts'
 import { pullRequestFiles } from './reservations.ts'
 
 export const PR_FILES_CAP = 100

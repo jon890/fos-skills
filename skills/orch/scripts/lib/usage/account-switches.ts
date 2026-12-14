@@ -1,10 +1,10 @@
 // 이어 띄우기(orch worker resume)로 계정이 바뀐 때의 기록(smart-routing 설계 「계정 기록」).
 // 파일 <orch 루트>/state/account-switches.jsonl, 한 줄 {at, dispatch, from, worktree, account}. 지우지 않는다(스펙 DECISION18).
 //     dispatch 는 새 dispatch, from 은 이어 받은 옛 dispatch 다. 이어 띄운 dispatch 는 띄우기 이력에 없어서
-//     실측 기록은 같은 워크트리와 시각으로 이력의 dispatch 에 붙인다(lib/routing-log.ts 의 accountsOf).
+//     실측 기록은 같은 워크트리와 시각으로 이력의 dispatch 에 붙인다(lib/usage/routing-log.ts 의 accountsOf).
 import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ensure, pathOf } from './paths.ts'
+import { ensure, pathOf } from '../paths.ts'
 
 export type AccountSwitch = { at: string; dispatch: string; from: string | null; worktree: string; account: string }
 const FILE = 'account-switches.jsonl'

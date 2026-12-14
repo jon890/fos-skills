@@ -8,8 +8,8 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { machineDir } from './machine.ts'
-import { orcaBin } from './orca.ts'
+import { machineDir } from '../machine/machine.ts'
+import { orcaBin } from '../orca.ts'
 
 export type RunInfo = { id: string; updated_at?: unknown }
 type Row = Record<string, unknown>

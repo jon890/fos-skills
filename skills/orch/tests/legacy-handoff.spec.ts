@@ -1,11 +1,11 @@
-// lib/legacy-handoff.ts 를 임시 orch 폴더(ORCH_DIR)로 돌려 본다. 휴지통도 임시 폴더다.
+// lib/cleanup/legacy-handoff.ts 를 임시 orch 폴더(ORCH_DIR)로 돌려 본다. 휴지통도 임시 폴더다.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import type { RetentionCandidate } from '../scripts/lib/folder-retention.ts'
-import { legacyHandoffRefusal, legacyHandoffRefusals, migrateLegacyHandoff, movesFile, pruneMoves, readMoves, REAPPEARED } from '../scripts/lib/legacy-handoff.ts'
+import type { RetentionCandidate } from '../scripts/lib/cleanup/folder-retention.ts'
+import { legacyHandoffRefusal, legacyHandoffRefusals, migrateLegacyHandoff, movesFile, pruneMoves, readMoves, REAPPEARED } from '../scripts/lib/cleanup/legacy-handoff.ts'
 
 let root: string
 let orch: string

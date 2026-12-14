@@ -18,9 +18,9 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { withFileLock } from '../../../../modules/file-lock.ts'
-import { isObject } from '../core/json.ts'
-import { pathOf } from './paths.ts'
+import { withFileLock } from '../../../../../modules/file-lock.ts'
+import { isObject } from '../../core/json.ts'
+import { pathOf } from '../paths.ts'
 
 export const NIGHT_TIME_ZONE = 'Asia/Seoul'
 export const NIGHT_BOUNDARY_HOUR = 6

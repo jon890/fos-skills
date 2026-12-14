@@ -1,8 +1,8 @@
 // decision-pending 기본 핸들러. 저장소 핸들러가 없을 때 Run 에 결정을 묻도록 요청한다.
-// 실패하면 lib/decisions.ts 의 재시도 규칙이 다시 보낸다.
+// 실패하면 lib/coordinator/decisions.ts 의 재시도 규칙이 다시 보낸다.
 import { readFileSync } from 'node:fs'
-import { questionLocations } from '../lib/questions.ts'
-import { notifyRun, setNoticeOwner } from '../lib/run-notice.ts'
+import { questionLocations } from '../lib/coordinator/questions.ts'
+import { notifyRun, setNoticeOwner } from '../lib/coordinator/run-notice.ts'
 
 const input = JSON.parse(readFileSync(0, 'utf8'))
 if (input.event !== 'decision-pending' || typeof input.run !== 'string' || !input.run) throw new Error('결정 알림의 Run 이 없다')

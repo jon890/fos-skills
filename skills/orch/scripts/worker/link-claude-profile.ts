@@ -12,7 +12,7 @@
 // 자동 모드 분류기의 허용 기준(`autoMode.allow`)은 워크트리의 `.claude/settings.local.json` 에서 먹지 않고 프로필의 사용자 settings.json 에서 먹는다(2026-10-31 실측).
 // push, PR, 리뷰 회신과 resolve 를 worker 에게 맡기는 저장소는 저장소를 한정한 허용 기준을 프로필 사용자 설정에 둔다. 이 스크립트는 그 값을 만들지 않는다.
 //
-// 무엇을 옮기고 무엇을 두는지, 백업 이름은 lib/claude-profile.ts 머리 주석이 소유한다.
+// 무엇을 옮기고 무엇을 두는지, 백업 이름은 lib/accounts/claude-profile.ts 머리 주석이 소유한다.
 // ORCA_CLAUDE_PROFILES 로 프로필 폴더를 바꾼다.
 //
 // 짧은 출력(진입점의 orch worker link-profile, lib/output.ts): 항목마다 LINK, COPY(dry-run 은 WOULD-LINK, WOULD-COPY) <이름>,
@@ -24,7 +24,7 @@ import { statSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { short } from '../lib/output.ts'
-import { apply, homeOf, pickSource, plan, profilesRoot, selectedProfile, stamp } from '../lib/claude-profile.ts'
+import { apply, homeOf, pickSource, plan, profilesRoot, selectedProfile, stamp } from '../lib/accounts/claude-profile.ts'
 
 const USAGE = '사용법: link-claude-profile.ts [TARGET] [--from ID] [--include-state] [--apply]'
 

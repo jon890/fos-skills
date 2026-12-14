@@ -1,14 +1,14 @@
 // orch 가 보드 저장소에 넘기는 보드 동작(BoardOp)을 만든다. 예전에는 core 의 함수가 board.ts 명령 인자를 만들었다.
 // core 는 core 밖을 import 하지 못해(core-boundary.spec.ts) 동작 타입을 쓰는 조립은 여기 둔다. 판정(어느 단계를 끝낼지 따위)은 core 에 남는다.
 // 설계: docs/features/board-store/design.md 「orch 호출부가 바뀌는 꼴」.
-import { linesRev, prRowsRev } from '../../../../modules/work-board/item.ts'
-import { find, type AutoFlag, type BoardOp } from '../../../../modules/work-board/ops.ts'
-import type { PurePlan } from '../../../../modules/work-board/store.ts'
-import { detailLines, detailText, prNumbers, prSteps, withNote, type BoardDetail, type BoardItem, type BoardStep } from '../core/board.ts'
-import type { WorkerRow } from '../core/board-workers.ts'
-import { advanceSteps, mergedList, prMergeEditLines } from '../core/milestones.ts'
-import type { StageKind, Stages } from '../core/board-pr-stages.ts'
-import type { LinkPlan } from '../core/feature-link.ts'
+import { linesRev, prRowsRev } from '../../../../../modules/work-board/item.ts'
+import { find, type AutoFlag, type BoardOp } from '../../../../../modules/work-board/ops.ts'
+import type { PurePlan } from '../../../../../modules/work-board/store.ts'
+import { detailLines, detailText, prNumbers, prSteps, withNote, type BoardDetail, type BoardItem, type BoardStep } from '../../core/board.ts'
+import type { WorkerRow } from '../../core/board-workers.ts'
+import { advanceSteps, mergedList, prMergeEditLines } from '../../core/milestones.ts'
+import type { StageKind, Stages } from '../../core/board-pr-stages.ts'
+import type { LinkPlan } from '../../core/feature-link.ts'
 
 // 끊김 줄 하나를 끝남으로 접는 동작. 같은 dispatch 로 다시 쓰고(배정 시각을 지킨다) 끝낸다.
 // 줄이 대표 칸이면 끝낼 때 대표 칸을 비우고, 아니면 대표 칸과 브랜치를 원래대로 되돌린다

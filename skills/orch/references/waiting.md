@@ -27,7 +27,7 @@ Claude Code 의 Bash 훅은 worker 가 맡은 PR 이 열려 있으면 `worker_do
 `--no-pr`, `review` 행, 독립된 `머지하지 않는다` 지시로 띄운 dispatch 는 `completion: none` 을 기록해 준비 보고가 없어도 DONE-SUSPECT 에서 뺀다. 「머지는 사람이 한다」 처럼 사람에게 머지를 맡기는 독립 문장이나 허락 줄의 문장도 같은 기록을 남긴다. 허락 줄의 `PR 은 열지 않는다` 나 독립된 `커밋·PR 없음` 줄처럼 PR 을 열지 않는 지시서도 같은 기록을 남겨, 정리가 지시서를 휴지통으로 옮긴 뒤에도 그 값으로 분류한다. 문장 앞 목록 기호와 번호는 허용하며, 배경 속 인용·코드 예시·「머지는 코디네이터가 한다」 는 제외 근거가 아니다. 완료 기준 절에 `준비됨` 보고를 요구하면 행과 지시의 자동 제외보다 그 요구를 우선한다. 정리 뒤에도 영구 이력의 같은 값을 쓴다.
 PR 없는 완료 보고는 허락 줄에 PR 을 열지 않는다는 문장(`PR 은 열지 않는다`, `스펙만으로 PR 을 열지 않는다`, `PR 없음`)이 있거나 다른 저장소에서 작업을 띄운 경우에만 준비 상태 없이 인정하며, worker_done 첫 줄은 `완료:`여야 한다. 완료 기준에 `MERGED`가 없다는 사실만으로 PR 없는 일로 보지 않는다. PR 을 여는 일의 `완료:` 보고에는 `orch worker report --ready` 로 보낸 준비 보고가 필요하다. 이전에 보낸 status 나 question 형식의 준비 보고도 읽는다.
 제외 기록이 없는 옛 리뷰 dispatch 는 지시서나 첫 status 의 `판정:` 줄로 알아보고, 앞서 보낸 결과 status 가 있어야 정상 완료로 본다. 지시서는 띄우기 기록이 지워진 뒤에도 영구 이력으로 찾는다.
-**PR 이 열린 채 온 `worker_done`(준비 근거가 없거나, 준비됨 뒤에도 PR 이 OPEN)은 DONE-SUSPECT 로 알리기 전에 루프가 그 worker 에게 되돌린다.** dispatch 는 이미 completed 로 닫혀 `send` 는 `ENDED`, `resume` 은 `RESUME-FAIL` 이 되므로, 루프가 `lib/continue-worker.ts` 로 지시서와 「PR #N 이 아직 열려 있다. 머지될 때까지 맡는다」 를 후속 지시(`send-to-worker --spec --note`)로 보낸다. Orca 가 끝난 dispatch 에 후속 Task 를 열어 같은 워크트리에서 새 dispatch 로 이어진다. 이어 맡으면 DONE-RETURNED 하나만 알리고 DONE-SUSPECT 는 보내지 않는다. 조건은 아래와 같다.
+**PR 이 열린 채 온 `worker_done`(준비 근거가 없거나, 준비됨 뒤에도 PR 이 OPEN)은 DONE-SUSPECT 로 알리기 전에 루프가 그 worker 에게 되돌린다.** dispatch 는 이미 completed 로 닫혀 `send` 는 `ENDED`, `resume` 은 `RESUME-FAIL` 이 되므로, 루프가 `lib/worker/continue-worker.ts` 로 지시서와 「PR #N 이 아직 열려 있다. 머지될 때까지 맡는다」 를 후속 지시(`send-to-worker --spec --note`)로 보낸다. Orca 가 끝난 dispatch 에 후속 Task 를 열어 같은 워크트리에서 새 dispatch 로 이어진다. 이어 맡으면 DONE-RETURNED 하나만 알리고 DONE-SUSPECT 는 보내지 않는다. 조건은 아래와 같다.
 - 지시서(띄우기 기록, 없으면 영구 이력)의 브랜치에 열린 PR 이 있다. 리뷰 worker, `completion: none` dispatch, `outcome failed` 보고는 대상이 아니다
 - 사람에게 머지를 맡겼으면 worker 에게 되돌리지 않는다. 완료 기준이 요구한 준비 보고가 없으면 DONE-SUSPECT 만 보낸다
 - dispatch 가 살아 있지 않다
@@ -55,19 +55,19 @@ UNANSWERED 는 600초 넘게 남은 기술 질문 id 묶음이다. 같은 묶음
 
 ### 바로 보내는 알림과 모아 보내는 알림
 
-`STEP-READY` 는 그 틱에 바로 보낸다. 받으면 [`replying.md` 「다음 단계 이어 가기」](replying.md#다음-단계-이어-가기)를 따른다. 코디네이터가 무언가 해야 하는 알림만 그 틱에 바로 보낸다. 안내성이거나 다음 틱에 풀리는 알림은 `loop.log` 에 남기고 Run 메시지는 모아 DIGEST 하나로 보낸다. 원본은 `scripts/lib/notice-digest.ts` 이다.
+`STEP-READY` 는 그 틱에 바로 보낸다. 받으면 [`replying.md` 「다음 단계 이어 가기」](replying.md#다음-단계-이어-가기)를 따른다. 코디네이터가 무언가 해야 하는 알림만 그 틱에 바로 보낸다. 안내성이거나 다음 틱에 풀리는 알림은 `loop.log` 에 남기고 Run 메시지는 모아 DIGEST 하나로 보낸다. 원본은 `scripts/lib/coordinator/notice-digest.ts` 이다.
 
 | 방식 | kind |
 |---|---|
 | 바로 | STEP-READY, WAIT-EVENT(사건 대기 줄이 풀렸다. 그 항목의 다음 단계를 본다), WAIT-EVENT-ERROR(사건 확인이 실패했다. 같은 줄의 같은 실패는 한 번만), CI-FAILED, QUEUE-CONFLICT, CONFLICT-*, WORKER-LOST, UNANSWERED, WORKER-STALLED, WORKER-IDLE(idle 은 다음 단계를 이어서 하라는 말을 한 번 보낸 뒤에도 그대로일 때. exited 는 바로. 답하지 않은 질문이 있으면 그 말을 보내지 않는다), DONE-SUSPECT, DONE-RETURNED(머지 전 완료 보고를 worker 에게 되돌렸다는 알림. 코디네이터는 그 worker 를 완료로 보지 않는다), LOOP-DEAD 류, LOOP-UPDATE-FAIL, DECISION-PENDING, HEAVY-SLOT-HELD, FINISH-MISSING, BOARD-UNMATCHED, QUEUE-DROPPED(머지 큐가 뺀 PR 번호와 이유. 같은 PR 의 같은 이유는 한 번만), TEST-TIMES-SLOW(느린 테스트 보드 항목 `test-speed-slow` 를 만들거나 다시 열었다. 항목의 다음 단계를 정한다), NIGHT-LOG(06시 뒤 처리하지 않은 밤사이 기록이 있다. 날짜마다 한 번. `orch night morning` 을 돌리고 [`night-log.md`](night-log.md) 대로 보고한다), EXTERNAL-PR-PUSHED, EXTERNAL-PR-REPLY(`pipeline.watch_authors` 로 감시하는 외부 PR 에 새 head 커밋이나 PR 작성자의 답글이 생겼다. PR 을 읽고 리뷰나 답을 정한다. 머지와 정리 대상은 아니다). 표에 없는 kind 도 바로 보낸다 |
 | 모음 | WATCH-ERROR, LEGACY-NOTICE, STAGE-STALLED, LOOP-RESTARTED, TEST-TIMES-WEEKLY(주 1회 느린 테스트 상위 10개와 마지막 로컬 전체 실행. 사용자에게 보드와 함께 보인다), LOOP-UPDATED, BOARD-AUTO, LAUNCH-WAIT-STARTED, LAUNCH-WAIT-LONG, LIMIT-CHECK, NETWORK-DOWN, NETWORK-UP, APPROVAL-EXPIRED(눌린 뒤 확인 단계 없이 기한이 지나 정리가 닫은 승인 카드. 아직 필요하면 카드를 다시 올린다) |
 
-테스트 시간 알림은 설정 `test_times.workflow` 가 있는 저장소에서만 온다. 지금 기록과 판단은 `orch test-times top`, `orch test-times check` 로 미리 본다. 규칙은 `scripts/lib/test-times.ts` 머리 주석이 소유한다.
+테스트 시간 알림은 설정 `test_times.workflow` 가 있는 저장소에서만 온다. 지금 기록과 판단은 `orch test-times top`, `orch test-times check` 로 미리 본다. 규칙은 `scripts/lib/records/test-times.ts` 머리 주석이 소유한다.
 모은 알림은 `state/notice-digest/<Run>.json` 에 쌓고 `pipeline.digest_sec`(기본 1800초)마다 DIGEST 하나로 보낸다. 모을 것이 없으면 보내지 않는다. 묶음에 LOOP-UPDATED 가 있으면 DIGEST 본문 맨 위 줄이 사람이 칠 `/reload-plugins` 안내다. 같은 이유의 WATCH-ERROR 가 연속 세 번째 틱이면 바로 한 번 보낸다. 부모의 틱 실패(`tick`)도 같고, 본문 앞에 저장소 루트 폴더 이름을 쓰며 원인 줄을 담는다.
 GitHub 연결 장애는 주 Run 에 호스트별로 `NETWORK-DOWN <호스트>` 를 한 번 모은다. 장애가 이어지는 동안 같은 호스트의 연결 오류는 루프 로그에 남긴다. 장애를 겪은 틱 종류에서 그 호스트의 응답을 다시 받으면 `NETWORK-UP <호스트>` 를 한 번 모은다.
 정리(cleanup) 실패 가운데 그동안 Mac 이 잠든 것(벽시계가 단조 시계보다 1분 넘게 더 갔다)은 WATCH-ERROR 대신 loop.log 의 `WATCH-SLEPT` 줄로만 남긴다. 다음 회차가 성공하면 알리지 않고, 다음 회차도 실패하면 WATCH-ERROR 로 알린다. 잠자기가 아닌 시간 초과는 그때 돌던 정리 단계 이름을 이유에 붙인다.
 
-한 Run 에 저장소마다 루프가 등록돼 있으면 같은 알림이 루프 수만큼 오지 않게, 보내기 전에 머신 폴더의 `run-notices/<Run>/<해시>` 를 본다. 다른 저장소의 루프가 10분 안에 같은 Run, kind, 본문을 보냈으면 보내지 않는다(`lib/notice-transport.ts`). 완료 보고 확인은 이 저장소가 띄우지 않은 dispatch 의 PR 조회가 실패하면 건너뛴다. 띄운 저장소의 루프가 맡는다.
+한 Run 에 저장소마다 루프가 등록돼 있으면 같은 알림이 루프 수만큼 오지 않게, 보내기 전에 머신 폴더의 `run-notices/<Run>/<해시>` 를 본다. 다른 저장소의 루프가 10분 안에 같은 Run, kind, 본문을 보냈으면 보내지 않는다(`lib/coordinator/notice-transport.ts`). 완료 보고 확인은 이 저장소가 띄우지 않은 dispatch 의 PR 조회가 실패하면 건너뛴다. 띄운 저장소의 루프가 맡는다.
 
 ## 압축 뒤에 이어서 진행하기
 
@@ -77,7 +77,7 @@ Claude Code 가 대화 문맥을 압축하면 `SessionStart` 훅이 현재 Run �
 
 ## 새 사용자 결정을 놓치지 않기
 
-사용자 결정은 decision-pending 이벤트가 맡는다. 저장소 핸들러가 있으면 그것만 부르고, 없으면 기본 핸들러가 Run 에 질문 절차를 요청한다. 같은 결정은 다시 묻지 않으며 실패 재시도는 `scripts/lib/decisions.ts` 가 소유한다.
+사용자 결정은 decision-pending 이벤트가 맡는다. 저장소 핸들러가 있으면 그것만 부르고, 없으면 기본 핸들러가 Run 에 질문 절차를 요청한다. 같은 결정은 다시 묻지 않으며 실패 재시도는 `scripts/lib/coordinator/decisions.ts` 가 소유한다.
 기본 핸들러도 터미널에 글을 직접 넣지 않는다. 코디네이터는 [답하고 지시 보내기](replying.md)에 따라 사용자에게 묻고 원래 질문에 답한다.
 
 ## 상태 확인과 옛 명령

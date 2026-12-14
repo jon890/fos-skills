@@ -8,10 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { nightDate, readProgress, recordPath, renderRecord } from '../scripts/lib/night-log.ts'
+import { nightDate, readProgress, recordPath, renderRecord } from '../scripts/lib/records/night-log.ts'
 import { nightLogLines } from '../scripts/doctor/orch-doctor.ts'
 import { nightLogTick } from '../scripts/loop/steps/night-log.ts'
-import { addCandidate } from '../scripts/lib/knowledge.ts'
+import { addCandidate } from '../scripts/lib/records/knowledge.ts'
 
 const HOOK = fileURLToPath(new URL('../hooks/night-log-morning.ts', import.meta.url))
 const DAY = 86_400_000

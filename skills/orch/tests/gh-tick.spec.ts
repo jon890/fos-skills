@@ -3,8 +3,8 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { gh, GH_TICK_SKIPPED, ghBin } from '../scripts/lib/gh.ts'
-import { withGhTick } from '../scripts/lib/gh-tick.ts'
+import { gh, GH_TICK_SKIPPED, ghBin } from '../scripts/lib/github/gh.ts'
+import { withGhTick } from '../scripts/lib/github/gh-tick.ts'
 import { failureOf } from '../scripts/lib/github/gh-port.ts'
 import { runProcess, withRun } from '../scripts/lib/proc.ts'
 import type { RunOptions } from '../scripts/lib/proc.ts'

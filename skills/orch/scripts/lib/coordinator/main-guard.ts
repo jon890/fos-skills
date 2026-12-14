@@ -11,23 +11,23 @@
 //   MAIN-CALLER-UNKNOWN 은 실제 호출 Run 을 읽지 못한 경우다. 모두 코드 1 이다.
 // mainDoctorLines(repo): NON-MAIN-RUN, FOREIGN-WORKER 로 남은 소유를 알린다. SKIP-MAIN/WORKERS 는 조회 실패다.
 //   코디네이터가 비었거나 죽은 Run 의 복구 명령을 더한다. SessionStart 는 별도로 worker 와 터미널 명의를 확인해 자동으로 묶을 수 있다.
-//   doctor 의 기존 종료 코드는 바꾸지 않는다. 정확한 기록 필드는 lib/launched.ts 와 docs/data-schema.md 가 소유한다.
+//   doctor 의 기존 종료 코드는 바꾸지 않는다. 정확한 기록 필드는 lib/launch/launched.ts 와 docs/data-schema.md 가 소유한다.
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { envMs } from './env.ts'
-import { mainCheckout } from './git.ts'
-import { ghJson } from './gh.ts'
-import { allLaunches, readLaunch } from './launched.ts'
-import type { Launch, MainGuardStamp } from './launched.ts'
-import { vacantCoordinator } from '../core/main-coordinator.ts'
+import { envMs } from '../env.ts'
+import { mainCheckout } from '../git.ts'
+import { ghJson } from '../github/gh.ts'
+import { allLaunches, readLaunch } from '../launch/launched.ts'
+import type { Launch, MainGuardStamp } from '../launch/launched.ts'
+import { vacantCoordinator } from '../../core/main-coordinator.ts'
 import { findMain, runCoordinators, terminalFacts } from './main-coordinator.ts'
 import { readLoop, registeredRuns } from './loop.ts'
-import { agentPaneTerminal, orca, orcaJson } from './orca.ts'
-import { orchWord } from './commands.ts'
-import { ensure } from './paths.ts'
-import { realPath } from './fs.ts'
-import { shQuote } from './py.ts'
+import { agentPaneTerminal, orca, orcaJson } from '../orca.ts'
+import { orchWord } from '../commands.ts'
+import { ensure } from '../paths.ts'
+import { realPath } from '../fs.ts'
+import { shQuote } from '../py.ts'
 import { notifyRun } from './run-notice.ts'
 import { inheritOverride, loopCaller, newOverrideToken, overrideHash, shareOverride } from './main-guard-context.ts'
 

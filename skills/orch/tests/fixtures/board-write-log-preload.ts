@@ -2,8 +2,8 @@
 // 예전 가짜 board 명령(board.py)이 남기던 호출 기록과 같은 꼴이라 테스트가 쓰기 순서를 그대로 본다. 동작은 opArgs 의 명령 꼴로 적는다
 import { appendFileSync } from 'node:fs'
 import { readBoardOrEmpty } from '../../../../modules/work-board/store.ts'
-import { boardWriteSeam } from '../../scripts/lib/board-file.ts'
-import { opArgs } from '../../scripts/lib/board-ops.ts'
+import { boardWriteSeam } from '../../scripts/lib/board/board-file.ts'
+import { opArgs } from '../../scripts/lib/board/board-ops.ts'
 
 const log = process.env.FAKE_LOG
 if (log) {

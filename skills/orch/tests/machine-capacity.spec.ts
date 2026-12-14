@@ -1,11 +1,11 @@
-// 맥 상태 판단(lib/machine-capacity.ts)을 주입한 표본으로 확인한다. 실제 맥 상태와 ~/.cache/orch 를 건드리지 않는다.
+// 맥 상태 판단(lib/machine/machine-capacity.ts)을 주입한 표본으로 확인한다. 실제 맥 상태와 ~/.cache/orch 를 건드리지 않는다.
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { cpuIdlePct, decide, observe } from '../scripts/lib/machine-capacity.ts'
-import type { State } from '../scripts/lib/machine-capacity.ts'
+import { cpuIdlePct, decide, observe } from '../scripts/lib/machine/machine-capacity.ts'
+import type { State } from '../scripts/lib/machine/machine-capacity.ts'
 
 const T0 = 1_800_000_000_000
 const open = (at = T0): State => ({ open: true, changedAt: at, reason: null, lastSampleAt: at })

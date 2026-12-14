@@ -35,9 +35,9 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
-import { mask as maskText, pieces, stripHeredocs } from '../../hooks/shell-text.ts'
-import { orchDir } from './paths.ts'
-import { matchedEntry, parseVisibility, readPrivateWords, repoVisibility, type Visibility } from './private-words.ts'
+import { mask as maskText, pieces, stripHeredocs } from '../../../hooks/shell-text.ts'
+import { orchDir } from '../paths.ts'
+import { matchedEntry, parseVisibility, readPrivateWords, repoVisibility, type Visibility } from '../private-words.ts'
 
 export const VERIFIED_AGENTS: readonly string[] = ['claude']
 export const SEND_OPTIONS: ReadonlySet<string> = new Set(['--on', '--to', '--from', '--subject', '--body', '--type', '--priority', '--json', '--full'])
@@ -48,7 +48,7 @@ const REMOTE_OPTIONS: ReadonlySet<string> = new Set(['--on', '--environment', '-
 export type Peer = { id: string; names: string[]; addresses: string[]; devices?: string[] }
 // coordinators(터미널 주소로 대조)나 match: "environment"(환경과 장치로 대조) 가운데 하나를 둔다
 export type RepoRule = { repo: string; peer: string; coordinators?: string[]; match?: 'environment' }
-// self 는 이 맥. id 는 상대 맥이 peers[].id 로 적는 안정 환경 id, name 은 사람이 읽는 이름이다. 맡음과 인계(lib/claims.ts)만 쓰고 경계 판정은 쓰지 않는다
+// self 는 이 맥. id 는 상대 맥이 peers[].id 로 적는 안정 환경 id, name 은 사람이 읽는 이름이다. 맡음과 인계(lib/distribution/claims.ts)만 쓰고 경계 판정은 쓰지 않는다
 export type SelfMac = { id: string; name: string }
 export type MachinePolicy = { version: 1; role: 'personal' | 'company'; owner: string; self?: SelfMac; peers: Peer[]; repos: RepoRule[] }
 export type RepoPeer = { id: string; environment: string; coordinator: string }
@@ -324,7 +324,7 @@ export function inboxSender(id: string): string | null {
   }
 }
 
-// 다른 맥에서 온 메일의 보낸 쪽 꼴. lib/handoff-records.ts 의 remoteSender 와 같다
+// 다른 맥에서 온 메일의 보낸 쪽 꼴. lib/distribution/handoff-records.ts 의 remoteSender 와 같다
 const remoteDevice = (from: string): string | null => /^\S+ on (\S.*)$/.exec(from)?.[1].trim() ?? null
 
 function replyGuide(why: string, ctx: Context, policy: MachinePolicy, device: string | null): Verdict {

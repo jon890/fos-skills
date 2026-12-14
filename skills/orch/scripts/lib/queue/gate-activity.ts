@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { makeParent, pathOf } from './paths.ts'
-import { identity } from './process.ts'
+import { makeParent, pathOf } from '../paths.ts'
+import { identity } from '../process.ts'
 
 type GateActivity = { pid: number; identity: string; terminal: string; pr: string }
 

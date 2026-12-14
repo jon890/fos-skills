@@ -3,7 +3,7 @@
 // 핸들러와 설정은 작업 디렉터리(임시 폴더)의 .orch/ 에 둔다.
 
 import assert from 'node:assert/strict'
-import { render as renderFeedback } from '../scripts/lib/feedback.ts'
+import { render as renderFeedback } from '../scripts/lib/records/feedback.ts'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -19,7 +19,7 @@ import { tempDir } from '../../../modules/testkit/temp.ts'
 import { cleanupDoctorTemp } from './fixtures/doctor-temp-cleanup.ts'
 import { scriptServer } from './fixtures/script-server.ts'
 import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
-import { sshCommandFor } from '../scripts/lib/ssh-agent.ts'
+import { sshCommandFor } from '../scripts/lib/launch/ssh-agent.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/doctor/orch-doctor.ts', import.meta.url))
 const FUNCTION_RUNNER = fileURLToPath(new URL('./fixtures/orch-doctor-run.ts', import.meta.url))
@@ -1353,7 +1353,7 @@ describe('session-resume', () => {
   })
 
   test('질문 조회가 시간 초과면 SKIP-QUESTIONS 이고 종료 코드는 0 이다', { timeout: 120_000 }, () => {
-    // 질문 조회는 orca 호출마다 시간 제한이 있다(운영 30초, lib/questions.ts). 테스트는 0.1초로 줄이고 가짜 orca 는 그보다 오래 잔다
+    // 질문 조회는 orca 호출마다 시간 제한이 있다(운영 30초, lib/coordinator/questions.ts). 테스트는 0.1초로 줄이고 가짜 orca 는 그보다 오래 잔다
     const r = doctor(['--skip-version', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_SLEEP: '0.5', FAKE_PS: psFile, ORCH_QUESTIONS_TIMEOUT_SEC: '0.1' } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^SKIP-QUESTIONS .+/m)

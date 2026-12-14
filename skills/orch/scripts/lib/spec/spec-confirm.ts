@@ -1,5 +1,5 @@
 // 기능 스펙의 확인 줄은 지시서 검사와 자동 진행 확인이 같은 규칙으로 읽는다.
-import { LINE_BREAK } from '../core/text.ts'
+import { LINE_BREAK } from '../../core/text.ts'
 import { outsideFences } from './common-rules.ts'
 
 const CONFIRMED = /^확인:\s*(\d{4}-\d{2}-\d{2})\s*$/

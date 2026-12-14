@@ -4,7 +4,7 @@
 //     auto_merge 가 꺼져 있으면 코디네이터가 건 큐(1)만 보이고 3 은 읽지 않는다. 예전에 켰을 때 남은 루프 로그의 이유를 보이지 않으려는 것이다.
 //
 // 읽는 곳. 아래는 모두 <orch 루트>/state 아래다. 형식은 쓰는 쪽(skills/orch/scripts/loop/orch-loop.ts, queue/merge_queue.ts)이 소유한다.
-//     1. queue-turn/<pid>.json: 머지 큐가 도는 동안 적는 차례 기록 { pid, prs, pr, phase, since }(orch 의 lib/queue-turn.ts).
+//     1. queue-turn/<pid>.json: 머지 큐가 도는 동안 적는 차례 기록 { pid, prs, pr, phase, since }(orch 의 lib/queue/queue-turn.ts).
 //        pid 의 명령줄(ps)에 `merge_queue.` 가 있는 파일만 쓴다. 차례 PR 은 지금 차례, prs 의 나머지는 적힌 순서대로 n 번째다.
 //     2. 1 이 없으면 auto-merge.json 의 queue { pid, log, prs, at } 와 그 큐 로그(auto-merge/<시각>.log). 루프가 건 큐만 여기 남는다.
 //        pid 의 명령줄에 `merge-with-finish.` 가 있을 때만 도는 큐로 본다. 로그의 `HH:MM <PR> …` 줄에서 머지했거나 뺀 PR
@@ -31,7 +31,7 @@ import { join } from 'node:path'
 import { loadConfig } from '../config.ts'
 import { real } from '../fs.ts'
 import { pathOf } from '../paths.ts'
-import { parseTurn, TURN_PHASES, type QueueTurn } from '../queue-turn.ts'
+import { parseTurn, TURN_PHASES, type QueueTurn } from '../queue/queue-turn.ts'
 
 export type QueueRow = { place: 'turn' | 'queued' | 'ready' | 'out'; rank: number | null; reason: string | null; at: string | null }
 export type QueueView = { enabled: boolean; running: boolean; prs: Record<string, QueueRow>; error: string | null; activePrs?: number[] }

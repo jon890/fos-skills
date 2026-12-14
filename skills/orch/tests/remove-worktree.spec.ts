@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import { copyRepo, GIT_ISOLATION } from '../../../modules/testkit/git.ts'
-import { recordLaunch } from '../scripts/lib/launched.ts'
+import { recordLaunch } from '../scripts/lib/launch/launched.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/cleanup/remove-worktree.ts', import.meta.url))
 const HOOK = 'node /x/oh-my-claudecode/dist/hooks/session-end/worker.js --omc-session-end-worker {}'

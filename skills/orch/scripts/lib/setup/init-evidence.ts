@@ -1,20 +1,20 @@
 // orch init 의 근거 수집. Git 이 추적하는 파일 몇 종류, origin 기본 브랜치, GitHub 저장소 규칙의 필수 체크를 읽는다.
 // 읽은 명령은 후보 문자열일 뿐이고 실행하지 않는다. 환경 파일과 인증 정보는 읽지 않는다.
-// GitHub 조회는 lib/gh.ts 의 gh() 대신 gh 를 직접 부른다. gh() 의 호출 캐시는 orch 루트 아래 state/ 에 기록을 남겨,
+// GitHub 조회는 lib/github/gh.ts 의 gh() 대신 gh 를 직접 부른다. gh() 의 호출 캐시는 orch 루트 아래 state/ 에 기록을 남겨,
 // 아직 orch 를 쓰지 않은 저장소에서 제안만 봐도 .orch/ 가 생기기 때문이다. 이름 목록 해석은 gh.ts 의 규칙을 그대로 쓴다.
 import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
-import { fingerprint } from '../core/init.ts'
-import type { ChecksLookup, Evidence, Source, Workflow } from '../core/init.ts'
-import { isObject } from '../core/json.ts'
-import { readConfigFile } from './config.ts'
-import { ghBin, parseNames, RULES_JQ, rulesPlanLimited } from './gh.ts'
-import { defaultBase, git, mainCheckout } from './git.ts'
-import { parseRemote, repoIdentity } from './multi-mac-policy.ts'
-import { orchDir, pathOf } from './paths.ts'
-import { run } from './proc.ts'
-import { ruleBodies } from './common-rules.ts'
-import { verifyCandidates, verifyCommandOf } from '../spec/sync-common.ts'
+import { fingerprint } from '../../core/init.ts'
+import type { ChecksLookup, Evidence, Source, Workflow } from '../../core/init.ts'
+import { isObject } from '../../core/json.ts'
+import { readConfigFile } from '../config.ts'
+import { ghBin, parseNames, RULES_JQ, rulesPlanLimited } from '../github/gh.ts'
+import { defaultBase, git, mainCheckout } from '../git.ts'
+import { parseRemote, repoIdentity } from '../distribution/multi-mac-policy.ts'
+import { orchDir, pathOf } from '../paths.ts'
+import { run } from '../proc.ts'
+import { ruleBodies } from '../spec/common-rules.ts'
+import { verifyCandidates, verifyCommandOf } from '../../spec/sync-common.ts'
 
 const GUIDES = ['CONTRIBUTING.md', 'docs/contributing.md', 'docs/CONTRIBUTING.md', '.github/CONTRIBUTING.md']
 const SCRIPT_NAMES = ['test', 'check', 'verify', 'build']

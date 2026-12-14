@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { FINISH_KEYS } from '../scripts/core/finish-options.ts'
 import { CLEANUP_KEYS, QUEUE_LOOP_KEYS } from '../scripts/core/config.ts'
-import { ruleBodies } from '../scripts/lib/common-rules.ts'
+import { ruleBodies } from '../scripts/lib/spec/common-rules.ts'
 
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
 

@@ -27,7 +27,7 @@ function ownTerminal(path: string, opts: Own = {}): void {
     workerState: opts.state ?? 'succeeded',
     agentTerminalHandle: 'term_o',
     resource: { worktreeId: `x::${path}`, terminalHandle: 'term_o', ownershipState: 'user_owned', retainedReason: 'user_takeover' },
-    // failed 는 이유가 알려진 오류(worker 보고)로 둔다. 이유를 모르는 failed 는 끊김처럼 남긴다(lib/worker-state.ts 의 「failed 의 이유」)
+    // failed 는 이유가 알려진 오류(worker 보고)로 둔다. 이유를 모르는 failed 는 끊김처럼 남긴다(lib/worker/worker-state.ts 의 「failed 의 이유」)
     ...(opts.status === 'failed' ? { projection: { stage: { detail: opts.detail ?? 'settled' } } } : {}),
   }
   fx.terminals = [{ handle: 'term_o', worktreePath: path }]
@@ -383,7 +383,7 @@ describe('PR 없이 끝난 워크트리', () => {
     lacks(calls(), 'terminal close')
   })
 
-  // orch worker relaunch 가 옛 dispatch 를 abandon 하고 새 dispatch 를 띄우기 전의 틈이다(lib/relaunch-hold.ts)
+  // orch worker relaunch 가 옛 dispatch 를 abandon 하고 새 dispatch 를 띄우기 전의 틈이다(lib/launch/relaunch-hold.ts)
   function relaunchHold(path: string, at: Date, body?: string): void {
     const dir = join(fx.repo, '.orch/state/relaunch-hold')
     mkdirSync(dir, { recursive: true })

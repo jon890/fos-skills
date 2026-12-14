@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, test } from 'node:test'
-import { claudeProjectDir, claudeResumeArgv, codexResumeArgv, findClaudeSession, findCodexSession, pickPluginDir, shellLine } from '../scripts/lib/resume.ts'
+import { claudeProjectDir, claudeResumeArgv, codexResumeArgv, findClaudeSession, findCodexSession, pickPluginDir, shellLine } from '../scripts/lib/launch/resume.ts'
 
 let root: string, worktree: string
 beforeEach(() => {

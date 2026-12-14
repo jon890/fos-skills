@@ -1,6 +1,6 @@
 // Actions job 로그. 옛 gh 가 --allow-escape-sequences 를 모르면 그 옵션 없이 다시 읽는다(lib/github/gh-port.ts 의 checks.jobLog).
-import { github } from './github/port.ts'
-import type { RunResult } from './proc.ts'
+import { github } from './port.ts'
+import type { RunResult } from '../proc.ts'
 
 export function readJobLog(cwd: string, host: string, slug: string, job: number | string): RunResult {
   const got = github().checks.jobLog({ host, slug }, job, { cwd })

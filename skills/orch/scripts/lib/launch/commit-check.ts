@@ -22,7 +22,7 @@
 //     git 작업 트리가 아니다(quiet). 주 checkout 이다(사용자가 직접 하는 커밋을 바꾸지 않는다).
 //     검사기 번들이나 훅 본체가 없다. 워크트리 설정에 사용자가 둔 다른 core.hooksPath 가 있다(덮지 않는다).
 //     값이 `<…>/worktrees/<id>/orch-hooks` 꼴이면 이 함수가 둔 값으로 보고 지금 경로로 바꾼다. 저장소를 옮기면 박아 둔 절대경로가 낡는다.
-//     공유 설정 때문에 워크트리 단위 설정을 켤 수 없다(lib/worktree-config.ts 의 enableWorktreeConfig).
+//     공유 설정 때문에 워크트리 단위 설정을 켤 수 없다(lib/launch/worktree-config.ts 의 enableWorktreeConfig).
 // 실패(failed): 폴더나 설정을 쓰지 못했다. 설정 파일 잠금이 겹치면 setGitConfig 가 다시 한 뒤의 실패다.
 //
 // 훅 이름(HOOK_NAMES): 커밋, 머지, 리베이스, 체크아웃, push 때 불리는 클라이언트 훅이다. 훅 본체가 저장소의 원래 훅을 이어 부르므로,
@@ -36,8 +36,8 @@
 
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { isFile, real } from './fs.ts'
-import { git } from './git.ts'
+import { isFile, real } from '../fs.ts'
+import { git } from '../git.ts'
 import { enableWorktreeConfig, setGitConfig } from './worktree-config.ts'
 
 export const HOOK_NAMES = [
@@ -63,12 +63,12 @@ export type CommitCheckResult =
   | { status: 'failed'; reason: string }
 
 const HOOKS_DIR = 'orch-hooks'
-const BUNDLE = join(import.meta.dirname, '..', '..', '..', '..')
+const BUNDLE = join(import.meta.dirname, '..', '..', '..', '..', '..')
 const CHECKER = join(BUNDLE, 'export-only-skills', 'korean-check')
 const DISPATCH = join(BUNDLE, 'skills', 'orch', 'githooks', 'dispatch.mjs')
 const PLAN_SCRIPTS = join(BUNDLE, 'skills', 'plan', 'scripts')
 const PLAN_FILES = ['plan_folders.ts', 'io.ts', 'overlay_paths.ts', 'overlay_values.ts', 'cli.ts', 'pylike.ts', 'kit/py.ts']
-const PRIVATE_WORDS = join(import.meta.dirname, 'private-words.ts')
+const PRIVATE_WORDS = join(import.meta.dirname, '..', 'private-words.ts')
 
 // 이 함수가 둔 값의 꼴인가. 연결된 워크트리의 git 관리 폴더(<공통 git 폴더>/worktrees/<id>) 아래의 훅 폴더다
 function isOurs(value: string): boolean {

@@ -1,4 +1,4 @@
-// config.json 의 docker 절을 읽는다. Docker 를 부르는 쪽(lib/docker.ts)이 쓴다. 규칙의 꼴은 키 정의 표(config-keys.ts 의 DOCKER)가 소유하고 검사표도 그 표를 쓴다.
+// config.json 의 docker 절을 읽는다. Docker 를 부르는 쪽(lib/cleanup/docker.ts)이 쓴다. 규칙의 꼴은 키 정의 표(config-keys.ts 의 DOCKER)가 소유하고 검사표도 그 표를 쓴다.
 
 import { DEFAULT_KEEP } from './config-keys.ts'
 import type { ContainerRule, ImageRule } from './config-keys.ts'

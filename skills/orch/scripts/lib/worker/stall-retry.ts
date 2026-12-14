@@ -6,11 +6,11 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isObject } from '../core/json.ts'
-import { NAMES, orchDir } from './paths.ts'
+import { isObject } from '../../core/json.ts'
+import { NAMES, orchDir } from '../paths.ts'
 
 // 기본값은 키 정의 표(core/config-keys.ts)가 갖는다
-export { DEFAULT_STALL_ERROR_RETRIES } from '../core/config-keys.ts'
+export { DEFAULT_STALL_ERROR_RETRIES } from '../../core/config-keys.ts'
 export const RETRY_BODY = '계속 진행해'
 
 type Tries = Record<string, { since: string; tries: number }>

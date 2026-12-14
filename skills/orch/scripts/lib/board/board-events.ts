@@ -11,38 +11,38 @@
 //           단계가 열렸다. PR 있는 일의 단계는 머지가 끝내므로 머지 전 보고는 세지 않는다(스펙 DECISION16)
 //   deploy  배포를 확인한 배포 뒤 할 일의 보드 단계가 열렸거나, 열린 `[deploy]` 단계(꼬리표 `deploy` 포함)의 PR 머지 커밋이 배포 성공이다.
 //           배포 실행 시각 자료가 없어 정렬 시각은 머지 시각(할 일은 목록에 넣은 시각)으로 대신한다
-//   merge   다른 세션 PR 연결 기록(lib/board-follow-state.ts)의 pending(다음 틱을 기다림)과 held(알리고 붙이지 않음) PR 도 머지 사건이다.
+//   merge   다른 세션 PR 연결 기록(lib/board/board-follow-state.ts)의 pending(다음 틱을 기다림)과 held(알리고 붙이지 않음) PR 도 머지 사건이다.
 //           skipped, ignored, linked 는 보이지 않는다. 고칠 명령은 held 면 무시나 첫 미완료 기능 단계 끝내기, pending 이면 `orch board follow` 다
 // 되돌린 PR(auto-undone)은 머지 사건에서 뺀다. 배포 뒤 확인(checks 칸)이 붙은 열린 단계는 루프가 끝내므로 배포 사건(배포 단계, 배포 뒤 할 일 미러 줄)에서 뺀다.
 //
 // 시간 예산: deadline(Date.now() 기준 시각)을 주면 외부 조회 앞마다 넘었는지 보고 EventsTimeout 을 던진다.
 import { existsSync, readFileSync } from 'node:fs'
-import { stepSource } from '../../../../modules/work-board/item.ts'
-import { hiddenStageLine, prRowsOf } from '../../../../modules/work-board/pr-rows.ts'
-import { parseStep } from '../../../../extensions/work-board/hooks/register.js'
-import { parseEventTag, stageTag } from '../../../../extensions/work-board/hooks/event-tags.js'
-import { prNumbers, prSteps, isWorkerReportStep, type BoardItem, type BoardStep } from '../core/board.ts'
-import { boardWorkerRows } from '../core/board-workers.ts'
-import { deployedValue, boardItemId, followupStepPr, parseFollowups, type Followup } from '../core/followups.ts'
-import { stepChecksOf } from '../core/step-check.ts'
-import { eventKinds, eventNumbers, prStages } from '../core/milestones.ts'
-import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
-import { context, doneSteps, payload } from '../core/completion.ts'
-import type { Json } from '../core/lost-workers.ts'
+import { stepSource } from '../../../../../modules/work-board/item.ts'
+import { hiddenStageLine, prRowsOf } from '../../../../../modules/work-board/pr-rows.ts'
+import { parseStep } from '../../../../../extensions/work-board/hooks/register.js'
+import { parseEventTag, stageTag } from '../../../../../extensions/work-board/hooks/event-tags.js'
+import { prNumbers, prSteps, isWorkerReportStep, type BoardItem, type BoardStep } from '../../core/board.ts'
+import { boardWorkerRows } from '../../core/board-workers.ts'
+import { deployedValue, boardItemId, followupStepPr, parseFollowups, type Followup } from '../../core/followups.ts'
+import { stepChecksOf } from '../../core/step-check.ts'
+import { eventKinds, eventNumbers, prStages } from '../../core/milestones.ts'
+import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-marks.js'
+import { context, doneSteps, payload } from '../../core/completion.ts'
+import type { Json } from '../../core/lost-workers.ts'
 import { boardOwnership, readBoard } from './board.ts'
 import { boardPath } from './board-file.ts'
-import { boardRepo } from './main-guard.ts'
-import { pathOf } from './paths.ts'
-import { pidFileAlive } from './process.ts'
-import { deliveryRequestItems } from './requests.ts'
+import { boardRepo } from '../coordinator/main-guard.ts'
+import { pathOf } from '../paths.ts'
+import { pidFileAlive } from '../process.ts'
+import { deliveryRequestItems } from '../coordinator/requests.ts'
 import { join } from 'node:path'
 import { boardSettings } from './milestones.ts'
-import { deployedNow, followupsFile } from './followups.ts'
-import { ghJson } from './gh.ts'
-import { mainCheckout } from './git.ts'
-import type { RunRow } from '../core/deploy.ts'
+import { deployedNow, followupsFile } from '../advance/followups.ts'
+import { ghJson } from '../github/gh.ts'
+import { mainCheckout } from '../git.ts'
+import type { RunRow } from '../../core/deploy.ts'
 import { peekFollowState, type FollowState } from './board-follow-state.ts'
-import { firstOpenFeatureStep } from '../core/feature-link.ts'
+import { firstOpenFeatureStep } from '../../core/feature-link.ts'
 
 export type BoardEvent = { item: string; kind: 'merge' | 'report' | 'deploy'; pr?: string; dispatch?: string; at: string; text: string; fix: string }
 export type Merged = { mergedAt: string; mergeCommit: string }

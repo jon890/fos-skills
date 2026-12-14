@@ -27,8 +27,8 @@
 
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { makeParent, pathOf } from './paths.ts'
-import { run } from './proc.ts'
+import { makeParent, pathOf } from '../paths.ts'
+import { run } from '../proc.ts'
 
 // 단계 이름. 루프 로그의 AUTO-MERGE-HELD 줄에 그대로 나온다
 export const TURN_PHASES = {

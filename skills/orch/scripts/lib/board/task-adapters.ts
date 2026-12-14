@@ -1,9 +1,9 @@
 // 설정 파일과 업무 도구 호출. DOORAY_BIN 과 timeoutMs 는 가짜 CLI 를 쓰는 테스트에서도 사용한다.
 // 실제 사내 CLI 의 응답 맨 위 id 와 한글 프로젝트 코드 조회는 코디네이터 환경에서 별도로 확인한다.
-import { taskAdapterOf, templateUrl, doorayParts } from '../core/task-adapters.ts'
-import type { TaskAdapter } from '../core/task-adapters.ts'
-import { loadConfig } from './config.ts'
-import { runAsync } from './proc.ts'
+import { taskAdapterOf, templateUrl, doorayParts } from '../../core/task-adapters.ts'
+import type { TaskAdapter } from '../../core/task-adapters.ts'
+import { loadConfig } from '../config.ts'
+import { runAsync } from '../proc.ts'
 export function taskAdapter(repo: string): TaskAdapter | null { return taskAdapterOf(loadConfig(repo)) }
 export async function resolveTaskUrl(adapter: TaskAdapter, ref: string, opts?: { dooray?: string; timeoutMs?: number }): Promise<string> {
   if (adapter.kind === 'url-template') return templateUrl(adapter, ref)

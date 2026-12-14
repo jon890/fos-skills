@@ -2,11 +2,11 @@
 
 orch 명령은 정한 시점에 저장소의 `<orch 루트>/hooks/<이벤트>.ts` 를 부른다. orch 루트는 기본 `.orch/` 이고 `ORCH_DIR` 로 옮긴다.
 저장소 고유의 검사와 알림을 코어 명령을 고치지 않고 더하는 자리다.
-핸들러 찾기, 잠금, 시간 제한, 실행 기록, 종료 코드 해석은 `scripts/lib/events.ts` 머리 주석이 소유한다.
+핸들러 찾기, 잠금, 시간 제한, 실행 기록, 종료 코드 해석은 `scripts/lib/coordinator/events.ts` 머리 주석이 소유한다.
 
 ## 이벤트 고르기
 
-이벤트 이름, 내는 명령, 거부할 수 있는지는 아래 표와 이 절의 설명이 소유한다. 이름 목록의 원본은 `scripts/lib/events.ts` 의 `EVENTS` 다.
+이벤트 이름, 내는 명령, 거부할 수 있는지는 아래 표와 이 절의 설명이 소유한다. 이름 목록의 원본은 `scripts/lib/coordinator/events.ts` 의 `EVENTS` 다.
 
 - **동작을 막아야 하면 거부할 수 있는 이벤트를 고른다.** `before-` 로 시작하는 이벤트와 `verify-merged`, `worker-stalled` 다. 핸들러가 종료 코드 10 으로 끝나면 명령이 그 동작을 하지 않는다. `worker-stalled` 의 10 은 넘김이다. 코어가 코디네이터에게 `WORKER-STALLED` 를 알린다.
 - **알리거나 기록만 하면 나머지 이벤트를 고른다.** 핸들러가 실패해도 코어 동작은 이어 간다.
@@ -24,8 +24,8 @@ orch 명령은 정한 시점에 저장소의 `<orch 루트>/hooks/<이벤트>.ts
 | `orch-loop.ts`(상주 루프) | `worker-question`, `decision-pending`, `worker-done`, `worker-lost`, `worker-stalled`, `tick`, `ci-passed`, `ci-failed`, `pr-conflict` |
 | 아직 없다. 핸들러를 두어도 불리지 않는다 | `ci-missing` |
 
-핸들러는 stdin 으로 JSON 객체 하나를 받는다. 공통 필드와 이벤트별 필드는 `scripts/lib/events.ts` 머리 주석의 「공통 필드」 와 「이벤트별 필드」 가 소유한다.
-환경 변수와 작업 디렉터리는 `scripts/lib/events.ts` 머리 주석의 「핸들러」 와 「환경」 이 소유한다.
+핸들러는 stdin 으로 JSON 객체 하나를 받는다. 공통 필드와 이벤트별 필드는 `scripts/lib/coordinator/events.ts` 머리 주석의 「공통 필드」 와 「이벤트별 필드」 가 소유한다.
+환경 변수와 작업 디렉터리는 `scripts/lib/coordinator/events.ts` 머리 주석의 「핸들러」 와 「환경」 이 소유한다.
 
 ## 핸들러 예시
 
@@ -54,7 +54,7 @@ do {
   workers.push(...(result.workers ?? []))
   cursor = result.page?.nextCursor ?? ''
 } while (cursor)
-// 끊기거나(abandoned, failed, stopped) 터미널을 반납한(released) worker 는 살아 있지 않다. 판정은 lib/worker-state.ts 의 isLive 와 같다
+// 끊기거나(abandoned, failed, stopped) 터미널을 반납한(released) worker 는 살아 있지 않다. 판정은 lib/worker/worker-state.ts 의 isLive 와 같다
 const isLive = (w: Worker) =>
   ['working', 'ready'].includes(w.workerState ?? '') ||
   (['pending', 'dispatched', 'running'].includes(w.dispatchStatus ?? '') &&

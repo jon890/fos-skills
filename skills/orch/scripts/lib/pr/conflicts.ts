@@ -14,8 +14,8 @@
 //   notify-conflicts 와 루프가 같은 파일을 쓰므로, 머지 큐 뒤의 notify-conflicts 와 틱이 차례로 실행될 때 같은 충돌을 두 번 보내지 않는다.
 //   둘이 겹쳐 돌면 둘 다 기록을 읽은 뒤 보내므로 두 번 보낼 수 있다. 기록 파일에는 잠금이 없다.
 //
-// PR 하나의 처리: 부르는 쪽이 기록을 보고, 브랜치의 워크트리와 worker 행을 찾은 뒤(lib/workers.ts) 두 함수를 이 순서로 부른다.
-//   resolveConflict   먼저 계약 머리 자동 합치기(lib/contract-merge.ts)를 본다. config.json 의 contracts 절이 있고, 같은 저장소 PR 이고,
+// PR 하나의 처리: 부르는 쪽이 기록을 보고, 브랜치의 워크트리와 worker 행을 찾은 뒤(lib/worker/workers.ts) 두 함수를 이 순서로 부른다.
+//   resolveConflict   먼저 계약 머리 자동 합치기(lib/pr/contract-merge.ts)를 본다. config.json 의 contracts 절이 있고, 같은 저장소 PR 이고,
 //                     충돌 파일이 모두 contracts.paths 에 맞으면 합쳐 push 하고 `CONTRACT-MERGED <PR> <새 HEAD 앞 8자리>` 를 낸 뒤 skip 이다.
 //                     새 HEAD 를 다음 실행이 다시 본다. 합치지 못하면 `CONTRACT-MERGE-FAIL <PR> <이유>` 를 내고 아래처럼 worker 에게 보낸다.
 //                     dryRun 이면 `CONTRACT-MERGE <PR> 합칠 것` 만 내고 skip 이다.
@@ -33,22 +33,22 @@
 //   원래 지시서가 새 형식이면 프론트매터 worker 의 세 칸을 바꾸고, 옛 형식이거나 없으면 본문에 `worker 선택:` 줄을 쓴다(행은 알 때만).
 //   셋 중 하나라도 채우지 못하면 지시서를 쓰지 않고 orphan 으로 기록해 CONFLICT-ORPHAN 을 한 번만 알린다.
 
-import { notifiedKey } from '../core/conflicts.ts'
+import { notifiedKey } from '../../core/conflicts.ts'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { INTERIM } from './board.ts'
-import { fire } from './events.ts'
-import type { FireContext } from './events.ts'
-import { loadConfig } from './config.ts'
+import { INTERIM } from '../board/board.ts'
+import { fire } from '../coordinator/events.ts'
+import type { FireContext } from '../coordinator/events.ts'
+import { loadConfig } from '../config.ts'
 import { contractSettings, mergeContracts, onlyContracts } from './contract-merge.ts'
-import { conflicts, git } from './git.ts'
-import { ghJson } from './gh.ts'
-import { makeParent, pathOf } from './paths.ts'
-import { LIVE_DISPATCH } from './workers.ts'
-import { readLaunch, type Launch } from './launched.ts'
-import { selectionsOf } from './spec.ts'
-import { allows, readSpecFrontmatter, specDiagnostics, writeSpecFrontmatter, type SpecFrontmatter } from './spec-frontmatter.ts'
-import { sendToWorker } from '../worker/send-to-worker.ts'
+import { conflicts, git } from '../git.ts'
+import { ghJson } from '../github/gh.ts'
+import { makeParent, pathOf } from '../paths.ts'
+import { LIVE_DISPATCH } from '../worker/workers.ts'
+import { readLaunch, type Launch } from '../launch/launched.ts'
+import { selectionsOf } from '../spec/spec.ts'
+import { allows, readSpecFrontmatter, specDiagnostics, writeSpecFrontmatter, type SpecFrontmatter } from '../spec/spec-frontmatter.ts'
+import { sendToWorker } from '../../worker/send-to-worker.ts'
 
 export type OpenPr = {
   number: number
@@ -87,8 +87,8 @@ export function fetchPrHead(repo: string, pr: Pick<OpenPr, 'number' | 'headRefNa
   return { ok: false, error: `#${pr.number} 의 HEAD ${pr.headRefOid} 를 받지 못했다(origin ${ref})${why}` }
 }
 
-// base 와 충돌하는 열린 PR 과 충돌 파일. 작성자로 고르지 않는다. 내 PR 판정은 부르는 쪽이 lib/gh.ts 로 한다.
-// clean 은 충돌하지 않은 열린 PR 이다. HEAD 를 이미 받아 두었으므로 상주 루프의 최신화(lib/refresh.ts)가 다시 받지 않고 쓴다.
+// base 와 충돌하는 열린 PR 과 충돌 파일. 작성자로 고르지 않는다. 내 PR 판정은 부르는 쪽이 lib/github/gh.ts 로 한다.
+// clean 은 충돌하지 않은 열린 PR 이다. HEAD 를 이미 받아 두었으므로 상주 루프의 최신화(lib/queue/refresh.ts)가 다시 받지 않고 쓴다.
 export type Found = { ok: true; baseSha: string; found: { pr: OpenPr; files: string[] }[]; clean: OpenPr[] }
 
 export function findConflicts(repo: string, base: string): Found | Failure {
@@ -389,4 +389,4 @@ export async function concludeConflict(
   }
 }
 
-export { notifiedKey } from '../core/conflicts.ts'
+export { notifiedKey } from '../../core/conflicts.ts'

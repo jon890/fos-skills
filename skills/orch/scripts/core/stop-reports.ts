@@ -1,4 +1,4 @@
-// Orca 가 worker 대신 보내는 멈춤 보고(stop report)를 가린다. 사용처: wait-important.ts, triage-messages.ts, lib/questions.ts.
+// Orca 가 worker 대신 보내는 멈춤 보고(stop report)를 가린다. 사용처: wait-important.ts, triage-messages.ts, lib/coordinator/questions.ts.
 //
 // worker 가 worker_done 없이 턴을 끝내면 Orca 가 그 worker 이름으로 escalation 을 Run 에 보낸다(Orca 1.4.246 실측).
 //     id         msg_stop_<해시> 또는 msg_rest_<해시>

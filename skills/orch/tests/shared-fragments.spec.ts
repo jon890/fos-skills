@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { git, gitEnv } from '../../../modules/testkit/git.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { inspectFragments, updatedText } from '../scripts/lib/shared-fragments.ts'
+import { inspectFragments, updatedText } from '../scripts/lib/setup/shared-fragments.ts'
 
 const entry = fileURLToPath(new URL('../bin/orch.ts', import.meta.url))
 const scripts = fileURLToPath(new URL('../scripts', import.meta.url))

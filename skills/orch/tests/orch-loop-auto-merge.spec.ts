@@ -15,9 +15,9 @@ import { delimiter, dirname, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr-files.ts'
-import { claimBody } from '../scripts/lib/claims.ts'
-import { writeRecord } from '../scripts/lib/handoff-records.ts'
+import { GITHUB_PR_FILES_MAX } from '../scripts/lib/pr/pr-files.ts'
+import { claimBody } from '../scripts/lib/distribution/claims.ts'
+import { writeRecord } from '../scripts/lib/distribution/handoff-records.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import type { FakeBin, FakeRule } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
@@ -675,7 +675,7 @@ describe('다시 걸지 않음', () => {
   })
 })
 
-// 큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝난 경우다(lib/pr-claim.ts 의 QUEUE-DUP, QUEUE-CLAIM-FAIL)
+// 큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝난 경우다(lib/queue/pr-claim.ts 의 QUEUE-DUP, QUEUE-CLAIM-FAIL)
 describe('걸지 못하고 끝난 큐', () => {
   // PR 558 리뷰: 일시 실패로 걸지 못했는데 tried 가 남아, 잠금이 풀린 뒤에도 `이미 건 HEAD` 로 멈췄다
   test('실행권을 확인하지 못해 끝난 큐(QUEUE-CLAIM-FAIL)의 PR 은 tried 를 지워 같은 HEAD 로 다시 건다', async () => {

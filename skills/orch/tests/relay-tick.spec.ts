@@ -1,4 +1,4 @@
-// 상주 루프의 질문 전달 틱(lib/distribute.ts 의 relaySyncTick)이 받음 없는 질문과 답을 다시 보내고, 그 뒤 한 번 알리며,
+// 상주 루프의 질문 전달 틱(lib/distribution/distribute.ts 의 relaySyncTick)이 받음 없는 질문과 답을 다시 보내고, 그 뒤 한 번 알리며,
 // 주소 변경과 GitHub 에 닿지 않는 틱에도 질문 전달을 이어 가는지 본다. 시계는 틱의 지금 시각 인자로 바꾼다.
 // 스펙: docs/features/instance-distribution/spec.md 의 REQ20(다시 보내기), REQ23(무응답 표시), REQ24(루프에서 도는 자리).
 import assert from 'node:assert/strict'

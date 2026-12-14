@@ -5,10 +5,10 @@
 //   - 결과: valid(표의 줄), absent(정상으로 읽었는데 표가 없다), invalid(표가 깨졌다), unreadable(머지 커밋이나 문서를 읽지 못했다)
 // 표를 적용한 설계 커밋보다 옛 커밋인지는 designNewer 가 기준 브랜치의 머지 순서로 본다
 
-import { cellsOf, sections } from '../../../../modules/kit/markdown-tables.ts'
-import { parseDesignPrRows, type DesignPrRow } from '../../../../modules/kit/design-pr-rows.ts'
-import { ghJson } from './gh.ts'
-import { git } from './git.ts'
+import { cellsOf, sections } from '../../../../../modules/kit/markdown-tables.ts'
+import { parseDesignPrRows, type DesignPrRow } from '../../../../../modules/kit/design-pr-rows.ts'
+import { ghJson } from '../github/gh.ts'
+import { git } from '../git.ts'
 
 export type DesignTable =
   | { kind: 'valid'; commit: string; rows: DesignPrRow[] }

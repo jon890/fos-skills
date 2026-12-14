@@ -14,11 +14,11 @@
 //
 // 조회 결과의 PR 은 `gh pr list --json` 과 같은 꼴(author 는 { login })이다. 판정은 부르는 쪽이 한다.
 
-import { isObject } from '../core/json.ts'
+import { isObject } from '../../core/json.ts'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { apiTarget, gh, ghJson } from './gh.ts'
-import { ensure, pathOf } from './paths.ts'
+import { apiTarget, gh, ghJson } from '../github/gh.ts'
+import { ensure, pathOf } from '../paths.ts'
 
 export type Pr = Record<string, unknown> & { number: number; state: string }
 export type Listed = { ok: boolean; prs: Pr[] }

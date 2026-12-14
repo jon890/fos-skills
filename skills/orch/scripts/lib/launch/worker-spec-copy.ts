@@ -3,8 +3,8 @@
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
-import { orchDir } from './paths.ts'
-import { readSpecFrontmatter, updateSpecFrontmatter } from './spec-frontmatter.ts'
+import { orchDir } from '../paths.ts'
+import { readSpecFrontmatter, updateSpecFrontmatter } from '../spec/spec-frontmatter.ts'
 
 const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.json', '.yaml', '.yml', '.ts', '.tsx', '.js', '.py', '.sh'])
 // `/` 가 든 상대 경로로 적은 공통 지시서. 절대경로 안의 조각은 앞 글자가 `/` 라 잡지 않는다

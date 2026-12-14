@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { exists, fx, git, gone, runSweep } from './fixtures/cleanup-sweep.ts'
 import { sweepLine } from '../scripts/cleanup/cleanup-sweep.ts'
-import { VERIFY_TTL_MS, verifyPath, writeVerifyRecord } from '../scripts/lib/verify-records.ts'
+import { VERIFY_TTL_MS, verifyPath, writeVerifyRecord } from '../scripts/lib/cleanup/verify-records.ts'
 
 const HOUR = 60 * 60 * 1000
 

@@ -102,7 +102,7 @@
 //   셋이 겹치면 드물게 둘이 함께 돈다. A 가 회수하려고 B 가 새로 만든 잠금을 떼어 낸 사이 C 가 wx 로 만들고,
 //   B 가 그보다 먼저 다시 읽기를 지나 핸들러를 띄웠으면 B 와 C 가 함께 돈다. 다시 읽기는 B 가 아직 띄우기 전인 경우만 막는다.
 //   같은 죽은 잠금을 세 실행이 몇 밀리초 안에 함께 회수해야 생기는 경합이라 그대로 둔다.
-//   같은 잠금을 acquireLock, ownsLock, releaseLock 으로 내보낸다. reserve-migration.ts 가 lib/reservations.ts 의 예약 잠금(lockFile)에 이것을 쓴다.
+//   같은 잠금을 acquireLock, ownsLock, releaseLock 으로 내보낸다. reserve-migration.ts 가 lib/pr/reservations.ts 의 예약 잠금(lockFile)에 이것을 쓴다.
 //
 // 기록: <orch 루트>/state/hooks.jsonl 에 결과마다 한 줄(time, event, handler, exit, result, duration_ms, reason).
 //   none 은 적지 않는다. 더하기 전에 1MB 를 넘으면 hooks.jsonl.1 로 옮긴다.
@@ -132,18 +132,18 @@ import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { loadConfig } from './config.ts'
-import { RETIRED_DRAFT_CI_EVENTS } from '../core/config.ts'
-import { positiveNumber } from '../core/config-keys.ts'
-import { configError, readKeys } from '../core/config-zone.ts'
-import { inside, isFile, real } from './fs.ts'
-import { mainCheckout } from './git.ts'
-import { ghBin } from './gh.ts'
-import { orcaBin } from './orca.ts'
-import { ensureIgnored, NAMES, orchDir, pathOf } from './paths.ts'
-import { killGraceMs } from './env.ts'
-import { groupAlive, killGroup, signalCode, stoppedReason, stopping, trackChild } from './proc.ts'
-import { alive } from './process.ts'
+import { loadConfig } from '../config.ts'
+import { RETIRED_DRAFT_CI_EVENTS } from '../../core/config.ts'
+import { positiveNumber } from '../../core/config-keys.ts'
+import { configError, readKeys } from '../../core/config-zone.ts'
+import { inside, isFile, real } from '../fs.ts'
+import { mainCheckout } from '../git.ts'
+import { ghBin } from '../github/gh.ts'
+import { orcaBin } from '../orca.ts'
+import { ensureIgnored, NAMES, orchDir, pathOf } from '../paths.ts'
+import { killGraceMs } from '../env.ts'
+import { groupAlive, killGroup, signalCode, stoppedReason, stopping, trackChild } from '../proc.ts'
+import { alive } from '../process.ts'
 
 // updatable: 종료 코드 11 을 base 합치기 요청(update)으로 읽는지. 다른 이벤트로 넓힐 때 이 칸만 바꾼다
 type EventSpec = { rejectable: boolean; timeoutSec: number; updatable: boolean }
@@ -199,8 +199,8 @@ const LOCK_POLL_MS = 500
 const EMPTY_LOCK_GRACE_MS = 2_000
 const LOG_LIMIT = 1_048_576
 
-const GUARD_DIR = fileURLToPath(new URL('./guard', import.meta.url))
-const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const GUARD_DIR = fileURLToPath(new URL('../guard', import.meta.url))
+const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const ORCH_BIN = resolve(SCRIPTS_DIR, '..', 'bin', 'orch.ts')
 
 function insideGuard(target: string): boolean {
@@ -517,7 +517,7 @@ function execute(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; in
 export function handlerFile(event: string, repo: string): string | null {
   const file = handlerPath(event, orchDir(repo))
   if (isFile(file)) return file
-  return event === 'decision-pending' ? fileURLToPath(new URL('../handlers/decision-pending.ts', import.meta.url)) : null
+  return event === 'decision-pending' ? fileURLToPath(new URL('../../handlers/decision-pending.ts', import.meta.url)) : null
 }
 
 function handlerPath(event: string, root: string): string {

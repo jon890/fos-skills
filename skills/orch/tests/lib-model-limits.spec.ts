@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { chooseWithinLimits, exhaustedWindows, refusalLines } from '../scripts/core/model-limits.ts'
-import { readClaudeIdentity, readClaudeLimits } from '../scripts/lib/claude-limits.ts'
-import { readCodexLimits } from '../scripts/lib/codex-limits.ts'
-import { parseAccountList } from '../scripts/lib/worker-account.ts'
+import { readClaudeIdentity, readClaudeLimits } from '../scripts/lib/accounts/claude-limits.ts'
+import { readCodexLimits } from '../scripts/lib/accounts/codex-limits.ts'
+import { parseAccountList } from '../scripts/lib/accounts/worker-account.ts'
 import { claudeProfile, CREDENTIAL_ID, CREATOR, rollout, session, token, turn, window } from './fixtures/usage-limits.ts'
 
 const now = Date.now()

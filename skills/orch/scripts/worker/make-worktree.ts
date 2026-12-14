@@ -4,7 +4,7 @@
 //     make-worktree.ts --repo DIR --spec FILE --name NAME [--base BRANCH] [--resume-remote]
 //     make-worktree.ts --check DIR --spec FILE
 //
-//     지시서의 줄 머리 `브랜치:` 줄은 하나여야 한다. 판정은 lib/spec.ts 의 launchBranch 가 소유한다.
+//     지시서의 줄 머리 `브랜치:` 줄은 하나여야 한다. 판정은 lib/spec/spec.ts 의 launchBranch 가 소유한다.
 //     상대 --repo 는 주 checkout 기준으로 푼다. worker 워크트리에서 부른 `../<옆 저장소>` 가 워크트리 옆이 아니라 주 checkout 옆을 가리킨다.
 //     만들기: <저장소 최상위>/worktrees/<저장소 이름>/<NAME> 에 만들고 그 경로 한 줄을 낸다.
 //       기본 동작은 기존 로컬, 원격 브랜치를 거부하고 origin/<기준 브랜치> 위에 upstream 없는 브랜치를 만든다.
@@ -23,7 +23,7 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -32,7 +32,7 @@ import { isFile, real } from '../lib/fs.ts'
 import { defaultBase, git, mainCheckout } from '../lib/git.ts'
 import { repoVisibility, repoVisibilityActions } from '../lib/orca.ts'
 import { run } from '../lib/proc.ts'
-import { launchBranch } from '../lib/spec.ts'
+import { launchBranch } from '../lib/spec/spec.ts'
 import { short } from '../lib/output.ts'
 import { addDenyRules } from './worktree-deny.ts'
 

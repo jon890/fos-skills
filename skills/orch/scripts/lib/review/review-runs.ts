@@ -9,7 +9,7 @@
 // 끝나지 않은 실행: status 가 queued, in_progress, waiting, requested, pending 이다.
 // 조회 실패는 실행이 없는 것으로 보고 이유를 돌려준다. 기다리지 않고 원래 판정으로 넘긴다.
 
-import { failureText, github } from './github/port.ts'
+import { failureText, github } from '../github/port.ts'
 
 export type WorkflowRun = { id?: number; status?: string; event?: string; head_sha?: string; display_title?: string }
 export type ActiveRun = { workflow: string; id: number | null; status: string }

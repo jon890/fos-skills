@@ -1,12 +1,12 @@
-// lib/queue-process.ts 의 머지 큐 판정. 저장소는 임시 git 저장소와 그 워크트리다.
+// lib/queue/queue-process.ts 의 머지 큐 판정. 저장소는 임시 git 저장소와 그 워크트리다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { isQueueCommand, repoArgOf, repoQueues } from '../scripts/lib/queue-process.ts'
-import { turnFile } from '../scripts/lib/queue-turn.ts'
+import { isQueueCommand, repoArgOf, repoQueues } from '../scripts/lib/queue/queue-process.ts'
+import { turnFile } from '../scripts/lib/queue/queue-turn.ts'
 
 let tmp: string
 let repo: string

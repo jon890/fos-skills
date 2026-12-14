@@ -8,7 +8,7 @@
 import { readdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import type { TokenReader, Tokens, Window } from '../core/token-reader.ts'
+import type { TokenReader, Tokens, Window } from '../../core/token-reader.ts'
 import { readSessionFile, type SessionFileReader } from './session-files.ts'
 
 const names = (dir: string): string[] => { try { return readdirSync(dir) } catch { return [] } }

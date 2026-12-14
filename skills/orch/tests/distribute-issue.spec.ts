@@ -1,4 +1,4 @@
-// 분배용 이슈 만들기(lib/issues.ts 의 ensureIssueForDistribution)를 대역 gh 로 본다. 스펙: docs/features/instance-distribution/spec.md 의 REQ6.
+// 분배용 이슈 만들기(lib/board/issues.ts 의 ensureIssueForDistribution)를 대역 gh 로 본다. 스펙: docs/features/instance-distribution/spec.md 의 REQ6.
 // 이슈 추적의 만들기와 다른 점만 본다: 설정(issues.enabled)과 켜기 전 항목을 보지 않고, 제목은 보드 항목 제목이며, 스펙이나 목표 절이 없어도 만든다.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

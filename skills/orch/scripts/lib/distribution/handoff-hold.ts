@@ -3,9 +3,9 @@
 // 루프가 "PR 을 열기 전에 완료 보고가 왔다" 로 보고 같은 워크트리에 다섯 번 다시 띄웠다.
 // 쓰는 곳: loop/completion-watch.ts(완료 보고 뒤 되돌리기), loop/steps/launch-queue.ts(대기 목록 재시도), worker/launch-worker.ts(이슈 없는 항목의 시작).
 import { existsSync } from 'node:fs'
-import { boardWorkerRows } from '../core/board-workers.ts'
-import { boardPath } from './board-file.ts'
-import { readBoard } from './board.ts'
+import { boardWorkerRows } from '../../core/board-workers.ts'
+import { boardPath } from '../board/board-file.ts'
+import { readBoard } from '../board/board.ts'
 import { finished, handoffDir, readRecords } from './handoff-records.ts'
 
 export type Hold = { item: string; handoff: string }

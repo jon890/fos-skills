@@ -1,6 +1,6 @@
 // 목록의 정렬은 gh 에 맡기고 head/base 를 거른 뒤 원래 행 수와 필드를 적용한다.
-import { isObject } from '../core/json.ts'
-import type { RunResult } from './proc.ts'
+import { isObject } from '../../core/json.ts'
+import type { RunResult } from '../proc.ts'
 
 const LIMIT = 1000
 const FIELDS = 'number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,isCrossRepository,statusCheckRollup,body'

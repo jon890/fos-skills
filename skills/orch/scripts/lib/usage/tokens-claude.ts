@@ -5,9 +5,9 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { profilesRoot } from './claude-profile.ts'
+import { profilesRoot } from '../accounts/claude-profile.ts'
 import { readSessionFile, type SessionFileReader } from './session-files.ts'
-import type { TokenReader, Tokens, Window } from '../core/token-reader.ts'
+import type { TokenReader, Tokens, Window } from '../../core/token-reader.ts'
 
 const num = (v: unknown): number => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0
 const names = (dir: string): string[] => { try { return readdirSync(dir) } catch { return [] } }

@@ -17,7 +17,7 @@
 //      판정이 갈리거나 첫 미완료 기능 단계와 다르거나 보드 저장소가 그 밖의 이유로 거절하면 held 로 두고 BOARD-LINK-HOLD 를 한 번 보낸다.
 //      held 나 pending 의 PR 이 merged-pr 에 생기면(코디네이터가 직접 붙였다) linked, auto-undone 에 생기면 ignored 로 바꾼다.
 //      held 는 그 항목의 첫 미완료 기능 단계가 바뀌거나(many-items 는 후보가 하나로 줄면) pending 으로 돌린다. 알림은 PR 마다 한 번이다.
-//   연결 알림(BOARD-AUTO)은 루프 보드 단계가 보드의 되돌리기 기록에서 만든다(lib/board-auto-notice.ts). 여기서 보내지 않는다.
+//   연결 알림(BOARD-AUTO)은 루프 보드 단계가 보드의 되돌리기 기록에서 만든다(lib/board/board-auto-notice.ts). 여기서 보내지 않는다.
 // --dry-run 은 보드, 기록, 커서를 쓰지 않고 알림도 보내지 않는다. 판정을 보이려고 연결한 셈 치고 같은 항목의 다음 PR 도 이어서 판정한다.
 //   항목 생성 시각을 모르면(createdAt, worker 줄, 처음 본 시각 모두 없음) 지난 머지를 거르지 않는다.
 // 출력: PR 마다 `BOARD-FOLLOW <항목> PR #<N> link <단계>[ -> <더한 단계>]|held <이유> <판정 단계>/<첫 미완료 기능 단계>|skip|wait handed-off`, 끝 줄 `BOARD-FOLLOW-DONE <연결 수>`.
@@ -27,27 +27,27 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { linesRev } from '../../../../modules/work-board/item.ts'
-import { designNewer, designTable } from '../lib/design-table.ts'
+import { designNewer, designTable } from '../lib/board/design-table.ts'
 import { hasPrRows } from '../../../../modules/work-board/pr-rows.ts'
 import { featureFolders, firstOpenFeatureStep, holdText, linkStages, linkVerdict, normalizeFolder, stageLabel,
   type FileChange, type HoldReason, type LinkInput, type SpecChange, type StageName } from '../core/feature-link.ts'
 import { prNumbers, type BoardItem, type BoardStep } from '../core/board.ts'
 import { boardWorkerRows } from '../core/board-workers.ts'
-import { itemSteps, readBoard } from '../lib/board.ts'
-import { boardPath } from '../lib/board-file.ts'
-import { featureLinkOp, redesignOp } from '../lib/board-ops.ts'
+import { itemSteps, readBoard } from '../lib/board/board.ts'
+import { boardPath } from '../lib/board/board-file.ts'
+import { featureLinkOp, redesignOp } from '../lib/board/board-ops.ts'
 import { find, undonePrs } from '../../../../modules/work-board/ops.ts'
 import { transact, type BoardOp, type PurePlan, type TxResult } from '../../../../modules/work-board/store.ts'
-import { peekFollowState, setRecord, updateFollowState, type FollowState, type LinkRecord } from '../lib/board-follow-state.ts'
-import { hasFeaturePr, rowChangeLines } from '../lib/feature-advance.ts'
-import { ghJson } from '../lib/gh.ts'
+import { peekFollowState, setRecord, updateFollowState, type FollowState, type LinkRecord } from '../lib/board/board-follow-state.ts'
+import { hasFeaturePr, rowChangeLines } from '../lib/board/feature-advance.ts'
+import { ghJson } from '../lib/github/gh.ts'
 import { defaultBase, git, mainCheckout } from '../lib/git.ts'
 import { pathOf } from '../lib/paths.ts'
 import { pidFileAlive } from '../lib/process.ts'
-import { deliveryRequestItems } from '../lib/requests.ts'
-import { sendNotice } from '../lib/run-notice.ts'
-import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
-import { loopCaller } from '../lib/main-guard-context.ts'
+import { deliveryRequestItems } from '../lib/coordinator/requests.ts'
+import { sendNotice } from '../lib/coordinator/run-notice.ts'
+import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
+import { loopCaller } from '../lib/coordinator/main-guard-context.ts'
 
 const USAGE = '사용법: board-follow.ts [--repo <폴더>] [--board <파일>] [--run <Run>] [--dry-run] [--since <커밋>] [--not-main <이유>]'
 

@@ -175,7 +175,7 @@ const REPLY_LIMIT = 200
 const SELF_LIVE_MS = 60000 // 승인 대기가 있을 때 worker 터미널인지 다시 읽는 주기
 const SELF_TIMEOUT_MS = 40000
 const SELF_RETRY_MS = 10000 // worker 여부를 모를 때(조회 실패나 Orca 지연) 한 번 더 확인하기까지의 간격
-// press 의 최악 시간: worker 조회 33초 + 잠금 5초 + 신호 보내기 30초(lib/approvals.ts) + 되돌리기 5초에 여유를 더한 값이다.
+// press 의 최악 시간: worker 조회 33초 + 잠금 5초 + 신호 보내기 30초(lib/board/approvals.ts) + 되돌리기 5초에 여유를 더한 값이다.
 // 이보다 짧으면 기록을 쓴 뒤 창이 자식을 끊어 기록만 남는다
 const PRESS_TIMEOUT_MS = 90000
 const REAL_ARM_MS = 10000 // real 대기의 「승인」 을 처음 누른 뒤 다시 눌러야 하는 기한
@@ -309,7 +309,7 @@ export function alertNoteText(m) {
   return ''
 }
 
-// 계정 한도 문구. skills/orch/scripts/lib/sessions.ts 의 LIMIT_LINE 과 같다
+// 계정 한도 문구. skills/orch/scripts/lib/worker/sessions.ts 의 LIMIT_LINE 과 같다
 const LIMIT_LINE = /usage limit reached|you['’]ve hit your\b.*\blimit|out of credits/iu
 
 // 오류 알림의 요약. 분류어(계정 한도, 모델 용량 부족)나, 분류하지 못하면 오류 첫 줄이다(스펙 D14)
@@ -760,7 +760,7 @@ export function mergeVerdict(pr) {
     : { label: pr.merge || '상태 모름', color: 'yellow', rank: 1 }
 }
 
-// CI 를 통과했는가. orch 루프의 ciState(skills/orch/scripts/lib/gh.ts)처럼 선택 검사를 포함해 실패가 하나라도 있으면 통과가 아니다
+// CI 를 통과했는가. orch 루프의 ciState(skills/orch/scripts/lib/github/gh.ts)처럼 선택 검사를 포함해 실패가 하나라도 있으면 통과가 아니다
 export function ciPassed(pr) {
   return pr.pass + pr.fail + pr.pending > 0 && pr.fail === 0 && pr.pending === 0
 }
@@ -808,7 +808,7 @@ export function parseQueueView(stdout) {
   return { enabled: value.enabled, running: value.running, prs: value.prs, error: value.error || null, activePrs }
 }
 
-// 루프의 AUTO-MERGE-WAIT 이유(skills/orch/scripts/loop/orch-loop.ts 의 judgeTarget, lib/auto-merge.ts 의 judgeReview)를 사람이 읽는 말로.
+// 루프의 AUTO-MERGE-WAIT 이유(skills/orch/scripts/loop/orch-loop.ts 의 judgeTarget, lib/pr/auto-merge.ts 의 judgeReview)를 사람이 읽는 말로.
 // 모르는 이유는 그대로 둔다. 루프가 이유를 더해도 줄이 빠지지 않게 하려는 것이다
 const WAIT_TEXTS = [
   [/^draft$/, () => 'Draft'],

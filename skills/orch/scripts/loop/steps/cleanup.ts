@@ -4,8 +4,8 @@
 //     text `<글>. 마무리를 뒤늦게 돌리려면 orch queue finish <PR> --repo <repo> [--run <Run>]`)으로 옮긴다.
 //     다른 Run 의 워크트리면 담당 Run 을 모른다고 알리고 명령에서 --run 을 뺀다. 같은 PR 은
 //     state/finish-missing.json 에 적어 한 번만 쓴다. 워크트리를 치우지 못해 다음 틱이 같은 줄을 내도 다시 깨우지 않는다
-//     `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄(lib/folder-retention.ts 의 expireApprovals)은 그 카드의 Run 에 APPROVAL-EXPIRED 알림으로 옮긴다.
-//     모아 보내는 종류다(lib/notice-digest.ts). 같은 카드 id 는 state/approval-expired.json 에 적어 한 번만 보내고,
+//     `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄(lib/cleanup/folder-retention.ts 의 expireApprovals)은 그 카드의 Run 에 APPROVAL-EXPIRED 알림으로 옮긴다.
+//     모아 보내는 종류다(lib/coordinator/notice-digest.ts). 같은 카드 id 는 state/approval-expired.json 에 적어 한 번만 보내고,
 //     적은 지 EXPIRED_KEEP_DAYS(승인 파일의 기록 보관 기간과 같은 7일)가 지난 항목은 같은 단계에서 지운다.
 //     루프는 승인 모듈을 가져오지 않는다(tests/board-approval-docs.spec.ts)
 //
@@ -24,7 +24,7 @@ import { orchWord, scriptPath } from '../../lib/commands.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
 import { runAsync, scriptCommand } from '../../lib/proc.ts'
 import { shQuote } from '../../lib/py.ts'
-import { sendNotice } from '../../lib/run-notice.ts'
+import { sendNotice } from '../../lib/coordinator/run-notice.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { reporter } from './errors.ts'
 import { iso, lines, log, oneLine, relay, rowsOf, SWEEP_TIMEOUT_MS } from './shared.ts'
@@ -93,7 +93,7 @@ function relayFinishMissing(repo: string, stdout: string, run: string | null): v
   }
 }
 
-// lib/folder-retention.ts 의 expireApprovals 가 낸 APPROVAL-EXPIRED 줄을 카드의 Run 에 알린다. 같은 카드 id 는 한 번만 보낸다
+// lib/cleanup/folder-retention.ts 의 expireApprovals 가 낸 APPROVAL-EXPIRED 줄을 카드의 Run 에 알린다. 같은 카드 id 는 한 번만 보낸다
 export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.now()): void {
   const found = lines(stdout).map((line) => /^\s*APPROVAL-EXPIRED (\S+) (\S+) (.*)$/.exec(line)).filter((m) => m !== null)
   const file = join(pathOf('state', repo), 'approval-expired.json')

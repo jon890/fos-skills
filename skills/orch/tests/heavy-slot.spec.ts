@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { classify, compileHeavy, findWatched, launchArgv, overrideNow, progressMinute, Queue, QOS_ARGS, waitProgressLine, weightOf } from '../scripts/slot/heavy-slot.ts'
-import { DEFAULT_HOLD_MAX_SEC, holdMaxSec, overHeld } from '../scripts/lib/heavy-hold.ts'
+import { DEFAULT_HOLD_MAX_SEC, holdMaxSec, overHeld } from '../scripts/lib/machine/heavy-hold.ts'
 import type { Heavy } from '../scripts/slot/heavy-slot.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'
 

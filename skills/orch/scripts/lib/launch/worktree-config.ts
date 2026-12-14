@@ -1,4 +1,4 @@
-// 워크트리 단위 git 설정(`git config --worktree`)을 쓰기 위한 판정과 쓰기 한 벌이다. lib/ssh-agent.ts 와 lib/commit-check.ts 가 쓴다.
+// 워크트리 단위 git 설정(`git config --worktree`)을 쓰기 위한 판정과 쓰기 한 벌이다. lib/launch/ssh-agent.ts 와 lib/launch/commit-check.ts 가 쓴다.
 //
 //     enableWorktreeConfig(worktree)   공유 설정의 extensions.worktreeConfig 를 켠다. 이미 켜져 있으면 그대로 둔다
 //     setGitConfig(worktree, args)     `git config <args>` 를 쓴다. 설정 파일 잠금이 겹치면 다시 한다
@@ -10,8 +10,8 @@
 // 잠금: worker 여럿을 함께 띄우면 공유 설정 파일의 잠금(config.lock)이 겹쳐 git 이 `could not lock config file` 로 실패한다.
 //     setGitConfig 는 그 문구가 있을 때만 LOCK_WAIT_MS 쉬고 다시 해 모두 LOCK_TRIES 번까지 한다. 다른 실패는 다시 하지 않는다.
 
-import { git } from './git.ts'
-import type { RunResult } from './proc.ts'
+import { git } from '../git.ts'
+import type { RunResult } from '../proc.ts'
 
 export type WorktreeConfigResult = { ok: true } | { ok: false; status: 'skipped' | 'failed'; reason: string }
 

@@ -32,15 +32,15 @@
 //   ps 가 실패한 사이 pid 가 죽었으면 false 다.
 //
 
-import { runKey } from '../core/loop.ts'
-import type { LoopState, LoopStatus, RunEntry } from '../core/loop.ts'
+import { runKey } from '../../core/loop.ts'
+import type { LoopState, LoopStatus, RunEntry } from '../../core/loop.ts'
 import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { makeParent, pathOf } from './paths.ts'
-import { envMs } from './env.ts'
-import { run } from './proc.ts'
-import { alive } from './process.ts'
-import { judgeLoop } from '../core/loop.ts'
+import { makeParent, pathOf } from '../paths.ts'
+import { envMs } from '../env.ts'
+import { run } from '../proc.ts'
+import { alive } from '../process.ts'
+import { judgeLoop } from '../../core/loop.ts'
 
 export const DEFAULT_ALIVE_SEC = 30
 
@@ -172,8 +172,8 @@ export function loopStatus(repo: string, now: number, rootOverride?: string): Lo
   return !result.alive && result.recheck ? judgeLoop(state, now, live, isLoopProcess(pid)) : result
 }
 
-export { DEFAULT_TICK_SEC, MIN_DEAD_SEC, runKey } from '../core/loop.ts'
-export type { LoopState, LoopStatus, RunEntry } from '../core/loop.ts'
+export { DEFAULT_TICK_SEC, MIN_DEAD_SEC, runKey } from '../../core/loop.ts'
+export type { LoopState, LoopStatus, RunEntry } from '../../core/loop.ts'
 
 // 느린 틱의 시간 상한(loop/lifecycle.ts 머리 주석의 「틱 자식」). 3 × slow_sec, 적어도 30분. ORCH_SLOW_TICK_LIMIT_SEC 로 바꾼다
 export function slowTickLimitMs(slowSec: number): number {

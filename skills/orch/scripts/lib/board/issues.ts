@@ -1,5 +1,5 @@
 // 보드 항목의 GitHub 이슈를 만들고, 붙이고, 닫는다. 설계: docs/features/issue-tracking/design.md. 판단은 core/issue-text.ts 가 한다.
-// 맡음은 lib/claims.ts, 보드 쓰기는 work-board 의 board.ts set --issue, 요청 기록은 lib/requests.ts 를 부른다.
+// 맡음은 lib/distribution/claims.ts, 보드 쓰기는 work-board 의 board.ts set --issue, 요청 기록은 lib/coordinator/requests.ts 를 부른다.
 //
 // 기록: <orch 루트>/state/issues.json 의 baseline 은 저장소별 기존 항목 목록, items 는 항목별 연결과 상태다.
 //   items 의 열쇠는 항목 id 다. 등록 전에는 기능 폴더나 지시서 원본으로 구분하고 id 를 알게 되면 옮긴다.
@@ -10,7 +10,7 @@
 //          words: 낱말 목록이 생김, never)만 다시 판단한다. 같은 이유는 다시 알리지 않는다.
 //   launchText 는 지시서의 제목과 배경 첫 줄을 연결하기 전까지 남긴다. pendingSpecLink 가 있으면 기본 브랜치의 스펙을 찾은 뒤 본문에 링크를 더한다.
 //   그 밖의 칸(lastStatus, mergedPrs, finalPr, missing, project, request, linkedAt, createdAt, updatedAt)은 설계 "이슈 기록" 표와 같다.
-// 잠금: 기록 하나를 읽고 판단하고 GitHub 를 부르는 동안 lib/handoff-records.ts 의 lockFile 을 lib/flock.ts 의 locked 로 잡는다.
+// 잠금: 기록 하나를 읽고 판단하고 GitHub 를 부르는 동안 lib/distribution/handoff-records.ts 의 lockFile 을 lib/flock.ts 의 locked 로 잡는다.
 //   보드 쓰기는 이 잠금 안에서 board.ts 가 자기 잠금을 잡는다. 기록 파일은 옆 파일에 쓰고 이름을 바꾼다.
 //
 // 출력 줄(코디네이터에게 보내는 알림. 첫 낱말이 종류다):
@@ -20,30 +20,30 @@
 //   ISSUE-CLOSED <항목> <주소> <completed|not-planned>  ISSUE-CLOSE-HOLD <항목>: <맡은 쪽>  ISSUE-ORPHAN <주소>: <안내>
 //   ISSUE-ERROR <항목>: <이유>(닫기, 연결의 GitHub 오류. 다음 틱에 다시 한다)
 // GitHub 호출: 만들기는 gh issue create, 닫기는 gh issue close, Project 는 gh project item-add, 나머지는 gh api 다.
-//   저장소 사실(lib/gh.ts 의 ghRepoFacts)만 공유 캐시를 쓰고 이슈 목록, 상태, 스펙 내용은 캐시 없이 읽는다.
+//   저장소 사실(lib/github/gh.ts 의 ghRepoFacts)만 공유 캐시를 쓰고 이슈 목록, 상태, 스펙 내용은 캐시 없이 읽는다.
 
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isFeatureItem } from '../core/feature-stages.ts'
-import { stepChecksOf } from '../core/step-check.ts'
-import { closeDecision, issueBody, issueKey, issueRef, issueToken, leakText, mergedComment, mergedPrNumbers, repoAllowed, sharedCloseDecision, specGoal, specIssueLine, specTaskRefs, specTitle, specUrl, taskIssueRef, taskRepoAllowed, type Skip } from '../core/issue-text.ts'
+import { isFeatureItem } from '../../core/feature-stages.ts'
+import { stepChecksOf } from '../../core/step-check.ts'
+import { closeDecision, issueBody, issueKey, issueRef, issueToken, leakText, mergedComment, mergedPrNumbers, repoAllowed, sharedCloseDecision, specGoal, specIssueLine, specTaskRefs, specTitle, specUrl, taskIssueRef, taskRepoAllowed, type Skip } from '../../core/issue-text.ts'
 import { boardPath, writeBoard } from './board-file.ts'
 import { boardSteps, readBoard } from './board.ts'
-import { claimIssue, claimText, currentLogin, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, type ClaimContext } from './claims.ts'
-import { ConfigError, loadConfig } from './config.ts'
-import { locked } from './flock.ts'
-import { realPath } from './fs.ts'
-import { gh, ghRepoFacts } from './gh.ts'
-import { mainCheckout } from './git.ts'
-import { lockFile, readRecords, recordedAtOf, type HandoffRecord } from './handoff-records.ts'
-import { loadMachinePolicy, repoIdentity, type SelfMac } from './multi-mac-policy.ts'
-import { pathOf } from './paths.ts'
-import { readPrivateWords, textFindings } from './private-words.ts'
-import { NO_LIMIT_MS } from './proc.ts'
-import { linkRequestIssue, requestOfItem } from './requests.ts'
-import { boardIdOf, boardNoneOf, featureFolderOf } from './spec.ts'
-import { readSpecFrontmatter } from './spec-frontmatter.ts'
+import { claimIssue, claimText, currentLogin, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, type ClaimContext } from '../distribution/claims.ts'
+import { ConfigError, loadConfig } from '../config.ts'
+import { locked } from '../flock.ts'
+import { realPath } from '../fs.ts'
+import { gh, ghRepoFacts } from '../github/gh.ts'
+import { mainCheckout } from '../git.ts'
+import { lockFile, readRecords, recordedAtOf, type HandoffRecord } from '../distribution/handoff-records.ts'
+import { loadMachinePolicy, repoIdentity, type SelfMac } from '../distribution/multi-mac-policy.ts'
+import { pathOf } from '../paths.ts'
+import { readPrivateWords, textFindings } from '../private-words.ts'
+import { NO_LIMIT_MS } from '../proc.ts'
+import { linkRequestIssue, requestOfItem } from '../coordinator/requests.ts'
+import { boardIdOf, boardNoneOf, featureFolderOf } from '../spec/spec.ts'
+import { readSpecFrontmatter } from '../spec/spec-frontmatter.ts'
 
 export type IssueState = 'creating' | 'prepared' | 'linked' | 'skipped' | 'closed' | 'handed-off'
 export type Reason = Skip & { text: string; retry?: 'spec' | 'words' | 'never' }
@@ -582,7 +582,7 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
 // 분배용 진입점(docs/features/instance-distribution/design.md 「이슈 자동 만들기」). 상주 루프가 기능을 다른 인스턴스로 넘기기 전에 부른다.
 // ensureIssue 와 다른 점: issues.enabled 와 켜기 전 항목(baseline)을 보지 않고, 제목은 보드 항목 제목이며, 스펙이나 목표 절이 없으면 제목만으로 만든다.
 // 공개 저장소이거나 소유자 저장소인지, 비공개 낱말 검사, 맡음 댓글, 보드 issue 칸, 이슈 기록은 같다. 이미 이슈가 있는 항목은 맡음과 연결만 맞춘다.
-// 건너뜀 이유는 기록에 남기지 않는다. 같은 이유를 다시 알리지 않는 일은 부르는 쪽(lib/distribute.ts)이 대기 항목의 distributeNote 로 한다
+// 건너뜀 이유는 기록에 남기지 않는다. 같은 이유를 다시 알리지 않는 일은 부르는 쪽(lib/distribution/distribute.ts)이 대기 항목의 distributeNote 로 한다
 export async function ensureIssueForDistribution(repo: string, itemId: string): Promise<Outcome> {
   return withIssueLock(repo, () => distributionLocked(repo, itemId))
 }

@@ -10,23 +10,23 @@
 //
 // 머지 큐와 상주 루프는 이 모듈에서 필수 체크 규칙을 조회하고 core/checks.ts 에서 롤업을 판단한다.
 
-import type { CiCheck } from '../core/checks.ts'
-import { loadConfig } from './config.ts'
-import { readKeys } from '../core/config-zone.ts'
-import { run } from './proc.ts'
-import type { RunResult } from './proc.ts'
-import { GhRateLimit, ghJson } from './github/gh-call.ts'
-import { failureText, github } from './github/port.ts'
-import type { HeadRun } from '../core/checks.ts'
-import { parseHeadRuns } from '../core/checks.ts'
-import type { Visibility } from './private-words.ts'
-import { parseVisibility } from './private-words.ts'
+import type { CiCheck } from '../../core/checks.ts'
+import { loadConfig } from '../config.ts'
+import { readKeys } from '../../core/config-zone.ts'
+import { run } from '../proc.ts'
+import type { RunResult } from '../proc.ts'
+import { GhRateLimit, ghJson } from './gh-call.ts'
+import { failureText, github } from './port.ts'
+import type { HeadRun } from '../../core/checks.ts'
+import { parseHeadRuns } from '../../core/checks.ts'
+import type { Visibility } from '../private-words.ts'
+import { parseVisibility } from '../private-words.ts'
 
 // gh() 한 벌의 몸통은 lib/github/gh-call.ts 에 있다. 호출부는 지금처럼 이 파일에서 import 한다
-export { gh, GH_TICK_SKIPPED, ghBin, ghJson, GhOffline, GhRateLimit, ghResource, ghRetryable, parseNames, remoteHost, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit, withGhRetryableErrors, withGhTrace } from './github/gh-call.ts'
-export type { GhCallRecord, GhOptions, GhResult } from './github/gh-call.ts'
-export { FAILED_CONCLUSIONS, FAILED_STATES, cancelledOnly, ciState, currentChecks, failedCheck, requiredCiState } from '../core/checks.ts'
-export type { CiCheck, CiState } from '../core/checks.ts'
+export { gh, GH_TICK_SKIPPED, ghBin, ghJson, GhOffline, GhRateLimit, ghResource, ghRetryable, parseNames, remoteHost, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit, withGhRetryableErrors, withGhTrace } from './gh-call.ts'
+export type { GhCallRecord, GhOptions, GhResult } from './gh-call.ts'
+export { FAILED_CONCLUSIONS, FAILED_STATES, cancelledOnly, ciState, currentChecks, failedCheck, requiredCiState } from '../../core/checks.ts'
+export type { CiCheck, CiState } from '../../core/checks.ts'
 
 export function rateLimitReset(limit: GhRateLimit, cwd: string, now = Date.now()): number | undefined {
   if (limit.resetAt || limit.secondary) return limit.resetAt
@@ -46,7 +46,7 @@ export function ghRepoVisibility(cwd: string): Visibility {
 }
 
 // 저장소의 공개 여부, 소유자, 기본 브랜치를 `gh api repos/<slug>` 한 번으로 읽는다. 공유 캐시를 쓴다. 읽지 못하면 visibility 가 unknown 이다.
-// 기능 이슈를 만들 수 있는 저장소인지 정할 때 쓴다(lib/issues.ts)
+// 기능 이슈를 만들 수 있는 저장소인지 정할 때 쓴다(lib/board/issues.ts)
 export type RepoFacts = { visibility: Visibility; owner: string | null; ownerType: string | null; defaultBranch: string | null }
 export function ghRepoFacts(cwd: string, slug: string): RepoFacts {
   const got = github().repos.info({ host: '', slug }, 'api', { cwd })
@@ -177,7 +177,7 @@ export function readHeadRuns(cwd: string, host: string, slug: string, head: stri
 }
 
 // 체크 이름이 같아도 다른 workflow 일 수 있다. Actions URL 의 run 으로 workflow ID 를 읽고,
-// base 의 최신 완료된 push 실행이 최근에 실패했는지 본다. lib/gh-budget.ts 의 REST GET 공유 캐시를 쓴다.
+// base 의 최신 완료된 push 실행이 최근에 실패했는지 본다. lib/github/gh-budget.ts 의 REST GET 공유 캐시를 쓴다.
 // 모든 실패 체크가 같은 workflow 의 base 실패로 설명될 때만 worker 전달을 막는다. 6시간이 지난 실패나 시각이 없는 응답은 제외한다.
 export const BASE_FAILURE_MAX_AGE_MS = 6 * 60 * 60 * 1000
 

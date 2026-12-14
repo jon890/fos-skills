@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { notifyUnacked } from '../scripts/loop/steps/requests.ts'
 import type { StepContext, StepState } from '../scripts/loop/steps/context.ts'
-import { answerRequest, changeRequestScope, finishDeliveryRequest, readRequestStrict, recordRequestPr, startRequestFinish } from '../scripts/lib/requests.ts'
+import { answerRequest, changeRequestScope, finishDeliveryRequest, readRequestStrict, recordRequestPr, startRequestFinish } from '../scripts/lib/coordinator/requests.ts'
 
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')

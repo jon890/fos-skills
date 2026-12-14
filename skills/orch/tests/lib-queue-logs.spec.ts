@@ -1,4 +1,4 @@
-// lib/queue-logs.ts 가 끝난 머지 큐 로그만 휴지통으로 옮기는지 본다. lsof 와 gh 는 host 로 갈아 끼운다.
+// lib/queue/queue-logs.ts 가 끝난 머지 큐 로그만 휴지통으로 옮기는지 본다. lsof 와 gh 는 host 로 갈아 끼운다.
 
 import assert from 'node:assert/strict'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { run } from '../scripts/lib/proc.ts'
-import { lsofOpenedBy, type QueueLogHost, queueLogCandidates, trashRetainedFile } from '../scripts/lib/queue-logs.ts'
+import { lsofOpenedBy, type QueueLogHost, queueLogCandidates, trashRetainedFile } from '../scripts/lib/queue/queue-logs.ts'
 
 const NOW = Date.parse('2026-10-26T12:00:00Z')
 const HOUR = 3600_000

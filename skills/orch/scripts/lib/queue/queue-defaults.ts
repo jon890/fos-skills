@@ -1,10 +1,10 @@
 // 설정의 queue 절에서 명령줄에 없는 머지 큐 옵션을 만든다. 머지 큐 래퍼(merge-with-finish.ts)와 `orch queue gate` 가 함께 쓴다.
 // 키와 옵션의 대응은 core/queue-options.ts 가, 값 꼴은 키 정의 표가 소유하고, 여기는 값을 옵션 인자로 바꾸는 규칙만 갖는다.
 
-import { rawSection, readKeys } from '../core/config-zone.ts'
-import type { QUEUE } from '../core/config-keys.ts'
-import type { Config } from './config.ts'
-import { QUEUE_FLAGS, QUEUE_GROUPS, QUEUE_NAMED, QUEUE_NUMBERS, QUEUE_REPEATED, QUEUE_VALUE_OPTIONS, QUEUE_VALUES } from '../core/queue-options.ts'
+import { rawSection, readKeys } from '../../core/config-zone.ts'
+import type { QUEUE } from '../../core/config-keys.ts'
+import type { Config } from '../config.ts'
+import { QUEUE_FLAGS, QUEUE_GROUPS, QUEUE_NAMED, QUEUE_NUMBERS, QUEUE_REPEATED, QUEUE_VALUE_OPTIONS, QUEUE_VALUES } from '../../core/queue-options.ts'
 
 type QueueKey = keyof typeof QUEUE
 

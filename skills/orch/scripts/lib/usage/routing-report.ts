@@ -1,15 +1,15 @@
 // REQ7 집계. 품질은 PR을 연 effective 모델, 재시도는 첫 dispatch에 귀속한다.
 // PR 을 연 dispatch 는 기록의 opened_pr 다. 이어 맡은 dispatch(origin returned, stopped)가 준비를 알린 PR 은 수집이 이어 맡기 전 dispatch 에 둔다.
 // 모델 이름은 core/model-names.ts 의 canonicalModel 로 맞춘다.
-// 단가: references/model-prices.md 의 단가표(lib/model-prices.ts)를 읽고 core/task-cost.ts 가 계산한다. 표에 없는 모델의 비용은 빈 값이다.
+// 단가: references/model-prices.md 의 단가표(lib/usage/model-prices.ts)를 읽고 core/task-cost.ts 가 계산한다. 표에 없는 모델의 비용은 빈 값이다.
 //     옛 Codex 기록의 토큰은 core/task-cost.ts 의 recordTokens 로 보정해 읽는다(smart-routing 스펙 DECISION39).
-// 일의 크기 구간(size)은 수집이 정한다(lib/routing-log.ts 머리 주석의 「일의 크기」). 옛 기록은 null 이다.
+// 일의 크기 구간(size)은 수집이 정한다(lib/usage/routing-log.ts 머리 주석의 「일의 크기」). 옛 기록은 null 이다.
 // 첫 리뷰는 출처(first_review_source)마다 따로 센다. 척도가 달라 한 칸에 섞지 않는다. 출처가 없는 옛 기록은 UNKNOWN_SOURCE 다.
-import { canonicalModel } from '../core/model-names.ts'
-import { recordCost, recordTokens, type Prices } from '../core/task-cost.ts'
+import { canonicalModel } from '../../core/model-names.ts'
+import { recordCost, recordTokens, type Prices } from '../../core/task-cost.ts'
 import type { RoutingRecord, SizeBucket } from './routing-log.ts'
 
-export type { Prices } from '../core/task-cost.ts'
+export type { Prices } from '../../core/task-cost.ts'
 export type ReviewSummary = { samples: number; means: Record<string, number> }
 export type ReportRow = {
   agent: string | null; model: string | null; effort: string | null; task_row: string | null; size: SizeBucket | null
@@ -21,7 +21,7 @@ export type ReportRow = {
   first_dispatch_samples: number; retried_pr_ratio: number | null
 }
 export const UNKNOWN_SOURCE = '출처 미기록'
-export { canonicalModel, FAMILY_IDS } from '../core/model-names.ts'
+export { canonicalModel, FAMILY_IDS } from '../../core/model-names.ts'
 
 const numeric = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
 function values(items: Array<number | null | undefined>): number[] { return items.filter(numeric).sort((a, b) => a - b) }

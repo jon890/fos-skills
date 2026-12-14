@@ -17,10 +17,10 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readdirSync, rmdirSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { LEFTOVER, LEFTOVER_MS, peek, reclaimDead, tryTake } from './owner-lock.ts'
-import type { Seen } from './owner-lock.ts'
-import { makeParent, pathOf } from './paths.ts'
-import { alive, identity } from './process.ts'
+import { LEFTOVER, LEFTOVER_MS, peek, reclaimDead, tryTake } from '../owner-lock.ts'
+import type { Seen } from '../owner-lock.ts'
+import { makeParent, pathOf } from '../paths.ts'
+import { alive, identity } from '../process.ts'
 
 export type ClaimKind = 'queue' | 'finish'
 export type Holder = { pid: number; at: string; note: string }

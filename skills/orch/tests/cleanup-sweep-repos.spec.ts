@@ -290,7 +290,7 @@ describe('지시서, PR 본문, 기준 브랜치', () => {
     gone(spec, out)
   })
 
-  // launch-worker 가 남기는 기록과 같은 꼴이다(lib/launched.ts)
+  // launch-worker 가 남기는 기록과 같은 꼴이다(lib/launch/launched.ts)
   function launched(dispatch: string, path: string, spec: string): void {
     const dir = join(fx.repo, '.orch/state/launched-workers')
     mkdirSync(dir, { recursive: true })

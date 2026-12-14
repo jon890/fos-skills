@@ -13,9 +13,9 @@
 //      분배를 켠 설정 가운데 하나라도 있어야 돈다. 저장소 경계 설정이 없으면 돌지 않는다.
 //   2. 받은편지함의 인계와 질문 전달을 처리한다(board-handoff 의 --sync). GitHub 에 닿지 않는 틱은 질문 전달 제목만 본다(--relay-only).
 //      잠금을 푼 뒤 맥의 답을 worker 에게 전하고, 받은 가져오기 요청의 되돌림을 한다(runRelayFollowups).
-//   3. 질문, 답, 닫힘 알림, 가져오기 요청의 다시 보내기(lib/relay.ts 의 relayTick).
+//   3. 질문, 답, 닫힘 알림, 가져오기 요청의 다시 보내기(lib/distribution/relay.ts 의 relayTick).
 //   4. 지난번에 알린 주 Run(state/relay/notice.json)과 지금 주 Run 이 다르면 답하지 않은 질문의 카드를 지금 주 Run 으로 옮기고 다시 알린다(renotice).
-//   5. GitHub 에 닿는 틱이면 코디네이터 터미널이 바뀐 것을 아직 받지 못한 상대에게 알리고(lib/address-notice.ts), 장부를 새로 만든 뒤 처음이면 다시 만든다.
+//   5. GitHub 에 닿는 틱이면 코디네이터 터미널이 바뀐 것을 아직 받지 못한 상대에게 알리고(lib/distribution/address-notice.ts), 장부를 새로 만든 뒤 처음이면 다시 만든다.
 //   알림: HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED/HANDOFF-PULL-*, RELAY-QUESTION/RELAY-ANSWER/RELAY-FOLLOWUP/RELAY-CLOSED/RELAY-LATE/
 //   RELAY-UNREACHABLE/RELAY-UNACKED/RELAY-DELIVERED/RELAY-WAIT, ADDRESS-NOTICE.
 // 넘기는 순서: 지시서를 읽어 비공개 낱말이면 알리고 멈춤 → 장부에 예약 → 이슈가 없으면 만들고 맡는다 → 읽을 수 있는 지시서 본문을 specs 칸으로 인계 송신 → 인계 기록이 남았으면 그 기능의 대기 항목을 지운다.
@@ -24,37 +24,37 @@
 // 돌려주는 값은 주 Run 에 보낼 알림(kind 와 글)이다. 보내기는 단계가 한다.
 //   DISTRIBUTED <항목> <인스턴스 id> <인계 번호>, DISTRIBUTE-HELD <항목|대기 id> <이유 낱말> <글>, DISTRIBUTE-CONFIG <글>,
 //   DISTRIBUTE-RESENT <항목> <인계 번호>, DISTRIBUTE-NO-REPLY <항목> <인계 번호> <글>,
-//   HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED(인계 명령의 줄 그대로), ADDRESS-NOTICE <글>(lib/address-notice.ts)
+//   HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED(인계 명령의 줄 그대로), ADDRESS-NOTICE <글>(lib/distribution/address-notice.ts)
 
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
-import { captured, handoffCommit, handoffEnv, Refused, runRelayFollowups, sendHandoff, syncHandoffs, type Env } from '../board/board-handoff.ts'
-import { boardWorkerRows } from '../core/board-workers.ts'
+import { captured, handoffCommit, handoffEnv, Refused, runRelayFollowups, sendHandoff, syncHandoffs, type Env } from '../../board/board-handoff.ts'
+import { boardWorkerRows } from '../../core/board-workers.ts'
 import {
   candidates, dueFeatures, eligibility, pickInstance, repoDistribute, retryAction, specLocalRefs, summaryHead, summaryText,
   type Facts, type Instance, type MachineDistribute, type Refusal, type Waiting,
-} from '../core/distribute.ts'
-import { specGoal } from '../core/issue-text.ts'
+} from '../../core/distribute.ts'
+import { specGoal } from '../../core/issue-text.ts'
 import { notifyAddress } from './address-notice.ts'
-import { boardPath } from './board-file.ts'
-import { readBoard } from './board.ts'
+import { boardPath } from '../board/board-file.ts'
+import { readBoard } from '../board/board.ts'
 import { claimContext, ClaimError, parseIssueUrl, readClaims, sameSide } from './claims.ts'
-import { readConfigFile } from './config.ts'
-import { locked } from './flock.ts'
-import { gh } from './gh.ts'
-import { git, mainCheckout } from './git.ts'
+import { readConfigFile } from '../config.ts'
+import { locked } from '../flock.ts'
+import { gh } from '../github/gh.ts'
+import { git, mainCheckout } from '../git.ts'
 import { dropReservation, editLedger, endByHandoff, openCounts, openRow, openRows, readLedger, recordSend, RESERVE_STALE_MS, type EndReason, type LedgerRow } from './handoff-ledger.ts'
 import { activeHandoff, lockFile, readRecord, readRecords, recordedAtOf, SUMMARY_MAX, summaryProblem, writeRecord, type HandoffRecord } from './handoff-records.ts'
-import { ensureIssueForDistribution, featureRepoOf, repoKey } from './issues.ts'
-import { dropLaunchWaitsOfItem, editLaunchWaits, launchWaits } from './launch-queue.ts'
-import { distributeSettings } from './machine-config.ts'
-import { agentOf } from './multi-mac/orca-wrapper.ts'
+import { ensureIssueForDistribution, featureRepoOf, repoKey } from '../board/issues.ts'
+import { dropLaunchWaitsOfItem, editLaunchWaits, launchWaits } from '../launch/launch-queue.ts'
+import { distributeSettings } from '../machine/machine-config.ts'
+import { agentOf } from '../multi-mac/orca-wrapper.ts'
 import { allowedPeers, judgeOrca, loadMachinePolicy, loadRepoConfig, orcaCall, repoConfigPath, repoIdentity, type RepoPeer } from './multi-mac-policy.ts'
-import { ensure, orchDir, pathOf } from './paths.ts'
-import { matchedEntry, readPrivateWords } from './private-words.ts'
-import { acquireQueueLock, releaseQueueLock } from './queue-lock.ts'
-import { defaultBranch } from './test-times.ts'
+import { ensure, orchDir, pathOf } from '../paths.ts'
+import { matchedEntry, readPrivateWords } from '../private-words.ts'
+import { acquireQueueLock, releaseQueueLock } from '../queue/queue-lock.ts'
+import { defaultBranch } from '../records/test-times.ts'
 import { relayTick, renotice } from './relay.ts'
 import { readNoticeRun, readRelays, writeNoticeRun } from './relay-records.ts'
 
@@ -326,7 +326,7 @@ async function retrySends(env: Env, now: number, notices: Notice[], log: (line: 
 
 type Item = Record<string, unknown>
 
-// 그 기능이 쓴 워크트리에 커밋하지 않은 변경이 있는지. 보드 worker 줄은 워크트리를 폴더 이름으로만 적으므로(lib/board.ts)
+// 그 기능이 쓴 워크트리에 커밋하지 않은 변경이 있는지. 보드 worker 줄은 워크트리를 폴더 이름으로만 적으므로(lib/board/board.ts)
 // 저장소의 git 워크트리 목록에서 이름이나 브랜치가 같은 실제 경로를 찾아 본다. 끝난 worker 가 쓴 다른 브랜치의 워크트리도 본다
 function dirty(repo: string, item: Item, waiting: Waiting): boolean {
   const names = new Set<string>()

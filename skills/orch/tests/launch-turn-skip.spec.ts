@@ -5,11 +5,11 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { admitLaunch, editLaunchWaits, launchWaits, nextLaunchWait, WAIT_NOTICE_MS, type LaunchRequest, type LaunchWait } from '../scripts/lib/launch-queue.ts'
-import { earlierWaiter, publishWaiting, TURN_BUSY_MS, TURN_IDLE_MS, type Waiting } from '../scripts/lib/launch-turn.ts'
-import { reserveWorker } from '../scripts/lib/machine-capacity.ts'
+import { admitLaunch, editLaunchWaits, launchWaits, nextLaunchWait, WAIT_NOTICE_MS, type LaunchRequest, type LaunchWait } from '../scripts/lib/launch/launch-queue.ts'
+import { earlierWaiter, publishWaiting, TURN_BUSY_MS, TURN_IDLE_MS, type Waiting } from '../scripts/lib/machine/launch-turn.ts'
+import { reserveWorker } from '../scripts/lib/machine/machine-capacity.ts'
 import { identity } from '../scripts/lib/process.ts'
-import { acquireQueueLock, releaseQueueLock } from '../scripts/lib/queue-lock.ts'
+import { acquireQueueLock, releaseQueueLock } from '../scripts/lib/queue/queue-lock.ts'
 import { retryLaunchWaits } from '../scripts/loop/steps/launch-queue.ts'
 
 let root: string

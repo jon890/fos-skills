@@ -5,28 +5,28 @@
 //     R<n>.json 이 요청 하나다. 옆 파일에 쓰고 rename 한다. 요청 기록은 받는 저장소에만 있고 보낸 저장소는 보드 항목만 갖는다.
 // 보드: 양쪽 항목 id 는 req-<받는 저장소 이름>-<n> 이다. 보드를 함께 쓰면 받는 쪽 하나만 쓴다. 옛 id 는 기록에서 읽는다.
 //     하위 줄은 기록의 이력을 한 줄씩 쓴다. 연동 요청은 보드와 알림의 남은 일을 원본에 보관해 루프가 재시도한다.
-// 메시지: lib/run-notice.ts 의 notifyRun 으로 `orca orchestration send --to run:<Run>` 을 보낸다. payload 의 source 는 orch-request 다.
-//     답의 대상은 core 의 replyTarget 이다. 보낸 Run 이 살아 있는지는 lib/main-coordinator.ts 의 runAlive 로 본다.
+// 메시지: lib/coordinator/run-notice.ts 의 notifyRun 으로 `orca orchestration send --to run:<Run>` 을 보낸다. payload 의 source 는 orch-request 다.
+//     답의 대상은 core 의 replyTarget 이다. 보낸 Run 이 살아 있는지는 lib/coordinator/main-coordinator.ts 의 runAlive 로 본다.
 
 import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { withFileLock } from '../../../../modules/file-lock.ts'
-import { lineBody, lineProblem, MAX_BODY } from '../../../../extensions/work-board/hooks/line-rules.js'
-import { prNumbers } from '../core/board.ts'
-import { boardWorkerRows } from '../core/board-workers.ts'
-import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from '../core/main-coordinator.ts'
-import type { RequestAction, RequestState } from '../core/main-coordinator.ts'
-import { orchWord } from './commands.ts'
-import { boardItemObject, boardSteps } from './board.ts'
-import { boardPath, writeBoard } from './board-file.ts'
-import type { Fields } from '../../../../modules/work-board/ops.ts'
-import { realPath } from './fs.ts'
-import { loadFollowups } from './followups.ts'
+import { withFileLock } from '../../../../../modules/file-lock.ts'
+import { lineBody, lineProblem, MAX_BODY } from '../../../../../extensions/work-board/hooks/line-rules.js'
+import { prNumbers } from '../../core/board.ts'
+import { boardWorkerRows } from '../../core/board-workers.ts'
+import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from '../../core/main-coordinator.ts'
+import type { RequestAction, RequestState } from '../../core/main-coordinator.ts'
+import { orchWord } from '../commands.ts'
+import { boardItemObject, boardSteps } from '../board/board.ts'
+import { boardPath, writeBoard } from '../board/board-file.ts'
+import type { Fields } from '../../../../../modules/work-board/ops.ts'
+import { realPath } from '../fs.ts'
+import { loadFollowups } from '../advance/followups.ts'
 import { findMain, runAlive } from './main-coordinator.ts'
-import { makeParent, pathOf } from './paths.ts'
-import { releaseClaim, takeClaim } from './pr-claim.ts'
-import { run } from './proc.ts'
-import { shQuote } from './py.ts'
+import { makeParent, pathOf } from '../paths.ts'
+import { releaseClaim, takeClaim } from '../queue/pr-claim.ts'
+import { run } from '../proc.ts'
+import { shQuote } from '../py.ts'
 import { notifyRun } from './run-notice.ts'
 
 export type RequestHistory = { at: string; state: RequestState; reason: string | null; run: string | null }
@@ -66,7 +66,7 @@ export type RequestRecord = {
   pending_replies?: RequestHistory[]
   // 마무리의 자동 완료를 보내지 못했을 때 남긴다. 루프의 steps/requests.ts 가 다음 틱에 다시 보낸다
   pending_done?: { reason: string; at: string } | null
-  // 이 요청으로 올린 기능 항목의 GitHub 이슈 주소(lib/issues.ts). 요청 조회와 응답이 보인다
+  // 이 요청으로 올린 기능 항목의 GitHub 이슈 주소(lib/board/issues.ts). 요청 조회와 응답이 보인다
   issue?: string
 }
 
@@ -327,8 +327,8 @@ function failure(repo: string, item: string, done: { code: number; stdout: strin
 }
 
 // 보드 항목 하나를 만들거나 고친다(머리 주석의 「보드」).
-// 새 항목은 마일스톤 단계(lib/milestones.ts)를 갖고 wait 로 만든다. 받은 메인이 `보드 항목 id: <id>` 로 worker 를 붙이면
-// lib/board.ts 의 기존 항목 분기가 doing 으로 바꾸고, finish-pr 이 마일스톤 항목으로 머지와 배포를 반영한다.
+// 새 항목은 마일스톤 단계(lib/board/milestones.ts)를 갖고 wait 로 만든다. 받은 메인이 `보드 항목 id: <id>` 로 worker 를 붙이면
+// lib/board/board.ts 의 기존 항목 분기가 doing 으로 바꾸고, finish-pr 이 마일스톤 항목으로 머지와 배포를 반영한다.
 // 있는 항목은 이력 한 줄만 detail-add 로 더한다. 단계 줄을 지우지 않으려는 것이다. 끝 상태면 done 으로 바꾸되
 // worker 가 붙은 받는 쪽 항목(workers 칸이 있다)은 상태를 마무리(finish-pr)에 맡긴다
 function writeItem(repo: string, file: string, item: string, title: string, tag: Fields, head: string, line: string, closed: boolean, created: boolean, recover = false): BoardOutcome {
@@ -592,7 +592,7 @@ export function markPendingDone(repo: string, number: number, reason: string, no
   }, { waitMs: 60_000, staleMs: 180_000 })
 }
 
-// 요청으로 올린 기능 항목의 이슈를 적는다(lib/issues.ts). 같은 주소면 바꾸지 않는다. 응답이 바뀌므로 response_version 을 올린다
+// 요청으로 올린 기능 항목의 이슈를 적는다(lib/board/issues.ts). 같은 주소면 바꾸지 않는다. 응답이 바뀌므로 response_version 을 올린다
 export function linkRequestIssue(repo: string, number: number, url: string): void {
   makeParent(recordFile(repo, number), repo)
   withFileLock(recordFile(repo, number), () => {

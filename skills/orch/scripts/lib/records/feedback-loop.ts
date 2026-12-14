@@ -4,12 +4,12 @@ import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, unlink
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { acceptedPr, duplicateOf, isCore, parse, scan, type Candidate } from './feedback.ts'
-import { ghJson, remoteHost } from './gh.ts'
-import { ensure, pathOf } from './paths.ts'
-import { orcaJson } from './orca.ts'
-import { findMain } from './main-coordinator.ts'
-import { notifyRun } from './run-notice.ts'
-import { moveToTrash } from './spec.ts'
+import { ghJson, remoteHost } from '../github/gh.ts'
+import { ensure, pathOf } from '../paths.ts'
+import { orcaJson } from '../orca.ts'
+import { findMain } from '../coordinator/main-coordinator.ts'
+import { notifyRun } from '../coordinator/run-notice.ts'
+import { moveToTrash } from '../spec/spec.ts'
 
 export type FeedbackRepo = { name: string; path: string }
 export type FeedbackRow = { repo: FeedbackRepo; candidate: Candidate; group: string; detail?: string; pr?: number; version?: string; resultStatus?: string }

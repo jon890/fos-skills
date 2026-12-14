@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { readLaunch, recordLaunch } from '../scripts/lib/launched.ts'
+import { readLaunch, recordLaunch } from '../scripts/lib/launch/launched.ts'
 import { moveWorkers, notifyOldWorkers, oldWorkerReports, pendingRuns, settlePending, writePending } from '../scripts/loop/takeover.ts'
 
 const FAKE_ORCA = `#!/usr/bin/env node

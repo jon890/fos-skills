@@ -3,12 +3,12 @@
 //   since   생성 시각(createdAt)과 worker 줄이 없는 항목을 루프가 처음 본 시각
 //   prs     항목마다 PR 별 기록. state 는 pending(다음 틱에 반영), held(알리고 붙이지 않음), skipped(판정할 파일 없음),
 //           ignored(orch board ignore), linked(연결함). stages 는 바꾼 파일로 정한 단계, stage 는 held 때의 첫 미완료 기능 단계다
-// 쓰기는 파일 옆 잠금 안에서 읽고 rename 으로 바꾼다(lib/board-unmatched.ts 와 같다). 훅과 사건 목록은 잠금 없이 읽는다(peekFollowState).
+// 쓰기는 파일 옆 잠금 안에서 읽고 rename 으로 바꾼다(lib/board/board-unmatched.ts 와 같다). 훅과 사건 목록은 잠금 없이 읽는다(peekFollowState).
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { withFileLock } from '../../../../modules/file-lock.ts'
-import { isObject } from '../core/json.ts'
-import { makeParent, pathOf } from './paths.ts'
+import { withFileLock } from '../../../../../modules/file-lock.ts'
+import { isObject } from '../../core/json.ts'
+import { makeParent, pathOf } from '../paths.ts'
 
 export type LinkState = 'pending' | 'held' | 'skipped' | 'ignored' | 'linked'
 // commit 은 그 PR 의 머지 커밋이다. 설계 머지의 PR 나눔 표를 이 커밋에서 읽는다(옛 기록에는 없다)

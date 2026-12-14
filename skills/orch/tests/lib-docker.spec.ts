@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { ConfigError } from '../scripts/lib/config.ts'
-import { dockerCleanup, dockerRules, ruleContainers, ruleImages, worktreeContainers } from '../scripts/lib/docker.ts'
-import type { Container, Image, Runner } from '../scripts/lib/docker.ts'
+import { dockerCleanup, dockerRules, ruleContainers, ruleImages, worktreeContainers } from '../scripts/lib/cleanup/docker.ts'
+import type { Container, Image, Runner } from '../scripts/lib/cleanup/docker.ts'
 import type { RunResult } from '../scripts/lib/proc.ts'
 
 const WT = '/repo/worktrees/feat-a'

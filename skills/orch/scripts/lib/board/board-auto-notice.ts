@@ -1,12 +1,12 @@
 // 자동 반영 알림(docs/features/board-follow/design.md 「반영 알림」). 루프 보드 단계가 board-sync 뒤에 부른다(loop/steps/board.ts).
 //
 // 보드 항목의 되돌리기 기록(auto-undo, board.ts 의 「자동 반영 기록」)마다 주 Run 에 한 번 알린다.
-// 기본 전송은 DIGEST 로 모은다(lib/notice-digest.ts 의 DIGEST_KINDS). 반영이 맞는지는 사람이 보드에서 확인하고, 바로 깨울 일이 아니다.
+// 기본 전송은 DIGEST 로 모은다(lib/coordinator/notice-digest.ts 의 DIGEST_KINDS). 반영이 맞는지는 사람이 보드에서 확인하고, 바로 깨울 일이 아니다.
 //   BOARD-AUTO <id> <종류> PR #<N> <끝낸 단계> -> <더한 단계>, 되돌리기: orch board undo <id>
 // PR 줄이 있는 항목은 머지됨이 된 줄(`PR1 저장`)을 끝낸 단계 자리에, 새로 생긴 줄을 더한 단계 자리에 함께 적는다.
 // 끝낸 단계는 before 에서 끝나지 않았고 after 에서 끝난 줄, 더한 단계는 before 에 없던 줄이다. 여럿이면 `; ` 로 붙이고 없으면 `-` 다.
 // 알림은 보드의 기록에서 만든다. 그래서 board-sync 가 쓴 기록이든 루프 밖의 finish-pr 이 쓴 기록이든 다음 틱에 같은 꼴로 알린다.
-// 맡는 저장소: lib/wait-events.ts 의 waitLines 와 같다. dispatch 있는 worker 줄이 있으면 그 dispatch 를 띄운 저장소, 없으면 보드 파일이 든 저장소다.
+// 맡는 저장소: lib/advance/wait-events.ts 의 waitLines 와 같다. dispatch 있는 worker 줄이 있으면 그 dispatch 를 띄운 저장소, 없으면 보드 파일이 든 저장소다.
 //   어느 쪽도 이 저장소가 아니면 알리지 않는다.
 // 한 번 알림 기록: <머신 폴더>/board-auto-notified.json 의 { "<보드 실경로>#<id>": "<종류>:<PR>@<at>" }. 파일 옆 잠금 안에서 읽고, 보내고, 쓴다.
 //   적은 값과 다르면 새 반영이다. at 은 초 단위라 같은 초에 다른 PR 의 반영이 와도 종류와 PR 로 가린다. 보낸 뒤에 적어, 잃는 것보다 한 번 더 받는 쪽을 택한다. 보드에 없는 항목의 값은 쓸 때 지운다.
@@ -14,14 +14,14 @@
 
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { withFileLock } from '../../../../modules/file-lock.ts'
-import { boardWorkerRows } from '../core/board-workers.ts'
-import { isObject } from '../core/json.ts'
+import { withFileLock } from '../../../../../modules/file-lock.ts'
+import { boardWorkerRows } from '../../core/board-workers.ts'
+import { isObject } from '../../core/json.ts'
 import { boardOwnership, readBoard } from './board.ts'
-import { mainCheckout } from './git.ts'
-import { machineDir } from './machine.ts'
-import { boardRepo } from './main-guard.ts'
-import { sendNotice } from './run-notice.ts'
+import { mainCheckout } from '../git.ts'
+import { machineDir } from '../machine/machine.ts'
+import { boardRepo } from '../coordinator/main-guard.ts'
+import { sendNotice } from '../coordinator/run-notice.ts'
 
 type Line = { text: string; done: boolean }
 type Side = { lines?: Record<string, unknown>; fields?: Record<string, unknown> }

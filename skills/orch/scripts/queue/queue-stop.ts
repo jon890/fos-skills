@@ -1,10 +1,10 @@
 // 사용법: orch queue stop [--pid PID] [--wait SEC] [--repo DIR] [--not-main REASON]
 //
 // 저장소 큐 잠금(<orch 루트>/state/merge-queue.lock)을 쥔 머지 큐 프로세스에 SIGTERM 을 보내 멈춘다.
-// 머지 뒤 단계에서 걸려 잠금을 쥔 채 끝나지 않는 큐(상주 루프와 doctor 의 QUEUE-STUCK, lib/queue-turn.ts 머리 주석의 「멈춘 큐 판정」)를 풀려는 것이다.
+// 머지 뒤 단계에서 걸려 잠금을 쥔 채 끝나지 않는 큐(상주 루프와 doctor 의 QUEUE-STUCK, lib/queue/queue-turn.ts 머리 주석의 「멈춘 큐 판정」)를 풀려는 것이다.
 // 머지 큐는 SIGTERM 을 받으면 진행 중인 자식을 끊고 합친 사본, 차례 기록, 잠금, 실행권을 정리한 뒤 끝난다(merge_queue.ts 머리 주석의 「신호」).
 //
-// 쓰기 경계: 다른 Run 의 PR 까지 든 저장소 큐를 끄므로 lib/main-guard.ts 의 guardWrite('queue stop') 를 먼저 부른다(ADR-035).
+// 쓰기 경계: 다른 Run 의 PR 까지 든 저장소 큐를 끄므로 lib/coordinator/main-guard.ts 의 guardWrite('queue stop') 를 먼저 부른다(ADR-035).
 //   메인이 아닌 Run 은 NOT-MAIN 으로 거절한다. 꼭 꺼야 하면 --not-main <이유> 로 우회 기록을 남기고 메인에게 알린다.
 //
 // 끄기 전 확인(하나라도 어긋나면 신호를 보내지 않는다):
@@ -12,8 +12,8 @@
 //   2. --pid 를 줬으면 잠금의 pid 와 같아야 한다. 알림을 받은 뒤 다른 큐가 잠금을 잡았으면 그 큐를 끄지 않는다
 //   3. 그 pid 가 살아 있어야 한다. 죽었으면 QUEUE-STOP-NONE 이다. 남은 잠금은 다음 큐가 회수한다
 //   4. 잠금에 적힌 시작 시각과 명령줄(lib/process.ts 의 identity)이 지금 그 pid 의 것과 같아야 한다. PID 만 든 옛 잠금은 이 대조를 건너뛴다
-//   5. 명령줄이 머지 큐(`merge_queue.`)이고 테스트 프로세스가 아니어야 한다(lib/queue-process.ts 의 isQueueCommand)
-//   6. 이 저장소의 큐여야 한다(lib/queue-process.ts 의 repoQueues: 명령줄의 --repo 가 같은 주 checkout 이거나 이 저장소에 그 pid 의 차례 기록이 있다)
+//   5. 명령줄이 머지 큐(`merge_queue.`)이고 테스트 프로세스가 아니어야 한다(lib/queue/queue-process.ts 의 isQueueCommand)
+//   6. 이 저장소의 큐여야 한다(lib/queue/queue-process.ts 의 repoQueues: 명령줄의 --repo 가 같은 주 checkout 이거나 이 저장소에 그 pid 의 차례 기록이 있다)
 //   7. 이 명령 자신이 아니어야 한다
 //
 // 신호 뒤: --wait 초(기본 30) 동안 끝나기를 기다린다. 그 3분의 1이 지나도 살아 있으면 큐의 바로 아래 자식에 SIGTERM 을 한 번 보낸다.
@@ -32,12 +32,12 @@ import { parseArgs } from 'node:util'
 import { join } from 'node:path'
 import { expandArgs } from '../lib/args.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { pathOf } from '../lib/paths.ts'
 import { alive, identity } from '../lib/process.ts'
-import { queueLockOwner } from '../lib/queue-lock.ts'
-import { isQueueCommand, processes, repoQueues } from '../lib/queue-process.ts'
-import { readTurns } from '../lib/queue-turn.ts'
+import { queueLockOwner } from '../lib/queue/queue-lock.ts'
+import { isQueueCommand, processes, repoQueues } from '../lib/queue/queue-process.ts'
+import { readTurns } from '../lib/queue/queue-turn.ts'
 import { run } from '../lib/proc.ts'
 
 const USAGE = 'usage: orch queue stop [--pid PID] [--wait SEC] [--repo DIR] [--not-main REASON]'

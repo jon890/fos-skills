@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { localDate, parse, parseLegacy, sameTopic, statusOf, validSlug } from '../scripts/lib/study.ts'
+import { localDate, parse, parseLegacy, sameTopic, statusOf, validSlug } from '../scripts/lib/records/study.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/study/study-candidates.ts', import.meta.url))
 // ai-analysis 의 .orch/study/candidates.md 를 2026-11-01 에 복사한 것이다. 원본은 고치지 않는다

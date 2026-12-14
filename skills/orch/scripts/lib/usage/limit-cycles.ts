@@ -10,9 +10,9 @@
 // 쓰기 실패는 부르는 쪽이 LIMIT-CYCLES-FAIL 한 줄로 남기고 원래 동작을 계속한다.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { withFileLock } from '../../../../modules/file-lock.ts'
-import type { LimitReading } from './launch-limits.ts'
-import { ensure, pathOf } from './paths.ts'
+import { withFileLock } from '../../../../../modules/file-lock.ts'
+import type { LimitReading } from '../accounts/launch-limits.ts'
+import { ensure, pathOf } from '../paths.ts'
 
 export type LimitCycle = { provider: string; account: string; limit: string; label: string; max_used: number; first_at: string; last_at: string; resets_at: string }
 export type LimitCycles = Record<string, LimitCycle>

@@ -1,5 +1,5 @@
 // 배포 뒤 할 일 목록을 보고 끝낸다. 마무리는 더 이상 새 항목을 옮기지 않는다(사용자 결정 2026-11-24). 이미 있는 항목을 끝내는 데 쓴다.
-// 배포 확인과 묶은 알림은 상주 루프(lib/followups.ts 머리 주석의 「루프 확인」)다. 값의 규칙은 core/followups.ts 가 소유한다.
+// 배포 확인과 묶은 알림은 상주 루프(lib/advance/followups.ts 머리 주석의 「루프 확인」)다. 값의 규칙은 core/followups.ts 가 소유한다.
 //
 // 사용법:
 //     orch followup list [--all] [--repo DIR]
@@ -22,10 +22,10 @@
 import { parseArgs } from 'node:util'
 import { followupLine, openFollowups } from '../core/followups.ts'
 import { expandArgs } from '../lib/args.ts'
-import { finishFollowup, loadFollowups } from '../lib/followups.ts'
+import { finishFollowup, loadFollowups } from '../lib/advance/followups.ts'
 import { real } from '../lib/fs.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 
 const USAGE = `사용법:
   orch followup list [--all] [--repo DIR]
@@ -47,7 +47,7 @@ function list(repo: string, all: boolean): number {
 async function done(repo: string, pr: number, values: { note?: string; run?: string; 'no-finish'?: boolean; 'not-main'?: string }): Promise<number> {
   const guard = guardWrite(repo, 'followup done', values['not-main'], { prs: [String(pr)] })
   if (guard.code !== 0) return guard.code
-  // 끝내기와 마무리 다시 띄우기는 lib/followups.ts 의 「끝내기」 가 맡는다. 배포 뒤 확인의 통과도 같은 함수를 부른다
+  // 끝내기와 마무리 다시 띄우기는 lib/advance/followups.ts 의 「끝내기」 가 맡는다. 배포 뒤 확인의 통과도 같은 함수를 부른다
   const finished = await finishFollowup(repo, pr, { note: values.note, run: values.run, notMain: values['not-main'], noFinish: values['no-finish'] })
   for (const line of finished.lines) console.log(line)
   return finished.ok ? 0 : 1

@@ -1,5 +1,5 @@
-// 이벤트 이름의 원본(lib/events.ts 의 EVENTS)이 이름을 적은 세 곳과 같은지 본다.
-// 세 곳은 docs/flow.md 「이벤트 목록」 표의 첫 열, lib/events.ts 머리 주석 「이벤트별 필드」 블록, skills/orch/references/hooks.md 「이벤트 고르기」 표의 둘째 열이다.
+// 이벤트 이름의 원본(lib/coordinator/events.ts 의 EVENTS)이 이름을 적은 세 곳과 같은지 본다.
+// 세 곳은 docs/flow.md 「이벤트 목록」 표의 첫 열, lib/coordinator/events.ts 머리 주석 「이벤트별 필드」 블록, skills/orch/references/hooks.md 「이벤트 고르기」 표의 둘째 열이다.
 
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { EVENTS } from '../scripts/lib/events.ts'
+import { EVENTS } from '../scripts/lib/coordinator/events.ts'
 
 const ORCH = fileURLToPath(new URL('..', import.meta.url))
 const FLOW = join(ORCH, '..', '..', 'docs', 'flow.md')
-const EVENTS_TS = join(ORCH, 'scripts', 'lib', 'events.ts')
+const EVENTS_TS = join(ORCH, 'scripts', 'lib', 'coordinator', 'events.ts')
 const HOOKS = join(ORCH, 'references', 'hooks.md')
 
 const NAME = /`([a-z][a-z-]*)`/g
@@ -89,7 +89,7 @@ describe('이벤트 이름 대조', () => {
     assert.deepEqual(compare(Object.keys(EVENTS), flowNames(FLOW)), { missing: [], extra: [] })
   })
 
-  test('lib/events.ts 머리 주석 「이벤트별 필드」 가 EVENTS 와 같다', () => {
+  test('lib/coordinator/events.ts 머리 주석 「이벤트별 필드」 가 EVENTS 와 같다', () => {
     assert.deepEqual(compare(Object.keys(EVENTS), headerNames(EVENTS_TS)), { missing: [], extra: [] })
   })
 

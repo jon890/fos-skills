@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { actionsIds, ciState, failedNames, hasCancelled, parseHeadRuns, requiredCiState, rollupMissesCompletedRun, supersedeCancelled } from '../scripts/core/checks.ts'
-import type { GhOptions, GhResult } from '../scripts/lib/gh.ts'
+import type { GhOptions, GhResult } from '../scripts/lib/github/gh.ts'
 import { ghPort, withGhCall } from '../scripts/lib/github/gh-port.ts'
 import type { HeadRun } from '../scripts/core/checks.ts'
 

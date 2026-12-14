@@ -2,9 +2,9 @@
 import { appendFileSync, closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Launch } from './launched.ts'
-import { ensure, pathOf } from './paths.ts'
+import { ensure, pathOf } from '../paths.ts'
 
-// origin 은 이어 맡기기(lib/continue-worker.ts)로 생긴 후속 dispatch 의 까닭이다. returned 는 머지 전 완료 보고를 되돌린 것, stopped 는 멈춘 worker 이어 보내기다.
+// origin 은 이어 맡기기(lib/worker/continue-worker.ts)로 생긴 후속 dispatch 의 까닭이다. returned 는 머지 전 완료 보고를 되돌린 것, stopped 는 멈춘 worker 이어 보내기다.
 // spec_todos, spec_files 는 띄울 때 지시서의 할 일 수와 가리키는 파일 수다(specCounts). 머지 뒤 지시서가 지워져 나중에 셀 수 없다. 옛 이력에는 없다
 // interrupted 는 띄우기 실행이 판정 줄 없이 끝났는데 대기열 루프가 살아 있는 dispatch 를 찾아 남긴 기록의 종료 정보다(loop/steps/launch-queue.ts)
 export type LaunchHistory = Launch & { at: string; title: string | null; row: string | null; retry_of: string | null

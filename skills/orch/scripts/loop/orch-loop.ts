@@ -1,7 +1,7 @@
 // 저장소마다 하나 도는 상주 루프다. 저장소의 메인 코디네이터 Run 이 맡는다(ADR-035, lifecycle.ts 머리 주석의 「메인」, 「Run」). 틱마다 질문 확인, 정리(원격 브랜치 포함), 보드 동기화, CI 감시와 알림, tick 이벤트, 자동 머지, 충돌 PR 처리를 한다.
-// 코디네이터를 깨워야 하는 일은 그 Run 에 Orca status 메시지로 보낸다. 전송은 lib/run-notice.ts 가 맡는다.
+// 코디네이터를 깨워야 하는 일은 그 Run 에 Orca status 메시지로 보낸다. 전송은 lib/coordinator/run-notice.ts 가 맡는다.
 // 루프는 상태로만 판정한다. 루프가 없던 동안 생긴 일은 다음 틱이 다시 보므로, 죽으면 다시 띄우기만 하면 된다.
-// 상태 파일의 읽기, 생존 판정과 Run 등록은 lib/loop.ts 가 소유한다. 형식은 docs/data-schema.md 「orch 루트에 더하는 파일」 이다.
+// 상태 파일의 읽기, 생존 판정과 Run 등록은 lib/coordinator/loop.ts 가 소유한다. 형식은 docs/data-schema.md 「orch 루트에 더하는 파일」 이다.
 //
 // 사용법:
 //     orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] (--start [--take-over [--confirmed TEXT]] | --stop [--all] [--force] | --status | --foreground) [--once]
@@ -22,8 +22,8 @@
 //                    MAIN-EXISTS 뒤에는 MAIN-REQUEST <요청 명령> 과 TAKEOVER-WITH <넘겨받기 명령> 판정 줄이, TAKEOVER-CONFIRM 뒤에는 TAKEOVER-WITH 줄이 따른다.
 //                    넘겨받기는 도는 루프를 멈추고 이 Run 을 등록한 뒤 앞 Run 등록을 지우고 MAIN-TAKEN <Run> from=<앞 Run 목록>, REQUEST-OPEN <번호> <상태> <제목> 줄을 낸다.
 //                    그다음 아래처럼 띄우고, LOOP-STARTED 뒤에 WORKER-MOVED, WORKER-NOT-MOVED, WORKER-OTHER-REPO, WORKER-MOVE-FAIL, WORKER-LIST-FAIL 줄을 낸다.
-//                    루프를 띄우거나 합류하기 전에 orch 가 기록한 낡은 워크트리 소켓을 현재 SSH_AUTH_SOCK 으로 갱신한다(lib/ssh-agent.ts).
-//                    그다음 등록한다(lib/loop.ts 의 registerRun). 살아 있는 루프가 없으면 자기 자신을 --foreground 로
+//                    루프를 띄우거나 합류하기 전에 orch 가 기록한 낡은 워크트리 소켓을 현재 SSH_AUTH_SOCK 으로 갱신한다(lib/launch/ssh-agent.ts).
+//                    그다음 등록한다(lib/coordinator/loop.ts 의 registerRun). 살아 있는 루프가 없으면 자기 자신을 --foreground 로
 //                    분리해(detached, stdio ignore) 띄우고, 자식이 loop.json 에 자기 pid 를 쓸 때까지 10초까지 기다린다.
 //                    하네스의 백그라운드 명령이 아니라 시간 한도에 묶이지 않는다.
 //                    LOOP-STARTED <pid> run=<Run id 또는 -> 와 0. 30초 안에 쓰지 않으면 자식을 끝내고 LOOP-START-FAIL <이유> 와 1.
@@ -54,9 +54,9 @@
 //                    --run 이 없고 finish.run 도 없으면 등록된 Run 이 하나라도 있을 때 멈추지 않고 LOOP-STOP-SHARED <pid> runs=<목록> 와 1 이다.
 //                    등록이 하나여도 다른 세션의 Run 일 수 있어, 다른 세션의 루프를 끊지 않으려는 것이다. --all 을 주면 모두 지우고 멈춘다.
 //                    Run 대조: --run 의 Run 이 등록돼 있거나(옛 루프면 loop.json 의 run 이 그 Run 이다) --all 의 등록이 하나라도 있으면,
-//                    부른 세션의 Run(lib/main-guard.ts 의 callerRun, run-current)이 그 Run 들과 모두 같을 때만 멈춘다.
+//                    부른 세션의 Run(lib/coordinator/main-guard.ts 의 callerRun, run-current)이 그 Run 들과 모두 같을 때만 멈춘다.
 //                    다르거나 세션이 Run 에 묶이지 않았거나 읽지 못하면 등록도 지우지 않고 LOOP-STOP-FOREIGN <pid> runs=<목록> caller=<Run, - 또는 unknown>,
-//                    LOOP-STOP-NOTIFY <그 Run 의 코디네이터에게 알리는 명령(lib/run-guidance.ts 의 ownerNotice)> 과 `안내: …` 한 줄, 5 다.
+//                    LOOP-STOP-NOTIFY <그 Run 의 코디네이터에게 알리는 명령(lib/coordinator/run-guidance.ts 의 ownerNotice)> 과 `안내: …` 한 줄, 5 다.
 //                    다른 세션이 doctor 안내를 복사해 --all 로 남의 루프를 멈추고 등록까지 지운 일이 있었다(2026-11-27).
 //                    --force 를 주면 대조하지 않는다. 사람이 일부러 멈출 때만 쓴다. Run 기록이 없는 루프는 대조하지 않고 지금처럼 멈춘다.
 //                    등록을 뺀 뒤 신호를 보내기 직전에 다른 세션이 합류했으면 멈추지 않고 LOOP-LEFT <pid> run=<Run id> runs=<목록> 와 0 이다.
@@ -64,9 +64,9 @@
 //                    loop.json 의 pid 에 TERM 을 보내고 20초까지 끝나기를 기다린다. LOOP-STOPPED <pid> 와 0,
 //                    루프가 없으면 LOOP-NOT-RUNNING 과 0, 20초 뒤에도 살아 있으면 LOOP-STOP-TIMEOUT <pid> 와 1.
 //                    pid 가 살아 있어도 그 명령줄에 orch-loop 가 없으면 루프가 아니다. 죽은 루프의 pid 를 다른 프로세스가 다시 받았을 수 있다.
-//                    ps 로 판정할 수 없으면(lib/loop.ts 의 isLoopProcess 가 null) 신호를 보내지 않고 LOOP-STOP-UNKNOWN <pid> <이유> 와 1.
+//                    ps 로 판정할 수 없으면(lib/coordinator/loop.ts 의 isLoopProcess 가 null) 신호를 보내지 않고 LOOP-STOP-UNKNOWN <pid> <이유> 와 1.
 //                    루프가 아닌 프로세스에 TERM 을 보내지 않으려는 것이다
-//     --status       LOOP-ALIVE <pid> run=<…> last_tick=<…> alive_at=<…> bundle=<버전 또는 -> 와 0, LOOP-DEAD <repo> <이유> 와 1. 판정은 lib/loop.ts 의 loopStatus
+//     --status       LOOP-ALIVE <pid> run=<…> last_tick=<…> alive_at=<…> bundle=<버전 또는 -> 와 0, LOOP-DEAD <repo> <이유> 와 1. 판정은 lib/coordinator/loop.ts 의 loopStatus
 //     --foreground   지금 프로세스에서 틱을 돈다. --start 의 자식과 테스트가 쓴다. 신호를 받으면 진행 중인 틱 자식을 끝내고(lifecycle.ts 머리 주석의 「틱 자식」)
 //                    128 + 신호 번호. --repo 폴더가 사라지면 LOOP-REPO-GONE <repo> 를 내고 143 으로 끝난다. 상태 폴더를 다시 만들지 않는다
 //                    (lifecycle.ts 머리 주석의 「대상 폴더」)
@@ -139,8 +139,8 @@
 //
 // 알림 방식: 코디네이터가 할 일이 있는 kind 는 그 틱에 Run 메시지로 바로 보내고, WATCH-ERROR, LEGACY-NOTICE, STAGE-STALLED, LOOP-RESTARTED 는 loop.log 에 남긴 뒤
 //     state/notice-digest/<Run>.json 에 모아 pipeline.digest_sec(기본 1800)마다 DIGEST 하나로 보낸다. 같은 WATCH-ERROR 가 연속 세 번째 틱에 바로 보낸다.
-//     한 Run 에 여러 저장소의 루프가 있으면 lib/run-notice.ts 가 머신 폴더의 run-notices/<Run>/<해시> 로 다른 루프가 보낸 같은 알림을 건너뛴다.
-//     어떤 kind 가 어느 쪽인지의 표는 lib/notice-digest.ts 와 references/waiting.md 가 갖는다. 틱마다 Run 별로 flushDigest 를 부른다.
+//     한 Run 에 여러 저장소의 루프가 있으면 lib/coordinator/run-notice.ts 가 머신 폴더의 run-notices/<Run>/<해시> 로 다른 루프가 보낸 같은 알림을 건너뛴다.
+//     어떤 kind 가 어느 쪽인지의 표는 lib/coordinator/notice-digest.ts 와 references/waiting.md 가 갖는다. 틱마다 Run 별로 flushDigest 를 부른다.
 //
 // 환경 변수: ORCA(orca 실행 파일), GH(gh 실행 파일), HEAVY_SLOT_DIR, HEAVY_HOLD_MAX(자리 보유 확인), CLEANUP_SWEEP(정리 명령. 기본은 이 폴더의 cleanup-sweep.ts),
 //     BOARD_SYNC(보드 동기화 명령. 기본은 이 폴더의 board-sync.ts), ORCH_LOOP_ALIVE_SEC(생존 타이머 간격),
@@ -163,14 +163,14 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { ConfigError } from '../lib/config.ts'
-import { ghNetworkObservations, ghTickOffline, withGhTick, withGhTickChild } from '../lib/gh-tick.ts'
-import { reportNetworkChanges } from '../lib/notice-digest.ts'
-import { withLoopCaller } from '../lib/main-guard-context.ts'
+import { ghNetworkObservations, ghTickOffline, withGhTick, withGhTickChild } from '../lib/github/gh-tick.ts'
+import { reportNetworkChanges } from '../lib/coordinator/notice-digest.ts'
+import { withLoopCaller } from '../lib/coordinator/main-guard-context.ts'
 import { mainCheckout } from '../lib/git.ts'
-import { DEFAULT_ALIVE_SEC } from '../lib/loop.ts'
+import { DEFAULT_ALIVE_SEC } from '../lib/coordinator/loop.ts'
 import { withRun } from '../lib/proc.ts'
 import type { RunOptions, RunResult } from '../lib/proc.ts'
-import { setNoticeOwner } from '../lib/run-notice.ts'
+import { setNoticeOwner } from '../lib/coordinator/run-notice.ts'
 import { aliveSec, foreground, handleSignals, start, status, stop, Usage, watchParent } from './lifecycle.ts'
 import type { TickRunner } from './lifecycle.ts'
 import { runAutoMerge } from './steps/auto-merge.ts'

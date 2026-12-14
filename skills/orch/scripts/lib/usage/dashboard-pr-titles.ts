@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { apiTarget, ghBin } from './gh.ts'
+import { apiTarget, ghBin } from '../github/gh.ts'
 import type { tasksJson } from './dashboard-data.ts'
 
 type Pull = { number: number; title: string }

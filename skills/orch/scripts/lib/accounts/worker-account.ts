@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
-import { isObject } from '../core/json.ts'
+import { isObject } from '../../core/json.ts'
 import { homeOf, profilesRoot } from './claude-profile.ts'
-import { orcaJson } from './orca.ts'
+import { orcaJson } from '../orca.ts'
 
 export type Provider = 'claude' | 'codex'
 type AccountList = { id: string | null; accounts: Record<string, unknown>[]; result: Record<string, unknown> }

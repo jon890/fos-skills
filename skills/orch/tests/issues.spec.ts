@@ -1,4 +1,4 @@
-// 기능 이슈 만들기와 붙이기(lib/issues.ts)를 orch board issue 명령과 대역 gh 로 본다. 스펙: docs/features/issue-tracking/spec.md
+// 기능 이슈 만들기와 붙이기(lib/board/issues.ts)를 orch board issue 명령과 대역 gh 로 본다. 스펙: docs/features/issue-tracking/spec.md
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'

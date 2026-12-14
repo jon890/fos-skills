@@ -21,9 +21,9 @@
 
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { realPath } from './fs.ts'
-import { mainCheckout } from './git.ts'
-import { ensure, pathOf } from './paths.ts'
+import { realPath } from '../fs.ts'
+import { mainCheckout } from '../git.ts'
+import { ensure, pathOf } from '../paths.ts'
 
 export type VerifyRecord = { name: string; path: string; sha: string; at: string; session: string | null }
 

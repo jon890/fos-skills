@@ -1,8 +1,8 @@
 # 7. 머지와 정리
 
-**worker 가 일하는 중인지, 끝났는지, 사용자가 넘겨받았는지는 `scripts/lib/worker-state.ts` 한 곳이 정한다.** `cleanup-sweep.ts`, `orch-doctor.ts`, `lib/lost-workers.ts` 가 같은 판정을 쓰고, 입력과 판정 순서는 그 파일 머리 주석이 소유한다. 끝난 dispatch 위에 PR 이 MERGED 이거나, PR 이 없고 base 보다 앞선 커밋이 0 개면 치워도 된다. `user_takeover` 표시라도 화면이 에이전트 작업 중이면 일하는 중으로 본다.
+**worker 가 일하는 중인지, 끝났는지, 사용자가 넘겨받았는지는 `scripts/lib/worker/worker-state.ts` 한 곳이 정한다.** `cleanup-sweep.ts`, `orch-doctor.ts`, `lib/worker/lost-workers.ts` 가 같은 판정을 쓰고, 입력과 판정 순서는 그 파일 머리 주석이 소유한다. 끝난 dispatch 위에 PR 이 MERGED 이거나, PR 이 없고 base 보다 앞선 커밋이 0 개면 치워도 된다. `user_takeover` 표시라도 화면이 에이전트 작업 중이면 일하는 중으로 본다.
 
-`cleanup-sweep.ts` 와 `remove-worktree.ts` 는 삭제 전에 그 경로와 하위 경로의 터미널 소유 상태를 확인한다. 소유 상태를 읽는 범위와 방법, 끝난 dispatch 터미널의 `남김` 사유는 `scripts/lib/ownership.ts` 머리 주석이 소유한다. 터미널 목록이나 소유 상태를 읽지 못하면 빈 셸도 닫지 않고 남긴다.
+`cleanup-sweep.ts` 와 `remove-worktree.ts` 는 삭제 전에 그 경로와 하위 경로의 터미널 소유 상태를 확인한다. 소유 상태를 읽는 범위와 방법, 끝난 dispatch 터미널의 `남김` 사유는 `scripts/lib/cleanup/ownership.ts` 머리 주석이 소유한다. 터미널 목록이나 소유 상태를 읽지 못하면 빈 셸도 닫지 않고 남긴다.
 
 `user_takeover` 는 사용자가 의도해 넘겨받은 터미널과, worker 의 claude 가 끝난 뒤 그 셸에 입력이 들어가 자동으로 기록된 터미널을 구분하지 못한다. 사용자 터미널을 잘못 닫는 것이 남기는 것보다 나쁘므로 기본은 남긴다.
 
@@ -57,7 +57,7 @@ PR 번호는 머지할 순서대로 인자 하나씩 준다. `migrations` 설정
 큐는 차례 PR 의 CI 를 기다리는 동안 넘긴 PR 을 앞지르기 조건으로만 머지하고, 머지하지 못한 PR 은 큐가 끝난 뒤 루프가 다시 건다. 이 PR 도 직접 걸지 않는다. 마이그레이션을 더한 PR 은 넘기지 않는다. 조건은 `queue/merge_queue.ts` 머리 주석의 "넘김" 이 소유한다.
 
 **머지 큐가 잠금을 쥔 채 멈추면 상주 루프가 Run 에 `QUEUE-STUCK` 을 한 번 보낸다.** `orch doctor` 도 같은 줄을 낸다.
-한 단계에 오래 머물렀거나, 차례 PR 이 이미 머지됐는데 단계가 그대로일 때다. 기준 시간은 `lib/queue-turn.ts` 머리 주석의 「멈춘 큐 판정」 이 소유한다.
+한 단계에 오래 머물렀거나, 차례 PR 이 이미 머지됐는데 단계가 그대로일 때다. 기준 시간은 `lib/queue/queue-turn.ts` 머리 주석의 「멈춘 큐 판정」 이 소유한다.
 알림에는 큐 pid, 차례 PR, 단계, 경과 시간, 멈추는 명령, 큐 프로세스와 그 자손의 `ps` 줄이 든다. 알림 본문을 그대로 두면 어느 자식이 걸렸는지 나중에 원인을 찾을 수 있다.
 큐 로그와 PR 상태를 보고 멈췄다고 판단하면 알림의 명령으로 끈다.
 
@@ -83,9 +83,9 @@ orch queue stop --pid <pid>
 
 #### 마지막 PR 판정
 
-`!` 와 `~` 가 없으면 PR 제목에서 업무 번호를 뽑았고, 같은 업무의 다른 열린 PR 도 같은 업무를 가리키는 다른 지시서도 없을 때 마지막 PR 이다. 조건과 판정 줄은 `scripts/lib/last-pr.ts` 머리 주석이 소유한다.
+`!` 와 `~` 가 없으면 PR 제목에서 업무 번호를 뽑았고, 같은 업무의 다른 열린 PR 도 같은 업무를 가리키는 다른 지시서도 없을 때 마지막 PR 이다. 조건과 판정 줄은 `scripts/lib/pr/last-pr.ts` 머리 주석이 소유한다.
 판정하지 못하면(번호 없음, `spec_task_pattern` 없음, gh 조회 실패) 중간 PR 로 본다. 업무를 일찍 완료하는 것이 늦게 완료하는 것보다 되돌리기 어렵다.
-단 보드 항목은 예외다. 단계가 모두 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없으면 닫는다(gh 조회 실패는 제외). 업무 번호 규칙(`task_pattern`)이 없는 저장소의 PR 하나짜리 일이 머지 뒤에도 열려 있지 않게 하려는 것이다. 조건은 `scripts/lib/last-pr.ts` 의 `closeUnjudged` 가 소유하고 보드 동기화와 마무리가 함께 쓴다.
+단 보드 항목은 예외다. 단계가 모두 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없으면 닫는다(gh 조회 실패는 제외). 업무 번호 규칙(`task_pattern`)이 없는 저장소의 PR 하나짜리 일이 머지 뒤에도 열려 있지 않게 하려는 것이다. 조건은 `scripts/lib/pr/last-pr.ts` 의 `closeUnjudged` 가 소유하고 보드 동기화와 마무리가 함께 쓴다.
 마무리는 끝난 단계까지 어느 단계도 PR 번호를 적지 않았고 남은 단계가 하나뿐이면 그 단계를 이 PR 의 단계로 보고 끝낸 뒤 항목을 닫는다. 남은 단계가 둘 이상이면 어느 단계인지 알 수 없어 그대로 둔다.
 보드 동기화(`board-sync.ts`)도 머지를 본 틱에 같은 판정을 쓴다. 그 PR 의 마무리가 돌고 있으면 보드 동기화는 그 항목을 마무리에 맡긴다([`board.md`](board.md)).
 
@@ -160,7 +160,7 @@ worker 는 처음부터 ready 상태로 PR 을 연다.
 GitHub API 사용 한도에 걸리면 `GATE-PENDING <PR>` 과 초기화 시각을 낸다. 초기화 시각을 읽지 못하면 다음 재시도 시각을 낸다. `--wait` 는 전체 대기 한도 안에서 해당 시각이 지나면 조회를 다시 한다.
 GitHub 에 연결하지 못해도 `GATE-PENDING <PR>` 과 재실행 안내를 낸다. `--wait` 는 전체 대기 한도 안에서 조회를 다시 시도한다.
 리뷰 중인지는 봇의 대기 중 리뷰, Codex 요약 댓글의 `codex-review-state`, 👀 반응으로 확인한다. 막는 지적이 모두 지금 HEAD 보다 앞 커밋에 있고 HEAD 영수증이 없으면 [새 HEAD 에 재리뷰를 요청한 뒤](overlay.md#믿는-리뷰-봇의-영수증) 기다린다.
-기다리는 동안 1분마다 `CHECK-WAIT` 나 `REVIEW-WAIT` 줄로 몇 분째 무엇을 기다리는지 낸다. 앞 커밋의 리뷰를 인정하는 기준은 `scripts/lib/review-bot.ts`의 `judgeTrustedBotReviews`가 정한다.
+기다리는 동안 1분마다 `CHECK-WAIT` 나 `REVIEW-WAIT` 줄로 몇 분째 무엇을 기다리는지 낸다. 앞 커밋의 리뷰를 인정하는 기준은 `scripts/lib/review/review-bot.ts`의 `judgeTrustedBotReviews`가 정한다.
 worker 는 준비됨을 보내기 전에 이 명령을 통과해야 한다(공통 지시서). draft 는 `GATE-FAIL` 이다. `GATE-OK` 와 `HOLD` 가 함께 나오면 이유를 모두 `orch worker report --ready <PR> --body` 에 적어 보낸다. 실제 머지는 보류와 조회 실패가 해소된 뒤에 한다. 옵션과 출력은 `scripts/queue/gate.ts` 파일 맨 위에 설명한다.
 
 `HELD <PR> <이유>` 줄(`--full` 은 `보류`)의 PR 은 겹친 PR 이 머지된 뒤 다시 돌린다. ready 로 바꾼 PR 은 `READY <PR>` 이다. base 와 충돌하는 PR 은 그 worker 에게 base 를 합치게 한다.
@@ -387,7 +387,7 @@ orch queue merge 101 '102:./bin/backup-db.sh orders "before-pr-$PR"' 103
 **마무리는 PR 본문의 `후속 검증` 줄로 막거나 배포 뒤 할 일을 만들지 않는다(사용자 결정 2026-11-24).** 배포 뒤 확인은 보드 항목의 단계로 남긴다.
 아래 목록은 그 전에 옮겨진 항목을 알리고 끝내는 데 쓴다. 끝나지 않은 항목이 있는 PR 은 정리가 지시서를 남기고, 마무리도 지시서, 업무 완료, 보드를 남긴 채 FINISH-DONE 이다.
 목록은 저장소마다 `<orch 루트>/state/followups.json` 하나다. `orch status` 의 `FOLLOWUPS`, `FOLLOWUP` 줄과 `orch followup list` 로 보고, 보드 파일이 있으면 `followup-<PR>` 항목(wait)으로도 보인다.
-상주 루프가 머지 커밋의 배포를 확인하면(배포 설정 `finish.deploy_workflow` 가 있으면 그 실행으로, 없으면 머지 즉시) 확인된 항목을 묶어 `FOLLOWUP-READY` 를 한 번 보낸다. 알린 항목은 다시 알리지 않는다. 판정과 기록은 `scripts/lib/followups.ts` 머리 주석이 소유한다.
+상주 루프가 머지 커밋의 배포를 확인하면(배포 설정 `finish.deploy_workflow` 가 있으면 그 실행으로, 없으면 머지 즉시) 확인된 항목을 묶어 `FOLLOWUP-READY` 를 한 번 보낸다. 알린 항목은 다시 알리지 않는다. 판정과 기록은 `scripts/lib/advance/followups.ts` 머리 주석이 소유한다.
 알림을 받으면 배포된 환경에서 그 글대로 확인하고 결과를 PR 이나 업무에 남긴 뒤 끝낸다.
 
 ```bash
@@ -495,7 +495,7 @@ fi
 
 **작업이 끝난 워크트리는 `remove-worktree.ts` 로만 지운다.** `git worktree remove` 를 바로 쓰지 않는다.
 거부하는 경우와 전제는 스크립트 머리 주석이 소유한다. squash 머지로 거부되면 `--merged-head` 를 주고(아래), PR 이 `MERGED` 인 것을 확인했으면 사용자에게 묻지 않고 지운다.
-**워크트리를 쥔 것이 자식 없는 Orca 기본 셸(「Terminal 1」 같은 에이전트 없는 로그인 셸)뿐이면 스스로 그 터미널을 닫고 지운다.** 끝난 worker 의 워크트리에서만 닫고, 에이전트 터미널, 살아 있는 dispatch 의 터미널, 자식이 있는 셸, worker 기록이 없는 워크트리의 셸(사람이 연 셸일 수 있다)은 남긴다. 커밋 안 된 변경처럼 어차피 거부할 워크트리면 셸을 닫기 전에 거부한다. 판정은 `scripts/lib/idle-shells.ts` 한 곳이 소유하고 `cleanup-sweep.ts` 도 같은 판정을 쓴다.
+**워크트리를 쥔 것이 자식 없는 Orca 기본 셸(「Terminal 1」 같은 에이전트 없는 로그인 셸)뿐이면 스스로 그 터미널을 닫고 지운다.** 끝난 worker 의 워크트리에서만 닫고, 에이전트 터미널, 살아 있는 dispatch 의 터미널, 자식이 있는 셸, worker 기록이 없는 워크트리의 셸(사람이 연 셸일 수 있다)은 남긴다. 커밋 안 된 변경처럼 어차피 거부할 워크트리면 셸을 닫기 전에 거부한다. 판정은 `scripts/lib/cleanup/idle-shells.ts` 한 곳이 소유하고 `cleanup-sweep.ts` 도 같은 판정을 쓴다.
 거부되면 먼저 그 worker 터미널을 닫고 `--wait 30` 을 붙여 다시 돌린다.
 거부 줄의 pid 가 끝난 dispatch 의 것이면 `orch cleanup sweep --kill-holders` 로 끈다. 위 판정이 「끝남」 인 워크트리(PR MERGED, PR 없이 끝남)의 남은 프로세스만 끈다. lsof 로 직접 찾아 끄지 않는다.
 
@@ -524,7 +524,7 @@ squash 머지된 PR 이면 `--merged-head "$PR_HEAD"` 를 더한다. `cleanup-sw
 
 **작업이 띄운 컨테이너와 쌓은 이미지도 정리가 반납한다.** 검사 스크립트의 trap 은 셸이 신호로 죽으면 돌지 않아, 끊긴 worker 의 컨테이너가 남는다.
 **귀속을 확인한 것만 지운다.** 같은 PC 에 다른 프로젝트의 Testcontainers, compose 컨테이너와 볼륨이 함께 있다.
-판정과 출력 줄은 `scripts/lib/docker.ts` 머리 주석이 소유한다.
+판정과 출력 줄은 `scripts/lib/cleanup/docker.ts` 머리 주석이 소유한다.
 
 | 언제 | 지우는 것 | 근거 |
 | --- | --- | --- |
@@ -564,7 +564,7 @@ Docker 실행 파일이나 데몬 소켓이 없거나 데몬 연결이 거부되
 - 재부팅이나 Orca 재시작으로 끊긴 worker 의 워크트리, 터미널, 지시서. PR 이 MERGED 여도 남긴다. 코디네이터가 `orch worker resume` 으로 이어 간다
 - 배포 뒤 할 일 목록에 끝나지 않은 항목이 있는 머지된 PR 의 지시서. 워크트리는 남기지 않는다
 
-끊김인지 오류인지, 어느 dispatch 를 볼지는 `scripts/lib/worker-state.ts` 머리 주석의 「failed 의 이유」 가, 남기는 조건과 줄은 `scripts/cleanup/steps/worktrees.ts` 머리 주석의 「남기는 워크트리」 가 소유한다.
+끊김인지 오류인지, 어느 dispatch 를 볼지는 `scripts/lib/worker/worker-state.ts` 머리 주석의 「failed 의 이유」 가, 남기는 조건과 줄은 `scripts/cleanup/steps/worktrees.ts` 머리 주석의 「남기는 워크트리」 가 소유한다.
 **다시 띄우지 않기로 정한 워크트리는 `--remove-kept` 로 지운다.** 커밋 안 된 변경과 원격에 없는 커밋은 그래도 막는다. 그 워크트리만 지우는 옵션이 아니라, 다른 정리 대상도 평소처럼 함께 정리한다.
 끊긴 지 하루가 넘으면 `orch doctor` 가 `KEPT-LOST` 줄과 이 명령을 낸다. 자동으로 지우지 않는다.
 

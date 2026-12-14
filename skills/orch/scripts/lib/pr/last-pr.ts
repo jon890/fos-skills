@@ -18,18 +18,18 @@
 //
 // 설정: config.json 의 finish 절 task_pattern, spec_task_pattern, specs_dir 다(rulesFrom). 정규식은 Python 정규식이고(lib/py.ts 의 pyRegExp)
 // 업무 번호를 담을 그룹이 하나 이상 있어야 한다. 업무 번호는 영문, 숫자, `._/-` 만 받는다.
-// GH 환경 변수로 gh 실행 파일을 바꾼다(lib/gh.ts 의 ghBin).
+// GH 환경 변수로 gh 실행 파일을 바꾼다(lib/github/gh.ts 의 ghBin).
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
-import { objectOr } from '../core/json.ts'
-import { ghJson } from './gh.ts'
-import { orcaJson } from './orca.ts'
-import { FINISHED_DISPATCH } from './worker-state.ts'
-import { pyRegExp, pyStr } from './py.ts'
-import { branchesOf } from './spec.ts'
-import { readSpecFrontmatter, specDiagnostics } from './spec-frontmatter.ts'
-import { git } from './git.ts'
+import { objectOr } from '../../core/json.ts'
+import { ghJson } from '../github/gh.ts'
+import { orcaJson } from '../orca.ts'
+import { FINISHED_DISPATCH } from '../worker/worker-state.ts'
+import { pyRegExp, pyStr } from '../py.ts'
+import { branchesOf } from '../spec/spec.ts'
+import { readSpecFrontmatter, specDiagnostics } from '../spec/spec-frontmatter.ts'
+import { git } from '../git.ts'
 
 const NUMBER_OK = /^[A-Za-z0-9._/-]+$/
 
@@ -38,7 +38,7 @@ export type LastPrVerdict = { last: boolean | null; retry: boolean; number: stri
 export type MergedPr = { number: string; title: string; branch: string; head?: string; taskRef?: string | null }
 
 // 잡는 그룹 수는 core/regexp.ts 가 갖는다(키 정의 표와 검사표도 쓴다)
-import { groupCount } from '../core/regexp.ts'
+import { groupCount } from '../../core/regexp.ts'
 export { groupCount }
 
 // 업무 번호를 뽑는 정규식. 정규식이 아니거나 그룹이 없으면 Error 이고 메시지는 name 으로 시작한다
@@ -237,7 +237,7 @@ export function closeUnjudged(verdict: Pick<LastPrVerdict, 'last' | 'retry'> | n
   return !state.rulesUnreadable && state.openPrs === 0 && !state.activeWorker && !state.remainingNote && state.reachedDone && state.allStepsDone
 }
 
-// 보드 줄이 working 이어도 Orca 의 dispatch 가 끝났으면 작업 중이 아니다. 끝난 상태는 lib/worker-state.ts 의 FINISHED_DISPATCH 뿐이다.
+// 보드 줄이 working 이어도 Orca 의 dispatch 가 끝났으면 작업 중이 아니다. 끝난 상태는 lib/worker/worker-state.ts 의 FINISHED_DISPATCH 뿐이다.
 // abandoned 는 배정만 포기한 것이라 에이전트가 같은 워크트리에서 아직 돌 수 있어 끝으로 보지 않는다(references/launch.md). 그 밖의 값과 빈 값은 모르는 상태다.
 // 「끝났다」 는 판정은 이 함수(dispatchFinished) 한 곳에만 둔다. finish-pr.ts 의 tellMerged 도 쓴다.
 // 조회가 실패하거나 상태를 모르면 끝났다고 보지 않는다(허용 목록 밖은 모두 작업 중이다). 잘못 끝났다고 보면 살아 있는 worker 의 항목을 닫기 때문이다

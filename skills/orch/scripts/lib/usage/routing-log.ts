@@ -24,25 +24,25 @@ import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'n
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { loadConfig } from './config.ts'
-import { readKeys } from '../core/config-zone.ts'
-import type { Config } from '../core/config.ts'
-import { context, isReport, payload, readyOf } from './completion.ts'
-import { finishStarted } from './finish-marks.ts'
-import { acquireLock, releaseLock } from './events.ts'
-import { apiTarget, ghJson } from './gh.ts'
-import { readTtl } from './gh-budget.ts'
-import { launchHistory, type LaunchHistory } from './launch-history.ts'
-import { orcaJson } from './orca.ts'
-import { ensure, pathOf } from './paths.ts'
+import { loadConfig } from '../config.ts'
+import { readKeys } from '../../core/config-zone.ts'
+import type { Config } from '../../core/config.ts'
+import { context, isReport, payload, readyOf } from '../spec/completion.ts'
+import { finishStarted } from '../queue/finish-marks.ts'
+import { acquireLock, releaseLock } from '../coordinator/events.ts'
+import { apiTarget, ghJson } from '../github/gh.ts'
+import { readTtl } from '../github/gh-budget.ts'
+import { launchHistory, type LaunchHistory } from '../launch/launch-history.ts'
+import { orcaJson } from '../orca.ts'
+import { ensure, pathOf } from '../paths.ts'
 import { SLACK_MS, sessionTokens, TOKENS_READER } from './session-tokens.ts'
 import type { SessionFileReader } from './session-files.ts'
-import type { Tokens } from '../core/task-cost.ts'
-import { resetCuts } from '../core/limit-share.ts'
+import type { Tokens } from '../../core/task-cost.ts'
+import { resetCuts } from '../../core/limit-share.ts'
 import { accountSwitches, type AccountSwitch } from './account-switches.ts'
 import { readLimitCycles } from './limit-cycles.ts'
-import { isQuietStop, stopDispatch } from '../core/stop-reports.ts'
-import { recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
+import { isQuietStop, stopDispatch } from '../../core/stop-reports.ts'
+import { recipientOf, senderOf, threadOf } from '../../core/message-fields.ts'
 
 type Json = Record<string, any>
 type Outcome = 'merged' | 'closed'
@@ -78,7 +78,7 @@ export type RoutingRecord = {
   minutes_to_ready: number | null; minutes_waiting_user: number | null; tokens: Tokens | null
   // tokens 를 어디서 읽었는지. null 이면 이유: stale 은 Orca 사용량 파일이 dispatch 시작보다 오래됨, unavailable 은 못 찾음
   tokens_source?: TokensSource
-  // 판독 버전(lib/session-tokens.ts 의 TOKENS_READER). 없는 옛 기록의 Codex 토큰은 읽을 때 보정한다(core/task-cost.ts)
+  // 판독 버전(lib/usage/session-tokens.ts 의 TOKENS_READER). 없는 옛 기록의 Codex 토큰은 읽을 때 보정한다(core/task-cost.ts)
   tokens_reader?: number
   // 처리 로그 시각과 머지까지 사용자 대기(smart-routing PR 2). 옛 기록에 없다. 읽지 못한 묶음은 null 이다
   events?: RoutingEvents | null; minutes_waiting_user_to_end?: number | null
@@ -350,7 +350,7 @@ export function dispatchWindow(row: LaunchHistory, history: LaunchHistory[], end
   return { worktree: row.worktree, from: ms(row.at) - SLACK_MS, until }
 }
 
-// 이어 띄우기로 계정이 바뀐 시각. 같은 워크트리에서 그 dispatch 의 판독 기간 안에 있는 것이다(lib/account-switches.ts)
+// 이어 띄우기로 계정이 바뀐 시각. 같은 워크트리에서 그 dispatch 의 판독 기간 안에 있는 것이다(lib/usage/account-switches.ts)
 export function accountsOf(row: LaunchHistory, switches: AccountSwitch[], window: { from: number; until: number }): Array<{ at: string; account: string }> {
   return switches.filter(sw => sw.worktree === row.worktree && ms(sw.at) >= window.from && ms(sw.at) < window.until)
     .sort((a, b) => ms(a.at) - ms(b.at)).map(sw => ({ at: sw.at, account: sw.account }))

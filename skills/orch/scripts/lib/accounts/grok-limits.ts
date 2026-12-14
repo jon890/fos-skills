@@ -5,9 +5,9 @@
 import { accessSync, constants, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { isObject } from '../core/json.ts'
-import type { LimitEvidence } from '../core/model-limits.ts'
-import { run } from './proc.ts'
+import { isObject } from '../../core/json.ts'
+import type { LimitEvidence } from '../../core/model-limits.ts'
+import { run } from '../proc.ts'
 
 const TIMEOUT_MS = 15_000
 const BILLING_TIMEOUT_MS = 10_000

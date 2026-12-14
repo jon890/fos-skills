@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { expandArgs } from '../lib/args.ts'
 import { bundleRoot } from '../lib/bundle.ts'
 import { atomicWrite } from '../lib/fs.ts'
-import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, ruleMarks, sameBody, type RuleBody } from '../lib/common-rules.ts'
+import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, ruleMarks, sameBody, type RuleBody } from '../lib/spec/common-rules.ts'
 import { pathOf, requireMigrated } from '../lib/paths.ts'
 import { withFileLock } from '../../../../modules/file-lock.ts'
 

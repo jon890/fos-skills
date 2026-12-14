@@ -2,8 +2,8 @@
 //
 // 줄: 끝나지 않은 항목의 끝나지 않은 단계 가운데 `N. [wait: 사건 <이름>] …` 줄이다. 이름은 core/step-ready.ts 의 waitEventOf 가 읽는다.
 // 맡는 저장소: 줄마다 한 루프만 명령을 돌린다.
-//   항목에 dispatch 가 있는 worker 줄이 있으면 그 dispatch 를 띄운 저장소(lib/board.ts 의 boardOwnership)가 맡는다. 다른 루프는 건너뛴다.
-//   없으면(보드 명령으로 직접 만든 항목) 보드 파일이 든 저장소(lib/main-guard.ts 의 boardRepo)가 맡는다.
+//   항목에 dispatch 가 있는 worker 줄이 있으면 그 dispatch 를 띄운 저장소(lib/board/board.ts 의 boardOwnership)가 맡는다. 다른 루프는 건너뛴다.
+//   없으면(보드 명령으로 직접 만든 항목) 보드 파일이 든 저장소(lib/coordinator/main-guard.ts 의 boardRepo)가 맡는다.
 //   그 자리가 git 저장소가 아니면(홈 보드) 아무도 돌리지 않고 「확인할 저장소 없음」 으로 한 번 알린다.
 //   명령은 맡은 저장소의 설정(board.wait_events, core/wait-events.ts)에서만 찾는다.
 // 실행: 같은 이름은 한 번만, 이름들은 동시에 lib/proc.ts 의 runGroup 으로 주 checkout 에서 `sh -c` 로 돌린다.
@@ -20,22 +20,22 @@
 // 줄을 끝낸 뒤 WAIT-EVENT 전송이 실패하면 다시 보내지 않고 failed 로 돌려준다. 단계가 오류 줄(wait-events@<주 Run>)에 남긴다.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { withFileLock } from '../../../../modules/file-lock.ts'
-import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
-import { stageTag } from '../../../../extensions/work-board/hooks/event-tags.js'
-import { boardWorkerRows } from '../core/board-workers.ts'
-import { isObject } from '../core/json.ts'
-import { waitEventOf } from '../core/step-ready.ts'
-import { waitEventLimitMs, waitEventsOf, waitVerdict } from '../core/wait-events.ts'
-import type { WaitEvent, WaitFailure, WaitVerdict } from '../core/wait-events.ts'
-import { boardOwnership, boardSteps, readBoard } from './board.ts'
-import { writeBoard, boardPath } from './board-file.ts'
-import { find, stepsOf } from '../../../../modules/work-board/ops.ts'
-import { loadConfig } from './config.ts'
-import { mainCheckout } from './git.ts'
-import { machineDir } from './machine.ts'
-import { boardRepo } from './main-guard.ts'
-import { run, runGroup } from './proc.ts'
+import { withFileLock } from '../../../../../modules/file-lock.ts'
+import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-marks.js'
+import { stageTag } from '../../../../../extensions/work-board/hooks/event-tags.js'
+import { boardWorkerRows } from '../../core/board-workers.ts'
+import { isObject } from '../../core/json.ts'
+import { waitEventOf } from '../../core/step-ready.ts'
+import { waitEventLimitMs, waitEventsOf, waitVerdict } from '../../core/wait-events.ts'
+import type { WaitEvent, WaitFailure, WaitVerdict } from '../../core/wait-events.ts'
+import { boardOwnership, boardSteps, readBoard } from '../board/board.ts'
+import { writeBoard, boardPath } from '../board/board-file.ts'
+import { find, stepsOf } from '../../../../../modules/work-board/ops.ts'
+import { loadConfig } from '../config.ts'
+import { mainCheckout } from '../git.ts'
+import { machineDir } from '../machine/machine.ts'
+import { boardRepo } from '../coordinator/main-guard.ts'
+import { run, runGroup } from '../proc.ts'
 import { boardKey } from './step-ready.ts'
 
 export type WaitLine = { id: string; number: number; text: string; name: string; owner: ItemOwner }
@@ -57,7 +57,7 @@ const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).rep
 
 export type ItemOwner = 'mine' | 'other' | 'none'
 
-// 머리 주석의 「맡는 저장소」. 항목마다 이 저장소의 루프가 맡는지 낸다. 배포 뒤 확인(lib/step-checks.ts)도 같은 규칙을 쓴다
+// 머리 주석의 「맡는 저장소」. 항목마다 이 저장소의 루프가 맡는지 낸다. 배포 뒤 확인(lib/advance/step-checks.ts)도 같은 규칙을 쓴다
 export function itemOwners(repo: string, board: string, items: Record<string, unknown>[]): (item: Record<string, unknown>) => ItemOwner {
   const { ownItems } = boardOwnership(repo, items)
   const holder = boardRepo(repo, board)

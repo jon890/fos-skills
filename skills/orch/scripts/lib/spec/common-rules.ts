@@ -1,6 +1,6 @@
 // 공통 지시서의 표지 항목과 비교 규칙. lint 와 sync-common 이 함께 쓴다.
-import { ConfigError, loadConfig } from './config.ts'
-import { integrationRules } from '../core/integration-evidence.ts'
+import { ConfigError, loadConfig } from '../config.ts'
+import { integrationRules } from '../../core/integration-evidence.ts'
 
 export type RuleBody = { no: number; body: string; head: number; end: number; raw: string; keep: boolean; unsafe: boolean; section: string | null }
 const RULE_MARK = /<!--\s*orch-rule:\s*([A-Za-z0-9_-]+)([^>]*?)-->/g

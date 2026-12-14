@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-const BUNDLE = join(import.meta.dirname, '..', '..', '..', '..')
+const BUNDLE = join(import.meta.dirname, '..', '..', '..', '..', '..')
 // 이 저장소는 export-only-skills/ 아래에 두고, 내보낸 설치본은 skills/ 아래에 둘 수 있다
 const SKILL_DIRS = [join('export-only-skills', 'content-preview'), join('skills', 'content-preview')]
 const GITHUB = join('scripts', 'github-preview', 'generate.ts')

@@ -5,7 +5,7 @@
 // 파일을 쓰지 못하면 잰 값을 그대로 돌려준다.
 import { readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ensure, pathOf } from './paths.ts'
+import { ensure, pathOf } from '../paths.ts'
 import { codexHomes } from './tokens-codex.ts'
 
 export type CodexTokenFactor = { factor: number; measured_at: string }

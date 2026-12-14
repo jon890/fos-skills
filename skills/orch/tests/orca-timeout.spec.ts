@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { orcaJson, orcaJsonOrThrow } from '../scripts/lib/orca.ts'
 import { withRun, type RunResult } from '../scripts/lib/proc.ts'
-import { workerRows } from '../scripts/lib/workers.ts'
+import { workerRows } from '../scripts/lib/worker/workers.ts'
 
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 const response = (stdout: string, timedOut = true, code = 124): RunResult => ({ stdout, stderr: '', timedOut, code })

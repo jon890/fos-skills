@@ -37,17 +37,17 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isObject } from '../core/json.ts'
-import { NAMES, orchDir } from './paths.ts'
-import { failureText, github } from './github/port.ts'
-import { launchHistory } from './launch-history.ts'
-import { readLaunch } from './launched.ts'
-import type { Launch } from './launched.ts'
-import { orcaJson } from './orca.ts'
-import { reviewPrOfSpec } from './review.ts'
-import { branchesOf } from './spec.ts'
+import { isObject } from '../../core/json.ts'
+import { NAMES, orchDir } from '../paths.ts'
+import { failureText, github } from '../github/port.ts'
+import { launchHistory } from '../launch/launch-history.ts'
+import { readLaunch } from '../launch/launched.ts'
+import type { Launch } from '../launch/launched.ts'
+import { orcaJson } from '../orca.ts'
+import { reviewPrOfSpec } from '../review/review.ts'
+import { branchesOf } from '../spec/spec.ts'
 import { LIVE_DISPATCH } from './workers.ts'
-import { sendToWorker } from '../worker/send-to-worker.ts'
+import { sendToWorker } from '../../worker/send-to-worker.ts'
 
 export type OpenPr = { number: number; title: string; url: string; branch: string }
 export type Target = { dispatch: string; run: string | null; spec: string; branch: string; pr: OpenPr | null }

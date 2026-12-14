@@ -20,7 +20,7 @@
 // 보낸 쪽: Orca 는 다른 맥에서 온 메시지의 from_handle 을 `<터미널 handle> on <보낸 맥 장치 이름>` 으로 적는다(2026-12-07 실측).
 //   원격 여부나 환경 id 를 따로 적는 칸은 없다. remoteSender 가 이 꼴을 나누고, 접미어가 없는 값은 로컬 메시지로 본다.
 // 주소 변경: 제목 `[orch 주소 변경] <보낸 맥 id>`, 본문 첫 줄 `orch-address v1`, `from`, `to`, `coordinator`(새 코디네이터 터미널) 줄.
-//   코디네이터 세션이 다시 떠 터미널이 바뀐 쪽이 진행 중인 기능이 걸린 상대에게 보낸다(lib/address-notice.ts). 받는 쪽 --sync 는 환경과 장치로 알아보는 상대
+//   코디네이터 세션이 다시 떠 터미널이 바뀐 쪽이 진행 중인 기능이 걸린 상대에게 보낸다(lib/distribution/address-notice.ts). 받는 쪽 --sync 는 환경과 장치로 알아보는 상대
 //   (머신 정책 `match: "environment"`)의 것만 받아 저장소 경계 설정의 그 상대 coordinator 와 끝나지 않은 기록의 peer.coordinator 를 바꾼다.
 // 되돌림 실패: 제목 `[orch 되돌림 실패] <받은 인계 번호>`, 본문 첫 줄 `orch-return v1`, `id`, `from`, `to`, `reason` 줄.
 //   가져오기 요청으로 돈 `--return` 이 진행 중 커밋이나 push 를 하지 못했을 때 원래 맥에 실패했다는 사실만 보낸다. 같은 이유는 한 번만 보낸다. reason 은 RETURN_REASONS 의 낱말이고 사용자 글을 넣지 않는다.
@@ -29,8 +29,8 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { pathOf } from './paths.ts'
-import { matchedEntry, readPrivateWords } from './private-words.ts'
+import { pathOf } from '../paths.ts'
+import { matchedEntry, readPrivateWords } from '../private-words.ts'
 
 export type Peer = { id: string; environment: string; coordinator: string }
 export type SendState = 'preparing' | 'recorded' | 'sent' | 'done'

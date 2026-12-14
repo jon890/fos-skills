@@ -1,5 +1,5 @@
 // 계약 파일 머리(버전, 변경 설명)만 충돌한 PR 에 base 를 로컬에서 합치고 push 하는 한 벌이다.
-// 부르는 쪽: lib/conflicts.ts 의 resolveConflict(상주 루프의 충돌 처리와 notify-conflicts), queue/steps/update.ts(머지 차례의 update-branch 앞).
+// 부르는 쪽: lib/pr/conflicts.ts 의 resolveConflict(상주 루프의 충돌 처리와 notify-conflicts), queue/steps/update.ts(머지 차례의 update-branch 앞).
 // 두 경로가 같은 판정과 같은 절차를 쓰게 하려고 여기 둔다. 근거는 ai-analysis PR 충돌 조사(계약 YAML 충돌 123회 중 118회가 info 안).
 //
 // 설정: config.json 의 contracts 절(docs/data-schema.md 「config.json 에 더하는 절」).
@@ -21,15 +21,15 @@
 //      합친 결과의 검증은 PR CI 가 맡는다
 //   pushed 의 head 는 push 한 merge 커밋 SHA 다.
 //
-// 머지 큐의 통합 테스트 기록과 리뷰 판정은 이 merge 커밋을 「base 합치기」 로 받아들인다(lib/feature-evidence.ts 의 baseMergesOnly 에 resolved 로 paths 를 준다).
+// 머지 큐의 통합 테스트 기록과 리뷰 판정은 이 merge 커밋을 「base 합치기」 로 받아들인다(lib/pr/feature-evidence.ts 의 baseMergesOnly 에 resolved 로 paths 를 준다).
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { git } from './git.ts'
-import { run } from './proc.ts'
-import { contractSettings } from '../core/contracts.ts'
-import type { ContractSettings } from '../core/contracts.ts'
+import { git } from '../git.ts'
+import { run } from '../proc.ts'
+import { contractSettings } from '../../core/contracts.ts'
+import type { ContractSettings } from '../../core/contracts.ts'
 
 export { contractSettings }
 export type { ContractSettings }

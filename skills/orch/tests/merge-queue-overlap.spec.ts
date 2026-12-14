@@ -583,7 +583,7 @@ describe('merge_queue 와 진짜 판정 명령', { skip: !HAS_TOOLS && 'jq 와 b
   })
 })
 
-// 계약 머리 자동 합치기(lib/contract-merge.ts). 차례가 온 PR 이 뒤처졌고 충돌 파일이 계약 파일뿐이면 update-branch 대신 로컬에서 합쳐 push 한다
+// 계약 머리 자동 합치기(lib/pr/contract-merge.ts). 차례가 온 PR 이 뒤처졌고 충돌 파일이 계약 파일뿐이면 update-branch 대신 로컬에서 합쳐 push 한다
 describe('merge_queue 계약 머리 자동 합치기', { skip: !HAS_TOOLS && 'jq 와 bash 가 필요하다', concurrency: 4 }, () => {
   const RESOLVE = "printf 'version: 3\\n' > contracts/a.yaml && git add contracts/a.yaml"
   // 설정은 branches 뒤에 쓴다. 먼저 쓰면 feat 커밋에 들어가 main 으로 돌아올 때 사라진다

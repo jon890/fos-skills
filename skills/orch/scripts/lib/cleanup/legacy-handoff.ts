@@ -2,7 +2,7 @@
 // worker 가 돌려주는 파일은 이제 <orch>/from-workers/ 에 있고 어떤 명령도 옛 폴더를 읽지 않는다.
 //
 // 옮기기(migrateLegacyHandoff): 정기 정리(cleanup/steps/state.ts)와 orch cleanup handoff 가 Run 과 상관없이 먼저 부른다.
-//     - judge 가 지금 규칙(lib/folder-retention.ts 의 handoffCandidates)으로 정리할 것이라 고른 항목은 휴지통 <trash>/handoff/<상대 경로> 로,
+//     - judge 가 지금 규칙(lib/cleanup/folder-retention.ts 의 handoffCandidates)으로 정리할 것이라 고른 항목은 휴지통 <trash>/handoff/<상대 경로> 로,
 //       나머지는 <orch>/from-workers/ 의 같은 상대 경로로 파일마다 옮긴다. 파일 이름으로 방향을 가려 나누지 않는다(스펙 DECISION16).
 //     - judge 가 null 이면(PR 상태를 읽지 못했다) 휴지통으로 보내지 않고 모두 새 자리로 옮긴다. 아무것도 잃지 않고, 새 자리의 정리가 다음에 판정한다.
 //     - 새 자리에 같은 이름이 있으면 확장자 앞에 번호를 넣는다(body.md -> body.2.md). keepPreview 가 옆의 *.md 본문을 그대로 알아보게 하려는 것이다.
@@ -22,9 +22,9 @@
 
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { withFileLock } from '../../../../modules/file-lock.ts'
+import { withFileLock } from '../../../../../modules/file-lock.ts'
 import type { RetentionCandidate } from './folder-retention.ts'
-import { NAMES, orchDir, pathOf } from './paths.ts'
+import { NAMES, orchDir, pathOf } from '../paths.ts'
 
 export const LEGACY_DIR = 'handoff'
 export const REAPPEARED = '경고: 옛 handoff/ 가 다시 생겼다. 옮긴다'

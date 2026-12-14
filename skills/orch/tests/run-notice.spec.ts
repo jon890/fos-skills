@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
-import { registerRun } from '../scripts/lib/loop.ts'
-import { notifyRun, setNoticeOwner } from '../scripts/lib/run-notice.ts'
+import { registerRun } from '../scripts/lib/coordinator/loop.ts'
+import { notifyRun, setNoticeOwner } from '../scripts/lib/coordinator/run-notice.ts'
 import { migrateLegacyNotices } from '../scripts/cleanup/legacy-notices.ts'
 
 const ok = JSON.stringify({ ok: true, result: { message: { id: 'm' } } })

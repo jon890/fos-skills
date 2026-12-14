@@ -2,12 +2,12 @@
 // 모델 표(references/agent-selection.md 「모델」)의 행마다 후보 칸에 `에이전트` `모델` `effort` 조합을 ` / ` 로 나눠 적는다.
 // 지시서의 조합이 그 행의 후보이면 이유만으로, 아니면 `후보 밖:` 이유가 있어야 받는다. launch 는 지시서의 조합 그대로 띄운다(교대 없음).
 import { selectionsOf, type Candidate } from './spec.ts'
-import type { CandidateOverride } from './launched.ts'
+import type { CandidateOverride } from '../launch/launched.ts'
 import { outsideFences } from './common-rules.ts'
 import { readSpecFrontmatter } from './spec-frontmatter.ts'
-import { sameFamily, sameWorker } from '../core/model-names.ts'
-import { readSelectionTable } from './limit-table.ts'
-import { LINE_BREAK } from '../core/text.ts'
+import { sameFamily, sameWorker } from '../../core/model-names.ts'
+import { readSelectionTable } from '../accounts/limit-table.ts'
+import { LINE_BREAK } from '../../core/text.ts'
 
 type ModelPolicy = { workers: Candidate[] }
 

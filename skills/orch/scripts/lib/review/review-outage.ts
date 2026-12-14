@@ -6,7 +6,7 @@
 // 읽거나 쓰지 못하면 알려진 장애가 아닌 것으로 본다. 알림을 한 번 더 보내는 쪽이 안전하다
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { makeParent, pathOf } from './paths.ts'
+import { makeParent, pathOf } from '../paths.ts'
 
 export const OUTAGE_SEC = 12 * 60 * 60
 

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { readVerifyRecord, writeVerifyRecord } from '../scripts/lib/verify-records.ts'
+import { readVerifyRecord, writeVerifyRecord } from '../scripts/lib/cleanup/verify-records.ts'
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'worktree', 'verify-worktree.ts')
 let tmp = ''

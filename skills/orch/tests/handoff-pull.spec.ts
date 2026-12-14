@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { readRecords } from '../scripts/lib/handoff-records.ts'
+import { readRecords } from '../scripts/lib/distribution/handoff-records.ts'
 import { byEnvironment, handoff, ok, rawBox, syncA, syncB } from './handoff-world.ts'
 import { ask, cards, idOf, relays, relayTick, relayWorld, subjects } from './relay-world.ts'
 

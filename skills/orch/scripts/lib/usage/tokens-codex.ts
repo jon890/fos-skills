@@ -5,7 +5,7 @@
 import { readdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import type { TokenReader, Tokens, Window } from '../core/token-reader.ts'
+import type { TokenReader, Tokens, Window } from '../../core/token-reader.ts'
 import { readSessionFile, type SessionFileReader } from './session-files.ts'
 
 const num = (v: unknown): number => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0

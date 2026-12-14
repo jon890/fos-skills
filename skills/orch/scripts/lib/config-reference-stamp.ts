@@ -1,7 +1,7 @@
 // 설정 참고 파일(<orch 루트>/config.reference.jsonc)이 지금 번들의 것인지 판정하고, 낡았으면 생성기를 자식 프로세스로 부른다.
 // zod 와 설정 검사표를 읽지 않는다. 진입점(bin/orch.ts)과 상주 루프 시작(loop/lifecycle.ts)이 부르는 가벼운 확인이다.
 //
-// 지문(referenceStamp): 번들 버전과, 기본값과 설명을 정하는 파일(scripts/core/*.ts, lib/config-reference.ts)의 이름, 크기, 수정 시각을 묶은 해시.
+// 지문(referenceStamp): 번들 버전과, 기본값과 설명을 정하는 파일(scripts/core/*.ts, lib/setup/config-reference.ts)의 이름, 크기, 수정 시각을 묶은 해시.
 //   설치본은 버전마다 폴더가 따로라 지문이 고정되고, 체크아웃은 파일을 고치면 지문이 바뀐다.
 // 파일 머리의 표지 줄(`// orch-config-reference stamp=<지문> version=<버전>`)로 판정한다.
 //   ours     표지가 있다. 지문이 같으면 다시 쓰지 않는다
@@ -40,7 +40,7 @@ export function referenceStamp(given: string): { stamp: string; version: string 
   const version = pluginVersion(bundle)
   const hash = createHash('sha256').update(version)
   const core = join(scriptsDir, 'core')
-  const files = [...readdirSync(core).filter((name) => name.endsWith('.ts')).sort().map((name) => join(core, name)), join(scriptsDir, 'lib', 'config-reference.ts')]
+  const files = [...readdirSync(core).filter((name) => name.endsWith('.ts')).sort().map((name) => join(core, name)), join(scriptsDir, 'lib', 'setup', 'config-reference.ts')]
   for (const file of files) {
     const stat = statSync(file)
     hash.update(`\n${file.slice(scriptsDir.length)}:${stat.size}:${stat.mtimeMs}`)

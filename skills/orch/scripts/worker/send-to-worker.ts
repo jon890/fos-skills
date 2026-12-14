@@ -23,7 +23,7 @@
 //         send-to-worker.ts --dispatch ENDED_ID --spec FILE [--note TEXT] [--run RUN] [--agent A --model M --effort E]
 // --spec 은 끝난 dispatch 의 후속 지시서다. 본문이 함께 있으면 질문 답으로 먼저 쓰고 나머지는 무시한다.
 // --note 는 --spec 의 한 줄 지시 끝에 붙는 글이다. 같은 지시서를 다시 읽히되 왜 다시 맡기는지 알릴 때 쓴다
-// (머지 전에 worker_done 을 보낸 worker 를 이어 맡길 때. lib/continue-worker.ts). --spec 없이는 쓰지 못한다(종료 코드 2).
+// (머지 전에 worker_done 을 보낸 worker 를 이어 맡길 때. lib/worker/continue-worker.ts). --spec 없이는 쓰지 못한다(종료 코드 2).
 // --agent/--model/--effort 는 send 거절 뒤 새로 띄우는 복구 경로에서만 실행 설정을 바꾼다.
 // --hold 는 활성 dispatch 에 메시지를 전달한 뒤 재촉을 건너뛸 조건을 적는다. 같은 dispatch 에 다음 메시지를 전달하면 대기가 풀린다.
 // 결정 수락 답은 --reply-to 스레드에만 보내며 이미 답이 있으면 다시 보내지 않는다.
@@ -33,7 +33,7 @@
 // RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. 복구 자식에는 짧은 출력 신호를 넘긴다.
 // 종료 코드: 0 전달됨, 1 다시 띄우기 실패, 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 5 Orca/영수증 오류.
 
-import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { orcaJson, orcaJsonOrThrow, closeTerminal } from '../lib/orca.ts'
 import { objectOr } from '../core/json.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -43,33 +43,33 @@ import { fileURLToPath } from 'node:url'
 import { real } from '../lib/fs.ts'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
-import { context } from '../lib/completion.ts'
+import { context } from '../lib/spec/completion.ts'
 import { emit, oneLine, shortEnv, short, shortLine } from '../lib/output.ts'
 import type { Rule } from '../lib/output.ts'
 import { RunDeadline, runAsync, runInherit, scriptCommand, withRunCwd, withRunDeadline } from '../lib/proc.ts'
 import type { RunResult } from '../lib/proc.ts'
-import { RECEIPT_ENV, withInProcessChild } from '../lib/main-guard-context.ts'
+import { RECEIPT_ENV, withInProcessChild } from '../lib/coordinator/main-guard-context.ts'
 import { pyStr, shQuote } from '../lib/py.ts'
-import { dismissQuestion } from '../lib/questions.ts'
+import { dismissQuestion } from '../lib/coordinator/questions.ts'
 import { scriptPath } from '../lib/commands.ts'
 import { classify, screenLines } from '../core/screen.ts'
-import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, selectionsOf, specInstruction } from '../lib/spec.ts'
-import { readSpecFrontmatter } from '../lib/spec-frontmatter.ts'
-import { recordStepLaunch } from '../lib/auto-advance.ts'
-import { selectionVerdict } from '../lib/selection.ts'
-import { readLaunch, recordLaunch } from '../lib/launched.ts'
-import type { Effective } from '../lib/launched.ts'
-import { recordHistory } from '../lib/launch-history.ts'
-import { artifactBoardId, registerBoard } from '../lib/board.ts'
-import { fire } from '../lib/events.ts'
+import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, selectionsOf, specInstruction } from '../lib/spec/spec.ts'
+import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
+import { recordStepLaunch } from '../lib/advance/auto-advance.ts'
+import { selectionVerdict } from '../lib/spec/selection.ts'
+import { readLaunch, recordLaunch } from '../lib/launch/launched.ts'
+import type { Effective } from '../lib/launch/launched.ts'
+import { recordHistory } from '../lib/launch/launch-history.ts'
+import { artifactBoardId, registerBoard } from '../lib/board/board.ts'
+import { fire } from '../lib/coordinator/events.ts'
 import { defaultBase, mainCheckout } from '../lib/git.ts'
 import { recipientOf, senderOf, threadOf } from '../core/message-fields.ts'
 import { withFollowUpTurn } from '../core/follow-up-turn.ts'
 import { DECISION_ACK, DECISION_HOLD, hash, isDecisionAck } from '../core/decisions.ts'
-import { workerSpecLine as copiedWorkerSpecLine } from '../lib/worker-spec-copy.ts'
-import { holdForFix } from '../lib/fix-hold.ts'
-import { recordWorkerHold } from '../lib/movement.ts'
-import { machineDir } from '../lib/machine.ts'
+import { workerSpecLine as copiedWorkerSpecLine } from '../lib/launch/worker-spec-copy.ts'
+import { holdForFix } from '../lib/board/fix-hold.ts'
+import { recordWorkerHold } from '../lib/advance/movement.ts'
+import { machineDir } from '../lib/machine/machine.ts'
 import { withOwnerLock } from '../lib/owner-lock.ts'
 
 const USAGE = [
@@ -84,7 +84,7 @@ const launchWorker = (): string => process.env.LAUNCH_WORKER || scriptPath('laun
 const ACTIVE = new Set(['pending', 'dispatched', 'running'])
 // 이미 답한 question 에 다시 reply 하면 orca 가 이 문구로 거부한다
 const ANSWERED = 'already has a different answer'
-// 답할 수 없는 질문의 거절 코드. 이 코드로 거절된 메시지는 닫은 질문으로 적는다(lib/questions.ts 의 「닫은 질문」)
+// 답할 수 없는 질문의 거절 코드. 이 코드로 거절된 메시지는 닫은 질문으로 적는다(lib/coordinator/questions.ts 의 「닫은 질문」)
 const ANSWER_CONFLICT = 'answer_conflict'
 const INACTIVE = 'dispatch_inactive'
 // Orca 터미널 안에서 `--from run:<run>` 을 붙이면 orca 가 이 코드로 거부한다
@@ -132,7 +132,7 @@ const SHORT_RULES: Rule[] = [
 //       cwd        자식의 작업 폴더였다. 워크트리를 모를 때의 기준 폴더와 launch-worker 의 작업 폴더로 쓴다
 //       timeoutMs  자식을 끊던 시간 제한이다. lib/proc.ts 의 withRunDeadline 으로 Orca 와 git, launch-worker 호출이 함께 쓴다.
 //                  한도를 넘기면 자식을 끊었을 때처럼 124 와 timedOut 을 낸다
-//       short      자식에 ORCH_OUTPUT=short 를 주던 호출(lib/relay.ts)이다. 부르는 프로세스의 짧은 출력 신호는 보지 않는다
+//       short      자식에 ORCH_OUTPUT=short 를 주던 호출(lib/distribution/relay.ts)이다. 부르는 프로세스의 짧은 출력 신호는 보지 않는다
 //     부르는 동안 이 호출의 비동기 흐름에서 process.stdout, stderr 에 쓰는 글(보드, 이벤트, 메인 가드가 직접 쓰는 줄)도
 //     결과로 모은다. 자식이 쓰던 줄이 부르는 쪽 로그로 새지 않고 예전처럼 결과에만 남게 하려는 것이다.
 //     launch-worker 는 그대로 자식으로 띄우고 출력을 모은다.
@@ -485,7 +485,7 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
   }
   try { recordLaunch(repo, launch) }
   catch (e) { err(`send-to-worker: 후속 worker 기록을 쓰지 못했다: ${(e as Error).message}`) }
-  // origin 은 이어 맡기기(lib/continue-worker.ts)가 준 까닭이다. routing 기록이 이 dispatch 를 다시 띄운 것으로 세지 않고 앞 dispatch 에 PR 을 붙인다
+  // origin 은 이어 맡기기(lib/worker/continue-worker.ts)가 준 까닭이다. routing 기록이 이 dispatch 를 다시 띄운 것으로 세지 않고 앞 dispatch 에 PR 을 붙인다
   try { recordHistory(repo, { ...launch, at: new Date().toISOString(), title: spec.title, row: choice.row, retry_of: a.dispatch, ...(a.origin ? { origin: a.origin } : {}) }) }
   catch (e) { err(`send-to-worker: 후속 worker 이력을 쓰지 못했다: ${(e as Error).message}`) }
   try {

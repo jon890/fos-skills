@@ -5,12 +5,12 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
-import { BOARD_PATHS, defaultBoardPath } from '../../../../modules/work-board/path.ts'
-import type { BoardOp } from '../../../../modules/work-board/ops.ts'
-import { transact, type PurePlan, type TxResult } from '../../../../modules/work-board/store.ts'
-import { ConfigError, loadConfig } from './config.ts'
-import { real } from './fs.ts'
-import { mainCheckout } from './git.ts'
+import { BOARD_PATHS, defaultBoardPath } from '../../../../../modules/work-board/path.ts'
+import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
+import { transact, type PurePlan, type TxResult } from '../../../../../modules/work-board/store.ts'
+import { ConfigError, loadConfig } from '../config.ts'
+import { real } from '../fs.ts'
+import { mainCheckout } from '../git.ts'
 
 // orch 가 보드를 쓰는 입구. 보드 저장소의 transact 를 부르고, board.ts CLI 가 내던 글(stdout 의 결과 JSON 한 줄,
 // stderr 의 경고와 거절 글, 종료 코드 0/1)을 함께 돌려준다. 호출부가 사람에게 보이던 글과 종료 코드를 그대로 낼 수 있게 하려는 것이다.

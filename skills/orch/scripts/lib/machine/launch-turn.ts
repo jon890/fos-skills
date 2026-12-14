@@ -1,5 +1,5 @@
 // 여러 저장소가 worker 띄우기를 기다릴 때 맥 공용 차례를 등록 시각이 이른 요청에 준다.
-// 저장소마다 대기 목록(lib/launch-queue.ts 의 launch-wait.json)이 따로라 서로 보이지 않는다. 그래서 저장소마다 "아직 차례를 못 받은 가장 이른 요청" 하나를
+// 저장소마다 대기 목록(lib/launch/launch-queue.ts 의 launch-wait.json)이 따로라 서로 보이지 않는다. 그래서 저장소마다 "아직 차례를 못 받은 가장 이른 요청" 하나를
 // 머신 폴더(worker-launch/waiting/<저장소 해시>.json)에 적어 둔다. 적는 쪽은 대기 목록을 고칠 때와 그 저장소의 루프가 틱마다 다시 시도할 때다.
 //
 // 파일  { repo, registeredAt, seenAt, id?, triedAt?, reason?, cause?, busySince? }

@@ -14,7 +14,7 @@
 //   run-tests 형식에서 끝 줄 없는 summary 가 있거나 끝 줄의 `shard I/N` 가운데 빠진 몫이 있으면 끊긴 실행이다(core/test-times.ts 의 allShards). 건너뜀 파일에 적는다.
 //   skipped job 은 빠진 job 으로 본다. -attempt-N 이 붙은 artifact 는 같은 이름 묶음에서 가장 큰 N 만 읽는다
 //   junit 형식은 몫 표시가 없어 받은 결과 파일 수를 세지 못한다. 실패한 shard 가 결과 파일을 올리지 못하면 남은 파일로 기록된다
-//   gh run download 는 결과를 캐시하지 않고(cache: false), lib/gh-budget.ts 가 읽기로 세어 저장소 gh 캐시를 비우지 않는다. 조회나 내려받기 실패는 건너뜀에 적지 않고 다음 조회에 다시 한다
+//   gh run download 는 결과를 캐시하지 않고(cache: false), lib/github/gh-budget.ts 가 읽기로 세어 저장소 gh 캐시를 비우지 않는다. 조회나 내려받기 실패는 건너뜀에 적지 않고 다음 조회에 다시 한다
 //
 // 보드 반영(applyBoard): 항목 id 는 core/test-times.ts 의 BOARD_ITEM_ID 하나다. 판단 결과가 비면 건드리지 않는다.
 //   없으면 wait 로 만들고, wait 면 하위 줄이 달라질 때만 set --detail 로 바꾸고, doing 같은 진행 상태는 맡은 쪽의 줄을 지키려고 건드리지 않는다.
@@ -28,20 +28,20 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { withFileLock } from '../../../../modules/file-lock.ts'
+import { withFileLock } from '../../../../../modules/file-lock.ts'
 import {
   allShards, BOARD_ITEM_ID, BOARD_TITLE, boardLines, DAY_MS, isEmpty, judge, KEEP_DAYS, mergeShards, parseJunit, parseRecord, parseRunTestsSummary, prune, testTimesSettings,
   topFiles, weeklyText,
-} from '../core/test-times.ts'
-import type { Judgement, Machine, Shard, TestTimesSettings, TimesRecord } from '../core/test-times.ts'
-import { boardPath, writeBoard } from './board-file.ts'
-import type { BoardOp } from '../../../../modules/work-board/ops.ts'
-import { readBoard } from './board.ts'
-import { loadConfig } from './config.ts'
-import { gh, ghJson } from './gh.ts'
-import { git } from './git.ts'
-import { makeParent, pathOf } from './paths.ts'
-import { run } from './proc.ts'
+} from '../../core/test-times.ts'
+import type { Judgement, Machine, Shard, TestTimesSettings, TimesRecord } from '../../core/test-times.ts'
+import { boardPath, writeBoard } from '../board/board-file.ts'
+import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
+import { readBoard } from '../board/board.ts'
+import { loadConfig } from '../config.ts'
+import { gh, ghJson } from '../github/gh.ts'
+import { git } from '../git.ts'
+import { makeParent, pathOf } from '../paths.ts'
+import { run } from '../proc.ts'
 
 export const POLL_MS = 30 * 60 * 1000
 export const WEEK_MS = 7 * DAY_MS

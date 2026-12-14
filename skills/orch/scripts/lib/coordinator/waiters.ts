@@ -9,7 +9,7 @@
 // ps 를 읽지 못하면 null 이다. 부르는 쪽이 「모름」 으로 다룬다(대기가 없다고 단정하지 않는다).
 
 import { basename } from 'node:path'
-import { run } from './proc.ts'
+import { run } from '../proc.ts'
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish'])
 

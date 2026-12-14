@@ -1,5 +1,5 @@
 // 메인 코디네이터 사이 요청 명령 `orch request …` 이다(ADR-035). 계약은 docs/features/orch-main-coordinator/design.md 의
-// 「요청 기록」, 「보드 항목」, 「메시지」, 「명령 표」 이고 기록과 보드는 lib/requests.ts, 판정은 core/main-coordinator.ts 가 소유한다.
+// 「요청 기록」, 「보드 항목」, 「메시지」, 「명령 표」 이고 기록과 보드는 lib/coordinator/requests.ts, 판정은 core/main-coordinator.ts 가 소유한다.
 //
 // 사용법:
 //     orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run> [--notice]
@@ -15,24 +15,24 @@
 //             --to 가 있는 경로면 그 경로의 주 checkout 이다. 경로가 아니거나 없으면 마지막 이름 조각이다.
 //             슬래시가 있는 없는 경로도 그렇다. 지운 경로나 잘못 쓴 경로는 그 이름의 다른 저장소로 갈 수 있다.
 //             보낸 저장소 주 checkout 의 부모 아래 같은 이름 폴더와, Orca 에 등록된 같은 이름 경로를 찾는다
-//             (lib/main-coordinator.ts 의 resolveReceiver). 그 폴더 자신이 작업 트리 루트일 때만 후보다.
+//             (lib/coordinator/main-coordinator.ts 의 resolveReceiver). 그 폴더 자신이 작업 트리 루트일 때만 후보다.
 //             실경로가 하나면 그 경로로 보낸다. 없거나 둘 이상이면 보내지 않고
 //             후보와 함께 2. 목록을 읽지 못하면 REQUEST-REPO-FAIL 과 1.
 //             그 경로의 메인을 찾고, 없으면 설정 pipeline.main_repos 로 그 저장소를 맡은 다른 저장소의 메인을 찾는다
-//             (lib/main-coordinator.ts 의 findReceivingMain). 맡은 메인이면 REQUEST-SENT 줄에 via=<맡은 메인의 저장소> 를 더한다.
+//             (lib/coordinator/main-coordinator.ts 의 findReceivingMain). 맡은 메인이면 REQUEST-SENT 줄에 via=<맡은 메인의 저장소> 를 더한다.
 //             둘 다 없으면 보내지 않고 REQUEST-NO-MAIN <저장소> 와 메인 세션을 열거나 묶으라는 안내 줄, 3. 메인을 판정하지 못하면 REQUEST-MAIN-UNKNOWN <이유> 와 1. 메인이 부른 Run 자신이면 REQUEST-SELF 와 3.
 //             번호를 잡고 기록을 sent 로 쓴 뒤 메인 Run 에 REQUEST 메시지를 보낸다. Orca 가 거절하면 기록을 지우고 REQUEST-SEND-FAIL 과 1.
 //             시간 초과나 영수증 id 가 없으면 기록을 delivery_state pending 으로 남기고 REQUEST-SEND-UNCONFIRMED 와 1. 받는 저장소 루프가 다시 확인한다.
 //             성공하면 양쪽 보드 항목을 쓰고 REQUEST-SENT <번호> repo=<받는 저장소> main=<메인 Run> [via=<저장소>] <요청 이름> 과 0.
-//             <요청 이름> 은 사람이 읽는 「요청 <n> 「<제목>」」 이다(lib/requests.ts 의 requestName). 답과 list 줄도 끝에 같은 이름을 붙인다.
+//             <요청 이름> 은 사람이 읽는 「요청 <n> 「<제목>」」 이다(lib/coordinator/requests.ts 의 requestName). 답과 list 줄도 끝에 같은 이름을 붙인다.
 //     send --notice
 //             답을 기다리지 않는 알림이다. 받는 메인을 찾는 단계와 그 실패 줄은 send 와 같다. 번호, 기록, 보드 항목을 만들지 않고
-//             메인 Run 에 REQUEST-NOTICE 메시지만 보낸다(lib/requests.ts 의 sendNotice). 기록이 없어 답 없음 알림과 재전송도 없다.
+//             메인 Run 에 REQUEST-NOTICE 메시지만 보낸다(lib/coordinator/requests.ts 의 sendNotice). 기록이 없어 답 없음 알림과 재전송도 없다.
 //             성공하면 REQUEST-NOTICE-SENT repo=<받는 저장소> main=<메인 Run> [via=<저장소>] 「<제목>」 과 0.
 //             Orca 가 거절하면 REQUEST-SEND-FAIL, 시간 초과나 영수증 id 가 없으면 REQUEST-SEND-UNCONFIRMED 와 1. 다시 보낼지는 보낸 쪽이 정한다.
 //             연동 send(--json)와 send 밖의 명령에는 쓰지 않는다(2).
 //     accept, hold, reject, done, fail
-//             받은 저장소의 기록을 바꾸고 답 대상(lib/requests.ts 의 replyRunOf)에 답을 보낸다. hold, reject, fail 은 --reason 이 없으면 2.
+//             받은 저장소의 기록을 바꾸고 답 대상(lib/coordinator/requests.ts 의 replyRunOf)에 답을 보낸다. hold, reject, fail 은 --reason 이 없으면 2.
 //             REQUEST-<상태> <번호> to=<답을 받은 Run> <요청 이름> 과 0. 없는 번호는 REQUEST-UNKNOWN, 끝난 요청은 REQUEST-CLOSED <번호> <상태>,
 //             지금 상태가 받지 않는 동작(받은 뒤의 거절 같은 것)은 REQUEST-REFUSED <번호> <상태> <동작> 과 3.
 //             보내기가 실패하면 기록과 보드를 바꾸지 않고 REQUEST-SEND-FAIL 과 1.
@@ -44,10 +44,10 @@
 // 종료 코드: 0 성공, 1 조회나 전송 실패, 2 사용법 오류, 3 보낼 수 없거나 받을 수 없는 요청
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/main-guard.ts'
+import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
-import { legacyHandoffRefusal } from '../lib/legacy-handoff.ts'
+import { legacyHandoffRefusal } from '../lib/cleanup/legacy-handoff.ts'
 import { parseArgs } from 'node:util'
 import { isClosed, needsReason, REQUEST_ACTIONS } from '../core/main-coordinator.ts'
 import type { RequestAction } from '../core/main-coordinator.ts'
@@ -56,12 +56,12 @@ import { hasRequestJsonArgs, orchWord } from '../lib/commands.ts'
 import { loadConfig } from '../lib/config.ts'
 import { rawSection } from '../core/config-zone.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
-import { findReceivingMain, resolveReceiver, runAlive } from '../lib/main-coordinator.ts'
+import { findReceivingMain, resolveReceiver, runAlive } from '../lib/coordinator/main-coordinator.ts'
 import { shQuote } from '../lib/py.ts'
 import {
   allocateNumber, answerRequest, boardLines, listRequests, newRecord, openRequest, parseRequestId, readDelivery, readRequestStrict,
   changeRequestScope, registerDelivery, repoName, requestId, requestName, requestNotice, requestResponse, requestText, retryDelivery, sendNotice, validResult,
-} from '../lib/requests.ts'
+} from '../lib/coordinator/requests.ts'
 
 const USAGE = [
   '사용법: orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run> [--notice]',
@@ -120,7 +120,7 @@ function json(value: object): number {
 
 function bodyOf(values: Values): string {
   if ((values.body === undefined) === (values['body-file'] === undefined)) throw new Usage('--body 와 --body-file 가운데 하나만 준다')
-  // 옛 handoff/ 는 더 읽지 않는다. 옮긴 곳을 알리고 사용법 오류(2)로 끝난다(lib/legacy-handoff.ts)
+  // 옛 handoff/ 는 더 읽지 않는다. 옮긴 곳을 알리고 사용법 오류(2)로 끝난다(lib/cleanup/legacy-handoff.ts)
   const legacy = values['body-file'] === undefined ? null : legacyHandoffRefusal(values['body-file'], values.repo ?? process.cwd())
   if (legacy) throw new Usage(legacy)
   const body = values.body ?? readFileSync(resolve(values['body-file']!), 'utf8')

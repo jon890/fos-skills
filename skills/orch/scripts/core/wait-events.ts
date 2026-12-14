@@ -1,4 +1,4 @@
-// 사건 대기(docs/features/board-feature-items/design.md 「사건 대기」)의 설정 판정과 결과 판정. 입출력은 lib/wait-events.ts 가 맡는다.
+// 사건 대기(docs/features/board-feature-items/design.md 「사건 대기」)의 설정 판정과 결과 판정. 입출력은 lib/advance/wait-events.ts 가 맡는다.
 //
 // 설정: board.wait_events 는 사건 이름에서 { command, timeout_sec } 로 가는 객체다.
 //   이름은 core/step-ready.ts 의 WAIT_EVENT_NAME, command 는 비지 않은 문자열, timeout_sec 은 1 이상 600 이하의 정수(기본 60)다.

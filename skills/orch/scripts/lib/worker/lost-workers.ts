@@ -1,20 +1,20 @@
 // 옛 wait 의 끊김 판정을 루프에서 재사용한다. 일부러 끝낸 작업, 끝난 task, 해제된 dispatch, 작업 중인 화면은 알리지 않는다.
 // 그 Run 의 기록이 없으면 이미 끊긴 dispatch 를 기록만 하고 보내지 않는다. 같은 틱의 새 끊김은 WORKER-LOST 하나로 보낸다.
 
-import { objectOr } from '../core/json.ts'
-import { lostWorkers, retriedLost, deliberateEnd, taskClosed } from '../core/lost-workers.ts'
-import type { Json, Lost } from '../core/lost-workers.ts'
+import { objectOr } from '../../core/json.ts'
+import { lostWorkers, retriedLost, deliberateEnd, taskClosed } from '../../core/lost-workers.ts'
+import type { Json, Lost } from '../../core/lost-workers.ts'
 import { readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { orcaJson } from './orca.ts'
+import { orcaJson } from '../orca.ts'
 import { workerRows } from './workers.ts'
 import { judge, readScreens, screenHandles } from './worker-state.ts'
-import { makeParent, pathOf } from './paths.ts'
-import { fire } from './events.ts'
-import { notifyRun } from './run-notice.ts'
-import { lostNotice } from './notice-digest.ts'
-import { orphanNote, orphansAt } from './orphans.ts'
-import { RunDeadline } from './proc.ts'
+import { makeParent, pathOf } from '../paths.ts'
+import { fire } from '../coordinator/events.ts'
+import { notifyRun } from '../coordinator/run-notice.ts'
+import { lostNotice } from '../coordinator/notice-digest.ts'
+import { orphanNote, orphansAt } from '../cleanup/orphans.ts'
+import { RunDeadline } from '../proc.ts'
 
 const err = (line: string) => console.error(line)
 function orcaResult(args: string[]): Json | null {
@@ -109,7 +109,7 @@ function dropWorking(rows: Json[], lost: Lost[]): Lost[] {
   })
 }
 
-// 끊긴 worker 의 워크트리에 남은 부모 없는 프로세스(lib/orphans.ts). 워크트리를 모르면 빈 문자열이다
+// 끊긴 worker 의 워크트리에 남은 부모 없는 프로세스(lib/cleanup/orphans.ts). 워크트리를 모르면 빈 문자열이다
 function leftovers(row: Json): string {
   const id = String(objectOr(row.resource).worktreeId ?? '')
   const at = id.indexOf('::')
@@ -157,5 +157,5 @@ export async function watchLost(repo: string, run: string, base: string, workers
   }
 }
 
-export { LIVE_STATUSES, LOST_WORKER_STATES, lostWorkers, retriedLost, deliberateEnd, taskClosed } from '../core/lost-workers.ts'
-export type { Json, Lost } from '../core/lost-workers.ts'
+export { LIVE_STATUSES, LOST_WORKER_STATES, lostWorkers, retriedLost, deliberateEnd, taskClosed } from '../../core/lost-workers.ts'
+export type { Json, Lost } from '../../core/lost-workers.ts'

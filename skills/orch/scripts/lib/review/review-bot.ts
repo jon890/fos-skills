@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
-import { DEFAULT_REVIEW_MAX_ROUNDS } from '../core/auto-merge.ts'
-import type { ReviewCapHandling, ReviewNote, TrustedReviewBot } from '../core/auto-merge.ts'
-import { github } from './github/port.ts'
+import { DEFAULT_REVIEW_MAX_ROUNDS } from '../../core/auto-merge.ts'
+import type { ReviewCapHandling, ReviewNote, TrustedReviewBot } from '../../core/auto-merge.ts'
+import { github } from '../github/port.ts'
 import { firstReviewOnly, type FirstReviewOnly } from './review-once.ts'
-import { timelineCommit } from './github/review-pages.ts'
-import type { Actor, Comment, Review, ReviewNodes, ReviewTimelineItem, Thread } from './github/review-pages.ts'
+import { timelineCommit } from '../github/review-pages.ts'
+import type { Actor, Comment, Review, ReviewNodes, ReviewTimelineItem, Thread } from '../github/review-pages.ts'
 
 export type { Actor, ReviewTimelineItem }
 export type BotReviewData = ReviewNodes & { firstReviewOnly?: FirstReviewOnly }

@@ -5,7 +5,7 @@
 // 어긋나면 읽는 코드가 아니라 검사표를 좁힌다.
 //
 // 읽는 곳
-//   queue 키        lib/queue-defaults.ts 의 queueDefaults 와 queue/steps/options.ts 의 parseArgs. 명령 옵션과 설정을 합친 짝 규칙과
+//   queue 키        lib/queue/queue-defaults.ts 의 queueDefaults 와 queue/steps/options.ts 의 parseArgs. 명령 옵션과 설정을 합친 짝 규칙과
 //                   따옴표 금지처럼 표 밖의 거절이 남아 있다
 //   finish 시간 키  표의 꼴만 거치므로 표본 행은 없다. queue/finish-pr.ts 를 가짜 gh(PR 이 닫힘)로 명령줄 끝까지 돌려
 //                   글자로 적은 수를 받는지와 틀린 값의 종료 코드 2 만 본다
@@ -19,7 +19,7 @@ import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { loadConfig } from '../scripts/lib/config.ts'
 import type { Config } from '../scripts/lib/config.ts'
-import { queueDefaults } from '../scripts/lib/queue-defaults.ts'
+import { queueDefaults } from '../scripts/lib/queue/queue-defaults.ts'
 import { parseArgs } from '../scripts/queue/steps/options.ts'
 import { SAMPLES } from './fixtures/config-samples.ts'
 import { GIT_ISOLATION } from '../../../modules/testkit/git.ts'

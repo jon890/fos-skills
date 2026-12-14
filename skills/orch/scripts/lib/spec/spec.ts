@@ -7,17 +7,17 @@
 //   - 옮기기는 휴지통뿐이다. 지시서 파일을 바로 지우는 모드는 없다. 잘못 옮겨도 되살릴 수 있다
 // 브랜치가 모두 머지됐다는 이유로 아직 일하는 worker 의 지시서를 지운 일이 있어, 부르는 쪽이 이 확인을 건너뛸 수 없게 했다.
 
-import { LINE_BREAK, taskFirstLine as markdownTaskFirstLine } from '../core/text.ts'
+import { LINE_BREAK, taskFirstLine as markdownTaskFirstLine } from '../../core/text.ts'
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
-import { inside, isFile, realPath } from './fs.ts'
-import { orcaJson } from './orca.ts'
-import { orchDir } from './paths.ts'
-import { parseFeatureStages } from '../core/feature-stages.ts'
+import { inside, isFile, realPath } from '../fs.ts'
+import { orcaJson } from '../orca.ts'
+import { orchDir } from '../paths.ts'
+import { parseFeatureStages } from '../../core/feature-stages.ts'
 import { outsideFences } from './common-rules.ts'
 import { allows, readSpecFrontmatter, specDiagnostics, specOutputPaths, type Permission } from './spec-frontmatter.ts'
-import { specHold as legacySpecHold } from '../core/auto-merge.ts'
+import { specHold as legacySpecHold } from '../../core/auto-merge.ts'
 
 export function specHold(text: string): string | null {
   const spec = readSpecFrontmatter(text)
@@ -775,7 +775,7 @@ export function taskFirstLine(text: string): { text: string; line: number } | nu
   return markdownTaskFirstLine(text)
 }
 
-export { LINE_BREAK } from '../core/text.ts'
+export { LINE_BREAK } from '../../core/text.ts'
 
 export function featureStageLine(text: string): { text: string; line: number } | null {
   const spec = readSpecFrontmatter(text)

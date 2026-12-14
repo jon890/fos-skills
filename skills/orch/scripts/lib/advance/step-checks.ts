@@ -1,18 +1,18 @@
 // 배포 뒤 확인(docs/features/board-follow/design.md 「배포 뒤 확인」)의 루프 실행. 상주 루프의 보통 틱이 다음 단계 알림 바로 앞에서 부른다(loop/steps/step-checks.ts).
 // 명령 허용, 통과, 재시도 시간의 규칙은 core/step-check.ts 가 소유한다. 정의는 보드 항목의 checks 칸(board.ts 의 「배포 뒤 확인」)이다.
 //
-// 대상: 끝나지 않은 항목의 열린 단계에 붙은 정의. 끝난 항목은 할 일 끝내기 재시도만 하고 기록을 지키며 명령은 돌리지 않는다. 맡는 저장소는 사건 대기와 같다(lib/wait-events.ts 의 itemOwners).
+// 대상: 끝나지 않은 항목의 열린 단계에 붙은 정의. 끝난 항목은 할 일 끝내기 재시도만 하고 기록을 지키며 명령은 돌리지 않는다. 맡는 저장소는 사건 대기와 같다(lib/advance/wait-events.ts 의 itemOwners).
 //   다른 저장소가 맡는 항목은 건너뛴다. 맡을 저장소가 없으면(홈 보드) 돌리지 않고 한 번 알린다.
 // 판정 순서(정의마다):
 //   1. 정의가 잘못됐거나(core/step-check.ts 의 checkDefProblem), 단계 글이 붙일 때와 다르거나, 루프가 돌리지 않을 명령(checkCommand)이면
 //      돌리지 않고 STEP-CHECK-REFUSED <id> <번호>: <이유> 를 한 번 보낸다. 단계는 열어 둔다.
-//   2. 기다릴 PR 의 머지를 gh pr view 로 읽는다. 배포 설정(lib/milestones.ts 의 boardSettings)이 있으면 그 머지 커밋의 배포 성공(lib/followups.ts 의 deployedNow)을
+//   2. 기다릴 PR 의 머지를 gh pr view 로 읽는다. 배포 설정(lib/board/milestones.ts 의 boardSettings)이 있으면 그 머지 커밋의 배포 성공(lib/advance/followups.ts 의 deployedNow)을
 //      처음 본 때가, 없으면 머지 시각이 deployedAt 이다. 그 전에는 돌리지 않는다. PR 이 머지되지 않고 닫혔으면 한 번 알리고 멈춘다.
 //   3. 앞 실행에서 60초가 지났을 때만 돌린다. 정의들은 동시에 lib/proc.ts 의 runGroup 으로 셸 없이 주 checkout 에서 돌린다. 명령 하나에 60초, 출력은 WAIT_EVENT_MAX_OUTPUT 까지다.
 //   4. 통과(종료 코드 0, stdout 에 기대 글)면 끝내기 직전에 단계가 열렸고 정의가 같은지 다시 읽고 `board.ts step <id> <번호> --auto check:<PR>` 로 끝낸다.
-//      그 단계가 배포 뒤 할 일의 미러 줄(core/followups.ts 의 followupStepPr)이면 lib/followups.ts 의 finishFollowup 으로 할 일도 끝낸다.
+//      그 단계가 배포 뒤 할 일의 미러 줄(core/followups.ts 의 followupStepPr)이면 lib/advance/followups.ts 의 finishFollowup 으로 할 일도 끝낸다.
 //      끝내기가 실패하면 기록의 followup 을 pending 으로 두고 다음 틱에 다시 부른다. 통과 알림은 따로 보내지 않는다(스펙 DECISION15).
-//      반영 알림(BOARD-AUTO)은 루프 보드 단계가 되돌리기 기록에서 만든다(lib/board-auto-notice.ts).
+//      반영 알림(BOARD-AUTO)은 루프 보드 단계가 되돌리기 기록에서 만든다(lib/board/board-auto-notice.ts).
 //   5. 실패면 max(deployedAt, attachedAt) 에서 30분이 지났을 때 STEP-CHECK-FAIL <id> <번호> PR #<N>: <마지막 출력 끝 줄> 을 한 번 보내고 멈춘다.
 //
 // 실행 상태: <orch 루트>/state/board-checks.json 의 { checks: { "<보드 실경로>#<항목>#<attachedAt>": Record } }.
@@ -21,25 +21,25 @@
 //   파일 옆 잠금 안에서 읽고 고쳐 rename 한다. 읽지 못하면 그 틱은 돌리지 않는다. 알림은 보낸 뒤에 기록한다(잃는 것보다 한 번 더 받는 쪽).
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { withFileLock } from '../../../../modules/file-lock.ts'
-import { checkCommand, checkDefProblem, checkPassed, checkWindow, stepBody, stepChecksOf, STEP_CHECK_TIMEOUT_MS } from '../core/step-check.ts'
-import type { StepCheckDef } from '../core/step-check.ts'
-import { followupStepPr } from '../core/followups.ts'
-import { isObject } from '../core/json.ts'
-import type { GroupOutcome } from '../core/wait-events.ts'
-import { boardSteps, readBoard } from './board.ts'
-import { writeBoard, boardPath } from './board-file.ts'
-import { find, stepsOf, type Item } from '../../../../modules/work-board/ops.ts'
-import { readKeys } from '../core/config-zone.ts'
-import { loadConfig } from './config.ts'
+import { withFileLock } from '../../../../../modules/file-lock.ts'
+import { checkCommand, checkDefProblem, checkPassed, checkWindow, stepBody, stepChecksOf, STEP_CHECK_TIMEOUT_MS } from '../../core/step-check.ts'
+import type { StepCheckDef } from '../../core/step-check.ts'
+import { followupStepPr } from '../../core/followups.ts'
+import { isObject } from '../../core/json.ts'
+import type { GroupOutcome } from '../../core/wait-events.ts'
+import { boardSteps, readBoard } from '../board/board.ts'
+import { writeBoard, boardPath } from '../board/board-file.ts'
+import { find, stepsOf, type Item } from '../../../../../modules/work-board/ops.ts'
+import { readKeys } from '../../core/config-zone.ts'
+import { loadConfig } from '../config.ts'
 import { deployedNow, finishFollowup, loadFollowups } from './followups.ts'
 import type { DeploySettings } from './followups.ts'
-import type { RunRow } from '../core/deploy.ts'
-import { ghJson } from './gh.ts'
-import { mainCheckout } from './git.ts'
-import { boardSettings } from './milestones.ts'
-import { pathOf } from './paths.ts'
-import { runGroup } from './proc.ts'
+import type { RunRow } from '../../core/deploy.ts'
+import { ghJson } from '../github/gh.ts'
+import { mainCheckout } from '../git.ts'
+import { boardSettings } from '../board/milestones.ts'
+import { pathOf } from '../paths.ts'
+import { runGroup } from '../proc.ts'
 import { boardKey } from './step-ready.ts'
 import { itemOwners, WAIT_EVENT_MAX_OUTPUT } from './wait-events.ts'
 

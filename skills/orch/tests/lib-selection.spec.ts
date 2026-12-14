@@ -3,8 +3,8 @@ import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { candidateOverrideOf, modelPolicies, modelRowIds, riskyGrokChoice, selectionVerdict } from '../scripts/lib/selection.ts'
-import { readLaunch, recordLaunch } from '../scripts/lib/launched.ts'
+import { candidateOverrideOf, modelPolicies, modelRowIds, riskyGrokChoice, selectionVerdict } from '../scripts/lib/spec/selection.ts'
+import { readLaunch, recordLaunch } from '../scripts/lib/launch/launched.ts'
 
 let repo: string
 beforeEach(() => { repo = mkdtempSync(join(tmpdir(), 'selection-')) })

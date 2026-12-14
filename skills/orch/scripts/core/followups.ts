@@ -1,4 +1,4 @@
-// 배포 뒤 할 일 목록의 값을 정한다. 파일 읽기와 쓰기, 보드 반영, 알림은 lib/followups.ts 가 맡는다.
+// 배포 뒤 할 일 목록의 값을 정한다. 파일 읽기와 쓰기, 보드 반영, 알림은 lib/advance/followups.ts 가 맡는다.
 //
 // 항목 하나는 기능 PR 하나의 「후속 검증: 대기 | <글>」 이다. 마무리(queue/finish-pr.ts)가 PR 정리를 끝낸 뒤 이 목록으로 옮기고,
 // 상주 루프(loop/steps/followups.ts)가 배포를 확인하면 코디네이터에게 한 번 묶어 알리고, 코디네이터가 `orch followup done <PR>` 로 끝낸다.
@@ -96,7 +96,7 @@ export function dueFollowups(items: Followup[], checked: ReadonlySet<string> = n
 
 export const followupKey = (boardItem: string, pr: number): string => `${boardItem}#${pr}`
 
-// 보드 미러 줄(lib/followups.ts 의 mirrorStep)의 PR. `N. [wait] 배포 뒤 확인 (PR 123) · …` 꼴이다
+// 보드 미러 줄(lib/advance/followups.ts 의 mirrorStep)의 PR. `N. [wait] 배포 뒤 확인 (PR 123) · …` 꼴이다
 const FOLLOWUP_STEP = /^\s*\d+[.)]?\s+(?:\[[a-z]+(?::[^\]]*)?\]\s+)?배포 뒤 확인 \(PR (\d+)\) · /
 export function followupStepPr(text: string): number | null {
   const match = FOLLOWUP_STEP.exec(text)

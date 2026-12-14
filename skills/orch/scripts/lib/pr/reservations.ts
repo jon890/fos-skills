@@ -17,7 +17,7 @@
 //   형식이 맞지 않는 항목은 건너뛰고 skipped 로 센다. 다음 쓰기에서 빠진다.
 //
 // 잠금: 같은 폴더의 migration-reservations.lock 하나가 두 파일을 함께 지킨다. 경로는 lockFile 이 정하고, 잡고 푸는 일은 reserve-migration.ts 가
-//   lib/events.ts 의 acquireLock, ownsLock, releaseLock 으로 한다(wx 로 만들고 pid 를 적는다. 죽은 pid 는 reclaim 으로 회수한다).
+//   lib/coordinator/events.ts 의 acquireLock, ownsLock, releaseLock 으로 한다(wx 로 만들고 pid 를 적는다. 죽은 pid 는 reclaim 으로 회수한다).
 //   보장 범위도 그 파일의 「잠금」 과 같다.
 //
 // ADR 번호(adrOf): ADR 폴더 바로 아래의 `084-x.md`, `ADR-084-x.md`, `ADR-B30-x.md` 같은 파일을 센다.
@@ -48,13 +48,13 @@
 //                  날짜 꼴이면 위 날짜 규칙을 따르고 nextVersion 으로 내려가지 않는다. 같은 날의 같은 설명이면 ReserveRejected 다.
 //   - prune        gone 이 true 인 항목만 지운다. null(판정 못 함)과 false 는 남긴다. 지우면 그 번호가 다시 나가기 때문이다
 
-import { isObject } from '../core/json.ts'
+import { isObject } from '../../core/json.ts'
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { compareVersion } from './auto-merge.ts'
 import type { Migration } from './auto-merge.ts'
-import { adrDateName, adrDirs, adrFileNumber } from '../core/reservations.ts'
-import { makeParent, pathOf } from './paths.ts'
+import { adrDateName, adrDirs, adrFileNumber } from '../../core/reservations.ts'
+import { makeParent, pathOf } from '../paths.ts'
 
 export type Reservation = { module: string; version: number[]; label: string; branch: string; name: string; path: string; at: string }
 

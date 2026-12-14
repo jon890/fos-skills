@@ -1,5 +1,5 @@
 // 이 맥 하나의 orch 설정 파일을 읽는다. 저장소 설정(lib/config.ts)과 따로 둔다.
-// 파일: ORCH_MACHINE_CONFIG, 없으면 ~/.config/orch/config.json. 머신 폴더(lib/machine.ts, ~/.cache/orch)는 잃어도 되는 값만 두는 곳이라
+// 파일: ORCH_MACHINE_CONFIG, 없으면 ~/.config/orch/config.json. 머신 폴더(lib/machine/machine.ts, ~/.cache/orch)는 잃어도 되는 값만 두는 곳이라
 // 사용자가 정한 값은 여기 둔다. 키와 검사는 core/machine-config.ts 가 소유하고, 쓰기는 `orch config --machine` 이 한다.
 //
 // loadMachineConfig 는 파일이 없으면 {} 이고, 깨졌거나 검사에 걸리면 ConfigError 를 던진다. `orch config --machine` 이 쓴다.
@@ -9,10 +9,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { ConfigError } from '../core/config.ts'
-import { machineDistribute, type MachineDistribute } from '../core/distribute.ts'
-import { capacityPairProblem, DEFAULT_GROW_INTERVAL_SEC, DEFAULT_SLOT_MAX, DEFAULT_UNATTENDED_WORKER_MAX, DEFAULT_WORKER_MAX, machineSectionProblems, machineValueProblems } from '../core/machine-config.ts'
-import { isObject } from '../core/json.ts'
+import { ConfigError } from '../../core/config.ts'
+import { machineDistribute, type MachineDistribute } from '../../core/distribute.ts'
+import { capacityPairProblem, DEFAULT_GROW_INTERVAL_SEC, DEFAULT_SLOT_MAX, DEFAULT_UNATTENDED_WORKER_MAX, DEFAULT_WORKER_MAX, machineSectionProblems, machineValueProblems } from '../../core/machine-config.ts'
+import { isObject } from '../../core/json.ts'
 
 export function machineConfigPath(): string {
   return process.env.ORCH_MACHINE_CONFIG || join(homedir(), '.config', 'orch', 'config.json')
@@ -43,7 +43,7 @@ export function loadMachineSection(section: string, file = machineConfigPath()):
   return (parsed as Record<string, unknown>)[section]
 }
 
-// 머신 설정의 분배 절. 틀리면 ConfigError 를 던진다. 부르는 쪽(lib/distribute.ts)이 그 절만 쓰지 않고 이유를 알린다
+// 머신 설정의 분배 절. 틀리면 ConfigError 를 던진다. 부르는 쪽(lib/distribution/distribute.ts)이 그 절만 쓰지 않고 이유를 알린다
 export function distributeSettings(): MachineDistribute {
   return machineDistribute(loadMachineSection('distribute'))
 }

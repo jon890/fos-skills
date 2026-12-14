@@ -9,14 +9,14 @@
 //     worktreeSshAgentLines(repo, apply, sock)   doctor 와 loop start 에서 낡은 워크트리 소켓을 찾고 갱신한다
 //
 // 공유 설정(.git/config)에는 sshCommand 를 쓰지 않는다. 다른 워크트리와 주 checkout 의 ssh 가 바뀌면 안 된다.
-// 워크트리 단위 설정은 `extensions.worktreeConfig` 가 켜져 있어야 해서, 꺼져 있으면 공유 설정에서 켠다(lib/worktree-config.ts 의 enableWorktreeConfig).
+// 워크트리 단위 설정은 `extensions.worktreeConfig` 가 켜져 있어야 해서, 꺼져 있으면 공유 설정에서 켠다(lib/launch/worktree-config.ts 의 enableWorktreeConfig).
 // 사용자가 이미 core.sshCommand 를 정했으면(어느 범위든) 덮지 않는다. 이 함수가 앞서 둔 값(`ssh -o IdentityAgent=` 로 시작)만 새 소켓으로 갱신한다.
-// core.bare 나 core.worktree 가 공유 설정에 있으면 extensions.worktreeConfig 를 켜지 않고 건너뛴다. 그 판정은 lib/worktree-config.ts 가 소유한다.
+// core.bare 나 core.worktree 가 공유 설정에 있으면 extensions.worktreeConfig 를 켜지 않고 건너뛴다. 그 판정은 lib/launch/worktree-config.ts 가 소유한다.
 
 import { statSync } from 'node:fs'
-import { run } from './proc.ts'
-import { git } from './git.ts'
-import { shQuote } from './py.ts'
+import { run } from '../proc.ts'
+import { git } from '../git.ts'
+import { shQuote } from '../py.ts'
 import { enableWorktreeConfig, setGitConfig } from './worktree-config.ts'
 
 export type SshAgentResult =

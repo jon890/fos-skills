@@ -3,12 +3,12 @@
 // orch-doctor.ts(--run 의 worker 판정은 workerRows, Orca 형식 점검은 missingRowKeys 를 쓴다),
 // board-handoff.ts 의 --return(stopWorker 로 그 항목의 일하는 worker 를 멈춘다).
 
-import { isObject, objectOr } from '../core/json.ts'
-import { LIVE_DISPATCH } from '../core/workers.ts'
-import { writeBoard } from './board-file.ts'
-import { git } from './git.ts'
-import { closeTerminal, orcaJson } from './orca.ts'
-import type { RunOptions } from './proc.ts'
+import { isObject, objectOr } from '../../core/json.ts'
+import { LIVE_DISPATCH } from '../../core/workers.ts'
+import { writeBoard } from '../board/board-file.ts'
+import { git } from '../git.ts'
+import { closeTerminal, orcaJson } from '../orca.ts'
+import type { RunOptions } from '../proc.ts'
 
 type Json = Record<string, unknown>
 
@@ -100,4 +100,4 @@ export function stopWorker(input: { board: string; item: string; row: { dispatch
   return { ok: true, closed }
 }
 
-export { LIVE_DISPATCH } from '../core/workers.ts'
+export { LIVE_DISPATCH } from '../../core/workers.ts'

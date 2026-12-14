@@ -1,4 +1,4 @@
-// before-merge 의 base 합치기 요청(종료 코드 11, lib/events.ts)이 한도를 넘어 보류한 PR 의 기록이다. 머지 큐가 쓰고 상주 루프가 읽는다.
+// before-merge 의 base 합치기 요청(종료 코드 11, lib/coordinator/events.ts)이 한도를 넘어 보류한 PR 의 기록이다. 머지 큐가 쓰고 상주 루프가 읽는다.
 //
 // 파일: <orch 루트>/state/hook-update-limit.json. 누가 큐를 걸었든(루프의 자동 머지, 코디네이터가 직접 건 큐) 같은 자리에 쓴다.
 //   값: PR 번호(문자열)에서 { head, at, reason } 로 가는 객체다.
@@ -20,7 +20,7 @@
 
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { makeParent, pathOf } from './paths.ts'
+import { makeParent, pathOf } from '../paths.ts'
 
 export type HookUpdateLimit = { head: string; at: string; reason: string }
 export type HookUpdateLimits = Record<string, HookUpdateLimit>

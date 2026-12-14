@@ -10,8 +10,8 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gh } from '../../scripts/lib/gh.ts'
-import type { GhOptions, GhResult } from '../../scripts/lib/gh.ts'
+import { gh } from '../../scripts/lib/github/gh.ts'
+import type { GhOptions, GhResult } from '../../scripts/lib/github/gh.ts'
 import { ghPort, withGhCall } from '../../scripts/lib/github/gh-port.ts'
 import type { MemoryFailure, MemoryMethod, MemoryReviews, MemoryState } from './github-memory-model.ts'
 import type { GitHub, Got, RepoRef } from '../../scripts/lib/github/port.ts'
@@ -264,7 +264,7 @@ function synthetic(): Scenario[] {
   add('rerun-failed', 'checks.rerunFailed', [SYN_REF, 10, { cwd }], [
     { args: ['api', '--hostname', 'github.com', '-X', 'POST', 'repos/octo-owner/fos-skills/actions/runs/10/rerun-failed-jobs'], opts: { cwd, cache: false }, result: ok('') },
   ], {})
-  // 머지 큐 동작(PR2). calls 는 옛 호출부의 리터럴(queue/steps/merge.ts, update.ts, lib/review-request.ts, queue/finish-pr.ts, hooks/*)에서 옮겼다
+  // 머지 큐 동작(PR2). calls 는 옛 호출부의 리터럴(queue/steps/merge.ts, update.ts, lib/review/review-request.ts, queue/finish-pr.ts, hooks/*)에서 옮겼다
   const head = 'a'.repeat(40)
   const slug = 'octo-owner/fos-skills'
   const pr5 = { headRefOid: head, url: `https://github.com/${slug}/pull/5`, state: 'OPEN', headRefName: 'feat', baseRefName: 'main', isCrossRepository: false }

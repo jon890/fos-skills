@@ -3,10 +3,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { decisionEntries, notifyDecisions } from '../scripts/lib/decisions.ts'
-import { questionLocations } from '../scripts/lib/questions.ts'
-import { fire, handlerFile } from '../scripts/lib/events.ts'
-import { registerRun } from '../scripts/lib/loop.ts'
+import { decisionEntries, notifyDecisions } from '../scripts/lib/coordinator/decisions.ts'
+import { questionLocations } from '../scripts/lib/coordinator/questions.ts'
+import { fire, handlerFile } from '../scripts/lib/coordinator/events.ts'
+import { registerRun } from '../scripts/lib/coordinator/loop.ts'
 import { sendOrca } from './send-orca-fake.ts'
 
 const active = [{ dispatchId: 'd', agentTerminalHandle: 'term_w', dispatchStatus: 'dispatched' }]

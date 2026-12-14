@@ -1,4 +1,4 @@
-// lib/worker-path.ts 가 worker 셸의 PATH 에서 orch 실행기를 찾는지 본다. 가짜 셸과 임시 HOME 만 쓴다.
+// lib/launch/worker-path.ts 가 worker 셸의 PATH 에서 orch 실행기를 찾는지 본다. 가짜 셸과 임시 HOME 만 쓴다.
 
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { LAUNCHER_MARK } from '../scripts/lib/commands.ts'
-import { checkWorkerOrch, installedLauncherDir, workerShellPath } from '../scripts/lib/worker-path.ts'
+import { checkWorkerOrch, installedLauncherDir, workerShellPath } from '../scripts/lib/launch/worker-path.ts'
 import { workerPathWithOrch } from './fixtures/worker-orch.ts'
 
 let tmp: string

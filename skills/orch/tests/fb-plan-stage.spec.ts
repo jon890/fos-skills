@@ -13,9 +13,9 @@ import { adoptsAskStage as adopts, stepSource } from '../../../modules/work-boar
 import { readBoard, transact, type BoardOp } from '../../../modules/work-board/store.ts'
 import { startStageProblem } from '../scripts/core/board-find.ts'
 import type { BoardItem } from '../scripts/core/board-details.ts'
-import { prDecisionOf } from '../scripts/lib/completion.ts'
-import { featureStagesOf } from '../scripts/lib/spec.ts'
-import { readSpecFrontmatter } from '../scripts/lib/spec-frontmatter.ts'
+import { prDecisionOf } from '../scripts/lib/spec/completion.ts'
+import { featureStagesOf } from '../scripts/lib/spec/spec.ts'
+import { readSpecFrontmatter } from '../scripts/lib/spec/spec-frontmatter.ts'
 import { advanceLines, featureStageOfLine, featureStageText, nextFeatureStage, parseFeatureStages, prlessStages, sameFeatureStage, unreadFeatureStageLine } from '../scripts/core/feature-stages.ts'
 
 const lintScript = fileURLToPath(new URL('../scripts/spec/spec-lint.ts', import.meta.url))

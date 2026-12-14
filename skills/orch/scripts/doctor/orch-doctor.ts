@@ -42,7 +42,7 @@
 //     줄이나 바로 윗줄에 `orch-compat` 가 있으면 보지 않는다(옛 꼴의 호환을 설명하는 자리).
 //
 // 저장소 판정(--repo):
-//     <orch 루트>/hooks/ 바로 아래의 .ts 가운데 이벤트 이름이 아닌 파일은 UNKNOWN-HOOK 이다(lib/events.ts 의 unknownHandlers).
+//     <orch 루트>/hooks/ 바로 아래의 .ts 가운데 이벤트 이름이 아닌 파일은 UNKNOWN-HOOK 이다(lib/coordinator/events.ts 의 unknownHandlers).
 //     <orch 루트>/config.json 의 문제는 모두 INVALID-CONFIG <경로> <이유> 와 종료 코드 1 이다. 문제는 설정 검사표(core/config-schema.ts)의 problems 가 모은다.
 //     JSON 이 깨졌으면 경로가 config.json 이다. 종류는 모르는 절·키·이름, 틀린 값, 짝 규칙 위반, 5.2.0 에서 지운 옛 칸이다.
 //     queue.auto_review 의 옛 문구 판정 키(pass, block, require, feature_head, fixed_after_block, fallback)는 INVALID-CONFIG 가 아니라 키마다
@@ -75,11 +75,11 @@
 // 비공개 낱말 목록 판정(늘 본다):
 //     비공개 낱말 목록(lib/private-words.ts 의 privateWordsPath)에 낱말이 없고 --repo 가 GitHub 공개 저장소면 PRIVATE-WORDS-MISSING 을 낸다.
 //     목록이 없으면 worker 커밋 검사와 머지 전 검사가 비공개 낱말을 보지 않는다(스펙 docs/features/private-leak-guard/spec.md 의 REQ2).
-//     공개 여부는 머지 전 검사와 같은 조회와 기억(lib/gh.ts 의 ghRepoVisibility)을 쓴다. 목록이 있으면 조회하지 않는다.
+//     공개 여부는 머지 전 검사와 같은 조회와 기억(lib/github/gh.ts 의 ghRepoVisibility)을 쓴다. 목록이 있으면 조회하지 않는다.
 //     읽지 못했거나 비공개면 내지 않는다. 알림일 뿐이라 검사처럼 공개로 보지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
 // 멈춘 큐 판정(늘 본다):
-//     --repo 의 도는 머지 큐(명령줄에 `merge_queue.` 가 든 프로세스)의 차례 기록마다 lib/queue-turn.ts 머리 주석의 「멈춘 큐 판정」 을 한다.
+//     --repo 의 도는 머지 큐(명령줄에 `merge_queue.` 가 든 프로세스)의 차례 기록마다 lib/queue/queue-turn.ts 머리 주석의 「멈춘 큐 판정」 을 한다.
 //     상주 루프의 QUEUE-STUCK 알림과 같은 판정이다. MERGED 조회는 `gh pr view <PR> --json state` 이고, 읽지 못하면 머지되지 않은 것으로 본다.
 //     멈췄으면 QUEUE-STUCK 줄, 다음 줄에 멈추는 명령(`orch queue stop`), 그 뒤 `  안내:` 줄로 큐 프로세스와 자손의 ps 줄을 낸다.
 //     ps 를 읽지 못하면 판정하지 않는다. 경고라 종료 코드를 바꾸지 않는다.
@@ -93,7 +93,7 @@
 //     폴더가 없거나 읽지 못하면 내지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
 // 공부 후보 판정(늘 본다):
-//     --repo 의 <orch 루트>/study/ 의 후보 파일 가운데 상태가 `후보` 나 `리뷰함` 인 것을 센다. 파일 형식은 lib/study.ts 가 소유한다.
+//     --repo 의 <orch 루트>/study/ 의 후보 파일 가운데 상태가 `후보` 나 `리뷰함` 인 것을 센다. 파일 형식은 lib/records/study.ts 가 소유한다.
 //     하나 이상이면 STUDY-OPEN 줄을 낸다. 알리는 말과 고른 뒤의 절차는 references/study-candidates.md 가 소유한다.
 //     폴더가 없으면 내지 않는다. 머리를 읽지 못한 파일과 옛 표 파일(candidates.md)은 세지 않고 stderr 에 알린다.
 //     옛 표 파일은 `orch study migrate` 로 옮기라고 알린다. 경고라 종료 코드를 바꾸지 않는다.
@@ -110,7 +110,7 @@
 //     Claude 세션의 Bash 는 플러그인 bin/ 이 PATH 에 있어 사람 셸(Codex 포함)의 PATH 를 볼 수 없다. 그래서 ~/.local/bin/orch 사본을 본다.
 //     스킬 번들의 플러그인 루트에 실행기 bin/orch 가 없으면(이 기능 이전 배치) 판정하지 않는다.
 //     사본이 없거나 표지(fos-skills orch launcher)가 없으면 CLI-MISSING, 내용이 지금 실행기와 다르면 CLI-STALE 이고 다음 줄에 고칠 명령이 온다.
-//     사용자 셸을 로그인 셸로 PATH 없이 열어 얻은 PATH(`orch worker launch` 가 보는 것과 같다. lib/worker-path.ts)에서 첫 orch 가 실행기가 아니거나 node 가 없으면
+//     사용자 셸을 로그인 셸로 PATH 없이 열어 얻은 PATH(`orch worker launch` 가 보는 것과 같다. lib/launch/worker-path.ts)에서 첫 orch 가 실행기가 아니거나 node 가 없으면
 //     CLI-NOT-ON-PATH 와 셸 설정 안내다. ~/.zshrc 에만 둔 PATH 는 읽지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
 // 옛 꼴과 직접 경로 판정(늘 본다):
@@ -139,12 +139,12 @@
 //     캐시 꼴이 아니면(저장소 체크아웃에서 띄운 개발 중인 루프) 보지 않는다. installed_plugins.json 을 읽지 못하면 판정하지 않는다.
 //     다시 띄우는 명령은 그 루프의 Run 코디네이터 세션에서 돌리라는 안내와 함께 낸다. 루프는 띄운 터미널의 Run 명의를 물려받는다
 //     (loop/lifecycle.ts 머리 주석의 「명의」). Run 은 그 저장소 loop.json 의 bound_run, 없으면 run 이다. 경고라 종료 코드를 바꾸지 않는다.
-//     stop 과 start 두 줄은 지금 세션의 Run(lib/main-guard.ts 의 callerRun)이 그 루프의 Run(등록된 Run, 없으면 위 Run)과 모두 같을 때만 낸다.
-//     다르거나 세션이 Run 에 묶이지 않았으면 그 Run 의 코디네이터에게 알리는 명령 한 줄(lib/run-guidance.ts 의 ownerNotice)을 낸다.
+//     stop 과 start 두 줄은 지금 세션의 Run(lib/coordinator/main-guard.ts 의 callerRun)이 그 루프의 Run(등록된 Run, 없으면 위 Run)과 모두 같을 때만 낸다.
+//     다르거나 세션이 Run 에 묶이지 않았으면 그 Run 의 코디네이터에게 알리는 명령 한 줄(lib/coordinator/run-guidance.ts 의 ownerNotice)을 낸다.
 //     다른 세션이 두 줄을 복사해 남의 루프를 멈추고 등록까지 지운 일이 있었다(2026-11-27). loop stop 도 같은 대조로 거부한다(orch-loop.ts 머리 주석의 --stop).
 //
 // Orca 형식 판정(늘 본다):
-//     `orca orchestration worker-list --limit 1 --full --json` 의 첫 행에 lib/workers.ts 의 ROW_KEYS 가 모두 있는지 본다.
+//     `orca orchestration worker-list --limit 1 --full --json` 의 첫 행에 lib/worker/workers.ts 의 ROW_KEYS 가 모두 있는지 본다.
 //     빠진 키가 있으면 ORCA-SHAPE 줄과 안내 줄을 낸다. Orca 가 자동 갱신으로 출력 형식을 바꾸면 스크립트는 오류 없이 빈 값으로 판정한다.
 //     orca 를 10초 안에 읽지 못했거나 행이 없으면 판정하지 않는다(다른 판정이 조회 실패를 알린다). 경고라 종료 코드를 바꾸지 않는다.
 //
@@ -160,11 +160,11 @@
 // Codex hook 신뢰 유지(늘 본다):
 //     `codex` 명령이 있는 머신에서 Codex 홈마다 신뢰를 기다리는 hook 을 보고, 설치된 플러그인과 그 홈 hooks.json 의 hook 은 신뢰로 기록한다
 //     (trust-hooks.ts 의 hookTrustLines, 작업 폴더는 --repo 의 주 checkout). 플러그인 갱신 뒤 doctor 를 돌리면 신뢰가 맞춰진다.
-//     --dry-run 이면 기록하지 않고 HOOK-WOULD-TRUST 로만 낸다. 대상과 출력 줄은 lib/codex-hook-trust.ts 머리 주석이 소유한다.
+//     --dry-run 이면 기록하지 않고 HOOK-WOULD-TRUST 로만 낸다. 대상과 출력 줄은 lib/accounts/codex-hook-trust.ts 머리 주석이 소유한다.
 //     모두 신뢰돼 있으면 아무 줄도 내지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
 // worker 판정(--run 을 줄 때):
-//     그 Run 의 worker-list 행 가운데 살아 있는 dispatch 이고 터미널의 ownershipState 가 user_owned 인 것을 lib/worker-state.ts 로 판정한다.
+//     그 Run 의 worker-list 행 가운데 살아 있는 dispatch 이고 터미널의 ownershipState 가 user_owned 인 것을 lib/worker/worker-state.ts 로 판정한다.
 //     새 세션에서 띄운 worker 를 Orca 가 user_takeover 로 적어, 일하는 worker 가 사용자에게 넘어간 것처럼 보인다.
 //     그 터미널 화면을 읽어 에이전트가 작업 중이면 working, 아니면 taken_over 다. 판정마다 WORKER-STATE 줄을 낸다.
 //     worker-list 를 30초 안에 읽지 못하면 SKIP-WORKERS 다. 경고라 종료 코드를 바꾸지 않는다.
@@ -173,20 +173,20 @@
 // 남긴 끊긴 worker 판정(늘 본다):
 //     마지막 dispatch 가 끊긴 워크트리(정리 도구가 남기는 것. cleanup/steps/worktrees.ts 파일 맨 위 설명의 「남기는 워크트리」)가 쌓이지 않게 알린다.
 //     PR 이 열려 있어 다른 이유로 남는 워크트리도 걸린다. 그때는 resume 으로 이어 가거나 worker 를 새로 맡긴다.
-//     --run 의 worker-list 행(없으면 호출 터미널의 Run, 그것도 없으면 모든 Run)을 경로마다 모아 lib/worker-state.ts 의 heldDispatch 로 본다.
+//     --run 의 worker-list 행(없으면 호출 터미널의 Run, 그것도 없으면 모든 Run)을 경로마다 모아 lib/worker/worker-state.ts 의 heldDispatch 로 본다.
 //     --repo 의 git 워크트리 가운데 그 결과가 있고 끊긴 지 하루(HELD_NOTICE_MS)가 넘은 것마다 KEPT-LOST 줄과 직접 정리 명령 한 줄을 낸다.
 //     끊긴 시각은 heldSince, 없으면 worker-show 의 dispatch.completedAt 이다. 둘 다 없으면 내지 않는다.
 //     자동으로 지우지 않는다(사용자 결정 2026-11-20. 쉬던 worker 는 다음 날 오전까지 기다리기도 한다). 경고라 종료 코드를 바꾸지 않는다.
 //     --run 을 주면 그 Run 의 행만 본다. worker-list 를 읽지 못하면 내지 않는다(--run 이 있으면 worker 판정의 SKIP-WORKERS 가 알린다)
 //
-// session-resume 이벤트(--run 을 줄 때, lib/events.ts 머리 주석의 「이벤트별 필드」):
-//     loop_alive  --repo 의 주 checkout 에서 상주 루프가 살아 있는지(lib/loop.ts 의 loopStatus).
+// session-resume 이벤트(--run 을 줄 때, lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」):
+//     loop_alive  --repo 의 주 checkout 에서 상주 루프가 살아 있는지(lib/coordinator/loop.ts 의 loopStatus).
 //                 죽었으면 `LOOP-DEAD <repo> <이유>` 줄과, 다음 줄에 다시 띄울 `orch loop start` 명령을 낸다. 종료 코드는 바꾸지 않는다.
 //                 Run 등록을 아는 살아 있는 루프(loop.json 에 runs 가 있다)에 이 Run 이 등록되지 않았으면 그 루프는 이 Run 을 맡지 않는다.
 //                 false 로 보고 `LOOP-DEAD <repo> run <Run> 미등록` 줄과 같은 --start 명령을 낸다(wait-important 의 미등록 판정과 같다).
-//                 pid 가 살아 있는 루프 프로세스인데 alive_at 만 오래됐으면(loopStatus 의 recheck) lib/loop.ts 의 recheckMs 를
+//                 pid 가 살아 있는 루프 프로세스인데 alive_at 만 오래됐으면(loopStatus 의 recheck) lib/coordinator/loop.ts 의 recheckMs 를
 //                 기다린 뒤 한 번 더 판정한다. 잠들었다 깬 macOS 에서 루프의 타이머가 아직 alive_at 을 쓰지 못했을 수 있다
-//     waiters     이 Run 의 살아 있는 대기(wait-important)와 질문 감시(watch-questions) pid. 찾는 규칙은 lib/waiters.ts 가 소유한다.
+//     waiters     이 Run 의 살아 있는 대기(wait-important)와 질문 감시(watch-questions) pid. 찾는 규칙은 lib/coordinator/waiters.ts 가 소유한다.
 //                 PS 환경 변수로 ps 실행 파일을 바꾼다
 //     unanswered  질문 조회가 낸 미답변 질문 id 전부. 조회하지 못했거나 --skip-questions 면 빈 목록
 //     repo 는 --repo, base 는 그 저장소의 origin/HEAD 브랜치(없으면 빈 문자열), run 은 --run 이다.
@@ -209,7 +209,7 @@
 //     DRAFT-CI-RETIRED <자리>                    읽지 않는 옛 draft CI 설정이다. 파일 줄이면 다음 줄에 고칠 것이 온다. 종료 코드에는 영향이 없다
 //     RETIRED-TEXT <파일>:<줄> <종류>             오버레이나 공통 지시서 사본에 틀이 은퇴시킨 문구가 남았다(위 「저장소 판정」). 다음 줄에 고칠 것이 온다
 //     HANDOFF-RETIRED <파일>:<줄>                 오버레이나 공통 지시서 사본이 worker 반환 자리로 옛 handoff/ 를 적었다. 다음 줄에 고칠 것이 온다
-//     끝난 dispatch 의 질문은 lib/questions.ts 와 같은 PR 종료 근거로 제외한다.
+//     끝난 dispatch 의 질문은 lib/coordinator/questions.ts 와 같은 PR 종료 근거로 제외한다.
 //     UNANSWERED <id> <설명>                     10분 이상 답이 없는 질문이 있다
 //     SKIP-QUESTIONS <이유>                      질문 상태를 조회하지 못했다. orca 가 조회마다 30초(ORCH_QUESTIONS_TIMEOUT_SEC) 안에 답하지 않은 경우도 여기다
 //     PLUGIN-PATH-MISSING <플러그인> <scope> <경로>   설치 기록의 installPath 가 없다. 이어서 대체 경로가 있으면 그 경로,
@@ -220,7 +220,7 @@
 //     SKIP-WORKERS <이유>                         worker 판정을 하지 못했다
 //     KEPT-LOST <경로> <dispatch> <끊긴 시각>      끊긴 worker 로 남긴 워크트리가 하루 넘게 있다(위 「남긴 끊긴 worker 판정」). 다음 줄에 직접 정리 명령이 온다
 //     DISTRIBUTE-CONFIG <이유>                   분배를 켠 저장소인데 분배 설정이나 경계 설정이 틀려 넘기지 못한다. 종료 코드에는 영향이 없다
-//     NIGHT-LOG <날짜,...> [지식묶음]           처리하지 않은 밤사이 기록이나 아침 지식 묶음 할 일(lib/knowledge-due.ts)이 있다. 다음 줄에 orch night morning 이 온다. 사람 없는 원격 인스턴스는 내지 않는다. 종료 코드에는 영향이 없다
+//     NIGHT-LOG <날짜,...> [지식묶음]           처리하지 않은 밤사이 기록이나 아침 지식 묶음 할 일(lib/records/knowledge-due.ts)이 있다. 다음 줄에 orch night morning 이 온다. 사람 없는 원격 인스턴스는 내지 않는다. 종료 코드에는 영향이 없다
 //     NIGHT-BROKEN <경로> <이유>                 꼴이 깨졌거나 읽지 못한 처리할 밤사이 기록. 고친 뒤 orch night morning 을 돌린다. 종료 코드에는 영향이 없다
 //     UNATTENDED                                 머신 설정 machine.unattended 가 참이다. 이 세션의 코디네이터는 references/unattended.md 를 따른다. 종료 코드에는 영향이 없다
 //     UNATTENDED-NO-WORDS <경로>                 사람 없는 인스턴스인데 비공개 낱말 목록이 없다. 되돌림(--return)의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 종료 코드에는 영향이 없다
@@ -244,7 +244,7 @@
 //     CODEX-OUTDATED <설치> <최신>                설치된 Codex CLI 가 최신보다 낮다(위 「Codex CLI 판정」). 다음 줄에 갱신 명령이 온다
 //     CODEX-HOOK-TRUST-ARG-MISSING <프로필 파일>  Orca 의 Codex 기본 인자에 hook 신뢰 건너뛰기가 없다(위 「Codex 기본 인자 판정」). 다음 줄에 고칠 것이 온다
 //     HOOK-TRUSTED, HOOK-WOULD-TRUST, HOOK-KEPT, HOOK-TRUST-FAIL  Codex hook 신뢰 유지 결과(위 「Codex hook 신뢰 유지」)
-//     질문이 많은 Run 의 조회 범위 안내는 stderr 로 낸다(lib/questions.ts 머리 주석).
+//     질문이 많은 Run 의 조회 범위 안내는 stderr 로 낸다(lib/coordinator/questions.ts 머리 주석).
 //
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
@@ -255,12 +255,12 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { shellSshAgentLines, worktreeSshAgentLines } from '../lib/ssh-agent.ts'
-import { callerRun, mainDoctorLines } from '../lib/main-guard.ts'
+import { shellSshAgentLines, worktreeSshAgentLines } from '../lib/launch/ssh-agent.ts'
+import { callerRun, mainDoctorLines } from '../lib/coordinator/main-guard.ts'
 import { defaultBoardPath } from '../../../../modules/work-board/path.ts'
-import { legacyBoardRoot, resolveBoardSetting } from '../lib/board-file.ts'
+import { legacyBoardRoot, resolveBoardSetting } from '../lib/board/board-file.ts'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from 'node:fs'
-import { bundleRoot, installLayout, staleBundle, staleLoopBundles } from '../lib/loop-bundle.ts'
+import { bundleRoot, installLayout, staleBundle, staleLoopBundles } from '../lib/coordinator/loop-bundle.ts'
 import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -270,42 +270,42 @@ import { expandArgs } from '../lib/args.ts'
 import { isFeedbackReviewer, RETIRED_DRAFT_CI_EVENTS } from '../core/config.ts'
 import { isObject } from '../core/json.ts'
 import { machineProblems } from '../core/machine-config.ts'
-import { machineConfigPath, unattended } from '../lib/machine-config.ts'
-import { bundleDue } from '../lib/knowledge-due.ts'
-import { dueRecords, nightDir } from '../lib/night-log.ts'
+import { machineConfigPath, unattended } from '../lib/machine/machine-config.ts'
+import { bundleDue } from '../lib/records/knowledge-due.ts'
+import { dueRecords, nightDir } from '../lib/records/night-log.ts'
 import { LEGACY_REVIEW_KEYS } from '../core/auto-merge.ts'
 import { remoteSettings } from '../core/remote.ts'
 import { sshHostname } from '../slot/remote-run.ts'
 import { integrationNeeds, integrationRules } from '../core/integration-evidence.ts'
 import { COMMANDS, isGroup, LAUNCHER_MARK, legacyNames, orchWord, resolveLegacy, resolveNew, scriptIn, SCRIPTS_DIR } from '../lib/commands.ts'
 import { readConfigFile } from '../lib/config.ts'
-import { distributePlan } from '../lib/distribute.ts'
+import { distributePlan } from '../lib/distribution/distribute.ts'
 import type { Config } from '../lib/config.ts'
-import { fire, unknownHandlers } from '../lib/events.ts'
+import { fire, unknownHandlers } from '../lib/coordinator/events.ts'
 import { isFile, real, realPath } from '../lib/fs.ts'
 import { defaultBase, mainCheckout } from '../lib/git.ts'
 import { orchContext } from '../lib/bundle.ts'
-import { fragmentDoctorLines } from '../lib/shared-fragments.ts'
-import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from '../lib/loop.ts'
+import { fragmentDoctorLines } from '../lib/setup/shared-fragments.ts'
+import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from '../lib/coordinator/loop.ts'
 import { hasFiles, orchDir, pathOf } from '../lib/paths.ts'
-import { acceptedPr, isCore, isOpen as feedbackOpen, scan as scanFeedback } from '../lib/feedback.ts'
-import { feedbackRepos, prResult, sentMarker } from '../lib/feedback-loop.ts'
-import { moveToTrash } from '../lib/spec.ts'
-import { isOpen, scan as scanStudy } from '../lib/study.ts'
+import { acceptedPr, isCore, isOpen as feedbackOpen, scan as scanFeedback } from '../lib/records/feedback.ts'
+import { feedbackRepos, prResult, sentMarker } from '../lib/records/feedback-loop.ts'
+import { moveToTrash } from '../lib/spec/spec.ts'
+import { isOpen, scan as scanStudy } from '../lib/records/study.ts'
 import { run, withRun } from '../lib/proc.ts'
 import type { Runner } from '../lib/proc.ts'
 import { shQuote } from '../lib/py.ts'
-import { ownerNotice } from '../lib/run-guidance.ts'
-import { checkWorkerOrch } from '../lib/worker-path.ts'
-import { ageSeconds, closedReason, snapshot } from '../lib/questions.ts'
-import { waiterPids as findWaiters } from '../lib/waiters.ts'
-import { missingRowKeys, workerRows, worktreePaths } from '../lib/workers.ts'
+import { ownerNotice } from '../lib/coordinator/run-guidance.ts'
+import { checkWorkerOrch } from '../lib/launch/worker-path.ts'
+import { ageSeconds, closedReason, snapshot } from '../lib/coordinator/questions.ts'
+import { waiterPids as findWaiters } from '../lib/coordinator/waiters.ts'
+import { missingRowKeys, workerRows, worktreePaths } from '../lib/worker/workers.ts'
 import { orcaJson } from '../lib/orca.ts'
 import { senderOf } from '../core/message-fields.ts'
-import { remoteSender } from '../lib/handoff-records.ts'
-import { environmentPeers, loadMachinePolicy, loadRepoConfig, machinePolicyPath, repoConfigPath, repoIdentity } from '../lib/multi-mac-policy.ts'
-import { adoptHint } from '../lib/sessions.ts'
-import { heldDispatch, heldSince, isLive, judge, readScreens, screenHandles } from '../lib/worker-state.ts'
+import { remoteSender } from '../lib/distribution/handoff-records.ts'
+import { environmentPeers, loadMachinePolicy, loadRepoConfig, machinePolicyPath, repoConfigPath, repoIdentity } from '../lib/distribution/multi-mac-policy.ts'
+import { adoptHint } from '../lib/worker/sessions.ts'
+import { heldDispatch, heldSince, isLive, judge, readScreens, screenHandles } from '../lib/worker/worker-state.ts'
 import { emit } from '../lib/output.ts'
 import { checkInstallPaths } from '../lib/install-record.ts'
 import { codexOutdatedLines } from './codex-version.ts'
@@ -313,10 +313,10 @@ import { codexArgsLines } from './codex-orca-args.ts'
 import { hookTrustLines } from './trust-hooks.ts'
 import type { Visibility } from '../lib/private-words.ts'
 import { privateWordsPath, readListedWords, repoVisibility } from '../lib/private-words.ts'
-import { ghJson, ghRepoVisibility } from '../lib/gh.ts'
-import { processes } from '../lib/queue-process.ts'
-import type { Proc } from '../lib/queue-process.ts'
-import { queueTree, readTurns, stuckLine, stuckTurn } from '../lib/queue-turn.ts'
+import { ghJson, ghRepoVisibility } from '../lib/github/gh.ts'
+import { processes } from '../lib/queue/queue-process.ts'
+import type { Proc } from '../lib/queue/queue-process.ts'
+import { queueTree, readTurns, stuckLine, stuckTurn } from '../lib/queue/queue-turn.ts'
 
 const USAGE =
   '사용법: orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR] [--dry-run | --apply]'
@@ -771,7 +771,7 @@ export function machineConfigLines(file = machineConfigPath()): string[] {
 }
 
 // 분배를 켠 저장소(설정 distribute.enabled)의 분배 설정 문제와 후보에서 빠진 인스턴스를 낸다. 끈 저장소는 아무것도 내지 않는다.
-// 상주 루프도 같은 판정(lib/distribute.ts 의 distributePlan)으로 그 인스턴스를 빼고 한 번 알린다
+// 상주 루프도 같은 판정(lib/distribution/distribute.ts 의 distributePlan)으로 그 인스턴스를 빼고 한 번 알린다
 export function distributeLines(repo: string): string[] {
   let plan: ReturnType<typeof distributePlan>
   try {
@@ -907,7 +907,7 @@ export function checkQueueStuck(
   })
 }
 
-// 처리하지 않은 밤사이 기록(lib/night-log.ts)과 지식 묶음 할 일(lib/knowledge-due.ts). 훅이 없는 에이전트도 시작 점검에서 아침 처리를 하게 한다(설계 DECISION6)
+// 처리하지 않은 밤사이 기록(lib/records/night-log.ts)과 지식 묶음 할 일(lib/records/knowledge-due.ts). 훅이 없는 에이전트도 시작 점검에서 아침 처리를 하게 한다(설계 DECISION6)
 export function nightLogLines(repo: string, now = new Date()): string[] {
   if (unattended()) return []
   const due = existsSync(nightDir(repo)) ? dueRecords(repo, now) : { ok: [], broken: [] }
@@ -948,7 +948,7 @@ function checkQuestions(runId: string | null, repo: string): Checked & { pending
   }
 }
 
-// 이 Run 의 살아 있는 대기와 질문 감시 pid(lib/waiters.ts). ps 를 읽지 못하면 stderr 에 알리고 빈 목록이다.
+// 이 Run 의 살아 있는 대기와 질문 감시 pid(lib/coordinator/waiters.ts). ps 를 읽지 못하면 stderr 에 알리고 빈 목록이다.
 function waiterPids(runId: string): number[] {
   const found = findWaiters(runId)
   if (found.ok) return found.pids
@@ -1067,7 +1067,7 @@ function checkCli(skillDir: string): string[] {
   if (!body.slice(0, 400).includes(LAUNCHER_MARK)) return [`CLI-MISSING ${file}`, fix]
   const lines: string[] = []
   if (body !== readFileSync(launcher, 'utf8')) lines.push(`CLI-STALE ${file}`, fix)
-  // launch 가 worker 를 띄우기 전에 보는 것과 같은 판정이다(lib/worker-path.ts). 프로세스의 PATH 는 플러그인 bin/ 이 들어 있어 보지 않는다
+  // launch 가 worker 를 띄우기 전에 보는 것과 같은 판정이다(lib/launch/worker-path.ts). 프로세스의 PATH 는 플러그인 bin/ 이 들어 있어 보지 않는다
   const worker = checkWorkerOrch()
   if (!worker.ok) lines.push(`CLI-NOT-ON-PATH ${dirname(file)}`, ...worker.fix.map((line) => `  ${line}`))
   return lines

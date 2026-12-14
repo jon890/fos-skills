@@ -11,8 +11,8 @@ import { PIPELINE } from '../scripts/core/config-keys.ts'
 import { refreshSettings } from '../scripts/core/refresh.ts'
 import { ConfigError } from '../scripts/lib/config.ts'
 import type { Config } from '../scripts/lib/config.ts'
-import { watchAuthors } from '../scripts/lib/gh.ts'
-import { movementSettings } from '../scripts/lib/movement.ts'
+import { watchAuthors } from '../scripts/lib/github/gh.ts'
+import { movementSettings } from '../scripts/lib/advance/movement.ts'
 import { context } from '../scripts/loop/steps/context.ts'
 
 const scripts = fileURLToPath(new URL('../scripts/', import.meta.url))
@@ -47,7 +47,7 @@ const loopValues = (repo: string) => {
   return { tickSec: ctx.tickSec, slowSec: ctx.slowSec, digestSec: ctx.digestSec, requestAckSec: ctx.requestAckSec, stallTicks: ctx.stallTicks, stallErrorRetries: ctx.stallErrorRetries, watchAuthors: ctx.watchAuthors }
 }
 
-// 옮기기 전 코드(loop/steps/context.ts, lib/movement.ts, core/refresh.ts, lib/gh.ts)의 기본값
+// 옮기기 전 코드(loop/steps/context.ts, lib/advance/movement.ts, core/refresh.ts, lib/github/gh.ts)의 기본값
 const BEFORE = { tickSec: 300, slowSec: null, digestSec: 1800, requestAckSec: 1800, stallTicks: { error: 2, idle: 0 }, stallErrorRetries: 3, watchAuthors: [] }
 
 test('빈 설정으로 읽는 명령은 옮기기 전과 같은 기본값을 받는다', () => {
@@ -59,7 +59,7 @@ test('빈 설정으로 읽는 명령은 옮기기 전과 같은 기본값을 받
 })
 
 test('표의 value 기본값은 실제 읽는 함수가 쓰는 값과 같다', () => {
-  // main_repos 는 lib/main-coordinator.ts 가 표 밖에서 읽어 대조하지 않는다
+  // main_repos 는 lib/coordinator/main-coordinator.ts 가 표 밖에서 읽어 대조하지 않는다
   const actual: Record<string, unknown> = { tick_sec: BEFORE.tickSec, digest_sec: BEFORE.digestSec, request_ack_sec: BEFORE.requestAckSec, stall_ticks: BEFORE.stallTicks, stall_error_retries: BEFORE.stallErrorRetries, idle_min: 30, idle_exited: true, refresh_slots: 0 }
   for (const [key, def] of Object.entries(PIPELINE)) {
     if (def.default.kind !== 'value' || key === 'main_repos') continue

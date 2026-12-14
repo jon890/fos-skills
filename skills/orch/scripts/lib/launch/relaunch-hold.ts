@@ -17,9 +17,9 @@
 
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { realPath } from './fs.ts'
-import { ensure, pathOf } from './paths.ts'
-import { alive } from './process.ts'
+import { realPath } from '../fs.ts'
+import { ensure, pathOf } from '../paths.ts'
+import { alive } from '../process.ts'
 
 export type RelaunchHold = { dispatch: string; worktree: string; spec: string | null; at: string }
 
@@ -27,7 +27,7 @@ const DIR = 'relaunch-hold'
 export const HOLD_MS = 24 * 60 * 60 * 1000
 
 function fileOf(repo: string, dispatch: string, create = false): string | null {
-  // dispatch id 가 경로 조각이 되므로 한 단계 이름일 때만 쓴다(lib/launched.ts 와 같은 규칙)
+  // dispatch id 가 경로 조각이 되므로 한 단계 이름일 때만 쓴다(lib/launch/launched.ts 와 같은 규칙)
   if (!/^[\w.-]+$/.test(dispatch) || dispatch.startsWith('.')) return null
   return join(create ? ensure('state', repo) : pathOf('state', repo), DIR, `${dispatch}.json`)
 }

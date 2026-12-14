@@ -1,10 +1,10 @@
-// 띄운 worker 의 Claude 세션에서 실제 모델 ID 를 읽는다(scripts/lib/session-tokens.ts 의 claudeModelOf).
+// 띄운 worker 의 Claude 세션에서 실제 모델 ID 를 읽는다(scripts/lib/usage/session-tokens.ts 의 claudeModelOf).
 import assert from 'node:assert/strict'
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { claudeModelOf, claudeProjectName } from '../scripts/lib/tokens-claude.ts'
+import { claudeModelOf, claudeProjectName } from '../scripts/lib/usage/tokens-claude.ts'
 
 let tmp: string
 let saved: NodeJS.ProcessEnv

@@ -1,5 +1,5 @@
 // 끊긴 worker 의 워크트리에 남은 부모 없는 프로세스 찾기다(docs/features/machine-load/spec.md REQ9).
-// 사용처: lib/lost-workers.ts 가 WORKER-LOST 알림에 PID, 명령줄, `kill <pid>` 를 붙인다. 루프는 끄지 않는다.
+// 사용처: lib/worker/lost-workers.ts 가 WORKER-LOST 알림에 PID, 명령줄, `kill <pid>` 를 붙인다. 루프는 끄지 않는다.
 //
 // 찾는 법(설계의 "남은 프로세스 알림(PR3)"):
 //     `ps -axo pid=,ppid=,command=` 로 부모가 1(launchd)인 프로세스를 고르고, 그 pid 만 `lsof -a -d cwd -Fpn -p <목록>` 으로
@@ -7,8 +7,8 @@
 //     에이전트가 끊기면 그 아래에서 돌던 테스트나 dev 서버가 부모를 잃고 launchd 아래로 가 남는다.
 // 조회에 실패하면 ok: false 를 낸다. 부르는 쪽은 알림을 막지 않고 조회 실패를 적는다.
 
-import { inside, real } from './fs.ts'
-import { run } from './proc.ts'
+import { inside, real } from '../fs.ts'
+import { run } from '../proc.ts'
 
 export type Orphan = { pid: number; command: string; cwd: string }
 export type OrphanResult = { ok: true; orphans: Orphan[] } | { ok: false; error: string }

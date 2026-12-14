@@ -3,8 +3,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fx, runSweepFull } from './fixtures/cleanup-sweep.ts'
 import { afterEach, beforeEach, test } from 'node:test'
-import { recordRouting, sweepRouting } from '../scripts/lib/routing-log.ts'
-import { markFinishStarted } from '../scripts/lib/finish-marks.ts'
+import { recordRouting, sweepRouting } from '../scripts/lib/usage/routing-log.ts'
+import { markFinishStarted } from '../scripts/lib/queue/finish-marks.ts'
 import { fixture, launch, PR } from './fixtures/routing-fakes.ts'
 
 let f: ReturnType<typeof fixture>

@@ -2,8 +2,8 @@
 // 파일을 읽지 못하거나 표가 없으면 빈 표다. 그러면 모든 비용이 "단가 없음" 이다.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bundleRoot } from './bundle.ts'
-import type { Price, Prices } from '../core/task-cost.ts'
+import { bundleRoot } from '../bundle.ts'
+import type { Price, Prices } from '../../core/task-cost.ts'
 
 export const pricesFile = (): string => join(bundleRoot(), 'references', 'model-prices.md')
 

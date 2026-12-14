@@ -8,20 +8,20 @@
 //   인계 번호가 없는 예약은 실패하면 바로 지우고, 루프가 죽어 남은 예약은 RESERVE_STALE_MS 뒤 같은 항목의 인계 기록이 없으면 지운다.
 //   endReason: issue-closed(이슈가 닫혔다), returned(기능이 이 맥으로 되돌아왔다), record-gone(인계 기록이 사라졌다)
 // 잠금: <머신 폴더>/distribute/lock. 쓰기는 이 잠금 안에서 다시 읽고 고친 뒤 옆 파일에 쓰고 이름을 바꾼다.
-//   저장소 인계 잠금(lib/handoff-records.ts 의 lockFile) 안의 동기 함수에서도 부르므로 기다리는 잠금을 동기로 잡는다.
+//   저장소 인계 잠금(lib/distribution/handoff-records.ts 의 lockFile) 안의 동기 함수에서도 부르므로 기다리는 잠금을 동기로 잡는다.
 //   쥔 쪽이 수 밀리초 만에 풀고 끝나는 잠금이라, 만든 지 LOCK_STALE_MS 가 안 된 잠금은 쥔 프로세스가 죽었는지 보지 않고 기다린다.
 //   방금 푼 잠금을 죽은 잠금으로 읽고 그 자리에 새로 생긴 남의 잠금을 떼어 내는 경합을 막으려는 것이다. 쓰기 직전에도 잠금을 아직 쥐었는지 다시 본다.
 //   이 잠금을 쥔 채로 저장소 인계 잠금이나 GitHub 호출을 하지 않는다(순서는 늘 저장소 잠금 → 머신 잠금이다).
-// 머신 폴더는 잃어도 되는 값을 두는 곳이다. 장부가 사라지면 각 저장소 루프가 끝나지 않은 보낸 기록으로 줄을 다시 만든다(lib/distribute.ts 의 rebuildLedger).
-// 이 모듈은 lib/distribute.ts 와 board/board-handoff.ts 가 함께 부르고, 둘을 부르지 않는다.
+// 머신 폴더는 잃어도 되는 값을 두는 곳이다. 장부가 사라지면 각 저장소 루프가 끝나지 않은 보낸 기록으로 줄을 다시 만든다(lib/distribution/distribute.ts 의 rebuildLedger).
+// 이 모듈은 lib/distribution/distribute.ts 와 board/board-handoff.ts 가 함께 부르고, 둘을 부르지 않는다.
 
 import { randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
-import { machineDir } from './machine.ts'
-import { reclaim } from './events.ts'
-import { identity } from './process.ts'
-import { ownsQueueLock, releaseQueueLock } from './queue-lock.ts'
+import { machineDir } from '../machine/machine.ts'
+import { reclaim } from '../coordinator/events.ts'
+import { identity } from '../process.ts'
+import { ownsQueueLock, releaseQueueLock } from '../queue/queue-lock.ts'
 
 export type EndReason = 'issue-closed' | 'returned' | 'record-gone'
 export type LedgerRow = {

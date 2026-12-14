@@ -1,4 +1,4 @@
-// lib/reservations.ts 의 예약 판정을 본다. 판정 함수는 입력만 받으므로 가짜 프로세스 없이 함수만 부른다.
+// lib/pr/reservations.ts 의 예약 판정을 본다. 판정 함수는 입력만 받으므로 가짜 프로세스 없이 함수만 부른다.
 // 파일 읽기와 쓰기는 git 밖의 임시 폴더를 ORCH_DIR 로 두고 본다.
 
 import assert from 'node:assert/strict'
@@ -25,9 +25,9 @@ import {
   ReserveRejected,
   slug,
   writeReservations,
-} from '../scripts/lib/reservations.ts'
-import type { Migration } from '../scripts/lib/auto-merge.ts'
-import type { Reservation } from '../scripts/lib/reservations.ts'
+} from '../scripts/lib/pr/reservations.ts'
+import type { Migration } from '../scripts/lib/pr/auto-merge.ts'
+import type { Reservation } from '../scripts/lib/pr/reservations.ts'
 
 const AT = '2026-10-27T00:00:00.000Z'
 const NOW = '2026-10-27T01:00:00.000Z'

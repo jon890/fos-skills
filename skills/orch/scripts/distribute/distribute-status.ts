@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능을 인스턴스마다 보여 준다. 넘김 장부(lib/handoff-ledger.ts)와 머신 설정의 distribute 절을 읽기만 한다.
-// 설계: docs/features/instance-distribution/design.md 「넘김 장부」. orch status 의 DISTRIBUTE 줄도 같은 함수(lib/distribute.ts 의 distributeStatus)가 만든다.
+// 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능을 인스턴스마다 보여 준다. 넘김 장부(lib/distribution/handoff-ledger.ts)와 머신 설정의 distribute 절을 읽기만 한다.
+// 설계: docs/features/instance-distribution/design.md 「넘김 장부」. orch status 의 DISTRIBUTE 줄도 같은 함수(lib/distribution/distribute.ts 의 distributeStatus)가 만든다.
 //
 // 사용법: distribute-status.ts [--json]
 // 출력: 인스턴스마다 `DISTRIBUTE <인스턴스 id> <끝나지 않은 수>/<상한 또는 ?>` 한 줄과, 그 아래 기능마다
@@ -10,7 +10,7 @@
 // 종료 코드: 0, 2 사용법 오류
 
 import { parseArgs } from 'node:util'
-import { distributeStatus } from '../lib/distribute.ts'
+import { distributeStatus } from '../lib/distribution/distribute.ts'
 
 const USAGE = '사용법: distribute-status.ts [--json]'
 

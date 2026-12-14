@@ -1,4 +1,4 @@
-// 보드 항목 id 로 대상 리뷰 PR 을 찾는 판정(lib/review.ts 의 reviewPrsByItem, reviewPrOfItem, boardItemOfDispatch)을 본다.
+// 보드 항목 id 로 대상 리뷰 PR 을 찾는 판정(lib/review/review.ts 의 reviewPrsByItem, reviewPrOfItem, boardItemOfDispatch)을 본다.
 
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -7,7 +7,7 @@ import { writeNodeBin } from './fixtures/merge-queue-fakes.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { boardItemOfDispatch, reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from '../scripts/lib/review.ts'
+import { boardItemOfDispatch, reviewPrOfItem, reviewPrsByItem, reviewOriginsByItem, isReviewItem } from '../scripts/lib/review/review.ts'
 
 let tmp: string
 let saved: string | undefined

@@ -126,7 +126,7 @@ orch config unset contracts.merge_command contracts.paths
 | `queue` | `hold_check` | 상주 루프가 PR 본문의 머지 보류 줄과 대조할 검사 이름. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
 | `queue` | `bot_prs` | 상주 루프가 오래 열린 봇 PR 을 머지 큐에 넣는 규칙 목록. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
 | `queue` | `integration_tests` | 머지 전 검사(`orch queue gate`, 머지 큐)가 바뀐 모듈의 통합 테스트 기록을 확인하는 규칙 목록. 규칙의 `modules` 에 이름을 지정하면 경로가 맞아도 목록에 있는 모듈만 확인한다. 모듈 목록을 생략하면 경로가 맞는 모든 모듈을 확인한다. 플러그인을 먼저 갱신한 뒤 `modules` 를 추가한다. 설정 예시와 기록 형식은 `docs/features/gate-integration-evidence/design.md` 에 있다 |
-| `hooks` | `timeouts` | 이벤트 이름에서 초(양수, 타이머 상한 이하)로 가는 객체. 핸들러의 시간 제한을 바꾼다. 기본값과 모르는 이벤트 처리는 `scripts/lib/events.ts` 머리 주석이 소유한다 |
+| `hooks` | `timeouts` | 이벤트 이름에서 초(양수, 타이머 상한 이하)로 가는 객체. 핸들러의 시간 제한을 바꾼다. 기본값과 모르는 이벤트 처리는 `scripts/lib/coordinator/events.ts` 머리 주석이 소유한다 |
 | `pipeline` | `authors` | 「내 PR」 로 볼 작성자의 비지 않은 문자열 목록(빈 목록 허용). 없으면 gh 의 현재 사용자다. 머지 큐의 쌓인 PR base 옮기기, `notify-conflicts.ts`, 상주 루프가 이 PR 만 본다 |
 | `pipeline` | `tick_sec` | 상주 루프의 틱 간격(초)이다. 양수이며 타이머 상한 이하이고 기본 300 이다. `orch-loop.ts` 가 읽는다 |
 | `pipeline` | `slow_sec` | 보드 동기화와 정리 같은 느린 단계를 따로 도는 주기(초)다. 양수이며 타이머 상한 이하이고 기본은 없음(틱마다 함께 돈다)이다. 주면 느린 단계가 빠른 틱(머지, CI, 메시지 확인)을 막지 않아 `tick_sec` 을 짧게 둘 수 있다. 예: `tick_sec` 60, `slow_sec` 600 |
@@ -140,7 +140,7 @@ orch config unset contracts.merge_command contracts.paths
 | `heavy` | `slots` | 동시에 실행할 일반 검사 수. 양의 정수다. 사용법은 [무거운 검사 대기열](heavy-checks.md)을 본다 |
 | `heavy` | `exclusive`, `normal`, `light`, `wait_idle` | 비지 않은 JS 정규식 문자열 목록(빈 목록 허용)이다. `heavy-slot.ts` 가 읽는다. 사용법은 [`heavy-checks.md`](heavy-checks.md) 가 소유한다 |
 | `migrations` | `dirs`, `watch`, `before`, `blocked_after_sec` | SQL 예약 폴더, 모듈별 추가 감시 경로 목록(Java 예약 폴더), 자동 머지의 머지 전 명령, 막힘 알림 시간 |
-| `adr` | `dirs` | 이름에서 ADR 폴더로 가는 객체. `orch queue reserve --kind adr` 가 이 폴더에 이름을 예약한다. 번호 꼴은 다음 번호이고, 날짜 꼴(`ADR-YYYYMMDD-<설명>.md`)은 결정한 날이다. 폴더마다 번호가 따로이고 자동 머지는 읽지 않는다. 꼴은 `lib/reservations.ts` 머리 주석의 ADR 번호가 소유한다 |
+| `adr` | `dirs` | 이름에서 ADR 폴더로 가는 객체. `orch queue reserve --kind adr` 가 이 폴더에 이름을 예약한다. 번호 꼴은 다음 번호이고, 날짜 꼴(`ADR-YYYYMMDD-<설명>.md`)은 결정한 날이다. 폴더마다 번호가 따로이고 자동 머지는 읽지 않는다. 꼴은 `lib/pr/reservations.ts` 머리 주석의 ADR 번호가 소유한다 |
 | `contracts` | `merge_command`, `paths` | 계약 머리만 충돌한 PR 을 로컬에서 합쳐 push 하는 명령과 계약 파일 정규식. 아래 「계약 머리 자동 합치기」 |
 | `board` | `task` | 업무 도구 어댑터 객체. 아래 「업무 도구 설정」 을 따른다 |
 | `board` | `task_line` | 이름 붙은 캡처 `number` 가 있는 JS 정규식 문자열(`m`, `u`). `title` 캡처는 선택이다 |
@@ -220,7 +220,7 @@ runner 5대 저장소는 2~3 을 권한다. PR CI 한 벌이 job 여럿을 함�
 - `paths`: 계약 파일 정규식 문자열이나 그 목록(Python 정규식, 목록은 `|` 로 연결한다). 충돌 파일이 하나라도 여기 맞지 않으면 합치지 않는다
 - 합친 merge 커밋은 저장소 훅 없이(`--no-verify`) 만들고 강제 push 없이 올린다. 합친 결과는 PR CI 가 검증한다. 통합 테스트 기록은 이 커밋을 base 합치기로 받아들인다
 
-절차와 출력 줄은 `lib/contract-merge.ts` 머리 주석이 소유한다.
+절차와 출력 줄은 `lib/pr/contract-merge.ts` 머리 주석이 소유한다.
 
 ```json
 {
@@ -256,14 +256,14 @@ orch 의 파일은 주 checkout 의 `.orch/` 아래에 둔다. 워크트리에�
 ### 작업 산출물의 자리와 지우는 때
 
 작업 중에 생기는 파일은 아래 표대로 둔다. 지시서 검사(`spec-lint`)가 표 밖의 자리를 막고, 정기 정리(`orch cleanup sweep`, 루프도 부른다)가 표대로 휴지통 폴더로 옮긴다. 사람이 확인하고 지울 일을 없애려는 것이다(사용자 결정 2026-11-24).
-정리는 모두 미리 보기와 `--apply` 를 나누고, 기한은 `cleanup` 절의 설정으로 바꾼다. 판정 코드는 `scripts/lib/folder-retention.ts`(previews 포함), `scripts/lib/queue-logs.ts`, `scripts/cleanup/steps/state.ts`, `scripts/cleanup/steps/specs.ts` 에 있다.
+정리는 모두 미리 보기와 `--apply` 를 나누고, 기한은 `cleanup` 절의 설정으로 바꾼다. 판정 코드는 `scripts/lib/cleanup/folder-retention.ts`(previews 포함), `scripts/lib/queue/queue-logs.ts`, `scripts/cleanup/steps/state.ts`, `scripts/cleanup/steps/specs.ts` 에 있다.
 
 | 폴더 | 담는 것 | 이름 꼴 | 지우는 때 |
 | --- | --- | --- | --- |
 | 세션 임시 폴더 | 한 번 쓰고 끝나는 파일(PR 본문 초안, 조사 결과). 미리보기 위치는 아래 행에 따른다 | 자유 | OS 가 지운다 |
 | `from-workers/` | worker 가 코디네이터에게 돌려주는 파일(대신 게시할 본문, ask 로 확인받을 본문). 코디네이터가 worker 에게 주는 입력은 두지 않는다 | `pr-<번호>/`, `pending/<워크트리 이름>/` 두 꼴만 | `pr-<번호>/` 는 그 PR 이 머지되거나 닫히면 바로. `pending/` 은 그 워크트리가 없어지고 `cleanup.handoff_days`(기본 3)일 뒤. 두 꼴 밖의 이름은 이름에 든 PR 이 닫혔으면 바로, 아니면 같은 기한 뒤 |
 | 옛 `handoff/` | 바꾸기 전의 worker 반환 자리. 명령은 읽지 않는다 | `from-workers/` 와 같다 | `--apply` 로 도는 첫 정리(정기 정리와 `orch cleanup handoff`)가 지금 규칙으로 정리할 것은 휴지통, 나머지는 `from-workers/` 의 같은 상대 경로로 옮기고 폴더를 지운다. 대응은 `state/from-workers-moves.json` 에 남는다([`cleanup.md`](cleanup.md#옛-handoff-폴더-옮기기)) |
-| `previews/` | 사용자가 볼 미리보기(승인 카드와 결정 질문 사본, content-preview 본문, `/report` 보고서) | 승인 카드는 `previews/<보드 항목 id>/`, 그 밖에는 자유 | 정기 정리와 `orch cleanup handoff` 가 같은 판정(`scripts/lib/folder-retention.ts` 의 `previewCandidates`)으로 Run 과 상관없이 옮긴다. 카드가 그 폴더 안을 가리키면, 그 카드가 모두 쓰였거나(확인 통과) 거둬졌거나 다른 카드로 바뀌고 30분이 지난 뒤 옮긴다. 승인 버튼이나 고쳐 달라 버튼이 눌린 뒤 확인 단계를 거치지 않은 카드는 눌린 지 `cleanup.folder_days`(기본 3)일이 지나면 닫힌 카드로 보아 30분 대기 없이 옮기고, 카드도 닫는다(`cancelled`, 이유 `expired`). 지키는 카드가 없는 미리보기는 마지막으로 바뀐 뒤 `cleanup.folder_days`(기본 3)일이 지나면 옮긴다. 열린 카드와 기한 안의 카드가 가리키는 이름, `previews/.keep` 의 이름, 끝나지 않은 보드 항목(done 이 아닌 항목)의 id 와 같거나 `<id>-`, `<id>.`, `<id>_` 로 시작하는 이름은 남긴다. 보드 파일 본문에 이름이 적힌 것만으로는 지키지 않는다. 승인 파일을 읽지 못하면 남긴다. 보드 파일을 읽지 못하면 폴더는 남기고 기한이 지난 눌린 카드는 닫는다. 카드 기한은 `folder_days` 가 1보다 작아도 1일이다 |
+| `previews/` | 사용자가 볼 미리보기(승인 카드와 결정 질문 사본, content-preview 본문, `/report` 보고서) | 승인 카드는 `previews/<보드 항목 id>/`, 그 밖에는 자유 | 정기 정리와 `orch cleanup handoff` 가 같은 판정(`scripts/lib/cleanup/folder-retention.ts` 의 `previewCandidates`)으로 Run 과 상관없이 옮긴다. 카드가 그 폴더 안을 가리키면, 그 카드가 모두 쓰였거나(확인 통과) 거둬졌거나 다른 카드로 바뀌고 30분이 지난 뒤 옮긴다. 승인 버튼이나 고쳐 달라 버튼이 눌린 뒤 확인 단계를 거치지 않은 카드는 눌린 지 `cleanup.folder_days`(기본 3)일이 지나면 닫힌 카드로 보아 30분 대기 없이 옮기고, 카드도 닫는다(`cancelled`, 이유 `expired`). 지키는 카드가 없는 미리보기는 마지막으로 바뀐 뒤 `cleanup.folder_days`(기본 3)일이 지나면 옮긴다. 열린 카드와 기한 안의 카드가 가리키는 이름, `previews/.keep` 의 이름, 끝나지 않은 보드 항목(done 이 아닌 항목)의 id 와 같거나 `<id>-`, `<id>.`, `<id>_` 로 시작하는 이름은 남긴다. 보드 파일 본문에 이름이 적힌 것만으로는 지키지 않는다. 승인 파일을 읽지 못하면 남긴다. 보드 파일을 읽지 못하면 폴더는 남기고 기한이 지난 눌린 카드는 닫는다. 카드 기한은 `folder_days` 가 1보다 작아도 1일이다 |
 | `data/` | 여러 날 다시 돌리는 검증 도구와 그 기준값(모델 비교 자료 포함) | `data/<보드 항목 id>/` | 보드에 그 이름의 항목이 없고(`orch board del`, `del --done` 포함) `cleanup.handoff_days` 일 넘게 바뀌지 않았을 때. 보드 항목 id 가 아닌 이름의 폴더도 같다. 폴더가 아닌 파일은 `cleanup.handoff_days` 일 뒤 |
 | `knowledge/` | 맥락 문서 저장소로 넘길 지식 후보. `orch knowledge add` 만 쓴다([`knowledge-candidates.md`](knowledge-candidates.md)) | `<적은 날>-<해시 8자>.md` | 명령도 정기 정리도 지우지 않는다. 넘김이나 뺌으로 닫혀도 같은 주제 판정에 쓰여 남긴다. 아침 묶음의 진행 표시는 `state/knowledge.json`(묶음 단계가 30일 지난 날짜 항목을 지운다), 묶음 본문과 보낸 본문은 `previews/knowledge-<묶음 날짜>/` 에 두고 위 `previews/` 규칙으로 옮긴다 |
 | `night-log/` | 밤사이 기록. `orch night add` 만 쓴다([`night-log.md`](night-log.md)) | `<YYYY-MM-DD>.md`. 날짜는 한국 시간 06시로 나눈다 | `orch night morning` 이 요약과 물을 것을 모두 카드로 올린 뒤 휴지통으로 옮긴다. 처리 전 기록과 읽지 못한 기록은 정기 정리도 `orch cleanup handoff` 도 옮기지 않는다. 아침 처리 카드의 미리보기는 `previews/night-log-<처리한 날짜>/` 에 두고 위 `previews/` 규칙으로 옮긴다 |
@@ -440,7 +440,7 @@ orch config set board.wait_events --json '{"dev-eval":{"command":"node scripts/d
 GitHub 에서 계정 종류가 봇이고 `login` 이 같은 댓글과 리뷰만 본다. 표지는 한 줄 전체가 `receipt_marker` 와 같아야 한다.
 
 봇의 마지막 리뷰에 P1·P2 지적이 없으면 그 뒤 커밋에도 그 리뷰를 인정한다(스펙 [merge-readiness](../../../docs/features/merge-readiness/spec.md) 의 DECISION15). 등급은 봇이 연 줄 댓글 첫 줄의 배지(`![P1 Badge]`)로 읽는다.
-첫 배지가 P2 인 줄 댓글은 스레드를 해결하면 고친 커밋의 재리뷰 없이 앞 리뷰를 인정하고, 재리뷰도 요청하지 않는다. 문서만 바꾼 PR(바뀐 파일이 모두 `.md`)과 지시서가 loop none 인 PR 은 모든 줄 댓글 지적이 그렇다. 첫 리뷰 한 번으로 끝낸다(사용자 결정 2026-12-12, `scripts/lib/review-once.ts`).
+첫 배지가 P2 인 줄 댓글은 스레드를 해결하면 고친 커밋의 재리뷰 없이 앞 리뷰를 인정하고, 재리뷰도 요청하지 않는다. 문서만 바꾼 PR(바뀐 파일이 모두 `.md`)과 지시서가 loop none 인 PR 은 모든 줄 댓글 지적이 그렇다. 첫 리뷰 한 번으로 끝낸다(사용자 결정 2026-12-12, `scripts/lib/review/review-once.ts`).
 막는 지적은 줄 댓글(첫 배지가 P1·P2 이거나 읽지 못함), 리뷰 state(`CHANGES_REQUESTED`, 영수증이 맞지 않는 의견 리뷰), 리뷰 본문의 P1·P2 배지, 이슈 댓글 본문의 P1·P2 배지에서 온다. 시각은 보지 않고 그 지적이 본 커밋으로 묶는다.
 해결했더라도 인정하려는 리뷰의 커밋과 같거나 그 뒤 커밋에 묶인 막는 지적이 있으면, 또는 커밋을 모르는 막는 지적이 있으면 인정하지 않는다. 같은 커밋을 다시 리뷰받아도 풀리지 않는다. 앞 리뷰의 커밋이 지금 PR 커밋 목록에 없으면(force-push 로 지웠다) 인정하지 않는다. 지금 HEAD 에서 봇 리뷰가 도는 중이면 그 결과를 기다린다. 앞 리뷰로 통과하면 `AUTO-MERGE-BASIS` 에 리뷰한 커밋과 `앞 리뷰 인정(재리뷰할 지적 없음)` 이 남는다.
 `reviewed_commit` 은 각 줄의 시작과 끝을 쓸 수 있는 JavaScript 정규식이다. 첫 번째 캡처 그룹에서 7~40자리 16진수를 읽고 영수증에 적힌 자리 전체를 현재 HEAD 와 비교한다. 리뷰에 달린 영수증은 GitHub 가 기록한 리뷰 커밋 전체도 현재 HEAD 와 같아야 한다.

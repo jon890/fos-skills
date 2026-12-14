@@ -3,8 +3,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { utimesSync } from 'node:fs'
 import { afterEach, beforeEach, test } from 'node:test'
-import { MAX_MESSAGE_LIMIT, MESSAGE_LIMIT, continuedFrom, liveEvents, dispatchesFor, moduleOf, recordRouting, routingRecords, reviewCounts, reviewSources, sizeBucket, writeRoutingRecord } from '../scripts/lib/routing-log.ts'
-import { specCounts } from '../scripts/lib/launch-history.ts'
+import { MAX_MESSAGE_LIMIT, MESSAGE_LIMIT, continuedFrom, liveEvents, dispatchesFor, moduleOf, recordRouting, routingRecords, reviewCounts, reviewSources, sizeBucket, writeRoutingRecord } from '../scripts/lib/usage/routing-log.ts'
+import { specCounts } from '../scripts/lib/launch/launch-history.ts'
 import { fixture, launch, msg, PR } from './fixtures/routing-fakes.ts'
 
 let f: ReturnType<typeof fixture>

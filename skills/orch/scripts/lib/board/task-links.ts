@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { taskAdapter, resolveTaskUrl } from './task-adapters.ts'
 import { readBoard } from './board.ts'
-import { makeParent, pathOf } from './paths.ts'
+import { makeParent, pathOf } from '../paths.ts'
 
 type Failure = { ref: string; at: string; reason: string }
 type RecordFile = { items: Record<string, Failure>; config?: string }

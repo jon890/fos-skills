@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { accessSync, constants, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
-import { LAUNCHER_MARK, launcherOnPath } from './commands.ts'
+import { LAUNCHER_MARK, launcherOnPath } from '../commands.ts'
 
 const PROBE_MS = 10_000
 const PATH_MARK = '__ORCH_PATH__'

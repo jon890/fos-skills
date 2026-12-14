@@ -1,5 +1,5 @@
 // worker 에게 보내는 본문 끝에 붙이는 줄들과 그 줄을 붙이고 떼는 함수.
-// send-to-worker 가 붙이고, 머지 전 검사(lib/merge-readiness.ts)가 코디네이터 답을 비교하기 전에 뗀다.
+// send-to-worker 가 붙이고, 머지 전 검사(lib/pr/merge-readiness.ts)가 코디네이터 답을 비교하기 전에 뗀다.
 // 본문 첫 줄이 메시지 제목이 되므로 앞이 아니라 뒤에 붙인다
 export const FOLLOW_UP_TURN = [
   '할 일: 위 답이나 지시를 이 턴에서 실행한다. 확인 답만으로 턴을 끝내지 않는다.',

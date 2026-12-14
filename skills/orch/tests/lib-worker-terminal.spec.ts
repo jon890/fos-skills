@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { APPROVAL_STATES, LIVE_STATES, lookupWorkerTerminals } from '../scripts/lib/worker-terminal.ts'
+import { APPROVAL_STATES, LIVE_STATES, lookupWorkerTerminals } from '../scripts/lib/worker/worker-terminal.ts'
 import { fakeBin } from './fixtures/fake-bin.ts'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })

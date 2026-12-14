@@ -8,7 +8,7 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { claudeProjectName } from '../scripts/lib/tokens-claude.ts'
+import { claudeProjectName } from '../scripts/lib/usage/tokens-claude.ts'
 
 const SCRIPT = resolve('skills/orch/scripts/dashboard/orch-dashboard.ts')
 let dir: string

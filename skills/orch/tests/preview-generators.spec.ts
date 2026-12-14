@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { findPreviewGenerators, POST_PREVIEW_FALLBACK, postPreviewHint } from '../scripts/lib/preview-generators.ts'
+import { findPreviewGenerators, POST_PREVIEW_FALLBACK, postPreviewHint } from '../scripts/lib/board/preview-generators.ts'
 
 // 가짜 플러그인 폴더에 content-preview 생성기 파일을 만든다
 function plugin(files: string[]) {

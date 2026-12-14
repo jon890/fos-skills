@@ -1,10 +1,10 @@
-// lib/board-file.ts 의 writeBoard 가 보드 저장소의 결과를 board.ts CLI 가 내던 글(stdout, stderr, 종료 코드)로 돌려주는지 본다. 보드는 임시 파일이다
+// lib/board/board-file.ts 의 writeBoard 가 보드 저장소의 결과를 board.ts CLI 가 내던 글(stdout, stderr, 종료 코드)로 돌려주는지 본다. 보드는 임시 파일이다
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { boardText, boardWriteSeam, writeBoard } from '../scripts/lib/board-file.ts'
+import { boardText, boardWriteSeam, writeBoard } from '../scripts/lib/board/board-file.ts'
 
 let dir = ''
 let file = ''

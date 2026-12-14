@@ -1,7 +1,7 @@
 // 자동 진행 단계의 띄운 기록은 지우지 않고 한 줄씩 덧붙인다.
 import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ensure, pathOf } from './paths.ts'
+import { ensure, pathOf } from '../paths.ts'
 
 export function stepLaunches(repo: string, item: string, step: string): Array<{ dispatch: string; branch: string | null }> {
   let text: string

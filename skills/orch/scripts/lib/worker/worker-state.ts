@@ -64,10 +64,10 @@
 //     정리 도구는 PR 이 머지되지 않은 그 워크트리를 치우더라도 지시서는 남긴다. 다시 띄울 때 같은 지시서를 쓴다.
 //     예전에는 띄우기 실패만 남겨 worker-stop 으로 멈춘 worker 의 지시서가 사라졌다(2026-12-04 ctx_bfacb742816e)
 
-import { objectOr } from '../core/json.ts'
-import { orcaJson } from './orca.ts'
-import { readScreen, screenLines } from '../core/screen.ts'
-import type { ScreenState } from '../core/screen.ts'
+import { objectOr } from '../../core/json.ts'
+import { orcaJson } from '../orca.ts'
+import { readScreen, screenLines } from '../../core/screen.ts'
+import type { ScreenState } from '../../core/screen.ts'
 
 type Row = Record<string, unknown>
 

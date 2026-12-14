@@ -1,4 +1,4 @@
-// Codex hook 신뢰 상태 읽기와 신뢰 유지(lib/codex-hook-trust.ts)를 본다. 가짜 codex app-server 와 임시 홈을 쓴다.
+// Codex hook 신뢰 상태 읽기와 신뢰 유지(lib/accounts/codex-hook-trust.ts)를 본다. 가짜 codex app-server 와 임시 홈을 쓴다.
 // launch 가 신뢰 대기 hook 을 보고 claude 로 바꾸는 흐름은 launch-worker.spec.ts 의 「시작 전 모델 한도」 가 본다.
 
 import assert from 'node:assert/strict'
@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { linkBin } from '../../../modules/testkit/fake-bin.ts'
 import {
   codexHomes, forgetHookTrust, installedPlugins, keepHookTrust, parseHookTrust, pendingSummary, shortHash, trustDecision, trustEntry, type PendingHook,
-} from '../scripts/lib/codex-hook-trust.ts'
+} from '../scripts/lib/accounts/codex-hook-trust.ts'
 import { FAKE_CODEX_HOOKS_BODY } from './fixtures/fake-codex-hooks.ts'
 
 const hook = (trustStatus: string, extra: Record<string, unknown> = {}) => ({ command: 'c', source: 'plugin', pluginId: 'p@m', enabled: true, trustStatus, ...extra })

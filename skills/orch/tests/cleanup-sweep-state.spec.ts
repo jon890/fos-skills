@@ -1,4 +1,4 @@
-// cleanup-sweep.ts 가 lib/worker-state.ts 의 판정으로 일하는 중인 워크트리를 먼저 건너뛰고, 끝난 워크트리를 치우는 것을 본다.
+// cleanup-sweep.ts 가 lib/worker/worker-state.ts 의 판정으로 일하는 중인 워크트리를 먼저 건너뛰고, 끝난 워크트리를 치우는 것을 본다.
 // 코디네이터 후보(2026-10-30) 4, 8, 9 번 사례를 재현한다. 가짜 실행 파일과 도우미는 fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from 'node:assert/strict'

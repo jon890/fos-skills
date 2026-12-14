@@ -1,13 +1,13 @@
 // 사용 한도 알림 시각은 머신 전체가 공유한다. 별도 파일 잠금 안에서 최신 시각만 남긴다.
 import { randomUUID } from 'node:crypto'
-import type { Lock } from '../../../../modules/file-lock.ts'
+import type { Lock } from '../../../../../modules/file-lock.ts'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { withFileLock } from '../../../../modules/file-lock.ts'
-import { machineDir } from './machine.ts'
+import { withFileLock } from '../../../../../modules/file-lock.ts'
+import { machineDir } from '../machine/machine.ts'
 
 const fileOf = () => join(machineDir(), 'worker-limited.json')
-// dispatches 는 그 제공자로 한도에 걸린 것을 orch 가 본 dispatch 다. 이 기록이 있는 동안 그 dispatch 의 Orca 멈춤 경보는 질문이 아니다(lib/questions.ts)
+// dispatches 는 그 제공자로 한도에 걸린 것을 orch 가 본 dispatch 다. 이 기록이 있는 동안 그 dispatch 의 Orca 멈춤 경보는 질문이 아니다(lib/coordinator/questions.ts)
 type Check = { run: string; provider: string; at: number; checkedAt?: number; claim?: { id: string; at: number }; dispatches?: string[] }
 type Limited = { at: number; checks?: Record<string, Check> }
 export const LIMIT_CHECK_MS = 60 * 60_000

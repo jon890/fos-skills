@@ -1,13 +1,13 @@
 // gh 실행 결과만 캐시한다. 인자와 응답은 호출 기록에 남기지 않는다.
 
-import { alive } from './process.ts'
+import { alive } from '../process.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { orchDir } from './paths.ts'
-import type { RunResult } from './proc.ts'
-import { runDeadlineLeft } from './proc.ts'
-import { isObject } from '../core/json.ts'
+import { orchDir } from '../paths.ts'
+import type { RunResult } from '../proc.ts'
+import { runDeadlineLeft } from '../proc.ts'
+import { isObject } from '../../core/json.ts'
 
 function digest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -24,7 +24,7 @@ function option(args: string[], ...names: string[]): string | undefined {
 }
 
 const READ_COMMANDS = new Set(['pr view', 'pr list', 'pr checks', 'run list', 'run view', 'repo view'])
-// GitHub 의 상태를 바꾸지 않지만 결과를 캐시하지 않는 명령. 쓰기로 세지 않아 저장소 gh 캐시를 비우지 않는다(lib/test-times.ts 의 artifact 내려받기)
+// GitHub 의 상태를 바꾸지 않지만 결과를 캐시하지 않는 명령. 쓰기로 세지 않아 저장소 gh 캐시를 비우지 않는다(lib/records/test-times.ts 의 artifact 내려받기)
 const UNCACHED_READS = new Set(['run download'])
 
 // 기본 TTL 표는 references/gh-call-budget.md 에 있다.

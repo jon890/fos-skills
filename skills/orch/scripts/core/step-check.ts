@@ -1,4 +1,4 @@
-// 배포 뒤 확인(docs/features/board-follow/design.md 「배포 뒤 확인」)의 명령 허용 판정, 통과 판정, 재시도 시간. 입출력은 lib/step-checks.ts 가 맡는다.
+// 배포 뒤 확인(docs/features/board-follow/design.md 「배포 뒤 확인」)의 명령 허용 판정, 통과 판정, 재시도 시간. 입출력은 lib/advance/step-checks.ts 가 맡는다.
 //
 // 명령 허용(checkCommand): 보드 파일을 고칠 수 있는 누구든 확인 정의를 바꿀 수 있어, 실행 제한을 실행 자리에 둔다(스펙 DECISION5, DECISION23).
 //   작은따옴표, 큰따옴표, 공백으로만 낱말을 나눈다. 백슬래시와 따옴표 밖의 `|`, `;`, `&`, `<`, `>`, 백틱, `$`, 줄바꿈이 있으면 거절한다.

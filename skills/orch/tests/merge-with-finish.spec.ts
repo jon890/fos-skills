@@ -879,7 +879,7 @@ describe('짧은 출력', () => {
   })
 })
 
-// 같은 PR 의 머지 큐는 실행권을 쥔 한 곳만 돈다(lib/pr-claim.ts, docs/features/queue-dedupe/design.md).
+// 같은 PR 의 머지 큐는 실행권을 쥔 한 곳만 돈다(lib/queue/pr-claim.ts, docs/features/queue-dedupe/design.md).
 // 가짜 머지 큐(slow-queue.ts)는 인자를 적고 FAKE_QUEUE_GATE 파일이 생길 때까지 돈다. 앞 큐가 도는 동안의 두 번째 호출을 본다
 const SLOW_QUEUE = `import fs from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'

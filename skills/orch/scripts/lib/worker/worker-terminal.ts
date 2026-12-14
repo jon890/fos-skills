@@ -2,8 +2,8 @@
 // hook 은 active 뒤 기억과 terminal show 를 거쳐 LIVE_STATES 를 읽는다. approval 은 released 도 읽으며 지름길을 쓰지 않는다.
 // Run 별 조회는 상태로 고르지 않는다. runAsync 와 기한을 쓰며 실패하면 판정 불가로 돌려준다.
 import { WorkerRunCache, type RunInfo } from './worker-run-cache.ts'
-import { orcaBin, withFull } from './orca.ts'
-import { runAsync, type RunResult } from './proc.ts'
+import { orcaBin, withFull } from '../orca.ts'
+import { runAsync, type RunResult } from '../proc.ts'
 export const ACTIVE_STATE = 'active'
 export const LIVE_STATES = ['reclaimable', 'release_unknown', 'release_pending', 'retained'] as const
 export const APPROVAL_STATES = [ACTIVE_STATE, ...LIVE_STATES, 'released'] as const
