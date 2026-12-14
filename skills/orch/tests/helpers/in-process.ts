@@ -32,6 +32,14 @@ let queue: Promise<unknown> = Promise.resolve()
 
 const text = (data: string | Uint8Array) => (typeof data === 'string' ? data : Buffer.from(data).toString())
 
+// node --test 가 파일을 자식으로 돌릴 때(NODE_TEST_CONTEXT=child-v8) 실행기가 stdout 으로 보내는 결과 보고 묶음이다.
+// 머리 2바이트(ff 0f), 길이 4바이트, v8 직렬화 머리(ff 0f) 꼴이다. 호출 동안 가로채면 보고가 사라지고 호출의 출력에 섞이므로 그대로 흘려보낸다.
+// 호출이 환경 변수를 비울 수 있어 모듈을 읽을 때 한 번 본다
+const TEST_CHILD = process.env.NODE_TEST_CONTEXT === 'child-v8'
+function testReport(data: string | Uint8Array): boolean {
+  return TEST_CHILD && typeof data !== 'string' && data.length > 8 && data[0] === 0xff && data[1] === 0x0f && data[6] === 0xff && data[7] === 0x0f
+}
+
 // write(data, cb) 꼴의 콜백을 부른다
 function done(rest: unknown[]): void {
   const callback = rest.find((value) => typeof value === 'function') as (() => void) | undefined
@@ -62,6 +70,7 @@ async function once(action: () => Promise<number> | number, opts: InProcessOptio
   if (opts.now !== undefined) Date.now = () => opts.now as number
   if (!opts.passOutput) {
     process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => {
+      if (testReport(data)) return out.call(process.stdout, data, ...(rest as []))
       stdout += text(data)
       done(rest)
       return true
