@@ -277,7 +277,7 @@ describe('고침 후보 적기', () => {
 })
 
 describe('진입점', () => {
-  test('orch knowledge add, list, set 을 이 스크립트에 같은 인자로 넘긴다', async () => {
+  test('orch knowledge add, list, set, harvest, moved 를 이 스크립트에 같은 인자로 넘긴다', async () => {
     const routed = (r: Awaited<ReturnType<typeof throughEntry>>) => {
       assert.equal(r.code, 0, r.stderr)
       return r.started.map((s) => [s.script, s.args])
@@ -287,6 +287,8 @@ describe('진입점', () => {
       [script, ['add', '--layer', 'team', '--topic', '주제', '--fact', '사실']],
     ])
     assert.deepEqual(routed(await throughEntry((start) => orch(['knowledge', 'list', '--open'], start), repo)), [[script, ['list', '--open']]])
+    assert.deepEqual(routed(await throughEntry((start) => orch(['knowledge', 'harvest'], start), repo)), [[script, ['harvest']]])
+    assert.deepEqual(routed(await throughEntry((start) => orch(['knowledge', 'moved', '--file', 'a.md', '--none', '이유'], start), repo)), [[script, ['moved', '--file', 'a.md', '--none', '이유']]])
     assert.deepEqual(routed(await throughEntry((start) => orch(['knowledge', 'set', '--id', 'x', '--status', '뺌', '--note', 'n'], start), repo)), [
       [script, ['set', '--id', 'x', '--status', '뺌', '--note', 'n']],
     ])
