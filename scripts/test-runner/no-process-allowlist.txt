@@ -151,7 +151,6 @@ skills/orch/scripts/lib/config-schema-readers.spec.ts
 skills/orch/scripts/lib/config-zone-readers.spec.ts
 skills/orch/scripts/lib/coordinator/captured-call.spec.ts
 skills/orch/scripts/lib/coordinator/context.spec.ts
-skills/orch/scripts/lib/coordinator/events.spec.ts
 skills/orch/scripts/lib/coordinator/loop.spec.ts
 skills/orch/scripts/lib/distribution/claims-start.spec.ts
 skills/orch/scripts/lib/distribution/claims.spec.ts
