@@ -64,6 +64,16 @@ function closeCase(gh: GoldenRule[]): Input {
   return input
 }
 
+// 이 맥의 넘김 장부에 다른 저장소(worktree 폴더)의 이슈를 연결한 끝나지 않은 줄이 하나 있다. 루프 한 틱.
+// 이 저장소의 줄은 인계 기록이 없어 이슈를 묻기 전에 끝나므로 다른 저장소의 줄로 둔다
+function ledgerCase(gh: GoldenRule[]): Input {
+  const row = { instance: PEER.id, repo: '<TMP>/worktree', item: 'feat-a', issue: ISSUE, handoff: 'h-1', recordedAt: '2026-11-09T00:00:00.000Z' }
+  const input = loop(gh)
+  Object.assign(input.files, base([], { pipeline: { authors: ['me'] } }, { 'machine/distribute/ledger.json': json({ id: 'ledger', rows: [row] }) }))
+  input.env = env
+  return input
+}
+
 export function issueCases(): Record<string, Input> {
   const created = `https://github.com/${SLUG}/issues/1`
   const common: GoldenRule[] = [
@@ -121,6 +131,23 @@ export function issueCases(): Record<string, Input> {
       { args: ['api', `repos/${SLUG}/issues/7/comments`], stdout: '101\n' },
       { args: ['api', '-X', 'POST', `repos/${SLUG}/issues/7/assignees`], stdout: '7\n' },
       { code: 1, stderr: 'unexpected\n' },
+    ]),
+    // 로그인 계정 조회가 시간 초과다
+    'claim-port/user-timeout': claimCase([
+      { args: ['api', 'user'], code: 124, timedOut: true },
+      { code: 1, stderr: 'unexpected\n' },
+    ]),
+    // 분배 단계의 넘김 장부 끝내기. 이슈가 닫혔으면 그 줄을 끝낸다
+    'distribute-port/issue-closed': ledgerCase([
+      { args: ['api', `repos/${SLUG}/issues/7`], stdout: json({ number: 7, state: 'closed', title: '기능 A', body: '' }) },
+      { args: ['pr', 'list'], stdout: '[]\n' },
+      { stdout: '[]\n' },
+    ]),
+    // 이슈 조회가 실패하면 그 줄을 끝내지 않는다
+    'distribute-port/issue-fails': ledgerCase([
+      { args: ['api', `repos/${SLUG}/issues/7`], code: 1, stderr: 'HTTP 502: Bad Gateway\n' },
+      { args: ['pr', 'list'], stdout: '[]\n' },
+      { stdout: '[]\n' },
     ]),
     'claim-port/permission-fails': claimCase([
       { args: ['api', 'user'], stdout: 'jon890\n' },

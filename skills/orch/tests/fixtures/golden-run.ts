@@ -153,6 +153,9 @@ export function runGolden(record = false, selected?: string, set: GoldenSet = { 
       assert.ifError(done.error)
       const states = filesAt(join(tmp, 'repo', '.orch'))
       if (input.queue) states['queue.json'] = readFileSync(join(tmp, 'queue.json'), 'utf8')
+      // 머신 폴더의 넘김 장부(분배 사례). 있을 때만 남긴다
+      const ledger = join(tmp, 'machine', 'distribute', 'ledger.json')
+      if (existsSync(ledger)) states['machine/distribute/ledger.json'] = readFileSync(ledger, 'utf8')
       const calls = set.calls ? { calls: Object.fromEntries(set.calls.map((command) => [command, callsOf(join(bin, `${command}.calls.jsonl`))])) } : {}
       const ghCalls = input.inproc ? { ghCalls: existsSync(trace) ? JSON.parse(readFileSync(trace, 'utf8')) : null } : {}
       const normalized = normalize(JSON.stringify({ stdout: done.stdout, stderr: done.stderr, code: done.status, states, ...calls, ...ghCalls }))
