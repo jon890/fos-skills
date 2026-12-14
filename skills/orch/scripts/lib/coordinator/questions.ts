@@ -36,7 +36,21 @@
 
 import { objectOr } from '../../core/json.ts'
 import { isDecisionAck, isUserDecision } from '../../core/decisions.ts'
-import { approvalOf, closedNotice, closeHint, isDeliveryNotice, isQuestionCandidate, isRemoteQuestion, settledApprovals, unanswered, ageSeconds, brief, dispatchOf, EXPIRED_MARK, isExpired } from '../../core/questions.ts'
+import {
+  approvalOf,
+  closedNotice,
+  closeHint,
+  isDeliveryNotice,
+  isQuestionCandidate,
+  isRemoteQuestion,
+  settledApprovals,
+  unanswered,
+  ageSeconds,
+  brief,
+  dispatchOf,
+  EXPIRED_MARK,
+  isExpired,
+} from '../../core/questions.ts'
 import { limitResetsAt, stopDispatch, stopReason } from '../../core/stop-reports.ts'
 import { limitedDispatches } from '../worker/worker-limited.ts'
 import type { Message, Notice } from '../../core/questions.ts'
