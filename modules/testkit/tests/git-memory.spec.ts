@@ -26,7 +26,7 @@ describe('git 메모리 가짜의 계약', () => {
         rmSync(join(root, step.rm), { recursive: true })
         continue
       }
-      const done = fake.run(expandArgs(step.git, root), { cwd: join(root, step.cwd), env: step.env })
+      const done = fake.run(expandArgs(step.git, root), { cwd: join(root, step.cwd), env: step.env, input: step.input })
       const got = { code: done.code, stdout: norm(done.stdout), ...(step.stderr ? { stderr: norm(done.stderr) } : {}) }
       assert.deepEqual(got, step.expect, `${i}단계 ${step.note}: git ${step.git.join(' ')}`)
     }

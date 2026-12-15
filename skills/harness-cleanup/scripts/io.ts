@@ -1,13 +1,41 @@
 // 이 폴더의 명령이 함께 쓰는 출력, 진입 판정, 파일 읽기, 자식 프로세스 실행.
 // 출력은 자식 프로세스와 같은 fd 에 쓰므로 순서가 바뀌지 않게 동기로 쓴다.
+// 출력(write)과 자식 실행(spawn)은 withSeams 로 바꿔 끼울 수 있다. 테스트가 명령의 main 을 프로세스 없이 부를 때 쓴다.
 
-import { spawnSync } from 'node:child_process'
+import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:child_process'
 import { accessSync, closeSync, constants as fsConstants, openSync, readFileSync, readSync, realpathSync, statSync, writeSync } from 'node:fs'
 import { constants } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { normalizeNewlines } from './kit/py.ts'
 
+// 자식 실행 함수. spawnSync 와 인자, 결과의 꼴이 같다
+export type Spawn = (command: string, args: string[], options: SpawnSyncOptions) => SpawnSyncReturns<Buffer | string>
+export type Seams = { write?: (fd: 1 | 2, text: string) => void; spawn?: Spawn }
+
+const seams: Required<Seams> = { write: writeFd, spawn: spawnSync as Spawn }
+
+// fn 을 도는 동안만 출력과 자식 실행을 바꾼다. 안에서 다시 불러도 끝나면 앞의 값으로 돌린다
+export function withSeams<T>(next: Seams, fn: () => T): T {
+  const saved = { ...seams }
+  Object.assign(seams, next)
+  try {
+    return fn()
+  } finally {
+    Object.assign(seams, saved)
+  }
+}
+
+export function spawn(command: string, args: string[], options: SpawnSyncOptions & { encoding: BufferEncoding }): SpawnSyncReturns<string>
+export function spawn(command: string, args: string[], options?: SpawnSyncOptions): SpawnSyncReturns<Buffer>
+export function spawn(command: string, args: string[], options: SpawnSyncOptions = {}): SpawnSyncReturns<Buffer | string> {
+  return seams.spawn(command, args, options)
+}
+
 export function write(fd: 1 | 2, text: string): void {
+  seams.write(fd, text)
+}
+
+function writeFd(fd: 1 | 2, text: string): void {
   let buf = Buffer.from(text)
   while (buf.length) {
     try {
@@ -86,7 +114,7 @@ export type Captured = { code: number; stdout: string; stderr: string; missing: 
 // subprocess.run(capture_output=True, text=True). 줄바꿈을 \n 으로 바꿔 읽는다. 실행 파일이 없으면 missing 이다.
 // 출력이 UTF-8 이 아니면 옛 명령처럼 던진다
 export function capture(argv: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Captured {
-  const done = spawnSync(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: 1 << 30 })
+  const done = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: opts.env, stdio: ['inherit', 'pipe', 'pipe'], maxBuffer: 1 << 30 })
   if (done.error) {
     if ((done.error as NodeJS.ErrnoException).code === 'ENOENT') return { code: 127, stdout: '', stderr: '', missing: true }
     throw done.error

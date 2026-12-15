@@ -18,7 +18,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 export type GitResult = { code: number; stdout: string; stderr: string; timedOut: false }
-export type GitCall = { cwd?: string; env?: Record<string, string | undefined> }
+// input 은 표준 입력이다(check-ignore --stdin 처럼 읽는 명령만 본다)
+export type GitCall = { cwd?: string; env?: Record<string, string | undefined>; input?: string }
 
 type Tree = Record<string, string>
 // time 은 커밋 시각(초)이다. 호출 env 의 GIT_COMMITTER_DATE 가 있으면 그 값, 없으면 지금이다
@@ -82,6 +83,7 @@ export class MemoryGit {
   private counter = 0
   // 지금 돌고 있는 호출의 env. 커밋 시각(GIT_COMMITTER_DATE)을 읽는다
   private callEnv: Record<string, string | undefined> = {}
+  private callInput = ''
 
   // 원격 주소를 bare 저장소 폴더로 연결한다. 예전 테스트의 가짜 ssh(GIT_SSH_COMMAND)가 하던 일이다
   route(url: string, bareDir: string): void {
@@ -99,6 +101,7 @@ export class MemoryGit {
     // 없는 폴더에서는 실제 git 처럼 들어가지 못한다
     if (!existsSync(cwd)) return fail(128, `fatal: cannot change to '${cwd}': No such file or directory\n`)
     this.callEnv = call.env ?? {}
+    this.callInput = call.input ?? ''
     try {
       const handler = COMMANDS[rest[0] as keyof typeof COMMANDS]
       if (!handler) return unsupported(args)
@@ -223,13 +226,18 @@ export class MemoryGit {
   // ---- 작업 파일 ----
 
   private ignoreRules(repo: Repo, tree: Worktree): string[] {
+    return this.ignoreRows(repo, tree).map((row) => row.rule)
+  }
+
+  // 무시 규칙과 그 출처(파일과 줄 번호). check-ignore -v 가 출처를 낸다
+  private ignoreRows(repo: Repo, tree: Worktree): Array<{ file: string; line: number; rule: string }> {
     const files = [join(repo.common, 'info', 'exclude'), join(tree.dir, '.gitignore')]
     return files.flatMap((file) =>
       existsSync(file)
         ? readFileSync(file, 'utf8')
             .split('\n')
-            .map((line) => line.trim())
-            .filter((line) => line && !line.startsWith('#'))
+            .map((line, i) => ({ file, line: i + 1, rule: line.trim() }))
+            .filter(({ rule }) => rule && !rule.startsWith('#'))
         : [],
     )
   }
@@ -450,13 +458,16 @@ export class MemoryGit {
       tree.index = files
       return ok()
     }
-    if (args.some((a) => a.startsWith('-'))) return unsupported(all)
+    // -f 는 무시 규칙에 걸린 파일도 넣는다
+    const force = args[0] === '-f' || args[0] === '--force'
+    const paths = force ? args.slice(1) : args
+    if (paths.length === 0 || paths.some((a) => a.startsWith('-'))) return unsupported(all)
     // 경로마다 디스크의 내용을 색인에 넣는다. 디스크에 없으면 색인에서 뺀다
-    for (const arg of args) {
-      const rel = relative(tree.dir, realish(isAbsolute(arg) ? arg : join(cwd, arg)))
-        .split(sep)
-        .join('/')
-      if (rel in files) tree.index[rel] = files[rel]
+    for (const arg of paths) {
+      const full = realish(isAbsolute(arg) ? arg : join(cwd, arg))
+      const rel = relative(tree.dir, full).split(sep).join('/')
+      if (force && existsSync(full) && statSync(full).isFile()) tree.index[rel] = readFileSync(full, 'utf8')
+      else if (rel in files) tree.index[rel] = files[rel]
       else if (rel in tree.index) delete tree.index[rel]
       else return fail(128, `fatal: pathspec '${arg}' did not match any files\n`)
     }
@@ -752,6 +763,25 @@ export class MemoryGit {
           .join(''),
       )
     }
+    // 커밋 하나와 작업 트리(diff [--quiet] [-U0] <커밋> -- <경로...>). 작업 트리는 색인에 있는 파일의 디스크 내용이다
+    const dash = args.indexOf('--')
+    if (dash >= 0 && !args.includes('--cached') && !args.includes('--staged')) {
+      const head = args.slice(0, dash)
+      const flags = head.filter((a) => a.startsWith('-'))
+      const commits = head.filter((a) => !a.startsWith('-'))
+      if (commits.length !== 1 || flags.some((a) => a !== '--quiet' && a !== '-U0')) return unsupported(all)
+      const { repo, tree } = this.worktreeOf(cwd)
+      const scopes = args.slice(dash + 1).map((spec) => relative(tree.dir, resolve(cwd, spec)).split(sep).join('/'))
+      const inScope = (path: string) => scopes.length === 0 || scopes.some((scope) => scope === '' || path === scope || path.startsWith(`${scope}/`))
+      const pick = (files: Tree) => Object.fromEntries(Object.entries(files).filter(([path]) => inScope(path)))
+      const from = pick(this.treeOf(this.mustResolve(repo, tree, commits[0])))
+      const work: Tree = {}
+      for (const path of Object.keys(tree.index)) if (existsSync(join(tree.dir, path))) work[path] = readFileSync(join(tree.dir, path), 'utf8')
+      const to = pick(work)
+      if (flags.includes('--quiet')) return this.changes(from, to, null).length ? fail(1, '') : ok()
+      if (!flags.includes('-U0')) return unsupported(all)
+      return ok(this.patch(from, to))
+    }
     if (!args.includes('--cached') && !args.includes('--staged')) return unsupported(all)
     if (args.some((a) => !known.has(a) && !a.startsWith('--diff-filter='))) return unsupported(all)
     const { repo, tree } = this.worktreeOf(cwd)
@@ -848,6 +878,10 @@ export class MemoryGit {
   cmdCatFile(args: string[], cwd: string, all: string[]): GitResult {
     if (args.length === 2 && args[0] === '-t') return this.cmdCatFileType(args[1], cwd)
     if (args.length !== 2 || args[0] !== '-e') return unsupported(all)
+    if (args[1].includes(':')) {
+      const found = this.cmdCatFileType(args[1], cwd)
+      return found.code === 0 ? ok() : found
+    }
     const { repo, tree } = this.locate(cwd)
     const sha = this.resolveRev(repo, tree, args[1])
     if (sha && repo.objects.has(sha)) return ok()
@@ -855,12 +889,47 @@ export class MemoryGit {
   }
 
   cmdCheckIgnore(args: string[], cwd: string, all: string[]): GitResult {
+    if (args.includes('--stdin')) return this.checkIgnoreStdin(args, cwd, all)
+    if (args.length === 2 && args[0] === '-v') return this.checkIgnoreVerbose(args[1], cwd)
     const rest = args.filter((a) => a !== '-q' && a !== '--quiet' && a !== '--no-index')
     if (rest.length !== 1 || !args.includes('-q')) return unsupported(all)
     const { repo, tree } = this.worktreeOf(cwd)
     const full = isAbsolute(rest[0]) ? rest[0] : join(cwd, rest[0])
     const rel = relative(tree.dir, realish(full)).split(sep).join('/')
     return this.ignored(this.ignoreRules(repo, tree), rel, rest[0].endsWith('/')) ? ok() : fail(1, '')
+  }
+
+  // check-ignore -v <경로>. 걸린 마지막 규칙의 `출처:줄:규칙<TAB>경로` 를 낸다. 걸리지 않으면 1 이다
+  private checkIgnoreVerbose(path: string, cwd: string): GitResult {
+    const { repo, tree } = this.worktreeOf(cwd)
+    const rel = relative(tree.dir, realish(isAbsolute(path) ? path : join(cwd, path)))
+      .split(sep)
+      .join('/')
+    // 색인에 있는 파일은 무시 규칙에 걸려도 무시하지 않는다(--no-index 가 없을 때의 git)
+    const hit =
+      rel in tree.index
+        ? undefined
+        : this.ignoreRows(repo, tree)
+            .filter((row) => this.ignored([row.rule], rel, path.endsWith('/')))
+            .at(-1)
+    if (!hit) return fail(1, '')
+    const source = relative(cwd, hit.file).split(sep).join('/')
+    return ok(`${source}:${hit.line}:${hit.rule}\t${path}\n`)
+  }
+
+  // check-ignore -z --stdin. 표준 입력의 NUL 로 끝난 경로 가운데 무시하는 것을 받은 그대로 NUL 로 끝내 낸다. 색인에 있는 파일은 빼고, 하나도 없으면 1 이다
+  private checkIgnoreStdin(args: string[], cwd: string, all: string[]): GitResult {
+    if (args.length !== 2 || !args.includes('-z')) return unsupported(all)
+    const { repo, tree } = this.worktreeOf(cwd)
+    const rules = this.ignoreRules(repo, tree)
+    const hits = this.callInput
+      .split('\0')
+      .filter(Boolean)
+      .filter((path) => {
+        const rel = relative(tree.dir, resolve(cwd, path)).split(sep).join('/')
+        return !(rel in tree.index) && this.ignored(rules, rel, path.endsWith('/'))
+      })
+    return hits.length ? ok(hits.map((path) => `${path}\0`).join('')) : fail(1, '')
   }
 
   // ---- 원격 ----
@@ -1504,18 +1573,44 @@ export class MemoryGit {
       if (path in tree.index) return ok(`${quotePath(relative(cwd, join(tree.dir, path)).split(sep).join('/'))}\n`)
       return fail(1, `error: pathspec '${args[1]}' did not match any file(s) known to git\nDid you forget to 'git add'?\n`)
     }
-    if (args.length > 0) return unsupported(all)
-    const { tree } = this.worktreeOf(cwd)
+    // 옵션: -z(NUL 로 끝내고 따옴표 없이), -c(색인, 기본), -o 와 --exclude-standard(무시하지 않은 새 파일), `--` 뒤 경로(그 파일이나 폴더 아래만)
+    let zero = false
+    let others = false
+    let cached = false
+    let standard = false
+    let specs: string[] | null = null
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]
+      if (a === '--') {
+        specs = args.slice(i + 1)
+        break
+      }
+      if (a === '-z') zero = true
+      else if (a === '--exclude-standard') standard = true
+      else if (/^-[co]+$/.test(a)) {
+        if (a.includes('c')) cached = true
+        if (a.includes('o')) others = true
+      } else return unsupported(all)
+    }
+    if (others && !standard) return unsupported(all)
+    const { repo, tree } = this.worktreeOf(cwd)
     const prefix = relative(tree.dir, cwd).split(sep).join('/')
-    const paths = Object.keys(tree.index)
-      .filter((path) => !prefix || path.startsWith(`${prefix}/`))
-      .map((path) => (prefix ? path.slice(prefix.length + 1) : path))
-    return ok(
-      paths
-        .sort(byteOrder)
-        .map((path) => `${quotePath(path)}\n`)
-        .join(''),
+    const scopes = (specs ?? []).map((spec) => relative(tree.dir, resolve(cwd, spec)).split(sep).join('/'))
+    const inScope = (path: string) => (!prefix || path.startsWith(`${prefix}/`)) && (specs === null || scopes.some((scope) => scope === '' || path === scope || path.startsWith(`${scope}/`)))
+    // 실제 git 은 새 파일을 먼저, 색인을 뒤에 낸다. 묶음마다 바이트 순서다
+    const groups: string[][] = []
+    if (others) {
+      const { files, nested } = this.disk(repo, tree)
+      groups.push([...Object.keys(files).filter((path) => !(path in tree.index)), ...nested])
+    }
+    if (cached || !others) groups.push(Object.keys(tree.index))
+    const shown = groups.flatMap((group) =>
+      group
+        .filter(inScope)
+        .map((path) => (prefix ? path.slice(prefix.length + 1) : path))
+        .sort(byteOrder),
     )
+    return ok(shown.map((path) => (zero ? `${path}\0` : `${quotePath(path)}\n`)).join(''))
   }
 
   // grep -qw <낱말>. 색인에 있는 파일의 작업 트리 내용에서 낱말 단위로 찾는다. 정규식 특수 문자가 든 낱말은 지원하지 않는다

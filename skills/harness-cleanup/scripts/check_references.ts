@@ -37,10 +37,9 @@
 // 사용법: node check_references.ts [repo-root] [--scope <저장소 안 경로>]
 // 종료 코드: 0 깨진 참조 없음, 1 깨진 참조 있음, 2 `--scope` 인자 오류 또는 git 실행 파일 없음. 경고만 있으면 0 이다.
 
-import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isMain, readTextReplace, write } from './io.ts'
+import { isMain, readTextReplace, spawn, write } from './io.ts'
 import { PY_SPACE, pySplitLines, pyStrip } from './kit/py.ts'
 import { exists, isDir, isFile, isRelativeTo, isSymlink, pathName, pathParent, pathParents, pjoin, pyPath, pyResolve, pyre, relativeTo, walk, WORD } from './pylike.ts'
 import { iterTargets, resolveScope, takeScope, ValueError } from './target_files.ts'
@@ -231,7 +230,7 @@ function run(argv: string[]): number {
 
   // git 이 추적하는 텍스트 파일. git 저장소가 아니면 비어 있다. 바이너리와 디코딩 실패는 건너뛴다
   function trackedTextFiles(): [string, string][] {
-    const done = spawnSync('git', ['ls-files', '-z'], { cwd: root })
+    const done = spawn('git', ['ls-files', '-z'], { cwd: root })
     if (done.error) {
       if ((done.error as NodeJS.ErrnoException).code === 'ENOENT') throw new ValueError('git 실행 파일을 찾을 수 없다. PATH 를 확인한다.')
       throw done.error

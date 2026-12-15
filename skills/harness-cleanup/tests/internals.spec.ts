@@ -6,7 +6,7 @@ import { mkdirSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { write } from './helpers.ts'
+import { inProcess, write } from './helpers.ts'
 import { parseCli, UsageError } from '../scripts/cli.ts'
 import { isRelativeTo, parsePyInt, pathName, pathParents, pathStem, pathSuffix, pjoin, pyPath, pyRepr, pyResolve, pyre, relativeTo, walk } from '../scripts/pylike.ts'
 import { DateError, defaultProjectsDir, isSubagent, parseSince, redact, sessionId, shortId } from '../scripts/session_log.ts'
@@ -193,7 +193,7 @@ describe('target_files', () => {
     write(join(dir, 'AGENTS.md'), 'x')
     write(join(dir, 'tasks/AGENTS.md'), 'x')
     assert.deepEqual(
-      iterTargets(dir).map((p) => relativeTo(p, dir)),
+      inProcess(() => iterTargets(dir)).map((p) => relativeTo(p, dir)),
       ['AGENTS.md'],
     )
   })

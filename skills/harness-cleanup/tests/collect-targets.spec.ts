@@ -4,7 +4,6 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { gitEnv } from '../../../modules/testkit/git.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
 import { Repo, run } from './helpers.ts'
 
@@ -333,7 +332,7 @@ describe('git 추적 없는 스킬 폴더 경고', () => {
     const r = stray()
     assert.equal(r.run('collect_targets', [r.root]).stderr, '')
     r.file('plugins/p/skills/_shared/notes.txt', 'x')
-    r.git('add', '.')
+    r.git('add', '-A')
     assert.equal(r.run('collect_targets', [r.root]).stderr, '')
   })
 
@@ -341,7 +340,7 @@ describe('git 추적 없는 스킬 폴더 경고', () => {
     const r = stray()
     r.file('plugins/p/skills/old/x', '')
     const empty = tempDir('hc-nopath-')
-    const done = r.run('collect_targets', [r.root], { env: { ...gitEnv(), PATH: empty } })
+    const done = r.run('collect_targets', [r.root], { env: { ...process.env, PATH: empty } })
     assert.equal(done.code, 0, done.stderr)
     assert.equal(done.stderr, ignoreWarning)
     assert.deepEqual(names(done.stdout), ['plugins/p/skills/live/SKILL.md'])
