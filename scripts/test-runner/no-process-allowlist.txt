@@ -66,7 +66,6 @@ skills/orch/scripts/loop/orch-loop-process-start.spec.ts
 skills/orch/scripts/loop/orch-loop-process-stop.spec.ts
 skills/orch/scripts/loop/orch-loop-process.spec.ts
 skills/orch/scripts/loop/orch-loop-run.spec.ts
-skills/orch/scripts/loop/orch-loop.spec.ts
 skills/orch/scripts/loop/steps/launch-queue.spec.ts
 skills/orch/scripts/queue/finish-pr.spec.ts
 skills/orch/scripts/queue/merge-queue-overlap.spec.ts
