@@ -1,12 +1,13 @@
-// scripts/test-runner/test-select.ts 의 경로 후보 모으기, 역방향 그래프, 고르기 규칙을 순수 함수와 임시 git 저장소로 본다.
-// 자식 프로세스로 실행기를 띄우는 확인은 run-tests.spec.ts 의 --changed --list 한 번뿐이다.
+// scripts/test-runner/test-select.ts 의 경로 후보 모으기, 역방향 그래프, 고르기 규칙을 순수 함수와 임시 저장소로 본다.
+// 프로세스를 띄우지 않는다. 저장소의 git 은 git 메모리 가짜이고, 명령이 부르는 git 도 scripts/lib/spawn.ts 의 useSpawn 으로 같은 가짜에 보낸다.
 
-import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, before, describe, test } from 'node:test'
+import { MemoryGit } from '../../modules/testkit/git-memory.ts'
+import { useSpawn } from '../lib/spawn.ts'
 import { changedAction, parseArgs } from '../run-tests.ts'
 import { changedFiles, extractRefs, headline, isRuntime, isTestSide, knownFiles, needsHeavy, select, SELECT_HEAVY_MIN, selectInRepo, TEST_FILE, type Selection } from './test-select.ts'
 
@@ -15,19 +16,21 @@ after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true })
 })
 
-const gitEnv = {
-  ...process.env,
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_AUTHOR_NAME: 't',
-  GIT_AUTHOR_EMAIL: 't@example.com',
-  GIT_COMMITTER_NAME: 't',
-  GIT_COMMITTER_EMAIL: 't@example.com',
-}
+const memory = new MemoryGit()
+
+// 명령의 git 호출을 가짜로 보낸다. 이 파일의 모든 테스트가 쓴다
+before(() => {
+  useSpawn(((command: string, args: string[], opts?: { cwd?: string }) => {
+    assert.equal(command, 'git')
+    const done = memory.run(args, { cwd: opts?.cwd })
+    return { status: done.code, stdout: done.stdout, stderr: done.stderr }
+  }) as never)
+})
+after(() => useSpawn(undefined))
 
 function git(cwd: string, ...args: string[]) {
-  const done = spawnSync('git', args, { cwd, env: gitEnv, encoding: 'utf8' })
-  assert.equal(done.status, 0, done.stderr)
+  const done = memory.run(args, { cwd })
+  assert.equal(done.code, 0, done.stderr)
   return done.stdout.trim()
 }
 

@@ -10,7 +10,7 @@
 // 출력: 만든 SVG 의 저장소 상대 경로 한 줄.
 // 종료 코드: 0 만들었다, 1 mmdc 가 실패했거나 90초를 넘겼다, 2 사용법 오류나 README 에 Mermaid 원본이 없다
 
-import { spawnSync } from 'node:child_process'
+import { spawnSync } from '../lib/spawn.ts'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'

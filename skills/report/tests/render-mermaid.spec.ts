@@ -1,54 +1,64 @@
+// report 의 render-mermaid 명령 경계 테스트. 프로세스를 띄우지 않는다.
+// main 을 직접 부르고 io.ts 의 useIo 로 출력과 자식 실행(npx 의 mermaid-cli)을 바꿔 끼운다. 가짜 렌더러는 받은 인자와 설정 파일을 확인하고 SVG 를 쓴다.
+
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { runCommand } from '../../../modules/testkit/command.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
+import { useIo } from '../scripts/io.ts'
+import { main } from '../scripts/render-mermaid.ts'
 
-const COMMAND = [process.execPath, join(import.meta.dirname, '..', 'scripts', 'render-mermaid.ts')]
 const code = (source: string) => `<pre><code class='language-mermaid'>${source}</code></pre>`
 const wrap = (content: string) => `<html><body><figure class="diagram">${content}<figcaption>서비스에 요청을 보낸다.</figcaption></figure></body></html>`
+
+type Spawned = { status: number; stdout: string; stderr: string }
+
+// npx --yes @mermaid-js/mermaid-cli@... 를 대신한다. 실패할 원문은 1, 밖의 자원을 쓰는 원문은 그 SVG, 나머지는 id 가 겹치는 SVG 를 쓴다
+function fakeNpx(command: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }): Spawned {
+  assert.equal(command, 'npx')
+  const arg = (name: string) => args[args.indexOf(name) + 1]
+  assert.match(args[1], /^@mermaid-js\/mermaid-cli@/)
+  assert.equal(opts?.env?.PUPPETEER_SKIP_DOWNLOAD, 'true')
+  assert.equal(JSON.parse(readFileSync(arg('--puppeteerConfigFile'), 'utf8')).executablePath, process.env.REPORT_CHROME_PATH)
+  assert.equal(JSON.parse(readFileSync(arg('--configFile'), 'utf8')).look, 'handDrawn')
+  const source = readFileSync(arg('--input'), 'utf8')
+  if (source === 'invalid') return { status: 1, stdout: '', stderr: '가짜 렌더러 실패\n' }
+  if (source === 'external') {
+    writeFileSync(arg('--output'), '<svg><image href="https://example.com/image.png"/></svg>')
+    return { status: 0, stdout: '', stderr: '' }
+  }
+  assert.equal(source, 'flowchart LR\nA --> B')
+  writeFileSync(arg('--output'), `<svg id="${arg('--svgId')}"><defs><g id="dot"/></defs><use href="#dot" fill="url(#dot)"/></svg>`)
+  return { status: 0, stdout: '', stderr: '' }
+}
+
+// main 을 부른다. REPORT_CHROME_PATH 는 부르는 동안만 process.env 에 둔다
+function run(file: string, chrome: string) {
+  const out = { 1: '', 2: '' }
+  const saved = process.env.REPORT_CHROME_PATH
+  process.env.REPORT_CHROME_PATH = chrome
+  const previous = useIo({ write: (fd, text) => void (out[fd] += text), spawnSync: fakeNpx as never })
+  try {
+    return { code: main([file]), stdout: out[1], stderr: out[2] }
+  } finally {
+    useIo(previous)
+    if (saved === undefined) delete process.env.REPORT_CHROME_PATH
+    else process.env.REPORT_CHROME_PATH = saved
+  }
+}
 
 test('가짜 렌더러로 성공한 블록만 바꾸고 재실행해도 유지한다', (t) => {
   const dir = tempDir('render-mermaid-', t)
   const file = join(dir, 'report.html')
   const chrome = join(dir, 'chrome')
   writeFileSync(chrome, '', { mode: 0o755 })
-  writeFileSync(
-    join(dir, 'npx'),
-    `#!${process.execPath}
-const assert = require('node:assert/strict')
-const { readFileSync, writeFileSync } = require('node:fs')
-const args = process.argv.slice(2)
-const arg = (name) => args[args.indexOf(name) + 1]
-assert.match(args[1], /^@mermaid-js\\/mermaid-cli@/)
-assert.equal(process.env.PUPPETEER_SKIP_DOWNLOAD, 'true')
-assert.equal(JSON.parse(readFileSync(arg('--puppeteerConfigFile'), 'utf8')).executablePath, process.env.REPORT_CHROME_PATH)
-assert.equal(JSON.parse(readFileSync(arg('--configFile'), 'utf8')).look, 'handDrawn')
-const source = readFileSync(arg('--input'), 'utf8')
-if (source === 'invalid') {
-  console.error('가짜 렌더러 실패')
-  process.exit(1)
-}
-if (source === 'external') {
-  writeFileSync(arg('--output'), '<svg><image href="https://example.com/image.png"/></svg>')
-  process.exit(0)
-}
-assert.equal(source, 'flowchart LR\\nA --> B')
-writeFileSync(arg('--output'), '<svg id="' + arg('--svgId') + '"><defs><g id="dot"/></defs><use href="#dot" fill="url(#dot)"/></svg>')
-`,
-    { mode: 0o755 },
-  )
   const ignored = `<!-- ${code('invalid')} -->`
   const source = code('flowchart LR\nA --&gt; B')
   const original = wrap(ignored + source + code('invalid') + source + code('external'))
   writeFileSync(file, original)
-  const run = () =>
-    runCommand([...COMMAND, file], {
-      env: { ...process.env, REPORT_CHROME_PATH: chrome, PATH: dir + delimiter + process.env.PATH },
-    })
 
-  const done = run()
+  const done = run(file, chrome)
   assert.equal(done.code, 1, done.stderr)
   assert.match(done.stderr, /classDef/)
   assert.match(done.stderr, /가짜 렌더러 실패/)
@@ -62,7 +72,7 @@ writeFileSync(arg('--output'), '<svg id="' + arg('--svgId') + '"><defs><g id="do
   assert.ok(html.includes(code('invalid')))
   assert.ok(html.includes(code('external')))
   assert.ok(html.includes('<figcaption>서비스에 요청을 보낸다.</figcaption>'))
-  assert.equal(run().code, 1)
+  assert.equal(run(file, chrome).code, 1)
   assert.equal(readFileSync(file, 'utf8'), html)
 })
 
@@ -71,10 +81,19 @@ test('Chrome 이 없으면 원문을 그대로 두고 이유를 알린다', (t) 
   const file = join(dir, 'report.html')
   const html = wrap(code('flowchart LR'))
   writeFileSync(file, html)
-  const done = runCommand([...COMMAND, file], {
-    env: { ...process.env, REPORT_CHROME_PATH: join(dir, 'missing-chrome') },
-  })
+  const done = run(file, join(dir, 'missing-chrome'))
   assert.equal(done.code, 1)
   assert.match(done.stderr, /설치된 Chrome 을 찾지 못해/)
   assert.equal(readFileSync(file, 'utf8'), html)
+})
+
+test('인자가 하나가 아니면 사용법을 알리고 2 다', () => {
+  const out = { 1: '', 2: '' }
+  const previous = useIo({ write: (fd, text) => void (out[fd] += text) })
+  try {
+    assert.equal(main([]), 2)
+  } finally {
+    useIo(previous)
+  }
+  assert.equal(out[2], 'Error: 사용법: render-mermaid.ts 보고서.html\n')
 })

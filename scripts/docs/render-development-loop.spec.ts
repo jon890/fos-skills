@@ -1,28 +1,17 @@
 // README 의 Mermaid 원본을 SVG 로 다시 그리는 명령(scripts/render-development-loop)의 명령 경계 테스트.
-// 가짜 mmdc 가 받은 인자와 입력 파일 내용을 기록하고 -o 파일을 만든다.
+// 프로세스를 띄우지 않는다. main 에 임시 root 를 주어 부르고, scripts/lib/spawn.ts 의 useSpawn 으로 mmdc 를 가짜로 바꿔 끼운다.
+// 가짜 mmdc 는 받은 인자와 입력 파일 내용을 기록하고 -o 파일을 만든다.
 
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { runCommand } from '../../modules/testkit/command.ts'
+import { captureOutput } from '../../modules/testkit/capture.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { copyFromRepo } from '../lib/boundary.ts'
-
-// ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', 'scripts/docs/render-development-loop.ts']
-const FILES = ['scripts/docs/render-development-loop.ts', 'scripts/lib/is-main.ts', 'modules/kit/args.ts', 'modules/kit/py.ts']
-// ──
+import { useSpawn } from '../lib/spawn.ts'
+import { main } from './render-development-loop.ts'
 
 const README = '# 제목\n\n```mermaid\nflowchart TD\n    A --> B\n```\n\n뒤 문단\n\n```mermaid\nflowchart LR\n    X\n```\n'
-
-const FAKE_MMDC = `#!/usr/bin/env node
-const fs = require('node:fs')
-const argv = process.argv.slice(2)
-const input = argv[argv.indexOf('-i') + 1]
-fs.appendFileSync(__filename + '.log', JSON.stringify({ argv, input: fs.readFileSync(input, 'utf8') }) + '\\n')
-fs.writeFileSync(argv[argv.indexOf('-o') + 1], '<svg/>')
-`
 
 function write(root: string, path: string, text: string): void {
   const target = join(root, path)
@@ -30,33 +19,45 @@ function write(root: string, path: string, text: string): void {
   writeFileSync(target, text)
 }
 
+type Call = { argv: string[]; input: string }
+
 function fixture(t: { after(fn: () => void): void }, readme = README) {
   const root = tempDir('render-loop-', t)
-  copyFromRepo(root, FILES)
   write(root, 'README.md', readme)
   write(root, 'docs/diagrams/development-loop.config.json', '{}\n')
   const mmdc = join(root, 'bin', 'mmdc')
-  write(root, 'bin/mmdc', FAKE_MMDC)
-  chmodSync(mmdc, 0o755)
-  const calls = () =>
-    existsSync(`${mmdc}.log`)
-      ? readFileSync(`${mmdc}.log`, 'utf8')
-          .trim()
-          .split('\n')
-          .map((line) => JSON.parse(line) as { argv: string[]; input: string })
-      : []
-  return { root, mmdc, calls }
+  const log: Call[] = []
+  // 가짜 mmdc 의 종료 코드. 0 이 아니면 -o 파일을 만들지 않는다
+  let status = 0
+  const spawn = (command: string, argv: string[]) => {
+    assert.equal(command, mmdc)
+    if (status !== 0) return { status, signal: null }
+    log.push({ argv, input: readFileSync(argv[argv.indexOf('-i') + 1], 'utf8') })
+    writeFileSync(argv[argv.indexOf('-o') + 1], '<svg/>')
+    return { status: 0, signal: null }
+  }
+  const fail = (code: number) => void (status = code)
+  return { root, mmdc, calls: () => [...log], spawn, fail }
 }
 
-function render(root: string, args: string[]) {
-  // cwd 를 저장소 밖에 두어 명령이 자기 위치로 저장소를 찾는지 본다
-  return runCommand([...COMMAND.slice(0, -1), join(root, COMMAND.at(-1)!), ...args], { cwd: dirname(root) })
+// 명령을 부른다. cwd 는 상대 경로 인자를 읽는 폴더다(기본은 저장소 밖)
+function render(f: ReturnType<typeof fixture>, args: string[], cwd = dirname(f.root)) {
+  const previous = useSpawn(f.spawn as never)
+  const savedCwd = process.cwd()
+  process.chdir(cwd)
+  try {
+    const done = captureOutput(() => main(args, f.root))
+    return { code: done.result, stdout: done.stdout, stderr: done.stderr }
+  } finally {
+    process.chdir(savedCwd)
+    useSpawn(previous)
+  }
 }
 
 describe('render-development-loop 명령', () => {
   test('첫 Mermaid 원본을 mmdc 에 넘기고 SVG 경로를 낸다', (t) => {
     const f = fixture(t)
-    const done = render(f.root, ['--mmdc', f.mmdc])
+    const done = render(f, ['--mmdc', f.mmdc])
     assert.equal(done.code, 0, done.stderr)
     assert.equal(done.stdout, 'docs/images/development-loop.svg\n')
     assert.ok(existsSync(join(f.root, 'docs/images/development-loop.svg')))
@@ -72,7 +73,7 @@ describe('render-development-loop 명령', () => {
     const f = fixture(t)
     write(f.root, 'p.json', '{}')
     mkdirSync(join(f.root, 'out'))
-    const done = runCommand([...COMMAND, '--mmdc', f.mmdc, '--puppeteer-config', 'p.json', '--preview', 'out/loop.png'], { cwd: f.root })
+    const done = render(f, ['--mmdc', f.mmdc, '--puppeteer-config', 'p.json', '--preview', 'out/loop.png'], f.root)
     assert.equal(done.code, 0, done.stderr)
     const calls = f.calls()
     assert.equal(calls.length, 2)
@@ -83,14 +84,14 @@ describe('render-development-loop 명령', () => {
 
   test('긴 옵션의 고유 접두를 받는다', (t) => {
     const f = fixture(t)
-    const done = render(f.root, [`--mm=${f.mmdc}`])
+    const done = render(f, [`--mm=${f.mmdc}`])
     assert.equal(done.code, 0, done.stderr)
     assert.equal(f.calls().length, 1)
   })
 
   test('README 에 Mermaid 원본이 없으면 2 이고 mmdc 를 부르지 않는다', (t) => {
     const f = fixture(t, '# 제목\n\n본문\n')
-    const done = render(f.root, ['--mmdc', f.mmdc])
+    const done = render(f, ['--mmdc', f.mmdc])
     assert.equal(done.code, 2)
     assert.match(done.stderr, /README 에 Mermaid 원본이 없다/)
     assert.equal(f.calls().length, 0)
@@ -98,13 +99,13 @@ describe('render-development-loop 명령', () => {
 
   test('모르는 옵션은 2 다', (t) => {
     const f = fixture(t)
-    assert.equal(render(f.root, ['--nope']).code, 2)
-    assert.equal(render(f.root, ['--mmdc']).code, 2)
+    assert.equal(render(f, ['--nope']).code, 2)
+    assert.equal(render(f, ['--mmdc']).code, 2)
   })
 
   test('mmdc 가 실패하면 1 이다', (t) => {
     const f = fixture(t)
-    write(f.root, 'bin/mmdc', '#!/usr/bin/env node\nprocess.exit(3)\n')
-    assert.equal(render(f.root, ['--mmdc', f.mmdc]).code, 1)
+    f.fail(3)
+    assert.equal(render(f, ['--mmdc', f.mmdc]).code, 1)
   })
 })

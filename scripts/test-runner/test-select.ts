@@ -32,7 +32,7 @@
 //   새로 불러오면 플러그인 테스트에서만 드러나기 때문이다(PR #1164).
 //   전체, 플러그인 테스트, 고른 파일 SELECT_HEAVY_MIN 개 이상이면 무거운 검사 대기열을 거친다(needsHeavy).
 
-import { spawnSync } from 'node:child_process'
+import { spawnSync } from '../lib/spawn.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { posix } from 'node:path'
 

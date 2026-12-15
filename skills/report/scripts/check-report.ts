@@ -34,12 +34,12 @@
 //
 // 종료 코드: 0 통과, 1 위반, 2 검사기가 돌지 못함 (인자가 틀렸거나 파일이 없음, --korean 에서 korean-check 를 못 찾음)
 
-import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { HTML5 } from './entities.ts'
+import { spawnSync, write } from './io.ts'
 import { PY_SPACE, pyReadText } from './kit/py.ts'
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
@@ -126,18 +126,6 @@ const USAGE = `사용법:
     check-report.ts --text <파일.html>   보이는 글만 한 덩어리에 한 줄씩 낸다
     check-report.ts --korean <파일.html> 보이는 글을 korean-check 의 check.ts 로 검사한다
 `
-
-function write(fd: 1 | 2, text: string): void {
-  let buf = Buffer.from(text)
-  while (buf.length) {
-    try {
-      buf = buf.subarray(writeSync(fd, buf))
-    } catch (error) {
-      // 파이프가 가득 찼다. 비워질 때까지 다시 쓴다
-      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error
-    }
-  }
-}
 
 // ── 문자 참조 ──
 

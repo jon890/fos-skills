@@ -1,16 +1,36 @@
 // 하위 명령별 확인 점검 명령(scripts/check-subcommand-tests)의 테스트. 진입점을 함수로 부르는 확인과 옮기는 중인 자식 프로세스 확인을 센다.
-// 세는 규칙은 작은 명령 표를 넣은 순수 함수로 보고, 명령 경계는 임시 git 저장소를 --repo 로 주어 자식 프로세스로 한 번씩 본다.
+// 세는 규칙은 작은 명령 표를 넣은 순수 함수로 보고, 명령 경계는 임시 저장소를 --repo 로 주어 main 을 같은 프로세스에서 부른다. git 은 메모리 가짜다.
 
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { nodeScript, runCommand } from '../../modules/testkit/command.ts'
+import { MemoryGit } from '../../modules/testkit/git-memory.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { countCoverage, render, scanCalls, scanLiterals, scanTest, scriptsBase, type Row } from './check-subcommand-tests.ts'
-import { REPO_ROOT } from '../lib/boundary.ts'
+import { countCoverage, main, render, scanCalls, scanLiterals, scanTest, scriptsBase, type Row } from './check-subcommand-tests.ts'
+import { useSpawn } from '../lib/spawn.ts'
 
-const CHECKER = join(REPO_ROOT, 'scripts', 'test-runner', 'check-subcommand-tests.ts')
+// 명령을 같은 프로세스에서 부른다. 테스트 목록을 읽는 git ls-files 는 git 메모리 가짜가 답한다
+const memory = new MemoryGit()
+function gitSpawn(command: string, args: string[], opts?: { cwd?: string }) {
+  assert.equal(command, 'git')
+  // 가짜는 짧은 옵션만 받는다. 같은 뜻으로 바꾼다
+  const done = memory.run(
+    args.map((a) => ({ '--cached': '-c', '--others': '-o' })[a] ?? a),
+    { cwd: opts?.cwd },
+  )
+  return { status: done.code, stdout: done.stdout, stderr: done.stderr }
+}
+async function checker(args: string[]) {
+  const out = { stdout: '', stderr: '' }
+  const previous = useSpawn(gitSpawn as never)
+  try {
+    const code = await main(args, { stdout: (text) => void (out.stdout += text), stderr: (text) => void (out.stderr += text) })
+    return { code, ...out }
+  } finally {
+    useSpawn(previous)
+  }
+}
 
 const row = (group: string, verb: string | null, script: string, prepend: string[] = [], extra: Partial<Row> = {}): Row => ({ group, verb, script, prepend, legacy: null, ...extra })
 
@@ -249,27 +269,27 @@ describe('명령 경계', () => {
       mkdirSync(dirname(join(root, path)), { recursive: true })
       writeFileSync(join(root, path), text)
     }
-    assert.equal(runCommand(['git', 'init', '-q'], { cwd: root }).code, 0)
+    assert.equal(memory.run(['init', '-q'], { cwd: root }).code, 0)
     return root
   }
 
-  test('확인이 0 개인 하위 명령이 있으면 ZERO 와 UNMAPPED 줄, 요약을 내고 종료 코드 1 이다', (t) => {
+  test('확인이 0 개인 하위 명령이 있으면 ZERO 와 UNMAPPED 줄, 요약을 내고 종료 코드 1 이다', async (t) => {
     const root = repo(t, { 'skills/orch/tests/a.spec.ts': IMPORT + "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\nspawnSync(process.execPath, ['../scripts/tool/tool-helper.ts'])\n" })
-    const done = runCommand(nodeScript(CHECKER, ['--repo', root]))
+    const done = await checker(['--repo', root])
     assert.equal(done.code, 1, done.stderr)
     assert.equal(
       done.stdout,
       'ZERO orch demo set\nPROCESS-ONLY orch demo sync\nUNMAPPED tool/tool-helper.ts <- skills/orch/tests/a.spec.ts\n결과: 하위 명령 2개 가운데 확인이 0개인 것 1개, 자식 프로세스 확인만 있는 것 1개, 명령 표에 없는 스크립트 1개\n',
     )
-    const json = runCommand(nodeScript(CHECKER, ['--repo', root, '--json']))
+    const json = await checker(['--repo', root, '--json'])
     assert.deepEqual(JSON.parse(json.stdout).unmapped, [{ script: 'tool/tool-helper.ts', tests: ['skills/orch/tests/a.spec.ts'] }])
   })
 
-  test('모든 하위 명령에 확인이 있으면 종료 코드 0 이고 --json 은 명령마다 테스트 경로를 낸다', (t) => {
+  test('모든 하위 명령에 확인이 있으면 종료 코드 0 이고 --json 은 명령마다 테스트 경로를 낸다', async (t) => {
     const root = repo(t, {
       'skills/orch/tests/a.spec.ts': IMPORT + "const S = '../scripts/demo/demo-edit.ts'\nspawnSync(process.execPath, [S, 'set'])\nspawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n",
     })
-    const done = runCommand(nodeScript(CHECKER, ['--repo', root, '--json']))
+    const done = await checker(['--repo', root, '--json'])
     assert.equal(done.code, 0, done.stderr)
     const out = JSON.parse(done.stdout)
     assert.deepEqual(out.zero, [])
@@ -281,7 +301,7 @@ describe('명령 경계', () => {
     ])
   })
 
-  test('테스트 목록이 비면(git 이 무시하는 폴더 안의 복사본처럼) ZERO 를 내지 않고 이유와 함께 종료 코드 2 다', (t) => {
+  test('테스트 목록이 비면(git 이 무시하는 폴더 안의 복사본처럼) ZERO 를 내지 않고 이유와 함께 종료 코드 2 다', async (t) => {
     const root = repo(t, { '.gitignore': 'copy/\n' })
     const copy = join(root, 'copy')
     for (const [path, text] of Object.entries({
@@ -291,24 +311,24 @@ describe('명령 경계', () => {
       mkdirSync(dirname(join(copy, path)), { recursive: true })
       writeFileSync(join(copy, path), text)
     }
-    const done = runCommand(nodeScript(CHECKER, ['--repo', copy]))
+    const done = await checker(['--repo', copy])
     assert.equal(done.code, 2, done.stdout)
     assert.equal(done.stdout, '')
     assert.match(done.stderr, /테스트 목록이 비었다/)
   })
 
-  test('하위 명령 목록(COMMANDS)이 비면 종료 코드 2 다', (t) => {
+  test('하위 명령 목록(COMMANDS)이 비면 종료 코드 2 다', async (t) => {
     const root = repo(t, {
       'skills/orch/scripts/lib/commands.ts': 'export const COMMANDS = []\n',
       'skills/orch/tests/a.spec.ts': IMPORT + "spawnSync(process.execPath, ['../scripts/demo/demo-sync.ts'])\n",
     })
-    const done = runCommand(nodeScript(CHECKER, ['--repo', root]))
+    const done = await checker(['--repo', root])
     assert.equal(done.code, 2, done.stdout)
     assert.match(done.stderr, /하위 명령 목록이 비었다/)
   })
 
-  test('모르는 옵션은 사용법을 내고 종료 코드 2 다', () => {
-    const done = runCommand(nodeScript(CHECKER, ['--nope']))
+  test('모르는 옵션은 사용법을 내고 종료 코드 2 다', async () => {
+    const done = await checker(['--nope'])
     assert.equal(done.code, 2)
     assert.match(done.stderr, /^사용: /)
   })

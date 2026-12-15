@@ -1,20 +1,54 @@
 // report 의 check-report 명령 경계 테스트. HTML 파일을 임시 폴더에 쓰고 stdout 줄, stderr, 종료 코드를 본다.
 // 옛 Python html.parser 와 같은 태그 짝, 줄 번호, 문자 참조 처리를 사례로 고정한다.
+// 프로세스를 띄우지 않는다. main 을 직접 부르고 io.ts 의 useIo 로 출력과 자식 실행을 바꿔 끼운다.
+// --korean 이 부르는 korean-check 의 check.ts 는 그 스킬의 inproc 실행기로 같은 프로세스에서 부른다.
 
 import assert from 'node:assert/strict'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { runCommand } from '../../../modules/testkit/command.ts'
+import { pathToFileURL } from 'node:url'
+import { runInProcess } from '../../../export-only-skills/korean-check/tests/inproc.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
-import { extractText, TEMPLATE_SAMPLES } from '../scripts/check-report.ts'
+import { extractText, main, TEMPLATE_SAMPLES } from '../scripts/check-report.ts'
+import { useIo } from '../scripts/io.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const SKILL = join(import.meta.dirname, '..')
 const SCRIPT_NAME = 'check-report.ts'
-const COMMAND = ['node', join(SKILL, 'scripts', SCRIPT_NAME)]
+// 명령이 읽는 환경 변수. 부를 때마다 이 값만 바꾸고 끝나면 되돌린다(HOME 은 os.homedir 가 읽는다)
+const ENV_KEYS = ['HOME', 'KOREAN_CHECK']
 const FONT_CSS = 'https://example.com/fonts.css'
 // ──
+
+type Command = { main: (argv: string[]) => number; useIo: typeof useIo }
+type Spawned = { status: number | null; stdout: string; stderr: string }
+
+// 명령이 띄우는 자식(node <korean-check 의 check.ts>)을 같은 프로세스에서 부른다
+function spawn(command: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }): Spawned {
+  const done = runInProcess([command, ...args], { env: opts?.env ?? process.env })
+  return { status: done.code, stdout: done.stdout, stderr: done.stderr }
+}
+
+// check-report 의 main 을 부른다. env 의 ENV_KEYS 값만 부르는 동안 process.env 에 두고, 없는 열쇠는 지운다
+function runReport(args: string[], env: NodeJS.ProcessEnv = {}, command: Command = { main, useIo }) {
+  const out = { 1: '', 2: '' }
+  const saved = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]))
+  for (const key of ENV_KEYS) {
+    if (env[key] === undefined) delete process.env[key]
+    else process.env[key] = env[key]
+  }
+  const previous = command.useIo({ write: (fd, text) => void (out[fd] += text), spawnSync: spawn as never })
+  try {
+    return { code: command.main(args), stdout: out[1], stderr: out[2] }
+  } finally {
+    command.useIo(previous)
+    for (const key of ENV_KEYS) {
+      if (saved[key] === undefined) delete process.env[key]
+      else process.env[key] = saved[key]
+    }
+  }
+}
 
 const OK_BODY = `<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><title>t</title>
@@ -38,7 +72,7 @@ function setup(t: { after(fn: () => void): void }) {
     writeFileSync(path, body)
     return path
   }
-  const run = (...args: string[]) => runCommand([...COMMAND, ...args], { cwd: dir, env: { ...process.env, HOME: home } })
+  const run = (...args: string[]) => runReport(args, { HOME: home, KOREAN_CHECK: process.env.KOREAN_CHECK })
   const writeOverlay = (body: string) => {
     mkdirSync(join(home, '.claude', 'overlays'), { recursive: true })
     writeFileSync(overlay, body)
@@ -400,15 +434,22 @@ describe('--korean', () => {
       const s = setup(t)
       const koreanCheck = join(s.dir, 'korean-check')
       mkdirSync(join(koreanCheck, 'scripts'), { recursive: true })
+      // 가짜 check.ts 는 실제 검사기처럼 main 을 내고 옆의 io.ts 로 쓴다. 같은 프로세스 실행기가 그 io.ts 에 출력을 끼운다
+      writeFileSync(
+        join(koreanCheck, 'scripts', 'io.ts'),
+        'let io = {}\nexport function useIo(next) { const previous = io; io = next; return previous }\nexport function write(fd, text) { io.write(fd, text) }\n',
+      )
       writeFileSync(
         join(koreanCheck, 'scripts', 'check.ts'),
-        `
-        process.stdout.write('경고: 문맥을 확인한다\\n')
-        process.stderr.write('검사기 진단\\n')
-        process.exitCode = ${status}
+        `import { write } from './io.ts'
+        export function main() {
+          write(1, '경고: 문맥을 확인한다\\n')
+          write(2, '검사기 진단\\n')
+          return ${status}
+        }
       `,
       )
-      const done = runCommand([...COMMAND, '--korean', s.write(OK_BODY)], { env: { ...process.env, KOREAN_CHECK: koreanCheck } })
+      const done = runReport(['--korean', s.write(OK_BODY)], { HOME: process.env.HOME, KOREAN_CHECK: koreanCheck })
       assert.equal(done.code, status)
       assert.ok(done.stdout.startsWith('경고: 문맥을 확인한다\n'))
       assert.equal(done.stderr, '검사기 진단\n')
@@ -435,14 +476,14 @@ describe('--korean', () => {
     assert.equal(s.run('--korean', join(SKILL, 'assets', 'template.html')).code, 0)
   })
 
-  test('korean-check 를 찾지 못하면 2', (t) => {
+  test('korean-check 를 찾지 못하면 2', async (t) => {
     const s = setup(t)
     const scripts = join(s.dir, 'lonely', 'report', 'scripts')
     mkdirSync(scripts, { recursive: true })
     cpSync(join(SKILL, 'scripts'), scripts, { recursive: true })
-    const env = { ...process.env, HOME: join(s.dir, 'home') }
-    delete env.KOREAN_CHECK
-    const done = runCommand([COMMAND[0], join(scripts, SCRIPT_NAME), '--korean', s.write(OK_BODY)], { env })
+    // 옮긴 사본의 main 을 부른다. 사본은 자기 자리에서 korean-check 를 찾는다
+    const copy = { ...(await import(pathToFileURL(join(scripts, SCRIPT_NAME)).href)), ...(await import(pathToFileURL(join(scripts, 'io.ts')).href)) } as Command
+    const done = runReport(['--korean', s.write(OK_BODY)], { HOME: join(s.dir, 'home') }, copy)
     assert.equal(done.code, 2, done.stdout + done.stderr)
     assert.equal(done.stderr, 'check-report: korean-check 를 찾지 못했다. KOREAN_CHECK 로 그 스킬 경로를 준다\n')
   })

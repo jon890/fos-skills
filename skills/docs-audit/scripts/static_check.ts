@@ -19,9 +19,8 @@
 //
 // 검사 파일 수를 표준 오류로 낸다. 0 이면 통과가 아니라 종료 코드 2 다.
 
-import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { isMain, splitLines, strip, SPACE, write } from './text.ts'
+import { isMain, spawnSync, splitLines, strip, SPACE, write } from './text.ts'
 
 const FENCE = new RegExp(`^${SPACE}*\`\`\``)
 const HEADING = new RegExp(`^(#+)${SPACE}+(.*)$`)

@@ -458,6 +458,25 @@ export const STEPS: Step[] = [
   gEnv('.', '넣은 내용의 트리 id 는 커밋 안 폴더와 같다', { GIT_DIR: 'sep-git', GIT_INDEX_FILE: 'sep-index', GIT_WORK_TREE: 'copy/docs/알림' }, 'write-tree'),
   g('a', '워크트리 설정을 다시 쓴다', 'config', '--replace-all', 'orch.sshAgentSocket', '/new.sock'),
   g('a', '다시 쓴 설정', 'config', '--get', 'orch.sshAgentSocket'),
+  // 바뀐 파일로 테스트를 고르는 실행기(scripts/test-runner/test-select.ts)가 부르는 꼴
+  g('.', '고르기용 저장소', 'init', '-q', '-b', 'main', 'sel'),
+  { write: 'sel/a.txt', text: 'a\n' },
+  { write: 'sel/b.txt', text: 'b\n' },
+  { write: 'sel/d.txt', text: 'd\n' },
+  g('sel', '고르기용 첫 스테이징', 'add', '-A'),
+  g('sel', '고르기용 첫 커밋', 'commit', '-q', '-m', 'init'),
+  { write: 'sel/a.txt', text: 'a2\n' },
+  { write: 'sel/untracked.txt', text: 'u\n' },
+  g('sel', '묶은 옵션으로 추적 파일의 수정만 커밋한다', 'commit', '-qam', 'change'),
+  g('sel', '묶은 옵션 커밋에 든 파일', 'log', '-1', '--format=', '--name-only', '-z'),
+  { write: 'sel/b.txt', text: 'b2\n' },
+  { rm: 'sel/d.txt' },
+  g('sel', '커밋과 작업 트리 사이의 바뀐 이름', 'diff', '--name-only', '--no-renames', '-z', 'HEAD'),
+  g('sel', '커밋과 작업 트리 사이의 지운 이름', 'diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', 'HEAD'),
+  g('sel', '추적하지 않는 파일(긴 옵션)', 'ls-files', '--others', '--exclude-standard', '-z'),
+  g('sel', '추적하거나 무시하지 않는 파일(긴 옵션)', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'),
+  g('sel', '작업 파일을 색인 내용으로 되돌린다', 'checkout', '-q', '--', '.'),
+  g('sel', '되돌린 뒤 상태', 'status', '--porcelain'),
 ]
 
 // 기록과 대조가 함께 쓰는 정규화. 테스트도 이 함수를 쓴다

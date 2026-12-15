@@ -8,9 +8,8 @@
 //
 // 종료 코드: 0 낸다, 1 인자 오류나 호스트를 못 찾음이나 gh 실패
 
-import { spawnSync } from 'node:child_process'
-
-import { detectHost, HostError, write } from './gh-host.ts'
+import { detectHost, HostError } from './gh-host.ts'
+import { spawnSync, write } from './io.ts'
 import { renderComments, type Comment } from './render-comments.ts'
 import { isMainModule } from './is-main.ts'
 
