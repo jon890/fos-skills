@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.122.1 (2026-12-15)
+
+- 세션을 다시 열어 Run 의 코디네이터 터미널이 옛 값으로 남아도, 그 저장소 루프가 그 Run 으로 살아 있으면 요청 완료 알림과 `request send` 가 그 Run 에 닿는다. 전에는 `REQUEST-NOTIFY-SKIP` 과 `REQUEST-NO-MAIN` 으로 막혔다
+- 그래도 답을 보낼 곳이 없으면 `REQUEST-NOTIFY-SKIP` 줄 끝에 보낸 쪽 세션에서 칠 송신 쪽 조회(`orch request get --to --repo --run --id`)를 붙인다
+
 ## 0.122.0 (2026-12-15)
 
 - 남은 GitHub 한도(GraphQL, REST)가 50% 미만이면 머지 전 검사와 머지 큐의 CI 대기, 리뷰 대기 간격과 상주 루프의 느린 틱(정리, 보드 동기화) 주기를 2배로, 20% 미만이면 4배로 늘린다. 한도가 넉넉하거나 읽지 못하면 지금 간격 그대로다
