@@ -92,7 +92,7 @@ describe('적기', () => {
     const paths = new Map([
       [repo, 'docs/배포 절차.md'],
       [claudeBundle, 'skills/release/SKILL.md'],
-      [join(sandbox, 'codex/plugins/cache'), 'market/plugin/2/skills/release/references/배포.md'],
+      [join(sandbox, 'codex/plugins/cache'), 'market/plugin/2/export-only-skills/release/references/배포.md'],
     ])
     const seen: string[] = []
     const runner: InProcessOptions['runner'] = (argv, opts, refuse) => {
@@ -103,6 +103,7 @@ describe('적기', () => {
       assert.ok(argv.includes('-F'))
       assert.equal(argv[argv.indexOf('-e') + 1], fact)
       assert.equal(argv.includes('--no-index'), dir !== repo)
+      assert.equal(argv.includes(':(glob)**/export-only-skills/**/*.md'), dir !== repo)
       assert.ok(opts.timeoutMs > 0 && opts.timeoutMs <= 1000)
       seen.push(dir)
       return { ...noMatch, code: 0, stdout: `${match}\0` }
