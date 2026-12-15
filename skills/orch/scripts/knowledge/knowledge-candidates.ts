@@ -14,6 +14,7 @@
 //
 //     add    같은 후보(층, 주제, 종류, 원본 문서나 고칠 쪽이 같은 것)가 보류나 후보면 사실 줄을 더하고, 뺌이면 적지 않고,
 //            없거나 보냄, 넘김뿐이면 새 파일을 만든다. 출처가 비면 보류로 둔다. --repo-doc 은 이 저장소 문서가 원본인 사실이다.
+//            같은 사실 전체가 저장소나 설치 스킬 문서에 있으면 경로만 경고한다. 검색 방법은 document-matches.ts 가 소유한다.
 //            --fix 는 맥락 문서 저장소의 틀린 쪽(<층>/<층 안의 파일>)을 고칠 사실이다. 종류가 기존 쪽 고침이 된다. 둘은 함께 주지 않는다
 //     list   한 줄에 후보 하나를 `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 로 id 순서대로 낸다. --open 이면 보류, 후보, 보냄만 낸다
 //     set    상태를 바꾼다. 보류와 후보와 보냄은 뺌으로, 보냄과 저장소 문서 후보는 넘김으로 바꿀 수 있다. --note 는 이유나 PR 주소다
@@ -30,6 +31,7 @@
 // 출력:
 //     KNOWLEDGE-ADDED <id> <상태>              새 파일을 만들었다
 //     KNOWLEDGE-MERGED <id> <상태>             같은 후보에 사실 줄을 더했다
+//     KNOWLEDGE-DOCUMENT-MATCH <문서 경로>  이미 문서에 같은 사실이 있다. stderr 에 알리고 저장은 했다고 보고한다
 //     KNOWLEDGE-DROPPED <id> <이유>            이미 뺀 후보와 같다. 적지 않았다
 //     KNOWLEDGE-SECRET <칸> <꼴>               비밀값이나 이메일 꼴이 있다. 적지 않았다. 값은 내지 않는다
 //     KNOWLEDGE-LAYER <값> <허용 목록>          설정 knowledge.layers 밖의 층이다. 적지 않았다
@@ -59,6 +61,8 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { matchingDocuments } from './document-matches.ts'
+import { KNOWLEDGE_CRITERIA } from '../core/knowledge-harvest.ts'
 import { findSecret } from '../core/knowledge-secrets.ts'
 import { textProblem } from '../core/knowledge.ts'
 import { expandArgs } from '../lib/args.ts'
@@ -75,7 +79,7 @@ const USAGE = [
   '        orch knowledge send --card knowledge-<날짜> (--version V | --chat) [--direct] [--repo DIR]',
   '        orch knowledge moved --file <from-workers/knowledge 아래 파일> (--id 후보 id[,...] | --none 이유) [--repo DIR]',
   '        orch knowledge harvest [--repo DIR]',
-  '--fact 에는 특정 조직, 팀, 환경에서만 맞는 절차나 사실 하나를 적고, --source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.',
+  `--fact 에는 ${KNOWLEDGE_CRITERIA}을 하나 적고, --source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.`,
   '출처가 비면 보류로 남고 넘기지 않는다. 비밀값과 이메일 주소는 적지 않는다. 사람 이름 대신 역할을 쓴다.',
   '이 저장소 문서가 원본인 사실은 --repo-doc 에 그 문서 경로를 준다. 맥락 문서의 틀린 쪽은 --fix 에 그 쪽 경로를 주고 --fact 에 맞는 사실을 적는다.',
   '후보는 주 checkout 의 orch 루트에 쌓인다.',
@@ -215,6 +219,7 @@ function add(repo: string, values: Values): number {
     return 1
   }
   out(`KNOWLEDGE-${result.action === 'added' ? 'ADDED' : 'MERGED'} ${result.id} ${result.status}`)
+  for (const file of matchingDocuments(repo, fact)) process.stderr.write(`KNOWLEDGE-DOCUMENT-MATCH ${JSON.stringify(file)}\n`)
   if (result.status === '보류') warn('출처가 없어 보류로 남겼다. 출처를 찾으면 같은 층과 주제로 --source 를 주어 다시 적는다')
   return 0
 }

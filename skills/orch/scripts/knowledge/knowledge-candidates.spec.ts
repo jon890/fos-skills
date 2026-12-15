@@ -16,6 +16,7 @@ import { inProcess } from '../../tests/helpers/in-process.ts'
 import { linkedWorktree, repoRunner, repoTop } from '../../tests/helpers/repo-git.ts'
 import { withGitTop } from '../../../../modules/work-board/path.ts'
 import { main } from './knowledge-candidates.ts'
+import type { InProcessOptions } from '../../tests/helpers/in-process.ts'
 
 let sandbox: string
 let repo: string
@@ -29,7 +30,10 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(sandbox, { recursive: true, force: true }))
 
-async function run(args: string[], at = repo) {
+const noMatch = { code: 1, stdout: '', stderr: '', timedOut: false }
+const knowledgeRunner: InProcessOptions['runner'] = (argv, opts, refuse) => (argv[0] === 'git' && argv[3] === 'grep' ? noMatch : repoRunner(argv, opts, refuse))
+
+async function run(args: string[], at = repo, runner = knowledgeRunner) {
   // 보드 기본 위치도 같은 저장소로 답해 사용자의 홈 보드를 건드리지 않게 한다
   const done = await inProcess(
     () =>
@@ -37,7 +41,7 @@ async function run(args: string[], at = repo) {
         (cwd) => repoTop(cwd) ?? '',
         () => main([...args, '--repo', at]),
       ),
-    { cwd: sandbox, env: { ORCH_DIR: undefined }, runner: repoRunner },
+    { cwd: sandbox, env: { ORCH_DIR: undefined, CLAUDE_CONFIG_DIR: join(sandbox, 'claude'), CODEX_HOME: join(sandbox, 'codex') }, runner },
   )
   return { code: done.code, stdout: done.stdout, stderr: done.stderr }
 }
@@ -77,6 +81,48 @@ describe('적기', () => {
     assert.match(text, /^층: team$/m)
     assert.match(text, /^상태: 후보$/m)
     assert.match(text, /^- \d{4}-\d{2}-\d{2} 운영 담당에게 요청해야 바뀐다 \| 출처: 변경 요청 메일 2026-12-01 \| 적은 곳: 코디네이터$/m)
+  })
+
+  test('저장소와 설치 스킬 문서에 같은 사실이 있으면 경로를 경고하고 후보를 저장한다', async () => {
+    const fact = '배포는 담당자가 직접 확인한다'
+    const plugins = join(sandbox, 'claude/plugins')
+    const claudeBundle = join(plugins, 'cache/market/plugin/1')
+    mkdirSync(plugins, { recursive: true })
+    writeFileSync(join(plugins, 'installed_plugins.json'), JSON.stringify({ plugins: { 'plugin@market': [{ installPath: claudeBundle }] } }))
+    const paths = new Map([
+      [repo, 'docs/배포 절차.md'],
+      [claudeBundle, 'skills/release/SKILL.md'],
+      [join(sandbox, 'codex/plugins/cache'), 'market/plugin/2/skills/release/references/배포.md'],
+    ])
+    const seen: string[] = []
+    const runner: InProcessOptions['runner'] = (argv, opts, refuse) => {
+      if (argv[0] !== 'git' || argv[3] !== 'grep') return repoRunner(argv, opts, refuse)
+      const dir = argv[2]
+      const match = paths.get(dir)
+      assert.ok(match, dir)
+      assert.ok(argv.includes('-F'))
+      assert.equal(argv[argv.indexOf('-e') + 1], fact)
+      assert.equal(argv.includes('--no-index'), dir !== repo)
+      assert.ok(opts.timeoutMs > 0 && opts.timeoutMs <= 1000)
+      seen.push(dir)
+      return { ...noMatch, code: 0, stdout: `${match}\0` }
+    }
+    const r = await run(['add', '--layer', 'team', '--topic', '배포 확인', '--fact', fact, '--source', '변경 요청 메일'], repo, runner)
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(seen, [...paths.keys()])
+    assert.deepEqual(
+      r.stderr.trimEnd().split('\n'),
+      [...paths].map(([dir, file]) => `KNOWLEDGE-DOCUMENT-MATCH ${JSON.stringify(join(dir, file))}`),
+    )
+    assert.match(read(`${idOf(r.stdout)}.md`), /배포는 담당자가 직접 확인한다/)
+  })
+
+  test('문서 검색에 실패하거나 시간이 지나면 후보를 그대로 저장한다', async () => {
+    const runner: InProcessOptions['runner'] = (argv, opts, refuse) => (argv[0] === 'git' && argv[3] === 'grep' ? { ...noMatch, code: 124, timedOut: true } : repoRunner(argv, opts, refuse))
+    const r = await run(['add', '--layer', 'team', '--topic', '배포 확인', '--fact', '확인 절차', '--source', '변경 요청 메일'], repo, runner)
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.stderr, '')
+    assert.equal(files()[0], `${idOf(r.stdout)}.md`)
   })
 
   test('출처가 비면 보류로 저장한다', async () => {

@@ -26,7 +26,7 @@ import { workerRows } from '../scripts/lib/worker/workers.ts'
 import { completionMessages } from '../scripts/loop/completion-watch.ts'
 import { eventLines, unreflectedEvents } from '../scripts/lib/board/board-events.ts'
 import { overdueTechnicalQuestions } from '../scripts/loop/steps/unanswered.ts'
-import { SOURCE_EXAMPLE, UNMOVED_PREFIX } from '../scripts/core/knowledge-harvest.ts'
+import { KNOWLEDGE_CRITERIA, SOURCE_EXAMPLE, UNMOVED_PREFIX } from '../scripts/core/knowledge-harvest.ts'
 import { readCompactMark, unmovedKnowledgeFilesOf } from '../scripts/lib/records/knowledge-harvest.ts'
 
 const LIST_LIMIT = 6
@@ -51,7 +51,7 @@ function knowledgeLines(repo: string, hint: CompactHint): string[] {
   } catch (error) {
     files = [`- ${UNMOVED_PREFIX}확인 실패: ${oneLine(error instanceof Error ? error.message : String(error))}`]
   }
-  return [KNOWLEDGE_HEADING, '- 압축 전 대화에서 적지 않은 지식을 점검한다. 적을 것은 orch knowledge add 로 적는다', `- 압축 전 대화 기록: ${transcript}`, `- 출처 꼴 예: ${SOURCE_EXAMPLE}`, ...files]
+  return [KNOWLEDGE_HEADING, `- 압축 전 대화에서 ${KNOWLEDGE_CRITERIA}을 놓쳤으면 orch knowledge add 로 적는다`, `- 압축 전 대화 기록: ${transcript}`, `- 출처 꼴 예: ${SOURCE_EXAMPLE}`, ...files]
 }
 
 function coordinatorRun(handle: string): string | null {
