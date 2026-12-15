@@ -4266,6 +4266,719 @@
     "code": 0,
     "stdout": "diff --git a/sub/b.md b/sub/b.md\nindex f3a1935..47c8894 100644\n--- a/sub/b.md\n+++ b/sub/b.md\n@@ -1 +1 @@\n-## 옛 절\n+## 새 절\n"
    }
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "diff",
+    "-U0",
+    "--no-color",
+    "--no-ext-diff",
+    "HEAD",
+    "--",
+    "sub/b.md"
+   ],
+   "note": "색 없는 꼴로 본 작업 트리의 diff",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/sub/b.md b/sub/b.md\nindex f3a1935..47c8894 100644\n--- a/sub/b.md\n+++ b/sub/b.md\n@@ -1 +1 @@\n-## 옛 절\n+## 새 절\n"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "p-origin.git"
+   ],
+   "note": "계획 검사용 원격",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "clone",
+    "-q",
+    "<root>/p-origin.git",
+    "p"
+   ],
+   "note": "빈 원격을 복제한다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "main"
+   ],
+   "note": "커밋 없는 저장소에서 브랜치 이름을 정한다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "p/tasks/plan1-a/index.json",
+   "text": "{}\n"
+  },
+  {
+   "write": "p/tasks/plan1-a/phase-01.md",
+   "text": "# 1\n"
+  },
+  {
+   "write": "p/docs/adr/001-a.md",
+   "text": "# a\n"
+  },
+  {
+   "write": "p/src/app.test.ts",
+   "text": "repo api\n"
+  },
+  {
+   "write": "p/src/lib/save.ts",
+   "text": "save(x)\nsaved\n"
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "add",
+    "tasks"
+   ],
+   "note": "폴더째 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "add",
+    "."
+   ],
+   "note": "저장소 전체를 . 으로 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "commit",
+    "-qm",
+    "plan1"
+   ],
+   "note": "붙여 쓴 짧은 옵션으로 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "push",
+    "-q",
+    "-u",
+    "origin",
+    "main"
+   ],
+   "note": "main 을 따라가게 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "ls-remote",
+    "--symref",
+    "origin",
+    "HEAD"
+   ],
+   "note": "원격 HEAD 가 가리키는 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": "ref: refs/heads/main\tHEAD\n<c23>\tHEAD\n"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "fetch",
+    "--all",
+    "--quiet"
+   ],
+   "note": "원격마다 받는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "symbolic-ref",
+    "--short",
+    "refs/remotes/origin/HEAD"
+   ],
+   "note": "받으면서 따라 만든 원격 HEAD",
+   "expect": {
+    "code": 0,
+    "stdout": "origin/main\n"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "checkout",
+    "-qb",
+    "feat"
+   ],
+   "note": "붙여 쓴 짧은 옵션으로 브랜치를 만든다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "mv",
+    "docs/adr/001-a.md",
+    "docs/adr/001-b.md"
+   ],
+   "note": "추적하는 파일을 옮긴다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "diff",
+    "--cached",
+    "--name-status",
+    "-z",
+    "--find-renames"
+   ],
+   "note": "색인의 이름과 종류(이름 바꿈 포함)",
+   "expect": {
+    "code": 0,
+    "stdout": "R100\u0000docs/adr/001-a.md\u0000docs/adr/001-b.md\u0000"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "status",
+    "--porcelain",
+    "-z"
+   ],
+   "note": "색인의 이름 바꿈이 보이는 상태",
+   "expect": {
+    "code": 0,
+    "stdout": "R  docs/adr/001-b.md\u0000docs/adr/001-a.md\u0000"
+   }
+  },
+  {
+   "write": "p/new/deep/x.md",
+   "text": "x\n"
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "status",
+    "--porcelain",
+    "-z",
+    "--untracked-files=all"
+   ],
+   "note": "추적하지 않는 파일을 하나씩 본 상태",
+   "expect": {
+    "code": 0,
+    "stdout": "R  docs/adr/001-b.md\u0000docs/adr/001-a.md\u0000?? new/deep/x.md\u0000"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "status",
+    "--porcelain",
+    "-z"
+   ],
+   "note": "추적하지 않는 파일을 폴더째 본 상태",
+   "expect": {
+    "code": 0,
+    "stdout": "R  docs/adr/001-b.md\u0000docs/adr/001-a.md\u0000?? new/\u0000"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "ls-files",
+    "-z",
+    "--cached",
+    "--others",
+    "--exclude-standard"
+   ],
+   "note": "색인과 새 파일을 함께 본 목록",
+   "expect": {
+    "code": 0,
+    "stdout": "new/deep/x.md\u0000docs/adr/001-b.md\u0000src/app.test.ts\u0000src/lib/save.ts\u0000tasks/plan1-a/index.json\u0000tasks/plan1-a/phase-01.md\u0000"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "reset",
+    "--quiet",
+    "--",
+    "docs/adr/001-b.md"
+   ],
+   "note": "경로 하나의 스테이징을 취소한다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "diff",
+    "--cached",
+    "--name-status",
+    "-z",
+    "--find-renames"
+   ],
+   "note": "취소한 뒤 색인",
+   "expect": {
+    "code": 0,
+    "stdout": "D\u0000docs/adr/001-a.md\u0000"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "다시 모두 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "show",
+    ":src/lib/save.ts"
+   ],
+   "note": "색인의 파일 내용",
+   "expect": {
+    "code": 0,
+    "stdout": "save(x)\nsaved\n"
+   }
+  },
+  {
+   "cwd": "p/src",
+   "git": [
+    "cat-file",
+    "-e",
+    "HEAD:./app.test.ts"
+   ],
+   "note": "./ 로 쓴 커밋 안 경로",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p/src",
+   "git": [
+    "show",
+    "HEAD:./lib/save.ts"
+   ],
+   "note": "./ 로 쓴 커밋 안 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "save(x)\nsaved\n"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "grep",
+    "-l",
+    "-F",
+    "-e",
+    "repo",
+    "--",
+    "*.test.*",
+    "tests/*"
+   ],
+   "note": "파일 이름 glob 으로 문자열이 든 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "src/app.test.ts\n"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "grep",
+    "-l",
+    "-F",
+    "-e",
+    "nope",
+    "-e",
+    "api"
+   ],
+   "note": "문자열 둘 가운데 하나가 든 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "src/app.test.ts\n"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "grep",
+    "-l",
+    "-w",
+    "-F",
+    "-e",
+    "save"
+   ],
+   "note": "낱말로 든 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "src/lib/save.ts\n"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "grep",
+    "-l",
+    "-F",
+    "-e",
+    "absent"
+   ],
+   "note": "어디에도 없는 문자열",
+   "stderr": true,
+   "expect": {
+    "code": 1,
+    "stdout": "",
+    "stderr": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "move"
+   ],
+   "note": "옮긴 것을 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "p/src/lib/save.ts",
+   "text": "save(y)\n"
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "commit",
+    "-qam",
+    "edit"
+   ],
+   "note": "추적하는 파일의 변경을 함께 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "rm",
+    "--quiet",
+    "src/app.test.ts"
+   ],
+   "note": "추적하는 파일을 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "rm",
+    "-r",
+    "-q",
+    "tasks/plan1-a"
+   ],
+   "note": "폴더째 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "rm",
+    "-q",
+    "new"
+   ],
+   "note": "-r 없이 폴더를 지운다",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: not removing 'new' recursively without -r\n"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "drop"
+   ],
+   "note": "지운 것을 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "push",
+    "-q",
+    "origin",
+    "feat"
+   ],
+   "note": "브랜치를 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "-c",
+    "core.quotepath=false",
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "--diff-filter=A",
+    "-z",
+    "refs/remotes/origin/main...HEAD"
+   ],
+   "note": "세 점 범위의 더한 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "docs/adr/001-b.md\u0000new/deep/x.md\u0000"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "diff",
+    "--name-status",
+    "-z",
+    "--no-renames",
+    "main...HEAD"
+   ],
+   "note": "세 점 범위의 이름과 종류",
+   "expect": {
+    "code": 0,
+    "stdout": "D\u0000docs/adr/001-a.md\u0000A\u0000docs/adr/001-b.md\u0000A\u0000new/deep/x.md\u0000D\u0000src/app.test.ts\u0000M\u0000src/lib/save.ts\u0000D\u0000tasks/plan1-a/index.json\u0000D\u0000tasks/plan1-a/phase-01.md\u0000"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "diff",
+    "--name-status",
+    "-z",
+    "-M",
+    "main...HEAD"
+   ],
+   "note": "세 점 범위의 이름 바꿈",
+   "expect": {
+    "code": 0,
+    "stdout": "R100\u0000docs/adr/001-a.md\u0000docs/adr/001-b.md\u0000A\u0000new/deep/x.md\u0000D\u0000src/app.test.ts\u0000M\u0000src/lib/save.ts\u0000D\u0000tasks/plan1-a/index.json\u0000D\u0000tasks/plan1-a/phase-01.md\u0000"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "ls-tree",
+    "-d",
+    "--name-only",
+    "main",
+    "tasks/"
+   ],
+   "note": "기준 브랜치의 tasks 바로 아래 폴더",
+   "expect": {
+    "code": 0,
+    "stdout": "tasks/plan1-a\n"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "--literal-pathspecs",
+    "ls-tree",
+    "-z",
+    "-d",
+    "--full-tree",
+    "--name-only",
+    "main",
+    "--",
+    "tasks/plan1-a",
+    "tasks/none"
+   ],
+   "note": "최상위 기준으로 본 폴더 자신",
+   "expect": {
+    "code": 0,
+    "stdout": "tasks/plan1-a\u0000"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "ls-tree",
+    "-r",
+    "-z",
+    "main"
+   ],
+   "note": "커밋의 파일과 내용 id",
+   "expect": {
+    "code": 0,
+    "stdout": "100644 blob <c24>\tdocs/adr/001-a.md\u0000100644 blob <c25>\tsrc/app.test.ts\u0000100644 blob <c26>\tsrc/lib/save.ts\u0000100644 blob <c27>\ttasks/plan1-a/index.json\u0000100644 blob <c28>\ttasks/plan1-a/phase-01.md\u0000"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "-c",
+    "core.quotepath=off",
+    "log",
+    "--all",
+    "--full-history",
+    "--no-renames",
+    "--name-status",
+    "--format=%x01%S",
+    "--",
+    "tasks"
+   ],
+   "note": "모든 참조의 tasks 이력과 닿은 참조",
+   "expect": {
+    "code": 0,
+    "stdout": "\u0001refs/heads/feat\n\nD\ttasks/plan1-a/index.json\nD\ttasks/plan1-a/phase-01.md\n\u0001refs/heads/main\n\nA\ttasks/plan1-a/index.json\nA\ttasks/plan1-a/phase-01.md\n"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "log",
+    "--all",
+    "--diff-filter=D",
+    "--format=commit %s",
+    "--name-only",
+    "--",
+    "tasks/*/index.json"
+   ],
+   "note": "경로 glob 으로 지운 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": "commit drop\n\ntasks/plan1-a/index.json\n"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "fetch",
+    "-q",
+    "origin",
+    "main"
+   ],
+   "note": "받은 끝을 담은 원격 추적 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "branch",
+    "--remotes",
+    "--contains",
+    "FETCH_HEAD"
+   ],
+   "note": "FETCH_HEAD 를 담은 원격 추적 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": "  origin/HEAD -> origin/main\n  origin/feat\n  origin/main\n"
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "dated"
+   ],
+   "note": "시각을 정한 커밋",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-02T12:00:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "p",
+   "git": [
+    "log",
+    "-1",
+    "--format=%cs"
+   ],
+   "note": "커밋 날짜",
+   "expect": {
+    "code": 0,
+    "stdout": "2026-01-02\n"
+   }
   }
  ]
 }
