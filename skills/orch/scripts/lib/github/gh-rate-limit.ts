@@ -7,6 +7,11 @@
 // 둘 다 없으면 UNKNOWN_RESET_MS 뒤로 적는다. 어느 경우든 MAX_MARK_MS 를 넘겨 적지 않는다. GraphQL 과 REST 한도는 한 시간 단위다.
 // `ORCH_GH_CACHE=0` 이면 캐시와 함께 이 표시도 쓰지 않는다. 테스트가 가짜 한도 오류로 실제 저장소에 표시를 남기지 않게 하려는 것이다.
 // 판정은 순수 함수이고 파일 읽기와 쓰기만 readMarks, recordMark 가 한다. 쓰는 곳은 lib/github/gh-budget.ts 의 budgetGh 다.
+//
+// 남은 한도로 늦추기(state/gh/budget.json): 한도가 바닥나기 전에 자동 대기의 조회 간격을 늘린다. budgetSlowdown 이 남은 비율로
+// 배수를 정한다(SLOWDOWN 표, 50% 미만 2배, 20% 미만 4배). 초기화 시각이 지났거나 값을 읽지 못하면 1 이다.
+// 남은 한도는 `gh api rate_limit` 응답의 자원별 remaining, limit, reset 이고, 인증 주체와 호스트마다 BUDGET_SHARE_MS 동안
+// 같은 저장소의 orch 프로세스가 나눠 쓴다(readBudget, recordBudget). 읽는 곳은 lib/github/gh.ts 의 ghBudgetSlowdown 이다.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
@@ -129,5 +134,75 @@ export function recordMark(root: string, mark: RateLimitMark, now: number): void
     renameSync(temporary, join(root, FILE))
   } catch {
     /* 표시를 못 적어도 호출 결과는 그대로 돌려준다. */
+  }
+}
+
+// 남은 한도 비율의 기준값과 배수. 위에서부터 처음 맞는 줄을 쓴다
+export const SLOWDOWN: readonly { below: number; factor: number }[] = [
+  { below: 0.2, factor: 4 },
+  { below: 0.5, factor: 2 },
+]
+export const BUDGET_SHARE_MS = 60_000
+// 늦추기를 판정할 자원. 자동 대기가 주로 쓰는 GraphQL 과 REST 다
+export const BUDGET_RESOURCES = ['graphql', 'core'] as const
+
+export type BudgetResources = Record<string, { remaining?: number; limit?: number; reset?: number }>
+export type Slowdown = { factor: number; resource?: string; percent?: number }
+
+// 남은 비율로 정한 대기 간격 배수. resetAt 은 초기화 시각(ms)이다. 지났거나 값을 읽지 못하면 지금 간격(1)이다
+export function budgetSlowdown(remaining: number, limit: number, resetAt: number, now: number): number {
+  if (![remaining, limit, resetAt].every(Number.isFinite) || limit <= 0 || remaining < 0 || resetAt <= now) return 1
+  return SLOWDOWN.find((step) => remaining / limit < step.below)?.factor ?? 1
+}
+
+// 자원들 가운데 가장 크게 늦추는 쪽. 같은 배수면 앞 자원(GraphQL)을 알린다
+export function resourcesSlowdown(resources: BudgetResources | null, now: number): Slowdown {
+  let found: Slowdown = { factor: 1 }
+  for (const name of BUDGET_RESOURCES) {
+    const entry = resources?.[name]
+    const factor = budgetSlowdown(Number(entry?.remaining), Number(entry?.limit), Number(entry?.reset) * 1000, now)
+    if (factor > found.factor) found = { factor, resource: name, percent: Math.floor((Number(entry?.remaining) / Number(entry?.limit)) * 100) }
+  }
+  return found
+}
+
+// 늦출 때 알리는 한 줄. 배수가 1 로 돌아오면 되돌린다고 알린다
+export function slowdownLine(slowdown: Slowdown, what: string): string {
+  if (slowdown.factor <= 1) return `GH-SLOWDOWN GitHub 남은 한도가 늘어 ${what} 간격을 되돌린다`
+  return `GH-SLOWDOWN GitHub 남은 한도가 ${slowdown.resource} ${slowdown.percent}% 라 ${what} 간격을 ${slowdown.factor}배로 늘린다`
+}
+
+type BudgetShare = { account: string; host: string; at: number; resources: BudgetResources }
+const BUDGET_FILE = 'budget.json'
+
+function readShares(root: string): BudgetShare[] {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(root, BUDGET_FILE), 'utf8'))
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (share): share is BudgetShare => isObject(share) && typeof share.account === 'string' && typeof share.host === 'string' && Number.isFinite(share.at) && isObject(share.resources),
+    )
+  } catch {
+    return []
+  }
+}
+
+// 같은 인증 주체와 호스트가 BUDGET_SHARE_MS 안에 읽은 남은 한도. 없으면 null 이다
+export function readBudget(root: string, account: string, host: string, now: number): BudgetResources | null {
+  const key = host.toLowerCase()
+  return readShares(root).find((share) => share.account === account && share.host === key && share.at <= now && now - share.at < BUDGET_SHARE_MS)?.resources ?? null
+}
+
+// 읽은 남은 한도를 적는다. 지난 기록과 같은 인증 주체, 호스트의 옛 기록은 뺀다. 못 적어도 판정은 그대로 쓴다
+export function recordBudget(root: string, account: string, host: string, resources: BudgetResources, now: number): void {
+  try {
+    mkdirSync(root, { recursive: true, mode: 0o700 })
+    const key = host.toLowerCase()
+    const shares = readShares(root).filter((share) => now - share.at < BUDGET_SHARE_MS && !(share.account === account && share.host === key))
+    const temporary = join(root, `${BUDGET_FILE}.${randomUUID()}.tmp`)
+    writeFileSync(temporary, JSON.stringify([...shares, { account, host: key, at: now, resources }]) + '\n', { mode: 0o600 })
+    renameSync(temporary, join(root, BUDGET_FILE))
+  } catch {
+    /* 공유 파일을 못 적으면 다음 호출이 다시 읽는다. */
   }
 }

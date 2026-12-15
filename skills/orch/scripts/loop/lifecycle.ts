@@ -46,6 +46,7 @@
 // 틱 자식: 부모는 틱 자식 하나가 끝나면 pipeline.tick_sec 을 기다린 뒤 다음 틱 자식을 띄운다. 겹치지 않는다.
 //     pipeline.slow_sec 이 있고 --once 가 아니면 틱 자식을 --fast 로 띄우고, 느린 틱 자식(--slow, orch-loop.ts 머리 주석의 「느린 단계」)을
 //     따로 띄운다. 느린 틱은 앞 느린 틱이 끝났고 그 시작에서 slow_sec 이 지난 뒤, 빠른 틱을 띄우기 직전에 띄우고 기다리지 않는다.
+//     남은 GitHub 한도가 낮으면 slow_sec 에 lib/github/gh-rate-limit.ts 의 budgetSlowdown 배수(2, 4)를 곱한 만큼 지난 뒤에 띄운다.
 //     느린 틱끼리는 겹치지 않는다. 끝나면 결과 줄의 errors 만 합쳐 loop.json 에 쓰고, 0 이 아니거나 결과 줄이 없으면 errors 의 slow-tick 에
 //     이유를 두고 바뀐 이유일 때만 WATCH-ERROR slow-tick 을 보낸다. 루프가 끝나거나 넘겨줄 때는 도는 느린 틱이 끝나기를 기다린다.
 //     느린 틱은 lib/coordinator/loop.ts 의 slowTickLimitMs(3 × slow_sec, 적어도 30분. ORCH_SLOW_TICK_LIMIT_SEC 로 바꾼다)를 넘기면 그룹째 끊는다. 걸린 정리 명령 때문에
@@ -120,6 +121,8 @@ import {
 import type { LoopState } from '../lib/coordinator/loop.ts'
 import { markStreakSent, watchStreak } from '../lib/coordinator/notice-digest.ts'
 import { orcaJson } from '../lib/orca.ts'
+import { ghBudgetSlowdown } from '../lib/github/gh.ts'
+import { slowdownLine } from '../lib/github/gh-rate-limit.ts'
 import { short } from '../lib/output.ts'
 import { makeParent, pathOf } from '../lib/paths.ts'
 import { refreshInChild } from '../lib/config-reference-stamp.ts'
@@ -1145,6 +1148,18 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   const split = !once && ctx.slowSec !== null
   let slow: Promise<void> | null = null
   let slowAt = Number.NEGATIVE_INFINITY
+  // 남은 GitHub 한도가 낮으면 slow_sec 에 배수를 곱해 느린 틱을 늦춘다(lib/github/gh.ts 의 ghBudgetSlowdown). 첫 느린 틱은 바로 띄운다.
+  // slow_sec 이 지난 뒤에만 한도를 읽고, 배수가 바뀔 때만 GH-SLOWDOWN 한 줄을 남긴다
+  let slowFactor = 1
+  const slowDue = (elapsedMs: number): boolean => {
+    const period = (ctx.slowSec as number) * 1000
+    if (elapsedMs < period) return false
+    if (!Number.isFinite(elapsedMs)) return true
+    const slowdown = ghBudgetSlowdown(ctx.repo)
+    if (slowdown.factor !== slowFactor) log(slowdownLine(slowdown, '느린 틱(정리, 보드 동기화)'))
+    slowFactor = slowdown.factor
+    return elapsedMs >= period * slowdown.factor
+  }
   const runSlow = (n: number): Promise<void> =>
     runTick([...passArgs(ctx), '--tick', '--tick-number', String(n), '--slow'], { cwd: ctx.repo, timeoutMs: slowTickLimitMs(ctx.slowSec as number), group: true })
       .then((done) => {
@@ -1195,7 +1210,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
           if (!isRegistered(ctx.repo, run)) delete restartNotices[run]
         }
       }
-      if (split && slow === null && Date.now() - slowAt >= (ctx.slowSec as number) * 1000) {
+      if (split && slow === null && slowDue(Date.now() - slowAt)) {
         slowAt = Date.now()
         log(`slow-tick ${n} ${iso()}`)
         slow = runSlow(n)

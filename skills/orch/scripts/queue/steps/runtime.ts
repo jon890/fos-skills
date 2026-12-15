@@ -6,6 +6,8 @@ import type { Rule } from '../../lib/output.ts'
 import { emit } from '../../lib/output.ts'
 import type { RunResult } from '../../lib/proc.ts'
 import { NO_LIMIT_MS, run, stopping } from '../../lib/proc.ts'
+import { ghBudgetSlowdown } from '../../lib/github/gh.ts'
+import { slowdownLine } from '../../lib/github/gh-rate-limit.ts'
 import type { StepContext } from './model.ts'
 import { Stop } from './model.ts'
 
@@ -16,6 +18,8 @@ const SHORT_RULES: Rule[] = [
   // 체크와 봇 리뷰를 기다리는 동안의 진행 줄(steps/checks.ts 의 WAIT_NOTE_SEC). 출력 없이 오래 멈춘 것처럼 보이지 않게 남긴다
   [/^\d\d:\d\d ((?:CHECK|REVIEW)-WAIT .*)/, (m) => m[1]],
   [/^\d\d:\d\d (BOT-REVIEW-REQUEST .*)/, (m) => m[1]],
+  // 남은 GitHub 한도가 낮아 대기 간격을 늘린 까닭(slowedPoll). 사람이 왜 느린지 알게 한다
+  [/^\d\d:\d\d (GH-SLOWDOWN .*)/, (m) => m[1]],
   // 봇 리뷰 요청을 건너뛴 까닭(steps/review.ts). worker 가 재리뷰를 기다릴지 정하는 데 쓴다
   [/^\d\d:\d\d (REVIEW-REQUEST-SKIP .*)/, (m) => m[1]],
   [/^\d\d:\d\d (REVIEW-CAP-EXCEEDED .*)/, (m) => m[1]],
@@ -49,6 +53,14 @@ export async function nap(stepContext: StepContext, seconds: number): Promise<vo
   } finally {
     clear?.()
   }
+}
+// 자동 대기의 조회 간격에 남은 GitHub 한도 배수(lib/github/gh.ts 의 ghBudgetSlowdown)를 곱한다. 한도가 넉넉하면 그대로다.
+// 배수가 바뀔 때만 GH-SLOWDOWN 한 줄을 낸다. 같은 줄을 대기마다 되풀이하지 않으려는 것이다
+export function slowedPoll(stepContext: StepContext, cwd: string, seconds: number): number {
+  const slowdown = ghBudgetSlowdown(cwd)
+  if (slowdown.factor !== (stepContext.slowdown ?? 1)) log(slowdownLine(slowdown, '조회'))
+  stepContext.slowdown = slowdown.factor
+  return seconds * slowdown.factor
 }
 export function stop(message: string): never {
   throw new Stop(message)

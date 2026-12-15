@@ -112,7 +112,7 @@ import type { GateReason, GateWait, StepContext } from './steps/model.ts'
 import { CheckPending, CheckStop, HeadChanged, Stop, StepState, Usage } from './steps/model.ts'
 import { DECLINED_BOT_OPTION, parseArgs, usageText } from './steps/options.ts'
 import { followedBaseMerge, gatePr } from './steps/pr.ts'
-import { log, nap, stop } from './steps/runtime.ts'
+import { log, nap, slowedPoll, stop } from './steps/runtime.ts'
 import { readQueueEnv } from './steps/setup.ts'
 
 const SCRIPT = fileURLToPath(import.meta.url)
@@ -216,7 +216,7 @@ async function waitReviewRuns(stepContext: StepContext, state: StepState, rememb
     if (waited >= limit) return { reasons, notes: [], pending: `리뷰 워크플로를 ${state.o.reviewTimeout}분 기다렸지만 끝나지 않았다` }
     const left = stepContext.waitLeft?.() ?? Infinity
     if (left === 0) return { reasons, notes: [], pending: waitLimit(state), resume: true }
-    const seconds = Math.min(queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec)), limit - waited, left)
+    const seconds = Math.min(slowedPoll(stepContext, state.repoDir, queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec))), limit - waited, left)
     await nap(stepContext, seconds)
     waited += seconds
     state.gateWait.review = waited

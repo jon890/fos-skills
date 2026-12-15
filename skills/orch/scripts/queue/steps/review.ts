@@ -10,7 +10,7 @@ import { requestBotReview } from '../../lib/review/review-request.ts'
 import { WAIT_NOTE_SEC } from './checks.ts'
 import type { GateReason, StepContext, StepState } from './model.ts'
 import { NotReady } from './model.ts'
-import { log, nap, refuseWhenStopping } from './runtime.ts'
+import { log, nap, refuseWhenStopping, slowedPoll } from './runtime.ts'
 
 export const DEFAULT_MAX_WAIT = 540
 export type ReviewWaitResult = { reasons: GateReason[]; notes: string[]; pending?: string; resume?: boolean }
@@ -138,7 +138,12 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
     }
     if (waited >= limit) return { ...readiness, pending: `${waitingFor}를 ${state.o.reviewTimeout}분 기다렸지만 끝나지 않았다` }
     if (left === 0) return gate ? { ...readiness, pending: waitLimit, resume: true } : readiness
-    const seconds = Math.min(queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec)), limit - waited, left, untilRequest > 0 ? untilRequest : Infinity)
+    const seconds = Math.min(
+      slowedPoll(stepContext, state.repoDir, queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec))),
+      limit - waited,
+      left,
+      untilRequest > 0 ? untilRequest : Infinity,
+    )
     await nap(stepContext, seconds)
     waited += seconds
     state.gateWait.review = waited

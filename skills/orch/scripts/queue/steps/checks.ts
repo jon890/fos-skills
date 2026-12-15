@@ -15,7 +15,7 @@ import type { StepState } from './model.ts'
 import { joinable, pendingJoins } from './join.ts'
 import { prFiles } from './overlap.ts'
 import { checkRows } from './pr.ts'
-import { chomp, log, nap, stop } from './runtime.ts'
+import { chomp, log, nap, slowedPoll, stop } from './runtime.ts'
 
 export function requiredChecks(state: StepState): string[] {
   const o = state.o
@@ -296,7 +296,7 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
     }
     const expectedLeft = pending !== 0 ? await expectedCiLeft(stepContext, state) : null
     const seconds = Math.min(
-      queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec), expectedLeft),
+      slowedPoll(stepContext, state.repoDir, queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec), expectedLeft)),
       Math.max(0, limit - waited),
       pending === 0 && missingLimit > 0 ? Math.max(0, missingLimit - idle) : Infinity,
       stepContext.waitLeft?.() ?? Infinity,
