@@ -98,11 +98,11 @@
 
 | 명령 | 출력 줄과 종료 코드 |
 | --- | --- |
-| `orch knowledge add --layer L --topic T --fact F [--source S] [--fix 쪽 경로 \| --repo-doc 경로]` | `KNOWLEDGE-ADDED <id> <상태>`, `KNOWLEDGE-MERGED <id> <상태>` 와 0. `KNOWLEDGE-DROPPED <id> <이유>`, `KNOWLEDGE-SECRET <칸> <꼴>`, `KNOWLEDGE-LAYER <값> <허용 목록>` 과 1. 빠진 칸, 금지 글자는 2 |
+| `orch knowledge add --layer L --topic T --fact F [--source S] [--fix 쪽 경로 \| --repo-doc 경로]` | `KNOWLEDGE-ADDED <id> <상태>`, `KNOWLEDGE-MERGED <id> <상태>` 와 0. 문서에 같은 사실이 있으면 표준 오류에 `KNOWLEDGE-DOCUMENT-MATCH "<문서 경로>"`. `KNOWLEDGE-DROPPED <id> <이유>`, `KNOWLEDGE-SECRET <칸> <꼴>`, `KNOWLEDGE-LAYER <값> <허용 목록>` 과 1. 빠진 칸, 금지 글자는 2 |
 | `orch knowledge list [--open]` | `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 와 0 |
 | `orch knowledge set --id ID --status 뺌\|넘김 --note 글` | `KNOWLEDGE-SET <id> <상태 칸>` 와 0. 표에 없는 전이는 1 |
 | `orch knowledge bundle [--rebuild]` | 아침 처리와 같은 묶음 단계를 혼자 돌린다. `--rebuild` 는 오늘 묶음을 지금의 후보로 다시 만든다 |
-| `orch knowledge send --card ID (--version V \| --chat) [--direct]` | `KNOWLEDGE-SENT R<번호> <후보 수>`, `KNOWLEDGE-ALREADY-SENT R<번호>`, `KNOWLEDGE-DIRECT <본문 파일>`, `KNOWLEDGE-NO-MAIN <저장소>`, `KNOWLEDGE-NO-CONFIG <설정 명령>` 과 0. `KNOWLEDGE-SEND-FAIL <이유>`, `APPROVAL-REJECT <이유>` 와 1 |
+| `orch knowledge send --card ID (--version V \| --chat) [--direct]` | `KNOWLEDGE-SENT R<번호> <후보 수>`, `KNOWLEDGE-ALREADY-SENT R<번호>`, `KNOWLEDGE-DIRECT <본문 파일>`, `KNOWLEDGE-SELF <본문 파일>`, `KNOWLEDGE-NO-MAIN <저장소>`, `KNOWLEDGE-NO-CONFIG <설정 명령>` 과 0. `KNOWLEDGE-SEND-FAIL <이유>`, `APPROVAL-REJECT <이유>` 와 1 |
 
 worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 줄의 뜻과 코디네이터 절차는 `references/knowledge-candidates.md` 가 소유한다.
 
