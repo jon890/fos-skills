@@ -112,10 +112,10 @@ const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => 
   }
   const trust = argv.findIndex((arg) => arg.endsWith('/lib/accounts/codex-hook-trust.ts'))
   if (trust >= 0) return hookTrustChild(argv.slice(trust + 1), opts, callEnv)
+  // gh 는 이 기계에 있어도 없는 것으로 답한다. 포트를 거치는 GitHub 조회는 메모리 모델(GITHUB_MEMORY)이 답한다
+  if (argv[0] === 'gh') return spawnFailure(argv, Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }), '', '')
   const bin = which(argv[0], callEnv.PATH)
-  // PATH 에 없는 명령(gh, codex 같은 것)은 실제 실행처럼 찾지 못한다
-  if (!bin) return spawnFailure(argv, Object.assign(new Error(`spawn ${argv[0]} ENOENT`), { code: 'ENOENT' }), '', '')
-  if (!isNodeBin(bin)) return refuse(argv, opts)
+  if (!bin || !isNodeBin(bin)) return refuse(argv, opts)
   if (callEnv.FAKE_SLEEP && argv.includes('check') && opts.timeoutMs !== undefined && opts.timeoutMs < Number(callEnv.FAKE_SLEEP) * 1000) return { code: 124, stdout: '', stderr: '', timedOut: true }
   return evalNodeBin([bin, ...argv.slice(1)], { cwd: opts.cwd, env: callEnv, input: opts.input })
 }
