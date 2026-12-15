@@ -1,100 +1,118 @@
+// 핸들러의 orca 와 gh 가드(guard.ts 의 main)를 같은 프로세스에서 부른다. 진짜 실행 파일은 띄우지 않고 가짜 exec 가 받는다.
+// 진짜 실행 파일이 stdin, stdout, stderr 를 물려받는 것(spawnSync 의 stdio: 'inherit')은 운영체제의 동작으로 본다.
+// shim(확장자 없는 orca, gh)이 main 을 부르는 것은 shim 의 글로 본다.
+
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { check } from './guard.ts'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
-import type { FakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { gh } from '../github/gh.ts'
+import type { RunOptions, RunResult, Runner } from '../proc.ts'
+import { check, main } from './guard.ts'
+import type { Tool } from './guard.ts'
 
 const GUARD = import.meta.dirname
 const SHIM = { orca: join(GUARD, 'orca'), gh: join(GUARD, 'gh') }
 
 let tmp: string
-let fake: { orca: FakeBin; gh: FakeBin }
+const REAL = { orca: '/opt/real/orca', gh: '/opt/real/gh' }
+// 가짜 exec 가 받은 호출. 테스트 전체에 쌓이므로 argv 로 찾는다
+const execs: Array<{ tool: Tool; path: string; argv: string[] }> = []
 
 before(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'lib-guard-')))
-  fake = {
-    orca: fakeBin(tmp, 'orca', [{ stdout: 'orca-out\n', code: 0 }]),
-    gh: fakeBin(tmp, 'gh', [{ args: ['view'], stdout: 'gh-out\n', code: 3 }, { code: 0 }]),
-  }
 })
 
 after(() => {
   rmSync(tmp, { recursive: true, force: true })
 })
 
-// shim 을 이 테스트의 node 로 띄운다. shim 의 #! 줄이 PATH 의 node 를 고르므로, PATH 맨 앞에 이 node 의 폴더를 둔다.
-function shim(tool: 'orca' | 'gh', argv: string[], env: Record<string, string | undefined> = {}, input = '') {
-  const merged: NodeJS.ProcessEnv = {
-    ...process.env,
-    PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
-    ORCH_REAL_ORCA: fake.orca.path,
-    ORCH_REAL_GH: fake.gh.path,
-    ORCH_REPO: tmp,
-    ORCH_DIR: join(tmp, '.orch'),
-  }
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) delete merged[key]
-    else merged[key] = value
-  }
-  const done = spawnSync(SHIM[tool], argv, { env: merged, input, encoding: 'utf8' })
-  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+// 저장소 위치를 묻는 git 에는 저장소 밖이라고 답한다
+const OUTSIDE: RunResult = { code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n', timedOut: false }
+const outsideGit = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => (argv[0] === 'git' ? OUTSIDE : refuse(argv, opts))
+
+// 진짜 실행 파일 자리의 가짜. gh view 는 3, 나머지는 0 으로 끝난다
+function fakeExec(tool: Tool, path: string, argv: string[]): number {
+  execs.push({ tool, path, argv })
+  return tool === 'gh' && argv.includes('view') ? 3 : 0
 }
 
-// 진짜 실행 파일이 이 argv 로 불렸는지. 가짜 bin 의 호출 기록은 테스트 전체에 쌓이므로 argv 로 찾는다.
-function called(bin: FakeBin, argv: string[]): boolean {
-  return bin.calls().some((call) => JSON.stringify(call.argv) === JSON.stringify(argv))
+// shim 이 하듯 main 을 부른다. 환경은 shim 이 받는 핸들러 환경이다
+async function shim(tool: Tool, argv: string[], env: Record<string, string | undefined> = {}) {
+  const r = await inProcess(() => main(tool, argv, { exec: fakeExec }), {
+    runner: outsideGit,
+    env: { ORCH_REAL_ORCA: REAL.orca, ORCH_REAL_GH: REAL.gh, ORCH_REPO: tmp, ORCH_DIR: join(tmp, '.orch'), ORCH_GH_BUDGET_PARENT: undefined, ...env },
+  })
+  assert.deepEqual(r.spawned, [])
+  return r
 }
+
+function called(tool: Tool, argv: string[]): boolean {
+  return execs.some((call) => call.tool === tool && call.path === REAL[tool] && JSON.stringify(call.argv) === JSON.stringify(argv))
+}
+
+describe('shim', () => {
+  for (const tool of ['orca', 'gh'] as const) {
+    test(`${tool} shim 은 같은 폴더의 guard.ts 를 읽어 ${tool} 와 받은 인자로 main 을 부르고 그 값을 종료 코드로 둔다`, () => {
+      const source = readFileSync(SHIM[tool], 'utf8')
+      assert.match(source, /join\(dirname\(realpathSync\(process\.argv\[1\]\)\), 'guard\.ts'\)/)
+      assert.ok(source.includes(`process.exitCode = guard.main('${tool}', process.argv.slice(2))`), source)
+      assert.match(source, /process\.exitCode = 126/)
+    })
+  }
+})
 
 describe('통과하는 호출은 진짜 실행 파일로 간다', () => {
-  const allowed: Array<['orca' | 'gh', string[]]> = [
+  const allowed: Array<[Tool, string[]]> = [
     ['gh', ['pr', 'view', '1']],
     ['gh', ['api', 'repos/o/r/pulls/1/merge']],
     ['gh', ['api', 'graphql', '-f', 'query={viewer{login}}']],
     ['orca', ['terminal', 'list']],
   ]
   for (const [tool, argv] of allowed) {
-    test(`${tool} ${argv.join(' ')}`, () => {
-      const r = shim(tool, argv)
-      assert.equal(called(fake[tool], argv), true, `진짜 ${tool} 가 ${JSON.stringify(argv)} 로 불리지 않았다. stderr: ${r.stderr}`)
+    test(`${tool} ${argv.join(' ')}`, async () => {
+      const r = await shim(tool, argv)
+      assert.equal(called(tool, argv), true, `진짜 ${tool} 가 ${JSON.stringify(argv)} 로 불리지 않았다. stderr: ${r.stderr}`)
       assert.equal(r.code, tool === 'gh' && argv.includes('view') ? 3 : 0, `종료 코드가 진짜 실행 파일의 것이 아니다: ${r.stderr}`)
-      assert.equal(r.stdout, tool === 'gh' && argv.includes('view') ? 'gh-out\n' : tool === 'orca' ? 'orca-out\n' : '')
     })
   }
-
-  test('stdin 을 진짜 실행 파일에 넘긴다', () => {
-    // /bin/cat 을 다른 이름으로 링크하면 다중 호출 coreutils(ubuntu 의 uutils)가 이름이 다르다고 거부한다
-    const cat = join(tmp, 'cat-gh')
-    writeFileSync(cat, '#!/bin/sh\nexec cat\n', { mode: 0o755 })
-    const r = shim('gh', [], { ORCH_REAL_GH: cat }, '입력 한 줄\n')
-    assert.equal(r.code, 0, r.stderr)
-    assert.equal(r.stdout, '입력 한 줄\n')
-  })
 })
 
-test('코어와 가드가 gh 를 중복 기록하지 않고 가드의 쓰기도 캐시를 비운다', (t) => {
+test('코어와 가드가 gh 를 중복 기록하지 않고 가드의 쓰기도 캐시를 비운다', async () => {
   const root = join(tmp, 'budget')
-  fake.gh.setRules([{ stdout: '{}' }])
-  t.after(() => fake.gh.setRules([{ args: ['view'], stdout: 'gh-out\n', code: 3 }, { code: 0 }]))
-  const module = fileURLToPath(new URL('../github/gh.ts', import.meta.url))
-  const code = `import { gh } from ${JSON.stringify(module)}; process.stdout.write(gh(['pr','view','7'], {cwd:${JSON.stringify(tmp)}}).stdout)`
-  const env = { ...process.env, GH: SHIM.gh, ORCH_REAL_GH: fake.gh.path, ORCH_REPO: tmp, ORCH_DIR: root, ORCH_GH_CACHE: '1' }
-  const start = fake.gh.calls().length
-  const core = () => {
-    const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env, encoding: 'utf8' })
-    assert.equal(result.status, 0, result.stderr)
+  let realCalls = 0
+  // 코어 gh() 가 shim 을 띄우는 자리. shim 은 코어가 준 환경을 받고 그 부모는 코어 프로세스다
+  const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
+    if (argv[0] !== SHIM.gh) return outsideGit(argv, opts, refuse)
+    const saved = process.env.ORCH_GH_BUDGET_PARENT
+    process.env.ORCH_GH_BUDGET_PARENT = opts.env?.ORCH_GH_BUDGET_PARENT
+    try {
+      const code = main('gh', argv.slice(1), { exec: () => (realCalls++, 0), parentPid: process.pid })
+      return { code, stdout: '{}', stderr: '', timedOut: false }
+    } finally {
+      if (saved === undefined) delete process.env.ORCH_GH_BUDGET_PARENT
+      else process.env.ORCH_GH_BUDGET_PARENT = saved
+    }
+  }
+  const env = { GH: SHIM.gh, ORCH_REAL_GH: REAL.gh, ORCH_REPO: tmp, ORCH_DIR: root, ORCH_GH_CACHE: '1', ORCH_GH_CACHE_TTL_SECONDS: undefined, ORCH_GH_BUDGET_PARENT: undefined }
+  const core = async () => {
+    const result = await inProcess(() => (process.stdout.write(gh(['pr', 'view', '7'], { cwd: tmp }).stdout), 0), { runner, env })
+    assert.equal(result.code, 0, result.stderr)
     assert.equal(result.stdout, '{}')
   }
-  core()
-  core()
-  assert.equal(fake.gh.calls().length - start, 1)
-  assert.equal(shim('gh', ['pr', 'comment', '7'], { ORCH_DIR: root }).code, 0)
-  core()
-  assert.equal(fake.gh.calls().length - start, 3)
+  await core()
+  await core()
+  assert.equal(realCalls, 1)
+  // 핸들러가 직접 부른 가드(부모가 코어가 아니다)는 호출을 기록하고 쓰기로 캐시를 비운다
+  const direct = await inProcess(() => main('gh', ['pr', 'comment', '7'], { exec: () => (realCalls++, 0), parentPid: process.pid + 1 }), {
+    runner: outsideGit,
+    env: { ...env, ORCH_GH_BUDGET_PARENT: String(process.pid) },
+  })
+  assert.equal(direct.code, 0, direct.stderr)
+  await core()
+  assert.equal(realCalls, 3)
   const logDir = join(root, 'state/gh/logs')
   const rows = readdirSync(logDir).flatMap((name) =>
     readFileSync(join(logDir, name), 'utf8')
@@ -107,7 +125,7 @@ test('코어와 가드가 gh 를 중복 기록하지 않고 가드의 쓰기도 
 })
 
 describe('거부 표의 호출은 126 이고 진짜 실행 파일을 부르지 않는다', () => {
-  const denied: Array<['orca' | 'gh', string[]]> = [
+  const denied: Array<[Tool, string[]]> = [
     ['orca', ['terminal', 'send', '--terminal', 'term_1', '--text', 'hi']],
     ['orca', ['--json', 'x', 'terminal', 'send', '--text', 'hi']],
     ['gh', ['pr', 'merge', '1']],
@@ -132,40 +150,43 @@ describe('거부 표의 호출은 126 이고 진짜 실행 파일을 부르지 �
     ['orca', ['terminal', '--x', 'y', 'send']],
   ]
   for (const [tool, argv] of denied) {
-    test(`${tool} ${argv.join(' ')}`, () => {
-      const r = shim(tool, argv)
+    test(`${tool} ${argv.join(' ')}`, async () => {
+      const r = await shim(tool, argv)
       assert.equal(r.code, 126, `거부되지 않았다: ${r.stderr}`)
       assert.match(r.stderr, /코어 명령을 쓴다/)
-      assert.equal(called(fake[tool], argv), false, `거부했는데 진짜 ${tool} 가 불렸다`)
+      assert.equal(called(tool, argv), false, `거부했는데 진짜 ${tool} 가 불렸다`)
     })
   }
 })
 
 describe('진짜 실행 파일 경로 검사', () => {
-  test('ORCH_REAL_GH 가 없으면 126 이다', () => {
-    const r = shim('gh', ['pr', 'view', '9'], { ORCH_REAL_GH: undefined })
+  test('ORCH_REAL_GH 가 없으면 126 이다', async () => {
+    const r = await shim('gh', ['pr', 'view', '9'], { ORCH_REAL_GH: undefined })
     assert.equal(r.code, 126)
     assert.match(r.stderr, /ORCH_REAL_GH/)
   })
 
-  test('ORCH_REAL_GH 가 상대경로면 126 이고 그 파일을 부르지 않는다', () => {
+  test('ORCH_REAL_GH 가 상대경로면 126 이고 그 파일을 부르지 않는다', async () => {
     const argv = ['pr', 'view', '10']
-    const r = shim('gh', argv, { ORCH_REAL_GH: 'gh' })
+    const r = await shim('gh', argv, { ORCH_REAL_GH: 'gh' })
     assert.equal(r.code, 126)
     assert.match(r.stderr, /절대경로/)
-    assert.equal(called(fake.gh, argv), false)
+    assert.equal(
+      execs.some((call) => JSON.stringify(call.argv) === JSON.stringify(argv)),
+      false,
+    )
   })
 
-  test('ORCH_REAL_GH 가 가드 폴더의 gh 를 가리키면 126 이다', () => {
-    const r = shim('gh', ['pr', 'view', '11'], { ORCH_REAL_GH: SHIM.gh })
+  test('ORCH_REAL_GH 가 가드 폴더의 gh 를 가리키면 126 이다', async () => {
+    const r = await shim('gh', ['pr', 'view', '11'], { ORCH_REAL_GH: SHIM.gh })
     assert.equal(r.code, 126)
     assert.match(r.stderr, /가드 폴더/)
   })
 
-  test('가드 폴더의 gh 를 가리키는 링크도 실경로로 보아 126 이다', () => {
+  test('가드 폴더의 gh 를 가리키는 링크도 실경로로 보아 126 이다', async () => {
     const link = join(tmp, 'link-to-shim')
     symlinkSync(SHIM.gh, link)
-    const r = shim('gh', ['pr', 'view', '12'], { ORCH_REAL_GH: link })
+    const r = await shim('gh', ['pr', 'view', '12'], { ORCH_REAL_GH: link })
     assert.equal(r.code, 126)
     assert.match(r.stderr, /가드 폴더/)
   })

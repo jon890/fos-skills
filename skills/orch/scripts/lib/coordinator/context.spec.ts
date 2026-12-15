@@ -1,15 +1,17 @@
-// 새 꼴의 문맥 기본값(lib/coordinator/context.ts)이 「명시 > 문맥 > 설정」 순서로 채우는지 본다. 임시 git 저장소와 가짜 orca 만 쓴다.
+// 새 꼴의 문맥 기본값(lib/coordinator/context.ts)이 「명시 > 문맥 > 설정」 순서로 채우는지 본다. 프로세스를 띄우지 않는다.
+// git 은 저장소 위치만 답하는 가짜(tests/helpers/repo-git.ts, .git 폴더와 연결 워크트리 파일), orca 는 함수로 답한다(lib/proc 의 withRun).
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
+import { after, afterEach, before, beforeEach, describe, test as nodeTest } from 'node:test'
 import { resolveNew, type Command } from '../commands.ts'
 import { contextEnv, contextNote, fillContext } from './context.ts'
 import { registerRun } from './loop.ts'
-import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
+import { withRun } from '../proc.ts'
+import type { RunOptions, RunResult, Runner } from '../proc.ts'
+import { linkedWorktree, repoGit } from '../../../tests/helpers/repo-git.ts'
 
 let tmp: string
 let main: string
@@ -17,25 +19,35 @@ let worktree: string
 let outside: string
 const saved: Record<string, string | undefined> = {}
 
-function git(cwd: string, ...args: string[]): void {
-  execFileSync('git', ['-C', cwd, ...args], { stdio: 'ignore', env: { ...process.env, ...GIT_ISOLATION } })
-}
+// 가짜 orca 의 상태. fakeRun 이 있으면 run-current 에 그 Run 을 낸다. slowOnce 면 첫 호출만 3초 걸린 것으로 본다(그보다 짧은 제한이면 시간 초과)
+let fakeRun: string | undefined
+let slowOnce = false
+let orcaLimits: (number | undefined)[] = []
+let refused: string[][] = []
 
-// 가짜 orca. FAKE_RUN 이 있으면 run-current 에 그 Run 을 낸다. FAKE_SLOW_ONCE 가 있으면 첫 호출만 3초 늦는다
-function fakeOrca(): string {
-  const file = join(tmp, 'orca')
-  writeFileSync(
-    file,
-    [
-      '#!/bin/sh',
-      'if [ -n "$FAKE_SLOW_ONCE" ] && [ ! -e "$FAKE_SLOW_ONCE" ]; then : > "$FAKE_SLOW_ONCE"; sleep 3; fi',
-      '[ -n "$FAKE_RUN" ] || { echo "no run" >&2; exit 1; }',
-      'printf \'{"ok":true,"result":{"run":{"id":"%s"}}}\\n\' "$FAKE_RUN"',
-      '',
-    ].join('\n'),
-  )
-  chmodSync(file, 0o755)
-  return file
+const result = (fields: Partial<RunResult>): RunResult => ({ code: 0, stdout: '', stderr: '', timedOut: false, ...fields })
+const refuse: Runner = (argv) => {
+  refused.push(argv)
+  return result({ code: 127, stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n` })
+}
+function fakeOrca(argv: string[], opts: RunOptions): RunResult {
+  if (argv[1] !== 'orchestration' || argv[2] !== 'run-current') return refuse(argv)
+  orcaLimits.push(opts.timeoutMs)
+  if (slowOnce) {
+    slowOnce = false
+    if ((opts.timeoutMs ?? Infinity) < 3_000) return result({ code: 124, timedOut: true })
+  }
+  if (!fakeRun) return result({ code: 1, stderr: 'no run\n' })
+  return result({ stdout: `${JSON.stringify({ ok: true, result: { run: { id: fakeRun } } })}\n` })
+}
+const runner: Runner = (argv, opts = {}) => (argv[0] === 'orca' ? fakeOrca(argv, opts) : repoGit(refuse)(argv, opts))
+
+// 테스트 몸통을 가짜 실행 안에서 부르고, 가짜가 모르는 명령을 띄우려 했으면 실패로 만든다
+function test(name: string, body: () => void): void {
+  nodeTest(name, () => {
+    withRun(runner, body)
+    assert.deepEqual(refused, [], '가짜가 답하지 않은 명령을 띄우려 했다')
+  })
 }
 
 function config(repo: string, finish: Record<string, string>): void {
@@ -64,25 +76,25 @@ function filled(argv: string[], cwd: string, opts = {}): { args: string[]; note:
 before(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-context-')))
   main = join(tmp, 'repo')
-  mkdirSync(main)
-  git(main, 'init', '-q', '-b', 'main')
-  writeFileSync(join(main, '.gitignore'), '.orch/\n')
-  git(main, 'add', '.')
-  git(main, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init')
+  mkdirSync(join(main, '.git'), { recursive: true })
   worktree = join(tmp, 'wt')
-  git(main, 'worktree', 'add', '-q', worktree, '-b', 'feature')
+  linkedWorktree(main, worktree)
   outside = join(tmp, 'outside')
   mkdirSync(outside)
 })
 after(() => rmSync(tmp, { recursive: true, force: true }))
 
 beforeEach(() => {
-  for (const dir of [join(main, '.orch'), join(tmp, 'other'), join(tmp, 'slow-once')]) rmSync(dir, { recursive: true, force: true })
-  for (const key of ['ORCA', 'FAKE_RUN', 'FAKE_SLOW_ONCE', 'ORCH_DIR']) saved[key] = process.env[key]
-  delete process.env.ORCH_DIR
-  process.env.ORCA = fakeOrca()
-  process.env.FAKE_RUN = 'run_ctx'
-  delete process.env.FAKE_SLOW_ONCE
+  for (const dir of [join(main, '.orch'), join(tmp, 'other')]) rmSync(dir, { recursive: true, force: true })
+  // 이 맥의 Orca 터미널 환경이 핸들 대조(orca terminal list)를 부르지 않게 지운다. CI 에는 이 값들이 없다
+  for (const key of ['ORCA', 'ORCH_DIR', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_PANE', 'ORCA_PANE_KEY']) {
+    saved[key] = process.env[key]
+    delete process.env[key]
+  }
+  fakeRun = 'run_ctx'
+  slowOnce = false
+  orcaLimits = []
+  refused = []
 })
 
 afterEach(() => {
@@ -126,7 +138,7 @@ describe('채우기', () => {
   })
 
   test('run-current 가 없으면 설정의 finish.run 과 finish.specs_dir 를 쓴다', () => {
-    delete process.env.FAKE_RUN
+    fakeRun = undefined
     config(main, { run: 'run_conf', specs_dir: 'docs/specs' })
     const r = filled(['loop', 'start'], worktree)
     assert.deepEqual(r.args, ['--start', '--repo', main, '--run', 'run_conf', '--specs-dir', join(main, 'docs', 'specs')])
@@ -134,24 +146,23 @@ describe('채우기', () => {
   })
 
   test('둘 다 없으면 run 을 채우지 않는다', () => {
-    delete process.env.FAKE_RUN
+    fakeRun = undefined
     assert.deepEqual(filled(['loop', 'status'], worktree).args, ['--status', '--repo', main])
     assert.deepEqual(filled(['loop', 'stop'], worktree).args, ['--stop', '--repo', main])
   })
 
   test('명시한 --repo 가 하나면 그 저장소의 설정과 지시서 폴더를 쓴다', () => {
     const other = join(tmp, 'other')
-    mkdirSync(other)
-    git(other, 'init', '-q')
+    mkdirSync(join(other, '.git'), { recursive: true })
     config(other, { run: 'run_other', specs_dir: 's' })
-    delete process.env.FAKE_RUN
+    fakeRun = undefined
     assert.deepEqual(filled(['cleanup', 'sweep', '--repo', other], main).args, ['--run', 'run_other', '--specs-dir', join(other, 's'), '--repo', other])
     assert.deepEqual(filled(['queue', 'merge', '--repo', other, '3'], main).args, ['--run', 'run_other', '--repo', other, '3'])
   })
 
   test('워크트리나 저장소 하위 폴더를 --repo 로 줘도 설정의 상대 지시서 폴더는 주 checkout 기준이다', () => {
     config(main, { specs_dir: 'docs/specs' })
-    delete process.env.FAKE_RUN
+    fakeRun = undefined
     mkdirSync(join(main, 'sub'), { recursive: true })
     for (const given of [worktree, join(main, 'sub')]) {
       const r = filled(['loop', 'start', '--repo', given], outside).args
@@ -185,7 +196,7 @@ describe('채우기', () => {
   })
 
   test('worker send 는 run-current 만 쓰고 설정으로 대신하지 않는다', () => {
-    delete process.env.FAKE_RUN
+    fakeRun = undefined
     config(main, { run: 'run_conf' })
     assert.deepEqual(filled(['worker', 'send', '--dispatch', 'd', '--body', 'b'], worktree).args, ['--dispatch', 'd', '--body', 'b'])
   })
@@ -206,7 +217,7 @@ describe('채우기', () => {
   test('잘못된 config.json 이 있어도 오류가 아니고 설정 출처만 건너뛴다', () => {
     mkdirSync(join(main, '.orch'), { recursive: true })
     writeFileSync(join(main, '.orch', 'config.json'), '{broken')
-    delete process.env.FAKE_RUN
+    fakeRun = undefined
     assert.deepEqual(filled(['loop', 'status'], worktree).args, ['--status', '--repo', main])
   })
 
@@ -234,20 +245,20 @@ describe('사용법 오류', () => {
   })
 
   test('wait 의 run 을 문맥도 설정도 주지 못하면 무엇을 줘야 하는지 알린다', () => {
-    delete process.env.FAKE_RUN
+    fakeRun = undefined
     const r = fill(['wait'], worktree)
     assert.ok('error' in r)
     assert.match(r.error, /--run <Run> 이 필요하다/)
   })
 
   test('request send 는 run 을 채우지 못해도 오류 없이 --run 을 비운 채 넘어간다', () => {
-    delete process.env.FAKE_RUN
+    fakeRun = undefined
     const r = filled(['request', 'send', '--to', 'x', '--title', 't', '--body', 'b'], worktree)
     assert.ok(!r.args.includes('--run'), r.args.join(' '))
   })
 
   test('wait 의 run 을 채우지 못하면 Run 을 만들고 루프에 묶는 다음 명령을 저장소 값으로 알린다', () => {
-    delete process.env.FAKE_RUN
+    fakeRun = undefined
     const r = fill(['wait'], worktree)
     assert.ok('error' in r)
     assert.match(r.error, /--run <Run> 이 필요하다/)
@@ -258,7 +269,7 @@ describe('사용법 오류', () => {
   })
 
   test('이 저장소 루프에 등록된 Run 이 있으면 그 Run 으로 다시 부르는 명령을 앞에 둔다', () => {
-    delete process.env.FAKE_RUN
+    fakeRun = undefined
     registerRun(main, 'run_reg', null)
     const r = fill(['wait'], worktree)
     assert.ok('error' in r)
@@ -268,7 +279,7 @@ describe('사용법 오류', () => {
   })
 
   test('--ack 가 있는 wait 은 run-current 를 못 읽으면 설정으로 대신하지 않는다', () => {
-    delete process.env.FAKE_RUN
+    fakeRun = undefined
     config(main, { run: 'run_conf' })
     const r = fill(['wait', '--ack', 'x'], worktree)
     assert.ok('error' in r)
@@ -276,7 +287,9 @@ describe('사용법 오류', () => {
   })
 
   test('--ack 가 있는 wait 은 run-current 가 첫 제한에 늦어도 더 긴 제한으로 다시 읽는다', () => {
-    process.env.FAKE_SLOW_ONCE = join(tmp, 'slow-once')
+    slowOnce = true
     assert.deepEqual(filled(['wait', '--ack', 'x'], worktree).args, ['--run', 'run_ctx', '--ack', 'x'])
+    // 첫 제한(orcaTimeoutMs)에 늦고, 더 긴 제한(ackTimeoutMs)으로 다시 읽었다
+    assert.deepEqual(orcaLimits, [2000, 8000])
   })
 })

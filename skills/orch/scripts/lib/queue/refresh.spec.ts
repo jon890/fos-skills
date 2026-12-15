@@ -1,8 +1,8 @@
-// lib/queue/refresh.ts 의 설정 읽기와 판정은 순수 함수로, 갈라진 뒤 변경 읽기(forkFiles)는 임시 git 저장소로 본다.
+// lib/queue/refresh.ts 의 설정 읽기와 판정은 순수 함수로, 갈라진 뒤 변경 읽기(forkFiles)는 임시 저장소로 본다.
+// 프로세스를 띄우지 않는다. git 은 modules/testkit/git-memory.ts 의 MemoryGit 이 답한다(lib/proc.ts 의 withRun).
 // 예시 경로는 가상의 모노레포(`modules/api/`, `contracts/`)다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -11,7 +11,9 @@ import { ConfigError } from '../config.ts'
 import type { Config } from '../config.ts'
 import { aheadInQueue, forkFiles, inFlight, readRefresh, refreshSettings, verdict, writeRefresh } from './refresh.ts'
 import type { ForkFiles, RefreshRecord } from './refresh.ts'
-import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
+import { withRun } from '../proc.ts'
+import type { RunOptions, RunResult } from '../proc.ts'
+import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
 
 const NOW = Date.parse('2026-11-04T12:00:00Z')
 const MIN = 60_000
@@ -157,20 +159,20 @@ describe('inFlight', () => {
 
 describe('기록과 git', () => {
   let tmp: string
-  const env = {
-    ...process.env,
-    ...GIT_ISOLATION,
-    GIT_AUTHOR_NAME: 't',
-    GIT_AUTHOR_EMAIL: 't@example.com',
-    GIT_COMMITTER_NAME: 't',
-    GIT_COMMITTER_EMAIL: 't@example.com',
-  }
+  let memory: MemoryGit
+  const env = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' }
 
   function git(...args: string[]): string {
-    const done = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8', env })
-    assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`)
+    const done = memory.run(['-C', tmp, ...args], { env })
+    assert.equal(done.code, 0, `git ${args.join(' ')}: ${done.stderr}`)
     return done.stdout.trim()
   }
+  // 제품 코드가 부르는 git 은 같은 메모리 저장소가 답한다. 다른 명령은 테스트를 실패시킨다
+  function fake(argv: string[], opts: RunOptions = {}): RunResult {
+    if (argv[0] !== 'git') throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+    return memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
+  }
+  const gitTest = (name: string, body: () => void) => test(name, () => withRun(fake, body))
 
   function commit(files: Record<string, string>): string {
     for (const [name, body] of Object.entries(files)) {
@@ -184,19 +186,20 @@ describe('기록과 git', () => {
 
   beforeEach(() => {
     tmp = realpathSync(mkdtempSync(join(tmpdir(), 'lib-refresh-')))
+    memory = new MemoryGit()
     git('init', '-q', '-b', 'main')
     commit({ 'modules/api/A.java': '1\n' })
   })
   afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-  test('forkFiles 는 갈라진 뒤 양쪽 변경과 뒤처졌는지를 낸다', () => {
+  gitTest('forkFiles 는 갈라진 뒤 양쪽 변경과 뒤처졌는지를 낸다', () => {
     git('checkout', '-q', '-b', 'feat')
     const head = commit({ 'modules/api/A.java': '2\n' })
     git('checkout', '-q', 'main')
     const base = commit({ 'contracts/b.yaml': 'b\n' })
     assert.deepEqual(forkFiles(tmp, base, head), { ok: true, files: { behind: true, pr: ['modules/api/A.java'], base: ['contracts/b.yaml'] } })
     git('checkout', '-q', 'feat')
-    git('merge', '-q', '--no-edit', 'main')
+    git('merge', '-q', '-m', 'merge main', 'main')
     const merged = git('rev-parse', 'HEAD')
     const got = forkFiles(tmp, base, merged)
     assert.ok(got.ok)
@@ -204,7 +207,7 @@ describe('기록과 git', () => {
     assert.equal(forkFiles(tmp, 'f'.repeat(40), head).ok, false)
   })
 
-  test('기록은 번호 순으로 쓰고, 형식이 틀린 항목과 깨진 파일은 빈 것으로 읽는다', () => {
+  gitTest('기록은 번호 순으로 쓰고, 형식이 틀린 항목과 깨진 파일은 빈 것으로 읽는다', () => {
     mkdirSync(join(tmp, '.orch', 'state'), { recursive: true })
     const file = join(tmp, '.orch', 'state', 'refresh.json')
     const row: RefreshRecord = { base: 'b', from: 'a', at: '2026-11-04T00:00:00Z', action: 'update', value: 'updated' }

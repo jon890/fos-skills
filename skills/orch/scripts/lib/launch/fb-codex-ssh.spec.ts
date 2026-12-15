@@ -1,55 +1,64 @@
+// Codex worker 셸에서 빠진 ssh-agent 소켓을 일반 ssh 에 넘기는 설정과, launch-worker 가 그 안내를 첫 지시에 넣는지 본다.
+// git 은 메모리 가짜, orca 와 ps 는 가짜 답으로 대신하고 launch-worker 는 같은 프로세스에서 부른다. 프로세스를 띄우지 않는다.
+// 안내 줄의 셸 꼴(SSH_AUTH_SOCK 이 비었을 때만 git 설정 값으로 채운다)을 셸이 그렇게 푸는 것은 셸의 동작으로 본다.
+
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { linkBin } from '../../../../../modules/testkit/fake-bin.ts'
-import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
-import { configureShellSshAgent } from './ssh-agent.ts'
+import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
 import { workerPathWithOrch } from '../../../tests/fixtures/worker-orch.ts'
-import { launchInProcess } from '../../../tests/helpers/launch-worker-inproc.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { main as launchWorker } from '../../worker/launch-worker.ts'
+import { withRun, type RunOptions, type RunResult, type Runner } from '../proc.ts'
+import { configureShellSshAgent } from './ssh-agent.ts'
 
 const key = 'orch.sshAgentSocket'
-const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
-Object.assign(process.env, GIT_ISOLATION)
+
+// 가짜는 설정 값을 하나씩만 두므로 --replace-all 과 --unset-all 은 값 하나를 쓰고 지우는 꼴로 넘긴다
+function gitArgs(args: string[]): string[] {
+  if (!args.includes('config')) return args
+  return args.flatMap((a) => (a === '--replace-all' ? [] : a === '--unset-all' ? ['--unset'] : [a]))
+}
 
 function setupWorktree(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'fb-codex-ssh-')))
   const repo = join(root, 'main')
   const worktree = join(root, 'worker')
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  assert.equal(git(root, 'init', '-q', '-b', 'main', repo).status, 0)
-  assert.equal(git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'init').status, 0)
-  assert.equal(git(repo, 'worktree', 'add', '-q', '-b', 'worker', worktree).status, 0)
-  return { root, repo, worktree }
+  const mem = new MemoryGit()
+  const git = (cwd: string, ...args: string[]) => mem.run(['-C', cwd, ...args])
+  assert.equal(mem.run(['init', '-q', '-b', 'main', repo]).code, 0)
+  assert.equal(git(repo, 'commit', '-q', '--allow-empty', '-m', 'init').code, 0)
+  assert.equal(git(repo, 'worktree', 'add', '-q', '-b', 'worker', worktree).code, 0)
+  const gitRunner = (argv: string[], opts: RunOptions = {}): RunResult | null => (argv[0] === 'git' ? mem.run(gitArgs(argv.slice(1)), { cwd: opts.cwd }) : null)
+  return { root, repo, worktree, git, gitRunner }
 }
 
 test('Codex 셸에서 빠진 소켓을 일반 ssh 에 전달한다', (t) => {
-  const { root, repo, worktree } = setupWorktree(t)
-  assert.equal(git(repo, 'config', '--local', 'core.sshCommand', 'ssh -i /my/key').status, 0)
+  const { root, repo, worktree, git, gitRunner } = setupWorktree(t)
+  const configure = (dir: string, sock: string | undefined) =>
+    withRun(
+      (argv, opts) => gitRunner(argv, opts) ?? assert.fail(`모르는 명령: ${argv.join(' ')}`),
+      () => configureShellSshAgent(dir, sock),
+    )
+  assert.equal(git(repo, 'config', '--local', 'core.sshCommand', 'ssh -i /my/key').code, 0)
 
   const socket = '/tmp/agent with space and "quote".sock'
-  const setup = configureShellSshAgent(worktree, socket)
+  const setup = configure(worktree, socket)
   assert.equal(setup.status, 'set')
+  // 셸의 SSH_AUTH_SOCK 이 있으면 그대로, 비었으면 이 워크트리 설정의 소켓을 쓰는 한 줄이다
+  assert.equal(setup.status === 'set' && setup.command, `SSH_AUTH_SOCK="\${SSH_AUTH_SOCK:-$(git config --worktree --get ${key})}"`)
+  assert.equal(git(worktree, 'config', '--worktree', '--get', key).stdout, `${socket}\n`)
   assert.equal(git(worktree, 'config', '--get', 'core.sshCommand').stdout.trim(), 'ssh -i /my/key')
-  assert.equal(git(repo, 'config', '--get', key).status, 1)
-  writeFileSync(join(root, 'ssh'), '#!/bin/sh\nprintf "%s\\n" "$SSH_AUTH_SOCK" "$@"\n', { mode: 0o755 })
+  assert.equal(git(repo, 'config', '--get', key).code, 1)
 
-  function ssh(sock?: string): string[] {
-    const env = { ...process.env, PATH: `${root}${delimiter}${process.env.PATH}`, SSH_AUTH_SOCK: sock }
-    const result = spawnSync('sh', ['-c', `${setup.command} ssh -o BatchMode=yes example.invalid true`], { cwd: worktree, env, encoding: 'utf8' })
-    assert.equal(result.status, 0, result.stderr)
-    return result.stdout.split('\n').slice(0, -1)
-  }
-
-  assert.deepEqual(ssh(), [socket, '-o', 'BatchMode=yes', 'example.invalid', 'true'])
-  assert.equal(ssh('/tmp/worker.sock')[0], '/tmp/worker.sock')
-  assert.equal(configureShellSshAgent(worktree, '/tmp/updated.sock').status, 'set')
-  assert.equal(ssh()[0], '/tmp/updated.sock')
-  assert.equal(configureShellSshAgent(worktree, undefined).status, 'skipped')
-  assert.equal(git(worktree, 'config', '--worktree', '--get', key).status, 1)
-  assert.equal(configureShellSshAgent(root, socket).status, 'skipped')
+  assert.equal(configure(worktree, '/tmp/updated.sock').status, 'set')
+  assert.equal(git(worktree, 'config', '--worktree', '--get', key).stdout.trim(), '/tmp/updated.sock')
+  assert.equal(configure(worktree, undefined).status, 'skipped')
+  assert.equal(git(worktree, 'config', '--worktree', '--get', key).code, 1)
+  assert.equal(configure(root, socket).status, 'skipped')
 })
 
 for (const { agent, socket, environment, applies } of [
@@ -59,35 +68,39 @@ for (const { agent, socket, environment, applies } of [
   { agent: 'codex', socket: '/tmp/agent.sock', environment: 'remote-test', applies: false },
 ])
   test(`${environment ? '원격' : '로컬'} ${agent} 소켓 ${socket ? '있음' : '없음'} 으로 띄울 때의 ssh 안내`, async (t) => {
-    const { root, repo, worktree } = setupWorktree(t)
+    const { root, repo, worktree, git, gitRunner } = setupWorktree(t)
     const spec = join(root, 'spec.md')
-    const log = join(root, 'start.json')
+    const orca = join(root, 'orca')
     writeFileSync(spec, `# 테스트\n\n허락: 읽기 전용 작업이다.\nworker 선택: \`${agent}\` \`m\` effort \`기본\`. 행: impl-planned. 이유: 테스트. 후보 밖: 가짜 모델.\n`)
-    linkBin(
-      root,
-      'orca',
-      `
-const [group, action, ...args] = process.argv.slice(2)
-const result = {}
-if (group === 'terminal' && action === 'list') result.terminals = []
-if (group === 'worktree' && action === 'list') result.worktrees = [{ path: process.env.TEST_WORKTREE }]
-if (group === 'orchestration' && action === 'run-list') result.runs = []
-if (group === 'orchestration' && action === 'worker-start') {
-  require('node:fs').writeFileSync(process.env.TEST_START_LOG, JSON.stringify(args))
-  result.dispatch = { id: 'ctx_test', taskId: 'task_test' }
-}
-console.log(JSON.stringify({ ok: true, result }))
-`,
-    )
-    // launch-worker 는 이 프로세스에서 부른다. 지시서 검사는 이 테스트의 관심 밖이라 발견 없음으로 둔다
-    const launch = await launchInProcess(['--spec', spec, '--worktree', worktree, '--watch', '0', '--', '--agent', agent, '--model', 'm'], {
+    let started: string[] | null = null
+    // orca 가짜. 빈 터미널과 Run 목록, 이 워크트리를 알고, worker-start 의 인자를 남긴다
+    const answerOrca = (args: string[]): RunResult => {
+      const [group, action, ...rest] = args
+      const result: Record<string, unknown> = {}
+      if (group === 'terminal' && action === 'list') result.terminals = []
+      if (group === 'worktree' && action === 'list') result.worktrees = [{ path: worktree }]
+      if (group === 'orchestration' && action === 'run-list') result.runs = []
+      if (group === 'orchestration' && action === 'worker-start') {
+        started = rest
+        result.dispatch = { id: 'ctx_test', taskId: 'task_test' }
+      }
+      return { code: 0, stdout: `${JSON.stringify({ ok: true, result })}\n`, stderr: '', timedOut: false }
+    }
+    const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
+      const answered = gitRunner(argv, opts)
+      if (answered) return answered
+      if (argv[0] === orca) return answerOrca(argv.slice(1))
+      // 실행 슬롯 잠금이 자기 pid 의 시작 시각과 명령줄을 읽는다
+      if (argv[0] === 'ps') return { code: 0, stdout: 'Mon Dec 15 10:00:00 2026 node test\n', stderr: '', timedOut: false }
+      return refuse(argv, opts)
+    }
+    // 지시서 검사는 이 테스트의 관심 밖이라 발견 없음으로 둔다
+    const launch = await inProcess(() => launchWorker(['--spec', spec, '--worktree', worktree, '--watch', '0', '--', '--agent', agent, '--model', 'm'], undefined, undefined, () => []), {
       cwd: repo,
-      lint: () => [],
-      timeoutMs: 30_000,
+      runner,
       env: {
-        ...process.env,
         HOME: root,
-        ORCA: join(root, 'orca'),
+        ORCA: orca,
         ORCA_ENVIRONMENT: environment,
         ORCA_PAIRING_CODE: undefined,
         ORCH_DIR: undefined,
@@ -99,15 +112,15 @@ console.log(JSON.stringify({ ok: true, result }))
         ORCA_CLAUDE_PROFILES: join(root, 'no-profiles'),
         ORCH_WORKER_PATH: workerPathWithOrch(root),
         SSH_AUTH_SOCK: socket,
-        TEST_WORKTREE: worktree,
-        TEST_START_LOG: log,
       },
     })
     assert.equal(launch.code, 0, launch.stdout + launch.stderr)
-    const args: string[] = JSON.parse(readFileSync(log, 'utf8'))
+    assert.ok(started, `worker-start 를 부르지 않았다: ${launch.stdout}${launch.stderr}`)
+    const args: string[] = started
     const firstInstruction = args[args.indexOf('--spec') + 1]
     assert.equal(firstInstruction.includes(key), applies)
     if (socket) assert.ok(!firstInstruction.includes(socket))
     assert.equal(launch.stdout.includes('SSH-AGENT-SHELL '), applies)
+    assert.doesNotMatch(launch.stderr, /SSH-AGENT-SHELL-FAIL/)
     assert.equal(git(worktree, 'config', '--worktree', '--get', key).stdout.trim(), applies ? socket : '')
   })

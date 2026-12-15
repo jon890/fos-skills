@@ -1,12 +1,17 @@
 // 배포 뒤 확인의 루프 실행(lib/advance/step-checks.ts). 보드 파일과 보드 도구는 실제로 쓰고, 시계, 머지, 배포, 명령, 할 일 끝내기, 알림은 주입한다.
+// 프로세스를 띄우지 않는다. 보드 도구는 extensions/work-board/bin/board.ts 의 main 을 이 프로세스에서 부르고,
+// 저장소는 `.git` 폴더 하나이며 저장소 위치를 묻는 git 은 repoGit 이 lib/proc 의 run 과 gitExec 자리에서 답한다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
-import { checkStepChecks, stepChecksFile } from './step-checks.ts'
+import { withGitExec } from '../../../../../modules/kit/git-exec.ts'
+import { main as boardTool } from '../../../../../extensions/work-board/bin/board.ts'
+import { repoGit } from '../../../tests/helpers/repo-git.ts'
+import { withRun, type Runner } from '../proc.ts'
+import { checkStepChecks as realCheckStepChecks, stepChecksFile } from './step-checks.ts'
 import type { Executed, MergeInfo } from './step-checks.ts'
 import { checkedFollowups, dueFollowups } from '../../core/followups.ts'
 import type { Followup } from '../../core/followups.ts'
@@ -14,14 +19,28 @@ import type { Followup } from '../../core/followups.ts'
 type Json = Record<string, any>
 const T0 = Date.parse('2026-12-06T01:00:00.000Z')
 const MIN = 60_000
-const BOARD = join(import.meta.dirname, '../../../../../extensions/work-board/bin/board.ts')
+const refuse: Runner = (argv) => {
+  throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+}
+const answerGit = repoGit(refuse)
+const checkStepChecks = (...args: Parameters<typeof realCheckStepChecks>) =>
+  withGitExec(
+    (gitArgs, opts) => answerGit(['git', ...gitArgs], { cwd: opts.cwd }),
+    () => withRun(answerGit, () => realCheckStepChecks(...args)),
+  )
+// 보드 도구(board.ts)를 이 프로세스에서 부른다
+function board(argv: string[]): { status: number; stderr: string } {
+  let stderr = ''
+  const status = boardTool(argv, { stdout: () => {}, stderr: (text) => (stderr += text), env: process.env, cwd: process.cwd() })
+  return { status, stderr }
+}
 const STEP = '2. [wait] 배포 뒤 확인 (PR 12) · 화면 확인'
 
 function setup(t: TestContext) {
   const root = tempDir('step-checks-', t)
   const repo = join(root, 'repo')
   mkdirSync(join(repo, '.orch/state'), { recursive: true })
-  spawnSync('git', ['init', '-q', repo])
+  mkdirSync(join(repo, '.git'))
   const board = join(repo, 'board.json')
   const saved = { ...process.env }
   Object.assign(process.env, { ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: join(root, 'machine') })
@@ -162,11 +181,7 @@ test('실패는 60초 간격으로 다시 돌고, 30분이 지나면 마지막 �
   assert.equal(c.sent.length, 1)
   assert.equal(c.row().details[1].done, false, '단계는 열어 둔다')
   // clear-done 으로 번호가 바뀌어도 멈춘 확인은 다시 돌지 않는다
-  const cleared = spawnSync(
-    process.execPath,
-    ['--disable-warning=ExperimentalWarning', join(import.meta.dirname, '../../../../../extensions/work-board/bin/board.ts'), 'clear-done', 'a', '--file', c.board],
-    { encoding: 'utf8' },
-  )
+  const cleared = board(['clear-done', 'a', '--file', c.board])
   assert.equal(cleared.status, 0, cleared.stderr)
   assert.equal(c.row().checks[0].step, 1)
   c.at(T0 + 50 * MIN)
@@ -294,7 +309,7 @@ test('확인으로 끝낸 단계를 사람이 다시 열면 처음부터 다시 
   const c = setup(t)
   await c.tick()
   assert.equal(c.row().details[1].done, true)
-  const reopened = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', BOARD, 'step', 'a', '2', '--undo', '--file', c.board], { encoding: 'utf8' })
+  const reopened = board(['step', 'a', '2', '--undo', '--file', c.board])
   assert.equal(reopened.status, 0, reopened.stderr)
   c.setReply(fail())
   c.at(T0 + 2 * MIN)
@@ -302,15 +317,6 @@ test('확인으로 끝낸 단계를 사람이 다시 열면 처음부터 다시 
   assert.equal(c.runs.length, 2)
   const record = Object.values(c.state())[0] as Json
   assert.equal(record.passed, false)
-})
-
-test('실제 실행은 셸 없이 인자 목록으로 한다', async (t) => {
-  const root = tempDir('step-checks-exec-', t)
-  const { runGroup } = await import('../proc.ts')
-  const marker = join(root, 'touched')
-  const done = await runGroup([process.execPath, '-e', 'console.log(JSON.stringify(process.argv.slice(1)))', `a; touch ${marker}`, '$(id)'], { cwd: root, timeoutMs: 10_000 })
-  assert.deepEqual(JSON.parse(done.stdout), [`a; touch ${marker}`, '$(id)'])
-  assert.equal(existsSync(marker), false)
 })
 
 test('확인이 붙은 미러 줄의 할 일은 배포 뒤 할 일 알림에서 빠진다', () => {

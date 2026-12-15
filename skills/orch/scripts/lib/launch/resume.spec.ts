@@ -1,6 +1,5 @@
 // 가짜 기록 폴더로 resume 의 세션 찾기와 실행 줄을 검증한다. 실제 계정 폴더는 읽지 않는다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -151,11 +150,35 @@ test('codexResumeArgv 는 ORCA_* 다섯을 -c 로 넘기고 하나라도 없으�
   }
 })
 
+// POSIX 셸이 작은따옴표와 \' 를 읽는 규칙으로 한 줄을 낱말로 나눈다. 작은따옴표 안은 글자 그대로, 밖의 \ 는 다음 글자를 그대로 둔다.
+// 셸을 띄우지 않고 shellLine 이 셸에 넘길 낱말을 되읽는 데만 쓴다
+function shellWords(line: string): string[] {
+  const words: string[] = []
+  let word: string | null = null
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]
+    if (c === ' ') {
+      if (word !== null) words.push(word)
+      word = null
+    } else if (c === "'") {
+      const end = line.indexOf("'", i + 1)
+      assert.ok(end > i, `닫히지 않은 작은따옴표: ${line}`)
+      word = (word ?? '') + line.slice(i + 1, end)
+      i = end
+    } else if (c === '\\') {
+      word = (word ?? '') + line[++i]
+    } else {
+      assert.ok(!'"$`'.includes(c), `작은따옴표 밖에 셸이 해석하는 글자가 있다: ${line}`)
+      word = (word ?? '') + c
+    }
+  }
+  if (word !== null) words.push(word)
+  return words
+}
+
 test('shellLine 은 공백과 작은따옴표가 든 낱말을 셸이 그대로 받게 쓴다', () => {
   const words = ['a b', "it's", '$HOME', 'x"y', '']
   const line = shellLine(words)
-  assert.ok(line.startsWith('exec '))
-  const r = spawnSync('/bin/sh', ['-c', `${line.replace(/^exec /, "printf '%s\\n' ")}`], { encoding: 'utf8' })
-  assert.equal(r.status, 0, r.stderr)
-  assert.equal(r.stdout, `${words.join('\n')}\n`)
+  assert.equal(line, `exec 'a b' 'it'\\''s' '$HOME' 'x"y' ''`)
+  assert.deepEqual(shellWords(line), ['exec', ...words])
 })

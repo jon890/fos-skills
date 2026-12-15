@@ -14,18 +14,18 @@ function content(file: string): string | null {
   }
 }
 
-function live(file: string, seen: string): boolean {
+// 잠금 내용 seen 을 쥔 큐가 아직 살아 있는지 정한다. 파일 나이와 PID 의 시작 시각, 명령줄은 부르는 쪽이 준다.
+//   ageMs       잠금 파일이 생긴 뒤 지난 시간(ms). 파일을 읽지 못하면 null 이다. 내용이 빈 잠금에만 부른다
+//   identityOf  PID 의 시작 시각과 명령줄(lib/process.ts 의 identity). 죽은 PID 면 null 이다
+export function queueLockLive(seen: string, ageMs: () => number | null, identityOf: (pid: number) => string | null): boolean {
   if (!seen.trim()) {
     // wx 생성과 내용 쓰기 사이에는 다른 실행이 회수하지 않는다.
-    try {
-      return Date.now() - statSync(file).mtimeMs < 1000
-    } catch {
-      return false
-    }
+    const age = ageMs()
+    return age !== null && age < 1000
   }
   // 잠금 도입 초기의 PID 만 든 파일도 실제 큐의 명령줄을 확인한다.
   if (/^\d+$/.test(seen.trim())) {
-    const actual = identity(Number(seen.trim()))
+    const actual = identityOf(Number(seen.trim()))
     return actual !== null && isQueueCommand(actual)
   }
   let saved: { pid?: unknown; identity?: unknown }
@@ -35,7 +35,19 @@ function live(file: string, seen: string): boolean {
     return false
   }
   if (!saved || !Number.isInteger(saved.pid) || Number(saved.pid) < 1 || typeof saved.identity !== 'string') return false
-  return identity(Number(saved.pid)) === saved.identity
+  return identityOf(Number(saved.pid)) === saved.identity
+}
+
+function ageOf(file: string): number | null {
+  try {
+    return Date.now() - statSync(file).mtimeMs
+  } catch {
+    return null
+  }
+}
+
+function live(file: string, seen: string): boolean {
+  return queueLockLive(seen, () => ageOf(file), identity)
 }
 
 // 기다리지 않고 한 번 잡는다. 회수 경합에서 내 파일이 바뀌었으면 안전하게 거절한다.

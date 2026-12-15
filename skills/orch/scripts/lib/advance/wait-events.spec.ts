@@ -1,23 +1,49 @@
-// 사건 대기(lib/advance/wait-events.ts). 보드 파일과 보드 도구는 실제로 쓰고, 사건 명령은 가짜 스크립트, 알림은 함수로 받는다.
+// 사건 대기(lib/advance/wait-events.ts). 보드 파일과 보드 도구는 실제로 쓰고, 사건 명령은 가짜 그룹 실행, 알림은 함수로 받는다.
+// 프로세스를 띄우지 않는다. 사건 명령은 runGroup 자리(group 옵션)의 가짜가 설정 글을 읽어 결과 종류로 답한다.
+// 프로세스 그룹을 끊고 거두는 일은 운영체제와 lib/proc.ts 의 runGroup 이 맡는다고 보고, 결과 종류마다의 판정과 알림을 본다.
+// 저장소는 `.git` 폴더 하나이고, 저장소 위치를 묻는 git 은 repoGit 이 lib/proc 의 run 과 gitExec 자리에서 답한다.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
-import { checkWaitEvents } from './wait-events.ts'
+import { withGitExec } from '../../../../../modules/kit/git-exec.ts'
+import { repoGit } from '../../../tests/helpers/repo-git.ts'
+import { groupOutcome, withRun, type GroupOptions, type GroupResult, type Runner } from '../proc.ts'
+import { checkWaitEvents as realCheckWaitEvents, type WaitEventsOptions } from './wait-events.ts'
 import { waitEventOf } from '../../core/step-ready.ts'
 import { waitEventLimitMs, waitEventsOf } from '../../core/wait-events.ts'
 
 type Json = Record<string, any>
 const LINE = '2. [wait: 사건 dev-eval] 평가 끝'
 
+const refuse: Runner = (argv) => {
+  throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+}
+const answerGit = repoGit(refuse)
+// 가짜 사건 명령의 설정 글. `fake <종류> [종료 코드] [stderr]` 꼴이고 종류는 exit, timeout, overflow 다
+type Fake = number | { code: number; stderr: string } | 'timeout' | 'overflow'
+const fakeCommand = (fake: Fake) => (typeof fake === 'number' ? `fake exit ${fake}` : typeof fake === 'object' ? `fake exit ${fake.code} ${fake.stderr}` : `fake ${fake}`)
+// runGroup 자리의 가짜. `sh -c <설정 글>` 을 받아 결과 종류를 낸다. 부른 cwd 를 calls 에 남긴다
+function fakeGroup(calls: string[]) {
+  return async (argv: string[], opts: GroupOptions): Promise<GroupResult> => {
+    assert.deepEqual(argv.slice(0, 2), ['sh', '-c'])
+    calls.push(String(opts.cwd))
+    const [head, kind, code, ...stderr] = argv[2].split(' ')
+    assert.equal(head, 'fake', `모르는 사건 명령: ${argv[2]}`)
+    const end = { status: null, signal: 'SIGTERM' as const }
+    if (kind === 'timeout') return { outcome: groupOutcome('timeout', end, opts.timeoutMs, opts.maxBuffer ?? 0), stdout: '', stderr: '' }
+    if (kind === 'overflow') return { outcome: groupOutcome('overflow', end, opts.timeoutMs, opts.maxBuffer ?? 0), stdout: '', stderr: '' }
+    return { outcome: groupOutcome(null, { status: Number(code), signal: null }, opts.timeoutMs, opts.maxBuffer ?? 0), stdout: '', stderr: stderr.join(' ') }
+  }
+}
+
 function setup(t: TestContext) {
   const root = tempDir('wait-events-', t)
   const repo = join(root, 'repo')
   mkdirSync(join(repo, '.orch/state'), { recursive: true })
-  spawnSync('git', ['init', '-q', repo])
+  mkdirSync(join(repo, '.git'))
   const board = join(repo, 'board.json')
   const saved = { ...process.env }
   Object.assign(process.env, { ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: join(root, 'machine') })
@@ -39,6 +65,13 @@ function setup(t: TestContext) {
   const rows = () => JSON.parse(readFileSync(board, 'utf8')).items
   const sent: string[] = []
   const logs: string[] = []
+  const ran: string[] = []
+  // 사건 대기를 가짜 git 과 가짜 그룹 실행 안에서 부른다
+  const checkWaitEvents = (dir: string, opts: WaitEventsOptions) =>
+    withGitExec(
+      (args, gitOpts) => answerGit(['git', ...args], { cwd: gitOpts.cwd }),
+      () => withRun(answerGit, () => realCheckWaitEvents(dir, { group: fakeGroup(ran), ...opts })),
+    )
   const check = (deadline: number | null = null, now?: () => number) =>
     checkWaitEvents(repo, {
       deadline,
@@ -48,19 +81,15 @@ function setup(t: TestContext) {
         sent.push(`${kind} ${text}`)
       },
     })
-  // 부를 때마다 카운터 파일에 한 줄을 더하고 code 로 끝나는 가짜 사건 명령
-  const counter = join(root, 'calls')
-  const command = (code: number | string) => `echo x >> ${counter}; ${typeof code === 'number' ? `exit ${code}` : code}`
+  const command = fakeCommand
+  // 사건 명령은 이 저장소(주 checkout)에서 돈다
   const calls = () => {
-    try {
-      return readFileSync(counter, 'utf8').trim().split('\n').length
-    } catch {
-      return 0
-    }
+    for (const cwd of ran) assert.equal(cwd, repo)
+    return ran.length
   }
   configure({ 'dev-eval': { command: command(1), timeout_sec: 5 } })
   put([item()])
-  return { root, repo, board, configure, put, item, rows, sent, logs, check, command, calls }
+  return { root, repo, board, configure, put, item, rows, sent, logs, check, checkWaitEvents, command, calls }
 }
 
 test('waitEventOf 는 이름 규칙에 맞는 사건 조건만 읽는다', () => {
@@ -128,25 +157,24 @@ test('같은 이름의 줄이 여럿이면 명령은 한 번 돈다', async (t) 
   assert.deepEqual(c.sent.sort(), ['WAIT-EVENT a 2 dev-eval', 'WAIT-EVENT b 2 dev-eval'])
 })
 
-test('명령 없음, 다른 코드, 시간 초과, 출력 초과는 한 번만 알리고 종류가 바뀌면 다시 알린다', { timeout: 60_000 }, async (t) => {
+test('명령 없음, 다른 코드, 시간 초과, 출력 초과는 한 번만 알리고 종류가 바뀌면 다시 알린다', async (t) => {
   const c = setup(t)
-  process.env.ORCH_KILL_GRACE_SEC = '1'
   c.configure({})
   await c.check()
   await c.check()
   assert.equal(c.sent.length, 1)
   assert.match(c.sent[0], /^WAIT-EVENT-ERROR a 2 dev-eval: 설정 board\.wait_events 에 이 이름이 없다$/)
-  c.configure({ 'dev-eval': { command: c.command('echo boom >&2; exit 3') } })
+  c.configure({ 'dev-eval': { command: c.command({ code: 3, stderr: 'boom' }) } })
   await c.check()
   await c.check()
   assert.equal(c.sent.length, 2)
   assert.match(c.sent[1], /: 종료 코드 3: boom$/)
-  c.configure({ 'dev-eval': { command: c.command('sleep 30'), timeout_sec: 1 } })
+  c.configure({ 'dev-eval': { command: c.command('timeout'), timeout_sec: 1 } })
   await c.check()
   await c.check()
   assert.equal(c.sent.length, 3)
   assert.match(c.sent[2], /1초 안에 끝나지 않아 끊었다/)
-  c.configure({ 'dev-eval': { command: c.command(`head -c 2000000 /dev/zero`) } })
+  c.configure({ 'dev-eval': { command: c.command('overflow') } })
   await c.check()
   await c.check()
   assert.equal(c.sent.length, 4)
@@ -215,7 +243,7 @@ test('시각 대기와 글 조건, 끝난 항목은 건드리지 않는다', asy
 test('줄을 끝낸 뒤 알림이 실패하면 다시 보내지 않고 failed 로 돌려준다', async (t) => {
   const c = setup(t)
   c.configure({ 'dev-eval': { command: c.command(0) } })
-  const result = await checkWaitEvents(c.repo, {
+  const result = await c.checkWaitEvents(c.repo, {
     deadline: null,
     log: () => {},
     notify: () => {
@@ -233,7 +261,7 @@ test('앞 줄을 알리는 동안 바뀐 뒤 줄은 옛 결과로 끝내지 않�
   c.put([c.item(), c.item({ id: 'b' })])
   const sent: string[] = []
   let changed = false
-  await checkWaitEvents(c.repo, {
+  await c.checkWaitEvents(c.repo, {
     deadline: null,
     log: () => {},
     notify: (kind, text) => {

@@ -1,10 +1,13 @@
-// lib/queue/queue-process.ts 의 머지 큐 판정. 저장소는 임시 git 저장소와 그 워크트리다.
+// lib/queue/queue-process.ts 의 머지 큐 판정. 저장소는 `.git` 폴더 하나로 만든 임시 저장소와 그 워크트리다.
+// 프로세스를 띄우지 않는다. 주 checkout 을 묻는 git 은 tests/helpers/repo-git.ts 의 가짜가 답한다(lib/proc.ts 의 withRun).
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { withRun } from '../proc.ts'
+import type { RunResult } from '../proc.ts'
+import { linkedWorktree, repoGit } from '../../../tests/helpers/repo-git.ts'
 import { isQueueCommand, repoArgOf, repoQueues } from './queue-process.ts'
 import { turnFile } from './queue-turn.ts'
 
@@ -13,15 +16,16 @@ let repo: string
 let worktree: string
 let other: string
 
-function git(cwd: string, args: string[]): void {
-  const done = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: tmp } })
-  assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`)
+// 가짜가 답하지 않는 명령은 거절로 끝내 테스트가 알게 한다
+const refuse = (argv: string[]): RunResult => {
+  throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
 }
+const gitFake = repoGit(refuse)
+// 주 checkout 을 묻는 판정은 가짜 git 아래에서 돈다
+const gitTest = (name: string, body: () => void) => test(name, () => withRun(gitFake, body))
 
 function init(dir: string): void {
-  mkdirSync(dir, { recursive: true })
-  git(dir, ['init', '-q', '-b', 'main'])
-  git(dir, ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'init'])
+  mkdirSync(join(dir, '.git'), { recursive: true })
 }
 
 before(() => {
@@ -31,7 +35,7 @@ before(() => {
   worktree = join(tmp, 'wt')
   init(repo)
   init(other)
-  git(repo, ['worktree', 'add', '-q', '-b', 'wt', worktree])
+  linkedWorktree(repo, worktree)
 })
 after(() => rmSync(tmp, { recursive: true, force: true }))
 
@@ -52,16 +56,16 @@ describe('isQueueCommand', () => {
 })
 
 describe('repoArgOf', () => {
-  test('절대경로 --repo 는 주 checkout 으로 바꾼다. 워크트리도 같은 주 checkout 이다', () => {
+  gitTest('절대경로 --repo 는 주 checkout 으로 바꾼다. 워크트리도 같은 주 checkout 이다', () => {
     assert.equal(repoArgOf(`node merge_queue.ts --repo ${repo} 9`), repo)
     assert.equal(repoArgOf(`node merge_queue.ts --repo=${worktree} 9`), repo)
   })
 
-  test('공백이 든 폴더는 뒤 낱말을 이어 찾는다', () => {
+  gitTest('공백이 든 폴더는 뒤 낱말을 이어 찾는다', () => {
     assert.equal(repoArgOf(`node merge_queue.ts --repo ${other} --run r 9`), other)
   })
 
-  test('--repo 가 없거나 상대경로이거나 없는 폴더면 null 이다', () => {
+  gitTest('--repo 가 없거나 상대경로이거나 없는 폴더면 null 이다', () => {
     assert.equal(repoArgOf('node merge_queue.ts 9'), null)
     assert.equal(repoArgOf('node merge_queue.ts --repo . 9'), null)
     assert.equal(repoArgOf(`node merge_queue.ts --repo ${join(tmp, 'missing')} 9`), null)
@@ -69,7 +73,7 @@ describe('repoArgOf', () => {
 })
 
 describe('repoQueues', () => {
-  test('같은 저장소의 큐만 고르고, 다른 저장소의 큐와 테스트 프로세스는 뺀다', () => {
+  gitTest('같은 저장소의 큐만 고르고, 다른 저장소의 큐와 테스트 프로세스는 뺀다', () => {
     const list = [
       { pid: 1, command: `node merge-with-finish.ts --repo ${worktree} --run r 9` },
       { pid: 2, command: `node merge_queue.ts --repo ${other} 9` },
@@ -87,7 +91,7 @@ describe('repoQueues', () => {
     )
   })
 
-  test('--repo 가 없어도 이 저장소에 그 pid 의 차례 기록이 있으면 이 저장소의 큐다', () => {
+  gitTest('--repo 가 없어도 이 저장소에 그 pid 의 차례 기록이 있으면 이 저장소의 큐다', () => {
     const file = turnFile(repo, 4242)
     mkdirSync(join(file, '..'), { recursive: true })
     writeFileSync(file, JSON.stringify({ pid: 4242, prs: [9], pr: 9, phase: '체크 대기', since: new Date().toISOString(), held: [] }))

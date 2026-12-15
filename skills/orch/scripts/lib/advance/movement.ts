@@ -119,9 +119,16 @@ export function lastCommitMs(path: string): number | null {
 export function worktreeState(path: string | null): string | null {
   if (!path || !isAbsolute(path) || !existsSync(join(path, '.git'))) return null
   const status = git(path, ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--no-renames', '--untracked-files=all', '-z'])
-  if (status.code !== 0 || !status.stdout.startsWith('# branch.oid ')) return null
+  if (status.code !== 0) return null
+  return statusState(path, status.stdout)
+}
+
+// worktreeState 의 hash. stdout 은 그 워크트리의 `git status --porcelain=v2 --branch -z` 출력이다. branch.oid 로 시작하지 않으면 null 이다.
+// branch.oid 밖의 머리 줄(upstream 같은 것)은 보지 않는다. 바뀐 파일과 추적하지 않는 파일은 작업 파일의 내용도 hash 에 넣는다
+export function statusState(path: string, stdout: string): string | null {
+  if (!stdout.startsWith('# branch.oid ')) return null
   const hash = createHash('sha256')
-  for (const record of status.stdout.split('\0')) {
+  for (const record of stdout.split('\0')) {
     if (record.startsWith('# ') && !record.startsWith('# branch.oid ')) continue
     hash.update(record).update('\0')
     const kind = record[0]

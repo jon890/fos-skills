@@ -46,6 +46,8 @@ export type WaitEventsOptions = {
   // 알림 전송. 실패하면 던진다
   notify: (kind: 'WAIT-EVENT' | 'WAIT-EVENT-ERROR', text: string) => void
   log: (line: string) => void
+  // 사건 명령을 돌리는 함수. 테스트가 가짜를 준다. 없으면 lib/proc.ts 의 runGroup 이다
+  group?: typeof runGroup
 }
 export type WaitEventsResult = { done: string[]; failed: string[] }
 
@@ -128,7 +130,7 @@ async function runEvents(repo: string, names: string[], events: Record<string, W
         opts.log(`WAIT-EVENT-SKIP ${name} 느린 틱의 남은 시간이 모자라 다음 틱으로 넘긴다`)
         return
       }
-      const done = await runGroup(['sh', '-c', event.command], { cwd: repo, timeoutMs: limit, maxBuffer: WAIT_EVENT_MAX_OUTPUT })
+      const done = await (opts.group ?? runGroup)(['sh', '-c', event.command], { cwd: repo, timeoutMs: limit, maxBuffer: WAIT_EVENT_MAX_OUTPUT })
       const verdict = waitVerdict(done.outcome)
       if (verdict.kind === 'failed') {
         const tail = done.stderr.trim().split('\n').at(-1)?.trim()

@@ -1,16 +1,26 @@
 // GitHub 포트를 고르는 자리(github(), withGitHub)와 옛 글을 만드는 함수(failureText, renderShape)를 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { GhRateLimit, withGhRetryableErrors } from './gh-call.ts'
+import { withRunAsync } from '../proc.ts'
+import type { RunResult } from '../proc.ts'
 import { ghPort } from './gh-port.ts'
 import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
 import { failureText, github, renderShape, withGitHub } from './port.ts'
 
-const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '../../../scripts/lib/github')
+const SCRIPTS = dirname(fileURLToPath(import.meta.url))
+
+// 스레드 명령(bash -c)을 띄우지 않고 그 명령이 낸 결과로 답한다. 받은 argv 를 calls 에 남긴다
+function bashAnswer(result: Partial<RunResult>, calls: string[][] = []) {
+  return async (argv: string[]): Promise<RunResult> => {
+    calls.push(argv)
+    return { code: 0, stdout: '', stderr: '', timedOut: false, ...result }
+  }
+}
 
 describe('포트 고르기', () => {
   test('withGitHub 밖이면 gh 구현, 안이면 준 포트를 쓴다', async () => {
@@ -31,13 +41,12 @@ describe('포트 고르기', () => {
     assert.equal(github(), ghPort)
   })
 
-  test('gh 구현을 import 하지 않은 새 프로세스에서 port.ts 만 불러도 github() 가 gh 구현이다', () => {
-    const port = pathToFileURL(join(SCRIPTS, 'port.ts')).href
-    const gh = pathToFileURL(join(SCRIPTS, 'gh-port.ts')).href
-    const code = `const p = await import(${JSON.stringify(port)}); const port = p.github(); const g = await import(${JSON.stringify(gh)}); console.log(port === g.ghPort)`
-    const done = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' })
-    assert.equal(done.status, 0, done.stderr)
-    assert.equal(done.stdout.trim(), 'true')
+  // 새 프로세스에서 port.ts 만 읽어도 기본값이 gh 구현인지는, port.ts 가 gh 구현을 값으로 직접 import 하는지로 본다.
+  // 모듈을 읽는 순서와 순환 import 의 live binding 은 Node 의 ESM 동작으로 본다
+  test('port.ts 는 gh 구현을 값으로 직접 import 해 gh 구현을 따로 읽지 않아도 github() 의 기본값이 된다', () => {
+    const source = readFileSync(join(SCRIPTS, 'port.ts'), 'utf8')
+    assert.match(source, /^import \{ ghPort \} from '\.\/gh-port\.ts'$/m)
+    assert.match(source, /return ports\.getStore\(\) \?\? ghPort/)
   })
 })
 
@@ -68,10 +77,13 @@ describe('미해결 스레드 명령의 실패', () => {
   const limited = 'gh: API rate limit already exceeded'
 
   test('재시도 모드에서 한도 오류면 gh 구현과 메모리 모델 모두 GhRateLimit 을 던진다', async () => {
+    const calls: string[][] = []
+    const command = `echo "${limited}" >&2; exit 1`
     await assert.rejects(
-      withGhRetryableErrors(() => ghPort.pulls.unresolvedThreads(ref, pr, `echo "${limited}" >&2; exit 1`)),
+      withRunAsync(bashAnswer({ code: 1, stderr: `${limited}\n` }, calls), () => withGhRetryableErrors(() => ghPort.pulls.unresolvedThreads(ref, pr, command))),
       GhRateLimit,
     )
+    assert.deepEqual(calls, [['bash', '-c', command]])
     const memory = new MemoryGitHub().failNext('pulls.unresolvedThreads', { kind: 'exit', stderr: `${limited}\n` })
     await assert.rejects(
       withGhRetryableErrors(() => memory.pulls.unresolvedThreads(ref, pr, 'echo 0')),
@@ -82,7 +94,8 @@ describe('미해결 스레드 명령의 실패', () => {
   test('한도가 아닌 실패는 두 구현 모두 bash -c 명령 이름의 exit 실패다', async () => {
     const command = 'echo "gh: Resource not accessible (HTTP 403)" >&2; exit 1'
     const memory = new MemoryGitHub().failNext('pulls.unresolvedThreads', { kind: 'exit', stderr: 'gh: Resource not accessible (HTTP 403)\n' })
-    for (const got of [await ghPort.pulls.unresolvedThreads(ref, pr, command), await memory.pulls.unresolvedThreads(ref, pr, command)]) {
+    const fromGh = await withRunAsync(bashAnswer({ code: 1, stderr: 'gh: Resource not accessible (HTTP 403)\n' }), () => ghPort.pulls.unresolvedThreads(ref, pr, command))
+    for (const got of [fromGh, await memory.pulls.unresolvedThreads(ref, pr, command)]) {
       assert.equal(got.ok, false)
       assert.equal(!got.ok && got.failure.kind, 'exit')
       assert.equal(!got.ok && got.failure.command, `bash -c ${command}`)

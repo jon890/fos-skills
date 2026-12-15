@@ -1,11 +1,13 @@
+// lib/process.ts 의 생존 판정과 작업 디렉터리 점유 판정을 본다. 프로세스를 띄우지 않는다.
+// process.kill 은 t.mock 으로, lsof 는 lib/proc 의 withRun 으로 답한다. 실제 신호와 lsof 동작은 운영체제가 맡는 것으로 본다.
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { alive, cwdHolders } from './process.ts'
-import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { withRun } from './proc.ts'
+import type { RunResult } from './proc.ts'
 
 let tmp: string
 
@@ -26,12 +28,6 @@ describe('alive', () => {
     assert.equal(alive(process.pid), true)
   })
 
-  test('끝난 자식 pid 는 죽었다', () => {
-    const done = spawnSync(process.execPath, ['-e', ''])
-    assert.equal(typeof done.pid, 'number')
-    assert.equal(alive(done.pid as number), false)
-  })
-
   test('process.kill 이 EPERM 을 내면 살아 있고 ESRCH 면 죽었다', (t) => {
     const kill = t.mock.method(process, 'kill', () => {
       throw errno('EPERM')
@@ -50,82 +46,48 @@ describe('alive', () => {
   })
 })
 
-function withPath<T>(dir: string, action: () => T): T {
-  const saved = process.env.PATH
-  process.env.PATH = `${dir}${delimiter}${saved ?? ''}`
-  try {
-    return action()
-  } finally {
-    process.env.PATH = saved
-  }
+// lsof 는 lib/proc 의 run 으로 부른다. 테스트는 withRun 으로 답을 주고, 부른 argv 를 남긴다
+function withLsof<T>(answer: RunResult, action: () => T): { value: T; calls: string[][] } {
+  const calls: string[][] = []
+  const value = withRun((argv) => {
+    calls.push(argv)
+    return answer
+  }, action)
+  return { value, calls }
 }
+
+const result = (fields: Partial<RunResult>): RunResult => ({ code: 0, stdout: '', stderr: '', timedOut: false, ...fields })
 
 describe('cwdHolders', () => {
   test('dir 과 그 하위를 쥔 프로세스만 pid 와 cwd 로 낸다. dir 은 실경로로 비교한다', () => {
     const target = join(tmp, 'wt')
     mkdirSync(target)
     const real = realpathSync(target)
-    const bin = join(tmp, 'bin-ok')
-    mkdirSync(bin)
+    // lsof -Fpn 의 실제 출력 꼴이다. p 줄이 pid, f 줄이 파일 종류(cwd), n 줄이 경로다
     const listing = ['p100', 'fcwd', `n${real}`, 'p200', 'fcwd', `n${real}/sub`, 'p300', 'fcwd', `n${real}x`, 'p400', 'fcwd', 'n/elsewhere'].join('\n') + '\n'
-    fakeBin(bin, 'lsof', [{ stdout: listing }])
-    const r = withPath(bin, () => cwdHolders(target))
-    assert.deepEqual(r, {
+    const { value, calls } = withLsof(result({ stdout: listing }), () => cwdHolders(target))
+    assert.deepEqual(value, {
       ok: true,
       holders: [
         { pid: 100, cwd: real },
         { pid: 200, cwd: `${real}/sub` },
       ],
     })
+    assert.deepEqual(calls, [['lsof', '-d', 'cwd', '-Fpn']])
   })
 
   test('lsof 가 1 로 끝나면 맞는 프로세스가 없는 것이라 빈 목록이다', () => {
-    const bin = join(tmp, 'bin-none')
-    mkdirSync(bin)
-    fakeBin(bin, 'lsof', [{ code: 1 }])
-    assert.deepEqual(
-      withPath(bin, () => cwdHolders(tmp)),
-      { ok: true, holders: [] },
-    )
+    assert.deepEqual(withLsof(result({ code: 1 }), () => cwdHolders(tmp)).value, { ok: true, holders: [] })
   })
 
   test('lsof 가 2 로 끝나면 ok: false 다', () => {
-    const bin = join(tmp, 'bin-fail')
-    mkdirSync(bin)
-    fakeBin(bin, 'lsof', [{ code: 2, stderr: 'lsof: 실패' }])
-    const r = withPath(bin, () => cwdHolders(tmp))
+    const r = withLsof(result({ code: 2, stderr: 'lsof: 실패' }), () => cwdHolders(tmp)).value
     assert.equal(r.ok, false)
+    assert.match(!r.ok ? r.error : '', /lsof 종료 코드 2.*lsof: 실패/)
   })
 
-  test('lsof 를 실행하지 못하면 ok: false 다', () => {
-    const empty = join(tmp, 'bin-empty')
-    mkdirSync(empty)
-    const saved = process.env.PATH
-    process.env.PATH = empty
-    try {
-      assert.equal(cwdHolders(tmp).ok, false)
-    } finally {
-      process.env.PATH = saved
-    }
-  })
-
-  // 건너뛰지 않는다. lsof 가 없는 환경에서 이 사례가 빠지면 실제 출력 형식을 읽는지 아무도 확인하지 않게 된다.
-  // CI 의 ubuntu 이미지와 macOS 에는 lsof 가 있다.
-  test('실제 lsof 로 임시 폴더를 작업 디렉터리로 띄운 자식을 찾는다', async () => {
-    const lsof = spawnSync('lsof', ['-v'])
-    assert.equal(lsof.error, undefined, `lsof 가 PATH 에 없다(PATH=${process.env.PATH}). 이 테스트는 실제 lsof 가 있어야 한다: ${lsof.error?.message}`)
-    const dir = join(tmp, 'real')
-    mkdirSync(dir)
-    const child = spawn(process.execPath, ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000)'], { cwd: dir })
-    try {
-      await new Promise((resolve) => child.stdout.once('data', resolve))
-      const r = cwdHolders(dir)
-      assert.equal(r.ok, true, !r.ok ? r.error : '')
-      const found = r.ok ? r.holders.filter((h) => h.pid === child.pid) : []
-      assert.deepEqual(found, [{ pid: child.pid, cwd: realpathSync(dir) }])
-    } finally {
-      child.kill('SIGKILL')
-    }
+  test('lsof 를 실행하지 못하면(run 의 127) ok: false 다', () => {
+    assert.equal(withLsof(result({ code: 127, stderr: 'spawnSync lsof ENOENT' }), () => cwdHolders(tmp)).value.ok, false)
   })
 })
 

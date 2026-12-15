@@ -29,16 +29,24 @@ export function orchArgs(argv: string[], env: NodeJS.ProcessEnv): { args: string
   return { args: ['board', 'approval', ...argv] }
 }
 
-export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
-  const planned = orchArgs(argv, env)
-  if ('code' in planned) {
-    process.stderr.write(planned.message + '\n')
-    return planned.code
-  }
-  const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ORCH_ENTRY, ...planned.args], { stdio: 'inherit', env })
+// orch 를 args 로 부르고 그 종료 코드를 낸다. 테스트는 진입점의 main 을 같은 프로세스에서 부르는 것으로 바꾼다
+export type OrchStart = (args: string[], env: NodeJS.ProcessEnv) => number | Promise<number>
+
+// 같은 번들의 진입점을 자식 프로세스로 띄우고 출력은 그대로 물려준다. 띄우지 못하면 126 이다
+function spawnOrch(args: string[], env: NodeJS.ProcessEnv): number {
+  const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ORCH_ENTRY, ...args], { stdio: 'inherit', env })
   if (result.error) {
     process.stderr.write(`orch 를 띄우지 못했다: ${result.error.message}\n`)
     return 126
   }
   return result.status ?? 1
+}
+
+export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env, start: OrchStart = spawnOrch): Promise<number> {
+  const planned = orchArgs(argv, env)
+  if ('code' in planned) {
+    process.stderr.write(planned.message + '\n')
+    return planned.code
+  }
+  return start(planned.args, env)
 }

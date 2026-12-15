@@ -1,13 +1,16 @@
 // lib/coordinator/loop.ts 의 생존 판정과 알림 파일, 커서를 임시 orch 루트(ORCH_DIR)로 본다. loop.json 은 테스트가 직접 쓴다.
+// 프로세스를 띄우지 않는다. pid 생존(process.kill 신호 0)은 t.mock 으로, ps 와 git 은 lib/proc 의 withRun 으로 답한다.
 
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import type { TestContext } from 'node:test'
 import { isLoopProcess, loopFile, loopStatus, recheckMs, registerRun, registeredRuns } from './loop.ts'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { withRun } from '../proc.ts'
+import type { RunOptions, RunResult, Runner } from '../proc.ts'
+import { repoGit } from '../../../tests/helpers/repo-git.ts'
 
 let tmp: string
 let repo: string
@@ -15,10 +18,41 @@ const saved = {
   ORCH_DIR: process.env.ORCH_DIR,
   GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES,
   ORCH_LOOP_ALIVE_SEC: process.env.ORCH_LOOP_ALIVE_SEC,
-  PATH: process.env.PATH,
 }
 
+// 가짜 프로세스 표. pid 마다 ps -o command= 가 낼 명령줄이다. 표에 있는 pid 만 살아 있다
+let commands: Map<number, string>
+// ps 가 실패하게 한다
+let psFails = false
+const refused: string[][] = []
+const refuse: Runner = (argv) => {
+  refused.push(argv)
+  return { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false }
+}
+// ps 는 표로, git 은 .git 없는 임시 폴더라 저장소 밖으로 답한다(repo-git.ts)
+const runner: Runner = (argv: string[], opts: RunOptions = {}): RunResult => {
+  if (argv[0] !== 'ps') return repoGit(refuse)(argv, opts)
+  if (psFails) return { code: 1, stdout: '', stderr: 'ps: 실패\n', timedOut: false }
+  const pid = Number(argv[argv.indexOf('-p') + 1])
+  const line = commands.get(pid)
+  return line === undefined ? { code: 1, stdout: '', stderr: '', timedOut: false } : { code: 0, stdout: `${line}\n`, stderr: '', timedOut: false }
+}
+
+// 표에 있는 pid 와 이 프로세스만 살아 있게 process.kill(pid, 0) 을 바꾼다. 그 밖의 pid 는 ESRCH 다
+function fakeProcesses(t: TestContext, table: Record<number, string>): void {
+  commands = new Map(Object.entries(table).map(([pid, line]) => [Number(pid), line]))
+  if (!commands.has(process.pid)) commands.set(process.pid, `${process.execPath} --test loop.spec.ts`)
+  t.mock.method(process, 'kill', (pid: number) => {
+    if (commands.has(pid)) return true
+    throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' })
+  })
+}
+const faked = <T>(action: () => T): T => withRun(runner, action)
+
 beforeEach(() => {
+  commands = new Map([[process.pid, `${process.execPath} --test loop.spec.ts`]])
+  psFails = false
+  refused.length = 0
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'lib-loop-')))
   repo = join(tmp, 'repo')
   mkdirSync(repo)
@@ -27,6 +61,7 @@ beforeEach(() => {
   process.env.GIT_CEILING_DIRECTORIES = tmp
 })
 afterEach(() => {
+  assert.deepEqual(refused, [], '가짜가 답하지 않은 명령을 띄우려 했다')
   rmSync(tmp, { recursive: true, force: true })
   for (const [key, value] of Object.entries(saved)) {
     if (value === undefined) delete process.env[key]
@@ -36,13 +71,14 @@ afterEach(() => {
 
 const NOW = Date.parse('2026-10-25T12:00:00.000Z')
 
-test('Run 등록은 코디네이터 터미널을 보존하고 --start 재등록 때 갱신한다', () => {
-  registerRun(repo, 'r', null, false, 'term_first')
-  registerRun(repo, 'r', 'specs', false)
-  assert.deepEqual(registeredRuns(repo), [{ run: 'r', specs_dir: 'specs', registered_at: registeredRuns(repo)[0].registered_at, coordinator_terminal: 'term_first' }])
-  registerRun(repo, 'r', null, false, 'term_current')
-  assert.equal(registeredRuns(repo)[0].coordinator_terminal, 'term_current')
-})
+test('Run 등록은 코디네이터 터미널을 보존하고 --start 재등록 때 갱신한다', () =>
+  faked(() => {
+    registerRun(repo, 'r', null, false, 'term_first')
+    registerRun(repo, 'r', 'specs', false)
+    assert.deepEqual(registeredRuns(repo), [{ run: 'r', specs_dir: 'specs', registered_at: registeredRuns(repo)[0].registered_at, coordinator_terminal: 'term_first' }])
+    registerRun(repo, 'r', null, false, 'term_current')
+    assert.equal(registeredRuns(repo)[0].coordinator_terminal, 'term_current')
+  }))
 
 function ago(seconds: number): string {
   return new Date(NOW - seconds * 1000).toISOString()
@@ -55,58 +91,60 @@ function writeState(fields: Record<string, unknown>): void {
 }
 
 describe('loopStatus', () => {
-  test('틱이 65분 걸려도 alive_at 이 새로우면 살아 있다', () => {
-    // send-to-worker 가 끝난 dispatch 이어 쓰기를 기다리는 긴 틱이다
-    writeState({ alive_at: ago(10), last_tick: ago(65 * 60), tick_sec: 300 })
-    const status = loopStatus(repo, NOW)
-    assert.equal(status.alive, true, JSON.stringify(status))
-  })
+  test('틱이 65분 걸려도 alive_at 이 새로우면 살아 있다', () =>
+    faked(() => {
+      // send-to-worker 가 끝난 dispatch 이어 쓰기를 기다리는 긴 틱이다
+      writeState({ alive_at: ago(10), last_tick: ago(65 * 60), tick_sec: 300 })
+      const status = loopStatus(repo, NOW)
+      assert.equal(status.alive, true, JSON.stringify(status))
+    }))
 
-  test('alive_at 이 max(3 × tick_sec, 120) 초보다 오래되면 죽었다', () => {
-    // tick_sec 10 이면 기준은 120초다. 119초 전은 살아 있고 121초 전은 죽었다
-    writeState({ tick_sec: 10, alive_at: ago(119) })
-    assert.equal(loopStatus(repo, NOW).alive, true)
-    writeState({ tick_sec: 10, alive_at: ago(121) })
-    const dead = loopStatus(repo, NOW)
-    assert.equal(dead.alive, false)
-    assert.ok(!dead.alive && dead.reason === `alive_at ${ago(121)} 이후 응답 없음`, JSON.stringify(dead))
-    // tick_sec 300 이면 기준은 900초다
-    writeState({ tick_sec: 300, alive_at: ago(899) })
-    assert.equal(loopStatus(repo, NOW).alive, true)
-  })
+  test('alive_at 이 max(3 × tick_sec, 120) 초보다 오래되면 죽었다', () =>
+    faked(() => {
+      // tick_sec 10 이면 기준은 120초다. 119초 전은 살아 있고 121초 전은 죽었다
+      writeState({ tick_sec: 10, alive_at: ago(119) })
+      assert.equal(loopStatus(repo, NOW).alive, true)
+      writeState({ tick_sec: 10, alive_at: ago(121) })
+      const dead = loopStatus(repo, NOW)
+      assert.equal(dead.alive, false)
+      assert.ok(!dead.alive && dead.reason === `alive_at ${ago(121)} 이후 응답 없음`, JSON.stringify(dead))
+      // tick_sec 300 이면 기준은 900초다
+      writeState({ tick_sec: 300, alive_at: ago(899) })
+      assert.equal(loopStatus(repo, NOW).alive, true)
+    }))
 
-  test('끝난 자식 프로세스의 pid 면 죽었다', () => {
-    const done = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' })
-    const pid = Number(done.stdout)
-    writeState({ pid, alive_at: ago(1) })
-    assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `pid ${pid} 종료` })
-  })
+  test('끝난 프로세스의 pid 면 죽었다', (t) =>
+    faked(() => {
+      fakeProcesses(t, {})
+      const pid = 424242
+      writeState({ pid, alive_at: ago(1) })
+      assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `pid ${pid} 종료` })
+    }))
 
-  test('alive_at 만 오래됐고 pid 가 살아 있는 루프 프로세스면 recheck 를 붙이고, 루프가 아닌 프로세스면 붙이지 않는다', async (t) => {
-    // 명령줄에 orch-loop 가 든 살아 있는 프로세스다
-    const fakeLoop = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'orch-loop'], { stdio: 'ignore' })
-    t.after(() => fakeLoop.kill('SIGKILL'))
-    await new Promise((resolve) => fakeLoop.once('spawn', resolve))
-    writeState({ pid: fakeLoop.pid, tick_sec: 10, alive_at: ago(121) })
-    assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음`, recheck: true })
-    // 이 테스트 프로세스의 명령줄(loop.spec.ts)에는 orch-loop 가 없다
-    writeState({ tick_sec: 10, alive_at: ago(121) })
-    assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음` })
-  })
+  test('alive_at 만 오래됐고 pid 가 살아 있는 루프 프로세스면 recheck 를 붙이고, 루프가 아닌 프로세스면 붙이지 않는다', (t) =>
+    faked(() => {
+      // 명령줄에 orch-loop 가 든 살아 있는 프로세스다
+      const loopPid = 424243
+      fakeProcesses(t, { [loopPid]: `${process.execPath} -e setInterval(() => {}, 1000) orch-loop` })
+      writeState({ pid: loopPid, tick_sec: 10, alive_at: ago(121) })
+      assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음`, recheck: true })
+      // 이 테스트 프로세스의 명령줄(loop.spec.ts)에는 orch-loop 가 없다
+      writeState({ tick_sec: 10, alive_at: ago(121) })
+      assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음` })
+    }))
 
-  test('ps 가 실패하면 살아 있는 pid 는 판정할 수 없어(null) recheck 를 붙이고, 죽은 pid 는 루프가 아니다', async (t) => {
-    // 명령줄에 orch-loop 가 없는 프로세스다. ps 가 성공하면 recheck 가 붙지 않는다
-    const other = spawn('sleep', ['60'], { stdio: 'ignore' })
-    t.after(() => other.kill('SIGKILL'))
-    await new Promise((resolve) => other.once('spawn', resolve))
-    const done = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' })
-    fakeBin(tmp, 'ps', [{ code: 1, stderr: 'ps: 실패\n' }])
-    process.env.PATH = `${tmp}${delimiter}${dirname(process.execPath)}${delimiter}${saved.PATH ?? ''}`
-    assert.equal(isLoopProcess(other.pid as number), null)
-    assert.equal(isLoopProcess(Number(done.stdout)), false)
-    writeState({ pid: other.pid, tick_sec: 10, alive_at: ago(121) })
-    assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음`, recheck: true })
-  })
+  test('ps 가 실패하면 살아 있는 pid 는 판정할 수 없어(null) recheck 를 붙이고, 죽은 pid 는 루프가 아니다', (t) =>
+    faked(() => {
+      // 명령줄에 orch-loop 가 없는 살아 있는 프로세스다. ps 가 성공하면 recheck 가 붙지 않는다
+      const other = 424244
+      fakeProcesses(t, { [other]: 'sleep 60' })
+      assert.equal(isLoopProcess(other), false)
+      psFails = true
+      assert.equal(isLoopProcess(other), null)
+      assert.equal(isLoopProcess(424245), false)
+      writeState({ pid: other, tick_sec: 10, alive_at: ago(121) })
+      assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음`, recheck: true })
+    }))
 
   test('recheckMs 는 ORCH_LOOP_ALIVE_SEC 에 5초를 더하고, 값이 없거나 양수가 아니면 30초에 더한다', () => {
     process.env.ORCH_LOOP_ALIVE_SEC = '0.5'
@@ -117,10 +155,11 @@ describe('loopStatus', () => {
     assert.equal(recheckMs(), 35_000)
   })
 
-  test('loop.json 이 없거나 깨졌으면 죽었고 이유는 없음이다', () => {
-    assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: '없음' })
-    writeState({})
-    writeFileSync(loopFile(repo), '{깨짐')
-    assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: '없음' })
-  })
+  test('loop.json 이 없거나 깨졌으면 죽었고 이유는 없음이다', () =>
+    faked(() => {
+      assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: '없음' })
+      writeState({})
+      writeFileSync(loopFile(repo), '{깨짐')
+      assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: '없음' })
+    }))
 })

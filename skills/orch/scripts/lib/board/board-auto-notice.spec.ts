@@ -1,11 +1,25 @@
-// 자동 반영 알림(lib/board/board-auto-notice.ts)을 임시 저장소의 보드와 가짜 전송으로 본다
+// 자동 반영 알림(lib/board/board-auto-notice.ts)을 임시 저장소의 보드와 가짜 전송으로 본다.
+// 저장소는 `.git` 폴더 하나로 두고, 주 checkout 을 묻는 git 은 repoGit 이 답한다(프로세스를 띄우지 않는다)
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { git } from '../../../../../modules/testkit/git.ts'
-import { autoNoticeLine, notifyAuto, type AutoRecord } from './board-auto-notice.ts'
+import { repoGit } from '../../../tests/helpers/repo-git.ts'
+import { withRun, type Runner } from '../proc.ts'
+import { withGitExec } from '../../../../../modules/kit/git-exec.ts'
+import { autoNoticeLine, notifyAuto as realNotifyAuto, type AutoRecord } from './board-auto-notice.ts'
+
+const refuse: Runner = (argv) => {
+  throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+}
+const answer = repoGit(refuse)
+// lib/proc 의 run 과 modules/kit/git-exec 의 gitExec 둘 다 같은 가짜로 답한다
+const notifyAuto = (...args: Parameters<typeof realNotifyAuto>) =>
+  withGitExec(
+    (gitArgs, opts) => answer(['git', ...gitArgs], { cwd: opts.cwd }),
+    () => withRun(answer, () => realNotifyAuto(...args)),
+  )
 
 let root: string
 let repo: string
@@ -15,7 +29,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'board-auto-notice-')))
   repo = join(root, 'repo')
   mkdirSync(join(repo, '.orch'), { recursive: true })
-  git(repo, ['init', '-q', '-b', 'main'])
+  mkdirSync(join(repo, '.git'))
   board = join(repo, '.orch', 'board.json')
   for (const key of ['ORCH_DIR', 'ORCH_MACHINE_DIR']) saved[key] = process.env[key]
   Object.assign(process.env, { ORCH_DIR: join(repo, '.orch'), ORCH_MACHINE_DIR: join(root, 'machine') })

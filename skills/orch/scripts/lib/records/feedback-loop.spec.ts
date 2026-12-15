@@ -1,61 +1,178 @@
+// 여러 저장소의 피드백 조회와 알림 조건(lib/records/feedback-loop.ts)을 본다. 프로세스를 띄우지 않는다.
+// git 은 modules/testkit/git-memory.ts 의 MemoryGit 이 답하고, gh 는 withGhCall 로 끼운 함수, ssh 와 orca 는 in-process.ts 의 runner 가 답한다.
+// gh 가 받은 host 와 repoFromCwd 를 GH_HOST, GH_REPO 환경으로 바꾸는 일은 lib/github/gh-call.ts 가 맡는다. 여기서는 feedback-loop 이 넘긴 값만 본다.
+
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, test } from 'node:test'
+import { afterEach, beforeEach, test as nodeTest } from 'node:test'
+import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
+import { main as orch } from '../../../bin/orch.ts'
+import { throughEntry } from '../../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import type { InProcessOptions } from '../../../tests/helpers/in-process.ts'
+import { main as feedbackCandidates } from '../../feedback/feedback-candidates.ts'
+import type { GhCall } from '../github/gh-port.ts'
+import { withGhCall } from '../github/gh-port.ts'
+import type { RunResult } from '../proc.ts'
 import { collectFeedback, feedbackRepos, localFeedbackCount, notifyFeedback, prResult, releasedVersion, versionResult } from './feedback-loop.ts'
 import { duplicateOf, parse, render } from './feedback.ts'
 
 let root: string, core: string, local: string, merged: string
-const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' }
+let mem: MemoryGit
+// 테스트마다 바꾸는 gh, ssh, orca 의 답이다. ssh 와 orca 가 null 이면 runner 가 거절한다
+let gh: GhCall
+let ssh: ((args: string[]) => RunResult) | null
+let orcaRepos: unknown[] | null
+
+const ok = (stdout: string): RunResult => ({
+  code: 0,
+  stdout,
+  stderr: '',
+  timedOut: false,
+})
+const failed = (stderr: string): RunResult => ({
+  code: 1,
+  stdout: '',
+  stderr,
+  timedOut: false,
+})
+
 function git(repo: string, ...args: string[]): string {
-  return execFileSync('git', args, { cwd: repo, encoding: 'utf8', env: gitEnv }).trim()
+  const done = mem.run(args, { cwd: repo })
+  assert.equal(done.code, 0, done.stderr)
+  return done.stdout.trim()
 }
+
+// 가짜 git 이 모르는 `log --first-parent --reverse --format=%H <범위> -- <경로>` 를 같은 뜻으로 풀어 답한다.
+// 테스트 저장소는 갈래 없이 한 줄이라 첫 부모 경로가 곧 전체 경로다. 범위의 커밋 가운데 그 경로를 바꾼 것을 오래된 것부터 낸다
+function pathLog(args: string[], cwd: string | undefined): RunResult | null {
+  if (args[0] !== 'log' || !args.includes('--first-parent')) return null
+  const file = args[args.indexOf('--') + 1]
+  const range = args.find((a) => a.includes('..'))
+  if (!range || !file) return null
+  const listed = mem.run(['log', '--name-only', '--format=%H', range], { cwd })
+  if (listed.code !== 0) return listed
+  const touched: string[] = []
+  let current = ''
+  for (const line of listed.stdout.split('\n')) {
+    if (/^[0-9a-f]{40}$/.test(line)) current = line
+    else if (line === file && current) touched.push(current)
+  }
+  return ok(
+    touched
+      .reverse()
+      .map((sha) => `${sha}\n`)
+      .join(''),
+  )
+}
+
+const runner: InProcessOptions['runner'] = (argv, opts, refuse) => {
+  if (argv[0] === 'git') {
+    const args = argv.slice(1)
+    const done = pathLog(args, opts.cwd) ?? mem.run(args, { cwd: opts.cwd })
+    return { ...done, timedOut: false }
+  }
+  if (argv[0] === 'ssh' && ssh) return ssh(argv.slice(1))
+  if (argv[0] === 'orca' && argv[1] === 'repo' && argv[2] === 'list' && orcaRepos) return ok(JSON.stringify({ ok: true, result: { repos: orcaRepos } }))
+  return refuse(argv, opts)
+}
+
+// 테스트 본문을 같은 프로세스 실행 안에서 돌린다. 몰래 띄운 프로세스나 거절된 명령이 있으면 실패로 알린다
+async function inRepos(body: () => void | Promise<void>): Promise<void> {
+  let thrown: unknown
+  const done = await inProcess(
+    () =>
+      withGhCall(
+        (args, opts) => gh(args, opts),
+        async () => {
+          try {
+            await body()
+          } catch (error) {
+            thrown = error
+          }
+          return 0
+        },
+      ),
+    {
+      runner,
+      env: { ORCA: undefined, GH: undefined, ORCA_TERMINAL_HANDLE: undefined },
+    },
+  )
+  if (thrown) throw thrown
+  assert.equal(done.code, 0, done.stderr)
+  assert.deepEqual(done.spawned, [], '알려 둔 명령 말고는 부르지 않는다')
+}
+const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => inRepos(body))
+
+// 예전 가짜 gh 와 같다. PR 3 은 닫힘, 4 는 열림, 5 는 조회 실패, 나머지는 merged 커밋으로 머지됨이다
+const defaultGh: GhCall = (args) => {
+  const pr = args[2]
+  if (pr === '5') return failed('')
+  return ok(JSON.stringify(pr === '3' ? { state: 'CLOSED' } : pr === '4' ? { state: 'OPEN' } : { state: 'MERGED', mergeCommit: { oid: merged } }))
+}
+// origin 호스트를 받았는지 본다. host 가 다르거나 GH_REPO 를 따르면(repoFromCwd 가 아니면) 실패한다
+const hostGh =
+  (host: string, reply: unknown): GhCall =>
+  (_args, opts) =>
+    opts.host === host && opts.repoFromCwd === true ? ok(JSON.stringify(reply)) : failed(`wrong host ${opts.host} repoFromCwd=${opts.repoFromCwd}`)
+
 function candidate(repo: string, slug: string, status: string, target?: string): string {
   const dir = join(repo, '.orch', 'feedback')
   mkdirSync(dir, { recursive: true })
   const file = join(dir, `${slug}.md`)
-  const text = render(slug, { 스킬: 'orch (SKILL.md)', 대상: target || '확인 필요', 상황: '실행', 문제: '실패', '바라는 기능': '개선', 근거: 'log:1', 판단: '반복·구조·효과 확인', 상태: status })
+  const text = render(slug, {
+    스킬: 'orch (SKILL.md)',
+    대상: target || '확인 필요',
+    상황: '실행',
+    문제: '실패',
+    '바라는 기능': '개선',
+    근거: 'log:1',
+    판단: '반복·구조·효과 확인',
+    상태: status,
+  })
   writeFileSync(file, target ? text : text.replace(/^- 대상: .*\n/m, ''))
   return file
 }
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'feedback-loop-'))
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'feedback-loop-')))
   core = join(root, 'fos-skills')
   local = join(root, 'sample')
+  mem = new MemoryGit()
   for (const repo of [core, local]) {
     mkdirSync(repo)
     git(repo, 'init', '-q', '-b', 'main')
   }
   mkdirSync(join(core, '.claude-plugin'))
   writeFileSync(join(core, '.claude-plugin', 'plugin.json'), '{"version":"1.0.0"}\n')
-  git(core, 'add', '.')
-  git(core, 'commit', '-qm', 'initial')
+  git(core, 'add', '-A')
+  git(core, 'commit', '-q', '-m', 'initial')
   writeFileSync(join(core, 'change.txt'), 'merged\n')
-  git(core, 'add', '.')
-  git(core, 'commit', '-qm', 'merged PR')
+  git(core, 'add', '-A')
+  git(core, 'commit', '-q', '-m', 'merged PR')
   merged = git(core, 'rev-parse', 'HEAD')
   writeFileSync(join(core, '.claude-plugin', 'plugin.json'), '{"version":"1.1.0"}\n')
-  git(core, 'add', '.')
-  git(core, 'commit', '-qm', 'version')
+  git(core, 'add', '-A')
+  git(core, 'commit', '-q', '-m', 'version')
   git(core, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
-  const gh = join(root, 'gh')
-  writeFileSync(
-    gh,
-    '#!/usr/bin/env node\nconst pr=process.argv[4];if(pr==="5")process.exit(1);process.stdout.write(JSON.stringify(pr==="3"?{state:"CLOSED"}:pr==="4"?{state:"OPEN"}:{state:"MERGED",mergeCommit:{oid:process.env.FEEDBACK_MERGED_SHA}}))\n',
-  )
-  chmodSync(gh, 0o755)
-  process.env.GH = gh
-  process.env.FEEDBACK_MERGED_SHA = merged
+  gh = defaultGh
+  ssh = null
+  orcaRepos = null
 })
 afterEach(() => {
-  delete process.env.GH
-  delete process.env.FEEDBACK_MERGED_SHA
-  delete process.env.ORCA
-  delete process.env.GH_HOST
-  delete process.env.GH_REPO
   rmSync(root, { recursive: true, force: true })
+})
+
+// 진입점 확인은 파일 앞쪽에 둔다(check-subcommand-tests.ts 가 테스트 파일의 호출을 센다)
+nodeTest('orch feedback collect 와 notify 는 feedback-candidates.ts 를 같은 인자로 부른다', async () => {
+  const routed = (r: Awaited<ReturnType<typeof throughEntry>>) => {
+    assert.equal(r.code, 0, r.stderr)
+    return r.started.map((s) => [s.script, s.args])
+  }
+  const script = 'feedback/feedback-candidates.ts'
+  assert.deepEqual(routed(await throughEntry((start) => orch(['feedback', 'collect', '--trash', 'trash'], start), root)), [[script, ['collect', '--trash', 'trash']]])
+  assert.deepEqual(routed(await throughEntry((start) => orch(['feedback', 'notify', '--trash', 'trash'], start), root)), [[script, ['notify', '--trash', 'trash']]])
 })
 
 test('보드는 후보와 받은 알림을 저장소별로 세고 보류는 뺀다', () => {
@@ -74,6 +191,7 @@ test('보드는 후보와 받은 알림을 저장소별로 세고 보류는 뺀�
   assert.equal(localFeedbackCount(local, repos), 3)
 })
 
+// 기본 알림 경로는 터미널 핸들이 없어 받는 메인 없음으로 읽힌다
 test('PR 머지 뒤 실제 version 변경 commit이 있어야 알림 대상으로 분류한다', () => {
   assert.equal(releasedVersion(core, merged), '1.1.0')
   const coreFile = candidate(local, 'accepted', '채택 #2')
@@ -88,11 +206,12 @@ test('PR 머지 뒤 실제 version 변경 commit이 있어야 알림 대상으�
     { name: 'sample', path: local },
   ]
   const result = collectFeedback(repos)
-  process.env.GH = join(root, 'missing-gh')
+  // 보드 개수는 PR 을 조회하지 않는다
+  gh = () => assert.fail('보드 개수는 gh 를 부르지 않는다')
   assert.equal(localFeedbackCount(core, repos), 2, 'core 보드는 후보와 마지막 분류의 보낼 알림을 센다')
   assert.equal(localFeedbackCount(local, repos), 1, '다른 저장소는 자기 몫 후보만 센다')
   assert.equal(localFeedbackCount(core, repos, Date.now() + 31 * 60 * 1000), 1, '오래된 분류는 보낼 알림에 쓰지 않는다')
-  process.env.GH = join(root, 'gh')
+  gh = defaultGh
   assert.deepEqual(result.rows.map((row) => [row.candidate.slug, row.group]).sort(), [
     ['accepted', '보낼 알림'],
     ['closed', '닫힌 PR'],
@@ -113,13 +232,7 @@ test('PR 머지 뒤 실제 version 변경 commit이 있어야 알림 대상으�
 })
 
 test('셸의 GH_HOST 가 다른 호스트여도 PR 은 저장소 origin 호스트로 조회한다', () => {
-  const gh = join(root, 'gh-host')
-  writeFileSync(
-    gh,
-    '#!/usr/bin/env node\nif(process.env.GH_HOST!=="github.com"||process.env.GH_REPO){process.stderr.write("wrong host "+process.env.GH_HOST);process.exit(1)}\nprocess.stdout.write(JSON.stringify({state:"MERGED",mergeCommit:{oid:process.env.FEEDBACK_MERGED_SHA}}))\n',
-  )
-  chmodSync(gh, 0o755)
-  process.env.GH = gh
+  gh = hostGh('github.com', { state: 'MERGED', mergeCommit: { oid: merged } })
   process.env.GH_HOST = 'git.internal.example'
   process.env.GH_REPO = 'git.internal.example/team/other'
   git(core, 'remote', 'add', 'origin', 'git@github.com:example/fos-skills.git')
@@ -133,70 +246,25 @@ test('셸의 GH_HOST 가 다른 호스트여도 PR 은 저장소 origin 호스�
 })
 
 test('origin 이 ssh 별칭이면 별칭을 풀어 실제 GitHub 호스트로 조회한다', () => {
-  const gh = join(root, 'gh-alias')
-  writeFileSync(
-    gh,
-    '#!/usr/bin/env node\nif(process.env.GH_HOST!=="github.com"||process.env.GH_REPO){process.stderr.write("wrong host "+process.env.GH_HOST);process.exit(1)}\nprocess.stdout.write(JSON.stringify({state:"MERGED",mergeCommit:{oid:process.env.FEEDBACK_MERGED_SHA}}))\n',
-  )
-  chmodSync(gh, 0o755)
-  const bin = join(root, 'bin')
-  mkdirSync(bin)
-  writeFileSync(join(bin, 'ssh'), '#!/bin/sh\n[ "$1" = "-G" ] && [ "$2" = "gh-alias-example" ] && { echo "user git"; echo "hostname github.com"; exit 0; }\nexit 255\n')
-  chmodSync(join(bin, 'ssh'), 0o755)
-  const path = process.env.PATH
-  process.env.PATH = `${bin}:${path}`
-  process.env.GH = gh
+  gh = hostGh('github.com', { state: 'MERGED', mergeCommit: { oid: merged } })
+  ssh = (args) => (args[0] === '-G' && args[1] === 'gh-alias-example' ? ok('user git\nhostname github.com\n') : { code: 255, stdout: '', stderr: '', timedOut: false })
   process.env.GH_HOST = 'git.internal.example'
   git(core, 'remote', 'add', 'origin', 'git@gh-alias-example:example/fos-skills.git')
-  try {
-    assert.deepEqual(prResult(core, 2), { state: 'merged', sha: merged })
-  } finally {
-    process.env.PATH = path
-  }
+  assert.deepEqual(prResult(core, 2), { state: 'merged', sha: merged })
 })
 
 test('ssh 가 별칭을 풀지 못하면 origin 의 호스트 이름을 그대로 쓴다', () => {
-  const gh = join(root, 'gh-raw')
-  writeFileSync(
-    gh,
-    '#!/usr/bin/env node\nif(process.env.GH_HOST!=="unknown-alias-example"){process.stderr.write("wrong host "+process.env.GH_HOST);process.exit(1)}\nprocess.stdout.write(JSON.stringify({state:"OPEN"}))\n',
-  )
-  chmodSync(gh, 0o755)
-  const bin = join(root, 'bin')
-  mkdirSync(bin)
-  writeFileSync(join(bin, 'ssh'), '#!/bin/sh\nexit 255\n')
-  chmodSync(join(bin, 'ssh'), 0o755)
-  const path = process.env.PATH
-  process.env.PATH = `${bin}:${path}`
-  process.env.GH = gh
+  gh = hostGh('unknown-alias-example', { state: 'OPEN' })
+  ssh = () => ({ code: 255, stdout: '', stderr: '', timedOut: false })
   git(core, 'remote', 'add', 'origin', 'git@unknown-alias-example:example/fos-skills.git')
-  try {
-    assert.deepEqual(prResult(core, 2), { state: 'open' })
-  } finally {
-    process.env.PATH = path
-  }
+  assert.deepEqual(prResult(core, 2), { state: 'open' })
 })
 
 test('https origin 은 ssh 설정이 호스트를 바꿔도 origin 의 호스트로 조회한다', () => {
-  const gh = join(root, 'gh-https')
-  writeFileSync(
-    gh,
-    '#!/usr/bin/env node\nif(process.env.GH_HOST!=="code.example.test"){process.stderr.write("wrong host "+process.env.GH_HOST);process.exit(1)}\nprocess.stdout.write(JSON.stringify({state:"OPEN"}))\n',
-  )
-  chmodSync(gh, 0o755)
-  const bin = join(root, 'bin')
-  mkdirSync(bin)
-  writeFileSync(join(bin, 'ssh'), '#!/bin/sh\necho "hostname ssh.example.test"\n')
-  chmodSync(join(bin, 'ssh'), 0o755)
-  const path = process.env.PATH
-  process.env.PATH = `${bin}:${path}`
-  process.env.GH = gh
+  gh = hostGh('code.example.test', { state: 'OPEN' })
+  ssh = () => ok('hostname ssh.example.test\n')
   git(core, 'remote', 'add', 'origin', 'https://code.example.test/team/fos-skills.git')
-  try {
-    assert.deepEqual(prResult(core, 2), { state: 'open' })
-  } finally {
-    process.env.PATH = path
-  }
+  assert.deepEqual(prResult(core, 2), { state: 'open' })
 })
 
 test('반영 PR보다 먼저 오른 version은 알림 조건을 채우지 않는다', () => {
@@ -214,8 +282,8 @@ test('origin/main 누락과 깨진 plugin.json은 버전 대기가 아닌 조회
   assert.equal(collectFeedback(repos).rows[0].group, '조회 실패')
   git(core, 'reset', '--hard', merged)
   writeFileSync(join(core, '.claude-plugin', 'plugin.json'), '{broken\n')
-  git(core, 'add', '.')
-  git(core, 'commit', '-qm', 'broken version')
+  git(core, 'add', '-A')
+  git(core, 'commit', '-q', '-m', 'broken version')
   git(core, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
   assert.match(versionResult(core, merged).error ?? '', /JSON/)
   assert.equal(collectFeedback(repos).rows[0].group, '조회 실패')
@@ -235,7 +303,12 @@ test('저장소별 메시지 한 통을 보낸 뒤에만 파일을 휴지통으�
   ])
   const sent: string[] = []
   const lines = notifyFeedback(collected, join(root, 'trash'), {
-    findMain: () => ({ kind: 'main', run: 'run', terminal: 'terminal', alive: ['run'] }),
+    findMain: () => ({
+      kind: 'main',
+      run: 'run',
+      terminal: 'terminal',
+      alive: ['run'],
+    }),
     notifyRun: (_run, _kind, body) => {
       sent.push(body)
       return { ok: true, id: 'message' }
@@ -266,7 +339,12 @@ test('메시지 전송 실패는 알림 상태를 남겨 doctor가 나중에 보
     { name: 'sample', path: local },
   ]
   const lines = notifyFeedback(collectFeedback(repos), join(root, 'trash'), {
-    findMain: () => ({ kind: 'main', run: 'run', terminal: 'terminal', alive: ['run'] }),
+    findMain: () => ({
+      kind: 'main',
+      run: 'run',
+      terminal: 'terminal',
+      alive: ['run'],
+    }),
     notifyRun: () => ({ ok: false, error: '연결 실패' }),
   })
   assert.ok(lines.some((line) => line === 'MESSAGE-FAIL sample 연결 실패'))
@@ -285,7 +363,12 @@ test('서로 다른 저장소의 같은 이름을 섞지 않고 휴지통의 대
   const first = collectFeedback(repos, trash)
   assert.equal(first.rows.find((row) => row.repo.name === 'sample' && row.candidate.slug === 'same')?.group, '닫힌 PR')
   notifyFeedback(first, trash, {
-    findMain: () => ({ kind: 'main', run: 'run', terminal: 'terminal', alive: ['run'] }),
+    findMain: () => ({
+      kind: 'main',
+      run: 'run',
+      terminal: 'terminal',
+      alive: ['run'],
+    }),
     notifyRun: () => ({ ok: true, id: 'sent' }),
   })
   candidate(local, 'duplicate', '기각(중복: fos-skills/same)', 'core 스킬')
@@ -305,7 +388,12 @@ test('대표와 중복 후보를 한 통으로 알리고 대표의 결과를 중
   ]
   const sent: string[] = []
   const lines = notifyFeedback(collectFeedback(repos), join(root, 'trash'), {
-    findMain: () => ({ kind: 'main', run: 'run', terminal: 'terminal', alive: ['run'] }),
+    findMain: () => ({
+      kind: 'main',
+      run: 'run',
+      terminal: 'terminal',
+      alive: ['run'],
+    }),
     notifyRun: (_run, _kind, body) => {
       sent.push(body)
       return { ok: true, id: 'sent' }
@@ -332,7 +420,12 @@ test('대표가 기각됐거나 없으면 중복 후보에 그 결과를 알린�
   assert.equal(collected.rows.find((row) => row.candidate.slug === 'missing')?.resultStatus, '기각(대표 없음: absent)')
   const sent: string[] = []
   notifyFeedback(collected, join(root, 'trash'), {
-    findMain: () => ({ kind: 'main', run: 'run', terminal: 'terminal', alive: ['run'] }),
+    findMain: () => ({
+      kind: 'main',
+      run: 'run',
+      terminal: 'terminal',
+      alive: ['run'],
+    }),
     notifyRun: (_run, _kind, body) => {
       sent.push(body)
       return { ok: true, id: 'sent' }
@@ -353,7 +446,12 @@ test('휴지통에 옮긴 기각 대표도 나중에 생긴 중복 후보의 결
   ]
   const trash = join(root, 'trash')
   notifyFeedback(collectFeedback(repos, trash), trash, {
-    findMain: () => ({ kind: 'main', run: 'run', terminal: 'terminal', alive: ['run'] }),
+    findMain: () => ({
+      kind: 'main',
+      run: 'run',
+      terminal: 'terminal',
+      alive: ['run'],
+    }),
     notifyRun: () => ({ ok: true, id: 'sent' }),
   })
   candidate(local, 'duplicate', '기각(중복: rejected)', 'core 스킬')
@@ -370,7 +468,12 @@ test('메시지 뒤 휴지통 이동이 실패해도 같은 알림을 다시 보
   writeFileSync(trash, '휴지통 경로를 파일로 막는다')
   let count = 0
   const deps = {
-    findMain: () => ({ kind: 'main' as const, run: 'run', terminal: 'terminal', alive: ['run'] }),
+    findMain: () => ({
+      kind: 'main' as const,
+      run: 'run',
+      terminal: 'terminal',
+      alive: ['run'],
+    }),
     notifyRun: () => {
       count++
       return { ok: true as const, id: 'sent' }
@@ -382,25 +485,21 @@ test('메시지 뒤 휴지통 이동이 실패해도 같은 알림을 다시 보
   assert.equal(count, 1)
 })
 
-test('실제 Orca 목록 형식과 읽지 못하는 저장소를 명령에서 표시한다', () => {
+nodeTest('실제 Orca 목록 형식과 읽지 못하는 저장소를 명령에서 표시한다', async () => {
   const broken = join(root, 'broken')
   mkdirSync(join(broken, '.orch'), { recursive: true })
   writeFileSync(join(broken, '.orch', 'feedback'), '파일이므로 읽을 수 없다')
   candidate(local, 'new', '후보')
-  const orca = join(root, 'orca')
-  const repos = [
+  orcaRepos = [
     { path: core, displayName: 'fos-skills' },
     { path: local, displayName: 'sample' },
     { path: broken, displayName: 'broken' },
   ]
-  writeFileSync(orca, `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ok:true,result:{repos:${JSON.stringify(repos)}}}))\n`)
-  chmodSync(orca, 0o755)
-  process.env.ORCA = orca
-  assert.equal(feedbackRepos().length, 3)
-  const script = new URL('../../feedback/feedback-candidates.ts', import.meta.url).pathname
+  await inRepos(() => assert.equal(feedbackRepos().length, 3))
   const before = readFileSync(join(local, '.orch', 'feedback', 'new.md'), 'utf8')
-  const output = execFileSync(process.execPath, [script, 'collect'], { cwd: core, encoding: 'utf8', env: process.env })
-  assert.match(output, /판정할 core 후보/)
-  assert.match(output, /READ-FAIL broken/)
+  const done = await inProcess(() => withGhCall(gh, () => feedbackCandidates(['collect'])), { cwd: core, runner, env: { ORCA: undefined, GH: undefined } })
+  assert.equal(done.code, 0, done.stderr)
+  assert.match(done.stdout, /판정할 core 후보/)
+  assert.match(done.stdout, /READ-FAIL broken/)
   assert.equal(readFileSync(join(local, '.orch', 'feedback', 'new.md'), 'utf8'), before)
 })

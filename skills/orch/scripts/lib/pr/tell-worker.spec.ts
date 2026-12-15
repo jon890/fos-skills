@@ -1,67 +1,75 @@
-// lib/pr/tell-worker.ts 를 임시 git 저장소의 워크트리와 가짜 orca 로 본다. worker 에게 보내는 일은 진짜 sendToWorker 가 하고, 그 Orca 호출은 send-orca-fake 가 받는다. Orca 에는 닿지 않는다.
+// lib/pr/tell-worker.ts 를 메모리 git 저장소의 워크트리와 가짜 orca 로 본다. worker 에게 보내는 일은 진짜 sendToWorker 가 하고, 그 Orca 호출은 send-orca-fake 가 받는다. Orca 에는 닿지 않는다.
+// 프로세스를 띄우지 않는다. git 은 modules/testkit/git-memory.ts 의 MemoryGit, Orca 는 send-orca-fake 의 answer 와 worker 목록 표가 이 프로세스에서 답한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { tellBranchWorker } from './tell-worker.ts'
-import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
+import type { RunOptions, RunResult, Runner } from '../proc.ts'
+import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
 import { bodyOf, sendOrca } from '../../../tests/helpers/send-orca-fake.ts'
 import type { SendOrca } from '../../../tests/helpers/send-orca-fake.ts'
-
-const FAKE_ORCA = `#!/usr/bin/env node
-const fs = require('node:fs')
-process.stdout.write(JSON.stringify({ ok: true, result: { workers: JSON.parse(fs.readFileSync(process.env.FAKE_DIR + '/workers.json', 'utf8')), page: {} } }) + '\\n')
-`
 
 let tmp = ''
 let repo = ''
 let fake: SendOrca
-const saved = { ORCA: process.env.ORCA, FAKE_DIR: process.env.FAKE_DIR, ORCH_MACHINE_DIR: process.env.ORCH_MACHINE_DIR, ORCA_TERMINAL_HANDLE: process.env.ORCA_TERMINAL_HANDLE }
-const env = { ...process.env, ...GIT_ISOLATION, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@e', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@e' }
+let memory: MemoryGit
+// worker-list 가 낼 행
+let rows: unknown[] = []
+const env = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@e', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@e' }
 
 function git(cwd: string, ...args: string[]): void {
-  const done = spawnSync('git', args, { cwd, encoding: 'utf8', env })
-  assert.equal(done.status, 0, done.stderr)
+  const done = memory.run(args, { cwd, env })
+  assert.equal(done.code, 0, done.stderr)
 }
 
-function workers(rows: { id: string; status: string; path: string }[]): void {
-  const list = rows.map((r) => ({ dispatchId: r.id, dispatchStatus: r.status, resource: { worktreeId: `repo::${r.path}` } }))
-  writeFileSync(join(tmp, 'workers.json'), JSON.stringify(list))
+function workers(list: { id: string; status: string; path: string }[]): void {
+  rows = list.map((r) => ({ dispatchId: r.id, dispatchStatus: r.status, resource: { worktreeId: `repo::${r.path}` } }))
+}
+
+// git 은 메모리 저장소, orca 는 덧씌우기가 받는 명령이 아니면 worker 목록으로 답한다
+function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
+  if (argv[0] === 'git') return memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
+  if (argv[0] !== fake.orca) return refuse(argv, opts)
+  return fake.answer(argv.slice(1)) ?? { code: 0, stdout: `${JSON.stringify({ ok: true, result: { workers: rows, page: {} } })}\n`, stderr: '', timedOut: false }
+}
+
+async function tell(branch: string, run: string, body: string) {
+  let got: Awaited<ReturnType<typeof tellBranchWorker>> | undefined
+  const result = await inProcess(
+    async () => {
+      got = await tellBranchWorker(repo, branch, run, body)
+      return 0
+    },
+    // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
+    { runner, env: { ORCA: fake.orca, ORCH_MACHINE_DIR: join(tmp, 'machine'), ORCA_TERMINAL_HANDLE: undefined } },
+  )
+  assert.equal(result.code, 0, result.stderr)
+  assert.deepEqual(result.spawned, [], '자식 프로세스를 띄우지 않는다')
+  return got
 }
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'lib-tell-worker-')))
   repo = join(tmp, 'repo')
+  memory = new MemoryGit()
   git(tmp, 'init', '-q', '-b', 'main', repo)
   git(repo, 'commit', '-q', '--allow-empty', '-m', 'init')
   git(repo, 'worktree', 'add', '-q', '-b', 'feat', join(tmp, 'feat'))
-  writeFileSync(join(tmp, 'orca'), FAKE_ORCA)
-  chmodSync(join(tmp, 'orca'), 0o755)
-  fake = sendOrca(tmp, join(tmp, 'orca'), { dispatches: { d1: { status: 'running', run: 'run_x', worktree: join(tmp, 'feat') } } })
-  process.env.ORCA = fake.orca
-  process.env.FAKE_DIR = tmp
-  process.env.ORCH_MACHINE_DIR = join(tmp, 'machine')
-  // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
-  delete process.env.ORCA_TERMINAL_HANDLE
+  fake = sendOrca(tmp, null, { dispatches: { d1: { status: 'running', run: 'run_x', worktree: join(tmp, 'feat') } } })
 })
 
-afterEach(() => {
-  for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key]
-    else process.env[key] = value
-  }
-  rmSync(tmp, { recursive: true, force: true })
-})
+afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
 test('브랜치 워크트리의 살아 있는 dispatch 에 --no-reply 와 Run 으로 보낸다', async () => {
   workers([
     { id: 'd0', status: 'completed', path: join(tmp, 'feat') },
     { id: 'd1', status: 'running', path: join(tmp, 'feat') },
   ])
-  assert.deepEqual(await tellBranchWorker(repo, 'feat', 'run_x', '본문'), { sent: 'd1' })
+  assert.deepEqual(await tell('feat', 'run_x', '본문'), { sent: 'd1' })
   const sent = fake.sent()
   assert.deepEqual(
     sent.map((s) => [s.kind, s.to, bodyOf(s), s.run]),
@@ -71,9 +79,9 @@ test('브랜치 워크트리의 살아 있는 dispatch 에 --no-reply 와 Run �
 
 test('워크트리나 살아 있는 dispatch 가 없거나 보내지 못하면 이유를 낸다', async () => {
   workers([{ id: 'd0', status: 'completed', path: join(tmp, 'feat') }])
-  assert.deepEqual(await tellBranchWorker(repo, 'nope', 'run_x', 'b'), { skipped: '워크트리 없음' })
-  assert.deepEqual(await tellBranchWorker(repo, 'feat', 'run_x', 'b'), { skipped: '살아 있는 dispatch 없음' })
+  assert.deepEqual(await tell('nope', 'run_x', 'b'), { skipped: '워크트리 없음' })
+  assert.deepEqual(await tell('feat', 'run_x', 'b'), { skipped: '살아 있는 dispatch 없음' })
   workers([{ id: 'd1', status: 'running', path: join(tmp, 'feat') }])
   fake.set({ dispatches: { d1: { status: 'running', run: 'run_x', worktree: join(tmp, 'feat'), sendFail: true } } })
-  assert.deepEqual(await tellBranchWorker(repo, 'feat', 'run_x', 'b'), { skipped: 'd1 에 보내지 못했다(send-to-worker 종료 코드 5)' })
+  assert.deepEqual(await tell('feat', 'run_x', 'b'), { skipped: 'd1 에 보내지 못했다(send-to-worker 종료 코드 5)' })
 })

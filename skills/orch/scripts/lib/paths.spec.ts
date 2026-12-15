@@ -1,31 +1,45 @@
+// lib/paths.ts 의 orch 루트 위치와 git 무시 줄을 본다. 프로세스를 띄우지 않는다.
+// git 은 메모리 가짜(modules/testkit/git-memory.ts)가 lib/proc 의 withRun 과 git-exec 의 withGitExec 로 답한다. 무시 줄은 가짜가 디스크에 둔 .git/info/exclude 에 쓰인다.
 import { boardPath } from './board/board-file.ts'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
+import { after, afterEach, before, beforeEach, describe, test as nodeTest } from 'node:test'
 import { ensure, FILES, legacyPaths, makeParent, NAMES, orchDir, pathOf, requireMigrated } from './paths.ts'
-import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { withGitExec } from '../../../../modules/kit/git-exec.ts'
+import { withRun } from './proc.ts'
+import type { RunOptions, RunResult } from './proc.ts'
 
-// CI 에는 git 작성자 설정이 없어 커밋이 실패하고, 로컬의 전역 설정은 결과를 바꿀 수 있어 둘 다 고정한다.
-// 라이브러리가 부르는 git 도 같은 값을 받도록 process.env 에 둔다. 테스트 파일마다 프로세스가 나뉘어 다른 파일에 새지 않는다.
-const GIT_ENV: Record<string, string> = {
-  ...GIT_ISOLATION,
-  GIT_AUTHOR_NAME: 'orch-test',
-  GIT_AUTHOR_EMAIL: 'orch-test@example.com',
-  GIT_COMMITTER_NAME: 'orch-test',
-  GIT_COMMITTER_EMAIL: 'orch-test@example.com',
-}
 const saved: Record<string, string | undefined> = {}
 
 let tmp: string
 let repo: string
+let mem: MemoryGit
+// 가짜가 git 이 아닌 명령을 받은 기록이다
+let refused: string[][] = []
 
 function sh(cwd: string, ...args: string[]): string {
-  const done = spawnSync('git', args, { cwd, encoding: 'utf8' })
-  assert.equal(done.status, 0, `git ${args.join(' ')} 실패: ${done.stderr}`)
+  const done = mem.run(args, { cwd })
+  assert.equal(done.code, 0, `git ${args.join(' ')} 실패: ${done.stderr}`)
   return done.stdout.trim()
+}
+
+// lib/proc 의 run 으로 부른 git 과 보드 위치를 찾는 가벼운 git(modules/kit/git-exec.ts)은 메모리 가짜가 답한다. GIT_DIR 같은 이 맥의 git 환경은 가짜가 읽지 않는다
+function runner(argv: string[], opts: RunOptions = {}): RunResult {
+  if (argv[0] !== 'git') {
+    refused.push(argv)
+    return { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false }
+  }
+  return mem.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
+}
+
+function test(name: string, body: () => void): void {
+  nodeTest(name, () => {
+    withGitExec(mem.exec, () => withRun(runner, body))
+    assert.deepEqual(refused, [], '가짜가 답하지 않은 명령을 띄우려 했다')
+  })
 }
 
 function exclude(): string[] {
@@ -55,8 +69,9 @@ function captureStderr<T>(fn: () => T): { value: T; text: string } {
 }
 
 before(() => {
-  for (const key of [...Object.keys(GIT_ENV), 'ORCH_DIR']) saved[key] = process.env[key]
-  Object.assign(process.env, GIT_ENV)
+  for (const key of ['ORCH_DIR', 'GIT_DIR']) saved[key] = process.env[key]
+  // lib/git.ts 의 gitMayFind 는 GIT_DIR 이 있으면 저장소를 찾을 수 있다고 본다
+  delete process.env.GIT_DIR
 })
 
 after(() => {
@@ -68,6 +83,8 @@ after(() => {
 
 beforeEach(() => {
   delete process.env.ORCH_DIR
+  mem = new MemoryGit()
+  refused = []
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'lib-paths-')))
   repo = join(tmp, 'repo')
   sh(tmp, 'init', '-q', '-b', 'main', repo)

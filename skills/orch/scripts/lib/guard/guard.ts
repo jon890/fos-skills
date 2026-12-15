@@ -168,7 +168,21 @@ function realBin(tool: Tool): { ok: true; path: string } | { ok: false; error: s
   return { ok: true, path: value }
 }
 
-export function main(tool: Tool, argv: string[]): number {
+// 진짜 실행 파일을 같은 인자로 띄우고 stdin, stdout, stderr 를 물려준다. 종료 코드를 낸다
+function spawnInherit(tool: Tool, path: string, argv: string[]): number {
+  const done = spawnSync(path, argv, { stdio: 'inherit' })
+  if (done.error) {
+    process.stderr.write(`${tool} 가드: ${path} 를 실행하지 못했다: ${done.error.message}\n`)
+    return (done.error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 1
+  }
+  if (done.signal) return signalCode(done.signal)
+  return done.status ?? 1
+}
+
+// 테스트가 바꾸는 자리. exec 는 진짜 실행 파일을 띄우는 일, parentPid 는 이 shim 을 띄운 프로세스의 pid 다
+export type GuardDeps = { exec?: (tool: Tool, path: string, argv: string[]) => number; parentPid?: number }
+
+export function main(tool: Tool, argv: string[], deps: GuardDeps = {}): number {
   const reason = check(tool, argv)
   if (reason) {
     process.stderr.write(`${tool} 가드: 거부: ${reason}. 코어 명령을 쓴다\n`)
@@ -179,16 +193,9 @@ export function main(tool: Tool, argv: string[]): number {
     process.stderr.write(`${tool} 가드: ${bin.error}\n`)
     return DENIED
   }
-  const execute = () => {
-    const done = spawnSync(bin.path, argv, { stdio: 'inherit' })
-    if (done.error) {
-      process.stderr.write(`${tool} 가드: ${bin.path} 를 실행하지 못했다: ${done.error.message}\n`)
-      return (done.error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 1
-    }
-    if (done.signal) return signalCode(done.signal)
-    return done.status ?? 1
-  }
+  const exec = deps.exec ?? spawnInherit
+  const execute = () => exec(tool, bin.path, argv)
   // 코어 gh() 에서 넘어온 shim 은 이미 측정 중이다. 핸들러의 직접 호출만 기록한다.
-  if (tool !== 'gh' || process.env.ORCH_GH_BUDGET_PARENT === String(process.ppid)) return execute()
+  if (tool !== 'gh' || process.env.ORCH_GH_BUDGET_PARENT === String(deps.parentPid ?? process.ppid)) return execute()
   return budgetGh(argv, process.env.ORCH_REPO ?? process.cwd(), bin.path, () => ({ code: execute(), stdout: '', stderr: '', timedOut: false }), { passthrough: true }).code
 }

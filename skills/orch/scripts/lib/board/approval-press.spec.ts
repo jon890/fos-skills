@@ -1,14 +1,16 @@
 // 보드 창이 사람이 누른 버튼을 기록하는 규칙(core)과 기록·신호 보내기(lib)를 본다.
+// 프로세스를 띄우지 않는다. orca 는 아래 규칙 가짜가, 저장소 위치를 묻는 git 은 repoGit 이 lib/proc 의 run 과 runAsync 자리에서 답한다
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { applyAdd, applyPress, emptyFile, revertPress } from '../../core/approvals.ts'
 import type { AddInput, ApprovalFile } from '../../core/approvals.ts'
-import { recordPress } from './approvals.ts'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { recordPress as realRecordPress } from './approvals.ts'
+import { withGitExec } from '../../../../../modules/kit/git-exec.ts'
+import { repoGit } from '../../../tests/helpers/repo-git.ts'
+import { withRun, withRunAsync, type RunOptions, type RunResult, type Runner } from '../proc.ts'
 
 const T0 = new Date('2026-11-10T03:00:00.000Z')
 const base = (over: Partial<AddInput> = {}): AddInput => ({
@@ -80,25 +82,54 @@ const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 const workers = (handles: string[] = []) => envelope({ workers: handles.map((agentTerminalHandle) => ({ agentTerminalHandle, dispatchId: 'd' })), scope: { source: 'all' }, page: {} })
 const SENT = envelope({ message: { id: 'msg_abc123' } })
 
+const ORCA = 'orca-fake'
+// 규칙은 위에서부터 보고, args 에 적은 문자열이 argv 에 모두 든 첫 규칙의 출력과 종료 코드를 낸다. args 가 없는 규칙은 늘 맞는다
+type Rule = { args?: string[]; stdout?: string; stderr?: string; code?: number }
+let current: { rules: Rule[]; calls: { argv: string[] }[] } | null = null
+const refuse: Runner = (argv) => {
+  throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}`)
+}
+const answerGit = repoGit(refuse)
+function runner(argv: string[], opts: RunOptions = {}): RunResult {
+  if (argv[0] !== ORCA || !current) return answerGit(argv, opts)
+  const args = argv.slice(1)
+  current.calls.push({ argv: args })
+  const rule = current.rules.find((r) => !r.args || r.args.every((a) => args.includes(a))) ?? {}
+  return { code: rule.code ?? 0, stdout: rule.stdout ?? '', stderr: rule.stderr ?? '', timedOut: false }
+}
+const recordPress = (...args: Parameters<typeof realRecordPress>) =>
+  withGitExec(
+    (gitArgs, opts) => answerGit(['git', ...gitArgs], { cwd: opts.cwd }),
+    () =>
+      withRun(runner, () =>
+        withRunAsync(
+          async (argv, opts) => runner(argv, opts),
+          () => realRecordPress(...args),
+        ),
+      ),
+  )
+
 async function withRepo<T>(
   terminal: string | undefined,
   rules: ReturnType<typeof rulesFor>,
   body: (f: { root: string; file: string; calls: () => { argv: string[] }[]; read: () => ApprovalFile }) => Promise<T>,
 ): Promise<T> {
   const root = mkdtempSync(join(tmpdir(), 'approval-press-'))
-  spawnSync('git', ['init', '-q', root])
-  const fake = fakeBin(root, 'orca', rules)
+  // git init 대신 .git 폴더 하나로 저장소를 만든다
+  mkdirSync(join(root, '.git'))
+  current = { rules, calls: [] }
+  const fake = current
   const keep = { ...process.env }
-  Object.assign(process.env, { ORCH_DIR: join(root, '.orch'), ORCA: fake.path })
+  Object.assign(process.env, { ORCH_DIR: join(root, '.orch'), ORCA })
   if (terminal === undefined) delete process.env.ORCA_TERMINAL_HANDLE
   else process.env.ORCA_TERMINAL_HANDLE = terminal
   const file = join(root, '.orch/state/approvals.json')
   try {
-    const stateDir = join(root, '.orch/state')
-    spawnSync('mkdir', ['-p', stateDir])
+    mkdirSync(join(root, '.orch/state'), { recursive: true })
     writeFileSync(file, JSON.stringify(withOpen()))
-    return await body({ root, file, calls: () => fake.calls(), read: () => JSON.parse(readFileSync(file, 'utf8')) as ApprovalFile })
+    return await body({ root, file, calls: () => fake.calls, read: () => JSON.parse(readFileSync(file, 'utf8')) as ApprovalFile })
   } finally {
+    current = null
     for (const key of ['ORCH_DIR', 'ORCA', 'ORCA_TERMINAL_HANDLE']) {
       if (keep[key] === undefined) delete process.env[key]
       else process.env[key] = keep[key]
@@ -106,7 +137,7 @@ async function withRepo<T>(
     rmSync(root, { recursive: true, force: true })
   }
 }
-function rulesFor(send: { stdout?: string; code?: number; stderr?: string }, handles: string[] = []) {
+function rulesFor(send: { stdout?: string; code?: number; stderr?: string }, handles: string[] = []): Rule[] {
   return [{ args: ['send'], ...send }, { stdout: workers(handles) }]
 }
 const sends = (calls: { argv: string[] }[]) => calls.filter((c) => c.argv.includes('send'))
@@ -160,7 +191,7 @@ test('recordPress: worker 터미널은 거절하고 기록도 신호도 없다',
 })
 
 test('recordPress: worker 목록을 읽지 못하면 거절한다', async () => {
-  await withRepo('term_x', [{ code: 1 }], async (f) => {
+  await withRepo('term_x', [{ code: 1 }] as Rule[], async (f) => {
     const out = await recordPress(f.root, { id: 'demo', version: 1, action: 'approve', note: null, origin: 'person' })
     assert.deepEqual(out, { ok: false, reason: 'worker 터미널인지 확인하지 못했어요' })
     assert.equal(f.read().entries[0].state, 'open')
