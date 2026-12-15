@@ -43,7 +43,7 @@
 //     KNOWLEDGE-REPLY <id> <상태 칸>           회신으로 상태가 바뀌었다
 //     KNOWLEDGE-REPLY-MISMATCH R<번호> <수>     완료됐는데 회신 꼴이 다르다. 사용자에게 확인받아 set 으로 적는다
 //     KNOWLEDGE-REPLY-UNKNOWN R<번호> <이유>    회신을 조회하지 못했다
-//     KNOWLEDGE-SENT R<번호> <후보 수>, KNOWLEDGE-ALREADY-SENT R<번호>, KNOWLEDGE-DIRECT <본문 파일>,
+//     KNOWLEDGE-SENT R<번호> <후보 수>, KNOWLEDGE-ALREADY-SENT R<번호>, KNOWLEDGE-DIRECT <본문 파일>, KNOWLEDGE-SELF <본문 파일>,
 //     KNOWLEDGE-NO-MAIN <저장소>, KNOWLEDGE-NO-CONFIG <설정 명령>(0), KNOWLEDGE-SEND-FAIL <이유>, APPROVAL-REJECT <이유>(1)
 //     KNOWLEDGE-MOVED <상대경로> <지문 앞 8자>  moved 가 옮김을 적었다
 //     KNOWLEDGE-MOVE-REFUSED <이유>            폴더 밖이거나 없는 파일, 없는 후보 id, 깨진 옮김 기록이라 적지 않았다(1)

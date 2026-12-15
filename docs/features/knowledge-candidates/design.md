@@ -137,7 +137,7 @@ worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 �
 
 1. 설정이 없으면 `KNOWLEDGE-NO-CONFIG`. 카드 id 의 날짜 항목이 없으면 1.
 2. 항목에 `approved` 가 이미 이 카드로 있으면 카드 확인을 건너뛴다(앞 실행이 승인을 받고 보내기에서 끊겼다). `delivery` 에 요청 번호가 있으면 `KNOWLEDGE-ALREADY-SENT` 로 끝낸다.
-3. 받는 메인을 찾는다(`findReceivingMain`). 없고 `--direct` 가 없으면 `KNOWLEDGE-NO-MAIN <저장소>` 와 `--direct` 안내를 내고 카드를 쓰지 않고 끝낸다.
+3. 받는 메인을 찾는다(`findReceivingMain`). 없고 `--direct` 가 없으면 `KNOWLEDGE-NO-MAIN <저장소>` 와 `--direct` 안내를 내고 카드를 쓰지 않고 끝낸다. 받는 메인의 Run 이 지금 Run 이거나 앞선 전송 시도에 적힌 송신 Run 이면 묶어 둔 사실만 `self.md` 에 쓰고 `KNOWLEDGE-SELF <파일>` 를 낸다. 카드, 진행 표시, 후보 상태는 그대로다. `set` 으로 처리 결과를 적을 때 본문에 없던 사실을 새 후보로 떼어 낸다.
 4. 카드를 확인한다. `--version` 이면 `approval check` 와 같은 함수를 부른다(통과하면 카드가 `used` 가 된다). `--chat` 이면 사용자가 채팅으로 승인한 경우라 카드를 `cancelled`(이유 `chat`)로 닫는다(`references/replying.md` 의 채팅 승인 규칙). 통과하면 바로 `approved` 와 전송 ID, 지금 Run 을 `run` 에 적는다. 앞 실행이 이미 `run` 을 적었으면 그 값을 그대로 쓴다. 받는 저장소는 원본 저장소, 송신 Run, 전송 ID 가 모두 같을 때만 같은 요청으로 보므로(`references/requests.md` 의 연동 절), 다른 Run 에서 다시 보내도 처음 Run 으로 보내야 중복이 생기지 않는다.
 5. 보낼 후보를 고른다: 항목의 후보 가운데 지금 상태가 `후보` 이고 `저장소 문서` 가 아닌 것. 사실 줄은 항목에 적은 수까지만 넣는다. 그보다 많으면 넘는 줄을 새 `후보` 파일로 떼어 내 다음 묶음에 남긴다.
 6. `previews/knowledge-<날짜>/send.md` 를 쓴다. `--direct` 면 후보를 `보냄: 직접 <날짜>` 로 바꾸고 `KNOWLEDGE-DIRECT <파일>` 로 끝낸다. 코디네이터는 그 저장소 워크트리에서 그 저장소의 스킬로 처리하고 후보마다 `set` 으로 결과를 적는다.
