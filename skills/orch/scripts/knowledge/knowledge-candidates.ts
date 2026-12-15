@@ -14,7 +14,8 @@
 //
 //     add    같은 후보(층, 주제, 종류, 원본 문서나 고칠 쪽이 같은 것)가 보류나 후보면 사실 줄을 더하고, 뺌이면 적지 않고,
 //            없거나 보냄, 넘김뿐이면 새 파일을 만든다. 출처가 비면 보류로 둔다. --repo-doc 은 이 저장소 문서가 원본인 사실이다.
-//            같은 사실 전체가 저장소나 설치 스킬 문서에 있으면 경로만 경고한다. 검색 방법은 document-matches.ts 가 소유한다.
+//            사실 전체와 대소문자, 공백까지 같은 문자열을 찾는다. 추적 중인 저장소 Markdown, Claude 설치 기록의 캐시 번들과
+//            Codex 캐시의 스킬 Markdown 을 각각 1초까지 보고, 검색에 실패한 위치는 건너뛴다.
 //            --fix 는 맥락 문서 저장소의 틀린 쪽(<층>/<층 안의 파일>)을 고칠 사실이다. 종류가 기존 쪽 고침이 된다. 둘은 함께 주지 않는다
 //     list   한 줄에 후보 하나를 `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 로 id 순서대로 낸다. --open 이면 보류, 후보, 보냄만 낸다
 //     set    상태를 바꾼다. 보류와 후보와 보냄은 뺌으로, 보냄과 저장소 문서 후보, 자기 세션에서 직접 처리할 본문에 든 후보는 넘김으로 바꿀 수 있다. --note 는 이유나 PR 주소다
@@ -58,14 +59,16 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { matchingDocuments } from './document-matches.ts'
 import { KNOWLEDGE_CRITERIA } from '../core/knowledge-harvest.ts'
 import { findSecret } from '../core/knowledge-secrets.ts'
 import { textProblem } from '../core/knowledge.ts'
 import { expandArgs } from '../lib/args.ts'
+import { git } from '../lib/git.ts'
 import { harvestRecordFile, markKnowledgeMoved, unmovedKnowledgeFilesOf } from '../lib/records/knowledge-harvest.ts'
 import { addCandidate, bundleStep, configuredLayers, isOpen, knowledgeDir, scan, sendBundle, setStatus, writerOf } from '../lib/records/knowledge.ts'
 import { orchDir } from '../lib/paths.ts'
@@ -160,6 +163,52 @@ function secretIn(fields: ReadonlyArray<[string, string | undefined]>): [string,
     if (found) return [name, found]
   }
   return null
+}
+
+const SEARCH_TIMEOUT_MS = 1000
+const SKILL_DOCS = [':(glob)**/skills/**/*.md', ':(glob)**/export-only-skills/**/*.md']
+
+function claudeBundles(config: string): string[] {
+  try {
+    const plugins = JSON.parse(readFileSync(join(config, 'plugins', 'installed_plugins.json'), 'utf8')).plugins ?? {}
+    const cache = join(config, 'plugins', 'cache')
+    const sharedCache = join(homedir(), '.claude', 'plugins', 'cache')
+    const paths = Object.values(plugins).flatMap((rows) => (Array.isArray(rows) ? rows : []))
+    return [
+      ...new Set(
+        paths.flatMap((row) => {
+          if (typeof row?.installPath !== 'string' || !isAbsolute(row.installPath)) return []
+          const bundle = resolve(row.installPath)
+          return [cache, sharedCache].some((root) => bundle.startsWith(root + sep)) ? [bundle] : []
+        }),
+      ),
+    ]
+  } catch {
+    return []
+  }
+}
+
+function matchingDocuments(repo: string, fact: string): string[] {
+  const claude = resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'))
+  const codex = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'), 'plugins', 'cache')
+  const search = (dir: string, patterns: string[], timeoutMs: number, extra: string[] = []) => {
+    const found = git(dir, ['grep', ...extra, '-z', '-l', '-F', '-e', fact, '--', ...patterns], { timeoutMs, killSignal: 'SIGKILL' })
+    return found.code === 0
+      ? found.stdout
+          .split('\0')
+          .filter(Boolean)
+          .map((file) => resolve(dir, file))
+      : []
+  }
+  const paths = search(repo, [':(top,glob)**/*.md'], SEARCH_TIMEOUT_MS)
+  const claudeUntil = performance.now() + SEARCH_TIMEOUT_MS
+  for (const bundle of claudeBundles(claude)) {
+    const left = Math.floor(claudeUntil - performance.now())
+    if (left <= 0) break
+    paths.push(...search(bundle, SKILL_DOCS, left, ['--no-index']))
+  }
+  paths.push(...search(codex, SKILL_DOCS, SEARCH_TIMEOUT_MS, ['--no-index']))
+  return paths
 }
 
 function add(repo: string, values: Values): number {
