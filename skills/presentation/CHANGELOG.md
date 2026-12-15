@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.3.6 (2026-12-15)
+
+- check-deck 의 자식 실행과 출력을 scripts/io.ts 의 useIo 로 바꿔 끼울 수 있게 하고, main 이 스킬 폴더와 env 를 인자로 받는다. 테스트가 main 을 부르고 프로세스를 띄우지 않는다. 명령의 동작과 출력은 그대로다
+
 ## 0.3.5 (2026-12-08)
 
 - 발표자 팀의 절차 용어(회차, RB 이미지, pull 자격증명)를 청중이 쓰는 말로 바꾸는 장 검수 규칙을 더했어요.
