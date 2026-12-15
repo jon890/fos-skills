@@ -32,7 +32,7 @@ describe('git 실행 자리', () => {
       assert.equal(defaultBoardPath(join(repo, 'sub')), join(repo, '.orch/board.json'))
       mkdirSync(join(repo, '.omc'))
       writeFileSync(join(repo, '.omc/board.json'), '{}')
-      assert.equal(defaultBoardPath(repo), join(repo, '.omc/board.json'), '새 보드가 없으면 옛 보드를 고른다')
+      assert.equal(defaultBoardPath(repo), join(repo, '.orch/board.json'), '옛 보드가 있어도 새 위치를 고른다')
     })
   })
 

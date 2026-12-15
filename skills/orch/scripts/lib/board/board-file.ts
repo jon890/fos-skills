@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
-import { BOARD_PATHS, defaultBoardPath } from '../../../../../modules/work-board/path.ts'
+import { BOARD_FILE, LEGACY_BOARD_FILES, defaultBoardPath } from '../../../../../modules/work-board/path.ts'
 import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
 import { transact, type PurePlan, type TxResult } from '../../../../../modules/work-board/store.ts'
 import { ConfigError, loadConfig } from '../config.ts'
@@ -61,12 +61,12 @@ export function boardPath(repo: string, explicit?: string | null): string {
   return explicit ? path : (movedBoard(path) ?? path)
 }
 
-// 옛 위치의 보드 파일이 없고 같은 루트에 새 위치(BOARD_PATHS[0]) 파일이 있으면 그 경로, 아니면 null
+// 옛 위치의 보드 파일이 없고 같은 루트에 새 위치(BOARD_FILE) 파일이 있으면 그 경로, 아니면 null
 function movedBoard(path: string): string | null {
   if (existsSync(path)) return null
   const root = legacyBoardRoot(path)
   if (!root) return null
-  const fresh = join(root, BOARD_PATHS[0])
+  const fresh = join(root, BOARD_FILE)
   return existsSync(fresh) ? fresh : null
 }
 
@@ -91,7 +91,7 @@ export function resolveBoardSetting(repo: string, value: string): string {
 // 절대경로 끝에 옛 위치가 있으면 보드를 담는 루트를 돌려준다.
 export function legacyBoardRoot(file: string): string | null {
   const absolute = resolve(file)
-  for (const path of BOARD_PATHS.slice(1)) {
+  for (const path of LEGACY_BOARD_FILES) {
     if (absolute.endsWith(sep + path)) return resolve(absolute.slice(0, -path.length))
   }
   return null

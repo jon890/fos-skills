@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { BOARD_PATHS } from '../../work-board/locations.ts'
+import { BOARD_FILE } from '../../work-board/locations.ts'
 import { tempDir } from '../temp.ts'
 
 const runner = fileURLToPath(new URL('../../../scripts/run-tests.ts', import.meta.url))
@@ -13,7 +13,7 @@ const boardPathModule = new URL('../../work-board/path.ts', import.meta.url).hre
 function fixture(t: TestContext) {
   const dir = tempDir('runner-home-', t)
   const home = join(dir, 'home')
-  const board = join(home, BOARD_PATHS[0])
+  const board = join(home, BOARD_FILE)
   mkdirSync(join(home, '.orch'), { recursive: true })
   writeFileSync(board, '{}')
   const spec = join(dir, 'fixture.spec.ts')

@@ -257,7 +257,7 @@
 
 import { shellSshAgentLines, worktreeSshAgentLines } from '../lib/launch/ssh-agent.ts'
 import { callerRun, mainDoctorLines } from '../lib/coordinator/main-guard.ts'
-import { BOARD_PATHS, defaultBoardPath } from '../../../../modules/work-board/path.ts'
+import { BOARD_FILE, boardRoot, defaultBoardPath, legacyBoardIn } from '../../../../modules/work-board/path.ts'
 import { boardFormatProblem } from '../../../../modules/work-board/format.ts'
 import { legacyBoardRoot, resolveBoardSetting } from '../lib/board/board-file.ts'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from 'node:fs'
@@ -531,10 +531,12 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
   if (!read.error) {
     const setting = config.finish?.board
     if (setting === undefined || typeof setting === 'string') {
-      const board = setting ? resolveBoardSetting(repo, setting) : defaultBoardPath(repo)
-      if (legacyBoardRoot(board)) {
+      // 옛 위치의 보드는 읽지 않는다. finish.board 가 옛 경로를 적었거나, 설정 없이 기본 루트에 옛 파일만 남았으면 옮길 자리를 알린다
+      const configured = setting ? resolveBoardSetting(repo, setting) : null
+      const board = configured ? (legacyBoardRoot(configured) ? configured : null) : legacyBoardIn(boardRoot(repo))
+      if (board) {
         lines.push(
-          `OLD-BOARD ${board}: 보드를 쓰는 세션을 멈춘 뒤 ${join(legacyBoardRoot(board) ?? mainCheckout(repo), BOARD_PATHS[0])} 로 직접 옮기고, finish.board 가 옛 경로를 적었으면 그 값을 새 경로로 바꾼다`,
+          `OLD-BOARD ${board}: 보드를 쓰는 세션을 멈춘 뒤 ${join(legacyBoardRoot(board) ?? mainCheckout(repo), BOARD_FILE)} 로 직접 옮기고, finish.board 가 옛 경로를 적었으면 그 값을 새 경로로 바꾼다`,
         )
       }
     }

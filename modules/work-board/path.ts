@@ -2,9 +2,9 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { gitExec } from '../kit/git-exec.ts'
-import { BOARD_PATHS } from './locations.ts'
+import { BOARD_FILE, LEGACY_BOARD_FILES } from './locations.ts'
 
-export { BOARD_PATHS } from './locations.ts'
+export { BOARD_FILE, LEGACY_BOARD_FILES } from './locations.ts'
 
 // 받은 폴더가 속한 git 작업 트리의 최상위. git 밖이면 '' 다. git 은 modules/kit/git-exec.ts 로 불러 테스트가 withGitExec 로 바꿔 끼운다
 export function gitTop(cwd: string): string {
@@ -39,10 +39,15 @@ export function boardRoot(cwd: string, home: string = homedir()): string {
   return topOf(cwd) || home
 }
 
-// 루트 아래 보드 파일. BOARD_PATHS 순서로 있는 첫 파일이고, 없으면 새 위치다
+// 루트 아래 보드 파일. 옛 위치(LEGACY_BOARD_FILES)는 읽지 않는다
 export function boardPathIn(root: string): string {
-  const paths = BOARD_PATHS.map((path) => join(root, path))
-  return paths.find((path) => existsSync(path)) ?? paths[0]
+  return join(root, BOARD_FILE)
+}
+
+// 새 보드가 없는데 루트 아래 옛 위치에 남은 첫 보드 파일. 옮길 자리를 알릴 때 쓰고, 없으면 null 이다
+export function legacyBoardIn(root: string): string | null {
+  if (existsSync(join(root, BOARD_FILE))) return null
+  return LEGACY_BOARD_FILES.map((path) => join(root, path)).find((path) => existsSync(path)) ?? null
 }
 
 export function defaultBoardPath(cwd: string, home?: string): string {
