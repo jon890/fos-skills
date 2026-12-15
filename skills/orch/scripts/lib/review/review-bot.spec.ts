@@ -121,13 +121,25 @@ test('믿는 봇이 둘이면 봇마다 그 봇의 마지막 영수증으로 P1 
   assert.equal(rereviewNotNeeded({ ...rows, comments: [...rows.comments, receipt(MID, REREVIEWED_AT)] }, bots!), true)
 })
 
-test('첫 리뷰 한 번으로 끝내는 PR 이라도 리뷰 본문 지적이나 변경 요청이 남으면 재리뷰 요청을 막지 않는다', () => {
-  const base: BotReviewData = { comments: [receipt(OLD)], reviews: [], reviewThreads: [], commits: [OLD, HEAD], firstReviewOnly: 'docs' }
-  const p1Thread = { isResolved: true, comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: '![P1 Badge] 제목', originalCommit: { oid: OLD } }] } }
-  assert.equal(rereviewNotNeeded({ ...base, reviewThreads: [p1Thread] }, trustedBots!), true)
-  const changes = { author: BOT, state: 'CHANGES_REQUESTED', submittedAt: REVIEWED_AT, body: '고칠 것', commit: { oid: OLD } }
-  assert.equal(rereviewNotNeeded({ ...base, reviews: [changes] }, trustedBots!), false)
-  assert.equal(judgeTrustedBotReviews(HEAD, { ...base, reviews: [changes] }, trustedBots!).ok, false)
+test('첫 리뷰 한 번으로 끝내는 PR 도 P0, P1 줄 댓글을 고쳤으면 재리뷰가 필요하고, P2 와 등급 없는 줄 댓글은 회신만 한다', () => {
+  for (const once of ['docs', 'loop-none'] as const) {
+    const base: BotReviewData = { comments: [receipt(OLD)], reviews: [], reviewThreads: [], commits: [OLD, HEAD], firstReviewOnly: once }
+    const resolved = (body: string) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body, originalCommit: { oid: OLD } }] } })
+    for (const level of [0, 1]) {
+      const rows = { ...base, reviewThreads: [resolved(`![P${level} Badge] 제목`)] }
+      assert.equal(rereviewNotNeeded(rows, trustedBots!), false, `${once} P${level}`)
+      // 머지 전 검사도 고친 커밋의 영수증을 요구한다
+      assert.equal(judgeTrustedBotReviews(HEAD, rows, trustedBots!).ok, false, `${once} P${level}`)
+    }
+    for (const body of ['![P2 Badge] 제목', '등급 배지가 없는 지적']) {
+      const rows = { ...base, reviewThreads: [resolved(body)] }
+      assert.equal(rereviewNotNeeded(rows, trustedBots!), true, `${once} ${body}`)
+      assert.equal(judgeTrustedBotReviews(HEAD, rows, trustedBots!).ok, true, `${once} ${body}`)
+    }
+    const changes = { author: BOT, state: 'CHANGES_REQUESTED', submittedAt: REVIEWED_AT, body: '고칠 것', commit: { oid: OLD } }
+    assert.equal(rereviewNotNeeded({ ...base, reviews: [changes] }, trustedBots!), false)
+    assert.equal(judgeTrustedBotReviews(HEAD, { ...base, reviews: [changes] }, trustedBots!).ok, false)
+  }
 })
 
 test('믿는 봇 설정에서 잘못된 항목을 거절한다', () => {

@@ -82,8 +82,20 @@ test('P2 지적만 고친 HEAD 는 재리뷰를 요청하지 않고 앞 HEAD 의
   assert.doesNotMatch(result.stdout, /BOT-REVIEW-REQUEST/)
 })
 
-test('문서만 바꾼 PR 은 첫 리뷰의 P1 지적을 고친 HEAD 도 재리뷰 없이 앞 HEAD 의 리뷰로 통과한다', async (t) => {
+test('문서만 바꾼 PR 도 첫 리뷰의 P1 지적을 고친 HEAD 는 재리뷰를 기다린다(사용자 결정 2026-12-15)', async (t) => {
   const result = await gate(t, 1, true, BEFORE, false, ['README.md', 'docs/guide.md'])
+  assert.equal(result.code, 3, result.stdout + result.stderr)
+  assert.match(result.stdout, /^GATE-PENDING 1\n {2}고친 커밋의 봇 재리뷰를 1분 기다렸지만 끝나지 않았다/m)
+})
+
+test('문서만 바꾼 PR 에서 P1 을 고친 HEAD 의 재리뷰 영수증이 오면 통과한다', async (t) => {
+  const result = await gate(t, 1, true, HEAD, false, ['README.md', 'docs/guide.md'])
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, /^GATE-OK 1$/m)
+})
+
+test('문서만 바꾼 PR 에서 P2 지적만 고친 HEAD 는 재리뷰 없이 앞 HEAD 의 리뷰로 통과한다', async (t) => {
+  const result = await gate(t, 2, true, BEFORE, false, ['README.md', 'docs/guide.md'])
   assert.equal(result.code, 0, result.stdout + result.stderr)
   assert.match(result.stdout, /^GATE-OK 1$/m)
   assert.doesNotMatch(result.stdout, /BOT-REVIEW-REQUEST/)
