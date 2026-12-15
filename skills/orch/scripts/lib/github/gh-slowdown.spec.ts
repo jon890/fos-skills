@@ -8,6 +8,8 @@ import { tempDir } from '../../../../../modules/testkit/temp.ts'
 import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
 import { ghBudgetSlowdown } from './gh.ts'
 import { withGitHub } from './port.ts'
+import { withRun } from '../proc.ts'
+import type { RunResult } from '../proc.ts'
 
 const NOW = Date.now()
 const RESET = Math.floor(NOW / 1000) + 1800
@@ -34,12 +36,23 @@ function setup(t: TestContext, cache = '1'): string {
   return repo
 }
 
+// 저장소 위치와 origin 을 묻는 git 에는 저장소 밖이라고 답한다. 프로세스를 띄우지 않고, git 이 아닌 실행은 실패로 본다
+const OUTSIDE: RunResult = { code: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n', timedOut: false }
+function inMemory<T>(memory: MemoryGitHub, action: () => T): T {
+  return withGitHub(memory, () =>
+    withRun((argv: string[]) => {
+      if (argv[0] !== 'git') throw new Error(`메모리 가짜 밖의 실행: ${argv.join(' ')}`)
+      return OUTSIDE
+    }, action),
+  )
+}
+
 const reads = (memory: MemoryGitHub) => memory.calls.filter((call) => call.method === 'checks.rateLimitReset').length
 
 test('남은 GraphQL 한도가 20% 미만이면 4배를 돌려주고, 1분 안의 다음 판정은 한도를 다시 읽지 않는다', (t) => {
   const repo = setup(t)
   const memory = new MemoryGitHub({ rateLimits: { graphql: { remaining: 600, limit: 5000, reset: RESET }, core: { remaining: 4900, limit: 5000, reset: RESET } } })
-  withGitHub(memory, () => {
+  inMemory(memory, () => {
     assert.deepEqual(ghBudgetSlowdown(repo, NOW), { factor: 4, resource: 'graphql', percent: 12 })
     assert.equal(ghBudgetSlowdown(repo, NOW + 30_000).factor, 4)
     assert.equal(reads(memory), 1, '같은 1분 안에 한도를 두 번 읽었다')
@@ -51,19 +64,19 @@ test('남은 GraphQL 한도가 20% 미만이면 4배를 돌려주고, 1분 안�
 test('한도가 넉넉하면 지금 간격(배수 1)이다', (t) => {
   const repo = setup(t)
   const memory = new MemoryGitHub({ rateLimits: { graphql: { remaining: 4000, limit: 5000, reset: RESET }, core: { remaining: 4000, limit: 5000, reset: RESET } } })
-  withGitHub(memory, () => assert.deepEqual(ghBudgetSlowdown(repo, NOW), { factor: 1 }))
+  inMemory(memory, () => assert.deepEqual(ghBudgetSlowdown(repo, NOW), { factor: 1 }))
 })
 
 test('한도를 읽지 못하면 지금 간격을 쓴다', (t) => {
   const repo = setup(t)
   const memory = new MemoryGitHub({ rateLimits: { graphql: { remaining: 10, limit: 5000, reset: RESET } } })
   memory.failNext('checks.rateLimitReset', { kind: 'offline' })
-  withGitHub(memory, () => assert.deepEqual(ghBudgetSlowdown(repo, NOW), { factor: 1 }))
+  inMemory(memory, () => assert.deepEqual(ghBudgetSlowdown(repo, NOW), { factor: 1 }))
 })
 
 test('ORCH_GH_CACHE=0 이면 한도를 읽지 않고 지금 간격을 쓴다', (t) => {
   const repo = setup(t, '0')
   const memory = new MemoryGitHub({ rateLimits: { graphql: { remaining: 10, limit: 5000, reset: RESET } } })
-  withGitHub(memory, () => assert.deepEqual(ghBudgetSlowdown(repo, NOW), { factor: 1 }))
+  inMemory(memory, () => assert.deepEqual(ghBudgetSlowdown(repo, NOW), { factor: 1 }))
   assert.equal(reads(memory), 0)
 })
