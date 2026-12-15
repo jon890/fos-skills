@@ -89,10 +89,11 @@
 //
 //     업무 완료는 hooks/after-deploy.ts 가 이벤트의 last_of_task 와 deploy 를 보고 처리한다.
 //
-// 요청 완료(ADR-035): 마지막 PR 이거나 기능 단계 진행으로 항목을 닫으면,
+// 요청 완료(ADR-035): 마지막 PR, 기능 단계 진행, 또는 미판정 PR 의 보드 종료 조건으로 항목을 닫으면,
 //     FINISH-DONE 직전에 받은 요청의 항목인지 확인한다(lib/coordinator/requests.ts 의 requestOfItem). 항목을 닫았으면 요청을 done 으로 바꾸고
 //     답 대상에 완료를 보낸다(lib/coordinator/requests.ts 의 answerRequest). REQUEST-DONE <번호> to=<Run> 을 낸다.
-//     마지막 PR 이어도 항목이 열려 있거나, 마지막 PR 인지 판정하지 못한 채 항목을 닫으면 REQUEST-OPEN <번호> 줄만 낸다.
+//     미판정 PR 의 자동 완료 이유에는 머지한 PR 번호와 제목(제목이 없으면 머지 커밋)을 적는다.
+//     항목이 열려 있거나 미판정 PR 에서 --board-id 로 닫기를 강제하면 REQUEST-OPEN <번호> 줄을 낸다.
 //     이미 끝난 요청은 건드리지 않는다. 보내지 못하면 REQUEST-DONE-FAIL <번호> <이유> 를 내고 기록에 pending_done 을 남긴다.
 //     루프의 steps/requests.ts 가 다음 틱에 다시 보낸다. 마무리는 그대로 FINISH-DONE 이다
 //     자동 완료는 지식 점검으로 막지 않는다(고를 후보가 없으면 결과 요약에 「지식 후보 기록 없음」). 사람에게 직접 닫으라고 안내하는 줄에는
@@ -1062,6 +1063,8 @@ async function finish(args: Args, repo: string): Promise<number> {
     if (!linked) problems.push(`보드 ${item.id} 에 PR ${args.pr} 를 잇지 못해 단계를 끝내지 않았다`)
     return linked
   }
+  const finishReason = `PR #${args.pr} 마무리 FINISH-DONE`
+  const unjudgedReason = `PR #${args.pr} ${oneLine(merged.title).trim() || merge} 마무리 FINISH-DONE`
   const reflectBoard = (mode: BoardFinish): boolean => {
     if (undone) {
       if (!mode.preview) log(`보드 ${item?.id} 는 PR ${args.pr} 를 되돌린 항목이라 고치지 않는다`)
@@ -1135,9 +1138,10 @@ async function finish(args: Args, repo: string): Promise<number> {
       else problems.push(`보드 ${item.id} 에 PR ${args.pr} 를 반영하지 못했다`)
     }
     const closedByFeatureAdvance = closed && advance !== null
-    const closedWithoutVerdict = closed && !verdict.known && !advance && !alreadyReflected
-    if (!managed && problems.length === 0 && item && (last || closedByFeatureAdvance || closedWithoutVerdict)) {
-      completeRequest(repo, item.id, args.pr, args.run ?? null, closed, closedWithoutVerdict)
+    if (!managed && problems.length === 0 && item && (last || closedByFeatureAdvance || !verdict.known)) {
+      const unjudgedOpen = !verdict.known && (!closed || (item.by === 'id' && !closedByFeatureAdvance))
+      const reason = !verdict.known && !closedByFeatureAdvance ? unjudgedReason : finishReason
+      completeRequest(repo, item.id, reason, args.run ?? null, closed, unjudgedOpen)
     }
     return closed && problems.length === 0
   }
@@ -1173,7 +1177,7 @@ async function finish(args: Args, repo: string): Promise<number> {
     if (!deployed || handoffProblem || (feature && problems.length > 0)) return fail(problems.join('; '))
 
     if (managed) {
-      const result = finishDeliveryRequest(request, `PR #${args.pr} 마무리 FINISH-DONE`, args.run ?? null, () => {
+      const result = finishDeliveryRequest(request, verdict.known ? finishReason : unjudgedReason, args.run ?? null, () => {
         const closed = reflectBoard({ preview: false, allowClose: last && problems.length === 0 })
         if (problems.length === 0) cleanupSpecs(last && closed)
         return closed
@@ -1197,7 +1201,7 @@ async function finish(args: Args, repo: string): Promise<number> {
 }
 
 // 요청의 자동 완료(머리 주석의 「요청 완료」). 실패해도 마무리는 FINISH-DONE 이다. 답을 직접 보낼 명령을 남긴다
-function completeRequest(repo: string, itemId: string, pr: number | string, run: string | null, closed: boolean, closedWithoutVerdict: boolean): void {
+function completeRequest(repo: string, itemId: string, reason: string, run: string | null, closed: boolean, unjudgedOpen: boolean): void {
   let request
   try {
     request = requestOfItem(repo, itemId)
@@ -1206,7 +1210,7 @@ function completeRequest(repo: string, itemId: string, pr: number | string, run:
     return
   }
   if (!request || ['rejected', 'done', 'failed'].includes(request.state)) return
-  if (closedWithoutVerdict) {
+  if (unjudgedOpen) {
     out(`REQUEST-OPEN ${request.id} 마지막 PR 인지 판정하지 못했다. 결과를 적어 ${orchWord()} request done ${request.id} --reason <결과> --knowledge <후보 id> 나 --no-knowledge "<이유>" 로 닫는다`)
     return
   }
@@ -1216,7 +1220,7 @@ function completeRequest(repo: string, itemId: string, pr: number | string, run:
   }
   let result
   try {
-    result = answerRequest(repo, request.number, 'done', `PR #${pr} 마무리 FINISH-DONE`, run, new Date().toISOString(), { knowledge: { mode: 'auto' } })
+    result = answerRequest(repo, request.number, 'done', reason, run, new Date().toISOString(), { knowledge: { mode: 'auto' } })
   } catch (e) {
     result = { ok: false as const, code: 1 as const, line: oneLine((e as Error).message) }
   }
@@ -1226,7 +1230,7 @@ function completeRequest(repo: string, itemId: string, pr: number | string, run:
   } else {
     out(`REQUEST-DONE-FAIL ${request.id} ${result.line}`)
     try {
-      markPendingDone(repo, request.number, `PR #${pr} 마무리 FINISH-DONE`, new Date().toISOString())
+      markPendingDone(repo, request.number, reason, new Date().toISOString())
     } catch (e) {
       log(`요청 기록에 남기지 못했다: ${(e as Error).message}`)
     }
