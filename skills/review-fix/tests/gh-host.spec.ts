@@ -1,13 +1,13 @@
-// review-fix 의 gh_host 명령 경계 테스트. 가짜 gh, ssh 와 임시 저장소의 origin 으로 호스트 결정을 본다.
+// review-fix 의 gh_host 명령 경계 테스트. 가짜 gh, ssh 와 메모리 가짜 git 저장소의 origin 으로 호스트 결정을 본다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { main } from '../scripts/gh_host.ts'
 import { setup } from './helpers.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', join(import.meta.dirname, '..', 'scripts', 'gh_host.ts')]
+const COMMAND = main
 // ──
 
 // 사내 호스트의 토큰 확인이 timeout 나면 gh auth status 는 종료 코드 1 이다. github.com 은 정상이다

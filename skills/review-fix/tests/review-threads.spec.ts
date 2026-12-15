@@ -1,10 +1,11 @@
-// review-fix 의 review_threads 명령 경계 테스트. 가짜 gh 가 GraphQL 인자에 맞춰 JSON 을 내고, 받은 인자와 stdout 바이트, 종료 코드를 본다.
+// review-fix 의 review_threads 명령 경계 테스트. main 을 부르고, 가짜 gh 가 GraphQL 인자에 맞춰 JSON 을 내고, 받은 인자와 stdout 바이트, 종료 코드를 본다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { main } from '../scripts/review_threads.ts'
 import { setup, threadsResponse, type Rule } from './helpers.ts'
 
 const PLUGIN_MANIFEST = join(import.meta.dirname, '../../..', '.claude-plugin/plugin.json')
@@ -12,7 +13,7 @@ const PLUGIN_VERSION = existsSync(PLUGIN_MANIFEST) ? (JSON.parse(readFileSync(PL
 const USAGE_HEADER = PLUGIN_VERSION ? `review_threads.ts ${PLUGIN_VERSION}` : 'review_threads.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', join(import.meta.dirname, '..', 'scripts', 'review_threads.ts')]
+const COMMAND = main
 const FIX = 'a'.repeat(40)
 const HEAD = 'b'.repeat(40)
 // ──
@@ -615,7 +616,7 @@ describe('reply-batch', () => {
     const rules = replyRules({ T1: {} })
     const afterSubmit = [...rules, { match: ['.head.sha'], stdout: HEAD }, { match: [`repos/o/r/compare/${FIX}...${HEAD}`, '.status'], stdout: 'behind' }]
     const submit = rules.find((rule) => rule.match?.includes('submitPullRequestReview'))!
-    submit.exec = [process.execPath, '-e', 'require("node:fs").writeFileSync(process.argv[1], process.argv[2])', join(s.root, 'bin', 'gh.rules.json'), JSON.stringify(afterSubmit)]
+    submit.then = () => s.gh.setRules(afterSubmit)
     s.gh.setRules([...rules, { match: ['.head.sha'], stdout: FIX }])
     const map = s.write('map.json', JSON.stringify({ T1: 'a' }))
     const done = rt(s, ['reply-batch', '--repo', 'o/r', '--resolve', '--fix-commit', FIX, map])

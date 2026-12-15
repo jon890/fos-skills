@@ -1,13 +1,13 @@
-// review-fix 의 collect_review 명령 경계 테스트. 가짜 gh 하나가 collect_review 와 그것이 띄우는 review_threads 의 호출을 함께 받는다.
+// review-fix 의 collect_review 명령 경계 테스트. 가짜 gh 하나가 collect_review 와 그것이 부르는 review_threads 의 호출을 함께 받는다. review_threads 는 자식 대신 main 을 이 프로세스에서 부른다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { main } from '../scripts/collect_review.ts'
 import { setup, threadsResponse, type Rule } from './helpers.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', join(import.meta.dirname, '..', 'scripts', 'collect_review.ts')]
+const COMMAND = main
 // ──
 
 const REVIEW_JQ = '[.[] | {id, body: .body[0:1000], state, author: .user.login}]'
