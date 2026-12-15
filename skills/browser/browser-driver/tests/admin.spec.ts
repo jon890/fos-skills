@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { Box, DRIVER_DIR, golden, mask, write, type EnvChange, type FakeRule, type T } from './helpers.ts'
+import { Box, DRIVER_DIR, entryAt, golden, mask, write, type EnvChange, type FakeRule, type T } from './helpers.ts'
 
 function setup(t: T, installed: Record<string, FakeRule[]> = {}, env: EnvChange = {}) {
   const box = new Box(t)
@@ -135,7 +135,7 @@ describe('install', () => {
 
   // 옛 Python 구현은 링크를 driver/admin.py 로 걸고 예시 설정을 driver/ 아래에서 찾는 잘못이 있었다. README 의 「진입점을 연결한다」 와
   // 어긋난 버그라 새 구현은 문서대로 진입 파일과 폴더의 예시 설정을 가리킨다. 옛 구현에서 통과하지 않는 유일한 사례다.
-  test('링크는 진입 파일을 가리키고 안내의 예시 설정은 드라이버 폴더에 있다', (t) => {
+  test('링크는 진입 파일을 가리키고 안내의 예시 설정은 드라이버 폴더에 있다', async (t) => {
     const box = setup(t, { orca: [] })
     const done = box.run(['install'])
     const entry = realpathSync(join(DRIVER_DIR, 'browser_driver.ts'))
@@ -143,8 +143,8 @@ describe('install', () => {
     assert.equal(readlinkSync(link), entry)
     assert.ok(done.stdout.includes(`  ✓ ${link} → ${entry}\n`))
     assert.ok(done.stdout.includes(`  cp ${join(DRIVER_DIR, 'browser.config.example.json')} ${box.config}\n`))
-    // 링크로 부르면 실제로 돈다
-    const run = box.run(['driver'], {}, { command: [process.execPath, link] })
+    // 링크로 읽은 진입도 실체 자리의 드라이버로 돈다. 링크로 불린 CLI 가 스스로 도는지는 cli-parity.spec.ts 의 isMain 이 본다
+    const run = box.run(['driver'], {}, { entry: await entryAt(link) })
     assert.deepEqual([run.code, run.stdout], [0, 'orca\n'])
   })
 

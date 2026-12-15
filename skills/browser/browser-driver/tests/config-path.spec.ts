@@ -1,13 +1,13 @@
-// 설정 파일 경로 결정, config-path 명령, 설치 캐시 배치, 미리보기의 경로 조회를 명령 경계에서 본다.
+// 설정 파일 경로 결정, config-path 명령, 설치 캐시 배치를 드라이버의 main 으로 본다.
 // HOME 과 CLAUDE_CONFIG_DIR 는 임시 폴더로 바꾼다. 실제 브라우저는 열지 않는다.
-// 설치 캐시 배치는 드라이버 폴더를 임시 폴더의 plugins/cache/m/p/1.0.0/<자리> 로 복사해 그 사본의 진입을 부른다.
+// 설치 캐시 배치는 드라이버 폴더를 임시 폴더의 plugins/cache/m/p/1.0.0/<자리> 로 복사해 그 사본의 모듈을 읽어 main 을 부른다.
+// 미리보기(content-preview)가 드라이버에게 설정 경로를 묻는 동작은 export-only-skills/content-preview/tests/show-preview.spec.ts 가 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { Box, commandIn, DRIVER_DIR, tempDir, write, type EnvChange, type T } from './helpers.ts'
+import { Box, DRIVER_DIR, entryIn, write, type EnvChange, type T } from './helpers.ts'
 
 function copyDriver(dest: string): string {
   mkdirSync(join(dest, '..'), { recursive: true })
@@ -44,40 +44,40 @@ class Layout {
     return write(join(this.data, 'browser.config.json'), '{}')
   }
 
-  // 설치 캐시 사본(또는 command 로 준 진입)에 명령을 준다
-  run(args: string[], extra: EnvChange = {}, command = commandIn(this.driver)) {
-    return this.box.run(args, extra, { command })
+  // 설치 캐시 사본(또는 dir 로 준 다른 사본)의 main 에 명령을 준다
+  async run(args: string[], extra: EnvChange = {}, dir = this.driver) {
+    return this.box.run(args, extra, { entry: await entryIn(dir) })
   }
 
-  configPath(extra: EnvChange = {}, command = commandIn(this.driver)): string {
-    const done = this.run(['config-path'], extra, command)
+  async configPath(extra: EnvChange = {}, dir = this.driver): Promise<string> {
+    const done = await this.run(['config-path'], extra, dir)
     assert.equal(done.code, 0, done.stderr)
     return done.stdout.replace(/\n$/, '')
   }
 }
 
 describe('설치 캐시의 설정 경로', () => {
-  test('browser 스킬 배치에서 데이터 폴더의 설정을 쓴다', (t) => {
+  test('browser 스킬 배치에서 데이터 폴더의 설정을 쓴다', async (t) => {
     const lay = new Layout(t)
     const expected = lay.putData()
-    assert.equal(lay.configPath(), expected)
+    assert.equal(await lay.configPath(), expected)
   })
 
-  test('BROWSER_CONFIG 가 데이터 폴더보다 앞선다', (t) => {
+  test('BROWSER_CONFIG 가 데이터 폴더보다 앞선다', async (t) => {
     const lay = new Layout(t)
     lay.putData()
-    assert.equal(lay.configPath({ BROWSER_CONFIG: '/x/y.json' }), '/x/y.json')
+    assert.equal(await lay.configPath({ BROWSER_CONFIG: '/x/y.json' }), '/x/y.json')
   })
 
-  test('설치 캐시 밖의 복사본은 캐시 판정을 받지 않는다', (t) => {
+  test('설치 캐시 밖의 복사본은 캐시 판정을 받지 않는다', async (t) => {
     const lay = new Layout(t)
     lay.putData()
     const outside = copyDriver(join(lay.root, 'checkout/skills/browser/browser-driver'))
     // 캐시 밖이라 Claude 설정 폴더의 plugins/data/*/ 후보를 찾는데 이 사례는 데이터 폴더가 설정 폴더 밖에 있다
-    assert.equal(lay.configPath({}, commandIn(outside)), '')
+    assert.equal(await lay.configPath({}, outside), '')
   })
 
-  test('캐시 배치가 아닌 이름 조합은 캐시로 보지 않는다', (t) => {
+  test('캐시 배치가 아닌 이름 조합은 캐시로 보지 않는다', async (t) => {
     const lay = new Layout(t)
     lay.putData()
     for (const dir of [
@@ -88,29 +88,29 @@ describe('설치 캐시의 설정 경로', () => {
       'plugins/cache/m/1.0.0/skills/browser/browser-driver',
     ]) {
       const copy = copyDriver(join(lay.root, 'alt', dir.replace(/\/\.\.$/, '')))
-      assert.equal(lay.configPath({}, commandIn(copy)), '', dir)
+      assert.equal(await lay.configPath({}, copy), '', dir)
     }
   })
 
-  test('심볼릭 링크로 불려도 실체 경로로 판정한다', (t) => {
+  test('심볼릭 링크로 불려도 실체 경로로 판정한다', async (t) => {
     const lay = new Layout(t)
     const expected = lay.putData()
     const link = join(lay.root, 'link')
     symlinkSync(lay.driver, link)
-    assert.equal(lay.configPath({}, commandIn(link)), expected)
+    assert.equal(await lay.configPath({}, link), expected)
   })
 
-  test('데이터 폴더를 만들지 않는다', (t) => {
+  test('데이터 폴더를 만들지 않는다', async (t) => {
     const lay = new Layout(t)
-    lay.configPath()
+    await lay.configPath()
     assert.ok(!existsSync(lay.data))
   })
 
-  test('다른 플러그인의 설정을 고르지 않는다', (t) => {
+  test('다른 플러그인의 설정을 고르지 않는다', async (t) => {
     const lay = new Layout(t)
     write(join(lay.claude, 'plugins/data/other-m/browser.config.json'), '{}')
     // 캐시 안이면 후보 목록을 보지 않고, 파일이 없어도 해당 플러그인의 데이터 경로를 낸다
-    assert.equal(lay.configPath(), join(lay.data, 'browser.config.json'))
+    assert.equal(await lay.configPath(), join(lay.data, 'browser.config.json'))
   })
 })
 
@@ -203,7 +203,7 @@ describe('캐시 밖의 설정 경로', () => {
     assert.ok(install.stdout.endsWith(' "$BROWSER_CONFIG"\n'))
   })
 
-  test('예전 위치의 설정은 읽지 않고 옮기는 법을 경고한다', (t) => {
+  test('예전 위치의 설정은 읽지 않고 옮기는 법을 경고한다', async (t) => {
     const { lay, run } = checkout(t)
     write(lay.old, '{"driver": "orca"}')
     // 캐시 밖에서 후보가 없으면 BROWSER_CONFIG 로 지정하라고 한다
@@ -214,7 +214,7 @@ describe('캐시 밖의 설정 경로', () => {
     )
     // 캐시 안이면 해당 플러그인의 데이터 폴더로 옮기는 명령을 낸다
     const target = join(lay.data, 'browser.config.json')
-    const cached = lay.run(['config-path'])
+    const cached = await lay.run(['config-path'])
     assert.deepEqual(
       [cached.code, cached.stdout, cached.stderr],
       [0, `${target}\n`, `경고: ${lay.old} 는 예전 설정 위치라 읽지 않는다. 플러그인 데이터 폴더로 옮긴다:\n  mkdir -p ${lay.data} && mv ${lay.old} ${target}\n`],
@@ -224,39 +224,39 @@ describe('캐시 밖의 설정 경로', () => {
 })
 
 describe('Codex 설치본', () => {
-  test('config.toml 파일이 있으면 데이터 폴더는 Claude 설정 폴더 아래다', (t) => {
+  test('config.toml 파일이 있으면 데이터 폴더는 Claude 설정 폴더 아래다', async (t) => {
     const lay = new Layout(t, { codex: true })
     const expected = lay.putData()
-    assert.equal(lay.configPath(), expected)
+    assert.equal(await lay.configPath(), expected)
     assert.ok(expected.startsWith(lay.claude))
   })
 
-  test('config.toml 이 폴더이면 Claude Code 설치본이다', (t) => {
+  test('config.toml 이 폴더이면 Claude Code 설치본이다', async (t) => {
     const lay = new Layout(t, { codex: true })
     rmSync(join(lay.root, 'config.toml'))
     mkdirSync(join(lay.root, 'config.toml'))
     const expected = write(join(lay.root, 'plugins/data/p-m/browser.config.json'), '{}')
-    assert.equal(lay.configPath(), expected)
+    assert.equal(await lay.configPath(), expected)
   })
 
-  test('CLAUDE_CONFIG_DIR 가 비면 홈의 .claude 를 쓴다', (t) => {
+  test('CLAUDE_CONFIG_DIR 가 비면 홈의 .claude 를 쓴다', async (t) => {
     const lay = new Layout(t, { codex: true })
     const expected = write(join(lay.box.home, '.claude/plugins/data/p-m/browser.config.json'), '{}')
-    for (const value of ['', undefined]) assert.equal(lay.configPath({ CLAUDE_CONFIG_DIR: value }), expected, JSON.stringify(value))
+    for (const value of ['', undefined]) assert.equal(await lay.configPath({ CLAUDE_CONFIG_DIR: value }), expected, JSON.stringify(value))
   })
 
-  test('상대 경로인 CLAUDE_CONFIG_DIR 는 절대 경로가 된다', (t) => {
+  test('상대 경로인 CLAUDE_CONFIG_DIR 는 절대 경로가 된다', async (t) => {
     const lay = new Layout(t, { codex: true })
     const cwd = join(lay.root, 'cwd')
     mkdirSync(cwd)
     const expected = write(join(cwd, 'rel/dir/plugins/data/p-m/browser.config.json'), '{}')
-    const done = lay.box.run(['config-path'], { CLAUDE_CONFIG_DIR: 'rel/dir' }, { command: commandIn(lay.driver), cwd })
+    const done = lay.box.run(['config-path'], { CLAUDE_CONFIG_DIR: 'rel/dir' }, { entry: await entryIn(lay.driver), cwd })
     assert.equal(done.stdout, `${expected}\n`)
   })
 
-  test('폴더를 만들지 않는다', (t) => {
+  test('폴더를 만들지 않는다', async (t) => {
     const lay = new Layout(t, { codex: true })
-    lay.configPath()
+    await lay.configPath()
     assert.ok(!existsSync(lay.claude))
   })
 })
@@ -368,63 +368,5 @@ describe('프로필 설정 안내', () => {
     const lay = profileBox(t)
     const done = open(lay, { BROWSER_EGO_PROFILE: 'Direct' })
     assert.ok(!done.stderr.includes('쓸 수 있는 용도'))
-  })
-})
-
-describe('미리보기의 설정 경로 조회', () => {
-  // content-preview 는 이 저장소에서는 다른 스킬 루트에, 팀 저장소처럼 스킬을 한 폴더에 모은 배치에서는 browser 의 형제에 놓인다.
-  // DRIVER_DIR 는 <스킬 루트>/browser/browser-driver 이므로 두 단 올라가면 스킬 루트다.
-  const SKILLS_ROOT = join(DRIVER_DIR, '..', '..')
-  const CANDIDATES = [join(SKILLS_ROOT, 'content-preview', 'scripts', 'show-preview.ts'), join(SKILLS_ROOT, '..', 'export-only-skills', 'content-preview', 'scripts', 'show-preview.ts')]
-  const SHOW_PREVIEW = CANDIDATES.find((p) => existsSync(p))
-
-  function setup(t: T) {
-    const base = tempDir(t)
-    const html = write(join(base, 'p.html'), '<p>x</p>')
-    const log = join(base, 'driver.log')
-    const shim = join(base, 'shim')
-    for (const name of ['open', 'osascript', 'xdg-open']) write(join(shim, name), '#!/bin/sh\nexit 0\n', 0o755)
-    // answer 가 null 이면 config-path 를 모르는 드라이버처럼 2 로 끝난다
-    const driver = (answer: string | null) => {
-      const path = join(base, 'fake-driver')
-      const reply = answer === null ? 'exit 2' : `echo ${answer}; exit 0`
-      write(path, `#!/bin/sh\necho "BD=$BROWSER_DRIVER" >> ${log}\n[ "$1" = config-path ] && { ${reply}; }\nexit 1\n`, 0o755)
-      return path
-    }
-    const config = (name: string, previewDriver: string) => write(join(base, name), JSON.stringify({ previewDriver }))
-    const run = (driverPath: string, extra: EnvChange = {}) => {
-      const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${shim}:/usr/bin:/bin`, HOME: join(base, 'home'), BROWSER_DRIVER_PATH: driverPath }
-      for (const key of ['BROWSER_CONFIG', 'PREVIEW_BROWSER_DRIVER']) delete env[key]
-      for (const [key, value] of Object.entries(extra)) if (value !== undefined) env[key] = value
-      const done = spawnSync(process.execPath, [SHOW_PREVIEW!, html], { env, encoding: 'utf8', timeout: 60_000 })
-      return { code: done.status, stdout: done.stdout ?? '', stderr: done.stderr ?? '' }
-    }
-    return { base, log, driver, config, run }
-  }
-
-  test('드라이버에게 설정 경로를 묻는다', (t) => {
-    if (!SHOW_PREVIEW) return t.skip('show-preview.ts 를 두 배치 어디에서도 찾지 못했다')
-    const s = setup(t)
-    const done = s.run(s.driver(s.config('from-driver.json', 'orca')))
-    assert.equal(done.code, 0, done.stderr)
-    assert.ok(readFileSync(s.log, 'utf8').includes('BD=orca'))
-  })
-
-  test('BROWSER_CONFIG 가 드라이버의 답보다 앞선다', (t) => {
-    if (!SHOW_PREVIEW) return t.skip('show-preview.ts 를 두 배치 어디에서도 찾지 못했다')
-    const s = setup(t)
-    const fromDriver = s.config('from-driver.json', 'orca')
-    const fromEnv = s.config('from-env.json', 'cmux')
-    const done = s.run(s.driver(fromDriver), { BROWSER_CONFIG: fromEnv })
-    assert.equal(done.code, 0, done.stderr)
-    assert.ok(readFileSync(s.log, 'utf8').includes('BD=cmux'))
-  })
-
-  test('config-path 를 모르는 옛 드라이버와도 돈다', (t) => {
-    if (!SHOW_PREVIEW) return t.skip('show-preview.ts 를 두 배치 어디에서도 찾지 못했다')
-    const s = setup(t)
-    const done = s.run(s.driver(null))
-    assert.equal(done.code, 0, done.stderr)
-    assert.ok(!done.stderr.includes('config-path'))
   })
 })
