@@ -4,7 +4,7 @@ import { mainCheckout } from '../lib/git.ts'
 import { dropLaunchWait, launchWaits } from '../lib/launch/launch-queue.ts'
 import { guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 
-async function main([command, ...args]: string[]): Promise<number> {
+export async function main([command, ...args]: string[]): Promise<number> {
   const { values } = parseArgs({
     args,
     options: { ...MAIN_GUARD_OPTIONS, repo: { type: 'string' }, id: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' } },
@@ -31,12 +31,14 @@ async function main([command, ...args]: string[]): Promise<number> {
   return 0
 }
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code
-  },
-  (error: Error) => {
-    console.error(`launch-queue: ${error.message}`)
-    process.exitCode = 1
-  },
-)
+// 테스트는 main 을 같은 프로세스에서 부른다. 불러오기만 해서는 돌지 않는다
+if (import.meta.main)
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code
+    },
+    (error: Error) => {
+      console.error(`launch-queue: ${error.message}`)
+      process.exitCode = 1
+    },
+  )

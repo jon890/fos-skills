@@ -175,7 +175,7 @@ export function pluginUpdateNoticeSuffix(report: UpdateReport | null, targetVers
 const EMPTY_LOCK_GRACE_MS = 2_000
 
 // 부모가 틱 자식 그룹에 TERM 을 보낸 뒤 KILL 까지 기다리는 시간. 틱 자식의 STOP_GRACE_MS 보다 길다(머리 주석의 「틱 자식」)
-const TICK_STOP_GRACE_MS = STOP_GRACE_MS + 3_000
+export const TICK_STOP_GRACE_MS = STOP_GRACE_MS + 3_000
 
 // 틱 자식이 부모가 살아 있는지 보는 간격(머리 주석의 「틱 자식」)
 const PARENT_POLL_MS = 2_000
@@ -442,6 +442,14 @@ function holdRuns<T>(repo: string, work: () => Promise<T>): Promise<{ value: T }
   return holdLock(runsLockFile(repo), repo, runsLockWaitMs(), work)
 }
 
+// 등록 잠금과 넘겨받기 잠금을 기다릴 때마다 부르는 함수. 테스트는 withLockWait 로 끼워 기다리는 사이에 다른 세션의 일을 끼운다(잠금 경합을 프로세스 없이 본다)
+export type LockWait = (lock: string) => Promise<void>
+const lockWaits = new AsyncLocalStorage<LockWait>()
+
+export function withLockWait<T>(wait: LockWait, action: () => T): T {
+  return lockWaits.run(wait, action)
+}
+
 // 잠금을 쥐고 work 를 돈다. 한도 안에 얻지 못하면 null, 얻었으면 work 의 결과를 value 에 담는다. 죽은 pid 와 오래된 빈 잠금은 회수한다.
 // 재진입하지 않는다. 쥔 채 같은 잠금을 다시 잡으면 자기 pid 를 남의 것으로 보고 한도까지 기다린다
 async function holdLock<T>(lock: string, repo: string, waitMs: number, work: () => Promise<T>): Promise<{ value: T } | null> {
@@ -459,6 +467,7 @@ async function holdLock<T>(lock: string, repo: string, waitMs: number, work: () 
       }
     }
     if (Date.now() >= deadline) return null
+    await lockWaits.getStore()?.(lock)
     await sleep(POLL_MS)
   }
   try {
@@ -1130,7 +1139,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   delete process.env[HANDOVER_ENV]
   const update = newSelfUpdate()
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
-  stopGraceMs = TICK_STOP_GRACE_MS
+  exitScope().graceMs = TICK_STOP_GRACE_MS
   const file = join(pathOf('state', ctx.repo), 'loop.log')
   setLogFile(file)
   makeParent(file, ctx.repo)
@@ -1361,53 +1370,93 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   }
 }
 
-let exiting = false
+// 끝내기(머리 주석의 「틱 자식」 「대상 폴더」). 신호, 부모 KILL, --repo 폴더 삭제, 잡지 않은 예외가 모두 shutDown 으로 와서
+// 넘겨받는 중인 새 루프에 TERM, 진행 중인 자식(틱 자식 그룹, 정리 명령, 핸들러 그룹) 정리, 종료 코드로 끝내기 차례로 간다. 한 번만 돈다.
+// 그냥 끝내면 자식이 남는다. 테스트는 withExit 로 정리와 끝내기를 바꿔 끼워 그 차례와 종료 코드를 본다(실제 프로세스를 띄우지 않는다)
+export type ExitHooks = {
+  heir: () => number | null
+  kill: (pid: number, signal: NodeJS.Signals) => void
+  stopChildren: (signal: NodeJS.Signals, graceMs: number) => Promise<void>
+  exit: (code: number) => void
+}
+type ExitScope = { hooks: ExitHooks; exiting: boolean; graceMs: number }
 
-// 신호를 받았을 때 자식에 TERM 뒤 KILL 까지 주는 유예. --foreground 의 부모만 늘린다(머리 주석의 「틱 자식」)
-let stopGraceMs = STOP_GRACE_MS
+const processExit: ExitScope = {
+  hooks: { heir: () => pendingHeir(), kill: (pid, sig) => process.kill(pid, sig), stopChildren: (sig, ms) => stopChildren(sig, ms), exit: (code) => process.exit(code) },
+  exiting: false,
+  // 신호를 받았을 때 자식에 TERM 뒤 KILL 까지 주는 유예. --foreground 의 부모만 늘린다(머리 주석의 「틱 자식」)
+  graceMs: STOP_GRACE_MS,
+}
+const exitScopes = new AsyncLocalStorage<ExitScope>()
 
-function onSignal(signal: NodeJS.Signals): void {
-  if (exiting) return
-  exiting = true
-  const pending = pendingHeir()
-  if (pending !== null) {
-    try {
-      process.kill(pending, 'SIGTERM')
-    } catch {
-      /* 이미 끝났다 */
+function exitScope(): ExitScope {
+  return exitScopes.getStore() ?? processExit
+}
+
+// action 안의 끝내기를 hooks 로 돈다. 끝내는 중인지와 유예는 이 범위에서 새로 시작한다
+export function withExit<T>(hooks: ExitHooks, action: () => T): T {
+  return exitScopes.run({ hooks, exiting: false, graceMs: STOP_GRACE_MS }, action)
+}
+
+// reason 이 신호면 128 + 신호 번호, fatal(잡지 않은 예외)이면 1 로 끝낸다
+export function shutDown(reason: NodeJS.Signals | 'fatal'): void {
+  const scope = exitScope()
+  if (scope.exiting) return
+  scope.exiting = true
+  const signal = reason === 'fatal' ? 'SIGTERM' : reason
+  if (reason !== 'fatal') {
+    const pending = scope.hooks.heir()
+    if (pending !== null) {
+      try {
+        scope.hooks.kill(pending, 'SIGTERM')
+      } catch {
+        /* 이미 끝났다 */
+      }
     }
   }
-  // 진행 중인 자식(틱 자식 그룹, 정리 명령, 핸들러 그룹)을 끊은 뒤에 끝낸다. 그냥 끝내면 자식이 남는다
-  void stopChildren(signal, stopGraceMs).finally(() => process.exit(signalCode(signal)))
+  void scope.hooks.stopChildren(signal, scope.graceMs).finally(() => scope.hooks.exit(reason === 'fatal' ? 1 : signalCode(signal)))
+}
+
+function onSignal(signal: NodeJS.Signals): void {
+  shutDown(signal)
 }
 
 // 이미 끝내는 중이거나 --repo 폴더가 없으면 true. 폴더가 없으면 상태 파일을 쓰지 않고 끝낸다(머리 주석의 「대상 폴더」).
 // true 인 호출자는 틱을 띄우거나 loop.json 을 쓰지 않고 돌아간다. 로그 파일이 그 폴더 안에 있으면 파일 쓰기는 실패하고 stdout 에 남는다.
 export function missingRepo(repo: string): boolean {
-  if (exiting) return true
+  if (exitScope().exiting) return true
   if (existsSync(repo)) return false
   log(`LOOP-REPO-GONE ${repo}`)
-  onSignal('SIGTERM')
+  shutDown('SIGTERM')
   return true
 }
 
-// 틱 자식이 부모(--foreground)가 사라졌는지 본다(머리 주석의 「틱 자식」)
-export function watchParent(): void {
-  const parent = process.ppid
-  setInterval(() => {
-    if (process.ppid === parent && alive(parent)) return
+// 틱 자식의 부모(--foreground)가 사라졌는지. 시작할 때의 부모 pid(start)에서 지금 부모(now)가 바뀌었거나 그 pid 가 죽었으면 사라진 것이다.
+// 부모가 KILL 로 죽으면 고아가 된 틱 자식은 init 같은 다른 부모 밑으로 옮겨 ppid 가 바뀐다(머리 주석의 「틱 자식」)
+export function parentGone(start: number, now: number, isAlive: (pid: number) => boolean = alive): boolean {
+  return now !== start || !isAlive(start)
+}
+
+export type ParentWatch = { ppid: () => number; isAlive: (pid: number) => boolean; everyMs: number }
+
+// 틱 자식이 부모가 사라졌는지 everyMs 마다 보고, 사라졌으면 SIGHUP 을 받은 것처럼 끝낸다(머리 주석의 「틱 자식」). 멈추는 함수를 낸다
+export function watchParent(watch: ParentWatch = { ppid: () => process.ppid, isAlive: alive, everyMs: PARENT_POLL_MS }): () => void {
+  const parent = watch.ppid()
+  const timer = setInterval(() => {
+    if (!parentGone(parent, watch.ppid(), watch.isAlive)) return
+    clearInterval(timer)
     // stdout 을 읽던 부모가 없다. 쓰기 오류가 잡지 않은 예외가 되어 끝내기를 방해하지 않게 버린다
     process.stdout.on('error', () => {})
     process.stderr.on('error', () => {})
-    onSignal('SIGHUP')
-  }, PARENT_POLL_MS).unref()
+    shutDown('SIGHUP')
+  }, watch.everyMs)
+  timer.unref()
+  return () => clearInterval(timer)
 }
 
 function fatal(e: unknown): void {
   log(`orch-loop: ${(e as Error)?.stack ?? String(e)}`)
-  if (exiting) return
-  exiting = true
-  void stopChildren('SIGTERM', stopGraceMs).finally(() => process.exit(1))
+  shutDown('fatal')
 }
 
 // 신호와 잡지 않은 예외의 처리기를 건다. --foreground 와 --tick 만 부른다
