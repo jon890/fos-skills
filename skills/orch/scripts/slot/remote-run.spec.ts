@@ -20,7 +20,14 @@ import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 const SCRIPT = fileURLToPath(new URL('./heavy-slot.ts', import.meta.url))
 const NODE = process.execPath
 // 저장소 루트 기준 경로. 임시 저장소에도 같은 자리에 둔다
-const RUN_TESTS_FILES = ['scripts/run-tests.ts', 'scripts/test-runner/run-tests-reporter.ts', 'scripts/test-runner/test-select.ts', 'scripts/test-runner/shard-times.ts', 'scripts/lib/is-main.ts']
+const RUN_TESTS_FILES = [
+  'scripts/run-tests.ts',
+  'scripts/test-runner/run-tests-reporter.ts',
+  'scripts/test-runner/test-select.ts',
+  'scripts/test-runner/shard-times.ts',
+  'scripts/lib/is-main.ts',
+  'scripts/lib/spawn.ts',
+]
 const CLEAR = [
   'XDG_CACHE_HOME',
   'JAVA_HOME',
