@@ -13,7 +13,11 @@
 import { loadConfig } from '../config.ts'
 import { readKeys } from '../../core/config-zone.ts'
 import type { RunResult } from '../proc.ts'
-import { apiHostname, GhRateLimit } from './gh-call.ts'
+import { run } from '../proc.ts'
+import { apiHostname, GhRateLimit, remoteHost } from './gh-call.ts'
+import { ghStateRoot } from './gh-budget.ts'
+import type { Slowdown } from './gh-rate-limit.ts'
+import { accountKey, readBudget, recordBudget, resourcesSlowdown } from './gh-rate-limit.ts'
 import { failureText, github } from './port.ts'
 import type { HeadRun } from '../../core/checks.ts'
 import { parseHeadRuns } from '../../core/checks.ts'
@@ -49,6 +53,29 @@ export function rateLimitReset(limit: GhRateLimit, cwd: string, now = Date.now()
   const resource = got.ok ? got.value?.[limit.resource] : undefined
   const resetAt = Number(resource?.reset) * 1000
   return resource?.remaining === 0 && Number.isFinite(new Date(resetAt).getTime()) && resetAt > now ? resetAt : undefined
+}
+
+// 남은 GitHub 한도로 정한 자동 대기 간격 배수(lib/github/gh-rate-limit.ts 의 「남은 한도로 늦추기」).
+// 같은 인증 주체와 호스트가 1분 안에 읽은 값이 있으면 그것을 쓰고, 없으면 한도를 쓰지 않는 `gh api rate_limit` 로 읽어 공유한다.
+// ORCH_GH_CACHE=0 이면 한도 초과 표시처럼 읽지 않고, 읽지 못하면 지금 간격(배수 1)이다
+export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
+  if (process.env.ORCH_GH_CACHE === '0') return { factor: 1 }
+  try {
+    const origin = run(['git', 'remote', 'get-url', 'origin'], { cwd }).stdout.trim()
+    const host = apiHostname(process.env.GH_HOST || remoteHost(origin) || 'github.com', cwd)
+    const root = ghStateRoot(cwd)
+    const account = accountKey(process.env)
+    let resources = readBudget(root, account, host, now)
+    if (!resources) {
+      const got = github().checks.rateLimitReset(host, { cwd })
+      if (!got.ok || !got.value) return { factor: 1 }
+      resources = got.value
+      recordBudget(root, account, host, resources, now)
+    }
+    return resourcesSlowdown(resources, now)
+  } catch {
+    return { factor: 1 }
+  }
 }
 
 // 저장소의 공개 여부(lib/private-words.ts 의 Visibility). 읽지 못하면 unknown 이다. repo view 라 공유 캐시를 쓴다

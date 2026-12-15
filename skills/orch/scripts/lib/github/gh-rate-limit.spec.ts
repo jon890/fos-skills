@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import {
   accountKey,
   activeMark,
+  BUDGET_SHARE_MS,
+  budgetSlowdown,
   exemptFromMark,
   headerResetAt,
   headerResource,
@@ -16,8 +18,12 @@ import {
   rateLimitedAt,
   rateLimitedResult,
   rateLimitOutput,
+  readBudget,
   readMarks,
+  recordBudget,
   recordMark,
+  resourcesSlowdown,
+  slowdownLine,
   UNKNOWN_RESET_MS,
 } from './gh-rate-limit.ts'
 
@@ -94,4 +100,46 @@ test('인증 주체 식별자는 토큰이 다르면 다르고 토큰 원문을 
   assert.notEqual(one, accountKey({ GH_CONFIG_DIR: '/other' }))
   assert.equal(one, accountKey({ GH_TOKEN: 'secret-one', PATH: '/bin' }))
   assert.doesNotMatch(one, /secret/)
+})
+
+test('남은 한도가 50% 이상이면 지금 간격, 50% 미만이면 2배, 20% 미만이면 4배로 늘린다', () => {
+  const reset = NOW + 600_000
+  assert.equal(budgetSlowdown(5000, 5000, reset, NOW), 1)
+  assert.equal(budgetSlowdown(2500, 5000, reset, NOW), 1, '정확히 50% 는 늦추지 않는다')
+  assert.equal(budgetSlowdown(2499, 5000, reset, NOW), 2)
+  assert.equal(budgetSlowdown(1000, 5000, reset, NOW), 2, '정확히 20% 는 2배다')
+  assert.equal(budgetSlowdown(999, 5000, reset, NOW), 4)
+  assert.equal(budgetSlowdown(0, 5000, reset, NOW), 4)
+})
+
+test('초기화 시각이 지났거나 한도 값을 읽지 못하면 지금 간격을 쓴다', () => {
+  assert.equal(budgetSlowdown(10, 5000, NOW, NOW), 1, '초기화 시각이 지난 값은 이미 풀린 한도다')
+  assert.equal(budgetSlowdown(NaN, 5000, NOW + 1000, NOW), 1)
+  assert.equal(budgetSlowdown(10, 0, NOW + 1000, NOW), 1)
+  assert.equal(budgetSlowdown(10, NaN, NOW + 1000, NOW), 1)
+})
+
+test('GraphQL 과 REST 가운데 더 낮은 쪽으로 배수를 정하고 그 자원과 비율을 알린다', () => {
+  const reset = Math.floor(NOW / 1000) + 600
+  const resources = { graphql: { remaining: 900, limit: 5000, reset }, core: { remaining: 2000, limit: 5000, reset }, search: { remaining: 0, limit: 30, reset } }
+  const slowdown = resourcesSlowdown(resources, NOW)
+  assert.deepEqual(slowdown, { factor: 4, resource: 'graphql', percent: 18 }, 'search 한도는 자동 대기가 쓰지 않아 보지 않는다')
+  assert.equal(slowdownLine(slowdown, '조회'), 'GH-SLOWDOWN GitHub 남은 한도가 graphql 18% 라 조회 간격을 4배로 늘린다')
+  assert.deepEqual(resourcesSlowdown({ graphql: { remaining: 4000, limit: 5000, reset } }, NOW), { factor: 1 })
+  assert.deepEqual(resourcesSlowdown(null, NOW), { factor: 1 })
+  assert.match(slowdownLine({ factor: 1 }, '조회'), /^GH-SLOWDOWN .*간격을 되돌린다$/)
+})
+
+test('읽은 남은 한도는 같은 인증 주체와 호스트에만 1분 동안 나눠 쓴다', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'gh-budget-share-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const resources = { graphql: { remaining: 900, limit: 5000, reset: 1 } }
+  assert.equal(readBudget(root, 'a', 'github.com', NOW), null)
+  recordBudget(root, 'a', 'GitHub.com', resources, NOW)
+  assert.deepEqual(readBudget(root, 'a', 'github.com', NOW + BUDGET_SHARE_MS - 1), resources)
+  assert.equal(readBudget(root, 'a', 'github.com', NOW + BUDGET_SHARE_MS), null, '1분이 지나면 다시 읽는다')
+  assert.equal(readBudget(root, 'b', 'github.com', NOW), null, '다른 인증 주체는 따로 읽는다')
+  assert.equal(readBudget(root, 'a', 'ghe.example.com', NOW), null, '다른 호스트는 따로 읽는다')
+  recordBudget(root, 'b', 'github.com', resources, NOW + 1)
+  assert.deepEqual(readBudget(root, 'a', 'github.com', NOW + 1), resources, '다른 주체를 적어도 앞 기록을 지우지 않는다')
 })

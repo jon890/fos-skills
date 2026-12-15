@@ -104,6 +104,11 @@ export function queuePollSeconds(attempt: number, min = 60, max = 300, expectedL
 type Entry = { expires: number; fetched?: number; generation: string; result: RunResult }
 const roots = new Map<string, string>()
 
+// 저장소의 gh 상태 폴더(orch 작업 폴더의 state/gh). 캐시, 기록, 한도 표시가 함께 쓴다
+export function ghStateRoot(repo: string): string {
+  return cacheRoot(repo)
+}
+
 function cacheRoot(repo: string): string {
   const key = JSON.stringify([repo, process.env.ORCH_DIR])
   let root = roots.get(key)

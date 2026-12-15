@@ -26,7 +26,7 @@ function shell(argv: string[]): RunResult {
   throw new Error(`모르는 셸 명령: ${argv.join(' ')}`)
 }
 
-function setup(t: TestContext) {
+function setup(t: TestContext, extraEnv: NodeJS.ProcessEnv = {}) {
   const tmp = tempDir('gate-wait-state-', t)
   const memory = new MemoryGit()
   const dir = join(tmp, 'work')
@@ -46,6 +46,7 @@ function setup(t: TestContext) {
   const state = join(tmp, 'state.json')
   const env: NodeJS.ProcessEnv = { ...process.env, FAKE_STATE: state, FAKE_PORT_CALLS: portLog, FAKE_GH_CALLS: ghLog, GATE_REAL_GIT: '1', MERGE_QUEUE_SLEEP_SCALE: '0' }
   delete env.ORCH_DIR
+  Object.assign(env, extraEnv)
   const bins = { git: (argv: string[], opts: { cwd?: string }) => memory.run(argv.slice(1), opts), bash: shell }
   async function gate(fixture: Record<string, unknown>, flags: string[] = ['--wait'], threadsCmd = 'echo 0') {
     writeFileSync(portLog, '')
@@ -200,6 +201,23 @@ test('GraphQL 한도는 초기화 시각을 내고 --wait 에서는 다시 조�
   assert.equal(retry.code, 0, retry.stdout + retry.stderr)
   assert.match(retry.stderr, /API-WAIT 1 GitHub API 한도 초과/)
   assert.match(retry.stdout, /^GATE-OK 1$/m)
+})
+
+test('남은 GraphQL 한도가 20% 미만이면 CI 조회 간격을 4배로 늘리고 그 까닭을 한 줄로 알린다', async (t) => {
+  // 남은 한도 읽기는 한도 표시처럼 ORCH_GH_CACHE=0 이면 하지 않는다. 이 테스트만 켜고, 읽은 한도와 대기 기록이 섞이지 않게 실행마다 orch 폴더를 따로 둔다
+  const reset = Math.floor(Date.now() / 1000) + 1800
+  const flags = ['--wait', '--max-wait', '600', '--poll-min-sec', '60', '--poll-max-sec', '60']
+  const run = (remaining: number) => setup(t, { ORCH_GH_CACHE: '1', ORCH_DIR: tempDir('gate-slowdown-orch-', t) }).gate({ resources: { graphql: { remaining, limit: 5000, reset } } }, flags)
+  const rollups = (calls: Call[]) => calls.filter((call) => call.method === 'checks.rollup').length
+  const plenty = await run(4000)
+  assert.equal(plenty.code, 3, plenty.stdout + plenty.stderr)
+  assert.doesNotMatch(plenty.stdout + plenty.stderr, /GH-SLOWDOWN/, '한도가 넉넉한데 늦췄다')
+
+  const low = await run(600)
+  assert.equal(low.code, 3, low.stdout + low.stderr)
+  assert.match(low.stdout + low.stderr, /GH-SLOWDOWN GitHub 남은 한도가 graphql 12% 라 조회 간격을 4배로 늘린다/)
+  assert.equal((low.stdout + low.stderr).match(/GH-SLOWDOWN/g)?.length, 1, '같은 배수를 대기마다 다시 알렸다')
+  assert.ok(rollups(low.calls) * 2 < rollups(plenty.calls), `늦춘 쪽 CI 조회 ${rollups(low.calls)}번, 평소 ${rollups(plenty.calls)}번`)
 })
 
 test('리뷰 스레드와 REST 의 한도 오류를 일반 조회 실패와 구분한다', async (t) => {

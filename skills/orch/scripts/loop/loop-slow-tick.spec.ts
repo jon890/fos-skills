@@ -58,7 +58,7 @@ function setup(t: TestContext, pipeline: Record<string, unknown>, extraEnv: Reco
 const ok = (errors: Record<string, string | null> = {}): RunResult => ({ code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors })}\n`, stderr: '', timedOut: false })
 
 // 부모 루프를 띄운다. slow 는 느린 틱 하나를 대신하고, 빠른 틱은 바로 결과 줄을 낸다
-function startLoop(t: TestContext, loop: Loop, slow: (opts: RunOptions) => Promise<RunResult>) {
+function startLoop(t: TestContext, loop: Loop, slow: (opts: RunOptions) => Promise<RunResult>, github?: MemoryGitHub) {
   let fast = 0
   const tick: TickRunner = async (args, opts) => {
     if (args.includes('--slow')) return slow(opts)
@@ -66,7 +66,8 @@ function startLoop(t: TestContext, loop: Loop, slow: (opts: RunOptions) => Promi
     return ok()
   }
   let ended = false
-  const done = loopCall(['--repo', loop.repo, '--run', 'r', '--foreground'], { env: loop.env, tick, runner: chain(fakeOrca().runner, repoGit) }).finally(() => {
+  const call = () => loopCall(['--repo', loop.repo, '--run', 'r', '--foreground'], { env: loop.env, tick, runner: chain(fakeOrca().runner, repoGit) })
+  const done = (github ? withGitHub(github, call) : call()).finally(() => {
     ended = true
   })
   const stop = async () => {
@@ -127,6 +128,32 @@ test('slow_sec 이 지나면 정리를 다시 돈다', async (t) => {
     return ok()
   })
   await run.wait(() => sweeps >= 2, '정리가 다시 돌지 않았다')
+})
+
+test('남은 GitHub 한도가 20% 미만이면 slow_sec 이 지나도 정리를 바로 다시 돌지 않고 늦춘 까닭을 남긴다', async (t) => {
+  // 남은 한도 읽기는 ORCH_GH_CACHE=0 이면 하지 않는다. 이 테스트만 켜고 공유 파일은 임시 orch 폴더(ORCH_DIR)에 둔다
+  const loop = setup(t, { tick_sec: 0.05, slow_sec: 1 }, { ORCH_GH_CACHE: '1' })
+  const reset = Math.floor(Date.now() / 1000) + 1800
+  const memory = new MemoryGitHub({ rateLimits: { graphql: { remaining: 300, limit: 5000, reset } } })
+  let sweeps = 0
+  const run = startLoop(
+    t,
+    loop,
+    async () => {
+      sweeps += 1
+      return ok()
+    },
+    memory,
+  )
+  await run.wait(() => memory.calls.some((call) => call.method === 'checks.rateLimitReset'), 'slow_sec 이 지났는데 남은 한도를 읽지 않았다')
+  const after = loop.state().ticks
+  await run.wait(() => loop.state()?.ticks >= after + 5, '빠른 틱이 돌지 않았다')
+  // 배수 4 라 4초가 지나기 전에는 정리를 다시 띄우지 않는다
+  assert.equal(sweeps, 1)
+  const r = await run.stop()
+  assert.equal(r.code, 0, r.stdout + r.stderr)
+  // 부모 루프의 줄은 loop.log 에 남는다
+  assert.match(readFileSync(join(loop.orch, 'state', 'loop.log'), 'utf8'), /GH-SLOWDOWN GitHub 남은 한도가 graphql 6% 라 느린 틱\(정리, 보드 동기화\) 간격을 4배로 늘린다/)
 })
 
 test('느린 틱이 시간 상한을 넘기면 끊고 WATCH-ERROR slow-tick 을 알린다', async (t) => {
