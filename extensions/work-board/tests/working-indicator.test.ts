@@ -60,7 +60,7 @@ async function start($, on, motion = false, board = BOARD, { startSession = true
     toasts.push(e.text)
     return { value: undefined }
   })
-  on('fs.exists', (_, e) => ({ value: e.path === APPROVALS || e.path === '/repo/.omc/board.json' }))
+  on('fs.exists', (_, e) => ({ value: e.path === APPROVALS || e.path === '/repo/.orch/board.json' }))
   on('fs.read', (_, e) => ({
     value:
       e.path === APPROVALS

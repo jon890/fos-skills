@@ -14,7 +14,7 @@ const board = (title: string) => JSON.stringify({ updatedAt: '2026-11-26T10:00:0
 const BOARDS: Record<string, string> = {
   '/a/.orch/board.json': board('A 항목'),
   '/a/.omc/board.json': board('A 옛 항목'),
-  '/b/.omc/board.json': board('B 항목'),
+  '/b/.orch/board.json': board('B 항목'),
   '/c/.omc/board.json': board('C 옛 항목'),
   '/home/.orch/board.json': board('홈 항목'),
 }

@@ -147,7 +147,7 @@ test('같은 GitHub 호스트의 전송 실패가 번갈아도 장애와 회복�
 
 test('첫 틱에 읽은 리뷰 완료 보고도 보드 동기화에 넘긴다', () => {
   board()
-  write(join(repo, '.omc', 'board.json'), JSON.stringify({ items: [{ id: 'review-pr-7', status: 'doing' }] }))
+  write(join(repo, '.orch', 'board.json'), JSON.stringify({ items: [{ id: 'review-pr-7', status: 'doing' }] }))
   write(orchFile('state', 'launched-workers', 'review.json'), JSON.stringify({ dispatch: 'review', worktree: repo, run: 'r', spec: '/missing/spec-review-pr-7.md' }))
   orca({ messages: [{ id: 'done', type: 'worker_done', run_id: 'r', payload: { dispatchId: 'review', outcome: 'succeeded' } }] })
   once()
@@ -158,7 +158,7 @@ test('첫 틱에 읽은 리뷰 완료 보고도 보드 동기화에 넘긴다', 
 for (const report of [{ outcome: 'failed', payload: { dispatchId: 'review' } }, { payload: JSON.stringify({ dispatchId: 'review', outcome: 'failed' }) }, { payload: { dispatchId: 'review' } }]) {
   test(`성공하지 않은 리뷰 완료 보고는 보드 완료로 넘기지 않는다: ${JSON.stringify(report)}`, () => {
     board()
-    write(join(repo, '.omc', 'board.json'), JSON.stringify({ items: [{ id: 'review-pr-7', status: 'doing' }] }))
+    write(join(repo, '.orch', 'board.json'), JSON.stringify({ items: [{ id: 'review-pr-7', status: 'doing' }] }))
     write(orchFile('state', 'launched-workers', 'review.json'), JSON.stringify({ dispatch: 'review', worktree: repo, run: 'r', spec: '/missing/spec-review-pr-7.md' }))
     orca({ messages: [{ id: 'done', type: 'worker_done', run_id: 'r', ...report }] })
     once()
@@ -862,7 +862,7 @@ describe('사용법과 설정', () => {
 
 test('decide 제목과 줄이 바뀔 때만 DECISION-PENDING 을 보내고 삭제 뒤 재생성도 알린다', () => {
   hook('decision-pending')
-  const file = join(repo, '.omc', 'board.json')
+  const file = join(repo, '.orch', 'board.json')
   const save = (title = '방식 선택', next = '1. 방식 고르기') => write(file, JSON.stringify({ items: [{ id: 'choice', status: 'decide', title, next }] }))
   save()
   once()
@@ -884,7 +884,7 @@ test('decide 제목과 줄이 바뀔 때만 DECISION-PENDING 을 보내고 삭�
 test('완료한 decide 줄만 있으면 REMINDER 와 DECISION-PENDING 을 만들지 않는다', () => {
   hook('decision-pending')
   write(
-    join(repo, '.omc', 'board.json'),
+    join(repo, '.orch', 'board.json'),
     JSON.stringify({
       items: [
         {
@@ -935,7 +935,7 @@ test('보드 맞추기에 넘기는 열린 PR 에 제목도 있다', () => {
 })
 
 test('업무 CLI 실패 간격은 틱 프로세스를 다시 띄워도 이어진다', () => {
-  write(join(repo, '.omc/board.json'), JSON.stringify({ items: [{ id: 'a', status: 'doing', 'task-ref': 'P/1', details: ['1. PR'] }] }))
+  write(join(repo, '.orch/board.json'), JSON.stringify({ items: [{ id: 'a', status: 'doing', 'task-ref': 'P/1', details: ['1. PR'] }] }))
   config({ board: { task: { adapter: 'dooray', web_url: 'https://x.dooray.com', project: 'P' } } })
   const cli = join(tmp, 'dooray')
   write(cli, '#!/usr/bin/env node\nconsole.error("offline"); process.exit(1)\n')
@@ -946,7 +946,7 @@ test('업무 CLI 실패 간격은 틱 프로세스를 다시 띄워도 이어진
   }
   const log = readFileSync(orchFile('state/loop.log'), 'utf8')
   assert.equal((log.match(/TASK-LINK-FAIL a P\/1 dooray post get: offline/g) ?? []).length, 1)
-  assert.equal(JSON.parse(readFileSync(join(repo, '.omc/board.json'), 'utf8')).items[0].task, undefined)
+  assert.equal(JSON.parse(readFileSync(join(repo, '.orch/board.json'), 'utf8')).items[0].task, undefined)
 })
 
 test('등록된 루프 한 틱의 자식은 닫힌 터미널의 run-current 없이 쓰기 가드를 통과한다', () => {

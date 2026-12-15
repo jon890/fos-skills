@@ -175,11 +175,11 @@ function loopWorld(t: TestContext, scripts: Record<string, { code: number; stdou
 test('루프 보드 단계는 다음 틱에 주 Run 으로 한 번 보내고 새 상태에서도 다시 보내지 않는다', async (t) => {
   const repo = fixture(t)
   mkdirSync(join(repo, '.git'))
-  mkdirSync(join(repo, '.omc'), { recursive: true })
-  writeFileSync(join(repo, '.omc/board.json'), '{"items":[]}')
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch/board.json'), '{"items":[]}')
   // 기본 보드 위치는 modules/work-board/path.ts 가 git 을 직접 띄워 찾는다. 설정으로 같은 자리를 주어 그 호출을 건너뛴다
   mkdirSync(join(repo, '.orch'), { recursive: true })
-  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: '.omc/board.json' } }))
+  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: '.orch/board.json' } }))
   const sync = join(repo, 'sync.ts')
   const follow = join(repo, 'follow.ts')
   const orca = join(repo, 'orca')
@@ -211,11 +211,11 @@ test('루프 보드 단계는 다음 틱에 주 Run 으로 한 번 보내고 새
 test('루프 보드 단계는 board-sync 가 성공한 뒤에만 다른 세션 PR 연결을 주 Run 과 함께 부른다', async (t) => {
   const repo = fixture(t)
   mkdirSync(join(repo, '.git'))
-  mkdirSync(join(repo, '.omc'), { recursive: true })
-  writeFileSync(join(repo, '.omc/board.json'), '{"items":[]}')
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch/board.json'), '{"items":[]}')
   // 기본 보드 위치는 modules/work-board/path.ts 가 git 을 직접 띄워 찾는다. 설정으로 같은 자리를 주어 그 호출을 건너뛴다
   mkdirSync(join(repo, '.orch'), { recursive: true })
-  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: '.omc/board.json' } }))
+  writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ finish: { board: '.orch/board.json' } }))
   const sync = join(repo, 'sync.ts')
   const follow = join(repo, 'follow.ts')
   const scripts = { [sync]: { code: 1, stdout: '' }, [follow]: { code: 0, stdout: 'BOARD-FOLLOW-DONE 0\n' } }

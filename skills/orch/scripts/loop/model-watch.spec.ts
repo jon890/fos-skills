@@ -225,8 +225,8 @@ describe('보드와 여러 저장소', () => {
 
   test('기본 보드 기록은 그 저장소의 보드 파일에 항목을 더한다. 보드 파일이 없으면 건너뛴다', () => {
     const repo = boardRepo()
-    const file = join(repo, '.omc', 'board.json')
-    mkdirSync(join(repo, '.omc'))
+    const file = join(repo, '.orch', 'board.json')
+    mkdirSync(join(repo, '.orch'), { recursive: true })
     writeFileSync(file, JSON.stringify({ updatedAt: new Date(0).toISOString(), items: [] }))
     assert.equal(
       boarded(() => boardWriter(repo)('model-new-gpt-6-3-sol', '새 모델 gpt-6.3-sol')),
@@ -278,8 +278,8 @@ describe('결정 기록', () => {
 
   test('기본 결정 읽기는 그 저장소 보드의 done 항목을 내고, 보드 기록은 이미 있는 항목을 decide 로 되살리지 않는다', () => {
     const repo = boardRepo()
-    const file = join(repo, '.omc', 'board.json')
-    mkdirSync(join(repo, '.omc'))
+    const file = join(repo, '.orch', 'board.json')
+    mkdirSync(join(repo, '.orch'), { recursive: true })
     writeFileSync(
       file,
       JSON.stringify({

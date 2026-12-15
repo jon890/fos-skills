@@ -1,0 +1,1 @@
+- 호환성: 새 보드(`.orch/board.json`)가 없을 때 옛 위치(`.omc/handoffs/board.json`, `.omc/board.json`)의 보드를 더 읽지 않는다. 창과 보드 명령은 옛 파일만 남았으면 옮길 경로를 알린다

@@ -142,8 +142,8 @@ test('보드 파일이 있으면 followup-<PR> 항목을 wait 로 만들고 끝�
   add(dir, 787, 'success')
   const same = (items: Followup[]) => ({ items, value: null })
   assert.equal(updateWithBoard(dir, 787, same).board, '보드 없음')
-  const board = join(dir, '.omc', 'board.json')
-  mkdirSync(join(dir, '.omc'), { recursive: true })
+  const board = join(dir, '.orch', 'board.json')
+  mkdirSync(join(dir, '.orch'), { recursive: true })
   writeFileSync(board, JSON.stringify({ items: [] }))
   assert.equal(updateWithBoard(dir, 787, same).board, '보드 followup-787 wait')
   let saved = JSON.parse(readFileSync(board, 'utf8')).items.find((one: { id: string }) => one.id === 'followup-787')
@@ -165,8 +165,8 @@ test('보드 파일이 있으면 followup-<PR> 항목을 wait 로 만들고 끝�
 test('늦게 끝난 대기 쓰기가 끝냄을 덮지 않는다', (t) => {
   const dir = repo(t)
   add(dir, 787, 'success')
-  const board = join(dir, '.omc', 'board.json')
-  mkdirSync(join(dir, '.omc'), { recursive: true })
+  const board = join(dir, '.orch', 'board.json')
+  mkdirSync(join(dir, '.orch'), { recursive: true })
   writeFileSync(board, JSON.stringify({ items: [] }))
   const log: string[] = []
   const lock = `${followupsFile(dir)}.lock`

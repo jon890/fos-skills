@@ -99,9 +99,9 @@ function scene(): string {
   const a = join(repo, 'worktrees', 'a')
   const b = join(repo, 'worktrees', 'b')
   recordLaunch(repo, { dispatch: 'd1', task: 'task_d1', terminal: 'h1', worktree: a, run: 'r_old', spec, branch: 'feat/a' })
-  mkdirSync(join(repo, '.omc'), { recursive: true })
+  mkdirSync(join(repo, '.orch'), { recursive: true })
   writeFileSync(
-    join(repo, '.omc/board.json'),
+    join(repo, '.orch/board.json'),
     JSON.stringify({
       items: [
         {
@@ -149,7 +149,7 @@ test(
     // 띄우기 기록과 보드의 worker 줄이 새 dispatch 를 가리킨다
     assert.equal(readLaunch(repo, 'd1'), null)
     assert.equal(readLaunch(repo, 'new_h1')?.run, 'r_new')
-    const item = (JSON.parse(readFileSync(join(repo, '.omc/board.json'), 'utf8')).items as Json[])[0]
+    const item = (JSON.parse(readFileSync(join(repo, '.orch/board.json'), 'utf8')).items as Json[])[0]
     assert.ok(
       item.workers.some((w: Json) => w.dispatch === 'new_h1' && w.status === 'working'),
       JSON.stringify(item.workers),

@@ -989,7 +989,7 @@ describe('Orca 후속 일과 기록', () => {
     const st = readState()
     st.dispatches.ctx_1.worker.worktreeId = `repo::${tmp}`
     state(st)
-    const board = join(tmp, '.omc/board.json')
+    const board = join(tmp, '.orch/board.json')
     mkdirSync(dirname(board), { recursive: true })
     writeFileSync(board, JSON.stringify({ items: [{ id: 'next', status: 'doing', details: ['2. [auto] 다음 (계획: docs/p)'] }] }))
     const spec = join(tmp, 'next.md')
@@ -1021,7 +1021,7 @@ describe('Orca 후속 일과 기록', () => {
       const st = readState()
       st.dispatches.ctx_1.worker.worktreeId = `repo::${tmp}`
       state(st)
-      const board = join(tmp, '.omc/board.json')
+      const board = join(tmp, '.orch/board.json')
       mkdirSync(dirname(board), { recursive: true })
       writeFileSync(board, broken === 'board' ? 'invalid' : JSON.stringify({ items: [{ id: 'next', title: '기존 제목', status: 'doing', worktree: 'old', branch: 'old', progress: '0/1' }] }))
       const spec = join(tmp, 'next.md')

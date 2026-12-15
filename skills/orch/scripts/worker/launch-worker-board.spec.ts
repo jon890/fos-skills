@@ -282,7 +282,7 @@ describe('before-launch 와 worker-launched', () => {
 })
 
 test('LAUNCHED 뒤 지시서의 id, 제목과 마일스톤 단계로 항목을 만들고 할 일 줄은 올리지 않으며 기존 단계는 보존한다', () => {
-  const file = join(worktree, '.omc', 'board.json')
+  const file = join(worktree, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify({ items: [] }))
   writeFileSync(spec, '# 자동 갱신\n허락: PR 생성\n보드 항목 id: `board-id`\n\n## 할 일\n1. 구현\n   설명\n2. 검증\n\n## 완료\n1. 다른 절\n')
@@ -309,7 +309,7 @@ for (const mode of ['auto', 'ask', 'none', 'no-id', 'no-board', 'board-fails', '
     const init = spawnSync('git', ['init', '-b', 'feat/next', worktree], { env, encoding: 'utf8' })
     assert.equal(init.status, 0, init.stderr)
     writeFileSync(join(worktree, '.git/info/exclude'), '/.omc/\n/.orch/\n')
-    const file = join(worktree, '.omc/board.json')
+    const file = join(worktree, '.orch/board.json')
     const step = `2. ${mode === 'ask' ? '[ask] ' : mode === 'none' ? '' : '[auto] '}PR2 (계획: docs/p)`
     if (mode !== 'no-board') {
       mkdirSync(dirname(file), { recursive: true })
@@ -364,13 +364,13 @@ for (const mode of ['auto', 'ask', 'none', 'no-id', 'no-board', 'board-fails', '
 
 test('설정이 보드를 가리키는데 파일이 없으면 LAUNCHED 는 두고 알린다', () => {
   mkdirSync(join(worktree, '.orch'), { recursive: true })
-  writeFileSync(join(worktree, '.orch', 'config.json'), JSON.stringify({ finish: { board: '.omc/board.json' } }))
+  writeFileSync(join(worktree, '.orch', 'config.json'), JSON.stringify({ finish: { board: '.orch/board.json' } }))
   state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
   const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
   assert.equal(r.code, 0, both(r))
   assert.match(r.stdout, /^LAUNCHED ctx_1 /m)
   assert.match(r.stderr, /보드를 갱신하지 못했다: 설정 파일에 finish\.board 이 있지만 보드 파일이 없다/)
-  assert.equal(existsSync(join(worktree, '.omc', 'board.json')), false)
+  assert.equal(existsSync(join(worktree, '.orch', 'board.json')), false)
 })
 
 test('설정에 보드가 없고 파일도 없으면 알리지 않는다', () => {
@@ -382,7 +382,7 @@ test('설정에 보드가 없고 파일도 없으면 알리지 않는다', () =>
 
 test('항목 id 가 없으면 --name 을 쓰고 단계가 없으면 기본 단계를 둔다', () => {
   env.HOME = tmp
-  const file = join(tmp, '.omc', 'board.json')
+  const file = join(tmp, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify({ items: [] }))
   state({ next_ids: ['ctx_1'] })
@@ -395,7 +395,7 @@ test('항목 id 가 없으면 --name 을 쓰고 단계가 없으면 기본 단�
 })
 
 test('지시서에 항목 id 가 없으면 같은 워크트리의 끝나지 않은 항목을 이어 쓰고 새 항목을 만들지 않는다', () => {
-  const file = join(worktree, '.omc', 'board.json')
+  const file = join(worktree, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   const first = {
     id: 'first',
@@ -423,7 +423,7 @@ test('지시서에 항목 id 가 없으면 같은 워크트리의 끝나지 않�
 })
 
 test('보드 항목 id 가 가리키는 끝나지 않은 항목은 제목과 단계를 그대로 두고 워크트리와 브랜치만 바꾼다', () => {
-  const file = join(worktree, '.omc', 'board.json')
+  const file = join(worktree, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   const milestone = {
     id: 'chart',
@@ -450,7 +450,7 @@ test('보드 항목 id 가 가리키는 끝나지 않은 항목은 제목과 단
 })
 
 test('보드 항목 id 뒤에 설명이 붙어도 공백 앞 첫 토큰의 항목을 이어 쓰고 가짜 항목을 만들지 않는다', () => {
-  const file = join(worktree, '.omc', 'board.json')
+  const file = join(worktree, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   const milestone = {
     id: '326-eval-resume',
@@ -478,7 +478,7 @@ test('보드 항목 id 뒤에 설명이 붙어도 공백 앞 첫 토큰의 항�
 })
 
 test('보드 항목 id 뒤에 설명이 붙었는데 그 id 가 보드에 없으면 항목을 만들지 않고 알린다', () => {
-  const file = join(worktree, '.omc', 'board.json')
+  const file = join(worktree, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify({ items: [] }))
   writeFileSync(spec, '# 5단계\n허락: push\n보드 항목 id: 327-trace (이 PR 은 5단계)\n\n## 할 일\n1. 구현\n')
@@ -490,7 +490,7 @@ test('보드 항목 id 뒤에 설명이 붙었는데 그 id 가 보드에 없으
 })
 
 test('단계도 진행률도 없는 기존 항목은 단계를 더하지 않고 status 도 그대로 둔다', () => {
-  const file = join(worktree, '.omc', 'board.json')
+  const file = join(worktree, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify({ items: [{ id: 'later', title: '나중 일', status: 'wait' }] }))
   writeFileSync(spec, '# 다른 제목\n허락: push\n보드 항목 id: later\n\n## 할 일\n1. 구현\n')

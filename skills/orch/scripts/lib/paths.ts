@@ -66,7 +66,7 @@ export const NAMES: Readonly<Record<string, string>> = Object.freeze({
 export const FILES: ReadonlySet<string> = new Set(['overlay', 'config', 'reference'])
 
 // 남아 있으면 명령을 막는 옛 위치(주 checkout 기준)와 옮길 새 자리(루트 기준, 빈 문자열은 루트 자신).
-// 옛 보드는 읽기를 이어 가므로 doctor 에서 따로 알린다.
+// 옛 보드는 명령을 막지 않고 doctor 의 OLD-BOARD 가 따로 알린다.
 export const LEGACY_MOVES: ReadonlyArray<readonly [string, string]> = [
   ['.claude/orch-overlay.md', 'overlay.md'],
   ['.claude/orch-finish.json', 'config.json'],

@@ -278,7 +278,7 @@ it('Orca 가 꺼져도 터미널 handle 없는 사람 셸의 쓰기는 통과한
   settings({ offline: true })
   assert.equal(guardWrite(repo, 'board set', undefined).code, 0)
   assert.equal(guardWrite(repo, 'board set', '복구 작업').code, 0)
-  const board = join(repo, '.omc', 'board.json')
+  const board = join(repo, '.orch', 'board.json')
   mkdirSync(dirname(board), { recursive: true })
   writeFileSync(board, JSON.stringify({ items: [{ id: 'item', title: '일', status: 'wait', details: [], next: [] }] }))
   const done = await cli(['board', 'set', 'item', 'done', '--repo', repo])
@@ -462,7 +462,7 @@ it('명시한 repo 보다 실제 dispatch 대상과 명시·설정 보드의 소
     assert.equal(done.code, 1, done.stderr + done.stdout)
     assert.match(done.stderr, /NOT-MAIN main=main caller=other/)
   }
-  const board = join(repo, '.omc', 'board.json')
+  const board = join(repo, '.orch', 'board.json')
   const explicit = await cli(['board', 'set', 'id', 'doing', '--repo', other, '--board', board])
   assert.equal(explicit.code, 1)
   assert.match(explicit.stderr, /NOT-MAIN main=main/)
@@ -614,10 +614,10 @@ it('이미 허용된 호출의 이유는 우회 기록과 알림을 만들지 �
 // 포트 호출은 루프 안 호출의 것이 남는다
 async function sharedBoardSync(items: unknown[], prs: Record<string, PrFacts> = {}) {
   const shared = join(root, `shared-board-${counter++}`)
-  mkdirSync(join(shared, '.omc'), { recursive: true })
+  mkdirSync(join(shared, '.orch'), { recursive: true })
   gitRepo(shared)
   registerRun(shared, 'other', null, false, 'to', '2026-11-17T00:00:00Z')
-  const board = join(shared, '.omc', 'board.json')
+  const board = join(shared, '.orch', 'board.json')
   writeFileSync(board, JSON.stringify({ items }))
   mkdirSync(join(repo, '.orch'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ finish: { board } }))

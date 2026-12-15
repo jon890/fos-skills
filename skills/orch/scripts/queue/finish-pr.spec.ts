@@ -1370,15 +1370,15 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
   }
 
   function board(c: Ctx, items: Json[]): string[] {
-    mkdirSync(join(c.repo, '.omc'), { recursive: true })
-    writeFileSync(join(c.repo, '.omc', 'board.json'), JSON.stringify({ items }))
+    mkdirSync(join(c.repo, '.orch'), { recursive: true })
+    writeFileSync(join(c.repo, '.orch', 'board.json'), JSON.stringify({ items }))
     return []
   }
 
   for (const mode of ['--complete', '--intermediate']) {
     test(`사건 꼬리표 항목은 ${mode} 에서도 일괄 완료하지 않는다`, async (t) => {
       const c = setup(t)
-      const file = join(c.repo, '.omc', 'board.json')
+      const file = join(c.repo, '.orch', 'board.json')
       const bin = board(c, [{ id: 'tagged', status: 'doing', pr: 77, details: ['1. 머지 (#77 merge)', '2. 반영 (#77 release)'] }])
       const before = readFileSync(file, 'utf8')
       const r = await c.finish([mode, ...bin])
@@ -1508,7 +1508,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
   test('중간 PR 이면 그 PR 의 단계를 끝내고 남은 일 줄을 두고 PR 을 merged-pr 로 옮긴다', async (t) => {
     const c = setup(t)
     c.state.open = [{ number: 78, title: '[PROJ-123] 뒷부분' }]
-    const file = join(c.repo, '.omc', 'board.json')
+    const file = join(c.repo, '.orch', 'board.json')
     const bin = board(c, [{ id: 'task-x', status: 'doing', branch: 'feat/x', details: [{ text: '1. PR #77', done: false }, '남은 일: 옛 줄'] }])
     const r = await c.finish(['--task-pattern', PATTERN, ...bin])
     assert.equal(r.code, 0, both(r))
@@ -1523,7 +1523,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
 
   test('--intermediate 면 pr 칸으로 찾은 항목도 done 으로 바꾸지 않고 merged-pr 로 옮긴다', async (t) => {
     const c = setup(t)
-    const file = join(c.repo, '.omc', 'board.json')
+    const file = join(c.repo, '.orch', 'board.json')
     const bin = board(c, [{ id: 'by-pr', status: 'doing', pr: 77, progress: '0/1' }])
     const r = await c.finish(['--intermediate', '--task-pattern', PATTERN, ...bin])
     assert.equal(r.code, 0, both(r))
@@ -1601,7 +1601,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
 
   test('마일스톤 항목은 판정하지 못한 PR 이어도 모든 단계가 끝나고 열린 PR 과 작업 중 worker 와 남은 일 줄이 없으면 done 으로 바꾼다', async (t) => {
     const c = setup(t)
-    const file = join(c.repo, '.omc', 'board.json')
+    const file = join(c.repo, '.orch', 'board.json')
     const bin = board(c, [unjudged()])
     // --task-pattern 이 없어 판정하지 못한다
     const r = await c.finish([...bin])
@@ -1618,7 +1618,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
 
   test('마일스톤 항목은 판정하지 못한 PR 이면 끝나지 않은 단계가 남을 때 done 으로 바꾸지 않는다', async (t) => {
     const c = setup(t)
-    const file = join(c.repo, '.omc', 'board.json')
+    const file = join(c.repo, '.orch', 'board.json')
     const bin = board(c, [
       unjudged({
         details: [
@@ -1838,7 +1838,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
 
   test('마일스톤 항목은 마지막 PR 이어도 done 지점 뒤에 끝나지 않은 수동 단계가 남으면 done 으로 바꾸지 않는다', async (t) => {
     const c = setup(t)
-    const file = join(c.repo, '.omc', 'board.json')
+    const file = join(c.repo, '.orch', 'board.json')
     const details = [
       { text: '1. PR1', done: true },
       { text: '2. PR1 머지', done: false },
@@ -1855,7 +1855,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
     const c = setup(t)
     mkdirSync(join(c.repo, '.orch'), { recursive: true })
     writeFileSync(join(c.repo, '.orch', 'config.json'), JSON.stringify({ board: { done_after: 'release' } }))
-    const file = join(c.repo, '.omc', 'board.json')
+    const file = join(c.repo, '.orch', 'board.json')
     const details = [1, 2, 3, 4].map((number) => ({ text: `${number}. 단계`, done: number === 1 }))
     const bin = board(c, [{ id: 'm', status: 'doing', pr: 77, stages: 'pr=1,merge=2,deploy=3,release=4', details }])
     const r = await c.finish([...DEPLOY, '--complete', ...bin])
@@ -1870,7 +1870,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
 
   test('마일스톤 항목의 중간 PR 은 pr 칸을 비우고 merged-pr 에 쌓는다', async (t) => {
     const c = setup(t)
-    const file = join(c.repo, '.omc', 'board.json')
+    const file = join(c.repo, '.orch', 'board.json')
     const bin = board(c, [
       {
         id: 'm',
@@ -1905,7 +1905,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
 
   test('마일스톤 항목에 다른 열린 PR 이 pr 칸에 있으면 자기 묶음만 끝내고 done 으로 바꾸지 않는다', async (t) => {
     const c = setup(t)
-    const file = join(c.repo, '.omc', 'board.json')
+    const file = join(c.repo, '.orch', 'board.json')
     const bin = board(c, [{ id: 'm', status: 'doing', pr: '77, 78', stages: 'pr=1,merge=2', workers: [follow()], details: four }])
     const r = await c.finish(['--complete', ...bin])
     assert.equal(r.code, 0, both(r))

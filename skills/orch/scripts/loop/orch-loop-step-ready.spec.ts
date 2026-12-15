@@ -22,7 +22,7 @@ function setup(t: TestContext) {
   const git = new MemoryGit()
   memoryLoopRepo(git, repo)
   mkdirSync(bin)
-  mkdirSync(join(repo, '.omc'), { recursive: true })
+  mkdirSync(join(repo, '.orch'), { recursive: true })
   mkdirSync(join(repo, '.orch/state'), { recursive: true })
   const state = join(root, 'fake.json'),
     calls = join(root, 'calls.jsonl')
@@ -47,7 +47,7 @@ function setup(t: TestContext) {
     writeFileSync(join(repo, '.orch/config.json'), JSON.stringify(config))
   }
   configure()
-  const put = (items: Json[]) => writeFileSync(join(repo, '.omc/board.json'), JSON.stringify({ items }))
+  const put = (items: Json[]) => writeFileSync(join(repo, '.orch/board.json'), JSON.stringify({ items }))
   // GitHub 는 메모리 모델이 답한다. prs 는 열린 내 PR 목록(풀리지 않은 스레드 0)이고 prFail 이면 목록과 현재 사용자 읽기가 실패한다
   const memory = join(root, 'github-memory.json')
   const fake = (value: Json) => {
@@ -100,7 +100,7 @@ function setup(t: TestContext) {
           .filter((args) => args[1] === 'send' && args[args.indexOf('--subject') + 1].startsWith('STEP-READY'))
       : []
   // 알림 기록은 머신 폴더에 보드마다 하나다
-  const records = () => JSON.parse(readFileSync(join(root, 'machine/step-ready.json'), 'utf8')).boards[realpathSync(join(repo, '.omc/board.json'))].notices
+  const records = () => JSON.parse(readFileSync(join(root, 'machine/step-ready.json'), 'utf8')).boards[realpathSync(join(repo, '.orch/board.json'))].notices
   const item = (text = '2. [auto] 다음', extra: Json = {}) => ({
     id: 'a',
     status: 'doing',
@@ -190,7 +190,7 @@ test('여러 저장소의 루프가 같은 보드를 보면 같은 단계는 한
   const other = join(c.root, 'other')
   memoryLoopRepo(c.git, other)
   mkdirSync(join(other, '.orch/state'), { recursive: true })
-  writeFileSync(join(other, '.orch/config.json'), JSON.stringify({ pipeline: { idle_min: 0, idle_exited: false, authors: ['me'] }, finish: { board: join(c.repo, '.omc/board.json') } }))
+  writeFileSync(join(other, '.orch/config.json'), JSON.stringify({ pipeline: { idle_min: 0, idle_exited: false, authors: ['me'] }, finish: { board: join(c.repo, '.orch/board.json') } }))
   // 옛 기록: 이 저장소는 이미 알렸다. 보드 기록으로 이어받아 다시 알리지 않는다
   writeFileSync(join(c.repo, '.orch/state/step-ready.json'), JSON.stringify({ notices: { a: { step: '2. [ask] 결정', mark: 'ask', at: NOW - MIN, again: null } } }))
   c.put([c.item('2. [ask] 결정'), c.item('2. [ask] 결정', { id: 'b' })])
@@ -291,7 +291,7 @@ test('지난 시각 wait 는 같은 틱에 끝나고 다음 auto 를 알리며 �
     }),
   ])
   await c.tick()
-  const item = JSON.parse(readFileSync(join(c.repo, '.omc/board.json'), 'utf8')).items[0]
+  const item = JSON.parse(readFileSync(join(c.repo, '.orch/board.json'), 'utf8')).items[0]
   assert.equal(item.details[0].done, true)
   assert.equal(item.status, 'doing')
   assert.equal(c.sent().length, 1)
@@ -303,7 +303,7 @@ test('false 면 알림을 끄고 시각 wait 는 끝낸다. 잘못된 설정은 
   c.put([c.item(undefined, { status: 'wait', details: ['1. [wait: 2020-01-01 00:00] 시간', '2. [auto] 다음'] })])
   await c.tick()
   assert.equal(c.sent().length, 0)
-  assert.equal(JSON.parse(readFileSync(join(c.repo, '.omc/board.json'), 'utf8')).items[0].details[0].done, true)
+  assert.equal(JSON.parse(readFileSync(join(c.repo, '.orch/board.json'), 'utf8')).items[0].details[0].done, true)
   c.config({ board: { auto_advance: 'no' } })
   assert.match((await c.tick(NOW, 2)).stderr, /board.auto_advance/)
 })
@@ -503,7 +503,7 @@ test('PR 줄이 있는 항목은 틱이 열린 PR 의 상태를 줄에 적고, �
       .map((subject) => subject.replace(/: .*/, '')),
     ['STEP-READY feat ask PR1 저장', 'STEP-READY feat ask PR3 알림', 'BOARD-PR-ROW-KEPT feat 옛 줄 #102'],
   )
-  const rows = () => (JSON.parse(readFileSync(join(c.repo, '.omc/board.json'), 'utf8')).items[0]['pr-rows'] as Json[]).map((one) => [one.id, one.status, one.wait ?? null])
+  const rows = () => (JSON.parse(readFileSync(join(c.repo, '.orch/board.json'), 'utf8')).items[0]['pr-rows'] as Json[]).map((one) => [one.id, one.status, one.wait ?? null])
   assert.deepEqual(
     rows(),
     [

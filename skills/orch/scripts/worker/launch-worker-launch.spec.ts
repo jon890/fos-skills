@@ -692,7 +692,7 @@ describe('띄우기', () => {
     })
 
     test('시간 초과도 재개용 기록을 남기고 같은 Task 의 워크트리를 다시 찾는다', () => {
-      const board = join(worktree, '.omc/board.json')
+      const board = join(worktree, '.orch/board.json')
       mkdirSync(dirname(board), { recursive: true })
       writeFileSync(board, JSON.stringify({ items: [] }))
       state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('worktree_creating') } })

@@ -722,7 +722,7 @@ describe('보류 표시', () => {
   })
 
   test('보드 파일이 JSON 이 아니면 걸지 않고 WATCH-ERROR auto-merge 로 알린다', () => {
-    write(join(repo, '.omc', 'board.json'), '{')
+    write(join(repo, '.orch', 'board.json'), '{')
     github([pr(1)])
     once()
     assert.deepEqual(events('AUTO-MERGE'), [])

@@ -89,7 +89,7 @@ function setup(t: TestContext): Ctx {
       mkdirSync(join(tmp, '.orch'), { recursive: true })
       writeFileSync(join(tmp, '.orch', 'config.json'), JSON.stringify(body))
     },
-    writeBoard: (items, name = '.omc/board.json') => {
+    writeBoard: (items, name = '.orch/board.json') => {
       const target = join(tmp, name)
       mkdirSync(dirname(target), { recursive: true })
       writeFileSync(target, JSON.stringify({ items }))

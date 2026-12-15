@@ -2,7 +2,7 @@ import { boardApprovalReader } from '../../../skills/orch/scripts/lib/board-quer
 import { readBoardWorkers } from '../../../skills/orch/scripts/lib/board-queries/board-worker-list.ts'
 import { readBoardTerminals } from '../../../skills/orch/scripts/lib/board-queries/board-terminal-list.ts'
 import { autoAlertKind, isQuestionCandidate, STOP_NOTES, stopReason as stopReasonOf } from '../../../skills/orch/scripts/lib/board-queries/board-question-alerts.ts'
-import { BOARD_PATHS } from '../../../modules/work-board/locations.ts'
+import { BOARD_FILE, LEGACY_BOARD_FILES } from '../../../modules/work-board/locations.ts'
 import { isBoardPriority } from '../../../modules/work-board/priority.ts'
 import { answeringDispatches, boardActivity } from '../../../modules/work-board/activity.ts'
 import { hasPrRows, prRowsOf, rowMerged, rowViews, rowsProgress } from '../../../modules/work-board/pr-rows.ts'
@@ -20,7 +20,8 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 // 기준 저장소는 Claude 를 띄운 폴더(시작 폴더, startFolder)의 저장소다. 세션이 다른 저장소로 cd 해도 바뀌지 않는다.
 // 두 곳에서 읽는다.
 //   1. 수동 항목: 저장소의 board.json. 경로는 orch 와 같은 규칙(bin/board-file.ts, 명시 값 없이 finish.board 다음 기본 위치)으로 정한다.
-//      그 명령이 실패하면 주 checkout 에서 BOARD_PATHS 순서로 찾는다. 갱신은 플러그인의 bin/board.ts 가 한다.
+//      그 명령이 실패하면 주 checkout 의 BOARD_FILE 을 읽는다. 옛 위치(LEGACY_BOARD_FILES)는 읽지 않고, 그 파일만 남았으면 옮길 자리를 알린다.
+//      갱신은 플러그인의 bin/board.ts 가 한다.
 //      형식: { updatedAt: ISO 문자열, items: [{ id, title, status, priority?, owner?, pr?, worktree?, next?: {text, done}[], details?: {text, done}[], stepAt? }] }
 //      stepAt 은 board.ts 가 그 항목의 status, details, next 를 마지막으로 바꾼 시각이다. worker 없이 남은 단계의 경과 시간을 이 값으로 잰다.
 //      issue 칸이 있으면 업무 칩 뒤에 「[이슈 #N 맡은 쪽]」 칩을 그린다(claimChip). claim, handoff 칸은 orch board claim, handoff 가 쓴다.
@@ -201,6 +202,8 @@ const SECTIONS = [
 
 let board = null
 let boardPath = ''
+// 새 보드가 없고 옛 위치에 보드 파일이 남았을 때 { old: 옛 경로, fresh: 옮길 경로 }, 아니면 null
+let legacyBoard = null
 let raw = ''
 let now = 0
 let doneOpen = false // 완료 칸을 펼친다. 눌러서 펼치고 접는다. 창 메모리에만 둔다
@@ -1260,20 +1263,32 @@ async function loadFile($) {
   const root = await boardRoot($)
   const resolved = await resolveBoardFile($, root || (await startFolder($)))
   let candidates = resolved.path ? [resolved.path] : []
+  let base = root
   if (!resolved.path && !resolved.error) {
-    let base = root
     if (!base) {
       try {
         base = (await run($, ['node', '-p', 'require("node:os").homedir()'])).trim()
       } catch {}
     }
-    if (base) candidates = BOARD_PATHS.map((relative) => base + '/' + relative)
+    if (base) candidates = [base + '/' + BOARD_FILE]
   }
   for (const candidate of candidates) {
     if (await $.fs.exists(candidate)) {
       found = candidate
       text = await $.fs.read(candidate)
       break
+    }
+  }
+  // 옛 위치(.omc)의 보드는 읽지 않는다. 기본 위치에 새 보드가 없고 같은 루트에 옛 파일만 남았으면 옮길 자리를 알린다
+  legacyBoard = null
+  const fresh = resolved.path || (base ? base + '/' + BOARD_FILE : '')
+  if (!found && !resolved.error && fresh.endsWith('/' + BOARD_FILE)) {
+    const legacyRoot = fresh.slice(0, -BOARD_FILE.length - 1)
+    for (const relative of LEGACY_BOARD_FILES) {
+      if (await $.fs.exists(legacyRoot + '/' + relative)) {
+        legacyBoard = { old: legacyRoot + '/' + relative, fresh }
+        break
+      }
     }
   }
   if (resolved.error) {
@@ -2753,7 +2768,17 @@ export function register(on) {
           ],
         }),
         ...(board && board.error ? [Text({ color: 'red', wrap: 'wrap', children: ['board.json 을 읽지 못했어요: ' + board.error] })] : []),
-        ...(nothing ? [dim('none', '보여 줄 작업이 없어요. orca run 이나 열린 PR, ' + (boardFile.path || BOARD_PATHS[0]) + ' 중 하나가 있어야 해요.')] : []),
+        ...(legacyBoard
+          ? [
+              Text({
+                key: 'legacy-board',
+                color: 'yellow',
+                wrap: 'wrap',
+                children: ['옛 위치의 보드(' + legacyBoard.old + ')는 읽지 않아요. 보드를 쓰는 세션을 멈춘 뒤 ' + legacyBoard.fresh + ' 로 옮겨 주세요.'],
+              }),
+            ]
+          : []),
+        ...(nothing ? [dim('none', '보여 줄 작업이 없어요. orca run 이나 열린 PR, ' + (boardFile.path || BOARD_FILE) + ' 중 하나가 있어야 해요.')] : []),
         ...approvalView,
         ...decideView,
         ...workerView,
