@@ -16,8 +16,7 @@
 // 범위에 머지 커밋이 있으면 rebase 가 그것을 평탄화하므로 시작하기 전에 막는다.
 // 해시가 바뀌므로 호출한 쪽은 대응 표의 해시를 다시 읽는다. 이미 push 한 커밋이면 force push 가 필요하다.
 
-import { spawnSync } from 'node:child_process'
-import { isMain, write } from './io.ts'
+import { host, isMain, write, type Stdio } from './io.ts'
 
 const USAGE = `사용법:
     fold_fixup.ts <원인커밋>
@@ -26,13 +25,10 @@ const USAGE = `사용법:
 종료 코드: 0 성공, 1 rebase 충돌로 중단(fixup 커밋이 HEAD 에 남는다), 2 사용법 오류
 `
 
-type Stdio = 'inherit' | 'ignore' | 'pipe'
-
 // git 을 돌린다. stdout 을 읽거나 버리거나 물려준다. stderr 는 늘 물려준다
 function git(args: string[], stdout: Stdio = 'inherit', env?: NodeJS.ProcessEnv) {
-  const done = spawnSync('git', args, { stdio: ['inherit', stdout, 'inherit'], encoding: 'utf8', env })
-  if (done.error) throw done.error
-  return { code: done.status ?? 128, stdout: done.stdout ?? '' }
+  const done = host.spawn(['git', ...args], { env, stdout, stderr: 'inherit' })
+  return { code: done.code, stdout: done.stdout.toString('utf8') }
 }
 
 export function main(args: string[]): number {

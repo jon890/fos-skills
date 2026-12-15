@@ -68,7 +68,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { HostError, resolveHost } from './gh_host.ts'
-import { capture, isMain, write } from './io.ts'
+import { capture, host, isMain, write } from './io.ts'
 import { checkBodies, COMMIT_SHA, loadMap, MapError, parseMap, replyAsReview, type Entry } from './review_reply.ts'
 import { normalizeNewlines, PY_SPACE, pyDecode, pyHead, pyInt, pyStr, pyStrip } from './kit/py.ts'
 
@@ -454,13 +454,14 @@ function cmdRounds(host: string, owner: string, repo: string, num: string, revie
   return 0
 }
 
+// 표준 입력은 한 번만 읽는다. 두 번째 `-` 는 빈 입력이다. main 이 부를 때마다 비운다
 let stdinText: string | null = null
 
 function readStdin(): string {
   if (stdinText !== null) return ''
   let bytes: Uint8Array
   try {
-    bytes = readFileSync(0)
+    bytes = host.stdin()
   } catch {
     // 표준 입력이 닫혔거나 비어 있다
     bytes = new Uint8Array()
@@ -534,6 +535,7 @@ export function takeRepo(args: string[]): { rest: string[]; owner?: string; repo
 }
 
 export function main(argv: string[]): number {
+  stdinText = null
   const unknown = unknownFlag(argv)
   if (unknown) return failUsage(`모르는 옵션: ${unknown}`, commandOf(argv))
   const countOnly = argv.includes('--count')
