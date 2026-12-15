@@ -33,13 +33,16 @@ import type { MemoryCall } from '../fixtures/github-spec.ts'
 import type { MemorySpec } from '../fixtures/github-memory-main.ts'
 import { inprocAsyncRunner } from '../fixtures/orch-script-inproc.ts'
 import { inProcessTick, loopCall } from './loop-inproc.ts'
+import type { TickRunner } from '../../scripts/loop/lifecycle.ts'
 import { repoGit } from './repo-git.ts'
 import { LoopWorld } from './loop-host.ts'
+import type { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
 
 export type Json = Record<string, unknown>
 export type Result = { code: number | null; stdout: string; stderr: string; spawned: string[][] }
 // 등록한 보조 스크립트. args 는 스크립트 경로 뒤의 인자, env 는 그 호출의 환경(지금 환경 위에 run 옵션의 env 를 덮은 것)이다
-export type Script = (args: string[], ctx: { cwd: string | undefined; env: NodeJS.ProcessEnv }) => Partial<RunResult>
+// runAsync 로 부르는 자리(정리, 보드 동기화)에서는 Promise 를 내도 된다. 그동안 루프의 생존 타이머가 돈다
+export type Script = (args: string[], ctx: { cwd: string | undefined; env: NodeJS.ProcessEnv }) => Partial<RunResult> | Promise<Partial<RunResult>>
 
 export let tmp: string
 export let repo: string
@@ -52,6 +55,16 @@ export let memoryLog: string
 export let world: LoopWorld
 
 const scripts = new Map<string, Script>()
+// useGit 으로 준 메모리 git 과 인자 바꾸기. 없으면 저장소 위치만 묻는 git(repo-git.ts)이 답한다
+let memoryGit: MemoryGit | null = null
+let gitArgs: (args: string[]) => string[] = (args) => args
+
+// 이 테스트의 git 을 메모리 git 으로 답한다. mapArgs 는 루프가 부른 git 인자를 가짜가 받는 꼴로 바꾼다. 준 git 을 그대로 낸다
+export function useGit(git: MemoryGit, mapArgs: (args: string[]) => string[] = (args) => args): MemoryGit {
+  memoryGit = git
+  gitArgs = mapArgs
+  return git
+}
 
 export function useRepo(dir: string): void {
   repo = dir
@@ -69,6 +82,7 @@ export function useLoopHarness(): void {
     memorySpec = join(tmp, 'github-memory.json')
     memoryLog = join(tmp, 'github-calls.jsonl')
     scripts.clear()
+    memoryGit = null
     env = {
       HOME: repo,
       ORCA: join(tmp, 'bin', 'orca'),
@@ -121,7 +135,7 @@ function fakeScript(name: 'sweep' | 'board'): Script {
   }
 }
 
-// 가짜 orca. tmp/orca.json 을 읽는다. by_run 이 있으면 --run 의 Run 에 그 목록으로 답한다.
+// 가짜 orca. tmp/orca.json 을 읽는다. slow_run_current 가 있으면 run-current 만 그 초만큼 늦게 답한다. by_run 이 있으면 --run 의 Run 에 그 목록으로 답한다.
 // statuses 는 status 조회에, workers 는 worker-list 에 답한다. fail 이면 실패로 답한다.
 // bound 가 있으면 그 Run 에 묶인 호출자처럼 run-current 에 그 Run 을 내고, 다른 Run 의 check 를 consumer_fenced 로 거부한다.
 // 호출 환경의 FAKE_ORCA_CALLER 가 있으면 run-current 는 그 Run(빈 값이면 묶이지 않음)이다
@@ -140,6 +154,8 @@ export function fakeOrcaCall(argv: string[], callEnv: NodeJS.ProcessEnv): RunRes
   if (st.unbound_fenced && sub === 'check' && run) return out({ ok: false, error: { code: 'consumer_fenced', message: `This caller is not bound; consumer_fenced for bound to Run ${run}` } }, 1)
   if (sub === 'run-current') {
     if (st.fail_run_current) return done(1, '', 'caller offline\n')
+    // slow_run_current 초만큼 이 프로세스를 멈춘 뒤 답한다. 실제 조회처럼 그동안 다른 일은 돌지 않는다
+    if (st.slow_run_current) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, st.slow_run_current * 1000)
     const caller = callEnv.FAKE_ORCA_CALLER
     return reply({ run: caller !== undefined ? (caller ? { id: caller } : null) : st.bound ? { id: st.bound } : null })
   }
@@ -188,19 +204,28 @@ function withEnv<T>(overlay: Record<string, string | undefined> | undefined, act
   }
 }
 
+// node <등록한 스크립트> 꼴이면 [함수, 뒤 인자] 다
+function scriptOf(argv: string[]): [Script, string[]] | null {
+  if (argv[0] !== process.execPath && argv[0] !== 'node') return null
+  const at = argv.findIndex((a, i) => i > 0 && !a.startsWith('-'))
+  const fn = at > 0 ? scripts.get(argv[at]) : undefined
+  return fn ? [fn, argv.slice(at + 1)] : null
+}
+
 function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   const callEnv: NodeJS.ProcessEnv = { ...process.env, ...opts.env }
   if (argv[0] === callEnv.ORCA) return fakeOrcaCall(argv.slice(1), callEnv)
   if (argv[0] === callEnv.GH) return evalNodeBin(argv, { cwd: opts.cwd, env: callEnv, input: typeof opts.input === 'string' ? opts.input : undefined })
-  if (basename(argv[0]) === 'git') return repoGit(refuse)(argv, opts)
+  if (basename(argv[0]) === 'git')
+    return memoryGit ? memoryGit.run(gitArgs(argv.slice(1)), { cwd: opts.cwd, env: callEnv, input: typeof opts.input === 'string' ? opts.input : undefined }) : repoGit(refuse)(argv, opts)
   if (argv[0] === 'ps' || argv[0] === callEnv.PS) return world.ps(argv.slice(1))
-  if (argv[0] === process.execPath || argv[0] === 'node') {
-    const at = argv.findIndex((a, i) => i > 0 && !a.startsWith('-'))
-    const file = at > 0 ? argv[at] : undefined
-    const fn = file ? scripts.get(file) : undefined
-    if (fn && file) return { ...done(0), ...withEnv(opts.env, () => fn(argv.slice(at + 1), { cwd: opts.cwd, env: callEnv })) }
-    if (file?.endsWith('/config/config-reference.ts')) return done(0)
+  const found = scriptOf(argv)
+  if (found) {
+    const out = withEnv(opts.env, () => found[0](found[1], { cwd: opts.cwd, env: callEnv }))
+    if (out instanceof Promise) throw new Error(`동기 자리(run)에서 부른 스크립트는 Promise 를 낼 수 없다: ${argv.join(' ')}`)
+    return { ...done(0), ...out }
   }
+  if ((argv[0] === process.execPath || argv[0] === 'node') && argv.some((a) => a.endsWith('/config/config-reference.ts'))) return done(0)
   if (isNodeBin(argv[0])) return evalNodeBin(argv, { cwd: opts.cwd, env: callEnv, input: typeof opts.input === 'string' ? opts.input : undefined })
   return refuse(argv, opts)
 }
@@ -208,13 +233,22 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
 // loopCall 의 env 는 지금 환경 위에 덮는다. 테스트 환경이 갖지 않는 루프 관련 키는 지운다
 const DROPPED = ['ORCA_PANE_KEY', 'ORCA_TERMINAL_HANDLE', 'ORCH_DIR', 'ORCH_LOOP_ALIVE_SEC', 'NODE_OPTIONS', 'ORCH_REAL_ORCA', 'GH_REPO', 'ORCH_LOOP_BOUND', 'ORCH_LOOP_KEEP_RUNS']
 
-// 루프를 한 번 부른다. argv 는 --repo 뒤다
-export async function loop(args: string[], extra: NodeJS.ProcessEnv = {}): Promise<Result> {
+// runAsync 자리. 등록한 스크립트는 그 함수가 끝날 때까지 기다리고, orch 스크립트는 같은 프로세스에서 main 을 부르고, 나머지는 runner 로 간다
+async function asyncRunner(argv: string[], opts: RunOptions, sync: Runner): Promise<RunResult> {
+  const found = scriptOf(argv)
+  if (!found) return inprocAsyncRunner(async (a, o) => sync(a, o))(argv, opts)
+  const callEnv: NodeJS.ProcessEnv = { ...process.env, ...opts.env }
+  const out = await withEnv(opts.env, () => found[0](found[1], { cwd: opts.cwd, env: callEnv }))
+  return { ...done(0), ...out }
+}
+
+// 루프를 한 번 부른다. argv 는 --repo 뒤다. tick 을 주면 --foreground 의 틱을 그 함수가 돈다(기본은 같은 프로세스의 main --tick).
+// --once 없는 --foreground 도 출력을 받아 결과로 낸다. node --test 의 결과 보고는 가로채지 않는다(in-process.ts 의 testReport)
+export async function loop(args: string[], extra: NodeJS.ProcessEnv = {}, tick: TickRunner = inProcessTick): Promise<Result> {
   const callEnv: Record<string, string | undefined> = Object.fromEntries(DROPPED.map((key) => [key, undefined]))
   Object.assign(callEnv, env, extra)
-  const asyncRunner = (argv: string[], runOpts: RunOptions, sync: Runner) => inprocAsyncRunner(async (a, o) => sync(a, o))(argv, runOpts)
   const r = await withMemorySpec({ ...process.env, ...callEnv }, () =>
-    withHookExec(hookExec, () => world.host(() => loopCall(['--repo', repo, ...args], { env: callEnv, cwd: tmp, runner, asyncRunner, tick: inProcessTick }))),
+    withHookExec(hookExec, () => world.host(() => loopCall(['--repo', repo, ...args], { env: callEnv, cwd: tmp, runner, asyncRunner, tick, passOutput: false }))),
   )
   return { code: r.code, stdout: r.stdout, stderr: r.stderr, spawned: r.spawned }
 }
