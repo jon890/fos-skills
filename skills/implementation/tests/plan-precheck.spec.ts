@@ -1,15 +1,18 @@
-// implementation 의 plan_precheck 명령 경계 테스트. 임시 git 저장소와 bare origin, 가짜 gh 로 판정과 출력을 본다.
-// 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
+// implementation 의 plan_precheck 명령 경계 테스트. 임시 저장소와 bare origin, 가짜 gh 로 판정과 출력을 본다.
+// 프로세스를 띄우지 않는다(사용자 결정 2026-12-14). 명령은 이 프로세스에서 main 을 부르고(inproc.ts),
+// git 은 git 메모리 가짜(scripts/kit/git-memory.ts, modules/testkit/git-memory.ts 의 복사본)가, gh 는 아래 가짜가 받는다.
+// 내보내는 스킬의 테스트라 Node 내장 모듈과 이 스킬의 파일만 쓴다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { MemoryGit } from '../scripts/kit/git-memory.ts'
+import { type Command, runInProcess } from './inproc.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', join(import.meta.dirname, '..', 'scripts', 'plan_precheck.ts')]
+const COMMAND = [process.execPath, join(import.meta.dirname, '..', 'scripts', 'plan_precheck.ts')]
 // ──
 
 const roots: string[] = []
@@ -26,35 +29,34 @@ const GIT_ENV = {
 
 type GhAnswer = { stdout?: string; code?: number }
 
-// gh pr list --state open|merged 의 답을 정한다. 다른 호출은 실패한다
-const GH_BODY = `const fs = require('node:fs')
-const cfg = JSON.parse(fs.readFileSync(__filename + '.cfg.json', 'utf8'))
-const argv = process.argv.slice(2)
-const state = argv[argv.indexOf('--state') + 1]
-const answer = cfg[state] || { code: 1 }
-if (answer.stdout) process.stdout.write(answer.stdout)
-process.exit(answer.code || 0)
-`
-
 function setup() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'plan-precheck-')))
   roots.push(root)
-  const bin = join(root, 'bin')
-  mkdirSync(bin)
-  const gh = join(bin, 'gh')
-  writeFileSync(gh, `#!${process.execPath}\n${GH_BODY}`)
-  chmodSync(gh, 0o755)
-  const answer = (open: GhAnswer, merged: GhAnswer = { stdout: '[]' }) => writeFileSync(`${gh}.cfg.json`, JSON.stringify({ open, merged }))
-  answer({ stdout: '[]' })
+  // gh pr list --state open|merged 의 답을 정한다. 다른 호출은 실패한다
+  let answers: { open: GhAnswer; merged: GhAnswer } = { open: { stdout: '[]' }, merged: { stdout: '[]' } }
+  const answer = (open: GhAnswer, merged: GhAnswer = { stdout: '[]' }) => {
+    answers = { open, merged }
+  }
+  const gh: Command = (args) => {
+    const state = args[args.indexOf('--state') + 1]
+    const found = state === 'open' || state === 'merged' ? answers[state] : { code: 1 }
+    return { status: found.code ?? 0, stdout: found.stdout ?? '' }
+  }
+  const memory = new MemoryGit()
+  const gitCommand: Command = (args, call) => {
+    const done = memory.run(args, { cwd: call.cwd, env: call.env, input: call.input })
+    return { status: done.code, stdout: done.stdout, stderr: done.stderr }
+  }
   const repo = join(root, 'repo')
   const origin = join(root, 'origin.git')
-  const env = { ...process.env, ...GIT_ENV, PATH: `${bin}:${process.env.PATH}` }
-  const git = (...args: string[]) => {
-    const done = spawnSync('git', args, { cwd: repo, env, encoding: 'utf8' })
-    assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`)
+  const env = { ...process.env, ...GIT_ENV }
+  const gitAt = (cwd: string, args: string[]) => {
+    const done = memory.run(args, { cwd, env })
+    assert.equal(done.code, 0, `git ${args.join(' ')}: ${done.stderr}`)
     return done.stdout.trim()
   }
-  spawnSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env })
+  const git = (...args: string[]) => gitAt(repo, args)
+  gitAt(root, ['init', '-q', '--bare', '-b', 'main', origin])
   mkdirSync(repo)
   git('init', '-q', '-b', 'main')
   git('remote', 'add', 'origin', origin)
@@ -69,10 +71,7 @@ function setup() {
   write('README.md', 'initial\n')
   commit('initial')
   git('push', '-q', 'origin', 'main')
-  const run = (args: string[]) => {
-    const done = spawnSync(COMMAND[0], [...COMMAND.slice(1), ...args], { env, encoding: 'utf8' })
-    return { code: done.status, stdout: done.stdout, stderr: done.stderr }
-  }
+  const run = (args: string[]) => runInProcess([...COMMAND, ...args], { env, commands: { git: gitCommand, gh } })
   const index = (dir: string, extra: Record<string, unknown> = {}) => write(`${dir}/index.json`, JSON.stringify({ status: 'pending', current_phase: 1, total_phases: 1, ...extra }))
   return { root, repo, git, write, commit, run, answer, index }
 }
