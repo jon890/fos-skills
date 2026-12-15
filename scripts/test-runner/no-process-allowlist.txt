@@ -24,7 +24,6 @@ scripts/release/skill_changes.spec.ts
 scripts/repo-checks/runtime-policy.spec.ts
 scripts/run-tests.spec.ts
 scripts/team-export/export-to-team.spec.ts
-skills/implementation/tests/plan-precheck.spec.ts
 skills/orch/scripts/board/board-sync-events.spec.ts
 skills/orch/scripts/board/board-sync-feature.spec.ts
 skills/orch/scripts/board/board-sync-pr.spec.ts
@@ -87,13 +86,4 @@ skills/orch/tests/helpers/distribute-tick-world.ts
 skills/orch/tests/helpers/fake-inproc-launch.ts
 skills/orch/tests/helpers/issues-fixture.ts
 skills/orch/tests/helpers/launch-worker-world.ts
-skills/plan/tests/adr-docs.spec.ts
-skills/plan/tests/check-feature-base.spec.ts
-skills/plan/tests/check-feature-external.spec.ts
-skills/plan/tests/helpers.ts
-skills/plan/tests/plan-folders.spec.ts
-skills/plan/tests/plan-number.spec.ts
-skills/plan/tests/verify-task-files.spec.ts
-skills/plan/tests/verify-task-plan.spec.ts
-skills/plan/tests/verify-task-rules.spec.ts
 skills/test-speed/tests/bench.spec.ts

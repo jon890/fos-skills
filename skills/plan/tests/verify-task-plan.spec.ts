@@ -1,7 +1,7 @@
 // verify_task 의 명령 경계 테스트 3: 계획 index 와 PR 크기, 계획 번호 겹침, 레포 설정의 상한, 원격 검증 표, 호출자 경고, 기능 계약 연결.
 
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { checkEstimatedSize, checkTestReferences } from '../scripts/verify_task.ts'
@@ -742,7 +742,7 @@ test('기능 폴더 아래 계획은 스펙과 설계를 함께 검사한다', (
   const args = ['cancel-api', '--tasks-dir', 'docs/features/cancel/tasks', '--audit']
   const ok = verify(repo, args)
   assert.equal(ok.code, 0, ok.stdout + ok.stderr)
-  repo.run(['rm', join(repo.root, 'docs/features/cancel/design.md')])
+  rmSync(join(repo.root, 'docs/features/cancel/design.md'))
   const failed = verify(repo, args)
   assert.equal(failed.code, 1, failed.stdout)
   assert.ok(failed.stdout.includes('기술 설계'))

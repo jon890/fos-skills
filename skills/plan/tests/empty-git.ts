@@ -5,7 +5,7 @@
 //   - ls-files -z, for-each-ref, diff --cached: 추적 파일, 참조, 색인이 없으니 빈 출력이다. --others 처럼 작업 파일을 보는 꼴은 받지 않는다.
 //   - cat-file -e, show, grep: 커밋과 추적 파일이 없어 실제 git 처럼 실패한다.
 // 저장소 밖이면 실제 git 처럼 128 로 끝난다. 표에 없는 명령은 129 와 `empty-git: 지원하지 않는다` 로 끝나 조용히 다른 답을 내지 않는다.
-// 커밋과 브랜치가 필요한 테스트는 helpers.ts 의 실제 git 을 쓴다. 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
+// 커밋과 브랜치가 필요한 테스트는 helpers.ts 의 git 메모리 가짜를 쓴다. 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'

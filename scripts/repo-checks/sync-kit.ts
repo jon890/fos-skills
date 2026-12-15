@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// 스킬과 도구가 가진 kit 복사본(<단위>/scripts/kit/<파일>.ts)을 원본(modules/kit/<파일>.ts)과 바이트까지 같게 맞춘다.
+// 스킬과 도구가 가진 kit 복사본(<단위>/scripts/kit/<파일>.ts)을 원본(modules/kit/<파일>.ts, modules/testkit/<파일>.ts)과 바이트까지 같게 맞춘다.
 //
 // 왜 복사본을 두나: 스킬의 .ts 는 자기 폴더와 Node 내장 모듈만 import 한다. 팀 저장소와 플러그인 설치 캐시에서
-//   폴더 밖 경로가 깨지기 때문이다(docs/features/node-runtime/design.md 「공통 꼴 모듈 kit」). 원본은 modules/kit/ 한 곳이다.
+//   폴더 밖 경로가 깨지기 때문이다(docs/features/node-runtime/design.md 「공통 꼴 모듈 kit」). 원본은 modules/kit/ 이고,
+//   내보내는 스킬의 테스트가 쓰는 git 메모리 가짜는 modules/testkit/ 에 있다.
 //   원본의 위치는 scripts/repo-checks/runtime-policy.json 의 kit_sources 가 갖는다.
 //
 // 복사본의 자리: skills/<이름>/scripts/kit/, export-only-skills/<이름>/scripts/kit/, tools/<이름>/scripts/kit/ 아래의 .ts.

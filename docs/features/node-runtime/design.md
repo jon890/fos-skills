@@ -51,8 +51,9 @@ orch 가 이미 `skills/orch/scripts/lib/args.ts`, `lib/py.ts` 로 같은 일을
 같은 경계가 테스트에도 걸린다. 팀 CI 는 내보낸 스킬의 `tests/` 를 팀 저장소 안에서 돈다. 그래서 내보내는 스킬의 테스트는 orch 의 `tests/fixtures/` 도, `modules/testkit/` 도 import 할 수 없다.
 
 - testkit 은 이 저장소의 테스트만 쓰고 팀에 넣지 않는다(사용자 2026-11-05). 복사본도 두지 않는다.
+  예외로 git 메모리 가짜(`modules/testkit/git-memory.ts`)는 plan 과 implementation 의 `scripts/kit/` 에 복사본을 둔다. 테스트에서 git 을 띄우지 않으려는 것이다(코디네이터 결정 2026-12-14). 그래서 `kit_sources` 에 `modules/testkit/` 도 있다.
 - 내보내지 않는 영역(`scripts/`, `mac-cleanup`, `harness-cleanup`, `report`, `browser`, `pr-review`)의 테스트는 `modules/testkit/` 을 import 한다.
-- 팀으로 내보내는 스킬의 테스트는 Node 내장 모듈만 쓴다. 필요한 helper 는 그 테스트 파일 안에 둔다.
+- 팀으로 내보내는 스킬의 테스트는 Node 내장 모듈만 쓴다. 필요한 helper 는 그 테스트 파일 안이나 그 스킬의 `scripts/kit/` 복사본에 둔다.
 - PR1 은 테스트 helper 를 쓰지 않는다. 그래도 시작 시점은 스펙 DECISION5 대로 testkit 머지 뒤다. 이 기능이 testkit 을 따로 만들지 않는다. 같은 helper 가 두 벌 생긴다.
 - 복사본 대조에 쓰는 `kit` 원본 위치(`modules/kit/`)는 처음 복사하는 PR 이 `scripts/runtime-policy.json` 의 `kit_sources` 에 적는다.
 
@@ -116,7 +117,7 @@ PR1 이 만든다. 키의 정확한 뜻과 판정은 명령 `scripts/runtime-pol
 | `legacy` | 옛 이름 진입 셋 | 옮긴 영역 PR 이 더하고, DECISION17 의 다음 major PR 이 지운다 |
 | `entry_js` | 허용하는 `.js`, `.mjs`, `.cjs`, 확장자 없는 JS | 진입이 생기거나 없어질 때 |
 | `migrated_docs` | 문서 호출 검사를 켤 영역 | 영역 PR 이 자기 영역을 더한다 |
-| `kit_sources` | `kit` 원본 위치(`modules/kit/`). testkit 은 복사하지 않아 적지 않는다 | 처음 복사하는 PR 이 더한다 |
+| `kit_sources` | `kit` 원본 위치(`modules/kit/`, `modules/testkit/`). testkit 은 복사본을 둔 git 메모리 가짜 때문에 적는다 | 처음 복사하는 PR 이 더한다 |
 | `min_node` | 진입들이 보는 최소 Node 버전 | [ADR-011](../../adr/011-node-24-minimum.md) 을 바꿀 때 |
 
 ### 동등성 확인

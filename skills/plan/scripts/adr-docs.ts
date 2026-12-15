@@ -100,11 +100,10 @@
 //   2  실행하지 못했다. 인자 오류, git 저장소 밖, 기준 ref 를 읽지 못함, 읽기·쓰기 실패, write-index 할 폴더가 없음,
 //      supersede 경로가 ADR 이 아님, 옛 경로와 새 경로가 같음, 보관 경로에 이미 파일이 있음
 
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { isMain, spawnSync, write } from './io.ts'
 import { searchOrder } from './overlay_paths.ts'
 import { cell as overlayCell, codes, targets } from './overlay_values.ts'
 
@@ -1614,7 +1613,7 @@ function runSupersede(root: string, opts: Options): string[] {
   return reports.map((item) => `${item.path}:${item.line}: ${item.code} ${item.message}`)
 }
 
-function main(argv: string[]) {
+export function main(argv: string[]): number {
   try {
     const top = git(process.cwd(), ['rev-parse', '--show-toplevel'])
     if (top === null) throw new UsageError('git 저장소 안에서 실행한다')
@@ -1622,38 +1621,33 @@ function main(argv: string[]) {
     const opts = parseArgs(argv, readOverlayDefaults(root))
     if (opts.command === 'supersede') {
       const lines = runSupersede(root, opts)
-      if (lines.length) process.stdout.write(`${lines.join('\n')}\n`)
+      if (lines.length) write(1, `${lines.join('\n')}\n`)
       if (opts.dryRun) {
-        process.stderr.write('dry-run: 파일을 쓰지 않았다\n')
-        process.exitCode = 0
-        return
+        write(2, 'dry-run: 파일을 쓰지 않았다\n')
+        return 0
       }
       const result = runCheck(root, { ...opts, command: 'check' })
-      if (result.lines.length) process.stdout.write(`${result.lines.join('\n')}\n`)
-      for (const line of result.notice) process.stderr.write(`${line}\n`)
-      for (const line of result.warnings) process.stderr.write(`경고: ${line}\n`)
-      process.stderr.write(`검사한 Markdown: ${result.checked}개, ADR 폴더: ${result.adrDirs}개\n`)
-      process.exitCode = result.failed ? 1 : 0
-      return
+      if (result.lines.length) write(1, `${result.lines.join('\n')}\n`)
+      for (const line of result.notice) write(2, `${line}\n`)
+      for (const line of result.warnings) write(2, `경고: ${line}\n`)
+      write(2, `검사한 Markdown: ${result.checked}개, ADR 폴더: ${result.adrDirs}개\n`)
+      return result.failed ? 1 : 0
     }
     if (opts.command === 'write-index') {
-      for (const path of runWriteIndex(root, opts)) process.stderr.write(`썼다: ${path}\n`)
-      process.exitCode = 0
-      return
+      for (const path of runWriteIndex(root, opts)) write(2, `썼다: ${path}\n`)
+      return 0
     }
     const result = runCheck(root, opts)
-    if (result.lines.length) process.stdout.write(`${result.lines.join('\n')}\n`)
-    for (const line of result.notice) process.stderr.write(`${line}\n`)
-    for (const line of result.warnings) process.stderr.write(`경고: ${line}\n`)
-    process.stderr.write(`검사한 Markdown: ${result.checked}개, ADR 폴더: ${result.adrDirs}개\n`)
-    // process.exit 는 파이프에 아직 쓰지 못한 출력을 버린다. 종료 코드만 두고 이벤트 루프가 비우게 한다
-    process.exitCode = result.failed ? 1 : 0
+    if (result.lines.length) write(1, `${result.lines.join('\n')}\n`)
+    for (const line of result.notice) write(2, `${line}\n`)
+    for (const line of result.warnings) write(2, `경고: ${line}\n`)
+    write(2, `검사한 Markdown: ${result.checked}개, ADR 폴더: ${result.adrDirs}개\n`)
+    return result.failed ? 1 : 0
   } catch (error) {
-    process.stderr.write(`adr-docs: ${error instanceof Error ? error.message : String(error)}\n`)
-    process.exitCode = 2
+    write(2, `adr-docs: ${error instanceof Error ? error.message : String(error)}\n`)
+    return 2
   }
 }
 
-// import.meta.main 은 Node 24.2 부터 있다. 24.0·24.1 에서 아무것도 하지 않고 0 으로 끝나지 않게 경로로도 본다.
-const isMain = import.meta.main || (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-if (isMain) main(process.argv.slice(2))
+// process.exit 는 파이프에 아직 쓰지 못한 출력을 버린다. 종료 코드만 두고 이벤트 루프가 비우게 한다
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

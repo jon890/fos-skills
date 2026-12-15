@@ -1,21 +1,18 @@
 // plan_number 의 명령 경계 테스트. 접두사, tasks 경로, 지운 계획서, PR 브랜치 이름을 실제 git 저장소와 가짜 gh 로 센다.
 
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { baseEnv, git, PLAN_NUMBER, run, tempDir, write } from './helpers.ts'
+import { baseEnv, type Command, git, memoryCommand, PLAN_NUMBER, run, tempDir, write } from './helpers.ts'
 
 function setup() {
   const root = tempDir('plan-number-')
-  const bin = join(root, 'bin')
   const heads = join(root, 'heads')
-  mkdirSync(bin)
   writeFileSync(heads, '')
-  // 실제 gh 를 부르지 않게 PATH 앞에 가짜 gh 를 둔다. heads 파일이 PR 의 head 브랜치 목록이다. 파일이 없으면 gh 가 실패한다
-  const fakeGh = `#!${process.execPath}\nconst fs = require('node:fs')\nif (!fs.existsSync(${JSON.stringify(heads)})) process.exit(1)\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(heads)}, 'utf8'))\n`
-  write(join(bin, 'gh'), fakeGh, 0o755)
-  const env = baseEnv({ PATH: `${bin}:${process.env.PATH}` })
+  // 실제 gh 를 부르지 않게 가짜 gh 를 끼운다. heads 파일이 PR 의 head 브랜치 목록이다. 파일이 없으면 gh 가 실패한다
+  const gh: Command = () => (existsSync(heads) ? { status: 0, stdout: readFileSync(heads, 'utf8') } : { status: 1 })
+  const env = baseEnv()
   const remote = join(root, 'remote.git')
   const repo = join(root, 'repo')
   git(root, 'init', '--quiet', '--bare', '-b', 'main', remote)
@@ -25,8 +22,8 @@ function setup() {
   git(repo, 'config', 'user.name', 't')
   const c = {
     root,
-    bin,
     heads,
+    gh,
     repo,
     env,
     commit(rel: string, message: string) {
@@ -38,9 +35,13 @@ function setup() {
       git(repo, 'rm', '-r', '--quiet', rel)
       git(repo, 'commit', '--quiet', '-m', message)
     },
+    // git 은 helpers 의 메모리 가짜가 받는다. commands 로 git 을 바꿔 끼울 수 있다
     script(...args: string[]) {
+      return c.scriptWith({}, ...args)
+    },
+    scriptWith(commands: Record<string, Command>, ...args: string[]) {
       git(repo, 'push', '--quiet', '-u', 'origin', 'HEAD')
-      const r = run(PLAN_NUMBER, { cwd: repo, env, args })
+      const r = run(PLAN_NUMBER, { cwd: repo, env, args, commands: { gh, ...commands } })
       return { code: r.code, out: r.stdout, stderr: r.stderr }
     },
   }
@@ -231,23 +232,20 @@ test('--name-regex 와 --prefix 는 함께 쓰지 않는다', () => {
 })
 
 test('이력은 git log 한 번과 ls-tree 한 번으로 읽는다', () => {
-  // 원격 ref 가 많아도 ref 마다 git 을 부르지 않는다. git 호출을 세는 래퍼를 PATH 앞에 둔다.
+  // 원격 ref 가 많아도 ref 마다 git 을 부르지 않는다. git 호출을 세는 래퍼를 끼운다.
   const c = setup()
-  const realGit = run(['which', 'git'], { env: baseEnv() }).stdout.trim()
-  const count = join(c.root, 'git-calls')
-  const wrapper =
-    `#!${process.execPath}\nconst { spawnSync } = require('node:child_process')\nrequire('node:fs').appendFileSync(${JSON.stringify(count)}, process.argv.slice(2).join(' ') + '\\n')\n` +
-    `process.exitCode = spawnSync(${JSON.stringify(realGit)}, process.argv.slice(2), { stdio: 'inherit' }).status ?? 1\n`
-  write(join(c.bin, 'git'), wrapper, 0o755)
-  chmodSync(join(c.bin, 'git'), 0o755)
+  const calls: string[] = []
+  const counting: Command = (args, call) => {
+    calls.push(args.join(' '))
+    return memoryCommand(args, call)
+  }
   c.commit('tasks/plan1-a/index.json', 'plan1')
   for (let i = 0; i < 5; i++) {
     git(c.repo, 'branch', `b${i}`)
     git(c.repo, 'push', '--quiet', 'origin', `b${i}`)
   }
-  c.script()
-  assert.ok(existsSync(count))
-  const calls = readFileSync(count, 'utf8').split('\n').filter(Boolean)
+  c.scriptWith({ git: counting })
+  assert.ok(calls.length > 0)
   assert.equal(calls.filter((call) => ` ${call} `.includes(' log ')).length, 1, calls.join('\n'))
   assert.equal(calls.filter((call) => call.includes('ls-tree')).length, 1, calls.join('\n'))
 })
