@@ -1,39 +1,40 @@
-// orch-doctor.ts 를 임시 설치 캐시와 로컬 git 원본, 가짜 orca 와 ps 로 본다. Orca 와 원격 저장소에는 닿지 않는다.
+// orch-doctor.ts 를 임시 설치 캐시와 git 메모리 가짜, 가짜 orca 와 ps 로 본다. Orca 와 원격 저장소에는 닿지 않는다.
+// 프로세스를 띄우지 않는다(사용자 결정 2026-12-14). doctor 의 main 은 tests/helpers/in-process.ts 의 inProcess 로 이 프로세스에서 부르고,
+// git 은 modules/testkit/git-memory.ts 의 MemoryGit, 가짜 orca 와 ps 는 inproc-bin.ts 의 평가, 저장소 핸들러는 withHookExec 의 함수가 답한다.
+// 그 밖의 명령을 부르면 inProcess 가 거절로 남겨 테스트가 실패한다.
 // 마켓플레이스 clone 은 실제처럼 커밋 하나뿐인 shallow clone 으로 만든다.
 // 핸들러와 설정은 작업 디렉터리(임시 폴더)의 .orch/ 에 둔다.
 
 import assert from 'node:assert/strict'
 import { render as renderFeedback } from '../lib/records/feedback.ts'
-import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
-import { basename, delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
-import { copyRepo, git as templateGit, GIT_ISOLATION, templateRepo } from '../../../../modules/testkit/git.ts'
-import type { Repo } from '../../../../modules/testkit/git.ts'
-import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { evalNodeBin, isNodeBin } from '../../../../modules/testkit/inproc-bin.ts'
 import { cleanupDoctorTemp } from '../../tests/fixtures/doctor-temp-cleanup.ts'
-import { scriptServer } from '../../tests/fixtures/script-server.ts'
 import { FAKE_CODEX_HOOKS_BODY } from '../../tests/fixtures/fake-codex-hooks.ts'
-import { memoryCalls, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
+import { memoryCalls, withMemorySpec, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 import type { MemoryCall } from '../../tests/fixtures/github-spec.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { hookRequest, serverMessages } from '../lib/accounts/codex-hook-trust.ts'
+import { withHookExec, type HookExec } from '../lib/coordinator/events.ts'
+import { withProbe, type Probe } from '../lib/distribution/multi-mac-policy.ts'
 import type { PrFacts } from '../lib/github/port.ts'
+import { spawnFailure, type RunOptions, type RunResult, type Runner } from '../lib/proc.ts'
 import { sshCommandFor } from '../lib/launch/ssh-agent.ts'
+import { main, reportError } from './orch-doctor.ts'
 
-const SCRIPT = fileURLToPath(new URL('./orch-doctor.ts', import.meta.url))
-const FUNCTION_RUNNER = fileURLToPath(new URL('../../tests/fixtures/orch-doctor-run.ts', import.meta.url))
-// 호출은 파일마다 하나 띄운 서버에서 돈다. 진입점 계약을 보는 테스트만 spawn 이나 cli 로 실제 실행한다
-const server = scriptServer(FUNCTION_RUNNER)
 const LAUNCHER = fileURLToPath(new URL('../../../../bin/orch', import.meta.url))
 // 안내 줄의 앞 낱말. beforeEach 가 표지 있는 실행기를 PATH 에 두므로 orch 다(lib/commands.ts 의 orchWord)
 const WORD = 'orch'
 
 const GIT_ENV = {
-  ...GIT_ISOLATION,
   GIT_AUTHOR_NAME: 't',
   GIT_AUTHOR_EMAIL: 't@t',
   GIT_COMMITTER_NAME: 't',
@@ -42,12 +43,12 @@ const GIT_ENV = {
 
 // 질문 조회에 답하는 가짜 orca. 질문 하나를 FAKE_AGE 초 전에 만든 것으로 낸다. 시각은 불린 때 정한다.
 // doctor 가 조회를 마친 뒤에 시각을 재므로 테스트가 느려도 나이가 경계를 넘지 않는다.
-// FAKE_FAIL 이 있으면 실패로 끝난다. run-current 는 FAKE_RUN_CURRENT 를 따른다. FAKE_SLEEP 이 있으면 그 초만큼 잔다. 확장자가 없어 타입 문법 없이 쓴다.
+// FAKE_FAIL 이 있으면 실패로 끝난다. run-current 는 FAKE_RUN_CURRENT 를 따른다. 확장자가 없어 타입 문법 없이 쓴다.
+// FAKE_SLEEP(초)은 질문 조회가 그만큼 걸린다는 뜻이고, 호출의 시간 한도보다 길면 runner 가 시간 초과로 답한다.
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
 const argv = process.argv.slice(2)
 const print = (value) => fs.writeSync(1, JSON.stringify(value) + '\\n')
-if (process.env.FAKE_SLEEP && argv.includes('check')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_SLEEP) * 1000)
 if (process.env.FAKE_FAIL) {
   fs.writeSync(2, 'orca offline\\n')
   process.exit(1)
@@ -81,14 +82,78 @@ if (argv[0] === 'repo' && argv[1] === 'list') {
 let binDir: string
 let tmp: string
 let env: NodeJS.ProcessEnv
+// 테스트마다 beforeEach 가 새로 둔다
+let mem = new MemoryGit()
+// 저장소 핸들러 파일 경로에서 그 핸들러가 할 일로. 핸들러 파일을 쓰는 테스트가 함께 등록한다
+const hooks = new Map<string, (input: string, env: NodeJS.ProcessEnv) => number>()
+// `ps -o command= -p <pid>`(루프 프로세스 확인)에 답할 pid 별 명령줄. 없는 pid 는 ps 가 실패한다
+const commands = new Map<number, string>()
 
 function git(...args: string[]): string {
-  const done = spawnSync('git', args, { encoding: 'utf8', env: { ...process.env, ...GIT_ENV } })
-  assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`)
+  const done = mem.run(args, { env: GIT_ENV })
+  assert.equal(done.code, 0, `git ${args.join(' ')}: ${done.stderr}`)
   return done.stdout.trim()
 }
 
-// GitHub 를 prs 의 메모리 모델이 답하게 하는 doctor 환경과 그 포트 호출(fixtures/orch-doctor-run.ts 의 withMemorySpec)
+// PATH 에서 명령을 찾는다. 절대 경로면 그대로다
+function which(name: string, pathList: string | undefined): string | null {
+  if (isAbsolute(name)) return existsSync(name) ? name : null
+  for (const dir of (pathList ?? '').split(delimiter)) if (dir && existsSync(join(dir, name))) return join(dir, name)
+  return null
+}
+
+// doctor 가 부르는 명령. git 은 메모리 가짜, node 로 쓴 가짜 실행 파일(orca, ps, ssh-add)은 평가한다. 나머지는 거절한다
+const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
+  const callEnv: Record<string, string | undefined> = { ...process.env, ...opts.env }
+  if (argv[0] === 'git') return mem.run(argv.slice(1), { cwd: opts.cwd, env: callEnv, input: opts.input })
+  if (argv[0] === 'ps' && argv.includes('-p')) {
+    const command = commands.get(Number(argv[argv.indexOf('-p') + 1]))
+    return command === undefined ? { code: 1, stdout: '', stderr: '', timedOut: false } : { code: 0, stdout: `${command}\n`, stderr: '', timedOut: false }
+  }
+  const trust = argv.findIndex((arg) => arg.endsWith('/lib/accounts/codex-hook-trust.ts'))
+  if (trust >= 0) return hookTrustChild(argv.slice(trust + 1), opts, callEnv)
+  // gh 는 이 기계에 있어도 없는 것으로 답한다. 포트를 거치는 GitHub 조회는 메모리 모델(GITHUB_MEMORY)이 답한다
+  if (argv[0] === 'gh') return spawnFailure(argv, Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }), '', '')
+  const bin = which(argv[0], callEnv.PATH)
+  if (!bin || !isNodeBin(bin)) return refuse(argv, opts)
+  if (callEnv.FAKE_SLEEP && argv.includes('check') && opts.timeoutMs !== undefined && opts.timeoutMs < Number(callEnv.FAKE_SLEEP) * 1000) return { code: 124, stdout: '', stderr: '', timedOut: true }
+  return evalNodeBin([bin, ...argv.slice(1)], { cwd: opts.cwd, env: callEnv, input: opts.input })
+}
+
+// codex-hook-trust.ts 의 자식 쪽(app-server 에 요청 하나를 보내고 id 2 응답 한 줄을 낸다)을 가짜 codex 의 평가로 대신한다
+function hookTrustChild(args: string[], opts: RunOptions, callEnv: Record<string, string | undefined>): RunResult {
+  const codex = which(callEnv.CODEX_BIN || 'codex', callEnv.PATH)
+  if (!codex || !isNodeBin(codex)) return { code: 1, stdout: '', stderr: `codex app-server 를 띄우지 못했다: ${callEnv.CODEX_BIN}\n`, timedOut: false }
+  const input = serverMessages(hookRequest(args))
+    .map((message) => `${JSON.stringify(message)}\n`)
+    .join('')
+  const done = evalNodeBin([codex, 'app-server'], { cwd: opts.cwd, env: callEnv, input })
+  const line = done.stdout.split('\n').find((text) => {
+    try {
+      return JSON.parse(text)?.id === 2
+    } catch {
+      return false
+    }
+  })
+  if (line) return { code: 0, stdout: `${line}\n`, stderr: '', timedOut: false }
+  return { code: 1, stdout: '', stderr: `codex app-server 가 답하기 전에 종료 코드 ${done.code} 로 끝났다\n`, timedOut: false }
+}
+
+// 여러 맥 정책(lib/distribution/multi-mac-policy.ts)이 직접 묻는 명령. git 만 메모리 가짜가 답하고 나머지(ssh -G)는 찾지 못한다
+const probe: Probe = (command, args, opts) => {
+  if (command !== 'git') return { status: 127, stdout: '' }
+  const done = mem.run(args, { cwd: opts.cwd })
+  return { status: done.code, stdout: done.stdout }
+}
+
+const hookInProcess: HookExec = async (argv, opts) => {
+  const file = argv[argv.length - 1]
+  const fake = hooks.get(file)
+  if (!fake) throw new Error(`doctor 테스트가 모르는 핸들러: ${argv.join(' ')}`)
+  return { code: fake(opts.input, opts.env), stdout: '', stderr: '' }
+}
+
+// GitHub 를 prs 의 메모리 모델이 답하게 하는 doctor 환경과 그 포트 호출(fixtures/github-spec.ts 의 withMemorySpec)
 function memoryEnv(prs: Record<string, PrFacts>): { env: NodeJS.ProcessEnv; calls: () => MemoryCall[] } {
   const spec = join(tmp, 'github-memory.json')
   const calls = join(tmp, 'github-memory-calls')
@@ -101,19 +166,25 @@ function write(file: string, text: string): void {
   writeFileSync(file, text)
 }
 
-function doctor(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; cli?: boolean; spawn?: boolean } = {}): { code: number | null; stdout: string; stderr: string } {
-  const callEnv = { ...env, ORCH_FEEDBACK_TRASH: join(tmp, 'feedback-trash'), ...opts.env }
-  if (!opts.cli && !opts.spawn) {
-    const r = server.call(args, { env: callEnv, cwd: opts.cwd ?? tmp })
-    return { code: r.code, stdout: r.stdout, stderr: r.stderr }
-  }
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', opts.cli ? SCRIPT : FUNCTION_RUNNER, ...args], {
-    cwd: opts.cwd ?? tmp,
-    env: callEnv,
-    encoding: 'utf8',
-    timeout: 60_000,
-  })
-  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+// doctor 의 main 을 이 프로세스에서 부른다. 환경은 실제 자식처럼 callEnv 만 남기고, main 이 던진 오류는 진입점처럼 reportError 로 바꾼다
+async function doctor(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const callEnv: Record<string, string | undefined> = { ...env, ORCH_FEEDBACK_TRASH: join(tmp, 'feedback-trash'), ...opts.env }
+  for (const key of Object.keys(process.env)) if (!(key in callEnv)) callEnv[key] = undefined
+  const done = await inProcess(
+    () =>
+      withHookExec(hookInProcess, () =>
+        withProbe(probe, () =>
+          withMemorySpec(process.env, () => main(args)).catch((error: unknown) => {
+            process.exitCode = undefined
+            reportError(error)
+            return Number(process.exitCode ?? 1)
+          }),
+        ),
+      ),
+    { env: callEnv, cwd: opts.cwd ?? tmp, runner },
+  )
+  assert.deepEqual(done.spawned, [], `doctor 가 테스트 밖 명령을 띄우려 했다\n${done.stderr}`)
+  return { code: done.code, stdout: done.stdout, stderr: done.stderr }
 }
 
 before(() => {
@@ -127,9 +198,11 @@ after(() => rmSync(binDir, { recursive: true, force: true }))
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-doctor-')))
+  mem = new MemoryGit()
+  hooks.clear()
+  commands.clear()
   env = {
     ...process.env,
-    ...GIT_ENV,
     // 가짜 orca 의 #! 줄이 이 테스트의 node 를 쓰게 한다. 안내 줄의 앞 낱말과 CLI 판정이 PATH 와 HOME 에 따라 바뀌므로
     // 사용자 PATH 를 물려받지 않고, HOME 에는 최신 ~/.local/bin/orch 를 깔아 둔 PATH 를 준다
     SSH_AUTH_SOCK: '/test-agent.sock',
@@ -138,8 +211,6 @@ beforeEach(() => {
     ORCH_WORKER_SHELL: '/bin/zsh',
     // CLI 판정이 보는 worker 셸의 PATH 도 같은 값으로 고정한다(이 기계의 셸 설정에 기대지 않는다)
     ORCH_WORKER_PATH: [dirname(process.execPath), join(tmp, 'home', '.local', 'bin'), '/usr/bin', '/bin'].join(delimiter),
-    // 임시 폴더 위의 git 저장소를 올라가 찾지 않게 막는다
-    GIT_CEILING_DIRECTORIES: tmp,
     ORCA: join(binDir, 'orca'),
     PS: join(binDir, 'ps'),
     // 이 머신의 설치 기록을 읽지 않게 없는 설정 폴더로 고정한다. 설치 기록 판정은 그 폴더에 가짜를 만들어 본다
@@ -153,27 +224,27 @@ beforeEach(() => {
 })
 afterEach(() => cleanupDoctorTemp(tmp))
 
-test('doctor 는 지금 쓰는 옛 보드만 이전하라고 알린다', () => {
+test('doctor 는 지금 쓰는 옛 보드만 이전하라고 알린다', async () => {
   git('init', '-q', tmp)
   const old = join(tmp, '.omc/board.json')
   write(old, '{"items":[]}')
   const args = ['--skip-version', '--skip-questions', '--repo', tmp]
-  const preview = doctor(args)
+  const preview = await doctor(args)
   assert.ok(preview.stdout.includes(`OLD-BOARD ${old}:`), preview.stdout + preview.stderr)
   assert.ok(preview.stdout.includes(`${join(tmp, '.orch/board.json')} 로 직접 옮기고`), preview.stdout)
   const fresh = join(tmp, '.orch/board.json')
   write(fresh, '{"items":[]}')
-  assert.doesNotMatch(doctor(args).stdout, /OLD-BOARD/)
+  assert.doesNotMatch((await doctor(args)).stdout, /OLD-BOARD/)
   write(join(tmp, '.orch/config.json'), JSON.stringify({ finish: { board: '.omc/board.json' } }))
-  assert.ok(doctor(args).stdout.includes(`OLD-BOARD ${old}:`))
+  assert.ok((await doctor(args)).stdout.includes(`OLD-BOARD ${old}:`))
 })
 
-test('doctor 는 설정이 가리키는 보드 파일이 없으면 알린다', () => {
+test('doctor 는 설정이 가리키는 보드 파일이 없으면 알린다', async () => {
   git('init', '-q', tmp)
   const args = ['--skip-version', '--skip-questions', '--repo', tmp]
   write(join(tmp, '.orch/board.json'), '{"items":[]}')
   write(join(tmp, '.orch/config.json'), JSON.stringify({ finish: { board: '.orch/board.json' }, cleanup: { board: '.omc/board.json' } }))
-  const missing = doctor(args)
+  const missing = await doctor(args)
   assert.ok(missing.stdout.includes(`MISSING-BOARD cleanup.board ${join(tmp, '.omc/board.json')}:`), missing.stdout + missing.stderr)
   assert.doesNotMatch(missing.stdout, /MISSING-BOARD finish\.board/)
 })
@@ -182,7 +253,7 @@ describe('없는 기능 폴더', () => {
   const args = () => ['--skip-version', '--skip-questions', '--repo', tmp]
   const featureLines = (stdout: string) => stdout.split('\n').filter((line) => line.startsWith('BOARD-FEATURE-MISSING') || line.startsWith('  고칠 명령 없음:') || line.startsWith('  후보:'))
 
-  test('없는 feature 경로를 알리고 후보가 하나면 고칠 명령이 없다고 적는다', () => {
+  test('없는 feature 경로를 알리고 후보가 하나면 고칠 명령이 없다고 적는다', async () => {
     git('init', '-q', tmp)
     write(join(tmp, 'docs/features/area/shared-trajectory/.keep'), '')
     write(join(tmp, 'docs/features/kept/.keep'), '')
@@ -212,7 +283,7 @@ describe('없는 기능 폴더', () => {
         ],
       }),
     )
-    const got = doctor(args())
+    const got = await doctor(args())
     assert.equal(got.code, 0, got.stdout + got.stderr)
     assert.deepEqual(featureLines(got.stdout), [
       'BOARD-FEATURE-MISSING moved docs/features/agent/shared-trajectory',
@@ -227,23 +298,23 @@ describe('없는 기능 폴더', () => {
       'BOARD-FEATURE-MISSING fileitem docs/features/not-dir',
     ])
     assert.doesNotMatch(featureLines(got.stdout).join('\n'), /orch board set/)
-    const brief = doctor(args(), { env: { ORCH_OUTPUT: 'short' } })
+    const brief = await doctor(args(), { env: { ORCH_OUTPUT: 'short' } })
     assert.equal(brief.code, 0, brief.stdout + brief.stderr)
     assert.deepEqual(featureLines(brief.stdout), featureLines(got.stdout))
   })
 
-  test('feature-repo checkout 이 없으면 후보가 없고 있으면 그 checkout 만 본다', () => {
+  test('feature-repo checkout 이 없으면 후보가 없고 있으면 그 checkout 만 본다', async () => {
     git('init', '-q', tmp)
     const other = join(tmp, 'other')
     write(join(tmp, 'docs/features/main-only/shared-trajectory/.keep'), '')
     write(join(other, 'docs/features/area/shared-trajectory/.keep'), '')
     const board = (items: unknown[]) => write(join(tmp, '.orch/board.json'), JSON.stringify({ items }))
     board([{ id: 'gone', status: 'doing', feature: 'docs/features/missing/shared-trajectory', 'feature-repo': join(tmp, 'missing-checkout') }])
-    const missing = doctor(args())
+    const missing = await doctor(args())
     assert.equal(missing.code, 0, missing.stdout + missing.stderr)
     assert.deepEqual(featureLines(missing.stdout), ['BOARD-FEATURE-MISSING gone docs/features/missing/shared-trajectory'])
     board([{ id: 'other', status: 'doing', feature: 'docs/features/missing/shared-trajectory', 'feature-repo': other }])
-    const found = doctor(args())
+    const found = await doctor(args())
     assert.equal(found.code, 0, found.stdout + found.stderr)
     assert.deepEqual(featureLines(found.stdout), [
       'BOARD-FEATURE-MISSING other docs/features/missing/shared-trajectory',
@@ -252,34 +323,34 @@ describe('없는 기능 폴더', () => {
     ])
   })
 
-  test('깨진 보드와 git 밖 홈 보드는 보지 않고 finish.board 값에 따라 보는 보드가 달라진다', () => {
+  test('깨진 보드와 git 밖 홈 보드는 보지 않고 finish.board 값에 따라 보는 보드가 달라진다', async () => {
     const home = join(tmp, 'home', '.orch/board.json')
     write(home, JSON.stringify({ items: [{ id: 'home', status: 'doing', feature: 'docs/features/nope' }] }))
-    const outside = doctor(args())
+    const outside = await doctor(args())
     assert.equal(outside.code, 0, outside.stdout + outside.stderr)
     assert.deepEqual(featureLines(outside.stdout), [])
 
     git('init', '-q', tmp)
     write(join(tmp, '.orch/board.json'), '{')
-    const broken = doctor(args())
+    const broken = await doctor(args())
     assert.equal(broken.code, 0, broken.stdout + broken.stderr)
     assert.deepEqual(featureLines(broken.stdout), [])
 
     const missing = { id: 'default-item', status: 'doing', feature: 'docs/features/nope' }
     write(join(tmp, '.orch/board.json'), JSON.stringify({ items: [missing] }))
     write(join(tmp, '.orch/config.json'), JSON.stringify({ finish: { board: '' } }))
-    const empty = doctor(args())
+    const empty = await doctor(args())
     assert.equal(empty.code, 0, empty.stdout + empty.stderr)
     assert.deepEqual(featureLines(empty.stdout), ['BOARD-FEATURE-MISSING default-item docs/features/nope'])
 
     write(join(tmp, 'side.json'), JSON.stringify({ items: [{ id: 'side-item', status: 'doing', feature: 'docs/features/side-missing' }] }))
     write(join(tmp, '.orch/config.json'), JSON.stringify({ finish: { board: 'side.json' } }))
-    const side = doctor(args())
+    const side = await doctor(args())
     assert.equal(side.code, 0, side.stdout + side.stderr)
     assert.deepEqual(featureLines(side.stdout), ['BOARD-FEATURE-MISSING side-item docs/features/side-missing'])
 
     write(join(tmp, '.orch/config.json'), JSON.stringify({ finish: { board: 1 } }))
-    const number = doctor(args())
+    const number = await doctor(args())
     assert.equal(number.code, 1, number.stdout + number.stderr)
     assert.match(number.stdout, /INVALID-CONFIG/)
     assert.deepEqual(featureLines(number.stdout), [])
@@ -287,7 +358,7 @@ describe('없는 기능 폴더', () => {
     write(join(tmp, '.orch/config.json'), '{}')
     // 옛 형식 보드는 feature 검사 대신 고칠 것을 알린다
     write(join(tmp, '.orch/board.json'), JSON.stringify({ items: { mapped: { id: 'mapped', status: 'doing', feature: 'docs/features/nope' } } }))
-    const map = doctor(args())
+    const map = await doctor(args())
     assert.equal(map.code, 0, map.stdout + map.stderr)
     assert.deepEqual(featureLines(map.stdout), [])
     assert.match(map.stdout, /^BOARD-OLD-FORMAT .*board\.json\n  옛 보드 형식이다: items 가 id 로 묶은 객체다/m)
@@ -296,7 +367,6 @@ describe('없는 기능 폴더', () => {
 
 describe('설치본 판정', () => {
   let origin: string
-  let template: Repo
   let dev: string
   let clone: string
   let skill: string
@@ -314,8 +384,8 @@ describe('설치본 판정', () => {
     git('-C', clone, 'reset', '-q', '--hard', 'FETCH_HEAD')
   }
 
-  function run(...args: string[]) {
-    return doctor(['--skip-questions', '--skill-dir', skill, ...args])
+  async function run(...args: string[]) {
+    return await doctor(['--skip-questions', '--skill-dir', skill, ...args])
   }
 
   function installVersion(record: unknown = [{ installPath: join(tmp, 'plugins', 'cache', 'mkt', 'plug', '3.23.0'), gitCommitSha: installed }]): void {
@@ -327,21 +397,19 @@ describe('설치본 판정', () => {
     }
   }
 
-  before(() => {
-    template = copyRepo(join(tempDir('doctor-template-'), 'repo'), templateRepo())
-    write(join(template.dir, '.gitignore'), '__pycache__/\n')
-    write(join(template.dir, 'orch', 'SKILL.md'), '```bash\npython3 "$SKILL_DIR/scripts/a.py"\n```\n')
-    write(join(template.dir, 'orch', 'scripts', 'a.py'), '')
-    write(join(template.dir, 'other', 'SKILL.md'), '# other\n')
-    templateGit(template.dir, ['add', '-A'])
-    templateGit(template.dir, ['commit', '-q', '-m', 'doctor fixture'])
-    templateGit(template.dir, ['push', '-q', 'origin', 'main'])
-  })
-
   beforeEach(() => {
     dev = join(tmp, 'dev')
-    origin = copyRepo(dev, template).origin
-    installed = git('-C', dev, 'rev-parse', 'HEAD')
+    origin = join(tmp, 'origin.git')
+    git('init', '-q', '--bare', '-b', 'main', origin)
+    git('init', '-q', '-b', 'main', dev)
+    git('-C', dev, 'remote', 'add', 'origin', origin)
+    // 이력이 둘 이상이어야 커밋 하나만 받은 clone 이 shallow 가 된다
+    git('-C', dev, 'commit', '-q', '--allow-empty', '-m', 'init')
+    write(join(dev, '.gitignore'), '__pycache__/\n')
+    write(join(dev, 'orch', 'SKILL.md'), '```bash\npython3 "$SKILL_DIR/scripts/a.py"\n```\n')
+    write(join(dev, 'orch', 'scripts', 'a.py'), '')
+    write(join(dev, 'other', 'SKILL.md'), '# other\n')
+    installed = commit('doctor fixture')
     clone = join(tmp, 'plugins', 'marketplaces', 'mkt')
     git('clone', '-q', '--depth', '1', `file://${origin}`, clone)
     write(join(tmp, 'plugins', 'known_marketplaces.json'), JSON.stringify({ mkt: { installLocation: clone } }))
@@ -351,34 +419,29 @@ describe('설치본 판정', () => {
     write(join(skill, 'scripts', '__pycache__', 'a.cpython-313.pyc'), 'x')
   })
 
-  test('설치본 준비가 공유 기본 템플릿의 파일을 바꾸지 않는다', () => {
-    assert.equal(templateGit(templateRepo().dir, ['ls-tree', '--name-only', 'HEAD']), '')
-  })
-
-  test('skills 아래 설치 캐시도 같은 커밋과 스크립트를 확인한다', () => {
-    git('-C', dev, 'mv', 'orch', 'old-orch')
+  test('skills 아래 설치 캐시도 같은 커밋과 스크립트를 확인한다', async () => {
     mkdirSync(join(dev, 'skills'), { recursive: true })
-    git('-C', dev, 'mv', 'old-orch', 'skills/orch')
+    renameSync(join(dev, 'orch'), join(dev, 'skills', 'orch'))
     installed = commit('배치 변경')
     updateMarketplace()
     skill = join(tmp, 'plugins', 'cache', 'mkt', 'plug', installed.slice(0, 12), 'skills', 'orch')
     cpSync(join(dev, 'skills', 'orch'), skill, { recursive: true })
-    const r = run()
+    const r = await run()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^OK-VERSION /m)
     assert.match(r.stdout, /^OK-SCRIPTS 1$/m)
     write(join(dev, 'other', 'changed.md'), 'unrelated')
     commit('다른 스킬 변경')
     updateMarketplace()
-    assert.match(run().stdout, /^OK-VERSION /m)
+    assert.match((await run()).stdout, /^OK-VERSION /m)
   })
 
-  test('마켓플레이스 clone 은 실제처럼 shallow 다', () => {
+  test('마켓플레이스 clone 은 실제처럼 shallow 다', async () => {
     assert.equal(git('-C', clone, 'rev-parse', '--is-shallow-repository'), 'true')
   })
 
-  test('doctor 를 실행한 worker 셸의 소켓 누락은 경고만 남긴다', () => {
-    const r = doctor(['--skip-questions', '--skill-dir', skill], { env: { SSH_AUTH_SOCK: undefined } })
+  test('doctor 를 실행한 worker 셸의 소켓 누락은 경고만 남긴다', async () => {
+    const r = await doctor(['--skip-questions', '--skill-dir', skill], { env: { SSH_AUTH_SOCK: undefined } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^SSH-AGENT-MISSING /m)
     assert.match(r.stdout, /core.sshCommand 는 일반 ssh 에 적용되지 않는다/)
@@ -404,161 +467,162 @@ describe('설치본 판정', () => {
     set(usable, 'orch.sshAgentSocket', current)
     for (const worktree of [managed, unmarked]) set(worktree, 'core.sshCommand', sshCommandFor(old)!)
     set(custom, 'core.sshCommand', customCommand)
-    const check = (sock: string | undefined, ...opts: string[]) => doctor(['--repo', dev, '--skill-dir', skill, '--skip-version', '--skip-questions', ...opts], { env: { SSH_AUTH_SOCK: sock } })
+    const check = async (sock: string | undefined, ...opts: string[]) =>
+      await doctor(['--repo', dev, '--skill-dir', skill, '--skip-version', '--skip-questions', ...opts], { env: { SSH_AUTH_SOCK: sock } })
     const stale = (out: string) =>
       out
         .split('\n')
         .filter((line) => line.startsWith('SSH-SOCKET-STALE '))
         .sort()
     const expected = [managed, custom].map((worktree) => `SSH-SOCKET-STALE ${worktree} ${old}`).sort()
-    for (const result of [check(current), check(undefined, '--apply'), check(join(tmp, 'missing.sock'), '--apply')]) {
+    for (const result of [await check(current), await check(undefined, '--apply'), await check(join(tmp, 'missing.sock'), '--apply')]) {
       assert.equal(result.code, 0, result.stdout + result.stderr)
       assert.deepEqual(stale(result.stdout), expected)
       assert.doesNotMatch(result.stdout, /SSH-SOCKET-UPDATED/)
     }
     assert.equal(get(managed, 'orch.sshAgentSocket'), old)
-    const applied = check(current, '--apply')
+    const applied = await check(current, '--apply')
     assert.equal(applied.code, 0, applied.stdout + applied.stderr)
-    assert.ok(applied.stdout.includes(`SSH-SOCKET-UPDATED ${managed} ${current}`))
+    assert.ok(applied.stdout.includes(`SSH-SOCKET-UPDATED ${managed} ${current}`), applied.stdout + applied.stderr)
     assert.equal(get(managed, 'core.sshCommand'), sshCommandFor(current))
     for (const worktree of [managed, custom, usable]) assert.equal(get(worktree, 'orch.sshAgentSocket'), current)
     assert.equal(get(custom, 'core.sshCommand'), customCommand)
     assert.equal(get(unmarked, 'core.sshCommand'), sshCommandFor(old))
-    assert.deepEqual(stale(check(current).stdout), [])
+    assert.deepEqual(stale((await check(current)).stdout), [])
   })
 
-  test('같은 커밋이면 OK-VERSION 이다', () => {
-    const r = run()
+  test('같은 커밋이면 OK-VERSION 이다', async () => {
+    const r = await run()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, new RegExp(`^OK-VERSION ${installed.slice(0, 12)}$`, 'm'))
     assert.match(r.stdout, /^OK-SCRIPTS 1$/m)
   })
 
-  test('스킬이 바뀐 커밋이면 STALE 과 갱신 명령을 낸다', () => {
+  test('스킬이 바뀐 커밋이면 STALE 과 갱신 명령을 낸다', async () => {
     write(join(dev, 'orch', 'scripts', 'spec-line.ts'), '')
     const latest = commit('orch 변경')
     updateMarketplace()
-    const r = run()
+    const r = await run()
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.ok(r.stdout.includes(`STALE ${installed.slice(0, 12)} ${latest.slice(0, 12)}`), r.stdout)
     assert.ok(r.stdout.includes('claude plugin marketplace update mkt'), r.stdout)
     assert.ok(r.stdout.includes('claude plugin update plug@mkt'), r.stdout)
   })
 
-  test('버전 폴더에서 설치 기록의 커밋이 오래됐으면 STALE 이다', () => {
+  test('버전 폴더에서 설치 기록의 커밋이 오래됐으면 STALE 이다', async () => {
     installVersion()
     write(join(dev, 'orch', 'scripts', 'spec-line.ts'), '')
     const latest = commit('orch 변경')
     updateMarketplace()
-    const r = run()
+    const r = await run()
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.ok(r.stdout.includes(`STALE ${installed.slice(0, 12)} ${latest.slice(0, 12)}`), r.stdout)
   })
 
-  test('버전 폴더에서 설치 기록의 커밋이 같으면 OK-VERSION 이다', () => {
+  test('버전 폴더에서 설치 기록의 커밋이 같으면 OK-VERSION 이다', async () => {
     installVersion()
-    const r = run()
+    const r = await run()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, new RegExp(`^OK-VERSION ${installed.slice(0, 12)}$`, 'm'))
   })
 
-  test('버전 폴더에서 설치 기록을 읽지 못하면 SKIP-VERSION 이다', () => {
+  test('버전 폴더에서 설치 기록을 읽지 못하면 SKIP-VERSION 이다', async () => {
     installVersion(null)
-    const r = run()
+    const r = await run()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^SKIP-VERSION 버전 설치 기록을 읽지 못했다:/m)
   })
 
-  test('버전 폴더의 설치 기록에 일치하는 경로가 있어도 gitCommitSha 가 없으면 SKIP-VERSION 이다', () => {
+  test('버전 폴더의 설치 기록에 일치하는 경로가 있어도 gitCommitSha 가 없으면 SKIP-VERSION 이다', async () => {
     installVersion([{ installPath: join(tmp, 'plugins', 'cache', 'mkt', 'plug', '3.23.0') }])
-    const r = run()
+    const r = await run()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^SKIP-VERSION 현재 설치 경로의 gitCommitSha 가 없거나 SHA 형식이 아니다:/m)
   })
 
-  test('버전 폴더에서 설치 기록에 일치하는 경로가 없으면 SKIP-VERSION 이다', () => {
+  test('버전 폴더에서 설치 기록에 일치하는 경로가 없으면 SKIP-VERSION 이다', async () => {
     installVersion([{ installPath: join(tmp, 'plugins', 'cache', 'mkt', 'plug', '3.22.0'), gitCommitSha: installed }])
-    const r = run()
+    const r = await run()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^SKIP-VERSION 설치 기록에서 현재 설치 경로를 찾지 못했다:/m)
   })
 
-  test('다른 스킬만 바뀐 커밋이면 OK-VERSION 이다', () => {
+  test('다른 스킬만 바뀐 커밋이면 OK-VERSION 이다', async () => {
     write(join(dev, 'other', 'x.md'), 'x\n')
     commit('다른 스킬만 변경')
     updateMarketplace()
-    const r = run()
+    const r = await run()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^OK-VERSION /m)
   })
 
-  test('마켓플레이스를 아직 갱신하지 않았으면 tree 를 비교하지 못해 STALE 이다', () => {
+  test('마켓플레이스를 아직 갱신하지 않았으면 tree 를 비교하지 못해 STALE 이다', async () => {
     write(join(dev, 'other', 'y.md'), 'y\n')
     commit('밖에서 변경')
-    const r = run()
+    const r = await run()
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(r.stdout, /^STALE /m)
   })
 
-  test('설치 캐시가 아닌 체크아웃은 비교하지 않는다', () => {
-    const r = doctor(['--skip-questions', '--skill-dir', join(dev, 'orch')])
+  test('설치 캐시가 아닌 체크아웃은 비교하지 않는다', async () => {
+    const r = await doctor(['--skip-questions', '--skill-dir', join(dev, 'orch')])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^SKIP-VERSION /m)
   })
 
-  test('원본을 읽지 못하면 SKIP-VERSION 이고 실패하지 않는다', () => {
-    const r = run('--remote', join(tmp, 'nowhere.git'))
+  test('원본을 읽지 못하면 SKIP-VERSION 이고 실패하지 않는다', async () => {
+    const r = await run('--remote', join(tmp, 'nowhere.git'))
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^SKIP-VERSION /m)
   })
 
-  test('없는 스크립트는 문서와 줄 번호로 알리고, 형제 번들 변수는 그 번들에서 찾는다', () => {
+  test('없는 스크립트는 문서와 줄 번호로 알리고, 형제 번들 변수는 그 번들에서 찾는다', async () => {
     write(
       join(skill, 'references', 'x.md'),
       '본문\n[링크](../scripts/gone.sh)\n`$SKILL_DIR/scripts/a.py`\n`scripts/verify.sh` 는 저장소 예시다\n' +
         '`python3 "$PLAN_SKILL_DIR/scripts/verify_task.py"`\n`python3 "$PLANNING_SKILL_DIR/scripts/verify_task.py"`\n',
     )
-    const r = run('--skip-version')
+    const r = await run('--skip-version')
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.ok(r.stdout.includes('MISSING references/x.md:2 scripts/gone.sh'), r.stdout)
     assert.ok(r.stdout.includes('MISSING references/x.md:5 plan/scripts/verify_task.py'), r.stdout)
     assert.ok(!r.stdout.includes('verify.sh'), r.stdout)
     assert.ok(!r.stdout.includes('VERSION'), r.stdout)
     write(join(skill, '..', 'plan', 'scripts', 'verify_task.py'), '')
-    assert.ok(!run('--skip-version').stdout.includes('plan'))
+    assert.ok(!(await run('--skip-version')).stdout.includes('plan'))
   })
 })
 
 describe('스크립트 판정', () => {
-  test('.ts 참조도 파일이 없으면 MISSING 이고, 만들면 OK-SCRIPTS 다', () => {
+  test('.ts 참조도 파일이 없으면 MISSING 이고, 만들면 OK-SCRIPTS 다', async () => {
     const skill = join(tmp, 'skill')
     write(join(skill, 'SKILL.md'), '```bash\nnode --disable-warning=ExperimentalWarning "$SKILL_DIR/scripts/b.ts" --run "$RUN_ID"\n```\n')
-    const missing = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const missing = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(missing.code, 1, missing.stdout + missing.stderr)
     assert.equal(missing.stdout, 'MISSING SKILL.md:2 scripts/b.ts\n')
     write(join(skill, 'scripts', 'b.ts'), '')
-    const found = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const found = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(found.code, 0, found.stdout + found.stderr)
     assert.equal(found.stdout, 'OK-SCRIPTS 1\n')
   })
 
-  test('진입점으로 부르는 스크립트는 bin/orch.ts 와 그 이름의 .ts 를 모두 본다', () => {
+  test('진입점으로 부르는 스크립트는 bin/orch.ts 와 그 이름의 .ts 를 모두 본다', async () => {
     const skill = join(tmp, 'skill')
     write(join(skill, 'SKILL.md'), '```bash\n"$SKILL_DIR/bin/orch.ts" wait-important --run "$RUN_ID"\n"$SKILL_DIR/bin/orch.ts" --path\n```\n`"$SKILL_DIR/bin/orch.ts" <이름>` 처럼 부른다\n')
-    const missing = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const missing = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(missing.code, 1, missing.stdout + missing.stderr)
     assert.equal(missing.stdout, 'MISSING SKILL.md:2 bin/orch.ts\nMISSING SKILL.md:2 scripts/wait-important.ts\nMISSING SKILL.md:3 bin/orch.ts\nMISSING SKILL.md:5 bin/orch.ts\n')
     write(join(skill, 'bin', 'orch.ts'), '')
-    const half = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const half = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(half.stdout, 'MISSING SKILL.md:2 scripts/wait-important.ts\n')
     write(join(skill, 'scripts', 'wait-important.ts'), '')
-    const found = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const found = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(found.code, 0, found.stdout + found.stderr)
     assert.equal(found.stdout, 'OK-SCRIPTS 2\n')
   })
 
-  test('SKILL.md 가 없는 폴더는 사용법 오류다', () => {
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', tmp])
+  test('SKILL.md 가 없는 폴더는 사용법 오류다', async () => {
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', tmp])
     assert.equal(r.code, 2, r.stdout + r.stderr)
     assert.match(r.stderr, /SKILL\.md 가 없다/)
   })
@@ -574,29 +638,29 @@ describe('orch 명령 판정', () => {
     return join(root, 'skills', 's')
   }
 
-  test('~/.local/bin/orch 가 없거나, 낡았거나, PATH 에 없으면 알리고 종료 코드는 바꾸지 않는다', () => {
+  test('~/.local/bin/orch 가 없거나, 낡았거나, PATH 에 없으면 알리고 종료 코드는 바꾸지 않는다', async () => {
     const skill = pluginSkill()
     const copy = join(tmp, 'home', '.local', 'bin', 'orch')
-    const ok = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const ok = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(ok.code, 0, ok.stdout + ok.stderr)
     assert.doesNotMatch(ok.stdout, /CLI-/)
     rmSync(copy)
-    const missing = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const missing = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(missing.code, 0)
     // PATH 에 실행기가 없으니 고칠 명령의 앞 낱말은 진입점 절대경로다
     assert.match(missing.stdout, new RegExp(`^CLI-MISSING ${copy}\n  고칠 명령: \\S+/skills/orch/bin/orch\\.ts doctor install-cli$`, 'm'))
     writeFileSync(copy, '#!/usr/bin/env node\n// fos-skills orch launcher\n// old\n')
-    const stale = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const stale = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.match(stale.stdout, new RegExp(`^CLI-STALE ${copy}$`, 'm'))
     copyFileSync(LAUNCHER, copy)
-    const offPath = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], {
-      env: { PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter), ORCH_WORKER_PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter) },
+    const offPath = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], {
+      env: { PATH: [join(binDir, 'ssh-env'), dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter), ORCH_WORKER_PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter) },
     })
     assert.equal(offPath.code, 0)
     assert.match(offPath.stdout, new RegExp(`^CLI-NOT-ON-PATH ${dirname(copy)}\n  ~/\\.zshenv에 export PATH=`, 'm'))
   })
 
-  test('저장소 파일의 옛 꼴과 스크립트 직접 경로를 고칠 새 꼴과 함께 알린다', () => {
+  test('저장소 파일의 옛 꼴과 스크립트 직접 경로를 고칠 새 꼴과 함께 알린다', async () => {
     const repo = join(tmp, 'repo')
     write(
       join(repo, '.orch', 'overlay.md'),
@@ -623,7 +687,7 @@ describe('orch 명령 판정', () => {
     )
     write(join(repo, '.orch', 'hooks', 'worker-stalled.ts'), "const nudge = join(process.env.ORCH_SCRIPTS, 'nudge-worker.ts')\nspawnSync('node', [join(ORCH_SCRIPTS, 'nudge-worker.ts')])\n")
     write(join(repo, '.orch', 'bin', 'with-heavy-slot.sh'), 'GATE=$(node /r/.orch/bin/orch.mts --path mem-gate)\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', pluginSkill(), '--repo', repo])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', pluginSkill(), '--repo', repo])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const lines = r.stdout.split('\n').filter((l) => /^(OLD-CALL|DIRECT-PATH|  새 꼴)/.test(l))
     assert.deepEqual(lines, [
@@ -648,7 +712,7 @@ describe('orch 명령 판정', () => {
     ])
   })
 
-  test('묶음 폴더가 든 지금 배치의 직접 경로도 DIRECT-PATH 로 알린다', () => {
+  test('묶음 폴더가 든 지금 배치의 직접 경로도 DIRECT-PATH 로 알린다', async () => {
     const repo = join(tmp, 'repo')
     write(
       join(repo, '.orch', 'overlay.md'),
@@ -663,7 +727,7 @@ describe('orch 명령 판정', () => {
       join(repo, '.orch', 'hooks', 'worker-stalled.ts'),
       "spawnSync('node', [join(ORCH_SCRIPTS, 'worker', 'nudge-worker.ts')])\nspawnSync('node', [join(ORCH_SCRIPTS, 'worker/send-to-worker.ts')])\n",
     )
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', pluginSkill(), '--repo', repo])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', pluginSkill(), '--repo', repo])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.deepEqual(
       r.stdout.split('\n').filter((l) => /^(OLD-CALL|DIRECT-PATH|  새 꼴)/.test(l)),
@@ -682,14 +746,14 @@ describe('orch 명령 판정', () => {
     )
   })
 
-  test('__pycache__ 와 *.pyc 에 남은 옛 호출은 DIRECT-PATH 와 OLD-CALL 로 알리지 않는다', () => {
+  test('__pycache__ 와 *.pyc 에 남은 옛 호출은 DIRECT-PATH 와 OLD-CALL 로 알리지 않는다', async () => {
     const repo = join(tmp, 'repo')
     write(join(repo, '.claude', 'skills', 'mine', 'scripts', 'run.py'), 'print("소스에는 옛 호출이 없다")\n')
     write(join(repo, '.claude', 'skills', 'mine', 'scripts', '__pycache__', 'run.cpython-312.pyc'), 'node "$ORCH_SCRIPTS/worker-ask.ts" --from x\n')
     write(join(repo, '.claude', 'skills', 'mine', 'scripts', 'stray.pyc'), 'node "$ORCH_SCRIPTS/worker/worker-ask.ts" --from x\n')
     write(join(repo, '.orch', 'bin', 'old.pyc'), '"$ORCH" heavy-slot -- make\n')
     write(join(repo, '.claude', 'skills', 'mine', 'SKILL.md'), 'node "$ORCH_SCRIPTS/worker/worker-ask.ts" --from x\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', pluginSkill(), '--repo', repo])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', pluginSkill(), '--repo', repo])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     // 소스 파일(SKILL.md)의 호출은 그대로 알리고, 바이트코드의 호출만 건너뛴다
     assert.deepEqual(
@@ -698,12 +762,12 @@ describe('orch 명령 판정', () => {
     )
   })
 
-  test('대기 출력의 LAST_DELIVERY 를 읽는 저장소 스크립트는 WAIT-READER 로 알리고 문서와 표지 줄은 보지 않는다', () => {
+  test('대기 출력의 LAST_DELIVERY 를 읽는 저장소 스크립트는 WAIT-READER 로 알리고 문서와 표지 줄은 보지 않는다', async () => {
     const repo = join(tmp, 'repo')
     write(join(repo, '.orch', 'bin', 'summary.py'), "import json\nfor line in open(path):\n    if line.startswith('LAST_DELIVERY'):\n        pass\n")
     write(join(repo, '.orch', 'bin', 'keep.sh'), 'grep LAST_DELIVERY out.txt # orch-compat\n')
     write(join(repo, '.orch', 'overlay.md'), '대기 출력의 마지막 줄 `LAST_DELIVERY` 를 읽는다\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', pluginSkill(), '--repo', repo])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', pluginSkill(), '--repo', repo])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const out = r.stdout.split('\n')
     assert.deepEqual(
@@ -713,7 +777,7 @@ describe('orch 명령 판정', () => {
     assert.match(out[out.indexOf('WAIT-READER .orch/bin/summary.py:3') + 1], /^  고칠 것: orch wait 은 없어졌다/)
   })
 
-  test('옛 번들로 도는 대기는 WAIT-STALE 로 알린다', () => {
+  test('옛 번들로 도는 대기는 WAIT-STALE 로 알린다', async () => {
     const config = join(tmp, 'profile')
     const bundle = (v: string) => join(config, 'plugins', 'cache', 'fos-skills', 'fos-skills', v)
     write(join(config, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'fos-skills@fos-skills': [{ scope: 'user', installPath: bundle('4.6.0') }] } }))
@@ -728,9 +792,9 @@ describe('orch 명령 판정', () => {
         '',
       ].join('\n'),
     )
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', join(tmp, 'skill')], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: config } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', join(tmp, 'skill')], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: config } })
     write(join(tmp, 'skill', 'SKILL.md'), '# 스킬\n')
-    const again = doctor(['--skip-version', '--skip-questions', '--skill-dir', join(tmp, 'skill')], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: config } })
+    const again = await doctor(['--skip-version', '--skip-questions', '--skill-dir', join(tmp, 'skill')], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: config } })
     assert.equal(r.code, 2)
     assert.equal(again.code, 0, again.stdout + again.stderr)
     const out = again.stdout.split('\n')
@@ -741,13 +805,13 @@ describe('orch 명령 판정', () => {
     assert.match(out[out.indexOf('WAIT-STALE 501 4.2.0') + 1], /kill 501\) Orca 메시지로/)
   })
 
-  test('문서의 새 꼴은 명령 표로 확인하고 산문은 보지 않는다', () => {
+  test('문서의 새 꼴은 명령 표로 확인하고 산문은 보지 않는다', async () => {
     const skill = join(tmp, 'skill')
     write(
       join(skill, 'SKILL.md'),
       '`orch loop start` 로 띄운다. orch 루트는 `.orch` 다.\n```bash\norch wait --ack "$D"\norch nope x\n```\n`orch loop nope` 와 `orch` 스킬\n- `orch queue ready` 는 폐기됐다. <!-- orch-compat -->\n',
     )
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.equal(r.stdout, 'MISSING SKILL.md:4 orch nope x\nMISSING SKILL.md:6 orch loop nope\n')
   })
@@ -760,19 +824,19 @@ describe('질문 판정', () => {
     write(join(skill, 'SKILL.md'), '# 스킬\n')
   })
 
-  test('600초 이상 답이 없는 질문은 UNANSWERED 이고 종료 코드 1 이다', () => {
-    const r = doctor(['--skip-version', '--skill-dir', skill], { env: { FAKE_AGE: '600' } })
+  test('600초 이상 답이 없는 질문은 UNANSWERED 이고 종료 코드 1 이다', async () => {
+    const r = await doctor(['--skip-version', '--skill-dir', skill], { env: { FAKE_AGE: '600' } })
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(r.stdout, /^UNANSWERED q1 10분 이상 답이 없다 \(Run r\)$/m)
   })
 
-  test('다른 dispatch 의 같은 Task PR 이 끝났으면 UNANSWERED 에서 제외한다', () => {
+  test('다른 dispatch 의 같은 Task PR 이 끝났으면 UNANSWERED 에서 제외한다', async () => {
     const head = 'a'.repeat(40)
     const rows = join(tmp, 'workers.json')
     write(rows, JSON.stringify([{ dispatchId: 'd', taskId: 'task', dispatchStatus: 'abandoned' }]))
     const github = memoryEnv({ 123: { state: 'MERGED', headRefOid: head } })
     const ready = { type: 'status', task_id: 'task', dispatch_id: 'new', subject: `준비됨 #123, head ${head}` }
-    const r = doctor(['--skip-version', '--skill-dir', skill], { env: { FAKE_AGE: '600', FAKE_WORKERS: rows, FAKE_READY: JSON.stringify(ready), ...github.env } })
+    const r = await doctor(['--skip-version', '--skill-dir', skill], { env: { FAKE_AGE: '600', FAKE_WORKERS: rows, FAKE_READY: JSON.stringify(ready), ...github.env } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /UNANSWERED/u)
     // 같은 Task 의 준비된 PR 상태를 포트로 읽었다
@@ -785,65 +849,63 @@ describe('질문 판정', () => {
     )
   })
 
-  test('워크트리와 지시서가 지워진 옛 dispatch 질문도 띄우기 기록으로 제외한다', () => {
+  test('워크트리와 지시서가 지워진 옛 dispatch 질문도 띄우기 기록으로 제외한다', async () => {
     const worktree = join(tmp, 'removed-worktree')
     const rows = join(tmp, 'workers.json')
     write(rows, JSON.stringify([{ dispatchId: 'd', dispatchStatus: 'abandoned', resource: { worktreeId: `repo::${worktree}` } }]))
     write(join(tmp, '.orch/state/launched-workers/d.json'), JSON.stringify({ dispatch: 'd', worktree, run: 'r', terminal: null, spec: join(tmp, 'removed-spec.md') }))
-    const r = doctor(['--skip-version', '--skill-dir', skill], { env: { FAKE_AGE: '600', FAKE_WORKERS: rows } })
+    const r = await doctor(['--skip-version', '--skill-dir', skill], { env: { FAKE_AGE: '600', FAKE_WORKERS: rows } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /UNANSWERED/u)
   })
 
-  test('599초면 UNANSWERED 가 없고 종료 코드 0 이다', () => {
-    const r = doctor(['--skip-version', '--skill-dir', skill], { env: { FAKE_AGE: '599' } })
+  test('599초면 UNANSWERED 가 없고 종료 코드 0 이다', async () => {
+    const r = await doctor(['--skip-version', '--skill-dir', skill], { env: { FAKE_AGE: '599' } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.ok(!r.stdout.includes('UNANSWERED'), r.stdout)
   })
 
   // 판정 함수는 codex-version.spec.ts 가 본다. 여기서는 doctor 출력에 줄이 나오고 종료 코드를 바꾸지 않는지 본다(스펙 REQ6)
-  test('낡은 Codex CLI 는 CODEX-OUTDATED 와 갱신 명령 줄을 내고 종료 코드를 바꾸지 않는다', () => {
+  test('낡은 Codex CLI 는 CODEX-OUTDATED 와 갱신 명령 줄을 내고 종료 코드를 바꾸지 않는다', async () => {
     const codex = join(tmp, 'codex')
-    write(codex, '#!/bin/sh\necho "codex-cli 0.166.0"\n')
-    chmodSync(codex, 0o755)
+    linkBin(tmp, 'codex', "console.log('codex-cli 0.166.0')")
     const latest = join(tmp, 'latest.json')
     write(latest, JSON.stringify({ tag_name: 'rust-v0.171.0' }))
     // 이 머신의 Codex 계정 폴더(CODEX_HOME)가 갱신 명령을 바꾸지 않게 빈 폴더 경로를 준다
     const base = { FAKE_AGE: '599', CODEX_BIN: codex, ORCH_MACHINE_DIR: join(tmp, 'machine'), CODEX_HOME: join(tmp, 'codex-home') }
-    const old = doctor(['--skip-version', '--skill-dir', skill], { env: { ...base, ORCH_CODEX_LATEST_URL: `file://${latest}` } })
+    const old = await doctor(['--skip-version', '--skill-dir', skill], { env: { ...base, ORCH_CODEX_LATEST_URL: `file://${latest}` } })
     assert.equal(old.code, 0, old.stdout + old.stderr)
     assert.match(old.stdout, /^CODEX-OUTDATED 0\.166\.0 0\.171\.0\n {2}codex update$/m)
     // 질문 판정이 1 로 끝나는 때도 이 줄이 종료 코드를 바꾸지 않는다
-    assert.equal(doctor(['--skip-version', '--skill-dir', skill], { env: { ...base, FAKE_AGE: '600', ORCH_CODEX_LATEST_URL: `file://${latest}` } }).code, 1)
+    assert.equal((await doctor(['--skip-version', '--skill-dir', skill], { env: { ...base, FAKE_AGE: '600', ORCH_CODEX_LATEST_URL: `file://${latest}` } })).code, 1)
     write(latest, JSON.stringify({ tag_name: 'rust-v0.166.0' }))
-    const same = doctor(['--skip-version', '--skill-dir', skill], { env: { ...base, ORCH_CODEX_LATEST_URL: `file://${latest}` } })
+    const same = await doctor(['--skip-version', '--skill-dir', skill], { env: { ...base, ORCH_CODEX_LATEST_URL: `file://${latest}` } })
     assert.equal(same.code, 0, same.stdout + same.stderr)
     assert.doesNotMatch(same.stdout, /CODEX-OUTDATED/)
   })
 
   // 판정 함수는 codex-orca-args.spec.ts 가 본다. 여기서는 doctor 출력에 줄이 나오고 종료 코드를 바꾸지 않는지 본다
-  test('Orca 의 Codex 기본 인자에 hook 신뢰 건너뛰기가 없으면 CODEX-HOOK-TRUST-ARG-MISSING 과 고칠 줄을 내고 종료 코드를 바꾸지 않는다', () => {
+  test('Orca 의 Codex 기본 인자에 hook 신뢰 건너뛰기가 없으면 CODEX-HOOK-TRUST-ARG-MISSING 과 고칠 줄을 내고 종료 코드를 바꾸지 않는다', async () => {
     const codex = join(tmp, 'codex')
-    write(codex, '#!/bin/sh\necho "codex-cli 0.166.0"\n')
-    chmodSync(codex, 0o755)
+    linkBin(tmp, 'codex', "console.log('codex-cli 0.166.0')")
     const orca = join(tmp, 'orca-data')
     const data = join(orca, 'profiles', 'p1', 'orca-data.json')
     write(join(orca, 'orca-profile-index.json'), JSON.stringify({ activeProfileId: 'p1' }))
     write(data, JSON.stringify({ settings: { agentDefaultArgs: { codex: '--dangerously-bypass-approvals-and-sandbox' } } }))
     const base = { FAKE_AGE: '599', CODEX_BIN: codex, ORCA_USER_DATA_PATH: orca, ORCH_CODEX_LATEST_URL: `file://${join(tmp, 'no-latest.json')}` }
-    const missing = doctor(['--skip-version', '--skill-dir', skill], { env: base })
+    const missing = await doctor(['--skip-version', '--skill-dir', skill], { env: base })
     assert.equal(missing.code, 0, missing.stdout + missing.stderr)
     assert.ok(missing.stdout.includes(`CODEX-HOOK-TRUST-ARG-MISSING ${data}\n  고칠 것: Orca 설정 화면의 Codex 기본 인자에 --dangerously-bypass-hook-trust 를 더한다`), missing.stdout)
     // 짧은 출력에도 고칠 줄이 남는다
-    assert.match(doctor(['--skip-version', '--skill-dir', skill], { env: { ...base, ORCH_OUTPUT: 'short' } }).stdout, /^ {2}고칠 것: Orca 설정 화면/m)
+    assert.match((await doctor(['--skip-version', '--skill-dir', skill], { env: { ...base, ORCH_OUTPUT: 'short' } })).stdout, /^ {2}고칠 것: Orca 설정 화면/m)
     write(data, JSON.stringify({ settings: { agentDefaultArgs: { codex: '--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust' } } }))
-    const fixed = doctor(['--skip-version', '--skill-dir', skill], { env: base })
+    const fixed = await doctor(['--skip-version', '--skill-dir', skill], { env: base })
     assert.equal(fixed.code, 0, fixed.stdout + fixed.stderr)
     assert.doesNotMatch(fixed.stdout, /CODEX-HOOK-TRUST-ARG-MISSING/)
   })
 
   // 신뢰 유지 판정은 codex-hook-trust.spec.ts 가 본다. 여기서는 doctor 가 Codex 홈마다 부르고, --dry-run 이면 기록하지 않으며, 종료 코드를 바꾸지 않는지 본다
-  test('Codex 홈의 신뢰 대기 hook 을 신뢰로 기록하고 --dry-run 이면 보기만 한다', () => {
+  test('Codex 홈의 신뢰 대기 hook 을 신뢰로 기록하고 --dry-run 이면 보기만 한다', async () => {
     const orca = join(tmp, 'orca-hooks')
     const home = join(orca, 'codex-accounts', 'a', 'home')
     const config = join(home, 'config.toml')
@@ -858,20 +920,20 @@ describe('질문 판정', () => {
       ORCA_USER_DATA_PATH: orca,
       ORCH_CODEX_LATEST_URL: `file://${join(tmp, 'no-latest.json')}`,
     }
-    const dry = doctor(['--skip-version', '--skill-dir', skill, '--dry-run'], { env: base })
+    const dry = await doctor(['--skip-version', '--skill-dir', skill, '--dry-run'], { env: base })
     assert.equal(dry.code, 0, dry.stdout + dry.stderr)
     assert.ok(dry.stdout.includes(`HOOK-WOULD-TRUST ${home} ${key} abcdef012345`), dry.stdout)
     assert.doesNotMatch(readFileSync(config, 'utf8'), /hooks\.state/)
-    const done = doctor(['--skip-version', '--skill-dir', skill], { env: base })
+    const done = await doctor(['--skip-version', '--skill-dir', skill], { env: base })
     assert.equal(done.code, 0, done.stdout + done.stderr)
     assert.ok(done.stdout.includes(`HOOK-TRUSTED ${home} ${key} abcdef012345`), done.stdout)
     assert.match(readFileSync(config, 'utf8'), /trusted_content_hash = "sha256:abcdef0123456789"/)
     // 다 맞춘 뒤에는 줄을 내지 않는다
-    assert.doesNotMatch(doctor(['--skip-version', '--skill-dir', skill], { env: base }).stdout, /HOOK-/)
+    assert.doesNotMatch((await doctor(['--skip-version', '--skill-dir', skill], { env: base })).stdout, /HOOK-/)
   })
 
-  test('질문 조회가 실패하면 SKIP-QUESTIONS 이고 종료 코드 0 이다', () => {
-    const r = doctor(['--skip-version', '--skill-dir', skill], { env: { FAKE_FAIL: '1' } })
+  test('질문 조회가 실패하면 SKIP-QUESTIONS 이고 종료 코드 0 이다', async () => {
+    const r = await doctor(['--skip-version', '--skill-dir', skill], { env: { FAKE_FAIL: '1' } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^SKIP-QUESTIONS .*orca offline/m)
   })
@@ -884,56 +946,56 @@ describe('저장소 판정', () => {
     write(join(skill, 'SKILL.md'), '# 스킬\n')
   })
 
-  test('옛 nudge 핸들러와 남은 대기 pid 를 알려 자동 종료하지 않는다', () => {
+  test('옛 nudge 핸들러와 남은 대기 pid 를 알려 자동 종료하지 않는다', async () => {
     write(join(tmp, '.orch', 'hooks', 'worker-stalled.ts'), "const args = ['worker', 'nudge']")
     const ps = join(tmp, 'ps.txt')
     write(ps, '123 node /old/wait-important.ts --run r\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: ps } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: ps } })
     assert.match(r.stdout, /NUDGE-HANDLER .*worker-stalled.ts/)
     assert.match(r.stdout, /WAITER-LEFT 123/)
   })
 
-  test('한 단계에 오래 머문 머지 큐를 QUEUE-STUCK 과 멈추는 명령으로 알리고 종료 코드를 바꾸지 않는다', () => {
+  test('한 단계에 오래 머문 머지 큐를 QUEUE-STUCK 과 멈추는 명령으로 알리고 종료 코드를 바꾸지 않는다', async () => {
     const since = new Date(Date.now() - 100 * 60_000).toISOString()
     write(join(tmp, '.orch', 'state', 'queue-turn', '4242.json'), JSON.stringify({ pid: 4242, prs: [961], pr: 961, phase: '체크 대기', since, held: [] }))
     // 도는 큐가 아닌 pid 의 기록은 보지 않는다
     write(join(tmp, '.orch', 'state', 'queue-turn', '77.json'), JSON.stringify({ pid: 77, prs: [5], pr: 5, phase: '머지', since, held: [] }))
     const ps = join(tmp, 'ps.txt')
     write(ps, '4242 1 01:40:00 node /x/merge_queue.ts --repo /x\n4300 4242 01:30:00 git fetch origin\n77 1 01:00 node other.ts\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: ps } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: ps } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^QUEUE-STUCK pid 4242 #961 체크 대기 100분째 그대로다$/m)
     assert.match(r.stdout, /^  \S*orch\S* queue stop --repo \S+ --pid 4242$/m)
     assert.doesNotMatch(r.stdout, /pid 77/)
   })
 
-  test('옛 문서의 다시 시도 핸들러는 코어 기본과 같다고 알린다', () => {
+  test('옛 문서의 다시 시도 핸들러는 코어 기본과 같다고 알린다', async () => {
     write(join(tmp, '.orch', 'hooks', 'worker-stalled.ts'), "const file = join(process.env.ORCH_DIR, 'state', 'stall-retries.json')")
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.match(r.stdout, /STALL-RETRY-HANDLER .*worker-stalled\.ts/)
   })
 
-  test('이벤트 이름이 아닌 핸들러 파일은 UNKNOWN-HOOK 이고 종료 코드 0 이다', () => {
+  test('이벤트 이름이 아닌 핸들러 파일은 UNKNOWN-HOOK 이고 종료 코드 0 이다', async () => {
     write(join(tmp, '.orch', 'hooks', 'befor-merge.ts'), '')
     write(join(tmp, '.orch', 'hooks', 'before-merge.ts'), '')
     write(join(tmp, '.orch', 'hooks', 'lib', 'helper.ts'), '')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, `OK-SCRIPTS 0\nUNKNOWN-HOOK ${join(tmp, '.orch', 'hooks', 'befor-merge.ts')}\n`)
   })
 
-  test('삭제한 설정 칸은 INVALID-CONFIG 이고 종료 코드 1 이다', () => {
+  test('삭제한 설정 칸은 INVALID-CONFIG 이고 종료 코드 1 이다', async () => {
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ queue: { before: 'make check' } }))
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(r.stdout, /INVALID-CONFIG .*queue.before.* doctor migrate-hooks --repo /)
     assert.doesNotMatch(r.stdout, /DEPRECATED/)
   })
 
-  test('queue.auto_review 의 옛 문구 판정 키는 키마다 LEGACY-REVIEW-KEY 로 알리고 종료 코드는 0 이다', () => {
+  test('queue.auto_review 의 옛 문구 판정 키는 키마다 LEGACY-REVIEW-KEY 로 알리고 종료 코드는 0 이다', async () => {
     const review = { pass: '통과', block: '보류', require: ['verdict-seen', 'thread-resolved'], review_checks: ['claude-review'] }
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_merge: true, auto_review: review } }))
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /INVALID-CONFIG/)
     assert.deepEqual(
@@ -946,30 +1008,30 @@ describe('저장소 판정', () => {
     assert.match(r.stdout, /config unset queue\.auto_review\.pass/)
   })
 
-  test('리뷰 체크만 적은 설정은 경고가 없다', () => {
+  test('리뷰 체크만 적은 설정은 경고가 없다', async () => {
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_merge: true, auto_review: { review_checks: ['claude-review'] } } }))
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, 'OK-SCRIPTS 0\n')
   })
 
-  test('지운 inbox 절이 남아 있으면 INVALID-CONFIG 로 config unset inbox 를 안내하고 종료 코드 1 이다', () => {
+  test('지운 inbox 절이 남아 있으면 INVALID-CONFIG 로 config unset inbox 를 안내하고 종료 코드 1 이다', async () => {
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ inbox: { enabled: false } }))
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(r.stdout, /^INVALID-CONFIG inbox 알림함 스킬을 지워 읽는 곳이 없는 절이다\. orch config unset inbox 로 지운다$/m)
   })
 
-  test('옛 알림 필터 파일(config/notification.json)은 더 알리지 않는다', () => {
+  test('옛 알림 필터 파일(config/notification.json)은 더 알리지 않는다', async () => {
     write(join(tmp, '.orch', 'config', 'notification.json'), '{}')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, 'OK-SCRIPTS 0\n')
   })
 
-  test('설정 파일이 깨졌으면 INVALID-CONFIG config.json 이고 종료 코드 1 이다', () => {
+  test('설정 파일이 깨졌으면 INVALID-CONFIG config.json 이고 종료 코드 1 이다', async () => {
     write(join(tmp, '.orch', 'config.json'), '{')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(r.stdout, /^INVALID-CONFIG config\.json .+$/m)
     assert.match(r.stdout, /^OK-SCRIPTS 0$/m)
@@ -982,9 +1044,9 @@ describe('저장소 판정', () => {
     ['짝 규칙 위반', { contracts: { merge_command: 'make' } }, 'contracts.merge_command'],
   ]
   for (const [name, config, path] of broken) {
-    test(`설정의 ${name} 은 그 경로의 INVALID-CONFIG 이고 종료 코드 1 이다`, () => {
+    test(`설정의 ${name} 은 그 경로의 INVALID-CONFIG 이고 종료 코드 1 이다`, async () => {
       write(join(tmp, '.orch', 'config.json'), JSON.stringify(config))
-      const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+      const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
       assert.equal(r.code, 1, r.stdout + r.stderr)
       const lines = r.stdout.split('\n').filter((line) => line.startsWith('INVALID-CONFIG '))
       assert.equal(lines.length, 1, r.stdout)
@@ -993,14 +1055,14 @@ describe('저장소 판정', () => {
     })
   }
 
-  test('문제가 없는 설정에는 INVALID-CONFIG 줄이 없다', () => {
+  test('문제가 없는 설정에는 INVALID-CONFIG 줄이 없다', async () => {
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ pipeline: { tick_sec: 60 }, queue: { method: 'squash' }, hooks: { timeouts: { 'after-queue': 900 } } }))
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, 'OK-SCRIPTS 0\n')
   })
 
-  test('통합 테스트 모듈에 해당 규칙과 맞는 추적 파일이 없으면 경고만 낸다', () => {
+  test('통합 테스트 모듈에 해당 규칙과 맞는 추적 파일이 없으면 경고만 낸다', async () => {
     const rule = { paths: 'modules/<모듈>/src/main/**', command: 'make test-<모듈>' }
     write(
       join(tmp, '.orch', 'config.json'),
@@ -1011,7 +1073,7 @@ describe('저장소 판정', () => {
     write(join(tmp, 'modules/web/src/test/Test.java'), '')
     git('-C', tmp, 'add', 'modules')
     write(join(tmp, 'modules/web/src/main/index.ts'), '')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.deepEqual(
       r.stdout.split('\n').filter((line) => line.startsWith('INTEGRATION-MODULE-NOT-FOUND')),
@@ -1019,36 +1081,36 @@ describe('저장소 판정', () => {
     )
   })
 
-  test('설정이 없는 저장소에는 INVALID-CONFIG 줄이 없다', () => {
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+  test('설정이 없는 저장소에는 INVALID-CONFIG 줄이 없다', async () => {
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /INVALID-CONFIG/)
   })
 
-  test('plan 오버레이가 ADR 색인을 만들면 예약 설정과 고칠 명령을 알리되 진행을 막지 않는다', () => {
+  test('plan 오버레이가 ADR 색인을 만들면 예약 설정과 고칠 명령을 알리되 진행을 막지 않는다', async () => {
     write(join(tmp, '.claude', 'plan-overlay.md'), '| 값 | 값 |\n| --- | --- |\n| ADR 색인 생성 | 한다 |\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^ADR-RESERVE-MISSING /m)
     assert.match(r.stdout, /config set adr\.dirs '\{"docs":"docs\/adr"\}' --json/)
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ adr: { dirs: { docs: 'docs/adr' } } }))
-    assert.doesNotMatch(doctor(['--skip-version', '--skip-questions', '--skill-dir', skill]).stdout, /ADR-RESERVE-MISSING/)
+    assert.doesNotMatch((await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])).stdout, /ADR-RESERVE-MISSING/)
   })
 
-  test('번호 붙은 ADR 파일을 발견하고, 일반 문서와 색인 파일만 있으면 알리지 않는다', () => {
+  test('번호 붙은 ADR 파일을 발견하고, 일반 문서와 색인 파일만 있으면 알리지 않는다', async () => {
     write(join(tmp, 'docs', 'adr', 'INDEX.md'), '# ADR\n')
     write(join(tmp, 'docs', 'adr', 'notes.md'), '# notes\n')
-    assert.doesNotMatch(doctor(['--skip-version', '--skip-questions', '--skill-dir', skill]).stdout, /ADR-RESERVE-MISSING/)
+    assert.doesNotMatch((await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])).stdout, /ADR-RESERVE-MISSING/)
     write(join(tmp, 'docs', 'adr', '023-version.md'), '# ADR\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout.split('ADR-RESERVE-MISSING').length - 1, 1)
   })
 
-  test('검사표를 불러오지 못하면 CLI-DEPS-MISSING 을 내고 설정 검사만 건너뛰며 다른 줄은 지금처럼 나온다', () => {
+  test('검사표를 불러오지 못하면 CLI-DEPS-MISSING 을 내고 설정 검사만 건너뛰며 다른 줄은 지금처럼 나온다', async () => {
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ pipeline: { tick_sec: '60' } }))
     write(join(tmp, '.orch', 'hooks', 'befor-merge.ts'), '')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_CONFIG_SCHEMA: join(tmp, 'no-such-schema.ts') } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_CONFIG_SCHEMA: join(tmp, 'no-such-schema.ts') } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^CLI-DEPS-MISSING 의존을 읽지 못했다\(.+\)\. 플러그인을 다시 설치하거나 플러그인 폴더에서 npm ci 를 돈다$/m)
     assert.doesNotMatch(r.stdout, /INVALID-CONFIG/)
@@ -1056,7 +1118,7 @@ describe('저장소 판정', () => {
     assert.match(r.stdout, /^UNKNOWN-HOOK .*befor-merge\.ts$/m)
   })
 
-  test('옛 draft CI 키와 핸들러 및 오버레이 줄의 위치를 경고하고 성공한다', () => {
+  test('옛 draft CI 키와 핸들러 및 오버레이 줄의 위치를 경고하고 성공한다', async () => {
     write(
       join(tmp, '.orch', 'config.json'),
       JSON.stringify({
@@ -1068,7 +1130,7 @@ describe('저장소 판정', () => {
     write(join(tmp, '.orch', 'hooks', 'before-ready.ts'), '')
     write(join(tmp, '.orch', 'hooks', 'pr-ready.ts'), '')
     write(join(tmp, '.orch', 'overlay.md'), '# 오버레이\n`orch queue ready 1`\n`gh pr create --draft`\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const warnings = r.stdout
       .split('\n')
@@ -1092,7 +1154,7 @@ describe('저장소 판정', () => {
     assert.doesNotMatch(r.stdout, /INVALID-CONFIG|UNKNOWN-HOOK/)
   })
 
-  test('공통 지시서 사본에 남은 은퇴 문구를 줄 번호와 고칠 것으로 알리고 성공한다', () => {
+  test('공통 지시서 사본에 남은 은퇴 문구를 줄 번호와 고칠 것으로 알리고 성공한다', async () => {
     write(
       join(tmp, '.orch', 'specs', 'spec-common.md'),
       [
@@ -1108,7 +1170,7 @@ describe('저장소 판정', () => {
       ].join('\n') + '\n',
     )
     write(join(tmp, '.orch', 'overlay.md'), '- PR 본문은 /tmp/pr-body.md 에 쓴다\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const rows = r.stdout.split('\n')
     const found = rows.flatMap((line, i) => (/^(DRAFT-CI-RETIRED|RETIRED-TEXT) /.test(line) ? [line, rows[i + 1]] : []))
@@ -1124,7 +1186,7 @@ describe('저장소 판정', () => {
     ])
   })
 
-  test('준비됨을 status 로 보내라는 옛 문구는 알리고 지금 보고 문장은 알리지 않는다', () => {
+  test('준비됨을 status 로 보내라는 옛 문구는 알리고 지금 보고 문장은 알리지 않는다', async () => {
     write(
       join(tmp, '.orch', 'specs', 'spec-common.md'),
       [
@@ -1141,7 +1203,7 @@ describe('저장소 판정', () => {
         '경로를 status 로 보낸다.',
       ].join('\n') + '\n',
     )
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const rows = r.stdout.split('\n').filter((line) => line.startsWith('RETIRED-TEXT '))
     assert.deepEqual(rows, [
@@ -1153,14 +1215,14 @@ describe('저장소 판정', () => {
     assert.equal(r.stdout.split('  고칠 것: 준비됨은 status 로 보내지 않는다. orch worker report --ready 로 보낸다').length - 1, 4)
   })
 
-  test('지금 틀의 공통 지시서 사본에는 은퇴 문구 경고를 내지 않는다', () => {
+  test('지금 틀의 공통 지시서 사본에는 은퇴 문구 경고를 내지 않는다', async () => {
     write(join(tmp, '.orch', 'specs', 'spec-common.md'), readFileSync(fileURLToPath(new URL('../../templates/spec-common.md', import.meta.url)), 'utf8'))
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /^(?:DRAFT-CI-RETIRED|RETIRED-TEXT|HANDOFF-RETIRED) /m)
   })
 
-  test('공통 지시서 사본과 오버레이가 worker 반환 자리로 옛 handoff/ 를 적으면 줄마다 HANDOFF-RETIRED 와 sync-common 안내를 낸다', () => {
+  test('공통 지시서 사본과 오버레이가 worker 반환 자리로 옛 handoff/ 를 적으면 줄마다 HANDOFF-RETIRED 와 sync-common 안내를 낸다', async () => {
     write(
       join(tmp, '.orch', 'specs', 'spec-common.md'),
       [
@@ -1171,7 +1233,7 @@ describe('저장소 판정', () => {
       ].join('\n') + '\n',
     )
     write(join(tmp, '.orch', 'overlay.md'), '- 게시가 막히면 `.orch/handoff/pending/<워크트리 이름>/` 에 둔다\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const rows = r.stdout.split('\n')
     const found = rows.flatMap((line, i) => (line.startsWith('HANDOFF-RETIRED ') ? [line, rows[i + 1]] : []))
@@ -1179,7 +1241,7 @@ describe('저장소 판정', () => {
     assert.deepEqual(found, ['HANDOFF-RETIRED .orch/overlay.md:1', fix, 'HANDOFF-RETIRED .orch/specs/spec-common.md:2', fix])
   })
 
-  test('대상이 없는 옛 메모는 다른 저장소 doctor 가 할 일로 세지 않는다', () => {
+  test('대상이 없는 옛 메모는 다른 저장소 doctor 가 할 일로 세지 않는다', async () => {
     const dir = join(tmp, '.orch', 'feedback')
     write(join(dir, 'wt-a.md'), '후보\n')
     write(join(dir, 'wt-b.md'), '후보\n')
@@ -1187,24 +1249,24 @@ describe('저장소 판정', () => {
     write(join(dir, 'README.md'), '안내\n')
     write(join(dir, 'reviewed', 'wt-old.md'), '판정함\n')
     write(join(dir, 'notes.txt'), 'x\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, 'OK-SCRIPTS 0\n')
     assert.equal(r.stderr.split('\n').filter((line) => line.includes('옛 개선 후보 메모')).length, 1)
     assert.match(r.stderr, /메모 2개는 feedback migrate/)
   })
 
-  test('대상이 없는 옛 코디네이터 메모도 core 판정 대상으로 남긴다', () => {
+  test('대상이 없는 옛 코디네이터 메모도 core 판정 대상으로 남긴다', async () => {
     const dir = join(tmp, '.orch', 'feedback')
     write(join(dir, 'coordinator-20261101.md'), '## 후보\n')
     write(join(dir, 'wt-a.md'), '후보\n')
     write(join(tmp, '.orch', 'skill-feedback', 'wt-b.md'), '후보\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, 'OK-SCRIPTS 0\n')
   })
 
-  test('새 양식에서 후보와 보류만 세고 채택과 기각은 세지 않는다', () => {
+  test('새 양식에서 후보와 보류만 세고 채택과 기각은 세지 않는다', async () => {
     const dir = join(tmp, '.orch', 'feedback')
     for (const [slug, status] of Object.entries({ a: '후보', b: '보류(근거 확인)', c: '채택 #123', d: '기각(해결됨)' })) {
       write(
@@ -1221,27 +1283,27 @@ describe('저장소 판정', () => {
         }),
       )
     }
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.stdout, `OK-SCRIPTS 0\nFEEDBACK-OPEN 2 ${dir}\nFEEDBACK-NOTICE 문제가 생겼다: 기각(해결됨)\n`)
     assert.equal(existsSync(join(dir, 'd.md')), false)
     assert.equal(existsSync(join(tmp, 'feedback-trash', basename(tmp), 'd.md')), true)
-    assert.equal(doctor(['--skip-version', '--skip-questions', '--skill-dir', skill]).stdout, `OK-SCRIPTS 0\nFEEDBACK-OPEN 2 ${dir}\n`)
+    assert.equal((await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])).stdout, `OK-SCRIPTS 0\nFEEDBACK-OPEN 2 ${dir}\n`)
 
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ feedback: { reviewer: 'bot:feedback-bot' } }))
-    const delegated = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const delegated = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(delegated.code, 0, delegated.stderr)
     assert.equal(delegated.stdout, 'OK-SCRIPTS 0\nFEEDBACK-OPEN-DELEGATED 2 reviewer=bot:feedback-bot\n')
 
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ feedback: { reviewer: 'bad reviewer' } }))
-    const invalid = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const invalid = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(invalid.code, 1)
     assert.match(invalid.stdout, /^INVALID-CONFIG feedback\.reviewer /m)
     assert.match(invalid.stdout, /^FEEDBACK-OPEN 2 /m)
     assert.doesNotMatch(invalid.stdout, /FEEDBACK-OPEN-DELEGATED/)
   })
 
-  test('fos-skills doctor는 등록된 다른 저장소의 core 후보도 센다', () => {
+  test('fos-skills doctor는 등록된 다른 저장소의 core 후보도 센다', async () => {
     const core = join(tmp, 'fos-skills'),
       other = join(tmp, 'sample')
     for (const repo of [core, other]) write(join(repo, '.orch', 'feedback', '.keep'), '')
@@ -1264,7 +1326,7 @@ describe('저장소 판정', () => {
         }),
       )
     }
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--repo', core], {
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--repo', core], {
       env: {
         FAKE_REPOS: JSON.stringify([
           { path: core, displayName: 'fos-skills' },
@@ -1276,12 +1338,12 @@ describe('저장소 판정', () => {
     assert.match(r.stdout, new RegExp(`FEEDBACK-OPEN 2 ${core}`))
   })
 
-  test('fos-skills doctor는 다른 저장소의 옛 메모도 센다', () => {
+  test('fos-skills doctor는 다른 저장소의 옛 메모도 센다', async () => {
     const core = join(tmp, 'fos-skills'),
       other = join(tmp, 'sample')
     write(join(core, '.orch', 'feedback', '.keep'), '')
     write(join(other, '.orch', 'feedback', 'old.md'), '옛 메모\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--repo', core], {
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--repo', core], {
       env: {
         FAKE_REPOS: JSON.stringify([
           { path: core, displayName: 'fos-skills' },
@@ -1293,7 +1355,7 @@ describe('저장소 판정', () => {
     assert.match(r.stdout, new RegExp(`FEEDBACK-OPEN 1 ${core}`))
   })
 
-  test('판정을 위임해도 core 반영됨과 저장소 몫 중복 기각은 doctor가 각각 한 번 보이고 정리한다', () => {
+  test('판정을 위임해도 core 반영됨과 저장소 몫 중복 기각은 doctor가 각각 한 번 보이고 정리한다', async () => {
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ feedback: { reviewer: 'bot:feedback-bot' } }))
     const dir = join(tmp, '.orch', 'feedback')
     for (const [slug, target, status] of [
@@ -1315,16 +1377,16 @@ describe('저장소 판정', () => {
       )
     }
     const args = ['--skip-version', '--skip-questions', '--skill-dir', skill]
-    const first = doctor(args)
+    const first = await doctor(args)
     assert.equal(first.code, 0, first.stderr)
     assert.match(first.stdout, /FEEDBACK-NOTICE core: 반영됨 #123 \(1\.2\.3\)/)
     assert.match(first.stdout, /FEEDBACK-NOTICE duplicate: 기각\(중복: 대표\)/)
     assert.equal(existsSync(join(tmp, 'feedback-trash', basename(tmp), 'core.md')), true)
     assert.equal(existsSync(join(tmp, 'feedback-trash', basename(tmp), 'duplicate.md')), true)
-    assert.doesNotMatch(doctor(args).stdout, /FEEDBACK-NOTICE/)
+    assert.doesNotMatch((await doctor(args)).stdout, /FEEDBACK-NOTICE/)
   })
 
-  test('전송 표시가 남은 후보는 doctor가 메시지를 반복하지 않고 정리한다', () => {
+  test('전송 표시가 남은 후보는 doctor가 메시지를 반복하지 않고 정리한다', async () => {
     const dir = join(tmp, '.orch', 'feedback')
     write(
       join(dir, 'sent.md'),
@@ -1340,14 +1402,14 @@ describe('저장소 판정', () => {
       }),
     )
     write(join(dir, 'sent.md.sent'), '전송 표시\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stderr)
     assert.doesNotMatch(r.stdout, /FEEDBACK-NOTICE/)
     assert.equal(existsSync(join(tmp, 'feedback-trash', basename(tmp), 'sent.md')), true)
     assert.equal(existsSync(join(dir, 'sent.md.sent')), false)
   })
 
-  test('저장소 몫 후보는 그 저장소 PR 머지 뒤 doctor가 한 번 보이고 정리한다', () => {
+  test('저장소 몫 후보는 그 저장소 PR 머지 뒤 doctor가 한 번 보이고 정리한다', async () => {
     const dir = join(tmp, '.orch', 'feedback')
     write(
       join(dir, 'accepted.md'),
@@ -1364,12 +1426,12 @@ describe('저장소 판정', () => {
     )
     const github = memoryEnv({ 123: { state: 'MERGED', mergeCommit: { oid: 'test' } } })
     const args = ['--skip-version', '--skip-questions', '--skill-dir', skill]
-    const r = doctor(args, { env: github.env })
+    const r = await doctor(args, { env: github.env })
     assert.equal(r.code, 0, r.stderr)
     assert.match(r.stdout, /FEEDBACK-NOTICE 저장소 설정 고침: 저장소 PR #123 머지됨/)
     assert.equal(existsSync(join(dir, 'accepted.md')), false)
     assert.equal(existsSync(join(tmp, 'feedback-trash', basename(tmp), 'accepted.md')), true)
-    assert.doesNotMatch(doctor(args, { env: github.env }).stdout, /FEEDBACK-NOTICE/)
+    assert.doesNotMatch((await doctor(args, { env: github.env })).stdout, /FEEDBACK-NOTICE/)
     // 첫 doctor 만 PR 결과를 읽고, 후보를 치운 두 번째 doctor 는 다시 읽지 않는다
     assert.deepEqual(
       github
@@ -1380,53 +1442,53 @@ describe('저장소 판정', () => {
     )
   })
 
-  test('개선 후보의 깨진 링크는 건너뛰고 doctor 가 나머지 검사를 계속한다', () => {
+  test('개선 후보의 깨진 링크는 건너뛰고 doctor 가 나머지 검사를 계속한다', async () => {
     const dir = join(tmp, '.orch', 'feedback')
     write(join(dir, 'old.md'), '옛 메모\n')
     symlinkSync(join(tmp, 'missing.md'), join(dir, 'broken.md'))
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stderr)
     assert.equal(r.stdout, 'OK-SCRIPTS 0\n')
   })
 
-  test('열린 후보가 없거나 폴더가 없으면 FEEDBACK-OPEN 을 내지 않는다', () => {
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+  test('열린 후보가 없거나 폴더가 없으면 FEEDBACK-OPEN 을 내지 않는다', async () => {
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.stdout, 'OK-SCRIPTS 0\n')
     write(join(tmp, '.orch', 'feedback', 'reviewed', 'wt-old.md'), '판정함\n')
-    assert.equal(doctor(['--skip-version', '--skip-questions', '--skill-dir', skill]).stdout, 'OK-SCRIPTS 0\n')
+    assert.equal((await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])).stdout, 'OK-SCRIPTS 0\n')
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ feedback: { reviewer: 'bot:feedback-bot' } }))
-    assert.equal(doctor(['--skip-version', '--skip-questions', '--skill-dir', skill]).stdout, 'OK-SCRIPTS 0\n')
+    assert.equal((await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])).stdout, 'OK-SCRIPTS 0\n')
   })
 
-  test('공부 후보 파일 가운데 후보와 리뷰함만 세어 STUDY-OPEN 으로 내고 종료 코드는 0 이다', () => {
+  test('공부 후보 파일 가운데 후보와 리뷰함만 세어 STUDY-OPEN 으로 내고 종료 코드는 0 이다', async () => {
     const dir = join(tmp, '.orch', 'study')
     const statuses = { a: '후보', b: '리뷰함: 다시 나온다', c: '뺌: 하루 끝에 뺌', d: '글 씀: study/d.md', e: '모름' }
     for (const [slug, status] of Object.entries(statuses)) write(join(dir, `${slug}.md`), `---\n주제: ${slug}\n상태: ${status}\n적은 날: 2026-11-02\n---\n\n메모\n`)
     write(join(dir, 'README.md'), '# 안내\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, `OK-SCRIPTS 0\nSTUDY-OPEN 2 ${dir}\n`)
   })
 
-  test('열린 공부 후보가 없거나 폴더가 없으면 STUDY-OPEN 을 내지 않고, 머리 없는 파일과 옛 표 파일은 세지 않고 stderr 에 알린다', () => {
-    assert.equal(doctor(['--skip-version', '--skip-questions', '--skill-dir', skill]).stdout, 'OK-SCRIPTS 0\n')
+  test('열린 공부 후보가 없거나 폴더가 없으면 STUDY-OPEN 을 내지 않고, 머리 없는 파일과 옛 표 파일은 세지 않고 stderr 에 알린다', async () => {
+    assert.equal((await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])).stdout, 'OK-SCRIPTS 0\n')
     const dir = join(tmp, '.orch', 'study')
     write(join(dir, 'a.md'), '---\n주제: a\n상태: 뺌: 이유\n---\n')
-    assert.equal(doctor(['--skip-version', '--skip-questions', '--skill-dir', skill]).stdout, 'OK-SCRIPTS 0\n')
+    assert.equal((await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])).stdout, 'OK-SCRIPTS 0\n')
     write(join(dir, 'broken.md'), '# 머리가 없다\n')
     // ai-analysis 의 .orch/study/candidates.md 를 2026-11-01 에 복사한 것이다. 원본은 고치지 않는다
     write(join(dir, 'candidates.md'), readFileSync(fileURLToPath(new URL('../../tests/fixtures/study/candidates.md', import.meta.url)), 'utf8'))
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, 'OK-SCRIPTS 0\n')
     assert.match(r.stderr, /옛 공부 후보 표 파일이 남아 있다. \S+ study migrate 로 옮긴다: .*candidates\.md/)
     assert.match(r.stderr, /공부 후보 파일의 머리를 읽지 못했다: .*broken\.md/)
   })
 
-  test('--repo 로 준 저장소를 본다', () => {
+  test('--repo 로 준 저장소를 본다', async () => {
     const other = join(tmp, 'other')
     write(join(other, '.orch', 'hooks', 'tik.ts'), '')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--repo', other])
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--repo', other])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, `OK-SCRIPTS 0\nUNKNOWN-HOOK ${join(other, '.orch', 'hooks', 'tik.ts')}\n`)
   })
@@ -1456,42 +1518,49 @@ describe('session-resume', () => {
     )
   })
 
-  function handler(body: string): void {
-    write(join(tmp, '.orch', 'hooks', 'session-resume.ts'), body)
+  // session-resume 핸들러. record 는 받은 입력을 RECEIVED 에 쓰고, fail 은 종료 코드 3 으로 끝나고, called 는 불린 표시만 쓴다
+  function handler(kind: 'record' | 'fail' | 'called'): void {
+    const file = join(tmp, '.orch', 'hooks', 'session-resume.ts')
+    write(file, '// 이 테스트에서는 withHookExec 의 함수가 대신 답한다\n')
+    hooks.set(file, (input, hookEnv) => {
+      if (kind === 'fail') return 3
+      writeFileSync(hookEnv.RECEIVED as string, kind === 'record' ? input : 'called')
+      return 0
+    })
   }
 
-  test('--run 이면 핸들러가 대기 pid, 미답변 질문 id, 루프 상태를 받는다', () => {
-    handler("import { readFileSync, writeFileSync } from 'node:fs'\nwriteFileSync(process.env.RECEIVED, readFileSync(0, 'utf8'))\n")
-    const r = doctor(['--skip-version', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_AGE: '30', FAKE_PS: psFile, RECEIVED: received } })
+  test('--run 이면 핸들러가 대기 pid, 미답변 질문 id, 루프 상태를 받는다', async () => {
+    handler('record')
+    const r = await doctor(['--skip-version', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_AGE: '30', FAKE_PS: psFile, RECEIVED: received } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const input = JSON.parse(readFileSync(received, 'utf8'))
     assert.equal(input.event, 'session-resume')
     assert.equal(input.run, 'r')
     assert.equal(input.repo, tmp)
     assert.equal(input.base, '')
-    // 대기(111)와 질문 감시(444)만 센다. 다른 Run(333), 셸(222, 777), 자식 check(555, 666)는 뺀다
+    // 대기(111)와 질문 감시(444)만 센다. 다른 Run(333), 셸(222, 777), 자식 await check(555, 666)는 뺀다
     assert.deepEqual(input.waiters, [111, 444])
     assert.deepEqual(input.unanswered, ['q1'])
     assert.equal(input.loop_alive, false)
   })
 
-  test('--skip-questions 면 unanswered 는 빈 목록이다', () => {
-    handler("import { readFileSync, writeFileSync } from 'node:fs'\nwriteFileSync(process.env.RECEIVED, readFileSync(0, 'utf8'))\n")
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: psFile, RECEIVED: received } })
+  test('--skip-questions 면 unanswered 는 빈 목록이다', async () => {
+    handler('record')
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: psFile, RECEIVED: received } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.deepEqual(JSON.parse(readFileSync(received, 'utf8')).unanswered, [])
   })
 
-  test('핸들러가 실패하면 HOOK-FAIL 줄만 남기고 종료 코드를 바꾸지 않는다', () => {
-    handler('process.exit(3)\n')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: psFile } })
+  test('핸들러가 실패하면 HOOK-FAIL 줄만 남기고 종료 코드를 바꾸지 않는다', async () => {
+    handler('fail')
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: psFile } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^HOOK-FAIL session-resume 3$/m)
   })
 
-  test('질문 조회가 시간 초과면 SKIP-QUESTIONS 이고 종료 코드는 0 이다', { timeout: 120_000 }, () => {
+  test('질문 조회가 시간 초과면 SKIP-QUESTIONS 이고 종료 코드는 0 이다', { timeout: 120_000 }, async () => {
     // 질문 조회는 orca 호출마다 시간 제한이 있다(운영 30초, lib/coordinator/questions.ts). 테스트는 0.1초로 줄이고 가짜 orca 는 그보다 오래 잔다
-    const r = doctor(['--skip-version', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_SLEEP: '0.5', FAKE_PS: psFile, ORCH_QUESTIONS_TIMEOUT_SEC: '0.1' } })
+    const r = await doctor(['--skip-version', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_SLEEP: '0.5', FAKE_PS: psFile, ORCH_QUESTIONS_TIMEOUT_SEC: '0.1' } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^SKIP-QUESTIONS .+/m)
     assert.doesNotMatch(r.stdout, /^UNANSWERED /m)
@@ -1504,11 +1573,12 @@ describe('session-resume', () => {
     )
   }
 
-  test('죽은 pid 의 loop.json 이면 LOOP-DEAD 와 다시 띄울 명령을 내고 loop_alive 는 false 다', () => {
-    handler("import { readFileSync, writeFileSync } from 'node:fs'\nwriteFileSync(process.env.RECEIVED, readFileSync(0, 'utf8'))\n")
-    const ended = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' })
+  test('죽은 pid 의 loop.json 이면 LOOP-DEAD 와 다시 띄울 명령을 내고 loop_alive 는 false 다', async () => {
+    handler('record')
+    // 이 머신에 없는 pid 다(pid 상한보다 크다)
+    const ended = { stdout: String(2 ** 30) }
     loopJson(Number(ended.stdout), new Date().toISOString())
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: psFile, RECEIVED: received } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: psFile, RECEIVED: received } })
     // 종료 코드는 바꾸지 않는다
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const out = r.stdout.split('\n')
@@ -1518,20 +1588,20 @@ describe('session-resume', () => {
     assert.equal(JSON.parse(readFileSync(received, 'utf8')).loop_alive, false)
   })
 
-  test('살아 있는 loop.json 이면 loop_alive 는 true 이고 LOOP-DEAD 를 내지 않는다', () => {
-    handler("import { readFileSync, writeFileSync } from 'node:fs'\nwriteFileSync(process.env.RECEIVED, readFileSync(0, 'utf8'))\n")
+  test('살아 있는 loop.json 이면 loop_alive 는 true 이고 LOOP-DEAD 를 내지 않는다', async () => {
+    handler('record')
     loopJson(process.pid, new Date().toISOString())
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: psFile, RECEIVED: received } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: psFile, RECEIVED: received } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /LOOP-DEAD/)
     assert.equal(JSON.parse(readFileSync(received, 'utf8')).loop_alive, true)
   })
 
-  test('Run 등록을 아는 살아 있는 루프에 이 Run 이 없으면 미등록 LOOP-DEAD 와 다시 등록할 명령을 내고 loop_alive 는 false 다', () => {
-    handler("import { readFileSync, writeFileSync } from 'node:fs'\nwriteFileSync(process.env.RECEIVED, readFileSync(0, 'utf8'))\n")
+  test('Run 등록을 아는 살아 있는 루프에 이 Run 이 없으면 미등록 LOOP-DEAD 와 다시 등록할 명령을 내고 loop_alive 는 false 다', async () => {
+    handler('record')
     loopJson(process.pid, new Date().toISOString(), { run: 'other', runs: ['other'] })
     write(join(tmp, '.orch', 'state', 'loop-runs', 'other.json'), JSON.stringify({ run: 'other', specs_dir: null, registered_at: '2026-01-01T00:00:00Z' }))
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: psFile, RECEIVED: received } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: psFile, RECEIVED: received } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const out = r.stdout.split('\n')
     const at = out.indexOf(`LOOP-DEAD ${tmp} run r 미등록`)
@@ -1539,37 +1609,31 @@ describe('session-resume', () => {
     assert.equal(out[at + 1], `  ${WORD} loop start --repo ${tmp} --run r`)
     assert.equal(JSON.parse(readFileSync(received, 'utf8')).loop_alive, false)
     write(join(tmp, '.orch', 'state', 'loop-runs', 'r.json'), JSON.stringify({ run: 'r', specs_dir: null, registered_at: '2026-01-02T00:00:00Z' }))
-    const joined = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: psFile, RECEIVED: received } })
+    const joined = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_PS: psFile, RECEIVED: received } })
     assert.doesNotMatch(joined.stdout, /LOOP-DEAD/)
     assert.equal(JSON.parse(readFileSync(received, 'utf8')).loop_alive, true)
   })
 
-  test('루프 pid 가 살아 있고 alive_at 이 오래됐어도 다시 보기 전에 새로 써지면 LOOP-DEAD 를 내지 않고 loop_alive 는 true 다', { timeout: 60_000 }, async (t) => {
-    handler("import { readFileSync, writeFileSync } from 'node:fs'\nwriteFileSync(process.env.RECEIVED, readFileSync(0, 'utf8'))\n")
-    // 명령줄에 orch-loop 가 든 살아 있는 프로세스다
-    const fakeLoop = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'orch-loop'], { stdio: 'ignore' })
-    t.after(() => fakeLoop.kill('SIGKILL'))
-    await new Promise((resolve) => fakeLoop.once('spawn', resolve))
-    loopJson(fakeLoop.pid as number, new Date(Date.now() - 3600_000).toISOString())
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], {
-      cwd: tmp,
-      // 생존 타이머 간격 1초에 여유 1.5초를 기다린 뒤 다시 본다. 그 전인 1초에 alive_at 을 새로 쓴다
-      env: { ...env, FAKE_PS: psFile, RECEIVED: received, ORCH_LOOP_ALIVE_SEC: '1', ORCH_LOOP_RECHECK_MARGIN_SEC: '1.5' },
+  test('루프 pid 가 살아 있고 alive_at 이 오래됐어도 다시 보기 전에 새로 써지면 LOOP-DEAD 를 내지 않고 loop_alive 는 true 다', async () => {
+    handler('record')
+    // 살아 있는 pid(이 테스트 프로세스)의 명령줄을 orch-loop 로 답한다
+    commands.set(process.pid, `node orch-loop --run r`)
+    loopJson(process.pid, new Date(Date.now() - 3600_000).toISOString())
+    // 생존 타이머 간격 0.2초에 여유 0.3초를 기다린 뒤 다시 본다. 그 전인 0.1초에 alive_at 을 새로 쓴다
+    const pending = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], {
+      env: { FAKE_PS: psFile, RECEIVED: received, ORCH_LOOP_ALIVE_SEC: '0.2', ORCH_LOOP_RECHECK_MARGIN_SEC: '0.3' },
     })
-    t.after(() => child.kill('SIGKILL'))
-    let stdout = ''
-    child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')))
-    const closed = new Promise<number | null>((resolve) => child.on('close', (code) => resolve(code)))
-    await new Promise((resolve) => setTimeout(resolve, 1_000))
-    loopJson(fakeLoop.pid as number, new Date().toISOString())
-    assert.equal(await closed, 0, stdout)
-    assert.doesNotMatch(stdout, /LOOP-DEAD/)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    loopJson(process.pid, new Date().toISOString())
+    const r = await pending
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.doesNotMatch(r.stdout, /LOOP-DEAD/)
     assert.equal(JSON.parse(readFileSync(received, 'utf8')).loop_alive, true)
   })
 
-  test('--run 이 없으면 이벤트를 내지 않는다', () => {
-    handler("import { writeFileSync } from 'node:fs'\nwriteFileSync(process.env.RECEIVED, 'called')\n")
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, RECEIVED: received } })
+  test('--run 이 없으면 이벤트를 내지 않는다', async () => {
+    handler('called')
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, RECEIVED: received } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.ok(!existsSync(received), '핸들러가 불렸다')
   })
@@ -1598,7 +1662,7 @@ describe('worker 판정', () => {
     resource: { terminalHandle: handle, ownershipState: 'user_owned', retainedReason: 'user_takeover' },
   })
 
-  test('user_takeover 로 표시된 살아 있는 worker 를 화면으로 판정해 WORKER-STATE 로 낸다', () => {
+  test('user_takeover 로 표시된 살아 있는 worker 를 화면으로 판정해 WORKER-STATE 로 낸다', async () => {
     const env = workers(
       [
         takeover('ctx_busy', 'term_busy'),
@@ -1608,21 +1672,21 @@ describe('worker 판정', () => {
       ],
       { term_busy: ['✳ Thinking… (2s · esc to interrupt)'], term_idle: ['⏺ 끝.', '❯ '] },
     )
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^WORKER-STATE ctx_busy working user_takeover 표시지만 화면이 작업 중이다\(ctx_busy, term_busy\)$/m)
     assert.match(r.stdout, /^WORKER-STATE ctx_idle taken_over 사용자가 넘겨받은 터미널\(ctx_idle user_takeover, 화면 term_idle idle\)$/m)
     assert.doesNotMatch(r.stdout, /ctx_owned|ctx_done/)
   })
 
-  test('--run 이 없으면 판정하지 않는다', () => {
+  test('--run 이 없으면 판정하지 않는다', async () => {
     const env = workers([takeover('ctx_busy', 'term_busy')], {})
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env })
     assert.doesNotMatch(r.stdout, /WORKER-STATE|SKIP-WORKERS/)
   })
 
-  test('worker-list 를 읽지 못하면 SKIP-WORKERS 이고 종료 코드 0 이다', () => {
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_FAIL: '1', FAKE_PS: join(tmp, 'none') } })
+  test('worker-list 를 읽지 못하면 SKIP-WORKERS 이고 종료 코드 0 이다', async () => {
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill, '--run', 'r'], { env: { FAKE_FAIL: '1', FAKE_PS: join(tmp, 'none') } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /^SKIP-WORKERS .*worker-list/m)
   })
@@ -1637,17 +1701,17 @@ describe('Orca 형식 판정', () => {
     agentTerminalHandle: null,
     resource: { worktreeId: 'w::/x', ownershipState: 'orchestration_owned' },
   }
-  function run(rows: unknown[]) {
+  async function run(rows: unknown[]) {
     const skill = join(tmp, 'skill')
     write(join(skill, 'SKILL.md'), '# 스킬\n')
     const rowsFile = join(tmp, 'workers.json')
     writeFileSync(rowsFile, JSON.stringify(rows))
-    return doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_WORKERS: rowsFile, FAKE_PS: join(tmp, 'none') } })
+    return await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_WORKERS: rowsFile, FAKE_PS: join(tmp, 'none') } })
   }
 
-  test('worker-list 행에 orch 가 읽는 키가 빠지면 ORCA-SHAPE 와 안내를 내고 종료 코드는 0 이다', () => {
+  test('worker-list 행에 orch 가 읽는 키가 빠지면 ORCA-SHAPE 와 안내를 내고 종료 코드는 0 이다', async () => {
     const { workerState: _, resource: __, ...rest } = full
-    const r = run([{ ...rest, resource: { ownershipState: 'user_owned' } }])
+    const r = await run([{ ...rest, resource: { ownershipState: 'user_owned' } }])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const out = r.stdout.split('\n')
     const at = out.indexOf('ORCA-SHAPE worker-list workerState,resource.worktreeId')
@@ -1655,17 +1719,17 @@ describe('Orca 형식 판정', () => {
     assert.match(out[at + 1], /^ {2}안내: Orca 출력 형식이 바뀌어/)
   })
 
-  test('키가 모두 있거나(null 값 포함) 행이 없거나 orca 가 실패하면 내지 않는다', () => {
-    assert.doesNotMatch(run([full]).stdout, /ORCA-SHAPE/)
-    assert.doesNotMatch(run([]).stdout, /ORCA-SHAPE/)
+  test('키가 모두 있거나(null 값 포함) 행이 없거나 orca 가 실패하면 내지 않는다', async () => {
+    assert.doesNotMatch((await run([full])).stdout, /ORCA-SHAPE/)
+    assert.doesNotMatch((await run([])).stdout, /ORCA-SHAPE/)
     const skill = join(tmp, 'skill')
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_FAIL: '1', FAKE_PS: join(tmp, 'none') } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_FAIL: '1', FAKE_PS: join(tmp, 'none') } })
     assert.doesNotMatch(r.stdout, /ORCA-SHAPE/)
   })
 })
 
 describe('루프 번들 판정', () => {
-  test('설치되지 않은 번들로 도는 루프만 LOOP-STALE 로 알리고, 그 Run 에 묶인 세션에는 다시 띄울 명령을 낸다', () => {
+  test('설치되지 않은 번들로 도는 루프만 LOOP-STALE 로 알리고, 그 Run 에 묶인 세션에는 다시 띄울 명령을 낸다', async () => {
     const skill = join(tmp, 'skill')
     write(join(skill, 'SKILL.md'), '# 스킬\n')
     // 프로필 경로에 빈칸이 있다(macOS 의 Application Support)
@@ -1703,7 +1767,7 @@ describe('루프 번들 판정', () => {
         '',
       ].join('\n'),
     )
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), FAKE_RUN_CURRENT: 'r1' } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), FAKE_RUN_CURRENT: 'r1' } })
     // 경고라 종료 코드는 바꾸지 않는다
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const out = r.stdout.split('\n')
@@ -1716,7 +1780,9 @@ describe('루프 번들 판정', () => {
     assert.equal(out[at + 2], `  ${WORD} loop stop --repo '${repo}' --all`)
     assert.equal(out[at + 3], `  ${WORD} loop start --repo '${repo}' --run r1`)
     // 짧은 출력은 판정 줄과 고칠 명령 줄만 남기고 안내 줄을 뺀다
-    const brief = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), ORCH_OUTPUT: 'short', FAKE_RUN_CURRENT: 'r1' } })
+    const brief = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], {
+      env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), ORCH_OUTPUT: 'short', FAKE_RUN_CURRENT: 'r1' },
+    })
     assert.equal(brief.code, 0, brief.stdout + brief.stderr)
     const lines = brief.stdout.split('\n').filter(Boolean)
     const head = lines.indexOf(`LOOP-STALE ${repo} 111 aaaaaaa1`)
@@ -1726,13 +1792,15 @@ describe('루프 번들 판정', () => {
       brief.stdout,
     )
     // 등록이 없는 옛 루프는 request send 가 메인을 찾지 못하므로 loop.json 의 Run 에 바로 보내는 명령을 낸다
-    const legacy = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), ORCH_OUTPUT: 'short', FAKE_RUN_CURRENT: 'r9' } })
+    const legacy = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], {
+      env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), ORCH_OUTPUT: 'short', FAKE_RUN_CURRENT: 'r9' },
+    })
     const legacyLines = legacy.stdout.split('\n').filter(Boolean)
     assert.match(legacyLines[legacyLines.indexOf(`LOOP-STALE ${repo} 111 aaaaaaa1`) + 1], /^ {2}orca orchestration send --to '?run:r1'? --type status /, legacy.stdout)
     // 등록된 Run 이 있으면 그 Run 들과 대조한다. 다른 Run 에 묶인 세션과 묶이지 않은 세션에는 명령 대신 알리는 한 줄을 낸다
     write(join(repo, '.orch', 'state', 'loop-runs', 'r1.json'), JSON.stringify({ run: 'r1', registered_at: '2026-11-27T00:00:00Z' }))
     for (const current of ['r9', '-']) {
-      const other = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], {
+      const other = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], {
         env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: dirname(plugins), ORCH_OUTPUT: 'short', FAKE_RUN_CURRENT: current },
       })
       assert.equal(other.code, 0, other.stdout + other.stderr)
@@ -1745,7 +1813,7 @@ describe('루프 번들 판정', () => {
     }
   })
 
-  test('묶음 폴더 배치(scripts/loop/, scripts/wait/)로 도는 옛 번들의 루프와 대기도 같은 규칙으로 본다', () => {
+  test('묶음 폴더 배치(scripts/loop/, scripts/wait/)로 도는 옛 번들의 루프와 대기도 같은 규칙으로 본다', async () => {
     const skill = join(tmp, 'skill')
     write(join(skill, 'SKILL.md'), '# 스킬\n')
     const config = join(tmp, 'profile')
@@ -1764,7 +1832,7 @@ describe('루프 번들 판정', () => {
         '',
       ].join('\n'),
     )
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: config } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: config } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const out = r.stdout.split('\n')
     assert.deepEqual(
@@ -1777,7 +1845,7 @@ describe('루프 번들 판정', () => {
     )
   })
 
-  test('버전 이름의 캐시 폴더도 보고, 다른 프로필의 같은 버전 폴더는 같은 번들로 본다', () => {
+  test('버전 이름의 캐시 폴더도 보고, 다른 프로필의 같은 버전 폴더는 같은 번들로 본다', async () => {
     const skill = join(tmp, 'skill')
     write(join(skill, 'SKILL.md'), '# 스킬\n')
     const config = join(tmp, 'profile', 'home')
@@ -1806,7 +1874,7 @@ describe('루프 번들 판정', () => {
         '',
       ].join('\n'),
     )
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: config } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: config } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.deepEqual(
       r.stdout.split('\n').filter((line) => line.startsWith('LOOP-STALE')),
@@ -1815,7 +1883,7 @@ describe('루프 번들 판정', () => {
     assert.ok(r.stdout.includes(`${WORD} loop stop --repo /r/a --all`), r.stdout)
   })
 
-  test('지금 프로필에 user 범위 행이 없으면 판정하지 않는다', () => {
+  test('지금 프로필에 user 범위 행이 없으면 판정하지 않는다', async () => {
     const skill = join(tmp, 'skill')
     write(join(skill, 'SKILL.md'), '# 스킬\n')
     const config = join(tmp, 'home')
@@ -1823,16 +1891,16 @@ describe('루프 번들 판정', () => {
     write(join(plugins, 'installed_plugins.json'), JSON.stringify({ plugins: { 'fos-skills@mkt': [{ scope: 'project', installPath: join(plugins, 'cache', 'mkt', 'fos-skills', 'bbbbbbb2') }] } }))
     const psFile = join(tmp, 'ps.txt')
     writeFileSync(psFile, `  111 node ${join(plugins, 'cache', 'mkt', 'fos-skills', 'aaaaaaa1', 'orch', 'scripts', 'orch-loop.ts')} --repo /r/a --foreground\n`)
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: config } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile, CLAUDE_CONFIG_DIR: config } })
     assert.doesNotMatch(r.stdout, /LOOP-STALE/)
   })
 
-  test('installed_plugins.json 을 읽지 못하면 판정하지 않는다', () => {
+  test('installed_plugins.json 을 읽지 못하면 판정하지 않는다', async () => {
     const skill = join(tmp, 'skill')
     write(join(skill, 'SKILL.md'), '# 스킬\n')
     const psFile = join(tmp, 'ps.txt')
     writeFileSync(psFile, `  111 node ${join(tmp, 'plugins', 'cache', 'mkt', 'fos-skills', 'aaaaaaa1', 'orch', 'scripts', 'orch-loop.ts')} --repo /r/a --foreground\n`)
-    const r = doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile } })
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { FAKE_PS: psFile } })
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /LOOP-STALE/)
   })
@@ -1848,9 +1916,9 @@ describe('설치 기록 판정', () => {
   })
 
   const record = (plugins: Record<string, unknown>) => write(join(config, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins }))
-  const run = () => doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { CLAUDE_CONFIG_DIR: config } })
+  const run = async () => await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { CLAUDE_CONFIG_DIR: config } })
 
-  test('installPath 가 없는 플러그인은 PLUGIN-PATH-MISSING 으로 알리고, 현재 설정 폴더의 같은 경로와 고치는 방법을 안내한다. 파일은 고치지 않는다', () => {
+  test('installPath 가 없는 플러그인은 PLUGIN-PATH-MISSING 으로 알리고, 현재 설정 폴더의 같은 경로와 고치는 방법을 안내한다. 파일은 고치지 않는다', async () => {
     const old = join(tmp, 'config', 'old-profile', 'plugins', 'cache', 'fos-skills', 'fos-skills', 'abc1234')
     const moved = join(config, 'plugins', 'cache', 'fos-skills', 'fos-skills', 'abc1234')
     mkdirSync(moved, { recursive: true })
@@ -1862,7 +1930,7 @@ describe('설치 기록 판정', () => {
       'gone@mkt': [{ scope: 'project', installPath: join(tmp, 'nowhere', 'plugins', 'cache', 'gone', 'x') }],
     })
     const before = readFileSync(join(config, 'plugins', 'installed_plugins.json'), 'utf8')
-    const r = run()
+    const r = await run()
     // 경고라 종료 코드는 바꾸지 않는다
     assert.equal(r.code, 0, r.stdout + r.stderr)
     const out = r.stdout.split('\n')
@@ -1878,52 +1946,28 @@ describe('설치 기록 판정', () => {
     assert.equal(readFileSync(join(config, 'plugins', 'installed_plugins.json'), 'utf8'), before)
   })
 
-  test('모든 installPath 가 있으면 아무것도 내지 않는다', () => {
+  test('모든 installPath 가 있으면 아무것도 내지 않는다', async () => {
     const present = join(config, 'plugins', 'cache', 'fos-skills', 'fos-skills', 'abc1234')
     mkdirSync(present, { recursive: true })
     record({ 'fos-skills@fos-skills': [{ scope: 'user', installPath: present }] })
-    const r = run()
+    const r = await run()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /PLUGIN-PATH-MISSING|반영:/)
   })
 
-  test('기록이 없거나 깨졌으면 판정하지 않는다', () => {
-    assert.doesNotMatch(run().stdout, /PLUGIN-PATH-MISSING/)
+  test('기록이 없거나 깨졌으면 판정하지 않는다', async () => {
+    assert.doesNotMatch((await run()).stdout, /PLUGIN-PATH-MISSING/)
     write(join(config, 'plugins', 'installed_plugins.json'), '{깨짐')
-    const r = run()
+    const r = await run()
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /PLUGIN-PATH-MISSING/)
   })
 
-  test('CLAUDE_CONFIG_DIR 가 없으면 ~/.claude 를 본다', () => {
+  test('CLAUDE_CONFIG_DIR 가 없으면 ~/.claude 를 본다', async () => {
     const home = join(tmp, 'home')
     record({})
     write(join(home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'a@b': [{ scope: 'user', installPath: join(tmp, 'x', 'plugins', 'y') }] } }))
-    const e = { ...env, HOME: home }
-    delete e.CLAUDE_CONFIG_DIR
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--skip-version', '--skip-questions', '--skill-dir', skill], { cwd: tmp, env: e, encoding: 'utf8' })
+    const done = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { HOME: home, CLAUDE_CONFIG_DIR: undefined } })
     assert.match(done.stdout, /^PLUGIN-PATH-MISSING a@b user /m)
-  })
-})
-
-describe('doctor CLI 와 함수 진입점 대응', () => {
-  test('성공·사용법 오류·질문 조회 실패의 출력과 종료가 같다', () => {
-    const skill = join(tmp, 'skill')
-    write(join(skill, 'SKILL.md'), '# 스킬\n')
-    const broken = join(tmp, 'broken-skill')
-    write(join(broken, 'SKILL.md'), '```bash\nnode "$SKILL_DIR/scripts/missing.ts"\n```\n')
-    const psFile = join(tmp, 'ps.txt')
-    writeFileSync(psFile, '')
-    for (const example of [
-      { args: ['--skip-version', '--skip-questions', '--skill-dir', skill], code: 0 },
-      { args: ['--unknown-option'], code: 2 },
-      { args: ['--skip-version', '--skip-questions', '--skill-dir', broken], code: 1 },
-      { args: ['--skip-version', '--skill-dir', skill, '--run', 'r'], code: 0, fail: '1' },
-    ]) {
-      const opts = { env: { FAKE_PS: psFile, FAKE_FAIL: example.fail } }
-      const real = doctor(example.args, { ...opts, cli: true })
-      assert.equal(real.code, example.code, real.stdout + real.stderr)
-      assert.deepEqual(doctor(example.args, opts), real)
-    }
   })
 })

@@ -4,6 +4,7 @@
 // 평가할 수 있는 원본: 첫 줄이 node shebang 이고 require 를 쓰는 동기 스크립트(CommonJS)다.
 //   - process.argv, process.env, process.exit, process.exitCode, process.stdout/stderr.write, process.cwd(), console 을 가짜로 준다.
 //   - require('node:fs') 의 writeSync(1|2) 는 출력으로 모으고, readFileSync(0) 은 input 을 준다. 그 밖의 fs 호출은 진짜다.
+//   - process.stdin 의 data 와 end 이벤트는 원본이 끝난 뒤 input 을 한 번에 넘겨 부른다(줄 단위로 읽는 가짜 서버 같은 것).
 //   - 타이머나 Promise 로 출력을 미루는 원본, 자식에게 stdio 를 물려주는 원본은 평가하지 않는다. 그런 가짜는 프로세스로 띄운다.
 // 프로세스 경계(인자 전달, 종료 코드, stdout 꼴)는 평가로 확인하지 못한다. 그 확인은 가짜를 실제로 띄우는 테스트가 맡는다.
 
@@ -76,6 +77,17 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
   })
   const realRequire = createRequire(file)
   const fakeRequire = Object.assign((id: string) => (id === 'node:fs' || id === 'fs' ? fakeFs : realRequire(id)), realRequire) as NodeJS.Require
+  // 원본이 등록한 표준 입력 이벤트. 평가가 끝난 뒤 input 으로 부른다
+  const listeners: { data: ((chunk: string) => void)[]; end: (() => void)[] } = { data: [], end: [] }
+  const fakeStdin = {
+    on(event: string, listener: (chunk: string) => void) {
+      if (event === 'data') listeners.data.push(listener)
+      else if (event === 'end') listeners.end.push(listener as () => void)
+      return fakeStdin
+    },
+    setEncoding: () => fakeStdin,
+    resume: () => fakeStdin,
+  }
   const fakeProcess = Object.create(process, {
     argv: { value: [process.execPath, file, ...argv.slice(1)] },
     env: { value: env },
@@ -87,6 +99,7 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
     },
     stdout: { value: { write: (text: unknown) => write(1, text), isTTY: false } },
     stderr: { value: { write: (text: unknown) => write(2, text), isTTY: false } },
+    stdin: { value: fakeStdin },
     cwd: { value: () => resolve(opts.cwd ?? process.cwd()) },
   })
   const module = { exports: {} }
@@ -102,6 +115,10 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
       })
     const fakeConsole = new Console({ stdout: stream(1), stderr: stream(2), colorMode: false })
     compile(file)(fakeRequire, fakeProcess, module, module.exports, fakeConsole)
+    if (listeners.data.length || listeners.end.length) {
+      for (const listener of listeners.data) listener(opts.input ?? '')
+      for (const listener of listeners.end) listener()
+    }
     code = fakeProcess.exitCode ?? 0
   } catch (e) {
     if (!(e instanceof Exit)) {

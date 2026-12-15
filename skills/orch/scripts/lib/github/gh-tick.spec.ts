@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { gh, GH_TICK_SKIPPED, ghBin } from './gh.ts'
-import { withGhTick } from './gh-tick.ts'
+import { ghTickStart, withGhTick, withGhTickChild } from './gh-tick.ts'
 import { failureOf } from './gh-port.ts'
 import { withRun } from '../proc.ts'
 import type { RunResult } from '../proc.ts'
@@ -50,4 +50,12 @@ test('틱 밖에서는 연결 실패 뒤에도 다음 gh() 를 실행한다', ()
     () => [gh(['pr', 'view', '5'], { cache: false }), gh(['pr', 'view', '6'], { cache: false })],
   )
   assert.equal(ran, 2)
+})
+
+test('틱 시작 시각은 틱 안에서 읽히고 자식에게 넘기는 환경 변수에도 같은 틱 폴더가 실리며 틱 밖에서는 없다', async () => {
+  const before = Date.now()
+  const seen = await withGhTick(async () => ({ own: ghTickStart(), child: await withGhTickChild(async () => process.env.ORCH_GH_TICK_FAILURE) }))
+  assert.ok(seen.own !== undefined && seen.own >= before, '틱 시작 시각을 읽지 못했다')
+  assert.ok(seen.child?.endsWith('/offline'), '자식 환경에 틱 표시 경로가 없다')
+  assert.equal(ghTickStart(), undefined)
 })

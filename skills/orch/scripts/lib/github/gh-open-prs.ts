@@ -1,3 +1,4 @@
+// 열린 PR 목록 한 벌(openPrSnapshotArgs)을 여러 조회가 나눠 쓴다. 쓰는 방식은 openPrSnapshotUse 가 정한다.
 // 목록의 정렬은 gh 에 맡기고 head/base 를 거른 뒤 원래 행 수와 필드를 적용한다.
 import { isObject } from '../../core/json.ts'
 import type { RunResult } from '../proc.ts'
@@ -46,6 +47,21 @@ export function selectOpenPrs(snapshot: RunResult, selection: NonNullable<Return
     ...snapshot,
     stdout: JSON.stringify(matches.slice(0, limit).map((row) => Object.fromEntries(fields.map((field) => [field, row[field]])))) + '\n',
   }
+}
+
+// 열린 PR 조회가 공유 목록을 쓰는 방식. 공유 목록에서 고를 수 없는 조회와 캐시 옵션을 직접 준 조회는 null 이다.
+// shared 는 TTL 안의 공유 목록을, tick 은 캐시를 끈 조회라 tickStart 뒤에 받은 공유 목록만 쓴다(없으면 새로 받아 공유 목록에 넣는다).
+// 캐시를 끈 조회가 틱 밖이면 지금처럼 원래 인자로 조회한다
+export type SnapshotUse = { kind: 'shared' } | { kind: 'tick'; freshSince: number }
+export function openPrSnapshotUse(
+  args: string[],
+  opts: { cache?: boolean; refresh?: boolean; cacheKey?: string; ttlSeconds?: unknown },
+  ttl: number,
+  tickStart: number | undefined,
+): SnapshotUse | null {
+  if (opts.refresh || opts.cacheKey || opts.ttlSeconds || ttl <= 0 || !openPrSelection(args)) return null
+  if (opts.cache !== false) return { kind: 'shared' }
+  return tickStart === undefined ? null : { kind: 'tick', freshSince: tickStart }
 }
 
 export function validOpenPrSnapshot(result: RunResult): boolean {

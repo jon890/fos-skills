@@ -8,7 +8,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
 import { inProcess } from '../../../tests/helpers/in-process.ts'
-import { openPrSelection, openPrSnapshotArgs } from './gh-open-prs.ts'
+import { openPrSelection, openPrSnapshotArgs, openPrSnapshotUse } from './gh-open-prs.ts'
+import { entryUsable } from './gh-budget.ts'
+import { withGhTick } from './gh-tick.ts'
 import { ghJson } from './gh.ts'
 import { PR_FIELDS as LOOP_PR_FIELDS } from '../../loop/steps/prs.ts'
 import type { RunOptions, RunResult, Runner } from '../proc.ts'
@@ -35,15 +37,13 @@ function runnerOf(fake: Fake) {
   }
 }
 
-async function invoke(fake: Fake, cwd: string, env: Record<string, string | undefined>, args: string[], fresh = false): Promise<unknown> {
+async function invoke(fake: Fake, cwd: string, env: Record<string, string | undefined>, args: string[], fresh = false, inTick = false): Promise<unknown> {
   let got: unknown
-  const result = await inProcess(
-    () => {
-      got = ghJson(args, { cwd, cache: !fresh })
-      return 0
-    },
-    { runner: runnerOf(fake), env: { GH: 'gh', ...env } },
-  )
+  const read = () => {
+    got = ghJson(args, { cwd, cache: !fresh })
+    return 0
+  }
+  const result = await inProcess(() => (inTick ? withGhTick(async () => read()) : read()), { runner: runnerOf(fake), env: { GH: 'gh', ...env } })
   assert.equal(result.code, 0, result.stderr)
   return got
 }
@@ -114,4 +114,73 @@ test('열린 PR 목록 한도 밖의 head 는 직접 찾고 판정 조회는 공
 
 test('상주 루프의 열린 PR 조회는 공유 목록에서 고를 수 있는 필드만 써서 따로 gh 를 부르지 않는다', () => {
   assert.notEqual(openPrSelection(['pr', 'list', '--state', 'open', '--limit', '200', '--json', LOOP_PR_FIELDS]), null)
+})
+
+test('공유 목록 사용 방식: 캐시를 끈 열린 PR 조회는 틱 안에서만 그 틱 뒤에 받은 목록을 쓰고 틱 밖이나 캐시 옵션을 준 조회는 원래 인자로 조회한다', () => {
+  const open = ['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,headRefName']
+  assert.deepEqual(openPrSnapshotUse(open, {}, 60, undefined), { kind: 'shared' })
+  assert.deepEqual(openPrSnapshotUse(open, { cache: false }, 60, 1000), { kind: 'tick', freshSince: 1000 })
+  assert.equal(openPrSnapshotUse(open, { cache: false }, 60, undefined), null, '틱 밖의 캐시를 끈 조회는 새로 읽어야 한다')
+  assert.equal(openPrSnapshotUse(open, { cache: false }, 0, 1000), null, '캐시를 끈 실행(ORCH_GH_CACHE=0)은 공유 목록을 쓰지 않는다')
+  assert.equal(openPrSnapshotUse(open, { refresh: true }, 60, 1000), null)
+  assert.equal(openPrSnapshotUse(['pr', 'list', '--state', 'merged', '--json', 'number'], { cache: false }, 60, 1000), null, '종료 PR 목록은 공유 목록에서 고르지 않는다')
+  assert.equal(openPrSnapshotUse(['pr', 'list', '--base', 'main', '--json', 'number', '--jq', 'length'], { cache: false }, 60, 1000), null, '공유 목록에서 고를 수 없는 인자(--jq)는 원래 조회한다')
+})
+
+test('캐시 파일 사용 판정: freshSince 를 주면 그 시각 뒤에 실행을 시작한 응답만 쓰고 받은 시각이 없는 옛 파일은 쓰지 않는다', () => {
+  const result = { code: 0, stdout: '[]', stderr: '', timedOut: false }
+  const entry = { expires: 2_000, fetched: 1_000, generation: 'g', result }
+  assert.equal(entryUsable(entry, 'g', 1_500), true)
+  assert.equal(entryUsable(entry, 'g', 1_500, 1_000), true, '틱 시작과 같은 시각에 받은 응답은 쓴다')
+  assert.equal(entryUsable(entry, 'g', 1_500, 1_001), false, '틱 시작 전에 받은 응답은 쓰지 않는다')
+  assert.equal(entryUsable({ expires: 2_000, generation: 'g', result }, 'g', 1_500, 1), false)
+  assert.equal(entryUsable(entry, 'h', 1_500), false, '쓰기로 세대가 바뀌면 쓰지 않는다')
+  assert.equal(entryUsable(entry, 'g', 2_000), false, '만료된 응답은 쓰지 않는다')
+})
+
+test('틱 안에서 캐시를 끈 열린 PR 조회 여럿은 틱 시작 뒤에 받은 공유 목록 하나를 나눠 쓰고 틱 전에 받은 목록은 다시 받는다', async (t) => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'orch-open-prs-tick-')))
+  t.after(() => rmSync(repo, { force: true, recursive: true }))
+  const fields = openPrSnapshotArgs.at(-1)!
+  const fake: Fake = {
+    calls: [],
+    answer: (args) => (args.includes(fields) ? JSON.stringify([row(2, 'feature', 'main'), row(1, 'fix', 'feature')]) : '[{"number":99}]'),
+  }
+  const env = { ORCH_DIR: join(repo, '.orch'), ORCH_GH_CACHE: '1', ORCH_GH_CACHE_TTL_SECONDS: undefined }
+  const heads = ['pr', 'list', '--state', 'open', '--limit', '1000', '--json', 'baseRefName,headRefName']
+  const numbers = ['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,headRefName']
+  const merged = ['pr', 'list', '--state', 'merged', '--head', 'feature', '--json', 'number']
+  // 틱 전에 공유 목록을 받아 둔다(TTL 안)
+  await invoke(fake, repo, env, numbers)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  let tickResults: unknown[] = []
+  const done = await inProcess(
+    () =>
+      withGhTick(async () => {
+        tickResults = [heads, numbers, merged].map((args) => ghJson(args, { cwd: repo, cache: false }))
+        return 0
+      }),
+    { runner: runnerOf(fake), env: { GH: 'gh', ...env } },
+  )
+  assert.equal(done.code, 0, done.stderr)
+  assert.deepEqual(tickResults, [
+    {
+      ok: true,
+      data: [
+        { baseRefName: 'main', headRefName: 'feature' },
+        { baseRefName: 'feature', headRefName: 'fix' },
+      ],
+    },
+    {
+      ok: true,
+      data: [
+        { number: 2, headRefName: 'feature' },
+        { number: 1, headRefName: 'fix' },
+      ],
+    },
+    { ok: true, data: [{ number: 99 }] },
+  ])
+  // 틱 밖의 캐시를 끈 조회는 원래 인자로 새로 읽는다
+  assert.deepEqual(await invoke(fake, repo, env, heads, true), { ok: true, data: [{ number: 99 }] })
+  assert.deepEqual(fake.calls, [openPrSnapshotArgs, openPrSnapshotArgs, merged, heads], '틱 안에서는 공유 목록을 한 번만 다시 받아야 한다')
 })

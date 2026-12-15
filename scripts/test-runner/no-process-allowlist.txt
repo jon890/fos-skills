@@ -25,7 +25,6 @@ scripts/repo-checks/runtime-policy.spec.ts
 scripts/run-tests.spec.ts
 scripts/team-export/export-to-team.spec.ts
 skills/implementation/tests/plan-precheck.spec.ts
-skills/orch/scripts/board/board-follow.spec.ts
 skills/orch/scripts/board/board-sync-events.spec.ts
 skills/orch/scripts/board/board-sync-feature.spec.ts
 skills/orch/scripts/board/board-sync-pr.spec.ts
@@ -34,7 +33,6 @@ skills/orch/scripts/board/board-sync.spec.ts
 skills/orch/scripts/board/issues.spec.ts
 skills/orch/scripts/cleanup/handoff-cleanup.spec.ts
 skills/orch/scripts/doctor/migrate-hooks.spec.ts
-skills/orch/scripts/doctor/orch-doctor.spec.ts
 skills/orch/scripts/lib/board/distribute-issue.spec.ts
 skills/orch/scripts/lib/board/issues-command.spec.ts
 skills/orch/scripts/lib/board/issues-sync.spec.ts

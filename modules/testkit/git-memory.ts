@@ -84,6 +84,14 @@ export class MemoryGit {
   // 지금 돌고 있는 호출의 env. 커밋 시각(GIT_COMMITTER_DATE)을 읽는다
   private callEnv: Record<string, string | undefined> = {}
   private callInput = ''
+  // 이 호출의 `-c core.quotePath=false`. 이름 상태(--name-status) 출력이 경로를 따옴표로 감쌀지 정한다
+  private rawPaths = false
+  // 이 호출의 `-c core.excludesFile=<파일>`. 따로 둔 저장소(GIT_DIR)의 add 가 읽는다
+  private excludesFile: string | null = null
+  // shallow 로 받은 저장소의 git 폴더(common)에서 그 경계 커밋으로. 경계 커밋의 부모는 없는 것으로 본다(실제 git 의 .git/shallow)
+  private readonly shallow = new Map<string, Set<string>>()
+  // GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE 로 따로 둔 저장소. 열쇠는 GIT_DIR 이고 색인만 둔다(트리 id 를 셀 때 쓴다)
+  private readonly separate = new Map<string, Tree>()
 
   // 원격 주소를 bare 저장소 폴더로 연결한다. 예전 테스트의 가짜 ssh(GIT_SSH_COMMAND)가 하던 일이다
   route(url: string, bareDir: string): void {
@@ -94,15 +102,20 @@ export class MemoryGit {
   run(args: string[], call: GitCall = {}): GitResult {
     let cwd = realish(call.cwd ?? process.cwd())
     const rest = [...args]
+    this.rawPaths = false
+    this.excludesFile = null
     while (rest[0] === '-C' || rest[0] === '-c') {
       const [flag, value] = rest.splice(0, 2)
       if (flag === '-C') cwd = realish(isAbsolute(value) ? value : join(cwd, value))
+      else if (value.toLowerCase() === 'core.quotepath=false') this.rawPaths = true
+      else if (value.toLowerCase().startsWith('core.excludesfile=')) this.excludesFile = value.slice('core.excludesfile='.length)
     }
     // 없는 폴더에서는 실제 git 처럼 들어가지 못한다
     if (!existsSync(cwd)) return fail(128, `fatal: cannot change to '${cwd}': No such file or directory\n`)
     this.callEnv = call.env ?? {}
     this.callInput = call.input ?? ''
     try {
+      if (this.callEnv.GIT_DIR) return this.separateRepo(rest, cwd, args)
       const handler = COMMANDS[rest[0] as keyof typeof COMMANDS]
       if (!handler) return unsupported(args)
       return handler.call(this, rest.slice(1), cwd, args)
@@ -140,9 +153,18 @@ export class MemoryGit {
     return { repo, tree }
   }
 
-  private remoteRepo(repo: Repo, name: string): { url: string; remote: Repo } {
-    const url = repo.remotes.get(name) ?? name
-    const dir = this.routes.get(url) ?? (isAbsolute(url) ? realish(url) : undefined)
+  // 원격 주소의 저장소 폴더. route 로 이은 주소, 절대 경로, file:// 주소를 읽는다
+  private urlDir(url: string, cwd?: string): string | undefined {
+    const routed = this.routes.get(url)
+    if (routed) return routed
+    const path = url.startsWith('file://') ? url.slice('file://'.length) : url
+    if (isAbsolute(path)) return realish(path)
+    return cwd === undefined ? undefined : realish(join(cwd, path))
+  }
+
+  private remoteRepo(repo: Repo | null, name: string): { url: string; remote: Repo } {
+    const url = repo?.remotes.get(name) ?? name
+    const dir = this.urlDir(url)
     const remote = dir ? this.repoAt(dir) : undefined
     if (!remote)
       return refuse(
@@ -182,13 +204,40 @@ export class MemoryGit {
       const sha = todo.pop()!
       if (seen.has(sha) || !repo.objects.has(sha)) continue
       seen.add(sha)
-      todo.push(...this.commit(sha).parents)
+      if (!this.shallow.get(repo.common)?.has(sha)) todo.push(...this.commit(sha).parents)
     }
     return seen
   }
 
-  private copyObjects(from: Repo, to: Repo, tip: string): void {
-    for (const sha of this.reachable(from, [tip])) to.objects.add(sha)
+  // 첫 부모만 따라간 커밋(log --first-parent)
+  private firstParents(repo: Repo, from: string[]): Set<string> {
+    const seen = new Set<string>()
+    for (let sha of from) {
+      while (sha && !seen.has(sha) && repo.objects.has(sha)) {
+        seen.add(sha)
+        sha = this.commit(sha).parents[0]
+      }
+    }
+    return seen
+  }
+
+  // depth 가 있으면 끝에서 그 세대까지만 받는다(shallow)
+  private copyObjects(from: Repo, to: Repo, tip: string, depth?: number): void {
+    if (depth === undefined) {
+      for (const sha of this.reachable(from, [tip])) to.objects.add(sha)
+      return
+    }
+    const roots = this.shallow.get(to.common) ?? new Set<string>()
+    this.shallow.set(to.common, roots)
+    let level = [tip]
+    for (let n = 1; level.length; n++) {
+      for (const sha of level) to.objects.add(sha)
+      if (n === depth) {
+        for (const sha of level) if (this.commit(sha).parents.length) roots.add(sha)
+        break
+      }
+      level = level.flatMap((sha) => this.commit(sha).parents).filter((sha) => from.objects.has(sha) && !to.objects.has(sha))
+    }
   }
 
   // 커밋 이름 하나를 푼다. 못 풀면 undefined 다
@@ -199,6 +248,12 @@ export class MemoryGit {
       let sha = this.resolveRev(repo, tree, tilde[1])
       for (let n = Number(tilde[2] || 1); sha && n > 0; n--) sha = this.commit(sha).parents[0]
       return sha
+    }
+    // <커밋>^<n> 은 n 번째 부모다(^ 만 쓰면 첫 부모)
+    const caret = /^(.*?)\^(\d*)$/.exec(peeled)
+    if (caret) {
+      const sha = this.resolveRev(repo, tree, caret[1])
+      return sha && this.commit(sha).parents[Number(caret[2] || 1) - 1]
     }
     if (peeled === 'HEAD') return this.headSha(repo, tree)
     if (peeled === 'FETCH_HEAD') return tree?.fetchHead
@@ -378,7 +433,9 @@ export class MemoryGit {
       } catch (error) {
         return (error as Refused).result
       }
-      const sha = this.resolveRev(found.repo, found.tree, revs[0])
+      // <커밋>:<경로> 는 그 커밋의 파일 id 나 폴더의 트리 id 다
+      const colon = revs[0].indexOf(':')
+      const sha = colon > 0 ? this.objectAt(found.repo, found.tree, revs[0].slice(0, colon), revs[0].slice(colon + 1)) : this.resolveRev(found.repo, found.tree, revs[0])
       if (sha) return ok(`${sha}\n`)
       return fail(quiet ? 1 : 128, quiet ? '' : 'fatal: Needed a single revision\n')
     }
@@ -398,6 +455,7 @@ export class MemoryGit {
       return ok(`${tree.dir}\n`)
     }
     if (rest.length === 1 && rest[0] === '--is-inside-work-tree') return ok(`${tree ? 'true' : 'false'}\n`)
+    if (rest.length === 1 && rest[0] === '--is-shallow-repository') return ok(`${this.shallow.get(repo.common)?.size ? 'true' : 'false'}\n`)
     if (rest.length === 1 && rest[0] === '--git-common-dir') return ok(`${absolute || !tree || tree.dir !== repo.dir ? repo.common : '.git'}\n`)
     if (rest.length === 1 && rest[0] === '--absolute-git-dir') return ok(`${this.gitDirOf(repo, tree)}\n`)
     if (rest.length === 1 && rest[0] === '--git-dir') {
@@ -417,6 +475,60 @@ export class MemoryGit {
     }
     if (rest.length === 1 && rest[0].endsWith('^{tree}')) return ok(`${this.treeId(this.treeOf(this.mustResolve(repo, tree, rest[0].slice(0, -'^{tree}'.length))))}\n`)
     if (rest.length === 1 && !rest[0].startsWith('-')) return ok(`${this.mustResolve(repo, tree, rest[0])}\n`)
+    return unsupported(all)
+  }
+
+  // 커밋 안 경로의 객체 id. 파일이면 내용 id, 폴더면 트리 id, 없으면 undefined 다
+  private objectAt(repo: Repo, tree: Worktree | null, rev: string, path: string): string | undefined {
+    const sha = this.resolveRev(repo, tree, rev)
+    if (!sha || !repo.objects.has(sha)) return undefined
+    const files = this.treeOf(sha)
+    const clean = path.replace(/\/$/, '')
+    if (clean in files) return blobId(files[clean])
+    const prefix = `${clean}/`
+    const sub = Object.fromEntries(Object.entries(files).flatMap(([name, text]) => (name.startsWith(prefix) ? [[name.slice(prefix.length), text]] : [])))
+    return Object.keys(sub).length ? this.treeId(sub) : undefined
+  }
+
+  // GIT_DIR 로 따로 둔 저장소. 작업 폴더(GIT_WORK_TREE)의 내용을 색인에 넣고 트리 id 를 내는 꼴(init, add -A ., write-tree)만 받는다.
+  // 파일은 모두 100644 로 본다(실행 비트를 보지 않는다). 무시 규칙은 core.excludesFile 과 작업 폴더 맨 위 .gitignore 다
+  private separateRepo(args: string[], cwd: string, all: string[]): GitResult {
+    const gitDir = realish(resolve(cwd, this.callEnv.GIT_DIR as string))
+    const rest = args.filter((a) => a !== '-q' && a !== '--quiet')
+    if (rest.length === 1 && rest[0] === 'init') {
+      mkdirSync(gitDir, { recursive: true })
+      this.separate.set(gitDir, {})
+      return ok()
+    }
+    if (!this.separate.has(gitDir)) return fail(128, `fatal: not a git repository: '${this.callEnv.GIT_DIR}'\n`)
+    if (rest.length === 3 && rest[0] === 'add' && rest[1] === '-A' && rest[2] === '.') {
+      const work = this.callEnv.GIT_WORK_TREE
+      if (!work) return unsupported(all)
+      const top = realish(resolve(cwd, work))
+      const sources = [this.excludesFile, join(top, '.gitignore')].filter((file): file is string => !!file && existsSync(file))
+      const rules = sources.flatMap((file) =>
+        readFileSync(file, 'utf8')
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith('#')),
+      )
+      const files: Tree = {}
+      const walk = (dir: string) => {
+        for (const name of readdirSync(dir).sort()) {
+          if (name === '.git') continue
+          const full = join(dir, name)
+          const rel = relative(top, full).split(sep).join('/')
+          const isDir = statSync(full).isDirectory()
+          if (this.ignored(rules, rel, isDir)) continue
+          if (isDir) walk(full)
+          else files[rel] = readFileSync(full, 'utf8')
+        }
+      }
+      walk(top)
+      this.separate.set(gitDir, files)
+      return ok()
+    }
+    if (rest.length === 1 && rest[0] === 'write-tree') return ok(`${this.treeId(this.separate.get(gitDir) as Tree)}\n`)
     return unsupported(all)
   }
 
@@ -485,10 +597,16 @@ export class MemoryGit {
     for (const arg of paths) {
       const full = realish(isAbsolute(arg) ? arg : join(cwd, arg))
       const rel = relative(tree.dir, full).split(sep).join('/')
+      const prefix = rel === '' ? '' : `${rel}/`
+      const under = (path: string) => path.startsWith(prefix)
       if (force && existsSync(full) && statSync(full).isFile()) tree.index[rel] = readFileSync(full, 'utf8')
       else if (rel in files) tree.index[rel] = files[rel]
       else if (rel in tree.index) delete tree.index[rel]
-      else return fail(128, `fatal: pathspec '${arg}' did not match any files\n`)
+      // 폴더면 그 아래의 파일을 넣고, 디스크에서 없어진 파일은 색인에서 뺀다
+      else if (Object.keys(files).some(under) || Object.keys(tree.index).some(under)) {
+        for (const path of Object.keys(tree.index)) if (under(path) && !(path in files)) delete tree.index[path]
+        for (const [path, text] of Object.entries(files)) if (under(path)) tree.index[path] = text
+      } else return fail(128, `fatal: pathspec '${arg}' did not match any files\n`)
     }
     return ok()
   }
@@ -631,6 +749,8 @@ export class MemoryGit {
       else if (a === '--worktree') worktree = true
       else if (a === '--local') local = true
       else if (a === '--unset') unset = true
+      // 값이 하나뿐인 열쇠만 두므로 --replace-all 은 그냥 쓰기와 같다
+      else if (a === '--replace-all') continue
       else if (a.startsWith('-')) return unsupported(all)
       else plain.push(a)
     }
@@ -754,6 +874,13 @@ export class MemoryGit {
     return out
   }
 
+  // --name-status 꼴. 줄마다 `<A|M|D>\t<경로>` 이고, 경로는 core.quotePath 를 끄지 않았으면 따옴표로 감싼다
+  private nameStatus(from: Tree, to: Tree, filter: string | null): string {
+    return this.changes(from, to, filter)
+      .map((c) => `${c.kind}\t${this.rawPaths ? c.path : quotePath(c.path)}\n`)
+      .join('')
+  }
+
   private patch(from: Tree, to: Tree): string {
     let text = ''
     for (const { path, kind } of this.changes(from, to, null)) {
@@ -767,14 +894,30 @@ export class MemoryGit {
   }
 
   cmdDiff(args: string[], cwd: string, all: string[]): GitResult {
-    const known = new Set(['--cached', '--staged', '-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--name-only', '-z'])
+    const known = new Set([
+      '--cached',
+      '--staged',
+      '-U0',
+      '--text',
+      '--no-textconv',
+      '--no-color',
+      '--no-ext-diff',
+      '--no-renames',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      '--name-only',
+      '--name-status',
+      '-z',
+    ])
     const filter = args.find((a) => a.startsWith('--diff-filter='))?.slice('--diff-filter='.length) ?? null
-    // 두 커밋 사이의 이름 목록(diff --name-only <a> <b>)
+    // 두 커밋 사이의 이름 목록(diff --name-only <a> <b>)과 이름 상태(diff --name-status <a> <b>)
     const revs = args.filter((a) => !a.startsWith('-'))
-    if (revs.length === 2 && args.includes('--name-only') && !args.includes('--cached') && !args.includes('--staged')) {
+    const listed = args.includes('--name-only') || args.includes('--name-status')
+    if (revs.length === 2 && listed && !args.includes('--cached') && !args.includes('--staged')) {
       if (args.some((a) => a.startsWith('-') && !known.has(a) && !a.startsWith('--diff-filter='))) return unsupported(all)
       const { repo, tree } = this.locate(cwd)
       const [from, to] = revs.map((rev) => this.treeOf(this.mustResolve(repo, tree, rev)))
+      if (args.includes('--name-status')) return ok(this.nameStatus(from, to, filter))
       const end = args.includes('-z') ? '\0' : '\n'
       return ok(
         this.changes(from, to, filter)
@@ -802,6 +945,15 @@ export class MemoryGit {
       const head = args.slice(0, dash)
       const flags = head.filter((a) => a.startsWith('-'))
       const commits = head.filter((a) => !a.startsWith('-'))
+      // 두 커밋 사이의 한 경로 패치(diff -U0 [--no-renames] <a> <b> -- <경로...>). 경로는 저장소 최상위 기준이다
+      if (commits.length === 2) {
+        if (!flags.includes('-U0') || flags.some((a) => a !== '-U0' && a !== '--no-renames')) return unsupported(all)
+        const { repo, tree } = this.locate(cwd)
+        const specs = args.slice(dash + 1)
+        const pick = (files: Tree) => Object.fromEntries(Object.entries(files).filter(([path]) => specs.some((spec) => path === spec || path.startsWith(`${spec.replace(/\/$/, '')}/`))))
+        const [from, to] = commits.map((rev) => pick(this.treeOf(this.mustResolve(repo, tree, rev))))
+        return ok(this.patch(from, to))
+      }
       if (commits.length !== 1 || flags.some((a) => a !== '--quiet' && a !== '-U0')) return unsupported(all)
       const { repo, tree } = this.worktreeOf(cwd)
       const scopes = args.slice(dash + 1).map((spec) => relative(tree.dir, resolve(cwd, spec)).split(sep).join('/'))
@@ -838,6 +990,9 @@ export class MemoryGit {
     let format: string | null = null
     let limit = Infinity
     let nameOnly = false
+    let nameStatus = false
+    let firstParent = false
+    let reverse = false
     let patch = false
     let zero = false
     let filter: string | null = null
@@ -853,6 +1008,9 @@ export class MemoryGit {
       else if (a === '-1') limit = 1
       else if (a === '-n') limit = Number(args[++i])
       else if (a === '--name-only') nameOnly = true
+      else if (a === '--name-status') nameStatus = true
+      else if (a === '--first-parent') firstParent = true
+      else if (a === '--reverse') reverse = true
       else if (a === '-p') patch = true
       else if (a === '-z') zero = true
       else if (a.startsWith('--diff-filter=')) filter = a.slice('--diff-filter='.length)
@@ -875,13 +1033,19 @@ export class MemoryGit {
     if (include.length === 0) include.push(this.mustResolve(repo, tree, 'HEAD'))
     const hidden = this.reachable(repo, exclude)
     const matches = (message: string) => grep === null || (fixed ? message.includes(grep) : new RegExp(grep).test(message))
-    const order = this.newestFirst([...this.reachable(repo, include)].filter((sha) => !hidden.has(sha) && matches(this.commit(sha).message)))
+    const walked = firstParent ? this.firstParents(repo, include) : this.reachable(repo, include)
+    const order = this.newestFirst([...walked].filter((sha) => !hidden.has(sha) && matches(this.commit(sha).message))).slice(0, limit)
+    if (reverse) order.reverse()
     let out = ''
-    for (const sha of order.slice(0, limit)) {
+    for (const sha of order) {
       const c = this.commit(sha)
       const header = expand(format, c)
       const parent = this.treeOf(c.parents[0])
-      if (nameOnly) {
+      // 실제 git: 병합 커밋은 --diff-merges 없이 이름을 내지 않는다. 빈 형식이면 커밋 사이에 빈 줄이 없다
+      if (nameStatus) {
+        out += header ? `${header}\n` : ''
+        if (c.parents.length < 2) out += this.nameStatus(parent, c.tree, filter)
+      } else if (nameOnly) {
         const names = this.changes(parent, c.tree, filter).map((x) => x.path)
         // 실제 git: 빈 형식이면 머리 줄 없이 이름만. 이름 끝은 -z 면 NUL, 아니면 줄바꿈이고, 커밋 사이에 빈 줄이 있다
         out += header ? `${header}${zero ? '\0' : '\n'}` : ''
@@ -971,7 +1135,13 @@ export class MemoryGit {
     const heads = args.includes('--heads')
     const rest = args.filter((a) => a !== '-q' && a !== '--quiet' && a !== '--heads')
     if (rest.length < 1 || rest.some((a) => a.startsWith('-'))) return unsupported(all)
-    const { repo } = this.locate(cwd)
+    // 주소나 경로를 주면 저장소 밖에서도 읽는다(실제 git 과 같다)
+    let repo: Repo | null = null
+    try {
+      repo = this.locate(cwd).repo
+    } catch (error) {
+      if (!(error instanceof Refused) || this.urlDir(rest[0]) === undefined) throw error
+    }
     const { remote } = this.remoteRepo(repo, rest[0])
     const patterns = rest.slice(1)
     const rows = [...remote.refs].filter(([name]) => name.startsWith(heads ? 'refs/heads/' : 'refs/') && (patterns.length === 0 || patterns.some((p) => name === p || name.endsWith(`/${p}`))))
@@ -1078,7 +1248,11 @@ export class MemoryGit {
 
   cmdFetch(args: string[], cwd: string, all: string[]): GitResult {
     const prune = args.includes('--prune') || args.includes('-p')
-    const rest = args.filter((a) => a !== '-q' && a !== '--quiet' && a !== '--prune' && a !== '-p')
+    // --depth <n> 은 끝에서 n 세대까지만 받는다(shallow)
+    const at = args.indexOf('--depth')
+    const depth = at >= 0 ? Number(args[at + 1]) : undefined
+    if (depth !== undefined && !(depth > 0)) return unsupported(all)
+    const rest = args.filter((a, i) => a !== '-q' && a !== '--quiet' && a !== '--prune' && a !== '-p' && (at < 0 || (i !== at && i !== at + 1)))
     if (rest.length < 1 || rest.length > 2 || rest.some((a) => a.startsWith('-'))) return unsupported(all)
     const { repo, tree } = this.locate(cwd)
     const { remote } = this.remoteRepo(repo, rest[0])
@@ -1099,7 +1273,7 @@ export class MemoryGit {
     const name = srcSpec.startsWith('refs/') ? srcSpec : `refs/heads/${srcSpec}`
     const sha = remote.refs.get(name) ?? (/^[0-9a-f]{40}$/.test(srcSpec) && remote.objects.has(srcSpec) ? srcSpec : undefined)
     if (!sha) return fail(128, `fatal: couldn't find remote ref ${srcSpec}\n`)
-    this.copyObjects(remote, repo, sha)
+    this.copyObjects(remote, repo, sha, depth)
     if (name.startsWith('refs/heads/') && remote.refs.has(name)) repo.refs.set(`refs/remotes/${rest[0]}/${name.slice('refs/heads/'.length)}`, sha)
     // src:dst 는 받은 끝을 로컬 참조 dst 에 둔다
     if (dstSpec) repo.refs.set(dstSpec.startsWith('refs/') ? dstSpec : `refs/heads/${dstSpec}`, sha)
@@ -1707,19 +1881,23 @@ export class MemoryGit {
 
   cmdClone(args: string[], cwd: string, all: string[]): GitResult {
     let branch: string | undefined
+    // --depth <n> 은 브랜치마다 끝에서 n 세대까지만 받는다(shallow)
+    let depth: number | undefined
     const plain: string[] = []
     for (let i = 0; i < args.length; i++) {
       if (args[i] === '-q' || args[i] === '--quiet') continue
       else if (args[i] === '-b' || args[i] === '--branch') branch = args[++i]
-      else if (args[i].startsWith('-')) return unsupported(all)
+      else if (args[i] === '--depth') {
+        depth = Number(args[++i])
+        if (!(depth > 0)) return unsupported(all)
+      } else if (args[i].startsWith('-')) return unsupported(all)
       else plain.push(args[i])
     }
     if (plain.length !== 2) return unsupported(all)
     const [url, target] = plain
     const dir = realish(isAbsolute(target) ? target : join(cwd, target))
     if (existsSync(dir) && readdirSync(dir).length > 0) return fail(128, `fatal: destination path '${target}' already exists and is not an empty directory.\n`)
-    const dirFor = this.routes.get(url) ?? (isAbsolute(url) ? realish(url) : realish(join(cwd, url)))
-    const remote = this.repoAt(dirFor)
+    const remote = this.repoAt(this.urlDir(url, cwd) as string)
     if (!remote) return fail(128, `fatal: repository '${url}' does not exist\n`)
     const defaultBranch = (remote.refs.get('HEAD') ?? 'refs/heads/main').replace(/^refs\/heads\//, '')
     const local = branch ?? defaultBranch
@@ -1730,9 +1908,10 @@ export class MemoryGit {
     const heads = [...remote.refs].filter(([name]) => name.startsWith('refs/heads/'))
     if (heads.length === 0) return ok('', 'warning: You appear to have cloned an empty repository.\n')
     for (const [name, sha] of heads) {
-      this.copyObjects(remote, repo, sha)
+      this.copyObjects(remote, repo, sha, depth)
       repo.refs.set(`refs/remotes/origin/${name.slice('refs/heads/'.length)}`, sha)
     }
+
     if (remote.refs.has(`refs/heads/${defaultBranch}`)) repo.symrefs.set('refs/remotes/origin/HEAD', `refs/remotes/origin/${defaultBranch}`)
     const sha = remote.refs.get(`refs/heads/${local}`)
     if (!sha) return fail(128, `fatal: Remote branch ${local} not found in upstream origin\n`)
@@ -1855,8 +2034,9 @@ function blob(text: string): string {
 
 // --format 의 자리표시. %s 제목, %B 본문 전체, %H 커밋, %h 짧은 커밋, %P 부모, %ct 커밋 시각(초)만 읽는다
 function expand(format: string, c: Commit): string {
-  return format.replace(/%(ct|[sBHhP%n])/g, (_, key: string) => {
+  return format.replace(/%(ct|x[0-9a-fA-F]{2}|[sBHhP%n])/g, (_, key: string) => {
     if (key === 'ct') return String(c.time)
+    if (key.startsWith('x')) return String.fromCharCode(parseInt(key.slice(1), 16))
     if (key === 's') return c.message.split('\n')[0]
     if (key === 'B') return c.message
     if (key === 'H') return c.sha
