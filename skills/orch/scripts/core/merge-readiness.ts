@@ -13,7 +13,7 @@ import type { Migration, ReviewConfig, ReviewNote } from './auto-merge.ts'
 import type { BoardItem } from './board-details.ts'
 import { prNumbers } from './board-details.ts'
 import { boardWorkerRows } from './board-workers.ts'
-import { checkName, currentChecks, failedChecksText, judgeChecks, requiredFor, rulesRequire } from './checks.ts'
+import { allowedFailures, checkName, currentChecks, failedChecksText, judgeChecks, requiredFor, rulesRequire } from './checks.ts'
 import type { RequiredRule } from './config-keys.ts'
 import { integrationCandidates, integrationNeeds, integrationProblems } from './integration-evidence.ts'
 import type { IntegrationRule } from './integration-evidence.ts'
@@ -289,9 +289,9 @@ export const CONDITIONS: readonly Condition[] = [
       const fact = ctx.facts.checks as Fact<Facts['checks']>
       // 리뷰 계정의 사용 한도로 실패한 리뷰 체크는 막는 실패로 세지 않고 알림 줄로 보인다
       const quota = quotaChecks(ctx)
-      const allowFail = [...ctx.policy.allowFail, ...quota]
-      // 규칙이 더한 필수 체크는 기존 필수 체크와 같게 판정하고 SKIPPED 도 막는다
+      // 규칙이 더한 필수 체크는 기존 필수 체크와 같게 판정하고 SKIPPED 도 막는다. 필수 체크는 허용 목록에 있어도 실패를 허용하지 않는다
       const { required, skippedFails } = requiredOf(ctx)
+      const allowFail = [...allowedFailures(ctx.policy.allowFail, required), ...quota]
       const checks = fact.ok ? judgeChecks(fact.value, { allowNoChecks: ctx.policy.allowNoChecks, required, allowFail, skippedFails }) : null
       const reasons: Reason[] = []
       const failed = checks?.failed.length

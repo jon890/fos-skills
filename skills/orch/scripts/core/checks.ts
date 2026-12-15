@@ -217,6 +217,12 @@ export function requiredFor(base: readonly string[], ruled: readonly string[], b
   return { required, skippedFails: blockSkipped ? required : [...new Set(ruled)] }
 }
 
+// 실패를 허용할 체크. 필수 체크(규칙이 더한 것 포함)는 실패를 허용하지 않아 빼낸다.
+// 머지 큐는 명령줄의 필수 체크가 허용 목록에 있으면 멈추지만, 규칙이 더한 체크는 라벨과 바뀐 파일을 읽은 뒤에야 알 수 있다
+export function allowedFailures(allowFail: readonly string[], required: readonly string[]): string[] {
+  return allowFail.filter((name) => !required.includes(name))
+}
+
 export function judgeChecks(rows: readonly Record<string, unknown>[], options: CheckOptions) {
   const { required, allowFail, allowNoChecks, skippedFails = [] } = options
   const failed: string[] = []

@@ -159,3 +159,25 @@ test('라벨을 읽지 못하면 조회 실패로 막는다', () => {
     [['lookup', 'PR 라벨 조회 실패']],
   )
 })
+
+test('규칙이 더한 필수 체크는 실패 허용 목록에 있어도 실패와 SKIPPED 를 막는다', () => {
+  const labels = { ok: true as const, value: ['검사:전체'], head: HEAD }
+  const integrationFiles = { ok: true as const, value: ['e2e/login.spec.ts'] }
+  const allowing = { ...policy, allowFail: ['e2e-tests'] }
+  const failed = ci({ checks: { ok: true, value: [pass('Tests'), { name: 'e2e-tests', status: 'COMPLETED', conclusion: 'FAILURE' }], head: HEAD }, labels, integrationFiles }, allowing)
+  assert.deepEqual(
+    failed.reasons.map((r) => r.code),
+    ['ci-failed'],
+  )
+  const skip = ci({ checks: { ok: true, value: [pass('Tests'), skipped('e2e-tests')], head: HEAD }, labels, integrationFiles }, allowing)
+  assert.deepEqual(
+    skip.reasons.map((r) => r.code),
+    ['ci-failed'],
+  )
+  // 라벨이 없으면 규칙의 체크가 아니라서 허용 목록대로 실패를 허용한다
+  const noLabel = ci(
+    { checks: { ok: true, value: [pass('Tests'), { name: 'e2e-tests', status: 'COMPLETED', conclusion: 'FAILURE' }], head: HEAD }, labels: { ok: true, value: [], head: HEAD } },
+    allowing,
+  )
+  assert.deepEqual(noLabel.reasons, [])
+})

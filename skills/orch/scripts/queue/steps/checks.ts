@@ -1,6 +1,18 @@
 // 필수 CI 체크 조회와 대기.
 
-import { actionsIds, checkName, failedCheck, failedChecksText, failedNames, hasCancelled, judgeChecks, requiredFor, rollupMissesCompletedRun, supersedeCancelled } from '../../core/checks.ts'
+import {
+  actionsIds,
+  allowedFailures,
+  checkName,
+  failedCheck,
+  failedChecksText,
+  failedNames,
+  hasCancelled,
+  judgeChecks,
+  requiredFor,
+  rollupMissesCompletedRun,
+  supersedeCancelled,
+} from '../../core/checks.ts'
 import { autoMergeConfig } from '../../core/auto-merge.ts'
 import { reviewCheckName } from '../../core/merge-readiness.ts'
 import { loadConfig } from '../../lib/config.ts'
@@ -77,7 +89,7 @@ async function ruleAddedChecks(state: StepState, fresh: boolean): Promise<string
 
 // 막는 실패로 세지 않는 체크. 명령줄과 설정의 허용 목록에 한도로 실패한 리뷰 체크를 더한다
 function allowedOf(state: StepState, checks: Judged | null): string[] {
-  return [...state.o.allowFail, ...(checks?.quota ?? [])]
+  return [...(checks?.allowFail ?? state.o.allowFail), ...(checks?.quota ?? [])]
 }
 
 // 기존 실패 재확인과 진행 중·미등장 조회는 각각 스냅샷 캐시를 읽는다.
@@ -105,15 +117,18 @@ export async function queueChecks(stepContext: StepContext, state: StepState, fr
   // 규칙이 더한 필수 체크도 기다린다. SKIPPED 를 막을 체크는 머지 전 조건 표의 ci 조건과 같은 requiredFor 로 정한다
   state.blockSkippedRequired ??= blockSkippedRequiredOf(loadConfig(state.repoDir || state.o.repo))
   const { required, skippedFails } = requiredFor(state.requiredChecks, await ruleAddedChecks(state, fresh), state.blockSkippedRequired)
+  // 규칙이 더한 필수 체크는 --allow-fail 에 있어도 실패를 허용하지 않는다
+  const allowFail = allowedFailures(state.o.allowFail, required)
   return {
     ...judgeChecks(rows, {
       required,
-      allowFail: [...state.o.allowFail, ...quota],
+      allowFail: [...allowFail, ...quota],
       allowNoChecks: state.allowNoChecks,
       skippedFails,
     }),
     quota,
     skippedFails,
+    allowFail,
   }
 }
 

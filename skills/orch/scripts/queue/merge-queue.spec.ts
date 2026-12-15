@@ -307,6 +307,11 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
     has(held.stdout, 'e2e-tests(SKIPPED)')
     lacks(c.log(), 'pulls.merge')
 
+    // 규칙이 더한 필수 체크는 --allow-fail 에 있어도 실패를 허용하지 않는다
+    const allowing = await c.runQueue({ '1': pr({ statusCheckRollup: rollup, labels: [{ name: '검사:전체' }], files_rest }) }, ['--allow-fail', 'e2e-tests', ...args])
+    assert.equal(allowing.code, 1, both(allowing))
+    has(allowing.stdout, 'e2e-tests(SKIPPED)')
+
     const merged = await c.runQueue({ '1': pr({ statusCheckRollup: rollup, labels: [], files_rest }) }, args)
     assert.equal(merged.code, 0, both(merged))
     has(merged.stdout, 'QUEUE-DONE')
