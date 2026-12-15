@@ -1,15 +1,16 @@
 // docs-audit 의 static_check 명령 경계 테스트. 임시 git 저장소에 Markdown 을 쓰고 stdout 줄, stderr 안내, 종료 코드를 본다.
 // 검사마다 걸리는 표본과 걸리지 않는 표본을 함께 둔다. 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
+// 프로세스를 띄우지 않는다. tests/inproc.ts 가 main 을 부르고 git 을 디스크의 파일로 답하는 가짜로 대신한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { markRepo, run as runScript } from './inproc.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', join(import.meta.dirname, '..', 'scripts', 'static_check.ts')]
+const SCRIPT = 'static_check.ts'
 // ──
 
 const roots: string[] = []
@@ -18,15 +19,14 @@ after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true 
 function repo(files: Record<string, string>) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'static-check-')))
   roots.push(root)
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
-  spawnSync('git', ['init', '-q', '.'], { cwd: root, env })
+  markRepo(root)
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true })
     writeFileSync(join(root, name), text)
   }
   const run = (...args: string[]) => {
-    const done = spawnSync(COMMAND[0], [...COMMAND.slice(1), ...args], { cwd: root, env, encoding: 'utf8' })
-    return { code: done.status, stdout: done.stdout, stderr: done.stderr, lines: done.stdout.split('\n').filter(Boolean) }
+    const done = runScript(SCRIPT, args, { cwd: root })
+    return { ...done, lines: done.stdout.split('\n').filter(Boolean) }
   }
   return { root, run }
 }
@@ -192,8 +192,8 @@ describe('파일 수집과 종료 코드', () => {
   test('git 저장소 밖에서는 사용법 오류 2', () => {
     const plain = realpathSync(mkdtempSync(join(tmpdir(), 'static-check-plain-')))
     roots.push(plain)
-    const done = spawnSync(COMMAND[0], COMMAND.slice(1), { cwd: plain, encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: plain } })
-    assert.deepEqual([done.status, done.stderr], [2, '사용법 오류: Git 저장소 루트에서 실행해야 한다.\n'])
+    const done = runScript(SCRIPT, [], { cwd: plain })
+    assert.deepEqual([done.code, done.stderr], [2, '사용법 오류: Git 저장소 루트에서 실행해야 한다.\n'])
   })
 })
 

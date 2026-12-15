@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.4.3 (2026-12-15)
+
+- check-report 와 render-mermaid 의 출력과 자식 실행을 scripts/io.ts 의 useIo 로 바꿔 끼울 수 있게 모으고, render-mermaid 가 main 을 내보낸다. 테스트가 main 을 부르고 프로세스를 띄우지 않는다. 명령의 동작과 출력은 그대로다
+
 ## 0.4.2 (2026-12-15)
 
 - 손그림 Mermaid 그림에서 `classDef` 의 진한 `stroke` 가 칸 안 빗금까지 칠해 글자를 가리던 것을 고친다. `render-mermaid.ts` 가 렌더링 뒤 classDef 의 path 규칙에서 `stroke` 를 뺀다.

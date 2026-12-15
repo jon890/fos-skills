@@ -91,6 +91,7 @@
 // loop.json: bundle_version, pid, run(주 Run), runs(등록된 Run 목록), repo, tick_sec, started_at, alive_at, last_tick, ticks, errors, ci, stalls. 시각은 ISO 8601 UTC 다. 부모만 쓴다.
 //     시작할 때 앞 loop.json 의 errors, ci, stalls 를 이어받는다. 다시 띄운 루프가 같은 실패를 다시 알리지 않게 한다.
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -125,7 +126,7 @@ import { makeParent, pathOf } from '../lib/paths.ts'
 import { refreshInChild } from '../lib/config-reference-stamp.ts'
 import { NO_LIMIT_MS, runAsync, scriptCommand, signalCode, STOP_GRACE_MS, stopChildren, stopping } from '../lib/proc.ts'
 import type { RunOptions, RunResult } from '../lib/proc.ts'
-import { alive } from '../lib/process.ts'
+import { alive, signal } from '../lib/process.ts'
 import { sendNotice } from '../lib/coordinator/run-notice.ts'
 import { waiterPids } from '../lib/coordinator/waiters.ts'
 import { orchWord } from '../lib/commands.ts'
@@ -199,7 +200,7 @@ function readText(file: string): string | null {
   }
 }
 
-function createLock(lock: string): boolean {
+function createLock(lock: string, self = process.pid): boolean {
   let fd: number
   try {
     fd = openSync(lock, 'wx')
@@ -208,7 +209,7 @@ function createLock(lock: string): boolean {
     throw e
   }
   try {
-    writeSync(fd, String(process.pid))
+    writeSync(fd, String(self))
   } finally {
     closeSync(fd)
   }
@@ -236,15 +237,16 @@ function freshEmpty(lock: string): boolean {
 }
 
 // 잠금을 얻으면 null, 살아 있는 다른 루프가 쥐고 있으면 그 pid 다.
-async function takeLock(lock: string, repo: string, from: number | null = null): Promise<number | null> {
+// self 는 잠금에 적을 pid 다. 테스트의 가짜 자식(withLoopSpawner)만 이 프로세스가 아닌 pid 를 준다
+async function takeLock(lock: string, repo: string, from: number | null = null, self = process.pid): Promise<number | null> {
   makeParent(lock, repo)
   const deadline = Date.now() + startWaitMs()
   while (Date.now() < deadline) {
-    if (createLock(lock)) return null
+    if (createLock(lock, self)) return null
     const seen = readText(lock)
     if (seen === null) continue
     const text = seen.trim()
-    if (text === String(process.pid)) return null
+    if (text === String(self)) return null
     if (from !== null && text === String(from) && isLoopProcess(from) !== false) {
       await sleep(POLL_MS)
       continue
@@ -260,9 +262,9 @@ async function takeLock(lock: string, repo: string, from: number | null = null):
   throw new Error(`${lock} 를 ${startWaitMs() / 1000}초 안에 얻지 못했다`)
 }
 
-function releaseLock(lock: string): void {
+export function releaseLock(lock: string, self = process.pid): void {
   try {
-    if ((readText(lock) ?? '').trim() === String(process.pid)) unlinkSync(lock)
+    if ((readText(lock) ?? '').trim() === String(self)) unlinkSync(lock)
   } catch {
     // 이미 없거나 다른 루프가 쥐었다. 남의 잠금은 지우지 않는다
   }
@@ -372,8 +374,8 @@ function boundRun(): string | null | undefined {
 }
 
 // --start 가 넘긴 명의. 넘기지 않았으면(--foreground 를 직접 띄웠다) 여기서 읽는다. 결과의 뜻은 boundRun 과 같다
-function inheritedBound(): string | null | undefined {
-  const raw = process.env[BOUND_ENV]
+function inheritedBound(env: NodeJS.ProcessEnv = process.env): string | null | undefined {
+  const raw = env[BOUND_ENV]
   if (raw === undefined) return boundRun()
   try {
     const parsed = JSON.parse(raw) as { run?: unknown }
@@ -627,14 +629,14 @@ async function takeOver(ctx: Context, entrypoint: string, drop: string[], confir
 // 넘겨받거나 터미널을 바꿀 때 새 루프에 넘기는 남길 Run 목록(JSON 배열)
 const KEEP_ENV = 'ORCH_LOOP_KEEP_RUNS'
 
-function keptRuns(): Set<string> {
+function keptRuns(env: NodeJS.ProcessEnv = process.env): Set<string> {
   try {
-    const parsed = JSON.parse(process.env[KEEP_ENV] ?? '[]') as unknown
+    const parsed = JSON.parse(env[KEEP_ENV] ?? '[]') as unknown
     return new Set(Array.isArray(parsed) ? parsed.filter((r): r is string => typeof r === 'string') : [])
   } catch {
     return new Set()
   } finally {
-    delete process.env[KEEP_ENV]
+    delete env[KEEP_ENV]
   }
 }
 
@@ -772,7 +774,7 @@ async function launchOnce(ctx: Context, entrypoint: string, renew: boolean, rejo
   // 늦게라도 살아나 따로 도는 루프를 남기지 않는다. 실패로 알린 루프가 돌면 코디네이터가 모르는 루프가 된다
   if (pid !== undefined) {
     try {
-      process.kill(pid, 'SIGTERM')
+      signal(pid, 'SIGTERM')
     } catch {
       // 이미 끝났다
     }
@@ -781,17 +783,27 @@ async function launchOnce(ctx: Context, entrypoint: string, renew: boolean, rejo
   return 1
 }
 
-type SpawnedLoop = { pid: number | undefined; exited: number | null; failed: string | null }
+export type SpawnedLoop = { pid: number | undefined; exited: number | null; failed: string | null }
+// --foreground 자식을 띄우는 자리. 테스트는 withLoopSpawner 로 가짜 프로세스 표의 자식을 끼운다. env 는 자식이 받을 환경 전체다
+export type LoopSpawner = (ctx: Context, env: NodeJS.ProcessEnv) => SpawnedLoop
+const spawners = new AsyncLocalStorage<LoopSpawner>()
+
+export function withLoopSpawner<T>(spawner: LoopSpawner, action: () => T): T {
+  return spawners.run(spawner, action)
+}
 
 // --foreground 자식을 띄운다. 끝난 코드와 띄우기 실패는 돌려준 값에 쌓인다
 function spawnLoop(ctx: Context, entrypoint: string, bound: string | null | undefined, keep: string[]): SpawnedLoop {
+  const env = {
+    ...process.env,
+    [BOUND_ENV]: JSON.stringify(bound === undefined ? {} : { run: bound }),
+    [KEEP_ENV]: JSON.stringify(keep),
+  }
+  const injected = spawners.getStore()
+  if (injected) return injected(ctx, env)
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', entrypoint, ...passArgs(ctx), '--foreground'], {
     cwd: ctx.repo,
-    env: {
-      ...process.env,
-      [BOUND_ENV]: JSON.stringify(bound === undefined ? {} : { run: bound }),
-      [KEEP_ENV]: JSON.stringify(keep),
-    },
+    env,
     detached: true,
     stdio: 'ignore',
   })
@@ -973,7 +985,7 @@ async function terminateLoop(repo: string, pid: number): Promise<number> {
 
 async function terminate(pid: number): Promise<{ kind: 'stopped' | 'timeout'; pid: number }> {
   try {
-    process.kill(pid, 'SIGTERM')
+    signal(pid, 'SIGTERM')
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e
   }
@@ -1037,6 +1049,72 @@ function tickResult(done: RunResult, staleLogged = false): { result: TickResult 
 // 테스트 진입점(tests/fixtures/orch-loop-run.ts)만 --once 에서 같은 프로세스 호출을 넘겨 node 를 한 번 덜 띄운다
 export type TickRunner = (args: string[], opts: RunOptions) => Promise<RunResult>
 
+// 잠금을 얻은 --foreground 가 Run 등록을 맞추고 처음 loop.json 을 쓴다. self 는 loop.json 에 적을 pid 다(테스트의 가짜 자식만 이 프로세스가 아니다)
+// env 는 이 루프가 받은 환경이다(ORCH_LOOP_BOUND, ORCH_LOOP_KEEP_RUNS, ORCA_TERMINAL_HANDLE 을 읽는다)
+function openState(ctx: Context, handover: { from: number; had_runs: boolean } | null, self: number, env: NodeJS.ProcessEnv = process.env): LoopState {
+  // 새로 뜬 루프는 앞 루프가 마지막으로 살아 있던 때(alive_at)까지의 등록을 지운다. 끝난 세션의 Run 을 계속 맡지 않게 한다.
+  // 그 뒤의 등록은 살아 있는 세션이 동시에 --start 한 것이라 남긴다. 앞 loop.json 이 없으면 지우지 않는다(머리 주석의 「Run」)
+  const before = readLoop(ctx.repo)
+  const cutoff = typeof before?.alive_at === 'string' ? Date.parse(before.alive_at) : Number.NaN
+  const restartNotices: Record<string, string> = {}
+  if (isObject(before?.restart_notices))
+    for (const [run, since] of Object.entries(before.restart_notices)) {
+      if (typeof since === 'string') restartNotices[run] = since
+    }
+  if (Number.isFinite(cutoff) && Date.now() - cutoff > Math.max(3 * (before?.tick_sec ?? 300), 120) * 1000) {
+    for (const entry of registeredRuns(ctx.repo)) {
+      restartNotices[entry.run] ??= before!.alive_at
+    }
+  }
+  const keep = keptRuns(env)
+  if (!handover)
+    for (const entry of registeredRuns(ctx.repo)) {
+      if (entry.run === ctx.run || keep.has(entry.run) || !Number.isFinite(cutoff)) continue
+      const at = Date.parse(entry.registered_at)
+      if (Number.isFinite(at) && at > cutoff) continue
+      unregisterRun(ctx.repo, entry.run)
+      log(`앞 루프의 Run ${entry.run} 등록을 지웠다. 그 세션이 살아 있으면 LOOP-RESTARTED 메시지나 doctor 안내를 따라 다시 등록한다`)
+    }
+  if (!handover && ctx.run) registerRun(ctx.repo, ctx.run, ctx.specsDir)
+  const runs = registeredRuns(ctx.repo).map((entry) => entry.run)
+  const previous = readLoop(ctx.repo)
+  const errors = previous && typeof previous.errors === 'object' && previous.errors !== null && !Array.isArray(previous.errors) ? previous.errors : {}
+  const ci = ciEntries(previous?.ci)
+  const stalls = stallEntries(previous?.stalls)
+  // 뒤의 --start 가 합류를 판정할 수 있게 이 프로세스가 묶인 Run 을 적는다. 읽지 못하면 적지 않는다(머리 주석의 「명의」)
+  const bound = inheritedBound(env)
+  const now = iso()
+  const state: LoopState = {
+    pid: self,
+    bundle_version: bundleVersion(ownBundle()),
+    ...(bound === undefined ? {} : { bound_run: bound }),
+    ...(env.ORCA_TERMINAL_HANDLE ? { terminal_handle: env.ORCA_TERMINAL_HANDLE } : {}),
+    run: runs[0] ?? ctx.run,
+    runs,
+    repo: ctx.repo,
+    tick_sec: ctx.tickSec,
+    restart_notices: restartNotices,
+    started_at: now,
+    alive_at: now,
+    last_tick: null,
+    ticks: 0,
+    errors: { ...errors },
+    ci,
+    stalls,
+  }
+  writeLoop(ctx.repo, state)
+  return state
+}
+
+// 테스트의 가짜 프로세스 표(withLoopSpawner)가 띄운 --foreground 자식의 시작을 이 프로세스에서 한다. 틱은 돌지 않는다.
+// 잠금을 얻으면 loop.json 을 쓰고 null, 살아 있는 다른 루프가 쥐었으면 그 pid 다. env 는 자식이 받았을 환경이다
+export async function openLoopAs(ctx: Context, self: number, env: NodeJS.ProcessEnv): Promise<number | null> {
+  const holder = await takeLock(lockFile(ctx.repo), ctx.repo, null, self)
+  if (holder !== null) return holder
+  openState(ctx, null, self, env)
+  return null
+}
+
 export async function foreground(ctx: Context, once: boolean, interval: number, entrypoint: string, tickRunner?: TickRunner): Promise<number> {
   const runTick: TickRunner = tickRunner ?? ((args, opts) => runAsync(scriptCommand(entrypoint, args), opts))
   let handover: { from: number; had_runs: boolean } | null = null
@@ -1066,59 +1144,12 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   process.on('exit', () => releaseLock(lock))
   // 플러그인 갱신으로 새 번들의 루프가 뜨면 진입점을 거치지 않는다. 이 번들의 기본값으로 설정 참고 파일을 맞춘다(실패해도 루프는 돈다)
   refreshInChild(ctx.repo, fileURLToPath(new URL('..', import.meta.url)))
-  // 새로 뜬 루프는 앞 루프가 마지막으로 살아 있던 때(alive_at)까지의 등록을 지운다. 끝난 세션의 Run 을 계속 맡지 않게 한다.
-  // 그 뒤의 등록은 살아 있는 세션이 동시에 --start 한 것이라 남긴다. 앞 loop.json 이 없으면 지우지 않는다(머리 주석의 「Run」)
-  const before = readLoop(ctx.repo)
-  const cutoff = typeof before?.alive_at === 'string' ? Date.parse(before.alive_at) : Number.NaN
-  const restartNotices: Record<string, string> = {}
-  if (isObject(before?.restart_notices))
-    for (const [run, since] of Object.entries(before.restart_notices)) {
-      if (typeof since === 'string') restartNotices[run] = since
-    }
-  if (Number.isFinite(cutoff) && Date.now() - cutoff > Math.max(3 * (before?.tick_sec ?? 300), 120) * 1000) {
-    for (const entry of registeredRuns(ctx.repo)) {
-      restartNotices[entry.run] ??= before!.alive_at
-    }
-  }
-  const keep = keptRuns()
-  if (!handover)
-    for (const entry of registeredRuns(ctx.repo)) {
-      if (entry.run === ctx.run || keep.has(entry.run) || !Number.isFinite(cutoff)) continue
-      const at = Date.parse(entry.registered_at)
-      if (Number.isFinite(at) && at > cutoff) continue
-      unregisterRun(ctx.repo, entry.run)
-      log(`앞 루프의 Run ${entry.run} 등록을 지웠다. 그 세션이 살아 있으면 LOOP-RESTARTED 메시지나 doctor 안내를 따라 다시 등록한다`)
-    }
-  if (!handover && ctx.run) registerRun(ctx.repo, ctx.run, ctx.specsDir)
-  let runs = registeredRuns(ctx.repo).map((entry) => entry.run)
+  const state = openState(ctx, handover, process.pid)
+  // 다시 시작 알림은 보내면 loop.json 의 기록에서도 지운다. 같은 객체다
+  const restartNotices = (state.restart_notices ??= {}) as Record<string, string>
+  let runs = state.runs ?? []
   // 등록된 Run 이 있던 루프는 마지막 Run 이 빠지면 끝난다. 처음부터 Run 이 없던 루프는 --stop 까지 돈다(머리 주석의 「Run」)
   let hadRuns = handover?.had_runs || runs.length > 0
-  const previous = readLoop(ctx.repo)
-  const errors = previous && typeof previous.errors === 'object' && previous.errors !== null && !Array.isArray(previous.errors) ? previous.errors : {}
-  const ci = ciEntries(previous?.ci)
-  const stalls = stallEntries(previous?.stalls)
-  // 뒤의 --start 가 합류를 판정할 수 있게 이 프로세스가 묶인 Run 을 적는다. 읽지 못하면 적지 않는다(머리 주석의 「명의」)
-  const bound = inheritedBound()
-  const now = iso()
-  const state: LoopState = {
-    pid: process.pid,
-    bundle_version: bundleVersion(ownBundle()),
-    ...(bound === undefined ? {} : { bound_run: bound }),
-    ...(process.env.ORCA_TERMINAL_HANDLE ? { terminal_handle: process.env.ORCA_TERMINAL_HANDLE } : {}),
-    run: runs[0] ?? ctx.run,
-    runs,
-    repo: ctx.repo,
-    tick_sec: ctx.tickSec,
-    restart_notices: restartNotices,
-    started_at: now,
-    alive_at: now,
-    last_tick: null,
-    ticks: 0,
-    errors: { ...errors },
-    ci,
-    stalls,
-  }
-  writeLoop(ctx.repo, state)
   // 이 쓰기 전의 stderr(설정 오류로 2 로 끝나는 경우)는 부모가 handover.err 에서 읽는다. 그 뒤로는 캡처 파일에 쓰지 않는다.
   if (handover) releaseHandoverStderr()
   if (runs.length === 0 && !ctx.run) log('경고: Run id 가 없어 질문 확인을 건너뛴다. --run 이나 finish.run 으로 준다')

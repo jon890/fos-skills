@@ -17,7 +17,7 @@ import type { RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
 import type { TickRunner } from '../../scripts/loop/lifecycle.ts'
 import { main, reportError } from '../../scripts/loop/orch-loop.ts'
 import { setLogFile } from '../../scripts/loop/steps/shared.ts'
-import { inProcess } from './in-process.ts'
+import { inProcess, testReport } from './in-process.ts'
 import type { InProcessOptions, InProcessResult } from './in-process.ts'
 import { repoGit } from './repo-git.ts'
 
@@ -101,10 +101,10 @@ function viaRun<T>(action: () => T): T {
 }
 
 // 루프 main 을 한 번 부른다. env 는 지금 환경 위에 덮고, runner 는 run 과 runAsync 가 부를 가짜다(기본은 저장소 위치만 답한다).
-// --once 없는 --foreground 는 테스트가 Run 등록을 지울 때까지 돈다. 그동안 출력을 가로채지 않는다(in-process.ts 의 passOutput)
+// --once 없는 --foreground 는 테스트가 Run 등록을 지울 때까지 돈다. 그동안 출력을 가로채지 않는다(in-process.ts 의 passOutput). opts.passOutput 으로 바꾼다
 export async function loopCall(
   argv: string[],
-  opts: { env?: InProcessOptions['env']; cwd?: string; runner?: CallRunner; asyncRunner?: InProcessOptions['asyncRunner']; tick?: TickRunner; now?: number } = {},
+  opts: { env?: InProcessOptions['env']; cwd?: string; runner?: CallRunner; asyncRunner?: InProcessOptions['asyncRunner']; tick?: TickRunner; now?: number; passOutput?: boolean } = {},
 ): Promise<InProcessResult> {
   const before = new Map(PROCESS_EVENTS.map((event) => [event, new Set(process.listeners(event))]))
   try {
@@ -112,7 +112,7 @@ export async function loopCall(
       env: opts.env,
       cwd: opts.cwd,
       now: opts.now,
-      passOutput: argv.includes('--foreground') && !argv.includes('--once'),
+      passOutput: opts.passOutput ?? (argv.includes('--foreground') && !argv.includes('--once')),
       runner: opts.runner ?? ((args, runOpts, refuse) => repoGit(refuse)(args, runOpts)),
       asyncRunner: opts.asyncRunner,
     })
@@ -145,6 +145,8 @@ export const inProcessTick: TickRunner = async (args) => {
     if (callback) queueMicrotask(callback)
   }
   process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => {
+    // node --test 의 결과 보고는 가로채지 않는다(in-process.ts 의 testReport)
+    if (testReport(data)) return out.call(process.stdout, data, ...(rest as []))
     stdout += text(data)
     done(rest)
     return true

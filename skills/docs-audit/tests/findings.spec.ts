@@ -1,36 +1,32 @@
 // docs-audit 의 findings 명령 경계 테스트. 검사기 출력을 한 줄 한 지적 데이터로 남기고,
 // 리포트 집계와 후속 범위 대조가 그 데이터에서 나오는지 본다. 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
+// 프로세스를 띄우지 않는다. tests/inproc.ts 가 main 을 부르고 git 을 디스크의 파일로 답하는 가짜로 대신한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { HEAD, markRepo, run as runScript } from './inproc.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', join(import.meta.dirname, '..', 'scripts', 'findings.ts')]
+const SCRIPT = 'findings.ts'
 // ──
 
 const roots: string[] = []
 after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })))
 
-const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }
-
 // 커밋 하나가 있는 임시 저장소를 만들고, 그 안에서 명령을 부르는 함수를 돌려준다
 function repo(files: Record<string, string>) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'findings-')))
   roots.push(root)
-  spawnSync('git', ['init', '-q', '.'], { cwd: root, env })
+  markRepo(root)
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true })
     writeFileSync(join(root, name), text)
   }
-  spawnSync('git', ['add', '-A'], { cwd: root, env })
-  spawnSync('git', ['commit', '-qm', 'init'], { cwd: root, env })
   const run = (args: string[], input = '') => {
-    const done = spawnSync(COMMAND[0], [...COMMAND.slice(1), ...args], { cwd: root, env, encoding: 'utf8', input })
-    return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+    return runScript(SCRIPT, args, { cwd: root, input })
   }
   const rows = (name: string) =>
     readFileSync(join(root, name), 'utf8')
@@ -67,7 +63,7 @@ describe('findings record', () => {
     assert.equal(done.code, 0, done.stderr)
     assert.equal(done.stdout, '기록: 5건, 2개 파일 → f.jsonl\n')
     const rows = r.rows('f.jsonl')
-    const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: r.root, encoding: 'utf8' }).stdout.trim()
+    const head = HEAD
     assert.deepEqual(
       rows.map((row) => [row.file, row.line, row.rule, row.severity]),
       [

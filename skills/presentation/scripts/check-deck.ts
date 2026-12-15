@@ -10,11 +10,10 @@
 //
 // 종료 코드: 0 통과, 1 위반, 2 검사기가 돌지 못함
 
-import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { isMain, write } from './io.ts'
+import { isMain, spawnSync, write } from './io.ts'
 
 // 발표 고유 금지어. 전역 매핑 표에 없고 덱에서만 문제가 되는 것만 둔다.
 export const DECK_BANNED = ['굳혔다', '굳혀', '띄울 곳', '확인할 방법이 없', '당연히 된다', '정직하게', '솔직히 말하면'] as const
@@ -25,14 +24,18 @@ export const DECK_BANNED = ['굳혔다', '굳혀', '띄울 곳', '확인할 방�
 // 그 검사기를 자식 프로세스로 부른다(스킬은 다른 스킬 폴더를 import 하지 않는다).
 // 팀 배치의 형제 korean-check 또는 이 저장소의 내보내기 전용 원본을 쓴다.
 // 다른 위치에 있으면 KOREAN_CHECK_DIR 로 그 스킬 디렉터리를 준다.
-const SKILL = resolve(import.meta.dirname, '..')
-const PARENT = resolve(SKILL, '..')
-const ROOT = ['skills', 'export-only-skills'].includes(basename(PARENT)) ? resolve(PARENT, '..') : PARENT
-const SIBLING_CHECK = join(PARENT, 'korean-check')
-const expandUser = (path: string) => (path === '~' || path.startsWith('~/') ? homedir() + path.slice(1) : path)
-const KOREAN_CHECK = expandUser(process.env.KOREAN_CHECK_DIR ?? (existsSync(SIBLING_CHECK) && statSync(SIBLING_CHECK).isDirectory() ? SIBLING_CHECK : join(ROOT, 'export-only-skills', 'korean-check')))
-const RULES = join(KOREAN_CHECK, 'references', 'korean-style.md')
-const STYLE_CHECKERS: [string, string[]][] = [[join(KOREAN_CHECK, 'scripts', 'korean-style-check.ts'), [process.execPath]]]
+// 홈은 env 의 HOME 을 먼저 본다(os.homedir 와 같다). 테스트가 env 로 임시 홈을 준다
+const expandUser = (path: string, env: NodeJS.ProcessEnv) => (path === '~' || path.startsWith('~/') ? (env.HOME || homedir()) + path.slice(1) : path)
+
+// 스킬 폴더에서 저장소 루트와 korean-check 위치를 정한다. 테스트는 main 의 opts 로 임시 스킬 폴더와 env 를 준다
+type Paths = { root: string; env: NodeJS.ProcessEnv; koreanCheck: string; rules: string; styleCheckers: [string, string[]][] }
+function paths(skill: string, env: NodeJS.ProcessEnv): Paths {
+  const parent = resolve(skill, '..')
+  const root = ['skills', 'export-only-skills'].includes(basename(parent)) ? resolve(parent, '..') : parent
+  const sibling = join(parent, 'korean-check')
+  const koreanCheck = expandUser(env.KOREAN_CHECK_DIR ?? (existsSync(sibling) && statSync(sibling).isDirectory() ? sibling : join(root, 'export-only-skills', 'korean-check')), env)
+  return { root, env, koreanCheck, rules: join(koreanCheck, 'references', 'korean-style.md'), styleCheckers: [[join(koreanCheck, 'scripts', 'korean-style-check.ts'), [process.execPath]]] }
+}
 
 const isFile = (path: string) => existsSync(path) && statSync(path).isFile()
 const head = (text: string, n: number) => Array.from(text).slice(0, n).join('')
@@ -67,9 +70,9 @@ export function pyRepr(text: string): string {
 
 // korean-check 검사기가 보는 전역 금지어를 덱의 산문에서 찾는다. 낱말을 처음 나온 차례로 낸다.
 // 검사기가 없으면 null 이다. 매핑 표에서 금지어를 뽑지 못해 검사기가 돌지 못하면 오류를 던진다.
-function globalBanned(prose: string): string[] | null {
-  const checker = STYLE_CHECKERS.find(([path]) => isFile(path))
-  if (!isFile(RULES) || !checker) return null
+function globalBanned(prose: string, p: Paths): string[] | null {
+  const checker = p.styleCheckers.find(([path]) => isFile(path))
+  if (!isFile(p.rules) || !checker) return null
   const dir = mkdtempSync(join(tmpdir(), 'check-deck-'))
   try {
     const md = join(dir, 'prose.md')
@@ -80,8 +83,8 @@ function globalBanned(prose: string): string[] | null {
         .map((line) => `\\${line}`)
         .join('\n')}\n`,
     )
-    const done = spawnSync(checker[1][0], [...checker[1].slice(1), checker[0], md], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, KOREAN_STYLE_RULES: RULES } })
-    if (done.status !== 0 && done.status !== 1) throw new Error(`매핑 표에서 금지어를 추출하지 못했다: ${RULES}`)
+    const done = spawnSync(checker[1][0], [...checker[1].slice(1), checker[0], md], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, KOREAN_STYLE_RULES: p.rules } })
+    if (done.status !== 0 && done.status !== 1) throw new Error(`매핑 표에서 금지어를 추출하지 못했다: ${p.rules}`)
     const terms: string[] = []
     for (const line of splitLines(done.stdout ?? '')) {
       const m = /금지어 "(.*)" \(열 \d+/.exec(line)
@@ -100,7 +103,8 @@ function readText(path: string): string {
 
 const WORD = '[\\p{L}\\p{N}_]'
 
-export function main(argv: string[]): number {
+export function main(argv: string[], opts: { skill?: string; env?: NodeJS.ProcessEnv } = {}): number {
+  const p = paths(opts.skill ?? resolve(import.meta.dirname, '..'), opts.env ?? process.env)
   const args = argv.filter((a) => !a.startsWith('--'))
   const useBrowser = argv.includes('--browser')
   if (!args.length) {
@@ -179,20 +183,20 @@ export function main(argv: string[]): number {
   prose = prose.replace(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/g, '')
   let terms: string[] | null
   try {
-    terms = globalBanned(prose)
+    terms = globalBanned(prose, p)
   } catch (error) {
     write(2, `${(error as Error).message}\n`)
     return 2
   }
   if (terms === null) {
-    note.push(`${KOREAN_CHECK} 가 없어 전역 금지어를 못 봤다`)
+    note.push(`${p.koreanCheck} 가 없어 전역 금지어를 못 봤다`)
     terms = []
   }
   for (const term of terms) bad.push(`금지어: ${term}`)
   for (const w of DECK_BANNED) if (prose.includes(w)) bad.push(`금지어: ${w}`)
 
   for (const line of note) write(1, `· ${line}\n`)
-  if (useBrowser) bad.push(...browserOverflow(path))
+  if (useBrowser) bad.push(...browserOverflow(path, p))
   if (bad.length) {
     write(1, '\n')
     for (const line of bad) write(1, `✗ ${line}\n`)
@@ -203,8 +207,8 @@ export function main(argv: string[]): number {
 }
 
 // 플러그인 래퍼, 스킬 안의 드라이버, 개인 링크 순으로 찾는다.
-function findDriver(): string | null {
-  for (const candidate of [join(ROOT, 'bin', 'browser-driver'), join(ROOT, 'skills', 'browser', 'browser-driver', 'browser_driver.ts'), expandUser('~/.claude/scripts/browser-driver')]) {
+function findDriver(p: Paths): string | null {
+  for (const candidate of [join(p.root, 'bin', 'browser-driver'), join(p.root, 'skills', 'browser', 'browser-driver', 'browser_driver.ts'), expandUser('~/.claude/scripts/browser-driver', p.env)]) {
     try {
       if (!isFile(candidate)) continue
       accessSync(candidate, constants.X_OK)
@@ -230,8 +234,8 @@ function drive(driver: string, args: string[], seconds: number): { status: numbe
 // 드라이버가 아예 없는 것과 있는데 실패한 것을 구분한다.
 // 없으면 건너뛰고, 실패는 위반으로 낸다. `--browser` 통과 여부가 판정 기준인데
 // 실패를 통과로 끝내면 종료 코드로 둘을 구분할 수 없다.
-function browserOverflow(path: string): string[] {
-  const driver = findDriver()
+function browserOverflow(path: string, p: Paths): string[] {
+  const driver = findDriver(p)
   if (!driver) {
     write(1, '· browser-driver 가 없어 넘침을 못 봤다\n')
     return []

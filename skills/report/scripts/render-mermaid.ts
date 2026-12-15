@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { check, parseHtml } from './check-report.ts'
 import { classDefNames, dropClassPathStroke } from './hand-drawn.ts'
+import { isMain, spawnSync, write } from './io.ts'
 
 const MERMAID_CLI = '@mermaid-js/mermaid-cli@12.2.0'
 function findBlocks(html: string) {
@@ -134,13 +134,13 @@ function scopeSvgIds(svg: string, svgId: string): string {
   return scoped.replace(/url\((['"]?)#([^'")\s]+)\1\)/g, (ref, quote: string, id: string) => (ids.has(id) ? `url(${quote}#${ids.get(id)}${quote})` : ref))
 }
 
-function main(file: string): number {
+function renderFile(file: string): number {
   const html = readFileSync(file, 'utf8')
   const blocks = findBlocks(html)
   if (blocks.length === 0) return 0
   const chrome = findChrome()
   if (!chrome) {
-    console.error('설치된 Chrome 을 찾지 못해 Mermaid 코드 블록을 그대로 두었다. REPORT_CHROME_PATH 로 실행 파일을 지정할 수 있다.')
+    write(2, '설치된 Chrome 을 찾지 못해 Mermaid 코드 블록을 그대로 두었다. REPORT_CHROME_PATH 로 실행 파일을 지정할 수 있다.\n')
     return 1
   }
 
@@ -153,7 +153,7 @@ function main(file: string): number {
     let failed = false
     for (const block of blocks) {
       if (/^\s*(?:flowchart|graph)\b/m.test(block.source) && !/^\s*classDef\s/m.test(block.source)) {
-        console.warn(`${file}:${block.line}: classDef 로 노드 종류마다 색을 지정한다.`)
+        write(2, `${file}:${block.line}: classDef 로 노드 종류마다 색을 지정한다.\n`)
       }
       try {
         const svg = render(block.source, dir)
@@ -161,7 +161,7 @@ function main(file: string): number {
         offset = block.end
       } catch (error) {
         failed = true
-        console.error(`${file}:${block.line}: Mermaid 렌더링에 실패해 코드 블록을 그대로 두었다. ${String(error)}`)
+        write(2, `${file}:${block.line}: Mermaid 렌더링에 실패해 코드 블록을 그대로 두었다. ${String(error)}\n`)
       }
     }
     if (offset > 0) writeFileSync(file, parts.join('') + html.slice(offset))
@@ -171,10 +171,15 @@ function main(file: string): number {
   }
 }
 
-try {
-  if (process.argv.length !== 3) throw new Error('사용법: render-mermaid.ts 보고서.html')
-  process.exitCode = main(process.argv[2])
-} catch (error) {
-  console.error(String(error))
-  process.exitCode = 2
+// 명령 본체. argv 는 명령 이름 뒤의 인자다. 종료 코드 0 모두 바꿨거나 블록이 없다, 1 바꾸지 못한 블록이 있다, 2 인자나 파일 오류
+export function main(argv: string[]): number {
+  try {
+    if (argv.length !== 1) throw new Error('사용법: render-mermaid.ts 보고서.html')
+    return renderFile(argv[0])
+  } catch (error) {
+    write(2, `${String(error)}\n`)
+    return 2
+  }
 }
+
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

@@ -4939,6 +4939,188 @@
    }
   },
   {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "sel"
+   ],
+   "note": "고르기용 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "sel/a.txt",
+   "text": "a\n"
+  },
+  {
+   "write": "sel/b.txt",
+   "text": "b\n"
+  },
+  {
+   "write": "sel/d.txt",
+   "text": "d\n"
+  },
+  {
+   "cwd": "sel",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "고르기용 첫 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "sel",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "init"
+   ],
+   "note": "고르기용 첫 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "sel/a.txt",
+   "text": "a2\n"
+  },
+  {
+   "write": "sel/untracked.txt",
+   "text": "u\n"
+  },
+  {
+   "cwd": "sel",
+   "git": [
+    "commit",
+    "-qam",
+    "change"
+   ],
+   "note": "묶은 옵션으로 추적 파일의 수정만 커밋한다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "sel",
+   "git": [
+    "log",
+    "-1",
+    "--format=",
+    "--name-only",
+    "-z"
+   ],
+   "note": "묶은 옵션 커밋에 든 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "a.txt\u0000"
+   }
+  },
+  {
+   "write": "sel/b.txt",
+   "text": "b2\n"
+  },
+  {
+   "rm": "sel/d.txt"
+  },
+  {
+   "cwd": "sel",
+   "git": [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    "HEAD"
+   ],
+   "note": "커밋과 작업 트리 사이의 바뀐 이름",
+   "expect": {
+    "code": 0,
+    "stdout": "b.txt\u0000d.txt\u0000"
+   }
+  },
+  {
+   "cwd": "sel",
+   "git": [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "--diff-filter=D",
+    "-z",
+    "HEAD"
+   ],
+   "note": "커밋과 작업 트리 사이의 지운 이름",
+   "expect": {
+    "code": 0,
+    "stdout": "d.txt\u0000"
+   }
+  },
+  {
+   "cwd": "sel",
+   "git": [
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "-z"
+   ],
+   "note": "추적하지 않는 파일(긴 옵션)",
+   "expect": {
+    "code": 0,
+    "stdout": "untracked.txt\u0000"
+   }
+  },
+  {
+   "cwd": "sel",
+   "git": [
+    "ls-files",
+    "-z",
+    "--cached",
+    "--others",
+    "--exclude-standard"
+   ],
+   "note": "추적하거나 무시하지 않는 파일(긴 옵션)",
+   "expect": {
+    "code": 0,
+    "stdout": "untracked.txt\u0000a.txt\u0000b.txt\u0000d.txt\u0000"
+   }
+  },
+  {
+   "cwd": "sel",
+   "git": [
+    "checkout",
+    "-q",
+    "--",
+    "."
+   ],
+   "note": "작업 파일을 색인 내용으로 되돌린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "sel",
+   "git": [
+    "status",
+    "--porcelain"
+   ],
+   "note": "되돌린 뒤 상태",
+   "expect": {
+    "code": 0,
+    "stdout": "?? untracked.txt\n"
+   }
+  },
+  {
    "cwd": "h",
    "git": [
     "diff",

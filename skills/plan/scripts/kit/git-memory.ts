@@ -544,21 +544,29 @@ export class MemoryGit {
     return join(repo.common, 'worktrees', basename(tree.dir))
   }
 
-  cmdCommit(argv: string[], cwd: string, all: string[]): GitResult {
-    const args = splitShort(argv, 'qamn')
+  cmdCommit(args: string[], cwd: string, all: string[]): GitResult {
     const { repo, tree } = this.worktreeOf(cwd)
     let message: string | undefined
     let allowEmpty = false
-    // -a 는 추적하는 파일의 디스크 변경(수정과 삭제)을 먼저 색인에 넣는다. 새 파일은 넣지 않는다
     let stageTracked = false
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i]
-      if (a === '-m') message = args[++i]
-      else if (a === '-a' || a === '--all') stageTracked = true
+    // 짧은 옵션은 묶어 써도 된다(-qam <메시지>). m 은 묶음 끝에서만 다음 인자를 받는다
+    const flags = args.flatMap((a) =>
+      /^-[qanm]{2,}$/.test(a)
+        ? a
+            .slice(1)
+            .split('')
+            .map((c) => `-${c}`)
+        : [a],
+    )
+    for (let i = 0; i < flags.length; i++) {
+      const a = flags[i]
+      if (a === '-m') message = flags[++i]
+      else if (a === '-a') stageTracked = true
       else if (a === '--allow-empty') allowEmpty = true
       else if (a !== '-q' && a !== '--quiet' && a !== '--no-verify' && a !== '-n') return unsupported(all)
     }
     if (message === undefined) return unsupported(all)
+    // -a 는 추적하는 파일의 수정과 삭제를 먼저 스테이징한다. 새 파일은 넣지 않는다
     if (stageTracked) {
       for (const path of Object.keys(tree.index)) {
         const file = join(tree.dir, path)
@@ -1063,6 +1071,20 @@ export class MemoryGit {
       const end = args.includes('-z') ? '\0' : '\n'
       return ok(
         this.changes(from, to, filter)
+          .map((c) => `${c.path}${end}`)
+          .join(''),
+      )
+    }
+    // 커밋 하나와 작업 트리의 이름 목록(diff --name-only [--no-renames] [--diff-filter=X] [-z] <커밋>). 작업 트리는 색인에 있는 파일의 디스크 내용이다
+    if (revs.length === 1 && args.includes('--name-only') && !args.includes('--') && !args.includes('--cached') && !args.includes('--staged')) {
+      if (args.some((a) => a.startsWith('-') && !['--name-only', '--no-renames', '-z'].includes(a) && !a.startsWith('--diff-filter='))) return unsupported(all)
+      const { repo, tree } = this.worktreeOf(cwd)
+      const from = this.treeOf(this.mustResolve(repo, tree, revs[0]))
+      const work: Tree = {}
+      for (const path of Object.keys(tree.index)) if (existsSync(join(tree.dir, path))) work[path] = readFileSync(join(tree.dir, path), 'utf8')
+      const end = args.includes('-z') ? '\0' : '\n'
+      return ok(
+        this.changes(from, work, filter)
           .map((c) => `${c.path}${end}`)
           .join(''),
       )
@@ -1791,6 +1813,14 @@ export class MemoryGit {
   cmdCheckout(args: string[], cwd: string, all: string[]): GitResult {
     const rest = splitShort(args, 'qb').filter((a) => a !== '-q' && a !== '--quiet')
     const { repo, tree } = this.worktreeOf(cwd)
+    // checkout -- <경로...>: 색인의 내용으로 작업 파일을 되돌린다. 색인에 없는 파일은 그대로 둔다
+    if (rest[0] === '--') {
+      const scopes = rest.slice(1).map((spec) => relative(tree.dir, resolve(cwd, spec)).split(sep).join('/'))
+      if (scopes.length === 0) return unsupported(all)
+      const restored = Object.fromEntries(Object.entries(tree.index).filter(([path]) => scopes.some((scope) => scope === '' || path === scope || path.startsWith(`${scope}/`))))
+      this.writeTree(tree.dir, {}, restored)
+      return ok()
+    }
     const from = 'branch' in tree.head ? tree.head.branch : tree.head.detached
     let head: Head
     let to: string

@@ -1,24 +1,32 @@
 // presentation 의 check-deck 명령 경계 테스트. 덱 HTML 을 임시 폴더에 쓰고 stdout 줄, stderr, 종료 코드를 본다.
-// 명령은 자기 위치로 저장소 루트와 korean-check, browser-driver 를 찾으므로 임시 root 에 복사해 부르고, 가짜 드라이버를 둔다.
+// 명령은 스킬 폴더 자리로 저장소 루트와 korean-check, browser-driver 를 찾으므로 임시 root 의 스킬 폴더를 main 에 주고, 가짜 드라이버를 둔다.
+// 프로세스를 띄우지 않는다. main 을 직접 부르고 io.ts 의 useIo 로 출력과 자식 실행을 바꿔 끼운다.
+// korean-check 검사기는 그 모듈의 main 을 같은 프로세스에서 부르고, `node --check` 는 vm 의 문법 검사로, 드라이버는 테스트가 정한 응답으로 대신한다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { DECK_BANNED } from '../scripts/check-deck.ts'
+import { pathToFileURL } from 'node:url'
+import { Script } from 'node:vm'
+import { DECK_BANNED, main } from '../scripts/check-deck.ts'
+import { useIo } from '../scripts/io.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
 const SKILL = join(import.meta.dirname, '..')
-const RUNNER = ['node']
 const SCRIPTS = ['check-deck.ts', 'io.ts']
 // ──
 
 // 전역 금지어 표를 가진 korean-check. 스크립트와 같은 순서로 찾는다: 팀 배치의 형제 korean-check, 없으면 저장소의 내보내기 전용 원본
 const SIBLING_CHECK = join(SKILL, '..', 'korean-check')
 const KOREAN_CHECK = existsSync(SIBLING_CHECK) ? SIBLING_CHECK : join(SKILL, '..', '..', 'export-only-skills', 'korean-check')
+// korean-check 검사기와 그 출력 자리. 명령이 부르는 검사기 경로는 따로 기록하고, 검사는 이 모듈로 한다
+type StyleCheck = { main: (argv: string[]) => number }
+type StyleIo = { useIo: (next: { write?: (fd: 1 | 2, text: string) => void }) => object }
+const styleCheck = (await import(pathToFileURL(join(KOREAN_CHECK, 'scripts', 'korean-style-check.ts')).href)) as StyleCheck
+const styleIo = (await import(pathToFileURL(join(KOREAN_CHECK, 'scripts', 'io.ts')).href)) as StyleIo
 
 const roots: string[] = []
 after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })))
@@ -34,33 +42,84 @@ ${SLIDE(1, true)}${SLIDE(2, false)}<script>var a = 1;</script>
 </body></html>
 `
 
+type Spawned = { status: number; stdout: string; stderr: string }
+// 드라이버 응답. argv 는 드라이버 이름 뒤의 인자다
+type Driver = (argv: string[]) => Spawned
+
+// `node --check <파일>` 대신. 문법 오류면 node 처럼 첫 줄에 `<파일>:<줄>` 을 낸다
+function syntaxCheck(file: string): Spawned {
+  try {
+    new Script(readFileSync(file, 'utf8'), { filename: file })
+    return { status: 0, stdout: '', stderr: '' }
+  } catch (error) {
+    const line = /:(\d+)\n/.exec(String((error as Error).stack))?.[1] ?? '1'
+    return { status: 1, stdout: '', stderr: `${file}:${line}\n${(error as Error).message}\n` }
+  }
+}
+
+// korean-check 검사기를 같은 프로세스에서 부른다. 명령이 준 KOREAN_STYLE_RULES 를 그동안만 쓴다
+function styleRun(args: string[], env: NodeJS.ProcessEnv | undefined): Spawned {
+  const out = { 1: '', 2: '' }
+  const previousIo = styleIo.useIo({ write: (fd, text) => void (out[fd] += text) })
+  const previousRules = process.env.KOREAN_STYLE_RULES
+  process.env.KOREAN_STYLE_RULES = env?.KOREAN_STYLE_RULES
+  try {
+    const status = styleCheck.main(args)
+    return { status, stdout: out[1], stderr: out[2] }
+  } finally {
+    if (previousRules === undefined) delete process.env.KOREAN_STYLE_RULES
+    else process.env.KOREAN_STYLE_RULES = previousRules
+    styleIo.useIo(previousIo)
+  }
+}
+
 function setup() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'check-deck-')))
   roots.push(root)
-  const scripts = join(root, 'skills', 'presentation', 'scripts')
-  mkdirSync(scripts, { recursive: true })
-  for (const name of SCRIPTS) copyFileSync(join(SKILL, 'scripts', name), join(scripts, name))
+  const skill = join(root, 'skills', 'presentation')
+  mkdirSync(join(skill, 'scripts'), { recursive: true })
   const home = join(root, 'home')
   mkdirSync(home)
+  const drivers = new Map<string, Driver>()
+  // 명령이 부른 korean-check 검사기 경로
+  const checkers: string[] = []
   const write = (body: string, name = 'deck.html') => {
     const path = join(root, name)
     writeFileSync(path, body)
     return path
   }
-  const driver = (body: string, relative = 'skills/browser/browser-driver/browser_driver.ts') => {
+  // 실행 파일 자리를 만들고 응답을 정한다. 명령은 실행 권한이 있는 파일만 드라이버로 고른다
+  const driver = (respond: Driver, relative = 'skills/browser/browser-driver/browser_driver.ts') => {
     const path = join(root, relative)
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, `#!${process.execPath}\n${body}`)
+    writeFileSync(path, '#!/usr/bin/env node\n')
     chmodSync(path, 0o755)
+    drivers.set(path, respond)
     return path
+  }
+  const spawn = (command: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }): Spawned => {
+    if (command === process.execPath && args[0] === '--check') return syntaxCheck(args[1])
+    if (command === process.execPath && args[0]?.endsWith('korean-style-check.ts')) {
+      checkers.push(args[0])
+      return styleRun(args.slice(1), opts?.env)
+    }
+    const respond = drivers.get(command)
+    if (!respond) throw new Error(`테스트가 정하지 않은 실행: ${command} ${args.join(' ')}`)
+    return respond(args)
   }
   const run = (args: string[], env: Record<string, string | undefined> = {}) => {
     const merged: Record<string, string | undefined> = { ...process.env, HOME: home, KOREAN_CHECK_DIR: KOREAN_CHECK, ...env }
     for (const key of Object.keys(merged)) if (merged[key] === undefined) delete merged[key]
-    const done = spawnSync(RUNNER[0], [...RUNNER.slice(1), join(scripts, SCRIPTS[0]), ...args], { cwd: root, encoding: 'utf8', env: merged as NodeJS.ProcessEnv })
-    return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+    const out = { 1: '', 2: '' }
+    const previous = useIo({ write: (fd, text) => void (out[fd] += text), spawnSync: spawn as never })
+    try {
+      const code = main(args, { skill, env: merged as NodeJS.ProcessEnv })
+      return { code, stdout: out[1], stderr: out[2] }
+    } finally {
+      useIo(previous)
+    }
   }
-  return { root, write, driver, run }
+  return { root, write, driver, run, checkers }
 }
 
 const bad = (...lines: string[]) => `\n${lines.map((line) => `✗ ${line}\n`).join('')}`
@@ -193,29 +252,26 @@ describe('금지어', () => {
     const env = { KOREAN_CHECK_DIR: undefined }
     const done = s.run([s.write(DECK.replace('안녕 1', '시험 결과'))], env)
     assert.equal(done.stdout, `· 장 2개\n${bad('금지어: 시험')}`)
+    assert.deepEqual(s.checkers, [join(sibling, 'scripts', 'korean-style-check.ts')])
   })
 })
 
 describe('--browser', () => {
   // 인자를 기록하고 open 은 탭 이름을, js 는 넘침 문자열을 낸다
-  const driverBody = (opts: { open?: number; js?: string; jsCode?: number; openErr?: string } = {}) => `const fs = require('node:fs')
-const argv = process.argv.slice(2)
-fs.appendFileSync(${JSON.stringify('LOG')}, argv.slice(0, 2).join(' ') + '\\n')
-if (argv[0] === 'open') {
-  if (${opts.open ?? 0}) { process.stderr.write(${JSON.stringify(opts.openErr ?? '')}); process.exit(${opts.open ?? 0}) }
-  console.log('warming'); console.log('tab-1')
-} else if (argv[0] === 'js') {
-  if (${opts.jsCode ?? 0}) { process.stderr.write('boom'); process.exit(${opts.jsCode ?? 0}) }
-  process.stdout.write(${JSON.stringify(opts.js ?? '')} + '\\n')
-}
-`
+  const respond =
+    (log: string[], opts: { open?: number; js?: string; jsCode?: number; openErr?: string } = {}): Driver =>
+    (argv) => {
+      log.push(argv.slice(0, 2).join(' '))
+      if (argv[0] === 'open') return opts.open ? { status: opts.open, stdout: '', stderr: opts.openErr ?? '' } : { status: 0, stdout: 'warming\ntab-1\n', stderr: '' }
+      if (argv[0] === 'js') return opts.jsCode ? { status: opts.jsCode, stdout: '', stderr: 'boom' } : { status: 0, stdout: `${opts.js ?? ''}\n`, stderr: '' }
+      return { status: 0, stdout: '', stderr: '' }
+    }
 
-  function withDriver(s: ReturnType<typeof setup>, opts?: Parameters<typeof driverBody>[0]) {
-    const log = join(s.root, 'driver.log')
-    s.driver(driverBody(opts).replace('"LOG"', JSON.stringify(log)))
-    return () => (existsLog(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [])
+  function withDriver(s: ReturnType<typeof setup>, opts?: Parameters<typeof respond>[1]) {
+    const log: string[] = []
+    s.driver(respond(log, opts))
+    return () => [...log]
   }
-  const existsLog = (path: string) => spawnSync('test', ['-f', path]).status === 0
 
   test('넘침이 없으면 통과하고 탭을 닫는다', () => {
     const s = setup()
@@ -228,7 +284,7 @@ if (argv[0] === 'open') {
   test('실행 가능한 플러그인 래퍼를 스킬 안의 드라이버보다 먼저 쓴다', () => {
     const s = setup()
     const calls = withDriver(s)
-    const wrapper = s.driver("process.stderr.write('플러그인 래퍼'); process.exit(1)", 'bin/browser-driver')
+    const wrapper = s.driver(() => ({ status: 1, stdout: '', stderr: '플러그인 래퍼' }), 'bin/browser-driver')
     const deck = s.write(DECK)
     assert.match(s.run([deck, '--browser']).stdout, /탭을 열지 못했다 플러그인 래퍼/)
     assert.deepEqual(calls(), [])

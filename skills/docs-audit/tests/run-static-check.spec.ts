@@ -1,15 +1,16 @@
 // docs-audit 의 run_static_check 명령 경계 테스트. static_check 의 종료 코드를 판정 낱말과 표로 옮기는지 본다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
+// 프로세스를 띄우지 않는다. tests/inproc.ts 가 main 을 부르고, 명령이 띄우는 static_check 와 git 을 같은 프로세스에서 대신한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { markRepo, run as runScript } from './inproc.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', join(import.meta.dirname, '..', 'scripts', 'run_static_check.ts')]
+const SCRIPT = 'run_static_check.ts'
 // ──
 
 const roots: string[] = []
@@ -18,14 +19,12 @@ after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true 
 function run(files: Record<string, string>, args: string[] = []) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'run-static-check-')))
   roots.push(root)
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
-  spawnSync('git', ['init', '-q'], { cwd: root, env })
+  markRepo(root)
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true })
     writeFileSync(join(root, name), text)
   }
-  const done = spawnSync(COMMAND[0], [...COMMAND.slice(1), ...args], { cwd: root, env, encoding: 'utf8' })
-  return { code: done.status, stdout: done.stdout, stderr: done.stderr }
+  return runScript(SCRIPT, args, { cwd: root })
 }
 
 const TABLE = '| 검사 | 종료 코드 | 판정 | 출력 줄 수 |\n| --- | --- | --- | --- |\n'

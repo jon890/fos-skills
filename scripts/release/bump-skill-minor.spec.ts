@@ -1,30 +1,20 @@
 // 스킬 major 올림 명령(scripts/bump-skill-minor)의 테스트. 임시 폴더의 가짜 스킬로 변경 전후를 본다.
-// 명령은 자기 위치의 상위 폴더를 저장소로 쓰므로 임시 root 에 복사해 부르고 stdout 과 종료 코드를 본다.
+// 프로세스를 띄우지 않는다. main 에 임시 root 를 주어 부르고 stdout 과 종료 코드를 본다.
 
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { runCommand } from '../../modules/testkit/command.ts'
+import { captureOutput } from '../../modules/testkit/capture.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
 import { checkChangelog } from './check-skill-docs.ts'
-import { planBump } from './bump-skill-minor.ts'
-import { copyFromRepo } from '../lib/boundary.ts'
+import { main, planBump } from './bump-skill-minor.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', 'scripts/release/bump-skill-minor.ts']
-const FILES = [
-  'scripts/release/bump-skill-minor.ts',
-  'scripts/release/check-skill-docs.ts',
-  'scripts/lib/is-main.ts',
-  'scripts/release/skill_changes.ts',
-  'scripts/lib/skill_paths.ts',
-  'modules/kit/args.ts',
-  'modules/kit/py.ts',
-  'export-only-skills/korean-check/scripts/check-readability.ts',
-  'export-only-skills/korean-check/scripts/io.ts',
-  'export-only-skills/korean-check/scripts/kit/py.ts',
-]
+function command(root: string, args: string[]) {
+  const done = captureOutput(() => main(args, root))
+  return { code: done.result, stdout: done.stdout, stderr: done.stderr }
+}
 // ──
 
 const SKILL_MD = '---\nname: demo\nmetadata:\n  version: "0.3.1"\n---\n'
@@ -42,14 +32,13 @@ function read(root: string, path: string): string {
 
 function fixture(t: { after(fn: () => void): void }, changelog = CHANGELOG): string {
   const root = tempDir('bump-minor-', t)
-  copyFromRepo(root, FILES)
   write(root, 'skills/demo/SKILL.md', SKILL_MD)
   write(root, 'skills/demo/CHANGELOG.md', changelog)
   return root
 }
 
 function bump(root: string, args: string[]) {
-  return runCommand([...COMMAND, 'demo', '--date', '2026-11-09', ...args], { cwd: root })
+  return command(root, ['demo', '--date', '2026-11-09', ...args])
 }
 
 describe('bump-skill-minor 명령', () => {
@@ -79,9 +68,9 @@ describe('bump-skill-minor 명령', () => {
     assert.equal(noNote.code, 1)
     assert.match(noNote.stderr, /--note 에서/)
     assert.equal(read(root, 'skills/demo/SKILL.md'), SKILL_MD)
-    assert.equal(runCommand(COMMAND, { cwd: root }).code, 2)
+    assert.equal(command(root, []).code, 2)
     assert.equal(bump(root, ['--bogus']).code, 2)
-    assert.equal(runCommand([...COMMAND, 'demo', '--date', '내일', '--note', 'x'], { cwd: root }).code, 2)
+    assert.equal(command(root, ['demo', '--date', '내일', '--note', 'x']).code, 2)
   })
 
   test('남은 changes 조각은 경고만 한다', (t) => {

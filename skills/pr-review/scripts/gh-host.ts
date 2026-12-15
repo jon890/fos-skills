@@ -21,21 +21,8 @@
 //
 // 종료 코드: 0 호스트를 냈다, 1 origin 주소에서 호스트를 읽지 못했다, 그 밖에는 git remote get-url 이 낸 코드(origin 이 없으면 2)
 
-import { spawnSync } from 'node:child_process'
-import { writeSync } from 'node:fs'
+import { spawnSync, write } from './io.ts'
 import { isMainModule } from './is-main.ts'
-
-// 파이프가 가득 차 EAGAIN 이 나도 다 쓴다. 자식 프로세스와 같은 fd 에 쓰므로 순서가 바뀌지 않게 동기로 쓴다
-export function write(fd: 1 | 2, text: string): void {
-  let buf = Buffer.from(text)
-  while (buf.length) {
-    try {
-      buf = buf.subarray(writeSync(fd, buf))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error
-    }
-  }
-}
 
 export class HostError extends Error {
   code: number

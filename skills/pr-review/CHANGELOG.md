@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.3.4 (2026-12-15)
+
+- 명령의 출력과 자식 실행(gh, ssh, git)을 scripts/io.ts 의 useIo 로 바꿔 끼울 수 있게 모은다. 테스트가 main 을 부르고 프로세스를 띄우지 않는다. 명령의 동작과 출력은 그대로다
+
 ## 0.3.3 (2026-12-07)
 
 - README 의 낫표와 가운뎃점을 따옴표와 쉼표로 고쳤다
