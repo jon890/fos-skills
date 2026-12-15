@@ -84,6 +84,8 @@ export class MemoryGit {
   // 지금 돌고 있는 호출의 env. 커밋 시각(GIT_COMMITTER_DATE)을 읽는다
   private callEnv: Record<string, string | undefined> = {}
   private callInput = ''
+  // 이 호출의 `-c core.quotePath=false`. 이름 상태(--name-status) 출력이 경로를 따옴표로 감쌀지 정한다
+  private rawPaths = false
 
   // 원격 주소를 bare 저장소 폴더로 연결한다. 예전 테스트의 가짜 ssh(GIT_SSH_COMMAND)가 하던 일이다
   route(url: string, bareDir: string): void {
@@ -94,9 +96,11 @@ export class MemoryGit {
   run(args: string[], call: GitCall = {}): GitResult {
     let cwd = realish(call.cwd ?? process.cwd())
     const rest = [...args]
+    this.rawPaths = false
     while (rest[0] === '-C' || rest[0] === '-c') {
       const [flag, value] = rest.splice(0, 2)
       if (flag === '-C') cwd = realish(isAbsolute(value) ? value : join(cwd, value))
+      else if (value.toLowerCase() === 'core.quotepath=false') this.rawPaths = true
     }
     // 없는 폴더에서는 실제 git 처럼 들어가지 못한다
     if (!existsSync(cwd)) return fail(128, `fatal: cannot change to '${cwd}': No such file or directory\n`)
@@ -187,6 +191,18 @@ export class MemoryGit {
     return seen
   }
 
+  // 첫 부모만 따라간 커밋(log --first-parent)
+  private firstParents(repo: Repo, from: string[]): Set<string> {
+    const seen = new Set<string>()
+    for (let sha of from) {
+      while (sha && !seen.has(sha) && repo.objects.has(sha)) {
+        seen.add(sha)
+        sha = this.commit(sha).parents[0]
+      }
+    }
+    return seen
+  }
+
   private copyObjects(from: Repo, to: Repo, tip: string): void {
     for (const sha of this.reachable(from, [tip])) to.objects.add(sha)
   }
@@ -199,6 +215,12 @@ export class MemoryGit {
       let sha = this.resolveRev(repo, tree, tilde[1])
       for (let n = Number(tilde[2] || 1); sha && n > 0; n--) sha = this.commit(sha).parents[0]
       return sha
+    }
+    // <커밋>^<n> 은 n 번째 부모다(^ 만 쓰면 첫 부모)
+    const caret = /^(.*?)\^(\d*)$/.exec(peeled)
+    if (caret) {
+      const sha = this.resolveRev(repo, tree, caret[1])
+      return sha && this.commit(sha).parents[Number(caret[2] || 1) - 1]
     }
     if (peeled === 'HEAD') return this.headSha(repo, tree)
     if (peeled === 'FETCH_HEAD') return tree?.fetchHead
@@ -735,6 +757,13 @@ export class MemoryGit {
     return out
   }
 
+  // --name-status 꼴. 줄마다 `<A|M|D>\t<경로>` 이고, 경로는 core.quotePath 를 끄지 않았으면 따옴표로 감싼다
+  private nameStatus(from: Tree, to: Tree, filter: string | null): string {
+    return this.changes(from, to, filter)
+      .map((c) => `${c.kind}\t${this.rawPaths ? c.path : quotePath(c.path)}\n`)
+      .join('')
+  }
+
   private patch(from: Tree, to: Tree): string {
     let text = ''
     for (const { path, kind } of this.changes(from, to, null)) {
@@ -748,14 +777,30 @@ export class MemoryGit {
   }
 
   cmdDiff(args: string[], cwd: string, all: string[]): GitResult {
-    const known = new Set(['--cached', '--staged', '-U0', '--text', '--no-textconv', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--name-only', '-z'])
+    const known = new Set([
+      '--cached',
+      '--staged',
+      '-U0',
+      '--text',
+      '--no-textconv',
+      '--no-color',
+      '--no-ext-diff',
+      '--no-renames',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      '--name-only',
+      '--name-status',
+      '-z',
+    ])
     const filter = args.find((a) => a.startsWith('--diff-filter='))?.slice('--diff-filter='.length) ?? null
-    // 두 커밋 사이의 이름 목록(diff --name-only <a> <b>)
+    // 두 커밋 사이의 이름 목록(diff --name-only <a> <b>)과 이름 상태(diff --name-status <a> <b>)
     const revs = args.filter((a) => !a.startsWith('-'))
-    if (revs.length === 2 && args.includes('--name-only') && !args.includes('--cached') && !args.includes('--staged')) {
+    const listed = args.includes('--name-only') || args.includes('--name-status')
+    if (revs.length === 2 && listed && !args.includes('--cached') && !args.includes('--staged')) {
       if (args.some((a) => a.startsWith('-') && !known.has(a) && !a.startsWith('--diff-filter='))) return unsupported(all)
       const { repo, tree } = this.locate(cwd)
       const [from, to] = revs.map((rev) => this.treeOf(this.mustResolve(repo, tree, rev)))
+      if (args.includes('--name-status')) return ok(this.nameStatus(from, to, filter))
       const end = args.includes('-z') ? '\0' : '\n'
       return ok(
         this.changes(from, to, filter)
@@ -769,6 +814,15 @@ export class MemoryGit {
       const head = args.slice(0, dash)
       const flags = head.filter((a) => a.startsWith('-'))
       const commits = head.filter((a) => !a.startsWith('-'))
+      // 두 커밋 사이의 한 경로 패치(diff -U0 [--no-renames] <a> <b> -- <경로...>). 경로는 저장소 최상위 기준이다
+      if (commits.length === 2) {
+        if (!flags.includes('-U0') || flags.some((a) => a !== '-U0' && a !== '--no-renames')) return unsupported(all)
+        const { repo, tree } = this.locate(cwd)
+        const specs = args.slice(dash + 1)
+        const pick = (files: Tree) => Object.fromEntries(Object.entries(files).filter(([path]) => specs.some((spec) => path === spec || path.startsWith(`${spec.replace(/\/$/, '')}/`))))
+        const [from, to] = commits.map((rev) => pick(this.treeOf(this.mustResolve(repo, tree, rev))))
+        return ok(this.patch(from, to))
+      }
       if (commits.length !== 1 || flags.some((a) => a !== '--quiet' && a !== '-U0')) return unsupported(all)
       const { repo, tree } = this.worktreeOf(cwd)
       const scopes = args.slice(dash + 1).map((spec) => relative(tree.dir, resolve(cwd, spec)).split(sep).join('/'))
@@ -805,6 +859,9 @@ export class MemoryGit {
     let format: string | null = null
     let limit = Infinity
     let nameOnly = false
+    let nameStatus = false
+    let firstParent = false
+    let reverse = false
     let patch = false
     let zero = false
     let filter: string | null = null
@@ -820,6 +877,9 @@ export class MemoryGit {
       else if (a === '-1') limit = 1
       else if (a === '-n') limit = Number(args[++i])
       else if (a === '--name-only') nameOnly = true
+      else if (a === '--name-status') nameStatus = true
+      else if (a === '--first-parent') firstParent = true
+      else if (a === '--reverse') reverse = true
       else if (a === '-p') patch = true
       else if (a === '-z') zero = true
       else if (a.startsWith('--diff-filter=')) filter = a.slice('--diff-filter='.length)
@@ -842,13 +902,19 @@ export class MemoryGit {
     if (include.length === 0) include.push(this.mustResolve(repo, tree, 'HEAD'))
     const hidden = this.reachable(repo, exclude)
     const matches = (message: string) => grep === null || (fixed ? message.includes(grep) : new RegExp(grep).test(message))
-    const order = this.newestFirst([...this.reachable(repo, include)].filter((sha) => !hidden.has(sha) && matches(this.commit(sha).message)))
+    const walked = firstParent ? this.firstParents(repo, include) : this.reachable(repo, include)
+    const order = this.newestFirst([...walked].filter((sha) => !hidden.has(sha) && matches(this.commit(sha).message))).slice(0, limit)
+    if (reverse) order.reverse()
     let out = ''
-    for (const sha of order.slice(0, limit)) {
+    for (const sha of order) {
       const c = this.commit(sha)
       const header = expand(format, c)
       const parent = this.treeOf(c.parents[0])
-      if (nameOnly) {
+      // 실제 git: 병합 커밋은 --diff-merges 없이 이름을 내지 않는다. 빈 형식이면 커밋 사이에 빈 줄이 없다
+      if (nameStatus) {
+        out += header ? `${header}\n` : ''
+        if (c.parents.length < 2) out += this.nameStatus(parent, c.tree, filter)
+      } else if (nameOnly) {
         const names = this.changes(parent, c.tree, filter).map((x) => x.path)
         // 실제 git: 빈 형식이면 머리 줄 없이 이름만. 이름 끝은 -z 면 NUL, 아니면 줄바꿈이고, 커밋 사이에 빈 줄이 있다
         out += header ? `${header}${zero ? '\0' : '\n'}` : ''
@@ -1812,8 +1878,9 @@ function blob(text: string): string {
 
 // --format 의 자리표시. %s 제목, %B 본문 전체, %H 커밋, %h 짧은 커밋, %P 부모, %ct 커밋 시각(초)만 읽는다
 function expand(format: string, c: Commit): string {
-  return format.replace(/%(ct|[sBHhP%n])/g, (_, key: string) => {
+  return format.replace(/%(ct|x[0-9a-fA-F]{2}|[sBHhP%n])/g, (_, key: string) => {
     if (key === 'ct') return String(c.time)
+    if (key.startsWith('x')) return String.fromCharCode(parseInt(key.slice(1), 16))
     if (key === 's') return c.message.split('\n')[0]
     if (key === 'B') return c.message
     if (key === 'H') return c.sha
