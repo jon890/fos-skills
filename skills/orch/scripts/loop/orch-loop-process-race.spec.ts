@@ -1,10 +1,11 @@
-// orch-loop.ts 에서 죽은 루프 뒤 여러 Run 이 함께 --start 하는 경우를 실제 프로세스로 본다.
-// orch-loop-process.spec.ts 에서 나눈 파일이다. 실행기가 나눈 파일들을 동시에 돌려 한 파일이 전체 실행의 끝을 붙잡지 않게 한다.
+// orch-loop.ts 에서 여러 세션의 --start 와 --stop 이 동시에 도는 경합을 실제 프로세스로 본다.
+// 등록 잠금은 pid 로 주인을 가리므로 세션마다 다른 프로세스여야 한다. 같은 프로세스에서는 경합을 만들 수 없어 이 파일만 프로세스를 띄운다.
+// 경합이 아닌 시작과 멈춤은 orch-loop-process-start.spec.ts 와 orch-loop-process-stop.spec.ts 가 프로세스 없이 본다.
 // 공유 준비와 도우미는 fixtures/orch-loop-harness.ts 에 있다.
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { SCRIPT, tmp, repo, env, spawned, orca, alive, orchFile, write, config, loop, loopState, waitDead, pidAlive, holdingPs, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
@@ -72,41 +73,6 @@ describe('여러 Run 의 --start', () => {
       write(orchFile('state', 'loop.json'), JSON.stringify({ pid: 999999, run: 'A', runs: ['A', 'B'], alive_at: new Date(Date.now() - 600_000).toISOString() }))
     }
   })
-
-  test('죽은 루프 뒤 명의 확인에서 막힌 --start 는 등록을 그대로 두고, 다음 Run 의 시작을 막지 않는다', { timeout: 60_000 }, async () => {
-    config({ pipeline: { tick_sec: 3600 } })
-    write(orchFile('state', 'loop.json'), JSON.stringify({ pid: 999999, run: 'A', runs: ['A'], alive_at: new Date(Date.now() - 600_000).toISOString() }))
-    const fileA = orchFile('state', 'loop-runs', 'A.json')
-    const original = JSON.stringify({ run: 'A', specs_dir: null, registered_at: '2026-01-01T00:00:00Z', coordinator_terminal: 't_A' })
-    write(fileA, original)
-    // A 의 코디네이터 터미널은 끝났다. B 의 터미널이 A 로 --start 하면 명의 확인에서 막힌다
-    orca({
-      runs: [
-        { id: 'A', coordinator_handle: 't_A' },
-        { id: 'B', coordinator_handle: 't_B' },
-      ],
-      terminals: [{ handle: 't_B', agentIdentity: 'claude', connected: true }],
-      bound: 'B',
-    })
-    const fenced = loop(['--run', 'A', '--start'], { ORCA_TERMINAL_HANDLE: 't_B' })
-    assert.equal(fenced.code, 5, fenced.stdout + fenced.stderr)
-    assert.match(fenced.stdout, /^LOOP-START-FENCED A B$/m)
-    assert.deepEqual(JSON.parse(readFileSync(fileA, 'utf8')), JSON.parse(original))
-    // 거절된 터미널이 A 의 것으로 남지 않았으므로 A 는 메인이 아니다. 새 Run C 가 루프를 띄운다
-    orca({
-      runs: [
-        { id: 'A', coordinator_handle: 't_A' },
-        { id: 'C', coordinator_handle: 't_C' },
-      ],
-      terminals: [{ handle: 't_C', agentIdentity: 'claude', connected: true }],
-    })
-    const started = loop(['--run', 'C', '--start'], { ORCA_TERMINAL_HANDLE: 't_C', FAKE_ORCA_CALLER: 'C' })
-    assert.equal(started.code, 0, started.stdout + started.stderr)
-    const pid = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])
-    assert.ok(pid > 0, started.stdout)
-    assert.equal(loop(['--stop', '--all', '--force']).code, 0)
-    await waitDead([pid], 20_000)
-  })
 })
 
 describe('마지막 Run 의 --stop 과 다른 Run 의 --start 경쟁', () => {
@@ -163,23 +129,6 @@ describe('마지막 Run 의 --stop 과 다른 Run 의 --start 경쟁', () => {
     assert.ok(existsSync(orchFile('state', 'loop-runs', 'r2.json')), '살아 있는 루프에 r2 등록이 없다')
     assert.equal(existsSync(orchFile('state', 'loop-runs.lock')), false)
     assert.equal(loop(['--stop', '--all', '--force']).code, 0)
-    await waitDead([pid], 20_000)
-  })
-
-  test('등록 잠금에 죽은 pid 가 적혀 있으면 시작과 종료 모두 회수하고 진행한다', { timeout: 60_000 }, async () => {
-    config({ pipeline: { tick_sec: 3600 } })
-    const lock = orchFile('state', 'loop-runs.lock')
-    write(lock, '999999')
-    const started = loop(['--run', 'r1', '--start'])
-    assert.equal(started.code, 0, started.stdout + started.stderr)
-    const pid = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])
-    assert.ok(pid > 0, started.stdout)
-    assert.equal(existsSync(lock), false)
-    write(lock, '999999')
-    const stopped = loop(['--run', 'r1', '--stop'], { FAKE_ORCA_CALLER: 'r1' })
-    assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr)
-    assert.match(stopped.stdout, new RegExp(`^LOOP-STOPPED ${pid}$`, 'm'))
-    assert.equal(existsSync(lock), false)
     await waitDead([pid], 20_000)
   })
 })

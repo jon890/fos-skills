@@ -1,120 +1,26 @@
-// orch-loop.ts 의 프로세스 수명을 실제 프로세스로 본다. 생존 타이머, 틱 자식의 실패, 신호, 대상 폴더다.
-// orch-loop.spec.ts 에서 나눈 파일이다. --start, --status, --stop 은 orch-loop-process-start.spec.ts, orch-loop-process-stop.spec.ts,
-// 여러 Run 의 동시 --start 는 orch-loop-process-race.spec.ts 에 있다. 실행기가 파일들을 동시에 돌려 한 파일이 전체 실행의 끝을 붙잡지 않게 한다.
+// orch-loop.ts 의 프로세스 수명을 실제 프로세스로 본다. 프로세스 경계에서만 보이는 동작만 남겼다.
+// 틱 자식 안의 동기 조회가 부모의 생존 타이머를 막지 않는 것, 신호를 받거나 부모가 죽었을 때 자식이 남지 않는 것, --repo 폴더가 사라질 때 끝나는 것이다.
+// 부모가 틱을 돌리며 하는 일은 orch-loop-foreground.spec.ts, --start 와 --stop 은 orch-loop-process-start.spec.ts 와 orch-loop-process-stop.spec.ts 가
+// 프로세스 없이 본다. 여러 Run 의 동시 --start 는 orch-loop-process-race.spec.ts 에 있다.
 // 공유 준비와 도우미는 fixtures/orch-loop-harness.ts 에 있다.
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
-import {
-  SCRIPT,
-  FUNCTION_SCRIPT,
-  binDir,
-  killPid,
-  pidsMatching,
-  tmp,
-  repo,
-  env,
-  spawned,
-  pidAlive,
-  orca,
-  fake,
-  config,
-  events,
-  loopState,
-  logText,
-  waitDead,
-  sampled,
-  useLoopHarness,
-} from '../../tests/fixtures/orch-loop-harness.ts'
-import type { Json } from '../../tests/fixtures/orch-loop-harness.ts'
+import { SCRIPT, killPid, pidsMatching, tmp, repo, env, spawned, pidAlive, orca, fake, config, loopState, waitDead, sampled, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
 
 useLoopHarness()
 
 describe('생존 타이머', () => {
-  test('정리가 도는 동안에도 alive_at 이 바뀌고 last_tick 은 그대로다', async () => {
-    fake('sweep', { sleep: 0.6 })
-    const { code, samples } = await sampled(['--run', 'r', '--foreground', '--once'], { ORCH_LOOP_ALIVE_SEC: '0.05' })
-    assert.equal(code, 0)
-    const during = samples.filter((state) => state.last_tick === null)
-    const distinct = new Set(during.map((state) => state.alive_at))
-    // 처음 쓴 값과 그 뒤 두 번 이상 바뀐 값
-    assert.ok(distinct.size >= 3, JSON.stringify([...distinct]))
-  })
-
   test('틱 자식 안의 동기 조회가 막혀도 부모가 alive_at 을 쓴다', async () => {
     orca({ sleep: 0.5 })
     const { code, samples } = await sampled(['--run', 'r', '--foreground', '--once'], { ORCH_LOOP_ALIVE_SEC: '0.05' })
     assert.equal(code, 0)
     const distinct = new Set(samples.filter((state) => state.last_tick === null).map((state) => state.alive_at))
     assert.ok(distinct.size >= 3, JSON.stringify([...distinct]))
-  })
-})
-
-describe('틱 자식의 실패', () => {
-  test('결과 줄 없이 3 으로 끝나면 errors.tick 과 WATCH-ERROR tick 한 줄이고 다음 틱은 그대로 돈다', async () => {
-    config({ pipeline: { tick_sec: 0.2 } })
-    // 틱 자식도 GitHub 메모리 모델을 읽는 진입점(orch-loop-run.ts)으로 띄운다
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--run', 'r', '--foreground'], {
-      env: { ...env, NODE_OPTIONS: `--import=${join(binDir, 'preload.mjs')}`, TICK_FAIL_UNTIL: '2' },
-      cwd: tmp,
-    })
-    spawned.push(child)
-    const closed = new Promise((resolve) => child.on('close', resolve))
-    const seen: Json[] = []
-    const deadline = Date.now() + 40_000
-    for (;;) {
-      const state = loopState()
-      if (state && Number(state.ticks) >= 1 && seen.length === 0) seen.push(state)
-      if (state && Number(state.ticks) >= 3) {
-        seen.push(state)
-        break
-      }
-      assert.ok(Date.now() < deadline, `틱이 세 번 돌지 않았다: ${JSON.stringify(state)}`)
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-    child.kill('SIGTERM')
-    await closed
-    const [first, third] = seen
-    assert.equal((first.errors as Json)['tick@r'], '종료 코드 3')
-    assert.equal(first.last_tick, null)
-    // 같은 이유로 두 번 끝났지만 알림은 한 줄이다
-    assert.deepEqual(
-      events().map((line) => line.text),
-      ['tick: 종료 코드 3'],
-    )
-    // 세 번째 틱은 성공했다
-    assert.equal((third.errors as Json)['tick@r'], null)
-    assert.ok(!Number.isNaN(Date.parse(String(third.last_tick))), String(third.last_tick))
-    assert.match(logText(), /^결과 없이 끝난다$/m)
-    assert.equal(pidAlive(child.pid as number), false)
-  })
-
-  // 감지 자체는 model-watch.spec.ts 가 본다. 여기서는 루프 부모가 틱 뒤에 watchModels 를 부르고 알림을 loop.log 에 남기는지 본다
-  test('--once 가 아닌 루프는 틱 뒤에 모델 감지를 불러 새 모델을 MODEL-NEW 로 남긴다', async () => {
-    config({ pipeline: { tick_sec: 0.2 } })
-    const models = [
-      { slug: 'gpt-6.2-sol', visibility: 'list', description: 'Fast.', supported_reasoning_levels: [{ effort: 'medium' }] },
-      { slug: 'gpt-6.2-astra', visibility: 'list', description: 'Most capable.', supported_reasoning_levels: [{ effort: 'medium' }] },
-    ]
-    const codex = linkBin(join(tmp, 'codex-bin'), 'codex', `console.log(${JSON.stringify(JSON.stringify({ models }))})`)
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--run', 'r', '--foreground'], { env: { ...env, CODEX_BIN: codex }, cwd: tmp })
-    spawned.push(child)
-    const closed = new Promise((resolve) => child.on('close', resolve))
-    const deadline = Date.now() + 40_000
-    while (!/^MODEL-NEW gpt-6\.2-astra Most capable\.$/m.test(logText())) {
-      assert.ok(Date.now() < deadline, `MODEL-NEW 가 loop.log 에 없다:\n${logText()}`)
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-    child.kill('SIGTERM')
-    await closed
-    const watch = JSON.parse(readFileSync(join(tmp, 'machine', 'model-watch.json'), 'utf8'))
-    assert.deepEqual(watch.found, ['gpt-6.2-astra'])
-    assert.deepEqual(watch.repos[repo].announced, ['gpt-6.2-astra'])
   })
 })
 
@@ -233,20 +139,5 @@ describe('대상 폴더', () => {
     assert.ok(text().includes(`LOOP-REPO-GONE ${repo}`), text())
     assert.equal(existsSync(repo), false, '사라진 저장소를 다시 만들었다')
     assert.deepEqual(pidsMatching(repo), [])
-  })
-
-  test('옆 폴더가 사라져도 루프는 계속 돈다', { timeout: 20_000 }, async () => {
-    config({ pipeline: { tick_sec: 30 } })
-    const sibling = join(tmp, 'sibling')
-    mkdirSync(sibling)
-    const { child, closed, text } = startForeground({ ORCH_LOOP_ALIVE_SEC: '0.05' })
-    await until(() => typeof loopState()?.pid === 'number' && pidAlive(Number(loopState()?.pid)), 'loop.json 이 없다')
-    rmSync(sibling, { recursive: true, force: true })
-    await new Promise((resolve) => setTimeout(resolve, 400))
-    assert.equal(pidAlive(child.pid ?? 0), true, text())
-    assert.equal(text().includes('LOOP-REPO-GONE'), false, text())
-    assert.equal(existsSync(repo), true)
-    child.kill('SIGTERM')
-    assert.equal(await closed, 143, text())
   })
 })
