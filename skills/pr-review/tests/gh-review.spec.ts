@@ -1,76 +1,95 @@
 // pr-review 의 gh-host, gh-review-list, gh-review-post, render-comments 명령 경계 테스트.
-// 가짜 gh 와 ssh 를 PATH 앞에 두고 stdout 바이트, 가짜 gh 가 받은 인자와 payload, 종료 코드를 본다. GitHub 에는 닿지 않는다.
+// 프로세스를 띄우지 않는다. 각 명령의 main 을 부르고 io.ts 의 useIo 로 출력과 자식 실행(gh, ssh, git)을 가짜로 바꿔 끼운다.
+// stdout 바이트, 가짜 gh 가 받은 인자와 payload, 종료 코드를 본다. GitHub 에는 닿지 않는다.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { runCommand } from '../../../modules/testkit/command.ts'
-import { fakeBin, linkBin } from '../../../modules/testkit/fake-bin.ts'
-import { git, gitEnv } from '../../../modules/testkit/git.ts'
 import { tempDir } from '../../../modules/testkit/temp.ts'
+import { main as hostMain } from '../scripts/gh-host.ts'
+import { main as listMain } from '../scripts/gh-review-list.ts'
+import { main as postMain } from '../scripts/gh-review-post.ts'
+import { main as renderMain } from '../scripts/render-comments.ts'
+import { useIo } from '../scripts/io.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const SCRIPTS = join(import.meta.dirname, '..', 'scripts')
 const COMMANDS = {
-  host: ['node', join(SCRIPTS, 'gh-host.ts')],
-  list: ['node', join(SCRIPTS, 'gh-review-list.ts')],
-  post: ['node', join(SCRIPTS, 'gh-review-post.ts')],
-  render: ['node', join(SCRIPTS, 'render-comments.ts')],
+  host: () => hostMain(),
+  list: listMain,
+  post: postMain,
+  render: renderMain,
 }
+// 명령이 읽는 환경 변수. 부를 때마다 이 값만 바꾸고 끝나면 되돌린다
+const ENV_KEYS = ['GH_HOST', 'DRY_RUN']
 // ──
 
 const NOTICE = '🤖 이 리뷰는 AI 가 작성했습니다.'
 const HUMAN_NOTICE = '🤖 이 리뷰는 AI 가 작성했고, 등록 전에 사람이 확인했습니다.'
 
-// 받은 인자와 --input 파일의 내용을 기록하고, 인자가 match 의 낱말을 모두 가진 첫 규칙의 stdout 과 종료 코드를 낸다
-const GH_BODY = `const fs = require('node:fs')
-const argv = process.argv.slice(2)
-const cfg = JSON.parse(fs.readFileSync(process.argv[1] + '.cfg.json', 'utf8'))
-const at = argv.indexOf('--input')
-const input = at >= 0 ? fs.readFileSync(argv[at + 1], 'utf8') : null
-fs.appendFileSync(process.argv[1] + '.calls.jsonl', JSON.stringify({ argv, input, ghHost: process.env.GH_HOST ?? null }) + '\\n')
-const line = argv.join(' ')
-const rule = cfg.find((r) => r.match.every((m) => line.includes(m))) || { stdout: '', code: 0 }
-process.stdout.write(rule.stdout || '')
-process.exitCode = rule.code || 0
-`
-
+// gh 규칙: 인자가 match 의 낱말을 모두 가진 첫 규칙의 stdout 과 종료 코드를 낸다. ssh 규칙은 첫 규칙의 stdout 을 낸다
 type Rule = { match: string[]; stdout?: string; code?: number }
 type Call = { argv: string[]; input: string | null; ghHost: string | null }
+type Spawned = { status: number; stdout: string; stderr: string }
 
 function setup(t: { after(fn: () => void): void }, opts: { origin?: string | null } = {}) {
   const root = tempDir('pr-review-', t)
-  const bin = join(root, 'bin')
-  mkdirSync(bin)
-  const gh = linkBin(bin, 'gh', GH_BODY)
-  const rulesPath = `${gh}.cfg.json`
-  const logPath = `${gh}.calls.jsonl`
-  const setRules = (rules: Rule[]) =>
-    writeFileSync(
-      rulesPath,
-      JSON.stringify([
-        ...rules,
-        { match: ['/files?per_page=100'], stdout: JSON.stringify([['a/b.ts', 'c.ts', 'a.ts', 'b:c.ts'].map((filename) => ({ filename, patch: '@@ -1,20 +1,20 @@\n context' }))]) },
-      ]),
-    )
+  let rules: Rule[] = []
+  const setRules = (next: Rule[]) => {
+    rules = [...next, { match: ['/files?per_page=100'], stdout: JSON.stringify([['a/b.ts', 'c.ts', 'a.ts', 'b:c.ts'].map((filename) => ({ filename, patch: '@@ -1,20 +1,20 @@\n context' }))]) }]
+  }
   setRules([])
-  const ssh = fakeBin(bin, 'ssh', [{ stdout: 'hostname github.com\n' }])
+  const ghCalls: Call[] = []
+  const sshCalls: { argv: string[] }[] = []
+  let sshRules: { stdout?: string }[] = [{ stdout: 'hostname github.com\n' }]
+  const ssh = { calls: () => [...sshCalls], setRules: (next: { stdout?: string }[]) => void (sshRules = next) }
   const repo = join(root, 'repo')
-  mkdirSync(repo)
-  const env: NodeJS.ProcessEnv = { ...gitEnv(), PATH: `${bin}:${process.env.PATH}` }
-  delete env.GH_HOST
-  delete env.DRY_RUN
-  git(repo, ['init', '-q'], env)
-  if (opts.origin !== null) git(repo, ['remote', 'add', 'origin', opts.origin ?? 'git@github.com:o/r.git'], env)
-  const calls = (): Call[] =>
-    existsSync(logPath)
-      ? readFileSync(logPath, 'utf8')
-          .split('\n')
-          .filter(Boolean)
-          .map((l) => JSON.parse(l))
-      : []
-  const run = (command: string[], args: string[], extra: NodeJS.ProcessEnv = {}) => runCommand([...command, ...args], { cwd: repo, env: { ...env, ...extra } })
+  mkdirSync(join(repo, '.git'), { recursive: true })
+  const origin = opts.origin === undefined ? 'git@github.com:o/r.git' : opts.origin
+
+  const gh = (argv: string[], env: NodeJS.ProcessEnv | undefined): Spawned => {
+    const at = argv.indexOf('--input')
+    ghCalls.push({ argv, input: at >= 0 ? readFileSync(argv[at + 1], 'utf8') : null, ghHost: env?.GH_HOST ?? null })
+    const line = argv.join(' ')
+    const rule = rules.find((r) => r.match.every((m) => line.includes(m))) ?? { stdout: '', code: 0 }
+    return { status: rule.code ?? 0, stdout: rule.stdout ?? '', stderr: '' }
+  }
+  const git = (argv: string[]): Spawned => {
+    const line = argv.join(' ')
+    if (line === 'remote get-url origin') return origin === null ? { status: 2, stdout: '', stderr: "error: No such remote 'origin'\n" } : { status: 0, stdout: `${origin}\n`, stderr: '' }
+    if (line === 'rev-parse --git-path orch-review-launch.json') return { status: 0, stdout: `${join(repo, '.git', 'orch-review-launch.json')}\n`, stderr: '' }
+    throw new Error(`테스트가 정하지 않은 git 호출: git ${line}`)
+  }
+  const spawn = (command: string, argv: string[], options?: { env?: NodeJS.ProcessEnv }): Spawned => {
+    if (command === 'gh') return gh(argv, options?.env)
+    if (command === 'git') return git(argv)
+    if (command === 'ssh') {
+      sshCalls.push({ argv })
+      return { status: 0, stdout: sshRules[0]?.stdout ?? '', stderr: '' }
+    }
+    throw new Error(`테스트가 정하지 않은 실행: ${command} ${argv.join(' ')}`)
+  }
+
+  const calls = (): Call[] => [...ghCalls]
+  const run = (command: (argv: string[]) => number, args: string[], extra: NodeJS.ProcessEnv = {}) => {
+    const out = { 1: '', 2: '' }
+    const saved = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]))
+    for (const key of ENV_KEYS) {
+      if (extra[key] === undefined) delete process.env[key]
+      else process.env[key] = extra[key]
+    }
+    const previous = useIo({ write: (fd, text) => void (out[fd] += text), spawnSync: spawn as never })
+    try {
+      const code = command(args)
+      return { code, stdout: out[1], stderr: out[2] }
+    } finally {
+      useIo(previous)
+      for (const key of ENV_KEYS) {
+        if (saved[key] === undefined) delete process.env[key]
+        else process.env[key] = saved[key]
+      }
+    }
+  }
   const write = (name: string, text: string) => {
     const path = join(root, name)
     writeFileSync(path, text)

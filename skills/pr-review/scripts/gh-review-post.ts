@@ -30,11 +30,11 @@
 // 종료 코드: 0 등록했다(또는 DRY_RUN 검증을 통과했다), 1 인자 오류·본문/줄 위치 검증 거부·등록 뒤 줄에 붙은 인라인이 모자람,
 //   그 밖에는 gh 가 낸 코드
 
-import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { detectHost, HostError, write } from './gh-host.ts'
+import { detectHost, HostError } from './gh-host.ts'
+import { spawnSync, write } from './io.ts'
 import { PY_SPACE, pyInt, pyJson, pyReadText, pyStr } from './kit/py.ts'
 import { isMainModule } from './is-main.ts'
 

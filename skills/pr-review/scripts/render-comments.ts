@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs'
 
 import { pyHead, pyLen, pyStr } from './kit/py.ts'
-import { write } from './gh-host.ts'
+import { write } from './io.ts'
 import { isMainModule } from './is-main.ts'
 
 export type Comment = { id: number; in_reply_to_id?: number | null; user: { login: string }; path: string; line?: number | null; body: string }
