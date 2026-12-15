@@ -1,5 +1,7 @@
 // CI 롤업에서 지금 실행을 고르고 실패, 진행 중, 미등장 체크를 판단한다.
 
+import type { RequiredRule } from './config-keys.ts'
+
 // 실패로 보는 체크 실행의 결론과 커밋 상태 값이다.
 export const FAILED_CONCLUSIONS: readonly string[] = ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE']
 export const FAILED_STATES: readonly string[] = ['FAILURE', 'ERROR']
@@ -167,18 +169,24 @@ export function supersedeCancelled(rows: readonly Record<string, unknown>[], run
   })
 }
 
-// 실패 줄에 붙이는 체크 이름과 결론. 예: `size-label(CANCELLED), merge-hold(FAILURE)`. 이름이 없는 체크는 적지 않는다
-export function failedNames(checks: readonly CiCheck[], allowFail: readonly string[] = []): string {
+// 막는 SKIPPED 인가. skippedFails 는 SKIPPED 를 통과로 보지 않을 체크 이름이다(requiredFor 가 정한다)
+function skippedBlocked(name: string | null, conclusion: string | null, skippedFails: readonly string[]): boolean {
+  return conclusion === 'SKIPPED' && name !== null && skippedFails.includes(name)
+}
+
+// 실패 줄에 붙이는 체크 이름과 결론. 예: `size-label(CANCELLED), merge-hold(FAILURE)`. 이름이 없는 체크는 적지 않는다.
+// skippedFails 에 든 체크의 SKIPPED 도 실패로 적는다
+export function failedNames(checks: readonly CiCheck[], allowFail: readonly string[] = [], skippedFails: readonly string[] = []): string {
   return checks
-    .filter((check) => check.name && failedCheck(check) && !allowFail.includes(check.name))
+    .filter((check) => check.name && (failedCheck(check) || skippedBlocked(check.name, check.conclusion, skippedFails)) && !allowFail.includes(check.name))
     .map((check) => `${check.name}(${check.conclusion ?? check.status ?? '?'})`)
     .join(', ')
 }
 
 // 체크 실패 이유 줄. 머지 전 검사와 머지 큐가 같은 문구를 낸다. 끝에 실패 job 로그의 오류 줄을 볼 명령을 안내한다.
 // 예: `실패한 체크 1 개: size-label(CANCELLED). 실패 로그는 orch ci log 12 로 본다`
-export function failedChecksText(count: number, checks: readonly CiCheck[] | null, allowFail: readonly string[] | undefined, pr: string | number): string {
-  const names = checks ? failedNames(checks, allowFail) : ''
+export function failedChecksText(count: number, checks: readonly CiCheck[] | null, allowFail: readonly string[] | undefined, pr: string | number, skippedFails: readonly string[] = []): string {
+  const names = checks ? failedNames(checks, allowFail, skippedFails) : ''
   return `실패한 체크 ${count} 개${names ? `: ${names}` : ''}. 실패 로그는 orch ci log ${pr} 로 본다`
 }
 
@@ -186,10 +194,37 @@ type CheckOptions = {
   required: readonly string[]
   allowFail?: readonly string[]
   allowNoChecks: boolean
+  // SKIPPED 로 끝나면 통과가 아니라 실패로 셀 체크 이름. 기본은 GitHub 처럼 SKIPPED 를 통과로 본다
+  skippedFails?: readonly string[]
+}
+
+// PR 의 라벨과 바뀐 파일(옛 경로 포함)에 맞는 queue.required_rules 규칙의 체크 이름. 순서는 규칙 순서이고 겹치지 않는다.
+// labels 나 files 가 null 이면 그 값을 읽지 않은 것이고, 그 값을 조건에 쓰는 규칙은 맞지 않는다
+export function rulesRequire(rules: readonly RequiredRule[], labels: readonly string[] | null, files: readonly string[] | null): string[] {
+  const names = new Set<string>()
+  for (const rule of rules) {
+    if (rule.label !== null && !(labels ?? []).includes(rule.label)) continue
+    if (rule.paths !== null && !(files ?? []).some((file) => rule.paths?.some((path) => path.test(file)))) continue
+    for (const name of rule.require) names.add(name)
+  }
+  return [...names]
+}
+
+// 판정에 쓸 필수 체크와 SKIPPED 를 막을 체크. 규칙이 더한 체크는 blockSkipped 와 상관없이 SKIPPED 를 막는다(라벨로 일부러 돌리려는 체크라서다).
+// blockSkipped(queue.block_skipped_required)를 켜면 base 필수 체크의 SKIPPED 도 막는다
+export function requiredFor(base: readonly string[], ruled: readonly string[], blockSkipped: boolean): { required: string[]; skippedFails: string[] } {
+  const required = [...new Set([...base, ...ruled])]
+  return { required, skippedFails: blockSkipped ? required : [...new Set(ruled)] }
+}
+
+// 실패를 허용할 체크. 필수 체크(규칙이 더한 것 포함)는 실패를 허용하지 않아 빼낸다.
+// 머지 큐는 명령줄의 필수 체크가 허용 목록에 있으면 멈추지만, 규칙이 더한 체크는 라벨과 바뀐 파일을 읽은 뒤에야 알 수 있다
+export function allowedFailures(allowFail: readonly string[], required: readonly string[]): string[] {
+  return allowFail.filter((name) => !required.includes(name))
 }
 
 export function judgeChecks(rows: readonly Record<string, unknown>[], options: CheckOptions) {
-  const { required, allowFail, allowNoChecks } = options
+  const { required, allowFail, allowNoChecks, skippedFails = [] } = options
   const failed: string[] = []
   const allowedFailed: string[] = []
   const seen = new Set<string>()
@@ -198,7 +233,7 @@ export function judgeChecks(rows: readonly Record<string, unknown>[], options: C
     const name = checkName(row)
     const conclusion = field(row, 'conclusion')
     if (name !== null) seen.add(name)
-    if (failedRow(row)) {
+    if (failedRow(row) || skippedBlocked(name, conclusion, skippedFails)) {
       if (name !== null && allowFail?.includes(name)) allowedFailed.push(name)
       else failed.push(name ?? '')
     }

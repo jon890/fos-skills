@@ -131,6 +131,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | 값 | 내용 | 읽는 곳 | 범위 |
 | --- | --- | --- | --- |
 | `checks` | 지금 HEAD 의 롤업 행과 필수 체크 이름 | gh PR 조회(HEAD 별 공유 캐시 `checkSnapshot`, `fresh` 면 캐시 없이), 저장소 규칙 API. 루프는 틱의 롤업과 CI 감시가 읽은 이름을 넘긴다 | light |
+| `labels` | PR 의 라벨 이름 | gh PR 조회(`labels,headRefOid`), 캐시 없음. `queue.required_rules` 에 `when.label` 이 있을 때만 읽는다 | light |
 | `specHold` | 지시서의 `머지 보류:` 이유 | 지시서 파일(`specTargets`) | light |
 | `boardItems` | 보드 항목 목록 | 보드 파일을 한 번 읽는다. 파일이 없으면 빈 목록이다. 이 PR 의 항목 찾기와 `머지 보류` 줄 읽기는 core 가 한다 | light |
 | `threads` | 미해결 리뷰 스레드 수 | 스레드 명령 | light |
@@ -142,7 +143,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | `baseMigrations` | base 의 모듈별 최고 마이그레이션 번호 | git fetch 와 ls-tree. 이 PR 이 더한 마이그레이션이 없으면 읽지 않는다 | light |
 | `mergeable` | `MERGEABLE`, `CONFLICTING`, 그 밖 | gh PR 조회. `UNKNOWN` 이면 20초 간격으로 네 번까지 다시 읽는다 | full |
 | `body` | PR 본문 | gh PR 조회(`body,headRefOid`), 캐시 없음 | full |
-| `integrationFiles` | 통합 테스트 규칙을 볼 바뀐 파일(옛 경로 포함) | REST. 3000개에 닿으면 `git -c core.quotepath=off diff --name-status -M origin/<base>...<head>`. 규칙이 없으면 읽지 않는다 | full |
+| `integrationFiles` | 통합 테스트 규칙과 필수 체크 규칙(`when.paths`)을 볼 바뀐 파일(옛 경로 포함) | REST. 3000개에 닿으면 `git -c core.quotepath=off diff --name-status -M origin/<base>...<head>`. 두 규칙이 모두 없으면 읽지 않는다. 필수 체크 규칙은 라벨이 맞거나 라벨 조건이 없는 규칙에 `paths` 가 있을 때만 읽는다 | full, 필수 체크 규칙이 있으면 light |
 | `acceptedCommits` | 통합 테스트 기록의 커밋 가운데 지금 HEAD 로 인정되는 것 | core 의 `integrationCandidates(body, head, needs)` 가 확인이 필요한 커밋만 고르고 lib 가 그 커밋만 git 으로 확인한다(`acceptsVerifiedCommit`) | full |
 | `privateWords` | 본문, 댓글, 리뷰에서 찾은 위치와 읽지 못한 곳 | REST 세 곳. 목록이 비었거나 비공개 저장소면 읽지 않는다 | full |
 
@@ -189,12 +190,20 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 
 ```ts
 // core/checks.ts
-judgeChecks(rows, { required, allowFail, allowNoChecks }):
+judgeChecks(rows, { required, allowFail, allowNoChecks, skippedFails }):
   { state: 'passed' | 'failed' | 'pending'; failed: string[]; allowedFailed: string[]; pending: number; missing: string[]; none: boolean; checks: CiCheck[] }
 ```
 
 머지 큐의 jq(`FAIL_SEL`, `PENDING`, `ROLL_NAMES`, `state.q`)와 `lib/gh.ts` 의 `ciState` 가 이 함수 하나로 합쳐진다.
 `none` 은 남은 행이 하나도 없다는 뜻이고, `allowNoChecks` 가 false 면 `pending` 이다. 필수 체크 이름이 있는데 체크가 없으면 지금처럼 미등장이다. 결론이 SKIPPED 인 필수 체크도 나타난 체크로 센다.
+SKIPPED 는 기본으로 통과다(GitHub 브랜치 보호와 같다). `skippedFails` 에 든 체크의 SKIPPED 만 실패로 세고 실패 줄에 `<이름>(SKIPPED)` 로 적는다.
+
+필수 체크와 `skippedFails` 는 `requiredFor(필수 체크, 규칙이 더한 체크, queue.block_skipped_required)` 가 정한다.
+
+- 규칙이 더한 체크는 `rulesRequire(queue.required_rules, 라벨, 바뀐 파일)` 가 고른다. 기존 필수 체크와 같게 판정한다. 나타나지 않았거나 도는 중이면 기다리고, 실패하면 막는다.
+- 규칙이 더한 체크는 설정과 상관없이 SKIPPED 도 막는다. 라벨로 일부러 돌리려는 체크라서다.
+- `queue.block_skipped_required` 를 켜면 기존 필수 체크의 SKIPPED 도 막는다. 필수가 아닌 체크의 SKIPPED 는 그대로 통과다.
+- 머지 전 조건 표의 `ci` 조건은 snapshot 의 `labels`, `integrationFiles` 로 이 둘을 구한다. 머지 큐의 체크 대기(`queueChecks`)도 같은 함수로 라벨과 바뀐 파일을 HEAD 마다 읽어 규칙이 더한 체크를 기다린다. 캐시 없이 읽을 때는 라벨을 다시 읽는다. 머지 직전 판정은 캐시 없이 읽은 라벨을 쓴다.
 필수 체크 이름은 머지 큐도 `lib/gh.ts` 의 `ruleChecks` 로 읽는다. `--required` 가 있으면 지금처럼 그 값을 쓰고 규칙 API 를 부르지 않는다.
 `ruleChecks` 는 플랜 제한으로 빈 목록을 돌려줬는지를 함께 알려 주게 넓혀 머지 큐의 경고 로그를 유지한다. 규칙 출력을 해석하지 못한 경우는 지금처럼 예외로 올린다.
 체크가 끝난 시각을 읽는 jq(`SETTLED_JQ`, `RUNNING_SINCE_JQ`)는 기다리는 간격을 정할 뿐 판단이 아니라 그대로 둔다.
@@ -230,6 +239,8 @@ work-board 의 `ciPassed` 는 이번에 바꾸지 않는다(스펙 DECISION9).
 | 키 | 꼴 | 기본 | 뜻 |
 | --- | --- | --- | --- |
 | `queue.allow_no_checks` | bool | false | true 면 지금 HEAD 에 CI 체크가 하나도 없는 PR 을 체크 통과로 본다. CI 가 없는 저장소가 켠다(REQ4) |
+| `queue.block_skipped_required` | bool | false | true 면 필수 체크가 SKIPPED 로 끝났을 때 막는다. 경로에 따라 필수 체크를 건너뛰게 짠 저장소가 갑자기 막히지 않게 기본은 통과다(요청 141) |
+| `queue.required_rules` | `{ when: { label?, paths? }, require }` 목록 | 없음 | `when` 이 맞으면 `require` 의 체크를 필수로 더한다. `label` 은 PR 에 그 라벨이 있다, `paths` 는 바뀐 파일 가운데 glob 에 맞는 것이 하나라도 있다는 뜻이다. 둘 다 적으면 둘 다 맞아야 한다. `paths` 와 `require` 는 문자열이나 그 목록이다. glob 문법은 `queue.integration_tests` 의 `paths` 와 같고 `<모듈>` 은 쓰지 않는다(요청 141) |
 
 머지 전 검사, 머지 큐, 루프가 모두 설정 파일에서 직접 읽는다. 명령줄 옵션은 만들지 않는다.
 `QUEUE_GATE_KEYS` 는 "머지 전 검사만 읽는 키" 라 여기 넣지 않고, `core/config.ts` 에 세 호출부가 함께 읽는 키 목록을 따로 둔다.

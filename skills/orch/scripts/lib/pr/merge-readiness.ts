@@ -7,12 +7,14 @@
 // 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
 
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, prHold, watchedDirs } from '../../core/auto-merge.ts'
-import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headCheckRows, rollupMissesCompletedRun } from '../../core/checks.ts'
+import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headCheckRows, rollupMissesCompletedRun, rulesRequire } from '../../core/checks.ts'
+import type { RequiredRule } from '../../core/config-keys.ts'
 import { cleanLog } from '../../core/ci-log.ts'
 import { isUserDecision } from '../../core/decisions.ts'
 import { withoutFollowUpTurn } from '../../core/follow-up-turn.ts'
 import { integrationRules } from '../../core/integration-evidence.ts'
 import { isObject } from '../../core/json.ts'
+import { blockSkippedRequiredOf, requiredRulesOf } from '../../core/queue-settings.ts'
 import { acceptedCandidates, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from '../../core/merge-readiness.ts'
 import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from '../../core/merge-readiness.ts'
 import { payloadOf, recipientOf, senderOf, threadOf } from '../../core/message-fields.ts'
@@ -73,6 +75,7 @@ export type Readiness = { reasons: Reason[]; notes: string[]; summary: string; b
 // 값을 읽는 순서. core 가 여럿을 달라고 하면 이 순서로 앞의 것부터 하나씩 읽는다
 export const READ_ORDER: readonly FactName[] = [
   'checks',
+  'labels',
   'threads',
   'mergeable',
   'reviewRollup',
@@ -551,6 +554,14 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     if (!got.ok) return fail('PR 본문 또는 HEAD 조회 실패')
     return { ok: true, value: typeof got.value?.body === 'string' ? got.value.body : '', head: String(got.value?.headRefOid ?? '') }
   },
+  // PR 의 라벨. 필수 체크 규칙(queue.required_rules)이 있을 때만 읽는다. 공유 캐시 없이 지금 값을 읽고 HEAD 를 붙인다
+  labels(c) {
+    const got = github().pulls.view(c.target.number, 'labels,headRefOid', { cwd: c.read.ghRepo ?? c.target.repo })
+    const pr = got.ok ? (got.value as { labels?: unknown; headRefOid?: unknown } | null) : null
+    if (!pr || !Array.isArray(pr.labels)) return fail('PR 라벨 조회 실패')
+    const names = pr.labels.flatMap((label: unknown) => (isObject(label) && typeof label.name === 'string' ? [label.name] : []))
+    return { ok: true, value: names, head: typeof pr.headRefOid === 'string' ? pr.headRefOid : '' }
+  },
   // 바뀐 파일은 REST 로 끝까지 읽는다(gh pr view 의 files 는 100개까지다). 3000개에 닿으면 git diff 로 전체를 구한다.
   // 이름을 바꾼 파일은 옛 경로도 본다. 잘린 목록은 쓰지 않는다.
   integrationFiles(c) {
@@ -690,7 +701,23 @@ export function readinessPolicy(repo: string, read: ReadOptions): ReadinessPolic
     integrationRules: integrationRules(config),
     migrationDirs: config.migrations ? watchedDirs(autoMerge.dirs, autoMerge.watch) : {},
     privateWords: readPrivateWords().length > 0,
+    blockSkippedRequired: blockSkippedRequiredOf(config),
+    requiredRules: requiredRulesOf(config),
   }
+}
+
+// 필수 체크 규칙(queue.required_rules)이 이 PR 에 더하는 체크. 머지 큐의 체크 대기(queue/steps/checks.ts)가 기다릴 이름을 정할 때 쓴다.
+// 라벨과 바뀐 파일은 머지 전 조건 표의 ci 조건과 같은 함수로 읽는다. 규칙이 없으면 읽지 않고 빈 목록이다
+export async function ruleRequiredChecks(target: PrTarget, rules: readonly RequiredRule[], read: ReadOptions = {}): Promise<Fact<string[]>> {
+  if (rules.length === 0) return { ok: true, value: [] }
+  const c: ReadContext = { target, ask: { scope: 'full' }, read, policy: readinessPolicy(target.repo, read), snapshot: { pr: { ...target }, facts: {} } }
+  const labels = rules.some((rule) => rule.label !== null) ? await READERS.labels(c) : null
+  if (labels && !labels.ok) return labels
+  const labelNames = labels?.ok ? labels.value : []
+  const needFiles = rules.some((rule) => rule.paths !== null && (rule.label === null || labelNames.includes(rule.label)))
+  const files = needFiles ? await READERS.integrationFiles(c) : null
+  if (files && !files.ok) return files
+  return { ok: true, value: rulesRequire(rules, labels?.ok ? labels.value : null, files?.ok ? files.value : null), ...(labels?.ok && labels.head ? { head: labels.head } : {}) }
 }
 
 async function readFact(name: FactName, c: ReadContext): Promise<Fact<unknown>> {

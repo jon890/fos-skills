@@ -3,6 +3,7 @@
 
 import { readKeys } from './config-zone.ts'
 import type { Config } from './config.ts'
+import type { RequiredRule } from './config-keys.ts'
 
 // queue.allow_no_checks. 없으면 false 이고 참거짓이 아니면 ConfigError 다
 export function allowNoChecksOf(config: Config): boolean {
@@ -12,4 +13,14 @@ export function allowNoChecksOf(config: Config): boolean {
 // queue.hold_check. 없으면 null 이고 비지 않은 한 줄이 아니면 ConfigError 다
 export function holdCheckOf(config: Config): string | null {
   return readKeys(config, 'queue', ['hold_check']).hold_check ?? null
+}
+
+// queue.block_skipped_required. 없으면 false 이고 참거짓이 아니면 ConfigError 다
+export function blockSkippedRequiredOf(config: Config): boolean {
+  return readKeys(config, 'queue', ['block_skipped_required']).block_skipped_required
+}
+
+// queue.required_rules. 없으면 빈 목록이고 꼴이 틀리면 ConfigError 다
+export function requiredRulesOf(config: Config): RequiredRule[] {
+  return readKeys(config, 'queue', ['required_rules']).required_rules ?? []
 }

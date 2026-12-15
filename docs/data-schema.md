@@ -105,6 +105,8 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 | 절 | 키 | 타입 | 담는 것 |
 | --- | --- | --- | --- |
 | `queue` | `allow_no_checks` | bool | true 면 지금 HEAD 에 CI 체크가 없어도 머지 전 검사, 머지 큐, 상주 루프가 체크를 통과로 본다. 필수 체크 이름이 설정되어 있으면 해당 체크가 나타나야 한다. CI 가 없는 저장소는 플러그인을 갱신한 뒤 켠다 |
+| `queue` | `block_skipped_required` | bool | true 면 필수 체크가 SKIPPED 로 끝났을 때 머지 전 검사, 머지 큐, 상주 루프의 자동 머지가 통과로 보지 않고 막는다. 없거나 false 면 GitHub 브랜치 보호처럼 통과로 본다. 필수가 아닌 체크의 SKIPPED 는 늘 통과다 |
+| `queue` | `required_rules` | `{ "when": { "label"?: 문자열, "paths"?: glob 이나 그 목록 }, "require": 체크 이름이나 그 목록 }` 의 목록. `when` 에는 둘 가운데 하나는 있어야 한다 | 조건이 맞는 PR 에 `require` 의 체크를 필수로 더한다. `label` 은 PR 에 그 라벨이 있다, `paths` 는 바뀐 파일(옛 경로 포함) 가운데 glob 에 맞는 것이 하나라도 있다는 뜻이고 둘 다 적으면 둘 다 맞아야 한다. 라벨과 바뀐 파일은 머지 판정이 마지막으로 읽은 값이다. 더한 체크는 나타나지 않았거나 도는 중이면 기다리고, 실패하거나 SKIPPED 면 막는다. glob 은 `**`, `*`, `?` 를 쓴다(`queue.integration_tests` 의 `paths` 와 같은 문법) |
 | `feedback` | `reviewer` | 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 콜론, 하이픈만 쓰는 문자열 | 스킬 개선 후보의 판정을 맡는 이름. [피드백 검토 주기](../skills/orch/references/feedback-review.md#주기)를 따른다 |
 | `routing` | `review_author` | 비지 않은 GitHub 로그인 문자열 | 첫 자동 리뷰를 남기는 계정. 절이 없으면 첫 리뷰와 크기 등급은 null이다 |
 | `routing` | `review_pattern` | JS 정규식 문자열(`m`). P1~P5 수를 순서대로 캡처한다 | 첫 자동 리뷰 본문의 지적 수를 읽는 꼴 |
