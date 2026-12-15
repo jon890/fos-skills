@@ -46,6 +46,17 @@ export function judgeMain(entries: RunEntry[], coordinators: ReadonlyMap<string,
   return { kind: 'none', stale: entries.map((entry) => entry.run) }
 }
 
+// 루프가 붙든 메인(loopHeldMain): judgeMain 이 none 이어도 그 저장소 루프가 살아 있고 등록된 Run 이 있으면 그 Run 이 아직 쓰인다.
+//     세션을 다시 열면 터미널이 바뀌는데 Run 의 coordinator_handle 은 run-use 전까지 옛 터미널이다(요청 35).
+//     루프의 주 Run(bound_run)이 등록돼 있으면 그 Run, 아니면 등록 이른 순 첫 Run 이다. terminal 은 'loop' 다.
+//     요청과 알림을 받을 곳을 찾을 때만 쓴다. 알림은 Run 메일함에 남아 다시 묶은 세션이 읽는다.
+export function loopHeldMain(entries: RunEntry[], loopAlive: boolean, boundRun: string | null): MainVerdict {
+  if (!loopAlive || entries.length === 0) return { kind: 'none', stale: entries.map((entry) => entry.run) }
+  const runs = entries.map((entry) => entry.run)
+  const run = boundRun !== null && runs.includes(boundRun) ? boundRun : runs[0]
+  return { kind: 'main', run, terminal: 'loop', alive: runs }
+}
+
 export function replyTarget(fromRun: string, fromRunAlive: boolean, fromRepoMain: string | null): string {
   if (fromRunAlive) return fromRun
   return fromRepoMain ?? fromRun

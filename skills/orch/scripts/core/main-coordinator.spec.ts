@@ -1,7 +1,7 @@
 // core/main-coordinator.ts 의 메인 판정, 답 대상, 요청 상태 전이를 값만으로 본다.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ackOverdue, boardIds, isClosed, judgeMain, needsReason, nextRequestState, replyKind, replyTarget } from './main-coordinator.ts'
+import { ackOverdue, boardIds, isClosed, judgeMain, loopHeldMain, needsReason, nextRequestState, replyKind, replyTarget } from './main-coordinator.ts'
 import type { TerminalFact } from './main-coordinator.ts'
 import type { RunEntry } from './loop.ts'
 
@@ -44,6 +44,17 @@ test('살아 있는 Run 이 여럿이면 앞 Run 이 메인이고 alive 에 모�
 
 test('등록이 없으면 메인이 없다', () => {
   assert.deepEqual(judgeMain([], new Map(), new Map()), { kind: 'none', stale: [] })
+})
+
+test('터미널이 모두 죽었어도 루프가 살아 있으면 루프의 주 Run 을 받을 곳으로 본다(요청 35)', () => {
+  assert.deepEqual(loopHeldMain([entry('r1'), entry('r2')], true, 'r2'), { kind: 'main', run: 'r2', terminal: 'loop', alive: ['r1', 'r2'] })
+  assert.deepEqual(loopHeldMain([entry('r1'), entry('r2')], true, 'r9'), { kind: 'main', run: 'r1', terminal: 'loop', alive: ['r1', 'r2'] })
+  assert.deepEqual(loopHeldMain([entry('r1')], true, null), { kind: 'main', run: 'r1', terminal: 'loop', alive: ['r1'] })
+})
+
+test('루프가 죽었거나 등록이 없으면 루프로 받을 곳을 만들지 않는다', () => {
+  assert.deepEqual(loopHeldMain([entry('r1')], false, 'r1'), { kind: 'none', stale: ['r1'] })
+  assert.deepEqual(loopHeldMain([], true, 'r1'), { kind: 'none', stale: [] })
 })
 
 test('답은 보낸 Run 이 살아 있으면 그 Run, 아니면 보낸 저장소의 메인, 그것도 없으면 보낸 Run 으로 간다', () => {

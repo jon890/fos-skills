@@ -1,0 +1,2 @@
+- 세션을 다시 열어 Run 의 코디네이터 터미널이 옛 값으로 남아도, 그 저장소 루프가 그 Run 으로 살아 있으면 요청 완료 알림과 `request send` 가 그 Run 에 닿는다. 전에는 `REQUEST-NOTIFY-SKIP` 과 `REQUEST-NO-MAIN` 으로 막혔다
+- 그래도 답을 보낼 곳이 없으면 `REQUEST-NOTIFY-SKIP` 줄 끝에 보낸 쪽 세션에서 칠 `orch request get` 명령을 붙인다

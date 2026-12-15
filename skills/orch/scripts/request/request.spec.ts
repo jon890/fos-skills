@@ -83,6 +83,12 @@ function register(repo: string, run: string): void {
   writeFileSync(file, JSON.stringify({ run, specs_dir: null, registered_at: new Date().toISOString(), coordinator_terminal: null }))
 }
 
+// 루프가 살아 있다고 적는다. pid 는 이 테스트 프로세스라 살아 있고 alive_at 이 지금이라 ps 로 다시 보지 않는다
+function liveLoop(repo: string, boundRun: string): void {
+  const now = new Date().toISOString()
+  writeFileSync(join(repo, '.orch/state/loop.json'), JSON.stringify({ pid: process.pid, run: boundRun, bound_run: boundRun, repo, tick_sec: 300, started_at: now, alive_at: now }))
+}
+
 function orca(state: Json): void {
   writeFileSync(join(tmp, 'orca.json'), JSON.stringify(state))
 }
@@ -1015,11 +1021,79 @@ test('보낸 Run 이 끝났고 보낸 저장소에 메인도 없으면 보내지
   })
   const r = await request(['done', '--id', 'R1', '--reason', '마침', '--repo', receiver, '--no-knowledge', '점검했다'])
   assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
-  assert.deepEqual(r.lines, [`REQUEST-NOTIFY-SKIP R1 보낸 Run rA 이 끝났고 sender 에 메인이 없다`, 'REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
+  assert.deepEqual(r.lines, [
+    `REQUEST-NOTIFY-SKIP R1 보낸 Run rA 이 끝났고 sender 에 메인이 없다. sender 세션에서 orch request get --repo ${receiver} --id 1 로 확인한다`,
+    'REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」',
+  ])
   assert.equal(sends().length, before)
   assert.equal(record(receiver, 'R1').state, 'done')
   assert.equal(board(receiver)[0].status, 'done')
   assert.equal(board(sender)[0].status, 'done')
+})
+
+// 2026-12-14 fos-assistant R202, R203: 세션을 다시 열어 터미널이 바뀌었는데 Run 의 coordinator_handle 은 옛 터미널이라 알림을 건너뛰었다
+test('보낸 Run 의 옛 터미널이 죽었어도 보낸 저장소 루프가 그 Run 으로 살아 있으면 완료 알림을 그 Run 에 보낸다', async () => {
+  register(sender, 'rA')
+  await send()
+  assert.equal((await request(['accept', '--id', 'R1', '--repo', receiver])).code, 0)
+  liveLoop(sender, 'rA')
+  const before = sends().length
+  orca({
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA-old' },
+      { id: 'rB', coordinator_handle: 'tB' },
+    ],
+    terminals: [
+      { handle: 'tA-old', agentIdentity: 'claude', connected: false },
+      { handle: 'tA-new', agentIdentity: 'claude', connected: true },
+      { handle: 'tB', agentIdentity: 'claude' },
+    ],
+  })
+  const r = await request(['done', '--id', 'R1', '--reason', '마침', '--repo', receiver, '--no-knowledge', '점검했다'])
+  assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
+  assert.deepEqual(r.lines, ['REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
+  assert.equal(sends().length, before + 1)
+  assert.equal(record(receiver, 'R1').state, 'done')
+})
+
+test('보낸 Run 의 옛 터미널이 죽고 등록만 남은 루프도 죽었으면 여전히 알림을 건너뛴다', async () => {
+  register(sender, 'rA')
+  await send()
+  assert.equal((await request(['accept', '--id', 'R1', '--repo', receiver])).code, 0)
+  const before = sends().length
+  orca({
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA' },
+      { id: 'rB', coordinator_handle: 'tB' },
+    ],
+    terminals: [
+      { handle: 'tA', connected: false },
+      { handle: 'tB', agentIdentity: 'claude' },
+    ],
+  })
+  const r = await request(['done', '--id', 'R1', '--reason', '마침', '--repo', receiver, '--no-knowledge', '점검했다'])
+  assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
+  assert.ok(r.lines[0].startsWith('REQUEST-NOTIFY-SKIP R1 '), r.lines.join('\n'))
+  assert.match(r.lines[0], /request get --repo .* --id 1 로 확인한다$/)
+  assert.equal(sends().length, before)
+})
+
+// 2026-12-14 fos-assistant: 받는 저장소의 코디네이터 터미널이 바뀌어 request send 가 REQUEST-NO-MAIN 으로 막혔다
+test('받는 저장소 메인의 옛 터미널이 죽었어도 그 저장소 루프가 살아 있으면 그 Run 에 요청을 보낸다', async () => {
+  liveLoop(receiver, 'rB')
+  orca({
+    runs: [
+      { id: 'rA', coordinator_handle: 'tA' },
+      { id: 'rB', coordinator_handle: 'tB-old' },
+    ],
+    terminals: [
+      { handle: 'tA', agentIdentity: 'claude', connected: true },
+      { handle: 'tB-old', agentIdentity: 'claude', connected: false },
+    ],
+  })
+  const r = await send()
+  assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
+  assert.equal(record(receiver, 'R1').to_run, 'rB')
 })
 
 test('보낸 Run 이 살아 있는지 모르면 보내기가 성공해야만 상태를 바꾼다', async () => {
