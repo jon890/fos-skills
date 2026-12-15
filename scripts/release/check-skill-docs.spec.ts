@@ -1,29 +1,14 @@
 // 스킬 README·CHANGELOG·변경 이력 조각 형식 검사기(scripts/check-skill-docs)의 명령 경계 테스트.
-// 명령은 자기 위치의 상위 폴더를 저장소로 쓰므로 임시 root 에 복사해 부르고 stdout 바이트와 종료 코드를 본다.
+// 프로세스를 띄우지 않는다. main 에 임시 root 를 주어 부르고 stdout 바이트와 종료 코드를 본다.
 
 import assert from 'node:assert/strict'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { runCommand } from '../../modules/testkit/command.ts'
+import { captureOutput } from '../../modules/testkit/capture.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { checkChangelog, checkReadme, checkReadmeSymbols, MAX_BULLET_CHARS, MAX_VERSION_BULLETS } from './check-skill-docs.ts'
-import { copyFromRepo, REPO_ROOT } from '../lib/boundary.ts'
-
-// ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', 'scripts/release/check-skill-docs.ts']
-const FILES = [
-  'scripts/release/check-skill-docs.ts',
-  'scripts/lib/is-main.ts',
-  'scripts/release/skill_changes.ts',
-  'scripts/lib/skill_paths.ts',
-  'modules/kit/args.ts',
-  'modules/kit/py.ts',
-  'export-only-skills/korean-check/scripts/check-readability.ts',
-  'export-only-skills/korean-check/scripts/io.ts',
-  'export-only-skills/korean-check/scripts/kit/py.ts',
-]
-// ──
+import { checkChangelog, checkReadme, checkReadmeSymbols, main, MAX_BULLET_CHARS, MAX_VERSION_BULLETS } from './check-skill-docs.ts'
+import { REPO_ROOT } from '../lib/boundary.ts'
 
 const README = (name: string) =>
   `# ${name}\n\n반복하던 수고를 덜어 준다.\n\n## 이럴 때 쓴다\n\n- 상황\n\n## 사용 예시\n\n\`\`\`text\n## 코드 블록 안의 제목은 절이 아니다\n\`\`\`\n\n## 받는 것\n\n- 결과\n\n## 함께 쓰는 스킬\n\n- 다른 스킬\n`
@@ -40,7 +25,6 @@ function write(root: string, path: string, text: string): void {
 // skills/ 아래 demo 와 옛 배치(저장소 루트)의 legacy, 두 스킬을 둔다
 function fixture(t: { after(fn: () => void): void }): string {
   const root = tempDir('skill-docs-', t)
-  copyFromRepo(root, FILES)
   for (const [dir, name] of [
     ['skills/demo', 'demo'],
     ['legacy', 'legacy'],
@@ -53,12 +37,13 @@ function fixture(t: { after(fn: () => void): void }): string {
 }
 
 function check(root: string, args: string[] = []) {
-  return runCommand([...COMMAND, ...args], { cwd: root })
+  const done = captureOutput(() => main(args, root))
+  return { code: done.result, stdout: done.stdout, stderr: done.stderr }
 }
 
 describe('check-skill-docs 명령', () => {
   test('이 저장소의 스킬과 조각은 형식을 지킨다', () => {
-    const done = runCommand(COMMAND, { cwd: REPO_ROOT })
+    const done = check(REPO_ROOT)
     assert.equal(done.stdout, '')
     assert.equal(done.code, 0, done.stderr)
   })
