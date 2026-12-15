@@ -433,31 +433,35 @@ export function render(coverage: Coverage): { lines: string[]; zero: string[]; p
   return { lines, zero, processOnly }
 }
 
-async function main(argv: string[]): Promise<number> {
+// 명령이 쓰는 출력. 테스트는 모으는 함수를 준다
+export type Output = { stdout: (text: string) => void; stderr: (text: string) => void }
+const STDIO: Output = { stdout: (text) => void process.stdout.write(text), stderr: (text) => void process.stderr.write(text) }
+
+export async function main(argv: string[], out: Output = STDIO): Promise<number> {
   let repo = join(import.meta.dirname, '..', '..')
   let json = false
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--json') json = true
     else if (argv[i] === '--repo' && argv[i + 1] !== undefined) repo = resolve(argv[++i])
     else {
-      process.stderr.write('사용: node scripts/test-runner/check-subcommand-tests.ts [--repo DIR] [--json]\n')
+      out.stderr('사용: node scripts/test-runner/check-subcommand-tests.ts [--repo DIR] [--json]\n')
       return 2
     }
   }
   const targets = discover(repo)
   if (!targets) {
-    process.stderr.write(`테스트 목록을 읽지 못했다(git ls-files 실패): ${repo}\n`)
+    out.stderr(`테스트 목록을 읽지 못했다(git ls-files 실패): ${repo}\n`)
     return 2
   }
   // 목록이 비면 모든 하위 명령이 ZERO 로 나와 확인을 다 지운 것처럼 보인다. git 이 무시하는 폴더 안의 복사본이 그 예다
   if (targets.node.length === 0) {
-    process.stderr.write(`테스트 목록이 비었다(git 이 추적하는 *.spec.ts 가 없다). git 저장소의 전체 복사본인지 본다: ${repo}\n`)
+    out.stderr(`테스트 목록이 비었다(git 이 추적하는 *.spec.ts 가 없다). git 저장소의 전체 복사본인지 본다: ${repo}\n`)
     return 2
   }
   const { COMMANDS } = await import(join(repo, 'skills/orch/scripts/lib/commands.ts'))
   const rows = COMMANDS as Row[]
   if (!Array.isArray(rows) || rows.length === 0) {
-    process.stderr.write(`하위 명령 목록이 비었다(skills/orch/scripts/lib/commands.ts 의 COMMANDS): ${repo}\n`)
+    out.stderr(`하위 명령 목록이 비었다(skills/orch/scripts/lib/commands.ts 의 COMMANDS): ${repo}\n`)
     return 2
   }
   const scriptsDir = join(repo, 'skills/orch/scripts')
@@ -471,8 +475,8 @@ async function main(argv: string[]): Promise<number> {
   if (json) {
     const commands = [...coverage.counts].map(([command, processes]) => ({ command, calls: coverage.calls.get(command) ?? [], processes }))
     const unmapped = [...coverage.unmapped].map(([script, tests]) => ({ script, tests }))
-    process.stdout.write(`${JSON.stringify({ commands, zero, processOnly, unmapped }, null, 2)}\n`)
-  } else process.stdout.write(`${lines.join('\n')}\n`)
+    out.stdout(`${JSON.stringify({ commands, zero, processOnly, unmapped }, null, 2)}\n`)
+  } else out.stdout(`${lines.join('\n')}\n`)
   return zero.length > 0 ? 1 : 0
 }
 

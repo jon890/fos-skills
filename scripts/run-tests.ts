@@ -98,7 +98,7 @@
 //   그 밖  --changed 가 대기열로 다시 띄운 실행의 종료 코드를 그대로 낸다
 //   3  --wait 가 최대 시간까지 끝 줄을 보지 못했다. 같은 명령으로 다시 기다린다
 
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, closeSync, existsSync, globSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os'
@@ -106,6 +106,7 @@ import { basename, dirname, join, normalize, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { isMainModule } from './lib/is-main.ts'
+import { spawnSync } from './lib/spawn.ts'
 import { loadShardTimes, splitByTime, type Times } from './test-runner/shard-times.ts'
 import { headline, needsHeavy, selectInRepo, TEST_FILE, type Selection } from './test-runner/test-select.ts'
 
