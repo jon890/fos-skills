@@ -152,6 +152,8 @@ function runBlock(block: string, label: string): void {
 }
 
 export function main(argv: string[]): number {
+  // 셸이 없다는 안내는 실행 한 번에 한 번이다. 같은 프로세스에서 main 을 다시 불러도 그렇다
+  noticedMissing = false
   let args = [...argv]
   const listOnly = args.includes('--list')
   args = args.filter((a) => a !== '--list')

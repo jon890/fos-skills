@@ -109,7 +109,8 @@ function existsIn(repo: string, base: string, path: string): boolean {
 
 // `SKILL.md` 에서 사라진 헤딩과 굵은 라벨
 function removedLabels(repo: string, base: string, md: string): string[] {
-  const diff = git(repo, 'diff', base, '--', md).stdout
+  // `-` 줄만 읽으므로 맥락 줄 없이(-U0) 받는다. 지운 줄은 맥락 줄 수와 상관없이 같다
+  const diff = git(repo, 'diff', '-U0', base, '--', md).stdout
   const found = new Set<string>()
   for (const line of pySplitLines(diff)) {
     if (!line.startsWith('-') || line.startsWith('---')) continue

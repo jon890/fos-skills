@@ -32,9 +32,8 @@
 // 종료 코드: 0 (검사를 마침), 2 (인자 오류, 빈 문자열 포함)
 //
 
-import { spawnSync } from 'node:child_process'
 import { resolveScope, ValueError } from './target_files.ts'
-import { isMain, write } from './io.ts'
+import { isMain, spawn, write } from './io.ts'
 import { pyHead, pyReadText, pySplitLines, pyStrCompare, pyStrip } from './kit/py.ts'
 import { isDir, isFile, isRelativeTo, pathName, pathParent, pathParts, pathStem, pathSuffix, pjoin, pyPath, pyResolve, pyre, relativeTo, walk } from './pylike.ts'
 
@@ -87,7 +86,7 @@ function isTestFile(path: string, root: string): boolean {
 
 // git 저장소면 추적 파일과 무시되지 않은 새 파일. 저장소가 아니면 null
 function gitCandidates(root: string): string[] | null {
-  const done = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root })
+  const done = spawn('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root })
   if (done.error) {
     if ((done.error as NodeJS.ErrnoException).code !== 'ENOENT') throw done.error
     write(2, '경고: git 실행 파일을 찾을 수 없어 디렉터리를 순회해 테스트를 찾는다.\n')

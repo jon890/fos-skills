@@ -11,9 +11,8 @@
 //        범위에 Markdown 은 없고 스크립트만 있으면 그 수를 표준 오류로 알린다
 // 1 은 내지 않는다. 판정은 출력의 대상 파일 수로 한다.
 
-import { spawnSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
-import { isMain, ljust, readTextReplace, rjust, write } from './io.ts'
+import { isMain, ljust, readTextReplace, rjust, spawn, write } from './io.ts'
 import { pyPathCompare, pySplitLines } from './kit/py.ts'
 import { isDir, isRelativeTo, isSymlink, pjoin, pyPath, pyResolve, relativeTo, exists } from './pylike.ts'
 import { countScripts, iterTargets, resolveScope, takeScope, ValueError } from './target_files.ts'
@@ -47,7 +46,7 @@ function straySkillDirs(root: string, scope: string | null): string[] {
         if (!(isRelativeTo(scope, directory) || isRelativeTo(directory, scope))) continue
       }
       if (exists(pjoin(directory, 'SKILL.md'))) continue
-      const done = spawnSync('git', ['-C', root, 'ls-files', '--', relativeTo(directory, root)], { encoding: 'utf8' })
+      const done = spawn('git', ['-C', root, 'ls-files', '--', relativeTo(directory, root)], { encoding: 'utf8' })
       if (done.error) {
         if ((done.error as NodeJS.ErrnoException).code === 'ENOENT') return []
         throw done.error

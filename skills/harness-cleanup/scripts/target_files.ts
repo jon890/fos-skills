@@ -1,10 +1,9 @@
 // 하네스 감사 대상 파일 선택을 한곳에서 관리한다.
 // 감사 대상 확장자 목록(SCRIPT_SUFFIXES)과 판정은 옛 Python 구현 그대로다. 다른 저장소의 .py, .sh 를 감사하는 판정을 바꾸지 않는다.
 
-import { spawnSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { readTextReplace, write } from './io.ts'
+import { readTextReplace, spawn, write } from './io.ts'
 import { exists, isDir, isFile, isRelativeTo, pathName, pathParents, pathParent, pathParts, pathSuffix, pjoin, pyPath, pyResolve, relativeTo, walk } from './pylike.ts'
 import { pyStrCompare } from './kit/py.ts'
 
@@ -153,7 +152,7 @@ function ignoredTargets(root: string, candidates: Iterable<string>): Set<string>
   // 공통 지시서와 오버레이는 .git/info/exclude 에 두어도 사용한다.
   const relative = [...candidates].map((path) => relativeTo(path, root)).filter((path) => !LOCAL_ORCH_GUIDES.has(path))
   // ./ 를 붙여 콜론으로 시작하는 파일 이름도 Git 경로 패턴으로 해석되지 않게 한다.
-  const done = spawnSync('git', ['-C', root, 'check-ignore', '-z', '--stdin'], {
+  const done = spawn('git', ['-C', root, 'check-ignore', '-z', '--stdin'], {
     encoding: 'utf8',
     input: relative.map((path) => `./${path}\0`).join(''),
   })

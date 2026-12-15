@@ -9,10 +9,9 @@
 //
 // 대화 기록에는 비밀값이 섞인다. 발췌를 내는 곳은 `redact` 를 거치고, 출력은 세션 임시 폴더에만 둔다.
 
-import { spawnSync } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { iterTextLinesReplace } from './io.ts'
+import { iterTextLinesReplace, spawn } from './io.ts'
 import { pyHead, pyPathCompare } from './kit/py.ts'
 import { exists, isDir, pathName, pathParent, pathParts, pathStem, pjoin, pyRepr, pyre, walk } from './pylike.ts'
 
@@ -104,7 +103,7 @@ export const redact = (text: string): string => text.replace(SECRET, '[가림]')
 export function insideGitWorktree(path: string): boolean {
   let probe = isDir(path) ? path : pathParent(path)
   while (!exists(probe)) probe = pathParent(probe)
-  const done = spawnSync('git', ['-C', probe, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' })
+  const done = spawn('git', ['-C', probe, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' })
   if (done.error) throw done.error
   return done.status === 0 && done.stdout.trim() === 'true'
 }
