@@ -102,17 +102,19 @@ function viaRun<T>(action: () => T): T {
 
 // 루프 main 을 한 번 부른다. env 는 지금 환경 위에 덮고, runner 는 run 과 runAsync 가 부를 가짜다(기본은 저장소 위치만 답한다).
 // --once 없는 --foreground 는 테스트가 Run 등록을 지울 때까지 돈다. 그동안 출력을 가로채지 않는다(in-process.ts 의 passOutput). opts.passOutput 으로 바꾼다
+// argv 대신 함수를 주면 그 함수를 같은 감싸기 안에서 부른다. 여러 세션의 main 을 함께 돌리는 경합 테스트가 쓴다(loop-harness.ts 의 sessions)
 export async function loopCall(
-  argv: string[],
+  argv: string[] | (() => Promise<number>),
   opts: { env?: InProcessOptions['env']; cwd?: string; runner?: CallRunner; asyncRunner?: InProcessOptions['asyncRunner']; tick?: TickRunner; now?: number; passOutput?: boolean } = {},
 ): Promise<InProcessResult> {
   const before = new Map(PROCESS_EVENTS.map((event) => [event, new Set(process.listeners(event))]))
   try {
-    return await inProcess(() => viaRun(() => main(argv, undefined, LOOP_SCRIPT, opts.tick)), {
+    const call = typeof argv === 'function' ? argv : () => main(argv, undefined, LOOP_SCRIPT, opts.tick)
+    return await inProcess(() => viaRun(call), {
       env: opts.env,
       cwd: opts.cwd,
       now: opts.now,
-      passOutput: opts.passOutput ?? (argv.includes('--foreground') && !argv.includes('--once')),
+      passOutput: opts.passOutput ?? (Array.isArray(argv) && argv.includes('--foreground') && !argv.includes('--once')),
       runner: opts.runner ?? ((args, runOpts, refuse) => repoGit(refuse)(args, runOpts)),
       asyncRunner: opts.asyncRunner,
     })

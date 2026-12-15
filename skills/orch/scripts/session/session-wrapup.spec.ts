@@ -1,7 +1,7 @@
 // session-wrapup.ts(orch session wrapup)와 남은 일 판정(remaining.ts)을 본다.
 // 프로세스를 띄우지 않는다. orca, ps, gh, git 은 withRun 가짜가 답하고, 정리와 루프 종료는 main 의 deps 로 바꿔 끼운다.
 // 루프 pid 는 이 테스트 프로세스의 pid 로 두고 ps 가짜가 orch-loop 명령줄로 답한다.
-// 실제 루프 프로세스를 끄는 경우는 loop/orch-loop-process-race.spec.ts 가, 실제 Orca 세션 확인은 인수 검증 계획의 코디네이터 몫이 본다.
+// 루프 프로세스를 끄는 경우는 loop/orch-loop-process-start.spec.ts 가 가짜 프로세스 표로, 실제 Orca 세션 확인은 인수 검증 계획의 코디네이터 몫이 본다.
 
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'

@@ -1,143 +1,162 @@
-// orch-loop.ts 의 프로세스 수명을 실제 프로세스로 본다. 프로세스 경계에서만 보이는 동작만 남겼다.
-// 틱 자식 안의 동기 조회가 부모의 생존 타이머를 막지 않는 것, 신호를 받거나 부모가 죽었을 때 자식이 남지 않는 것, --repo 폴더가 사라질 때 끝나는 것이다.
-// 부모가 틱을 돌리며 하는 일은 orch-loop-foreground.spec.ts, --start 와 --stop 은 orch-loop-process-start.spec.ts 와 orch-loop-process-stop.spec.ts 가
-// 프로세스 없이 본다. 여러 Run 의 동시 --start 는 orch-loop-process-race.spec.ts 에 있다.
-// 공유 준비와 도우미는 fixtures/orch-loop-harness.ts 에 있다.
+// orch-loop.ts 가 끝낼지 정하는 판단과 그때 부르는 정리 차례를 본다. 신호, 부모 KILL, --repo 폴더 삭제, 잡지 않은 예외다.
+// 프로세스를 띄우지 않는다(사용자 결정 2026-12-14). 신호 전달, 고아 프로세스의 부모 바뀜, 그룹에 보낸 신호가 자식을 끝내는 것은 운영체제가 그렇게 동작한다고 본다.
+// 끝내기(lifecycle.ts 의 shutDown)는 withExit 로 정리와 종료를 기록 함수로 바꿔 끼운다. 생존 타이머가 틱과 따로 도는 것은 orch-loop-foreground.spec.ts 가 본다.
+// 여러 Run 의 --start 와 --stop 경합은 orch-loop-process-race.spec.ts 에 있다.
 
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, rmSync } from 'node:fs'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, test } from 'node:test'
-import { SCRIPT, killPid, pidsMatching, tmp, repo, env, spawned, pidAlive, orca, fake, config, loopState, waitDead, sampled, useLoopHarness } from '../../tests/fixtures/orch-loop-harness.ts'
+import { STOP_GRACE_MS } from '../lib/proc.ts'
+import { config, loop, orchFile, repo, useLoopHarness } from '../../tests/helpers/loop-harness.ts'
+import { parentGone, shutDown, TICK_STOP_GRACE_MS, watchParent, withExit } from './lifecycle.ts'
+import type { ExitHooks, TickRunner } from './lifecycle.ts'
 
 useLoopHarness()
 
-describe('생존 타이머', () => {
-  test('틱 자식 안의 동기 조회가 막혀도 부모가 alive_at 을 쓴다', async () => {
-    orca({ sleep: 0.5 })
-    const { code, samples } = await sampled(['--run', 'r', '--foreground', '--once'], { ORCH_LOOP_ALIVE_SEC: '0.05' })
-    assert.equal(code, 0)
-    const distinct = new Set(samples.filter((state) => state.last_tick === null).map((state) => state.alive_at))
-    assert.ok(distinct.size >= 3, JSON.stringify([...distinct]))
+// 끝내기가 부른 차례를 적는 가짜. heir 는 넘겨받는 중인 새 루프의 pid 다. stopChildren 은 release 가 불릴 때까지 끝나지 않는다
+function recorder(heir: number | null = null) {
+  const calls: string[] = []
+  let release: () => void = () => {}
+  const stopped = new Promise<void>((resolve) => (release = resolve))
+  let exited: (code: number) => void = () => {}
+  const exit = new Promise<number>((resolve) => (exited = resolve))
+  const hooks: ExitHooks = {
+    heir: () => heir,
+    kill: (pid, signal) => void calls.push(`kill ${pid} ${signal}`),
+    stopChildren: async (signal, graceMs) => {
+      calls.push(`stop ${signal} ${graceMs}`)
+      await stopped
+    },
+    exit: (code) => {
+      calls.push(`exit ${code}`)
+      exited(code)
+    },
+  }
+  return { calls, hooks, exit, release: () => release() }
+}
+
+describe('신호', () => {
+  test('TERM 을 받으면 넘겨받는 새 루프에 TERM, 자식 정리, 143 차례로 끝내고 정리가 끝나기 전에는 끝내지 않는다', async () => {
+    const r = recorder(4242)
+    await withExit(r.hooks, async () => {
+      shutDown('SIGTERM')
+      await sleep(10)
+      assert.deepEqual(r.calls, ['kill 4242 SIGTERM', `stop SIGTERM ${STOP_GRACE_MS}`], '자식 정리가 끝나기 전에 끝냈다')
+      r.release()
+      assert.equal(await r.exit, 143)
+    })
+    assert.deepEqual(r.calls, ['kill 4242 SIGTERM', `stop SIGTERM ${STOP_GRACE_MS}`, 'exit 143'])
+  })
+
+  test('끝내는 중에 받은 다른 신호와 잡지 않은 예외는 정리를 다시 부르지 않는다', async () => {
+    const r = recorder()
+    await withExit(r.hooks, async () => {
+      shutDown('SIGINT')
+      shutDown('SIGTERM')
+      shutDown('fatal')
+      r.release()
+      assert.equal(await r.exit, 130)
+    })
+    assert.deepEqual(r.calls, [`stop SIGINT ${STOP_GRACE_MS}`, 'exit 130'])
+  })
+
+  test('넘겨받는 새 루프가 이미 끝나 TERM 이 실패해도 자식을 정리하고 끝낸다', async () => {
+    const r = recorder(4242)
+    r.hooks.kill = () => {
+      throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' })
+    }
+    r.release()
+    await withExit(r.hooks, async () => {
+      shutDown('SIGHUP')
+      assert.equal(await r.exit, 129)
+    })
+    assert.deepEqual(r.calls, [`stop SIGHUP ${STOP_GRACE_MS}`, 'exit 129'])
+  })
+
+  test('잡지 않은 예외는 넘겨받는 새 루프를 건드리지 않고 자식을 정리한 뒤 1 로 끝낸다', async () => {
+    const r = recorder(4242)
+    r.release()
+    await withExit(r.hooks, async () => {
+      shutDown('fatal')
+      assert.equal(await r.exit, 1)
+    })
+    assert.deepEqual(r.calls, [`stop SIGTERM ${STOP_GRACE_MS}`, 'exit 1'])
+  })
+
+  test('--foreground 부모가 틱 자식 그룹에 주는 유예는 틱 자식이 자기 자식에 주는 유예보다 길다', () => {
+    // 같으면 틱 자식이 손자(정리 명령)에 KILL 을 보내기 전에 부모의 KILL 이 틱 자식에 닿아 손자가 남는다(lifecycle.ts 머리 주석의 「틱 자식」)
+    assert.ok(TICK_STOP_GRACE_MS > STOP_GRACE_MS, `${TICK_STOP_GRACE_MS} <= ${STOP_GRACE_MS}`)
   })
 })
 
-describe('신호', () => {
-  test('정리 가짜가 TERM 을 무시하고 오래 잘 때 부모에 TERM 을 보내면, 부모가 끝난 뒤 틱 자식과 정리 가짜가 남지 않는다', { timeout: 60_000 }, async (t) => {
-    const pidFile = join(tmp, 'sweep.pid')
-    fake('sweep', { sleep: 60, ignore_term: true, pid_file: pidFile })
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--run', 'r', '--foreground', '--once'], { env, cwd: tmp })
-    spawned.push(child)
-    const closed = new Promise<number | null>((resolve) => child.on('close', (code) => resolve(code)))
-    const deadline = Date.now() + 20_000
-    while (!(existsSync(pidFile) && readFileSync(pidFile, 'utf8').endsWith('\n'))) {
-      assert.ok(Date.now() < deadline, '정리 가짜가 뜨지 않았다')
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-    // 정리 가짜의 부모가 틱 자식이다
-    const [sweepPid, tickPid] = readFileSync(pidFile, 'utf8').trim().split(' ').map(Number)
-    // 실패해도 남기지 않는다
-    t.after(() => {
-      for (const pid of [sweepPid, tickPid]) if (pidAlive(pid)) process.kill(pid, 'SIGKILL')
-    })
-    assert.notEqual(tickPid, child.pid)
-    child.kill('SIGTERM')
-    assert.equal(await closed, 143)
-    // 끝난 프로세스를 init 이 거둘 시간만 준다
-    const until = Date.now() + 1_000
-    while ((pidAlive(sweepPid) || pidAlive(tickPid)) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50))
-    assert.equal(pidAlive(tickPid), false, `틱 자식(pid ${tickPid})이 남았다`)
-    assert.equal(pidAlive(sweepPid), false, `정리 가짜(pid ${sweepPid})가 남았다`)
+describe('부모 KILL', () => {
+  test('시작할 때의 부모 pid 가 바뀌었거나 죽었을 때만 부모가 사라졌다고 본다', () => {
+    const alive = (pid: number) => pid === 100
+    assert.equal(parentGone(100, 100, alive), false, '같은 부모가 살아 있다')
+    assert.equal(parentGone(100, 1, alive), true, '고아가 되어 부모가 init 으로 바뀌었다')
+    assert.equal(parentGone(200, 200, alive), true, '부모 pid 는 같지만 죽었다')
   })
 
-  test('부모를 KILL 하면 틱 자식이 스스로 정리 가짜를 끝내고 끝난다', { timeout: 60_000 }, async (t) => {
-    const pidFile = join(tmp, 'sweep.pid')
-    // TERM 을 무시하므로 틱 자식이 유예 뒤 KILL 까지 보내야 끝난다
-    fake('sweep', { sleep: 60, ignore_term: true, pid_file: pidFile })
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--run', 'r', '--foreground', '--once'], { env, cwd: tmp })
-    spawned.push(child)
-    const closed = new Promise((resolve) => child.on('close', resolve))
-    const deadline = Date.now() + 20_000
-    while (!(existsSync(pidFile) && readFileSync(pidFile, 'utf8').endsWith('\n'))) {
-      assert.ok(Date.now() < deadline, '정리 가짜가 뜨지 않았다')
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-    const [sweepPid, tickPid] = readFileSync(pidFile, 'utf8').trim().split(' ').map(Number)
-    t.after(() => {
-      for (const pid of [sweepPid, tickPid]) if (pidAlive(pid)) process.kill(pid, 'SIGKILL')
+  test('틱 자식은 부모가 사라지면 SIGHUP 을 받은 것처럼 자식을 정리하고 129 로 끝나며, 부모가 살아 있는 동안에는 끝내지 않는다', async () => {
+    const r = recorder()
+    r.release()
+    let ppid = 100
+    await withExit(r.hooks, async () => {
+      const stop = watchParent({ ppid: () => ppid, isAlive: () => true, everyMs: 5 })
+      try {
+        await sleep(40)
+        assert.deepEqual(r.calls, [], '부모가 살아 있는데 끝냈다')
+        ppid = 1
+        assert.equal(await r.exit, 129)
+      } finally {
+        stop()
+      }
     })
-    // KILL 은 처리기를 거치지 않아 부모가 틱 자식에 신호를 전하지 못한다
-    child.kill('SIGKILL')
-    await closed
-    // 부모 확인 간격 2초와 TERM 뒤 KILL 까지의 유예 2초에 여유를 더한다
-    await waitDead([sweepPid, tickPid], 10_000)
-    assert.equal(pidAlive(tickPid), false, `틱 자식(pid ${tickPid})이 남았다`)
-    assert.equal(pidAlive(sweepPid), false, `정리 가짜(pid ${sweepPid})가 남았다`)
+    assert.deepEqual(r.calls, [`stop SIGHUP ${STOP_GRACE_MS}`, 'exit 129'])
   })
 })
 
 describe('대상 폴더', () => {
-  function startForeground(extra: NodeJS.ProcessEnv = {}): { child: ChildProcess; closed: Promise<number | null>; text: () => string } {
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--repo', repo, '--run', 'r', '--foreground'], {
-      env: { ...env, ...extra },
-      cwd: tmp,
-    })
-    spawned.push(child)
-    let stdout = ''
-    let stderr = ''
-    child.stdout?.setEncoding('utf8')
-    child.stderr?.setEncoding('utf8')
-    child.stdout?.on('data', (chunk) => {
-      stdout += chunk
-    })
-    child.stderr?.on('data', (chunk) => {
-      stderr += chunk
-    })
-    const closed = new Promise<number | null>((resolve) => child.on('close', (code) => resolve(code)))
-    return { child, closed, text: () => `${stdout}\n${stderr}` }
-  }
-
-  async function until(ready: () => boolean, label: string, ms = 20_000): Promise<void> {
-    const deadline = Date.now() + ms
-    while (!ready()) {
-      assert.ok(Date.now() < deadline, label)
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-  }
-
-  test('정리 가짜가 TERM 을 무시하는 동안 --repo 폴더가 사라지면 루프가 끝나고 자식이 남지 않는다', { timeout: 40_000 }, async (t) => {
+  test('틱이 돌아온 직후 --repo 폴더가 없으면 LOOP-REPO-GONE 을 내고, 틱 유예로 자식을 정리한 뒤 143 이며 폴더를 다시 만들지 않는다', async () => {
     config({ pipeline: { tick_sec: 30 } })
-    const pidFile = join(tmp, 'sweep.pid')
-    fake('sweep', { sleep: 60, ignore_term: true, pid_file: pidFile })
-    const { child, closed, text } = startForeground({ ORCH_LOOP_ALIVE_SEC: '0.05' })
-    await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').endsWith('\n'), '정리 가짜가 뜨지 않았다')
-    const [sweepPid, tickPid] = readFileSync(pidFile, 'utf8').trim().split(' ').map(Number)
-    t.after(() => {
-      for (const pid of [sweepPid, tickPid, child.pid ?? 0]) killPid(pid)
-    })
-    // 지우는 사이 루프의 생존 타이머가 상태 폴더에 쓰면 ENOTEMPTY 가 난다(부하가 높을 때 실측). 다시 지운다
-    rmSync(repo, { recursive: true, force: true, maxRetries: 5 })
-    const code = await Promise.race([closed, new Promise<null>((resolve) => setTimeout(() => resolve(null), 15_000))])
-    assert.equal(code, 143, text())
-    assert.ok(text().includes(`LOOP-REPO-GONE ${repo}`), text())
-    await waitDead([sweepPid, tickPid, child.pid ?? 0], 2_000)
-    assert.equal(pidAlive(tickPid), false, `틱 자식(pid ${tickPid})이 남았다`)
-    assert.equal(pidAlive(sweepPid), false, `정리 가짜(pid ${sweepPid})가 남았다`)
+    const r = recorder()
+    r.release()
+    let ticks = 0
+    const tick: TickRunner = async () => {
+      ticks++
+      rmSync(repo, { recursive: true, force: true })
+      return { code: 0, stdout: '', stderr: '', timedOut: false }
+    }
+    const done = await withExit(r.hooks, () => loop(['--run', 'r', '--foreground'], {}, tick))
+    assert.equal(done.code, 143, done.stdout + done.stderr)
+    assert.equal(ticks, 1)
+    assert.match(done.stdout, new RegExp(`^LOOP-REPO-GONE ${repo}$`, 'm'))
+    assert.equal(await r.exit, 143)
+    assert.deepEqual(r.calls, [`stop SIGTERM ${TICK_STOP_GRACE_MS}`, 'exit 143'])
     assert.equal(existsSync(repo), false, '사라진 저장소를 다시 만들었다')
-    assert.deepEqual(pidsMatching(repo), [])
   })
 
-  test('첫 틱 뒤에 --repo 폴더가 사라지면 생존 타이머를 기다리지 않고 끝난다', { timeout: 30_000 }, async () => {
-    config({ pipeline: { tick_sec: 0.4 } })
-    const { closed, text } = startForeground({ ORCH_LOOP_ALIVE_SEC: '60' })
-    await until(() => Number(loopState()?.ticks) >= 1, '첫 틱이 끝나지 않았다')
-    rmSync(repo, { recursive: true, force: true, maxRetries: 5 })
-    const code = await Promise.race([closed, new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000))])
-    assert.equal(code, 143, text())
-    assert.ok(text().includes(`LOOP-REPO-GONE ${repo}`), text())
-    assert.equal(existsSync(repo), false, '사라진 저장소를 다시 만들었다')
-    assert.deepEqual(pidsMatching(repo), [])
+  test('틱이 도는 동안 --repo 폴더가 사라지면 생존 타이머가 보고 틱 자식을 끝내며, 끝난 틱을 실패로 알리지 않고 143 이다', async () => {
+    config({ pipeline: { tick_sec: 30 } })
+    const r = recorder()
+    // 정리가 틱 자식을 끝낸다. 실제로는 그룹에 TERM 을 받은 틱 자식이 끝나 runAsync 가 돌아온다
+    let killTick: () => void = () => {}
+    const tickKilled = new Promise<void>((resolve) => (killTick = resolve))
+    r.hooks.stopChildren = async (signal, graceMs) => {
+      r.calls.push(`stop ${signal} ${graceMs}`)
+      killTick()
+    }
+    const tick: TickRunner = async () => {
+      rmSync(repo, { recursive: true, force: true })
+      await tickKilled
+      return { code: 143, stdout: '', stderr: '', timedOut: false }
+    }
+    const done = await withExit(r.hooks, () => loop(['--run', 'r', '--foreground'], { ORCH_LOOP_ALIVE_SEC: '0.05' }, tick))
+    assert.equal(done.code, 143, done.stdout + done.stderr)
+    assert.equal(done.stdout.split('\n').filter((line) => line.startsWith('LOOP-REPO-GONE')).length, 1, done.stdout)
+    assert.doesNotMatch(done.stdout, /WATCH-ERROR/)
+    assert.deepEqual(r.calls, [`stop SIGTERM ${TICK_STOP_GRACE_MS}`, 'exit 143'])
+    assert.equal(existsSync(orchFile('state', 'loop.json')), false, '사라진 저장소에 상태 파일을 다시 썼다')
   })
 })

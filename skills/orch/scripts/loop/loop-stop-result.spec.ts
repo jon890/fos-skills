@@ -1,7 +1,7 @@
 // lifecycle.ts 의 stopRun 이 Run 하나를 빼는 종료의 결과를 줄 없이 타입(RunStopResult)으로 돌려주는지 본다.
 // 세션 마무리 명령이 출력 문구가 아니라 이 값으로 STOPPED, LEFT, ABSENT, 실패를 구분한다.
 // 프로세스를 띄우지 않는다. orca, ps, git 은 withRun 가짜가 답하고, 루프 pid 는 이 테스트 프로세스의 pid 로 둔다.
-// 신호를 보내 실제로 끄는 경우(stopped)는 실제 루프가 필요해 orch-loop-process-race.spec.ts 의 LOOP-STOPPED 가 본다.
+// 신호를 보내 끄는 경우(stopped)는 가짜 프로세스 표(tests/helpers/loop-host.ts)로 orch-loop-process-start.spec.ts 의 LOOP-STOPPED 가 본다.
 
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
