@@ -100,7 +100,8 @@ export function queuePollSeconds(attempt: number, min = 60, max = 300, expectedL
   return Math.min(backoff, Math.max(min, expectedLeft))
 }
 
-type Entry = { expires: number; generation: string; result: RunResult }
+// fetched 는 응답을 받으려고 gh 를 실행하기 시작한 시각(ms)이다
+type Entry = { expires: number; fetched?: number; generation: string; result: RunResult }
 const roots = new Map<string, string>()
 
 function cacheRoot(repo: string): string {
@@ -139,9 +140,19 @@ export type BudgetOptions = {
   refresh?: boolean
   // 지금 막 끝난 PR 을 찾는 목록은 과거 이력 TTL 을 쓰지 않는다.
   prHistory?: boolean
+  // 이 시각(ms) 뒤에 받은 응답만 캐시로 쓴다. 틱 안의 캐시를 끈 열린 PR 조회가 그 틱에 받은 공유 목록만 쓰게 한다(lib/github/gh-open-prs.ts)
+  freshSince?: number
   // 한도 초과 공유 표시(lib/github/gh-rate-limit.ts)의 키. account 는 accountKey, host 는 API 호스트 이름이다.
   // resetLookup 은 오류에 초기화 시각이 없을 때 자원의 초기화 시각을 읽는다(`gh api rate_limit`). 주지 않으면 표시를 읽지도 쓰지도 않는다
   limit?: { account: string; host: string; resource: string; resetLookup?: (resource: string) => number | undefined }
+}
+
+// 캐시 파일 한 개를 응답으로 쓸 수 있는가. 세대가 같고 만료 전이며, freshSince 를 주면 그 시각 뒤에 실행을 시작한 응답이어야 한다.
+// fetched 가 없는 옛 파일은 freshSince 를 채우지 못한다
+export function entryUsable(entry: Partial<Entry>, epoch: string, now: number, freshSince?: number): boolean {
+  if (entry.generation !== epoch || typeof entry.expires !== 'number' || entry.expires <= now) return false
+  if (!entry.result || typeof entry.result.stdout !== 'string' || typeof entry.result.code !== 'number') return false
+  return freshSince === undefined || (typeof entry.fetched === 'number' && entry.fetched >= freshSince)
 }
 
 export function budgetGh(args: string[], repo: string, identity: unknown, execute: () => RunResult, options: BudgetOptions = {}): RateLimitedResult {
@@ -192,7 +203,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     if (locked && ttl > 0 && !options.refresh) {
       try {
         const entry: Entry = JSON.parse(readFileSync(file, 'utf8'))
-        if (entry.generation === epoch && entry.expires > Date.now() && entry.result && typeof entry.result.stdout === 'string' && typeof entry.result.code === 'number') {
+        if (entryUsable(entry, epoch, Date.now(), options.freshSince)) {
           hit = true
           return (result = entry.result)
         }
@@ -216,6 +227,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         /* 저장소 쓰기 권한이 바뀌어도 gh 는 실행한다. */
       }
     }
+    const fetched = Date.now()
     result = execute()
     if (limit && result.code !== 0) result = markRateLimit(root, limit, result)
     if (locked && ttl > 0 && (result.code === 0 || (args[0] === 'pr' && args[1] === 'checks' && result.code === 8))) {
@@ -223,7 +235,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         const seconds = options.ttlSeconds?.(result) ?? readTtl(args, result, options.prHistory)
         if (seconds <= 0) return result
         const temporary = `${file}.${randomUUID()}.tmp`
-        writeFileSync(temporary, JSON.stringify({ expires: Date.now() + seconds * 1000, generation: epoch, result }), { mode: 0o600 })
+        writeFileSync(temporary, JSON.stringify({ expires: Date.now() + seconds * 1000, fetched, generation: epoch, result }), { mode: 0o600 })
         renameSync(temporary, file)
       } catch {
         /* 캐시 저장 실패는 호출 성공을 바꾸지 않는다. */

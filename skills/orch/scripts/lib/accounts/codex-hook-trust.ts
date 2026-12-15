@@ -281,8 +281,7 @@ function probe(request: { method: string; params: unknown }): Promise<number> {
       }
     })
     child.stdin.on('error', () => {})
-    for (const message of [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'orch-launch', version: '0' } } }, { method: 'initialized' }, { id: 2, ...request }])
-      child.stdin.write(`${JSON.stringify(message)}\n`)
+    for (const message of serverMessages(request)) child.stdin.write(`${JSON.stringify(message)}\n`)
   })
 }
 
@@ -295,11 +294,17 @@ function isEntry(): boolean {
   }
 }
 
-function request(argv: string[]): { method: string; params: unknown } {
+// app-server 에 보내는 차례. 응답은 id 2 의 한 줄이다. 테스트가 같은 차례를 가짜 codex 에 넘기려고 내보낸다
+export function serverMessages(request: { method: string; params: unknown }): Record<string, unknown>[] {
+  return [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'orch-launch', version: '0' } } }, { method: 'initialized' }, { id: 2, ...request }]
+}
+
+// 자식 쪽 인자(--list <cwd>, --write <JSON>)의 요청
+export function hookRequest(argv: string[]): { method: string; params: unknown } {
   if (argv[0] === '--write') {
     return { method: 'config/batchWrite', params: { edits: [{ keyPath: 'hooks.state', mergeStrategy: 'upsert', value: JSON.parse(argv[1]) }] } }
   }
   return { method: 'hooks/list', params: { cwds: [argv[1] || process.cwd()] } }
 }
 
-if (isEntry()) process.exitCode = await probe(request(process.argv.slice(2)))
+if (isEntry()) process.exitCode = await probe(hookRequest(process.argv.slice(2)))

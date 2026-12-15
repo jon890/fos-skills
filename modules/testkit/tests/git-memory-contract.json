@@ -4268,6 +4268,677 @@
    }
   },
   {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "bf"
+   ],
+   "note": "연결을 읽을 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "bf/README.md",
+   "text": "hi\n"
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "첫 파일을 넣는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "init"
+   ],
+   "note": "첫 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "pr"
+   ],
+   "note": "PR 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "bf/docs/알림/spec.md",
+   "text": "# 스펙\n\n첫 줄\n"
+  },
+  {
+   "write": "bf/x.ts",
+   "text": "x\n"
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "PR 의 첫 변경",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "step 0"
+   ],
+   "note": "PR 의 첫 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "bf/docs/알림/spec.md",
+   "text": "# 스펙\n\n고친 줄\n더한 줄\n"
+  },
+  {
+   "rm": "bf/x.ts"
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "PR 의 둘째 변경",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "step 1"
+   ],
+   "note": "PR 의 둘째 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "checkout",
+    "-q",
+    "main"
+   ],
+   "note": "기준 브랜치로 돌아간다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "merge",
+    "-q",
+    "--no-ff",
+    "-m",
+    "Merge pull request #1 from me/pr",
+    "pr"
+   ],
+   "note": "PR 을 병합 커밋으로 합친다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "log",
+    "--first-parent",
+    "--reverse",
+    "--format=%H%x00%s",
+    "HEAD~1..HEAD"
+   ],
+   "note": "첫 부모만 따라간 커밋을 오래된 것부터",
+   "expect": {
+    "code": 0,
+    "stdout": "<c23>\u0000Merge pull request #1 from me/pr\n"
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "-c",
+    "core.quotePath=false",
+    "log",
+    "--no-renames",
+    "--format=",
+    "--name-status",
+    "HEAD^1..HEAD^2"
+   ],
+   "note": "두 부모 사이 커밋마다 바꾼 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "M\tdocs/알림/spec.md\nD\tx.ts\nA\tdocs/알림/spec.md\nA\tx.ts\n"
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "log",
+    "-1",
+    "--format=%s",
+    "--name-status",
+    "HEAD"
+   ],
+   "note": "병합 커밋은 이름 상태를 내지 않는다",
+   "expect": {
+    "code": 0,
+    "stdout": "Merge pull request #1 from me/pr\n"
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "--no-renames",
+    "--name-status",
+    "HEAD^1",
+    "HEAD"
+   ],
+   "note": "첫 부모와 병합 커밋의 이름 상태",
+   "expect": {
+    "code": 0,
+    "stdout": "A\tdocs/알림/spec.md\n"
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "diff",
+    "--no-renames",
+    "--name-status",
+    "HEAD^1",
+    "HEAD"
+   ],
+   "note": "quotePath 를 끄지 않으면 한글 경로를 감싼다",
+   "expect": {
+    "code": 0,
+    "stdout": "A\t\"docs/\\354\\225\\214\\353\\246\\274/spec.md\"\n"
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "-U0",
+    "HEAD^1",
+    "HEAD",
+    "--",
+    "docs/알림/spec.md"
+   ],
+   "note": "두 커밋 사이 한 경로의 diff",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/docs/알림/spec.md b/docs/알림/spec.md\nnew file mode 100644\nindex <c4:short>..a2dbfa9\n--- /dev/null\n+++ b/docs/알림/spec.md\n@@ -0,0 +1,4 @@\n+# 스펙\n+\n+고친 줄\n+더한 줄\n"
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "-U0",
+    "HEAD^2^",
+    "HEAD^2",
+    "--",
+    "docs/알림/spec.md"
+   ],
+   "note": "둘째 부모의 첫 부모 사이 diff",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/docs/알림/spec.md b/docs/알림/spec.md\nindex 2884721..a2dbfa9 100644\n--- a/docs/알림/spec.md\n+++ b/docs/알림/spec.md\n@@ -3 +3,2 @@\n-첫 줄\n+고친 줄\n+더한 줄\n"
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "show",
+    "HEAD^2:docs/알림/spec.md"
+   ],
+   "note": "둘째 부모의 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "# 스펙\n\n고친 줄\n더한 줄\n"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "dr.git"
+   ],
+   "note": "설치본 원본",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "remote",
+    "add",
+    "dr",
+    "<root>/dr.git"
+   ],
+   "note": "원본을 원격으로 더한다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "push",
+    "-q",
+    "dr",
+    "HEAD:refs/heads/main"
+   ],
+   "note": "원본에 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "clone",
+    "-q",
+    "--depth",
+    "1",
+    "file://<root>/dr.git",
+    "dc"
+   ],
+   "note": "커밋 하나뿐인 shallow clone",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "rev-parse",
+    "--is-shallow-repository"
+   ],
+   "note": "shallow 저장소다",
+   "expect": {
+    "code": 0,
+    "stdout": "true\n"
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "rev-parse",
+    "--is-shallow-repository"
+   ],
+   "note": "보통 저장소는 shallow 가 아니다",
+   "expect": {
+    "code": 0,
+    "stdout": "false\n"
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "log",
+    "--format=%s"
+   ],
+   "note": "shallow clone 에는 끝 커밋만 있다",
+   "expect": {
+    "code": 0,
+    "stdout": "Merge pull request #1 from me/pr\n"
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "ls-remote",
+    "origin",
+    "refs/heads/main"
+   ],
+   "note": "원격 브랜치 끝",
+   "expect": {
+    "code": 0,
+    "stdout": "<c23>\trefs/heads/main\n"
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "HEAD:docs/알림"
+   ],
+   "note": "커밋 안 폴더의 트리 id",
+   "expect": {
+    "code": 0,
+    "stdout": "<c24>\n"
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "HEAD:README.md"
+   ],
+   "note": "커밋 안 파일의 내용 id",
+   "expect": {
+    "code": 0,
+    "stdout": "<c25>\n"
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "HEAD:none"
+   ],
+   "note": "커밋에 없는 경로",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "bf/docs/알림/new.md",
+   "text": "새 파일\n"
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "add",
+    "docs"
+   ],
+   "note": "폴더 경로로 넣는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "diff",
+    "--cached",
+    "--name-only",
+    "-z"
+   ],
+   "note": "폴더로 넣은 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "docs/알림/new.md\u0000"
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "new"
+   ],
+   "note": "새 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "push",
+    "-q",
+    "dr",
+    "HEAD:refs/heads/main"
+   ],
+   "note": "원본에 다시 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "fetch",
+    "-q",
+    "--depth",
+    "1",
+    "origin",
+    "main"
+   ],
+   "note": "shallow 로 다시 받는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "reset",
+    "-q",
+    "--hard",
+    "FETCH_HEAD"
+   ],
+   "note": "받은 커밋으로 맞춘다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "log",
+    "--format=%s"
+   ],
+   "note": "받은 뒤에도 끝 커밋만 있다",
+   "expect": {
+    "code": 0,
+    "stdout": "new\n"
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "HEAD:docs/알림"
+   ],
+   "note": "받은 뒤 폴더의 트리 id",
+   "expect": {
+    "code": 0,
+    "stdout": "<c26>\n"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "ls-remote",
+    "<root>/dr.git",
+    "refs/heads/main"
+   ],
+   "note": "저장소 밖에서 경로로 원격을 읽는다",
+   "expect": {
+    "code": 0,
+    "stdout": "<c27>\trefs/heads/main\n"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "ls-remote",
+    "<root>/nowhere.git",
+    "refs/heads/main"
+   ],
+   "note": "없는 원격 경로",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: '<root>/nowhere.git' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n"
+   }
+  },
+  {
+   "write": "copy/docs/알림/spec.md",
+   "text": "# 스펙\n\n고친 줄\n더한 줄\n"
+  },
+  {
+   "write": "copy/docs/알림/new.md",
+   "text": "새 파일\n"
+  },
+  {
+   "write": "copy/docs/알림/__pycache__/x.pyc",
+   "text": "x"
+  },
+  {
+   "write": "copy-ignore",
+   "text": "__pycache__/\n"
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q"
+   ],
+   "note": "따로 둔 저장소를 만든다",
+   "env": {
+    "GIT_DIR": "sep-git",
+    "GIT_INDEX_FILE": "sep-index",
+    "GIT_WORK_TREE": "copy/docs/알림"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "copy/docs/알림",
+   "git": [
+    "-c",
+    "core.excludesFile=<root>/copy-ignore",
+    "add",
+    "-A",
+    "."
+   ],
+   "note": "작업 폴더의 내용을 무시 규칙대로 넣는다",
+   "env": {
+    "GIT_DIR": "../../../sep-git",
+    "GIT_INDEX_FILE": "../../../sep-index",
+    "GIT_WORK_TREE": "."
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "write-tree"
+   ],
+   "note": "넣은 내용의 트리 id 는 커밋 안 폴더와 같다",
+   "env": {
+    "GIT_DIR": "sep-git",
+    "GIT_INDEX_FILE": "sep-index",
+    "GIT_WORK_TREE": "copy/docs/알림"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": "<c26>\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "config",
+    "--replace-all",
+    "orch.sshAgentSocket",
+    "/new.sock"
+   ],
+   "note": "워크트리 설정을 다시 쓴다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "config",
+    "--get",
+    "orch.sshAgentSocket"
+   ],
+   "note": "다시 쓴 설정",
+   "expect": {
+    "code": 0,
+    "stdout": "/new.sock\n"
+   }
+  },
+  {
    "cwd": "h",
    "git": [
     "diff",
@@ -4411,7 +5082,7 @@
    "note": "원격 HEAD 가 가리키는 브랜치",
    "expect": {
     "code": 0,
-    "stdout": "ref: refs/heads/main\tHEAD\n<c23>\tHEAD\n"
+    "stdout": "ref: refs/heads/main\tHEAD\n<c28>\tHEAD\n"
    }
   },
   {
@@ -4881,7 +5552,7 @@
    "note": "커밋의 파일과 내용 id",
    "expect": {
     "code": 0,
-    "stdout": "100644 blob <c24>\tdocs/adr/001-a.md\u0000100644 blob <c25>\tsrc/app.test.ts\u0000100644 blob <c26>\tsrc/lib/save.ts\u0000100644 blob <c27>\ttasks/plan1-a/index.json\u0000100644 blob <c28>\ttasks/plan1-a/phase-01.md\u0000"
+    "stdout": "100644 blob <c29>\tdocs/adr/001-a.md\u0000100644 blob <c30>\tsrc/app.test.ts\u0000100644 blob <c31>\tsrc/lib/save.ts\u0000100644 blob <c32>\ttasks/plan1-a/index.json\u0000100644 blob <c33>\ttasks/plan1-a/phase-01.md\u0000"
    }
   },
   {

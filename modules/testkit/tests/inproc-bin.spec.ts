@@ -84,3 +84,20 @@ describe('가짜 실행 파일 평가', () => {
     assert.deepEqual(passed, [[shell, 'x']])
   })
 })
+
+describe('표준 입력 이벤트', () => {
+  test('stdin 의 data 이벤트로 줄을 읽는 가짜는 평가가 끝난 뒤 input 을 한 번에 받고, 그 안의 exit 를 종료 코드로 낸다', () => {
+    const server = bin(
+      'line-server',
+      `let buf = ''
+process.stdin.on('data', (chunk) => {
+  buf += chunk
+  for (const line of buf.split('\\n')) if (line === 'ping') { console.log('pong'); process.exit(3) }
+})
+process.stdin.on('end', () => { console.log('end'); process.exit(0) })
+`,
+    )
+    assert.deepEqual(evalNodeBin([server], { input: 'hello\nping\n' }), { code: 3, stdout: 'pong\n', stderr: '', timedOut: false })
+    assert.deepEqual(evalNodeBin([server], { input: 'hello\n' }), { code: 0, stdout: 'end\n', stderr: '', timedOut: false })
+  })
+})
