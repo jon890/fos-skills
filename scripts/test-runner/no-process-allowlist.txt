@@ -57,13 +57,10 @@ skills/orch/scripts/lib/distribution/distribute-tick-resend.spec.ts
 skills/orch/scripts/lib/distribution/distribute-tick.spec.ts
 skills/orch/scripts/lib/multi-mac/multi-mac-wrapper.spec.ts
 skills/orch/scripts/lib/pr/feature-evidence.spec.ts
-skills/orch/scripts/loop/loop-coordinator-replace.spec.ts
 skills/orch/scripts/loop/orch-loop-auto-merge.spec.ts
 skills/orch/scripts/loop/orch-loop-ci.spec.ts
 skills/orch/scripts/loop/orch-loop-conflict.spec.ts
 skills/orch/scripts/loop/orch-loop-process-race.spec.ts
-skills/orch/scripts/loop/orch-loop-process-start.spec.ts
-skills/orch/scripts/loop/orch-loop-process-stop.spec.ts
 skills/orch/scripts/loop/orch-loop-process.spec.ts
 skills/orch/scripts/loop/orch-loop-run.spec.ts
 skills/orch/scripts/loop/steps/launch-queue.spec.ts
