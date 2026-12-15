@@ -63,7 +63,7 @@ export const QUEUE_LOOP_KEYS: readonly string[] = ['auto_merge', 'auto_review', 
 export const QUEUE_GATE_KEYS: readonly string[] = ['integration_tests']
 
 // 머지 전 검사, 머지 큐, 상주 루프가 설정 파일에서 읽는 키. 머지 큐 옵션으로 바꾸지 않는다.
-export const QUEUE_READINESS_KEYS: readonly string[] = ['allow_no_checks']
+export const QUEUE_READINESS_KEYS: readonly string[] = ['allow_no_checks', 'block_skipped_required', 'required_rules']
 
 // queue 절에서 머지 큐 옵션으로 바꾸지 않아 docs/data-schema.md 「config.json 에 더하는 절」 표에 적는 키.
 // 나머지 queue 키는 overlay.md 「마무리 설정 파일」 표가 갖는다. 새 목록을 만들면 여기에 더한다(docs-refresh 의 check-drift.ts 가 읽는다)

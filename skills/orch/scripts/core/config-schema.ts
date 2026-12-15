@@ -264,6 +264,8 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     poll_max_sec: wholeSec,
     ci_expected_sec: wholeSec,
     allow_no_checks: null,
+    block_skipped_required: null,
+    required_rules: null,
     auto_merge: null,
     auto_review: REVIEW_JUDGE,
     hold_check: null,

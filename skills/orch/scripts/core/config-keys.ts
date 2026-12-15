@@ -815,7 +815,7 @@ export const CLEANUP = {
 // ---- queue 절 -------------------------------------------------------------------------------------------------
 // 공통 꼴은 머지 큐 옵션을 만드는 lib/queue/queue-defaults.ts 의 queueDefaults 기준이다(merge-with-finish, orch queue gate).
 // 명령별 꼴: refresh 는 core/refresh.ts 의 refreshSettings, required-names 는 lib/github/gh.ts 의 requiredNames 다.
-// 나머지 읽는 곳: core/queue-settings.ts(allow_no_checks, hold_check), core/auto-merge.ts 의 autoMergeConfig(auto_merge, auto_review),
+// 나머지 읽는 곳: core/queue-settings.ts(allow_no_checks, hold_check, block_skipped_required, required_rules), core/auto-merge.ts 의 autoMergeConfig(auto_merge, auto_review),
 // core/bot-prs.ts 의 botPrRules, core/integration-evidence.ts 의 integrationRules.
 // auto_review 의 하위 키는 표 밖에서 판정한다. 표는 객체인지만 보고 core/auto-merge.ts 의 reviewRule 이 configError 로 판정한다.
 // 옛 문구 판정 키를 하위 경로로 받는 knownPath 결과를 지키려고 검사표도 autoMergeConfig 를 그대로 부른다.
@@ -959,19 +959,22 @@ export const MODULE_MARK = '<모듈>'
 export type IntegrationRule = { paths: RegExp[]; command: string; modules?: ReadonlySet<string> }
 const INTEGRATION_KEYS = ['paths', 'command', 'modules']
 
+// 경로 glob 조각을 정규식 원문으로 바꾼다. `**/` 는 0개 이상의 폴더, `**` 는 `/` 를 넘는 아무 글자, `*` 는 조각 안의 아무 글자, `?` 는 조각 안의 한 글자다
+function globPart(value: string): string {
+  return value.replace(/\*\*\/|\*\*|[*?]|[.+^${}()|[\]\\]/g, (match) => {
+    if (match === '**/') return '(?:.*/)?'
+    if (match === '**') return '.*'
+    if (match === '*') return '[^/]*'
+    if (match === '?') return '[^/]'
+    return `\\${match}`
+  })
+}
+
 // `<모듈>` 이 꼭 하나 든 glob 을 정규식 원문으로 바꾼다. 모듈 이름이 첫 캡처 그룹이다
 function globSource(glob: string): string | null {
   const pieces = glob.split(MODULE_MARK)
   if (pieces.length !== 2) return null
-  const part = (value: string): string =>
-    value.replace(/\*\*\/|\*\*|[*?]|[.+^${}()|[\]\\]/g, (match) => {
-      if (match === '**/') return '(?:.*/)?'
-      if (match === '**') return '.*'
-      if (match === '*') return '[^/]*'
-      if (match === '?') return '[^/]'
-      return `\\${match}`
-    })
-  return `^${part(pieces[0])}([^/]+)${part(pieces[1])}$`
+  return `^${globPart(pieces[0])}([^/]+)${globPart(pieces[1])}$`
 }
 
 const integrationRules: Form<IntegrationRule[]> = (raw) => {
@@ -1007,6 +1010,44 @@ const integrationRules: Form<IntegrationRule[]> = (raw) => {
   return ok(rules)
 }
 
+// queue.required_rules 의 규칙. 조건(when)이 맞으면 require 의 체크를 필수로 더한다. 판정은 core/checks.ts 의 rulesRequire 다.
+// label 은 PR 에 그 라벨이 있다, paths 는 바뀐 파일 가운데 glob(integration_tests 의 paths 와 같은 문법, `<모듈>` 없음)에 맞는 것이 있다는 뜻이다.
+// 둘 다 적으면 둘 다 맞아야 하고 하나만 적어도 된다
+export type RequiredRule = { label: string | null; paths: RegExp[] | null; require: string[] }
+const REQUIRED_RULE_KEYS = ['when', 'require']
+const REQUIRED_WHEN_KEYS = ['label', 'paths']
+const REQUIRED_RULE_SHAPE = '{ when: { label?, paths? }, require } 규칙의 목록이어야 한다'
+
+const requiredRules: Form<RequiredRule[]> = (raw) => {
+  if (!Array.isArray(raw)) return fail(REQUIRED_RULE_SHAPE)
+  const rules: RequiredRule[] = []
+  for (const [i, rule] of raw.entries()) {
+    if (!isObject(rule)) return fail('{ when, require } 객체여야 한다', `[${i}]`)
+    const extra = Object.keys(rule)
+      .filter((name) => !REQUIRED_RULE_KEYS.includes(name))
+      .sort()
+    if (extra.length > 0) return fail('모르는 키다', `[${i}].${extra[0]}`)
+    const when = rule.when
+    if (!isObject(when)) return fail('{ label?, paths? } 객체여야 한다', `[${i}].when`)
+    const whenExtra = Object.keys(when)
+      .filter((name) => !REQUIRED_WHEN_KEYS.includes(name))
+      .sort()
+    if (whenExtra.length > 0) return fail('모르는 키다', `[${i}].when.${whenExtra[0]}`)
+    if (when.label === undefined && when.paths === undefined) return fail('label 과 paths 가운데 하나는 있어야 한다', `[${i}].when`)
+    if (when.label !== undefined && !(typeof when.label === 'string' && when.label.trim())) return fail('비지 않은 문자열이어야 한다', `[${i}].when.label`)
+    const paths = typeof when.paths === 'string' ? [when.paths] : when.paths
+    if (paths !== undefined && (!Array.isArray(paths) || paths.length === 0 || !paths.every(isNonEmpty))) return fail('비지 않은 glob 문자열이나 그 목록이어야 한다', `[${i}].when.paths`)
+    const require = typeof rule.require === 'string' ? [rule.require] : rule.require
+    if (!Array.isArray(require) || require.length === 0 || !require.every(isNonEmpty)) return fail('비지 않은 체크 이름이나 그 목록이어야 한다', `[${i}].require`)
+    rules.push({
+      label: typeof when.label === 'string' ? when.label : null,
+      paths: paths === undefined ? null : (paths as string[]).map((glob) => new RegExp(`^${globPart(glob)}$`)),
+      require: [...(require as string[])],
+    })
+  }
+  return ok(rules)
+}
+
 const REFRESH = 'refresh'
 
 export const QUEUE = {
@@ -1030,6 +1071,12 @@ export const QUEUE = {
   poll_max_sec: valued(positiveInt, 300, '체크를 다시 보는 간격의 상한(초)'),
   ci_expected_sec: optional(positiveInt, 'CI 시간을 가정하지 않는다', '이 저장소의 보통 PR CI 시간(초). 그 시각을 넘겨 자지 않는다'),
   allow_no_checks: valued(bool, false, 'true 면 CI 체크가 없는 HEAD 도 체크를 통과로 본다. CI 없는 저장소용'),
+  block_skipped_required: valued(bool, false, 'true 면 필수 체크가 SKIPPED 로 끝났을 때 통과로 보지 않고 막는다. 끄면 GitHub 브랜치 보호처럼 통과로 본다'),
+  required_rules: optional(
+    requiredRules,
+    '규칙으로 더하는 필수 체크가 없다',
+    '라벨과 바뀐 경로 조건(when: {label, paths})이 맞으면 require 의 체크를 필수로 더하는 규칙 목록. 더한 체크는 SKIPPED 도 막는다',
+  ),
   // 읽는 쪽은 null 을 생략으로 보지만 검사표는 null 을 거절한다. nullNote 가 없어 검사표만 꼴로 거절한다
   auto_merge: valued(bool, DEFAULT_AUTO_MERGE, 'true 면 상주 루프가 머지할 수 있는 PR 을 스스로 머지 큐에 건다', { nullIsAbsent: true }),
   auto_review: optional(objectOf('{"trusted_bots": [...]} 나 {"review_checks": [...]} 객체여야 한다'), '리뷰 조건을 보지 않는다', '상주 루프의 자동 머지와 머지 전 검사가 확인할 독립 리뷰 조건', {

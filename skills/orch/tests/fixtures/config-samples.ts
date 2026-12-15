@@ -27,6 +27,11 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     unit_prefix: { good: ['modules/'], bad: ['', 1] },
     skipped_is_missing: { good: [true, false, null], bad: [] },
     allow_no_checks: { good: [true, false], bad: ['true', 1, null] },
+    block_skipped_required: { good: [true, false], bad: ['true', 1, null] },
+    required_rules: {
+      good: [[], [{ when: { label: '검사:전체', paths: ['web/**'] }, require: ['e2e-tests'] }], [{ when: { paths: 'e2e/**' }, require: 'e2e-tests' }]],
+      bad: [{}, 'x', [{}], [{ when: {}, require: 'a' }], [{ when: { label: '' }, require: 'a' }], [{ when: { label: 'a' }, require: [] }], [{ when: { paths: [] }, require: 'a' }], [{ when: { label: 'a' }, require: 'b', x: 1 }]],
+    },
     bot_prs: {
       good: [[{ author: 'app/release-bot', head: 'release-*', after_min: 60 }], [{ author: 'bot[bot]', head: 'bump' }, { author: 'b', head: '*', after_min: 0 }]],
       bad: [[], 'x', [{}], [{ author: '', head: 'x' }], [{ author: 'a', head: '' }], [{ author: 'a', head: 'x', after_min: -1 }], [{ author: 'a', head: 'x', after_min: 1.5 }], [{ author: 'a', head: 'x', other: 1 }]],
