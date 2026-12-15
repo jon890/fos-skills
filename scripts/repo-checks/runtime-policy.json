@@ -27,6 +27,6 @@
     { "path": "skills/orch/scripts/lib/spec/spec-frontmatter.ts", "name": "yaml" },
     { "path": "skills/orch/scripts/lib/spec/spec-frontmatter.ts", "name": "zod" }
   ],
-  "kit_sources": ["modules/kit/"],
+  "kit_sources": ["modules/kit/", "modules/testkit/"],
   "min_node": [24, 0]
 }

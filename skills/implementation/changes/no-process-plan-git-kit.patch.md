@@ -1,0 +1,1 @@
+- 테스트가 쓰는 git 메모리 가짜의 복사본을 `scripts/kit/git-memory.ts` 에 둔다. 원본은 저장소의 `modules/testkit/git-memory.ts` 다
