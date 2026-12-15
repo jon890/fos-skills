@@ -9,7 +9,7 @@ import { pathOf } from '../../lib/paths.ts'
 import { botReviewRequested, type BotReviewData } from '../../lib/review/review-bot.ts'
 import { requestBotReview } from '../../lib/review/review-request.ts'
 import { context, initialState, stepContext } from './context.ts'
-import { requestMissingBotReviews } from './review-request.ts'
+import { nextRecheck, RECHECK_MAX_MS, recheckDue, requestMissingBotReviews } from './review-request.ts'
 import type { OwnPr } from './shared.ts'
 import { BOT, BOT_SETTING, receipt } from '../../../tests/fixtures/codex-review.ts'
 import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
@@ -277,12 +277,75 @@ test('믿는 봇이 남긴 현재 HEAD 의 영수증이나 진행 중 표시가 
   tick(0)
   snapshot(HEAD, [running(HEAD)])
   tick(180_000)
-  snapshot(HEAD, [receipt(HEAD)])
-  tick(360_000)
   assert.equal(posts().length, 0)
+  // 다른 커밋의 진행 중 표시는 지금 HEAD 의 요청을 막지 않는다
   snapshot(HEAD, [running(NEXT)])
-  tick(540_000)
+  tick(360_000)
   assert.equal(posts().length, 1)
+  const later = { ...PR, head: NEXT }
+  tick(360_001, later)
+  snapshot(NEXT, [receipt(NEXT)])
+  tick(540_001, later)
+  assert.equal(posts().length, 1)
+})
+
+test('지금 HEAD 의 봇 영수증을 한 번 보면 같은 HEAD 동안 GitHub 를 다시 읽지 않고, HEAD 가 바뀌면 바로 다시 기다려 읽는다', (t) => {
+  const { tick, snapshot, github, posts } = setup(t)
+  snapshot(HEAD, [receipt(HEAD)])
+  tick(0)
+  tick(180_000)
+  const read = github.calls.length
+  assert.ok(read > 0, '첫 확인에서 리뷰를 읽어야 한다')
+  for (let at = 360_000; at <= 24 * 3_600_000; at += 1_800_000) tick(at)
+  assert.equal(github.calls.length, read, '영수증을 본 같은 HEAD 를 다시 읽었다')
+  // 봇이 P1 을 지적해 고친 커밋이 올라오면 새 HEAD 를 처음부터 기다려 재리뷰를 요청한다
+  const next = { ...PR, head: NEXT }
+  snapshot(NEXT, [receipt(HEAD)], threads(thread(1)))
+  tick(24 * 3_600_000 + 1, next)
+  assert.equal(github.calls.length, read, 'HEAD 를 처음 본 주기에는 읽지 않는다')
+  tick(24 * 3_600_000 + 180_001, next)
+  assert.ok(github.calls.length > read, '바뀐 HEAD 를 다시 읽지 않았다')
+  assert.equal(posts().length, 1)
+  assert.match(posts()[0].argv.at(-1) ?? '', new RegExp(`orch-bot-review-request:${NEXT}`))
+})
+
+test('이미 요청한 HEAD 는 다시 읽는 간격을 주기의 2배씩 늘리고 30분에서 멈춘다', (t) => {
+  const { tick, snapshot, github } = setup(t)
+  snapshot(HEAD, [requestMarker])
+  tick(0)
+  const readAt: number[] = []
+  for (let at = 180_000; at <= 7_200_000; at += 60_000) {
+    const before = github.calls.length
+    tick(at)
+    if (github.calls.length > before) readAt.push(at)
+  }
+  // 3분 주기: 첫 확인 뒤 6분, 12분, 24분, 그 뒤로 30분마다 읽는다
+  assert.deepEqual(
+    readAt.map((at) => at / 60_000),
+    [3, 9, 21, 45, 75, 105],
+  )
+})
+
+test('다시 읽기 판정: 영수증은 멈추고, 이미 요청은 늘리고, 그 밖의 결과와 옛 기록은 주기를 그대로 쓴다', () => {
+  const delay = 180_000
+  const base = { head: HEAD, since: 0 }
+  assert.equal(recheckDue(base, delay - 1, delay), false)
+  assert.equal(recheckDue(base, delay, delay), true, '옛 기록(next, last 없음)은 since 에서 주기가 지나면 읽는다')
+  const settled = nextRecheck(base, 'receipt', delay, delay)
+  assert.deepEqual(settled, { head: HEAD, since: delay, last: 'receipt' })
+  assert.equal(recheckDue(settled, Number.MAX_SAFE_INTEGER, delay), false)
+  assert.deepEqual(nextRecheck(settled, 'other', 1_000_000, delay), { head: HEAD, since: 1_000_000 })
+  const first = nextRecheck(base, 'requested', delay, delay)
+  assert.equal(first.next, delay + 2 * delay)
+  assert.equal(recheckDue(first, first.next! - 1, delay), false)
+  const second = nextRecheck(first, 'requested', first.next!, delay)
+  assert.equal(second.next! - second.since, 4 * delay)
+  let record = second
+  for (let i = 0; i < 10; i++) record = nextRecheck(record, 'requested', record.next!, delay)
+  assert.equal(record.next! - record.since, RECHECK_MAX_MS)
+  // 주기가 상한보다 길면 주기보다 짧게 읽지 않는다
+  const slow = 3_600_000
+  assert.equal(nextRecheck(base, 'requested', slow, slow).next! - slow, slow)
 })
 
 test('대기 시간을 바꿀 수 있고 이미 GitHub 에 달린 요청은 다시 달지 않는다', (t) => {
@@ -361,7 +424,7 @@ test('요청하지 않거나 이미 요청했으면 까닭을 결과에 담는�
   snapshot(HEAD, [running])
   assert.deepEqual(request(), { kind: 'skip', reason: '봇이 지금 HEAD 를 리뷰하고 있다' })
   snapshot(HEAD, [receipt(HEAD)])
-  assert.deepEqual(request(), { kind: 'skip', reason: '지금 HEAD aaaaaaaa 의 봇 영수증이 이미 있다' })
+  assert.deepEqual(request(), { kind: 'skip', reason: '지금 HEAD aaaaaaaa 의 봇 영수증이 이미 있다', receipt: true })
   snapshot(NEXT, [receipt(HEAD)], threads(thread(2, false)))
   assert.deepEqual(request(NEXT), { kind: 'skip', reason: '앞 영수증 뒤로 다시 확인할 P0, P1 지적이 없다' })
   snapshot(HEAD, [requestMarker])

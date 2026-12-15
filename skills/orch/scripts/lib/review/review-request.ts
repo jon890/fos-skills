@@ -28,7 +28,9 @@ import type { BotReviewData, ReviewTarget } from './review-bot.ts'
 // skip 과 already 의 reason 은 요청하지 않은 까닭 한 줄이다. 명령과 머지 전 검사가 그대로 출력한다
 type RequestResult =
   | { kind: 'posted' }
-  | { kind: 'already' | 'skip'; reason: string }
+  | { kind: 'already'; reason: string }
+  // receipt 는 지금 HEAD 의 봇 영수증이 있어 같은 HEAD 동안 결과가 바뀌지 않는다는 표시다. 루프가 다시 읽지 않는 데 쓴다
+  | { kind: 'skip'; reason: string; receipt?: true }
   | { kind: 'failed' | 'exhausted'; reason: string }
   | { kind: 'capped'; rounds: number; limit: number; judgment: boolean }
 
@@ -61,7 +63,7 @@ export function requestBotReview(repo: string, target: ReviewTarget, head: strin
       const retry = markers.find((line) => line.startsWith(REVIEW_RETRY_PREFIX))
       const requested = local[0] === head || requests.length > 0
       const judged = judgeTrustedBotReviews(head, data, bots, undefined, maxRounds)
-      if (bots.some((candidate) => hasCurrentBotReceipt(head, data, candidate))) return { kind: 'skip', reason: `지금 HEAD ${head.slice(0, 8)} 의 봇 영수증이 이미 있다` }
+      if (bots.some((candidate) => hasCurrentBotReceipt(head, data, candidate))) return { kind: 'skip', reason: `지금 HEAD ${head.slice(0, 8)} 의 봇 영수증이 이미 있다`, receipt: true }
       if (requested && (!failure || retry === retryLine || markers.includes(baselineLine))) return { kind: 'already', reason: `지금 HEAD ${head.slice(0, 8)} 에 이미 요청했다` }
       const started = (candidate: TrustedReviewBot) => (source === 'gate' && !requested ? botReviewStarted(head, data, candidate, maxRounds) : botReviewRunning(head, data, candidate))
       if (bots.some(started)) return { kind: 'skip', reason: '봇이 지금 HEAD 를 리뷰하고 있다' }

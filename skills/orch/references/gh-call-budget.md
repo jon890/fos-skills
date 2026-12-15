@@ -43,6 +43,11 @@ GraphQL 은 인자에 직접 쓴 query 만 캐시한다. mutation 이거나 quer
 다른 세션 PR 연결(`scripts/board/board-follow.ts`)은 루프 틱마다 `git fetch` 로 기준 브랜치를 받고, 새 머지 커밋이 있는 틱에만 `gh pr list --state merged` 한 번을 부른다. 목록에는 커밋 제목을 넣지 않는다. rebase 머지인지 보려면 그 PR 만 `gh pr view <번호> --json commits` 로 제목을 읽는다. 목록에 없는 머지 커밋만 PR 마다 `gh pr view` 한다. 바꾼 파일은 로컬 git 으로 읽는다.
 배포 뒤 확인(`scripts/lib/advance/step-checks.ts`)은 기다리는 PR 의 배포를 보기 전까지 정의마다 틱마다 `gh pr view` 한 번(공유 캐시)과 배포 판정의 `gh run list` 를 부른다. 배포를 본 뒤의 확인 명령은 코디네이터가 적은 명령을 그대로 실행해 캐시 밖이고, 정의마다 60초에 한 번, 30분까지로 묶는다.
 
+상주 루프의 봇 리뷰 요청(`loop/steps/review-request.ts`)은 같은 HEAD 의 봇 리뷰 상태(리뷰 GraphQL)를 결과에 따라 다시 읽는다.
+지금 HEAD 의 봇 영수증을 본 뒤로는 같은 HEAD 동안 읽지 않고, 이미 요청한 HEAD 는 `request_after_sec` 의 2배부터 확인할 때마다 2배씩 늘려 30분까지 간격을 둔다.
+그 밖의 결과는 주기마다, 실패는 다음 틱에 다시 읽는다. HEAD 가 바뀌면 처음부터 기다린다. 머지 전 검사의 요청은 이 기록과 따로 지금처럼 읽는다.
+2026-12-14 기록에서 이 조회가 하루 실제 호출 11,680건 가운데 1,981건(GraphQL)으로 가장 많았고, 그중 1,130건이 앞 틱과 같은 수로 이어진 틱(상태가 바뀌지 않은 PR)의 호출이었다. 그 호출의 대부분이 영수증 뒤나 요청 뒤였다면 하루 약 900건에서 1,100건이 준다고 추정한다.
+
 ## 판정 조회
 
 머지 큐와 CI 루프의 판정 읽기(체크 스냅샷, HEAD, mergeable, mergeStateStatus, 브랜치 비교·필수 규칙·리뷰 스레드, ready)는 표시 캐시를 쓰지 않거나 HEAD 별 스냅샷으로 짧게(진행 중이거나 비었으면 60초, 모두 끝났으면 300초) 공유한다. 실패로 멈추기 전, 대기 한도를 넘기기 전, 머지 직전에는 응답을 새로 읽는다. 분류와 규칙은 `scripts/lib/github/gh-budget.ts` 와 `scripts/lib/github/gh.ts` 의 `currentChecks` 머리 주석이 소유한다. 미해결 스레드 명령에도 `ORCH_GH_CACHE=0` 을 넘긴다.
