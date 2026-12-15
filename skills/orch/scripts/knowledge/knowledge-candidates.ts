@@ -14,9 +14,11 @@
 //
 //     add    같은 후보(층, 주제, 종류, 원본 문서나 고칠 쪽이 같은 것)가 보류나 후보면 사실 줄을 더하고, 뺌이면 적지 않고,
 //            없거나 보냄, 넘김뿐이면 새 파일을 만든다. 출처가 비면 보류로 둔다. --repo-doc 은 이 저장소 문서가 원본인 사실이다.
+//            사실 전체와 대소문자, 공백까지 같은 문자열을 찾는다. 추적 중인 저장소 Markdown, Claude 설치 기록의 캐시 번들과
+//            Codex 캐시의 스킬 Markdown 을 각각 1초까지 보고, 검색에 실패한 위치는 건너뛴다.
 //            --fix 는 맥락 문서 저장소의 틀린 쪽(<층>/<층 안의 파일>)을 고칠 사실이다. 종류가 기존 쪽 고침이 된다. 둘은 함께 주지 않는다
 //     list   한 줄에 후보 하나를 `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 로 id 순서대로 낸다. --open 이면 보류, 후보, 보냄만 낸다
-//     set    상태를 바꾼다. 보류와 후보와 보냄은 뺌으로, 보냄과 저장소 문서 후보는 넘김으로 바꿀 수 있다. --note 는 이유나 PR 주소다
+//     set    상태를 바꾼다. 보류와 후보와 보냄은 뺌으로, 보냄과 저장소 문서 후보, 자기 세션에서 직접 처리할 본문에 든 후보는 넘김으로 바꿀 수 있다. --note 는 이유나 PR 주소다
 //     bundle 아침 처리(orch night morning)와 같은 묶음 단계를 혼자 돌린다. 보낸 결과를 먼저 읽고, 오늘(06시 경계) 묶음 본문을
 //            previews/knowledge-<날짜>/bundle.md 에 쓴다. --rebuild 는 오늘 묶음을 지금 후보로 다시 만든다. 메인 코디네이터만 부른다
 //     send   승인된 묶음 카드 knowledge-<날짜> 를 확인하고 빼지 않은 후보를 맥락 문서 저장소 메인에 요청 하나로 보낸다.
@@ -30,6 +32,7 @@
 // 출력:
 //     KNOWLEDGE-ADDED <id> <상태>              새 파일을 만들었다
 //     KNOWLEDGE-MERGED <id> <상태>             같은 후보에 사실 줄을 더했다
+//     KNOWLEDGE-DOCUMENT-MATCH <문서 경로>  이미 문서에 같은 사실이 있다. stderr 에 알리고 저장은 했다고 보고한다
 //     KNOWLEDGE-DROPPED <id> <이유>            이미 뺀 후보와 같다. 적지 않았다
 //     KNOWLEDGE-SECRET <칸> <꼴>               비밀값이나 이메일 꼴이 있다. 적지 않았다. 값은 내지 않는다
 //     KNOWLEDGE-LAYER <값> <허용 목록>          설정 knowledge.layers 밖의 층이다. 적지 않았다
@@ -41,7 +44,7 @@
 //     KNOWLEDGE-REPLY <id> <상태 칸>           회신으로 상태가 바뀌었다
 //     KNOWLEDGE-REPLY-MISMATCH R<번호> <수>     완료됐는데 회신 꼴이 다르다. 사용자에게 확인받아 set 으로 적는다
 //     KNOWLEDGE-REPLY-UNKNOWN R<번호> <이유>    회신을 조회하지 못했다
-//     KNOWLEDGE-SENT R<번호> <후보 수>, KNOWLEDGE-ALREADY-SENT R<번호>, KNOWLEDGE-DIRECT <본문 파일>,
+//     KNOWLEDGE-SENT R<번호> <후보 수>, KNOWLEDGE-ALREADY-SENT R<번호>, KNOWLEDGE-DIRECT <본문 파일>, KNOWLEDGE-SELF <본문 파일>,
 //     KNOWLEDGE-NO-MAIN <저장소>, KNOWLEDGE-NO-CONFIG <설정 명령>(0), KNOWLEDGE-SEND-FAIL <이유>, APPROVAL-REJECT <이유>(1)
 //     KNOWLEDGE-MOVED <상대경로> <지문 앞 8자>  moved 가 옮김을 적었다
 //     KNOWLEDGE-MOVE-REFUSED <이유>            폴더 밖이거나 없는 파일, 없는 후보 id, 깨진 옮김 기록이라 적지 않았다(1)
@@ -56,12 +59,16 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { KNOWLEDGE_CRITERIA } from '../core/knowledge-harvest.ts'
 import { findSecret } from '../core/knowledge-secrets.ts'
 import { textProblem } from '../core/knowledge.ts'
 import { expandArgs } from '../lib/args.ts'
+import { git } from '../lib/git.ts'
 import { harvestRecordFile, markKnowledgeMoved, unmovedKnowledgeFilesOf } from '../lib/records/knowledge-harvest.ts'
 import { addCandidate, bundleStep, configuredLayers, isOpen, knowledgeDir, scan, sendBundle, setStatus, writerOf } from '../lib/records/knowledge.ts'
 import { orchDir } from '../lib/paths.ts'
@@ -75,7 +82,7 @@ const USAGE = [
   '        orch knowledge send --card knowledge-<날짜> (--version V | --chat) [--direct] [--repo DIR]',
   '        orch knowledge moved --file <from-workers/knowledge 아래 파일> (--id 후보 id[,...] | --none 이유) [--repo DIR]',
   '        orch knowledge harvest [--repo DIR]',
-  '--fact 에는 특정 조직, 팀, 환경에서만 맞는 절차나 사실 하나를 적고, --source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.',
+  `--fact 에는 ${KNOWLEDGE_CRITERIA}을 하나 적고, --source 에는 링크, 메일 제목, 날짜가 적힌 담당자 확인을 적는다.`,
   '출처가 비면 보류로 남고 넘기지 않는다. 비밀값과 이메일 주소는 적지 않는다. 사람 이름 대신 역할을 쓴다.',
   '이 저장소 문서가 원본인 사실은 --repo-doc 에 그 문서 경로를 준다. 맥락 문서의 틀린 쪽은 --fix 에 그 쪽 경로를 주고 --fact 에 맞는 사실을 적는다.',
   '후보는 주 checkout 의 orch 루트에 쌓인다.',
@@ -158,6 +165,52 @@ function secretIn(fields: ReadonlyArray<[string, string | undefined]>): [string,
   return null
 }
 
+const SEARCH_TIMEOUT_MS = 1000
+const SKILL_DOCS = [':(glob)**/skills/**/*.md', ':(glob)**/export-only-skills/**/*.md']
+
+function claudeBundles(config: string): string[] {
+  try {
+    const plugins = JSON.parse(readFileSync(join(config, 'plugins', 'installed_plugins.json'), 'utf8')).plugins ?? {}
+    const cache = join(config, 'plugins', 'cache')
+    const sharedCache = join(homedir(), '.claude', 'plugins', 'cache')
+    const paths = Object.values(plugins).flatMap((rows) => (Array.isArray(rows) ? rows : []))
+    return [
+      ...new Set(
+        paths.flatMap((row) => {
+          if (typeof row?.installPath !== 'string' || !isAbsolute(row.installPath)) return []
+          const bundle = resolve(row.installPath)
+          return [cache, sharedCache].some((root) => bundle.startsWith(root + sep)) ? [bundle] : []
+        }),
+      ),
+    ]
+  } catch {
+    return []
+  }
+}
+
+function matchingDocuments(repo: string, fact: string): string[] {
+  const claude = resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'))
+  const codex = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'), 'plugins', 'cache')
+  const search = (dir: string, patterns: string[], timeoutMs: number, extra: string[] = []) => {
+    const found = git(dir, ['grep', ...extra, '-z', '-l', '-F', '-e', fact, '--', ...patterns], { timeoutMs, killSignal: 'SIGKILL' })
+    return found.code === 0
+      ? found.stdout
+          .split('\0')
+          .filter(Boolean)
+          .map((file) => resolve(dir, file))
+      : []
+  }
+  const paths = search(repo, [':(top,glob)**/*.md'], SEARCH_TIMEOUT_MS)
+  const claudeUntil = performance.now() + SEARCH_TIMEOUT_MS
+  for (const bundle of claudeBundles(claude)) {
+    const left = Math.floor(claudeUntil - performance.now())
+    if (left <= 0) break
+    paths.push(...search(bundle, SKILL_DOCS, left, ['--no-index']))
+  }
+  paths.push(...search(codex, SKILL_DOCS, SEARCH_TIMEOUT_MS, ['--no-index']))
+  return paths
+}
+
 function add(repo: string, values: Values): number {
   const required: Array<[string, string | undefined]> = [
     ['층', values.layer],
@@ -215,6 +268,7 @@ function add(repo: string, values: Values): number {
     return 1
   }
   out(`KNOWLEDGE-${result.action === 'added' ? 'ADDED' : 'MERGED'} ${result.id} ${result.status}`)
+  for (const file of matchingDocuments(repo, fact)) process.stderr.write(`KNOWLEDGE-DOCUMENT-MATCH ${JSON.stringify(file)}\n`)
   if (result.status === '보류') warn('출처가 없어 보류로 남겼다. 출처를 찾으면 같은 층과 주제로 --source 를 주어 다시 적는다')
   return 0
 }

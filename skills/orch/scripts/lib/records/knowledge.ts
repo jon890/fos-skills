@@ -7,7 +7,7 @@
 // 설정: knowledge.layers 가 있으면 층 값이 그 안에 있어야 한다. 설정이 없거나 설정 파일을 읽지 못하면 층 값을 보지 않는다(스펙 DECISION12, REQ12).
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
 import { withFileLock } from '../../../../../modules/file-lock.ts'
 import { applyCancel, latest } from '../../core/approvals.ts'
@@ -43,7 +43,7 @@ import {
 } from '../../core/knowledge.ts'
 import { readApprovals, updateApprovals } from '../board/approvals.ts'
 import { type KnowledgeDay, type KnowledgeState, readKnowledgeState } from './knowledge-due.ts'
-import { findReceivingMain, resolveReceiver } from '../coordinator/main-coordinator.ts'
+import { findReceivingMain, resolveReceiver, type MainResult } from '../coordinator/main-coordinator.ts'
 import { nightDate } from './night-log.ts'
 import type { RunResult } from '../proc.ts'
 import { orchRequest } from '../../request/orch-request.ts'
@@ -168,10 +168,12 @@ export type SetResult = { ok: true; id: string; value: string } | { ok: false; r
 // 코디네이터가 사용자 결정이나 문서 PR 뒤에 상태를 바꾼다. 바꿀 수 있는 전이는 core/knowledge.ts 의 canSet 이다
 export function setStatus(repo: string, id: string, next: '뺌' | '넘김', note: string): SetResult {
   return underLock(repo, (dir) => {
-    const c = scan(dir).candidates.find((x) => x.id === id)
+    let c = scan(dir).candidates.find((x) => x.id === id)
     if (!c) return { ok: false, reason: `${id} 후보가 없다. orch knowledge list 로 id 를 본다` }
     if (c.status === null) return { ok: false, reason: `${id} 의 상태를 모른다: ${c.values['상태'] ?? ''}` }
-    if (!canSet(c, next)) return { ok: false, reason: `${id} 는 ${c.values['상태']} 에서 ${next} 로 바꿀 수 없다` }
+    const count = c.status === '후보' && kindOf(c) !== '저장소 문서' ? selfFactCount(repo, c) : null
+    if (count === null && !canSet(c, next)) return { ok: false, reason: `${id} 는 ${c.values['상태']} 에서 ${next} 로 바꿀 수 없다` }
+    if (count !== null) c = splitExtra(dir, c, count)
     const value = `${next}: ${note}`
     save(join(dir, `${c.id}.md`), `${withField(c.lines, c, '상태', value).join('\n')}`)
     return { ok: true, id: c.id, value }
@@ -614,7 +616,7 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
 export type CardVerdict = { ok: true } | { ok: false; reason: string }
 export type CardCheck = (card: string, version: number) => CardVerdict | Promise<CardVerdict>
 export type Deliver = (q: { to: string; repo: string; run: string; title: string; bodyFile: string; deliveryId: string }) => { number: number | null; error: string | null }
-export type MainCheck = (dir: string) => 'main' | 'none' | { error: string }
+export type MainCheck = (dir: string) => MainResult
 export type SendDeps = { checkCard?: CardCheck; deliver?: Deliver; findMain?: MainCheck; contextDir?: ContextDir; cancelCard?: (card: string) => void }
 export type SendOptions = { card: string; version?: number; chat?: boolean; direct?: boolean; run: string; now?: Date; out?: (line: string) => void; warn?: (line: string) => void; deps?: SendDeps }
 
@@ -643,10 +645,8 @@ const deliverDefault: Deliver = (q) => {
 
 const findMainDefault =
   (repo: string): MainCheck =>
-  (dir) => {
-    const found = findReceivingMain(dir, mainCheckout(repo)).main
-    return found.kind === 'unknown' ? { error: found.error } : found.kind
-  }
+  (dir) =>
+    findReceivingMain(dir, mainCheckout(repo)).main
 
 function cancelCardDefault(repo: string): (card: string) => void {
   return (card) => {
@@ -657,24 +657,27 @@ function cancelCardDefault(repo: string): (card: string) => void {
   }
 }
 
-function sendBody(date: string, list: Candidate[]): string {
-  const lines = [`# 지식 묶음 ${date}`, '', '후보마다 절 하나다. 제안 층은 적은 쪽의 제안이고 최종 층은 받는 쪽이 정한다.', '']
-  for (const c of list) {
-    const kind = kindOf(c)
-    lines.push(
-      `### ${c.id}`,
-      '',
-      `종류: ${c.values['종류'] ?? ''}`,
-      `제안 층: ${c.values['층'] ?? ''}`,
-      `주제: ${c.values['주제'] ?? ''}`,
-      `겹침: ${c.values['겹침'] ?? ''}`,
-      `고칠 쪽: ${kind === '기존 쪽 고침' ? (c.values['고칠 쪽'] ?? '') : ''}`,
-      `고칠 이유: ${kind === '기존 쪽 고침' ? '아래 사실 줄' : ''}`,
-      '',
-    )
-    for (const b of factBlocks(c)) lines.push(...b.lines)
-    lines.push('')
-  }
+function sendSection(c: Candidate, count?: number): string {
+  return [
+    `### ${c.id}`,
+    '',
+    `종류: ${c.values['종류'] ?? ''}`,
+    `제안 층: ${c.values['층'] ?? ''}`,
+    `주제: ${c.values['주제'] ?? ''}`,
+    `겹침: ${c.values['겹침'] ?? ''}`,
+    `고칠 쪽: ${kindOf(c) === '기존 쪽 고침' ? (c.values['고칠 쪽'] ?? '') : ''}`,
+    `고칠 이유: ${kindOf(c) === '기존 쪽 고침' ? '아래 사실 줄' : ''}`,
+    '',
+    ...factBlocks(c)
+      .slice(0, count)
+      .flatMap((b) => b.lines),
+    '',
+  ].join('\n')
+}
+
+function sendBody(date: string, sections: string[], self = false): string {
+  const lines = [`# 지식 묶음 ${date}`, '', '후보마다 절 하나다. 제안 층은 적은 쪽의 제안이고 최종 층은 받는 쪽이 정한다.', '', ...sections]
+  if (self) return [...lines, '처리가 끝나면 후보마다 orch knowledge set 으로 결과를 적는다.', ''].join('\n')
   lines.push(
     '## 회신 꼴',
     '',
@@ -703,6 +706,72 @@ function splitExtra(dir: string, c: Candidate, count: number): Candidate {
   const kept = keepFacts(c, count)
   save(join(dir, `${c.id}.md`), kept)
   return parse(kept, c.id) ?? c
+}
+
+function sendCandidates(dir: string, day: KnowledgeDay): Array<{ candidate: Candidate; count: number }> {
+  const all = new Map(scan(dir).candidates.map((c) => [c.id, c]))
+  const list: Array<{ candidate: Candidate; count: number }> = []
+  for (const [id, count] of Object.entries(day.candidates)) {
+    const candidate = all.get(id)
+    if (!candidate || candidate.status !== '후보' || kindOf(candidate) === '저장소 문서' || kindOf(candidate) === null) continue
+    list.push({ candidate, count })
+  }
+  return list
+}
+
+function selfBodyFile(repo: string, date: string): string {
+  return join(previewDir(repo, date), 'self.md')
+}
+
+// 직접 처리 결과를 적을 때 본문에 포함됐던 사실만 닫을 수 있게 한다.
+function selfFactCount(repo: string, c: Candidate): number | null {
+  let state: KnowledgeState
+  try {
+    state = readKnowledgeState(repo)
+  } catch {
+    // 깨진 묶음 기록에 기대어 직접 처리 결과를 적을 수는 없다. 기존 set 전이는 계속 쓸 수 있다.
+    return null
+  }
+  for (const [date, day] of Object.entries(state.days).sort(([a], [b]) => b.localeCompare(a))) {
+    const count = day.candidates[c.id]
+    if (count === undefined) continue
+    try {
+      const body = readFileSync(selfBodyFile(repo, date), 'utf8')
+      if (body.includes(`\n${sendSection(c, count)}\n`)) return count
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    }
+  }
+  return null
+}
+
+const NO_SEND_CANDIDATES = 'KNOWLEDGE-SEND-FAIL 보낼 후보가 없다. 묶은 후보가 모두 닫혔거나 보냈거나 저장소 문서 후보뿐이다'
+
+function prepareSelfBody(repo: string, date: string, out: (line: string) => void): number {
+  return underLock(repo, (dir) => {
+    const day = readKnowledgeState(repo).days[date]
+    if (day?.delivery?.number) {
+      out(`KNOWLEDGE-ALREADY-SENT R${day.delivery.number}`)
+      return 0
+    }
+    const list = day ? sendCandidates(dir, day) : []
+    if (!list.length) {
+      out(NO_SEND_CANDIDATES)
+      return 1
+    }
+    const file = selfBodyFile(repo, date)
+    mkdirSync(dirname(file), { recursive: true })
+    save(
+      file,
+      sendBody(
+        date,
+        list.map(({ candidate, count }) => sendSection(candidate, count)),
+        true,
+      ),
+    )
+    out(`KNOWLEDGE-SELF ${file}`)
+    return 0
+  })
 }
 
 // 승인된 묶음을 맥락 문서 저장소로 보낸다(설계 「보내기」). 종료 코드를 돌려준다
@@ -741,15 +810,16 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
       return 1
     }
     const main = (deps.findMain ?? findMainDefault(repo))(dir)
-    if (main === 'none') {
+    if (main.kind === 'none') {
       out(`KNOWLEDGE-NO-MAIN ${dir}`)
       warn('받는 메인 세션이 없다. 그 저장소 메인을 열고 다시 보내거나, --direct 로 보낼 본문만 만들어 그 저장소 워크트리에서 처리한다')
       return 0
     }
-    if (typeof main !== 'string') {
+    if (main.kind === 'unknown') {
       out(`KNOWLEDGE-SEND-FAIL 받는 메인을 판정하지 못했다(${main.error})`)
       return 1
     }
+    if (main.run === opts.run || main.run === day0.run) return prepareSelfBody(repo, date, out)
   }
   // 4. 카드 확인. 앞 실행이 이 카드로 승인을 받았으면 건너뛴다
   const approvedBefore = day0.approved?.card === opts.card
@@ -781,17 +851,17 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
     day.delivery = { id: deliveryId, number: day.delivery?.number ?? null }
     day.run ??= opts.run
     writeState(repo, state)
-    const all = scan(dir).candidates
-    const list: Candidate[] = []
-    for (const [id, count] of Object.entries(day.candidates)) {
-      const c = all.find((x) => x.id === id)
-      if (!c || c.status !== '후보' || kindOf(c) === '저장소 문서' || kindOf(c) === null) continue
-      list.push(splitExtra(dir, c, count))
-    }
+    const list = sendCandidates(dir, day).map(({ candidate, count }) => splitExtra(dir, candidate, count))
     const file = join(previewDir(repo, date), 'send.md')
     if (!list.length) return { file, list, deliveryId, run: day.run }
     mkdirSync(dirname(file), { recursive: true })
-    save(file, sendBody(date, list))
+    save(
+      file,
+      sendBody(
+        date,
+        list.map((candidate) => sendSection(candidate)),
+      ),
+    )
     if (opts.direct) {
       for (const c of list) save(join(dir, `${c.id}.md`), withField(c.lines, c, '상태', `보냄: 직접 ${today}`).join('\n'))
     }
@@ -802,7 +872,7 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
     return 1
   }
   if (!prepared.list.length) {
-    out('KNOWLEDGE-SEND-FAIL 보낼 후보가 없다. 묶은 후보가 모두 닫혔거나 보냈거나 저장소 문서 후보뿐이다')
+    out(NO_SEND_CANDIDATES)
     return 1
   }
   if (opts.direct) {

@@ -227,7 +227,7 @@ test('보드가 없거나 깨져도 보드 절만 빠지고 지식 점검 절은
   }
 })
 
-const KNOWLEDGE_HEAD = ['지식 점검', '- 압축 전 대화에서 적지 않은 지식을 점검한다. 적을 것은 orch knowledge add 로 적는다']
+const KNOWLEDGE_HEAD = ['지식 점검', '- 압축 전 대화에서 코드, 문서, 업무, 위키를 읽어도 알 수 없고 몇 달 뒤에도 맞는 사실을 놓쳤으면 orch knowledge add 로 적는다']
 const SOURCE_LINE = '- 출처 꼴 예: 실측 YYYY-MM-DD <무엇을>, 사용자 확인 YYYY-MM-DD'
 const knowledgeSection = (context: string) => context.slice(context.indexOf('지식 점검\n')).split('\n')
 

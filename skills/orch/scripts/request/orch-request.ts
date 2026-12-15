@@ -52,6 +52,7 @@
 // 종료 코드: 0 성공, 1 조회나 전송 실패, 2 사용법 오류, 3 보낼 수 없거나 받을 수 없는 요청, 4 done, fail 에 지식 점검이 빠짐
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
+import { KNOWLEDGE_CRITERIA } from '../core/knowledge-harvest.ts'
 import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from '../lib/coordinator/main-guard.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
@@ -98,6 +99,7 @@ const USAGE = [
   '        orch-request.ts receiver --to <받는 저장소 경로 또는 이름> --repo <보낸 저장소> [--json]',
   '        orch-request.ts (accept | hold | reject | done | fail) --id <번호> [--reason <이유>] --repo <받는 저장소> [--run <답한 Run>]',
   '        orch-request.ts (done | fail) ... (--knowledge <후보 id>[,<후보 id>] | --no-knowledge <이유>)',
+  `        ${KNOWLEDGE_CRITERIA}을 지식 후보로 적는다.`,
   '        orch-request.ts list [--open] --repo <받는 저장소>',
 ].join('\n')
 
@@ -469,7 +471,7 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     if (code === 'REQUEST-KNOWLEDGE-REQUIRED') {
       if (machine) throw new RequestFailure(4, code, result.line, requestId(number))
       out(result.line)
-      out(`  지식 점검이 빠졌다. --knowledge <후보 id> 나 --no-knowledge "<이유>" 를 붙여 다시 부른다`)
+      out(`  지식 점검이 빠졌다. ${KNOWLEDGE_CRITERIA}을 적었는지 살핀다. --knowledge <후보 id> 나 --no-knowledge "<이유>" 를 붙여 다시 부른다`)
       return 4
     }
     if (result.code === 2) {

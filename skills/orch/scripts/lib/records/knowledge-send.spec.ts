@@ -107,7 +107,7 @@ function deps(over: Partial<SendDeps> & { number?: number | null; error?: string
     calls,
     deps: {
       contextDir: () => context,
-      findMain: over.findMain ?? (() => 'main'),
+      findMain: over.findMain ?? (() => ({ kind: 'main', run: 'receiving-run', terminal: 'receiving-terminal', alive: [] })),
       checkCard: over.checkCard ?? (() => (calls.checks++, { ok: true })),
       cancelCard: (card) => calls.cancels.push(card),
       deliver: over.deliver ?? ((q) => (calls.delivers.push(q), { number: over.number === undefined ? 12 : over.number, error: over.error ?? null })),
@@ -183,12 +183,40 @@ describe('보내기', () => {
   test('받는 메인이 없으면 카드를 확인하지 않고 KNOWLEDGE-NO-MAIN 과 0 으로 끝난다', async () => {
     add('배포 절차')
     bundle()
-    const { deps: d, calls } = deps({ findMain: () => 'none' })
+    const { deps: d, calls } = deps({ findMain: () => ({ kind: 'none', stale: [] }) })
     const { code, lines } = await send(d)
     assert.equal(code, 0)
     assert.deepEqual(lines, [`KNOWLEDGE-NO-MAIN ${context}`])
     assert.equal(calls.checks, 0)
     assert.equal(calls.delivers.length, 0)
+  })
+
+  test('받는 메인이 보내는 Run 이면 카드와 후보를 그대로 두고 직접 처리 본문만 만든다', async () => {
+    const id = add('배포 절차')
+    bundle()
+    add('배포 절차', { fact: '묶은 뒤 알게 된 사실' })
+    const stateBefore = readKnowledgeState(repo)
+    const { deps: d, calls } = deps({ findMain: () => ({ kind: 'main', run: 'run-a', terminal: 'self', alive: [] }) })
+
+    const { code, lines } = await send(d, { chat: true })
+    assert.equal(code, 0)
+    assert.match(lines[0], /^KNOWLEDGE-SELF .*self\.md$/)
+    const body = readFileSync(lines[0].slice('KNOWLEDGE-SELF '.length), 'utf8')
+    assert.ok(body.includes(`### ${id}`))
+    assert.ok(body.includes('배포 절차 사실'))
+    assert.ok(!body.includes('묶은 뒤 알게 된 사실'))
+    assert.deepEqual(calls, { checks: 0, delivers: [], cancels: [] })
+    assert.deepEqual(readKnowledgeState(repo), stateBefore)
+    assert.equal(status(id), '후보')
+    assert.deepEqual((await send(d)).lines, lines)
+    assert.deepEqual(calls, { checks: 0, delivers: [], cancels: [] })
+
+    assert.equal(setStatus(repo, id, '넘김', 'https://example.invalid/pr/2').ok, true)
+    const files = readdirSync(join(repo, '.orch/knowledge')).filter((file) => file.endsWith('.md'))
+    const next = files.find((file) => file !== `${id}.md`)
+    assert.ok(next)
+    assert.match(readFileSync(join(repo, '.orch/knowledge', next), 'utf8'), /묶은 뒤 알게 된 사실/)
+    assert.match(status(id), /^넘김: /)
   })
 
   test('채팅 승인은 카드를 닫고 전송 ID 끝이 chat 이다', async () => {

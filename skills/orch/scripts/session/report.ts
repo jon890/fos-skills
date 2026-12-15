@@ -32,7 +32,7 @@ import { approvalsFile } from '../lib/board/approvals.ts'
 import { boardApprovalReader } from '../lib/board-queries/board-approval-view.ts'
 import { github, jsonResult } from '../lib/github/port.ts'
 import { feedbackRepos, pendingFeedback, type FeedbackRepo } from '../lib/records/feedback-loop.ts'
-import { SOURCE_EXAMPLE, UNMOVED_PREFIX } from '../core/knowledge-harvest.ts'
+import { KNOWLEDGE_CRITERIA, SOURCE_EXAMPLE, UNMOVED_PREFIX } from '../core/knowledge-harvest.ts'
 import { todayKnowledge, unmovedKnowledgeFilesOf } from '../lib/records/knowledge-harvest.ts'
 
 export type ReportSection = { title: string; items: string[]; failed: boolean }
@@ -139,7 +139,7 @@ function knowledgeSection(repo: string, deps: ReportDeps): ReportSection {
   } catch (error) {
     head.push(`${UNMOVED_PREFIX}확인 실패: ${message(error)}`)
   }
-  return { title: '지식 점검', items: [...head, `출처 꼴 예: ${SOURCE_EXAMPLE}`, '대화에서 적지 않은 지식이 있으면 orch knowledge add 로 적는다'], failed: false }
+  return { title: '지식 점검', items: [...head, `출처 꼴 예: ${SOURCE_EXAMPLE}`, `대화에서 ${KNOWLEDGE_CRITERIA}을 놓쳤으면 orch knowledge add 로 적는다`], failed: false }
 }
 
 // 묶음을 REPORT_TITLES 차례로 돌려준다. 예외를 던지지 않고 실패는 묶음 안에 담는다
