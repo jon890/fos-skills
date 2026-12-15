@@ -1,0 +1,1 @@
+- check-report 와 render-mermaid 의 출력과 자식 실행을 scripts/io.ts 의 useIo 로 바꿔 끼울 수 있게 모으고, render-mermaid 가 main 을 내보낸다. 테스트가 main 을 부르고 프로세스를 띄우지 않는다. 명령의 동작과 출력은 그대로다
