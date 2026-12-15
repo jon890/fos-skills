@@ -1,0 +1,1 @@
+- 테스트가 프로세스 없이 hook 신뢰 조회를 대신할 수 있게 `codex-hook-trust.ts` 가 app-server 에 보내는 요청 차례를 내보낸다. 동작과 출력은 같다
