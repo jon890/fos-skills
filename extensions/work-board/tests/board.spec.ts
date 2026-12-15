@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { boardPathIn, boardRoot, defaultBoardPath, withGitTop } from '../../../modules/work-board/path.ts'
+import { boardPathIn, boardRoot, defaultBoardPath, legacyBoardIn, withGitTop } from '../../../modules/work-board/path.ts'
 import { main } from '../bin/board.ts'
 import { linesRev } from '../../../modules/work-board/item.ts'
 import { runIn } from './board-main-run.ts'
@@ -466,7 +466,7 @@ describe('기본 보드 위치', () => {
     return { code, stderr }
   }
 
-  test('git 작업 트리에서 새 보드가 없을 때만 옛 보드를 고른다', () => {
+  test('git 작업 트리의 기본 보드는 옛 .omc 보드가 있어도 .orch/board.json 이다', () => {
     const repo = join(tmp, 'repo')
     mkdirSync(join(repo, 'sub'), { recursive: true })
     assert.equal(
@@ -478,15 +478,16 @@ describe('기본 보드 위치', () => {
     )
     mkdirSync(join(repo, '.omc/handoffs'), { recursive: true })
     writeFileSync(join(repo, '.omc/board.json'), '{}')
-    assert.equal(boardPathIn(repo), join(repo, '.omc/board.json'))
+    assert.equal(boardPathIn(repo), join(repo, '.orch/board.json'))
+    assert.equal(legacyBoardIn(repo), join(repo, '.omc/board.json'))
     writeFileSync(join(repo, '.omc/handoffs/board.json'), '{}')
-    assert.equal(boardPathIn(repo), join(repo, '.omc/handoffs/board.json'))
+    assert.equal(legacyBoardIn(repo), join(repo, '.omc/handoffs/board.json'))
     mkdirSync(join(repo, '.orch'))
     writeFileSync(join(repo, '.orch/board.json'), '{}')
-    assert.equal(boardPathIn(repo), join(repo, '.orch/board.json'))
+    assert.equal(legacyBoardIn(repo), null)
   })
 
-  test('git 밖에서 기본 위치는 홈이고 옛 홈 보드를 그대로 쓴다', () => {
+  test('git 밖에서 기본 위치는 홈이고 옛 홈 보드는 읽지 않고 옮길 자리를 알린다', () => {
     const plain = join(tmp, 'plain')
     const home = join(tmp, 'home')
     mkdirSync(plain)
@@ -503,9 +504,12 @@ describe('기본 보드 위치', () => {
     rmSync(join(home, '.orch/board.json'))
     mkdirSync(join(home, '.omc'))
     writeFileSync(join(home, '.omc/board.json'), '{"items":[]}')
-    assert.equal(set('legacy').code, 0)
-    assert.equal(JSON.parse(readFileSync(join(home, '.omc/board.json'), 'utf8')).items[0].id, 'legacy')
-    assert.equal(existsSync(join(home, '.orch/board.json')), false)
+    const legacy = set('legacy')
+    assert.equal(legacy.code, 0)
+    assert.match(legacy.stderr, /옛 위치의 보드 .*\.omc\/board\.json 는 읽지 않는다/)
+    assert.ok(legacy.stderr.includes(join(home, '.orch/board.json')), legacy.stderr)
+    assert.deepEqual(JSON.parse(readFileSync(join(home, '.omc/board.json'), 'utf8')).items, [])
+    assert.equal(JSON.parse(readFileSync(join(home, '.orch/board.json'), 'utf8')).items[0].id, 'legacy')
     assert.equal(existsSync(join(plain, '.orch')), false)
   })
 

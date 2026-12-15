@@ -35,7 +35,7 @@ async function start($, on, { installed = '1.4.0', remote = { commit: NEW, versi
     if (argv[0] === 'git') return { value: { exitCode: 0, stdout: '/repo/.git\n', stderr: '' } }
     return { value: { exitCode: 1, stdout: '', stderr: '없음' } }
   })
-  on('fs.exists', (_, e) => ({ value: e.path === '/repo/.omc/board.json' }))
+  on('fs.exists', (_, e) => ({ value: e.path === '/repo/.orch/board.json' }))
   on('fs.read', (_, e) => ({ value: e.path.endsWith('/.claude-plugin/plugin.json') ? MANIFEST(installed) : BOARD }))
   on('clock.now', () => ({ value: Date.parse('2026-10-22T10:05:00+09:00') }))
   on('clock.every', () => ({ value: undefined }))
@@ -241,7 +241,7 @@ const register = ($, on) => {
     if (argv[0] === 'git') return ok('')
     return { value: { exitCode: 1, stdout: '', stderr: '없음' } }
   })
-  on('fs.exists', (_, e) => ({ value: e.path === '/repo/.omc/board.json' }))
+  on('fs.exists', (_, e) => ({ value: e.path === '/repo/.orch/board.json' }))
   on('fs.read', (_, e) => {
     if (e.path.endsWith('/plugins/known_marketplaces.json')) return { value: JSON.stringify({ 'fos-skills': { source: { source: 'directory', path: ctx.root } } }) }
     if (e.path.endsWith('/.claude-plugin/plugin.json')) ctx.root = e.path.slice(0, -'/.claude-plugin/plugin.json'.length)
