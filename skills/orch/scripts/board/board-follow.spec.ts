@@ -1,14 +1,16 @@
-// 다른 세션 PR 연결(board/board-follow.ts). 임시 원격에 실제 머지 커밋을 만들고 GitHub 메모리 모델로 PR 목록을 준다. 외부 서비스에는 닿지 않는다
+// 다른 세션 PR 연결(board/board-follow.ts). git 메모리 가짜(modules/testkit/git-memory.ts)의 원격에 머지 커밋을 만들고 GitHub 메모리 모델로 PR 목록을 준다.
+// 프로세스를 띄우지 않는다. followTick 과 board-edit 의 main 을 함수로 부르고, 두 쪽이 부르는 git 은 withRun 으로 같은 가짜가 답한다
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { withRun, type Runner } from '../lib/proc.ts'
+import { callMain } from '../../tests/fixtures/in-process.ts'
 import { test } from 'node:test'
 import { MemoryGitHub } from '../../tests/fixtures/github-memory-model.ts'
 import { withGitHub } from '../lib/github/port.ts'
-import { writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
 import { followTick, linkPlan, redesignPlan } from './board-follow.ts'
 import { featureLinkOp, redesignOp } from '../lib/board/board-ops.ts'
 import { linesRev } from '../../../../modules/work-board/item.ts'
@@ -17,22 +19,28 @@ import { peekFollowState } from '../lib/board/board-follow-state.ts'
 
 const FEATURE = 'docs/features/demo'
 const editCli = fileURLToPath(new URL('./board-edit.ts', import.meta.url))
-const memoryMain = fileURLToPath(new URL('../../tests/fixtures/memory-main.ts', import.meta.url))
 type Op = [path: string, text: string | null]
 type Pr = { number: number; mergedAt: string; mergeCommit: { oid: string }; headRefName: string; body: string; commits?: { messageHeadline: string }[] }
 
+// 테스트마다 setup 이 새로 둔다
+let mem = new MemoryGit()
+const GIT_ENV = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' }
+
 function sh(cwd: string, ...args: string[]): string {
-  const done = spawnSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' },
-  })
-  if (done.status !== 0) throw new Error(`git ${args.join(' ')}: ${done.stderr}`)
+  const done = mem.run(args, { cwd, env: GIT_ENV })
+  if (done.code !== 0) throw new Error(`git ${args.join(' ')}: ${done.stderr}`)
   return done.stdout.trim()
+}
+
+// 제품 코드가 부르는 명령은 git 만 있어야 한다. 다른 명령이 오면 테스트가 실패한다
+const runner: Runner = (argv, opts = {}) => {
+  if (argv[0] !== 'git') throw new Error(`git 밖의 명령을 띄우려 했다: ${argv.join(' ')}`)
+  return mem.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
 }
 
 function setup(t: { after(fn: () => void): void }, items: Record<string, unknown>[] | ((repo: string) => Record<string, unknown>[])) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'board-follow-')))
+  mem = new MemoryGit()
   const saved = Object.fromEntries(['ORCH_DIR', 'ORCH_GH_CACHE', 'ORCH_MACHINE_DIR'].map((key) => [key, process.env[key]]))
   t.after(() => {
     for (const [key, value] of Object.entries(saved)) {
@@ -42,13 +50,13 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
     rmSync(root, { recursive: true, force: true })
   })
   sh(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git')
-  sh(root, 'clone', '-q', 'origin.git', 'dev')
+  sh(root, 'clone', '-q', join(root, 'origin.git'), 'dev')
   const dev = join(root, 'dev')
   writeFileSync(join(dev, 'README.md'), 'hi\n')
   sh(dev, 'add', '-A')
   sh(dev, 'commit', '-q', '-m', 'init')
   sh(dev, 'push', '-q', 'origin', 'HEAD:main')
-  sh(root, 'clone', '-q', 'origin.git', 'repo')
+  sh(root, 'clone', '-q', join(root, 'origin.git'), 'repo')
   const repo = join(root, 'repo')
   Object.assign(process.env, { ORCH_DIR: join(root, 'orch'), ORCH_GH_CACHE: '0', ORCH_MACHINE_DIR: join(root, 'machine') })
   const board = join(root, 'board.json')
@@ -104,17 +112,19 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   const lines: string[] = []
   const tick = (extra: { dryRun?: boolean; since?: string; lockWaitMs?: number } = {}) => {
     lines.length = 0
-    const code = withGitHub(github, () =>
-      followTick({
-        repo,
-        board,
-        run: 'run-1',
-        send: (_kind, _pr, text) => {
-          sent.push(text)
-        },
-        out: (line) => lines.push(line),
-        ...extra,
-      }),
+    const code = withRun(runner, () =>
+      withGitHub(github, () =>
+        followTick({
+          repo,
+          board,
+          run: 'run-1',
+          send: (_kind, _pr, text) => {
+            sent.push(text)
+          },
+          out: (line) => lines.push(line),
+          ...extra,
+        }),
+      ),
     )
     assert.equal(code, 0, lines.join('\n'))
     return [...lines]
@@ -127,15 +137,8 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
     sh(dev, 'commit', '-q', '-m', subject)
     sh(dev, 'push', '-q', 'origin', 'HEAD:main')
   }
-  // board-edit.ts 를 같은 PR 사실의 메모리 모델로 띄운다. 포트를 거치지 않은 gh 호출은 없어야 한다
-  const edit = (args: string[]) => {
-    const spec = join(root, 'github.json')
-    writeMemorySpec(spec, { state: { prs: github.state.prs } })
-    const env = { ...process.env, GITHUB_MEMORY: spec, FAKE_GH_CALLS: join(root, 'edit-gh.log') }
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', memoryMain, editCli, ...args], { encoding: 'utf8', env })
-    assert.equal(existsSync(join(root, 'edit-gh.log')), false, '포트를 거치지 않은 gh 호출이 없다')
-    return done
-  }
+  // board-edit.ts 의 main 을 같은 git 가짜와 PR 사실의 메모리 모델로 부른다
+  const edit = (args: string[]) => withRun(runner, () => withGitHub(github, () => callMain(editCli, args, { env: { ...process.env }, cwd: root })))
   const calls = () => github.calls
   return { root, repo, dev, board, github, calls, edit, merge, tick, direct, sent, item, steps, setBoard: (rows: Record<string, unknown>[]) => writeFileSync(board, JSON.stringify({ items: rows })) }
 }
@@ -201,7 +204,7 @@ test('설계 PR 이 스펙 PR 보다 먼저 머지되면 스펙이 끝난 뒤 �
   assert.equal(s.sent.length, 1, '다시 판정해도 같은 PR 로 다시 알리지 않는다')
 })
 
-test('스펙과 설계를 함께 바꾼 PR 은 고치지 않고 한 번 알리며, ignore 뒤에는 다시 판정하지 않는다', (t) => {
+test('스펙과 설계를 함께 바꾼 PR 은 고치지 않고 한 번 알리며, ignore 뒤에는 다시 판정하지 않는다', async (t) => {
   const s = setup(t, (repo) => [featureItem(repo, 'feat', [['[ask] 기능 spec', false]])])
   s.tick()
   const before = readFileSync(s.board, 'utf8')
@@ -214,7 +217,7 @@ test('스펙과 설계를 함께 바꾼 PR 은 고치지 않고 한 번 알리�
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW feat PR #31 held ambiguous spec+technical-design/spec', 'BOARD-FOLLOW-DONE 0'])
   assert.equal(readFileSync(s.board, 'utf8'), before)
   assert.equal(s.sent.length, 1)
-  const ignored = s.edit(['ignore', 'feat', '31', '--repo', s.repo, '--not-main', '테스트'])
+  const ignored = await s.edit(['ignore', 'feat', '31', '--repo', s.repo, '--not-main', '테스트'])
   assert.equal(ignored.status, 0, ignored.stderr)
   assert.equal(ignored.stdout.trim(), 'BOARD-IGNORE feat PR #31')
   assert.equal(peekFollowState(s.repo).prs.feat['31'].state, 'ignored')
@@ -394,7 +397,7 @@ test('보류 알림 전송이 실패하면 다음 틱에 다시 보낸다', (t) 
     attempts.push(text)
     if (fail) throw new Error('offline')
   }
-  const run = () => withGitHub(s.github, () => followTick({ repo: s.repo, board: s.board, run: 'run-1', send, out: () => {} }))
+  const run = () => withRun(runner, () => withGitHub(s.github, () => followTick({ repo: s.repo, board: s.board, run: 'run-1', send, out: () => {} })))
   assert.equal(run(), 0)
   assert.equal(peekFollowState(s.repo).prs.feat['101'].notified, null)
   fail = false
@@ -533,7 +536,7 @@ const rowDesign = (...rows: string[]) => ['# 설계', '', '## PR 나눔', '', '|
 type RowOf = { id: string; number: number | null; was?: number; name: string; status: string; prs: { number: number }[] }
 const rowsOf = (item: Record<string, unknown>) => (item['pr-rows'] ?? []) as RowOf[]
 
-test('다른 세션에서 머지한 설계 PR 에 PR 나눔 표가 있으면 PR 줄이 생기고, 같은 머지를 다시 봐도 한 번만 만든다', (t) => {
+test('다른 세션에서 머지한 설계 PR 에 PR 나눔 표가 있으면 PR 줄이 생기고, 같은 머지를 다시 봐도 한 번만 만든다', async (t) => {
   const s = setup(t, (repo) => [
     featureItem(repo, 'feat', [
       ['기능 spec', true],
@@ -556,7 +559,7 @@ test('다른 세션에서 머지한 설계 PR 에 PR 나눔 표가 있으면 PR 
   assert.deepEqual(s.tick(), ['BOARD-FOLLOW-DONE 0'])
   assert.equal(rowsOf(s.item('feat')).length, 2)
   // 자동 반영을 되돌리면 줄이 사라진다
-  const undone = s.edit(['--repo', s.repo, '--board', s.board, 'undo', 'feat'])
+  const undone = await s.edit(['--repo', s.repo, '--board', s.board, 'undo', 'feat'])
   assert.equal(undone.status, 0, undone.stderr)
   assert.equal(s.item('feat')['pr-rows'], undefined)
 })
