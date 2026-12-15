@@ -104,6 +104,11 @@ function fakeSpawn(parent: Frame) {
   }
 }
 
+// 스크립트의 함수를 main 없이 바로 부르는 테스트가 io.ts 의 useIo 에 끼울 spawnSync. inherit 출력은 이 프로세스의 출력으로 보낸다
+export function inProcessSpawn(commands: Commands) {
+  return fakeSpawn({ sink: (fd, chunk) => (fd === 1 ? process.stdout : process.stderr).write(chunk), stdin: () => Buffer.alloc(0), commands })
+}
+
 // argv 를 실행한 결과. 맨 바깥 호출의 출력은 모두 모아 돌려준다
 export function runInProcess(argv: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string; commands?: Commands } = {}): Result {
   const out: Buffer[] = []

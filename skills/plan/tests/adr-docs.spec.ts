@@ -1,30 +1,18 @@
 // adr-docs.ts 를 임시 git 저장소 표본에서 명령으로 돌려 stdout 줄과 종료 코드를 본다.
+// 프로세스를 띄우지 않는다. 명령은 이 프로세스에서 main 을 부르고, git 은 helpers.ts 의 git 메모리 가짜가 받는다.
 // plan 은 팀으로 내보내는 스킬이라 Node 내장 모듈과 자기 폴더만 import 한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { after, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { describe, test } from 'node:test'
 import { anchorsOf, hasEntry, idPattern, joinedTitle, parseAdrName, renderIndex, slugify } from '../scripts/adr-docs.ts'
+import { type Command, git, memoryCommand, run as runCommand, SCRIPTS_DIR, tempDir } from './helpers.ts'
 
-const SCRIPT = fileURLToPath(new URL('../scripts/adr-docs.ts', import.meta.url))
-const roots: string[] = []
-after(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
-})
-
-function git(root: string, ...args: string[]) {
-  const done = spawnSync('git', args, { cwd: root, encoding: 'utf8' })
-  assert.equal(done.status, 0, done.stderr)
-  return done.stdout
-}
+const SCRIPT = [process.execPath, join(SCRIPTS_DIR, 'adr-docs.ts')]
 
 function repo(files: Record<string, string>) {
-  const root = mkdtempSync(join(tmpdir(), 'adr-docs-'))
-  roots.push(root)
+  const root = tempDir('adr-docs-')
   git(root, 'init', '-q', '-b', 'main')
   git(root, 'config', 'user.email', 't@example.com')
   git(root, 'config', 'user.name', 't')
@@ -42,8 +30,13 @@ function write(root: string, files: Record<string, string>) {
 }
 
 function run(root: string, ...args: string[]) {
-  const done = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: 'utf8' })
-  return { code: done.status, out: done.stdout.split('\n').filter(Boolean), err: done.stderr }
+  return runWith({}, root, ...args)
+}
+
+// commands 로 git 같은 명령을 바꿔 끼워 부른다
+function runWith(commands: Record<string, Command>, root: string, ...args: string[]) {
+  const done = runCommand(SCRIPT, { cwd: root, args, commands })
+  return { code: done.code, out: done.stdout.split('\n').filter(Boolean), err: done.stderr }
 }
 
 function adr(id: string, title: string, extra = '', status = 'accepted') {
@@ -921,17 +914,22 @@ describe('--changed-since', () => {
   })
 
   test('서브모듈을 빼서 새로 깨진 서브모듈 안 링크는 기준 쪽 임시 워크트리에서 깨져 보여도 새 위반이다', () => {
-    const sub = repo({ 'target.md': '# 대상\n' })
+    // git 메모리 가짜는 서브모듈을 모른다. main 의 vendor 는 서브모듈이라 추적하지 않는 작업 파일로 두고,
+    // 기준 커밋의 파일 목록(ls-tree -r -z)에 vendor 서브모듈 칸(160000)을 더해 실제 git 의 기준 트리 꼴을 만든다
     const root = repo({ 'guide.md': '# 안내\n' })
-    git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'vendor')
-    write(root, { 'guide.md': '# 안내\n\n[대상](vendor/target.md)\n' })
-    git(root, 'add', '-A')
+    write(root, { 'guide.md': '# 안내\n\n[대상](vendor/target.md)\n', 'vendor/target.md': '# 대상\n' })
+    git(root, 'add', 'guide.md')
     git(root, 'commit', '-qm', 'submodule')
+    const withSubmodule: Command = (args, call) => {
+      const done = memoryCommand(args, call)
+      if (args[0] !== 'ls-tree' || args[1] !== '-r' || args[2] !== '-z') return done
+      return { ...done, stdout: `160000 commit ${'0'.repeat(40)}\tvendor\0${String(done.stdout)}` }
+    }
     assert.equal(run(root, 'check').code, 0)
     git(root, 'checkout', '-qb', 'feature')
-    git(root, 'rm', '-q', 'vendor')
+    rmSync(join(root, 'vendor'), { recursive: true })
     write(root, { 'guide.md': '# 안내\n\n고친 줄.\n[대상](vendor/target.md)\n' })
-    const r = run(root, 'check', '--changed-since', 'main')
+    const r = runWith({ git: withSubmodule }, root, 'check', '--changed-since', 'main')
     assert.deepEqual(r.out, ['guide.md:4: BROKEN_LINK vendor/target.md'])
     assert.equal(r.code, 1)
   })
@@ -968,8 +966,7 @@ describe('--scope 와 실패', () => {
   })
 
   test('git 밖과 모르는 옵션은 2 다', () => {
-    const outside = mkdtempSync(join(tmpdir(), 'adr-docs-nogit-'))
-    roots.push(outside)
+    const outside = tempDir('adr-docs-nogit-')
     assert.equal(run(outside, 'check').code, 2)
     const root = repo({ 'README.md': '# 가\n' })
     assert.equal(run(root, 'check', '--nope').code, 2)

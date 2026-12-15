@@ -1,8 +1,7 @@
 // 오버레이가 지정한 생성 파일, 계약 검증 명령, 통합 테스트 표지의 명령 경계 회귀 테스트.
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { baseEnv, inspect, Repo, VERIFY, verify, write, writePlan } from './helpers.ts'
+import { type Command, inspect, memoryCommand, Repo, VERIFY, verify, writePlan } from './helpers.ts'
 
 test('staged 생성 파일 예외는 설정한 glob 만 허용하고 신규 테스트 누락은 막는다', () => {
   const repo = new Repo('plan-generated-', true)
@@ -134,27 +133,20 @@ test('통합 테스트 표지가 없으면 파일 목록을 조회하지 않고 
   repo.file('docs/flow.md', '# 흐름')
   repo.file('app/src/test/JobTest.java', '@IntegrationTest\nclass JobTest {}')
   writePlan(repo, 'plan1-x', [{ command: './gradlew :app:test --tests JobTest', entries: [['app/src/test/JobTest.java', '수정']] }])
-  const counter = `${repo.root}/listed.txt`
-  write(
-    `${repo.root}/bin/git`,
-    `#!/usr/bin/env node
-const { appendFileSync } = require('node:fs');
-const { spawnSync } = require('node:child_process');
-if (process.argv.includes('ls-files')) appendFileSync(${JSON.stringify(counter)}, 'listed\\n');
-const result = spawnSync('git', process.argv.slice(2), { stdio: 'inherit', env: { ...process.env, PATH: process.env.PLAN_REAL_PATH } });
-process.exit(result.status ?? 1);
-`,
-    0o755,
-  )
-  const run = () => repo.run(VERIFY, ['plan1-x', '--audit'], { env: baseEnv({ PATH: `${repo.root}/bin:${process.env.PATH}`, PLAN_REAL_PATH: process.env.PATH ?? '' }) })
+  let listed = 0
+  const git: Command = (args, call) => {
+    if (args.includes('ls-files')) listed += 1
+    return memoryCommand(args, call)
+  }
+  const run = () => repo.run(VERIFY, ['plan1-x', '--audit'], { commands: { git } })
   const skipped = run()
   assert.equal(skipped.code, 0, skipped.stdout + skipped.stderr)
-  assert.equal(existsSync(counter), false)
+  assert.equal(listed, 0)
   repo.file('app/.claude/plan-overlay.md', '| 통합 테스트 표지 | `@IntegrationTest` |\n')
   const enabled = run()
   assert.equal(enabled.code, 0, enabled.stdout + enabled.stderr)
   assert.ok(enabled.stdout.includes('통합 테스트 표지'), enabled.stdout)
-  assert.equal(readFileSync(counter, 'utf8'), 'listed\n')
+  assert.equal(listed, 1)
 })
 
 // 느린 e2e 도 같은 phase 에 작성하되 실행 명령 대조만 마지막 phase 까지 미룬다.
