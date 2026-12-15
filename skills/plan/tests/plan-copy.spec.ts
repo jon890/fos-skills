@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { PLAN_COPY, run, tempDir, write } from './helpers.ts'
+import { PLAN_COPY, run, tempDir, write } from './fixtures.ts'
 
 function plan(dir: string, name: string): string {
   write(join(dir, 'index.json'), `${JSON.stringify({ name, description: '설명', phases: [{ phase: 1 }], total_phases: 1 }, null, 2)}\n`)

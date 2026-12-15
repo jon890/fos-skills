@@ -18,11 +18,10 @@
 //   1  사용자 결정 필요 (발견 사항을 출력한다)
 //   2  검사기가 돌지 못함, 또는 사용법 오류
 
-import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { isMain, write } from './io.ts'
+import { isMain, spawnSync, write } from './io.ts'
 import { expandArgs } from './kit/args.ts'
 
 // 계획서를 지우지 않던 때의 완료 표시다. 지운 계획서는 findDeleted 가 찾는다.

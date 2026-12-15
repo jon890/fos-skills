@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { OVERLAY, Repo, run, type Result } from './helpers.ts'
+import { OVERLAY, Repo, run, type Result } from './fixtures.ts'
 
 const LAYOUT = (sub: string, prefix: string) => `## 저장소 배치\n\n| 값 | 값 |\n| --- | --- |\n| docs 경로 | \`${sub}/docs/\` |\n| plan 접두사 | \`${prefix}\` |\n`
 

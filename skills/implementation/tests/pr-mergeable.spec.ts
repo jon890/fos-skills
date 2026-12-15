@@ -1,37 +1,25 @@
 // implementation 의 pr_mergeable 명령 경계 테스트. 가짜 gh 가 호출 순서대로 답한다. GitHub 에는 닿지 않는다.
-// 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
+// 명령은 프로세스를 띄우지 않고 이 프로세스에서 main 을 부른다(inproc.ts). 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { describe, test } from 'node:test'
+import { runInProcess } from './inproc.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', join(import.meta.dirname, '..', 'scripts', 'pr_mergeable.ts')]
+const COMMAND = [process.execPath, join(import.meta.dirname, '..', 'scripts', 'pr_mergeable.ts')]
 // ──
-
-const roots: string[] = []
-after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })))
 
 // answers 를 호출 순서대로 내고 마지막 값은 반복한다. exit 이 0 이 아니면 늘 그 코드로 끝난다
 function run(answers: string[], args: string[] = [], exit = 0) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pr-mergeable-')))
-  roots.push(dir)
-  const gh = join(dir, 'gh')
-  const state = join(dir, 'count')
-  writeFileSync(state, '0')
-  writeFileSync(
-    gh,
-    `#!${process.execPath}\nconst fs = require('node:fs')\nconst n = Number(fs.readFileSync(${JSON.stringify(state)}, 'utf8'))\nfs.writeFileSync(${JSON.stringify(state)}, String(n + 1))\nfs.appendFileSync(${JSON.stringify(join(dir, 'argv'))}, process.argv.slice(2).join(' ') + '\\n')\nif (${exit}) process.exit(${exit})\nconst answers = ${JSON.stringify(answers)}\nconsole.log(answers[Math.min(n, answers.length - 1)])\n`,
-  )
-  chmodSync(gh, 0o755)
-  const done = spawnSync(COMMAND[0], [...COMMAND.slice(1), '12', '--interval', '0', ...args], {
-    encoding: 'utf8',
-    env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
-  })
-  return { code: done.status, stdout: done.stdout, stderr: done.stderr, calls: Number(readFileSync(state, 'utf8')), argv: readFileSync(join(dir, 'argv'), 'utf8').split('\n').filter(Boolean) }
+  const argv: string[] = []
+  const gh = (ghArgs: string[]) => {
+    argv.push(ghArgs.join(' '))
+    if (exit) return { status: exit }
+    return { status: 0, stdout: `${answers[Math.min(argv.length - 1, answers.length - 1)]}\n` }
+  }
+  const done = runInProcess([...COMMAND, '12', '--interval', '0', ...args], { commands: { gh } })
+  return { ...done, calls: argv.length, argv }
 }
 
 const CLEAN = 'mergeable=MERGEABLE mergeStateStatus=CLEAN'
@@ -85,10 +73,9 @@ describe('pr_mergeable', () => {
   })
 
   test('옵션 오류와 PR 번호 없음은 2', () => {
-    const spawn = (args: string[]) => spawnSync(COMMAND[0], [...COMMAND.slice(1), ...args], { encoding: 'utf8' })
-    const unknown = spawn(['12', '--nope'])
-    assert.deepEqual([unknown.status, unknown.stderr], [2, 'pr_mergeable: 다루지 않는 옵션이다: --nope\n'])
-    const missing = spawn([])
-    assert.deepEqual([missing.status, missing.stderr], [2, 'pr_mergeable: PR 번호가 필요하다\n'])
+    const unknown = runInProcess([...COMMAND, '12', '--nope'])
+    assert.deepEqual([unknown.code, unknown.stderr], [2, 'pr_mergeable: 다루지 않는 옵션이다: --nope\n'])
+    const missing = runInProcess(COMMAND)
+    assert.deepEqual([missing.code, missing.stderr], [2, 'pr_mergeable: PR 번호가 필요하다\n'])
   })
 })

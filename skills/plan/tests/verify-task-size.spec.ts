@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { checkEstimatedSize, type Entry } from '../scripts/verify_task.ts'
 import { NEW_FILE_LINES } from '../scripts/pr_size.ts'
 import { number } from '../scripts/overlay_values.ts'
-import { Repo, verify, writePlan } from './helpers.ts'
+import { Repo, verify, writePlan } from './fixtures.ts'
 
 const set = (entries: Entry[]) => new Set(entries.map(([rel, action]) => `${rel}\0${action}`))
 
