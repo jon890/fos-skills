@@ -4548,6 +4548,395 @@
     "code": 0,
     "stdout": "# 스펙\n\n고친 줄\n더한 줄\n"
    }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "dr.git"
+   ],
+   "note": "설치본 원본",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "remote",
+    "add",
+    "dr",
+    "<root>/dr.git"
+   ],
+   "note": "원본을 원격으로 더한다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "push",
+    "-q",
+    "dr",
+    "HEAD:refs/heads/main"
+   ],
+   "note": "원본에 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "clone",
+    "-q",
+    "--depth",
+    "1",
+    "file://<root>/dr.git",
+    "dc"
+   ],
+   "note": "커밋 하나뿐인 shallow clone",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "rev-parse",
+    "--is-shallow-repository"
+   ],
+   "note": "shallow 저장소다",
+   "expect": {
+    "code": 0,
+    "stdout": "true\n"
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "rev-parse",
+    "--is-shallow-repository"
+   ],
+   "note": "보통 저장소는 shallow 가 아니다",
+   "expect": {
+    "code": 0,
+    "stdout": "false\n"
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "log",
+    "--format=%s"
+   ],
+   "note": "shallow clone 에는 끝 커밋만 있다",
+   "expect": {
+    "code": 0,
+    "stdout": "Merge pull request #1 from me/pr\n"
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "ls-remote",
+    "origin",
+    "refs/heads/main"
+   ],
+   "note": "원격 브랜치 끝",
+   "expect": {
+    "code": 0,
+    "stdout": "<c23>\trefs/heads/main\n"
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "HEAD:docs/알림"
+   ],
+   "note": "커밋 안 폴더의 트리 id",
+   "expect": {
+    "code": 0,
+    "stdout": "<c24>\n"
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "HEAD:README.md"
+   ],
+   "note": "커밋 안 파일의 내용 id",
+   "expect": {
+    "code": 0,
+    "stdout": "<c25>\n"
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "HEAD:none"
+   ],
+   "note": "커밋에 없는 경로",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "bf/docs/알림/new.md",
+   "text": "새 파일\n"
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "add",
+    "docs"
+   ],
+   "note": "폴더 경로로 넣는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "diff",
+    "--cached",
+    "--name-only",
+    "-z"
+   ],
+   "note": "폴더로 넣은 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "docs/알림/new.md\u0000"
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "new"
+   ],
+   "note": "새 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "bf",
+   "git": [
+    "push",
+    "-q",
+    "dr",
+    "HEAD:refs/heads/main"
+   ],
+   "note": "원본에 다시 올린다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "fetch",
+    "-q",
+    "--depth",
+    "1",
+    "origin",
+    "main"
+   ],
+   "note": "shallow 로 다시 받는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "reset",
+    "-q",
+    "--hard",
+    "FETCH_HEAD"
+   ],
+   "note": "받은 커밋으로 맞춘다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "log",
+    "--format=%s"
+   ],
+   "note": "받은 뒤에도 끝 커밋만 있다",
+   "expect": {
+    "code": 0,
+    "stdout": "new\n"
+   }
+  },
+  {
+   "cwd": "dc",
+   "git": [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "HEAD:docs/알림"
+   ],
+   "note": "받은 뒤 폴더의 트리 id",
+   "expect": {
+    "code": 0,
+    "stdout": "<c26>\n"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "ls-remote",
+    "<root>/dr.git",
+    "refs/heads/main"
+   ],
+   "note": "저장소 밖에서 경로로 원격을 읽는다",
+   "expect": {
+    "code": 0,
+    "stdout": "<c27>\trefs/heads/main\n"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "ls-remote",
+    "<root>/nowhere.git",
+    "refs/heads/main"
+   ],
+   "note": "없는 원격 경로",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: '<root>/nowhere.git' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n"
+   }
+  },
+  {
+   "write": "copy/docs/알림/spec.md",
+   "text": "# 스펙\n\n고친 줄\n더한 줄\n"
+  },
+  {
+   "write": "copy/docs/알림/new.md",
+   "text": "새 파일\n"
+  },
+  {
+   "write": "copy/docs/알림/__pycache__/x.pyc",
+   "text": "x"
+  },
+  {
+   "write": "copy-ignore",
+   "text": "__pycache__/\n"
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q"
+   ],
+   "note": "따로 둔 저장소를 만든다",
+   "env": {
+    "GIT_DIR": "sep-git",
+    "GIT_INDEX_FILE": "sep-index",
+    "GIT_WORK_TREE": "copy/docs/알림"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "copy/docs/알림",
+   "git": [
+    "-c",
+    "core.excludesFile=<root>/copy-ignore",
+    "add",
+    "-A",
+    "."
+   ],
+   "note": "작업 폴더의 내용을 무시 규칙대로 넣는다",
+   "env": {
+    "GIT_DIR": "../../../sep-git",
+    "GIT_INDEX_FILE": "../../../sep-index",
+    "GIT_WORK_TREE": "."
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "write-tree"
+   ],
+   "note": "넣은 내용의 트리 id 는 커밋 안 폴더와 같다",
+   "env": {
+    "GIT_DIR": "sep-git",
+    "GIT_INDEX_FILE": "sep-index",
+    "GIT_WORK_TREE": "copy/docs/알림"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": "<c26>\n"
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "config",
+    "--replace-all",
+    "orch.sshAgentSocket",
+    "/new.sock"
+   ],
+   "note": "워크트리 설정을 다시 쓴다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "a",
+   "git": [
+    "config",
+    "--get",
+    "orch.sshAgentSocket"
+   ],
+   "note": "다시 쓴 설정",
+   "expect": {
+    "code": 0,
+    "stdout": "/new.sock\n"
+   }
   }
  ]
 }

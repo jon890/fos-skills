@@ -26,6 +26,7 @@ const g = (cwd: string, note: string, ...args: string[]): Step => ({ cwd, git: a
 const gErr = (cwd: string, note: string, ...args: string[]): Step => ({ cwd, git: args, note, stderr: true })
 const gIn = (cwd: string, note: string, input: string, ...args: string[]): Step => ({ cwd, git: args, note, input })
 const gAt = (cwd: string, note: string, date: string, ...args: string[]): Step => ({ cwd, git: args, note, env: { GIT_COMMITTER_DATE: date } })
+const gEnv = (cwd: string, note: string, env: Record<string, string>, ...args: string[]): Step => ({ cwd, git: args, note, env })
 export const STEPS: Step[] = [
   g('.', 'bare 저장소를 만든다', 'init', '-q', '--bare', '-b', 'main', 'origin.git'),
   g('.', '보내는 맥 저장소를 만든다', 'init', '-q', '-b', 'main', 'a'),
@@ -416,6 +417,47 @@ export const STEPS: Step[] = [
   g('bf', '두 커밋 사이 한 경로의 diff', '-c', 'core.quotePath=false', 'diff', '-U0', 'HEAD^1', 'HEAD', '--', 'docs/알림/spec.md'),
   g('bf', '둘째 부모의 첫 부모 사이 diff', '-c', 'core.quotePath=false', 'diff', '-U0', 'HEAD^2^', 'HEAD^2', '--', 'docs/알림/spec.md'),
   g('bf', '둘째 부모의 파일', 'show', 'HEAD^2:docs/알림/spec.md'),
+  // doctor(skills/orch/scripts/doctor/orch-doctor.ts)가 설치본과 마켓플레이스 clone 을 비교하는 꼴
+  g('.', '설치본 원본', 'init', '-q', '--bare', '-b', 'main', 'dr.git'),
+  g('bf', '원본을 원격으로 더한다', 'remote', 'add', 'dr', '<root>/dr.git'),
+  g('bf', '원본에 올린다', 'push', '-q', 'dr', 'HEAD:refs/heads/main'),
+  g('.', '커밋 하나뿐인 shallow clone', 'clone', '-q', '--depth', '1', 'file://<root>/dr.git', 'dc'),
+  g('dc', 'shallow 저장소다', 'rev-parse', '--is-shallow-repository'),
+  g('bf', '보통 저장소는 shallow 가 아니다', 'rev-parse', '--is-shallow-repository'),
+  g('dc', 'shallow clone 에는 끝 커밋만 있다', 'log', '--format=%s'),
+  g('dc', '원격 브랜치 끝', 'ls-remote', 'origin', 'refs/heads/main'),
+  g('dc', '커밋 안 폴더의 트리 id', 'rev-parse', '--verify', '-q', 'HEAD:docs/알림'),
+  g('dc', '커밋 안 파일의 내용 id', 'rev-parse', '--verify', '-q', 'HEAD:README.md'),
+  g('dc', '커밋에 없는 경로', 'rev-parse', '--verify', '-q', 'HEAD:none'),
+  { write: 'bf/docs/알림/new.md', text: '새 파일\n' },
+  g('bf', '폴더 경로로 넣는다', 'add', 'docs'),
+  g('bf', '폴더로 넣은 파일', 'diff', '--cached', '--name-only', '-z'),
+  g('bf', '새 커밋', 'commit', '-q', '-m', 'new'),
+  g('bf', '원본에 다시 올린다', 'push', '-q', 'dr', 'HEAD:refs/heads/main'),
+  g('dc', 'shallow 로 다시 받는다', 'fetch', '-q', '--depth', '1', 'origin', 'main'),
+  g('dc', '받은 커밋으로 맞춘다', 'reset', '-q', '--hard', 'FETCH_HEAD'),
+  g('dc', '받은 뒤에도 끝 커밋만 있다', 'log', '--format=%s'),
+  g('dc', '받은 뒤 폴더의 트리 id', 'rev-parse', '--verify', '-q', 'HEAD:docs/알림'),
+  g('.', '저장소 밖에서 경로로 원격을 읽는다', 'ls-remote', '<root>/dr.git', 'refs/heads/main'),
+  gErr('.', '없는 원격 경로', 'ls-remote', '<root>/nowhere.git', 'refs/heads/main'),
+  { write: 'copy/docs/알림/spec.md', text: '# 스펙\n\n고친 줄\n더한 줄\n' },
+  { write: 'copy/docs/알림/new.md', text: '새 파일\n' },
+  { write: 'copy/docs/알림/__pycache__/x.pyc', text: 'x' },
+  { write: 'copy-ignore', text: '__pycache__/\n' },
+  gEnv('.', '따로 둔 저장소를 만든다', { GIT_DIR: 'sep-git', GIT_INDEX_FILE: 'sep-index', GIT_WORK_TREE: 'copy/docs/알림' }, 'init', '-q'),
+  gEnv(
+    'copy/docs/알림',
+    '작업 폴더의 내용을 무시 규칙대로 넣는다',
+    { GIT_DIR: '../../../sep-git', GIT_INDEX_FILE: '../../../sep-index', GIT_WORK_TREE: '.' },
+    '-c',
+    'core.excludesFile=<root>/copy-ignore',
+    'add',
+    '-A',
+    '.',
+  ),
+  gEnv('.', '넣은 내용의 트리 id 는 커밋 안 폴더와 같다', { GIT_DIR: 'sep-git', GIT_INDEX_FILE: 'sep-index', GIT_WORK_TREE: 'copy/docs/알림' }, 'write-tree'),
+  g('a', '워크트리 설정을 다시 쓴다', 'config', '--replace-all', 'orch.sshAgentSocket', '/new.sock'),
+  g('a', '다시 쓴 설정', 'config', '--get', 'orch.sshAgentSocket'),
 ]
 
 // 기록과 대조가 함께 쓰는 정규화. 테스트도 이 함수를 쓴다
