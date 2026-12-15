@@ -1,10 +1,25 @@
-// check_enforcement 의 명령 경계 테스트. gitignore, lint, grep, tools 네 모드의 판정과 출력, 사용법 오류를 본다.
+// check_enforcement 의 명령 테스트. gitignore, lint, grep, tools 네 모드의 판정과 출력, 사용법 오류를 본다.
+// lint 와 grep 모드의 검사 명령은 가짜 셸이 받는다. 셸이 그 명령을 어떻게 해석하는지는 운영체제의 일이라 보지 않고,
+// probe 를 심은 뒤 /bin/sh -c 로 넘기는지, 종료 코드와 출력을 어떻게 판정하는지를 본다.
 
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { Repo } from './helpers.ts'
+import { Repo, type ShellCall, type ShellResult } from './helpers.ts'
+
+// 검사 명령을 받는 가짜 /bin/sh. 부른 꼴을 확인하고, 그때의 probe 내용으로 결과를 정한다
+function sh(r: Repo, cmd: string, probe: string, answer: (body: string) => ShellResult) {
+  const calls: ShellCall[] = []
+  const shell = (call: ShellCall): ShellResult => {
+    calls.push(call)
+    assert.equal(call.command, '/bin/sh')
+    assert.deepEqual(call.args, ['-c', cmd])
+    assert.equal(call.cwd, r.root)
+    return answer(readFileSync(join(r.root, probe), 'utf8'))
+  }
+  return { shell, calls }
+}
 
 describe('gitignore 모드', () => {
   test('무시되는 경로는 막힌다고 보고 0', () => {
@@ -34,7 +49,10 @@ describe('gitignore 모드', () => {
 describe('lint 와 grep 모드', () => {
   test('lint: 검사 명령이 실패하면 잡는다고 보고 0 이고 probe 를 지운다', () => {
     const r = new Repo('hc-enf-', true)
-    const done = r.run('check_enforcement', [r.root, 'lint', 'src/probe.txt', 'BAD', 'grep -q BAD src/probe.txt && exit 1 || exit 0'])
+    const cmd = 'grep -q BAD src/probe.txt && exit 1 || exit 0'
+    const fake = sh(r, cmd, 'src/probe.txt', (body) => ({ code: body.includes('BAD') ? 1 : 0 }))
+    const done = r.run('check_enforcement', [r.root, 'lint', 'src/probe.txt', 'BAD', cmd], { shell: fake.shell })
+    assert.equal(fake.calls.length, 1)
     assert.equal(done.code, 0, done.stdout)
     assert.equal(
       done.stdout,
@@ -45,7 +63,7 @@ describe('lint 와 grep 모드', () => {
 
   test('lint: 통과시키면 1 과 안내', () => {
     const r = new Repo('hc-enf-', true)
-    const done = r.run('check_enforcement', [r.root, 'lint', 'p.txt', 'x', 'true'])
+    const done = r.run('check_enforcement', [r.root, 'lint', 'p.txt', 'x', 'true'], { shell: sh(r, 'true', 'p.txt', () => ({ code: 0 })).shell })
     assert.equal(done.code, 1)
     assert.equal(
       done.stdout,
@@ -55,7 +73,8 @@ describe('lint 와 grep 모드', () => {
 
   test('grep: 0 으로 끝나면 히트라서 잡는다', () => {
     const r = new Repo('hc-enf-', true)
-    const done = r.run('check_enforcement', [r.root, 'grep', 'p.txt', 'FORBIDDEN', 'grep -q FORBIDDEN p.txt'])
+    const cmd = 'grep -q FORBIDDEN p.txt'
+    const done = r.run('check_enforcement', [r.root, 'grep', 'p.txt', 'FORBIDDEN', cmd], { shell: sh(r, cmd, 'p.txt', (body) => ({ code: body.includes('FORBIDDEN') ? 0 : 1 })).shell })
     assert.equal(done.code, 0)
     assert.ok(done.stdout.startsWith('모드: grep (검출 신호 = exit 0 히트)\n'))
     assert.ok(done.stdout.endsWith('exit code: 0\n판정: 검사가 probe 를 잡는다. 같은 내용의 문장 지침은 지울 수 있다.\n'))
@@ -63,7 +82,9 @@ describe('lint 와 grep 모드', () => {
 
   test('출력은 마지막 서른 줄만 보여 주고 표준 출력 뒤에 표준 오류를 붙인다', () => {
     const r = new Repo('hc-enf-', true)
-    const done = r.run('check_enforcement', [r.root, 'lint', 'p.txt', 'x', 'seq 1 40; echo ERR >&2; exit 1'])
+    const cmd = 'seq 1 40; echo ERR >&2; exit 1'
+    const seq = Array.from({ length: 40 }, (_, i) => `${i + 1}\n`).join('')
+    const done = r.run('check_enforcement', [r.root, 'lint', 'p.txt', 'x', cmd], { shell: sh(r, cmd, 'p.txt', () => ({ code: 1, stdout: seq, stderr: 'ERR\n' })).shell })
     assert.equal(done.code, 0)
     const body = done.stdout.split('---\n')[1].split('\n')
     assert.equal(body.length, 31)
@@ -83,7 +104,8 @@ describe('lint 와 grep 모드', () => {
 
   test('probe 본문 끝에 줄바꿈을 붙여 쓴다', () => {
     const r = new Repo('hc-enf-', true)
-    const done = r.run('check_enforcement', [r.root, 'grep', 'p.txt', 'a b', 'test "$(wc -c < p.txt | tr -d \' \')" = 4'])
+    const cmd = 'test "$(wc -c < p.txt | tr -d \' \')" = 4'
+    const done = r.run('check_enforcement', [r.root, 'grep', 'p.txt', 'a b', cmd], { shell: sh(r, cmd, 'p.txt', (body) => ({ code: body === 'a b\n' ? 0 : 1 })).shell })
     assert.equal(done.code, 0, done.stdout)
   })
 
