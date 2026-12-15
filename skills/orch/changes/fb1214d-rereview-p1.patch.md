@@ -1,1 +1,0 @@
-- 문서만 바꾼 PR 과 loop none PR 도 P0, P1 줄 댓글을 고쳤으면 `orch queue review-request` 가 재리뷰를 요청하고 머지 전 검사가 고친 커밋의 영수증을 요구한다. P2 이하는 지금처럼 회신만 한다
