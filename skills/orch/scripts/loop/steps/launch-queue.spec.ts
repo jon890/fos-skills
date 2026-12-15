@@ -1,19 +1,28 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { GIT_ISOLATION } from '../../../../../modules/testkit/git.ts'
+import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
 import { writeRecord } from '../../lib/distribution/handoff-records.ts'
 import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, REPLAY_ID, WAIT_NOTICE_MS, type LaunchRequest } from '../../lib/launch/launch-queue.ts'
 import { reserveWorker } from '../../lib/machine/machine-capacity.ts'
-import { runAsync, scriptCommand } from '../../lib/proc.ts'
+import { withRunAsync } from '../../lib/proc.ts'
+import type { RunOptions, RunResult, Runner } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
 import { exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from './launch-queue.ts'
 import { launchHistory } from '../../lib/launch/launch-history.ts'
 import { readLaunch } from '../../lib/launch/launched.ts'
 import { launchInProcess } from '../../../tests/helpers/launch-worker-inproc.ts'
+import { inProcess } from '../../../tests/helpers/in-process.ts'
+import { loopCall } from '../../../tests/helpers/loop-inproc.ts'
+import { inprocAsyncRunner } from '../../../tests/fixtures/orch-script-inproc.ts'
+import { resetEntry } from '../../../tests/fixtures/entry-reset.ts'
+import { main as orch } from '../../../bin/orch.ts'
+import { freshReference, SCRIPTS, startScript } from '../../../tests/helpers/entry-start.ts'
+import { withLocker, type Locker } from '../../lib/flock.ts'
+
+const inOrder: Locker = async (_file, fn) => fn()
 
 let root: string
 let repo: string
@@ -212,97 +221,125 @@ test('재시도 시간 상한에 닿으면 시작 여부를 확인하라고 알�
 })
 
 test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계까지 다시 진행한다', async () => {
-  Object.assign(process.env, GIT_ISOLATION)
-  const git = async (args: string[]) => {
-    const result = await runAsync(['git', ...args], { cwd: repo })
-    assert.equal(result.code, 0, result.stdout + result.stderr)
-  }
-  await git(['init', '-q', '-b', 'main'])
-  await git(['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'init', '--allow-empty'])
-  const fixture = (name: string, content: string) => {
-    const file = join(root, name)
-    writeFileSync(file, content)
-    chmodSync(file, 0o700)
-    return file
+  // 프로세스를 띄우지 않는다. git 은 메모리 가짜, orca 와 gh 는 함수가 답하고, launch-worker, worker wait-list, 루프 틱은 진입점 함수를 이 프로세스에서 부른다
+  const git = new MemoryGit()
+  for (const args of [
+    ['init', '-q', '-b', 'main', repo],
+    ['commit', '-qm', 'init', '--allow-empty'],
+  ]) {
+    const done = git.run(args, { cwd: repo })
+    assert.equal(done.code, 0, done.stderr)
   }
   const spec = join(root, 'start.md')
-  // 루프가 다시 띄우는 launch-worker 는 자식 프로세스라 진짜 지시서 검사를 쓴다. 그 검사를 통과하는 지시서다
+  // 루프가 다시 띄우는 launch-worker 는 진짜 지시서 검사를 쓴다. 그 검사를 통과하는 지시서다
   writeFileSync(
     spec,
     '# 확인\n\n브랜치: `main`\n허락: 파일 읽기를 사용자가 허락했다. PR 은 열지 않는다.\nworker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 테스트.\n## 할 일\n루프 없이: 테스트 지시서다\n',
   )
-  const reached = join(root, 'reached')
-  const notified = join(root, 'notified')
-  const fakeOrca = fixture(
-    'orca',
-    `#!/usr/bin/env node
-const [, , group, verb] = process.argv
-if (verb === 'worker-start') {
-  require('node:fs').writeFileSync(${JSON.stringify(reached)}, JSON.stringify({
-    args: process.argv.slice(2),
-  }))
-  console.log(JSON.stringify({ ok: false, error: { code: 'fixture_stop', message: 'fixture_stop' } }))
-  process.exit(1)
-}
-if (verb === 'send') {
-  const arg = (name) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined
-  const payload = JSON.parse(arg('--payload') || '{}')
-  if (payload.kind?.startsWith('LAUNCH-WAIT-')) {
-    require('node:fs').writeFileSync(${JSON.stringify(notified)}, JSON.stringify({ kind: payload.kind, body: arg('--body') }))
+  let reached: string[] | null = null
+  let notice: { kind: string; body: string } | null = null
+  const reply = (result: unknown) => ({ code: 0, stdout: `${JSON.stringify({ ok: true, result })}\n`, stderr: '', timedOut: false })
+  // worker-start 에 닿으면 인자를 남기고 실패로 멈춘다. LAUNCH-WAIT- 알림은 본문을 남긴다
+  const orca = (args: string[]): RunResult => {
+    const [group, verb] = args
+    const arg = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
+    if (verb === 'worker-start') {
+      reached = args
+      return { code: 1, stdout: `${JSON.stringify({ ok: false, error: { code: 'fixture_stop', message: 'fixture_stop' } })}\n`, stderr: '', timedOut: false }
+    }
+    if (verb === 'send') {
+      const payload = JSON.parse(arg('--payload') || '{}') as { kind?: string }
+      if (payload.kind?.startsWith('LAUNCH-WAIT-')) notice = { kind: payload.kind, body: arg('--body') ?? '' }
+      return reply({ message: { id: 'sent' } })
+    }
+    if (group === 'repo') return reply({ repo: { externalWorktreeVisibility: 'hide' } })
+    if (verb === 'run-list') return reply({ runs: [{ id: 'run_other' }, { id: 'run_a' }] })
+    if (verb === 'worker-list') return reply({ scope: { source: 'flag' }, workers: [] })
+    if (group === 'worktree') return reply({ worktrees: [{ path: repo }] })
+    if (group === 'terminal') return reply({ terminals: [] })
+    return reply({})
   }
-  console.log(JSON.stringify({ ok: true, result: { message: { id: 'sent' } } }))
-  process.exit(0)
-}
-const result = group === 'repo' ? { repo: { externalWorktreeVisibility: 'hide' } }
-  : verb === 'run-list' ? { runs: [{ id: 'run_other' }, { id: 'run_a' }] }
-  : verb === 'worker-list' ? { scope: { source: 'flag' }, workers: [] }
-  : group === 'worktree' ? { worktrees: [{ path: ${JSON.stringify(repo)} }] }
-  : group === 'terminal' ? { terminals: [] } : {}
-console.log(JSON.stringify({ ok: true, result }))
-`,
-  )
-  const fakeEnv = {
-    ORCA: fakeOrca,
-    GH: fixture('gh', '#!/bin/sh\necho "[]"\n'),
-    ORCH_GH_CACHE: '0',
-    ORCH_WORKER_CODEX_HOME: '',
-    ORCA_CLAUDE_PROFILES: join(root, 'no-profiles'),
-    PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
+  const fakeEnv = { ORCA: join(root, 'orca'), GH: join(root, 'gh'), ORCH_GH_CACHE: '0', ORCH_WORKER_CODEX_HOME: '', ORCA_CLAUDE_PROFILES: join(root, 'no-profiles') }
+  // 루프가 다시 띄운 launch-worker 가 도는 중이다
+  let replaying = false
+  const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
+    if (argv[0] === fakeEnv.ORCA) return orca(argv.slice(1))
+    if (argv[0] === fakeEnv.GH) return { code: 0, stdout: '[]\n', stderr: '', timedOut: false }
+    // ps 는 이 프로세스만 살아 있는 표로 답한다. 잠금과 선점에 적힌 pid 의 시작 시각과 명령줄(lib/process.ts 의 identity)을 본다.
+    // 루프가 다시 띄운 launch-worker 는 이 프로세스에서 돌아 pid 가 같다. 도는 동안과 끝난 뒤의 명령줄을 달리 내서 끝난 실행의 선점을 끝난 것으로 보이게 한다
+    if (argv[0] === 'ps') {
+      const at = argv.indexOf('-p')
+      if (at < 0) return { code: 0, stdout: '', stderr: '', timedOut: false }
+      if (Number(argv[at + 1]) !== process.pid) return { code: 1, stdout: '', stderr: '', timedOut: false }
+      return { code: 0, stdout: `Mon Dec 14 00:00:00 2026 node ${replaying ? 'launch-worker.ts' : 'launch-queue.spec.ts'}\n`, stderr: '', timedOut: false }
+    }
+    if (basename(argv[0]) === 'git') return git.run(argv.slice(1), { cwd: opts.cwd, input: typeof opts.input === 'string' ? opts.input : undefined })
+    return refuse(argv, opts)
   }
+  // 다시 띄우기는 runAsync 로 launch-worker 를 부른다. 그 main 을 이 프로세스에서 부른다.
+  // 주입한 함수 안의 runAsync 는 주입을 거치지 않으므로(lib/proc.ts 의 withRunAsync), launch-worker 안의 runAsync 도 이 함수로 오게 다시 끼운다
+  const asyncRunner = async (argv: string[], opts: RunOptions, sync: Runner): Promise<RunResult> => {
+    const again = (a: string[], o: RunOptions = {}): Promise<RunResult> => asyncRunner(a, o, sync)
+    const worker = argv.some((arg) => arg.endsWith('/worker/launch-worker.ts'))
+    if (!worker) return withRunAsync(again, () => inprocAsyncRunner(async (a, o) => sync(a, o))(argv, opts))
+    // 자식이었다면 진입할 때 읽었을 신호(ORCH_OUTPUT=short)를 그 환경으로 다시 읽는다(fixtures/entry-reset.ts)
+    const saved = { ...process.env }
+    Object.assign(process.env, opts.env)
+    resetEntry()
+    replaying = true
+    try {
+      return await withRunAsync(again, () => inprocAsyncRunner(async (a, o) => sync(a, o))(argv, opts))
+    } finally {
+      replaying = false
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+      Object.assign(process.env, saved)
+      resetEntry()
+    }
+  }
+  const call = { env: fakeEnv, cwd: repo, runner, asyncRunner }
   const args = ['--worktree', repo, '--spec', spec, '--run', 'run_a', '--', '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
-  // 처음 띄우기는 이 프로세스에서 launch-worker 의 main 을 부른다. 진짜 지시서 검사를 써서 루프의 다시 띄우기와 같은 검사를 받는다
-  const first = await launchInProcess(args, { cwd: repo, env: { ...process.env, ...fakeEnv } })
-  assert.equal(first.code, 0, first.stdout + first.stderr)
-  assert.match(first.stdout, /^LAUNCH-QUEUED /m)
-  assert.equal(existsSync(reached), false)
-  const cli = fileURLToPath(new URL('../../../bin/orch.ts', import.meta.url))
-  const scripts = fileURLToPath(new URL('../..', import.meta.url))
-  const listed = await runAsync(scriptCommand(cli, ['worker', 'wait-list', '--repo', repo, '--json']), {
-    cwd: repo,
-    env: { ...fakeEnv, ORCH_SCRIPTS_DIR: scripts },
-  })
-  assert.equal(listed.code, 0, listed.stdout + listed.stderr)
-  assert.deepEqual(JSON.parse(listed.stdout), launchWaits(repo))
-  const loop = fileURLToPath(new URL('../orch-loop.ts', import.meta.url))
-  const tick = async (n: number) => {
-    const result = await runAsync(scriptCommand(loop, ['--repo', repo, '--run', 'run_a', '--tick', '--fast', '--tick-number', String(n)]), {
-      cwd: repo,
-      env: { ...fakeEnv, ORCH_CAPACITY_FORCE: process.env.ORCH_CAPACITY_FORCE },
+  // 처음 띄우기는 launch-worker 의 main 이다. 진짜 지시서 검사를 써서 루프의 다시 띄우기와 같은 검사를 받는다
+  let first: RunResult | null = null
+  // 맥 상태 잠금(lib/flock.ts)은 perl 자식 대신 차례대로 부르는 잠금이다. 잠금 다툼은 운영체제가 맡는다
+  await withLocker(inOrder, () => steps())
+  async function steps(): Promise<void> {
+    const launched = await inProcess(async () => {
+      first = await launchInProcess(args, { cwd: repo, env: { ...process.env } })
+      return first.code
+    }, call)
+    assert.equal(launched.code, 0, first ? first.stdout + first.stderr : launched.stderr)
+    assert.match(first!.stdout, /^LAUNCH-QUEUED /m)
+    assert.equal(reached, null)
+    assert.deepEqual(launched.spawned, [])
+    // orch worker wait-list --json 은 진입점(bin/orch.ts)의 main 이 고른 스크립트(worker/launch-wait.ts)의 main 을 이 프로세스에서 부른다
+    freshReference(join(repo, '.orch'))
+    const listed = await inProcess(() => orch(['worker', 'wait-list', '--repo', repo, '--json'], startScript), {
+      ...call,
+      env: { ...fakeEnv, ORCH_SCRIPTS_DIR: SCRIPTS, ORCH_ENTRY_HOP: undefined, ORCH_CONTEXT: undefined, ORCH_OUTPUT: undefined, ORCH_DIR: undefined },
     })
-    assert.equal(result.code, 0, result.stdout + result.stderr)
-    return result.stdout + result.stderr
+    assert.equal(listed.code, 0, listed.stdout + listed.stderr)
+    assert.deepEqual(JSON.parse(listed.stdout), launchWaits(repo))
+    const tick = async (n: number) => {
+      const result = await loopCall(['--repo', repo, '--run', 'run_a', '--tick', '--fast', '--tick-number', String(n)], {
+        ...call,
+        env: { ...fakeEnv, ORCH_CAPACITY_FORCE: process.env.ORCH_CAPACITY_FORCE },
+        runner: (argv, opts, refuse) => runner(argv, opts, refuse),
+      })
+      assert.equal(result.code, 0, result.stdout + result.stderr)
+      assert.deepEqual(result.spawned, [])
+      return result.stdout + result.stderr
+    }
+    await tick(1)
+    assert.equal(reached, null)
+    process.env.ORCH_CAPACITY_FORCE = 'open'
+    const opened = await tick(2)
+    assert.ok(reached, [opened, JSON.stringify(notice), JSON.stringify(launchWaits(repo))].join('\n'))
+    const started = reached as string[]
+    assert.equal(started[started.indexOf('--run') + 1], 'run_a')
+    assert.equal(started[started.indexOf('--worktree') + 1], `path:${repo}`)
+    assert.equal((notice as { kind: string } | null)?.kind, 'LAUNCH-WAIT-FAILED')
+    assert.deepEqual(launchWaits(repo), [])
   }
-  await tick(1)
-  assert.equal(existsSync(reached), false)
-  process.env.ORCH_CAPACITY_FORCE = 'open'
-  const opened = await tick(2)
-  const notice = existsSync(notified) ? readFileSync(notified, 'utf8') : ''
-  assert.ok(existsSync(reached), [opened, notice, JSON.stringify(launchWaits(repo))].join('\n'))
-  const started = JSON.parse(readFileSync(reached, 'utf8')) as { args: string[] }
-  assert.equal(started.args[started.args.indexOf('--run') + 1], 'run_a')
-  assert.equal(started.args[started.args.indexOf('--worktree') + 1], `path:${repo}`)
-  assert.equal(JSON.parse(notice).kind, 'LAUNCH-WAIT-FAILED')
-  assert.deepEqual(launchWaits(repo), [])
 })
 
 test('대기 항목은 보드 항목과 기능 단계를 함께 보존하고, 기능 단위로 한 번에 지운다', async () => {
