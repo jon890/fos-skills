@@ -6,7 +6,7 @@
 // 보드: 양쪽 항목 id 는 req-<받는 저장소 이름>-<n> 이다. 보드를 함께 쓰면 받는 쪽 하나만 쓴다. 옛 id 는 기록에서 읽는다.
 //     하위 줄은 기록의 이력을 한 줄씩 쓴다. 연동 요청은 보드와 알림의 남은 일을 원본에 보관해 루프가 재시도한다.
 // 메시지: lib/coordinator/run-notice.ts 의 notifyRun 으로 `orca orchestration send --to run:<Run>` 을 보낸다. payload 의 source 는 orch-request 다.
-//     답의 대상은 core 의 replyTarget 이다. 보낸 Run 이 살아 있는지는 lib/coordinator/main-coordinator.ts 의 runAlive 로 본다.
+//     답의 대상은 core 의 replyTarget 이다. 보낸 Run 에 닿는지는 lib/coordinator/main-coordinator.ts 의 runReachable 로 본다. 터미널이 바뀌었어도 루프가 그 Run 으로 살아 있으면 닿는다.
 
 import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -23,7 +23,7 @@ import { boardPath, writeBoard } from '../board/board-file.ts'
 import type { Fields } from '../../../../../modules/work-board/ops.ts'
 import { realPath } from '../fs.ts'
 import { loadFollowups } from '../advance/followups.ts'
-import { findMain, runAlive } from './main-coordinator.ts'
+import { findReachableMain, runReachable } from './main-coordinator.ts'
 import { makeParent, pathOf } from '../paths.ts'
 import { releaseClaim, takeClaim } from '../queue/pr-claim.ts'
 import { shQuote } from '../py.ts'
@@ -481,17 +481,18 @@ export function replyRunOf(record: RequestRecord): string | null {
   return replyPlan(record).target
 }
 
-// 답 대상과, 받을 곳이 확실히 없을 때의 이유. 보낸 Run 이 죽은 것이 확실하고(runAlive 가 false) 보낸 저장소에 메인도 없을 때만
-// unreachable 을 채운다. Orca 조회가 실패해 모르면 null 이다
+// 답 대상과, 받을 곳이 확실히 없을 때의 이유. 보낸 Run 이 닿지 않는 것이 확실하고(runReachable 가 false) 보낸 저장소에 메인도 없을 때만
+// unreachable 을 채운다. 이유 끝에 보낸 쪽 세션에서 칠 송신 쪽 조회(request get --to --repo --run --id)를 붙인다. 받는 쪽 조회는 받는 메인만 쓸 수 있다. Orca 조회가 실패해 모르면 null 이다
 // 보낸 세션에 Run 이 없으면 알릴 곳이 없으므로 target 이 null 이고 unreachable 에 이유를 둔다
 export function replyPlan(record: RequestRecord): { target: string; unreachable: null } | { target: string | null; unreachable: string } {
   if (record.from.run === null)
     return { target: null, unreachable: `${repoName(record.from.repo)} 의 보낸 세션에 Run 이 없어 답 알림을 보내지 않는다. 받는 저장소의 요청 목록(orch request get)에서 확인한다` }
-  const alive = runAlive(record.from.run)
+  const alive = runReachable(record.from.run, record.from.repo)
   if (alive !== false) return { target: record.from.run, unreachable: null }
-  const main = findMain(record.from.repo)
+  const main = findReachableMain(record.from.repo)
   const target = replyTarget(record.from.run, false, main.kind === 'main' ? main.run : null)
-  return { target, unreachable: main.kind === 'none' ? `보낸 Run ${record.from.run} 이 끝났고 ${repoName(record.from.repo)} 에 메인이 없다` : null }
+  const fallback = `${repoName(record.from.repo)} 세션에서 ${orchWord()} request get --to ${shQuote(record.repo)} --repo ${shQuote(record.from.repo)} --run ${shQuote(record.from.run)} --id ${record.number} 로 확인한다`
+  return { target, unreachable: main.kind === 'none' ? `보낸 Run ${record.from.run} 이 끝났고 ${repoName(record.from.repo)} 에 메인이 없다. ${fallback}` : null }
 }
 
 // 사람이 읽는 번호 「요청 46」 이다. 명령 인자와 기록 파일 이름은 R46 을 그대로 쓴다

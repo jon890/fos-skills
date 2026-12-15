@@ -13,24 +13,25 @@
 //     displayName 이 같고 kind 가 없거나 git 인 경로를 본다. 그 폴더 자신이 작업 트리 루트일 때만 후보로 센다.
 //     다른 저장소 안의 일반 폴더는 바깥 저장소로 풀지 않는다. 같은 주 checkout 은 하나로 본다.
 //     하나가 아니면 후보 목록이다. 목록을 읽지 못하면 error 이고 후보는 쓰지 않는다.
-// findReceivingMain(repo, fromRepo): 요청을 받을 메인이다. 그 저장소의 메인이 있으면 그 메인이고 via 는 null 이다.
+// findReceivingMain(repo, fromRepo): 요청을 받을 메인이다. 그 저장소의 메인(findReachableMain)이 있으면 그 메인이고 via 는 null 이다.
 //     없으면 다른 저장소 설정의 pipeline.main_repos 에 그 저장소가 있는 메인이 맡는다(한 메인이 여러 저장소를 맡는다, 사용자 결정 2026-12-11).
 //     찾는 순서는 보낸 저장소, 그다음 `orca repo list` 의 git 저장소다. 메인이 있는 첫 저장소를 via 로 돌려준다.
 //     main_repos 의 항목은 저장소 경로다. 상대경로는 그 설정을 가진 저장소의 주 checkout 기준이고 `~` 를 홈으로 푼다.
 //     설정을 읽지 못한 저장소는 건너뛴다. 아무도 맡지 않았는데 목록을 읽지 못했으면 unknown 이다.
 // runAlive(run): 그 Run 의 coordinator_handle 터미널에서 에이전트가 실행 중인가. 읽지 못하면 null.
+// findReachableMain(repo), runReachable(run, repo): 요청과 알림을 받을 곳이다. 터미널이 모두 죽었어도 루프가 등록된 Run 으로 살아 있으면 그 Run 이다(함수 위 주석).
 // 사용처: loop/lifecycle.ts(loop start), loop/takeover.ts, lib/coordinator/requests.ts(받는 메인과 답 대상), status/orch-status.ts,
 //     request/orch-request.ts(resolveReceiver), worker/launch-worker.ts(resolveRepoArg).
 
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { judgeMain, liveTerminal } from '../../core/main-coordinator.ts'
+import { judgeMain, liveTerminal, loopHeldMain } from '../../core/main-coordinator.ts'
 import type { MainVerdict, TerminalFact } from '../../core/main-coordinator.ts'
 import { loadConfig } from '../config.ts'
 import { real } from '../fs.ts'
 import { git, mainCheckout } from '../git.ts'
-import { isRegistered, loopStatus, registeredRuns } from './loop.ts'
+import { isRegistered, loopStatus, readLoop, registeredRuns } from './loop.ts'
 import { orcaJson } from '../orca.ts'
 
 type Json = Record<string, unknown>
@@ -82,6 +83,24 @@ export function findMain(repo: string): MainResult {
   const terminals = terminalFacts()
   if (typeof terminals === 'string') return { kind: 'unknown', error: terminals }
   return judgeMain(entries, coordinators, terminals)
+}
+
+// 요청과 알림을 받을 메인. findMain 이 none 이어도 저장소 루프가 등록된 Run 으로 살아 있으면 그 Run 이다(core 의 loopHeldMain).
+// 넘겨받기와 다시 묶기 안내(loop/lifecycle.ts, main-guard.ts)는 findMain 을 그대로 쓴다.
+// 루프만 살아 있는 것을 메인으로 보면 새 세션이 RUN-UNBOUND 와 다시 묶을 Run 안내를 받지 못한다.
+export function findReachableMain(repo: string): MainResult {
+  const main = findMain(repo)
+  if (main.kind !== 'none' || main.stale.length === 0) return main
+  const bound = readLoop(repo)?.bound_run
+  return loopHeldMain(registeredRuns(repo), loopStatus(repo, Date.now()).alive, typeof bound === 'string' && bound ? bound : null)
+}
+
+// 보낸 Run 에 답이 닿는가. 코디네이터 터미널이 살아 있거나, 터미널은 죽었어도 그 Run 이 repo 루프에 등록돼 있고 루프가 살아 있으면 true 다.
+// Orca 를 읽지 못하면 null 이다
+export function runReachable(run: string, repo: string): boolean | null {
+  const alive = runAlive(run)
+  if (alive !== false) return alive
+  return isRegistered(repo, run) && loopStatus(repo, Date.now()).alive
 }
 
 export type ReceiverResolve = { ok: true; repo: string } | { ok: false; candidates: string[]; error: string | null }
@@ -229,7 +248,7 @@ export function coveredRepos(repo: string): string[] {
 export type ReceivingMain = { main: MainResult; via: string | null }
 
 export function findReceivingMain(repo: string, fromRepo: string): ReceivingMain {
-  const own = findMain(repo)
+  const own = findReachableMain(repo)
   if (own.kind !== 'none') return { main: own, via: null }
   const target = real(mainCheckout(repo))
   const listed = listedRepos()
@@ -245,7 +264,7 @@ export function findReceivingMain(repo: string, fromRepo: string): ReceivingMain
   let unknown: string | null = null
   for (const via of uniqueCheckouts(paths.filter(pathExists).map((p) => mainCheckout(p)))) {
     if (via === target || !coveredRepos(via).includes(target)) continue
-    const main = findMain(via)
+    const main = findReachableMain(via)
     if (main.kind === 'main') return { main, via }
     if (main.kind === 'unknown') unknown ??= main.error
   }
