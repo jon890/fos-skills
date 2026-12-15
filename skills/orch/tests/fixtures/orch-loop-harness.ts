@@ -307,7 +307,7 @@ export function hook(event: string): void {
 }
 
 export function board(): void {
-  write(join(repo, '.omc', 'board.json'), '{"items": []}\n')
+  write(join(repo, '.orch', 'board.json'), '{"items": []}\n')
 }
 
 // --tick 과 --foreground --once 호출은 파일마다 하나 띄운 서버에서 돈다. 호출마다 node 를 띄우고 루프 모듈을 읽는 시간을 줄인다.

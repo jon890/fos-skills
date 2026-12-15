@@ -414,7 +414,7 @@ test('보드의 옛 dispatch 줄을 새 dispatch 로 바꿔 옛 것이 failed �
     s.terminals = []
   })
   recordLaunch(repo, { dispatch: 'ctx_old', task: 'task_a', terminal: 'term_old', worktree, branch: 'feat/old', run: 'run_a', spec: '/specs/old.md' })
-  const board = join(repo, '.omc', 'board.json')
+  const board = join(repo, '.orch', 'board.json')
   mkdirSync(dirname(board), { recursive: true })
   writeFileSync(
     board,

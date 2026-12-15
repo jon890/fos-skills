@@ -199,9 +199,9 @@ describe('boardPath', () => {
     assert.equal(boardPath(repo, '/abs/board.json'), '/abs/board.json')
   })
 
-  test('옛 보드 파일이 있으면 그것이다', () => {
+  test('옛 보드 파일이 있어도 새 위치이고 명령을 막지 않는다', () => {
     write('.omc/handoffs/board.json', '{}')
-    assert.equal(boardPath(repo), join(repo, '.omc/handoffs/board.json'))
+    assert.equal(boardPath(repo), join(repo, '.orch/board.json'))
     assert.deepEqual(legacyPaths(repo), [])
   })
 })

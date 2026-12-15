@@ -73,8 +73,8 @@ let env: Record<string, string | undefined>
 // `.git` 폴더 하나로 저장소를 만든다. 위치를 묻는 git 은 repo-git.ts 가 답한다
 function git(repo: string): void {
   mkdirSync(join(repo, '.git'), { recursive: true })
-  mkdirSync(join(repo, '.omc'), { recursive: true })
-  writeFileSync(join(repo, '.omc/board.json'), JSON.stringify({ items: [] }))
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch/board.json'), JSON.stringify({ items: [] }))
 }
 
 function register(repo: string, run: string): void {
@@ -157,7 +157,7 @@ function sends(): string[][] {
 }
 
 function board(repo: string): Json[] {
-  return JSON.parse(readFileSync(join(repo, '.omc/board.json'), 'utf8')).items as Json[]
+  return JSON.parse(readFileSync(join(repo, '.orch/board.json'), 'utf8')).items as Json[]
 }
 
 function record(repo: string, id: string): Json {
@@ -196,6 +196,8 @@ test('받는 메인 조회는 경로 끝의 점을 정규화하고 파일과 보
         return [file, entry.isFile() ? readFileSync(file) : null]
       })
       .sort(([a], [b]) => String(a).localeCompare(String(b)))
+  // 보드가 .orch 안에 있어 첫 호출이 orch 폴더의 준비 파일(git 무시 줄, 설정 참고 파일)을 만든다. 그 준비를 마친 뒤 조회가 바꾸는 것이 없는지 본다
+  await machine([...receiverArgs(), '--json'])
   const before = snapshot()
   assert.deepEqual(await machine([...receiverArgs(), '--json']), {
     code: 0,
@@ -322,7 +324,7 @@ test('번호 잠금을 기다리는 사이 같은 전송이 등록을 끝내면 
 
 test('알림 실패는 번호를 반환하고 보드 실패는 성공 응답의 pending 에 남긴다', async () => {
   orca({ runs: [{ id: 'rB', coordinator_handle: 'tB' }], terminals: [{ handle: 'tB', agentIdentity: 'claude' }], send_fails: true })
-  rmSync(join(receiver, '.omc/board.json'))
+  rmSync(join(receiver, '.orch/board.json'))
   const result = await machine(sendArgs())
   assert.equal(result.code, 1)
   assert.equal(result.value.code, 'REQUEST-SEND-FAIL')
@@ -673,7 +675,7 @@ test('같은 저장소 안의 요청은 보드 항목 하나만 만든다', asyn
 })
 
 test('보드를 함께 쓰는 두 저장소의 R1 은 각각 남고 같은 보드에는 이력을 한 번만 쓴다', async () => {
-  const file = join(sender, '.omc/board.json')
+  const file = join(sender, '.orch/board.json')
   const alias = join(tmp, 'shared.json')
   symlinkSync(file, alias)
   writeFileSync(join(receiver, '.orch/config.json'), JSON.stringify({ finish: { board: alias } }))
@@ -695,7 +697,7 @@ test('보드를 함께 쓰는 두 저장소의 R1 은 각각 남고 같은 보�
 })
 
 test('같은 id 가 있으면 새 요청과 다음 답의 보드 쓰기가 모두 실패로 표시된다', async () => {
-  const file = join(receiver, '.omc/board.json')
+  const file = join(receiver, '.orch/board.json')
   const existing = { items: [{ id: 'req-receiver-1', status: 'wait', title: '기존 항목' }] }
   writeFileSync(file, JSON.stringify(existing))
   const sent = await send()
@@ -715,7 +717,7 @@ test('같은 id 가 있으면 새 요청과 다음 답의 보드 쓰기가 모�
 })
 
 test('보드가 뒤늦게 생기면 다음 답에서 요청 항목을 끝 상태로 만든다', async () => {
-  const file = join(receiver, '.omc/board.json')
+  const file = join(receiver, '.orch/board.json')
   rmSync(file)
   assert.ok((await send()).lines.some((line) => line.startsWith('BOARD-SKIP ')))
   writeFileSync(file, '{"items":[]}')
@@ -730,7 +732,7 @@ test('옛 요청은 기록에 있는 req-<n> 항목으로 답한다', async () =
   const old = record(receiver, 'R1')
   old.board = { to: 'req-1', from: 'req-receiver-1' }
   writeFileSync(file, JSON.stringify(old))
-  writeFileSync(join(receiver, '.omc/board.json'), JSON.stringify({ items: [{ ...board(receiver)[0], id: 'req-1' }] }))
+  writeFileSync(join(receiver, '.orch/board.json'), JSON.stringify({ items: [{ ...board(receiver)[0], id: 'req-1' }] }))
   assert.deepEqual((await request(['done', '--id', 'R1', '--repo', receiver, '--no-knowledge', '점검했다'])).lines, ['REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」'])
   assert.deepEqual(
     board(receiver).map((item) => [item.id, item.status]),
@@ -1305,7 +1307,7 @@ function knowledgeCandidate(id: string, topic: string, status: string, facts: { 
 function receiverWorkers(workers: Json[]): void {
   const to = record(receiver, 'R1').board.to as string
   const items = board(receiver).map((item) => (item.id === to ? { ...item, workers } : item))
-  writeFileSync(join(receiver, '.omc/board.json'), JSON.stringify({ items }))
+  writeFileSync(join(receiver, '.orch/board.json'), JSON.stringify({ items }))
 }
 
 const worker = (worktree: string, at: string, endedAt: string | null) => ({ role: 'impl', dispatch: null, worktree, branch: null, pr: null, status: 'done', at, endedAt })

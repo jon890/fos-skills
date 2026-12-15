@@ -25,12 +25,12 @@ const register = (...args: Parameters<typeof registerBoard>) => withGitHub(new A
 beforeEach(() => {
   saved = { ...process.env }
   repo = realpathSync(mkdtempSync(join(tmpdir(), 'board-attach-')))
-  mkdirSync(join(repo, '.omc'))
-  mkdirSync(join(repo, '.orch'))
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  mkdirSync(join(repo, '.orch'), { recursive: true })
   process.env.ORCH_DIR = join(repo, '.orch')
   process.env.HOME = repo
   process.env.GIT_CEILING_DIRECTORIES = repo
-  file = join(repo, '.omc/board.json')
+  file = join(repo, '.orch/board.json')
   spec = join(repo, 'spec.md')
   headRef = 'feat/a'
 })

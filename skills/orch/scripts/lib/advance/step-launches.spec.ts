@@ -48,8 +48,8 @@ test('첫 미완료 자동 단계만 기록하고 사건 꼬리표는 비교할 
     }
   })
   assert.equal(recordStepLaunch(repo, 'a', 'ctx', null, 2), false)
-  mkdirSync(join(repo, '.omc'), { recursive: true })
-  const board = join(repo, '.omc/board.json')
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  const board = join(repo, '.orch/board.json')
   for (const text of ['2. 다음', '2. [ask] 다음', '2. [auto] 다음 (#700 merge)']) {
     writeFileSync(board, JSON.stringify({ items: [{ id: 'a', status: 'doing', details: [text] }] }))
     assert.equal(recordStepLaunch(repo, 'a', 'ctx', 'feat/x', 2), text.includes('[auto]'))

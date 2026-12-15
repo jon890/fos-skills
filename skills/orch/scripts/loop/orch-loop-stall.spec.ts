@@ -910,7 +910,7 @@ describe('움직임 확인', () => {
   })
 
   test('worker 없는 doing 항목의 단계가 기준 분 넘게 이어지면 주 Run 에 STAGE-STALLED 를 한 번 쓴다', async () => {
-    write(join(repo, '.omc', 'board.json'), JSON.stringify({ items: [{ id: 'eval', status: 'doing', worktree: 'wt-gone', details: [{ text: '평가 결과 확인', done: false }] }] }))
+    write(join(repo, '.orch', 'board.json'), JSON.stringify({ items: [{ id: 'eval', status: 'doing', worktree: 'wt-gone', details: [{ text: '평가 결과 확인', done: false }] }] }))
     orca({ workers_by_run: { A: [] } })
     await tick()
     assert.deepEqual(
@@ -934,7 +934,7 @@ describe('움직임 확인', () => {
     test(`${remoteBoard ? '다른' : '이'} 저장소에 있는 공유 보드에서 이 저장소가 띄운 항목만 알린다`, async () => {
       const boardRepo = remoteBoard ? join(tmp, 'shared-board') : repo
       if (remoteBoard) memoryLoopRepo(memGit, boardRepo)
-      const board = join(boardRepo, '.omc', 'board.json')
+      const board = join(boardRepo, '.orch', 'board.json')
       write(orchFile('config.json'), JSON.stringify({ finish: { board } }))
       const item = (id: string) => ({
         id,
@@ -978,7 +978,7 @@ describe('움직임 확인', () => {
   test('자동 진행이 띄운 단계는 worker 목록에 resource 가 빈 끝난 옛 행이 섞여도 열린 PR 판정을 건너뛰지 않고 STAGE-STALLED 로 알린다', async () => {
     write(orchFile('config.json'), JSON.stringify({ board: { auto_advance: true } }))
     const step = '1. [auto] 결과 확인'
-    write(join(repo, '.omc', 'board.json'), JSON.stringify({ items: [{ id: 'mine', status: 'doing', worktree: 'mine', details: [{ text: step, done: false }] }] }))
+    write(join(repo, '.orch', 'board.json'), JSON.stringify({ items: [{ id: 'mine', status: 'doing', worktree: 'mine', details: [{ text: step, done: false }] }] }))
     write(orchFile('state', 'step-launches.jsonl'), JSON.stringify({ item: 'mine', step, dispatch: 'd-mine', branch: 'feat/mine' }) + '\n')
     write(orchFile('state', 'movement.json'), JSON.stringify({ stages: { mine: { step, since: Date.now() - 31 * MIN, fired: false } } }))
     // 실제 Orca 의 끝난 옛 dispatch 행 꼴(2026-12-14 worker-list --full 실측). resource 가 null 이라 worktreeId 와 ownershipState 가 없다

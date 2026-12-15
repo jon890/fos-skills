@@ -15,12 +15,12 @@ function setup(t: TestContext) {
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
     Object.assign(process.env, saved)
   })
-  mkdirSync(join(repo, '.omc'))
-  mkdirSync(join(repo, '.orch'))
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  mkdirSync(join(repo, '.orch'), { recursive: true })
   process.env.ORCH_DIR = join(repo, '.orch')
   process.env.HOME = repo
   process.env.GIT_CEILING_DIRECTORIES = repo
-  const put = (items: unknown[]) => writeFileSync(join(repo, '.omc/board.json'), JSON.stringify({ items }))
+  const put = (items: unknown[]) => writeFileSync(join(repo, '.orch/board.json'), JSON.stringify({ items }))
   const live = { paths: new Set<string>(), dispatches: new Set<string>() }
   return { repo, put, live }
 }

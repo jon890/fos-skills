@@ -82,7 +82,7 @@ function scene(): void {
   const now = new Date().toISOString()
   write('.orch/state/loop.json', { pid: process.pid, run: 'r1', repo, tick_sec: 300, started_at: now, alive_at: now, last_tick: now, ticks: 1, errors: {}, runs: ['r1', 'r2'] })
   for (const run of ['r1', 'r2']) write(`.orch/state/loop-runs/${run}.json`, { run, specs_dir: null, registered_at: now, coordinator_terminal: null })
-  write('.omc/board.json', {
+  write('.orch/board.json', {
     items: [
       { id: 'a', status: 'doing' },
       { id: 'b', status: 'doing' },

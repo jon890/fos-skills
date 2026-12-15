@@ -62,8 +62,8 @@ function orca(workers: Record<string, Json[]>): void {
 }
 
 function board(items: Json[]): void {
-  mkdirSync(join(repo, '.omc'), { recursive: true })
-  writeFileSync(join(repo, '.omc', 'board.json'), JSON.stringify({ items }))
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  writeFileSync(join(repo, '.orch', 'board.json'), JSON.stringify({ items }))
 }
 
 async function run(...args: string[]) {

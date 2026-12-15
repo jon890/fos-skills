@@ -16,7 +16,7 @@ const saved = { ...process.env }
 beforeEach(() => {
   repo = realpathSync(mkdtempSync(join(tmpdir(), 'decision-pending-')))
   mkdirSync(join(repo, '.orch', 'hooks'), { recursive: true })
-  mkdirSync(join(repo, '.omc'), { recursive: true })
+  mkdirSync(join(repo, '.orch'), { recursive: true })
   process.env.GIT_CEILING_DIRECTORIES = tmpdir()
   process.env.HOME = repo
   delete process.env.ORCH_DIR
@@ -73,7 +73,7 @@ process.exitCode = ${code}
   )
 }
 function board(items: unknown[]): void {
-  writeFileSync(join(repo, '.omc', 'board.json'), JSON.stringify({ items }))
+  writeFileSync(join(repo, '.orch', 'board.json'), JSON.stringify({ items }))
 }
 
 test('최신 사용자 결정만 고르고 inactive 와 기술 질문은 제외한다', () => {

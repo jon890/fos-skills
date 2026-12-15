@@ -233,7 +233,7 @@ describe('중간 과정과 다시 열기', () => {
   let file: string
 
   beforeEach(() => {
-    file = join(worktree, '.omc', 'board.json')
+    file = join(worktree, '.orch', 'board.json')
     mkdirSync(dirname(file), { recursive: true })
     state({ next_ids: ['ctx_1', 'ctx_2'], dispatches: { ctx_1: shown('input_accepted'), ctx_2: shown('input_accepted') } })
   })
@@ -367,7 +367,7 @@ describe('중간 과정과 다시 열기', () => {
 describe('마일스톤 단계', () => {
   let file: string
   beforeEach(() => {
-    file = join(worktree, '.omc', 'board.json')
+    file = join(worktree, '.orch', 'board.json')
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, JSON.stringify({ items: [] }))
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
@@ -417,7 +417,7 @@ test('보드가 없으면 LAUNCHED 뒤에도 파일을 만들지 않는다', () 
   state({ next_ids: ['ctx_1'] })
   const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
   assert.equal(r.code, 0, both(r))
-  assert.equal(existsSync(join(worktree, '.omc', 'board.json')), false)
+  assert.equal(existsSync(join(worktree, '.orch', 'board.json')), false)
   assert.doesNotMatch(r.stderr, /보드를 갱신하지 못했다/)
 })
 
@@ -425,7 +425,7 @@ describe('보드 항목 제목과 같은 업무', () => {
   type Item = Record<string, unknown> & { id: string; title: string }
   let file: string
   beforeEach(() => {
-    file = join(worktree, '.omc', 'board.json')
+    file = join(worktree, '.orch', 'board.json')
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, JSON.stringify({ items: [] }))
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })

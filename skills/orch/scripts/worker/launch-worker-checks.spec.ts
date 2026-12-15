@@ -498,9 +498,9 @@ describe('spec-lint 검사', () => {
 
     test('PR 줄이 있는 기능 항목에 구현 worker 를 띄우면 붙은 PR 줄을 출력한다', () => {
       const row = (id: string, number: number, name: string, after: string[] = []) => ({ id, number, name, requirements: [], after, status: after.length ? '차례 전' : '계획 전', prs: [] })
-      mkdirSync(join(proj, '.omc'), { recursive: true })
+      mkdirSync(join(proj, '.orch'), { recursive: true })
       writeFileSync(
-        join(proj, '.omc', 'board.json'),
+        join(proj, '.orch', 'board.json'),
         JSON.stringify({
           items: [
             {
@@ -547,7 +547,7 @@ describe('spec-lint 검사', () => {
     })
 
     test('보드 항목 id 도 붙일 항목도 없으면 5 로 멈추고, id 를 적은 버그 수정은 새 항목을 만든다', () => {
-      const board = join(proj, '.omc/board.json')
+      const board = join(proj, '.orch/board.json')
       mkdirSync(dirname(board), { recursive: true })
       writeFileSync(board, JSON.stringify({ items: [] }))
       const head = '# 일\n허락: push 는 허락했다.\n브랜치: `fix/typo`\n'

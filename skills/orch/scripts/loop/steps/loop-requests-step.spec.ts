@@ -237,7 +237,7 @@ test(
   world(async () => {
     const at = new Date().toISOString()
     const file = record({ created_at: at, state: 'accepted', pending_done: { reason: 'PR #7 마무리 FINISH-DONE', at } })
-    const boardFile = join(repo, '.omc/board.json')
+    const boardFile = join(repo, '.orch/board.json')
     mkdirSync(dirname(boardFile), { recursive: true })
     writeFileSync(boardFile, '{ 깨진 json')
     mkdirSync(join(repo, '.orch/knowledge'), { recursive: true })
@@ -254,7 +254,7 @@ test(
   world(async () => {
     const at = new Date().toISOString()
     const file = record({ created_at: at, delivery_id: 'approval', delivery_state: 'pending', response_version: 1, board: { to: 'req-repo-1', from: null, pending: ['to'] } })
-    const boardFile = join(repo, '.omc/board.json')
+    const boardFile = join(repo, '.orch/board.json')
     const running = { runs: [{ id: 'rA', coordinator_handle: 'tA' }], terminals: [{ handle: 'tA', agentIdentity: 'claude' }] }
     writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ ...running, send_fails: true }))
     await notifyUnacked(ctx(), state)
@@ -301,7 +301,7 @@ test(
   world(async () => {
     const at = new Date().toISOString()
     const file = record({ created_at: at, delivery_id: 'approval', delivery_state: 'pending', response_version: 1, board: { to: 'req-repo-1', from: null, pending: ['to'] } })
-    const boardFile = join(repo, '.omc/board.json')
+    const boardFile = join(repo, '.orch/board.json')
     mkdirSync(dirname(boardFile), { recursive: true })
     writeFileSync(boardFile, '{"items":[]}')
     const running = { runs: [{ id: 'rA', coordinator_handle: 'tA' }], terminals: [{ handle: 'tA', agentIdentity: 'claude' }] }
@@ -335,7 +335,7 @@ test(
   world(() => {
     const at = new Date().toISOString()
     record({ created_at: at, delivery_id: 'approval', delivery_state: 'delivered', response_version: 1, board: { to: 'req-repo-1', from: null, pending: ['to'] } })
-    const boardFile = join(repo, '.omc/board.json')
+    const boardFile = join(repo, '.orch/board.json')
     mkdirSync(dirname(boardFile), { recursive: true })
     writeFileSync(boardFile, '{"items":[]}')
     assert.equal(answerRequest(repo, 1, 'hold', '검토 중', 'rB', at, { knowledge: { mode: 'person', ids: [], none: '점검했다' } }).ok, true)
@@ -350,7 +350,7 @@ test(
   world(async () => {
     const at = new Date().toISOString()
     const file = record({ created_at: at, delivery_state: 'pending', board: { to: 'req-repo-1', from: null, pending: ['to'] } })
-    const boardFile = join(repo, '.omc/board.json')
+    const boardFile = join(repo, '.orch/board.json')
     mkdirSync(dirname(boardFile), { recursive: true })
     writeFileSync(boardFile, '{"items":[]}')
     await notifyUnacked(ctx(), state)
