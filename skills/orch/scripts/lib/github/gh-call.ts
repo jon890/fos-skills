@@ -1,5 +1,5 @@
 // gh 호출 한 벌의 몸통이다. 실행 파일은 GH 환경 변수, 없으면 gh 다.
-// 응답 캐시와 호출 기록(budgetGh), 한도 초과 공유 표시(gh-rate-limit.ts), 열린 PR 목록 묶기, 틱 건너뛰기, 머지 전 검사의 연결 실패와 한도 예외, 호스트 고르기가 모두 gh() 아래에 있다.
+// 응답 캐시와 호출 기록(budgetGh), 한도 초과 공유 표시(gh-rate-limit.ts), 열린 PR 목록 묶기(캐시를 끈 조회는 틱 안에서만, gh-open-prs.ts), 틱 건너뛰기, 머지 전 검사의 연결 실패와 한도 예외, 호스트 고르기가 모두 gh() 아래에 있다.
 // lib/github/gh.ts 가 이 파일의 이름을 그대로 다시 내보낸다. GitHub 포트의 gh 구현(gh-port.ts)은 lib/github/gh.ts 대신 이 파일을 import 해
 // lib/github/gh.ts -> port.ts -> gh-port.ts -> gh-call.ts 한 방향으로 의존한다(lib/github/gh.ts 를 import 하면 순환이 된다).
 
@@ -8,15 +8,15 @@ import { run } from '../proc.ts'
 import type { RunResult } from '../proc.ts'
 import { budgetGh, readTtl } from './gh-budget.ts'
 import type { BudgetOptions } from './gh-budget.ts'
-import { openPrSelection, openPrSnapshotArgs, selectOpenPrs, validOpenPrSnapshot } from './gh-open-prs.ts'
-import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from './gh-tick.ts'
+import { openPrSelection, openPrSnapshotArgs, openPrSnapshotUse, selectOpenPrs, validOpenPrSnapshot } from './gh-open-prs.ts'
+import { ghTickOffline, ghTickStart, ghTransportFailed, recordGhNetworkResult } from './gh-tick.ts'
 import { git, mainCheckout } from '../git.ts'
 import { accountKey, headerResetAt, headerResource, rateLimitApiReset, rateLimitOutput } from './gh-rate-limit.ts'
 import type { RateLimitedResult } from './gh-rate-limit.ts'
 
 export type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<
   BudgetOptions,
-  'cacheKey' | 'ttlSeconds' | 'refresh' | 'prHistory'
+  'cacheKey' | 'ttlSeconds' | 'refresh' | 'prHistory' | 'freshSince'
 >
 const contexts = new Map<string, { root: string; origin: string; expires: number }>()
 const retryableErrors = new AsyncLocalStorage<boolean>()
@@ -104,18 +104,19 @@ export function remoteHost(origin: string): string | undefined {
 
 export function gh(args: string[], opts: GhOptions = {}): GhResult {
   traces.getStore()?.({ args: [...args], opts: { ...opts } })
-  if (opts.cache !== false && !opts.refresh && !opts.cacheKey && !opts.ttlSeconds) {
-    const selection = openPrSelection(args)
-    if (selection && readTtl(args) > 0) {
-      const snapshot = ghDirect(openPrSnapshotArgs, {
-        ...opts,
-        cacheKey: 'open-pr-snapshot',
-        ttlSeconds: (result) => (validOpenPrSnapshot(result) ? readTtl(openPrSnapshotArgs) : 0),
-      })
-      if (snapshot.code !== 0) return snapshot
-      const selected = selectOpenPrs(snapshot, selection)
-      if (selected) return selected
-    }
+  const selection = openPrSelection(args)
+  const use = selection ? openPrSnapshotUse(args, opts, readTtl(args), opts.cache === false ? ghTickStart() : undefined) : null
+  if (selection && use) {
+    const snapshot = ghDirect(openPrSnapshotArgs, {
+      ...opts,
+      cache: true,
+      cacheKey: 'open-pr-snapshot',
+      ttlSeconds: (result) => (validOpenPrSnapshot(result) ? readTtl(openPrSnapshotArgs) : 0),
+      ...(use.kind === 'tick' ? { freshSince: use.freshSince } : {}),
+    })
+    if (snapshot.code !== 0) return snapshot
+    const selected = selectOpenPrs(snapshot, selection)
+    if (selected) return selected
   }
   return ghDirect(args, opts)
 }
@@ -163,7 +164,7 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
       recordGhNetworkResult(result, host)
       return result
     },
-    { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh, prHistory: opts.prHistory, limit },
+    { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh, prHistory: opts.prHistory, freshSince: opts.freshSince, limit },
   )
   if (retryableErrors.getStore() && result.code !== 0) {
     if (ghTransportFailed(result)) throw new GhOffline()
