@@ -482,7 +482,7 @@ export function replyRunOf(record: RequestRecord): string | null {
 }
 
 // 답 대상과, 받을 곳이 확실히 없을 때의 이유. 보낸 Run 이 닿지 않는 것이 확실하고(runReachable 가 false) 보낸 저장소에 메인도 없을 때만
-// unreachable 을 채운다. 이유 끝에 보낸 쪽 세션에서 칠 request get 명령을 붙인다. Orca 조회가 실패해 모르면 null 이다
+// unreachable 을 채운다. 이유 끝에 보낸 쪽 세션에서 칠 송신 쪽 조회(request get --to --repo --run --id)를 붙인다. 받는 쪽 조회는 받는 메인만 쓸 수 있다. Orca 조회가 실패해 모르면 null 이다
 // 보낸 세션에 Run 이 없으면 알릴 곳이 없으므로 target 이 null 이고 unreachable 에 이유를 둔다
 export function replyPlan(record: RequestRecord): { target: string; unreachable: null } | { target: string | null; unreachable: string } {
   if (record.from.run === null)
@@ -491,7 +491,7 @@ export function replyPlan(record: RequestRecord): { target: string; unreachable:
   if (alive !== false) return { target: record.from.run, unreachable: null }
   const main = findReachableMain(record.from.repo)
   const target = replyTarget(record.from.run, false, main.kind === 'main' ? main.run : null)
-  const fallback = `${repoName(record.from.repo)} 세션에서 ${orchWord()} request get --repo ${shQuote(record.repo)} --id ${record.number} 로 확인한다`
+  const fallback = `${repoName(record.from.repo)} 세션에서 ${orchWord()} request get --to ${shQuote(record.repo)} --repo ${shQuote(record.from.repo)} --run ${shQuote(record.from.run)} --id ${record.number} 로 확인한다`
   return { target, unreachable: main.kind === 'none' ? `보낸 Run ${record.from.run} 이 끝났고 ${repoName(record.from.repo)} 에 메인이 없다. ${fallback}` : null }
 }
 

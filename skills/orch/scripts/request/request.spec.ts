@@ -1024,7 +1024,7 @@ test('보낸 Run 이 끝났고 보낸 저장소에 메인도 없으면 보내지
   // orch 가 PATH 에 없으면(CI) 명령 이름이 진입점 경로라 그 앞뒤만 본다
   assert.equal(r.lines.length, 2, r.lines.join('\n'))
   assert.ok(r.lines[0].startsWith('REQUEST-NOTIFY-SKIP R1 보낸 Run rA 이 끝났고 sender 에 메인이 없다. sender 세션에서 '), r.lines[0])
-  assert.ok(r.lines[0].endsWith(` request get --repo ${receiver} --id 1 로 확인한다`), r.lines[0])
+  assert.ok(r.lines[0].endsWith(` request get --to ${receiver} --repo ${sender} --run rA --id 1 로 확인한다`), r.lines[0])
   assert.equal(r.lines[1], 'REQUEST-DONE R1 to=rA 요청 1 「로그인 고침」')
   assert.equal(sends().length, before)
   assert.equal(record(receiver, 'R1').state, 'done')
@@ -1075,7 +1075,7 @@ test('보낸 Run 의 옛 터미널이 죽고 등록만 남은 루프도 죽었�
   const r = await request(['done', '--id', 'R1', '--reason', '마침', '--repo', receiver, '--no-knowledge', '점검했다'])
   assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)
   assert.ok(r.lines[0].startsWith('REQUEST-NOTIFY-SKIP R1 '), r.lines.join('\n'))
-  assert.match(r.lines[0], /request get --repo .* --id 1 로 확인한다$/)
+  assert.match(r.lines[0], /request get --to .* --repo .* --run rA --id 1 로 확인한다$/)
   assert.equal(sends().length, before)
 })
 
