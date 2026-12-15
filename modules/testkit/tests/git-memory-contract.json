@@ -3965,6 +3965,307 @@
     "stdout": "",
     "stderr": "error: cannot delete branch 'side' used by worktree at '<root>/e-side'\n"
    }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "h"
+   ],
+   "note": "하네스 검사용 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "h/.gitignore",
+   "text": "# 무시\nsecret.txt\n*.log\n"
+  },
+  {
+   "write": "h/a.md",
+   "text": "# 가\n"
+  },
+  {
+   "write": "h/sub/b.md",
+   "text": "## 옛 절\n\n본문\n끝\n"
+  },
+  {
+   "write": "h/secret.txt",
+   "text": "s\n"
+  },
+  {
+   "write": "h/x.log",
+   "text": "l\n"
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "무시하지 않은 파일을 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "base"
+   ],
+   "note": "기준 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "h/new.md",
+   "text": "새 파일\n"
+  },
+  {
+   "write": "h/empty/keep.txt",
+   "text": ""
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "ls-files",
+    "-z"
+   ],
+   "note": "색인의 파일 목록(NUL)",
+   "expect": {
+    "code": 0,
+    "stdout": ".gitignore\u0000a.md\u0000sub/b.md\u0000"
+   }
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "ls-files",
+    "-co",
+    "--exclude-standard",
+    "-z"
+   ],
+   "note": "색인과 무시하지 않은 새 파일(NUL)",
+   "expect": {
+    "code": 0,
+    "stdout": "empty/keep.txt\u0000new.md\u0000.gitignore\u0000a.md\u0000sub/b.md\u0000"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "-C",
+    "<root>/h",
+    "ls-files",
+    "--",
+    "sub"
+   ],
+   "note": "-C 로 본 폴더 아래 색인",
+   "expect": {
+    "code": 0,
+    "stdout": "sub/b.md\n"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "-C",
+    "<root>/h",
+    "ls-files",
+    "--",
+    "empty"
+   ],
+   "note": "-C 로 본 추적하지 않는 폴더",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "check-ignore",
+    "-v",
+    "secret.txt"
+   ],
+   "note": "무시한 파일과 걸린 규칙",
+   "expect": {
+    "code": 0,
+    "stdout": ".gitignore:2:secret.txt\tsecret.txt\n"
+   }
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "check-ignore",
+    "-v",
+    "open.txt"
+   ],
+   "note": "무시하지 않은 파일의 규칙",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "-C",
+    "<root>/h",
+    "check-ignore",
+    "-z",
+    "--stdin"
+   ],
+   "note": "표준 입력의 경로 가운데 무시한 것",
+   "input": "./secret.txt\u0000./a.md\u0000./x.log\u0000",
+   "expect": {
+    "code": 0,
+    "stdout": "./secret.txt\u0000./x.log\u0000"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "-C",
+    "<root>/h",
+    "check-ignore",
+    "-z",
+    "--stdin"
+   ],
+   "note": "표준 입력에 무시한 경로가 없다",
+   "input": "./a.md\u0000",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "add",
+    "-f",
+    "secret.txt"
+   ],
+   "note": "무시한 파일을 -f 로 넣는다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "ls-files",
+    "-z"
+   ],
+   "note": "-f 로 넣은 파일도 색인에 있다",
+   "expect": {
+    "code": 0,
+    "stdout": ".gitignore\u0000a.md\u0000secret.txt\u0000sub/b.md\u0000"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "-C",
+    "<root>/h",
+    "check-ignore",
+    "-z",
+    "--stdin"
+   ],
+   "note": "색인에 넣은 파일은 무시 규칙에 걸려도 내지 않는다",
+   "input": "./secret.txt\u0000./x.log\u0000",
+   "expect": {
+    "code": 0,
+    "stdout": "./x.log\u0000"
+   }
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "cat-file",
+    "-e",
+    "HEAD:sub/b.md"
+   ],
+   "note": "커밋에 있는 파일",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "cat-file",
+    "-e",
+    "HEAD:none.md"
+   ],
+   "note": "커밋에 없는 파일",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: path 'none.md' does not exist in 'HEAD'\n"
+   }
+  },
+  {
+   "write": "h/sub/b.md",
+   "text": "## 새 절\n\n본문\n끝\n"
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "diff",
+    "--quiet",
+    "HEAD",
+    "--",
+    "sub/b.md"
+   ],
+   "note": "작업 트리에서 바뀐 파일",
+   "expect": {
+    "code": 1,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "diff",
+    "--quiet",
+    "HEAD",
+    "--",
+    "a.md"
+   ],
+   "note": "작업 트리에서 그대로인 파일",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "h",
+   "git": [
+    "diff",
+    "-U0",
+    "HEAD",
+    "--",
+    "sub/b.md"
+   ],
+   "note": "커밋과 작업 트리의 diff",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/sub/b.md b/sub/b.md\nindex f3a1935..47c8894 100644\n--- a/sub/b.md\n+++ b/sub/b.md\n@@ -1 +1 @@\n-## 옛 절\n+## 새 절\n"
+   }
   }
  ]
 }

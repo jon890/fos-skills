@@ -14,7 +14,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // env 는 그 단계에만 더하는 환경 변수다(커밋 시각 GIT_COMMITTER_DATE 처럼). 대조할 때도 가짜에 같은 값을 준다
-export type Step = { cwd: string; git: string[]; stderr?: boolean; note: string; env?: Record<string, string> } | { write: string; text: string } | { rm: string }
+// input 은 그 단계의 표준 입력이다(check-ignore --stdin)
+export type Step = { cwd: string; git: string[]; stderr?: boolean; note: string; env?: Record<string, string>; input?: string } | { write: string; text: string } | { rm: string }
 export type Recorded = Step & { expect?: { code: number; stdout: string; stderr?: string } }
 
 const OUT = fileURLToPath(new URL('../../modules/testkit/tests/git-memory-contract.json', import.meta.url))
@@ -23,6 +24,7 @@ const GITCONFIG = fileURLToPath(new URL('../../modules/testkit/gitconfig', impor
 // 넘기기와 중계 흐름이 부르는 꼴을 그대로 적는다. cwd 와 경로는 임시 폴더(<root>) 기준이다
 const g = (cwd: string, note: string, ...args: string[]): Step => ({ cwd, git: args, note })
 const gErr = (cwd: string, note: string, ...args: string[]): Step => ({ cwd, git: args, note, stderr: true })
+const gIn = (cwd: string, note: string, input: string, ...args: string[]): Step => ({ cwd, git: args, note, input })
 const gAt = (cwd: string, note: string, date: string, ...args: string[]): Step => ({ cwd, git: args, note, env: { GIT_COMMITTER_DATE: date } })
 export const STEPS: Step[] = [
   g('.', 'bare 저장소를 만든다', 'init', '-q', '--bare', '-b', 'main', 'origin.git'),
@@ -362,6 +364,34 @@ export const STEPS: Step[] = [
   g('e', '앞선 브랜치를 가리키는 다른 이름', 'branch', 'ahead', 'side'),
   gErr('e', 'HEAD 에 포함되지 않은 브랜치는 안전하게 지우지 못한다', 'branch', '-d', 'ahead'),
   gErr('e', '워크트리가 쓰는 브랜치는 안전하게도 지우지 못한다', 'branch', '-d', 'side'),
+  // harness-cleanup 검사 스크립트가 부르는 꼴
+  g('.', '하네스 검사용 저장소', 'init', '-q', '-b', 'main', 'h'),
+  { write: 'h/.gitignore', text: '# 무시\nsecret.txt\n*.log\n' },
+  { write: 'h/a.md', text: '# 가\n' },
+  { write: 'h/sub/b.md', text: '## 옛 절\n\n본문\n끝\n' },
+  { write: 'h/secret.txt', text: 's\n' },
+  { write: 'h/x.log', text: 'l\n' },
+  g('h', '무시하지 않은 파일을 스테이징', 'add', '-A'),
+  g('h', '기준 커밋', 'commit', '-q', '-m', 'base'),
+  { write: 'h/new.md', text: '새 파일\n' },
+  { write: 'h/empty/keep.txt', text: '' },
+  g('h', '색인의 파일 목록(NUL)', 'ls-files', '-z'),
+  g('h', '색인과 무시하지 않은 새 파일(NUL)', 'ls-files', '-co', '--exclude-standard', '-z'),
+  g('.', '-C 로 본 폴더 아래 색인', '-C', '<root>/h', 'ls-files', '--', 'sub'),
+  g('.', '-C 로 본 추적하지 않는 폴더', '-C', '<root>/h', 'ls-files', '--', 'empty'),
+  g('h', '무시한 파일과 걸린 규칙', 'check-ignore', '-v', 'secret.txt'),
+  g('h', '무시하지 않은 파일의 규칙', 'check-ignore', '-v', 'open.txt'),
+  gIn('.', '표준 입력의 경로 가운데 무시한 것', './secret.txt\0./a.md\0./x.log\0', '-C', '<root>/h', 'check-ignore', '-z', '--stdin'),
+  gIn('.', '표준 입력에 무시한 경로가 없다', './a.md\0', '-C', '<root>/h', 'check-ignore', '-z', '--stdin'),
+  g('h', '무시한 파일을 -f 로 넣는다', 'add', '-f', 'secret.txt'),
+  g('h', '-f 로 넣은 파일도 색인에 있다', 'ls-files', '-z'),
+  gIn('.', '색인에 넣은 파일은 무시 규칙에 걸려도 내지 않는다', './secret.txt\0./x.log\0', '-C', '<root>/h', 'check-ignore', '-z', '--stdin'),
+  g('h', '커밋에 있는 파일', 'cat-file', '-e', 'HEAD:sub/b.md'),
+  gErr('h', '커밋에 없는 파일', 'cat-file', '-e', 'HEAD:none.md'),
+  { write: 'h/sub/b.md', text: '## 새 절\n\n본문\n끝\n' },
+  g('h', '작업 트리에서 바뀐 파일', 'diff', '--quiet', 'HEAD', '--', 'sub/b.md'),
+  g('h', '작업 트리에서 그대로인 파일', 'diff', '--quiet', 'HEAD', '--', 'a.md'),
+  g('h', '커밋과 작업 트리의 diff', 'diff', '-U0', 'HEAD', '--', 'sub/b.md'),
 ]
 
 // 기록과 대조가 함께 쓰는 정규화. 테스트도 이 함수를 쓴다
@@ -405,7 +435,7 @@ function record(): Recorded[] {
         rmSync(join(root, step.rm), { recursive: true })
         return step
       }
-      const done = spawnSync('git', expandArgs(step.git, root), { cwd: join(root, step.cwd), env: { ...env, ...step.env }, encoding: 'utf8' })
+      const done = spawnSync('git', expandArgs(step.git, root), { cwd: join(root, step.cwd), env: { ...env, ...step.env }, encoding: 'utf8', input: step.input })
       const expect = { code: done.status ?? 1, stdout: norm(done.stdout), ...(step.stderr ? { stderr: norm(done.stderr) } : {}) }
       return { ...step, expect }
     })

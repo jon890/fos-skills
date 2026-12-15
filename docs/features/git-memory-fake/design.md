@@ -38,7 +38,7 @@ GitHub 는 포트와 메모리 모델로 바꿨다([ADR-046](../../adr/046-githu
 | `remote` | `add`, `get-url`, `set-url` |
 | `rev-parse` | `--verify --quiet <rev>`, `--short`, `--show-toplevel`, `--is-inside-work-tree`, `--git-dir`, `--absolute-git-dir`, `--git-common-dir`, `--git-path`, `--path-format=absolute`, `--abbrev-ref HEAD`, `<rev>`, `<rev>^{tree}` |
 | `commit` | `-q`, `-m`, `--allow-empty`, `--no-verify`. 커밋 시각은 호출 env 의 `GIT_COMMITTER_DATE`, 없으면 지금이다 |
-| `add`, `reset` | `add -A`, `add <경로>...`, `reset -q`, `reset -q --hard [<rev>]` |
+| `add`, `reset` | `add -A`, `add [-f] <경로>...`(`-f` 는 무시 규칙에 걸린 파일도 넣는다), `reset -q`, `reset -q --hard [<rev>]` |
 | `branch` | `<이름> [<rev>]`, `-q --track <이름> <rev>`, `--show-current`, `-D <이름>...`, `-m [<옛 이름>] <새 이름>`, `--unset-upstream [<이름>]`. 원격 추적 브랜치에서 만들면 그것을 따라간다 |
 | `checkout`, `merge` | `checkout -q --detach [<rev>]`, `checkout -q -b <이름> [<rev>]`, `checkout -q <브랜치나 rev>`, `merge -q [--no-ff \| --ff-only] [-m <메시지>] <rev>`(같은 파일을 양쪽이 바꾸면 다루지 않는다), `pull -q <원격> <브랜치>`(빨리 감기만) |
 | `config` | `--get <열쇠>`, `--local`, `--type=bool`, `--worktree`, `--unset <열쇠>`, `<열쇠> <값>`. `--worktree` 는 extensions.worktreeConfig 가 켜졌으면 그 워크트리의 설정이고, 꺼졌는데 워크트리가 여럿이면 실제 git 처럼 거절한다 |
@@ -46,12 +46,12 @@ GitHub 는 포트와 메모리 모델로 바꿨다([ADR-046](../../adr/046-githu
 | `rev-list`, `merge-base`, `cherry` | `rev-list [--count] <범위>`(`A..B`, `--not`, `--remotes`), `merge-base [--is-ancestor] <A> <B>`, `cherry <upstream> [<head>]`(같은 변경이면 `-`) |
 | `reflog`, `show-ref`, `symbolic-ref` | `reflog show --format=%gs HEAD`, `show-ref --verify --quiet <참조>`, `symbolic-ref --short <참조>` |
 | `clone`, `commit-tree` | `clone -q [-b <브랜치>] <원격> <폴더>`, `commit-tree <트리> -p <rev> -m <메시지>` |
-| `status` | `--porcelain` |
-| `diff` | `--cached` 의 `--name-only -z`, `-U0` 패치, `--diff-filter`, 두 커밋 사이의 `--name-only [--no-renames] <A> <B>` |
+| `status`, `ls-files` | `status --porcelain`, `ls-files [-z] [-c] [-o --exclude-standard] [-- <경로>...]`(새 파일을 먼저, 색인을 뒤에 낸다), `ls-files --error-unmatch <경로>` |
+| `diff` | `--cached` 의 `--name-only -z`, `-U0` 패치, `--diff-filter`, 두 커밋 사이의 `--name-only [--no-renames] <A> <B>`, 커밋과 작업 트리 사이의 `[--quiet \| -U0] <rev> -- <경로>...` |
 | `merge-tree` | `--write-tree --name-only --no-messages <A> <B>`. 줄 단위 세 갈래 합치기로, 겹치거나 맞닿은 줄을 양쪽이 다르게 바꾸면 충돌이다. 충돌 때 트리 id 는 실제 git 과 값이 다르다 |
 | `log` | `--format=`(`%s`, `%B`, `%H`, `%h`, `%P`, `%ct`), `-1`, `--name-only -z`, `-p -U0`, `--not`, `--remotes[=<원격>]`, `-F --grep=<글>`, `A..B` |
-| `show`, `cat-file` | `show <rev>:<경로>`, `cat-file -e <rev>^{commit}` |
-| `check-ignore` | `-q [--no-index] <경로>`. `.gitignore` 와 `info/exclude` 의 `*` 와 끝 `/` 만 읽는다 |
+| `show`, `cat-file` | `show <rev>:<경로>`, `cat-file -e <rev>^{commit}`, `cat-file -e <rev>:<경로>` |
+| `check-ignore` | `-q [--no-index] <경로>`, `-v <경로>`(걸린 규칙의 출처와 줄), `-z --stdin`(표준 입력의 경로). `.gitignore` 와 `info/exclude` 의 `*` 와 끝 `/` 만 읽는다. `-v` 와 `--stdin` 은 색인에 있는 파일을 무시하지 않는다 |
 | `ls-remote`, `push`, `fetch` | `ls-remote [--heads] <원격> [<참조>]`, `push -q [-u] [--force-with-lease=<참조>:<값>] <원격> <src>[:<dst>]`(앞서간 원격은 거절), 인자 없는 `push -q`(upstream 으로), `push -q <원격> --delete <브랜치>...`와 `:<브랜치>`, `fetch -q [--prune] <원격> [<브랜치나 커밋>[:<로컬 브랜치>]]`(FETCH_HEAD 와 원격 추적 브랜치) |
 | `worktree` | `add -q [-b <브랜치> \| --detach] [--no-track] <폴더> [<rev>]`, `list [--porcelain [-z]]`(사라진 폴더는 prunable), `remove [--force] <폴더>`, `prune [-v] [-n]` |
 
