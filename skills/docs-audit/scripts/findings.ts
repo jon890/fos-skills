@@ -33,11 +33,10 @@
 //     1  compare 에서 새 지적이 있다
 //     2  실행 실패(인자 오류, Git 저장소 밖, 읽지 못한 데이터)
 
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { isMain, splitLines, strip, write } from './text.ts'
+import { isMain, readStdin, spawnSync, splitLines, strip, write } from './text.ts'
 
 export type Finding = {
   commit: string
@@ -149,7 +148,7 @@ function record(argv: string[]): number {
   const cache = new Map<string, string[] | null>()
   const rows: Finding[] = []
   const unparsed: string[] = []
-  for (const raw of splitLines(readFileSync(0, 'utf8'))) {
+  for (const raw of splitLines(readStdin())) {
     const parsed = parseLine(raw)
     if (parsed === null) continue
     if (parsed === undefined) {

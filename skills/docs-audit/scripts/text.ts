@@ -1,8 +1,33 @@
-// 두 명령이 함께 쓰는 Python 꼴 문자열 함수와 출력, 진입 판정.
+// 명령들이 함께 쓰는 Python 꼴 문자열 함수와 출력, 표준 입력, 자식 실행, 진입 판정.
 // Python 의 str.splitlines, str.strip, 정규식 \s 와 같은 글자를 공백과 줄 끝으로 본다(JS 의 \s 와 \x1c~\x1f, \x85, \ufeff 가 다르다).
+// 테스트는 useIo 로 출력, 표준 입력, 자식 실행을 바꿔 끼워 프로세스 없이 main 을 부른다. 바꾸지 않으면 실제 fd 와 실제 프로세스를 쓴다.
 
-import { realpathSync, writeSync } from 'node:fs'
+import * as childProcess from 'node:child_process'
+import { readFileSync, realpathSync, writeSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+
+export type Io = {
+  write?: (fd: 1 | 2, text: string) => void
+  stdin?: () => string
+  spawnSync?: typeof childProcess.spawnSync
+}
+
+let io: Io = {}
+
+// 바꿔 끼울 것을 정하고 앞의 것을 돌려준다. 다 쓰면 돌려받은 것으로 되돌린다
+export function useIo(next: Io): Io {
+  const previous = io
+  io = next
+  return previous
+}
+
+// child_process.spawnSync 와 같다. 테스트가 끼운 실행이 있으면 그것을 부른다
+export const spawnSync = ((...args: unknown[]) => Reflect.apply(io.spawnSync ?? childProcess.spawnSync, undefined, args)) as typeof childProcess.spawnSync
+
+// 표준 입력 전체를 UTF-8 로 읽는다
+export function readStdin(): string {
+  return io.stdin ? io.stdin() : readFileSync(0, 'utf8')
+}
 
 // str 정규식의 \s 와 str.isspace 가 공백으로 보는 글자의 클래스
 export const SPACE = '[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]'
@@ -20,6 +45,7 @@ export function splitLines(text: string): string[] {
 }
 
 export function write(fd: 1 | 2, text: string): void {
+  if (io.write) return io.write(fd, text)
   let buf = Buffer.from(text)
   while (buf.length) {
     try {

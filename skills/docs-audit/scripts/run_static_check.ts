@@ -21,9 +21,8 @@
 //     1  발견이 있다
 //     2  실행 실패
 
-import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
-import { isMain, rstrip, splitLines, strip, write } from './text.ts'
+import { isMain, rstrip, spawnSync, splitLines, strip, write } from './text.ts'
 
 const STATIC_CHECK = join(import.meta.dirname, 'static_check.ts')
 
