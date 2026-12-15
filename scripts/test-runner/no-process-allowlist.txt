@@ -115,11 +115,4 @@ skills/pr-review/tests/gh-review.spec.ts
 skills/presentation/tests/check-deck.spec.ts
 skills/report/tests/check-report.spec.ts
 skills/report/tests/render-mermaid.spec.ts
-skills/review-fix/tests/check-reply-body.spec.ts
-skills/review-fix/tests/checkout-pr.spec.ts
-skills/review-fix/tests/collect-review.spec.ts
-skills/review-fix/tests/fold-fixup.spec.ts
-skills/review-fix/tests/gh-host.spec.ts
-skills/review-fix/tests/helpers.ts
-skills/review-fix/tests/review-threads.spec.ts
 skills/test-speed/tests/bench.spec.ts

@@ -29,10 +29,9 @@
 // 로그인된 호스트 어디에도 그 저장소가 없으면 현재 디렉터리의 origin 으로 되돌아가고,
 // 저장소 밖이면 그 단계에서 실패한다. `gh_host.ts` 가 그때 stderr 로 알린다.
 
-import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { HostError, resolveHost } from './gh_host.ts'
-import { isMain, write } from './io.ts'
+import { host, isMain, write } from './io.ts'
 
 const HERE = import.meta.dirname
 
@@ -52,10 +51,8 @@ const USAGE = `사용법:
 // 머리말을 먼저 쓴다. 자식 프로세스는 파일 서술자로 직접 쓰므로, 머리말도 동기로 써야 그 출력 앞에 놓인다 (실측)
 function run(header: string, argv: string[], env: NodeJS.ProcessEnv): boolean {
   write(1, `${header}\n`)
-  const done = spawnSync(argv[0], argv.slice(1), { stdio: 'inherit', env: { ...process.env, ...env } })
-  // 실행 파일을 띄우지 못하면 옛 Python 은 오류로 멈췄다. 여기서도 던진다
-  if (done.error) throw done.error
-  return done.status !== 0
+  // 실행 파일을 띄우지 못하면 옛 Python 은 오류로 멈췄다. host.spawn 도 던진다
+  return host.spawn(argv, { env: { ...process.env, ...env }, stdout: 'inherit', stderr: 'inherit' }).code !== 0
 }
 
 // Python str.isdigit 와 같다. 십진 숫자만 센다(위첨자 같은 digit 은 PR 번호가 아니라 다루지 않는다)

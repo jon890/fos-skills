@@ -1,22 +1,23 @@
-// review-fix 의 check_reply_body 명령 경계 테스트. 본문 파일을 쓰고 stdout 바이트와 종료 코드를 본다.
+// review-fix 의 check_reply_body 명령 경계 테스트. 본문 파일을 쓰고 main 을 불러 stdout 바이트와 종료 코드를 본다.
 // Python 의 \b, \w, \d 는 유니코드 뜻이라 한글이 붙은 경계 사례를 따로 둔다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { describe, test } from 'node:test'
-import { run, tempDir, writeBody } from './helpers.ts'
+import { describe, test, type TestContext } from 'node:test'
+import { main } from '../scripts/check_reply_body.ts'
+import { call, tempDir, writeBody } from './helpers.ts'
 
 // ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', join(import.meta.dirname, '..', 'scripts', 'check_reply_body.ts')]
+const run = (t: TestContext, args: string[]) => call(t, main, args)
 // ──
 
 const GUIDE = '\n의도한 참조면 백틱으로 감싸고, 아니면 평문으로 바꾼다.\n이미 등록한 댓글이면 gh api 로 body 를 PATCH 한다.\n'
 
-function check(t: Parameters<typeof tempDir>[1], ...bodies: string[]) {
+function check(t: TestContext, ...bodies: string[]) {
   const dir = tempDir('reply-body-', t)
   const files = bodies.map((text, i) => writeBody(dir, `b${i}.md`, text))
-  const done = run([...COMMAND, ...files])
+  const done = run(t, files)
   return {
     ...done,
     files,
@@ -106,14 +107,14 @@ describe('check_reply_body', () => {
   test('파일을 읽지 못하면 2. 앞 파일의 결과는 이미 나갔고 안내는 없다', (t) => {
     const dir = tempDir('reply-body-', t)
     const first = writeBody(dir, 'a.md', '/review\n')
-    const done = run([...COMMAND, first, join(dir, 'nope.md')])
+    const done = run(t, [first, join(dir, 'nope.md')])
     assert.equal(done.code, 2)
     assert.equal(done.stdout, `${first}:1: 재트리거 토큰 \`/review\`\n`)
     assert.match(done.stderr, /읽지 못했다/)
   })
 
-  test('인자가 없으면 2 와 사용법', () => {
-    const done = run(COMMAND)
+  test('인자가 없으면 2 와 사용법', (t) => {
+    const done = run(t, [])
     assert.deepEqual([done.code, done.stdout], [2, ''])
     assert.match(done.stderr, /check_reply_body/)
   })
