@@ -2,6 +2,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.1 (2026-12-15)
+
+- browser-driver 테스트가 드라이버를 main 함수로 부르고 백엔드를 메모리 가짜로 대신해 자식 프로세스를 띄우지 않는다. 드라이버 동작과 출력은 그대로다
+
 ## 0.6.0 (2026-12-14)
 
 - 호환성: browser-driver 가 예전 설정 위치 `~/.claude/browser.config.json` 을 더 이상 읽지 않는다. 그 파일만 있으면 옮기는 명령을 stderr 경고로 낸다
