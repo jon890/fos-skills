@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.9.1 (2026-12-15)
+
+- 명령의 자식 프로세스와 표준 입력을 scripts/io.ts 의 host 로 모은다. 테스트가 main 을 부르고 gh, ssh, git 을 메모리 가짜로 대신해 프로세스를 띄우지 않는다. 명령의 동작과 출력은 그대로다
+
 ## 0.9.0 (2026-12-15)
 
 - `reply-batch` 와 `reply` 가 `--resolve --no-fix` 를 받아, 고치지 않고 근거를 회신한 스레드를 수정 커밋 확인 없이 닫는다
