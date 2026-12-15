@@ -1,2 +1,0 @@
-- `adr-docs` 가 출력과 git 실행을 `io.ts` 로 하고 `main` 이 종료 코드를 돌려준다. 테스트가 프로세스 없이 부르려는 것이다. 동작과 출력은 같다
-- 테스트가 쓰는 git 메모리 가짜의 복사본을 `scripts/kit/git-memory.ts` 에 둔다. 원본은 저장소의 `modules/testkit/git-memory.ts` 다

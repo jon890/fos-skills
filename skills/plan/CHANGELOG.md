@@ -1,5 +1,10 @@
 # CHANGELOG: plan
 
+## 0.22.2 (2026-12-15)
+
+- `adr-docs` 가 출력과 git 실행을 `io.ts` 로 하고 `main` 이 종료 코드를 돌려준다. 테스트가 프로세스 없이 부르려는 것이다. 동작과 출력은 같다
+- 테스트가 쓰는 git 메모리 가짜의 복사본을 `scripts/kit/git-memory.ts` 에 둔다. 원본은 저장소의 `modules/testkit/git-memory.ts` 다
+
 ## 0.22.1 (2026-12-15)
 
 - 테스트가 프로세스 없이 검사 명령을 부를 수 있게 `io.ts` 에 출력, 표준 입력, 자식 실행을 바꿔 끼울 자리를 연다. `run_doc_checks`, `plan_number` 는 이 자리의 실행을 쓰고 `plan_copy` 는 `main` 을 내보낸다. 동작과 출력은 같다

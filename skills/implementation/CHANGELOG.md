@@ -1,5 +1,9 @@
 # CHANGELOG: implementation
 
+## 0.10.15 (2026-12-15)
+
+- 테스트가 쓰는 git 메모리 가짜의 복사본을 `scripts/kit/git-memory.ts` 에 둔다. 원본은 저장소의 `modules/testkit/git-memory.ts` 다
+
 ## 0.10.14 (2026-12-15)
 
 - 테스트가 프로세스 없이 `pr_mergeable` 과 `plan_precheck` 를 부를 수 있게 `io.ts` 에 출력과 자식 실행을 바꿔 끼울 자리를 연다. 동작과 출력은 같다
