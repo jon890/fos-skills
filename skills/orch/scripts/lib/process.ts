@@ -1,5 +1,7 @@
 // pid 생존 확인과 작업 디렉터리 점유 프로세스 찾기의 한 벌이다.
+// 생존 확인(alive)과 신호(signal)는 테스트가 withPidTable 로 가짜 프로세스 표를 끼울 수 있다(테스트에서 프로세스를 띄우지 않는다, 사용자 결정 2026-12-14).
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { readFileSync } from 'node:fs'
 import { inside, real } from './fs.ts'
 import { run } from './proc.ts'
@@ -13,12 +15,27 @@ import { run } from './proc.ts'
 export function alive(pid: number, options: { keepOnUnknownError?: boolean } = {}): boolean {
   if (!Number.isInteger(pid) || pid < 1) return false
   try {
-    process.kill(pid, 0)
+    signal(pid, 0)
     return true
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
     return code === 'EPERM' || (options.keepOnUnknownError === true && code !== 'ESRCH')
   }
+}
+
+// 가짜 프로세스 표. signal 은 process.kill 과 같게 없는 pid 면 code 가 ESRCH 인 오류를 던진다
+export type PidTable = { signal(pid: number, sig: NodeJS.Signals | 0): void }
+const tables = new AsyncLocalStorage<PidTable>()
+
+export function withPidTable<T>(table: PidTable, action: () => T): T {
+  return tables.run(table, action)
+}
+
+// process.kill 과 같다. withPidTable 안에서는 가짜 표로 보낸다
+export function signal(pid: number, sig: NodeJS.Signals | 0): void {
+  const table = tables.getStore()
+  if (table) table.signal(pid, sig)
+  else process.kill(pid, sig)
 }
 
 // pid 의 시작 시각과 명령줄. pid 가 다른 프로세스에 다시 쓰였는지 구분하는 데 쓴다(큐 잠금, PR 실행권).
