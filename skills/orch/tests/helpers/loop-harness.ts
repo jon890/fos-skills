@@ -17,6 +17,7 @@
 // 프로세스 수명, 신호, 시간 한도처럼 프로세스 경계에서만 보이는 동작은 이 하네스로 보지 않는다. 시작과 멈춤의 판단은 loop-host.ts 의 가짜 프로세스 표로 본다.
 
 import assert from 'node:assert/strict'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -32,7 +33,8 @@ import { memoryCalls, withMemorySpec, writeMemorySpec } from '../fixtures/github
 import type { MemoryCall } from '../fixtures/github-spec.ts'
 import type { MemorySpec } from '../fixtures/github-memory-main.ts'
 import { inprocAsyncRunner } from '../fixtures/orch-script-inproc.ts'
-import { inProcessTick, loopCall } from './loop-inproc.ts'
+import { inProcessTick, LOOP_SCRIPT, loopCall } from './loop-inproc.ts'
+import { main } from '../../scripts/loop/orch-loop.ts'
 import type { TickRunner } from '../../scripts/loop/lifecycle.ts'
 import { repoGit } from './repo-git.ts'
 import { LoopWorld } from './loop-host.ts'
@@ -212,8 +214,11 @@ function scriptOf(argv: string[]): [Script, string[]] | null {
   return fn ? [fn, argv.slice(at + 1)] : null
 }
 
+// sessions 의 세션 환경. 그 세션의 흐름에서만 값이 있다
+const sessionEnv = new AsyncLocalStorage<NodeJS.ProcessEnv>()
+
 function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
-  const callEnv: NodeJS.ProcessEnv = { ...process.env, ...opts.env }
+  const callEnv: NodeJS.ProcessEnv = { ...process.env, ...opts.env, ...sessionEnv.getStore() }
   if (argv[0] === callEnv.ORCA) return fakeOrcaCall(argv.slice(1), callEnv)
   if (argv[0] === callEnv.GH) return evalNodeBin(argv, { cwd: opts.cwd, env: callEnv, input: typeof opts.input === 'string' ? opts.input : undefined })
   if (basename(argv[0]) === 'git')
@@ -249,6 +254,29 @@ export async function loop(args: string[], extra: NodeJS.ProcessEnv = {}, tick: 
   Object.assign(callEnv, env, extra)
   const r = await withMemorySpec({ ...process.env, ...callEnv }, () =>
     withHookExec(hookExec, () => world.host(() => loopCall(['--repo', repo, ...args], { env: callEnv, cwd: tmp, runner, asyncRunner, tick, passOutput: false }))),
+  )
+  return { code: r.code, stdout: r.stdout, stderr: r.stderr, spawned: r.spawned }
+}
+
+// 여러 세션의 루프 호출을 한 호출 안에서 함께 돈다. 두 세션의 --start 처럼 서로 끼어드는 차례를 본다(loop 는 호출을 하나씩 돈다).
+// body 는 session(args, extra) 로 세션마다 main 을 부르고 그 종료 코드를 받는다. extra 는 가짜가 받는 호출 환경에만 덮인다(FAKE_ORCA_CALLER 같은 것).
+// 제품 코드가 process.env 에서 직접 읽는 값은 세션마다 나누지 못한다. 출력은 세션마다 나누지 않고 결과의 stdout 에 함께 모인다
+export async function sessions(body: (session: (args: string[], extra?: NodeJS.ProcessEnv) => Promise<number>) => Promise<void>): Promise<Result> {
+  const callEnv: Record<string, string | undefined> = Object.fromEntries(DROPPED.map((key) => [key, undefined]))
+  Object.assign(callEnv, env)
+  const session = (args: string[], extra: NodeJS.ProcessEnv = {}) => sessionEnv.run(extra, () => main(['--repo', repo, ...args], undefined, LOOP_SCRIPT, inProcessTick))
+  const r = await withMemorySpec({ ...process.env, ...callEnv }, () =>
+    withHookExec(hookExec, () =>
+      world.host(() =>
+        loopCall(
+          async () => {
+            await body(session)
+            return 0
+          },
+          { env: callEnv, cwd: tmp, runner, asyncRunner, passOutput: false },
+        ),
+      ),
+    ),
   )
   return { code: r.code, stdout: r.stdout, stderr: r.stderr, spawned: r.spawned }
 }

@@ -1,7 +1,7 @@
 // orch-loop.ts 의 --foreground 부모가 틱을 돌리며 하는 일을 본다. 생존 타이머, 틱의 실패, 틱 뒤의 모델 감지, 옆 폴더다.
 // 프로세스를 띄우지 않는다. 부모와 틱 모두 이 테스트 프로세스에서 돈다(tests/helpers/loop-harness.ts).
 // --once 없는 루프는 Run r 의 등록을 지우면 다음 틱 전에 LOOP-EMPTY 로 끝난다. 테스트는 그렇게 루프를 끝낸다.
-// 틱 자식 안의 동기 조회가 부모를 막지 않는 것, 신호, --repo 폴더가 사라질 때 자식이 남지 않는 것은 프로세스 경계라 orch-loop-process.spec.ts 가 본다.
+// 신호와 --repo 폴더 삭제로 끝낼지와 그때의 정리 차례는 orch-loop-process.spec.ts 가 본다. 틱 자식이 별도 프로세스라 그 안의 동기 조회가 부모를 막지 않는 것은 운영체제 동작으로 보고 테스트하지 않는다.
 
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'

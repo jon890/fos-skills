@@ -48,10 +48,7 @@ skills/orch/scripts/lib/pr/feature-evidence.spec.ts
 skills/orch/scripts/loop/orch-loop-auto-merge.spec.ts
 skills/orch/scripts/loop/orch-loop-ci.spec.ts
 skills/orch/scripts/loop/orch-loop-conflict.spec.ts
-skills/orch/scripts/loop/orch-loop-process-race.spec.ts
-skills/orch/scripts/loop/orch-loop-process.spec.ts
 skills/orch/scripts/loop/orch-loop-run.spec.ts
-skills/orch/scripts/loop/steps/launch-queue.spec.ts
 skills/orch/scripts/queue/finish-pr.spec.ts
 skills/orch/scripts/queue/merge-queue-overlap.spec.ts
 skills/orch/scripts/queue/merge-queue.spec.ts
@@ -74,7 +71,6 @@ skills/orch/tests/fixtures/memory-main.ts
 skills/orch/tests/fixtures/merge-queue-fakes.ts
 skills/orch/tests/fixtures/notify-conflicts-run.ts
 skills/orch/tests/fixtures/orch-doctor-run.ts
-skills/orch/tests/fixtures/orch-loop-harness.ts
 skills/orch/tests/fixtures/orch-loop-repo.ts
 skills/orch/tests/fixtures/orch-loop-run.ts
 skills/orch/tests/fixtures/script-server.ts
