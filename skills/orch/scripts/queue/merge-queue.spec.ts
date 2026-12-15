@@ -296,6 +296,32 @@ describe('merge_queue 기본 흐름', { skip: !HAS_TOOLS && 'bash 가 필요하�
     assert.equal(merged.code, 0, both(merged))
     has(merged.stdout, 'QUEUE-DONE')
   })
+  test('라벨과 경로 규칙이 더한 필수 체크가 SKIPPED 면 머지하지 않고, 라벨이 없으면 그 체크를 보지 않는다', async (t) => {
+    const c = setup(t)
+    config(c, { queue: { required_rules: [{ when: { label: '검사:전체', paths: 'e2e/**' }, require: 'e2e-tests' }] } })
+    const files_rest = [{ filename: 'e2e/login.spec.ts', status: 'modified', previous_filename: null }]
+    const rollup = [check('Tests'), check('e2e-tests', 'SKIPPED')]
+    const args = ['--no-sweep', '--stop-on-hold', '--required', 'Tests', '1']
+    const held = await c.runQueue({ '1': pr({ statusCheckRollup: rollup, labels: [{ name: '검사:전체' }], files_rest }) }, args)
+    assert.equal(held.code, 1, both(held))
+    has(held.stdout, 'e2e-tests(SKIPPED)')
+    lacks(c.log(), 'pulls.merge')
+
+    const merged = await c.runQueue({ '1': pr({ statusCheckRollup: rollup, labels: [], files_rest }) }, args)
+    assert.equal(merged.code, 0, both(merged))
+    has(merged.stdout, 'QUEUE-DONE')
+  })
+  test('queue.block_skipped_required 를 켜면 SKIPPED 필수 체크로 머지하지 않는다', async (t) => {
+    const c = setup(t)
+    const state = { '1': pr({ statusCheckRollup: [check('Tests', 'SKIPPED')] }) }
+    const args = ['--no-sweep', '--stop-on-hold', '--required', 'Tests', '1']
+    const passed = await c.runQueue(state, args)
+    assert.equal(passed.code, 0, both(passed))
+    config(c, { queue: { block_skipped_required: true } })
+    const held = await c.runQueue(state, args)
+    assert.equal(held.code, 1, both(held))
+    has(held.stdout, 'Tests(SKIPPED)')
+  })
   test('체크를 기다리는 동안 몇 분째 무엇을 기다리는지 짧은 출력에도 낸다', async (t) => {
     const c = setup(t)
     c.env.ORCH_OUTPUT = 'short'

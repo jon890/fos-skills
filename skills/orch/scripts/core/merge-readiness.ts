@@ -13,7 +13,8 @@ import type { Migration, ReviewConfig, ReviewNote } from './auto-merge.ts'
 import type { BoardItem } from './board-details.ts'
 import { prNumbers } from './board-details.ts'
 import { boardWorkerRows } from './board-workers.ts'
-import { checkName, currentChecks, failedChecksText, judgeChecks } from './checks.ts'
+import { checkName, currentChecks, failedChecksText, judgeChecks, requiredFor, rulesRequire } from './checks.ts'
+import type { RequiredRule } from './config-keys.ts'
 import { integrationCandidates, integrationNeeds, integrationProblems } from './integration-evidence.ts'
 import type { IntegrationRule } from './integration-evidence.ts'
 import { reviewCheckPassed } from './review-checks.ts'
@@ -33,6 +34,8 @@ export type Fact<T> = { ok: true; value: T; head?: string } | { ok: false; error
 export type Facts = {
   // 지금 HEAD 의 롤업 행(currentChecks 를 거친 것)
   checks: Record<string, unknown>[]
+  // PR 의 라벨 이름(필수 체크 규칙 queue.required_rules 의 when.label)
+  labels: string[]
   // 스레드 명령의 출력(끝 줄바꿈을 뺀 것)
   threads: string
   // gh 의 mergeable. 읽지 못했으면 빈 문자열이다
@@ -50,7 +53,7 @@ export type Facts = {
   receipts: ({ receipts: ReviewNote[] } | { rejected: string }) & { notes?: string[] }
   // PR 본문(통합 테스트 기록과 비공개 낱말 검사)
   body: string
-  // 통합 테스트 규칙을 볼 바뀐 파일(옛 경로 포함)
+  // 통합 테스트 규칙과 필수 체크 규칙(when.paths)을 볼 바뀐 파일(옛 경로 포함)
   integrationFiles: string[]
   // integrationCandidates 가 고른 커밋 가운데 지금 HEAD 로 인정되는 것
   acceptedCommits: string[]
@@ -87,6 +90,10 @@ export type ReadinessPolicy = {
   migrationDirs: Record<string, string[]>
   // 비공개 낱말 목록이 비지 않았는가
   privateWords: boolean
+  // queue.block_skipped_required. 켜면 필수 체크의 SKIPPED 를 막는다. 없으면 꺼진 것이다
+  blockSkippedRequired?: boolean
+  // queue.required_rules. 라벨과 바뀐 경로가 맞으면 필수로 더할 체크. 없으면 규칙이 없다
+  requiredRules?: RequiredRule[]
 }
 
 export type DeclinedBotDecision = { finding: string; run: string; question: string }
@@ -213,6 +220,23 @@ export function reviewQuotaCandidates(facts: FactValues, policy: ReadinessPolicy
   })
 }
 
+// 필수 체크 규칙에 필요한 값. 라벨을 먼저 읽고, 라벨이 맞거나 라벨 조건이 없는 규칙에 paths 가 있을 때만 바뀐 파일을 읽는다
+function ruleNeeds(ctx: Ctx): FactName[] {
+  const rules = ctx.policy.requiredRules ?? []
+  if (rules.length === 0) return []
+  const first: FactName[] = rules.some((rule) => rule.label !== null) ? ['labels'] : []
+  return chain(ctx, first, () => {
+    const labels = value(ctx, 'labels') ?? []
+    return rules.some((rule) => rule.paths !== null && (rule.label === null || labels.includes(rule.label))) ? ['integrationFiles'] : []
+  })
+}
+
+// 이 HEAD 에서 판정할 필수 체크와 SKIPPED 를 막을 체크(core/checks.ts 의 requiredFor)
+function requiredOf(ctx: Ctx): { required: string[]; skippedFails: string[] } {
+  const ruled = rulesRequire(ctx.policy.requiredRules ?? [], value(ctx, 'labels') ?? null, value(ctx, 'integrationFiles') ?? null)
+  return requiredFor(ctx.policy.required, ruled, ctx.policy.blockSkippedRequired === true)
+}
+
 function quotaChecks(ctx: Ctx): string[] {
   return value(ctx, 'reviewQuota') ?? []
 }
@@ -257,21 +281,24 @@ export const CONDITIONS: readonly Condition[] = [
     scope: 'light',
     evaluate: 2,
     output: 2,
-    // 실패한 리뷰 체크가 있으면 한도인지 본다. 한도 판정을 읽지 못하면 실패 그대로다
-    needs: (ctx) => chain(ctx, ['checks'], () => (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0 ? ['reviewQuota'] : [])),
+    // 실패한 리뷰 체크가 있으면 한도인지 본다. 한도 판정을 읽지 못하면 실패 그대로다.
+    // 필수 체크 규칙(queue.required_rules)이 있으면 라벨과 바뀐 파일을 읽는다. 읽지 못하면 lookup 이유다
+    needs: (ctx) => chain(ctx, ['checks'], () => [...(reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0 ? (['reviewQuota'] as FactName[]) : []), ...ruleNeeds(ctx)]),
     tolerates: ['checks', 'reviewQuota'],
     judge(ctx) {
       const fact = ctx.facts.checks as Fact<Facts['checks']>
       // 리뷰 계정의 사용 한도로 실패한 리뷰 체크는 막는 실패로 세지 않고 알림 줄로 보인다
       const quota = quotaChecks(ctx)
       const allowFail = [...ctx.policy.allowFail, ...quota]
-      const checks = fact.ok ? judgeChecks(fact.value, { ...ctx.policy, allowFail }) : null
+      // 규칙이 더한 필수 체크는 기존 필수 체크와 같게 판정하고 SKIPPED 도 막는다
+      const { required, skippedFails } = requiredOf(ctx)
+      const checks = fact.ok ? judgeChecks(fact.value, { allowNoChecks: ctx.policy.allowNoChecks, required, allowFail, skippedFails }) : null
       const reasons: Reason[] = []
       const failed = checks?.failed.length
       if (!fact.ok) reasons.push(reason(this, 'lookup', fact.error, 'lookup', fact.wait))
       else if (failed !== 0) {
         // 어느 체크가 어떤 결론으로 실패했는지와 로그를 볼 명령을 붙인다(failedChecksText)
-        reasons.push(reason(this, 'ci-failed', failedChecksText(failed ?? 0, checks?.checks ?? null, allowFail, ctx.pr.number), 'ci', 'CI failed'))
+        reasons.push(reason(this, 'ci-failed', failedChecksText(failed ?? 0, checks?.checks ?? null, allowFail, ctx.pr.number, skippedFails), 'ci', 'CI failed'))
       }
       const pending = checks?.pending
       const missing = checks?.missing.length

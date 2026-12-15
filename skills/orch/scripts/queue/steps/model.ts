@@ -1,5 +1,6 @@
 // 큐 실행 상태와 제어 오류. 단계 사이에서 같은 정의를 쓴다.
 
+import type { RequiredRule } from '../../core/config-keys.ts'
 import type { DeclinedBotDecision, Reason } from '../../core/merge-readiness.ts'
 import type { ConfigError } from '../../lib/config.ts'
 
@@ -183,6 +184,11 @@ export class StepState {
   // 설정의 리뷰 체크(queue.auto_review.review_checks). 한도로 실패했는지 볼 체크다. 비었으면 이름에 review 가 든 체크를 본다.
   // 처음 쓸 때 읽는다(steps/checks.ts 의 queueChecks)
   reviewChecks: string[] | null = null
+  // 설정의 필수 체크 규칙(queue.required_rules)과 SKIPPED 차단(queue.block_skipped_required). 처음 쓸 때 읽는다(steps/checks.ts 의 queueChecks)
+  requiredRules: RequiredRule[] | null = null
+  blockSkippedRequired: boolean | null = null
+  // 규칙이 이 HEAD 에 더한 필수 체크. HEAD 가 바뀌거나 캐시 없이 다시 읽을 때 새로 구한다
+  ruleChecks: { head: string; names: string[] } | null = null
   // 차례 기록(lib/queue/queue-turn.ts)의 prs. 차례 PR 부터 큐 끝까지다
   remaining: number[] = []
   turnWarned = false

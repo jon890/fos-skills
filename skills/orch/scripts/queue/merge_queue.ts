@@ -194,7 +194,8 @@
 //                         기본은 STOP 줄을 찍은 뒤 다음 PR 로 가고, 끝에 `QUEUE-HELD 번호...` 를 찍고 정리를 부른 뒤 종료 코드 1 로 끝난다
 //   --continue-on-hold    기본과 같다. 옛 호출을 위해 받는다
 //   --poll-min-sec N, --poll-max-sec N, --ci-expected-sec N  위 「체크 확인 간격」. 1 이상의 정수(초)다
-//                         (GitHub 처럼 SKIPPED 를 통과로 본다). 필수 체크 목록이 있어야 뜻이 있다
+//   (설정) SKIPPED 체크  기본은 GitHub 처럼 SKIPPED 를 통과로 본다. queue.block_skipped_required 를 켜면 필수 체크의 SKIPPED 를 막는다.
+//                         queue.required_rules 가 라벨과 바뀐 경로로 더한 필수 체크는 설정과 상관없이 SKIPPED 도 막는다(core/checks.ts 의 requiredFor)
 //   --sweep-arg ARG       머지가 끝난 뒤 부르는 cleanup-sweep.ts 에 넘길 인자. 하나씩 준다
 //                         (예: --sweep-arg --run --sweep-arg run_x --sweep-arg --specs-dir --sweep-arg .orch/specs)
 //   --no-sweep            머지 뒤 cleanup-sweep.ts --apply 를 부르지 않는다

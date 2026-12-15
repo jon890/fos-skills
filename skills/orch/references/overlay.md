@@ -122,6 +122,7 @@ orch config unset contracts.merge_command contracts.paths
 | `queue` | `sweep_args` | 머지 뒤 정리(`cleanup-sweep.ts`)에 넘길 인자의 비지 않은 문자열 목록(빈 목록 허용). 항목마다 `--sweep-arg` 가 된다. 명령줄에 `--sweep-arg` 가 있으면 쓰지 않는다 |
 | `queue` | `update_docs_on_overlap` | true 면 `--update-docs-on-overlap`. CLEAN 인 문서 PR 의 겹침은 base 를 합친 뒤 필수 CI 로 확인한다 |
 | `queue` | `allow_no_checks` | CI 가 없는 저장소에서 사용한다. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
+| `queue` | `block_skipped_required`, `required_rules` | 필수 체크의 SKIPPED 를 막을지와, 라벨과 바뀐 경로로 필수 체크를 더하는 규칙 목록. 키 뜻과 꼴은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
 | `queue` | `auto_merge`, `auto_review` | 상주 루프의 자동 머지. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
 | `queue` | `hold_check` | 상주 루프가 PR 본문의 머지 보류 줄과 대조할 검사 이름. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
 | `queue` | `bot_prs` | 상주 루프가 오래 열린 봇 PR 을 머지 큐에 넣는 규칙 목록. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
