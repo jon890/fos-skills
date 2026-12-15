@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runAsync } from '../../scripts/lib/proc.ts'
 import type { AsyncRunner, RunOptions, RunResult } from '../../scripts/lib/proc.ts'
+import { testReport } from '../helpers/in-process.ts'
 
 const SCRIPTS = fileURLToPath(new URL('../../scripts/', import.meta.url))
 
@@ -28,7 +29,12 @@ async function callMain(script: string, args: string[], opts: RunOptions = {}): 
   let stdout = ''
   let stderr = ''
   const text = (data: string | Uint8Array) => typeof data === 'string' ? data : Buffer.from(data).toString()
-  process.stdout.write = ((data: string | Uint8Array) => { stdout += text(data); return true }) as typeof out
+  // node --test 의 결과 보고는 가로채지 않는다(helpers/in-process.ts 의 testReport). 가로채면 그동안 끝난 테스트의 보고가 사라진다
+  process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => {
+    if (testReport(data)) return out.call(process.stdout, data, ...(rest as []))
+    stdout += text(data)
+    return true
+  }) as typeof out
   process.stderr.write = ((data: string | Uint8Array) => { stderr += text(data); return true }) as typeof err
   const savedExitCode = process.exitCode
   try {

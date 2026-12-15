@@ -17,7 +17,7 @@ import type { RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
 import type { TickRunner } from '../../scripts/loop/lifecycle.ts'
 import { main, reportError } from '../../scripts/loop/orch-loop.ts'
 import { setLogFile } from '../../scripts/loop/steps/shared.ts'
-import { inProcess } from './in-process.ts'
+import { inProcess, testReport } from './in-process.ts'
 import type { InProcessOptions, InProcessResult } from './in-process.ts'
 import { repoGit } from './repo-git.ts'
 
@@ -145,6 +145,8 @@ export const inProcessTick: TickRunner = async (args) => {
     if (callback) queueMicrotask(callback)
   }
   process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => {
+    // node --test 의 결과 보고는 가로채지 않는다(in-process.ts 의 testReport)
+    if (testReport(data)) return out.call(process.stdout, data, ...(rest as []))
     stdout += text(data)
     done(rest)
     return true
