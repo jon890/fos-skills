@@ -3,6 +3,11 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.7.1 (2026-12-15)
+
+- 검사 스크립트의 테스트가 자식 프로세스를 띄우지 않고 각 명령의 main 을 직접 부르게 옮긴다. git 은 메모리 가짜, sh, bash, zsh 는 테스트의 가짜 셸이 받는다
+- 출력과 자식 실행을 바꿔 넣을 자리(io.ts 의 withSeams)를 열었다. 직접 실행할 때의 동작과 출력은 그대로다
+
 ## 0.7.0 (2026-12-11)
 
 - SKILL.md 의 목표 줄, 개요 표 위치와 절 일치, 긴 줄과 표 칸, 판정 코드 수, 스킬 사이 같은 문장을 경고로 알리는 `check_skill_structure.ts` 를 더하고 `run_checks.ts` 표에 넣었다.
