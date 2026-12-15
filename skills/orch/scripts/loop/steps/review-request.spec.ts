@@ -236,29 +236,35 @@ test('상한이 3 일 때 앞 회차의 P1 을 이미 재리뷰로 확인했으�
   assert.equal(posts().length, 1)
 })
 
-test('문서만 바꾼 PR 은 첫 리뷰의 P1 지적을 고친 push 에도 재리뷰를 요청하지 않고, 첫 리뷰 요청은 한다', (t) => {
+test('문서만 바꾼 PR 도 첫 리뷰의 P1 지적을 고친 push 에는 재리뷰를 요청하고, P2 만 고친 push 에는 요청하지 않는다', (t) => {
   const { tick, snapshot, posts } = setup(t)
   const next = { ...PR, head: NEXT }
   const docs = { files: { totalCount: 2, nodes: [{ path: 'README.md' }, { path: 'docs/guide.md' }] } }
-  snapshot(NEXT, [receipt(HEAD)], { ...docs, ...threads(thread(1)) })
+  snapshot(NEXT, [receipt(HEAD)], { ...docs, ...threads(thread(2)) })
   tick(0, next)
   tick(180_000, next)
   assert.equal(posts().length, 0)
-  snapshot(HEAD, [], docs)
-  tick(0)
-  tick(180_000)
+  snapshot(NEXT, [receipt(HEAD)], { ...docs, ...threads(thread(1)) })
+  tick(360_000, next)
+  tick(540_000, next)
   assert.equal(posts().length, 1)
+  assert.match(posts()[0].argv.at(-1) ?? '', new RegExp(`orch-bot-review-request:${NEXT}`))
 })
 
-test('loop none 지시서의 PR 은 첫 리뷰의 P1 지적을 고친 push 에도 재리뷰를 요청하지 않는다', (t) => {
-  const { tick, snapshot, posts, repo } = setup(t)
-  const next = { ...PR, head: NEXT }
+test('loop none 지시서의 PR 도 첫 리뷰의 P1 지적을 고친 push 에는 재리뷰를 요청한다(사용자 결정 2026-12-15)', (t) => {
+  const { snapshot, posts, repo, github, bots } = setup(t)
   mkdirSync(join(repo, '.orch', 'specs'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'specs', 'spec-small.md'), LOOP_NONE_SPEC)
+  const next = { ...PR, head: NEXT }
+  // P2 만 고친 push 는 지금처럼 회신만 하고 재리뷰를 요청하지 않는다
+  snapshot(NEXT, [receipt(HEAD)], { headRefName: PR.branch, ...threads(thread(2)) })
+  const minor = github.run(() => requestBotReview(repo, next, NEXT, bots, 'loop'))
+  assert.equal(minor.kind, 'skip', JSON.stringify(minor))
+  // 고치기 전에는 여기서 「앞 커밋의 봇 리뷰에 차단 지적이 없어 그 영수증을 인정한다」 로 건너뛰었다
   snapshot(NEXT, [receipt(HEAD)], { headRefName: PR.branch, ...threads(thread(1)) })
-  tick(0, next)
-  tick(180_000, next)
-  assert.equal(posts().length, 0)
+  const major = github.run(() => requestBotReview(repo, next, NEXT, bots, 'loop'))
+  assert.equal(major.kind, 'posted', JSON.stringify(major))
+  assert.equal(posts().length, 1)
 })
 
 test('믿는 봇이 남긴 현재 HEAD 의 영수증이나 진행 중 표시가 있으면 요청하지 않는다', (t) => {
@@ -357,7 +363,7 @@ test('요청하지 않거나 이미 요청했으면 까닭을 결과에 담는�
   snapshot(HEAD, [receipt(HEAD)])
   assert.deepEqual(request(), { kind: 'skip', reason: '지금 HEAD aaaaaaaa 의 봇 영수증이 이미 있다' })
   snapshot(NEXT, [receipt(HEAD)], threads(thread(2, false)))
-  assert.deepEqual(request(NEXT), { kind: 'skip', reason: '앞 영수증 뒤로 다시 확인할 P1 지적이 없다(P2 이하만 고쳤거나 첫 리뷰 한 번으로 끝내는 PR)' })
+  assert.deepEqual(request(NEXT), { kind: 'skip', reason: '앞 영수증 뒤로 다시 확인할 P0, P1 지적이 없다' })
   snapshot(HEAD, [requestMarker])
   assert.deepEqual(request(), { kind: 'already', reason: '지금 HEAD aaaaaaaa 에 이미 요청했다' })
 })
