@@ -101,6 +101,40 @@ test('set 은 상태만 바꾸고 없는 항목과 진행률 없는 doing 을 �
   assert.equal(saved, JSON.stringify(JSON.parse(saved), null, 1))
   assert.equal(JSON.parse(saved).items[0].title, '작업')
 })
+
+test('doing 으로 바뀔 때 첫 미완료 단계가 worker 몫이면 띄우기 안내를 한 줄 낸다', async () => {
+  for (const step of ['2. [auto] 변경 구현', '2. 기능 verify']) {
+    save([
+      item({
+        status: 'wait',
+        details: [
+          { text: '1. 준비', done: true },
+          { text: step, done: false },
+        ],
+      }),
+    ])
+    const changed = await ok(['set', 'x', 'doing'], 'BOARD-SET x doing')
+    assert.deepEqual(changed.err.trim().split('\n'), [`다음 단계는 ${step}입니다. 지금 worker 를 띄울지 확인하세요.`])
+    const repeated = await ok(['set', 'x', 'doing'], 'BOARD-SET x doing')
+    assert.doesNotMatch(repeated.err, /지금 worker/)
+  }
+})
+
+test('첫 미완료 단계가 승인이나 기다림이면 doing 에서 뒤의 worker 단계를 안내하지 않는다', async () => {
+  for (const text of ['1. [ask] 설계 확인', '1. [wait: 회신] 결정 확인', '1. PR 머지 확인 (#42 merge)']) {
+    save([
+      item({
+        status: 'wait',
+        details: [
+          { text, done: false },
+          { text: '2. [auto] 구현', done: false },
+        ],
+      }),
+    ])
+    const changed = await ok(['set', 'x', 'doing'], 'BOARD-SET x doing')
+    assert.doesNotMatch(changed.err, /지금 worker/)
+  }
+})
 test('set --title 은 없는 항목을 만들고, 만들지 못한 거절과 없는 항목의 add-step 은 만드는 명령을 알린다', async () => {
   save([item()])
   await refused(['add-step', 'new', '1. 조사'], /항목이 없다[\s\S]*orch board set new wait --title "<제목>"/)

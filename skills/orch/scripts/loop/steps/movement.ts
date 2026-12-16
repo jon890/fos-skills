@@ -12,6 +12,7 @@
 //     다시 알리는 때와 재촉 기록은 lib/advance/movement.ts 의 「알림 기록」 이다.
 //     단계: 맡은 Run 의 worker 목록을 모두 읽은 틱에만 본다. 새로 멈춘 단계마다 주 Run 에 Orca 메시지로 STAGE-STALLED(text `<보드 항목 id>
 //     <worktree 칸, 없으면 branch 칸> <분>분 <끝나지 않은 첫 단계>`)를 쓴다. 못 읽은 Run 이 있으면 단계 기록을 그대로 둔다.
+//     doing 에서 worker 와 띄우기 대기열 없이 30분이 지나면 주 Run 에 IDLE-ITEM <항목> <다음 단계> 를 바로 보낸다. [wait], [ask] 는 건너뛴다.
 //     보드를 읽지 못했거나 movement.json 을 쓰지 못하면 errors 의 movement 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」).
 
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -22,7 +23,7 @@ import { loadConfig } from '../../lib/config.ts'
 import { real } from '../../lib/fs.ts'
 import { ciState, requiredNames } from '../../lib/github/gh.ts'
 import { mainCheckout } from '../../lib/git.ts'
-import { collectStages, collectWorkers, idleNotices, markScreen, readRecords, stageNotices, tailHash, workerHold } from '../../lib/advance/movement.ts'
+import { collectBoardMovement, collectWorkers, idleItemNotices, idleNotices, livenessOf, markScreen, readRecords, stageNotices, tailHash, workerHold } from '../../lib/advance/movement.ts'
 import type { IdleRecord, ScreenMark } from '../../lib/advance/movement.ts'
 import { makeParent, orchDir, pathOf } from '../../lib/paths.ts'
 import { run as runCommand } from '../../lib/proc.ts'
@@ -180,16 +181,19 @@ function watchMovement(
   }
   // 멈춘 단계는 모든 Run 의 worker 목록을 읽은 틱에만 본다. 하나라도 못 읽으면 살아 있는 worker 를 몰라 앞 기록을 그대로 둔다
   let stages = previous.stages
+  let idleItems = previous.idleItems
   let error: string | null = null
   if (workers.errors.size === 0) {
     try {
       const rows = runs.map((run) => rowsOf(run, lookup))
       // shapeOk 는 살아 있는 행만 형식을 본다(lib/worker/workers.ts 의 brokenRow). 끝난 옛 행 때문에 열린 PR 판정을 건너뛰지 않는다
       const known = rows.every((got) => got.ok && got.shapeOk !== false)
-      const dispatches = liveSteps(rows.flatMap((got) => (got.ok ? got.rows : []))).dispatches
+      const workerRows = rows.flatMap((got) => (got.ok ? got.rows : []))
+      const { dispatches } = liveSteps(workerRows)
+      const idleLive = primary && known ? liveSteps(workerRows.filter((row) => livenessOf(row) !== 'exited')) : undefined
       const openPrs = prs.ok && known && prs.mine.every((pr) => pr.branch.trim()) ? prs.mine.map((pr) => ({ number: String(pr.number), branch: pr.branch })) : null
-      const stagesNow = collectStages(ctx.repo, workers.live, settings, now, { openPrs, dispatches, branches: lookup.paths })
-      const found = stageNotices(previous.stages, stagesNow, now, settings.idleMin)
+      const current = collectBoardMovement(ctx.repo, workers.live, settings, now, { openPrs, dispatches, branches: lookup.paths, idleLive })
+      const found = stageNotices(previous.stages, current.stages, now, settings.idleMin)
       stages = found.records
       for (const stage of found.fire) {
         const text = `${stage.id} ${stage.worktree ?? stage.branch ?? '-'} ${stage.minutes}분 ${stage.step}`
@@ -201,13 +205,28 @@ function watchMovement(
           log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
         }
       }
+      if (current.idleError) error = current.idleError
+      if (primary && current.idleItems !== null) {
+        const waitingItems = idleItemNotices(previous.idleItems, current.idleItems, now)
+        idleItems = waitingItems.records
+        for (const item of waitingItems.fire) {
+          const text = `${item.id} ${item.step}`
+          log(`IDLE-ITEM ${text}`)
+          try {
+            sendNotice('IDLE-ITEM', null, text, primary, ctx.repo)
+          } catch (e) {
+            idleItems[item.id].fired = false
+            log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+          }
+        }
+      }
     } catch (e) {
       error = `보드를 읽지 못했다: ${oneLine(e)}`
     }
   }
   try {
     makeParent(file, ctx.repo)
-    writeFileSync(`${file}.tmp`, `${JSON.stringify({ screens, workers: idle.records, stages })}\n`)
+    writeFileSync(`${file}.tmp`, `${JSON.stringify({ screens, workers: idle.records, stages, idleItems })}\n`)
     renameSync(`${file}.tmp`, file)
   } catch (e) {
     error = [error, `${file} 에 쓰지 못했다: ${oneLine(e)}`].filter(Boolean).join('; ')
