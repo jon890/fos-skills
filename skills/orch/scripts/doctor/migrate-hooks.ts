@@ -460,7 +460,7 @@ function usageText(): string {
   return lines.join('\n')
 }
 
-function main(argv: string[]): number {
+export function main(argv: string[]): number {
   const options = {
     repo: { type: 'string', default: '.' },
     run: { type: 'string' },
@@ -487,4 +487,4 @@ function main(argv: string[]): number {
   }
 }
 
-process.exitCode = main(process.argv.slice(2))
+if (import.meta.main) process.exitCode = main(process.argv.slice(2))
