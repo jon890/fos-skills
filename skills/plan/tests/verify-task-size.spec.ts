@@ -3,11 +3,37 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { checkEstimatedSize, type Entry } from '../scripts/verify_task.ts'
-import { NEW_FILE_LINES } from '../scripts/pr_size.ts'
+import { MODIFIED_FILE_CAP, NEW_FILE_LINES } from '../scripts/pr_size.ts'
 import { number } from '../scripts/overlay_values.ts'
 import { Repo, verify, writePlan } from './fixtures.ts'
 
 const set = (entries: Entry[]) => new Set(entries.map(([rel, action]) => `${rel}\0${action}`))
+
+test('9000줄 파일을 수정하면 추정은 비율이 아니라 파일별 상한이다', () => {
+  const repo = new Repo()
+  repo.file('src/huge.yaml', 'x\n'.repeat(9000))
+  const warnings: string[] = []
+  const estimate = checkEstimatedSize('plan', set([['src/huge.yaml', '수정']]), repo.root, warnings)
+  assert.equal(estimate!.core, MODIFIED_FILE_CAP)
+  assert.match(warnings[0], new RegExp(`운영 코드 ${MODIFIED_FILE_CAP}줄`))
+})
+
+test('50줄 파일 수정은 비율 그대로이고 상한에 잘리지 않는다', () => {
+  const repo = new Repo()
+  repo.file('src/small.ts', 'x\n'.repeat(50))
+  const estimate = checkEstimatedSize('plan', set([['src/small.ts', '수정']]), repo.root, [])
+  assert.equal(estimate!.core, 10)
+})
+
+test('9000줄 운영 코드를 파일째 지우면 상한을 적용하지 않고 운영 코드 추정에서는 뺀다', () => {
+  const repo = new Repo()
+  repo.file('src/gone.ts', 'x\n'.repeat(9000))
+  const warnings: string[] = []
+  const estimate = checkEstimatedSize('plan', set([['src/gone.ts', '삭제']]), repo.root, warnings)
+  assert.equal(estimate!.core, 0)
+  assert.match(warnings[0], /운영 코드 0줄, 테스트 0줄, 문서 0줄, 전체 9000줄/)
+  assert.match(warnings[0], /파일째 지우는 운영 코드 9000줄은 운영 코드에서 뺐다/)
+})
 
 test('신규 파일은 미상이 아니라 운영 코드, 테스트, 문서의 평균 줄 수로 센다', () => {
   const repo = new Repo()

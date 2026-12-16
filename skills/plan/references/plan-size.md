@@ -70,14 +70,16 @@ phase 별 추정 줄 수를 보고 앞 plan 이 끝나야 의미가 생기는 �
 
 ## 줄 수 추정
 
-`verify_task.ts` 는 변경 파일 표로 PR 의 줄 수를 추정해 경고 한 줄로 알린다. 신규 파일 계수와 수정 비율은 `scripts/pr_size.ts` 의 `NEW_FILE_LINES`, `MODIFIED_RATIO` 가 갖는다.
+`verify_task.ts` 는 변경 파일 표로 PR 의 줄 수를 추정해 경고 한 줄로 알린다. 신규 파일 계수, 수정 비율, 수정 파일 하나의 상한은 `scripts/pr_size.ts` 의 `NEW_FILE_LINES`, `MODIFIED_RATIO`, `MODIFIED_FILE_CAP` 가 갖는다.
 
 | 변경 | 세는 줄 |
 | --- | --- |
-| 수정 | 현재 줄에 `MODIFIED_RATIO` 를 곱한다 |
+| 수정 | 현재 줄에 `MODIFIED_RATIO` 를 곱한다. 파일 하나의 추정은 `MODIFIED_FILE_CAP` 줄을 넘지 않는다 |
 | 삭제 | 현재 줄 전체. 운영 코드 파일을 통째로 지우면 운영 코드에서 빼고 전체에만 센다 |
 | 이동(같은 이름의 삭제 행과 신규 행) | 둘 다 0줄 |
 | 신규 파일 | `NEW_FILE_LINES` 의 production, tests, docs, other |
+
+큰 파일의 수정이 비율만으로 수천 줄이 되지 않게 파일마다 상한을 둔다. 상한은 머지된 PR 의 파일별 변경 줄 99분위 근처이고, 표본 수와 분위값은 그 상한을 정한 커밋에 있다.
 
 추정은 운영 코드, 테스트, 문서로 나눠 낸다. 「PR 줄 수 상한」 은 운영 코드에만 비교한다.
 `.github/pr-size.json` 이 있으면 그 분류(`core`, `generated`, `tests`, `docs`)를 쓴다. 없으면 아래 순서로 처음 맞는 것을 고른다.
