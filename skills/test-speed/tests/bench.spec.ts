@@ -1,12 +1,11 @@
 // test-speed 의 전후 측정 스크립트(scripts/bench.ts) 테스트.
-// 기준 복사본의 Git 명령과 측정 실행에는 메모리 가짜의 결과를 넣는다.
+// 기준 복사본의 Git 명령과 측정 실행에는 가짜의 결과를 넣는다. 내보낸 스킬에서도 Node 내장 모듈로 실행한다.
 
 import assert from 'node:assert/strict'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { MemoryGit } from '../../../modules/testkit/git-memory.ts'
 import { heavyCommand, main, makeBaseCopy, bench, order, parseArgs, nodeLogPassCount, passCount, render, type RunResult } from '../scripts/bench.ts'
 
 const roots: string[] = []
@@ -20,34 +19,35 @@ function temp(): string {
 
 function repo() {
   const root = temp()
-  const memory = new MemoryGit()
-  function git(cwd: string, ...args: string[]): string {
-    const done = memory.run(args, { cwd })
-    assert.equal(done.code, 0, done.stderr)
-    return done.stdout.trim()
-  }
-  git(root, 'init', '-q', '-b', 'main')
+  const base = 'a'.repeat(40)
   writeFileSync(join(root, 'package.json'), '{}\n')
-  writeFileSync(join(root, '.gitignore'), 'node_modules/\n')
-  writeFileSync(join(root, 'side.txt'), 'before')
-  git(root, 'add', '-A')
-  git(root, 'commit', '-q', '-m', 'base')
-  const base = git(root, 'rev-parse', 'HEAD')
   writeFileSync(join(root, 'side.txt'), 'after')
-  git(root, 'add', '-A')
-  git(root, 'commit', '-q', '-m', 'fix')
   mkdirSync(join(root, 'node_modules', 'dep'), { recursive: true })
 
   const calls: { args: string[]; cwd: string }[] = []
   function runGit(args: string[], cwd: string) {
     calls.push({ args, cwd })
-    // 가짜 Git 의 clone 은 일반 복제를 한다. 복사본 검사는 아래에서 실제로 넘긴 옵션과 detach 뒤의 파일을 본다.
-    const command = args[0] === 'clone' ? args.filter((arg) => arg !== '--shared' && arg !== '--no-checkout') : args
-    const done = memory.run(command, { cwd })
-    assert.notEqual(done.code, 129, done.stderr)
-    return { ok: done.code === 0, out: done.stdout.trim(), err: done.stderr.trim() }
+    const success = (out = '') => ({ ok: true, out, err: '' })
+    if (args[0] === 'rev-parse') {
+      if (args[1] === '--show-toplevel') return success(root)
+      if (args[2] === `${base}^{commit}`) return success(base)
+      return { ok: false, out: '', err: '기준 커밋이 없다' }
+    }
+    if (args[0] === 'clone') {
+      mkdirSync(join(args[5], '.git'), { recursive: true })
+      return success()
+    }
+    if (args[0] === 'checkout') {
+      assert.equal(args[3], base)
+      assert.ok(existsSync(join(cwd, '.git')))
+      writeFileSync(join(cwd, 'package.json'), '{}\n')
+      writeFileSync(join(cwd, 'side.txt'), 'before')
+      return success()
+    }
+    if (args[0] === 'ls-files') return success('package.json')
+    return assert.fail(`가짜 Git 에 없는 호출 ${args.join(' ')}`)
   }
-  return { root, base, git, runGit, calls }
+  return { root, base, runGit, calls }
 }
 
 describe('순서와 표', () => {
@@ -118,7 +118,7 @@ describe('순서와 표', () => {
 
 describe('기준 복사본', () => {
   test('복사본은 기준 커밋을 꺼낸 git 저장소이고 저장소의 node_modules 를 링크한다', () => {
-    const { root, base, git, runGit, calls } = repo()
+    const { root, base, runGit, calls } = repo()
     const dir = join(temp(), 'before')
     assert.deepEqual(makeBaseCopy(root, base, dir, runGit), { sha: base, linked: ['node_modules'] })
     assert.deepEqual(calls, [
@@ -127,9 +127,8 @@ describe('기준 복사본', () => {
       { args: ['checkout', '-q', '--detach', base], cwd: dir },
       { args: ['ls-files', '--', 'package.json', '**/package.json'], cwd: root },
     ])
-    assert.equal(git(dir, 'rev-parse', 'HEAD'), base)
     assert.equal(readFileSync(join(dir, 'side.txt'), 'utf8'), 'before')
-    assert.deepEqual(git(dir, 'ls-files').split('\n').sort(), ['.gitignore', 'package.json', 'side.txt'])
+    assert.equal(readFileSync(join(dir, 'package.json'), 'utf8'), '{}\n')
     assert.ok(lstatSync(join(dir, 'node_modules')).isSymbolicLink())
     assert.ok(existsSync(join(dir, 'node_modules', 'dep')))
   })
