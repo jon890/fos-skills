@@ -1899,8 +1899,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         return { code: 1, stdout: '', stderr, timedOut: false }
       }
       const accountChanged = () => stop(`Orca 의 선택 계정이 준비 중 바뀌었다. 남은 워크트리 ${worktree} 로 다시 띄운다`)
-      if (decided.accountsChanged()) return accountChanged()
-      if (reviewPr !== null && !reusedTerminal) {
+      const prepareReviewLaunch = reviewPr !== null && !reusedTerminal
+      if (prepareReviewLaunch) {
+        if (decided.accountsChanged()) return accountChanged()
         try {
           writeReviewLaunch(worktree, repo, reviewPr, limitOverride?.agent ?? null)
         } catch {
@@ -1928,7 +1929,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         }
       }
       try {
-        if (assignment && decided.accountsChanged()) {
+        if (!prepareReviewLaunch && decided.accountsChanged()) {
           await releaseUnstarted()
           return accountChanged()
         }
