@@ -52,6 +52,20 @@ orch board approval cancel "$APPROVAL_ID" --reason chat
 
 끝난 기록도 보려면 `list --full` 을 쓴다.
 
+외부 게시를 거절하면 전체 이력에 `declined v<버전>`이 나온다. 같은 카드의 `check`는 `APPROVAL-REJECT <id> 보내지 않음`과 종료 코드 1을 돌려준다.
+
+`$MESSAGE_ID`는 받은 거절 메시지 봉투의 ID다. 확인 결과에서 보드 값을 읽어 `$STEP_TEXT`와 `$ITEM_FINGERPRINT`를 채운다.
+
+```bash
+orch board approval decline-check "$APPROVAL_ID" --version "$VERSION" --message-id "$MESSAGE_ID"
+orch board approval decline-check "$APPROVAL_ID" --version "$VERSION" --message-id "$MESSAGE_ID" --finish
+orch board approval decline-check "$APPROVAL_ID" --version "$VERSION" --message-id "$MESSAGE_ID" --finish --step-text="$STEP_TEXT" --item-fingerprint "$ITEM_FINGERPRINT"
+```
+
+`--finish`만 주면 게시 대기를 마무리한다. 확인한 단계는 `--step-text`로 끝낸다. 해당 게시만 남은 요청은 `--close-item`을 함께 준다. 단계 연결이 없는 카드는 `--step-text`를 빼고 `--close-item`과 `--item-fingerprint`를 준다.
+
+성공은 종료 코드 0과 JSON 한 줄이다. `id`, `version`, `item`, `step`, `title`, `then`, `links`, `handled`, `connection`을 돌려준다. 보드에서 항목을 찾으면 `connection`에 `itemFingerprint`, `itemDone`, `stepText`, `stepDone`이 있다. 찾지 못하면 `connection`은 `null`이고, 단계가 하나로 특정되지 않으면 두 단계 값이 `null`이다. 거절이나 조회 및 저장 실패는 종료 코드 1과 stderr에 이유를 돌려주고, 필수 인자가 빠지거나 옵션 조합이 틀리면 종료 코드 2다.
+
 ## 한 항목의 worker 들
 
 worker 를 띄울 때 리뷰·검증은 대상 PR 의 항목(done 포함)에, 후속은 같은 업무 번호나 브랜치의 열린 항목에 worker 줄로 붙는다. 붙이면 `BOARD-ATTACH <항목> <역할>` 줄이 나온다. 역할은 `follow`, `review`, `verify`다. 같은 워크트리 재시도는 줄을 바꾸고 이 출력은 내지 않는다.

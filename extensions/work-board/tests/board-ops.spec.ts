@@ -1,7 +1,7 @@
 // 보드 동작 적용(modules/work-board/ops.ts)을 메모리 보드로 본다. 파일과 프로세스를 쓰지 않는다
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyOp, normalizeItem, stepsOf, type Board, type Item } from '../../../modules/work-board/ops.ts'
+import { applyOp, itemFingerprint, normalizeItem, stepsOf, type Board, type BoardOp, type Item } from '../../../modules/work-board/ops.ts'
 import { linesRev } from '../../../modules/work-board/item.ts'
 
 const board = (...items: Record<string, unknown>[]): Board => {
@@ -10,6 +10,35 @@ const board = (...items: Record<string, unknown>[]): Board => {
   return made
 }
 const snap = (value: Board) => JSON.stringify(value)
+
+test('게시 거절을 반영할 때 만료 표지만 정리하고 같은 신호로 다시 쓰지 않는다', () => {
+  const now = new Date('2026-12-16T00:00:00Z')
+  const closedAt = now.toISOString()
+  const old = { id: 'old', version: 1, closedAt: '2026-12-08T00:00:00Z' }
+  const retained = { id: 'retained', version: 2, closedAt: '2026-12-09T00:00:00Z' }
+  const b = board({ id: 'a', status: 'decide', next: ['1. 댓글 등록'], 'approval-decline-handled': [old, retained] })
+  const item = b.items[0]
+  const op: BoardOp = {
+    kind: 'approval-decline',
+    id: 'a',
+    approvalId: 'post',
+    version: 3,
+    closedAt,
+    itemFingerprint: itemFingerprint(item),
+    step: 1,
+    stepText: '1. 댓글 등록',
+    closeItem: false,
+    retainMs: 7 * 86_400_000,
+  }
+  assert.deepEqual(applyOp(op, b, now), { ok: true, changed: true, warnings: [] })
+  assert.equal(item.status, 'done')
+  assert.deepEqual(item['approval-decline-handled'], [retained, { id: 'post', version: 3, closedAt }])
+  const finished = snap(b)
+  assert.deepEqual(applyOp(op, b, now), { ok: true, changed: false, warnings: [] })
+  assert.equal(snap(b), finished)
+  const expired = applyOp(op, b, new Date(now.getTime() + op.retainMs + 1))
+  assert.match(expired.ok ? '' : expired.refusal.message, /보관 기간이 지났어요/)
+})
 
 test('set 이 새 항목을 만들면 바뀜으로 알리고 보드에 항목이 생긴다', () => {
   const b = board()

@@ -30,6 +30,13 @@ describe('표의 행', () => {
   test('보드 자동 진행 확인 명령은 전용 스크립트로 푼다', () => {
     assert.equal(ok(['board', 'auto-check', 'a']).command.script, 'board/auto-check.ts')
   })
+  test('거절 확인은 승인 스크립트로 연결하고 호출 Run을 자동 주입하지 않는다', () => {
+    const result = ok(['board', 'approval', 'decline-check', 'post-1', '--version', '1', '--message-id', 'msg_1'])
+    assert.equal(result.command.script, 'board/board-approval.ts')
+    assert.deepEqual(result.command.context, ['repo'])
+    assert.deepEqual(result.args, ['decline-check', 'post-1', '--version', '1', '--message-id', 'msg_1'])
+    assert.match(result.command.usage, /--version .*--message-id/)
+  })
   test('보드 사건 조회는 전용 스크립트로 풀고 저장소와 Run 을 채운다', () => {
     const result = ok(['board', 'events', '--json'])
     assert.equal(result.command.script, 'board/board-events.ts')
@@ -48,6 +55,7 @@ describe('표의 행', () => {
       'orch board approval list run': '기록의 run 을 쓴다',
       'orch board approval cancel run': '기록의 run 을 쓴다',
       'orch board approval check run': '기록의 run 을 쓴다',
+      'orch board approval decline-check run': '실제 호출 Run을 쓴다',
       'orch wait ack-lost loop-repo': '끊긴 worker 의 처리 기록만 쓴다. 루프를 보지 않는다',
       'orch loop stop specs-dir': '멈출 때는 지시서 폴더를 쓰지 않는다',
       'orch loop status run': '루프에 등록된 Run 을 모두 본다',

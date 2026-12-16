@@ -36,7 +36,7 @@ orch board approval add/list/cancel/check → board/board-approval.ts → lib/ap
 - **`hooks/block-approval-press.ts`(신규, PR2, 자리는 `skills/orch/hooks/`)**: Bash PreToolUse hook. 가린 명령(따옴표 안, heredoc, 주석 제외)에 `approvals.ts press` 가 낱말로 이어 있으면 거부한다. 파일 경로를 따옴표로 감싼 호출(`node "$ROOT/bin/approvals.ts" press`)도 잡고, `lib/approvals.ts` 를 여는 명령이나 커밋 메시지의 같은 글은 통과시킨다. `block-worker-terminal-send.ts` 와 같은 자리, 같은 꼴(`skills/orch/hooks/`, 거부할 때만 deny 를 낸다)이다. 에이전트가 승인 기록을 쓰는 가장 쉬운 길을 막는다. 셸 밖에서 우회하는 것은 막지 못한다.
 - **`register.js`(PR2)**: 그리기, 사람 입력, 파일 API 를 제공한다. Claude Code 훅은 Node 내장 모듈을 불러올 수 없어 경로 확인은 별도 프로세스에서 하고, 5초마다 읽는 일은 훅의 파일 API 에 남긴다. 파일 경로와 형식을 다루는 코드는 orch 에 있다. 판정 규칙(누가 누를 수 있나, 버전이 맞나)은 스크립트가 다시 확인하므로, 창의 판정은 버튼을 그릴지 정하는 데만 쓴다.
 - **루프(`loop/`)**: 바꾸지 않는다. 승인 대기를 만들지 않는다(스펙 「범위 밖」, DECISION10).
-- **보드 파일(`board.json`)**: 승인 대기를 담지 않는다(스펙 DECISION12). `--item`, `--step` 은 글로만 남기고 보드에 그 항목과 단계가 있는지 보지 않는다. 보드를 읽으면 보드 잠금과 얽히고, 틀린 번호는 코디네이터가 `list` 와 창에서 바로 본다.
+- **보드 파일(`board.json`)**: 승인 대기는 별도 승인 파일에 둔다. 등록 때 받은 `--item`, `--step`은 연결 값으로 남긴다. 게시 거절을 마무리할 때 코디네이터가 그 연결을 확인하고, 보드 변경과 처리 표지를 같은 트랜잭션으로 쓴다. [거절 기술 설계](../board-approval-decline/design.md#코디네이터의-마무리)를 따른다.
 
 ### 막는 것과 막지 못하는 것
 
@@ -68,12 +68,15 @@ orch board approval add/list/cancel/check → board/board-approval.ts → lib/ap
 | `approval list` | `board/board-approval.ts list` | `repo` | `orch board approval list [--full]` |
 | `approval cancel` | `board/board-approval.ts cancel` | `repo` | `orch board approval cancel <id> [--reason <이유>]` |
 | `approval check` | `board/board-approval.ts check` | `repo` | `orch board approval check <id> [--version <버전>]` |
+| `approval decline-check` | `board/board-approval.ts decline-check` | `repo` | [보드 안내의 거절 확인과 마무리](../../../skills/orch/references/board.md#승인-대기) |
 
 출력과 종료 코드는 스펙 REQ1~3, REQ10 을 그대로 쓴다. `orch board approval --help` 는 지금 진입점이 `approval` 을 동작으로 보지 않아 종료 코드 2 로 끝나므로, 두 낱말 동작의 앞 낱말 뒤 `--help` 를 그 낱말로 시작하는 동작의 usage 로 답하게 진입점과 `helpText` 를 넓힌다(스펙 REQ4 인수 조건). id 는 `^[A-Za-z0-9][A-Za-z0-9._-]*$` 꼴만 받는다. 공백이나 `:` 는 한 줄 출력과 버튼 키를 깬다. `--full` 은 진입점(`skills/orch/bin/orch.ts` 의 `stripFull`)이 떼고 `ORCH_OUTPUT=full` 로 넘기므로 스크립트는 `lib/output.ts` 의 `fullAsked()` 로 읽는다. `add`, `cancel` 은 자기 `ORCA_TERMINAL_HANDLE` 을 "approval 꼴" 로 판정해 worker 거나 판정하지 못하면 종료 코드 1 이다. 판정이 Orca 조회 시간 초과로 끝나면 stderr 에 알리고 한 번 다시 묻는다(`lib/approvals.ts` 의 `checkSelfWorkerRetrying`). 터미널 변수가 없는 셸은 worker 가 아니므로 받되 `command` 종류만 거절한다(버튼이 그 터미널을 쓴다). 기다린 시간은 `bin/worker-marks.ts` 의 멈춤 시간과 같은 꼴(`N분`, 60분부터 `N시간`, 하루부터 `N일`)이다. `list --full` 의 끝난 줄은 `APPROVAL <id> <kind> <상태> v<버전> <제목>` 이다. 상태 낱말은 아래 표의 영문 값이다.
 
 ### 저장 꼴
 
 위치는 `<orch 루트>/state/approvals.json` 이다. 저장소마다 하나이고, 그 저장소의 모든 Run 이 함께 쓴다(스펙 DECISION23). `docs/data-schema.md` 「orch 루트에 더하는 파일」 에 행을 더한다.
+
+거절 버튼을 쓰기 전에 같은 승인 파일을 읽는 보드 창, 코디네이터와 루프를 함께 갱신한다. 이전 번들은 새 `declined` 상태를 읽지 못한다.
 
 ```json
 {
@@ -104,14 +107,15 @@ orch board approval add/list/cancel/check → board/board-approval.ts → lib/ap
 | 칸 | 뜻 |
 | --- | --- |
 | `seq` | 마지막으로 매긴 버전. `add` 마다 1 늘린다. 기록을 7일 뒤 지워도 줄지 않으므로 같은 id 로 다시 올려도 버전이 겹치지 않는다 |
-| `state` | `open`(열림), `approved`(승인, 아직 안 씀), `used`(사용함), `revise`(고쳐 달라), `cancelled`(취소), `replaced`(바뀜) |
+| `state` | `open`(열림), `approved`(승인, 아직 안 씀), `used`(사용함), `revise`(고쳐 달라), `declined`(보내지 않음), `cancelled`(취소), `replaced`(바뀜) |
 | `preview` | `command` 는 null. 경로는 `add` 때 절대경로로 바꿔 둔다 |
 | `real` | `real` 종류만 `{ target, change, rollback }` |
 | `command` | `command` 종류만 채운다. 한글로 시작하거나 명령 꼴이 아닌 한글 문장이면 `add` 가 사용법 오류로 거절하고 `--kind step` 을 안내한다. 다른 머신의 명령일 수 있어 PATH 는 보지 않는다 |
 | `links` | 게시 대상 주소 목록. `add --link` 를 여러 번 받는다. https 주소만 받는다. 칸이 없는 옛 기록은 빈 목록으로 읽는다 |
-| `press` | 창이 쓴다. `{ action: "approve"\|"revise", terminal, origin, at, nonce }`. `terminal` 은 `press` 스크립트가 읽은 자기 `ORCA_TERMINAL_HANDLE`, `origin` 은 창이 받은 누름 이벤트의 `origin.kind`(없으면 `"none"`), `nonce` 는 누를 때 만든 임의 값(`randomUUID`)이고 신호 payload 에 같이 실린다 |
-| `closedAt` | 끝난 시각. `approved`, `revise` 는 누른 시각, `used` 는 `check` 통과 시각, 나머지는 그 명령의 시각이다. 7일 정리의 기준이다 |
-| `note` | 고쳐 달라 글 |
+| `press` | 창이 쓴다. `{ action, terminal, origin, at, nonce }`. 동작은 `approve`, `revise`, `decline` 중 하나다. `terminal`은 스크립트의 `ORCA_TERMINAL_HANDLE`이고 `origin`은 누름 이벤트의 출처다. 누를 때 만든 `nonce`를 신호에도 싣는다 |
+| `closedAt` | 닫힌 시각. `approved`, `revise`, `declined`는 누른 시각이고 `used`는 `check` 통과 시각이다. 이력의 7일 보관 기준이다 |
+| `declineHandledAt` | 코디네이터가 거절을 마무리한 시각이다. 이 값이 없는 옛 기록과 미처리 기록도 읽는다 |
+| `note` | 수정 요청 글 또는 선택 입력한 거절 이유. 거절 이유가 비어 있으면 `null`이다 |
 | `reason` | `cancel --reason` 의 값 |
 
 상태 바꾸기:
@@ -128,14 +132,16 @@ stateDiagram-v2
   [*] --> open: add
   open --> approved: 창 승인(press approve)
   open --> revise: 창 고쳐 달라(press revise)
+  open --> declined: 외부 게시 보내지 않음(press decline)
   open --> cancelled: cancel
   open --> replaced: 같은 종류의 add
   approved --> open: 신호 보내기 실패로 되돌림
   revise --> open: 신호 보내기 실패로 되돌림
+  declined --> open: 전달 거부를 확인해 되돌림
   approved --> used: check 통과
   class open open
   class used,approved done
-  class revise,cancelled,replaced stop
+  class revise,declined,cancelled,replaced stop
 ```
 
 다른 종류의 add 는 이 전이를 타지 않는다. `--replace-kind` 가 있을 때만 같은 화살표로 닫는다. `--keep-open` 은 종류가 달라도 open 에 머문다.
@@ -147,23 +153,24 @@ stateDiagram-v2
 ```text
 node bin/approvals.ts where --repo <주 checkout>      → 승인 파일 절대경로 한 줄
 node bin/approvals.ts self                              → {"terminal":"term_…"|null,"worker":true|false|null}
-node bin/approvals.ts press <id> <버전> approve|revise [--note=<글>] --origin <kind> --repo <주 checkout>
+node bin/approvals.ts press <id> <버전> approve|revise|decline [--note=<글>] --origin <kind> --repo <주 checkout>
                                                          → 0 이면 PRESS-OK <메시지 id>, 1 이면 stderr 한 줄 이유
 ```
 
 - `self` 의 `worker` 는 "approval 꼴" 판정이다. 조회가 실패하면 null 이고, 그 까닭이 Orca 조회 시간 초과면 `timeout` 이 참이다. 창은 null 과 true 모두 버튼을 숨기지만 안내는 나눈다. null 이면 "곧 다시 확인해요" 를 보이고(시간 초과면 "Orca 응답이 늦어" 와 걸린 시간을 붙인다) 10초 뒤 한 번 더 확인한다. worker 창처럼 보여 메인 세션이 아닌 것으로 읽히지 않게 하려는 것이다. `terminal` 이 null 이면(Orca 밖에서 연 창) worker 가 아닌 것으로 보고 버튼을 보인다. Orca worker 는 늘 Orca 터미널 변수를 갖기 때문이다(사용자 2026-11-10). 창은 승인 대기가 처음 보일 때 한 번 released 까지 읽고, 그 뒤 승인 대기가 있는 동안 60초마다 `self --live`(active 와 남은 터미널 상태만)로 다시 읽는다. 승인 대기가 없으면 읽지 않는다. 조회가 무겁기 때문이다. 일반 터미널이 `worker-start --terminal` 로 worker 가 될 수 있고, worker 가 released 가 되려면 먼저 그 상태들을 지나기 때문이다. 한 번 worker 로 본 터미널은 그 세션 동안 worker 로 둔다. released 까지 읽은 전체 조회가 한 번 성공하기 전에는 `--live` 로 넘어가지 않는다. 읽는 동안은 "누를 수 있는 창인지 확인하는 중이에요" 를 보이고 버튼을 그리지 않는다. `command` 대기도 worker 가 아닐 때만 "명령 채우기" 를 그린다. worker 창에서 버튼을 숨긴 이유는 "코디네이터 창이나 다른 창에서 누르세요" 한 줄로 보인다. 그사이 빠진 경우도 `press` 가 released 까지 다시 판정해 거절한다.
-- `press` 차례:
+- 승인과 수정 요청의 `press` 차례:
   1. 자기 `ORCA_TERMINAL_HANDLE` 이 있으면 「approval 꼴」 로 판정해 worker 거나 실패면 거절한다. 없으면(Orca 밖 창) 판정 없이 지나가고 `press.terminal` 은 null 이다.
   2. 잠금 안에서 그 id 의 가장 늦은 기록이 그 버전이고 `open` 인지 본다. 아니면 그 기록의 상태로 이유를 고른다: 다른 버전이면 「내용이 바뀌었어요」, `approved`·`revise` 면 「다른 창에서 이미 눌렀어요」, `cancelled` 면 「코디네이터가 거뒀어요」. 맞으면 `state`, `closedAt`, `press`(nonce 포함)를 쓰고 잠금을 푼다.
   3. 잠금 밖에서 `orca orchestration send --to run:<기록의 run> --type status --subject "APPROVED <id> <버전>"`(고쳐 달라면 `REVISE`)과 `--payload {"source":"board-approval","action","id","version","nonce"}` 를 보낸다. `--from` 은 주지 않는다. Orca 터미널에서는 보낸 쪽이 그 터미널로 정해진다(`lib/questions.ts` 머리 주석: 터미널에서는 `--from run:` 이 거부돼 보낸 쪽이 `term_*` 다). PR1 실측(2026-11-10)에서 `--from` 을 주지 않으면 프로세스의 터미널이 `from_handle` 이었다(`core/message-fields.ts` 머리 주석). 본문은 제목, `then`, 미리보기 경로, 고쳐 달라 글이다.
   4. 실패하면 잠금 안에서, 그 기록이 아직 2단계에서 쓴 `press.nonce` 그대로일 때만 `open` 으로 되돌리고 `press`, `closedAt` 을 지운다. 이유를 내고 1 로 끝난다.
   5. 성공하면 기록을 다시 쓰지 않는다. 메시지는 `check` 가 payload 의 nonce 로 찾는다.
 - 글은 `--note=<글>` 한 낱말로 준다. `-` 로 시작하는 글이 옵션으로 읽히지 않게 하려는 것이다.
-- 창은 0 이면 다음 읽기를 기다리지 않고 그 대기를 상자에서 뺀다. 1 이면 toast 에 이유를 보이고 상자는 그대로다.
+- 외부 게시 거절은 `question` 유형과 `DECLINED <id> <버전>` 제목으로 보낸다. 이유는 선택이며 본문에는 카드 제목과 입력한 이유를 담는다. 발송 실패의 확인과 복구, 코디네이터의 메시지 ID 및 버전과 nonce 대조는 [거절 기술 설계](../board-approval-decline/design.md#인터페이스와-데이터)를 따른다.
+- 창은 성공한 카드의 ID와 버전이 같은 행을 즉시 뺀다. 실패하면 이유를 표시한다. 두 경우 모두 목록을 다시 읽는다.
 
 ### 버튼과 누른 사람 이벤트 (PR2)
 
-- 버튼 키는 `approval:<id>:<버전>:<approve|revise|fill>` 이다. 다시 그릴 때 버전이 바뀌면 키도 바뀐다.
+- 버튼 키는 카드 ID, 버전, 동작을 포함한다. 답을 보내는 동안 같은 ID와 버전의 답 버튼과 입력칸을 잠근다.
 - `register.js` 는 이미 `ui.press`, `ui.input` 훅(`recordInput`)을 건다. 이 훅에서 마지막 이벤트의 `origin?.kind ?? 'none'` 을 메모리에 남기고, 승인 버튼의 `onPress` 와 글칸의 `onSubmit` 은 받은 이벤트의 `origin?.kind` 를, 없으면 메모리의 값을 `--origin` 으로 넘긴다. 이 값은 판정이 아니라 나중에 확인할 기록이다. 버튼을 막는 조건으로 쓰지 않는다. `ui.press`, `ui.input` 이벤트에는 `origin` 필드가 없다(`behavior.md` 「네트워크 조회」, 2026-11-10 실측에서 기록이 모두 `none` 이었다). 그래서 훅이 호출을 일으킨 쪽 `next.origin.plugin` 을 대신 남기고 사람이 누른 버튼은 `engine` 이다. 훅은 `onPress`, `onSubmit` 보다 먼저 돈다. 출처를 믿을 만한지 아직 모르는 채 조건으로 걸면 모든 버튼이 멈출 수 있어 기록만 한다. 모델은 창의 버튼을 누를 수 없고 플러그인 코드만 누름을 만든다. 출처를 조건으로 올릴지는 실제 이벤트 꼴을 잰 뒤 다시 정한다.
 - 미리보기는 「미리보기 열기」 버튼과 흐린 경로로 보인다. 버튼은 `$.process.run(['sh', '-c', 'open "$1" 2>/dev/null || xdg-open "$1"', 'sh', <경로>])` 를 부른다. 처음 설계는 `Link` 에 `file://` 주소를 주고 안 열리면 버튼을 쓰는 것이었지만, 터미널 링크(OSC 8)가 로컬 파일을 여는지는 터미널마다 달라 모든 터미널을 재지 못하므로 버튼으로 정했다. 같은 버튼 키 꼴(`approval:<id>:<버전>:open`)을 쓴다.
 - 「고쳐 달라」 의 글칸은 같은 자리에 `Input`(label 「고칠 내용」, submitLabel 「보내기」, rows 3)을 그린다. 제출 이벤트(`ui.input`)도 같은 방식으로 `origin` 을 남긴다.
