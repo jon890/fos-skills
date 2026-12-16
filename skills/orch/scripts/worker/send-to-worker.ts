@@ -671,6 +671,9 @@ async function send(argv: string[]): Promise<number> {
     described = describe(a.dispatch)
     const mainGuard = guardWrite(mainCheckout(described.worktree || current().cwd), 'worker send', a.notMain, { dispatch: a.dispatch, worktree: described.worktree })
     if (mainGuard.code !== 0) return mainGuard.code
+    if (/\brebase\b|리베이스/i.test(body)) {
+      err('WARN: 공통 지시서에 따라 이미 push 한 브랜치는 rebase 나 강제 push 없이 기준 브랜치를 merge 로 합친다.')
+    }
     const { status, handle } = described
     const decisionAck = a.replyTo && isDecisionAck(body) ? a.replyTo : null
     if (decisionAck && !ACTIVE.has(String(status))) return 3

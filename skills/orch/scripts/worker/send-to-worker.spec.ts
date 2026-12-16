@@ -324,6 +324,29 @@ test('함수로 부를 때 cwd 옵션의 폴더에서 상대 경로를 읽고 Or
 
 describe('살아 있는 dispatch', () => {
   // 가짜 orca 를 실제 프로세스로 띄워 성공, 거절(종료 코드 5), 답장 경로의 인자와 출력 경계를 함께 본다
+  test('본문에 rebase 가 있으면 기준 브랜치를 merge 하라고 경고하고 원문을 보낸다', async () => {
+    state({ dispatches: worker('running') })
+    const body = 'develop 위로 REBASE 해'
+    const result = await send('--body', body, '--no-reply')
+    assert.equal(result.code, 0, both(result))
+    assert.match(result.stderr, /공통 지시서.*merge/)
+    assert.ok(lines('orca orchestration send')[0]?.includes(`--body ${body}`), logText())
+  })
+
+  test('본문 파일에 리베이스가 있으면 경고하고 다른 지시에는 경고하지 않는다', async () => {
+    state({ dispatches: worker('running') })
+    const file = join(tmp, 'body.txt')
+    writeFileSync(file, 'develop 위로 리베이스해\n')
+    const warned = await send('--body-file', file, '--no-reply')
+    assert.equal(warned.code, 0, both(warned))
+    assert.match(warned.stderr, /공통 지시서.*merge/)
+    assert.ok(lines('orca orchestration send')[0]?.includes('--body develop 위로 리베이스해'), logText())
+
+    const clean = await send('--body', 'develop 을 merge 해', '--no-reply')
+    assert.equal(clean.code, 0, both(clean))
+    assert.doesNotMatch(clean.stderr, /공통 지시서.*merge/)
+  })
+
   test('대기 메시지가 전달되면 조건을 남기고 다음 지시가 전달되면 대기를 푼다', async () => {
     const directory = join(tmp, 'machine', 'worker-holds')
     state({ dispatches: worker('running') })
