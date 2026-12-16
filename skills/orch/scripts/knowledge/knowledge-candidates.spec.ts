@@ -16,6 +16,8 @@ import { inProcess } from '../../tests/helpers/in-process.ts'
 import { linkedWorktree, repoRunner, repoTop } from '../../tests/helpers/repo-git.ts'
 import { withGitTop } from '../../../../modules/work-board/path.ts'
 import { main } from './knowledge-candidates.ts'
+import { PublicGit } from '../../tests/helpers/public-git.ts'
+import { docPath, renderDoc } from '../core/knowledge-public.ts'
 import type { InProcessOptions } from '../../tests/helpers/in-process.ts'
 
 let sandbox: string
@@ -381,5 +383,64 @@ describe('지식 파일 거두기', () => {
     const got = await run(['harvest'])
     assert.equal(got.code, 1)
     assert.match(got.stdout, /^KNOWLEDGE-FILE-ERROR /)
+  })
+})
+
+describe('공개 지식 검색과 원고 확인', () => {
+  const publicRunner =
+    (git: PublicGit): InProcessOptions['runner'] =>
+    (argv, opts) =>
+      git.runner(argv, opts)
+  function remote(git: PublicGit, files: Record<string, string>): string {
+    mkdirSync(join(repo, '.orch'), { recursive: true })
+    writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ knowledge: { public_remote: 'https://github.com/jon890/fos-skills.git' } }))
+    const commit = git.commit(Object.fromEntries(Object.entries(files).map(([p, text]) => [p, git.doc(text)])))
+    git.remote.main = commit
+    return commit
+  }
+  const doc = renderDoc({
+    topic: 'Codex 리뷰 설정',
+    verified: '2026-12-16',
+    context: ['리뷰 설정은 저장소 Settings 의 Code review 메뉴에 있다'],
+    evidence: ['https://example.com/docs/review 공식 문서'],
+  })
+
+  test('search 는 기본 브랜치 고정 커밋의 공개 문서 경로, 확인 날짜, 근거, 다시 읽는 방법을 낸다', async () => {
+    const git = new PublicGit()
+    const commit = remote(git, { [docPath('codex-리뷰-설정')]: doc, 'README.md': '# r' })
+    const r = await run(['search', '--topic', 'codex 리뷰'], repo, publicRunner(git))
+    assert.equal(r.code, 0, r.stderr)
+    const lines = r.stdout.trim().split('\n')
+    assert.equal(lines[0], `KNOWLEDGE-PUBLIC-HIT ${docPath('codex-리뷰-설정')} 확인 2026-12-16 커밋 ${commit.slice(0, 12)} 주제 Codex 리뷰 설정`)
+    assert.equal(lines[1], '  근거 https://example.com/docs/review 공식 문서')
+    assert.match(lines[2], new RegExp(`^  읽기 git --git-dir .+cache\\.git show ${commit}:docs/knowledge/public/codex-리뷰-설정\\.md$`))
+  })
+
+  test('search 는 맞는 문서가 없으면 NONE 과 0, 원격 조회 실패는 FAIL 과 1, 설정이 없으면 설정 안내와 0 으로 나눈다', async () => {
+    const git = new PublicGit()
+    const commit = remote(git, { [docPath('codex-리뷰-설정')]: doc })
+    const none = await run(['search', '--topic', '배포 알림'], repo, publicRunner(git))
+    assert.deepEqual([none.code, none.stdout.trim()], [0, `KNOWLEDGE-PUBLIC-NONE 배포 알림 커밋 ${commit.slice(0, 12)}`])
+    git.fail.add('ls-remote')
+    const failed = await run(['search', '--topic', '배포 알림'], repo, publicRunner(git))
+    assert.equal(failed.code, 1)
+    assert.match(failed.stdout, /^KNOWLEDGE-PUBLIC-FAIL 원격 조회 실패/)
+    writeFileSync(join(repo, '.orch', 'config.json'), '{}')
+    const unset = await run(['search', '--topic', '배포 알림'], repo, publicRunner(git))
+    assert.deepEqual([unset.code, unset.stdout.trim()], [0, 'KNOWLEDGE-NO-CONFIG orch config set knowledge.public_remote <fos-skills 원격 주소>'])
+  })
+
+  test('확인 날짜가 없는 공개 문서는 날짜 모름으로 낸다', async () => {
+    const git = new PublicGit()
+    remote(git, { [docPath('codex-리뷰-설정')]: doc.replace('마지막 확인: 2026-12-16', '마지막 확인: 모름') })
+    const r = await run(['search', '--topic', 'Codex 리뷰 설정'], repo, publicRunner(git))
+    assert.match(r.stdout, /^KNOWLEDGE-PUBLIC-HIT docs\/knowledge\/public\/codex-리뷰-설정\.md 확인 날짜 모름 /)
+  })
+
+  test('public 은 확인한 원고 버전 없이 확인을 받지 않고, 없는 묶음이면 1 로 거절한다', async () => {
+    assert.equal((await run(['public', '--bundle', 'ab12cd34', '--confirm', '공식 문서를 열어 확인했다'])).code, 2)
+    assert.equal((await run(['public', '--bundle', 'ab12cd34', '--confirm', 'x', '--exclude', 'a', '--version', '1'])).code, 2)
+    const r = await run(['public', '--bundle', 'ab12cd34', '--version', '1', '--confirm', '공식 문서를 열어 확인했다'])
+    assert.deepEqual([r.code, r.stdout.trim()], [1, 'KNOWLEDGE-PUBLIC-REFUSED 묶음 ab12cd34 이 없다'])
   })
 })

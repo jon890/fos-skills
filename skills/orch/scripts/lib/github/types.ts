@@ -105,6 +105,10 @@ export interface GitHub {
     // HEAD 가 matchHead 일 때만 머지한다. 성공해도 gh 출력을 돌려준다
     merge(n: number | string, how: { method: string; matchHead: string }): Got<GhText>
     editBase(n: number | string, base: string): Got<string>
+    // 새 PR 을 연다(gh pr create). 출력 끝 줄이 PR 주소다. 공개 지식 게시(lib/records/knowledge-public-publish.ts)가 쓴다
+    create(ref: RepoRef, pr: { head: string; base: string; title: string; body: string }, read: { cwd: string }): Got<string>
+    // 열린 PR 의 제목과 본문을 고친다(gh pr edit)
+    edit(ref: RepoRef, n: number, text: { title: string; body: string }, read: { cwd: string }): Got<string>
     // PR 의 일반 댓글(issues/<n>/comments)을 단다
     comment(ref: RepoRef, n: number | string, body: string, read: { cwd: string }): Got<string>
     // head 이름마다 그 이름을 head 로 둔 PR(만든 시각 역순 5개). 응답에 없는 이름은 담지 않는다(정리의 묶음 조회)

@@ -402,3 +402,23 @@ test(
     assert.ok(JSON.parse(readFileSync(file, 'utf8')).ack_notice_at)
   }),
 )
+
+test(
+  '공개 지식 요청은 보드 카드와 받는 메인 알림 없이 전달로 적고, 공개 층 처리가 받기 여부를 보낸 쪽에 답한다',
+  world(async () => {
+    const at = new Date(Date.now() - 3 * 3600_000).toISOString()
+    const file = record({ created_at: at, delivery_id: 'knowledge-public-2026-12-16-1', delivery_state: 'pending', response_version: 1, board: { to: 'req-repo-1', from: null, pending: ['to'] } })
+    await notifyUnacked(ctx(), state)
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    assert.deepEqual([saved.delivery_state, saved.to_run, saved.board.pending], ['delivered', 'rB', []])
+    assert.equal(existsSync(join(repo, '.orch/board.json')), false, '보드에 카드를 만들지 않는다')
+    // 받는 저장소에 공개 지식 송신 저장소 목록이 없어 보류로 답한다. 받는 메인에게 요청 알림은 보내지 않는다
+    assert.equal(saved.state, 'held')
+    assert.deepEqual(
+      sends().map((message) => message[message.indexOf('--to') + 1]),
+      ['run:rA'],
+    )
+    await notifyUnacked(ctx(), state)
+    assert.equal(sends().length, 1, '다음 틱에 같은 답이나 미확인 알림을 다시 보내지 않는다')
+  }),
+)

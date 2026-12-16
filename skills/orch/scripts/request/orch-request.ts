@@ -70,6 +70,7 @@ import { rawSection } from '../core/config-zone.ts'
 import { mainCheckout, repoArgProblem } from '../lib/git.ts'
 import { findReceivingMain, resolveReceiver, runAlive } from '../lib/coordinator/main-coordinator.ts'
 import { shQuote } from '../lib/py.ts'
+import { isPublicDelivery } from '../core/knowledge-public.ts'
 import {
   allocateNumber,
   answerRequest,
@@ -303,7 +304,8 @@ function sendDelivery(values: Values): number {
     const { main } = findReceivingMain(repo, fromRepo)
     if (main.kind === 'unknown') throw new RequestFailure(1, 'REQUEST-MAIN-UNKNOWN', main.error)
     if (main.kind === 'none') throw new RequestFailure(3, 'REQUEST-NO-MAIN', `${repo} 에 메인이 없다`)
-    if (main.run === run) throw new RequestFailure(3, 'REQUEST-SELF', `${run} 은 받는 저장소의 메인이다`)
+    // 공개 지식 요청은 같은 저장소의 메인도 받는 쪽 공개 처리에 등록한다(knowledge-public-repo 설계 「수신과 최종 승인」)
+    if (main.run === run && !isPublicDelivery(deliveryId)) throw new RequestFailure(3, 'REQUEST-SELF', `${run} 은 받는 저장소의 메인이다`)
     return main.run
   })
   const { record } = saved

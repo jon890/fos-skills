@@ -22,7 +22,7 @@ export type MemoryMethod =
   | 'repos.behindBy' | 'repos.rest' | 'repos.urlAsync'
   | 'pulls.byHeads' | 'pulls.closedByHeads' | 'pulls.byNumbers' | 'pulls.replyRows' | 'pulls.titlesAsync'
   | 'pulls.view' | 'pulls.files' | 'pulls.texts' | 'pulls.reviews' | 'pulls.unresolvedThreads' | 'pulls.updateBranch'
-  | 'pulls.viewJson' | 'pulls.list' | 'pulls.merge' | 'pulls.editBase' | 'pulls.comment'
+  | 'pulls.viewJson' | 'pulls.list' | 'pulls.merge' | 'pulls.editBase' | 'pulls.comment' | 'pulls.create' | 'pulls.edit'
   | 'checks.rollup' | 'checks.headRuns' | 'checks.run' | 'checks.job' | 'checks.runJobs' | 'checks.commitStatuses'
   | 'checks.checkRun' | 'checks.jobLog' | 'checks.reviewRuns' | 'checks.rerunFailed' | 'checks.rateLimitReset'
   | 'repos.permissionText'
@@ -100,6 +100,8 @@ export type MemoryState = {
   repoFacts: Record<string, unknown>
   // "<owner/repo>:<브랜치>:<경로>" 마다 파일 글
   contents: Record<string, string>
+  // pulls.create 가 새 PR 의 headRefOid 로 쓸 브랜치별 커밋
+  heads: Record<string, string>
 }
 
 export function emptyMemoryState(): MemoryState {
@@ -107,7 +109,7 @@ export function emptyMemoryState(): MemoryState {
     requiredChecks: {}, user: null, permissions: {}, repo: {}, prs: {}, threads: {}, files: {}, texts: {}, reviews: {},
     headRuns: {}, runs: {}, jobs: {}, runJobs: {}, commitStatuses: {}, checkRuns: {}, jobLogs: {}, reviewRuns: {},
     rateLimits: null, updated: [], reruns: [], behind: {}, mergeStdout: '', merges: [], edits: [], comments: [], replies: {}, rest: {},
-    issues: {}, nextId: 100, repoFacts: {}, contents: {},
+    issues: {}, nextId: 100, repoFacts: {}, contents: {}, heads: {},
   }
 }
 
@@ -368,6 +370,20 @@ export class MemoryGitHub implements GitHub {
       if (pr) pr.baseRefName = base
       this.state.edits.push({ n: String(n), base })
       return ''
+    }),
+    // 다음 번호로 OPEN PR 을 만든다. head 커밋은 state.heads 에 테스트가 둔 값이다(없으면 비운다)
+    create: (ref, pr, read) => this.answer('pulls.create', [ref, pr, read], ghArgv.createPr(ref, pr, read), ref.host, () => {
+      const n = Math.max(0, ...Object.keys(this.state.prs).map(Number).filter(Number.isFinite)) + 1
+      const url = `https://${ref.host}/${ref.slug}/pull/${n}`
+      this.state.prs[String(n)] = { state: 'OPEN', headRefName: pr.head, baseRefName: pr.base, title: pr.title, body: pr.body, url, headRefOid: this.state.heads[pr.head] ?? '', createdAt: new Date().toISOString() }
+      return `${url}\n`
+    }),
+    edit: (ref, n, text, read) => this.answer('pulls.edit', [ref, n, text, read], ghArgv.editPr(ref, n, text, read), ref.host, () => {
+      const pr = this.pr(n)
+      if (!pr) return undefined
+      pr.title = text.title
+      pr.body = text.body
+      return `${String(pr.url ?? '')}\n`
     }),
     comment: (ref, n, body, read) => this.answer('pulls.comment', [ref, n, body, read], ghArgv.comment(ref, n, body, read), ref.host, () => {
       this.state.comments.push({ n: String(n), body })

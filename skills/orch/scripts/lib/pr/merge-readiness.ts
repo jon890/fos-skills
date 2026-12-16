@@ -6,6 +6,11 @@
 // gh 와 git 의 인자, cwd, 캐시 옵션은 옮기기 전 호출과 같다. 테스트의 가짜 실행기가 인자로 응답을 고른다.
 // 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
 
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { checkPublicMerge, mergeProblem } from '../records/knowledge-public-merge.ts'
+import { PUBLIC_DIR } from '../../core/knowledge-public.ts'
+import { readKeys } from '../../core/config-zone.ts'
 import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, prHold, watchedDirs } from '../../core/auto-merge.ts'
 import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headCheckRows, rollupMissesCompletedRun, rulesRequire } from '../../core/checks.ts'
 import type { RequiredRule } from '../../core/config-keys.ts'
@@ -88,6 +93,7 @@ export const READ_ORDER: readonly FactName[] = [
   'acceptedCommits',
   'newPlanDirs',
   'files',
+  'publicMerge',
   'baseMigrations',
   'privateWords',
   'holdBody',
@@ -590,6 +596,13 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const accepted = acceptedCandidates(c.snapshot, c.policy).filter((commit) => fetchPrRefs(c.target) && acceptsVerifiedCommit(c.target.repo, c.target.head, commit, c.target.base, { rules }))
     return { ok: true, value: accepted }
   },
+  // 공개 지식 경로를 바꾼 PR 만 읽는다. 최신 base 를 받아 그 커밋과 HEAD 를 합친 결과를 검사한다
+  publicMerge(c) {
+    if (!fetchPrRefs(c.target)) return fail('공개 지식 검사에 필요한 base 나 HEAD 를 받지 못했다')
+    const base = git('rev-parse', '-q', '--verify', `refs/remotes/origin/${c.target.base}^{commit}`).stdout.trim()
+    if (!base) return fail('공개 지식 검사에 필요한 base 커밋을 읽지 못했다')
+    return { ok: true, value: mergeProblem(checkPublicMerge(c.target.repo, base, c.target.head)), head: c.target.head }
+  },
   // gh pr view 의 files 는 100개까지다. 그 개수면 completePullFiles 가 나머지를 다시 읽는다.
   // REST 도 3000개에서 잘린다. 그 개수면 같은 함수가 git diff 로 전체를 읽고, 구하지 못하면 잘린 목록으로 통과시키지 않는다.
   files(c) {
@@ -690,6 +703,17 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
 }
 
 // 설정과 명령줄 값으로 판단 기준을 정한다
+// 공개 지식을 받는 저장소(knowledge.public_sources 가 있다)이거나 공개 경로가 이미 있는 저장소만 공개 지식 검사를 켠다.
+// 다른 저장소의 PR 마다 바뀐 파일 목록을 더 읽지 않으려는 것이다. 설정을 읽지 못하면 검사를 켠다. 공개 경로를 처음 만드는 PR 이 검사 없이 지나가지 않게 하려는 것이다
+function publicKnowledgeRepo(repo: string, config: ReturnType<typeof loadConfig>): boolean {
+  if (existsSync(join(repo, PUBLIC_DIR))) return true
+  try {
+    return (readKeys(config, 'knowledge', ['public_sources']).public_sources?.length ?? 0) > 0
+  } catch {
+    return true
+  }
+}
+
 export function readinessPolicy(repo: string, read: ReadOptions): ReadinessPolicy {
   const config = loadConfig(repo)
   const autoMerge = autoMergeConfig(config)
@@ -703,6 +727,7 @@ export function readinessPolicy(repo: string, read: ReadOptions): ReadinessPolic
     privateWords: readPrivateWords().length > 0,
     blockSkippedRequired: blockSkippedRequiredOf(config),
     requiredRules: requiredRulesOf(config),
+    publicKnowledge: publicKnowledgeRepo(repo, config),
   }
 }
 

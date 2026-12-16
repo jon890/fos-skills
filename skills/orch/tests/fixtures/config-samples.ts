@@ -183,6 +183,8 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     search: { good: [['python3', 'find.py', '--tsv'], ['find']], bad: [[], [''], 'find', [1], null] },
     search_timeout_sec: { good: [1, 20], bad: [0, -1, 1.5, '20', null] },
     stale_days: { good: [1, 365], bad: [0, -1, 1.5, '365', null] },
+    public_sources: { good: [['/repos/notes'], ['notes', 'blog']], bad: [[], [''], 'notes', [1], null] },
+    public_remote: { good: ['https://example.com/fos-skills.git', '../fos-skills'], bad: ['', '  ', 1, null] },
   },
   remote: {
     host: { good: ['homeserver', 'fos-ci.internal', 'h_1'], bad: ['', '-oProxyCommand=x', 'a b', 'user@host', 1, null] },

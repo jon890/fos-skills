@@ -434,3 +434,78 @@ describe('명령', () => {
     assert.deepEqual(done.spawned, [])
   })
 })
+
+describe('공개 층 보내기', () => {
+  function addPublic(topic: string, source = 'https://example.com/docs 공식 문서') {
+    return addCandidate(repo, { layer: '공개', topic, fact: `${topic} 설정 화면 위치`, source, kind: '새 사실', from: '코디네이터', date: '2026-12-11' }).id
+  }
+
+  test('보낼 후보가 모두 공개 층이면 첫 승인 때 후보와 사실을 고정하고 공개 전송 식별자와 데이터 블록으로 보낸다', async () => {
+    const a = addPublic('Codex 리뷰 설정')
+    bundle()
+    const { deps: d, calls } = deps()
+    const { code, lines } = await send(d)
+    assert.equal(code, 0)
+    assert.deepEqual(lines, ['KNOWLEDGE-SENT R12 1'])
+    assert.equal(calls.delivers[0].deliveryId, 'knowledge-public-2026-12-12-3')
+    const day = readKnowledgeState(repo).days['2026-12-12']
+    assert.equal(day.public?.destination, context, '처음 고른 목적지를 고정한다')
+    assert.deepEqual(
+      day.public?.candidates.map((c) => [c.id, c.layer, c.facts.length]),
+      [[a, '공개', 1]],
+    )
+    const body = readFileSync(calls.delivers[0].bodyFile, 'utf8')
+    assert.match(body, /```orch-knowledge-public\n\{"kind":"orch-knowledge-public","version":1/)
+    assert.match(status(a), /^보냄: R12 /)
+  })
+
+  test('같은 저장소의 메인이 받는 쪽이어도 공개 전송은 직접 처리 본문으로 빠지지 않고 승인을 거쳐 보낸다', async () => {
+    addPublic('Codex 리뷰 설정')
+    bundle()
+    const { deps: d, calls } = deps({ findMain: () => ({ kind: 'main', run: 'run-a', terminal: 't', alive: [] }) })
+    const { code, lines } = await send(d)
+    assert.equal(code, 0)
+    assert.equal(calls.checks, 1, '카드 승인을 확인한다')
+    assert.deepEqual(lines, ['KNOWLEDGE-SENT R12 1'])
+  })
+
+  test('공개 층과 다른 층 후보가 섞인 묶음은 보내지 않고 이유를 낸다', async () => {
+    addPublic('Codex 리뷰 설정')
+    add('회사 배포 절차')
+    bundle()
+    const { deps: d, calls } = deps()
+    const { code, lines } = await send(d)
+    assert.equal(code, 1)
+    assert.match(lines[0], /^KNOWLEDGE-SEND-FAIL 공개 층과 다른 층/)
+    assert.equal(calls.delivers.length, 0)
+  })
+
+  test('다시 보낼 때는 첫 승인 고정본을 보내고 그 뒤 더해진 사실은 새 후보로 남긴다', async () => {
+    const a = addPublic('Codex 리뷰 설정')
+    bundle()
+    const failing = deps({ number: null, error: '알림 실패' })
+    assert.equal((await send(failing.deps)).code, 1)
+    const fixed = readKnowledgeState(repo).days['2026-12-12'].public!
+    addCandidate(repo, { layer: '공개', topic: 'Codex 리뷰 설정', fact: '나중에 더한 사실', source: 'https://example.com/b', kind: '새 사실', from: '코디네이터', date: '2026-12-12' })
+    const { deps: d, calls } = deps()
+    assert.equal((await send(d)).code, 0)
+    assert.equal(calls.delivers[0].deliveryId, failing.calls.delivers[0].deliveryId, '같은 전송 ID 로 다시 보낸다')
+    assert.deepEqual(readKnowledgeState(repo).days['2026-12-12'].public, fixed)
+    assert.doesNotMatch(readFileSync(calls.delivers[0].bodyFile, 'utf8'), /나중에 더한 사실/)
+    assert.match(status(a), /^보냄: R12 /)
+  })
+
+  test('공개 요청의 회신은 처음 목적지에서 읽고 미반영을 뺌으로 닫는다. 같은 사실을 다시 적으면 새 후보가 된다', async () => {
+    const a = addPublic('Codex 리뷰 설정')
+    bundle()
+    await send(deps().deps)
+    writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ knowledge: { repo: join(sandbox, 'elsewhere') } }))
+    const asked: string[] = []
+    const query: ReplyQuery = (q) => (asked.push(q.to), { ok: true, state: 'done', reason: null, summary: `${a}\t미반영\tPR 이 머지 없이 닫혔다` })
+    bundle(query, new Date('2026-12-13T01:00:00Z'))
+    assert.deepEqual(asked, [context])
+    assert.equal(status(a), '뺌: 미반영: PR 이 머지 없이 닫혔다')
+    const again = addPublic('Codex 리뷰 설정')
+    assert.notEqual(again, a, '공개 층은 뺀 주제라도 새 후보로 받는다')
+  })
+})

@@ -298,6 +298,13 @@ export const KNOWLEDGE = {
   ),
   search_timeout_sec: valued(orAbsent(positiveInt), DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT_SEC, '겹침 검색 한 번의 시간 한도(초)'),
   stale_days: valued(orAbsent(positiveInt), DEFAULT_KNOWLEDGE_STALE_DAYS, '겹침 검색에 걸린 쪽의 마지막 확인이 이 날수보다 오래면 묶음 단계가 고침 후보를 만든다'),
+  // 공개 지식 저장소(docs/features/knowledge-public-repo/design.md). 받는 쪽 허용 목록과 검색 원격은 송신 목적지 repo 와 따로 읽는다
+  public_sources: optional(
+    orAbsent(nonEmptyStringList),
+    '공개 층 요청을 받지 않는다',
+    '공개 지식 요청을 받을 송신 저장소 목록. 주 checkout 절대경로나 저장소 폴더 이름이다. 받는 fos-skills 저장소에 둔다',
+  ),
+  public_remote: optional(orAbsent(trimmedText), '공개 지식을 검색하지 않는다', '공개 지식을 읽을 fos-skills 원격의 주소나 경로. 기본 브랜치 커밋을 고정해 docs/knowledge/public/ 만 읽는다'),
 } as const satisfies SectionKeys
 
 // 읽는 곳: lib/usage/routing-log.ts 의 reviewSources. 옛 키 셋은 참인 값만 String() 으로 읽고, review_sources 는 null 이면 빈 목록이다

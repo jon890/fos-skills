@@ -66,6 +66,8 @@ describe('표의 행', () => {
       'orch knowledge bundle run': '묶음 단계는 카드를 올리지 않아 Run 을 쓰지 않는다. --run 은 send 의 요청만 쓴다',
       'orch knowledge moved run': '지식 파일 옮김 표시는 Run 에 묶이지 않는다. --run 은 send 의 요청만 쓴다',
       'orch knowledge harvest run': '옮기지 않은 지식 파일 조회는 Run 을 쓰지 않는다. --run 은 send 의 요청만 쓴다',
+      'orch knowledge search run': '공개 지식 검색은 Run 을 쓰지 않는다. --run 은 send 의 요청만 쓴다',
+      'orch knowledge public run': '공개 원고 확인과 고치기는 카드를 올리지 않아 Run 을 쓰지 않는다. --run 은 send 의 요청만 쓴다',
       'orch fragments sync repo': '공통 조각은 주 checkout 대신 현재 워크트리의 파일을 비교하고 반영한다',
       'orch status run': '스펙 DECISION22. 주지 않으면 루프에 등록된 Run 을 모두 요약한다',
       'orch request get repo': '조회할 원본 또는 대상 저장소를 명시한다',

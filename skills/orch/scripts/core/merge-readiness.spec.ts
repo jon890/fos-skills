@@ -237,6 +237,24 @@ test('마이그레이션은 더한 파일이 있을 때만 base 를 달라 하�
   assert.deepEqual(judgeReadiness(snap({ files: { ok: true, value: ['src/a.ts'], head: HEAD } }), p, full).need, [])
 })
 
+test('공개 지식을 받는 저장소에서 공개 경로를 바꾼 PR 만 합친 결과의 검사를 달라 하고, 위반과 검사 불가를 막는다', () => {
+  const p = { ...policy, publicKnowledge: true }
+  const other = snap({ integrationFiles: { ok: true, value: ['src/a.ts'] } })
+  assert.deepEqual(judgeReadiness(other, p, full).need, [])
+  const touched = snap({ integrationFiles: { ok: true, value: ['docs/archive/a.md', 'docs/knowledge/public/a.md'] } })
+  assert.deepEqual(judgeReadiness(touched, p, full).need, ['publicMerge'])
+  assert.deepEqual(texts({ ...touched, facts: { ...touched.facts, publicMerge: { ok: true, value: null } } }, full, p), [])
+  const blocked = judgeReadiness({ ...touched, facts: { ...touched.facts, publicMerge: { ok: true, value: '공개 지식 검사 위반: docs/knowledge/public/a.md 사내 주소' } } }, p, full).reasons
+  assert.deepEqual(
+    blocked.map((r) => [r.kind, r.text]),
+    [['public', '공개 지식 검사 위반: docs/knowledge/public/a.md 사내 주소']],
+  )
+  assert.ok(blocksMerge({ reasons: blocked }))
+  const lookup = texts({ ...touched, facts: { ...touched.facts, publicMerge: { ok: false, error: '공개 지식 검사에 필요한 base 나 HEAD 를 받지 못했다' } } }, full, p)
+  assert.deepEqual(lookup, ['공개 지식 검사에 필요한 base 나 HEAD 를 받지 못했다'])
+  assert.deepEqual(judgeReadiness(touched, policy, full).need, [], '받지 않는 저장소에서는 끈다')
+})
+
 test('비공개 낱말은 찾은 위치와 읽지 못한 곳을 따로 낸다', () => {
   const p = { ...policy, privateWords: true }
   const reasons = judgeReadiness(snap({ privateWords: { ok: true, value: { findings: 'PR 본문 2번째 줄(목록 1번째 줄)', failed: ['리뷰'] } } }), p, full).reasons

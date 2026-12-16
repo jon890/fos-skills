@@ -551,6 +551,16 @@ const ROWS: Row[] = [
     usage: 'orch knowledge moved --file <경로> (--id <후보 id>[,...] | --none <이유>)',
   },
   { group: 'knowledge', verb: 'harvest', script: 'knowledge/knowledge-candidates.ts', prepend: ['harvest'], context: ['repo'], legacy: null, usage: 'orch knowledge harvest' },
+  { group: 'knowledge', verb: 'search', script: 'knowledge/knowledge-candidates.ts', prepend: ['search'], context: ['repo'], legacy: null, usage: 'orch knowledge search --topic <주제>' },
+  {
+    group: 'knowledge',
+    verb: 'public',
+    script: 'knowledge/knowledge-candidates.ts',
+    prepend: ['public'],
+    context: ['repo'],
+    legacy: null,
+    usage: 'orch knowledge public --bundle <묶음> (--version <원고 버전> --confirm <확인 근거> [--by <역할>] | --exclude <후보 id> --reason <이유> | --edit <공개 문서 경로> --file <본문 파일>)',
+  },
   // test-times. 테스트 시간 기록(lib/records/test-times.ts). record 는 로컬 전체 실행기(scripts/run-tests.ts)가 부른다
   {
     group: 'test-times',

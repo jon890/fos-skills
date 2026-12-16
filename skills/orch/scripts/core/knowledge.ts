@@ -17,6 +17,7 @@
 //     어느 것도 아니면 상태를 모르는 파일이라 같은 후보 판정과 열린 후보에 들지 않는다.
 
 import { createHash } from 'node:crypto'
+import { PUBLIC_LAYER } from './knowledge-public.ts'
 import { normTopic } from './topic.ts'
 
 export const FIELDS = ['종류', '층', '주제', '상태', '적은 날', '겹침', '원본 문서', '고칠 쪽', '이전'] as const
@@ -165,9 +166,11 @@ export function decideAdd(candidates: readonly Candidate[], key: Key): Decision 
   })
   const open = same.find((c) => c.status !== null && MERGEABLE.has(c.status))
   if (open) return { action: 'merge', target: open }
-  const dropped = same.find((c) => c.status === '뺌')
+  // 공개 층은 뺀 주제라도 공개 가능한 새 사실을 새 후보로 받는다(knowledge-public-repo 스펙 DECISION16)
+  const reopen = key.layer.trim() === PUBLIC_LAYER
+  const dropped = reopen ? undefined : same.find((c) => c.status === '뺌')
   if (dropped) return { action: 'dropped', target: dropped }
-  const passed = same.filter((c) => c.status === '보냄' || c.status === '넘김').sort((a, b) => compareIds(b.id, a.id))
+  const passed = same.filter((c) => c.status === '보냄' || c.status === '넘김' || (reopen && c.status === '뺌')).sort((a, b) => compareIds(b.id, a.id))
   return { action: 'new', previous: passed[0] ?? null }
 }
 
@@ -250,16 +253,31 @@ export function fixBlocked(candidates: readonly Candidate[], page: string): bool
   return candidates.some((c) => kindOf(c) === '기존 쪽 고침' && (c.values['고칠 쪽'] ?? '').trim() === page.trim() && c.status !== null && (OPEN.has(c.status) || c.status === '뺌'))
 }
 
-// 받는 쪽 회신 요약(요청 결과의 summary). 한 줄이 `<후보 id>\t넘김\t<PR 주소>` 나 `<후보 id>\t뺌\t<이유>` 다. 꼴이 다른 줄은 건너뛴다
+// 공개 문서의 다시 확인 고침(스펙 REQ10). 같은 문서의 고침이 열려 있거나, 같은 확인 날짜로 만든 고침을 뺐으면 다시 만들지 않는다.
+// 공개 층은 뺀 고침이 다음 고침을 막지 않는다(decideAdd). 문서를 다시 확인해 날짜가 바뀐 뒤 또 오래되면 새 고침을 만든다
+export function publicFixBlocked(candidates: readonly Candidate[], page: string, verified: string): boolean {
+  return candidates.some(
+    (c) =>
+      kindOf(c) === '기존 쪽 고침' &&
+      (c.values['고칠 쪽'] ?? '').trim() === page.trim() &&
+      c.status !== null &&
+      (OPEN.has(c.status) || (c.status === '뺌' && c.lines.some((line) => line.includes(`마지막 확인 ${verified},`)))),
+  )
+}
+
+// 받는 쪽 회신 요약(요청 결과의 summary). 한 줄이 `<후보 id>\t넘김\t<PR 주소>` 나 `<후보 id>\t뺌\t<이유>` 다. 꼴이 다른 줄은 건너뛴다.
+// 공개 요청(extended)만 `<후보 id>\t미반영\t<이유>` 도 읽는다. 문서 PR 이 머지 없이 닫힌 후보다. 뺌으로 닫고 이유 앞에 미반영을 붙인다.
+// 공개 층은 뺀 후보와 같은 사실을 다시 적으면 새 후보가 되므로, 사용자가 다시 보내기로 했을 때만 새 후보 id 로 이어 간다
 export type ReplyLine = { status: '넘김' | '뺌'; note: string }
 
-export function parseReplySummary(summary: string | null | undefined): Map<string, ReplyLine> {
+export function parseReplySummary(summary: string | null | undefined, extended = false): Map<string, ReplyLine> {
   const out = new Map<string, ReplyLine>()
   for (const line of (summary ?? '').split(/\r?\n/)) {
     const [id, status, ...rest] = line.split('\t').map((x) => x.trim())
     const note = rest.join(' ').trim()
-    if (!id || (status !== '넘김' && status !== '뺌') || note === '') continue
-    out.set(id, { status, note })
+    if (!id || note === '') continue
+    if (status === '넘김' || status === '뺌') out.set(id, { status, note })
+    else if (extended && status === '미반영') out.set(id, { status: '뺌', note: `미반영: ${note}` })
   }
   return out
 }

@@ -7,9 +7,25 @@
 // 설정 pipeline.main_repos 로 맡은 저장소 가운데 자기 메인이 없는 곳의 요청 기록도 같은 단계가 돈다(lib/coordinator/main-coordinator.ts 의 coveredRepos).
 // 그 저장소에서는 이 메인이 받은 요청만 돈다. 받은 메인이 끝난 요청은 저장소 자신에서 찾은 첫 메인이 이어 맡는다.
 // 자동 완료 다시 보내기: finish-pr 이 보내지 못해 pending_done 을 남긴 요청은 같은 단계가 lib/coordinator/requests.ts 의 answerRequest 로 done 을 다시 보낸다.
+// 공개 지식 요청(전송 식별자 knowledge-public-*)은 일반 알림, 보드, 자동 완료로 보내지 않는다. 이 저장소 요청을 다 돈 뒤
+// lib/records/knowledge-public-review.ts 의 publicTick 이 수신 검증, 원고와 카드, 게시, 후보별 회신을 맡는다(docs/features/knowledge-public-repo/design.md).
 
 import { ackOverdue, isClosed } from '../../core/main-coordinator.ts'
-import { answerRequest, boardLines, hasPendingDelivery, listRequests, replyRunOf, repoName, requestLabel, requestNotice, markAckNoticed, retryDelivery } from '../../lib/coordinator/requests.ts'
+import {
+  answerRequest,
+  boardLines,
+  hasPendingDelivery,
+  isPublicRequest,
+  listRequests,
+  replyRunOf,
+  repoName,
+  requestLabel,
+  requestNotice,
+  markAckNoticed,
+  retryDelivery,
+} from '../../lib/coordinator/requests.ts'
+import { publicTick } from '../../lib/records/knowledge-public-review.ts'
+import { localDate } from '../../lib/records/study.ts'
 import { coveredRepos, findMain, findReceivingMain, runAlive } from '../../lib/coordinator/main-coordinator.ts'
 import type { StepContext, StepResult, StepState } from './context.ts'
 import { log, oneLine } from './shared.ts'
@@ -32,6 +48,8 @@ function sweepRepo(ctx: StepContext, repo: string, now: number, mine?: (toRun: s
         continue
       }
     }
+    // 공개 지식 요청은 원문을 넣은 알림, 보드, 자동 완료 없이 publicTick 이 맡는다
+    if (isPublicRequest(record)) continue
     if (record.delivery_id === undefined && record.pending_done && !isClosed(record.state)) {
       const done = answerRequest(repo, record.number, 'done', record.pending_done.reason, ctx.primary, new Date(now).toISOString(), { knowledge: { mode: 'auto' } })
       log(done.ok ? `REQUEST-DONE ${record.id} to=${done.target}` : `REQUEST-DONE-FAIL ${record.id} ${done.line}`)
@@ -69,6 +87,13 @@ export async function notifyUnacked(ctx: StepContext, _state: StepState): Promis
     log(`orch-loop: 요청 기록을 읽지 못했다: ${oneLine(e)}`)
     errors.requests = oneLine(e)
   }
+  if (ctx.primary !== null)
+    try {
+      const done = await publicTick({ repo: ctx.repo, main: ctx.primary, today: localDate(new Date(now)), now: new Date(now).toISOString() })
+      for (const line of done.lines) log(line)
+    } catch (e) {
+      log(`KNOWLEDGE-PUBLIC-FAIL ${oneLine(e)}`)
+    }
   // 이 메인이 맡은 저장소 가운데 자기 메인이 없는 곳의 요청도 다시 보내고 답 없음을 알린다. 자기 메인이 있으면 그 루프가 맡는다
   // 같은 저장소를 여러 메인이 맡으면 요청을 받은 메인(to_run)만 돈다. 받은 메인이 끝났으면 저장소 자신에서 찾은 첫 메인(findReceivingMain)이 이어 맡는다
   for (const repo of coveredRepos(ctx.repo)) {

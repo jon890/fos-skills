@@ -25,6 +25,7 @@ import {
   freeId,
   idBase,
   isStale,
+  publicFixBlocked,
   type Kind,
   keepFacts,
   kindOf,
@@ -56,6 +57,8 @@ import { ensure, pathOf } from '../paths.ts'
 import { localDate } from './study.ts'
 import { findSecret } from '../../core/knowledge-secrets.ts'
 import { knowledgeDeliveryId } from '../../core/knowledge-harvest.ts'
+import { candidatesHash, matchesTopic, PAYLOAD_KIND, PAYLOAD_VERSION, type PayloadCandidate, payloadBody, PUBLIC_LAYER, publicDeliveryId } from '../../core/knowledge-public.ts'
+import { publicCacheDir, type PublicRead, readPublicDocs } from './knowledge-public-read.ts'
 import { knowledgeDir, scan } from './knowledge-read.ts'
 
 export { knowledgeDir, scan, type Scan } from './knowledge-read.ts'
@@ -207,6 +210,21 @@ export function knowledgeSettings(repo: string, warn: (line: string) => void): S
   }
 }
 
+// 공개 지식 설정(docs/features/knowledge-public-repo/design.md). 받는 쪽 허용 목록과 검색 원격은 송신 목적지 repo 와 따로 읽는다.
+// 설정을 읽지 못하거나 꼴이 틀리면 없는 것으로 본다. 허용 목록이 없으면 공개 수신을 막는다
+export type PublicSettings = { sources: string[] | null; remote: string | null }
+
+export function publicSettings(repo: string, warn: (line: string) => void): PublicSettings {
+  try {
+    const body = readKeys(loadConfig(repo), 'knowledge', ['public_sources', 'public_remote'])
+    return { sources: body.public_sources ?? null, remote: body.public_remote ?? null }
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e
+    warn(`설정을 읽지 못해 공개 지식 설정이 없는 것으로 본다: ${e.message}`)
+    return { sources: null, remote: null }
+  }
+}
+
 export function stateFile(repo: string): string {
   return join(pathOf('state', repo), 'knowledge.json')
 }
@@ -291,7 +309,7 @@ export function syncReplies(repo: string, opts: { now?: Date; to: string | null;
   const today = nightDate(opts.now ?? new Date())
   const query = opts.query ?? queryReply
   const out: SyncResult = { lines: [], mismatched: 0, waiting: new Map() }
-  type Job = { date: string; number: number; deliveryId: string; run: string; ids: string[] }
+  type Job = { date: string; number: number; deliveryId: string; run: string; ids: string[]; to: string | null; extended: boolean }
   const jobs: Job[] = underLock(repo, (dir) => {
     const state = readKnowledgeState(repo)
     const byId = new Map(scan(dir).candidates.map((c) => [c.id, c]))
@@ -300,14 +318,13 @@ export function syncReplies(repo: string, opts: { now?: Date; to: string | null;
       const number = day.delivery?.number
       if (!number || !day.run || !day.delivery) continue
       const ids = Object.keys(day.candidates).filter((id) => requestNumberOf(byId.get(id)?.values['상태'] ?? '') === number)
-      if (ids.length) found.push({ date, number, deliveryId: day.delivery.id, run: day.run, ids })
+      // 공개 전송은 처음 보낸 목적지에서 회신을 읽고 확장 결과(미반영)를 해석한다
+      if (ids.length) found.push({ date, number, deliveryId: day.delivery.id, run: day.run, ids, to: day.public?.destination ?? opts.to, extended: day.public !== undefined })
     }
     return found
   })
   const answers = new Map<number, ReturnType<ReplyQuery>>()
-  if (opts.to !== null) {
-    for (const job of jobs) answers.set(job.number, query({ to: opts.to, repo: mainCheckout(repo), run: job.run, deliveryId: job.deliveryId }))
-  }
+  for (const job of jobs) if (job.to !== null) answers.set(job.number, query({ to: job.to, repo: mainCheckout(repo), run: job.run, deliveryId: job.deliveryId }))
   if (!jobs.length) return out
   underLock(repo, (dir) => {
     const byId = new Map(scan(dir).candidates.map((c) => [c.id, c]))
@@ -319,7 +336,7 @@ export function syncReplies(repo: string, opts: { now?: Date; to: string | null;
         out.waiting.set(job.number, '조회 실패')
         continue
       }
-      const replies = parseReplySummary(answer.summary)
+      const replies = parseReplySummary(answer.summary, job.extended)
       let mismatch = 0
       for (const id of job.ids) {
         const c = byId.get(id)
@@ -345,7 +362,8 @@ export function syncReplies(repo: string, opts: { now?: Date; to: string | null;
   return out
 }
 
-export type BundleDeps = { search?: SearchRun; contextDir?: ContextDir; query?: ReplyQuery; searchBudgetMs?: number }
+// publicDocs 는 공개 지식 문서 읽기(knowledge.public_remote 의 기본 브랜치 고정 커밋). 테스트는 가짜를 넣는다
+export type BundleDeps = { search?: SearchRun; contextDir?: ContextDir; query?: ReplyQuery; searchBudgetMs?: number; publicDocs?: (repo: string, remote: string) => PublicRead }
 export type BundleOptions = { now?: Date; rebuild?: boolean; out?: (line: string) => void; warn?: (line: string) => void; deps?: BundleDeps }
 
 // hits 는 검색에 걸린 쪽과 마지막 확인 날짜다. 오래된 쪽 판정(PR 3)이 읽는다
@@ -470,6 +488,47 @@ function dayBefore(date: string, days: number): string {
   return new Date(t).toISOString().slice(0, 10)
 }
 
+const defaultPublicDocs = (repo: string, remote: string): PublicRead => readPublicDocs({ remote, gitDir: publicCacheDir(repo), cwd: repo })
+
+// 공개 층 후보의 겹침. 머지된 공개 문서의 경로와 마지막 확인 날짜를 보인다. 성공한 무결과, 조회 실패, 날짜 모름을 나눈다
+function publicOverlap(read: PublicRead, topic: string): Overlap {
+  if (!read.ok) return { text: `공개 문서 조회 실패(${read.error})`, kind: 'unknown' }
+  const hits = read.files.filter((f) => matchesTopic(f, topic))
+  if (!hits.length) return { text: `공개 문서 없음(커밋 ${read.commit.slice(0, 12)})`, kind: 'new' }
+  return {
+    text: hits.map((h) => `${h.path} 확인 ${h.verified ?? '날짜 모름'}`).join(', '),
+    kind: 'hit',
+    hits: hits.map((h) => ({ path: h.path, layer: PUBLIC_LAYER, verified: h.verified })),
+  }
+}
+
+// 오래된 공개 문서를 다시 확인할 고침 후보로 만든다(스펙 REQ10). 오늘 후보가 없어도 만든다. 잠금 안에서 부른다.
+// 주제는 문서의 주제, 고칠 쪽은 문서 경로다. 사용자가 공개 화면에서 다시 확인한 사실을 같은 주제와 --fix 로 더하면 이 후보에 합쳐진다.
+// 열린 고침이 있거나 같은 확인 날짜로 만든 고침을 뺐으면(publicFixBlocked) 만들지 않는다
+function makePublicStaleFixes(dir: string, all: Candidate[], read: PublicRead, input: { today: string; written: string; staleDays: number; layers: string[] | null }): Candidate[] {
+  if (!read.ok) return []
+  if (input.layers !== null && !input.layers.includes(PUBLIC_LAYER)) return []
+  const made: Candidate[] = []
+  const known = [...all]
+  for (const f of read.files) {
+    if (f.verified === null || !isStale(input.today, f.verified, input.staleDays)) continue
+    if (publicFixBlocked(known, f.path, f.verified)) continue
+    const topic = f.doc?.topic ?? f.key
+    if (textProblem(topic) !== null || findSecret(topic) !== null) continue
+    const taken = new Set(readdirSafe(dir))
+    const id = freeId(idBase(input.written, PUBLIC_LAYER, topic), (x) => taken.has(`${x}.md`))
+    const text = render({ 종류: '기존 쪽 고침', 층: PUBLIC_LAYER, 주제: topic, 상태: '후보', '적은 날': input.written, 겹침: f.path, '고칠 쪽': f.path }, [
+      { date: input.written, fact: `마지막 확인 ${f.verified}, 기준 ${input.staleDays}일`, source: `실측 ${input.today}, ${f.path} 의 공개 문서`, from: '묶음 단계' },
+    ])
+    save(join(dir, `${id}.md`), text)
+    const c = parse(text, id)
+    if (!c) continue
+    made.push(c)
+    known.push(c)
+  }
+  return made
+}
+
 // 겹침 검색에 걸린 쪽 가운데 마지막 확인이 기준 날수보다 오래된 쪽을 고침 후보로 만든다(스펙 REQ11, 설계 「겹침 검색」). 잠금 안에서 부른다.
 // 층은 경로의 첫 조각, 주제는 경로, 사실은 `마지막 확인 <날짜>, 기준 <날수>일`, 출처는 `실측 <날짜>, <경로> 의 검색 결과` 라 후보로 만들어진다.
 // 같은 쪽의 고침이 열려 있거나 뺀 것이면(fixBlocked), 설정 knowledge.layers 밖의 층이면, 경로가 사실 줄에 들어갈 수 없거나 비밀값 꼴이면 만들지 않는다.
@@ -534,14 +593,19 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     return 0
   }
 
-  // 3. 고르기
+  // 3. 고르기. 공개 지식 원격이 있으면 머지된 공개 문서도 읽는다(잠금 밖). 오래된 공개 문서는 오늘 후보가 없어도 묶음을 만든다
   const first = scan(knowledgeDir(repo))
   const picked = first.candidates.filter((c) => c.status === '후보' && kindOf(c) !== null)
-  if (!picked.length) return 0
+  const remote = publicSettings(repo, warn).remote
+  const publicRead = remote === null ? null : (deps.publicDocs ?? defaultPublicDocs)(repo, remote)
+  const stalePublic = publicRead?.ok ? publicRead.files.some((f) => f.verified !== null && isStale(date, f.verified, settings.staleDays)) : false
+  if (!picked.length && !stalePublic) return 0
 
-  // 4. 겹침 검색(잠금 밖)
-  const topics = picked.filter((c) => kindOf(c) !== '저장소 문서').map((c) => ({ id: c.id, topic: c.values['주제'] ?? '' }))
+  // 4. 겹침 검색(잠금 밖). 공개 층 후보는 공개 문서와 대조한다
+  const isPublicCandidate = (c: Candidate) => publicRead !== null && (c.values['층'] ?? '').trim() === PUBLIC_LAYER
+  const topics = picked.filter((c) => kindOf(c) !== '저장소 문서' && !isPublicCandidate(c)).map((c) => ({ id: c.id, topic: c.values['주제'] ?? '' }))
   const overlaps = searchAll(topics, settings, deps, repo)
+  for (const c of picked) if (publicRead !== null && isPublicCandidate(c) && kindOf(c) !== '저장소 문서') overlaps.set(c.id, publicOverlap(publicRead, c.values['주제'] ?? ''))
   const allowedLayers = settings.repo === null ? null : configuredLayers(repo, warn)
 
   // 6. 잠금 안에서 다시 읽고 쓴다
@@ -549,6 +613,17 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     const all = scan(dir).candidates
     const byId = new Map(all.map((c) => [c.id, c]))
     const still = picked.map((c) => byId.get(c.id)).filter((c): c is Candidate => !!c && c.status === '후보')
+    // 오래된 공개 문서의 다시 확인 고침. 다른 층 후보와 한 묶음이 되면 보낼 수 없으므로(MIXED_LAYERS) 그런 날은 만들지 않는다
+    const mixed = still.some((c) => (c.values['층'] ?? '').trim() !== PUBLIC_LAYER)
+    const publicFixes = publicRead !== null && !mixed ? makePublicStaleFixes(dir, all, publicRead, { today: date, written: localDate(now), staleDays: settings.staleDays, layers: allowedLayers }) : []
+    for (const c of publicFixes) {
+      all.push(c)
+      byId.set(c.id, c)
+      still.push(c)
+      const page = c.values['고칠 쪽'] ?? ''
+      const verified = publicRead?.ok ? (publicRead.files.find((f) => f.path === page)?.verified ?? null) : null
+      overlaps.set(c.id, { text: `${page} 확인 ${verified ?? '날짜 모름'}`, kind: 'hit' })
+    }
     if (!still.length) return null
     if (readKnowledgeState(repo).days[date]?.approved) return 'refused' as const
     // 오래된 쪽 고침 후보(PR 3). 만든 후보도 오늘 묶음에 들어간다
@@ -595,7 +670,10 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
       `회신 기다림 ${waiting.length}`,
       `회신 꼴 다름 ${synced.mismatched}`,
     ].join(' ')
-    const counts = stale.unknown > 0 ? `${summary} 날짜 모름 ${stale.unknown}` : summary
+    // 공개 문서의 날짜 모름도 센다. 날짜 모름 문서는 고침 후보로 만들지 않는다
+    const publicUnknown = publicRead?.ok ? publicRead.files.filter((f) => f.verified === null).length : 0
+    const unknownDates = stale.unknown + publicUnknown
+    const counts = unknownDates > 0 ? `${summary} 날짜 모름 ${unknownDates}` : summary
     const file = join(previewDir(repo, date), 'bundle.md')
     mkdirSync(dirname(file), { recursive: true })
     save(file, renderBundle({ date, settings, picked: still, overlaps, byId, waiting, waitingState: synced.waiting, summary: counts }))
@@ -746,6 +824,27 @@ function selfFactCount(repo: string, c: Candidate): number | null {
 }
 
 const NO_SEND_CANDIDATES = 'KNOWLEDGE-SEND-FAIL 보낼 후보가 없다. 묶은 후보가 모두 닫혔거나 보냈거나 저장소 문서 후보뿐이다'
+const MIXED_LAYERS = 'KNOWLEDGE-SEND-FAIL 공개 층과 다른 층 후보를 한 묶음으로 보내지 않는다. 한쪽을 set --status 뺌 으로 빼고 bundle --rebuild 로 다시 묶는다'
+
+// 보낼 후보가 모두 공개 층이면 공개 전송이다(설계 「수신과 최종 승인」). 첫 승인 고정본이 있으면 그대로 공개 전송이다
+function sendMode(dir: string, day: KnowledgeDay): 'public' | 'plain' | 'mixed' {
+  if (day.public) return 'public'
+  const list = sendCandidates(dir, day)
+  const pub = list.filter(({ candidate }) => (candidate.values['층'] ?? '').trim() === PUBLIC_LAYER).length
+  if (pub === 0) return 'plain'
+  return pub === list.length ? 'public' : 'mixed'
+}
+
+const FACT_LINE = /^- (\d{4}-\d{2}-\d{2}) (.*?) \| 출처: (.*?) \| 적은 곳: .*$/
+
+// 공개 전송 데이터의 후보. 메모 줄은 옮기지 않는다
+function payloadCandidate(c: Candidate): PayloadCandidate {
+  const facts = factBlocks(c).flatMap((b) => {
+    const m = FACT_LINE.exec(b.lines[0])
+    return m ? [{ date: m[1], fact: m[2].trim(), source: m[3].trim() === '없음' ? '' : m[3].trim() }] : []
+  })
+  return { id: c.id, layer: (c.values['층'] ?? '').trim(), topic: c.values['주제'] ?? '', kind: c.values['종류'] ?? '', fix: kindOf(c) === '기존 쪽 고침' ? (c.values['고칠 쪽'] ?? '') : '', facts }
+}
 
 function prepareSelfBody(repo: string, date: string, out: (line: string) => void): number {
   return underLock(repo, (dir) => {
@@ -802,9 +901,16 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
     out(`KNOWLEDGE-ALREADY-SENT R${day0.delivery.number}`)
     return 0
   }
+  const mode = underLock(repo, (dir) => sendMode(dir, day0))
+  if (mode === 'mixed') {
+    out(MIXED_LAYERS)
+    return 1
+  }
+  const isPublic = mode === 'public'
+  const destination = day0.public?.destination ?? settings.repo
   // 3. 받는 메인(카드를 쓰기 전에 본다)
   if (!opts.direct) {
-    const dir = (deps.contextDir ?? defaultContextDir(repo))(settings.repo)
+    const dir = (deps.contextDir ?? defaultContextDir(repo))(destination)
     if (typeof dir !== 'string') {
       out(`KNOWLEDGE-SEND-FAIL 맥락 문서 저장소를 찾지 못했다(${dir.error})`)
       return 1
@@ -819,7 +925,8 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
       out(`KNOWLEDGE-SEND-FAIL 받는 메인을 판정하지 못했다(${main.error})`)
       return 1
     }
-    if (main.run === opts.run || main.run === day0.run) return prepareSelfBody(repo, date, out)
+    // 공개 전송은 같은 저장소의 메인이라도 첫 승인과 고정본을 거쳐 받는 쪽 공개 처리에 등록한다
+    if (!isPublic && (main.run === opts.run || main.run === day0.run)) return prepareSelfBody(repo, date, out)
   }
   // 4. 카드 확인. 앞 실행이 이 카드로 승인을 받았으면 건너뛴다
   const approvedBefore = day0.approved?.card === opts.card
@@ -847,25 +954,53 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
     const day = state.days[date]
     if (!day) return null
     day.approved ??= approval
-    const deliveryId = day.delivery?.id ?? knowledgeDeliveryId(date, day.approved.version)
+    const deliveryId = day.delivery?.id ?? (isPublic ? publicDeliveryId(date, day.approved.version) : knowledgeDeliveryId(date, day.approved.version))
     day.delivery = { id: deliveryId, number: day.delivery?.number ?? null }
     day.run ??= opts.run
-    writeState(repo, state)
-    const list = sendCandidates(dir, day).map(({ candidate, count }) => splitExtra(dir, candidate, count))
     const file = join(previewDir(repo, date), 'send.md')
-    if (!list.length) return { file, list, deliveryId, run: day.run }
-    mkdirSync(dirname(file), { recursive: true })
-    save(
-      file,
-      sendBody(
-        date,
-        list.map((candidate) => sendSection(candidate)),
-      ),
-    )
+    let list: Candidate[]
+    const counts = new Map<string, number>()
+    if (isPublic) {
+      // 첫 승인 때 후보 id 와 사실을 고정한다. 다시 보낼 때도 이 고정본을 보낸다. 그 뒤 더해진 사실은 새 후보로 떼어 낸다
+      if (!day.public) {
+        const fixed = sendCandidates(dir, day).map(({ candidate, count }) => payloadCandidate(splitExtra(dir, candidate, count)))
+        if (fixed.length) day.public = { deliveryId, destination: settings.repo!, hash: candidatesHash(fixed), candidates: fixed }
+      }
+      writeState(repo, state)
+      const byId = new Map(scan(dir).candidates.map((c) => [c.id, c]))
+      for (const c of day.public?.candidates ?? []) counts.set(c.id, c.facts.length)
+      list = (day.public?.candidates ?? []).map((c) => byId.get(c.id)).filter((c): c is Candidate => !!c && c.status === '후보')
+      if (!list.length || !day.public) return { file, list, deliveryId, run: day.run, to: destination, counts }
+      mkdirSync(dirname(file), { recursive: true })
+      save(
+        file,
+        payloadBody({
+          kind: PAYLOAD_KIND,
+          version: PAYLOAD_VERSION,
+          bundle: date,
+          deliveryId,
+          source: { repo: mainCheckout(repo), run: day.run },
+          candidates: day.public.candidates,
+          hash: day.public.hash,
+        }),
+      )
+    } else {
+      writeState(repo, state)
+      list = sendCandidates(dir, day).map(({ candidate, count }) => splitExtra(dir, candidate, count))
+      if (!list.length) return { file, list, deliveryId, run: day.run, to: destination, counts }
+      mkdirSync(dirname(file), { recursive: true })
+      save(
+        file,
+        sendBody(
+          date,
+          list.map((candidate) => sendSection(candidate)),
+        ),
+      )
+    }
     if (opts.direct) {
       for (const c of list) save(join(dir, `${c.id}.md`), withField(c.lines, c, '상태', `보냄: 직접 ${today}`).join('\n'))
     }
-    return { file, list, deliveryId, run: day.run }
+    return { file, list, deliveryId, run: day.run, to: destination, counts }
   })
   if (prepared === null) {
     warn(`${date} 묶음이 없다`)
@@ -881,7 +1016,7 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
   }
   // 7. 보낸다(잠금 밖)
   const sent = (deps.deliver ?? deliverDefault)({
-    to: settings.repo,
+    to: prepared.to,
     repo: mainCheckout(repo),
     run: prepared.run,
     title: `지식 묶음 ${date}`,
@@ -903,7 +1038,7 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
       const found = byId.get(p.id)
       if (found?.status !== '후보') continue
       // 보내는 동안 잠금 밖에서 더해진 사실은 보내지 않았으므로 새 후보로 떼어 낸다
-      const c = splitExtra(dir, found, factBlocks(p).length)
+      const c = splitExtra(dir, found, prepared.counts.get(p.id) ?? factBlocks(p).length)
       save(join(dir, `${c.id}.md`), withField(c.lines, c, '상태', `보냄: R${number} ${today}`).join('\n'))
     }
   })

@@ -147,5 +147,23 @@ orch request fail <n> --reason "<이유>" (--knowledge <후보 id>[,<후보 id>]
 
 `finish-pr`은 중간 PR부터 머지 근거를 기록한다. 마지막 PR을 마무리할 때 남은 단계와 배포, 범위 적용을 함께 확인한다. 필요한 배포가 미확인이거나 최신 범위의 적용이 남았으면 이를 확인한 뒤 마무리를 다시 실행한다. 최종 완료를 처리하는 중에 범위를 수락하거나 별도로 끝내려 하면 `REQUEST-FINISHING`을 받는다. 마무리가 끝난 뒤 요청 상태를 다시 조회한다.
 
+### 공개 지식 요청
+
+전송 ID 가 `knowledge-public-<날짜>-<버전>` 인 요청은 fos-skills 메인의 상주 루프가 맡는다. 보드 카드와 `REQUEST` 알림이 없고, 코디네이터가 `accept`, `done` 을 직접 부르지 않는다. 흐름의 원본은 [공개 지식 저장소 설계](../../../docs/features/knowledge-public-repo/design.md) 다.
+
+| 줄 | 할 일 |
+| --- | --- |
+| `KNOWLEDGE-PUBLIC-HOLD R<n> <이유>` | 설정 `knowledge.public_sources` 가 없거나, 요청 본문의 공개 자료나 보낸 쪽 고정본을 읽지 못했다. 설정은 사용자에게 확인받은 뒤 둔다 |
+| `KNOWLEDGE-PUBLIC-HOLD <묶음> 공개 검사: <사유>` | 원고가 공개 검사에 걸렸다. 사유의 후보를 `--exclude` 로 빼거나 `--edit` 로 고친다 |
+| `KNOWLEDGE-PUBLIC-REJECT R<n> <이유>` | 허용하지 않은 송신 저장소이거나 고정본과 다르다. 거절로 답했다 |
+| `KNOWLEDGE-PUBLIC-REVIEW <묶음> v<버전> ...` | 원고를 읽고 공식 링크나 공개 화면에서 값이 없음을 확인한 뒤 `orch knowledge public --bundle <묶음> --version <버전> --confirm "<확인 근거>"` 를 남긴다. 뺄 후보는 `--exclude <후보 id> --reason`, 고칠 본문은 `--edit <문서 경로> --file <본문 파일>` 이다 |
+| `KNOWLEDGE-PUBLIC-CARD <카드 id> ...` | 승인 카드가 올라갔다. 사용자가 승인하면 루프가 PR 하나로 올린다 |
+| `KNOWLEDGE-PUBLIC-REVISE <카드 id> <메모>` | 사용자가 카드에 고쳐 달라고 답했다. 메모대로 `--edit` 로 고친 뒤 새 버전을 다시 `--confirm` 한다 |
+| `KNOWLEDGE-PUBLIC-REPLY R<n> <후보 수>` | 모든 후보의 결과가 정해져 한 번 답했다 |
+
+이 줄은 상주 루프의 로그(`state/loop.log`)에 남는다. 표에 없는 `-RECEIVED`, `-CONFIRMED`, `-EDITED`, `-EXCLUDED` 는 진행 기록이다. `-WAIT`, `-REJECT-FAIL`, `-REPLY-FAIL` 은 다음 회차에 다시 시도하므로 이어서 나오면 이유를 확인한다.
+
+공개 PR 은 머지 큐가 최신 기준 브랜치와 합친 결과로 다시 검사한다. 큐와 루프는 공개 PR 에 update-branch 를 하지 않고, 기준 브랜치 합치기는 게시 모듈이 같은 PR 에 올린다. `finish-pr` 은 공개 요청을 닫지 않는다.
+
 요청으로 띄운 worker 의 사용자 결정 질문은 받은 메인이 자기 화면과 보드로 사용자에게 묻는다. 보낸 쪽에 넘기지 않는다.
 받은 요청 목록은 `orch request list --open` 이다.
