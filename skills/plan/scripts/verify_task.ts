@@ -1495,7 +1495,8 @@ export function checkPlanSizeScript(repo: string, planRel: string, warnings: str
 
 // 레포 설정의 PR 변경 파일 상한, 파일 길이 상한, PR 줄 수 상한, 패키지 클래스 상한을 읽는다. 없으면 null, 읽지 못하면 경고를 남기고 null 이다
 function repoLimits(repo: string, planDir: string, warnings: string[]): [Limit | null, [number, string[], string] | null, Limit | null, string[], [number, string[], string] | null] {
-  const sub = overlayValues.targets(repo, [planDir])[0]
+  // 크기 검사와 같이 계획 이름으로 고른다. tasks/fe-plan027-login 의 첫 폴더는 하위 프로젝트가 아니다.
+  const sub = planOverlaySub(repo, planDir)
   const skills = ['plan']
   let files: Limit | null = null
   let length: [number, string[], string] | null = null

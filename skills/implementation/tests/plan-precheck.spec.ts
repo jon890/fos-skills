@@ -349,6 +349,75 @@ describe('모노레포 경로', () => {
   })
 })
 
+function writeIndex(dir: string, name: string, extra: Record<string, unknown> = {}) {
+  const folder = join(dir, name)
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'index.json'), JSON.stringify({ status: 'pending', current_phase: 1, total_phases: 1, ...extra }))
+}
+
+describe('저장소 밖이거나 Git 이 무시하는 계획 폴더', () => {
+  test('저장소 밖 절대 경로의 계획서는 같은 이름의 원격 구현 변경과 지운 이력을 보지 않고 진행한다', () => {
+    const s = setup()
+    planBranch(s)
+    s.write('src/app.ts', 'x\n')
+    s.commit('impl')
+    s.git('push', '-q', 'origin', 'plan001-x')
+    const outside = join(s.root, 'outside-tasks')
+    writeIndex(outside, 'plan001-x')
+    const done = s.run(['plan001', '--repo', s.repo, '--base', 'main', '--tasks-dir', outside])
+    assert.deepEqual([done.code, done.stdout, done.stderr], [0, `plan001-x: ${PENDING}\n`, ''])
+  })
+
+  test('Git 이 무시하는 폴더의 계획서도 원격 브랜치의 구현 변경을 보지 않는다', () => {
+    const s = setup()
+    s.write('.gitignore', 'local-data/\n')
+    s.commit('ignore local data')
+    planBranch(s)
+    s.write('src/app.ts', 'x\n')
+    s.commit('impl')
+    s.git('push', '-q', 'origin', 'plan001-x')
+    const tasks = join(s.repo, 'local-data/tasks')
+    writeIndex(tasks, 'plan001-x')
+    const done = s.run(['plan001', '--repo', s.repo, '--base', 'main', '--tasks-dir', tasks])
+    assert.deepEqual([done.code, done.stdout, done.stderr], [0, `plan001-x: ${PENDING}\n`, ''])
+  })
+
+  test('저장소 안 절대 경로의 계획 폴더는 원격 브랜치의 구현 변경을 그대로 본다', () => {
+    const s = setup()
+    planBranch(s)
+    s.write('src/app.ts', 'x\n')
+    s.commit('impl')
+    s.git('push', '-q', 'origin', 'plan001-x')
+    const done = s.run(['plan001', '--repo', s.repo, '--base', 'main', '--tasks-dir', join(s.repo, 'tasks')])
+    assert.equal(done.code, 1, done.stderr)
+    assert.match(done.stdout, /구현 변경이 있다: src\/app\.ts/)
+  })
+
+  test('저장소 밖에 계획서가 없으면 지운 이력을 계획서로 보고하지 않고 멈춘다', () => {
+    const s = setup()
+    s.index('tasks/plan001-x')
+    s.commit('add')
+    s.git('rm', '-r', '-q', 'tasks/plan001-x')
+    s.commit('delete')
+    const outside = join(s.root, 'empty-tasks')
+    mkdirSync(outside)
+    const done = s.run(['plan001', '--repo', s.repo, '--base', 'main', '--tasks-dir', outside])
+    assert.equal(done.code, 2, done.stdout)
+    assert.match(done.stderr, /원격 브랜치와 삭제 이력/)
+    assert.doesNotMatch(`${done.stdout}${done.stderr}`, /지운 계획서/)
+  })
+
+  test('저장소 밖 계획서의 중단 상태는 원격 브랜치가 없다는 말로 바꾸지 않는다', () => {
+    const s = setup()
+    const outside = join(s.root, 'outside-tasks')
+    writeIndex(outside, 'plan004-x', { status: 'cancelled', blocked_reason: '멈춤' })
+    const done = s.run(['plan004', '--repo', s.repo, '--base', 'main', '--tasks-dir', outside])
+    assert.equal(done.code, 1, done.stderr)
+    assert.match(done.stdout, /index.json 상태가 `cancelled` 다: 멈춤/)
+    assert.doesNotMatch(done.stdout, /원격에/)
+  })
+})
+
 describe('--json', () => {
   test('사실을 들여쓴 JSON 으로 낸다', () => {
     const s = setup()
