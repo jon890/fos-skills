@@ -1186,7 +1186,6 @@ describe('저장소 판정', () => {
       warnings,
       [
         '.orch/overlay.md:2',
-        '.orch/overlay.md:3',
         join(tmp, '.orch', 'hooks', 'before-ready.ts'),
         join(tmp, '.orch', 'hooks', 'pr-ready.ts'),
         'hooks.timeouts.before-ready',
@@ -1198,6 +1197,7 @@ describe('저장소 판정', () => {
         .sort(),
     )
     assert.doesNotMatch(r.stdout, /INVALID-CONFIG|UNKNOWN-HOOK/)
+    assert.doesNotMatch(r.stdout, /overlay\.md:3/)
   })
 
   test('공통 지시서 사본에 남은 은퇴 문구를 줄 번호와 고칠 것으로 알리고 성공한다', async () => {
@@ -1206,6 +1206,7 @@ describe('저장소 판정', () => {
       [
         '## 공통 규칙',
         '  command -v orch >/dev/null || orch() { _o="$(node -e \'...\')" || return 3; node "$_o" "$@"; }',
+        '- `orch queue ready 1` 은 쓰지 않는다.',
         '- PR 은 `gh pr create --draft` 로 연다.',
         '3. PR 본문은 `$TMPDIR/pr-body-<워크트리 이름>.md` 에 쓴다.',
         '3. PR 본문은 `orch paths tmp` 로 만든 폴더에 쓴다. `$TMPDIR` 바로 아래에 두지 않는다.',
@@ -1226,8 +1227,8 @@ describe('저장소 판정', () => {
       'RETIRED-TEXT .orch/specs/spec-common.md:2 orch-function',
       '  고칠 것: 이 줄을 지운다. orch 는 PATH 의 실행기로 부른다(orch doctor 의 CLI-* 줄을 본다)',
       'DRAFT-CI-RETIRED .orch/specs/spec-common.md:3',
-      '  고칠 것: 이 줄을 지운다. PR 은 처음부터 Ready 로 열고 준비됨은 orch worker report --ready 로 알린다',
-      'RETIRED-TEXT .orch/specs/spec-common.md:4 tmpdir-pr-body',
+      '  고칠 것: 이 줄을 지운다. 보류가 없으면 Ready 로 연다. 준비됨은 orch worker report --ready 로 알린다',
+      'RETIRED-TEXT .orch/specs/spec-common.md:5 tmpdir-pr-body',
       '  고칠 것: PR 본문은 `orch paths tmp` 로 만든 고유 임시 폴더에 쓴다. 틀의 handoff-path 와 「끝내기」 3 을 옮긴다',
     ])
   })

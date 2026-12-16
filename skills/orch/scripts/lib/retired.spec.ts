@@ -53,7 +53,7 @@ test('orch queue ready 는 PR 을 조회하지 않고 안내 한 줄과 종료 �
   const dir = tempDir('retired-ready-', t)
   for (const command of [['queue', 'ready'], ['ci-ready']]) {
     const r = await throughEntry((start) => orch([...command, '123'], start), dir)
-    retiredLine(r, command.join(' '), /^RETIRED orch queue ready: .*ready 상태로 연다/)
+    retiredLine(r, command.join(' '), /^RETIRED orch queue ready: .*보류가 없으면 Ready 로 연다/)
     assert.deepEqual(r.started, [])
   }
 })

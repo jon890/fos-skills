@@ -47,7 +47,7 @@
 //     JSON 이 깨졌으면 경로가 config.json 이다. 종류는 모르는 절·키·이름, 틀린 값, 짝 규칙 위반, 5.2.0 에서 지운 옛 칸이다.
 //     queue.auto_review 의 옛 문구 판정 키(pass, block, require, feature_head, fixed_after_block, fallback)는 INVALID-CONFIG 가 아니라 키마다
 //     LEGACY-REVIEW-KEY 경고다. 읽지 않으므로 지우라고 알린다. 종료 코드를 바꾸지 않는다.
-//     draft 로 CI 를 미루던 설정 키, 이벤트 핸들러, 오버레이와 공통 지시서 사본(specs/spec-common.md)의 안내는 DRAFT-CI-RETIRED 로 알린다. 종료 코드를 바꾸지 않는다.
+//     draft 로 CI 를 미루던 설정 키, 이벤트 핸들러, 오버레이와 공통 지시서 사본(specs/spec-common.md)의 `orch queue ready` 안내는 DRAFT-CI-RETIRED 로 알린다. 종료 코드를 바꾸지 않는다.
 //     같은 두 파일에서 틀이 은퇴시킨 다른 문구는 RETIRED-TEXT <파일>:<줄> <종류> 로 알린다. 종류는 옛 orch() 셸 함수 정의(orch-function),
 //     같은 줄에 `orch paths tmp` 없이 PR 본문을 같은 문장의 $TMPDIR 이나 /tmp/ 에 두라는 줄(tmpdir-pr-body),
 //     준비됨을 status 로 보내라는 줄(ready-via-status)이다. `orch worker report` 로 준비됨을 보내라는 줄과 `보내지 않` 은 보지 않는다.
@@ -1263,8 +1263,8 @@ const WAIT_READER_FIX = '  고칠 것: orch wait 은 없어졌다. Orca 깨움�
 
 // 틀에서 은퇴한 문구. 오버레이와 저장소 공통 지시서 사본(specs/spec-common.md)에 남으면 worker 가 그대로 따른다.
 // 사본의 표지 없는 줄은 spec-lint 와 sync-common 이 은퇴 문구로 알리지 않으므로 doctor 가 본다
-const DRAFT_CI_TEXT = /\b(?:orch\s+queue\s+ready|gh\s+pr\s+create\s+--draft)(?![\w-])/
-const DRAFT_CI_FIX = '  고칠 것: 이 줄을 지운다. PR 은 처음부터 Ready 로 열고 준비됨은 orch worker report --ready 로 알린다'
+const DRAFT_CI_TEXT = /\borch\s+queue\s+ready(?![\w-])/
+const DRAFT_CI_FIX = '  고칠 것: 이 줄을 지운다. 보류가 없으면 Ready 로 연다. 준비됨은 orch worker report --ready 로 알린다'
 // worker 반환 자리가 옛 handoff/ 인 줄(docs/features/orch-folder-roles/spec.md 의 REQ5). 옛 폴더는 아무도 읽지 않아
 // 그 줄대로 쓴 파일은 다음 정리가 옮길 때까지 코디네이터에게 닿지 않는다. 지시서 검사도 이 줄이 든 공통 지시서로 띄우기를 막는다
 const HANDOFF_RETIRED_TEXT = /(?<![\w-])handoff\//
