@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test } from '../../tests/helpers/repo-path-test.ts'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
 import { writeTurn } from '../lib/queue/queue-turn.ts'

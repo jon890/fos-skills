@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { after, beforeEach, test } from 'node:test'
+import { after, beforeEach } from 'node:test'
+import { test, withRepoPathGit } from '../../../tests/helpers/repo-path-test.ts'
 import { inheritOverride, overrideHash, withInProcessChild, withLoopCaller } from './main-guard-context.ts'
 import { callerRun, guardWrite, mainDoctorLines } from './main-guard.ts'
 import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from '../launch/launched.ts'
@@ -152,8 +153,10 @@ const gitRepo = (dir: string) => mkdirSync(join(dir, '.git'), { recursive: true 
 beforeEach(() => {
   repo = join(root, `repo-${counter++}`)
   gitRepo(repo)
-  registerRun(repo, 'main', null, false, 'tm', '2026-11-17T00:00:00Z')
-  registerRun(repo, 'other', null, false, 'to', '2026-11-17T01:00:00Z')
+  withRepoPathGit(() => {
+    registerRun(repo, 'main', null, false, 'tm', '2026-11-17T00:00:00Z')
+    registerRun(repo, 'other', null, false, 'to', '2026-11-17T01:00:00Z')
+  })
   settings()
   writeFileSync(log, '')
   refused = []

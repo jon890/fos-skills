@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { utimesSync } from 'node:fs'
-import { afterEach, beforeEach, test } from 'node:test'
+import { afterEach, beforeEach } from 'node:test'
+import { test, withRepoPathGit } from '../../../tests/helpers/repo-path-test.ts'
 import {
   MAX_MESSAGE_LIMIT,
   MESSAGE_LIMIT,
@@ -23,7 +24,7 @@ import { fixture, launch, msg, PR } from '../../../tests/fixtures/routing-fakes.
 let f: ReturnType<typeof fixture>
 beforeEach(() => {
   f = fixture()
-  f.history(launch())
+  withRepoPathGit(() => f.history(launch()))
   f.config()
 })
 afterEach(() => f.close())

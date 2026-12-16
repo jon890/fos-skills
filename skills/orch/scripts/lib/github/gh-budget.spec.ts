@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { test } from 'node:test'
+import { test } from '../../../tests/helpers/repo-path-test.ts'
 import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
 import { inProcess } from '../../../tests/helpers/in-process.ts'
 import { throughEntry } from '../../../tests/helpers/entry-start.ts'

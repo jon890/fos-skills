@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { test, beforeEach, afterEach } from 'node:test'
+import { beforeEach, afterEach } from 'node:test'
+import { test } from '../../../tests/helpers/repo-path-test.ts'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

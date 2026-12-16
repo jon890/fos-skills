@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { test } from 'node:test'
+import { test } from '../../tests/helpers/repo-path-test.ts'
 import { fakeBin } from '../../../../modules/testkit/fake-bin.ts'
 import { recordLaunch } from '../lib/launch/launched.ts'
 import { calls, exists, fx, gone, has, lacks, runSweep, squashMerge, worktree } from '../../tests/fixtures/cleanup-sweep.ts'
