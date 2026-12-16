@@ -58,6 +58,7 @@ export function must(git: MemoryGit, args: string[], cwd?: string, env?: Record<
 export type TickOptions = {
   env: NodeJS.ProcessEnv
   cwd?: string
+  gitRunner?: Runner
   orca?: (args: string[]) => RunResult | undefined
   ps?: () => string
   hook?: HookExec
@@ -76,7 +77,7 @@ export function tickCall(git: MemoryGit, argv: string[], opts: TickOptions): Pro
   const env = opts.env
   const runner = (args: string[], runOpts: RunOptions, refuse: Runner): RunResult => {
     if (env.ORCA && args[0] === env.ORCA) return opts.orca?.(args.slice(1)) ?? refuse(args, runOpts)
-    if (basename(args[0]) === 'git') return git.run(args.slice(1), { cwd: runOpts.cwd })
+    if (basename(args[0]) === 'git') return opts.gitRunner ? opts.gitRunner(args, runOpts) : git.run(args.slice(1), { cwd: runOpts.cwd })
     if (args[0] === 'ps' || (env.PS && args[0] === env.PS)) return done(0, opts.ps?.() ?? '')
     if (args[0] === process.execPath) {
       const bin = args.findIndex((a) => a.endsWith('/bin/orch.ts'))

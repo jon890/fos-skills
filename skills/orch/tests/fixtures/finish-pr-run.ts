@@ -4,6 +4,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { main, reportError } from '../../scripts/queue/finish-pr.ts'
+import { runProcess } from '../../scripts/lib/proc.ts'
 import { createStatefulRun } from './stateful-run.ts'
 import { withFinishGitHub } from './finish-github.ts'
 
@@ -12,7 +13,7 @@ export const statefulRun = createStatefulRun({
     if (argv[0] === env.ORCA) return argv[0]
     return undefined
   },
-})
+}, runProcess)
 
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
   withFinishGitHub(() => main(process.argv.slice(2), statefulRun)).then(

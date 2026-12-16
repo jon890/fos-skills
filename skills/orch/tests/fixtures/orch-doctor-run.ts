@@ -3,6 +3,7 @@
 import * as fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { main, reportError } from '../../scripts/doctor/orch-doctor.ts'
+import { runProcess } from '../../scripts/lib/proc.ts'
 import { resetEntry } from './entry-reset.ts'
 import { createStatefulRun } from './stateful-run.ts'
 import { withMemorySpec } from './github-spec.ts'
@@ -13,7 +14,7 @@ export const statefulRun = createStatefulRun({
     if (argv[0] === env.PS) return argv[0]
     return undefined
   },
-})
+}, runProcess)
 
 // script-server.ts 가 같은 프로세스에서 부르는 진입점이다
 export async function serve(argv: string[]): Promise<number> {
