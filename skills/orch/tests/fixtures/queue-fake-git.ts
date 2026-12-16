@@ -5,7 +5,7 @@ process.env.ORCH_GH_CACHE = '0'
 process.env.ORCH_PRIVATE_WORDS ??= '/dev/null'
 
 // 머지 큐와 머지 전 검사 테스트가 함께 쓰는 가짜 git 본문이다. 프로세스를 띄우지 않는다.
-// 실행 파일로 걸면(merge-queue-fakes.ts 의 writeNodeBin) 자식으로 돌고, 함수 가짜(merge-queue-run.ts 의 statefulRun)는 fixtures/node-body.ts 로 같은 프로세스에서 돌린다.
+// merge-queue-run.ts 의 statefulRun 은 이 본문을 fixtures/node-body.ts 로 같은 프로세스에서 돌린다.
 // GitHub 는 포트의 메모리 모델이 답한다(github-memory.ts 가 상태 키를 옮긴다).
 // 상태는 FAKE_STATE 의 JSON 이고, 가짜 git 은 받은 인자를 FAKE_LOG 에 한 줄씩 적는다. PR 과 저장소 칸의 뜻은 github-memory.ts 머리 주석에 있다.
 // 가짜 git 은 rev-parse --verify 와 ls-remote 만 상태로 답하고 나머지는 0 으로 끝난다.
@@ -13,9 +13,7 @@ process.env.ORCH_PRIVATE_WORDS ??= '/dev/null'
 // diff --name-only 는 _diff_sequence 를 차례로 내거나, 마지막 인자(<ref>@<_base_head> 를 먼저, 다음에 <ref>)로 _diff_files 에서 찾아 낸다.
 //   _diff_fails 면 그 글을 stderr 에 쓰고 1 로 끝나고, _diff_moves_base 면 base 쪽 diff 마다 _base_head 를 base1, base2 ... 로 옮긴다.
 //   merge-base <a> <b> 는 mb 를 낸다.
-// 그 밖의 rev-parse 는 저장소 밖처럼
-// 128 로 끝난다. 이벤트 실행기가 주 checkout 을 찾을 때 --repo 를 그대로 쓰게 하기 위해서다. merge-queue.spec.ts 만 쓰고,
-// merge-queue-overlap.spec.ts 는 진짜 git 과 임시 저장소를 쓴다.
+// 그 밖의 rev-parse 는 128 로 끝난다. 이벤트 실행기가 주 checkout 을 찾을 때 --repo 를 그대로 쓰게 하기 위해서다.
 // 확장자 없는 실행 파일은 타입 제거 대상이 아니라 타입 문법을 쓰지 않는다. 출력은 파이프가 비동기인 macOS 에서도
 // 끝나기 전에 다 나가도록 fs.writeSync 로 쓴다.
 
