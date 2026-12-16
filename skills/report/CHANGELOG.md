@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.5.0 (2026-12-16)
+
+- 보고서의 흐름도를 누르면 화면을 가득 채워 보여 줘요. 확대하거나 축소하고, 끌어서 원하는 곳을 본 뒤 다시 누르거나 Esc로 닫을 수 있어요.
+
 ## 0.4.3 (2026-12-15)
 
 - check-report 와 render-mermaid 의 출력과 자식 실행을 scripts/io.ts 의 useIo 로 바꿔 끼울 수 있게 모으고, render-mermaid 가 main 을 내보낸다. 테스트가 main 을 부르고 프로세스를 띄우지 않는다. 명령의 동작과 출력은 그대로다
