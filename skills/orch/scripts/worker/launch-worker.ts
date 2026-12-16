@@ -235,7 +235,7 @@ import { installCommitCheck, removeCommitCheck } from '../lib/launch/commit-chec
 import { configureShellSshAgent, configureSshAgent } from '../lib/launch/ssh-agent.ts'
 import { checkWorkerOrch } from '../lib/launch/worker-path.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review/review.ts'
-import { claimAssignment, settleAssignment, type AssignmentClaim } from '../lib/launch/work-assignment.ts'
+import { claimAssignment, rememberAssignmentReceipt, settleAssignment, type AssignmentClaim } from '../lib/launch/work-assignment.ts'
 import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch/launch-history.ts'
 import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, selectionVerdict } from '../lib/spec/selection.ts'
 import { limitRowOf, readSelectionTable } from '../lib/accounts/limit-table.ts'
@@ -2099,26 +2099,34 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     } catch (e) {
       err(`launch-worker: 띄운 worker 를 기록하지 못했다. cleanup-sweep 이 이 터미널을 코디네이터의 것으로 알아보지 못한다: ${(e as Error).message}`)
     }
+    // 지시서의 worker.reason 과 띄울 때의 1등(smart-routing REQ20)을 이력에 같이 남긴다.
+    const historyRow = {
+      ...launch,
+      at: new Date().toISOString(),
+      title: /^#\s+(.+)$/m.exec(text)?.[1] ?? null,
+      row: selectionsOf(text)[0]?.row ?? null,
+      retry_of: a.continuedFrom || retryDispatch || inherited?.dispatch || null,
+      ...specCounts(text),
+      reason: workerReason(text),
+      recommended,
+      ...(a.origin ? { origin: a.origin } : {}),
+    }
+    if (stalled && assignment && (!startFailed || result.timedOut)) {
+      try {
+        await rememberAssignmentReceipt(repo, assignment, { ...historyRow, at: new Date(launchedAt).toISOString() })
+      } catch (error) {
+        err(`launch-worker: 보류한 최초 배정의 실행 정보를 남기지 못했다: ${(error as Error).message}`)
+      }
+    }
     // 시작 실패는 다시 띄우기용 기록만 남긴다. 보드와 worker-launched 는 일하는 worker 에만 쓴다
     if (startFailed) return 1
-    // 멈춤도 정리·재개용 기록은 남긴다. 모델 배정 통계의 성공 이력에는 넣지 않는다.
-    // 지시서의 worker.reason 과 띄울 때의 1등(smart-routing REQ20). 줄 형식 지시서는 이유를 읽지 않는다. 실측 기록(lib/usage/routing-log.ts 의 launchNote)이 dispatch 마다 옮긴다
-    const note = { reason: workerReason(text), recommended }
-    if (!stalled)
+    if (!stalled) {
       try {
-        recordHistory(repo, {
-          ...launch,
-          at: new Date().toISOString(),
-          title: /^#\s+(.+)$/m.exec(text)?.[1] ?? null,
-          row: selectionsOf(text)[0]?.row ?? null,
-          retry_of: a.continuedFrom || retryDispatch || inherited?.dispatch || null,
-          ...specCounts(text),
-          ...note,
-          ...(a.origin ? { origin: a.origin } : {}),
-        })
-      } catch (e) {
-        err(`launch-worker: 띄우기 이력을 기록하지 못했다: ${(e as Error).message}`)
+        recordHistory(repo, historyRow)
+      } catch (error) {
+        err(`launch-worker: 띄우기 이력을 기록하지 못했다: ${(error as Error).message}`)
       }
+    }
 
     try {
       const id = boardIdOf(text)?.id

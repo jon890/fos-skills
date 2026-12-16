@@ -580,6 +580,8 @@ describe('띄우기', () => {
   })
 
   test('worktree_creating 에서 시간이 넘으면 멈춤만 알리고 abandon 과 재시도를 하지 않는다', async () => {
+    gitCommand(['init', '-q', '-b', 'feat/x', worktree])
+    gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('worktree_creating') } })
     const r = await launch(['--worktree', worktree, '--watch', '3', '--', ...CLAUDE])
     assert.equal(r.code, 1, both(r))
@@ -587,6 +589,10 @@ describe('띄우기', () => {
     assert.equal(lines('orca orchestration worker-start').length, 1)
     assert.match(r.stdout, /^STALLED-START ctx_1 worktree_creating watch=3s,no-signs-of-life terminal=- screen=unavailable$/m)
     assert.doesNotMatch(r.stdout, /LAUNCHED/)
+    const rows = JSON.parse(readFileSync(join(worktree, '.orch/state/work-assignments.json'), 'utf8'))
+    assert.equal(rows[0].first_started_at, undefined)
+    assert.equal(rows[0].pending.receipt.dispatch, 'ctx_1')
+    assert.equal(rows[0].pending.receipt.task, 'task_1')
   })
 
   test('worktree_creating 이어도 heartbeat 가 있으면 abandon 하지 않고 LAUNCHED 다', async () => {

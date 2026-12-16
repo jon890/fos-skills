@@ -24,7 +24,7 @@ import { git } from '../../lib/git.ts'
 import { handoffHold } from '../../lib/distribution/handoff-hold.ts'
 import { launchHistory, recordHistory } from '../../lib/launch/launch-history.ts'
 import { editLaunchWaits, launchClaimActive, launchWaits, nextLaunchWait, publishLaunchTurn, REPLAY_ID, START_CALL, WAIT_NOTICE_MS, type LaunchWait } from '../../lib/launch/launch-queue.ts'
-import { recoverAssignment } from '../../lib/launch/work-assignment.ts'
+import { reconcileWaitingAssignments, recoverAssignment } from '../../lib/launch/work-assignment.ts'
 import { readLaunch, recordLaunch } from '../../lib/launch/launched.ts'
 import { TURN_BUSY_MS } from '../../lib/machine/launch-turn.ts'
 import { describe, observe } from '../../lib/machine/machine-capacity.ts'
@@ -228,6 +228,11 @@ export async function retryLaunchWaits(
   run: string,
   deps: { replay?: typeof replay; observe?: typeof observe; notify?: typeof notifyRun; now?: () => number; sleep?: (ms: number) => Promise<void>; workers?: (run: string) => Rows } = {},
 ): Promise<void> {
+  try {
+    await reconcileWaitingAssignments(repo, run, deps.workers ?? workerRows)
+  } catch (error) {
+    log(`WORK-ASSIGNMENT-RECOVERY-FAIL ${oneLine(error)}`)
+  }
   const clock = deps.now ?? Date.now
   const waits = launchWaits(repo)
   // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
@@ -393,6 +398,9 @@ export async function checkLaunchQueue(ctx: StepContext, _state: StepState): Pro
   if (!ctx.primary) return {}
   try {
     await retryLaunchWaits(ctx.repo, ctx.primary)
+    for (const { run } of ctx.runs) {
+      if (run && run !== ctx.primary) await reconcileWaitingAssignments(ctx.repo, run, workerRows)
+    }
     return typeof ctx.previous?.launchQueue === 'string' ? { errors: { launchQueue: null } } : {}
   } catch (e) {
     const error = oneLine(e)

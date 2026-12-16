@@ -11,7 +11,7 @@ import { reserveWorker } from '../../lib/machine/machine-capacity.ts'
 import type { RunOptions, RunResult, Runner } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
 import { exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from './launch-queue.ts'
-import { claimAssignment, workAssignments } from '../../lib/launch/work-assignment.ts'
+import { claimAssignment, rememberAssignmentReceipt, workAssignments } from '../../lib/launch/work-assignment.ts'
 import { launchHistory } from '../../lib/launch/launch-history.ts'
 import { readLaunch, recordLaunch } from '../../lib/launch/launched.ts'
 import { launchInProcess } from '../../../tests/helpers/launch-worker-inproc.ts'
@@ -591,4 +591,69 @@ test('끊긴 띄우기의 복구 기록은 --no-pr 로 넣은 요청을 PR 없�
   assert.equal(noPrArg(['--spec', 'a.md', '--', '--no-pr']), false)
   assert.equal(noPrArg(['--no-p']), true)
   assert.equal(noPrArg(['--no-']), false)
+})
+
+test('대기열이 비어 있어도 처음 선택을 기다리던 실행이 일하기 시작하면 최초 배정과 이력을 잇는다', async () => {
+  const worktree = join(root, 'wt-wait-human')
+  mkdirSync(worktree)
+  const spec = join(repo, 'wait.md')
+  const at = '2026-12-16T00:00:00Z'
+  const request = { spec, text: '# 작업\n담당: `src/a.ts`\n## 할 일\n1. 변경', branch: 'feat/a', worktree, task: null, previous: null, at }
+  const claim = await claimAssignment(repo, request)
+  assert.ok(claim && claim !== 'pending')
+  await rememberAssignmentReceipt(repo, claim, {
+    dispatch: 'ctx_live',
+    task: 'task_live',
+    terminal: 'term_live',
+    run: 'run_a',
+    worktree,
+    spec,
+    branch: 'feat/a',
+    at,
+    title: '작업',
+    row: null,
+    retry_of: null,
+  })
+  assert.deepEqual(launchWaits(repo), [])
+  assert.equal(await claimAssignment(repo, { ...request, task: 'task_live', previous: 'ctx_live' }), 'pending')
+  await retryLaunchWaits(repo, 'run_a', { workers: () => ({ ok: true, rows: [{ ...liveRow(worktree, 'pending'), workerState: 'starting' }] }) })
+  assert.equal(workAssignments(repo)[0].first_started_at, undefined)
+  assert.equal(launchHistory(repo).length, 0)
+  await retryLaunchWaits(repo, 'run_a', { workers: () => ({ ok: true, rows: [liveRow(worktree)] }) })
+  assert.equal(workAssignments(repo)[0].pending, undefined)
+  assert.equal(workAssignments(repo)[0].first_dispatch, 'ctx_live')
+  assert.equal(launchHistory(repo)[0].work_id, claim.work_id)
+  assert.equal(launchHistory(repo)[0].at, at)
+})
+
+test('시작이 멈춘 뒤 실패가 확인되면 같은 배정을 다시 쓸 수 있고 성공 이력은 추가하지 않는다', async () => {
+  const worktree = join(root, 'wt-stalled')
+  mkdirSync(worktree)
+  const spec = join(repo, 'stalled.md')
+  const at = '2026-12-16T00:00:00Z'
+  const request = { spec, text: '# 작업\n담당: `src/a.ts`\n## 할 일\n1. 변경', branch: 'feat/a', worktree, task: null, previous: null, at }
+  const claim = await claimAssignment(repo, request)
+  assert.ok(claim && claim !== 'pending')
+  await rememberAssignmentReceipt(repo, claim, {
+    dispatch: 'ctx_live',
+    task: 'task_live',
+    terminal: 'term_live',
+    run: 'run_a',
+    worktree,
+    spec,
+    branch: 'feat/a',
+    at,
+    title: '작업',
+    row: null,
+    retry_of: null,
+  })
+  await retryLaunchWaits(repo, 'run_a', { workers: () => ({ ok: false, error: 'Orca 조회 실패' }) })
+  assert.ok(workAssignments(repo)[0].pending)
+  await retryLaunchWaits(repo, 'run_a', { workers: () => ({ ok: true, rows: [{ ...liveRow(worktree, 'failed'), workerState: 'failed' }] }) })
+  assert.equal(workAssignments(repo)[0].pending, undefined)
+  assert.equal(workAssignments(repo)[0].first_started_at, undefined)
+  assert.deepEqual(launchHistory(repo), [])
+  const resumed = await claimAssignment(repo, { ...request, task: 'task_live', previous: 'ctx_live' })
+  assert.ok(resumed && resumed !== 'pending')
+  assert.equal(resumed.work_id, claim.work_id)
 })

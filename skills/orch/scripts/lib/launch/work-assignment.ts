@@ -10,7 +10,7 @@ import { changeFiles, ownedPaths, planDirectory, planReferences } from '../spec/
 import { readSpecFrontmatter } from '../spec/spec-frontmatter.ts'
 import { autoStepNumberOf, boardIdOf, prRowOf, selectionsOf } from '../spec/spec.ts'
 import { git } from '../git.ts'
-import { launchHistory, type DocumentVersion, type HistoricalDocument, type LaunchHistory } from './launch-history.ts'
+import { launchHistory, recordHistory, type DocumentVersion, type HistoricalDocument, type LaunchHistory } from './launch-history.ts'
 import { launchesAt, readLaunch } from './launched.ts'
 
 export const INPUT_SIZE_VERSION = 1
@@ -154,7 +154,7 @@ export type WorkAssignment = {
   dispatches: string[]
   failed_dispatches?: string[]
   last_settled_at?: string
-  pending?: { token: string; worktree: string; at: string; prior_dispatches: string[]; task: string | null }
+  pending?: { token: string; worktree: string; at: string; prior_dispatches: string[]; task: string | null; receipt?: LaunchHistory }
 }
 
 export function workAssignments(repo: string): WorkAssignment[] {
@@ -189,7 +189,9 @@ async function update<T>(repo: string, change: (rows: WorkAssignment[]) => T): P
 }
 
 export function assignedWorkId(repo: string, dispatch: string | null, task: string | null = null): string | undefined {
-  const linked = workAssignments(repo).filter((row) => (!!dispatch && row.dispatches.includes(dispatch)) || (!!task && row.tasks.includes(task)))
+  const linked = workAssignments(repo).filter(
+    (row) => (!!dispatch && (row.dispatches.includes(dispatch) || row.pending?.receipt?.dispatch === dispatch)) || (!!task && (row.tasks.includes(task) || row.pending?.receipt?.task === task)),
+  )
   if (linked.length) return linked.length === 1 ? linked[0].work_id : undefined
   if (!dispatch) return undefined
   return readLaunch(repo, dispatch)?.work_id ?? launchHistory(repo).find((row) => row.dispatch === dispatch)?.work_id
@@ -235,23 +237,68 @@ export async function claimAssignment(repo: string, request: Request): Promise<A
   })
 }
 
-export async function settleAssignment(repo: string, claim: AssignmentClaim, evidence: { task: string | null; dispatch: string | null; startedAt: string | null }): Promise<string | undefined> {
+type StartEvidence = { task: string | null; dispatch: string | null; startedAt: string | null }
+
+function applyStart(row: WorkAssignment, evidence: StartEvidence): string {
+  delete row.pending
+  row.last_settled_at = new Date().toISOString()
+  if (evidence.task && !row.tasks.includes(evidence.task)) row.tasks.push(evidence.task)
+  if (evidence.dispatch && !row.dispatches.includes(evidence.dispatch)) row.dispatches.push(evidence.dispatch)
+  if (evidence.dispatch && !evidence.startedAt) {
+    row.failed_dispatches ??= []
+    if (!row.failed_dispatches.includes(evidence.dispatch)) row.failed_dispatches.push(evidence.dispatch)
+  }
+  if (evidence.dispatch && evidence.startedAt && !row.first_started_at && row.input_size.reason !== 'first_dispatch_unverified') {
+    row.first_started_at = evidence.startedAt
+    row.first_dispatch = evidence.dispatch
+  }
+  return row.work_id
+}
+
+export async function settleAssignment(repo: string, claim: AssignmentClaim, evidence: StartEvidence): Promise<string | undefined> {
   return update(repo, (rows) => {
     const row = rows.find((entry) => entry.work_id === claim.work_id)
     if (!row || row.pending?.token !== claim.token) return undefined
-    delete row.pending
-    row.last_settled_at = new Date().toISOString()
-    if (evidence.task && !row.tasks.includes(evidence.task)) row.tasks.push(evidence.task)
-    if (evidence.dispatch && !row.dispatches.includes(evidence.dispatch)) row.dispatches.push(evidence.dispatch)
-    if (evidence.dispatch && !evidence.startedAt) {
-      row.failed_dispatches ??= []
-      if (!row.failed_dispatches.includes(evidence.dispatch)) row.failed_dispatches.push(evidence.dispatch)
+    return applyStart(row, evidence)
+  })
+}
+
+export async function rememberAssignmentReceipt(repo: string, claim: AssignmentClaim, receipt: LaunchHistory): Promise<void> {
+  if (!receipt.task) return
+  await update(repo, (rows) => {
+    const row = rows.find((entry) => entry.work_id === claim.work_id)
+    if (row?.pending?.token === claim.token) row.pending.receipt = { ...receipt, work_id: row.work_id }
+  })
+}
+
+type WorkerRow = Record<string, unknown>
+type WorkerList = { ok: true; rows: WorkerRow[] } | { ok: false; error: string }
+
+export async function reconcileWaitingAssignments(repo: string, run: string, readWorkers: (run: string) => WorkerList): Promise<void> {
+  const pending = workAssignments(repo).flatMap((row) => {
+    const current = row.pending
+    const receipt = current?.receipt
+    return current && receipt && (!receipt.run || receipt.run === run) ? [{ workId: row.work_id, current, receipt }] : []
+  })
+  if (!pending.length) return
+  const workers = readWorkers(run)
+  if (!workers.ok) throw new Error(workers.error)
+  const byDispatch = new Map(workers.rows.map((row) => [row.dispatchId, row]))
+  await update(repo, (rows) => {
+    const history = new Map(launchHistory(repo).map((row) => [row.dispatch, row]))
+    for (const { workId, current, receipt } of pending) {
+      const row = rows.find((entry) => entry.work_id === workId && entry.pending?.token === current.token)
+      if (!row || !receipt.task) continue
+      const worker = byDispatch.get(receipt.dispatch)
+      const saved = history.get(receipt.dispatch)
+      const recordedStart = saved?.task === receipt.task && saved.work_id === workId
+      const matches = worker?.taskId === receipt.task
+      const started = recordedStart || (matches && (['running', 'completed'].includes(String(worker.dispatchStatus)) || ['working', 'ready', 'succeeded'].includes(String(worker.workerState))))
+      const ended = matches && ['failed', 'canceled'].includes(String(worker.dispatchStatus))
+      if (!started && !ended) continue
+      if (started && !recordedStart) recordHistory(repo, receipt)
+      applyStart(row, { task: receipt.task, dispatch: receipt.dispatch, startedAt: started ? receipt.at : null })
     }
-    if (evidence.dispatch && evidence.startedAt && !row.first_started_at && row.input_size.reason !== 'first_dispatch_unverified') {
-      row.first_started_at = evidence.startedAt
-      row.first_dispatch = evidence.dispatch
-    }
-    return row.work_id
   })
 }
 
@@ -268,7 +315,8 @@ export async function recoverAssignment(
       row.pending?.worktree === realPath(match.worktree) &&
       row.pending.at <= match.at &&
       !row.pending.prior_dispatches.includes(match.dispatch) &&
-      (!row.pending.task || row.pending.task === match.task),
+      (!row.pending.task || row.pending.task === match.task) &&
+      (!row.pending.receipt || row.pending.receipt.dispatch === match.dispatch),
   )
   const row = candidates.length === 1 ? candidates[0] : undefined
   if (!row?.pending) return assignedWorkId(repo, match.dispatch)
