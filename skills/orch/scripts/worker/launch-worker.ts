@@ -19,6 +19,9 @@
 //                      지시서 브랜치가 origin 에 있는지와 --resume-remote 가 어긋나면 대기열에 넣기 전에 고칠 명령과 함께 거부한다
 //     --worktree       기존 워크트리(`path:` 접두를 받는다). 그 경로에 터미널이 남아 있으면 목록을 보이고 거부한다.
 //                      같은 워크트리에 이어 띄우면 앞 세션이 닫히지 않고 쌓인다. --terminal 로 이어 쓰는 터미널은 세지 않는다.
+//                      거부하기 전에 Orca 가 다시 연 빈 셸(lib/cleanup/idle-shells.ts 의 판정이 닫으라고 한 것)을 닫고
+//                      `LAUNCH-SHELL <handle>` 줄을 낸다. 빈 셸 하나로 대기열의 이어 받기가 거부돼 빠졌다(2026-12-07 ai-analysis).
+//                      relaunch-worker 의 빈 셸 닫기와 같은 일이다. 판정이 남기라고 하면 닫지 않고 지금처럼 거부한다.
 //                      커밋 안 된 변경(`git status --porcelain --untracked-files=all`)이 있어도 목록을 보이고 거부한다.
 //                      재사용한 워크트리에 다른 PR 의 변경이 남아 있으면 worker 가 그것을 자기 일로 알고 커밋한다.
 //                      make-worktree 가 복사한 .claude/settings.local.json 과 git 저장소가 아닌 폴더는 보지 않는다.
@@ -215,6 +218,8 @@ import { claudeModelOf } from '../lib/usage/tokens-claude.ts'
 import { defaultBase, git, mainCheckout } from '../lib/git.ts'
 import { launchesAt, latestTaskLaunch, readLaunch, recordLaunch, type CandidateOverride, type Effective } from '../lib/launch/launched.ts'
 import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisibilityActions, withFull } from '../lib/orca.ts'
+import { idleShellVerdict, orcaTerminals, type Holder, type ShellTerminal } from '../lib/cleanup/idle-shells.ts'
+import { holdersOf, REAL_HOST } from '../cleanup/steps/processes.ts'
 import { writeReviewLaunch } from '../lib/review/review-launch.ts'
 import { pathOf, requireMigrated } from '../lib/paths.ts'
 import { pidFileAlive } from '../lib/process.ts'
@@ -522,6 +527,32 @@ export function leftTerminals(worktree: string, reuse = ''): string {
           .join('')}`,
     )
     .join('\n')
+}
+
+export type IdleShellIo = {
+  terminals: () => ShellTerminal[] | null
+  holders: (path: string) => Holder[]
+  close: (handle: string) => boolean
+}
+const IDLE_SHELL_IO: IdleShellIo = {
+  terminals: orcaTerminals,
+  holders: (path) => holdersOf(path, REAL_HOST),
+  close: (handle) => closeTerminal(handle, { mode: 'result' }).ok,
+}
+
+// 머리 주석 --worktree 의 빈 셸 닫기. reuse 는 이어 쓸 터미널이라 판정에서 뺀다. 닫은 handle 을 돌려준다.
+// 목록을 읽지 못하거나 판정이 남기라고 하면 아무것도 닫지 않는다. 뒤의 남은 터미널 검사가 지금처럼 거부한다
+export function closeIdleShells(worktree: string, reuse = '', io: IdleShellIo = IDLE_SHELL_IO): string[] {
+  const listed = io.terminals()
+  if (listed === null) return []
+  // Orca 가 준 경로와 worktree(실경로)를 같은 꼴로 맞춘다. macOS 임시 폴더는 /var 와 /private/var 로 갈린다
+  const terminals = listed.filter((t) => !reuse || t.handle !== reuse).map((t) => (typeof t.worktreePath === 'string' ? { ...t, worktreePath: realPath(t.worktreePath) } : t))
+  if (!terminals.some((t) => t.worktreePath === worktree)) return []
+  const verdict = idleShellVerdict({ path: worktree, terminals, holders: io.holders(worktree) })
+  if ('keep' in verdict) return []
+  const closed = verdict.close.filter((handle) => io.close(handle))
+  for (const handle of closed) out(`LAUNCH-SHELL ${handle} 에이전트 없는 빈 셸을 닫았다`)
+  return closed
 }
 
 // Orca 가 워크트리를 알아보지 못했을 때 원인을 짐작할 근거와 사용자 조치. 설정은 바꾸지 않는다.
@@ -1717,6 +1748,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return 1
     }
     worktree = target
+    closeIdleShells(worktree, passValue(passthru, '--terminal') ?? '')
     const left = leftTerminals(worktree, passValue(passthru, '--terminal') ?? '')
     if (left) {
       out(`거부: 이 워크트리에 터미널이 남아 있다. 끝났는지 보고 orca terminal close --terminal <handle> 로 닫은 뒤 다시 띄운다\n${left}`)

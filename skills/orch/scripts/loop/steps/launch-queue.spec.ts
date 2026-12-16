@@ -11,7 +11,7 @@ import type { RunOptions, RunResult, Runner } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
 import { exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from './launch-queue.ts'
 import { launchHistory } from '../../lib/launch/launch-history.ts'
-import { readLaunch } from '../../lib/launch/launched.ts'
+import { readLaunch, recordLaunch } from '../../lib/launch/launched.ts'
 import { launchInProcess } from '../../../tests/helpers/launch-worker-inproc.ts'
 import { inProcess } from '../../../tests/helpers/in-process.ts'
 import { loopCall } from '../../../tests/helpers/loop-inproc.ts'
@@ -481,6 +481,33 @@ test('worker-start 중 끊긴 실행이라도 그 워크트리에 살아 있는 
   assert.equal(history[0].worktree, worktree)
   assert.deepEqual(history[0].interrupted, { code: 143, signal: 'SIGTERM', timed_out: false })
   assert.equal(readLaunch(repo, 'ctx_live')?.terminal, 'term_live')
+})
+
+// 2026-12-07 nhncloud-cli: launch-worker 가 시작 실패로 끝나며 띄운 기록만 남겨, 이력이 없는 채로 완료 감시가 DONE-SUSPECT 를 냈다
+test('띄운 기록은 있지만 영구 이력이 빠진 dispatch 를 찾으면 기록은 그대로 두고 이력만 남긴다', async () => {
+  const waiting = await admitLaunch(repo, request('half'))
+  assert.ok('id' in waiting)
+  process.env.ORCH_CAPACITY_FORCE = 'open'
+  const worktree = join(root, 'wt-half')
+  mkdirSync(worktree)
+  recordLaunch(repo, { dispatch: 'ctx_live', task: 'task_live', terminal: 'term_live', worktree, run: 'run_a', spec: null, branch: 'fix/half' })
+  const notices: string[] = []
+  await retryLaunchWaits(repo, 'run_a', {
+    notify: (_run, kind, text) => {
+      notices.push(`${kind} ${text}`)
+      return { ok: true, id: 'sent' }
+    },
+    replay: async () => interrupted(worktree),
+    workers: () => ({ ok: true, rows: [liveRow(worktree)] }),
+  })
+  assert.match(notices[0] ?? '', /^LAUNCH-WAIT-STARTED /)
+  assert.match(notices[0], /빠진 영구 이력만/)
+  const history = launchHistory(repo)
+  assert.equal(history.length, 1)
+  assert.equal(history[0].dispatch, 'ctx_live')
+  assert.equal(history[0].branch, 'fix/half')
+  assert.deepEqual(history[0].interrupted, { code: 143, signal: 'SIGTERM', timed_out: false })
+  assert.equal(readLaunch(repo, 'ctx_live')?.branch, 'fix/half')
 })
 
 test('worker-start 중 끊긴 실행의 워크트리에 살아 있는 dispatch 가 없거나 목록을 못 읽으면 결과 모름으로 알린다', async () => {
