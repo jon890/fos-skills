@@ -56,7 +56,7 @@
 
 게시 경로는 작성한 원고뿐 아니라 push로 새로 공개되는 커밋, 파일 변경 및 커밋 메시지, PR 제목과 본문까지 검사한 뒤 검사한 커밋만 push한다. 게시 브랜치에는 승인된 공개 지식 경로의 변경만 담고 요청 본문과 내부 식별자를 옮기지 않는다. 이후 push와 PR 편집도 이 경계를 거친다. 현재 base와 합칠 때 본문이 바뀌면 기존 PR을 유지한 채 로컬에서 다시 검사하고 새 승인 후 push한다.
 
-머지 전에는 실제 비교할 base와 head 및 합친 공개 문서 내용에 같은 판정을 적용한다. 기존 [머지 큐](../../../skills/orch/scripts/queue/steps/merge.ts)의 공통 머지 판정 경로에서 공개 경로 변경을 강제 검사한다. GitHub에서도 기본 브랜치 직접 쓰기를 제한하고, 보호된 검사 정의가 확인한 최신 base의 결과를 필수로 둔다. PR에서 검사 정의를 고쳐도 그 PR의 통과 근거로 쓸 수 없게 한다. 기존 `before-merge`는 같은 head에서 base만 움직이면 다시 실행하지 않으므로 매번 머지 대상을 확인하는 경로에서 검사한다. 검사한 head와 base가 바뀌거나 합친 내용을 계산할 수 없으면 머지를 보류하고 새 비교 결과를 검사한다. [머지 준비 공통 판정](../../adr/037-orch-merge-readiness.md)의 필수 검사 흐름을 따른다.
+머지 전에는 실제 비교할 base와 head 및 합친 공개 문서 내용에 같은 판정을 적용한다. 기존 [머지 큐](../../../skills/orch/scripts/queue/steps/merge.ts)의 공통 머지 판정 경로에서 공개 경로 변경을 강제 검사한다. GitHub에서도 기본 브랜치 직접 쓰기를 제한하고, 보호된 검사 정의가 확인한 최신 base의 결과를 필수로 둔다. PR에서 검사 정의를 고쳐도 그 PR의 통과 근거로 쓸 수 없게 한다. 기존 `before-merge`는 같은 head에서 base만 움직이면 다시 실행하지 않으므로 매번 머지 대상을 확인하는 경로에서 검사한다. 검사한 head와 base가 바뀌거나 합친 내용을 계산할 수 없으면 머지를 보류하고 새 비교 결과를 검사한다. [머지 준비 공통 판정](../../adr/037-orch-merge-readiness.md)의 필수 검사 흐름을 따른다. 같은 판정을 명령으로 돌리는 진입점은 [`knowledge/verify-public-merge.ts`](../../../skills/orch/scripts/knowledge/verify-public-merge.ts)다. `--base <기준> --head <PR 머리>` 를 받아 `KNOWLEDGE-PUBLIC-MERGE pass|none|blocked|unknown` 한 줄을 내고, 종료 코드는 통과나 변경 없음이 0, 막힘이 1, 검사 못함이 3, 사용법 오류가 2 다. 보호 검사 워크플로가 이 명령을 부르도록 남겨 둔다.
 
 ### 검색과 송신 쪽 변경
 

@@ -153,11 +153,15 @@ orch request fail <n> --reason "<이유>" (--knowledge <후보 id>[,<후보 id>]
 
 | 줄 | 할 일 |
 | --- | --- |
-| `KNOWLEDGE-PUBLIC-HOLD R<n> <이유>` | 설정 `knowledge.public_sources` 가 없거나 보낸 쪽 고정본을 읽지 못했다. 설정은 사용자에게 확인받은 뒤 둔다 |
+| `KNOWLEDGE-PUBLIC-HOLD R<n> <이유>` | 설정 `knowledge.public_sources` 가 없거나, 요청 본문의 공개 자료나 보낸 쪽 고정본을 읽지 못했다. 설정은 사용자에게 확인받은 뒤 둔다 |
+| `KNOWLEDGE-PUBLIC-HOLD <묶음> 공개 검사: <사유>` | 원고가 공개 검사에 걸렸다. 사유의 후보를 `--exclude` 로 빼거나 `--edit` 로 고친다 |
 | `KNOWLEDGE-PUBLIC-REJECT R<n> <이유>` | 허용하지 않은 송신 저장소이거나 고정본과 다르다. 거절로 답했다 |
 | `KNOWLEDGE-PUBLIC-REVIEW <묶음> v<버전> ...` | 원고를 읽고 공식 링크나 공개 화면에서 값이 없음을 확인한 뒤 `orch knowledge public --bundle <묶음> --version <버전> --confirm "<확인 근거>"` 를 남긴다. 뺄 후보는 `--exclude <후보 id> --reason`, 고칠 본문은 `--edit <문서 경로> --file <본문 파일>` 이다 |
 | `KNOWLEDGE-PUBLIC-CARD <카드 id> ...` | 승인 카드가 올라갔다. 사용자가 승인하면 루프가 PR 하나로 올린다 |
+| `KNOWLEDGE-PUBLIC-REVISE <카드 id> <메모>` | 사용자가 카드에 고쳐 달라고 답했다. 메모대로 `--edit` 로 고친 뒤 새 버전을 다시 `--confirm` 한다 |
 | `KNOWLEDGE-PUBLIC-REPLY R<n> <후보 수>` | 모든 후보의 결과가 정해져 한 번 답했다 |
+
+이 줄은 상주 루프의 로그(`state/loop.log`)에 남는다. 표에 없는 `-RECEIVED`, `-CONFIRMED`, `-EDITED`, `-EXCLUDED` 는 진행 기록이다. `-WAIT`, `-REJECT-FAIL`, `-REPLY-FAIL` 은 다음 회차에 다시 시도하므로 이어서 나오면 이유를 확인한다.
 
 공개 PR 은 머지 큐가 최신 기준 브랜치와 합친 결과로 다시 검사한다. 큐와 루프는 공개 PR 에 update-branch 를 하지 않고, 기준 브랜치 합치기는 게시 모듈이 같은 PR 에 올린다. `finish-pr` 은 공개 요청을 닫지 않는다.
 

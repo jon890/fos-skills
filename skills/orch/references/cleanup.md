@@ -230,7 +230,7 @@ orch queue merge --require-up-to-date --required backend,frontend 101 102
 - 도는 머지 큐의 차례 PR 은 건드리지 않는다. 큐 밖에서 HEAD 가 바뀌면 그 PR 이 `STOP` 으로 멈춘다. 큐에서 아직 머지되지 않은 앞 PR 과 겹치는 PR 은 그 머지 뒤로 미룬다. 곧 다시 뒤처져 방금 돌린 CI 가 쓸모없어지기 때문이다
 - 같은 (PR, base SHA) 에는 한 번만 건다. CI 가 passed 가 아닌 PR 은 걸지 않는다
 
-루프 로그(`state/loop.log`)의 `REFRESH`, `REFRESH-WAIT`, `REFRESH-WORKER`, `REFRESH-ORPHAN` 줄이 무엇을 걸었고 왜 미뤘는지 보인다. Run 메시지는 보내지 않는다.
+루프 로그(`state/loop.log`)의 `REFRESH`, `REFRESH-WAIT`, `REFRESH-WORKER`, `REFRESH-ORPHAN`, `REFRESH-PUBLIC` 줄이 무엇을 걸었고 왜 미뤘는지 보인다. `REFRESH-PUBLIC` 은 공개 지식 PR 을 최신화하지 않고 게시 모듈에 기준 브랜치 합치기를 맡겼다는 뜻이다. Run 메시지는 보내지 않는다.
 자리 수와 runner 의 관계, 설정 예시는 [`overlay.md`](overlay.md) 의 「뒤처진 PR 미리 최신화」 가, 판정 순서는 `loop/steps/refresh.ts` 머리 주석의 「최신화」 가 소유한다.
 
 ### 체크 확인 간격

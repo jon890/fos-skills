@@ -180,6 +180,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | 12 | 6 | `evidence` | evidence | ready | full | 지금 문구 그대로 | 없음 |
 | 13 | 8 | `private` | private | ready | full | 지금 문구 그대로 | 없음 |
 | 15 | 15 | `issue-ref` | issue | ready | light | `PR 본문이 닫는 낱말(...)로 이슈 <주소> 를 가리킨다...` 나 `PR 본문에 연결한 이슈 링크가 없다...`([기능 이슈 추적](../issue-tracking/design.md#pr-본문의-이슈-참조)) | `이슈 참조: <문구>` |
+| 16 | 16 | `public-knowledge` | public | ready | light | `공개 지식 검사 위반: <경로> <사유>` 나 `공개 지식 검사 불가: <사유>`. `docs/knowledge/public/` 이 있거나 `knowledge.public_sources` 를 둔 저장소에서만 켜고, 공개 지식 경로를 바꾼 PR 만 최신 기준 브랜치와 합친 트리로 본다([공개 지식 저장소 설계](../knowledge-public-repo/design.md#첫-공개와-머지-검사)) | 같다 |
 
 - `head` 는 표의 조건이 아니다. HEAD 가 붙은 값이 snapshot 에 들어올 때마다 core 가 먼저 보고, 다르면 조건을 더 보지 않는다. 문구는 `검사 중 HEAD 가 바뀌었다 checked=<8자리> now=<8자리>` 이고 `wait` 는 `HEAD 가 바뀌었다` 다.
 - 리뷰 설정이 없으면 9번은 보지 않는다. 8번은 그때만 걸린다.
