@@ -96,7 +96,7 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 - orch 하위 명령의 실행 경로는 진입점이 그 하위 명령을 함수로 찾아 부르는 확인으로 지켜요. 하위 명령마다 하나씩 있는지는 `scripts/test-runner/check-subcommand-tests.ts` 가 세요.
 - `scripts/test-runner/check-no-process-tests.ts` 가 테스트 파일과 테스트 도우미를 검사해요. CI 에서도 돌아요. 지금 프로세스를 띄우는 파일은 `scripts/test-runner/no-process-allowlist.txt` 에 있고, 이 목록은 줄기만 해요.
   - 테스트 파일이나 테스트 도우미가 바뀌면 로컬의 `--changed` 도 이 검사를 골라요.
-  - 실행기도 허용 목록 밖 테스트의 자식 프로세스 호출을 막고, 테스트 파일과 실행하려던 명령을 로그에 남겨 실패시켜요.
+  - 실행기는 지금 허용 목록 밖 테스트의 자식 프로세스 호출을 기록만 해요. 결과 폴더의 `no-process.jsonl`에 테스트 파일과 명령을 남기고 요약에 호출 건수를 적어요. `--fail-on-process`를 주면 호출을 막고 실패시키며, 남은 호출을 모두 옮기면 이 동작을 기본으로 바꿔요.
   - 목록에 없는 파일이 프로세스를 띄우면 `NEW` 로 실패해요.
   - 목록의 파일을 옮겨 더는 띄우지 않으면 `STALE` 로 실패해요. `--prune` 으로 목록에서 빼요.
 
