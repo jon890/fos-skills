@@ -2,7 +2,7 @@
 // 프로세스를 띄우지 않는다(사용자 결정 2026-12-14). node 스크립트는 fixtures.ts 처럼 이 프로세스에서 부른다.
 // 가짜는 modules/testkit/git-memory.ts 의 복사본(scripts/kit/git-memory.ts)이다. 내보내는 스킬이라 폴더 밖을 import 하지 못한다.
 // 가짜가 지원하지 않는 명령은 129 로 끝난다. 필요한 명령은 원본의 표와 계약 기록에 더하고 sync-kit 으로 복사본을 맞춘다.
-// git 이 필요 없는 테스트는 fixtures.ts 를 쓴다. 내보내는 스킬의 테스트라 Node 내장 모듈과 이 스킬의 파일만 쓴다.
+// 상수나 임시 파일만 필요하면 test-data.ts, 커밋과 브랜치 없이 명령을 부르면 fixtures.ts 를 쓴다.
 
 import { MemoryGit } from '../scripts/kit/git-memory.ts'
 import { useIo } from '../scripts/io.ts'
