@@ -931,6 +931,85 @@ describe('움직임 확인', () => {
     )
   })
 
+  test('한 번도 띄우지 않은 doing 항목은 주 Run 을 바로 깨우고 같은 상태에서는 다시 알리지 않는다', async () => {
+    const file = orchFile('state', 'movement.json')
+    const stateOf = () => JSON.parse(readFileSync(file, 'utf8'))
+    const board = (status: string, text: string, workers?: Json[]) =>
+      write(
+        orchFile('board.json'),
+        JSON.stringify({
+          items: [
+            {
+              id: 'fresh',
+              status,
+              details: [
+                { text: '1. 준비', done: true },
+                { text, done: false },
+              ],
+              workers,
+            },
+          ],
+        }),
+      )
+    const notices = () =>
+      sentRunEvents('A')
+        .filter((row) => row.kind === 'IDLE-ITEM')
+        .map((row) => row.text)
+    const step = '2. 변경 구현'
+    board('doing', step)
+    orca({ workers_by_run: { A: [] } })
+    await tick()
+    assert.deepEqual(notices(), [])
+    const saved = stateOf()
+    assert.deepEqual(saved.stages, {})
+    saved.idleItems.fresh.since = Date.now() - 31 * MIN
+    write(file, JSON.stringify(saved))
+    await tick()
+    board('doing', '2. 테스트 보강')
+    await tick()
+    assert.deepEqual(notices(), [`fresh ${step}`])
+
+    const livePath = worktree('actual', 0)
+    write(orchFile('state', 'launch-history.jsonl'), JSON.stringify({ dispatch: 'd-fresh', worktree: livePath, at: new Date().toISOString() }) + '\n')
+    const liveRow = moving('d-fresh', 'tA', livePath, { workerState: 'running', resource: { worktreeId: `repo-id::${livePath}`, ownershipState: 'owned' } })
+    for (const [status, text, workers] of [
+      ['doing', '2. [ask] 승인 받기', undefined],
+      ['doing', '2. [wait: 회신] 검증', undefined],
+      ['doing', step, [{ dispatch: 'd-fresh', worktree: '다른 이름', status: 'working' }]],
+      ['wait', step, undefined],
+    ] as const) {
+      board(status, text, workers ? [...workers] : undefined)
+      orca({ workers_by_run: { A: workers ? [liveRow] : [] } })
+      await tick()
+      assert.equal(stateOf().idleItems, undefined, `${status} ${text} ${Boolean(workers)}`)
+      board('doing', step)
+      orca({ workers_by_run: { A: [] } })
+      await tick()
+      assert.equal(stateOf().idleItems.fresh.fired, false)
+    }
+    assert.deepEqual(notices(), [`fresh ${step}`])
+  })
+
+  test('띄우기 대기 중인 항목은 기록을 지우고 대기열에서 빠진 뒤부터 다시 잰다', async () => {
+    const file = orchFile('state', 'movement.json')
+    const queue = orchFile('queue', 'launch-wait.json')
+    const item = { id: 'queued', status: 'doing', details: [{ text: '1. [auto] 수정', done: false }] }
+    write(orchFile('board.json'), JSON.stringify({ items: [item] }))
+    write(file, JSON.stringify({ idleItems: { queued: { since: Date.now() - 31 * MIN, fired: false } } }))
+    const now = Date.now()
+    write(queue, JSON.stringify([{ id: 'q', item: item.id, command: 'launch', spec: null, args: [], cwd: repo, registeredAt: now, claimedAt: now }]))
+    orca({ workers_by_run: { A: [] } })
+    await tick()
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).idleItems, undefined)
+    assert.deepEqual(
+      sentRunEvents('A').filter((row) => row.kind === 'IDLE-ITEM'),
+      [],
+    )
+    write(queue, '[]')
+    await tick()
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).idleItems.queued.fired, false)
+  })
+
   for (const remoteBoard of [false, true]) {
     test(`${remoteBoard ? '다른' : '이'} 저장소에 있는 공유 보드에서 이 저장소가 띄운 항목만 알린다`, async () => {
       const boardRepo = remoteBoard ? join(tmp, 'shared-board') : repo

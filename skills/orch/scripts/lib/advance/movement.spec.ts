@@ -14,6 +14,7 @@ import { withRun, type RunOptions, type RunResult } from '../proc.ts'
 import {
   collectWorkers,
   DEFAULT_IDLE_MIN,
+  idleItemNotices,
   idleNotices,
   judgeWorker,
   lastCommitMs,
@@ -435,6 +436,7 @@ describe('알림 기록', () => {
         d6: { run: 'A', reason: 'exited', movedAt: 5, nudged: true },
       },
       stages: { a: { step: 's', since: 1, fired: false }, b: { step: 's' } },
+      idleItems: { a: { since: 1, fired: true }, b: { since: 1 } },
     })
     assert.deepEqual(got, {
       screens: { d1: { hash: 'h', changedAt: 1 }, d3: { hash: 'h', changedAt: 2, background: '1 shell' }, d4: { hash: 'h', changedAt: 3 } },
@@ -444,8 +446,19 @@ describe('알림 기록', () => {
         d6: { run: 'A', reason: 'exited', movedAt: 5 },
       },
       stages: { a: { step: 's', since: 1, fired: false } },
+      idleItems: { a: { since: 1, fired: true } },
     })
-    assert.deepEqual(readRecords('broken'), { screens: {}, workers: {}, stages: {} })
+    assert.deepEqual(readRecords('broken'), { screens: {}, workers: {}, stages: {}, idleItems: {} })
+  })
+
+  test('진행 중인 항목은 30분에 한 번 알리고 다음 단계 글만 바뀌면 다시 알리지 않는다', () => {
+    const item = { id: 'a', step: '1. 구현' }
+    const first = idleItemNotices({}, [item], NOW)
+    assert.deepEqual(first.fire, [])
+    assert.deepEqual(idleItemNotices(first.records, [item], NOW + 30 * MIN - 1).fire, [])
+    const after = idleItemNotices(first.records, [item], NOW + 30 * MIN)
+    assert.deepEqual(after.fire, [item])
+    assert.deepEqual(idleItemNotices(after.records, [{ ...item, step: '2. 검증' }], NOW + 60 * MIN).fire, [])
   })
 })
 

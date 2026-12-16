@@ -32,6 +32,8 @@
 //   - [wait] 는 항상 건너뛴다. 자동 진행이 켜졌으면 [ask] 와 띄운 기록 없는 [auto] 도 건너뛴다.
 //   - 띄운 [auto] 는 doing/wait 와 빈 worktree·branch 도 본다. 그 단계의 dispatch·브랜치와 항목 필드로 worker·PR 을 찾는다.
 //     열린 PR 목록을 모르면 보류한다. 표시의 첫 미완료 단계는 board.ts steps 로 읽고, 띄운 기록은 사건 꼬리표를 뗀 글로 맞춘다.
+// worker 를 기다리는 doing 항목(IDLE-ITEM): 같은 보드 범위에서 첫 미완료 단계가 [ask] 나 [wait] 가 아니고,
+//   살아 있는 worker 와 띄우기 대기 요청이 없으면 본다. idleItems 는 항목 id 에 첫 관측 시각(since)과 발송 여부(fired)를 저장한다.
 // 알림 기록(idleNotices, stageNotices): 같은 멈춤을 틱마다 다시 알리지 않으려는 것이다.
 //   idle 은 처음 보는 멈춤에서 nudge 만 내고 nudged 를 둔다. 같은 멈춤이 다음에도 그대로면 fire 로 한 번 알리고 fired 를 둔다.
 //   재촉 때 Git HEAD 와 변경 파일 상태(worktreeState)를 기록한다. 화면만 바뀌었다 다시 멈춰도 같은 상태면 한 번만 fire 한다.
@@ -41,7 +43,7 @@
 //   워크트리 상태가 있는 재촉 기록은 열린 dispatch 가 다시 멈출 때까지 둔다.
 // 조회(collectWorkers, collectStages)는 worker 목록, 워크트리 파일, git, 보드를 읽어 판정 함수에 넘긴다. 쓰지 않는다.
 
-import { worktreeOf, judgeWorker, openRows, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from '../../core/movement.ts'
+import { worktreeOf, judgeWorker, openRows, pendingStep, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from '../../core/movement.ts'
 import type { IdleRecord as CoreIdleRecord, Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict } from '../../core/movement.ts'
 import { boardWorkerRows } from '../../core/board-workers.ts'
 import { objectOr } from '../../core/json.ts'
@@ -52,7 +54,11 @@ import type { StageOptions } from '../../core/movement.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { boardOwnership, readBoard } from '../board/board.ts'
+import { boardOwnership, itemSteps, readBoard } from '../board/board.ts'
+import { hideEventTag } from '../../../../../extensions/work-board/hooks/event-tags.js'
+import { parseStepMark } from '../../../../../extensions/work-board/hooks/step-marks.js'
+import { liveWorkerOn } from '../../core/workers.ts'
+import { launchWaits, type LaunchWait } from '../launch/launch-queue.ts'
 import { loadConfig } from '../config.ts'
 import { readKeys } from '../../core/config-zone.ts'
 import { inside } from '../fs.ts'
@@ -157,7 +163,32 @@ export function readRecords(value: unknown) {
     const snapshot = objectOr(input[dispatch]).worktreeState
     if (record.reason === 'idle' && typeof snapshot === 'string') record.worktreeState = snapshot
   }
-  return { ...parsed, workers }
+  const idleItems = new Map<string, IdleItemRecord>()
+  for (const [id, raw] of Object.entries(objectOr(objectOr(value).idleItems))) {
+    const { since, fired } = objectOr(raw)
+    if (typeof since === 'number' && Number.isFinite(since) && typeof fired === 'boolean') idleItems.set(id, { since, fired })
+  }
+  return { ...parsed, workers, idleItems: Object.fromEntries(idleItems) }
+}
+
+type IdleItemRecord = { since: number; fired: boolean }
+type IdleItem = { id: string; step: string }
+const IDLE_ITEM_MS = 30 * 60_000
+
+// 같은 항목에서 단계 글만 바뀌면 알림 이력을 이어 간다. 조건을 벗어난 항목의 기록은 버린다.
+export function idleItemNotices(previous: Record<string, IdleItemRecord>, items: IdleItem[], now: number) {
+  const records = new Map<string, IdleItemRecord>()
+  const fire: IdleItem[] = []
+  for (const item of items) {
+    const before = Object.hasOwn(previous, item.id) ? previous[item.id] : undefined
+    const record = before ? { ...before } : { since: now, fired: false }
+    if (!record.fired && now - record.since >= IDLE_ITEM_MS) {
+      fire.push(item)
+      record.fired = true
+    }
+    records.set(item.id, record)
+  }
+  return { records: Object.fromEntries(records), fire }
 }
 
 export function idleNotices(previous: Record<string, IdleRecord>, verdicts: WorkerVerdict[], read: ReadonlySet<string>, snapshot: (path: string | null) => string | null = worktreeState) {
@@ -258,16 +289,23 @@ export function collectWorkers(input: {
   return { verdicts, read, errors, live }
 }
 
+type BoardMovementContext = { openPrs?: StageOptions['openPrs']; dispatches?: ReadonlySet<string>; branches?: Map<string, string> }
+
 // 보드의 멈춘 단계. idleMin 이 0 이거나 보드 파일이 없으면 빈 목록이고, 읽지 못하면 Error 다
-export function collectStages(
+export function collectStages(repo: string, live: ReadonlySet<string>, settings: MovementSettings, now: number, context: BoardMovementContext = {}): StageVerdict[] {
+  if (settings.idleMin === 0) return []
+  return collectBoardMovement(repo, live, settings, now, context).stages
+}
+
+export function collectBoardMovement(
   repo: string,
   live: ReadonlySet<string>,
   settings: MovementSettings,
   now: number,
-  context: { openPrs?: StageOptions['openPrs']; dispatches?: ReadonlySet<string>; branches?: Map<string, string> } = {},
-): StageVerdict[] {
+  context: BoardMovementContext & { idleLive?: { paths: ReadonlySet<string>; dispatches: ReadonlySet<string> } },
+): { stages: StageVerdict[]; idleItems: IdleItem[] | null; idleError?: string } {
   const file = boardPath(repo)
-  if (settings.idleMin === 0 || !existsSync(file)) return []
+  if (!existsSync(file)) return { stages: [], idleItems: [] }
   const rows = readBoard(file) as Json[]
   const { ownItems, foreignWorktrees } = boardOwnership(repo, rows)
   const root = mainCheckout(repo)
@@ -281,18 +319,60 @@ export function collectStages(
     return ms !== null && now - ms < settings.idleMin * 60_000
   }
   const autoAdvance = autoAdvanceOf(loadConfig(repo))
+  const branches = context.branches ?? worktreePaths(repo)
   const steps = new Map<string, { mark: 'auto' | 'ask' | 'wait' | null; step: string; launches: ReturnType<typeof stepLaunches> }>()
   for (const item of items) {
     if (!['doing', 'wait'].includes(String(item.status)) || !mayHaveStepMark(item)) continue
     const step = firstPendingStep(file, item)
     if (step) steps.set(String(item.id), { mark: step.mark, step: step.key, launches: step.mark === 'auto' ? stepLaunches(repo, String(item.id), step.key) : [] })
   }
-  return stalledStages(items, live, context.branches ?? worktreePaths(repo), recent, {
-    autoAdvance,
-    steps,
-    openPrs: context.openPrs ?? null,
-    dispatches: context.dispatches ?? new Set(),
-  })
+  const stages =
+    settings.idleMin === 0
+      ? []
+      : stalledStages(items, live, branches, recent, {
+          autoAdvance,
+          steps,
+          openPrs: context.openPrs ?? null,
+          dispatches: context.dispatches ?? new Set(),
+        })
+  if (!context.idleLive) return { stages, idleItems: null }
+  try {
+    const queued = launchWaits(repo).filter((row) => !row.outcome)
+    const idleItems = idleBoardItems(items, context.idleLive, branches, queued, (id, step) => steps.get(id)?.launches ?? stepLaunches(repo, id, step))
+    return { stages, idleItems }
+  } catch (e) {
+    return { stages, idleItems: null, idleError: (e as Error).message }
+  }
+}
+
+function idleBoardItems(
+  items: Json[],
+  live: { paths: ReadonlySet<string>; dispatches: ReadonlySet<string> },
+  branches: ReadonlyMap<string, string>,
+  queued: LaunchWait[],
+  launchesOf: (id: string, step: string) => ReturnType<typeof stepLaunches>,
+): IdleItem[] {
+  const idle: IdleItem[] = []
+  for (const item of items) {
+    const { id } = item
+    if (typeof id !== 'string' || item.status !== 'doing') continue
+    const steps = itemSteps(item)
+    const step = steps.length ? steps.find((row) => !row.done)?.text : pendingStep(item)
+    if (!step) continue
+    const mark = (parseStepMark(step) ?? parseStepMark(`1. ${step}`))?.mark
+    if (mark === 'wait' || mark === 'ask') continue
+    const worktree = typeof item.worktree === 'string' ? item.worktree.trim() || null : null
+    const branch = typeof item.branch === 'string' ? item.branch.trim() || null : null
+    if (liveWorkerOn({ worktree, branch }, live.paths, branches)) continue
+    const workers = boardWorkerRows(item)
+    if (workers.some((row) => (row.dispatch && live.dispatches.has(row.dispatch)) || (row.status === 'working' && liveWorkerOn(row, live.paths, branches)))) continue
+    const names = new Set([worktree, branch ? branches.get(branch) : null, ...workers.map((row) => row.worktree)].flatMap((path) => (path ? [basename(path)] : [])))
+    if (queued.some((row) => row.item === id || (!row.item && row.worktree && names.has(basename(row.worktree))))) continue
+    const key = hideEventTag(step)
+    if (mark === 'auto' && launchesOf(id, key).some((row) => live.dispatches.has(row.dispatch) || liveWorkerOn({ worktree: null, branch: row.branch }, live.paths, branches))) continue
+    idle.push({ id, step: key })
+  }
+  return idle
 }
 
 // 화면 기록(<orch 루트>/state/movement.json 의 screens)을 읽는다. 상주 루프가 쓰고 stalled-workers, orch-status 는 읽기만 한다. 없거나 읽지 못하면 빈 기록이다

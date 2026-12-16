@@ -59,6 +59,9 @@ UNANSWERED 는 600초 넘게 남은 기술 질문 id 묶음이다. 같은 묶음
 
 `STEP-READY` 는 그 틱에 바로 보낸다. 받으면 [`replying.md` 「다음 단계 이어 가기」](replying.md#다음-단계-이어-가기)를 따른다. 코디네이터가 무언가 해야 하는 알림만 그 틱에 바로 보낸다. 안내성이거나 다음 틱에 풀리는 알림은 `loop.log` 에 남기고 Run 메시지는 모아 DIGEST 하나로 보낸다. 원본은 `scripts/lib/coordinator/notice-digest.ts` 이다.
 
+`IDLE-ITEM <항목> <다음 단계>` 는 doing 항목에 worker 도 띄우기 대기도 없는 상태가 30분 이어졌을 때 주 Run 에 바로 보낸다. 첫 미완료 단계가 `[wait]` 나 `[ask]` 면 건너뛴다.
+받으면 `orch board show <항목>` 과 `orch worker wait-list` 로 지금 단계와 대기열을 확인한다. 같은 단계에 붙은 worker 나 열린 PR 도 확인한 뒤 worker 차례이면 같은 턴에 띄운다. 사건을 기다려야 하면 `orch board step <항목> <번호> wait "<조건>"` 으로 이유를 남기고, 승인이 필요하면 단계를 `[ask]` 로 바꿔 [보드 승인](replying.md#보드-승인)을 따른다. 다음 단계까지 끝났으면 보드 상태를 맞춘다.
+
 | 방식 | kind |
 |---|---|
 | 바로 | STEP-READY, WAIT-EVENT(사건 대기 줄이 풀렸다. 그 항목의 다음 단계를 본다), WAIT-EVENT-ERROR(사건 확인이 실패했다. 같은 줄의 같은 실패는 한 번만), CI-FAILED, QUEUE-CONFLICT, CONFLICT-*, WORKER-LOST, UNANSWERED, WORKER-STALLED, WORKER-IDLE(idle 은 다음 단계를 이어서 하라는 말을 한 번 보낸 뒤에도 그대로일 때. exited 는 바로. 답하지 않은 질문이 있으면 그 말을 보내지 않는다), DONE-SUSPECT, DONE-RETURNED(머지 전 완료 보고를 worker 에게 되돌렸다는 알림. 코디네이터는 그 worker 를 완료로 보지 않는다), LOOP-DEAD 류, LOOP-UPDATE-FAIL, DECISION-PENDING, HEAVY-SLOT-HELD, FINISH-MISSING, BOARD-UNMATCHED, QUEUE-DROPPED(머지 큐가 뺀 PR 번호와 이유. 같은 PR 의 같은 이유는 한 번만), TEST-TIMES-SLOW(느린 테스트 보드 항목 `test-speed-slow` 를 만들거나 다시 열었다. 항목의 다음 단계를 정한다), NIGHT-LOG(06시 뒤 처리하지 않은 밤사이 기록이 있다. 날짜마다 한 번. `orch night morning` 을 돌리고 [`night-log.md`](night-log.md) 대로 보고한다), EXTERNAL-PR-PUSHED, EXTERNAL-PR-REPLY(`pipeline.watch_authors` 로 감시하는 외부 PR 에 새 head 커밋이나 PR 작성자의 답글이 생겼다. PR 을 읽고 리뷰나 답을 정한다. 머지와 정리 대상은 아니다). 표에 없는 kind 도 바로 보낸다 |

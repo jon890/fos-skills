@@ -6,6 +6,7 @@
 // set 에 --title 을 주면 없는 항목을 그 상태로 만든다. 단계가 없는 새 항목은 doing 이 될 수 없어(진행률이 없다) wait 로 만들고 add-step 뒤 doing 으로 바꾼다.
 // 없는 항목에 add-step 하면 거절 이유 뒤에 항목을 만드는 명령을 알린다.
 // 경고(stderr)는 board.ts 가 낸다: 단계 줄이 progress 의 전체 값을 넘으면 progress 를 지우고, 글에 #번호 와 머지 낱말이 있는데 --on 이 없으면 알린다.
+// doing 으로 바뀌고 다음 단계가 [auto] 또는 기능 단계이면 worker 를 띄울지 stderr 에 한 줄 안내한다.
 // add-step 의 글이 기능 단계를 적으려 한 것 같은데 단계로 읽히지 않으면(core/feature-stages.ts 의 unreadFeatureStageLine) 저장은 하고 STEP-FORM-WARN <항목> <번호>: <안내> 를 stderr 에 낸다.
 // 짧은 출력: BOARD-SET, BOARD-STEP, BOARD-STEP-ADD 한 줄. show 는 BOARD 머리와 미완료 단계.
 // clear-done 은 고친 항목마다 BOARD-CLEAR <항목> <지운 수> 0/<남은 수>, 없으면 BOARD-NONE. 건너뛴 이유는 stderr 다.
@@ -29,7 +30,7 @@ import { setRecord, updateFollowState } from '../lib/board/board-follow-state.ts
 import { parseArgs } from 'node:util'
 import { taskAdapter } from '../lib/board/task-adapters.ts'
 import { normalizeRef } from '../core/task-adapters.ts'
-import { FEATURE_STAGE_FORM, unreadFeatureStageLine } from '../core/feature-stages.ts'
+import { FEATURE_STAGE_FORM, featureStageOfLine, unreadFeatureStageLine } from '../core/feature-stages.ts'
 import { expandArgs } from '../lib/args.ts'
 import { GET_FIELDS, itemTitle, readBoard } from '../lib/board/board.ts'
 import { STATUSES, type BoardOp, type Fields, type GetField } from '../../../../modules/work-board/ops.ts'
@@ -40,7 +41,8 @@ import { mainCheckout } from '../lib/git.ts'
 import { fullAsked } from '../lib/output.ts'
 import { readApprovals } from '../lib/board/approvals.ts'
 import { appendStepLaunch, stepLaunches } from '../lib/advance/step-launches.ts'
-import { hideEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
+import { hideEventTag, parseEventTag } from '../../../../extensions/work-board/hooks/event-tags.js'
+import { parseStepMark } from '../../../../extensions/work-board/hooks/step-marks.js'
 import { checkCommand } from '../core/step-check.ts'
 import { endCountsAsReport, boardWorkerRows } from '../core/board-workers.ts'
 import { foldLostOps } from '../lib/board/board-ops.ts'
@@ -545,6 +547,15 @@ export async function main(argv: string[]): Promise<number> {
   const lines = fullAsked() ? view.lines : verb === 'show' ? view.lines.filter((line) => line.number !== null && !line.done) : []
   const unmatched = verb === 'show' ? pending(view, unmatchedRecords(values.repo ?? process.cwd())).map((pr) => unmatchedLine(id, pr)) : []
   console.log([heading, ...unmatched, ...lines.map(lineOut)].join('\n'))
+  if (verb === 'set' && third === 'doing' && view.status === 'doing' && view.was !== 'doing') {
+    const next = view.lines.find((line) => line.number !== null && !line.done)
+    if (next && !parseEventTag(next.text)) {
+      const mark = parseStepMark(next.text)?.mark
+      if (mark === 'auto' || (!mark && featureStageOfLine(next.text))) {
+        process.stderr.write(`다음 단계는 ${next.text}입니다. 지금 worker 를 띄울지 확인하세요.\n`)
+      }
+    }
+  }
   return 0
 }
 
