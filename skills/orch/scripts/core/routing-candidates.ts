@@ -10,12 +10,10 @@
 //     단가를 모르는 조각 수를 비용 옆에 표시한다. 단가를 아는 조각이 없을 때만 "단가 없음" 이다.
 // 머지까지 시간(DECISION37): mergeMinutes. 끝난 시각 - 첫 dispatch - 사용자 대기. 대기는 minutes_waiting_user_to_end, 이 칸이 없는 옛 기록은 minutes_waiting_user,
 //     그것도 없으면 빼지 않는다. 새 칸이 null 이면(답 없는 질문) "기록 없음" 이고 중앙값에서 빠진다.
-// 한도 비율: 머지 PR 마다 그 후보가 맡은 dispatch 의 비율을 더해 평균을 낸다. 해당 후보의 비율을 모르는 PR 은 평균에서 뺀다.
 // 품질 값(DECISION30): CI 실패 수 평균, 첫 리뷰 심각 지적 평균(표 리뷰는 P1+P2, 배지는 P0+P1), 다시 띄운 PR 비율(dispatch 가 둘 이상인 PR).
 // 참고 값: 크기 구간(small, medium, large)별, 저장소별로 같은 요약을 낸다. 순위에는 쓰지 않는다(REQ11, DECISION15, DECISION35).
 import { canonicalEffort, canonicalModel, sameCandidate } from './model-names.ts'
 import { NO_PRICE, NO_TOKENS, recordCost, tokenCost, type Prices, type Tokens } from './task-cost.ts'
-import { addShare, type Share } from './limit-share.ts'
 
 export const NO_RECORD = '기록 없음'
 export const NO_MERGE = '머지 없음'
@@ -57,7 +55,6 @@ export type Summary = {
   cost_token_missing_prs: number
   cost_per_pr: Value
   merge_minutes_median: Value
-  limit_share_per_pr: Value
   ci_failures_per_pr: Value
   severe_per_pr: Value
   redispatch_ratio: Value
@@ -120,12 +117,11 @@ function splitCost(r: CandidateRecord, prices: Prices, factor: number | null): S
 
 const avg = (list: number[], reason = NO_RECORD): Value => (list.length ? { value: list.reduce((a, b) => a + b, 0) / list.length } : { value: null, reason })
 
-type Opts = { now: number; prices: Prices; factor: number | null; dispatchShares?: Map<string, Map<string, Share>> }
+type Opts = { now: number; prices: Prices; factor: number | null }
 type Cost = { pr: CandidateRecord; cost: number | null; reason?: string }
-type PrShares = Map<CandidateRecord, Share>
 
-// 후보 하나에 붙는 PR, 비용 조각, 한도 비율을 요약한다
-function summarize(opened: CandidateRecord[], costs: Cost[], shares: PrShares, missingTokens: CandidateRecord[]): Summary {
+// 후보 하나에 붙는 PR, 비용 조각을 요약한다
+function summarize(opened: CandidateRecord[], costs: Cost[], missingTokens: CandidateRecord[]): Summary {
   const merged = opened.filter((r) => r.outcome === 'merged')
   const known = new Set(costs.filter((c) => c.cost !== null).map((c) => c.pr))
   const costMerged = merged.filter((r) => known.has(r))
@@ -134,7 +130,6 @@ function summarize(opened: CandidateRecord[], costs: Cost[], shares: PrShares, m
   const cost: Value = costMerged.length ? { value: total / costMerged.length } : { value: null, reason: !known.size && missing ? NO_PRICE : costs.length ? NO_MERGE : NO_TOKENS }
   const cost_per_pr = missing ? { ...cost, missing } : cost
   const med = median(merged.map(mergeMinutes).flatMap((v) => (v.value === null ? [] : [v.value])))
-  const knownShares = [...shares.values()].flatMap((s) => (s.value === null ? [] : [s.value]))
   return {
     prs: opened.length,
     merged: merged.length,
@@ -142,7 +137,6 @@ function summarize(opened: CandidateRecord[], costs: Cost[], shares: PrShares, m
     cost_per_pr,
     cost_token_missing_prs: missingTokens.length,
     merge_minutes_median: med === null ? { value: null, reason: merged.length ? NO_RECORD : NO_MERGE } : { value: med },
-    limit_share_per_pr: avg(knownShares, merged.length || shares.size ? '한도 모름' : NO_MERGE),
     ci_failures_per_pr: avg(opened.flatMap((r) => (typeof r.ci_failures === 'number' ? [r.ci_failures] : []))),
     severe_per_pr: avg(
       opened.flatMap((r) => {
@@ -167,24 +161,12 @@ export function candidateValues(records: CandidateRecord[], table: Worker[], row
   }
   const opened = new Map<number, CandidateRecord[]>()
   const costs = new Map<number, Cost[]>()
-  const shares = new Map<number, PrShares>()
   const missingTokens = new Map<number, CandidateRecord[]>()
   for (const r of inWindow) {
     const opener = openerOf(r)
     if (!opener) continue
     const k = keyOf(workerOf(opener))
     opened.set(k, [...(opened.get(k) ?? []), r])
-    const dispatchShares = opts.dispatchShares?.get(`${r.repo}#${r.pr}`)
-    if (r.outcome === 'merged' && dispatchShares) {
-      for (const d of r.dispatches) {
-        const share = dispatchShares.get(d.dispatch)
-        if (!share) continue
-        const pk = keyOf(workerOf(d))
-        let own = shares.get(pk)
-        if (!own) shares.set(pk, (own = new Map()))
-        own.set(r, addShare(own.get(r) ?? { value: 0 }, share))
-      }
-    }
     const split = splitCost(r, opts.prices, opts.factor)
     if ('reason' in split) {
       const affected = r.dispatches.some((d) => d.tokens) ? new Set(r.dispatches.map((d) => keyOf(workerOf(d)))) : new Set([k])
@@ -200,19 +182,17 @@ export function candidateValues(records: CandidateRecord[], table: Worker[], row
     const own = opened.get(i) ?? []
     const ownCosts = costs.get(i) ?? []
     const ownMissing = missingTokens.get(i) ?? []
-    const ownShares = shares.get(i) ?? new Map<CandidateRecord, Share>()
     const group = <K extends string>(key: (r: CandidateRecord) => K | null) => {
       const out: Record<string, Summary> = {}
-      const keys = new Set([...own, ...ownMissing, ...ownShares.keys()].map(key).filter((k): k is K => !!k))
+      const keys = new Set([...own, ...ownMissing].map(key).filter((k): k is K => !!k))
       for (const k of keys)
         out[k] = summarize(
           own.filter((r) => key(r) === k),
           ownCosts.filter((c) => key(c.pr) === k),
-          new Map([...ownShares].filter(([r]) => key(r) === k)),
           ownMissing.filter((r) => key(r) === k),
         )
       return out
     }
-    return { ...w, ...summarize(own, ownCosts, ownShares, ownMissing), by_size: group((r) => r.size?.bucket ?? null), by_repo: group((r) => r.repo) }
+    return { ...w, ...summarize(own, ownCosts, ownMissing), by_size: group((r) => r.size?.bucket ?? null), by_repo: group((r) => r.repo) }
   })
 }

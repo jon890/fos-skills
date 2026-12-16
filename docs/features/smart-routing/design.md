@@ -1,7 +1,7 @@
 # 실측 모델 추천과 작업별 비용 화면 기술 설계
 
 확인한 [기능 스펙](spec.md)을 스펙의 PR 셋으로 나눠 구현한다.
-PR 1 은 기록을 보강하고 비용과 한도 비율 계산을 만든다. PR 2 는 그 계산을 읽는 로컬 화면을 띄운다. PR 3 은 후보 점수와 지시서 검사 알림을 더한다.
+PR 1 은 기록을 보강하고 비용 계산을 만든다. PR 2 는 그 계산을 읽는 로컬 화면을 띄운다. PR 3 은 후보 점수와 지시서 검사 알림을 더한다.
 새 기록 칸은 그 칸을 처음 쓰는 요구사항의 PR 이 더한다. 옛 기록은 새 칸이 없어도 읽히고, 값을 모르는 칸은 0 이 아니라 "모름" 으로 보인다.
 
 ## 요구사항 연결
@@ -12,7 +12,7 @@ PR 1 은 기록을 보강하고 비용과 한도 비율 계산을 만든다. PR 
 | REQ2 | Grok 판독기가 `~/.grok/sessions/<인코딩한 경로>/<세션>/usage.json` 의 턴별 사용량을 읽는다. 받은 항목만 채우고 없는 항목은 `null` 이다 |
 | REQ3 | 실측 기록 수집이 이미 읽는 PR 리뷰와 댓글에서 설정한 리뷰 출처의 리뷰를 모두 세어 `review_rounds` 와 `reviews` 목록을 남긴다 |
 | REQ4 | 단가표 `skills/orch/references/model-prices.md` 를 두고, 집계와 화면이 같은 판독 함수로 읽는다. 옛 가격 판독과 캐시 배수 상수, 계열 추정 단가를 없앤다 |
-| REQ5 | 한도 판독 값을 초기화 주기마다 최댓값으로 쌓는 `limit-cycles.json` 을 두고, 주기마다 늘어난 % 를 그 주기 작업들의 비용 비율로 나눈다. PR 1 은 새 명령 `orch routing tasks` 로 PR 마다 값을 보인다 |
+| REQ5 | `orch routing tasks` 가 PR 마다 기록한 토큰과 API 환산 비용을 보인다 |
 | REQ6 | `orch dashboard` 가 `node:http` 서버를 `127.0.0.1` 의 7788 포트(또는 `--port`)에 전경으로 띄운다 |
 | REQ7 | 서버는 GET 과 HEAD 를 받고 파일을 쓰지 않는다. 기록을 함께 쓰고, GitHub 는 기록에 없는 작업 제목을 읽을 때만 부른다 |
 | REQ8 | Orca 에 등록된 저장소(`orca repo list`)의 orch 루트마다 기록을 읽는다. 기록 파일이 없으면 "기록 없음" 이다 |
@@ -48,8 +48,7 @@ PR 1 은 기록을 보강하고 비용과 한도 비율 계산을 만든다. PR 
 | 단가표 | 새 `references/model-prices.md` 와 판독 `lib/model-prices.ts` 를 둔다. [routing-report.ts](../../../skills/orch/scripts/lib/routing-report.ts)의 `readPrices`, `CACHE_READ`, `CACHE_WRITE`, `pricedModel` 을 없애고 비용 계산을 `core/task-cost.ts` 로 옮긴다. `canonicalModel` 의 계열 이름 합치기는 남긴다 |
 | 한도 주기 기록 | `lib/limit-cycles.ts` 의 `recordLimitCycles` 가 한도 판독 결과를 `state/limit-cycles.json` 에 더한다. 부르는 곳은 [launch-worker.ts](../../../skills/orch/scripts/worker/launch-worker.ts)가 [launch-limits.ts](../../../skills/orch/scripts/lib/launch-limits.ts)로 한도를 읽은 뒤와 상주 루프의 새 단계 `loop/steps/limit-cycles.ts`(30분마다)다. 판독 결과 창에 한도 id 를 더해 Codex 의 모델별 한도가 기본 한도와 섞이지 않게 한다 |
 | 계정 기록 | 띄울 때 고른 계정 id 를 띄우기 기록과 이력의 `account` 에 남긴다. 시스템 기본 계정은 `system-default` 로 적고, `null` 은 모름만 뜻한다. `orch worker resume` 이 다른 계정으로 이어 띄우면 `state/account-switches.jsonl` 에 남긴다. 실측 기록은 dispatch 마다 계정과 바뀐 시각을 옮긴다 |
-| 한도 비율 계산 | `core/limit-share.ts` 가 주기 기록과 작업 비용으로 작업마다 비율을 낸다 |
-| 보기 | 새 명령 `routing/routing-tasks.ts`(`orch routing tasks`)가 PR 마다 토큰, 비용, 한도 비율을 한 줄씩 내고 코디네이터 몫 안내 한 줄을 붙인다. [commands.ts](../../../skills/orch/scripts/lib/commands.ts)에 등록한다 |
+| 보기 | 새 명령 `routing/routing-tasks.ts`(`orch routing tasks`)가 PR 마다 토큰과 비용을 한 줄씩 낸다. [commands.ts](../../../skills/orch/scripts/lib/commands.ts)에 등록한다 |
 
 ### PR 2. 로컬 대시보드
 
@@ -160,19 +159,9 @@ DECISION38 의 세션을 아래처럼 찾는다(2026-12-11 이 맥 실측).
 | `state/local-checks.jsonl` | 2 | `{at, worktree, branch, ran_sec, waited_sec, code}`. `heavy-slot` 의 실행 한 번. 바깥 대기열 안에서 다시 부른 실행(`HEAVY_SLOT_HELD`)은 쓰지 않아 두 번 세지 않는다 |
 | `state/limit-stops.jsonl` | 2 | `{at, dispatch, provider}`. 한도로 멈춘 dispatch 하나 |
 
-- 한도 주기는 저장소마다 따로 쌓인다. 같은 계정을 여러 저장소의 루프가 읽기 때문이다. 화면과 계산은 등록 저장소의 기록을 열쇠마다 합치고 `max_used` 는 큰 값을 쓴다.
-- 주기마다 늘어난 % 는 그 주기의 `max_used` 다. 주기는 초기화 시각 직후 0 에서 시작하기 때문이다. 주기 끝 가까이 읽은 값이 없으면 작게 나온다. 30분 주기 판독으로 그 차이를 줄인다.
+- 한도 주기는 저장소마다 따로 쌓인다. 같은 계정을 여러 저장소의 루프가 읽기 때문이다. 개요는 등록 저장소의 기록을 열쇠마다 합치고 `max_used` 는 큰 값을 쓴다.
 - 초기화 시각은 서버가 계산해 읽을 때마다 밀리초가 조금씩 다르다(2026-12-11 Claude 캐시 `2026-12-17T07:59:59.986Z`). 시 단위로 반올림한 값을 열쇠에 써 한 주기가 여러 열쇠로 나뉘지 않게 한다.
-- 비율 계산에 쓰는 창은 Claude 의 `주간`, Codex 기본 한도(`limit_id` 가 `codex`)의 주간 창, Grok 이 준 주기(`주간` 또는 `월간`)다. 모델별 창(Claude `Opus 주간`, Codex 모델별 한도)은 기록만 하고 비율에 쓰지 않는다.
-
-### 한도 비율 계산
-
-- dispatch 의 기간이 한도 초기화 시각을 걸치면 그 시각에서 기간을 나눠 조각마다 판독기로 따로 읽고, 조각의 비용을 그 조각이 든 주기에 넣는다. 실측 기록을 쓸 때 `limit-cycles.json` 의 초기화 시각으로 나눠 `dispatches[].segments`(`[{from, until, tokens}]`)에 남긴다. 세션 파일이 나중에 지워져도 나눈 값이 남는다. 진행 중인 작업은 화면이 같은 방법으로 바로 읽는다. Grok 은 턴 단위라 `endedAt` 이 든 조각에 그 턴을 넣는다.
-- `segments` 가 없는 옛 기록은 dispatch 가 끝난 시각(다음 dispatch 의 시작이나 PR 끝)이 든 주기에 그 dispatch 비용 전체를 넣는다. dispatch 토큰이 없는 옛 기록은 PR 을 연 dispatch 에 PR 비용 전체를 넣는다(DECISION36 과 같은 대체). 이어 띄우기로 계정이 바뀐 dispatch 는 바뀐 시각에서 기간을 나눠 앞뒤 토큰을 각 계정에 넣는다.
-- 주기 안 모든 등록 저장소 작업의 비용 합으로 주기 증가 % 를 나눠 각 작업 몫을 정한다. 진행 중인 작업도 지금까지 읽은 토큰으로 포함하므로 값은 주기가 끝날 때까지 바뀐다.
-- 계정 id 가 없는 옛 dispatch 는 그 주기에 기록된 계정이 하나일 때만 그 계정으로 본다. 둘 이상이거나 주기 기록이 없으면 "한도 모름" 이다.
-- 주기는 같은 제공자, 계정, 한도의 앞 주기 초기화 뒤부터 이 주기 초기화까지다. 앞 주기 기록이 없으면 주기 길이(주간 7일, 월간 31일)만큼 거슬러 센다. 월간 결제 기간이 28~31일로 달라도 첫날이 빠지거나 앞 주기와 겹치지 않게 하려는 것이다. 토큰을 쓰지 않은 조각은 주기를 찾지 못해도 "한도 모름" 으로 만들지 않는다.
-- 후보의 "PR 하나의 한도 비율"(REQ16)은 머지된 PR 마다 그 후보가 맡은 dispatch 의 비율을 더해 평균을 낸다. 그 후보의 비율을 모르는 PR 은 평균에서 뺀다. CLI 와 화면의 추천은 완료 기록만 주기 합에 넣는다. 작업 목록에는 진행 중인 토큰도 반영한다.
+- 개요의 계정 한도 카드에 표시하는 창은 Claude 의 `주간`, Codex 기본 한도(`limit_id` 가 `codex`)의 주간 창, Grok 이 준 주기(`주간` 또는 `월간`)다. 모델별 창(Claude `Opus 주간`, Codex 모델별 한도)은 기록에 남는다.
 
 ### 화면 API
 
@@ -220,7 +209,7 @@ DECISION38 의 세션을 아래처럼 찾는다(2026-12-11 이 맥 실측).
 - 조회한 옛 PR 제목은 서버가 켜져 있는 동안 기억한다. 실패한 옛 PR 조회는 5분, 열린 PR 조회는 30초 뒤 다시 할 수 있다. 제목을 읽지 못해도 작업 목록은 지시서 제목이나 브랜치 이름으로 보인다.
 - 지시서 검사의 1등 계산은 경고만 내므로 실패를 드러내지 않는다. 저장소 목록, 기록 읽기, 한도 판독 가운데 하나라도 실패하거나 시간 제한(전체 5초)을 넘으면 경고를 내지 않는다. 원격 띄우기도 내지 않는다. launch-worker 는 이미 읽은 한도 결과를 `spec-lint` 에 넘겨 두 번 읽지 않는다. 테스트는 저장소 목록과 한도 판독을 인자로 바꿔 끼운다.
 - 세션 파일의 마지막 줄이 쓰는 중이라 JSON 이 아니면 건너뛰고, 다음 읽기에서 그 위치부터 다시 읽는다.
-- 작업 목록은 상태와 시간을 먼저 보내고 토큰, 비용, 한도 비율을 읽는 동안에는 해당 칸에 "읽는 중" 을 표시한다. 서버는 세션 판독과 제목 조회를 뒤에서 진행하며, 화면은 판독이 남아 있는 동안 같은 목록을 다시 불러온다.
+- 작업 목록은 상태와 시간을 먼저 보내고 토큰과 비용을 읽는 동안에는 해당 칸에 "읽는 중" 을 표시한다. 서버는 세션 판독과 제목 조회를 뒤에서 진행하며, 화면은 판독이 남아 있는 동안 같은 목록을 다시 불러온다.
 - Orca 저장소 목록의 경로가 이 맥에 없으면 그 저장소는 "기록 없음" 이다. 각 저장소의 orch 루트는 그 저장소의 기본 위치(`<주 checkout>/.orch`)다. 대시보드를 띄운 셸의 `ORCH_DIR` 은 그 셸의 저장소에만 쓴다.
 - 배포 순서는 PR 순서와 같다. PR 2 는 PR 1 의 dispatch 토큰과 단가표, PR 3 은 PR 2 의 후보 값 계산을 쓴다. 앞 PR 이 머지되기 전에 뒤 PR 을 시작하지 않는다.
 
@@ -232,7 +221,7 @@ DECISION38 의 세션을 아래처럼 찾는다(2026-12-11 이 맥 실측).
 | REQ2 | 만든 Grok `usage.json` 으로 항목별 값과 빠진 항목의 `null` 을 본다. 실제 Grok PR 하나의 기록을 머지 뒤 확인한다 |
 | REQ3 | 만든 리뷰 응답에서 같은 커밋의 두 리뷰가 둘로 세지는지 본다 |
 | REQ4 | 단가표 판독 테스트, 표에 없는 모델이 "단가 없음" 인지, 집계 명령 출력의 비용 칸 |
-| REQ5 | `limit-share` 단위 테스트(주기 둘, 계정 둘, 계정 모르는 옛 dispatch, 초기화 전후에 사용량이 있는 dispatch), `orch routing tasks` 의 출력 |
+| REQ5 | `orch routing tasks` 의 일반 출력과 JSON 에서 작업별 토큰과 비용을 확인한다 |
 | REQ6, REQ7 | 서버 테스트가 임의 포트로 띄워 GET 응답, POST 405, 잘못된 Host 403, 포트 충돌 종료를 본다. 테스트 동안 `gh` 를 부르면 실패하는 가짜 실행 파일을 PATH 앞에 둔다 |
 | REQ8~REQ15, REQ21 | `dashboard-data` 를 만든 기록 폴더 둘과 세션 파일로 돌려 API JSON 을 본다. verify 단계는 실제 기록으로 화면을 띄워 브라우저 스크린샷으로 네 탭을 확인한다 |
 | REQ16~REQ19 | `routing-score` 단위 테스트(판정마다 한 경우, 1등 점수 1), 추천 명령 출력, `spec-lint` 테스트에서 1등이 아닐 때만 경고가 나고 종료 코드가 0 인지 |

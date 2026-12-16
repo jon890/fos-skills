@@ -57,7 +57,7 @@ async function lint(t: TestContext, head: string[]) {
       '# 계획 단계',
       '브랜치: `plan/sample`',
       '보드 항목: 새로',
-      'worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: 검사 표본이다.',
+      'worker 선택: `codex` `gpt-6.1-sol` effort `medium`. 행: impl-planned. 이유: 검사 표본이다.',
       ...head,
       '## 할 일',
       '루프를 쓴다(스펙: 새로 쓴다)',

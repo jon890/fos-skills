@@ -239,6 +239,7 @@ function inRelaunch(action: () => Promise<number>, callEnv = env) {
       codex: evaluate,
       'no-codex': () => result(127, '', `spawnSync ${env.CODEX_BIN} ENOENT`),
       'no-grok': () => result(127),
+      'grok-usage': evaluate,
       'ssh-add': () => result(1),
       lsof: () => result(),
       ps: (argv) => (argv.includes('-p') ? fakePs(() => result(1))(argv) : result()),
@@ -458,7 +459,13 @@ describe('띄우기 전 확인', () => {
     assert.deepEqual(touched(orcaCalls()), [])
   })
 
-  test('두 제공자가 모두 소진되고 행에 Grok 후보가 없으면 preflight 가 abandon 전에 멈춘다', async () => {
+  function exhaustGrok() {
+    const reset = new Date(Date.now() + 3_600_000).toISOString()
+    env.GROK_BIN = linkBin(tmp, 'grok-usage', `console.log(${JSON.stringify(JSON.stringify({ status: 'ok', period: 'weekly', usedPercent: 100, resetsAt: reset }))})`)
+  }
+
+  test('한도 표의 대체 후보가 모두 소진되면 사전 검사가 이전 실행을 포기하기 전에 멈춘다', async () => {
+    exhaustGrok()
     writeSpec('codex', 'gpt-6.2-sol', 'medium')
     writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore', '행: design'))
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
@@ -471,13 +478,14 @@ describe('띄우기 전 확인', () => {
     })
     const r = await relaunch([], ['--agent', 'codex', '--model', 'gpt-6.2-sol', '--effort', 'medium'])
     assert.equal(r.code, 3, r.out)
-    assert.match(r.stdout, /^RELAUNCH-REFUSED 같은 등급/m)
+    assert.match(r.stdout, /^RELAUNCH-REFUSED /m)
+    assert.match(r.stdout, /^USAGE-LIMIT 한도: grok-4\.7 주간 100%/m)
     assert.match(r.stdout, /^USAGE-RESET /m)
     assert.deepEqual(touched(orcaCalls()), [])
     assert.ok(!existsSync(holdFile()))
   })
 
-  test('탐색 구현 행은 Codex 와 Claude 가 소진되면 후보 끝의 Grok grok-4.7 high 로 다시 띄운다', async () => {
+  test('탐색 구현 행은 Codex 와 Claude 가 소진되면 한도 표 끝의 Grok grok-4.7 high 로 다시 띄운다', async () => {
     writeSpec('codex', 'gpt-6.2-sol', 'medium')
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')
     codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
@@ -496,7 +504,8 @@ describe('띄우기 전 확인', () => {
     assert.equal(override?.effort, 'high')
   })
 
-  test('Grok 후보가 없는 행은 사전 검사 뒤 계정이 바뀌어 소진됐으면 새 실행을 멈추고 재시도 경로를 남긴다', async () => {
+  test('사전 검사 뒤 계정이 바뀌고 대체 후보까지 소진됐으면 새 실행을 멈추고 재시도 경로를 남긴다', async () => {
+    exhaustGrok()
     writeSpec('codex', 'gpt-6.2-sol', 'medium')
     writeFileSync(spec, readFileSync(spec, 'utf8').replace('행: impl-explore', '행: design'))
     env.ORCH_SYSTEM_CODEX_HOME = join(tmp, 'codex-home')

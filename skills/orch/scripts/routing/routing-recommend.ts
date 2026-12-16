@@ -5,7 +5,7 @@
 //     한도는 띄우기와 같은 판독(lib/accounts/launch-limits.ts)으로 순위를 받은 후보만 읽는다.
 // 출력 줄:
 //     ROUTING-RECOMMEND row=<행> rank=<순위|-> candidate="<에이전트 모델 effort>" verdict=<판정|-> score=<점수|-> prs=<PR 수> merged=<머지 수>
-//         cost_per_pr_usd=<값|이유> merge_minutes_median=<값|이유> limit_share_pct=<값|이유> ci_failures_per_pr=<값|이유>
+//         cost_per_pr_usd=<값|이유> merge_minutes_median=<값|이유> ci_failures_per_pr=<값|이유>
 //         severe_per_pr=<값|이유> redispatch_ratio=<값|이유> limit=<ok|exhausted|unknown> top=<yes|no>   (실제로는 한 줄)
 //     누락은 토큰 없는 PR 수(cost_token_missing_prs)와 단가 없는 조각 수(cost_missing)로 센다.
 //     ROUTING-RECOMMEND-TOP row=<행> candidate="<1등>"   또는   ROUTING-RECOMMEND-TOP row=<행> none
@@ -37,7 +37,6 @@ export function line(row: string, c: Ranked): string {
     `merged=${c.merged}`,
     `cost_per_pr_usd=${show(c.cost_per_pr, 4)}`,
     `merge_minutes_median=${show(c.merge_minutes_median, 1)}`,
-    `limit_share_pct=${show(c.limit_share_per_pr, 3)}`,
     `ci_failures_per_pr=${show(c.ci_failures_per_pr, 2)}`,
     `severe_per_pr=${show(c.severe_per_pr, 2)}`,
     `redispatch_ratio=${show(c.redispatch_ratio, 2)}`,

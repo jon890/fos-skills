@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { candidateValues, mergeMinutes, severeOf, type CandidateRecord } from './routing-candidates.ts'
-import { limitShareBreakdown } from './limit-share.ts'
 import type { Prices } from './task-cost.ts'
 
 const NOW = Date.parse('2026-12-12T00:00:00Z')
@@ -127,22 +126,4 @@ test('같은 계열의 다른 세대는 별도 후보고 단가 없는 조각은
   const oldCandidate = got.find((c) => c.model === 'gpt-6-sol')!
   assert.equal(oldCandidate.in_table, false)
   assert.deepEqual(oldCandidate.cost_per_pr, { value: null, reason: '단가 없음', missing: 1 })
-})
-
-test('Claude가 연 작업을 Codex가 이어받으면 전체 한도 50%를 후보별 20%와 30%로 나눈다', () => {
-  const r = pr({}, [
-    { dispatch: 'a', at: '2026-12-10T08:00:00Z', effective: opus, opened_pr: true, tokens: M(1_000_000) },
-    { dispatch: 'b', at: '2026-12-10T09:00:00Z', effective: sol, tokens: M(1_000_000) },
-  ])
-  const cycles = [
-    { provider: 'claude', account: 'acct-a', limit: '주간', max_used: 20 },
-    { provider: 'codex', account: 'acct-b', limit: 'codex 주간', max_used: 30 },
-  ].map((c) => ({ ...c, label: '주간', resets_at: '2026-12-12T01:00:00Z' }))
-  const { tasks, dispatches } = limitShareBreakdown([r], cycles, prices)
-  const [claude, codex] = candidateValues([r], table, 'impl-planned', { now: NOW, prices, factor: null, dispatchShares: dispatches })
-  assert.deepEqual(tasks.get(`${r.repo}#${r.pr}`), { value: 50 })
-  assert.deepEqual(claude.limit_share_per_pr, { value: 20 })
-  assert.deepEqual(codex.limit_share_per_pr, { value: 30 })
-  assert.deepEqual(codex.by_size.small.limit_share_per_pr, { value: 30 })
-  assert.equal(codex.merged, 0)
 })
