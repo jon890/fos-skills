@@ -424,15 +424,15 @@ function waited(intervals: Array<[number, number]>): number {
   }
   return total
 }
-function messages(pr: number | null, rows: LaunchHistory[], ended: number): MessageMetrics {
+function messages(pr: number | null, rows: LaunchHistory[], ended: number, since = ms(rows[0].at)): MessageMetrics {
   const all = new Map<string, Json>()
   const runs = new Map<string, Json[]>()
   for (const row of rows) {
     if (!row.run) throw new Error('dispatch Run 누락')
-    if (!runs.has(row.run)) runs.set(row.run, inbox(`run:${row.run}`, ms(rows[0].at)))
-    for (const m of [...runs.get(row.run)!, ...inbox(`dispatch:${row.dispatch}`, ms(rows[0].at))]) {
+    if (!runs.has(row.run)) runs.set(row.run, inbox(`run:${row.run}`, since))
+    for (const m of [...runs.get(row.run)!, ...inbox(`dispatch:${row.dispatch}`, since)]) {
       if (typeof m.id !== 'string' || !Number.isFinite(ms(m.created_at))) throw new Error('메시지 필수 값 누락')
-      if (ms(m.created_at) >= ms(rows[0].at) && ms(m.created_at) <= ended) all.set(m.id, m)
+      if (ms(m.created_at) >= since && ms(m.created_at) <= ended) all.set(m.id, m)
     }
   }
   const list = [...all.values()]
@@ -497,7 +497,7 @@ function messages(pr: number | null, rows: LaunchHistory[], ended: number): Mess
     human_questions: questionsKnown ? questionKeys.size : null,
     escalations: escalation.length,
     coordinator_messages: commands.length,
-    minutes_to_ready: ready ? (until - ms(rows[0].at)) / 60_000 : null,
+    minutes_to_ready: ready ? (until - since) / 60_000 : null,
     minutes_waiting_user: waitingKnown ? waited(toReady) / 60_000 : null,
     stopped: stops.length,
     opener: ready ? from(ready)!.dispatch : null,
@@ -655,9 +655,17 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     if (found.length >= 250 || found.some((c) => !Number.isFinite(ms(c.commit?.committer?.date)))) throw new Error('커밋 조회 범위 또는 형식 오류')
     return found
   })
+  // 첫 응답을 확인하고 영구 이력을 쓰기 전에 도착한 질문과 CI도 시작 확인 시각부터 읽는다.
+  const assignments = attempt(() => workAssignments(repo)) ?? []
+  const activityStart = (dispatches: LaunchHistory[]): number => {
+    const ids = new Set(dispatches.map((row) => row.dispatch))
+    const starts = assignments.flatMap((row) => (row.first_dispatch && ids.has(row.first_dispatch) && Number.isFinite(ms(row.first_started_at)) ? [ms(row.first_started_at)] : []))
+    return Math.min(ms(dispatches[0].at), ...starts)
+  }
+  const since = activityStart(rows)
   const ci = attempt(() => {
     // 현재 커밋 목록에서 사라진 force-push head도 브랜치 실행 이력에는 남는다.
-    const created = `${rows[0].at}..${info.mergedAt ?? info.closedAt}`
+    const created = `${since < ms(rows[0].at) ? new Date(since).toISOString() : rows[0].at}..${info.mergedAt ?? info.closedAt}`
     const runs = pages(repo, target.host, `repos/${target.slug}/actions/runs?branch=${encodeURIComponent(info.headRefName)}&created=${encodeURIComponent(created)}&per_page=100`, 'workflow_runs')
     let failures = 0
     const runsAt: Array<{ at: string; conclusion: string | null }> = []
@@ -680,9 +688,8 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     return { failures, runs: runsAt.sort((a, b) => ms(a.at) - ms(b.at)) }
   })
   const ended = ms(info.mergedAt ?? info.closedAt)
-  const message = attempt(() => messages(pr, rows, ended))
+  const message = attempt(() => messages(pr, rows, ended, since))
   const opener = continuedFrom(rows, rows.find((row) => row.dispatch === message?.opener) ?? rows.filter((row) => ms(row.at) <= ms(info.createdAt)).at(-1)!)
-  const assignments = attempt(() => workAssignments(repo)) ?? []
   const lineage = workLineage(opener, rows, assignments)
   // 준비 보고나 PR 생성 시각 이전의 유일한 계보만 새 관측에 쓴다.
   const linked = !!message?.opener || rows.every((row) => ms(row.at) > ms(info.createdAt) || lineage.rows.includes(row))
@@ -745,7 +752,10 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     ...(linked && lineage.first && lineage.assignment ? { work_id: lineage.assignment.work_id } : {}),
     input_size: firstInput,
     redispatched: linked && lineage.complete ? lineage.rows.length > 1 : null,
-    human_questions: linked && lineage.complete ? ((lineage.rows.length === rows.length ? message?.human_questions : attempt(() => messages(pr, lineage.rows, ended))?.human_questions) ?? null) : null,
+    human_questions:
+      linked && lineage.complete
+        ? ((lineage.rows.length === rows.length ? message?.human_questions : attempt(() => messages(pr, lineage.rows, ended, activityStart(lineage.rows)))?.human_questions) ?? null)
+        : null,
     review_observations: observed,
     task_row: opener.row ?? null,
     first_review: first?.counts ?? null,

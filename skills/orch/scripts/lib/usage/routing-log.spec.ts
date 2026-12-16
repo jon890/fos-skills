@@ -707,3 +707,29 @@ test('리뷰마다 실제 실행 모델과 출처의 제공자가 같은지, 다
     ],
   )
 })
+
+test('실행 시작 뒤 영구 이력 저장 전에 들어온 원 질문과 CI도 관측한다', async () => {
+  const at = '2026-11-06T00:58:00.000Z'
+  writeFileSync(
+    join(f.dir, '.orch/state/work-assignments.json'),
+    JSON.stringify([
+      {
+        work_id: 'known-assignment',
+        first_requested_at: at,
+        first_started_at: at,
+        first_dispatch: 'ctx_a',
+        tasks: ['task_a'],
+        dispatches: ['ctx_a'],
+        input_size: { version: 1, todo_count: 1, owned_file_count: 1, planned_file_count: null, bucket: 'small', sources: { plan_linked: false } },
+      },
+    ]),
+  )
+  f.state.inbox['run:run_a'] = [msg('early-question', { type: 'question', created_at: '2026-11-06T00:59:00Z' })]
+  f.save()
+  await recordRouting(f.dir, 7, 'merged')
+  const row = f.rows()[0]
+  assert.equal(row.human_questions, 1)
+  assert.equal(row.work_id, 'known-assignment')
+  assert.equal(row.input_size?.bucket, 'small')
+  assert.ok(f.calls().some((call) => call[1]?.includes(encodeURIComponent(at))))
+})
