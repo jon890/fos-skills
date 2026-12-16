@@ -15,19 +15,12 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gradleHash, packList } from './remote-run.ts'
+import { localImports } from '../../../../scripts/test-runner/check-no-process-tests.ts'
 import { GIT_ISOLATION } from '../../../../modules/testkit/git.ts'
 
 const SCRIPT = fileURLToPath(new URL('./heavy-slot.ts', import.meta.url))
 const NODE = process.execPath
-// 저장소 루트 기준 경로. 임시 저장소에도 같은 자리에 둔다
-const RUN_TESTS_FILES = [
-  'scripts/run-tests.ts',
-  'scripts/test-runner/run-tests-reporter.ts',
-  'scripts/test-runner/test-select.ts',
-  'scripts/test-runner/shard-times.ts',
-  'scripts/lib/is-main.ts',
-  'scripts/lib/spawn.ts',
-]
+const SOURCE_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 const CLEAR = [
   'XDG_CACHE_HOME',
   'JAVA_HOME',
@@ -311,9 +304,13 @@ describe('원격으로 보내는 명령줄', () => {
 describe('run-tests.ts 가 스스로 대기열을 거쳐 원격으로 갈 때', () => {
   // 실제 run-tests.ts 를 임시 저장소에 두고 --changed-all 로 부하와 관계없이 대기열 경로를 검사한다. orch 는 heavy-slot.ts 를 부르는 가짜다
   function setupRunTests(spec: string): Record<string, string> {
-    for (const file of RUN_TESTS_FILES) {
+    // 리포터는 Node 실행 인자로 넘기므로 import 목록에 없다.
+    const files = new Set(['scripts/run-tests.ts', 'scripts/test-runner/run-tests-reporter.ts'])
+    for (const file of files) {
+      const source = readFileSync(join(SOURCE_ROOT, file), 'utf8')
+      for (const dependency of localImports(file, source)) files.add(dependency)
       mkdirSync(dirname(join(repo, file)), { recursive: true })
-      writeFileSync(join(repo, file), readFileSync(fileURLToPath(new URL(`../../../../${file}`, import.meta.url))))
+      writeFileSync(join(repo, file), source)
     }
     mkdirSync(join(repo, 'tests'), { recursive: true })
     writeFileSync(join(repo, 'tests', 'ok.spec.ts'), spec)

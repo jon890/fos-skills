@@ -27,7 +27,7 @@
 //   폴더를 훑는 검사는 STRUCTURAL_CHECKS 에 등록된 경로가 바뀌면 함께 고른다.
 //   실행 설정(RUNTIME_FILES)이 바뀌었거나 그래프 계산이 실패하면 전체를 돈다. 고르기 실패가 통과로 보이지 않게 하려는 것이다.
 //   tsc 는 바뀐 .ts 파일이 하나라도 있으면 돈다(지운 것 포함). 타입 오류는 import 그래프 밖으로도 번진다.
-//   플러그인 테스트(claude plugin test .)는 `.claude-plugin/` 아래나 SKILL.md 가 바뀌었을 때 돈다(스펙 DECISION21).
+//   플러그인 테스트(claude plugin test .)는 `.claude-plugin/` 아래나 SKILL.md, *.test.ts 가 바뀌었을 때 돈다(스펙 DECISION21).
 //   hooks.json 의 modules 가 가리키는 hooks 모듈이 거슬러 불러오는 파일이 바뀌어도 돈다. 그 파일이 hooks 모듈에서 못 읽는 node: 모듈을
 //   새로 불러오면 플러그인 테스트에서만 드러나기 때문이다(PR #1164).
 //   전체, 플러그인 테스트, 고른 파일 SELECT_HEAVY_MIN 개 이상이면 무거운 검사 대기열을 거친다(needsHeavy).
@@ -329,7 +329,7 @@ export function isRuntime(file: string) {
 }
 
 export function isPluginFile(file: string) {
-  return file.startsWith('.claude-plugin/') || file === 'SKILL.md' || file.endsWith('/SKILL.md')
+  return file.startsWith('.claude-plugin/') || file === 'SKILL.md' || file.endsWith('/SKILL.md') || file.endsWith('.test.ts')
 }
 
 const HOOKS_JSON = /(?:^|\/)hooks\/hooks\.json$/

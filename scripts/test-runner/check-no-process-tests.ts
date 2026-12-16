@@ -13,7 +13,7 @@
 //   - 테스트 도우미: 경로에 tests, test, fixtures, helpers, testkit 폴더가 든 .ts, .mts, .js, .mjs, .cjs 파일
 //
 // 띄운다고 보는 것(정적 분석이다):
-//   - `node:child_process`(`child_process`)를 값으로 import 하거나 require 한다. `import type` 만 하면 띄우지 않는다
+//   - `node:child_process`(`child_process`)를 값으로 import, require, process.getBuiltinModule 로 받는다. `import type` 만 하면 띄우지 않는다
 //   - orch 의 proc.ts 에서 늘 실제 프로세스를 띄우는 함수(runProcess, runGroup, runInherit)를 import 한다.
 //     run, runAsync 는 withRun 으로 가짜를 넣을 수 있어 세지 않는다
 //   - 띄우는 테스트 도우미를 상대 경로로 import 한다(도우미끼리도 따라간다). 제품 코드를 거쳐 띄우는 것은 보지 않는다
@@ -33,6 +33,10 @@ export type SourceFile = { path: string; source: string }
 export type Spawning = Map<string, string[]>
 export type Verdict = { added: [string, string[]][]; stale: string[] }
 
+// 실행을 가로채는 도우미와 그 가로채기를 검사하는 테스트다.
+const BUILTIN_PROCESS_EXCEPTIONS = new Set(['skills/orch/tests/helpers/in-process.ts', 'skills/orch/tests/helpers/in-process.spec.ts'])
+
+const CHILD_PROCESS = /^(?:node:)?child_process$/
 const ALWAYS_SPAWNS = new Set(['runProcess', 'runGroup', 'runInherit'])
 // 건너뛰는 폴더 이름. .claude 아래에도 테스트가 있어 점 폴더를 다 건너뛰지 않는다
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.orch', '.omc'])
@@ -80,14 +84,18 @@ export function importsOf(source: string): Import[] {
 // 파일이 스스로 띄우는 까닭. 없으면 빈 목록이다. path(저장소 상대 경로)를 주면 `./proc.ts` 같은 상대 경로를 그 파일 자리에서 푼다
 export function directReasons(source: string, path = ''): string[] {
   const reasons = new Set<string>()
-  const childProcess = /^(?:node:)?child_process$/
   for (const { clause, from } of importsOf(source)) {
-    if (childProcess.test(from) && (clause === null || valueNames(clause).length > 0)) reasons.add('node:child_process')
+    if (CHILD_PROCESS.test(from) && (clause === null || valueNames(clause).length > 0)) reasons.add('node:child_process')
     const target = path && /^\.\.?\//.test(from) ? posix.normalize(posix.join(posix.dirname(path), from)) : from
     if (/(?:^|\/)lib\/proc\.ts$/.test(target) && clause !== null) {
       for (const name of valueNames(clause)) if (ALWAYS_SPAWNS.has(name)) reasons.add(`proc.ts ${name}`)
     }
   }
+  if (
+    !BUILTIN_PROCESS_EXCEPTIONS.has(path) &&
+    scanLiterals(source).some(({ value, start }) => CHILD_PROCESS.test(value) && /(?<![\w$.])process\s*\.\s*getBuiltinModule\s*\(\s*$/.test(source.slice(0, start)))
+  )
+    reasons.add('node:child_process')
   return [...reasons]
 }
 

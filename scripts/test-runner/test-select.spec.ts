@@ -186,6 +186,13 @@ describe('select', { concurrency: true }, () => {
     assert.match(headline(s), /실행 설정이 바뀌었다\(package\.json, tsconfig\.build\.json\)\. 전체를 돈다/)
   })
 
+  test('플러그인 테스트 파일만 바뀌어도 플러그인 테스트를 고른다', () => {
+    const file = 'extensions/work-board/tests/pane.test.ts'
+    const selection = select({ changes: { changed: [file], deleted: [] }, known: [file], tests: [], read: () => '' })
+    assert.equal(selection.plugin, true)
+    assert.deepEqual(selection.tests, [])
+  })
+
   test('SKILL.md 나 .claude-plugin/ 이 바뀌면 플러그인 테스트를 돌고, 고른 테스트가 0 개여도 할 일이 있다', () => {
     const { root, base } = repo({ ...FILES, 'skills/a/SKILL.md': '# a\n', '.claude-plugin/plugin.json': '{}\n' })
     write(root, 'skills/a/SKILL.md', '# a 2\n')

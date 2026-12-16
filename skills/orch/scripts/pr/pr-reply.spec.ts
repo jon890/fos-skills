@@ -91,6 +91,8 @@ for (const { scenario, argv, stream, status } of [
     assert.match(usage, /사용법: orch pr reply/)
     assert.match(usage, /\{"THREAD_ID": "본문"\}/)
     assert.match(usage, /THREAD_ID<탭>본문파일/)
+    assert.match(usage, /map 파일이 있는 폴더 기준/)
+    assert.match(usage, /표준 입력에서 읽는다/)
     assert.match(usage, /orch pr reply --repo owner\/repo --pr 1 map\.json/)
     assert.match(usage, /orch pr reply --repo owner\/repo --pr 1 map\.tsv/)
   })

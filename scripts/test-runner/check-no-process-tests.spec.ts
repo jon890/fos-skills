@@ -17,6 +17,20 @@ describe('직접 띄우는지', () => {
     assert.deepEqual(directReasons("const cp = await import('node:child_process')"), ['node:child_process'])
   })
 
+  test('process.getBuiltinModule 로 child_process 를 얻으면 프로세스를 띄운다고 본다', () => {
+    assert.deepEqual(directReasons("process.getBuiltinModule('node:child_process')"), ['node:child_process'])
+    assert.deepEqual(directReasons('process.getBuiltinModule( "child_process" )'), ['node:child_process'])
+    assert.deepEqual(directReasons("process.getBuiltinModule('node:fs')"), [])
+    assert.deepEqual(directReasons("// process.getBuiltinModule('node:child_process')"), [])
+  })
+
+  test('실행을 가로채는 도우미와 테스트 파일에서만 getBuiltinModule 을 예외로 본다', () => {
+    const source = "process.getBuiltinModule('node:child_process')"
+    assert.deepEqual(directReasons(source, 'skills/orch/tests/helpers/in-process.ts'), [])
+    assert.deepEqual(directReasons(source, 'skills/orch/tests/helpers/in-process.spec.ts'), [])
+    assert.deepEqual(directReasons(source, 'other/tests/helpers/in-process.ts'), ['node:child_process'])
+  })
+
   test('타입만 import 하면 띄우지 않는다고 본다', () => {
     assert.deepEqual(directReasons("import type { ChildProcess } from 'node:child_process'"), [])
     assert.deepEqual(directReasons("import { type ChildProcess } from 'node:child_process'"), [])
