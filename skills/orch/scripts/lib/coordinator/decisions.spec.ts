@@ -1,42 +1,45 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach } from 'node:test'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import type { TestContext } from 'node:test'
+import { fakeCommand, test as commandTest } from '../../../tests/helpers/command-test.ts'
 import { decisionEntries, notifyDecisions } from './decisions.ts'
 import { questionLocations } from './questions.ts'
-import { fire, handlerFile } from './events.ts'
+import { fire, handlerFile, withHookExec, type HookExec } from './events.ts'
+import { noticeOwnerRepo, setNoticeOwner } from './notice-transport.ts'
+import { main as defaultHandler } from '../../handlers/decision-pending.ts'
 import { registerRun } from './loop.ts'
-import { sendOrca } from '../../../tests/helpers/send-orca-fake.ts'
+import { sendOrcaRun } from '../../../tests/helpers/send-orca-fake.ts'
 
 const active = [{ dispatchId: 'd', agentTerminalHandle: 'term_w', dispatchStatus: 'dispatched' }]
 const question = (id = 'q', text = '결정: 저장 형식\n권장: JSON') => ({ id, run_id: 'r', type: 'question', from_handle: 'term_w', payload: { dispatchId: 'd', question: text }, created_at: id })
 let repo: string
+let hookCode: number
 const saved = { ...process.env }
 beforeEach(() => {
+  hookCode = 0
   repo = realpathSync(mkdtempSync(join(tmpdir(), 'decision-pending-')))
   mkdirSync(join(repo, '.orch', 'hooks'), { recursive: true })
   mkdirSync(join(repo, '.orch'), { recursive: true })
   process.env.GIT_CEILING_DIRECTORIES = tmpdir()
   process.env.HOME = repo
   delete process.env.ORCH_DIR
-  const orca = join(repo, 'orca')
-  writeFileSync(
-    orca,
-    `#!${process.execPath}
-const args = process.argv.slice(2)
-if (args.includes('send')) { require('node:fs').appendFileSync(process.env.RECEIVED, JSON.stringify(args)+'\\n'); console.log(JSON.stringify({ok:true,result:{message:{id:'notice'}}})); process.exit(0) }
-const result = args.includes('worker-list') ? { workers: ${JSON.stringify(active)}, page: {} }
-  : args.includes('run-show') ? { run: { coordinator_handle: 'term_stale' } } : {}
-console.log(JSON.stringify({ ok: true, result }))
-`,
-  )
-  chmodSync(orca, 0o755)
   // 결정 수락 답은 진짜 sendToWorker 가 보낸다. 그 Orca 호출(worker-show, reply)은 덧씌우기가 받는다
-  const send = sendOrca(repo, orca, { dispatches: { d: { status: 'dispatched', run: 'r', handle: 'term_w' } }, replyTo: ['*'] })
-  process.env.ORCA = send.orca
-  process.env.ORCH_REAL_ORCA = send.orca
+  const file = join(repo, 'orca')
+  const send = sendOrcaRun({ dispatches: { d: { status: 'dispatched', run: 'r', handle: 'term_w' } }, replyTo: ['*'] })
+  const orca = send.runner(([, group, command, ...args]) => {
+    let result: unknown = {}
+    if (command === 'worker-list') result = { workers: active, page: {} }
+    if (command === 'run-show') result = { run: { coordinator_handle: 'term_stale' } }
+    if (command === 'send') {
+      appendFileSync(process.env.RECEIVED!, JSON.stringify([group, command, ...args]) + '\n')
+      result = { message: { id: 'notice' } }
+    }
+    return { code: 0, stdout: JSON.stringify({ ok: true, result }) + '\n', stderr: '', timedOut: false }
+  })
+  process.env.ORCA = fakeCommand(file, (args, opts) => orca([file, ...args], opts))
   process.env.RECEIVED = join(repo, 'received.jsonl')
   // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
   delete process.env.ORCA_TERMINAL_HANDLE
@@ -48,6 +51,24 @@ afterEach(() => {
   Object.assign(process.env, saved)
   rmSync(repo, { force: true, recursive: true })
 })
+
+const executeHook: HookExec = async (argv, opts) => {
+  if (argv.at(-1) === join(repo, '.orch', 'hooks', 'decision-pending.ts')) {
+    appendFileSync(process.env.RECEIVED!, opts.input + '\n')
+    return { code: hookCode, stdout: '', stderr: '' }
+  }
+  const owner = noticeOwnerRepo()
+  try {
+    return { code: defaultHandler(opts.input), stdout: '', stderr: '' }
+  } finally {
+    setNoticeOwner(owner)
+  }
+}
+
+function test(name: string, body: (context: TestContext) => unknown): Promise<void> {
+  return commandTest(name, (context) => withHookExec(executeHook, () => body(context)))
+}
+
 const received = () =>
   existsSync(process.env.RECEIVED!)
     ? readFileSync(process.env.RECEIVED!, 'utf8')
@@ -65,13 +86,8 @@ test('결정 알림은 finish.board 의 남은 결정만 읽는다', async () =>
   assert.doesNotMatch(JSON.stringify(received()), /기본 파일 결정/)
 })
 function hook(code = 0): void {
-  writeFileSync(
-    join(repo, '.orch', 'hooks', 'decision-pending.ts'),
-    `import { appendFileSync, readFileSync } from 'node:fs'
-appendFileSync(process.env.RECEIVED, readFileSync(0, 'utf8') + '\\n')
-process.exitCode = ${code}
-`,
-  )
+  hookCode = code
+  writeFileSync(join(repo, '.orch', 'hooks', 'decision-pending.ts'), '')
 }
 function board(items: unknown[]): void {
   writeFileSync(join(repo, '.orch', 'board.json'), JSON.stringify({ items }))

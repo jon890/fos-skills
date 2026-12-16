@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach } from 'node:test'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import { test } from '../../../tests/helpers/lock-test.ts'
 import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
 import { writeRecord } from '../../lib/distribution/handoff-records.ts'
 import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, REPLAY_ID, WAIT_NOTICE_MS, type LaunchRequest } from '../../lib/launch/launch-queue.ts'
@@ -19,10 +19,7 @@ import { loopCall } from '../../../tests/helpers/loop-inproc.ts'
 import { inprocAsyncRunner } from '../../../tests/fixtures/orch-script-inproc.ts'
 import { main as orch } from '../../../bin/orch.ts'
 import { freshReference, SCRIPTS, startScript } from '../../../tests/helpers/entry-start.ts'
-import { withLocker, type Locker } from '../../lib/flock.ts'
 import { orchOutput } from '../../lib/bundle.ts'
-
-const inOrder: Locker = async (_file, fn) => fn()
 
 let root: string
 let repo: string
@@ -279,8 +276,7 @@ test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계
   const args = ['--worktree', repo, '--spec', spec, '--run', 'run_a', '--', '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
   // 처음 띄우기는 launch-worker 의 main 이다. 진짜 지시서 검사를 써서 루프의 다시 띄우기와 같은 검사를 받는다
   let first: RunResult | null = null
-  // 맥 상태 잠금(lib/flock.ts)은 perl 자식 대신 차례대로 부르는 잠금이다. 잠금 다툼은 운영체제가 맡는다
-  await withLocker(inOrder, () => steps())
+  await steps()
   async function steps(): Promise<void> {
     const launched = await inProcess(async () => {
       first = await launchInProcess(args, { cwd: repo, env: { ...process.env } })

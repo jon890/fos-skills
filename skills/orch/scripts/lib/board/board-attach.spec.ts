@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, afterEach } from 'node:test'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import { test } from '../../../tests/helpers/command-test.ts'
 import { registerBoard } from './board.ts'
 import { boardWriteSeam } from './board-file.ts'
 import type { BoardOp } from '../../../../../modules/work-board/ops.ts'
 import { recordHistory } from '../launch/launch-history.ts'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { fakeCommandRules } from '../../../tests/fixtures/fake-bin.ts'
 import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
 import { withGitHub } from '../github/port.ts'
 import type { PrFacts } from '../github/types.ts'
@@ -135,7 +135,7 @@ test('옛 대표를 보존하고 현재 리뷰 이력은 옛 역할 판정에서
   assert.equal(items()[0].workers[0].status, 'done')
   board(legacy)
   mkdirSync(join(repo, 'old'))
-  process.env.ORCA = fakeBin(repo, 'orca', [
+  process.env.ORCA = fakeCommandRules(repo, 'orca', [
     { stdout: JSON.stringify({ ok: true, result: { workers: [{ ...orcaShape, dispatchId: 'old-dispatch', dispatchStatus: 'running', workerState: 'working' }] } }) },
   ]).path
   recordHistory(repo, { at: '2026-01-02', dispatch: 'old-dispatch', worktree: join(repo, 'old'), run: 'run-old' } as any)
@@ -153,7 +153,7 @@ test('끝난 Orca dispatch 나 사라진 워크트리의 옛 대표를 되살리
   const old = join(repo, 'old')
   mkdirSync(old)
   recordHistory(repo, { at: '2026-01-02', dispatch: 'old-dispatch', worktree: old, run: 'run-old' } as any)
-  const orca = fakeBin(repo, 'orca', [])
+  const orca = fakeCommandRules(repo, 'orca', [])
   process.env.ORCA = orca.path
   for (const outcome of ['succeeded', 'failed', null]) {
     board(legacy)
@@ -177,7 +177,7 @@ test('Orca 조회 실패와 형식 오류는 옛 대표를 작업 중으로 남�
   delete legacy.workers
   mkdirSync(join(repo, 'old'))
   recordHistory(repo, { at: '2026-01-02', dispatch: 'old-dispatch', worktree: join(repo, 'old'), run: 'run-old' } as any)
-  const orca = fakeBin(repo, 'orca', [])
+  const orca = fakeCommandRules(repo, 'orca', [])
   process.env.ORCA = orca.path
   for (const rule of [{ code: 1, stderr: '조회 실패' }, { stdout: JSON.stringify({ ok: true, result: {} }) }]) {
     board(legacy)

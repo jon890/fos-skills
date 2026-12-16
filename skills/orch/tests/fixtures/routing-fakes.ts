@@ -1,9 +1,10 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { recordHistory } from '../../scripts/lib/launch/launch-history.ts'
 import type { LaunchHistory } from '../../scripts/lib/launch/launch-history.ts'
 import { routingRecords } from '../../scripts/lib/usage/routing-log.ts'
+import { fakeCommand } from '../helpers/command-test.ts'
 
 export const PR = { number: 7, url: 'https://github.com/test/repo/pull/7', headRefName: 'feat/a', headRefOid: 'head2',
   createdAt: '2026-11-06T01:10:00Z', mergedAt: '2026-11-06T02:00:00Z', closedAt: null, state: 'MERGED', additions: 100, deletions: 30, changedFiles: 3 }
@@ -67,17 +68,25 @@ if (args[0] === 'api') {
  if (endpoint.includes('/attempts/')) out(state.attempts[endpoint.split('/').slice(-3).join('/')]);
  if (endpoint.includes('/actions/runs')) out([{workflow_runs:Object.values(state.runs).flat()}]);
 }
-if (args[0] === 'orchestration') {
- if (!args.includes('--full')) process.exit(5);
- const rows = (state.inbox[value('--terminal')]||[]).slice().sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
- out({ok:true,result:{messages:rows.slice(0,Number(value('--limit')))}});
-}
-if (args[0] === 'worktree') out({ok:true,result:{worktrees:[{id:'wt_a',path:'/temp/worktree'}],truncated:false}});
 process.exit(3);
 `)
   chmodSync(bin, 0o755)
   process.env.GH = bin
-  process.env.ORCA = bin
+  process.env.ORCA = fakeCommand(join(dir, 'orca'), (args) => {
+    appendFileSync(log, JSON.stringify(args) + '\n')
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as typeof state
+    const command = args.join(' ')
+    if (snapshot.fail && command.includes(snapshot.fail)) return { code: 1 }
+    if (snapshot.limit && command.includes(snapshot.limit)) return { code: 1, stderr: 'GraphQL: API rate limit already exceeded for user ID 1.' }
+    const reply = (result: unknown) => ({ stdout: JSON.stringify({ ok: true, result }) })
+    if (args[0] === 'worktree') return reply({ worktrees: [{ id: 'wt_a', path: '/temp/worktree' }], truncated: false })
+    if (args[0] !== 'orchestration') return { code: 3 }
+    if (!args.includes('--full')) return { code: 5 }
+    const value = (name: string) => args[args.indexOf(name) + 1]
+    const rows = (snapshot.inbox[value('--terminal')] ?? []) as Array<{ created_at: string }>
+    rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+    return reply({ messages: rows.slice(0, Number(value('--limit'))) })
+  })
   const save = () => writeFileSync(file, JSON.stringify(state))
   save()
   return {

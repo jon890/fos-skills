@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import { test } from '../../../tests/helpers/command-test.ts'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { fakeCommandRules } from '../../../tests/fixtures/fake-bin.ts'
 import { registerRun } from './loop.ts'
 import { notifyRun, setNoticeOwner } from './run-notice.ts'
 import { migrateLegacyNotices } from '../../cleanup/legacy-notices.ts'
@@ -18,7 +18,7 @@ test('STEP-READY 는 제목과 본문을 나누고 같은 Run 의 다른 저장�
   })
   const dir = tempDir('step-ready-notice-', t)
   process.env.ORCH_MACHINE_DIR = join(dir, 'machine')
-  const bin = fakeBin(dir, 'orca', [{ stdout: ok }])
+  const bin = fakeCommandRules(dir, 'orca', [{ stdout: ok }])
   process.env.ORCA = bin.path
   const body = 'a auto 2. [auto] 다음',
     subject = 'STEP-READY a auto 2. [auto] 다음'
@@ -40,7 +40,9 @@ test('Run 메시지와 환경을 유지하고 consumer_fenced 만 발신자 없�
     Object.assign(process.env, saved)
   })
   const dir = tempDir('run-notice-', t)
-  const bin = fakeBin(dir, 'orca', [{ args: ['--from'], stdout: JSON.stringify({ ok: false, error: { code: 'consumer_fenced' } }), code: 1 }, { stdout: ok }], { recordEnv: ['ORCA_TERMINAL_HANDLE'] })
+  const bin = fakeCommandRules(dir, 'orca', [{ args: ['--from'], stdout: JSON.stringify({ ok: false, error: { code: 'consumer_fenced' } }), code: 1 }, { stdout: ok }], {
+    recordEnv: ['ORCA_TERMINAL_HANDLE'],
+  })
   process.env.ORCA = bin.path
   process.env.ORCA_TERMINAL_HANDLE = 'term_caller'
   assert.deepEqual(notifyRun('R', 'CI-FAILED', 'test failed', 3), { ok: true, id: 'm' })
@@ -74,7 +76,7 @@ test('옛 알림은 DIGEST 에 쌓은 뒤 cursor 와 함께 휴지통으로 옮�
   const cursor = join(events, 'R.cursor')
   writeFileSync(file, [1, 2].map((seq) => JSON.stringify({ seq, kind: 'OLD', text: `row ${seq}` })).join('\n'))
   writeFileSync(cursor, '1')
-  const bin = fakeBin(dir, 'orca', [{ code: 1, stderr: 'offline' }])
+  const bin = fakeCommandRules(dir, 'orca', [{ code: 1, stderr: 'offline' }])
   process.env.ORCA = bin.path
   registerRun(dir, 'R', null)
   const trash = join(dir, 'trash')
@@ -106,7 +108,7 @@ test('실제 Run 을 알 수 없는 옛 파일과 Run 없는 단일 파일은 �
   const row = JSON.stringify({ seq: 1, kind: 'OLD', text: 'unread' })
   writeFileSync(file, row)
   writeFileSync(single, row)
-  const bin = fakeBin(dir, 'orca', [{ stdout: ok }])
+  const bin = fakeCommandRules(dir, 'orca', [{ stdout: ok }])
   process.env.ORCA = bin.path
   migrateLegacyNotices(dir, join(dir, 'trash'), true, () => {})
   assert.equal(existsSync(file), true)

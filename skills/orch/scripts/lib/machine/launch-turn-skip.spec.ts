@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach } from 'node:test'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import { test } from '../../../tests/helpers/lock-test.ts'
 import { admitLaunch, editLaunchWaits, launchWaits, nextLaunchWait, WAIT_NOTICE_MS, type LaunchRequest, type LaunchWait } from '../launch/launch-queue.ts'
 import { earlierWaiter, publishWaiting, TURN_BUSY_MS, TURN_IDLE_MS, type Waiting } from './launch-turn.ts'
 import { reserveWorker } from './machine-capacity.ts'

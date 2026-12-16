@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { linkBin } from '../../../../../modules/testkit/fake-bin.ts'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
 import { join } from 'node:path'
-import { describe, test } from 'node:test'
+import { describe } from 'node:test'
+import { fakeCommand, test } from '../../../tests/helpers/command-test.ts'
 import {
   claudeGeneration,
   codexGeneration,
@@ -158,7 +159,8 @@ describe('계정', () => {
     mkdirSync(join(accounts, 'acct-1', 'home'), { recursive: true })
     process.env.ORCA_CODEX_ACCOUNTS = accounts
     delete process.env.ORCH_WORKER_CODEX_HOME
-    process.env.ORCA = linkBin(dir, 'orca', `console.log(JSON.stringify({ ok: true, result: { codex: { activeAccountId: 'acct-1', accounts: [] } } }))`)
+    const account = (activeAccountId: string | null) => ({ stdout: JSON.stringify({ ok: true, result: { codex: { activeAccountId, accounts: [] } } }) + '\n' })
+    process.env.ORCA = fakeCommand(join(dir, 'orca'), () => account('acct-1'))
     // 가짜 codex 는 CODEX_HOME 을 모델 설명으로 돌려준다
     process.env.CODEX_BIN = linkBin(
       dir,
@@ -171,14 +173,14 @@ describe('계정', () => {
     assert.equal(codexGeneration('gpt-6.2-sol', 'medium', readCodexModels().models!)?.to, 'gpt-6.3-sol')
     // 조회하지 못하거나 관리 계정이 없으면 부른 셸 그대로다
     // system 계정을 고르면 부른 셸에 남은 CODEX_HOME 이 아니라 Codex 기본 홈으로 읽는다
-    process.env.ORCA = linkBin(dir, 'orca-system', `console.log(JSON.stringify({ ok: true, result: { codex: { activeAccountId: null, accounts: [] } } }))`)
+    process.env.ORCA = fakeCommand(join(dir, 'orca-system'), () => account(null))
     process.env.CODEX_HOME = join(accounts, 'acct-1', 'home')
     process.env.ORCH_SYSTEM_CODEX_HOME = join(dir, 'system-home')
     forgetCodexModels()
     assert.deepEqual(workerCodexHome(), { home: join(dir, 'system-home'), failure: null })
     assert.equal(readCodexModels().models?.[0].description, join(dir, 'system-home'))
     // 계정을 조회하지 못하면 셸 계정으로 읽지 않고 목록을 읽지 못한 것으로 본다
-    process.env.ORCA = linkBin(dir, 'orca-fail', 'process.exit(1)')
+    process.env.ORCA = fakeCommand(join(dir, 'orca-fail'), () => ({ code: 1 }))
     forgetCodexModels()
     assert.match(workerCodexHome().failure ?? '', /Codex 계정을 확인하지 못했/)
     assert.equal(readCodexModels().models, null)

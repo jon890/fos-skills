@@ -4,3 +4,4 @@
 process.env.ORCH_GH_CACHE = '0'
 
 export { fakeBin, type FakeRule, type FakeCall, type FakeBin } from '../../../../modules/testkit/fake-bin.ts'
+export { fakeCommandRules } from '../helpers/command-test.ts'

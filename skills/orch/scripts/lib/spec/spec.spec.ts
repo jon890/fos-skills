@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe } from 'node:test'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import { test } from '../../../tests/helpers/command-test.ts'
 import { allLiveSpecPaths, BRANCH_LINE, boardIdOf, branchesOf, deleteSpecs, experimentOf, liveSpecPaths, permissionsOf, selectionsOf, specCandidates } from './spec.ts'
 import { fileURLToPath } from 'node:url'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { fakeCommandRules } from '../../../tests/fixtures/fake-bin.ts'
 import { copyWorkerSpec, workerSpecLine } from '../launch/worker-spec-copy.ts'
 import type { FakeBin, FakeRule } from '../../../tests/fixtures/fake-bin.ts'
 
@@ -17,7 +17,7 @@ let fake: FakeBin
 
 before(() => {
   base = realpathSync(mkdtempSync(join(tmpdir(), 'lib-spec-')))
-  fake = fakeBin(base, 'orca', [])
+  fake = fakeCommandRules(base, 'orca', [])
   process.env.ORCA = fake.path
 })
 

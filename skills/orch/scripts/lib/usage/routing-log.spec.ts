@@ -3,7 +3,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { utimesSync } from 'node:fs'
 import { afterEach, beforeEach } from 'node:test'
-import { test, withRepoPathGit } from '../../../tests/helpers/repo-path-test.ts'
+import { test } from '../../../tests/helpers/command-test.ts'
+import { withRepoPathGit } from '../../../tests/helpers/repo-path-test.ts'
 import {
   MAX_MESSAGE_LIMIT,
   MESSAGE_LIMIT,

@@ -2,11 +2,11 @@
 // 띄울 때 허락 줄의 PR 없음을 `completion: none` 으로 남기고(launch-worker), 완료 감시는 지시서보다 그 값을 먼저 본다
 import assert from 'node:assert/strict'
 import { beforeEach, afterEach } from 'node:test'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import { test } from '../../../tests/helpers/command-test.ts'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
-import { fakeBin, type FakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { fakeCommandRules, type FakeBin } from '../../../tests/fixtures/fake-bin.ts'
 import { watchCompletions } from '../../loop/completion-watch.ts'
 import { forgetLaunch, recordLaunch } from './launched.ts'
 import { recordHistory } from './launch-history.ts'
@@ -22,7 +22,7 @@ beforeEach((t) => {
   repo = tempDir('fb-no-pr-completion-', t)
   process.env.ORCH_DIR = join(repo, '.orch')
   process.env.GIT_CEILING_DIRECTORIES = repo
-  bin = fakeBin(repo, 'orca', [])
+  bin = fakeCommandRules(repo, 'orca', [])
   process.env.ORCA = bin.path
   mkdirSync(join(repo, '.orch', 'state', 'done-seen'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'state', 'done-seen', 'R.json'), JSON.stringify({ ids: ['old'], last: '2026-12-06T00:00:00Z', suspects: [], events: [] }))

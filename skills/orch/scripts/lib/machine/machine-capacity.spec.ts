@@ -4,6 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { memoryLock } from '../../../tests/helpers/heavy-slot-world.ts'
+import { withLocker } from '../flock.ts'
 import { cpuIdlePct, decide, observe } from './machine-capacity.ts'
 import type { State } from './machine-capacity.ts'
 
@@ -61,8 +63,10 @@ describe('observe', () => {
   let busy: number
   let idle: number
   let oldConfig: string | undefined
+  let locks: ReturnType<typeof memoryLock>
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'machine-capacity-'))
+    locks = memoryLock()
     // 이 맥의 머신 설정(capacity.open_cpu 등)을 읽지 않고 기본 기준으로 판단한다
     oldConfig = process.env.ORCH_MACHINE_CONFIG
     process.env.ORCH_MACHINE_CONFIG = join(dir, 'machine.json')
@@ -90,8 +94,30 @@ describe('observe', () => {
   // 주입한 시계를 판단 시각에 맞추고 부른다. 짧은 측정의 대기가 이 시계를 5초씩 옮긴다
   const run = (at: number, d: Parameters<typeof observe>[1]) => {
     clock = at
-    return observe(at, d)
+    return withLocker(locks.lock, () => observe(at, d))
   }
+
+  test('잠금을 놓을 때까지 표본을 기다리고 첫 측정이 실패해도 다음 측정은 진행한다', async () => {
+    const file = join(dir, 'lock')
+    const release = locks.hold(file)
+    const error = new Error('표본을 읽지 못했다')
+    const first = run(T0, {
+      ...deps(),
+      cpuTimes: () => {
+        throw error
+      },
+    })
+    const failure = assert.rejects(first, error)
+    const next = run(T0, deps())
+    try {
+      assert.equal(locks.waiters(file), 2)
+    } finally {
+      release()
+    }
+    await failure
+    assert.equal((await next).shortCheck, true)
+    assert.equal(locks.waiters(file), 0)
+  })
 
   test('60초 넘게 한가하면 열리고, 판단마다 기록이 남는다', async () => {
     const first = await run(T0, deps())

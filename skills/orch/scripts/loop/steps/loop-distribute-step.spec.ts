@@ -4,9 +4,9 @@ import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach } from 'node:test'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import { test } from '../../../tests/helpers/command-test.ts'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
-import { fakeBin, type FakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { fakeCommandRules, type FakeBin } from '../../../tests/fixtures/fake-bin.ts'
 import { distributeStep } from './distribute.ts'
 import type { StepContext, StepState } from './context.ts'
 
@@ -18,7 +18,7 @@ beforeEach((t) => {
   process.env.ORCH_MACHINE_DIR = join(repo, 'machine')
   process.env.GIT_CEILING_DIRECTORIES = repo
   mkdirSync(join(repo, '.orch', 'state'), { recursive: true })
-  bin = fakeBin(repo, 'orca', [{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) }])
+  bin = fakeCommandRules(repo, 'orca', [{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) }])
   process.env.ORCA = bin.path
 })
 afterEach(() => {
