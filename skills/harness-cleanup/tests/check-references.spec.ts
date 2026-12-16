@@ -596,6 +596,109 @@ describe('오버레이의 번들 경로', () => {
   })
 })
 
+describe('설치된 플러그인의 skills 경로', () => {
+  test('저장소에 없는 skills 경로는 설치된 플러그인 루트에서 찾는다', () => {
+    const c = new Case()
+    const installed = 'cache/fos-skills/fos-skills/1'
+    c.homeSkill(`${installed}/skills/orch`)
+    write(join(c.home, '.claude/plugins', installed, 'skills/orch/references/spec-writing.md'), '# 작성\n')
+    c.claude('기준은 `skills/orch/references/spec-writing.md` 를 따른다.\n')
+    ok(c.check())
+  })
+
+  test('codex 에 설치된 플러그인 루트에서도 찾는다', () => {
+    const c = new Case()
+    const base = join(c.home, '.codex/plugins/cache/example/bundle/1')
+    write(join(base, 'skills/orch/SKILL.md'), '---\nname: orch\n---\n')
+    write(join(base, 'skills/orch/references/spec-writing.md'), '# 작성\n')
+    c.claude('기준은 `skills/orch/references/spec-writing.md` 를 따른다.\n')
+    ok(c.check())
+  })
+
+  test('같은 줄에 스킬 이름이 없어도 설치본의 skills 경로를 찾는다', () => {
+    const c = new Case()
+    const installed = 'cache/fos-skills/fos-skills/1'
+    c.homeSkill(`${installed}/skills/orch`)
+    write(join(c.home, '.claude/plugins', installed, 'skills/orch/references/spec-writing.md'), '# 작성\n')
+    c.claude('`skills/orch/references/spec-writing.md`\n')
+    ok(c.check())
+  })
+
+  test('설치본에도 없는 skills 경로는 깨진 참조다', () => {
+    const c = new Case()
+    c.homeSkill('cache/fos-skills/fos-skills/1/skills/orch')
+    c.claude('기준은 `skills/orch/references/missing.md` 를 따른다.\n')
+    const done = c.check()
+    broken(done)
+    assert.match(done.stdout, /\[경로\] skills\/orch\/references\/missing\.md/)
+  })
+
+  test('플러그인 루트 밖으로 나가는 skills 경로는 인정하지 않는다', () => {
+    const c = new Case()
+    const installed = 'cache/example/bundle/1'
+    c.homeSkill(`${installed}/skills/orch`)
+    write(join(c.home, '.claude/plugins/cache/example/bundle/outside.md'), '# 밖\n')
+    c.claude('`skills/orch/../../outside.md` 를 본다.\n')
+    const done = c.check()
+    broken(done)
+    assert.match(done.stdout, /\[경로\] skills\/orch\/\.\.\/\.\.\/outside\.md/)
+  })
+})
+
+describe('gitignore 된 경로', () => {
+  test('없는 생성 폴더는 깨진 참조가 아니라 경고다', () => {
+    const c = new Case(true)
+    c.repo.file('.gitignore', 'assets/generated-chaos/\n')
+    c.claude('결과는 `assets/generated-chaos/` 에 있다.\n')
+    const done = c.check()
+    ok(done)
+    assert.match(done.stdout, /깨진 참조 0건/)
+    assert.match(done.stdout, /\[gitignore\] assets\/generated-chaos\//)
+    assert.doesNotMatch(done.stdout, /\[경로\]/)
+  })
+
+  test('gitignore 에 안 걸린 없는 경로는 깨진 참조다', () => {
+    const c = new Case(true)
+    c.repo.file('.gitignore', 'other/\n')
+    c.claude('결과는 `assets/generated-chaos/` 에 있다.\n')
+    const done = c.check()
+    broken(done)
+    assert.match(done.stdout, /\[경로\] assets\/generated-chaos\//)
+    assert.doesNotMatch(done.stdout, /\[gitignore\]/)
+  })
+
+  test('워크트리에 있는 gitignore 경로는 경고하지 않는다', () => {
+    const c = new Case(true)
+    c.repo.file('.gitignore', 'assets/generated-chaos/\n')
+    c.repo.file('assets/generated-chaos/out.md', '# 생성\n')
+    c.claude('결과는 `assets/generated-chaos/out.md` 에 있다.\n')
+    const done = c.check()
+    ok(done)
+    assert.match(done.stdout, /깨진 참조 0건/)
+    assert.doesNotMatch(done.stdout, /\[gitignore\]/)
+  })
+
+  test('gitignore 된 없는 링크도 경고로 낮춘다', () => {
+    const c = new Case(true)
+    c.repo.file('.gitignore', 'assets/generated-chaos/\n')
+    c.claude('[결과](assets/generated-chaos/out.md)\n')
+    const done = c.check()
+    ok(done)
+    assert.match(done.stdout, /\[gitignore\] assets\/generated-chaos\/out\.md/)
+    assert.doesNotMatch(done.stdout, /\[링크\]/)
+  })
+
+  test('git 저장소가 아니면 gitignore 로 낮추지 않는다', () => {
+    const c = new Case()
+    c.repo.file('.gitignore', 'assets/generated-chaos/\n')
+    c.claude('결과는 `assets/generated-chaos/` 에 있다.\n')
+    const done = c.check()
+    broken(done)
+    assert.match(done.stdout, /\[경로\] assets\/generated-chaos\//)
+    assert.doesNotMatch(done.stdout, /\[gitignore\]/)
+  })
+})
+
 test('코드 주석이 굵은 항목을 첫 제목으로 가리킨다', () => {
   const c = new Case(true)
   c.claude('# 출력 규칙\n\n- **무시되는 옵션**: 경고를 출력한다.\n')

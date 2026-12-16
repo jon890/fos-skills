@@ -5,7 +5,13 @@
 //   1. 마크다운 링크 `[텍스트](경로.md)`
 //   2. 백틱으로 감싼 repo 상대 경로. 링크 문구 안의 백틱 경로는 링크 대상이 실재하면 보지 않는다.
 //      같은 줄에서 이름을 부른 스킬의 번들 경로는 저장소와 플러그인 설치 폴더에서도 찾는다.
+//      `skills/<이름>/...` 는 설치된 플러그인 루트(~/.claude/plugins, ~/.codex/plugins)에서도 찾는다.
+//      루트는 `skills/<이름>/SKILL.md` 의 상위나 `.claude-plugin/plugin.json` 이 있는 폴더다.
+//      플러그인 루트 밖으로 나가는 `..` 는 그 플러그인의 파일로 보지 않는다.
 //      `<스킬>-overlay.md` 의 번들 경로는 저장소와 설치된 해당 스킬 폴더에서도 찾는다.
+//      저장소에 없는 링크와 백틱 경로가 `git check-ignore` 에 걸리면 깨진 참조가 아니라 경고로 낸다.
+//      생성 폴더는 메인 체크아웃에만 있고 새 워크트리에는 없어도 이번 수정으로 깨진 것이 아니기 때문이다.
+//      없는 경로도 규칙과 대조한다. 저장소가 아니거나 git 이 실패하면 깨진 참조로 그대로 둔다.
 //      대상은 링크가 이미 말한다. 대상이 없으면 1번이 깨진 링크로 내고, 문구의 경로도 함께 본다.
 //   3. 다른 문서의 섹션 참조 — `"섹션명" 섹션` / `"섹션명" 표`
 //   4. 스킬 참조 — `` `이름` skill ``
@@ -25,7 +31,7 @@
 //   6. 홈 경로 — 백틱으로 감싼 `~/…` 경로가 이 머신의 홈 아래에 있는지. 없으면 실패가 아니라 경고로 낸다.
 //      경로 뒤에 공백과 `-` 옵션 낱말(`--apply`, `-n`)이 오면 거기서 잘라 경로만 본다.
 //      다른 사람의 머신 경로이거나 지침 작성자만 가진 파일일 수 있어 깨진 참조로 단정하지 못한다.
-//      경고는 종료 코드를 바꾸지 않고 깨진 참조 결과 뒤에 낸다.
+//      홈 경로 경고와 gitignore 경고는 종료 코드를 바꾸지 않고 깨진 참조 결과 뒤에 낸다.
 //
 // 5번은 두 범위를 본다. 감사 대상 지침 전부와, git 이 추적하는 텍스트 파일 가운데
 // 가리키는 파일이 감사 대상 지침인 참조다. 지침의 절 이름을 바꾸면 코드 주석과 프롬프트의
@@ -146,9 +152,12 @@ function run(argv: string[]): number {
     for (const plug of [pjoin(h, '.claude/plugins'), pjoin(h, '.codex/plugins')])
       if (isDir(plug)) {
         for (const step of walk(plug)) {
+          // 플러그인 루트. `skills/<이름>/...` 백틱 경로를 이 폴더 기준으로 찾는다
+          if (exists(pjoin(step.current, '.claude-plugin/plugin.json'))) pluginRoots.add(step.current)
           if (exists(pjoin(step.current, 'SKILL.md'))) {
             names.add(pathName(step.current))
             installedDirs.set(pathName(step.current), [...(installedDirs.get(pathName(step.current)) ?? []), step.current])
+            if (pathName(pathParent(step.current)) === 'skills') pluginRoots.add(pathParent(pathParent(step.current)))
           }
         }
       }
@@ -308,8 +317,56 @@ function run(argv: string[]): number {
     })
   }
 
+  // 설치된 플러그인 루트에 `skills/<이름>/...` 가 있는지. 루트 밖은 그 플러그인의 파일이 아니다
+  function inInstalledPlugin(normalized: string): boolean {
+    if (!/^skills\/[A-Za-z0-9_.-]+(?:\/|$)/.test(normalized)) return false
+    for (const dir of pluginRoots) {
+      const target = pyResolve(pjoin(dir, normalized))
+      if (exists(target) && isRelativeTo(target, pyResolve(dir))) return true
+    }
+    return false
+  }
+
+  // 저장소 안 경로. 디렉터리 규칙(`이름/`)에도 걸리게 슬래시를 붙인 경로를 함께 둔다
+  function checksFor(abs: string): string[] {
+    if (!isRelativeTo(abs, root)) return []
+    const relPath = relativeTo(abs, root)
+    if (!relPath || relPath === '.' || relPath.startsWith('..')) return []
+    return [relPath, `${relPath}/`]
+  }
+
+  // 백틱 경로가 가리킬 수 있는 저장소 상대 경로. 루트와 문서의 상위 폴더를 기준으로 본다
+  function backtickChecks(source: string, cand: string): string[] {
+    const bare = cand.replace(/\/+$/, '').replace(/^\.\//, '')
+    if (!bare || SKIP.test(bare)) return []
+    const bases = [root, ...pathParents(source).filter((parent) => isRelativeTo(parent, root))]
+    return [...new Set(bases.flatMap((base) => checksFor(pyResolve(pjoin(base, bare)))))]
+  }
+
+  // git check-ignore 에 걸리는 경로. 없는 파일도 규칙과 대조한다.
+  // 저장소가 아니거나 git 이 실패하면 비어 있다. 그때는 깨진 참조로 그대로 둔다
+  function gitIgnored(paths: string[]): Set<string> {
+    const unique = [...new Set(paths)]
+    const ignored = new Set<string>()
+    if (!unique.length) return ignored
+    const done = spawn('git', ['check-ignore', '-z', '--stdin'], {
+      cwd: root,
+      input: unique.map((path) => `./${path}\0`).join(''),
+    })
+    if (done.error) {
+      if ((done.error as NodeJS.ErrnoException).code === 'ENOENT') throw new ValueError('git 실행 파일을 찾을 수 없다. PATH 를 확인한다.')
+      throw done.error
+    }
+    if (done.status !== 0 && done.status !== 1) return ignored
+    for (const item of new TextDecoder('utf-8', { ignoreBOM: true }).decode(done.stdout).split('\0')) {
+      if (item) ignored.add(item.replace(/^\.\//, ''))
+    }
+    return ignored
+  }
+
   const tracked = trackedTextFiles()
   const installedDirs = new Map<string, string[]>()
+  const pluginRoots = new Set<string>()
   const skills = installedSkills()
   const plugins = pluginNames()
   const siblings = skillDirs()
@@ -327,6 +384,8 @@ function run(argv: string[]): number {
   }
 
   const broken: [string, number, string, string][] = []
+  // 깨진 참조로 넣은 링크와 백틱 경로. gitignore 에 걸리면 나중에 경고로 내린다
+  const downgrade: { index: number; checks: string[] }[] = []
   const warnings: [string, number, string][] = []
   const h = home()
   const instructions = new Set(iterTargets(root).map((path) => pyResolve(path)))
@@ -347,7 +406,10 @@ function run(argv: string[]): number {
         // 저장소 밖을 가리키는 경로는 판정 대상이 아니다.
         //   상대 경로가 몇 단을 올라가든 해석한 뒤에 경계를 따진다.
         if (!isRelativeTo(target, root)) continue
-        if (!isFile(target) && !overlayHas(f, hash >= 0 ? link.slice(0, hash) : link)) broken.push([rel, i, '링크', link])
+        if (!isFile(target) && !overlayHas(f, hash >= 0 ? link.slice(0, hash) : link)) {
+          broken.push([rel, i, '링크', link])
+          downgrade.push({ index: broken.length - 1, checks: checksFor(target) })
+        }
       }
 
       // 2) 백틱 경로 — repo 상대 경로로 해석
@@ -366,8 +428,13 @@ function run(argv: string[]): number {
         // 저장소 루트의 배포용 스킬은 대상 프로젝트에 생성할 경로를 계약으로 적는다.
         // 이 경로를 스킬 원본 저장소 안에서 찾으면 정상 지침을 깨진 참조로 오인한다.
         if (bundle && pathParent(bundle) === root && !['assets/', 'references/', 'scripts/'].some((d) => normalized.startsWith(d))) continue
+        // `skills/<이름>/...` 는 설치된 플러그인 루트에 있으면 이 저장소에 없어도 된다
+        if (inInstalledPlugin(normalized)) continue
         // repo 밖 경로(홈 설정 등)는 판정 대상이 아니다
-        if (['.claude/', '.github/', 'assets/', 'docs/', 'references/', 'scripts/', 'skills/', 'src/', 'tasks/'].some((d) => normalized.startsWith(d))) broken.push([rel, i, '경로', cand])
+        if (['.claude/', '.github/', 'assets/', 'docs/', 'references/', 'scripts/', 'skills/', 'src/', 'tasks/'].some((d) => normalized.startsWith(d))) {
+          broken.push([rel, i, '경로', cand])
+          downgrade.push({ index: broken.length - 1, checks: backtickChecks(f, cand) })
+        }
       }
 
       // 6) 홈 경로 — 이 머신에 없으면 경고
@@ -403,10 +470,21 @@ function run(argv: string[]): number {
     }
   }
 
+  const ignored = gitIgnored(downgrade.flatMap((item) => item.checks))
+  const drop = new Set<number>()
+  const ignoredWarnings: [string, number, string][] = []
+  for (const item of downgrade) {
+    if (!item.checks.some((path) => ignored.has(path))) continue
+    drop.add(item.index)
+    const [file, line, , what] = broken[item.index]
+    ignoredWarnings.push([file, line, what])
+  }
+  const kept = broken.filter((_, index) => !drop.has(index))
+
   let out = ''
-  if (broken.length) {
-    out += `깨진 참조 ${broken.length}건\n\n`
-    for (const [rel, i, kind, what] of broken) out += `  ${rel}:${i}  [${kind}] ${what}\n`
+  if (kept.length) {
+    out += `깨진 참조 ${kept.length}건\n\n`
+    for (const [rel, i, kind, what] of kept) out += `  ${rel}:${i}  [${kind}] ${what}\n`
   } else {
     out += '깨진 참조 0건\n'
   }
@@ -414,8 +492,12 @@ function run(argv: string[]): number {
     out += `\n경고 ${warnings.length}건 — 이 머신의 홈에 없는 경로. 다른 사람의 경로일 수 있어 실패로 세지 않는다\n\n`
     for (const [rel, i, cand] of warnings) out += `  ${rel}:${i}  [홈 경로] ${cand}\n`
   }
+  if (ignoredWarnings.length) {
+    out += `\n경고 ${ignoredWarnings.length}건 — gitignore 에 걸린 경로. 생성 폴더라 이 워크트리에 없을 수 있어 실패로 세지 않는다\n\n`
+    for (const [rel, i, cand] of ignoredWarnings) out += `  ${rel}:${i}  [gitignore] ${cand}\n`
+  }
   write(1, out)
-  return broken.length ? 1 : 0
+  return kept.length ? 1 : 0
 }
 
 // str.rstrip(chars)
