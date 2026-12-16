@@ -229,6 +229,19 @@ describe('머지 큐 동작이 부르는 PR 조회와 쓰기(PR2)', () => {
     assert.deepEqual(seen.value[3], { ok: true, value: 2 })
   })
 
+  test('공개 지식 게시가 부르는 PR 만들기와 고치기는 host/slug 저장소에 캐시 없이 쓰고, 만들기는 출력한 PR 주소를 돌려준다', () => {
+    const ref = { host: 'github.com', slug: 'o/r' }
+    const seen = calls([ok('https://github.com/o/r/pull/9\n'), ok('')], () => [
+      ghPort.pulls.create(ref, { head: 'knowledge-public/ab12cd34', base: 'main', title: 't', body: 'b' }, { cwd: '/r' }),
+      ghPort.pulls.edit(ref, 9, { title: 't2', body: 'b2' }, { cwd: '/r' }),
+    ])
+    assert.deepEqual(seen.calls, [
+      { args: ['pr', 'create', '--repo', 'github.com/o/r', '--head', 'knowledge-public/ab12cd34', '--base', 'main', '--title', 't', '--body', 'b'], opts: { cwd: '/r', cache: false } },
+      { args: ['pr', 'edit', '9', '--repo', 'github.com/o/r', '--title', 't2', '--body', 'b2'], opts: { cwd: '/r', cache: false } },
+    ])
+    assert.equal(seen.value[0].ok && seen.value[0].value.trim(), 'https://github.com/o/r/pull/9')
+  })
+
   test('viewJson 은 repoFirst 면 --repo 를 --json 앞에 두고 .mergeCommit.oid 꼴은 머지 커밋이 없으면 null 로 읽는다', () => {
     const seen = calls([ok('{}\n'), ok('null\n')], () => [
       ghPort.pulls.viewJson(3, 'body,headRefOid', { repo: 'h/o/r', repoFirst: true, cwd: '/r', cache: false }),

@@ -199,7 +199,7 @@ import { beginFinish, rerunOrRelease, retakeForRerun } from '../lib/queue/finish
 import { releaseClaim } from '../lib/queue/pr-claim.ts'
 import type { Claim } from '../lib/queue/pr-claim.ts'
 import { pyStr, shQuote } from '../lib/py.ts'
-import { answerRequest, boardLines, finishDeliveryRequest, markPendingDone, recordRequestPr, requestOfItem, requestOfPr, startRequestFinish } from '../lib/coordinator/requests.ts'
+import { answerRequest, boardLines, finishDeliveryRequest, isPublicRequest, markPendingDone, recordRequestPr, requestOfItem, requestOfPr, startRequestFinish } from '../lib/coordinator/requests.ts'
 import { branchesOf, cleanupTrashDir, deleteSpecs, liveSpecPaths } from '../lib/spec/spec.ts'
 import { LIVE_DISPATCH, workerFor, workerRows } from '../lib/worker/workers.ts'
 import { isLive } from '../lib/worker/worker-state.ts'
@@ -924,7 +924,10 @@ async function finish(args: Args, repo: string): Promise<number> {
   const url = typeof merged.pr.url === 'string' ? merged.pr.url : null
   const root = mainCheckout(repo)
   const matched = args.boardId ? { id: args.boardId, by: 'id' as const } : pickBoardItem(args, repo, branch, worktree ? basename(worktree) : null)
-  const request = matched ? requestOfItem(root, matched.id) : url ? requestOfPr(root, url) : null
+  const found = matched ? requestOfItem(root, matched.id) : url ? requestOfPr(root, url) : null
+  // 공개 지식 요청은 PR 마무리가 닫지 않는다. 게시 모듈(lib/records/knowledge-public-publish.ts)이 머지 증거를 적고 후보마다 결과가 정해진 뒤 한 번 답한다
+  if (found && isPublicRequest(found)) log(`REQUEST-PUBLIC ${found.id} 공개 지식 처리가 후보별 결과로 답한다`)
+  const request = found && !isPublicRequest(found) ? found : null
   const managed = request?.delivery_id !== undefined
   const item = matched ?? (request ? { id: request.board.to, by: 'pr' as const } : null)
   if (managed && (!url || !merge)) return fail('요청에 기록할 PR 주소나 머지 커밋을 읽지 못했다')
@@ -1209,7 +1212,7 @@ function completeRequest(repo: string, itemId: string, reason: string, run: stri
     out(`REQUEST-DONE-FAIL ${itemId} 요청 기록을 읽지 못했다: ${oneLine((e as Error).message)}`)
     return
   }
-  if (!request || ['rejected', 'done', 'failed'].includes(request.state)) return
+  if (!request || ['rejected', 'done', 'failed'].includes(request.state) || isPublicRequest(request)) return
   if (unjudgedOpen) {
     out(`REQUEST-OPEN ${request.id} 마지막 PR 인지 판정하지 못했다. 결과를 적어 ${orchWord()} request done ${request.id} --reason <결과> --knowledge <후보 id> 나 --no-knowledge "<이유>" 로 닫는다`)
     return

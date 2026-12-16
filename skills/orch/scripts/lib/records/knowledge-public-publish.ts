@@ -1,0 +1,284 @@
+// 승인한 공개 지식 원고를 같은 PR 에 게시하고 PR 상태를 회수해 후보별로 회신한다(설계 「첫 공개와 머지 검사」, 「실패와 일관성」).
+// 원고와 승인은 knowledge-public-review.ts, 처리 기록은 knowledge-public-store.ts 가 맡는다. 받는 메인의 루프만 이 모듈을 부른다.
+//
+// 게시 차례(묶음 하나):
+//   1. 승인된 버전으로 커밋을 만든다. 작업 트리를 건드리지 않게 임시 index 로 기준 커밋 트리에 승인한 파일만 얹는다
+//      이미 연 PR 을 갱신하면 앞 head 와 새 기준 커밋을 부모로 둔 합치기 커밋이다(강제 push 를 하지 않는다)
+//   2. 처음 공개될 모든 커밋의 메시지와, 기준 커밋에서 바뀐 경로, PR 제목과 본문을 검사한다. 검사한 커밋만 push 한다
+//   3. 예정 브랜치와 커밋은 잠금 안에서 먼저 적고 원격 호출은 잠금 밖에서 한다. 응답을 잃으면 원격 브랜치 head 와 그 브랜치의 PR 을 조회해 잇는다
+//   4. 열린 PR 의 상태를 읽어 머지되면 새로 반영한 후보를 닫고, 머지 없이 닫히면 미반영으로 닫는다
+// 회신: 요청의 모든 후보에 결과가 생기면 한 번에 done 으로 닫는다. 새로 머지한 PR 만 머지 증거로 남긴다.
+
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { checkText, type CandidateResult, replyLine } from '../../core/knowledge-public.ts'
+import { answerRequest, readRequest, recordRequestPr } from '../coordinator/requests.ts'
+import { github } from '../github/port.ts'
+import type { RepoRef } from '../github/port.ts'
+import { mainCheckout } from '../git.ts'
+import { run } from '../proc.ts'
+import { closeCandidate, type Draft, type Publish, readStore, requestResults, requestSettled, type StoredBundle, updateStore } from './knowledge-public-store.ts'
+
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 200)
+
+function git(repo: string, args: string[], opts: { env?: Record<string, string>; input?: string } = {}) {
+  return run(['git', '-C', repo, ...args], { timeoutMs: 120_000, ...opts })
+}
+
+// origin 주소의 호스트와 owner/repo
+export function originRef(url: string): RepoRef | null {
+  const m = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/(?:[^@/]+@)?|[^@/]+@)([^/:]+)[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url.trim())
+  return m ? { host: m[1], slug: `${m[2]}/${m[3]}` } : null
+}
+
+export type PublishPlace = { repo: string; ref: RepoRef; base: string }
+
+export function publishPlace(repo: string): PublishPlace | { error: string } {
+  const root = mainCheckout(repo)
+  const url = git(root, ['remote', 'get-url', 'origin'])
+  const ref = url.code === 0 ? originRef(url.stdout) : null
+  if (!ref) return { error: 'origin 원격 주소를 읽지 못했다' }
+  const head = git(root, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+  const base = head.code === 0 && head.stdout.trim().startsWith('origin/') ? head.stdout.trim().slice('origin/'.length) : 'main'
+  return { repo: root, ref, base }
+}
+
+// ── 커밋 ──
+
+// 기준 커밋 트리에 파일을 얹은 커밋. parents 의 첫 값이 앞 head(갱신)이거나 기준 커밋(처음)이다
+export function makeCommit(repo: string, input: { tree: string; files: Draft['files']; parents: string[]; message: string }): { commit: string } | { error: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'kp-index-'))
+  const env = { GIT_INDEX_FILE: join(dir, 'index') }
+  try {
+    const read = git(repo, ['read-tree', input.tree], { env })
+    if (read.code !== 0) return { error: `기준 트리를 읽지 못했다: ${oneLine(read.stderr)}` }
+    for (const f of input.files) {
+      const blob = git(repo, ['hash-object', '-w', '--stdin'], { input: f.text })
+      if (blob.code !== 0) return { error: `파일을 저장하지 못했다: ${oneLine(blob.stderr)}` }
+      const add = git(repo, ['update-index', '--add', '--cacheinfo', `100644,${blob.stdout.trim()},${f.path}`], { env })
+      if (add.code !== 0) return { error: `파일을 index 에 넣지 못했다: ${oneLine(add.stderr)}` }
+    }
+    const tree = git(repo, ['write-tree'], { env })
+    if (tree.code !== 0) return { error: `트리를 쓰지 못했다: ${oneLine(tree.stderr)}` }
+    const commit = git(repo, ['commit-tree', tree.stdout.trim(), ...input.parents.flatMap((p) => ['-p', p]), '-m', input.message])
+    if (commit.code !== 0) return { error: `커밋을 만들지 못했다: ${oneLine(commit.stderr)}` }
+    return { commit: commit.stdout.trim() }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+// 처음 공개될 커밋과 바뀐 경로, PR 문구를 검사한다. 통과하지 못하면 사유다(값은 담지 않는다)
+export function inspectPush(repo: string, input: { commit: string; base: string; paths: string[]; title: string; body: string }): string | null {
+  const changed = git(repo, ['diff', '--name-only', '--no-renames', input.base, input.commit])
+  if (changed.code !== 0) return '바뀐 경로를 읽지 못했다'
+  const allowed = new Set(input.paths)
+  const outside = changed.stdout.split('\n').filter((p) => p && !allowed.has(p))
+  if (outside.length) return '승인한 공개 경로 밖의 파일이 바뀌었다'
+  const fresh = git(repo, ['rev-list', input.commit, '--not', input.base, '--remotes=origin'])
+  if (fresh.code !== 0) return '처음 공개될 커밋을 읽지 못했다'
+  for (const sha of fresh.stdout.split('\n').filter(Boolean)) {
+    const message = git(repo, ['log', '-1', '--format=%B', sha])
+    if (message.code !== 0) return '커밋 메시지를 읽지 못했다'
+    const verdict = checkText(message.stdout)
+    if (verdict.verdict !== 'pass') return `커밋 메시지 공개 검사: ${verdict.verdict === 'blocked' ? verdict.reasons.join(', ') : '검사 불가'}`
+  }
+  const text = checkText(`${input.title}\n${input.body}`)
+  if (text.verdict !== 'pass') return `PR 문구 공개 검사: ${text.verdict === 'blocked' ? text.reasons.join(', ') : '검사 불가'}`
+  return null
+}
+
+function remoteBranchHead(repo: string, branch: string): string | null | { error: string } {
+  const done = git(repo, ['ls-remote', 'origin', `refs/heads/${branch}`])
+  if (done.code !== 0) return { error: oneLine(done.stderr) || `종료 코드 ${done.code}` }
+  const m = /^([0-9a-f]{40})\s/m.exec(done.stdout)
+  return m ? m[1] : null
+}
+
+// ── 게시 ──
+
+// 잠금 안에서 예상 rev 를 대조해 게시 기록을 고친다. 그 사이 누가 바꿨으면 false 다
+function savePublish(repo: string, key: string, rev: number, change: (p: Publish, b: StoredBundle) => void): boolean {
+  return updateStore(repo, (store) => {
+    const b = store.bundles[key]
+    if (!b?.publish || b.rev !== rev) return false
+    change(b.publish, b)
+    b.rev += 1
+    return true
+  })
+}
+
+export type PublishStep = { lines: string[] }
+
+// 승인된 묶음 하나를 게시하거나 이어서 게시한다. 잘 모르면 기다린다
+export function publishOne(place: PublishPlace, key: string): PublishStep {
+  const lines: string[] = []
+  const store = readStore(place.repo)
+  const bundle = store.bundles[key]
+  const pub = bundle?.publish
+  const draft = bundle?.draft
+  if (!bundle || !pub || !draft || pub.hash !== draft.hash) return { lines }
+  const tag = `KNOWLEDGE-PUBLIC ${pub.branch}`
+  // 0. 머지 큐가 기준 브랜치 합치기를 청했고 내용이 승인한 그대로면 새 승인 없이 합치기 커밋을 만든다
+  if (pub.state === 'open' && pub.wantBase && pub.baseCommit !== draft.baseCommit) {
+    if (!savePublish(place.repo, key, bundle.rev, (p) => Object.assign(p, { state: 'ready', commit: null, baseCommit: draft.baseCommit, wantBase: false }))) return { lines }
+    lines.push(`${tag} 기준 브랜치 ${draft.baseCommit.slice(0, 12)} 를 같은 PR 에 합친다`)
+    return { lines: [...lines, ...publishOne(place, key).lines] }
+  }
+  // 1. 커밋을 정한다. 승인한 버전의 커밋이 없을 때만 만든다. 원격 브랜치가 있으면(열린 PR 갱신) 앞 head 와 기준 커밋을 부모로 둔다
+  if (pub.state === 'ready' && pub.commit === null) {
+    const remote = remoteBranchHead(place.repo, pub.branch)
+    if (typeof remote === 'object' && remote !== null) {
+      lines.push(`${tag} 대기: 원격 브랜치를 조회하지 못했다(${remote.error})`)
+      return { lines }
+    }
+    const parents = typeof remote === 'string' ? [remote, draft.baseCommit] : [draft.baseCommit]
+    const made = makeCommit(place.repo, { tree: draft.baseCommit, files: draft.files, parents, message: draft.title })
+    if ('error' in made) {
+      lines.push(`${tag} 대기: ${made.error}`)
+      return { lines }
+    }
+    const problem = inspectPush(place.repo, { commit: made.commit, base: draft.baseCommit, paths: draft.files.map((f) => f.path), title: draft.title, body: draft.body })
+    if (problem) {
+      lines.push(`${tag} 보류: ${problem}`)
+      return { lines }
+    }
+    if (!savePublish(place.repo, key, bundle.rev, (p) => Object.assign(p, { commit: made.commit, baseCommit: draft.baseCommit }))) return { lines }
+    return { lines: [...lines, ...publishOne(place, key).lines] }
+  }
+  // 2. push. 응답을 잃었으면 원격 브랜치 head 로 확인한다
+  if (pub.state === 'ready' && pub.commit) {
+    const remote = remoteBranchHead(place.repo, pub.branch)
+    if (typeof remote === 'object' && remote !== null) {
+      lines.push(`${tag} 대기: 원격 브랜치를 조회하지 못했다(${remote.error})`)
+      return { lines }
+    }
+    if (remote !== pub.commit) {
+      const pushed = git(place.repo, ['push', 'origin', `${pub.commit}:refs/heads/${pub.branch}`])
+      if (pushed.code !== 0) {
+        const after = remoteBranchHead(place.repo, pub.branch)
+        if (after !== pub.commit) {
+          lines.push(`${tag} 대기: push 실패(${oneLine(pushed.stderr)})`)
+          return { lines }
+        }
+      }
+    }
+    savePublish(place.repo, key, bundle.rev, (p) => (p.state = 'pushed'))
+    lines.push(`${tag} push ${pub.commit.slice(0, 12)}`)
+    return { lines: [...lines, ...publishOne(place, key).lines] }
+  }
+  // 3. PR. 이미 연 PR 이면 문구만 맞춘다. 응답을 잃었으면 브랜치의 PR 을 조회한다
+  if (pub.state === 'pushed') {
+    let number = pub.pr
+    let url = pub.url
+    if (number === null) {
+      const found = github().pulls.byHeads(place.ref, [pub.branch], { cwd: place.repo })
+      if (!found.ok) {
+        lines.push(`${tag} 대기: 브랜치의 PR 을 조회하지 못했다`)
+        return { lines }
+      }
+      const open = (found.value.get(pub.branch) ?? []).find((row) => String(row.state).toUpperCase() === 'OPEN')
+      if (open) {
+        number = open.number
+        url = typeof open.url === 'string' ? open.url : `https://${place.ref.host}/${place.ref.slug}/pull/${open.number}`
+      } else {
+        const made = github().pulls.create(place.ref, { head: pub.branch, base: place.base, title: draft.title, body: draft.body }, { cwd: place.repo })
+        if (!made.ok) {
+          lines.push(`${tag} 대기: PR 을 열지 못했다. 다음 틱에 브랜치의 PR 을 조회해 잇는다`)
+          return { lines }
+        }
+        url = made.value.trim().split('\n').pop() ?? ''
+        number = Number(/\/pull\/(\d+)/.exec(url)?.[1] ?? NaN)
+        if (!Number.isSafeInteger(number)) {
+          lines.push(`${tag} 대기: PR 주소를 읽지 못했다`)
+          return { lines }
+        }
+      }
+    } else {
+      const edited = github().pulls.edit(place.ref, number, { title: draft.title, body: draft.body }, { cwd: place.repo })
+      if (!edited.ok) {
+        lines.push(`${tag} 대기: PR 문구를 고치지 못했다`)
+        return { lines }
+      }
+    }
+    const n = number
+    const u = url
+    savePublish(place.repo, key, bundle.rev, (p) => {
+      p.pr = n
+      p.url = u
+      p.state = 'open'
+    })
+    lines.push(`${tag} PR ${u}`)
+    return { lines }
+  }
+  return { lines }
+}
+
+// 열린 PR 의 상태를 읽는다. 머지되면 바꾼 주제의 후보를 merged, 닫히면 unmerged 로 닫는다
+export function collectPr(place: PublishPlace, key: string): PublishStep {
+  const store = readStore(place.repo)
+  const bundle = store.bundles[key]
+  const pub = bundle?.publish
+  if (!bundle || !pub || pub.state !== 'open' || pub.pr === null) return { lines: [] }
+  const got = github().pulls.viewJson(pub.pr, 'state,mergeCommit,url,headRefOid', { cwd: place.repo })
+  if (!got.ok) return { lines: [`KNOWLEDGE-PUBLIC ${pub.branch} 대기: PR 상태를 읽지 못했다`] }
+  const state = String(got.value.state ?? '').toUpperCase()
+  if (state === 'OPEN') return { lines: [] }
+  const merge = (got.value.mergeCommit as { oid?: unknown } | null | undefined)?.oid
+  const url = pub.url ?? String(got.value.url ?? '')
+  const changed = new Set((bundle.draft?.topics ?? []).filter((t) => t.action === 'change').flatMap((t) => t.candidates))
+  const done = updateStore(place.repo, (s) => {
+    const b = s.bundles[key]
+    if (!b?.publish || b.publish.pr !== pub.pr) return false
+    const merged = state === 'MERGED'
+    b.publish.state = merged ? 'merged' : 'closed'
+    b.publish.mergeCommit = merged && typeof merge === 'string' ? merge : null
+    for (const id of changed) closeCandidate(s, b, id, merged ? { status: 'merged', note: url } : { status: 'unmerged', note: 'PR 이 머지 없이 닫혔다. 다시 보낼지는 보내는 쪽 사용자가 정한다' })
+    b.rev += 1
+    return true
+  })
+  if (!done) return { lines: [] }
+  if (state === 'MERGED' && typeof merge === 'string') {
+    for (const n of bundle.requests) {
+      const record = readRequest(place.repo, n)
+      if (record) recordRequestPr(record, { url, merge_commit: merge, deployment: 'not_required', deploy_commit: null })
+    }
+  }
+  // 머지돼 바뀐 기준 브랜치로 같은 주제를 기다리던 묶음이 다시 대조한다
+  if (state === 'MERGED') {
+    updateStore(place.repo, (s) => {
+      for (const b of Object.values(s.bundles)) if (b.key !== key && b.draft?.topics.some((t) => t.action === 'wait')) b.draft.hash = ''
+    })
+  }
+  return { lines: [`KNOWLEDGE-PUBLIC ${pub.branch} ${state === 'MERGED' ? '머지됨' : '닫힘'} ${url}`] }
+}
+
+// 모든 후보에 결과가 생긴 요청을 한 번에 닫는다. 새로 머지한 PR 만 머지 증거다. 이미 반영된 링크는 넣지 않는다
+export function replyAll(repo: string, main: string, now: string): PublishStep {
+  const lines: string[] = []
+  const store = readStore(repo)
+  for (const request of Object.values(store.requests)) {
+    if (request.replied || !requestSettled(store, request.number)) continue
+    const record = readRequest(repo, request.number)
+    if (!record) continue
+    const results = requestResults(store, request.number)
+    const summary = [...results].map(([id, r]: [string, CandidateResult]) => replyLine(id, r)).join('\n')
+    const merged = [...new Set([...results.values()].filter((r) => r.status === 'merged').map((r) => r.note))]
+    const done = answerRequest(repo, request.number, 'done', '공개 지식 후보마다 결과가 정해졌다', main, now, {
+      scopeVersion: record.scope_version ?? 1,
+      result: { merged_prs: merged, deployment: 'not_required', summary },
+      knowledge: { mode: 'auto' },
+    })
+    if (!done.ok) {
+      lines.push(`KNOWLEDGE-PUBLIC-REPLY-FAIL ${record.id} ${done.line}`)
+      continue
+    }
+    updateStore(repo, (s) => {
+      const r = s.requests[String(request.number)]
+      if (r) r.replied = true
+    })
+    lines.push(`KNOWLEDGE-PUBLIC-REPLY ${record.id} ${results.size}`)
+  }
+  return { lines }
+}

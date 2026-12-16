@@ -794,6 +794,25 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(JSON.parse(readFileSync(record, 'utf8')).state, 'accepted')
   })
 
+  test('공개 지식 요청의 PR 은 마무리가 요청을 닫거나 답하지 않고, 후보별 회신을 게시 모듈에 남긴다', async (t) => {
+    const c = setup(t)
+    const record = requestScene(c)
+    const saved = () => JSON.parse(readFileSync(record, 'utf8'))
+    const url = 'https://git.example.com/owner/repo/pull/77'
+    const evidence = { url, merge_commit: c.merge, deployment: 'not_required', deploy_commit: null }
+    writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: 'knowledge-public-2026-12-16-1', delivery_state: 'delivered', response_version: 2, pr_evidence: [evidence] }))
+    const file = join(c.tmp, 'board.json')
+    writeFileSync(file, JSON.stringify({ items: [] }))
+    c.state.orca = { runs: [{ id: 'run_from', coordinator_handle: 'term_f' }], terminals: [{ handle: 'term_f', agentIdentity: 'claude', connected: true }] }
+    const r = await c.finish([...COMPLETE, '--board', file])
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, 'REQUEST-PUBLIC R1 공개 지식 처리가 후보별 결과로 답한다')
+    lacks(r.stdout, 'REQUEST-DONE')
+    assert.equal(saved().state, 'accepted')
+    assert.deepEqual(saved().pr_evidence, [evidence])
+    assert.ok(!starting(c.calls(), 'orca orchestration send').some((line) => line.includes('--to run:run_from')), c.calls().join('\n'))
+  })
+
   test('연동 요청은 중간 PR부터 근거를 보존하고 마지막 PR 배포와 범위 적용 뒤 완료한다', async (t) => {
     const c = setup(t)
     const record = requestScene(c)

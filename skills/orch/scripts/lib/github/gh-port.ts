@@ -295,6 +295,14 @@ export const ghArgv = {
     opts: { timeoutMs: NO_LIMIT_MS },
   }),
   editBase: (n: number | string, base: string): Invocation => ({ args: ['pr', 'edit', String(n), '--base', base], opts: { timeoutMs: NO_LIMIT_MS } }),
+  createPr: (ref: RepoRef, pr: { head: string; base: string; title: string; body: string }, read: { cwd: string }): Invocation => ({
+    args: ['pr', 'create', '--repo', `${ref.host}/${ref.slug}`, '--head', pr.head, '--base', pr.base, '--title', pr.title, '--body', pr.body],
+    opts: { cwd: read.cwd, cache: false },
+  }),
+  editPr: (ref: RepoRef, n: number, text: { title: string; body: string }, read: { cwd: string }): Invocation => ({
+    args: ['pr', 'edit', String(n), '--repo', `${ref.host}/${ref.slug}`, '--title', text.title, '--body', text.body],
+    opts: { cwd: read.cwd, cache: false },
+  }),
   comment: (ref: RepoRef, n: number | string, body: string, read: { cwd: string }): Invocation => ({
     args: api(ref, '-X', 'POST', `repos/${ref.slug}/issues/${n}/comments`, '-f', `body=${body}`),
     opts: { cwd: read.cwd, cache: false },
@@ -507,6 +515,12 @@ export const ghPort: GitHub = {
     },
     editBase(n, base) {
       return got(read(ghArgv.editBase(n, base), raw))
+    },
+    create(ref, pr, readOpt) {
+      return got(read(ghArgv.createPr(ref, pr, readOpt), raw))
+    },
+    edit(ref, n, text, readOpt) {
+      return got(read(ghArgv.editPr(ref, n, text, readOpt), raw))
     },
     comment(ref, n, body, readOpt) {
       return got(read(ghArgv.comment(ref, n, body, readOpt), raw))
