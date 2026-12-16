@@ -1,7 +1,7 @@
 // 큐의 판정 함수는 별도 환경에서 실행하고 GitHub 는 메모리 모델, git 가짜는 같은 프로세스의 함수로 부른다.
-// 실제 CLI 와 신호 경계 테스트는 merge_queue.ts 를 직접 실행한다. GitHub 에 닿지 않는 사례(사용법, 신호, 종료 코드)만 그렇게 본다.
+// 겹침 테스트는 이 실행기를 자식으로 띄워 임시 git 저장소의 합친 사본을 본다.
 //
-// serve 와 직접 실행 갈래는 FAKE_STATE 의 가짜 상태를 memoryFromFakeState 로 옮겨 withGitHub(memory, () => main(argv, runner)) 를 부른다.
+// runQueue 는 FAKE_STATE 의 가짜 상태를 memoryFromFakeState 로 옮겨 withGitHub(memory, () => main(argv, runner)) 를 부른다.
 // 포트 호출은 한 줄에 하나씩 `<메서드> <인자>`(github-memory.ts 의 portCallLine)로 FAKE_LOG 에 적는다. 끝나면 바뀐 가짜 상태를 FAKE_STATE 에 되돌려 쓴다.
 // 포트를 거치지 않은 gh 호출은 argv 를 FAKE_GH_CALLS 에 적고 종료 코드 97 로 끝난다. 테스트는 그 파일이 비었는지 본다.
 import * as fs from 'node:fs'
@@ -14,7 +14,6 @@ import { currentRunner } from '../../scripts/lib/proc.ts'
 import type { RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
 import { runBody } from './node-body.ts'
 import { FAKE_GIT } from './queue-fake-git.ts'
-import { resetEntry } from './entry-reset.ts'
 import { fakeStateFromMemory, memoryFromFakeState, portCallLine } from './github-memory.ts'
 import type { FakeStateGitHub } from './github-memory.ts'
 
@@ -69,7 +68,7 @@ function threadsOf(argv: string[]): string | null {
   return at >= 0 ? /^echo (\S*)$/.exec(argv[at + 1] ?? '')?.[1] ?? null : null
 }
 
-function runQueue(argv: string[]): Promise<number> {
+export function runQueue(argv: string[]): Promise<number> {
   const threads = threadsOf(argv)
   return withFakeState(threads, (memory) => {
     if (threads === null) memory.pulls = { ...memory.pulls, unresolvedThreads: ghPort.pulls.unresolvedThreads }
@@ -77,13 +76,7 @@ function runQueue(argv: string[]): Promise<number> {
   })
 }
 
-// script-server.ts 가 같은 프로세스에서 부르는 진입점이다. 가짜 git 사용 여부는 호출의 환경으로 정한다
-export async function serve(argv: string[]): Promise<number> {
-  resetEntry()
-  return runQueue(argv)
-}
-
-// 직접 실행하면 진입점처럼 신호 처리기를 건다. 신호 테스트가 메모리 모델로 큐를 띄워 끊는다
+// 겹침 테스트가 직접 실행하면 큐 진입점과 같은 신호 처리기를 건다
 if (import.meta.main || (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
   process.on('SIGTERM', onSignal)
   process.on('SIGINT', onSignal)
