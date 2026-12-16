@@ -176,10 +176,10 @@ function tasks(groups) {
     const rows = [...g.active, ...g.done].map(t => taskLine(t, head.length))
     const c = g.coordinator
     rows.push(el('tr', { class: 'coord' }, el('td', {}, '코디네이터'), el('td', {}, g.name), el('td', {}, '-'), el('td', {}, c.status ? el('span', { class: 'why' }, c.status) : `${c.turns}턴`),
-      el('td', {}, '-'), el('td', {}, tokens(c.tokens)), el('td', { class: 'n' }, show(c.cost, usd)), el('td', {}, '-')))
+      el('td', {}, '-'), el('td', {}, tokens(c.tokens)), el('td', { class: 'n' }, show(c.cost, usd))))
     rows.push(el('tr', { class: 'total' }, el('td', {}, `합계 PR ${g.total.prs}건`), el('td', {}, ''), el('td', {}, ''), el('td', {}, ''),
       el('td', { class: 'n' }, show(g.total.merge_minutes_median, mins)), el('td', {}, el('div', {}, 'PR 작업 ', tokens(g.total.tokens)), el('div', {}, '코디네이터 ', tokens(g.total.coordinator_tokens))),
-      el('td', { class: 'n' }, el('div', {}, 'PR ', show(g.total.cost, usd)), el('div', {}, '코디네이터 ', show(g.total.coordinator_cost, usd))), el('td', {}, '')))
+      el('td', { class: 'n' }, el('div', {}, 'PR ', show(g.total.cost, usd)), el('div', {}, '코디네이터 ', show(g.total.coordinator_cost, usd)))))
     return [el('h2', {}, g.name, el('span', { class: 's' }, g.status ? g.status : `진행 중 ${g.active.length}건, 끝난 작업 ${g.done.length}건${g.corrupt ? `, 손상 줄 ${g.corrupt}개` : ''}`)), table(head, rows)]
   })
 }
