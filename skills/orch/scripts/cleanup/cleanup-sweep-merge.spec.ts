@@ -698,7 +698,8 @@ describe('PR 찾기', () => {
     // 이름별 조회는 GraphQL 한 번에 묶는다(lib/pr/pr-lookup.ts). 묶음이 답했으면 이름마다 --head 로 다시 묻지 않는다
     has(calls(), 'pulls.byHeads')
     has(calls(), '["proj/topic"')
-    lacks(calls(), '"head":')
+    lacks(calls(), 'pulls.list {"state":"all","head":')
+    has(calls(), 'pulls.list {"state":"open","head":"dev/proj-topic"')
   })
 
   test('묶음 조회가 실패하면 이름마다 --head 로 읽고 upstream 이름에서 멈춘다', async () => {
@@ -707,8 +708,8 @@ describe('PR 찾기', () => {
     fx.ghFailOn = ['graphql']
     const out = await runSweep(['--apply'])
     gone(path, out)
-    has(calls(), '"head":"proj/topic"')
-    lacks(calls(), '"head":"dev/proj-topic"')
+    has(calls(), 'pulls.list {"state":"all","head":"proj/topic"')
+    lacks(calls(), 'pulls.list {"state":"all","head":"dev/proj-topic"')
   })
 
   test('upstream 이 없으면 이름 변형으로 PR 을 찾는다', async () => {
