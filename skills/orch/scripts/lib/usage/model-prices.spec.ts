@@ -9,17 +9,14 @@ const TABLE =
   '# x\n\n## 단가\n\n| 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 | 확인한 날 | 출처 |\n| --- | --- | --- | --- | --- | --- | --- |\n' +
   '| `claude-opus-5-5` | 4 | 20 | 0.2 | 5 | 2026-11-06 | a |\n| `gpt-6.2-sol` | 2 | 10 | 0.1 | - | 2026-11-27 | b |\n| `half` | 1 |  | 0.1 | - | 2026-12-12 | c |\n'
 
-test('플러그인 단가표의 모든 줄에 네 단가와 확인한 날이 있고 Grok 은 아직 없다', () => {
+test('플러그인 단가표의 모든 줄에 네 단가가 있고 grok-4.7 은 20만 토큰 미만 구간의 입력 2, 출력 6, 캐시 읽기 0.5 다', () => {
   const prices = readModelPrices()
   assert.ok(prices.size >= 10)
   for (const [id, price] of prices)
     for (const key of ['input', 'output', 'cache_read', 'cache_write'] as const) {
       assert.notEqual(price[key], undefined, `${id} 의 ${key} 단가가 비었다`)
     }
-  assert.equal(
-    [...prices.keys()].some((id) => id.startsWith('grok')),
-    false,
-  )
+  assert.deepEqual(prices.get('grok-4.7'), { input: 2, output: 6, cache_read: 0.5, cache_write: null })
 })
 
 test('항목마다 토큰과 단가를 곱해 더하고 - 항목과 null 토큰은 더하지 않는다', () => {

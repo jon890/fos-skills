@@ -92,14 +92,14 @@ test('PR 마다 토큰과 API 환산 비용과 한도 비율을 한 줄씩 내�
   assert.match(json.note, /코디네이터/)
 })
 
-test('한도 주기 기록이 없으면 한도 모름, 단가가 없으면 단가 없음, 토큰이 없으면 토큰 기록 없음으로 보인다', async () => {
-  const grok = record(2, {}, { agent: 'grok', effective: { agent: 'grok', model: 'grok-4.7-build', effort: 'high' } })
+test('한도 주기 기록이 없으면 한도 모름, 단가표에 없는 모델은 단가 없음, 토큰이 없으면 토큰 기록 없음으로 보인다', async () => {
+  const unpriced = record(2, {}, { agent: 'grok', effective: { agent: 'grok', model: 'grok-9-build', effort: 'high' } })
   const none = record(3, { tokens: null, tokens_source: 'unavailable' }, { tokens: null })
-  const result = await cli(['--repo', repo([record(1), grok, none], null)])
+  const result = await cli(['--repo', repo([record(1), unpriced, none], null)])
   assert.equal(result.status, 0, result.stderr)
   const lines = result.stdout.trim().split('\n')
   assert.match(lines[0], /pr=1 .* cost_usd=4 limit_share_pct="한도 모름"$/)
-  assert.match(lines[1], /pr=2 .* model=grok-4\.7 .* cost_usd="단가 없음" limit_share_pct="단가 없음"$/)
+  assert.match(lines[1], /pr=2 .* model=grok-9 .* cost_usd="단가 없음" limit_share_pct="단가 없음"$/)
   assert.match(lines[2], /pr=3 .* tokens="토큰 기록 없음" cost_usd="토큰 기록 없음" limit_share_pct="토큰 기록 없음"$/)
 })
 
