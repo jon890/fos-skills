@@ -334,7 +334,7 @@ function specifiesOutput(line: string): boolean {
   }
   return [...visible.matchAll(EXPLICIT_DESTINATION)].some((match) => {
     const after = visible.slice(match.index + match[0].length)
-    if (/^\s*(?:에\s+둔\s+것을\s*)?(?:읽|참고|열)/.test(after) || negatedAfterPath(after)) return false
+    if (/^\s*(?:에서\s*|에\s+둔\s+것을\s*)?(?:읽|참고|열)/.test(after) || negatedAfterPath(after)) return false
     return managed(match[1] ?? match[2])
   })
 }
