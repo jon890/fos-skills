@@ -1,7 +1,7 @@
 // check_references 의 명령 경계 테스트. HOME 을 임시 폴더로 바꿔 설치된 스킬과 홈 경로 검사를 고정한다.
 
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { tempDir } from '../../../modules/testkit/temp.ts'
@@ -686,6 +686,19 @@ describe('gitignore 된 경로', () => {
     ok(done)
     assert.match(done.stdout, /\[gitignore\] assets\/generated-chaos\/out\.md/)
     assert.doesNotMatch(done.stdout, /\[링크\]/)
+  })
+
+  test('지워진 추적 파일은 gitignore 폴더여도 깨진 참조다', () => {
+    const c = new Case(true)
+    c.repo.file('docs/a.md', '# a\n')
+    c.repo.commitAll()
+    c.repo.file('.gitignore', 'docs/\n')
+    unlinkSync(join(c.repo.root, 'docs/a.md'))
+    c.claude('[문서](docs/a.md)\n')
+    const done = c.check()
+    broken(done)
+    assert.match(done.stdout, /\[링크\] docs\/a\.md/)
+    assert.doesNotMatch(done.stdout, /\[gitignore\]/)
   })
 
   test('git 저장소가 아니면 gitignore 로 낮추지 않는다', () => {

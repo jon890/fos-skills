@@ -12,6 +12,8 @@
 //      저장소에 없는 링크와 백틱 경로가 `git check-ignore` 에 걸리면 깨진 참조가 아니라 경고로 낸다.
 //      생성 폴더는 메인 체크아웃에만 있고 새 워크트리에는 없어도 이번 수정으로 깨진 것이 아니기 때문이다.
 //      없는 경로도 규칙과 대조한다. 저장소가 아니거나 git 이 실패하면 깨진 참조로 그대로 둔다.
+//      색인에 있는 파일은 작업 트리에서 지워져도 깨진 참조다. 슬래시를 붙인 경로는 그 파일과 달라
+//      무시 규칙에 걸리므로, 원래 경로가 색인에 있으면 경고로 내리지 않는다.
 //      대상은 링크가 이미 말한다. 대상이 없으면 1번이 깨진 링크로 내고, 문구의 경로도 함께 본다.
 //   3. 다른 문서의 섹션 참조 — `"섹션명" 섹션` / `"섹션명" 표`
 //   4. 스킬 참조 — `` `이름` skill ``
@@ -343,6 +345,27 @@ function run(argv: string[]): number {
     return [...new Set(bases.flatMap((base) => checksFor(pyResolve(pjoin(base, bare)))))]
   }
 
+  // 색인에 있는 경로. 작업 트리에서 지워진 파일도 포함한다. 저장소가 아니면 비어 있다
+  function indexedPaths(): Set<string> {
+    const done = spawn('git', ['ls-files', '-z'], { cwd: root })
+    if (done.error) {
+      if ((done.error as NodeJS.ErrnoException).code === 'ENOENT') throw new ValueError('git 실행 파일을 찾을 수 없다. PATH 를 확인한다.')
+      throw done.error
+    }
+    if (done.status !== 0) return new Set()
+    const indexed = new Set<string>()
+    for (const name of new TextDecoder('utf-8', { ignoreBOM: true }).decode(done.stdout).split('\0')) {
+      if (name) indexed.add(name)
+    }
+    return indexed
+  }
+
+  // 원래 경로가 색인에 있으면 슬래시 변형을 보지 않는다. 그 변형은 추적 파일과 다른 경로라 무시 규칙에 걸린다
+  function ignorableChecks(checks: string[], indexed: Set<string>): string[] {
+    if (checks.some((path) => indexed.has(path.replace(/\/+$/, '')))) return []
+    return checks
+  }
+
   // git check-ignore 에 걸리는 경로. 없는 파일도 규칙과 대조한다.
   // 저장소가 아니거나 git 이 실패하면 비어 있다. 그때는 깨진 참조로 그대로 둔다
   function gitIgnored(paths: string[]): Set<string> {
@@ -470,11 +493,13 @@ function run(argv: string[]): number {
     }
   }
 
-  const ignored = gitIgnored(downgrade.flatMap((item) => item.checks))
+  const indexed = indexedPaths()
+  const ignored = gitIgnored(downgrade.flatMap((item) => ignorableChecks(item.checks, indexed)))
   const drop = new Set<number>()
   const ignoredWarnings: [string, number, string][] = []
   for (const item of downgrade) {
-    if (!item.checks.some((path) => ignored.has(path))) continue
+    const checks = ignorableChecks(item.checks, indexed)
+    if (!checks.some((path) => ignored.has(path))) continue
     drop.add(item.index)
     const [file, line, , what] = broken[item.index]
     ignoredWarnings.push([file, line, what])
