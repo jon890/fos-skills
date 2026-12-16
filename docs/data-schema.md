@@ -355,6 +355,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 - `input_size`는 규칙 버전, `todo_count`, `owned_file_count`, `planned_file_count`, `bucket`을 담아요. 출처에는 지시서와 확인한 계획 파일의 경로와 내용 해시를 써요. 수를 확인할 수 없는 항목은 `null`이고 `reason`에 근거가 빠진 까닭을 적어요. 계획이 없는 경우에는 `plan_linked: false`를 써요. `0`은 빈 목록을 확인한 값이에요.
 - `state/routing-log.jsonl`의 종료 PR에는 확인한 최초 배정의 `work_id`와 `input_size`를 더해요. 기존 `size`는 실제 PR 변경량이에요. 옛 이력은 최초 dispatch에 연결된 문서 버전이나 같은 규칙의 초기 집계가 있을 때 읽는 단계에서 복원해요. 문서 버전은 커밋 SHA와 경로 또는 보존 문서의 내용 해시와 경로로 확인해요.
 - `ci_failures`는 완전히 조회한 CI 실패 시도 수예요. `redispatched`는 확인된 같은 작업의 시작이 두 번 이상이면 참이에요. `human_questions`는 원 질문을 메시지 ID와 스레드로 중복 없이 세어요. 조회나 계보가 불완전하면 `null`이에요. `review_observations`의 각 리뷰는 출처, 시각, 지적 수, 제공자와 실제 작업 모델 제공자의 비교 결과를 담아요. 제공자를 확인할 수 없으면 비교 결과는 `unknown`이에요. 이 칸들은 옛 기록에서 생략될 수 있어요.
+- 머지 PR에는 머지 SHA(`merge_sha`)와 `follow_up`을 둘 수 있어요. `follow_up`은 `state`, 마지막 조회 시각 `checked_at`(조회 전에는 `null`), 후속 PR 번호 배열 `prs`를 담아요. 14일이 지나기 전에는 `observing`, 조회 범위가 부족하면 `unavailable`, 전체 기간을 확인하면 `complete`예요. `complete`의 빈 배열은 후속 수정이 없다는 뜻이에요. 상주 수집기는 원 PR의 저장소와 번호, 머지 SHA와 조회 시각을 대조하고 `routing-log.lock` 안에서 이 두 칸만 갱신해요.
 
 ## 머신 폴더에 두는 파일
 

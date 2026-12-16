@@ -59,3 +59,5 @@ node scripts/run-tests.ts --tsc-only
 | `skills/orch/scripts/cleanup/cleanup-sweep-routing.spec.ts` | 수정 |
 | `skills/orch/changes/fair-model-compare-measurement.minor.md` | 신규 |
 | `docs/data-schema.md` | 수정 |
+| `skills/orch/scripts/loop/steps/launch-queue.ts` | 수정 |
+| `skills/orch/scripts/worker/launch-worker.ts` | 수정 |

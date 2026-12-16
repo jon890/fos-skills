@@ -2027,7 +2027,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     // 사람 대기와 시작 실패는 단계를 보지 않는다. 성공으로 알리지 않는 것은 멈춤과 같다
     const stalled = !!waiting || startFailed || (a.watch > 0 && !(await watch(dispatch)))
     let workId: string | undefined
-    if (assignment && (!stalled || startFailed)) {
+    if (assignment && !result.timedOut && (!stalled || startFailed)) {
       try {
         workId = await settleAssignment(repo, assignment, {
           task: task || null,

@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { fx, runSweepFull } from '../../tests/fixtures/cleanup-sweep.ts'
 import { afterEach, beforeEach, mock, type TestContext } from 'node:test'
 import { test } from '../../tests/helpers/command-test.ts'
-import { recordRouting, sweepRouting } from '../lib/usage/routing-log.ts'
+import { recordRouting, storeFollowUps, sweepRouting } from '../lib/usage/routing-log.ts'
+import { FOLLOW_UP_MS } from '../lib/usage/routing-follow-up.ts'
 import { QUIET_TTL } from '../lib/usage/closed-prs.ts'
 import { markFinishStarted } from '../lib/queue/finish-marks.ts'
 import { fixture, launch, PR } from '../../tests/fixtures/routing-fakes.ts'
@@ -95,11 +96,12 @@ test('캐시 시간을 0 으로 주면 남아 있던 훑기 캐시를 읽지 않
   assert.ok(sweepCalls(f.calls()).length > calls, '캐시를 끈 설정에서는 다시 조회한다')
 })
 
-test('오래된 이력과 이미 기록한 이력은 다시 조회하지 않는다', async () => {
+test('오래된 이력과 이미 기록한 이력은 종료 PR을 다시 찾지 않는다', async () => {
   f.history(launch({ at: '2026-09-01T00:00:00Z' }))
   await sweepRouting(f.dir, NOW)
   assert.deepEqual(f.rows(), [])
   f.history(launch({ dispatch: 'ctx_new' }))
+  await sweepRouting(f.dir, NOW)
   await sweepRouting(f.dir, NOW)
   const count = f.calls().length
   await sweepRouting(f.dir, NOW)
@@ -197,4 +199,26 @@ test('기록 중 GitHub API 한도에 걸리면 남은 브랜치를 기록하지
   const errors = await sweepErrors()
   assert.deepEqual(errors, ['ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 2개는 다음 훑기에서 읽는다\n'])
   assert.equal(f.calls().filter((args) => args[0] === 'pr' && args[1] === 'view').length, 1)
+})
+
+test('새 브랜치 없이 관찰을 보강하고 늦게 끝난 예전 조회는 최신 관측을 덮지 않는다', async () => {
+  f.history(launch())
+  await recordRouting(f.dir, 7, 'merged')
+  const before = f.rows()[0]
+  const now = Date.parse(PR.mergedAt) + FOLLOW_UP_MS
+  assert.equal(before.follow_up?.state, 'observing')
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(f.rows()[0].follow_up, { state: 'complete', checked_at: new Date(now).toISOString(), prs: [] })
+  await storeFollowUps(f.dir, [
+    {
+      original: before,
+      merge_sha: before.merge_sha,
+      follow_up: { state: 'unavailable', checked_at: new Date(now - 1).toISOString(), prs: [9] },
+    },
+  ])
+  const after = f.rows()
+  assert.equal(after.length, 1)
+  assert.deepEqual(after[0].follow_up?.prs, [])
+  assert.equal(after[0].follow_up?.state, 'complete')
+  assert.deepEqual(after[0].dispatches, before.dispatches)
 })

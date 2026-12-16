@@ -164,14 +164,15 @@ async function recordFound(repo: string, run: string, row: LaunchWait, found: Js
     const at = new Date().toISOString()
     let workId: string | undefined
     try {
-      workId = await recoverAssignment(repo, {
-        spec: launch.spec ?? null,
-        branch: launch.branch ?? null,
-        worktree,
-        task: launch.task ?? null,
-        dispatch,
-        at,
-      })
+      if (found.dispatchStatus === 'running' || found.workerState === 'working')
+        workId = await recoverAssignment(repo, {
+          spec: launch.spec ?? null,
+          branch: launch.branch ?? null,
+          worktree,
+          task: launch.task ?? null,
+          dispatch,
+          at,
+        })
     } catch (error) {
       process.stderr.write(`launch-queue: 최초 배정 복구 실패: ${oneLine(error)}\n`)
     }

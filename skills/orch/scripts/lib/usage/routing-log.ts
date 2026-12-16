@@ -35,6 +35,7 @@ import { acquireLock, releaseLock } from '../coordinator/events.ts'
 import { apiTarget } from '../github/gh.ts'
 import { github, jsonResult } from '../github/port.ts'
 import type { Got } from '../github/types.ts'
+import { observeFollowUps, type FollowUp, type FollowUpUpdate } from './routing-follow-up.ts'
 import { closedPrs, FIELDS, rateLimited } from './closed-prs.ts'
 import { restoreFirstInput, unmeasured, workAssignments, workLineage, type InputSize } from '../launch/work-assignment.ts'
 import { launchHistory, type LaunchHistory } from '../launch/launch-history.ts'
@@ -66,6 +67,8 @@ export type RoutingRecord = {
   branch: string
   pr_title?: string | null
   merged_at: string | null
+  merge_sha?: string
+  follow_up?: FollowUp
   closed_at: string | null
   outcome: Outcome
   // origin, alternation, spec_todos, spec_files 는 옛 기록에 없다
@@ -133,7 +136,7 @@ export type QuestionEvent = { at: string; answered_at: string | null }
 export type RoutingEvents = { ready_at: string | null; questions: QuestionEvent[] | null; ci: Array<{ at: string; conclusion: string | null }> | null }
 
 const CI_FAILURES = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE'])
-const VIEW_FIELDS = `${FIELDS},title,additions,deletions,changedFiles`
+const VIEW_FIELDS = `${FIELDS},title,additions,deletions,changedFiles,mergeCommit`
 export const MESSAGE_LIMIT = 200
 export const MAX_MESSAGE_LIMIT = MESSAGE_LIMIT * 32
 const ms = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : NaN)
@@ -232,6 +235,28 @@ export async function writeRoutingRecord(repo: string, record: RoutingRecord): P
     if (index < 0) rows.push(record)
     else rows[index] = record
     return true
+  })
+}
+
+export async function storeFollowUps(repo: string, updates: FollowUpUpdate[]): Promise<void> {
+  if (!updates.length) return
+  await editRoutingRecords(repo, (rows) => {
+    let changed = false
+    for (const { original, merge_sha, follow_up } of updates) {
+      const current = rows.find((row) => row.pr === original.pr && row.repo.toLowerCase() === original.repo.toLowerCase() && row.outcome === 'merged')
+      if (
+        !current ||
+        current.merged_at !== original.merged_at ||
+        (current.merge_sha && current.merge_sha !== merge_sha) ||
+        (current.follow_up?.state === 'complete' && follow_up.state !== 'complete') ||
+        (current.follow_up && ms(current.follow_up.checked_at) >= ms(follow_up.checked_at))
+      )
+        continue
+      if (merge_sha) current.merge_sha = merge_sha
+      current.follow_up = follow_up
+      changed = true
+    }
+    return changed
   })
 }
 
@@ -693,6 +718,8 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     branch: info.headRefName,
     pr_title: typeof info.title === 'string' ? info.title : null,
     merged_at: outcome === 'merged' ? info.mergedAt : null,
+    ...(outcome === 'merged' && /^[a-f0-9]{40}$/i.test(info.mergeCommit?.oid ?? '') ? { merge_sha: info.mergeCommit.oid } : {}),
+    ...(outcome === 'merged' ? { follow_up: { state: 'observing', checked_at: null, prs: [] } } : {}),
     closed_at: outcome === 'closed' ? info.closedAt : null,
     outcome,
     dispatches: rows.map((row) => ({
@@ -779,6 +806,12 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
   }
   try {
     const records = routingRecords(repo)
+    const followUps = observeFollowUps(
+      repo,
+      records.filter((row) => row.outcome === 'merged'),
+      now,
+    )
+    await storeFollowUps(repo, followUps)
     const allHistory = launchHistory(repo)
     const history = allHistory.filter((row) => row.branch && ms(row.at) >= now - 30 * 86400_000)
     const branches = new Map<string, LaunchHistory>()
