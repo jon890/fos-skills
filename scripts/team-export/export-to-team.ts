@@ -113,12 +113,12 @@ function walkFiles(base: string, side: 'source' | 'team'): string[] {
   return found.sort(pyPathCompare)
 }
 
-function sourceSnapshot(sha?: string, skill?: string): Snapshot {
-  const tree = sha ? entries(REPO_DIR, sha, []) : undefined
+function sourceSnapshot(repo: string, sha?: string, skill?: string): Snapshot {
+  const tree = sha ? entries(repo, sha, []) : undefined
   const paths = tree ? [...tree.keys()] : []
   const pairs = SHARED_SKILLS.flatMap((name): Pair[] => {
     const roots = [...SKILL_ROOTS.map((prefix) => `${prefix}/${name}`), name]
-    const source = roots.find((root) => (tree ? paths.some((path) => path.startsWith(`${root}/`)) : isDir(join(REPO_DIR, root))))
+    const source = roots.find((root) => (tree ? paths.some((path) => path.startsWith(`${root}/`)) : isDir(join(repo, root))))
     if (!source) {
       if (skill && name !== skill) return []
       throw new ExportError(`그 원본에 내보낼 스킬 디렉터리가 없다: ${name}`)
@@ -139,7 +139,7 @@ function sourceSnapshot(sha?: string, skill?: string): Snapshot {
       if (!['100644', '100755'].includes(entry.mode)) throw new ExportError(`원본 스킬에 일반 파일이 아닌 경로가 있다: ${path}`)
     }
     const blobs = readBlobs(
-      REPO_DIR,
+      repo,
       selected.map(({ entry }) => entry),
     )
     for (const { path, rel, entry, target } of selected) {
@@ -148,7 +148,7 @@ function sourceSnapshot(sha?: string, skill?: string): Snapshot {
     }
   } else {
     for (const [root, target] of pairs) {
-      const dir = join(REPO_DIR, root)
+      const dir = join(repo, root)
       if (!lstatSync(dir).isDirectory()) throw new ExportError(`원본 스킬 경로가 디렉터리가 아니다: ${root}`)
       for (const rel of walkFiles(dir, 'source')) {
         const path = join(dir, rel)
@@ -200,17 +200,17 @@ function driftLines(before: Snapshot, after: Snapshot): string[] {
   )
 }
 
-function preview(team: string, sourceRef: string, sourceSha?: string): number {
-  const head = gitResult(REPO_DIR, ['rev-parse', 'HEAD'])
+function preview(repo: string, team: string, sourceRef: string, sourceSha?: string): number {
+  const head = gitResult(repo, ['rev-parse', 'HEAD'])
   let description = '작업 트리 (git 저장소 아님)'
   if (sourceSha) description = `${sourceRef} (${sourceSha})`
   else if (head.status === 0) {
     description = `작업 트리 (HEAD ${head.stdout.toString().trim()})`
     const roots = SHARED_SKILLS.flatMap((name) => [...SKILL_ROOTS.map((prefix) => `${prefix}/${name}`), name])
-    if (git(REPO_DIR, ['--no-optional-locks', 'status', '--porcelain', '--', ...roots]).length) description += ', 커밋하지 않은 변경 있음'
+    if (git(repo, ['--no-optional-locks', 'status', '--porcelain', '--', ...roots]).length) description += ', 커밋하지 않은 변경 있음'
   }
   console.log(`원본: ${description}`)
-  const lines = driftLines(previewTeam(team), sourceSnapshot(sourceSha))
+  const lines = driftLines(previewTeam(team), sourceSnapshot(repo, sourceSha))
   if (!lines.length) {
     console.log('팀 저장소의 사본이 원본과 같다.')
     return 0
@@ -221,7 +221,7 @@ function preview(team: string, sourceRef: string, sourceSha?: string): number {
   return 1
 }
 
-function firstReview(file: string, sourceMain: string, team: string, teamMain: string, readTeam: ReturnType<typeof teamReader>): number {
+function firstReview(repo: string, file: string, sourceMain: string, team: string, teamMain: string, readTeam: ReturnType<typeof teamReader>): number {
   let points: unknown
   try {
     points = JSON.parse(readFileSync(file, 'utf8'))
@@ -229,7 +229,7 @@ function firstReview(file: string, sourceMain: string, team: string, teamMain: s
     throw new ExportError(`첫 대조 JSON 파일을 읽지 못했다: ${file}`)
   }
   if (!Array.isArray(points) || !points.length) throw new ExportError('첫 대조 파일에 스킬별 마지막 내보내기 커밋을 적는다')
-  const latestSource = sourceSnapshot(sourceMain)
+  const latestSource = sourceSnapshot(repo, sourceMain)
   const latestTeam = readTeam(teamMain).files
   const seen = new Set<string>()
   let pending = false
@@ -237,13 +237,13 @@ function firstReview(file: string, sourceMain: string, team: string, teamMain: s
     if (!point || !SHARED_SKILLS.includes(point.skill) || seen.has(point.skill) || typeof point.sourceCommit !== 'string' || typeof point.teamCommit !== 'string') {
       throw new ExportError('첫 대조 파일의 각 항목에 서로 다른 skill, sourceCommit, teamCommit을 적는다')
     }
-    const oldSource = commit(REPO_DIR, point.sourceCommit)
+    const oldSource = commit(repo, point.sourceCommit)
     const oldTeam = commit(team, point.teamCommit)
-    if (!ancestor(REPO_DIR, oldSource, sourceMain) || !ancestor(team, oldTeam, teamMain)) {
+    if (!ancestor(repo, oldSource, sourceMain) || !ancestor(team, oldTeam, teamMain)) {
       throw new ExportError(`첫 대조 기준이 양쪽 main의 조상이 아니다: ${point.skill}`)
     }
     seen.add(point.skill)
-    const sourceBefore = sourceSnapshot(oldSource, point.skill)
+    const sourceBefore = sourceSnapshot(repo, oldSource, point.skill)
     const teamBefore = readTeam(oldTeam).files
     const prefix = `${point.skill}/`
     const paths = new Set([...sourceBefore.keys(), ...teamBefore.keys(), ...latestSource.keys(), ...latestTeam.keys()])
@@ -269,7 +269,7 @@ function firstReview(file: string, sourceMain: string, team: string, teamMain: s
   return pending ? 3 : 0
 }
 
-export function main(argv: string[]): number {
+export function main(argv: string[], repo = REPO_DIR, env = process.env): number {
   let apply = false
   let report = false
   let cached = false
@@ -291,8 +291,8 @@ export function main(argv: string[]): number {
     throw new ExportError('조회와 적용 방식을 하나만 고른다. --cached는 --team-changes에서 쓴다')
   }
 
-  const sourceSha = sourceRef ? commit(REPO_DIR, sourceRef) : undefined
-  const teamDir = posix.normalize(process.env.TEAM_SKILLS_DIR || join(homedir(), 'projects/AiSdtSkill')).replace(/(.)\/$/, '$1')
+  const sourceSha = sourceRef ? commit(repo, sourceRef) : undefined
+  const teamDir = posix.normalize(env.TEAM_SKILLS_DIR || join(homedir(), 'projects/AiSdtSkill')).replace(/(.)\/$/, '$1')
   if (!isDir(teamDir)) {
     if (apply || firstReviewFile) throw new ExportError(`팀 저장소가 없다: ${teamDir}`)
     console.log(`팀 저장소가 없어 건너뛴다: ${teamDir}`)
@@ -300,29 +300,29 @@ export function main(argv: string[]): number {
   }
   if (!apply && !report && !firstReviewFile) {
     if (!lstatSync(join(teamDir, 'skills'), { throwIfNoEntry: false })?.isDirectory()) throw new ExportError('팀의 skills 경로를 확인한다')
-    return preview(teamDir, sourceRef, sourceSha)
+    return preview(repo, teamDir, sourceRef, sourceSha)
   }
 
-  const sourceMain = commit(REPO_DIR, MAIN)
+  const sourceMain = commit(repo, MAIN)
   const selectedSource = sourceSha ?? sourceMain
-  if (apply && !ancestor(REPO_DIR, selectedSource, sourceMain)) {
+  if (apply && !ancestor(repo, selectedSource, sourceMain)) {
     throw new ExportError(`원본 main에 포함된 커밋으로 내보낸다: ${selectedSource}`)
   }
   const team = validateTeamRoot(teamDir)
   if (!cached) git(team, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-maintenance', 'origin', `+refs/heads/main:${MAIN}`])
   const teamMain = commit(team, MAIN)
   const readTeam = teamReader(team, SHARED_SKILLS)
-  if (firstReviewFile) return firstReview(firstReviewFile, sourceMain, team, teamMain, readTeam)
-  const point = reviewPoint(REPO_DIR, sourceMain, team, teamMain, SHARED_SKILLS, readTeam)
+  if (firstReviewFile) return firstReview(repo, firstReviewFile, sourceMain, team, teamMain, readTeam)
+  const point = reviewPoint(repo, sourceMain, team, teamMain, SHARED_SKILLS, readTeam)
   if (reportTeamChanges(team, point.teamCommit, teamMain, readTeam, !cached)) return 3
   if (!apply) {
     console.log(`아직 반영하지 않은 팀 변경이 없다 (${point.teamCommit} → ${teamMain}).`)
     return 0
   }
 
-  checkSource(REPO_DIR, selectedSource, point)
+  checkSource(repo, selectedSource, point)
   const before = readTeam(teamMain)
-  const after = sourceSnapshot(selectedSource)
+  const after = sourceSnapshot(repo, selectedSource)
   for (const path of point.imported?.teamOnlyPaths ?? []) {
     const entry = before.files.get(path)
     if (entry) after.set(path, entry)
@@ -337,9 +337,9 @@ export function main(argv: string[]): number {
   return 0
 }
 
-function run(argv: string[]): number {
+export function run(argv: string[], repo = REPO_DIR, env = process.env): number {
   try {
-    return main(argv)
+    return main(argv, repo, env)
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     return error instanceof ExportError ? 2 : 1

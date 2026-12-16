@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawnSync } from '../lib/spawn.ts'
 import { ancestor, changes, commit, equal, EXPORT_RECORD, ExportError, git, gitResult, hashSnapshot, IMPORT_RECORD, type Snapshot } from './team-skill-content.ts'
 
 export type ExportRecord = {

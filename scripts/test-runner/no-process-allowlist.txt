@@ -18,4 +18,3 @@ modules/testkit/tests/git.spec.ts
 modules/testkit/tests/measure.spec.ts
 scripts/repo-checks/runtime-policy.spec.ts
 scripts/run-tests.spec.ts
-scripts/team-export/export-to-team.spec.ts
