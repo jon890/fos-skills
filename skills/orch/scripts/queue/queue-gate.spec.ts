@@ -249,17 +249,19 @@ describe('orch queue gate', () => {
     assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge|pulls\.merge/)
   })
 
-  test('draft 는 머지 전 검사에서 실패하고 머지 큐가 체크를 읽기 전에 멈춘다', async (t) => {
+  test('Draft 는 머지 전 검사를 통과하고 머지 큐는 체크를 읽기 전에 보류한다', async (t) => {
     const c = setup(t)
     const state = { '1': pr({ isDraft: true }) }
     const g = await gate(c, state, 0)
-    assert.equal(g.code, 1, both(g))
-    assert.equal(gateReason(g), 'draft PR 이다')
+    assert.equal(g.code, 0, both(g))
+    assert.match(g.stdout, /^GATE-OK 1$/m)
+    assert.match(g.stdout, /^HOLD draft PR 이다\. Ready 로 바꾸기 전에는 머지하지 않는다$/m)
     const log = c.env.FAKE_LOG!
     writeFileSync(log, '')
     const q = await queue(c, state, 0)
     assert.equal(q.code, 1, both(q))
-    assert.equal(queueReason(q), 'draft PR 이다')
+    assert.match(q.stdout, /^GATE-HOLD draft PR 이다\. Ready 로 바꾸기 전에는 머지하지 않는다$/m)
+    assert.equal(queueReason(q), 'draft PR 이다. Ready 로 바꾸기 전에는 머지하지 않는다')
     assert.doesNotMatch(readFileSync(log, 'utf8'), /statusCheckRollup|pr update-branch|pr merge|pulls\.(updateBranch|merge)/)
   })
 
@@ -869,6 +871,22 @@ describe('orch queue gate', () => {
           `${status} 상태의 리뷰 실행을 조회하지 않았다: ${JSON.stringify(queries)}`,
         )
       }
+    })
+
+    test('Draft 는 실행 중인 리뷰를 기다리지 않고 미완료 리뷰를 보류로 알린다', async (t) => {
+      const c = setup(t)
+      configure(c)
+      const checks = [{ status: 'COMPLETED', conclusion: 'SUCCESS' }]
+      const state = { '1': pr({ title: TITLE, isDraft: true, statusCheckRollup: checks }), _workflow_runs: [comment] }
+      const r = await gate(c, state, 0, ['--wait'])
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, /^GATE-OK 1$/m)
+      assert.match(r.stdout, /^HOLD HEAD aaaaaaaa .*claude-review/m)
+      assert.ok(!methods(c).includes('checks.reviewRuns'))
+
+      const ready = await gate(c, { '1': pr({ statusCheckRollup: checks }) }, 0)
+      assert.equal(ready.code, 1, both(ready))
+      assert.match(gateReason(ready), /claude-review/)
     })
 
     test('댓글로 다시 돈 실행은 PR 제목으로 찾고, 한도 안에 끝나지 않으면 옛 error 대신 GATE-PENDING 이다', async (t) => {

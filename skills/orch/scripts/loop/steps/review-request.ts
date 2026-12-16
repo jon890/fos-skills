@@ -73,10 +73,10 @@ export function requestMissingBotReviews(ctx: StepContext, state: StepState, now
       for (const pr of prs.mine) {
         const previous = records[pr.number]
         if (!/^[0-9a-f]{40}$/.test(pr.head)) continue
-        // 기록이 없거나 HEAD 가 다르면 처음 본 것이다. draft 이거나 필수 CI 가 끝났다고 확인하지 못하면 시각만 적고 기다린다.
+        // 기록이 없거나 HEAD 가 다르면 처음 본 것이다. 필수 CI 가 끝났다고 확인하지 못하면 시각만 적고 기다린다.
         const headChanged = !previous || previous.head !== pr.head
-        if (pr.draft || headChanged) {
-          if (pr.draft || requiredCiFinished(state, pr) !== true) {
+        if (headChanged) {
+          if (requiredCiFinished(state, pr) !== true) {
             records[pr.number] = { head: pr.head, since: now }
             continue
           }

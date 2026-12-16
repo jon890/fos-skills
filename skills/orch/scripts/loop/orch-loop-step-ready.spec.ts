@@ -483,8 +483,8 @@ test('PR 줄이 있는 항목은 틱이 열린 PR 의 상태를 줄에 적고, �
       ],
     },
   ])
-  // 이 가짜 gh 는 필수 체크 규칙을 주지 않아 CI 감시가 판정하지 못한다. 그런 PR 은 상태를 고치지 않고, CI 감시가 보지 않는 draft 만 줄에 적힌다
-  c.fake({ prs: [pr({ isDraft: true })] })
+  c.config({ queue: { required: 'Tests' } })
+  c.fake({ prs: [pr({ isDraft: true, statusCheckRollup: [{ name: 'Tests', status: 'IN_PROGRESS' }] })] })
   process.env.THREADS_CMD = 'echo 0'
   t.after(() => {
     delete process.env.THREADS_CMD
@@ -519,4 +519,7 @@ test('PR 줄이 있는 항목은 틱이 열린 PR 의 상태를 줄에 적고, �
   const second = await c.tick()
   assert.equal(subjects().length, count)
   assert.doesNotMatch(second.stdout + second.stderr, /BOARD-PR-ROW-SYNC/)
+  c.fake({ prs: [pr({ isDraft: true, statusCheckRollup: [{ name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS' }] })] })
+  await c.tick()
+  assert.deepEqual(rows()[0], ['r1', '머지 대기', '#7 draft'])
 })

@@ -365,12 +365,12 @@ test('믿는 봇을 설정하지 않으면 GitHub 를 조회하거나 요청하�
   assert.deepEqual(github.calls, [])
 })
 
-test('조회 중 HEAD 가 달라지거나 PR 이 draft 가 되면 댓글을 달지 않는다', (t) => {
+test('조회 중 HEAD 가 달라지거나 PR 이 닫히면 댓글을 달지 않는다', (t) => {
   const { tick, snapshot, posts } = setup(t)
   tick(0)
   snapshot(NEXT)
   assert.match(tick(180_000).errors?.['review-request'] ?? '', /HEAD 가 바뀌었다/)
-  snapshot(HEAD, [], { isDraft: true })
+  snapshot(HEAD, [], { state: 'CLOSED' })
   tick(360_000)
   assert.equal(posts().length, 0)
 })
@@ -454,6 +454,17 @@ test('처음 본 틱에 그 HEAD 의 필수 CI 가 이미 끝났으면 기다리
   assert.equal(posts().length, 3, '요청한 직후 같은 HEAD 를 다시 요청하지 않는다')
 })
 
+test('필수 CI 가 끝난 Draft 에 리뷰를 요청하고 같은 HEAD 에 한 번만 등록한다', (t) => {
+  const { tick, snapshot, posts } = setup(t)
+  const draft = { ...PR, draft: true }
+  const ci = { ci: { '12': { head: HEAD, state: 'passed' as const } } }
+  snapshot(HEAD, [], { isDraft: true })
+  tick(0, draft, ci)
+  assert.equal(posts().length, 1)
+  tick(1, draft, ci)
+  assert.equal(posts().length, 1)
+})
+
 test('처음 본 틱에 필수 CI 가 아직이거나 이번 틱에 읽지 못하면 기다리는 시간 뒤에 요청한다', (t) => {
   const { tick, snapshot, posts, github, repo } = setup(t)
   snapshot()
@@ -474,7 +485,6 @@ test('처음 본 틱에 필수 CI 가 아직이거나 이번 틱에 읽지 못�
   }
   quiet({ ci: { '12': { head: HEAD, state: 'passed' } }, ciStale: new Set([12]) })
   quiet({ ci: { '12': { head: NEXT, state: 'passed' } } })
-  quiet({ ci: { '12': { head: HEAD, state: 'passed' } } }, { ...PR, draft: true })
 
   const next = { ...PR, head: NEXT }
   snapshot(NEXT)

@@ -75,6 +75,13 @@ export function gateCases(): Record<string, Input> {
   const many = Array.from({ length: 100 }, (_, i) => i === 0 ? 'db/migration/V2__add.sql' : `src/f${i}.ts`)
   return {
     'gate/ok': gate(),
+    // Draft 에 현재 HEAD 의 봇 영수증이 없으면 게이트는 보류를 알리고 통과한다
+    'gate/draft-review-hold': gate({
+      before: [
+        { args: ['--json', 'title,author,isDraft'], stdout: json({ title: 'example', author: 'me', isDraft: true }) },
+        { args: ['graphql'], stdout: page({ isDraft: true }) },
+      ],
+    }, ['--wait'], reviewConfig({ trusted_bots: [BOT_SETTING] })),
     // 상태 조회가 서버 오류로 실패해 재시도 끝에 조회 실패로 끝난다
     'gate/view-fails': gate({ before: [{ args: ['--json', 'state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit'], code: 1, stderr: 'HTTP 502: Bad Gateway\n' }] }),
     // 상태 조회가 시간 초과로 끝난다. 머지 전 검사는 연결 실패로 보고 GATE-PENDING 이다

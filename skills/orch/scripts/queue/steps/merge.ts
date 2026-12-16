@@ -55,7 +55,7 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   const kind = o.docsGlob && docsOnly(stepContext, state) ? 'docs' : 'code'
   refuseWhenStopping(n)
   if (state.queueLock && !ownsQueueLock(state.queueLock, state.queueLockToken)) stop(`${n} 머지 큐 잠금을 잃었다`)
-  await refuseMergeHold(stepContext, state)
+  await refuseMergeHold(stepContext, state, { refreshDraft: true })
   turn(stepContext, state, TURN_PHASES.merge)
   const merge = github().pulls.merge(n, { method: o.method, matchHead: p.ph })
   const output = merge.ok ? merge.value : merge.failure

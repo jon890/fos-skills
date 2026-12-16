@@ -623,14 +623,29 @@ describe('필수 체크 이름', () => {
   })
 })
 
-describe('보지 않는 PR', () => {
-  test('draft PR 과 다른 작성자의 PR 이 실패해도 이벤트도 보내기도 없다', () => {
+describe('Draft PR 감시', () => {
+  test('내 Draft PR 의 CI 실패와 같은 HEAD 의 재실행 성공을 알린다', () => {
     worker(1, 'running')
-    github([pr(1, [check('test', 'FAILURE')], { isDraft: true }), pr(2, [check('test', 'FAILURE')], { author: { login: 'other' } })])
+    const other = pr(2, [check('test', 'FAILURE')], { author: { login: 'other' } })
+    github([pr(1, [check('test', 'FAILURE')], { isDraft: true }), other])
     once()
-    assert.deepEqual(received('ci-failed'), [])
-    assert.deepEqual(events(), [])
-    assert.deepEqual(sends(), [])
+    assert.deepEqual(
+      received('ci-failed').map(({ pr }) => [(pr as Json).number, (pr as Json).draft]),
+      [[1, true]],
+    )
+    assert.deepEqual(
+      events().map(({ kind }) => kind),
+      ['CI-FAILED'],
+    )
+    assert.equal(sends().length, 1)
+
+    github([pr(1, [check('test', 'SUCCESS')], { isDraft: true }), other])
+    once()
+    assert.deepEqual(
+      received('ci-passed').map(({ pr }) => [(pr as Json).number, (pr as Json).draft]),
+      [[1, true]],
+    )
+    assert.equal(received('ci-failed').length, 1)
   })
 })
 

@@ -4,7 +4,7 @@
 //     pipeline.idle_min 이 0 이고 pipeline.idle_exited 가 false 면 돌지 않는다.
 //     화면: 멈춤 확인이 이번 틱에 읽은 화면 끝 줄의 hash 를 state/movement.json 의 screens[<dispatch>] 에 바뀐 시각과 함께 둔다. 화면을 다시 읽지 않는다.
 //     같은 화면의 백그라운드 작업 표시(core/screen.ts 의 backgroundWork)도 background 로 둔다. 판정은 그 표시가 있으면 멈춤으로 보지 않는다(lib/advance/movement.ts).
-//     기다리는 이유: 그 Run 의 질문을 읽지 못했거나, 그 dispatch(또는 터미널)가 보낸 미답변 질문이 있거나, 그 워크트리의 열린 Ready PR 이
+//     기다리는 이유: 그 Run 의 질문을 읽지 못했거나, 그 dispatch(또는 터미널)가 보낸 미답변 질문이 있거나, 그 워크트리의 열린 PR 이
 //     지금 HEAD 로 CI 를 통과했거나 루프 최신화 뒤 CI 를 기다리는 중이거나 --hold 로 대기를 지시했으면 멈춤으로 보지 않는다. exited 는 이유가 있어도 알린다.
 //     worker: idle 로 처음 멈춘 dispatch 에는 `orch worker send --no-reply` 로 「지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다」를 한 번 보낸다.
 //     답하지 않은 질문이 있는 worker 는 멈춤이 아니라서 보내지 않는다. 그 말이 간 뒤에도 같은 멈춤이면 그 worker 를 띄운 Run 에 WORKER-IDLE 을 한 번 쓴다.
@@ -51,22 +51,22 @@ function keepPrevious(records: Record<string, IdleRecord>, previous: Record<stri
 }
 
 function mergeWaits(paths: Map<string, string>, prs: Prs, now: number, refresh: ReturnType<typeof readRefresh>, stateOf: (pr: OwnPr) => CiEntry['state'] | null): (worktree: string) => boolean {
-  const ready = new Map<string, OwnPr[]>()
+  const openByWorktree = new Map<string, OwnPr[]>()
   if (prs.ok) {
     for (const pr of prs.mine) {
       const path = paths.get(pr.branch)
-      if (!path || pr.draft || !pr.head) continue
+      if (!path || !pr.head) continue
       const key = real(path)
-      const matches = ready.get(key) ?? []
+      const matches = openByWorktree.get(key) ?? []
       matches.push(pr)
-      ready.set(key, matches)
+      openByWorktree.set(key, matches)
     }
   }
   return (worktree) =>
-    (ready.get(worktree) ?? []).some((pr) => {
+    (openByWorktree.get(worktree) ?? []).some((pr) => {
       const state = stateOf(pr)
       const record = refresh[String(pr.number)]
-      return state === 'passed' || (record?.action === 'update' && record.value === 'updated' && pr.head !== record.from && inFlight(record, pr.head, state, now))
+      return state === 'passed' || (!pr.draft && record?.action === 'update' && record.value === 'updated' && pr.head !== record.from && inFlight(record, pr.head, state, now))
     })
 }
 

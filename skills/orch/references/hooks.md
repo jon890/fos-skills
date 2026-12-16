@@ -130,7 +130,7 @@ if (live.length >= LIMIT) {
 핸들러의 PATH 맨 앞에는 `scripts/lib/guard/` 의 `orca`, `gh` shim 이 있다. 코어 명령만 해야 하는 호출을 핸들러가 모르고 쓰는 실수를 막는다.
 
 - `orca terminal send`. worker 에게 보내는 일은 `send-to-worker` 가 한다
-- `gh pr merge`, `gh pr update-branch`, PR 머지와 브랜치 갱신 API, GraphQL 의 머지 mutation. 머지는 머지 큐가, base 합치기는 차례가 온 PR 에만 코어가 한다
+- `gh pr merge`, `gh pr update-branch`, `gh pr ready`, PR 머지와 브랜치 갱신 API, GraphQL 의 머지 mutation. 머지는 머지 큐가, base 합치기는 차례가 온 PR 에만 코어가 한다
 
 막히면 stderr 에 이유를 내고 종료 코드 126 으로 끝난다. 판정의 원본은 `scripts/lib/guard/guard.ts` 머리 주석이다.
 worker 에게 보내는 코어 명령은 `orch worker send` 다. 터미널 직접 입력은 사용하지 않는다.

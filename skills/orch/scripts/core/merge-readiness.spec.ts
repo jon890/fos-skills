@@ -158,14 +158,15 @@ test('지시서, 본문, 보드 보류를 모두 내고 조회 실패도 보류 
   )
 })
 
-test('draft 는 준비 단계에서 걸린다', () => {
+test('Draft 는 준비됨을 막지 않고 머지만 보류한다', () => {
   const s = snap({}, { draft: true })
   const judged = judgeReadiness(s, policy, full)
   assert.deepEqual(
     judged.reasons.map((r) => [r.code, r.stage, r.text]),
-    [['draft', 'ready', 'draft PR 이다']],
+    [['draft', 'merge', 'draft PR 이다. Ready 로 바꾸기 전에는 머지하지 않는다']],
   )
-  assert.equal(blocksReady(judged), true)
+  assert.equal(blocksReady(judged), false)
+  assert.equal(blocksMerge(judged), true)
 })
 
 test('light 범위의 이유는 full 이유 가운데 light 조건의 것과 같다', () => {
