@@ -20,6 +20,7 @@ import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'no
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { isObject } from '../../core/json.ts'
+import { pruneFixDrafts } from '../../lib/board/fix-hold.ts'
 import { orchWord, scriptPath } from '../../lib/commands.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
 import { runAsync, scriptCommand } from '../../lib/proc.ts'
@@ -136,6 +137,14 @@ export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.
 export async function sweepRuns(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { runs } = ctx
   const { report, errors } = reporter(ctx)
+  if (state.prs.ok) {
+    try {
+      pruneFixDrafts(ctx.repo, [...state.prs.mine, ...(state.prs.others ?? [])])
+      if (ctx.previous['fix-drafts'] || ctx.previous[`fix-drafts@${ctx.primary}`]) report('fix-drafts', null)
+    } catch (e) {
+      report('fix-drafts', oneLine(e))
+    }
+  }
   const cacheDir = mkdtempSync(join(tmpdir(), 'orch-sweep-'))
   try {
     const known = Object.fromEntries([...ctx.lookup.rows].flatMap(([run, result]) => (result.ok ? [[run, result.rows]] : [])))

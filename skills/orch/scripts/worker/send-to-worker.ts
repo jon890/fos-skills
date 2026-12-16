@@ -73,9 +73,10 @@ import { machineDir } from '../lib/machine/machine.ts'
 import { withOwnerLock } from '../lib/owner-lock.ts'
 
 const USAGE = [
-  '사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG_ID | --no-reply] [--fix-pr PR] [--hold CONDITION] [--spec FILE] [--run RUN]',
+  '사용법: send-to-worker.ts --dispatch ID (--body TEXT | --body-file FILE) [--reply-to MSG_ID | --no-reply] [--fix-pr PR [--take-over]] [--hold CONDITION] [--spec FILE] [--run RUN]',
   '        send-to-worker.ts --dispatch ENDED_ID --spec FILE [--note TEXT] [--origin returned|stopped] [--run RUN] [--agent A --model M --effort E]',
-  '--fix-pr 는 활성 worker 에게 수정 요청을 보내기 전에 해당 PR 의 보드 머지 보류를 건다.',
+  '--fix-pr 는 활성 worker 에게 수정 요청을 보내기 전에 해당 PR 을 Draft 로 바꾼다.',
+  '--take-over 는 --fix-pr 의 기존 수정 요청을 새 worker 에게 넘긴다.',
   '--hold 는 활성 worker 에게 다음 메시지를 보낼 때까지 재촉을 건너뛸 대기 조건을 적는다.',
 ].join('\n')
 // 부를 때마다 읽는다. 함수로 부르면 모듈을 읽은 뒤에 바뀐 환경도 봐야 자식으로 띄우던 때와 같다
@@ -546,6 +547,7 @@ type Args = {
   notMain?: string
   dispatch: string
   fixPr?: string
+  takeOver: boolean
   hold?: string
   body?: string
   bodyFile?: string
@@ -566,6 +568,7 @@ function parse(argv: string[]): Args | 'help' | null {
     ...MAIN_GUARD_OPTIONS,
     ...Object.fromEntries(names.map((name) => [name, { type: 'string' as const }])),
     'no-reply': { type: 'boolean' as const },
+    'take-over': { type: 'boolean' as const },
     help: { type: 'boolean' as const, short: 'h' },
   }
   let values
@@ -589,6 +592,10 @@ function parse(argv: string[]): Args | 'help' | null {
     err('send-to-worker: --fix-pr 에는 PR 번호를 준다')
     return null
   }
+  if (values['take-over'] && !values['fix-pr']) {
+    err('send-to-worker: --take-over 는 --fix-pr 과 함께 준다')
+    return null
+  }
   if (values.note && !values.spec) {
     err('send-to-worker: --note 는 --spec 과 함께 준다. 지시서 없이 보내는 글은 --body 다')
     return null
@@ -607,6 +614,7 @@ function parse(argv: string[]): Args | 'help' | null {
     notMain: text('not-main'),
     dispatch: text('dispatch') as string,
     fixPr: text('fix-pr'),
+    takeOver: values['take-over'] === true,
     hold,
     body: text('body'),
     bodyFile: text('body-file'),
@@ -690,12 +698,12 @@ async function send(argv: string[]): Promise<number> {
       const targets = a.noReply ? [] : a.replyTo ? [a.replyTo] : candidates(a.dispatch, handle, undefined, run)
       if (a.fixPr) {
         try {
-          holdForFix(described.worktree, a.fixPr, a.dispatch)
+          const converted = holdForFix(described.worktree, a.fixPr, a.dispatch, a.takeOver)
+          out(converted ? `note: PR #${a.fixPr} 을 Draft 로 바꿨다` : `note: PR #${a.fixPr} 은 이미 Draft 다`)
         } catch (e) {
-          err(`send-to-worker: 수정 요청을 보내기 전에 머지 보류를 걸지 못했다: ${(e as Error).message}`)
+          err(`send-to-worker: 수정 요청을 보내기 전에 Draft 를 준비하지 못했다: ${(e as Error).message}`)
           return 1
         }
-        out(`note: PR #${a.fixPr} 에 수정 요청 머지 보류를 걸었다`)
       }
       const replied = targets.length > 0 ? replyFirst(targets, body, run, a.dispatch) : null
       let wake: string

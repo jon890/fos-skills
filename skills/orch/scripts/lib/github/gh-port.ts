@@ -295,6 +295,10 @@ export const ghArgv = {
     opts: { timeoutMs: NO_LIMIT_MS },
   }),
   editBase: (n: number | string, base: string): Invocation => ({ args: ['pr', 'edit', String(n), '--base', base], opts: { timeoutMs: NO_LIMIT_MS } }),
+  setDraft: (ref: RepoRef, n: number | string, draft: boolean, context: { cwd: string }): Invocation => ({
+    args: ['pr', 'ready', String(n), '--repo', `${ref.host}/${ref.slug}`, ...(draft ? ['--undo'] : [])],
+    opts: { cwd: context.cwd, cache: false },
+  }),
   createPr: (ref: RepoRef, pr: { head: string; base: string; title: string; body: string }, read: { cwd: string }): Invocation => ({
     args: ['pr', 'create', '--repo', `${ref.host}/${ref.slug}`, '--head', pr.head, '--base', pr.base, '--title', pr.title, '--body', pr.body],
     opts: { cwd: read.cwd, cache: false },
@@ -515,6 +519,9 @@ export const ghPort: GitHub = {
     },
     editBase(n, base) {
       return got(read(ghArgv.editBase(n, base), raw))
+    },
+    setDraft(ref, n, draft, context) {
+      return got(read(ghArgv.setDraft(ref, n, draft, context), raw))
     },
     create(ref, pr, readOpt) {
       return got(read(ghArgv.createPr(ref, pr, readOpt), raw))

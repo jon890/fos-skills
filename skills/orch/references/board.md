@@ -28,11 +28,13 @@ orch 는 보드를 보드 저장소(`modules/work-board/store.ts`)로 읽고 쓴
 
 **worker 는 보드를 고치지 않는다.** `orch board set`, `step`, `add-step`, `del` 과 `board.ts mark` 는 스크립트와 코디네이터만 쓴다. worker 가 단계를 체크하면 PR 전인데 100% 로 보인다.
 
-### 수정 요청 중 머지 보류
+### 수정 요청 중 Draft 전환
 
-코디네이터가 열린 PR 에 새 수정 요청을 보낼 때는 `orch worker send --dispatch "$DISPATCH_ID" --no-reply --fix-pr "$PR" --body "$BODY"` 를 쓴다. 전송 전에 해당 PR 의 보드 항목에 머지 보류를 걸고, 보류를 걸 수 없으면 전송을 멈춘다.
+코디네이터가 열린 PR 에 새 수정 요청을 보낼 때는 `orch worker send --dispatch "$DISPATCH_ID" --no-reply --fix-pr "$PR" --body "$BODY"` 를 쓴다. 전송 전에 PR 을 Draft 로 바꾸고 요청을 기록한다. 전환이나 기록에 실패하면 전송을 멈춘다. 다른 이유로 이미 Draft 인 PR 은 상태를 유지하고 새 기록을 만들지 않는다.
 
-같은 worker 가 바뀐 커밋으로 `orch worker report --ready "$PR"` 를 보내고 그 커밋이 원격 PR head 와 같으면 그 요청의 보류 줄을 끝낸다. 전송 결과를 확인할 수 없거나 기존 커밋을 보고하면 보류가 남는다. 요청을 취소하려면 코디네이터가 해당 보류 줄을 끝낸다.
+같은 worker 가 새 원격 커밋으로 `orch worker report --ready "$PR"` 를 보내고 메일 전송이 확인되면 그 요청의 Draft 를 해제한다. 준비 보고와 새 요청이 겹치면 새 요청을 유지한다. 기존 커밋으로 보고하면 Draft 로 남았다고 알린다. 다른 worker 에게 기존 요청을 넘기려면 새 dispatch 와 함께 `--take-over` 를 준다.
+
+자동 해제가 실패하면 준비 보고를 다시 하거나 코디네이터가 직접 Ready 로 바꾼다. 요청을 취소할 때도 코디네이터가 Ready 로 바꾼다. 진행 중인 옛 수정 요청 보류 줄은 같은 worker 의 새 커밋 준비 보고에서 끝낸다.
 
 ## 승인 대기
 
