@@ -43,6 +43,7 @@ export type Mac = { repo: string; board: string; env: NodeJS.ProcessEnv }
 export type World = { root: string; a: Mac; b: Mac; gh: string; box: string; worktree: string; git: MemoryGit; orca: Map<string, OrcaAnswer> }
 export type OrcaAnswer = (argv: string[], env: NodeJS.ProcessEnv) => RunResult | null
 export type Done = Called
+type Ports = Pick<World, 'git' | 'orca'>
 
 const merged = (opts: RunOptions = {}): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = { ...process.env }
@@ -54,7 +55,7 @@ const merged = (opts: RunOptions = {}): NodeJS.ProcessEnv => {
 }
 
 // 이 세계의 외부 명령. git 은 메모리 가짜, ORCA 경로는 가짜 orca, ps 는 이 프로세스만, gh 는 실패(포트를 거치지 않은 gh 호출), 나머지는 모르는 명령으로 알린다
-function router(w: World): (argv: string[], opts?: RunOptions) => RunResult {
+function router(w: Ports): (argv: string[], opts?: RunOptions) => RunResult {
   return (argv, opts = {}) => {
     if (argv[0] === 'git') return w.git.run(argv.slice(1), { cwd: opts.cwd })
     const env = merged(opts)
@@ -70,7 +71,7 @@ function router(w: World): (argv: string[], opts?: RunOptions) => RunResult {
 }
 
 // 두 맥 경계 판정(multi-mac-policy.ts)이 부르는 외부 명령
-function probe(w: World): Probe {
+function probe(w: Ports): Probe {
   const run = router(w)
   return (command, args, opts) => {
     if (command === 'ssh' && args[0] === '-G') return { status: 0, stdout: sshConfigFake(args.slice(1)) }
@@ -81,7 +82,7 @@ function probe(w: World): Probe {
 }
 
 // 이 세계의 가짜를 끼운 채 action 을 부른다
-export function inWorld<T>(w: World, action: () => T): T {
+export function inWorld<T>(w: Ports, action: () => T): T {
   const run = router(w)
   return withRun(run, () =>
     withRunAsync(
@@ -92,7 +93,7 @@ export function inWorld<T>(w: World, action: () => T): T {
 }
 
 // 맥 하나의 환경 변수와 작업 폴더로 lib 함수를 부른다. GitHub 는 그 맥의 상태 파일 모델이다
-export async function asMac<T>(w: World, mac: Mac, action: () => T | Promise<T>, extra: NodeJS.ProcessEnv = {}): Promise<T> {
+export async function asMac<T>(w: Ports, mac: Mac, action: () => T | Promise<T>, extra: NodeJS.ProcessEnv = {}): Promise<T> {
   const env = { ...mac.env, ...extra }
   const savedEnv = { ...process.env }
   const savedCwd = process.cwd()
@@ -109,7 +110,7 @@ export async function asMac<T>(w: World, mac: Mac, action: () => T | Promise<T>,
 }
 
 // 맥 하나에서 명령 스크립트의 main 을 부른다. 결과는 종료 코드(status)와 출력이다
-export function script(w: World, mac: Mac, file: string, args: string[], extra: NodeJS.ProcessEnv = {}): Promise<Done> {
+export function script(w: Ports, mac: Mac, file: string, args: string[], extra: NodeJS.ProcessEnv = {}): Promise<Done> {
   return inWorld(w, () => callMain(file, args, { env: { ...mac.env, ...extra }, cwd: mac.repo }))
 }
 

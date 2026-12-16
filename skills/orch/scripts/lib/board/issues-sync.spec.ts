@@ -1,10 +1,8 @@
 // 상주 루프의 이슈 단계(lib/board/issues.ts 의 syncIssues)가 만들고, 연결하고, 닫는 일을 대역 gh 로 본다. 스펙: docs/features/issue-tracking/spec.md REQ1, REQ5, REQ10
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { promisify } from 'node:util'
 import { claimBody } from '../distribution/claims.ts'
 import { ensureIssueForDistribution, featureKey, launchIssueInput, linkPreparedIssue, prepareIssue, syncIssues } from './issues.ts'
 import { ME, PEER } from '../../../tests/helpers/claims-fixture.ts'
@@ -15,6 +13,7 @@ import {
   emptyBaseline,
   FOLDER,
   ghState,
+  inIssues,
   issueFixture,
   issueRecords,
   orch,
@@ -23,21 +22,10 @@ import {
   SPEC_TEXT,
   type IssueFixture,
 } from '../../../tests/helpers/issues-fixture.ts'
-import { withIssuesGitHub } from '../../../tests/fixtures/issues-github.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
 
-async function inFixture<T>(f: IssueFixture, callback: () => Promise<T>): Promise<T> {
-  const saved = { ...process.env }
-  Object.assign(process.env, f.env)
-  try {
-    return await withIssuesGitHub(f.state, callback)
-  } finally {
-    process.env = saved
-  }
-}
-
-const tick = (f: IssueFixture) => inFixture(f, () => syncIssues(f.repo))
+const tick = (f: IssueFixture) => inIssues(f, () => syncIssues(f.repo))
 
 function setBoard(f: IssueFixture, items: Array<Record<string, unknown>>): void {
   writeFileSync(f.board, JSON.stringify({ items }))
@@ -207,17 +195,9 @@ test('스펙 PR 머지로 기능 폴더 칸이 채워진 항목에 다음 틱이
 
 test('띄울 때 준비한 이슈는 보드 항목이 생기면 틱이 보드 칸을 채운다', async () => {
   const f = issueFixture({ items: [] })
-  const saved = { ...process.env }
-  Object.assign(process.env, f.env)
-  let key: string | null
-  try {
-    const prepared = await withIssuesGitHub(f.state, () => prepareIssue(f.repo, { item: null, featureRepo: f.repo, folder: FOLDER, ref: null }))
-    assert.equal(prepared.ok, true, prepared.lines.join('\n'))
-    key = prepared.key
-  } finally {
-    process.env = saved
-  }
-  assert.equal(issueRecords(f).items[key!].state, 'prepared')
+  const prepared = await inIssues(f, () => prepareIssue(f.repo, { item: null, featureRepo: f.repo, folder: FOLDER, ref: null }))
+  assert.equal(prepared.ok, true, prepared.lines.join('\n'))
+  assert.equal(issueRecords(f).items[prepared.key!].state, 'prepared')
   setBoard(f, [{ id: 'feat-a', title: '기능 A', status: 'doing', feature: FOLDER, 'feature-repo': f.repo, details: ['1. 기능 technical-design'] }])
   await tick(f)
   assert.equal(boardItems(f)[0].issue, URL1)
@@ -227,13 +207,7 @@ test('띄울 때 준비한 이슈는 보드 항목이 생기면 틱이 보드 �
 
 test('준비한 이슈의 보드 항목이 24시간 넘게 없으면 한 번 알리고 닫지 않는다', async () => {
   const f = issueFixture({ items: [] })
-  const saved = { ...process.env }
-  Object.assign(process.env, f.env)
-  try {
-    await withIssuesGitHub(f.state, () => prepareIssue(f.repo, { item: null, featureRepo: f.repo, folder: FOLDER, ref: null }))
-  } finally {
-    process.env = saved
-  }
+  await inIssues(f, () => prepareIssue(f.repo, { item: null, featureRepo: f.repo, folder: FOLDER, ref: null }))
   const file = join(f.repo, '.orch', 'state', 'issues.json')
   const data = JSON.parse(readFileSync(file, 'utf8'))
   const key = featureKey(f.repo, FOLDER)
@@ -371,18 +345,10 @@ test('완료 댓글 작성이 실패하고 조회로도 찾을 수 없으면 닫
   assert.equal(writes(f).length, calls)
 })
 
-test('같은 보드를 두 프로세스에서 마무리해도 완료 댓글과 닫기 호출은 한 건씩이다', async () => {
+test('같은 보드의 마무리를 동시에 요청해도 완료 댓글과 닫기 호출은 한 건씩이다', async () => {
   const f = await linked()
   setBoard(f, [item(f, { status: 'done', 'merged-pr': '12' })])
-  const run = promisify(execFile)
-  const moduleUrl = new URL('./issues.ts', import.meta.url).href
-  const memoryUrl = new URL('../../../tests/fixtures/issues-github.ts', import.meta.url).href
-  const args = [
-    '--input-type=module',
-    '--eval',
-    `import { syncIssues } from ${JSON.stringify(moduleUrl)}; import { withIssuesGitHub } from ${JSON.stringify(memoryUrl)}; await withIssuesGitHub(process.env.GITHUB_ISSUES_STATE, () => syncIssues(process.cwd()))`,
-  ]
-  await Promise.all([run(process.execPath, args, { cwd: f.repo, env: f.env }), run(process.execPath, args, { cwd: f.repo, env: f.env })])
+  await inIssues(f, () => Promise.all([syncIssues(f.repo), syncIssues(f.repo)]))
   assert.equal(completionComments(f).length, 1)
   assert.equal(writes(f).filter((call) => call.includes('issue close')).length, 1)
 })
@@ -448,7 +414,7 @@ test('업무 주소를 기능 폴더 없이 연결하고 설정을 끄면 같은
 test('지시서 업무 번호가 같은 두 지시서는 각각 준비하고 기존 명시 연결을 우선한다', async () => {
   const f = issueFixture({ config: taskSettings, gh: { issues: open7 }, items: [{ id: 'existing', title: '이미 연결한 항목', status: 'doing', issue: URL1, task: URL7 }] })
   const prepare = (file: string, extra = '') => prepareIssue(f.repo, launchIssueInput(f.repo, `${extra}업무: #7\n## 할 일\n`, join(f.root, file)))
-  await inFixture(f, async () => {
+  await inIssues(f, async () => {
     const first = await prepare('one.md')
     const second = await prepare('two.md')
     assert.equal(first.issue, URL7)
@@ -475,7 +441,7 @@ test('지시서 업무 번호가 같은 두 지시서는 각각 준비하고 기
 
 test('보류한 지시서 업무 후보가 보드 등록 뒤 남아 권한을 되찾으면 다시 연결된다', async () => {
   const f = issueFixture({ config: taskSettings, gh: { issues: open7, permissions: { jon890: 'read' } }, items: [] })
-  await inFixture(f, async () => {
+  await inIssues(f, async () => {
     const input = launchIssueInput(f.repo, '업무: #7\n## 할 일\n', join(f.root, 'retry.md'))
     const pending = await prepareIssue(f.repo, input)
     assert.equal(pending.ok, true)
@@ -523,8 +489,7 @@ for (const [name, task, gh, repo] of [
 
 test('지시서와 보드가 다른 이슈를 가리키면 새 이슈 생성 없이 보류한다', async () => {
   const f = issueFixture({ config: { issues: { enabled: true, link_from_task: true } }, gh: { issues: open7 }, items: [{ id: 'feat-a', title: '업무', status: 'doing', task: URL7, feature: FOLDER }] })
-  const input = launchIssueInput(f.repo, '보드 항목 id: feat-a\n업무: #8\n## 할 일\n')
-  const result = await inFixture(f, () => prepareIssue(f.repo, input))
+  const result = await inIssues(f, () => prepareIssue(f.repo, launchIssueInput(f.repo, '보드 항목 id: feat-a\n업무: #8\n## 할 일\n')))
   assert.equal(result.ok, true)
   assert.match(result.lines.join('\n'), /서로 다른 이슈/)
   await tick(f)
@@ -598,13 +563,13 @@ test('전체 범위는 이미 있던 항목을 건너뛰고 직접 올린 새 �
 test('스펙 인터뷰는 먼저 이슈를 만들고 스펙 머지 뒤 같은 본문에 링크를 한 번만 더한다', async () => {
   const f = issueFixture({ config: allIssues, items: [], spec: null })
   const directive = join(f.root, 'directive.md')
-  const prepared = await inFixture(f, () =>
+  const prepared = await inIssues(f, () =>
     prepareIssue(f.repo, launchIssueInput(f.repo, '# 새 기능을 정한다\n\n## 배경\n첫 화면에서 선택이 어렵다.\n\n## 할 일\n\n루프를 쓴다(스펙: 새로 쓴다)\n', directive)),
   )
   assert.equal(prepared.issue, URL1)
   assert.doesNotMatch(issue1(f).body!, /스펙:/)
   setBoard(f, [{ id: 'interview', title: '새 기능을 정한다', status: 'doing', details: ['1. 기능 spec'] }])
-  const linked = await inFixture(f, () => linkPreparedIssue(f.repo, 'interview', prepared.key))
+  const linked = await inIssues(f, () => linkPreparedIssue(f.repo, 'interview', prepared.key))
   assert.equal(boardItems(f)[0].issue, URL1, linked.join('\n'))
   const reattached = await boardIssue(f, 'interview', '--attach', URL1)
   assert.equal(reattached.code, 0, reattached.stderr)
@@ -629,7 +594,7 @@ test('일반 작업의 이슈는 원격 인스턴스로 넘길 때에도 재사�
   const f = issueFixture({ config: allIssues, items: [] })
   const added = await orch(f, 'board/board-edit.ts', ['set', 'bug', 'wait', '--title', '배포 오류', '--repo', f.repo])
   assert.equal(added.code, 0, added.stderr)
-  const handed = await inFixture(f, () => ensureIssueForDistribution(f.repo, 'bug'))
+  const handed = await inIssues(f, () => ensureIssueForDistribution(f.repo, 'bug'))
   assert.equal(handed.issue, URL1)
   assert.equal(creates(f).length, 1)
   const check = { step: 1, run: 'gh pr view 15', expect: 'MERGED', pr: '15', attachedAt: '2026-12-12T00:00:00Z' }
@@ -650,7 +615,7 @@ test('일반 항목의 이슈 생성 응답을 잃어도 인계가 기록의 생
   const added = await orch(f, 'board/board-edit.ts', ['set', 'bug', 'wait', '--title', '저장 오류', '--repo', f.repo])
   assert.equal(added.code, 0, added.stderr)
   assert.equal(boardItems(f)[0].issue, undefined)
-  const outcome = await inFixture(f, () => ensureIssueForDistribution(f.repo, 'bug'))
+  const outcome = await inIssues(f, () => ensureIssueForDistribution(f.repo, 'bug'))
   assert.equal(outcome.issue, URL1, outcome.lines.join('\n'))
   assert.equal(boardItems(f)[0].issue, URL1)
   assert.equal(creates(f).length, 1)

@@ -3,11 +3,14 @@
 import assert from 'node:assert/strict'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { after, describe, test } from 'node:test'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { claimBody, claimText, judgeClaims, parseIssueUrl, parseMarker, type IssueComment, type Marker } from './claims.ts'
 import { claimChip } from '../../../../../extensions/work-board/hooks/register.js'
-import { claimFixture, claimMarker, ISSUE, KEY, ME, PEER } from '../../../tests/helpers/claims-fixture.ts'
+import { claimFixture, claimMarker, ISSUE, KEY, ME, PEER, withClaimPorts } from '../../../tests/helpers/claims-fixture.ts'
 import { callMain } from '../../../tests/fixtures/in-process.ts'
+import { main as orch } from '../../../bin/orch.ts'
+import { freshReference, throughEntry } from '../../../tests/helpers/entry-start.ts'
 import { POLICY } from '../../../tests/fixtures/multi-mac.ts'
 
 const SCRIPT = fileURLToPath(new URL('../../board/board-claim.ts', import.meta.url))
@@ -100,7 +103,7 @@ const setup = (...args: Parameters<typeof claimFixture>) => {
 }
 
 // 맡음 명령의 main 을 같은 프로세스에서 부른다. GitHub 는 상태 파일의 메모리 모델이다
-const runClaim = (e: Env, ...args: string[]) => callMain(SCRIPT, [...args, '--repo', e.repo, '--board', e.board], { cwd: e.repo, env: e.env })
+const runClaim = (e: Env, ...args: string[]) => withClaimPorts(e, () => callMain(SCRIPT, [...args, '--repo', e.repo, '--board', e.board], { cwd: e.repo, env: e.env }))
 const ghState = (e: Env) => JSON.parse(readFileSync(e.state, 'utf8'))
 const boardItem = (e: Env) => JSON.parse(readFileSync(e.board, 'utf8')).items[0]
 
@@ -185,4 +188,19 @@ describe('orch board claim, unclaim', () => {
     assert.equal(done.status, 1)
     assert.match(done.stdout, /self 칸/)
   })
+})
+
+test('진입점은 맡기와 놓기를 보드 맡음 명령의 서로 다른 동작으로 전달한다', async () => {
+  const e = setup()
+  freshReference(join(e.repo, '.orch'))
+  const claim = await throughEntry((start) => orch(['board', 'claim', 'feat-a'], start), e.repo)
+  const unclaim = await throughEntry((start) => orch(['board', 'unclaim', 'feat-a'], start), e.repo)
+  assert.deepEqual(
+    claim.started.map(({ script, args }) => ({ script, args })),
+    [{ script: 'board/board-claim.ts', args: ['claim', 'feat-a'] }],
+  )
+  assert.deepEqual(
+    unclaim.started.map(({ script, args }) => ({ script, args })),
+    [{ script: 'board/board-claim.ts', args: ['unclaim', 'feat-a'] }],
+  )
 })
