@@ -8,6 +8,7 @@
 //
 // 복사본의 자리: skills/<이름>/scripts/kit/, export-only-skills/<이름>/scripts/kit/, tools/<이름>/scripts/kit/ 아래의 .ts.
 //   복사본은 필요한 파일만 가진다. 이름이 같은 원본이 없으면 오류다.
+//   tests/inproc.ts 공용 복사본의 경로는 runtime-policy.json 의 testkit_copies 에 등록한다.
 //
 // 사용법 (cwd: 저장소 안 어디서나)
 //   node scripts/repo-checks/sync-kit.ts                         모든 복사본을 원본으로 덮어쓴다. 바꾼 파일을 한 줄씩 낸다
@@ -34,9 +35,13 @@ const UNIT_ROOTS = ['skills', 'export-only-skills', 'tools']
 
 export type KitCopy = { copy: string; source: string }
 
+function kitPolicy(root: string): { kit_sources?: unknown; testkit_copies?: unknown } {
+  return JSON.parse(readFileSync(join(root, 'scripts/repo-checks/runtime-policy.json'), 'utf8'))
+}
+
 // 정책 파일의 kit_sources(원본 폴더, 저장소 상대 경로)
 export function kitSources(root: string): string[] {
-  const policy = JSON.parse(readFileSync(join(root, 'scripts/repo-checks/runtime-policy.json'), 'utf8')) as { kit_sources?: unknown }
+  const policy = kitPolicy(root)
   if (!Array.isArray(policy.kit_sources) || policy.kit_sources.length === 0 || policy.kit_sources.some((s) => typeof s !== 'string')) {
     throw new Error('scripts/repo-checks/runtime-policy.json 의 kit_sources 가 문자열 배열이 아니다')
   }
@@ -50,7 +55,11 @@ function sourceFolder(root: string, name: string): string | null {
 
 // 모든 복사본의 저장소 상대 경로와 그 원본. 원본이 없는 복사본은 던진다
 export function kitCopies(root: string): KitCopy[] {
-  const found: KitCopy[] = []
+  const testkitCopies = kitPolicy(root).testkit_copies ?? []
+  if (!Array.isArray(testkitCopies) || testkitCopies.some((copy) => typeof copy !== 'string' || !copy.endsWith('/tests/inproc.ts'))) {
+    throw new Error('scripts/repo-checks/runtime-policy.json 의 testkit_copies 가 tests/inproc.ts 경로 배열이 아니다')
+  }
+  const found: KitCopy[] = testkitCopies.map((copy: string) => ({ copy, source: 'modules/testkit/inproc.ts' }))
   for (const unitRoot of UNIT_ROOTS) {
     const base = join(root, unitRoot)
     if (!existsSync(base)) continue

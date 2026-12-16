@@ -78,6 +78,8 @@ worker 가 고친 orch 명령을 실제 데이터에 돌리게 하는 지시서�
 - 설계가 이번 PR 의 `PR N 시작 전 실측` 을 요구하면 `## 배경` 에 `PR N 시작 전 실측 결과: …` 형식으로 측정값과 결론을 적는다. `spec-lint` 는 본문에서 가리킨 설계나 구현 단계의 스펙 옆 `design.md` 를 읽고 같은 PR 번호의 결과 줄이 빠지면 경고한다. PR 번호는 보드 줄, 브랜치의 `-prN`, 구현 단계 순으로 찾는다. 번호를 알 수 없고 실측을 요구한 PR 이 하나면 그 PR 을 확인한다.
 - `handoff/` 또는 orch 루트 아래의 `handoff/` 를 옛 인계 자리로 검사한다. `src/handoff/` 같은 하위 폴더와 Git 이 추적하는 경로는 이 판정에서 뺀다.
 
+fos-skills 에서 프로세스를 띄우는 테스트를 한 묶음씩 옮길 때는 `scripts/team-export/export-to-team.ts` 의 `SHARED_SKILLS` 를 보고 git 가짜 경로를 적는다. 목록에 든 스킬은 스킬 폴더 안 `scripts/kit/git-memory.ts` 를 쓴다. 사본이 없으면 저장소 루트에서 스킬의 상대 경로를 `SKILL_DIR` 에 넣어 `node scripts/repo-checks/sync-kit.ts --add "$SKILL_DIR" git-memory.ts` 로 만든다. 목록 밖 테스트는 `modules/testkit/git-memory.ts` 를 쓴다.
+
 잘못된 YAML 때문에 어느 브랜치에 속한 지시서인지 확인할 수 없으면 그 저장소의 자동 머지를 멈춘다. 머지 전 검사에 나온 지시서와 줄을 확인해 고친다.
 
 ### 기존 지시서를 옮긴다

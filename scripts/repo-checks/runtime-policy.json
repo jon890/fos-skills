@@ -28,5 +28,11 @@
     { "path": "skills/orch/scripts/lib/spec/spec-frontmatter.ts", "name": "zod" }
   ],
   "kit_sources": ["modules/kit/", "modules/testkit/"],
+  "testkit_copies": [
+    "export-only-skills/content-preview/tests/inproc.ts",
+    "export-only-skills/korean-check/tests/inproc.ts",
+    "skills/implementation/tests/inproc.ts",
+    "skills/plan/tests/inproc.ts"
+  ],
   "min_node": [24, 0]
 }
