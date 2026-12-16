@@ -1058,7 +1058,7 @@ function tickResult(done: RunResult, staleLogged = false): { result: TickResult 
 }
 
 // 틱 자식 하나를 돌리고 결과를 받는다. 실제 루프는 늘 entrypoint 를 새 프로세스로 띄운다.
-// 테스트 진입점(tests/fixtures/orch-loop-run.ts)만 --once 에서 같은 프로세스 호출을 넘겨 node 를 한 번 덜 띄운다
+// 테스트는 같은 프로세스에서 틱을 부르는 함수를 넘긴다
 export type TickRunner = (args: string[], opts: RunOptions) => Promise<RunResult>
 
 // 잠금을 얻은 --foreground 가 Run 등록을 맞추고 처음 loop.json 을 쓴다. self 는 loop.json 에 적을 pid 다(테스트의 가짜 자식만 이 프로세스가 아니다)
