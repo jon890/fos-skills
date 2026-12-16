@@ -226,7 +226,8 @@ function watchMovement(
   }
   try {
     makeParent(file, ctx.repo)
-    writeFileSync(`${file}.tmp`, `${JSON.stringify({ screens, workers: idle.records, stages, idleItems })}\n`)
+    const records = { screens, workers: idle.records, stages, ...(Object.keys(idleItems).length ? { idleItems } : {}) }
+    writeFileSync(`${file}.tmp`, `${JSON.stringify(records)}\n`)
     renameSync(`${file}.tmp`, file)
   } catch (e) {
     error = [error, `${file} 에 쓰지 못했다: ${oneLine(e)}`].filter(Boolean).join('; ')

@@ -981,7 +981,7 @@ describe('움직임 확인', () => {
       board(status, text, workers ? [...workers] : undefined)
       orca({ workers_by_run: { A: workers ? [liveRow] : [] } })
       await tick()
-      assert.deepEqual(stateOf().idleItems, {}, `${status} ${text} ${Boolean(workers)}`)
+      assert.equal(stateOf().idleItems, undefined, `${status} ${text} ${Boolean(workers)}`)
       board('doing', step)
       orca({ workers_by_run: { A: [] } })
       await tick()
@@ -1000,7 +1000,7 @@ describe('움직임 확인', () => {
     write(queue, JSON.stringify([{ id: 'q', item: item.id, command: 'launch', spec: null, args: [], cwd: repo, registeredAt: now, claimedAt: now }]))
     orca({ workers_by_run: { A: [] } })
     await tick()
-    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).idleItems, {})
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).idleItems, undefined)
     assert.deepEqual(
       sentRunEvents('A').filter((row) => row.kind === 'IDLE-ITEM'),
       [],
