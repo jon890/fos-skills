@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { allows, deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec, specOutputPaths } from './spec-frontmatter.ts'
-import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, prRowLine, selectionsOf, specHold, specInstruction } from './spec.ts'
+import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, prRowLine, selectionsOf, specInstruction } from './spec.ts'
 import { prDecisionOf } from './completion.ts'
 import { selectionVerdict } from './selection.ts'
 import { reserveRequestsOf, withReservedBlock } from './spec-reserve.ts'
@@ -93,15 +93,14 @@ describe('명령에서 읽는 값', () => {
     assert.equal(prDecisionOf(input).decision, 'no-pr')
   })
 
-  test('YAML 보류는 머지 큐에 전달되고 잘못된 지시서는 조회 실패로 남는다', (t) => {
+  test('옛 보류 칸이 있는 지시서는 브랜치를 연결하고 손상된 지시서는 건너뛴다', (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'spec-targets-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
-    writeFileSync(join(dir, 'spec-conflict.md'), doc())
-    writeFileSync(join(dir, 'spec-hold.md'), doc([...HEAD, 'merge: { hold: 배포 확인 중 }']))
+    const old = doc([...HEAD, 'merge: { hold: 배포 확인 중 }'])
+    writeFileSync(join(dir, 'spec-hold.md'), old)
     writeFileSync(join(dir, 'spec-mixed.md'), doc(HEAD, [...BODY, '허락: PR 생성 허락']))
-    const { targets, unreadable } = specTargets(dir, [{ run: 'run-1', specsDir: dir }])
-    assert.equal(targets.get('feat/spec-frontmatter-reader')?.hold, '배포 확인 중')
-    assert.match(unreadable.join('\n'), /spec-mixed\.md:\d+: 프론트매터: .*허락/)
+    const { targets } = specTargets(dir, [{ run: 'run-1', specsDir: dir }])
+    assert.deepEqual([...targets], [['feat/spec-frontmatter-reader', { run: 'run-1', text: old }]])
   })
 
   test('번호 예약 결과를 기록해도 BOM과 CRLF가 있는 Markdown 본문이 그대로 남는다', () => {
@@ -301,14 +300,12 @@ describe('Draft 보류와 Ready 전환', () => {
     return head.filter((line) => !line.startsWith('pr_base'))
   }
 
-  test('merge.draft 는 보류로 읽고, 없으면 옛 merge.hold 를 읽는다', () => {
+  test('merge.hold 가 남은 프론트매터도 읽을 수 있다', () => {
     const head = withoutBase(HEAD).map((line) => (line.startsWith('permissions') ? 'permissions: [push]' : line))
     const draft = doc([...head, 'merge: {draft: 배포 확인, hold: 옛 이유}'])
     const legacy = doc([...head, 'merge: {hold: 옛 이유}'])
     assert.equal(readSpecFrontmatter(draft).format, 'frontmatter')
     assert.equal(readSpecFrontmatter(legacy).format, 'frontmatter')
-    assert.equal(specHold(draft), '배포 확인')
-    assert.equal(specHold(legacy), '옛 이유')
   })
 
   test('pr-ready 허락은 시작 메시지에 Ready 전환을 싣는다', () => {
@@ -533,7 +530,7 @@ describe('옛 실행 줄', () => {
     const start = HEAD.length + 2
     assert.deepEqual(
       errors.map((e) => e.line),
-      [start + 2, start + 3, start + 4, start + 8],
+      [start + 2, start + 3, start + 8],
     )
   })
 
@@ -543,7 +540,6 @@ describe('옛 실행 줄', () => {
     '- **허락:** push 까지만 한다.',
     'worker 선택: `codex` `m` effort `low`. 행: impl. 이유: x.',
     '담당: 아래 경로 `src/a/**`',
-    '**머지 보류**: 배포 뒤',
     '번호 예약: adr docs name',
     'experiment: x. 후보: `a` `b` effort `c` / `d` `e` effort `f`',
     '- **experiment:** old',

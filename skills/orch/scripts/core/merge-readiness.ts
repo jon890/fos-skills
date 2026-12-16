@@ -9,7 +9,7 @@
 // 조회 실패(ok: false)는 그 값을 쓰는 조건 가운데 출력 순서가 가장 앞인 조건 자리에 lookup 이유 하나로 낸다.
 
 import { underPublic } from './knowledge-public.ts'
-import { boardHold, judgeMigrations, judgeReview, maxByModule, migrationOf } from './auto-merge.ts'
+import { judgeMigrations, judgeReview, maxByModule, migrationOf } from './auto-merge.ts'
 import type { Migration, ReviewConfig, ReviewNote } from './auto-merge.ts'
 import type { BoardItem } from './board-details.ts'
 import { prNumbers } from './board-details.ts'
@@ -22,7 +22,7 @@ import { reviewCheckPassed } from './review-checks.ts'
 import { prIssueProblems } from './issue-text.ts'
 
 // 조건의 종류. 호출부는 이 값으로 only, skip 을 고르고 머지 큐는 이유의 종류로 보류 방식을 고른다
-export type ConditionKind = 'draft' | 'ci' | 'attempted' | 'threads' | 'conflict' | 'review' | 'evidence' | 'migration' | 'private' | 'hold' | 'plan' | 'issue' | 'public'
+export type ConditionKind = 'draft' | 'ci' | 'attempted' | 'threads' | 'conflict' | 'review' | 'evidence' | 'migration' | 'private' | 'plan' | 'issue' | 'public'
 // 이유의 종류. 조건의 종류에 mergeable(충돌 판정 불가), lookup(조회 실패), head(판단 중 HEAD 변경)를 더한다
 export type ReasonKind = ConditionKind | 'mergeable' | 'lookup' | 'head'
 // ready 는 「준비됨을 알려도 되나」, merge 는 「지금 머지해도 되나」 단계다. merge 단계에서 막는 조건은 ready 단계 조건을 모두 포함한다
@@ -67,9 +67,7 @@ export type Facts = {
   // PR 이 base 에 새로 더하는 계획 폴더
   newPlanDirs: string[]
   // PR 본문의 머지 보류 이유(비공개 낱말은 위치로 바꾼 것)
-  holdBody: string | null
   // 지시서의 머지 보류 이유(비공개 낱말은 위치로 바꾼 것)
-  specHold: string | null
   // 보드 항목 목록
   boardItems: BoardItem[]
   // PR 의 보드 항목에 연결한 이슈(docs/features/issue-tracking/design.md 의 "PR 본문의 이슈 참조").
@@ -336,37 +334,6 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
-    id: 'hold-spec',
-    kind: 'hold',
-    stage: 'merge',
-    scope: 'light',
-    evaluate: 4,
-    output: 9,
-    needs: () => ['specHold'],
-    judge(ctx) {
-      const hold = value(ctx, 'specHold')
-      return hold ? { reasons: [reason(this, 'hold-spec', hold, 'hold', `지시서 보류: ${hold}`)] } : {}
-    },
-  },
-  {
-    id: 'hold-board',
-    kind: 'hold',
-    stage: 'merge',
-    scope: 'light',
-    evaluate: 5,
-    output: 11,
-    needs: () => ['boardItems'],
-    judge(ctx) {
-      const items = value(ctx, 'boardItems') ?? []
-      const ids = new Set(matchBoardItems(items, String(ctx.pr.number), ctx.pr.branch, null)?.ids ?? [])
-      for (const item of items) {
-        const found = boardHold(item, ctx.pr.number, ctx.pr.repository, ids.has(boardId(item)))
-        if (found !== null) return { reasons: [reason(this, 'hold-board', `보드 보류: ${found}`, 'hold', `보드 보류: ${found}`)] }
-      }
-      return {}
-    },
-  },
-  {
     // 리뷰 설정이 없으면 루프는 어떤 PR 도 스스로 걸지 않는다. 설정만 보므로 값을 읽는 조건(스레드, PR 조회)보다 먼저 본다(설계 DECISION11)
     id: 'review-config',
     kind: 'review',
@@ -393,19 +360,6 @@ export const CONDITIONS: readonly Condition[] = [
       const count = value(ctx, 'threads') as string
       const reasons = count === '0' ? [] : [reason(this, 'threads', `미해결 리뷰 스레드 ${count} 개`, 'threads', `미해결 스레드 ${count}`)]
       return { reasons, summary: [`threads=${count}`] }
-    },
-  },
-  {
-    id: 'hold-body',
-    kind: 'hold',
-    stage: 'merge',
-    scope: 'light',
-    evaluate: 8,
-    output: 10,
-    needs: () => ['holdBody'],
-    judge(ctx) {
-      const hold = value(ctx, 'holdBody')
-      return hold ? { reasons: [reason(this, 'hold-body', hold, 'hold', `PR 본문 보류: ${hold}`)] } : {}
     },
   },
   {

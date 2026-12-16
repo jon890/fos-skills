@@ -482,11 +482,10 @@ describe('대상 고르기', () => {
   })
 
   test('이번 틱에 필수 체크 규칙을 읽지 못한 base 의 PR 은 이전 틱의 passed 로 걸지 않는다', () => {
-    // 첫 틱은 지시서 보류로 걸지 않고 CI passed 만 loop.json 에 남긴다
-    spec('specs', 'spec-a.md', ['feat-1'], ['- 머지 보류: 배포 뒤'])
-    github([pr(1)])
-    once()
+    // 첫 틱은 Draft 로 머지를 보류하고 CI passed 만 loop.json 에 남긴다
     spec('specs', 'spec-a.md', ['feat-1'])
+    github([pr(1, { isDraft: true })])
+    once()
     github([pr(1)], { rules: { kind: 'exit', code: 1, stderr: 'HTTP 502: Bad Gateway\n' } })
     const output = once()
     assert.match(output, /AUTO-MERGE-WAIT #1 CI 규칙을 읽지 못했다/)
@@ -495,11 +494,10 @@ describe('대상 고르기', () => {
   })
 
   test('CI 실패 알림을 보내지 못해 CI 기록이 이전 passed 로 남은 틱에도 그 틱의 롤업으로 CI failed 를 쓰고 걸지 않는다', () => {
-    // 첫 틱은 지시서 보류로 걸지 않고 CI passed 만 loop.json 에 남긴다
-    spec('specs', 'spec-a.md', ['feat-1'], ['- 머지 보류: 배포 뒤'])
-    github([pr(1)])
-    once()
+    // 첫 틱은 Draft 로 머지를 보류하고 CI passed 만 loop.json 에 남긴다
     spec('specs', 'spec-a.md', ['feat-1'])
+    github([pr(1, { isDraft: true })])
+    once()
     writeFileSync(join(tmp, 'send-fail'), '')
     github([pr(1, { statusCheckRollup: [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://ci.example.com/test' }] })])
     const output = once()
@@ -659,72 +657,27 @@ describe('리뷰', () => {
 })
 
 describe('보류 표시', () => {
-  test('지시서의 머지 보류 줄이 있으면 걸지 않는다', () => {
-    spec('specs', 'spec-a.md', ['feat-1'], ['- 머지 보류: 배포 뒤'])
-    github([pr(1)])
+  test('Ready PR 의 지시서, 본문, 보드에 옛 보류 줄이 있어도 자동 머지 큐에 건다', async () => {
+    config({ finish: { board: 'chosen.json' } })
+    spec('specs', 'spec-a.md', ['feat-1'], ['- 머지 보류: 지시서의 배포 대기'])
+    write(join(repo, 'chosen.json'), JSON.stringify({ items: [{ id: 'job', status: 'doing', pr: '#1', next: [{ text: '머지 보류: 보드의 배포 대기', done: false }] }] }))
+    github([pr(1)], { views: { 1: { body: '- 머지 보류: 본문의 배포 대기' } } })
     const output = once()
-    assert.match(output, /AUTO-MERGE-WAIT #1 지시서 보류: 배포 뒤/)
-    assert.deepEqual(events('AUTO-MERGE'), [])
-  })
-
-  test('PR 본문에만 머지 보류 줄이 있어도 걸지 않는다', () => {
-    spec('specs', 'spec-a.md', ['feat-1'])
-    github([pr(1)], { views: { 1: { body: '## 요약\n\n- 머지 보류: 본문의 배포 대기\n' } } })
-    const output = once()
-    assert.match(output, /AUTO-MERGE-WAIT #1 PR 본문 보류: 본문의 배포 대기/)
-    assert.deepEqual(events('AUTO-MERGE'), [])
-    assert.deepEqual(queueCalls(), [])
-  })
-
-  // 코디네이터가 허락한 범위(2026-11-21): 목록에 걸린 보류 이유는 값 없이 위치만 로그에 남긴다. 걸리지 않은 이유는 위 테스트처럼 그대로다.
-  // 가상 낱말만 쓴다
-  test('보류 이유에 비공개 낱말이 있으면 루프 로그에 값 대신 위치를 쓴다', () => {
-    const home = join(tmp, 'home')
-    mkdirSync(join(home, '.config', 'orch'), { recursive: true })
-    writeFileSync(join(home, '.config', 'orch', 'private-words.txt'), 'example-secret\n')
-    github([pr(1)], { views: { 1: { body: '## 요약\n\n- 머지 보류: example-secret 서버 확인 전\n' } } })
-    const words = { ORCH_PRIVATE_WORDS: join(home, '.config', 'orch', 'private-words.txt') }
-    const body = once(words)
-    assert.match(body, /AUTO-MERGE-WAIT #1 PR 본문 보류: 비공개 낱말이 있어 값을 생략한다\(PR 본문 3번째 줄\)/)
-    spec('specs', 'spec-a.md', ['feat-1'], ['- 머지 보류: EXAMPLE-SECRET 배포 뒤'])
-    const held = once(words)
-    assert.match(held, /AUTO-MERGE-WAIT #1 지시서 보류: 비공개 낱말이 있어 값을 생략한다\(지시서 \d+번째 줄\)/)
-    for (const output of [body, held]) assert.ok(!output.toLowerCase().includes('example-secret'), output)
-    assert.deepEqual(queueCalls(), [])
-  })
-
-  test('지시서에도 보류가 있으면 지시서 이유가 먼저다', () => {
-    spec('specs', 'spec-a.md', ['feat-1'], ['- 머지 보류: 지시서 이유'])
-    github([pr(1)], { views: { 1: { body: '- 머지 보류: 본문 이유' } } })
-    assert.match(once(), /AUTO-MERGE-WAIT #1 지시서 보류: 지시서 이유/)
+    assert.doesNotMatch(output, /AUTO-MERGE-WAIT #1/)
+    assert.deepEqual(await queued(), queueArgs('1'))
   })
 
   test('워크트리에서 부른 루프도 상대경로 지시서는 주 checkout 에서 읽는다', async () => {
     config({ finish: { specs_dir: 'custom-specs' } })
-    spec('custom-specs', 'spec-a.md', ['feat-1'], ['- 머지 보류: 주 checkout 의 배포 확인 대기'])
+    spec('custom-specs', 'spec-a.md', ['feat-1'])
     const worktree = join(tmp, 'worker')
     git(['worktree', 'add', '--detach', worktree, 'HEAD'])
-    // 같은 상대경로에 보류 없는 지시서가 있어도 주 checkout 의 지시서가 기준이다.
-    write(join(worktree, 'custom-specs', 'spec-a.md'), '- 브랜치: `feat-1`\n')
+    // 워크트리의 같은 상대 경로에는 대상 PR 과 다른 브랜치를 둔다.
+    write(join(worktree, 'custom-specs', 'spec-a.md'), '- 브랜치: `other`\n')
     github([pr(1)])
-    const held = loop({}, worktree)
-    assert.equal(held.status, 0, held.output)
-    assert.match(held.output, /AUTO-MERGE-WAIT #1 지시서 보류: 주 checkout 의 배포 확인 대기/)
-    assert.deepEqual(events('AUTO-MERGE'), [])
-    assert.deepEqual(queueCalls(), [])
-    spec('custom-specs', 'spec-a.md', ['feat-1'])
     const released = loop({}, worktree)
     assert.equal(released.status, 0, released.output)
     assert.deepEqual(await queued(), queueArgs('1'))
-  })
-
-  test('pr 칸에 그 번호가 든 보드 항목에 끝나지 않은 머지 보류 줄이 있으면 걸지 않는다', () => {
-    config({ finish: { board: 'chosen.json' } })
-    write(join(repo, 'chosen.json'), JSON.stringify({ items: [{ id: 'job', status: 'doing', pr: '#1', next: [{ text: '머지 보류: 배포 창 대기', done: false }] }] }))
-    github([pr(1)])
-    const output = once()
-    assert.match(output, /AUTO-MERGE-WAIT #1 보드 보류: 머지 보류: 배포 창 대기/)
-    assert.deepEqual(events('AUTO-MERGE'), [])
   })
 
   test('보드 파일이 JSON 이 아니면 걸지 않고 WATCH-ERROR auto-merge 로 알린다', () => {
@@ -737,13 +690,12 @@ describe('보류 표시', () => {
     assert.match(String(errors[0].text), /^auto-merge: 보드를 읽지 못했다/)
   })
 
-  test('등록한 지시서 폴더를 읽지 못한 틱에는 자동 머지를 걸지 않는다', () => {
+  test('읽지 못한 지시서 폴더가 있어도 다른 Run 에서 찾은 PR 은 자동 머지 큐에 건다', async () => {
     write(join(repo, 'unreadable-specs'), '')
     write(orchFile('state', 'loop-runs', 'run_b.json'), JSON.stringify({ run: 'run_b', specs_dir: 'unreadable-specs', registered_at: '2026-01-02T00:00:00Z' }))
     github([pr(1)])
     once()
-    assert.deepEqual(events('AUTO-MERGE'), [])
-    assert.ok(events('WATCH-ERROR').some((row) => String(row.text).startsWith('auto-merge: 지시서를 읽지 못해 머지 보류를 확인할 수 없다')))
+    assert.deepEqual(await queued(), queueArgs('1'))
   })
 })
 

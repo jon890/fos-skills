@@ -9,7 +9,7 @@
 | ID | 해결 방법 | PR |
 | --- | --- | --- |
 | REQ1 | 조건을 `core/merge-readiness.ts` 의 조건 표 하나에 둔다. 머지 전 검사, 머지 큐, 루프는 `lib/merge-readiness.ts` 의 `checkReadiness` 를 부르고 범위(`light`, `full`)만 고른다. 체크 상태도 `core/checks.ts` 의 `judgeChecks` 하나가 정한다 | PR1, PR2, PR3 |
-| REQ2 | 조건마다 단계(`ready`, `merge`)를 둔다. 보류 세 가지(지시서, PR 본문, 보드)는 `merge` 단계다. 머지 전 검사는 `ready` 단계 이유로만 실패하고 `merge` 단계 이유를 `HOLD` 줄로 낸다. 머지 큐와 루프는 두 단계 이유 모두에 멈춘다. 머지 큐가 보드 보류를 읽기 시작한다 | PR5 |
+| REQ2 | 조건마다 단계(`ready`, `merge`)를 둔다. 머지 전 검사는 `ready` 단계 이유로만 실패하고 `merge` 단계 이유를 `HOLD` 로 알린다. 머지 큐와 루프는 두 단계 이유에 따라 기다린다. 현재 보류 기준은 [Draft 보류 기술 설계](../merge-hold-draft/design.md)가 정한다 | PR5 |
 | REQ3 | 조건 표의 `draft` 조건을 머지 전 검사와 머지 큐에도 적용한다. 지금은 루프만 본다. 예외를 두지 않으므로 "draft 로 CI 미루기" 옵션을 먼저 없앤다(아래 "draft 로 CI 를 미루는 옵션 제거") | PR4, PR5 |
 | REQ4 | `judgeChecks` 가 지금 HEAD 의 체크가 하나도 없으면 `none` 을 낸다. 설정 `queue.allow_no_checks` 가 true 일 때만 통과로 본다. 체크 대기(`waitChecks`)도 같은 함수를 써서 첫 체크가 나타날 때까지 기다린다 | PR6 |
 | REQ5 | 조건 표의 `review-config` 조건을 "루프가 스스로 거는 머지"(`ask.auto`)에만 적용하고, 기능 PR 인지는 더 이상 보지 않는다 | PR7 |
@@ -35,7 +35,7 @@
   └─ lib/merge-readiness.ts      snapshot adapter. gh, git, 보드, 지시서, 설정을 읽어 snapshot 값을 채운다
        └─ core/merge-readiness.ts  조건 표와 판단. snapshot 값을 받아 이유 목록이나 「더 읽을 값」 을 낸다
             ├─ core/checks.ts              체크 상태 판단(judgeChecks)
-            ├─ core/auto-merge.ts          리뷰 판단(judgeReview), 보류 줄 읽기, 마이그레이션 번호 판단
+            ├─ core/auto-merge.ts          리뷰 판단(judgeReview), 마이그레이션 번호 판단
             └─ core/integration-evidence.ts 통합 테스트 기록 판단
 ```
 
@@ -46,7 +46,7 @@
 | `lib/merge-readiness.ts`(신규) | 값 하나하나를 읽는 함수, core 가 달라는 값만 읽어 다시 묻는 반복, `checkReadiness`. 스레드 기본 명령, mergeable `UNKNOWN` 재시도, 비공개 낱말로 이유 가리기도 여기 둔다 | 조건의 뜻과 순서. 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다 |
 | `queue/steps/gate.ts` | `gateReasons` 가 `checkReadiness` 를 부르는 얇은 함수가 된다. 이유 종류를 머지 큐의 동작(충돌 처리, worker 알림, 일반 보류)으로 옮기는 `holdWith` 는 남는다 | 조건 판단 |
 | `queue/steps/checks.ts` | 체크를 기다리는 일. 끝났는지는 `judgeChecks` 로 본다 | 실패, 진행 중, 미등장의 정의 |
-| `queue/steps/spec-hold.ts` | 지시서 찾기(`specTargets`). 보류 판단(`mergeHold`, `refuseSpecHold`)은 `checkReadiness` 호출로 바뀐다 | 보류 판단 |
+| `queue/steps/spec-hold.ts` | Draft 를 확인하는 코드는 `queue/steps/gate.ts` 의 `checkReadiness` 호출로 옮겼다 | Draft 확인 |
 | `loop/steps/auto-merge.ts` | 대상 고르기, 이미 건 HEAD 기록, 마이그레이션 순서, 큐 띄우기, 알림 | PR 하나가 준비됐는지의 판단 |
 
 module 을 하나로 묶는 근거는 deletion test 다. `core/merge-readiness.ts` 를 지우면 조건 목록이 머지 전 검사, 머지 큐, 루프 세 곳에 다시 흩어진다.
@@ -60,11 +60,11 @@ seam 은 snapshot 값이다. 값을 만드는 쪽이 실제로 둘이라 가상�
 | 호출부 | 지금 | 바뀐 뒤 |
 | --- | --- | --- |
 | `orch queue gate` | `loadPr` → (`--wait` 면 `waitChecks`) → `gateReasons` → `mergeHold` 로 `HOLD` 한 줄 | `loadPr` → (`--wait` 면 `waitChecks`) → `checkReadiness(full)`. `ready` 단계 이유가 있으면 `GATE-FAIL`, `merge` 단계 이유는 `HOLD` 줄 |
-| 머지 큐 차례 시작 | `refuseSpecHold` | `checkReadiness(full, only: hold·draft)`. base 최신화와 체크 대기 전에 빨리 멈춘다 |
+| 머지 큐 차례 시작 | `refuseSpecHold` | `checkReadiness(full, only: draft)`. base 최신화와 체크 대기 전에 빨리 멈춘다 |
 | 머지 큐 체크 대기 실패 뒤 | `gateReasons('none')` | `checkReadiness(full, skip: ci)`. 체크 이유는 대기가 낸 것을 쓴다 |
 | 머지 큐 머지 전 | `gateReasons('failed')` → `holdWith` | `checkReadiness(full)` → `holdWith` |
 | 머지 큐 머지 직전(base 재판정 루프 안) | HEAD 다시 읽기, 체크를 캐시 없이 다시 읽기, `migrationReasons` | `checkReadiness(full, only: ci·migration, fresh)`. 캐시 없이 읽은 체크 값에 HEAD 가 붙어 있어 HEAD 변경도 이 호출에서 함께 걸린다. 원격 브랜치 HEAD 대조는 머지 큐에 남는다 |
-| 머지 큐 `gh pr merge` 바로 앞 | 중단 확인, 큐 잠금 확인, `refuseSpecHold` | 같은 자리에서 `checkReadiness(full, only: hold·draft)`. 보류 확인이 지금처럼 마지막 확인이다 |
+| 머지 큐 `gh pr merge` 바로 앞 | 중단 확인, 큐 잠금 확인, `refuseSpecHold` | 같은 자리에서 `checkReadiness(full, only: draft)`. Draft 확인이 마지막 확인이다 |
 | 루프 자동 머지 | `judgeTarget` 이 차례로 보고 첫 이유에서 멈춤 | `checkReadiness(light, auto, stopAtFirst, skip: migration)`. 틱이 읽은 값과 루프의 읽기 함수는 `known` 으로 넘긴다 |
 | `finish-pr.ts` | 머지 전 조건을 보지 않는다 | 바뀌지 않는다(DECISION8) |
 | 루프 CI 감시(`loop/steps/ci.ts`) | `ciState` | 같은 함수 이름으로 `judgeChecks` 를 쓴다. PR6 전까지 출력과 이벤트는 그대로다 |
@@ -97,7 +97,7 @@ type Readiness = { reasons: Reason[]; notes: string[]; summary: string; basis: s
 ```
 
 - 대상 HEAD 는 호출부가 정해 넘긴다. 머지 큐는 `loadPr` 가 읽은 HEAD 이고 루프는 그 틱의 열린 PR 목록에 있는 HEAD 다. 이미 MERGED 이거나 OPEN 이 아닌 PR 은 호출부가 지금처럼 먼저 처리한다.
-- `Reason.kind` 는 지금의 `GateKind` 에 `draft`, `hold`, `attempted`, `head` 를 더한 것이다. `code` 는 `ci-failed`, `ci-pending`, `ci-none`, `hold-spec`, `hold-body`, `hold-board`, `review-missing` 처럼 더 잘게 나눈 이름이다. 호출부와 테스트는 문구가 아니라 `kind` 와 `code` 로 나눈다.
+- `Reason.kind` 는 지금의 `GateKind` 에 `draft`, `attempted`, `head` 를 더한 것이다. `code` 는 `ci-failed`, `ci-pending`, `ci-none`, `review-missing` 처럼 더 잘게 나눈 이름이다. 호출부와 테스트는 문구가 아니라 `kind` 와 `code` 로 나눈다.
 - `text` 는 머지 전 검사와 머지 큐가 내는 문구이고 `wait` 는 루프의 대기 문구다. 두 문구를 조건 옆에 함께 둔다.
 - `notes` 는 막지 않고 보이기만 하는 줄(통합 테스트 생략), `summary` 는 큐 로그의 `fails=0 threads=0 mergeable=MERGEABLE`, `basis` 는 리뷰 통과 근거(`AUTO-MERGE-BASIS`)다.
 - `blocksReady(readiness)` 는 `ready` 단계 이유가 있는지, `blocksMerge(readiness)` 는 이유가 하나라도 있는지다. `merge` 단계에서 막는 조건은 `ready` 단계 조건을 모두 포함한다.
@@ -132,10 +132,8 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | --- | --- | --- | --- |
 | `checks` | 지금 HEAD 의 롤업 행과 필수 체크 이름 | gh PR 조회(HEAD 별 공유 캐시 `checkSnapshot`, `fresh` 면 캐시 없이), 저장소 규칙 API. 루프는 틱의 롤업과 CI 감시가 읽은 이름을 넘긴다 | light |
 | `labels` | PR 의 라벨 이름 | gh PR 조회(`labels,headRefOid`), 캐시 없음. `queue.required_rules` 에 `when.label` 이 있을 때만 읽는다 | light |
-| `specHold` | 지시서의 `머지 보류:` 이유 | 지시서 파일(`specTargets`) | light |
-| `boardItems` | 보드 항목 목록 | 보드 파일을 한 번 읽는다. 파일이 없으면 빈 목록이다. 이 PR 의 항목 찾기와 `머지 보류` 줄 읽기는 core 가 한다 | light |
+| `boardItems` | 보드 항목 목록 | 보드 파일을 한 번 읽는다. 파일이 없으면 빈 목록이다. 이 PR 의 이슈 연결을 찾는 데 쓴다 | light |
 | `threads` | 미해결 리뷰 스레드 수 | 스레드 명령 | light |
-| `holdBody` | PR 본문의 `머지 보류:` 이유 | gh PR 조회(`body`), 캐시 없음 | light |
 | `reviewRollup` | 리뷰 체크를 볼 롤업 | gh PR 조회(`statusCheckRollup,headRefOid`), 캐시 없음. 리뷰 설정이 없으면 읽지 않는다 | light |
 | `reviewQuota` | 실패한 리뷰 체크 가운데 리뷰 계정의 사용 한도로 실패한 체크 이름 | 실패한 리뷰 체크의 체크 실행 요약(REST `check-runs/<id>`), 없으면 job 로그(REST `actions/jobs/<id>/logs`). 문구는 core 의 `REVIEW_QUOTA_PHRASES` 다. 실패한 리뷰 체크가 없으면 읽지 않고, 읽지 못한 체크는 한도로 보지 않는다 | light |
 | `receipts` | 믿는 봇의 영수증 목록이나 봇이 거절한 이유 | `lib/review-bot.ts`. 리뷰 체크가 이미 성공했고 명시한 미반영 지적이 없으면 조회를 생략한다 | light |
@@ -147,15 +145,15 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | `acceptedCommits` | 통합 테스트 기록의 커밋 가운데 지금 HEAD 로 인정되는 것 | core 의 `integrationCandidates(body, head, needs)` 가 확인이 필요한 커밋만 고르고 lib 가 그 커밋만 git 으로 확인한다(`acceptsVerifiedCommit`) | full |
 | `privateWords` | 본문, 댓글, 리뷰에서 찾은 위치와 읽지 못한 곳 | REST 세 곳. 목록이 비었거나 비공개 저장소면 읽지 않는다 | full |
 
-- gh PR 조회는 지금 호출 단위 그대로 값 하나에 한 번이다(DECISION9). 루프는 한 번의 조회(`statusCheckRollup,files,body,headRefOid`)로 `holdBody`, `reviewRollup`, `files` 를 함께 채우는 읽기 함수를 `known` 으로 넘긴다. 지금 루프의 호출 수가 그대로다.
+- 루프는 캐시 없는 한 번의 PR 조회(`statusCheckRollup,files,headRefOid`)를 리뷰 체크와 마이그레이션 판정에 쓴다.
 - `ok: false` 는 조회 실패다. 그 값을 쓰는 조건이 범위에 있으면 `lookup` 이유가 값 하나에 한 번 나온다. 단계는 그 값을 쓰는 조건 가운데 가장 이른 단계다(스펙 DECISION11). `wait` 가 있으면 루프는 그 문구로 대기 줄을 쓴다.
 - adapter 가 모르는 값 이름을 core 가 달라고 하면 lib 는 `ok: false` 를 채운다. 빠뜨린 값이 통과로 읽히지 않는다.
 - `receipts` 는 세 갈래다. 영수증 목록, 봇이 남긴 거절(지적, 봇의 미해결 줄 댓글)과 조회 실패다. 거절은 `ok: true` 의 값이고 `review` 이유가 된다. 조회 실패는 `ok: false` 에 `wait` 를 함께 두어 루프에서 지금처럼 대기 줄로 남는다.
 - 명령줄에 지적을 지정하면 영수증을 고르기 전에 PR 과 지적 ID 가 적힌 Orca 결정 질문을 조회한다. 질문과 같은 스레드에서 코디네이터 Run 또는 터미널이 보낸 최신 회신이 `반영하지 않음` 이면 그 지적만 차단 목록에서 뺀다. 머지 큐는 머지 직전에 다시 확인하고, 머지가 확인된 뒤 지적과 질문, 회신 ID 를 큐 로그에 쓴다.
 - `COMMENTED` 리뷰의 본문이 비어 있고 그 리뷰에 속한 댓글을 모두 확인해 차단 지적이 빠졌다면, 부모 리뷰를 별도의 지적으로 세지 않는다. 리뷰 본문, 변경 요청 상태와 다른 미해결 지적은 각각 검사한다.
 - `head` 는 그 값을 읽을 때 gh 가 돌려준 HEAD 다. `pr.head` 와 다른 값이 하나라도 있으면 core 는 다른 이유를 모두 버리고 `head` 이유 하나만 돌려준다(REQ6). 옛 HEAD 로 읽은 충돌이나 스레드로 큐에서 빼거나 worker 에게 알리지 않게 한다.
-- 보류 이유는 adapter 가 읽을 때 비공개 낱말을 위치로 바꾼다(`redactLine`). 나머지 이유 문구는 `checkReadiness` 가 돌려주기 직전에 가린다(`mask`).
-- 지시서 폴더와 보드 파일은 "없음" 과 "읽지 못함" 을 구분한다. 없으면 보류 없음이고 읽지 못하면 `ok: false` 다. 지금 `specFiles` 와 `findBoardItems` 는 읽기 실패를 빈 결과로 돌려주므로, `specTargets` 가 읽지 못한 폴더를 함께 돌려주게 넓힌다(PR5).
+- `checkReadiness` 는 이유 문구의 비공개 낱말을 반환 직전에 가린다(`mask`).
+- 이슈 연결을 확인할 때 보드 파일이 없으면 빈 목록으로 보고, 파일을 읽지 못하면 `ok: false` 로 알린다.
 
 ### 조건 표
 
@@ -169,11 +167,8 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | 2 | 2 | `ci-pending` | ci | ready | light | `체크가 아직 끝나지 않았다(진행 중 <n>, 나타나지 않은 필수 체크 <이름>)` | `CI pending` |
 | 2 | 2 | `ci-none` | ci | ready | light | `PR 에 CI 체크가 하나도 없다` | `CI pending` |
 | 3 | 없음 | `attempted` | attempted | merge | light, auto 만 | 없음 | `이미 건 HEAD` |
-| 4 | 9 | `hold-spec` | hold | merge | light | `<이유>` | `지시서 보류: <이유>` |
-| 5 | 11 | `hold-board` | hold | merge | light | `보드 보류: <줄>` | `보드 보류: <줄>` |
 | 6 | 없음 | `review-config` | review | merge | light, auto 만 | 없음 | `자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다` |
 | 7 | 3 | `threads` | threads | ready | light | `미해결 리뷰 스레드 <n> 개` | `미해결 스레드 <n>` |
-| 8 | 10 | `hold-body` | hold | merge | light | `<이유>` | `PR 본문 보류: <이유>` |
 | 9 | 5 | `review-missing`, `review-wait` | review | ready (Draft 는 merge) | light | `HEAD <앞 8자리> 에 <없는 것>이 없다` 나 봇이 거절한 이유 | 같다 |
 | 10 | 7 | `migration` | migration | ready | light | 지금 문구 그대로 | 루프는 묻지 않는다(DECISION5) |
 | 11 | 4 | `conflict`, `mergeable` | conflict, mergeable | ready | full | 지금 문구 그대로 | 없음 |
@@ -184,7 +179,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 
 - `head` 는 표의 조건이 아니다. HEAD 가 붙은 값이 snapshot 에 들어올 때마다 core 가 먼저 보고, 다르면 조건을 더 보지 않는다. 문구는 `검사 중 HEAD 가 바뀌었다 checked=<8자리> now=<8자리>` 이고 `wait` 는 `HEAD 가 바뀌었다` 다.
 - 리뷰 설정이 없으면 9번은 보지 않는다. 8번은 그때만 걸린다.
-- `review-config` 는 PR7 부터 보드 보류 바로 뒤, 스레드 조회 앞에서 본다(DECISION11).
+- `review-config` 는 스레드 조회 앞에서 리뷰 설정을 확인한다(DECISION11).
 - 체크의 조회 실패는 `wait` 를 따로 둔다. 필수 체크 규칙을 읽지 못했으면 `CI 규칙을 읽지 못했다`, 그 틱의 CI 감시가 값을 주지 않았으면 `CI 없음` 이다. 지금 문구와 같다.
 
 ### 체크 판단
@@ -222,7 +217,7 @@ work-board 의 `ciPassed` 는 이번에 바꾸지 않는다(스펙 DECISION9).
 - `review-missing` 이면 지금처럼 `AUTO-MERGE-NO-REVIEW` 를 HEAD 마다 한 번 보낸다. HEAD 가 바뀐 것이 먼저 걸리므로 옛 HEAD 로 이 알림을 보내지 않는다.
 - 보드 파일을 읽지 못하면 지금처럼 그 틱의 자동 머지 전체를 건너뛴다. 루프가 틱에 한 번 읽은 항목 목록을 `known` 으로 넘긴다. 지금은 PR 마다 `findBoardItems` 가 파일을 다시 읽는데, 그 읽기가 없어진다.
 - `lib/board-queries/board-merge-queue.ts` 의 줄 파싱은 고치지 않는다. work-board 의 `WAIT_TEXTS` 는 PR7 이 "리뷰 설정 없음" 정규식 한 줄만 `^(?:기능 )?자동 머지는 queue\.auto_review` 로 넓힌다. 창 표시는 지금처럼 "독립 리뷰 설정 없음" 이다(스펙 DECISION13).
-- 테스트 하나가 조건 표의 `wait` 문구를 고정 목록과 대조하고, 그 목록의 문구가 `WAIT_TEXTS` 의 정규식에 맞는지 본다. 정규식이 없어 창에 그대로 보이는 문구(`PR 본문 보류: …`, `HEAD 가 바뀌었다`)는 같은 테스트에 따로 적어 둔다. 문구를 바꾸면 이 테스트가 먼저 실패한다.
+- 테스트 하나가 조건 표의 `wait` 문구를 고정 목록과 대조하고, 그 목록의 문구가 `WAIT_TEXTS` 의 정규식에 맞는지 본다. 정규식이 없어 창에 그대로 보이는 문구(`HEAD 가 바뀌었다`)는 같은 테스트에 따로 적어 둔다. 문구를 바꾸면 이 테스트가 먼저 실패한다.
 
 ### 머지 전 검사와 머지 큐의 출력
 
@@ -230,11 +225,9 @@ work-board 의 `ciPassed` 는 이번에 바꾸지 않는다(스펙 DECISION9).
 | --- | --- | --- |
 | `head` 이유 | `GATE-FAIL` 과 그 이유 하나 | `holdWith` 가 가장 먼저 보고 다시 시도할 수 있는 보류(`HeadChanged`)로 던진다 |
 | `ready` 단계 이유 | `GATE-FAIL <PR>` 과 이유 줄. 지금과 같다 | `holdWith` 가 종류로 나눈다. `conflict` 는 충돌 처리, `threads`, `evidence`, `migration`, `private` 는 worker 알림, 나머지는 일반 보류다 |
-| `merge` 단계 이유(`hold`) | 보류마다 `HOLD <text>` 한 줄. 종료 코드에 넣지 않는다 | `GATE-HOLD <text>` 와 `STOP <PR> 머지 보류: <text>` |
+| Draft | `HOLD <이유>` 한 줄. 준비 조건이 통과하면 종료 코드 0 | `GATE-HOLD <이유>` 와 `STOP <PR> <이유>` |
 | Draft (`draft`, merge 단계) | `HOLD <text>` | `GATE-HOLD <text>` 와 `STOP <PR> <text>` |
-| 보류를 확인하지 못함(`lookup`, merge 단계) | `HOLD <읽지 못한 이유>` | 멈춘다 |
 
-지금은 지시서 보류가 있으면 PR 본문 보류를 내지 않고, 머지 전 검사는 본문을 읽지 못해도 보류 없음으로 넘어간다. PR5 뒤에는 있는 보류를 모두 내고 읽지 못한 것도 알린다.
 
 ### 설정
 
@@ -275,8 +268,8 @@ doctor 는 아래를 찾으면 `DRAFT-CI-RETIRED <자리>` 경고를 낸다. 종
 
 - **조회 실패**: 통과로 보지 않는다. 값 하나에 `lookup` 이유 하나다. gh 재시도 횟수와 간격(`MERGE_QUEUE_GH_RETRIES`, `MERGE_QUEUE_GH_RETRY_SECONDS`)은 호출부가 `ReadOptions` 로 넘긴 지금 값을 쓴다.
 - **판단 중 HEAD 변경**: 값마다 읽은 HEAD 를 대조하고, 다르면 그 이유 하나만 남긴다. 머지 큐는 다시 시도하고, 머지 전 검사는 실패로 내고, 루프는 다음 틱에 다시 본다.
-- **판단과 머지 사이**: 머지 큐가 머지 직전에 체크(캐시 없이, HEAD 포함)와 마이그레이션을 다시 묻고, `gh pr merge` 바로 앞에서 보류와 draft 를 다시 물은 뒤 `--match-head-commit` 으로 머지한다. 확인의 자리와 순서가 지금과 같다.
-- **루프의 gh 비용**: 가벼운 범위에서 gh 를 부르는 값은 스레드, PR 조회 한 번, 영수증뿐이고 앞 조건을 모두 넘은 PR 만 읽는다. 후보 하나에 두세 번으로 지금과 같다. REQ6 으로 PR 조회가 캐시를 쓰지 않게 되지만 이 조회까지 오는 PR 은 CI 가 통과했고 보류와 미해결 스레드가 없는 PR 뿐이다. 리뷰 설정이 없는 저장소에서는 모든 PR 이 8번에 걸리므로 PR7 이 8번을 gh 조회 앞으로 옮겨 틱마다의 헛된 조회를 없앤다(DECISION11).
+- **판단과 머지 사이**: 머지 큐가 머지 직전에 체크(캐시 없이, HEAD 포함)와 마이그레이션을 다시 묻고, `gh pr merge` 바로 앞에서 Draft 인지 다시 확인한 뒤 `--match-head-commit` 으로 머지한다. 확인의 자리와 순서가 지금과 같다.
+- **루프의 gh 비용**: 가벼운 범위에서 gh 를 부르는 값은 스레드, PR 조회 한 번, 영수증뿐이고 앞 조건을 모두 넘은 PR 만 읽는다. 후보 하나에 두세 번으로 지금과 같다. REQ6 으로 PR 조회가 캐시를 쓰지 않게 되지만 이 조회까지 오는 PR 은 CI 가 통과했고 Draft 가 아니고 미해결 스레드가 없는 PR 뿐이다. 리뷰 설정이 없는 저장소에서는 모든 PR 이 8번에 걸리므로 PR7 이 8번을 gh 조회 앞으로 옮겨 틱마다의 헛된 조회를 없앤다(DECISION11).
 - **머지 전 검사와 머지 큐의 gh 비용**: 값을 읽는 호출은 지금 것을 그대로 옮긴다. 조회를 합쳐 호출 수를 줄이는 일은 이번 범위가 아니다.
 - **보드 읽기**: 머지 전 검사와 머지 큐가 새로 보드 파일을 읽는다. 잠금 없이 한 번 읽는다. 보드는 옆 파일에 쓰고 rename 하므로 반쯤 쓰인 파일을 읽지 않는다. 읽지 못하면 `merge` 단계의 `lookup` 이유라 직접 머지가 멈춘다.
 - **배포 순서**: PR6 이 머지되면 체크가 없는 PR 은 준비 안 됨이 된다. CI 가 없는 저장소는 플러그인을 갱신한 뒤 `queue.allow_no_checks` 를 켠다. 이전 버전은 이 키를 설정 오류로 보므로 키를 먼저 넣지 않는다.

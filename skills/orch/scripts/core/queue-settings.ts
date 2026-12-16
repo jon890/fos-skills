@@ -10,11 +10,6 @@ export function allowNoChecksOf(config: Config): boolean {
   return readKeys(config, 'queue', ['allow_no_checks']).allow_no_checks
 }
 
-// queue.hold_check. 없으면 null 이고 비지 않은 한 줄이 아니면 ConfigError 다
-export function holdCheckOf(config: Config): string | null {
-  return readKeys(config, 'queue', ['hold_check']).hold_check ?? null
-}
-
 // queue.block_skipped_required. 없으면 false 이고 참거짓이 아니면 ConfigError 다
 export function blockSkippedRequiredOf(config: Config): boolean {
   return readKeys(config, 'queue', ['block_skipped_required']).block_skipped_required

@@ -21,7 +21,7 @@ gh 가 GitHub 에 연결하지 못하면 루프는 `loop.log` 에 그 틱의 `LO
 Draft 의 CI 도 감시하고 같은 HEAD 의 통과와 실패 이벤트를 보낸다. 봇 리뷰 요청을 설정했으면 Draft 의 리뷰도 요청한다. 같은 HEAD 의 CI 를 통과한 Draft PR 이 있으면 worker 를 머지 대기로 본다.
 
 CI 실패, 충돌, 멈춤과 조회 실패는 기존 중복 억제 규칙을 따른다. 보내지 못하면 NOTICE-FAIL 을 기록하고 다음 틱에서 다시 시도한다. Run 없는 옛 루프는 로그에만 남긴다.
-`queue.hold_check` 와 같은 이름의 검사가 실패하면 PR 본문을 조회한다. 같은 HEAD 의 본문에 `머지 보류:` 줄이 있으면 그 검사 이름을 worker 메시지와 `CI-FAILED` 알림에서 뺀다. 보류 검사만 실패했으면 `loop.log` 에 `CI-HOLD` 를 남긴다. 같은 HEAD 에서 보류 줄이 사라지거나 다른 검사가 실패하면 `CI-FAILED` 를 보낸다.
+Draft 와 Ready PR 에서 검사 실패는 같은 알림 절차를 따른다. 옛 `queue.hold_check` 설정은 `orch doctor` 가 삭제 명령을 안내한다.
 리뷰 체크가 리뷰 계정의 사용 한도로 실패하면 고칠 실패가 아니라 worker 에게 보내지 않는다. `CI-FAILED` 에 한도 실패와 초기화 시각만 적는다. 판정은 [`overlay.md`](overlay.md) 의 리뷰 체크 한도와 같다.
 한도는 리뷰 계정 전체의 장애라, 같은 초기화 시각의 한도를 알린 지 12시간 안이면 다른 PR 이나 새 HEAD 의 같은 실패는 다시 알리지 않고 `loop.log` 에 `CI-QUOTA` 만 남긴다(`state/review-outage.json`).
 DONE-SUSPECT 는 준비 근거 없는 완료 보고, WORKER-LOST 는 끊긴 worker 를 뜻한다. 완료·끊김 이벤트와 보드 PR 연결도 루프가 맡는다. 첫 루프 틱은 지난 완료 보고를 알리지 않는다. WORKER-LOST 도 그 Run 의 기록이 없으면 이미 끊긴 dispatch 를 알리지 않고 기록만 남긴다. 기록이 있는 뒤부터, task 가 끝나지 않은 dispatch 가 새로 끊기면 그 틱에 바로 보낸다. 같은 틱에 여러 건이면 본문 하나에 모은다.

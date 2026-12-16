@@ -30,7 +30,7 @@
 //     3. 대상: Run id 와 지시서 폴더가 둘 다 있는 Run 의 지시서(lib/pr/last-pr.ts 의 specFiles)의 `브랜치:` 줄에 든 내 열린 PR 이다.
 //        상대 맥 설정이 있으면 이 맥이 맡은 PR 만 판정한다.
 //        같은 브랜치는 앞 Run 의 것이다. Run id 가 없는 칸은 큐의 --run 과 알림의 Run 을 정할 수 없어 보지 않는다.
-//        보드 파일이 있으면 한 번 읽는다. 읽지 못하면 `보드를 읽지 못했다: <이유>` 로 걸지 않는다. 보류 표시를 놓친 채 걸지 않으려는 것이다.
+//        보드 파일이 있으면 한 번 읽는다. 읽지 못하면 `보드를 읽지 못했다: <이유>` 로 걸지 않는다. 연결된 이슈를 확인하기 위해서다.
 //        판정은 lib/pr/merge-readiness.ts 의 checkReadiness(light, auto, stopAtFirst, skip: migration)다. 조건, 순서, 대기 문구는
 //        core/merge-readiness.ts 의 조건 표가 소유한다(ADR-037). 처음 걸린 이유의 wait 로 `AUTO-MERGE-WAIT #<PR> <wait>` 를 로그에만 쓰고 넘어간다.
 //        머지 큐가 before-merge 의 base 합치기 요청 한도로 보류한 PR(state/hook-update-limit.json, lib/queue/hook-update-limit.ts)은 기록의 HEAD 가
@@ -39,10 +39,9 @@
 //        이 단계가 넘기는 값(known)은 아래다. 그 밖의 값(봇 영수증)은 checkReadiness 가 읽는다.
 //        - 체크: 이번 틱의 롤업(OwnPr.rollup)을 CI 감시가 읽은 필수 체크 이름(ciNames)으로 판단한다(core/checks.ts 의 currentChecks).
 //          CI 감시의 기록(ci)은 보지 않는다. 그 PR 의 base 규칙을 읽지 못했으면 `CI 규칙을 읽지 못했다`, 이번 틱에 이름이 없으면 `CI 없음` 이다.
-//        - 지시서 보류: lib/pr/spec-targets.ts 에서 읽는다. 조회가 실패한 틱에는 자동 머지를 걸지 않는다. 이유에 비공개 낱말이 있으면 위치로 바꾼다(redactLine).
 //        - 보드 항목: 위에서 한 번 읽은 목록.
 //        - 미해결 스레드: THREADS_CMD(없으면 defaultThreadsCmd)를 저장소 폴더에서 OWNER, REPO, PR, GH_HOST 와 ORCH_GH_CACHE=0(gh 캐시를 쓰지 않는다)으로 돌린다. 숫자가 아니면 조회 실패다.
-//        - PR 본문 보류와 리뷰 체크: gh pr view --json statusCheckRollup,files,body,headRefOid 한 번(캐시 없음)을 나눠 쓴다. 본문 보류도 redactLine 을 거친다.
+//        - 리뷰 체크와 마이그레이션 파일: gh pr view --json statusCheckRollup,files,headRefOid 한 번(캐시 없음)을 나눠 쓴다.
 //          읽은 headRefOid 를 두 값에 붙여, 틱이 읽은 HEAD 와 다르면 `HEAD 가 바뀌었다` 로 기다린다.
 //          그 조회의 files 는 4 의 마이그레이션 판정에 쓴다. files 가 100개 이상이면 lib/pr/pr-files.ts 가 REST 로 다시 읽는다.
 //          REST 가 3000개에서 잘리면 같은 함수가 git diff 로 전체를 읽는다. 구하지 못하면 잘린 목록으로 그 PR 을 넘긴다.
@@ -108,7 +107,7 @@ import { fileURLToPath } from 'node:url'
 import { currentChecks } from '../../core/checks.ts'
 import { isObject } from '../../core/json.ts'
 import type { Fact, Facts } from '../../core/merge-readiness.ts'
-import { beforeCommand, prHold, judgeMigrations, maxByModule, migrationOf, queueOrder, reservedFor, sweepArgs, watchedDirs } from '../../lib/pr/auto-merge.ts'
+import { beforeCommand, judgeMigrations, maxByModule, migrationOf, queueOrder, reservedFor, sweepArgs, watchedDirs } from '../../lib/pr/auto-merge.ts'
 import type { Migration, MigrationJudgement, OpenMigrations, ReservedMigrations } from '../../lib/pr/auto-merge.ts'
 import type { BoardItem } from '../../lib/board/board.ts'
 import { orchWord, scriptPath } from '../../lib/commands.ts'
@@ -119,13 +118,11 @@ import type { HookUpdateLimits } from '../../lib/queue/hook-update-limit.ts'
 import { git } from '../../lib/git.ts'
 import { checkReadiness, defaultThreadsCmd, readReadinessBoard } from '../../lib/pr/merge-readiness.ts'
 import type { PrTarget } from '../../lib/pr/merge-readiness.ts'
-import { specReadError, specTargets } from '../../lib/pr/spec-targets.ts'
+import { specTargets } from '../../lib/pr/spec-targets.ts'
 import { makeParent, pathOf } from '../../lib/paths.ts'
 import { launchDetached, run as runSync, scriptCommand } from '../../lib/proc.ts'
 import { turnLine } from '../../lib/queue/queue-turn.ts'
 import { repoQueues } from '../../lib/queue/queue-process.ts'
-import type { PrivateWord } from '../../lib/private-words.ts'
-import { readPrivateWords, redactLine } from '../../lib/private-words.ts'
 import { completePullFiles } from '../../lib/pr/pr-files.ts'
 import { addedPaths, readReservations } from '../../lib/pr/reservations.ts'
 import { sendNotice } from '../../lib/coordinator/run-notice.ts'
@@ -340,12 +337,10 @@ function viewedHead(data: Record<string, unknown>): string {
 async function judgeTarget(
   ctx: Context,
   pr: OwnPr,
-  hold: string | null,
   names: string[] | undefined,
   stale: Set<number>,
   state: AutoMergeState,
   items: BoardItem[],
-  words: PrivateWord[] = [],
   limits: HookUpdateLimits,
 ): Promise<{ wait: string; missing?: boolean } | { error: string } | { migrations: Migration[]; basis: string }> {
   // 루프의 읽기 함수가 만든 실패 문구. checkReadiness 는 이유 문구를 비공개 낱말로 가리므로 오류 줄에는 이 원문을 쓴다
@@ -371,21 +366,14 @@ async function judgeTarget(
     }
     return { ok: true, value: String(Number(count)) }
   }
-  // 본문 보류, 리뷰 체크, 마이그레이션 파일을 캐시 없이 한 번의 조회로 읽는다. 읽은 HEAD 를 값에 붙여 틱의 HEAD 와 다르면 기다린다(REQ6)
+  // 리뷰 체크와 마이그레이션 파일을 캐시 없이 한 번의 조회로 읽는다. 읽은 HEAD 를 값에 붙여 틱의 HEAD 와 다르면 기다린다(REQ6)
   let view: { ok: true; data: Record<string, unknown> } | { ok: false; error: string } | undefined
   const viewed = () => {
     if (view === undefined) {
-      const got = jsonResult<unknown>(github().pulls.viewJson(String(pr.number), 'statusCheckRollup,files,body,headRefOid', { cwd: ctx.repo, cache: false }))
+      const got = jsonResult<unknown>(github().pulls.viewJson(String(pr.number), 'statusCheckRollup,files,headRefOid', { cwd: ctx.repo, cache: false }))
       view = got.ok ? { ok: true, data: isObject(got.data) ? got.data : {} } : { ok: false, error: `#${pr.number} 의 리뷰와 파일을 읽지 못했다: ${oneLine(got.error)}` }
     }
     return view
-  }
-  const holdBody = (): Fact<string | null> => {
-    const got = viewed()
-    if (!got.ok) return failed(got.error)
-    const body = got.data.body
-    const found = typeof body === 'string' ? prHold(body) : null
-    return { ok: true, value: found === null ? null : redactLine(found, words, 'PR 본문', body as string), head: viewedHead(got.data) }
   }
   const reviewRollup = (): Fact<unknown> => {
     const got = viewed()
@@ -401,7 +389,7 @@ async function judgeTarget(
       skip: ['migration'],
     },
     {
-      known: { checks, specHold: { ok: true, value: hold }, boardItems: { ok: true, value: items }, threads, holdBody, reviewRollup },
+      known: { checks, boardItems: { ok: true, value: items }, threads, reviewRollup },
       required: names ?? [],
       allowNoChecks: ctx.allowNoChecks,
     },
@@ -614,19 +602,14 @@ async function autoMergeStep(
   }
 
   // 3. 대상과 판정. 같은 브랜치는 앞 Run 의 지시서가 정한다
-  const { targets, unreadable } = specTargets(ctx.repo, runs)
-  if (unreadable.length > 0) {
-    errors.add(specReadError(unreadable))
-    return
-  }
-  // 보드는 틱에 한 번 읽는다. 읽지 못하면 보류 표시를 놓친 채 걸지 않도록 이 틱은 걸지 않는다
+  const { targets } = specTargets(ctx.repo, runs)
+  // 보드는 틱에 한 번 읽는다. 읽지 못하면 연결된 이슈를 확인할 수 없어 이 틱은 걸지 않는다
   const board = readReadinessBoard(ctx.repo)
   if (!board.ok) {
     errors.add(board.error)
     return
   }
   const ready: Candidate[] = []
-  const words = readPrivateWords()
   // 머지 큐가 base 합치기 요청 한도로 보류한 HEAD(lib/queue/hook-update-limit.ts). 루프는 읽기만 한다
   const limits = readHookUpdateLimits(ctx.repo)
   for (const pr of mine) {
@@ -635,8 +618,7 @@ async function autoMergeStep(
     if (ctx.skipPeerPr(pr.number, pr.branch)) continue
     // 넘길 수 있는 PR 만 판정한다. 큐의 Run 이 아니거나 큐에 들었거나 이미 넘긴 PR 은 큐가 끝난 뒤에 본다
     if (joining && (target.run !== joining.run || joining.prs.includes(pr.number) || state.joins.some((j) => j.pr === pr.number))) continue
-    const hold = target.hold === null ? null : redactLine(target.hold, words, '지시서', target.text)
-    const judged = await judgeTarget(ctx, pr, hold, names?.get(pr.number), stale, state, board.value, words, limits)
+    const judged = await judgeTarget(ctx, pr, names?.get(pr.number), stale, state, board.value, limits)
     if ('error' in judged) {
       errors.add(judged.error)
       if (ghTickOffline()) return

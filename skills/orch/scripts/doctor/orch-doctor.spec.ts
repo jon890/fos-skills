@@ -1164,6 +1164,13 @@ describe('저장소 판정', () => {
     assert.match(r.stdout, /^UNKNOWN-HOOK .*befor-merge\.ts$/m)
   })
 
+  test('옛 보류 검사 설정이 남으면 삭제 명령을 알리고 성공한다', async () => {
+    write(join(tmp, '.orch', 'config.json'), JSON.stringify({ queue: { hold_check: 'merge-hold' } }))
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill], { env: { ORCH_OUTPUT: 'short' } })
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /^HOLD-CHECK-RETIRED queue\.hold_check .*config unset queue\.hold_check$/m)
+  })
+
   test('옛 draft CI 키와 핸들러 및 오버레이 줄의 위치를 경고하고 성공한다', async () => {
     write(
       join(tmp, '.orch', 'config.json'),

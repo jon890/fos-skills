@@ -32,6 +32,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
       good: [[], [{ when: { label: '검사:전체', paths: ['web/**'] }, require: ['e2e-tests'] }], [{ when: { paths: 'e2e/**' }, require: 'e2e-tests' }]],
       bad: [{}, 'x', [{}], [{ when: {}, require: 'a' }], [{ when: { label: '' }, require: 'a' }], [{ when: { label: 'a' }, require: [] }], [{ when: { paths: [] }, require: 'a' }], [{ when: { label: 'a' }, require: 'b', x: 1 }]],
     },
+    hold_check: { good: ['merge-hold', '', null, 1], bad: [] },
     bot_prs: {
       good: [[{ author: 'app/release-bot', head: 'release-*', after_min: 60 }], [{ author: 'bot[bot]', head: 'bump' }, { author: 'b', head: '*', after_min: 0 }]],
       bad: [[], 'x', [{}], [{ author: '', head: 'x' }], [{ author: 'a', head: '' }], [{ author: 'a', head: 'x', after_min: -1 }], [{ author: 'a', head: 'x', after_min: 1.5 }], [{ author: 'a', head: 'x', other: 1 }]],
@@ -39,7 +40,6 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     update_docs_on_overlap: flag,
     require_up_to_date: flag,
     auto_merge: flag,
-    hold_check: { good: ['merge-hold', 'CI / merge hold'], bad: ['', ' ', 'a\nb', 'a\rb', null, 1, ['merge-hold']] },
     sweep_args: { good: [[], ['--a', 'b']], bad: [[''], 'x', [1]] },
     unit_groups: { good: [[['a', 'b']], [['a', 'b'], ['c', 'd', 'e']]], bad: [[], [['a']], [['a,b', 'c']], [['a', 'b'], ['b', 'c']], 'x'] },
     poll_min_sec: wholeSec,

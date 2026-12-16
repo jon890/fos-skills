@@ -29,7 +29,6 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
 import { atomicWrite } from '../lib/fs.ts'
-import { specHold as legacySpecHold } from '../core/auto-merge.ts'
 import { outsideFences } from '../lib/spec/common-rules.ts'
 import { specDeclaresFollowUp } from '../lib/pr/last-pr.ts'
 import { reviewPrOfSpec, reviewPrOfSpecName, verifyTargetOfSpec } from '../lib/review/review.ts'
@@ -53,7 +52,7 @@ import {
   workerRoleOf,
 } from '../lib/spec/spec.ts'
 import { BLOCK_END, BLOCK_START, reserveRequestsOf, type Reserved } from '../lib/spec/spec-reserve.ts'
-import { legacyLines, PERMISSIONS, readSpecFrontmatter, writeSpecFrontmatter, type Permission, type SpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
+import { legacyLines, legacyMergeHoldLines, PERMISSIONS, readSpecFrontmatter, writeSpecFrontmatter, type Permission, type SpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
 
 const USAGE = '사용법: spec-migrate.ts SPEC_FILE [--permissions CSV] [--common PATH] [--write]'
 
@@ -216,8 +215,8 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   const merge: Record<string, unknown> = {}
   // 「머지하지 않는다」 도 PR 준비 보고 없이 끝나는 지시라 사람이 머지하는 작업으로 옮긴다(lib/spec/spec.ts 의 skipsPrReady)
   if (assignsMergeToHuman(text) || outsideFences(lines).some((line) => NO_MERGE.test(line))) merge.by = 'human'
-  const hold = legacySpecHold(text)
-  if (hold !== null) merge.hold = hold
+  const legacyHolds = legacyMergeHoldLines(text, 1)
+  if (legacyHolds.length > 0) merge.draft = legacyHolds[0].reason
   if (Object.keys(merge).length) meta.merge = merge
 
   // 번호 예약
@@ -239,6 +238,7 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   // 본문: 옛 실행 줄, 머리의 공통 지시서 줄, 예약 결과 블록을 지운다.
   // 허락 줄은 실행 값이 프론트매터로 가지만 조건과 제한(draft, force push 금지, 다른 PR)은 원문에만 있어 머리를 바꾼 평문으로 남긴다
   const removed = new Set(legacyLines(text, 1).map(({ line }) => line))
+  for (const { line } of legacyHolds) removed.add(line)
   if (prRow) removed.add(prRow.line)
   head.forEach((line, index) => {
     if (COMMON_LINE.test(line)) removed.add(index + 1)

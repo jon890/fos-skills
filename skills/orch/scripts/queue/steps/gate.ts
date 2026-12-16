@@ -140,14 +140,14 @@ export function gateConflict(state: StepState): GateReason {
   return { kind: 'conflict', stage: 'ready', text: `${reason}. ${detail}` }
 }
 
-// 큐 차례 시작과 실제 머지 직전에 draft 와 보류를 확인한다
+// 큐 차례 시작과 실제 머지 직전에 Draft 인지 확인한다
 export async function refuseMergeHold(stepContext: StepContext, state: StepState, { refreshDraft = false } = {}): Promise<void> {
   if (refreshDraft) {
     const draft = await field(stepContext, state, state.p.n, 'isDraft', '.isDraft')
     if (draft !== 'true' && draft !== 'false') stop(`${state.p.n} isDraft 조회 실패`)
     state.p.draft = draft === 'true'
   }
-  const readiness = await askReadiness(stepContext, state, { only: ['hold', 'draft'] })
+  const readiness = await askReadiness(stepContext, state, { only: ['draft'] })
   if (readiness.reasons.length > 0) holdWith(state, readiness.reasons)
 }
 
@@ -157,9 +157,8 @@ export async function refuseMergeHold(stepContext: StepContext, state: StepState
 // 리뷰 판정 대기와 보류는 일반 보류다. 리뷰 봇 재실행과 worker 수정 중 어느 쪽이 필요한지 알 수 없어 자동 알림을 보내지 않는다
 export function holdWith(state: StepState, reasons: GateReason[]): never {
   const n = state.p.n
-  const holds = reasons.filter((r) => r.kind === 'hold')
-  for (const r of reasons) if (r.kind === 'hold' || r.kind === 'draft') out(`GATE-HOLD ${r.text}`)
-  const joined = reasons.map((r) => (r === holds[0] ? `머지 보류: ${r.text}` : r.text)).join('; ')
+  for (const r of reasons) if (r.kind === 'draft') out(`GATE-HOLD ${r.text}`)
+  const joined = reasons.map((r) => r.text).join('; ')
   if (reasons.some((r) => r.kind === 'conflict')) throw new Conflict(`${n} ${joined}`)
   if (reasons.some((r) => r.kind === 'threads' || r.kind === 'evidence' || r.kind === 'migration' || r.kind === 'private' || r.kind === 'plan')) {
     // 스레드는 worker 가 고치는 동안 다른 PR 을 먼저 처리하고 정리 전에 한 번 다시 본다

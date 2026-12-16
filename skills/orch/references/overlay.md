@@ -124,7 +124,6 @@ orch config unset contracts.merge_command contracts.paths
 | `queue` | `allow_no_checks` | CI 가 없는 저장소에서 사용한다. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
 | `queue` | `block_skipped_required`, `required_rules` | 필수 체크의 SKIPPED 를 막을지와, 라벨과 바뀐 경로로 필수 체크를 더하는 규칙 목록. 키 뜻과 꼴은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
 | `queue` | `auto_merge`, `auto_review` | 상주 루프의 자동 머지. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
-| `queue` | `hold_check` | 상주 루프가 PR 본문의 머지 보류 줄과 대조할 검사 이름. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
 | `queue` | `bot_prs` | 상주 루프가 오래 열린 봇 PR 을 머지 큐에 넣는 규칙 목록. 키 뜻은 저장소 `docs/data-schema.md` 의 「config.json 에 더하는 절」 이 소유한다 |
 | `queue` | `integration_tests` | 머지 전 검사(`orch queue gate`, 머지 큐)가 바뀐 모듈의 통합 테스트 기록을 확인하는 규칙 목록. 규칙의 `modules` 에 이름을 지정하면 경로가 맞아도 목록에 있는 모듈만 확인한다. 모듈 목록을 생략하면 경로가 맞는 모든 모듈을 확인한다. 플러그인을 먼저 갱신한 뒤 `modules` 를 추가한다. 설정 예시와 기록 형식은 `docs/features/gate-integration-evidence/design.md` 에 있다 |
 | `hooks` | `timeouts` | 이벤트 이름에서 초(양수, 타이머 상한 이하)로 가는 객체. 핸들러의 시간 제한을 바꾼다. 기본값과 모르는 이벤트 처리는 `scripts/lib/coordinator/events.ts` 머리 주석이 소유한다 |

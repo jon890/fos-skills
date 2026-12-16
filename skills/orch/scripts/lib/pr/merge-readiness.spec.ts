@@ -56,51 +56,16 @@ function gitOnly(rules: Parameters<typeof fakeRun>[0][string] = [{ code: 1 }]): 
   }
 }
 
-test('보류만 물으면 본문, 지시서, 보드를 읽는다. 없는 지시서 폴더와 보드는 보류 없음이다', async (t) => {
+test('Draft 여부만 확인할 때는 본문이나 보류 지시서를 조회하지 않는다', async (t) => {
   const repo = setup(t)
-  const memory = github({ body: '본문\n머지 보류: 배포 대기' })
-  const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: 'full', only: ['hold'] }))
-  assert.deepEqual(
-    got.reasons.map((r) => [r.kind, r.text]),
-    [['hold', '배포 대기']],
-  )
-  assert.deepEqual(portCalls(memory), ['pulls.view body'])
-  assert.deepEqual(got.snapshot.facts, {
-    holdBody: { ok: true, value: '배포 대기' },
-    specHold: { ok: true, value: null },
-    boardItems: { ok: true, value: [] },
-  })
-})
-
-test('본문 보류를 읽지 못하면 ok: false 이고 그 문구가 lookup 이유다', async (t) => {
-  const repo = setup(t)
-  const memory = github().failNext('pulls.view', { kind: 'exit', stderr: 'boom' })
-  const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: 'full', only: ['hold'] }))
-  assert.deepEqual(
-    got.reasons.map((r) => [r.kind, r.stage, r.text]),
-    [['lookup', 'merge', 'PR 본문을 읽지 못해 머지 보류 줄을 확인할 수 없다']],
-  )
-})
-
-test('폴더 자리에 파일이 있거나 보드를 파싱하지 못하면 두 조회가 모두 보류 단계에서 걸린다', async (t) => {
-  const repo = setup(t)
-  const specs = join(repo, 'specs')
-  const board = join(repo, 'board.json')
-  mkdirSync(join(repo, '.orch'))
-  writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify({ finish: { specs_dir: specs, board } }))
-  writeFileSync(specs, '')
-  writeFileSync(board, '{')
-  const got = await readiness(github({ body: '머지 보류: 본문 이유' }), gitOnly(), () => checkReadiness(target(repo), { scope: 'full', only: ['hold'] }))
-  assert.equal(got.snapshot.facts.specHold?.ok, false)
-  assert.equal(got.snapshot.facts.boardItems?.ok, false)
+  const memory = github({ body: '머지 보류: 배포 대기' })
+  const got = await readiness(memory, gitOnly(), () => checkReadiness({ ...target(repo), draft: true }, { scope: 'full', only: ['draft'] }))
   assert.deepEqual(
     got.reasons.map((r) => [r.kind, r.stage]),
-    [
-      ['lookup', 'merge'],
-      ['hold', 'merge'],
-      ['lookup', 'merge'],
-    ],
+    [['draft', 'merge']],
   )
+  assert.deepEqual(portCalls(memory), [])
+  assert.deepEqual(got.snapshot.facts, {})
 })
 
 test('HEAD 가 다른 값을 읽으면 뒤 값은 읽지 않는다', async (t) => {

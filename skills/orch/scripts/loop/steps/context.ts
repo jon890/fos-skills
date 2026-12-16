@@ -19,7 +19,7 @@ import { botPrRules } from '../../core/bot-prs.ts'
 import { watchAuthors } from '../../lib/github/gh.ts'
 import type { BotPrRule } from '../../core/bot-prs.ts'
 import type { AutoMergeConfig } from '../../lib/pr/auto-merge.ts'
-import { allowNoChecksOf, holdCheckOf } from '../../core/queue-settings.ts'
+import { allowNoChecksOf } from '../../core/queue-settings.ts'
 import { loadConfig } from '../../lib/config.ts'
 import { rawSection, readKeys } from '../../core/config-zone.ts'
 import type { Found } from '../../lib/pr/conflicts.ts'
@@ -55,7 +55,6 @@ export type Context = {
   movement: MovementSettings
   autoMerge: AutoMergeConfig
   allowNoChecks: boolean
-  holdCheck: string | null
   // pipeline.refresh_slots 와 머지 큐의 최신화 기준(refresh.ts 머리 주석의 「최신화」, lib/queue/refresh.ts 의 refreshSettings)
   refresh: RefreshSettings
   // config 의 queue.sweep_args 그대로. 자동 머지가 lib/pr/auto-merge.ts 의 sweepArgs 로 큐의 Run 에 맞춘다
@@ -99,7 +98,6 @@ export function context(repo: string, run: string | undefined, specsDir: string 
     movement: movementSettings(repo),
     autoMerge: autoMergeConfig(config),
     allowNoChecks: allowNoChecksOf(config),
-    holdCheck: holdCheckOf(config),
     refresh: refreshSettings(config),
     sweepArgs: queue.sweep_args,
     botPrs: botPrRules(config),

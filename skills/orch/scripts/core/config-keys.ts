@@ -822,7 +822,7 @@ export const CLEANUP = {
 // ---- queue 절 -------------------------------------------------------------------------------------------------
 // 공통 꼴은 머지 큐 옵션을 만드는 lib/queue/queue-defaults.ts 의 queueDefaults 기준이다(merge-with-finish, orch queue gate).
 // 명령별 꼴: refresh 는 core/refresh.ts 의 refreshSettings, required-names 는 lib/github/gh.ts 의 requiredNames 다.
-// 나머지 읽는 곳: core/queue-settings.ts(allow_no_checks, hold_check, block_skipped_required, required_rules), core/auto-merge.ts 의 autoMergeConfig(auto_merge, auto_review),
+// 나머지 읽는 곳: core/queue-settings.ts(allow_no_checks, block_skipped_required, required_rules), core/auto-merge.ts 의 autoMergeConfig(auto_merge, auto_review),
 // core/bot-prs.ts 의 botPrRules, core/integration-evidence.ts 의 integrationRules.
 // auto_review 의 하위 키는 표 밖에서 판정한다. 표는 객체인지만 보고 core/auto-merge.ts 의 reviewRule 이 configError 로 판정한다.
 // 옛 문구 판정 키를 하위 경로로 받는 knownPath 결과를 지키려고 검사표도 autoMergeConfig 를 그대로 부른다.
@@ -918,7 +918,6 @@ function unitGroups(nonEmpty: boolean): Form<string[][]> {
 }
 
 // 비지 않은 한 줄의 체크 이름. 값은 적힌 그대로다
-const holdCheck: Form<string> = (raw) => (typeof raw === 'string' && raw.trim() && !/[\r\n]/.test(raw) ? ok(raw) : fail('비지 않은 한 줄의 체크 이름이어야 한다'))
 
 // queue.bot_prs 의 규칙. 작성자는 core/bot-prs.ts 의 matchesRule 이 비교할 수 있게 다듬는다
 export type BotPrRule = { author: string; head: RegExp; headText: string; afterMin: number }
@@ -1100,7 +1099,7 @@ export const QUEUE = {
       },
     },
   }),
-  hold_check: optional(holdCheck, '보류 검사를 따로 보지 않는다', 'PR 본문의 머지 보류 줄과 대조할 검사 이름'),
+  hold_check: legacy('Draft 로 머지 보류를 판단하므로 읽지 않는다. 지운다'),
   bot_prs: optional(botPrRules, '봇 PR 을 머지 큐에 넣지 않는다', '상주 루프가 머지 큐에 넣을 봇 PR 규칙 목록({author, head, after_min})'),
   integration_tests: optional(integrationRules, '통합 테스트 기록을 보지 않는다', '바뀐 모듈의 통합 테스트 기록을 확인하는 규칙 목록({paths, command, modules})'),
 } as const satisfies SectionKeys

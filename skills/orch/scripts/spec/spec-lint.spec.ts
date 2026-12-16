@@ -1716,7 +1716,10 @@ test('프론트매터 merge.draft 는 조건 경고를 잠재우고, pr-create �
   const quiet = held('draft-held', '[push, pr-create, review-comment]', ['merge:', '  draft: 배포 확인', '  ready_when: 배포 댓글'], ['- PR 을 연다.', '- PR 이 MERGED 인 것을 확인한다.'])
   assert.equal(lint([quiet]).stdout, '')
   const oldHold = held('old-hold', '[push, pr-create, review-comment]', ['merge: {hold: 옛 이유}'], ['- PR 을 연다.', '- PR 이 MERGED 인 것을 확인한다.'])
-  assert.doesNotMatch(lint([oldHold]).stdout, /머지 보류:/)
+  const retired = lint([oldHold])
+  assert.equal(retired.code, 0, retired.stdout)
+  assert.match(retired.stdout, /머지 보류: merge\.hold: 옛 보류는 읽지 않는다/)
+  assert.match(retired.stdout, /머지 조건을 적었지만 merge\.draft 가 없다/)
   const missing = held('draft-no-create', '[push]', ['merge: {draft: 배포 확인}'], ['- worker_done 첫 줄을 `완료:`로 쓴다.'])
   const warned = lint([missing])
   assert.equal(warned.code, 0, warned.stdout)
@@ -1757,7 +1760,7 @@ test('ready_when 이나 pr-ready 의 짝이 빠지면 프론트매터 오류로 
   assert.match(permOnly.stdout, /프론트매터: `pr-ready` 는 `merge\.ready_when` 이 있을 때만 적는다/)
 })
 
-test('완료 담당 문장과 코드 예시, 보류 줄이 있는 조건은 경고하지 않는다', () => {
+test('완료 담당 문장과 코드 예시의 머지 조건은 경고하지 않는다', () => {
   for (const text of [
     '머지는 코디네이터가 한다',
     '머지는 하지 않는다',
@@ -1767,13 +1770,19 @@ test('완료 담당 문장과 코드 예시, 보류 줄이 있는 조건은 경�
     '머지를 기다리지 않고 뒤에 이어간다',
     '머지 뒤에 브랜치를 정리한다',
     'PR 을 머지한 뒤에 완료를 보낸다',
-    '머지는 확인 뒤에 한다\n- **머지 보류:** 확인 대기',
     '```text\n머지는 확인 뒤에 한다\n```',
   ]) {
     const r = lint([spec('no-hold-warning', text)])
     assert.equal(r.code, 0, r.stdout)
     assert.doesNotMatch(r.stdout, /: 머지 보류:/)
   }
+})
+
+test('옛 보류 줄이 남은 지시서는 계속 읽고 merge.draft 로 옮기라고 경고한다', () => {
+  const r = lint([spec('old-line', '머지는 확인 뒤에 한다\n- **머지 보류:** 확인 대기')])
+  assert.equal(r.code, 0, r.stdout)
+  assert.match(r.stdout, /머지 보류: 옛 보류는 읽지 않는다.*merge\.draft/)
+  assert.match(r.stdout, /머지 조건을 적었지만 merge\.draft 가 없다/)
 })
 
 test('새 항목 요청과 항목 id 를 함께 쓰면 보드 오류다', () => {

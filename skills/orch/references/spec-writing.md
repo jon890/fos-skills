@@ -65,7 +65,7 @@ worker 가 고친 orch 명령을 실제 데이터에 돌리게 하는 지시서�
 | 에이전트와 보드 | `worker`에 선택 표의 에이전트, 모델, effort, 행과 이유를 적는다. 행의 후보 밖이면 `outside`에 이유를 적는다. `board`에는 `id`, `new: true`, `none: <이유>` 가운데 하나를 적는다. 이미 있는 항목의 자동 진행 단계는 `step`에 적는다 |
 | 기능 단계 | 기존 스펙 경로는 `loop.spec`에 둔다. 새로 쓰면 `loop.new: true`, 루프 없이 가면 `loop.none`에 이유를 적는다. 루프가 있으면 작업 단계는 `loop.stages`에 적는다. 계획을 다음 작업에 넘기면 `loop.plan_handoff: true`를 적는다 |
 | 외부 쓰기 | `permissions`에 허락한 동작만 적는다. 값은 `push`, `pr-create`, `pr-ready`, `ci-rerun`, `review-comment`, `pr-comment`다. `pr-ready` 는 `merge.ready_when` 이 있을 때만 적고, worker 가 `gh pr ready` 를 부를 수 있다. 허락이 없으면 `[]`를 쓴다. 완료 기준이 PR 을 연다고 적거나("PR 하나에 고침이 있다", "PR 이 머지됐다" 처럼 PR 을 결과물로 적은 줄도 같다) `loop.stages`에 implementation 이 있는 work 지시서는 `push`, `pr-create`, `review-comment`가 모두 있어야 하고, 빠지면 spec-lint 가 `허락` 발견으로 막으며 고칠 줄을 함께 낸다. 작업 틀은 이 셋을 기본값으로 둔다. PR 생성의 기준 브랜치는 `pr_base`에 적는다 |
-| 머지와 남은 PR | Draft 로 여는 보류 이유는 `merge.draft`, Ready 전 확인 조건은 `merge.ready_when` 이다. `merge.ready_when` 은 `merge.draft` 가 있을 때만 적는다. `pr-ready` 와 `merge.ready_when` 이 함께 있을 때만 worker 가 조건의 근거를 확인해 Ready 로 바꾼다. 옛 칸 `merge.hold` 도 아직 보류로 읽는다. 사람이 머지하면 `merge.by: human` 을 적는다. 같은 브랜치에 후속 PR 이 남았으면 `follow_up: true` 를 적는다 |
+| 머지와 남은 PR | Draft 로 여는 보류 이유는 `merge.draft`, Ready 전 확인 조건은 `merge.ready_when` 이다. `merge.ready_when` 은 `merge.draft` 가 있을 때만 적는다. `pr-ready` 와 `merge.ready_when` 이 함께 있을 때만 worker 가 조건의 근거를 확인해 Ready 로 바꾼다. 옛 칸 `merge.hold` 나 본문의 옛 보류 줄이 남아 있으면 `merge.draft` 로 옮기라고 경고한다. 사람이 머지하면 `merge.by: human` 을 적는다. 같은 브랜치에 후속 PR 이 남았으면 `follow_up: true` 를 적는다 |
 | 번호 예약 | `reserve.requests`의 항목마다 `kind`, `module`, `name`을 적는다. 시작 명령이 잡은 번호와 파일 위치를 `reserve.results`에 기록한다 |
 
 `orch ci log`로 실패 로그를 확인한다. 작업 에이전트가 `--rerun`으로 다시 돌리려면 현재 작업의 새 지시서에 `ci-rerun` 허락이 있어야 한다. 같은 작업의 PR에서 실패한 항목에 적용한다.
@@ -105,7 +105,7 @@ fos-skills 에서 프로세스를 띄우는 테스트를 한 묶음씩 옮길 �
   `spec-lint` 는 새 실행 지시서에서 이 줄이 없거나 둘 이상이거나 이름에 백틱이 빠지면 띄우기 전에 오류를 낸다.
   `make-worktree` 가 이 줄을 읽어 워크트리를 만들고, 6단계가 push 한 원격 브랜치를 이 값과 대조한다.
   예전에 머지된 PR 의 브랜치 이름은 다시 쓰지 않는다. 스크립트가 원격에 남은 같은 이름은 거부하지만, 지워진 옛 이름은 알지 못한다
-- 다른 PR 이 배포된 뒤에 머지해야 하면 지시서에 `- 머지 보류: <이유>` 줄을 넣는다. PR 을 연 뒤에는 본문에도 같은 형식으로 적을 수 있다. 머지 전 검사는 지시서, PR 본문, 보드에서 찾은 보류 순으로 `HOLD <이유>` 줄을 내고 조회 실패도 알린다. 머지 큐는 보류마다 `GATE-HOLD <이유>` 를 내며, 보류가 있거나 보류를 확인하지 못하면 멈춘다. 루프도 보류가 있거나 보류를 확인하지 못하면 자동 머지를 걸지 않는다. 지시서나 본문의 보류를 풀 때는 해당 줄을 지운다. 조건 문장만 있고 `merge.draft` 도 이 줄도 없으면 spec-lint 가 `merge.draft` 를 적으라고 경고한다.
+- 다른 PR 이 배포된 뒤에 머지하려면 지시서에 `merge.draft` 로 이유를 적고 PR 을 Draft 로 연다. 머지 전 검사는 Draft 와 미완료 리뷰를 `HOLD` 로 알린다. 배포를 확인하고 Ready 로 바꾸면 기존 머지 조건을 적용한다. 조건 문장에 `merge.draft` 가 없으면 spec-lint 가 이유를 적으라고 경고한다.
 - 마이그레이션과 번호 붙은 ADR 은 공통 지시서의 번호 예약 항목(`migration`)을 따른다. 인자, 결과 줄, 실패 처리는 `orch queue reserve --help` 에 있다.
   지시서에 잡아 준 모듈과 이름으로 다시 부르면 같은 예약을 찾는다. 마이그레이션 PR 은 기준 브랜치를 합친 뒤 같은 모듈과 이름으로 다시 확인한다. `renewed` 면 파일 이름과 참조를 바꾼다.
   Flyway 의 out-of-order 는 켜지 않는다. 코디네이터가 이 PR 이 다른 PR 을 막는다고 알리면 `--again --rename` 으로 새 번호를 받고 파일 이름을 바꾼다. 이 브랜치가 같은 모듈에 예약을 여럿 잡았으면 `--again <옛 번호> --rename` 으로 바꿀 예약을 고른다.
