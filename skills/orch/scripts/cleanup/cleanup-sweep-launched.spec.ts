@@ -472,6 +472,18 @@ describe('상태 파일 보존 기한', () => {
     return target
   }
 
+  function dataFile(name: string, days = 4): string {
+    const target = file(`data/${name}/body.md`, name, days)
+    const stamp = new Date(Date.now() - days * 86_400_000)
+    utimesSync(dirname(target), stamp, stamp)
+    return target
+  }
+
+  function dataConfig(items: Row[] = [], cleanup: Row = {}): void {
+    writeFileSync(join(fx.repo, 'board.json'), JSON.stringify({ items }))
+    file('config.json', JSON.stringify({ finish: { board: 'board.json' }, cleanup }))
+  }
+
   test('미리 본 파일만 휴지통으로 옮기고 보관 대상은 남긴다', async () => {
     const trash = join(fx.tmp, 'retention trash')
     const launch = (dispatch: string, branch: string, days?: number, cwd = fx.wts) => file(`state/launched-workers/${dispatch}.json`, JSON.stringify({ dispatch, branch, worktree: cwd }), days)
@@ -621,32 +633,114 @@ describe('상태 파일 보존 기한', () => {
     assert.ok(!existsSync(join(fx.repo, '.orch', 'handoff')))
   })
 
-  test('data/ 의 보드에 없는 폴더는 보관 기한이 지나야 옮긴다', async () => {
+  test('진행 및 대기 항목과 같은 이름만 보존한다', async () => {
     const trash = join(fx.tmp, 'trash')
-    writeFileSync(join(fx.repo, 'board.json'), JSON.stringify({ items: [{ id: 'item-live', status: 'doing' }] }))
-    file('config.json', JSON.stringify({ finish: { board: 'board.json' } }))
-    const live = file('data/item-live/base.json', '{}')
-    const removed = file('data/item-gone/base.json', '{}')
-    // 폴더는 안의 가장 늦은 수정 시각으로 본다. 폴더 자신도 기한 전으로 돌린다
-    const old = new Date(Date.now() - 4 * 86_400_000)
-    utimesSync(dirname(removed), old, old)
-    // 보드 항목 id 가 아닌 이름이거나 막 지운 항목이라도 기한 안이면 남긴다(2026-12-04 data/grok-trial/ 을 같은 날 옮김)
-    const fresh = file('data/grok-trial/fos-skills.md', '표', 0)
-    const loose = file('data/raw.csv', 'a,b\n')
+    dataConfig([
+      { id: 'item-a', status: 'doing' },
+      { id: 'item-b', status: 'wait' },
+    ])
+    const doing = dataFile('item-a')
+    const waiting = dataFile('item-b')
+    const suffixed = dataFile('item-a-suffix')
     const out = await runSweep(['--apply', '--trash', trash])
-    exists(live, out)
-    exists(fresh, out)
-    gone(removed, out)
-    gone(loose, out)
-    has(out, '보드에 그 항목이 없고 3일 넘게 바뀌지 않았다')
-    assert.ok(existsSync(join(trash, 'data/item-gone/base.json')))
+    assert.equal(readFileSync(doing, 'utf8'), 'item-a')
+    assert.equal(readFileSync(waiting, 'utf8'), 'item-b')
+    gone(dirname(suffixed), out)
+    assert.equal(readFileSync(join(trash, 'data/item-a-suffix/body.md'), 'utf8'), 'item-a-suffix')
   })
 
-  test('보드를 읽지 못하면 data 폴더를 남긴다', async () => {
-    file('config.json', JSON.stringify({ finish: { board: 'missing-board.json' } }))
-    const kept = file('data/item-gone/base.json', '{}')
-    const out = await runSweep(['--apply', '--trash', join(fx.tmp, 'trash')])
-    exists(kept, out)
+  test('기본 기한을 넘긴 자료를 적용할 때만 옮긴다', async () => {
+    const trash = join(fx.tmp, 'trash')
+    dataConfig([
+      { id: 'item-done', status: 'done' },
+      { id: 'item-decide', status: 'decide' },
+    ])
+    const names = ['item-done', 'item-decide', 'item-unlisted']
+    const stale = names.map((name) => dataFile(name))
+    const fresh = dataFile('item-fresh')
+    const now = new Date()
+    utimesSync(fresh, now, now)
+    const loose = file('data/raw.csv', 'a,b\n')
+
+    const preview = await runSweep(['--trash', trash])
+    for (const target of stale) {
+      has(preview, `data 자료를 휴지통으로 옮길 것 ${dirname(target)}: 보호 대상이 아니고 3일 넘게 바뀌지 않았다`)
+      exists(target, preview)
+    }
+    assert.equal(existsSync(join(trash, 'data')), false)
+    fx.env.ORCH_OUTPUT = 'short'
+    const shortPreview = (await runSweepFull(['--trash', trash])).stdout
+    const shortApply = (await runSweepFull(['--apply', '--trash', trash])).stdout
+    delete fx.env.ORCH_OUTPUT
+    for (const [i, target] of stale.entries()) {
+      has(shortPreview, `WOULD-REMOVE ${dirname(target)}\n`)
+      has(shortApply, `REMOVED ${dirname(target)}\n`)
+      gone(dirname(target), shortApply)
+      assert.equal(readFileSync(join(trash, 'data', names[i], 'body.md'), 'utf8'), names[i])
+    }
+    assert.equal(readFileSync(fresh, 'utf8'), 'item-fresh')
+    gone(loose, shortApply)
+    assert.equal(readFileSync(join(trash, 'data/raw.csv'), 'utf8'), 'a,b\n')
+  })
+
+  test('설정한 자료 보존 기간을 적용한다', async () => {
+    const trash = join(fx.tmp, 'trash')
+    dataConfig([], { handoff_days: 10 })
+    const fresh = dataFile('item-fresh', 4)
+    const stale = dataFile('item-stale', 11)
+    const out = await runSweep(['--apply', '--trash', trash])
+    assert.equal(readFileSync(fresh, 'utf8'), 'item-fresh')
+    gone(dirname(stale), out)
+    assert.equal(readFileSync(join(trash, 'data/item-stale/body.md'), 'utf8'), 'item-stale')
+  })
+
+  test('읽을 수 없는 보드는 자료를 남기고 빈 보드는 기한을 적용한다', async () => {
+    const trash = join(fx.tmp, 'trash')
+    const target = dataFile('item-unlisted')
+    file('config.json', JSON.stringify({ finish: { board: 'board.json' } }))
+    const board = join(fx.repo, 'board.json')
+    for (const input of [null, '{', '{}', '{"items":[]}']) {
+      if (input === null) rmSync(board, { force: true })
+      else writeFileSync(board, input)
+      const out = await runSweep(['--apply', '--trash', trash])
+      if (input === '{"items":[]}') {
+        gone(dirname(target), out)
+        assert.equal(readFileSync(join(trash, 'data/item-unlisted/body.md'), 'utf8'), 'item-unlisted')
+      } else {
+        has(out, 'data 폴더는 남긴다: 보드를 읽지 못했다')
+        assert.equal(readFileSync(target, 'utf8'), 'item-unlisted')
+        assert.equal(existsSync(join(trash, 'data')), false)
+      }
+    }
+  })
+
+  test('승인 기록이 깨지면 자료를 남긴다', async () => {
+    const trash = join(fx.tmp, 'trash')
+    dataConfig()
+    const target = dataFile('item-unlisted')
+    const approvals = file('state/approvals.json', '{')
+    const args = ['--apply', '--trash', trash]
+    has(await runSweep(args), 'data 폴더는 남긴다: 승인 파일을 읽지 못했다')
+    assert.equal(readFileSync(target, 'utf8'), 'item-unlisted')
+    assert.equal(existsSync(join(trash, 'data')), false)
+
+    rmSync(approvals)
+    gone(dirname(target), await runSweep(args))
+    assert.equal(readFileSync(join(trash, 'data/item-unlisted/body.md'), 'utf8'), 'item-unlisted')
+  })
+
+  test('카드 보존 기간 설정이 잘못되면 앞서 정리한 산출물은 옮기고 자료 폴더는 남긴다', async () => {
+    const trash = join(fx.tmp, 'trash')
+    dataConfig([], { folder_days: '잘못된 기간' })
+    const handoff = file('from-workers/old.md', '옮길 산출물')
+    const target = dataFile('item-unlisted')
+    const { stdout, stderr } = await runSweepFull(['--apply', '--trash', trash], { code: 2 })
+
+    has(stdout + stderr, 'data 폴더는 남긴다: 승인 카드 보존 기간을 읽지 못했다')
+    gone(handoff, stdout)
+    assert.equal(readFileSync(join(trash, 'from-workers/old.md'), 'utf8'), '옮길 산출물')
+    assert.equal(readFileSync(target, 'utf8'), 'item-unlisted')
+    assert.equal(existsSync(join(trash, 'data')), false)
   })
 
   // 승인 카드 하나. preview 는 미리보기 파일 경로, closedMin 은 닫힌 지 몇 분인지(null 이면 열림)
@@ -721,6 +815,42 @@ describe('상태 파일 보존 기한', () => {
     const at = new Date(Date.now() - pressedDays * 86_400_000).toISOString()
     return { ...card(version, id, state, preview, 0), closedAt: at, press: { action: state === 'revise' ? 'revise' : 'approve', terminal: null, origin: 'human', at, nonce: 'n' } }
   }
+
+  test('사용 중인 승인 미리보기의 직접 경로와 링크를 보존한다', async () => {
+    const trash = join(fx.tmp, 'trash')
+    dataConfig()
+    const copy = file('previews/copied/body.md', '복사한 미리보기', 4)
+    const direct = dataFile('direct')
+    const linked = dataFile('linked')
+    const stale = dataFile('stale')
+    const alias = join(fx.tmp, 'linked-preview')
+    symlinkSync(dirname(linked), alias)
+    const paths = [copy, direct, join(alias, 'body.md')]
+    const entries = paths.map((path, i) => card(i + 1, `approval-${i + 1}`, 'open', path, null))
+    file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }))
+    const out = await runSweep(['--apply', '--trash', trash])
+    assert.deepEqual(
+      paths.map((path) => readFileSync(path, 'utf8')),
+      ['복사한 미리보기', 'direct', 'linked'],
+    )
+    gone(dirname(stale), out)
+    assert.equal(readFileSync(join(trash, 'data/stale/body.md'), 'utf8'), 'stale')
+  })
+
+  test('자료에서도 승인 카드의 기존 유예 기간을 쓴다', async () => {
+    const trash = join(fx.tmp, 'trash')
+    dataConfig([], { folder_days: 10, handoff_days: 3 })
+    const closed = dataFile('just-closed', 12)
+    const recent = dataFile('recently-approved', 12)
+    const expired = dataFile('expired-revision', 12)
+    const entries = [card(1, 'just-closed', 'used', closed, 5), pressedCard(2, 'recently-approved', 'approved', recent, 4), pressedCard(3, 'expired-revision', 'revise', expired, 11)]
+    file('state/approvals.json', JSON.stringify({ seq: entries.length, entries }))
+    const out = await runSweep(['--apply', '--trash', trash])
+    assert.equal(readFileSync(closed, 'utf8'), 'just-closed')
+    assert.equal(readFileSync(recent, 'utf8'), 'recently-approved')
+    gone(dirname(expired), out)
+    assert.equal(readFileSync(join(trash, 'data/expired-revision/body.md'), 'utf8'), 'expired-revision')
+  })
 
   test('누른 지 기한이 지난 승인됨과 고쳐 달라 카드는 미리보기를 옮긴 뒤 닫고 끝나지 않은 항목이 폴더를 지켜도 카드는 닫는다', async () => {
     const trash = join(fx.tmp, 'trash')
