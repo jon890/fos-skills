@@ -348,6 +348,12 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `data/knowledge-public-repo/store.json` | 받는 fos-skills 메인의 공개 지식 처리 기록. 송신 저장소와 후보 id 로 찾는 후보별 결과, 묶음별 원고(버전, 해시, 기준 커밋, 사람 확인, 카드 버전과 미리보기 해시), 게시(브랜치, 커밋, PR, 상태), 요청별 회신 여부를 담는다. 형식과 잠금은 `skills/orch/scripts/lib/records/knowledge-public-store.ts` 머리 주석이 소유한다. 같은 폴더의 `cache.git` 은 검색과 아침 묶음이 원격 기본 브랜치를 받아 두는 bare 저장소다 | 명령이 지우지 않는다. 재전송을 앞 처리로 이어 가려고 종결한 후보도 남긴다 |
 | `study/<slug>.md` | 공부 후보 하나. `orch study add` 가 만들고 `orch study set` 이 상태를 고친다. 형식과 상태 전이는 `lib/records/study.ts` 머리 주석이 소유한다 | 명령이 지우지 않는다 |
 
+### 작업 최초 배정과 종료 PR 관측
+
+- `state/work-assignments.json`은 저장소 안의 최초 배정을 배열로 보존해요. 브랜치와 정규화한 지시서 경로, 보드 항목과 단계 또는 PR 행이 동일한 요청을 식별해요. `work_id`, `first_requested_at`, 시작을 확인했을 때의 `first_started_at`과 `first_dispatch`, 모델 선택 표의 `task_row`, Orca Task와 dispatch 연결을 남겨요.
+- 띄우기 직전 배정과 시작 소유권을 `work-assignments.lock` 안에서 확보하고 파일을 원자적으로 교체해요. Orca 호출 동안에는 파일 잠금을 풀어요. 시작 여부가 불명확하면 `pending`을 유지해 동시 시작을 막아요. 대기열 복구가 같은 워크트리에서 새로운 실행을 확인하면 시작 기록을 이어 써요. 재시도와 이어 맡기기는 `state/launch-history.jsonl`에 같은 `work_id`를 남겨요. 기록이 없거나 시작을 확인하지 못한 경우에는 당시 크기를 확정하지 않아요.
+- `input_size`는 규칙 버전, `todo_count`, `owned_file_count`, `planned_file_count`, `bucket`을 담아요. 출처에는 지시서와 확인한 계획 파일의 경로와 내용 해시를 써요. 수를 확인할 수 없는 항목은 `null`이고 `reason`에 근거가 빠진 까닭을 적어요. 계획이 없는 경우에는 `plan_linked: false`를 써요. `0`은 빈 목록을 확인한 값이에요.
+
 ## 머신 폴더에 두는 파일
 
 저장소가 아니라 이 머신의 orch 상태다. 루트는 `ORCH_MACHINE_DIR`, 없으면 `~/.cache/orch` 다(`skills/orch/scripts/lib/machine/machine.ts`).

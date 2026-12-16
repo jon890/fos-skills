@@ -235,6 +235,7 @@ import { installCommitCheck, removeCommitCheck } from '../lib/launch/commit-chec
 import { configureShellSshAgent, configureSshAgent } from '../lib/launch/ssh-agent.ts'
 import { checkWorkerOrch } from '../lib/launch/worker-path.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review/review.ts'
+import { claimAssignment, settleAssignment, type AssignmentClaim } from '../lib/launch/work-assignment.ts'
 import { latestTerminal, launchHistory, recordHistory, specCounts } from '../lib/launch/launch-history.ts'
 import { candidateOverrideOf, modelPolicies, pinnedSelection, riskyWord, selectionVerdict } from '../lib/spec/selection.ts'
 import { limitRowOf, readSelectionTable } from '../lib/accounts/limit-table.ts'
@@ -1869,6 +1870,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
     err(`Orca 가 워크트리를 알아보기까지 ${secondsText(waited)}초 기다렸다`)
 
+    let assignment: AssignmentClaim | undefined
+    let snapshot = ''
     const start = async (args: string[]): Promise<RunResult> => {
       const stop = (stderr: string): RunResult => {
         err(stderr)
@@ -1885,6 +1888,25 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         // 원격 PR 을 조회하는 동안 사용자 선택이 바뀔 수 있다.
         if (limitOverride && decided.accountsChanged()) return accountChanged()
       }
+      if (common.branch) {
+        try {
+          const claimed = await claimAssignment(repo, {
+            spec: a.spec,
+            text: specText,
+            worktree,
+            branch: common.branch,
+            task: a.task || null,
+            previous: a.continuedFrom || retryDispatch || (sameSpec ? terminalLaunch?.dispatch : null) || null,
+            boardItem: preparedIssue.item,
+            at: new Date().toISOString(),
+          })
+          if (claimed === 'pending') return stop('최초 배정의 시작이 확인 중이거나 이미 시작했다. Orca 실행과 이력을 먼저 확인한다')
+          assignment = claimed
+        } catch (error) {
+          err(`launch-worker: 최초 배정 기록을 쓰지 못해 크기 없이 시작한다: ${(error as Error).message}`)
+        }
+      }
+      snapshot = worktreeSnapshot(worktree)
       admission.lease?.starting()
       // 대기열 루프가 판정 줄 없이 끝난 실행에서 이 워크트리의 dispatch 를 조회하는 표지다(loop/steps/launch-queue.ts 의 「판정 줄 없는 끝」)
       err(`${START_CALL} ${worktree}`)
@@ -1917,7 +1939,6 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return result
     }
     let lastShow = ''
-    const snapshot = worktreeSnapshot(worktree)
     const watch = async (dispatch: string): Promise<boolean> => {
       let spent = 0
       for (;;) {
@@ -1980,7 +2001,16 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       if (reason) err(`worker-start 오류: ${reason}`)
       err(`worker-start 가 종료 코드 ${result.code} 로 끝났다. launch.md 의 「첫 화면에서 멈춤」 과 「시작 직후 실패」 를 본다`)
       // 실패한 dispatch 도 띄운 기록에 남겨 `--task <Task> --retry-of <dispatch>` 가 워크트리와 Run 을 찾게 한다(머리 주석의 「시작 실패 기록」)
-      if (!failed?.dispatch || !failed.task) return 1
+      if (!failed?.dispatch || !failed.task) {
+        if (assignment && !result.timedOut && (output.includes('selector_not_found') || output.includes('agent_unconfigured'))) {
+          try {
+            await settleAssignment(repo, assignment, { task: null, dispatch: null, startedAt: null })
+          } catch (error) {
+            err(`launch-worker: 최초 배정의 시작 실패를 기록하지 못했다: ${(error as Error).message}`)
+          }
+        }
+        return 1
+      }
       err(`다시 띄우려면 --task ${failed.task} --retry-of ${failed.dispatch} 를 준다`)
     }
     const startFailed = result.code !== 0 && !waiting
@@ -1996,6 +2026,18 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     // 시작 확인이 늦어도 worker 가 끝났다고 단정할 수 없다. 그대로 두고 코디네이터에게 멈춤만 알린다.
     // 사람 대기와 시작 실패는 단계를 보지 않는다. 성공으로 알리지 않는 것은 멈춤과 같다
     const stalled = !!waiting || startFailed || (a.watch > 0 && !(await watch(dispatch)))
+    let workId: string | undefined
+    if (assignment && (!stalled || startFailed)) {
+      try {
+        workId = await settleAssignment(repo, assignment, {
+          task: task || null,
+          dispatch,
+          startedAt: stalled ? null : new Date(launchedAt).toISOString(),
+        })
+      } catch (error) {
+        err(`launch-worker: 최초 배정의 시작을 기록하지 못했다: ${(error as Error).message}`)
+      }
+    }
     // worker-show 결과의 터미널 키는 send-to-worker 가 읽는 키와 같다.
     const terminal =
       jget(lastShow, 'worker.agentTerminalHandle|dispatch.assigneeHandle') ||
@@ -2035,6 +2077,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       // 허락 줄의 「PR 은 열지 않는다」 도 PR 없는 작업으로 남긴다. 정리가 지시서를 옮긴 뒤 완료 감시가 이 값으로 분류한다
       ...(launchSkipsPr(a.noPr, text) ? { completion: 'none' as const } : {}),
       dispatch,
+      ...(workId ? { work_id: workId } : {}),
       task: task || null,
       terminal: terminal || null,
       worktree,

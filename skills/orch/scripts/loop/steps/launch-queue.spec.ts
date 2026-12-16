@@ -11,6 +11,7 @@ import { reserveWorker } from '../../lib/machine/machine-capacity.ts'
 import type { RunOptions, RunResult, Runner } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
 import { exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from './launch-queue.ts'
+import { claimAssignment, workAssignments } from '../../lib/launch/work-assignment.ts'
 import { launchHistory } from '../../lib/launch/launch-history.ts'
 import { readLaunch, recordLaunch } from '../../lib/launch/launched.ts'
 import { launchInProcess } from '../../../tests/helpers/launch-worker-inproc.ts'
@@ -458,6 +459,12 @@ test('worker-start 중 끊긴 실행이라도 그 워크트리에 살아 있는 
   process.env.ORCH_CAPACITY_FORCE = 'open'
   const worktree = join(root, 'wt-cut')
   mkdirSync(worktree)
+  const spec = request('cut').spec!
+  const text = '# 작업\n담당: `src/a.ts`\n## 할 일\n1. 변경'
+  writeFileSync(spec, text)
+  const assignment = await claimAssignment(repo, { spec, text, branch: 'feat/cut', worktree, at: new Date().toISOString(), task: null, previous: null })
+  assert.ok(assignment && assignment !== 'pending')
+  recordLaunch(repo, { dispatch: 'ctx_live', task: 'task_live', terminal: 'term_live', worktree, run: 'run_a', branch: 'feat/cut', spec })
   const notices: string[] = []
   await retryLaunchWaits(repo, 'run_a', {
     notify: (_run, kind, text) => {
@@ -474,6 +481,8 @@ test('worker-start 중 끊긴 실행이라도 그 워크트리에 살아 있는 
   assert.deepEqual(launchWaits(repo), [])
   const history = launchHistory(repo)
   assert.equal(history.length, 1)
+  assert.equal(history[0].work_id, assignment.work_id)
+  assert.equal(workAssignments(repo)[0].first_dispatch, 'ctx_live')
   assert.equal(history[0].dispatch, 'ctx_live')
   assert.equal(history[0].worktree, worktree)
   assert.deepEqual(history[0].interrupted, { code: 143, signal: 'SIGTERM', timed_out: false })

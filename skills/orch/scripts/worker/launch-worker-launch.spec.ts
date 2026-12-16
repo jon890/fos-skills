@@ -668,9 +668,11 @@ describe('띄우기', () => {
       })
       const r = await launch(['--worktree', worktree, '--run', 'run_a', '--', ...CLAUDE])
       assert.equal(r.code, 0, both(r))
-      const { main_guard, ...saved } = JSON.parse(readFileSync(recordOf('ctx_1'), 'utf8'))
+      const { main_guard, work_id, ...saved } = JSON.parse(readFileSync(recordOf('ctx_1'), 'utf8'))
       assert.equal(main_guard.main, null)
       assert.equal(main_guard.target_repo, worktree)
+      assert.match(work_id, /^[a-f0-9-]{36}$/)
+      assert.equal(launchHistory(worktree)[0].work_id, work_id)
       assert.deepEqual(saved, {
         dispatch: 'ctx_1',
         task: 'task_1',
