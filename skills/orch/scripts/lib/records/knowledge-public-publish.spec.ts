@@ -267,6 +267,31 @@ test('열린 PR 의 다음 버전에 새 주제가 들어간 뒤 옛 버전이 �
   assert.match(collectPr(place(), key).lines[0], /머지됨/)
   assert.equal(readStore(repo).candidates['/repos/notes\0a'].result?.status, 'merged')
   assert.equal(readStore(repo).candidates['/repos/notes\0x'].result, null, '게시하지 않은 새 주제는 머지로 닫지 않는다')
+  const after = readStore(repo).bundles[key]
+  assert.deepEqual([after.publish, after.round], [null, 2], '남은 후보는 다음 회차가 새 브랜치로 다시 게시한다')
+})
+
+test('다음 버전을 승인하고 push 하기 전에 옛 버전이 머지되면 옛 버전의 후보만 닫고 남은 후보는 새 브랜치로 다시 게시한다', async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await approved([cand('a', 'Codex 리뷰 설정')], base)
+  publishOne(place(), key)
+  const first = readStore(repo).bundles[key].publish!
+  const later = { ...payload([cand('x', 'Claude 리뷰 설정')]), deliveryId: 'knowledge-public-2026-12-16-2' }
+  updateStore(repo, (s) => registerRequest(s, { number: 8, payload: later, excluded: {} }))
+  await approved([], base)
+  assert.equal(readStore(repo).bundles[key].publish!.state, 'ready', '다시 승인했지만 아직 push 하지 않았다')
+  assert.deepEqual(readStore(repo).bundles[key].publish!.candidates, ['a'])
+  Object.assign(gh.state.prs[String(first.pr)], { state: 'MERGED', mergeCommit: { oid: 'f'.repeat(40) } })
+  assert.match(collectPr(place(), key).lines[0], /머지됨/)
+  assert.equal(readStore(repo).candidates['/repos/notes\0a'].result?.status, 'merged')
+  assert.equal(readStore(repo).candidates['/repos/notes\0x'].result, null)
+  await approved([], base)
+  publishOne(place(), key)
+  const second = readStore(repo).bundles[key].publish!
+  assert.notEqual(second.branch, first.branch)
+  assert.notEqual(second.pr, first.pr)
+  assert.deepEqual(second.candidates, ['x'])
 })
 
 test('PR 상태를 읽지 못한 회차에 PR 내용이 기준 브랜치에 들어가도 그 후보를 이미 반영으로 닫지 않는다', async () => {

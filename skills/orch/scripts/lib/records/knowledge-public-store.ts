@@ -32,7 +32,8 @@ export type Draft = {
 }
 export type PublishState = 'reserved' | 'ready' | 'pushed' | 'open' | 'merged' | 'closed'
 // wantBase 는 머지 큐가 기준 브랜치 합치기를 청한 표시다. 게시 모듈이 같은 PR 에서 합친다(queue/steps/update.ts)
-// candidates 는 승인해 게시하는 버전이 바꾸는 주제의 후보 id 다. PR 이 머지되거나 닫히면 이 후보만 닫는다(옛 기록은 없다)
+// candidates 는 원격 브랜치에 올린 버전이 바꾸는 주제의 후보 id 다. PR 이 머지되거나 닫히면 이 후보만 닫는다.
+// next 는 다시 승인했지만 아직 push 하지 않은 버전의 후보 id 다. push 가 끝나면 candidates 로 옮긴다
 export type Publish = {
   version: number
   hash: string
@@ -45,6 +46,7 @@ export type Publish = {
   mergeCommit: string | null
   wantBase?: boolean
   candidates?: string[]
+  next?: string[]
 }
 // overrides 는 확인 담당자가 고친 본문(경로마다)이다. 원고를 다시 만들어도 그 본문을 쓴다
 export type StoredBundle = {
@@ -58,6 +60,8 @@ export type StoredBundle = {
   publish: Publish | null
   rev: number
   overrides?: Record<string, string>
+  // 게시 회차. PR 이 끝났는데 열린 후보가 남으면 다음 회차가 새 브랜치로 다시 게시한다
+  round?: number
 }
 export type StoredRequest = { number: number; bundle: string; candidates: string[]; results: Record<string, CandidateResult>; replied: boolean }
 export type PublicStore = { version: 1; candidates: Record<string, StoredCandidate>; bundles: Record<string, StoredBundle>; requests: Record<string, StoredRequest> }

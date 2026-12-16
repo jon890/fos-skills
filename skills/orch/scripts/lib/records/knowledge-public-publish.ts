@@ -18,7 +18,7 @@ import { github } from '../github/port.ts'
 import type { RepoRef } from '../github/port.ts'
 import { mainCheckout } from '../git.ts'
 import { run } from '../proc.ts'
-import { changedCandidates, closeCandidate, type Draft, type Publish, readStore, requestResults, requestSettled, type StoredBundle, updateStore } from './knowledge-public-store.ts'
+import { changedCandidates, closeCandidate, openCandidates, type Draft, type Publish, readStore, requestResults, requestSettled, type StoredBundle, updateStore } from './knowledge-public-store.ts'
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 200)
 
@@ -164,7 +164,13 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
         }
       }
     }
-    savePublish(place.repo, key, bundle.rev, (p) => (p.state = 'pushed'))
+    savePublish(place.repo, key, bundle.rev, (p) => {
+      p.state = 'pushed'
+      if (p.next) {
+        p.candidates = p.next
+        delete p.next
+      }
+    })
     lines.push(`${tag} push ${pub.commit.slice(0, 12)}`)
     return { lines: [...lines, ...publishOne(place, key).lines] }
   }
@@ -215,12 +221,14 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
   return { lines }
 }
 
-// 열린 PR 의 상태를 읽는다. 머지되면 바꾼 주제의 후보를 merged, 닫히면 unmerged 로 닫는다
+// PR 의 상태를 읽는다. 머지되면 원격에 올린 버전의 후보를 merged, 닫히면 unmerged 로 닫는다.
+// 다음 버전을 승인했지만 아직 push 하지 않은 동안(reserved, ready)에도 읽는다. 그 사이 옛 버전이 머지될 수 있다.
+// 끝난 뒤에도 열린 후보가 남으면 게시 기록을 비워 다음 회차가 새 브랜치로 다시 게시한다
 export function collectPr(place: PublishPlace, key: string): PublishStep {
   const store = readStore(place.repo)
   const bundle = store.bundles[key]
   const pub = bundle?.publish
-  if (!bundle || !pub || pub.state !== 'open' || pub.pr === null) return { lines: [] }
+  if (!bundle || !pub || pub.pr === null || ['merged', 'closed'].includes(pub.state)) return { lines: [] }
   const got = github().pulls.viewJson(pub.pr, 'state,mergeCommit,url,headRefOid', { cwd: place.repo })
   if (!got.ok) return { lines: [`KNOWLEDGE-PUBLIC ${pub.branch} 대기: PR 상태를 읽지 못했다`] }
   const state = String(got.value.state ?? '').toUpperCase()
@@ -236,6 +244,11 @@ export function collectPr(place: PublishPlace, key: string): PublishStep {
     b.publish.state = merged ? 'merged' : 'closed'
     b.publish.mergeCommit = merged && typeof merge === 'string' ? merge : null
     for (const id of changed) closeCandidate(s, b, id, merged ? { status: 'merged', note: url } : { status: 'unmerged', note: 'PR 이 머지 없이 닫혔다. 다시 보낼지는 보내는 쪽 사용자가 정한다' })
+    if (openCandidates(s, b).length) {
+      b.publish = null
+      b.round = (b.round ?? 1) + 1
+      if (b.draft) b.draft.hash = ''
+    }
     b.rev += 1
     return true
   })

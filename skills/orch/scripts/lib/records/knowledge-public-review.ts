@@ -440,7 +440,7 @@ export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: stri
     b.publish ??= {
       version: draft.version,
       hash: draft.hash,
-      branch: `${PUBLIC_BRANCH_PREFIX}${shortId(key)}`,
+      branch: `${PUBLIC_BRANCH_PREFIX}${shortId(key)}${(b.round ?? 1) > 1 ? `-${b.round}` : ''}`,
       baseCommit: draft.baseCommit,
       commit: null,
       pr: null,
@@ -451,7 +451,10 @@ export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: stri
     }
     // 열린 PR 의 새 버전이면 같은 브랜치와 PR 을 두고 커밋만 새로 만든다
     if (b.publish.state === 'reserved' || (['pushed', 'open'].includes(b.publish.state) && b.publish.hash !== draft.hash)) {
-      Object.assign(b.publish, { version: draft.version, hash: draft.hash, baseCommit: draft.baseCommit, commit: null, state: 'reserved', wantBase: false, candidates: changedCandidates(draft) })
+      const fresh = b.publish.state === 'reserved' && b.publish.pr === null
+      Object.assign(b.publish, { version: draft.version, hash: draft.hash, baseCommit: draft.baseCommit, commit: null, state: 'reserved', wantBase: false })
+      if (fresh) b.publish.candidates = changedCandidates(draft)
+      else b.publish.next = changedCandidates(draft)
     }
     b.rev += 1
     return true
@@ -528,7 +531,7 @@ export async function publicTick(ctx: TickContext): Promise<TickResult> {
     const place = publishPlace(ctx.repo)
     // 열린 PR 의 결과를 원고 대조보다 먼저 읽는다. 머지된 내용이 기본 브랜치에 들어간 뒤 원고 단계가 그 후보를 이미 반영으로 닫지 않게 한다
     if (!('error' in place)) {
-      for (const bundle of activeBundles(store)) if (bundle.publish && ['pushed', 'open'].includes(bundle.publish.state)) lines.push(...collectPr(place, bundle.key).lines)
+      for (const bundle of activeBundles(store)) if (bundle.publish?.pr != null) lines.push(...collectPr(place, bundle.key).lines)
     }
     draftAll(ctx, ports.base(), lines)
     await cardAll(ctx, ports, lines)
