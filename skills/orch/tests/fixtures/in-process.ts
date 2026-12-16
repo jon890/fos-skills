@@ -17,6 +17,7 @@ const loads = { count: 0 }
 // main 을 내보내는 스크립트는 main(argv) 를 부른다. 내보내지 않고 import 되자마자 도는 스크립트(board-edit.ts 같은 것)는
 // process.argv 를 `node <스크립트> [인자...]` 로 바꾸고 호출마다 새 주소(?call=N)로 다시 불러 최상위 코드를 돌린다
 export async function callMain(script: string, argv: string[], opts: { env: NodeJS.ProcessEnv; cwd: string }): Promise<Called> {
+  const givenEnv = { ...opts.env }
   const href = pathToFileURL(script).href
   const source = readFileSync(script, 'utf8')
   const exported = /export (?:async )?function main\b/.test(source)
@@ -41,7 +42,7 @@ export async function callMain(script: string, argv: string[], opts: { env: Node
   let stderr = ''
   let code: number | null = null
   for (const key of Object.keys(process.env)) delete process.env[key]
-  for (const [key, value] of Object.entries(opts.env)) if (value !== undefined) process.env[key] = value
+  for (const [key, value] of Object.entries(givenEnv)) if (value !== undefined) process.env[key] = value
   process.chdir(opts.cwd)
   // node --test 의 자식은 결과를 stdout 에 이진(Buffer)으로 보낸다. 글만 받고 이진은 그대로 흘려 실행기의 보고를 깨지 않는다
   process.stdout.write = ((data: string | Uint8Array, ...rest: unknown[]) => {

@@ -74,6 +74,8 @@ worker 가 고친 orch 명령을 실제 데이터에 돌리게 하는 지시서�
 
 작업 지시서에는 만들 파일의 목적이나 이름을 적는다. 자동으로 배정하는 출력 위치를 직접 정하면 새 형식은 검사에서 멈추고 기존 형식은 경고가 나온다. 이미 있는 계획을 읽기 위한 경로와 코디네이터가 읽을 [인계 파일](replying.md#인계-파일을-둔다)은 계속 안내할 수 있다.
 
+fos-skills 에서 프로세스를 띄우는 테스트를 한 묶음씩 옮길 때는 `scripts/team-export/export-to-team.ts` 의 `SHARED_SKILLS` 를 보고 git 가짜 경로를 적는다. 목록에 든 스킬은 스킬 폴더 안 `scripts/kit/git-memory.ts` 를 쓴다. 사본이 없으면 저장소 루트에서 스킬의 상대 경로를 `SKILL_DIR` 에 넣어 `node scripts/repo-checks/sync-kit.ts --add "$SKILL_DIR" git-memory.ts` 로 만든다. 목록 밖 테스트는 `modules/testkit/git-memory.ts` 를 쓴다.
+
 잘못된 YAML 때문에 어느 브랜치에 속한 지시서인지 확인할 수 없으면 그 저장소의 자동 머지를 멈춘다. 머지 전 검사에 나온 지시서와 줄을 확인해 고친다.
 
 ### 기존 지시서를 옮긴다
