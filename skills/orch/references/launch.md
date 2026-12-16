@@ -89,6 +89,7 @@ orch worker launch --spec "$SPEC_FILE" --name "$NAME" --resume-remote \
 `--repo` 에는 저장소 루트 경로나 Orca 에 등록된 저장소 이름을 준다. 둘 다 아니면 아무것도 만들지 않고 종료 코드 2 로 거부한다.
 **`--repo`, `--name` 으로 워크트리를 만든 뒤 띄우지 못하면 같은 `--name` 으로 다시 부르지 않는다.** `make-worktree` 가 「경로가 이미 있다」 로 거부한다. 스크립트가 stderr 끝에 낸 `--worktree <만든 경로>` 명령으로 이어 띄운다.
 **그 워크트리에 터미널이 남아 있거나 커밋 안 된 변경이 있으면 스크립트가 `REFUSED <이유>` 로 거부한다**(목록은 `--full`). 이 세션이 띄운 터미널인지, 끝난 것인지 보고 `worker-release` 로 닫거나(조건은 [`cleanup.md`](cleanup.md) 의 「worker 터미널을 닫는 기본 경로」), 변경을 커밋하거나 정리한 뒤 다시 부른다. 끊긴 worker 의 변경을 새 worker 가 이어받는 일이면 `--dirty-ack <이유>` 를 준다.
+에이전트 없는 빈 셸만 남았으면 스크립트가 거부하기 전에 닫고 `LAUNCH-SHELL <handle>` 줄을 낸다. 빈 셸 판정은 `scripts/lib/cleanup/idle-shells.ts` 머리 주석이 소유한다.
 끝난 dispatch 의 터미널을 이어 쓰는 일은 `send-to-worker --dispatch <끝난 dispatch> --spec <후속 지시서>` 가 한다. 판정은 그 스크립트 머리 주석이 소유한다.
 떠 있는 에이전트를 이어 쓸 때만 `--` 뒤에 `--terminal` 로 준다. `--terminal` 은 `--agent`, `--model`, `--effort` 와 함께 쓰지 못한다(스크립트가 거부한다). `agent_unconfigured` 로 이어 쓰지 못하면 스크립트가 종료 코드 3 으로 끝나며, [`replying.md`](replying.md) 의 「이어 쓸 수 없는 터미널」 을 따른다.
 
