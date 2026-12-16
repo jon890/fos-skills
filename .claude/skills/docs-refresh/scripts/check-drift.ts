@@ -326,14 +326,18 @@ export async function collect(root: string): Promise<Drift[]> {
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
-async function main(argv: string[]): Promise<number> {
+export async function main(
+  argv: string[],
+  stdout: (text: string) => void = (text) => process.stdout.write(text),
+  stderr: (text: string) => void = (text) => process.stderr.write(text),
+): Promise<number> {
   let root = resolve(HERE, '../../../..')
   let summary = false
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--root') root = resolve(argv[++i] ?? '')
     else if (argv[i] === '--summary') summary = true
     else {
-      process.stderr.write(`check-drift: 모르는 옵션이다: ${argv[i]}\n`)
+      stderr(`check-drift: 모르는 옵션이다: ${argv[i]}\n`)
       return 2
     }
   }
@@ -341,15 +345,15 @@ async function main(argv: string[]): Promise<number> {
   try {
     drifts = await collect(root)
   } catch (e) {
-    process.stderr.write(`check-drift: ${(e as Error)?.message ?? String(e)}\n`)
+    stderr(`check-drift: ${(e as Error)?.message ?? String(e)}\n`)
     return 2
   }
   if (summary) {
     if (drifts.length) {
       const script = relative(root, fileURLToPath(import.meta.url))
-      process.stdout.write(`DOCS-DRIFT ${drifts.length}건. node ${script} 로 목록을 보고 docs-refresh 스킬로 고친다\n`)
+      stdout(`DOCS-DRIFT ${drifts.length}건. node ${script} 로 목록을 보고 docs-refresh 스킬로 고친다\n`)
     }
-  } else for (const d of drifts) process.stdout.write(`DOCS-DRIFT ${d.doc}:${d.line} ${d.message}\n`)
+  } else for (const d of drifts) stdout(`DOCS-DRIFT ${d.doc}:${d.line} ${d.message}\n`)
   return drifts.length ? 1 : 0
 }
 

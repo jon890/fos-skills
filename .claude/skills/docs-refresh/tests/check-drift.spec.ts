@@ -1,7 +1,6 @@
 // check-drift.ts 의 대조 규칙과 install-hook.ts 의 덮어쓰기 규칙을 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -20,13 +19,13 @@ import {
   pathBases,
   targetDocs,
   eventSpecs,
+  main,
   sectionTable,
   splitRow,
 } from '../scripts/check-drift.ts'
 import { install } from '../scripts/install-hook.ts'
 
 const ROOT = join(import.meta.dirname, '../../../..')
-const SCRIPT = join(import.meta.dirname, '../scripts/check-drift.ts')
 
 describe('표 읽기', () => {
   test('칸 안의 \\| 는 나누지 않는다', () => assert.deepEqual(splitRow('| a | b \\| c |'), ['a', 'b | c']))
@@ -235,14 +234,25 @@ describe('README 뼈대', () => {
 })
 
 describe('명령', () => {
-  test('저장소에 돌면 줄 형식을 지키고 종료 코드가 0 이나 1 이다', () => {
-    const r = spawnSync(process.execPath, [SCRIPT, '--root', ROOT], { encoding: 'utf8' })
-    assert.ok(r.status === 0 || r.status === 1, r.stderr)
-    for (const line of r.stdout.trim().split('\n').filter(Boolean)) assert.match(line, /^DOCS-DRIFT \S+:\d+ \S/)
-    assert.equal(r.status === 1, r.stdout.trim() !== '')
+  test('저장소에 돌면 줄 형식을 지키고 종료 코드가 0 이나 1 이다', async () => {
+    const lines: string[] = []
+    const errors: string[] = []
+    const code = await main(
+      ['--root', ROOT],
+      (line) => lines.push(line),
+      (line) => errors.push(line),
+    )
+    assert.ok(code === 0 || code === 1, errors.join(''))
+    for (const line of lines) assert.match(line, /^DOCS-DRIFT \S+:\d+ \S/)
+    assert.equal(code === 1, lines.length > 0)
   })
 
-  test('모르는 옵션은 2 다', () => assert.equal(spawnSync(process.execPath, [SCRIPT, '--nope'], { encoding: 'utf8' }).status, 2))
+  test('모르는 옵션은 2 다', async () => {
+    const errors: string[] = []
+    const code = await main(['--nope'], assert.fail, (line) => errors.push(line))
+    assert.equal(code, 2)
+    assert.deepEqual(errors, ['check-drift: 모르는 옵션이다: --nope\n'])
+  })
 })
 
 describe('핸들러 설치', () => {
