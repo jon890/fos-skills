@@ -122,6 +122,33 @@ test('미등록 문서는 그대로 두고 잘못된 조각이 있으면 적용�
   assert.deepEqual(readFileSync(file), invalidUtf8)
 })
 
+test('표지가 없는 AGENTS.md 링크는 조각 오류로 보지 않고, 표지가 있으면 링크 너머로 반영하지 않는다', async (t) => {
+  const root = tempDir('fragments-', t)
+  const repo = join(root, 'repo')
+  mem = new MemoryGit()
+  mem.run(['init', '-q', repo])
+  const claude = join(repo, 'CLAUDE.md')
+  const agents = join(repo, 'AGENTS.md')
+  const original = '# 지침\n\n저장소 규칙\n'
+  writeFileSync(claude, original)
+  symlinkSync('CLAUDE.md', agents)
+  const skipped = await run(repo)
+  assert.equal(skipped.code, 0, skipped.stderr)
+  assert.match(skipped.stdout, /FRAGMENT-SKIP/)
+  assert.deepEqual(doctorLines(repo), [])
+  assert.equal(readFileSync(claude, 'utf8'), original)
+  assert.ok(lstatSync(agents).isSymbolicLink())
+
+  const marked = block('code-review', '')
+  writeFileSync(claude, marked)
+  const failed = await run(repo, ['--apply'])
+  assert.equal(failed.code, 2)
+  assert.match(failed.stderr, /FRAGMENT-INVALID.*일반 파일/)
+  assert.equal(readFileSync(claude, 'utf8'), marked)
+  assert.ok(lstatSync(agents).isSymbolicLink())
+  assert.match(doctorLines(repo)[0] ?? '', /FRAGMENT-INVALID.*일반 파일/)
+})
+
 test('심볼릭 링크를 통해 다른 파일을 반영하지 않는다', async (t) => {
   const root = tempDir('fragments-', t)
   const repo = join(root, 'repo')
