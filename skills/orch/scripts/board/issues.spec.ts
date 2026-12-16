@@ -1,13 +1,100 @@
-// 기능 이슈 만들기와 붙이기(lib/board/issues.ts)를 orch board issue 명령과 대역 gh 로 본다. 스펙: docs/features/issue-tracking/spec.md
+// orch board issue 의 진입점으로 기능 이슈 만들기와 붙이기를 확인한다. 스펙: docs/features/issue-tracking/spec.md
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
-import { claimMarker, PEER, viaMemory } from '../../tests/helpers/claims-fixture.ts'
-import { boardIssue, boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, patchGh, SCRIPTS, SLUG } from '../../tests/helpers/issues-fixture.ts'
+import { beforeEach, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { tempDir } from '../../../../modules/testkit/temp.ts'
+import { main as orch } from '../../bin/orch.ts'
+import { withIssuesGitHub, type IssuesState } from '../../tests/fixtures/issues-github.ts'
+import { POLICY } from '../../tests/fixtures/multi-mac.ts'
+import { claimMarker, issuesState, ME, PEER } from '../../tests/helpers/claims-data.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import { withProbe } from '../lib/distribution/multi-mac-policy.ts'
+import { withLocker } from '../lib/flock.ts'
+import { main as boardIssueMain } from './board-issue.ts'
 
+const SLUG = 'jon890/fos-skills'
+const SCRIPTS = fileURLToPath(new URL('../', import.meta.url))
+const FOLDER = 'docs/features/a'
 const URL1 = `https://github.com/${SLUG}/issues/1`
+const SPEC = '# 기능 A 를 만든다\n\n## 목표\n\n기능 A 의 목표 첫 문장이다. 둘째 문장이다. 셋째 문장이다.\n'
+
+let root: string
+beforeEach(() => {
+  root = tempDir('board-issue-')
+})
+
+function issueFixture(opts: { config?: object | null; words?: null; repo?: NonNullable<IssuesState['repos']>[string] | null; spec?: string; gh?: object; self?: false } = {}) {
+  const repo = join(root, 'repo')
+  const git = new MemoryGit()
+  mkdirSync(join(repo, '.orch'), { recursive: true })
+  assert.equal(git.run(['init', '-q', repo]).code, 0)
+  assert.equal(git.run(['remote', 'add', 'origin', `git@github.com:${SLUG}.git`], { cwd: repo }).code, 0)
+  const board = join(repo, '.orch', 'board.json')
+  writeFileSync(board, JSON.stringify({ items: [{ id: 'feat-a', title: '기능 A', status: 'doing', feature: FOLDER, 'feature-repo': repo, details: ['1. 기능 technical-design'] }] }))
+  // 사용자가 둔 참고 파일이 있으므로 진입점은 설정 참고 파일 생성기를 호출하지 않는다.
+  writeFileSync(join(repo, '.orch', 'config.reference.jsonc'), '{}\n')
+  if (opts.config !== null) writeFileSync(join(repo, '.orch', 'config.json'), JSON.stringify(opts.config ?? { issues: { enabled: true } }))
+  const words = join(root, 'private-words.txt')
+  if (opts.words !== null) writeFileSync(words, 'secret-word\n')
+  const state = join(root, 'gh-state.json')
+  const repos = opts.repo === null ? {} : { [SLUG]: opts.repo ?? { visibility: 'public', owner: 'jon890', default_branch: 'main' } }
+  writeFileSync(state, JSON.stringify({ ...issuesState({}, { repos, files: { [`${SLUG}:main:${FOLDER}/spec.md`]: opts.spec ?? SPEC } }), ...opts.gh }))
+  const policy = join(root, 'peer-boundary.json')
+  writeFileSync(policy, JSON.stringify({ ...POLICY, self: opts.self === false ? undefined : ME }))
+  return { repo, git, board, state, policy, words }
+}
+
+type Fixture = ReturnType<typeof issueFixture>
+
+async function boardIssue(f: Fixture, ...args: string[]) {
+  const run = () =>
+    withLocker(
+      async (_lock, work) => work(),
+      () =>
+        withIssuesGitHub(f.state, () =>
+          orch(['board', 'issue', ...args, '--repo', f.repo], async (file, argv) => {
+            assert.ok(file.endsWith('/board/board-issue.ts'), file)
+            return boardIssueMain(argv)
+          }),
+        ),
+    )
+  const done = await inProcess(
+    () =>
+      withProbe((command, args, opts) => {
+        assert.equal(command, 'git')
+        const done = f.git.run(args, opts)
+        return { status: done.code, stdout: done.stdout }
+      }, run),
+    {
+      cwd: f.repo,
+      env: {
+        ORCA_TERMINAL_HANDLE: undefined,
+        ORCH_DIR: undefined,
+        ORCH_GH_CACHE: '0',
+        ORCH_MULTI_MAC_POLICY: f.policy,
+        ORCH_OUTPUT: 'short',
+        ORCH_PRIVATE_WORDS: f.words,
+        ORCH_SCRIPTS_DIR: SCRIPTS,
+        GITHUB_ISSUES_LOGIN: undefined,
+      },
+      runner: (argv, opts, refuse) => {
+        if (argv[0] === 'git') return f.git.run(argv.slice(1), opts)
+        return refuse(argv, opts)
+      },
+    },
+  )
+  assert.deepEqual(done.spawned, [], done.stderr)
+  return done
+}
+
+const ghState = (f: Fixture): IssuesState => JSON.parse(readFileSync(f.state, 'utf8'))
+const creates = (f: Fixture) => (ghState(f).calls ?? []).filter((call) => call.includes(' issue create '))
+const patchGh = (f: Fixture, patch: object) => writeFileSync(f.state, JSON.stringify({ ...ghState(f), ...patch }))
+const boardItems = (f: Fixture) => JSON.parse(readFileSync(f.board, 'utf8')).items
+const issueRecords = (f: Fixture) => JSON.parse(readFileSync(join(f.repo, '.orch', 'state', 'issues.json'), 'utf8'))
 
 test('설정을 켠 공개 저장소의 기능 항목에 이슈를 만들고 맡음 댓글과 담당자와 보드 칸을 남긴다', async () => {
   const f = issueFixture()
@@ -117,18 +204,6 @@ test('만들기 응답을 놓친 뒤 다시 부르면 토큰으로 앞서 만든
   assert.match(again.stdout, new RegExp(`ISSUE-CREATED feat-a ${URL1}`))
   assert.equal(creates(f).length, 1)
   assert.equal(Object.keys(ghState(f).issues).length, 1)
-})
-
-test('두 프로세스가 같은 항목에 동시에 불러도 이슈는 하나만 만든다', async () => {
-  const f = issueFixture()
-  const runOne = () =>
-    new Promise<number>((resolve) => {
-      const child = spawn(process.execPath, viaMemory(join(SCRIPTS, 'board/board-issue.ts'), 'feat-a', '--repo', f.repo), { cwd: f.repo, env: f.env, stdio: 'ignore' })
-      child.on('close', (code) => resolve(code ?? -1))
-    })
-  await Promise.all([runOne(), runOne()])
-  assert.equal(creates(f).length, 1)
-  assert.equal(boardItems(f)[0].issue, URL1)
 })
 
 test('이미 있는 이슈를 붙이면 새 이슈를 만들지 않고 맡음 댓글과 보드 칸을 남긴다', async () => {

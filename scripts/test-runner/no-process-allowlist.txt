@@ -29,7 +29,6 @@ skills/orch/scripts/board/board-sync-feature.spec.ts
 skills/orch/scripts/board/board-sync-pr.spec.ts
 skills/orch/scripts/board/board-sync-rows.spec.ts
 skills/orch/scripts/board/board-sync.spec.ts
-skills/orch/scripts/board/issues.spec.ts
 skills/orch/scripts/doctor/migrate-hooks.spec.ts
 skills/orch/scripts/lib/board/distribute-issue.spec.ts
 skills/orch/scripts/lib/board/issues-command.spec.ts
@@ -51,11 +50,9 @@ skills/orch/scripts/queue/merge-queue-overlap.spec.ts
 skills/orch/scripts/queue/merge-queue.spec.ts
 skills/orch/scripts/queue/merge-with-finish.spec.ts
 skills/orch/scripts/queue/notify-conflicts.spec.ts
-skills/orch/scripts/queue/reserve-migration.spec.ts
 skills/orch/scripts/slot/remote-run.spec.ts
 skills/orch/scripts/worker/launch-worker-board.spec.ts
 skills/orch/scripts/worker/launch-worker-checks.spec.ts
-skills/orch/scripts/worker/launch-worker-functions.spec.ts
 skills/orch/scripts/worker/launch-worker-launch.spec.ts
 skills/orch/scripts/worker/launch-worker-review.spec.ts
 skills/orch/scripts/worker/launch-worker.spec.ts
