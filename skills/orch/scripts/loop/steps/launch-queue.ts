@@ -10,8 +10,8 @@
 // 실패 알림        LAUNCH-WAIT-FAILED 는 거부 이유 줄(`거부: `, `REFUSED `, `...-REFUSED `)을 맨 앞에 두고 출력 끝을 그 뒤에 붙인다.
 //                  경고 줄로 끝나는 출력의 끝만 보이면 원인이 묻힌다.
 // 판정 줄 없는 끝  실행이 LAUNCHED 같은 판정 줄 없이 끝났어도 worker-start 를 부르기 직전의 표지(START_CALL)가 있으면 이미 떴을 수 있다.
-//                  표지의 워크트리에 살아 있는 dispatch 가 Run 의 worker 목록에 있으면 LAUNCH-WAIT-STARTED 로 알리고, 띄우기 기록이 없으면
-//                  그 행으로 기록(lib/launch/launched.ts, lib/launch/launch-history.ts)을 남긴다. 끊긴 원인은 모르므로 종료 코드와 신호를 함께 적는다.
+//                  표지의 워크트리에 살아 있는 dispatch 가 Run 의 worker 목록에 있으면 LAUNCH-WAIT-STARTED 로 알리고, 띄운 기록과 영구 이력
+//                  (lib/launch/launched.ts, lib/launch/launch-history.ts)을 따로 보아 빠진 것을 그 행으로 남긴다. 끊긴 원인은 모르므로 종료 코드와 신호를 함께 적는다.
 //                  dispatch 가 없거나 목록을 읽지 못하면, 거부 이유 줄이나 worker-start 실패 줄(START-FAIL)이 있을 때만 실패이고 없으면 LAUNCH-WAIT-UNKNOWN 이다.
 //                  표지가 없으면 worker-start 전에 멈춘 것이라 지금처럼 실패다. 보드 항목 연결은 하지 않는다.
 // 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/coordinator/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
@@ -139,13 +139,17 @@ function specText(spec: string | null): string {
   }
 }
 
-// 찾은 dispatch 의 띄우기 기록을 남긴다. 이미 있으면 그대로 둔다. 기록에 실패해도 시작됨 알림은 보낸다
+// 찾은 dispatch 의 띄운 기록과 영구 이력을 따로 확인해 빠진 것만 남긴다. 기록에 실패해도 시작됨 알림은 보낸다.
+// launch-worker 는 worker-start 가 실패를 돌려줘도 dispatch 가 있으면 띄운 기록만 쓰고 이력은 쓰지 않는다. 기록이 있다고 이력까지 건너뛰면
+// 완료 감시가 띄운 시각을 몰라 머지된 PR 의 완료 보고를 DONE-SUSPECT 로 알렸다(2026-12-07 nhncloud-cli)
 function recordFound(repo: string, run: string, row: LaunchWait, found: Json, worktree: string, result: RunResult): string {
   const dispatch = text(found.dispatchId) as string
   try {
-    if (readLaunch(repo, dispatch) || launchHistory(repo).some((entry) => entry.dispatch === dispatch)) return '띄우기 기록은 이미 있다'
+    const recorded = readLaunch(repo, dispatch)
+    const inHistory = launchHistory(repo).some((entry) => entry.dispatch === dispatch)
+    if (recorded && inHistory) return '띄우기 기록은 이미 있다'
     const head = git(worktree, ['symbolic-ref', '--short', 'HEAD'])
-    const launch = {
+    const launch = recorded ?? {
       // 정상 띄우기와 같은 판정으로 PR 없는 작업을 남긴다. 빠지면 완료 감시가 그 완료 보고를 PR 작업으로 보고 되돌린다
       ...(launchSkipsPr(noPrArg(row.args), specText(row.spec)) ? { completion: 'none' as const } : {}),
       dispatch,
@@ -156,16 +160,17 @@ function recordFound(repo: string, run: string, row: LaunchWait, found: Json, wo
       spec: row.spec,
       branch: head.code === 0 ? head.stdout.trim() || null : null,
     }
-    recordLaunch(repo, launch)
-    recordHistory(repo, {
-      ...launch,
-      at: new Date().toISOString(),
-      title: null,
-      row: null,
-      retry_of: null,
-      interrupted: { code: result.code, signal: exitSignal(result.code), timed_out: result.timedOut },
-    })
-    return '띄우기 기록에 종료 코드와 함께 남겼다'
+    if (!recorded) recordLaunch(repo, launch)
+    if (!inHistory)
+      recordHistory(repo, {
+        ...launch,
+        at: new Date().toISOString(),
+        title: null,
+        row: null,
+        retry_of: null,
+        interrupted: { code: result.code, signal: exitSignal(result.code), timed_out: result.timedOut },
+      })
+    return recorded ? '띄운 기록은 있어 빠진 영구 이력만 종료 코드와 함께 남겼다' : '띄우기 기록에 종료 코드와 함께 남겼다'
   } catch (e) {
     return `띄우기 기록을 남기지 못했다(${oneLine(e)})`
   }

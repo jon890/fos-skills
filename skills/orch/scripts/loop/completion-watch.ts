@@ -20,8 +20,10 @@
 //   이미 끝난 일이라 DONE-SUSPECT 를 보내지 않는다. PR 조회가 실패하면 판단하지 않고 그대로 알린다.
 //   띄운 시각 뒤에 머지된 PR 만 센다. 되돌린 dispatch 는 영구 이력의 retry_of 로 처음 띄운 dispatch 의 시각을 쓴다(launchedAt).
 //   되돌리는 사이에 머지되면 준비됨 status 는 앞 Task 에 있고 머지 시각은 새 dispatch 보다 앞서 거짓 DONE-SUSPECT 가 났다.
+//   영구 이력에 없는 dispatch 는 띄운 기록 파일을 쓴 시각을 쓴다. worker-start 가 실패를 돌려줬지만 worker 가 뜬 띄우기는 띄운 기록만 남아
+//   머지된 PR 의 완료 보고를 DONE-SUSPECT 로 알렸다(2026-12-07 nhncloud-cli).
 //   머지 알림으로 열린 후속 Task 는 Orca 의 followUpOf 로 이전 준비 보고를 찾고, PR 의 브랜치·head·머지 커밋을 대조한다.
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from '../lib/spec/completion.ts'
 import { senderOf } from '../core/message-fields.ts'
@@ -113,6 +115,14 @@ export function launchedAt(history: ReadonlyMap<string, LaunchHistory>, dispatch
     row = history.get(row.retry_of)
   }
   return row?.at ?? null
+}
+
+// 띄운 기록 파일(lib/launch/launched.ts 의 state/launched-workers/<dispatch>.json)을 쓴 시각. 기록은 dispatch 마다 한 번 쓴다.
+// 영구 이력이 빠진 dispatch 의 띄운 시각을 대신한다. 기록이 없거나 읽지 못하면 null
+export function launchRecordedAt(repo: string, dispatch: string): string | null {
+  if (!readLaunch(repo, dispatch)) return null
+  const at = statSync(join(pathOf('state', repo), 'launched-workers', `${dispatch}.json`), { throwIfNoEntry: false })?.mtimeMs
+  return at === undefined ? null : new Date(at).toISOString()
 }
 
 export async function watchCompletions(repo: string, run: string, base: string, completed?: Json[]): Promise<void> {
@@ -286,7 +296,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
           notice = ''
         } else if (back.kind === 'fail') {
           notice = `${notice || 'PR 이 열린 채 완료 보고가 왔다'} (이어 맡기지 못했다: ${back.reason}. 고친 뒤 orch worker continue --dispatch ${dispatch})`
-        } else if (verified.status === 'suspicious' && branchMerged(repo, launch, launchedAt(historyByDispatch, dispatch))) {
+        } else if (verified.status === 'suspicious' && branchMerged(repo, launch, launchedAt(historyByDispatch, dispatch) ?? launchRecordedAt(repo, dispatch))) {
           notice = ''
         } else if (back.reason.includes('이미 한 번 되돌렸다')) {
           // 준비됨 뒤의 두 번째 조기 완료도 알린다. 근거 없는 보고의 이유가 없으면 PR 이 열려 있다는 사실이 이유다

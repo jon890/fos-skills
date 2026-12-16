@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, beforeEach, afterEach } from 'node:test'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { fakeRun } from '../../../../modules/testkit/fake-run.ts'
@@ -680,12 +680,26 @@ test('이어 맡기기가 아닌 다시 띄우기는 처음 dispatch 의 시각�
   await watch()
   assert.deepEqual(state().suspects, ['retry'])
 })
-test('띄운 시각을 모르면 같은 브랜치의 MERGED PR 이 있어도 근거 없는 완료를 알린다', async () => {
-  recordLaunch(repo, { dispatch: 'no-time', terminal: 'worker', worktree: join(repo, 'gone'), run: 'R', spec: join(repo, 'removed.md'), branch: 'fix/no-time' })
-  githubHas({ 9: { headRefName: 'fix/no-time', state: 'MERGED', mergedAt: '2026-11-10T00:00:50Z' } })
-  rules([done('no-time')])
+// 영구 이력이 빠진 dispatch 는 띄운 기록 파일을 쓴 시각을 띄운 시각으로 쓴다(2026-12-07 nhncloud-cli ctx_8a47fd2b4553)
+function recordOnly(name: string, recordedAt: string) {
+  recordLaunch(repo, { dispatch: name, terminal: 'worker', worktree: join(repo, 'gone'), run: 'R', spec: join(repo, 'removed.md'), branch: `fix/${name}` })
+  const at = new Date(recordedAt)
+  utimesSync(join(repo, '.orch', 'state', 'launched-workers', `${name}.json`), at, at)
+  githubHas({ 9: { headRefName: `fix/${name}`, state: 'MERGED', mergedAt: '2026-11-10T00:00:50Z' } })
+}
+test('영구 이력 없이 띄운 기록만 있는 dispatch 도 기록 뒤에 머지된 PR 이면 근거 없는 완료를 알리지 않는다', async () => {
+  recordOnly('record-only', '2026-11-10T00:00:10Z')
+  rules([done('record-only')])
   await watch()
-  assert.deepEqual(state().suspects, ['no-time'])
+  assert.equal(notices().length, 0)
+  assert.deepEqual(state().suspects, [])
+  assert.ok(state().ids.includes('record-only'))
+})
+test('띄운 기록보다 먼저 머지된 같은 브랜치의 PR 은 영구 이력이 없어도 근거 없는 완료를 알린다', async () => {
+  recordOnly('record-late', '2026-11-10T00:01:00Z')
+  rules([done('record-late')])
+  await watch()
+  assert.deepEqual(state().suspects, ['record-late'])
 })
 test('같은 브랜치에 열린 PR 이 남았거나 PR 조회가 실패하면 머지된 PR 이 있어도 알린다', async () => {
   const merged = (branch: string) => ({ 1: { headRefName: branch, state: 'MERGED', mergedAt: '2026-11-10T00:00:50Z' } })
