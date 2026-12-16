@@ -11,7 +11,7 @@
 // 사용법:
 //     spec-migrate.ts SPEC_FILE [--permissions CSV] [--common PATH] [--write]
 //
-//     --permissions  허락 동작 목록(push, pr-create, ci-rerun, review-comment, pr-comment). 빈 값은 허락 없음이다
+//     --permissions  허락 동작 목록(push, pr-create, pr-ready, ci-rerun, review-comment, pr-comment). 빈 값은 허락 없음이다
 //     --common       공통 지시서 경로. 지시서에 공통 지시서 경로가 없을 때 준다
 //     --write        미리보기 대신 파일을 바꾼다
 //
@@ -65,6 +65,7 @@ export type Migration = { text: string | null; meta: Partial<SpecFrontmatter>; r
 const GUESS: [Permission, RegExp][] = [
   ['push', /\bpush\b/i],
   ['pr-create', /PR\s*(?:을|를)?\s*(?:생성|열|연다|여는)|PR\s*열기/i],
+  ['pr-ready', /gh\s+pr\s+ready|Ready\s*전환|pr-ready/],
   ['ci-rerun', /재실행/],
   ['review-comment', /리뷰\s*(?:스레드\S*\s*)?(?:의\s*)?회신|COMMENT\s*리뷰|리뷰\s*(?:등록|게시)/i],
   ['pr-comment', /댓글/],

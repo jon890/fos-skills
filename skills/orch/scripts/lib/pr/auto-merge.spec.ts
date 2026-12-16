@@ -97,6 +97,29 @@ describe('specHold', () => {
     assert.equal(specHold('이 PR 은 머지 보류: 없이 간다'), null)
     assert.equal(specHold(''), null)
   })
+
+  test('프론트매터는 merge.draft 를 먼저 읽고 없으면 merge.hold 를 읽는다', () => {
+    const yaml = (merge: string) =>
+      [
+        '---',
+        'version: 1',
+        'kind: work',
+        'branch: feat/hold',
+        'common: /tmp/spec-common.md',
+        'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+        'board: {none: 테스트}',
+        'loop: {none: 테스트}',
+        'permissions: []',
+        merge,
+        '---',
+        '# 제목',
+        '',
+      ].join('\n')
+    assert.equal(specHold(yaml('merge: {draft: 배포 확인}')), '배포 확인')
+    assert.equal(specHold(yaml('merge: {hold: 옛 이유}')), '옛 이유')
+    assert.equal(specHold(yaml('merge: {draft: 새 이유, hold: 옛 이유}')), '새 이유')
+    assert.equal(specHold(yaml('merge: {by: human}')), null)
+  })
 })
 
 describe('prHold', () => {

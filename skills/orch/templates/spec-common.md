@@ -44,6 +44,7 @@
   - base 는 {{BASE}} 이고, 다른 PR 브랜치를 base 로 두지 않는다.
   - 제목과 본문은 {{PR_FORMAT}} 을 따른다.
   - 지시서가 정한 PR 만 연다.
+- 지시서가 `merge.draft` 를 적었으면 PR 을 Draft 로 열고, `pr-ready` 와 `merge.ready_when` 이 함께 있을 때만 조건의 근거를 확인해 Ready 로 바꾼다. 그 밖에는 준비됨 본문에 근거를 적고 코디네이터에게 맡긴다. <!-- orch-rule: draft-ready -->
 - 믿는 봇을 설정한 저장소에서는 봇이 리뷰하므로 리뷰 worker 를 부르지 않는다. <!-- orch-rule: trusted-review-bot -->
   - 봇의 줄 댓글을 반영하고 push 한다.
 - 믿는 봇이 없는 저장소에서 자동 리뷰 workflow 를 바꾸면 Ready 뒤 자동 리뷰를 기다리지 않고 코디네이터에게 독립 리뷰를 요청한다. <!-- orch-rule: review-workflow -->

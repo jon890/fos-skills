@@ -1677,12 +1677,84 @@ test('중복 표지를 공통 경고로 알리고 표지 이름과 모든 줄 �
   assert.match(done.stdout, /공통: 같은 표지 local 가 둘 이상 있다: 1, 2줄/)
 })
 
-test('머지 조건은 보류 줄이 없으면 경고하되 막지 않는다', () => {
+test('머지 조건은 merge.draft 가 없으면 경고하되 막지 않는다', () => {
   for (const text of ['머지는 real 확인 뒤에 한다', 'DB 백업 전에는 머지하지 않는다', '머지는 배포 이후에 한다']) {
     const r = lint([spec('hold', text)])
     assert.equal(r.code, 0, r.stdout)
-    assert.match(r.stdout, /:1: 머지 보류:/)
+    assert.match(r.stdout, /:1: 머지 보류: 머지 조건을 적었지만 merge\.draft 가 없다/)
   }
+})
+
+test('프론트매터 merge.draft 는 조건 경고를 잠재우고, pr-create 가 없으면 경고만 낸다', () => {
+  const common = join(specs, 'spec-common.md')
+  function held(name: string, permissions: string, merge: string[], done: string[]): string {
+    return write(
+      join(specs, `${name}.md`),
+      [
+        '---',
+        'version: 1',
+        'kind: work',
+        `branch: "fix/${name}"`,
+        `common: "${common}"`,
+        'paths: [src/net/client.ts]',
+        'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+        'board: {none: 조사}',
+        'loop: {none: 테스트}',
+        `permissions: ${permissions}`,
+        ...merge,
+        '---',
+        `# ${name}`,
+        '머지는 배포 이후에 한다',
+        '## 할 일',
+        '- 고친다.',
+        '## 완료 기준',
+        ...done,
+        '',
+      ].join('\n'),
+    )
+  }
+  const quiet = held('draft-held', '[push, pr-create, review-comment]', ['merge:', '  draft: 배포 확인', '  ready_when: 배포 댓글'], ['- PR 을 연다.', '- PR 이 MERGED 인 것을 확인한다.'])
+  assert.equal(lint([quiet]).stdout, '')
+  const oldHold = held('old-hold', '[push, pr-create, review-comment]', ['merge: {hold: 옛 이유}'], ['- PR 을 연다.', '- PR 이 MERGED 인 것을 확인한다.'])
+  assert.doesNotMatch(lint([oldHold]).stdout, /머지 보류:/)
+  const missing = held('draft-no-create', '[push]', ['merge: {draft: 배포 확인}'], ['- worker_done 첫 줄을 `완료:`로 쓴다.'])
+  const warned = lint([missing])
+  assert.equal(warned.code, 0, warned.stdout)
+  assert.match(warned.stdout, /머지 보류: merge\.draft 를 적었지만 permissions 에 pr-create 가 없다/)
+  assert.doesNotMatch(warned.stdout, /머지 조건을 적었지만 merge\.draft 가 없다/)
+})
+
+test('ready_when 이나 pr-ready 의 짝이 빠지면 프론트매터 오류로 막는다', () => {
+  const common = join(specs, 'spec-common.md')
+  function front(name: string, permissions: string, merge: string[]): string {
+    return write(
+      join(specs, `${name}.md`),
+      [
+        '---',
+        'version: 1',
+        'kind: work',
+        `branch: "fix/${name}"`,
+        `common: "${common}"`,
+        'paths: [src/net/client.ts]',
+        'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+        'board: {none: 조사}',
+        'loop: {none: 테스트}',
+        `permissions: ${permissions}`,
+        ...merge,
+        '---',
+        `# ${name}`,
+        '## 할 일',
+        '- 고친다.',
+        '',
+      ].join('\n'),
+    )
+  }
+  const readyOnly = lint([front('ready-only', '[push]', ['merge:', '  ready_when: 배포 댓글'])])
+  assert.equal(readyOnly.code, 1, readyOnly.stdout)
+  assert.match(readyOnly.stdout, /프론트매터: `merge\.ready_when` 은 `merge\.draft` 가 있을 때만 적는다/)
+  const permOnly = lint([front('perm-only', '[push, pr-ready]', [])])
+  assert.equal(permOnly.code, 1, permOnly.stdout)
+  assert.match(permOnly.stdout, /프론트매터: `pr-ready` 는 `merge\.ready_when` 이 있을 때만 적는다/)
 })
 
 test('완료 담당 문장과 코드 예시, 보류 줄이 있는 조건은 경고하지 않는다', () => {

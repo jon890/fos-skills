@@ -174,7 +174,8 @@
 //                 --active 지시서는 보지 않는다. 경고이고 종료 코드에 넣지 않는다
 //     PR 여부     허락 줄이 있는데 PR 생성도 PR 없음도 읽히지 않는다(prDecisionOf 가 'unknown'). `리뷰 PR:` 지시서는 보지 않는다.
 //                 완료 판정이 준비됨 status 를 기다려 PR 없는 운영 worker 의 완료를 DONE-SUSPECT 로 알렸다. 경고이고 종료 코드에 넣지 않는다
-//     머지 보류   머지 조건 문장이 있는데 `머지 보류:` 줄이 없다. 완료 담당 문장과 코드 블록은 제외한다. 경고이고 종료 코드에 넣지 않는다
+//     머지 보류   머지 조건 문장이 있는데 `merge.draft` 도 옛 보류도 없다. 완료 담당 문장과 코드 블록은 제외한다.
+//                 `merge.draft` 인데 `pr-create` 가 없으면 코디네이터가 대신 Draft 로 연다는 경고를 낸다. 경고이고 종료 코드에 넣지 않는다
 //     전환        검사 대상이 줄 형식 지시서다. 경고이고 종료 코드에 넣지 않는다. 저장소 설정 worker.require_frontmatter 가 true 이고
 //                 --active 로 받지 않았고 이 지시서로 띄운 기록(lib/launch/launched.ts, 지금 파일이 생긴 뒤의 lib/launch/launch-history.ts 행)도 없으면 오류다.
 //                 기록을 읽지 못하면 막지 않고 경고한다.
@@ -1439,6 +1440,9 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
       const given = boardIdOfLine(line)
       if (given?.note) warnings.push(draft(spec.name, index + 1, '보드', `${BOARD_HINT}(${given.id})`))
     })
+    if (document.format === 'frontmatter' && document.meta.merge?.draft !== undefined && !document.meta.permissions.includes('pr-create')) {
+      warnings.push(draft(spec.name, document.line(['merge', 'draft']), '머지 보류', 'merge.draft 를 적었지만 permissions 에 pr-create 가 없다. 코디네이터가 대신 PR 을 열 때는 Draft 로 연다'))
+    }
     if (specHold(text) === null) {
       for (const [index, line] of outsideFences(spec.lines).entries()) {
         const no = index + 1
@@ -1447,7 +1451,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
         // 담당/금지 문장 뒤에 이어지는 후속 작업의 시간 조건은 같은 조건으로 읽지 않는다.
         const clauses = plain.split(/[,。.!?\n]|(?:하고|않고|말고)(?:\s|$)/)
         if (clauses.some((clause) => /머지는\s*.*(?:뒤에|이후에|후에|전에는|전까지|때까지)/.test(clause) || /(?:전에는|전까지|때까지).*머지(?:하지|하지는|를\s*하지|\s*금지)/.test(clause))) {
-          warnings.push(draft(spec.name, no, '머지 보류', `머지 조건을 적었지만 머지 보류: 줄이 없다. 자동 머지를 막으려면 보류 이유를 별도 줄에 적는다`))
+          warnings.push(draft(spec.name, no, '머지 보류', '머지 조건을 적었지만 merge.draft 가 없다. 자동 머지를 막으려면 보류 이유를 merge.draft 에 적는다'))
         }
       }
     }

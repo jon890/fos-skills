@@ -11,7 +11,7 @@ import { after, before, describe, test } from 'node:test'
 import { main as orch } from '../../bin/orch.ts'
 import { throughEntry } from '../../tests/helpers/entry-start.ts'
 import { inProcess } from '../../tests/helpers/in-process.ts'
-import { main, migrateSpec } from './spec-migrate.ts'
+import { guessPermissions, main, migrateSpec } from './spec-migrate.ts'
 import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
 import { assignsMergeToHuman, boardIdOf, branchesOf, experimentOf, prRowLine, prRowOf, skipsPrReady, specHold } from '../lib/spec/spec.ts'
 import { reserveRequestsOf } from '../lib/spec/spec-reserve.ts'
@@ -40,6 +40,13 @@ worker 선택: \`claude\` \`claude-opus-5-5\` effort \`medium\`. 행: impl-explo
 브랜치: \`example/in-code\`
 \`\`\`
 `
+
+test('pr-ready 추정은 Ready 전환 문장만 잡고 옛 draft 문장은 잡지 않는다', () => {
+  assert.deepEqual(guessPermissions(['gh pr ready 로 Ready 전환한다']), ['pr-ready'])
+  assert.deepEqual(guessPermissions(['pr-ready 를 허락했다']), ['pr-ready'])
+  assert.deepEqual(guessPermissions(['draft 로 둔다. PR 을 연다']), ['pr-create'])
+  assert.deepEqual(guessPermissions(['처음부터 Ready 로 연다']), [])
+})
 
 let tmp: string
 before(() => {

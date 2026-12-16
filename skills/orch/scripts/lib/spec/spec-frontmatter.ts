@@ -37,7 +37,7 @@ import { outsideFences } from './common-rules.ts'
 import { taskFirstLine } from '../../core/text.ts'
 import { TEMP_PATH } from './temp-path.ts'
 
-export const PERMISSIONS = ['push', 'pr-create', 'ci-rerun', 'review-comment', 'pr-comment'] as const
+export const PERMISSIONS = ['push', 'pr-create', 'pr-ready', 'ci-rerun', 'review-comment', 'pr-comment'] as const
 export type Permission = (typeof PERMISSIONS)[number]
 export const KINDS = ['work', 'pr', 'review', 'verify'] as const
 
@@ -101,6 +101,8 @@ function buildSchema(z: typeof Z) {
       .strictObject({
         by: z.enum(['coordinator', 'human']).optional(),
         hold: text.optional(),
+        draft: text.optional(),
+        ready_when: text.optional(),
       })
       .optional(),
     // 모델 비교 실험의 이름과 후보. 줄 형식 `experiment:` 줄(lib/spec/spec.ts 의 experimentOf)과 같은 값이다.
@@ -170,6 +172,12 @@ function kindProblems(meta: SpecFrontmatter): Problem[] {
   })
   if (meta.pr_base !== undefined && !meta.permissions.includes('pr-create')) {
     found.push({ path: ['pr_base'], message: '`pr_base` 는 `permissions` 에 `pr-create` 가 있을 때만 적는다' })
+  }
+  if (meta.merge?.ready_when !== undefined && meta.merge.draft === undefined) {
+    found.push({ path: ['merge', 'ready_when'], message: '`merge.ready_when` 은 `merge.draft` 가 있을 때만 적는다' })
+  }
+  if (meta.permissions.includes('pr-ready') && meta.merge?.ready_when === undefined) {
+    found.push({ path: ['permissions', meta.permissions.indexOf('pr-ready')], message: '`pr-ready` 는 `merge.ready_when` 이 있을 때만 적는다' })
   }
   const candidate = ({ agent, model, effort }: { agent: string; model: string; effort: string }) => JSON.stringify({ agent, model, effort })
   meta.experiment?.candidates.forEach((c, index, all) => {
