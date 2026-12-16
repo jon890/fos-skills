@@ -502,6 +502,24 @@ test('연동 요청의 done 에서 범위 버전을 빼면 버전 불일치가 �
   assert.equal((await machine(getArgs(['--id', 'R1']))).value.state, 'sent')
 })
 
+test('연동 요청의 done 에서 deployment 에 허용되지 않은 값을 주면 틀린 칸과 허용 값을 사용 오류로 알리고 요청은 그대로 둔다', async () => {
+  assert.equal((await machine(sendArgs())).code, 0)
+  const file = join(tmp, 'result.json')
+  writeFileSync(file, JSON.stringify({ merged_prs: [], deployment: '해당 없음', summary: '배포하지 않는다' }))
+  const args = ['done', 'R1', '--repo', receiver, '--scope-version', '1', '--result-file', file, '--no-knowledge', '점검했다']
+  const rejected = await machine([...args, '--json'])
+  assert.equal(rejected.code, 2)
+  assert.equal(rejected.value.code, 'REQUEST-USAGE')
+  assert.match(rejected.value.reason, /deployment/)
+  assert.match(rejected.value.reason, /success, not_required, unknown/)
+  assert.match(rejected.value.reason, /PR URL/)
+  const text = await request(['done', '--id', 'R1', '--repo', receiver, '--scope-version', '1', '--result-file', file, '--no-knowledge', '점검했다'])
+  assert.equal(text.code, 2, text.lines.join('\n') + text.stderr)
+  assert.match(text.stderr, /deployment/)
+  assert.match(text.stderr, /success, not_required, unknown/)
+  assert.equal((await machine(getArgs(['--id', 'R1']))).value.state, 'sent')
+})
+
 test('Run 없는 세션도 요청을 보내고, 답 알림 대신 받는 저장소 요청 목록에서 확인하라고 알린다', async () => {
   const r = await request(['send', '--to', receiver, '--title', '로그인 고침', '--body', '본문', '--repo', sender])
   assert.equal(r.code, 0, r.lines.join('\n') + r.stderr)

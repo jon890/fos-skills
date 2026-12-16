@@ -148,16 +148,22 @@ function isVersion(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
 }
 
-export function validResult(value: unknown): value is RequestResult {
-  const r = value as RequestResult | null
-  return (
-    !!r &&
-    Array.isArray(r.merged_prs) &&
-    r.merged_prs.every((url) => typeof url === 'string' && /^https?:\/\/[^/\s]+\/[^\s?#]+\/pull\/\d+$/.test(url)) &&
-    new Set(r.merged_prs).size === r.merged_prs.length &&
-    DEPLOYMENTS.includes(r.deployment) &&
-    (r.summary === null || (typeof r.summary === 'string' && !!r.summary.trim()))
-  )
+const PR_URL = /^https?:\/\/[^/\s]+\/[^\s?#]+\/pull\/\d+$/
+const DEPLOYMENT_VALUES = 'success, not_required, unknown'
+const PR_URL_FORM = 'PR URL 형식(https://호스트/소유자/저장소/pull/번호)'
+
+// 맞으면 null 이다. 틀리면 사용 오류에 붙일 문장이고, 틀린 칸 이름과 deployment 허용 값, PR URL 형식을 적는다
+export function validResult(value: unknown): string | null {
+  const record = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+  if (!record) return `result 가 객체가 아니다. deployment 는 ${DEPLOYMENT_VALUES} 중 하나이고 merged_prs 는 ${PR_URL_FORM} 이다`
+  const problems: string[] = []
+  const prs = record.merged_prs
+  const prsOk = Array.isArray(prs) && prs.every((url) => typeof url === 'string' && PR_URL.test(url)) && new Set(prs).size === prs.length
+  if (!prsOk) problems.push('merged_prs')
+  if (typeof record.deployment !== 'string' || !(DEPLOYMENTS as readonly string[]).includes(record.deployment)) problems.push('deployment')
+  if (!(record.summary === null || (typeof record.summary === 'string' && !!record.summary.trim()))) problems.push('summary')
+  if (problems.length === 0) return null
+  return `${problems.join(', ')} 칸이 틀렸다. deployment 는 ${DEPLOYMENT_VALUES} 중 하나이고 merged_prs 는 ${PR_URL_FORM} 이다`
 }
 
 function validScope(value: ScopeProposal): boolean {
@@ -220,7 +226,7 @@ export function readRequestStrict(repo: string, number: number): RequestRecord |
     (r.response_version !== undefined && (!Number.isSafeInteger(r.response_version) || r.response_version < 1)) ||
     (r.knowledge !== undefined && (!r.knowledge || !Array.isArray(r.knowledge.lines) || !r.knowledge.lines.every((line) => typeof line === 'string') || typeof r.knowledge.at !== 'string')) ||
     (r.issue !== undefined && (typeof r.issue !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(r.issue))) ||
-    (r.result !== undefined && !validResult(r.result)) ||
+    (r.result !== undefined && validResult(r.result) !== null) ||
     (r.pr_evidence !== undefined && (!Array.isArray(r.pr_evidence) || !r.pr_evidence.every(validEvidence))) ||
     (r.scope_version !== undefined && !isVersion(r.scope_version)) ||
     (r.scope_body !== undefined && (typeof r.scope_body !== 'string' || !r.scope_body.trim())) ||
