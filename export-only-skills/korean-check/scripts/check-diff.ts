@@ -22,9 +22,13 @@
 //              `git commit -a` 처럼 git 이 임시 인덱스(GIT_INDEX_FILE)를 쓰는 커밋에서도 커밋될 내용을 본다.
 //              스테이징한 줄 가운데 HEAD 의 추적 중인 .md 에 앞뒤 공백까지 같은 줄이 이미 있으면
 //              옮기거나 복사한 줄로 보고 판정에서 뺀다. 그 줄의 발견은 따로 알리고 종료 코드에 넣지 않는다.
+//              글자가 달라진 줄도, 같은 hunk 에서 뺀 줄과 더한 줄의 수가 같으면 차례로 짝을 짓는다.
+//              짝이 되는 HEAD 줄에 이미 있던 발견은 바꾸기 전 발견으로 보고 종료 코드에 넣지 않는다.
+//              상태 칸만 바뀐 표 행의 옛 낫표가 여기 해당한다. 줄 수가 다른 hunk 의 더한 줄은 짝이 없어 모두 새 줄이다.
+//              짝이 되는 줄에 새로 생긴 발견은 그대로 막는다. 발견이 같은지는 금지어, 또는 실패·경고 코드로 본다.
 //              줄 집합은 한 번만 만든다. 첫 커밋(HEAD 없음)은 집합이 없어 모든 줄이 대상이다.
 //              이름만 바꾼 파일은 바뀐 줄만 본다(--base 모드는 모든 줄을 본다). 손대지 않은 줄의 금지어로 막히지 않게 하려는 것이다.
-//              --base 에는 이 판정을 쓰지 않는다. 그 모드는 이번 diff 에서 더한 줄을 본다.
+//              --base 에는 이 판정을 쓰지 않는다. 옮긴 줄과 바꾸기 전 발견 모두 그 모드에는 없다. 그 모드는 이번 diff 에서 더한 줄을 본다.
 //              다른 파일에 같은 줄이 있다고 빼면, 방금 쓴 문장도 어디엔가 같은 줄이 있으면 이번 변경에서 빠진다.
 //              막히던 곳은 커밋 훅이라 --staged 만 바꾼다.
 //              심볼릭 링크와 서브모듈 항목은 뺀다. 매핑 표를 가진 문서(규칙 파일 자신과 그 사본)도 뺀다. 그 표가 곧 금지어 목록이다.
@@ -41,8 +45,9 @@
 // 출력은 「이번 변경」 과 「기존 줄」 두 묶음이다. 기존 줄의 발견은 종료 코드에 넣지 않는다.
 // --staged 의 출력은 다르다. 더한 줄의 발견 줄만 내고(경로는 저장소 루트 기준), 그 뒤에 금지어마다
 // `권장 표현: "<금지어>" → <매핑 표의 권장 열>` 한 줄을 처음 나온 차례로 낸다. DB 문맥 패턴처럼 매핑 표에 행이 없는 발견은
-// 발견 줄에 고칠 말이 있어 권장 표현 줄이 없다. 옮기거나 복사한 줄의 발견은 그 아래에 따로 내고 종료 코드와 권장 표현에 넣지 않는다.
-// 이번 변경과 옮긴 줄 모두 발견이 없으면 아무것도 내지 않는다. 훅이 그대로 내보내도 조용하다.
+// 발견 줄에 고칠 말이 있어 권장 표현 줄이 없다. 옮기거나 복사한 줄의 발견과 바꾸기 전 줄에 있던 발견은
+// 그 아래에 따로 내고 종료 코드와 권장 표현에 넣지 않는다.
+// 이번 변경, 바꾸기 전 발견, 옮긴 줄 모두 발견이 없으면 아무것도 내지 않는다. 훅이 그대로 내보내도 조용하다.
 //
 // 종료 코드:
 //     0  이번 변경에 금지어와 가독성 실패(TILDE, DASH, QUOTE, DOT)가 없다. 경고와 기존 줄의 발견이 있어도 0 이다
@@ -66,6 +71,8 @@ const STYLE = join(import.meta.dirname, 'korean-style-check.ts')
 const READABILITY = join(import.meta.dirname, 'check-readability.ts')
 
 const HUNK = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/
+// 뺀 쪽과 더한 쪽을 함께 읽는다. 수가 같으면 차례로 짝을 짓는다
+const HUNK_SIDES = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 // 두 검사기의 발견 줄은 「경로:줄번호:」 또는 「경로:줄번호  경고/실패」 로 시작한다.
 const FINDING = /^(.+?):(\d+)[: ]/
 const isFailure = (row: string) => BANNED_ROW.test(row) || /  실패 \[(?:TILDE|DASH|QUOTE|DOT)\]/.test(row)
@@ -315,22 +322,29 @@ function regularEntries(root: string, paths: string[]): Map<string, string> | nu
   return regular
 }
 
-// HEAD 와 인덱스 사이에서 더하거나 바꾼 줄 번호 집합. 이름을 바꾼 파일은 옛 경로와 함께 물어 바뀐 줄만 받는다
-function stagedLines(root: string, item: Staged): Set<number> | null {
+type StagedChange = { lines: Set<number>; replaced: Map<number, number> }
+
+// HEAD 와 인덱스 사이에서 더하거나 바꾼 줄. replaced 는 새 줄 번호에서 짝이 되는 HEAD 줄 번호다.
+// 이름을 바꾼 파일은 옛 경로와 함께 물어 바뀐 줄만 받는다. 뺀 줄과 더한 줄의 수가 같은 hunk 만 짝이 있다.
+function stagedChange(root: string, item: Staged): StagedChange | null {
   const paths = item.old === null ? [item.path] : [item.old, item.path]
   // textconv 는 끈다. 변환한 글의 줄 번호는 검사기가 읽는 원문(readBlobs)의 줄 번호와 다르다
   const done = git(['--literal-pathspecs', 'diff', '--cached', '-U0', '-M', '--no-color', '--no-ext-diff', '--no-textconv', '--', ...paths], root)
   if (done.status !== 0) return null
   const lines = new Set<number>()
+  const replaced = new Map<number, number>()
   for (const row of pySplitLines(done.stdout)) {
-    const m = HUNK.exec(row)
-    if (m) {
-      const start = Number(m[1])
-      const count = Number(m[2] ?? 1)
-      for (let i = start; i < start + count; i++) lines.add(i)
-    }
+    const m = HUNK_SIDES.exec(row)
+    if (!m) continue
+    const oldStart = Number(m[1])
+    const oldCount = m[2] === undefined ? 1 : Number(m[2])
+    const newStart = Number(m[3])
+    const newCount = m[4] === undefined ? 1 : Number(m[4])
+    for (let i = 0; i < newCount; i++) lines.add(newStart + i)
+    if (oldCount !== newCount) continue
+    for (let i = 0; i < newCount; i++) replaced.set(newStart + i, oldStart + i)
   }
-  return lines
+  return { lines, replaced }
 }
 
 // 해시 차례대로 blob 의 바이트를 낸다. `git cat-file --batch` 의 출력은 항목마다 「해시 SP 종류 SP 크기 LF 내용 LF」 다. 읽지 못하면 null
@@ -442,6 +456,101 @@ function findingOf(row: string, paths: string[]): { path: string; line: number }
   return null
 }
 
+type Identity = { kind: 'term'; term: string } | { kind: 'mark'; level: string; code: string } | { kind: 'hint'; code: string }
+
+// 발견 줄의 종류. 제안 줄은 바로 위 발견을 따라가고, 그 자체는 발견이 아니다
+function findingIdentity(row: string): Identity | null {
+  const banned = BANNED_ROW.exec(row)
+  if (banned) return { kind: 'term', term: banned[1] }
+  const mark = /  (실패|경고) \[([A-Z]+)\]/.exec(row)
+  if (mark) return { kind: 'mark', level: mark[1], code: mark[2] }
+  const hint = /  제안 \[([A-Z]+)\]/.exec(row)
+  if (hint) return { kind: 'hint', code: hint[1] }
+  return null
+}
+
+function identityKey(id: Identity): string | null {
+  if (id.kind === 'term') return `term:${id.term}`
+  if (id.kind === 'mark') return `${id.level}:${id.code}`
+  return null
+}
+
+// 줄의 발견 수를 하나 쓴다. 없었으면 false
+function takePrior(bag: Map<number, Map<string, number>> | undefined, line: number, key: string): boolean {
+  const counts = bag?.get(line)
+  const left = counts?.get(key) ?? 0
+  if (!counts || left < 1) return false
+  counts.set(key, left - 1)
+  return true
+}
+
+// HEAD 에 있는 일반 파일 blob 의 해시. 없거나 읽지 못하면 null
+function headBlobHash(root: string, path: string): string | null {
+  const done = spawnSync('git', ['--literal-pathspecs', 'ls-tree', '-z', 'HEAD', '--', path], { cwd: root, encoding: 'utf8', maxBuffer: MAX_BUFFER })
+  if (done.status !== 0) return null
+  const rec = (done.stdout ?? '').split('\0').find(Boolean)
+  if (!rec) return null
+  const tab = rec.indexOf('\t')
+  const meta = /^100(?:644|755) blob ([0-9a-f]+)$/.exec(rec.slice(0, Math.max(tab, 0)))
+  return meta ? meta[1] : null
+}
+
+type Prior = Map<string, Map<number, Map<string, number>>>
+
+// 짝이 되는 HEAD 줄의 발견 수. 키는 스테이징된 경로다. 문서를 읽지 못하면 null, 검사기가 죽으면 'checker'
+function priorFindings(root: string, jobs: { path: string; oldPath: string }[]): Prior | 'checker' | null {
+  const oldPaths = [...new Set(jobs.map((job) => job.oldPath))]
+  const hashes: string[] = []
+  for (const oldPath of oldPaths) {
+    const hash = headBlobHash(root, oldPath)
+    if (hash === null) return null
+    hashes.push(hash)
+  }
+  const blobs = readBlobs(root, hashes)
+  if (blobs === null) return null
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'korean-check-head-')))
+  try {
+    // 예외 파일 찾기는 .git 이 있는 폴더에서 멈춘다. 임시 폴더 밖으로 올라가지 않게 표시만 둔다
+    mkdirSync(join(tmp, '.git'))
+    const copied = new Set<string>()
+    oldPaths.forEach((oldPath, index) => {
+      mkdirSync(dirname(join(tmp, oldPath)), { recursive: true })
+      writeFileSync(join(tmp, oldPath), blobs[index])
+      copyAllowFiles(root, tmp, oldPath, copied)
+    })
+    const byOld = new Map<string, Map<number, Map<string, number>>>()
+    const paths = [...oldPaths].sort((a, b) => b.length - a.length)
+    for (const script of [STYLE, READABILITY]) {
+      const { code, out, err } = runChecker(
+        script,
+        oldPaths.map((oldPath) => `./${oldPath}`),
+        tmp,
+      )
+      if (code === 2) {
+        write(2, err || `check-diff: 검사기가 돌지 못했다: ${script}\n`)
+        return 'checker'
+      }
+      for (const row of out.map((line) => (line.startsWith('./') ? line.slice(2) : line))) {
+        const found = findingOf(row, paths)
+        if (!found) continue
+        const key = findingIdentity(row)
+        const name = key ? identityKey(key) : null
+        if (!name) continue
+        const bag = byOld.get(found.path) ?? new Map<number, Map<string, number>>()
+        const counts = bag.get(found.line) ?? new Map<string, number>()
+        counts.set(name, (counts.get(name) ?? 0) + 1)
+        bag.set(found.line, counts)
+        byOld.set(found.path, bag)
+      }
+    }
+    const byNew: Prior = new Map()
+    for (const job of jobs) byNew.set(job.path, byOld.get(job.oldPath) ?? new Map())
+    return byNew
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
 // --staged 의 본체. 머리 주석의 「--staged」 가 동작을 소유한다
 function checkStaged(root: string): number {
   let exclusions: string[]
@@ -463,6 +572,7 @@ function checkStaged(root: string): number {
   if (!items.length) return 0
 
   const added = new Map<string, Set<number> | null>()
+  const replaced = new Map<string, Map<number, number>>()
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'korean-check-staged-')))
   try {
     // 스테이징된 내용을 git 에 저장된 그대로 한 번에 읽는다. checkout-index 로 풀면 smudge 필터와 인코딩 변환을 타서
@@ -489,10 +599,11 @@ function checkStaged(root: string): number {
         added.set(item.path, null) // null 은 모든 줄이 이번 변경이라는 뜻이다
         needsKnown = true
       } else {
-        const lines = stagedLines(root, item)
-        if (lines === null) return fail(`git diff 가 실패했다: ${item.path}`)
-        added.set(item.path, lines)
-        if (lines.size) needsKnown = true
+        const change = stagedChange(root, item)
+        if (change === null) return fail(`git diff 가 실패했다: ${item.path}`)
+        added.set(item.path, change.lines)
+        if (change.replaced.size) replaced.set(item.path, change.replaced)
+        if (change.lines.size) needsKnown = true
       }
       copyAllowFiles(root, tmp, item.path, copied)
     }
@@ -508,11 +619,22 @@ function checkStaged(root: string): number {
         copiedLines.set(item.path, nums)
       }
     }
+    let prior: Prior = new Map()
+    if (replaced.size && known !== 'no-head') {
+      const jobs = items.filter((item) => replaced.has(item.path)).map((item) => ({ path: item.path, oldPath: item.old ?? item.path }))
+      const found = priorFindings(root, jobs)
+      if (found === null) return fail('HEAD 의 문서를 읽지 못했다')
+      if (found === 'checker') return 2
+      prior = found
+    }
 
     // 긴 경로부터 맞춰 본다. 한 경로가 다른 경로의 앞부분일 수 있다
     const paths = items.map((item) => item.path).sort((a, b) => b.length - a.length)
     const fresh: string[] = []
     const moved: string[] = []
+    const kept: string[] = []
+    // 바꾸기 전 발견으로 뺀 가독성 코드. 바로 아래 제안 줄도 같이 뺀다
+    const carried = new Set<string>()
     for (const script of [STYLE, READABILITY]) {
       // 경로 앞에 ./ 를 붙여 넘긴다. - 로 시작하는 이름을 자식 검사기가 옵션으로 읽으면 그 커밋의 검사가 통째로 빠진다.
       // 발견 줄의 경로는 다시 저장소 루트 기준으로 되돌린다
@@ -530,11 +652,27 @@ function checkStaged(root: string): number {
         if (!found) continue
         const scope = added.get(found.path)
         if (!(scope === null || (scope as Set<number>).has(found.line))) continue
-        if (copiedLines.get(found.path)?.has(found.line)) moved.push(row)
-        else fresh.push(row)
+        if (copiedLines.get(found.path)?.has(found.line)) {
+          moved.push(row)
+          continue
+        }
+        const id = findingIdentity(row)
+        const oldLine = replaced.get(found.path)?.get(found.line)
+        if (id?.kind === 'hint') {
+          if (carried.has(`${found.path}:${found.line}:${id.code}`)) kept.push(row)
+          else fresh.push(row)
+          continue
+        }
+        const key = id ? identityKey(id) : null
+        if (key !== null && oldLine !== undefined && takePrior(prior.get(found.path), oldLine, key)) {
+          kept.push(row)
+          if (id?.kind === 'mark') carried.add(`${found.path}:${found.line}:${id.code}`)
+          continue
+        }
+        fresh.push(row)
       }
     }
-    if (!fresh.length && !moved.length) return 0
+    if (!fresh.length && !moved.length && !kept.length) return 0
 
     const parts: string[] = []
     if (fresh.length) {
@@ -543,6 +681,7 @@ function checkStaged(root: string): number {
       const hints = terms.filter((term) => advice.has(term)).map((term) => `권장 표현: "${term}" → ${advice.get(term)}`)
       parts.push(...fresh, ...hints)
     }
+    if (kept.length) parts.push('## 바꾸기 전 줄에 있던 발견 (참고. 종료 코드에 넣지 않는다)', ...kept)
     if (moved.length) parts.push('## 옮기거나 복사한 줄 (참고. 종료 코드에 넣지 않는다)', ...moved)
     write(1, `${parts.join('\n')}\n`)
     return fresh.some(isFailure) ? 1 : 0
