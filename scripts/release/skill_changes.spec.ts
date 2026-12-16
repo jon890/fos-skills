@@ -1,11 +1,11 @@
-// 스킬 변경 이력 조각(scripts/release/skill_changes.ts)의 검사와 버전 상향을 임시 git 저장소로 본다.
+// 스킬 변경 이력 조각(scripts/release/skill_changes.ts)의 검사와 버전 상향을 임시 폴더와 Git 로그 표본으로 본다.
 // 명령으로 보는 사례는 bump-plugin-version.spec.ts, check-skill-docs.spec.ts 에 있다. 여기는 함수의 세부 판정이다.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
-import { git } from '../../modules/testkit/git.ts'
+import { withGitExec } from '../../modules/kit/git-exec.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
 import { checkChangelog } from './check-skill-docs.ts'
 import { applyFragments, checkChanges, checkFragment, nextVersion, todaySeoul } from './skill_changes.ts'
@@ -70,25 +70,25 @@ function read(rel: string): string {
   return readFileSync(join(root, rel), 'utf8')
 }
 
-function commit(subject: string): void {
-  git(root, ['add', '-A'])
-  git(root, ['commit', '-q', '-m', subject])
+function apply(...added: string[]) {
+  return withGitExec(
+    (args, { cwd }) => {
+      assert.deepEqual(args, ['log', '--reverse', '--first-parent', '-m', '--diff-filter=A', '--name-only', '--format=', '--', 'skills', 'export-only-skills', 'extensions'])
+      assert.equal(cwd, root)
+      return { code: 0, stdout: added.map((path) => `\n${path}\n`).join(''), stderr: '' }
+    },
+    () => applyFragments(root, '2026-11-04'),
+  )
 }
 
-function apply() {
-  return applyFragments(root, '2026-11-04')
-}
-
-describe('임시 저장소의 조각', () => {
+describe('임시 폴더의 조각', () => {
   beforeEach(() => {
     root = tempDir('skill-changes-')
-    git(root, ['init', '-q', '-b', 'main'])
     write('skills/orch/SKILL.md', SKILL_MD)
     write('skills/orch/CHANGELOG.md', CHANGELOG)
     write('skills/plan/SKILL.md', SKILL_MD.replace('orch', 'plan').replace('5.15.0', '2.0.0'))
     write('skills/plan/CHANGELOG.md', CHANGELOG.replace('orch', 'plan').replace('5.15.0', '2.0.0'))
     write('extensions/work-board/CHANGELOG.md', BOARD_LOG)
-    commit('init')
   })
 
   test('틀린 조각마다 경로와 이유를 낸다', () => {
@@ -107,21 +107,9 @@ describe('임시 저장소의 조각', () => {
     assert.deepEqual(checkChanges(root), ['skills/orch/changes/sub: 파일이 아니다'])
   })
 
-  test('두 브랜치가 조각을 더해도 충돌 없이 머지된다', () => {
-    for (const branch of ['a', 'b']) {
-      git(root, ['checkout', '-q', '-b', branch, 'main'])
-      write(`skills/orch/changes/${branch}-work.minor.md`, `- ${branch} 변경\n`)
-      commit(`feat: ${branch}`)
-    }
-    git(root, ['checkout', '-q', 'main'])
-    git(root, ['merge', '-q', '--no-ff', '-m', 'Merge a', 'a'])
-    git(root, ['merge', '-q', '--no-ff', '-m', 'Merge b', 'b'])
-    assert.deepEqual(readdirSync(join(root, 'skills/orch/changes')).sort(), ['a-work.minor.md', 'b-work.minor.md'])
-  })
-
   test('minor 조각은 버전을 올리고 절을 쓰고 조각 폴더를 지운다', () => {
     write('skills/orch/changes/add-queue.minor.md', '- 큐를 더했다\n- 설정을 더했다\n')
-    commit('feat(orch): 큐')
+
     assert.deepEqual(apply(), { applied: [['orch', '5.16.0']], warnings: [] })
     assert.equal(read('skills/orch/SKILL.md'), SKILL_MD.replace('5.15.0', '5.16.0'))
     assert.equal(read('skills/orch/CHANGELOG.md'), '# CHANGELOG: orch\n\n## 5.16.0 (2026-11-04)\n\n- 큐를 더했다\n- 설정을 더했다\n\n## 5.15.0 (2026-11-01)\n\n- 앞 변경\n')
@@ -130,16 +118,16 @@ describe('임시 저장소의 조각', () => {
 
   test('patch 조각은 patch 를 올린다', () => {
     write('skills/orch/changes/fix-typo.patch.md', '- 문구를 고쳤다\n')
-    commit('fix')
+
     assert.deepEqual(apply().applied, [['orch', '5.15.1']])
   })
 
   test('조각은 이름순이 아니라 머지 순서로 적용한다', () => {
     write('skills/orch/changes/zzz-first.minor.md', '- 먼저\n')
-    commit('first')
+
     write('skills/orch/changes/aaa-second.patch.md', '- 나중\n')
-    commit('second')
-    assert.deepEqual(apply().applied, [
+
+    assert.deepEqual(apply('skills/orch/changes/zzz-first.minor.md', 'skills/orch/changes/aaa-second.patch.md').applied, [
       ['orch', '5.16.0'],
       ['orch', '5.16.1'],
     ])
@@ -150,7 +138,7 @@ describe('임시 저장소의 조각', () => {
     write('skills/orch/changes/a.minor.md', '- orch\n')
     write('skills/plan/changes/b.patch.md', '- plan\n')
     write('extensions/work-board/changes/c.minor.md', '- board\n')
-    commit('many')
+
     assert.deepEqual(apply().applied, [
       ['orch', '5.16.0'],
       ['plan', '2.0.1'],
@@ -160,7 +148,7 @@ describe('임시 저장소의 조각', () => {
 
   test('SKILL.md 가 없는 확장은 CHANGELOG 만 바꾼다', () => {
     write('extensions/work-board/changes/c.minor.md', '- board\n')
-    commit('board')
+
     apply()
     assert.ok(read('extensions/work-board/CHANGELOG.md').includes('소개 문단.\n\n## 1.5.0 (2026-11-04)\n\n- board\n\n## 1.4.2'))
     assert.ok(!existsSync(join(root, 'extensions/work-board/SKILL.md')))
@@ -169,7 +157,7 @@ describe('임시 저장소의 조각', () => {
   test('틀린 조각은 경고하고 남긴다', () => {
     write('skills/orch/changes/bad.minor.md', '# 제목\n')
     write('skills/plan/changes/ok.minor.md', '- 정상\n')
-    commit('mixed')
+
     const { applied, warnings } = apply()
     assert.deepEqual(applied, [['plan', '2.1.0']])
     assert.deepEqual(warnings, ['skills/orch/changes/bad.minor.md: 목록 항목(`- `)이 아닌 줄이 있다. 건너뛴다'])
@@ -180,7 +168,7 @@ describe('임시 저장소의 조각', () => {
   test('끝이 빈 항목인 조각은 건너뛰고 결과 CHANGELOG 는 형식 검사를 통과한다', () => {
     write('skills/orch/changes/empty.patch.md', '- valid change\n- \n')
     write('skills/plan/changes/ok.patch.md', '- 정상\n')
-    commit('blank bullet')
+
     const { applied, warnings } = apply()
     assert.deepEqual(applied, [['plan', '2.0.1']])
     assert.equal(warnings.length, 1)
@@ -191,7 +179,7 @@ describe('임시 저장소의 조각', () => {
   test('조각이 없으면 아무것도 바꾸지 않고 두 번 불러도 같다', () => {
     assert.deepEqual(apply(), { applied: [], warnings: [] })
     write('skills/orch/changes/a.minor.md', '- 하나\n')
-    commit('a')
+
     apply()
     const after = read('skills/orch/CHANGELOG.md')
     assert.deepEqual(apply(), { applied: [], warnings: [] })
@@ -201,48 +189,25 @@ describe('임시 저장소의 조각', () => {
   test('첫 버전 절을 읽지 못하는 단위는 건너뛴다', () => {
     write('skills/orch/CHANGELOG.md', '# CHANGELOG: orch\n')
     write('skills/orch/changes/a.minor.md', '- 하나\n')
-    commit('broken')
+
     assert.deepEqual(apply(), { applied: [], warnings: ['skills/orch/CHANGELOG.md: 첫 버전 절을 읽을 수 없어 조각을 건너뛴다'] })
   })
 
   test('SKILL.md 에 version 줄이 없으면 단위를 건너뛰고 조각을 남긴다', () => {
     write('skills/orch/SKILL.md', '---\nname: orch\n---\n')
     write('skills/orch/changes/a.minor.md', '- 하나\n')
-    commit('no version line')
+
     assert.deepEqual(apply(), { applied: [], warnings: ['skills/orch/SKILL.md: metadata.version 줄을 찾지 못해 조각을 건너뛴다'] })
     assert.ok(existsSync(join(root, 'skills/orch/changes/a.minor.md')))
     assert.equal(read('skills/orch/CHANGELOG.md'), CHANGELOG)
   })
 
-  test('머지 커밋은 이름이 반대로 정렬돼도 main 의 순서를 따른다', () => {
-    git(root, ['checkout', '-q', '-b', 'first', 'main'])
-    write('skills/orch/changes/zzz.minor.md', '- 먼저 머지\n')
-    commit('feat: first')
-    git(root, ['checkout', '-q', '-b', 'second', 'main'])
-    write('skills/orch/changes/aaa.patch.md', '- 나중 머지\n')
-    commit('feat: second')
-    git(root, ['checkout', '-q', 'main'])
-    git(root, ['merge', '-q', '--no-ff', '-m', 'Merge first', 'first'])
-    git(root, ['merge', '-q', '--no-ff', '-m', 'Merge second', 'second'])
-    assert.deepEqual(apply().applied, [
-      ['orch', '5.16.0'],
-      ['orch', '5.16.1'],
-    ])
-  })
-
-  test('squash 머지도 main 의 순서를 따른다', () => {
-    for (const [branch, name] of [
-      ['first', 'zzz.minor.md'],
-      ['second', 'aaa.patch.md'],
-    ]) {
-      git(root, ['checkout', '-q', '-b', branch, 'main'])
-      write(`skills/orch/changes/${name}`, `- ${branch}\n`)
-      commit(`feat: ${branch}`)
-      git(root, ['checkout', '-q', 'main'])
-      git(root, ['merge', '-q', '--squash', branch])
-      commit(`${branch} (#1)`)
-    }
-    assert.deepEqual(apply().applied, [
+  test('머지 커밋에서 두 조각을 받은 순서대로 버전을 올린다', () => {
+    const first = 'skills/orch/changes/zzz.minor.md'
+    const second = 'skills/orch/changes/aaa.patch.md'
+    write(first, '- 먼저 머지\n')
+    write(second, '- 나중 머지\n')
+    assert.deepEqual(apply(first, second).applied, [
       ['orch', '5.16.0'],
       ['orch', '5.16.1'],
     ])
@@ -250,12 +215,12 @@ describe('임시 저장소의 조각', () => {
 
   test('폴더를 옮긴 조각은 순서를 모르니 이름순이다', () => {
     write('skills/orch/changes/zzz.minor.md', '- 먼저\n')
-    commit('first')
+
     write('skills/orch/changes/aaa.patch.md', '- 나중\n')
-    commit('second')
-    git(root, ['mv', 'skills/orch', 'skills/orch2'])
-    commit('move')
-    assert.deepEqual(apply().applied, [
+
+    renameSync(join(root, 'skills/orch'), join(root, 'skills/orch2'))
+
+    assert.deepEqual(apply('skills/orch/changes/zzz.minor.md', 'skills/orch/changes/aaa.patch.md').applied, [
       ['orch2', '5.15.1'],
       ['orch2', '5.16.0'],
     ])
@@ -263,14 +228,14 @@ describe('임시 저장소의 조각', () => {
 
   test('다시 쓴 슬러그는 마지막으로 더한 자리를 쓴다', () => {
     write('skills/orch/changes/fix-docs.patch.md', '- 옛 조각\n')
-    commit('old fix-docs')
-    git(root, ['rm', '-q', 'skills/orch/changes/fix-docs.patch.md'])
-    commit('bot: processed')
+
+    rmSync(join(root, 'skills/orch/changes/fix-docs.patch.md'))
+
     write('skills/orch/changes/zzz.minor.md', '- 먼저 머지\n')
-    commit('zzz')
+
     write('skills/orch/changes/fix-docs.patch.md', '- 다시 쓴 조각\n')
-    commit('fix-docs again')
-    assert.deepEqual(apply().applied, [
+
+    assert.deepEqual(apply('skills/orch/changes/fix-docs.patch.md', 'skills/orch/changes/zzz.minor.md', 'skills/orch/changes/fix-docs.patch.md').applied, [
       ['orch', '5.16.0'],
       ['orch', '5.16.1'],
     ])
@@ -281,14 +246,14 @@ describe('임시 저장소의 조각', () => {
     write('skills/orch/CHANGELOG.md', '# CHANGELOG: orch\n\n## 5.16.0 (2026-11-02)\n\n- 직접 올림\n\n## 5.15.0 (2026-11-01)\n\n- 앞 변경\n')
     write('skills/orch/SKILL.md', SKILL_MD.replace('5.15.0', '5.16.0'))
     write('skills/orch/changes/a.minor.md', '- 조각\n')
-    commit('mix across PRs')
+
     assert.deepEqual(apply().applied, [['orch', '5.17.0']])
   })
 
   test('version 줄 뒤 빈 줄은 옛 정규식처럼 마지막 줄바꿈 앞까지 먹는다(Python 3.12 실측)', () => {
     write('skills/orch/SKILL.md', '---\nmetadata:\n  version: "5.15.0"\n\n\nname: orch\n---\n')
     write('skills/orch/changes/a.patch.md', '- 하나\n')
-    commit('blank lines')
+
     apply()
     assert.equal(read('skills/orch/SKILL.md'), '---\nmetadata:\n  version: "5.15.1"\nname: orch\n---\n')
   })

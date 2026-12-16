@@ -132,16 +132,16 @@ function git(args: string[], cwd: string): { ok: boolean; out: string; err: stri
 }
 
 // 기준 커밋의 전체 복사본을 dir 에 git 저장소로 만들고 node_modules 를 링크한다. 실패하면 이유 문자열을 낸다
-export function makeBaseCopy(repo: string, base: string, dir: string): { sha: string; linked: string[] } | string {
-  const resolved = git(['rev-parse', '--verify', `${base}^{commit}`], repo)
+export function makeBaseCopy(repo: string, base: string, dir: string, runGit = git): { sha: string; linked: string[] } | string {
+  const resolved = runGit(['rev-parse', '--verify', `${base}^{commit}`], repo)
   if (!resolved.ok) return `기준 커밋을 찾지 못했다: ${base} (${resolved.err})`
   const sha = resolved.out
-  const cloned = git(['clone', '-q', '--shared', '--no-checkout', repo, dir], repo)
+  const cloned = runGit(['clone', '-q', '--shared', '--no-checkout', repo, dir], repo)
   if (!cloned.ok) return `기준 복사본을 만들지 못했다: ${cloned.err}`
-  const checked = git(['checkout', '-q', '--detach', sha], dir)
+  const checked = runGit(['checkout', '-q', '--detach', sha], dir)
   if (!checked.ok) return `기준 커밋을 꺼내지 못했다: ${checked.err}`
   const linked: string[] = []
-  const manifests = git(['ls-files', '--', 'package.json', '**/package.json'], repo)
+  const manifests = runGit(['ls-files', '--', 'package.json', '**/package.json'], repo)
   for (const manifest of manifests.ok ? manifests.out.split('\n').filter(Boolean) : []) {
     const rel = join(dirname(manifest), 'node_modules')
     const source = join(repo, rel)
@@ -167,8 +167,8 @@ function runOnce(command: string[], cwd: string): Promise<{ seconds: number; cod
   })
 }
 
-export async function bench(opts: Options, log: (line: string) => void): Promise<{ lines: string[]; code: number }> {
-  const top = git(['rev-parse', '--show-toplevel'], opts.repo ?? process.cwd())
+export async function bench(opts: Options, log: (line: string) => void, runGit = git, run = runOnce): Promise<{ lines: string[]; code: number }> {
+  const top = runGit(['rev-parse', '--show-toplevel'], opts.repo ?? process.cwd())
   if (!top.ok) {
     log(`git 저장소가 아니다: ${opts.repo ?? process.cwd()}`)
     return { lines: [], code: 2 }
@@ -178,7 +178,7 @@ export async function bench(opts: Options, log: (line: string) => void): Promise
   const before = join(root, 'before')
   const logs = realpathSync(mkdtempSync(join(tmpdir(), 'test-speed-bench-logs-')))
   try {
-    const copy = makeBaseCopy(repo, opts.base, before)
+    const copy = makeBaseCopy(repo, opts.base, before, runGit)
     if (typeof copy === 'string') {
       log(copy)
       return { lines: [], code: 2 }
@@ -188,11 +188,11 @@ export async function bench(opts: Options, log: (line: string) => void): Promise
     const sides = order(opts.runs)
     for (const [i, side] of sides.entries()) {
       const load = loadavg()[0]
-      const run = await runOnce(opts.command, side === 'before' ? before : repo)
-      const result = { index: i + 1, side, seconds: run.seconds, load, passed: testPassCount(run.output), code: run.code }
+      const measured = await run(opts.command, side === 'before' ? before : repo)
+      const result = { index: i + 1, side, seconds: measured.seconds, load, passed: testPassCount(measured.output), code: measured.code }
       results.push(result)
-      writeFileSync(join(logs, `${result.index}-${side}.log`), run.output)
-      log(`${result.index}/${sides.length} ${side} ${result.seconds.toFixed(1)}s 부하 ${load.toFixed(1)} 종료 코드 ${run.code}`)
+      writeFileSync(join(logs, `${result.index}-${side}.log`), measured.output)
+      log(`${result.index}/${sides.length} ${side} ${result.seconds.toFixed(1)}s 부하 ${load.toFixed(1)} 종료 코드 ${measured.code}`)
     }
     return { lines: [...render(results), `로그: ${logs}`], code: results.every((r) => r.code === 0) ? 0 : 1 }
   } finally {
@@ -202,10 +202,17 @@ export async function bench(opts: Options, log: (line: string) => void): Promise
 }
 
 // orch slot heavy 아래에서 자신을 다시 띄운다
+export function heavyCommand(argv: string[]) {
+  return {
+    args: ['slot', 'heavy', '--', process.execPath, fileURLToPath(import.meta.url)],
+    env: { ...process.env, [ARGV_ENV]: JSON.stringify(argv) },
+  }
+}
+
 function wrapHeavy(argv: string[]): Promise<number> {
   return new Promise((done) => {
-    const env = { ...process.env, [ARGV_ENV]: JSON.stringify(argv) }
-    const child = spawn('orch', ['slot', 'heavy', '--', process.execPath, fileURLToPath(import.meta.url)], { stdio: 'inherit', env })
+    const { args, env } = heavyCommand(argv)
+    const child = spawn('orch', args, { stdio: 'inherit', env })
     const forward = (signal: NodeJS.Signals) => child.kill(signal)
     process.on('SIGINT', forward)
     process.on('SIGTERM', forward)
@@ -217,21 +224,30 @@ function wrapHeavy(argv: string[]): Promise<number> {
   })
 }
 
-async function main(given: string[]): Promise<number> {
-  const passed = process.env[ARGV_ENV]
+type MainDeps = {
+  env?: NodeJS.ProcessEnv
+  stdout?: (text: string) => void
+  stderr?: (text: string) => void
+  wrap?: typeof wrapHeavy
+  measure?: typeof bench
+}
+
+export async function main(given: string[], deps: MainDeps = {}): Promise<number> {
+  const { env = process.env, stdout = (text) => process.stdout.write(text), stderr = (text) => process.stderr.write(text), wrap = wrapHeavy, measure = bench } = deps
+  const passed = env[ARGV_ENV]
   const argv = given.length === 0 && passed ? (JSON.parse(passed) as string[]) : given
-  if (process.env.HEAVY_SLOT_HELD === 'remote') {
-    process.stderr.write('bench: 원격 복사본에는 기준 커밋 이력이 없어 측정하지 않는다. heavy.local_only 에 bench.ts 를 더하거나 --no-slot 으로 돌린다\n')
+  if (env.HEAVY_SLOT_HELD === 'remote') {
+    stderr('bench: 원격 복사본에는 기준 커밋 이력이 없어 측정하지 않는다. heavy.local_only 에 bench.ts 를 더하거나 --no-slot 으로 돌린다\n')
     return 2
   }
   const opts = parseArgs(argv)
   if (typeof opts === 'string') {
-    process.stderr.write(`${opts}\n${USAGE}\n`)
+    stderr(`${opts}\n${USAGE}\n`)
     return 2
   }
-  if (opts.slot && !process.env.HEAVY_SLOT_HELD) return wrapHeavy(argv)
-  const { lines, code } = await bench(opts, (line) => process.stderr.write(`bench: ${line}\n`))
-  if (lines.length > 0) process.stdout.write(`${lines.join('\n')}\n`)
+  if (opts.slot && !env.HEAVY_SLOT_HELD) return wrap(argv)
+  const { lines, code } = await measure(opts, (line) => stderr(`bench: ${line}\n`))
+  if (lines.length > 0) stdout(`${lines.join('\n')}\n`)
   return code
 }
 

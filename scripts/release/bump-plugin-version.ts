@@ -68,9 +68,11 @@ function manifestVersion(text: string): string {
   }
 }
 
-function fileAt(ref: string, path: string, root: string): string {
+type ReadGit = (args: string[]) => string
+
+function fileAt(ref: string, path: string, readGit: ReadGit): string {
   try {
-    return git(['show', `${ref}:${path}`], root)
+    return readGit(['show', `${ref}:${path}`])
   } catch {
     return ''
   }
@@ -81,8 +83,8 @@ export function bump(version: string, level: string): string {
   return nextVersion(version, level)
 }
 
-function addedLines(base: string, head: string, path: string, root: string): string[] {
-  const names = pySplitLines(git(['diff', '--name-status', '--find-renames', base, head], root))
+function addedLines(base: string, head: string, path: string, readGit: ReadGit): string[] {
+  const names = pySplitLines(readGit(['diff', '--name-status', '--find-renames', base, head]))
   let old: string | undefined
   for (const line of names) {
     const parts = line.split('\t')
@@ -91,20 +93,20 @@ function addedLines(base: string, head: string, path: string, root: string): str
       break
     }
   }
-  const diff = git(['diff', '--find-renames', '-U0', base, head, '--', ...(old ? [old, path] : [path])], root)
+  const diff = readGit(['diff', '--find-renames', '-U0', base, head, '--', ...(old ? [old, path] : [path])])
   return pySplitLines(diff)
     .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
     .map((line) => line.slice(1))
 }
 
 // 등급과 [(스킬, 새 버전)] 을 돌려준다. 스킬은 CHANGELOG 가 든 폴더 이름이다
-function classify(base: string, head: string, changed: string[], root: string): { level: string; entries: Applied[] } {
+function classify(base: string, head: string, changed: string[], readGit: ReadGit): { level: string; entries: Applied[] } {
   let level = 'patch'
   const entries: Applied[] = []
   for (const path of changed) {
     if (!path.endsWith('/CHANGELOG.md') || OWN_FILES.has(path)) continue
     const skill = basename(dirname(path))
-    for (const line of addedLines(base, head, path, root)) {
+    for (const line of addedLines(base, head, path, readGit)) {
       const heading = VERSION_HEADING.exec(line)
       if (heading) {
         entries.push([skill, heading[1]])
@@ -117,9 +119,9 @@ function classify(base: string, head: string, changed: string[], root: string): 
   return { level, entries }
 }
 
-function prNumbers(base: string, head: string, root: string): string[] {
+function prNumbers(base: string, head: string, readGit: ReadGit): string[] {
   const numbers: string[] = []
-  for (const subject of pySplitLines(git(['log', '--format=%s', `${base}..${head}`], root))) {
+  for (const subject of pySplitLines(readGit(['log', '--format=%s', `${base}..${head}`]))) {
     const match = PR_NUMBER.exec(subject)
     const number = match && (match[1] || match[2])
     if (number && !numbers.includes(number)) numbers.push(number)
@@ -143,17 +145,17 @@ function prepend(changelog: string, version: string, day: string, line: string):
   return changelog.replace(/\n+$/, '') + '\n\n' + heading
 }
 
-export function run(base: string, head: string, day: string, root: string = ROOT): string {
-  if (!base || base === ZERO) base = git(['rev-parse', `${head}~1`], root).trim()
+export function run(base: string, head: string, day: string, root: string = ROOT, readGit: ReadGit = (args) => git(args, root)): string {
+  if (!base || base === ZERO) base = readGit(['rev-parse', `${head}~1`]).trim()
   const { applied, warnings } = applyFragments(root, day)
   for (const warning of warnings) process.stderr.write(`경고: ${warning}\n`)
-  let changed = pySplitLines(git(['diff', '--name-only', base, head], root)).filter((path) => path && !FRAGMENT_PATH.test(path))
-  if (manifestVersion(fileAt(base, MANIFEST, root)) !== manifestVersion(fileAt(head, MANIFEST, root))) {
+  let changed = pySplitLines(readGit(['diff', '--name-only', base, head])).filter((path) => path && !FRAGMENT_PATH.test(path))
+  if (manifestVersion(fileAt(base, MANIFEST, readGit)) !== manifestVersion(fileAt(head, MANIFEST, readGit))) {
     return 'skip: 이번 변경이 version 을 이미 바꿨어요'
   }
   changed = changed.filter((path) => !OWN_FILES.has(path))
   if (changed.length === 0 && applied.length === 0) return 'skip: 플러그인 버전 파일 말고 바뀐 것이 없어요'
-  let { level, entries } = classify(base, head, changed, root)
+  let { level, entries } = classify(base, head, changed, readGit)
   if (applied.length > 0) {
     level = 'minor'
     entries = [...applied, ...entries]
@@ -168,7 +170,7 @@ export function run(base: string, head: string, day: string, root: string = ROOT
     manifestText.replace(VERSION_FIELD, (_all, before: string, after: string) => before + version + after),
   )
   const changelogPath = join(root, CHANGELOG)
-  writeFileSync(changelogPath, prepend(pyReadText(changelogPath), version, day, summary(entries, changed, prNumbers(base, head, root))))
+  writeFileSync(changelogPath, prepend(pyReadText(changelogPath), version, day, summary(entries, changed, prNumbers(base, head, readGit))))
   return version
 }
 
@@ -180,7 +182,7 @@ const OPTIONS = {
   date: { type: 'string' },
 } as const
 
-export function main(argv: string[]): number {
+export function main(argv: string[], root = ROOT, readGit?: ReadGit): number {
   let values: { help?: boolean; base: string; head: string; date?: string }
   try {
     values = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, strict: true, allowPositionals: false }).values as typeof values
@@ -193,7 +195,7 @@ export function main(argv: string[]): number {
     return 0
   }
   try {
-    process.stdout.write(`${run(values.base, values.head, values.date ?? todaySeoul())}\n`)
+    process.stdout.write(`${run(values.base, values.head, values.date ?? todaySeoul(), root, readGit)}\n`)
   } catch (error) {
     if (!(error instanceof Fatal)) throw error
     process.stderr.write(`${error.message}\n`)
