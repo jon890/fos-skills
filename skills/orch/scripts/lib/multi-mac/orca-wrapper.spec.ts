@@ -1,5 +1,5 @@
 // 두 맥 경계 orca 래퍼(orca-wrapper.ts)의 판정과 진짜 orca 찾기를 같은 프로세스에서 본다.
-// 래퍼가 진짜 orca 를 실행하는 것과 셸이 PATH 로 래퍼를 찾는 것은 운영체제 동작이라 보지 않는다. 그 확인은 multi-mac-wrapper.spec.ts 에 남았다.
+// 래퍼 진입 파일과 PATH 에 넣는 줄은 multi-mac-wrapper.spec.ts 에서 본다.
 // PATH 의 orca 자리에는 실행 권한만 준 빈 파일을 둔다. 외부 명령은 tests/fixtures/multi-mac.ts 의 가짜가 답한다.
 
 import assert from 'node:assert/strict'
