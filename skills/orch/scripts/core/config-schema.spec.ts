@@ -290,3 +290,8 @@ test('config-schema.ts 를 가져오는 파일은 doctor, config, init 명령의
     'orch init 의 모듈은 서로만 정적으로 읽고 명령은 동적으로 읽는다',
   )
 })
+
+test('리뷰 제공자는 생략할 수 있고 계약에 있는 값만 받는다', () => {
+  assert.deepEqual(valueProblems('routing', 'review_sources', [{ author: 'legacy' }, { author: 'bot', provider: 'grok' }]), [])
+  assert.ok(valueProblems('routing', 'review_sources', [{ author: 'bot', provider: 'account-name' }]).length)
+})

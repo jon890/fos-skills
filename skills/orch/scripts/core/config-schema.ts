@@ -311,6 +311,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
       z.strictObject({
         author: nonEmptyText,
         kind: z.enum(['table', 'badges']).optional(),
+        provider: z.enum(['codex', 'claude', 'grok']).optional(),
         pattern: capturePattern('routing.review_sources[].pattern', 5, 'js').optional(),
         size_pattern: capturePattern('routing.review_sources[].size_pattern', 1, 'js').optional(),
         clean_pattern: leaf((value) => typeof value === 'string' && validRegExp(value) === null, 'routing.review_sources[].clean_pattern 는 정규식이어야 한다').optional(),

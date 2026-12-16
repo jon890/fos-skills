@@ -8,7 +8,7 @@ import { fakeCommand, fakeNodeCommand } from '../helpers/command-test.ts'
 import { MemoryGitHub } from './github-memory-model.ts'
 
 export const PR = { number: 7, url: 'https://github.com/test/repo/pull/7', headRefName: 'feat/a', headRefOid: 'head2',
-  createdAt: '2026-11-06T01:10:00Z', mergedAt: '2026-11-06T02:00:00Z', closedAt: null, state: 'MERGED', additions: 100, deletions: 30, changedFiles: 3 }
+  createdAt: '2026-11-06T01:10:00Z', mergedAt: '2026-11-06T02:00:00Z', closedAt: null, state: 'MERGED', mergeCommit: { oid: 'a'.repeat(40) }, additions: 100, deletions: 30, changedFiles: 3 }
 export const launch = (extra: Partial<LaunchHistory> = {}): LaunchHistory => ({ dispatch: 'ctx_a', task: 'task_a', terminal: 'term_a', run: 'run_a',
   worktree: '/temp/worktree', branch: 'feat/a', at: '2026-11-06T01:00:00Z', title: '작업', agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium',
   effective: { agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }, row: 'impl-explore', retry_of: null, ...extra })
@@ -18,6 +18,7 @@ export function fixture() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'routing-')))
   const saved = Object.fromEntries(['GH', 'ORCA', 'ORCH_DIR', 'ORCA_USAGE_DIR', 'HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ORCA_CODEX_ACCOUNTS', 'ORCA_CLAUDE_PROFILES', 'GIT_CEILING_DIRECTORIES', 'ROUTING_FAKE'].map(key => [key, process.env[key]]))
   const state = {
+    runCount: null as number | null, followUps: [] as Record<string, unknown>[],
     pr: { ...PR }, siblings: [] as Record<string, unknown>[], history: [] as unknown[], inbox: {} as Record<string, unknown[]>,
     comments: [{ user: { login: 'review-bot' }, body: '| P1 | P2 | P3 | P4 | P5 |\n| --- | --- | --- | --- | --- |\n| 0 | 1 | 2 | 0 | 0 |\nPR 크기 등급: **B', created_at: '2026-11-06T01:20:00Z' }],
     reviews: [] as Record<string, unknown>[], inline: [] as Record<string, unknown>[],
@@ -59,13 +60,14 @@ if (args[0] === 'pr' && args[1] === 'view') out(state.pr);
 if (args[0] === 'pr' && args[1] === 'list') out(state.siblings.length ? state.siblings : [state.pr]);
 if (args[0] === 'api') {
  const endpoint = args[3];
+ if (endpoint.includes('/pulls?state=closed')) out(state.followUps);
  if (endpoint.includes('/pulls/') && endpoint.includes('/comments')) out([state.inline]);
  if (endpoint.includes('/comments')) out([state.comments]);
  if (endpoint.includes('/files')) out([state.files]);
  if (endpoint.includes('/reviews')) out([state.reviews]);
  if (endpoint.includes('/commits')) out([state.commits]);
  if (endpoint.includes('/attempts/')) out(state.attempts[endpoint.split('/').slice(-3).join('/')]);
- if (endpoint.includes('/actions/runs')) out([{workflow_runs:Object.values(state.runs).flat()}]);
+ if (endpoint.includes('/actions/runs')) out([{total_count:state.runCount ?? Object.values(state.runs).flat().length,workflow_runs:Object.values(state.runs).flat()}]);
 }
 process.exit(3);
 `)
@@ -86,6 +88,7 @@ process.exit(3);
   })
   const save = () => writeFileSync(file, JSON.stringify(state))
   const github = new MemoryGitHub()
+  github.state.repo.url = 'https://github.com/test/repo'
   github.onEveryCall((method, args) => {
     github.state.prs = Object.fromEntries([state.pr, ...state.siblings].map((pr) => [String(pr.number), pr]))
     if (method !== 'repos.rest') {
@@ -102,7 +105,8 @@ process.exit(3);
     else if (resource.endsWith('/reviews')) github.state.rest[endpoint] = [state.reviews]
     else if (resource.endsWith('/commits')) github.state.rest[endpoint] = [state.commits]
     else if (resource.includes('/attempts/')) github.state.rest[endpoint] = state.attempts[resource.split('/').slice(-3).join('/')]
-    else if (resource.endsWith('/actions/runs')) github.state.rest[endpoint] = [{ workflow_runs: Object.values(state.runs).flat() }]
+    else if (resource.endsWith('/actions/runs')) github.state.rest[endpoint] = [{ total_count: state.runCount ?? Object.values(state.runs).flat().length, workflow_runs: Object.values(state.runs).flat() }]
+    else if (resource.endsWith('/pulls')) github.state.rest[endpoint] = state.followUps
   })
   save()
   return {

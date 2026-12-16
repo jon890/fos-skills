@@ -142,7 +142,8 @@ export function orAbsent<T>(form: Form<T>): Form<T> {
 }
 
 // routing.review_sources 의 항목. 읽는 쪽은 lib/usage/routing-log.ts 의 reviewSources 다
-export type ReviewSourceConfig = { author: string; kind?: 'table' | 'badges'; pattern?: string; size_pattern?: string; clean_pattern?: string }
+export type ReviewProvider = 'codex' | 'claude' | 'grok'
+export type ReviewSourceConfig = { author: string; provider?: ReviewProvider; kind?: 'table' | 'badges'; pattern?: string; size_pattern?: string; clean_pattern?: string }
 
 export const reviewSourceList: Form<ReviewSourceConfig[]> = (raw) => {
   if (!Array.isArray(raw)) return fail('목록이어야 한다')
@@ -152,9 +153,10 @@ export const reviewSourceList: Form<ReviewSourceConfig[]> = (raw) => {
       typeof item.author !== 'string' ||
       !item.author ||
       !['table', 'badges', undefined].includes(item.kind as string | undefined) ||
+      !['codex', 'claude', 'grok', undefined].includes(item.provider as string | undefined) ||
       ['pattern', 'size_pattern', 'clean_pattern'].some((key) => item[key] !== undefined && typeof item[key] !== 'string')
     ) {
-      return fail('{author, kind, pattern, size_pattern, clean_pattern} 항목의 목록이어야 한다')
+      return fail('{author, kind, pattern, size_pattern, clean_pattern, provider} 항목의 목록이어야 한다')
     }
   }
   return ok(raw.map((item) => ({ ...item }) as ReviewSourceConfig))
