@@ -24,10 +24,10 @@ const OXLINT_CONFIG = fileURLToPath(new URL('../.oxlintrc.json', import.meta.url
 const OXFMT_VERSION = '0.82.0'
 const OXFMT_CONFIG = '.oxfmtrc.json'
 
-function checkFragments(fragments: string[]): number {
+function checkFragments(fragments: string[], run: typeof spawnSync): number {
   const problems: string[] = []
   for (const path of fragments) {
-    const blob = spawnSync('git', ['show', `:${path}`], { encoding: 'utf8' })
+    const blob = run('git', ['show', `:${path}`], { encoding: 'utf8' })
     if (blob.error || blob.status !== 0) {
       problems.push(`${path}: 스테이징된 내용을 읽지 못했다${blob.stderr?.trim() ? ` (${blob.stderr.trim()})` : ''}`)
       continue
@@ -65,8 +65,8 @@ export function oxfmtRunner(probe: Probe): Runner | { error: string } {
 }
 
 // 고른 명령으로 도구를 돌린다. npx 도 없으면 설치 방법을 한 줄로 안내하고 통과한다. 반환은 막을지 여부다
-function runPinned(tool: Tool, runner: Runner, args: string[], cwd: string): boolean {
-  const result = spawnSync(runner.command, [...runner.args, ...args], { cwd, stdio: 'inherit' })
+function runPinned(tool: Tool, runner: Runner, args: string[], cwd: string, run: typeof spawnSync): boolean {
+  const result = run(runner.command, [...runner.args, ...args], { cwd, stdio: 'inherit' })
   if (runner.command === 'npx' && (result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
     process.stderr.write(`pre-commit: ${tool.name} ${tool.version} 설치 방법 npm install -g ${tool.command}@${tool.version}\n`)
     return false
@@ -101,9 +101,9 @@ export function neutralFindings(root: string, staged: string[], read: (path: str
   return { findings, unreadable }
 }
 
-function checkNeutral(staged: string[]): number {
+function checkNeutral(staged: string[], run: typeof spawnSync): number {
   const read = (path: string): Buffer | null => {
-    const blob = spawnSync('git', ['show', `:${path}`], { maxBuffer: 64 * 1024 * 1024 })
+    const blob = run('git', ['show', `:${path}`], { maxBuffer: 64 * 1024 * 1024 })
     return blob.error || blob.status !== 0 ? null : blob.stdout
   }
   const { findings, unreadable, skipped } = neutralFindings(process.cwd(), staged, read)
@@ -116,21 +116,21 @@ function checkNeutral(staged: string[]): number {
   return findings.length > 0 || unreadable.length > 0 ? 1 : 0
 }
 
-function checkSources(files: string[]): number {
+function checkSources(files: string[], run: typeof spawnSync): number {
   if (files.length === 0) return 0
   const typescript = files.filter((file) => file.endsWith('.ts'))
-  const lint = typescript.length ? oxlintRunner(spawnSync('oxlint', ['--version'], { encoding: 'utf8' })) : null
+  const lint = typescript.length ? oxlintRunner(run('oxlint', ['--version'], { encoding: 'utf8' })) : null
   if (lint && 'error' in lint) {
     process.stderr.write(`${lint.error}\n`)
     return 1
   }
   // 훅을 공유하는 워크트리에서는 커밋할 브랜치의 설정을 쓴다.
-  const config = spawnSync('git', ['ls-files', '-z', '--', OXFMT_CONFIG], { encoding: 'utf8' })
+  const config = run('git', ['ls-files', '-z', '--', OXFMT_CONFIG], { encoding: 'utf8' })
   if (config.error || config.status !== 0) {
     process.stderr.write(`pre-commit: 포맷 설정을 확인하지 못했다. ${config.error?.message ?? config.stderr.trim()}\n`)
     return 1
   }
-  const format = config.stdout ? oxfmtRunner(spawnSync('oxfmt', ['--version'], { encoding: 'utf8' })) : null
+  const format = config.stdout ? oxfmtRunner(run('oxfmt', ['--version'], { encoding: 'utf8' })) : null
   if (format && 'error' in format) {
     process.stderr.write(`${format.error}\n`)
     return 1
@@ -141,7 +141,7 @@ function checkSources(files: string[]): number {
   try {
     const snapshotFiles = format ? [OXFMT_CONFIG, ...files] : typescript
     for (const file of snapshotFiles) {
-      const blob = spawnSync('git', ['show', `:${file}`], { maxBuffer: 64 * 1024 * 1024 })
+      const blob = run('git', ['show', `:${file}`], { maxBuffer: 64 * 1024 * 1024 })
       if (blob.error || blob.status !== 0) {
         process.stderr.write(`pre-commit: ${file}의 스테이징된 내용을 읽지 못했다. ${blob.error?.message ?? blob.stderr.toString().trim()}\n`)
         return 1
@@ -150,18 +150,18 @@ function checkSources(files: string[]): number {
       mkdirSync(dirname(copy), { recursive: true })
       writeFileSync(copy, blob.stdout)
     }
-    if (lint && runPinned(OXLINT, lint, ['--config', OXLINT_CONFIG, '--deny-warnings', '--', ...typescript], snapshot)) return 1
+    if (lint && runPinned(OXLINT, lint, ['--config', OXLINT_CONFIG, '--deny-warnings', '--', ...typescript], snapshot, run)) return 1
     const paths = files.map((file) => `./${file}`)
-    if (format && runPinned(OXFMT, format, ['--config', OXFMT_CONFIG, '--check', '--no-error-on-unmatched-pattern', '--', ...paths], snapshot)) return 1
+    if (format && runPinned(OXFMT, format, ['--config', OXFMT_CONFIG, '--check', '--no-error-on-unmatched-pattern', '--', ...paths], snapshot, run)) return 1
     return 0
   } finally {
     rmSync(snapshot, { recursive: true, force: true })
   }
 }
 
-export function main(): number {
+export function main(_argv: string[] = [], run: typeof spawnSync = spawnSync): number {
   // --no-renames 와 -z 를 함께 써서 변경마다 메타데이터와 경로를 하나씩 받는다.
-  const staged = spawnSync('git', ['diff', '--cached', '--raw', '--no-renames', '--diff-filter=AMT', '-z'], { encoding: 'utf8' })
+  const staged = run('git', ['diff', '--cached', '--raw', '--no-renames', '--diff-filter=AMT', '-z'], { encoding: 'utf8' })
   if (staged.error || staged.status !== 0) {
     process.stderr.write(`pre-commit: 스테이징된 파일을 읽지 못했다. ${staged.stderr?.trim() ?? staged.error?.message ?? ''}\n`)
     return 1
@@ -179,5 +179,5 @@ export function main(): number {
     files.push(file)
     if (FORMAT_SOURCE.test(file)) sources.push(file)
   }
-  return checkFragments(fragments) || checkNeutral(files) || checkSources(sources)
+  return checkFragments(fragments, run) || checkNeutral(files, run) || checkSources(sources, run)
 }
