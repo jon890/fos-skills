@@ -31,7 +31,8 @@ export type Done = { code: number | null; stdout: string; stderr: string }
 export type Bin = string | ((argv: string[], opts: RunOptions) => RunResult)
 export type Bins = Record<string, Bin>
 // 핸들러 가짜. stdin 으로 받던 입력(JSON 글)과 환경을 받는다
-export type HookFake = (input: string, env: NodeJS.ProcessEnv) => { code: number; stdout?: string; stderr?: string; timedOut?: boolean }
+type HookResult = { code: number; stdout?: string; stderr?: string; timedOut?: boolean }
+export type HookFake = (input: string, env: NodeJS.ProcessEnv, cwd: string) => HookResult | Promise<HookResult>
 export type CallOptions = { cwd?: string; hooks?: Record<string, HookFake> }
 
 // 전체 환경을 in-process.ts 의 덮어쓰기 꼴로 바꾼다. 지금 환경에만 있는 키는 undefined 로 지운다
@@ -92,12 +93,12 @@ async function inherit(argv: string[], opts: RunOptions): Promise<{ code: number
 
 // `bash -c <명령>` 의 가짜. 명령 글로 commands 에서 찾고, 없으면 `echo <낱말>`, `exit N`, `true` 만 안다.
 // commands 의 함수는 환경을 받아 결과를 내거나, 아무것도 내지 않으면 출력 없이 0 이다
-export function shell(commands: Record<string, (env: NodeJS.ProcessEnv) => RunResult | void> = {}): Bin {
+export function shell(commands: Record<string, (env: NodeJS.ProcessEnv, cwd?: string) => RunResult | void> = {}): Bin {
   return (argv, opts) => {
     if (argv[1] !== '-c') throw new Error(`모르는 bash 호출: ${argv.join(' ')}`)
     const command = argv[2] ?? ''
     const known = commands[command]
-    if (known) return known({ ...process.env, ...opts.env }) ?? result(0)
+    if (known) return known({ ...process.env, ...opts.env }, opts.cwd) ?? result(0)
     const echo = /^echo (.*)$/.exec(command)
     if (echo) return result(0, `${echo[1]}\n`)
     const exit = /^exit (\d+)$/.exec(command)
@@ -112,7 +113,7 @@ function hookExec(hooks: Record<string, HookFake>): HookExec {
     const file = basename(argv.at(-1) ?? '')
     const fake = hooks[file]
     if (!fake) throw new Error(`가짜가 없는 핸들러: ${argv.join(' ')}`)
-    const done = fake(opts.input, opts.env)
+    const done = await fake(opts.input, opts.env, opts.cwd)
     return { ...done, stdout: done.stdout ?? '', stderr: done.stderr ?? '' }
   }
 }

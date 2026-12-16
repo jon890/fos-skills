@@ -297,13 +297,17 @@ let active: StepState | null = null
 // 그동안 받은 신호는 바로 처리되고, 짧은 git, gh 조회 중에 받은 것은 그 호출이 끝난 뒤 처리된다.
 // 진행 중인 자식을 끊은 뒤에 끝낸다. 그냥 끝내면 핸들러의 프로세스 그룹(detached)과 bash -c 자식이 남는다
 let exiting = false
-// 진입점과 테스트 실행기(tests/fixtures/merge-queue-run.ts)가 SIGTERM, SIGINT 에 건다
-export function onSignal(signal: NodeJS.Signals): void {
+// 진입점이 SIGTERM, SIGINT 에 건다
+function onSignal(signal: NodeJS.Signals): void {
   if (exiting) return
   exiting = true
-  void finishSignal(
+  void finishActiveQueue(signal, stopChildren, (code) => process.exit(code))
+}
+
+export function finishActiveQueue(signal: NodeJS.Signals, stop: typeof stopChildren, exit: (code: number) => void): Promise<void> {
+  return finishSignal(
     signal,
-    stopChildren,
+    stop,
     () => {
       if (active) {
         closeJoins(active, `큐가 ${signal} 로 끝났다`)
@@ -313,7 +317,7 @@ export function onSignal(signal: NodeJS.Signals): void {
       }
       dropClaims()
     },
-    (code) => process.exit(code),
+    exit,
   )
 }
 

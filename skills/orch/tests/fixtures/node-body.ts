@@ -19,7 +19,7 @@ import type { RunOptions, RunResult } from '../../scripts/lib/proc.ts'
 const require = createRequire(import.meta.url)
 const compiled = new Map<string, Function>()
 
-export function runBody(body: string, argv: string[], opts: RunOptions = {}): RunResult {
+export function runBody(body: string, argv: string[], opts: RunOptions = {}, modules: Record<string, unknown> = {}): RunResult {
   const env: NodeJS.ProcessEnv = { ...process.env, ...opts.env }
   for (const key of Object.keys(env)) if (env[key] === undefined) delete env[key]
   let stdout = ''
@@ -62,6 +62,7 @@ export function runBody(body: string, argv: string[], opts: RunOptions = {}): Ru
   const stream = (fd: number) => new Writable({ write(data, _encoding, done) { output(fd, data); done() } })
   const console = new Console({ stdout: stream(1), stderr: stream(2), colorMode: false })
   const load = (name: string) => {
+    if (Object.hasOwn(modules, name)) return modules[name]
     if (name === 'node:fs' || name === 'fs') return fakeFs
     if (name === 'node:child_process' || name === 'child_process') throw new Error('가짜 실행 파일 본문은 프로세스를 띄우지 않는다')
     return require(name)

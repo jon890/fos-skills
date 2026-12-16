@@ -117,7 +117,7 @@ import { makeParent, pathOf, requireMigrated } from '../lib/paths.ts'
 import { claimPrs, newToken, refusal, releaseClaim } from '../lib/queue/pr-claim.ts'
 import type { Claim } from '../lib/queue/pr-claim.ts'
 import { NO_LIMIT_MS, runInherit, scriptCommand, signalCode, stopChildren } from '../lib/proc.ts'
-import { alive, pidFileAlive } from '../lib/process.ts'
+import { alive, pidFileAlive, signal as sendSignal } from '../lib/process.ts'
 import { queueDefaults } from '../lib/queue/queue-defaults.ts'
 import { QUEUE_VALUE_OPTIONS } from '../core/queue-options.ts'
 import { emit, shortEnv } from '../lib/output.ts'
@@ -323,7 +323,7 @@ function validateFinishArgs(wrapper: Wrapper): void {
 }
 
 // 머지 큐 실행과 마무리 띄우기를 바꿔 넣는 자리다. 운영 경로는 아래 기본 함수를 쓰고, 테스트가 withLaunch 로 바꾼다
-export type Launcher = { runInherit: typeof runInherit; launch: typeof launch }
+export type Launcher = { runInherit: typeof runInherit; launch: typeof launch; pause: (ms: number) => Promise<void> }
 const launchers = new AsyncLocalStorage<Partial<Launcher>>()
 
 export function withLaunch<T>(swap: Partial<Launcher>, action: () => T): T {
@@ -332,7 +332,7 @@ export function withLaunch<T>(swap: Partial<Launcher>, action: () => T): T {
 
 export function launcher(): Launcher {
   const swap = launchers.getStore() ?? {}
-  return { runInherit: swap.runInherit ?? runInherit, launch: swap.launch ?? launch }
+  return { runInherit: swap.runInherit ?? runInherit, launch: swap.launch ?? launch, pause: swap.pause ?? sleep }
 }
 
 // 새 세션으로 띄워 이 명령이 끝나도 마무리가 이어 돌게 한다. 프로세스가 시작되면 null, 띄우지 못하면 이유다
@@ -399,7 +399,7 @@ async function stopFinishes(started: StartedFinish[]): Promise<void> {
         const ended = new Promise<void>((resolve) => child.once('exit', () => resolve()))
         const signal = (name: NodeJS.Signals) => {
           try {
-            process.kill(-pid, name)
+            sendSignal(-pid, name)
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
           }
@@ -461,7 +461,7 @@ async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
     }
     if (entry && entry.status === 'declined') return declined(entry.reason ?? '큐가 받지 않았다')
     if (!entry || gone()) return declined('큐가 끝났다')
-    await sleep(pollMs)
+    await launcher().pause(pollMs)
   }
 }
 
@@ -570,7 +570,11 @@ const QUEUE_STOP_GRACE_MS = 10_000
 // 자식 머지 큐에 넘기고 runInherit 이 그 종료 코드로 돌아오게 한다. 실행권은 main 의 finally 가 놓는다
 function onSignal(signal: NodeJS.Signals): void {
   signalled ??= signal
-  void stopChildren(signal, QUEUE_STOP_GRACE_MS)
+  void forwardQueueSignal(signal)
+}
+
+export function forwardQueueSignal(signal: NodeJS.Signals, stop = stopChildren): Promise<void> {
+  return stop(signal, QUEUE_STOP_GRACE_MS)
 }
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === SCRIPT)) {
   process.on('SIGTERM', onSignal)
