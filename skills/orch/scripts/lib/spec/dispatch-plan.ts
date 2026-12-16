@@ -28,7 +28,7 @@ export function ownedPaths(lines: string[], document: FrontmatterRead): [string,
   } else if (document.format === 'legacy')
     outsideFences(lines).forEach((line, index) => {
       const rest = field(line, '담당')
-      if (rest !== null) for (const glob of ticks(rest)) owned.push([glob, index + 1])
+      if (rest !== null) for (const glob of ticks(rest.replace(/!?\[[^\]\n]*\]\([^)]+\)/g, ''))) owned.push([glob, index + 1])
     })
   return owned
 }

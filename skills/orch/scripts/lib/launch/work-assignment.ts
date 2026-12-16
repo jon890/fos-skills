@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, isAbsolute, join, normalize, relative, resolve } from 'node:path'
 import { acquireLock, releaseLock } from '../coordinator/events.ts'
 import { atomicWrite, realPath } from '../fs.ts'
@@ -72,7 +73,7 @@ function planFiles(root: string, dir: string, read: (path: string) => string): {
 }
 
 function readDocument(root: string, path: string): string {
-  return readFileSync(resolve(root, path), 'utf8')
+  return readFileSync(resolve(root, path.startsWith('~/') ? join(homedir(), path.slice(2)) : path), 'utf8')
 }
 
 export function measureInput(
@@ -96,7 +97,13 @@ export function measureInput(
     result.todo_count = visible.slice(start + 1, end < 0 ? undefined : end).filter((line) => /^(?:\d+[.)]|[-*+])\s+/.test(line)).length
   }
   if (doc.format === 'invalid') return result
-  const dirs = [...new Set([...planReferences(text).keys()].map((path) => normalize(planDirectory(path))))]
+  const candidates = new Map<string, string>()
+  for (const path of planReferences(text).keys()) {
+    const dir = planDirectory(path)
+    const absolute = resolve(root, dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir)
+    if (!candidates.has(absolute)) candidates.set(absolute, dir)
+  }
+  const dirs = [...candidates.values()]
   result.sources.plan_linked = dirs.length > 0
   if (dirs.length > 1) return { ...result, reason: 'plan_ambiguous' }
   let planned: Set<string> | null = null

@@ -39,7 +39,7 @@ test('할 일과 예상 파일의 경계값으로 작음, 중간, 큼을 구분�
 test('중복과 하위 참고를 빼고 인계 계획의 모든 단계에서 서로 다른 변경 파일을 센다', () => {
   const root = '/tmp/work-assignment-size'
   const dir = '/tmp/orch/data/sample/plan/pr-1'
-  const text = sample(['src/a.ts:10', './src/a.ts', 'src/group/'], 4, `계획은 [인계본](${dir}/index.json) 에서 읽는다.`)
+  const text = sample(['src/a.ts:10', './src/a.ts', 'src/group/'], 4, `계획은 [인계본](${dir}/index.json) 에서 읽는다.`).replace('src/group/`', 'src/group/` [참고](`other.ts`)')
   const table = (files: string[]) => ['## 변경 파일', '| 파일 | 변경 |', '| --- | --- |', ...files.map((file) => `| \`${file}\` | 신규 |`)].join('\n')
   const documents = new Map([
     [join(dir, 'index.json'), JSON.stringify({ total_phases: 2, phases: [{ file: 'phase-01.md' }, { file: 'phase-02.md' }] })],
