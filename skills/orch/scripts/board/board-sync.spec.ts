@@ -3,14 +3,13 @@
 // 기능 단계는 board-sync-feature.spec.ts, 사람 차례와 PR 줄은 board-sync-rows.spec.ts 가 본다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { test } from 'node:test'
-import { tmp, board, states, setStates, run, sync, load, step, worker } from '../../tests/helpers/board-sync-world.ts'
+import { tmp, board, states, setStates, run, sync, load, step, worker, git, gitRepo } from '../../tests/helpers/board-sync-world.ts'
 import type { Json } from '../../tests/helpers/board-sync-world.ts'
 
-test('PR 없는 보고 단계는 담당 worker 의 완료를 받으면 끝난다', () => {
+test('PR 없는 보고 단계는 담당 worker 의 완료를 받으면 끝난다', async () => {
   mkdirSync(join(tmp, 'report'))
   const report = {
     id: 'measure',
@@ -20,16 +19,16 @@ test('PR 없는 보고 단계는 담당 worker 의 완료를 받으면 끝난다
     details: [step('1. 보고 받기(worker_done)', false)],
     workers: [worker('impl', 'report', 'd1'), worker('review', 'review', 'd2')],
   }
-  const waiting = sync([report], ['--worker-ends', '{"d2":"done"}'])
+  const waiting = await sync([report], ['--worker-ends', '{"d2":"done"}'])
   assert.equal(waiting.code, 0, waiting.result.stderr)
   assert.deepEqual(waiting.board.measure.details, report.details)
-  const completed = sync([report], ['--worker-ends', '{"d1":"done"}'])
+  const completed = await sync([report], ['--worker-ends', '{"d1":"done"}'])
   assert.equal(completed.code, 0, completed.result.stderr)
   assert.deepEqual(completed.board.measure.details, [step('1. 보고 받기(worker_done)', true)])
   assert.equal(completed.board.measure.status, 'done')
 })
 
-test('worker_done 의 steps= 는 그 dispatch 의 항목 단계를 끝내고, 번호 없는 보고는 todo-steps 가 가리키는 남은 단계만 끝낸다', () => {
+test('worker_done 의 steps= 는 그 dispatch 의 항목 단계를 끝내고, 번호 없는 보고는 todo-steps 가 가리키는 남은 단계만 끝낸다', async () => {
   const todo = {
     id: 'survey',
     status: 'doing',
@@ -37,10 +36,10 @@ test('worker_done 의 steps= 는 그 dispatch 의 항목 단계를 끝내고, �
     workers: [worker('impl', 'survey', 'd1', { 'todo-steps': '1=1,2=2,3=3' }), worker('review', 'review', 'd2')],
   }
   // 다른 dispatch 의 보고와 리뷰 줄의 보고는 단계를 끝내지 않는다
-  const other = sync([todo], ['--worker-steps', JSON.stringify({ d9: { steps: [1], noPr: true }, d2: { steps: [1], noPr: true } })])
+  const other = await sync([todo], ['--worker-steps', JSON.stringify({ d9: { steps: [1], noPr: true }, d2: { steps: [1], noPr: true } })])
   assert.equal(other.code, 0, other.result.stderr)
   assert.deepEqual(other.board.survey.details, todo.details)
-  const some = sync([todo], ['--worker-steps', JSON.stringify({ d1: { steps: [1, 2, 7], noPr: true } })])
+  const some = await sync([todo], ['--worker-steps', JSON.stringify({ d1: { steps: [1, 2, 7], noPr: true } })])
   assert.equal(some.code, 0, some.result.stderr)
   assert.deepEqual(
     (some.board.survey.details as Json[]).map((d) => d.done),
@@ -48,7 +47,7 @@ test('worker_done 의 steps= 는 그 dispatch 의 항목 단계를 끝내고, �
   )
   assert.equal(some.board.survey.status, 'doing')
   assert.match(some.result.stdout, /할 일 7 의 단계가 없어 건너뛴다/)
-  const all = sync([some.board.survey], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
+  const all = await sync([some.board.survey], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
   assert.equal(all.code, 0, all.result.stderr)
   assert.deepEqual(
     (all.board.survey.details as Json[]).map((d) => d.done),
@@ -56,35 +55,35 @@ test('worker_done 의 steps= 는 그 dispatch 의 항목 단계를 끝내고, �
   )
   assert.equal(all.board.survey.status, 'done')
   // 맡은 단계가 보고 받기 한 줄이면 번호 없는 보고로 그 줄을 끝내고 항목을 done 으로 둔다
-  const legacy = sync([{ ...todo, details: [step('1. 보고 받기(worker_done)', false)] }], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
+  const legacy = await sync([{ ...todo, details: [step('1. 보고 받기(worker_done)', false)] }], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
   assert.equal(legacy.code, 0, legacy.result.stderr)
   assert.equal(legacy.board.survey.status, 'done')
 })
 
-test('PR 이 있는 일의 steps= 는 할 일 번호와 단계의 짝이 없어 보드 단계를 끝내지 않는다', () => {
+test('PR 이 있는 일의 steps= 는 할 일 번호와 단계의 짝이 없어 보드 단계를 끝내지 않는다', async () => {
   // 할 일(1. 구현, 2. 테스트)과 보드 단계(1. PR 머지, 2. 사람의 운영 확인)는 번호가 같아도 다른 일이다
   const item = { id: 'feat', status: 'doing', stages: 'merge=1', details: [step('1. PR 머지', false), step('2. 사람의 운영 확인', false)], workers: [worker('impl', 'feat', 'd1')] }
-  const got = sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: [1, 2], noPr: false } })])
+  const got = await sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: [1, 2], noPr: false } })])
   assert.equal(got.code, 0, got.result.stderr)
   assert.deepEqual(got.board.feat.details, item.details)
   assert.equal(got.board.feat.status, 'doing')
   // 번호 없는 보고는 PR 이 있는 일의 단계를 끝내지 않는다
-  const none = sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: false } })])
+  const none = await sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: false } })])
   assert.equal(none.code, 0, none.result.stderr)
   assert.deepEqual(none.board.feat.details, item.details)
 })
 
-test('번호 없는 worker_done 은 사건 단계를 끝내지 않고, 짝이 없으면 일반 단계도 끝내지 않는다', () => {
+test('번호 없는 worker_done 은 사건 단계를 끝내지 않고, 짝이 없으면 일반 단계도 끝내지 않는다', async () => {
   setStates({ '7': 'OPEN' })
   const item = { id: 'tagged', status: 'doing', details: [step('1. PR 기다림 (#7 merge)', false), step('2. [merge] 머지', false), step('3. 조사', false)], workers: [worker('impl', 'tagged', 'd1')] }
-  const got = sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
+  const got = await sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
   assert.equal(got.code, 0, got.result.stderr)
   assert.deepEqual(
     (got.board.tagged.details as Json[]).map((d) => d.done),
     [false, false, false],
   )
   assert.equal(got.board.tagged.status, 'doing')
-  const owned = sync([{ ...item, workers: [worker('impl', 'tagged', 'd1', { 'todo-steps': '1=3' })] }], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
+  const owned = await sync([{ ...item, workers: [worker('impl', 'tagged', 'd1', { 'todo-steps': '1=3' })] }], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
   assert.equal(owned.code, 0, owned.result.stderr)
   assert.deepEqual(
     (owned.board.tagged.details as Json[]).map((d) => d.done),
@@ -93,7 +92,7 @@ test('번호 없는 worker_done 은 사건 단계를 끝내지 않고, 짝이 �
   assert.equal(owned.board.tagged.status, 'doing')
 })
 
-test('다시 연 항목은 담당 줄의 todo-steps 로 할 일 번호를 단계 번호로 옮기고, 같은 보고가 다시 와도 결과가 같다', () => {
+test('다시 연 항목은 담당 줄의 todo-steps 로 할 일 번호를 단계 번호로 옮기고, 같은 보고가 다시 와도 결과가 같다', async () => {
   // 첫 문장이 같은 할 일 둘(2, 3 단계)도 글이 아니라 번호 짝으로 구분한다
   const item = {
     id: 'again',
@@ -101,13 +100,13 @@ test('다시 연 항목은 담당 줄의 todo-steps 로 할 일 번호를 단계
     details: [step('1. 결과를 비교한다', true), step('2. 결과를 비교한다', false), step('3. 결과를 비교한다', false)],
     workers: [worker('impl', 'again', 'd1', { 'todo-steps': '1=2,2=3' })],
   }
-  const first = sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: [1], noPr: true } })])
+  const first = await sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: [1], noPr: true } })])
   assert.equal(first.code, 0, first.result.stderr)
   assert.deepEqual(
     (first.board.again.details as Json[]).map((d) => d.done),
     [true, true, false],
   )
-  const repeat = sync([first.board.again], ['--worker-steps', JSON.stringify({ d1: { steps: [1], noPr: true } })])
+  const repeat = await sync([first.board.again], ['--worker-steps', JSON.stringify({ d1: { steps: [1], noPr: true } })])
   assert.equal(repeat.code, 0, repeat.result.stderr)
   assert.deepEqual(
     (repeat.board.again.details as Json[]).map((d) => d.done),
@@ -115,33 +114,33 @@ test('다시 연 항목은 담당 줄의 todo-steps 로 할 일 번호를 단계
   )
   assert.equal(repeat.board.again.status, 'doing')
   // 짝에 없는 할 일 번호는 건너뛴다
-  const missing = sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: [3], noPr: true } })])
+  const missing = await sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: [3], noPr: true } })])
   assert.deepEqual(missing.board.again.details, item.details)
   assert.match(missing.result.stdout, /할 일 3 의 단계가 없어 건너뛴다/)
-  const both = sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: [1, 2], noPr: true } })])
+  const both = await sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: [1, 2], noPr: true } })])
   assert.equal(both.code, 0, both.result.stderr)
   assert.equal(both.board.again.status, 'done')
 })
 
-test('다시 연 항목에서 앞 담당자의 옛 보고는 새 담당자의 단계를 끝내지 않는다', () => {
+test('다시 연 항목에서 앞 담당자의 옛 보고는 새 담당자의 단계를 끝내지 않는다', async () => {
   const item = {
     id: 'reopen',
     status: 'doing',
     details: [step('1. 옛 조사', true), step('2. 새 조사', false)],
     workers: [worker('impl', 'old', 'd0', { status: 'done', at: '2026-01-01' }), worker('follow', 'reopen', 'd1', { at: '2026-01-02' })],
   }
-  const old = sync([item], ['--worker-steps', JSON.stringify({ d0: { steps: null, noPr: true } })])
+  const old = await sync([item], ['--worker-steps', JSON.stringify({ d0: { steps: null, noPr: true } })])
   assert.equal(old.code, 0, old.result.stderr)
   assert.deepEqual(old.board.reopen.details, item.details)
   assert.equal(old.board.reopen.status, 'doing')
-  const fresh = sync([item], ['--worker-steps', JSON.stringify({ d0: { steps: null, noPr: true }, d1: { steps: null, noPr: true } })])
+  const fresh = await sync([item], ['--worker-steps', JSON.stringify({ d0: { steps: null, noPr: true }, d1: { steps: null, noPr: true } })])
   assert.equal(fresh.code, 0, fresh.result.stderr)
   assert.deepEqual(
     (fresh.board.reopen.details as Json[]).map((d) => d.done),
     [true, false],
   )
   assert.equal(fresh.board.reopen.status, 'doing')
-  const owned = sync(
+  const owned = await sync(
     [{ ...item, workers: [item.workers[0], worker('follow', 'reopen', 'd1', { at: '2026-01-02', 'todo-steps': '1=2' })] }],
     ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })],
   )
@@ -153,10 +152,10 @@ test('다시 연 항목에서 앞 담당자의 옛 보고는 새 담당자의 �
   assert.equal(owned.board.reopen.status, 'done')
 })
 
-test('조사만 맡은 worker 의 번호 없는 보고는 그 단계만 끝내고 항목을 doing 으로 둔다', () => {
+test('조사만 맡은 worker 의 번호 없는 보고는 그 단계만 끝내고 항목을 doing 으로 둔다', async () => {
   const details = [1, 2, 3, 4, 5, 6, 7].map((number) => step(`${number}. 단계 ${number}`, false))
   const item = { id: 'invest', status: 'doing', details, workers: [worker('impl', 'invest', 'd1', { 'todo-steps': '2=2' })] }
-  const got = sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
+  const got = await sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
   assert.equal(got.code, 0, got.result.stderr)
   assert.deepEqual(
     (got.board.invest.details as Json[]).map((d) => d.done),
@@ -165,16 +164,16 @@ test('조사만 맡은 worker 의 번호 없는 보고는 그 단계만 끝내�
   assert.equal(got.board.invest.status, 'doing')
 })
 
-test('짝이 없는 번호 없는 보고는 일반 단계를 끝내지 않고, 담당 worker 완료는 보고 받기 한 줄만 끝낸다', () => {
+test('짝이 없는 번호 없는 보고는 일반 단계를 끝내지 않고, 담당 worker 완료는 보고 받기 한 줄만 끝낸다', async () => {
   const item = { id: 'plain', status: 'doing', details: [step('1. 조사', false), step('2. 정리', false), step('3. 보고 받기(worker_done)', false)], workers: [worker('impl', 'plain', 'd1')] }
-  const none = sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
+  const none = await sync([item], ['--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
   assert.equal(none.code, 0, none.result.stderr)
   assert.deepEqual(
     (none.board.plain.details as Json[]).map((d) => d.done),
     [false, false, false],
   )
   assert.equal(none.board.plain.status, 'doing')
-  const reported = sync([item], ['--worker-ends', '{"d1":"done"}', '--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
+  const reported = await sync([item], ['--worker-ends', '{"d1":"done"}', '--worker-steps', JSON.stringify({ d1: { steps: null, noPr: true } })])
   assert.equal(reported.code, 0, reported.result.stderr)
   assert.deepEqual(
     (reported.board.plain.details as Json[]).map((d) => d.done),
@@ -183,33 +182,33 @@ test('짝이 없는 번호 없는 보고는 일반 단계를 끝내지 않고, �
   assert.equal(reported.board.plain.status, 'doing')
 })
 
-test('잘못된 --worker-steps 는 사용법 오류다', () => {
+test('잘못된 --worker-steps 는 사용법 오류다', async () => {
   for (const value of ['[]', '{"d1":{"steps":[0],"noPr":true}}', '{"d1":{"steps":null}}', 'x']) {
-    assert.equal(sync([], ['--worker-steps', value]).code, 2, value)
+    assert.equal((await sync([], ['--worker-steps', value])).code, 2, value)
   }
 })
 
-test('「PR 머지」 한 줄 항목은 열린 PR 의 번호를 줄에 적고 끝내지 않는다. 옛 두 줄 항목은 [pr] 단계를 끝낸다', () => {
+test('「PR 머지」 한 줄 항목은 열린 PR 의 번호를 줄에 적고 끝내지 않는다. 옛 두 줄 항목은 [pr] 단계를 끝낸다', async () => {
   setStates({ '7': 'OPEN', '8': 'OPEN' })
   const one = { id: 'one', status: 'doing', pr: 7, stages: 'merge=1', details: [step('1. PR 머지', false)] }
   const two = { id: 'two', status: 'doing', pr: 8, stages: 'pr=1,merge=2', details: [step('1. PR', false), step('2. 머지', false)] }
-  const got = sync([one, two])
+  const got = await sync([one, two])
   assert.equal(got.code, 0, got.result.stderr)
   assert.deepEqual(got.board.one.details, [step('1. PR #7 머지', false)])
   assert.deepEqual(got.board.two.details, [step('1. PR', true), step('2. 머지', false)])
   // 번호를 적으면 줄 규칙(본문 80자)을 넘는 줄은 그대로 두고 동기화를 멈추지 않는다
   const long = { id: 'long', status: 'doing', pr: 7, stages: 'merge=1', details: [step(`1. PR ${'가'.repeat(77)}`, false)] }
-  const kept = sync([long, two])
+  const kept = await sync([long, two])
   assert.equal(kept.code, 0, kept.result.stderr)
   assert.deepEqual(kept.board.long.details, long.details)
   // 이미 번호가 적혀 있으면 다시 고치지 않는다
-  const again = sync([got.board.one])
+  const again = await sync([got.board.one])
   assert.equal(again.code, 0, again.result.stderr)
   assert.match(again.result.stdout, /바뀐 항목 없음/)
   assert.deepEqual(again.board.one.details, [step('1. PR #7 머지', false)])
 })
 
-test('워크트리 칸이 비워진 뒤에도 담당 worker 의 완료가 보고 단계를 끝낸다', () => {
+test('워크트리 칸이 비워진 뒤에도 담당 worker 의 완료가 보고 단계를 끝낸다', async () => {
   repoWith(tmp, [])
   const report = {
     id: 'measure',
@@ -218,47 +217,47 @@ test('워크트리 칸이 비워진 뒤에도 담당 worker 의 완료가 보고
     details: [step('1. 보고 받기(worker_done)', false)],
     workers: [worker('impl', 'old', 'd0', { status: 'done' }), worker('follow', 'report', 'd1', { at: '2026-01-02' })],
   }
-  const lost = sync([report])
+  const lost = await sync([report])
   assert.equal(lost.code, 0, lost.result.stderr)
   assert.ok(!lost.board.measure.worktree)
   assert.equal((lost.board.measure.workers as Json[])[1].status, 'lost')
 
-  const waiting = sync([lost.board.measure])
+  const waiting = await sync([lost.board.measure])
   assert.equal(waiting.code, 0, waiting.result.stderr)
   assert.equal(waiting.board.measure.status, 'doing')
   assert.deepEqual(waiting.board.measure.details, report.details)
 
-  const completed = sync([waiting.board.measure], ['--worker-revivals', '{"d1":"done"}'])
+  const completed = await sync([waiting.board.measure], ['--worker-revivals', '{"d1":"done"}'])
   assert.equal(completed.code, 0, completed.result.stderr)
   assert.equal((completed.board.measure.workers as Json[])[1].status, 'done')
   assert.equal(completed.board.measure.status, 'done')
   assert.deepEqual(completed.board.measure.details, [step('1. 보고 받기(worker_done)', true)])
 })
 
-test('이전 worker 가 먼저 복구돼도 마지막 담당자의 완료를 기다린다', () => {
+test('이전 worker 가 먼저 복구돼도 마지막 담당자의 완료를 기다린다', async () => {
   const report = {
     id: 'measure',
     status: 'doing',
     details: [step('1. 보고 받기(worker_done)', false)],
     workers: [worker('impl', 'old', 'd0', { status: 'lost' }), worker('follow', 'report', 'd1', { status: 'lost', at: '2026-01-02' })],
   }
-  const earlier = sync([report], ['--worker-revivals', '{"d0":"done"}'])
+  const earlier = await sync([report], ['--worker-revivals', '{"d0":"done"}'])
   assert.equal(earlier.code, 0, earlier.result.stderr)
   assert.equal(earlier.board.measure.status, 'doing')
 
-  const waiting = sync([earlier.board.measure])
+  const waiting = await sync([earlier.board.measure])
   assert.equal(waiting.code, 0, waiting.result.stderr)
   assert.equal(waiting.board.measure.status, 'doing')
   assert.deepEqual(waiting.board.measure.details, report.details)
   assert.equal((waiting.board.measure.workers as Json[])[0].at, report.workers[0].at)
 
-  const completed = sync([waiting.board.measure], ['--worker-revivals', '{"d1":"done"}'])
+  const completed = await sync([waiting.board.measure], ['--worker-revivals', '{"d1":"done"}'])
   assert.equal(completed.code, 0, completed.result.stderr)
   assert.equal(completed.board.measure.status, 'done')
   assert.deepEqual(completed.board.measure.details, [step('1. 보고 받기(worker_done)', true)])
 })
 
-test('대표가 빈 구현 항목의 리뷰가 끝나도 열린 구현 PR 의 항목을 닫지 않는다', () => {
+test('대표가 빈 구현 항목의 리뷰가 끝나도 열린 구현 PR 의 항목을 닫지 않는다', async () => {
   setStates({ '7': 'OPEN' })
   const orch = join(tmp, 'orch')
   mkdirSync(join(orch, 'state'), { recursive: true })
@@ -276,7 +275,7 @@ test('대표가 빈 구현 항목의 리뷰가 끝나도 열린 구현 PR 의 �
       .join('\n'),
   )
   for (const pr of [7, null]) {
-    const r = sync(
+    const r = await sync(
       [{ id: 'implementation', status: 'doing', worktree: '', pr, stages: 'pr=1,merge=2', details: ['1. PR', '2. 머지'], workers: [worker('review', 'review', 'd1', { pr: 7 })] }],
       ['--worker-ends', '{"d1":"done"}', '--completed-items', '["implementation"]'],
       { env: { ORCH_DIR: orch } },
@@ -287,8 +286,8 @@ test('대표가 빈 구현 항목의 리뷰가 끝나도 열린 구현 PR 의 �
   }
 })
 
-test('루프 끝남은 해당 줄만 끝내고 done 항목의 줄도 끝낸다', () => {
-  const r = sync(
+test('루프 끝남은 해당 줄만 끝내고 done 항목의 줄도 끝낸다', async () => {
+  const r = await sync(
     [
       { id: 'a', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w1', 'd1'), worker('review', 'r1', 'd2')] },
       { id: 'b', status: 'done', workers: [worker('review', 'r2', 'd3')] },
@@ -299,12 +298,12 @@ test('루프 끝남은 해당 줄만 끝내고 done 항목의 줄도 끝낸다',
   assert.equal((r.board.a.workers as any[])[0].status, 'done')
   assert.equal((r.board.a.workers as any[])[1].status, 'working')
   assert.equal((r.board.b.workers as any[])[0].status, 'done')
-  for (const value of ['[]', 'null', '{"d":"other"}', '{broken']) assert.equal(run(['--board', board, '--repo', tmp, '--worker-ends', value]).code, 2)
+  for (const value of ['[]', 'null', '{"d":"other"}', '{broken']) assert.equal((await run(['--board', board, '--repo', tmp, '--worker-ends', value])).code, 2)
 })
 
-test('끊김으로 적힌 줄은 되살림 결과대로 working 이나 done 으로 다시 쓰고 항목 상태는 건드리지 않는다', () => {
+test('끊김으로 적힌 줄은 되살림 결과대로 working 이나 done 으로 다시 쓰고 항목 상태는 건드리지 않는다', async () => {
   const lost = (worktree: string, dispatch: string) => worker('impl', worktree, dispatch, { status: 'lost', endedAt: '2026-01-01T00:10:00+09:00' })
-  const r = sync(
+  const r = await sync(
     [
       { id: 'a', status: 'doing', details: ['1. 남음'], workers: [lost('w1', 'd1'), lost('w2', 'd2'), lost('w3', 'd3')] },
       { id: 'b', status: 'done', workers: [lost('w4', 'd4'), lost('w5', 'd5')] },
@@ -331,8 +330,8 @@ test('끊김으로 적힌 줄은 되살림 결과대로 working 이나 done 으�
   assert.equal(r.board.b.status, 'done')
 })
 
-test('끊김 줄의 되살림은 같은 틱에 새로 끊긴 줄과 섞여도 줄마다 따로 적용한다', () => {
-  const r = sync(
+test('끊김 줄의 되살림은 같은 틱에 새로 끊긴 줄과 섞여도 줄마다 따로 적용한다', async () => {
+  const r = await sync(
     [{ id: 'a', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w1', 'd1', { status: 'lost', endedAt: '2026-01-01T00:10:00+09:00' }), worker('follow', 'w2', 'd2')] }],
     ['--worker-revivals', '{"d1":"working"}', '--worker-ends', '{"d2":"lost"}'],
   )
@@ -343,9 +342,9 @@ test('끊김 줄의 되살림은 같은 틱에 새로 끊긴 줄과 섞여도 �
   )
 })
 
-test('끊김 줄을 되살린 리뷰 항목은 이번 틱에 닫지 않는다', () => {
+test('끊김 줄을 되살린 리뷰 항목은 이번 틱에 닫지 않는다', async () => {
   setStates({ '7': 'OPEN' })
-  const r = sync(
+  const r = await sync(
     [
       {
         id: 'review-pr-7-a',
@@ -362,14 +361,9 @@ test('끊김 줄을 되살린 리뷰 항목은 이번 틱에 닫지 않는다', 
   assert.equal((r.board['review-pr-7-a'].workers as Json[])[0].status, 'working')
 })
 
-test('워크트리가 없어진 끊김 줄은 working 으로 되살리지 않고 done 으로만 고친다', () => {
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8' })
-    assert.equal(r.status, 0, r.stderr)
-  }
-  git('init', '-q')
-  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'init')
-  const r = sync(
+test('워크트리가 없어진 끊김 줄은 working 으로 되살리지 않고 done 으로만 고친다', async () => {
+  gitRepo()
+  const r = await sync(
     [
       {
         id: 'a',
@@ -391,13 +385,8 @@ test('워크트리가 없어진 끊김 줄은 working 으로 되살리지 않고
   )
 })
 
-test('되살림이 없는 끊김 줄은 워크트리가 없어졌고 열린 PR 이 없을 때만 done 으로 접는다', () => {
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8' })
-    assert.equal(r.status, 0, r.stderr)
-  }
-  git('init', '-q')
-  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'init')
+test('되살림이 없는 끊김 줄은 워크트리가 없어졌고 열린 PR 이 없을 때만 done 으로 접는다', async () => {
+  gitRepo()
   const lost = (worktree: string, dispatch: string, extra = {}) => worker('impl', worktree, dispatch, { status: 'lost', endedAt: '2026-01-01T00:10:00+09:00', ...extra })
   const items = [
     {
@@ -419,7 +408,7 @@ test('되살림이 없는 끊김 줄은 워크트리가 없어졌고 열린 PR �
       { number: 8, headRefName: 'feat/open', title: 'y' },
     ],
   })
-  const r = sync(items, ['--open-prs', '[]'])
+  const r = await sync(items, ['--open-prs', '[]'])
   assert.equal(r.code, 0, r.result.stderr)
   // 워크트리가 남은 줄(d4)과 열린 PR 이 있는 줄(d2 브랜치, d3 PR 번호)은 다시 띄울 일이 남았을 수 있어 끊김으로 둔다
   assert.deepEqual(
@@ -433,7 +422,7 @@ test('되살림이 없는 끊김 줄은 워크트리가 없어졌고 열린 PR �
   )
   assert.equal(r.board.a.status, 'doing')
   // 보고 받기 단계를 기다리는 항목의 줄은 접지 않는다. 접으면 보고를 받은 것으로 단계가 끝나 항목이 닫힌다
-  const waiting = sync([{ ...items[0], details: [step('1. 보고 받기(worker_done)', false)] }], ['--open-prs', '[]'])
+  const waiting = await sync([{ ...items[0], details: [step('1. 보고 받기(worker_done)', false)] }], ['--open-prs', '[]'])
   assert.equal(waiting.code, 0, waiting.result.stderr)
   assert.deepEqual(
     (waiting.board.a.workers as Json[]).map((row) => row.status),
@@ -442,7 +431,7 @@ test('되살림이 없는 끊김 줄은 워크트리가 없어졌고 열린 PR �
   assert.equal(waiting.board.a.status, 'doing')
   // 열린 PR 목록 조회에 실패하면 워크트리 기준으로 접지 않는다
   setStates({ listFails: true })
-  const failed = sync(items)
+  const failed = await sync(items)
   assert.equal(failed.code, 0, failed.result.stderr)
   assert.deepEqual(
     (failed.board.a.workers as Json[]).map((row) => row.status),
@@ -450,7 +439,7 @@ test('되살림이 없는 끊김 줄은 워크트리가 없어졌고 열린 PR �
   )
   // 열린 PR 이 하나도 없으면 워크트리가 없어진 줄은 모두 접힌다
   setStates({})
-  const fetched = sync(items, ['--open-prs', JSON.stringify([{ number: 8, headRefName: 'feat/open', title: 'y' }])])
+  const fetched = await sync(items, ['--open-prs', JSON.stringify([{ number: 8, headRefName: 'feat/open', title: 'y' }])])
   assert.equal(fetched.code, 0, fetched.result.stderr)
   assert.deepEqual(
     (fetched.board.a.workers as Json[]).map((row) => row.status),
@@ -458,8 +447,8 @@ test('되살림이 없는 끊김 줄은 워크트리가 없어졌고 열린 PR �
   )
 })
 
-test('같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있으면 옛 끊김 줄은 워크트리가 남아도 done 으로 접는다', () => {
-  const r = sync([
+test('같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있으면 옛 끊김 줄은 워크트리가 남아도 done 으로 접는다', async () => {
+  const r = await sync([
     { id: 'a', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w1', 'd-old', { status: 'lost', at: '2026-11-23T10:00:00+09:00', endedAt: '2026-11-23T11:00:00+09:00' })] },
     { id: 'b', status: 'doing', details: ['1. 남음'], workers: [worker('impl', 'w1', 'd-new', { at: '2026-12-01T10:00:00+09:00' })] },
     // 같은 워크트리를 다른 항목이 재사용해도 리뷰 줄은 접지 않는다. 접으면 리뷰 완료로 세어진다
@@ -480,9 +469,9 @@ test('같은 워크트리에 더 늦게 적힌 다른 dispatch 의 줄이 있으
   assert.equal((r.board['review-pr-7-r2'].workers as Json[])[0].status, 'lost')
 })
 
-test('같은 Task 가 다른 워크트리로 넘어가 대체된 끊김 줄은 done 으로 접되, 보고 대기 줄과 리뷰 줄은 끊김으로 둬 항목을 닫지 않는다', () => {
+test('같은 Task 가 다른 워크트리로 넘어가 대체된 끊김 줄은 done 으로 접되, 보고 대기 줄과 리뷰 줄은 끊김으로 둬 항목을 닫지 않는다', async () => {
   const lost = (worktree: string, dispatch: string, extra = {}) => worker('impl', worktree, dispatch, { status: 'lost', endedAt: '2026-01-01T00:10:00+09:00', ...extra })
-  const r = sync(
+  const r = await sync(
     [
       { id: 'plain', status: 'doing', details: ['1. 남음'], workers: [lost('w1', 'd1')] },
       { id: 'report', status: 'doing', details: [step('1. 보고 받기(worker_done)', false)], workers: [lost('w2', 'd2')] },
@@ -507,14 +496,9 @@ test('같은 Task 가 다른 워크트리로 넘어가 대체된 끊김 줄은 d
   assert.equal((r.board['review-pr-7-r2'].workers as Json[])[0].status, 'lost')
 })
 
-test('기능 단계 보고를 기다리는 줄과 dispatch 없는 끊김 줄은 워크트리가 없어지고 열린 PR 이 없어도 접지 않고, 접은 줄은 배정 시각을 지킨다', () => {
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8' })
-    assert.equal(r.status, 0, r.stderr)
-  }
-  git('init', '-q')
-  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'init')
-  const r = sync(
+test('기능 단계 보고를 기다리는 줄과 dispatch 없는 끊김 줄은 워크트리가 없어지고 열린 PR 이 없어도 접지 않고, 접은 줄은 배정 시각을 지킨다', async () => {
+  gitRepo()
+  const r = await sync(
     [
       {
         id: 'a',
@@ -545,13 +529,8 @@ test('기능 단계 보고를 기다리는 줄과 dispatch 없는 끊김 줄은 
 // 저장소 둘은 각자 git 목록과 띄우기 이력을 갖는다. 이력은 ORCH_DIR 로 저장소마다 나눈다
 function repoWith(dir: string, own: string[], worktrees: string[] = []): { repo: string; env: Record<string, string> } {
   mkdirSync(dir, { recursive: true })
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
-    assert.equal(r.status, 0, r.stderr)
-  }
-  git('init', '-q')
-  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'init')
-  for (const name of worktrees) git('worktree', 'add', '-q', '-b', name, join(dir, 'wt', name))
+  gitRepo(dir)
+  for (const name of worktrees) git(dir, 'worktree', 'add', '-q', '-b', name, join(dir, 'wt', name))
   const orch = join(dir, 'orch')
   mkdirSync(join(orch, 'state'), { recursive: true })
   writeFileSync(
@@ -561,7 +540,7 @@ function repoWith(dir: string, own: string[], worktrees: string[] = []): { repo:
   return { repo: dir, env: { ORCH_DIR: orch } }
 }
 
-test('다른 저장소가 띄운 살아 있는 worker 의 줄은 이 저장소의 루프가 끊김으로 쓰지 않아 되살린 줄이 다음 틱에도 working 이다', () => {
+test('다른 저장소가 띄운 살아 있는 worker 의 줄은 이 저장소의 루프가 끊김으로 쓰지 않아 되살린 줄이 다음 틱에도 working 이다', async () => {
   const owner = repoWith(join(tmp, 'owner'), ['d-theirs'], ['theirs'])
   const sharer = repoWith(join(tmp, 'sharer'), ['d-mine'])
   const tick = (who: { repo: string; env: Record<string, string> }, extra: string[] = []) => run(['--board', board, '--repo', who.repo, ...extra], { env: who.env })
@@ -577,24 +556,24 @@ test('다른 저장소가 띄운 살아 있는 worker 의 줄은 이 저장소�
     return { worktree: item.worktree, rows: (item.workers as Json[]).map((row) => [row.status, row.endedAt]) }
   }
   // 틱 1: 띄운 저장소의 루프가 되살리고, 보드만 나눠 쓰는 저장소의 루프가 이어서 같은 보드를 본다
-  assert.equal(tick(owner, ['--worker-revivals', '{"d-theirs":"working"}']).code, 0)
+  assert.equal((await tick(owner, ['--worker-revivals', '{"d-theirs":"working"}'])).code, 0)
   assert.deepEqual(state(), { worktree: 'theirs', rows: [['working', null]] })
-  assert.equal(tick(sharer).code, 0)
+  assert.equal((await tick(sharer)).code, 0)
   assert.deepEqual(state(), { worktree: 'theirs', rows: [['working', null]] })
   // 틱 2: 이미 working 인 줄은 두 루프 모두 그대로 둔다
-  assert.equal(tick(owner, ['--worker-ends', '{}']).code, 0)
-  assert.equal(tick(sharer).code, 0)
+  assert.equal((await tick(owner, ['--worker-ends', '{}'])).code, 0)
+  assert.equal((await tick(sharer)).code, 0)
   assert.deepEqual(state(), { worktree: 'theirs', rows: [['working', null]] })
 })
 
-test('이 저장소가 띄운 worker 의 워크트리가 사라졌으면 띄우기 이력이 있어도 끊김으로 쓴다', () => {
+test('이 저장소가 띄운 worker 의 워크트리가 사라졌으면 띄우기 이력이 있어도 끊김으로 쓴다', async () => {
   const mine = repoWith(join(tmp, 'mine'), ['d-mine'])
   writeFileSync(join(tmp, 'state.json'), JSON.stringify(states))
   writeFileSync(
     board,
     JSON.stringify({ items: [{ id: 'a', status: 'doing', worktree: 'gone', details: ['1. 남음'], workers: [worker('impl', 'gone', 'd-mine'), worker('follow', 'theirs', 'd-theirs')] }] }),
   )
-  const r = run(['--board', board, '--repo', mine.repo], { env: mine.env })
+  const r = await run(['--board', board, '--repo', mine.repo], { env: mine.env })
   assert.equal(r.code, 0, r.stderr)
   assert.deepEqual(
     (load().a.workers as Json[]).map((row) => row.status),
@@ -602,17 +581,16 @@ test('이 저장소가 띄운 worker 의 워크트리가 사라졌으면 띄우�
   )
 })
 
-test('여러 저장소가 같은 브랜치 이름으로 연 PR 은 그 저장소가 띄운 줄에만 잇고, 다른 저장소 줄의 PR 번호는 지우거나 조회하지 않는다', () => {
+test('여러 저장소가 같은 브랜치 이름으로 연 PR 은 그 저장소가 띄운 줄에만 잇고, 다른 저장소 줄의 PR 번호는 지우거나 조회하지 않는다', async () => {
   // 2026-11-23 OCR: 세 저장소의 worker 가 같은 브랜치로 PR 을 열었고 한 저장소의 PR 이 다른 저장소 줄에 붙었다
   const admin = repoWith(join(tmp, 'admin'), ['d-admin'])
   const metering = repoWith(join(tmp, 'metering'), ['d-metering'])
-  // 두 저장소 모두 워크트리의 실제 브랜치가 tc/548 이다
+  // 두 저장소의 워크트리에는 같은 브랜치 이름 tc/548 을 둔다
   for (const [who, name] of [
     [admin, 'wt-admin'],
     [metering, 'wt-metering'],
   ] as const) {
-    const r = spawnSync('git', ['-C', who.repo, 'worktree', 'add', '-q', '-b', 'tc/548', join(who.repo, 'wt', name)], { encoding: 'utf8' })
-    assert.equal(r.status, 0, r.stderr)
+    git(who.repo, 'worktree', 'add', '-q', '-b', 'tc/548', join(who.repo, 'wt', name))
   }
   const branch = { branch: 'tc/548' }
   writeFileSync(
@@ -628,28 +606,28 @@ test('여러 저장소가 같은 브랜치 이름으로 연 PR 은 그 저장소
       ],
     }),
   )
-  const tick = (who: { repo: string; env: Record<string, string> }, open: unknown[], state: Record<string, unknown>) => {
+  const tick = async (who: { repo: string; env: Record<string, string> }, open: unknown[], state: Record<string, unknown>) => {
     // 가짜 gh 는 --repo 폴더의 state.json 을 읽는다. 저장소마다 PR 번호가 따로다
     writeFileSync(join(who.repo, 'state.json'), JSON.stringify(state))
-    const r = run(['--board', board, '--repo', who.repo, '--open-prs', JSON.stringify(open)], { env: who.env })
+    const r = await run(['--board', board, '--repo', who.repo, '--open-prs', JSON.stringify(open)], { env: who.env })
     assert.equal(r.code, 0, r.stderr)
   }
   const rows = () => Object.fromEntries((load().a.workers as Json[]).map((row) => [row.worktree, row.pr]))
   // Admin 의 루프: 가장 최근 줄은 Metering 의 것이지만 Admin 줄에 잇는다
-  tick(admin, [{ number: 48, headRefName: 'tc/548' }], { '48': 'OPEN' })
+  await tick(admin, [{ number: 48, headRefName: 'tc/548' }], { '48': 'OPEN' })
   assert.deepEqual(rows(), { 'wt-admin': 48, 'wt-metering': null })
   // Metering 의 루프: Admin 의 #48 이 pr 칸에 있어도 자기 줄에 자기 PR 을 잇는다. Metering 저장소의 #48 은 없는 PR 이라 조회하면 실패한다
-  tick(metering, [{ number: 12, headRefName: 'tc/548' }], { '12': 'OPEN' })
+  await tick(metering, [{ number: 12, headRefName: 'tc/548' }], { '12': 'OPEN' })
   assert.deepEqual(rows(), { 'wt-admin': 48, 'wt-metering': 12 })
   assert.deepEqual([...String(load().a.pr).matchAll(/\d+/g)].map((m) => m[0]).sort(), ['12', '48'])
   // Metering 의 PR 이 머지돼 그 단계를 끝내고 pr 칸을 비워도 Admin 의 #48 은 남는다
   writeFileSync(board, JSON.stringify({ items: [{ ...load().a, details: ['1. 구현 #12', '2. 머지'] }] }))
-  tick(metering, [], { '12': 'MERGED' })
+  await tick(metering, [], { '12': 'MERGED' })
   assert.equal(load().a.status, 'doing')
   assert.equal(String(load().a.pr), '48')
 })
 
-test('다른 저장소 줄의 PR 이 pr 칸에 남아 있으면 이 저장소 PR 이 머지돼도 항목을 닫지 않고 그 PR 번호를 남긴다', () => {
+test('다른 저장소 줄의 PR 이 pr 칸에 남아 있으면 이 저장소 PR 이 머지돼도 항목을 닫지 않고 그 PR 번호를 남긴다', async () => {
   const mine = repoWith(join(tmp, 'mine'), ['d-mine'])
   const done = { status: 'done', endedAt: '2026-01-01T01:00:00Z' }
   const item = (extra = {}) => ({
@@ -660,51 +638,46 @@ test('다른 저장소 줄의 PR 이 pr 칸에 남아 있으면 이 저장소 PR
     workers: [worker('impl', 'mine', 'd-mine', { pr: 7, ...done }), worker('impl', 'theirs', 'd-theirs', { pr: 9, ...done })],
     ...extra,
   })
-  const tick = (items: Json[], extra: Json = {}) => {
+  const tick = async (items: Json[], extra: Json = {}) => {
     // 이 저장소의 #9 는 없는 PR 이라 조회하면 실패한다
     writeFileSync(join(mine.repo, 'state.json'), JSON.stringify({ '7': 'MERGED', ...extra }))
     writeFileSync(board, JSON.stringify({ items }))
-    const r = run(['--board', board, '--repo', mine.repo, '--open-prs', '[]'], { env: mine.env })
+    const r = await run(['--board', board, '--repo', mine.repo, '--open-prs', '[]'], { env: mine.env })
     assert.equal(r.code, 0, r.stderr)
     return load().a
   }
   for (const stages of [{ stages: 'pr=1,merge=2' }, {}]) {
-    const got = tick([item(stages)])
+    const got = await tick([item(stages)])
     assert.equal(got.status, 'doing', JSON.stringify(stages))
     assert.equal(String(got.pr), '9', JSON.stringify(stages))
     assert.ok(prNumbersOf(got['merged-pr']).includes('7'), JSON.stringify(stages))
   }
   // 그 저장소가 #9 의 머지를 반영해 pr 칸에서 빠졌으면 막지 않는다
-  assert.equal(tick([item({ pr: '', 'merged-pr': '7, 9', details: [step('1. PR', true), step('2. 머지', true)] })]).status, 'done')
+  assert.equal((await tick([item({ pr: '', 'merged-pr': '7, 9', details: [step('1. PR', true), step('2. 머지', true)] })])).status, 'done')
 })
 
 const prNumbersOf = (field: unknown): string[] => [...String(field ?? '').matchAll(/\d+/g)].map((m) => m[0])
 
-test('다른 저장소의 구현 줄만 있는 항목은 대표 브랜치로도 이 저장소 PR 을 잇지 않는다', () => {
+test('다른 저장소의 구현 줄만 있는 항목은 대표 브랜치로도 이 저장소 PR 을 잇지 않는다', async () => {
   const mine = repoWith(join(tmp, 'mine'), ['d-mine'])
   writeFileSync(join(mine.repo, 'state.json'), JSON.stringify({ '9': 'OPEN' }))
   writeFileSync(board, JSON.stringify({ items: [{ id: 'a', status: 'doing', branch: 'tc/548', details: ['1. 구현'], workers: [worker('impl', 'theirs', 'd-theirs', { branch: 'tc/548' })] }] }))
-  const r = run(['--board', board, '--repo', mine.repo, '--open-prs', JSON.stringify([{ number: 9, headRefName: 'tc/548' }])], { env: mine.env })
+  const r = await run(['--board', board, '--repo', mine.repo, '--open-prs', JSON.stringify([{ number: 9, headRefName: 'tc/548' }])], { env: mine.env })
   assert.equal(r.code, 0, r.stderr)
   assert.equal(load().a.pr, undefined)
 })
 
-test('--worker-revivals 는 dispatch 와 working|done|superseded 객체만 받는다', () => {
+test('--worker-revivals 는 dispatch 와 working|done|superseded 객체만 받는다', async () => {
   writeFileSync(board, JSON.stringify({ items: [] }))
-  for (const value of ['[]', 'null', '{"d":"lost"}', '{broken']) assert.equal(run(['--board', board, '--repo', tmp, '--worker-revivals', value]).code, 2)
+  for (const value of ['[]', 'null', '{"d":"lost"}', '{broken']) assert.equal((await run(['--board', board, '--repo', tmp, '--worker-revivals', value])).code, 2)
 })
 
-test('사라진 대표 줄을 끝낸 뒤 남은 후속 줄로 대표를 바꾼다', () => {
-  // 실제 git 워크트리 목록을 사용한다.
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', ['-C', tmp, ...args], { encoding: 'utf8' })
-    assert.equal(r.status, 0, r.stderr)
-  }
-  git('init', '-q')
-  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'init')
+test('사라진 대표 줄을 끝낸 뒤 남은 후속 줄로 대표를 바꾼다', async () => {
+  // 대표 줄의 워크트리를 git 목록에서 찾을 수 없는 상태로 준비한다.
+  gitRepo()
   const name = basename(tmp)
   for (const follow of [true, false]) {
-    const r = sync([
+    const r = await sync([
       { id: 'a', status: 'doing', worktree: 'missing', details: ['1. 남음'], workers: [worker('impl', 'missing', 'd1'), ...(follow ? [worker('follow', name, 'd2', { at: '2026-02-01' })] : [])] },
     ])
     assert.equal(r.code, 0, r.result.stderr)
@@ -713,9 +686,9 @@ test('사라진 대표 줄을 끝낸 뒤 남은 후속 줄로 대표를 바꾼�
   }
 })
 
-test('리뷰 줄의 보고는 리뷰만 하는 항목만 닫고 구현 항목을 닫지 않는다', () => {
+test('리뷰 줄의 보고는 리뷰만 하는 항목만 닫고 구현 항목을 닫지 않는다', async () => {
   setStates({ '7': 'OPEN' })
-  const r = sync(
+  const r = await sync(
     [
       { id: 'review-pr-7-a', status: 'doing', details: ['1. 리뷰'], workers: [worker('review', 'r', 'd1', { pr: 7 })] },
       { id: 'impl-a', status: 'doing', details: ['1. 구현'], workers: [worker('impl', 'w', 'd0'), worker('review', 'r2', 'd2', { pr: 7 })] },
@@ -727,19 +700,19 @@ test('리뷰 줄의 보고는 리뷰만 하는 항목만 닫고 구현 항목을
   assert.equal(r.board['impl-a'].status, 'doing')
 })
 
-test('마지막 PR 을 판정하지 못하면 작업 중 리뷰 worker 가 있어도 항목을 닫지 않는다', () => {
+test('마지막 PR 을 판정하지 못하면 작업 중 리뷰 worker 가 있어도 항목을 닫지 않는다', async () => {
   setStates({ '7': 'MERGED' })
-  const r = sync([{ id: 'a', status: 'doing', pr: 7, stages: 'pr=1,merge=2', details: ['1. PR', '2. 머지'], workers: [worker('impl', 'w', 'd0'), worker('review', 'r', 'd1', { pr: 7 })] }])
+  const r = await sync([{ id: 'a', status: 'doing', pr: 7, stages: 'pr=1,merge=2', details: ['1. PR', '2. 머지'], workers: [worker('impl', 'w', 'd0'), worker('review', 'r', 'd1', { pr: 7 })] }])
   assert.equal(r.code, 0, r.result.stderr)
   assert.equal(r.board.a.status, 'doing')
   assert.deepEqual(r.board.a.details, ['1. PR', '2. 머지'])
   assert.equal((r.board.a.workers as any[])[1].status, 'working')
 })
 
-test('리뷰만 있는 항목은 마지막 줄이 끊겨도 닫고 상태 변경 뒤 끝난 줄만 복구한다', () => {
+test('리뷰만 있는 항목은 마지막 줄이 끊겨도 닫고 상태 변경 뒤 끝난 줄만 복구한다', async () => {
   setStates({ '7': 'OPEN' })
   for (const first of ['done', 'lost']) {
-    const r = sync(
+    const r = await sync(
       [{ id: 'review-pr-7-a', status: 'doing', details: ['1. 리뷰'], workers: [worker('review', 'r1', 'd1', { pr: 7, status: first }), worker('review', 'r2', 'd2', { pr: 7 })] }],
       ['--worker-ends', '{"d2":"lost"}'],
     )
@@ -747,16 +720,16 @@ test('리뷰만 있는 항목은 마지막 줄이 끊겨도 닫고 상태 변경
     assert.equal(r.board['review-pr-7-a'].status, 'done')
     assert.equal((r.board['review-pr-7-a'].workers as any[])[1].status, 'lost')
   }
-  const r = sync([
+  const r = await sync([
     { id: 'review-pr-7-a', status: 'doing', stepAt: '2026-01-01T00:00:00Z', details: ['1. 리뷰'], workers: [worker('review', 'r1', 'd1', { pr: 7, status: 'lost', endedAt: '2026-01-02T00:00:00Z' })] },
   ])
   assert.equal(r.code, 0, r.result.stderr)
   assert.equal(r.board['review-pr-7-a'].status, 'done')
 })
 
-test('다시 연 리뷰 항목은 지난 끝남과 지난 완료 보고로 닫지 않는다', () => {
+test('다시 연 리뷰 항목은 지난 끝남과 지난 완료 보고로 닫지 않는다', async () => {
   setStates({ '7': 'OPEN' })
-  const r = sync(
+  const r = await sync(
     [
       {
         id: 'review-pr-7',
@@ -773,7 +746,7 @@ test('다시 연 리뷰 항목은 지난 끝남과 지난 완료 보고로 닫�
   assert.equal((r.board['review-pr-7'].details as any[])[0].done, false)
 })
 
-test('시각 wait 는 첫 단계가 아니어도 지난 줄만 끝내고, 표시 없는 단계가 열린 wait 항목만 doing 으로 되돌린다', () => {
+test('시각 wait 는 첫 단계가 아니어도 지난 줄만 끝내고, 표시 없는 단계가 열린 wait 항목만 doing 으로 되돌린다', async () => {
   const details = [
     '참고: 설명',
     '1. 아직 앞 단계',
@@ -783,7 +756,7 @@ test('시각 wait 는 첫 단계가 아니어도 지난 줄만 끝내고, 표시
     '5. [wait: 내일 아침] 글',
     '6. [wait] 조건',
   ]
-  const result = sync(['doing', 'wait', 'todo', 'done'].map((status) => ({ id: status, status, details })))
+  const result = await sync(['doing', 'wait', 'todo', 'done'].map((status) => ({ id: status, status, details })))
   assert.equal(result.code, 0, result.result.stderr)
   for (const status of ['doing', 'wait', 'todo', 'done']) {
     const item = result.board[status]

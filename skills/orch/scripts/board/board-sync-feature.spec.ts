@@ -8,7 +8,7 @@ import { run as editBoard } from '../../../../extensions/work-board/tests/board-
 import { tmp, board, states, run, mergeCommit, sync, load, step, worker } from '../../tests/helpers/board-sync-world.ts'
 import type { Json } from '../../tests/helpers/board-sync-world.ts'
 
-test('설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단계는 하나다', () => {
+test('설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단계는 하나다', async () => {
   states['77'] = 'MERGED'
   mergeCommit('77')
   const item = {
@@ -20,19 +20,19 @@ test('설계 PR 머지를 반영하고 같은 틱을 다시 돌려도 다음 단
     workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
     details: [step('1. 기능 technical-design', false)],
   }
-  const got = sync([item])
+  const got = await sync([item])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a.status, 'doing')
   assert.equal(got.board.a['merged-pr'], 77)
   assert.equal(got.board.a.pr, undefined)
   const expected = [step('1. 기능 technical-design', true), step('2. [ask] 기능 implementation 1/1', false)]
   assert.deepEqual(got.board.a.details, expected)
-  const again = run(['--board', board, '--repo', tmp])
+  const again = await run(['--board', board, '--repo', tmp])
   assert.equal(again.code, 0, again.stderr)
   assert.deepEqual(load().a.details, expected)
 })
 
-test('설계 PR 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 은 다음 동기화에서 다시 반영하지 않는다', () => {
+test('설계 PR 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 은 다음 동기화에서 다시 반영하지 않는다', async () => {
   states['77'] = 'MERGED'
   mergeCommit('77')
   const item = {
@@ -44,7 +44,7 @@ test('설계 PR 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 
     workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
     details: [step('1. 기능 technical-design', false)],
   }
-  const got = sync([item])
+  const got = await sync([item])
   assert.equal(got.code, 0, got.result.stderr)
   const record = got.board.a['auto-undo'] as Json
   assert.equal(record.kind, 'merge')
@@ -53,7 +53,7 @@ test('설계 PR 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 
   assert.equal(undo.code, 0, undo.stderr)
   assert.deepEqual(load().a.details, item.details)
   assert.equal(load().a['merged-pr'], undefined)
-  const again = run(['--board', board, '--repo', tmp])
+  const again = await run(['--board', board, '--repo', tmp])
   assert.equal(again.code, 0, again.stderr)
   const after = load().a
   assert.deepEqual(after.details, item.details)
@@ -62,7 +62,7 @@ test('설계 PR 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 
   assert.equal(after['auto-undo'], undefined)
 })
 
-test('반영 다음 틱의 상태 맞추기는 같은 기록에 들어가 되돌리기가 반영 전 상태로 돌린다', () => {
+test('반영 다음 틱의 상태 맞추기는 같은 기록에 들어가 되돌리기가 반영 전 상태로 돌린다', async () => {
   states['77'] = 'MERGED'
   mergeCommit('77')
   const item = {
@@ -74,11 +74,11 @@ test('반영 다음 틱의 상태 맞추기는 같은 기록에 들어가 되돌
     workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
     details: [step('1. 기능 technical-design', false)],
   }
-  const got = sync([item])
+  const got = await sync([item])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a.status, 'doing')
   // 다음 틱: 사람 차례([ask])만 남아 wait 로 바꾸는 쓰기가 --auto-extend 로 같은 기록에 들어간다
-  const next = run(['--board', board, '--repo', tmp])
+  const next = await run(['--board', board, '--repo', tmp])
   assert.equal(next.code, 0, next.stderr)
   assert.equal(load().a.status, 'wait')
   assert.deepEqual(((load().a['auto-undo'] as Json).before as Json).fields, { status: 'doing', pr: 77, 'merged-pr': null })
@@ -88,33 +88,33 @@ test('반영 다음 틱의 상태 맞추기는 같은 기록에 들어가 되돌
   assert.deepEqual(load().a.details, item.details)
 })
 
-test('사건 꼬리표의 머지 반영은 기록을 남기고 되돌린 머지 사건은 다시 끝내지 않는다', () => {
+test('사건 꼬리표의 머지 반영은 기록을 남기고 되돌린 머지 사건은 다시 끝내지 않는다', async () => {
   const item = { id: 'a', status: 'doing', pr: 5, details: [step('1. 구현 (#5 merge)', false), step('2. 결과 확인', false)] }
   states['5'] = 'MERGED'
-  const got = sync([item])
+  const got = await sync([item])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal((got.board.a.details as Json[])[0].done, true)
   assert.equal((got.board.a['auto-undo'] as Json).pr, '5')
   const undo = editBoard(board, ['undo', 'a'])
   assert.equal(undo.code, 0, undo.stderr)
-  const again = run(['--board', board, '--repo', tmp])
+  const again = await run(['--board', board, '--repo', tmp])
   assert.equal(again.code, 0, again.stderr)
   assert.deepEqual(load().a.details, item.details)
   assert.match(again.stdout + again.stderr, /event-skipped 1 PR #5 merge: 되돌린 PR|board-sync/)
 })
 
-test('한 틱에 머지 사건 PR 이 둘이면 하나만 반영하고 다음 틱에 다른 PR 을 따로 기록한다', () => {
+test('한 틱에 머지 사건 PR 이 둘이면 하나만 반영하고 다음 틱에 다른 PR 을 따로 기록한다', async () => {
   states['5'] = 'MERGED'
   states['6'] = 'MERGED'
   const item = { id: 'a', status: 'doing', details: [step('1. 구현 (#5 merge)', false), step('2. 후속 (#6 merge)', false), step('3. 확인', false)] }
-  const got = sync([item])
+  const got = await sync([item])
   assert.equal(got.code, 0, got.result.stderr)
   assert.deepEqual(
     (got.board.a.details as Json[]).map((line) => line.done),
     [true, false, false],
   )
   assert.equal((got.board.a['auto-undo'] as Json).pr, '5')
-  const next = run(['--board', board, '--repo', tmp])
+  const next = await run(['--board', board, '--repo', tmp])
   assert.equal(next.code, 0, next.stderr)
   assert.deepEqual(
     (load().a.details as Json[]).map((line) => line.done),
@@ -123,7 +123,7 @@ test('한 틱에 머지 사건 PR 이 둘이면 하나만 반영하고 다음 �
   assert.equal((load().a['auto-undo'] as Json).pr, '6')
 })
 
-test('기능 단계를 확인하지 못한 항목만 건너뛰고 경고를 낸 뒤 다른 항목은 반영한다', () => {
+test('기능 단계를 확인하지 못한 항목만 건너뛰고 경고를 낸 뒤 다른 항목은 반영한다', async () => {
   states['77'] = 'MERGED'
   mergeCommit('77')
   states['78'] = 'MERGED'
@@ -144,7 +144,7 @@ test('기능 단계를 확인하지 못한 항목만 건너뛰고 경고를 낸 
     workers: [{ worktree: 'old-b', role: 'impl', pr: 78, 'feature-steps': '1,2', status: 'done' }],
     details: [step('1. 기능 implementation 1/1', false), step('2. 수동 확인', false)],
   }
-  const got = sync([broken, good])
+  const got = await sync([broken, good])
   assert.equal(got.code, 0, got.result.stderr)
   assert.match(got.result.stdout, /^BOARD-SYNC-SKIP b stage-count: PR #78 /m)
   assert.equal(got.board.a['merged-pr'], 77)
@@ -152,11 +152,11 @@ test('기능 단계를 확인하지 못한 항목만 건너뛰고 경고를 낸 
   assert.deepEqual(got.board.b, broken)
 })
 
-test('중간 구현 PR 은 검증까지 끝내고 다음 구현 차수를 준비한다', () => {
+test('중간 구현 PR 은 검증까지 끝내고 다음 구현 차수를 준비한다', async () => {
   states['77'] = 'MERGED'
   const wait = step('1. [wait: 보류] 수동 확인', false)
   const manual = step('2. 사용자가 확인', false)
-  const got = sync([
+  const got = await sync([
     {
       id: 'a',
       status: 'doing',
@@ -171,9 +171,9 @@ test('중간 구현 PR 은 검증까지 끝내고 다음 구현 차수를 준비
   assert.deepEqual(got.board.a.details, [wait, manual, step('3. 기능 implementation 1/2', true), step('4. 기능 verify', true), step('5. [ask] 기능 implementation 2/2', false)])
 })
 
-test('기능의 마지막 PR 머지만 항목을 완료한다', () => {
+test('기능의 마지막 PR 머지만 항목을 완료한다', async () => {
   states['77'] = 'MERGED'
-  const got = sync([
+  const got = await sync([
     {
       id: 'a',
       status: 'doing',
@@ -189,11 +189,13 @@ test('기능의 마지막 PR 머지만 항목을 완료한다', () => {
   assert.deepEqual(got.board.a.details, [step('1. 기능 docs-consolidate', true)])
 })
 
-test('스펙 PR 을 브랜치로 찾아 연결하고 머지 파일에서 기능 폴더를 읽는다', () => {
+test('스펙 PR 을 브랜치로 찾아 연결하고 머지 파일에서 기능 폴더를 읽는다', async () => {
   states['77'] = 'MERGED'
   states['files:77'] = { files: [{ path: 'docs/features/a/spec.md', additions: 15 }] }
   states.list = [{ number: 77, headRefName: 'feat/spec-a', state: 'MERGED' }]
-  const got = sync([{ id: 'a', status: 'doing', workers: [{ worktree: 'old', branch: 'feat/spec-a', role: 'impl', 'feature-steps': '1', status: 'done' }], details: [step('1. 기능 spec', false)] }])
+  const got = await sync([
+    { id: 'a', status: 'doing', workers: [{ worktree: 'old', branch: 'feat/spec-a', role: 'impl', 'feature-steps': '1', status: 'done' }], details: [step('1. 기능 spec', false)] },
+  ])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a['merged-pr'], 77)
   assert.equal(got.board.a.feature, 'docs/features/a')
@@ -201,9 +203,9 @@ test('스펙 PR 을 브랜치로 찾아 연결하고 머지 파일에서 기능 
   assert.deepEqual(got.board.a.details, [step('1. 기능 spec', true), step('2. [ask] 기능 technical-design', false)])
 })
 
-test('마지막 기능 PR 머지 뒤 완료 줄을 정리해도 수동 단계가 끝나면 항목을 닫는다', () => {
+test('마지막 기능 PR 머지 뒤 완료 줄을 정리해도 수동 단계가 끝나면 항목을 닫는다', async () => {
   states['77'] = 'MERGED'
-  const got = sync([
+  const got = await sync([
     {
       id: 'a',
       status: 'doing',
@@ -218,7 +220,7 @@ test('마지막 기능 PR 머지 뒤 완료 줄을 정리해도 수동 단계가
   assert.equal(got.board.a['merged-pr'], 77)
   assert.equal(got.board.a['feature-final-pr'], 77)
   assert.deepEqual(got.board.a.details, [step('1. 기능 docs-consolidate', true), step('2. 수동 확인', false)])
-  const closed = sync([{ ...got.board.a, details: [step('1. 기능 docs-consolidate', true), step('2. 수동 확인', true)] }])
+  const closed = await sync([{ ...got.board.a, details: [step('1. 기능 docs-consolidate', true), step('2. 수동 확인', true)] }])
   assert.equal(closed.code, 0, closed.result.stderr)
   assert.equal(closed.board.a.status, 'done')
   writeFileSync(board, JSON.stringify({ items: [got.board.a] }))
@@ -229,13 +231,13 @@ test('마지막 기능 PR 머지 뒤 완료 줄을 정리해도 수동 단계가
   assert.equal((load().a.workers as Json[])[0]['feature-steps'], undefined)
   const marked = editBoard(board, ['step', 'a', '1'])
   assert.equal(marked.code, 0, marked.stderr)
-  const result = run(['--board', board, '--repo', tmp])
+  const result = await run(['--board', board, '--repo', tmp])
   assert.equal(result.code, 0, result.stderr)
   assert.equal(load().a.status, 'done')
 })
 
-test('사용자가 기능 단계 줄을 끝내도 마지막 PR 의 머지 기록이 없으면 닫지 않는다', () => {
-  const got = sync([
+test('사용자가 기능 단계 줄을 끝내도 마지막 PR 의 머지 기록이 없으면 닫지 않는다', async () => {
+  const got = await sync([
     {
       id: 'a',
       status: 'doing',
@@ -249,30 +251,30 @@ test('사용자가 기능 단계 줄을 끝내도 마지막 PR 의 머지 기록
   assert.equal(got.board.a.status, 'doing')
 })
 
-test('PR 없는 기능 단계는 담당자의 성공 보고로만 다음 차례를 준비한다', () => {
+test('PR 없는 기능 단계는 담당자의 성공 보고로만 다음 차례를 준비한다', async () => {
   mkdirSync(join(tmp, 'report'))
   const initial = { id: 'a', status: 'doing', details: [step('1. 기능 spec', false)], workers: [worker('impl', 'report', 'd1', { 'feature-steps': '1', 'feature-report': 'pending' })] }
   states['77'] = 'MERGED'
   states.list = [{ number: 77, headRefName: 'feat/a', state: 'MERGED' }]
   for (const ends of ['{"other":"done"}', '{"d1":"lost"}']) {
-    const got = sync([initial], ['--worker-ends', ends])
+    const got = await sync([initial], ['--worker-ends', ends])
     assert.equal(got.code, 0, got.result.stderr)
     assert.deepEqual(got.board.a.details, initial.details)
     assert.equal(got.board.a.pr, undefined)
   }
-  const got = sync([initial], ['--worker-ends', '{"d1":"done"}'])
+  const got = await sync([initial], ['--worker-ends', '{"d1":"done"}'])
   assert.equal(got.code, 0, got.result.stderr)
   assert.equal(got.board.a.status, 'doing')
   assert.equal(got.board.a['merged-pr'], undefined)
   assert.equal((got.board.a.workers as Json[])[0]['feature-report'], 'done')
   const expected = [step('1. 기능 spec', true), step('2. [ask] 기능 technical-design', false)]
   assert.deepEqual(got.board.a.details, expected)
-  const replay = run(['--board', board, '--repo', tmp, '--worker-ends', '{"d1":"done"}'])
+  const replay = await run(['--board', board, '--repo', tmp, '--worker-ends', '{"d1":"done"}'])
   assert.equal(replay.code, 0, replay.stderr)
   assert.deepEqual(load().a.details, expected)
 })
 
-test('사람이 이미 끝낸 기능 단계의 머지 사건은 다음 단계를 더하지 않고 머지 기록만 남긴다', () => {
+test('사람이 이미 끝낸 기능 단계의 머지 사건은 다음 단계를 더하지 않고 머지 기록만 남긴다', async () => {
   states['77'] = 'MERGED'
   const item = {
     id: 'a',
@@ -282,18 +284,18 @@ test('사람이 이미 끝낸 기능 단계의 머지 사건은 다음 단계를
     workers: [{ worktree: 'old', role: 'impl', pr: 77, 'feature-steps': '1', status: 'done' }],
     details: [step('1. 기능 spec', true)],
   }
-  const got = sync([item])
+  const got = await sync([item])
   assert.equal(got.code, 0, got.result.stderr)
   assert.deepEqual(got.board.a.details, item.details, '사람이 끝낸 단계의 머지로 다음 단계를 더했다')
   assert.equal(got.board.a['merged-pr'], 77)
   assert.equal(got.board.a['auto-undo'], undefined)
   assert.match(got.result.stdout, /^BOARD a merge-not-advanced PR #77 /m)
-  const again = run(['--board', board, '--repo', tmp])
+  const again = await run(['--board', board, '--repo', tmp])
   assert.equal(again.code, 0, again.stderr)
   assert.deepEqual(load().a.details, item.details)
 })
 
-test('스펙을 새로 만든 PR 의 머지는 worker 줄이 다음 설계 단계를 가리켜도 그 단계를 끝내지 않는다', () => {
+test('스펙을 새로 만든 PR 의 머지는 worker 줄이 다음 설계 단계를 가리켜도 그 단계를 끝내지 않는다', async () => {
   states['77'] = 'MERGED'
   states['files:77'] = {
     files: [
@@ -309,7 +311,7 @@ test('스펙을 새로 만든 PR 의 머지는 worker 줄이 다음 설계 단�
     workers: [{ worktree: 'old', role: 'follow', pr: 77, 'feature-steps': '2', status: 'done' }],
     details: [step('1. 기능 spec: 스펙', true), step('2. [wait: 선행 머지] 기능 technical-design: 설계', false)],
   }
-  const got = sync([item])
+  const got = await sync([item])
   assert.equal(got.code, 0, got.result.stderr)
   assert.deepEqual(got.board.a.details, item.details, '스펙 PR 의 머지로 설계 단계를 끝냈다')
   assert.equal(got.board.a['auto-undo'], undefined)
