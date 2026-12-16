@@ -8,6 +8,7 @@ import {
   codeBlocks,
   commandCwds,
   directoryArgs,
+  recursiveDirectoryRunner,
   fences,
   gitGrepPaths,
   isGlob,
@@ -278,6 +279,46 @@ test('classify 는 실행기, 스크립트, 판정 불가를 가른다', () => {
   assert.equal(kind('claude plugin test .'), 'test')
   assert.equal(kind('claude plugin list'), 'other')
   assert.equal(kind('yarn workspace web test'), 'test')
+})
+
+function runnerRepo(prefix: string): Repo {
+  const repo = new Repo()
+  repo.file('.claude/plan-overlay.md', `| 값 | 값 |\n| --- | --- |\n| 테스트 실행기 | \`${prefix}\` |\n`)
+  return repo
+}
+
+test('등록한 node --test 는 도움말과 디렉터리 재귀를 기본 실행기 규칙으로 본다', () => {
+  const repo = runnerRepo('node --test')
+  const entries: [string, string][] = [['src/app.ts', '수정']]
+  assert.equal(classify(['node', '--test', '--help'], entries, repo.root), 'other')
+  assert.equal(classify(['node', '--test', '--dry-run'], entries, repo.root), 'other')
+  assert.equal(classify(['node', '--test', 'src/app'], entries, repo.root), 'test')
+  assert.equal(recursiveDirectoryRunner(['node', '--test', 'src/app'], entries, repo.root), false)
+  assert.equal(recursiveDirectoryRunner(['node', '--test', 'skills/plan/tests'], entries, repo.root), false)
+  assert.deepEqual(directoryArgs(['node', '--test', 'a.test.ts', 'b.js'], entries, repo.root), ['a.test.ts'])
+  assert.deepEqual(directoryArgs(['node', '--test', 'skills/plan/tests', 'notes.md'], entries, repo.root), ['skills/plan/tests'])
+})
+
+test('등록한 저장소 실행기는 접두 뒤를 실행 범위로 보고 도움말은 테스트가 아니다', () => {
+  const prefix = ['node', 'tools/verify/check/local-test-run.ts']
+  const repo = runnerRepo(prefix.join(' '))
+  const entries: [string, string][] = [['src/app.ts', '수정']]
+  assert.equal(classify([...prefix, '--help'], entries, repo.root), 'other')
+  assert.equal(classify([...prefix, '--skipTests'], entries, repo.root), 'other')
+  assert.equal(classify([...prefix, 'src/app'], entries, repo.root), 'test')
+  assert.equal(recursiveDirectoryRunner([...prefix, 'src/app'], entries, repo.root), true)
+  assert.equal(recursiveDirectoryRunner([...prefix, '--help'], entries, repo.root), false)
+  assert.deepEqual(directoryArgs([...prefix, 'src/app', 'notes.md'], entries, repo.root), ['src/app', 'notes.md'])
+})
+
+test('등록한 node scripts/run-tests.ts 는 저장소 실행기 인자 판정을 유지한다', () => {
+  const repo = runnerRepo('node scripts/run-tests.ts')
+  repo.file('scripts/run-tests.ts', '')
+  const entries: [string, string][] = [['src/app.ts', '수정']]
+  assert.equal(classify(['node', 'scripts/run-tests.ts', '--help'], entries, repo.root), 'other')
+  assert.equal(classify(['node', 'scripts/run-tests.ts', 'skills/plan/tests'], entries, repo.root), 'test')
+  assert.equal(recursiveDirectoryRunner(['node', 'scripts/run-tests.ts', 'skills/plan/tests'], entries, repo.root), true)
+  assert.deepEqual(directoryArgs(['node', 'scripts/run-tests.ts', 'a.test.ts', '--concurrency', '2'], entries, repo.root), ['a.test.ts'])
 })
 
 const OWNERS: [string, string, boolean][] = [

@@ -22,8 +22,11 @@
 // 레포 설정에 「PR 변경 파일 상한」 이 있으면 40개 대신 그 값과 비교하고, 「파일 길이 상한」 이 있으면
 // 상한에 가까운 수정 파일을 경고한다. 값의 형식은 references/monorepo.md 의 「스크립트가 직접 읽는 값」 이 소유한다.
 // 변경 파일 표로 PR 줄 수를 추정하고(신규 파일은 종류별 평균), 「PR 줄 수 상한」 이 있으면 운영 코드 추정이
-// 상한의 80% 를 넘을 때 경고, 상한을 넘을 때 위반으로 낸다. 계수와 근거는 references/plan-size.md 가 소유한다.
+// 상한의 80% 를 넘을 때 경고, 상한을 넘을 때 위반으로 낸다. 수정 파일 하나의 추정은 MODIFIED_FILE_CAP 을 넘지 않는다.
+// 계수와 근거는 references/plan-size.md 가 소유한다.
 // 「패키지 클래스 상한」 이 있으면 신규 파일을 더한 폴더별 클래스 파일 수가 상한을 넘을 때 경고한다.
+// 오버레이에 「크기 검사 스크립트」 가 있으면 계획 폴더를 인자로 그 스크립트를 부른다. 표준 출력 한 줄이 경고 하나다.
+// 구현 후 검사(--audit)에서는 부르지 않는다. 계약은 references/monorepo.md 의 「크기 검사 스크립트」 가 소유한다.
 // `claude plugin test [dir]` 은 dir 아래의 `*.test.ts`, `*.test.tsx` 를 모두 실행하는 테스트 명령으로 본다.
 // 코드 변경에 테스트 파일이나 검증 스크립트 작업이 없으면 위반이다. phase 에 `**테스트 예외**: <사유>` 줄이 있으면 경고로 낮춘다.
 // 완료 표시는 요구하지 않는다. 계획의 수명은 references/plan-lifecycle.md 가 정한다.
@@ -57,12 +60,12 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { posix } from 'node:path'
-import { capture, isExpected, isMain, readTextFile, ValueError, write } from './io.ts'
+import { capture, isExpected, isMain, readTextFile, spawnSync, ValueError, write } from './io.ts'
 import { type Spec, parseCli, UsageError } from './cli.ts'
 import { run as checkFeature } from './check_feature.ts'
 import * as overlayValues from './overlay_values.ts'
 import { type Estimate, type Kind as SizeKind, excludedByDefault, fileLines, lineLimitFinding } from './pr_size.ts'
-import { subprojects } from './overlay_paths.ts'
+import { resolveTargets, subprojects } from './overlay_paths.ts'
 import {
   fnmatchcase,
   PyRegExp,
@@ -558,18 +561,50 @@ export type Kind = 'test' | 'other' | 'unknown'
 
 const repoRelativePath = (file: string, cwd: string) => (file.startsWith('/') ? file : posixNormpath(posixJoin(cwd, file)))
 
+// 테스트를 돌리지 않는 옵션이다. 등록 실행기보다 먼저 본다. 도움말과 dry-run 은 테스트를 실행하지 않는다
+function skipsExecution(args: string[]): boolean {
+  return args.some((a) => ['--skipTests', '-DskipTests', '-Dmaven.test.skip=true', '--collect-only', '--help', '--dry-run'].includes(a) || (a.startsWith('-DskipTests=') && a !== '-DskipTests=false'))
+}
+
+// 접두가 이 검사가 이미 아는 실행기인지 본다. 맞으면 등록 실행기의 인자 규칙 대신 그 실행기의 규칙을 쓴다
+function builtinRunner(command: Command): boolean {
+  if (command.length === 0) return false
+  const program = pathName(command[0])
+  const args = command.slice(1)
+  if (TEST_RUNNERS.has(program)) return true
+  if ((program === 'python' || program === 'python3') && args[0] === '-m' && (args[1] === 'pytest' || args[1] === 'unittest')) return true
+  if (program === 'playwright') return args[0] === 'test'
+  if (program === 'gradlew' || program === 'gradle') return args.some((a) => ['test', 'check', 'build'].includes(a.split(':').at(-1)!))
+  if (program === 'mvn' || program === 'mvnw') return args.some((a) => ['test', 'verify', 'package', 'install'].includes(a))
+  if (VALUE_OPTIONS.has(program)) {
+    let rest = positional(program, args)
+    const explicitRun = rest[0] === 'run' || rest[0] === 'run-script'
+    if (explicitRun) rest = rest.slice(1)
+    else if (program === 'npm' && rest[0] === 'exec') rest = rest.slice(1)
+    return rest.length > 0 && (rest[0] === 'test' || rest[0].startsWith('test:') || rest[0] === 'jest' || rest[0] === 'vitest' || (rest[0] === 'playwright' && rest[1] === 'test'))
+  }
+  if (program === 'node' && (nodeTest(args) || repoTestRunnerArgs(command) !== null)) return true
+  if (['go', 'cargo', 'deno', 'dotnet'].includes(program)) return args[0] === 'test'
+  if (program === 'claude') return command[1] === 'plugin' && command[2] === 'test'
+  if (program === 'make' || program === 'gmake') return args.some((a) => a === 'test' || a === 'check')
+  if (program === 'bun') return positional('bun', args)[0] === 'test'
+  return false
+}
+
 // test, other, unknown 중 하나를 낸다. unknown 은 판정하지 못한 실행기다.
 //
 // cwd 는 같은 줄의 `cd <dir>` 가 가리키는 저장소 루트 기준 경로다. 스크립트 경로를 그 기준으로 풀어 파일 존재를 본다.
-// npm 스크립트 이름이 test 로 보이지 않으면 cwd 의 package.json 본문을 읽어 한 번 더 판정한다. depth 는 그때 따라간 단계다
+// npm 스크립트 이름이 test 로 보이지 않으면 cwd 의 package.json 본문을 읽어 한 번 더 판정한다. depth 는 그때 따라간 단계다.
+// 실행을 생략하는 옵션은 등록 실행기보다 먼저 본다. 등록 접두가 기본 실행기면 그 실행기의 인자 판정을 쓴다
 export function classify(commandIn: Command, entries: Entry[], repo: string, cwd = '', depth = 0): Kind {
   const command = unwrap(commandIn)
   if (command.length === 0) return 'other'
-  if (repoRunner(command, entries, repo)) return 'test'
   const program = pathName(command[0])
   const args = command.slice(1)
-  if (args.some((a) => ['--skipTests', '-DskipTests', '-Dmaven.test.skip=true', '--collect-only', '--help', '--dry-run'].includes(a) || (a.startsWith('-DskipTests=') && a !== '-DskipTests=false')))
-    return 'other'
+  if (skipsExecution(args)) return 'other'
+  const registered = repoRunner(command, entries, repo)
+  // 저장소가 등록한 접두가 기본 실행기면 아래 기본 판정으로 내려간다. node --test 의 디렉터리 인자 규칙이 남는다
+  if (registered && !builtinRunner(registered.prefix)) return 'test'
   if (program === 'gradlew' || program === 'gradle') {
     const excluded: string[] = []
     args.slice(0, -1).forEach((arg, i) => {
@@ -630,7 +665,8 @@ function isFile(path: string): boolean {
 export const testCommand = (command: Command, entries: Entry[], repo: string, cwd = '') => classify(command, entries, repo, cwd) === 'test'
 
 // plan 오버레이에 선언한 저장소 실행기다. 접두 뒤 인자는 실행 범위(생략하면 전체)다.
-function repoRunner(command: Command, entries: Entry[], repo: string): { args: string[] } | null {
+// prefix 가 기본 실행기면 호출하는 쪽이 그 실행기의 인자 규칙을 쓴다
+function repoRunner(command: Command, entries: Entry[], repo: string): { prefix: string[]; args: string[] } | null {
   for (const [rel] of entries) {
     const [value] = overlayValues.lookup(repo, ['plan'], '테스트 실행기', overlayValues.targets(repo, [rel])[0])
     if (!value) continue
@@ -643,7 +679,7 @@ function repoRunner(command: Command, entries: Entry[], repo: string): { args: s
       }
       prefix = slotInner(prefix) ?? prefix
       if (prefix.length && command.length >= prefix.length && prefix.every((arg, i) => command[i] === arg)) {
-        return { args: command.slice(prefix.length) }
+        return { prefix, args: command.slice(prefix.length) }
       }
     }
   }
@@ -694,9 +730,12 @@ export function recursiveDirectoryRunner(commandIn: Command, entries: Entry[] = 
   if (command.length === 0) return false
   const program = pathName(command[0])
   const args = command.slice(1)
+  if (skipsExecution(args)) return false
   if (program === 'bun') return positional('bun', args)[0] === 'test'
   if (repoTestRunnerArgs(command) !== null) return true
-  if (repoRunner(command, entries, repo)) return true
+  const registered = repoRunner(command, entries, repo)
+  // 등록 접두가 기본 실행기면 그 실행기가 디렉터리를 재귀로 실행할 때만 참이다. node --test 는 아니다
+  if (registered && !builtinRunner(registered.prefix)) return true
   return DIRECTORY_RUNNERS.has(program) || DIRECTORY_PACKAGE_MANAGERS.has(program) || ((program === 'python' || program === 'python3') && args[0] === '-m' && args[1] === 'pytest')
 }
 
@@ -749,7 +788,7 @@ export function directoryArgs(commandIn: Command, entries: Entry[] = [], repo = 
   const runnerArgs = repoTestRunnerArgs(command)
   if (runnerArgs !== null) return runnerArgs
   const configuredRunner = repoRunner(command, entries, repo)
-  if (configuredRunner) return configuredRunner.args
+  if (configuredRunner && !builtinRunner(configuredRunner.prefix)) return configuredRunner.args
   return command.filter((arg) => isTest(arg))
 }
 
@@ -1400,6 +1439,57 @@ export function checkPackageSize(path: string, entries: Set<string>, repo: strin
         `${path} — ${dir || '.'} 바로 아래 클래스 파일이 지금 ${now}개에 계획의 신규 ${planned}개${minus} ${total}개로 저장소의 패키지 클래스 상한(${cap}개, ${source})을 넘는다. 값과 인터페이스를 하위 패키지로 옮기거나 클래스를 묶을지 계획에서 정한다`,
       )
     }
+  }
+}
+
+const SIZE_CHECK_SCRIPT = '크기 검사 스크립트'
+// node 로 부르는 스크립트다. 그 외 경로는 bash 로 부른다
+const NODE_SCRIPT = /\.(?:[cm]?[jt]sx?)$/
+
+// 계획 폴더의 마지막 이름이 plan 접두사와 맞으면 그 하위 프로젝트다.
+// tasks/fe-plan027-login 의 첫 디렉터리는 하위 프로젝트가 아니므로 경로만으로는 못 고른다.
+function planOverlaySub(repo: string, planRel: string): string | null {
+  const plan =
+    planRel
+      .split('/')
+      .filter((part) => part !== '')
+      .at(-1) ?? ''
+  const [found] = resolveTargets(repo, repo, subprojects(repo), null, plan || null, [planRel])
+  return found.length === 1 ? found[0] : null
+}
+
+// 오버레이의 크기 검사 스크립트를 계획 폴더 인자로 부른다. 표준 출력의 빈 줄이 아닌 한 줄이 경고 하나다.
+// 종료 코드가 0 이 아니면 검사를 마치지 못한 사실을 경고로 더한다. 계획 검사의 위반으로는 세지 않는다.
+// 스크립트가 없으면 아무 것도 하지 않는다. 경로가 저장소 밖이거나 파일이 없으면 실행하지 않고 경고한다
+export function checkPlanSizeScript(repo: string, planRel: string, warnings: string[]): void {
+  const sub = planOverlaySub(repo, planRel)
+  const [value, source] = overlayValues.lookup(repo, ['plan'], SIZE_CHECK_SCRIPT, sub)
+  if (value === null) return
+  for (const script of overlayValues.codes(value)) {
+    if (script.startsWith('/') || script.split('/').includes('..')) {
+      warnings.push(`${source} — 「${SIZE_CHECK_SCRIPT}」 는 저장소 루트 아래 경로여야 한다: ${script}`)
+      continue
+    }
+    const abs = pjoin(repo, script)
+    if (!isFile(abs)) {
+      warnings.push(`${source} — 「${SIZE_CHECK_SCRIPT}」 파일이 없다: ${script}`)
+      continue
+    }
+    const argv = NODE_SCRIPT.test(script) ? [process.execPath, abs, planRel] : ['bash', abs, planRel]
+    const done = spawnSync(argv[0], argv.slice(1), { cwd: repo, encoding: 'utf8' })
+    const stdout = typeof done.stdout === 'string' ? done.stdout : ''
+    for (const line of pySplitLines(normalizeNewlines(stdout))) {
+      const text = pyStrip(line)
+      if (text) warnings.push(text)
+    }
+    if (done.status === 0) continue
+    const stderr = typeof done.stderr === 'string' ? done.stderr : ''
+    const reason = pyStrip(stderr)
+      .split('\n')
+      .map((line) => pyStrip(line))
+      .find((line) => line !== '')
+    const status = done.status === null ? '실행하지 못함' : `종료 코드 ${done.status}`
+    warnings.push(`${planRel} — 크기 검사 스크립트 ${script} 가 ${status} 이다${reason ? `: ${reason}` : ''}`)
   }
 }
 
@@ -2274,6 +2364,7 @@ export function main(argv: string[]): number {
       if (!audit) {
         checkCallers(phaseEntries, repo, tasksDir, warnings)
         checkImportedTests(phaseEntries, repo, tasksDir, warnings)
+        checkPlanSizeScript(repo, planRel, warnings)
       }
     }
   } catch (error) {

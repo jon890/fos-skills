@@ -142,6 +142,18 @@ test('plan 오버레이가 선언한 테스트 실행기의 전체 실행과 경
   assert.ok(has(wrong.warnings, '테스트 실행 여부를 판정하지 못한'), wrong.stdout)
 })
 
+test('등록한 node --test 의 도움말은 테스트 실행이 아니다', () => {
+  const entries: Entry[] = [
+    ['src/app.ts', '수정'],
+    ['tests/app.test.ts', '수정'],
+  ]
+  const files = { '.claude/plan-overlay.md': '| 값 | 값 |\n| --- | --- |\n| 테스트 실행기 | `node --test` |\n', 'tests/app.test.ts': '' }
+  const help = inspect('### 1. `src/app.ts` 수정\n### 2. `tests/app.test.ts` 실행', 'node --test --help', entries, { files })
+  assert.ok(has(help.violations, '검증 절에 테스트 실행 명령이 없다'), help.stdout)
+  const run = inspect('### 1. `src/app.ts` 수정\n### 2. `tests/app.test.ts` 실행', 'node --test tests/app.test.ts', entries, { files })
+  assert.deepEqual(run.violations, [], run.stdout)
+})
+
 test('하이픈으로 이은 spec 이름은 테스트가 아니라서 테스트 요구를 채우지 못한다', () => {
   const entries: Entry[] = [
     ['src/panel.js', '수정'],

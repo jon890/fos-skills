@@ -1,6 +1,6 @@
 // 계획의 변경 파일 표로 PR 의 줄 수를 추정하고, 레포 설정의 「PR 줄 수 상한」 과 비교한다.
 //
-// 신규 파일 계수(NEW_FILE_LINES)와 수정 비율(MODIFIED_RATIO)은 이 파일이 소유한다.
+// 신규 파일 계수(NEW_FILE_LINES), 수정 비율(MODIFIED_RATIO), 수정 파일 하나의 상한(MODIFIED_FILE_CAP)은 이 파일이 소유한다.
 // 삭제와 이동을 세는 규칙은 references/plan-size.md 의 「줄 수 추정」 이 소유한다.
 // 파일 분류(운영 코드, 테스트, 문서)와 변경 파일 표 읽기는 verify_task.ts 가 하고, 이 모듈은 줄 수만 계산한다.
 // verify_task.ts 가 모듈로 불러 쓴다. 단독 실행 명령은 없다.
@@ -15,6 +15,11 @@ export type Kind = 'production' | 'tests' | 'docs'
 export const NEW_FILE_LINES = { production: 60, tests: 130, docs: 60, other: 10 } as const
 // 수정 파일은 현재 줄의 이 비율로 센다. 파일 하나로는 실제보다 크지만 계획 밖에서 함께 바뀌는 파일을 메운다
 export const MODIFIED_RATIO = 0.2
+// 수정 파일 하나의 추정 상한이다. ceil(현재 줄 x MODIFIED_RATIO) 가 이 값을 넘으면 이 값으로 자른다. 삭제는 적용하지 않는다.
+// 2026-12-16 실측. origin/main 의 첫 부모 커밋을 머지된 PR 로 보고, 파일별 변경 줄(추가+삭제)을 냈다.
+// 이진 파일과 lock, dist, build, coverage, .next 는 빼었다.
+// 이 저장소 2300 PR, 파일 24136, p99 386. 피드백이 나온 저장소 169 PR, 파일 36951, p99 400. 합친 61087개 파일의 p99 는 398 이라 상한을 400 으로 뒀다.
+export const MODIFIED_FILE_CAP = 400
 // 추정이 상한의 이 비율을 넘으면 경고한다
 export const LINE_LIMIT_WARN_RATIO = 0.8
 
@@ -35,7 +40,7 @@ export function fileLines(repo: string, rel: string, action: string, kind: Kind,
   if (!action.includes('신규') && (action.includes('수정') || action.includes('삭제'))) {
     try {
       const current = pySplitLines(normalizeNewlines(readFileSync(pjoin(repo, rel), 'utf8'))).length
-      return action.includes('삭제') ? current : Math.ceil(current * MODIFIED_RATIO)
+      return action.includes('삭제') ? current : Math.min(MODIFIED_FILE_CAP, Math.ceil(current * MODIFIED_RATIO))
     } catch {
       return null
     }

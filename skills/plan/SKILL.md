@@ -81,7 +81,7 @@ verification_plan 은 index.json 의 부모 기준 상대경로이고, spec/desi
 기능 계획이면 이 검사가 스펙의 확인 줄과 요구사항 연결도 함께 본다.
 아래 명령은 새 기능 계획용이다. PR 하나라도 기능 계획과 인수 검증 계획을 남긴다. 기능 없는 작업과 기존 계획 재개는 --require-verification 없이 실행하고, verification_plan 필드가 있으면 그 검사에서도 대조한다.
 
-생성 파일, 계약 검증 규칙, 통합 테스트 표지, 테스트 실행기, 느린 e2e 의 행 이름과 기본값은 [계획 검사의 저장소별 규칙](references/monorepo.md#계획-검사의-저장소별-규칙)이 소유한다.
+생성 파일, 계약 검증 규칙, 통합 테스트 표지, 테스트 실행기, 느린 e2e, 크기 검사 스크립트의 행 이름과 기본값은 [계획 검사의 저장소별 규칙](references/monorepo.md#계획-검사의-저장소별-규칙)이 소유한다. 크기 검사 스크립트의 인자, 종료 코드, 출력은 [크기 검사 스크립트](references/monorepo.md#크기-검사-스크립트)가 정한다.
 
 ```bash
 node "$SKILL_DIR/scripts/verify_task.ts" "$PLAN" --tasks-dir "$TASKS_DIR" --require-verification
