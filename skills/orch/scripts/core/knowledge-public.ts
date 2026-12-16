@@ -86,6 +86,15 @@ export function underPublic(path: string): boolean {
   return path === PUBLIC_DIR || path.startsWith(`${PUBLIC_DIR}/`)
 }
 
+// 주제가 같거나 한쪽이 다른 쪽을 품으면 맞는 문서다. 파일 이름(주제 키)도 같은 기준으로 본다
+export function matchesTopic(file: { key: string; doc: Pick<PublicDoc, 'topic'> | null }, topic: string): boolean {
+  const want = normTopic(topic)
+  if (!want) return false
+  const have = file.doc ? normTopic(file.doc.topic) : ''
+  if (have && (have === want || have.includes(want) || want.includes(have))) return true
+  return file.key === topicKey(topic)
+}
+
 // ── 근거 ──
 
 export type Evidence = { kind: 'link'; url: string; note: string } | { kind: 'screen'; date: string; how: string } | { kind: 'repo'; path: string }
@@ -167,23 +176,23 @@ export function sameContent(a: PublicDoc, b: PublicDoc): boolean {
   return normTopic(a.topic) === normTopic(b.topic) && same(a.context, b.context) && same(a.evidence, b.evidence)
 }
 
-// 기존 문서에 새 맥락과 근거를 더한다. 이미 있는 줄은 다시 넣지 않는다. 날짜는 실제 다시 확인한 기록(recheckedOn)이 있을 때만 바꾼다
-export function mergeDoc(base: PublicDoc | null, topic: string, context: readonly string[], evidence: readonly string[], recheckedOn: string | null): PublicDoc {
+// 기존 문서에 새 맥락과 근거를 더한다. 이미 있는 줄은 다시 넣지 않는다.
+// 마지막 확인 날짜는 실제로 더한 줄의 날짜(후보 사실 줄의 날짜)까지만 올린다. 같은 내용이 날짜만 바뀌어 오면 날짜도 그대로다
+export type Line = { text: string; date: string }
+
+export function mergeDoc(base: PublicDoc | null, topic: string, context: readonly Line[], evidence: readonly Line[]): PublicDoc {
   const doc: PublicDoc = base ? { ...base, context: [...base.context], evidence: [...base.evidence] } : { topic, verified: null, context: [], evidence: [] }
-  const add = (into: string[], line: string) => {
-    if (!into.some((x) => squash(x) === squash(line))) into.push(line.trim())
+  const dates: string[] = []
+  const add = (into: string[], line: Line) => {
+    if (into.some((x) => squash(x) === squash(line.text))) return
+    into.push(line.text.trim())
+    if (isDate(line.date)) dates.push(line.date)
   }
   for (const line of context) add(doc.context, line)
   for (const line of evidence) add(doc.evidence, line)
-  if (recheckedOn !== null) doc.verified = recheckedOn
-  else if (doc.verified === null && base === null) doc.verified = latestScreenDate(doc.evidence)
+  const latest = [...dates, ...(doc.verified ? [doc.verified] : [])].sort().at(-1) ?? null
+  doc.verified = latest
   return doc
-}
-
-// 새 문서의 확인 날짜. 공개 화면 확인 날짜 가운데 가장 늦은 것이다. 없으면 null
-function latestScreenDate(lines: readonly string[]): string | null {
-  const dates = lines.map(parseEvidence).flatMap((e) => (e?.kind === 'screen' && isDate(e.date) ? [e.date] : []))
-  return dates.sort().at(-1) ?? null
 }
 
 // ── 공개 가능 판정 ──

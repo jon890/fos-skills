@@ -17,6 +17,8 @@ import { applyAdd, latest } from '../../core/approvals.ts'
 import { readApprovals, updateApprovals } from '../board/approvals.ts'
 import { addCandidate, bundleStep, type BundleDeps, setStatus } from './knowledge.ts'
 import { bundleDue, readKnowledgeState } from './knowledge-due.ts'
+import { docPath, parseDoc, renderDoc } from '../../core/knowledge-public.ts'
+import type { PublicFile, PublicRead } from './knowledge-public-read.ts'
 
 const NOW = new Date('2026-12-12T01:00:00Z') // 한국 시간 10:00, 묶음 날짜 2026-12-12
 let sandbox: string
@@ -365,5 +367,65 @@ describe('오래된 쪽 고침 후보', () => {
     add('team', '배포 절차')
     bundle(fakeSearch({ '배포 절차': 'personal/note.md\t2024-01-01\n' }))
     assert.equal(fixFiles().length, 0)
+  })
+})
+
+describe('공개 지식 문서와 아침 묶음', () => {
+  const body = () => readFileSync(join(repo, '.orch/previews/knowledge-2026-12-12/bundle.md'), 'utf8')
+  const COMMIT = 'c'.repeat(40)
+  const file = (key: string, topic: string, verified: string | null): PublicFile => {
+    const text = renderDoc({ topic, verified: verified ?? '모름', context: [`${topic} 은 Settings 에 있다`], evidence: ['https://example.com/docs 공식 문서'] })
+    const doc = parseDoc(text)
+    return { path: docPath(key), key, text, doc, verified }
+  }
+  const docs = (files: PublicFile[]): BundleDeps => ({ publicDocs: () => ({ ok: true, commit: COMMIT, branch: 'main', files }) })
+  const publicFixes = () =>
+    readdirSync(join(repo, '.orch/knowledge'))
+      .filter((n) => n.endsWith('.md'))
+      .map((n) => readFileSync(join(repo, '.orch/knowledge', n), 'utf8'))
+      .filter((t) => /^종류: 기존 쪽 고침$/m.test(t) && /^층: 공개$/m.test(t))
+
+  test('공개 층 후보의 겹침 칸에 공개 문서 경로와 마지막 확인 날짜를 보이고, 무결과와 조회 실패를 나눈다', () => {
+    config({ repo: context, public_remote: 'https://github.com/o/fos-skills.git' })
+    add('공개', 'Codex 리뷰 설정', 'https://example.com/docs 공식 문서')
+    add('공개', '배포 알림', 'https://example.com/docs 공식 문서')
+    bundle(docs([file('codex-리뷰-설정', 'Codex 리뷰 설정', '2026-12-01'), file('기타', '기타', '2026-12-01')]))
+    assert.match(body(), /- 겹침: docs\/knowledge\/public\/codex-리뷰-설정\.md 확인 2026-12-01/)
+    assert.match(body(), new RegExp(`- 겹침: 공개 문서 없음\\(커밋 ${COMMIT.slice(0, 12)}\\)`))
+    const failed: PublicRead = { ok: false, error: '원격 조회 실패: offline' }
+    bundle({ publicDocs: () => failed }, { rebuild: true })
+    assert.match(body(), /- 겹침: 공개 문서 조회 실패\(원격 조회 실패: offline\)/)
+  })
+
+  test('오늘 후보가 없어도 오래된 공개 문서는 다시 확인할 고침 후보로 묶고, 날짜 모름 문서는 세기만 한다', () => {
+    config({ repo: context, public_remote: 'https://github.com/o/fos-skills.git' })
+    const { code, lines } = bundle(docs([file('old', '옛 설정', '2025-12-01'), file('fresh', '새 설정', '2026-12-01'), file('unknown', '모르는 설정', null)]))
+    assert.equal(code, 0)
+    const fixes = publicFixes()
+    assert.equal(fixes.length, 1)
+    assert.match(fixes[0], /^주제: 옛 설정$/m)
+    assert.match(fixes[0], /^고칠 쪽: docs\/knowledge\/public\/old\.md$/m)
+    assert.match(fixes[0], /마지막 확인 2025-12-01, 기준 365일 \| 출처: 실측 2026-12-12, docs\/knowledge\/public\/old\.md 의 공개 문서/)
+    assert.match(body(), /- 겹침: docs\/knowledge\/public\/old\.md 확인 2025-12-01/)
+    assert.match(lines.join('\n'), /^KNOWLEDGE-BUNDLE 2026-12-12 /m)
+    assert.match(body(), /고침 1 .* 날짜 모름 1/)
+  })
+
+  test('뺀 다시 확인 고침은 같은 확인 날짜로는 다시 만들지 않고, 문서를 다시 확인해 날짜가 바뀐 뒤 또 오래되면 만든다', () => {
+    config({ repo: context, public_remote: 'https://github.com/o/fos-skills.git' })
+    bundle(docs([file('old', '옛 설정', '2025-12-01')]))
+    const [fix] = readdirSync(join(repo, '.orch/knowledge')).filter((n) => n.endsWith('.md'))
+    assert.equal(setStatus(repo, fix.replace(/\.md$/, ''), '뺌', '다음에 확인한다').ok, true)
+    bundle(docs([file('old', '옛 설정', '2025-12-01')]), { rebuild: true })
+    assert.equal(publicFixes().filter((t) => /^상태: 후보$/m.test(t)).length, 0)
+    bundle(docs([file('old', '옛 설정', '2025-12-05')]), { now: new Date('2026-12-13T01:00:00Z') })
+    assert.equal(publicFixes().filter((t) => /^상태: 후보$/m.test(t)).length, 1)
+  })
+
+  test('다른 층 후보가 있는 날은 공개 문서의 다시 확인 고침을 만들지 않아 한 묶음에 섞지 않는다', () => {
+    config({ repo: context, search: ['find'], public_remote: 'https://github.com/o/fos-skills.git' })
+    add('team', '배포 절차')
+    bundle({ ...docs([file('old', '옛 설정', '2025-12-01')]), ...fakeSearch({ '배포 절차': '' }) })
+    assert.equal(publicFixes().length, 0)
   })
 })

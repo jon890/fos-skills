@@ -54,12 +54,14 @@ test('본문과 근거가 같고 날짜만 다른 원고는 같은 내용으로 
 })
 
 test('같은 주제의 새 사실은 기존 문서에 더하고 이미 있는 줄은 다시 넣지 않는다', () => {
-  const merged = mergeDoc(doc(), 'Codex 리뷰 설정', ['리뷰 설정은 저장소 설정 화면의 Code review 메뉴에 있다', '조직 설정이 저장소 설정보다 앞선다'], [SCREEN], null)
+  const at = (text: string, date = '2026-12-16') => ({ text, date })
+  const merged = mergeDoc(doc(), 'Codex 리뷰 설정', [at('리뷰 설정은 저장소 설정 화면의 Code review 메뉴에 있다'), at('조직 설정이 저장소 설정보다 앞선다')], [at(SCREEN)])
   assert.deepEqual(merged.context, ['리뷰 설정은 저장소 설정 화면의 Code review 메뉴에 있다', '조직 설정이 저장소 설정보다 앞선다'])
   assert.deepEqual(merged.evidence, [LINK, SCREEN])
-  assert.equal(merged.verified, '2026-12-10', '다시 확인한 기록이 없으면 날짜를 바꾸지 않는다')
-  assert.equal(mergeDoc(doc(), 'x', [], [], '2026-12-16').verified, '2026-12-16', '실제로 다시 확인했으면 날짜를 갱신한다')
-  assert.equal(mergeDoc(null, '새 주제', ['사실'], [SCREEN], null).verified, '2026-12-10', '새 문서는 공개 화면 확인 날짜를 쓴다')
+  assert.equal(merged.verified, '2026-12-16', '실제로 더한 줄의 날짜까지 확인 날짜를 올린다')
+  const same = mergeDoc(doc(), 'Codex 리뷰 설정', [at('리뷰 설정은 저장소 설정 화면의 Code review 메뉴에 있다', '2026-12-20')], [at(LINK, '2026-12-20')])
+  assert.equal(same.verified, '2026-12-10', '날짜만 바뀐 같은 내용은 확인 날짜를 바꾸지 않는다')
+  assert.equal(mergeDoc(null, '새 주제', [at('사실', '2026-12-11')], [at(SCREEN, '2026-12-11')]).verified, '2026-12-11', '새 문서는 사실 줄의 날짜를 쓴다')
 })
 
 test('근거 줄은 공식 링크, 공개 화면 확인, 원본 문서 세 꼴만 읽는다', () => {

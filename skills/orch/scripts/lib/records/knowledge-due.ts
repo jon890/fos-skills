@@ -15,14 +15,19 @@ import { join } from 'node:path'
 import { latest, parseFile } from '../../core/approvals.ts'
 import { isObject } from '../../core/json.ts'
 import { kindOf, parse } from '../../core/knowledge.ts'
+import { candidatesHash, type PayloadCandidate } from '../../core/knowledge-public.ts'
 import { nightDate } from './night-log.ts'
 import { pathOf } from '../paths.ts'
 
+// 공개 전송의 첫 승인 고정본(docs/features/knowledge-public-repo/design.md 의 「수신과 최종 승인」). 받는 쪽이 요청 본문과 이 고정본을 대조한다.
+// destination 은 처음 보낼 때 고른 목적지다. 회신도 이 목적지에서 읽는다
+export type PublicDay = { deliveryId: string; destination: string; hash: string; candidates: PayloadCandidate[] }
 export type KnowledgeDay = {
   candidates: Record<string, number>
   approved: { card: string; version: number | 'chat' } | null
   delivery: { id: string; number: number | null } | null
   run: string | null
+  public?: PublicDay
 }
 export type KnowledgeState = { syncedOn: string | null; days: Record<string, KnowledgeDay> }
 
@@ -56,9 +61,22 @@ export function readKnowledgeState(repo: string): KnowledgeState {
       const d = value.delivery
       const delivery = isObject(d) && typeof d.id === 'string' ? { id: d.id, number: typeof d.number === 'number' ? d.number : null } : null
       state.days[date] = { candidates, approved, delivery, run: typeof value.run === 'string' ? value.run : null }
+      const pub = publicDayOf(value.public)
+      if (pub) state.days[date].public = pub
     }
   }
   return state
+}
+
+// 지문이 맞는 고정본만 읽는다. 꼴이 깨졌으면 없는 것으로 본다(받는 쪽이 대조에 실패해 공개 처리를 보류한다)
+function publicDayOf(value: unknown): PublicDay | null {
+  if (!isObject(value) || typeof value.deliveryId !== 'string' || typeof value.destination !== 'string' || typeof value.hash !== 'string' || !Array.isArray(value.candidates)) return null
+  const candidates = value.candidates as PayloadCandidate[]
+  try {
+    return candidatesHash(candidates) === value.hash ? { deliveryId: value.deliveryId, destination: value.destination, hash: value.hash, candidates } : null
+  } catch {
+    return null
+  }
 }
 
 function statuses(repo: string): string[] {
