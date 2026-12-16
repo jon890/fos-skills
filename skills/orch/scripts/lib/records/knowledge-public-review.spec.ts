@@ -301,3 +301,16 @@ test('수정 요청은 고친 본문을 다시 검사하고 새 버전으로 확
   assert.deepEqual(readStore(repo).candidates[`${sender}\0a`].result, { status: 'excluded', note: '사용자가 뺐다' })
   assert.equal(confirmDraft(repo, shortId(key), { edit: path, text: '# 꼴이 다른 본문' }, '').ok, false)
 })
+
+test('승인을 쓰고 push 를 기다리는 묶음의 원고는 고치지 않아 게시와 새 원고가 서로를 기다려 멈추지 않는다', () => {
+  updateStore(repo, (s) => registerRequest(s, { number: 7, payload: payload([cand('a', { topic: '새 도구 설정' })]), excluded: {} }))
+  const key = Object.keys(readStore(repo).bundles)[0]
+  draftAll(ctx(), { ok: true as const, commit: BASE, branch: 'main', files: [] }, [])
+  const draft = readStore(repo).bundles[key].draft!
+  updateStore(repo, (s) => {
+    s.bundles[key].publish = { version: draft.version, hash: draft.hash, branch: 'knowledge-public/x', baseCommit: BASE, commit: null, pr: null, url: null, state: 'ready', mergeCommit: null }
+  })
+  const edited = renderDoc({ topic: '새 도구 설정', verified: '2026-12-16', context: ['고친 문장'], evidence: [LINK] })
+  assert.deepEqual(confirmDraft(repo, shortId(key), { edit: draft.files[0].path, text: edited }, ''), { ok: false, reason: '승인한 버전을 게시하는 중이다. PR 이 열린 뒤 고친다' })
+  assert.equal(readStore(repo).bundles[key].draft!.hash, draft.hash, '원고 해시를 비우지 않는다')
+})

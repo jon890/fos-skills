@@ -487,6 +487,8 @@ export function confirmDraft(repo: string, short: string, input: ConfirmInput, n
     if (!bundle) return { ok: false, reason: `묶음 ${short} 이 없다` }
     if ('edit' in input) {
       if (!bundle.draft?.files.some((f) => f.path === input.edit)) return { ok: false, reason: `원고에 ${input.edit} 가 없다` }
+      // 승인을 쓰고 push 를 기다리는 동안(ready)에는 원고를 바꾸지 않는다. 바꾸면 게시와 새 원고가 서로를 기다려 멈춘다
+      if (bundle.publish?.state === 'ready') return { ok: false, reason: '승인한 버전을 게시하는 중이다. PR 이 열린 뒤 고친다' }
       if (strictDoc(input.text) === null) return { ok: false, reason: '고친 본문이 공개 문서 꼴이 아니다. 머리의 주제와 마지막 확인, 작업 맥락과 근거 절의 목록만 둔다' }
       bundle.overrides = { ...bundle.overrides, [input.edit]: input.text }
       bundle.draft.hash = ''
