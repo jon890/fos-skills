@@ -19,6 +19,8 @@ import { judgeClaims } from '../../scripts/lib/distribution/claims.ts'
 import { readRecords, writeRecord } from '../../scripts/lib/distribution/handoff-records.ts'
 import { withProbe, type Probe } from '../../scripts/lib/distribution/multi-mac-policy.ts'
 import { withRun, withRunAsync, type RunOptions, type RunResult } from '../../scripts/lib/proc.ts'
+import { withLocker, type Locker } from '../../scripts/lib/flock.ts'
+import { memoryLock } from './heavy-slot-world.ts'
 import { callMain, type Called } from '../fixtures/in-process.ts'
 import { withIssuesGitHub } from '../fixtures/issues-github.ts'
 import { POLICY, sshConfigFake } from '../fixtures/multi-mac.ts'
@@ -40,10 +42,10 @@ after(() => {
 
 export type Mac = { repo: string; board: string; env: NodeJS.ProcessEnv }
 // orca 는 ORCA 경로를 부를 때 답하는 함수들이다. 앞에서부터 null 이 아닌 답을 쓴다. 마지막은 우편함 가짜(fakeOrca)다
-export type World = { root: string; a: Mac; b: Mac; gh: string; box: string; worktree: string; git: MemoryGit; orca: Map<string, OrcaAnswer> }
+export type World = { root: string; a: Mac; b: Mac; gh: string; box: string; worktree: string; git: MemoryGit; orca: Map<string, OrcaAnswer>; lock: Locker }
 export type OrcaAnswer = (argv: string[], env: NodeJS.ProcessEnv) => RunResult | null
 export type Done = Called
-type Ports = Pick<World, 'git' | 'orca'>
+type Ports = Pick<World, 'git' | 'orca' | 'lock'>
 
 const merged = (opts: RunOptions = {}): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = { ...process.env }
@@ -87,7 +89,7 @@ export function inWorld<T>(w: Ports, action: () => T): T {
   return withRun(run, () =>
     withRunAsync(
       async (argv, opts) => run(argv, opts),
-      () => withGitExec(w.git.exec, () => withProbe(probe(w), action)),
+      () => withGitExec(w.git.exec, () => withProbe(probe(w), () => withLocker(w.lock, action))),
     ),
   )
 }
@@ -167,7 +169,7 @@ export function world(): World {
   writeFileSync(join(root, 'words.txt'), 'secretword\n')
   const a = mac(A, B, 'mac-a')
   const b = mac(B, A, 'mac-b')
-  const w: World = { root, a, b, gh, box, worktree: join(root, 'wt-x'), git, orca: new Map([[orcaKey, (argv, env) => ({ ...fakeOrca(argv, env), timedOut: false })]]) }
+  const w: World = { root, a, b, gh, box, worktree: join(root, 'wt-x'), git, lock: memoryLock().lock, orca: new Map([[orcaKey, (argv, env) => ({ ...fakeOrca(argv, env), timedOut: false })]]) }
   // 보내는 맥: 브랜치 feat/x 의 워크트리에서 커밋해 push 한다
   gitIn(w, a.repo, 'commit', '-q', '--allow-empty', '-m', 'init')
   gitIn(w, a.repo, 'push', '-q', 'origin', 'HEAD:refs/heads/main')

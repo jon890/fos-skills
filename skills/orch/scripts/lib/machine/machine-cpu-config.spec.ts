@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach } from 'node:test'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import { test } from '../../../tests/helpers/lock-test.ts'
 import { machineProblems } from '../../core/machine-config.ts'
 import { machineConfigLines } from '../../doctor/orch-doctor.ts'
 import { admitLaunch, editLaunchWaits, launchWaits, type LaunchRequest } from '../launch/launch-queue.ts'
