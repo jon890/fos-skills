@@ -101,6 +101,20 @@ describe('선택 정책과 영구 이력', () => {
     assert.equal(history()[0].retry_of, null)
   })
 
+  test('최초 배정 기록을 읽을 수 없어도 실행하고 확인된 크기 키는 남기지 않는다', async () => {
+    select()
+    gitCommand(['init', '-q', '-b', 'feat/x', worktree])
+    gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
+    const stateDir = join(worktree, '.orch/state')
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(join(stateDir, 'work-assignments.json'), '{')
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const result = await launch(['--worktree', worktree, '--dirty-ack', '테스트 상태 파일', '--', '--agent', 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium'], false)
+    assert.equal(result.code, 0, both(result))
+    assert.match(result.stderr, /최초 배정 기록을 쓰지 못해 크기 없이 시작한다/)
+    assert.equal(history()[0].work_id, undefined)
+  })
+
   test('띄운 뒤 지시서가 사라져도 이력을 남기고 성공을 유지한다', async () => {
     select()
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') }, remove_spec: spec, effective: 'unknown' })

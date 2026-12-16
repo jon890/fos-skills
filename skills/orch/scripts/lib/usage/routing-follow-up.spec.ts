@@ -51,3 +51,19 @@ test('커밋 조회 실패는 빈 결과로 확정하지 않고 다음 조회에
     assert.deepEqual(observeFollowUps('/tmp', [original], cutoff)[0]?.follow_up.prs, [8, 9])
   })
 })
+
+test('페이지 한도에서 원 PR의 관찰 기간까지 닿지 못하면 재수정 없음으로 세지 않는다', () => {
+  const gh = new MemoryGitHub()
+  gh.state.repo.url = 'https://github.com/o/r'
+  const at = new Date(cutoff).toISOString()
+  for (let page = 1; page <= 10; page++) {
+    gh.state.rest[list.replace(/page=1$/, `page=${page}`)] = Array.from({ length: 100 }, (_, i) => ({
+      number: page * 100 + i,
+      merged_at: null,
+      updated_at: at,
+    }))
+  }
+  withGitHub(gh, () => {
+    assert.equal(observeFollowUps('/tmp', [original], cutoff)[0]?.follow_up.state, 'unavailable')
+  })
+})

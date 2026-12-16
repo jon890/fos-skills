@@ -9,12 +9,11 @@ import { changeFiles, ownedPaths, planDirectory, planReferences } from '../spec/
 import { readSpecFrontmatter } from '../spec/spec-frontmatter.ts'
 import { autoStepNumberOf, boardIdOf, prRowOf, selectionsOf } from '../spec/spec.ts'
 import { git } from '../git.ts'
-import { launchHistory, type HistoricalDocument, type LaunchHistory } from './launch-history.ts'
+import { launchHistory, type DocumentVersion, type HistoricalDocument, type LaunchHistory } from './launch-history.ts'
 import { launchesAt, readLaunch } from './launched.ts'
 
 export const INPUT_SIZE_VERSION = 1
 export type SizeBucket = 'small' | 'medium' | 'large'
-export type DocumentVersion = { path: string; sha256: string }
 export type InputSize = {
   version: typeof INPUT_SIZE_VERSION
   todo_count: number | null
