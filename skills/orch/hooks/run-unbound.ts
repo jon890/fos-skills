@@ -1,6 +1,6 @@
 // SessionStart: 저장소의 Run 이 Orca 에 있고 그 Run 의 코디네이터 터미널이 살아 있지 않을 때 빈 코디네이터 자리를 이어받는다.
 // 살아 있는 worker 는 묶기를 막지 않는다. worker 는 Run 으로 보고하므로 새 코디네이터가 그 보고를 받는다.
-// 이 터미널이 worker 이거나 다른 Run 에 묶여 있거나 확인에 실패하면 수동 명령을 알린다. 세션 시작은 계속한다.
+// worker 는 안내를 건너뛴다. 다른 Run 에 묶였거나 확인에 실패하면 수동 명령을 알린다.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { vacantCoordinator } from '../scripts/core/main-coordinator.ts'
@@ -26,10 +26,10 @@ function currentRun(terminal: string | null): string | null | undefined {
   return current.data?.run === null || current.data?.runId === null ? null : undefined
 }
 
-function canCoordinate(terminal: string, run: string): boolean {
+function dispatchContext(terminal: string) {
   // --peek 는 메시지를 읽음으로 표시하지 않고 이 터미널의 Dispatch 문맥을 돌려준다.
   const checked = orcaJson<{ dispatchId?: unknown; runId?: unknown }>(['orchestration', 'check', '--terminal', terminal, '--peek', '--types', 'question'], { timeoutMs: timeout() })
-  return checked.ok && checked.data?.dispatchId === null && (checked.data.runId === null || checked.data.runId === run)
+  return checked.ok ? checked.data : undefined
 }
 
 type WorkerRow = {
@@ -37,27 +37,27 @@ type WorkerRow = {
   resource?: { terminalHandle?: string | null }
 }
 
-// 이 터미널이 그 Run 의 worker 행으로 나오면 false. 다른 worker 의 생존은 보지 않는다. 목록을 다 읽지 못해도 false 다.
-function notWorkerOfRun(run: string, terminal: string): boolean {
+// 이 터미널이 worker 행으로 나오는지 확인한다. 목록을 끝까지 확인하지 못하면 판정을 보류한다.
+function isWorkerOfRun(run: string, terminal: string): boolean | undefined {
   const seen = new Set<string>()
   let cursor: string | null = null
   do {
-    if (Date.now() >= deadline) return false
+    if (Date.now() >= deadline) return undefined
     const page = orcaJson<{ workers?: WorkerRow[]; page?: { nextCursor?: string | null; hasMore?: boolean }; warnings?: unknown[] }>(
       ['orchestration', 'worker-list', '--run', run, '--limit', '100', ...(cursor ? ['--cursor', cursor] : [])],
       { timeoutMs: timeout() },
     )
-    if (!page.ok || !Array.isArray(page.data?.workers) || page.data.warnings?.length) return false
+    if (!page.ok || !Array.isArray(page.data?.workers) || page.data.warnings?.length) return undefined
     for (const row of page.data.workers) {
-      if (!row || !Object.hasOwn(row, 'agentTerminalHandle')) return false
-      if (row.agentTerminalHandle === terminal || row.resource?.terminalHandle === terminal) return false
+      if (!row || !Object.hasOwn(row, 'agentTerminalHandle')) return undefined
+      if (row.agentTerminalHandle === terminal || row.resource?.terminalHandle === terminal) return true
     }
     cursor = page.data.page?.nextCursor ?? null
-    if (cursor === null) return page.data.page?.hasMore !== true
-    if (typeof cursor !== 'string' || !cursor || seen.has(cursor)) return false
+    if (cursor === null) return page.data.page?.hasMore ? undefined : false
+    if (typeof cursor !== 'string' || !cursor || seen.has(cursor)) return undefined
     seen.add(cursor)
   } while (cursor)
-  return false
+  return undefined
 }
 
 function notice(repo: string): string | null {
@@ -68,11 +68,16 @@ function notice(repo: string): string | null {
   if (!target) return null
   const { run } = target
   const shown = readRebindRun(run, timeout())
+  if (terminal && shown.kind !== 'unknown' && shown.kind !== 'missing' && shown.coordinator === terminal && current === run) return null
+  if (terminal) {
+    const dispatch = dispatchContext(terminal)?.dispatchId
+    if (typeof dispatch === 'string' && dispatch) return null
+    if (isWorkerOfRun(current ?? run, terminal) === true) return null
+  }
   const command = (result: typeof shown) => `RUN-UNBOUND ${run} 다시 묶기: ${runRebindCommand(repo, run, result)}`
   const manual = command(shown)
   if (shown.kind === 'unknown') return `${manual}\n${RUN_LOOKUP_NOTICE}`
   if (shown.kind === 'missing') return manual
-  if (terminal && shown.coordinator === terminal && current === run) return null
   if (!terminal || current === undefined || (current !== null && current !== run)) return manual
 
   try {
@@ -94,8 +99,12 @@ function notice(repo: string): string | null {
         // 막 시작한 코디네이터는 아직 agentIdentity 가 없을 수 있다. 연결된 코디네이터는 그대로 둔다.
         if (fresh.coordinator && terminals.get(fresh.coordinator)?.connected) return manual
         const handles = [fresh.coordinator, still.registeredTerminal === terminal ? null : still.registeredTerminal].filter((value): value is string => !!value)
-        if (!vacantCoordinator(handles, terminal, terminals) || !notWorkerOfRun(run, terminal) || Date.now() >= deadline) return manual
-        if (!canCoordinate(terminal, run) || Date.now() >= deadline) return manual
+        if (!vacantCoordinator(handles, terminal, terminals) || Date.now() >= deadline) return manual
+        const context = dispatchContext(terminal)
+        if (typeof context?.dispatchId === 'string' && context.dispatchId) return null
+        const worker = isWorkerOfRun(run, terminal)
+        if (worker === true) return null
+        if (worker === undefined || context?.dispatchId !== null || (context.runId !== null && context.runId !== run) || Date.now() >= deadline) return manual
         const result = orcaJson<unknown>(['orchestration', 'run-use', '--id', run, '--from', terminal], { timeoutMs: timeout() })
         return result.ok ? `RUN-REBOUND ${run} 이 터미널에 다시 묶었다.` : manual
       },
