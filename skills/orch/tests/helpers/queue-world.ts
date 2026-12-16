@@ -1,4 +1,4 @@
-// 머지 전 검사(gate-memory-run.ts 의 runGate)와 머지 큐(merge-queue-run.ts 의 serve)를 테스트 프로세스 안에서 부른다.
+// 머지 전 검사(gate-memory-run.ts 의 runGate)와 머지 큐(merge-queue-run.ts 의 runQueue)를 테스트 프로세스 안에서 부른다.
 // 자식 프로세스를 띄우지 않는다(test-speed 스펙 DECISION20). 예전에는 두 실행기를 node 자식으로 띄웠다.
 //
 // env 는 자식에 넘기던 것과 같은 전체 환경을 받는다. 지금 환경에 있고 env 에 없는 키는 호출 동안 지운다.
@@ -17,7 +17,7 @@
 import { basename } from 'node:path'
 import { runBody } from '../fixtures/node-body.ts'
 import { runGate } from '../fixtures/gate-memory-run.ts'
-import { serve } from '../fixtures/merge-queue-run.ts'
+import { runQueue } from '../fixtures/merge-queue-run.ts'
 import { withHookExec } from '../../scripts/lib/coordinator/events.ts'
 import type { HookExec } from '../../scripts/lib/coordinator/events.ts'
 import { withGitExec } from '../../../../modules/kit/git-exec.ts'
@@ -31,7 +31,7 @@ export type Done = { code: number | null; stdout: string; stderr: string }
 export type Bin = string | ((argv: string[], opts: RunOptions) => RunResult)
 export type Bins = Record<string, Bin>
 // 핸들러 가짜. stdin 으로 받던 입력(JSON 글)과 환경을 받는다
-export type HookFake = (input: string, env: NodeJS.ProcessEnv) => { code: number; stdout?: string; stderr?: string }
+export type HookFake = (input: string, env: NodeJS.ProcessEnv) => { code: number; stdout?: string; stderr?: string; timedOut?: boolean }
 export type CallOptions = { cwd?: string; hooks?: Record<string, HookFake> }
 
 // 전체 환경을 in-process.ts 의 덮어쓰기 꼴로 바꾼다. 지금 환경에만 있는 키는 undefined 로 지운다
@@ -113,7 +113,7 @@ function hookExec(hooks: Record<string, HookFake>): HookExec {
     const fake = hooks[file]
     if (!fake) throw new Error(`가짜가 없는 핸들러: ${argv.join(' ')}`)
     const done = fake(opts.input, opts.env)
-    return { code: done.code, stdout: done.stdout ?? '', stderr: done.stderr ?? '' }
+    return { ...done, stdout: done.stdout ?? '', stderr: done.stderr ?? '' }
   }
 }
 
@@ -130,5 +130,5 @@ export function gateIn(argv: string[], env: NodeJS.ProcessEnv, bins: Bins = {}, 
 }
 
 export function queueIn(argv: string[], env: NodeJS.ProcessEnv, bins: Bins = {}, opts: CallOptions = {}): Promise<Done> {
-  return callIn(() => serve(argv), env, bins, opts)
+  return callIn(() => runQueue(argv), env, bins, opts)
 }

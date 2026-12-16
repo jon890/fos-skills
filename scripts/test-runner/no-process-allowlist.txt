@@ -22,7 +22,6 @@ scripts/team-export/export-to-team.spec.ts
 skills/orch/scripts/doctor/migrate-hooks.spec.ts
 skills/orch/scripts/queue/finish-pr.spec.ts
 skills/orch/scripts/queue/merge-queue-overlap.spec.ts
-skills/orch/scripts/queue/merge-queue.spec.ts
 skills/orch/scripts/queue/merge-with-finish.spec.ts
 skills/orch/scripts/slot/remote-run.spec.ts
 skills/orch/scripts/worker/launch-worker-board.spec.ts
