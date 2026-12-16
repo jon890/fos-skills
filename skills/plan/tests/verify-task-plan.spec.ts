@@ -230,6 +230,28 @@ test('읽지 못한 상한은 경고하고 기본 기준을 쓴다', () => {
   assert.ok(has(r.warnings, '변경 파일이 41개로 PR 하나의 크기(40개)'))
 })
 
+test('기본 tasks 경로의 계획도 이름 접두사로 하위 프로젝트 파일 상한을 고른다', () => {
+  const rows: [string, string][] = [
+    ['plan 접두사', '`fe-`'],
+    ['PR 변경 파일 상한', '`10`'],
+  ]
+  const repo = new Repo()
+  overlay(repo, [['PR 변경 파일 상한', '`30`']])
+  overlay(repo, rows, 'frontend/.claude/plan-overlay.md')
+  repo.file('docs/flow.md')
+  writePlan(repo, 'fe-plan027-login', [{ work: '### 1. 문서', command: 'pytest', entries: fileEntries(12) }])
+  const prefixed = verify(repo, ['fe-plan027-login', '--audit'])
+  assert.ok(has(prefixed.warnings, '저장소의 PR 크기 기준(10개, frontend/.claude/plan-overlay.md)'), prefixed.warnings.join('\n'))
+
+  const plain = new Repo()
+  overlay(plain, [['PR 변경 파일 상한', '`30`']])
+  overlay(plain, rows, 'frontend/.claude/plan-overlay.md')
+  plain.file('docs/flow.md')
+  writePlan(plain, 'plan1-a', [{ work: '### 1. 문서', command: 'pytest', entries: fileEntries(12) }])
+  const rootPlan = verify(plain, ['plan1-a', '--audit'])
+  assert.ok(!has(rootPlan.warnings, 'PR 크기 기준'), rootPlan.warnings.join('\n'))
+})
+
 test('하위 프로젝트 오버레이는 그 계획에서 이긴다', () => {
   const repo = new Repo()
   overlay(repo, [['PR 변경 파일 상한', '`30`']])
