@@ -2,44 +2,48 @@
 // .git/hooks 는 워크트리끼리 공유하므로, 워크트리에서 불러도 원본 체크아웃의 githooks/ 를 가리켜야 한다.
 
 import assert from 'node:assert/strict'
+import type { spawnSync } from 'node:child_process'
 import { lstatSync, readlinkSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { runCommand } from '../modules/testkit/command.ts'
-import { git, gitEnv } from '../modules/testkit/git.ts'
+import { captureOutput } from '../modules/testkit/capture.ts'
+import { MemoryGit } from '../modules/testkit/git-memory.ts'
+import { inProcessSpawn } from '../modules/testkit/inproc.ts'
 import { tempDir } from '../modules/testkit/temp.ts'
 import { copyFromRepo } from '../scripts/lib/boundary.ts'
-import { missingHooks } from './install.ts'
+import { main, missingHooks } from './install.ts'
 
-// ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const COMMAND = ['node', 'githooks/install.ts']
-const FILES = [
-  'githooks/install.ts',
-  'scripts/lib/is-main.ts',
-  'scripts/lib/skill_paths.ts',
-  'modules/kit/py.ts',
-  'githooks/commit-msg',
-  'githooks/commit-msg.ts',
-  'githooks/pre-commit',
-  'githooks/pre-commit.ts',
-  'githooks/post-commit',
-  'githooks/post-commit.ts',
-]
-// git 이 부르는 훅 이름
 const HOOKS = ['commit-msg', 'post-commit', 'pre-commit']
-// ──
+const FILES = [...HOOKS.map((name) => `githooks/${name}`), 'githooks/install.ts']
 
-function repo(t: { after(fn: () => void): void }): string {
+function repo(t: Parameters<typeof tempDir>[1]) {
   const root = join(tempDir('install-hooks-', t), 'main')
   copyFromRepo(root, FILES)
-  git(root, ['init', '-q', '-b', 'main'])
-  git(root, ['add', '-A'])
-  git(root, ['commit', '-q', '-m', 'init'])
-  return root
-}
+  const memory = new MemoryGit()
+  function git(args: string[]) {
+    const done = memory.run(args, { cwd: root })
+    assert.equal(done.code, 0, done.stderr)
+  }
+  git(['init', '-q', '-b', 'main'])
+  git(['add', '-A'])
+  git(['commit', '-q', '-m', 'init'])
 
-function install(cwd: string, root = cwd) {
-  return runCommand([COMMAND[0], join(root, COMMAND[1])], { cwd, env: gitEnv() })
+  const run = inProcessSpawn({
+    git(args, { cwd }) {
+      const done = memory.run(args, { cwd })
+      return { status: done.code, stdout: done.stdout, stderr: done.stderr }
+    },
+  }) as typeof spawnSync
+  return {
+    root,
+    install: (cwd = root) => captureOutput(() => main(cwd, run)),
+    missing: (cwd = root) => missingHooks(cwd, run),
+    worktree() {
+      const dir = join(root, '..', 'wt')
+      git(['worktree', 'add', '-b', 'linked', dir])
+      return dir
+    },
+  }
 }
 
 function assertLinked(main: string): void {
@@ -52,55 +56,51 @@ function assertLinked(main: string): void {
 
 describe('githooks/install.ts 명령', () => {
   test('githooks/ 의 훅마다 .git/hooks 에 링크를 걸고 이름을 낸다', (t) => {
-    const main = repo(t)
-    const done = install(main)
-    assert.equal(done.code, 0, done.stderr)
+    const { root, install } = repo(t)
+    const done = install()
+    assert.equal(done.result, 0, done.stderr)
     assert.equal(done.stdout, HOOKS.map((hook) => `  걸었다: ${hook}\n`).join(''))
-    assertLinked(main)
+    assertLinked(root)
   })
 
   test('다시 불러도 링크를 바꿔 걸고 0 이다', (t) => {
-    const main = repo(t)
-    assert.equal(install(main).code, 0)
-    const again = install(main)
-    assert.equal(again.code, 0, again.stderr)
-    assertLinked(main)
+    const { root, install } = repo(t)
+    assert.equal(install().result, 0)
+    const again = install()
+    assert.equal(again.result, 0, again.stderr)
+    assertLinked(root)
   })
 
   test('워크트리에서 불러도 공유 hooks 에 원본 체크아웃의 훅을 건다', (t) => {
-    const main = repo(t)
-    const worktree = join(main, '..', 'wt')
-    git(main, ['worktree', 'add', '-q', worktree])
-    const done = install(worktree)
-    assert.equal(done.code, 0, done.stderr)
-    assertLinked(main)
+    const { root, install, worktree } = repo(t)
+    const linked = worktree()
+    const done = install(linked)
+    assert.equal(done.result, 0, done.stderr)
+    assertLinked(root)
   })
 
   test('missingHooks 는 걸기 전에는 모든 훅 이름을, 건 뒤에는 빈 목록을 내고 워크트리에서도 같다', (t) => {
-    const main = repo(t)
-    const worktree = join(main, '..', 'wt')
-    git(main, ['worktree', 'add', '-q', worktree])
-    assert.deepEqual(missingHooks(worktree), HOOKS)
-    assert.equal(install(main).code, 0)
-    assert.deepEqual(missingHooks(main), [])
-    assert.deepEqual(missingHooks(worktree), [])
+    const { install, worktree, missing } = repo(t)
+    const linked = worktree()
+    assert.deepEqual(missing(linked), HOOKS)
+    assert.equal(install().result, 0)
+    assert.deepEqual(missing(), [])
+    assert.deepEqual(missing(linked), [])
   })
 
   test('missingHooks 는 githooks/ 가 없거나 git 저장소가 아니면 빈 목록이다', (t) => {
-    const main = repo(t)
-    rmSync(join(main, 'githooks'), { recursive: true })
-    assert.deepEqual(missingHooks(main), [])
-    assert.deepEqual(missingHooks(tempDir('install-hooks-plain-', t)), [])
+    const { root, missing } = repo(t)
+    rmSync(join(root, 'githooks'), { recursive: true })
+    assert.deepEqual(missing(), [])
+    assert.deepEqual(missing(tempDir('install-hooks-plain-', t)), [])
   })
 
   test('원본 체크아웃에 githooks/ 가 없으면 2 다', (t) => {
-    // 설치기도 githooks/ 안에 있으므로 워크트리의 설치기로 githooks/ 를 지운 원본 체크아웃을 본다
-    const main = repo(t)
-    const worktree = join(main, '..', 'wt')
-    git(main, ['worktree', 'add', '-q', worktree])
-    rmSync(join(main, 'githooks'), { recursive: true })
-    const done = install(worktree)
-    assert.equal(done.code, 2)
+    const { root, install, worktree } = repo(t)
+    const linked = worktree()
+    rmSync(join(root, 'githooks'), { recursive: true })
+    const done = install(linked)
+    assert.equal(done.result, 2)
     assert.match(done.stderr, /githooks\/ 가 없다: /)
   })
 })

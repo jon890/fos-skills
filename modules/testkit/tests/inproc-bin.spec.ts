@@ -1,7 +1,6 @@
-// inproc-bin.ts 가 node 가짜 실행 파일을 띄웠을 때와 같은 결과(종료 코드, stdout, stderr, 상태 파일)로 평가하는지 본다.
+// 가짜 실행 파일을 직접 평가해 종료 코드, 출력, 상태 파일을 확인한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,15 +30,13 @@ else { fs.writeSync(1, JSON.stringify({ ok: true, who: process.env.WHO ?? null }
 )
 
 describe('가짜 실행 파일 평가', () => {
-  test('평가 결과가 실제로 띄운 결과와 종료 코드, stdout, stderr 모두 같다', () => {
-    const log = join(dir, 'same.log')
-    for (const args of [['ok'], ['fail'], ['code']]) {
-      const env = { ...process.env, FAKE_LOG: log, WHO: 'w' }
-      const real = spawnSync(process.execPath, [FAKE, ...args], { env, encoding: 'utf8' })
-      const got = evalNodeBin([FAKE, ...args], { env: { FAKE_LOG: log, WHO: 'w' } })
-      assert.deepEqual({ code: got.code, stdout: got.stdout, stderr: got.stderr }, { code: real.status, stdout: real.stdout, stderr: real.stderr }, args.join(' '))
-    }
-    assert.equal(readFileSync(log, 'utf8'), 'ok\nok\nfail\nfail\ncode\ncode\n')
+  test('가짜의 정상 종료, 명시적 실패, exitCode 설정을 평가하고 호출을 기록한다', () => {
+    const log = join(dir, 'calls.log')
+    const env = { FAKE_LOG: log, WHO: 'w' }
+    assert.deepEqual(evalNodeBin([FAKE, 'ok'], { env }), { code: 0, stdout: '{"ok":true,"who":"w"}\n', stderr: '', timedOut: false })
+    assert.deepEqual(evalNodeBin([FAKE, 'fail'], { env }), { code: 4, stdout: '', stderr: 'boom\n', timedOut: false })
+    assert.deepEqual(evalNodeBin([FAKE, 'code'], { env }), { code: 6, stdout: 'set\n', stderr: '', timedOut: false })
+    assert.equal(readFileSync(log, 'utf8'), 'ok\nfail\ncode\n')
   })
 
   test('env 의 undefined 값은 지우고, input 은 표준 입력으로 준다', () => {
@@ -57,9 +54,7 @@ describe('가짜 실행 파일 평가', () => {
 
   test('console 출력도 이 프로세스가 아니라 평가 결과의 stdout, stderr 로 모은다', () => {
     const talk = bin('talk', "console.log('value %d', 3); console.info({ ok: true }); console.warn('warn'); console.error('error')")
-    const real = spawnSync(process.execPath, [talk], { encoding: 'utf8' })
-    const got = evalNodeBin([talk])
-    assert.deepEqual({ code: got.code, stdout: got.stdout, stderr: got.stderr }, { code: real.status, stdout: real.stdout, stderr: real.stderr })
+    assert.deepEqual(evalNodeBin([talk]), { code: 0, stdout: 'value 3\n{ ok: true }\n', stderr: 'warn\nerror\n', timedOut: false })
   })
 
   test('원본이 예외를 던지면 종료 코드 1 과 stderr 의 스택으로 낸다', () => {

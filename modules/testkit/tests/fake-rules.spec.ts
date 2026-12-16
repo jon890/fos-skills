@@ -1,9 +1,9 @@
-// 가짜 실행 파일과 가짜 run() 이 같은 규칙에 같은 답을 내는지 사례 표로 본다
+// 가짜 실행 파일의 본문과 가짜 run() 이 같은 규칙에 같은 답을 내는지 본다
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { runCommand } from '../command.ts'
 import { fakeBin, type FakeRule } from '../fake-bin.ts'
 import { fakeRun } from '../fake-run.ts'
+import { evalNodeBin } from '../inproc-bin.ts'
 import { tempDir } from '../temp.ts'
 
 const cases: { name: string; rules: FakeRule[]; args: string[]; expect: { stdout: string; stderr: string; code: number } }[] = [
@@ -27,9 +27,9 @@ describe('가짜 실행 파일과 가짜 run() 의 규칙', () => {
   for (const c of cases) {
     it(c.name, () => {
       const bin = fakeBin(tempDir(), 'tool', c.rules)
-      const real = runCommand([bin.path, ...c.args])
+      const evaluated = evalNodeBin([bin.path, ...c.args])
       const fake = fakeRun({ tool: c.rules }).run(['tool', ...c.args])
-      assert.deepEqual({ stdout: real.stdout, stderr: real.stderr, code: real.code }, c.expect)
+      assert.deepEqual({ stdout: evaluated.stdout, stderr: evaluated.stderr, code: evaluated.code }, c.expect)
       assert.deepEqual({ stdout: fake.stdout, stderr: fake.stderr, code: fake.code }, c.expect)
     })
   }

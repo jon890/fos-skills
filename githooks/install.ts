@@ -26,8 +26,8 @@ const HERE = join(import.meta.dirname, '..')
 type HookDirs = { src: string; dst: string }
 
 // 원본 체크아웃의 githooks/ 와 공유 .git/hooks 경로. git 이 공용 폴더를 알려 주지 못하면 git 의 결과를 그대로 낸다
-function hookDirs(cwd: string): HookDirs | { status: number; stderr: string } {
-  const common = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8' })
+function hookDirs(cwd: string, run: typeof spawnSync): HookDirs | { status: number; stderr: string } {
+  const common = run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8' })
   if (common.error || common.status !== 0) return { status: common.status ?? 1, stderr: common.stderr ?? `${common.error}\n` }
   const commonDir = common.stdout.trim()
   return { src: join(dirname(commonDir), 'githooks'), dst: join(commonDir, 'hooks') }
@@ -41,8 +41,8 @@ function hookNames(src: string): string[] {
 }
 
 // cwd 가 githooks/ 를 둔 저장소인데 .git/hooks 에 그 훅으로 이어진 링크가 없는 훅 이름. 저장소가 아니거나 githooks/ 가 없으면 빈 목록이다
-export function missingHooks(cwd: string): string[] {
-  const dirs = hookDirs(cwd)
+export function missingHooks(cwd: string, run: typeof spawnSync = spawnSync): string[] {
+  const dirs = hookDirs(cwd, run)
   if (!('src' in dirs) || !isDir(dirs.src)) return []
   return hookNames(dirs.src).filter((name) => {
     try {
@@ -53,8 +53,8 @@ export function missingHooks(cwd: string): string[] {
   })
 }
 
-export function main(): number {
-  const dirs = hookDirs(HERE)
+export function main(cwd = HERE, run: typeof spawnSync = spawnSync): number {
+  const dirs = hookDirs(cwd, run)
   if (!('src' in dirs)) {
     // 옛 셸은 set -e 로 git 의 종료 코드를 그대로 냈다
     process.stderr.write(dirs.stderr)
