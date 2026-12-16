@@ -17,7 +17,7 @@ export function conflictGit(git: MemoryGit, indexDir: string): Runner {
       const base = flags[2]
       const trial = git.run(['merge-tree', '--write-tree', '--name-only', '--no-messages', 'HEAD', base], { cwd })
       if (trial.code !== 1) return trial
-      const unresolved = new Set(trial.stdout.trimEnd().split('\n').slice(1))
+      const unresolved = new Set((trial.stdout || trial.stderr).trimEnd().split('\n').slice(1))
       merging.set(cwd, { base, unresolved })
       for (const file of unresolved) writeFileSync(join(cwd, file), '<<<<<<< HEAD\n=======\n>>>>>>> base\n')
       return trial
