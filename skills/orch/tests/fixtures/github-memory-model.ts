@@ -22,7 +22,7 @@ export type MemoryMethod =
   | 'repos.behindBy' | 'repos.rest' | 'repos.urlAsync'
   | 'pulls.byHeads' | 'pulls.closedByHeads' | 'pulls.byNumbers' | 'pulls.replyRows' | 'pulls.titlesAsync'
   | 'pulls.view' | 'pulls.files' | 'pulls.texts' | 'pulls.reviews' | 'pulls.unresolvedThreads' | 'pulls.updateBranch'
-  | 'pulls.viewJson' | 'pulls.list' | 'pulls.merge' | 'pulls.editBase' | 'pulls.comment' | 'pulls.create' | 'pulls.edit'
+  | 'pulls.viewJson' | 'pulls.list' | 'pulls.merge' | 'pulls.editBase' | 'pulls.setDraft' | 'pulls.comment' | 'pulls.create' | 'pulls.edit'
   | 'checks.rollup' | 'checks.headRuns' | 'checks.run' | 'checks.job' | 'checks.runJobs' | 'checks.commitStatuses'
   | 'checks.checkRun' | 'checks.jobLog' | 'checks.reviewRuns' | 'checks.rerunFailed' | 'checks.rateLimitReset'
   | 'repos.permissionText'
@@ -371,6 +371,15 @@ export class MemoryGitHub implements GitHub {
       this.state.edits.push({ n: String(n), base })
       return ''
     }),
+    setDraft: (ref, n, draft, context) => {
+      const call = ghArgv.setDraft(ref, n, draft, context)
+      const failure = this.enter('pulls.setDraft', [ref, n, draft, context], call, ref.host)
+      if (failure) return { ok: false, failure }
+      const pr = this.pr(n)
+      if (!pr || (pr.state ?? 'OPEN') !== 'OPEN') return this.notFound(call)
+      pr.isDraft = draft
+      return { ok: true, value: '' }
+    },
     // 다음 번호로 OPEN PR 을 만든다. head 커밋은 state.heads 에 테스트가 둔 값이다(없으면 비운다)
     create: (ref, pr, read) => this.answer('pulls.create', [ref, pr, read], ghArgv.createPr(ref, pr, read), ref.host, () => {
       const n = Math.max(0, ...Object.keys(this.state.prs).map(Number).filter(Number.isFinite)) + 1

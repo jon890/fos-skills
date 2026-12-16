@@ -39,6 +39,7 @@ const SHARED_SOURCES: ReadonlySet<string> = new Set([
   'slow-tick',
   'heavy-slot',
   'review-request',
+  'fix-drafts',
   'wait-events',
   'test-times',
   'issues',

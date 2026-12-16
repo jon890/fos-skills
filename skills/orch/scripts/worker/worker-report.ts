@@ -26,7 +26,8 @@
 //   기준 브랜치를 읽지 못했거나, 그런 워크트리가 없거나, 검사가 돌지 못하면(종료 코드 2) 경고 한 줄을 내고 보낸다. 머지 전 검사가 다시 본다.
 // --subject: 없으면 본문 첫 줄이다.
 // Orca 응답이 진행 메모(passive)면 보내지 못한 것으로 보고 4 로 끝난다. 메일로 갔다는 근거는 응답의 메시지 ID 다.
-// 종료: 0 보냈다(`REPORTED <메시지 id>`), 2 사용법 오류나 send 실패, 4 진행 메모로만 남았다(`PASSIVE`).
+// 확인된 메일 뒤 수정 요청의 Draft 를 해제한다. 새 커밋과 같은 요청의 기록이 있어야 해제한다.
+// 종료: 0 보냈다(`REPORTED <메시지 id>`), 1 수정 요청 Draft 처리 실패, 2 사용법 오류나 send 실패, 4 진행 메모로만 남았다(`PASSIVE`).
 // ORCA 환경 변수로 orca 실행 파일을 바꾼다.
 
 import { objectOr } from '../core/json.ts'
@@ -42,7 +43,7 @@ import { allLaunches, readLaunch, type Launch } from '../lib/launch/launched.ts'
 import { orcaBin, orcaJson, withFull } from '../lib/orca.ts'
 import { run } from '../lib/proc.ts'
 import { short } from '../lib/output.ts'
-import { prepareFixRelease } from '../lib/board/fix-hold.ts'
+import { prepareFixDraftRelease, prepareLegacyFixRelease } from '../lib/board/fix-hold.ts'
 import { workerRows, worktreePaths } from '../lib/worker/workers.ts'
 
 const USAGE = [
@@ -53,7 +54,7 @@ const USAGE = [
   '--ready 는 첫 줄을 `준비됨 #<PR>, head <SHA>` 로 만든다. --head 가 없으면 PR head 를 읽는다.',
   '지금 폴더 HEAD 나 PR 브랜치를 체크아웃한 워크트리의 HEAD 와 다르면 보내지 않고 2 로 끝난다. 그 SHA 가 맞으면 --head 로 준다.',
   'PR head 를 읽지 못하면 로컬 HEAD 를 쓰고 경고한다.',
-  '0 REPORTED 면 턴을 끝낸다. 4 PASSIVE 면 메일로 가지 않은 것이라 orch worker ask 로 같은 내용을 묻는다. 2 면 오류 안내를 따른다.',
+  '0 REPORTED 면 턴을 끝낸다. 1 이면 수정 요청 Draft 오류 안내를 따른다. 2 는 인자나 전송 실패다. 4 PASSIVE 면 orch worker ask 로 같은 내용을 묻는다.',
 ].join('\n')
 
 const SHA = /^[0-9a-f]{40}$/i
@@ -331,7 +332,8 @@ export function main(argv: string[]): number {
     for (const line of legacy) err(`worker-report: ${line}`)
     return 2
   }
-  let releaseFix: (() => void) | undefined
+  let releaseDraft: (() => string | undefined) | undefined
+  let releaseLegacyHold: (() => void) | undefined
   if (values.ready !== undefined) {
     if (!/^[1-9][0-9]*$/.test(values.ready)) {
       err(`worker-report: --ready 는 PR 번호다: ${values.ready}`)
@@ -358,7 +360,13 @@ export function main(argv: string[]): number {
       return 2
     }
     try {
-      releaseFix = prepareFixRelease(process.cwd(), values.ready, ids.dispatch, readyHead)
+      releaseDraft = prepareFixDraftRelease(process.cwd(), values.ready, ids.dispatch, readyHead)
+    } catch (e) {
+      err(`worker-report: 수정 요청 Draft 를 확인하지 못했다: ${(e as Error).message}`)
+      return 1
+    }
+    try {
+      releaseLegacyHold = prepareLegacyFixRelease(process.cwd(), values.ready, ids.dispatch, readyHead)
     } catch (e) {
       err(`worker-report: 수정 요청 보류를 확인하지 못했다: ${(e as Error).message}`)
     }
@@ -394,12 +402,19 @@ export function main(argv: string[]): number {
     err('worker-report: 응답에 메시지 ID 가 없어 메일로 갔는지 알 수 없다. orch worker ask 로 같은 내용을 묻는다')
     return 4
   }
+  process.stdout.write(short() ? `REPORTED ${id}\n` : `REPORTED ${id}\n${output}\n`)
   try {
-    releaseFix?.()
+    const note = releaseDraft?.()
+    if (note) process.stdout.write(`${note}\n`)
+  } catch (e) {
+    err(`worker-report: 준비 보고는 보냈지만 수정 요청 Draft 를 해제하지 못했다: ${(e as Error).message}`)
+    return 1
+  }
+  try {
+    releaseLegacyHold?.()
   } catch (e) {
     err(`worker-report: 준비 보고는 보냈지만 수정 요청 보류를 풀지 못했다: ${(e as Error).message}`)
   }
-  process.stdout.write(short() ? `REPORTED ${id}\n` : `REPORTED ${id}\n${output}\n`)
   return 0
 }
 
