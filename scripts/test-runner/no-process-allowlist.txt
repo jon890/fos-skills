@@ -30,7 +30,6 @@ skills/orch/scripts/board/board-sync-pr.spec.ts
 skills/orch/scripts/board/board-sync-rows.spec.ts
 skills/orch/scripts/board/board-sync.spec.ts
 skills/orch/scripts/board/issues.spec.ts
-skills/orch/scripts/cleanup/handoff-cleanup.spec.ts
 skills/orch/scripts/doctor/migrate-hooks.spec.ts
 skills/orch/scripts/lib/board/distribute-issue.spec.ts
 skills/orch/scripts/lib/board/issues-command.spec.ts
@@ -43,8 +42,6 @@ skills/orch/scripts/lib/distribution/distribute-tick-config.spec.ts
 skills/orch/scripts/lib/distribution/distribute-tick-receive.spec.ts
 skills/orch/scripts/lib/distribution/distribute-tick-resend.spec.ts
 skills/orch/scripts/lib/distribution/distribute-tick.spec.ts
-skills/orch/scripts/lib/multi-mac/multi-mac-wrapper.spec.ts
-skills/orch/scripts/lib/pr/feature-evidence.spec.ts
 skills/orch/scripts/loop/orch-loop-auto-merge.spec.ts
 skills/orch/scripts/loop/orch-loop-ci.spec.ts
 skills/orch/scripts/loop/orch-loop-conflict.spec.ts
