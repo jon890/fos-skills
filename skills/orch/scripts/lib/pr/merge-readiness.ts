@@ -4,14 +4,14 @@
 // 읽는 순서는 READ_ORDER 다. 머지 전 검사의 gh 호출 순서와 같다. core 가 달라는 값 가운데 이 순서로 가장 앞의 값 하나를 읽고 다시 묻는다.
 // 그래서 앞 값에 따라 생기는 값(영수증, 인정 커밋, base 마이그레이션)이 지금 자리에서 읽히고, HEAD 가 다른 값을 읽으면 뒤 값을 읽지 않는다.
 // gh 와 git 의 인자, cwd, 캐시 옵션은 옮기기 전 호출과 같다. 테스트의 가짜 실행기가 인자로 응답을 고른다.
-// 보류 이유는 읽을 때 비공개 낱말을 위치로 바꾸고(redactLine), 나머지 이유와 알림 줄은 돌려주기 직전에 가린다(mask).
+// 이유와 알림 줄은 돌려주기 직전에 비공개 낱말을 가린다(mask).
 
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkPublicMerge, mergeProblem } from '../records/knowledge-public-merge.ts'
 import { PUBLIC_DIR } from '../../core/knowledge-public.ts'
 import { readKeys } from '../../core/config-zone.ts'
-import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, prHold, watchedDirs } from '../../core/auto-merge.ts'
+import { autoMergeConfig, DEFAULT_REVIEW_MAX_ROUNDS, watchedDirs } from '../../core/auto-merge.ts'
 import { actionsIds, checkName, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES, hasCancelled, headCheckRows, rollupMissesCompletedRun, rulesRequire } from '../../core/checks.ts'
 import type { RequiredRule } from '../../core/config-keys.ts'
 import { cleanLog } from '../../core/ci-log.ts'
@@ -36,13 +36,12 @@ import type { PrTextKind } from '../github/port.ts'
 import { git as repoGit, mainCheckout } from '../git.ts'
 import { orcaJson } from '../orca.ts'
 import { oneLine } from '../output.ts'
-import { findingsText, mask, readPrivateWords, redactLine, repoVisibility, textFindings } from '../private-words.ts'
+import { findingsText, mask, readPrivateWords, repoVisibility, textFindings } from '../private-words.ts'
 import { NO_LIMIT_MS, run } from '../proc.ts'
 import type { RunResult } from '../proc.ts'
 import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus } from './pr-files.ts'
 import { addedPaths, pullRequestFiles } from './reservations.ts'
 import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, repoWriter, reviewCapAckLine, reviewCapConfirmMarker, reviewCapExceededLine, reviewRounds } from '../review/review-bot.ts'
-import { specReadError, specTargets } from './spec-targets.ts'
 import { APPROVAL_STATES, lookupWorkerTerminals } from '../worker/worker-terminal.ts'
 
 export type { ConditionKind, Reason, ReasonKind, ReadinessAsk, ReadinessSnapshot } from '../../core/merge-readiness.ts'
@@ -96,8 +95,6 @@ export const READ_ORDER: readonly FactName[] = [
   'publicMerge',
   'baseMigrations',
   'privateWords',
-  'holdBody',
-  'specHold',
   'boardItems',
   'issueLink',
 ]
@@ -360,7 +357,7 @@ function inheritedReviewQuota(c: ReadContext): Fact<Facts['inheritedReviewQuota'
   return { ok: true, value: names, head }
 }
 
-// 보드가 없으면 빈 목록이다. 그 밖의 읽기 실패는 보류가 없는 것으로 판단하지 않는다
+// 보드가 없으면 빈 목록이다. 그 밖의 읽기 실패는 이슈 연결을 확인할 수 없다고 알린다
 export function readReadinessBoard(repo: string): Fact<Facts['boardItems']> {
   const file = boardPath(repo)
   try {
@@ -659,25 +656,6 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
       for (const row of rows) found.push(...textFindings(row.body, words, `${source.label} ${row.id}`))
     }
     return { ok: true, value: { findings: found.length > 0 ? findingsText(found) : null, failed } }
-  },
-  // 본문을 지금 읽는다. 열린 뒤에 본문만 고쳐 보류를 적을 수 있어서 캐시를 쓰지 않는다
-  holdBody(c) {
-    const got = github().pulls.view(c.target.number, 'body', { shape: '.body' })
-    if (!got.ok) return fail('PR 본문을 읽지 못해 머지 보류 줄을 확인할 수 없다')
-    // 옛 명령이 받던 --jq .body 출력과 같게 끝 줄바꿈을 붙인다
-    const text = renderShape('.body', got.value) + '\n'
-    const hold = prHold(text)
-    const words = readPrivateWords()
-    return { ok: true, value: hold === null || words.length === 0 ? hold : redactLine(hold, words, 'PR 본문', text) }
-  },
-  specHold(c) {
-    if (!c.target.branch) return { ok: true, value: null }
-    const { targets, unreadable } = specTargets(c.target.repo)
-    if (unreadable.length > 0) return fail(specReadError(unreadable))
-    const target = targets.get(c.target.branch)
-    const hold = target?.hold ?? null
-    const words = readPrivateWords()
-    return { ok: true, value: hold === null || words.length === 0 ? hold : redactLine(hold, words, '지시서', target?.text ?? '') }
   },
   boardItems(c) {
     return readReadinessBoard(c.target.repo)

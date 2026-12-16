@@ -1577,19 +1577,6 @@ const MINE = { number: 7, author: { login: 'me' }, url: 'https://git.example.com
 const THEIRS = { number: 8, author: { login: 'other' }, url: 'https://git.example.com/owner/repo/pull/8' }
 
 describe('merge_queue 이벤트', () => {
-  test('대기 중 새로 붙은 보류 줄도 실제 머지 전에 확인한다', async (t) => {
-    const c = setup(t)
-    const specs = join(c.tmp, '.orch', 'specs')
-    mkdirSync(specs, { recursive: true })
-    const file = join(specs, 'spec-hold.md')
-    writeFileSync(file, '브랜치: `feat`\n')
-    hook(c, 'before-merge', `const { writeFileSync } = require('node:fs')\nwriteFileSync(${JSON.stringify(file)}, ${JSON.stringify('브랜치: `feat`\n머지 보류: 최종 확인 대기\n')})\n`)
-    const r = await c.runQueue({ '1': pr() }, ['1'])
-    assert.equal(r.code, 1, both(r))
-    has(r.stdout, 'GATE-HOLD 최종 확인 대기')
-    lacks(c.log(), 'pulls.merge')
-  })
-
   test('before-merge 중 Draft 로 전환한 PR 은 실제 머지 직전에 보류한다', async (t) => {
     const c = setup(t)
     hook(c, 'before-merge', stateHook(c, { '1': pr({ isDraft: true }) }))
@@ -1597,18 +1584,6 @@ describe('merge_queue 이벤트', () => {
     assert.equal(r.code, 1)
     has(r.stdout, 'GATE-HOLD draft PR 이다')
     assert.doesNotMatch(c.log(), /pr merge|pulls\.merge/)
-  })
-
-  test('before-merge 뒤에 생긴 보드 보류도 실제 머지를 막는다', async (t) => {
-    const c = setup(t)
-    const board = join(c.tmp, 'board.json')
-    config(c, { finish: { board } })
-    const items = [{ id: 'job', status: 'doing', pr: '#1', next: ['머지 보류: 최종 확인'] }]
-    hook(c, 'before-merge', `const { writeFileSync } = require('node:fs')\nwriteFileSync(${JSON.stringify(board)}, ${JSON.stringify(JSON.stringify({ items }))})\n`)
-    const r = await c.runQueue({ '1': pr() }, ['1'])
-    assert.equal(r.code, 1, both(r))
-    has(r.stdout, 'GATE-HOLD 보드 보류: 머지 보류: 최종 확인')
-    lacks(c.log(), 'pulls.merge')
   })
 
   test('before-merge 가 10 이면 그 PR 은 HOOK-REJECT 로 멈추고 머지하지 않는다', async (t) => {

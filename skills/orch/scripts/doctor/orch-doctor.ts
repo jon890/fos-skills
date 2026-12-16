@@ -48,6 +48,7 @@
 //     queue.auto_review 의 옛 문구 판정 키(pass, block, require, feature_head, fixed_after_block, fallback)는 INVALID-CONFIG 가 아니라 키마다
 //     LEGACY-REVIEW-KEY 경고다. 읽지 않으므로 지우라고 알린다. 종료 코드를 바꾸지 않는다.
 //     draft 로 CI 를 미루던 설정 키, 이벤트 핸들러, 오버레이와 공통 지시서 사본(specs/spec-common.md)의 `orch queue ready` 안내는 DRAFT-CI-RETIRED 로 알린다. 종료 코드를 바꾸지 않는다.
+//     HOLD-CHECK-RETIRED 는 옛 queue.hold_check 와 삭제 명령을 알린다. 종료 코드를 바꾸지 않는다.
 //     같은 두 파일에서 틀이 은퇴시킨 다른 문구는 RETIRED-TEXT <파일>:<줄> <종류> 로 알린다. 종류는 옛 orch() 셸 함수 정의(orch-function),
 //     같은 줄에 `orch paths tmp` 없이 PR 본문을 같은 문장의 $TMPDIR 이나 /tmp/ 에 두라는 줄(tmpdir-pr-body),
 //     준비됨을 status 로 보내라는 줄(ready-via-status)이다. `orch worker report` 로 준비됨을 보내라는 줄과 `보내지 않` 은 보지 않는다.
@@ -551,6 +552,7 @@ function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof 
   lines.push(...missingAdrReservation(repo, config))
   lines.push(...legacyReviewKeys(config))
   lines.push(...remoteLines(repo, config))
+  if (Object.hasOwn(config.queue ?? {}, 'hold_check')) lines.push(`HOLD-CHECK-RETIRED queue.hold_check 고칠 명령: ${orchWord()} config unset queue.hold_check`)
   if (Object.hasOwn(config.queue ?? {}, 'skipped_is_missing')) lines.push('DRAFT-CI-RETIRED queue.skipped_is_missing')
   if (Object.hasOwn(config.pipeline ?? {}, 'ready_slots')) lines.push('DRAFT-CI-RETIRED pipeline.ready_slots')
   const timeouts = config.hooks?.timeouts

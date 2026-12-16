@@ -1,0 +1,2 @@
+- 호환성: 지시서와 PR 본문, 보드의 옛 보류 줄 대신 Draft 로 머지를 보류해요. 지시서에는 보류 이유를 `merge.draft` 로 적어요.
+- Draft 와 Ready PR 에서 검사 실패를 같은 절차로 알려요. `orch doctor` 가 옛 `queue.hold_check` 설정의 삭제 명령을 안내해요.

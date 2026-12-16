@@ -43,7 +43,7 @@ import { allLaunches, readLaunch, type Launch } from '../lib/launch/launched.ts'
 import { orcaBin, orcaJson, withFull } from '../lib/orca.ts'
 import { run } from '../lib/proc.ts'
 import { short } from '../lib/output.ts'
-import { prepareFixDraftRelease, prepareLegacyFixRelease } from '../lib/board/fix-hold.ts'
+import { prepareFixDraftRelease } from '../lib/board/fix-hold.ts'
 import { workerRows, worktreePaths } from '../lib/worker/workers.ts'
 
 const USAGE = [
@@ -333,7 +333,6 @@ export function main(argv: string[]): number {
     return 2
   }
   let releaseDraft: (() => string | undefined) | undefined
-  let releaseLegacyHold: (() => void) | undefined
   if (values.ready !== undefined) {
     if (!/^[1-9][0-9]*$/.test(values.ready)) {
       err(`worker-report: --ready 는 PR 번호다: ${values.ready}`)
@@ -364,11 +363,6 @@ export function main(argv: string[]): number {
     } catch (e) {
       err(`worker-report: 수정 요청 Draft 를 확인하지 못했다: ${(e as Error).message}`)
       return 1
-    }
-    try {
-      releaseLegacyHold = prepareLegacyFixRelease(process.cwd(), values.ready, ids.dispatch, readyHead)
-    } catch (e) {
-      err(`worker-report: 수정 요청 보류를 확인하지 못했다: ${(e as Error).message}`)
     }
     body = [`준비됨 #${values.ready}, head ${readyHead}`, body].filter(Boolean).join('\n')
   } else if (values.head !== undefined) {
@@ -409,11 +403,6 @@ export function main(argv: string[]): number {
   } catch (e) {
     err(`worker-report: 준비 보고는 보냈지만 수정 요청 Draft 를 해제하지 못했다: ${(e as Error).message}`)
     return 1
-  }
-  try {
-    releaseLegacyHold?.()
-  } catch (e) {
-    err(`worker-report: 준비 보고는 보냈지만 수정 요청 보류를 풀지 못했다: ${(e as Error).message}`)
   }
   return 0
 }

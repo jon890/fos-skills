@@ -87,7 +87,6 @@ export function gateCases(): Record<string, Input> {
     // 상태 조회가 시간 초과로 끝난다. 머지 전 검사는 연결 실패로 보고 GATE-PENDING 이다
     'gate/timeout': gate({ before: [{ args: ['--json', 'state,headRefOid,headRefName,baseRefName,mergeable,mergeCommit'], code: 124, timedOut: true }] }),
     // 본문 단독 조회만 시간 초과로 끝난다. 머지 보류 확인 실패 이유가 나온다
-    'gate/hold-timeout': gate({ before: [{ args: ['--json', 'body'], code: 124, timedOut: true, stderr: 'HTTP 504\n' }] }),
     'gate/rules-fail': gate({ before: [{ args: ['repos/o/r/rules/branches/main'], code: 1, stderr: 'HTTP 500: boom\n' }] }),
     'gate/rules-plan-limited': gate({ before: [{ args: ['repos/o/r/rules/branches/main'], code: 1, stderr: 'HTTP 403: Upgrade to GitHub Pro or make this repository public to enable this feature.\n' }] }),
     // 취소된 체크가 같은 워크플로의 새 실행에 밀렸는지 실행 목록으로 본다

@@ -15,7 +15,6 @@ import { callIn, gateIn, queueIn } from '../../tests/helpers/queue-world.ts'
 import type { Bins, Done } from '../../tests/helpers/queue-world.ts'
 import { statefulRun, withFakeState } from '../../tests/fixtures/merge-queue-run.ts'
 import { main as mergeQueueMain } from './merge_queue.ts'
-import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from '../../tests/fixtures/codex-review.ts'
 import { main as orch } from '../../bin/orch.ts'
 import { throughEntry } from '../../tests/helpers/entry-start.ts'
@@ -166,87 +165,34 @@ describe('orch queue gate', () => {
     assert.match(r.stderr, /모르는 옵션: --skipped-is-missing/)
   })
 
-  for (const line of ['머지 보류: real 확인 전', '- **머지 보류:** real 확인 전', '머지 보류:']) {
-    test(`보류 줄이 있으면 gate 는 안내하고 merge 는 거절한다: ${line}`, async (t) => {
-      const c = setup(t)
-      writeFileSync(join(c.tmp, '.orch', 'specs', 'spec-hold.md'), `브랜치: \`feat\`\n${line}\n`)
-      for (const invoke of [gate, queue]) {
-        const r = await invoke(c, { '1': pr() }, 0)
-        assert.equal(r.code, invoke === gate ? 0 : 1, both(r))
-        assert.match(r.stdout, invoke === gate ? /^HOLD (real 확인 전|이유 없음)$/m : /GATE-HOLD (real 확인 전|이유 없음)/)
-        if (invoke === gate) assert.match(r.stdout, /^GATE-OK 1$/m)
-        assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge|pulls\.merge/)
-      }
-    })
-  }
-
-  test('PR 본문에만 보류 줄이 있어도 gate 는 안내하고 merge 는 거절한다', async (t) => {
-    const c = setup(t)
-    const body = `${BODY}\n\n- 머지 보류: 본문의 배포 대기\n`
-    const g = await gate(c, { '1': pr({ body }) }, 0)
-    assert.equal(g.code, 0, both(g))
-    assert.match(g.stdout, /^GATE-OK 1$/m)
-    assert.match(g.stdout, /^HOLD 본문의 배포 대기$/m)
-    const q = await queue(c, { '1': pr({ body }) }, 0)
-    assert.equal(q.code, 1, both(q))
-    assert.match(q.stdout, /GATE-HOLD 본문의 배포 대기/)
-    assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge|pulls\.merge/)
-  })
-
-  test('지시서, 본문, 보드 보류와 여러 줄의 출력을 모두 확인한다', async (t) => {
+  test('Ready PR 의 지시서, 본문, 보드에 옛 보류 줄이 있어도 머지한다', async (t) => {
     const c = setup(t)
     writeFileSync(join(c.tmp, '.orch', 'specs', 'spec-hold.md'), '브랜치: `feat`\n머지 보류: 지시서 이유\n')
     const board = join(c.tmp, 'board.json')
     writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ finish: { board } }))
     writeFileSync(board, JSON.stringify({ items: [{ id: 'job', status: 'doing', pr: '#1', next: ['머지 보류: 보드 이유'] }] }))
     const state = { '1': pr({ body: `${BODY}\n- 머지 보류: 본문 이유\n` }) }
-    const reasons = ['지시서 이유', '본문 이유', '보드 보류: 머지 보류: 보드 이유']
     const g = await gate(c, state, 0)
     assert.equal(g.code, 0, both(g))
-    assert.deepEqual(
-      g.stdout.split('\n').filter((line) => line.startsWith('HOLD ')),
-      reasons.map((reason) => `HOLD ${reason}`),
-    )
+    assert.match(g.stdout, /^GATE-OK 1$/m)
+    assert.doesNotMatch(g.stdout, /^HOLD /m)
     const q = await queue(c, state, 0)
-    assert.equal(q.code, 1, both(q))
-    assert.deepEqual(
-      q.stdout.split('\n').filter((line) => line.startsWith('GATE-HOLD ')),
-      reasons.map((reason) => `GATE-HOLD ${reason}`),
-    )
-    assert.equal(queueReason(q), `머지 보류: ${reasons.join('; ')}`)
-    assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge|pulls\.merge/)
-    const c2 = setup(t)
-    const none = await gate(c2, { '1': pr() }, 0)
-    assert.doesNotMatch(none.stdout, /^HOLD /m)
+    assert.equal(q.code, 0, both(q))
+    assert.match(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pulls\.merge/)
   })
 
-  test('보드 보류만 있어도 직접 머지를 막는다', async (t) => {
-    const c = setup(t)
-    const board = join(c.tmp, 'board.json')
-    writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ finish: { board } }))
-    writeFileSync(board, JSON.stringify({ items: [{ id: 'job', status: 'doing', branch: 'feat', next: ['머지 보류: 확인 대기'] }] }))
-    const q = await queue(c, { '1': pr() }, 0)
-    assert.equal(q.code, 1, both(q))
-    assert.match(q.stdout, /^GATE-HOLD 보드 보류: 머지 보류: 확인 대기$/m)
-    assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge|pulls\.merge/)
-  })
-
-  test('세 보류 조회가 실패하면 머지 전 검사는 모두 알리고 직접 머지는 멈춘다', async (t) => {
+  test('지시서 폴더를 읽을 수 없어도 Ready PR 의 머지 판단을 계속한다', async (t) => {
     const c = setup(t)
     const specs = join(c.tmp, 'unreadable-specs')
-    const board = join(c.tmp, 'board.json')
-    writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ finish: { board, specs_dir: specs } }))
+    writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ finish: { specs_dir: specs } }))
     writeFileSync(specs, '')
-    writeFileSync(board, '{')
-    const state = { '1': pr({ body_view_fails: true }) }
+    const state = { '1': pr() }
     const g = await gate(c, state, 0)
     assert.equal(g.code, 0, both(g))
-    assert.deepEqual(g.stdout.match(/^HOLD (지시서|PR 본문|보드)/gm), ['HOLD 지시서', 'HOLD PR 본문', 'HOLD 보드'])
-    assert.match(g.stdout, /^HOLD 지시서.*unreadable-specs: ENOTDIR/m)
+    assert.match(g.stdout, /^GATE-OK 1$/m)
+    assert.doesNotMatch(g.stdout, /^HOLD /m)
     const q = await queue(c, state, 0)
-    assert.equal(q.code, 1, both(q))
-    assert.match(queueReason(q), /지시서를 읽지 못해.*PR 본문을 읽지 못해.*보드를 읽지 못했다/)
-    assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge|pulls\.merge/)
+    assert.equal(q.code, 0, both(q))
   })
 
   test('Draft 는 머지 전 검사를 통과하고 머지 큐는 체크를 읽기 전에 보류한다', async (t) => {
@@ -276,83 +222,14 @@ describe('orch queue gate', () => {
     assert.equal(queueReason(q), '스레드 조회 실패')
   })
 
-  test('앞 Run 의 지시서 보류를 gate 와 merge 가 함께 따른다', async (t) => {
+  test('Draft 상태에서도 CI 와 미해결 스레드 이유를 모두 내고 실패한다', async (t) => {
     const c = setup(t)
-    const state = join(c.tmp, '.orch', 'state', 'loop-runs')
-    mkdirSync(state, { recursive: true })
-    for (const [run, hold] of [
-      ['first', '먼저 등록한 Run'],
-      ['later', '나중 Run'],
-    ]) {
-      const dir = join(c.tmp, run)
-      mkdirSync(dir)
-      writeFileSync(join(dir, 'spec-hold.md'), `브랜치: \`feat\`\n머지 보류: ${hold}\n`)
-      writeFileSync(join(state, `${run}.json`), JSON.stringify({ run, specs_dir: dir, registered_at: run === 'first' ? '2026-01-01' : '2026-01-02' }))
-    }
-    for (const invoke of [gate, queue]) {
-      const r = await invoke(c, { '1': pr() }, 0)
-      assert.equal(r.code, invoke === gate ? 0 : 1, both(r))
-      assert.match(r.stdout, invoke === gate ? /^HOLD 먼저 등록한 Run$/m : /GATE-HOLD 먼저 등록한 Run/)
-    }
-  })
-
-  test('설정한 지시서 폴더도 gate 와 merge 가 확인한다', async (t) => {
-    const c = setup(t)
-    mkdirSync(join(c.tmp, 'custom-specs'))
-    writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ finish: { specs_dir: 'custom-specs' } }))
-    writeFileSync(join(c.tmp, 'custom-specs', 'spec-hold.md'), '브랜치: `feat`\n머지 보류: 백업 대기\n')
-    for (const invoke of [gate, queue]) {
-      const r = await invoke(c, { '1': pr() }, 0)
-      assert.equal(r.code, invoke === gate ? 0 : 1, both(r))
-      assert.match(r.stdout, invoke === gate ? /^HOLD 백업 대기$/m : /GATE-HOLD 백업 대기/)
-    }
-  })
-
-  test('워크트리에서도 주 checkout 의 상대경로 지시서를 찾는다', async (t) => {
-    const c = setup(t)
-    const root = c.tmp
-    // gh 는 메모리 모델로 두고 git 은 git 메모리 가짜의 임시 저장소를 읽게 한다
-    const memory = new MemoryGit()
-    const git = (...args: string[]) => {
-      const result = memory.run(['-C', root, ...args])
-      assert.equal(result.code, 0, result.stderr)
-    }
-    git('init', '-q', '-b', 'main')
-    git('commit', '--allow-empty', '-q', '-m', 'init')
-    const worktree = join(root, 'linked-worktree')
-    git('worktree', 'add', '--detach', worktree, 'HEAD')
-    mkdirSync(join(root, 'custom-specs'))
-    writeFileSync(join(root, '.orch', 'config.json'), JSON.stringify({ finish: { specs_dir: 'custom-specs' } }))
-    writeFileSync(join(root, 'custom-specs', 'spec-hold.md'), '브랜치: `feat`\n머지 보류: 주 checkout 의 확인 대기\n')
-    c.bins = { ...c.bins, git: (argv, opts) => memory.run(argv.slice(1), opts) }
-    c.env.MERGE_QUEUE_FAKE_GIT = '0'
-    c.tmp = worktree
-    for (const invoke of [gate, queue]) {
-      const r = await invoke(c, { '1': pr() }, 0)
-      assert.equal(r.code, invoke === gate ? 0 : 1, both(r))
-      assert.match(r.stdout, invoke === gate ? /^HOLD 주 checkout 의 확인 대기$/m : /GATE-HOLD 주 checkout 의 확인 대기/)
-    }
-  })
-
-  test('보류 중에도 CI 와 미해결 스레드 이유를 모두 내고 실패한다', async (t) => {
-    const c = setup(t)
-    writeFileSync(join(c.tmp, '.orch', 'specs', 'spec-hold.md'), '브랜치: `feat`\n머지 보류: 배포 대기\n')
-    const r = await gate(c, { '1': pr({ statusCheckRollup: FAILED }) }, 2)
+    const r = await gate(c, { '1': pr({ isDraft: true, statusCheckRollup: FAILED }) }, 2)
     assert.equal(r.code, 1, both(r))
     assert.match(r.stdout, /^GATE-FAIL 1$/m)
     assert.match(r.stdout, /실패한 체크 1 개/)
     assert.match(r.stdout, /미해결 리뷰 스레드 2 개/)
-    assert.match(r.stdout, /^HOLD 배포 대기$/m)
-  })
-
-  test('다른 브랜치의 보류 줄은 gate 와 merge 를 막지 않는다', async (t) => {
-    const c = setup(t)
-    writeFileSync(join(c.tmp, '.orch', 'specs', 'spec-other.md'), '브랜치: `other`\n머지 보류: 다른 작업\n')
-    for (const invoke of [gate, queue]) {
-      const r = await invoke(c, { '1': pr() }, 0)
-      assert.equal(r.code, 0, both(r))
-      assert.doesNotMatch(r.stdout, /GATE-HOLD/)
-    }
+    assert.match(r.stdout, /^HOLD draft PR/m)
   })
 
   test('걸리면 GATE-FAIL 과 이유를 한 줄씩 내고 종료 코드 1 이다. 이유는 모두 모은다', async (t) => {
@@ -1647,15 +1524,6 @@ describe('orch queue gate', () => {
       assert.equal(g.code, 0, both(g))
       assert.match(g.stdout, /통합 테스트 생략 core: .*\*\*\*/)
       assert.ok(!g.stdout.toLowerCase().includes(WORD), both(g))
-    })
-
-    test('보류 이유에 낱말이 있으면 값 대신 위치를 쓴다', async (t) => {
-      const c = withWords(setup(t))
-      const body = `${BODY}\n\n- 머지 보류: ${WORD} 서버 확인 전\n`
-      const g = await gate(c, { '1': pr({ body }), _visibility: 'PRIVATE' }, 0)
-      assert.equal(g.code, 0, both(g))
-      assert.match(g.stdout, /^HOLD 비공개 낱말이 있어 값을 생략한다\(PR 본문 9번째 줄\)$/m)
-      assert.ok(!g.stdout.includes(WORD), both(g))
     })
   })
 

@@ -23,8 +23,7 @@ const clean: FactValues = {
   mergeable: { ok: true, value: 'MERGEABLE' },
   newPlanDirs: { ok: true, value: [] },
   body: { ok: true, value: '', head: HEAD },
-  holdBody: { ok: true, value: null },
-  specHold: { ok: true, value: null },
+
   boardItems: { ok: true, value: [] },
 }
 const full: ReadinessAsk = { scope: 'full' }
@@ -44,7 +43,7 @@ test('모든 값이 통과면 이유가 없고 summary 는 머지 전 검사 로
 
 test('값이 없으면 범위 안의 조건이 달라는 값을 need 로 돌려준다', () => {
   const judged = judgeReadiness({ pr: snap().pr, facts: {} }, policy, full)
-  assert.deepEqual(new Set(judged.need), new Set(['checks', 'specHold', 'boardItems', 'threads', 'holdBody', 'mergeable', 'body', 'newPlanDirs']))
+  assert.deepEqual(new Set(judged.need), new Set(['checks', 'boardItems', 'threads', 'mergeable', 'body', 'newPlanDirs']))
   const first = judgeReadiness({ pr: snap().pr, facts: {} }, policy, { scope: 'light', stopAtFirst: true })
   assert.deepEqual(first.need, ['checks'])
 })
@@ -116,8 +115,8 @@ test('HEAD 가 다른 값이 있으면 다른 이유를 버리고 head 이유 �
   const judged = judgeReadiness(s, policy, full)
   assert.deepEqual(judged.reasons, [{ code: 'head', kind: 'head', stage: 'ready', text: `검사 중 HEAD 가 바뀌었다 checked=${HEAD.slice(0, 8)} now=${OTHER.slice(0, 8)}`, wait: 'HEAD 가 바뀌었다' }])
   // 어느 값에서 걸려도 code 와 문구는 하나다. HEAD 를 읽지 못했으면 now 는 ? 다
-  for (const name of ['checks', 'reviewRollup', 'files', 'holdBody'] as const) {
-    const value = name === 'checks' ? [pass] : name === 'files' ? [] : name === 'holdBody' ? null : []
+  for (const name of ['checks', 'reviewRollup', 'files'] as const) {
+    const value = name === 'checks' ? [pass] : []
     const other = judgeReadiness(snap({ [name]: { ok: true, value, head: '' } }), policy, full).reasons
     assert.deepEqual(
       other.map((r) => [r.code, r.text]),
@@ -125,37 +124,6 @@ test('HEAD 가 다른 값이 있으면 다른 이유를 버리고 head 이유 �
       name,
     )
   }
-})
-
-test('보류는 merge 단계다. blocksReady 는 false, blocksMerge 는 true 다', () => {
-  const s = snap({ specHold: { ok: true, value: '배포 대기' } })
-  const judged = judgeReadiness(s, policy, full)
-  assert.deepEqual(
-    judged.reasons.map((r) => [r.code, r.stage, r.text, r.wait]),
-    [['hold-spec', 'merge', '배포 대기', '지시서 보류: 배포 대기']],
-  )
-  assert.equal(blocksReady(judged), false)
-  assert.equal(blocksMerge(judged), true)
-  assert.equal(blocksReady(judgeReadiness(snap({ threads: { ok: true, value: '1' } }), policy, full)), true)
-})
-
-test('지시서, 본문, 보드 보류를 모두 내고 조회 실패도 보류 단계로 알린다', () => {
-  const board = [{ id: 'x', branch: 'feat/x', status: 'doing', next: ['머지 보류: 사용자 확인'] }]
-  const s = snap({ specHold: { ok: true, value: '지시서' }, holdBody: { ok: true, value: '본문' }, boardItems: { ok: true, value: board } })
-  assert.deepEqual(texts(s), ['지시서', '본문', '보드 보류: 머지 보류: 사용자 확인'])
-  const lookup = snap({
-    holdBody: { ok: false, error: '본문 조회 실패' },
-    boardItems: { ok: false, error: '보드 조회 실패' },
-    specHold: { ok: true, value: '지시서' },
-  })
-  assert.deepEqual(
-    judgeReadiness(lookup, policy, { scope: 'full', only: ['hold'] }).reasons.map((r) => [r.kind, r.stage, r.text]),
-    [
-      ['hold', 'merge', '지시서'],
-      ['lookup', 'merge', '본문 조회 실패'],
-      ['lookup', 'merge', '보드 조회 실패'],
-    ],
-  )
 })
 
 test('Draft 는 준비됨을 막지 않고 머지만 보류한다', () => {
@@ -174,7 +142,6 @@ test('light 범위의 이유는 full 이유 가운데 light 조건의 것과 같
     {
       threads: { ok: true, value: '1' },
       mergeable: { ok: true, value: 'CONFLICTING' },
-      specHold: { ok: true, value: '보류' },
     },
     { draft: true },
   )
@@ -186,15 +153,16 @@ test('light 범위의 이유는 full 이유 가운데 light 조건의 것과 같
   )
 })
 
-test('stopAtFirst 는 평가 순서의 첫 이유에서 멈춘다', () => {
-  const s = snap({ threads: { ok: true, value: '1' }, specHold: { ok: true, value: '보류' } })
-  assert.deepEqual(texts(s, { scope: 'light', stopAtFirst: true }), ['보류'])
+test('stopAtFirst 는 실패한 CI 를 미해결 스레드보다 먼저 알린다', () => {
+  const failed = { name: 'Tests', status: 'COMPLETED', conclusion: 'FAILURE' }
+  const s = snap({ threads: { ok: true, value: '1' }, checks: { ok: true, value: [failed], head: HEAD } })
+  assert.match(texts(s, { scope: 'light', stopAtFirst: true })[0], /실패한 체크/)
 })
 
-test('only 와 skip 은 조건의 종류로 고른다', () => {
-  const s = snap({ threads: { ok: true, value: '1' }, specHold: { ok: true, value: '보류' } })
-  assert.deepEqual(texts(s, { scope: 'full', only: ['hold'] }), ['보류'])
-  assert.deepEqual(texts(s, { scope: 'full', skip: ['hold'] }), ['미해결 리뷰 스레드 1 개'])
+test('only 와 skip 은 Draft 와 스레드 조건을 각각 고른다', () => {
+  const s = snap({ threads: { ok: true, value: '1' } }, { draft: true })
+  assert.match(texts(s, { scope: 'full', only: ['draft'] })[0], /^draft PR/)
+  assert.deepEqual(texts(s, { scope: 'full', skip: ['draft'] }), ['미해결 리뷰 스레드 1 개'])
 })
 
 test('리뷰는 리뷰 체크가 success 면 영수증을 달라지 않고, 아니면 영수증을 달라 판단한다', () => {
@@ -303,7 +271,7 @@ test('리뷰 설정 없음은 리뷰 설정이 있으면 걸리지 않고, 없�
   const rollup = [{ name: 'Review', status: 'COMPLETED', conclusion: 'SUCCESS' }]
   assert.equal(firstWait(snap({ reviewRollup: { ok: true, value: rollup } }), loop, { ...loopPolicy, review }), null)
   // 설정 DECISION11: 값을 읽기 전에 걸려 스레드와 PR 조회를 달라고 하지 않는다
-  const bare: ReadinessSnapshot = { pr: snap().pr, facts: { checks: snap().facts.checks, specHold: { ok: true, value: null }, boardItems: { ok: true, value: [] } } }
+  const bare: ReadinessSnapshot = { pr: snap().pr, facts: { checks: snap().facts.checks, boardItems: { ok: true, value: [] } } }
   const judged = judgeReadiness(bare, loopPolicy, loop)
   assert.deepEqual([judged.reasons[0]?.code, judged.need], ['review-config', []])
 })
@@ -324,10 +292,9 @@ test('stopAtFirst 로 물으면 첫 이유가 루프의 지금 판단 순서를 
   const all = snap(
     {
       checks: { ok: true, value: failed, head: HEAD },
-      specHold: { ok: true, value: '지시서 이유' },
+
       boardItems: { ok: true, value: board },
       threads: { ok: true, value: '3' },
-      holdBody: { ok: true, value: '본문 이유' },
     },
     { draft: true },
   )
@@ -335,14 +302,10 @@ test('stopAtFirst 로 물으면 첫 이유가 루프의 지금 판단 순서를 
   assert.equal(firstWait(snap({ ...all.facts }, { draft: false })), 'CI failed')
   const ok = { checks: clean.checks }
   assert.equal(firstWait(snap({ ...all.facts, ...ok }), { ...loop, auto: { attempted: true } }), '이미 건 HEAD')
-  assert.equal(firstWait(snap({ ...all.facts, ...ok })), '지시서 보류: 지시서 이유')
-  assert.equal(firstWait(snap({ ...all.facts, ...ok, specHold: clean.specHold })), '보드 보류: 머지 보류: 보드 이유')
-  // 리뷰 설정이 없으면 보드 보류 바로 뒤에서 멈춘다(설계 DECISION11). 있으면 스레드, 본문 보류 순서다
-  const cleared = { ...all.facts, ...ok, specHold: clean.specHold, boardItems: clean.boardItems }
+  const cleared = { ...all.facts, ...ok }
   assert.equal(firstWait(snap(cleared)), '자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다')
   const reviewed = { ...loopPolicy, review: { trustedBots: null, checks: ['Review'] } as unknown as ReadinessPolicy['review'] }
   assert.equal(firstWait(snap(cleared), loop, reviewed), '미해결 스레드 3')
-  assert.equal(firstWait(snap({ ...cleared, threads: clean.threads }), loop, reviewed), 'PR 본문 보류: 본문 이유')
   // 체크 조회 실패는 값의 wait 가 첫 이유다
   assert.equal(firstWait(snap({ checks: { ok: false, error: 'CI 없음', wait: 'CI 없음' } })), 'CI 없음')
 })
@@ -359,8 +322,6 @@ test('조건 표의 대기 문구는 고정 목록과 같고 work-board 의 WAIT
     [snap({ checks: { ok: true, value: pending, head: HEAD } })],
     [snap({ checks: { ok: true, value: [], head: HEAD } })],
     [snap(), { ...loop, auto: { attempted: true } }],
-    [snap({ specHold: { ok: true, value: '이유' } })],
-    [snap({ boardItems: { ok: true, value: [{ id: 'x', branch: 'feat/x', status: 'doing', next: ['머지 보류: 이유'] }] } })],
     [snap({ threads: { ok: true, value: '2' } }), loop, { ...loopPolicy, review }],
     [snap()],
     [snap({ reviewRollup: { ok: true, value: [] }, inheritedReviewQuota: { ok: true, value: [] } }), loop, { ...loopPolicy, review }],
@@ -371,8 +332,6 @@ test('조건 표의 대기 문구는 고정 목록과 같고 work-board 의 WAIT
     'CI pending',
     'CI pending',
     '이미 건 HEAD',
-    '지시서 보류: 이유',
-    '보드 보류: 머지 보류: 이유',
     '미해결 스레드 2',
     '자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다',
     `HEAD ${HEAD.slice(0, 8)} 에 리뷰 체크(Review) 성공이 없다`,
@@ -381,8 +340,8 @@ test('조건 표의 대기 문구는 고정 목록과 같고 work-board 의 WAIT
   // 체크 조회 실패의 wait 는 루프가 값에 붙여 넘긴다(설계 「조건 표」)
   for (const wait of ['CI 없음', 'CI 규칙을 읽지 못했다']) assert.notEqual(waitText(wait), wait)
   // 정규식이 없어 창에 그대로 보이는 문구
-  const shown = waits([[snap({ holdBody: { ok: true, value: '이유' } }), loop, { ...loopPolicy, review }], [snap({ threads: { ok: true, value: '0', head: OTHER } })]])
-  assert.deepEqual(shown, ['PR 본문 보류: 이유', 'HEAD 가 바뀌었다'])
+  const shown = waits([[snap({ threads: { ok: true, value: '0', head: OTHER } })]])
+  assert.deepEqual(shown, ['HEAD 가 바뀌었다'])
   for (const wait of shown) assert.equal(waitText(wait), wait)
 })
 

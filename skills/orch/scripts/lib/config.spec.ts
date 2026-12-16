@@ -180,7 +180,9 @@ describe('삭제한 설정', () => {
 })
 
 describe('queue 절의 키', () => {
-  const QUEUE_KEYS = Object.keys(CONFIG_KEYS.queue)
+  const QUEUE_KEYS = Object.entries(CONFIG_KEYS.queue)
+    .filter(([, def]) => !('status' in def && def.status === 'legacy'))
+    .map(([key]) => key)
   test('overlay.md 「마무리 설정 파일」 표의 queue 행 둘째 열의 키 집합과 같다', () => {
     const text = readFileSync(OVERLAY, 'utf8')
     const start = text.indexOf('## 마무리 설정 파일')
@@ -194,17 +196,14 @@ describe('queue 절의 키', () => {
       for (const match of cells[2].matchAll(/`([a-z_]+)`/g)) documented.add(match[1])
     }
     assert.ok(documented.size > 0, 'queue 행을 찾지 못했다')
-    assert.deepEqual(QUEUE_KEYS.filter((key) => key !== 'skipped_is_missing').sort(), [...documented].sort())
+    assert.deepEqual([...QUEUE_KEYS].sort(), [...documented].sort())
   })
 
   test('merge-with-finish 가 머지 큐 옵션으로 바꾸는 표들의 키를 합치면 QUEUE_KEYS 에서 루프와 머지 전 검사 전용 키, 공통 CI 설정과 옛 키를 뺀 집합과 같고 표끼리 겹치지 않는다', () => {
     const tables = [QUEUE_VALUES, QUEUE_FLAGS, QUEUE_REPEATED, QUEUE_GROUPS, QUEUE_NAMED].map((table) => Object.keys(table))
     const union = tables.flat()
     assert.equal(new Set(union).size, union.length, `두 표에 든 키가 있다: ${union.join(', ')}`)
-    assert.deepEqual(
-      [...union].sort(),
-      QUEUE_KEYS.filter((key) => key !== 'skipped_is_missing' && !QUEUE_LOOP_KEYS.includes(key) && !QUEUE_GATE_KEYS.includes(key) && !QUEUE_READINESS_KEYS.includes(key)).sort(),
-    )
+    assert.deepEqual([...union].sort(), QUEUE_KEYS.filter((key) => !QUEUE_LOOP_KEYS.includes(key) && !QUEUE_GATE_KEYS.includes(key) && !QUEUE_READINESS_KEYS.includes(key)).sort())
   })
 
   test('queue 절은 required, method, docs_glob 이 함께 통과하고 모르는 키(requird)는 ConfigError 다', () => {

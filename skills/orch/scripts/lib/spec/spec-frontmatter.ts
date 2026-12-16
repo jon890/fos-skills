@@ -32,7 +32,6 @@ import type * as Yaml from 'yaml'
 import type { Document, LineCounter, Node as YamlNode } from 'yaml'
 import type * as Z from 'zod'
 import { parseFeatureStagesWithError } from '../../core/feature-stages.ts'
-import { HOLD_LINE } from '../../core/auto-merge.ts'
 import { outsideFences } from './common-rules.ts'
 import { taskFirstLine } from '../../core/text.ts'
 import { TEMP_PATH } from './temp-path.ts'
@@ -100,7 +99,7 @@ function buildSchema(z: typeof Z) {
     merge: z
       .strictObject({
         by: z.enum(['coordinator', 'human']).optional(),
-        hold: text.optional(),
+        hold: z.unknown().optional(),
         draft: text.optional(),
         ready_when: text.optional(),
       })
@@ -246,13 +245,22 @@ const ANYWHERE: [string, RegExp][] = [
   ['허락', field('허락')],
   ['worker 선택', field('worker 선택')],
   ['담당', new RegExp(`${ITEM}담당(?:\\*\\*)?\\s*:.*\``)],
-  ['머지 보류', HOLD_LINE],
   ['번호 예약', field('번호 예약')],
   ['experiment', /^\s*(?:[-*]\s+)?(?:\*\*)?experiment(?:\*\*)?\s*:/],
   ['리뷰 PR', field('리뷰 PR')],
   ['검증 대상', field('검증 대상')],
   ['보드 항목 id', /^\s*(?:[-*]\s*)?보드 항목 id\s*:/],
 ]
+// 폐기 경고와 줄 형식 지시서 전환에서만 옛 보류 줄을 찾는다.
+const LEGACY_MERGE_HOLD = /^\s*(?:[-*]\s+)?(?:\*\*)?머지 보류(?:\*\*)?:(?:\*\*)?\s*(.*)$/
+
+export function legacyMergeHoldLines(body: string, bodyLine: number): { line: number; reason: string }[] {
+  return outsideFences(body.split(/\r?\n/)).flatMap((line, index) => {
+    const found = LEGACY_MERGE_HOLD.exec(line)
+    return found ? [{ line: bodyLine + index, reason: found[1].trim() || '이유 없음' }] : []
+  })
+}
+
 const HEAD_ONLY: [string, RegExp][] = [
   ['보드 항목', /^\s*(?:[-*]\s*)?보드 항목(?: 없음)?\s*:/],
   ['worker 역할', /^\s*(?:[-*]\s*)?worker 역할\s*:/],

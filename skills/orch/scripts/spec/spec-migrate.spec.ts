@@ -13,7 +13,7 @@ import { throughEntry } from '../../tests/helpers/entry-start.ts'
 import { inProcess } from '../../tests/helpers/in-process.ts'
 import { guessPermissions, main, migrateSpec } from './spec-migrate.ts'
 import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
-import { assignsMergeToHuman, boardIdOf, branchesOf, experimentOf, prRowLine, prRowOf, skipsPrReady, specHold } from '../lib/spec/spec.ts'
+import { assignsMergeToHuman, boardIdOf, branchesOf, experimentOf, prRowLine, prRowOf, skipsPrReady } from '../lib/spec/spec.ts'
 import { reserveRequestsOf } from '../lib/spec/spec-reserve.ts'
 import { reviewPrOfSpec, verifyTargetOfSpec } from '../lib/review/review.ts'
 
@@ -85,7 +85,7 @@ describe('migrateSpec', () => {
     assert.match(migrated.problems.join('\n'), /PR 줄 번호 하나를 적는다: 화면/)
   })
 
-  test('일반 작업 지시서를 바꾸면 프론트매터로 읽히고 브랜치, 보드, 보류, 기능 단계가 옛 판독과 같다', () => {
+  test('일반 작업 지시서를 바꾸면 옛 보류 이유가 merge.draft 로 옮겨지고 다른 작업 정보는 유지된다', () => {
     const migrated = migrateSpec(WORK, { permissions: ['push', 'pr-create'] })
     assert.deepEqual(migrated.problems, [])
     const read = readSpecFrontmatter(migrated.text!)
@@ -93,7 +93,8 @@ describe('migrateSpec', () => {
     if (read.format !== 'frontmatter') return
     assert.deepEqual(branchesOf(migrated.text!), branchesOf(WORK))
     assert.deepEqual(boardIdOf(migrated.text!), boardIdOf(WORK))
-    assert.equal(specHold(migrated.text!), specHold(WORK))
+    assert.equal(read.meta.merge?.draft, '사용자 확인 대기')
+    assert.doesNotMatch(read.body, /^머지 보류:/m)
     assert.equal(read.meta.common, '/specs/spec-common.md')
     assert.deepEqual(read.meta.paths, ['skills/orch/scripts/spec/**', 'docs/x.md'])
     assert.deepEqual(read.meta.worker, { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium', row: 'impl-explore', reason: '전환 도구를 만든다' })

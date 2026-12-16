@@ -57,7 +57,7 @@ export class RemovedConfigError extends ConfigError {}
 // 아래 queue 목록은 아는 키 목록이 아니라 그 키를 어느 문서가 적는지 나눈 목록이다
 
 // queue 절에서 상주 루프만 읽는 키. merge-with-finish 의 옵션 표(core/queue-options.ts)에는 없다
-export const QUEUE_LOOP_KEYS: readonly string[] = ['auto_merge', 'auto_review', 'hold_check', 'bot_prs']
+export const QUEUE_LOOP_KEYS: readonly string[] = ['auto_merge', 'auto_review', 'bot_prs']
 
 // queue 절에서 머지 전 검사(queue/steps/gate.ts)만 읽는 키. 머지 큐 옵션으로 바꾸지 않는다. 꼴은 core/integration-evidence.ts 가 판정한다
 export const QUEUE_GATE_KEYS: readonly string[] = ['integration_tests']

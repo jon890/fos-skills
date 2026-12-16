@@ -12,7 +12,7 @@ import { docOf, knownPath, problems } from './config-schema.ts'
 import { ConfigError } from './config.ts'
 import type { Config } from './config.ts'
 import { integrationRules } from './integration-evidence.ts'
-import { allowNoChecksOf, holdCheckOf } from './queue-settings.ts'
+import { allowNoChecksOf } from './queue-settings.ts'
 import { refreshSettings } from './refresh.ts'
 import { requiredNames } from '../lib/github/gh.ts'
 import { queueDefaults } from '../lib/queue/queue-defaults.ts'
@@ -30,7 +30,6 @@ const queue = (body: Record<string, unknown>): Config => ({ queue: body })
 
 test('빈 queue 절에서 읽는 곳은 옮기기 전과 같은 기본값을 쓴다', () => {
   assert.equal(allowNoChecksOf({}), false)
-  assert.equal(holdCheckOf({}), null)
   const auto = autoMergeConfig({})
   assert.equal(auto.enabled, false)
   assert.equal(auto.review, null)
@@ -40,7 +39,6 @@ test('빈 queue 절에서 읽는 곳은 옮기기 전과 같은 기본값을 쓴
 
 test('지금 받던 값은 같은 값으로 읽는다', () => {
   assert.equal(allowNoChecksOf(queue({ allow_no_checks: true })), true)
-  assert.equal(holdCheckOf(queue({ hold_check: ' 보류 ' })), ' 보류 ')
   // auto_merge 는 읽는 쪽이 null 을 생략으로 본다. 검사표는 지금처럼 null 을 거절한다
   assert.equal(autoMergeConfig(queue({ auto_merge: null })).enabled, false)
   assert.ok(problems(queue({ auto_merge: null })).some((p) => p.path === 'queue.auto_merge'))
@@ -53,8 +51,6 @@ test('지금 받던 값은 같은 값으로 읽는다', () => {
 
 test('읽는 키의 틀린 값은 한 꼴 문구로 거절한다', () => {
   throwsAt(() => allowNoChecksOf(queue({ allow_no_checks: null })), 'queue.allow_no_checks', 'null')
-  throwsAt(() => holdCheckOf(queue({ hold_check: 'a\nb' })), 'queue.hold_check', '"a\\nb"')
-  throwsAt(() => holdCheckOf(queue({ hold_check: '  ' })), 'queue.hold_check', '"  "')
   throwsAt(() => autoMergeConfig(queue({ auto_merge: 'yes' })), 'queue.auto_merge', '"yes"')
   throwsAt(() => autoMergeConfig(queue({ auto_review: null })), 'queue.auto_review', 'null')
   throwsAt(() => autoMergeConfig(queue({ auto_review: { zz: 1 } })), 'queue.auto_review.zz', '1')
@@ -67,6 +63,11 @@ test('읽는 키의 틀린 값은 한 꼴 문구로 거절한다', () => {
   throwsAt(() => integrationRules(queue({ integration_tests: [{ paths: 'x/**', command: 'c' }] })), 'queue.integration_tests[0].paths', '"x/**"')
   throwsAt(() => integrationRules(queue({ integration_tests: [{ paths: '<모듈>/a', command: 'c', modules: ['a b'] }] })), 'queue.integration_tests[0].modules', '["a b"]')
   throwsAt(() => allowNoChecksOf(queue({ zz: 1 })), 'queue.zz', '1')
+})
+
+test('폐기한 hold_check 키는 옛 값의 형식과 관계없이 설정 검사를 통과한다', () => {
+  for (const value of ['merge-hold', '', null, 4]) assert.deepEqual(problems(queue({ hold_check: value })), [])
+  assert.equal(docOf('queue', 'hold_check')?.status, 'legacy')
 })
 
 test('같은 절의 읽지 않는 키가 틀려도 읽는 곳은 멈추지 않는다', () => {

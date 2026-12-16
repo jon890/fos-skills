@@ -17,13 +17,6 @@ import { orchDir } from '../paths.ts'
 import { parseFeatureStages } from '../../core/feature-stages.ts'
 import { outsideFences } from './common-rules.ts'
 import { allows, readSpecFrontmatter, specDiagnostics, specOutputPaths, type Permission } from './spec-frontmatter.ts'
-import { specHold as legacySpecHold } from '../../core/auto-merge.ts'
-
-export function specHold(text: string): string | null {
-  const spec = readSpecFrontmatter(text)
-  if (spec.format === 'invalid') throw new Error(specDiagnostics(spec).join('\n'))
-  return spec.format === 'frontmatter' ? (spec.meta.merge?.draft ?? spec.meta.merge?.hold ?? null) : legacySpecHold(text)
-}
 
 // 줄 머리의 `브랜치: \`x\``. 목록 기호(-, *)와 굵은 글씨(**브랜치:**, **브랜치**:)를 모두 받는다.
 // 어느 꼴이라도 놓치면 그 지시서가 지워지지 않거나 워크트리가 만들어지지 않는다.

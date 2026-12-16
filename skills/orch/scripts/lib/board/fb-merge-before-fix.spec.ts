@@ -9,7 +9,6 @@ import { test, type TestContext } from 'node:test'
 import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
 import { memoryOf } from '../../../tests/fixtures/github-spec.ts'
 import { inProcess } from '../../../tests/helpers/in-process.ts'
-import { boardHold } from '../../core/auto-merge.ts'
 import { main as sendMain } from '../../worker/send-to-worker.ts'
 import { main as reportMain } from '../../worker/worker-report.ts'
 import { withGitHub } from '../github/port.ts'
@@ -79,7 +78,6 @@ test('수정 요청은 메일 전에 PR을 Draft로 바꾸고 새 원격 커밋�
     assert.equal(c.record().dispatch, 'ctx_1')
   })
   assert.equal(sent.code, 0, sent.stderr)
-  assert.equal(boardHold(c.item(), 42, 'github.com/o/r'), null)
 
   const unchanged = await c.ready()
   assert.equal(unchanged.code, 0, unchanged.stderr)
@@ -219,16 +217,15 @@ test('Ready 전환에 실패하면 기록을 보관하고 이미 Ready라면 다
   assert.equal(c.memory.calls.filter(({ method }) => method === 'pulls.setDraft').length, calls)
 })
 
-test('옛 방식의 수정 요청 보류 줄은 새 커밋의 준비 보고에서 해당 줄만 끝낸다', async (t) => {
+test('새 커밋의 준비 보고에서 옛 보드 줄을 변경하지 않는다', async (t) => {
   const c = setup(t)
   c.seed([{ text: `머지 보류: 수정 요청 #42 ${BEFORE} ctx_1 github.com/o/r 0a1b2c3d`, done: false }, MANUAL])
   c.pr.headRefOid = AFTER
   const ready = await c.ready()
   assert.equal(ready.code, 0, ready.stderr)
-  assert.equal(boardHold(c.item(), 42), MANUAL.text)
   assert.deepEqual(
     (c.item().details as { done: boolean }[]).map((line) => line.done),
-    [true, false],
+    [false, false],
   )
 })
 

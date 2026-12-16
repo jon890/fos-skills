@@ -1,16 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { linesRev, normalizeLines, type Line } from '../../../../../modules/work-board/item.ts'
-import { FIX_HOLD } from '../../core/auto-merge.ts'
-import { detailLines, type BoardItem } from '../../core/board-details.ts'
 import { isObject } from '../../core/json.ts'
-import { readBoard } from './board.ts'
-import { boardPath, writeBoard } from './board-file.ts'
-import { sameLinesPlan } from './board-ops.ts'
 import { apiTarget } from '../github/gh.ts'
 import { failureText, github, type RepoRef } from '../github/port.ts'
-import { git, mainCheckout } from '../git.ts'
+import { git } from '../git.ts'
 import { withOwnerLock } from '../owner-lock.ts'
 import { makeParent, pathOf } from '../paths.ts'
 
@@ -173,54 +167,4 @@ export function pruneFixDrafts(repo: string, openPrs: readonly { url: string; nu
     for (const key of expired) delete current[key]
     writeDrafts(file, current)
   })
-}
-
-function details(item: BoardItem): Line[] {
-  return normalizeLines(item.details ?? []).filter((line) => line.text.trim())
-}
-
-// 보드의 다른 줄과 동시에 고칠 때는 새 줄 목록을 읽고 다시 판정한다.
-function edit(file: string, change: (items: BoardItem[]) => { item: BoardItem; lines: Line[] } | null): void {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const next = change(readBoard(file))
-    if (!next) return
-    const done = writeBoard(file, sameLinesPlan(next.item.id, linesRev(next.item), [{ kind: 'set', id: next.item.id, exact: true, detail: detailLines(next.lines) }]))
-    if (done.result.ok) return
-    if (attempt === 0 && done.result.refusal.kind === 'retry-later') continue
-    throw new Error(done.stderr.trim() || `보드 명령 종료 코드 ${done.code}`)
-  }
-}
-
-// 메일 전의 보류를 기억하고, 메일이 전달된 뒤에도 같은 요청이 열려 있을 때만 끝낸다.
-export function prepareLegacyFixRelease(repo: string, pr: string, dispatch: string, head: string): (() => void) | undefined {
-  const file = boardPath(mainCheckout(repo))
-  let items: BoardItem[]
-  try {
-    items = readBoard(file)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-    throw error
-  }
-  for (const item of items) {
-    const pending = details(item).find((line) => {
-      const match = !line.done && FIX_HOLD.exec(line.text)?.groups
-      return match && match.pr === pr && match.head !== head && match.dispatch === dispatch
-    })
-    if (!pending) continue
-    return () => {
-      const remote = openPr(repo, pr)
-      if (remote.head !== head || remote.key !== `${FIX_HOLD.exec(pending.text)?.groups?.repository}#${pr}`) {
-        throw new Error(`PR #${pr} 의 저장소나 원격 head 가 준비 보고와 다르다. push 뒤 다시 보고한다`)
-      }
-      edit(file, (current) => {
-        const row = current.find((row) => row.id === item.id)
-        if (!row) return null
-        const lines = details(row)
-        const target = lines.find((line) => !line.done && line.text === pending.text)
-        if (!target) return null
-        target.done = true
-        return { item: row, lines }
-      })
-    }
-  }
 }

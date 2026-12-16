@@ -2,21 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  autoMergeConfig,
-  beforeCommand,
-  boardHold,
-  compareVersion,
-  judgeReview,
-  judgeMigrations,
-  maxByModule,
-  migrationOf,
-  queueOrder,
-  reservedFor,
-  prHold,
-  specHold,
-  sweepArgs,
-} from './auto-merge.ts'
+import { autoMergeConfig, beforeCommand, compareVersion, judgeReview, judgeMigrations, maxByModule, migrationOf, queueOrder, reservedFor, sweepArgs } from './auto-merge.ts'
 import { ConfigError } from '../config.ts'
 import type { Migration, QueueItem, ReviewConfig, ReviewNote } from './auto-merge.ts'
 import type { Config } from '../config.ts'
@@ -81,93 +67,6 @@ describe('autoMergeConfig', () => {
     const mixed = autoMergeConfig({ queue: { auto_review: { pass: 'ok', review_checks: ['claude-review'] } } })
     assert.deepEqual(mixed.review, { checks: ['claude-review'], maxRounds: 2 })
     assert.deepEqual(mixed.ignoredReviewKeys, ['pass'])
-  })
-})
-
-describe('specHold', () => {
-  test('굵은 목록 줄의 이유를 낸다', () => {
-    assert.equal(specHold('# 제목\n\n- **머지 보류:** #12 real 배포 뒤\n- 브랜치: `feat/x`'), '#12 real 배포 뒤')
-  })
-
-  test('이유가 비면 이유 없음이다', () => {
-    assert.equal(specHold('머지 보류:'), '이유 없음')
-  })
-
-  test('줄 가운데의 머지 보류 문장은 보류 줄이 아니다', () => {
-    assert.equal(specHold('이 PR 은 머지 보류: 없이 간다'), null)
-    assert.equal(specHold(''), null)
-  })
-
-  test('프론트매터는 merge.draft 를 먼저 읽고 없으면 merge.hold 를 읽는다', () => {
-    const yaml = (merge: string) =>
-      [
-        '---',
-        'version: 1',
-        'kind: work',
-        'branch: feat/hold',
-        'common: /tmp/spec-common.md',
-        'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
-        'board: {none: 테스트}',
-        'loop: {none: 테스트}',
-        'permissions: []',
-        merge,
-        '---',
-        '# 제목',
-        '',
-      ].join('\n')
-    assert.equal(specHold(yaml('merge: {draft: 배포 확인}')), '배포 확인')
-    assert.equal(specHold(yaml('merge: {hold: 옛 이유}')), '옛 이유')
-    assert.equal(specHold(yaml('merge: {draft: 새 이유, hold: 옛 이유}')), '새 이유')
-    assert.equal(specHold(yaml('merge: {by: human}')), null)
-  })
-})
-
-describe('prHold', () => {
-  test('본문 가운데 줄 머리의 보류 줄에서 이유를 낸다', () => {
-    assert.equal(prHold('## 요약\n\n- 머지 보류: #12 real 배포 뒤\n\n## 결정'), '#12 real 배포 뒤')
-    assert.equal(prHold('- **머지 보류:** 배포 뒤'), '배포 뒤')
-  })
-
-  test('보류 줄이 없거나 줄 가운데에만 있으면 null 이다', () => {
-    assert.equal(prHold('## 요약\n보류 없음'), null)
-    assert.equal(prHold('이 PR 은 머지 보류: 없이 간다'), null)
-    assert.equal(prHold(''), null)
-  })
-})
-
-describe('boardHold', () => {
-  test('끝나지 않은 details 줄이 머지 보류로 시작하면 그 줄이다', () => {
-    assert.equal(boardHold({ id: 'a', details: [{ text: '머지 보류: 배포 뒤', done: false }] }), '머지 보류: 배포 뒤')
-  })
-
-  test('끝난 줄은 보지 않는다', () => {
-    assert.equal(boardHold({ id: 'a', details: [{ text: '머지 보류: 배포 뒤', done: true }] }), null)
-  })
-
-  test('옛 문자열 next 는 줄마다 끝나지 않은 줄이고 번호가 앞에 붙어도 된다', () => {
-    assert.equal(boardHold({ id: 'a', next: '1. 구현\n2. 머지 보류: 배포 까지 대기' }), '2. 머지 보류: 배포 까지 대기')
-  })
-
-  test('목록 안의 옛 문자열 줄도 끝나지 않은 줄이다', () => {
-    assert.equal(boardHold({ id: 'a', next: ['머지 보류: 해제 대기'] }), '머지 보류: 해제 대기')
-  })
-
-  test('번호 다음 머지 보류를 주제로 쓴 단계는 콜론이 없으면 보류가 아니다(fos-assistant PR #1791 오판)', () => {
-    assert.equal(boardHold({ id: 'a', next: ['1. 머지 보류 검사가 취소된 앞 실행 때문에 실패로 남지 않게'] }), null)
-    assert.equal(boardHold({ id: 'a', details: [{ text: '머지 보류 해제 대기', done: false }] }), null)
-  })
-
-  test('번호, 굵은 글씨, 수정 요청 줄 같은 기존 보류 꼴은 콜론이 있으면 그대로 보류다', () => {
-    assert.equal(boardHold({ id: 'a', next: ['2) 머지 보류: 배포 창 대기'] }), '2) 머지 보류: 배포 창 대기')
-    assert.equal(boardHold({ id: 'a', next: ['**머지 보류:** 사용자 확인'] }), '**머지 보류:** 사용자 확인')
-    assert.equal(boardHold({ id: 'a', next: ['**머지 보류**: 사용자 확인'] }), '**머지 보류**: 사용자 확인')
-    const fix = `머지 보류: 수정 요청 #42 ${'a'.repeat(40)} ctx_1 github.com/o/r 0a1b2c3d`
-    assert.equal(boardHold({ id: 'a', details: [{ text: fix, done: false }] }, 42, 'github.com/o/r'), '머지 보류: 수정 요청 #42')
-    assert.equal(boardHold({ id: 'a', details: [{ text: fix, done: false }] }, 43, 'github.com/o/r'), null)
-  })
-
-  test('next 와 details 가 없으면 null 이다', () => {
-    assert.equal(boardHold({ id: 'a' }), null)
   })
 })
 

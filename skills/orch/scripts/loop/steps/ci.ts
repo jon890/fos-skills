@@ -8,7 +8,7 @@
 //     같은 워크플로의 base 최신 실행도 실패하면 worker 에게 보내지 않고 CI-FAILED 에 `<base> 도 실패` 를 쓴다. 조회는 공유 캐시를 쓴다.
 //     항목의 required 는 필수 체크만으로 정한 상태(lib/github/gh.ts 의 requiredCiState)이고 state 와 다를 때만 둔다. 최신화가 쓰고 알림은 보지 않는다.
 //     상대 맥 담당 PR 의 실패는 알림을 건너뛴 상태로 저장한다. 같은 HEAD 를 인계받으면 첫 실패처럼 처리한다.
-//     그 밖에 loop.json 의 ci[<PR>] 와 HEAD 와 상태가 같으면 머지 보류에 따른 알림 변화만 본다.
+//     그 밖에 loop.json 의 ci[<PR>] 와 HEAD 와 상태가 같으면 옛 보류 검사나 리뷰 한도로 알리지 않은 실패만 다시 본다.
 //     다르면 새 값을 결과의 ci 에 담고, passed 로 바뀌었으면 ci-passed 를,
 //     failed 로 바뀌었으면 그 PR 의 worker 에게 보내고 Run 에 Orca 메시지로 CI-FAILED 를 쓴 뒤 ci-failed 를 낸다(입력은 lib/coordinator/events.ts 머리 주석의
 //     「이벤트별 필드」). 같은 HEAD 에서 다시 돌린 체크가 통과로 바뀌면 ci-passed 를 낸다. 새 HEAD 는 새로 판정한다.
@@ -33,19 +33,15 @@
 //     다른 PR 이나 새 HEAD 가 같은 한도로 실패해도 CI-FAILED 를 보내지 않고 loop.log 에 `CI-QUOTA` 만 남긴다. ci-failed 이벤트는 낸다.
 //     한도 실패만 있는 HEAD 는 항목에 quotaOnly 를 두고 같은 HEAD 라도 다음 틱에 다시 판정한다. 그 사이 다른 체크가 실패하면
 //     그 실패를 worker 에게 보낸다. 한도 실패만 그대로면 다시 알리지 않는다.
-//     queue.hold_check 와 이름이 같은 실패가 있으면 PR 본문을 한 번 읽는다. 같은 HEAD 의 본문에 머지 보류 줄이 있으면 그 검사만 알림에서 뺀다.
-//     남은 실패가 없으면 holdOnly 를 기록한다. 같은 HEAD 에서 보류 줄이 사라지거나 다른 검사가 실패하면 알린다.
 //     같은 체크 이름과 워크플로에 더 늦게 시작한 실행이 있으면 옛 취소는 애초에 실패로 세지 않는다(lib/github/gh.ts 의 currentChecks).
 //     롤업에 취소된 Actions 체크가 있으면 같은 HEAD 의 실행 목록을 읽는다. 같은 워크플로의 더 새 실행(아직 체크가 없거나 `matrix` 이름이 다른 실행 포함)에
 //     밀린 취소는 실패로 세지 않고, 새 실행이 끝나지 않았거나 끝났는데 그 체크가 롤업에 없으면 진행 중으로 센다(core/checks.ts 의 supersedeCancelled). 머지 전 검사와 같은 판정이다.
 
-import { prHold } from '../../core/auto-merge.ts'
 import { reviewCheckName } from '../../core/merge-readiness.ts'
 import { SEND_MS } from '../../lib/pr/conflicts.ts'
 import { fire } from '../../lib/coordinator/events.ts'
 import { currentChecks, hasCancelled } from '../../core/checks.ts'
 import { cancelledOnly, ciState, failedCheck, readHeadRuns, requiredCiState, requiredNames } from '../../lib/github/gh.ts'
-import { github, jsonResult } from '../../lib/github/port.ts'
 import { outside } from '../../lib/github/outside.ts'
 import type { CiCheck, Names } from '../../lib/github/gh.ts'
 import { readReviewQuotaDetail } from '../../lib/pr/merge-readiness.ts'
@@ -64,21 +60,6 @@ function prInput(pr: OwnPr): Record<string, unknown> {
 
 // 실패한 체크가 모두 CANCELLED 일 때 CI-FAILED 의 worker 결과(머리 주석의 「CI 감시」)
 const CANCELLED_ONLY = '취소만 있음'
-
-function failuresForNotice(ctx: Context, pr: OwnPr, failed: CiCheck[]): CiCheck[] {
-  const name = ctx.holdCheck
-  if (name === null || !failed.some((check) => check.name === name)) return failed
-  const viewed = jsonResult<{ body?: unknown; headRefOid?: unknown }>(
-    github().pulls.viewJson(String(pr.number), 'body,headRefOid', { cwd: ctx.repo, cache: false, repo: `${pr.host}/${pr.slug}`, repoFirst: true }),
-  )
-  if (!viewed.ok) {
-    log(`orch-loop: #${pr.number} 의 머지 보류 줄을 확인하지 못했다`)
-    return failed
-  }
-  const body = viewed.data?.body
-  if (viewed.data?.headRefOid !== pr.head || typeof body !== 'string' || prHold(body) === null) return failed
-  return failed.filter((check) => check.name !== name)
-}
 
 // 실패한 체크 가운데 리뷰 계정의 사용 한도로 실패한 리뷰 체크의 이름과 읽은 초기화 시각(머리 주석의 「리뷰 한도」).
 // 읽지 못하면 한도로 보지 않는다. 고칠 실패로 알리는 쪽이 실패를 숨기는 쪽보다 낫다
@@ -190,20 +171,12 @@ async function watchCi(
       continue
     }
     const sameState = before?.head === entry.head && before.state === entry.state && !before.peerSkipped
-    if (sameState && (entry.state !== 'failed' || (ctx.holdCheck === null && !before.holdOnly && !before.quotaOnly))) continue
+    if (sameState && (entry.state !== 'failed' || (!before.holdOnly && !before.quotaOnly))) continue
     if (entry.state === 'passed') {
       log(`CI-PASSED #${pr.number} ${pr.head.slice(0, 8)}`)
       await fireCi('ci-passed', ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
     } else if (entry.state === 'failed') {
-      const failedChecks = judged.checks.filter(failedCheck)
-      const failed = failuresForNotice(ctx, pr, failedChecks)
-      if (failedChecks.length > 0 && failed.length === 0) {
-        entry.holdOnly = true
-        if (!sameState || !before.holdOnly) log(`CI-HOLD #${pr.number} ${ctx.holdCheck}: 머지 보류`)
-        if (!sameState) await fireCi('ci-failed', ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
-        continue
-      }
-      if (sameState && !before.holdOnly && !before.quotaOnly) continue
+      const failed = judged.checks.filter(failedCheck)
       let told: { text: string; run: string | null }
       let quota: { names: string[]; resets: string[] } = { names: [], resets: [] }
       let quotaOnly = false

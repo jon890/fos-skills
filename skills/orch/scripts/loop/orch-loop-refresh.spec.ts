@@ -276,17 +276,12 @@ describe('update-branch', () => {
     assert.deepEqual(updates(), [[7, web.head]])
   })
 
-  test('본문에 머지 보류 줄이 있으면 최신화를 미루고 보류 줄을 지우면 최신화한다', async () => {
+  test('Ready PR 은 본문에 옛 머지 보류 줄이 있어도 최신화한다', async () => {
     const a = branch('feat-7', { 'modules/api/A.java': 'api\n' })
     advanceMain({ 'contracts/a.yaml': 'b\n' })
     const row = { number: 7, name: 'feat-7', head: a.head }
     prs({ ...row, body: '변경 설명\n- **머지 보류:** 확인 중' })
-    assert.deepEqual(lines(await once(), 'REFRESH-WAIT'), ['REFRESH-WAIT #7 머지 보류 중'])
-    assert.deepEqual(updates(), [])
-    assert.deepEqual(records(), {})
-
-    prs(row)
-    await once()
+    assert.deepEqual(lines(await once(), 'REFRESH-WAIT'), [])
     assert.deepEqual(updates(), [[7, a.head]])
   })
 

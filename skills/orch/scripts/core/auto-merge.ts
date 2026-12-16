@@ -1,6 +1,6 @@
 // 상주 루프의 자동 머지(loop/steps/auto-merge.ts 머리 주석의 「자동 머지」)가 쓰는 판정의 한 벌이다. 근거는 docs/adr/016-orch-auto-merge.md 다.
 //
-// 함수는 gh, git, 파일 시스템을 부르지 않는다. 입력은 부르는 쪽이 이미 읽은 값(경로 목록, 리뷰 본문, 보드 항목)이다.
+// 함수는 gh, git, 파일 시스템을 부르지 않는다. 입력은 부르는 쪽이 이미 읽은 값(경로 목록, 리뷰 본문)이다.
 // 테스트가 가짜 프로세스 없이 경계 값을 볼 수 있게 하려는 것이다.
 //
 // 판정:
@@ -8,11 +8,6 @@
 //                      값이 잘못됐으면 ConfigError 다. 정규식을 읽지 못한 것도 ConfigError 로 바꿔 명령이 종료 코드 2 로 끝나게 한다.
 //                      queue.auto_review.require 의 모르는 조건 이름만은 ConfigError 가 아니라 review.unknown 에 둔다.
 //                      루프가 멈추지 않고 PR 만 걸지 않으며, orch-doctor 가 INVALID-CONFIG 로 알린다
-//   - specHold         지시서의 첫 `머지 보류:` 줄의 이유. 줄 꼴은 lib/spec/spec.ts 의 BRANCH_LINE 과 같다(목록 기호, 굵은 글씨)
-//   - prHold           PR 본문의 첫 `머지 보류:` 줄의 이유. 줄 꼴과 이유 규칙은 specHold 와 같고 본문 어디에 있어도 줄 머리면 읽는다.
-//                      worker 가 PR 을 연 뒤 본문에만 적은 보류도 자동 머지·gate·merge 가 지시서 보류와 같게 지키게 하려는 것이다
-//   - boardHold        보드 항목의 next 와 details 가운데 끝나지 않은 줄이 `머지 보류:` 로 시작하면 그 줄. 콜론 없이 머지 보류를 주제로 쓴 단계는 보류가 아니다.
-//                      옛 문자열 줄은 끝나지 않은 줄이다
 //   - judgeReview      지금 HEAD 의 독립 리뷰가 있는지 본다. 리뷰 댓글의 문구로는 정하지 않는다(사용자 결정 2026-11-24. 누가 쓴 댓글이든
 //                      문구만 있으면 통과하는 가짜 통과를 막으려는 것이다). 아래 가운데 하나가 있으면 통과다
 //                        봇 영수증   queue.auto_review.trusted_bots 의 봇이 지금 HEAD 를 확인한 영수증. 봇의 마지막 리뷰에 재리뷰할 지적이 없으면
@@ -57,10 +52,7 @@ import {
 } from './config-keys.ts'
 import type { ReviewCapHandling } from './config-keys.ts'
 import { configError, readKeys } from './config-zone.ts'
-import { detailText } from './board.ts'
-import { LINE_BREAK } from './text.ts'
 import type { Config } from './config.ts'
-import type { BoardDetail, BoardItem } from './board.ts'
 
 export type TrustedReviewBot = { login: string; receiptMarker: string; reviewedCommit: RegExp; requestComment?: string }
 // trustedBots 와 checks 가운데 하나 이상이 있다. 둘 다 없으면 autoMergeConfig 의 review 는 null 이다.
@@ -231,57 +223,6 @@ export function autoMergeConfig(config: Config): AutoMergeConfig {
   const { dirs, watch, before, blocked_after_sec: blockedAfterSec } = readKeys(config, 'migrations', ['dirs', 'watch', 'before', 'blocked_after_sec'])
 
   return { enabled, review, ignoredReviewKeys, dirs: dirs ?? {}, watch, before: before ?? null, blockedAfterSec }
-}
-
-// 줄 머리의 `머지 보류: 이유`. 목록 기호(-, *)와 굵은 글씨(**머지 보류:**, **머지 보류**:)를 모두 받는다.
-// g 플래그를 두지 않는다. lastIndex 가 남으면 같은 줄을 두 번 검사할 때 결과가 달라진다
-export const HOLD_LINE: RegExp = /^\s*(?:[-*]\s+)?(?:\*\*)?머지 보류(?:\*\*)?:(?:\*\*)?\s*(.*)$/
-
-// 보드 단계 줄의 머리 `머지 보류:`. 번호(`2.`, `2)`, `2`)와 굵은 글씨가 앞뒤에 붙어도 된다.
-// 콜론까지 본다. 「1. 머지 보류 검사가 … 실패로 남지 않게」 처럼 머지 보류를 주제로 쓴 단계가 그 항목의 PR 을 막았다(fos-assistant PR #1791)
-const BOARD_HOLD = /^\s*(?:\d+[.)]?\s+)?(?:\*\*)?머지 보류(?:\*\*)?:/
-export const FIX_HOLD = /^머지 보류: 수정 요청 #(?<pr>\d+) (?<head>[a-f0-9]{40}) (?<dispatch>\S+) (?<repository>\S+) [a-f0-9]{8}$/
-
-export function specHold(text: string): string | null {
-  for (const line of text.split(LINE_BREAK)) {
-    const m = HOLD_LINE.exec(line)
-    if (m) return m[1].trim() || '이유 없음'
-  }
-  return null
-}
-
-// PR 본문의 보류(머리 주석의 「prHold」). 지시서와 같은 줄 꼴이라 같은 규칙으로 읽는다
-export function prHold(body: string): string | null {
-  return specHold(body)
-}
-
-// next 와 details 의 끝나지 않은 줄. 목록이 아닌 문자열(옛 형식)은 줄마다 끝나지 않은 줄이다
-function openLines(field: unknown): string[] {
-  if (typeof field === 'string') return field.split(/\r?\n/)
-  if (!Array.isArray(field)) return []
-  const found: string[] = []
-  for (const entry of field as unknown[]) {
-    if (typeof entry === 'string') found.push(entry)
-    else if (isObject(entry) && typeof entry.text === 'string' && entry.done !== true) found.push(detailText(entry as BoardDetail))
-  }
-  return found
-}
-
-export function boardHold(item: BoardItem, pr?: number, repository?: string, linked = true): string | null {
-  for (const line of [...openLines(item.next), ...openLines(item.details)]) {
-    if (!BOARD_HOLD.test(line)) continue
-    const fix = FIX_HOLD.exec(line)?.groups
-    if (!fix) {
-      if (linked) return line
-      continue
-    }
-    // 수정 요청의 보류는 PR 과 저장소가 줄에 있어 보드의 대표 PR 이 바뀌어도 유지한다.
-    if (!linked && (pr === undefined || repository === undefined)) continue
-    if (pr !== undefined && fix.pr !== String(pr)) continue
-    if (repository !== undefined && fix.repository !== repository) continue
-    return `머지 보류: 수정 요청 #${fix.pr}`
-  }
-  return null
 }
 
 // 봇 영수증(lib/review/review-bot.ts). commit 은 영수증이 확인한 커밋, receiptBot 은 봇 계정이다

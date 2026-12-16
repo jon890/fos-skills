@@ -661,76 +661,46 @@ describe('worker 에게 보내기', () => {
     )
   })
 
-  describe('머지 보류 검사', () => {
+  describe('폐기한 머지 보류 검사', () => {
     const holdBody = '## 확인\n- **머지 보류:** 독립 검증 대기'
     const rollup = [check('test', 'SUCCESS'), check('merge-hold', 'FAILURE')]
-    const bodyView = (body: string, headRefOid = HEAD_A): Extra => ({ state: { prs: { 1: { body, headRefOid } } } })
-    const bodyCalls = () => portCalls('pulls.viewJson').filter((call) => call.args[1] === 'body,headRefOid').length
 
     beforeEach(() => {
       config({ queue: { hold_check: 'merge-hold' } })
       worker(1, 'running')
     })
 
-    test('본문에 보류 줄이 있고 보류 검사만 실패하면 CI 상태와 훅은 실패를 기록하고 알림은 보내지 않는다', async () => {
-      github([pr(1, rollup)], undefined, 0, bodyView(holdBody))
-      await once()
-      assert.equal(bodyCalls(), 1)
-      assert.deepEqual(loopCi()['1'], { head: HEAD_A, state: 'failed', required: 'passed', holdOnly: true })
-      assert.equal(received('ci-failed').length, 1)
-      assert.deepEqual(sends(), [])
-      assert.deepEqual(events(), [])
-    })
+    for (const isDraft of [false, true]) {
+      test(`${isDraft ? 'Draft' : 'Ready'} PR 에 옛 설정과 본문 줄이 있어도 검사 실패를 알린다`, async () => {
+        github([pr(1, rollup, { isDraft })], undefined, 0, { state: { prs: { 1: { body: holdBody, headRefOid: HEAD_A } } } })
+        await once()
+        await once()
+        assert.equal(portCalls('pulls.viewJson').filter((call) => call.args[1] === 'body,headRefOid').length, 0)
+        assert.deepEqual(loopCi()['1'], { head: HEAD_A, state: 'failed', required: 'passed' })
+        assert.equal(received('ci-failed').length, 1)
+        assert.equal(sends().length, 1)
+        assert.match(sends()[0].body, /merge-hold/)
+        assert.deepEqual(
+          events().map((line) => line.kind),
+          ['CI-FAILED'],
+        )
+      })
+    }
 
-    test('같은 HEAD 에서 보류 줄이 없어지면 검사 실패를 한 번 보낸다', async () => {
-      github([pr(1, rollup)], undefined, 0, bodyView(holdBody))
+    test('옛 상태에 알림을 생략한 실패가 남아 있으면 같은 HEAD 에서 한 번 알린다', async () => {
+      github([pr(1, rollup)])
+      const file = orchFile('state', 'loop.json')
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, JSON.stringify({ ci: { 1: { head: HEAD_A, state: 'failed', required: 'passed', holdOnly: true } } }))
       await once()
-      github([pr(1, rollup)], undefined, 0, bodyView('## 확인\n독립 검증 완료'))
       await once()
-      await once()
+      assert.deepEqual(loopCi()['1'], { head: HEAD_A, state: 'failed', required: 'passed' })
+      assert.equal(received('ci-failed').length, 0)
       assert.equal(sends().length, 1)
       assert.match(sends()[0].body, /merge-hold/)
       assert.deepEqual(
-        events().map((line) => line.text),
-        ['merge-hold: 보냈다 d1'],
-      )
-      assert.equal(received('ci-failed').length, 1)
-    })
-
-    test('같은 HEAD 에서 다른 검사도 실패하면 그 실패만 보낸다', async () => {
-      github([pr(1, rollup)], undefined, 0, bodyView(holdBody))
-      await once()
-      github([pr(1, [check('test', 'FAILURE'), rollup[1]])], undefined, 0, bodyView(holdBody))
-      await once()
-      assert.equal(sends().length, 1)
-      assert.match(sends()[0].body, /test https:\/\/ci\.example\.com\/test/)
-      assert.doesNotMatch(sends()[0].body, /merge-hold/)
-      assert.deepEqual(
-        events().map((line) => line.text),
-        ['test: 보냈다 d1'],
-      )
-    })
-
-    test('본문 조회가 실패하거나 조회한 HEAD 가 다르면 기존대로 실패를 보낸다', async () => {
-      github([pr(1, rollup)], undefined, 0, { failures: { 'pulls.viewJson': [{ kind: 'exit', code: 1 }] } })
-      await once()
-      github([pr(1, rollup, { headRefOid: HEAD_B })], undefined, 0, bodyView(holdBody))
-      await once()
-      assert.equal(sends().length, 2)
-      for (const sent of sends()) assert.match(sent.body, /merge-hold/)
-    })
-
-    test('키가 없거나 설정한 이름의 검사가 실패하지 않으면 본문을 읽지 않는다', async () => {
-      config({})
-      github([pr(1, rollup)], undefined, 0, bodyView(holdBody))
-      await once()
-      config({ queue: { hold_check: 'merge-hold' } })
-      github([pr(1, [check('test', 'FAILURE'), check('merge-hold', 'SUCCESS')], { headRefOid: HEAD_B })])
-      await once()
-      assert.equal(bodyCalls(), 0)
-      assert.deepEqual(
-        sends().map((sent) => sent.body.match(/실패했다: (\S+)/)?.[1]),
-        ['merge-hold', 'test'],
+        events().map((line) => line.kind),
+        ['CI-FAILED'],
       )
     })
   })
