@@ -20,7 +20,6 @@ scripts/repo-checks/runtime-policy.spec.ts
 scripts/run-tests.spec.ts
 scripts/team-export/export-to-team.spec.ts
 skills/orch/scripts/doctor/migrate-hooks.spec.ts
-skills/orch/scripts/queue/finish-pr.spec.ts
 skills/orch/scripts/queue/merge-queue-overlap.spec.ts
 skills/orch/scripts/queue/merge-with-finish.spec.ts
 skills/orch/scripts/slot/remote-run.spec.ts
@@ -31,7 +30,6 @@ skills/orch/scripts/worker/launch-worker-review.spec.ts
 skills/orch/scripts/worker/launch-worker.spec.ts
 skills/orch/scripts/worker/relaunch-worker.spec.ts
 skills/orch/tests/cli/worker-doctor-run.spec.ts
-skills/orch/tests/fixtures/finish-pr-run.ts
 skills/orch/tests/fixtures/launch-worker-run.ts
 skills/orch/tests/fixtures/merge-queue-fakes.ts
 skills/orch/tests/fixtures/orch-doctor-run.ts

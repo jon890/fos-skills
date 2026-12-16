@@ -1,31 +1,24 @@
-// finish-pr.ts 를 임시 git 저장소와 가짜 gh, orca, 업무 명령, 정리 스크립트, 보드 명령으로 돌려 본다.
-//
-// 실제 GitHub, Orca, 업무 시스템에는 닿지 않는다. 워크트리와 브랜치는 모두 임시 저장소의 것이다.
-// 판정은 main에 동기 조회를 주입하는 fixture로 보고, 실제 CLI와 출력·종료·상태를 대조한다.
-// 가짜 gh, orca, 업무 명령은 이 테스트를 도는 node 를 shebang 에 박은 실행 파일이다(tests/fixtures/merge-queue-fakes.ts 의 writeNodeBin).
-// 가짜 정리 스크립트와 보드 명령은 `.py` 라 확장자대로 python3 로 돈다.
+// PR 마무리의 판단과 보드 쓰기를 같은 프로세스에서 확인한다. GitHub, git, Orca 와 가짜 명령은 메모리에서 답한다.
 
 import { render as renderKnowledge } from '../core/knowledge.ts'
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { spawnDone, writeNodeBin } from '../../tests/fixtures/merge-queue-fakes.ts'
-import type { Done } from '../../tests/fixtures/merge-queue-fakes.ts'
-import { copyRepo, git as templateGit, GIT_ISOLATION, gitEnv, templateRepo } from '../../../../modules/testkit/git.ts'
+import { main as orch } from '../../bin/orch.ts'
+import { main, reportError } from './finish-pr.ts'
+import { beginFinish } from '../lib/queue/finish-claim.ts'
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
 import { run as editBoard } from '../../../../extensions/work-board/tests/board-run.ts'
-import type { Repo } from '../../../../modules/testkit/git.ts'
+import { memoryLoopRepo, must } from '../../tests/helpers/loop-tick.ts'
+import { freshReference, SCRIPTS, startScript } from '../../tests/helpers/entry-start.ts'
+import { inProcess } from '../../tests/helpers/in-process.ts'
+import type { Done, HookFake } from '../../tests/helpers/queue-world.ts'
+import { runBody } from '../../tests/fixtures/node-body.ts'
+import { finishWorld } from '../../tests/fixtures/finish-pr-run.ts'
 
-// 다른 프로세스가 쥔 마무리 실행권을 흉내 낸다
-const CLAIM_HOLDER = fileURLToPath(new URL('../../tests/fixtures/claim-holder.ts', import.meta.url))
-
-const SCRIPT = fileURLToPath(new URL('./finish-pr.ts', import.meta.url))
-const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/finish-pr-run.ts', import.meta.url))
-const NODE = [process.execPath, '--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT]
 // 정리 스크립트를 다시 부르는 횟수. finish-pr.ts 의 동작 규칙 값이다
 const CLEANUP_TRIES = 5
 
@@ -90,30 +83,6 @@ else if (args.includes('worker-show')) {
 }
 else process.exit(3)
 `
-const FAKE_SWEEP = `import os, subprocess, sys
-open(os.environ["FAKE_LOG"], "a").write("sweep " + " ".join(sys.argv[1:]) + "\\n")
-if os.environ.get("EXPECT_ROUTING") == "1":
-    import json
-    repo = sys.argv[sys.argv.index("--repo") + 1]
-    row = json.loads(open(os.path.join(repo, ".orch/state/routing-log.jsonl")).readline())
-    assert row["outcome"] == "merged"
-    assert all(w["dispatchStatus"] == "completed" for w in json.load(open(os.environ["FAKE_STATE"]))["orca"]["workers"])
-    open(os.environ["FAKE_LOG"], "a").write("routing-before-cleanup\\n")
-if os.environ.get("FAKE_SWEEP_SAY"):
-    print(os.environ["FAKE_SWEEP_SAY"].replace("<WT>", os.environ["FAKE_WORKTREE"]))
-calls = sum(1 for line in open(os.environ["FAKE_LOG"]) if line.startswith("sweep "))
-if os.environ.get("FAKE_SWEEP_RERUN") and calls == 1:
-    open(os.environ["FAKE_SWEEP_RERUN"], "w").close()
-if os.environ.get("FAKE_SWEEP_REMOVES") == "1" or (os.environ.get("FAKE_SWEEP_REMOVES") == "2" and calls >= 2):
-    wt = os.environ["FAKE_WORKTREE"]
-    repo = sys.argv[sys.argv.index("--repo") + 1]
-    subprocess.run(["git", "-C", repo, "worktree", "remove", "--force", wt], check=True, capture_output=True)
-    subprocess.run(["git", "-C", repo, "branch", "-D", os.environ["FAKE_BRANCH"]], check=True, capture_output=True)
-`
-// 보드 쓰기는 실제 보드 저장소가 하고, 쓰기마다 FAKE_LOG 에 `board <동작> --file <파일>` 줄을 남긴다(fixtures/board-write-log-preload.ts)
-const LOG_PRELOAD = new URL('../../tests/fixtures/board-write-log-preload.ts', import.meta.url).href
-const RACE_PRELOAD = new URL('../../tests/fixtures/board-write-race-preload.ts', import.meta.url).href
-
 const PATTERN = '^\\[?(PROJ-[0-9]+)'
 const COMPLETE = ['--complete', '--task-pattern', PATTERN]
 // worker 에게 머지를 알린 줄. 가짜 orca 가 받은 인자를 적는다
@@ -121,6 +90,7 @@ const SEND = 'orca orchestration send '
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 type Json = Record<string, unknown>
+const BASE_ENV = { ...process.env }
 type Ctx = {
   tmp: string
   repo: string
@@ -129,35 +99,32 @@ type Ctx = {
   merge: string
   later: string
   init: string
-  bin: string
+  hooks: Record<string, HookFake>
+  syncBoard: (file: string) => Promise<Done>
   state: { pr: Json; runs: Json[]; orca?: Json; open?: Json[]; merged?: string[]; listFails?: boolean }
   env: NodeJS.ProcessEnv
-  finish: (args: string[], env?: Record<string, string>, pr?: string) => Promise<Done>
+  finish: (args: string[], env?: Record<string, string>, pr?: string, entry?: (args: string[]) => Promise<number>) => Promise<Done>
   calls: () => string[]
-  git: (...args: string[]) => string
+  branchExists: () => boolean
 }
 
-let bindir = ''
-let prepared: Repo
-let history: { init: string; merge: string; later: string }
-before(() => {
-  bindir = mkdtempSync(join(tmpdir(), 'finish-pr-bin-'))
-  writeNodeBin(bindir, 'task-cli', FAKE_TASK)
-  writeNodeBin(bindir, 'orca', FAKE_ORCA)
-  writeFileSync(join(bindir, 'sweep.py'), FAKE_SWEEP)
-  // 같은 이력을 한 번 만들고 각 테스트에 독립된 origin과 clone을 복사한다.
-  prepared = copyRepo(join(bindir, 'template'), templateRepo())
-  const git = (...args: string[]) => templateGit(prepared.dir, args, gitEnv())
+function setup(t: TestContext): Ctx {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'finish-pr-')))
+  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+  const memory = new MemoryGit()
+  const repo = join(tmp, 'repo')
+  memoryLoopRepo(memory, repo)
+  const git = (...args: string[]) => must(memory, args, repo).trim()
   const init = git('rev-parse', 'HEAD')
   git('checkout', '-q', '-b', 'feat/x')
   // PR 나눔 표가 있는 설계 문서. 이 기능 폴더(docs/features/rows)를 따라가는 항목의 테스트만 읽는다
-  mkdirSync(join(prepared.dir, 'docs/features/rows'), { recursive: true })
+  mkdirSync(join(repo, 'docs/features/rows'), { recursive: true })
   writeFileSync(
-    join(prepared.dir, 'docs/features/rows/spec.md'),
+    join(repo, 'docs/features/rows/spec.md'),
     ['# 기능', '', '## 요구사항과 인수 조건', '', '| ID | 요구사항 | 인수 조건 |', '| --- | --- | --- |', '| REQ1 | 저장 | 저장된다 |', '| REQ2 | 화면 | 보인다 |', ''].join('\n'),
   )
   writeFileSync(
-    join(prepared.dir, 'docs/features/rows/design.md'),
+    join(repo, 'docs/features/rows/design.md'),
     ['# 설계', '', '## PR 나눔', '', '| 번호 | 이름 | 맡는 요구사항 | 앞 PR |', '| --- | --- | --- | --- |', '| 1 | 저장 | REQ1 | - |', '| 2 | 화면 | REQ2 | 1 |', ''].join('\n'),
   )
   git('add', 'docs/features/rows')
@@ -169,43 +136,20 @@ before(() => {
   git('commit', '-q', '--allow-empty', '-m', 'later')
   const later = git('rev-parse', 'HEAD')
   git('push', '-q', 'origin', 'main')
-  history = { init, merge, later }
-})
-after(() => rmSync(bindir, { recursive: true, force: true }))
-
-function setup(t: TestContext, cli = false): Ctx {
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'finish-pr-')))
-  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+  const hooks: Record<string, HookFake> = {}
+  const world = finishWorld(memory, FAKE_ORCA, FAKE_TASK, hooks)
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    ...GIT_ISOLATION,
-    GIT_AUTHOR_NAME: 't',
-    GIT_AUTHOR_EMAIL: 't@example.com',
-    GIT_COMMITTER_NAME: 't',
-    GIT_COMMITTER_EMAIL: 't@example.com',
-    GH: join(bindir, 'no-gh'),
-    ORCA: join(bindir, 'orca'),
-    CLEANUP_SWEEP: join(bindir, 'sweep.py'),
-    // 머지 알림의 대기 기록을 이 머신의 폴더에 쓰지 않는다
+    ...BASE_ENV,
+    GH: join(tmp, 'no-gh'),
+    ORCA: join(tmp, 'orca'),
+    CLEANUP_SWEEP: join(tmp, 'sweep.py'),
     ORCH_MACHINE_DIR: join(tmp, 'machine'),
     FAKE_STATE: join(tmp, 'state.json'),
     FAKE_LOG: join(tmp, 'log.txt'),
-    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${LOG_PRELOAD}`.trim(),
-    PATH: `${bindir}:${process.env.PATH}`,
     FAKE_SWEEP_REMOVES: '1',
     ORCH_TRASH_ROOT: join(tmp, 'trash'),
   }
-  // ORCA_TERMINAL_HANDLE 이 있으면 메인 가드가 이 터미널의 Run 을 찾는다
   for (const key of ['ORCH_DIR', 'GH_HOST', 'GIT', 'FAKE_ARGV', 'FAKE_SEND_ENDS', 'ORCA_TERMINAL_HANDLE']) delete env[key]
-  const sh = (cmd: string[]): string => {
-    const done = spawnSync(cmd[0], cmd.slice(1), { env, encoding: 'utf8' })
-    assert.equal(done.status, 0, `${cmd.join(' ')}: ${done.stderr}`)
-    return done.stdout.trim()
-  }
-  const repo = join(tmp, 'repo')
-  copyRepo(repo, prepared)
-  const git = (...args: string[]) => sh(['git', '-C', repo, ...args])
-  const { init, merge, later } = history
   const branch = 'feat/x'
   const wt = join(tmp, 'wt')
   git('worktree', 'add', '-q', wt, branch)
@@ -223,30 +167,16 @@ function setup(t: TestContext, cli = false): Ctx {
     merge,
     later,
     init,
-    bin: bindir,
+    hooks,
+    syncBoard: (file) => world.syncBoard(['--board', file, '--repo', repo], env),
     state: {
       pr: { state: 'MERGED', merge, branch, title: '[PROJ-123] 로그인 고침', head: 'f'.repeat(40) },
       runs: runs([later, 'completed', 'success'], [merge, 'completed', 'skipped']),
     },
     env,
-    finish: (args, extra = {}, pr = '77') => {
+    finish: (args, extra = {}, pr = '77', entry) => {
       writeFileSync(join(tmp, 'state.json'), JSON.stringify(c.state))
-      return spawnDone(
-        [
-          ...(cli ? [process.execPath, '--disable-warning=ExperimentalWarning', SCRIPT] : NODE),
-          pr,
-          '--repo',
-          repo,
-          '--poll-interval',
-          '0.01',
-          '--merge-timeout',
-          '0.005',
-          '--deploy-timeout',
-          '0.005',
-          ...args,
-        ],
-        { env: { ...env, ...extra } },
-      )
+      return world.finish([pr, '--repo', repo, '--poll-interval', '0.01', '--merge-timeout', '0.005', '--deploy-timeout', '0.005', ...args], { ...env, ...extra }, entry)
     },
     calls: () =>
       existsSync(join(tmp, 'log.txt'))
@@ -254,7 +184,7 @@ function setup(t: TestContext, cli = false): Ctx {
             .split('\n')
             .filter((line) => line)
         : [],
-    git,
+    branchExists: () => memory.run(['show-ref', '--verify', '--quiet', 'refs/heads/feat/x'], { cwd: repo }).code === 0,
   }
   return c
 }
@@ -283,22 +213,21 @@ function starting(calls: string[], prefix: string): string[] {
   return calls.filter((line) => line.startsWith(prefix))
 }
 
-function hook(c: Ctx, body: string): void {
+function hook(c: Ctx, fake: HookFake): void {
   mkdirSync(join(c.repo, '.orch', 'hooks'), { recursive: true })
-  writeFileSync(join(c.repo, '.orch', 'hooks', 'after-deploy.ts'), body)
+  writeFileSync(join(c.repo, '.orch', 'hooks', 'after-deploy.ts'), '')
+  c.hooks['after-deploy.ts'] = fake
 }
 
-// 받은 입력을 file 에 한 줄씩 덧붙이고 code 로 끝나는 핸들러 본문
-function recorder(file: string, code = 0): string {
-  return [
-    "import { appendFileSync, readFileSync } from 'node:fs'",
-    `appendFileSync(${JSON.stringify(file)}, JSON.stringify(JSON.parse(readFileSync(0, 'utf8'))) + '\\n')`,
-    `process.exit(${code})`,
-  ].join('\n')
+function recorder(file: string, code = 0): HookFake {
+  return (input) => {
+    appendFileSync(file, JSON.stringify(JSON.parse(input)) + '\n')
+    return { code }
+  }
 }
 
-function taskCompleter(): string {
-  return "import { readFileSync } from 'node:fs'\nimport { spawnSync } from 'node:child_process'\nif (!JSON.parse(readFileSync(0, 'utf8')).last_of_task) process.exit(0)\nconst done = spawnSync('task-cli', ['complete', 'PROJ-123'], { stdio: 'inherit' })\nprocess.exit(done.status ?? 1)\n"
+function taskCompleter(): HookFake {
+  return (input, env) => (JSON.parse(input).last_of_task ? runBody(FAKE_TASK, ['task-cli', 'complete', 'PROJ-123'], { env }) : { code: 0 })
 }
 
 function inputs(file: string): Json[] {
@@ -432,7 +361,7 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
     assert.equal(r.code, 0, both(r))
     assert.equal(lastLine(r), 'FINISH-DONE', both(r))
     assert.equal(existsSync(c.wt), false)
-    assert.equal(c.git('branch', '--list', 'feat/x'), '')
+    assert.equal(c.branchExists(), false)
     assert.equal(existsSync(join(c.specs, 'spec-x.md')), false)
     assert.equal(existsSync(join(c.specs, 'spec-y.md')), true)
     const calls = c.calls()
@@ -986,20 +915,19 @@ describe('finish-pr 흐름', { concurrency: 4 }, () => {
   test('같은 PR 의 마무리가 돌고 있으면 FINISH-RUNNING 을 내고 아무것도 하지 않으며 그 마무리의 pid 파일을 두고 끝난다', async (t) => {
     const c = setup(t)
     const pidFile = join(c.tmp, 'queue', 'finish-77.pid')
-    const holder = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLAIM_HOLDER, 'finish', c.repo, '77', pidFile], { stdio: ['pipe', 'pipe', 'inherit'], env: c.env })
-    t.after(() => holder.kill('SIGKILL'))
-    let text = ''
-    for await (const chunk of holder.stdout!) {
-      text += chunk
-      if (text.includes('\n')) break
-    }
-    const running = JSON.parse(text) as { pid: number; kind: string }
-    assert.equal(running.kind, 'run', text)
+    const held = await c.finish([], {}, '77', async () => {
+      assert.equal(beginFinish(c.repo, '77', pidFile).kind, 'run')
+      return 0
+    })
+    assert.equal(held.code, 0, both(held))
+    const pid = process.pid
+    const holderPid = `${pid}\n`
+    writeFileSync(pidFile, holderPid)
     const r = await c.finish(['--pid-file', pidFile])
     assert.equal(r.code, 0, both(r))
-    has(r.stdout, `FINISH-RUNNING 77 pid ${running.pid}`)
+    has(r.stdout, `FINISH-RUNNING 77 pid ${pid}`)
     assert.deepEqual(c.calls(), [])
-    assert.equal(readFileSync(pidFile, 'utf8'), String(running.pid))
+    assert.equal(readFileSync(pidFile, 'utf8'), holderPid)
   })
 })
 
@@ -1382,7 +1310,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
         const file = join(c.repo, 'chosen.json')
         writeFileSync(file, JSON.stringify({ items: [{ id: 'a', status: 'doing', pr: '#77', ...(milestone ? { stages: 'pr=1,merge=2' } : {}), details: ['1. PR #77', '2. 머지', '남은 일: 옛 줄'] }] }))
         const log = join(c.tmp, 'race.log')
-        const r = await c.finish(['--intermediate'], { NODE_OPTIONS: `--import ${RACE_PRELOAD}`, BOARD_RACE: mode, BOARD_RACE_LOG: log })
+        const r = await c.finish(['--intermediate'], { BOARD_RACE: mode, BOARD_RACE_LOG: log })
         assert.equal(r.code, mode === 'once' ? 0 : 1, both(r))
         const row = JSON.parse(readFileSync(file, 'utf8')).items[0]
         const first = row.details[0]
@@ -1986,7 +1914,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
   test('줄에 PR 을 잇지 못하면 단계와 merged-pr 을 건드리지 않고 실패로 끝낸다', async (t) => {
     const c = setup(t)
     const file = join(c.tmp, 'board.json')
-    const refuseLink = { NODE_OPTIONS: `--import ${RACE_PRELOAD}`, BOARD_RACE: 'refuse-link' }
+    const refuseLink = { BOARD_RACE: 'refuse-link' }
     const details = [1, 2, 3, 4].map((n) => ({ text: `${n}. 단계`, done: false }))
     writeFileSync(
       file,
@@ -2006,7 +1934,7 @@ describe('finish-pr 보드 항목 찾기', { concurrency: 4 }, () => {
   test('연결 명령이 실패해 줄과 pr 칸이 둘 다 그대로면 다시 돌릴 때 같은 항목을 찾아 끝낸다', async (t) => {
     const c = setup(t)
     const file = join(c.tmp, 'board.json')
-    const refuseLink = { NODE_OPTIONS: `--import ${RACE_PRELOAD}`, BOARD_RACE: 'refuse-link' }
+    const refuseLink = { BOARD_RACE: 'refuse-link' }
     const details = [1, 2, 3, 4].map((n) => ({ text: `${n}. 단계`, done: false }))
     writeFileSync(
       file,
@@ -2236,65 +2164,57 @@ describe('짧은 출력', () => {
   })
 })
 
-describe('finish-pr 실제 CLI 대응', () => {
-  for (const scenario of [
-    // 실제 CLI 는 GitHub 메모리 모델이 닿지 않는 프로세스라 GitHub 에 닿지 않는 사용법 오류만 비교한다.
-    // 성공, 지시서 정리, 실패의 출력은 실행기로 도는 위 사례들이 본다
-    { name: '사용법 오류', args: ['--complete', '--intermediate'], state: 'MERGED', code: 2 },
-  ]) {
-    test(`${scenario.name}의 출력·종료·삭제·조회 기록이 같다`, async (t) => {
-      const local = setup(t)
-      const cli = setup(t, true)
-      local.state.pr.state = cli.state.pr.state = scenario.state
-      const args = (c: Ctx) => (scenario.name === '지시서 정리' ? [...scenario.args, '--specs-dir', c.specs] : scenario.args)
-      const expected = await local.finish(args(local), { ORCH_OUTPUT: 'short' })
-      const actual = await cli.finish(args(cli), { ORCH_OUTPUT: 'short' })
-      assert.equal(actual.code, scenario.code, both(actual))
-      assert.equal(actual.code, expected.code)
-      assert.equal(actual.stdout, expected.stdout)
-      assert.equal(actual.stderr, expected.stderr)
-      assert.equal(existsSync(cli.wt), scenario.code !== 0)
-      if (scenario.code === 0) assert.equal(cli.git('branch', '--list', 'feat/x'), '')
-      assert.equal(existsSync(cli.wt), existsSync(local.wt))
-      assert.equal(cli.git('branch', '--list', 'feat/x'), local.git('branch', '--list', 'feat/x'))
-      const normalize = (c: Ctx) => c.calls().map((line) => line.replaceAll(c.tmp, '<tmp>'))
-      assert.deepEqual(normalize(cli), normalize(local))
-    })
-  }
-
-  test('잡히지 않은 파일 예외도 실제 CLI와 fixture가 1로 끝내고 정리하지 않는다', async (t) => {
-    for (const cli of [false, true]) {
-      const c = setup(t, cli)
-      const blocked = join(c.tmp, 'blocked')
-      writeFileSync(blocked, '')
-      const result = await c.finish(['--pid-file', join(blocked, 'pid')])
-      assert.equal(result.code, 1, both(result))
-      assert.match(result.stderr, /EEXIST|ENOTDIR/)
-      assert.equal(result.stdout, '')
-      assert.equal(existsSync(c.wt), true)
-      assert.equal(
-        c.calls().some((line) => line.startsWith('sweep ')),
-        false,
-      )
-    }
+describe('finish-pr 진입점', () => {
+  test('orch queue finish 는 사용법 오류의 출력과 종료 코드를 그대로 내고 정리하지 않는다', async (t) => {
+    const local = setup(t)
+    const cli = setup(t)
+    freshReference(join(cli.repo, '.orch'))
+    const args = ['--run', 'run_1', '--complete', '--intermediate']
+    const expected = await local.finish(args, { ORCH_OUTPUT: 'short' })
+    const actual = await cli.finish(args, { ORCH_SCRIPTS_DIR: SCRIPTS }, '77', (argv) =>
+      orch(['queue', 'finish', ...argv], async (file, received, env) => {
+        assert.equal(file, join(SCRIPTS, 'queue/finish-pr.ts'))
+        assert.deepEqual(received, argv)
+        return startScript(file, received, env)
+      }),
+    )
+    assert.equal(actual.code, 2, both(actual))
+    assert.deepEqual(actual, expected)
+    assert.equal(existsSync(cli.wt), true)
+    assert.equal(cli.branchExists(), true)
+    assert.deepEqual(cli.calls(), local.calls())
   })
 
-  test('import는 실행 없이 main을 내보낸다', () => {
-    const done = spawnSync(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        `
-      const { main } = await import(${JSON.stringify(new URL('./finish-pr.ts', import.meta.url).href)})
-      if (typeof main !== 'function') process.exitCode = 1
-    `,
-      ],
-      { encoding: 'utf8' },
+  test('잡히지 않은 파일 예외는 종료 코드 1 을 내고 정리하지 않는다', async (t) => {
+    const c = setup(t)
+    const blocked = join(c.tmp, 'blocked')
+    writeFileSync(blocked, '')
+    const result = await c.finish(['--pid-file', join(blocked, 'pid')], {}, '77', async (argv) => {
+      try {
+        return await main(argv)
+      } catch (error) {
+        reportError(error)
+        return Number(process.exitCode)
+      }
+    })
+    assert.equal(result.code, 1, both(result))
+    assert.match(result.stderr, /EEXIST|ENOTDIR/)
+    assert.equal(result.stdout, '')
+    assert.equal(existsSync(c.wt), true)
+    assert.equal(
+      c.calls().some((line) => line.startsWith('sweep ')),
+      false,
     )
-    assert.equal(done.status, 0, done.stderr)
-    assert.equal(done.stdout, '')
-    assert.equal(done.stderr, '')
+  })
+
+  test('모듈을 불러오면 실행 없이 main 함수를 내보낸다', async () => {
+    const result = await inProcess(async () => {
+      // 이미 불러온 모듈과 다른 URL 로 열어 처음 읽을 때의 동작을 확인한다.
+      const module = await import(new URL('./finish-pr.ts?import-only', import.meta.url).href)
+      assert.equal(typeof module.main, 'function')
+      return 0
+    })
+    assert.deepEqual(result, { code: 0, stdout: '', stderr: '', spawned: [] })
   })
 })
 
@@ -2333,7 +2253,7 @@ test('설계 PR 의 마무리는 업무를 닫지 않고 다음 단계를 한 �
     { text: '1. 기능 technical-design', done: true },
     { text: '2. [ask] 기능 implementation 1/1', done: false },
   ])
-  const synced = await spawnDone([process.execPath, fileURLToPath(new URL('../board/board-sync.ts', import.meta.url)), '--board', file, '--repo', c.repo], { env: c.env })
+  const synced = await c.syncBoard(file)
   assert.equal(synced.code, 0, both(synced))
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).items[0].details, row.details)
   // 다음 단계가 같은 워크트리를 이어받으면 이전 PR 은 merged-pr 에만 남는다.
