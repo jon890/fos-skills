@@ -18,7 +18,7 @@ import { github } from '../github/port.ts'
 import type { RepoRef } from '../github/port.ts'
 import { mainCheckout } from '../git.ts'
 import { run } from '../proc.ts'
-import { closeCandidate, type Draft, type Publish, readStore, requestResults, requestSettled, type StoredBundle, updateStore } from './knowledge-public-store.ts'
+import { changedCandidates, closeCandidate, type Draft, type Publish, readStore, requestResults, requestSettled, type StoredBundle, updateStore } from './knowledge-public-store.ts'
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 200)
 
@@ -227,7 +227,8 @@ export function collectPr(place: PublishPlace, key: string): PublishStep {
   if (state === 'OPEN') return { lines: [] }
   const merge = (got.value.mergeCommit as { oid?: unknown } | null | undefined)?.oid
   const url = pub.url ?? String(got.value.url ?? '')
-  const changed = new Set((bundle.draft?.topics ?? []).filter((t) => t.action === 'change').flatMap((t) => t.candidates))
+  // 게시한 버전의 후보만 닫는다. 지금 원고는 승인 전의 다음 버전일 수 있다
+  const changed = new Set(pub.candidates ?? changedCandidates(bundle.draft ?? { topics: [] }))
   const done = updateStore(place.repo, (s) => {
     const b = s.bundles[key]
     if (!b?.publish || b.publish.pr !== pub.pr) return false

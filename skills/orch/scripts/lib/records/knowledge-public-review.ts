@@ -50,6 +50,7 @@ import { collectPr, publishOne, publishPlace, replyAll } from './knowledge-publi
 import {
   bundleKey,
   candidateKey,
+  changedCandidates,
   closeCandidate,
   type Draft,
   openCandidates,
@@ -220,7 +221,9 @@ export function buildDraft(open: readonly PayloadCandidate[], base: { commit: st
 export function withOverrides(built: DraftBuild, overrides: Record<string, string>): DraftBuild {
   if (!Object.keys(overrides).length) return built
   const files = built.draft.files.map((f) => (overrides[f.path] !== undefined ? { ...f, text: overrides[f.path] } : f))
-  const hash = sha256(JSON.stringify({ files, title: built.draft.title, body: built.draft.body }))
+  // 고친 본문이 덮은 원래 원고도 해시에 넣는다. 기준 브랜치가 같은 문서를 바꾸면 해시가 바뀌어 다시 확인과 승인을 받는다
+  const replaced = built.draft.files.filter((f) => overrides[f.path] !== undefined).map((f) => f.text)
+  const hash = sha256(JSON.stringify({ files, title: built.draft.title, body: built.draft.body, replaced }))
   return { ...built, draft: { ...built.draft, files, hash } }
 }
 
@@ -340,9 +343,11 @@ export function draftAll(ctx: TickContext, base: PublicRead, lines: string[]): v
         closeCandidate(store, bundle, c.id, c.result)
         lines.push(`KNOWLEDGE-PUBLIC-EXCLUDED ${shortId(bundle.key)} ${c.id} ${c.result.note}`)
       }
+      // 열린 PR 이 게시한 후보는 PR 결과(collectPr)로 닫는다. PR 상태를 읽지 못한 회차에 머지된 내용을 이미 반영으로 닫지 않는다
+      const inPr = new Set(bundle.publish && ['pushed', 'open'].includes(bundle.publish.state) ? (bundle.publish.candidates ?? []) : [])
       for (const t of built.draft.topics) {
         if (t.action !== 'existing') continue
-        for (const id of t.candidates) closeCandidate(store, bundle, id, { status: 'existing', note: t.note })
+        for (const id of t.candidates) if (!inPr.has(id)) closeCandidate(store, bundle, id, { status: 'existing', note: t.note })
       }
       const prev = bundle.draft
       if (prev && prev.hash === built.draft.hash) {
@@ -442,10 +447,11 @@ export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: stri
       url: null,
       state: 'reserved',
       mergeCommit: null,
+      candidates: changedCandidates(draft),
     }
     // 열린 PR 의 새 버전이면 같은 브랜치와 PR 을 두고 커밋만 새로 만든다
     if (b.publish.state === 'reserved' || (['pushed', 'open'].includes(b.publish.state) && b.publish.hash !== draft.hash)) {
-      Object.assign(b.publish, { version: draft.version, hash: draft.hash, baseCommit: draft.baseCommit, commit: null, state: 'reserved' })
+      Object.assign(b.publish, { version: draft.version, hash: draft.hash, baseCommit: draft.baseCommit, commit: null, state: 'reserved', wantBase: false, candidates: changedCandidates(draft) })
     }
     b.rev += 1
     return true

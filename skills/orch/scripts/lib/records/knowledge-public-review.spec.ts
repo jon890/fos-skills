@@ -11,7 +11,7 @@ import type { RequestRecord } from '../coordinator/requests.ts'
 import { withRun } from '../proc.ts'
 import { repoRunner } from '../../../tests/helpers/repo-git.ts'
 import type { PublicFile } from './knowledge-public-read.ts'
-import { approveOne, buildDraft, cardAll, cardId, confirmDraft, draftAll, receive, type ReviewPorts, shortId } from './knowledge-public-review.ts'
+import { approveOne, buildDraft, cardAll, cardId, confirmDraft, draftAll, receive, type ReviewPorts, shortId, withOverrides } from './knowledge-public-review.ts'
 import { emptyStore, readStore, registerRequest, updateStore } from './knowledge-public-store.ts'
 
 let sandbox: string
@@ -124,6 +124,15 @@ test('새 주제는 새 문서를, 같은 주제의 정정은 기존 쪽을 갱�
     '날짜만 다른 같은 원고는 새 변경을 만들지 않는다',
   )
   assert.equal(same.draft.files.length, 0)
+})
+
+test('고친 본문을 얹은 원고도 기준 브랜치가 같은 문서를 바꾸면 해시가 바뀌어 다시 확인과 승인을 받는다', () => {
+  const fact = [cand('b', { facts: [{ date: '2026-12-16', fact: '조직 설정으로 옮겨졌다', source: LINK }] })]
+  const edited = { [docPath('codex-리뷰')]: renderDoc({ topic: 'Codex 리뷰 설정', verified: '2026-12-16', context: ['조직 설정으로 옮겨졌다'], evidence: [LINK] }) }
+  const before = withOverrides(buildDraft(fact, { commit: BASE, files: [file('codex-리뷰')] }, new Map()), edited)
+  const moved = withOverrides(buildDraft(fact, { commit: 'd'.repeat(40), files: [file('codex-리뷰', { context: ['다른 묶음이 먼저 넣은 사실'] })] }, new Map()), edited)
+  assert.equal(before.draft.files[0].text, moved.draft.files[0].text, '고친 본문은 그대로다')
+  assert.notEqual(before.draft.hash, moved.draft.hash)
 })
 
 test('같은 주제의 열린 공개 PR 이 있으면 그 결과를 기다린다', () => {

@@ -205,6 +205,21 @@ test('열린 PR 의 주제 파일이 기준 브랜치에서 바뀌면 새 버전
   assert.equal(readStore(repo).bundles[key].draft!.version, 2)
 })
 
+test('기준 브랜치 합치기를 청한 뒤 새 버전을 승인하면 청한 표시를 지워 다음 합치기 요청을 다시 받는다', async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await approved([cand('a', 'Codex 리뷰 설정')], base)
+  publishOne(place(), key)
+  assert.equal(requestBaseMerge(repo, readStore(repo).bundles[key].publish!.branch), 'requested')
+  const changed = renderDoc({ topic: 'Codex 리뷰 설정', verified: '2026-12-15', context: ['다른 세션이 먼저 넣은 사실'], evidence: [LINK] })
+  const moved = fake.commit({ [docPath('codex-리뷰-설정')]: fake.doc(changed) }, [base], 'docs: 다른 PR')
+  fake.remote.main = moved
+  await approved([], moved, [{ key: 'codex-리뷰-설정', text: changed }])
+  assert.equal(readStore(repo).bundles[key].publish!.wantBase, false)
+  publishOne(place(), key)
+  assert.equal(requestBaseMerge(repo, readStore(repo).bundles[key].publish!.branch), 'requested')
+})
+
 test('머지 큐가 기준 브랜치 합치기를 청하면 내용이 같을 때 새 승인 없이 같은 PR 에 합친다', async () => {
   const base = fake.commit({})
   fake.remote.main = base
@@ -233,6 +248,40 @@ test('PR 이 머지되면 바꾼 주제의 후보를 그 PR 로, 머지 없이 �
   gh.state.prs[String(pub.pr)].state = 'CLOSED'
   assert.match(collectPr(place(), key).lines[0], /닫힘/)
   assert.deepEqual(readStore(repo).candidates['/repos/notes\0a'].result, { status: 'unmerged', note: 'PR 이 머지 없이 닫혔다. 다시 보낼지는 보내는 쪽 사용자가 정한다' })
+})
+
+test('열린 PR 의 다음 버전에 새 주제가 들어간 뒤 옛 버전이 머지되면 게시한 버전의 후보만 머지로 닫고 새 주제는 열어 둔다', async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await approved([cand('a', 'Codex 리뷰 설정')], base)
+  publishOne(place(), key)
+  const pub = readStore(repo).bundles[key].publish!
+  assert.deepEqual(pub.candidates, ['a'])
+  const later = { ...payload([cand('x', 'Claude 리뷰 설정')]), deliveryId: 'knowledge-public-2026-12-16-2' }
+  updateStore(repo, (s) => registerRequest(s, { number: 8, payload: later, excluded: {} }))
+  draftAll(ctx(), { ok: true, commit: base, branch: 'main', files: [] }, [])
+  const next = readStore(repo).bundles[key].draft!
+  assert.equal(next.version, 2, '새 주제가 든 다음 버전은 아직 승인 전이다')
+  assert.ok(next.topics.some((t) => t.candidates.includes('x')))
+  Object.assign(gh.state.prs[String(pub.pr)], { state: 'MERGED', mergeCommit: { oid: 'f'.repeat(40) } })
+  assert.match(collectPr(place(), key).lines[0], /머지됨/)
+  assert.equal(readStore(repo).candidates['/repos/notes\0a'].result?.status, 'merged')
+  assert.equal(readStore(repo).candidates['/repos/notes\0x'].result, null, '게시하지 않은 새 주제는 머지로 닫지 않는다')
+})
+
+test('PR 상태를 읽지 못한 회차에 PR 내용이 기준 브랜치에 들어가도 그 후보를 이미 반영으로 닫지 않는다', async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await approved([cand('a', 'Codex 리뷰 설정')], base)
+  publishOne(place(), key)
+  const text = readStore(repo).bundles[key].draft!.files[0].text
+  const merged = fake.commit({ [docPath('codex-리뷰-설정')]: fake.doc(text) }, [base], 'docs: 머지')
+  draftAll(
+    ctx(),
+    { ok: true, commit: merged, branch: 'main', files: [{ path: docPath('codex-리뷰-설정'), key: 'codex-리뷰-설정', text, doc: parseDoc(text), verified: parseDoc(text)?.verified ?? null }] },
+    [],
+  )
+  assert.equal(readStore(repo).candidates['/repos/notes\0a'].result, null, 'PR 결과로 닫을 때까지 기다린다')
 })
 
 test('모든 후보가 종결되면 받은 요청에 후보별 결과와 머지한 PR 을 한 번만 답한다', async () => {

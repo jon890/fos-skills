@@ -704,13 +704,13 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
 
 // 설정과 명령줄 값으로 판단 기준을 정한다
 // 공개 지식을 받는 저장소(knowledge.public_sources 가 있다)이거나 공개 경로가 이미 있는 저장소만 공개 지식 검사를 켠다.
-// 다른 저장소의 PR 마다 바뀐 파일 목록을 더 읽지 않으려는 것이다. 설정을 읽지 못하면 공개 경로로만 정한다
+// 다른 저장소의 PR 마다 바뀐 파일 목록을 더 읽지 않으려는 것이다. 설정을 읽지 못하면 검사를 켠다. 공개 경로를 처음 만드는 PR 이 검사 없이 지나가지 않게 하려는 것이다
 function publicKnowledgeRepo(repo: string, config: ReturnType<typeof loadConfig>): boolean {
   if (existsSync(join(repo, PUBLIC_DIR))) return true
   try {
     return (readKeys(config, 'knowledge', ['public_sources']).public_sources?.length ?? 0) > 0
   } catch {
-    return false
+    return true
   }
 }
 
