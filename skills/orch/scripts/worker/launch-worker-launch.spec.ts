@@ -866,6 +866,35 @@ describe('Orca 의 워크트리 인식', () => {
     assert.match(r.stdout, /LAUNCHED ctx_1/)
   })
 
+  test('에이전트 선택이 Task 생성 전에 거절되면 같은 최초 배정으로 다시 시작한다', async () => {
+    gitCommand(['init', '-q', '-b', 'feat/x', worktree])
+    gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
+    state({ start_error_obj: { code: 'agent_not_found', message: '설정에 에이전트 없음' } })
+    const refused = await launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(refused.code, 1, both(refused))
+    const file = join(worktree, '.orch/state/work-assignments.json')
+    const [before] = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(before.pending, undefined)
+    assert.equal(before.first_started_at, undefined)
+    state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
+    const resumed = await launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(resumed.code, 0, both(resumed))
+    const [after] = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(after.work_id, before.work_id)
+    assert.equal(after.first_dispatch, 'ctx_1')
+  })
+
+  test('오류 메시지에만 에이전트 오류 이름이 있으면 시작 여부를 미확인으로 남긴다', async () => {
+    gitCommand(['init', '-q', '-b', 'feat/x', worktree])
+    gitCommand(['-C', worktree, 'commit', '-q', '--allow-empty', '-m', 'init'])
+    state({ start_error_obj: { code: 'transport_error', message: 'agent_not_found 수신 전 연결이 끊겼다' } })
+    const result = await launch(['--worktree', worktree, '--', ...CLAUDE])
+    assert.equal(result.code, 1, both(result))
+    const [saved] = JSON.parse(readFileSync(join(worktree, '.orch/state/work-assignments.json'), 'utf8'))
+    assert.ok(saved.pending)
+    assert.equal(saved.first_started_at, undefined)
+  })
+
   test('selector_not_found 가 두 번이면 실패하고 다른 오류는 다시 부르지 않는다', async () => {
     state({ next_ids: ['ctx_1'], start_errors: ['selector_not_found', 'selector_not_found'] })
     let r = await launch(['--worktree', worktree, '--', ...CLAUDE])

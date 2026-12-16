@@ -456,19 +456,31 @@ async function signsOfLife(
   return { ...observation, evidence: '' }
 }
 
-// worker-start 출력에서 오류를 `code: message` 한 줄로 뽑는다. 못 찾으면 빈 문자열이다
-function startError(text: string): string {
+// --json 응답의 오류 값만 본다. 메시지나 stderr에 우연히 나온 오류 이름은 거절 증거가 아니다.
+function startErrorFields(text: string): { code: string; message: string } {
   let parsed: { error?: unknown; result?: { error?: unknown } }
   try {
     parsed = JSON.parse(text)
   } catch {
-    return ''
+    return { code: '', message: '' }
   }
   const found = parsed?.error ?? parsed?.result?.error
-  if (typeof found === 'string') return found
-  if (typeof found !== 'object' || found === null) return ''
+  if (typeof found === 'string') return { code: found, message: '' }
+  if (typeof found !== 'object' || found === null) return { code: '', message: '' }
   const { code, message } = found as { code?: unknown; message?: unknown }
-  return [code, message].filter((part) => typeof part === 'string' && part).join(': ')
+  return { code: typeof code === 'string' ? code : '', message: typeof message === 'string' ? message : '' }
+}
+
+const PRE_DISPATCH_REFUSALS = new Set(['selector_not_found', 'agent_unconfigured', 'agent_not_found'])
+
+function startRefusal(result: RunResult, priorTask: string | null): string {
+  if (result.code <= 0 || result.timedOut) return ''
+  const { code } = startErrorFields(result.stdout)
+  if (!PRE_DISPATCH_REFUSALS.has(code)) return ''
+  const failed = failedStartOf(result.stdout)
+  const dispatch = failed.dispatch || jget(result.stdout, 'dispatch.id|worker.dispatchId')
+  const task = failed.task || jget(result.stdout, 'task.id|dispatch.taskId')
+  return !dispatch && (!task || task === priorTask) ? code : ''
 }
 
 // WORKER_ARGS 에서 옵션의 값. 없거나 값이 빠졌으면 null.
@@ -1872,6 +1884,15 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
 
     let assignment: AssignmentClaim | undefined
     let snapshot = ''
+    const releaseUnstarted = async () => {
+      if (!assignment) return
+      try {
+        await settleAssignment(repo, assignment, { task: null, dispatch: null, startedAt: null })
+        assignment = undefined
+      } catch (error) {
+        err(`launch-worker: 최초 배정의 시작 실패를 기록하지 못했다: ${(error as Error).message}`)
+      }
+    }
     const start = async (args: string[]): Promise<RunResult> => {
       const stop = (stderr: string): RunResult => {
         err(stderr)
@@ -1906,19 +1927,36 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
           err(`launch-worker: 최초 배정 기록을 쓰지 못해 크기 없이 시작한다: ${(error as Error).message}`)
         }
       }
-      snapshot = worktreeSnapshot(worktree)
-      admission.lease?.starting()
+      try {
+        if (assignment && decided.accountsChanged()) {
+          await releaseUnstarted()
+          return accountChanged()
+        }
+        snapshot = worktreeSnapshot(worktree)
+        admission.lease?.starting()
+      } catch (error) {
+        await releaseUnstarted()
+        throw error
+      }
       // 대기열 루프가 판정 줄 없이 끝난 실행에서 이 워크트리의 dispatch 를 조회하는 표지다(loop/steps/launch-queue.ts 의 「판정 줄 없는 끝」)
       err(`${START_CALL} ${worktree}`)
       let result = await call(['orchestration', 'worker-start', ...args, '--json'], LONG_MS)
-      // worktree list 에 보인 직후에도 Orca 가 그 워크트리를 아직 고르지 못해 selector_not_found 로 끝나는 일이 있다.
-      // 그 오류만 한 번 다시 부른다. 다른 오류는 다시 불러도 같은 결과라 그대로 멈춘다.
-      if (result.code !== 0 && (result.stdout + result.stderr).includes('selector_not_found')) {
+      // 워크트리 선택이 거절된 경우만 같은 소유권으로 한 번 다시 시도한다.
+      if (startRefusal(result, a.task || null) === 'selector_not_found') {
         err(`worker-start 가 selector_not_found 로 끝나 ${secondsText(wtPoll)}초 뒤 한 번 다시 부른다`)
-        await sleep(wtPoll * 1000)
-        if (decided.accountsChanged()) return accountChanged()
+        try {
+          await sleep(wtPoll * 1000)
+          if (decided.accountsChanged()) {
+            await releaseUnstarted()
+            return accountChanged()
+          }
+        } catch (error) {
+          await releaseUnstarted()
+          throw error
+        }
         result = await call(['orchestration', 'worker-start', ...args, '--json'], LONG_MS)
       }
+      if (startRefusal(result, a.task || null)) await releaseUnstarted()
       out(result.stdout + result.stderr)
       // 짧은 출력은 worker-start JSON 을 내지 않는다. 코디네이터가 고른 값과 대조하는 launch.effective 만 판정 줄로 남긴다(references/launch.md 「띄운 직후 확인」)
       if (result.code === 0 && (candidateOverride || generation)) {
@@ -1997,20 +2035,12 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
           'Codex 가 hook 신뢰 확인 화면에서 멈췄다. 그 계정 홈의 어떤 플러그인이든 hook 이 바뀌면 다시 묻는다. 사람이 그 홈으로 codex 를 한 번 열어 hook 을 검토하고 신뢰를 고르기 전까지는 같은 등급 claude 로 띄운다(launch.md 「첫 화면에서 멈춤」)',
         )
       }
-      const reason = startError(result.stdout)
+      const { code, message } = startErrorFields(result.stdout)
+      const reason = [code, message].filter(Boolean).join(': ')
       if (reason) err(`worker-start 오류: ${reason}`)
       err(`worker-start 가 종료 코드 ${result.code} 로 끝났다. launch.md 의 「첫 화면에서 멈춤」 과 「시작 직후 실패」 를 본다`)
       // 실패한 dispatch 도 띄운 기록에 남겨 `--task <Task> --retry-of <dispatch>` 가 워크트리와 Run 을 찾게 한다(머리 주석의 「시작 실패 기록」)
-      if (!failed?.dispatch || !failed.task) {
-        if (assignment && !result.timedOut && (output.includes('selector_not_found') || output.includes('agent_unconfigured'))) {
-          try {
-            await settleAssignment(repo, assignment, { task: null, dispatch: null, startedAt: null })
-          } catch (error) {
-            err(`launch-worker: 최초 배정의 시작 실패를 기록하지 못했다: ${(error as Error).message}`)
-          }
-        }
-        return 1
-      }
+      if (!failed?.dispatch || !failed.task) return 1
       err(`다시 띄우려면 --task ${failed.task} --retry-of ${failed.dispatch} 를 준다`)
     }
     const startFailed = result.code !== 0 && !waiting
