@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { FAKE_GIT } from '../../tests/fixtures/queue-fake-git.ts'
 import { statefulRun } from '../../tests/fixtures/merge-queue-run.ts'
-import { callIn, queueIn } from '../../tests/helpers/queue-world.ts'
+import { callIn, queueIn, shell } from '../../tests/helpers/queue-world.ts'
 
 test('주입은 비동기 호출 범위에만 남고 바깥 실행 함수로 넘길 수 있다', async () => {
   const left = fakeRun({ probe: [{ stdout: 'left' }] })
@@ -213,4 +213,34 @@ test('머지 뒤 핸들러가 없으면 결과를 합쳐도 머지 기록을 유
   Object.assign(state, result.changes)
   assert.deepEqual(state.merged, [['1', 'code']])
   assert.equal(state.afterFailed, false)
+})
+
+test('앞지르려던 PR의 머지 전 명령이 실패하면 그 PR만 보류하고 원래 차례로 돌아간다', async (t) => {
+  const repo = tempDir('queue-overtake-', t)
+  const stateFile = join(repo, 'state.json')
+  const callLog = join(repo, 'calls.txt')
+  const check = { name: 'backend', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2026-01-01T00:00:00Z' }
+  writeFileSync(
+    stateFile,
+    JSON.stringify({
+      '1': { ...open, statusCheckRollup: [check], after_update: [check] },
+      '2': { ...open, headRefName: 'next', headRefOid: 'new', statusCheckRollup: [check] },
+      _behind: 2,
+      _diff_files: { abc: ['modules/api/A.java'], 'origin/main': ['modules/api/B.java'] },
+    }),
+  )
+  const result = await queueIn(
+    ['--repo', repo, '--threads-cmd', 'echo 0', '--no-sweep', '--required', 'backend', '--require-up-to-date', '--up-to-date-when', 'overlap', '1', '2:exit 1'],
+    { FAKE_STATE: stateFile, FAKE_LOG: callLog, FAKE_REMOTE_HEAD: 'abc', MERGE_QUEUE_SLEEP_SCALE: '0', MERGE_QUEUE_FAKE_GIT: '1' },
+    { git: FAKE_GIT, bash: shell() },
+  )
+
+  assert.equal(result.code, 1, result.stdout + result.stderr)
+  assert.match(result.stdout, /2 보류\. 다음 PR 로 간다[\s\S]*1 차례로 돌아와 체크를 기다린다/)
+  assert.match(result.stdout, /^QUEUE-HELD 2$/m)
+  const calls = readFileSync(callLog, 'utf8').split('\n')
+  assert.deepEqual(
+    calls.filter((line) => line.startsWith('pulls.merge ')),
+    ['pulls.merge 1 {"method":"merge","matchHead":"new"}'],
+  )
 })
