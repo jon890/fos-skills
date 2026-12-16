@@ -8,7 +8,7 @@ import type { Config } from '../../core/config.ts'
 import { pathOf } from '../../lib/paths.ts'
 import { botReviewRequested, type BotReviewData } from '../../lib/review/review-bot.ts'
 import { requestBotReview } from '../../lib/review/review-request.ts'
-import { context, initialState, stepContext } from './context.ts'
+import { context, initialState, stepContext, type StepState } from './context.ts'
 import { nextRecheck, RECHECK_MAX_MS, recheckDue, requestMissingBotReviews } from './review-request.ts'
 import type { OwnPr } from './shared.ts'
 import { BOT, BOT_SETTING, receipt } from '../../../tests/fixtures/codex-review.ts'
@@ -94,7 +94,8 @@ function setup(t: TestContext, config: Config = { queue: { auto_review: REVIEW }
     }
     github.showReviews(12, pullRequest).failPosts(postRule.code === 0 ? null : { kind: 'exit', code: postRule.code, stderr: postRule.stderr ?? '' })
   }
-  const tick = (now: number, pr = PR) => github.run(() => requestMissingBotReviews(ctx, { ...initialState(), prs: { ok: true, mine: [pr] } }, now))
+  const tick = (now: number, pr = PR, extra: Partial<Pick<StepState, 'ci' | 'ciStale'>> = {}) =>
+    github.run(() => requestMissingBotReviews(ctx, { ...initialState(), prs: { ok: true, mine: [pr] }, ...extra }, now))
   const posts = () => github.posts()
   const bots = ctx.autoMerge.review?.trustedBots ?? []
   const gateRequest = () => github.run(() => requestBotReview(repo, PR, HEAD, bots, 'gate'))
@@ -427,6 +428,64 @@ test('봇 리뷰 중이거나 영수증이 있거나 P3 만 고쳤거나 이미 
   assert.deepEqual(request(NEXT), { kind: 'skip', reason: '앞 영수증 뒤로 다시 확인할 지적이 없다' })
   snapshot(HEAD, [requestMarker])
   assert.deepEqual(request(), { kind: 'already', reason: '지금 HEAD aaaaaaaa 에 이미 요청했다' })
+})
+
+test('처음 본 틱에 그 HEAD 의 필수 CI 가 이미 끝났으면 기다리지 않고 바로 요청한다', (t) => {
+  const { tick, snapshot, posts, github } = setup(t)
+  const finished = (head: string, entry: { state: 'passed' | 'failed' | 'pending'; required?: 'passed' | 'failed' | 'pending' }) => ({
+    ci: { '12': { head, ...entry } },
+  })
+  snapshot(HEAD, [], {}, { code: 1, stderr: 'connection reset' })
+  assert.match(tick(0, PR, finished(HEAD, { state: 'passed' })).errors?.['review-request'] ?? '', /connection reset/)
+  assert.equal(posts().length, 1, '끝난 필수 CI 면 기다리지 않고 요청을 시도한다')
+  snapshot()
+  tick(1, PR, finished(HEAD, { state: 'failed' }))
+  assert.equal(posts().length, 2, '필수 CI 가 실패로 끝나도 처음 본 틱에 바로 요청하고, 실패했던 요청은 다음 틱에 바로 다시 한다')
+  const calls = github.calls.length
+  tick(2, PR, finished(HEAD, { state: 'passed' }))
+  assert.equal(posts().length, 2)
+  assert.equal(github.calls.length, calls, '같은 HEAD 를 바로 다시 읽지 않는다')
+
+  const next = { ...PR, head: NEXT }
+  snapshot(NEXT)
+  tick(3, next, finished(NEXT, { state: 'pending', required: 'passed' }))
+  assert.equal(posts().length, 3, '전체 체크가 아직이어도 필수 체크가 끝났으면 바로 요청한다')
+  tick(4, next, finished(NEXT, { state: 'passed' }))
+  assert.equal(posts().length, 3, '요청한 직후 같은 HEAD 를 다시 요청하지 않는다')
+})
+
+test('처음 본 틱에 필수 CI 가 아직이거나 이번 틱에 읽지 못하면 기다리는 시간 뒤에 요청한다', (t) => {
+  const { tick, snapshot, posts, github, repo } = setup(t)
+  snapshot()
+  const pendingRequired = { ci: { '12': { head: HEAD, state: 'failed' as const, required: 'pending' as const } } }
+  tick(0, PR, pendingRequired)
+  tick(100_000, PR, { ci: { '12': { head: HEAD, state: 'passed' } } })
+  tick(179_999, PR, pendingRequired)
+  assert.equal(github.calls.length, 0, '처음 본 틱이 아니면 필수 CI 가 그 뒤에 끝나도 기다리는 시간을 채운다')
+  tick(180_000, PR, pendingRequired)
+  assert.equal(posts().length, 1, '기다리는 시간이 지나면 필수 CI 가 아직이어도 요청한다')
+
+  const quiet = (extra: Partial<Pick<StepState, 'ci' | 'ciStale'>>, pr: OwnPr = PR) => {
+    rmSync(join(pathOf('state', repo), 'review-requests.json'), { force: true })
+    const before = github.calls.length
+    tick(180_001, pr, extra)
+    assert.equal(github.calls.length, before, JSON.stringify(extra))
+    assert.equal(posts().length, 1)
+  }
+  quiet({ ci: { '12': { head: HEAD, state: 'passed' } }, ciStale: new Set([12]) })
+  quiet({ ci: { '12': { head: NEXT, state: 'passed' } } })
+  quiet({ ci: { '12': { head: HEAD, state: 'passed' } } }, { ...PR, draft: true })
+
+  const next = { ...PR, head: NEXT }
+  snapshot(NEXT)
+  const stale = { ci: { '12': { head: NEXT, state: 'passed' as const } }, ciStale: new Set([12]) }
+  const read = github.calls.length
+  tick(180_002, next, stale)
+  tick(360_001, next, stale)
+  assert.equal(posts().length, 1)
+  assert.equal(github.calls.length, read, '규칙을 읽지 못한 틱은 끝난 CI 로 보지 않는다')
+  tick(360_002, next, stale)
+  assert.equal(posts().length, 2)
 })
 
 test('요청 댓글을 설정한 봇이 없으면 그 까닭으로 건너뛰고 댓글을 달지 않는다', (t) => {
