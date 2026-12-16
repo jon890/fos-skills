@@ -403,6 +403,46 @@ test('크기 검사 스크립트가 0 이 아닌 종료 코드면 표준 출력 
   )
 })
 
+test('모노레포에서 계획 이름 접두사로 하위 프로젝트의 크기 검사 스크립트를 부른다', () => {
+  const repo = new Repo()
+  repo.file('frontend/.claude/plan-overlay.md', '| 값 | 값 |\n| --- | --- |\n| plan 접두사 | `fe-` |\n| 크기 검사 스크립트 | `frontend/scripts/check.sh` |\n')
+  repo.file('frontend/scripts/check.sh', '')
+  repo.file('.claude/plan-overlay.md', '| 값 | 값 |\n| --- | --- |\n| 크기 검사 스크립트 | `scripts/root.sh` |\n')
+  repo.file('scripts/root.sh', '')
+  withSpawn(
+    () => ({ status: 0, stdout: '메서드가 길다\n' }),
+    (calls) => {
+      const warnings: string[] = []
+      checkPlanSizeScript(repo.root, 'tasks/fe-plan027-login', warnings)
+      assert.deepEqual(
+        calls.map((call) => [call.command, call.args]),
+        [['bash', [`${repo.root}/frontend/scripts/check.sh`, 'tasks/fe-plan027-login']]],
+      )
+      assert.deepEqual(warnings, ['메서드가 길다'])
+    },
+  )
+})
+
+test('계획 폴더가 하위 프로젝트 안에 있으면 그 오버레이의 크기 검사 스크립트를 부른다', () => {
+  const repo = new Repo()
+  repo.file('frontend/.claude/plan-overlay.md', '| 값 | 값 |\n| --- | --- |\n| plan 접두사 | `fe-` |\n| 크기 검사 스크립트 | `frontend/scripts/check.sh` |\n')
+  repo.file('frontend/scripts/check.sh', '')
+  repo.file('.claude/plan-overlay.md', '| 값 | 값 |\n| --- | --- |\n| 크기 검사 스크립트 | `scripts/root.sh` |\n')
+  repo.file('scripts/root.sh', '')
+  withSpawn(
+    () => ({ status: 0, stdout: '칸이 많다\n' }),
+    (calls) => {
+      const warnings: string[] = []
+      checkPlanSizeScript(repo.root, 'frontend/tasks/plan1-a', warnings)
+      assert.deepEqual(
+        calls.map((call) => call.args[0]),
+        [`${repo.root}/frontend/scripts/check.sh`],
+      )
+      assert.deepEqual(warnings, ['칸이 많다'])
+    },
+  )
+})
+
 test('계획 검사는 크기 검사 스크립트의 표준 출력을 경고로 내고 구현 후 검사에서는 부르지 않는다', () => {
   const repo = new Repo()
   repo.file('docs/flow.md', '흐름\n')

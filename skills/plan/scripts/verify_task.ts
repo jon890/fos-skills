@@ -65,7 +65,7 @@ import { type Spec, parseCli, UsageError } from './cli.ts'
 import { run as checkFeature } from './check_feature.ts'
 import * as overlayValues from './overlay_values.ts'
 import { type Estimate, type Kind as SizeKind, excludedByDefault, fileLines, lineLimitFinding } from './pr_size.ts'
-import { subprojects } from './overlay_paths.ts'
+import { resolveTargets, subprojects } from './overlay_paths.ts'
 import {
   fnmatchcase,
   PyRegExp,
@@ -1446,11 +1446,23 @@ const SIZE_CHECK_SCRIPT = '크기 검사 스크립트'
 // node 로 부르는 스크립트다. 그 외 경로는 bash 로 부른다
 const NODE_SCRIPT = /\.(?:[cm]?[jt]sx?)$/
 
+// 계획 폴더의 마지막 이름이 plan 접두사와 맞으면 그 하위 프로젝트다.
+// tasks/fe-plan027-login 의 첫 디렉터리는 하위 프로젝트가 아니므로 경로만으로는 못 고른다.
+function planOverlaySub(repo: string, planRel: string): string | null {
+  const plan =
+    planRel
+      .split('/')
+      .filter((part) => part !== '')
+      .at(-1) ?? ''
+  const [found] = resolveTargets(repo, repo, subprojects(repo), null, plan || null, [planRel])
+  return found.length === 1 ? found[0] : null
+}
+
 // 오버레이의 크기 검사 스크립트를 계획 폴더 인자로 부른다. 표준 출력의 빈 줄이 아닌 한 줄이 경고 하나다.
 // 종료 코드가 0 이 아니면 검사를 마치지 못한 사실을 경고로 더한다. 계획 검사의 위반으로는 세지 않는다.
 // 스크립트가 없으면 아무 것도 하지 않는다. 경로가 저장소 밖이거나 파일이 없으면 실행하지 않고 경고한다
 export function checkPlanSizeScript(repo: string, planRel: string, warnings: string[]): void {
-  const sub = overlayValues.targets(repo, [planRel])[0]
+  const sub = planOverlaySub(repo, planRel)
   const [value, source] = overlayValues.lookup(repo, ['plan'], SIZE_CHECK_SCRIPT, sub)
   if (value === null) return
   for (const script of overlayValues.codes(value)) {
