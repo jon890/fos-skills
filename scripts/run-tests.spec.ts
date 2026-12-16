@@ -559,21 +559,21 @@ describe('테스트 환경', () => {
     assert.match(summary(out), /^통과 tests\/env\.spec\.ts [\d.]+s$/m)
   })
 
-  test('자식 프로세스 호출을 기본 실행에서는 기록하고 옵션을 주면 실패로 센다', async () => {
+  test('자식 프로세스 호출은 기본으로 막고 진단 옵션을 주면 기록만 한다', async () => {
     const file = 'tests/process.spec.ts'
     const root = gitRepo({ [file]: PROCESS_ATTEMPT })
     const out = join(root, 'out')
     const flags = ['--out', out, file]
     const report = join(out, 'no-process.jsonl')
-    const recorded = await runner(root, flags, { RUN_TESTS_FAIL_ON_PROCESS: '1' })
+    const blocked = await runner(root, flags, { RUN_TESTS_FAIL_ON_PROCESS: '0' })
+    assert.equal(blocked.code, 1)
+    assert.match(summary(out), /^자식 프로세스 검사: 차단 1건 /m)
+    assert.deepEqual(JSON.parse(readFileSync(report, 'utf8')), { file, api: 'spawn', argv: ['git', 'status'] })
+
+    const recorded = await runner(root, ['--record-on-process', ...flags], { RUN_TESTS_FAIL_ON_PROCESS: '1' })
     assert.equal(recorded.code, 0)
     assert.match(summary(out), /^자식 프로세스 검사: 기록 1건 /m)
     assert.deepEqual(JSON.parse(readFileSync(report, 'utf8')), { file, api: 'spawn', argv: ['git', 'status'] })
-
-    const blocked = await runner(root, ['--fail-on-process', ...flags])
-    assert.equal(blocked.code, 1)
-    assert.match(summary(out), /^자식 프로세스 검사: 차단 1건 /m)
-    assert.equal(readFileSync(report, 'utf8').trim().split('\n').length, 1)
   })
 })
 
@@ -646,12 +646,12 @@ describe('changedAction', () => {
 
   test('대기열로 다시 띄울 때 --changed 와 --base 를 빼고 고른 목록과 tsc, 플러그인 테스트를 명시해 git 없이도 같은 것을 돈다', () => {
     const targets = { node: ['t/a.spec.ts', 't/b.spec.ts'], tsc: true, plugin: true }
-    assert.deepEqual(wrappedArgs(['--changed', '--base', 'HEAD~1', '--concurrency', '4', '--out', '/o', '--fail-on-process'], targets), [
+    assert.deepEqual(wrappedArgs(['--changed', '--base', 'HEAD~1', '--concurrency', '4', '--out', '/o', '--record-on-process'], targets), [
       '--concurrency',
       '4',
       '--out',
       '/o',
-      '--fail-on-process',
+      '--record-on-process',
       '--with-tsc',
       '--with-plugin',
       't/a.spec.ts',
