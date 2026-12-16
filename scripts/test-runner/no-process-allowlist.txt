@@ -2,7 +2,6 @@
 # 판정은 scripts/test-runner/check-no-process-tests.ts 가 하고, CI 에서는 check-no-process-tests.spec.ts 가 돈다.
 # 목록은 줄기만 한다. 새 파일을 더하지 않는다. 파일을 옮겨 더는 띄우지 않으면
 # `node scripts/test-runner/check-no-process-tests.ts --prune` 으로 뺀다.
-export-only-skills/korean-check/tests/check-diff.spec.ts
 # 실행 도우미는 자식의 입출력, 종료 상태와 타임아웃을 수집한다. 실제 파이프와 프로세스 그룹 확인도 남긴다.
 modules/testkit/command.ts
 # 실제 Git 이 사용하는 격리된 설정과 로컬 원격 저장소의 동작을 확인한다.
@@ -16,5 +15,3 @@ modules/testkit/tests/fake-bin.spec.ts
 modules/testkit/tests/git.spec.ts
 # Node 가 preload 를 읽고 자식 기동을 기록하는지 확인한다.
 modules/testkit/tests/measure.spec.ts
-scripts/repo-checks/runtime-policy.spec.ts
-scripts/run-tests.spec.ts

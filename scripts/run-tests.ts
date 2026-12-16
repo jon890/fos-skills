@@ -360,7 +360,7 @@ function alive(pid: number) {
 }
 
 type Exit = { code: number | null; signal: NodeJS.Signals | null; error?: NodeJS.ErrnoException; timedOut: boolean }
-type Runner = { cwd: string; out: string; timeout: number; running: Set<ChildProcess>; record: (ok: boolean, name: string, seconds: number, why?: string, log?: string) => void }
+type Runner = { launch: typeof spawn; cwd: string; out: string; timeout: number; running: Set<ChildProcess>; record: (ok: boolean, name: string, seconds: number, why?: string, log?: string) => void }
 
 // 새 세션으로 띄우고 끝나면 그룹을 정리한다. 남은 손자 프로세스까지 끝낸다.
 function runGroup(r: Runner, command: string, args: string[], log: string, env = childEnv()): Promise<Exit> {
@@ -368,7 +368,7 @@ function runGroup(r: Runner, command: string, args: string[], log: string, env =
     const fd = openSync(log, 'a')
     let timedOut = false
     let settled = false
-    const child = spawn(command, args, { cwd: r.cwd, detached: true, stdio: ['ignore', fd, fd], env })
+    const child = r.launch(command, args, { cwd: r.cwd, detached: true, stdio: ['ignore', fd, fd], env })
     r.running.add(child)
     const timer = setTimeout(() => {
       timedOut = true
@@ -411,7 +411,6 @@ export function reconcile(files: string[], reported: Set<string>, failures: numb
 async function nodePhase(r: Runner, files: string[], concurrency: number, testHome: string) {
   const log = join(r.out, 'node.log')
   writeFileSync(log, '')
-  const fd = openSync(log, 'a')
   const args = [
     '--test',
     `--test-concurrency=${concurrency}`,
@@ -425,7 +424,23 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
   const cacheEnv = compileCacheEnv(r.cwd, process.env)
   if (cacheEnv.NODE_COMPILE_CACHE) trimCompileCache(cacheEnv.NODE_COMPILE_CACHE)
   const env = nodeTestEnv(childEnv(cacheEnv), testHome, files)
-  const child = spawn(process.execPath, args, { cwd: r.cwd, detached: true, stdio: ['ignore', 'pipe', fd], env })
+  // 저장소 전체를 검사할 파일은 실행기가 Git 목록을 넘긴다. 검사 파일이 Git 을 다시 띄우지 않는다.
+  const inventoryChecks = [
+    { test: 'scripts/repo-checks/runtime-policy.spec.ts', envKey: 'RUN_TESTS_POLICY_FILES', args: ['--cached', '--others', '--exclude-standard'] },
+    { test: 'export-only-skills/korean-check/tests/check-diff.spec.ts', envKey: 'RUN_TESTS_MARKDOWN_FILES', args: ['--', '*.md'], allowArchive: true },
+  ]
+  for (const { test, envKey, args, allowArchive } of inventoryChecks) {
+    delete env[envKey]
+    if (!files.some((file) => resolve(r.cwd, file) === resolve(r.cwd, test))) continue
+    const listed = spawnSync('git', ['ls-files', '-z', ...args], { cwd: r.cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } })
+    if (allowArchive && !listed.error && listed.status !== 0 && listed.stderr.includes('not a git repository')) continue
+    if (listed.error || listed.status !== 0) throw new Error(`git ls-files 가 실패했다: ${listed.error?.message ?? listed.stderr}`)
+    const inventory = join(testHome, envKey)
+    writeFileSync(inventory, listed.stdout)
+    env[envKey] = inventory
+  }
+  const fd = openSync(log, 'a')
+  const child = r.launch(process.execPath, args, { cwd: r.cwd, detached: true, stdio: ['ignore', 'pipe', fd], env })
   r.running.add(child)
   const reported = new Set<string>()
   let failures = 0
@@ -550,7 +565,7 @@ async function pluginPhase(r: Runner) {
   r.record(ok, 'plugin test', seconds(started), reason, log)
 }
 
-async function run(opts: Options, cwd: string, preset?: Targets): Promise<number> {
+async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Targets): Promise<number> {
   const started = Date.now()
   let targets: Targets
   if (preset) targets = preset
@@ -605,7 +620,7 @@ async function run(opts: Options, cwd: string, preset?: Targets): Promise<number
     console.log(line)
   }
   const machine = opts.record ? probeMachine(cwd) : null
-  const r: Runner = { cwd, out, timeout: opts.timeout, running, record }
+  const r: Runner = { launch, cwd, out, timeout: opts.timeout, running, record }
   const homeBoard = join(homedir(), '.orch', 'board.json')
   const before = boardSnapshot(homeBoard)
   // 테스트의 자식 프로세스도 같은 임시 홈을 상속한다.
@@ -613,6 +628,8 @@ async function run(opts: Options, cwd: string, preset?: Targets): Promise<number
   try {
     await Promise.all([targets.tsc ? tscPhase(r) : undefined, testHome ? nodePhase(r, targets.node, opts.concurrency, testHome) : undefined, targets.plugin ? pluginPhase(r) : undefined])
   } finally {
+    process.off('SIGINT', stop)
+    process.off('SIGTERM', stop)
     if (testHome) rmSync(testHome, { recursive: true, force: true })
   }
   const boardNote = homeBoardNote(homeBoard, before, boardSnapshot(homeBoard))
@@ -687,7 +704,7 @@ export function shouldRecord(opts: Options, cwd: string, env: Record<string, str
   }
 }
 
-export async function wait(dir: string, maxWait: number, pollMs = 2000): Promise<number> {
+export async function wait(dir: string, maxWait: number, pollMs = 2000, isAlive = alive): Promise<number> {
   const summary = join(dir, SUMMARY)
   if (!existsSync(summary)) {
     console.error(`결과 폴더에 ${SUMMARY} 가 없다: ${dir}`)
@@ -702,7 +719,7 @@ export async function wait(dir: string, maxWait: number, pollMs = 2000): Promise
       return / 실패 0,/.test(end) ? 0 : 1
     }
     const pid = Number(existsSync(join(dir, PID_FILE)) ? readFileSync(join(dir, PID_FILE), 'utf8') : NaN)
-    if (Number.isInteger(pid) && !alive(pid)) {
+    if (Number.isInteger(pid) && !isAlive(pid)) {
       // 요약을 읽은 뒤 실행기가 끝 줄을 쓰고 끝났을 수 있다. 한 번 더 읽는다.
       const again = readFileSync(summary, 'utf8').split('\n').filter(Boolean)
       const late = again.find((line) => line.startsWith(END_PREFIX))
@@ -722,7 +739,7 @@ export async function wait(dir: string, maxWait: number, pollMs = 2000): Promise
   }
 }
 
-function background(argv: string[], opts: Options): number {
+function background(argv: string[], opts: Options, cwd: string, launch: typeof spawn): number {
   const out = opts.out ? resolve(opts.out) : mkdtempSync(join(tmpdir(), 'run-tests-'))
   mkdirSync(out, { recursive: true })
   // 요약 파일을 먼저 만들어 둔다. 띄운 직후 --wait 가 「요약 없음」 으로 끝나지 않게 한다.
@@ -731,11 +748,12 @@ function background(argv: string[], opts: Options): number {
   const rest = argv.filter((arg) => arg !== '--background')
   const outIndex = rest.indexOf('--out')
   if (outIndex >= 0) rest.splice(outIndex, 2)
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...rest, '--out', out], {
-    cwd: process.cwd(),
+  const child = launch(process.execPath, [fileURLToPath(import.meta.url), ...rest, '--out', out], {
+    cwd,
     detached: true,
     stdio: ['ignore', fd, fd],
   })
+  closeSync(fd)
   writeFileSync(join(out, PID_FILE), String(child.pid))
   child.unref()
   console.log(`결과 폴더: ${out}`)
@@ -796,7 +814,7 @@ export async function startChecks(cwd: string, env: Record<string, string | unde
   let warning: string | null = null
   if (!env.CI && !env.HEAVY_SLOT_HELD && existsSync(HOOK_INSTALLER)) {
     const { missingHooks } = (await import(HOOK_INSTALLER.href)) as typeof import('../githooks/install.ts')
-    const missing = missingHooks(cwd)
+    const missing = missingHooks(cwd, spawnSync)
     if (missing.length) warning = `run-tests: 커밋 훅이 걸려 있지 않다(${missing.join(', ')}). node githooks/install.ts 로 건다`
   }
   return { problems, warning }
@@ -868,11 +886,11 @@ export function heavyEnv(base: Record<string, string | undefined>, local: boolea
 }
 
 // 고른 목록을 명시한 인자로 orch slot heavy 아래에서 다시 띄우고 그 종료 코드를 낸다.
-function wrapHeavy(argv: string[], targets: Targets, local: boolean): Promise<number> {
+function wrapHeavy(argv: string[], targets: Targets, local: boolean, launch: typeof spawn): Promise<number> {
   const self = fileURLToPath(import.meta.url)
   const inner = wrappedArgs(argv, targets)
   return new Promise((done) => {
-    const child = spawn('orch', ['slot', 'heavy', '--', process.execPath, self, ...inner], { stdio: 'inherit', env: heavyEnv(process.env, local) })
+    const child = launch('orch', ['slot', 'heavy', '--', process.execPath, self, ...inner], { stdio: 'inherit', env: heavyEnv(process.env, local) })
     // 바깥 실행기만 신호를 받아도(runner.pid 로 끄는 경우) 대기열 자리를 쥔 안쪽 실행이 남지 않게 넘긴다.
     const forward = (signal: NodeJS.Signals) => child.kill(signal)
     process.on('SIGINT', forward)
@@ -893,7 +911,7 @@ function wrapHeavy(argv: string[], targets: Targets, local: boolean): Promise<nu
   })
 }
 
-async function runChanged(argv: string[], opts: Options, cwd: string): Promise<number> {
+async function runChanged(argv: string[], opts: Options, cwd: string, launch: typeof spawn): Promise<number> {
   const all = discover(cwd)
   if (!all) {
     console.error(`git 저장소가 아니다: ${cwd}. --changed 는 git 으로 바뀐 파일을 찾는다`)
@@ -914,11 +932,11 @@ async function runChanged(argv: string[], opts: Options, cwd: string): Promise<n
     if (opts.out) writeNothingRun(opts.out, action.lines[0])
     return 0
   }
-  if (action.kind === 'wrap') return wrapHeavy(argv, action.targets, Boolean(action.local))
-  return run(action.kind === 'staged' ? { ...opts, concurrency: 1 } : opts, cwd, action.targets)
+  if (action.kind === 'wrap') return wrapHeavy(argv, action.targets, Boolean(action.local), launch)
+  return run(action.kind === 'staged' ? { ...opts, concurrency: 1 } : opts, cwd, launch, action.targets)
 }
 
-async function main(argv: string[]): Promise<number> {
+export async function main(argv: string[], { cwd = process.cwd(), launch = spawn, isAlive = alive } = {}): Promise<number> {
   let opts: Options
   try {
     opts = parseArgs(argv)
@@ -926,23 +944,23 @@ async function main(argv: string[]): Promise<number> {
     console.error((error as Error).message)
     return 2
   }
-  if (opts.wait) return wait(opts.wait, opts.maxWait)
-  const mismatch = installMismatch(process.cwd())
+  if (opts.wait) return wait(opts.wait, opts.maxWait, 2000, isAlive)
+  const mismatch = installMismatch(cwd)
   if (mismatch) {
     console.log(notRunLine(`의존 설치가 lock 과 다르다(${mismatch}). 저장소 루트에서 npm ci --ignore-scripts 를 돌린 뒤 다시 실행한다`))
     return 2
   }
-  const start = await startChecks(process.cwd(), process.env)
+  const start = await startChecks(cwd, process.env)
   if (start.warning) console.error(start.warning)
   if (start.problems.length) {
     for (const problem of start.problems) console.error(`run-tests: ${problem}`)
     console.error('run-tests: 변경 이력 조각 형식이 맞지 않아 테스트를 돌지 않았다. 조각을 고친 뒤 다시 돈다')
     return 1
   }
-  if (opts.background) return background(argv, opts)
-  if (opts.changed) return runChanged(argv, opts, process.cwd())
-  opts.record = shouldRecord(opts, process.cwd(), process.env)
-  return run(opts, process.cwd())
+  if (opts.background) return background(argv, opts, cwd, launch)
+  if (opts.changed) return runChanged(argv, opts, cwd, launch)
+  opts.record = shouldRecord(opts, cwd, process.env)
+  return run(opts, cwd, launch)
 }
 
 if (isMainModule(import.meta.url, import.meta.main)) {
