@@ -67,6 +67,11 @@
 //                 담당 경로(`담당:` 줄, 프론트매터 `paths`)는 glob 을 저장소 파일 목록으로 풀어 맞는 파일이 없으면 같은 경고를 낸다.
 //                 담당의 절대경로와 홈 경로는 디스크에서 보고, 변경 조각 폴더와 --active 지시서는 보지 않는다.
 //                 설계 문서의 예상 경로를 담당에 옮겨 worker 가 실제 위치를 다시 찾아야 했다(후보 spec-owned-path-missing)
+//     계획 경로   지시서가 가리키는 tasks/<계획>/ 의 phase 문서에서 변경 파일 표를 읽어 paths 나 담당에 없는 경로를 경고한다.
+//                 신규 파일도 경로 글자와 담당 glob 으로 대조한다. 계획 폴더나 index.json 을 가리키면 그 폴더 바로 아래 phase 를 본다.
+//     시작 전 실측 설계의 `PR N 시작 전 실측: …` 줄이 이번 PR 에 해당하는데 지시서의 `## 배경` 에 `PR N 시작 전 실측 결과: …` 줄이 없으면 경고한다.
+//                 지시서가 적은 설계와, 그 경로를 생략한 구현 단계의 스펙 옆 design.md 를 본다. PR 번호는 보드 줄, 브랜치, 구현 단계 순으로 고른다.
+//                 번호가 없고 설계에서 실측을 요구한 PR 이 하나면 그 PR 을 본다. 두 검사 모두 새 작업 지시서의 코드 블록 밖을 본다.
 //                 지시서 폴더의 spec-common.md 는 코드 블록 밖 백틱 안의 절대경로(`/…`)와 홈 경로(`~/…`)가 디스크에 있는지 본다.
 //                 명령이면 낱말마다 본다. `<...>`, `{{...}}`, `$`, glob 이 든 낱말과 임시 폴더 경로는 보지 않는다.
 //                 절대경로는 파일시스템 뿌리(`/Users/`, `/home/` 같은 FS_ROOTS)로 시작하는 것만 본다(API 주소 제외).
@@ -116,7 +121,8 @@
 //     본문        PR 본문 파일 이름이 `pr-body.md`, `body.md` 처럼 작업 이름 없는 고정 공용 이름이다. 세션 임시 폴더를 나눠 쓰면 다른 PR 의 본문이
 //                 덮이거나 올라간다(ai-analysis #1338). 이름에 작업(워크트리) 이름을 넣는다. `예외:`, `담당:` 줄은 보지 않는다.
 //                 경고이고 종료 코드에 넣지 않는다
-//     인계        옛 handoff/ 아래 경로는 접두와 꼴에 상관없이 오류다. 아무도 읽지 않으므로 from-workers/ 의 같은 꼴을 안내하고,
+//     인계        옛 orch 루트의 handoff/ 아래 경로는 오류다. 접두 없는 handoff/ 도 같은 자리로 본다.
+//                 다른 경로의 하위 폴더와 git ls-files 에 있는 경로는 제외한다. 옛 자리는 from-workers/ 의 같은 꼴을 안내하고,
 //                 옛 경로 대응 기록(state/from-workers-moves.json)에 있으면 옮긴 곳도 적는다. 그 파일이 남아 있고 자기 반환 자리 밖이면
 //                 코디네이터 입력이라 specs/<지시서 이름>/ 를 안내한다.
 //                 from-workers/ 아래 경로가 `pr-<번호>/` 나 `pending/<워크트리 이름>/` 두 꼴 밖이거나, 두 꼴 안이라도 미리보기
@@ -200,11 +206,11 @@ import { duplicateRuleHeads } from './sync-common.ts'
 import { CONDITIONAL_RULES, outsideFences, retiredRuleHint, ruleBodies, ruleIssues, sameBody, type RuleBody } from '../lib/spec/common-rules.ts'
 import { specHold } from '../lib/pr/auto-merge.ts'
 import { featureStageLineHead, featureStageText, ORDER, parseFeatureStagesWithError, prlessStages } from '../core/feature-stages.ts'
-import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, taskFirstLine } from '../lib/spec/spec.ts'
+import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine } from '../lib/spec/spec.ts'
 import { readSpecFrontmatter, specOutputPaths, type FrontmatterRead } from '../lib/spec/spec-frontmatter.ts'
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, join, normalize } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, normalize, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { expandArgs } from '../lib/args.ts'
@@ -222,7 +228,8 @@ import { boardPath } from '../lib/board/board-file.ts'
 import { boardQuery, readBoard } from '../lib/board/board.ts'
 import { findBoardItem, similarItems, startStageProblem } from '../core/board-find.ts'
 import { adoptsAskStage, stepSource } from '../../../../modules/work-board/item.ts'
-import { hiddenStageLine, prRowsOf, rowMerged } from '../../../../modules/work-board/pr-rows.ts'
+import { branchRowNumber, hiddenStageLine, prRowsOf, rowMerged } from '../../../../modules/work-board/pr-rows.ts'
+import { cellsOf, sections } from '../../../../modules/kit/markdown-tables.ts'
 import {
   assignsMergeToHuman,
   autoStepNumberOf,
@@ -277,10 +284,8 @@ const COMMON_REF = /(?:^|[\s`'"(<[:])([^\s`'"()<>[\]]*spec-common\.md)(?![\w.-])
 // PR 본문 파일 이름이 작업 이름 없이 고정된 공용 이름. 세션 임시 폴더를 여럿이 나눠 쓰면 다른 PR 의 본문이 덮이거나 올라간다
 const BODY_NAME = /(?:^|[\s`'"(/=])((?:pr[-_]?body|pr[-_]?description|body)\.md)(?![\w-])/g
 const BODY_HINT = '고정된 공용 이름이라 다른 작업의 PR 본문과 섞인다. 파일 이름에 작업(워크트리) 이름을 넣는다(예: pr-body-<워크트리 이름>.md)'
-// 옛 handoff/ 아래 경로. 접두와 꼴에 상관없이 오류다(아무도 읽지 않는다)
-const HANDOFF_PATH = /(?<![\w-])handoff\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
-// 공통 지시서 사본에서 옛 handoff/ 자리를 적은 줄. orch-doctor 의 HANDOFF-RETIRED 와 같은 꼴이다
-const HANDOFF_RETIRED = /(?<![\w-])handoff\//
+// handoff/ 뒤 파일은 자리표시(`<워크트리 이름>`)도 받는다. 실제 인계 자리인지는 legacyHandoffs 가 확인한다
+const HANDOFF_PATH = /(?<![\w-])handoff\/((?:<[^>\n]*>|[^\s`'"()<])+)?/g
 // worker 반환 자리 from-workers/ 아래 경로. 두 꼴(`pr-<번호>/`, `pending/`)은 이름 자리표시(`<PR 번호>`, `<번호>`, `<N>`)도 받는다
 const FROM_WORKERS_PATH = /(?<![\w-])from-workers\/((?:<[^>\n]*>|[^\s`'"()<])+)/g
 // 지시서 첨부를 셸 치환으로 적은 경로. worker 사본 복사기(lib/launch/worker-spec-copy.ts)가 풀지 못한다
@@ -399,6 +404,22 @@ const QUOTED_ORCH_PREFIX = /["']\$\(\s*orch paths root\s*\)["']\/$/
 function quotedOrchHandoff(line: string, at: number): boolean {
   return QUOTED_ORCH_PREFIX.test(line.slice(0, at))
 }
+
+function legacyHandoffs(repo: Repo, line: string): string[] {
+  const found: string[] = []
+  for (const match of line.matchAll(HANDOFF_PATH)) {
+    const at = match.index
+    const prefix = pathBefore(line, at)
+    const rest = (match[1] ?? '').replace(/[.,;:]+$/, '')
+    const knownRoot = lineHasOrchRoot(line, at, repo.root) || quotedOrchHandoff(line, at) || (prefix !== '' && orchHandoffPrefix(prefix, repo.root))
+    if (line[at - 1] === '/' && prefix !== './' && !knownRoot) continue
+    const path = `${prefix}handoff/${rest}`
+    const absolute = path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
+    const tracked = (isAbsolute(absolute) ? relative(repo.root, absolute) : normalize(absolute)).replace(/\/$/, '')
+    if (!repo.files.some((file) => file === tracked || file.startsWith(`${tracked}/`))) found.push(rest)
+  }
+  return found
+}
 const DATA_PATH = /(?:\.orch|paths root\)"?)\/data\/((?:<[^>\n]*>|[^\s`'"()/<])+)/g
 const TEMP_HINT = '임시 폴더라 세션이 끝나거나 재부팅하면 사라진다. 내용을 지시서 본문에 옮기거나 저장소나 orch 폴더에 둔다'
 const GROK_HINT = '결제와 잠금 경로의 일에는 Grok 을 고르지 않는다. 그 행의 Codex 나 Claude 후보로 바꾼다(references/agent-selection.md)'
@@ -509,9 +530,9 @@ class Repo {
 
   constructor(root: string) {
     this.root = root
-    const done = git(root, ['ls-files'])
+    const done = git(root, ['ls-files', '-z'])
     if (done.code !== 0) throw new UsageError(`git 저장소가 아니다: ${root}`)
-    this.files = splitLines(done.stdout)
+    this.files = done.stdout.split('\0').filter(Boolean)
   }
 
   expand(pattern: string): Set<string> {
@@ -853,10 +874,10 @@ function commonRefWarnings(spec: Spec): Draft[] {
 }
 
 // 머리 주석의 「인계」 가운데 공통 지시서 사본 몫. 코드 블록 밖에서 옛 handoff/ 자리를 적은 줄마다 하나씩 낸다
-function commonHandoff(common: string, text: string, fromWorkers: string): Draft[] {
+function commonHandoff(repo: Repo, common: string, text: string, fromWorkers: string): Draft[] {
   const found: Draft[] = []
   for (const [index, line] of outsideFences(splitLines(text)).entries()) {
-    if (!HANDOFF_RETIRED.test(line)) continue
+    if (legacyHandoffs(repo, line).length === 0) continue
     found.push(
       draft(
         common,
@@ -871,11 +892,12 @@ function commonHandoff(common: string, text: string, fromWorkers: string): Draft
 }
 
 // 머리 주석의 「공통」. 지시서 폴더마다 한 번 본다. 옛 인계 자리는 막을 발견이라 errors 로 낸다
-function staleCommon(specs: string[], repoRoot: string): { errors: Draft[]; warnings: Draft[] } {
+function staleCommon(specs: string[], repo: Repo): { errors: Draft[]; warnings: Draft[] } {
+  const repoRoot = repo.root
   const errors: Draft[] = []
   for (const dir of new Set(specs.map((s) => dirname(normalize(s))))) {
     const common = join(dir, COMMON)
-    if (isFile(common)) errors.push(...commonHandoff(common, readFileSync(common, 'utf8'), join(orchDir(repoRoot), 'from-workers')))
+    if (isFile(common)) errors.push(...commonHandoff(repo, common, readFileSync(common, 'utf8'), join(orchDir(repoRoot), 'from-workers')))
   }
   const templateFile = templatePath()
   let template: Map<string, RuleBody>
@@ -975,7 +997,7 @@ function bodyPathWarnings(repo: Repo, line: string): string[] {
       continue
     }
     // worker 반환 자리와 옛 인계 자리는 「인계」 가 본다. 띄우기 전에는 없는 것이 정상이다
-    if (/(?<![\w-])(?:from-workers|handoff)\//.test(tok)) continue
+    if (/(?<![\w-])from-workers\//.test(tok) || legacyHandoffs(repo, tok).length > 0) continue
     for (const word of missingDiskWords(tok)) found.push(`\`${word}\` 가 디스크에 없다(새로 만들 경로면 같은 줄에 새로 만든다고 적는다)`)
   }
   return found
@@ -1084,6 +1106,101 @@ function readLoopSpec(repoRoot: string, source: LoopSource, target: string): { t
   if (kind.code !== 0) return { why: `스펙 \`${target}\` 이 ${ref} 에 없다. 상대경로는 기준 브랜치에 커밋된 스펙만 받는다. 커밋하지 않은 스펙은 절대경로로 적는다` }
   if (kind.stdout.trim() !== 'blob') return { why: `스펙 \`${target}\` 이 ${ref} 에서 파일이 아니다` }
   return { text: git(repoRoot, ['show', `${ref}:${rel}`]).stdout }
+}
+
+const PLAN_REF = /(?:^|\/)tasks\/[^/]+(?:\/(?:phase[^/]*\.md|index\.json|verification-plan\.md))?\/?$/
+const DESIGN_REF = /(?:^|\/)(?:technical-)?design\.md$/
+const PHASE_FILE = /^phase[^/]*\.md$/
+const PREMEASURE = /^\s*(?:[-*+]\s+)?PR\s+([1-9]\d*)\s+시작 전 실측(?:\s*\(\d{4}-\d{2}-\d{2}\))?\s*:\s*\S/
+const PREMEASURE_RESULT = /^\s*(?:[-*+]\s+)?PR\s+([1-9]\d*)\s+시작 전 실측 결과\s*:[ \t]*[^\s<{]/
+
+// 계획은 아직 커밋하지 않았을 수 있어 현재 작업 경로를 먼저 본다. 기준 브랜치에만 있는 계획도 읽는다.
+function phasePaths(repoRoot: string, source: LoopSource, target: string): string[] {
+  const leaf = basename(target)
+  if (PHASE_FILE.test(leaf)) return [target]
+  const dir = /^(?:index\.json|verification-plan\.md)$/.test(leaf) ? dirname(target) : target.replace(/\/$/, '')
+  const disk = documentDiskPath(repoRoot, source, dir)
+  if (existsSync(disk) && statSync(disk).isDirectory()) {
+    const local = readdirSync(disk)
+      .filter((name) => PHASE_FILE.test(name))
+      .map((name) => join(dir, name))
+    if (local.length > 0) return local
+  }
+  if (isAbsolute(dir) || dir.startsWith('~/') || 'root' in source) return []
+  const rel = removePrefix(dir, './')
+  const files = git(repoRoot, ['ls-tree', '-r', '--name-only', '-z', source.ref, '--', rel]).stdout.split('\0')
+  return files.filter((file) => dirname(file) === rel && PHASE_FILE.test(basename(file)))
+}
+
+function documentDiskPath(repoRoot: string, source: LoopSource, target: string): string {
+  if (target.startsWith('~/')) return join(homedir(), target.slice(2))
+  return isAbsolute(target) ? target : join('root' in source ? source.root : repoRoot, target)
+}
+
+function readDispatchDocument(repoRoot: string, source: LoopSource, target: string): string | null {
+  const disk = documentDiskPath(repoRoot, source, target)
+  if (isFile(disk)) return readFileSync(disk, 'utf8')
+  if (isAbsolute(target) || target.startsWith('~/') || 'root' in source) return null
+  const found = git(repoRoot, ['show', `${source.ref}:${removePrefix(target, './')}`])
+  return found.code === 0 ? found.stdout : null
+}
+
+function dispatchDocumentWarnings(spec: Spec, repo: Repo, source: LoopSource): Draft[] {
+  if (spec.document.format === 'frontmatter' && spec.document.meta.kind !== 'work') return []
+  if (reviewPrOfSpec(spec.text) !== null || interimOf(spec.text) !== null) return []
+  const body = spec.document.format === 'frontmatter' ? spec.document.body : spec.text
+  const offset = spec.document.format === 'frontmatter' ? spec.document.bodyLine - 1 : 0
+  const plans = new Map<string, number>()
+  const designs = new Map<string, number>()
+  for (const [index, line] of outsideFences(splitLines(body)).entries()) {
+    const words = [...ticks(line), ...line.replace(TICK, '').split(/[\s()[\]"',;]+/)]
+    for (const word of words) {
+      const path = word.trim().replace(/[.:]+$/, '')
+      if (/[<>$*{}]|:\/\//.test(path)) continue
+      const refs = PLAN_REF.test(path) ? plans : DESIGN_REF.test(path) ? designs : null
+      if (refs && !refs.has(path)) refs.set(path, offset + index + 1)
+    }
+  }
+
+  const warnings: Draft[] = []
+  const seenPhases = new Set<string>()
+  for (const [target, line] of plans) {
+    for (const phase of phasePaths(repo.root, source, target)) {
+      if (seenPhases.has(phase)) continue
+      seenPhases.add(phase)
+      const doc = readDispatchDocument(repo.root, source, phase)
+      if (doc === null) continue
+      const parts = sections(doc)
+      const files = parts.get('변경 파일') ?? parts.get('Critical Files') ?? ''
+      for (const row of splitLines(files)) {
+        if (!row.trimStart().startsWith('|')) continue
+        const file = /^`([^`]+)`$/.exec(cellsOf(row)[0] ?? '')?.[1]
+        if (!file) continue
+        const path = removePrefix(file, './')
+        if (!spec.owned.some(([glob]) => covers(glob, path))) {
+          warnings.push(draft(spec.name, line, '계획 경로', `\`${phase}\` 의 변경 파일 \`${path}\` 가 담당 경로 밖에 있다. paths 또는 담당에 넣거나 계획을 고친다`))
+        }
+      }
+    }
+  }
+
+  const implementation = featureStagesOf(spec.text)?.find((stage) => stage.name === 'implementation')
+  const feature = featureSpecOf(spec.text)
+  if (!designs.size && implementation && feature && feature !== LOOP_NEW) designs.set(join(dirname(feature), 'design.md'), featureStageLine(spec.text)?.line ?? 1)
+  const pr = prRowOf(spec.text) ?? branchRowNumber(branchesOf(spec.text)[0]) ?? implementation?.part
+  const background = sections(body).get('배경') ?? ''
+  const results = new Set(splitLines(background).flatMap((line) => PREMEASURE_RESULT.exec(line)?.[1] ?? []))
+  for (const [path, line] of designs) {
+    const doc = readDispatchDocument(repo.root, source, path)
+    if (doc === null) continue
+    const required = new Set(outsideFences(splitLines(doc)).flatMap((line) => PREMEASURE.exec(line)?.[1] ?? []))
+    for (const number of required) {
+      if ((pr === undefined ? required.size === 1 : Number(number) === pr) && !results.has(number)) {
+        warnings.push(draft(spec.name, line, '시작 전 실측', `\`${path}\` 의 PR ${number} 시작 전 실측 결과가 배경 절에 없다. \`PR ${number} 시작 전 실측 결과: <측정한 값과 결론>\` 을 붙인다`))
+      }
+    }
+  }
+  return warnings
 }
 
 function loopErrors(spec: Spec, repoRoot: string, source: LoopSource): Draft[] {
@@ -1353,6 +1470,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
     const prDecision = prDecisionProblem(text)
     if (prDecision !== null) warnings.push(draft(spec.name, prDecision, 'PR 여부', PR_DECISION_HINT))
     if (targets.has(spec.path) && !launched.has(spec.path)) {
+      warnings.push(...dispatchDocumentWarnings(spec, repo, source))
       for (const gap of newCommandGaps(
         spec.lines,
         spec.owned.map(([glob]) => glob),
@@ -1401,8 +1519,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
       if (document.format === 'legacy') {
         for (const m of line.matchAll(BODY_NAME)) warnings.push(draft(spec.name, no, '본문', `\`${m[1]}\` 는 ${BODY_HINT}`))
       }
-      for (const m of line.matchAll(HANDOFF_PATH)) {
-        const rest = m[1].replace(/[.,;:]+$/, '')
+      for (const rest of legacyHandoffs(repo, line)) {
         const moved = movedTo.get(join(orchDir(repo.root), 'handoff', rest))
         const hint = moved && existsSync(moved) && !ownReturn(spec, rest) ? `. 옮긴 곳 \`${moved}\` 은 코디네이터 입력이라 \`${attachDir}/\` 에 둔다` : moved ? `. 옮긴 곳: \`${moved}\`` : ''
         lineFindings.push(draft(spec.name, no, '인계', `\`handoff/${rest}\` 는 옛 자리라 아무도 읽지 않는다. worker 가 돌려줄 파일은 \`${fromWorkers}/${rest}\` 에 둔다${hint}`))
@@ -1453,7 +1570,7 @@ function lint(repo: Repo, specs: string[], overlay: string | null, active: strin
       }
     })
   }
-  const common = staleCommon(specs, repo.root)
+  const common = staleCommon(specs, repo)
   errors.push(...common.errors)
   warnings.push(...common.warnings)
   return { errors, warnings }
@@ -1489,7 +1606,7 @@ export function lintSpecs(options: LintOptions): Finding[] {
 }
 
 // stderr 요약에서 따로 세는 경고 종류와 순서. 여기 없고 아래 FORMAT_KINDS 도 아닌 경고는 「경로 경고」 로 센다
-const COUNTED_KINDS = ['겹침 경고', '제목', '공통', '보드', '완료', '임시', '본문', '공통 참조', 'Grok', '폴더', '새 명령', '추천', '머지 보류']
+const COUNTED_KINDS = ['겹침 경고', '제목', '공통', '보드', '완료', '임시', '본문', '공통 참조', 'Grok', '폴더', '새 명령', '추천', '머지 보류', '계획 경로', '시작 전 실측']
 // 요약에 세지 않는 형식 경고
 const FORMAT_KINDS = new Set(['전환', '프론트매터', '작업 경로'])
 

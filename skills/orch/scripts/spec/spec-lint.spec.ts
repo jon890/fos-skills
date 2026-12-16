@@ -55,7 +55,19 @@ function withFake<T>(action: () => T): T {
 
 // 제품 코드의 run 을 대신한다. git 은 메모리 가짜가 답하고, 다른 명령은 거절하고 기록한다
 function runner(argv: string[], opts: RunOptions = {}): RunResult {
-  if (argv[0] === 'git') return fake.run(argv.slice(1), { cwd: opts.cwd })
+  if (argv[0] === 'git') {
+    const [, flag, root, command, recurse, names, zero, ref, end, path] = argv
+    // 메모리 git 의 NUL 트리 목록을 이용해 지정 폴더 아래 파일 이름만 돌려준다.
+    if (flag === '-C' && command === 'ls-tree' && recurse === '-r' && names === '--name-only' && zero === '-z' && end === '--') {
+      const tree = fake.run(['-C', root, 'ls-tree', '-r', '-z', ref], { cwd: opts.cwd })
+      const files = tree.stdout
+        .split('\0')
+        .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+        .filter((file) => file.startsWith(`${path}/`))
+      return { ...tree, stdout: files.map((file) => `${file}\0`).join('') }
+    }
+    return fake.run(argv.slice(1), { cwd: opts.cwd })
+  }
   spawned.push(argv)
   return { code: 127, stdout: '', stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(' ')}\n`, timedOut: false }
 }
@@ -189,6 +201,83 @@ function lint(files: string[], over?: string, extra?: NodeJS.ProcessEnv): { code
   const r = run(['--repo', repo, ...(over ? ['--overlay', over] : []), ...files], extra)
   return { code: r.code, stdout: r.stdout }
 }
+
+test('계획의 변경 파일 중 담당 범위 밖에 있는 신규 파일만 경고한다', () => {
+  const plan = 'docs/features/inbox/tasks/pr-1'
+  write(
+    join(repo, plan, 'phase-1.md'),
+    ['## 변경 파일', '| 파일 | 변경 |', '| --- | --- |', '| `src/inbox/new.ts` | 신규 |', '| `dist/inbox.js` | 신규 |', '## 검증', '| `docs/example.md` | 수정 |'].join('\n'),
+  )
+  write(join(repo, plan, 'phase-2.md'), '## Critical Files\n| `docs/other.md` | 수정 |\n')
+  const file = write(
+    join(specs, 'plan.md'),
+    [
+      '---',
+      'version: 1',
+      'kind: work',
+      'branch: feat/inbox',
+      `common: "${join(specs, 'spec-common.md')}"`,
+      'paths: ["src/inbox/**", "docs/**"]',
+      'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+      'board: {none: 테스트}',
+      'loop: {none: 테스트}',
+      'permissions: [push, pr-create, review-comment]',
+      '---',
+      '# 받은 편지함',
+      `계획은 \`${plan}/\` 에서 읽는다.`,
+    ].join('\n'),
+  )
+  const result = lint([file])
+  assert.equal(result.code, 0, result.stdout)
+  assert.deepEqual(
+    result.stdout
+      .split('\n')
+      .filter((line) => line.includes('계획 경로:'))
+      .map((line) => line.split(' 가 담당')[0]),
+    [`plan.md:13: 계획 경로: \`${plan}/phase-1.md\` 의 변경 파일 \`dist/inbox.js\``],
+  )
+})
+
+test('작업 트리에 없는 계획도 기준 브랜치에서 읽어 각 phase 의 담당 범위를 검사한다', () => {
+  const plan = 'tasks/inbox'
+  const first = write(join(repo, plan, 'phase-1.md'), '## 변경 파일\n| `src/a/index.ts` | 수정 |\n')
+  const second = write(join(repo, plan, 'phase-2.md'), '## 변경 파일\n| `dist/inbox.js` | 신규 |\n')
+  git('-C', repo, 'add', '-A')
+  git('-C', repo, 'commit', '-q', '-m', 'plan')
+  git('-C', repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  rmSync(dirname(first), { recursive: true })
+  const result = lint([spec('plan-ref', `담당: \`src/a/\`\n[계획](${plan}/index.json)`)])
+  assert.equal(result.code, 0, result.stdout)
+  assert.match(result.stdout, new RegExp(`계획 경로: \`${plan}/${second.split('/').at(-1)}\`.*dist/inbox\\.js`))
+  assert.doesNotMatch(result.stdout, /계획 경로:.*phase-1/)
+})
+
+test('이번 PR 의 실측 결과가 배경에 없거나 다른 회차의 결과만 있으면 경고한다', () => {
+  const design = 'docs/features/inbox/design.md'
+  write(join(repo, design), ['## 검증 전략', '- PR 1 시작 전 실측: 기존 처리 시간', '- PR 2 시작 전 실측(2026-12-13): 새 처리 시간', '```md', '- PR 2 시작 전 실측: 예시', '```'].join('\n'))
+  const instruction = ['브랜치: `feat/inbox-pr2`', `설계는 \`${design}\` 에서 읽는다.`, '## 배경', '- PR 1 시작 전 실측 결과: 3초']
+  const result = lint([spec('measure', [...instruction, '## 참고', '- PR 2 시작 전 실측 결과: 1초'].join('\n'))])
+  assert.equal(result.code, 0, result.stdout)
+  assert.match(result.stdout, /^measure\.md:2: 시작 전 실측:.*PR 2 시작 전 실측 결과가 배경 절에 없다/m)
+  assert.doesNotMatch(result.stdout, /시작 전 실측:.*PR 1/)
+  const complete = lint([spec('measure-complete', [...instruction, '- PR 2 시작 전 실측 결과: 1초'].join('\n'))])
+  assert.doesNotMatch(complete.stdout, /시작 전 실측:/)
+})
+
+test('다른 경로 아래의 handoff 와 git이 추적하는 루트 handoff 파일은 소스로 읽는다', () => {
+  write(join(repo, 'handoff/인계.ts'), 'export const handoff = true\n')
+  git('-C', repo, 'add', '-A')
+  const source = '소스 `src/handoff/new.ts`, `orca-plugin/src/handoff/development-view.ts`, `handoff/인계.ts` 를 다룬다.'
+  write(join(specs, 'spec-common.md'), source)
+  const result = lint([spec('handoff-source', `${source}\n옛 \`.orch/handoff/pending/job/body.md\` 는 옮긴다.`)])
+  assert.deepEqual(
+    result.stdout
+      .split('\n')
+      .filter((line) => line.includes('인계:'))
+      .map((line) => line.split(' 는 옛')[0]),
+    ['handoff-source.md:2: 인계: `handoff/pending/job/body.md`'],
+  )
+})
 
 test('같은 출력 경로 지시를 새 형식에서는 오류로, 옛 형식에서는 경고로 보여 준다', () => {
   const handWritten = 'PR 본문을 `pr-body-manual.md`에 쓴다.'
@@ -655,7 +744,7 @@ describe('지시서 검사', () => {
     assert.equal(count(once.stdout, '루트 밖에'), 0, once.stdout)
   })
 
-  test('옛 handoff/ 경로는 접두와 꼴에 상관없이 오류이고 from-workers/ 의 같은 꼴을 안내한다', () => {
+  test('orch 루트나 접두 없는 옛 handoff 경로는 from-workers 로 옮기도록 안내한다', () => {
     const r = lint([spec('spec-old', '본문은 `$(orch paths root)/handoff/pending/old/body.md` 에 두고 짧게는 `handoff/pr-3/x.md` 다')])
     assert.equal(r.code, 1, r.stdout)
     const fromWorkers = join(
