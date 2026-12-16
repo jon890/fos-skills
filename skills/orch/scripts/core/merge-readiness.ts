@@ -8,6 +8,7 @@
 // 값에 읽은 시점의 HEAD 가 붙어 있고 판단 대상 HEAD 와 다르면 다른 이유를 모두 버리고 head 이유 하나만 낸다.
 // 조회 실패(ok: false)는 그 값을 쓰는 조건 가운데 출력 순서가 가장 앞인 조건 자리에 lookup 이유 하나로 낸다.
 
+import { underPublic } from './knowledge-public.ts'
 import { boardHold, judgeMigrations, judgeReview, maxByModule, migrationOf } from './auto-merge.ts'
 import type { Migration, ReviewConfig, ReviewNote } from './auto-merge.ts'
 import type { BoardItem } from './board-details.ts'
@@ -21,7 +22,7 @@ import { reviewCheckPassed } from './review-checks.ts'
 import { prIssueProblems } from './issue-text.ts'
 
 // 조건의 종류. 호출부는 이 값으로 only, skip 을 고르고 머지 큐는 이유의 종류로 보류 방식을 고른다
-export type ConditionKind = 'draft' | 'ci' | 'attempted' | 'threads' | 'conflict' | 'review' | 'evidence' | 'migration' | 'private' | 'hold' | 'plan' | 'issue'
+export type ConditionKind = 'draft' | 'ci' | 'attempted' | 'threads' | 'conflict' | 'review' | 'evidence' | 'migration' | 'private' | 'hold' | 'plan' | 'issue' | 'public'
 // 이유의 종류. 조건의 종류에 mergeable(충돌 판정 불가), lookup(조회 실패), head(판단 중 HEAD 변경)를 더한다
 export type ReasonKind = ConditionKind | 'mergeable' | 'lookup' | 'head'
 // ready 는 「준비됨을 알려도 되나」, merge 는 「지금 머지해도 되나」 단계다. merge 단계에서 막는 조건은 ready 단계 조건을 모두 포함한다
@@ -74,6 +75,8 @@ export type Facts = {
   // PR 의 보드 항목에 연결한 이슈(docs/features/issue-tracking/design.md 의 "PR 본문의 이슈 참조").
   // linkedAt 은 이슈 기록이 보드에 적은 시각(없으면 null), prCreatedAt 은 PR 을 만든 시각이다
   issueLink: { issue: string; linkedAt: string | null; prCreatedAt: string }
+  // 공개 지식 경로를 바꾼 PR 을 최신 base 와 합친 결과의 공개 검사(lib/records/knowledge-public-merge.ts). 통과면 null, 아니면 위반이나 검사 불가 사유다
+  publicMerge: string | null
 }
 export type FactName = keyof Facts
 export type FactValues = { [K in FactName]?: Fact<Facts[K]> }
@@ -92,6 +95,8 @@ export type ReadinessPolicy = {
   privateWords: boolean
   // queue.block_skipped_required. 켜면 필수 체크의 SKIPPED 를 막는다. 없으면 꺼진 것이다
   blockSkippedRequired?: boolean
+  // 공개 지식을 받는 저장소인가. 켜져 있으면 공개 경로를 바꾼 PR 의 합친 결과를 검사한다. 없으면 꺼진 것이다
+  publicKnowledge?: boolean
   // queue.required_rules. 라벨과 바뀐 경로가 맞으면 필수로 더할 체크. 없으면 규칙이 없다
   requiredRules?: RequiredRule[]
 }
@@ -544,6 +549,22 @@ export const CONDITIONS: readonly Condition[] = [
       const link = value(ctx, 'issueLink') as Facts['issueLink']
       const exempt = link.linkedAt !== null && Date.parse(link.prCreatedAt) < Date.parse(link.linkedAt)
       return { reasons: prIssueProblems(value(ctx, 'body') ?? '', link.issue, { exempt }).map((text) => reason(this, 'issue-ref', text, 'issue', `이슈 참조: ${text}`)) }
+    },
+  },
+  {
+    // 공개 지식 경로(docs/knowledge/public/)를 바꾼 PR 은 최신 base 와 합친 내용이 공개 규칙을 지켜야 한다. 검사하지 못해도 막는다
+    id: 'public-knowledge',
+    kind: 'public',
+    stage: 'ready',
+    scope: 'light',
+    evaluate: 16,
+    output: 16,
+    active: (ctx) => ctx.policy.publicKnowledge === true,
+    needs: (ctx) => chain(ctx, ['integrationFiles'], () => ((value(ctx, 'integrationFiles') ?? []).some(underPublic) ? ['publicMerge'] : [])),
+    judge(ctx) {
+      if (!(value(ctx, 'integrationFiles') ?? []).some(underPublic)) return {}
+      const problem = value(ctx, 'publicMerge')
+      return problem ? { reasons: [reason(this, 'public-knowledge', problem)] } : {}
     },
   },
   {

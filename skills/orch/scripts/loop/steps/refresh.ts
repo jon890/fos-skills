@@ -30,10 +30,13 @@
 //        워크트리나 살아 있는 dispatch 가 없거나 send-to-worker 가 3 이면 value 가 orphan 이고 `REFRESH-ORPHAN #<PR> <이유>: <판정 이유>` 를 로그에만 쓴다.
 //        새 worker 는 띄우지 않는다. 2 면 그 틱의 최신화를 멈추고 `send-to-worker 사용법 오류`, 그 밖의 종료 코드와 worker 목록을 읽지 못한 것은
 //        기록하지 않고 오류 이유로 둔다. 다음 틱이 다시 본다
+//     공개 지식 PR(브랜치 knowledge-public/*)은 3 의 대기 판정 전에 게시 모듈의 합치기 요청(requestBaseMerge)으로 넘기고 update 와 worker 를 하지 않는다.
 //     충돌 처리(pr-conflict)와 메시지와 기록을 합치지 않는다. 충돌한 PR 은 충돌 찾기의 clean 에 없어 이 단계에 오지 않는다.
 //     오류 이유는 `; ` 로 이어 errors 의 refresh 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
 import { prHold } from '../../core/auto-merge.ts'
+import { isPublicBranch } from '../../core/knowledge-public.ts'
+import { requestBaseMerge } from '../../lib/records/knowledge-public-store.ts'
 import { SEND_MS } from '../../lib/pr/conflicts.ts'
 import type { Found } from '../../lib/pr/conflicts.ts'
 import { reviewRunning } from '../../core/review-checks.ts'
@@ -111,6 +114,11 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
     const files: ForkFiles = got.files
     const judged = refreshVerdict(files, settings)
     if (judged.action === 'skip') continue
+    // 공개 지식 PR 은 update-branch 도 worker 합치기도 하지 않는다. 게시 모듈(lib/records/knowledge-public-publish.ts)에 합치기를 청한다
+    if (isPublicBranch(pr.branch)) {
+      if (requestBaseMerge(ctx.repo, pr.branch) === 'requested') log(`REFRESH-PUBLIC #${pr.number} 게시 모듈에 기준 브랜치 합치기를 청했다(${judged.reason})`)
+      continue
+    }
     if (updateLimited(limits, pr.number, pr.head)) {
       wait(pr, `base 합치기 요청 한도로 보류했다(${judged.reason})`)
       continue

@@ -931,6 +931,15 @@ describe('merge_queue --require-up-to-date', { skip: !HAS_TOOLS && 'bash 가 필
     assert.equal(readFileSync(hostSeen, 'utf8'), 'git.example.com\n')
   })
 
+  test('공개 지식 PR 이 뒤처지면 update-branch 하지 않고 게시 모듈에 맡긴 채 머지하지 않는다', async (t) => {
+    const c = setup(t)
+    const p = pr({ headRefName: 'knowledge-public/ab12cd34', statusCheckRollup: [check('backend')], after_update: [check('backend')] })
+    const r = await c.runQueue({ '1': p, _behind: 2 }, ['--required', 'backend', '--require-up-to-date', '1'])
+    lacks(c.log(), 'pulls.updateBranch')
+    lacks(c.log(), 'pulls.merge')
+    has(both(r), '1 공개 지식 브랜치의 게시 기록이 없어 기준 브랜치를 합치지 않는다')
+  })
+
   test('기본은 꺼져 있어 뒤처져도 update-branch 없이 머지한다', async (t) => {
     const c = setup(t)
     const r = await c.runQueue({ '1': pr({ statusCheckRollup: [check('backend')] }), _behind: 2 }, ['--required', 'backend', '1'])

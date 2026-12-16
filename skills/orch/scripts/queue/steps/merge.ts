@@ -221,7 +221,8 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
 
     // 같은 HEAD 에 재실행만 생겨도 캐시의 완료 결과로 머지하지 않는다. 머지 전 명령 뒤에 체크를 캐시 없이 다시 읽는다(fresh).
     // 읽은 체크에 HEAD 가 붙어 있어, 검사한 뒤 HEAD 가 바뀌었으면 이 물음이 HeadChanged 를 던진다
-    const only: ConditionKind[] = ['ci', 'migration', 'plan', 'review']
+    // 공개 지식 검사는 head 가 그대로여도 base 가 움직이면 결과가 바뀐다. 머지 직전에 최신 base 로 다시 본다
+    const only: ConditionKind[] = ['ci', 'migration', 'plan', 'review', 'public']
     let latest = await askReadiness(stepContext, state, { only, fresh: true, requireQuotaConfirmation: true })
     if (latest.reasons.length > 0 && latest.reasons.every((reason) => reason.kind === 'review')) {
       latest = await waitForReview(stepContext, state, () => askReadiness(stepContext, state, { fresh: true, requireQuotaConfirmation: true }))

@@ -4,7 +4,9 @@
 // 합치지 못하면 `CONTRACT-MERGE-FAIL` 을 로그에 쓰고 지금처럼 update-branch 를 부른다(충돌이면 Conflict 로 worker 에게 간다).
 // before-merge 핸들러의 합치기 요청(종료 코드 11)도 같은 합치기(mergeBaseOnce)를 쓴다. 횟수 한도와 보류는 mergeForHook 이 정한다.
 
+import { isPublicBranch } from '../../core/knowledge-public.ts'
 import { loadConfig } from '../../lib/config.ts'
+import { requestBaseMerge } from '../../lib/records/knowledge-public-store.ts'
 import { contractSettings, mergeContracts, onlyContracts } from '../../lib/pr/contract-merge.ts'
 import { updateBranch } from '../../lib/github/gh.ts'
 import { github } from '../../lib/github/port.ts'
@@ -125,6 +127,11 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState):
   const p = state.p
   const n = p.n
   refuseWhenStopping(n)
+  // 공개 지식 PR 은 GitHub 의 update-branch 로 합치지 않는다. 게시 모듈이 합친 결과를 검사하고, 내용이 바뀌면 새 승인을 받아 같은 PR 에 올린다
+  if (isPublicBranch(p.branch)) {
+    const asked = requestBaseMerge(state.repoDir, p.branch)
+    stop(asked === 'unknown' ? `${n} 공개 지식 브랜치의 게시 기록이 없어 기준 브랜치를 합치지 않는다` : `${n} 공개 지식 PR 은 게시 모듈이 기준 브랜치를 합친 뒤 다시 머지한다`)
+  }
   if (!contractMerged(stepContext, state)) {
     const updated = updateBranch(`${p.owner}/${p.repo}`, { number: Number(n), isDraft: false }, 'merge-turn', {
       host: p.apiHost,

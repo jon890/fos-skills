@@ -253,6 +253,18 @@ describe('update-branch', () => {
     assert.equal(updates().length, 2)
   })
 
+  test('공개 지식 PR 은 뒤처져도 update-branch 와 worker 합치기 없이 게시 모듈에 맡긴다', async () => {
+    const pub = branch('knowledge-public/ab12cd34', { 'docs/knowledge/public/a.md': 'a\n' })
+    const api = branch('feat-7', { 'modules/api/A.java': 'api\n' })
+    advanceMain({ 'contracts/a.yaml': 'b\n' })
+    prs({ number: 7, name: 'feat-7', head: api.head }, { number: 12, name: 'knowledge-public/ab12cd34', head: pub.head })
+    const output = await once()
+    assert.deepEqual(updates(), [[7, api.head]])
+    assert.deepEqual(sends(), [])
+    assert.deepEqual(Object.keys(records()), ['7'])
+    assert.doesNotMatch(output, /REFRESH(-WAIT|-ORPHAN|-WORKER)? #12/)
+  })
+
   test('up_to_date_when overlap 에서 단위가 겹치지 않으면 걸지 않는다. always 면 건다', async () => {
     const web = branch('feat-7', { 'modules/web/W.java': 'web\n' })
     advanceMain({ 'modules/api/A.java': 'api2\n' })
