@@ -19,6 +19,7 @@ import { applyAdd, applyCancel, applyUsed, checkVerdict, formatLine, latest, sta
 import type { AddInput, ApprovalKind, CheckFacts, CheckReason } from '../core/approvals.ts'
 import { expandArgs } from '../lib/args.ts'
 import { checkSelfWorkerRetrying, keepPreview, previewSha, readApprovals, readSignal, signalWorkers, updateApprovals } from '../lib/board/approvals.ts'
+import { checkDecline, DeclineUsageError } from '../lib/board/approval-decline.ts'
 import { fullAsked } from '../lib/output.ts'
 import { postPreviewHint } from '../lib/board/preview-generators.ts'
 const OPTIONS = {
@@ -38,6 +39,11 @@ const OPTIONS = {
   link: { type: 'string', multiple: true },
   reason: { type: 'string' },
   version: { type: 'string' },
+  'message-id': { type: 'string' },
+  finish: { type: 'boolean' },
+  'step-text': { type: 'string' },
+  'item-fingerprint': { type: 'string' },
+  'close-item': { type: 'boolean' },
   'keep-open': { type: 'boolean' },
   replace: { type: 'boolean' },
   'replace-kind': { type: 'boolean' },
@@ -52,6 +58,7 @@ function madeByContentPreview(path: string): boolean {
   return end >= 0 && html.slice(0, end).includes(CONTENT_PREVIEW_MARK)
 }
 const USAGE = '사용법: board-approval.ts add|list|cancel|check [id] [--kind 종류 --title 제목 --preview 파일 --run Run] [--keep-open] [--replace] [--replace-kind]'
+const DECLINE_USAGE = '사용법: board-approval.ts decline-check <id> --version <버전> --message-id <메시지 ID> [--finish [--step-text <단계 원문>] [--close-item] [--item-fingerprint <지문>]]'
 const out = (line: string) => process.stdout.write(line + '\n')
 const err = (line: string) => process.stderr.write(line + '\n')
 const reject = (id: string, reason: CheckReason) => {
@@ -82,11 +89,11 @@ async function run(argv: string[]): Promise<number> {
   }
   const { values: v, positionals } = parsed
   if (v.help) {
-    out(USAGE)
+    out(positionals[0] === 'decline-check' ? DECLINE_USAGE : USAGE)
     return 0
   }
   const [action, id] = positionals
-  if (!['add', 'list', 'cancel', 'check'].includes(action) || (action === 'list' ? positionals.length !== 1 : positionals.length !== 2 || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id))) {
+  if (!['add', 'list', 'cancel', 'check', 'decline-check'].includes(action) || (action === 'list' ? positionals.length !== 1 : positionals.length !== 2 || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id))) {
     err(USAGE)
     return 2
   }
@@ -96,6 +103,40 @@ async function run(argv: string[]): Promise<number> {
       return 2
     }
   const repo = resolve(v.repo ?? process.cwd())
+  if (action === 'decline-check') {
+    const boardChange = v['step-text'] !== undefined || v['close-item']
+    const fingerprint = v['item-fingerprint']
+    if (
+      !v.version ||
+      !v['message-id'] ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(v['message-id']) ||
+      v.run !== undefined ||
+      ((!v.finish || !fingerprint || !/^[a-f0-9]{64}$/.test(fingerprint)) && boardChange) ||
+      (fingerprint !== undefined && !boardChange) ||
+      (v['step-text'] !== undefined && !v['step-text'].trim())
+    ) {
+      err(DECLINE_USAGE)
+      return 2
+    }
+    out(
+      JSON.stringify(
+        await checkDecline(repo, {
+          id,
+          version: Number(v.version),
+          messageId: v['message-id'],
+          finish: Boolean(v.finish),
+          stepText: v['step-text'],
+          fingerprint,
+          closeItem: Boolean(v['close-item']),
+        }),
+      ),
+    )
+    return 0
+  }
+  if (['message-id', 'finish', 'step-text', 'item-fingerprint', 'close-item'].some((key) => key in v)) {
+    err(DECLINE_USAGE)
+    return 2
+  }
   if (action !== 'list') {
     const mainGuard = guardWrite(repo, 'board approval ' + action, v['not-main'])
     if (mainGuard.code !== 0) return mainGuard.code
@@ -232,7 +273,7 @@ export async function main(argv: string[]): Promise<number> {
     return await run(argv)
   } catch (error) {
     err((error as Error).message)
-    return 1
+    return error instanceof DeclineUsageError ? 2 : 1
   }
 }
 // 다른 orch 스크립트가 자식 프로세스 대신 부르는 함수다. 인자는 CLI 와 같고 결과는 자식 실행과 같은 꼴이다(lib/coordinator/captured-call.ts)

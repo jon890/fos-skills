@@ -6,7 +6,7 @@ import { withFileLock } from '../../../../../modules/file-lock.ts'
 import { applyPress, emptyFile, parseFile, prune, revertPress, signalMatches } from '../../core/approvals.ts'
 import type { Approval, ApprovalFile, CheckFacts, PressInput } from '../../core/approvals.ts'
 import { isObject } from '../../core/json.ts'
-import { payloadOf, senderOf } from '../../core/message-fields.ts'
+import { payloadOf, recipientOf, senderOf, subjectOf } from '../../core/message-fields.ts'
 import { orcaJson } from '../orca.ts'
 import { inside, realPath } from '../fs.ts'
 import { makeParent, pathOf } from '../paths.ts'
@@ -132,6 +132,26 @@ export function readSignal(entry: Approval): CheckFacts['message'] {
   const message = result.data.messages.find((m) => isObject(m) && signalMatches(payloadOf(m), entry))
   return isObject(message) ? { found: true, sender: senderOf(message) } : { found: false }
 }
+const DECLINE_INBOX_TIMEOUT_MS = 10_000
+function declineSubject(entry: Approval): string {
+  return `DECLINED ${entry.id} ${entry.version}`
+}
+export function readDeclineSignal(entry: Approval, messageId?: string): { id: string; sender: string } | null {
+  if (entry.press?.action !== 'decline') return null
+  const result = orcaJson<{ messages?: unknown }>(['orchestration', 'inbox', '--terminal', `run:${entry.run}`, '--limit', '200', '--full'], {
+    timeoutMs: DECLINE_INBOX_TIMEOUT_MS,
+  })
+  if (!result.ok || !Array.isArray(result.data?.messages)) return null
+  for (const message of result.data.messages) {
+    if (!isObject(message) || typeof message.id !== 'string' || !message.id || (messageId !== undefined && message.id !== messageId)) continue
+    if (message.type !== 'question' || recipientOf(message) !== `run:${entry.run}` || subjectOf(message) !== declineSubject(entry)) continue
+    const payload = payloadOf(message)
+    if (payload.source !== 'board-approval' || payload.action !== 'decline' || payload.id !== entry.id || payload.version !== entry.version || payload.nonce !== entry.press.nonce) continue
+    const sender = senderOf(message)
+    if (sender) return { id: message.id, sender }
+  }
+  return null
+}
 export async function signalWorkers(handles: string[]): Promise<CheckFacts['workers']> {
   const result = await lookupWorkerTerminals([...new Set(handles.filter(Boolean))], { states: APPROVAL_STATES, deadline: Date.now() + WORKER_LOOKUP_MS })
   return result.ok ? { ok: true, workerHandles: new Set(result.found.keys()) } : { ok: false }
@@ -156,7 +176,7 @@ export async function checkSelfWorkerRetrying(note: (line: string) => void, chec
 
 export type PressRequest = Pick<PressInput, 'id' | 'version' | 'action' | 'note' | 'origin'>
 export type PressOutcome = { ok: true; messageId: string } | { ok: false; reason: string }
-// 창이 press 를 부르는 제한 시간(register.js 의 PRESS_TIMEOUT_MS)은 WORKER_LOOKUP_MS + 잠금 5초 + 이 값 + 되돌리기보다 길어야 한다
+// 창의 PRESS_TIMEOUT_MS 는 worker 조회, 저장 잠금, 발송과 거절 메일함 조회 또는 복구를 포함한다.
 export const SEND_TIMEOUT_MS = 30_000
 const REVERT_FAILED = '승인 기록을 되돌리지 못했어요. 코디네이터에게 다시 올려 달라고 하세요'
 // 창에서 사람이 누른 버튼을 기록하고 올린 Run 으로 신호를 보낸다. 창 전용 스크립트 bin/approvals.ts 만 부른다.
@@ -179,23 +199,38 @@ export async function recordPress(repo: string, request: PressRequest): Promise<
   } catch (error) {
     return { ok: false, reason: `승인 파일을 쓰지 못했어요: ${(error as Error).message}` }
   }
-  const subject = `${request.action === 'approve' ? 'APPROVED' : 'REVISE'} ${pressed.id} ${pressed.version}`
-  const body = [subject, pressed.title, pressed.then ? `승인 뒤 할 일: ${pressed.then}` : '', pressed.preview ? `미리보기: ${pressed.preview.path}` : '', pressed.note ?? ''].filter(Boolean).join('\n')
+  const decline = request.action === 'decline'
+  const subject = decline ? declineSubject(pressed) : `${request.action === 'approve' ? 'APPROVED' : 'REVISE'} ${pressed.id} ${pressed.version}`
+  const body = (
+    decline ? [pressed.title, pressed.note] : [subject, pressed.title, pressed.then ? `승인 뒤 할 일: ${pressed.then}` : '', pressed.preview ? `미리보기: ${pressed.preview.path}` : '', pressed.note]
+  )
+    .filter(Boolean)
+    .join('\n')
   const payload = JSON.stringify({ source: 'board-approval', action: request.action, id: pressed.id, version: pressed.version, nonce })
-  const sent = orcaJson<Record<string, unknown>>(['orchestration', 'send', '--to', `run:${pressed.run}`, '--type', 'status', '--subject', subject, '--body', body, '--payload', payload], {
-    timeoutMs: SEND_TIMEOUT_MS,
-  })
+  const sent = orcaJson<Record<string, unknown>>(
+    ['orchestration', 'send', '--to', `run:${pressed.run}`, '--type', decline ? 'question' : 'status', '--subject', subject, '--body', body, '--payload', payload],
+    {
+      timeoutMs: SEND_TIMEOUT_MS,
+    },
+  )
   const message = sent.ok ? sent.data?.message : null
   const id = sent.ok ? ((isObject(message) ? message.id : undefined) ?? sent.data?.messageId ?? sent.data?.id) : null
   if (sent.ok && typeof id === 'string' && id) return { ok: true, messageId: id }
+  if (decline && (sent.ok || !sent.rejected)) {
+    const delivered = readDeclineSignal(pressed)
+    if (delivered) return { ok: true, messageId: delivered.id }
+    return { ok: false, reason: '거절 신호가 도착했는지 확인하지 못했어요. 코디네이터에게 카드를 다시 올려 달라고 하세요' }
+  }
   const why = sent.ok ? '신호 영수증에 메시지 id 가 없어요' : sent.error
   try {
-    updateApprovals(repo, (file) => {
+    const restored = updateApprovals(repo, (file) => {
       const back = revertPress(file, pressed.id, pressed.version, nonce)
       return { file: 'file' in back ? back.file : file, result: back }
     })
+    if (decline && 'skipped' in restored) return { ok: false, reason: 'Orca가 거절 신호를 받지 않았고 카드가 바뀌었어요. 코디네이터에게 다시 올려 달라고 하세요' }
   } catch {
     return { ok: false, reason: REVERT_FAILED }
   }
+  if (decline) return { ok: false, reason: 'Orca가 거절 신호를 받지 않았어요. 이 카드에서 다시 제출할 수 있어요' }
   return { ok: false, reason: `신호를 보내지 못했어요: ${why.split('\n')[0]}` }
 }

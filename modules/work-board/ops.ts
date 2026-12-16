@@ -9,6 +9,7 @@
 //   지문(guard)은 지금 board.ts 와 같은 자리에서 검사한다. 앞당기면 머지된 PR 이나 없는 항목의 결과가 바뀐다(설계 DECISION7).
 //   --pr-rows, --links, --facts 는 글이면 그 자리에서 JSON 으로 해석하고, 해석한 값이면 꼴만 본다.
 
+import { createHash } from 'node:crypto'
 import { FIELDS, GET_FIELDS, LEAD_MARK, adoptsAskStage, stepSource, fieldText, itemTitle, linesRev, normalizeLine, normalizeLines, prRowsRev, type Line } from './item.ts'
 import {
   OPEN_ORDER,
@@ -84,6 +85,17 @@ export type BoardOp =
   | (Common & { kind: 'detail-add'; text: string })
   | (Common & { kind: 'step'; number: Num; undo?: boolean; exact?: boolean })
   | (Common & { kind: 'mark'; number: Num; undo?: boolean })
+  | (Common & {
+      kind: 'approval-decline'
+      approvalId: string
+      version: number
+      closedAt: string
+      itemFingerprint: string
+      step: number | null
+      stepText: string | null
+      closeItem: boolean
+      retainMs: number
+    })
   | (Common & { kind: 'del'; exact?: boolean; ifHandoff?: string })
   | { kind: 'del-done'; id?: string; all?: boolean; auto?: undefined }
   | { kind: 'clear-done'; id?: string; all?: boolean; except?: string[]; auto?: undefined }
@@ -236,6 +248,7 @@ function argsOf(op: BoardOp): A {
     case 'step-mark':
       return { ...base, status: str(op.number), text: op.mark, condition: op.condition }
     case 'undo':
+    case 'approval-decline':
       return base
     case 'step-check':
       return { ...base, status: str(op.number), clear: op.clear, run: op.run, expect: op.expect, fields: op.pr === undefined ? {} : { pr: op.pr } }
@@ -314,7 +327,7 @@ export function applyOp(op: BoardOp, board: Board, now: Date = new Date()): OpRe
     warnings.push({ kind, message })
   }
   try {
-    const result = apply(argsOf(op), board, warn, now)
+    const result = op.kind === 'approval-decline' ? applyApprovalDecline(op, board, now) : apply(argsOf(op), board, warn, now)
     if (result instanceof Unchanged) return { ok: true, changed: false, value: result.value, warnings }
     if (typeof result === 'boolean') return { ok: true, changed: result, warnings }
     return { ok: true, changed: true, value: result, warnings }
@@ -365,6 +378,87 @@ export function stepsOf(item: Item): { steps: Step[]; outside: { mark: number; l
     return counted ? [] : [{ mark: index + 1, line }]
   })
   return { steps, outside }
+}
+
+export function itemFingerprint(item: Item): string {
+  return createHash('sha256').update(JSON.stringify(item)).digest('hex')
+}
+
+export function uniqueStep(item: Item, number: number | null): Step | null {
+  if (number === null) return null
+  const matches = stepSource(item)[1].filter((line) => parseStep(line)?.[0] === number)
+  if (matches.length !== 1) return null
+  return { number, done: matches[0].done, text: matches[0].text }
+}
+
+type ApprovalDeclineOp = Extract<BoardOp, { kind: 'approval-decline' }>
+type DeclineMarker = { id: string; version: number; closedAt: string }
+
+function retainedDeclines(item: Item, now: Date, retainMs: number): DeclineMarker[] {
+  const rows = item['approval-decline-handled']
+  if (!Array.isArray(rows)) return []
+  return rows.filter((row) => row && typeof row.id === 'string' && Number.isSafeInteger(row.version) && typeof row.closedAt === 'string' && now.getTime() - Date.parse(row.closedAt) <= retainMs)
+}
+
+export function hasHandledDecline(item: Item, op: ApprovalDeclineOp, now: Date): boolean {
+  return retainedDeclines(item, now, op.retainMs).some((row) => row.id === op.approvalId && row.version === op.version)
+}
+
+export function declineClosesItem(item: Item, op: ApprovalDeclineOp): boolean {
+  if (op.closeItem) return true
+  if (item.status !== 'decide' || op.step === null) return false
+  const remaining = allLines(item).filter((line) => !line.done)
+  const [source] = stepSource(item)
+  return remaining.length === 1 && source !== null && (item[source] as Line[]).includes(remaining[0]) && parseStep(remaining[0])?.[0] === op.step
+}
+
+function applyApprovalDecline(op: ApprovalDeclineOp, board: Board, now: Date): boolean {
+  const item = find(board, op.id)
+  if (!item) throw noItem(op.id)
+  if (hasHandledDecline(item, op, now)) return false
+  const age = now.getTime() - Date.parse(op.closedAt)
+  if (!Number.isFinite(age) || age > op.retainMs) throw new Refused('거절 기록의 보관 기간이 지났어요', 'condition')
+  if (itemFingerprint(item) !== op.itemFingerprint) throw new Refused('보드 항목이 바뀌었어요. 연결을 다시 확인하세요', 'stale')
+  if (item.status === 'done') throw new Refused('이미 끝난 보드 항목이에요', 'condition')
+
+  const closes = declineClosesItem(item, op)
+  if (op.step !== null) {
+    const { source, lines, index } = findStep(item, item.id, op.step)
+    const line = lines[index]
+    if (line.done || line.text !== op.stepText) throw new Refused('단계가 끝났거나 원문이 바뀌었어요. 연결을 다시 확인하세요', 'stale')
+    const mark = parseStepMark(line.text)
+    if (
+      parseEventTag(line.text) ||
+      stageTag(line.text) ||
+      hiddenStageLine(item, line.text, line.done) ||
+      stageNumbers(item).includes(op.step) ||
+      mark?.mark === 'auto' ||
+      mark?.mark === 'wait' ||
+      checksOf(item).some((check) => check.step === op.step)
+    ) {
+      throw new Refused('자동으로 끝나는 단계예요. 게시 대기만 마무리할 수 있어요', 'condition')
+    }
+    line.done = true
+    item[source] = lines
+  }
+  if (closes) {
+    const progress = progressOf(item)
+    const workers = workerRowsOf(item)
+    const untrackedWorktree = item.worktree && !workers.some((row) => row.worktree === item.worktree)
+    if (
+      stepSource(item)[1].some((line) => !line.done && parseStep(line)) ||
+      (progress && progress[0] < progress[1]) ||
+      item.pr ||
+      prRowsOf(item).some((row) => !rowMerged(row)) ||
+      untrackedWorktree ||
+      workers.some((row) => row.status === 'working')
+    ) {
+      throw new Refused('요청에 남은 단계, 작업 또는 PR이 있어요. 확인한 범위만 마무리하세요', 'condition')
+    }
+    item.status = 'done'
+  }
+  item['approval-decline-handled'] = [...retainedDeclines(item, now, op.retainMs), { id: op.approvalId, version: op.version, closedAt: op.closedAt }]
+  return true
 }
 
 export type GetField = (typeof GET_FIELDS)[number]

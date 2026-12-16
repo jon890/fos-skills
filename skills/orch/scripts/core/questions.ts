@@ -1,5 +1,6 @@
 import { context, isoTime, readyOf } from './completion.ts'
-import { recipientOf, senderOf, threadOf } from './message-fields.ts'
+import { payloadOf, recipientOf, senderOf, subjectOf, threadOf } from './message-fields.ts'
+import { DECLINE_SUBJECT } from './approvals.ts'
 import { isQuietStop } from './stop-reports.ts'
 import { objectOr } from './json.ts'
 
@@ -10,7 +11,11 @@ export type Message = Record<string, unknown>
 // Orca 의 턴 종료 알림(finished)은 앞선 보고와 관계없이 질문에서 뺀다.
 // `준비됨 #<PR>, head <SHA>` 줄이 든 question 은 worker report 의 준비 보고다. 답할 질문이 아니라 머지 근거라 뺀다.
 export function isQuestionCandidate(message: Message): boolean {
-  return KINDS.has(String(message.type)) && !isQuietStop(message) && !(message.type === 'question' && readyOf(message))
+  if (!KINDS.has(String(message.type)) || isQuietStop(message)) return false
+  if (message.type !== 'question') return true
+  const payload = payloadOf(message)
+  const decline = payload.source === 'board-approval' && payload.action === 'decline' && DECLINE_SUBJECT.test(subjectOf(message))
+  return !decline && !readyOf(message)
 }
 
 // Orca 의 전달 실패 알림. worker 가 메일을 읽지 않았다고 코디네이터에게 알리는 escalation 이다.

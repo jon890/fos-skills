@@ -187,7 +187,7 @@ const REPLY_LIMIT = 200
 const SELF_LIVE_MS = 60000 // 승인 대기가 있을 때 worker 터미널인지 다시 읽는 주기
 const SELF_TIMEOUT_MS = 40000
 const SELF_RETRY_MS = 10000 // worker 여부를 모를 때(조회 실패나 Orca 지연) 한 번 더 확인하기까지의 간격
-// press 의 최악 시간: worker 조회 33초 + 잠금 5초 + 신호 보내기 30초(lib/board/approvals.ts) + 되돌리기 5초에 여유를 더한 값이다.
+// worker 조회 33초, 저장 잠금 5초, 발송 30초, 거절 신호 확인 10초 또는 복구 잠금 5초에 여유를 더한다.
 // 이보다 짧으면 기록을 쓴 뒤 창이 자식을 끊어 기록만 남는다
 const PRESS_TIMEOUT_MS = 90000
 const REAL_ARM_MS = 10000 // real 대기의 「승인」 을 처음 누른 뒤 다시 눌러야 하는 기한
@@ -234,11 +234,11 @@ let approvalSelfRetried = false // 모름 뒤 짧은 간격의 다시 확인을 
 let approvalSelfBusy = false
 let approvalOrigin = 'none' // 마지막 ui.press, ui.input 이벤트의 origin.kind. 나중에 확인할 기록이고 버튼을 막는 조건이 아니다
 let armed = null // real 대기의 「승인」 을 처음 누른 { key, until }
-let reviseKey = '' // 「고쳐 달라」 글칸이 열린 대기의 버튼 키
+let approvalForm = null // 글칸을 연 카드의 버전과 동작
 let approvalsRoot = '' // 승인 대기를 읽는 주 checkout
 let approvalSelfFull = false // released 까지 읽은 전체 조회가 한 번 성공했는지. 그 전에는 --live 로 넘어가지 않는다
 let approvalReaderSkips = 0 // 조회 준비가 실패한 동안 5초마다 다시 부르지 않고 열두 번에 한 번만 부른다
-const pressing = new Set()
+const pressing = new Map()
 
 // 플러그인 버전. install 은 설치본(installOf), latest 는 main 의 { commit, version } 이나 { error }, 아직 읽지 않았으면 undefined
 let plugin = { name: '', repository: '', install: null, error: '', latest: undefined, installedNewer: '', reloadFailedVersion: '' }
@@ -1108,6 +1108,8 @@ export function approvalWait(createdAt, now) {
 export function approvalKey(entry, action) {
   return 'approval:' + entry.id + ':' + entry.version + ':' + action
 }
+const pressLabel = { approve: '승인을', revise: '고쳐 달라를', decline: '거절을' }
+const sameApproval = (a, b) => a.id === b.id && a.version === b.version
 
 // 이 창이 그 대기에 무엇을 그릴지: press(승인, 고쳐 달라), fill(명령 채우기), text(명령 글만), guide(누를 수 없다는 안내),
 // checking(이 창이 누를 수 있는 곳인지 읽는 중). self 는 bin/approvals.ts self 의 결과다. worker 이거나 worker 인지 모르면 guide 다. 숨기는 쪽이 안전하다
@@ -1660,7 +1662,7 @@ async function loadApprovals($, force = false) {
     approvalsRoot = root
     approvals = { open: [], error: '' }
     readApprovalView = null
-    reviseKey = ''
+    approvalForm = null
     approvalReaderSkips = 0
     force = true
   }
@@ -1678,7 +1680,7 @@ async function loadApprovals($, force = false) {
   if (!readApprovalView) return
   const { open = [], error = '' } = await readApprovalView()
   approvals = { open, error }
-  if (reviseKey && !approvals.open.some((e) => approvalKey(e, 'revise') === reviseKey)) reviseKey = ''
+  if (approvalForm && !approvals.open.some((e) => sameApproval(e, approvalForm))) approvalForm = null
   // worker 터미널인지는 승인 대기가 있을 때만 읽는다. 조회가 무겁다
   if (approvals.open.length > 0 && !approvalSelf.known) void loadApprovalSelf($, false)
   refreshStatus($)
@@ -1775,34 +1777,36 @@ async function openWorkerTerminal($, terminal) {
 // 창이 승인 기록을 쓰는 유일한 자리다. 사람이 누른 버튼의 처리가 부른다. 스크립트가 지금 버전인지, 열려 있는지, worker 인지를 다시 확인한다.
 // 성공하면 그 대기를 상자에서 바로 빼고, 실패하면 이유를 toast 로 보이고 상자는 그대로 둔다
 async function pressApproval($, entry, action, note, origin) {
-  const key = approvalKey(entry, action)
+  const key = approvalKey(entry, 'press')
   if (pressing.has(key)) return
-  pressing.add(key)
+  pressing.set(key, action)
   // press 는 worker 터미널인지 다시 읽느라 몇 초 걸린다. 누른 자리에서 바로 보내는 중임을 보인다
-  const what = action === 'approve' ? '승인' : '고쳐 달라'
-  $.ui.toast(what + (action === 'approve' ? '을' : '를') + ' 보내는 중이에요: ' + entry.title)
+  $.ui.toast(pressLabel[action] + ' 보내는 중이에요: ' + entry.title)
   $.ui.invalidate('ui.render')
   try {
     const root = (await boardRoot($)) || (await startFolder($))
     await run($, approvalArgv($.plugin.root, root, entry, action, note, origin), PRESS_TIMEOUT_MS)
-    approvals = { ...approvals, open: approvals.open.filter((e) => e !== entry) }
-    $.ui.toast(what + (action === 'approve' ? '을' : '를') + ' 보냈어요: ' + entry.title)
+    approvals = { ...approvals, open: approvals.open.filter((e) => !sameApproval(e, entry)) }
+    $.ui.toast(pressLabel[action] + ' 보냈어요: ' + entry.title)
   } catch (failure) {
     $.ui.toast(pressToast(String(failure.message || failure)))
   } finally {
-    pressing.delete(key)
-    $.ui.invalidate('ui.render')
-    armed = null
-    // 누른 대기의 글칸만 닫는다. 다른 대기의 글칸에 적던 글을 지우지 않는다
-    if (reviseKey === approvalKey(entry, 'revise')) reviseKey = ''
+    if (armed?.key === approvalKey(entry, 'approve')) armed = null
+    if (approvalForm && sameApproval(approvalForm, entry) && approvalForm.action === 'revise') approvalForm = null
+    try {
+      await loadApprovals($)
+    } finally {
+      pressing.delete(key)
+      $.ui.invalidate('ui.render')
+    }
   }
-  await loadApprovals($)
 }
 
 // real 대기는 처음 누르면 기한만 걸고, 기한 안에 다시 눌러야 신호가 간다
 async function approveApproval($, entry, event) {
   const key = approvalKey(entry, 'approve')
   now = await $.clock.now()
+  if (pressing.has(approvalKey(entry, 'press'))) return
   if (entry.kind === 'real' && armedState(armed, key, now) !== 'armed') {
     armed = { key, until: now + REAL_ARM_MS }
     $.ui.toast('real 에 씁니다. 10초 안에 승인을 한 번 더 누르세요: ' + entry.title)
@@ -2341,8 +2345,15 @@ export function register(on) {
       const controls = approvalControls(entry, approvalSelf)
       const approveKey = approvalKey(entry, 'approve')
       const reviseKeyOf = approvalKey(entry, 'revise')
+      const declineKey = approvalKey(entry, 'decline')
       const armedNow = armedState(armed, approveKey, now) === 'armed'
-      const sending = pressing.has(approveKey) ? '승인' : pressing.has(reviseKeyOf) ? '고쳐 달라' : ''
+      const sending = pressing.get(approvalKey(entry, 'press'))
+      const formAction = approvalForm && sameApproval(approvalForm, entry) ? approvalForm.action : null
+      const toggleForm = (action) => {
+        if (pressing.has(approvalKey(entry, 'press'))) return
+        approvalForm = approvalForm && sameApproval(approvalForm, entry) && approvalForm.action === action ? null : { id: entry.id, version: entry.version, action }
+        $.ui.invalidate('ui.render')
+      }
       const real = entry.kind === 'real' && entry.real ? entry.real : null
       const stamp = clockOf(entry.createdAt)
       return Box({
@@ -2414,7 +2425,7 @@ export function register(on) {
             'controls',
             2,
             controls === 'press' && sending
-              ? Text({ key: 'sending', color: 'yellow', bold: true, wrap: 'wrap', children: [sending + ' 보내는 중이에요…'] })
+              ? Text({ key: 'sending', color: 'yellow', bold: true, wrap: 'wrap', children: [pressLabel[sending] + ' 보내는 중이에요…'] })
               : controls === 'press'
                 ? Box({
                     flexDirection: 'row',
@@ -2431,12 +2442,10 @@ export function register(on) {
                       }),
                       Button({
                         key: reviseKeyOf,
-                        label: reviseKey === reviseKeyOf ? '고쳐 달라 그만' : '고쳐 달라',
-                        onPress: () => {
-                          reviseKey = reviseKey === reviseKeyOf ? '' : reviseKeyOf
-                          $.ui.invalidate('ui.render')
-                        },
+                        label: formAction === 'revise' ? '고쳐 달라 그만' : '고쳐 달라',
+                        onPress: () => toggleForm('revise'),
                       }),
+                      ...(entry.kind === 'post' ? [Button({ key: declineKey, label: '보내지 않음', onPress: () => toggleForm('decline') })] : []),
                       ...(armedNow ? [Text({ key: 'armed', color: 'red', bold: true, wrap: 'wrap', children: ['⚠ real 에 씁니다. 10초 안에 「승인」 을 한 번 더 누르세요'] })] : []),
                     ],
                   })
@@ -2456,7 +2465,7 @@ export function register(on) {
                       : dim('guide', controls === 'checking' ? '누를 수 있는 창인지 확인하는 중이에요' : '코디네이터 창이나 다른 창에서 누르세요'),
           ),
           ...(controls === 'guide' || controls === 'unknown' ? [indent('self', 2, dim('detail', approvalSelf.detail))] : []),
-          ...(controls === 'press' && reviseKey === reviseKeyOf
+          ...(controls === 'press' && !sending && formAction === 'revise'
             ? [
                 indent(
                   'note',
@@ -2471,6 +2480,25 @@ export function register(on) {
                     // 빈 글은 아무것도 부르지 않고 글칸을 남긴다
                     onSubmit: (value, event) => {
                       if (value.trim()) void pressApproval($, entry, 'revise', value, (event && event.origin && event.origin.kind) || approvalOrigin)
+                    },
+                  }),
+                ),
+              ]
+            : []),
+          ...(controls === 'press' && !sending && formAction === 'decline' && entry.kind === 'post'
+            ? [
+                indent(
+                  'decline-note',
+                  2,
+                  Input({
+                    key: approvalKey(entry, 'decline-note'),
+                    label: '이유 (선택)',
+                    placeholder: '보내지 않는 이유를 적을 수 있어요',
+                    submitLabel: '보내지 않음 확인',
+                    rows: 3,
+                    autoFocus: true,
+                    onSubmit: (value, event) => {
+                      void pressApproval($, entry, 'decline', value, (event && event.origin && event.origin.kind) || approvalOrigin)
                     },
                   }),
                 ),

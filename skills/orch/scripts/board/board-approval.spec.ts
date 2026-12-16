@@ -16,13 +16,15 @@ import { main as entry } from '../../bin/orch.ts'
 import { freshReference, startScript } from '../../tests/helpers/entry-start.ts'
 import { inProcess } from '../../tests/helpers/in-process.ts'
 import { repoGit } from '../../tests/helpers/repo-git.ts'
-import { applyAdd } from '../core/approvals.ts'
+import { applyAdd, applyPress } from '../core/approvals.ts'
 import type { AddInput, ApprovalFile } from '../core/approvals.ts'
 import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from '../lib/cleanup/folder-retention.ts'
 import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying, previewSha, updateApprovals } from '../lib/board/approvals.ts'
 import type { SelfCheck } from '../lib/board/approvals.ts'
 import type { RunOptions, RunResult, Runner } from '../lib/proc.ts'
 import { main as approval } from './board-approval.ts'
+import { boardWriteSeam } from '../lib/board/board-file.ts'
+import { readBoard, transact } from '../../../../modules/work-board/store.ts'
 const SCRIPTS = fileURLToPath(new URL('..', import.meta.url))
 const generator = fileURLToPath(new URL('../../../../export-only-skills/content-preview/scripts/github-preview/generate.ts', import.meta.url))
 // content-preview 생성기가 head 에 넣는 표지를 가진 최소 HTML. post 카드는 이 표지가 있어야 올라간다
@@ -88,6 +90,229 @@ function fixture() {
   }
   return { root, preview, env, file, fake, read, write, run, orch, add, approve, clean: () => rmSync(root, { recursive: true, force: true }) }
 }
+test('거절은 전체 이력에만 남고 게시 확인은 외부 조회 전에 막힌다', async () => {
+  const f = fixture()
+  try {
+    assert.equal((await f.add()).code, 0)
+    const declined = applyPress(f.read(), { id: 'demo', version: 1, action: 'decline', origin: 'person', terminal: 'term_p', nonce: 'n', note: null }, new Date())
+    assert.ok('entry' in declined)
+    f.write(declined.file)
+    assert.equal((await f.run(['list'])).out, '')
+    assert.match((await f.run(['list', '--full'])).out, /declined v1/)
+    rmSync(f.preview)
+    const calls = f.fake.calls().length
+    assert.deepEqual(await f.run(['check', 'demo', '--version', '1']), { code: 1, out: 'APPROVAL-REJECT demo 보내지 않음', err: '' })
+    assert.ok(
+      !f.fake
+        .calls()
+        .slice(calls)
+        .some((args) => args.includes('inbox')),
+    )
+  } finally {
+    f.clean()
+  }
+})
+
+const declineArgs = ['decline-check', 'demo', '--version', '1', '--message-id', 'msg_decline']
+
+async function declineFixture(options: { item?: Record<string, unknown>; step?: number; registration?: string } = {}) {
+  const f = fixture()
+  try {
+    const extra = [...(options.item ? ['--item', 'item'] : []), ...(options.step ? ['--step', String(options.step)] : [])]
+    assert.equal(
+      (
+        await f.run(['add', 'demo', '--title', '가상 댓글', '--kind', 'post', '--preview', f.preview, '--run', 'R', ...extra], {
+          ORCA_TERMINAL_HANDLE: options.registration ?? 'term_c',
+        })
+      ).code,
+      0,
+    )
+    const decline = applyPress(f.read(), { id: 'demo', version: 1, action: 'decline', origin: 'person', terminal: 'term_p', nonce: 'n', note: null }, new Date())
+    assert.ok('entry' in decline)
+    f.write(decline.file)
+    const message = {
+      id: 'msg_decline',
+      type: 'question',
+      subject: 'DECLINED demo 1',
+      from_handle: 'term_sender',
+      to_handle: 'run:R',
+      payload: { source: 'board-approval', action: 'decline', id: 'demo', version: 1, nonce: 'n' },
+    }
+    const setSignal = (over: Partial<typeof message> = {}, opts: { run?: string; coordinator?: string; workers?: string[]; failInbox?: boolean } = {}) => {
+      f.fake.setRules([
+        { args: ['run-current'], stdout: envelope({ run: { id: opts.run ?? 'R' } }) },
+        { args: ['run-show'], stdout: envelope({ run: { id: 'R', coordinator_handle: opts.coordinator ?? 'term_c' } }) },
+        opts.failInbox ? { args: ['inbox'], code: 1 } : { args: ['inbox', '--full'], stdout: envelope({ messages: [{ ...message, ...over }] }) },
+        { stdout: workers(opts.workers) },
+      ])
+    }
+    const board = join(f.root, '.orch/board.json')
+    const writeBoard = (item: Record<string, unknown>) => writeFileSync(board, JSON.stringify({ items: [{ id: 'item', ...item }] }))
+    if (options.item) writeBoard(options.item)
+    setSignal()
+    return { ...f, board, writeBoard, setSignal, message, boardItem: () => readBoard(board).items[0] }
+  } catch (error) {
+    f.clean()
+    throw error
+  }
+}
+
+test('미리보기가 정리되고 연결된 요청이 없어도 거절 기록의 게시 대기를 마무리한다', async () => {
+  const f = await declineFixture()
+  try {
+    rmSync(f.preview)
+    const verified = await f.orch(['board', 'approval', ...declineArgs])
+    assert.equal(verified.code, 0, verified.err)
+    assert.deepEqual(JSON.parse(verified.out), { id: 'demo', version: 1, item: null, step: null, title: '가상 댓글', then: null, links: [], handled: false, connection: null })
+    const finished = await f.run([...declineArgs, '--finish'])
+    assert.equal(finished.code, 0, finished.err)
+    assert.equal(JSON.parse(finished.out).handled, true)
+    assert.ok(f.read().entries[0].declineHandledAt)
+    assert.equal(existsSync(f.board), false)
+  } finally {
+    f.clean()
+  }
+})
+
+test('거절 확인은 제목만 위조한 메시지, 다른 봉투와 Run, worker 창과 메일함 실패를 거절한다', async () => {
+  const f = await declineFixture({ registration: 'term_register' })
+  try {
+    const { payload } = f.message
+    const signalCases: [Parameters<typeof f.setSignal>[0], Parameters<typeof f.setSignal>[1]][] = [
+      [{ payload: { ...payload, source: 'other' } }, {}],
+      [{ payload: { ...payload, action: 'approve' } }, {}],
+      [{ payload: { ...payload, version: 2 } }, {}],
+      [{ payload: { ...payload, nonce: 'other' } }, {}],
+      [{ id: 'msg_other' }, {}],
+      [{ to_handle: 'run:other' }, {}],
+      [{ from_handle: '' }, {}],
+      [{}, { run: 'other' }],
+      [{}, { coordinator: 'term_other' }],
+      [{}, { failInbox: true }],
+      ...['term_c', 'term_sender', 'term_p', 'term_register'].map((handle): [{}, { workers: string[] }] => [{}, { workers: [handle] }]),
+    ]
+    const initial = readFileSync(f.file, 'utf8')
+    for (const [signal, opts] of signalCases) {
+      f.setSignal(signal, opts)
+      const result = await f.run([...declineArgs, '--finish'])
+      assert.equal(result.code, 1, JSON.stringify([signal, opts, result]))
+      assert.equal(readFileSync(f.file, 'utf8'), initial)
+    }
+    assert.equal((await f.run(['decline-check', 'demo'])).code, 2)
+    assert.equal((await f.run([...declineArgs, '--close-item'])).code, 2)
+    assert.equal((await f.run([...declineArgs, '--finish', '--step-text', '1. 게시'])).code, 2)
+    assert.equal((await f.run([...declineArgs, '--run', 'R'])).code, 2)
+    f.setSignal()
+    f.fake.onInbox(() => {
+      const file = f.read()
+      const next = { ...file.entries[0], version: 2, state: 'open' as const, closedAt: null, press: null }
+      f.write({ seq: 2, entries: [...file.entries, next] })
+    })
+    assert.equal((await f.run([...declineArgs, '--finish'])).code, 1)
+    assert.equal(f.read().entries[0].declineHandledAt, undefined)
+  } finally {
+    f.clean()
+  }
+})
+
+const postStep = '1. 댓글 등록'
+const fingerprintArgs = (fingerprint: string) => ['--item-fingerprint', fingerprint]
+const stepArgs = (fingerprint: string) => [...fingerprintArgs(fingerprint), '--step-text', postStep]
+
+test('코디네이터는 확인한 게시 단계만 닫고 게시만 남은 요청은 함께 끝낼 수 있다', async () => {
+  for (const more of [true, false]) {
+    const f = await declineFixture({ item: { status: 'wait', next: more ? [postStep, '2. 내용 공유'] : [postStep] }, step: 1 })
+    try {
+      const checked = await f.run(declineArgs)
+      assert.equal(checked.code, 0, checked.err)
+      const { connection } = JSON.parse(checked.out)
+      assert.equal(connection.stepText, postStep)
+      assert.equal(connection.stepDone, false)
+      assert.equal((await f.run([...declineArgs, '--finish', '--close-item', ...fingerprintArgs(connection.itemFingerprint)])).code, 2)
+      const finish = [...declineArgs, '--finish', ...stepArgs(connection.itemFingerprint)]
+      if (more) {
+        const before = readFileSync(f.board, 'utf8')
+        assert.equal((await f.run([...finish, '--close-item'])).code, 1)
+        assert.equal(readFileSync(f.board, 'utf8'), before)
+        assert.equal(f.read().entries[0].declineHandledAt, undefined)
+      }
+      const result = await f.run(more ? finish : [...finish, '--close-item'])
+      assert.equal(result.code, 0, result.err)
+      assert.equal(JSON.parse(result.out).connection.stepDone, true)
+      assert.equal(f.boardItem().status, more ? 'wait' : 'done')
+      assert.equal((f.boardItem()['approval-decline-handled'] as unknown[]).length, 1)
+    } finally {
+      f.clean()
+    }
+  }
+})
+
+test('단계 없는 게시 전용 요청은 확인한 항목 지문으로 닫는다', async () => {
+  const f = await declineFixture({ item: { status: 'wait' } })
+  try {
+    const checked = await f.run(declineArgs)
+    const { connection } = JSON.parse(checked.out)
+    assert.equal(connection.stepText, null)
+    const result = await f.run([...declineArgs, '--finish', '--close-item', ...fingerprintArgs(connection.itemFingerprint)])
+    assert.equal(result.code, 0, result.err)
+    assert.equal(f.boardItem().status, 'done')
+  } finally {
+    f.clean()
+  }
+})
+
+test('항목이 바뀌거나 자동 단계이거나 다른 열린 카드가 생기면 보드와 거절 시각을 보존한다', async () => {
+  const f = await declineFixture({ item: { status: 'decide', next: [postStep] }, step: 1 })
+  try {
+    const { connection } = JSON.parse((await f.run(declineArgs)).out)
+    f.writeBoard({ status: 'decide', next: ['1. 다른 작업'] })
+    assert.match((await f.run([...declineArgs, '--finish', ...stepArgs(connection.itemFingerprint)])).err, /바뀌었어요/)
+    f.writeBoard({ status: 'decide', next: ['1. [auto] 댓글 등록'] })
+    const automatic = JSON.parse((await f.run(declineArgs)).out).connection
+    assert.match((await f.run([...declineArgs, '--finish', ...fingerprintArgs(automatic.itemFingerprint), '--step-text', automatic.stepText])).err, /자동으로/)
+    f.writeBoard({ status: 'decide', next: [postStep] })
+    assert.equal((await f.add('other', 'post', ['--item', 'item'])).code, 0)
+    assert.match((await f.run([...declineArgs, '--finish', ...stepArgs(connection.itemFingerprint)])).err, /열린 승인 대기/)
+    assert.equal(f.boardItem().status, 'decide')
+    assert.equal(f.read().entries[0].declineHandledAt, undefined)
+  } finally {
+    f.clean()
+  }
+})
+
+test('보드 저장 실패에는 시각을 남기지 않고 이후 승인 쓰기 실패의 재시도는 재개방한 단계를 건드리지 않는다', async () => {
+  const f = await declineFixture({ item: { status: 'wait', next: [postStep, '2. 내용 공유'] }, step: 1 })
+  const tmp = `${f.file}.${process.pid}.tmp`
+  try {
+    const { connection } = JSON.parse((await f.run(declineArgs)).out)
+    const finish = [...declineArgs, '--finish', ...stepArgs(connection.itemFingerprint)]
+    const before = readFileSync(f.board, 'utf8')
+    boardWriteSeam.before = () => ({ ok: false, refusal: { kind: 'busy', message: '보드 저장 실패' }, warnings: [] })
+    assert.equal((await f.run(finish)).code, 1)
+    assert.equal(readFileSync(f.board, 'utf8'), before)
+    assert.equal(f.read().entries[0].declineHandledAt, undefined)
+    boardWriteSeam.before = () => {
+      mkdirSync(tmp)
+    }
+    assert.equal((await f.run(finish)).code, 1)
+    assert.equal((f.boardItem()['approval-decline-handled'] as unknown[]).length, 1)
+    assert.equal(f.read().entries[0].declineHandledAt, undefined)
+    delete boardWriteSeam.before
+    rmSync(tmp, { recursive: true })
+    assert.equal(transact(f.board, () => [{ kind: 'step', id: 'item', number: 1, undo: true }]).ok, true)
+    const reopened = readFileSync(f.board, 'utf8')
+    assert.equal((await f.run(finish)).code, 0)
+    assert.ok(f.read().entries[0].declineHandledAt)
+    const alreadyHandled = readFileSync(f.file, 'utf8')
+    assert.equal((await f.run(finish)).code, 0)
+    assert.equal(readFileSync(f.file, 'utf8'), alreadyHandled)
+    assert.equal(readFileSync(f.board, 'utf8'), reopened)
+  } finally {
+    delete boardWriteSeam.before
+    f.clean()
+  }
+})
+
 test('종류별 필수 인자, 미리보기 해시와 Run·터미널 저장, 입력 거절', async () => {
   const f = fixture()
   try {

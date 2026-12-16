@@ -179,6 +179,22 @@ test('press: 잘못된 동작과 버전, origin 누락은 종료 코드 2 다', 
   }
 })
 
+test('창 전용 명령은 빈 이유로 외부 게시를 거절하고 메시지 ID를 돌려준다', async () => {
+  const f = fixture([{ args: ['send'], stdout: SENT }, { stdout: workers(['term_w']) }])
+  try {
+    const args = ['press', 'demo', '1', 'decline', '--origin', 'person', '--repo', f.root]
+    assert.equal((await f.run(args, 'term_w')).code, 1)
+    assert.equal(sends(f).length, 0)
+    assert.deepEqual(await f.run(args), { code: 0, out: 'PRESS-OK msg_1', err: '' })
+    assert.equal(f.read().entries[0].state, 'declined')
+    assert.equal(f.read().entries[0].note, null)
+    assert.equal((await f.run(args)).code, 1)
+    assert.equal(sends(f).length, 1)
+  } finally {
+    f.clean()
+  }
+})
+
 test('press: worker 터미널은 종료 코드 1 이고 기록이 그대로다', async () => {
   const f = fixture([{ args: ['send'], stdout: SENT }, { stdout: workers(['term_c']) }])
   try {
