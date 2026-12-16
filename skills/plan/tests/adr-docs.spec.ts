@@ -589,13 +589,16 @@ describe('색인 생성', () => {
     assert.equal(run(root, 'check', '--index', 'generated', '--adr-dir', 'docs/adr', '--adr-dir', 'modules/*/docs/adr').code, 0)
   })
 
-  test('제목에 다른 식별자와 링크가 든 ADR 도 생성 색인 뒤 검사가 0 이다', () => {
+  test('새 최상위 제목과 기존 둘째 수준 제목을 같은 색인에 옮긴다', () => {
     const root = repo({
-      'docs/adr/001-a.md': adr('ADR-001', '가'),
-      'docs/adr/002-b.md': adr('ADR-002', 'ADR-001 을 [README](../../README.md) 대로 되돌린다'),
+      'docs/adr/001-a.md': adr('ADR-001', '기존 결정'),
+      'docs/adr/002-b.md': '# ADR-002: ADR-001 을 [README](../../README.md) 대로 되돌린다\n\n- **status**: `accepted`\n',
       'README.md': '# 가\n',
     })
-    run(root, 'write-index')
+    assert.equal(run(root, 'write-index').code, 0)
+    const index = readFileSync(join(root, 'docs/adr/INDEX.md'), 'utf8')
+    assert.ok(index.includes('| [ADR-001](001-a.md) | 기존 결정 | accepted |'))
+    assert.ok(index.includes('| [ADR-002](002-b.md) | ADR-001 을 README 대로 되돌린다 | accepted |'))
     const r = run(root, 'check', '--index', 'generated')
     assert.deepEqual(r.out, [])
     assert.equal(r.code, 0)
