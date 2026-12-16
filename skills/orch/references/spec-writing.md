@@ -68,6 +68,31 @@ worker 가 고친 orch 명령을 실제 데이터에 돌리게 하는 지시서�
 | 머지와 남은 PR | Draft 로 여는 보류 이유는 `merge.draft`, Ready 전 확인 조건은 `merge.ready_when` 이다. `merge.ready_when` 은 `merge.draft` 가 있을 때만 적는다. `pr-ready` 와 `merge.ready_when` 이 함께 있을 때만 worker 가 조건의 근거를 확인해 Ready 로 바꾼다. 옛 칸 `merge.hold` 도 아직 보류로 읽는다. 사람이 머지하면 `merge.by: human` 을 적는다. 같은 브랜치에 후속 PR 이 남았으면 `follow_up: true` 를 적는다 |
 | 번호 예약 | `reserve.requests`의 항목마다 `kind`, `module`, `name`을 적는다. 시작 명령이 잡은 번호와 파일 위치를 `reserve.results`에 기록한다 |
 
+루프 없이 PR 하나로 고치는 예다. `common` 과 `paths` 는 실제 작업 경로로 바꾼다.
+
+```markdown
+---
+version: 1
+kind: work
+branch: fix/retry-message
+common: "/repo/.orch/specs/spec-common.md"
+paths: ["src/net/retry.ts"]
+worker: {agent: codex, model: gpt-6.2-sol, effort: low, row: small-fix, reason: 수정 위치가 정해졌다}
+board: {none: 별도 보드 없이 진행한다}
+loop: {none: 오류 안내를 바로잡는 작은 수정이다}
+permissions: [push, pr-create, review-comment]
+---
+# 재시도 오류 안내를 고친다
+
+## 할 일
+
+- 재시도 횟수를 넘겼을 때 오류 원인을 안내한다.
+
+## 완료 기준
+
+- 오류 안내 테스트와 CI를 통과하고 PR이 MERGED 상태다.
+```
+
 `orch ci log`로 실패 로그를 확인한다. 작업 에이전트가 `--rerun`으로 다시 돌리려면 현재 작업의 새 지시서에 `ci-rerun` 허락이 있어야 한다. 같은 작업의 PR에서 실패한 항목에 적용한다.
 
 시작 메시지에서 작업 에이전트가 쓸 파일 위치를 확인한다. 설계 PR 에는 계획 폴더를 넣지 않는다. 다음 작업에 넘길 계획은 처음부터 `.orch/data/<보드 항목 id>/plan/` 을 가리킨다. 같은 PR 에서 구현까지 마치는 계획의 자리는 [plan-lifecycle.md](../../plan/references/plan-lifecycle.md) 의 `계획 폴더의 자리와 머지 전 검사` 가 소유한다. 일회성 파일과 PR 본문은 작업 환경에서 `orch paths tmp`로 만든 고유 폴더에 둔다. 여러 날 다시 쓸 자료는 `orch paths root` 아래 보드 항목 ID의 자료 폴더에 둔다.
@@ -112,7 +137,7 @@ fos-skills 에서 프로세스를 띄우는 테스트를 한 묶음씩 옮길 �
 - 이 일이 마이그레이션이나 번호 붙은 ADR 을 더하면 `번호 예약: <sql|java|adr> <모듈> <영문 이름>` 줄을 하나씩 적는다(예: `번호 예약: sql analysis-api care profile refresh`).
   `orch worker launch` 가 띄우기 전에 그 번호를 잡아 지시서의 「잡아 준 번호」 블록에 적고, worker 는 그 경로를 쓴다. 병렬로 띄운 두 worker 가 같은 번호를 고르는 일을 띄우는 순간에 막는다.
   줄 꼴과 실패 처리는 `launch-worker.ts` 머리 주석의 차례 1-2 와 `lib/spec/spec-reserve.ts` 가 소유한다. 계약 버전은 잡지 않는다. 계약 머리 충돌은 머지 단계의 자동 합치기(`overlay.md` 「계약 머리 자동 합치기」)가 푼다
-- `## 할 일` 제목을 두고 그 아래 첫 줄에 기능 루프를 쓰는지 적는다. 모든 개별 지시서에 필수이고, 지침만으로는 바쁠 때 건너뛰어 `spec-lint` 가 `루프` 발견으로 막는다.
+- 기존 줄 형식은 `## 할 일` 제목 아래 첫 줄에 기능 루프를 쓰는지 적는다. 새 형식은 프론트매터의 `loop` 에 적는다.
   꼴과 예, 고르는 기준, 예외는 [`feature-loop.md`](feature-loop.md) 의 「루프를 쓸지 정한다」 가, 판정 규칙은 `spec-lint.ts` 머리 주석의 「루프」 가 소유한다
 - 이미 있는 GitHub 이슈를 기능 항목에 붙여 시작하려면 첫 `## ` 앞에 `이슈: <번호 또는 주소>` 줄을 적는다. 번호만 쓰면 기능 폴더 저장소의 이슈다.
   `orch worker launch` 가 worker 시작 전에 그 이슈를 맡고 보드 항목에 붙인다. 다른 쪽이 맡았거나, 닫혔거나, 다른 저장소의 이슈면 띄우지 않는다.
@@ -122,7 +147,7 @@ fos-skills 에서 프로세스를 띄우는 테스트를 한 묶음씩 옮길 �
   docs 를 범위에서 빼면 구현 중 계약이 바뀔 때마다 worker 가 docs 검사에 걸려 `ask` 로 멈춘다
 - 승인이 필요한 작업이면 「발견 목록을 먼저 내고 멈춘다」.
   그 회신이 `worker_done` 으로 바로 오면 절차 위반으로 본다
-- 사용자가 허락한 외부 동작을 `허락:` 으로 시작하는 줄에 적는다. PR 을 열게 하는지와 관계없이 모든 지시서에 필수다.
+- 기존 줄 형식은 사용자가 허락한 외부 동작을 `허락:` 으로 시작하는 줄에 적는다. 새 형식은 프론트매터의 `permissions` 에 적는다.
   `launch-worker` 가 이 줄이 없으면 거부한다. 예: 「허락: push 와 PR 생성(base main)은 사용자가 허락했다.」
   허락한 것이 없으면 「허락: 없음. push 까지만 한다.」 를 적는다.
   codex worker 의 기본 지침은 GitHub 게시를 막아, 지시서에 「PR 을 연다」 만 있으면 승인을 다시 묻는다.
