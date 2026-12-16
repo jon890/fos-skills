@@ -51,6 +51,16 @@ test('공개 경로 밖 파일을 공개 경로로 옮기면 더한 문서로 �
   assert.match(mergeProblem(got)!, new RegExp(`${A} 문서 꼴`))
 })
 
+test('정해진 칸 밖의 절에 비밀값을 넣은 공개 문서는 합친 결과에서 문서 꼴로 막는다', () => {
+  const base = fake.commit({})
+  const text = renderDoc({ topic: 'Codex 리뷰', verified: '2026-12-16', context: ['Codex 리뷰 설정은 Settings 에 있다'], evidence: [LINK] })
+  const head = fake.commit({ [A]: fake.doc(`${text}\n## 메모\n\npassword: synthetic-only\n`) }, [base], 'docs: 공개')
+  const got = checkPublicMerge('/r', base, head)
+  assert.equal(got.verdict, 'blocked')
+  assert.match(mergeProblem(got)!, new RegExp(`${A} 문서 꼴`))
+  assert.doesNotMatch(mergeProblem(got)!, /synthetic-only/, '사유에 값을 담지 않는다')
+})
+
 test('공개 문서를 지우거나 공개 경로 밖으로 옮기는 것은 공개 내용을 늘리지 않아 통과한다', () => {
   const base = fake.commit({ [A]: good('Codex 리뷰'), [B]: good('배포 알림') })
   const head = fake.commit({ 'archive/a.md': good('Codex 리뷰') }, [base], 'docs: 정리')

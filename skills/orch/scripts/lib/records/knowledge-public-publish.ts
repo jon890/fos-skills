@@ -12,7 +12,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkText, type CandidateResult, replyLine } from '../../core/knowledge-public.ts'
+import { checkDocFile, checkText, type CandidateResult, replyLine } from '../../core/knowledge-public.ts'
 import { answerRequest, readRequest, recordRequestPr } from '../coordinator/requests.ts'
 import { github } from '../github/port.ts'
 import type { RepoRef } from '../github/port.ts'
@@ -70,12 +70,17 @@ export function makeCommit(repo: string, input: { tree: string; files: Draft['fi
 }
 
 // 처음 공개될 커밋과 바뀐 경로, PR 문구를 검사한다. 통과하지 못하면 사유다(값은 담지 않는다)
-export function inspectPush(repo: string, input: { commit: string; base: string; paths: string[]; title: string; body: string }): string | null {
-  const changed = git(repo, ['diff', '--name-only', '--no-renames', input.base, input.commit])
+export function inspectPush(repo: string, input: { commit: string; base: string; files: Array<{ path: string; text: string }>; title: string; body: string }): string | null {
+  // -z 로 받아야 한글 경로가 따옴표와 바이트 이스케이프 없이 원래 이름으로 나온다(core.quotePath)
+  const changed = git(repo, ['diff', '--name-only', '-z', '--no-renames', input.base, input.commit])
   if (changed.code !== 0) return '바뀐 경로를 읽지 못했다'
-  const allowed = new Set(input.paths)
-  const outside = changed.stdout.split('\n').filter((p) => p && !allowed.has(p))
+  const allowed = new Set(input.files.map((f) => f.path))
+  const outside = changed.stdout.split('\0').filter((p) => p && !allowed.has(p))
   if (outside.length) return '승인한 공개 경로 밖의 파일이 바뀌었다'
+  for (const f of input.files) {
+    const file = checkDocFile(f.text, f.path)
+    if (file.verdict !== 'pass') return `${f.path} 공개 검사: ${file.verdict === 'blocked' ? file.reasons.join(', ') : '검사 불가'}`
+  }
   const fresh = git(repo, ['rev-list', input.commit, '--not', input.base, '--remotes=origin'])
   if (fresh.code !== 0) return '처음 공개될 커밋을 읽지 못했다'
   for (const sha of fresh.stdout.split('\n').filter(Boolean)) {
@@ -139,7 +144,7 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
       lines.push(`${tag} 대기: ${made.error}`)
       return { lines }
     }
-    const problem = inspectPush(place.repo, { commit: made.commit, base: draft.baseCommit, paths: draft.files.map((f) => f.path), title: draft.title, body: draft.body })
+    const problem = inspectPush(place.repo, { commit: made.commit, base: draft.baseCommit, files: draft.files, title: draft.title, body: draft.body })
     if (problem) {
       lines.push(`${tag} 보류: ${problem}`)
       return { lines }

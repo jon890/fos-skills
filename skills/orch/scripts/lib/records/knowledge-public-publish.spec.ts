@@ -156,7 +156,18 @@ test('PR 문구나 커밋 메시지가 공개 검사에 걸리면 push 와 PR �
 test('승인한 공개 경로 밖의 파일이 바뀐 커밋은 push 하지 않는다', () => {
   const base = fake.commit({})
   const other = fake.commit({ 'docs/knowledge/public/a.md': fake.doc('x'), 'scripts/x.ts': fake.doc('y') }, [base], 'docs: 문서')
-  assert.equal(inspectPush(repo, { commit: other, base, paths: ['docs/knowledge/public/a.md'], title: 't', body: 'b' }), '승인한 공개 경로 밖의 파일이 바뀌었다')
+  assert.equal(inspectPush(repo, { commit: other, base, files: [], title: 't', body: 'b' }), '승인한 공개 경로 밖의 파일이 바뀌었다')
+})
+
+test('한글 이름의 승인한 공개 문서만 바뀐 커밋은 경로 이스케이프와 상관없이 통과하고, 칸 밖에 줄을 더한 원고는 push 하지 않는다', () => {
+  const base = fake.commit({})
+  const path = docPath('설정')
+  const text = renderDoc({ topic: '설정', verified: '2026-12-16', context: ['설정 화면 위치는 Settings 다'], evidence: [LINK] })
+  const one = fake.commit({ [path]: fake.doc(text) }, [base], 'docs: 공개')
+  assert.equal(inspectPush(repo, { commit: one, base, files: [{ path, text }], title: 't', body: 'b' }), null)
+  const extra = `${text}\n## 메모\n\npassword: synthetic-only\n`
+  const two = fake.commit({ [path]: fake.doc(extra) }, [base], 'docs: 공개')
+  assert.equal(inspectPush(repo, { commit: two, base, files: [{ path, text: extra }], title: 't', body: 'b' }), `${path} 공개 검사: 문서 꼴`)
 })
 
 test('push 응답을 잃어도 원격 브랜치 head 로 확인하고, PR 응답을 잃으면 브랜치의 PR 을 조회해 같은 PR 을 잇는다', async () => {

@@ -180,7 +180,9 @@ export class PublicGit {
           })
           return ok(rows.map((r) => r + end).join(''))
         }
-        return ok(paths.map((p) => p + end).join(''))
+        // -z 가 없으면 실제 git(core.quotePath 기본값)처럼 ASCII 밖 글자가 든 경로를 따옴표와 8진 이스케이프로 낸다
+        const quote = (p: string) => (z || /^[\x20-\x7e]*$/.test(p) ? p : `"${[...Buffer.from(p)].map((c) => (c < 0x80 ? String.fromCharCode(c) : `\\${c.toString(8)}`)).join('')}"`)
+        return ok(paths.map((p) => quote(p) + end).join(''))
       }
       case 'rev-list': {
         const target = args[1]

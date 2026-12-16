@@ -168,6 +168,26 @@ export function renderDoc(doc: PublicDoc): string {
   ].join('\n')
 }
 
+// 정해진 칸만 있는 문서만 받는다. parseDoc 이 버리는 줄(다른 절, 일반 문단, 머리의 다른 키)이 있으면 null 이다.
+// 버린 줄은 공개 검사를 거치지 않으므로, 게시와 머지 검사는 이 함수로 읽는다
+export function strictDoc(text: string): PublicDoc | null {
+  const doc = parseDoc(text)
+  if (!doc) return null
+  const norm = text.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')
+  return renderDoc(doc) === norm ? doc : null
+}
+
+// 파일 하나를 공개 문서로 검사한다. 원문 전체의 비밀값 검사도 함께 한다
+export function checkDocFile(text: string, path: string): Verdict {
+  const doc = strictDoc(text)
+  if (!doc) return { verdict: 'blocked', reasons: ['문서 꼴'] }
+  const auto = checkAutomatic({ ...doc, path })
+  const raw = checkText(text)
+  const reasons = uniq([...(auto.verdict === 'blocked' ? auto.reasons : []), ...(raw.verdict === 'blocked' ? raw.reasons : [])])
+  if (reasons.length) return { verdict: 'blocked', reasons }
+  return auto
+}
+
 const squash = (line: string) => line.normalize('NFC').replace(/\s+/g, ' ').trim()
 
 // 본문과 근거가 같으면 같은 내용이다. 마지막 확인 날짜는 보지 않는다(날짜만 바뀐 원고로 새 변경을 만들지 않는다)

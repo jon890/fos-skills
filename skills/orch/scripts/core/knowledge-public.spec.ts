@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import {
   candidatesHash,
   checkAutomatic,
+  checkDocFile,
   checkPublic,
   checkText,
   docPath,
@@ -20,6 +21,7 @@ import {
   renderDoc,
   replyLine,
   sameContent,
+  strictDoc,
   topicKey,
 } from './knowledge-public.ts'
 
@@ -103,6 +105,19 @@ test('가짜 민감값은 값 없이 사유만 남기고 막는다', () => {
     assert.ok(verdict.verdict === 'blocked' && verdict.reasons.includes(reason), `${reason}: ${JSON.stringify(verdict)}`)
     assert.doesNotMatch(JSON.stringify(verdict), /fake|ghp_|10\.1\.2\.3|wiki\.corp/, '사유에 검출한 값을 담지 않는다')
   }
+})
+
+test('정해진 칸 밖에 줄이 있는 문서는 검사하지 않는 내용이 생기므로 문서 꼴로 막고, 원문 전체에도 비밀값 검사를 한다', () => {
+  const text = renderDoc(doc())
+  assert.deepEqual(strictDoc(text), doc(), '쓴 그대로의 문서는 받는다')
+  assert.deepEqual(strictDoc(text.replace(/\n/g, '\r\n')), doc(), '줄 끝만 다른 문서도 받는다')
+  const extra = `${text}\n## 메모\n\npassword: synthetic-only\n`
+  assert.ok(parseDoc(extra), 'parseDoc 은 다른 절을 버리고 읽는다')
+  assert.equal(strictDoc(extra), null)
+  assert.deepEqual(checkDocFile(extra, docPath('codex-리뷰-설정')), { verdict: 'blocked', reasons: ['문서 꼴'] })
+  const head = text.replace('---\n# ', '메모: password=synthetic-only\n---\n# ')
+  assert.equal(strictDoc(head), null, '머리의 다른 키도 받지 않는다')
+  assert.equal(checkDocFile(text, docPath('codex-리뷰-설정')).verdict, 'pass')
 })
 
 test('근거 없이 공식 출처라고 주장한 원고는 사람 확인이 있어도 통과하지 않는다', () => {

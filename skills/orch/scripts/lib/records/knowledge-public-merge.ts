@@ -10,7 +10,7 @@
 // 결과는 pass, blocked(위반 사유만, 값은 넣지 않는다), unknown(검사 불가), none(공개 경로 변경 없음)이다.
 // 검사한 base 와 head 를 결과에 넣는다. 호출자는 머지 직전에 같은 base 와 head 인지 다시 맞춘다.
 
-import { checkAutomatic, keyOfPath, parseDoc, underPublic } from '../../core/knowledge-public.ts'
+import { checkDocFile, keyOfPath, underPublic } from '../../core/knowledge-public.ts'
 import { run } from '../proc.ts'
 
 export type PublicMergeCheck =
@@ -84,12 +84,7 @@ export function checkPublicMerge(cwd: string, base: string, head: string): Publi
     }
     const blob = git(cwd, ['cat-file', 'blob', object])
     if (blob.code !== 0) return { verdict: 'unknown', ...at, reason: `${p} 를 읽지 못했다` }
-    const doc = parseDoc(blob.stdout)
-    if (!doc) {
-      reasons.push(`${p} 문서 꼴`)
-      continue
-    }
-    const checked = checkAutomatic({ ...doc, path: p })
+    const checked = checkDocFile(blob.stdout, p)
     if (checked.verdict === 'blocked') reasons.push(`${p} ${checked.reasons.join(', ')}`)
   }
   if (reasons.length) return { verdict: 'blocked', ...at, reasons }

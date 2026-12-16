@@ -17,8 +17,8 @@ import { normTopic } from '../../core/topic.ts'
 import {
   type CandidateResult,
   checkAutomatic,
+  checkDocFile,
   type Line,
-  parseDoc,
   checkPublic,
   docPath,
   keyOfPath,
@@ -28,6 +28,7 @@ import {
   type PayloadCandidate,
   PUBLIC_BRANCH_PREFIX,
   PUBLIC_LAYER,
+  strictDoc,
   readPayload,
   renderDoc,
   sameContent,
@@ -375,8 +376,9 @@ export async function cardAll(ctx: TickContext, ports: ReviewPorts, lines: strin
     const pub = bundle.publish
     if (pub && !(pub.hash !== draft.hash && ['pushed', 'open'].includes(pub.state))) continue
     const verdicts = draft.files.map((f) => {
-      const doc = parseDoc(f.text)
-      return doc ? checkPublic({ ...doc, path: f.path }, draft.review) : ({ verdict: 'blocked', reasons: ['문서 꼴'] } as const)
+      const file = checkDocFile(f.text, f.path)
+      if (file.verdict === 'blocked') return file
+      return checkPublic({ ...strictDoc(f.text)!, path: f.path }, draft.review)
     })
     const blocked = verdicts.find((v) => v.verdict === 'blocked')
     if (blocked && blocked.verdict === 'blocked') {
@@ -485,7 +487,7 @@ export function confirmDraft(repo: string, short: string, input: ConfirmInput, n
     if (!bundle) return { ok: false, reason: `묶음 ${short} 이 없다` }
     if ('edit' in input) {
       if (!bundle.draft?.files.some((f) => f.path === input.edit)) return { ok: false, reason: `원고에 ${input.edit} 가 없다` }
-      if (parseDoc(input.text) === null) return { ok: false, reason: '고친 본문이 공개 문서 꼴이 아니다' }
+      if (strictDoc(input.text) === null) return { ok: false, reason: '고친 본문이 공개 문서 꼴이 아니다. 머리의 주제와 마지막 확인, 작업 맥락과 근거 절의 목록만 둔다' }
       bundle.overrides = { ...bundle.overrides, [input.edit]: input.text }
       bundle.draft.hash = ''
       if (bundle.publish?.state === 'reserved') bundle.publish = null
