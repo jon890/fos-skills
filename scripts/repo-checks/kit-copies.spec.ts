@@ -89,6 +89,21 @@ describe('스킬·도구의 kit 복사본', () => {
     assert.deepEqual(differing(root), [])
   })
 
+  test('테스트 실행기 복사본은 줄바꿈만 달라도 검사에 걸리고 원본으로 맞춰진다', (t) => {
+    const root = fixture(t)
+    const copy = 'skills/demo/tests/inproc.ts'
+    const source = 'modules/testkit/inproc.ts'
+    writeFileSync(join(root, 'scripts/repo-checks/runtime-policy.json'), JSON.stringify({ kit_sources: ['modules/kit/'], testkit_copies: [copy] }))
+    mkdirSync(join(root, 'skills/demo/tests'))
+    mkdirSync(join(root, 'modules/testkit'))
+    writeFileSync(join(root, source), 'export const a = 1\n')
+    writeFileSync(join(root, copy), 'export const a = 1\r\n')
+
+    assert.deepEqual(differing(root), [{ copy, source }])
+    assert.deepEqual(syncKit(root), [copy])
+    assert.deepEqual(differing(root), [])
+  })
+
   test('원본이 없는 복사본은 던진다', (t) => {
     const root = fixture(t)
     writeFileSync(join(root, 'skills/demo/scripts/kit/ghost.ts'), '')

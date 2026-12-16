@@ -7,7 +7,6 @@ import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
 import { writeRecord } from '../../lib/distribution/handoff-records.ts'
 import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, REPLAY_ID, WAIT_NOTICE_MS, type LaunchRequest } from '../../lib/launch/launch-queue.ts'
 import { reserveWorker } from '../../lib/machine/machine-capacity.ts'
-import { withRunAsync } from '../../lib/proc.ts'
 import type { RunOptions, RunResult, Runner } from '../../lib/proc.ts'
 import { acquireQueueLock, releaseQueueLock } from '../../lib/queue/queue-lock.ts'
 import { exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from './launch-queue.ts'
@@ -17,10 +16,10 @@ import { launchInProcess } from '../../../tests/helpers/launch-worker-inproc.ts'
 import { inProcess } from '../../../tests/helpers/in-process.ts'
 import { loopCall } from '../../../tests/helpers/loop-inproc.ts'
 import { inprocAsyncRunner } from '../../../tests/fixtures/orch-script-inproc.ts'
-import { resetEntry } from '../../../tests/fixtures/entry-reset.ts'
 import { main as orch } from '../../../bin/orch.ts'
 import { freshReference, SCRIPTS, startScript } from '../../../tests/helpers/entry-start.ts'
 import { withLocker, type Locker } from '../../lib/flock.ts'
+import { orchOutput } from '../../lib/bundle.ts'
 
 const inOrder: Locker = async (_file, fn) => fn()
 
@@ -260,8 +259,6 @@ test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계
     return reply({})
   }
   const fakeEnv = { ORCA: join(root, 'orca'), GH: join(root, 'gh'), ORCH_GH_CACHE: '0', ORCH_WORKER_CODEX_HOME: '', ORCA_CLAUDE_PROFILES: join(root, 'no-profiles') }
-  // 루프가 다시 띄운 launch-worker 가 도는 중이다
-  let replaying = false
   const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
     if (argv[0] === fakeEnv.ORCA) return orca(argv.slice(1))
     if (argv[0] === fakeEnv.GH) return { code: 0, stdout: '[]\n', stderr: '', timedOut: false }
@@ -271,31 +268,12 @@ test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계
       const at = argv.indexOf('-p')
       if (at < 0) return { code: 0, stdout: '', stderr: '', timedOut: false }
       if (Number(argv[at + 1]) !== process.pid) return { code: 1, stdout: '', stderr: '', timedOut: false }
-      return { code: 0, stdout: `Mon Dec 14 00:00:00 2026 node ${replaying ? 'launch-worker.ts' : 'launch-queue.spec.ts'}\n`, stderr: '', timedOut: false }
+      return { code: 0, stdout: `Mon Dec 14 00:00:00 2026 node ${orchOutput() === 'short' ? 'launch-worker.ts' : 'launch-queue.spec.ts'}\n`, stderr: '', timedOut: false }
     }
     if (basename(argv[0]) === 'git') return git.run(argv.slice(1), { cwd: opts.cwd, input: typeof opts.input === 'string' ? opts.input : undefined })
     return refuse(argv, opts)
   }
-  // 다시 띄우기는 runAsync 로 launch-worker 를 부른다. 그 main 을 이 프로세스에서 부른다.
-  // 주입한 함수 안의 runAsync 는 주입을 거치지 않으므로(lib/proc.ts 의 withRunAsync), launch-worker 안의 runAsync 도 이 함수로 오게 다시 끼운다
-  const asyncRunner = async (argv: string[], opts: RunOptions, sync: Runner): Promise<RunResult> => {
-    const again = (a: string[], o: RunOptions = {}): Promise<RunResult> => asyncRunner(a, o, sync)
-    const worker = argv.some((arg) => arg.endsWith('/worker/launch-worker.ts'))
-    if (!worker) return withRunAsync(again, () => inprocAsyncRunner(async (a, o) => sync(a, o))(argv, opts))
-    // 자식이었다면 진입할 때 읽었을 신호(ORCH_OUTPUT=short)를 그 환경으로 다시 읽는다(fixtures/entry-reset.ts)
-    const saved = { ...process.env }
-    Object.assign(process.env, opts.env)
-    resetEntry()
-    replaying = true
-    try {
-      return await withRunAsync(again, () => inprocAsyncRunner(async (a, o) => sync(a, o))(argv, opts))
-    } finally {
-      replaying = false
-      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
-      Object.assign(process.env, saved)
-      resetEntry()
-    }
-  }
+  const asyncRunner = (argv: string[], opts: RunOptions, sync: Runner) => inprocAsyncRunner(async (a, o) => sync(a, o))(argv, opts)
   const call = { env: fakeEnv, cwd: repo, runner, asyncRunner }
   const args = ['--worktree', repo, '--spec', spec, '--run', 'run_a', '--', '--agent', 'claude', '--model', 'claude-opus-5-5', '--effort', 'medium']
   // 처음 띄우기는 launch-worker 의 main 이다. 진짜 지시서 검사를 써서 루프의 다시 띄우기와 같은 검사를 받는다
@@ -337,7 +315,7 @@ test('맥 상태 강제 전환에서 CLI가 대기하고 루프가 시작 경계
     const started = reached as string[]
     assert.equal(started[started.indexOf('--run') + 1], 'run_a')
     assert.equal(started[started.indexOf('--worktree') + 1], `path:${repo}`)
-    assert.equal((notice as { kind: string } | null)?.kind, 'LAUNCH-WAIT-FAILED')
+    assert.equal((notice as { kind: string } | null)?.kind, 'LAUNCH-WAIT-FAILED', opened)
     assert.deepEqual(launchWaits(repo), [])
   }
 })

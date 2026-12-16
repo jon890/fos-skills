@@ -4,9 +4,11 @@
 // orch 스크립트가 아닌 명령은 base 실행기로 넘긴다.
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { runAsync } from '../../scripts/lib/proc.ts'
+import { orchContext, orchOutput } from '../../scripts/lib/bundle.ts'
+import { runAsync, withRunAsync } from '../../scripts/lib/proc.ts'
 import type { AsyncRunner, RunOptions, RunResult } from '../../scripts/lib/proc.ts'
 import { testReport } from '../helpers/in-process.ts'
+import { resetEntry } from './entry-reset.ts'
 
 const SCRIPTS = fileURLToPath(new URL('../../scripts/', import.meta.url))
 
@@ -20,10 +22,13 @@ function scriptOf(argv: string[]): [string, string[]] | null {
 }
 
 // 같은 프로세스에서 main 을 부른다. cwd 와 환경, 출력은 호출 동안만 바꾼다
-async function callMain(script: string, args: string[], opts: RunOptions = {}): Promise<RunResult> {
-  const module = await import(pathToFileURL(script).href) as { main: (argv: string[]) => number | Promise<number> }
+async function callMain(script: string, args: string[], runner: AsyncRunner, opts: RunOptions = {}): Promise<RunResult> {
   const savedCwd = process.cwd()
   const savedEnv = { ...process.env }
+  const savedSignals = {
+    ORCH_CONTEXT: Object.entries(orchContext()).map(([key, value]) => `${key}=${value}`).join(' '),
+    ORCH_OUTPUT: orchOutput(),
+  }
   const out = process.stdout.write
   const err = process.stderr.write
   let stdout = ''
@@ -43,7 +48,11 @@ async function callMain(script: string, args: string[], opts: RunOptions = {}): 
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
     }
-    const code = await module.main(args)
+    resetEntry()
+    const code = await withRunAsync(runner, async () => {
+      const module = await import(pathToFileURL(script).href) as { main: (argv: string[]) => number | Promise<number> }
+      return module.main(args)
+    })
     return { code, stdout, stderr, timedOut: false }
   } catch (e) {
     return { code: 1, stdout, stderr: stderr + String((e as Error)?.stack ?? e) + '\n', timedOut: false }
@@ -52,14 +61,18 @@ async function callMain(script: string, args: string[], opts: RunOptions = {}): 
     process.stderr.write = err
     process.exitCode = savedExitCode
     process.chdir(savedCwd)
+    // 부모의 진입 신호는 이미 환경에서 읽어 지웠으므로 캐시에 있던 값으로 되돌린다
+    Object.assign(process.env, savedSignals)
+    resetEntry()
     for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key]
     Object.assign(process.env, savedEnv)
   }
 }
 
 export function inprocAsyncRunner(base: AsyncRunner = runAsync): AsyncRunner {
-  return (argv, opts) => {
+  const runner: AsyncRunner = (argv, opts) => {
     const found = scriptOf(argv)
-    return found ? callMain(found[0], found[1], opts) : base(argv, opts)
+    return found ? callMain(found[0], found[1], runner, opts) : base(argv, opts)
   }
+  return runner
 }

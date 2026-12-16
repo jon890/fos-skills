@@ -69,6 +69,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { HostError, resolveHost } from './gh_host.ts'
 import { capture, host, isMain, write } from './io.ts'
+import { REPLY_MAP_FORMAT, replyMapExamples } from './review-map-help.ts'
 import { checkBodies, COMMIT_SHA, loadMap, MapError, parseMap, replyAsReview, type Entry } from './review_reply.ts'
 import { normalizeNewlines, PY_SPACE, pyDecode, pyHead, pyInt, pyStr, pyStrip } from './kit/py.ts'
 
@@ -174,9 +175,9 @@ const KNOWN_FLAGS = new Set(['--count', '--resolve', '--no-fix', '--dry-run', '-
 const VALUE_FLAGS = new Set(['--repo', '--marker', '--pr', '--fix-commit', '--reviewer', '--limit'])
 
 const CALL_EXAMPLES: Record<string, string> = {
-  'reply-batch': `받는 꼴: reply-batch 의 map 은 JSON 객체 {"THREAD_ID": "본문"} 이거나 줄마다 THREAD_ID<탭>본문파일 인 TSV 다. --pr, --resolve 와 함께 --fix-commit SHA 나 --no-fix, --dry-run, --with-pending, --allow-refs, --repo 를 받는다.
-예시: node review_threads.ts reply-batch --repo owner/repo --pr 1 map.json
-예시: node review_threads.ts reply-batch --repo owner/repo --pr 1 map.tsv`,
+  'reply-batch': `받는 꼴: ${REPLY_MAP_FORMAT}
+--pr, --resolve 와 함께 --fix-commit SHA 나 --no-fix, --dry-run, --with-pending, --allow-refs, --repo 를 받는다.
+${replyMapExamples('node review_threads.ts reply-batch')}`,
   reply: `받는 꼴: reply 는 THREAD_ID 와 본문파일을 받는다. --pr, --resolve 와 함께 --fix-commit SHA 나 --no-fix, --dry-run, --repo 를 받는다.
 예시: node review_threads.ts reply --repo owner/repo --pr 1 THREAD_ID body.md`,
   resolve: `받는 꼴: resolve 는 THREAD_ID 를 받는다. - 는 표준 입력에서 ID 를 읽는다.

@@ -764,7 +764,7 @@ describe('orch queue gate', () => {
     for (const oid of [old, HEAD]) {
       const r = await gate(c, state(valid, [thread('PRRT_other', oid)]), 0, args)
       assert.equal(r.code, 1, both(r))
-      assert.match(gateReason(r), /재리뷰가 필요한 지적\(P0·P1\)을 남겼다/)
+      assert.match(gateReason(r), /재리뷰가 필요한 지적\(P0·P1·P2\)을 남겼다/)
       assert.ok(r.stdout.includes(audit))
     }
     const passed = await gate(c, state(valid), 0, args)
@@ -1011,14 +1011,14 @@ describe('orch queue gate', () => {
       assert.match(r.stdout, /^GATE-OK 1$/m)
     })
 
-    test('리뷰가 끝나 P0·P1 이 남았거나 다른 이유가 함께 있으면 기다리지 않고 GATE-FAIL 이다', async (t) => {
+    test('리뷰가 끝나 차단 지적이 남았거나 다른 이유가 함께 있으면 기다리지 않고 GATE-FAIL 이다', async (t) => {
       const c = setup(t)
       trusted(c)
       const p1 = await gate(c, { '1': pr({ reviews: [], comments: [], bot_review: { comments: [receipt(HEAD), codexState('completed')], reviewThreads: [finding(1, HEAD)], commits: [HEAD] } }) }, 0, [
         '--wait',
       ])
       assert.equal(p1.code, 1, both(p1))
-      assert.match(gateReason(p1), /재리뷰가 필요한 지적\(P0·P1\)을 남겼다/)
+      assert.match(gateReason(p1), /재리뷰가 필요한 지적\(P0·P1·P2\)을 남겼다/)
       assert.doesNotMatch(p1.stdout, /REVIEW-WAIT/)
       const threads = await gate(c, { '1': pr({ reviews: [], comments: [], bot_review: { comments: [codexState('running')] } }) }, 2, ['--wait'])
       assert.equal(threads.code, 1, both(threads))
@@ -1090,7 +1090,7 @@ describe('orch queue gate', () => {
         c.env.ORCH_OUTPUT = 'short'
         const r = await gate(c, { '1': pr({ reviews: [], comments: [], bot_review: { ...fixed, appear: { left: 6, set: { comments: [receipt(before), receipt(HEAD)] } } } }) }, 0, ['--wait'])
         assert.equal(r.code, 0, both(r))
-        assert.match(r.stdout, /^REVIEW-WAIT 1 \d+분째 봇 리뷰를 기다린다\(.*재리뷰가 필요한 지적\(P0·P1\)을 남겼다.*\)$/m)
+        assert.match(r.stdout, /^REVIEW-WAIT 1 \d+분째 봇 리뷰를 기다린다\(.*재리뷰가 필요한 지적\(P0·P1·P2\)을 남겼다.*\)$/m)
         assert.match(r.stdout, /^GATE-OK 1$/m)
       })
 
@@ -1140,15 +1140,14 @@ describe('orch queue gate', () => {
     })
   })
 
-  // 스펙 DECISION15: 앞 커밋의 봇 리뷰는 재리뷰가 필요한 지적(P0·P1)이 있으면 막고, 없으면 지금 HEAD 의 리뷰로 인정한다(P2 는 2026-12-12 부터 빠졌다)
-  test('머지 큐도 앞 커밋의 봇 리뷰에 P0·P1 이 있으면 막고, 없으면 그 리뷰로 머지한다', async (t) => {
+  test('머지 큐는 P2 를 고친 커밋의 재리뷰를 기다리고 P3 만 고친 커밋은 앞 리뷰로 머지한다', async (t) => {
     const c = setup(t)
     writeFileSync(join(c.tmp, '.orch', 'config.json'), JSON.stringify({ queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }))
     const finding = (level: number) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: REVIEWED_AT, body: `![P${level} Badge] 제목`, originalCommit: { oid: 'b'.repeat(40) } }] } })
     const withReceipt = (head: string, level: number) => ({ '1': pr({ reviews: [], comments: [], bot_review: { comments: [receipt(head)], reviewThreads: [finding(level)], commits: [head, HEAD] } }) })
-    const blocked = await queue(c, withReceipt('b'.repeat(40), 1), 0)
+    const blocked = await queue(c, withReceipt('b'.repeat(40), 2), 0)
     assert.equal(blocked.code, 1, both(blocked))
-    assert.match(queueReason(blocked), /봇이 재리뷰가 필요한 지적\(P0·P1\)을 남겼다/)
+    assert.match(queueReason(blocked), /봇이 재리뷰가 필요한 지적\(P0·P1·P2\)을 남겼다/)
     assert.doesNotMatch(readFileSync(c.env.FAKE_LOG!, 'utf8'), /pr merge|pulls\.merge/)
     const merged = await queue(c, withReceipt('b'.repeat(40), 3), 0)
     assert.equal(merged.code, 0, both(merged))

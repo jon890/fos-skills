@@ -195,28 +195,28 @@ const thread = (level: number, isResolved = true) => ({
 })
 const threads = (...nodes: unknown[]) => ({ reviewThreads: { nodes, pageInfo: { hasNextPage: false } } })
 
-test('P2 지적만 고친 push 는 스레드가 아직 열려 있어도 루프가 재리뷰를 요청하지 않는다', (t) => {
+test('P3 지적만 고친 push 는 스레드가 아직 열려 있어도 루프가 재리뷰를 요청하지 않는다', (t) => {
   const { tick, snapshot, posts } = setup(t)
   const next = { ...PR, head: NEXT }
   for (const open of [false, true]) {
-    snapshot(NEXT, [receipt(HEAD)], threads(thread(2, !open)))
+    snapshot(NEXT, [receipt(HEAD)], threads(thread(3, !open)))
     tick(0, next)
     tick(180_000, next)
   }
   assert.equal(posts().length, 0)
 })
 
-test('P1 지적을 고친 push 는 루프가 재리뷰를 한 번 요청한다', (t) => {
+test('P2 지적을 고친 push 는 루프가 재리뷰를 한 번 요청한다', (t) => {
   const { tick, snapshot, posts } = setup(t)
   const next = { ...PR, head: NEXT }
-  snapshot(NEXT, [receipt(HEAD)], threads(thread(1)))
+  snapshot(NEXT, [receipt(HEAD)], threads(thread(2)))
   tick(0, next)
   tick(180_000, next)
   assert.equal(posts().length, 1)
   assert.match(posts()[0].argv.at(-1) ?? '', new RegExp(`orch-bot-review-request:${NEXT}`))
 })
 
-test('상한이 3 일 때 앞 회차의 P1 을 이미 재리뷰로 확인했으면 그 뒤 P2 만 고친 push 는 스레드가 열려 있어도 재리뷰를 요청하지 않는다', (t) => {
+test('상한이 3 일 때 앞 회차의 P1 을 이미 재리뷰로 확인했으면 그 뒤 P3 만 고친 push 는 스레드가 열려 있어도 재리뷰를 요청하지 않는다', (t) => {
   const { tick, snapshot, posts } = setup(t, { queue: { auto_review: { ...REVIEW, max_rounds: 3 } } })
   const third = 'c'.repeat(40)
   const last = { ...PR, head: third }
@@ -225,43 +225,41 @@ test('상한이 3 일 때 앞 회차의 P1 을 이미 재리뷰로 확인했으�
     comments: { nodes: [{ author: BOT, createdAt: '2026-01-01T00:02:00Z', body: `![P${level} Badge] 제목`, originalCommit: { oid: commit } }] },
   })
   const commits = { commits: { nodes: [HEAD, NEXT, third].map((oid) => ({ commit: { oid } })) } }
-  snapshot(third, [receipt(HEAD), receipt(NEXT)], { ...commits, ...threads(at(1, HEAD, true), at(2, NEXT, false)) })
+  snapshot(third, [receipt(HEAD), receipt(NEXT)], { ...commits, ...threads(at(1, HEAD, true), at(3, NEXT, false)) })
   tick(0, last)
   tick(180_000, last)
   assert.equal(posts().length, 0)
-  // 마지막 영수증의 P1 을 고친 push 는 지금처럼 요청한다
-  snapshot(third, [receipt(HEAD), receipt(NEXT)], { ...commits, ...threads(at(1, HEAD, true), at(1, NEXT, true)) })
+  // 마지막 영수증의 P2 를 고친 push 는 요청한다
+  snapshot(third, [receipt(HEAD), receipt(NEXT)], { ...commits, ...threads(at(1, HEAD, true), at(2, NEXT, true)) })
   tick(360_000, last)
   tick(540_000, last)
   assert.equal(posts().length, 1)
 })
 
-test('문서만 바꾼 PR 도 첫 리뷰의 P1 지적을 고친 push 에는 재리뷰를 요청하고, P2 만 고친 push 에는 요청하지 않는다', (t) => {
+test('문서만 바꾼 PR 도 P2 를 고친 push 에는 재리뷰를 요청하고 P3 에는 요청하지 않는다', (t) => {
   const { tick, snapshot, posts } = setup(t)
   const next = { ...PR, head: NEXT }
   const docs = { files: { totalCount: 2, nodes: [{ path: 'README.md' }, { path: 'docs/guide.md' }] } }
-  snapshot(NEXT, [receipt(HEAD)], { ...docs, ...threads(thread(2)) })
+  snapshot(NEXT, [receipt(HEAD)], { ...docs, ...threads(thread(3)) })
   tick(0, next)
   tick(180_000, next)
   assert.equal(posts().length, 0)
-  snapshot(NEXT, [receipt(HEAD)], { ...docs, ...threads(thread(1)) })
+  snapshot(NEXT, [receipt(HEAD)], { ...docs, ...threads(thread(2)) })
   tick(360_000, next)
   tick(540_000, next)
   assert.equal(posts().length, 1)
   assert.match(posts()[0].argv.at(-1) ?? '', new RegExp(`orch-bot-review-request:${NEXT}`))
 })
 
-test('loop none 지시서의 PR 도 첫 리뷰의 P1 지적을 고친 push 에는 재리뷰를 요청한다(사용자 결정 2026-12-15)', (t) => {
+test('기능 루프를 생략한 PR 도 P2 지적을 고친 push 에는 재리뷰를 요청한다', (t) => {
   const { snapshot, posts, repo, github, bots } = setup(t)
   mkdirSync(join(repo, '.orch', 'specs'), { recursive: true })
   writeFileSync(join(repo, '.orch', 'specs', 'spec-small.md'), LOOP_NONE_SPEC)
   const next = { ...PR, head: NEXT }
-  // P2 만 고친 push 는 지금처럼 회신만 하고 재리뷰를 요청하지 않는다
-  snapshot(NEXT, [receipt(HEAD)], { headRefName: PR.branch, ...threads(thread(2)) })
+  snapshot(NEXT, [receipt(HEAD)], { headRefName: PR.branch, ...threads(thread(3)) })
   const minor = github.run(() => requestBotReview(repo, next, NEXT, bots, 'loop'))
   assert.equal(minor.kind, 'skip', JSON.stringify(minor))
-  // 고치기 전에는 여기서 「앞 커밋의 봇 리뷰에 차단 지적이 없어 그 영수증을 인정한다」 로 건너뛰었다
-  snapshot(NEXT, [receipt(HEAD)], { headRefName: PR.branch, ...threads(thread(1)) })
+  snapshot(NEXT, [receipt(HEAD)], { headRefName: PR.branch, ...threads(thread(2)) })
   const major = github.run(() => requestBotReview(repo, next, NEXT, bots, 'loop'))
   assert.equal(major.kind, 'posted', JSON.stringify(major))
   assert.equal(posts().length, 1)
@@ -413,7 +411,7 @@ test('리뷰한 커밋이 지금 PR 커밋 목록에 없으면 다시 요청한�
   assert.equal(posts().length, 1)
 })
 
-test('요청하지 않거나 이미 요청했으면 까닭을 결과에 담는다: 봇 리뷰 중, 영수증 있음, P2 만 고친 push, 이미 요청함', (t) => {
+test('봇 리뷰 중이거나 영수증이 있거나 P3 만 고쳤거나 이미 요청했으면 다시 요청하지 않는 이유를 남긴다', (t) => {
   const { snapshot, bots, repo, github } = setup(t)
   const request = (head = HEAD) => github.run(() => requestBotReview(repo, { ...PR, head }, head, bots, 'loop'))
   const running = {
@@ -425,8 +423,8 @@ test('요청하지 않거나 이미 요청했으면 까닭을 결과에 담는�
   assert.deepEqual(request(), { kind: 'skip', reason: '봇이 지금 HEAD 를 리뷰하고 있다' })
   snapshot(HEAD, [receipt(HEAD)])
   assert.deepEqual(request(), { kind: 'skip', reason: '지금 HEAD aaaaaaaa 의 봇 영수증이 이미 있다', receipt: true })
-  snapshot(NEXT, [receipt(HEAD)], threads(thread(2, false)))
-  assert.deepEqual(request(NEXT), { kind: 'skip', reason: '앞 영수증 뒤로 다시 확인할 P0, P1 지적이 없다' })
+  snapshot(NEXT, [receipt(HEAD)], threads(thread(3, false)))
+  assert.deepEqual(request(NEXT), { kind: 'skip', reason: '앞 영수증 뒤로 다시 확인할 지적이 없다' })
   snapshot(HEAD, [requestMarker])
   assert.deepEqual(request(), { kind: 'already', reason: '지금 HEAD aaaaaaaa 에 이미 요청했다' })
 })

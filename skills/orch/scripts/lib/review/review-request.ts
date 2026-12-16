@@ -81,8 +81,8 @@ export function requestBotReview(repo: string, target: ReviewTarget, head: strin
         return { kind: 'skip', reason: '지금 HEAD 에 막는 지적이 달려 있어 재요청해도 풀리지 않는다. 지적을 고쳐 push 한다' }
       }
       if (counted.capped) return { kind: 'capped', rounds: counted.rounds, limit: counted.limit, judgment: reviewJudgment(counted) !== null }
-      // P2 이하만 고친 push 는 재리뷰를 요청하지 않는다. 첫 리뷰 한 번으로 끝내는 PR 도 P0·P1 을 고쳤으면 요청한다. 미해결 스레드는 worker 가 회신하고 닫으면 앞 영수증으로 넘어간다
-      if (rereviewNotNeeded(data, bots)) return { kind: 'skip', reason: '앞 영수증 뒤로 다시 확인할 P0, P1 지적이 없다' }
+      // 앞 영수증으로 처리한 지적과 재리뷰 대상이 아닌 지적은 요청에서 뺀다.
+      if (rereviewNotNeeded(data, bots)) return { kind: 'skip', reason: '앞 영수증 뒤로 다시 확인할 지적이 없다' }
       const detail = requested ? retryLine : failure ? baselineLine : undefined
       const body = [bot.requestComment, '', marker, ...(detail ? [detail] : [])].join('\n')
       const done = github().pulls.comment(target, target.number, body, { cwd: repo })
