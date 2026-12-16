@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.123.11 (2026-12-16)
+
+- 상주 루프는 PR 을 처음 본 틱에 그 HEAD 의 필수 CI 가 이미 끝났으면 봇 리뷰를 바로 요청해요
+- 공통 지시서는 worker 가 봇 리뷰 요청을 묻지 않고, 상주 루프가 요청할 때까지 `orch queue gate --wait --no-review-request` 로 기다리게 해요
+- 기다리는 한도를 넘겨도 리뷰 요청 댓글이 없으면 그때 `orch worker ask` 로 알려요
+
 ## 0.123.10 (2026-12-16)
 
 - 끝난 worker 의 전달 실패 알림은 그 dispatch 가 끝났으면 미답변에서 뺀다
