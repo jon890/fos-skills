@@ -141,7 +141,12 @@ export function gateConflict(state: StepState): GateReason {
 }
 
 // 큐 차례 시작과 실제 머지 직전에 draft 와 보류를 확인한다
-export async function refuseMergeHold(stepContext: StepContext, state: StepState): Promise<void> {
+export async function refuseMergeHold(stepContext: StepContext, state: StepState, { refreshDraft = false } = {}): Promise<void> {
+  if (refreshDraft) {
+    const draft = await field(stepContext, state, state.p.n, 'isDraft', '.isDraft')
+    if (draft !== 'true' && draft !== 'false') stop(`${state.p.n} isDraft 조회 실패`)
+    state.p.draft = draft === 'true'
+  }
   const readiness = await askReadiness(stepContext, state, { only: ['hold', 'draft'] })
   if (readiness.reasons.length > 0) holdWith(state, readiness.reasons)
 }
@@ -153,7 +158,7 @@ export async function refuseMergeHold(stepContext: StepContext, state: StepState
 export function holdWith(state: StepState, reasons: GateReason[]): never {
   const n = state.p.n
   const holds = reasons.filter((r) => r.kind === 'hold')
-  for (const hold of holds) out(`GATE-HOLD ${hold.text}`)
+  for (const r of reasons) if (r.kind === 'hold' || r.kind === 'draft') out(`GATE-HOLD ${r.text}`)
   const joined = reasons.map((r) => (r === holds[0] ? `머지 보류: ${r.text}` : r.text)).join('; ')
   if (reasons.some((r) => r.kind === 'conflict')) throw new Conflict(`${n} ${joined}`)
   if (reasons.some((r) => r.kind === 'threads' || r.kind === 'evidence' || r.kind === 'migration' || r.kind === 'private' || r.kind === 'plan')) {

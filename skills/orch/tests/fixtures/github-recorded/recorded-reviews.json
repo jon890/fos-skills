@@ -331,7 +331,7 @@
         }
       ]
     },
-    "ready": false,
+    "open": false,
     "branch": "docs/arch-github-port-design",
     "files": {
       "total": 5,

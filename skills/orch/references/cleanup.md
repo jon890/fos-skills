@@ -161,7 +161,7 @@ GitHub API 사용 한도에 걸리면 `GATE-PENDING <PR>` 과 초기화 시각�
 GitHub 에 연결하지 못해도 `GATE-PENDING <PR>` 과 재실행 안내를 낸다. `--wait` 는 전체 대기 한도 안에서 조회를 다시 시도한다.
 리뷰 중인지는 봇의 대기 중 리뷰, Codex 요약 댓글의 `codex-review-state`, 👀 반응으로 확인한다. 막는 지적이 모두 지금 HEAD 보다 앞 커밋에 있고 HEAD 영수증이 없으면 [새 HEAD 에 재리뷰를 요청한 뒤](overlay.md#믿는-리뷰-봇의-영수증) 기다린다.
 기다리는 동안 1분마다 `CHECK-WAIT` 나 `REVIEW-WAIT` 줄로 몇 분째 무엇을 기다리는지 낸다. 앞 커밋의 리뷰를 인정하는 기준은 `scripts/lib/review/review-bot.ts`의 `judgeTrustedBotReviews`가 정한다.
-worker 는 준비됨을 보내기 전에 이 명령을 통과해야 한다(공통 지시서). draft 는 `GATE-FAIL` 이다. `GATE-OK` 와 `HOLD` 가 함께 나오면 이유를 모두 `orch worker report --ready <PR> --body` 에 적어 보낸다. 실제 머지는 보류와 조회 실패가 해소된 뒤에 한다. 옵션과 출력은 `scripts/queue/gate.ts` 파일 맨 위에 설명한다.
+worker 는 준비됨을 보내기 전에 이 명령을 통과해야 한다(공통 지시서). Draft 와 Draft 에서 끝나지 않은 리뷰는 `HOLD` 로 알린다. `--wait` 는 Draft 에서 CI 를 기다리고, 리뷰 요청과 감시는 루프가 맡는다. 머지 큐는 Draft 에서 `GATE-HOLD` 로 멈춘다. `GATE-OK` 와 `HOLD` 가 함께 나오면 이유를 모두 `orch worker report --ready <PR> --body` 에 적어 보낸다. 실제 머지는 보류와 조회 실패가 해소된 뒤에 한다. 옵션과 출력은 `scripts/queue/gate.ts` 파일 맨 위에 설명한다.
 
 `HELD <PR> <이유>` 줄(`--full` 은 `보류`)의 PR 은 겹친 PR 이 머지된 뒤 다시 돌린다. ready 로 바꾼 PR 은 `READY <PR>` 이다. base 와 충돌하는 PR 은 그 worker 에게 base 를 합치게 한다.
 

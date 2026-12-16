@@ -164,7 +164,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 
 | 평가 | 출력 | code | kind | 단계 | 범위 | 머지 전 검사, 머지 큐 문구(`text`) | 루프 대기 문구(`wait`) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 1 | `draft` | draft | ready | light | `draft PR 이다` | `draft` |
+| 1 | 1 | `draft` | draft | merge | light | `draft PR 이다. Ready 로 바꾸기 전에는 머지하지 않는다` | `draft` |
 | 2 | 2 | `ci-failed` | ci | ready | light | `실패한 체크 <n> 개` | `CI failed` |
 | 2 | 2 | `ci-pending` | ci | ready | light | `체크가 아직 끝나지 않았다(진행 중 <n>, 나타나지 않은 필수 체크 <이름>)` | `CI pending` |
 | 2 | 2 | `ci-none` | ci | ready | light | `PR 에 CI 체크가 하나도 없다` | `CI pending` |
@@ -174,7 +174,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | 6 | 없음 | `review-config` | review | merge | light, auto 만 | 없음 | `자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다` |
 | 7 | 3 | `threads` | threads | ready | light | `미해결 리뷰 스레드 <n> 개` | `미해결 스레드 <n>` |
 | 8 | 10 | `hold-body` | hold | merge | light | `<이유>` | `PR 본문 보류: <이유>` |
-| 9 | 5 | `review-missing`, `review-wait` | review | ready | light | `HEAD <앞 8자리> 에 <없는 것>이 없다` 나 봇이 거절한 이유 | 같다 |
+| 9 | 5 | `review-missing`, `review-wait` | review | ready (Draft 는 merge) | light | `HEAD <앞 8자리> 에 <없는 것>이 없다` 나 봇이 거절한 이유 | 같다 |
 | 10 | 7 | `migration` | migration | ready | light | 지금 문구 그대로 | 루프는 묻지 않는다(DECISION5) |
 | 11 | 4 | `conflict`, `mergeable` | conflict, mergeable | ready | full | 지금 문구 그대로 | 없음 |
 | 12 | 6 | `evidence` | evidence | ready | full | 지금 문구 그대로 | 없음 |
@@ -229,8 +229,9 @@ work-board 의 `ciPassed` 는 이번에 바꾸지 않는다(스펙 DECISION9).
 | 경우 | 머지 전 검사 | 머지 큐 |
 | --- | --- | --- |
 | `head` 이유 | `GATE-FAIL` 과 그 이유 하나 | `holdWith` 가 가장 먼저 보고 다시 시도할 수 있는 보류(`HeadChanged`)로 던진다 |
-| `ready` 단계 이유 | `GATE-FAIL <PR>` 과 이유 줄. 지금과 같다 | `holdWith` 가 종류로 나눈다. `conflict` 는 충돌 처리, `threads`, `evidence`, `migration`, `private` 는 worker 알림, `draft` 와 나머지는 일반 보류다 |
+| `ready` 단계 이유 | `GATE-FAIL <PR>` 과 이유 줄. 지금과 같다 | `holdWith` 가 종류로 나눈다. `conflict` 는 충돌 처리, `threads`, `evidence`, `migration`, `private` 는 worker 알림, 나머지는 일반 보류다 |
 | `merge` 단계 이유(`hold`) | 보류마다 `HOLD <text>` 한 줄. 종료 코드에 넣지 않는다 | `GATE-HOLD <text>` 와 `STOP <PR> 머지 보류: <text>` |
+| Draft (`draft`, merge 단계) | `HOLD <text>` | `GATE-HOLD <text>` 와 `STOP <PR> <text>` |
 | 보류를 확인하지 못함(`lookup`, merge 단계) | `HOLD <읽지 못한 이유>` | 멈춘다 |
 
 지금은 지시서 보류가 있으면 PR 본문 보류를 내지 않고, 머지 전 검사는 본문을 읽지 못해도 보류 없음으로 넘어간다. PR5 뒤에는 있는 보류를 모두 내고 읽지 못한 것도 알린다.
@@ -310,7 +311,7 @@ PR4-PR7 은 바뀌는 동작만 기대값을 고친다. 그때 가짜 gh 테스�
 | PR2 | `core/merge-readiness.ts`, `lib/merge-readiness.ts`, ADR. 머지 전 검사와 머지 큐가 `checkReadiness` 를 쓴다 | 없음 |
 | PR3 | 루프가 `checkReadiness(light)` 를 쓴다. 스레드 기본 명령의 중복이 없어진다 | 루프가 체크를 CI 감시의 기록이 아니라 그 틱의 롤업으로 판단한다. CI 실패 알림 전송이 실패한 틱에만 결과가 다르다. 지금은 기록이 이전 값으로 되돌아가 옛 `passed` 로 걸 수 있고, 바뀐 뒤에는 `CI failed` 로 기다린다(사용자 2026-11-24 수용) |
 | PR4 | "draft 로 CI 미루기" 옵션 제거(스펙 DECISION12) | `orch queue ready`, `--skipped-is-missing`, `queue.skipped_is_missing`, `pipeline.ready_slots`, `before-ready`, `pr-ready` 이벤트가 없어진다. 결론이 SKIPPED 인 체크는 늘 나타난 체크로 센다. doctor 가 남은 설정을 경고한다. `hooks.timeouts.before-ready` 와 `hooks.timeouts.pr-ready` 는 무시하고 doctor 에서 알린다 |
-| PR5 | REQ3, REQ2 | 머지 전 검사가 draft 를 `GATE-FAIL` 로 낸다. 머지 큐가 draft 를 차례 시작에서 보류한다. 머지 전 검사가 보드 보류를 `HOLD` 로 내고 머지 큐가 보드 보류에 멈춘다. 보류가 여럿이면 모두 낸다. 보류를 읽지 못한 것(본문, 보드, 지시서 폴더)을 머지 전 검사가 `HOLD` 로 알리고 머지 큐가 멈춘다. 스레드 명령이 숫자가 아닌 것을 내면 머지 전 검사도 조회 실패로 본다 |
+| PR5 | REQ3, REQ2 | 머지 전 검사에 draft 판정을 추가했다. 현재 출력은 [위 표](#머지-전-검사와-머지-큐의-출력)를 따른다. 머지 큐가 draft 를 차례 시작에서 보류한다. 머지 전 검사가 보드 보류를 `HOLD` 로 내고 머지 큐가 보드 보류에 멈춘다. 보류가 여럿이면 모두 낸다. 보류를 읽지 못한 것(본문, 보드, 지시서 폴더)을 머지 전 검사가 `HOLD` 로 알리고 머지 큐가 멈춘다. 스레드 명령이 숫자가 아닌 것을 내면 머지 전 검사도 조회 실패로 본다 |
 | PR6 | REQ4 | 체크가 하나도 없으면 준비 안 됨이고 체크 대기가 첫 체크를 기다린다. `queue.allow_no_checks` 가 생긴다. 켠 저장소에서는 루프도 체크 없는 PR 을 통과로 보고 `ci-passed` 를 낸다. 머지 큐가 체크 대기 뒤에도 진행 중, 미등장을 본다(DECISION4) |
 | PR7 | REQ5, REQ6, 스펙 DECISION15 | 리뷰 설정이 없으면 루프가 모든 PR 을 기다린다. 그 문구에서 "기능" 이 빠지고 평가 순서가 gh 조회 앞으로 온다. 루프의 PR 조회와 스레드 명령이 캐시를 쓰지 않고 HEAD 가 다르면 기다린다. HEAD 변경 문구가 하나로 모이고, 체크 조회 중의 HEAD 변경도 머지 큐가 다시 시도한다. P1, P2 지적이 없으면 마지막으로 끝난 리뷰를 이후 커밋에도 인정한다(스펙 DECISION15) |
 
