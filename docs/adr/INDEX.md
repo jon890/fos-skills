@@ -47,6 +47,7 @@
 | [ADR-044](044-board-store-transaction.md) | 보드 쓰기는 잠금 안에서 계획 함수를 부르는 트랜잭션으로 하고 지문은 CLI 에만 둔다 | accepted | - |
 | [ADR-045](045-config-key-table.md) | 설정 키는 zod 없는 키 정의 표 하나를 원본으로 두고 명령은 타입 구역으로 읽는다 | accepted | - |
 | [ADR-046](046-github-port-boundary.md) | orch 의 PR 과 이슈 읽기와 쓰기는 gh 호출 한 벌 위에 얹은 GitHub 포트로 한다 | accepted | - |
+| [ADR-047](047-fair-routing-cohort-ranking.md) | 배정 시점 크기를 기준으로 모델 순위를 계산한다 | accepted | - |
 | [ADR-048](048-board-approval-decline-consumption.md) | 게시 거절의 마무리는 코디네이터가 현재 승인 기록을 확인한 뒤 반영한다 | accepted | - |
 
 ## 대체됨
