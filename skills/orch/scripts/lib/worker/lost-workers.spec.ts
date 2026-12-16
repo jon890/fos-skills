@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import { test } from '../../../tests/helpers/command-test.ts'
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { fakeBin, fakeCommandRules } from '../../../tests/fixtures/fake-bin.ts'
 import { watchLost } from './lost-workers.ts'
 const env = { ...process.env }
 // 기록이 있는 Run 으로 만든다. 기록이 없으면 첫 판정이라 알리지 않는다.
@@ -27,7 +27,7 @@ test('끊긴 worker 는 한 번 알리고 일부러 종료하거나 다른 dispa
     { dispatchId: 'live', taskId: 'r', dispatchStatus: 'running' },
   ]
   const json = (v: unknown) => JSON.stringify({ ok: true, result: v })
-  const bin = fakeBin(repo, 'orca', [
+  const bin = fakeCommandRules(repo, 'orca', [
     { args: ['worker-list'], stdout: json({ workers: rows, page: {} }) },
     {
       args: ['task-list'],
@@ -66,7 +66,7 @@ test('전송 실패는 기록하지 않고 다음 틱에 다시 보내며 이벤
     { args: ['task-list'], stdout: json({ tasks: [{ id: 't', status: 'running' }] }) },
     { args: ['dispatch-show'], stdout: json({ dispatch: { id: 'd' } }) },
   ]
-  const bin = fakeBin(repo, 'orca', [...common, { args: ['send'], code: 1, stderr: 'offline' }])
+  const bin = fakeCommandRules(repo, 'orca', [...common, { args: ['send'], code: 1, stderr: 'offline' }])
   process.env.ORCA = bin.path
   seen(repo)
   await assert.rejects(watchLost(repo, 'R', 'main'), /NOTICE-FAIL/)
@@ -89,7 +89,7 @@ test('끊김 알림에 그 워크트리를 작업 폴더로 둔 부모 없는 �
   const wt = join(repo, 'wt')
   mkdirSync(wt)
   const json = (result: unknown) => JSON.stringify({ ok: true, result })
-  const bin = fakeBin(repo, 'orca', [
+  const bin = fakeCommandRules(repo, 'orca', [
     {
       args: ['worker-list'],
       stdout: json({ workers: [{ dispatchId: 'd', taskId: 't', dispatchStatus: 'failed', projection: { stage: { detail: 'process_exited' } }, resource: { worktreeId: `repo::${wt}` } }], page: {} }),
@@ -134,7 +134,7 @@ test('Run 기록이 없으면 이미 끊긴 dispatch 는 알리지 않고 histor
     lostRow('stopped', 't2', { projection: { stage: { detail: 'process_stopped' } } }),
     lostRow('missing', 't3', { workerState: 'terminal_missing', projection: { stage: { detail: 'terminal_missing' } } }),
   ]
-  const bin = fakeBin(repo, 'orca', [
+  const bin = fakeCommandRules(repo, 'orca', [
     { args: ['worker-list'], stdout: json({ workers: rows, page: {} }) },
     {
       args: ['task-list'],
@@ -178,7 +178,7 @@ test('첫 기록 뒤에 새로 끊긴 dispatch 만 한 번 알리고 이미 기�
     { args: ['send'], stdout: json({ message: { id: 'notice' } }) },
   ]
   const old = lostRow('old', 't-old')
-  const bin = fakeBin(repo, 'orca', rules([old]))
+  const bin = fakeCommandRules(repo, 'orca', rules([old]))
   process.env.ORCA = bin.path
   await watchLost(repo, 'R', 'main')
   assert.equal(sends(bin).length, 0)
@@ -214,7 +214,7 @@ test('끝난 task 와 해제된 dispatch 는 알리지 않고, 끝나지 않은 
     lostRow('inactive', 't-off', { dispatchStatus: 'dispatch_inactive' }),
     lostRow('real', 't-real'),
   ]
-  const bin = fakeBin(repo, 'orca', [
+  const bin = fakeCommandRules(repo, 'orca', [
     { args: ['worker-list'], stdout: json({ workers: rows, page: {} }) },
     {
       args: ['task-list'],
@@ -258,7 +258,7 @@ test('같은 틱에 새로 끊긴 dispatch 여러 건은 WORKER-LOST 메시지 �
   process.env.GIT_CEILING_DIRECTORIES = repo
   const json = (result: unknown) => JSON.stringify({ ok: true, result })
   const rows = [lostRow('one', 't-one'), lostRow('two', 't-two', { projection: { stage: { detail: 'terminal_missing' } } })]
-  const bin = fakeBin(repo, 'orca', [
+  const bin = fakeCommandRules(repo, 'orca', [
     { args: ['worker-list'], stdout: json({ workers: rows, page: {} }) },
     {
       args: ['task-list'],

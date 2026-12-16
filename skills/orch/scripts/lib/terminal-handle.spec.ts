@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, test } from 'node:test'
+import { afterEach, beforeEach } from 'node:test'
+import { test } from '../../tests/helpers/command-test.ts'
 import { orca, orcaJson } from './orca.ts'
-import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { fakeCommandRules } from '../../tests/fixtures/fake-bin.ts'
 
 let dir: string
 let saved: NodeJS.ProcessEnv
@@ -21,7 +22,7 @@ afterEach(() => {
 })
 const row = (handle: string, tabId = 'tab', leafId = 'leaf') => ({ handle, tabId, leafId, worktreePath: dir, connected: true })
 function setup(rows: unknown[], truncated = false) {
-  const fake = fakeBin(dir, 'orca', [
+  const fake = fakeCommandRules(dir, 'orca', [
     { args: ['terminal', 'list'], stdout: JSON.stringify({ ok: true, result: { terminals: rows, truncated } }) },
     { args: ['orchestration', 'run-current'], stdout: JSON.stringify({ ok: true, result: { run: { id: 'wrong-run' } } }) },
     { args: ['orchestration', 'send'], code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'consumer_fenced', message: 'bound to Run other' } }) },
@@ -75,13 +76,13 @@ test('동일 pane 후보가 여러 개면 어느 핸들도 확정하지 않는�
 })
 
 test('성공한 응답 본문의 consumer_fenced 낱말은 오류로 다루지 않는다', () => {
-  const fake = fakeBin(dir, 'orca', [{ args: ['orchestration', 'send'], stdout: JSON.stringify({ ok: true, result: { body: 'consumer_fenced 설명' } }) }])
+  const fake = fakeCommandRules(dir, 'orca', [{ args: ['orchestration', 'send'], stdout: JSON.stringify({ ok: true, result: { body: 'consumer_fenced 설명' } }) }])
   process.env.ORCA = fake.path
   assert.deepEqual(orcaJson(['orchestration', 'send']), { ok: true, data: { body: 'consumer_fenced 설명' } })
   assert.equal(fake.calls().length, 1)
 })
 test('종료 코드가 0 이어도 실패 봉투의 안내를 JSON 호출자에게 돌려준다', () => {
-  const fake = fakeBin(dir, 'orca', [
+  const fake = fakeCommandRules(dir, 'orca', [
     { args: ['orchestration', 'send'], stdout: JSON.stringify({ ok: false, error: { code: 'consumer_fenced' } }) },
     { args: ['terminal', 'list'], stdout: JSON.stringify({ ok: true, result: { terminals: [row('correct')] } }) },
   ])

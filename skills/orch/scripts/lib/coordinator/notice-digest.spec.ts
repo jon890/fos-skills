@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { beforeEach, afterEach } from 'node:test'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import { test } from '../../../tests/helpers/command-test.ts'
 import { join } from 'node:path'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
-import { fakeBin, type FakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { fakeCommandRules, type FakeBin } from '../../../tests/fixtures/fake-bin.ts'
 import { deliverNotice, sendNotice, setNoticeOwner } from './run-notice.ts'
 import { digestBody, flushDigest, heldLoopUpdates, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from './notice-digest.ts'
 let repo: string, bin: FakeBin
@@ -12,7 +12,7 @@ beforeEach((t) => {
   repo = tempDir('notice-digest-', t)
   process.env.ORCH_DIR = join(repo, '.orch')
   process.env.GIT_CEILING_DIRECTORIES = repo
-  bin = fakeBin(repo, 'orca', [{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) }])
+  bin = fakeCommandRules(repo, 'orca', [{ args: ['send'], stdout: JSON.stringify({ ok: true, result: { message: { id: 'notice' } } }) }])
   process.env.ORCA = bin.path
 })
 afterEach(() => {

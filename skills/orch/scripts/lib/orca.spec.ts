@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe } from 'node:test'
+import { test } from '../../tests/helpers/command-test.ts'
 import { orca, orcaBin, orcaJson, orcaJsonOrThrow, closeTerminal, repoVisibility, repoVisibilityActions, withFull } from './orca.ts'
-import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { fakeCommandRules } from '../../tests/fixtures/fake-bin.ts'
 import type { FakeBin } from '../../tests/fixtures/fake-bin.ts'
 
 let dir: string
@@ -14,7 +15,7 @@ const saved = { ORCA: process.env.ORCA, ORCA_CLI_COMMAND: process.env.ORCA_CLI_C
 
 before(() => {
   dir = mkdtempSync(join(tmpdir(), 'lib-orca-'))
-  fake = fakeBin(dir, 'orca', [
+  fake = fakeCommandRules(dir, 'orca', [
     { args: ['good'], stdout: JSON.stringify({ ok: true, result: { workers: [{ id: 'w1' }] } }) },
     { args: ['broken'], stdout: '{not json' },
     { args: ['fail'], stdout: '', stderr: 'boom', code: 3 },

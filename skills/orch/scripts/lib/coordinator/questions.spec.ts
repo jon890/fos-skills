@@ -2,119 +2,88 @@
 // 가짜 orca 는 ORCA 환경 변수로 넣는다. lib/orca.ts 는 ORCA_CLI_COMMAND 를 읽지 않는다.
 
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
-import { after, afterEach, before, beforeEach, describe, mock } from 'node:test'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, mock } from 'node:test'
+import { fakeCommand, test } from '../../../tests/helpers/command-test.ts'
 import { ageSeconds, dismissQuestion, poll, readDismissed, REPLY_LIMIT, snapshot, unanswered } from './questions.ts'
 import { clearLimitCheck, recordWorkerLimited } from '../worker/worker-limited.ts'
 import { main as closeQuestion } from '../../question/close-question.ts'
 import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
 import { withGitHub } from '../github/port.ts'
 
-// state.json 을 읽어 답한다. raw 가 있으면 그것을 그대로 내고 rc 로 끝난다.
-// check --all 은 부를 때마다 checkSeq 의 다음 값(ok 나 fail)을 따른다. 다 쓰면 마지막 값을 되풀이한다.
-// check --types status 는 statuses 를 낸다(statusFail 이면 실패). 받은 인자는 calls.jsonl 에 한 줄씩 적는다. 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다.
-const FAKE_ORCA = `#!/usr/bin/env node
-const fs = require('node:fs')
-const dir = process.env.FAKE_DIR
-const argv = process.argv.slice(2)
-fs.appendFileSync(dir + '/calls.jsonl', JSON.stringify(argv) + '\\n')
-const st = JSON.parse(fs.readFileSync(dir + '/state.json', 'utf8'))
-const reply = (result) => process.stdout.write(JSON.stringify({ ok: true, result }) + '\\n')
-if (st.raw !== undefined) {
-  process.stdout.write(st.raw)
-  process.exit(st.rc || 0)
-}
-const sub = argv[1]
-if (sub === 'run-current') reply({ run: st.current ? { id: st.current } : null })
-else if (sub === 'check' && argv[argv.indexOf('--types') + 1] === 'status') {
-  if (st.statusFail) { process.stderr.write('status offline'); process.exit(1) }
-  reply({ messages: st.statuses || [] })
-} else if (sub === 'check' && argv.includes('--all')) {
-  const counter = dir + '/all-count'
-  const n = fs.existsSync(counter) ? Number(fs.readFileSync(counter, 'utf8')) : 0
-  fs.writeFileSync(counter, String(n + 1))
-  const seq = st.checkSeq || ['ok']
-  if (seq[Math.min(n, seq.length - 1)] === 'fail') {
-    process.stderr.write('offline\\n')
-    process.exit(1)
-  }
-  reply(st.all === undefined ? { messages: [] } : st.all)
-} else if (sub === 'check') reply(st.peek === undefined ? { messages: [] } : st.peek)
-else if (sub === 'task-list') { if (st.taskFail) { process.stderr.write('tasks offline'); process.exit(1) }; reply({ tasks: st.tasks || [] }) }
-else if (sub === 'inbox') reply({ messages: (st.inbox || {})[argv[argv.indexOf('--terminal') + 1]] || [] })
-else if (argv[0] === 'terminal' && sub === 'list' && st.terminals) reply({ terminals: st.terminals })
-`
-
 type Json = Record<string, unknown>
+type Replies = {
+  raw?: string
+  rc?: number
+  current?: string
+  statusFail?: boolean
+  statuses?: unknown
+  checkSeq?: string[]
+  all?: unknown
+  peek?: unknown
+  taskFail?: boolean
+  tasks?: unknown
+  inbox?: Record<string, unknown>
+  terminals?: unknown
+}
 
-let binDir: string
+function fakeOrca(argv: string[]) {
+  requests.push(argv)
+  const st = replies
+  const reply = (result: unknown) => ({ stdout: JSON.stringify({ ok: true, result }) + '\n' })
+  if (st.raw !== undefined) return { stdout: st.raw, code: st.rc ?? 0 }
+  const sub = argv[1]
+  const option = (name: string) => argv[argv.indexOf(name) + 1]
+  if (sub === 'run-current') return reply({ run: st.current ? { id: st.current } : null })
+  if (sub === 'check' && option('--types') === 'status') {
+    return st.statusFail ? { stderr: 'status offline', code: 1 } : reply({ messages: st.statuses ?? [] })
+  }
+  if (sub === 'check' && argv.includes('--all')) {
+    const sequence = st.checkSeq ?? ['ok']
+    if (sequence[Math.min(allCount++, sequence.length - 1)] === 'fail') return { stderr: 'offline\n', code: 1 }
+    return reply(st.all === undefined ? { messages: [] } : st.all)
+  }
+  if (sub === 'check') return reply(st.peek === undefined ? { messages: [] } : st.peek)
+  if (sub === 'task-list') return st.taskFail ? { stderr: 'tasks offline', code: 1 } : reply({ tasks: st.tasks ?? [] })
+  if (sub === 'inbox') return reply({ messages: st.inbox?.[option('--terminal')] ?? [] })
+  if (argv[0] === 'terminal' && sub === 'list' && st.terminals) return reply({ terminals: st.terminals })
+  return {}
+}
+
 let tmp: string
-let env: NodeJS.ProcessEnv
-const savedOrca = process.env.ORCA
-const savedFakeDir = process.env.FAKE_DIR
-const savedPaneKey = process.env.ORCA_PANE_KEY
-
-before(() => {
-  binDir = realpathSync(mkdtempSync(join(tmpdir(), 'questions-bin-')))
-  writeFileSync(join(binDir, 'orca'), FAKE_ORCA)
-  chmodSync(join(binDir, 'orca'), 0o755)
-})
-after(() => {
-  if (savedPaneKey === undefined) delete process.env.ORCA_PANE_KEY
-  else process.env.ORCA_PANE_KEY = savedPaneKey
-  rmSync(binDir, { recursive: true, force: true })
-  if (savedOrca === undefined) delete process.env.ORCA
-  else process.env.ORCA = savedOrca
-  if (savedFakeDir === undefined) delete process.env.FAKE_DIR
-  else process.env.FAKE_DIR = savedFakeDir
-})
+let replies: Replies
+let allCount: number
+let requests: string[][]
+let saved: NodeJS.ProcessEnv
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'questions-')))
-  env = {
-    ...process.env,
-    // 가짜 orca 의 #! 줄과 이벤트 핸들러가 이 테스트의 node 를 쓰게 한다
-    PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
-    ORCA: join(binDir, 'orca'),
-    FAKE_DIR: tmp,
-    // 임시 폴더 위의 git 저장소를 올라가 찾지 않게 막는다
-    GIT_CEILING_DIRECTORIES: dirname(tmp),
-  }
-  delete env.ORCA_PANE_KEY
+  replies = {}
+  allCount = 0
+  requests = []
+  saved = { ...process.env }
+  process.env.ORCA = fakeCommand(join(tmp, 'orca'), fakeOrca)
+  process.env.ORCH_MACHINE_DIR = join(tmp, 'machine')
   delete process.env.ORCA_PANE_KEY
-  delete env.ORCH_DIR
-  delete env.ORCA_CLI_COMMAND
-  // lib 를 이 프로세스에서 부르는 테스트도 같은 가짜를 쓴다
-  process.env.ORCA = env.ORCA
-  process.env.FAKE_DIR = tmp
-  // 닫은 질문 기록을 이 머신의 폴더에서 읽지 않는다
-  env.ORCH_MACHINE_DIR = join(tmp, 'machine')
-  process.env.ORCH_MACHINE_DIR = env.ORCH_MACHINE_DIR
 })
-afterEach(() => rmSync(tmp, { recursive: true, force: true }))
+afterEach(() => {
+  for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+  Object.assign(process.env, saved)
+  rmSync(tmp, { recursive: true, force: true })
+})
 
-function fake(state: Json): void {
-  writeFileSync(join(tmp, 'state.json'), JSON.stringify(state))
+function fake(state: Replies): void {
+  replies = state
 }
 
-// orchestration 과 --json 을 뺀 인자
+// orchestration 명령은 --full 로 부른다. 비교할 때 공통 인자는 뺀다.
 function calls(): string[][] {
-  const log = join(tmp, 'calls.jsonl')
-  if (!existsSync(log)) return []
-  return (
-    readFileSync(log, 'utf8')
-      .split('\n')
-      .filter((line) => line)
-      .map((line) => JSON.parse(line) as string[])
-      // orchestration 명령은 모두 --full 로 부른다(lib/orca.ts 의 withFull). 비교에서는 --json 과 --full 을 뺀다
-      .map((argv) => {
-        assert.ok(argv.includes('--full'), argv.join(' '))
-        return argv.slice(1).filter((a) => a !== '--json' && a !== '--full')
-      })
-  )
+  return requests.map((argv) => {
+    assert.ok(argv.includes('--full'), argv.join(' '))
+    return argv.slice(1).filter((a) => a !== '--json' && a !== '--full')
+  })
 }
 
 function message(id = 'q', kind = 'question', extra: Json = {}): Json {
