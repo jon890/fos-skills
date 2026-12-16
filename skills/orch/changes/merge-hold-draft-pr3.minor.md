@@ -1,0 +1,1 @@
+- 지시서에 `merge.draft` 와 `merge.ready_when`, 허락 `pr-ready` 를 더해요. 셋이 있을 때만 worker 가 Ready 로 바꿔요.

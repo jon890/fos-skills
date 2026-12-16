@@ -33,7 +33,8 @@
 | 에이전트 선택 | `worker`에 에이전트, 모델, effort, 작업 등급과 이유. 후보 밖인 경우 그 이유를 함께 둔다 |
 | 보드 및 작업 연결 | `board`는 기존 항목, 새 항목, 항목 없음 중 하나를 갖는다. 자동 단계 번호가 있으면 기존 항목을 요구한다. PR 번호를 명시한 리뷰, 검증, 기존 PR 작업은 `board: {}`로 PR의 항목에 연결할 수 있다 |
 | 기능 루프와 후속 작업 | `loop`에는 루프 없이 진행하는 이유, 새 스펙 작성, 기존 스펙 경로 중 하나와 기능 단계를 둔다. 다음 작업으로 계획을 넘기면 `loop.plan_handoff: true`, 같은 브랜치에 다음 PR이 남았으면 `follow_up: true`를 적는다 |
-| 허락 | `permissions`는 중복 없는 동작 목록이다. `push`, `pr-create`, `ci-rerun`, `review-comment`, `pr-comment`처럼 동작을 고정하고, 지원하는 동작의 대상과 범위는 별도 값으로 검증한다. 작성과 머지 담당과 보류 이유는 허락과 별도 필드다 |
+| 허락 | `permissions`는 중복 없는 동작 목록이다. `push`, `pr-create`, `pr-ready`, `ci-rerun`, `review-comment`, `pr-comment`처럼 동작을 고정하고, 지원하는 동작의 대상과 범위는 별도 값으로 검증한다. `pr-ready` 는 `merge.ready_when` 이 있을 때만 적는다. 작성과 머지 담당과 보류 이유는 허락과 별도 필드다 |
+| 머지 | `merge.by` 는 머지 담당이다. `merge.draft` 는 Draft 로 여는 보류 이유이고, `merge.ready_when` 은 Ready 로 바꾸기 전에 확인할 조건이다. `merge.ready_when` 은 `merge.draft` 가 있을 때만 적는다. 옛 칸 `merge.hold` 도 보류로 읽는다 |
 | 번호 예약 | 요청과 도구가 받은 결과를 구분한다. 요청은 종류, 모듈, 이름, 결과는 기존 예약에서 받은 식별자와 경로를 담는다 |
 | 모델 비교 실험 | `experiment`에 실험 이름(`name`)과 둘 이상의 겹치지 않는 후보(`candidates`의 `agent`, `model`, `effort`)를 둔다. 줄 형식 `experiment:` 줄과 같은 값이다. 새로 띄우는 지시서에서는 두 형식 모두 거절하고, 옮긴 옛 실험 지시서를 이어 띄울 때 실험 이름을 띄우기 기록에 남긴다(사용자 결정 2026-12-07) |
 

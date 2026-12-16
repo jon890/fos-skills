@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { allows, deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec, specOutputPaths } from './spec-frontmatter.ts'
-import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, prRowLine, selectionsOf, specInstruction } from './spec.ts'
+import { artifactInstruction, boardIdOf, branchesOf, experimentOf, featureSpecOf, featureStagesOf, launchBranch, prRowLine, selectionsOf, specHold, specInstruction } from './spec.ts'
 import { prDecisionOf } from './completion.ts'
 import { selectionVerdict } from './selection.ts'
 import { reserveRequestsOf, withReservedBlock } from './spec-reserve.ts'
@@ -260,7 +260,7 @@ describe('허락 목록', () => {
     const read = readSpecFrontmatter(doc(head))
     assert.equal(read.format, 'frontmatter')
     if (read.format !== 'frontmatter') return
-    for (const action of ['push', 'pr-create', 'ci-rerun', 'review-comment', 'pr-comment'] as const) assert.equal(allows(read.meta, action), false)
+    for (const action of ['push', 'pr-create', 'pr-ready', 'ci-rerun', 'review-comment', 'pr-comment'] as const) assert.equal(allows(read.meta, action), false)
   })
 
   test('PR 생성만 허락하면 push 와 재실행은 허락하지 않는다', () => {
@@ -293,6 +293,49 @@ describe('허락 목록', () => {
     const errors = errorsOf(doc(head))
     assert.equal(errors[0].line, HEAD.findIndex((line) => line.startsWith('permissions')) + 1)
     assert.match(errors[0].message, /permissions\.1/)
+  })
+})
+
+describe('Draft 보류와 Ready 전환', () => {
+  function withoutBase(head: string[]): string[] {
+    return head.filter((line) => !line.startsWith('pr_base'))
+  }
+
+  test('merge.draft 는 보류로 읽고, 없으면 옛 merge.hold 를 읽는다', () => {
+    const head = withoutBase(HEAD).map((line) => (line.startsWith('permissions') ? 'permissions: [push]' : line))
+    const draft = doc([...head, 'merge: {draft: 배포 확인, hold: 옛 이유}'])
+    const legacy = doc([...head, 'merge: {hold: 옛 이유}'])
+    assert.equal(readSpecFrontmatter(draft).format, 'frontmatter')
+    assert.equal(readSpecFrontmatter(legacy).format, 'frontmatter')
+    assert.equal(specHold(draft), '배포 확인')
+    assert.equal(specHold(legacy), '옛 이유')
+  })
+
+  test('pr-ready 허락은 시작 메시지에 Ready 전환을 싣는다', () => {
+    const head = HEAD.map((line) => (line.startsWith('permissions') ? 'permissions: [push, pr-create, pr-ready]' : line))
+    const input = doc([...head, 'merge:', '  draft: 배포 확인', '  ready_when: 배포 댓글'])
+    const instruction = specInstruction('/spec.md', input, true)
+    assert.match(instruction, /이 작업의 PR 생성\(base main\)/)
+    assert.match(instruction, /이 작업의 PR Ready 전환/)
+    assert.doesNotMatch(instruction, /재실행|댓글/)
+  })
+
+  test('merge.ready_when 만 있으면 merge.draft 칸에서 거절한다', () => {
+    const head = withoutBase(HEAD).map((line) => (line.startsWith('permissions') ? 'permissions: [push]' : line))
+    const input = doc([...head, 'merge:', '  ready_when: 배포 댓글'])
+    const errors = errorsOf(input)
+    assert.equal(errors.length, 1)
+    assert.equal(errors[0].line, input.split('\n').findIndex((line) => line.includes('ready_when')) + 1)
+    assert.match(errors[0].message, /`merge\.ready_when` 은 `merge\.draft` 가 있을 때만 적는다/)
+  })
+
+  test('pr-ready 만 있으면 그 허락 줄에서 거절한다', () => {
+    const head = withoutBase(HEAD).map((line) => (line.startsWith('permissions') ? 'permissions: [push, pr-ready]' : line))
+    const input = doc(head)
+    const errors = errorsOf(input)
+    assert.equal(errors.length, 1)
+    assert.equal(errors[0].line, input.split('\n').findIndex((line) => line.startsWith('permissions')) + 1)
+    assert.match(errors[0].message, /`pr-ready` 는 `merge\.ready_when` 이 있을 때만 적는다/)
   })
 })
 

@@ -22,7 +22,7 @@ import { specHold as legacySpecHold } from '../../core/auto-merge.ts'
 export function specHold(text: string): string | null {
   const spec = readSpecFrontmatter(text)
   if (spec.format === 'invalid') throw new Error(specDiagnostics(spec).join('\n'))
-  return spec.format === 'frontmatter' ? (spec.meta.merge?.hold ?? null) : legacySpecHold(text)
+  return spec.format === 'frontmatter' ? (spec.meta.merge?.draft ?? spec.meta.merge?.hold ?? null) : legacySpecHold(text)
 }
 
 // 줄 머리의 `브랜치: \`x\``. 목록 기호(-, *)와 굵은 글씨(**브랜치:**, **브랜치**:)를 모두 받는다.
@@ -280,6 +280,7 @@ export function permissionsOf(text: string): string[] {
     const phrases: Record<Permission, string> = {
       push: '이 작업 브랜치의 push',
       'pr-create': `이 작업의 PR 생성${meta.pr_base ? `(base ${meta.pr_base})` : ''}`,
+      'pr-ready': '이 작업의 PR Ready 전환',
       'ci-rerun': '이 작업에서 실패한 CI 작업의 재실행',
       'review-comment': `${scope} COMMENT 리뷰 등록과 리뷰 스레드 회신`,
       'pr-comment': `${scope} 댓글 등록`,
