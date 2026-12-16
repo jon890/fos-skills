@@ -7,7 +7,17 @@ import { isObject } from '../../core/json.ts'
 import { loadConfig } from '../../lib/config.ts'
 import { readKeys } from '../../core/config-zone.ts'
 import { realPath } from '../../lib/fs.ts'
-import { dataCandidates, expireApprovals, handoffCandidates, keepNames, moveRetained, PREVIEW_GRACE_MS, previewCandidates, reasonText } from '../../lib/cleanup/folder-retention.ts'
+import {
+  dataCandidates,
+  expireApprovals,
+  handoffCandidates,
+  heldDataFolderNames,
+  keepNames,
+  moveRetained,
+  PREVIEW_GRACE_MS,
+  previewCandidates,
+  reasonText,
+} from '../../lib/cleanup/folder-retention.ts'
 import type { RetentionCandidate } from '../../lib/cleanup/folder-retention.ts'
 import { readApprovals } from '../../lib/board/approvals.ts'
 import { boardPath } from '../../lib/board/board-file.ts'
@@ -173,7 +183,7 @@ function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDa
   }
 }
 
-// 보드 파일의 항목 id 와 상태. 보드 파일이 없으면 빈 Map(지킬 항목이 없다)이고, 읽지 못하면 null 이다
+// 보드 파일의 항목 id 와 상태. 정상 보드의 빈 목록은 빈 Map, 파일이 없거나 읽지 못하면 null 이다
 function boardStatuses(repo: string): { statuses: Map<string, unknown> | null; error: string | null } {
   try {
     const board: unknown = JSON.parse(readFileSync(boardPath(repo), 'utf8'))
@@ -185,14 +195,39 @@ function boardStatuses(repo: string): { statuses: Map<string, unknown> | null; e
   }
 }
 
-// data/<보드 항목 id>/ 는 보드에 그 항목이 없고 handoff_days 일 넘게 바뀌지 않았으면 옮긴다. 보드를 읽지 못하면 남긴다
-function sweepData(ctx: StepContext, now: number, handoffDays: number): void {
+function protectedDataNames(ctx: StepContext, dir: string, now: number, config: ReturnType<typeof loadConfig>): ReadonlySet<string> | null {
   const { repo, log } = ctx
-  const dir = join(orchDir(repo), 'data')
-  if (!directory(dir)) return
   const { statuses, error } = boardStatuses(repo)
-  if (error !== null) log(`data 폴더는 남긴다: 보드를 읽지 못했다 (${error})`)
-  trashRetained(ctx, dataCandidates(dir, { now, days: handoffDays, boardIds: statuses ? new Set(statuses.keys()) : null }), 'data 자료', 'data 자료를', 'data', handoffDays)
+  if (!statuses) {
+    log(`data 폴더는 남긴다: 보드를 읽지 못했다 (${error})`)
+    return null
+  }
+  let entries
+  try {
+    entries = readApprovals(repo).entries
+  } catch (e) {
+    log(`data 폴더는 남긴다: 승인 파일을 읽지 못했다 (${(e as Error).message})`)
+    return null
+  }
+  let folderDays
+  try {
+    folderDays = readKeys(config, 'cleanup', ['folder_days']).folder_days
+  } catch (e) {
+    log(`data 폴더는 남긴다: 승인 카드 보존 기간을 읽지 못했다 (${(e as Error).message})`)
+    return null
+  }
+  const names = heldDataFolderNames(dir, entries, { now, graceMs: PREVIEW_GRACE_MS, folderDays })
+  for (const [id, status] of statuses) {
+    if (status === 'doing' || status === 'wait') names.add(id)
+  }
+  return names
+}
+
+function sweepData(ctx: StepContext, now: number, handoffDays: number, config: ReturnType<typeof loadConfig>): void {
+  const dir = join(orchDir(ctx.repo), 'data')
+  if (!directory(dir)) return
+  const protectedNames = protectedDataNames(ctx, dir, now, config)
+  trashRetained(ctx, dataCandidates(dir, { now, days: handoffDays, protectedNames }), 'data 자료', 'data 자료를', 'data', handoffDays)
 }
 
 // previews/ 의 끝난 미리보기와 누른 뒤 기한이 지난 승인 카드(lib/cleanup/folder-retention.ts 의 previewCandidates).
@@ -258,7 +293,7 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   sweepLegacyHandoff(ctx, state, now, handoffDays)
   sweepHandoff(ctx, state, now, handoffDays)
   if (args.apply) pruneMoves(repo)
-  sweepData(ctx, now, handoffDays)
+  sweepData(ctx, now, handoffDays, config)
   sweepPreviews(ctx, now, readKeys(config, 'cleanup', ['folder_days']).folder_days)
   if (!directory(stateDir)) return
   const cutoff = now - stateDays * RETENTION_DAY_MS

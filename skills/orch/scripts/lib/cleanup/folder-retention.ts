@@ -12,9 +12,8 @@
 //     - host.keep 의 이름은 어떤 이유로도 옮기지 않는다. 부르는 쪽이 옮기지 않은 지식 파일이 있으면 `knowledge` 를 넘긴다
 //       (lib/records/knowledge-harvest.ts 의 harvestKeep). 이 파일은 지식 모듈을 import 하지 않는다(docs/features/knowledge-harvest/design.md 결정 DECISION10)
 // data/ 의 이름 꼴은 `data/<보드 항목 id>/` 다.
-//     - 보드에 그 id 가 없고 days 일 넘게 바뀌지 않은 폴더는 `board-removed`. 보드를 읽지 못하면(null) 남긴다.
-//       요청 본문이 보드 항목 id 가 아닌 이름(`data/grok-trial/`)을 정해 쓰던 기록을 같은 날 옮겨 두 번 잃었다(2026-12-04).
-//       이름만으로는 지워진 보드 항목인지 다른 이름인지 알 수 없어 둘 다 보관 기한을 따른다
+//     - 진행·대기 항목과 이름이 같거나 사용 중인 승인 미리보기가 들어 있는 폴더는 남긴다.
+//       나머지 폴더는 days 일 넘게 바뀌지 않았으면 `data-stale`. 보호 이름을 읽지 못하면(null) 폴더를 남긴다
 //     - 폴더가 아닌 항목은 days 일 넘게 바뀌지 않았으면 `nonconforming`
 // previews/ 는 previewCandidates 한 판정을 두 정리(정기 정리, orch cleanup handoff)가 함께 쓴다. Run 과 상관없이 본다.
 //     1. 카드마다 지키는지 정한다. 열린 카드, 닫힌 지 graceMs 가 안 된 카드, 누른 지 folderDays 가 안 된 approved·revise 카드가 지킨다.
@@ -38,7 +37,7 @@ import type { Approval } from '../../core/approvals.ts'
 import { updateApprovals } from '../board/approvals.ts'
 import { realPath } from '../fs.ts'
 
-export type RetentionReason = 'pr-closed' | 'stale' | 'nonconforming' | 'board-removed' | 'approval-closed' | 'preview-stale'
+export type RetentionReason = 'pr-closed' | 'stale' | 'nonconforming' | 'data-stale' | 'approval-closed' | 'preview-stale'
 export type RetentionCandidate = { path: string; rel: string; reason: RetentionReason; pr: number | null }
 export type HandoffHost = {
   now: number
@@ -68,8 +67,8 @@ export type PreviewResult = {
 export type DataHost = {
   now: number
   days: number
-  // 보드 항목 id. 읽지 못하면 null
-  boardIds: Set<string> | null
+  // 진행·대기 항목과 사용 중인 승인 미리보기가 지키는 폴더 이름. 판정할 수 없으면 null
+  protectedNames: ReadonlySet<string> | null
 }
 
 const DAY_MS = 86_400_000
@@ -156,7 +155,7 @@ export function dataCandidates(dir: string, host: DataHost): RetentionCandidate[
     const path = join(dir, name)
     const type = kind(path)
     if (type === 'dir') {
-      if (host.boardIds && !host.boardIds.has(name) && newestMtime(path) < cutoff) found.push({ path, rel: name, reason: 'board-removed', pr: null })
+      if (host.protectedNames && !host.protectedNames.has(name) && newestMtime(path) < cutoff) found.push({ path, rel: name, reason: 'data-stale', pr: null })
     } else if (type === 'file' && newestMtime(path) < cutoff) {
       found.push({ path, rel: name, reason: 'nonconforming', pr: null })
     }
@@ -197,6 +196,18 @@ function holdOf(entry: Approval, host: PreviewHost): Hold {
   if (!CLOSED.has(entry.state) || !entry.closedAt) return 'hold'
   const closedAt = Date.parse(entry.closedAt)
   return !Number.isFinite(closedAt) || host.now - closedAt < host.graceMs ? 'hold' : 'closed'
+}
+
+// 사용 중인 미리보기 파일이 들어 있는 data/ 직계 폴더 이름을 모은다
+export function heldDataFolderNames(dir: string, entries: readonly Approval[], host: PreviewHost): Set<string> {
+  const held = new Set<string>()
+  for (const entry of entries) {
+    if (!entry.preview || holdOf(entry, host) !== 'hold') continue
+    for (const [name, nested] of previewNames(dir, entry.preview.path)) {
+      if (nested) held.add(name)
+    }
+  }
+  return held
 }
 
 // <폴더>/.keep 에 한 줄에 하나씩 적은 남길 이름. 파일이 없으면 빈 집합이다.
@@ -315,8 +326,8 @@ export function reasonText(candidate: RetentionCandidate, days: number): string 
       return `PR #${candidate.pr} 이 머지되거나 닫혔다`
     case 'stale':
       return `그 워크트리가 없고 ${days}일 넘게 바뀌지 않았다`
-    case 'board-removed':
-      return `보드에 그 항목이 없고 ${days}일 넘게 바뀌지 않았다`
+    case 'data-stale':
+      return `보호 대상이 아니고 ${days}일 넘게 바뀌지 않았다`
     case 'approval-closed':
       return '그 폴더를 가리키는 승인 카드가 모두 쓰였거나 닫혔다'
     case 'preview-stale':

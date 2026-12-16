@@ -1,12 +1,12 @@
 // lib/cleanup/folder-retention.ts 의 previewCandidates(두 정리가 함께 쓰는 미리보기 판정)와 handoffCandidates 의 남길 이름(keep). 정리 명령을 거친 확인은
 // cleanup-sweep-launched.spec.ts 와 handoff-cleanup.spec.ts 가 맡는다
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import type { Approval } from '../../core/approvals.ts'
-import { handoffCandidates, keepNames, PREVIEW_GRACE_MS, previewCandidates } from './folder-retention.ts'
+import { dataCandidates, handoffCandidates, keepNames, PREVIEW_GRACE_MS, previewCandidates } from './folder-retention.ts'
 
 const DAY = 86_400_000
 const NOW = Date.parse('2026-12-12T03:00:00Z')
@@ -20,7 +20,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-// previews/ 아래 파일 하나. days 일 전에 바뀐 것으로 둔다. 폴더도 같은 시각으로 맞춘다
+// days 일 전에 바뀐 파일 하나. 부모 폴더도 같은 시각으로 맞춘다
 function file(rel: string, days: number): string {
   const target = join(dir, rel)
   mkdirSync(dirname(target), { recursive: true })
@@ -59,6 +59,32 @@ function card(id: string, state: Approval['state'], preview: string, opts: { pre
 }
 
 const rels = (r: ReturnType<typeof previewCandidates>) => r.candidates.map(({ rel, reason }) => `${rel}:${reason}`)
+
+test('자료는 보호 이름과 정확히 일치하는 폴더를 남기고 보호 목록을 읽지 못하면 모든 폴더를 남긴다', () => {
+  const target = file('item-a/body.md', 4)
+  file('item-a-suffix/body.md', 4)
+  file('unlisted/body.md', 4)
+  file('loose.csv', 4)
+  symlinkSync(target, join(dir, 'linked.md'))
+
+  const candidates = (protectedNames: ReadonlySet<string> | null) => dataCandidates(dir, { now: NOW, days: 3, protectedNames }).map(({ rel, reason }) => [rel, reason])
+  const loose = ['loose.csv', 'nonconforming']
+  assert.deepEqual(candidates(new Set(['item-a'])), [['item-a-suffix', 'data-stale'], loose, ['unlisted', 'data-stale']])
+  assert.deepEqual(candidates(new Set()), [['item-a', 'data-stale'], ['item-a-suffix', 'data-stale'], loose, ['unlisted', 'data-stale']])
+  assert.deepEqual(candidates(null), [loose])
+})
+
+test('자료는 하위 파일의 마지막 수정 시각이 설정 기한을 넘긴 경우에만 옮길 후보가 된다', () => {
+  const target = file('item/body.md', 8)
+  const candidates = (days: number) => dataCandidates(dir, { now: NOW, days, protectedNames: new Set() }).map(({ rel }) => rel)
+
+  for (const offset of [1, 0, -1]) {
+    const stamp = new Date(NOW - 3 * DAY + offset)
+    utimesSync(target, stamp, stamp)
+    assert.deepEqual(candidates(3), offset < 0 ? ['item'] : [], `기준 시각에서 ${offset}밀리초 차이`)
+  }
+  assert.deepEqual(candidates(4), [])
+})
 
 test('카드 없는 미리보기는 마지막으로 바뀐 뒤 3일(72시간)이 지나야 preview-stale 후보가 된다', () => {
   file('old-report/index.html', 3.01)
