@@ -4,24 +4,25 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { newRecord, readRequest, requestResponse, requestText, writeRequest } from '../coordinator/requests.ts'
-import { boardIssue, boardItems, creates, FOLDER, ghState, issueFixture, issueRecords, orch, SLUG } from '../../../tests/helpers/issues-fixture.ts'
+import { boardIssue, boardItems, creates, FOLDER, ghState, inIssues, issueFixture, issueRecords, orch, SLUG } from '../../../tests/helpers/issues-fixture.ts'
 import { syncIssues } from './issues.ts'
-import { withIssuesGitHub } from '../../../tests/fixtures/issues-github.ts'
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
 
 async function withRequest(f: ReturnType<typeof issueFixture>, item: string): Promise<number> {
-  const record = newRecord({
-    repo: f.repo,
-    number: 3,
-    title: '회사 쪽 요청 제목',
-    body: '요청 본문 사내 글',
-    from: { repo: '/company/repo', run: 'run-x', terminal: null },
-    toRun: 'run-y',
-    now: new Date().toISOString(),
+  return inIssues(f, () => {
+    const record = newRecord({
+      repo: f.repo,
+      number: 3,
+      title: '회사 쪽 요청 제목',
+      body: '요청 본문 사내 글',
+      from: { repo: '/company/repo', run: 'run-x', terminal: null },
+      toRun: 'run-y',
+      now: new Date().toISOString(),
+    })
+    writeRequest({ ...record, board: { to: item, from: null } })
+    return record.number
   })
-  writeRequest({ ...record, board: { to: item, from: null } })
-  return record.number
 }
 
 test('요청으로 올린 기능 항목의 이슈는 요청 조회와 응답에 보이고 이슈 본문에는 요청 글이 없다', async () => {
@@ -29,7 +30,7 @@ test('요청으로 올린 기능 항목의 이슈는 요청 조회와 응답에 
   const number = await withRequest(f, 'feat-a')
   const done = await boardIssue(f, 'feat-a')
   assert.equal(done.code, 0, done.stdout)
-  const record = readRequest(f.repo, number)!
+  const record = (await inIssues(f, () => readRequest(f.repo, number)))!
   assert.equal(record.issue, URL1)
   assert.equal(record.response_version, 2)
   assert.match(requestText(record), new RegExp(`^이슈: ${URL1}$`, 'm'))
@@ -45,13 +46,7 @@ test('요청을 받기만 한 항목은 기능 항목이 아니라 이슈가 생
   const done = await boardIssue(f, 'req-repo-3')
   assert.equal(done.code, 1)
   assert.match(done.stdout, /ISSUE-SKIP req-repo-3: 기능 항목이 아니다/)
-  const saved = { ...process.env }
-  Object.assign(process.env, f.env)
-  try {
-    assert.deepEqual(await withIssuesGitHub(f.state, () => syncIssues(f.repo)), [])
-  } finally {
-    process.env = saved
-  }
+  assert.deepEqual(await inIssues(f, () => syncIssues(f.repo)), [])
   assert.equal(creates(f).length, 0)
 })
 
@@ -111,33 +106,21 @@ test('켜기 전부터 있던 기능 항목은 루프가 만들지 않고 그 �
   const board = JSON.parse(readFileSync(f.board, 'utf8'))
   board.items.push({ id: 'feat-b', title: '기능 B', status: 'doing', feature: FOLDER, 'feature-repo': f.repo })
   writeFileSync(f.board, JSON.stringify(board))
-  const saved = { ...process.env }
-  Object.assign(process.env, f.env)
-  try {
-    const lines = await withIssuesGitHub(f.state, () => syncIssues(f.repo))
-    assert.ok(
-      lines.some((line) => line === `ISSUE-CREATED feat-b ${URL1}`),
-      lines.join('\n'),
-    )
-  } finally {
-    process.env = saved
-  }
+  const lines = await inIssues(f, () => syncIssues(f.repo))
+  assert.ok(
+    lines.some((line) => line === `ISSUE-CREATED feat-b ${URL1}`),
+    lines.join('\n'),
+  )
   assert.equal(boardItems(f).find((item) => item.id === 'feat-a')?.issue, undefined)
   assert.equal(creates(f).length, 1)
 })
 
 test('설정 파일을 직접 고쳐 켜면 처음 다루는 쪽이 기존 항목 목록을 남기고 한 번만 알린다', async () => {
   const f = issueFixture()
-  const saved = { ...process.env }
-  Object.assign(process.env, f.env)
-  try {
-    const first = await withIssuesGitHub(f.state, () => syncIssues(f.repo))
-    assert.equal(first.filter((line) => line.startsWith('ISSUE-BASELINE ')).length, 1, first.join('\n'))
-    const second = await withIssuesGitHub(f.state, () => syncIssues(f.repo))
-    assert.equal(second.filter((line) => line.startsWith('ISSUE-BASELINE ')).length, 0)
-  } finally {
-    process.env = saved
-  }
+  const first = await inIssues(f, () => syncIssues(f.repo))
+  assert.equal(first.filter((line) => line.startsWith('ISSUE-BASELINE ')).length, 1, first.join('\n'))
+  const second = await inIssues(f, () => syncIssues(f.repo))
+  assert.equal(second.filter((line) => line.startsWith('ISSUE-BASELINE ')).length, 0)
   assert.equal(ghState(f).calls.filter((call) => call.includes('issue create')).length, 0)
   assert.equal((await boardIssue(f, 'feat-a')).code, 0, '기존 항목은 orch board issue 로 만든다')
 })
@@ -154,7 +137,7 @@ test('요청 기록 쓰기가 한 번 실패해도 다시 부른 명령이 요�
   } finally {
     chmodSync(dir, 0o755)
   }
-  assert.equal(readRequest(f.repo, number)!.issue, undefined)
+  assert.equal((await inIssues(f, () => readRequest(f.repo, number)))!.issue, undefined)
   await boardIssue(f, 'feat-a')
-  assert.equal(readRequest(f.repo, number)!.issue, URL1)
+  assert.equal((await inIssues(f, () => readRequest(f.repo, number)))!.issue, URL1)
 })

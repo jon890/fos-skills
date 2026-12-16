@@ -7,8 +7,7 @@ import { after, describe, test } from 'node:test'
 import { claimBody } from './claims.ts'
 import { writeRecord } from './handoff-records.ts'
 import { claimStartRefusal } from '../../worker/launch-worker.ts'
-import { claimFixture, claimMarker, ISSUE, ME, PEER } from '../../../tests/helpers/claims-fixture.ts'
-import { withIssuesGitHub } from '../../../tests/fixtures/issues-github.ts'
+import { claimFixture, claimMarker, inClaim, ISSUE, ME, PEER } from '../../../tests/helpers/claims-fixture.ts'
 
 const roots: string[] = []
 after(() => {
@@ -19,15 +18,7 @@ after(() => {
 async function refusal(...args: Parameters<typeof claimFixture>): Promise<{ reason: string | null; repo: string; board: string }> {
   const e = claimFixture(...args)
   roots.push(e.root)
-  const saved = { ...process.env }
-  Object.assign(process.env, e.env)
-  for (const key of Object.keys(process.env)) if (!(key in e.env)) delete process.env[key]
-  try {
-    return { reason: await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a')), repo: e.repo, board: e.board }
-  } finally {
-    for (const key of Object.keys(process.env)) delete process.env[key]
-    Object.assign(process.env, saved)
-  }
+  return { reason: await inClaim(e, () => claimStartRefusal(e.repo, 'feat-a')), repo: e.repo, board: e.board }
 }
 
 describe('worker 시작 전 맡음 확인', () => {
@@ -36,22 +27,17 @@ describe('worker 시작 전 맡음 확인', () => {
     const e = claimFixture()
     roots.push(e.root)
     writeFileSync(join(e.repo, '.orch', 'config.json'), JSON.stringify({ finish: { board: '.omc/board.json' } }))
-    const saved = { ...process.env }
     const write = process.stderr.write
     let stderr = ''
     process.stderr.write = ((chunk: string) => {
       stderr += chunk
       return true
     }) as typeof process.stderr.write
-    Object.assign(process.env, e.env)
-    for (const key of Object.keys(process.env)) if (!(key in e.env)) delete process.env[key]
     let reason: string | null
     try {
-      reason = await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a'))
+      reason = await inClaim(e, () => claimStartRefusal(e.repo, 'feat-a'))
     } finally {
       process.stderr.write = write
-      for (const key of Object.keys(process.env)) delete process.env[key]
-      Object.assign(process.env, saved)
     }
     assert.match(reason ?? '', /orch board claim feat-a/, '보드를 읽어 맡음을 확인한다')
     assert.doesNotMatch(stderr, /보드를 읽지 못해/)
@@ -97,11 +83,8 @@ describe('worker 시작 전 맡음 확인', () => {
   test('이슈가 없는 항목도 인계 준비 표시가 있으면 보류하고, 표시가 없으면 맡음 확인 없이 시작한다', async () => {
     const e = claimFixture([], {}, { issue: undefined })
     roots.push(e.root)
-    const saved = { ...process.env }
-    Object.assign(process.env, e.env)
-    delete process.env.ORCH_DIR
-    try {
-      assert.equal(await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a')), null)
+    await inClaim(e, async () => {
+      assert.equal(await claimStartRefusal(e.repo, 'feat-a'), null)
       writeRecord(e.repo, {
         version: 1,
         id: 'ho-20261207000000-abcd',
@@ -116,38 +99,29 @@ describe('worker 시작 전 맡음 확인', () => {
         messages: [],
         updatedAt: '',
       })
-      assert.match((await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a'))) ?? '', /인계\(ho-20261207000000-abcd\)를 준비하는 중이라 새 작업을 보류한다/)
-    } finally {
-      for (const key of Object.keys(process.env)) delete process.env[key]
-      Object.assign(process.env, saved)
-    }
+      assert.match((await claimStartRefusal(e.repo, 'feat-a')) ?? '', /인계\(ho-20261207000000-abcd\)를 준비하는 중이라 새 작업을 보류한다/)
+    })
   })
 
   test('끝나지 않은 인계 기록이 있으면 이 맥이 맡았어도 보류한다', async () => {
     const e = claimFixture([claimMarker('jon890', ME)])
     roots.push(e.root)
-    writeRecord(e.repo, {
-      version: 1,
-      id: 'ho-20261206000000-abcd',
-      role: 'receive',
-      state: 'claimed',
-      issue: ISSUE,
-      item: 'feat-a',
-      peer: { id: PEER.id, environment: 'peer-mac', coordinator: 'term_peer' },
-      branch: 'feat/x',
-      commit: 'a'.repeat(40),
-      summary: '요약',
-      messages: [],
-      updatedAt: '',
+    await inClaim(e, async () => {
+      writeRecord(e.repo, {
+        version: 1,
+        id: 'ho-20261206000000-abcd',
+        role: 'receive',
+        state: 'claimed',
+        issue: ISSUE,
+        item: 'feat-a',
+        peer: { id: PEER.id, environment: 'peer-mac', coordinator: 'term_peer' },
+        branch: 'feat/x',
+        commit: 'a'.repeat(40),
+        summary: '요약',
+        messages: [],
+        updatedAt: '',
+      })
+      assert.match((await claimStartRefusal(e.repo, 'feat-a')) ?? '', /인계\(ho-20261206000000-abcd\)가 끝나지 않아/)
     })
-    const saved = { ...process.env }
-    Object.assign(process.env, e.env)
-    delete process.env.ORCH_DIR
-    try {
-      assert.match((await withIssuesGitHub(e.state, () => claimStartRefusal(e.repo, 'feat-a'))) ?? '', /인계\(ho-20261206000000-abcd\)가 끝나지 않아/)
-    } finally {
-      for (const key of Object.keys(process.env)) delete process.env[key]
-      Object.assign(process.env, saved)
-    }
   })
 })

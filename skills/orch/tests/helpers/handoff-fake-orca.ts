@@ -17,7 +17,7 @@ function option(argv: string[], name: string): string | undefined {
 
 export type FakeOrcaResult = { code: number; stdout: string; stderr: string }
 
-// 실행 파일로 띄울 때와 분배 테스트의 진입점(distribute-driver.ts)이 같은 프로세스에서 부를 때 함께 쓴다
+// 실행 파일로 띄울 때와 인계와 분배 테스트가 같은 프로세스에서 부를 때 함께 쓴다
 export function fakeOrca(argv: string[], env: NodeJS.ProcessEnv = process.env): FakeOrcaResult {
   let stdout = ''
   let stderr = ''

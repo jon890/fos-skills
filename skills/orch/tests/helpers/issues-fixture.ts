@@ -5,9 +5,8 @@
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { claimFixture, type ClaimFixture } from './claims-fixture.ts'
+import { claimFixture, inClaim, withClaimPorts, type ClaimFixture } from './claims-fixture.ts'
 import { callMain } from '../fixtures/in-process.ts'
-import { withIssuesGitHub } from '../fixtures/issues-github.ts'
 
 export const SLUG = 'jon890/fos-skills'
 export const FOLDER = 'docs/features/a'
@@ -78,7 +77,7 @@ export function issueRecords(f: ClaimFixture): { baseline: Record<string, string
 
 // orch 스크립트 하나의 main 을 fixture 환경으로 같은 프로세스에서 부른다. GitHub 는 상태 파일의 메모리 모델이다
 export async function orch(f: ClaimFixture, script: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<{ code: number; stdout: string; stderr: string }> {
-  const done = await callMain(join(SCRIPTS, script), args, { cwd: f.repo, env: { ...f.env, ...env } })
+  const done = await withClaimPorts(f, () => callMain(join(SCRIPTS, script), args, { cwd: f.repo, env: { ...f.env, ...env } }))
   return { code: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
@@ -91,13 +90,4 @@ export function emptyBaseline(f: ClaimFixture): void {
   writeFileSync(join(f.repo, '.orch', 'state', 'issues.json'), JSON.stringify({ baseline: { [realpathSync(f.repo)]: [] }, items: {} }))
 }
 
-// fixture 환경 변수를 넣고 GitHub 를 상태 파일의 메모리 모델로 둔 채 같은 프로세스에서 부른다
-export async function inIssues<T>(f: ClaimFixture, callback: () => Promise<T> | T): Promise<T> {
-  const saved = { ...process.env }
-  Object.assign(process.env, f.env)
-  try {
-    return await withIssuesGitHub(f.state, callback)
-  } finally {
-    process.env = saved
-  }
-}
+export const inIssues = inClaim
