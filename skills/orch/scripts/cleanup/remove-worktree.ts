@@ -208,7 +208,7 @@ async function closeIdleShells(target: string, pids: string[], mergedHead: strin
 // 삭제 직전에 열린 PR 을 새로 조회한다. 조회에 실패하면 브랜치를 남긴다.
 function attachedBranchKept(repo: string, branch: string): string | null {
   try {
-    const listed = github().pulls.list({ state: 'open', head: branch, fields: 'headRefName', limit: 1 }, { cwd: repo, cache: false, refresh: true })
+    const listed = github().pulls.list({ state: 'open', head: branch, fields: 'headRefName', limit: 1 }, { cwd: repo, cache: false, refresh: true, repoFromCwd: true })
     if (!listed.ok || !Array.isArray(listed.value)) return 'PR 을 읽지 못했다'
     return listed.value.length ? 'PR 이 열려 있다' : null
   } catch {
