@@ -62,6 +62,7 @@
 //     고칠 명령의 JSON 은 오버레이 `ADR 폴더` 칸(백틱 경로, `*` 는 한 층)과 발견한 docs/adr 폴더를 모두 담는다.
 //     점 폴더, node_modules, worktrees, dist, target, build, coverage, 심볼릭 링크 폴더는 찾지 않는다.
 //     폴더가 하나도 없으면 예전처럼 docs 키의 docs/adr 만 권한다. 키는 경로에서 끝의 adr 와 docs 를 뺀 마지막 층이고, docs/adr 은 docs 다.
+//     그 키가 이미 있으면 -2 부터 비는 번호를 붙여, 다른 폴더가 먼저 받은 키를 덮어쓰지 않는다.
 //     색인 생성이나 번호 붙은 ADR 은 병렬 PR 의 번호 충돌 가능성을 드러내며, 경고라 종료 코드를 바꾸지 않는다.
 //     MISSING-BOARD <절>.board <경로> 는 finish.board 나 cleanup.board 가 적은 보드 파일이 없을 때 낸다. 마무리와 정리가 빈 보드로 판정하므로
 //     알린다(옛 .omc/board.json 을 그대로 둔 설정이 있었다, 2026-12-03). 경고라 종료 코드를 바꾸지 않는다.
@@ -931,13 +932,18 @@ function adrDirKey(rel: string): string {
 function adrDirsJson(dirs: string[]): string {
   const unique = [...new Set(dirs)].sort((a, b) => (a === 'docs/adr' ? -1 : b === 'docs/adr' ? 1 : a < b ? -1 : a > b ? 1 : 0))
   if (unique.length === 0) return '{"docs":"docs/adr"}'
-  const used = new Map<string, number>()
+  const taken = new Set<string>()
   const out: Record<string, string> = {}
   for (const rel of unique) {
     const base = adrDirKey(rel)
-    const count = (used.get(base) ?? 0) + 1
-    used.set(base, count)
-    out[count === 1 ? base : `${base}-${count}`] = rel
+    let key = base
+    let n = 2
+    while (taken.has(key)) {
+      key = `${base}-${n}`
+      n += 1
+    }
+    taken.add(key)
+    out[key] = rel
   }
   return JSON.stringify(out)
 }

@@ -1,4 +1,4 @@
 - 끝난 worker 의 전달 실패 알림은 그 dispatch 가 끝났으면 미답변에서 뺀다
 - 표지가 없는 AGENTS.md 심볼릭 링크는 조각 오류로 보지 않고, 표지가 있으면 링크 너머로 반영하지 않는다
-- doctor 의 ADR 예약 안내에 오버레이와 저장소에서 찾은 docs/adr 폴더를 모두 넣는다
+- doctor 의 ADR 예약 안내에 찾은 docs/adr 를 모두 넣고, 키가 겹치면 비는 접미사를 붙인다
 - 요청 결과 파일이 틀리면 사용 오류에 틀린 칸과 허용 값(success, not_required, unknown, PR URL)을 적는다

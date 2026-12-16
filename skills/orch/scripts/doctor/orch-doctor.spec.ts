@@ -1138,6 +1138,21 @@ describe('저장소 판정', () => {
     assert.equal(r.stdout.split('ADR-RESERVE-MISSING').length - 1, 1)
   })
 
+  test('같은 폴더 이름이 겹쳐도 이미 쓴 키를 덮지 않고 찾은 docs/adr 를 모두 권한다', async () => {
+    write(join(tmp, 'apps/foo/docs/adr/001-a.md'), '# ADR\n')
+    write(join(tmp, 'packages/foo/docs/adr/002-b.md'), '# ADR\n')
+    write(join(tmp, 'services/foo-2/docs/adr/003-c.md'), '# ADR\n')
+    const r = await doctor(['--skip-version', '--skip-questions', '--skill-dir', skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const found = r.stdout.match(/config set adr\.dirs '(\{.*\})' --json/)
+    assert.ok(found, r.stdout)
+    assert.deepEqual(JSON.parse(found[1]), {
+      foo: 'apps/foo/docs/adr',
+      'foo-2': 'packages/foo/docs/adr',
+      'foo-2-2': 'services/foo-2/docs/adr',
+    })
+  })
+
   test('검사표를 불러오지 못하면 CLI-DEPS-MISSING 을 내고 설정 검사만 건너뛰며 다른 줄은 지금처럼 나온다', async () => {
     write(join(tmp, '.orch', 'config.json'), JSON.stringify({ pipeline: { tick_sec: '60' } }))
     write(join(tmp, '.orch', 'hooks', 'befor-merge.ts'), '')
