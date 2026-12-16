@@ -76,6 +76,7 @@
 //   --local           --changed 가 대기열을 거쳐도 원격 인스턴스로 보내지 않는다. 이 맥의 시간이나 캐시를 재는 검증에 쓴다
 //   --with-tsc        파일 인자 실행에 tsc 를 더한다. --changed, --tsc-only, --shard 와 함께 쓰지 않는다(2). 준 파일이 없으면 2
 //   --with-plugin     파일 인자 실행에 `claude plugin test .` 를 더한다. --with-tsc 와 같은 제약이다
+//   --fail-on-process 허용 목록 밖 테스트의 자식 프로세스 호출을 막고 실패시킨다. 기본은 결과 폴더의 no-process.jsonl 에 기록한다.
 //   --out DIR         결과 폴더 (기본: 임시 폴더 아래 새 폴더)
 //   --max-wait SEC    --wait 가 기다릴 최대 시간 (기본 540, Bash 도구의 600초 안)
 //
@@ -115,8 +116,10 @@ export const TYPESCRIPT = 'typescript@5.9.3'
 export const NODE_TYPES = '@types/node@24.19.2'
 export const END_PREFIX = '결과: '
 const SUMMARY = 'summary.txt'
+const PROCESS_REPORT = 'no-process.jsonl'
 export const REMOTE_LOG_LINES = 400
 const PID_FILE = 'runner.pid'
+const PROCESS_GUARD = new URL('./test-runner/no-process-preload.ts', import.meta.url).href
 const REPORTER = fileURLToPath(new URL('./test-runner/run-tests-reporter.ts', import.meta.url))
 // Node 컴파일 캐시 항목 수의 상한. 항목은 하나에 평균 10KB 쯤이라 상한까지 차도 200MB 안이다.
 // 같은 checkout 에서 테스트 30개를 다시 돌릴 때마다 임시 폴더 스크립트의 항목이 554개 늘었다(2026-12-13 실측).
@@ -142,6 +145,7 @@ type Options = {
   withTsc: boolean
   withPlugin: boolean
   local: boolean
+  failOnProcess: boolean
   patterns: string[]
   // 로컬 기록을 남길 실행인가(머리 주석의 「로컬 기록」). main 이 정한다
   record?: boolean
@@ -163,6 +167,7 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
     withTsc: false,
     withPlugin: false,
     local: false,
+    failOnProcess: false,
     patterns: [],
   }
   let baseGiven = false
@@ -191,6 +196,7 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
     else if (arg === '--with-tsc') opts.withTsc = true
     else if (arg === '--with-plugin') opts.withPlugin = true
     else if (arg === '--local') opts.local = true
+    else if (arg === '--fail-on-process') opts.failOnProcess = true
     else if (arg === '--base') {
       opts.base = value(++i, arg)
       baseGiven = true
@@ -408,11 +414,14 @@ export function reconcile(files: string[], reported: Set<string>, failures: numb
   return lines
 }
 
-async function nodePhase(r: Runner, files: string[], concurrency: number, testHome: string) {
+async function nodePhase(r: Runner, files: string[], concurrency: number, testHome: string, failOnProcess: boolean): Promise<string> {
   const log = join(r.out, 'node.log')
+  const report = join(r.out, PROCESS_REPORT)
   writeFileSync(log, '')
+  writeFileSync(report, '')
   const args = [
     '--test',
+    `--import=${PROCESS_GUARD}`,
     `--test-concurrency=${concurrency}`,
     `--test-timeout=${r.timeout * 1000}`,
     `--test-reporter=${REPORTER}`,
@@ -424,6 +433,8 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
   const cacheEnv = compileCacheEnv(r.cwd, process.env)
   if (cacheEnv.NODE_COMPILE_CACHE) trimCompileCache(cacheEnv.NODE_COMPILE_CACHE)
   const env = nodeTestEnv(childEnv(cacheEnv), testHome, files)
+  env.RUN_TESTS_PROCESS_REPORT = report
+  env.RUN_TESTS_FAIL_ON_PROCESS = failOnProcess ? '1' : '0'
   // 저장소 전체를 검사할 파일은 실행기가 Git 목록을 넘긴다. 검사 파일이 Git 을 다시 띄우지 않는다.
   const inventoryChecks = [
     { test: 'scripts/repo-checks/runtime-policy.spec.ts', envKey: 'RUN_TESTS_POLICY_FILES', args: ['--cached', '--others', '--exclude-standard'] },
@@ -499,6 +510,8 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
   r.running.delete(child)
   closeSync(fd)
   for (const line of reconcile(files, reported, failures, exit, stalled)) r.record(false, line.name, 0, line.why, log)
+  const count = readFileSync(report, 'utf8').trim().split('\n').filter(Boolean).length
+  return `자식 프로세스 검사: ${failOnProcess ? '차단' : '기록'} ${count}건 (${report})`
 }
 
 // 다른 실행기가 남긴 임시 설치 폴더는 그 pid 가 죽었을 때만 지운다. worker 여럿이 함께 돌기 때문이다.
@@ -626,7 +639,15 @@ async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Ta
   // 테스트의 자식 프로세스도 같은 임시 홈을 상속한다.
   const testHome = targets.node.length ? mkdtempSync(join(tmpdir(), 'run-tests-home-')) : undefined
   try {
-    await Promise.all([targets.tsc ? tscPhase(r) : undefined, testHome ? nodePhase(r, targets.node, opts.concurrency, testHome) : undefined, targets.plugin ? pluginPhase(r) : undefined])
+    const [processNote] = await Promise.all([
+      testHome ? nodePhase(r, targets.node, opts.concurrency, testHome, opts.failOnProcess) : undefined,
+      targets.tsc ? tscPhase(r) : undefined,
+      targets.plugin ? pluginPhase(r) : undefined,
+    ])
+    if (processNote) {
+      appendFileSync(summary, processNote + '\n')
+      console.log(processNote)
+    }
   } finally {
     process.off('SIGINT', stop)
     process.off('SIGTERM', stop)

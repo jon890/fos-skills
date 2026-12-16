@@ -7,7 +7,7 @@ import { PassThrough } from 'node:stream'
 import { MemoryGit } from '../modules/testkit/git-memory.ts'
 import { useSpawn } from './lib/spawn.ts'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -44,6 +44,7 @@ import type { Selection } from './test-runner/test-select.ts'
 // 자식 테스트가 보고한 결과를 파일에 표시한다. 실행 옵션과 전달 환경은 아래 가짜 실행이 받는다.
 const PASS = '통과'
 const FAIL = '단언 실패'
+const PROCESS_ATTEMPT = '자식 프로세스 실행'
 const TEST_TIMEOUT = '개별 시간 초과'
 const EXIT3 = '종료 코드 3'
 const KILLER = '그룹 종료 신호'
@@ -124,7 +125,8 @@ function runnerChild(calls: LaunchCall[], onStall?: () => void) {
         assert.equal(args[0], '--test')
         assert.equal(options.detached, true)
         const files: string[] = JSON.parse(options.env?.RUN_TESTS_FILES ?? '[]')
-        assert.deepEqual(args.slice(7), files)
+        assert.equal(args[1], `--import=${new URL('./test-runner/no-process-preload.ts', import.meta.url).href}`)
+        assert.deepEqual(args.slice(-files.length), files)
         const fixtures = files.map((file) => readFileSync(resolve(String(options.cwd), file), 'utf8'))
         let failed = false
         let signal: string | null = null
@@ -142,7 +144,14 @@ function runnerChild(calls: LaunchCall[], onStall?: () => void) {
             assert.equal(options.env?.KEEP_ME, 'yes')
           }
           if (fixture === KILLER) signal = 'SIGTERM'
-          const passed = ![FAIL, TEST_TIMEOUT, EXIT3, KILLER].includes(fixture)
+          const processAttempt = fixture === PROCESS_ATTEMPT
+          if (processAttempt) {
+            const report = options.env?.RUN_TESTS_PROCESS_REPORT
+            assert.ok(report)
+            appendFileSync(report, `${JSON.stringify({ file: files[index], api: 'spawn', argv: ['git', 'status'] })}\n`)
+          }
+          const blocked = processAttempt && options.env?.RUN_TESTS_FAIL_ON_PROCESS === '1'
+          const passed = !blocked && ![FAIL, TEST_TIMEOUT, EXIT3, KILLER].includes(fixture)
           failed ||= !passed
           child.stdout.write(
             JSON.stringify({
@@ -150,7 +159,7 @@ function runnerChild(calls: LaunchCall[], onStall?: () => void) {
               passed,
               ms: 10,
               failureType: fixture === FAIL ? 'subtestsFailed' : null,
-              exitCode: fixture === EXIT3 ? 3 : null,
+              exitCode: blocked ? 1 : fixture === EXIT3 ? 3 : null,
               timedOut: fixture === TEST_TIMEOUT,
               signal: fixture === KILLER ? signal : null,
             }) + '\n',
@@ -549,6 +558,23 @@ describe('테스트 환경', () => {
     assert.equal(done.code, 0, done.out + done.err)
     assert.match(summary(out), /^통과 tests\/env\.spec\.ts [\d.]+s$/m)
   })
+
+  test('자식 프로세스 호출을 기본 실행에서는 기록하고 옵션을 주면 실패로 센다', async () => {
+    const file = 'tests/process.spec.ts'
+    const root = gitRepo({ [file]: PROCESS_ATTEMPT })
+    const out = join(root, 'out')
+    const flags = ['--out', out, file]
+    const report = join(out, 'no-process.jsonl')
+    const recorded = await runner(root, flags, { RUN_TESTS_FAIL_ON_PROCESS: '1' })
+    assert.equal(recorded.code, 0)
+    assert.match(summary(out), /^자식 프로세스 검사: 기록 1건 /m)
+    assert.deepEqual(JSON.parse(readFileSync(report, 'utf8')), { file, api: 'spawn', argv: ['git', 'status'] })
+
+    const blocked = await runner(root, ['--fail-on-process', ...flags])
+    assert.equal(blocked.code, 1)
+    assert.match(summary(out), /^자식 프로세스 검사: 차단 1건 /m)
+    assert.equal(readFileSync(report, 'utf8').trim().split('\n').length, 1)
+  })
 })
 
 describe('changedAction', () => {
@@ -620,11 +646,12 @@ describe('changedAction', () => {
 
   test('대기열로 다시 띄울 때 --changed 와 --base 를 빼고 고른 목록과 tsc, 플러그인 테스트를 명시해 git 없이도 같은 것을 돈다', () => {
     const targets = { node: ['t/a.spec.ts', 't/b.spec.ts'], tsc: true, plugin: true }
-    assert.deepEqual(wrappedArgs(['--changed', '--base', 'HEAD~1', '--concurrency', '4', '--out', '/o'], targets), [
+    assert.deepEqual(wrappedArgs(['--changed', '--base', 'HEAD~1', '--concurrency', '4', '--out', '/o', '--fail-on-process'], targets), [
       '--concurrency',
       '4',
       '--out',
       '/o',
+      '--fail-on-process',
       '--with-tsc',
       '--with-plugin',
       't/a.spec.ts',

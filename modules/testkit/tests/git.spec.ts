@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { copyRepo, git, GIT_CONFIG_FILE, gitEnv, templateRepo } from '../git.ts'
+import { GIT_CONFIG_FILE, gitEnv } from '../git-config.ts'
+import { copyRepo, git, templateRepo } from '../git.ts'
 import { tempDir } from '../temp.ts'
 
 describe('git 도우미', () => {

@@ -14,7 +14,6 @@ describe('직접 띄우는지', () => {
     assert.deepEqual(directReasons("import { spawnSync } from 'node:child_process'"), ['node:child_process'])
     assert.deepEqual(directReasons("import * as cp from 'child_process'"), ['node:child_process'])
     assert.deepEqual(directReasons("const { execFileSync } = require('node:child_process')"), ['node:child_process'])
-    assert.deepEqual(directReasons("const cp = await import('node:child_process')"), ['node:child_process'])
   })
 
   test('process.getBuiltinModule 로 child_process 를 얻으면 프로세스를 띄운다고 본다', () => {
@@ -24,9 +23,9 @@ describe('직접 띄우는지', () => {
     assert.deepEqual(directReasons("// process.getBuiltinModule('node:child_process')"), [])
   })
 
-  test('실행을 가로채는 도우미와 테스트 파일에서만 getBuiltinModule 을 예외로 본다', () => {
+  test('실행을 가로채는 테스트 파일에서만 getBuiltinModule 을 예외로 본다', () => {
     const source = "process.getBuiltinModule('node:child_process')"
-    assert.deepEqual(directReasons(source, 'skills/orch/tests/helpers/in-process.ts'), [])
+    assert.deepEqual(directReasons(source, 'skills/orch/tests/helpers/in-process.ts'), ['node:child_process'])
     assert.deepEqual(directReasons(source, 'skills/orch/tests/helpers/in-process.spec.ts'), [])
     assert.deepEqual(directReasons(source, 'other/tests/helpers/in-process.ts'), ['node:child_process'])
   })
@@ -34,6 +33,17 @@ describe('직접 띄우는지', () => {
   test('타입만 import 하면 띄우지 않는다고 본다', () => {
     assert.deepEqual(directReasons("import type { ChildProcess } from 'node:child_process'"), [])
     assert.deepEqual(directReasons("import { type ChildProcess } from 'node:child_process'"), [])
+  })
+
+  test('타입 위치의 import 표현식은 프로세스를 띄우지 않는다고 본다', () => {
+    assert.deepEqual(directReasons("type Child = import('node:child_process').ChildProcess"), [])
+    assert.deepEqual(directReasons("type Run = typeof import('node:child_process').spawn"), [])
+    assert.deepEqual(localImports('a.spec.ts', "type Run = typeof import('./helper.ts').run"), [])
+  })
+
+  test('실행 중 동적 import 는 typeof 안에서도 프로세스를 띄운다고 본다', () => {
+    assert.deepEqual(directReasons("const cp = await import('node:child_process')"), ['node:child_process'])
+    assert.deepEqual(directReasons("const value = typeof import('node:child_process')"), ['node:child_process'])
   })
 
   test('문자열 안에 든 import 문은 세지 않는다', () => {
