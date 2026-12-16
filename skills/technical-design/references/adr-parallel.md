@@ -29,10 +29,12 @@ docs/adr/
 - 머리는 [ADR 양식](../templates/adr.md)과 같은 불릿형이다. 결정, 맥락, 대안 기각, 결과가 한 화면에 들어와야 한다.
 
 ```markdown
-## ADR-20261007 / cache-key-scheme: 캐시 키에 테넌트 id 를 접두사로 둔다
+# ADR-20261007 / cache-key-scheme: 캐시 키에 테넌트 id 를 접두사로 둔다
 
 - **status**: `accepted`
+- **decision-type**: `architecture`
 - **Date**: 2026-10-07
+- **현재 규칙의 원본**: `CacheKeys` 구현
 - **결정**: 모든 캐시 키를 `{tenantId}:{resource}:{id}` 로 만든다. 키 조립은 `CacheKeys` 한 곳에서만 한다.
 - **맥락**: 테넌트 둘이 같은 `resource:id` 를 쓰면 한쪽 캐시가 다른 쪽에 보였다.
 - **대안 기각**: 테넌트마다 캐시 인스턴스를 나누면 운영 비용이 테넌트 수에 비례해 기각한다.
@@ -48,21 +50,21 @@ docs/adr/
 색인 생성을 켠 저장소는 `adr-docs.ts write-index` 가 만든 형식이 원본이다(형식은 검사기 머리 주석). 행을 직접 고치지 않고, 충돌하면 `write-index` 를 다시 돌린다.
 아래는 생성을 켜지 않은 저장소의 형식이다.
 
-색인은 ADR 마다 한 행이다. 열은 식별자, 한 줄 요약, status 다. 식별자 칸은 그 ADR 파일로 가는 링크로 쓴다.
+색인은 ADR 마다 한 행이다. 열은 식별자, 제목, status 다. 식별자 칸은 그 ADR 파일로 가는 링크로 쓴다.
 
 ```markdown
 # ADR 목록
 
 ## 현행
 
-| ADR | 요약 | status |
+| ADR | 제목 | status |
 | --- | --- | --- |
 | [ADR-20261007 / cache-key-scheme](ADR-20261007-cache-key-scheme.md) | 캐시 키에 테넌트 id 를 접두사로 둔다 | accepted |
 | [ADR-20261009 / queue-per-tenant](ADR-20261009-queue-per-tenant.md) | 큐를 테넌트마다 나눈다 | accepted |
 
 ## 대체됨
 
-| ADR | 요약 | status |
+| ADR | 제목 | status |
 | --- | --- | --- |
 | [ADR-20261001 / shared-queue](superseded/ADR-20261001-shared-queue.md) | 공유 큐를 쓴다 | superseded |
 ```

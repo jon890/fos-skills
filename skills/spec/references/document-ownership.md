@@ -4,7 +4,7 @@
 
 문서를 쓰는 스킬이 양식 한 벌을 소유한다. 작성 전에 해당 양식을 읽고 실제 기능의 값으로 바꾼다.
 양식의 필수 항목은 유지하고 조건부 항목은 필요할 때만 쓴다. 예시의 결정·날짜·명령은 합의나 실행 증거가 아니다.
-기존 저장소의 PRD·flow·ADR 양식이 있으면 우선한다. 기존 문서를 새 양식으로 일괄 재작성하지 않는다.
+저장소에 PRD 나 flow 양식이 있으면 그 양식을 우선한다. 새 ADR 의 양식은 [ADR 규칙](../../technical-design/references/adr-rules.md#구조)을 따른다. 기존 문서는 작성 당시 양식을 유지한다.
 필수 정보와 연결은 검사기, 의미·결정·실행 증거는 독립 검토가 확인한다. 제목만 채운 문서는 완료가 아니다.
 
 | 문서 | 양식 원본 | 갱신할 때 |
@@ -17,7 +17,7 @@
 | 문서 대조·공통 후보 | [docs-consolidate](../../docs-consolidate/templates/document-review.md) | 기능 검증 뒤 정합성과 후보를 기록 |
 | PRD | [spec 기본 양식](../templates/product-requirements.md) | 제품 목적·대상·주요 시나리오·범위가 바뀜 |
 | flow | [기술 설계 기본 양식](../../technical-design/templates/system-flow.md) | 시스템 공통 상호작용이 바뀜 |
-| ADR | [기술 설계 기본 양식](../../technical-design/templates/adr.md) | 장기 결정의 맥락·대안·선택 이유를 기록·대체 |
+| ADR | [기술 설계 양식](../../technical-design/templates/adr.md) | 장기 결정의 맥락, 대안과 선택 이유를 기록하거나 대체함 |
 | 도메인 문서 | [spec 기본 양식](../templates/domain.md) | 여러 기능이 참조하는 현재 도메인 규칙이 바뀜 |
 | 출력 계약 | [기술 설계 기본 양식](../../technical-design/templates/output-contract.md) | 결과 필드의 의미·허용 값·누락 처리가 바뀜 |
 
