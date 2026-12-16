@@ -1,5 +1,9 @@
 # CHANGELOG: implementation
 
+## 0.10.16 (2026-12-16)
+
+- `--tasks-dir` 이 절대 경로여도 그 폴더에서 계획서를 찾고, 저장소 밖이거나 Git 이 무시하는 폴더면 원격 브랜치와 삭제 이력을 보지 않아요.
+
 ## 0.10.15 (2026-12-15)
 
 - 테스트가 쓰는 git 메모리 가짜의 복사본을 `scripts/kit/git-memory.ts` 에 둔다. 원본은 저장소의 `modules/testkit/git-memory.ts` 다
