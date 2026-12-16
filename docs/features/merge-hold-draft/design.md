@@ -117,7 +117,8 @@ merge:
 3. 기록이 없고 PR 이 이미 Draft 면 전환하지 않고 기록도 남기지 않는다. 다른 이유로 걸린 Draft 를 수정 요청이 풀지 않게 하려는 것이다.
 4. 기록이 없고 Ready 면 `gh pr ready --undo` 로 Draft 로 바꾸고 기록을 쓴다. 전환이나 기록이 실패하면 메일을 보내지 않는다.
 
-`orch worker report --ready <PR>` 는 기록의 dispatch 가 같고 원격 head 가 기록의 head 와 다를 때, 메일을 보낸 뒤 `gh pr ready` 로 Ready 로 되돌린다. 그다음 잠금 아래 기록을 다시 읽어 nonce 가 처음 본 값과 같을 때만 지운다. 그 사이 새 수정 요청이 기록을 바꿨으면 지우지 않는다. 새 요청은 2단계에서 PR 을 다시 Draft 로 바꾼다.
+`orch worker report --ready <PR>` 는 메일을 보낸 뒤 `fix-drafts.json` 잠금을 잡는다. 잠금 아래에서 기록을 다시 읽어 dispatch 가 같고, nonce 가 메일 전에 본 값과 같고, 원격 head 가 기록의 head 와 다를 때만 `gh pr ready` 로 Ready 로 되돌리고 기록을 지운다. 조건이 하나라도 다르면 전환하지 않고 기록도 그대로 둔다.
+`--fix-pr` 도 같은 잠금 아래에서 기록 확인, Draft 전환, 기록 쓰기를 한다. 확인부터 GitHub 상태 전환과 기록 갱신까지가 두 명령 사이에서 직렬화되므로, 보고가 기록을 읽은 뒤 새 요청이 들어와도 보고는 바뀐 nonce 를 보고 Ready 로 바꾸지 않는다. 2단계의 Ready 확인은 잠금 밖에서 사람이 Ready 로 바꾼 경우를 위한 것이다.
 worker 가 push 없이 준비됨을 보내면(원격 head 가 기록과 같으면) PR 은 Draft 로 남는다. 이때 `--ready` 는 Draft 가 남았다는 줄을 출력하고, 코디네이터가 직접 Ready 로 바꾸거나 새 커밋을 기다린다.
 worker 를 바꿔 띄우면 새 dispatch 의 수정 요청은 2단계에서 거절된다. 코디네이터가 `orch worker send --fix-pr <PR> --take-over` 로 기록의 dispatch 를 새 것으로 바꾼다. 이 옵션은 기록이 있을 때만 받는다.
 루프의 정리 단계는 열린 PR 이 아닌 기록을 지운다. `review-requests.json` 이 닫힌 PR 의 기록을 지우는 방식과 같다.
