@@ -60,9 +60,9 @@ test('해결된 지적과 내용 없는 부모 리뷰를 두 번 세지 않는�
   assert.equal(pass({ ...data, reviews: [{ ...parent, comments: { totalCount: 2 } }], reviewThreads: [...data.reviewThreads, finding('PRRT_other')] }), false)
 })
 
-test('해결한 P2 줄 댓글의 빈 부모 리뷰는 따로 세지 않아, 영수증이 이슈 댓글에 있어도 고친 뒤 앞 리뷰로 통과한다', () => {
+test('문서 PR 의 등급 없는 줄 댓글을 해결하면 빈 부모 리뷰에도 앞 영수증을 인정한다', () => {
   const parent = { id: 'PRR_p2', author: BOT, body: '', submittedAt: REVIEWED_AT, state: 'COMMENTED', commit: { oid: OLD }, comments: { totalCount: 1 } }
-  const thread = (isResolved: boolean, badge = 'P2') => ({
+  const thread = (isResolved: boolean, body = '등급 없는 지적') => ({
     id: 'PRRT_p2',
     isResolved,
     comments: {
@@ -70,23 +70,23 @@ test('해결한 P2 줄 댓글의 빈 부모 리뷰는 따로 세지 않아, 영�
         {
           author: BOT,
           createdAt: FOUND_AT,
-          body: `![${badge} Badge] 다듬을 것`,
+          body,
           originalCommit: { oid: OLD },
           pullRequestReview: { id: parent.id },
         },
       ],
     },
   })
-  const rows = (threads: BotReviewData['reviewThreads'], reviews = [parent]) => ({ comments: [receipt(OLD)], reviews, reviewThreads: threads })
+  const rows = (threads: BotReviewData['reviewThreads'], reviews = [parent]) => ({ comments: [receipt(OLD)], reviews, reviewThreads: threads, firstReviewOnly: 'docs' as const })
   assert.ok(judge(rows([thread(true)])).ok)
   assert.equal(rereviewNotNeeded({ ...rows([thread(true)]), commits: [OLD, HEAD] }, trustedBots!), true)
-  // 미해결이거나 P1 이거나, 부모 리뷰에 본문 지적이 있으면 지금처럼 막는다
+  // 미해결이거나 P2 이거나, 부모 리뷰에 본문 지적이 있으면 막는다
   assert.equal(judge(rows([thread(false)])).ok, false)
-  assert.equal(judge(rows([thread(true, 'P1')])).ok, false)
+  assert.equal(judge(rows([thread(true, '![P2 Badge] 제목')])).ok, false)
   assert.equal(judge(rows([thread(true)], [{ ...parent, body: '본문 지적' }])).ok, false)
 })
 
-test('미해결 P2 줄 댓글의 빈 부모 리뷰는 재리뷰 요청 판단에서 빼고, 판정은 미해결 스레드로 막는다', () => {
+test('미해결 P2 줄 댓글은 재리뷰 대상으로 세고 머지는 스레드 해결을 기다린다', () => {
   const parent = { id: 'PRR_open', author: BOT, body: '', submittedAt: REVIEWED_AT, state: 'COMMENTED', commit: { oid: OLD }, comments: { totalCount: 1 } }
   const open = {
     id: 'PRRT_open',
@@ -104,7 +104,7 @@ test('미해결 P2 줄 댓글의 빈 부모 리뷰는 재리뷰 요청 판단에
     },
   }
   const rows: BotReviewData = { comments: [receipt(OLD)], reviews: [parent], reviewThreads: [open], commits: [OLD, HEAD] }
-  assert.equal(rereviewNotNeeded(rows, trustedBots!), true)
+  assert.equal(rereviewNotNeeded(rows, trustedBots!), false)
   const judged = judgeTrustedBotReviews(HEAD, rows, trustedBots!)
   assert.ok(!judged.ok && /미해결 줄 댓글 스레드/.test(judged.wait))
 })
@@ -121,21 +121,19 @@ test('믿는 봇이 둘이면 봇마다 그 봇의 마지막 영수증으로 P1 
   assert.equal(rereviewNotNeeded({ ...rows, comments: [...rows.comments, receipt(MID, REREVIEWED_AT)] }, bots!), true)
 })
 
-test('첫 리뷰 한 번으로 끝내는 PR 도 P0, P1 줄 댓글을 고쳤으면 재리뷰가 필요하고, P2 와 등급 없는 줄 댓글은 회신만 한다', () => {
+test('문서 PR 과 기능 루프를 생략한 PR 도 P0, P1, P2 를 고치면 재리뷰를 받는다', () => {
   for (const once of ['docs', 'loop-none'] as const) {
     const base: BotReviewData = { comments: [receipt(OLD)], reviews: [], reviewThreads: [], commits: [OLD, HEAD], firstReviewOnly: once }
     const resolved = (body: string) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body, originalCommit: { oid: OLD } }] } })
-    for (const level of [0, 1]) {
+    for (const level of [0, 1, 2]) {
       const rows = { ...base, reviewThreads: [resolved(`![P${level} Badge] 제목`)] }
       assert.equal(rereviewNotNeeded(rows, trustedBots!), false, `${once} P${level}`)
       // 머지 전 검사도 고친 커밋의 영수증을 요구한다
       assert.equal(judgeTrustedBotReviews(HEAD, rows, trustedBots!).ok, false, `${once} P${level}`)
     }
-    for (const body of ['![P2 Badge] 제목', '등급 배지가 없는 지적']) {
-      const rows = { ...base, reviewThreads: [resolved(body)] }
-      assert.equal(rereviewNotNeeded(rows, trustedBots!), true, `${once} ${body}`)
-      assert.equal(judgeTrustedBotReviews(HEAD, rows, trustedBots!).ok, true, `${once} ${body}`)
-    }
+    const unbadged = { ...base, reviewThreads: [resolved('등급 배지가 없는 지적')] }
+    assert.equal(rereviewNotNeeded(unbadged, trustedBots!), true, once)
+    assert.equal(judgeTrustedBotReviews(HEAD, unbadged, trustedBots!).ok, true, once)
     const changes = { author: BOT, state: 'CHANGES_REQUESTED', submittedAt: REVIEWED_AT, body: '고칠 것', commit: { oid: OLD } }
     assert.equal(rereviewNotNeeded({ ...base, reviews: [changes] }, trustedBots!), false)
     assert.equal(judgeTrustedBotReviews(HEAD, { ...base, reviews: [changes] }, trustedBots!).ok, false)
@@ -272,18 +270,17 @@ test('의견 리뷰와 변경 요청은 그 리뷰의 커밋보다 뒤 커밋의
 })
 
 // 스펙 DECISION15: 마지막 리뷰에 P1·P2 지적이 없으면 뒤 커밋에도 인정한다. 배지를 읽지 못한 줄 댓글은 막는 지적으로 본다
-test('마지막 봇 리뷰의 줄 댓글 배지가 P0·P1 이면 앞 커밋의 리뷰를 인정하지 않고, P2 이하면 인정한다', () => {
+test('마지막 봇 리뷰의 줄 댓글이 P0, P1, P2 면 새 영수증을 요구하고 P3 이하면 앞 영수증을 인정한다', () => {
   const badge = (body: string) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: REVIEWED_AT, body, originalCommit: { oid: OLD } }] } })
   const level = (n: number) => badge(`**<sub><sub>![P${n} Badge](https://img.shields.io/badge/P${n}-yellow?style=flat)</sub></sub>  제목**`)
   const old = receipt(OLD)
-  for (const n of [0, 1]) {
+  for (const n of [0, 1, 2]) {
     assert.deepEqual(judge({ comments: [old], reviewThreads: [level(n)] }), {
       ok: false,
-      wait: `${BOT.login} 봇이 재리뷰가 필요한 지적(P0·P1)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
+      wait: `${BOT.login} 봇이 재리뷰가 필요한 지적(P0·P1·P2)을 남겼다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
     })
   }
-  // P2 이하는 고치고 회신만 한다. 해결한 스레드면 재리뷰 없이 앞 영수증을 인정한다(사용자 결정 2026-12-12)
-  for (const n of [2, 3, 4, 5]) {
+  for (const n of [3, 4, 5]) {
     const got = judge({ comments: [old], reviewThreads: [level(n)] })
     assert.ok(got.ok && got.receipts[0].earlier === true, String(n))
   }
@@ -292,7 +289,7 @@ test('마지막 봇 리뷰의 줄 댓글 배지가 P0·P1 이면 앞 커밋의 �
   const human = { isResolved: true, comments: { nodes: [{ author: { __typename: 'User', login: 'me' }, createdAt: REVIEWED_AT, body: '![P1 Badge]' }] } }
   assert.ok(judge({ comments: [old], reviewThreads: [human] }).ok)
   // P1·P2 를 고친 새 커밋에서 다시 받은 리뷰는 앞 지적과 상관없이 인정한다
-  const fixed = judge({ comments: [old, receipt(HEAD, REREVIEWED_AT)], reviewThreads: [level(1)] })
+  const fixed = judge({ comments: [old, receipt(HEAD, REREVIEWED_AT)], reviewThreads: [level(2)] })
   assert.ok(fixed.ok && fixed.receipts[0].earlier === undefined)
   // 지금 커밋의 리뷰에 P3 만 있으면 다시 리뷰받지 않아도 된다
   const p3OnHead = { isResolved: true, comments: { nodes: [{ ...level(3).comments.nodes[0], originalCommit: { oid: HEAD } }] } }
@@ -323,7 +320,7 @@ test('P1 을 고친 커밋보다 앞 커밋(기준 브랜치 병합)의 영수�
   const data = { reviews: [], comments: [receipt(MERGE)], reviewThreads: [fixedThread(FIX)], commits: [FOUND, MERGE, FIX, LATER] }
   assert.deepEqual(judgeAt(FIX, data), {
     ok: false,
-    wait: `${BOT.login} 봇의 재리뷰가 필요한 지적(P0·P1)을 고친 커밋을 아직 리뷰받지 않았다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
+    wait: `${BOT.login} 봇의 재리뷰가 필요한 지적(P0·P1·P2)을 고친 커밋을 아직 리뷰받지 않았다. 고친 커밋에서 현재 HEAD 의 영수증을 다시 받아야 한다`,
   })
   // 머지 전 검사 --wait 는 고친 커밋의 재리뷰를 요청하고 기다린다
   assert.equal(botRereviewAwaited(FIX, data, trustedBots!), true)
