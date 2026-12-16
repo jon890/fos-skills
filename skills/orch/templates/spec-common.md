@@ -159,8 +159,9 @@
    - 그 밖에는 `gh pr view` 로 MERGED 를 확인한 뒤 머지 커밋도 함께 보고한다.
    - 완료 기준은 지시서에서 다시 읽고, 지시서가 요구한 다른 PR 머지와 머지 뒤 확인도 포함한다.
 - 계획을 나눈 뒤 다음 PR 이 남으면 `worker_done` 에 PR 별 이름과 계획 경로를 한 줄씩 적는다. <!-- orch-rule: remaining-prs -->
-- 5단계에서 준비 보고가 필요한 PR 을 열거나 고쳐 push 한 턴에서 `orch queue gate --wait` 로 CI 를 기다리고, 통과 뒤 「준비됨」을 한 번 보낸다. <!-- orch-rule: wait-in-turn -->
+- 5단계에서 준비 보고가 필요한 PR 을 열거나 고쳐 push 한 턴에서 `orch queue gate <PR> --wait --no-review-request` 로 CI 와 봇 리뷰를 기다린다. 봇 리뷰 요청은 코디네이터에게 묻지 않고, 상주 루프가 요청할 때까지 같은 명령으로 기다린다. 통과 뒤 "준비됨"을 한 번 보낸다. <!-- orch-rule: wait-in-turn -->
   - 종료 코드 3(`GATE-PENDING`)이면 같은 명령을 전경으로 다시 실행한다.
+  - 기다리는 한도(`--review-timeout`)를 넘겨도 리뷰 요청 댓글이 없으면 그때만 `orch worker ask` 로 알린다.
 
 - `worker_done` 은 본체가 한 번만 보낸다.
   - 지시서가 "머지는 사람이 한다"고 정한 PR 은 검증과 완료 기준을 채운 뒤 PR 번호를 적어 보낸다.
