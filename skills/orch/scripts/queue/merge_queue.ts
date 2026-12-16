@@ -301,19 +301,30 @@ let exiting = false
 export function onSignal(signal: NodeJS.Signals): void {
   if (exiting) return
   exiting = true
-  void stopChildren(signal).finally(() => {
-    if (active) {
-      closeJoins(active, `큐가 ${signal} 로 끝났다`)
-      dropCopy(stepContext, active)
-      endTurn(stepContext, active)
-      unlockQueue(active)
-    }
-    dropClaims()
-    process.exit(signalCode(signal))
+  void finishSignal(
+    signal,
+    stopChildren,
+    () => {
+      if (active) {
+        closeJoins(active, `큐가 ${signal} 로 끝났다`)
+        dropCopy(stepContext, active)
+        endTurn(stepContext, active)
+        unlockQueue(active)
+      }
+      dropClaims()
+    },
+    (code) => process.exit(code),
+  )
+}
+
+export function finishSignal(signal: NodeJS.Signals, stop: (signal: NodeJS.Signals) => Promise<void>, cleanup: () => void, exit: (code: number) => void): Promise<void> {
+  return stop(signal).finally(() => {
+    cleanup()
+    exit(signalCode(signal))
   })
 }
-// active, stepContext, exiting 은 이 모듈의 상태다. main 은 프로세스마다 한 번만 호출한다.
-// 같은 프로세스에서 재호출하거나 동시에 호출하지 않는다. 테스트도 호출별 프로세스로 격리한다.
+
+// active, stepContext, exiting 은 이 모듈의 상태다. main 을 동시에 호출하지 않는다.
 export function main(argv: string[], runner?: typeof run): Promise<number> {
   return runner ? withRun(runner, () => mainImpl(argv)) : mainImpl(argv)
 }
