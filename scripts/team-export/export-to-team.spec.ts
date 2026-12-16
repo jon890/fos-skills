@@ -1,32 +1,18 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { runCommand } from '../../modules/testkit/command.ts'
-import { git, gitEnv } from '../../modules/testkit/git.ts'
+import { captureOutput } from '../../modules/testkit/capture.ts'
+import { useSpawn } from '../lib/spawn.ts'
+import { run as runExport, SHARED_SKILLS as sharedNames } from './export-to-team.ts'
+import { ExportGit } from './tests/export-git.ts'
 import { tempDir } from '../../modules/testkit/temp.ts'
-import { sharedSkills } from './export-lists.ts'
 import { EXPORT_RECORD, fileContent, hashSnapshot, IMPORT_RECORD, type Snapshot } from './team-skill-content.ts'
 import { copyFromRepo, REPO_ROOT } from '../lib/boundary.ts'
 
-// ── 명령 경계: 구현을 바꿀 때 이 묶음만 고친다 ──
-const INTERPRETER = ['node']
 const SCRIPT = 'scripts/team-export/export-to-team.ts'
-const FILES = [
-  'scripts/team-export/export-to-team.ts',
-  'scripts/team-export/export-lists.ts',
-  'scripts/lib/is-main.ts',
-  'scripts/lib/skill_paths.ts',
-  'modules/kit/py.ts',
-  'scripts/team-export/team-skill-content.ts',
-  'scripts/team-export/team-skill-records.ts',
-  'scripts/team-export/team-skill-worktree.ts',
-]
-// 내보내는 목록을 명령 파일에서 읽는다. 목록을 테스트에 다시 적지 않는다
-const parsedNames = sharedSkills(readFileSync(join(REPO_ROOT, SCRIPT), 'utf8'))
-assert.ok(parsedNames, 'SHARED_SKILLS 를 찾지 못했다')
-const sharedNames = parsedNames
-// ──
+const memory = new ExportGit()
+const git = memory.git
 
 const EXPORT_ONLY = new Set(['content-preview', 'korean-check'])
 
@@ -48,7 +34,6 @@ function setup(t: { after(fn: () => void): void }, record = true): Env {
   git(team, ['remote', 'add', 'origin', remote])
   write(join(team, 'skills', '.keep'), '')
   publishTeam({ team })
-  copyFromRepo(repo, FILES)
   for (const dir of sharedNames) write(join(repo, dir, 'NOTE.md'), 'committed\n')
   git(repo, ['init', '-q', '-b', 'main'])
   const e = { repo, team, sha: '', skill: sharedNames[0] }
@@ -83,8 +68,24 @@ function acknowledge(e: Env): void {
   publishSource(e)
 }
 
+function runWith(e: Env, args: string[], gh?: (args: string[]) => string) {
+  const previous = useSpawn(((command: string, argv: string[], options: { cwd?: string; input?: Buffer; encoding?: string }) => {
+    if (command === 'git') return memory.spawn(argv, options.input)
+    assert.equal(command, 'gh')
+    assert.ok(gh, 'GitHub 조회를 예상하지 않았다')
+    assert.equal(realpathSync(options.cwd!), realpathSync(e.team))
+    return { status: 0, stdout: gh(argv) }
+  }) as never)
+  try {
+    const { result, ...output } = captureOutput(() => runExport(args, e.repo, { TEAM_SKILLS_DIR: e.team }))
+    return { code: result, ...output }
+  } finally {
+    useSpawn(previous)
+  }
+}
+
 function run(e: Env, ...args: string[]) {
-  return runCommand([...INTERPRETER, join(e.repo, SCRIPT), ...args], { env: { ...gitEnv(), TEAM_SKILLS_DIR: e.team } })
+  return runWith(e, args)
 }
 
 function apply(e: Env): void {
@@ -423,22 +424,12 @@ describe('팀 main 기준과 쓰기 전 검사', () => {
     const pending = publishTeam(e)
     const remote = git(e.team, ['remote', 'get-url', 'origin'])
     const url = 'https://team.example.com/group/skills.git'
-    git(e.team, ['config', `url.${remote}.insteadOf`, url])
+    memory.route(url, remote)
     git(e.team, ['remote', 'set-url', 'origin', url])
-    const bin = join(e.repo, 'fixture-bin')
-    write(
-      join(bin, 'gh'),
-      [
-        '#!/usr/bin/env node',
-        `const expected = 'repos/group/skills/commits/${pending}/pulls'`,
-        "if (process.argv.includes(expected) && process.argv.includes('team.example.com'))",
-        "  console.log('https://team.example.com/group/skills/pull/345')",
-        'else process.exitCode = 1',
-      ].join('\n'),
-    )
-    chmodSync(join(bin, 'gh'), 0o755)
-    const result = runCommand(['node', join(e.repo, SCRIPT), '--team-changes'], {
-      env: { ...gitEnv(), TEAM_SKILLS_DIR: e.team, PATH: `${bin}:${process.env.PATH}` },
+    const result = runWith(e, ['--team-changes'], (args) => {
+      assert.deepEqual(args.slice(0, 5), ['api', '--hostname', 'team.example.com', '--paginate', `repos/group/skills/commits/${pending}/pulls`])
+      assert.match(args[6], /base.ref == "main".*merged_at != null/)
+      return 'https://team.example.com/group/skills/pull/345\n'
     })
     assert.equal(result.code, 3, result.stdout + result.stderr)
     assert.ok(result.stdout.includes(`${pending} https://team.example.com/group/skills/pull/345`), result.stdout)

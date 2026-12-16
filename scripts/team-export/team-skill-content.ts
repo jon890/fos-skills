@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawnSync } from '../lib/spawn.ts'
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
 

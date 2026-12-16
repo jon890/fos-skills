@@ -1,13 +1,16 @@
 // scripts/run-tests.ts 의 묶음 찾기, 요약 줄, 끝 줄, 종료 코드, 대조와 감시를 임시 폴더의 테스트로 본다.
-// 실행기는 실제 npm 설치를 하지 않게 FOS_TSC_DIR 에 가짜 tsc 를 둔 폴더로 돌린다.
+// 실행기 main 을 직접 부르고 Git, Node 시험 결과와 도구 종료 상태는 메모리 가짜로 받는다.
 
-import { spawn, spawnSync } from 'node:child_process'
+import type { ChildProcess, SpawnOptions } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+import { MemoryGit } from '../modules/testkit/git-memory.ts'
+import { useSpawn } from './lib/spawn.ts'
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
-import { after, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { basename, dirname, join, resolve } from 'node:path'
+import { after, before, describe, test } from 'node:test'
 import {
   CHANGED_LOAD_PER_CPU,
   CHANGED_TEST_LIMIT,
@@ -21,6 +24,7 @@ import {
   heavyEnv,
   homeBoardNote,
   installMismatch,
+  main,
   notRunLine,
   parseArgs,
   pickShard,
@@ -37,20 +41,15 @@ import {
 } from './run-tests.ts'
 import type { Selection } from './test-runner/test-select.ts'
 
-const RUNNER = fileURLToPath(new URL('./run-tests.ts', import.meta.url))
-
-const PASS = "import test from 'node:test';\ntest('ok', () => {});\n"
-const FAIL = "import test from 'node:test';\nimport assert from 'node:assert';\ntest('no', () => { assert.equal(1, 2); });\n"
-const SLOW = "import test from 'node:test';\ntest('slow', async () => { await new Promise((r) => setTimeout(r, 4000)); });\n"
-const TEST_TIMEOUT = "import test from 'node:test';\ntest('slow', { timeout: 100 }, async () => { await new Promise((r) => setTimeout(r, 3000)); });\n"
-const EXIT3 = "import test from 'node:test';\ntest('exit', () => { process.exit(3); });\n"
-// 자기 프로세스 그룹 전체에 신호를 보낸다. node --test 가 끊겨 남은 파일의 보고가 오지 않는다.
-const KILLER = "import test from 'node:test';\ntest('kill group', async () => { await new Promise((r) => setTimeout(r, 300)); process.kill(0, 'SIGTERM'); });\n"
-// stdio 를 쥔 손자를 남긴다. --test-timeout 으로도 node --test 가 끝나지 않는다.
-// 실행기가 넘긴 환경에서 Orca 창 신원은 빠지고 나머지는 남았는지 본다
-const ENV_CHECK =
-  "import test from 'node:test';\nimport assert from 'node:assert';\ntest('env', () => { assert.equal(process.env.ORCA_TERMINAL_HANDLE, undefined); assert.equal(process.env.ORCA_PANE_KEY, undefined); assert.equal(process.env.KEEP_ME, 'yes'); });\n"
-const LEAK = "import test from 'node:test';\nimport { spawn } from 'node:child_process';\ntest('leak', () => { spawn('sleep', ['30'], { stdio: 'inherit' }).unref(); });\n"
+// 자식 테스트가 보고한 결과를 파일에 표시한다. 실행 옵션과 전달 환경은 아래 가짜 실행이 받는다.
+const PASS = '통과'
+const FAIL = '단언 실패'
+const TEST_TIMEOUT = '개별 시간 초과'
+const EXIT3 = '종료 코드 3'
+const KILLER = '그룹 종료 신호'
+const SLOW = '보고 없이 종료'
+const STALLED = '진행 없이 대기'
+const ENV_CHECK = '환경 검사'
 
 const roots: string[] = []
 after(() => {
@@ -70,24 +69,25 @@ function write(root: string, file: string, body: string) {
 
 function fakeTsc(code: number) {
   const dir = tempDir('run-tests-tsc-')
-  write(dir, 'node_modules/.bin/tsc', `#!/bin/sh\nexit ${code}\n`)
+  write(dir, 'node_modules/.bin/tsc', String(code))
   chmodSync(join(dir, 'node_modules/.bin/tsc'), 0o755)
   return dir
 }
 
-const gitEnv = {
-  ...process.env,
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_AUTHOR_NAME: 't',
-  GIT_AUTHOR_EMAIL: 't@example.com',
-  GIT_COMMITTER_NAME: 't',
-  GIT_COMMITTER_EMAIL: 't@example.com',
-}
+const memory = new MemoryGit()
+before(() => {
+  useSpawn(((command: string, args: string[], opts: { cwd?: string }) => {
+    assert.equal(command, 'git')
+    const result = memory.run(args, opts)
+    assert.notEqual(result.code, 129, result.stderr)
+    return { status: result.code, stdout: result.stdout, stderr: result.stderr }
+  }) as never)
+})
+after(() => useSpawn(undefined))
 
 function git(cwd: string, ...args: string[]) {
-  const done = spawnSync('git', args, { cwd, env: gitEnv, encoding: 'utf8' })
-  assert.equal(done.status, 0, done.stderr)
+  const result = memory.run(args, { cwd })
+  assert.equal(result.code, 0, result.stderr)
 }
 
 function gitRepo(files: Record<string, string>) {
@@ -97,26 +97,108 @@ function gitRepo(files: Record<string, string>) {
   return root
 }
 
-type Done = { code: number | null; out: string; err: string; ms: number }
+type LaunchCall = { command: string; args: string[]; options: SpawnOptions; unref: boolean }
 
-function runner(cwd: string, args: string[], env: Record<string, string | undefined> = {}): Promise<Done> {
-  return new Promise((resolve) => {
-    const started = Date.now()
-    // 로컬 기록은 실제 orch 를 부르지 않게 기본으로 끈다. 기록을 보는 테스트만 env 로 켠다
-    const child = spawn(process.execPath, [RUNNER, ...args], { cwd, env: { ...process.env, RUN_TESTS_NO_RECORD: '1', ...env } })
-    let out = ''
-    let err = ''
-    child.stdout.on('data', (chunk) => (out += chunk))
-    child.stderr.on('data', (chunk) => (err += chunk))
-    child.on('close', (code) => resolve({ code, out, err, ms: Date.now() - started }))
-  })
+function runnerChild(calls: LaunchCall[], onStall?: () => void) {
+  return ((command: string, args: string[], options: SpawnOptions) => {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      pid: undefined as number | undefined,
+      unref: () => {
+        call.unref = true
+      },
+    })
+    const call = { command, args, options, unref: false }
+    calls.push(call)
+    if (command === process.execPath && args[0] !== '--test') {
+      child.pid = 123
+      return child as unknown as ChildProcess
+    }
+    queueMicrotask(() => {
+      if (command === 'npm') {
+        child.emit('error', Object.assign(new Error('npm'), { code: 'ENOENT' }))
+      } else if (basename(command) === 'tsc') {
+        child.emit('exit', Number(readFileSync(command, 'utf8')), null)
+      } else {
+        assert.equal(command, process.execPath)
+        assert.equal(args[0], '--test')
+        assert.equal(options.detached, true)
+        const files: string[] = JSON.parse(options.env?.RUN_TESTS_FILES ?? '[]')
+        assert.deepEqual(args.slice(7), files)
+        const fixtures = files.map((file) => readFileSync(resolve(String(options.cwd), file), 'utf8'))
+        let failed = false
+        let signal: string | null = null
+        for (const [index, fixture] of fixtures.entries()) {
+          if (fixture === SLOW) continue
+          if (fixture === STALLED) {
+            assert.ok(onStall)
+            onStall()
+            signal = 'SIGKILL'
+            continue
+          }
+          if (fixture === ENV_CHECK) {
+            assert.equal(options.env?.ORCA_TERMINAL_HANDLE, undefined)
+            assert.equal(options.env?.ORCA_PANE_KEY, undefined)
+            assert.equal(options.env?.KEEP_ME, 'yes')
+          }
+          if (fixture === KILLER) signal = 'SIGTERM'
+          const passed = ![FAIL, TEST_TIMEOUT, EXIT3, KILLER].includes(fixture)
+          failed ||= !passed
+          child.stdout.write(
+            JSON.stringify({
+              file: files[index],
+              passed,
+              ms: 10,
+              failureType: fixture === FAIL ? 'subtestsFailed' : null,
+              exitCode: fixture === EXIT3 ? 3 : null,
+              timedOut: fixture === TEST_TIMEOUT,
+              signal: fixture === KILLER ? signal : null,
+            }) + '\n',
+          )
+        }
+        child.stdout.end()
+        child.emit('exit', signal ? null : Number(failed), signal)
+      }
+    })
+    return child as unknown as ChildProcess
+  }) as NonNullable<Parameters<typeof main>[1]>['launch']
+}
+
+async function runner(cwd: string, args: string[], env: Record<string, string | undefined> = {}, isAlive?: (pid: number) => boolean, onStall?: () => void) {
+  const savedEnv = process.env
+  const orch: string[][] = []
+  const calls: LaunchCall[] = []
+  const out: string[] = []
+  const err: string[] = []
+  const log = console.log
+  const error = console.error
+  const opts = [...args]
+  if (!opts.includes('--out') && !opts.includes('--wait')) opts.push('--out', tempDir('run-tests-output-'))
+  process.env = { ...savedEnv, RUN_TESTS_NO_RECORD: '1', ...env }
+  const original = useSpawn(((command: string, args: string[], opts: { cwd?: string }) => {
+    if (command !== 'orch') return original!(command, args, { ...opts, encoding: 'utf8' })
+    orch.push(args)
+    if (args[2] === '--probe') return { status: 0, stdout: '{"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}\n' }
+    return { status: 1 }
+  }) as never)
+  console.log = (line: string) => out.push(line)
+  console.error = (line: string) => err.push(line)
+  try {
+    const code = await main(opts, { cwd, launch: runnerChild(calls, onStall), isAlive })
+    return { code, out: out.join('\n'), err: err.join('\n'), calls, orch }
+  } finally {
+    useSpawn(original)
+    console.log = log
+    console.error = error
+    process.env = savedEnv
+  }
 }
 
 function summary(out: string) {
   return readFileSync(join(out, 'summary.txt'), 'utf8')
 }
 
-describe('run-tests', { concurrency: true }, () => {
+describe('run-tests', () => {
   test('기본 동시 수는 사용 가능한 CPU 이하이고 상한이 있으며 명시 옵션이 우선한다', () => {
     for (const [cpu, expected] of [
       [1, 1],
@@ -159,6 +241,15 @@ describe('run-tests', { concurrency: true }, () => {
     assert.equal(done.out.trim().split('\n').at(-1), text.trim().split('\n').at(-1))
   })
 
+  test('Git 저장소 밖에 복사한 한국어 검사는 추적 목록 없이 실행한다', async () => {
+    const root = tempDir()
+    const file = 'export-only-skills/korean-check/tests/check-diff.spec.ts'
+    write(root, file, PASS)
+    const done = await runner(root, [file], { RUN_TESTS_MARKDOWN_FILES: '/outdated-list' })
+    assert.equal(done.code, 0, done.out + done.err)
+    assert.equal(done.calls[0].options.env?.RUN_TESTS_MARKDOWN_FILES, undefined)
+  })
+
   test('--test-timeout 에 걸린 테스트가 든 파일은 시간 초과 실패다', async () => {
     const root = tempDir()
     write(root, 't/slow.spec.mjs', TEST_TIMEOUT)
@@ -167,6 +258,7 @@ describe('run-tests', { concurrency: true }, () => {
     assert.equal(done.code, 1, done.out + done.err)
     assert.match(done.out, /^실패 t\/slow\.spec\.mjs [\d.]+s \(시간 초과\) 로그: /m)
     assert.match(done.out, /^통과 t\/ok\.spec\.mjs /m)
+    assert.ok(done.calls[0].args.includes('--test-timeout=600000'))
   })
 
   test('모두 통과면 0 이고 인자로 준 파일만 돌며 tsc 는 돌지 않는다', async () => {
@@ -299,18 +391,19 @@ describe('run-tests', { concurrency: true }, () => {
     assert.equal(done.code, 1, done.out + done.err)
     // 신호 전달 시점에 따라 Node가 파일 실패를 보고하거나 보고 전에 끝난다. 둘 다 실패여야 한다.
     assert.match(done.out, /^실패 t\/slow\.spec\.mjs [\d.]+s \((?:보고 없음|신호 SIGTERM)\) 로그: /m)
-    assert.match(done.out, /^실패 t\/kill\.spec\.mjs /m)
+    assert.match(done.out, /^실패 t\/kill\.spec\.mjs .*\(신호 SIGTERM\)/m)
+    assert.match(done.out, /^실패 t\/exit\.spec\.mjs .*\(종료 코드 3\)/m)
     assert.doesNotMatch(done.out, /^결과: .* 실패 0,/m)
     assert.match(done.out, /^결과: 통과 0, 실패 3, 전체 3, /m)
   })
 
-  test('stdio 를 쥔 손자를 남기면 무진행 감시가 --timeout 뒤 시간 초과로 끊는다', async () => {
+  test('파일 완료 보고가 끊기면 무진행 감시가 해당 파일을 시간 초과로 기록한다', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
     const root = tempDir()
-    write(root, 't/leak.spec.mjs', LEAK)
-    const done = await runner(root, ['--timeout', '2', 't/leak.spec.mjs'])
+    write(root, 't/leak.spec.mjs', STALLED)
+    const done = await runner(root, ['--timeout', '2', 't/leak.spec.mjs'], {}, undefined, () => t.mock.timers.tick(2000))
     assert.equal(done.code, 1, done.out + done.err)
     assert.match(done.out, /^실패 t\/leak\.spec\.mjs [\d.]+s \(시간 초과\) 로그: /m)
-    assert.ok(done.ms < 20000, `${done.ms}ms`)
   })
 
   test('tsc 가 실패하면 실패 tsc 와 1 이다', async () => {
@@ -324,10 +417,8 @@ describe('run-tests', { concurrency: true }, () => {
   test('TypeScript 가 없고 npm 도 없으면 실패 tsc 의 이유가 npm 이 없다는 것이다', async () => {
     const root = gitRepo({ 'a/tests/ok.spec.ts': PASS })
     const empty = tempDir('run-tests-empty-')
-    const bin = tempDir('run-tests-bin-')
-    const gitPath = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
-    symlinkSync(gitPath, join(bin, 'git'))
-    const done = await runner(root, [], { FOS_TSC_DIR: empty, PATH: bin })
+    const done = await runner(root, [], { FOS_TSC_DIR: empty })
+    assert.ok(done.calls.some(({ command }) => command === 'npm'))
     assert.equal(done.code, 1, done.out + done.err)
     assert.match(done.out, /^실패 tsc [\d.]+s \(npm 이 없다\)/m)
     assert.deepEqual(
@@ -336,32 +427,31 @@ describe('run-tests', { concurrency: true }, () => {
     )
   })
 
-  test('--background 뒤 --wait 가 끝 줄을 읽고, 덜 끝났으면 3 이다', async (t) => {
+  test('--background 는 결과 폴더와 분리 실행 인자를 넘기고 --wait 는 끝 줄을 읽는다', async () => {
     const root = tempDir()
     const out = join(root, 'out')
     write(root, 't/a.spec.mjs', PASS)
-    const release = join(root, 'release')
-    t.after(() => {
-      if (existsSync(root)) writeFileSync(release, '')
-    })
-    write(
-      root,
-      't/slow.spec.mjs',
-      `import test from 'node:test';
-import { existsSync } from 'node:fs';
-test('release', async () => { while (!existsSync(${JSON.stringify(release)})) await new Promise((r) => setTimeout(r, 10)); });
-`,
-    )
-    const started = await runner(root, ['--background', '--out', out, 't/*.spec.mjs'])
+    const files = 't/*.spec.mjs'
+    const started = await runner(root, ['--background', '--out', out, files])
     assert.equal(started.code, 0, started.err)
     assert.ok(started.out.includes(`node scripts/run-tests.ts --wait "${out}"`), started.out)
-    const early = await runner(root, ['--wait', out, '--max-wait', '1'])
+    assert.equal(summary(out), '')
+    assert.equal(readFileSync(join(out, 'runner.pid'), 'utf8'), '123')
+    assert.equal(started.calls.length, 1)
+    const [child] = started.calls
+    assert.equal(child.command, process.execPath)
+    assert.match(child.args[0], /scripts\/run-tests\.ts$/)
+    assert.deepEqual(child.args.slice(1), [files, '--out', out])
+    assert.equal(child.options.detached, true)
+    assert.equal(child.unref, true)
+    const early = await runner(root, ['--wait', out, '--max-wait', '1'], {}, () => true)
     assert.equal(early.code, 3, early.out + early.err)
     assert.match(early.out, /같은 명령으로 다시 기다린다/)
-    writeFileSync(release, '')
+    const finished = await runner(root, ['--out', out, files])
     const done = await runner(root, ['--wait', out, '--max-wait', '60'])
     assert.equal(done.code, 0, done.out + done.err)
-    assert.match(done.out, /^결과: 통과 2, 실패 0, 전체 2, 걸린 시간 [\d.]+s$/m)
+    assert.equal(done.out.trim().split('\n').at(-1), finished.out.trim().split('\n').at(-1))
+    assert.match(done.out, /^결과: 통과 1, 실패 0, 전체 1, 걸린 시간 [\d.]+s$/m)
   })
 
   test('실행기가 끝 줄 없이 죽었으면 --wait 는 2 다', async () => {
@@ -369,9 +459,11 @@ test('release', async () => { while (!existsSync(${JSON.stringify(release)})) aw
     const out = join(root, 'out')
     mkdirSync(out)
     writeFileSync(join(out, 'summary.txt'), '통과 t/a.spec.mjs 0.1s\n')
-    const dead = spawnSync('true')
-    writeFileSync(join(out, 'runner.pid'), String(dead.pid))
-    const done = await runner(root, ['--wait', out, '--max-wait', '5'])
+    writeFileSync(join(out, 'runner.pid'), '123')
+    const done = await runner(root, ['--wait', out, '--max-wait', '5'], {}, (pid) => {
+      assert.equal(pid, 123)
+      return false
+    })
     assert.equal(done.code, 2, done.out + done.err)
     assert.match(done.err, /끝 줄 없이 멈췄다/)
   })
@@ -414,16 +506,9 @@ test('release', async () => { while (!existsSync(${JSON.stringify(release)})) aw
 
   test('테스트 도중 부모가 등록한 대시보드 저장소를 읽지 않는다', async () => {
     const root = tempDir()
-    write(
-      root,
-      't/a.spec.mjs',
-      `
-      import test from "node:test";
-      import assert from "node:assert/strict";
-      test("저장소 목록이 비어 있다", () => assert.equal(process.env.ORCH_DASHBOARD_REPOS, ""));
-    `,
-    )
+    write(root, 't/a.spec.mjs', PASS)
     const done = await runner(root, ['t/a.spec.mjs'], { ORCH_DASHBOARD_REPOS: '/registered-repo' })
+    assert.equal(done.calls[0].options.env?.ORCH_DASHBOARD_REPOS, '')
     assert.equal(done.code, 0, done.out + done.err)
   })
 
@@ -433,6 +518,7 @@ test('release', async () => { while (!existsSync(${JSON.stringify(release)})) aw
     const done = await runner(root, ['t/a.spec.mjs'], { NODE_TEST_CONTEXT: 'child-v8' })
     assert.equal(done.code, 0, done.out + done.err)
     assert.match(done.out, /^통과 t\/a\.spec\.mjs [\d.]+s$/m)
+    assert.equal(done.calls[0].options.env?.NODE_TEST_CONTEXT, undefined)
   })
 })
 
@@ -754,45 +840,35 @@ describe('reconcile', () => {
     const root = gitRepo({ 'tests/ok.spec.ts': PASS })
     git(root, 'add', '-A')
     git(root, 'commit', '-qm', 'init')
-    const bin = tempDir('run-tests-orch-')
-    const calls = join(bin, 'calls.txt')
-    write(bin, 'orch', `#!/bin/sh\necho "$@" >> "${calls}"\nif [ "$3" = "--probe" ]; then echo '{"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}'; exit 0; fi\nexit 1\n`)
-    chmodSync(join(bin, 'orch'), 0o755)
-    const out = join(root, '..', `${basename(root)}-out`)
-    roots.push(out)
-    const done = await runner(root, ['--out', out], { FOS_TSC_DIR: fakeTsc(0), RUN_TESTS_NO_RECORD: undefined, PATH: `${bin}:${process.env.PATH}` })
+    const out = join(root, 'out')
+    const done = await runner(root, ['--out', out], { FOS_TSC_DIR: fakeTsc(0), RUN_TESTS_NO_RECORD: undefined })
     assert.equal(done.code, 0, done.out + done.err)
-    const lines = readFileSync(calls, 'utf8').trim().split('\n')
-    assert.equal(lines[0], 'test-times record --probe')
-    assert.equal(lines[1], `test-times record --source local --summary ${join(out, 'summary.txt')} --machine {"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}`)
+    assert.deepEqual(done.orch, [
+      ['test-times', 'record', '--probe'],
+      ['test-times', 'record', '--source', 'local', '--summary', join(out, 'summary.txt'), '--machine', '{"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}'],
+    ])
     assert.match(done.out, /로컬 기록: 남기지 못했다/)
   })
 
-  test('--background 로 띄운 전체 실행은 띄운 자식이 끝에 로컬 기록을 남긴다', async () => {
+  test('--background 로 띄운 전체 실행은 부모가 기록하지 않고 넘겨받은 인자로 실행한 쪽이 기록한다', async () => {
     const root = gitRepo({ 'tests/ok.spec.ts': PASS })
-    git(root, 'add', '-A')
-    git(root, 'commit', '-qm', 'init')
-    const bin = tempDir('run-tests-orch-')
-    const calls = join(bin, 'calls.txt')
-    write(bin, 'orch', `#!/bin/sh\necho "$@" >> "${calls}"\nif [ "$3" = "--probe" ]; then echo '{"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}'; fi\nexit 0\n`)
-    chmodSync(join(bin, 'orch'), 0o755)
-    const out = join(root, '..', `${basename(root)}-out`)
-    roots.push(out)
-    const env = { FOS_TSC_DIR: fakeTsc(0), RUN_TESTS_NO_RECORD: undefined, PATH: `${bin}:${process.env.PATH}` }
+    const out = join(root, 'out')
+    const env = { FOS_TSC_DIR: fakeTsc(0), RUN_TESTS_NO_RECORD: undefined }
     const started = await runner(root, ['--background', '--out', out], env)
     assert.equal(started.code, 0, started.out + started.err)
-    const done = await runner(root, ['--wait', out, '--max-wait', '60'], env)
+    assert.deepEqual(started.orch, [])
+    const run = await runner(root, started.calls[0].args.slice(1), env)
+    assert.equal(run.code, 0, run.out + run.err)
+    const done = await runner(root, ['--wait', out, '--max-wait', '60'])
     assert.equal(done.code, 0, done.out + done.err)
-    // 자식은 끝 줄을 쓴 뒤 기록을 남긴다. --wait 가 끝 줄을 먼저 읽을 수 있어 기록 줄이 생길 때까지 기다린다.
-    const deadline = Date.now() + 10_000
-    while (!(existsSync(calls) && readFileSync(calls, 'utf8').includes('--source local')) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
-    const lines = readFileSync(calls, 'utf8').trim().split('\n')
-    assert.equal(lines[0], 'test-times record --probe')
-    assert.equal(lines[1], `test-times record --source local --summary ${join(out, 'summary.txt')} --machine {"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}`)
+    assert.deepEqual(run.orch, [
+      ['test-times', 'record', '--probe'],
+      ['test-times', 'record', '--source', 'local', '--summary', join(out, 'summary.txt'), '--machine', '{"open":true,"reason":null,"cpuIdlePct":50,"memFreePct":50}'],
+    ])
   })
 })
 
-describe('Node 컴파일 캐시', { concurrency: true }, () => {
+describe('Node 컴파일 캐시', () => {
   function cacheWith(counts: Record<string, number>) {
     const dir = join(tempDir('run-tests-cache-'), 'node-compile-cache')
     for (const [tag, count] of Object.entries(counts)) {
@@ -834,13 +910,9 @@ describe('Node 컴파일 캐시', { concurrency: true }, () => {
 
   test('NODE_COMPILE_CACHE 없이 돌면 테스트 프로세스가 실행 폴더의 node_modules/.cache 에 캐시를 쓴다', async () => {
     const root = tempDir()
-    write(
-      root,
-      't/a.spec.mjs',
-      "import test from 'node:test';\nimport assert from 'node:assert';\ntest('cache', () => { assert.ok(process.env.NODE_COMPILE_CACHE.endsWith('/node_modules/.cache/node-compile-cache')); });\n",
-    )
+    write(root, 't/a.spec.mjs', PASS)
     const done = await runner(root, ['t/a.spec.mjs'], { NODE_COMPILE_CACHE: undefined })
     assert.equal(done.code, 0, done.out + done.err)
-    assert.ok(countCompileCacheEntries(compileCacheDir(root)) > 0, '실행 폴더 안에 캐시 항목이 생겨야 한다')
+    assert.equal(done.calls[0].options.env?.NODE_COMPILE_CACHE, compileCacheDir(root))
   })
 })

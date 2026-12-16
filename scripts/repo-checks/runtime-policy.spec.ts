@@ -2,10 +2,24 @@
 // 판정은 가짜 파일 목록을 넣은 순수 함수로 보고, 저장소 전체는 명령을 한 번만 돌린다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { captureOutput } from '../../modules/testkit/capture.ts'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { checkDocs, checkImports, checkMinNode, checkPackages, checkPolicy, classify, isSourceFile, isTestPath, parsePolicy, type Policy } from './runtime-policy.ts'
+import {
+  checkDocs,
+  checkImports,
+  checkMinNode,
+  checkPackages,
+  checkPolicy,
+  checkRepository,
+  classify,
+  isSourceFile,
+  isTestPath,
+  parsePolicy,
+  readRepositoryPolicy,
+  type Policy,
+} from './runtime-policy.ts'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -407,10 +421,13 @@ describe('parsePolicy', () => {
 })
 
 describe('저장소 전체', () => {
-  test('추적 파일이 정책 파일과 맞는다', () => {
-    const run = spawnSync(process.execPath, ['scripts/repo-checks/runtime-policy.ts'], { cwd: ROOT, encoding: 'utf8' })
-    const output = `stdout:\n${run.stdout}\nstderr:\n${run.stderr}`
-    assert.equal(run.status, 0, output)
-    assert.match(run.stdout, /^OK pending \d+$/m, output)
+  test('추적 파일과 무시하지 않는 새 파일이 정책에 맞는다', (t) => {
+    const inventory = process.env.RUN_TESTS_POLICY_FILES
+    if (!inventory) return t.skip('저장소 파일 목록은 scripts/run-tests.ts 가 넘긴다')
+    const files = readFileSync(inventory, 'utf8').split('\0')
+    assert.ok(files.includes('scripts/repo-checks/runtime-policy.json'), '검사할 저장소 파일 목록이 없다')
+    const result = captureOutput(() => checkRepository(ROOT, readRepositoryPolicy(ROOT), files))
+    assert.equal(result.result, 0, result.stdout + result.stderr)
+    assert.match(result.stdout, /^OK pending \d+$/m)
   })
 })

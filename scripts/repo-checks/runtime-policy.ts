@@ -363,7 +363,7 @@ export function isTestPath(path: string): boolean {
   return path.startsWith('tests/') || path.includes('/tests/') || path.endsWith('.spec.ts')
 }
 
-function main(argv: string[]) {
+function main(argv: string[]): number {
   let showPending = false
   for (const arg of argv) {
     if (arg === '--pending') showPending = true
@@ -375,15 +375,22 @@ function main(argv: string[]) {
 
   let policy: Policy
   try {
-    policy = parsePolicy(readFileSync(join(root, 'scripts/repo-checks/runtime-policy.json'), 'utf8'), rootDependencies(root))
+    policy = readRepositoryPolicy(root)
   } catch (error) {
     fail(`scripts/repo-checks/runtime-policy.json 을 읽지 못했다: ${(error as Error).message}`)
   }
-
   const listed = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   if (listed.error || listed.status !== 0) fail('git ls-files 가 실패했다')
+  return checkRepository(root, policy, listed.stdout.split('\0'), showPending)
+}
+
+export function readRepositoryPolicy(root: string): Policy {
+  return parsePolicy(readFileSync(join(root, 'scripts/repo-checks/runtime-policy.json'), 'utf8'), rootDependencies(root))
+}
+
+export function checkRepository(root: string, policy: Policy, files: string[], showPending = false): number {
   // 추적되지만 작업 트리에 없는 파일(지웠지만 아직 커밋하지 않은 것)은 뺀다. --cached 와 --others 가 겹치면 하나만 둔다.
-  const paths = [...new Set(listed.stdout.split('\0'))].filter((path) => path && isFile(join(root, path)))
+  const paths = [...new Set(files)].filter((path) => path && isFile(join(root, path)))
   const heads = paths.map((path) => ({ path, firstLine: firstLineOf(join(root, path)) }))
 
   const kinds = new Map(heads.map((file) => [file.path, classify(file.path, file.firstLine)]))
@@ -411,11 +418,12 @@ function main(argv: string[]) {
   ]
   if (violations.length > 0) {
     process.stdout.write(`${violations.join('\n')}\n`)
-    process.exit(1)
+    return 1
   }
   process.stdout.write(`OK pending ${areas.length}\n`)
+  return 0
 }
 
 // import.meta.main 은 Node 24.2 부터 있다. 24.0·24.1 에서 아무것도 하지 않고 0 으로 끝나 「위반 없음」 으로 읽히지 않게 경로로도 본다.
 const isMain = isMainModule(import.meta.url, import.meta.main)
-if (isMain) main(process.argv.slice(2))
+if (isMain) process.exitCode = main(process.argv.slice(2))
