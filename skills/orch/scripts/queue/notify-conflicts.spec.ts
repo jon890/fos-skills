@@ -1,24 +1,24 @@
-// notify-conflicts.ts 를 가짜 orca, gh, send-to-worker 와 임시 git 저장소(bare origin 과 clone)로 본다. Orca 와 GitHub 에는 닿지 않는다.
-// pr-conflict 핸들러는 임시 저장소의 .orch/hooks/ 에 두고, 받은 입력을 HOOK_LOG 파일에 적게 한다.
+// 충돌 알림을 함수로 부르고 git과 GitHub는 메모리 모델로 확인한다. Orca 요청과 핸들러 입력은 파일에 기록한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
-import { afterEach, before, beforeEach, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, test } from 'node:test'
 
-import { copyRepo, gitEnv, templateRepo, type Repo } from '../../../../modules/testkit/git.ts'
 import { notifiedKey, sentVerdict } from '../lib/pr/conflicts.ts'
 import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
 import { readSpecFrontmatter } from '../lib/spec/spec-frontmatter.ts'
 import { selectionVerdict } from '../lib/spec/selection.ts'
-import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 
-const SCRIPT = fileURLToPath(new URL('./notify-conflicts.ts', import.meta.url))
-
-const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/notify-conflicts-run.ts', import.meta.url))
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { memoryLoopRepo, must } from '../../tests/helpers/loop-tick.ts'
+import { callIn } from '../../tests/helpers/queue-world.ts'
+import { serve } from '../../tests/fixtures/notify-conflicts-run.ts'
+import { main as orch } from '../../bin/orch.ts'
+import { throughEntry } from '../../tests/helpers/entry-start.ts'
+import { conflictGit } from '../../tests/helpers/conflict-git.ts'
+import type { Runner } from '../lib/proc.ts'
 
 // 상태 파일의 workers 를 worker-list 로 내는 가짜 orca. 확장자가 없어 타입 문법 없이 쓴다.
 // worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. 그 함수가 부르는 명령은 send.json(SEND_STATE)으로 움직인다.
@@ -62,27 +62,20 @@ process.exit(3)
 // GitHub 는 실행기(tests/fixtures/notify-conflicts-run.ts)의 메모리 모델이다. pr list 는 prs.json, 로그인은 me, GH_FAILS 면 모든 조회가 실패한다.
 
 // launch-worker 대역. 후속 지시가 거절된 끝난 dispatch 를 다시 띄우는 자리다. FAKE_OUT 을 내고 FAKE_EXIT(없으면 1)로 끝난다.
-const FAKE_LAUNCH = ['if (process.env.FAKE_OUT) console.log(process.env.FAKE_OUT)', "process.exitCode = Number(process.env.FAKE_EXIT || '1')"].join('\n')
-
-// stdin 의 입력을 HOOK_LOG 에 한 줄로 적고 code 로 끝나는 핸들러.
-function recordingHook(code: number): string {
-  return [
-    "import { appendFileSync, readFileSync } from 'node:fs'",
-    "appendFileSync(process.env.HOOK_LOG, JSON.stringify(JSON.parse(readFileSync(0, 'utf8'))) + '\\n')",
-    `process.exitCode = ${code}`,
-  ].join('\n')
-}
 
 let tmp: string
 let repo: string
 let env: NodeJS.ProcessEnv
 let sendLog: string
 let hookLog: string
+let memoryGit: MemoryGit
+let runGit: Runner
+let hookCode: number
+let mergeCommand: string | undefined
+let mergeResult: ((cwd: string) => { code: number; stdout: string }) | undefined
 
 function git(cwd: string, ...args: string[]): string {
-  const done = spawnSync('git', args, { cwd, encoding: 'utf8', env })
-  assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`)
-  return done.stdout.trim()
+  return must(memoryGit, args, cwd, env as Record<string, string>).trim()
 }
 
 function commit(cwd: string, files: Record<string, string>, message: string): void {
@@ -134,13 +127,33 @@ function workers(...rows: { id: string; status: string; path: string }[]): void 
   writeFileSync(join(tmp, 'state.json'), JSON.stringify({ workers: list }))
 }
 
-function notifyWith(script: string, args: string[]) {
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, '--repo', repo, '--base', 'main', ...args], { encoding: 'utf8', env })
-  return { code: done.status, stdout: done.stdout, stderr: done.stderr, both: `${done.stdout}\n${done.stderr}` }
-}
-
-function notify(...args: string[]) {
-  return notifyWith(FUNCTION_SCRIPT, args)
+async function notify(...args: string[]) {
+  const done = await callIn(
+    () => serve(['--repo', repo, '--base', 'main', ...args]),
+    env,
+    {
+      orca: FAKE_ORCA,
+      git: runGit,
+      node: (argv) => {
+        assert.ok(argv.includes(env.LAUNCH_WORKER!), argv.join(' '))
+        return { code: Number(env.FAKE_EXIT ?? '1'), stdout: env.FAKE_OUT ? `${env.FAKE_OUT}\n` : '', stderr: '', timedOut: false }
+      },
+      bash: (argv, opts) => {
+        assert.deepEqual(argv.slice(1), ['-c', mergeCommand])
+        const result = mergeResult?.(opts.cwd!) ?? { code: 0, stdout: '' }
+        return { ...result, stderr: '', timedOut: false }
+      },
+    },
+    {
+      hooks: {
+        'pr-conflict.ts': (input) => {
+          appendFileSync(hookLog, JSON.stringify(JSON.parse(input)) + '\n')
+          return { code: hookCode }
+        },
+      },
+    },
+  )
+  return { ...done, both: `${done.stdout}\n${done.stderr}` }
 }
 
 // dispatch 에 보낸 것. 거절된 시도도 든다. 본문 끝에 send-to-worker 가 붙인 후속 턴 줄은 뗀다
@@ -180,7 +193,8 @@ function hookInputs(): Record<string, unknown>[] {
 
 function hook(code: number): void {
   mkdirSync(join(repo, '.orch/hooks'), { recursive: true })
-  writeFileSync(join(repo, '.orch/hooks/pr-conflict.ts'), recordingHook(code))
+  hookCode = code
+  writeFileSync(join(repo, '.orch/hooks/pr-conflict.ts'), '')
 }
 
 function commonSpec(): string {
@@ -218,31 +232,14 @@ function setupConflict(): string {
   return feat.path
 }
 
-let template: Repo
-before(() => {
-  const source = templateRepo()
-  // testkit 의 템플릿은 공유하므로 사본에 파일 커밋을 더한 뒤 재사용한다.
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'notify-template-')))
-  template = copyRepo(join(root, 'repo'), source)
-  env = gitEnv()
-  commit(template.dir, { 'a.txt': '1\n2\n3\n', 'b.txt': 'b\n' }, 'files')
-  git(template.dir, 'push', '-q', 'origin', 'main')
-  git(template.dir, 'remote', 'set-head', 'origin', 'main')
-  process.on('exit', () => rmSync(root, { recursive: true, force: true }))
-})
-
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'notify-conflicts-')))
   sendLog = join(tmp, 'send.jsonl')
   hookLog = join(tmp, 'hooks.jsonl')
-  linkBin(tmp, 'orca', FAKE_ORCA)
-  writeFileSync(join(tmp, 'launch.ts'), FAKE_LAUNCH)
   writeFileSync(join(tmp, 'state.json'), '{}')
   env = {
-    ...gitEnv(),
-    // 가짜 orca 의 #! 줄이 이 테스트의 node 를 쓰게 한다
-    PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
-    GIT_CEILING_DIRECTORIES: tmp,
+    ...process.env,
+    ORCH_GH_CACHE: '0',
     ORCA: join(tmp, 'orca'),
     GH: join(tmp, 'no-gh'),
     LAUNCH_WORKER: join(tmp, 'launch.ts'),
@@ -259,15 +256,21 @@ beforeEach(() => {
   delete env.GH_HOST
   // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
   delete env.ORCA_TERMINAL_HANDLE
-  repo = copyRepo(join(tmp, 'repo'), template).dir
+  repo = join(tmp, 'repo')
+  memoryGit = new MemoryGit()
+  memoryLoopRepo(memoryGit, repo, { 'a.txt': '1\n2\n3\n', 'b.txt': 'b\n' })
+  runGit = conflictGit(memoryGit, join(tmp, 'merge-index'))
+  mergeCommand = undefined
+  mergeResult = undefined
+  hookCode = 0
 })
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
 describe('살아 있는 dispatch', () => {
-  test('충돌한 PR 을 내고 그 워크트리의 살아 있는 worker 에게 한 번만 알린다', () => {
+  test('충돌한 PR 을 내고 그 워크트리의 살아 있는 worker 에게 한 번만 알린다', async () => {
     setupConflict()
-    const r = notify('--run', 'run_x')
+    const r = await notify('--run', 'run_x')
     assert.equal(r.code, 1, r.both)
     assert.match(r.stdout, /^#7 CONFLICTING feat: a\.txt$/m)
     assert.doesNotMatch(r.stdout, /#8/)
@@ -279,105 +282,105 @@ describe('살아 있는 dispatch', () => {
     assert.ok(call.body.startsWith('PR #7 이 base main('), call.body)
     assert.match(call.body, /충돌 파일: a\.txt\./)
     assert.equal(call.run, 'run_x')
-    const r2 = notify('--run', 'run_x')
+    const r2 = await notify('--run', 'run_x')
     assert.equal(r2.code, 1, r2.both)
     assert.match(r2.stdout, /이미 알렸다\(ctx_live\)/)
     assert.equal(sent().length, 1)
   })
 
-  test('짧은 출력은 PR 마다 CONFLICT <PR> <브랜치> <결과> 한 줄이다', () => {
+  test('짧은 출력은 PR 마다 CONFLICT <PR> <브랜치> <결과> 한 줄이다', async () => {
     setupConflict()
     env.ORCH_OUTPUT = 'short'
     try {
-      const r = notify('--run', 'run_x')
+      const r = await notify('--run', 'run_x')
       assert.equal(r.code, 1, r.both)
       assert.equal(r.stdout.trim(), 'CONFLICT 7 feat notified')
-      assert.equal(notify('--run', 'run_x').stdout.trim(), 'CONFLICT 7 feat already')
+      assert.equal((await notify('--run', 'run_x')).stdout.trim(), 'CONFLICT 7 feat already')
     } finally {
       delete env.ORCH_OUTPUT
     }
   })
 
-  test('base 가 움직여도 HEAD 와 충돌 파일이 같으면 다시 알리지 않는다', () => {
+  test('base 가 움직여도 HEAD 와 충돌 파일이 같으면 다시 알리지 않는다', async () => {
     setupConflict()
-    notify()
+    await notify()
     advanceMain({ 'b.txt': 'b2\n' })
-    const r = notify()
+    const r = await notify()
     assert.match(r.stdout, /이미 알렸다\(ctx_live\)/)
     assert.equal(sent().length, 1)
   })
 
-  test('base 가 움직여 충돌 파일이 늘면 다시 알린다', () => {
+  test('base 가 움직여 충돌 파일이 늘면 다시 알린다', async () => {
     setupConflict()
-    notify()
+    await notify()
     advanceMain({ 'c.txt': 'main c\n' })
-    const r = notify()
+    const r = await notify()
     assert.match(r.stdout, /^#7 CONFLICTING feat: a\.txt c\.txt$/m)
     assert.equal(sent().length, 2)
     assert.match(sent()[1].body, /충돌 파일: a\.txt, c\.txt\./)
   })
 
-  test('worker 가 push 해 HEAD 가 바뀌었는데 아직 충돌하면 다시 알린다', () => {
+  test('worker 가 push 해 HEAD 가 바뀌었는데 아직 충돌하면 다시 알린다', async () => {
     const path = setupConflict()
     // 바뀐 HEAD 를 담은 PR 목록을 읽게 gh 읽기 캐시(lib/github/gh-budget.ts)를 끈다. env 는 beforeEach 가 다시 만든다
     env.ORCH_GH_CACHE = '0'
-    notify()
+    await notify()
     commit(path, { 'e.txt': 'e\n' }, 'more')
     git(path, 'push', '-q', 'origin', 'feat')
     prs([7, 'feat', git(path, 'rev-parse', 'HEAD')], [8, 'other', git(repo, 'rev-parse', 'origin/other')])
-    const r = notify()
+    const r = await notify()
     assert.equal(sent().length, 2, r.both)
     assert.equal(Object.keys(JSON.parse(readFileSync(stateFile(), 'utf8'))).length, 2)
   })
 
-  test('알림 본문은 합친 뒤 마이그레이션 번호를 다시 받으라고 안내한다', () => {
+  test('알림 본문은 합친 뒤 마이그레이션 번호를 다시 받으라고 안내한다', async () => {
     setupConflict()
-    notify()
+    await notify()
     assert.match(sent()[0].body, /`orch queue reserve --again --rename` 을 다시 부른다/)
   })
 
-  test('알림 본문은 다시 받은 번호가 바뀌었는지를 실제 출력의 new 와 same 으로 가린다', () => {
+  test('알림 본문은 다시 받은 번호가 바뀌었는지를 실제 출력의 new 와 same 으로 가린다', async () => {
     setupConflict()
-    notify()
+    await notify()
     assert.match(sent()[0].body, /줄 끝이 `new <옛 번호>` 면 번호가 바뀐 것이니/)
     assert.match(sent()[0].body, /`same` 이면 번호는 그대로다/)
     assert.doesNotMatch(sent()[0].body, /renewed/)
   })
 
   // 살아 있는 dispatch 에 보내는 send-to-worker 는 1 과 4 를 내지 않는다. 그 종료 코드를 받았을 때의 분류는 함수로 확인한다
-  test('살아 있는 dispatch 가 1 이나 4 를 내면 reply 는 남았으니 깨우지 못했다고 붙여 알린 것으로 친다', () => {
+  test('살아 있는 dispatch 가 1 이나 4 를 내면 reply 는 남았으니 깨우지 못했다고 붙여 알린 것으로 친다', async () => {
     assert.deepEqual(sentVerdict({ code: 1, stdout: '' }, true), { kind: 'delivered', note: '(깨우지 못했다, 종료 코드 1)' })
     assert.deepEqual(sentVerdict({ code: 4, stdout: '' }, true), { kind: 'delivered', note: '(깨우지 못했다, 종료 코드 4)' })
     assert.deepEqual(sentVerdict({ code: 0, stdout: '' }, true), { kind: 'delivered', note: '' })
   })
 
-  test('send-to-worker 가 5 면 기록하지 않아 두 번째 실행이 다시 보낸다', () => {
+  test('send-to-worker 가 5 면 기록하지 않아 두 번째 실행이 다시 보낸다', async () => {
     setupConflict()
     hook(0)
     send({ fail: true })
-    const r = notify()
+    const r = await notify()
     assert.equal(r.code, 1, r.both)
     assert.match(r.stdout, /ctx_live 에 보내지 못했다\(send-to-worker 종료 코드 5\)/)
     assert.match(r.stderr, /기록하지 않는다/)
     assert.deepEqual(hookInputs(), [])
     send({})
-    notify()
+    await notify()
     assert.equal(sent().length, 2)
   })
 
-  test('send-to-worker 가 3 이면 CONFLICT-ORPHAN 을 내고 기록해 두 번째 실행이 보내지 않는다', () => {
+  test('send-to-worker 가 3 이면 CONFLICT-ORPHAN 을 내고 기록해 두 번째 실행이 보내지 않는다', async () => {
     setupConflict()
     hook(0)
     // worker-list 를 읽은 뒤 dispatch 가 끝났고 터미널도 없다
     send({ show: 'completed' })
-    const r = notify()
+    const r = await notify()
     assert.equal(r.code, 1, r.both)
     assert.match(r.stdout, /^CONFLICT-ORPHAN 7 /m)
     const [input] = hookInputs()
     assert.equal(input.action, 'orphan')
     assert.equal((input.worker as Record<string, unknown>).dispatch, 'ctx_live')
     send({})
-    const r2 = notify()
+    const r2 = await notify()
     assert.match(r2.stdout, /이미 알렸다\(orphan\)/)
     // 끝난 dispatch 에는 본문을 보내지 않으므로 두 실행 모두 Orca 에 보낸 것이 없다
     assert.deepEqual(sent(), [])
@@ -426,9 +429,9 @@ describe('끝난 dispatch', () => {
     return common
   }
 
-  test('YAML로 시작한 충돌 작업에는 같은 워커와 머지 보류를 담은 YAML 후속 지시서를 넘긴다', () => {
+  test('YAML로 시작한 충돌 작업에는 같은 워커와 머지 보류를 담은 YAML 후속 지시서를 넘긴다', async () => {
     const common = saveLaunchSpec(setupEnded())
-    const result = notify('--run', 'run_x')
+    const result = await notify('--run', 'run_x')
     const file = join(repo, '.orch/specs/spec-conflict-7.md')
     assert.ok(existsSync(file), result.both)
     const spec = readSpecFrontmatter(readFileSync(file, 'utf8'))
@@ -447,20 +450,20 @@ describe('끝난 dispatch', () => {
     ['지시서의 브랜치가 다른 경우', { branch: 'other' }],
     ['YAML이 잘못된 경우', { malformed: true }],
   ] as const) {
-    test(`충돌 후속 지시를 보내지 않는다 (${label})`, () => {
+    test(`충돌 후속 지시를 보내지 않는다 (${label})`, async () => {
       saveLaunchSpec(setupEnded(), options)
-      const result = notify('--run', 'run_x')
+      const result = await notify('--run', 'run_x')
       assert.match(result.both, /CONFLICT-ORPHAN/)
       assert.deepEqual(sent(), [])
       assert.deepEqual(specFiles(), [])
     })
   }
 
-  test('후속 지시서를 써서 --body 없이 --spec 으로 보내고 resumed 로 pr-conflict 를 낸다', () => {
+  test('후속 지시서를 써서 --body 없이 --spec 으로 보내고 resumed 로 pr-conflict 를 낸다', async () => {
     const path = setupEnded()
     const common = commonSpec()
     hook(0)
-    const r = notify('--run', 'run_x')
+    const r = await notify('--run', 'run_x')
     assert.equal(r.code, 1, r.both)
     const sha = baseSha()
     const spec = join(repo, '.orch/specs', 'spec-conflict-7.md')
@@ -483,54 +486,54 @@ describe('끝난 dispatch', () => {
     assert.equal(JSON.parse(readFileSync(stateFile(), 'utf8'))[featKey()], 'ctx_old')
   })
 
-  test('원래 지시서가 없으면 띄우기 기록의 에이전트, 모델, effort 로 worker 선택 줄을 채워 send-to-worker 검사를 통과한다', () => {
+  test('원래 지시서가 없으면 띄우기 기록의 에이전트, 모델, effort 로 worker 선택 줄을 채워 send-to-worker 검사를 통과한다', async () => {
     setupEnded()
-    notify('--run', 'run_x')
+    await notify('--run', 'run_x')
     const text = readFileSync(join(repo, '.orch/specs', 'spec-conflict-7.md'), 'utf8')
     assert.match(text, /^worker 선택: `claude` `claude-opus-5-5` effort `medium`\. 이유: 원래 dispatch ctx_old 의 설정을 이어 쓴다\.$/m)
     assert.deepEqual(selectionVerdict(text, repo, { launch: true, retry: true, continuation: true }), [])
   })
 
-  test('옛 형식 지시서에서 띄웠으면 실제 실행 값을 먼저 쓰고 행은 옛 지시서의 worker 선택 줄에서 가져온다', () => {
+  test('옛 형식 지시서에서 띄웠으면 실제 실행 값을 먼저 쓰고 행은 옛 지시서의 worker 선택 줄에서 가져온다', async () => {
     const path = setupEnded({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'low', effective: { model: 'gpt-6.3-sol' } })
     const spec = join(repo, '.orch/specs/spec-old.md')
     mkdirSync(dirname(spec), { recursive: true })
     writeFileSync(spec, '# 옛 구현\n\n브랜치: `feat`\n허락: push\nworker 선택: `codex` `gpt-6.2-sol` effort `low`. 행: impl-planned. 이유: 테스트.\n')
     const record = join(repo, '.orch/state/launched-workers/ctx_old.json')
     writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, 'utf8')), worktree: path, spec }))
-    notify('--run', 'run_x')
+    await notify('--run', 'run_x')
     const text = readFileSync(join(repo, '.orch/specs', 'spec-conflict-7.md'), 'utf8')
     assert.match(text, /^worker 선택: `codex` `gpt-6\.3-sol` effort `low`\. 행: impl-planned\. 이유: /m)
   })
 
-  test('에이전트, 모델, effort 를 찾지 못하면 지시서를 쓰지 않고 CONFLICT-ORPHAN 을 한 번만 낸다', () => {
+  test('에이전트, 모델, effort 를 찾지 못하면 지시서를 쓰지 않고 CONFLICT-ORPHAN 을 한 번만 낸다', async () => {
     setupEnded(null)
-    const first = notify('--run', 'run_x')
+    const first = await notify('--run', 'run_x')
     assert.match(first.both, /CONFLICT-ORPHAN 7 원래 dispatch ctx_old 의 에이전트, 모델, effort 를 찾지 못해/)
     assert.deepEqual(sent(), [])
     assert.deepEqual(specFiles(), [])
-    const second = notify('--run', 'run_x')
+    const second = await notify('--run', 'run_x')
     assert.doesNotMatch(second.both, /CONFLICT-ORPHAN/)
     assert.deepEqual(sent(), [])
   })
 
-  test('YAML로 시작한 작업의 실제 실행 모델이 지시서와 다르면 충돌 지시서 worker 에 실제 값을 쓴다', () => {
+  test('YAML로 시작한 작업의 실제 실행 모델이 지시서와 다르면 충돌 지시서 worker 에 실제 값을 쓴다', async () => {
     const path = setupEnded()
     saveLaunchSpec(path)
     const record = join(repo, '.orch/state/launched-workers/ctx_old.json')
     writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, 'utf8')), agent: 'codex', model: 'gpt-6.3-sol', effort: 'low' }))
-    notify('--run', 'run_x')
+    await notify('--run', 'run_x')
     const spec = readSpecFrontmatter(readFileSync(join(repo, '.orch/specs/spec-conflict-7.md'), 'utf8'))
     assert.equal(spec.format, 'frontmatter')
     if (spec.format === 'frontmatter') assert.deepEqual(spec.meta.worker, { agent: 'codex', model: 'gpt-6.3-sol', effort: 'low', row: 'impl-planned', reason: '테스트' })
   })
 
-  test('충돌 파일이 늘어 다시 보내도 후속 지시서는 PR 마다 하나이고 새 base 로 덮어쓴다', () => {
+  test('충돌 파일이 늘어 다시 보내도 후속 지시서는 PR 마다 하나이고 새 base 로 덮어쓴다', async () => {
     setupEnded()
-    notify()
+    await notify()
     const before = baseSha()
     advanceMain({ 'c.txt': 'main c\n' })
-    notify()
+    await notify()
     assert.equal(sent().length, 2)
     assert.deepEqual(specFiles(), ['spec-conflict-7.md'])
     const text = readFileSync(join(repo, '.orch/specs', 'spec-conflict-7.md'), 'utf8')
@@ -538,9 +541,9 @@ describe('끝난 dispatch', () => {
     assert.doesNotMatch(text, new RegExp(before.slice(0, 8)), text)
   })
 
-  test('공통 지시서가 없으면 stderr 에 경고하고 지시서에 그 줄을 넣지 않는다', () => {
+  test('공통 지시서가 없으면 stderr 에 경고하고 지시서에 그 줄을 넣지 않는다', async () => {
     setupEnded()
-    const r = notify()
+    const r = await notify()
     assert.match(r.stderr, /공통 지시서가 없어/)
     const [name] = specFiles()
     const text = readFileSync(join(repo, '.orch/specs', name), 'utf8')
@@ -548,83 +551,83 @@ describe('끝난 dispatch', () => {
     assert.match(text.split('\n')[0], /^# PR #7/)
   })
 
-  test('send-to-worker 가 2 면 그 자리에서 멈추고 2 다', () => {
+  test('send-to-worker 가 2 면 그 자리에서 멈추고 2 다', async () => {
     // 띄우기 기록이 없는 행을 골랐다고 적혀 있어 send-to-worker 가 후속 지시서를 사용법 오류로 거절한다
     setupEnded({ agent: 'claude', model: 'claude-opus-5-5', effort: 'medium', effective: { candidateOverride: { row: 'no-such-row', reason: '테스트용으로 없는 행' } } })
-    const r = notify()
+    const r = await notify()
     assert.equal(r.code, 2, r.both)
     assert.equal(existsSync(stateFile()), false)
   })
 
-  test('send-to-worker 가 1 이고 다시 띄운 흔적이 없으면 기록하지 않아 두 번째 실행이 다시 보낸다', () => {
+  test('send-to-worker 가 1 이고 다시 띄운 흔적이 없으면 기록하지 않아 두 번째 실행이 다시 보낸다', async () => {
     setupEnded()
     // 후속 지시가 거절되면 send-to-worker 가 relaunch: 를 내고 launch-worker 로 다시 띄운다. launch-worker 는 1 로 끝난다
     send({ reject: true })
-    const r = notify()
+    const r = await notify()
     assert.match(r.stdout, /ctx_old 에 보내지 못했다\(send-to-worker 종료 코드 1\)/)
-    notify()
+    await notify()
     assert.equal(sent().length, 2)
   })
 
-  test('send-to-worker 가 1 이어도 stdout 에 LAUNCHED 가 있으면 resumed 로 기록한다', () => {
+  test('send-to-worker 가 1 이어도 stdout 에 LAUNCHED 가 있으면 resumed 로 기록한다', async () => {
     setupEnded()
     hook(0)
     send({ reject: true })
     env.FAKE_OUT = `LAUNCHED ctx_new ${tmp}/feat`
-    const r = notify()
+    const r = await notify()
     assert.match(r.stdout, /ctx_old 에 알렸다\(다시 띄운 뒤 종료 코드 1 로 끝났다\)/)
     assert.equal(hookInputs()[0].action, 'resumed')
-    notify()
+    await notify()
     assert.equal(sent().length, 1)
   })
 
-  test('시작 확인 시간 초과는 사용자 판단을 알리고 다음 실행에 다시 보내지 않는다', () => {
+  test('시작 확인 시간 초과는 사용자 판단을 알리고 다음 실행에 다시 보내지 않는다', async () => {
     setupEnded()
     hook(0)
     send({ reject: true })
     env.FAKE_OUT = 'STALLED-START ctx_new worktree_creating watch=90s,no-signs-of-life'
-    const r = notify()
+    const r = await notify()
     assert.match(r.stdout, /^CONFLICT-STALLED 7 ctx_new worktree_creating .*사용자 판단 필요$/m)
     assert.equal(hookInputs()[0].action, 'stalled')
-    notify()
+    await notify()
     assert.equal(sent().length, 1)
   })
 
   // restart: 는 launch-worker 가 터미널 재사용을 거절한 뒤 터미널을 닫고 새로 띄우는 길이다. 그 결과 분류는 함수로 확인한다
-  test('send-to-worker 가 1 이고 stdout 에 restart: 만 있으면 보내지 못한 것으로 친다', () => {
+  test('send-to-worker 가 1 이고 stdout 에 restart: 만 있으면 보내지 못한 것으로 친다', async () => {
     assert.deepEqual(sentVerdict({ code: 1, stdout: 'restart: term_ctx_old 을 닫고 같은 워크트리에 새 worker 를 띄운다' }, false), { kind: 'failed' })
   })
 })
 
 describe('worker 를 찾지 못함', () => {
-  test('워크트리가 없으면 보내지 않고 CONFLICT-ORPHAN 과 action orphan, worker null 로 기록한다', () => {
+  test('워크트리가 없으면 보내지 않고 CONFLICT-ORPHAN 과 action orphan, worker null 로 기록한다', async () => {
     const feat = branch('feat', { 'a.txt': '1\nfeat\n3\n' })
     advanceMain({ 'a.txt': '1\nmain\n3\n' })
     git(repo, 'worktree', 'remove', '--force', feat.path)
     prs([7, 'feat', feat.head])
     hook(0)
-    const r = notify()
+    const r = await notify()
     assert.equal(r.code, 1, r.both)
     assert.match(r.stdout, /^CONFLICT-ORPHAN 7 워크트리 없음/m)
     assert.deepEqual(sent(), [])
     const [input] = hookInputs()
     assert.equal(input.action, 'orphan')
     assert.equal(input.worker, null)
-    assert.match(notify().stdout, /이미 알렸다\(orphan\)/)
+    assert.match((await notify()).stdout, /이미 알렸다\(orphan\)/)
   })
 
-  test('그 워크트리의 dispatch 가 없으면 orphan 이다', () => {
+  test('그 워크트리의 dispatch 가 없으면 orphan 이다', async () => {
     setupConflict()
     workers()
-    const r = notify()
+    const r = await notify()
     assert.match(r.stdout, /^CONFLICT-ORPHAN 7 그 워크트리의 dispatch 없음/m)
     assert.deepEqual(sent(), [])
   })
 
-  test('worker 목록을 읽지 못하면 알리지도 기록하지도 않는다', () => {
+  test('worker 목록을 읽지 못하면 알리지도 기록하지도 않는다', async () => {
     setupConflict()
     writeFileSync(join(tmp, 'state.json'), JSON.stringify({ orca_fails: true }))
-    const r = notify()
+    const r = await notify()
     assert.equal(r.code, 1, r.both)
     assert.match(r.stdout, /worker 목록을 읽지 못해 알리지 않았다/)
     assert.deepEqual(sent(), [])
@@ -633,28 +636,28 @@ describe('worker 를 찾지 못함', () => {
 })
 
 describe('그 밖', () => {
-  test('다른 작성자의 PR 은 줄도 알림도 없고, 그것만 충돌하면 0 이다', () => {
+  test('다른 작성자의 PR 은 줄도 알림도 없고, 그것만 충돌하면 0 이다', async () => {
     const feat = branch('feat', { 'a.txt': '1\nfeat\n3\n' })
     advanceMain({ 'a.txt': '1\nmain\n3\n' })
     prs([7, 'feat', feat.head, 'someone'])
     workers({ id: 'ctx_live', status: 'dispatched', path: feat.path })
-    const r = notify()
+    const r = await notify()
     assert.equal(r.code, 0, r.both)
     assert.doesNotMatch(r.stdout, /#7/)
     assert.deepEqual(sent(), [])
   })
 
-  test('--dry-run 은 지시서, 기록 파일, 핸들러 실행을 남기지 않는다', () => {
+  test('--dry-run 은 지시서, 기록 파일, 핸들러 실행을 남기지 않는다', async () => {
     const path = setupConflict()
     hook(0)
     commonSpec()
-    let r = notify('--dry-run')
+    let r = await notify('--dry-run')
     assert.equal(r.code, 1, r.both)
     assert.match(r.stdout, /ctx_live 에 알릴 것: PR #7/)
     workers({ id: 'ctx_old', status: 'completed', path })
     mkdirSync(join(repo, '.orch/state/launched-workers'), { recursive: true })
     writeFileSync(join(repo, '.orch/state/launched-workers/ctx_old.json'), JSON.stringify({ dispatch: 'ctx_old', worktree: path, agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }))
-    r = notify('--dry-run')
+    r = await notify('--dry-run')
     assert.match(r.stdout, /ctx_old 에 이어 쓸 것: .*spec-conflict-7\.md/)
     assert.deepEqual(sent(), [])
     assert.deepEqual(specFiles(), [])
@@ -662,78 +665,88 @@ describe('그 밖', () => {
     assert.deepEqual(hookInputs(), [])
   })
 
-  test('pr-conflict 가 1 로 끝나면 HOOK-FAIL 줄이 나고 종료 코드는 1 그대로다', () => {
+  test('pr-conflict 가 1 로 끝나면 HOOK-FAIL 줄이 나고 종료 코드는 1 그대로다', async () => {
     setupConflict()
     hook(1)
-    const r = notify()
+    const r = await notify()
     assert.equal(r.code, 1, r.both)
     assert.match(r.stdout, /^HOOK-FAIL pr-conflict 1$/m)
     assert.equal(sent().length, 1)
   })
 
-  test('충돌이 없으면 0 이다', () => {
+  test('충돌이 없으면 0 이다', async () => {
     const other = branch('other', { 'd.txt': 'd\n' })
     prs([8, 'other', other.head])
-    const r = notify()
+    const r = await notify()
     assert.equal(r.code, 0, r.both)
     assert.match(r.stdout, /충돌한 열린 PR 이 없다/)
   })
 
-  test('짧은 출력에서 충돌이 없으면 NO-CONFLICT 다', () => {
+  test('짧은 출력에서 충돌이 없으면 NO-CONFLICT 다', async () => {
     const other = branch('other', { 'd.txt': 'd\n' })
     prs([8, 'other', other.head])
     env.ORCH_OUTPUT = 'short'
     try {
-      assert.match(notify().stdout.trim(), /^NO-CONFLICT main [0-9a-f]{8}$/)
+      assert.match((await notify()).stdout.trim(), /^NO-CONFLICT main [0-9a-f]{8}$/)
     } finally {
       delete env.ORCH_OUTPUT
     }
   })
 
-  test('gh 가 실패하면 2 다', () => {
+  test('gh 가 실패하면 2 다', async () => {
     prs()
     env.GH_FAILS = '1'
-    assert.equal(notify().code, 2)
+    assert.equal((await notify()).code, 2)
   })
 })
 
-describe('실제 notify CLI 대표 경계', () => {
-  test('help 와 인자 오류의 출력·종료 코드', () => {
-    const help = notifyWith(SCRIPT, ['--help'])
+describe('충돌 알림 명령 진입 경로', () => {
+  test('help 와 인자 오류의 출력·종료 코드', async () => {
+    const entry = await throughEntry((start) => orch(['queue', 'conflicts', '--help'], start), tmp)
+    assert.equal(entry.code, 0, entry.stderr)
+    assert.equal(entry.started[0].script, 'queue/notify-conflicts.ts')
+    assert.ok(entry.started[0].args.includes('--help'))
+    const help = await notify('--help')
     assert.equal(help.code, 0, help.both)
     assert.match(help.stdout, /사용법:/)
-    const bad = notifyWith(SCRIPT, ['--unknown-option'])
+    const bad = await notify('--unknown-option')
     assert.equal(bad.code, 2)
     assert.match(bad.stderr, /사용법:/)
   })
 
-  // GitHub 에 닿는 경계는 실행기를 프로세스로 띄워 메모리 모델로 본다
-  test('충돌 없음은 0, 충돌과 알림은 1, 조회 실패는 2 다', () => {
+  test('충돌 없음은 0, 충돌과 알림은 1, 조회 실패는 2 다', async () => {
     prs()
-    const clear = notifyWith(FUNCTION_SCRIPT, [])
+    const clear = await notify()
     assert.equal(clear.code, 0, clear.both)
     assert.match(clear.stdout, /충돌한 열린 PR 이 없다/)
     setupConflict()
-    const conflict = notifyWith(FUNCTION_SCRIPT, [])
+    const conflict = await notify()
     assert.equal(conflict.code, 1, conflict.both)
     assert.match(conflict.stdout, /#7 CONFLICTING feat: a\.txt/)
     env.GH_FAILS = '1'
-    assert.equal(notifyWith(FUNCTION_SCRIPT, []).code, 2)
+    assert.equal((await notify()).code, 2)
   })
 })
 
 // 계약 머리 자동 합치기(lib/pr/contract-merge.ts). 상주 루프의 충돌 처리도 같은 resolveConflict 를 쓴다
 describe('계약 머리 자동 합치기', () => {
   function contracts(command: string): void {
+    mergeCommand = command
     mkdirSync(join(repo, '.orch'), { recursive: true })
     writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ contracts: { merge_command: command, paths: ['^a\\.txt$'] } }))
   }
 
-  test('충돌 파일이 모두 계약 파일이면 합쳐 push 하고 worker 에게 알리지 않는다', () => {
+  test('충돌 파일이 모두 계약 파일이면 합쳐 push 하고 worker 에게 알리지 않는다', async () => {
     const path = setupConflict()
     contracts("printf '1\\nboth\\n3\\n' > a.txt && git add a.txt")
+    mergeResult = (cwd) => {
+      writeFileSync(join(cwd, 'a.txt'), '1\nboth\n3\n')
+      const added = runGit(['git', 'add', 'a.txt'], { cwd })
+      assert.equal(added.code, 0, added.stderr)
+      return { code: 0, stdout: '' }
+    }
     const before = git(path, 'rev-parse', 'HEAD')
-    const r = notify()
+    const r = await notify()
     assert.match(r.stdout, /^CONTRACT-MERGED 7 [0-9a-f]{8}$/m, r.both)
     assert.deepEqual(sent(), [])
     assert.equal(existsSync(stateFile()), false, '알린 기록을 남기지 않는다')
@@ -751,37 +764,39 @@ describe('계약 머리 자동 합치기', () => {
     )
   })
 
-  test('명령이 풀지 못하면 CONTRACT-MERGE-FAIL 을 내고 지금처럼 worker 에게 알린다', () => {
+  test('명령이 풀지 못하면 CONTRACT-MERGE-FAIL 을 내고 지금처럼 worker 에게 알린다', async () => {
     setupConflict()
     contracts('echo 본문 충돌이 남았다; exit 1')
-    const r = notify()
+    mergeResult = () => ({ code: 1, stdout: '본문 충돌이 남았다\n' })
+    const r = await notify()
     assert.match(r.stdout, /^CONTRACT-MERGE-FAIL 7 합치기 명령이 종료 코드 1 로 끝났다$/m, r.both)
     assert.match(r.stdout, /본문 충돌이 남았다/)
     assert.equal(sent().length, 1)
     assert.equal(git(repo, 'ls-remote', 'origin', 'refs/heads/feat').split('\t')[0], git(repo, 'rev-parse', 'feat'))
   })
 
-  test('명령이 0 으로 끝나도 충돌 표시가 남으면 push 하지 않는다', () => {
+  test('명령이 0 으로 끝나도 충돌 표시가 남으면 push 하지 않는다', async () => {
     setupConflict()
     contracts('git add a.txt')
-    const r = notify()
+    mergeResult = (cwd) => runGit(['git', 'add', 'a.txt'], { cwd })
+    const r = await notify()
     assert.match(r.stdout, /^CONTRACT-MERGE-FAIL 7 충돌 표시가 남았다: a\.txt$/m, r.both)
     assert.equal(sent().length, 1)
   })
 
-  test('계약 파일이 아닌 충돌이면 합치지 않는다', () => {
+  test('계약 파일이 아닌 충돌이면 합치지 않는다', async () => {
     setupConflict()
     mkdirSync(join(repo, '.orch'), { recursive: true })
     writeFileSync(join(repo, '.orch/config.json'), JSON.stringify({ contracts: { merge_command: 'exit 0', paths: '^contracts/' } }))
-    const r = notify()
+    const r = await notify()
     assert.doesNotMatch(r.stdout, /CONTRACT-MERGE/, r.both)
     assert.equal(sent().length, 1)
   })
 
-  test('--dry-run 은 합칠 것만 낸다', () => {
+  test('--dry-run 은 합칠 것만 낸다', async () => {
     setupConflict()
     contracts('exit 0')
-    const r = notify('--dry-run')
+    const r = await notify('--dry-run')
     assert.match(r.stdout, /^CONTRACT-MERGE 7 합칠 것: a\.txt$/m, r.both)
     assert.equal(git(repo, 'ls-remote', 'origin', 'refs/heads/feat').split('\t')[0], git(repo, 'rev-parse', 'feat'))
   })

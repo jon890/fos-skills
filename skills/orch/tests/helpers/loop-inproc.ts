@@ -11,6 +11,7 @@ import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { orchContext, orchOutput, takeEntrySignals } from '../../scripts/lib/bundle.ts'
 import { withReferenceSpawn } from '../../scripts/lib/config-reference-stamp.ts'
+import { withProbe } from '../../scripts/lib/distribution/multi-mac-policy.ts'
 import { run } from '../../scripts/lib/proc.ts'
 import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 import type { RunOptions, RunResult, Runner } from '../../scripts/lib/proc.ts'
@@ -87,16 +88,22 @@ export function chain(...parts: ((refuse: Runner) => Runner)[]): CallRunner {
   return (argv, opts, refuse) => parts.reduceRight<Runner>((next, part) => part(next), refuse)(argv, opts)
 }
 
-// 제품 코드가 run 을 거치지 않고 띄우는 두 자리도 runner 로 보낸다. 보드 위치를 찾는 git(modules/kit/git-exec.ts)과
-// 루프가 시작할 때 띄우는 설정 참고 파일 생성기(lib/config-reference-stamp.ts 의 refreshInChild)다. 생성기는 `node <스크립트> --repo <저장소>` 로 runner 에 온다
+// 보드 위치를 찾는 git, 인계 정책의 외부 명령, 설정 참고 파일 생성기도 runner 에서 답한다.
 function viaRun<T>(action: () => T): T {
   const reference = ((command: string, args: readonly string[]) => {
     const done = run([command, ...args])
     return { pid: 0, output: [], stdout: '', stderr: '', status: done.code, signal: null }
   }) as unknown as Parameters<typeof withReferenceSpawn>[0]
-  return withGitExec(
-    (args, opts) => run(['git', ...args], { cwd: opts.cwd, input: opts.input }),
-    () => withReferenceSpawn(reference, action),
+  return withProbe(
+    (command, args, opts) => {
+      const result = run([command, ...args], { cwd: opts.cwd, timeoutMs: opts.timeout, maxBuffer: opts.maxBuffer })
+      return { status: result.code, stdout: result.stdout }
+    },
+    () =>
+      withGitExec(
+        (args, opts) => run(['git', ...args], { cwd: opts.cwd, input: opts.input }),
+        () => withReferenceSpawn(reference, action),
+      ),
   )
 }
 

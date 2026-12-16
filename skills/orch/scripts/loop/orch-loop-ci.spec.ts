@@ -1,31 +1,29 @@
-// orch-loop.ts 의 CI 감시를 가짜 gh, orca, send-to-worker 로 본다. GitHub 와 Orca 에는 닿지 않는다.
-// --foreground --once 를 여러 번 돌린다. 한 번이 틱 하나이고, 루프 상태(loop.json 의 ci)가 다음 실행으로 이어진다.
-// 테스트 진입점(fixtures/orch-loop-run.ts)은 틱 자식을 같은 프로세스에서 돌린다. 틱 자식의 종료 코드를 보는 preload 테스트는 orch-loop.ts 를 띄운다.
-// 부모 루프는 파일마다 하나 띄운 서버에서 돈다. loop.json 과 잠금에 서버 pid 가 적히고 모듈 상태가 다음 테스트로 넘어가므로, pid, 잠금, 새 프로세스 상태를 보는 테스트는 실제로 띄운다.
-// 가짜 gh 는 실행마다 테스트가 정한 PR 목록(롤업 포함)과 저장소 규칙을 낸다. 가짜 send-to-worker 는 받은 인자를 파일에 적고 정한 코드로 끝난다.
-// ci-passed, ci-failed 핸들러는 작업 폴더의 .orch/hooks/ 에 두고 stdin 을 파일에 적게 해서 받은 입력을 본다.
+// CI 감시를 루프 함수로 실행한다. GitHub와 git은 메모리 모델이 답하고, Orca와 핸들러는 받은 요청을 기록한다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
-import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { basename, dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, test } from 'node:test'
 import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
-import { scriptServer } from '../../tests/fixtures/script-server.ts'
 import type { FakeBin } from '../../tests/fixtures/fake-bin.ts'
 import { memoryCalls, writeMemorySpec } from '../../tests/fixtures/github-spec.ts'
-import type { MemorySpec } from '../../tests/fixtures/github-memory-main.ts'
+import type { MemorySpec } from '../../tests/fixtures/github-spec.ts'
 import type { MemoryFailure, MemoryState } from '../../tests/fixtures/github-memory-model.ts'
-import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
-import { loopRepo } from '../../tests/fixtures/orch-loop-repo.ts'
-import { writeRecord } from '../lib/distribution/handoff-records.ts'
 import { REPO_CONFIG } from '../../tests/fixtures/multi-mac.ts'
 import { queuedNotices } from '../../tests/fixtures/queued-notices.ts'
 import { withoutFollowUpTurn } from '../core/follow-up-turn.ts'
+import { withLocker } from '../lib/flock.ts'
+import { writeRecord } from '../lib/distribution/handoff-records.ts'
+import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 
-const FUNCTION_SCRIPT = fileURLToPath(new URL('../../tests/fixtures/orch-loop-run.ts', import.meta.url))
+import { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
+import { inProcessTick } from '../../tests/helpers/loop-inproc.ts'
+import { memoryLoopRepo, must, tickCall } from '../../tests/helpers/loop-tick.ts'
+import { runBody } from '../../tests/fixtures/node-body.ts'
+import type { TickOptions } from '../../tests/helpers/loop-tick.ts'
+import type { TickRunner } from './lifecycle.ts'
+
 const HEAD_A = 'a'.repeat(40)
 const HEAD_B = 'b'.repeat(40)
 
@@ -62,81 +60,36 @@ else if (sub === 'check' || sub === 'inbox') reply({ messages: [] })
 else reply({})
 `
 
-// 받은 인자를 <이름>.jsonl 에 적고 <이름>.json 의 code 로 끝나는 가짜 명령
-function fakeScript(name: string): string {
-  return `import { appendFileSync, existsSync, readFileSync } from 'node:fs'
-const dir = process.env.FAKE_DIR
-appendFileSync(dir + '/${name}.jsonl', JSON.stringify(process.argv.slice(2)) + '\\n')
-const st = existsSync(dir + '/${name}.json') ? JSON.parse(readFileSync(dir + '/${name}.json', 'utf8')) : {}
-process.exitCode = st.code ?? 0
-`
-}
-
-function handler(event: string): string {
-  return `import { appendFileSync, readFileSync } from 'node:fs'
-appendFileSync(process.env.RECEIVED_DIR + '/${event}.jsonl', readFileSync(0, 'utf8') + '\\n')
-`
-}
-
-// 틱 자식(--tick)이 결과 줄을 다 낸 뒤 TICK_EXIT_CODE 로 끝나게 하는 preload. exit 리스너에서 바꾼 종료 코드가 프로세스의 종료 코드가 된다
-const PRELOAD = `if (process.argv.some((a) => a.endsWith('orch-loop.ts') || a.endsWith('orch-loop-run.ts')) && process.argv.includes('--tick')) {
-  process.on('exit', () => {
-    process.exitCode = Number(process.env.TICK_EXIT_CODE)
-  })
-}
-`
-
 type Json = Record<string, unknown>
 
-let binDir: string
 let tmp: string
 let repo: string
 let env: NodeJS.ProcessEnv
 let gh: FakeBin
-
-before(() => {
-  binDir = realpathSync(mkdtempSync(join(tmpdir(), 'orch-loop-ci-bin-')))
-  linkBin(binDir, 'orca', FAKE_ORCA.replace(/^#![^\n]*\n/, ''))
-  writeFileSync(join(binDir, 'sweep.ts'), fakeScript('sweep'))
-  writeFileSync(join(binDir, 'preload.mjs'), PRELOAD)
-})
-after(() => rmSync(binDir, { recursive: true, force: true }))
-
-function git(args: string[], cwd = repo): void {
-  const done = spawnSync('git', args, { cwd, encoding: 'utf8', env })
-  assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`)
-}
+let git: MemoryGit
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-loop-ci-')))
   repo = join(tmp, 'repo')
   mkdirSync(join(tmp, 'received'), { recursive: true })
+  git = new MemoryGit()
   gh = fakeBin(tmp, 'gh', [])
   env = {
     ...process.env,
-    PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
-    ORCA: join(binDir, 'orca'),
+    ORCA: join(tmp, 'orca'),
     GH: gh.path,
     GITHUB_MEMORY: join(tmp, 'github-memory.json'),
     GITHUB_MEMORY_CALLS: join(tmp, 'github-calls.jsonl'),
-    CLEANUP_SWEEP: join(binDir, 'sweep.ts'),
+    CLEANUP_SWEEP: join(tmp, 'sweep.ts'),
     FAKE_DIR: tmp,
     ORCH_MACHINE_DIR: join(tmp, 'machine'),
-    RECEIVED_DIR: join(tmp, 'received'),
-    // 임시 폴더 위의 git 저장소를 올라가 찾지 않게 막는다
-    GIT_CEILING_DIRECTORIES: tmp,
-    GIT_AUTHOR_NAME: 't',
-    GIT_AUTHOR_EMAIL: 't@example.com',
-    GIT_COMMITTER_NAME: 't',
-    GIT_COMMITTER_EMAIL: 't@example.com',
   }
   delete env.ORCH_DIR
-  delete env.ORCH_LOOP_ALIVE_SEC
+  env.ORCH_LOOP_ALIVE_SEC = undefined
   // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
   delete env.ORCA_TERMINAL_HANDLE
   delete env.NODE_OPTIONS
-  // origin 도 복사하고 충돌 확인의 fetch 는 실제 git 을 쓴다.
-  loopRepo(repo)
+  memoryLoopRepo(git, repo)
   writeFileSync(join(tmp, 'orca.json'), JSON.stringify({}))
   hook('ci-passed')
   hook('ci-failed')
@@ -154,7 +107,7 @@ function orchFile(...parts: string[]): string {
 }
 
 function hook(event: string): void {
-  write(orchFile('hooks', `${event}.ts`), handler(event))
+  write(orchFile('hooks', `${event}.ts`), '')
 }
 
 function config(value: Json): void {
@@ -197,24 +150,31 @@ function portCalls(method: string): { method: string; args: unknown[] }[] {
   return memoryCalls(env.GITHUB_MEMORY_CALLS!).filter((call) => call.method === method)
 }
 
-// 파일마다 하나 띄운 서버에서 --foreground --once 를 돈다. 호출마다 node 를 띄우고 루프 모듈을 읽는 시간을 줄인다
-const server = scriptServer(FUNCTION_SCRIPT)
-
-// preload(NODE_OPTIONS)를 쓰면 진입점(orch-loop-run.ts)을 실제로 띄워 틱 자식도 새 프로세스로 돈다. GitHub 는 그 자식도 메모리 모델이 답한다
-function once(extra: NodeJS.ProcessEnv = {}): void {
-  const args = ['--repo', repo, '--run', 'r', '--foreground', '--once']
-  if (!extra.NODE_OPTIONS) {
-    const r = server.call(args, { env: { ...env, ...extra }, cwd: tmp })
-    assert.equal(r.code, 0, r.stdout + r.stderr)
-    return
+async function loop(args: string[], tick?: TickRunner): Promise<void> {
+  const hook: TickOptions['hook'] = async (argv, opts) => {
+    const event = basename(argv.at(-1) ?? '', '.ts')
+    assert.ok(['ci-passed', 'ci-failed'].includes(event), event)
+    appendFileSync(join(tmp, 'received', `${event}.jsonl`), opts.input + '\n')
+    return { code: 0, stdout: '', stderr: '' }
   }
-  const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, ...args], {
-    env: { ...env, LOOP_CHILD_TICK: '1', ...extra },
-    cwd: tmp,
-    encoding: 'utf8',
-    timeout: 60_000,
-  })
-  assert.equal(done.status, 0, done.stdout + done.stderr)
+  const result = await withLocker(
+    async (_file, action) => action(),
+    () =>
+      tickCall(git, ['--repo', repo, ...args], {
+        env,
+        cwd: tmp,
+        tick,
+        hook,
+        orca: (args) => runBody(FAKE_ORCA, [env.ORCA!, ...args]),
+        extra: (argv, opts) => (argv[0] === gh.path ? runBody(readFileSync(gh.path, 'utf8'), argv, opts) : undefined),
+      }),
+  )
+  assert.deepEqual(result.spawned, [], result.stdout + result.stderr)
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+}
+
+function once(tick?: TickRunner): Promise<void> {
+  return loop(['--run', 'r', '--foreground', '--once'], tick)
 }
 
 function jsonl(file: string): Json[] {
@@ -260,13 +220,13 @@ function ruleCalls(): number {
 // 브랜치 feat-<n> 의 워크트리를 만들고 그 워크트리의 worker-list 행을 가짜 orca 에 둔다
 function worker(number: number, status: string): string {
   const path = join(tmp, `wt-${number}`)
-  git(['worktree', 'add', '-q', '-b', `feat-${number}`, path])
+  must(git, ['worktree', 'add', '-q', '-b', `feat-${number}`, path], repo)
   writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ workers: [{ resource: { worktreeId: `wt::${path}` }, dispatchId: 'd1', dispatchStatus: status, taskId: 't1' }] }))
   return path
 }
 
 describe('여러 Run', () => {
-  test('실패한 PR 의 worker 를 띄운 Run 이 주 Run 이 아니면 그 Run 으로 보내고 CI-FAILED 는 그 Run 의 알림 파일에만 쓴다', () => {
+  test('실패한 PR 의 worker 를 띄운 Run 이 주 Run 이 아니면 그 Run 으로 보내고 CI-FAILED 는 그 Run 의 알림 파일에만 쓴다', async () => {
     const path = worker(1, 'running')
     const row = { resource: { worktreeId: `wt::${path}` }, dispatchId: 'd1', dispatchStatus: 'running', taskId: 't1' }
     writeFileSync(join(tmp, 'orca.json'), JSON.stringify({ workers_by_run: { r: [], B: [row] } }))
@@ -275,13 +235,7 @@ describe('여러 Run', () => {
     writeFileSync(orchFile('state', 'loop-runs', 'B.json'), JSON.stringify({ run: 'B', specs_dir: null, registered_at: '2026-01-02T00:00:00Z' }))
     github([pr(1, [check('test', 'FAILURE')])])
     // 새로 뜬 루프는 앞 루프의 등록을 지우므로 등록된 Run 을 맡는 틱 자식을 바로 돌린다
-    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', FUNCTION_SCRIPT, '--repo', repo, '--tick', '--tick-number', '1'], {
-      env,
-      cwd: tmp,
-      encoding: 'utf8',
-      timeout: 60_000,
-    })
-    assert.equal(done.status, 0, done.stdout + done.stderr)
+    await loop(['--tick', '--tick-number', '1'])
     const [sent] = sends()
     assert.deepEqual([sent.dispatch, sent.run], ['d1', 'B'])
     assert.deepEqual(
@@ -294,11 +248,11 @@ describe('여러 Run', () => {
 })
 
 describe('알림 한 번', () => {
-  test('상대 맥 PR 의 CI 실패 상태는 남기고 worker 메시지와 알림과 이벤트는 보내지 않는다', () => {
+  test('상대 맥 PR 의 CI 실패 상태는 남기고 worker 메시지와 알림과 이벤트는 보내지 않는다', async () => {
     worker(1, 'running')
     write(orchFile('peer-boundary.json'), JSON.stringify(REPO_CONFIG))
     github([pr(1, [check('test', 'FAILURE')])])
-    once()
+    await once()
 
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed', peerSkipped: true } })
     assert.deepEqual(sends(), [])
@@ -309,28 +263,32 @@ describe('알림 한 번', () => {
     assert.deepEqual(received('ci-failed'), [])
   })
 
-  test('실패한 상대 맥 PR을 인계받으면 같은 HEAD의 실패를 한 번 알린다', () => {
+  test('실패한 상대 맥 PR을 인계받으면 같은 HEAD의 실패를 한 번 알린다', async () => {
     worker(1, 'running')
     write(orchFile('peer-boundary.json'), JSON.stringify(REPO_CONFIG))
     github([pr(1, [check('test', 'FAILURE')])])
-    once()
+    await once()
 
-    writeRecord(repo, {
-      version: 1,
-      id: 'ho-20261208000000-in',
-      role: 'receive',
-      state: 'claimed',
-      issue: 'https://github.com/o/r/issues/10',
-      item: 'item',
-      peer: REPO_CONFIG.peers[0],
-      branch: 'feat-1',
-      commit: HEAD_A,
-      summary: '',
-      messages: [],
-      updatedAt: '',
-    })
-    once()
-    once()
+    withGitExec(
+      (args, opts) => git.run(args, opts),
+      () =>
+        writeRecord(repo, {
+          version: 1,
+          id: 'ho-20261208000000-in',
+          role: 'receive',
+          state: 'claimed',
+          issue: 'https://github.com/o/r/issues/10',
+          item: 'item',
+          peer: REPO_CONFIG.peers[0],
+          branch: 'feat-1',
+          commit: HEAD_A,
+          summary: '',
+          messages: [],
+          updatedAt: '',
+        }),
+    )
+    await once()
+    await once()
 
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed' } })
     assert.equal(sends().length, 1)
@@ -343,10 +301,10 @@ describe('알림 한 번', () => {
     assert.equal(received('ci-failed').length, 1)
   })
 
-  test('같은 HEAD 의 실패를 두 틱 연속 보면 ci-failed 와 CI-FAILED 는 한 번이다', () => {
+  test('같은 HEAD 의 실패를 두 틱 연속 보면 ci-failed 와 CI-FAILED 는 한 번이다', async () => {
     github([pr(1, [check('test', 'FAILURE')])])
-    once()
-    once()
+    await once()
+    await once()
     assert.equal(received('ci-failed').length, 1)
     assert.deepEqual(
       events().map((line) => [line.kind, line.pr]),
@@ -355,14 +313,14 @@ describe('알림 한 번', () => {
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed' } })
   })
 
-  test('틱 자식이 결과 줄을 낸 뒤 3 으로 끝나도 ci 가 남고 다음 틱이 같은 실패를 다시 알리지 않는다', () => {
+  test('틱 자식이 결과 줄을 낸 뒤 3 으로 끝나도 ci 가 남고 다음 틱이 같은 실패를 다시 알리지 않는다', async () => {
     github([pr(1, [check('test', 'FAILURE')])])
-    once({ NODE_OPTIONS: `--import=${join(binDir, 'preload.mjs')}`, TICK_EXIT_CODE: '3' })
+    await once(async (args, opts) => ({ ...(await inProcessTick(args, opts)), code: 3 }))
     const first = JSON.parse(readFileSync(orchFile('state', 'loop.json'), 'utf8')) as Json
     assert.deepEqual(first.ci, { 1: { head: HEAD_A, state: 'failed' } })
     assert.equal((first.errors as Json)['tick@r'], '종료 코드 3')
     assert.ok(!Number.isNaN(Date.parse(String(first.last_tick))), String(first.last_tick))
-    once()
+    await once()
     assert.equal(received('ci-failed').length, 1)
     assert.deepEqual(
       events().map((line) => [line.kind, line.text]),
@@ -374,20 +332,20 @@ describe('알림 한 번', () => {
     assert.equal(((JSON.parse(readFileSync(orchFile('state', 'loop.json'), 'utf8')) as Json).errors as Json)['tick@r'], null)
   })
 
-  test('실패한 PR 에 새 HEAD 가 와서 다시 실패하면 한 번 더 알린다', () => {
+  test('실패한 PR 에 새 HEAD 가 와서 다시 실패하면 한 번 더 알린다', async () => {
     github([pr(1, [check('test', 'FAILURE')])])
-    once()
+    await once()
     github([pr(1, [check('test', 'FAILURE')], { headRefOid: HEAD_B })])
-    once()
+    await once()
     assert.equal(received('ci-failed').length, 2)
     assert.equal(events().filter((line) => line.kind === 'CI-FAILED').length, 2)
     assert.deepEqual(loopCi(), { 1: { head: HEAD_B, state: 'failed' } })
   })
 
-  test('필수 체크가 모두 통과하면 ci-passed 한 번이고 알림 파일에 줄이 없다. 입력은 pr, checks, required 다', () => {
+  test('필수 체크가 모두 통과하면 ci-passed 한 번이고 알림 파일에 줄이 없다. 입력은 pr, checks, required 다', async () => {
     github([pr(1, [check('test', 'SUCCESS')])])
-    once()
-    once()
+    await once()
+    await once()
     const inputs = received('ci-passed')
     assert.equal(inputs.length, 1)
     assert.deepEqual(inputs[0].pr, { number: 1, title: 'PR 1', branch: 'feat-1', head: HEAD_A, author: 'me', draft: false, url: 'https://github.com/o/r/pull/1' })
@@ -398,24 +356,24 @@ describe('알림 한 번', () => {
     assert.deepEqual(events(), [])
   })
 
-  test('같은 HEAD 에서 실패한 체크를 다시 돌려 통과하면 ci-passed 를 낸다', () => {
+  test('같은 HEAD 에서 실패한 체크를 다시 돌려 통과하면 ci-passed 를 낸다', async () => {
     github([pr(1, [check('test', 'FAILURE')])])
-    once()
+    await once()
     github([pr(1, [check('test', 'SUCCESS')])])
-    once()
+    await once()
     assert.equal(received('ci-failed').length, 1)
     assert.equal(received('ci-passed').length, 1)
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'passed' } })
   })
 
-  test('체크가 하나도 없는 PR 은 저장소 설정을 켰을 때 ci-passed 를 낸다', () => {
+  test('체크가 하나도 없는 PR 은 저장소 설정을 켰을 때 ci-passed 를 낸다', async () => {
     github([pr(1, [])], [])
-    once()
+    await once()
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'pending' } })
     assert.deepEqual(received('ci-passed'), [])
 
     config({ queue: { allow_no_checks: true } })
-    once()
+    await once()
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'passed' } })
     assert.deepEqual(
       received('ci-passed').map(({ checks, required }) => [checks, required]),
@@ -423,9 +381,9 @@ describe('알림 한 번', () => {
     )
   })
 
-  test('필수가 아닌 체크가 실패하면 ci-failed 이고 CI-FAILED 에 그 체크 이름이 있다', () => {
+  test('필수가 아닌 체크가 실패하면 ci-failed 이고 CI-FAILED 에 그 체크 이름이 있다', async () => {
     github([pr(1, [check('test', 'SUCCESS'), check('extra', 'FAILURE')])])
-    once()
+    await once()
     assert.deepEqual(received('ci-passed'), [])
     const inputs = received('ci-failed')
     assert.equal(inputs.length, 1)
@@ -436,20 +394,20 @@ describe('알림 한 번', () => {
     )
   })
 
-  test('필수 체크 하나가 아직 나타나지 않았으면 이벤트가 없다', () => {
+  test('필수 체크 하나가 아직 나타나지 않았으면 이벤트가 없다', async () => {
     github([pr(1, [check('test', 'SUCCESS')])], ['lint', 'test'])
-    once()
+    await once()
     assert.deepEqual(received('ci-passed'), [])
     assert.deepEqual(received('ci-failed'), [])
     assert.deepEqual(events(), [])
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'pending' } })
   })
 
-  test('닫힌 PR 의 항목은 빠진다', () => {
+  test('닫힌 PR 의 항목은 빠진다', async () => {
     github([pr(1, [check('test', 'FAILURE')]), pr(2, [check('test', 'SUCCESS')])])
-    once()
+    await once()
     github([pr(2, [check('test', 'SUCCESS')])])
-    once()
+    await once()
     assert.deepEqual(loopCi(), { 2: { head: HEAD_A, state: 'passed' } })
   })
 })
@@ -464,10 +422,10 @@ describe('리뷰 계정 한도', () => {
   const runs = (...found: Json[]): Extra => ({ state: { checkRuns: Object.assign({}, ...found) } })
   const QUOTA = "You've hit your weekly limit · resets 6am"
 
-  test('리뷰 체크가 한도로만 실패하면 worker 에게 고치라고 보내지 않고 한도와 초기화 시각을 알린다', () => {
+  test('리뷰 체크가 한도로만 실패하면 worker 에게 고치라고 보내지 않고 한도와 초기화 시각을 알린다', async () => {
     worker(1, 'running')
     github([pr(1, [check('test', 'SUCCESS'), reviewCheck(101)])], undefined, 0, runs(summary(101, QUOTA)))
-    once()
+    await once()
     assert.deepEqual(sends(), [])
     assert.deepEqual(
       events().map((line) => [line.kind, line.text]),
@@ -476,11 +434,11 @@ describe('리뷰 계정 한도', () => {
     assert.equal(received('ci-failed').length, 1)
   })
 
-  test('알려진 리뷰 장애로 다른 PR 과 새 HEAD 가 또 한도로 실패하면 다시 알리지 않는다', () => {
+  test('알려진 리뷰 장애로 다른 PR 과 새 HEAD 가 또 한도로 실패하면 다시 알리지 않는다', async () => {
     github([pr(1, [reviewCheck(111)])], undefined, 0, runs(summary(111, QUOTA)))
-    once()
+    await once()
     github([pr(1, [reviewCheck(112)], { headRefOid: HEAD_B }), pr(2, [reviewCheck(113)])], undefined, 0, runs(summary(112, QUOTA), summary(113, QUOTA)))
-    once()
+    await once()
     assert.deepEqual(
       events().map((line) => [line.kind, line.pr]),
       [['CI-FAILED', 1]],
@@ -489,15 +447,15 @@ describe('리뷰 계정 한도', () => {
     assert.equal((JSON.parse(readFileSync(orchFile('state', 'review-outage.json'), 'utf8')) as Json).key, '6am')
   })
 
-  test('초기화 시각이 다르거나 기록이 오래되면 새 리뷰 장애로 다시 알린다', () => {
+  test('초기화 시각이 다르거나 기록이 오래되면 새 리뷰 장애로 다시 알린다', async () => {
     github([pr(1, [reviewCheck(121)])], undefined, 0, runs(summary(121, QUOTA)))
-    once()
+    await once()
     github([pr(1, [reviewCheck(122)], { headRefOid: HEAD_B })], undefined, 0, runs(summary(122, "You've hit your weekly limit · resets 9am")))
-    once()
+    await once()
     const file = orchFile('state', 'review-outage.json')
     writeFileSync(file, JSON.stringify({ key: '9am', at: new Date(Date.now() - 13 * 3600 * 1000).toISOString() }))
     github([pr(1, [reviewCheck(123)])], undefined, 0, runs(summary(123, "You've hit your weekly limit · resets 9am")))
-    once()
+    await once()
     assert.deepEqual(
       events().map((line) => line.text),
       [
@@ -508,18 +466,18 @@ describe('리뷰 계정 한도', () => {
     )
   })
 
-  test('한도 실패만 있던 HEAD 에서 뒤에 다른 체크가 실패하면 그 실패를 worker 에게 보낸다', () => {
+  test('한도 실패만 있던 HEAD 에서 뒤에 다른 체크가 실패하면 그 실패를 worker 에게 보낸다', async () => {
     worker(1, 'running')
     const rules = runs(summary(131, QUOTA))
     github([pr(1, [check('test', null, 'IN_PROGRESS'), reviewCheck(131)])], undefined, 0, rules)
-    once()
+    await once()
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed', required: 'pending', quotaOnly: true } })
     assert.deepEqual(sends(), [])
     // 한도 실패만 그대로인 틱은 다시 알리지 않는다
-    once()
+    await once()
     assert.equal(events().length, 1)
     github([pr(1, [check('test', 'FAILURE'), reviewCheck(131)])], undefined, 0, rules)
-    once()
+    await once()
     assert.equal(sends().length, 1)
     assert.deepEqual(
       events().map((line) => line.text),
@@ -527,14 +485,14 @@ describe('리뷰 계정 한도', () => {
     )
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed' } })
     // 고칠 실패를 알린 뒤 같은 HEAD 는 다시 알리지 않는다
-    once()
+    await once()
     assert.equal(sends().length, 1)
   })
 
-  test('한도 실패와 다른 실패가 섞이면 다른 실패만 worker 에게 보내고 알림 끝에 한도를 붙인다', () => {
+  test('한도 실패와 다른 실패가 섞이면 다른 실패만 worker 에게 보내고 알림 끝에 한도를 붙인다', async () => {
     worker(1, 'running')
     github([pr(1, [check('test', 'FAILURE'), reviewCheck(102)])], undefined, 0, runs(summary(102, QUOTA)))
-    once()
+    await once()
     const [{ body }] = sends()
     assert.match(body, /체크가 실패했다: test https:\/\/ci\.example\.com\/test\. 실패를 고치고/)
     assert.match(body, /리뷰 계정 한도로 실패한 체크\(claude-review\)는 고치지 않는다\(초기화 6am\)\.$/)
@@ -544,10 +502,10 @@ describe('리뷰 계정 한도', () => {
     )
   })
 
-  test('한도 문구가 없는 리뷰 체크 실패는 지금처럼 worker 에게 고치라고 보낸다', () => {
+  test('한도 문구가 없는 리뷰 체크 실패는 지금처럼 worker 에게 고치라고 보낸다', async () => {
     worker(1, 'running')
     github([pr(1, [check('test', 'SUCCESS'), reviewCheck(103)])], undefined, 0, runs(summary(103, 'Review found blocking issues')))
-    once()
+    await once()
     assert.equal(sends().length, 1)
     assert.deepEqual(
       events().map((line) => line.text),
@@ -555,11 +513,11 @@ describe('리뷰 계정 한도', () => {
     )
   })
 
-  test('리뷰 체크 설정이 있으면 이름에 review 가 들어도 설정 밖 체크는 한도로 보지 않는다', () => {
+  test('리뷰 체크 설정이 있으면 이름에 review 가 들어도 설정 밖 체크는 한도로 보지 않는다', async () => {
     config({ queue: { auto_review: { review_checks: ['ai-check'] } } })
     worker(1, 'running')
     github([pr(1, [check('test', 'SUCCESS'), reviewCheck(104)])], undefined, 0, runs(summary(104, QUOTA)))
-    once()
+    await once()
     assert.equal(sends().length, 1)
     assert.deepEqual(
       events().map((line) => line.text),
@@ -569,20 +527,20 @@ describe('리뷰 계정 한도', () => {
 })
 
 describe('필수 체크 이름', () => {
-  test('queue.required 와 다른 queue 키가 있으면 규칙 API 를 부르지 않고 그 이름으로 판정한다', () => {
+  test('queue.required 와 다른 queue 키가 있으면 규칙 API 를 부르지 않고 그 이름으로 판정한다', async () => {
     config({ queue: { required: ['lint'], method: 'squash', docs_glob: 'docs/**' } })
     // 규칙 API 는 test 를 필수로 내지만 부르지 않으므로, 나타나지 않은 test 를 기다리지 않는다
     github([pr(1, [check('lint', 'SUCCESS')])])
-    once()
+    await once()
     assert.equal(ruleCalls(), 0)
     assert.equal(received('ci-passed').length, 1)
     assert.deepEqual(received('ci-passed')[0].required, ['lint'])
     assert.deepEqual(received('ci-failed'), [])
   })
 
-  test('규칙이 플랜 제한(403)이면 나타난 체크 전부로 판정한다', () => {
+  test('규칙이 플랜 제한(403)이면 나타난 체크 전부로 판정한다', async () => {
     github([pr(1, [check('test', 'SUCCESS'), check('lint', 'FAILURE')])], 'plan-limited')
-    once()
+    await once()
     const inputs = received('ci-failed')
     assert.equal(inputs.length, 1)
     assert.deepEqual(inputs[0].required, [])
@@ -593,41 +551,41 @@ describe('필수 체크 이름', () => {
     assert.ok(!events().some((line) => line.kind === 'WATCH-ERROR'), JSON.stringify(events()))
   })
 
-  test('옛 queue.skipped_is_missing 설정이 있어도 SKIPPED 필수 체크는 ci-passed 를 낸다', () => {
+  test('옛 queue.skipped_is_missing 설정이 있어도 SKIPPED 필수 체크는 ci-passed 를 낸다', async () => {
     config({ queue: { skipped_is_missing: true } })
     github([pr(1, [check('test', 'SKIPPED')])])
-    once()
+    await once()
     const inputs = received('ci-passed')
     assert.equal(inputs.length, 1)
     assert.deepEqual(inputs[0].required, ['test'])
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'passed' } })
   })
 
-  test('규칙을 읽지 못한 base 의 PR 은 이전 값을 그대로 옮겨, 다시 읽은 틱에 같은 HEAD 의 실패를 다시 알리지 않는다', () => {
+  test('규칙을 읽지 못한 base 의 PR 은 이전 값을 그대로 옮겨, 다시 읽은 틱에 같은 HEAD 의 실패를 다시 알리지 않는다', async () => {
     github([pr(1, [check('test', 'FAILURE')])])
-    once()
+    await once()
     github([pr(1, [check('test', 'FAILURE')])], { kind: 'exit', code: 1, stderr: 'HTTP 502: Bad Gateway\n' })
-    once()
+    await once()
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed' } })
     const errors = events().filter((line) => line.kind === 'WATCH-ERROR')
     assert.equal(errors.length, 1, JSON.stringify(events()))
     assert.match(String(errors[0].text), /^ci: main 의 필수 체크 규칙을 읽지 못했다: .*HTTP 502/)
     // 열린 PR 을 읽지 못한 틱도 이전 값을 둔다
     github([], ['test'], 1)
-    once()
+    await once()
     assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'failed' } })
     github([pr(1, [check('test', 'FAILURE')])])
-    once()
+    await once()
     assert.equal(received('ci-failed').length, 1)
     assert.equal(events().filter((line) => line.kind === 'CI-FAILED').length, 1)
   })
 })
 
 describe('보지 않는 PR', () => {
-  test('draft PR 과 다른 작성자의 PR 이 실패해도 이벤트도 보내기도 없다', () => {
+  test('draft PR 과 다른 작성자의 PR 이 실패해도 이벤트도 보내기도 없다', async () => {
     worker(1, 'running')
     github([pr(1, [check('test', 'FAILURE')], { isDraft: true }), pr(2, [check('test', 'FAILURE')], { author: { login: 'other' } })])
-    once()
+    await once()
     assert.deepEqual(received('ci-failed'), [])
     assert.deepEqual(events(), [])
     assert.deepEqual(sends(), [])
@@ -635,10 +593,10 @@ describe('보지 않는 PR', () => {
 })
 
 describe('worker 에게 보내기', () => {
-  test('실패한 PR 의 브랜치 워크트리에 살아 있는 dispatch 가 있으면 실패한 체크 이름과 URL 을 본문으로 보낸다', () => {
+  test('실패한 PR 의 브랜치 워크트리에 살아 있는 dispatch 가 있으면 실패한 체크 이름과 URL 을 본문으로 보낸다', async () => {
     worker(1, 'running')
     github([pr(1, [check('test', 'FAILURE')])])
-    once()
+    await once()
     const calls = sends()
     assert.equal(calls.length, 1, JSON.stringify(calls))
     const [sent] = calls
@@ -652,21 +610,21 @@ describe('worker 에게 보내기', () => {
     assert.equal(received('ci-failed').length, 1)
   })
 
-  test('Orca 가 보내기를 거절해 send-to-worker 가 5 로 끝나면 CI-FAILED 에 보내지 못했다고 적는다', () => {
+  test('Orca 가 보내기를 거절해 send-to-worker 가 5 로 끝나면 CI-FAILED 에 보내지 못했다고 적는다', async () => {
     worker(1, 'running')
     writeFileSync(join(tmp, 'send.json'), JSON.stringify({ fail: true }))
     github([pr(1, [check('test', 'FAILURE')])])
-    once()
+    await once()
     assert.deepEqual(
       events().map((line) => line.text),
       ['test: 보내지 못했다(종료 코드 5)'],
     )
   })
 
-  test('그 dispatch 가 끝났으면 보내지 않고 CI-FAILED 에 살아 있는 dispatch 없음이다', () => {
+  test('그 dispatch 가 끝났으면 보내지 않고 CI-FAILED 에 살아 있는 dispatch 없음이다', async () => {
     worker(1, 'completed')
     github([pr(1, [check('test', 'FAILURE')])])
-    once()
+    await once()
     assert.deepEqual(sends(), [])
     assert.deepEqual(
       events().map((line) => [line.kind, line.text]),
@@ -676,11 +634,11 @@ describe('worker 에게 보내기', () => {
   })
 
   // 사용자 결정 2026-11-24: 리뷰 체크의 실패는 리뷰가 반영할 곳을 찾은 것이라 다른 체크처럼 worker 에게 보낸다
-  test('리뷰 체크(review_checks)만 실패해도 worker 에게 보낸다', () => {
+  test('리뷰 체크(review_checks)만 실패해도 worker 에게 보낸다', async () => {
     config({ queue: { required: ['test'], auto_review: { review_checks: ['claude-review'] } } })
     worker(1, 'running')
     github([pr(1, [check('test', 'SUCCESS'), check('claude-review', 'FAILURE')])])
-    once()
+    await once()
     assert.equal(sends().length, 1)
     assert.deepEqual(
       events().map((line) => line.text),
@@ -699,9 +657,9 @@ describe('worker 에게 보내기', () => {
       worker(1, 'running')
     })
 
-    test('본문에 보류 줄이 있고 보류 검사만 실패하면 CI 상태와 훅은 실패를 기록하고 알림은 보내지 않는다', () => {
+    test('본문에 보류 줄이 있고 보류 검사만 실패하면 CI 상태와 훅은 실패를 기록하고 알림은 보내지 않는다', async () => {
       github([pr(1, rollup)], undefined, 0, bodyView(holdBody))
-      once()
+      await once()
       assert.equal(bodyCalls(), 1)
       assert.deepEqual(loopCi()['1'], { head: HEAD_A, state: 'failed', required: 'passed', holdOnly: true })
       assert.equal(received('ci-failed').length, 1)
@@ -709,12 +667,12 @@ describe('worker 에게 보내기', () => {
       assert.deepEqual(events(), [])
     })
 
-    test('같은 HEAD 에서 보류 줄이 없어지면 검사 실패를 한 번 보낸다', () => {
+    test('같은 HEAD 에서 보류 줄이 없어지면 검사 실패를 한 번 보낸다', async () => {
       github([pr(1, rollup)], undefined, 0, bodyView(holdBody))
-      once()
+      await once()
       github([pr(1, rollup)], undefined, 0, bodyView('## 확인\n독립 검증 완료'))
-      once()
-      once()
+      await once()
+      await once()
       assert.equal(sends().length, 1)
       assert.match(sends()[0].body, /merge-hold/)
       assert.deepEqual(
@@ -724,11 +682,11 @@ describe('worker 에게 보내기', () => {
       assert.equal(received('ci-failed').length, 1)
     })
 
-    test('같은 HEAD 에서 다른 검사도 실패하면 그 실패만 보낸다', () => {
+    test('같은 HEAD 에서 다른 검사도 실패하면 그 실패만 보낸다', async () => {
       github([pr(1, rollup)], undefined, 0, bodyView(holdBody))
-      once()
+      await once()
       github([pr(1, [check('test', 'FAILURE'), rollup[1]])], undefined, 0, bodyView(holdBody))
-      once()
+      await once()
       assert.equal(sends().length, 1)
       assert.match(sends()[0].body, /test https:\/\/ci\.example\.com\/test/)
       assert.doesNotMatch(sends()[0].body, /merge-hold/)
@@ -738,22 +696,22 @@ describe('worker 에게 보내기', () => {
       )
     })
 
-    test('본문 조회가 실패하거나 조회한 HEAD 가 다르면 기존대로 실패를 보낸다', () => {
+    test('본문 조회가 실패하거나 조회한 HEAD 가 다르면 기존대로 실패를 보낸다', async () => {
       github([pr(1, rollup)], undefined, 0, { failures: { 'pulls.viewJson': [{ kind: 'exit', code: 1 }] } })
-      once()
+      await once()
       github([pr(1, rollup, { headRefOid: HEAD_B })], undefined, 0, bodyView(holdBody))
-      once()
+      await once()
       assert.equal(sends().length, 2)
       for (const sent of sends()) assert.match(sent.body, /merge-hold/)
     })
 
-    test('키가 없거나 설정한 이름의 검사가 실패하지 않으면 본문을 읽지 않는다', () => {
+    test('키가 없거나 설정한 이름의 검사가 실패하지 않으면 본문을 읽지 않는다', async () => {
       config({})
       github([pr(1, rollup)], undefined, 0, bodyView(holdBody))
-      once()
+      await once()
       config({ queue: { hold_check: 'merge-hold' } })
       github([pr(1, [check('test', 'FAILURE'), check('merge-hold', 'SUCCESS')], { headRefOid: HEAD_B })])
-      once()
+      await once()
       assert.equal(bodyCalls(), 0)
       assert.deepEqual(
         sends().map((sent) => sent.body.match(/실패했다: (\S+)/)?.[1]),
@@ -772,10 +730,10 @@ describe('worker 에게 보내기', () => {
     const OLD = '2026-10-30T01:00:00Z'
     const NEW = '2026-10-30T02:00:00Z'
 
-    test('실패한 체크가 취소뿐이면 worker 에게 보내지 않고 CI-FAILED 에 취소만 있음을 적는다', () => {
+    test('실패한 체크가 취소뿐이면 worker 에게 보내지 않고 CI-FAILED 에 취소만 있음을 적는다', async () => {
       worker(1, 'running')
       github([pr(1, [attempt('CANCELLED', OLD)])])
-      once()
+      await once()
       assert.deepEqual(sends(), [])
       assert.deepEqual(
         events().map((line) => [line.kind, line.text]),
@@ -784,28 +742,28 @@ describe('worker 에게 보내기', () => {
       assert.equal(received('ci-failed').length, 1)
     })
 
-    test('취소와 실제 실패가 섞이면 worker 에게 보낸다', () => {
+    test('취소와 실제 실패가 섞이면 worker 에게 보낸다', async () => {
       worker(1, 'running')
       github([pr(1, [attempt('CANCELLED', OLD), { ...check('lint', 'FAILURE') }])])
-      once()
+      await once()
       assert.equal(sends().length, 1)
       assert.match(sends()[0].body, /lint/)
     })
 
-    test('이전 실행이 취소이고 최신 실행이 진행 중이면 알림도 보내기도 없다', () => {
+    test('이전 실행이 취소이고 최신 실행이 진행 중이면 알림도 보내기도 없다', async () => {
       worker(1, 'running')
       github([pr(1, [attempt('CANCELLED', OLD), attempt(null, NEW, 'IN_PROGRESS')])])
-      once()
+      await once()
       assert.deepEqual(sends(), [])
       assert.deepEqual(events(), [])
       assert.deepEqual(received('ci-failed'), [])
       assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: 'pending' } })
     })
 
-    test('이전 실행이 취소이고 최신 실행이 성공이면 ci-passed 이고 보내기가 없다', () => {
+    test('이전 실행이 취소이고 최신 실행이 성공이면 ci-passed 이고 보내기가 없다', async () => {
       worker(1, 'running')
       github([pr(1, [attempt('CANCELLED', OLD), attempt('SUCCESS', NEW)])])
-      once()
+      await once()
       assert.deepEqual(sends(), [])
       assert.deepEqual(events(), [])
       assert.equal(received('ci-passed').length, 1)
@@ -818,13 +776,13 @@ describe('머지 알림', () => {
     github([], ['test'], 0, { state: { prs: { [number]: { state: opts.state ?? 'MERGED', headRefName: `feat-${number}`, mergeCommit: { oid: 'c0ffee' } } } } })
   }
 
-  test('앞 틱에 본 내 PR 이 MERGED 로 닫히면 그 브랜치의 살아 있는 dispatch 에 한 번 알린다', () => {
+  test('앞 틱에 본 내 PR 이 MERGED 로 닫히면 그 브랜치의 살아 있는 dispatch 에 한 번 알린다', async () => {
     worker(1, 'running')
     github([pr(1, [check('test', 'SUCCESS')])])
-    once()
+    await once()
     assert.deepEqual(sends(), [])
     merged(1)
-    once()
+    await once()
     assert.deepEqual(sends(), [
       {
         dispatch: 'd1',
@@ -834,28 +792,28 @@ describe('머지 알림', () => {
     ])
     const notified = JSON.parse(readFileSync(orchFile('state', 'merged-notified.json'), 'utf8')) as Json
     assert.match(String(notified['1']), /^MERGED d1 종료 코드 0 /)
-    once()
+    await once()
     assert.equal(sends().length, 1)
   })
 
-  test('마무리가 돈 PR 과 머지 없이 닫힌 PR 에는 알리지 않는다', () => {
+  test('마무리가 돈 PR 과 머지 없이 닫힌 PR 에는 알리지 않는다', async () => {
     worker(1, 'running')
     github([pr(1, [check('test', 'SUCCESS')])])
-    once()
+    await once()
     write(orchFile('state', 'finish-started', '1'), '2026-11-02T00:00:00Z\n')
     merged(1)
-    once()
+    await once()
     assert.deepEqual(sends(), [])
     rmSync(orchFile('state', 'finish-started', '1'))
     github([pr(1, [check('test', 'SUCCESS')])])
-    once()
+    await once()
     merged(1, { state: 'CLOSED' })
-    once()
+    await once()
     assert.deepEqual(sends(), [])
   })
 })
 
-test('base 의 같은 workflow 도 실패하면 worker 에게 보내지 않고 코디네이터에게만 알린다', () => {
+test('base 의 같은 workflow 도 실패하면 worker 에게 보내지 않고 코디네이터에게만 알린다', async () => {
   worker(1, 'running')
   const failed = { ...check('ci', 'FAILURE'), detailsUrl: 'https://github.com/o/r/actions/runs/123/job/1' }
   github([pr(1, [failed])], [])
@@ -867,12 +825,12 @@ test('base 의 같은 workflow 도 실패하면 worker 에게 보내지 않고 �
       stdout: JSON.stringify({ workflow_runs: [{ status: 'completed', updated_at: new Date().toISOString(), conclusion: 'failure' }] }),
     },
   ])
-  once()
+  await once()
   assert.deepEqual(sends(), [])
   assert.ok(events().some((e) => e.kind === 'CI-FAILED' && e.text === 'ci: main 도 실패'))
 })
 
-test('base CI 판정이 예외로 끝나도 기존 worker 전달을 계속한다', () => {
+test('base CI 판정이 예외로 끝나도 기존 worker 전달을 계속한다', async () => {
   worker(1, 'running')
   const failed = { ...check('ci', 'FAILURE'), detailsUrl: 'https://github.com/o/r/actions/runs/123/job/1' }
   github([pr(1, [failed])], [])
@@ -884,7 +842,7 @@ test('base CI 판정이 예외로 끝나도 기존 worker 전달을 계속한다
       stdout: JSON.stringify({ workflow_runs: [{ status: 'completed', conclusion: 'failure', updated_at: { valueOf: null, toString: null } }] }),
     },
   ])
-  once()
+  await once()
   assert.equal(sends().length, 1)
   assert.ok(events().some((e) => e.kind === 'CI-FAILED' && !String(e.text).includes('main 도 실패')))
 })

@@ -21,14 +21,12 @@ scripts/run-tests.spec.ts
 scripts/team-export/export-to-team.spec.ts
 skills/orch/scripts/doctor/migrate-hooks.spec.ts
 skills/orch/scripts/loop/orch-loop-auto-merge.spec.ts
-skills/orch/scripts/loop/orch-loop-ci.spec.ts
 skills/orch/scripts/loop/orch-loop-conflict.spec.ts
 skills/orch/scripts/loop/orch-loop-run.spec.ts
 skills/orch/scripts/queue/finish-pr.spec.ts
 skills/orch/scripts/queue/merge-queue-overlap.spec.ts
 skills/orch/scripts/queue/merge-queue.spec.ts
 skills/orch/scripts/queue/merge-with-finish.spec.ts
-skills/orch/scripts/queue/notify-conflicts.spec.ts
 skills/orch/scripts/slot/remote-run.spec.ts
 skills/orch/scripts/worker/launch-worker-board.spec.ts
 skills/orch/scripts/worker/launch-worker-checks.spec.ts
@@ -42,7 +40,6 @@ skills/orch/tests/fixtures/github-memory-main.ts
 skills/orch/tests/fixtures/launch-worker-run.ts
 skills/orch/tests/fixtures/memory-main.ts
 skills/orch/tests/fixtures/merge-queue-fakes.ts
-skills/orch/tests/fixtures/notify-conflicts-run.ts
 skills/orch/tests/fixtures/orch-doctor-run.ts
 skills/orch/tests/fixtures/orch-loop-repo.ts
 skills/orch/tests/fixtures/orch-loop-run.ts
