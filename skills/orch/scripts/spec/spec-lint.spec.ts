@@ -105,7 +105,7 @@ afterEach(() => {
 })
 
 // 제목 경고와 선택, 루프 발견이 다른 검사의 출력에 섞이지 않게 끝에 제목 줄과 선택 줄, 할 일 절을 둔다. 줄 번호는 그대로다
-const SELECTED = 'worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: CI 리뷰가 Claude 다.'
+const SELECTED = 'worker 선택: `codex` `gpt-6.1-sol` effort `medium`. 행: impl-planned. 이유: CI 리뷰가 Claude 다.'
 const NO_LOOP = '## 할 일\n루프 없이: 테스트 지시서다'
 
 // 진입점 확인은 파일 앞쪽에 둔다. check-subcommand-tests.ts 의 문자열 판독이 뒤쪽의 백틱 든 정규식에서 길을 잃어 그 뒤의 호출을 세지 못한다
@@ -228,7 +228,7 @@ test('계획의 변경 파일 중 담당 범위 밖에 있는 신규 파일만 �
       'branch: feat/inbox',
       `common: "${join(specs, 'spec-common.md')}"`,
       'paths: ["src/inbox/**", "docs/**"]',
-      'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+      'worker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-planned, reason: 테스트}',
       'board: {none: 테스트}',
       'loop: {none: 테스트}',
       'permissions: [push, pr-create, review-comment]',
@@ -298,7 +298,7 @@ test('같은 출력 경로 지시를 새 형식에서는 오류로, 옛 형식�
     'branch: feat/path-check',
     `common: "${join(specs, 'spec-common.md')}"`,
     'paths: [src/net/client.ts]',
-    'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+    'worker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-planned, reason: 테스트}',
     'board: {none: 테스트}',
     'loop: {none: 테스트}',
     'permissions: [pr-create]',
@@ -597,7 +597,7 @@ describe('지시서 검사', () => {
       'kind: work',
       'branch: "fix/a"',
       `common: "${join(specs, 'spec-common.md')}"`,
-      'worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}',
+      'worker: {agent: codex, model: gpt-6.2-sol, effort: medium, row: impl-explore, reason: 테스트}',
       'board: {new: true}',
       'loop: {none: 테스트}',
       'permissions: []',
@@ -923,7 +923,7 @@ describe('지시서 검사', () => {
         '# 작은 수정',
         '허락: push 와 PR 생성을 사용자가 허락했다.',
         agent === 'grok'
-          ? 'worker 선택: `grok` `grok-4.7` effort `high`. 행: small-fix. 이유: 정해진 작은 수정.'
+          ? 'worker 선택: `grok` `grok-4.7` effort `high`. 행: small-fix. 이유: 정해진 작은 수정. 후보 밖: 사용자 지정.'
           : 'worker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: small-fix. 이유: 정해진 작은 수정.',
         BRANCH,
         NO_LOOP,
@@ -1284,8 +1284,9 @@ describe('지시서 검사', () => {
     }
     const valid = write(join(specs, 'spec-valid.md'), source(opus + ' 후보 밖: 사용자 지정.'))
     assert.equal(lint([valid]).code, 0)
-    const paired = write(join(specs, 'spec-paired.md'), source(SELECTED.replace('`codex` `gpt-6.1-sol` effort `low`', '`claude` `claude-opus-5-5` effort `medium`')))
-    assert.equal(lint([paired]).code, 0)
+    const former = write(join(specs, 'spec-former.md'), source(SELECTED.replace('`codex` `gpt-6.1-sol`', '`claude` `claude-opus-5-5`')))
+    assert.equal(lint([former]).code, 1)
+    assert.match(lint([former]).stdout, /후보 밖/)
   })
 
   test('행 없는 옛 선택 줄은 활성 지시서로만 호환한다', () => {
@@ -1353,7 +1354,7 @@ describe('지시서 검사', () => {
       `branch: "fix/${name}"`,
       `common: "${join(specs, 'spec-common.md')}"`,
       'paths: [src/net/client.ts]',
-      'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+      'worker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-planned, reason: 테스트}',
       'board: {none: 조사}',
       body.stages ? `loop: {none: 테스트, stages: ${body.stages}}` : 'loop: {none: 테스트}',
       `permissions: ${permissions}`,
@@ -1707,7 +1708,7 @@ test('프론트매터 merge.draft 는 조건 경고를 잠재우고, pr-create �
         `branch: "fix/${name}"`,
         `common: "${common}"`,
         'paths: [src/net/client.ts]',
-        'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+        'worker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-planned, reason: 테스트}',
         'board: {none: 조사}',
         'loop: {none: 테스트}',
         `permissions: ${permissions}`,
@@ -1749,7 +1750,7 @@ test('ready_when 이나 pr-ready 의 짝이 빠지면 프론트매터 오류로 
         `branch: "fix/${name}"`,
         `common: "${common}"`,
         'paths: [src/net/client.ts]',
-        'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+        'worker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-planned, reason: 테스트}',
         'board: {none: 조사}',
         'loop: {none: 테스트}',
         `permissions: ${permissions}`,
@@ -2017,7 +2018,7 @@ describe('붙일 보드 항목', () => {
           'kind: work',
           `branch: feat/yaml-${number}`,
           `common: "${join(specs, 'spec-common.md')}"`,
-          'worker: {agent: codex, model: gpt-6.1-sol, effort: low, row: impl-planned, reason: 테스트}',
+          'worker: {agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-planned, reason: 테스트}',
           'board:',
           '  id: feature-a',
           `  pr_row: ${number}`,
@@ -2097,12 +2098,12 @@ test('머리에서 공통 지시서를 상대 경로로 가리키면 절대 경�
 
 test('추천: 고른 후보가 그 행의 1등이 아니면 이유 칸을 채우라는 경고 한 줄을 내고 종료 코드는 0 이다', () => {
   const file = spec('recommend', '보드 항목 없음: 테스트')
-  const claude = JSON.stringify({ agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' })
-  const other = run(['--repo', repo, '--recommended', claude, file])
+  const current = JSON.stringify({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' })
+  const other = run(['--repo', repo, '--recommended', current, file])
   assert.equal(other.code, 0, other.stdout + other.stderr)
   assert.match(
     other.stdout,
-    /recommend\.md:\d+: 추천: 행 impl-planned 의 1등은 `claude claude-opus-5-5 medium` 다\(orch routing recommend --row impl-planned\)\. 고른 `codex gpt-6\.1-sol low` 로 띄우려면 worker 선택의 이유 칸에 1등이 아닌 이유를 적는다/,
+    /recommend\.md:\d+: 추천: 행 impl-planned 의 1등은 `codex gpt-6\.2-sol medium` 다\(orch routing recommend --row impl-planned\)\. 고른 `codex gpt-6\.1-sol medium` 로 띄우려면 worker 선택의 이유 칸에 1등이 아닌 이유를 적는다/,
   )
   assert.match(other.stderr, /추천 경고 1건/)
   assert.doesNotMatch(other.stderr, /경로 경고 [1-9]/)
@@ -2111,7 +2112,7 @@ test('추천: 고른 후보가 그 행의 1등이 아니면 이유 칸을 채우
 test('추천: 고른 후보가 1등이거나 1등이 없으면 경고하지 않는다', () => {
   const file = spec('recommend-same', '보드 항목 없음: 테스트')
   write(file, readFileSync(file, 'utf8').replace('gpt-6.1-sol', 'gpt-6.2-sol'))
-  for (const given of [JSON.stringify({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' }), 'none']) {
+  for (const given of [JSON.stringify({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }), 'none']) {
     const r = run(['--repo', repo, '--recommended', given, file])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /추천:/)
@@ -2123,7 +2124,7 @@ test('추천: 전달받은 1등이 행 후보 밖이거나 이전 세대이면 �
   write(file, readFileSync(file, 'utf8').replace('gpt-6.1-sol', 'gpt-6.2-sol'))
   for (const worker of [
     { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' },
-    { agent: 'codex', model: 'gpt-6.1-sol', effort: 'low' },
+    { agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium' },
   ]) {
     const r = run(['--repo', repo, '--recommended', JSON.stringify(worker), file])
     assert.equal(r.code, 0, r.stdout + r.stderr)
@@ -2133,19 +2134,19 @@ test('추천: 전달받은 1등이 행 후보 밖이거나 이전 세대이면 �
 
 test('추천: 같은 계열에서 한 세대 이전 모델을 고르면 이유를 적으라는 경고가 나온다', () => {
   const file = spec('recommend-old', '보드 항목 없음: 테스트')
-  const recommended = JSON.stringify({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'low' })
+  const recommended = JSON.stringify({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' })
   const r = run(['--repo', repo, '--recommended', recommended, file])
   assert.equal(r.code, 0, r.stdout + r.stderr)
-  assert.match(r.stdout, /1등은 `codex gpt-6\.2-sol low`.*고른 `codex gpt-6\.1-sol low`/)
+  assert.match(r.stdout, /1등은 `codex gpt-6\.2-sol medium`.*고른 `codex gpt-6\.1-sol medium`/)
 })
 
 test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있어도 행 안의 1등을 권한다', async () => {
   const root = join(tmp, 'records')
   const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString()
-  const opus = { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
+  const sol = { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
   const tokens = { input: 1_000_000, output: 0, cache_read: 0, cache_write: 0 }
-  const sonnet = { ...opus, model: 'claude-sonnet-5-5' }
-  const record = (pr: number, worker: typeof opus, hours: number) => ({
+  const sonnet = { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }
+  const record = (pr: number, worker: typeof sol, hours: number) => ({
     version: 1,
     recorded_at: ago(pr),
     repo: 'test/a',
@@ -2159,9 +2160,9 @@ test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있�
     tokens_source: 'session',
     tokens,
     minutes_waiting_user_to_end: 0,
-    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: 'claude', effective: worker, opened_pr: true, tokens }],
+    dispatches: [{ dispatch: `d${pr}`, at: ago(pr + hours), agent: worker.agent, effective: worker, opened_pr: true, tokens }],
   })
-  const rows = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, opus, 2), record(pr + 6, sonnet, 1)])
+  const rows = [1, 2, 3, 4, 5, 6].flatMap((pr) => [record(pr, sol, 2), record(pr + 6, sonnet, 1)])
   write(join(root, '.orch', 'state', 'routing-log.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
   const file = spec('recommend-live', '보드 항목 없음: 테스트')
   // liveRecommend 가 자식으로 띄우는 `orch routing recommend --json` 을 함수로 부른다. 그 출력을 recommendTop 으로 읽어 넘긴다.
@@ -2187,7 +2188,7 @@ test('추천: 최근 4주 기록에서 더 빠른 행 후보 밖 모델이 있�
   })
   assert.deepEqual(asked, [`${repo} impl-planned`])
   assert.equal(r.code, 0, r.stdout + r.stderr)
-  assert.match(r.stdout, /추천: 행 impl-planned 의 1등은 `claude claude-opus-5-5 medium` 다/)
+  assert.match(r.stdout, /추천: 행 impl-planned 의 1등은 `codex gpt-6\.2-sol medium` 다/)
 })
 
 test('추천: --recommended 를 읽지 못하면 사용법 오류로 끝내지 않고 추천 검사만 건너뛴다', () => {
@@ -2203,7 +2204,7 @@ describe('발견 목록(lintSpecs)', () => {
     const asked: string[] = []
     const recommend: Recommend = (root, row) => {
       asked.push(`${root} ${row}`)
-      return { agent: 'claude', model: 'claude-opus-5-5', effort: 'medium' }
+      return { agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }
     }
     const findings = withEnv(undefined, () => withFake(() => lintSpecs({ repo, specs: [a, b], recommend })))
     const overlap = findings.find((f) => f.kind === '겹침')

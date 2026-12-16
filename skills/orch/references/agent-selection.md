@@ -1,6 +1,6 @@
 # 2. 에이전트 고르기
 
-**일의 내용으로 행을 고르고, 그 행의 후보 가운데 일에 맞는 조합 하나와 이유를 지시서에 적는다. `launch-worker` 는 적힌 조합 그대로 띄운다.**
+**일의 내용으로 행을 고르고, 그 행의 후보와 이유를 지시서에 적는다. `launch-worker` 는 이 조합을 기준으로 띄운다.**
 에이전트·모델·effort 가운데 하나라도 행의 후보와 다르면 `worker` 칸의 `outside` 에 이유를 적는다. 사용자가 지정하거나 사용 한도 표로 바꾸는 경우도 같다.
 줄의 형식은 [`spec-writing.md`](spec-writing.md) 의 「넣을 것」 이 소유한다. 명령 예시는 고른 값을 `$AGENT`, `$MODEL`, `$EFFORT` 변수로 받는다.
 선택 근거와 실측은 [evidence.md](../../../docs/features/orch-routing/evidence.md), 사용자 결정은 [worker 모델 선택 스펙](../../../docs/features/worker-model-choice/spec.md) 에 둔다.
@@ -11,19 +11,20 @@
 
 코디네이터가 일의 내용으로 행을 고른다. 정해진 문구나 줄만 바꾸는 문서 수정은 `simple-apply`, 문단이나 규칙을 새로 쓰거나 판단이 필요한 문서 일은 `design` 이다.
 어려운 일인지는 코디네이터가 판단하고 `이유:` 에 어려운 까닭을 적는다.
-후보 칸은 `에이전트` `모델` `effort` 조합을 ` / ` 로 나눠 적는다. 적힌 순서는 리뷰 지시서 자동 생성과 한도 대체가 후보를 찾는 순서다.
+후보 칸은 `에이전트` `모델` `effort` 조합을 ` / ` 로 나눠 적는다. 리뷰는 구현 제공자에 따라 후보를 고른다. 근거의 실측은 2026-12-16 기준이며 비용은 PR 하나당 API 환산 금액이다.
 
 | id | Task 성격 | 후보 | 고르는 기준 |
 | --- | --- | --- | --- |
-| `impl-planned` | 계획서가 수정 위치와 검증 명령을 정한 구현 | `codex` `gpt-6.2-sol` `low` / `claude` `claude-opus-5-5` `medium` | 둘 다 같은 등급이다. 한도가 남은 쪽을 고른다 |
-| `impl-explore` | 저장소를 탐색해야 하는 여러 파일 구현 | `codex` `gpt-6.2-sol` `medium` / `claude` `claude-opus-5-5` `medium` / `grok` `grok-4.7` `high` | Codex 와 Claude 는 같은 등급이다. 한도가 남은 쪽을 고른다. Grok 은 결제와 잠금 경로 밖의 탐색 구현에 고른다 |
-| `small-fix` | 수정 위치가 정해진 작은 코드 수정. 분기나 상태가 있는 것 | `codex` `gpt-6.2-sol` `low` / `claude` `claude-opus-5-5` `medium` / `grok` `grok-4.7` `high` | Grok 은 결제와 잠금 경로 밖의 작은 수정에 고른다 |
-| `simple-apply` | 정해진 문구나 줄만 바꾸는 문서 수정, 설정 한 줄, 리뷰 지적 단순 반영 | `claude` `claude-haiku-5-5` `기본` / `codex` `gpt-6-luna` `기본` / `grok` `grok-4.7` `high` | 셋 다 고를 수 있다. Grok 은 결제와 잠금 경로 밖의 일에 고른다 |
-| `design` | 일반 기능의 technical-design, spec 인터뷰, 문단이나 규칙을 새로 쓰는 문서 일 | `codex` `gpt-6.2-sol` `medium` / `claude` `claude-opus-5-5` `medium` / `codex` `gpt-6.3-astra` `medium` | 셋 다 같은 등급이다. `gpt-6.3-astra` 는 머지 기록으로 앞 둘과 비교하려고 넣은 후보다 |
-| `hard-design` | 어려운 디버깅, 계약 설계, 데이터 마이그레이션 | `claude` `claude-fable-5-2` `기본` / `codex` `gpt-6.3-astra` `medium` | 둘 다 같은 등급이다 |
-| `impl-hard` | 여러 모듈에 걸친 큰 구조 정리처럼 정말 어려운 구현 | `claude` `claude-fable-5-2` `기본` / `codex` `gpt-6.3-astra` `medium` | 둘 다 같은 등급이다 |
-| `visual` | 화면이나 이미지를 보고 판정, 브라우저나 앱 조작 | `claude` `claude-sonnet-5-5` `low` / `codex` `gpt-6.2-sol` `low` | 둘 다 같은 등급이다 |
-| `review` | 리뷰와 검증 | `claude` `claude-sonnet-5-5` `high` / `codex` `gpt-6.2-sol` `medium` / `grok` `grok-4.7` `high` | 구현한 쪽과 다른 제공자를 고른다. Grok 은 결제와 잠금 경로 밖의 리뷰에 고른다 |
+| `impl-planned` | 계획서가 수정 위치와 검증 명령을 정한 구현 | `codex` `gpt-6.2-sol` `medium` | $4.28, CI 실패 0.27회. Codex low $8.80, Claude $12.77 |
+| `impl-explore` | 저장소를 탐색해야 하는 여러 파일 구현 | `codex` `gpt-6.2-sol` `medium` | $5.36 대 Claude $8.68, 첫 리뷰 심각 지적 0 대 0.35회 |
+| `small-fix` | 수정 위치가 정해진 작은 코드 수정. 분기나 상태가 있는 것 | `codex` `gpt-6.2-sol` `low` | $1.79 대 Claude $2.88, Grok $7.69 |
+| `simple-apply` | 정해진 문구나 줄만 바꾸는 문서 수정, 설정 한 줄, 리뷰 지적 단순 반영 | `claude` `claude-haiku-5-5` `기본` | $0.05 |
+| `design` | 일반 기능의 technical-design, spec 인터뷰, 문단이나 규칙을 새로 쓰는 문서 일 | `codex` `gpt-6.2-sol` `medium` | $3.56 대 Claude $6.65. Claude 는 품질 하한 미달 |
+| `hard-design` | 어려운 디버깅, 계약 설계, 데이터 마이그레이션 | `codex` `gpt-6.3-astra` `medium` | 사용자 결정(2026-12-16) |
+| `impl-hard` | 여러 모듈에 걸친 큰 구조 정리처럼 정말 어려운 구현 | `codex` `gpt-6.3-astra` `medium` | 사용자 결정(2026-12-16) |
+| `visual` | 화면이나 이미지를 보고 판정, 브라우저나 앱 조작 | `claude` `claude-sonnet-5-5` `low` | 실측 없음. 기존 1순위 유지 |
+| `ui-design` | 화면과 보고서의 UI 시안, 화면 구성 설계 | `claude` `claude-opus-5-5` `high` | 머지율과 비용으로 디자인 품질을 재기 어려워 사용자 결정(2026-12-16) |
+| `review` | 리뷰와 검증 | `claude` `claude-sonnet-5-5` `high` / `codex` `gpt-6.2-sol` `medium` | 구현한 쪽과 다른 제공자를 고른다 |
 | `security-review` | 공격 경로를 재현하는 보안 리뷰 | `claude` `claude-sonnet-5-5` `high` | Claude 만 고른다 |
 
 - `spec-lint`와 `launch-worker`는 행의 후보를 모두 허용한다. 다른 에이전트, 모델, effort 를 쓰려면 `outside`에 이유를 적는다.
@@ -44,7 +45,7 @@
 ### 리뷰 제공자
 
 리뷰 worker 는 결과를 만든 worker 와 다른 제공자 하나로 정한다. 문서 일의 리뷰도 같다. 보안 리뷰는 늘 표의 Sonnet 이다.
-`orch spec review <PR>` 가 PR 브랜치의 구현 이력으로 제공자를 찾는다. 구현이 Codex 면 Claude, Claude 면 Codex 후보로 채우고, Grok 이면 review 행 후보 가운데 Grok 이 아닌 첫 후보로 채운다. 자동 생성은 Grok 을 고르지 않는다. Grok 리뷰는 코디네이터가 지시서를 고쳐 고른다.
+`orch spec review <PR>` 가 PR 브랜치의 구현 이력으로 제공자를 찾는다. 구현이 Codex 면 Claude, Claude 면 Codex 후보로 채우고, Grok 이면 review 행의 첫 후보로 채운다.
 일반 선택 검사는 review 행의 후보 가운데 하나인지 확인한다.
 plan 의 critic 하위 에이전트와 worker 가 직접 하는 verify 검토는 worker 와 같은 제공자로 돈다. 다른 제공자의 독립 리뷰는 코디네이터가 따로 띄운다.
 
@@ -60,18 +61,19 @@ Claude 는 `projects` 를 공유하는 프로필끼리면 계정을 바꿔도 �
 
 루프는 한 시간마다 `LIMIT-CHECK <제공자>`를 DIGEST 로 모으며, 받으면 한도 해제를 확인해 새 작업부터 모델 표의 후보로 돌아오고 `orch worker limit-clear`로 알림을 끝낸다. 종료 조건과 처리 순서는 [사용 한도 확인 알림](replying.md#사용-한도-확인-알림)을 따른다.
 
-코디네이터가 3번에서 모델을 직접 고를 때는 같은 등급 대응이나 한 단계 아래 후보를 쓴다. 시작 전 자동 대체는 같은 등급 대응 칸만 쓴다. 두 경우 모두 표에 있는 후보에서 고른다.
+코디네이터가 3번에서 모델을 직접 고를 때는 같은 등급 대응이나 한 단계 아래 후보를 쓴다. 시작 전 자동 대체는 같은 등급 대응 칸을 순서대로 읽는다. 한도 표는 모델 표의 행 후보와 별도로 적용한다.
 
 | 걸린 모델 | 같은 등급 대응 | 한 단계 아래 |
 | --- | --- | --- |
 | Claude Opus 5.5 | `gpt-6.2-sol` `high`, `gpt-6.2-sol` `medium` | Claude Sonnet 5.5 |
 | `gpt-6.2-sol` `high` | Claude Opus 5.5 | `gpt-6.2-sol` `medium` |
-| `gpt-6.2-sol` `medium` | Claude Opus 5.5 `medium` | Claude Sonnet 5.5 |
+| `gpt-6.2-sol` `medium` | Claude Opus 5.5 `medium`, `grok` `grok-4.7` `high` | Claude Sonnet 5.5 |
 | Claude Sonnet 5.5 | `gpt-6.2-sol`, `gpt-6.1-terra` | Claude Haiku 5.5 |
+| `gpt-6.2-sol` `low` | Claude Sonnet 5.5, `grok` `grok-4.7` `high` | `gpt-6-luna` |
 | `gpt-6.2-sol` | Claude Sonnet 5.5 | `gpt-6-luna` |
 | Claude Fable 5.2 | Claude Opus 5.5 `medium`, `gpt-6.3-astra` `medium`, `gpt-6.2-sol` `medium` | Claude Sonnet 5.5 |
 | `gpt-6.3-astra` | Claude Fable 5.2 | Claude Opus 5.5 |
-| Claude Haiku 5.5 | `gpt-6-luna` | 없음. 한도가 풀릴 때까지 기다린다 |
+| Claude Haiku 5.5 | `gpt-6-luna`, `grok` `grok-4.7` `high` | 없음. 한도가 풀릴 때까지 기다린다 |
 | `gpt-6-luna` | Claude Haiku 5.5 | 없음. 한도가 풀릴 때까지 기다린다 |
 
 이미 떠 있는 worker 를 다른 모델로 다시 띄울 때 코디네이터가 직접 고른 값은 지시서의 `worker` 칸에 반영하고 `outside` 에 `한도 <제공자>` 를 적는다. 칸과 띄우는 값이 다르면 시작 전에 거부한다.
@@ -80,8 +82,8 @@ Claude 는 `projects` 를 공유하는 프로필끼리면 계정을 바꿔도 �
 
 Grok 과 다른 모델은 서로 대체한다. 행 후보로 바꿀 때 effort 는 그 후보 칸의 값이다.
 
-- Grok 이 바닥나면 지시서 행의 후보 가운데 Grok 이 아닌 것을 표 순서로 본다. 예를 들어 `small-fix` 는 `gpt-6.2-sol` `low`, 그다음 Claude Opus 5.5 `medium` 이다.
-- Codex 나 Claude 가 바닥나면 위 표의 같은 등급 대응을 먼저 보고, 그 행에 Grok 후보가 있으면 마지막에 Grok 을 본다.
+- Grok 이 바닥나면 지시서 행의 후보를 표 순서로 본다. 예를 들어 `small-fix` 는 `gpt-6.2-sol` `low` 를 본다.
+- Codex 나 Claude 가 바닥나면 위 표의 같은 등급 대응을 순서대로 본다. Sol low, Sol medium, Haiku 의 대응 칸에서는 Grok 을 마지막에 본다.
 - 결제나 잠금 낱말이 있는 지시서도 한도 때문이면 Grok 으로 대체한다. 이때 경고 한 줄을 내고, 대체 사실은 `candidateOverride` 기록에 남는다.
 
 - Claude 는 선택 프로필의 상태 줄 사용량 캐시를, Codex 는 선택 계정의 세션 기록을 읽는다. Grok 은 `grok usage --json` 을 먼저 시도하고 한도가 없으면 로컬 로그인으로 [결제 API](../../../docs/data-schema.md#grok-요금제-한도)를 조회한다. 실행 파일은 `GROK_BIN`, PATH 의 `grok`, Orca 가 설치한 `agent-runtimes/grok` 순서로 찾는다. 계정을 확인할 수 없거나 모델에 적용할 값이 없으면 `USAGE-UNKNOWN <제공자> <이유>` 한 줄을 내고 그 후보를 이용한다.

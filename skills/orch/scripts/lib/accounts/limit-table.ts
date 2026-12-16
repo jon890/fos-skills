@@ -8,6 +8,8 @@ type Entry = { agent: string; model: string; effort: string | null }
 
 // 「사용 한도에 걸렸을 때」 표의 칸 하나. `gpt-6.1-sol` `medium` 이나 Claude Opus 5.5 `medium` 꼴이다
 function entryOf(text: string): Entry | null {
+  const grok = /^`grok` `(grok-[^`]+)` `([a-z]+)`$/.exec(text.trim())
+  if (grok) return { agent: 'grok', model: grok[1], effort: grok[2] }
   const claude = /^Claude ([A-Za-z]+) (\d+(?:\.\d+)*)(?:\s+`([a-z]+)`)?$/.exec(text.trim())
   if (claude) return { agent: 'claude', model: `claude-${claude[1].toLowerCase()}-${claude[2].replaceAll('.', '-')}`, effort: claude[3] ?? null }
   const codex = /^`([^`]+)`(?:\s+`([a-z]+)`)?$/.exec(text.trim())

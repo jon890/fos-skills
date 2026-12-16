@@ -122,7 +122,7 @@ describe('낡은 표 행', () => {
     const list = [model('gpt-6.3-sol', 'New.', ['medium']), model('gpt-6.2-sol', 'Current.', ['low', 'medium'])]
     const rows = staleRows(TABLE, list)
     assert.ok(rows.some((r) => r.row === 'impl-explore'))
-    assert.ok(!rows.some((r) => r.row === 'impl-planned'))
+    assert.ok(!rows.some((r) => r.row === 'small-fix'))
     assert.equal(codexGeneration('gpt-6.2-sol', 'low', list)?.to, 'gpt-6.2-sol')
     assert.equal(codexGeneration('gpt-6.2-sol', 'medium', list)?.to, 'gpt-6.3-sol')
   })
@@ -141,7 +141,7 @@ describe('낡은 표 행', () => {
   test('Previous generation 으로 표시된 더 높은 세대로는 올리지 않는다', () => {
     const list = [model('gpt-6.4-sol', 'Current.', ['medium']), model('gpt-6.3-sol', 'Previous generation model.', ['low']), model('gpt-6.2-sol', 'Previous generation model.', ['low', 'medium'])]
     const rows = staleRows(TABLE, list)
-    assert.ok(!rows.some((r) => r.row === 'impl-planned'))
+    assert.ok(!rows.some((r) => r.row === 'small-fix'))
     assert.ok(rows.some((r) => r.row === 'impl-explore' && r.to === 'gpt-6.4-sol'))
   })
 })
@@ -242,9 +242,9 @@ describe('직접 고른 옛 세대', () => {
 describe('한도 표의 대체 후보', () => {
   test('지금 표의 sol 은 medium·high 가 Opus, low 가 Sonnet 이고 옛 sol 은 같은 계열 줄로 찾는다', () => {
     assert.equal(limitRowOf(TABLE, { model: 'gpt-6.2-sol', effort: 'high' })?.cell, 'Claude Opus 5.5')
-    assert.equal(limitRowOf(TABLE, { model: 'gpt-6.2-sol', effort: 'medium' })?.cell, 'Claude Opus 5.5 `medium`')
-    assert.equal(limitRowOf(TABLE, { model: 'gpt-6.2-sol', effort: 'low' })?.cell, 'Claude Sonnet 5.5')
-    assert.equal(limitRowOf(TABLE, { model: 'gpt-6.1-sol', effort: 'low' })?.cell, 'Claude Sonnet 5.5')
+    assert.equal(limitRowOf(TABLE, { model: 'gpt-6.2-sol', effort: 'medium' })?.cell, 'Claude Opus 5.5 `medium`, `grok` `grok-4.7` `high`')
+    assert.equal(limitRowOf(TABLE, { model: 'gpt-6.2-sol', effort: 'low' })?.cell, 'Claude Sonnet 5.5, `grok` `grok-4.7` `high`')
+    assert.equal(limitRowOf(TABLE, { model: 'gpt-6.1-sol', effort: 'low' })?.cell, 'Claude Sonnet 5.5, `grok` `grok-4.7` `high`')
     assert.doesNotMatch(TABLE.split('### 사용 한도에 걸렸을 때')[1].split('###')[0], /gpt-6\.1-sol|`gpt-6-sol`/)
     assert.match(limitRowOf(TABLE, { model: 'claude-fable-5-2', effort: null })?.cell ?? '', /`gpt-6\.3-astra`/)
   })

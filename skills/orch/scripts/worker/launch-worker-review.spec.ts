@@ -651,7 +651,7 @@ describe('모델과 effort 검사', () => {
 
   test('--model 이 없으면 모델 검사 전에 선택 줄 대조가 거부한다', () => {
     env.CODEX_BIN = join(tmp, 'missing-codex')
-    writeFileSync(spec, '# 일\n허락: push\nworker 선택: `codex` `gpt-6.1-sol` effort `low`. 행: impl-planned. 이유: 테스트.\n')
+    writeFileSync(spec, '# 일\n허락: push\nworker 선택: `codex` `gpt-6.1-sol` effort `medium`. 행: impl-planned. 이유: 테스트.\n')
     const r = launchCodex()
     assert.equal(r.code, 1, both(r))
     assert.match(r.stderr, /--model \(없음\), 지시서 gpt-6\.1-sol/)
