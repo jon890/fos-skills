@@ -6,9 +6,9 @@
 // 단위는 `skills/<이름>`, `export-only-skills/<이름>`, `extensions/<이름>` 가운데 CHANGELOG.md 가 있는 폴더다.
 // 조각은 `- ` 항목 1~5개이고 등급은 파일 이름 접미(`.patch.md`, `.minor.md`)다. 호환성 항목은 minor 조각으로 받는다.
 
-import { spawnSync } from 'node:child_process'
 import { readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, sep } from 'node:path'
+import { gitExec } from '../../modules/kit/git-exec.ts'
 import { normalizeNewlines, pyHead, pyInt, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from '../../modules/kit/py.ts'
 import { isDir, isFile, SKILL_ROOTS, sortedChildren } from '../lib/skill_paths.ts'
 
@@ -90,12 +90,11 @@ export function todaySeoul(): string {
 
 // main 첫째 부모 기준으로 파일이 마지막에 더해진 순서. 머지 커밋은 PR 이 더한 파일을 머지 순서로 낸다
 function addedOrder(root: string): Map<string, number> {
-  const done = spawnSync('git', ['log', '--reverse', '--first-parent', '-m', '--diff-filter=A', '--name-only', '--format=', '--', ...UNIT_ROOTS], {
+  const done = gitExec(['log', '--reverse', '--first-parent', '-m', '--diff-filter=A', '--name-only', '--format=', '--', ...UNIT_ROOTS], {
     cwd: root,
-    encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
   })
-  if (done.error || done.status !== 0) return new Map()
+  if (done.code !== 0) return new Map()
   // 같은 경로를 지웠다 다시 더한 경우(슬러그 재사용)는 마지막에 더한 자리를 쓴다
   const order = new Map<string, number>()
   pySplitLines(normalizeNewlines(done.stdout)).forEach((line, index) => {
