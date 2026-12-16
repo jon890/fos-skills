@@ -103,14 +103,14 @@ test('YAML 판독 모듈이 없으면 마지막 PR 판정에 파일 경로와 �
   assert.doesNotMatch(verdict.reason, /Require stack/)
 })
 
-test('지시서 폴더가 없으면 건너뛰고 목록에 있던 파일이 없으면 원인을 남긴다', (t) => {
+test('지시서 폴더가 없거나 목록을 읽은 뒤 파일이 사라지면 건너뛴다', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'last-pr-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const missing = join(dir, 'missing')
   assert.deepEqual(readSpecFiles(missing), { files: [], unreadable: [] })
   const spec = join(dir, 'spec-next.md')
   symlinkSync(missing, spec)
-  assert.deepEqual(readSpecFiles(dir), { files: [], unreadable: [`${spec}: 파일이 없다 (ENOENT)`] })
+  assert.deepEqual(readSpecFiles(dir), { files: [], unreadable: [] })
 })
 
 test('YAML 지시서를 읽지 못하면 마지막 PR인지 모른다고 보고한다', (t) => {

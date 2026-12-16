@@ -107,11 +107,10 @@ export function rulesFrom(finish: Record<string, unknown>, repo: string): LastPr
   return { taskPattern: pattern('task_pattern'), specTaskPattern: pattern('spec_task_pattern'), specsDir: dir && !isAbsolute(dir) ? join(repo, dir) : dir }
 }
 
-// 목록을 읽을 때부터 폴더가 없으면 지시서가 없는 것으로 본다. 목록에 있던 파일이 사라지거나 읽기·검증에 실패하면 경로와 원인을 남긴다.
+// 지시서 폴더가 없거나 목록을 읽은 뒤 지시서가 사라지면 건너뛴다. 다른 조회 오류와 형식 오류는 경로와 원인을 남긴다.
 function specReadFailure(path: string, error: unknown): string {
   const code = (error as NodeJS.ErrnoException | null)?.code
   const message = (error instanceof Error ? error.message : String(error)).split(/\r?\n/, 1)[0]
-  if (code === 'ENOENT') return `${path}: 파일이 없다 (ENOENT)`
   if (code === 'MODULE_NOT_FOUND') return `${path}: 지시서 판독에 필요한 모듈이 없다 (${code}): ${message}`
   return `${path}: ${message}`
 }
@@ -135,7 +134,7 @@ export function readSpecFiles(dir: string): { files: { path: string; text: strin
       if (spec.format === 'invalid') unreadable.push(...specDiagnostics(spec, path))
       else files.push({ path, text })
     } catch (error) {
-      unreadable.push(specReadFailure(path, error))
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable.push(specReadFailure(path, error))
     }
   }
   return { files, unreadable }
