@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.127.1 (2026-12-16)
+
+- worker 터미널에는 Run을 다시 묶으라는 안내를 표시하지 않아요.
+- 새 지시서의 기능 루프와 허락 범위를 YAML 프론트매터에 적도록 안내해요.
+- worker에게 rebase나 리베이스를 언급한 지시를 보내면 기준 브랜치를 merge하라는 경고를 표시해요.
+
 ## 0.127.0 (2026-12-16)
 
 - 지시서에 `merge.draft` 와 `merge.ready_when`, 허락 `pr-ready` 를 더해요. 셋이 있을 때만 worker 가 Ready 로 바꿔요.
