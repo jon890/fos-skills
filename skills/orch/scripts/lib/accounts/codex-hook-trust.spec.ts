@@ -6,8 +6,22 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { linkBin } from '../../../../../modules/testkit/fake-bin.ts'
-import { codexHomes, forgetHookTrust, installedPlugins, keepHookTrust, parseHookTrust, pendingSummary, shortHash, trustDecision, trustEntry, type PendingHook } from './codex-hook-trust.ts'
+import { withRun } from '../proc.ts'
+import { runBody } from '../../../tests/fixtures/node-body.ts'
+import {
+  codexHomes,
+  forgetHookTrust,
+  hookRequest,
+  installedPlugins,
+  keepHookTrust,
+  parseHookTrust,
+  pendingSummary,
+  serverMessages,
+  shortHash,
+  trustDecision,
+  trustEntry,
+  type PendingHook,
+} from './codex-hook-trust.ts'
 import { FAKE_CODEX_HOOKS_BODY } from '../../../tests/fixtures/fake-codex-hooks.ts'
 
 const hook = (trustStatus: string, extra: Record<string, unknown> = {}) => ({ command: 'c', source: 'plugin', pluginId: 'p@m', enabled: true, trustStatus, ...extra })
@@ -107,7 +121,6 @@ describe('신뢰 유지', () => {
     writeFileSync(join(home, 'config.toml'), '# 내 설정\nmodel = "x"\n\n[plugins."p@m"]\nenabled = true\n')
     hooksFile = join(tmp, 'hooks.json')
     log = join(tmp, 'codex.log')
-    process.env.CODEX_BIN = linkBin(tmp, 'codex', FAKE_CODEX_HOOKS_BODY)
     process.env.FAKE_CODEX_HOOKS = hooksFile
     process.env.FAKE_CODEX_LOG = log
     forgetHookTrust()
@@ -118,10 +131,25 @@ describe('신뢰 유지', () => {
     rmSync(tmp, { recursive: true, force: true })
   })
 
+  function keep(...args: Parameters<typeof keepHookTrust>) {
+    return withRun(
+      (argv, opts) => {
+        assert.equal(argv[0], process.execPath)
+        assert.match(argv[2], /codex-hook-trust\.ts$/)
+        const request = hookRequest(argv.slice(3))
+        const input = serverMessages(request)
+          .map((message) => JSON.stringify(message) + '\n')
+          .join('')
+        return runBody(FAKE_CODEX_HOOKS_BODY, ['codex', 'app-server'], { ...opts, input })
+      },
+      () => keepHookTrust(...args),
+    )
+  }
+
   test('믿을 출처만 신뢰로 기록하고 백업을 남기며, 다시 읽은 상태에는 남긴 hook 만 있다', () => {
     const own = { ...repoHook, key: `${home}/hooks.json:stop:0:0`, source: 'user', currentHash: 'sha256:cmd4', sourcePath: join(home, 'hooks.json') }
     writeFileSync(hooksFile, JSON.stringify([plugin, stranger, repoHook, own]))
-    const result = keepHookTrust({ home, failure: null }, '/repo', { now: new Date(2026, 11, 3, 9, 8, 7) })
+    const result = keep({ home, failure: null }, '/repo', { now: new Date(2026, 11, 3, 9, 8, 7) })
     assert.deepEqual(result.lines, [
       `HOOK-TRUSTED ${home} ${plugin.key} content1`,
       `HOOK-TRUSTED ${home} ${own.key} cmd4`,
@@ -157,7 +185,7 @@ describe('신뢰 유지', () => {
   test('--dry-run 은 기록하지 않고 HOOK-WOULD-TRUST 만 낸다', () => {
     writeFileSync(hooksFile, JSON.stringify([plugin]))
     const before = readFileSync(join(home, 'config.toml'), 'utf8')
-    const result = keepHookTrust({ home, failure: null }, '/repo', { dryRun: true })
+    const result = keep({ home, failure: null }, '/repo', { dryRun: true })
     assert.deepEqual(result.lines, [`HOOK-WOULD-TRUST ${home} ${plugin.key} content1`])
     assert.equal(readFileSync(join(home, 'config.toml'), 'utf8'), before)
     assert.ok(!existsSync(log))
@@ -166,11 +194,11 @@ describe('신뢰 유지', () => {
 
   test('모두 신뢰됐으면 아무 줄도 내지 않고, 쓰기가 실패하면 HOOK-TRUST-FAIL 이다', () => {
     writeFileSync(hooksFile, JSON.stringify([{ ...plugin, trustStatus: 'trusted' }]))
-    assert.deepEqual(keepHookTrust({ home, failure: null }, '/repo').lines, [])
+    assert.deepEqual(keep({ home, failure: null }, '/repo').lines, [])
     forgetHookTrust()
     writeFileSync(hooksFile, JSON.stringify([plugin]))
     process.env.FAKE_CODEX_WRITE_ERROR = 'locked'
-    const result = keepHookTrust({ home, failure: null }, '/repo')
+    const result = keep({ home, failure: null }, '/repo')
     assert.deepEqual(result.lines, [`HOOK-TRUST-FAIL ${home} config/batchWrite 오류: locked`])
     assert.equal(result.after.pending.length, 1)
   })

@@ -21,15 +21,19 @@ import { LAUNCHER_MARK, launcherOnPath } from '../commands.ts'
 const PROBE_MS = 10_000
 const PATH_MARK = '__ORCH_PATH__'
 
+type ProbeShell = (shell: string, args: string[], env: NodeJS.ProcessEnv) => { status: number | null; stdout: string }
+
+const probeShell: ProbeShell = (shell, args, env) => spawnSync(shell, args, { env, encoding: 'utf8', timeout: PROBE_MS })
+
 export type WorkerOrch = { ok: true; file: string } | { ok: false; reason: string; fix: string[] }
 
 // worker 의 셸이 갖는 PATH 값. 셸을 열지 못했거나 값이 비면 null
-export function workerShellPath(env: NodeJS.ProcessEnv = process.env): string | null {
+export function workerShellPath(env: NodeJS.ProcessEnv = process.env, probe: ProbeShell = probeShell): string | null {
   if (env.ORCH_WORKER_PATH !== undefined) return env.ORCH_WORKER_PATH
   const shell = env.ORCH_WORKER_SHELL || env.SHELL || '/bin/zsh'
   const probeEnv = { ...env }
   delete probeEnv.PATH
-  const done = spawnSync(shell, ['-lc', `printf '\\n${PATH_MARK}%s' "$PATH"`], { env: probeEnv, encoding: 'utf8', timeout: PROBE_MS })
+  const done = probe(shell, ['-lc', `printf '\\n${PATH_MARK}%s' "$PATH"`], probeEnv)
   if (done.status !== 0) return null
   const at = done.stdout.lastIndexOf(PATH_MARK)
   const value = at < 0 ? '' : done.stdout.slice(at + PATH_MARK.length)
@@ -62,8 +66,8 @@ function installedCopy(home: string): string | null {
   }
 }
 
-export function checkWorkerOrch(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): WorkerOrch {
-  const workerPath = workerShellPath(env)
+export function checkWorkerOrch(env: NodeJS.ProcessEnv = process.env, home: string = homedir(), probe: ProbeShell = probeShell): WorkerOrch {
+  const workerPath = workerShellPath(env, probe)
   const found = workerPath === null ? null : launcherOnPath(workerPath)
   if (found && workerPath !== null && executableOn(workerPath, 'node')) return { ok: true, file: found }
   const shell = env.ORCH_WORKER_SHELL || env.SHELL || '/bin/zsh'

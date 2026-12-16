@@ -1,6 +1,6 @@
 // 플러그인 자동 갱신 뒤 옛 버전 폴더 정리. 임시 설정 폴더의 캐시만 쓰고, ps 와 갱신 명령은 가짜다.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test } from '../../tests/helpers/lock-test.ts'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

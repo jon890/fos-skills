@@ -76,7 +76,8 @@
 //   --local           --changed 가 대기열을 거쳐도 원격 인스턴스로 보내지 않는다. 이 맥의 시간이나 캐시를 재는 검증에 쓴다
 //   --with-tsc        파일 인자 실행에 tsc 를 더한다. --changed, --tsc-only, --shard 와 함께 쓰지 않는다(2). 준 파일이 없으면 2
 //   --with-plugin     파일 인자 실행에 `claude plugin test .` 를 더한다. --with-tsc 와 같은 제약이다
-//   --fail-on-process 허용 목록 밖 테스트의 자식 프로세스 호출을 막고 실패시킨다. 기본은 결과 폴더의 no-process.jsonl 에 기록한다.
+//   --record-on-process 허용 목록 밖 테스트의 자식 프로세스 호출을 결과 폴더의 no-process.jsonl 에 기록만 한다. 기본은 호출을 막고 실패시킨다.
+//   --fail-on-process   기본 동작인 차단을 명시한다.
 //   --out DIR         결과 폴더 (기본: 임시 폴더 아래 새 폴더)
 //   --max-wait SEC    --wait 가 기다릴 최대 시간 (기본 540, Bash 도구의 600초 안)
 //
@@ -167,7 +168,7 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
     withTsc: false,
     withPlugin: false,
     local: false,
-    failOnProcess: false,
+    failOnProcess: true,
     patterns: [],
   }
   let baseGiven = false
@@ -197,6 +198,7 @@ export function parseArgs(argv: string[], parallelism = availableParallelism()):
     else if (arg === '--with-plugin') opts.withPlugin = true
     else if (arg === '--local') opts.local = true
     else if (arg === '--fail-on-process') opts.failOnProcess = true
+    else if (arg === '--record-on-process') opts.failOnProcess = false
     else if (arg === '--base') {
       opts.base = value(++i, arg)
       baseGiven = true

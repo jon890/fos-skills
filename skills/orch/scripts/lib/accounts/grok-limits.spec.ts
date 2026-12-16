@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, test, type TestContext } from 'node:test'
+import { afterEach, type TestContext } from 'node:test'
+import { fakeCommand, test } from '../../../tests/helpers/command-test.ts'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
 import { exhaustedWindows } from '../../core/model-limits.ts'
 import { grokBin, parseGrokUsage, readGrokBillingLimits, readGrokLimits } from './grok-limits.ts'
@@ -21,13 +22,6 @@ const ok = (extra: Record<string, unknown> = {}) =>
     partialFailure: null,
     ...extra,
   })
-
-function fakeGrok(dir: string, body: string): string {
-  const bin = join(dir, 'grok')
-  writeFileSync(bin, `#!/bin/sh\n${body}\n`)
-  chmodSync(bin, 0o755)
-  return bin
-}
 
 function setEnv(t: TestContext, key: string, value: string): void {
   const saved = process.env[key]
@@ -77,17 +71,19 @@ test('REQ8: 응답이 JSON 이 아니거나 성공 상태가 아니거나 값이
 test('공식 명령이 성공하면 결제 API 를 부르지 않고, 실패하면 두 조회의 실패 이유를 남긴다', (t) => {
   const dir = { path: tempDir('grok-limits-', t) }
   setEnv(t, 'GROK_HOME', dir.path)
-  const good = fakeGrok(dir.path, `[ "$1 $2" = "usage --json" ] || exit 9\necho '${ok({ usedPercent: 100 })}'`)
+  const good = fakeCommand(join(dir.path, 'grok'), (args) => {
+    assert.deepEqual(args, ['usage', '--json'])
+    return { stdout: ok({ usedPercent: 100 }) }
+  })
   assert.equal(readGrokLimits(good).windows[0]?.used, 100)
 
-  mkdirSync(join(dir.path, 'old'))
-  const old = fakeGrok(join(dir.path, 'old'), 'echo "Error: Run /usage inside grok instead." >&2; exit 1')
+  const old = fakeCommand(join(dir.path, 'old', 'grok'), () => ({ code: 1, stderr: 'Error: Run /usage inside grok instead.' }))
   assert.deepEqual(readGrokLimits(old), { windows: [], unknown: 'grok usage 가 요금제 한도를 내지 않았다(종료 코드 1). Grok 결제 인증 파일을 읽지 못했다' })
 
-  assert.match(readGrokLimits(join(dir.path, 'missing')).unknown ?? '', /grok 실행 파일을 찾지 못했다/)
+  const missing = fakeCommand(join(dir.path, 'missing'), () => ({ code: 127 }))
+  assert.match(readGrokLimits(missing).unknown ?? '', /grok 실행 파일을 찾지 못했다/)
 
-  mkdirSync(join(dir.path, 'slow'))
-  const slow = fakeGrok(join(dir.path, 'slow'), 'exec sleep 5')
+  const slow = fakeCommand(join(dir.path, 'slow', 'grok'), () => ({ code: 124, timedOut: true }))
   assert.match(readGrokLimits(slow, 200).unknown ?? '', /초 안에 끝나지 않았다/)
 })
 
@@ -209,7 +205,7 @@ test('REQ8: 실행 파일은 GROK_BIN, 없으면 Orca 가 설치한 가장 높�
   // PATH 에 grok 이 있으면 Orca 의 설치본보다 먼저 쓴다
   const own = join(dir.path, 'own-bin')
   mkdirSync(own)
-  fakeGrok(own, 'exit 0')
+  writeFileSync(join(own, 'grok'), '', { mode: 0o755 })
   process.env.PATH = own
   assert.equal(grokBin(dir.path), join(own, 'grok'))
   process.env.GROK_BIN = '/fixed/grok'

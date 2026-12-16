@@ -1,11 +1,11 @@
 // lib/queue/queue-logs.ts 가 끝난 머지 큐 로그만 휴지통으로 옮기는지 본다. lsof 와 gh 는 host 로 갈아 끼운다.
 
 import assert from 'node:assert/strict'
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { run } from '../proc.ts'
+import { currentRunner, withRun } from '../proc.ts'
 import { lsofOpenedBy, type QueueLogHost, queueLogCandidates, trashRetainedFile } from './queue-logs.ts'
 
 const NOW = Date.parse('2026-10-26T12:00:00Z')
@@ -159,31 +159,35 @@ test('폴더가 없으면 아무것도 하지 않는다', () => {
   assert.deepEqual(sweep().moved, [])
 })
 
-// host 를 갈아 끼우지 않고 실제 lsof 를 부른다. lsof 가 없는 머신에서는 건너뛴다
-describe('lsofOpenedBy', { skip: run(['lsof', '-v']).code === 127 ? 'lsof 가 없다' : false }, () => {
-  test('연 프로세스가 있으면 true, 없으면 false 를 낸다', () => {
-    const file = put('queue-h.out', 'QUEUE-DONE\n')
-    assert.equal(lsofOpenedBy(file), false)
-    const fd = openSync(file, 'r')
-    try {
-      assert.equal(lsofOpenedBy(file), true)
-    } finally {
-      closeSync(fd)
-    }
+describe('lsofOpenedBy', () => {
+  test('PID 출력이 있으면 열린 파일이고 정상적으로 빈 결과면 닫힌 파일이다', () => {
+    const live = put('queue-live.out', 'QUEUE-DONE\n')
+    const ended = put('queue-ended.out', 'QUEUE-DONE\n')
+    const fallback = currentRunner()
+    withRun(
+      (argv, opts) => {
+        if (argv[0] !== 'lsof') return fallback(argv, opts)
+        assert.deepEqual(argv.slice(1, 3), ['-t', '--'])
+        return argv[3] === live ? { code: 0, stdout: '101\n', stderr: '', timedOut: false } : { code: 1, stdout: '', stderr: '', timedOut: false }
+      },
+      () => {
+        assert.equal(lsofOpenedBy(live), true)
+        assert.equal(lsofOpenedBy(ended), false)
+        const moved = queueLogCandidates({ dir, host: { ...host(), openedBy: lsofOpenedBy } })
+        assert.deepEqual(moved, [ended])
+      },
+    )
   })
 
-  test('실제 lsof 로 판정해 끝난 큐 로그를 옮기고 열린 로그는 남긴다', () => {
-    const ended = put('queue-i.out', '12:00 5 MERGED\nQUEUE-DONE\n')
-    const live = put('queue-j.out', '12:00 6 MERGED\nQUEUE-DONE\n')
-    const fd = openSync(live, 'r')
-    try {
-      const files = queueLogCandidates({ dir, host: { ...host(), openedBy: lsofOpenedBy } })
-      for (const file of files) trashRetainedFile(file, 'queue', trash, true, () => {})
-    } finally {
-      closeSync(fd)
-    }
-    assert.ok(!existsSync(ended))
-    assert.ok(existsSync(live))
+  test('lsof 가 오류를 내면 열린 파일인지 판단할 수 없다', () => {
+    const file = put('queue-unknown.out', 'QUEUE-DONE\n')
+    withRun(
+      () => ({ code: 1, stdout: '', stderr: '조회 실패', timedOut: false }),
+      () => {
+        assert.equal(lsofOpenedBy(file), null)
+        assert.deepEqual(queueLogCandidates({ dir, host: { ...host(), openedBy: lsofOpenedBy } }), [])
+      },
+    )
   })
 })
 

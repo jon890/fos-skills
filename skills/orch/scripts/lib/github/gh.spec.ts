@@ -3,11 +3,14 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe } from 'node:test'
-import { test } from '../../../tests/helpers/repo-path-test.ts'
+import { fakeCommand, test } from '../../../tests/helpers/command-test.ts'
+import { MemoryGit } from '../../../../../modules/testkit/git-memory.ts'
 import { ConfigError } from '../config.ts'
 import { apiTarget, cancelledOnly, checkSnapshot, ciState, gh, ghBin, ghJson, isOwnPr, ownAuthors, requiredNames, updateBranch } from './gh.ts'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { fakeCommandRules } from '../../../tests/fixtures/fake-bin.ts'
 import type { FakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { MemoryGitHub } from '../../../tests/fixtures/github-memory-model.ts'
+import { withGitHub } from './port.ts'
 
 let dir: string
 let fake: FakeBin
@@ -20,7 +23,9 @@ const RULES = [
 
 before(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'lib-gh-')))
-  fake = fakeBin(dir, 'gh', RULES, { recordEnv: ['GH_HOST'] })
+  const git = new MemoryGit()
+  fakeCommand('git', (args, opts) => git.run(args, opts))
+  fake = fakeCommandRules(dir, 'gh', RULES, { recordEnv: ['GH_HOST'] })
   process.env.GH = fake.path
   delete process.env.GH_HOST
   // ownAuthors 가 읽는 저장소는 git 밖 폴더라 주 checkout 이 그 폴더 자신이다. 임시 폴더 위의 git 저장소를 올라가 찾지 않게 막는다
@@ -48,12 +53,12 @@ describe('gh', () => {
   })
 
   test('host 를 주면 GH_HOST 로 가고 주지 않으면 GH_HOST 가 없다', () => {
-    const withHost = newCalls(() => gh(['pr', 'list'], { host: 'github.example.com' }))
+    const withHost = newCalls(() => gh(['pr', 'list'], { cwd: dir, host: 'github.example.com' }))
     assert.deepEqual(
       withHost.map((c) => c.env.GH_HOST),
       ['github.example.com'],
     )
-    const without = newCalls(() => gh(['pr', 'list']))
+    const without = newCalls(() => gh(['pr', 'list'], { cwd: dir }))
     assert.deepEqual(
       without.map((c) => c.env.GH_HOST),
       [null],
@@ -61,8 +66,8 @@ describe('gh', () => {
   })
 
   test('ghJson 은 stdout 을 JSON 으로 읽고 깨진 JSON 은 ok: false 다', () => {
-    assert.deepEqual(ghJson(['pr', 'list']), { ok: true, data: [{ number: 7 }] })
-    assert.equal(ghJson(['broken']).ok, false)
+    assert.deepEqual(ghJson(['pr', 'list'], { cwd: dir }), { ok: true, data: [{ number: 7 }] })
+    assert.equal(ghJson(['broken'], { cwd: dir }).ok, false)
   })
 })
 
@@ -133,24 +138,18 @@ describe('isOwnPr', () => {
 // 인자와 응답 해석 사례는 gh-port.spec.ts 에 있다. 여기는 이유 검사만 본다
 describe('updateBranch', () => {
   test('draft 인 PR 은 behind-draft 로 부를 수 있다', () => {
-    const calls = newCalls(() => updateBranch('o/r', { number: 8, isDraft: true }, 'behind-draft'))
-    assert.deepEqual(
-      calls.map((c) => c.argv),
-      [['api', '-X', 'PUT', 'repos/o/r/pulls/8/update-branch']],
-    )
+    const memory = new MemoryGitHub({ prs: { 8: { isDraft: true } } })
+    const result = withGitHub(memory, () => updateBranch('o/r', { number: 8, isDraft: true }, 'behind-draft'))
+    assert.equal(result.code, 0)
+    assert.deepEqual(memory.state.updated, [{ n: 8 }])
   })
 
   test('draft 가 아닌 PR 에 behind-draft 로 부르면 gh 를 부르지 않고 2 로 거부한다', () => {
-    let code = -1
-    let stderr = ''
-    const calls = newCalls(() => {
-      const r = updateBranch('o/r', { number: 7, isDraft: false }, 'behind-draft')
-      code = r.code
-      stderr = r.stderr
-    })
-    assert.equal(code, 2)
-    assert.match(stderr, /draft/)
-    assert.deepEqual(calls, [])
+    const memory = new MemoryGitHub()
+    const result = withGitHub(memory, () => updateBranch('o/r', { number: 7, isDraft: false }, 'behind-draft'))
+    assert.equal(result.code, 2)
+    assert.match(result.stderr, /draft/)
+    assert.deepEqual(memory.calls, [])
   })
 })
 

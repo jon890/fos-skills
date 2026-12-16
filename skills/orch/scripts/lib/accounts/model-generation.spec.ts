@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync } from 'node:fs'
-import { linkBin } from '../../../../../modules/testkit/fake-bin.ts'
 import { tempDir } from '../../../../../modules/testkit/temp.ts'
 import { join } from 'node:path'
 import { describe } from 'node:test'
-import { fakeCommand, test } from '../../../tests/helpers/command-test.ts'
+import { fakeCommand, fakeNodeCommand, test } from '../../../tests/helpers/command-test.ts'
 import {
   claudeGeneration,
   codexGeneration,
@@ -162,9 +161,8 @@ describe('계정', () => {
     const account = (activeAccountId: string | null) => ({ stdout: JSON.stringify({ ok: true, result: { codex: { activeAccountId, accounts: [] } } }) + '\n' })
     process.env.ORCA = fakeCommand(join(dir, 'orca'), () => account('acct-1'))
     // 가짜 codex 는 CODEX_HOME 을 모델 설명으로 돌려준다
-    process.env.CODEX_BIN = linkBin(
-      dir,
-      'codex',
+    process.env.CODEX_BIN = fakeNodeCommand(
+      join(dir, 'codex'),
       `console.log(JSON.stringify({ models: [{ slug: 'gpt-6.3-sol', visibility: 'list', description: process.env.CODEX_HOME || 'shell', supported_reasoning_levels: [{ effort: 'medium' }] }] }))`,
     )
     forgetCodexModels()
@@ -200,7 +198,7 @@ describe('직접 고른 옛 세대', () => {
       forgetCodexModels()
     })
     process.env.ORCH_WORKER_CODEX_HOME = ''
-    process.env.CODEX_BIN = linkBin(dir, 'codex', body)
+    process.env.CODEX_BIN = fakeNodeCommand(join(dir, 'codex'), body)
     forgetCodexModels()
   }
   const list = (models: unknown[]) => `console.log(${JSON.stringify(JSON.stringify({ models }))})`
@@ -229,7 +227,7 @@ describe('직접 고른 옛 세대', () => {
     const effort = pinnedCheck('codex', 'gpt-6.1-sol', 'ultra', { known: [] })
     assert.deepEqual(effort, { kind: 'kept', generation: { from: 'gpt-6.1-sol', to: 'gpt-6.1-sol', reason: 'gpt-6.2-sol 가 effort ultra 를 지원하지 않아 gpt-6.1-sol 그대로 띄웠다' } })
     forgetCodexModels()
-    process.env.CODEX_BIN = linkBin(tempDir('pinned-only-', t), 'codex', list([entry('gpt-6.1-sol', ['low'])]))
+    process.env.CODEX_BIN = fakeNodeCommand(join(tempDir('pinned-only-', t), 'codex'), list([entry('gpt-6.1-sol', ['low'])]))
     const account = pinnedCheck('codex', 'gpt-6.1-sol', 'low', { known: [model('gpt-6.2-sol', 'Fast.', ['low'])] })
     assert.deepEqual(account, { kind: 'kept', generation: { from: 'gpt-6.1-sol', to: 'gpt-6.1-sol', reason: 'worker 계정 목록에 gpt-6.2-sol 가 없어 직접 고른 세대 그대로 띄웠다' } })
   })

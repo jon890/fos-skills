@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, beforeEach, test } from 'node:test'
+import { afterEach, beforeEach } from 'node:test'
+import { fakeNodeCommand, test } from '../../tests/helpers/command-test.ts'
 import { linkBin } from '../../../../modules/testkit/fake-bin.ts'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
 import { codexOutdatedLines, compareVersion, findCodex, updateCommand, versionOf } from './codex-version.ts'
@@ -22,7 +23,8 @@ afterEach(() => {
 })
 
 function installed(version: string): void {
-  process.env.CODEX_BIN = linkBin(tmp, 'codex', `console.log('codex-cli ${version}')`)
+  writeFileSync(join(tmp, 'codex'), '', { mode: 0o755 })
+  process.env.CODEX_BIN = fakeNodeCommand(join(tmp, 'codex'), `console.log('codex-cli ${version}')`)
 }
 function latest(body: string): void {
   const file = join(tmp, 'latest.json')
@@ -58,7 +60,8 @@ test('최신 버전이나 설치 버전을 읽지 못하면 줄을 내지 않는
   assert.deepEqual(await codexOutdatedLines(), [])
   process.env.ORCH_CODEX_LATEST_URL = pathToFileURL(join(tmp, 'missing.json')).href
   assert.deepEqual(await codexOutdatedLines(), [])
-  process.env.CODEX_BIN = linkBin(tmp, 'codex2', `console.log('unknown'); process.exit(0)`)
+  writeFileSync(join(tmp, 'codex2'), '', { mode: 0o755 })
+  process.env.CODEX_BIN = fakeNodeCommand(join(tmp, 'codex2'), `console.log('unknown'); process.exit(0)`)
   latest(JSON.stringify({ tag_name: 'rust-v0.166.0' }))
   assert.deepEqual(await codexOutdatedLines(), [])
 })

@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, test } from 'node:test'
-import { fakeBin } from '../../../tests/fixtures/fake-bin.ts'
+import { afterEach, beforeEach, describe } from 'node:test'
+import { fakeCommand, fakeCommandRules, test } from '../../../tests/helpers/command-test.ts'
 import type { FakeBin, FakeRule } from '../../../tests/fixtures/fake-bin.ts'
 import { allWorkers, blocker, cached, rowHandles, workerSnapshot } from './ownership.ts'
 import { WorkerRunCache } from '../worker/worker-run-cache.ts'
@@ -65,7 +65,7 @@ beforeEach(() => {
   wt = join(tmp, 'wt')
   // Orca 터미널 안에서 돌려도 이 변수가 가짜 orca 로 새지 않게 한다
   delete process.env.ORCA_TERMINAL_HANDLE
-  orca = fakeBin(tmp, 'orca', [])
+  orca = fakeCommandRules(tmp, 'orca', [])
   process.env.ORCA = orca.path
   process.env.ORCH_MACHINE_DIR = join(tmp, 'machine')
 })
@@ -124,7 +124,7 @@ describe('blocker', () => {
   const failures: [string, () => void][] = [
     // 출력은 빈 터미널 목록이라 종료 코드를 보지 않으면 허락으로 바뀐다
     ['orca 가 실패로 끝난다', () => orca.setRules([{ code: 1, stdout: ok({ terminals: [] }) }])],
-    ['orca 실행 파일이 없다', () => (process.env.ORCA = join(tmp, 'no-orca'))],
+    ['orca 실행 파일이 없다', () => (process.env.ORCA = fakeCommand(join(tmp, 'no-orca'), () => ({ code: 127 })))],
     ['출력이 JSON 이 아니다', () => orca.setRules([{ stdout: 'not json' }])],
     ['응답에 터미널 목록이 없다', () => orca.setRules([{ stdout: ok({}) }])],
     ['응답이 실패를 알린다', () => orca.setRules([{ stdout: JSON.stringify({ ok: false, result: {} }) }])],

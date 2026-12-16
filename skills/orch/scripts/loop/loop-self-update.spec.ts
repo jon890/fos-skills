@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from '../../tests/helpers/repo-path-test.ts'
+import { test } from '../../tests/helpers/command-test.ts'
 import { tempDir } from '../../../../modules/testkit/temp.ts'
-import { fakeBin } from '../../tests/fixtures/fake-bin.ts'
+import { fakeCommandRules } from '../../tests/fixtures/fake-bin.ts'
 import { writeTurn } from '../lib/queue/queue-turn.ts'
 import { busyReason, decide, heirEntry, newSelfUpdate, observe, STALE_WAIT_MAX_MS, updatedText, failedText } from './self-update.ts'
 
@@ -48,7 +48,7 @@ test('이 저장소의 살아 있는 마무리와 큐만 기다리고 ps 오류�
   })
   process.env.ORCH_DIR = join(root, 'orch')
   process.env.GIT_CEILING_DIRECTORIES = root
-  const ps = fakeBin(root, 'ps', [{ stdout: '' }])
+  const ps = fakeCommandRules(root, 'ps', [{ stdout: '' }])
   process.env.PS = ps.path
   const queue = join(root, 'orch', 'queue')
   mkdirSync(queue, { recursive: true })

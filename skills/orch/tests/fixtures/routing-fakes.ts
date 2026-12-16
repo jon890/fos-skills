@@ -1,10 +1,11 @@
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { recordHistory } from '../../scripts/lib/launch/launch-history.ts'
 import type { LaunchHistory } from '../../scripts/lib/launch/launch-history.ts'
 import { routingRecords } from '../../scripts/lib/usage/routing-log.ts'
-import { fakeCommand } from '../helpers/command-test.ts'
+import { fakeCommand, fakeNodeCommand } from '../helpers/command-test.ts'
+import { MemoryGitHub } from './github-memory-model.ts'
 
 export const PR = { number: 7, url: 'https://github.com/test/repo/pull/7', headRefName: 'feat/a', headRefOid: 'head2',
   createdAt: '2026-11-06T01:10:00Z', mergedAt: '2026-11-06T02:00:00Z', closedAt: null, state: 'MERGED', additions: 100, deletions: 30, changedFiles: 3 }
@@ -36,9 +37,7 @@ export function fixture() {
   mkdirSync(process.env.HOME)
   mkdirSync(process.env.ORCH_DIR)
   mkdirSync(process.env.ORCA_USAGE_DIR)
-  const bin = join(dir, 'fake')
-  writeFileSync(bin, `#!${process.execPath}
-const fs = require('node:fs'); const args = process.argv.slice(2);
+  process.env.GH = fakeNodeCommand(join(dir, 'gh'), `const fs = require('node:fs'); const args = process.argv.slice(2);
 const state = JSON.parse(fs.readFileSync(process.env.ROUTING_FAKE, 'utf8'));
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args)+'\\n');
 const value = name => args[args.indexOf(name)+1];
@@ -70,8 +69,6 @@ if (args[0] === 'api') {
 }
 process.exit(3);
 `)
-  chmodSync(bin, 0o755)
-  process.env.GH = bin
   process.env.ORCA = fakeCommand(join(dir, 'orca'), (args) => {
     appendFileSync(log, JSON.stringify(args) + '\n')
     const snapshot = JSON.parse(readFileSync(file, 'utf8')) as typeof state
@@ -88,9 +85,28 @@ process.exit(3);
     return reply({ messages: rows.slice(0, Number(value('--limit'))) })
   })
   const save = () => writeFileSync(file, JSON.stringify(state))
+  const github = new MemoryGitHub()
+  github.onEveryCall((method, args) => {
+    github.state.prs = Object.fromEntries([state.pr, ...state.siblings].map((pr) => [String(pr.number), pr]))
+    if (method !== 'repos.rest') {
+      appendFileSync(log, JSON.stringify([method]) + '\n')
+      return
+    }
+    const endpoint = String(args[1])
+    appendFileSync(log, JSON.stringify([method, endpoint]) + '\n')
+    if (state.fail && endpoint.includes(state.fail)) github.failNext(method, { kind: 'exit' })
+    const resource = endpoint.split('?')[0]
+    if (/\/pulls\/\d+\/comments$/.test(resource)) github.state.rest[endpoint] = [state.inline]
+    else if (resource.endsWith('/comments')) github.state.rest[endpoint] = [state.comments]
+    else if (resource.endsWith('/files')) github.state.rest[endpoint] = [state.files]
+    else if (resource.endsWith('/reviews')) github.state.rest[endpoint] = [state.reviews]
+    else if (resource.endsWith('/commits')) github.state.rest[endpoint] = [state.commits]
+    else if (resource.includes('/attempts/')) github.state.rest[endpoint] = state.attempts[resource.split('/').slice(-3).join('/')]
+    else if (resource.endsWith('/actions/runs')) github.state.rest[endpoint] = [{ workflow_runs: Object.values(state.runs).flat() }]
+  })
   save()
   return {
-    dir, state, log, save,
+    dir, state, log, save, github,
     config: () => writeFileSync(join(dir, '.orch/config.json'), JSON.stringify({ routing: { review_author: 'review-bot', size_pattern: 'PR 크기 등급: \\**([A-D])' } })),
     history: (...rows: LaunchHistory[]) => rows.forEach(row => recordHistory(dir, row)),
     rows: () => routingRecords(dir),

@@ -1,8 +1,9 @@
 // 경로를 확인하는 테스트는 임시 폴더의 .git 표지를 읽는 대역을 쓴다.
 // 테스트가 직접 준 withRun 은 그대로 우선하고, 그 밖의 명령은 기존 실행 함수로 보낸다.
 import { test as nodeTest, type TestContext } from 'node:test'
+import { withGitTop } from '../../../../modules/work-board/path.ts'
 import { currentRunner, withRun } from '../../scripts/lib/proc.ts'
-import { repoGit } from './repo-git.ts'
+import { repoGit, repoTop } from './repo-git.ts'
 
 export function withRepoPathGit<T>(body: () => T): T {
   const fallback = currentRunner()
@@ -14,10 +15,14 @@ export function withRepoPathGit<T>(body: () => T): T {
       if (
         command === 'rev-parse --path-format=absolute --git-common-dir' ||
         command === 'rev-parse --git-dir' ||
+        command === 'rev-parse --is-inside-work-tree' ||
         command === 'rev-parse --show-toplevel' ||
         command === 'rev-parse --path-format=absolute --git-path info/exclude' ||
         (args.length === 4 && args[0] === 'check-ignore' && args[1] === '-q' && args[2] === '--no-index')
       ) {
+        return lookup(argv, opts)
+      }
+      if (['remote get-url origin', 'worktree list --porcelain', 'symbolic-ref --short HEAD'].includes(command) && !repoTop(argv[2])) {
         return lookup(argv, opts)
       }
     }
@@ -25,8 +30,12 @@ export function withRepoPathGit<T>(body: () => T): T {
   }, body)
 }
 
+export function withRepoGitTop<T>(body: () => T): T {
+  return withGitTop((cwd) => repoTop(cwd) ?? '', body)
+}
+
 export function test(name: string, body: (context: TestContext) => unknown): Promise<void> {
   return nodeTest(name, async (context) => {
-    await withRepoPathGit(() => body(context))
+    await withRepoPathGit(() => withRepoGitTop(() => body(context)))
   })
 }
