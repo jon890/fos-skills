@@ -4,7 +4,7 @@
 //   원격 실행(runRemote)과 `ssh -G`(sshHostname)는 SlotDeps 로 바꿔 넣은 가짜다. 받은 명령줄, 하위 폴더, 지킴이를 남기고 테스트가 정한 결과를 낸다.
 //   맥에서 도는 명령과 메모리 대기는 가짜 자식(tests/helpers/heavy-slot-world.ts), queue.lock 은 메모리 잠금이다. git 은 repo-git.ts 의 가짜다.
 // 원격 셸 본문(remoteScript), 명령줄 바꾸기(remoteArgv), 끝 표시 읽기(markerReader), 결과 해석(judge), Gradle 해시(gradleHash)는 함수로 본다.
-// 원격 셸을 실제로 돌려 보는 테스트(임시 폴더 정리, 의존성 캐시, JDK 와 브라우저 준비, Gradle 캐시, run-tests.ts 연동)는 remote-run.spec.ts 에 있다.
+// 원격 셸이 준비와 정리에 쓸 명령을 구성하는 방식과 전송 대상 파일 목록은 remote-run.spec.ts 에서 확인한다.
 
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'

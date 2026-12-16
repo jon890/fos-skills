@@ -318,8 +318,19 @@ export function judge(sshCode: number, started: boolean, exitCode: number | null
 }
 
 // 보낼 파일 목록(워크트리 기준 상대 경로). 지워진 추적 파일은 뺀다
-export function packList(worktree: string): string[] {
-  const done = spawnSync('git', ['-C', worktree, 'ls-files', '-co', '--exclude-standard', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+type ListGit = (
+  file: string,
+  args: string[],
+  opts: { encoding: 'utf8'; maxBuffer: number },
+) => {
+  status: number | null
+  stdout: string
+  stderr: string
+  error?: Error
+}
+
+export function packList(worktree: string, listGit: ListGit = spawnSync): string[] {
+  const done = listGit('git', ['-C', worktree, 'ls-files', '-co', '--exclude-standard', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   if (done.status !== 0) throw new Error(`보낼 파일을 읽지 못했다: ${done.stderr || done.error}`)
   const seen = new Set<string>()
   for (const name of done.stdout.split('\0')) {

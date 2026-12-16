@@ -3,15 +3,17 @@
 // launch-worker.spec.ts 에서 나눈 파일이다. 공유 준비와 도우미는 launch-worker-world.ts 에 있다.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
-import { readLaunch } from '../lib/launch/launched.ts'
-import { CODEX, both, env, launch, lines, shown, spec, state, tmp, worktree, useLaunchWorld } from '../../tests/helpers/launch-worker-world.ts'
+import { readLaunch as readLaunchImpl } from '../lib/launch/launched.ts'
+import { CODEX, both, env, hook, gitCommand, launch, lines, makeWorktree, shown, spec, state, tmp, worktree, useLaunchWorld, withWorldGit } from '../../tests/helpers/launch-worker-world.ts'
+import type { HookFake } from '../../tests/helpers/queue-world.ts'
 import type { Launch } from '../../tests/helpers/launch-worker-world.ts'
 
 useLaunchWorld()
+
+const readLaunch = (...args: Parameters<typeof readLaunchImpl>) => withWorldGit(() => readLaunchImpl(...args))
 
 describe('before-launch 와 worker-launched', () => {
   let proj: string
@@ -21,28 +23,30 @@ describe('before-launch 와 worker-launched', () => {
   beforeEach(() => {
     proj = join(tmp, 'proj')
     hookWt = join(tmp, 'hookwt')
-    const git = (...args: string[]) => assert.equal(spawnSync('git', args, { env }).status, 0, args.join(' '))
+    const git = (...args: string[]) => assert.equal(gitCommand(args).code, 0, args.join(' '))
     git('init', '-q', '-b', 'main', proj)
     git('-C', proj, 'commit', '-q', '--allow-empty', '-m', 'init')
-    const make = join(tmp, 'make-hook-worktree.sh')
-    writeFileSync(make, `echo "make $*" >> "$FAKE_LOG"\ngit -C ${proj} worktree add -q -b feature/hook ${hookWt} >/dev/null 2>&1 || exit 1\necho ${hookWt}\n`)
-    env.MAKE_WORKTREE = make
+    env.MAKE_WORKTREE = join(tmp, 'make-hook-worktree.sh')
+    makeWorktree(hookWt, ['-C', proj, 'worktree', 'add', '-q', '-b', 'feature/hook', hookWt])
   })
 
-  function handler(event: string, body: string): void {
+  function handler(event: string, run: HookFake): void {
     const dir = join(proj, '.orch/hooks')
     mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, `${event}.ts`), body)
+    writeFileSync(join(dir, `${event}.ts`), '')
+    hook(event, run)
   }
 
-  // 받은 stdin 을 capture 에 쓰고 code 로 끝나는 핸들러
   function capture(event: string, code: number): string {
     const file = join(tmp, `${event}.json`)
-    handler(event, `import { readFileSync, writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(file)}, readFileSync(0, 'utf8'))\nprocess.exitCode = ${code}\n`)
+    handler(event, (input) => {
+      writeFileSync(file, input)
+      return { code }
+    })
     return file
   }
 
-  function launchNew(extra: string[] = [], passthru = ['--agent', 'claude', '--model', 'claude-sonnet', '--effort', 'medium']): Launch {
+  function launchNew(extra: string[] = [], passthru = ['--agent', 'claude', '--model', 'claude-sonnet', '--effort', 'medium']): Promise<Launch> {
     return launch(['--repo', proj, '--name', 'hook', ...extra, '--', ...passthru])
   }
 
@@ -58,9 +62,9 @@ describe('before-launch 와 worker-launched', () => {
       )
   }
 
-  test('핸들러가 없으면 호출 순서가 그대로이고 0 이다', () => {
+  test('핸들러가 없으면 호출 순서가 그대로이고 0 이다', async () => {
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launchNew()
+    const r = await launchNew()
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(order(), [
       'orca account list',
@@ -80,10 +84,10 @@ describe('before-launch 와 worker-launched', () => {
     assert.doesNotMatch(r.stdout, /HOOK-/)
   })
 
-  test('before-launch 가 10 으로 거부하면 띄우지 않고 워크트리는 남긴다', () => {
-    handler('before-launch', "console.log('동시 worker 상한을 넘었다')\nprocess.exitCode = 10\n")
+  test('before-launch 가 10 으로 거부하면 띄우지 않고 워크트리는 남긴다', async () => {
+    handler('before-launch', () => ({ code: 10, stdout: '동시 worker 상한을 넘었다\n' }))
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launchNew()
+    const r = await launchNew()
     assert.equal(r.code, 1, both(r))
     assert.match(r.stdout, /^HOOK-REJECT before-launch 동시 worker 상한을 넘었다$/m)
     assert.deepEqual(lines('orca orchestration worker-start'), [])
@@ -92,28 +96,28 @@ describe('before-launch 와 worker-launched', () => {
     assert.ok(r.stderr.includes(`워크트리는 남아 있다: ${hookWt}`), r.stderr)
   })
 
-  test('before-launch 가 1 로 끝나면 거부처럼 멈춘다', () => {
-    handler('before-launch', 'process.exitCode = 1\n')
+  test('before-launch 가 1 로 끝나면 거부처럼 멈춘다', async () => {
+    handler('before-launch', () => ({ code: 1 }))
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launchNew()
+    const r = await launchNew()
     assert.equal(r.code, 1, both(r))
     assert.match(r.stdout, /^HOOK-FAIL before-launch 1$/m)
     assert.deepEqual(lines('orca orchestration worker-start'), [])
   })
 
-  test('before-launch 가 잡지 않은 예외로 죽어도 거부처럼 멈춘다', () => {
-    handler('before-launch', "throw new Error('핸들러가 죽었다')\n")
+  test('before-launch 가 잡지 않은 예외로 죽어도 거부처럼 멈춘다', async () => {
+    handler('before-launch', () => ({ code: 1, stderr: '핸들러가 죽었다\n' }))
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launchNew()
+    const r = await launchNew()
     assert.equal(r.code, 1, both(r))
     assert.match(r.stdout, /^HOOK-FAIL before-launch 1$/m)
     assert.deepEqual(lines('orca orchestration worker-start'), [])
   })
 
-  test('before-launch 입력에 워크트리, 지시서, 브랜치, 에이전트, --base 가 든다', () => {
+  test('before-launch 입력에 워크트리, 지시서, 브랜치, 에이전트, --base 가 든다', async () => {
     const file = capture('before-launch', 0)
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launchNew(['--base', 'develop', '--run', 'run_x'])
+    const r = await launchNew(['--base', 'develop', '--run', 'run_x'])
     assert.equal(r.code, 0, both(r))
     const input = JSON.parse(readFileSync(file, 'utf8'))
     assert.deepEqual(input.worker, { task: null, dispatch: null, terminal: null, worktree: hookWt, spec })
@@ -126,11 +130,11 @@ describe('before-launch 와 worker-launched', () => {
     assert.equal(lines('orca orchestration worker-start').length, 1)
   })
 
-  test('--worktree 로 부르면 그 워크트리의 주 checkout 핸들러가 받고 --terminal 이 입력에 든다', () => {
-    spawnSync('git', ['-C', proj, 'worktree', 'add', '-q', '-b', 'feature/old', hookWt], { env })
+  test('--worktree 로 부르면 그 워크트리의 주 checkout 핸들러가 받고 --terminal 이 입력에 든다', async () => {
+    gitCommand(['-C', proj, 'worktree', 'add', '-q', '-b', 'feature/old', hookWt])
     const file = capture('before-launch', 0)
     state({ next_ids: ['ctx_1'], terminals: [{ handle: 'term_old', worktreePath: hookWt }], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launch(['--worktree', hookWt, '--', '--terminal', 'term_old'])
+    const r = await launch(['--worktree', hookWt, '--', '--terminal', 'term_old'])
     assert.equal(r.code, 0, both(r))
     const input = JSON.parse(readFileSync(file, 'utf8'))
     assert.equal(input.repo, proj)
@@ -139,13 +143,13 @@ describe('before-launch 와 worker-launched', () => {
     assert.deepEqual([input.agent, input.model, input.effort], [null, null, null])
   })
 
-  test('worker-launched 가 실패해도 0 이고 입력의 dispatch 는 LAUNCHED 의 id 다', () => {
+  test('worker-launched 가 실패해도 0 이고 입력의 dispatch 는 LAUNCHED 의 id 다', async () => {
     const file = capture('worker-launched', 1)
     state({
       next_ids: ['ctx_1'],
       dispatches: { ctx_1: { ...shown('input_accepted'), worker: { agentTerminalHandle: 'term_w' } } },
     })
-    const r = launchNew()
+    const r = await launchNew()
     assert.equal(r.code, 0, both(r))
     const launched = r.stdout.indexOf(`LAUNCHED ctx_1 ${hookWt}`)
     const failed = r.stdout.search(/^HOOK-FAIL worker-launched 1$/m)
@@ -156,10 +160,10 @@ describe('before-launch 와 worker-launched', () => {
     assert.equal(input.branch, 'feature/hook')
   })
 
-  test('시작 확인 시간이 넘어도 worker-launched 를 내고 종료 코드 1 을 유지한다', () => {
+  test('시작 확인 시간이 넘어도 worker-launched 를 내고 종료 코드 1 을 유지한다', async () => {
     const file = capture('worker-launched', 1)
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: { ...shown('worktree_creating'), worker: { agentTerminalHandle: 'term_w' } } } })
-    const r = launchNew(['--watch', '1'])
+    const r = await launchNew(['--watch', '1'])
     assert.equal(r.code, 1, both(r))
     assert.match(r.stdout, /^STALLED-START ctx_1 /m)
     assert.doesNotMatch(r.stdout, /LAUNCHED/)
@@ -181,11 +185,11 @@ describe('before-launch 와 worker-launched', () => {
     residualResources: [],
   })
 
-  test('첫 화면의 신뢰 대기로 끝난 시작은 사람 대기로 알리고 기록과 worker-launched 를 남긴다', () => {
+  test('첫 화면의 신뢰 대기로 끝난 시작은 사람 대기로 알리고 기록과 worker-launched 를 남긴다', async () => {
     const file = capture('worker-launched', 0)
     state({ start_fail_receipt: failedReceipt('agent-trust-workspace') })
     env.ORCH_OUTPUT = 'short'
-    const r = launchNew([], ['--agent', 'grok', '--model', 'grok-5'])
+    const r = await launchNew([], ['--agent', 'grok', '--model', 'grok-5'])
     assert.equal(r.code, 1, both(r))
     assert.match(r.stdout, new RegExp(`^LAUNCH-WAITING-PERSON ctx_9 term_9 ${hookWt} agent-trust-workspace$`, 'm'))
     assert.match(r.stdout, /^START-FAIL /m)
@@ -196,10 +200,10 @@ describe('before-launch 와 worker-launched', () => {
     assert.equal(readLaunch(proj, 'ctx_9')?.task, 'task_9')
   })
 
-  test('사람 대기가 아닌 시작 실패도 dispatch 를 기록해 --retry-of 로 같은 Task 를 다시 띄운다', () => {
+  test('사람 대기가 아닌 시작 실패도 dispatch 를 기록해 --retry-of 로 같은 Task 를 다시 띄운다', async () => {
     const file = capture('worker-launched', 0)
     state({ start_fail_receipt: failedReceipt(null) })
-    const r = launchNew()
+    const r = await launchNew()
     assert.equal(r.code, 1, both(r))
     assert.doesNotMatch(r.stdout, /LAUNCH-WAITING-PERSON/)
     assert.match(r.stderr, /다시 띄우려면 --task task_9 --retry-of ctx_9 를 준다/)
@@ -207,87 +211,87 @@ describe('before-launch 와 worker-launched', () => {
     assert.equal(readLaunch(proj, 'ctx_9')?.worktree, hookWt)
     assert.equal(readLaunch(proj, 'ctx_9')?.run, 'run_1')
     state({ next_ids: ['ctx_10'], dispatches: { ctx_10: shown('input_accepted') } })
-    const retry = launch(['--repo', proj, '--task', 'task_9', '--retry-of', 'ctx_9', '--', '--agent', 'claude', '--model', 'claude-sonnet', '--effort', 'medium'])
+    const retry = await launch(['--repo', proj, '--task', 'task_9', '--retry-of', 'ctx_9', '--', '--agent', 'claude', '--model', 'claude-sonnet', '--effort', 'medium'])
     assert.equal(retry.code, 0, both(retry))
     assert.match(lines('orca orchestration worker-start').at(-1)!, /--task task_9 --retry-of ctx_9 --worktree path:/)
   })
 
-  test('grok worker 는 첫 지시에 저장소 AGENTS.md 를 읽으라는 문장을 받고, 개인 지침 폴더 설정이 없으면 경고한다', () => {
+  test('grok worker 는 첫 지시에 저장소 AGENTS.md 를 읽으라는 문장을 받고, 개인 지침 폴더 설정이 없으면 경고한다', async () => {
     writeFileSync(join(proj, 'AGENTS.md'), '# 규칙\n')
-    spawnSync('git', ['-C', proj, 'add', 'AGENTS.md'], { env })
-    spawnSync('git', ['-C', proj, 'commit', '-q', '-m', 'agents'], { env })
+    gitCommand(['-C', proj, 'add', 'AGENTS.md'])
+    gitCommand(['-C', proj, 'commit', '-q', '-m', 'agents'])
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
     env.GROK_HOME = join(tmp, 'grok-home')
-    const r = launchNew([], ['--agent', 'grok', '--model', 'grok-5'])
+    const r = await launchNew([], ['--agent', 'grok', '--model', 'grok-5'])
     assert.equal(r.code, 0, both(r))
     assert.ok(lines('orca orchestration worker-start')[0].includes(`일을 시작하기 전에 ${join(hookWt, 'AGENTS.md')} 를 읽고 따른다.`))
     assert.match(r.stderr, /^경고: Grok 이 개인 지침 폴더를 읽지 않는다/m)
   })
 
-  test('dispatch 가 없는 시작 실패는 기록을 남기지 않는다', () => {
+  test('dispatch 가 없는 시작 실패는 기록을 남기지 않는다', async () => {
     state({ start_fails: true })
-    const r = launchNew()
+    const r = await launchNew()
     assert.equal(r.code, 1, both(r))
     assert.doesNotMatch(r.stderr, /--retry-of/)
     assert.equal(existsSync(join(proj, '.orch/state/launched-workers')), false)
   })
 
-  test('--base 의 origin/ 은 떼고 핸들러에 넘긴다', () => {
+  test('--base 의 origin/ 은 떼고 핸들러에 넘긴다', async () => {
     const file = capture('before-launch', 0)
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launchNew(['--base', 'origin/develop'])
+    const r = await launchNew(['--base', 'origin/develop'])
     assert.equal(r.code, 0, both(r))
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).base, 'develop')
   })
 
-  test('worker-launched 를 내다 예외가 나도 LAUNCHED 뒤라 0 이고 이유를 stderr 에 남긴다', () => {
+  test('worker-launched 를 내다 예외가 나도 LAUNCHED 뒤라 0 이고 이유를 stderr 에 남긴다', async () => {
     // state 자리에 파일이 있어 이벤트 실행기가 기록과 잠금을 쓰지 못한다. 설정 오류가 아닌 예외다
-    handler('worker-launched', 'process.exitCode = 0\n')
+    handler('worker-launched', () => ({ code: 0 }))
     writeFileSync(join(proj, '.orch/state'), '')
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launchNew()
+    const r = await launchNew()
     assert.equal(r.code, 0, both(r))
     assert.match(r.stdout, /^LAUNCHED ctx_1 /m)
     assert.match(r.stderr, /^launch-worker: worker-launched 를 내지 못했다: .+/m)
   })
 
-  test('--base 가 없고 origin/HEAD 도 없으면 base 는 빈 문자열이다', () => {
+  test('--base 가 없고 origin/HEAD 도 없으면 base 는 빈 문자열이다', async () => {
     const file = capture('before-launch', 0)
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launchNew()
+    const r = await launchNew()
     assert.equal(r.code, 0, both(r))
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).base, '')
   })
 
-  test('before-launch 의 설정 파일 오류는 띄우기 전에 2 다', () => {
-    handler('before-launch', 'process.exitCode = 0\n')
+  test('before-launch 의 설정 파일 오류는 띄우기 전에 2 다', async () => {
+    handler('before-launch', () => ({ code: 0 }))
     writeFileSync(join(proj, '.orch/config.json'), JSON.stringify({ hooks: { timeouts: { 'before-launch': -1 } } }))
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launchNew()
+    const r = await launchNew()
     assert.equal(r.code, 2, both(r))
     assert.match(r.stderr, /hooks\.timeouts/)
     assert.deepEqual(lines('orca orchestration worker-start'), [])
   })
 
-  test('worker-launched 의 설정 파일 오류는 LAUNCHED 뒤라 종료 코드를 바꾸지 않는다', () => {
+  test('worker-launched 의 설정 파일 오류는 LAUNCHED 뒤라 종료 코드를 바꾸지 않는다', async () => {
     // 띄운 뒤 2 로 끝나면 코디네이터가 띄우기 실패로 읽고 같은 일을 다시 띄운다
-    handler('worker-launched', 'process.exitCode = 0\n')
+    handler('worker-launched', () => ({ code: 0 }))
     writeFileSync(join(proj, '.orch/config.json'), JSON.stringify({ hooks: { timeouts: { 'worker-launched': 'x' } } }))
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-    const r = launchNew()
+    const r = await launchNew()
     assert.equal(r.code, 0, both(r))
     assert.match(r.stdout, /^LAUNCHED ctx_1 /m)
     assert.match(r.stderr, /worker-launched 를 내지 못했다: .*hooks\.timeouts/)
   })
 })
 
-test('LAUNCHED 뒤 지시서의 id, 제목과 마일스톤 단계로 항목을 만들고 할 일 줄은 올리지 않으며 기존 단계는 보존한다', () => {
+test('LAUNCHED 뒤 지시서의 id, 제목과 마일스톤 단계로 항목을 만들고 할 일 줄은 올리지 않으며 기존 단계는 보존한다', async () => {
   const file = join(worktree, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify({ items: [] }))
   writeFileSync(spec, '# 자동 갱신\n허락: PR 생성\n보드 항목 id: `board-id`\n\n## 할 일\n1. 구현\n   설명\n2. 검증\n\n## 완료\n1. 다른 절\n')
   state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-  const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+  const r = await launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
   assert.equal(r.code, 0, both(r))
   let item = JSON.parse(readFileSync(file, 'utf8')).items[0]
   assert.equal(item.id, 'board-id')
@@ -299,15 +303,15 @@ test('LAUNCHED 뒤 지시서의 id, 제목과 마일스톤 단계로 항목을 �
   item.details[0].done = true
   writeFileSync(file, JSON.stringify({ items: [item] }))
   state({ next_ids: ['ctx_2'] })
-  assert.equal(launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX]).code, 0)
+  assert.equal((await launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])).code, 0)
   item = JSON.parse(readFileSync(file, 'utf8')).items[0]
   assert.equal(item.details[0].done, true)
 })
 
 for (const mode of ['auto', 'ask', 'none', 'no-id', 'no-board', 'board-fails', 'record-fails', 'stalled', 'unrelated', 'other-step']) {
-  test(`단계 띄운 기록은 보드 갱신과 별개로 남긴다: ${mode}`, () => {
-    const init = spawnSync('git', ['init', '-b', 'feat/next', worktree], { env, encoding: 'utf8' })
-    assert.equal(init.status, 0, init.stderr)
+  test(`단계 띄운 기록은 보드 갱신과 별개로 남긴다: ${mode}`, async () => {
+    const init = gitCommand(['init', '-b', 'feat/next', worktree])
+    assert.equal(init.code, 0, init.stderr)
     writeFileSync(join(worktree, '.git/info/exclude'), '/.omc/\n/.orch/\n')
     const file = join(worktree, '.orch/board.json')
     const step = `2. ${mode === 'ask' ? '[ask] ' : mode === 'none' ? '' : '[auto] '}PR2 (계획: docs/p)`
@@ -341,7 +345,7 @@ for (const mode of ['auto', 'ask', 'none', 'no-id', 'no-board', 'board-fails', '
       env.BOARD_LOCK_WAIT_MS = '0'
     }
     state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown(mode === 'stalled' ? 'worktree_creating' : 'input_accepted') } })
-    const r = launch(['--worktree', worktree, '--watch', mode === 'stalled' ? '1' : '0', '--', ...CODEX])
+    const r = await launch(['--worktree', worktree, '--watch', mode === 'stalled' ? '1' : '0', '--', ...CODEX])
     assert.equal(r.code, ['stalled', 'no-id'].includes(mode) ? 1 : 0, both(r))
     if (mode === 'no-id') {
       assert.match(r.stderr, /보드 항목 id/)
@@ -362,31 +366,31 @@ for (const mode of ['auto', 'ask', 'none', 'no-id', 'no-board', 'board-fails', '
   })
 }
 
-test('설정이 보드를 가리키는데 파일이 없으면 LAUNCHED 는 두고 알린다', () => {
+test('설정이 보드를 가리키는데 파일이 없으면 LAUNCHED 는 두고 알린다', async () => {
   mkdirSync(join(worktree, '.orch'), { recursive: true })
   writeFileSync(join(worktree, '.orch', 'config.json'), JSON.stringify({ finish: { board: '.orch/board.json' } }))
   state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-  const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+  const r = await launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
   assert.equal(r.code, 0, both(r))
   assert.match(r.stdout, /^LAUNCHED ctx_1 /m)
   assert.match(r.stderr, /보드를 갱신하지 못했다: 설정 파일에 finish\.board 이 있지만 보드 파일이 없다/)
   assert.equal(existsSync(join(worktree, '.orch', 'board.json')), false)
 })
 
-test('설정에 보드가 없고 파일도 없으면 알리지 않는다', () => {
+test('설정에 보드가 없고 파일도 없으면 알리지 않는다', async () => {
   state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-  const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+  const r = await launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
   assert.equal(r.code, 0, both(r))
   assert.doesNotMatch(r.stderr, /보드/)
 })
 
-test('항목 id 가 없으면 --name 을 쓰고 단계가 없으면 기본 단계를 둔다', () => {
+test('항목 id 가 없으면 --name 을 쓰고 단계가 없으면 기본 단계를 둔다', async () => {
   env.HOME = tmp
   const file = join(tmp, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify({ items: [] }))
   state({ next_ids: ['ctx_1'] })
-  const r = launch(['--repo', tmp, '--name', 'example', '--watch', '0', '--', ...CODEX])
+  const r = await launch(['--repo', tmp, '--name', 'example', '--watch', '0', '--', ...CODEX])
   assert.equal(r.code, 0, both(r))
   const item = JSON.parse(readFileSync(file, 'utf8')).items[0]
   assert.equal(item.id, 'example')
@@ -394,7 +398,7 @@ test('항목 id 가 없으면 --name 을 쓰고 단계가 없으면 기본 단�
   assert.equal(item.worktree, 'new')
 })
 
-test('지시서에 항목 id 가 없으면 같은 워크트리의 끝나지 않은 항목을 이어 쓰고 새 항목을 만들지 않는다', () => {
+test('지시서에 항목 id 가 없으면 같은 워크트리의 끝나지 않은 항목을 이어 쓰고 새 항목을 만들지 않는다', async () => {
   const file = join(worktree, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   const first = {
@@ -410,7 +414,7 @@ test('지시서에 항목 id 가 없으면 같은 워크트리의 끝나지 않�
   writeFileSync(file, JSON.stringify({ items: [{ id: 'old', status: 'done', worktree: 'wt' }, first] }))
   writeFileSync(spec, '# 충돌 풀기\n허락: push\n\n## 할 일\n1. base 합치기\n')
   state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-  const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+  const r = await launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
   assert.equal(r.code, 0, both(r))
   const items = JSON.parse(readFileSync(file, 'utf8')).items
   assert.deepEqual(
@@ -422,7 +426,7 @@ test('지시서에 항목 id 가 없으면 같은 워크트리의 끝나지 않�
   assert.equal(items[1].title, '처음 일')
 })
 
-test('보드 항목 id 가 가리키는 끝나지 않은 항목은 제목과 단계를 그대로 두고 워크트리와 브랜치만 바꾼다', () => {
+test('보드 항목 id 가 가리키는 끝나지 않은 항목은 제목과 단계를 그대로 두고 워크트리와 브랜치만 바꾼다', async () => {
   const file = join(worktree, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   const milestone = {
@@ -438,7 +442,7 @@ test('보드 항목 id 가 가리키는 끝나지 않은 항목은 제목과 단
   writeFileSync(file, JSON.stringify({ items: [milestone] }))
   writeFileSync(spec, '# PR #9 를 develop 과 합친다\n허락: push\n보드 항목 id: chart\n\n## 할 일\n1. develop 합치기\n2. push\n')
   state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-  const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+  const r = await launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
   assert.equal(r.code, 0, both(r))
   assert.doesNotMatch(r.stderr, /보드를 갱신하지 못했다/)
   const items = JSON.parse(readFileSync(file, 'utf8')).items
@@ -449,7 +453,7 @@ test('보드 항목 id 가 가리키는 끝나지 않은 항목은 제목과 단
   assert.deepEqual(items[0].details, milestone.details)
 })
 
-test('보드 항목 id 뒤에 설명이 붙어도 공백 앞 첫 토큰의 항목을 이어 쓰고 가짜 항목을 만들지 않는다', () => {
+test('보드 항목 id 뒤에 설명이 붙어도 공백 앞 첫 토큰의 항목을 이어 쓰고 가짜 항목을 만들지 않는다', async () => {
   const file = join(worktree, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   const milestone = {
@@ -465,7 +469,7 @@ test('보드 항목 id 뒤에 설명이 붙어도 공백 앞 첫 토큰의 항�
   writeFileSync(file, JSON.stringify({ items: [milestone] }))
   writeFileSync(spec, '# 5단계\n허락: push\n보드 항목 id: 326-eval-resume (이 PR 은 5단계)\n\n## 할 일\n1. 구현\n')
   state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-  const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+  const r = await launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
   assert.equal(r.code, 0, both(r))
   assert.doesNotMatch(r.stderr, /보드를 갱신하지 못했다/)
   const items = JSON.parse(readFileSync(file, 'utf8')).items
@@ -477,25 +481,25 @@ test('보드 항목 id 뒤에 설명이 붙어도 공백 앞 첫 토큰의 항�
   assert.deepEqual(items[0].details, milestone.details)
 })
 
-test('보드 항목 id 뒤에 설명이 붙었는데 그 id 가 보드에 없으면 항목을 만들지 않고 알린다', () => {
+test('보드 항목 id 뒤에 설명이 붙었는데 그 id 가 보드에 없으면 항목을 만들지 않고 알린다', async () => {
   const file = join(worktree, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify({ items: [] }))
   writeFileSync(spec, '# 5단계\n허락: push\n보드 항목 id: 327-trace (이 PR 은 5단계)\n\n## 할 일\n1. 구현\n')
   state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-  const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+  const r = await launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
   assert.equal(r.code, 0, both(r))
   assert.match(r.stderr, /보드를 갱신하지 못했다: .*327-trace.*보드에 없고 뒤에 설명이 붙어/)
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).items, [])
 })
 
-test('단계도 진행률도 없는 기존 항목은 단계를 더하지 않고 status 도 그대로 둔다', () => {
+test('단계도 진행률도 없는 기존 항목은 단계를 더하지 않고 status 도 그대로 둔다', async () => {
   const file = join(worktree, '.orch', 'board.json')
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify({ items: [{ id: 'later', title: '나중 일', status: 'wait' }] }))
   writeFileSync(spec, '# 다른 제목\n허락: push\n보드 항목 id: later\n\n## 할 일\n1. 구현\n')
   state({ next_ids: ['ctx_1'], dispatches: { ctx_1: shown('input_accepted') } })
-  const r = launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
+  const r = await launch(['--worktree', worktree, '--watch', '0', '--', ...CODEX])
   assert.equal(r.code, 0, both(r))
   assert.doesNotMatch(r.stderr, /보드를 갱신하지 못했다/)
   const [item] = JSON.parse(readFileSync(file, 'utf8')).items
