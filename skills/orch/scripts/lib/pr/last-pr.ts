@@ -107,7 +107,15 @@ export function rulesFrom(finish: Record<string, unknown>, repo: string): LastPr
   return { taskPattern: pattern('task_pattern'), specTaskPattern: pattern('spec_task_pattern'), specsDir: dir && !isAbsolute(dir) ? join(repo, dir) : dir }
 }
 
-// 이름 순으로 읽는다. 없는 폴더와 읽을 수 없는 폴더·파일을 구분한다
+// 목록을 읽을 때부터 폴더가 없으면 지시서가 없는 것으로 본다. 목록에 있던 파일이 사라지거나 읽기·검증에 실패하면 경로와 원인을 남긴다.
+function specReadFailure(path: string, error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | null)?.code
+  const message = (error instanceof Error ? error.message : String(error)).split(/\r?\n/, 1)[0]
+  if (code === 'ENOENT') return `${path}: 파일이 없다 (ENOENT)`
+  if (code === 'MODULE_NOT_FOUND') return `${path}: 지시서 판독에 필요한 모듈이 없다 (${code}): ${message}`
+  return `${path}: ${message}`
+}
+
 export function readSpecFiles(dir: string): { files: { path: string; text: string }[]; unreadable: string[] } {
   const files: { path: string; text: string }[] = []
   const unreadable: string[] = []
@@ -115,7 +123,7 @@ export function readSpecFiles(dir: string): { files: { path: string; text: strin
   try {
     names = readdirSync(dir)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable.push(dir)
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable.push(specReadFailure(dir, error))
     return { files, unreadable }
   }
   for (const name of names.filter((n) => n.startsWith('spec-') && n.endsWith('.md')).sort()) {
@@ -127,7 +135,7 @@ export function readSpecFiles(dir: string): { files: { path: string; text: strin
       if (spec.format === 'invalid') unreadable.push(...specDiagnostics(spec, path))
       else files.push({ path, text })
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable.push(path)
+      unreadable.push(specReadFailure(path, error))
     }
   }
   return { files, unreadable }

@@ -242,6 +242,7 @@ describe('orch queue gate', () => {
     const g = await gate(c, state, 0)
     assert.equal(g.code, 0, both(g))
     assert.deepEqual(g.stdout.match(/^HOLD (지시서|PR 본문|보드)/gm), ['HOLD 지시서', 'HOLD PR 본문', 'HOLD 보드'])
+    assert.match(g.stdout, /^HOLD 지시서.*unreadable-specs: ENOTDIR/m)
     const q = await queue(c, state, 0)
     assert.equal(q.code, 1, both(q))
     assert.match(queueReason(q), /지시서를 읽지 못해.*PR 본문을 읽지 못해.*보드를 읽지 못했다/)
